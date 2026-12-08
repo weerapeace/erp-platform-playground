@@ -83,7 +83,7 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
   /** หน้าตาของจอนี้: ร่างค่าตั้ง (เห็นผลทันทีก่อนบันทึก) · กด ▶ = ขยับเหมือนทีวี · ไม่กด = นิ่ง */
   const own = animDraft?.playlist.find((p) => p.dept === dept);
   const baseLook: TvLook = mergeLook(animDraft?.look ?? lookSet ?? DEFAULT_TV_LOOK, own?.look);
-  const shownLook = lookFlags(baseLook, playAnim ? (own?.anim ?? baseLook.mode) : "off");
+  const shownLook = { ...lookFlags(baseLook, playAnim ? (own?.anim ?? baseLook.mode) : "off"), frozen: !playAnim };
   /** หัวจอกลาง: ชิ้นที่โชว์ (ร่างค่าตั้ง) + รายชื่อจอในรอบ (จอนี้อยู่ในรอบเสมอ ให้เห็นตำแหน่ง) */
   const head: TvHead = animDraft?.head ?? DEFAULT_TV_HEAD;
   const rotation = (animDraft?.playlist ?? []).filter((p) => p.on || p.dept === dept).map((p) => ({ dept: p.dept, label: deptByKey(p.dept)?.label ?? p.dept }));
@@ -224,7 +224,7 @@ export function TvLayoutEditor({ initialDept }: { initialDept: DeptKey }) {
   const onPointerDown = (e: React.PointerEvent, w: TvWidget, mode: Drag["mode"]) => {
     if (tvLook) return;
     e.stopPropagation();
-    setSel(w.id);
+    setSel(w.id); setAnimPanel(false);   // คลิกกล่อง = แผงขวาเป็นค่าของกล่องนั้น
     if (e.pointerType === "touch") return;   // มือถือใช้ปุ่มลูกศร (ลากนิ้วบนจอเล็กพลาดง่าย)
     (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
     setDrag({ id: w.id, mode, sx: e.clientX, sy: e.clientY, orig: w, cur: w });
@@ -673,6 +673,22 @@ function WidgetPanel({ w, cards, summary, onPatch, onNudge, onRemove, onDuplicat
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!w.showCode} onChange={(e) => onPatch({ showCode: e.target.checked || undefined })} />โชว์รหัส</label>
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!!w.showName} onChange={(e) => onPatch({ showName: e.target.checked || undefined })} />โชว์ชื่อสินค้า</label>
           </div>
+          <div className="space-y-1">
+            <span className="text-xs font-medium text-slate-600">แอนิเมชันปฏิทิน</span>
+            <select className={inputCls} value={w.calAnim ?? "spot"} onChange={(e) => onPatch({ calAnim: e.target.value as "spot" | "none" })}>
+              <option value="spot">ขยายเด่นทีละวันที่มีงาน (ทุก 3 วิ)</option>
+              <option value="none">ไม่มี (ปฏิทินนิ่ง)</option>
+            </select>
+            <span className="block text-[11px] text-slate-400">กด ▶ ดูแอนิเมชัน ด้านบนเพื่อดูผล · วนครบทุกวันแล้วพักโชว์ปฏิทินเต็ม 6 วิ</span>
+          </div>
+          <div className="space-y-1">
+            <span className="text-xs font-medium text-slate-600">ขนาด</span>
+            <label className="flex items-center gap-2 text-sm"><span className="w-24 shrink-0">รูปสินค้า</span>
+              <input type="range" min={50} max={150} step={5} value={w.calImg ?? 100} onChange={(e) => onPatch({ calImg: Number(e.target.value) })} className="min-w-0 flex-1" /><span className="w-10 text-right text-xs tabular-nums">{w.calImg ?? 100}%</span></label>
+            <label className="flex items-center gap-2 text-sm"><span className="w-24 shrink-0">ตัวเลขจำนวน</span>
+              <input type="range" min={40} max={150} step={5} value={w.calQty ?? 70} onChange={(e) => onPatch({ calQty: Number(e.target.value) })} className="min-w-0 flex-1" /><span className="w-10 text-right text-xs tabular-nums">{w.calQty ?? 70}%</span></label>
+            <span className="block text-[11px] text-slate-400">รูปใหญ่ขึ้น = งานต่อช่องลดลง (เกินแสดง +N)</span>
+          </div>
         </div>
       )}
 
@@ -708,6 +724,13 @@ function WidgetPanel({ w, cards, summary, onPatch, onNudge, onRemove, onDuplicat
             onBlur={() => onPatch({ images: imgs.split(/\s+/).map((s) => s.trim()).filter((s) => /^https:\/\//.test(s) || s.startsWith("/")).slice(0, 12) })} />
         </Field>
       )}
+
+      <Field label="แอนิเมชันกล่องนี้" hint="ว่าง = ตามจอ · ปิด = กล่องนี้นิ่ง แม้จอขยับ">
+        <select className={inputCls} value={w.anim ?? ""} onChange={(e) => onPatch({ anim: (e.target.value || undefined) as TvAnimMode | undefined })}>
+          <option value="">ตามจอ</option>
+          {(Object.keys(TV_ANIM_LABEL) as TvAnimMode[]).map((m) => <option key={m} value={m}>{TV_ANIM_LABEL[m]}</option>)}
+        </select>
+      </Field>
 
       {d.data && (
         <Field label="เป็นสีแดงเมื่อ…" hint="แดง = ขึ้นแถบเตือนตัวใหญ่บนทีวีด้วย">

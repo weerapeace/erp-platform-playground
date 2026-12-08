@@ -3,12 +3,31 @@ import {
   TV_COLS, TV_ROWS, WIDGET_DEFS, WIDGET_TYPES, clampWidget, cleanLayout, layoutProblems, findSpot, overlaps,
   kpiValue, alertValue, isAlert, templateFor, cleanTvSettings, DEFAULT_TV_SETTINGS, isNightAt, offlineCheckPaused,
   activeScreens, workDiff, rowsThatFit, parseTvSoundKey, pickTvSoundKey, alertSoundDue, type TvWidget,
-  DEFAULT_TV_LOOK, lookFlags, lookForDept, editorLook,
+  DEFAULT_TV_LOOK, lookFlags, lookForDept, editorLook, boxLook, calendarFit,
   rowEvents, cleanTvLive, activeAnnounce, freshSoundTest, popEventsFor, DEFAULT_POP, mergeLook,
   calendarDays, calendarRange, bucketByDue, calItemFit, rowsForTv,
 } from "@/lib/tv-dashboard";
 const R = (id: string, daysOverdue: number | null = null): StatusRow =>
   ({ id, code: id, title: id, owner: null, status: "", statusKey: "", tone: "neutral", due: null, daysOverdue, progress: null, href: `/x/${id}` } as StatusRow);
+
+describe("แอนิเมชันต่อกล่อง + ปฏิทินขยายเด่น", () => {
+  it("กล่องตั้งแอนิเมชันเอง · หน้าจัดจอหยุด = นิ่ง · ค่าเพี้ยนทิ้ง", () => {
+    const L = lookFlags(DEFAULT_TV_LOOK, "off");
+    expect(boxLook(L, {}).motion).toBe(false);
+    expect(boxLook(L, { anim: "full" }).scroll).toBe(true);
+    expect(boxLook({ ...L, frozen: true }, { anim: "full" }).motion).toBe(false);
+    expect(boxLook(lookFlags(DEFAULT_TV_LOOK, "full"), { anim: "off" }).pulse).toBe(false);
+    const lay = cleanLayout({ widgets: [{ id: "a", type: "calendar", x: 0, y: 0, w: 8, h: 6, anim: "zzz", calAnim: "none", calImg: 999, calQty: 10 }] });
+    expect(lay.widgets[0]).toMatchObject({ calAnim: "none", calImg: 150, calQty: 40 });
+    expect(lay.widgets[0].anim).toBeUndefined();
+  });
+  it("รูปใหญ่ขึ้น = งานต่อช่องลดลง · เล็กลง = ย่อรูป", () => {
+    const base = { w: 8, h: 6, calMode: "month" as const };
+    const a = calendarFit(base, 5), big = calendarFit({ ...base, calImg: 150 }, 5), small = calendarFit({ ...base, calImg: 50 }, 5);
+    expect(big.n).toBeLessThanOrEqual(a.n);
+    expect(small.size).toBeLessThan(a.size);
+  });
+});
 
 describe("แอนิเมชันทีละอย่างแยกจอ", () => {
   it("ค่าเฉพาะจอทับค่าหลัก · ค่าเพี้ยนทิ้ง · ว่าง = ไม่เก็บ", () => {

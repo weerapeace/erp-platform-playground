@@ -16,7 +16,7 @@ import { r2ImageUrl } from "@/lib/r2-image";
 import { QrCode } from "@/components/qr-code";
 import { dueText, type DeptSummary, type StatusRow, type StatusTone } from "@/lib/dept-status";
 import {
-  DEFAULT_TV_LOOK, TV_CELL_PX, TV_COLS, TV_GOAL_SOURCES, TV_ROWS, WIDGET_DEFS, alertValue, bucketByDue, calendarDays, calendarFit, CAL_TOP_PX, cardFor, isAlert, kpiValue, lookFlags, rowsFor,
+  DEFAULT_TV_LOOK, boxLook, TV_CELL_PX, TV_COLS, TV_GOAL_SOURCES, TV_ROWS, WIDGET_DEFS, alertValue, bucketByDue, calendarDays, calendarFit, CAL_TOP_PX, cardFor, isAlert, kpiValue, lookFlags, rowsFor,
   type TvCalDay, type TvColor, type TvLookFlags, type TvTodayCounts, type TvWidget,
 } from "@/lib/tv-dashboard";
 
@@ -249,7 +249,13 @@ function Roll<T>({ items, fit, render }: { items: T[]; fit: number; render: (r: 
 }
 
 /** widget 1 กล่อง (ไม่มีตำแหน่ง — ตัวเรียกวางเอง) */
-export function TvWidgetBody({ w, summary, now }: { w: TvWidget; summary: DeptSummary | null; now: Date }) {
+/** กล่อง 1 กล่อง — กล่องตั้งแอนิเมชันเอง (w.anim) = ใช้ระดับนั้นแทนของจอ */
+export function TvWidgetBody(props: { w: TvWidget; summary: DeptSummary | null; now: Date }) {
+  const L = useLook();
+  const own = boxLook(L, props.w);
+  return own === L ? <WidgetInner {...props} /> : <TvLookProvider look={own}><WidgetInner {...props} /></TvLookProvider>;
+}
+function WidgetInner({ w, summary, now }: { w: TvWidget; summary: DeptSummary | null; now: Date }) {
   const L = useLook(), P = usePal();
   const today = useContext(TodayCtx);
   const alert = isAlert(summary, w);
@@ -433,7 +439,8 @@ function ReadyCol({ label, n, rows, fit, tone, alert }: { label: string; n: numb
 const CAL_DOW = ["จ", "อ", "พ", "พฤ", "ศ", "ส", "อา"];
 const CAL_TODAY = "#0ea5e9", CAL_LATE = "#ef4444";
 function CalendarBody({ w, rows, now, alert }: { w: TvWidget; rows: StatusRow[]; now: Date; alert: boolean }) {
-  const P = usePal();
+  const P = usePal(), L = useLook();
+  const qtyPct = (w.calQty ?? 70) / 100;
   const mode = w.calMode ?? "month";
   const days = calendarDays(now, mode);
   const { byDay, before } = bucketByDue(rows, days);
@@ -469,7 +476,7 @@ function CalendarBody({ w, rows, now, alert }: { w: TvWidget; rows: StatusRow[];
             {d.isToday && <span style={{ fontSize: 18, marginLeft: 6, color: alert ? "#fff" : CAL_TODAY }}>วันนี้</span>}
           </div>
           <div className="flex flex-wrap" style={{ width: fit.cols * (fit.itemW + 6) }}>
-            {shown.map((r, k) => <CalItem key={r.id} r={r} size={fit.size} itemW={fit.itemW} w={cw} fs={textFs} badge={extra > 0 && fit.n === 1 && k === 0 ? extra : 0} alert={alert} />)}
+            {shown.map((r, k) => <CalItem key={r.id} r={r} size={fit.size} itemW={fit.itemW} w={cw} fs={textFs} badge={extra > 0 && fit.n === 1 && k === 0 ? extra : 0} alert={alert} qtyPct={qtyPct} />)}
             {extra > 0 && fit.n > 1 && (
               <div className="flex items-center justify-center rounded-xl font-bold tabular-nums" style={{ width: fit.size, height: fit.size, margin: 3, fontSize: Math.max(22, Math.min(48, fit.size * 0.36)), background: alert ? "rgba(255,255,255,0.2)" : P.thumbBg, color: alert ? "#fff" : P.text }}>+{extra}</div>
             )}
@@ -478,8 +485,10 @@ function CalendarBody({ w, rows, now, alert }: { w: TvWidget; rows: StatusRow[];
       </div>
     );
   };
+  const spotOn = L.motion && (w.calAnim ?? "spot") === "spot" && !alert;
   return (
-    <div className="flex h-full flex-col" style={{ paddingTop: 6 }}>
+    <div className="relative flex h-full flex-col" style={{ paddingTop: 6 }}>
+      {spotOn && <CalSpotlight days={days} byDay={byDay} w={w} qtyPct={qtyPct} />}
       <div className="flex shrink-0 items-center" style={{ height: TOP }}>
         <span className="shrink-0 font-semibold" style={{ fontSize: 28, color: alert ? "#fff" : P.text }}>{head}</span>
         {lateBefore.length > 0 && (
@@ -503,7 +512,7 @@ function CalendarBody({ w, rows, now, alert }: { w: TvWidget; rows: StatusRow[];
 }
 
 /** 1 งานในช่องวัน = รูปสินค้า + จำนวนมุมขวาล่าง (+ รหัส/ชื่อ ถ้าเปิด) · ไม่มีรูป = รหัสแทนรูป */
-function CalItem({ r, size, itemW, w, fs, badge, alert }: { r: StatusRow; size: number; itemW: number; w: TvWidget; fs: number; badge: number; alert: boolean }) {
+function CalItem({ r, size, itemW, w, fs, badge, alert, qtyPct = 0.7 }: { r: StatusRow; size: number; itemW: number; w: TvWidget; fs: number; badge: number; alert: boolean; qtyPct?: number }) {
   const P = usePal();
   const [bad, setBad] = useState(false);
   const src = r.image && !bad ? r2ImageUrl(r.image, Math.round(size * 1.5)) : null;
@@ -518,12 +527,66 @@ function CalItem({ r, size, itemW, w, fs, badge, alert }: { r: StatusRow; size: 
           ref={(el) => { if (el && el.complete && el.naturalWidth === 0) setTimeout(() => setBad(true), 0); }} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
           : <div className="flex h-full w-full items-center justify-center overflow-hidden text-center font-semibold" style={{ fontSize: Math.max(13, Math.min(22, size * 0.17)), lineHeight: 1.15, padding: 4, wordBreak: "break-all" }}>{(w.showCode && r.code ? name : r.code) || name}</div>}
         {r.qty != null && r.qty > 0 && (
-          <span className="tabular-nums font-bold" style={{ position: "absolute", right: 0, bottom: 0, padding: "1px 7px", borderTopLeftRadius: 10, fontSize: Math.max(18, Math.min(40, size * 0.3)), lineHeight: 1.1, background: late ? CAL_LATE : "rgba(15,23,42,0.78)", color: "#fff" }}>{fmtN(r.qty)}</span>
+          <span className="tabular-nums font-bold" style={{ position: "absolute", right: 0, bottom: 0, padding: "1px 7px", borderTopLeftRadius: 10, fontSize: Math.round(Math.max(18, Math.min(40, size * 0.3)) * qtyPct), lineHeight: 1.1, background: late ? CAL_LATE : "rgba(15,23,42,0.78)", color: "#fff" }}>{fmtN(r.qty)}</span>
         )}
         {badge > 0 && <span className="font-bold tabular-nums" style={{ position: "absolute", right: 0, top: 0, padding: "1px 6px", borderBottomLeftRadius: 10, fontSize: Math.max(16, Math.min(30, size * 0.24)), background: "rgba(15,23,42,0.78)", color: "#fff" }}>+{badge}</span>}
       </div>
       {w.showCode && r.code && <div className="truncate font-semibold tabular-nums" style={{ fontSize: fs, lineHeight: `${fs + 4}px`, color: alert ? "#fff" : P.text, fontFamily: P.mono ? MONO : undefined }}>{r.code}</div>}
       {w.showName && <div className="truncate" style={{ fontSize: fs, lineHeight: `${fs + 4}px`, color: alert ? "#fee2e2" : P.sub }}>{name}</div>}
+    </div>
+  );
+}
+
+/** ปฏิทินแบบ B (เจ้าของเลือก 2026-12-08): ขยายเด่นทีละวันที่มีงาน ทุก 3 วิ — รูปใหญ่ จำนวนเล็กข้างล่าง · ครบรอบพักโชว์ปฏิทินเต็ม 6 วิ */
+const SPOT_SEC = 3, SPOT_REST = 2;
+function CalSpotlight({ days, byDay, w, qtyPct }: { days: TvCalDay[]; byDay: Map<string, StatusRow[]>; w: TvWidget; qtyPct: number }) {
+  const P = usePal();
+  // วันที่มีงาน เริ่มจากวันนี้ (วันที่ผ่านไปแล้วต่อท้าย)
+  const list = days.filter((d) => d.inMonth && (byDay.get(d.ymd)?.length ?? 0) > 0);
+  const start = list.findIndex((d) => !d.isPast || d.isToday);
+  const order = start > 0 ? [...list.slice(start), ...list.slice(0, start)] : list;
+  const [step, setStep] = useState(0);
+  useEffect(() => {
+    if (!order.length) return;
+    const t = setInterval(() => setStep((s) => (s + 1) % (order.length + SPOT_REST)), SPOT_SEC * 1000);
+    return () => clearInterval(t);
+  }, [order.length]);
+  if (!order.length || step >= order.length) return null;
+  const d = order[step];
+  const items = (byDay.get(d.ymd) ?? []).slice(0, 5);
+  const more = (byDay.get(d.ymd)?.length ?? 0) - items.length;
+  const size = items.length <= 2 ? 300 : items.length === 3 ? 240 : 190;
+  const late = items.some((r) => (r.daysOverdue ?? -1) > 0);
+  return (
+    <div key={d.ymd} className="tv-spot" style={{ position: "absolute", left: "6%", right: "6%", top: "12%", bottom: "8%", zIndex: 5, borderRadius: 28, background: P.card, boxShadow: `0 0 0 6px ${d.isToday ? CAL_TODAY : late ? CAL_LATE : "#38bdf8"}, 0 20px 60px rgba(0,0,0,0.5)`, display: "flex", alignItems: "center", padding: "20px 32px", overflow: "hidden" }}>
+      <div className="shrink-0" style={{ width: 200, marginRight: 24, color: P.text }}>
+        <div className="font-bold tabular-nums" style={{ fontSize: 76, lineHeight: 1 }}>{d.day}</div>
+        <div style={{ fontSize: 30, color: P.sub }}>{CAL_DOW[d.dow]} · {TH_MON[d.month]}</div>
+        <div style={{ fontSize: 26, marginTop: 6, color: d.isToday ? CAL_TODAY : late ? CAL_LATE : P.sub }}>{d.isToday ? "ส่งวันนี้" : late ? "เลยกำหนด" : "ต้องส่ง"} {byDay.get(d.ymd)?.length ?? 0} งาน</div>
+      </div>
+      <div className="flex min-w-0 flex-1 items-start overflow-hidden">
+        {items.map((r) => <SpotItem key={r.id} r={r} size={size} w={w} qtyPct={qtyPct} />)}
+        {more > 0 && <div className="shrink-0 self-center font-bold" style={{ fontSize: 44, color: P.sub, marginLeft: 12 }}>+{more}</div>}
+      </div>
+      <style>{`.tv-spot{animation:tvSpotIn .35s ease-out}@keyframes tvSpotIn{from{transform:scale(.9);opacity:0}to{transform:scale(1);opacity:1}}`}</style>
+    </div>
+  );
+}
+function SpotItem({ r, size, w, qtyPct }: { r: StatusRow; size: number; w: TvWidget; qtyPct: number }) {
+  const P = usePal();
+  const [bad, setBad] = useState(false);
+  const src = r.image && !bad ? r2ImageUrl(r.image, Math.round(size * 1.3)) : null;
+  const name = r.title.replace(/\s×\s[\d,.]+$/, "");
+  return (
+    <div className="shrink-0 text-center" style={{ width: size, marginRight: 20 }}>
+      <div className="overflow-hidden" style={{ width: size, height: size, borderRadius: 18, background: P.thumbBg, color: P.text }}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        {src ? <img src={src} alt="" onError={() => setBad(true)} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+          : <div className="flex h-full w-full items-center justify-center font-semibold" style={{ fontSize: 30, padding: 8, wordBreak: "break-all" }}>{r.code || name}</div>}
+      </div>
+      {r.qty != null && r.qty > 0 && <div className="font-bold tabular-nums" style={{ fontSize: Math.round(44 * qtyPct), lineHeight: 1.2, color: P.text, marginTop: 4 }}>× {fmtN(r.qty)}</div>}
+      {w.showCode && r.code && <div className="truncate" style={{ fontSize: 24, color: P.text }}>{r.code}</div>}
+      {w.showName && <div className="truncate" style={{ fontSize: 22, color: P.sub }}>{name}</div>}
     </div>
   );
 }

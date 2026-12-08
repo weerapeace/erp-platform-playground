@@ -54,6 +54,13 @@ export type TvWidget = {
   /** ปฏิทิน: โชว์รหัส / ชื่อสินค้าใต้รูป (ค่าเริ่มต้น = ปิด · รูป + จำนวนอย่างเดียว) */
   showCode?: boolean;
   showName?: boolean;
+  /** ปฏิทิน: แอนิเมชัน "spot" = ขยายเด่นทีละวันที่มีงาน ทุก 3 วิ (ค่าเริ่ม) · "none" = ไม่มี */
+  calAnim?: "spot" | "none";
+  /** ปฏิทิน: ขนาดรูป / ตัวเลขจำนวน (% · ว่าง = 100 / 70) */
+  calImg?: number;
+  calQty?: number;
+  /** แอนิเมชันของกล่องนี้ (ว่าง = ตามจอ) */
+  anim?: TvAnimMode;
   /** ยอดวันนี้เทียบเป้า: นับอะไร + เป้า */
   goalSource?: TvGoalSource;
   goalTarget?: number;
@@ -127,6 +134,10 @@ export function cleanLayout(v: unknown): TvLayout {
       calMode: o.calMode === "week" ? "week" : o.calMode === "month" ? "month" : undefined,
       showCode: o.showCode === true || undefined,
       showName: o.showName === true || undefined,
+      calAnim: o.calAnim === "none" ? "none" : o.calAnim === "spot" ? "spot" : undefined,
+      calImg: o.calImg == null || o.calImg === "" ? undefined : clampN(o.calImg, 50, 150, 100),
+      calQty: o.calQty == null || o.calQty === "" ? undefined : clampN(o.calQty, 40, 150, 70),
+      anim: animOf(o.anim),
       goalSource: o.goalSource && TV_GOAL_SOURCES[o.goalSource as TvGoalSource] ? (o.goalSource as TvGoalSource) : undefined,
       goalTarget: o.goalTarget == null || o.goalTarget === "" ? undefined : clampN(o.goalTarget, 1, 1000000, 100),
     };
@@ -260,7 +271,7 @@ export function calItemFit(cellW: number, cellH: number, maxN: number, textH = 0
  *  กล่อง = w×(1906/16) − 14 · ขอบใน 24/18 · หัวกล่อง 36 · แถบเดือน 44 · หัววัน 34 (เฉพาะเดือน) · ช่องละ ขอบ 3+6/4+6 · แถววันที่ 32/38
  *  ตัวหนังสือใต้รูปไม่พอที่ = ซ่อนอัตโนมัติ (รูปต้องอ่านออกก่อน) */
 export const CAL_TOP_PX = 44;
-export function calendarFit(w: Pick<TvWidget, "w" | "h" | "calMode" | "showCode" | "showName">, weeks: number) {
+export function calendarFit(w: Pick<TvWidget, "w" | "h" | "calMode" | "showCode" | "showName" | "calImg">, weeks: number) {
   const mode = w.calMode ?? "month";
   const cellWpx = (1920 - 14) / TV_COLS;
   const bodyW = w.w * cellWpx - 14 - 48, bodyH = w.h * TV_CELL_PX - 14 - 36 - 36;
@@ -270,11 +281,14 @@ export function calendarFit(w: Pick<TvWidget, "w" | "h" | "calMode" | "showCode"
   const textFs = cellW >= 150 ? 20 : 17;
   const want = (w.showCode ? textFs + 4 : 0) + (w.showName ? textFs + 4 : 0);
   // มีตัวหนังสือใต้รูป = รูปน้อยลง 1 ให้ตัวหนังสือกว้างพออ่าน (3 รูปเล็ก ๆ รหัสโดนตัดเหลือ "MO-1…")
-  const maxN = (mode === "week" ? 4 : 3) - (want > 0 ? 1 : 0);
+  // ขนาดรูปที่ตั้ง: ใหญ่ขึ้น = งานต่อช่องลดลง · เล็กลง = ย่อรูป (ช่องเท่าเดิม)
+  const imgPct = w.calImg ?? 100;
+  const maxN = Math.max(1, (mode === "week" ? 4 : 3) - (want > 0 ? 1 : 0) - (imgPct >= 135 ? 2 : imgPct >= 115 ? 1 : 0));
   let fit = calItemFit(cellW, cellH, maxN, want, 40);
   let text = want > 0;
   if (want > 0 && fit.size < 48) { fit = calItemFit(cellW, cellH, maxN + 1, 0, 40); text = false; }
   // ความกว้างต่อ 1 งาน: มีตัวหนังสือ = เต็มคอลัมน์ (รหัส/ชื่อไม่โดนตัดตามขนาดรูป) · ไม่มี = เท่ารูป
+  if (imgPct < 100) fit = { ...fit, size: Math.max(24, Math.round(fit.size * imgPct / 100)) };
   const itemW = text ? Math.max(fit.size, Math.floor(cellW / fit.cols - 6)) : fit.size;
   return { mode, dowH, dateH, textFs, text, itemW, ...fit };
 }
@@ -536,15 +550,20 @@ function cleanLookOverride(v: unknown): TvLookOverride | undefined {
 export const mergeLook = (look: TvLook, own?: TvLookOverride | null): TvLook => (own ? { ...look, ...own } : look);
 
 /** สิ่งที่จอจะทำจริง (รวมระดับแอนิเมชันของจอนั้นแล้ว) — motion=false = ไม่มีอะไรขยับ */
-export type TvLookFlags = Omit<TvLook, "mode"> & { motion: boolean };
+export type TvLookFlags = Omit<TvLook, "mode"> & { motion: boolean; base?: TvLook; frozen?: boolean };
 export function lookFlags(look: TvLook, mode: TvAnimMode = look.mode): TvLookFlags {
   const motion = mode !== "off";
   const heavy = mode === "full";
   return {
     theme: look.theme, seconds: look.seconds, images: look.images, bigImages: look.images && look.bigImages, bars: look.bars, ticker: look.ticker, qr: look.qr,
     motion, countUp: motion && look.countUp, scroll: motion && look.scroll, pulse: motion && look.pulse,
-    scan: heavy && look.scan, grid: heavy && look.grid,
+    scan: heavy && look.scan, grid: heavy && look.grid, base: look,
   };
+}
+/** หน้าตาของกล่อง: กล่องตั้งแอนิเมชันเอง → ใช้ระดับนั้น (หน้าจัดจอตอนหยุด = นิ่งเสมอ) */
+export function boxLook(L: TvLookFlags, w: Pick<TvWidget, "anim">): TvLookFlags {
+  if (!w.anim || !L.base || L.frozen) return L;
+  return { ...lookFlags(L.base, w.anim), theme: L.theme };
 }
 /** ระดับแอนิเมชันของจอแผนกนี้ (ค่าเฉพาะจอ → ค่าหลัก) */
 export function lookForDept(s: TvSettings, dept: DeptKey | null | undefined): TvLookFlags {
