@@ -10,6 +10,7 @@ import { InfoHint } from "@/components/info-hint";
 import { GenerateScheduleModal } from "@/app/loan-schedules/generate-modal";
 import { RecordPaymentModal } from "@/app/loan-payments/record-modal";
 import { InstallmentsModal } from "@/app/loan-contracts/installments-modal";
+import { ScheduleImportModal } from "@/components/bank-debts/schedule-import-modal";
 
 const btn = "h-7 px-2.5 text-xs font-medium rounded-lg border transition-colors disabled:opacity-40 disabled:cursor-not-allowed";
 
@@ -23,6 +24,7 @@ export function LoanProgressActions({
   const [payOpen, setPayOpen] = useState(false);
   const [genOpen, setGenOpen] = useState(false);
   const [instOpen, setInstOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
 
   // ยังไม่ได้บันทึกสัญญา (สร้างใหม่) → ยังผูกการจ่ายไม่ได้
   if (!recordId) {
@@ -41,6 +43,11 @@ export function LoanProgressActions({
         className={`${btn} border-slate-200 text-slate-600 hover:bg-slate-50`}
         title={totalInstallments > 0 ? "สร้างตารางผ่อนเวอร์ชันใหม่ (ของเดิมเก็บเป็นประวัติ)" : "ยังไม่มีตารางผ่อน — สร้างก่อน"}>
         🧾 {totalInstallments > 0 ? "แก้ตารางผ่อน" : "สร้างตารางผ่อน"}
+      </button>
+      <button type="button" onClick={() => setImportOpen(true)}
+        className={`${btn} border-slate-200 text-slate-600 hover:bg-slate-50`}
+        title="นำเข้าตารางผ่อนจากรูปถ่าย / ไฟล์ Excel / วางตาราง — ตรวจก่อนบันทึก">
+        นำเข้าจากรูป/ไฟล์
       </button>
       <button type="button" onClick={() => setInstOpen(true)}
         className={`${btn} border-slate-200 text-slate-600 hover:bg-slate-50`}
@@ -61,6 +68,11 @@ export function LoanProgressActions({
         open={payOpen} contractId={recordId}
         onClose={() => setPayOpen(false)}
         onCreated={async () => { setPayOpen(false); await onDone(); }}
+      />
+      <ScheduleImportModal
+        open={importOpen} contractId={recordId} hasSchedule={totalInstallments > 0}
+        onClose={() => setImportOpen(false)}
+        onSaved={onDone}
       />
       <InstallmentsModal
         open={instOpen} contractId={recordId}

@@ -252,6 +252,9 @@ export const PAID_SERVICES: PaidService[] = [
   { key: "cf.receipt_ocr", th: "อ่านใบเสร็จผ่อน/สินเชื่อ (AI อ่านรูป)", en: "Loan receipt reader", group: "การเงิน",
     usedAt: "สินเชื่อ / ผ่อนชำระ", provider: "openai", kind: "ai_ocr",
     offBehavior: "อัปใบเสร็จได้ตามปกติ แต่ต้องกรอกเอง", costHint: "GPT ~0.02 บาท/รูป · Cloudflare ฟรีตามโควตา", files: ["app/api/loan-payment/read-receipt/route.ts"], providerChoices: OCR_CHOICES },
+  { key: "ai.loan_schedule_ocr", th: "อ่านตารางผ่อนจากรูป (AI)", en: "Loan schedule reader", group: "การเงิน",
+    usedAt: "หน้าหนี้ / สัญญาเงินกู้ — ปุ่ม นำเข้าตารางผ่อนจากรูป/ไฟล์", provider: "openai", kind: "ai_chat",
+    offBehavior: "นำเข้าจาก Excel / วางตารางได้ตามปกติ แต่อ่านรูปไม่ได้", costHint: "GPT ~0.05 บาท/รูป", files: ["app/api/loan-schedule/read-image/route.ts"] },
   // ── อื่น ๆ
   { key: "ai.change_request", modelTier: "main", th: "เรียบเรียงคำขอแก้แอป", en: "Polish app change requests", group: "อื่น ๆ",
     usedAt: "กล่อง \"ขอเพิ่ม\" ในหน้าจัดการ Discord / LINE — ปุ่ม \"ให้ AI เรียบเรียง\"", provider: "openai", kind: "ai_chat", offBehavior: GPT_OFF, costHint: GPT_COST,

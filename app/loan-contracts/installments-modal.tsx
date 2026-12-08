@@ -25,7 +25,8 @@ import { DateInput } from "@/components/date-input";
 import { apiFetch } from "@/lib/api";
 import { formatAmount } from "@/lib/money";
 import { formatDate } from "@/lib/date";
-import { parsePastedTable, dropHeaderRow, parseNumberCell, parseDateCell, isDateCell } from "@/lib/paste-table";
+import { parsePastedTable } from "@/lib/paste-table";
+import { parseScheduleGrid } from "@/lib/loan-schedule-import";
 
 /** แถวในตาราง — ใช้ทั้งโหมดดูและโหมดแก้ (ยอดเก็บเป็น string เพื่อให้พิมพ์ได้ลื่น) */
 type Row = {
@@ -53,25 +54,17 @@ const money = (v: number) => v ? <span className="tabular-nums">{formatAmount(v)
 const inputCls = "w-full h-8 px-2 text-sm text-right tabular-nums border border-slate-200 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500";
 const btnSm = "h-8 px-3 text-xs font-medium rounded-lg border transition-colors disabled:opacity-40";
 
-/** แปลงตารางที่วางมาจาก Excel → งวดผ่อน (คอลัมน์: [งวดที่] วันครบกำหนด เงินต้น ดอกเบี้ย) */
+/** แปลงตารางที่วางมาจาก Excel → งวดผ่อน (ตัวอ่านกลาง lib/loan-schedule-import ตัวเดียวกับป๊อปนำเข้า) */
 function parseSchedulePaste(text: string): { rows: Row[]; bad: number } {
-  const grid = dropHeaderRow(parsePastedTable(text), /งวด|วันที่|ครบกำหนด|เงินต้น|ดอกเบี้ย|date|principal|interest/i);
-  const rows: Row[] = [];
-  let bad = 0;
-  grid.forEach((cells, i) => {
-    // มีคอลัมน์ "งวดที่" นำหน้าไหม → ดูว่าช่องแรกไม่ใช่วันที่ แต่ช่องที่สองเป็นวันที่
-    const o = !isDateCell(cells[0]) && isDateCell(cells[1]) ? 1 : 0;
-    const due = parseDateCell(cells[o]);
-    if (!due) { bad++; return; }
-    rows.push({
-      key: `paste-${i}`,
-      id: null,
-      due_date: due,
-      principal: String(parseNumberCell(cells[o + 1])),
-      interest: String(parseNumberCell(cells[o + 2])),
-      fee: 0, penalty: 0, paid: 0, status: "unpaid",
-    });
-  });
+  const { rows: got, bad } = parseScheduleGrid(parsePastedTable(text));
+  const rows: Row[] = got.map((r, i) => ({
+    key: `paste-${i}`,
+    id: null,
+    due_date: r.due_date,
+    principal: String(r.principal),
+    interest: String(r.interest),
+    fee: 0, penalty: 0, paid: 0, status: "unpaid",
+  }));
   return { rows, bad };
 }
 
