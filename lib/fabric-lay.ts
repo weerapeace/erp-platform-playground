@@ -158,6 +158,8 @@ export type LayItem = {
   rot: number;
   flip: boolean;
   note?: string;
+  /** ล็อกชิ้น = ลาก/หมุน/พลิก/เอาออกไม่ได้จนกว่าจะปลดล็อก */
+  locked?: boolean;
 };
 export type LaySettings = { showAllow?: boolean; snap?: number };
 export type LayCheck = { a: Pt; b: Pt; real: number };
@@ -330,6 +332,7 @@ export function cleanItems(raw: unknown, bags: LayBag[]): Clean<LayItem[]> {
     if (x == null || y == null || Math.abs(x) > 2000 || Math.abs(y) > 2000) return { ok: false, error: "ตำแหน่งชิ้นไม่ถูกต้อง" };
     const it: LayItem = { id, bag, piece, copy: Math.max(0, Math.min(MAX_COUNT - 1, Math.round(fin(o.copy) ?? 0))), x: r2(x), y: r2(y), rot: normRot(fin(o.rot) ?? 0), flip: o.flip === true };
     const note = str(o.note, 300); if (note) it.note = note;
+    if (o.locked === true) it.locked = true;
     out.push(it);
   }
   return { ok: true, value: out };
