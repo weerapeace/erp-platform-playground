@@ -117,18 +117,21 @@ describe("ค่าตั้งทีวี — ธีมต่อแผนก /
 });
 
 import { cleanAnnounceStyle, announceRuns, marqueeSeconds, cleanTvLive, DEFAULT_ANNOUNCE_STYLE } from "@/lib/tv-dashboard";
-import { announceColors, announceEnterCss } from "@/lib/tv-theme-pal";
+import { announceColors, announceEnterCss, announceLoopCss } from "@/lib/tv-theme-pal";
 
 describe("แถบประกาศขึ้นทีวี — ธีม/แอนิเมชัน/ตัววิ่ง", () => {
   const look = lookFlags({ ...DEFAULT_TV_LOOK, theme: "neon" });
   it("ค่าตั้งต้น = หน้าตาเดิม (แถบส้ม · ไม่มีแอนิเมชันเข้า)", () => {
-    expect(DEFAULT_ANNOUNCE_STYLE).toEqual({ theme: "original", enter: "none", marquee: true, speed: "normal" });
+    expect(DEFAULT_ANNOUNCE_STYLE).toEqual({ theme: "original", enter: "none", loop: "marquee", speed: "normal", calmAfter: 0 });
     expect(announceColors("original", look).bg).toBe("#b45309");
     expect(announceEnterCss("none", "bottom", true)).toBeUndefined();
   });
   it("ทำความสะอาดค่า · ธีมไม่รู้จัก → แบบเดิม", () => {
     expect(cleanAnnounceStyle({ theme: "pandora", enter: "spin", marquee: "yes", speed: "warp" })).toEqual(DEFAULT_ANNOUNCE_STYLE);
-    expect(cleanAnnounceStyle({ theme: "vintage", enter: "bounce", marquee: false, speed: "fast" })).toEqual({ theme: "vintage", enter: "bounce", marquee: false, speed: "fast" });
+    expect(cleanAnnounceStyle({ theme: "vintage", enter: "bounce", marquee: false, speed: "fast" })).toEqual({ theme: "vintage", enter: "bounce", loop: "none", speed: "fast", calmAfter: 0 });
+    // ค่าใหม่ (ดีไซน์ 2026-12-08): ระหว่างค้างจอ 1 แบบ + ความแรง
+    expect(cleanAnnounceStyle({ theme: "neon", enter: "fade", loop: "glow", speed: "calm", calmAfter: 30 })).toEqual({ theme: "neon", enter: "fade", loop: "glow", speed: "calm", calmAfter: 30 });
+    expect(cleanAnnounceStyle({ loop: "spin", calmAfter: -5 })).toMatchObject({ loop: "marquee", calmAfter: -1 });
     expect(cleanAnnounceStyle(null)).toBeNull();
     expect(cleanTvLive({ announce: null, soundTest: null, announceStyle: { theme: "follow" } }).announceStyle?.theme).toBe("follow");
   });
@@ -137,7 +140,8 @@ describe("แถบประกาศขึ้นทีวี — ธีม/แ�
     expect(announceRuns(DEFAULT_ANNOUNCE_STYLE, short, true)).toBe(false);
     expect(announceRuns(DEFAULT_ANNOUNCE_STYLE, "x".repeat(61), true)).toBe(true);
     expect(announceRuns({ ...DEFAULT_ANNOUNCE_STYLE, theme: "neon" }, short, true)).toBe(true);
-    expect(announceRuns({ ...DEFAULT_ANNOUNCE_STYLE, theme: "neon", marquee: false }, short, true)).toBe(false);
+    expect(announceRuns({ ...DEFAULT_ANNOUNCE_STYLE, theme: "neon", loop: "none" }, short, true)).toBe(false);
+    expect(announceRuns({ ...DEFAULT_ANNOUNCE_STYLE, theme: "neon", loop: "blink" }, short, true)).toBe(false);
     expect(announceRuns({ ...DEFAULT_ANNOUNCE_STYLE, theme: "neon" }, short, false)).toBe(false);
   });
   it("ความเร็ว: ช้า > ปานกลาง > เร็ว", () => {
@@ -150,5 +154,14 @@ describe("แถบประกาศขึ้นทีวี — ธีม/แ�
     expect(announceEnterCss("slide", "top", true)).toContain("tvAnnDown");
     expect(announceEnterCss("slide", "bottom", true)).toContain("tvAnnUp");
     expect(announceEnterCss("zoom", "top", false)).toBeUndefined();
+  });
+  it("ระหว่างค้างจอ: กะพริบ/เต้น/เรือง/สั่น · ความแรงจำกัดรอบ · ตัววิ่ง/ไม่มี/ไม่ทำซ้ำ/ปิดแอนิเมชัน = ไม่มี", () => {
+    expect(announceLoopCss("blink", 0, true)).toContain("tvAnnBlink");
+    expect(announceLoopCss("glow", 0, true)).toContain("infinite");
+    expect(announceLoopCss("pulse", 18, true)).toMatch(/ 10$/);
+    expect(announceLoopCss("marquee", 0, true)).toBeUndefined();
+    expect(announceLoopCss("none", 0, true)).toBeUndefined();
+    expect(announceLoopCss("shake", -1, true)).toBeUndefined();
+    expect(announceLoopCss("shake", 0, false)).toBeUndefined();
   });
 });

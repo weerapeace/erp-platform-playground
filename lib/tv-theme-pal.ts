@@ -6,7 +6,7 @@
  */
 import type { CSSProperties } from "react";
 import type { StatusTone } from "@/lib/dept-status";
-import type { TvAnnEnter, TvAnnTheme, TvColor, TvLookFlags } from "@/lib/tv-dashboard";
+import type { TvAnnEnter, TvAnnLoop, TvAnnTheme, TvColor, TvLookFlags } from "@/lib/tv-dashboard";
 import {
   effectiveCard, headColorOf, isLegacyTheme, mixHex, readableOn, rgba, seedOf, themeFontFamily, TV_THEMES,
   type TvCustomTheme, type TvDeco, type TvThemeImage, type TvThemeKey, type TvThemeSeed,
@@ -180,5 +180,17 @@ export function announceEnterCss(enter: TvAnnEnter, at: "top" | "bottom", motion
   if (!motion || enter === "none") return undefined;
   return { slide: at === "top" ? "tvAnnDown .6s ease-out both" : "tvAnnUp .6s ease-out both", zoom: "tvAnnZoom .55s ease-out both", bounce: "tvAnnBounce .9s ease-out both", fade: "tvAnnFade .8s ease-out both" }[enter];
 }
-/** keyframes ของแถบประกาศ (transform/opacity เท่านั้น — กล่องทีวีเก่า) */
-export const TV_ANN_KEYFRAMES = "@keyframes tvAnnDown{from{transform:translateY(-110%);opacity:0}to{transform:translateY(0);opacity:1}}@keyframes tvAnnUp{from{transform:translateY(110%);opacity:0}to{transform:translateY(0);opacity:1}}@keyframes tvAnnZoom{from{transform:scale(.6);opacity:0}to{transform:scale(1);opacity:1}}@keyframes tvAnnBounce{0%{transform:translateY(-60%);opacity:0}55%{transform:translateY(12%);opacity:1}75%{transform:translateY(-5%)}100%{transform:translateY(0)}}@keyframes tvAnnFade{from{opacity:0}to{opacity:1}}";
+/** ระหว่างค้างจอ (ดีไซน์ LV.tv: lpBlink/lpPulse/lpGlow/lpShake · 1.8 วิ/รอบ เริ่มหลังท่าเข้า .8 วิ)
+ *  calmAfter: 0 = ทำตลอด · N = ทำ N วิแรกแล้วหยุด · -1 = ไม่ทำเลย · marquee/none = ไม่มีท่าค้าง (ตัวหนังสือวิ่งแยกใน Ticker)
+ *  ระยะสั่น/เรืองแสง ×2 จากดีไซน์ เพราะจอทีวีกว้าง 1920 (ตัวอย่างในดีไซน์กว้างราว 960) */
+export function announceLoopCss(loop: TvAnnLoop, calmAfter: number, motion: boolean): string | undefined {
+  if (!motion || calmAfter < 0 || loop === "marquee" || loop === "none") return undefined;
+  const name = { blink: "tvAnnBlink", pulse: "tvAnnPulse", glow: "tvAnnGlow", shake: "tvAnnShake" }[loop];
+  const count = calmAfter > 0 ? Math.max(1, Math.round(calmAfter / 1.8)) : "infinite";
+  return `${name} 1.8s ease-in-out .8s ${count}`;
+}
+/** รวมท่าเข้า + ท่าค้าง เป็นค่า CSS animation เดียว */
+export const joinAnim = (...a: (string | undefined)[]): string | undefined => a.filter(Boolean).join(",") || undefined;
+/** keyframes ของแถบประกาศ (transform/opacity — กล่องทีวีเก่า · ยกเว้น "เรืองแสง" ใช้ filter) */
+export const TV_ANN_KEYFRAMES = "@keyframes tvAnnDown{from{transform:translateY(-110%);opacity:0}to{transform:translateY(0);opacity:1}}@keyframes tvAnnUp{from{transform:translateY(110%);opacity:0}to{transform:translateY(0);opacity:1}}@keyframes tvAnnZoom{from{transform:scale(.6);opacity:0}to{transform:scale(1);opacity:1}}@keyframes tvAnnBounce{0%{transform:translateY(-60%);opacity:0}55%{transform:translateY(12%);opacity:1}75%{transform:translateY(-5%)}100%{transform:translateY(0)}}@keyframes tvAnnFade{from{opacity:0}to{opacity:1}}"
+  + "@keyframes tvAnnBlink{50%{opacity:.45}}@keyframes tvAnnPulse{50%{transform:scale(1.03)}}@keyframes tvAnnGlow{50%{filter:brightness(1.25) drop-shadow(0 0 20px rgba(250,204,21,.9))}}@keyframes tvAnnShake{0%,90%,100%{transform:none}93%{transform:translateX(-8px)}96%{transform:translateX(8px)}}";
