@@ -1,10 +1,11 @@
 "use client";
 /** ✂️ ภาพย่อชิ้นแบบ — เส้นตัด (เทา) + เส้นเย็บ (สี) + รูปอ้างอิงของชิ้น (ถ้ามี) · ขนาดตามสัดส่วนจริง */
-import { pieceLocal, type LayPiece } from "@/lib/fabric-lay";
+import { pieceLocal, polyBoxOf, type LayPiece } from "@/lib/fabric-lay";
 import { polyD } from "@/lib/pattern-shape";
 import { imgUrl } from "./shared";
 
-export function PieceThumb({ piece, size = 56, color = "#4f46e5" }: { piece: LayPiece; size?: number; color?: string }) {
+/** centerLine = เส้นกลางสีแดง (ตารางชิ้นหน้าแบบตัด · ชิ้นที่ไม่มีเส้นพับ/เส้นในของตัวเอง) */
+export function PieceThumb({ piece, size = 56, color = "#4f46e5", centerLine }: { piece: LayPiece; size?: number; color?: string; centerLine?: boolean }) {
   const L = pieceLocal(piece, true);
   const pad = Math.max(L.w, L.h) * 0.06;
   const sw = Math.max(L.w, L.h) / 60;
@@ -19,6 +20,7 @@ export function PieceThumb({ piece, size = 56, color = "#4f46e5" }: { piece: Lay
       <path d={polyD(L.cut)} fill={ref ? "none" : `${color}14`} stroke="#94a3b8" strokeWidth={sw} strokeDasharray={piece.allow ? `${sw * 3} ${sw * 2}` : undefined} />
       <path d={polyD(L.sew)} fill="none" stroke={color} strokeWidth={sw * 1.4} />
       {L.holes.map((h, i) => <path key={i} d={polyD(h)} fill="#fff" stroke={color} strokeWidth={sw} />)}
+      {centerLine && !L.inner.length && (() => { const b = polyBoxOf(L.sew); return <line x1={b.x + b.w / 2} y1={b.y} x2={b.x + b.w / 2} y2={b.y + b.h} stroke="#ef4444" strokeWidth={sw} />; })()}
       {L.inner.map((ln, i) => <polyline key={`i${i}`} points={ln.map((q) => q.join(",")).join(" ")} fill="none" stroke="#dc2626" strokeWidth={sw} />)}
     </svg>
   );

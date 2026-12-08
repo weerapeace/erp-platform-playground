@@ -5,6 +5,8 @@
  *   เพิ่มชิ้น: สี่เหลี่ยม (ใส่ขนาด) · โยนไฟล์ SVG/DXF (รูปทรงจริง · lib/pattern-shape + lib/pattern-dxf-import) · รูป PNG/JPG (เป็นรูปอ้างอิง + ใส่ขนาด)
  *            · ดึงจากสตูดิโอแพทเทิร์น (/api/pattern-projects — ชิ้น/จำนวน/เผื่อเย็บตามแพทเทิร์น)
  *   แก้ได้ทุกช่อง · ย้อนกลับ/ทำซ้ำ (Ctrl+Z / Ctrl+Y) · บันทึก (Ctrl+S) · ออกโดยไม่บันทึก = เตือน
+ *   ดีไซน์ใหม่ 2026-12-08 (รูป 5): ซ้าย = จิ้มหมุดบนรูปกระเป๋า (bag-views) · ขวา = ชื่อ + "+ เพิ่มโน้ต" · สีอะไหล่ค่าเริ่มต้น = เงิน
+ *     · ตาราง 10 คอลัมน์: ชิ้น · ส่วนของกระเป๋า (เลือก/พิมพ์เอง) · รหัส A/B/C + โน้ต · วางบนผ้า (สวิตช์) · ขนาด · จำนวน · คู่ · เผื่อเย็บ · ทำจาก (ผ้าลาย / กลุ่มวัสดุ ▾) · คัดลอก/ลบ
  */
 import { useSaveShortcut } from "@/components/save-bar/use-save-shortcut";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -15,21 +17,24 @@ import { Icon } from "@/components/icon";
 import { ERPModal } from "@/components/modal";
 import { ErrorState, LoadingState } from "@/components/state-views";
 import {
-  LAY_PARTS, MAX_COUNT, guessPartFromName, pieceCodes, withAutoNames, viewsOf, type BagView, type LayGroup, type LayHardware, MAX_PIECES, MAX_SIZES, newId, piecesOfSize, rectShape, scalePiece, sizeTabs,
+  HARDWARE_PRESETS, LAY_PARTS, MAX_COUNT, MAX_GROUPS, guessPartFromName, letterOf, partLabel, pieceCodes, withAutoNames, viewsOf, type BagView, type LayGroup, type LayHardware, MAX_PIECES, MAX_SIZES, newId, piecesOfSize, rectShape, scalePiece, sizeTabs,
   type LayPart, type LayPiece, type LaySize,
 } from "@/lib/fabric-lay";
 import { cleanShape, fitShape, normalizeShape, shapeBox, type Shape } from "@/lib/pattern-shape";
 import { PieceThumb } from "./piece-thumb";
 import { IMPORT_EXTS, PatternImportModal } from "./import-modal";
 import { useAsk } from "./ask-modal";
-import { BagViewsEditor, CalloutPreview } from "./bag-views";
-import { FillEditor, GroupManager, HardwareEditor } from "./fill-editor";
-import { SelectModeBar, useSelectMode } from "@/components/select-mode";
+import { BagViewsEditor } from "./bag-views";
+import { FillCapsules, GroupManager, HardwareEditor } from "./fill-editor";
+import { Popover } from "@/components/popover";
+import { ToggleSwitch } from "@/components/toggle-switch";
 import { RecordFilesField, uploadRecordFile } from "@/components/record-files";
 import { API, HOME, api, shrinkToJpeg, studioThumbUrl, uploadImage, useLeaveGuard, type Pattern } from "./shared";
 
 type Doc = { name: string; note: string; bag_views: BagView[]; pieces: LayPiece[]; sizes: LaySize[]; hardware: LayHardware | null; groups: LayGroup[] };
 const r1 = (n: number) => Math.round(n * 10) / 10;
+/** สีอะไหล่ค่าเริ่มต้น = เงิน (ดีไซน์ 2026-12-08) — แบบตัดที่ยังไม่ตั้ง โชว์เป็นเงิน · บันทึกครั้งถัดไปเก็บเป็นเงิน */
+const SILVER: LayHardware = HARDWARE_PRESETS.find((h) => h.en === "silver") ?? HARDWARE_PRESETS[0];
 const key = (d: Doc) => JSON.stringify(d);
 
 export function PatternEditor({ id }: { id: string }) {
@@ -48,16 +53,16 @@ export function PatternEditor({ id }: { id: string }) {
   const [cur, setCur] = useState("");          // ไซส์ที่เปิดอยู่ (key)
   const [ask, askNode] = useAsk();
   const [viewKey, setViewKey] = useState("");
-  const [picked, setPicked] = useState<Set<string>>(new Set());
-  const [filesTick, setFilesTick] = useState(0);   // เก็บไฟล์ต้นฉบับแล้ว → โหลดกล่องไฟล์ใหม่   // ติ๊กหลายชิ้น (ตั้งพร้อมกัน)   // รูปด้านที่เปิดอยู่ (ลูกศรสดใช้ด้านเดียวกัน)             // ป๊อปถามค่า (ของกลาง ERPModal — แทน window.prompt)
+  const [filesTick, setFilesTick] = useState(0);   // เก็บไฟล์ต้นฉบับแล้ว → โหลดกล่องไฟล์ใหม่
+  const [noteOpen, setNoteOpen] = useState(false); // "+ เพิ่มโน้ต" ของแบบตัด (มีโน้ตอยู่แล้ว = เปิดไว้)
   const [, force] = useState(0);
 
   const load = useCallback(async () => {
     setErr(null);
     try {
       const p = await api<Pattern>(`${API}/patterns/${id}`);
-      const d: Doc = migrateGroups({ name: p.name, note: p.note ?? "", bag_views: viewsOf(p), pieces: p.pieces ?? [], sizes: p.sizes ?? [], hardware: p.defaults?.hardware ?? null, groups: p.defaults?.groups ?? [] });
-      setRow(p); setDoc(d); setSaved(key(d)); past.current = []; future.current = [];
+      const d: Doc = migrateGroups({ name: p.name, note: p.note ?? "", bag_views: viewsOf(p), pieces: p.pieces ?? [], sizes: p.sizes ?? [], hardware: p.defaults?.hardware ?? SILVER, groups: p.defaults?.groups ?? [] });
+      setRow(p); setDoc(d); setSaved(key(d)); past.current = []; future.current = []; setNoteOpen(!!d.note.trim());
       setCur((c) => (sizeTabs(d.sizes).some((s) => s.key === c) ? c : sizeTabs(d.sizes)[0].key));
     } catch (e) { setErr(e instanceof Error ? e.message : "โหลดไม่สำเร็จ"); }
   }, [id]);
@@ -85,15 +90,6 @@ export function PatternEditor({ id }: { id: string }) {
     toast.action(`เพิ่ม ${add.length} ชิ้นเข้าไซส์ ${curLabel} แล้ว${add.length < ps.length ? ` (เต็มเพดาน ตัด ${ps.length - add.length} ชิ้น)` : ""}`, "ย้อนกลับ", () => keyRef.current.undo());
   };
   const removePiece = (p: LayPiece) => { apply((d) => ({ ...d, pieces: d.pieces.filter((x) => x.id !== p.id) })); toast.undo(`ลบชิ้น ${p.name} แล้ว`, () => keyRef.current.undo()); };
-  /** เลื่อนชิ้นขึ้น/ลง ภายในไซส์เดียวกัน */
-  const move = (pid: string, dir: -1 | 1) => apply((d) => {
-    const mine = piecesOfSize(d.pieces, cur);
-    const i = mine.findIndex((p) => p.id === pid), j = i + dir;
-    if (i < 0 || j < 0 || j >= mine.length) return d;
-    const ps = [...d.pieces], a = ps.indexOf(mine[i]), b = ps.indexOf(mine[j]);
-    [ps[a], ps[b]] = [ps[b], ps[a]];
-    return { ...d, pieces: ps };
-  });
 
   // ── ไซส์ ──
   const tabs = sizeTabs(doc?.sizes);
@@ -225,7 +221,6 @@ export function PatternEditor({ id }: { id: string }) {
     finally { setBusy(null); }
   };
 
-  const sm = useSelectMode({ order: doc ? piecesOfSize(doc.pieces, cur).map((p) => p.id) : [], selected: picked, onChange: setPicked, enabled: canEdit });   // ติ๊กหลายชิ้น (ต้องอยู่ก่อน return)
   if (err) return <div className="p-6"><ErrorState title={err} onRetry={() => void load()} /></div>;
   if (!doc || !row) return <div className="p-6"><LoadingState /></div>;
   const ro = !canEdit;
@@ -238,111 +233,123 @@ export function PatternEditor({ id }: { id: string }) {
     apply((d) => ({ ...d, groups: d.groups.filter((x) => x.key !== key), pieces: d.pieces.map((p) => (p.fill?.kind === "group" && p.fill.group === key ? { ...p, fill: undefined } : p)) }));
     toast.undo(`ลบกลุ่ม ${g.name} แล้ว — ชิ้นในกลุ่มกลับเป็นผ้าลาย`, () => keyRef.current.undo());
   };
-  /** ตั้งหลายชิ้นพร้อมกัน (แบบ B) */
-  const bulk = (patch: (p: LayPiece) => Partial<LayPiece>, msg: string) => {
-    const ids = picked; if (!ids.size) return;
-    apply((d) => ({ ...d, pieces: d.pieces.map((p) => (ids.has(p.id) ? { ...p, ...patch(p) } : p)) }));
-    toast.action(`${msg} ${ids.size} ชิ้นแล้ว`, "ย้อนกลับ", () => keyRef.current.undo());
+  /** "+ เพิ่มกลุ่มใหม่" จากช่องทำจาก: ตั้งชื่อ → สร้างกลุ่ม (สีดำ ไปแก้สี/วัตถุดิบในกล่องกลุ่มวัสดุ) + ใส่ชิ้นนี้เข้ากลุ่ม ในขั้นเดียว */
+  const newGroupFor = async (pid: string) => {
+    if (doc.groups.length >= MAX_GROUPS) { toast.warning(`กลุ่มวัสดุได้ไม่เกิน ${MAX_GROUPS} กลุ่ม`); return; }
+    const r = await ask({ title: "เพิ่มกลุ่มวัสดุใหม่", description: "ตั้งสี + วัตถุดิบของกลุ่มได้ในกล่อง “กลุ่มวัสดุ (สีพื้น)”", okLabel: "เพิ่มกลุ่ม",
+      fields: [{ key: "name", label: "ชื่อกลุ่ม", type: "text", value: "", list: ["หนังหลัก", "หนังรอง", "ซับใน"] }],
+      validate: (v) => (doc.groups.some((g) => g.name.toLowerCase() === v.name.trim().toLowerCase()) ? `มีกลุ่ม "${v.name}" อยู่แล้ว` : null) });
+    const name = r?.name.trim().slice(0, 40); if (!name) return;
+    const g: LayGroup = { key: newId("g"), name, color: "#1f1f1f", th: "ดำ", en: "black" };
+    apply((d) => ({ ...d, groups: [...d.groups, g], pieces: d.pieces.map((p) => (p.id === pid ? { ...p, fill: { kind: "group" as const, group: g.key } } : p)) }));
+    toast.action(`เพิ่มกลุ่ม ${name} แล้ว — ตั้งสี/วัตถุดิบในกล่องกลุ่มวัสดุ`, "ย้อนกลับ", () => keyRef.current.undo());
   };
+  /** คัดลอกชิ้น → วางต่อท้ายชิ้นเดิม (ไซส์เดียวกัน) */
+  const dupPiece = (p: LayPiece) => {
+    if (doc.pieces.length >= MAX_PIECES) { toast.warning(`แบบตัด 1 แบบมีได้ไม่เกิน ${MAX_PIECES} ชิ้น (ทุกไซส์รวมกัน)`); return; }
+    const copy: LayPiece = { ...p, id: newId("p"), name: p.name ? `${p.name} (สำเนา)`.slice(0, 80) : "" };
+    apply((d) => { const ps = [...d.pieces]; ps.splice(ps.findIndex((x) => x.id === p.id) + 1, 0, copy); return { ...d, pieces: ps }; });
+    toast.action(`คัดลอกชิ้น ${p.name || codes.get(p.id) || ""} แล้ว`, "ย้อนกลับ", () => keyRef.current.undo());
+  };
+  const th = "whitespace-nowrap border-b border-slate-200 bg-slate-50 px-3 py-2.5 text-left text-xs font-semibold text-slate-600";
+  const sheetHref = row.design_sheet_id ? `/master/design-sheets?open=${row.design_sheet_id}` : null;
 
   return (
-    <div className="mx-auto max-w-6xl space-y-4 p-4 md:p-6">
-      <div className="flex flex-wrap items-center gap-2">
-        <Link href={`${HOME}?tab=patterns`} className="inline-flex h-9 items-center gap-1 rounded-lg px-2 text-sm text-slate-600 hover:bg-slate-100"><Icon value="i:arrow-left" /> แบบตัดทั้งหมด</Link>
+    <div className="min-h-full bg-white">
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-3 py-2 md:px-5">
+        <Link href={`${HOME}?tab=patterns`} className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2 text-sm text-slate-700 hover:bg-slate-100"><Icon value="i:arrow-left" /> แบบตัดทั้งหมด</Link>
         <span className="font-mono text-xs text-slate-500">{row.code}</span>
-        {row.parent_code && <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs">{row.parent_code}</span>}
-        {row.design_sheet_code && <span className="text-xs text-violet-700">ใบงาน {row.design_sheet_code}</span>}
+        {row.design_sheet_code && (sheetHref
+          ? <Link href={sheetHref} className="text-sm text-violet-700 hover:underline">ใบงาน {row.design_sheet_code}</Link>
+          : <span className="text-sm text-violet-700">ใบงาน {row.design_sheet_code}</span>)}
         <span className="flex-1" />
         {canEdit && <>
-          <button type="button" onClick={undo} disabled={!past.current.length} title="ย้อนกลับ (Ctrl+Z)" className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 disabled:opacity-30"><Icon name="arrow-back-up" /></button>
-          <button type="button" onClick={redo} disabled={!future.current.length} title="ทำซ้ำ (Ctrl+Y)" className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 disabled:opacity-30"><Icon name="arrow-forward-up" /></button>
-          <button type="button" onClick={() => void save()} disabled={!dirty || !!busy} className="h-9 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-40">{busy ?? (dirty ? "บันทึก (Ctrl+S)" : "บันทึกแล้ว")}</button>
+          <button type="button" onClick={undo} disabled={!past.current.length} title="ย้อนกลับ (Ctrl+Z)" aria-label="ย้อนกลับ" className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 disabled:opacity-30"><Icon name="arrow-back-up" /></button>
+          <button type="button" onClick={redo} disabled={!future.current.length} title="ทำซ้ำ (Ctrl+Y)" aria-label="ทำซ้ำ" className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 disabled:opacity-30"><Icon name="arrow-forward-up" /></button>
+          <button type="button" onClick={() => void save()} disabled={!dirty || !!busy} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-60"><Icon name="check" /> {busy ?? (dirty ? "บันทึก (Ctrl+S)" : "บันทึกแล้ว")}</button>
         </>}
       </div>
 
-      <div className="grid gap-4 md:grid-cols-[300px_minmax(0,1fr)]">
-        <div className="space-y-1">
+      <div className="grid gap-5 p-3 md:grid-cols-[300px_minmax(0,1fr)] md:p-5">
+        <div>
           <BagViewsEditor views={doc.bag_views} pieces={shownNamed} ro={ro} cur={viewKey} setCur={setViewKey} ask={ask} upload={uploadBag} onToast={(m) => toast.info(m)}
             onChange={(v, msg) => { apply((d) => ({ ...d, bag_views: v })); if (msg) toast.action(msg, "ย้อนกลับ", () => keyRef.current.undo()); }} />
-          <p className="text-[11px] text-slate-500">รูปแต่ละด้าน + หมุด ไปอยู่ใน JPEG ให้ AI — บอกว่าชิ้นไหนอยู่ตรงไหนของกระเป๋า (ไซส์ {curLabel})</p>
         </div>
-        <div className="space-y-3">
-          <label className="block"><span className="text-xs text-slate-500">ชื่อแบบตัด</span>
-            <input disabled={ro} value={doc.name} onChange={(e) => apply((d) => ({ ...d, name: e.target.value }))} className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-2 text-sm font-medium" /></label>
-          <label className="block"><span className="text-xs text-slate-500">โน้ต (เช่น วิธีเย็บ / ทิศลาย)</span>
-            <textarea disabled={ro} value={doc.note} onChange={(e) => apply((d) => ({ ...d, note: e.target.value }))} rows={2} className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1 text-sm" /></label>
+
+        <div className="min-w-0 space-y-3">
+          <div>
+            <span className="text-xs text-slate-500">ชื่อแบบตัด</span>
+            <div className="mt-1 flex gap-2">
+              <input disabled={ro} value={doc.name} onChange={(e) => apply((d) => ({ ...d, name: e.target.value }))} aria-label="ชื่อแบบตัด" className="h-10 min-w-0 flex-1 rounded-lg border border-slate-300 px-3 text-sm font-medium" />
+              {!ro && (
+                <button type="button" onClick={() => setNoteOpen((v) => !v)} className="inline-flex h-10 shrink-0 items-center gap-1 rounded-lg border border-dashed border-slate-300 px-3 text-sm text-slate-600 hover:bg-slate-50">
+                  <Icon name="plus" /> {noteOpen ? "ปิดโน้ต" : "เพิ่มโน้ต"}
+                </button>
+              )}
+            </div>
+            {(noteOpen || (ro && doc.note)) && (
+              <label className="mt-2 block"><span className="text-xs text-slate-500">โน้ต (เช่น วิธีเย็บ / ทิศลาย)</span>
+                <textarea disabled={ro} value={doc.note} onChange={(e) => apply((d) => ({ ...d, note: e.target.value }))} rows={2} placeholder="พิมพ์โน้ตที่นี่…" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label>
+            )}
+          </div>
           {canEdit && (
             <div className="flex flex-wrap gap-2">
-              <button type="button" onClick={() => void addRect()} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm hover:bg-slate-50"><Icon value="i:square" /> ชิ้นสี่เหลี่ยม</button>
-              <button type="button" onClick={() => fileRef.current?.click()} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm hover:bg-slate-50"><Icon name="upload" /> โยนไฟล์ (AI · PDF · DXF/CLO3D · SVG · PNG)</button>
-              <button type="button" onClick={() => setStudio(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-indigo-50 px-3 text-sm font-medium text-indigo-700 hover:bg-indigo-100"><Icon value="i:shopping-bag" /> ดึงจากสตูดิโอแพทเทิร์น</button>
+              <button type="button" onClick={() => void addRect()} className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-sm hover:bg-slate-50"><Icon value="i:square" /> ชิ้นสี่เหลี่ยม</button>
+              <button type="button" onClick={() => fileRef.current?.click()} className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-sm hover:bg-slate-50"><Icon name="upload" /> โยนไฟล์ (AI · PDF · DXF/CLO3D · SVG · PNG)</button>
+              <button type="button" onClick={() => setStudio(true)} className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 text-sm font-medium text-indigo-700 hover:bg-indigo-100"><Icon value="i:layout-grid" /> ดึงจากสตูดิโอแพทเทิร์น</button>
               <input ref={fileRef} type="file" accept=".ai,.pdf,.dxf,.svg,image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void openFile(f); }} />
             </div>
           )}
-        </div>
-      </div>
 
-      <CalloutPreview view={doc.bag_views.find((v) => v.key === viewKey) ?? doc.bag_views[0] ?? null} pieces={shownNamed} />
+          <div className="rounded-xl border border-dashed border-slate-300 bg-white px-3 py-2">
+            <RecordFilesField entityType="fabric_lay_patterns" entityId={row.id} readonly={ro} title="ไฟล์ต้นฉบับ (ไว้แก้ไข)"
+              description="ไฟล์ที่โยนเข้ามา (AI · PDF · DXF · SVG) เก็บไว้ให้เอง · ดาวน์โหลดไปแก้แล้วโยนใหม่ได้ · ไฟล์ละไม่เกิน 50MB" key={filesTick} />
+          </div>
 
-      <div className="rounded-xl border border-slate-200 bg-white px-3 py-2">
-        <RecordFilesField entityType="fabric_lay_patterns" entityId={row.id} readonly={ro} title="ไฟล์ต้นฉบับ (ไว้แก้ไข)"
-          description="ไฟล์ที่โยนเข้ามา (AI · PDF · DXF · SVG) เก็บไว้ให้เอง · ดาวน์โหลดไปแก้แล้วโยนใหม่ได้ · ไฟล์ละไม่เกิน 50MB" key={filesTick} />
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2">
-        <span className="text-xs font-medium text-slate-600">สีอะไหล่ (ค่าเริ่มต้น)</span>
-        <HardwareEditor value={doc.hardware} ro={ro} onChange={(h) => apply((d) => ({ ...d, hardware: h }))} />
-        <span className="text-[11px] text-slate-400">หัวซิป · ห่วง · ตัวล็อก — แต่ละใบในแผนเปลี่ยนได้</span>
-      </div>
-
-      <div className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2">
-        <div className="flex flex-wrap items-baseline gap-2"><span className="text-xs font-medium text-slate-600">กลุ่มวัสดุ (สีพื้น)</span><span className="text-[11px] text-slate-400">ตั้งสี + วัตถุดิบครั้งเดียว แล้วให้ชิ้นเลือกกลุ่ม · แก้กลุ่ม = ทุกชิ้นในกลุ่มเปลี่ยนตาม · แต่ละใบในแผนเปลี่ยนทั้งกลุ่มได้</span></div>
-        <GroupManager groups={doc.groups} counts={groupCount} ro={ro} onChange={(g) => apply((d) => ({ ...d, groups: g }))} onRemove={removeGroup} />
-      </div>
-
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className="mr-1 text-xs text-slate-500">ไซส์:</span>
-        {tabs.map((s) => {
-          const n = piecesOfSize(doc.pieces, s.key).length, on = s.key === cur;
-          return <button key={s.key || "_"} type="button" onClick={() => setCur(s.key)} onDoubleClick={() => { if (canEdit && on) void renameSize(); }}
-            className={`h-8 rounded-lg border px-3 text-xs ${on ? "border-indigo-300 bg-indigo-50 font-medium text-indigo-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>{s.label} · {n} ชิ้น</button>;
-        })}
-        {canEdit && <>
-          <button type="button" onClick={() => void addSize()} className="inline-flex h-8 items-center gap-1 rounded-lg border border-dashed border-slate-300 px-3 text-xs text-slate-600 hover:bg-slate-50"><Icon name="plus" /> เพิ่มไซส์</button>
-          {tabs.length > 1 && <button type="button" onClick={() => setCopyOpen(true)} className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-3 text-xs text-slate-600 hover:bg-slate-50"><Icon name="copy" /> คัดลอกจากไซส์อื่น</button>}
-          <button type="button" onClick={() => void renameSize()} title="เปลี่ยนชื่อไซส์ (หรือดับเบิลคลิกที่แท็บ)" aria-label="เปลี่ยนชื่อไซส์" className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"><Icon name="pencil" /></button>
-          {tabs.length > 1 && <button type="button" onClick={removeSize} title={`ลบไซส์ ${curLabel}`} aria-label="ลบไซส์" className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-rose-500 hover:bg-rose-50"><Icon name="trash" /></button>}
-        </>}
-      </div>
-
-      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-        <div className="hidden grid-cols-[64px_150px_minmax(0,1fr)_150px_70px_80px_80px_96px] gap-2 border-b border-slate-100 bg-slate-50 px-3 py-2 text-xs text-slate-500 lg:grid">
-          <span /> <span>ส่วนของกระเป๋า</span><span>ชื่อชิ้น / โน้ต</span><span>ขนาดสำเร็จ (ซม.)</span><span>จำนวน</span><span>คู่ซ้าย-ขวา</span><span>เผื่อเย็บ</span><span />
-        </div>
-        {!shown.length && <div className="p-6 text-center text-sm text-slate-500">ไซส์ {curLabel} ยังไม่มีชิ้นแบบ — เพิ่มชิ้นสี่เหลี่ยม · โยนไฟล์{tabs.length > 1 ? " · คัดลอกจากไซส์อื่น" : ""} · หรือดึงจากสตูดิโอแพทเทิร์น</div>}
-        {!ro && sm.mode && (
-          <div className="space-y-1.5 border-b border-slate-100 p-2">
-            <SelectModeBar count={picked.size} total={shown.length} onAll={sm.selectAll} onClear={sm.exit} />
-            <div className="flex flex-wrap items-center gap-1.5 text-xs">
-              <span className="text-slate-500">ตั้ง {picked.size} ชิ้นเป็น:</span>
-              <button type="button" onClick={() => bulk(() => ({ fill: undefined }), "ตั้งเป็นผ้าลาย")} className="h-7 rounded-md border border-slate-200 bg-white px-2 hover:bg-slate-50">ผ้าลาย</button>
-              {doc.groups.map((g) => (
-                <button key={g.key} type="button" onClick={() => bulk(() => ({ fill: { kind: "group", group: g.key } }), `ใส่กลุ่ม ${g.name}`)} className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 hover:bg-slate-50">
-                  <span className="h-3 w-3 rounded-full border border-slate-300" style={{ background: g.color }} />{g.name}
-                </button>
-              ))}
-              <span className="mx-1 h-4 w-px bg-slate-200" />
-              <button type="button" onClick={() => bulk(() => ({ skip: true }), "ติ๊กไม่ต้องวาง")} className="h-7 rounded-md border border-slate-200 bg-white px-2 hover:bg-slate-50">ไม่ต้องวางบนผ้า</button>
-              <button type="button" onClick={() => bulk(() => ({ skip: undefined }), "เอาติ๊กไม่ต้องวางออก")} className="h-7 rounded-md border border-slate-200 bg-white px-2 hover:bg-slate-50">ต้องวาง</button>
+          <div className="grid gap-3 lg:grid-cols-2">
+            <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3">
+              <b className="block text-sm text-slate-800">สีอะไหล่ (ค่าเริ่มต้น)</b>
+              <HardwareEditor value={doc.hardware} ro={ro} onChange={(h) => apply((d) => ({ ...d, hardware: h }))} />
+              <p className="text-[11px] text-slate-500">ค่าเริ่มต้น: เงิน · หัวซิป · ห่วง · ตัวล็อก — แต่ละใบในแผนเปลี่ยนได้</p>
+            </div>
+            <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3">
+              <b className="block text-sm text-slate-800">กลุ่มวัสดุ (สีพื้น)</b>
+              <GroupManager groups={doc.groups} counts={groupCount} ro={ro} onChange={(g) => apply((d) => ({ ...d, groups: g }))} onRemove={removeGroup} />
+              <p className="text-[11px] text-slate-500">แก้กลุ่ม = ทุกชิ้นในกลุ่มเปลี่ยนตาม</p>
             </div>
           </div>
-        )}
-        {shown.map((p, i) => <PieceRow key={p.id} p={p} code={codes.get(p.id) ?? ""} ro={ro} first={i === 0} last={i === shown.length - 1} groups={doc.groups}
-          checked={picked.has(p.id)} onPick={(e) => sm.pick(p.id, e)}
-          onChange={(patch) => setPiece(p.id, patch)} onRemove={() => removePiece(p)} onMove={(d) => move(p.id, d)}
-          onDup={() => addPieces([{ ...p, id: newId("p"), name: `${p.name} (สำเนา)` }])} />)}
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <b className="mr-1 text-sm text-slate-700">ไซส์:</b>
+            {tabs.map((s) => {
+              const n = piecesOfSize(doc.pieces, s.key).length, on = s.key === cur;
+              return <button key={s.key || "_"} type="button" onClick={() => setCur(s.key)} onDoubleClick={() => { if (canEdit && on) void renameSize(); }}
+                className={`h-8 rounded-lg border px-3 text-xs ${on ? "border-indigo-300 bg-indigo-50 font-medium text-indigo-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>{s.label} · {n} ชิ้น</button>;
+            })}
+            {canEdit && <>
+              <button type="button" onClick={() => void addSize()} className="h-8 rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-600 hover:bg-slate-50">+ เพิ่มไซส์</button>
+              {tabs.length > 1 && <button type="button" onClick={() => setCopyOpen(true)} className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-3 text-xs text-slate-600 hover:bg-slate-50"><Icon name="copy" /> คัดลอกจากไซส์อื่น</button>}
+              {tabs.length > 1 && <button type="button" onClick={() => void renameSize()} title="เปลี่ยนชื่อไซส์ (หรือดับเบิลคลิกที่แท็บ)" aria-label="เปลี่ยนชื่อไซส์" className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"><Icon name="pencil" /></button>}
+              {tabs.length > 1 && <button type="button" onClick={removeSize} title={`ลบไซส์ ${curLabel}`} aria-label="ลบไซส์" className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-rose-500 hover:bg-rose-50"><Icon name="trash" /></button>}
+            </>}
+          </div>
+
+          <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+            <table className="w-full min-w-[1180px] border-collapse">
+              <thead><tr>
+                <th className={th}>ชิ้น</th><th className={th}>ส่วนของกระเป๋า</th><th className={th}>รหัสชิ้น / โน้ต</th><th className={th}>วางบนผ้า</th>
+                <th className={th}>ขนาดสำเร็จ (ซม.)</th><th className={th}>จำนวน</th><th className={th}>คู่ซ้าย-ขวา</th><th className={th}>เผื่อเย็บ</th><th className={th}>ทำจาก</th>{!ro && <th className={th}>จัดการ</th>}
+              </tr></thead>
+              <tbody>
+                {shown.map((p, i) => <PieceRow key={p.id} p={p} code={codes.get(p.id) ?? ""} letter={letterOf(i)} ro={ro} groups={doc.groups}
+                  onChange={(patch) => setPiece(p.id, patch)} onRemove={() => removePiece(p)} onDup={() => dupPiece(p)} onNewGroup={() => void newGroupFor(p.id)} />)}
+              </tbody>
+            </table>
+            {!shown.length && <div className="p-6 text-center text-sm text-slate-500">ไซส์ {curLabel} ยังไม่มีชิ้นแบบ — เพิ่มชิ้นสี่เหลี่ยม · โยนไฟล์{tabs.length > 1 ? " · คัดลอกจากไซส์อื่น" : ""} · หรือดึงจากสตูดิโอแพทเทิร์น</div>}
+          </div>
+          <p className="text-xs text-slate-500">ขนาดสำเร็จ = ขนาดหลังเย็บ · เส้นตัดจริง = บวกเผื่อเย็บรอบชิ้น · คู่ซ้าย-ขวา = ชิ้นที่ 2, 4… ถูกพลิกกระจกให้อัตโนมัติตอนวางบนผ้า</p>
+        </div>
       </div>
-      <p className="text-xs text-slate-500">ขนาดสำเร็จ = ขนาดหลังเย็บ · เส้นตัดจริง = บวกเผื่อเย็บรอบชิ้น · คู่ซ้าย-ขวา = ชิ้นที่ 2, 4… ถูกพลิกกระจกให้อัตโนมัติตอนวางบนผ้า</p>
 
       {askNode}
       <PatternImportModal file={importFile} sizeLabel={curLabel} room={MAX_PIECES - doc.pieces.length}
@@ -355,9 +362,39 @@ export function PatternEditor({ id }: { id: string }) {
   );
 }
 
-function PieceRow({ p, code, ro, first, last, groups, checked, onPick, onChange, onRemove, onMove, onDup }: { p: LayPiece; code: string; ro: boolean; first: boolean; last: boolean; groups: LayGroup[]; checked: boolean; onPick: (e: React.MouseEvent) => void; onChange: (patch: Partial<LayPiece>) => void; onRemove: () => void; onMove: (d: -1 | 1) => void; onDup: () => void }) {
+/** ส่วนของกระเป๋า: เลือกจากรายการ (ตั้งประเภท + ชื่อ) หรือพิมพ์ชื่อเอง (ประเภทเดาจากชื่อ · เดาไม่ได้ = ประเภทเดิม) */
+function PartCombo({ p, ro, onChange }: { p: LayPiece; ro: boolean; onChange: (patch: Partial<LayPiece>) => void }) {
+  const typed = (v: string) => {
+    const name = v.slice(0, 80), hit = LAY_PARTS.find((x) => x.th === name.trim());
+    onChange({ name, part: hit?.key ?? (name.trim() ? guessPartFromName(name) ?? p.part : p.part) });
+  };
+  return (
+    <div className="w-44">
+      <div className="flex h-9 items-center rounded-md border border-slate-300 bg-white focus-within:border-indigo-400">
+        <input disabled={ro} value={p.name} onChange={(e) => typed(e.target.value)} placeholder={partLabel(p.part)} aria-label="ส่วนของกระเป๋า" title={`ประเภท: ${partLabel(p.part)}`} className="h-full min-w-0 flex-1 rounded-l-md bg-transparent px-2 text-sm outline-none disabled:text-slate-500" />
+        {!ro && (
+          <Popover align="right" panelClassName="w-48 overflow-auto rounded-lg border border-slate-200 bg-white p-1 shadow-lg"
+            trigger={(toggle) => <button type="button" onClick={toggle} aria-label="เลือกส่วนของกระเป๋า" className="flex h-full w-7 shrink-0 items-center justify-center text-slate-500 hover:text-slate-700"><Icon name="chevron-down" /></button>}>
+            {(close) => (
+              <div className="text-sm">
+                {LAY_PARTS.map((x) => (
+                  <button key={x.key} type="button" onClick={() => { onChange({ part: x.key, name: x.th }); close(); }}
+                    className={`block w-full rounded-md px-2 py-1.5 text-left hover:bg-slate-50 ${p.part === x.key ? "bg-indigo-50 font-medium text-indigo-700" : "text-slate-700"}`}>{x.th}</button>
+                ))}
+              </div>
+            )}
+          </Popover>
+        )}
+      </div>
+      <div className="mt-1 text-[11px] text-slate-400">เลือก หรือพิมพ์ชื่อเอง</div>
+    </div>
+  );
+}
+
+function PieceRow({ p, code, letter, ro, groups, onChange, onRemove, onDup, onNewGroup }: { p: LayPiece; code: string; letter: string; ro: boolean; groups: LayGroup[]; onChange: (patch: Partial<LayPiece>) => void; onRemove: () => void; onDup: () => void; onNewGroup: () => void }) {
   const b = shapeBox(p.shape);
   const [w, setW] = useState(String(r1(b.w))), [h, setH] = useState(String(r1(b.h)));
+  const [noteOpen, setNoteOpen] = useState(!!p.note);
   useEffect(() => { setW(String(r1(b.w))); setH(String(r1(b.h))); }, [b.w, b.h]);
   const commitSize = () => {
     const nw = Number(w), nh = Number(h);
@@ -367,57 +404,68 @@ function PieceRow({ p, code, ro, first, last, groups, checked, onPick, onChange,
     onChange({ shape: fitShape(p.shape, 0, 0, nw, nh), holes: p.holes?.map((hs) => { const hb = shapeBox(hs); return fitShape(hs, (hb.x - b.x) * sx, (hb.y - b.y) * sy, hb.w * sx, hb.h * sy); }),
       ...(p.inner?.length ? { inner: p.inner.map((L) => L.map(([x, y]) => [(x - b.x) * sx, (y - b.y) * sy] as [number, number])) } : {}) });
   };
-  const inp = "h-8 rounded-md border border-slate-200 px-2 text-sm disabled:bg-slate-50";
+  const inp = "h-9 rounded-md border border-slate-300 bg-white px-2 text-sm disabled:bg-slate-50";
+  const td = "border-b border-slate-100 px-3 py-3 align-middle";
+  const forced = p.fill?.kind === "plain" || p.fill?.kind === "group", lay = !forced && !p.skip;
   return (
-    <div className="grid grid-cols-[64px_minmax(0,1fr)] gap-2 border-b border-slate-100 px-3 py-2 last:border-0 lg:grid-cols-[64px_150px_minmax(0,1fr)_150px_70px_80px_80px_96px] lg:items-center">
-      <div className="flex flex-col items-center gap-1">
-        <PieceThumb piece={p} size={56} />
-        <span className="flex items-center gap-1">
-          {!ro && <span onClick={(e) => { e.stopPropagation(); onPick(e); }} className="flex cursor-pointer items-center" title="ติ๊กหลายชิ้นเพื่อตั้งพร้อมกัน (Shift = เลือกเป็นช่วง)"><input type="checkbox" checked={checked} readOnly aria-label={`เลือก ${p.name || code}`} /></span>}
-          <span className="rounded bg-indigo-50 px-1 font-mono text-[11px] font-semibold text-indigo-700" title="รหัสชิ้นอัตโนมัติ (ตามส่วน + ลำดับ)">{code}</span>
-        </span>
-      </div>
-      <div className="grid gap-1.5 sm:grid-cols-2 lg:contents">
-        <select disabled={ro} value={p.part} onChange={(e) => { const part = e.target.value as LayPart; const old = LAY_PARTS.find((x) => x.key === p.part)?.th; onChange({ part, ...(p.name === old ? { name: LAY_PARTS.find((x) => x.key === part)!.th } : {}) }); }} className={inp} aria-label="ส่วนของกระเป๋า">
-          {LAY_PARTS.map((x) => <option key={x.key} value={x.key}>{x.th}</option>)}
-        </select>
-        <div className="min-w-0 space-y-1">
-          <input disabled={ro} value={p.name} onChange={(e) => onChange({ name: e.target.value.slice(0, 80) })} placeholder={`ไม่ใส่ = ${code}`} className={`${inp} w-full`} aria-label="ชื่อชิ้น" />
-          <input disabled={ro} value={p.note ?? ""} onChange={(e) => onChange({ note: e.target.value.slice(0, 300) || undefined })} placeholder="โน้ต เช่น ลายหัวขึ้น / อยู่ฝั่งหูจับ" className={`${inp} w-full text-xs`} aria-label="โน้ตชิ้น" />
+    <tr>
+      <td className={td}>
+        <div className="flex w-14 flex-col items-center gap-1">
+          <span className="flex h-12 w-12 items-center justify-center rounded-lg bg-indigo-50"><PieceThumb piece={p} size={44} centerLine /></span>
+          <span className="font-mono text-xs font-bold text-indigo-700" title="รหัสชิ้นอัตโนมัติ (ตามส่วน + ลำดับ)">{code}</span>
         </div>
-        <div className="flex items-center gap-1 text-sm">
-          <input disabled={ro} inputMode="decimal" value={w} onChange={(e) => setW(e.target.value)} onBlur={commitSize} onKeyDown={(e) => e.key === "Enter" && commitSize()} className={`${inp} w-16 text-right`} aria-label="กว้าง" />
+      </td>
+      <td className={td}><PartCombo p={p} ro={ro} onChange={onChange} /></td>
+      <td className={td}>
+        <div className="flex flex-col items-start gap-1.5">
+          <span className="flex h-9 w-28 items-center gap-2 rounded-md border border-slate-300 bg-white px-1.5" title="รหัสชิ้นตามลำดับ — ตัวเดียวกับหมุดบนรูปกระเป๋า">
+            <span className="flex h-6 min-w-6 items-center justify-center rounded-full bg-indigo-600 px-1 text-xs font-bold text-white">{letter}</span>
+            <span className="text-sm text-slate-700">{letter}</span>
+          </span>
+          {noteOpen || p.note ? (
+            <input disabled={ro} autoFocus={noteOpen && !p.note} value={p.note ?? ""} onChange={(e) => onChange({ note: e.target.value.slice(0, 300) || undefined })} onBlur={() => { if (!p.note) setNoteOpen(false); }}
+              placeholder="โน้ต เช่น ลายหัวขึ้น" aria-label="โน้ตชิ้น" className="h-8 w-40 rounded-md border border-slate-300 px-2 text-xs" />
+          ) : !ro && (
+            <button type="button" onClick={() => setNoteOpen(true)} className="inline-flex h-6 items-center gap-1 rounded-full border border-dashed border-slate-300 px-2 text-[11px] text-slate-500 hover:bg-slate-50"><Icon name="plus" /> เพิ่มโน้ต</button>
+          )}
+        </div>
+      </td>
+      <td className={td}>
+        <ToggleSwitch on={lay} disabled={ro || forced} onChange={(v) => onChange({ skip: v ? undefined : true })}
+          title={forced ? "ชิ้นสีพื้น (กลุ่มวัสดุ) ไม่ต้องวางบนผ้า" : "วาง = ต้องวางบนผ้าลาย · ไม่วาง = ไม่ขึ้นในรายการวาง ไม่นับว่าขาด (เช่น หูหิ้วหนังสำเร็จ / ตัดจากผ้าอื่น)"}
+          label={<span className={`whitespace-nowrap text-xs ${lay ? "text-indigo-700" : "text-slate-400"}`}>{lay ? "วาง" : "ไม่วาง"}</span>} />
+      </td>
+      <td className={td}>
+        <div className="flex items-center gap-1 whitespace-nowrap text-sm text-slate-500">
+          <input disabled={ro} inputMode="decimal" value={w} onChange={(e) => setW(e.target.value)} onBlur={commitSize} onKeyDown={(e) => e.key === "Enter" && commitSize()} className={`${inp} w-14 text-center text-slate-800`} aria-label="กว้าง" />
           <span>×</span>
-          <input disabled={ro} inputMode="decimal" value={h} onChange={(e) => setH(e.target.value)} onBlur={commitSize} onKeyDown={(e) => e.key === "Enter" && commitSize()} className={`${inp} w-16 text-right`} aria-label="สูง" />
+          <input disabled={ro} inputMode="decimal" value={h} onChange={(e) => setH(e.target.value)} onBlur={commitSize} onKeyDown={(e) => e.key === "Enter" && commitSize()} className={`${inp} w-14 text-center text-slate-800`} aria-label="สูง" />
+          <span className="text-xs">ซม.</span>
         </div>
-        <label className="flex items-center gap-1 text-xs text-slate-500 lg:block"><span className="lg:hidden">จำนวน</span>
-          <input disabled={ro} type="number" min={1} max={MAX_COUNT} value={p.count} onChange={(e) => onChange({ count: Math.max(1, Math.min(MAX_COUNT, Math.round(Number(e.target.value) || 1))) })} className={`${inp} w-16`} /></label>
-        <label className="flex items-center gap-1.5 text-xs text-slate-600"><input disabled={ro} type="checkbox" checked={p.mirror} onChange={(e) => onChange({ mirror: e.target.checked })} /> พลิกคู่</label>
-        <label className="flex items-center gap-1 text-xs text-slate-500"><span className="lg:hidden">เผื่อเย็บ</span>
-          <input disabled={ro} inputMode="decimal" value={p.allow} onChange={(e) => onChange({ allow: Math.max(0, Math.min(5, Number(e.target.value) || 0)) })} className={`${inp} w-14 text-right`} /> ซม.</label>
-        {!ro && (
-          <div className="flex items-center justify-end gap-0.5">
-            <button type="button" disabled={first} onClick={() => onMove(-1)} aria-label="เลื่อนขึ้น" className="h-7 w-7 rounded text-slate-500 hover:bg-slate-100 disabled:opacity-30"><Icon value="i:chevron-up" /></button>
-            <button type="button" disabled={last} onClick={() => onMove(1)} aria-label="เลื่อนลง" className="h-7 w-7 rounded text-slate-500 hover:bg-slate-100 disabled:opacity-30"><Icon value="i:chevron-down" /></button>
-            <button type="button" onClick={onDup} aria-label="ทำสำเนา" className="h-7 w-7 rounded text-slate-500 hover:bg-slate-100"><Icon name="copy" /></button>
-            <button type="button" onClick={onRemove} aria-label="ลบชิ้น" className="h-7 w-7 rounded text-red-500 hover:bg-red-50"><Icon name="trash" /></button>
+      </td>
+      <td className={td}>
+        <input disabled={ro} type="number" min={1} max={MAX_COUNT} value={p.count} onChange={(e) => onChange({ count: Math.max(1, Math.min(MAX_COUNT, Math.round(Number(e.target.value) || 1))) })} aria-label="จำนวน" className={`${inp} w-14 text-center`} />
+      </td>
+      <td className={td}>
+        <label className="flex items-center gap-1.5 whitespace-nowrap text-xs text-slate-600"><input disabled={ro} type="checkbox" checked={p.mirror} onChange={(e) => onChange({ mirror: e.target.checked })} /> พลิกคู่</label>
+      </td>
+      <td className={td}>
+        <div className="flex items-center gap-1 whitespace-nowrap text-xs text-slate-500">
+          <input disabled={ro} inputMode="decimal" value={p.allow} onChange={(e) => onChange({ allow: Math.max(0, Math.min(5, Number(e.target.value) || 0)) })} aria-label="เผื่อเย็บ" className={`${inp} w-14 text-center text-slate-800`} /> ซม.
+        </div>
+      </td>
+      <td className={td}>
+        <FillCapsules value={p.fill ?? { kind: "fabric" }} groups={groups} ro={ro} onChange={(f) => onChange({ fill: f.kind === "fabric" ? undefined : f })} onNewGroup={onNewGroup} />
+      </td>
+      {!ro && (
+        <td className={td}>
+          <div className="flex items-center gap-1">
+            <button type="button" onClick={onDup} title="คัดลอกชิ้น" aria-label="คัดลอกชิ้น" className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"><Icon name="copy" /></button>
+            <button type="button" onClick={onRemove} title="ลบชิ้น" aria-label="ลบชิ้น" className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-rose-200 text-rose-500 hover:bg-rose-50"><Icon name="trash" /></button>
           </div>
-        )}
-        <div className="col-span-full flex items-center gap-2 sm:col-span-2 lg:col-span-full lg:pl-[72px]">
-          <span className="shrink-0 text-[11px] text-slate-500">ทำจาก</span>
-          <FillEditor value={p.fill ?? { kind: "fabric" }} ro={ro} compact groups={groups} onChange={(f) => onChange({ fill: f.kind === "fabric" ? undefined : f })} />
-          {(() => {
-            const forced = p.fill?.kind === "plain" || p.fill?.kind === "group", off = forced || !!p.skip;
-            return (
-              <span className="ml-1 inline-flex overflow-hidden rounded-md border border-slate-200 text-[11px]" title={forced ? "ชิ้นสีพื้นไม่ต้องวางบนผ้า" : "วาง = ต้องวางบนผ้าลาย · ไม่วาง = ไม่ขึ้นในรายการวาง ไม่นับว่าขาด (เช่น หูหิ้วหนังสำเร็จ / ตัดจากผ้าอื่น)"}>
-                <button type="button" disabled={ro || forced} onClick={() => onChange({ skip: undefined })} className={`px-2 py-0.5 ${!off ? "bg-emerald-50 font-medium text-emerald-700" : "bg-white text-slate-400"}`}>วางบนผ้า</button>
-                <button type="button" disabled={ro || forced} onClick={() => onChange({ skip: true })} className={`border-l border-slate-200 px-2 py-0.5 ${off ? "bg-amber-50 font-medium text-amber-700" : "bg-white text-slate-400"}`}>ไม่วาง</button>
-              </span>
-            );
-          })()}
-        </div>
-      </div>
-    </div>
+        </td>
+      )}
+    </tr>
   );
 }
 

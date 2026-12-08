@@ -13,6 +13,8 @@ import { apiFetch } from "@/lib/api";
 import { colorNamePalette, nearestColorName, rowToSwatchEntry } from "@/lib/color-swatch";
 import { HARDWARE_PRESETS, MAX_GROUPS, newId, type LayFill, type LayGroup, type LayHardware } from "@/lib/fabric-lay";
 import { imgUrl } from "./shared";
+import { Icon } from "@/components/icon";
+import { Popover } from "@/components/popover";
 
 type Palette = ReturnType<typeof colorNamePalette>;
 let paletteLoad: Promise<Palette> | null = null;
@@ -173,6 +175,50 @@ export function GroupManager({ groups, counts, ro, onChange, onRemove }: {
         </div>
       ))}
       {!ro && groups.length < MAX_GROUPS && <button type="button" onClick={add} className="h-7 rounded-md border border-dashed border-slate-300 px-2 text-xs text-slate-600 hover:bg-slate-50">+ เพิ่มกลุ่ม</button>}
+    </div>
+  );
+}
+
+/** ✂️ "ทำจาก" แบบแคปซูล (ตารางชิ้นหน้าแบบตัด · ดีไซน์ 2026-12-08 รูป 5): [ผ้าลาย] [กลุ่มวัสดุ ▾] — เมนูเลือกกลุ่ม (Popover กลาง) + "เพิ่มกลุ่มใหม่"
+ *  ชิ้นเก่าที่เป็น "สีพื้นเอง" (ไม่มีกลุ่ม) ยังโชว์สีเดิมบนแคปซูลกลุ่ม · การ์ดกระเป๋าในหน้าวางยังใช้ FillEditor ตัวเต็ม */
+export function FillCapsules({ value, groups, ro, onChange, onNewGroup }: {
+  value: LayFill; groups: LayGroup[]; ro?: boolean; onChange: (f: LayFill) => void;
+  /** สร้างกลุ่มใหม่แล้วใส่ชิ้นนี้เข้ากลุ่ม (หน้าแบบตัดทำในขั้นเดียว ย้อนกลับครั้งเดียวได้) */ onNewGroup?: () => void;
+}) {
+  const fabric = value.kind === "fabric";
+  const grpKey = value.kind === "group" ? value.group : value.kind === "plain" ? value.group : undefined;
+  const grp = grpKey ? groups.find((g) => g.key === grpKey) ?? null : null;
+  const own = value.kind === "plain" && !grp ? value : null;
+  const pill = (on: boolean) => `inline-flex h-8 items-center gap-1.5 rounded-full border-[1.5px] px-2.5 text-xs disabled:cursor-default ${on ? "border-indigo-500 bg-indigo-50 font-medium text-indigo-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`;
+  return (
+    <div className="flex items-center gap-1.5 whitespace-nowrap">
+      <button type="button" disabled={ro} onClick={() => onChange({ kind: "fabric" })} className={pill(fabric)} title="ตัดจากผ้าลายบนกระดาน">
+        <span className="h-3.5 w-3.5 rounded-sm" style={{ background: "repeating-linear-gradient(45deg,#f59e0b 0 2px,#fde68a 2px 4px)" }} aria-hidden />ผ้าลาย{fabric && <Icon name="check" />}
+      </button>
+      <Popover align="left" panelClassName="w-56 rounded-lg border border-slate-200 bg-white p-1.5 shadow-lg"
+        trigger={(toggle) => (
+          <button type="button" disabled={ro} onClick={toggle} className={pill(!fabric)} title={grp ? `กลุ่ม ${grp.name}: สี${grp.th ?? ""}${grp.material ? ` · ${grp.material.name}` : ""}` : "เลือกกลุ่มวัสดุ (สีพื้น)"}>
+            <span className="h-3 w-3 rounded-full border border-slate-300" style={{ background: grp?.color ?? own?.color ?? "#e2e8f0" }} aria-hidden />
+            {grp?.name ?? (own ? `สีพื้น${own.th ?? ""}` : "กลุ่มวัสดุ")}<Icon name="chevron-down" />
+          </button>
+        )}>
+        {(close) => (
+          <div className="text-xs">
+            <div className="px-2 py-1 text-[11px] text-slate-500">เลือกกลุ่มวัสดุ</div>
+            {groups.map((g) => (
+              <button key={g.key} type="button" onClick={() => { onChange({ kind: "group", group: g.key }); close(); }}
+                className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-slate-50 ${grp?.key === g.key ? "bg-indigo-50 font-medium text-indigo-700" : "text-slate-700"}`}>
+                <span className="h-3 w-3 shrink-0 rounded-full border border-slate-300" style={{ background: g.color }} />
+                <span className="min-w-0 flex-1 truncate">{g.name}</span><span className="text-slate-400">สี{g.th ?? ""}</span>
+              </button>
+            ))}
+            {!groups.length && <div className="px-2 py-1.5 text-slate-400">ยังไม่มีกลุ่ม</div>}
+            {onNewGroup && groups.length < MAX_GROUPS && (
+              <button type="button" onClick={() => { close(); onNewGroup(); }} className="mt-1 w-full rounded-md border-t border-slate-100 px-2 py-1.5 text-left text-indigo-600 hover:bg-indigo-50">+ เพิ่มกลุ่มใหม่</button>
+            )}
+          </div>
+        )}
+      </Popover>
     </div>
   );
 }
