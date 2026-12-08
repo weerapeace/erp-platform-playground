@@ -13,7 +13,7 @@ export const TV_ROWS = 9;
 
 // ── widget ─────────────────────────────────────────────────
 
-export type TvWidgetType = "kpi" | "chart" | "list" | "calendar" | "ready" | "clock" | "text" | "countdown" | "photos" | "goal";
+export type TvWidgetType = "kpi" | "chart" | "list" | "calendar" | "ready" | "clock" | "text" | "countdown" | "photos" | "goal" | "board" | "timeline" | "qr";
 /** ยอดวันนี้เทียบเป้า (widget goal) — นับจากฐานข้อมูลตามเวลาไทย (lib/tv-dashboard-server loadTodayCounts) */
 export type TvGoalSource = "mo_finished" | "mo_cut" | "mo_new" | "qc_in";
 export const TV_GOAL_SOURCES: Record<TvGoalSource, { label: string; unit: string }> = {
@@ -104,7 +104,28 @@ export type TvWidget = {
   sort?: TvRowSort;
   /** ขนาดตัวอักษรของกล่องนี้ */
   font?: TvFontScale;
+  /** ขนาดตัวเลขใหญ่แยกจากตัวหนังสือ (ตัวเลข KPI · นับถอยหลัง) · ว่าง = ตาม font */
+  numFont?: TvFontScale;
+  /** สีพื้นหลัง / สีตัวหนังสือ แบบเลือกเอง (#rrggbb) · ว่าง = ตามธีมจอ */
+  bg?: string;
+  fg?: string;
+  /** ความโค้งมุม · เส้นขอบ · ชิดซ้าย/กลาง/ขวา · ซ่อนหัวกล่อง · ไอคอนหน้าชื่อ (i:ชื่อ) */
+  radius?: TvRadius;
+  edge?: TvEdge;
+  align?: TvAlign;
+  hideTitle?: boolean;
+  icon?: string;
 };
+export type TvRadius = "none" | "sm" | "md" | "lg";
+export type TvEdge = "none" | "thin" | "thick";
+export type TvAlign = "left" | "center" | "right";
+export const TV_RADIUS_PX: Record<TvRadius, number> = { none: 0, sm: 12, md: 24, lg: 48 };
+export const TV_RADIUS_LABEL: Record<TvRadius, string> = { none: "เหลี่ยม", sm: "โค้งน้อย", md: "โค้งกลาง", lg: "โค้งมาก" };
+export const TV_EDGE_PX: Record<TvEdge, number> = { none: 0, thin: 2, thick: 6 };
+export const TV_EDGE_LABEL: Record<TvEdge, string> = { none: "ไม่มีเส้น", thin: "เส้นบาง", thick: "เส้นหนา" };
+export const TV_ALIGN_LABEL: Record<TvAlign, string> = { left: "ชิดซ้าย", center: "กลาง", right: "ชิดขวา" };
+export const TV_BOX_ICONS: [string, string][] = [["i:clock", "นาฬิกา"], ["i:target", "เป้า"], ["i:alert-triangle", "เตือน"], ["i:circle-check", "เสร็จ"], ["i:truck", "ส่งของ"], ["i:package", "พัสดุ"], ["i:star", "ดาว"], ["i:flame", "ด่วน"]];
+export const cleanHex = (v: unknown): string | undefined => (typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v) ? v.toLowerCase() : undefined);
 export type TvLayout = { widgets: TvWidget[] };
 export type TvCalMode = "week" | "month";
 
@@ -119,6 +140,9 @@ export const WIDGET_DEFS: Record<TvWidgetType, WidgetDef> = {
   text:      { label: "ข้อความ",            icon: "i:note",          min: [2, 1], max: [16, 4],  def: [4, 2], data: false },
   countdown: { label: "นับถอยหลัง",         icon: "i:hourglass",     min: [2, 2], max: [6, 4],   def: [3, 2], data: false },
   photos:    { label: "แถบรูป",             icon: "i:photo",         min: [3, 2], max: [16, 9],  def: [6, 3], data: false },
+  board:     { label: "งานในมือแต่ละคน",    icon: "i:users",         min: [3, 3], max: [10, 9],  def: [5, 5], data: true },
+  timeline:  { label: "ไทม์ไลน์งานตามกำหนดส่ง", icon: "i:timeline",     min: [6, 2], max: [16, 6],  def: [10, 3], data: true },
+  qr:        { label: "QR ไปหน้าสถานะแผนก",   icon: "i:qrcode",        min: [2, 2], max: [5, 5],   def: [3, 3], data: false },
   goal:      { label: "ยอดวันนี้เทียบเป้า",   icon: "i:target",        min: [3, 2], max: [16, 4],  def: [6, 2], data: false },
 };
 export const WIDGET_TYPES = Object.keys(WIDGET_DEFS) as TvWidgetType[];
@@ -201,6 +225,13 @@ export function cleanLayout(v: unknown): TvLayout {
       brands: listOf(o.brands, (x) => x.length <= 80, 20),
       sort: o.sort && TV_ROW_SORT_LABEL[o.sort as TvRowSort] ? (o.sort as TvRowSort) : undefined,
       font: o.font && TV_FONT_SCALE[o.font as TvFontScale] ? (o.font as TvFontScale) : undefined,
+      numFont: o.numFont && TV_FONT_SCALE[o.numFont as TvFontScale] ? (o.numFont as TvFontScale) : undefined,
+      bg: cleanHex(o.bg), fg: cleanHex(o.fg),
+      radius: typeof o.radius === "string" && o.radius in TV_RADIUS_PX ? (o.radius as TvRadius) : undefined,
+      edge: typeof o.edge === "string" && o.edge in TV_EDGE_PX ? (o.edge as TvEdge) : undefined,
+      align: typeof o.align === "string" && o.align in TV_ALIGN_LABEL ? (o.align as TvAlign) : undefined,
+      hideTitle: o.hideTitle === true ? true : undefined,
+      icon: typeof o.icon === "string" && /^i:[a-z0-9-]{1,40}$/.test(o.icon) ? o.icon : undefined,
     };
     out.push(clampWidget(w));
   }
@@ -297,6 +328,35 @@ export function calendarDays(now: Date, mode: TvCalMode = "month"): TvCalDay[] {
 export function calendarRange(now: Date, mode: TvCalMode = "month"): { from: string; to: string } {
   const ds = calendarDays(now, mode);
   return { from: ds[0].ymd, to: ds[ds.length - 1].ymd };
+}
+
+/** งานในมือแต่ละคน: เรียงคนที่มีงานเปิดมากสุดก่อน · overdue = เลยกำหนดกี่งาน (ไม่ระบุคน = "ยังไม่ระบุ") */
+export function ownerBoard(rows: StatusRow[], limit = 8): { owner: string; total: number; overdue: number }[] {
+  const m = new Map<string, { owner: string; total: number; overdue: number }>();
+  for (const r of rows) {
+    const k = (r.owner || "").trim() || "ยังไม่ระบุ";
+    const e = m.get(k) ?? { owner: k, total: 0, overdue: 0 };
+    e.total += 1;
+    if ((r.daysOverdue ?? -1) > 0) e.overdue += 1;
+    m.set(k, e);
+  }
+  return [...m.values()].sort((a, b) => b.total - a.total || b.overdue - a.overdue || a.owner.localeCompare(b.owner, "th")).slice(0, Math.max(1, limit));
+}
+
+/** ไทม์ไลน์ตามกำหนดส่ง: เลยกำหนด · วันนี้ · พรุ่งนี้ · 2–7 วัน · หลังจากนั้น (งานไม่มีกำหนดไม่นับ) */
+export const TIMELINE_BUCKETS: { key: string; label: string; red?: boolean }[] = [
+  { key: "late", label: "เลยกำหนด", red: true }, { key: "today", label: "วันนี้" }, { key: "tomorrow", label: "พรุ่งนี้" }, { key: "week", label: "2–7 วัน" }, { key: "later", label: "หลังจากนั้น" },
+];
+export function dueTimeline(rows: StatusRow[], perBucket = 3): { key: string; label: string; red?: boolean; n: number; items: StatusRow[] }[] {
+  const out = TIMELINE_BUCKETS.map((b) => ({ ...b, n: 0, items: [] as StatusRow[] }));
+  for (const r of rows) {
+    const d = r.daysOverdue;
+    if (d == null) continue;
+    const i = d > 0 ? 0 : d === 0 ? 1 : d === -1 ? 2 : d >= -7 ? 3 : 4;
+    out[i].n += 1;
+    if (out[i].items.length < perBucket) out[i].items.push(r);
+  }
+  return out;
 }
 
 /** จัดงานลงวัน (ตาม due) · งานที่ครบก่อนช่องแรก = before (โชว์แถบเลยกำหนด) */
