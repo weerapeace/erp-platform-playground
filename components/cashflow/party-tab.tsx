@@ -272,6 +272,9 @@ export function CashflowPartyTab({
           <button type="button" onClick={() => setRunOpen(true)}
             className="h-8 px-3 text-xs rounded-full bg-blue-600 text-white hover:bg-blue-700 order-first">จัดรอบจ่ายตามงบ</button>
         )}
+        {side === "out" && canManage && (
+          <Link href="/cashflow/payconfirm" className="h-8 px-3 text-xs rounded-full border border-orange-200 text-orange-700 bg-white hover:bg-orange-50 inline-flex items-center gap-1 order-first"><Icon value="i:receipt" size={14} />ยืนยันจากสลิป</Link>
+        )}
         {cats.map(([c, t]) => (
           <button key={c} type="button" onClick={() => setCat(c)}
             className={`h-8 px-3 text-xs rounded-full border ${cat === c ? "text-white" : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"}`}

@@ -214,7 +214,7 @@ export const FLOW_NODES: Record<string, FlowNode> = {
   stockrw: { label: "สต็อก RAW → WIP", sub: "ย้ายตอนจ่ายงาน", area: "stock", href: "/inventory/map", pages: "/inventory/map", tables: "erp_playground_stock_movements (mo_issue_wip)",
     statuses: "—", metrics: ["stock_raw", "stock_wip"], gaps: ["ย้ายทั้งสูตรแม้จ่ายงานบางส่วน"] },
   // ── การเงิน (อยู่แค่ในผังการเงิน — เห็นเฉพาะผู้มีสิทธิ์ FLOW_FINANCE_PERM) ──
-  cf: { label: "กระแสเงินสด", sub: "/cashflow", area: "fin", href: "/cashflow", pages: "/cashflow (สรุป · ต้องจัดการ · กราฟรายสัปดาห์ · แท็บต้องจ่าย/ต้องรับ/หนี้/ตั้งค่า — จ่ายแล้ว · เลื่อนวัน · ตั้งเครดิต · ลงหนี้ ได้ในหน้า)",
+  cf: { label: "กระแสเงินสด", sub: "/cashflow", area: "fin", href: "/cashflow", pages: "/cashflow (สรุป · ต้องจัดการ · กราฟรายสัปดาห์ · แท็บต้องจ่าย/ต้องรับ/หนี้/ตั้งค่า — จ่ายแล้ว · เลื่อนวัน · ตั้งเครดิต · ลงหนี้ ได้ในหน้า) · /cashflow/payconfirm ยืนยันการจ่ายจากสลิป (อัปสลิป → AI อ่าน → จับคู่ → เรียก API จ่ายแล้วของต้นทาง · ยกเลิกได้)",
     tables: "อ่านสด 9 แหล่ง: ใบขาย · ใบวางบิล · PO · เงินเดือน · เงินกู้ · ดอก OD · บัตร · บิลจีน · รายการประจำ",
     statuses: "ยืนยันแล้ว · วันอาจเลื่อน · ประมาณการ",
     gaps: ["เงินคงเหลือ = ยอดตั้งต้นที่กรอกเอง + รายการล่วงหน้า — ไม่รู้ว่าเงินที่รับ/จ่ายไปแล้วจริงเหลือเท่าไร"] },

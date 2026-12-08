@@ -246,9 +246,9 @@ export const PAID_SERVICES: PaidService[] = [
   // ── การเงิน
   // key ขึ้นต้น cf. คงไว้ (ประวัติการใช้ผูก key นี้) — ผู้ให้บริการเปลี่ยนได้ที่ providerChoices (ค่าเริ่ม GPT · เจ้าของเลือก 2026-11-06 เพราะ Cloudflare ยังไม่ตั้งรหัสบน Vercel)
   { key: "cf.slip_ocr", th: "อ่านสลิปโอนเงิน (AI อ่านรูป)", en: "Transfer slip reader", group: "การเงิน",
-    usedAt: "จ่ายเงินจีน (อ่านยอด/บัญชี/วันที่จากสลิป)", provider: "openai", kind: "ai_ocr",
+    usedAt: "จ่ายเงินจีน + ยืนยันการจ่ายจากสลิป (อ่านยอด/บัญชี/วันที่จากสลิป)", provider: "openai", kind: "ai_ocr",
     offBehavior: "อัปสลิปได้ตามปกติ แต่ต้องกรอกยอดเอง", costHint: "GPT ~0.02 บาท/รูป · Cloudflare ฟรีตามโควตา",
-    files: ["app/api/china-pay/ocr-slip/route.ts", "app/api/china-pay/ocr-slip-extract/route.ts"], providerChoices: OCR_CHOICES },
+    files: ["app/api/china-pay/ocr-slip/route.ts", "app/api/china-pay/ocr-slip-extract/route.ts", "app/api/payconfirm/[id]/route.ts"], providerChoices: OCR_CHOICES },
   { key: "cf.receipt_ocr", th: "อ่านใบเสร็จผ่อน/สินเชื่อ (AI อ่านรูป)", en: "Loan receipt reader", group: "การเงิน",
     usedAt: "สินเชื่อ / ผ่อนชำระ", provider: "openai", kind: "ai_ocr",
     offBehavior: "อัปใบเสร็จได้ตามปกติ แต่ต้องกรอกเอง", costHint: "GPT ~0.02 บาท/รูป · Cloudflare ฟรีตามโควตา", files: ["app/api/loan-payment/read-receipt/route.ts"], providerChoices: OCR_CHOICES },

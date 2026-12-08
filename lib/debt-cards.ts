@@ -42,6 +42,24 @@ export function applyCardPayment(
   return { ok: true, patch: { paid_amount: paid, paid_date: paidDate, status: cardStatusFor(num(row.statement_balance), paid) } };
 }
 
+/**
+ * ยกเลิกการจ่ายที่บันทึกไป (เช่น ยกเลิกการตัดยอดจากสลิป /payconfirm) → หักออกจาก "จ่ายแล้ว" + คืนวันที่จ่ายเดิม
+ * ห้ามหักเกินยอดจ่ายสะสม (กันยอดติดลบ) · restorePaidDate = วันที่จ่ายก่อนครั้งนั้น (null = ไม่มี)
+ */
+export function reverseCardPayment(
+  row: { statement_balance?: unknown; paid_amount?: unknown },
+  amount: number,
+  restorePaidDate: string | null,
+): { ok: true; patch: { paid_amount: number; paid_date: string | null; status: DebtCardStatus } } | { ok: false; error: string } {
+  const amt = round2(num(amount));
+  if (!(amt > 0)) return { ok: false, error: "ยอดที่ยกเลิกต้องมากกว่า 0" };
+  const paidNow = round2(num(row.paid_amount));
+  if (amt > paidNow + 0.005) return { ok: false, error: `ยอดที่ยกเลิกเกินยอดที่จ่ายไว้ (${paidNow.toLocaleString("th-TH")} บาท) — อาจมีใบแจ้งยอดใหม่แล้ว` };
+  if (restorePaidDate != null && !DATE_RE.test(restorePaidDate)) return { ok: false, error: "วันที่จ่ายเดิมไม่ถูกต้อง" };
+  const paid = round2(paidNow - amt);
+  return { ok: true, patch: { paid_amount: paid, paid_date: paid > 0 ? restorePaidDate : null, status: cardStatusFor(num(row.statement_balance), paid) } };
+}
+
 export type CardStatementInput = { statement_date: string; statement_balance: number; minimum_due: number; due_date: string };
 
 /**
