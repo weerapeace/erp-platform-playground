@@ -19,6 +19,7 @@ export function ToggleSwitch({
   title,
   disabled,
   size = "md",
+  tone = "green",
   className = "",
 }: {
   on: boolean;
@@ -26,12 +27,17 @@ export function ToggleSwitch({
   label?: ReactNode;
   title?: string;
   disabled?: boolean;
-  size?: "sm" | "md";
+  /** sm = แถวแน่น · md = ค่าเริ่ม · lg = 44×26 (หน้าตั้งค่าทีวีตามดีไซน์) */
+  size?: "sm" | "md" | "lg";
+  /** สีตอนเปิด: green = ค่าเริ่ม · blue = หน้าตั้งค่าทีวี */
+  tone?: "green" | "blue";
   className?: string;
 }) {
-  const track = size === "sm" ? "h-4 w-7" : "h-5 w-9";
-  const knob = size === "sm" ? "h-3 w-3" : "h-4 w-4";
-  const shift = size === "sm" ? "translate-x-3.5" : "translate-x-[18px]";
+  const track = size === "sm" ? "h-4 w-7" : size === "lg" ? "h-[26px] w-11" : "h-5 w-9";
+  const knob = size === "sm" ? "h-3 w-3" : size === "lg" ? "h-5 w-5" : "h-4 w-4";
+  const shift = size === "sm" ? "translate-x-3.5" : size === "lg" ? "translate-x-[21px]" : "translate-x-[18px]";
+  const offShift = size === "lg" ? "translate-x-[3px]" : "translate-x-0.5";
+  const onBg = tone === "blue" ? "bg-blue-600" : "bg-emerald-500";
   const btn = (
     <button
       type="button"
@@ -43,9 +49,9 @@ export function ToggleSwitch({
         e.stopPropagation();
         onChange(!on);
       }}
-      className={`relative inline-flex shrink-0 items-center rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 disabled:cursor-not-allowed disabled:opacity-50 ${track} ${on ? "bg-emerald-500" : "bg-slate-300"} ${label ? "" : className}`}
+      className={`relative inline-flex shrink-0 items-center rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 disabled:cursor-not-allowed disabled:opacity-50 ${track} ${on ? onBg : "bg-slate-300"} ${label ? "" : className}`}
     >
-      <span className={`inline-block rounded-full bg-white shadow transition-transform ${knob} ${on ? shift : "translate-x-0.5"}`} />
+      <span className={`inline-block rounded-full bg-white shadow transition-transform ${knob} ${on ? shift : offShift}`} />
     </button>
   );
   if (!label) return btn;

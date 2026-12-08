@@ -18,9 +18,8 @@ import { SaveButton } from "@/components/save-button";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
 import { TvKiosk, type TvDemo } from "@/components/tv-dashboard/kiosk";
 import { TvSoundPanel } from "@/components/tv-dashboard/sound-panel";
-import { TvHeadControls } from "@/components/tv-dashboard/head-controls";
 import { TvUrgentPanel, UrgentPreview } from "@/components/tv-dashboard/urgent-panel";
-import { TvThemePicker, TvCustomThemeEditor, TvDecoPicker, TvCdStylePicker, TvLookPreview } from "@/components/tv-dashboard/theme-editor";
+import { TvLookSettings } from "@/components/tv-dashboard/look-settings";
 import { AnnounceStylePicker, TvAnnouncePreview, announceStyleLabel } from "@/components/tv-dashboard/announce-style";
 import { playTvSound } from "@/components/tv-dashboard/tv-sound";
 import { DragHandle, moveItem, useDragReorder } from "@/components/sortable-list";
@@ -28,7 +27,7 @@ import { RangeInput } from "@/components/range-input";
 import { apiFetch } from "@/lib/api";
 import { absoluteUrl } from "@/lib/app-url";
 import { deptByKey } from "@/lib/dept-status";
-import { DEFAULT_POP, TV_OVERSCAN_MAX, TV_OVERSCAN_SIDES, overscanLabel, type TvOverscan, TV_ANIM_LABEL, TV_LOOK_TOGGLES, TV_POP_EVENTS, TV_SETTING_GROUPS, TV_SOUND_KINDS, activeAnnounce, announceAt, lookFlags, DEFAULT_TV_LOOK, DEFAULT_ANNOUNCE_STYLE, type TvAnnounceStyle, cleanTvOverride, mergeTvSettings, overrideGroups, pickOverride, type TvSettingGroup, type TvAnimMode, type TvAnnounce, type TvLive, type TvUrgent, urgentState, activeUrgent, urgentAnimOf, DEFAULT_URGENT_ANIM, type TvLook, type TvPopEvent, type TvSettings, type TvSoundKind } from "@/lib/tv-dashboard";
+import { DEFAULT_POP, TV_OVERSCAN_MAX, TV_OVERSCAN_SIDES, overscanLabel, type TvOverscan, TV_ANIM_LABEL, TV_POP_EVENTS, TV_SETTING_GROUPS, TV_SOUND_KINDS, activeAnnounce, announceAt, lookFlags, DEFAULT_TV_LOOK, DEFAULT_ANNOUNCE_STYLE, type TvAnnounceStyle, cleanTvOverride, mergeTvSettings, overrideGroups, pickOverride, type TvSettingGroup, type TvAnimMode, type TvAnnounce, type TvLive, type TvUrgent, urgentState, activeUrgent, urgentAnimOf, DEFAULT_URGENT_ANIM, type TvLook, type TvPopEvent, type TvSettings, type TvSoundKind } from "@/lib/tv-dashboard";
 import { TV_THEME_KEYS, themeLabel, type TvThemeKey } from "@/lib/tv-themes";
 import type { TvDevice } from "@/lib/tv-dashboard-server";
 
@@ -282,6 +281,36 @@ export default function TvAdminPage() {
   const urgentNow = activeUrgent(data?.live, new Date(), null)[0] ?? null;
   const offlineMin = data?.settings.offlineMin ?? 10;
 
+  /** ตั้งค่า/ดูตัวอย่างให้เครื่องไหน (ค่ากลาง = ค่าเริ่มต้นทุกเครื่อง) — ใช้ร่วมหลายแท็บ */
+  const scopeBar = (
+    <div className="space-y-2">
+      <div className="flex gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible">
+        {[{ id: "", name: "ค่ากลาง (ทุกเครื่อง)", icon: "i:world", note: "" }, ...active.map((d) => {
+          const n = overrideGroups(cleanTvOverride(d.settings_override)).length;
+          return { id: d.id, name: d.name, icon: "i:device-tv", note: n ? `ตั้งเอง ${n}` : "ใช้ค่ากลาง" };
+        })].map((c) => (
+          <button key={c.id || "central"} type="button" onClick={() => void pickTarget(c.id)}
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm ${target === c.id ? "border-blue-500 bg-blue-50 text-blue-800" : "border-slate-300 bg-white hover:bg-slate-50"}`}>
+            <Icon value={c.icon} size={16} />{c.name}{c.note && <span className="text-xs opacity-70">· {c.note}</span>}
+          </button>
+        ))}
+      </div>
+      {targetDev ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-900">
+          <span className="min-w-0 flex-1">กำลังตั้งเฉพาะ <b>{targetDev.name}</b> — หัวข้อที่ &quot;ตั้งเอง&quot; ไม่เปลี่ยนตามค่ากลาง</span>
+          <select value="" onChange={(e) => copyFrom(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm" aria-label="คัดลอกค่าจากเครื่องอื่น">
+            <option value="">คัดลอกค่าจากเครื่องอื่น…</option>
+            {active.filter((d) => d.id !== targetDev.id).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+            <option value="central">กลับไปใช้ค่ากลางทั้งหมด</option>
+          </select>
+          {tab !== "preview" && <button type="button" className={btn} onClick={() => setTab("preview")}><Icon value="i:eye" size={14} />ดูตัวอย่างเครื่องนี้</button>}
+        </div>
+      ) : tab !== "preview" && (
+        <div className="rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-600">กำลังแก้ <b>ค่ากลาง</b> — ทุกเครื่องที่ &quot;ใช้ค่ากลาง&quot; จะเปลี่ยนตาม · อยากให้เครื่องไหนต่างออกไป กดชื่อเครื่องด้านบน</div>
+      )}
+    </div>
+  );
+
   return (
     <PlaygroundShell>
       <div className="mx-auto max-w-5xl space-y-4 px-3 py-4 sm:px-6 sm:py-6">
@@ -311,34 +340,7 @@ export default function TvAdminPage() {
           ]} />
 
           {/* ── ตั้งค่า/ดูตัวอย่างให้เครื่องไหน (ค่ากลาง = ค่าเริ่มต้นทุกเครื่อง) ── */}
-          {tab !== "devices" && tab !== "urgent" && tab !== "announce" && active.length > 0 && (
-            <div className="space-y-2">
-              <div className="flex gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible">
-                {[{ id: "", name: "ค่ากลาง (ทุกเครื่อง)", icon: "i:world", note: "" }, ...active.map((d) => {
-                  const n = overrideGroups(cleanTvOverride(d.settings_override)).length;
-                  return { id: d.id, name: d.name, icon: "i:device-tv", note: n ? `ตั้งเอง ${n}` : "ใช้ค่ากลาง" };
-                })].map((c) => (
-                  <button key={c.id || "central"} type="button" onClick={() => void pickTarget(c.id)}
-                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm ${target === c.id ? "border-blue-500 bg-blue-50 text-blue-800" : "border-slate-300 bg-white hover:bg-slate-50"}`}>
-                    <Icon value={c.icon} size={16} />{c.name}{c.note && <span className="text-xs opacity-70">· {c.note}</span>}
-                  </button>
-                ))}
-              </div>
-              {targetDev ? (
-                <div className="flex flex-wrap items-center gap-2 rounded-lg bg-blue-50 px-3 py-2 text-sm text-blue-900">
-                  <span className="min-w-0 flex-1">กำลังตั้งเฉพาะ <b>{targetDev.name}</b> — หัวข้อที่ &quot;ตั้งเอง&quot; ไม่เปลี่ยนตามค่ากลาง</span>
-                  <select value="" onChange={(e) => copyFrom(e.target.value)} className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm" aria-label="คัดลอกค่าจากเครื่องอื่น">
-                    <option value="">คัดลอกค่าจากเครื่องอื่น…</option>
-                    {active.filter((d) => d.id !== targetDev.id).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-                    <option value="central">กลับไปใช้ค่ากลางทั้งหมด</option>
-                  </select>
-                  {tab !== "preview" && <button type="button" className={btn} onClick={() => setTab("preview")}><Icon value="i:eye" size={14} />ดูตัวอย่างเครื่องนี้</button>}
-                </div>
-              ) : tab !== "preview" && (
-                <div className="rounded-lg bg-slate-100 px-3 py-2 text-sm text-slate-600">กำลังแก้ <b>ค่ากลาง</b> — ทุกเครื่องที่ &quot;ใช้ค่ากลาง&quot; จะเปลี่ยนตาม · อยากให้เครื่องไหนต่างออกไป กดชื่อเครื่องด้านบน</div>
-              )}
-            </div>
-          )}
+          {tab !== "devices" && tab !== "urgent" && tab !== "announce" && tab !== "look" && active.length > 0 && scopeBar}
 
           {/* ── เครื่องทีวี ── */}
           {tab === "devices" && (
@@ -470,55 +472,14 @@ export default function TvAdminPage() {
             </div>
           )}
 
-          {/* ── หน้าตาจอ (เจ้าของเลือก 2026-12-07) ── */}
+          {/* ── หน้าตาจอและขอบจอ (ดีไซน์ Patty 2026-12-08 · components/tv-dashboard/look-settings) ── */}
           {tab === "look" && (
-            <div className="space-y-3">
-              {gate("look", <>
-              <div className="grid gap-3 xl:grid-cols-[1fr_auto]">
-                <div className="min-w-0 space-y-3">
-                  <Section title="ธีม" hint="ชุดสีเดียวกับแถบประกาศ · ขาวสะอาด / มืดทันสมัย = หน้าตาเดิมทุกอย่าง · ตั้งแยกแผนกได้ที่แท็บ รายการวน">
-                    <TvThemePicker value={draft.look.theme} custom={draft.look.custom} onChange={(theme) => setLook({ theme })} />
-                  </Section>
-                  {draft.look.theme === "custom" && (
-                    <Section title="ธีมแต่งเอง" hint="สี · ไล่เฉด · ลายพื้น · การ์ด · ฟอนต์ · มุมโค้ง · ภาพพื้นหลังของเรา">
-                      <TvCustomThemeEditor value={draft.look.custom} onChange={(custom) => setLook({ custom })} />
-                    </Section>
-                  )}
-                  <Section title="ลายตกแต่งการ์ด" hint="ตามธีม = ใช้ลายที่ธีมตั้งไว้">
-                    <TvDecoPicker value={draft.look.deco} onChange={(deco) => setLook({ deco })} />
-                  </Section>
-                  <Section title="แบบนับถอยหลังจอถัดไป" hint={draft.head.countdown ? "อยู่มุมขวาของหัวจอ" : "ปิดอยู่ — เปิดได้ที่ หัวจอกลาง ด้านล่าง"}>
-                    <TvCdStylePicker value={draft.look.cdStyle} onChange={(cdStyle) => setLook({ cdStyle })} disabled={!draft.head.countdown} />
-                  </Section>
-                </div>
-                <div className="xl:sticky xl:top-2 xl:self-start">
-                  <div className="mb-1 text-xs font-medium text-slate-500">ตัวอย่างบนทีวี (เปลี่ยนตามที่เลือกทันที · ยังไม่บันทึก)</div>
-                  <TvLookPreview theme={draft.look.theme} custom={draft.look.custom} deco={draft.look.deco} cdStyle={draft.look.cdStyle} countdown={draft.head.on && draft.head.countdown} motion={draft.look.mode !== "off"} />
-                </div>
-              </div>
-              <Section title="แอนิเมชัน (ค่าหลัก)" hint="ตั้งแยกจอได้ที่แท็บ รายการวน · ถ้ากล่องทีวีกระตุก ให้เลือก ประหยัดเครื่อง หรือ ปิด">
-                <div className="flex flex-wrap gap-2 text-sm">
-                  {(Object.keys(TV_ANIM_LABEL) as TvAnimMode[]).map((m) => (
-                    <button key={m} type="button" onClick={() => setLook({ mode: m })}
-                      className={`rounded-lg border px-3 py-1.5 ${draft.look.mode === m ? "border-blue-500 bg-blue-50 text-blue-800" : "border-slate-300 hover:bg-slate-50"}`}>{TV_ANIM_LABEL[m]}</button>
-                  ))}
-                </div>
-                <p className="text-xs text-slate-500">ประหยัดเครื่อง = ไม่มีเส้นสแกนกับพื้นหลังขยับ (สองอย่างที่กินเครื่องสุด) · ปิด = จอนิ่งทั้งหมด แต่ยังมีรูปสินค้าและแถบข่าว (แบบข้อความนิ่ง)</p>
-              </Section>
-              <Section title="เลือกทีละอย่าง">
-                {TV_LOOK_TOGGLES.map(([k, label]) => (
-                  <label key={k} className={`flex items-center gap-2 text-sm ${k === "bigImages" && !draft.look.images ? "opacity-50" : ""}`}>
-                    <input type="checkbox" checked={draft.look[k] === true} disabled={k === "bigImages" && !draft.look.images} onChange={(e) => setLook({ [k]: e.target.checked } as Partial<TvLook>)} />{label}
-                  </label>
-                ))}
-              </Section>
-              <Section title="หัวจอกลาง" hint="แถบบนค้างทุกจอ — โลโก้ · ชื่อแผนก · รายชื่อจอในรอบ · นับถอยหลังจอถัดไป · วันที่ · นาฬิกา · ติ๊กเลือกทีละชิ้น">
-                <TvHeadControls head={draft.head} onChange={(head) => set({ head })} />
-              </Section>
-              </>)}
-              <SaveBar dirty={settingsDirty} onSave={saveAny} onReset={resetDraft} />
-              <p className="text-xs text-slate-500">บันทึกแล้วดูผลได้ที่แท็บ ดูตัวอย่าง · ทีวีจริงเปลี่ยนตามภายใน 1 นาที</p>
-            </div>
+            <TvLookSettings
+              draft={draft} setLook={setLook} setHead={(head) => set({ head })} setOverscan={(overscan) => set({ overscan })}
+              gate={gate} scope={active.length > 0 ? scopeBar : null} announceText={curAnnounce?.text ?? null}
+              devices={active.filter((d) => !d.revoked_at)} guideDevice={guideDev || target} onGuideDevice={setGuideDev} onGuide={(sec) => void sendGuide(sec)}
+              dirty={settingsDirty} onSave={saveAny} onReset={resetDraft} onBack={() => setTab("devices")}
+            />
           )}
 
           {/* ── ประกาศขึ้นทีวี (แถบข้อความ) — แยกจากประกาศด่วน (สเปกรอบ 2 §3.2) ── */}
