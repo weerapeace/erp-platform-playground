@@ -52,6 +52,7 @@ import { isAttached } from "@/lib/vector-editor/scene-edit";
 import { useStyleActions, type TextSpec } from "@/components/vector-editor/use-style-actions";
 import { FindReplaceModal, TextModal } from "@/components/vector-editor/text-modal";
 import { TraceEmbedded } from "../trace/trace-view";
+import { FactoryModal } from "@/components/vector-editor/factory-modal";
 import { googleFontsPreviewHref, useFontLink } from "@/components/font-select";
 import { GOOGLE_THAI_FONTS } from "@/lib/brand-fonts-catalog";
 import { EditorDock, parseDockLayout, DEFAULT_DOCK, WindowMenuItems, type DockLayout, type PanelId } from "@/components/vector-editor/editor-dock";
@@ -352,9 +353,12 @@ export function VectorEditorView({ id }: { id: string }) {
   editRef.current = edit;
   /** ปุ่มบนแถบเครื่องมือ: เครื่องมือผ้าใบ = สลับ · คำสั่ง (กลุ่ม/โคลน/จัดชิด/หมุน/ย่อ) = ทำทันทีหรือไปที่ช่องในแผงคุณสมบัติ */
   const [traceOpen, setTraceOpen] = useState(false);
+  const [factoryOpen, setFactoryOpen] = useState<"stitch" | "notch" | "punch" | "seam" | null>(null);
+  const lastFactory = useRef<"stitch" | "notch" | "punch" | "seam">("stitch");
   const onToolPick = (t: string) => {
     if (isCanvasTool(t)) { setTool(t); return; }
     if (!canEdit) { toast.info("ต้องมีสิทธิ์แก้ไฟล์"); return; }
+    if (t === "stitch" || t === "notch" || t === "punch") { if (file?.deleted_at) { toast.info("ไฟล์อยู่ในถังขยะ — กู้คืนก่อนจึงแก้ได้"); return; } lastFactory.current = t; setFactoryOpen(t); return; }
     if (t === "trace") { if (file?.deleted_at) { toast.info("ไฟล์อยู่ในถังขยะ — กู้คืนก่อนจึงแก้ได้"); return; } setTraceOpen(true); return; }
     const showProps = () => { if (!layout.shown.props || layout.icons) setLayout({ ...layout, icons: false, shown: { ...layout.shown, props: true }, open: { ...layout.open, props: true } }); };
     if (t === "group") edit.group();
@@ -884,6 +888,8 @@ export function VectorEditorView({ id }: { id: string }) {
         {fontCss && <style>{fontCss}</style>}
         <TextModal open={!!textModal} phone={phone} onClose={() => setTextModal(null)} initial={textModal?.initial ?? null} library={fontsApi.fonts}
           onSave={(spec) => { if (!textModal) return; if (textModal.vid) style.updateText(textModal.vid, spec); else if (textModal.at) style.createText(textModal.at, spec); }} />
+        <FactoryModal open={!!factoryOpen} phone={phone} onClose={() => setFactoryOpen(null)} initial={factoryOpen ?? lastFactory.current} selectedCount={selection.length}
+          onRun={(a, v) => edit.factory(a, v)} />
         {traceOpen && <TraceEmbedded embed={{ onInsert: (svg, name) => edit.insertTrace(svg, name), onClose: () => setTraceOpen(false) }} />}
         <FindReplaceModal open={findOpen} phone={phone} onClose={() => setFindOpen(false)} onRun={style.findReplace} />
         {doc && notInLibrary.length > 0 && (

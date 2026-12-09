@@ -60,9 +60,9 @@ export const EDITOR_TOOLS: EditorTool[] = [
   { id: "guides", label: "เส้นไกด์ + ดูดติด", icon: "line-dashed", key: "Ctrl+;", session: "7", enabled: false, group: "guide" },
   { id: "dimension", label: "เส้นบอกขนาด (Dimension)", icon: "ruler-measure", session: "7", enabled: false, group: "guide" },
   { id: "trace", label: "แปลงรูปเป็นเส้น (Trace)", icon: "wand", session: "8", enabled: true, group: "trace", hint: "เปิดหน้าต่างแปลงรูปในหน้านี้ · ผลใส่ลงผ้าใบได้ทันที" },
-  { id: "stitch", label: "เส้นเย็บ (Stitch)", icon: "needle-thread", session: "9", enabled: false, group: "factory" },
-  { id: "notch", label: "บากรอยต่อ (Notch)", icon: "triangle", session: "9", enabled: false, group: "factory" },
-  { id: "punch", label: "เจาะรู (Punch)", icon: "circle-dot", session: "9", enabled: false, group: "factory" },
+  { id: "stitch", label: "เส้นเย็บ (Stitch)", icon: "needle-thread", session: "9", enabled: true, group: "factory", hint: "เลือกเส้นขอบชิ้นงานก่อน แล้วตั้งค่าในหน้าต่าง" },
+  { id: "notch", label: "บากรอยต่อ (Notch)", icon: "triangle", session: "9", enabled: true, group: "factory", hint: "เลือกเส้นขอบชิ้นงานก่อน แล้วตั้งค่าในหน้าต่าง" },
+  { id: "punch", label: "เจาะรู (Punch)", icon: "circle-dot", session: "9", enabled: true, group: "factory", hint: "เลือกเส้นขอบชิ้นงานก่อน แล้วตั้งค่าในหน้าต่าง" },
   { id: "hand", label: "เลื่อนภาพ (มือ)", icon: "hand-stop", key: "H · Space ค้าง", session: "2", enabled: true, group: "view" },
   { id: "zoom", label: "ซูม", icon: "zoom-in", key: "Z", session: "2", enabled: true, group: "view" },
 ];

@@ -6,6 +6,7 @@
  */
 import { inv, isIdent, matScale, matToString, mul, parseTransform, type Box, type Mat } from "./geometry";
 import type { SceneNode, VectorScene } from "./scene";
+import type { CutItem, CutProfile } from "./cut-export";
 
 const SVGNS = "http://www.w3.org/2000/svg";
 let seq = 0;
@@ -203,6 +204,49 @@ export function makeTraceGroup(scene: VectorScene, parent: SceneNode, svgText: s
   const local = mul(inv(P), [k, 0, 0, k, tx, ty] as Mat);
   if (!isIdent(local)) g.el!.setAttribute("transform", matToString(local));
   return g;
+}
+
+/**
+ * สร้างกลุ่มชิ้นงานเครื่องตัด (เส้นเย็บ/บากรอย/รู/เผื่อขอบ) จาก CutItem (มม. พิกัดฉาก) — ยังไม่ใส่เข้าฉาก
+ *   สีเส้นตามโปรไฟล์เครื่อง (jobOfColor อ่านกลับเป็นประเภทงานเดิมตอนส่งออก) · เส้นหนา 0.25 มม. · ไม่มีพื้น
+ */
+export function makeCutGroup(scene: VectorScene, parent: SceneNode, items: CutItem[], name: string, profile: CutProfile): SceneNode | null {
+  if (!items.length) return null;
+  const g = makeGroup(scene, name);
+  g.depth = parent.depth + 1;
+  const mmu = scene.mmPerUnit || 1, r = (v: number) => String(Math.round((v / mmu) * 1000) / 1000);
+  const sw = String(Math.round((0.25 / mmu) * 1000) / 1000);
+  const P = scene.ctm(parent.el === scene.svg ? null : parent.el);
+  const local = inv(P);
+  if (!isIdent(local)) g.el!.setAttribute("transform", matToString(local));
+  let seqn = 0;
+  for (const it of items) {
+    const col = profile.layers[it.job].color;
+    let el: Element, type: SceneNode["type"], nodes = 0;
+    if ("pts" in it) {
+      if (it.pts.length < 2) continue;
+      el = scene.doc.createElementNS(SVGNS, "path");
+      el.setAttribute("d", it.pts.map(([x, y], i) => `${i ? "L" : "M"}${r(x)} ${r(y)}`).join("") + (it.closed ? "Z" : ""));
+      el.setAttribute("fill", "none"); el.setAttribute("stroke", col); el.setAttribute("stroke-width", sw);
+      type = "path"; nodes = it.pts.length;
+    } else if ("circle" in it) {
+      el = scene.doc.createElementNS(SVGNS, "circle");
+      el.setAttribute("cx", r(it.circle.c[0])); el.setAttribute("cy", r(it.circle.c[1])); el.setAttribute("r", r(it.circle.r));
+      el.setAttribute("fill", "none"); el.setAttribute("stroke", col); el.setAttribute("stroke-width", sw);
+      type = "shape"; nodes = 4;
+    } else {
+      el = scene.doc.createElementNS(SVGNS, "text");
+      el.setAttribute("x", r(it.text.at[0])); el.setAttribute("y", r(it.text.at[1]));
+      el.setAttribute("font-size", r(it.text.h)); el.setAttribute("font-family", "sans-serif"); el.setAttribute("fill", col);
+      el.textContent = it.text.s;
+      type = "text";
+    }
+    const vid = newVid(), nm = `${name} ${++seqn}`;
+    el.setAttribute("data-vid", vid); el.setAttribute("data-name", nm);
+    g.el!.appendChild(el);
+    g.children.push({ vid, type, name: nm, named: true, parent: g, children: [], depth: g.depth + 1, el, start: 0, end: 0, hidden: false, locked: false, effHidden: false, effLocked: false, nodes });
+  }
+  return g.children.length ? g : null;
 }
 
 /** ชิ้นยังอยู่ในฉากไหม (ลบ/ย้อนแล้ว element อาจยังอยู่ใน map แต่หลุดจากต้นไม้) */

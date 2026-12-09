@@ -153,7 +153,7 @@ describe("vector editor registry", () => {
     expect(new Set(EDITOR_TOOLS.map((t) => t.id)).size).toBe(EDITOR_TOOLS.length);
   });
   it("เครื่องมือที่เปิดใช้ = ตัวที่ผ้าใบรู้จัก", () => {
-    expect(EDITOR_TOOLS.filter((t) => t.enabled && !t.href).map((t) => t.id).sort()).toEqual(["align", "anchor", "clone", "direct", "ellipse", "eyedropper", "group", "hand", "line", "measure", "pen", "rect", "rotate", "scale", "scissors", "select", "text", "trace", "zoom"]);
+    expect(EDITOR_TOOLS.filter((t) => t.enabled && !t.href).map((t) => t.id).sort()).toEqual(["align", "anchor", "clone", "direct", "ellipse", "eyedropper", "group", "hand", "line", "measure", "notch", "pen", "punch", "rect", "rotate", "scale", "scissors", "select", "stitch", "text", "trace", "zoom"]);
     // เครื่องมือแบบลิงก์ (เปิดหน้าอื่น) — ตอนนี้ไม่มี: Trace เปิดเป็นหน้าต่างในตัวแก้ไข
     expect(EDITOR_TOOLS.filter((t) => t.enabled && t.href).map((t) => t.id)).toEqual([]);
   });

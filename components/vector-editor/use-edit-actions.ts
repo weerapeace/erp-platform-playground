@@ -6,12 +6,14 @@
  *   วิธีย้อน: เก็บค่า transform ก่อน/หลัง (ไม่ใช่คำนวณย้อน) → รวมก้าวติดกัน (mergeKey) ได้ถูกต้อง
  * ใช้ที่: app/design/vector/[id]/editor-view.tsx
  */
+import { cutItemsFromSvg, DEFAULT_CUT_PROFILE, type CutItem } from "@/lib/vector-editor/cut-export";
+import type { FactoryToolAction } from "@/lib/vector-editor/leather";
 import { useCallback, useRef } from "react";
 import type { CommandHistory } from "@/lib/vector-editor/command-history";
 import { boxEmpty, inv, isIdent, matToString, mul, parseTransform, type Box, type Mat } from "@/lib/vector-editor/geometry";
 import type { SceneNode, VectorScene } from "@/lib/vector-editor/scene";
 import {
-  alignOffsets, applyDocMatrix, attach, cloneNode, detach, distributeOffsets, insertTarget, makeGroup, makeShape, makeTraceGroup, paintOrder,
+  alignOffsets, applyDocMatrix, attach, cloneNode, detach, distributeOffsets, insertTarget, makeGroup, makeShape, makeTraceGroup, makeCutGroup, paintOrder,
   rotateAt, scaleAt, setTransformAttr, translateM, type AlignMode, type Pos,
 } from "@/lib/vector-editor/scene-edit";
 
@@ -342,6 +344,27 @@ export function useEditActions({ scene, history, refresh, selection, setSelectio
     return true;
   }, [scene, selection, isolate, insertNodes, toast]);
 
+  /**
+   * งานโรงงาน (เส้นเย็บ/บากรอย/เจาะรู) บนเส้นที่เลือก → กลุ่มใหม่ในเลเยอร์เดียวกับชิ้นต้นทาง (ย้อนได้)
+   * คืนจำนวนชิ้นที่สร้าง (0 = ไม่ได้อะไร เช่น เส้นเปิดแต่ใช้เผื่อขอบ)
+   */
+  const factory = useCallback((action: FactoryToolAction, values: Record<string, number | string | boolean>): number => {
+    if (!scene) return 0;
+    const list = editable(selection);
+    if (!list.length) { toast.info(selection.length ? "ชิ้นที่เลือกถูกล็อกอยู่" : "เลือกเส้นขอบของชิ้นงานก่อน"); return 0; }
+    const { items: src } = cutItemsFromSvg(scene.serialize(), scene.mmPerUnit, { onlyVids: list });
+    const outlines = src.filter((i): i is Extract<CutItem, { pts: unknown }> => "pts" in i && i.pts.length >= 2);
+    if (!outlines.length) { toast.info("ชิ้นที่เลือกไม่มีเส้นขอบ (รูปภาพ/ข้อความใช้ไม่ได้) — เลือกเส้นหรือรูปทรง"); return 0; }
+    const out: CutItem[] = [];
+    for (const o of outlines) out.push(...action.apply(o.pts, o.closed, values));
+    const parent = insertTarget(scene, list, isolate);
+    if (parent.effLocked || parent.effHidden) { toast.info(`"${parent.name}" ${parent.effLocked ? "ล็อก" : "ซ่อน"}อยู่`); return 0; }
+    const node = makeCutGroup(scene, parent, out, scene.uniqueName(action.label.replace(/\s*\(.*\)$/, "")), DEFAULT_CUT_PROFILE);
+    if (!node) { toast.info(action.id === "seam" ? "เผื่อขอบใช้กับเส้นปิดเท่านั้น" : "ค่าที่ตั้งไม่ได้ผลลัพธ์ — ลองลดระยะห่างขอบหรือขนาด"); return 0; }
+    insertNodes([{ node, parent, ref: null }], `${action.label} ${nameOf(list)}`);
+    return node.children.length;
+  }, [scene, selection, isolate, editable, insertNodes, toast]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // ── เลือกชิ้นที่เหมือนกัน (สเปก 3) ──
   const selectSame = useCallback((kind: "fill" | "stroke" | "strokeWidth" | "size") => {
     if (!scene || selection.length !== 1) { toast.info("เลือกชิ้นตัวอย่าง 1 ชิ้นก่อน"); return; }
@@ -375,6 +398,6 @@ export function useEditActions({ scene, history, refresh, selection, setSelectio
     xf(vids, () => M, `${kind === "rotate" ? "หมุน" : "ย่อ/ขยาย"} ${nameOf(vids)}`);
   }, [xf]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  return { transformBy, insertTrace, setBoxMm, rotate, scalePct, flip, align, distribute, remove, duplicate, copy, paste, group, ungroup, arrange, drawShape, selectSame, hasClip: () => clip.current.length > 0 };
+  return { transformBy, insertTrace, factory, setBoxMm, rotate, scalePct, flip, align, distribute, remove, duplicate, copy, paste, group, ungroup, arrange, drawShape, selectSame, hasClip: () => clip.current.length > 0 };
 }
 
