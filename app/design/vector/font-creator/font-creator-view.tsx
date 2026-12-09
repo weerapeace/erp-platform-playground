@@ -279,7 +279,7 @@ function FontEditor({ id, canEdit }: { id: string; canEdit: boolean }) {
     return (
       <div className="flex min-h-[calc(100dvh-3.5rem)] flex-col bg-[#F4F4F2]">
         <header className="flex items-center gap-2 border-b bg-white px-3 py-2" style={{ borderColor: BORDER }}>
-          <Link href="/design/vector/font-creator" aria-label="กลับรายการฟอนต์" className="flex h-9 w-9 items-center justify-center rounded-lg text-[#1C1C1B]"><Icon value="i:chevron-left" size={18} /></Link>
+          <Link href="/design/vector/font-creator" aria-label="กลับรายการฟอนต์" className="flex h-9 w-9 items-center justify-center rounded-lg text-[#1C1C1B]"><Icon value="i:arrow-left" size={18} /></Link>
           <div className="min-w-0 flex-1">
             <div className="truncate text-[15px] font-semibold">{project.name} <span className="text-xs font-normal text-[#8A8A84]">· {weightName(project.weight)}</span></div>
             <div className="flex items-center gap-2 text-[11px] text-[#6B6B66]"><div className="h-1 w-20 overflow-hidden rounded-full bg-[#ECEBE7]"><div className="h-full bg-[#2E7D4F]" style={{ width: `${pct}%` }} /></div>{approvedAll}/{items.length}</div>
@@ -288,7 +288,7 @@ function FontEditor({ id, canEdit }: { id: string; canEdit: boolean }) {
           <button type="button" aria-label="ส่งออก" onClick={() => setModal("export")} className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#DCDBD6] bg-white"><Icon value="i:download" size={16} /></button>
         </header>
         <div className="flex gap-1.5 overflow-x-auto border-b bg-white px-3 py-2" style={{ borderColor: BORDER }}>
-          <button type="button" onClick={pickAll} className="h-8 shrink-0 rounded-full bg-[#F0EFEB] px-3 text-xs">{allOn ? "ล้าง" : "ทั้งหมด"}</button>
+          <button type="button" disabled={!canEdit} onClick={pickAll} className="h-8 shrink-0 rounded-full bg-[#F0EFEB] px-3 text-xs disabled:opacity-40">{allOn ? "ล้าง" : "ทั้งหมด"}</button>
           {GLYPH_SETS.map((s) => { const on = project.sets.includes(s.key); return (
             <button key={s.key} type="button" disabled={!canEdit} onClick={() => toggleSet(s.key)} aria-pressed={on}
               className={`h-8 shrink-0 rounded-full px-3 text-xs ${on ? "bg-[#2B55C8] text-white" : "border border-[#DCDBD6] bg-white text-[#3E3E3A]"}`}>{s.th}</button>
@@ -311,7 +311,7 @@ function FontEditor({ id, canEdit }: { id: string; canEdit: boolean }) {
   return (
     <div className="flex h-[calc(100dvh-3.5rem)] flex-col bg-[#F4F4F2]">
       <header className="flex h-[60px] shrink-0 items-center gap-3 border-b bg-white px-4" style={{ borderColor: BORDER }}>
-        <Link href="/design/vector/font-creator" aria-label="กลับรายการฟอนต์" className="flex h-9 w-9 items-center justify-center rounded-lg text-[#1C1C1B] hover:bg-[#F4F4F2]"><Icon value="i:chevron-left" size={18} /></Link>
+        <Link href="/design/vector/font-creator" aria-label="กลับรายการฟอนต์" className="flex h-9 w-9 items-center justify-center rounded-lg text-[#1C1C1B] hover:bg-[#F4F4F2]"><Icon value="i:arrow-left" size={18} /></Link>
         <div className="min-w-0">
           <div className="truncate text-[15px] font-semibold text-[#1C1C1B]">{project.name} <span className="text-[13px] font-normal text-[#8A8A84]">· ร่าง · {weightName(project.weight)}</span></div>
           <div className="truncate text-xs text-[#6B6B66]">สร้างฟอนต์เอง — ให้ AI ช่วยร่างตัวอักษร แล้วจัดลงกล่องทีละตัว</div>
