@@ -400,7 +400,7 @@ export function VectorLibraryView() {
                       fallback={<span className="font-serif text-3xl tracking-widest text-slate-400">{KIND_SHORT[r.file_kind]}</span>} />
                     <span className="absolute left-2.5 top-2.5 rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700">{KIND_SHORT[r.file_kind]}</span>
                     <div className="absolute right-2.5 top-2.5 flex gap-1">
-                      {r.original_sha256 && (
+                      {(r.original_sha256 || r.version_count > 0) && (
                         <span title="ต้นฉบับล็อก — แก้แล้วเก็บเป็นเวอร์ชันใหม่" className="flex h-[26px] w-[26px] items-center justify-center rounded-md bg-white text-amber-700">
                           <Icon value="i:lock" size={14} />
                         </span>
