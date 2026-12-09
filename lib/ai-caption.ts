@@ -121,15 +121,27 @@ export async function openAiChatRaw(system: string, userContent: unknown[], maxT
  * สร้างรูปจากข้อความ (GPT Image) — คืนรูป PNG เป็น base64 · พื้นใสได้
  * ⚠️ ห้ามเรียกตรงจากฟีเจอร์ — ใช้ aiImage("<key>", …) ใน lib/paid-services-server (เทสต์ paid-services-guard บังคับไว้)
  */
-export async function openAiImageRaw(prompt: string, opts: { model: string; n: number; size: string; quality?: string; transparent?: boolean }): Promise<{ model: string; images: string[] }> {
-  const res = await fetch("https://api.openai.com/v1/images/generations", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${openAiKey()}` },
-    body: JSON.stringify({
-      model: opts.model, prompt, n: Math.max(1, Math.min(4, opts.n)), size: opts.size, quality: opts.quality ?? "medium",
-      output_format: "png", ...(opts.transparent ? { background: "transparent" } : {}),
-    }),
-  });
+/** รูปต้นแบบที่ส่งไปให้ AI ดู (ใช้ /images/edits) — เช่น รูปกระเป๋าด้านหน้า → ให้วาดด้านหลัง/ข้าง (Design Library หมวด D) */
+export type ImageRef = { bytes: ArrayBuffer | Uint8Array; type: string; name: string };
+export async function openAiImageRaw(prompt: string, opts: { model: string; n: number; size: string; quality?: string; transparent?: boolean; refs?: ImageRef[] }): Promise<{ model: string; images: string[] }> {
+  const n = Math.max(1, Math.min(4, opts.n)), quality = opts.quality ?? "medium";
+  let res: Response;
+  if (opts.refs?.length) {
+    const fd = new FormData();
+    fd.append("model", opts.model); fd.append("prompt", prompt); fd.append("n", String(n)); fd.append("size", opts.size); fd.append("quality", quality); fd.append("output_format", "png");
+    if (opts.transparent) fd.append("background", "transparent");
+    for (const r of opts.refs.slice(0, 4)) fd.append("image[]", new Blob([r.bytes as BlobPart], { type: r.type }), r.name);
+    res = await fetch("https://api.openai.com/v1/images/edits", { method: "POST", headers: { Authorization: `Bearer ${openAiKey()}` }, body: fd });
+  } else {
+    res = await fetch("https://api.openai.com/v1/images/generations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${openAiKey()}` },
+      body: JSON.stringify({
+        model: opts.model, prompt, n, size: opts.size, quality,
+        output_format: "png", ...(opts.transparent ? { background: "transparent" } : {}),
+      }),
+    });
+  }
   const j = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(`AI สร้างรูปไม่สำเร็จ: ${(j?.error?.message as string) || `HTTP ${res.status}`}`);
   const images = (Array.isArray(j?.data) ? j.data : []).map((d: { b64_json?: string }) => d?.b64_json ?? "").filter(Boolean) as string[];

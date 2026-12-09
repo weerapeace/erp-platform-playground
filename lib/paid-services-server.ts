@@ -21,7 +21,7 @@
  */
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
-import { openAiChatRaw, openAiImageRaw, openAiKey, openAiTranscribeRaw, openAiWebSearchRaw, type TranscribeResult, type WebCitation } from "@/lib/ai-caption";
+import { openAiChatRaw, openAiImageRaw, openAiKey, openAiTranscribeRaw, openAiWebSearchRaw, type ImageRef, type TranscribeResult, type WebCitation } from "@/lib/ai-caption";
 import { getAi, type AiRunner } from "@/lib/ai";
 import { invalidateMainSetting, loadMainSetting } from "@/lib/ai-main-model-server";
 import type { ReasoningEffort } from "@/lib/ai-caption-models";
@@ -319,7 +319,7 @@ export async function aiWebSearch(key: string, system: string, prompt: string, m
  * สร้างรูป (GPT Image) ผ่านด่านกลาง — เปิดอยู่ไหม → สิทธิ์ → งบ → เรียก → บันทึกค่าใช้จ่าย (ราคาต่อรูป × จำนวนรูปที่ได้)
  * opts.thbPerImage = ราคาต่อรูปตามขนาด/คุณภาพ (ผู้เรียกบอก) · model = รุ่นเริ่มต้น (แอดมินเปลี่ยนได้ที่ศูนย์ AI)
  */
-export async function aiImage(key: string, prompt: string, opts: { model: string; n: number; size: string; quality?: string; transparent?: boolean; thbPerImage: number }, ctx?: UseCtx): Promise<{ model: string; images: string[]; costThb: number }> {
+export async function aiImage(key: string, prompt: string, opts: { model: string; n: number; size: string; quality?: string; transparent?: boolean; thbPerImage: number; refs?: ImageRef[] }, ctx?: UseCtx): Promise<{ model: string; images: string[]; costThb: number }> {
   return guardedGpt(key, opts.model, ctx, async (useModel) => {
     const r = await openAiImageRaw(prompt, { ...opts, model: useModel || opts.model });
     const costThb = Math.round(r.images.length * opts.thbPerImage * 10000) / 10000;

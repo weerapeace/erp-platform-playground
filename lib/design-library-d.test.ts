@@ -33,3 +33,24 @@ describe("ขนาดจากกรอบ", () => {
     expect(frameMismatchPct(0, 17)).toBe(0);
   });
 });
+
+import { handlesText, isAiSide, SIDE_PROMPT_DEFAULT, sidePrompt } from "./design-library-ai";
+describe("AI สร้างรูปแต่ละด้าน (รอบ 2)", () => {
+  it("prompt ใส่ด้าน/ขนาด/หู ครบ · ไม่มีขนาด = ตามรูป", () => {
+    const p = sidePrompt({ side: "back", bag: "โท้ท · KC Tote", w: 34, h: 17, d: 10, handles: 2 });
+    expect(p).toContain("BACK view");
+    expect(p).toContain("width 34 cm × height 17 cm × depth 10 cm");
+    expect(p).toContain("2 handles");
+    expect(p).not.toContain("{{");
+    expect(sidePrompt({ side: "side", bag: "", w: 0, h: 0, d: 0, handles: -1 })).toContain("same as the photo");
+  });
+  it("prompt กลางที่แอดมินแก้ ใช้แทนค่าเริ่ม", () => {
+    expect(sidePrompt({ side: "front", bag: "x", w: 1, h: 1, d: 1, handles: 0 }, "วาด {{view}} ของ {{bag}}")).toMatch(/^วาด the FRONT view.* ของ x$/);
+    expect(SIDE_PROMPT_DEFAULT).toContain("{{view}}");
+  });
+  it("ตัวช่วย", () => {
+    expect(handlesText(0)).toBe("none");
+    expect(isAiSide("side")).toBe(true);
+    expect(isAiSide("top")).toBe(false);
+  });
+});

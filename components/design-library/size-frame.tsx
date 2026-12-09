@@ -6,17 +6,22 @@
  * หน้า: พิมพ์กว้างจริงช่องเดียว → สูงคิดจากสัดส่วนกรอบ · ข้าง: กรอบ → หนา (เทียบกับสูง) · หลัง: กรอบไว้ปักจุด/โลโก้ขนาดจริง
  * รูป: เลือกจากรูปที่มีในสูตร / อัปใหม่ (ลากวาง · Ctrl+V) · รูปหลัง/ข้างที่ยังไม่เป็น "มุม" → เพิ่มเป็นมุมเพิ่มให้เอง (ปักจุดได้เลย · ข้อ 3)
  * ทุกการแก้ผ่าน update() ของหน้าสูตร → Ctrl+Z ย้อนได้ · บันทึกด้วย SaveBar (audit ที่ save_recipe)
- * กรอบ = ของกลาง ImageAreaMarker · ปุ่ม AI สร้างรูปแต่ละด้าน = รอบถัดไป
+ * กรอบ = ของกลาง ImageAreaMarker
+ * รอบ 2: ปุ่ม AI สร้างรูปแต่ละด้าน (ส่งรูปด้านหน้าเป็นต้นแบบ · API /api/design-library/ai-side · ศูนย์ AI "ai.design_library_side" ≈ 2 บาท/รูป)
+ *   + โหมด prompt ฟรี (ของกลาง ai-prompt-mode: คัดลอก prompt + รูปหน้า → ChatGPT → วางรูปกลับ) · รูป AI ลงแท็บรูป GPT ด้วย (ลบได้ที่นั่น)
  */
-import { useState, type ClipboardEvent as RClipboardEvent } from "react";
+import { useMemo, useState, type ClipboardEvent as RClipboardEvent } from "react";
 import { Icon } from "@/components/icon";
 import { useToast } from "@/components/toast";
 import { useFileDrop } from "@/components/file-drop";
 import { uploadImagesWithDupCheck } from "@/components/duplicate-upload";
 import { ImageAreaMarker } from "@/components/image-area-marker";
+import { AiModeSwitch, AiPromptPanel, useAiPrompt } from "@/components/ai-prompt-mode";
+import { useMediaQuery } from "@/lib/use-media-query";
+import { DL_SIDE_KEY, DL_SIDE_THB, sidePrompt } from "@/lib/design-library-ai";
 import { applyFrameSize, DEFAULT_FRAME, depthFromFrame, heightFromFrame, MAX_VIEWS, cleanFrame, type PanelBg, type Spec } from "@/lib/design-library";
 import { fmtLen, LenInput, type LenUnit } from "./units";
-import { img, loadSize, newId } from "./shared";
+import { api, img, loadSize, newId, type Render } from "./shared";
 import type { ViewSource } from "./views";
 
 type Side = "front" | "back" | "side";
@@ -34,8 +39,13 @@ export function setSideBg(s: Spec, side: Side, bg: PanelBg | null): Spec {
   return applyFrameSize(next);
 }
 
-export function SizeFrameStep({ spec, unit, readOnly, sources, mainKey, update }: {
+export function SizeFrameStep({ spec, unit, readOnly, sources, mainKey, update, recipeId, colorwayId, bagName, onRender }: {
   spec: Spec; unit: LenUnit; readOnly: boolean;
+  recipeId: string; colorwayId: string | null;
+  /** ประเภท · ชื่อแม่แบบ (ใส่ใน prompt) */
+  bagName: string;
+  /** รูปที่ AI สร้าง → เพิ่มในรายการรูป GPT ของหน้า */
+  onRender: (r: Render) => void;
   /** รูปที่เลือกได้ (แม่แบบ · Vector · รูปอ้างอิง · มุม · รูป GPT) */
   sources: ViewSource[];
   /** รูปหลักของแม่แบบ (ไม่เพิ่มเป็นมุม) */
@@ -46,10 +56,16 @@ export function SizeFrameStep({ spec, unit, readOnly, sources, mainKey, update }
   const [side, setSide] = useState<Side>("front");
   const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [aiBusy, setAiBusy] = useState<Side | null>(null);
+  const [aiOpen, setAiOpen] = useState(false);
+  const ai = useAiPrompt(DL_SIDE_KEY);
+  const phone = !useMediaQuery("(min-width: 640px)");
   const bg = bgOf(spec, side);
   const meta = SIDES.find((x) => x.key === side)!;
 
-  const applyImage = async (o: { key: string; w: number | null; h: number | null }) => {
+  const applyImage = async (o: { key: string; w: number | null; h: number | null }, forSide: Side = side) => {
+    const side = forSide;
+    const meta = SIDES.find((x) => x.key === side)!;
     const d = o.w && o.h ? { w: o.w, h: o.h } : await loadSize(img(o.key, 1400));
     if (!(d.w > 0 && d.h > 0)) { toast.error("เปิดรูปนี้ไม่ได้ ลองรูปอื่น"); return; }
     update((s) => {
@@ -63,14 +79,14 @@ export function SizeFrameStep({ spec, unit, readOnly, sources, mainKey, update }
     setPicking(false);
     toast.info("ลากกรอบให้ตรงขอบตัวกระเป๋า (ไม่นับหู/สาย)");
   };
-  const upload = async (files: File[]) => {
+  const upload = async (files: File[], forSide: Side = side) => {
     const f = files.find((x) => x.type.startsWith("image/"));
     if (!f || readOnly) return;
     setBusy(true);
     try {
       const up = await uploadImagesWithDupCheck([f], { folder: "design-library/views", max: 2400, onError: (_, e) => toast.error(e.message) });
       const key = up?.keys[0];
-      if (key) await applyImage({ key, w: null, h: null });
+      if (key) await applyImage({ key, w: null, h: null }, forSide);
     } catch { toast.error("อัปโหลดรูปไม่สำเร็จ กรุณาลองใหม่"); }
     finally { setBusy(false); }
   };
@@ -86,6 +102,27 @@ export function SizeFrameStep({ spec, unit, readOnly, sources, mainKey, update }
   const dCalc = depthFromFrame(spec.size.h, spec.side_bg);
   const b = (v: number) => (v > 0 ? fmtLen(v, unit) : "—");
   const hasSide = (k: Side) => !!bgOf(spec, k);
+
+  // ── AI สร้างรูปด้านนี้ (ต้นแบบ = รูปด้านหน้า ถ้าไม่มี = รูปแม่แบบ) ──
+  const refKey = spec.pocket_bg.front?.key ?? mainKey;
+  const promptIn = { side, bag: bagName, w: spec.size.w, h: spec.size.h, d: spec.size.d, handles: spec.handle.count };
+  const prompt = useMemo(() => sidePrompt(promptIn, ai.template), [side, bagName, spec.size.w, spec.size.h, spec.size.d, spec.handle.count, ai.template]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const runAi = async () => {
+    if (!refKey || aiBusy) return;
+    const forSide = side;
+    setAiBusy(forSide);
+    try {
+      const r = await api<{ render: Render; image_key: string; w: number; h: number; cost_thb: number }>("/api/design-library/ai-side", {
+        json: { recipe_id: recipeId, side: forSide, ref_key: refKey, colorway_id: colorwayId, size: { w: spec.size.w, h: spec.size.h, d: spec.size.d }, handles: spec.handle.count },
+      });
+      onRender(r.render);
+      await applyImage({ key: r.image_key, w: r.w, h: r.h }, forSide);
+      toast.success(`AI สร้างรูป${SIDES.find((x) => x.key === forSide)!.label}แล้ว · ประมาณ ${r.cost_thb} บาท — ลากกรอบให้ตรงแล้วกดบันทึกสูตร`);
+    } catch (e) {
+      toast.error((e as Error).message);
+      void ai.reload();
+    } finally { setAiBusy(null); }
+  };
 
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-3" {...drop.guard}>
@@ -142,6 +179,31 @@ export function SizeFrameStep({ spec, unit, readOnly, sources, mainKey, update }
                 <input type="file" accept="image/*" className="hidden" onChange={(e) => { void upload(Array.from(e.target.files ?? [])); e.target.value = ""; }} />
               </label>
               {bg && <button type="button" onClick={() => update((s) => setSideBg(s, side, null))} title="เอารูปออกจากขั้นนี้ (รูปยังอยู่ในสูตร · Ctrl+Z ย้อนได้)" className="h-8 px-3 rounded-lg border border-slate-200 bg-white text-rose-600 hover:bg-rose-50 inline-flex items-center gap-1"><Icon value="i:x" />เอารูปออก</button>}
+            </div>
+          )}
+          {!readOnly && (
+            <div className="rounded-lg border border-violet-200 bg-violet-50/40 p-2 space-y-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[12.5px] font-medium text-violet-800 inline-flex items-center gap-1"><Icon value="i:sparkles" />AI สร้างรูป{meta.label}</span>
+                <span className="ml-auto"><AiModeSwitch ai={ai} apiLabel={`ให้ AI ทำ ≈ ฿${DL_SIDE_THB}`} /></span>
+              </div>
+              {!refKey ? <p className="text-[11.5px] text-slate-500">ใส่รูปด้านหน้าก่อน — AI ใช้รูปหน้าเป็นต้นแบบ</p>
+                : ai.mode === "api" ? (
+                  <>
+                    <button type="button" onClick={() => void runAi()} disabled={!!aiBusy}
+                      className="w-full h-8 rounded-lg bg-violet-600 text-white hover:bg-violet-700 disabled:opacity-60 inline-flex items-center justify-center gap-1">
+                      <Icon value={aiBusy === side ? "i:hourglass" : "i:sparkles"} />{aiBusy === side ? "กำลังสร้าง… (ราว 30–60 วิ)" : bg ? `สร้างรูป${meta.label}ใหม่` : `สร้างรูป${meta.label}`}
+                    </button>
+                    <p className="text-[11px] text-slate-500">ใช้รูปหน้าเป็นต้นแบบ · ประมาณ {DL_SIDE_THB} บาท/รูป · รูปเก่าไม่หาย (Ctrl+Z ย้อนได้ · รูป AI เก็บในแท็บรูป GPT)</p>
+                  </>
+                ) : aiOpen ? (
+                  <AiPromptPanel ai={ai} prompt={prompt} images={[img(refKey, 1200)]} result="image" phone={phone} busy={busy}
+                    onFiles={async (files) => { await upload(files, side); setAiOpen(false); }} />
+                ) : (
+                  <button type="button" onClick={() => setAiOpen(true)} className="w-full h-8 rounded-lg border border-violet-300 bg-white text-violet-700 hover:bg-violet-50 inline-flex items-center justify-center gap-1">
+                    <Icon value="i:copy" />คัดลอก prompt + รูปหน้า ไปให้ ChatGPT (ฟรี)
+                  </button>
+                )}
             </div>
           )}
           {picking && !readOnly && (

@@ -13,6 +13,7 @@ import { TYPE_PROMPT_DEFAULT, STUDIO_TYPE_KEY } from "@/lib/creative-studio-type
 import { COPY_PROMPT_DEFAULT, ELEMENT_PROMPT_DEFAULT, STUDIO_COPY_KEY, STUDIO_ELEMENT_KEY } from "@/lib/creative-studio-elements";
 import { COPY_SETS_PROMPT_DEFAULT, STUDIO_COPY_SETS_KEY } from "@/lib/creative-studio-copy";
 import { STUDIO_READ_KEY } from "@/lib/creative-studio-refs";
+import { DL_SIDE_KEY, SIDE_PROMPT_DEFAULT } from "@/lib/design-library-ai";
 
 export const AI_PROMPTS_TABLE = "ai_prompts";
 export const PROMPT_BODY_MAX = 8000;
@@ -74,6 +75,11 @@ export const AI_PROMPT_BUTTONS: AiPromptButton[] = [
     vars: [{ key: "prompt", th: "คำสั่งอ่านรูปที่ระบบประกอบ (รายชื่อฟอนต์ในคลัง + รูปแบบคำตอบ)" }],
     where: "Creative Studio → รูปตัวอย่าง → ให้ ChatGPT อ่าน", templateScope: "copy",
     templateNote: "ตัวคำสั่งอ่านรูปประกอบจากคลังฟอนต์ · ที่นี่ = ข้อความเติมก่อน/หลังตอนคัดลอก",
+  },
+  {
+    key: DL_SIDE_KEY, th: "Design Library — รูปกระเป๋าแต่ละด้าน", result: "image", defaultPrompt: SIDE_PROMPT_DEFAULT, apps: ["chatgpt", "gemini"],
+    vars: [{ key: "view", th: "ด้านที่ให้วาด (ระบบใส่ให้)" }, { key: "bag", th: "ชื่อแม่แบบ/ประเภทกระเป๋า" }, { key: "size", th: "ขนาดจริง กว้าง×สูง×หนา" }, { key: "handles", th: "จำนวนหู" }],
+    where: "Design Library → หน้าสูตร → ขนาดและช่อง → ขั้น 1 วาดกรอบ",
   },
   // ── กลุ่ม B: แคปชั่น / คอนเทนต์ (เจ้าของเลือก 2026-12-04)
   {

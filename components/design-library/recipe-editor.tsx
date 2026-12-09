@@ -31,7 +31,7 @@ import { UploadProgress, type UploadProgressState } from "@/components/upload-pr
 import {
   allSkuIds, applyColorway, bodyPickOf, categoryOf, chosenRenders, cleanSpec, colorwayLabel, logoWarnings, pickInfo, RENDER_VIEWS, ruleHits, setColorwayPick, sizeKnown, skuIdOf, stockHits, toStudioParams,
   MAX_PINS, nudgePos, offsetPos, PANELS, type Pin, type PinCopy, type Spec,
-  applyFrameSize, depthFromFrame, frameMismatchPct, FRAME_MISMATCH_WARN, heightFromFrame,
+  applyFrameSize, bagTypeOf, depthFromFrame, frameMismatchPct, FRAME_MISMATCH_WARN, heightFromFrame,
   accessoryLabel, frameForImage, logoBoxPct, pinExtraText, pinsToClipboard, placeGroup, recipeChecks, type AccessoryPick, type ViewImage,
 } from "@/lib/design-library";
 import { PATTERN_SCHEMA } from "@/lib/pattern-project";
@@ -437,6 +437,8 @@ export function RecipeEditor({ id }: { id: string }) {
 
         {/* ── ขั้น 1 วาดกรอบครอบตัวกระเป๋า (หน้า/หลัง/ข้าง) ── */}
         <SizeFrameStep spec={spec} unit={unit.unit} readOnly={readOnly} update={update} mainKey={t.image_key}
+          recipeId={id} colorwayId={cw} bagName={[bagTypeOf(b.choices, t.category)?.name, t.name].filter(Boolean).join(" · ")}
+          onRender={(r) => setB((p) => (p ? { ...p, renders: [r, ...p.renders] } : p))}
           sources={[
             ...(t.image_key ? [{ key: t.image_key, label: "รูปแม่แบบ", w: t.image_w, h: t.image_h }] : []),
             ...(t.vector_image_key ? [{ key: t.vector_image_key, label: "Vector", w: null, h: null }] : []),
