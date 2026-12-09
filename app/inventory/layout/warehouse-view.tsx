@@ -34,7 +34,7 @@ import {
   type WhFloorPart, type WhPartKind, type WhRackTemplate, type WhFloorVersion,
   parkArea, parkedOfFloor, parkSpot, inPark, canParkItem, withFloorSnapshot, compareDraft, draftSummary, draftApplyCheck, toStage, goodsCount, draftHasChanges, type WhFloorSnapshot,
   lightScene, floorLux, darkBins, luxColor, lightZones, isLamp, lampWatts, holderBinCode, DEFAULT_LUX_MIN, shrinkBlock, levelHeightsForTotal, isLenUnit, type LenUnit, findBinByCode, floorBinIndex,
-  lampZone, DECOR_DEF, type WhDecor,
+  lampZone, DECOR_DEF, type WhDecor, stockZoneColor,
 } from "@/lib/warehouse-layout";
 import { LightingCard, hhmm, monthName, type LightPrefs } from "./lighting-panel";
 import type { StageQuality } from "@/components/warehouse-3d";
@@ -78,7 +78,16 @@ function readNavFromUrl(): Partial<Nav> {
   return { siteId: q.get("site"), buildingId: q.get("b"), floorId: q.get("f") };
 }
 
-export function WarehouseView() {
+/** คำสั่งจากแท็บภาพรวมคลัง (หน้าเดียวกัน): กรองโซน / ไปช่อง · n เปลี่ยน = สั่งใหม่ */
+export type WhViewRequest = { zone?: string | null; loc?: string; n: number };
+
+export function WarehouseView({ embedded = false, zoneTotals, request }: {
+  /** อยู่ในหน้าแท็บ (หัวเรื่องอยู่ที่หน้าแม่) */
+  embedded?: boolean;
+  /** ยอดคงเหลือต่อโซนสต็อก (ชิ้น) — โชว์ในแถบโซน */
+  zoneTotals?: Record<string, number>;
+  request?: WhViewRequest | null;
+} = {}) {
   const toast = useToast();
   const [data, setData] = useState<WhLayoutResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -145,6 +154,15 @@ export function WarehouseView() {
   const askConfirm = (o: { title: string; message: ReactNode; confirmText: string }) => new Promise<boolean>((resolve) => setConfirmAsk({ ...o, resolve }));
 
   // ── โหลด ──────────────────────────────────────────────────────────────────
+  /** เปิดชั้นที่มีช่องนี้ + เลือกช่อง + กรอบส้ม · ไม่เจอ = false */
+  const openLoc = (json: WhLayoutResponse, loc: string) => {
+    const hit = findBinByCode({ buildings: json.buildings, floors: json.floors, racks: json.racks, items: json.items ?? [] }, loc);
+    if (!hit) return false;
+    setNav({ level: "floor", siteId: hit.siteId, buildingId: hit.buildingId, floorId: hit.floorId });
+    setSel({ kind: hit.holder.kind, id: hit.holder.id, level: hit.level, bin: hit.bin });
+    setSearchHits([`bin:${hit.holder.id}:${hit.level}:${hit.bin}`, hit.holder.id]);
+    return true;
+  };
   const load = useCallback(async (quiet = false) => {
     if (!quiet) setLoading(true);
     const v0 = version.current;
@@ -187,13 +205,7 @@ export function WarehouseView() {
         if (rk && rfl && rbd) { setNav({ level: "floor", siteId: rbd.site_id, buildingId: rbd.id, floorId: rfl.id }); setSel({ kind: json.racks.some((r) => r.id === rk.id) ? "rack" : "item", id: rk.id }); setSearchHits([rk.id]); return; }
         // ลิงก์จากหน้านับ: ?loc=A-2F-A-03-2-1 (layoutBinHref) → เปิดชั้นนั้น + เลือกช่อง + กรอบส้ม
         const loc = new URLSearchParams(window.location.search).get("loc");
-        const hit = loc ? findBinByCode({ buildings: json.buildings, floors: json.floors, racks: json.racks, items: json.items ?? [] }, loc) : null;
-        if (hit) {
-          setNav({ level: "floor", siteId: hit.siteId, buildingId: hit.buildingId, floorId: hit.floorId });
-          setSel({ kind: hit.holder.kind, id: hit.holder.id, level: hit.level, bin: hit.bin });
-          setSearchHits([`bin:${hit.holder.id}:${hit.level}:${hit.bin}`, hit.holder.id]);
-          return;
-        }
+        if (loc && openLoc(json, loc)) return;
         if (loc) setLocMissing(loc);
       }
       setNav((n) => {
@@ -463,6 +475,32 @@ export function WarehouseView() {
   const go = useCallback((level: Level, ids: Partial<Nav> = {}) => { setNav((n) => ({ ...n, ...ids, level })); setSel(null); setMulti([]); setPreview(null); setPeek(null); }, []);
   const goBuilding = (id: string) => go("building", { buildingId: id });
   const goFloor = (id: string) => { const f = tree?.floors.find((x) => x.id === id); if (f) go("floor", { buildingId: f.building_id, floorId: id }); };
+  // คำสั่งจากแท็บภาพรวมคลัง: ไปช่อง (ข้อเสนอ 4) / ดูเฉพาะโซน (ข้อเสนอ 2 — อยู่หน้าสาขา = พาเข้าตึกแรกที่มีชั้นวางโซนนั้น)
+  const reqN = request?.n;
+  useEffect(() => {
+    if (!request) return;
+    const d = dataRef.current;
+    if (request.loc) {
+      if (!d) return;
+      if (!openLoc(d, request.loc)) toast.error(`ไม่พบช่อง ${request.loc} ในผัง (อาจถูกย้ายหรือลบ)`);
+      return;
+    }
+    if (request.zone === undefined) return;
+    setZoneFilter(request.zone);
+    if (!d || !request.zone) return;
+    const fl = new Set([...d.racks.filter((r) => r.warehouse_id === request.zone && !r.parked), ...(d.items ?? []).filter((x) => x.warehouse_id === request.zone && !x.parked)].map((x) => x.floor_id));
+    const floors = d.floors.filter((f) => fl.has(f.id));
+    if (!floors.length) { toast.info("ยังไม่มีชั้นวางของโซนนี้ในผัง — ไปตั้งโซนให้ชั้นวางในโหมดจัดผังก่อน"); return; }
+    setNav((n) => {
+      if (n.level === "floor" && floors.some((f) => f.id === n.floorId)) return n;
+      const inSite = floors.map((f) => ({ f, b: d.buildings.find((x) => x.id === f.building_id) })).filter((x) => x.b);
+      const here = inSite.find((x) => x.b!.site_id === n.siteId) ?? inSite[0];
+      if (!here) return n;
+      if (n.level === "building" && n.buildingId === here.b!.id) return n;
+      return { level: "building", siteId: here.b!.site_id, buildingId: here.b!.id, floorId: null };
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reqN]);
   const stepFloor = (dir: 1 | -1) => {
     const i = floorsOfBuilding.findIndex((f) => f.id === nav.floorId);
     const n = floorsOfBuilding[i + dir];
@@ -2248,7 +2286,7 @@ export function WarehouseView() {
       <div className="mx-auto max-w-[1500px] px-3 py-3 sm:px-5 sm:py-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h1 className="flex items-center gap-2 text-xl font-semibold text-slate-800 sm:text-2xl"><Icon name="building-warehouse" />คลัง 3D</h1>
+            {!embedded && <h1 className="flex items-center gap-2 text-xl font-semibold text-slate-800 sm:text-2xl"><Icon name="building-warehouse" />คลัง 3D</h1>}
             <p className="text-xs text-slate-500 sm:text-sm">ผังทุกสาขา ตึก ชั้น และชั้นวาง — แตะเพื่อเจาะดู · ลากเพื่อหมุน</p>
           </div>
           {data?.canEdit && (
@@ -2307,10 +2345,21 @@ export function WarehouseView() {
                   } : undefined}
                   binItems={data.binItems ?? []} onPickBin={(it, all) => goBin(it.floor_id, holderIdOf(it), it.level, it.bin, [...new Set(all.filter((x) => x.floor_id === it.floor_id).flatMap((x) => [`bin:${holderIdOf(x)}:${x.level}:${x.bin}`, holderIdOf(x)]))])} />
                 {nav.level !== "site" && (
-                  <select value={zoneFilter ?? ""} onChange={(e) => setZoneFilter(e.target.value || null)} className="ml-auto h-8 rounded-lg border border-slate-200 bg-white px-2 text-sm" aria-label="กรองโซนสต็อก">
-                    <option value="">ทุกโซนสต็อก</option>
-                    {data.stockZones.map((z) => <option key={z.id} value={z.id}>{z.code.replace(/^WH-/, "")} · {z.name}</option>)}
-                  </select>
+                  // แถบโซนสต็อก (ข้อเสนอ 3 · แทนช่องเลือกเดิม): ยอดคงเหลือต่อโซน · กด = เห็นเฉพาะชั้นวางของโซนนั้น · กดซ้ำ = ทุกโซน
+                  <div className="-mx-1 flex w-full max-w-full gap-1 overflow-x-auto px-1 pb-0.5 sm:ml-auto sm:w-auto" role="group" aria-label="กรองโซนสต็อก">
+                    <button type="button" onClick={() => setZoneFilter(null)} aria-pressed={!zoneFilter}
+                      className={`inline-flex h-8 shrink-0 items-center rounded-full border px-3 text-xs ${!zoneFilter ? "border-blue-500 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>ทุกโซน</button>
+                    {data.stockZones.map((z) => {
+                      const on = zoneFilter === z.id, q = zoneTotals?.[z.id];
+                      return (
+                        <button key={z.id} type="button" onClick={() => setZoneFilter(on ? null : z.id)} aria-pressed={on} title={z.name}
+                          className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs ${on ? "border-blue-500 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
+                          <span className="h-2.5 w-2.5 rounded-full" style={{ background: stockZoneColor(z, data.zoneColors ?? {}) }} />
+                          {z.code.replace(/^WH-/, "")}{q != null && <span className="tabular-nums text-slate-500">{Math.round(q).toLocaleString("th-TH")}</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
               </div>
 

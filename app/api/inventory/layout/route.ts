@@ -4,6 +4,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { guardApi, apiCan } from "@/lib/api-auth";
 import { writeAuditMany, auditDiff, type AuditEntry } from "@/lib/audit";
 import {
+  binLocations, placedByZone, type WhBinLoc,
   cleanSite, cleanBuilding, cleanFloor, cleanRack, cleanZone, cleanPart, cleanItem, cleanTemplate, ITEM_DEF, cleanBoxFields, BOX_CM, cleanBinFields, cleanBoxLines, sameProduct, holderOf, holderBinCode, primaryLocation, isLayoutLocation, canPlace, isUuid, isHexColor, snapshotKey, PART_KIND_LABEL, nextDraftLabel,
   type WhLayoutResponse, type WhTrashItem, type WhTrashKind, type WhSite, type WhBuilding, type WhFloor, type WhRack, type WhFloorZone, type WhFloorPart, type WhFloorItem, type WhItemKind, type WhBox, type WhBoxSize, type WhBinItem, type WhStockRow,
   type WhRackTemplate, type WhFloorSnapshot, type WhFloorVersion, type WhPartKind,
@@ -121,6 +122,36 @@ export async function GET(request: NextRequest) {
     }
     const stock: WhStockRow[] = rows.map((x) => { const k = sku.get(String(x.product_id)); return { product_id: String(x.product_id), warehouse_id: String(x.warehouse_id), qty_on_hand: Number(x.qty_on_hand), code: String(k?.code ?? "?"), name: String(k?.name_th ?? k?.code ?? ""), unit: null }; /* หน่วยอยู่ตาราง uom แยก — ไม่จำเป็นสำหรับเทียบยอด */ });
     return NextResponse.json({ error: null, stock, canMove, canAdjust });
+  }
+  // ของอยู่ช่องไหน (หน้าภาพรวมคลัง · ข้อเสนอ 1, 4): ?located=all → ยอดวางในช่องต่อโซน · ?located=<โซน> → + ช่องของสินค้าแต่ละตัวในโซนนั้น
+  const lz = request.nextUrl.searchParams.get("located");
+  if (lz != null) {
+    const one = lz !== "all" && isUuid(lz) ? lz : null;
+    const [ls, lb, lf, lr, li, lbi, lbx] = await Promise.all([
+      admin.from(T.site).select("id, deleted_at"),
+      admin.from(T.building).select("id, code, site_id, deleted_at"),
+      admin.from(T.floor).select("id, name, building_id, deleted_at"),
+      admin.from(T.rack).select("*"),
+      admin.from(T.item).select("*"),
+      admin.from(BIN_ITEMS).select("rack_id, item_id, level, bin, sku_id, qty").is("deleted_at", null).limit(20000),
+      admin.from(BOXES).select("rack_id, level, bin, contents").is("deleted_at", null).not("rack_id", "is", null).limit(20000),
+    ]);
+    const le = ls.error ?? lb.error ?? lf.error ?? lr.error ?? li.error ?? lbi.error ?? lbx.error;
+    if (le) return NextResponse.json({ error: "โหลดที่อยู่ช่องไม่ได้ ลองใหม่อีกครั้ง" }, { status: 500 });
+    // เฉพาะที่ยังไม่ลบ และพ่อแม่ทุกชั้นยังอยู่ (กฎเดียวกับผังหลัก)
+    const liveS = new Set(((ls.data ?? []) as Row[]).filter((x) => !x.deleted_at).map((x) => String(x.id)));
+    const blds = ((lb.data ?? []) as Row[]).filter((x) => !x.deleted_at && liveS.has(String(x.site_id))) as unknown as WhBuilding[];
+    const liveB = new Set(blds.map((x) => x.id));
+    const flrs = ((lf.data ?? []) as Row[]).filter((x) => !x.deleted_at && liveB.has(String(x.building_id))) as unknown as WhFloor[];
+    const liveF = new Set(flrs.map((x) => x.id));
+    const racks = ((lr.data ?? []) as Row[]).filter((x) => !x.deleted_at && liveF.has(String(x.floor_id))).map((x) => numify(x)) as unknown as WhRack[];
+    const items = ((li.data ?? []) as Row[]).filter((x) => !x.deleted_at && liveF.has(String(x.floor_id))).map((x) => numify(x)) as unknown as WhFloorItem[];
+    const bins = ((lbi.data ?? []) as Row[]).map((x) => ({ ...x, level: Number(x.level), bin: Number(x.bin), qty: Number(x.qty) })) as unknown as WhBinItem[];
+    const bxs = ((lbx.data ?? []) as Row[]).map((x) => ({ ...x, level: x.level == null ? null : Number(x.level), bin: x.bin == null ? null : Number(x.bin), contents: Array.isArray(x.contents) ? x.contents : [] })) as unknown as WhBox[];
+    const locs = binLocations({ buildings: blds, floors: flrs, racks, items }, bins, bxs);
+    const out: { error: null; placed: Record<string, number>; bins?: WhBinLoc[] } = { error: null, placed: placedByZone(locs) };
+    if (one) out.bins = locs.filter((x) => x.warehouse_id === one);
+    return NextResponse.json(out);
   }
   const [s, b, f, r, z, p, it, tp, bx, bs, wh, zc, canEdit, bi] = await Promise.all([
     admin.from(T.site).select("*").order("sort").order("created_at"),

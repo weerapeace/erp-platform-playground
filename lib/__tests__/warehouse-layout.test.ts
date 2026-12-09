@@ -750,3 +750,28 @@ describe("ดีไซน์ตึก + ของตกแต่ง", () => {
     expect(autoOpenings(9, 20, 3, false).filter((o) => o.face === "e").length).toBe(6);
   });
 });
+
+// ── ของอยู่ช่องไหน (ภาพรวมคลัง · 2026-12-09) ──
+import { binLocations, placedByZone } from "../warehouse-layout";
+describe("binLocations", () => {
+  const tree = {
+    buildings: [{ id: "b1", site_id: "s", code: "A", name: "ตึก A", pos_x: 0, pos_y: 0, width: 10, depth: 10, sort: 0 }],
+    floors: [{ id: "f1", building_id: "b1", name: "2F", sort: 0 }],
+    racks: [{ id: "r1", floor_id: "f1", code: "R-03", pos_x: 0, pos_y: 0, width: 2, depth: 0.6, levels: 3, bins: 2, warehouse_id: "FG" },
+            { id: "r2", floor_id: "f1", code: "R-04", pos_x: 3, pos_y: 0, width: 2, depth: 0.6, levels: 3, bins: 2, warehouse_id: null }],
+    items: [],
+  } as never;
+  it("รวมของวางตรง + ในกล่องช่องเดียวกัน · ไม่มีโซน = ไม่นับ", () => {
+    const items = [
+      { id: "i1", floor_id: "f1", rack_id: "r1", level: 1, bin: 2, sku_id: "S1", code: "S1", name: "", qty: 3, note: "" },
+      { id: "i2", floor_id: "f1", rack_id: "r2", level: 1, bin: 1, sku_id: "S1", code: "S1", name: "", qty: 9, note: "" },
+    ] as never;
+    const boxes = [{ id: "x", rack_id: "r1", level: 1, bin: 2, contents: [{ sku_id: "S1", code: "S1", name: "", qty: 2 }, { sku_id: "S2", code: "S2", name: "", qty: 1 }] }] as never;
+    const locs = binLocations(tree, items, boxes);
+    expect(locs).toEqual([
+      { warehouse_id: "FG", sku_id: "S1", code: "A-2F-R-03-1-2", qty: 5 },
+      { warehouse_id: "FG", sku_id: "S2", code: "A-2F-R-03-1-2", qty: 1 },
+    ]);
+    expect(placedByZone(locs)).toEqual({ FG: 6 });
+  });
+});

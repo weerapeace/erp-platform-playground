@@ -1641,3 +1641,34 @@ export function cleanDecor(v: unknown): WhDecor[] | null {
   }
   return out.length ? out : null;
 }
+
+// ── ของอยู่ช่องไหน (หน้าภาพรวมคลัง · 2026-12-09 เจ้าของเลือกแบบ A ข้อเสนอ 1, 4) ──
+/** 1 แถว = สินค้า 1 ตัว ในช่อง 1 ช่อง ของโซนสต็อกหนึ่ง (รวมของวางตรง + ของในกล่องที่วางในช่องนั้น) */
+export type WhBinLoc = { warehouse_id: string; sku_id: string; code: string; qty: number };
+/** ที่อยู่ช่องของสินค้าทุกตัว (ต่อโซน) · ชั้นวาง/ตู้ที่ไม่มีโซน = ไม่นับ (เหมือน locatedQty) · ช่องที่หาตึก/ชั้นไม่เจอ = ข้าม */
+export function binLocations(tree: Pick<WhLayoutTree, "buildings" | "floors" | "racks" | "items">, items: WhBinItem[], boxes: WhBox[]): WhBinLoc[] {
+  const prefix = new Map<string, string>();
+  for (const f of tree.floors) { const b = tree.buildings.find((x) => x.id === f.building_id); if (b) prefix.set(f.id, `${b.code}-${f.name}-`); }
+  const holders = new Map<string, WhHolder | null>();
+  const hold = (id: string) => { if (!holders.has(id)) holders.set(id, holderOf(tree, id)); return holders.get(id) ?? null; };
+  const acc = new Map<string, WhBinLoc>();
+  const add = (holderId: string | null | undefined, level: number | null | undefined, bin: number | null | undefined, sku: string | null | undefined, q: number) => {
+    if (!holderId || !sku || level == null || bin == null || !q) return;
+    const h = hold(holderId); if (!h?.warehouse_id) return;
+    const pre = prefix.get(h.floor_id); if (pre == null) return;
+    const code = holderBinCode(pre, h, level, bin);
+    const k = `${h.warehouse_id}|${sku}|${code}`;
+    const cur = acc.get(k);
+    if (cur) cur.qty = Math.round((cur.qty + q) * 1000) / 1000;
+    else acc.set(k, { warehouse_id: h.warehouse_id, sku_id: sku, code, qty: Math.round(q * 1000) / 1000 });
+  };
+  for (const it of items) add(holderIdOf(it), it.level, it.bin, it.sku_id, it.qty);
+  for (const b of boxes) if (b.rack_id) for (const l of b.contents ?? []) add(b.rack_id, b.level, b.bin, l.sku_id, l.qty);
+  return [...acc.values()].sort((a, b) => a.code.localeCompare(b.code, "th", { numeric: true }));
+}
+/** ยอดที่วางในช่องแล้ว ต่อโซน (ชิ้น) */
+export function placedByZone(locs: WhBinLoc[]): Record<string, number> {
+  const m: Record<string, number> = {};
+  for (const l of locs) m[l.warehouse_id] = Math.round(((m[l.warehouse_id] ?? 0) + l.qty) * 1000) / 1000;
+  return m;
+}
