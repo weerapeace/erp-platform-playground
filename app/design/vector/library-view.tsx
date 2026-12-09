@@ -175,8 +175,10 @@ export function VectorLibraryView() {
     return { list: Array.from(m.values()).sort((a, b) => a.name.localeCompare(b.name, "th")), none };
   }, [rows, brandColor]);
 
+  // คำค้นของการ์ดใช้เฉพาะโหมดการ์ด (โหมดรายการมีช่องค้นของตารางเอง — กันกรองค้างแบบมองไม่เห็น)
+  const cardQ = layout === "cards" ? q : "";
   const filtered = useMemo(() => {
-    const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const words = cardQ.trim().toLowerCase().split(/\s+/).filter(Boolean);
     return scoped.filter((r) => {
       if (kind && r.file_kind !== kind) return false;
       if (noOrder && r.so_order_id) return false;
@@ -185,8 +187,8 @@ export function VectorLibraryView() {
       const hay = [r.name, r.order_no, r.customer_name, r.brand_name, ...(r.tags ?? [])].filter(Boolean).join(" ").toLowerCase();
       return words.every((w) => hay.includes(w));
     });
-  }, [scoped, q, kind, noOrder, brandF]);
-  const anyFilter = !!(q || kind || noOrder || brandF);
+  }, [scoped, cardQ, kind, noOrder, brandF]);
+  const anyFilter = !!(cardQ || kind || noOrder || brandF);
   const clearFilters = () => { setQ(""); setKind(""); setNoOrder(false); setBrandF(""); };
 
   const data: Row[] = useMemo(() => filtered.map((r) => ({ ...r, tags_text: (r.tags ?? []).join(" ") }) as Row), [filtered]);
@@ -390,7 +392,7 @@ export function VectorLibraryView() {
               const meta = [r.customer_name, r.order_no || "ไม่ผูกออเดอร์", formatDate(r.updated_at)].filter(Boolean).join(" · ");
               const tags = r.tags ?? [];
               return (
-                <div key={r.id} role="link" tabIndex={0} onClick={() => openFile(r)} onKeyDown={(e) => { if (e.key === "Enter") openFile(r); }}
+                <div key={r.id} role="link" tabIndex={0} onClick={() => openFile(r)} onKeyDown={(e) => { if (e.key === "Enter" && e.target === e.currentTarget) openFile(r); }}
                   className="group relative cursor-pointer overflow-hidden rounded-xl border border-slate-200 bg-white text-slate-900 transition hover:border-slate-300 hover:shadow-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500">
                   <BrandStrip color={brandColor(r.brand_id)} fallback={null} title={r.brand_name ?? undefined} />
                   <div className="relative flex aspect-[10/7] items-center justify-center bg-[#F1EFEA] p-3">
