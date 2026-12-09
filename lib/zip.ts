@@ -6,6 +6,7 @@
  *
  * - buildZip(entries)            → Uint8Array ของไฟล์ .zip
  * - downloadImagesAsZip(...)     → โหลดรูปจาก url หลายไฟล์ → บีบ zip → สั่งดาวน์โหลด (ใช้ฝั่ง browser)
+ * - readZip(bytes, filter?)       → แตก .zip (STORE + DEFLATE) — คลังฟอนต์อัปทั้งตระกูล
  */
 
 let CRC_TABLE: Uint32Array | null = null;
@@ -157,4 +158,42 @@ export async function downloadImagesAsZip(
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 4000);
   return entries.length;
+}
+
+/**
+ * readZip(bytes) — แตกไฟล์ .zip (ของกลาง · ไม่มี dependency) · รองรับ STORE + DEFLATE (ผ่าน DecompressionStream "deflate-raw")
+ *   ใช้ที่: คลังฟอนต์ (อัปทั้งตระกูลเป็น .zip) · filter = เลือกเฉพาะชื่อไฟล์ที่ต้องการ (ไม่แตกไฟล์อื่น ประหยัดเวลา)
+ *   ข้ามโฟลเดอร์ + ไฟล์ขยะของ Mac (__MACOSX/, ._*) · zip เข้ารหัส/zip64 = ข้าม
+ */
+export async function readZip(bytes: Uint8Array, filter: (name: string) => boolean = () => true, maxFiles = 200): Promise<ZipEntry[]> {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let eocd = -1;
+  for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 22 - 65535); i--) {
+    if (dv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new Error("ไฟล์ .zip เสียหรือไม่ใช่ไฟล์ zip");
+  const count = dv.getUint16(eocd + 10, true);
+  let p = dv.getUint32(eocd + 16, true);
+  const dec = new TextDecoder();
+  const out: ZipEntry[] = [];
+  for (let n = 0; n < count && out.length < maxFiles; n++) {
+    if (p + 46 > bytes.length || dv.getUint32(p, true) !== 0x02014b50) break;
+    const flags = dv.getUint16(p + 8, true), method = dv.getUint16(p + 10, true);
+    const csize = dv.getUint32(p + 20, true);
+    const nlen = dv.getUint16(p + 28, true), xlen = dv.getUint16(p + 30, true), clen = dv.getUint16(p + 32, true);
+    const local = dv.getUint32(p + 42, true);
+    const name = dec.decode(bytes.subarray(p + 46, p + 46 + nlen));
+    p += 46 + nlen + xlen + clen;
+    const base = name.split("/").pop() ?? "";
+    if (!base || name.endsWith("/") || name.startsWith("__MACOSX/") || base.startsWith("._") || (flags & 1) || !filter(name)) continue;
+    if (local + 30 > bytes.length || dv.getUint32(local, true) !== 0x04034b50) continue;
+    const start = local + 30 + dv.getUint16(local + 26, true) + dv.getUint16(local + 28, true);
+    const raw = bytes.subarray(start, start + csize);
+    if (method === 0) out.push({ name: base, data: raw.slice() });
+    else if (method === 8 && typeof DecompressionStream !== "undefined") {
+      const stream = new Blob([raw as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+      out.push({ name: base, data: new Uint8Array(await new Response(stream).arrayBuffer()) });
+    }
+  }
+  return out;
 }

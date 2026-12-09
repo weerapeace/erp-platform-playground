@@ -124,7 +124,16 @@ export type BrandFont = {
   /** true = ฟอนต์ไทยไม่มีตาราง GPOS (รุ่นเก่า) วรรณยุกต์อาจลอย · null = ตรวจไม่ได้ */
   thai_no_gpos: boolean | null;
   created_by_name: string | null; deleted_at: string | null; created_at: string; updated_at: string;
+  /** คลังฟอนต์แบบใหม่ (Vector R-D): แถวที่ family เหมือนกัน = ตระกูลเดียวกัน · weight 100–1000 · italic */
+  family: string; weight: number; italic: boolean;
+  /** ประเภท 6 แบบ (lib/font-family.ts) · null = ยังไม่ระบุ */
+  font_type: FontType | null;
+  /** ไฟล์มีอักษรไทย · null = ตรวจไม่ได้ */
+  covers_thai: boolean | null;
 };
+export type FontType = "head" | "modern" | "hand" | "script" | "serif" | "display";
+export const FONT_TYPE_KEYS: FontType[] = ["head", "modern", "hand", "script", "serif", "display"];
+export const isFontType = (v: unknown): v is FontType => FONT_TYPE_KEYS.includes(v as FontType);
 /** ชื่อ PostScript ที่ Photoshop ใช้ได้ (ตัวอักษร ตัวเลข - _ เท่านั้น) · ว่าง = null */
 export function cleanPsName(v: unknown): string | null {
   const s = String(v ?? "").trim().replace(/[^A-Za-z0-9_-]/g, "").slice(0, 63);

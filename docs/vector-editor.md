@@ -101,3 +101,20 @@ SVG · PDF · AI · EPS · DXF · PNG · JPG · ไม่เกิน 200 MB ต
 - `lib/vector-editor/svg-xml.ts` (อ่าน/เขียน XML ไม่ต้องใช้ DOM — ใช้ได้ใน Worker/Node) · `import-svg.ts` · `import.ts` · `import.worker.ts` · `open.ts`
 - `components/vector-editor/use-vector-open.ts` · `structure-tree.tsx` · `vector-preview.tsx` · `import-panels.tsx` (แจ้งเตือน · สรุปไฟล์ · รูปฝัง) · `missing-font-modal.tsx` · `dxf-unit-modal.tsx`
 - ทดสอบ: `lib/__tests__/vector-import.test.ts` (ไฟล์ใน `docs/vector-editor/test-files/`)
+
+## คลังฟอนต์แบบใหม่ (R-D · 2026-12-09)
+
+หน้า `/design/vector/fonts` → `components/vector-editor/fonts/font-library-view.tsx` (PC + มือถือ) · แบบ `docs/vector-editor/design/RedesignFonts.dc.html`
+
+- **ข้อมูล**: ยังเป็นตาราง `gift_card_fonts` เดิม (ใช้ร่วม Creative Studio + การ์ดของขวัญ) — 1 แถว = 1 ไฟล์ = 1 น้ำหนัก · migration `202701240310_font_families.sql` เพิ่ม `family` · `weight` · `italic` · `font_type` (head/modern/hand/script/serif/display) · `covers_thai` + ตาราง `erp_font_favorites` (ฟอนต์โปรดต่อคน)
+  - แถวที่ `family` เหมือนกัน (ไม่สนตัวพิมพ์) = ตระกูลเดียวกัน → `groupFontFamilies()` ใน `lib/font-family.ts`
+  - ชื่อแถว (`name`) ยังเป็นแบบเดิม เช่น "Kanit Bold" → Studio/การ์ดเห็นเหมือนเดิม ไม่ต้องแก้
+- **API**: `GET /api/studio/fonts?meta=1` (+ฟอนต์โปรด + ใช้ในกี่ไฟล์) · `POST /api/studio/fonts` (รับ family/weight/italic/font_type/license เพิ่ม) · `PATCH|DELETE /api/studio/fonts/family` (แก้/ลบ/กู้ทั้งตระกูล · audit ทีละแถว) · `POST /api/studio/fonts/favorites`
+- **บันทึกฟอนต์เข้าคลังจากหน้าอื่น** (เช่น สร้างฟอนต์เอง R-E):
+  - เบราว์เซอร์: `uploadFontToLibrary(file, { family, weight, italic, fontType, uses, license, from })` ใน `lib/font-library-client.ts`
+  - เซิร์ฟเวอร์: `saveBrandFontBytes(admin, bytes, name, byName, { family, weight, italic, font_type, ... })` ใน `lib/brand-fonts-server.ts` (ผู้เรียกเขียน audit เอง)
+  - ส่ง `family` ตรงกับตระกูลที่มีอยู่ = เพิ่มน้ำหนักเข้าตระกูลนั้น · ไม่ส่ง = อ่านจากหัวไฟล์ฟอนต์ (`fontNameInfo` ใน `lib/font-tables.ts`) → เดาจากชื่อไฟล์
+- **ใช้ในไฟล์ที่เปิดอยู่**: หน้าคลังส่ง `BroadcastChannel("vector-editor")` ข้อความ `{ type: "use-font", font: "upload:<id>", family, weight, fonts: [{ font, weight, italic }] }` — หน้า Editor ต้องรับแล้วตอบ `{ type: "use-font-ack" }` (ยังไม่ตอบ = หน้าคลังบอกให้เปิดไฟล์ก่อน)
+- **ใช้ในกี่ไฟล์**: นับจาก `erp_vector_files.font_map` ที่อ้าง `upload:<id>` (ฟอนต์ที่ใส่ในไฟล์ผ่าน Editor ยังไม่นับ จนกว่า Editor จะจดลง font_map หรือคอลัมน์ใหม่)
+- ลบ = ลบแบบเก็บไว้ (deleted_at) ทั้งตระกูล + ปุ่มย้อนกลับ · อัปแล้วย้อนกลับ = ย้ายไฟล์ที่เพิ่งอัปลงถังขยะ · แก้ข้อมูลแล้วย้อนกลับได้
+- เมนูซ้าย: ตอนนี้เป็นลิงก์ชั่วคราวในไฟล์ (TODO) — เปลี่ยนเป็น `VectorNav` (R-A) เมื่อขึ้นแล้ว
