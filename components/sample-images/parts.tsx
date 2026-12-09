@@ -279,10 +279,12 @@ export function SamplePhotoTile({ photo, on, onToggle, faded, highlight, extra, 
   };
   return (
     <div {...extra} className={`group relative overflow-hidden rounded-xl border bg-white ${highlight ? "border-emerald-400 ring-2 ring-emerald-300" : on ? "border-violet-500 ring-2 ring-violet-300" : "border-slate-200"}`}>
-      <button type="button" onClick={onImgClick} onDoubleClick={onView && !viewMode ? (e) => { e.preventDefault(); onView(); } : undefined} className={`block w-full ${viewMode && !selecting ? "cursor-zoom-in" : "cursor-pointer"}`} aria-pressed={viewMode ? undefined : on}
+      <button type="button" onClick={onImgClick} onDoubleClick={onView && !viewMode ? (e) => { e.preventDefault(); onView(); } : undefined} className={`relative block w-full ${viewMode && !selecting ? "cursor-zoom-in" : "cursor-pointer"}`} aria-pressed={viewMode ? undefined : on}
         title={viewMode ? (selecting ? t(`${p.file_name} · คลิก = เลือก/เอาออก`, `${p.file_name} · click to select`) : t(`${p.file_name} · คลิก = ดูรูปใหญ่ · Ctrl/Shift+คลิก = เลือก`, `${p.file_name} · click to view · Ctrl/Shift+click to select`)) : onView ? t(`${p.file_name} · ดับเบิลคลิก = ดูรูปใหญ่`, `${p.file_name} · double-click to view`) : p.file_name}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={sampleImgUrl(p.r2_key, thumbW)} alt={p.file_name} loading="lazy" draggable={false} className={`aspect-square w-full bg-slate-50 object-contain ${faded ? "opacity-60" : ""}`} />
+        {/* รูปเดียวกันอยู่หลายอัลบั้ม (คัดลอกไว้ · 2026-12-09 รอบ 3) */}
+        {(p.in_albums?.length ?? 0) > 1 && <span className="pointer-events-none absolute bottom-1.5 left-1.5 inline-flex items-center gap-1 rounded-full bg-white/95 px-2 py-0.5 text-[10.5px] text-slate-700 shadow-sm"><Icon value="i:copy" />{t(`อยู่ ${p.in_albums!.length} อัลบั้ม`, `In ${p.in_albums!.length} albums`)}</span>}
       </button>
       {viewMode
         ? <button type="button" onClick={(e) => { e.stopPropagation(); onToggle(); }} aria-pressed={on} aria-label={on ? t("เอาออกจากที่เลือก", "Unselect") : t("เลือกรูปนี้", "Select")} title={on ? t("เอาออกจากที่เลือก", "Unselect") : t("เลือกรูปนี้", "Select")} draggable={false}

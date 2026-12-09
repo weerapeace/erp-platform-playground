@@ -102,6 +102,14 @@ export const createSubAlbum = (parentId: string, name: string, assetIds: string[
 export const movePhotosTo = (assetIds: string[], fromAlbumId: string, toAlbumId: string) =>
   post<{ moved: number }>({ action: "move_photos", asset_ids: assetIds, from_album_id: fromAlbumId, to_album_id: toAlbumId }, "ย้ายรูปไม่สำเร็จ");
 
+/** คัดลอกรูปไปอีกอัลบั้ม (รูปเดียวกันอยู่หลายอัลบั้ม) → id ที่เพิ่มใหม่จริง (ใช้ย้อนกลับ) */
+export const copyPhotosTo = (assetIds: string[], toAlbumId: string) =>
+  post<{ added: string[] }>({ action: "copy_photos", asset_ids: assetIds, to_album_id: toAlbumId }, "คัดลอกรูปไม่สำเร็จ");
+
+/** เอารูปออกจากอัลบั้มนี้อย่างเดียว (เฉพาะรูปที่ยังอยู่อัลบั้มอื่น) → id ที่เอาออกจริง */
+export const unlinkPhotos = (assetIds: string[], albumId: string) =>
+  post<{ removed: string[] }>({ action: "unlink_photos", asset_ids: assetIds, album_id: albumId }, "เอารูปออกจากอัลบั้มไม่สำเร็จ");
+
 /** ย้ายทั้งอัลบั้มเข้าไปในอีกอัลบั้ม (null = ขึ้นชั้นบนสุด) */
 export const moveAlbumTo = (albumId: string, toParentId: string | null) =>
   post<{ id: string }>({ action: "move_album", album_id: albumId, to_parent_id: toParentId }, "ย้ายอัลบั้มไม่สำเร็จ");

@@ -28,6 +28,8 @@ export type SamplePhoto = {
   moved_to: SampleSheetRef[];
   /** ลำดับแบบ "จัดเอง" ในอัลบั้มนี้ (asset_collection_map.sort_order · ไม่มี = ยังไม่จัด → ต่อท้ายตามลำดับที่ลง) */
   sort_order?: number | null;
+  /** อัลบั้ม SAMPLE ทั้งหมดที่รูปนี้อยู่ (คัดลอกได้หลายอัลบั้ม · 2026-12-09 รอบ 3) */
+  in_albums?: string[];
   /** คำค้นของรูป (assets.keywords · 2026-11-25) */
   keywords?: string[];
 };

@@ -56,6 +56,7 @@ import { KeywordChips, PhotoKeywordsDialog } from "./keywords";
 import { downloadImagesAsZip } from "@/lib/zip";
 import { fetchR2Blob } from "@/lib/r2-image";
 import { downloadBlob } from "@/lib/image-clipboard";
+import { copyPhotosTo, unlinkPhotos } from "./api";
 import { createSubAlbum, deleteEmptyAlbum, ensureTodayAlbum, loadSamples, moveAlbumTo, movePhotosTo, moveToSheet, renameAlbum, reorderAlbums, reorderPhotos, restoreSample, saveAlbumNote, setAlbumBrand, trashSample, uploadSample } from "./api";
 
 /** ลากสลับลำดับ: ตำแหน่งที่ชี้บนรูป/การ์ด — ขอบซ้าย 30% = วางก่อน · ขอบขวา 30% = วางหลัง · กลาง = รวม/ย้ายเข้า (แบบเดิม) */
@@ -180,6 +181,8 @@ export function SampleImagesPage() {
   const [picking, setPicking] = useState(false);
   const [sendOpen, setSendOpen] = useState(false);   // หน้าต่าง "ส่งรูป" ปุ่มเดียว (2026-12-09)
   const [askDelete, setAskDelete] = useState(false);
+  // ส่งไปอัลบั้มอื่น: คัดลอก / ย้าย — จำค่าที่เลือกล่าสุดรายคน (รอบ 3 ข้อ 4)
+  const [sendKind, setSendKind] = useUserPref<"copy" | "move">("sample_images_send_kind", "copy", (r) => (r === "copy" || r === "move" ? r : null));
   const [toBrand, setToBrand] = useState(false);
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -506,7 +509,19 @@ export function SampleImagesPage() {
     return fails;
   };
   const doDelete = async () => {
-    const ids = selected.map((p) => p.id);
+    // รูปที่อยู่หลายอัลบั้ม (คัดลอกไว้) = เอาออกจากอัลบั้มนี้อย่างเดียว อัลบั้มอื่นยังเห็น · อัลบั้มสุดท้ายถึงไปถังขยะ (รอบ 3 ข้อ 2)
+    const shared = album ? selected.filter((p) => (p.in_albums?.length ?? 0) > 1).map((p) => p.id) : [];
+    if (album && shared.length) {
+      const from = album.id;
+      try {
+        setBusy(true);
+        const r = await unlinkPhotos(shared, from);
+        if (r.removed.length) toast.action(t(`เอา ${r.removed.length} รูปออกจากอัลบั้มนี้แล้ว (ยังอยู่อัลบั้มอื่น)`, `Removed ${r.removed.length} from this album (still in other albums)`), t("ย้อนกลับ", "Undo"),
+          () => void act(async () => { await copyPhotosTo(r.removed, from); return t("เอารูปกลับเข้าอัลบั้มนี้แล้ว", "Restored to this album"); }, from), { ms: 8000 });
+      } catch (e) { pushToast("error", (e as Error).message); }
+      finally { setBusy(false); }
+    }
+    const ids = selected.map((p) => p.id).filter((id) => !shared.includes(id));
     const fails = await runEach(ids, trashSample);
     setAskDelete(false);
     if (ids.length - fails.length) pushToast("success", t(`ย้าย ${ids.length - fails.length} รูปไปถังขยะแล้ว — เอากลับได้ที่ถังขยะของอัลบั้มนี้`, `${ids.length - fails.length} moved to trash`));
@@ -663,6 +678,16 @@ export function SampleImagesPage() {
     const from = album.id;
     void act(async () => { const r = await movePhotosTo(ids, from, to.id); setChooser(null); return t(`ย้าย ${r.moved} รูปไป "${nameOf(to)}" แล้ว`, `Moved ${r.moved} image(s)`); }, from,
       async () => { await movePhotosTo(ids, to.id, from); });
+  };
+  // คัดลอก = รูปเดียวกันโผล่ในอัลบั้มปลายทางด้วย (ไม่ทำไฟล์ซ้ำ) · ย้อนกลับ = เอาออกเฉพาะรูปที่เพิ่งเพิ่ม
+  const copyPhotos = (ids: string[], to: SampleAlbum) => {
+    if (!album || !ids.length || to.id === album.id) return;
+    let added: string[] = [];
+    void act(async () => {
+      added = (await copyPhotosTo(ids, to.id)).added;
+      setChooser(null);
+      return added.length ? t(`คัดลอก ${added.length} รูปไป "${nameOf(to)}" แล้ว`, `Copied ${added.length} image(s) to "${nameOf(to)}"`) : t(`รูปที่เลือกอยู่ใน "${nameOf(to)}" อยู่แล้ว`, `Already in "${nameOf(to)}"`);
+    }, album.id, async () => { if (added.length) await unlinkPhotos(added, to.id); });
   };
   const moveAlbum = (id: string, toParent: SampleAlbum | null) => {
     if (!canMoveAlbum(tree, id, toParent?.id ?? null)) { pushToast("warning", t("ย้ายอัลบั้มเข้าไปในตัวเอง หรือในอัลบั้มย่อยของตัวเองไม่ได้", "Can't move an album into itself")); return; }
@@ -882,12 +907,22 @@ export function SampleImagesPage() {
           <div className={lbl}>{t("ขนาด · วันที่ลง", "Size · added")}</div>
           <div>{p.width && p.height ? `${p.width} × ${p.height} px · ` : ""}{thaiShortDate(d)} {d.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" })}</div>
         </div>
-        {album && (
-          <div className={row}>
-            <div className={lbl}>{t("อัลบั้ม", "Album")}</div>
-            <div>{path.map((a) => nameOf(a)).join(" › ")}</div>
-          </div>
-        )}
+        {(() => {
+          // อัลบั้มทั้งหมดที่รูปนี้อยู่ (คัดลอกไว้หลายอัลบั้มได้ · รอบ 3) — กดไปอัลบั้มนั้น
+          const ids = p.in_albums?.length ? p.in_albums : album ? [album.id] : [];
+          if (!ids.length) return null;
+          const pathOf = (id: string) => albumPath(tree, id).map((x) => nameOf(albums?.find((a) => a.id === x))).join(" › ");
+          return (
+            <div className={row}>
+              <div className={lbl}>{ids.length > 1 ? t(`อยู่ ${ids.length} อัลบั้ม`, `In ${ids.length} albums`) : t("อัลบั้ม", "Album")}</div>
+              <div className="space-y-1">
+                {ids.map((id) => id === album?.id
+                  ? <div key={id} className="flex items-center gap-1.5"><Icon value="i:folder" />{pathOf(id)} <span className="text-[11px] text-white/50">{t("(อัลบั้มนี้)", "(this album)")}</span></div>
+                  : <button key={id} type="button" onClick={() => { setViewAt(-1); void openAlbum(id); }} className="flex w-full items-center gap-1.5 rounded text-left text-violet-200 hover:text-white hover:underline"><Icon value="i:folder" />{pathOf(id)}</button>)}
+              </div>
+            </div>
+          );
+        })()}
         <div className={row}>
           <div className={lbl}>{t("ส่งเข้าใบงานแล้ว", "Sent to sheets")}</div>
           {p.moved_to.length ? (
@@ -1129,14 +1164,22 @@ export function SampleImagesPage() {
                   const near = new Set([...(albums ?? []).filter((a) => a.parent_id === album.id || (album.parent_id && a.parent_id === album.parent_id) || a.id === album.parent_id).map((a) => a.id)]);
                   const initial = [...cands.filter((a) => near.has(a.id)), ...cands.filter((a) => !near.has(a.id))];
                   const pathOf = (a: SampleAlbum) => albumPath(tree, a.id).map((id) => nameOf(albums?.find((x) => x.id === id))).join(" › ");
-                  const pick = (a: SampleAlbum) => (chooser === "photos" ? movePhotos(selected.map((p) => p.id), a) : chooser === "albums" ? moveAlbums([...selAlbums], a) : moveAlbum(album.id, a));
+                  const pick = (a: SampleAlbum) => (chooser === "photos" ? (sendKind === "copy" ? copyPhotos : movePhotos)(selected.map((p) => p.id), a) : chooser === "albums" ? moveAlbums([...selAlbums], a) : moveAlbum(album.id, a));
                   const btn = "inline-flex h-8 items-center gap-1 rounded-full border px-3 text-[12px] disabled:opacity-60";
                   return (
                     <SampleAlbumPickerModal open onClose={() => setChooser(null)} busy={busy} brandName={albumBrand?.name ?? null}
-                      title={chooser === "photos" ? t(`ย้าย ${selected.length} รูปไปอัลบั้มไหน?`, `Move ${selected.length} image(s) to which album?`) : chooser === "albums" ? t(`ย้าย ${selAlbums.size} อัลบั้มไปไว้ที่ไหน?`, `Move ${selAlbums.size} album(s) where?`) : t(`ย้ายอัลบั้ม "${nameOf(album)}" ไปไว้ที่ไหน?`, `Move "${nameOf(album)}" where?`)}
-                      description={t("กดการ์ดอัลบั้มปลายทาง · ย้ายแล้วกดย้อนกลับได้", "Pick the destination · undo available")}
+                      title={chooser === "photos" ? (sendKind === "copy" ? t(`คัดลอก ${selected.length} รูปไปอัลบั้มไหน?`, `Copy ${selected.length} image(s) to which album?`) : t(`ย้าย ${selected.length} รูปไปอัลบั้มไหน?`, `Move ${selected.length} image(s) to which album?`)) : chooser === "albums" ? t(`ย้าย ${selAlbums.size} อัลบั้มไปไว้ที่ไหน?`, `Move ${selAlbums.size} album(s) where?`) : t(`ย้ายอัลบั้ม "${nameOf(album)}" ไปไว้ที่ไหน?`, `Move "${nameOf(album)}" where?`)}
+                      description={chooser !== "photos" ? t("กดการ์ดอัลบั้มปลายทาง · ย้ายแล้วกดย้อนกลับได้", "Pick the destination · undo available") : sendKind === "copy" ? t("รูปยังอยู่อัลบั้มนี้ และโผล่ในอัลบั้มปลายทางด้วย (รูปเดียวกัน) · กดย้อนกลับได้", "Stays here and also shows in the destination · undo available") : t("รูปออกจากอัลบั้มนี้ ไปอยู่อัลบั้มปลายทาง · กดย้อนกลับได้", "Leaves this album · undo available")}
                       albums={cands} initial={initial} labelOf={pathOf} onPick={pick}
                       extra={<>
+                        {chooser === "photos" && (
+                          <div role="radiogroup" aria-label={t("คัดลอกหรือย้าย", "Copy or move")} className="mb-1 grid w-full grid-cols-2 overflow-hidden rounded-lg border border-slate-300">
+                            {([["copy", "i:copy", t("คัดลอก", "Copy")], ["move", "i:arrow-right", t("ย้าย", "Move")]] as const).map(([k, ic, label]) => (
+                              <button key={k} type="button" role="radio" aria-checked={sendKind === k} onClick={() => setSendKind(k)}
+                                className={`inline-flex h-11 items-center justify-center gap-1.5 text-sm sm:h-9 ${sendKind === k ? "bg-violet-600 font-medium text-white" : "bg-white text-slate-700 hover:bg-slate-50"}`}><Icon value={ic} />{label}</button>
+                            ))}
+                          </div>
+                        )}
                         {chooser === "albums" && <button type="button" disabled={busy} onClick={() => moveAlbums([...selAlbums], null)} className={`${btn} border-slate-200 bg-white hover:border-violet-300`}><Icon value="i:layout-grid" />{t("ชั้นบนสุด (หน้าแฟ้ม)", "Top level")}</button>}
                         {chooser === "album" && album.parent_id && <button type="button" disabled={busy} onClick={() => moveAlbum(album.id, null)} className={`${btn} border-slate-200 bg-white hover:border-violet-300`}><Icon value="i:layout-grid" />{t("ชั้นบนสุด (หน้าแฟ้ม)", "Top level")}</button>}
                         {chooser === "photos" && canUpload && <button type="button" disabled={busy} onClick={() => void createSub(selected.map((p) => p.id))} className={`${btn} border-dashed border-violet-300 bg-violet-50 text-violet-700`}><Icon value="i:folders" />{t("อัลบั้มใหม่ในอัลบั้มนี้", "New album here")}</button>}
@@ -1404,7 +1447,7 @@ export function SampleImagesPage() {
 
       <ConfirmDialog open={askDelete} onClose={() => setAskDelete(false)} onConfirm={() => void doDelete()} variant="danger" loading={busy}
         title={t(`ลบ ${selected.length} รูป?`, `Delete ${selected.length} image(s)?`)}
-        message={t("รูปจะไปอยู่ถังขยะของอัลบั้มนี้ เอากลับได้ภายหลัง · รูปที่อยู่ในใบงานหรือใช้อยู่ที่อื่น ระบบจะไม่ยอมลบ", "Images go to this album's trash and can be restored · images used in sheets or elsewhere can't be deleted")}
+        message={(selected.some((p) => (p.in_albums?.length ?? 0) > 1) ? t("รูปที่อยู่หลายอัลบั้ม จะเอาออกจากอัลบั้มนี้อย่างเดียว (อัลบั้มอื่นยังเห็น) · ", "Images in several albums are only removed from this album · ") : "") + t("รูปจะไปอยู่ถังขยะของอัลบั้มนี้ เอากลับได้ภายหลัง · รูปที่อยู่ในใบงานหรือใช้อยู่ที่อื่น ระบบจะไม่ยอมลบ", "Images go to this album's trash and can be restored · images used in sheets or elsewhere can't be deleted")}
         confirmText={t("ลบไปถังขยะ", "Move to trash")} />
     </div>
   );

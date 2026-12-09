@@ -3,7 +3,7 @@
  * SampleSendDialog — หน้าต่าง "ส่งรูป" ปุ่มเดียวของหน้า SAMPLE Images (แบบ Claude Design · 2026-12-09 รอบ 2)
  * เลือกปลายทางที่เดียว แล้วส่งต่อให้ตัวเลือกเดิมของปลายทางนั้น:
  *   งาน / Design Dashboard → DesignSheetPickerModal (ของกลางเดิม · เลือก/สร้างใบงาน)
- *   อัลบั้มอื่น            → SampleAlbumPickerModal (ย้าย · ย้อนกลับได้ · คัดลอก = รอบ 3)
+ *   อัลบั้มอื่น            → SampleAlbumPickerModal (คัดลอก/ย้าย · ย้อนกลับได้ · รอบ 3)
  *   ใบเสนอราคา / ใบสั่งขาย / LINE + บันทึกลงคลังไฟล์ลูกค้า → โชว์จางพร้อมป้ายรอบที่จะเปิด (เจ้าของเลือกข้อ 4)
  * ไม่ทำ: ส่ง/ย้ายเอง — แค่บอกหน้าว่าเลือกปลายทางไหน (onPick)
  */
@@ -17,7 +17,7 @@ export type SampleSendDest = "design" | "album";
 type Row = { key: SampleSendDest | "quote" | "so" | "line"; icon: string; th: string; en: string; subTh: string; subEn: string; soon?: string };
 const ROWS: Row[] = [
   { key: "design", icon: "i:layout-kanban", th: "งาน / Design Dashboard", en: "Task / Design Dashboard", subTh: "เลือกใบงาน หรือสร้างใบงานใหม่จากรูปนี้", subEn: "Pick a sheet or create a new one" },
-  { key: "album", icon: "i:folders", th: "อัลบั้มอื่น", en: "Another album", subTh: "ย้ายไปอัลบั้มอื่น (กดย้อนกลับได้)", subEn: "Move to another album (undo available)" },
+  { key: "album", icon: "i:folders", th: "อัลบั้มอื่น", en: "Another album", subTh: "คัดลอก หรือ ย้าย ไปอัลบั้มอื่น (กดย้อนกลับได้)", subEn: "Copy or move to another album (undo available)" },
   { key: "quote", icon: "i:file-invoice", th: "ใบเสนอราคา", en: "Quotation", subTh: "แนบเป็นไฟล์จากลูกค้าในใบเสนอราคา", subEn: "Attach to a quotation", soon: "5" },
   { key: "so", icon: "i:receipt", th: "ใบสั่งขาย", en: "Sales order", subTh: "แนบเป็นไฟล์จากลูกค้าในใบสั่งขาย", subEn: "Attach to a sales order", soon: "5" },
   { key: "line", icon: "i:message-circle", th: "LINE กลุ่มออกแบบ", en: "Design LINE group", subTh: "มีหน้ายืนยันก่อนส่ง (ส่งแล้วดึงกลับไม่ได้)", subEn: "Confirm before sending", soon: "5" },

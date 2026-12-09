@@ -7,6 +7,8 @@
  * POST {action:"set_brand", album_id, brand_id}                    → ย้ายอัลบั้มที่ยังไม่ระบุแบรนด์เข้าแบรนด์ (ชนวันเดียวกัน = รวม)
  * POST {action:"create_sub", parent_id, name, asset_ids?, from_album_id?} → สร้างอัลบั้มย่อย (+ ย้ายรูปที่เลือกเข้าไป)
  * POST {action:"move_photos", asset_ids, from_album_id, to_album_id} → ย้ายรูปจากอัลบั้มนี้ไปอีกอัลบั้ม
+ * POST {action:"copy_photos", asset_ids, to_album_id} → คัดลอก (รูปเดียวกันอยู่หลายอัลบั้ม) คืน added
+ * POST {action:"unlink_photos", asset_ids, album_id} → เอาออกจากอัลบั้มนี้อย่างเดียว (เฉพาะรูปที่ยังอยู่อัลบั้มอื่น) คืน removed
  * POST {action:"move_album", album_id, to_parent_id|null}           → ย้ายทั้งอัลบั้มเข้าไปในอีกอัลบั้ม / ขึ้นชั้นบนสุด (กันวนซ้ำ)
  * POST {action:"create_top", brand_id?, name}                      → สร้างอัลบั้มชั้นบนสุดตั้งชื่อเอง (Louis Batch · ชื่อ+แบรนด์ซ้ำ = ใช้อันเดิม)
  * POST {action:"rename", album_id, name}                            → เปลี่ยนชื่ออัลบั้ม · อัลบั้มของวัน = ตั้ง "ชื่อที่โชว์" (display_name · ว่าง = กลับไปโชว์วันที่ · ชื่อจริงตามวันที่คงไว้)
@@ -134,12 +136,14 @@ export async function GET(request: NextRequest) {
     }
     const moved = await sheetsByKey(admin, [...new Set([...assets.values()].map((a) => a.r2_key).filter(Boolean))]);
 
+    const albumsOfAsset = new Map<string, string[]>();
+    for (const m of map) albumsOfAsset.set(m.asset_id, [...(albumsOfAsset.get(m.asset_id) ?? []), m.collection_id]);
     const byAlbum = new Map<string, SamplePhoto[]>();
     for (const m of map) {
       const a = assets.get(m.asset_id);
       if (!a) continue;
       const list = byAlbum.get(m.collection_id) ?? [];
-      list.push({ id: a.id, r2_key: a.r2_key, file_name: a.file_name ?? "", width: a.width, height: a.height, created_at: a.created_at, trashed: a.status === "trashed", moved_to: moved.get(a.r2_key) ?? [], sort_order: m.sort_order ?? null, keywords: cleanKeywords(a.keywords) });
+      list.push({ id: a.id, r2_key: a.r2_key, file_name: a.file_name ?? "", width: a.width, height: a.height, created_at: a.created_at, trashed: a.status === "trashed", moved_to: moved.get(a.r2_key) ?? [], sort_order: m.sort_order ?? null, keywords: cleanKeywords(a.keywords), in_albums: albumsOfAsset.get(a.id) ?? [m.collection_id] });
       byAlbum.set(m.collection_id, list);
     }
     const tree = albumsRaw.map((a) => ({ id: a.id, parent_id: a.parentId }));
@@ -309,6 +313,58 @@ export async function POST(request: NextRequest) {
       const moved = await movePhotos(admin, from.id, to, assetIds);
       await audit("update", to.id, { move_photos: moved, from_album: from.id, asset_ids: assetIds.slice(0, 200) });
       return NextResponse.json({ data: { moved }, error: null });
+    }
+
+    // ── คัดลอกรูปไปอีกอัลบั้ม (รูปเดียวกันอยู่หลายอัลบั้ม · แบบ A 2026-12-09 รอบ 3) → คืน id ที่เพิ่มใหม่จริง (ไว้ย้อนกลับ) ──
+    if (body.action === "copy_photos") {
+      const denied = await guardApi(request, "assets.edit");
+      if (denied) return denied;
+      if (!assetIds.length) return NextResponse.json({ error: "เลือกรูปก่อน" }, { status: 400 });
+      const all = await loadAlbums(admin, 2000);
+      const to = all.find((a) => a.id === body.to_album_id);
+      if (!to) return NextResponse.json({ error: "ไม่พบอัลบั้ม" }, { status: 404 });
+      const sampleIds = all.map((a) => a.id);
+      // รับเฉพาะรูปที่อยู่ในอัลบั้ม SAMPLE อยู่แล้ว · ตัดรูปที่อยู่ปลายทางอยู่แล้วออก
+      const inSample = new Set<string>(), already = new Set<string>();
+      for (const part of chunks(assetIds)) {
+        const { data, error } = await admin.from("asset_collection_map").select("asset_id, collection_id").in("asset_id", part).in("collection_id", sampleIds);
+        if (error) throw new Error(error.message);
+        for (const m of (data ?? []) as { asset_id: string; collection_id: string }[]) { inSample.add(m.asset_id); if (m.collection_id === to.id) already.add(m.asset_id); }
+      }
+      const added = assetIds.filter((id) => inSample.has(id) && !already.has(id));
+      for (const part of chunks(added)) {
+        const { error } = await admin.from("asset_collection_map").upsert(part.map((id) => ({ asset_id: id, collection_id: to.id })), { onConflict: "asset_id,collection_id", ignoreDuplicates: true });
+        if (error) throw new Error(error.message);
+        if (to.brandId) await admin.from("assets").update({ brand_id: to.brandId }).in("id", part).is("brand_id", null);
+      }
+      await audit("update", to.id, { copy_photos: added.length, asset_ids: added.slice(0, 200) });
+      return NextResponse.json({ data: { added }, error: null });
+    }
+
+    // ── เอารูปออกจากอัลบั้มนี้อย่างเดียว (รูปยังอยู่อัลบั้มอื่น) — รูปที่อยู่อัลบั้มเดียวไม่แตะ (ต้องลบไปถังขยะแทน) ──
+    if (body.action === "unlink_photos") {
+      const denied = await guardApi(request, "assets.edit");
+      if (denied) return denied;
+      if (!assetIds.length) return NextResponse.json({ error: "เลือกรูปก่อน" }, { status: 400 });
+      const all = await loadAlbums(admin, 2000);
+      const from = all.find((a) => a.id === body.album_id);
+      if (!from) return NextResponse.json({ error: "ไม่พบอัลบั้ม" }, { status: 404 });
+      const sampleIds = all.map((a) => a.id);
+      const where = new Map<string, string[]>();
+      for (const part of chunks(assetIds)) {
+        const { data, error } = await admin.from("asset_collection_map").select("asset_id, collection_id").in("asset_id", part).in("collection_id", sampleIds);
+        if (error) throw new Error(error.message);
+        for (const m of (data ?? []) as { asset_id: string; collection_id: string }[]) where.set(m.asset_id, [...(where.get(m.asset_id) ?? []), m.collection_id]);
+      }
+      const removed = assetIds.filter((id) => { const w = where.get(id) ?? []; return w.includes(from.id) && w.length > 1; });
+      for (const id of removed) {
+        await admin.from("asset_collection_map").delete().eq("collection_id", from.id).eq("asset_id", id);
+        // อัลบั้มหลักของรูป (assets.collection_id) เป็นอัลบั้มนี้ → ย้ายไปอัลบั้มที่เหลือ
+        const other = (where.get(id) ?? []).find((c) => c !== from.id);
+        if (other) await admin.from("assets").update({ collection_id: other }).eq("id", id).eq("collection_id", from.id);
+      }
+      await audit("update", from.id, { unlink_photos: removed.length, asset_ids: removed.slice(0, 200) });
+      return NextResponse.json({ data: { removed }, error: null });
     }
 
     // ── ย้ายทั้งอัลบั้ม ──
