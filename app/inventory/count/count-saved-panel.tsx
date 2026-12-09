@@ -3,7 +3,7 @@
 /**
  * ตาราง "บันทึกในรอบนี้" + "ต้องเติม" ของหน้านับสต๊อก (รอบ 9 ธ.ค. · สเปก B/E4/E10 · เดิม: สเปกข้อ 4 · 5 · ภาคผนวก D)
  *   - ตารางกลาง MiniTable กระชับ มีรูปย่อ · เลือกคอลัมน์ได้ จำต่อผู้ใช้ (ไอคอนคอลัมน์ข้างแท็บ) · ราคาซื้อเฉพาะสิทธิ์ products.cost.view
- *   - ปุ่มแถวเป็นไอคอน: พิมพ์ฉลาก · แก้ไข (ป๊อปแก้ count-item-editor) · นับซ้ำ (เมื่อต่างเกินเกณฑ์ ไม่บังคับ)
+ *   - ปุ่มแถวเป็นไอคอน: พิมพ์ฉลาก · แก้ไข (ป๊อปแก้ count-item-editor) · นับซ้ำ (เมื่อต่างเกินเกณฑ์ของรอบ ไม่บังคับ · endpoint เดียวกับแผงรอบ)
  *   - ติ๊กหลายแถว → พิมพ์ฉลากที่เลือก · สร้าง/ใส่/เอาออก Parent · ติด/ถอดแท็ก
  *   - แท็บ "ต้องเติม" = ช่องที่ขาดตามตั้งค่า ต้องมี (แดง) / ควรมี (เหลือง) · ปุ่ม "เติม" · ไอคอนตั้งค่า (หัวหน้า stock.count_approve)
  *   - ปุ่มรวม "อัปเดต SKU หลักที่ค้าง (N)" (สิทธิ์แก้สินค้า) → หน้ายืนยัน เก่า → ใหม่ ทีเดียว
@@ -18,14 +18,14 @@ import { MiniTable } from "@/components/mini-table";
 import { ColumnChooser, useColumnPrefs } from "@/components/mini-table/column-chooser";
 import { Popover } from "@/components/popover";
 import { openBarcodePrint } from "@/components/barcode-print/open";
-import { useCountDiffRule } from "@/components/warehouse-bin-picker/shared";
+import { ERPModal } from "@/components/modal";
 import { apiFetch } from "@/lib/api";
-import { isBigDiff } from "@/lib/warehouse-layout";
+import { isOverThreshold, lineCounted } from "@/lib/stock-count-round";
 import type { CountLine, CountNewItem, CountSession, CountSkuSummary } from "@/app/api/inventory/count/route";
 import { draftPending, masterValues, newItemPresenceOf, parseNote, skuPresenceOf } from "@/lib/count-item-edit";
 import { FILL_FIELDS, FILL_FIELD_LABEL, FILL_LEVEL_LABEL, fillGaps, type FillLevel, type FillRules } from "@/lib/stock-count-fill-rules";
 import { savedRows } from "./count-helpers";
-import { getEditBundle, type EditBundle } from "./count-edit-api";
+import { getEditBundle, recountSku, useRoundThresholds, type EditBundle } from "./count-edit-api";
 import { countColumns, type CountTableRow } from "./count-table-cols";
 import { loadFillRules, useFillRules } from "./count-info-strip";
 import type { EditorTarget } from "./count-item-editor";
@@ -45,18 +45,17 @@ const EMPTY: EditBundle = { masters: [], drafts: [], new_parents: {}, uom_names:
 const itemKey = (l: CountLine) => (l.product_id ? `sku:${l.product_id}` : `new:${l.new_item_id}`);
 const extraOf = (l: CountLine) => { const x = l as CountLine & { damaged_qty?: number | null; sample_qty?: number | null }; return Number(x.damaged_qty ?? 0) + Number(x.sample_qty ?? 0); };
 
-export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpenInStation, onRecount }: {
+export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpenInStation }: {
   session: CountSession; lines: CountLine[]; newItems: CountNewItem[]; skus: CountSkuSummary[];
   reload: () => Promise<void>; onOpenInStation: (line: CountLine) => void;
-  /** นับซ้ำ (ไม่บังคับ) → หน้านับเปิดช่องนั้น + ช่องนับว่างให้นับใหม่ */
-  onRecount?: (line: CountLine) => void;
 }) {
   const toast = useToast();
   const canEditProduct = usePermission("products.edit");
   const canCost = usePermission("products.cost.view");
   const locked = session.status !== "counting";
   const [rules, canEditRules, refreshRules] = useFillRules();
-  const [diffRule] = useCountDiffRule();
+  const th = useRoundThresholds(session.id);
+  const [recount, setRecount] = useState<CountTableRow | null>(null);
   const [bundle, setBundle] = useState<EditBundle>(EMPTY);
   const [bundleErr, setBundleErr] = useState<string | null>(null);
   const [tab, setTab] = useState<"saved" | "fill">("saved");
@@ -93,7 +92,7 @@ export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpen
   const totals = useMemo(() => {
     const m = new Map<string, { counted: number; extra: number; system: number; bins: string[] }>();
     for (const l of lines) {
-      if (l.counted_qty == null) continue;
+      if (!lineCounted(l as CountLine & { damaged_qty?: number | null; sample_qty?: number | null })) continue;
       const k = itemKey(l);
       const t = m.get(k) ?? { counted: 0, extra: 0, system: Number(l.system_qty ?? 0), bins: [] };
       t.counted += Number(l.counted_qty); t.extra += extraOf(l); t.bins.push(l.location_code ?? "");
@@ -115,7 +114,7 @@ export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpen
         type: m?.families?.join(", ") ?? "", supplier: v.buy_partner_id ? names.partners.get(String(v.buy_partner_id)) ?? "" : "",
         buyPrice: v.buy_price == null || v.buy_price === "" ? null : Number(v.buy_price), buyCur: (v.buy_currency as string | null) ?? null,
         uom: v.uom_id ? names.uoms.get(String(v.uom_id)) ?? "" : "",
-        diff, big: t && diff != null ? isBigDiff(t.counted + t.extra, t.system, diffRule) : false,
+        diff, big: t && diff != null ? isOverThreshold(t.system, t.counted + t.extra, th) : false,
         gaps: m ? fillGaps(skuPresenceOf(m, dd), rules) : { required: [], recommended: [] }, known: !!m,
         parentCode: m?.parent_code ?? null, parentWaiting: false, pendingMaster: pendingSet.has(l.product_id),
       };
@@ -131,7 +130,7 @@ export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpen
       gaps: n ? fillGaps(newItemPresenceOf(n, !!np), rules) : { required: [], recommended: [] }, known: !!n,
       parentCode: np?.code ?? null, parentWaiting: !!np, pendingMaster: false,
     };
-  }, [totals, masters, drafts, names, newById, bundle.new_parents, rules, diffRule, pendingSet]);
+  }, [totals, masters, drafts, names, newById, bundle.new_parents, rules, th, pendingSet]);
 
   // ── แท็บบันทึกในรอบนี้ (ต่อบรรทัดนับ) ──
   const rows = useMemo(() => savedRows(lines, skus, newItems), [lines, skus, newItems]);
@@ -209,9 +208,9 @@ export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpen
   }).filter((x): x is ParentPick => !!x), [selItemKeys, masters, drafts, newById, bundle.new_parents]);
 
   const colOpts = { canCost, locked, onPrint: (r: CountTableRow) => printRows([r]), onEdit: (r: CountTableRow) => openEditor(r),
-    onRecount: onRecount ? (r: CountTableRow) => { if (r.line) onRecount(r.line); } : undefined,
+    onRecount: (r: CountTableRow) => setRecount(r),
     onFix: (r: CountTableRow) => openEditor(r, FOCUS[r.gaps.required[0] ?? r.gaps.recommended[0] ?? ""]) };
-  const savedCols = useColumnPrefs("stock_count_saved_cols", useMemo(() => countColumns({ mode: "saved", ...colOpts }), [canCost, locked, savedTable, onRecount])); // eslint-disable-line react-hooks/exhaustive-deps
+  const savedCols = useColumnPrefs("stock_count_saved_cols", useMemo(() => countColumns({ mode: "saved", ...colOpts }), [canCost, locked, savedTable])); // eslint-disable-line react-hooks/exhaustive-deps
   const fillCols = useColumnPrefs("stock_count_fill_cols", useMemo(() => countColumns({ mode: "fill", ...colOpts }), [canCost, locked, fillTable])); // eslint-disable-line react-hooks/exhaustive-deps
   const cols = tab === "saved" ? savedCols : fillCols;
 
@@ -286,6 +285,9 @@ export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpen
           newParent={editor.kind === "new" ? bundle.new_parents[editor.newItemId] ?? null : null}
           names={names} onClose={() => setEditor(null)} reloadAll={reloadAll} onOpenInStation={onOpenInStation} />
       )}
+      {recount && recount.productId && (
+        <RecountDialog countId={session.id} row={recount} th={th} firstShelf={totals.get(recount.itemKey)?.counted ?? recount.counted} bins={totals.get(recount.itemKey)?.bins.length ?? 1} onClose={() => setRecount(null)} onDone={reloadAll} />
+      )}
       {syncAll && (
         <CountMasterSyncDialog open items={pending} countId={session.id} names={names}
           onClose={() => setSyncAll(false)} onDone={reloadAll} />
@@ -347,5 +349,42 @@ function FillRulesButton({ rules, canEdit, onSaved }: { rules: FillRules; canEdi
         </div>
       )}
     </Popover>
+  );
+}
+
+/** นับซ้ำ (ไม่บังคับ) ต่อสินค้า — ใช้ endpoint เดียวกับแผงรอบ (POST /api/inventory/count/round recount) · เสีย/ตัวอย่างคงเดิม */
+function RecountDialog({ countId, row, th, firstShelf, bins, onClose, onDone }: { countId: string; row: CountTableRow; th: { pct: number; abs: number }; firstShelf: number; bins: number; onClose: () => void; onDone: () => Promise<void> }) {
+  const toast = useToast();
+  const [qty, setQty] = useState("");
+  const [busy, setBusy] = useState(false);
+  const n = qty.trim() === "" ? NaN : Number(qty);
+  const ok = isFinite(n) && n >= 0;
+  const save = async () => {
+    if (!ok || busy || !row.productId) return;
+    setBusy(true);
+    try {
+      const r = await recountSku(countId, row.productId, n);
+      onClose(); await onDone();
+      if (r.sameCounter) toast.warning(`บันทึกยอดนับซ้ำ ${row.code} แล้ว — คนนับซ้ำเป็นคนเดียวกับครั้งแรก ควรให้อีกคนนับ`);
+      else toast.success(`บันทึกยอดนับซ้ำ ${row.code} แล้ว — หัวหน้าตัดสินที่แผงรอบด้านล่าง`);
+    } catch (e) { toast.error(e instanceof Error ? e.message : "บันทึกยอดนับซ้ำไม่สำเร็จ"); }
+    finally { setBusy(false); }
+  };
+  return (
+    <ERPModal open onClose={onClose} title={`นับซ้ำ · ${row.code}`} description={`ต่างเกินเกณฑ์ของรอบ (≥${th.pct}% หรือ ≥${th.abs} ชิ้น) · ไม่บังคับ`} size="sm"
+      hasUnsavedChanges={qty.trim() !== ""}
+      footer={<div className="flex justify-end gap-2">
+        <button type="button" onClick={onClose} className="h-9 rounded-lg px-3 text-sm text-slate-600 hover:bg-slate-100">ยกเลิก</button>
+        <button type="button" disabled={!ok || busy} onClick={() => void save()} className="h-9 rounded-lg bg-blue-600 px-4 text-sm font-medium text-white disabled:opacity-50">{busy ? "กำลังบันทึก…" : "บันทึกยอดนับซ้ำ"}</button>
+      </div>}>
+      <div className="space-y-2 text-sm">
+        <div className="text-slate-700">{row.name || row.code}</div>
+        <div className="text-xs text-slate-500">นับครั้งแรก {firstShelf} ชิ้นบนชั้น{bins > 1 ? ` (รวม ${bins} ช่อง)` : ""}{row.diff != null ? ` · ผลต่างตอนนี้ ${row.diff > 0 ? "+" : ""}${row.diff}` : ""}</div>
+        <label className="block text-xs text-slate-600">ยอดบนชั้นที่นับใหม่ รวมทุกช่อง (ไม่รวมของเสีย/ตัวอย่าง)
+          <input autoFocus inputMode="decimal" value={qty} onChange={(e) => setQty(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void save(); }}
+            className={`mt-1 h-11 w-full rounded-lg border px-3 text-center text-lg tabular-nums ${qty.trim() === "" || ok ? "border-slate-300" : "border-red-400"}`} />
+        </label>
+      </div>
+    </ERPModal>
   );
 }

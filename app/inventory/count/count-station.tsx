@@ -22,9 +22,8 @@ import { Icon } from "@/components/icon";
 import { usePartnerSuppliers } from "@/components/supplier-picker";
 import { useScanInBox } from "@/components/scan-input/use-scan-in-box";
 import { playTone } from "@/components/sound-slot/player";
-import { useCountDiffRule } from "@/components/warehouse-bin-picker/shared";
 import { apiFetch } from "@/lib/api";
-import { isBigDiff } from "@/lib/warehouse-layout";
+import { isOverThreshold } from "@/lib/stock-count-round";
 import type { SkuPickerValue } from "@/components/pickers";
 import type { CountLine, CountNewItem, CountSession, CountSkuSummary } from "@/app/api/inventory/count/route";
 import type { CountDraft, SkuMaster } from "@/lib/count-item-edit";
@@ -32,7 +31,7 @@ import { fillGaps, type FillPresence } from "@/lib/stock-count-fill-rules";
 import { EMPTY_DRAFT, cloneForNewColor, dataToDraft, draftToData, invalidNumbers, type NpDraft } from "@/lib/count-new-product";
 import { loadSticky, saveSticky } from "./np-sticky";
 import { binLabel, itemSummary, lineAt, newClientKey, normBin, numOrNull } from "./count-helpers";
-import { getMasters, postEdit } from "./count-edit-api";
+import { getMasters, postEdit, useRoundThresholds } from "./count-edit-api";
 import { CountSavedPanel } from "./count-saved-panel";
 import { CountScanBox } from "./count-scan-box";
 import { CountBinCard } from "./count-bin-card";
@@ -82,7 +81,7 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
   const binStoreKey = `stock_count_bin_${session.id}`;
   const pendStoreKey = `stock_count_pending_${session.id}`;
   const [rules] = useFillRules();
-  const [diffRule] = useCountDiffRule();
+  const th = useRoundThresholds(session.id);
 
   // ── ช่องเก็บ (อ่านอย่างเดียว · เลือกจาก 3D · จำต่อรอบนับในเครื่อง) ──
   const [bin, setBin] = useState<string>(() => {
@@ -143,7 +142,7 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
 
   const baseQty = (k: { product_id?: string; new_item_id?: string }) => lineAt(lines, k, loc)?.counted_qty ?? null;
 
-  const addSku = (s: { id: string; code: string; name: string; image: string | null; barcode?: string | null }, opts: { plusOne?: boolean; qtyFrom?: number | null; blankQty?: boolean } = {}) => {
+  const addSku = (s: { id: string; code: string; name: string; image: string | null; barcode?: string | null }, opts: { plusOne?: boolean; qtyFrom?: number | null; blankQty?: boolean; extra?: { damaged: string; sample: string } } = {}) => {
     const hit = pending.find((p) => p.kind === "sku" && p.skuId === s.id);
     if (hit) {
       if (opts.plusOne) upd(hit.key, (p) => ({ ...p, qty: String(Number(num(p.qty) ?? 0) + 1), countKey: undefined }));
@@ -153,10 +152,10 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
     const qty = opts.blankQty ? "" : opts.plusOne ? String(Number(base ?? 0) + 1) : base == null ? "" : String(base);
     const key = `p${++pSeq}-${Date.now()}`;
     const m = masters.get(s.id);
-    setPending((ps) => [...ps, { key, kind: "sku", skuId: s.id, code: s.code, name: s.name, image: s.image, barcode: s.barcode, qty, damaged: "", sample: "", extraOpen: false, open: false, strip: m ? stripFrom(m, drafts.get(s.id)) : undefined }]);
+    setPending((ps) => [...ps, { key, kind: "sku", skuId: s.id, code: s.code, name: s.name, image: s.image, barcode: s.barcode, qty, damaged: opts.extra?.damaged ?? "", sample: opts.extra?.sample ?? "", extraOpen: !!(opts.extra?.damaged || opts.extra?.sample), open: false, strip: m ? stripFrom(m, drafts.get(s.id)) : undefined }]);
     focusQty(key); remember(s.code, s.name);
   };
-  const addNew = (item: CountNewItem | null, opts: { scannedCode?: string; draft?: NpDraft; plusOne?: boolean; qtyFrom?: number | null; blankQty?: boolean } = {}) => {
+  const addNew = (item: CountNewItem | null, opts: { scannedCode?: string; draft?: NpDraft; plusOne?: boolean; qtyFrom?: number | null; blankQty?: boolean; extra?: { damaged: string; sample: string } } = {}) => {
     if (item) {
       const hit = pending.find((p) => p.kind === "new" && p.item?.id === item.id);
       if (hit) { if (opts.plusOne) upd(hit.key, (p) => ({ ...p, qty: String(Number(num(p.qty) ?? 0) + 1), countKey: undefined })); focusQty(hit.key); return; }
@@ -169,7 +168,7 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
     setPending((ps) => [...ps, {
       key, kind: "new", item, scannedCode: opts.scannedCode ?? (d.scanned_code ? String(d.scanned_code) : undefined),
       code: item?.temp_code ?? "สินค้าใหม่", name: item?.name ?? "", image: item?.images?.[0]?.key ? img(item.images[0].key) : null,
-      qty, damaged: "", sample: "", extraOpen: false, open: true,
+      qty, damaged: opts.extra?.damaged ?? "", sample: opts.extra?.sample ?? "", extraOpen: !!(opts.extra?.damaged || opts.extra?.sample), open: true,
       np, npOrig: item ? np : EMPTY_DRAFT, npName: item?.name ?? "", npImages: item?.images ?? [], npUploading: 0,
     }]);
     if (!item) setFormKey(key); else focusQty(key);
@@ -334,12 +333,15 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
     applyBin(code); then?.();
   };
 
-  // ── จากตาราง: เปิดรายการกลับมานับ / นับซ้ำ ──
-  const openLine = (l: CountLine, recount = false) => requestBin(l.location_code ?? null, () => {
+  // ── จากตาราง: เปิดรายการกลับมานับ (นับซ้ำ = ปุ่มในตาราง → endpoint แผงรอบ) ──
+  const openLine = (l: CountLine) => requestBin(l.location_code ?? null, () => {
+    const lx = l as CountLine & { damaged_qty?: number | null; sample_qty?: number | null };
+    const ex = (v: number | null | undefined) => (Number(v ?? 0) > 0 ? String(Number(v)) : "");
+    const extra = { damaged: ex(lx.damaged_qty), sample: ex(lx.sample_qty) };
     // รอช่องเปลี่ยนก่อน แล้วค่อยเพิ่ม (baseQty อ่านช่องใหม่)
     setTimeout(() => {
-      if (l.product_id) addSku({ id: l.product_id, code: l.product_sku ?? "", name: l.product_name ?? "", image: skuImageOf(l.product_sku ?? "") }, recount ? { blankQty: true } : { qtyFrom: l.counted_qty });
-      else { const n = newItems.find((x) => x.id === l.new_item_id) ?? null; if (n) addNew(n, recount ? { blankQty: true } : { qtyFrom: l.counted_qty }); }
+      if (l.product_id) addSku({ id: l.product_id, code: l.product_sku ?? "", name: l.product_name ?? "", image: skuImageOf(l.product_sku ?? "") }, { qtyFrom: l.counted_qty, extra });
+      else { const n = newItems.find((x) => x.id === l.new_item_id) ?? null; if (n) addNew(n, { qtyFrom: l.counted_qty, extra }); }
       window.scrollTo({ top: 0, behavior: "smooth" });
     }, 0);
   });
@@ -400,7 +402,7 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
               const total = sum ? sum.otherTotal + counted : counted;
               const showDiff = p.kind === "sku" && !!sum?.hasLine && validQty(p.qty);
               const diff = showDiff && sum ? total - sum.systemQty : null;
-              const big = diff != null && sum ? isBigDiff(total, sum.systemQty, diffRule) : false;
+              const big = diff != null && sum ? isOverThreshold(sum.systemQty, total, th) : false;
               const gaps = fillGaps(presenceOf(p), rules);
               const m = p.skuId ? masters.get(p.skuId) : undefined;
               const extras = (num(p.damaged) ?? 0) + (num(p.sample) ?? 0);
@@ -414,7 +416,7 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
                         {p.kind === "new" ? (p.npName || "ยังไม่มีชื่อ") : p.name}
                         {p.kind === "sku" && <> · ระบบ {sum?.hasLine ? fmt(sum.systemQty) : "—"}</>}
                         {diff != null && <> · ผลต่าง <b className={diff === 0 ? "text-slate-500" : diff > 0 ? "text-emerald-600" : "text-red-600"}>{diff > 0 ? `+${fmt(diff)}` : fmt(diff)}</b></>}
-                        {big && <span className="ml-1 rounded border border-amber-300 bg-amber-50 px-1 text-[10px] text-amber-800" title={`ต่างเกินเกณฑ์ (≥${diffRule.pct}% หรือ ≥${diffRule.qty} ชิ้น) — นับซ้ำได้ ไม่บังคับ`}>ต่างเกินเกณฑ์</span>}
+                        {big && <span className="ml-1 rounded border border-amber-300 bg-amber-50 px-1 text-[10px] text-amber-800" title={`ต่างเกินเกณฑ์ของรอบ (≥${th.pct}% หรือ ≥${th.abs} ชิ้น) — นับซ้ำได้ ไม่บังคับ`}>ต่างเกินเกณฑ์</span>}
                       </div>
                     </div>
                     <div className="flex items-center gap-1">
@@ -487,7 +489,7 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
 
       {/* ตารางบันทึกในรอบนี้ + ต้องเติม (count-saved-panel) */}
       <CountSavedPanel session={session} lines={lines} newItems={newItems} skus={skus} reload={reload}
-        onOpenInStation={(l) => openLine(l)} onRecount={(l) => openLine(l, true)} />
+        onOpenInStation={(l) => openLine(l)} />
 
       {formItem && (
         <ProductFormModal mode={formItem.item ? "new-saved" : "new"} title={formItem.item ? `ข้อมูลสินค้า · ${formItem.item.temp_code}` : "เพิ่มสินค้าใหม่"}

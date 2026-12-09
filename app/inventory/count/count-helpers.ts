@@ -32,7 +32,8 @@ export function itemSummary(lines: CountLine[], k: Key, loc: string | null) {
   const mine = lines.filter((l) => sameItem(l, k));
   const systemQty = mine.length ? Number(mine[0].system_qty ?? 0) : 0;
   const others = mine.filter((l) => (l.location_code ?? null) !== loc && l.counted_qty != null);
-  const otherTotal = others.reduce((s, l) => s + Number(l.counted_qty ?? 0), 0);
+  // ยอดช่องอื่น = นับ + เสีย + ตัวอย่าง (ผลต่างคิดรวม · lib/stock-count-round)
+  const otherTotal = others.reduce((s, l) => { const x = l as CountLine & { damaged_qty?: number | null; sample_qty?: number | null }; return s + Number(l.counted_qty ?? 0) + Number(x.damaged_qty ?? 0) + Number(x.sample_qty ?? 0); }, 0);
   return { systemQty, otherTotal, others, hasLine: mine.length > 0 };
 }
 

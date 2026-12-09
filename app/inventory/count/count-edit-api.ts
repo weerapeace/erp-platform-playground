@@ -1,6 +1,8 @@
 /**
  * ตัวเรียก API ของ "แก้รายการนับ / Parent / ต้องเติม" (ฝั่งหน้าเว็บ) — ใช้ร่วมกันใน count-saved-panel / editor / master-sync / parent-tools
  */
+import { useEffect, useState } from "react";
+import type { Thresholds } from "@/lib/stock-count-round";
 import { apiFetch } from "@/lib/api";
 import type { CountDraft, SkuMaster } from "@/lib/count-item-edit";
 
@@ -63,3 +65,29 @@ export async function sendJson(url: string, method: "PATCH" | "POST" | "DELETE",
 
 export const r2img = (key: string, w = 240) => `/api/r2-image?key=${encodeURIComponent(key)}&w=${w}`;
 export const fmtQty = (n: number) => Number(n || 0).toLocaleString("th-TH", { maximumFractionDigits: 2 });
+
+// ── เกณฑ์ผลต่างของรอบ (ตั้งที่แผงรอบ · lib/stock-count-round) — โหลดครั้งเดียวต่อรอบต่อหน้า ──
+const thCache = new Map<string, Promise<Thresholds>>();
+const TH_DEFAULT: Thresholds = { pct: 10, abs: 5 };
+export function loadRoundThresholds(countId: string, fresh = false): Promise<Thresholds> {
+  if (fresh || !thCache.has(countId)) {
+    thCache.set(countId, apiFetch(`/api/inventory/count/round?id=${encodeURIComponent(countId)}`)
+      .then((r) => r.json())
+      .then((j) => { const t = j?.round?.thresholds; return t && Number(t.pct) >= 0 && Number(t.abs) >= 0 ? { pct: Number(t.pct), abs: Number(t.abs) } : TH_DEFAULT; })
+      .catch(() => { thCache.delete(countId); return TH_DEFAULT; }));
+  }
+  return thCache.get(countId)!;
+}
+export function useRoundThresholds(countId: string): Thresholds {
+  const [th, setTh] = useState<Thresholds>(TH_DEFAULT);
+  useEffect(() => { let on = true; void loadRoundThresholds(countId).then((t) => { if (on) setTh(t); }); return () => { on = false; }; }, [countId]);
+  return th;
+}
+
+/** นับซ้ำ (ไม่บังคับ) ต่อสินค้า = endpoint เดียวกับแผงรอบ · qty = ยอดในช่องที่นับใหม่ (เสีย/ตัวอย่างคงเดิม) */
+export async function recountSku(countId: string, productId: string, qty: number): Promise<{ sameCounter: boolean }> {
+  const res = await apiFetch("/api/inventory/count/round", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "recount", count_id: countId, product_id: productId, qty }) });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok || j.error) throw new Error(j.error || "บันทึกยอดนับซ้ำไม่สำเร็จ");
+  return { sameCounter: !!j.same_counter };
+}
