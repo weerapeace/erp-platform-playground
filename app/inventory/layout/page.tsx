@@ -1,9 +1,9 @@
 "use client";
 
 /**
- * คลังสินค้า (ผัง) (/inventory/layout) — 2 แท็บ (เจ้าของเลือกแบบ A · 2026-12-09)
- * - "ภาพรวมคลัง" = ผังการไหลตามโซนเดิมของ /inventory/map (./stock-overview) — /inventory/map พามาแท็บนี้
+ * คลังสินค้า (ผัง) (/inventory/layout) — 2 แท็บ (เจ้าของเลือกแบบ A · 2026-12-09 · สลับให้ 3D อยู่แท็บแรก/ค่าเริ่ม)
  * - "ผังโกดัง 3D" = ผังหลายสาขา/ตึก/ชั้น (./warehouse-view) · คู่มือ docs/warehouse-layout-3d.md
+ * - "ภาพรวมคลัง" = ผังการไหลตามโซนเดิมของ /inventory/map (./stock-overview) — /inventory/map พามาแท็บนี้
  * แท็บที่ยังไม่เปิดไม่โหลด (dynamic) · ผัง 3D เปิดแล้วค้างไว้ (สลับไปมาไม่โหลดใหม่) · จำแท็บล่าสุดต่อคน
  */
 import dynamic from "next/dynamic";
@@ -34,7 +34,7 @@ function setUrl(mut: (q: URLSearchParams) => void) {
 export default function WarehouseLayoutPage() {
   const canView = usePermission("stock.view");
   const canCost = usePermission("products.cost.view");
-  const [pref, setPref] = useUserPref<Tab>("inventory_layout_tab", "overview", (v) => (isTab(v) ? v : null));
+  const [pref, setPref] = useUserPref<Tab>("inventory_layout_tab_v2", "3d", (v) => (isTab(v) ? v : null));
   const [urlTab, setUrlTab] = useState<Tab | null | undefined>(undefined);   // undefined = ยังไม่อ่านลิงก์
   useEffect(() => {
     const q = new URLSearchParams(window.location.search); const t = q.get("tab");
@@ -76,7 +76,7 @@ export default function WarehouseLayoutPage() {
       <div className="mx-auto max-w-[1500px] px-3 pt-3 sm:px-5 sm:pt-4">
         <h1 className="flex items-center gap-2 text-xl font-semibold text-slate-800 sm:text-2xl"><Icon name="building-warehouse" />คลังสินค้า (ผัง)</h1>
         <ScrollTabs className="mt-2" activeKey={tab} onChange={(k) => isTab(k) && pick(k)}
-          items={[{ key: "overview", label: "ภาพรวมคลัง", icon: "map" }, { key: "3d", label: "ผังโกดัง 3D", icon: "cube" }]} />
+          items={[{ key: "3d", label: "ผังโกดัง 3D", icon: "cube" }, { key: "overview", label: "ภาพรวมคลัง", icon: "map" }]} />
       </div>
       {tab === "overview" && (
         <StockOverview zones={zones} loading={zLoading} error={zError} onReload={() => void loadZones()} canCost={canCost} onShowIn3D={showIn3D} onGoBin={goBin} />

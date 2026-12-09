@@ -922,9 +922,9 @@ function PartCard({ part, api, head, snap, fullWalls, onFullWalls, windowCount =
       {part.kind === "door" && (
         <LenField label="ความสูงประตู" value={ov.top} stepM={0.05} min={1.5} max={OPENING_MAX_TOP} onCommit={(v) => api.updatePart(part.id, { height: v }, "ปรับความสูงประตู")} />
       )}
-      {opening && !fullWalls && ov.top > 1.2 + 1e-6 && (
+      {part.kind === "door" && !fullWalls && ov.top > 1.2 + 1e-6 && (
         <div className="mt-1 rounded-lg bg-amber-50 p-2 text-xs text-amber-800">
-          ตอนนี้ผนังเตี้ย (1.2 ม.) ส่วนที่สูงกว่า 1.2 ม. ถูกตัดไว้ในภาพ
+          ตอนนี้ผนังเตี้ย (1.2 ม.) บานประตูส่วนที่สูงกว่า 1.2 ม. ถูกตัดไว้ในภาพ (หน้าต่างโชว์กระจกเต็มเสมอ)
           {onFullWalls && <button type="button" className="ml-1 underline" onClick={() => onFullWalls(true)}>ดูผนังเต็ม</button>}
         </div>
       )}

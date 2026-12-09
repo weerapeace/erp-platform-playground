@@ -294,6 +294,9 @@ let WALL_H = WALL_LOW;            // ตั้งตาม opts.fullWalls ตอ
 const COL_H = 2.6;
 const WALL_C = "#B4B2A9", WALL_TOP = "#3F3E3B", COL_C = "#5F5E5A", GLASS = "#85B7EB", DOOR_C = "#BA7517", STAIR_C = "#D3D1C7";
 
+/** ความสูงที่เห็นของช่องเปิด/ผนัง: หน้าต่างโผล่พ้นผนังเตี้ยได้ (กระจกเต็มขนาด) */
+const openingH = (p: WhFloorPart) => (p.kind === "window" ? Math.max(WALL_H, openingVert(p).top) : WALL_H);
+
 /** ผนัง 1 แนว (เว้นช่องประตู · หน้าต่าง = ขอบล่าง + กระจก) */
 function drawWall(seg: WallSeg, openings: WhFloorPart[], o: Opts, out: StageBox[], plates: StagePlate[], W: number, D: number, parts: WhFloorPart[]) {
   const along = seg.horiz ? seg.x : seg.y, len = seg.horiz ? seg.w : seg.d;
@@ -320,12 +323,12 @@ function drawWall(seg: WallSeg, openings: WhFloorPart[], o: Opts, out: StageBox[
     const sel = isPicked(o, "part", m.op.id);
     const hit = o.hits?.includes(m.op.id);
     if (m.op.kind === "window") {
-      // ความสูงหน้าต่างตั้งได้ (ขอบล่าง/บนสุด) · ผนังเตี้ย = ตัดที่ความสูงผนัง
+      // ความสูงหน้าต่างตั้งได้ (ขอบล่าง/บนสุด) · ผนังตัดเตี้ยแบบเกมจัดบ้าน = ตัดแค่ผนัง กระจกยังเต็มขนาดจริง (เจ้าของสั่ง 2026-12-09)
       const ov = openingVert(m.op);
       const sill = Math.min(ov.sill, WALL_H), gt = Math.min(WALL_H, ov.top);
       box(m.a, m.b, 0, sill, WALL_C, { pick, dragId });
-      if (gt > sill + 0.01) box(m.a, m.b, sill, gt - sill, GLASS, { opacity: 0.45, pick, dragId, fade: undefined });
-      if (WALL_H > gt + 0.01) box(m.a, m.b, gt, WALL_H - gt, WALL_C, { pick, dragId });   // ผนังเหนือหน้าต่าง
+      if (ov.top > ov.sill + 0.01) box(m.a, m.b, ov.sill, ov.top - ov.sill, GLASS, { opacity: 0.45, edges: true, pick, dragId, fade: undefined });
+      if (WALL_H > gt + 0.01) box(m.a, m.b, gt, WALL_H - gt, WALL_C, { pick, dragId });   // ผนังเหนือหน้าต่าง (ผนังเต็ม)
     } else {
       // บานประตูเปิดตั้งฉาก (ฝั่งในตึก) + พื้นที่เปิดประตู (ห้ามวางของ)
       const L = m.b - m.a;
@@ -342,8 +345,8 @@ function drawWall(seg: WallSeg, openings: WhFloorPart[], o: Opts, out: StageBox[
       const c = doorClearance(m.op, wallSegments(parts.filter((x) => x.id !== m.op.id), W, D), W, D);
       if (c) plates.push({ x: c.pos_x, y: c.pos_y, z: 0.012, w: c.width, d: c.depth, color: GLASS, opacity: 0.18 });
     }
-    // กล่องกดได้คลุมช่องเปิด (ไม่เห็น) + กรอบเลือก
-    out.push({ x: m.op.pos_x, y: m.op.pos_y, z: 0, w: m.op.width, d: m.op.depth, h: WALL_H, color: "#000000", opacity: 0, edges: false, pick, dragId,
+    // กล่องกดได้คลุมช่องเปิด (ไม่เห็น) + กรอบเลือก (หน้าต่างสูงกว่าผนังเตี้ย = คลุมถึงขอบบนกระจก)
+    out.push({ x: m.op.pos_x, y: m.op.pos_y, z: 0, w: m.op.width, d: m.op.depth, h: openingH(m.op), color: "#000000", opacity: 0, edges: false, pick, dragId,
       outline: sel ? "sel" : hit ? "hit" : null });
     cur = m.b;
   }
@@ -382,7 +385,7 @@ function drawStructure(parts: WhFloorPart[], o: Opts, W: number, D: number, out:
       if (outline) out.push({ x: p.pos_x - 0.04, y: p.pos_y - 0.04, z: 0, w: p.width + 0.08, d: p.depth + 0.08, h: COL_H * 0.9 + 0.04, color: "#000000", opacity: 0, outline, dragId });
       labels.push({ text: p.label || "บันได", x: p.pos_x + p.width / 2, y: p.pos_y + p.depth / 2, z: COL_H + 0.3, size: 0.45, color: "#5F5E5A" });
     }
-    if (p.label && (p.kind === "door" || p.kind === "window" || p.kind === "column")) labels.push({ text: p.label, x: p.pos_x + p.width / 2, y: p.pos_y + p.depth / 2, z: (p.kind === "column" ? COL_H : WALL_H) + 0.3, size: 0.4, color: "#5F5E5A" });
+    if (p.label && (p.kind === "door" || p.kind === "window" || p.kind === "column")) labels.push({ text: p.label, x: p.pos_x + p.width / 2, y: p.pos_y + p.depth / 2, z: (p.kind === "column" ? COL_H : openingH(p)) + 0.3, size: 0.4, color: "#5F5E5A" });
   }
 }
 
@@ -391,7 +394,7 @@ function partHandles(p: WhFloorPart): StageHandles {
   const horiz = p.width >= p.depth;
   const lengthOnly = p.kind === "wall" || isOpening(p.kind);
   return {
-    id: p.id, x: p.pos_x, y: p.pos_y, w: p.width, d: p.depth, z: 0, h: p.kind === "column" ? COL_H : WALL_H,
+    id: p.id, x: p.pos_x, y: p.pos_y, w: p.width, d: p.depth, z: 0, h: p.kind === "column" ? COL_H : openingH(p),
     edges: lengthOnly ? (horiz ? ["e", "w"] : ["n", "s"]) : ["n", "s", "e", "w"],
     rotate: p.kind === "wall" || p.kind === "stairs", min: p.kind === "column" ? 0.2 : 0.5,
     ...(isOpening(p.kind) ? { vert: { cx: p.pos_x + p.width / 2, cy: p.pos_y + p.depth / 2, ...openingVert(p), canSill: p.kind === "window", minH: p.kind === "window" ? 0.2 : 1.5, maxTop: OPENING_MAX_TOP } } : {}),
