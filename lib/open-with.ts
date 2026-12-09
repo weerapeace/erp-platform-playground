@@ -89,7 +89,9 @@ export type OpenWithSource =
   | { type: "url"; url: string; key: string };
 
 /** หน้า + เรกคอร์ดที่ไฟล์อยู่ (จำไว้ในคลังว่า "มาจากไหน") */
-export type OpenWithOrigin = { label?: string | null; href?: string | null };
+export type OpenWithOrigin = { label?: string | null; href?: string | null;
+  /** ผูกงานที่เปิดเข้ากับใบสั่งขาย/ลูกค้านี้ (เช่น เปิดจากกล่อง "ไฟล์ Vector" ในใบสั่งขาย) — ไม่ส่ง = ไม่ผูก */
+  soOrderId?: string | null; customerId?: string | null };
 
 /** กุญแจต้นทาง (บันทึกใน erp_vector_files.source_key) — ตัด/กรองให้ปลอดภัย · ไม่ถูกต้อง = null */
 export function sourceKeyOf(src: OpenWithSource): string | null {

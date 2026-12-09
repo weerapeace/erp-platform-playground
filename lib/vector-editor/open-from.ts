@@ -57,7 +57,7 @@ export async function openSourceInVector(
   if (!key) throw new Error("ไฟล์นี้ไม่มีที่อยู่ที่ระบบจำได้ — เปิดใน Vector Editor ไม่ได้");
   const problem = vectorFileProblem(file.name, file.size ?? 1);
   if (problem) throw new Error(problem);
-  const originBody = { origin_label: origin.label ?? null, origin_href: origin.href ?? null };
+  const originBody = { origin_label: origin.label ?? null, origin_href: origin.href ?? null, so_order_id: origin.soOrderId ?? null, customer_id: origin.customerId ?? null };
 
   onProgress({ step: "ตรวจว่าเคยเปิดไฟล์นี้แล้วไหม", pct: null });
   const found = await call<{ id: string } | null>({ action: "lookup", source_key: key });
@@ -77,7 +77,7 @@ export async function openSourceInVector(
   const warning = kind === "ai" && sp ? `${sp.message} · ${AI_NOT_PDF_MESSAGE_SHORT}` : sp?.message;
   const blob = new File([bytes as Uint8Array<ArrayBuffer>], file.name, { type: MIME_OF[kind] });
   onProgress({ step: "เก็บสำเนาเข้าคลัง Vector (ต้นฉบับ · ล็อก)", pct: 0 });
-  const row = await uploadVectorBlob(blob, { kind: "original", source: { key, label: origin.label ?? null, href: origin.href ?? null } },
+  const row = await uploadVectorBlob(blob, { kind: "original", soOrderId: origin.soOrderId ?? null, customerId: origin.customerId ?? null, source: { key, label: origin.label ?? null, href: origin.href ?? null } },
     (pct) => onProgress({ step: "เก็บสำเนาเข้าคลัง Vector (ต้นฉบับ · ล็อก)", pct }));
   return { id: row.id, reused: false, warning };
 }

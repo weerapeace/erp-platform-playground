@@ -19,7 +19,7 @@ import { driveCopyFile, driveGetEntry, driveSetReadOnly, driveTrashFile } from "
 import { safeDriveName } from "@/lib/content-drive";
 import { cleanOriginHref, sourceKeyOf } from "@/lib/open-with";
 import { MIME_OF, vectorFileProblem, vectorKindOf } from "@/lib/vector-editor/shared";
-import { ensureVectorFolders, findVectorFileBySource } from "@/lib/vector-editor/server";
+import { ensureVectorFolders, findVectorFileBySource, isUuid, loadOrder } from "@/lib/vector-editor/server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -63,8 +63,11 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   if (entry.size == null) return err("ไฟล์นี้เป็นเอกสาร Google (ไม่ใช่ไฟล์จริง) — เปิดใน Vector Editor ไม่ได้");
   const fileKind = vectorKindOf(name)!;
 
+  // เปิดจากใบสั่งขาย → ผูกใบนั้น + เก็บในโฟลเดอร์ของใบ (ไม่พบใบ = ไม่ผูก ไม่ล้ม)
+  const order = isUuid(b.so_order_id) ? await loadOrder(admin, b.so_order_id as string).catch(() => null) : null;
+  const customerId = isUuid(b.customer_id) ? (b.customer_id as string) : order?.customer_id ?? null;
   let folders;
-  try { folders = await ensureVectorFolders(admin, { order: null, brandId: null }); }
+  try { folders = await ensureVectorFolders(admin, { order, brandId: null }); }
   catch (e) { return err(`เชื่อม Google Drive ไม่สำเร็จ: ${(e as Error).message}`, 502); }
 
   let copy;
@@ -75,7 +78,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const label = typeof b.origin_label === "string" ? b.origin_label.replace(/\s+/g, " ").trim().slice(0, 200) || null : null;
   const href = cleanOriginHref(typeof b.origin_href === "string" ? b.origin_href : null);
   const { data: f, error } = await admin.from("erp_vector_files").insert({
-    name, file_kind: fileKind, tags: [], drive_folder_id: folders.orderId, drive_folder_url: folders.orderUrl,
+    name, file_kind: fileKind, tags: [], so_order_id: order?.id ?? null, customer_id: customerId, drive_folder_id: folders.orderId, drive_folder_url: folders.orderUrl,
     version_count: 1, size_bytes: copy.size ?? size, source_key: key, source_label: label, source_href: href,
     created_by: actor.id, created_by_name: actor.name, updated_by: actor.id, updated_by_name: actor.name,
   }).select("id").single();

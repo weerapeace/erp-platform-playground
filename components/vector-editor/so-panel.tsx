@@ -196,7 +196,7 @@ export function VectorFilesSoPanel({ soOrderId, customerId }: { soOrderId: strin
                         </div>
                         {openedId
                           ? <a href={`/design/vector/${openedId}`} className="shrink-0 text-[11px] text-emerald-700 hover:underline">เปิดแล้ว →</a>
-                          : <OpenWithButtons file={{ name: o.name, size: o.size }} source={o.source} origin={{ label: `ไฟล์จากลูกค้า: ${o.albumTitle}`, href: here }} className="shrink-0" />}
+                          : <OpenWithButtons file={{ name: o.name, size: o.size }} source={o.source} origin={{ label: `ไฟล์จากลูกค้า: ${o.albumTitle}`, href: here, soOrderId, customerId: customerId ?? null }} className="shrink-0" />}
                       </li>
                     );
                   })}
