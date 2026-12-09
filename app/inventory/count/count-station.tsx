@@ -1,43 +1,48 @@
 "use client";
 
 /**
- * นับสต๊อกหน้าเดียว (S1 · เจ้าของเลือก 2026-12-07: แบบตัวอย่าง + ข้อเสนอ 1-4)
- *   ช่องเก็บ → สแกน/ค้น SKU (ไม่เจอ = เพิ่มสินค้าใหม่) → จำนวน (0 ได้ · เห็นยอดอ้างอิง/ผลต่าง) → รูป (ย่อก่อนส่ง · เลือกรูปหลัก)
- *   → ข้อมูลขาย (ดึงค่าเดิม) → ปุ่มเดียว "บันทึกผลนับและข้อมูลสินค้า" → แจ้งผลแยกส่วน · ส่วนที่พลาดลองใหม่ได้โดยไม่นับซ้ำ
- *   ข้อเสนอ 1 บันทึกครบ = ล้างแค่สินค้า (ช่องค้าง) · 2 มือถือพับข้อมูลขายได้ · 3 เสียง/สั่นตอนสแกน · 4 เตือนเมื่อนับไว้ช่องอื่นแล้ว
- * ทางบันทึก (ของเดิมทั้งหมด ไม่มีตารางใหม่):
- *   ผลนับ = POST /api/inventory/count put_line (client_key กันซ้ำ) · สินค้าใหม่ = save_new_item
- *   ข้อมูลขาย SKU เดิม = PATCH /api/master-v2/skus/[id] (สิทธิ์ระดับฟิลด์ + เวอร์ชัน + audit) · ขนาด = parent-skus (ใช้ร่วมทุกสี)
- *   รูป SKU เดิม = POST /api/attachments (skus_v2) + PATCH /api/attachments/[id] ตั้งรูปหลัก · รูปสินค้าใหม่ = uploadPreparedImage
+ * หน้านับสต๊อก — การ์ดบน + "กำลังนับ" + แถบบันทึก + ตาราง (รอบ 9 ธ.ค. · เจ้าของเลือก 2026-12-09 · สเปก B + E)
+ *   การ์ดบน: สแกน+ค้นหา ช่องเดียว 70% (count-scan-box) · ช่องเก็บ 30% อ่านอย่างเดียว เลือกจาก 3D + ปุ่มกลมก่อน/ถัดไป วนรอบ (count-bin-card)
+ *   สแกน = เพิ่มเข้า "กำลังนับ" แล้วเคอร์เซอร์ไปช่องนับของสินค้านั้น · สแกนซ้ำ = +1 · นับได้หลายรายการต่อช่อง แล้วบันทึกทีเดียว
+ *   ใต้แต่ละรายการ: แถบข้อมูลสินค้า พับ/กางได้ (count-info-strip) · ต้องมี = กรอบแดง · ควรมี = กรอบเหลือง · ที่กรอกไม่หายตอนบันทึก
+ *   ของเสีย / ตัวอย่าง: ช่องแยกข้างช่องนับ (นับจริง 100 = นับ 90 + เสีย 9 + ตัวอย่าง 1) · ปิดรอบ = ตัดออกจากสต๊อก (session ปิดรอบ)
+ *   แถบบันทึก: ลอยตามจอเฉพาะตอนมีรายการรอบันทึก · อยู่ก่อนตาราง · Ctrl+S / Ctrl+Enter (ของกลาง SaveButton ctrlEnter)
+ * ทางบันทึก (ของเดิม ไม่มีตารางใหม่):
+ *   ผลนับ = POST /api/inventory/count put_line (client_key กันซ้ำ · damaged_qty / sample_qty)
+ *   ข้อมูลสินค้า SKU เดิม = ร่างในรอบ (POST /api/inventory/count/edit save_draft) → ส่งขึ้น SKU หลักผ่านหน้ายืนยัน (อัปเดต SKU หลักที่ค้าง)
+ *   สินค้าใหม่ = save_new_item (ฟอร์มสินค้าใหม่ของ session 2)
+ *   รายการที่ยังไม่บันทึก จำไว้ในเครื่องต่อรอบนับ (รีเฟรชหน้าแล้วไม่หาย)
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { SkuPicker } from "@/components/pickers";
-import { ScanInput } from "@/components/scan-input";
-import { PhotoCapture } from "@/components/photo-capture";
-import { prepareResizedImage, uploadPreparedImage } from "@/components/image-attach";
-import { UomPicker } from "@/components/uom-picker";
-import { ConfirmDialog } from "@/components/modal";
-import { useToast } from "@/components/toast";
-import { usePermission } from "@/components/auth";
-import { Icon } from "@/components/icon";
-import { playTone } from "@/components/sound-slot/player";
-import { apiFetch } from "@/lib/api";
-import { layoutBinHref } from "@/lib/warehouse-layout";
 import dynamic from "next/dynamic";
-import { findNextUncountedBin, useCountDiffRule } from "@/components/warehouse-bin-picker/shared";
+import { ConfirmDialog } from "@/components/modal";
+import { SaveButton } from "@/components/save-button";
+import { useToast } from "@/components/toast";
+import { Icon } from "@/components/icon";
+import { usePartnerSuppliers } from "@/components/supplier-picker";
+import { useScanInBox } from "@/components/scan-input/use-scan-in-box";
+import { playTone } from "@/components/sound-slot/player";
+import { useCountDiffRule } from "@/components/warehouse-bin-picker/shared";
+import { apiFetch } from "@/lib/api";
+import { isBigDiff } from "@/lib/warehouse-layout";
+import type { SkuPickerValue } from "@/components/pickers";
 import type { CountLine, CountNewItem, CountSession, CountSkuSummary } from "@/app/api/inventory/count/route";
-import { loadSticky, saveSticky } from "./np-sticky";
+import type { CountDraft, SkuMaster } from "@/lib/count-item-edit";
+import { fillGaps, type FillPresence } from "@/lib/stock-count-fill-rules";
 import { EMPTY_DRAFT, cloneForNewColor, dataToDraft, draftToData, invalidNumbers, type NpDraft } from "@/lib/count-new-product";
-import { binLabel, changedFields, itemSummary, lineAt, newClientKey, normBin, numOrNull, type SavedRow } from "./count-helpers";
+import { loadSticky, saveSticky } from "./np-sticky";
+import { binLabel, itemSummary, lineAt, newClientKey, normBin, numOrNull } from "./count-helpers";
+import { getMasters, postEdit } from "./count-edit-api";
 import { CountSavedPanel } from "./count-saved-panel";
-// ป๊อปเลือกช่องจากคลัง 3D (ของกลาง) — โหลดตอนกดเปิดเท่านั้น หน้านับไม่หนักขึ้น
-// ป๊อปอัปข้อมูลสินค้า (session 2) โหลดตอนกดเปิดเท่านั้น
-const ProductFormModal = dynamic(() => import("./new-product-form"), { ssr: false });
-const WarehouseBinPickerModal = dynamic(() => import("@/components/warehouse-bin-picker").then((m) => m.WarehouseBinPickerModal), { ssr: false });
+import { CountScanBox } from "./count-scan-box";
+import { CountBinCard } from "./count-bin-card";
+import { SkuStripFields, StripHeader, skuPresence, stripDirty, stripDraft, stripFrom, uploadCountPhotos, useFillRules, type StripValue } from "./count-info-strip";
 
+// ป๊อปอัปข้อมูลสินค้า (session 2 · ฟอร์มเดียวทั้งเพิ่มใหม่/แก้ไข) — โหลดตอนกดเปิดเท่านั้น
+const ProductFormModal = dynamic(() => import("./new-product-form"), { ssr: false });
 
 const fmt = (n: number) => Number(n || 0).toLocaleString("th-TH", { maximumFractionDigits: 2 });
-const img = (key: string, w = 240) => `/api/r2-image?key=${encodeURIComponent(key)}&w=${w}`;
+const img = (key: string, w = 120) => `/api/r2-image?key=${encodeURIComponent(key)}&w=${w}`;
 const post = async (body: Record<string, unknown>) => {
   const res = await apiFetch("/api/inventory/count", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const j = await res.json().catch(() => ({ error: `เซิร์ฟเวอร์ตอบผิดรูปแบบ (${res.status})` }));
@@ -45,665 +50,481 @@ const post = async (body: Record<string, unknown>) => {
   return j;
 };
 
-/** ข้อเสนอ 3: ติ๊ด + สั่น (เจอ = สั้นเสียงสูง · ไม่เจอ = ยาวเสียงต่ำ) */
+/** ติ๊ด + สั่น (เจอ = สั้นเสียงสูง · ไม่เจอ = ยาวเสียงต่ำ) */
 function feedback(ok: boolean) {
   try { if (ok) playTone(1, 1250, 0, 0.09); else { playTone(1, 320, 0, 0.18, "square", 0.18); playTone(1, 260, 0.2, 0.22, "square", 0.18); } } catch { /* ไม่มีเสียงก็ไม่เป็นไร */ }
   try { navigator.vibrate?.(ok ? 50 : [120, 60, 120]); } catch { /* */ }
 }
 
-type SkuDetail = {
-  id: string; code: string; barcode: string | null; name_th: string | null; color: string | null; color_th: string | null;
-  hardware: string | null; list_price: number | null; description: string | null; uom_id: string | null; parent_sku_id: string | null;
-  cover_image_r2_key: string | null;
+/** รายการที่กำลังนับ (ยังไม่บันทึก) */
+type Pending = {
+  key: string; kind: "sku" | "new";
+  skuId?: string; code: string; name: string; image: string | null; barcode?: string | null;
+  item?: CountNewItem | null; scannedCode?: string;
+  qty: string; damaged: string; sample: string; extraOpen: boolean; open: boolean;
+  strip?: StripValue;
+  np?: NpDraft; npOrig?: NpDraft; npName?: string; npImages?: { key: string; primary?: boolean }[]; npUploading?: number;
+  countKey?: string; newKey?: string; savedSig?: string; error?: string;
 };
-type ParentSize = { size_length_cm: number | null; size_height_cm: number | null; size_thickness_cm: number | null };
-type Form = { name: string; color: string; hardware: string; sizeL: string; sizeH: string; sizeT: string; uomId: string; price: string; description: string };
-const EMPTY_FORM: Form = { name: "", color: "", hardware: "", sizeL: "", sizeH: "", sizeT: "", uomId: "", price: "", description: "" };
-const s = (v: unknown) => (v == null ? "" : String(v));
-
-type Target =
-  | { kind: "sku"; sku: SkuDetail; parent: ParentSize | null }
-  | { kind: "new"; item: CountNewItem | null; scannedCode?: string };
-
-type Photo = {
-  id: string; url: string; file?: File; status: "new" | "uploading" | "done" | "failed";
-  key?: string; attachmentId?: string; error?: string;
-};
-type PartState = "idle" | "ok" | "fail" | "skip";
-type Result = { count: PartState; countMsg?: string; sales: PartState; salesMsg?: string; photos: PartState; photosMsg?: string };
-const NO_RESULT: Result = { count: "idle", sales: "idle", photos: "idle" };
-
-let photoSeq = 0;
+const keyOf = (p: Pending) => (p.kind === "sku" ? { product_id: p.skuId } : p.item ? { new_item_id: p.item.id } : null);
+const num = (s: string) => numOrNull(s);
+const validQty = (s: string, allowEmpty = false) => { if (s.trim() === "") return allowEmpty; const n = num(s); return n != null && isFinite(n) && n >= 0; };
+let pSeq = 0;
 
 export function CountStation({ session, lines, newItems, skus, reload, initialLoc, myHolders }: {
   session: CountSession; lines: CountLine[]; newItems: CountNewItem[]; skus: CountSkuSummary[];
   reload: () => Promise<void>; initialLoc?: string | null;
-  /** ส่วนนับของฉัน (ที่เก็บจากผังคลัง) → "ช่องถัดไป" พาเดินเฉพาะส่วนนี้ · ไม่ส่ง = ทุกช่องของคลัง */
+  /** ส่วนนับของฉัน (ที่เก็บจากผังคลัง) → ปุ่มก่อน/ถัดไป + ช่องถัดไปที่ยังไม่นับ เดินเฉพาะส่วนนี้ · ไม่ส่ง = ทุกช่องของคลัง */
   myHolders?: string[];
 }) {
   const toast = useToast();
-  const canEditProduct = usePermission("products.edit");
-  const canUpload = usePermission("files.upload");
-  const canEditPhotos = () => canUpload;
   const locked = session.status !== "counting";
   const binStoreKey = `stock_count_bin_${session.id}`;
+  const pendStoreKey = `stock_count_pending_${session.id}`;
+  const [rules] = useFillRules();
+  const [diffRule] = useCountDiffRule();
 
-  // ── ช่องเก็บ (ค้างไว้ข้ามรายการ · จำต่อรอบนับในเครื่อง) ──
-  const [binText, setBinText] = useState<string>(() => {
+  // ── ช่องเก็บ (อ่านอย่างเดียว · เลือกจาก 3D · จำต่อรอบนับในเครื่อง) ──
+  const [bin, setBin] = useState<string>(() => {
     if (initialLoc !== undefined) return initialLoc ?? "";
     try { return localStorage.getItem(binStoreKey) ?? ""; } catch { return ""; }
   });
   const [offMap, setOffMap] = useState<boolean>(() => initialLoc === null);
-  const loc = offMap ? null : normBin(binText);
+  const loc = offMap ? null : normBin(bin);
   const binReady = offMap || !!loc;
-  useEffect(() => { try { if (!offMap) localStorage.setItem(binStoreKey, binText); } catch { /* */ } }, [binText, offMap, binStoreKey]);
-  // เลือกช่องจากคลัง 3D (สเปกข้อ 1) + ช่องถัดไปที่ยังไม่นับ (ข้อเสนอ 4) — ตัวรับค่าแค่ใส่รหัสลงช่องเก็บ
-  const [mapOpen, setMapOpen] = useState(false);
-  const [nextBusy, setNextBusy] = useState(false);
-  const [diffRule] = useCountDiffRule();
-  const takeBin = useCallback((code: string) => { setOffMap(false); setBinText(code); }, []);
+  useEffect(() => { try { if (!offMap) localStorage.setItem(binStoreKey, bin); } catch { /* */ } }, [bin, offMap, binStoreKey]);
   const skuImageOf = useMemo(() => {
-    const m = new Map(skus.filter((x) => x.cover_image_r2_key).map((x) => [x.code.toUpperCase(), img(x.cover_image_r2_key!, 120)]));
+    const m = new Map(skus.filter((x) => x.cover_image_r2_key).map((x) => [x.code.toUpperCase(), img(x.cover_image_r2_key!)]));
     return (code: string) => m.get(code.toUpperCase()) ?? null;
   }, [skus]);
-  const goNextBin = async () => {
-    setNextBusy(true);
+
+  // ── รายการที่กำลังนับ (จำในเครื่อง · ผูกกับช่อง) ──
+  const [pending, setPending] = useState<Pending[]>(() => {
     try {
-      const r = await findNextUncountedBin({ warehouseId: session.warehouse_id, lines, current: loc, rule: diffRule, holders: myHolders });
-      if (!r.total) toast.warning("คลังนี้ยังไม่มีชั้นวางบนผังคลัง 3D — พิมพ์/สแกนรหัสช่องเองได้");
-      else if (!r.code) toast.success(myHolders?.length ? "นับครบทุกช่องในส่วนของคุณแล้ว" : "นับครบทุกช่องของคลังนี้แล้ว");
-      else { takeBin(r.code); toast.info(`ไปช่อง ${r.code} · เหลือยังไม่นับ ${r.left.toLocaleString("th-TH")} ช่อง`); }
-    } catch (e) { toast.error(e instanceof Error ? e.message : "หาช่องถัดไปไม่ได้"); }
-    finally { setNextBusy(false); }
+      const raw = JSON.parse(localStorage.getItem(pendStoreKey) ?? "null") as { loc: string | null; items: Pending[] } | null;
+      const cur = initialLoc !== undefined ? initialLoc ?? null : normBin(localStorage.getItem(binStoreKey) ?? "");
+      if (raw && Array.isArray(raw.items) && (raw.loc ?? null) === (cur ?? null)) {
+        return raw.items.map((p) => ({ ...p, npUploading: 0, strip: p.strip ? { ...p.strip, uploading: 0 } : undefined }));
+      }
+    } catch { /* */ }
+    return [];
+  });
+  useEffect(() => {
+    try { if (pending.length) localStorage.setItem(pendStoreKey, JSON.stringify({ loc, items: pending })); else localStorage.removeItem(pendStoreKey); } catch { /* */ }
+  }, [pending, loc, pendStoreKey]);
+  const upd = useCallback((key: string, fn: (p: Pending) => Pending) => setPending((ps) => ps.map((p) => (p.key === key ? fn(p) : p))), []);
+
+  // ข้อมูล SKU หลัก + ร่างในรอบ (แถบข้อมูลสินค้า)
+  const [masters, setMasters] = useState<Map<string, SkuMaster>>(new Map());
+  const [drafts, setDrafts] = useState<Map<string, CountDraft>>(new Map());
+  const askedRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const need = [...new Set(pending.filter((p) => p.kind === "sku" && p.skuId && !masters.has(p.skuId) && !askedRef.current.has(p.skuId)).map((p) => p.skuId as string))];
+    if (!need.length) return;
+    need.forEach((id) => askedRef.current.add(id));
+    getMasters(session.id, need).then(({ masters: ms, drafts: ds }) => {
+      setMasters((m) => { const n = new Map(m); ms.forEach((x) => n.set(x.id, x)); return n; });
+      setDrafts((d) => { const n = new Map(d); ds.forEach((x) => n.set(x.product_id, x)); return n; });
+      setPending((ps) => ps.map((p) => {
+        if (p.kind !== "sku" || p.strip || !p.skuId) return p;
+        const m = ms.find((x) => x.id === p.skuId);
+        return m ? { ...p, strip: stripFrom(m, ds.find((x) => x.product_id === p.skuId)) } : p;
+      }));
+    }).catch(() => { need.forEach((id) => askedRef.current.delete(id)); });
+  }, [pending, masters, session.id]);
+  const anySkuOpen = pending.some((p) => p.kind === "sku" && p.open);
+  const [suppliers] = usePartnerSuppliers(anySkuOpen);
+
+  // ── โฟกัสช่องนับของรายการ (สแกนแล้วเคอร์เซอร์ไปช่องนับทันที) ──
+  const qtyRefs = useRef<Map<string, HTMLInputElement>>(new Map());
+  const focusQty = (key: string) => requestAnimationFrame(() => { const el = qtyRefs.current.get(key); if (el) { el.focus({ preventScroll: false }); el.select(); } });
+  const [recent, setRecent] = useState<{ code: string; label: string }[]>([]);
+  const remember = (code: string, label: string) => setRecent((r) => [{ code, label }, ...r.filter((x) => x.code !== code)].slice(0, 5));
+
+  const baseQty = (k: { product_id?: string; new_item_id?: string }) => lineAt(lines, k, loc)?.counted_qty ?? null;
+
+  const addSku = (s: { id: string; code: string; name: string; image: string | null; barcode?: string | null }, opts: { plusOne?: boolean; qtyFrom?: number | null; blankQty?: boolean } = {}) => {
+    const hit = pending.find((p) => p.kind === "sku" && p.skuId === s.id);
+    if (hit) {
+      if (opts.plusOne) upd(hit.key, (p) => ({ ...p, qty: String(Number(num(p.qty) ?? 0) + 1), countKey: undefined }));
+      focusQty(hit.key); remember(s.code, s.name); return;
+    }
+    const base = opts.qtyFrom !== undefined ? opts.qtyFrom : baseQty({ product_id: s.id });
+    const qty = opts.blankQty ? "" : opts.plusOne ? String(Number(base ?? 0) + 1) : base == null ? "" : String(base);
+    const key = `p${++pSeq}-${Date.now()}`;
+    const m = masters.get(s.id);
+    setPending((ps) => [...ps, { key, kind: "sku", skuId: s.id, code: s.code, name: s.name, image: s.image, barcode: s.barcode, qty, damaged: "", sample: "", extraOpen: false, open: false, strip: m ? stripFrom(m, drafts.get(s.id)) : undefined }]);
+    focusQty(key); remember(s.code, s.name);
+  };
+  const addNew = (item: CountNewItem | null, opts: { scannedCode?: string; draft?: NpDraft; plusOne?: boolean; qtyFrom?: number | null; blankQty?: boolean } = {}) => {
+    if (item) {
+      const hit = pending.find((p) => p.kind === "new" && p.item?.id === item.id);
+      if (hit) { if (opts.plusOne) upd(hit.key, (p) => ({ ...p, qty: String(Number(num(p.qty) ?? 0) + 1), countKey: undefined })); focusQty(hit.key); return; }
+    }
+    const d = (item?.data ?? {}) as Record<string, unknown>;
+    const np: NpDraft = item ? dataToDraft(d) : opts.draft ?? { ...EMPTY_DRAFT, ...loadSticky() };
+    const base = item ? (opts.qtyFrom !== undefined ? opts.qtyFrom : baseQty({ new_item_id: item.id })) : null;
+    const qty = opts.blankQty ? "" : opts.plusOne ? String(Number(base ?? 0) + 1) : base == null ? "" : String(base);
+    const key = `p${++pSeq}-${Date.now()}`;
+    setPending((ps) => [...ps, {
+      key, kind: "new", item, scannedCode: opts.scannedCode ?? (d.scanned_code ? String(d.scanned_code) : undefined),
+      code: item?.temp_code ?? "สินค้าใหม่", name: item?.name ?? "", image: item?.images?.[0]?.key ? img(item.images[0].key) : null,
+      qty, damaged: "", sample: "", extraOpen: false, open: true,
+      np, npOrig: item ? np : EMPTY_DRAFT, npName: item?.name ?? "", npImages: item?.images ?? [], npUploading: 0,
+    }]);
+    if (!item) setFormKey(key); else focusQty(key);
   };
 
-  // ── สินค้าที่กำลังนับ + ฟอร์ม ──
-  const [target, setTarget] = useState<Target | null>(null);
-  const [loadingItem, setLoadingItem] = useState(false);
-  const [qty, setQty] = useState("");
-  const [form, setForm] = useState<Form>(EMPTY_FORM);
-  const [orig, setOrig] = useState<Form>(EMPTY_FORM);
-  const [photos, setPhotos] = useState<Photo[]>([]);
-  const [primaryId, setPrimaryId] = useState<string | null>(null);
-  const [origPrimaryId, setOrigPrimaryId] = useState<string | null>(null);
-  const [salesOpen, setSalesOpen] = useState(true);
+  // ── สแกน: เจอ = เข้ากำลังนับ (+1) · ไม่เจอ = แจ้ง + ปุ่มเพิ่มเป็นสินค้าใหม่ ──
   const [notFound, setNotFound] = useState<string | null>(null);
-  const [pickerKey, setPickerKey] = useState(0);
-  // ฟอร์มสินค้าใหม่ (session 2 · new-product-form.tsx) — ค่าทั้งหมดเก็บใน data ของสินค้าใหม่
-  const [np, setNp] = useState<NpDraft>(EMPTY_DRAFT);
-  const [npOrig, setNpOrig] = useState<NpDraft>(EMPTY_DRAFT);
-  const [npOpen, setNpOpen] = useState(false);
-  const [lastNp, setLastNp] = useState<NpDraft | null>(null);
-
-  // ── บันทึก (กันส่งซ้ำ + ลองใหม่เฉพาะส่วนที่พลาด) ──
-  const [saving, setSaving] = useState(false);
-  const [result, setResult] = useState<Result>(NO_RESULT);
-  const countKeyRef = useRef<string | null>(null);      // ใช้ซ้ำตอนลองใหม่ · ล้างเมื่อสำเร็จหรือแก้จำนวน
-  const newItemKeyRef = useRef<string | null>(null);
-  const countSavedFor = useRef<string | null>(null);    // "qty|loc" ที่บันทึกสำเร็จแล้ว → ลองใหม่ไม่ส่งซ้ำ
-  const [pendingSwitch, setPendingSwitch] = useState<null | (() => void)>(null);
-  const [delNewItem, setDelNewItem] = useState(false);
-
-  const itemKey = target?.kind === "sku" ? { product_id: target.sku.id } : target?.kind === "new" && target.item ? { new_item_id: target.item.id } : null;
-  const summary = itemKey ? itemSummary(lines, itemKey, loc) : null;
-  const here = itemKey ? lineAt(lines, itemKey, loc) : undefined;
-  const qtyNum = numOrNull(qty);
-  const qtyValid = qtyNum != null && isFinite(qtyNum) && qtyNum >= 0;
-  const diff = summary && qtyValid ? summary.otherTotal + (qtyNum as number) - summary.systemQty : null;
-
-  const npDirty = target?.kind === "new" && JSON.stringify(np) !== JSON.stringify(npOrig);
-  const formDirty = useMemo(() => Object.keys(changedFields(orig, form)).length > 0, [orig, form]) || npDirty;
-  const photosDirty = photos.some((p) => p.status !== "done") || primaryId !== origPrimaryId;
-  const qtyDirty = !!target && qty !== "" && (here?.counted_qty == null || Number(here.counted_qty) !== qtyNum);
-  const unsaved = !!target && (formDirty || photosDirty || qtyDirty);
-
-  const resetItem = useCallback(() => {
-    setTarget(null); setQty(""); setForm(EMPTY_FORM); setOrig(EMPTY_FORM); setNp(EMPTY_DRAFT); setNpOrig(EMPTY_DRAFT);
-    photos.forEach((p) => { if (p.file) URL.revokeObjectURL(p.url); });
-    setPhotos([]); setPrimaryId(null); setOrigPrimaryId(null); setResult(NO_RESULT); setNotFound(null);
-    countKeyRef.current = null; newItemKeyRef.current = null; countSavedFor.current = null;
-    setPickerKey((k) => k + 1);
-  }, [photos]);
-
-  /** เปลี่ยนสินค้า — ถ้ายังไม่บันทึก ถามก่อน */
-  const guard = (fn: () => void) => { if (unsaved && !saving) setPendingSwitch(() => fn); else fn(); };
-
-  // ── โหลดสินค้า ──
-  const loadSku = useCallback(async (skuId: string, opts: { plusOne?: boolean; qtyFrom?: number | null; atLoc?: string | null } = {}) => {
-    setLoadingItem(true); setNotFound(null);
-    try {
-      const [r1, r3] = await Promise.all([
-        apiFetch(`/api/master-v2/skus/${skuId}`).then((r) => r.json()),
-        apiFetch(`/api/attachments?entity_type=skus_v2&entity_id=${skuId}`).then((r) => r.json()).catch(() => ({ data: [] })),
-      ]);
-      if (!r1?.data) throw new Error(r1?.error || "โหลดสินค้าไม่ได้");
-      const sku = r1.data as SkuDetail;
-      let parent: ParentSize | null = null;
-      if (sku.parent_sku_id) {
-        const r2 = await apiFetch(`/api/master-v2/parent-skus/${sku.parent_sku_id}`).then((r) => r.json()).catch(() => null);
-        if (r2?.data) parent = { size_length_cm: r2.data.size_length_cm ?? null, size_height_cm: r2.data.size_height_cm ?? null, size_thickness_cm: r2.data.size_thickness_cm ?? null };
-      }
-      const f: Form = {
-        name: s(sku.name_th), color: s(sku.color ?? sku.color_th), hardware: s(sku.hardware),
-        sizeL: s(parent?.size_length_cm), sizeH: s(parent?.size_height_cm), sizeT: s(parent?.size_thickness_cm),
-        uomId: s(sku.uom_id), price: s(sku.list_price), description: s(sku.description),
-      };
-      const atts = ((r3?.data ?? []) as { id: string; file_path: string; is_primary: boolean; content_type: string | null }[])
-        .filter((a) => !a.content_type || a.content_type.startsWith("image/"));
-      const ph: Photo[] = atts.map((a) => ({ id: `a-${a.id}`, url: img(a.file_path), status: "done", key: a.file_path, attachmentId: a.id }));
-      const prim = atts.find((a) => a.is_primary);
-      setTarget({ kind: "sku", sku, parent });
-      setForm(f); setOrig(f); setPhotos(ph);
-      setPrimaryId(prim ? `a-${prim.id}` : null); setOrigPrimaryId(prim ? `a-${prim.id}` : null);
-      const at = opts.atLoc !== undefined ? opts.atLoc : loc;
-      const existing = lineAt(lines, { product_id: sku.id }, at)?.counted_qty;
-      const base = opts.qtyFrom !== undefined ? opts.qtyFrom : existing ?? null;
-      setQty(opts.plusOne ? String(Number(base ?? 0) + 1) : base == null ? "" : String(base));
-      setResult(NO_RESULT); countKeyRef.current = null; countSavedFor.current = null;
-      // ข้อเสนอ 2: มือถือพับข้อมูลขายไว้ถ้าครบแล้ว
-      setSalesOpen(!f.name || !f.price || ph.length === 0);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "โหลดสินค้าไม่ได้");
-    } finally { setLoadingItem(false); }
-  }, [lines, loc, toast]);
-
-  const loadNewItem = useCallback((item: CountNewItem | null, opts: { scannedCode?: string; qtyFrom?: number | null; atLoc?: string | null; draft?: NpDraft } = {}) => {
-    const d = (item?.data ?? {}) as Record<string, unknown>;
-    const f: Form = {
-      name: s(item?.name), color: s(d.color), hardware: s(d.hardware), sizeL: s(d.size_l), sizeH: s(d.size_h), sizeT: s(d.size_t),
-      uomId: s(d.uom_id), price: s(d.price), description: s(d.description),
-    };
-    const ph: Photo[] = (item?.images ?? []).map((im, i) => ({ id: `n-${i}-${im.key}`, url: img(im.key), status: "done", key: im.key }));
-    const prim = (item?.images ?? []).findIndex((im) => im.primary);
-    setTarget({ kind: "new", item, scannedCode: opts.scannedCode ?? s(d.scanned_code) });
-    setForm(f); setOrig(item ? f : EMPTY_FORM); setPhotos(ph);
-    const dr: NpDraft = item ? dataToDraft(d) : opts.draft ?? { ...EMPTY_DRAFT, ...loadSticky() };
-    setNp(dr); setNpOrig(dr); setNpOpen(!item);
-    const pid = prim >= 0 ? ph[prim].id : ph[0]?.id ?? null;
-    setPrimaryId(pid); setOrigPrimaryId(item ? pid : null);
-    const at = opts.atLoc !== undefined ? opts.atLoc : loc;
-    const existing = item ? lineAt(lines, { new_item_id: item.id }, at)?.counted_qty : null;
-    const base = opts.qtyFrom !== undefined ? opts.qtyFrom : existing ?? null;
-    setQty(base == null ? "" : String(base));
-    setResult(NO_RESULT); countKeyRef.current = null; newItemKeyRef.current = null; countSavedFor.current = null;
-    setSalesOpen(true); setNotFound(null);
-  }, [lines, loc]);
-
-  // ── สแกน: สินค้าเดิมซ้ำ = +1 · ตัวใหม่ = โหลด (ยอดเดิมของช่องนี้ +1) ──
   const onScan = async (raw: string) => {
     const code = raw.trim();
     if (!code || locked) return;
-    if (!binReady) { feedback(false); toast.warning("ใส่ช่องเก็บก่อน หรือกด \"ยังไม่มีบนผัง\""); return; }
+    if (!binReady) { feedback(false); toast.warning("เลือกช่องเก็บจากคลัง 3D ก่อน (หรือเมนู ⋮ \"ยังไม่มีบนผัง\")"); return; }
+    setNotFound(null);
     const up = code.toUpperCase();
-    if (target?.kind === "sku" && (target.sku.code.toUpperCase() === up || (target.sku.barcode ?? "").toUpperCase() === up)) {
-      setQty((q) => String(Number(numOrNull(q) ?? 0) + 1)); countKeyRef.current = null; feedback(true); return;
-    }
+    const mine = pending.find((p) => p.kind === "sku" && (p.code.toUpperCase() === up || (p.barcode ?? "").toUpperCase() === up));
+    if (mine) { feedback(true); upd(mine.key, (p) => ({ ...p, qty: String(Number(num(p.qty) ?? 0) + 1), countKey: undefined })); focusQty(mine.key); return; }
     const ni = newItems.find((n) => n.temp_code.toUpperCase() === up);
-    if (ni) {
-      if (target?.kind === "new" && target.item?.id === ni.id) { setQty((q) => String(Number(numOrNull(q) ?? 0) + 1)); countKeyRef.current = null; feedback(true); return; }
-      feedback(true); guard(() => loadNewItem(ni)); return;
-    }
+    if (ni) { feedback(true); addNew(ni, { plusOne: true }); return; }
     try {
-      // หารหัสตรงตัว (รหัส SKU หรือบาร์โค้ด · ไม่สนตัวพิมพ์ · รองรับ # / เว้นวรรค)
+      // หารหัสตรงตัว (รหัส SKU หรือบาร์โค้ด · ไม่สนตัวพิมพ์)
       const res = await apiFetch("/api/pickers/skus", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ codes: [code] }) });
       const j = await res.json();
-      const rows = (j.data ?? []) as { id: string; code: string; barcode?: string | null }[];
+      const rows = (j.data ?? []) as { id: string; code: string; name?: string | null; name_th?: string | null; barcode?: string | null; image_key?: string | null; cover_image_r2_key?: string | null }[];
       const hit = rows.find((r) => r.code?.toUpperCase() === up || (r.barcode ?? "").toUpperCase() === up);
       if (!hit) { feedback(false); setNotFound(code); return; }
       feedback(true);
-      guard(() => { void loadSku(hit.id, { plusOne: true }); });
+      const k = hit.image_key ?? hit.cover_image_r2_key;
+      addSku({ id: hit.id, code: hit.code, name: String(hit.name ?? hit.name_th ?? hit.code), image: k ? img(k) : skuImageOf(hit.code), barcode: hit.barcode }, { plusOne: true });
     } catch { feedback(false); toast.error("ค้นรหัสไม่สำเร็จ — ลองอีกครั้ง"); }
   };
-
-  // ── รูป ──
-  const addFiles = async (files: File[]) => {
-    const add: Photo[] = [];
-    for (const f of files) {
-      let prepared = f;
-      try { prepared = await prepareResizedImage(f, 1600); } catch { /* ย่อไม่ได้ = ส่งตัวเดิม */ }
-      add.push({ id: `p-${++photoSeq}`, url: URL.createObjectURL(prepared), file: prepared, status: "new" });
-    }
-    setPhotos((ps) => [...ps, ...add]);
-    if (!primaryId && add[0]) setPrimaryId(add[0].id);
-  };
-  const removePhoto = (p: Photo) => {
-    if (p.status === "done") { toast.info("รูปที่บันทึกแล้ว ลบได้ที่หน้าสินค้า (มีถังขยะ/ย้อนกลับ)"); return; }
-    setPhotos((ps) => ps.filter((x) => x.id !== p.id));
-    if (p.file) URL.revokeObjectURL(p.url);
-    if (primaryId === p.id) setPrimaryId(photos.find((x) => x.id !== p.id)?.id ?? null);
+  const pickSku = (v: SkuPickerValue) => {
+    if (!binReady) { toast.warning("เลือกช่องเก็บจากคลัง 3D ก่อน"); return; }
+    addSku({ id: v.id, code: v.code, name: v.name, image: v.image_key ? img(v.image_key) : null, barcode: v.barcode });
   };
 
-  // ── บันทึกครั้งเดียว ──
-  const save = async () => {
-    if (!target || saving || locked) return;
-    if (!binReady) { toast.warning("ใส่ช่องเก็บก่อน หรือกด \"ยังไม่มีบนผัง\""); return; }
-    if (!qtyValid) { toast.warning("ใส่จำนวนที่นับได้ (0 ขึ้นไป)"); return; }
-    if (target.kind === "new" && !form.name.trim()) { toast.warning("สินค้าใหม่ต้องมีชื่อ (เลือกประเภท/สี แล้วชื่อขึ้นเอง หรือพิมพ์เอง)"); return; }
-    if (target.kind === "new" && invalidNumbers(np).length) { toast.warning("ขนาด/น้ำหนัก/ราคา ต้องเป็นตัวเลข 0 ขึ้นไป (ช่องที่ขอบแดง)"); return; }
-    for (const [k, label] of [["price", "ราคา"], ["sizeL", "ขนาด (ยาว)"], ["sizeH", "ขนาด (สูง)"], ["sizeT", "ขนาด (หนา)"]] as const) {
-      const n = numOrNull(form[k]); if (n != null && (!isFinite(n) || n < 0)) { toast.warning(`${label} ต้องเป็นตัวเลข 0 ขึ้นไป`); return; }
+  // ยิงบาร์โค้ดตอนเคอร์เซอร์อยู่ในช่องนับ → คืนค่าเดิมของช่องนั้น แล้วถือเป็นการสแกน
+  const snap = useRef<{ key: string; val: string; t: number }>({ key: "", val: "", t: 0 });
+  const qtyScan = useScanInBox((code) => { const s = snap.current; if (s.key) upd(s.key, (p) => ({ ...p, qty: s.val })); void onScan(code); });
+  const onQtyKeyDown = (key: string) => (e: React.KeyboardEvent<HTMLInputElement>) => {
+    const now = performance.now();
+    if (snap.current.key !== key || now - snap.current.t > 120) snap.current = { key, val: e.currentTarget.value, t: now }; else snap.current.t = now;
+    qtyScan.onKeyDown(e);
+    if (e.key === "Enter" && !e.defaultPrevented && !e.ctrlKey && !e.metaKey) { e.preventDefault(); e.currentTarget.blur(); }   // Enter = กลับไปพร้อมยิง
+  };
+
+  // ── เอาออก (ย้อนกลับได้) ──
+  const removeItem = (p: Pending) => {
+    const at = pending.findIndex((x) => x.key === p.key);
+    setPending((ps) => ps.filter((x) => x.key !== p.key));
+    toast.undo(`เอา ${p.code} ออกจากที่กำลังนับแล้ว`, () => setPending((ps) => { const n = [...ps]; n.splice(Math.min(at, n.length), 0, p); return n; }));
+  };
+
+  // ── สินค้าใหม่: รูป ──
+  const addNewPhotos = async (key: string, files: File[]) => {
+    upd(key, (p) => ({ ...p, npUploading: (p.npUploading ?? 0) + files.length }));
+    const { keys, errors } = await uploadCountPhotos(files);
+    upd(key, (p) => {
+      const cur = p.npImages ?? [];
+      const add = keys.map((k, i) => ({ key: k, primary: !cur.some((x) => x.primary) && i === 0 }));
+      return { ...p, npUploading: Math.max(0, (p.npUploading ?? 0) - files.length), npImages: [...cur, ...add] };
+    });
+    if (errors.length) toast.error(errors.join(" · "));
+  };
+
+  // ── ข้อมูลขาดของแต่ละรายการ ──
+  const presenceOf = (p: Pending): FillPresence => {
+    if (p.kind === "sku") { const m = p.skuId ? masters.get(p.skuId) : undefined; return m && p.strip ? skuPresence(m, p.strip) : {}; }
+    const np = p.np ?? EMPTY_DRAFT;
+    return { photo: (p.npImages ?? []).length > 0, supplier: !!np.supplier_id, buy_price: np.buy_price.trim() !== "", uom: !!np.uom_id };
+  };
+
+  // ── บันทึกทั้งหมด ──
+  const [saving, setSaving] = useState(false);
+  const saveAll = async (): Promise<boolean> => {
+    if (saving || locked || !pending.length) return false;
+    if (!binReady) { toast.warning("เลือกช่องเก็บจากคลัง 3D ก่อน"); return false; }
+    for (const p of pending) {
+      if (!validQty(p.qty)) { toast.warning(`ใส่จำนวนที่นับได้ของ ${p.code} (0 ขึ้นไป)`); focusQty(p.key); return false; }
+      if (!validQty(p.damaged, true) || !validQty(p.sample, true)) { toast.warning(`ของเสีย / ตัวอย่าง ของ ${p.code} ต้องเป็นตัวเลข 0 ขึ้นไป`); upd(p.key, (x) => ({ ...x, extraOpen: true })); return false; }
+      if ((p.strip?.uploading ?? 0) > 0 || (p.npUploading ?? 0) > 0) { toast.warning("รอรูปส่งเสร็จก่อน"); return false; }
+      if (p.kind === "new" && !(p.npName ?? "").trim()) { toast.warning("สินค้าใหม่ต้องมีชื่อ (เลือกประเภท/สี แล้วชื่อขึ้นเอง หรือพิมพ์เอง)"); upd(p.key, (x) => ({ ...x, open: true })); return false; }
+      if (p.kind === "new" && p.np && invalidNumbers(p.np).length) { toast.warning(`ขนาด/น้ำหนัก/ราคา ของ ${p.code} ต้องเป็นตัวเลข 0 ขึ้นไป`); upd(p.key, (x) => ({ ...x, open: true })); return false; }
+      if (p.kind === "sku" && p.strip) {
+        for (const k of ["list_price", "buy_price", "size_length_cm", "size_height_cm", "size_thickness_cm"] as const) {
+          if (!validQty(p.strip.form[k], true)) { toast.warning(`${p.code}: ราคา/ขนาด ต้องเป็นตัวเลข 0 ขึ้นไป`); upd(p.key, (x) => ({ ...x, open: true })); return false; }
+        }
+      }
     }
     setSaving(true);
-    const r: Result = { ...NO_RESULT };
-    let cur: Target = target;
+    const done: string[] = [];
+    const fails: { key: string; msg: string }[] = [];
+    let lastNewNp: NpDraft | null = null;
     try {
-      // 0) สินค้าใหม่ยังไม่มีรหัสชั่วคราว → สร้างก่อน (กดซ้ำได้ตัวเดิม)
-      if (cur.kind === "new" && !cur.item) {
-        newItemKeyRef.current ??= newClientKey();
-        try {
-          const j = await post({ action: "save_new_item", count_id: session.id, client_key: newItemKeyRef.current, item: { name: form.name.trim(), data: newItemData(form, cur.scannedCode, np), images: [] } });
-          cur = { kind: "new", item: j.item as CountNewItem, scannedCode: cur.scannedCode };
-          setTarget(cur);
-        } catch (e) {
-          setResult({ count: "fail", countMsg: `สร้างสินค้าใหม่ไม่สำเร็จ: ${e instanceof Error ? e.message : ""}`, sales: "skip", photos: "skip" });
-          return;
-        }
-      }
-      const key = cur.kind === "sku" ? { product_id: cur.sku.id } : { new_item_id: (cur.item as CountNewItem).id };
-
-      // 1) ผลนับ (สำคัญสุด ทำก่อน) — key เดิมตอนลองใหม่ = ไม่นับซ้ำ
-      const sig = `${qtyNum}|${loc ?? ""}`;
-      if (countSavedFor.current === sig) r.count = "ok";
-      else {
-        countKeyRef.current ??= newClientKey();
-        try {
-          const j = await post({ action: "put_line", count_id: session.id, ...key, location_code: loc, qty: qtyNum, mode: "set", client_key: countKeyRef.current });
-          r.count = "ok"; r.countMsg = `${fmt(Number(j.line?.counted_qty ?? qtyNum))} ที่ ${binLabel(loc)}`;
-          countSavedFor.current = sig; countKeyRef.current = null;
-        } catch (e) { r.count = "fail"; r.countMsg = e instanceof Error ? e.message : "บันทึกผลนับไม่สำเร็จ"; }
-      }
-
-      // 2) รูป — อัปเฉพาะรูปที่ยังไม่ขึ้น (รูปที่ขึ้นแล้วไม่อัปซ้ำ)
-      const pend = photos.filter((p) => p.status === "new" || p.status === "failed");
-      const done = new Map<string, Photo>();
-      let failN = 0;
-      if (pend.length && !(cur.kind === "sku" && !canEditPhotos())) {
-        for (const p of pend) {
-          setPhotos((ps) => ps.map((x) => (x.id === p.id ? { ...x, status: "uploading", error: undefined } : x)));
+      for (const p0 of pending) {
+        let p = p0;
+        const errs: string[] = [];
+        // 0) สินค้าใหม่ยังไม่มีรหัสชั่วคราว → สร้างก่อน (กดซ้ำได้ตัวเดิม)
+        if (p.kind === "new" && !p.item) {
+          const newKey = p.newKey ?? newClientKey();
           try {
-            let nx: Photo;
-            if (cur.kind === "sku") {
-              const fd = new FormData();
-              fd.append("file", p.file as File); fd.append("entity_type", "skus_v2"); fd.append("entity_id", cur.sku.id);
-              fd.append("attachment_kind", "image_gallery");
-              const res = await apiFetch("/api/attachments", { method: "POST", body: fd });
-              const j = await res.json().catch(() => ({ error: `ส่งรูปไม่สำเร็จ (${res.status})` }));
-              if (!res.ok || j.error) throw new Error(j.error || `ส่งรูปไม่สำเร็จ (${res.status})`);
-              nx = { ...p, status: "done", key: j.data?.file_path, attachmentId: j.data?.id };
-            } else {
-              const up = await uploadPreparedImage(p.file as File, { folder: "stock-count" });
-              nx = { ...p, status: "done", key: up.r2_key };
-            }
-            done.set(p.id, nx);
-            setPhotos((ps) => ps.map((x) => (x.id === p.id ? nx : x)));
-          } catch (e) {
-            failN++;
-            setPhotos((ps) => ps.map((x) => (x.id === p.id ? { ...x, status: "failed", error: e instanceof Error ? e.message : "ส่งไม่สำเร็จ" } : x)));
-          }
+            const j = await post({ action: "save_new_item", count_id: session.id, client_key: newKey, item: { name: (p.npName ?? "").trim(), data: newItemData(null, p.scannedCode, p.np), images: p.npImages ?? [] } });
+            const item = j.item as CountNewItem;
+            p = { ...p, item, newKey, code: item.temp_code, npOrig: p.np };
+            upd(p.key, () => p);
+          } catch (e) { fails.push({ key: p.key, msg: `สร้างสินค้าใหม่ไม่สำเร็จ: ${e instanceof Error ? e.message : ""}` }); upd(p.key, (x) => ({ ...x, newKey })); continue; }
         }
-      }
-      const allPhotos = photos.map((p) => done.get(p.id) ?? p);
-
-      // 3) ข้อมูลขาย + รูปหลัก
-      const salesErr: string[] = [];
-      let salesChanged = 0;
-      if (cur.kind === "sku") {
-        const sku = cur.sku;
-        const ch = changedFields(orig, form);
-        const skuPatch: Record<string, unknown> = {};
-        if ("name" in ch) skuPatch.name_th = form.name.trim() || null;
-        if ("color" in ch) { skuPatch.color = form.color.trim() || null; if (!sku.color_th || sku.color_th === sku.color) skuPatch.color_th = form.color.trim() || null; }
-        if ("hardware" in ch) skuPatch.hardware = form.hardware.trim() || null;
-        if ("uomId" in ch) skuPatch.uom_id = form.uomId || null;
-        if ("price" in ch) skuPatch.list_price = numOrNull(form.price);
-        if ("description" in ch) skuPatch.description = form.description.trim() || null;
-        const parentPatch: Record<string, unknown> = {};
-        if ("sizeL" in ch) parentPatch.size_length_cm = numOrNull(form.sizeL);
-        if ("sizeH" in ch) parentPatch.size_height_cm = numOrNull(form.sizeH);
-        if ("sizeT" in ch) parentPatch.size_thickness_cm = numOrNull(form.sizeT);
-        if ((Object.keys(skuPatch).length || Object.keys(parentPatch).length) && !canEditProduct) salesErr.push("คุณไม่มีสิทธิ์แก้ข้อมูลสินค้า (ส่งผลนับได้อย่างเดียว)");
-        else {
-          if (Object.keys(skuPatch).length) {
-            const err = await patchJson(`/api/master-v2/skus/${sku.id}`, skuPatch);
-            if (err) salesErr.push(err); else salesChanged += Object.keys(skuPatch).length;
-          }
-          if (Object.keys(parentPatch).length) {
-            if (!sku.parent_sku_id) salesErr.push("SKU นี้ยังไม่มีรุ่นแม่ — บันทึกขนาดไม่ได้");
-            else { const err = await patchJson(`/api/master-v2/parent-skus/${sku.parent_sku_id}`, parentPatch); if (err) salesErr.push(`ขนาด: ${err}`); else salesChanged += Object.keys(parentPatch).length; }
-          }
-        }
-        const prim = allPhotos.find((p) => p.id === primaryId);
-        if (prim?.attachmentId && primaryId !== origPrimaryId) {
-          const res = await apiFetch(`/api/attachments/${prim.attachmentId}`, { method: "PATCH" }).catch(() => null);
-          if (!res?.ok) salesErr.push("ตั้งรูปหลักไม่สำเร็จ"); else setOrigPrimaryId(primaryId);
-        }
-      } else if (cur.item) {
-        const ch = changedFields(orig, form);
-        const imgs = allPhotos.filter((p) => p.status === "done" && p.key).map((p) => ({ key: p.key as string, primary: p.id === primaryId }));
-        const imgsChanged = done.size > 0 || primaryId !== origPrimaryId;
-        const npCh = JSON.stringify(np) !== JSON.stringify(npOrig) ? 1 : 0;
-        if (Object.keys(ch).length || imgsChanged || npCh) {
+        const k = keyOf(p);
+        // 1) ผลนับ (สำคัญสุด) — key เดิมตอนลองใหม่ = ไม่นับซ้ำ
+        const sig = `${p.qty}|${p.damaged}|${p.sample}|${loc ?? ""}`;
+        if (p.savedSig !== sig && k) {
+          const countKey = p.countKey ?? newClientKey();
           try {
-            const j = await post({ action: "save_new_item", item: { id: cur.item.id, name: form.name.trim(), data: newItemData(form, cur.scannedCode, np), images: imgs } });
-            setTarget({ kind: "new", item: j.item as CountNewItem, scannedCode: cur.scannedCode });
-            salesChanged = Object.keys(ch).length + npCh; setOrigPrimaryId(primaryId); setNpOrig(np);
-          } catch (e) { salesErr.push(e instanceof Error ? e.message : "บันทึกข้อมูลสินค้าใหม่ไม่สำเร็จ"); }
+            const body: Record<string, unknown> = { action: "put_line", count_id: session.id, ...k, location_code: loc, qty: num(p.qty), mode: "set", client_key: countKey };
+            if (p.damaged.trim() !== "") body.damaged_qty = num(p.damaged);
+            if (p.sample.trim() !== "") body.sample_qty = num(p.sample);
+            await post(body);
+            p = { ...p, savedSig: sig, countKey: undefined };
+          } catch (e) { errs.push(e instanceof Error ? e.message : "บันทึกผลนับไม่สำเร็จ"); p = { ...p, countKey }; }
         }
+        // 2) ข้อมูลสินค้า SKU เดิม → ร่างในรอบ
+        if (p.kind === "sku" && p.skuId && p.strip) {
+          const m = masters.get(p.skuId), d = drafts.get(p.skuId);
+          if (m && stripDirty(m, d, p.strip)) {
+            // ร่างในรอบใช้สิทธิ์ stock.view · ส่งขึ้น SKU หลักถึงเช็ก products.edit (หน้ายืนยัน)
+            try {
+              const j = await postEdit({ action: "save_draft", count_id: session.id, product_id: p.skuId, data: stripDraft(m, d, p.strip) });
+              const nd = j.draft as CountDraft | null;
+              setDrafts((map) => { const n = new Map(map); if (nd) n.set(p.skuId as string, nd); else n.delete(p.skuId as string); return n; });
+            } catch (e) { errs.push(`ข้อมูลสินค้า: ${e instanceof Error ? e.message : "บันทึกไม่สำเร็จ"}`); }
+          }
+        }
+        // 3) สินค้าใหม่ที่มีรหัสแล้ว → อัปเดตข้อมูล/รูป
+        if (p.kind === "new" && p.item && p0.item) {
+          const changed = JSON.stringify(p.np) !== JSON.stringify(p.npOrig) || (p.npName ?? "") !== (p.item.name ?? "") || JSON.stringify(p.npImages ?? []) !== JSON.stringify(p.item.images ?? []);
+          if (changed) {
+            try {
+              const j = await post({ action: "save_new_item", item: { id: p.item.id, name: (p.npName ?? "").trim(), data: newItemData(p.item, p.scannedCode, p.np), images: p.npImages ?? [] } });
+              p = { ...p, item: j.item as CountNewItem, npOrig: p.np };
+            } catch (e) { errs.push(`ข้อมูลสินค้าใหม่: ${e instanceof Error ? e.message : "บันทึกไม่สำเร็จ"}`); }
+          }
+        }
+        if (p.kind === "new" && p.np) lastNewNp = p.np;
+        if (errs.length) { fails.push({ key: p.key, msg: errs.join(" · ") }); const keep = p; upd(p.key, () => ({ ...keep, error: errs.join(" · ") })); }
+        else done.push(p.key);
       }
-      if (salesErr.length) { r.sales = "fail"; r.salesMsg = salesErr.join(" · "); }
-      else { r.sales = salesChanged ? "ok" : "skip"; r.salesMsg = salesChanged ? `เปลี่ยน ${salesChanged} ช่อง` : "ไม่มีช่องที่เปลี่ยน"; setOrig(form); }
-
-      if (!pend.length) r.photos = "skip";
-      else if (cur.kind === "sku" && !canEditPhotos()) { r.photos = "fail"; r.photosMsg = "คุณไม่มีสิทธิ์อัปโหลดรูป"; }
-      else if (failN) { r.photos = "fail"; r.photosMsg = `${failN} จาก ${pend.length} รูปส่งไม่สำเร็จ`; }
-      else { r.photos = "ok"; r.photosMsg = `ส่ง ${pend.length} รูปแล้ว`; }
-
-      setResult(r);
+      // บันทึกสำเร็จ = เอาออกจาก "กำลังนับ" · พลาด = ค้างไว้พร้อมข้อความ กดบันทึกอีกครั้งได้ (ส่วนที่สำเร็จไม่ส่งซ้ำ)
+      setPending((ps) => ps.filter((x) => !done.includes(x.key)));
+      if (lastNewNp) { saveSticky(lastNewNp); setLastNp(cloneForNewColor(lastNewNp)); }
       await reload();
-      const allOk = r.count === "ok" && r.sales !== "fail" && r.photos !== "fail";
-      if (allOk) {
-        toast.success(`บันทึกแล้ว · ${cur.kind === "sku" ? cur.sku.code : cur.item?.temp_code ?? ""} = ${fmt(qtyNum as number)} ที่ ${binLabel(loc)}`);
-        // ข้อเสนอ 1: ล้างแค่สินค้า · รอบ/คลัง/ช่องค้างไว้ · สแกนตัวถัดไปได้เลย
-        if (cur.kind === "new") { saveSticky(np); setLastNp(cloneForNewColor(np)); }
-        resetItem();
-      } else {
-        feedback(false);
-        toast.warning("บางส่วนยังไม่สำเร็จ — ข้อมูลยังอยู่ในฟอร์ม กด \"ลองใหม่เฉพาะส่วนที่พลาด\"");
-      }
+      if (fails.length) { feedback(false); toast.warning(`บันทึกแล้ว ${done.length} · ยังไม่สำเร็จ ${fails.length} รายการ — ข้อมูลยังอยู่ กดบันทึกอีกครั้ง`); return false; }
+      toast.success(`บันทึก ${done.length} รายการ · ${binLabel(loc)}`);
+      return true;
     } finally { setSaving(false); }
   };
-  // ── รายการที่บันทึกแล้ว (รายการ/แก้/Parent/ต้องเติม อยู่ใน count-saved-panel) — โหลดสินค้าใหม่กลับขึ้นฟอร์มนับ ──
-  const openRow = (row: SavedRow) => guard(() => {
-    const l = row.line;
-    if (l.location_code) { setOffMap(false); setBinText(l.location_code); } else setOffMap(true);
-    const at = l.location_code ?? null;
-    if (row.kind === "sku" && l.product_id) void loadSku(l.product_id, { qtyFrom: l.counted_qty, atLoc: at });
-    else { const n = newItems.find((x) => x.id === l.new_item_id) ?? null; loadNewItem(n, { qtyFrom: l.counted_qty, atLoc: at }); }
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  });
-  const deleteNewItem = async () => {
-    if (target?.kind !== "new" || !target.item) return;
-    const it = target.item;
-    try {
-      await post({ action: "delete_new_item", id: it.id });
-      setDelNewItem(false); resetItem(); await reload();
-      toast.undo(`ลบสินค้าใหม่ ${it.temp_code} แล้ว`, async () => { await post({ action: "restore_new_item", id: it.id }); await reload(); toast.success("คืนสินค้าใหม่แล้ว"); });
-    } catch (e) { toast.error(e instanceof Error ? e.message : "ลบไม่สำเร็จ"); setDelNewItem(false); }
+
+  // ── เปลี่ยนช่อง: มีรายการค้าง → บันทึกก่อน ──
+  const [switchTo, setSwitchTo] = useState<null | { code: string | null; then?: () => void }>(null);
+  const applyBin = (code: string | null) => { if (code == null) setOffMap(true); else { setOffMap(false); setBin(code); } setNotFound(null); };
+  const requestBin = (code: string | null, then?: () => void) => {
+    const same = code == null ? offMap : !offMap && normBin(code) === loc;
+    if (same) { then?.(); return; }
+    if (pending.length) { setSwitchTo({ code, then }); return; }
+    applyBin(code); then?.();
   };
 
-  const set = (k: keyof Form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
-  const salesLocked = target?.kind === "sku" && !canEditProduct;
-  const hasFail = result.count === "fail" || result.sales === "fail" || result.photos === "fail";
-  const inputCls = "h-10 w-full rounded-lg border border-slate-200 px-3 text-sm outline-none focus:border-blue-400 focus:ring-1 focus:ring-blue-100 disabled:bg-slate-50 disabled:text-slate-500";
+  // ── จากตาราง: เปิดรายการกลับมานับ / นับซ้ำ ──
+  const openLine = (l: CountLine, recount = false) => requestBin(l.location_code ?? null, () => {
+    // รอช่องเปลี่ยนก่อน แล้วค่อยเพิ่ม (baseQty อ่านช่องใหม่)
+    setTimeout(() => {
+      if (l.product_id) addSku({ id: l.product_id, code: l.product_sku ?? "", name: l.product_name ?? "", image: skuImageOf(l.product_sku ?? "") }, recount ? { blankQty: true } : { qtyFrom: l.counted_qty });
+      else { const n = newItems.find((x) => x.id === l.new_item_id) ?? null; if (n) addNew(n, recount ? { blankQty: true } : { qtyFrom: l.counted_qty }); }
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }, 0);
+  });
+
+  const [lastNp, setLastNp] = useState<NpDraft | null>(null);
+  const [formKey, setFormKey] = useState<string | null>(null);
+  const formItem = formKey ? pending.find((p) => p.key === formKey && p.kind === "new") ?? null : null;
+  const pendingFills = pending.filter((p) => { const g = fillGaps(presenceOf(p), rules); return g.required.length > 0; }).length;
 
   return (
     <div className="space-y-3">
-      {/* ช่องเก็บ */}
-      <div className="rounded-xl border border-slate-200 bg-white p-3">
-        <div className="flex flex-wrap items-end gap-2">
-          <label className="min-w-[200px] flex-1">
-            <span className="text-xs text-slate-500">ช่องเก็บ (รหัสจากผังคลัง 3D เช่น A-2F-A-03-2-1)</span>
-            <input value={offMap ? "" : binText} disabled={offMap || locked} placeholder={offMap ? "ยังไม่มีบนผัง" : "สแกนหรือพิมพ์รหัสช่อง"}
-              onChange={(e) => setBinText(e.target.value)} onBlur={() => setBinText((b) => normBin(b) ?? "")}
-              className={`${inputCls} mt-1 font-mono`} />
-          </label>
-          <button type="button" disabled={locked} onClick={() => setOffMap((v) => !v)}
-            className={`h-10 rounded-lg border px-3 text-sm ${offMap ? "border-amber-300 bg-amber-50 text-amber-800" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
-            {offMap ? <><Icon name="check" /> ยังไม่มีบนผัง</> : "ยังไม่มีบนผัง"}
-          </button>
-          <button type="button" disabled={locked} onClick={() => setMapOpen(true)}
-            className="h-10 inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-3 text-sm font-medium text-blue-800 hover:bg-blue-100 disabled:opacity-50">
-            <Icon name="map-pin" /> เลือกจากคลัง 3D
-          </button>
-          <button type="button" disabled={locked || nextBusy} onClick={() => void goNextBin()} title="ไปช่องถัดไปที่ยังไม่มีใครนับ"
-            className="h-10 inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 text-sm text-slate-600 hover:bg-slate-50 disabled:opacity-50">
-            <Icon name="arrow-right" /> ช่องถัดไป
-          </button>
-          <a href={loc ? layoutBinHref(loc, session.id) : `/inventory/layout?count=${encodeURIComponent(session.id)}`} className="h-10 inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 text-sm text-slate-600 hover:bg-slate-50">
-            <Icon name="map" /> ดูบนผัง
-          </a>
+      {/* การ์ดบน: สแกน+ค้นหา 70% · ช่องเก็บ 30% */}
+      <div className="grid gap-3 md:grid-cols-[minmax(0,7fr)_minmax(0,3fr)]">
+        <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-3">
+          <span className="text-xs font-medium text-slate-600">สแกนบาร์โค้ด หรือค้นหา SKU <span className="font-normal text-slate-400">(สแกนตัวเดิมซ้ำ = +1)</span></span>
+          <div className="mt-1 flex items-start gap-2">
+            <div className="min-w-0 flex-1">
+              <CountScanBox onScan={(c) => void onScan(c)} onPickSku={pickSku} onPickNew={(n) => addNew(n)} newItems={newItems} paused={!!switchTo} disabled={locked} />
+            </div>
+            <button type="button" disabled={locked} onClick={() => { if (!binReady) { toast.warning("เลือกช่องเก็บจากคลัง 3D ก่อน"); return; } addNew(null, { scannedCode: notFound ?? undefined }); setNotFound(null); }}
+              className="inline-flex h-11 shrink-0 items-center gap-1 rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+              <Icon name="plus" /><span className="hidden sm:inline">เพิ่มสินค้าใหม่</span>
+            </button>
+          </div>
+          {notFound && (
+            <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+              <span>ไม่พบรหัส <b className="font-mono">{notFound}</b> — ตรวจรหัสอีกครั้ง</span>
+              <button type="button" onClick={() => { addNew(null, { scannedCode: notFound }); setNotFound(null); }} className="rounded-md border border-red-300 bg-white px-2 py-0.5 text-xs hover:bg-red-100">เพิ่มเป็นสินค้าใหม่</button>
+            </div>
+          )}
+          {(recent.length > 0 || lastNp) && (
+            <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
+              {recent.length > 0 && <span className="text-slate-500">ล่าสุด:</span>}
+              {recent.map((r) => (
+                <button key={r.code} type="button" title={r.label} onClick={() => void onScan(r.code)} className="rounded-full border border-blue-200 bg-white px-2 py-0.5 font-mono text-blue-800 hover:bg-blue-50">{r.code}</button>
+              ))}
+              {lastNp && <button type="button" disabled={locked} title="ใช้ค่าชิ้นล่าสุด (ประเภท ขนาด ร้าน แท็ก…) ล้างสีและรหัสให้ใส่ใหม่" onClick={() => addNew(null, { draft: lastNp })}
+                className="rounded-full border border-slate-300 bg-white px-2 py-0.5 text-slate-700 hover:bg-slate-50"><Icon name="copy" /> อีกชิ้นแบบเดิม เปลี่ยนสี</button>}
+            </div>
+          )}
         </div>
-        {mapOpen && (
-          <WarehouseBinPickerModal open onClose={() => setMapOpen(false)} onPick={takeBin} warehouseId={session.warehouse_id}
-            countLines={lines} currentCode={loc} suggestEmpty={target?.kind === "new"} imageOf={skuImageOf} />
-        )}
+        <CountBinCard warehouseId={session.warehouse_id} lines={lines} loc={loc} offMap={offMap} myHolders={myHolders} locked={locked}
+          onPick={(c) => requestBin(c)} onOffMap={(v) => requestBin(v ? null : normBin(bin) ?? "")} suggestEmpty={pending.some((p) => p.kind === "new")} imageOf={skuImageOf} />
       </div>
 
       {locked && <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-600">รอบนี้{session.status === "applied" ? "ปรับสต๊อกแล้ว" : "ถูกยกเลิก"} — ดูผลได้อย่างเดียว</div>}
 
-      <div className="grid gap-3 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
-        <div className="space-y-3">
-          {/* สแกน / ค้น */}
-          <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-3">
-            <span className="text-xs font-medium text-slate-600">สแกนบาร์โค้ด หรือค้นหา SKU (สแกนตัวเดิมซ้ำ = +1)</span>
-            <div className="mt-1"><ScanInput onScan={(c) => void onScan(c)} allowTypedRepeat scanGun paused={!!pendingSwitch || locked} placeholder="ยิงบาร์โค้ด หรือพิมพ์รหัสแล้วกด Enter" /></div>
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              <div className="min-w-[200px] flex-1"><SkuPicker key={pickerKey} value={null} disabled={locked} placeholder="หรือค้นหาจากชื่อ / รหัส…" onChange={(v) => { if (v) guard(() => { void loadSku(v.id); }); }} /></div>
-              <button type="button" disabled={locked} onClick={() => guard(() => loadNewItem(null, { scannedCode: notFound ?? undefined }))}
-                className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50"><Icon name="plus" /> เพิ่มสินค้าใหม่</button>
-              {lastNp && <button type="button" disabled={locked} title="ใช้ค่าชิ้นล่าสุด (ประเภท ขนาด ร้าน แท็ก…) ล้างสีและรหัสให้ใส่ใหม่" onClick={() => guard(() => loadNewItem(null, { draft: lastNp }))}
-                className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50"><Icon name="copy" /> อีกชิ้นแบบเดิม เปลี่ยนสี</button>}
-            </div>
-            {notFound && (
-              <div className="mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-                ไม่พบรหัส <b className="font-mono">{notFound}</b> — ตรวจรหัสอีกครั้ง ถ้าเป็นของใหม่จริงกด &ldquo;เพิ่มสินค้าใหม่&rdquo;
-              </div>
-            )}
-            {loadingItem && <div className="mt-2 text-sm text-slate-500">กำลังโหลดสินค้า…</div>}
-            {target && (
-              <div className="mt-3 flex items-center gap-3">
-                <div className="h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-slate-100">
-                  {(() => { const p = photos.find((x) => x.id === primaryId) ?? photos[0]; return p ? <img src={p.url} alt="" className="h-full w-full object-cover" /> : null; })()}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-sm font-medium text-slate-800">{form.name || (target.kind === "new" ? "สินค้าใหม่ (ยังไม่มีชื่อ)" : "")}</div>
-                  <div className="font-mono text-xs text-slate-500">
-                    {target.kind === "sku" ? target.sku.code : target.item?.temp_code ?? "รหัสชั่วคราวจะได้ตอนบันทึก"}
-                    {target.kind === "new" && <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 font-sans text-[11px] text-slate-600">รอสร้าง SKU</span>}
-                  </div>
-                </div>
-                <button type="button" onClick={() => guard(resetItem)} className="text-xs text-slate-500 hover:text-slate-700">ล้าง</button>
-              </div>
-            )}
-          </div>
-
-          {target && (
-            <>
-              {/* ข้อเสนอ 4: นับไว้ช่องอื่นแล้ว */}
-              {summary && summary.others.length > 0 && (
-                <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
-                  <Icon name="alert-triangle" /> สินค้านี้นับไว้แล้วที่ {summary.others.map((o) => `${binLabel(o.location_code)} (${fmt(Number(o.counted_qty))})`).join(" · ")} — ถ้าเป็นของคนละช่องจริงก็นับต่อได้ ผลต่างคิดรวมทุกช่อง
-                </div>
-              )}
-              {/* จำนวน */}
-              <div className="rounded-xl border border-slate-200 bg-white p-3">
-                <div className="grid grid-cols-3 items-center gap-2 text-center">
-                  <div><div className="text-[11px] text-slate-500">ยอดในระบบ</div><div className="text-xl font-semibold tabular-nums text-slate-700">{target.kind === "new" ? "—" : fmt(summary?.systemQty ?? 0)}</div></div>
-                  <div>
-                    <div className="text-[11px] text-slate-500">นับได้ (ช่องนี้)</div>
-                    <div className="mt-0.5 flex items-center justify-center gap-1">
-                      <button type="button" disabled={locked} onClick={() => { setQty((q) => String(Math.max(0, Number(numOrNull(q) ?? 0) - 1))); countKeyRef.current = null; }} className="h-10 w-10 rounded-lg border border-slate-300 text-lg" aria-label="ลบ 1">−</button>
-                      <input inputMode="decimal" value={qty} disabled={locked} onChange={(e) => { setQty(e.target.value); countKeyRef.current = null; }}
-                        className={`h-10 w-16 rounded-lg border px-1 text-center text-lg tabular-nums outline-none ${qty !== "" && !qtyValid ? "border-red-400" : "border-slate-300"}`} />
-                      <button type="button" disabled={locked} onClick={() => { setQty((q) => String(Number(numOrNull(q) ?? 0) + 1)); countKeyRef.current = null; }} className="h-10 w-10 rounded-lg border border-emerald-300 text-lg text-emerald-700" aria-label="เพิ่ม 1">+</button>
+      {/* กำลังนับ */}
+      {pending.length > 0 && !locked && (
+        <div className="rounded-xl border border-slate-200 bg-white p-3">
+          <div className="mb-2 text-sm font-medium text-slate-700">กำลังนับ · <span className="font-mono">{binLabel(loc)}</span> <span className="font-normal text-slate-400">({pending.length} รายการ)</span></div>
+          <div className="space-y-2">
+            {pending.map((p) => {
+              const k = keyOf(p);
+              const sum = k ? itemSummary(lines, k, loc) : null;
+              const here = k ? lineAt(lines, k, loc) : undefined;
+              const counted = (num(p.qty) ?? 0) + (num(p.damaged) ?? 0) + (num(p.sample) ?? 0);
+              const total = sum ? sum.otherTotal + counted : counted;
+              const showDiff = p.kind === "sku" && !!sum?.hasLine && validQty(p.qty);
+              const diff = showDiff && sum ? total - sum.systemQty : null;
+              const big = diff != null && sum ? isBigDiff(total, sum.systemQty, diffRule) : false;
+              const gaps = fillGaps(presenceOf(p), rules);
+              const m = p.skuId ? masters.get(p.skuId) : undefined;
+              const extras = (num(p.damaged) ?? 0) + (num(p.sample) ?? 0);
+              return (
+                <div key={p.key} className={`rounded-lg border p-2 ${p.error ? "border-red-300 bg-red-50/30" : "border-slate-200"}`}>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="h-10 w-10 shrink-0 overflow-hidden rounded bg-slate-100">{p.image && <img src={p.image} alt="" className="h-full w-full object-cover" />}</span>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-mono text-sm font-medium text-slate-800">{p.code}{p.kind === "new" && <span className="ml-1.5 rounded bg-amber-50 px-1.5 font-sans text-[11px] font-normal text-amber-700">สินค้าใหม่ · รอสร้าง SKU</span>}</div>
+                      <div className="truncate text-xs text-slate-500">
+                        {p.kind === "new" ? (p.npName || "ยังไม่มีชื่อ") : p.name}
+                        {p.kind === "sku" && <> · ระบบ {sum?.hasLine ? fmt(sum.systemQty) : "—"}</>}
+                        {diff != null && <> · ผลต่าง <b className={diff === 0 ? "text-slate-500" : diff > 0 ? "text-emerald-600" : "text-red-600"}>{diff > 0 ? `+${fmt(diff)}` : fmt(diff)}</b></>}
+                        {big && <span className="ml-1 rounded border border-amber-300 bg-amber-50 px-1 text-[10px] text-amber-800" title={`ต่างเกินเกณฑ์ (≥${diffRule.pct}% หรือ ≥${diffRule.qty} ชิ้น) — นับซ้ำได้ ไม่บังคับ`}>ต่างเกินเกณฑ์</span>}
+                      </div>
                     </div>
-                  </div>
-                  <div><div className="text-[11px] text-slate-500">ผลต่าง</div>
-                    <div className={`text-xl font-semibold tabular-nums ${diff == null || target.kind === "new" ? "text-slate-300" : diff === 0 ? "text-slate-500" : diff > 0 ? "text-emerald-600" : "text-red-600"}`}>
-                      {diff == null || target.kind === "new" ? "—" : diff > 0 ? `+${fmt(diff)}` : fmt(diff)}
+                    <div className="flex items-center gap-1">
+                      <span className="text-xs text-slate-500">นับ</span>
+                      <button type="button" onClick={() => upd(p.key, (x) => ({ ...x, qty: String(Math.max(0, Number(num(x.qty) ?? 0) - 1)), countKey: undefined }))} className="h-9 w-8 rounded-lg border border-slate-300 text-slate-600" aria-label="ลบ 1"><Icon name="minus" /></button>
+                      <input ref={(el) => { if (el) qtyRefs.current.set(p.key, el); else qtyRefs.current.delete(p.key); }}
+                        inputMode="decimal" value={p.qty} onKeyDown={onQtyKeyDown(p.key)} onChange={(e) => { const v = e.target.value; upd(p.key, (x) => ({ ...x, qty: v, countKey: undefined })); }}
+                        aria-label={`จำนวนที่นับได้ ${p.code}`}
+                        className={`h-9 w-20 rounded-lg border px-1 text-center text-lg font-semibold tabular-nums outline-none focus:ring-2 focus:ring-blue-200 ${p.qty !== "" && !validQty(p.qty) ? "border-red-400" : "border-slate-300"}`} />
+                      <button type="button" onClick={() => upd(p.key, (x) => ({ ...x, qty: String(Number(num(x.qty) ?? 0) + 1), countKey: undefined }))} className="h-9 w-8 rounded-lg border border-emerald-300 text-emerald-700" aria-label="เพิ่ม 1"><Icon name="plus" /></button>
                     </div>
+                    <button type="button" onClick={() => upd(p.key, (x) => ({ ...x, extraOpen: !x.extraOpen }))} aria-expanded={p.extraOpen}
+                      className={`h-9 rounded-lg border px-2.5 text-xs ${extras > 0 ? "border-orange-300 bg-orange-50 text-orange-800" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
+                      {extras > 0 ? `เสีย ${fmt(num(p.damaged) ?? 0)} · ตัวอย่าง ${fmt(num(p.sample) ?? 0)}` : <><Icon name="plus" /> เสีย / ตัวอย่าง</>}
+                    </button>
+                    <button type="button" onClick={() => removeItem(p)} title="เอาออกจากที่กำลังนับ (ย้อนกลับได้)" aria-label="เอาออก" className="grid h-9 w-9 place-items-center rounded-lg text-red-500 hover:bg-red-50"><Icon name="x" /></button>
                   </div>
-                </div>
-                <p className="mt-2 text-[11px] text-slate-400">
-                  ผลต่าง = นับรวมทุกช่อง − ยอดในระบบตอนเปิดรอบ · ช่องอื่นรวม {fmt(summary?.otherTotal ?? 0)}
-                  {here?.counted_qty != null && <> · ช่องนี้เคยบันทึก {fmt(Number(here.counted_qty))} (บันทึกใหม่ = แทนค่าเดิม)</>}
-                </p>
-              </div>
-
-              {/* รูป */}
-              <div className="rounded-xl border border-slate-200 bg-white p-3">
-                <div className="mb-2 text-xs text-slate-500">รูปสินค้า (ย่อก่อนส่ง · แตะดาวเลือกรูปหลัก · ส่งตอนกดบันทึก)</div>
-                <div className="flex flex-wrap gap-2">
-                  {photos.map((p) => (
-                    <div key={p.id} className={`relative h-20 w-20 overflow-hidden rounded-lg border-2 ${p.id === primaryId ? "border-blue-500" : p.status === "failed" ? "border-red-400 border-dashed" : "border-transparent"}`}>
-                      <img src={p.url} alt="" className="h-full w-full object-cover" />
-                      <button type="button" onClick={() => setPrimaryId(p.id)} title="ตั้งเป็นรูปหลัก" className="absolute left-1 top-1 rounded bg-white/90 px-1 text-xs">
-                        <Icon name="star" className={p.id === primaryId ? "text-amber-500" : "text-slate-400"} />
-                      </button>
-                      {p.status !== "done" && (
-                        <button type="button" onClick={() => removePhoto(p)} title="เอารูปนี้ออก" className="absolute right-1 top-1 rounded bg-white/90 px-1 text-xs text-slate-600"><Icon name="x" /></button>
-                      )}
-                      {p.status === "uploading" && <div className="absolute inset-x-0 bottom-0 bg-blue-600/80 py-0.5 text-center text-[10px] text-white">กำลังส่ง…</div>}
-                      {p.status === "new" && <div className="absolute inset-x-0 bottom-0 bg-slate-700/70 py-0.5 text-center text-[10px] text-white">รอส่ง</div>}
-                      {p.status === "failed" && <div title={p.error} className="absolute inset-x-0 bottom-0 bg-red-600/85 py-0.5 text-center text-[10px] text-white">ส่งไม่สำเร็จ</div>}
+                  {p.extraOpen && (
+                    <div className="mt-2 flex flex-wrap items-end gap-2 rounded-lg bg-orange-50/60 px-2 py-1.5">
+                      <label className="text-xs text-slate-600">ของเสีย
+                        <input inputMode="decimal" value={p.damaged} onChange={(e) => { const v = e.target.value; upd(p.key, (x) => ({ ...x, damaged: v })); }}
+                          className={`ml-1 h-8 w-16 rounded-md border px-1 text-center tabular-nums ${validQty(p.damaged, true) ? "border-slate-300" : "border-red-400"}`} /></label>
+                      <label className="text-xs text-slate-600">ตัวอย่าง
+                        <input inputMode="decimal" value={p.sample} onChange={(e) => { const v = e.target.value; upd(p.key, (x) => ({ ...x, sample: v })); }}
+                          className={`ml-1 h-8 w-16 rounded-md border px-1 text-center tabular-nums ${validQty(p.sample, true) ? "border-slate-300" : "border-red-400"}`} /></label>
+                      <span className="text-[11px] text-slate-500">ไม่รวมในช่องนับ (นับจริง {fmt(counted)} = นับ {fmt(num(p.qty) ?? 0)} + เสีย {fmt(num(p.damaged) ?? 0)} + ตัวอย่าง {fmt(num(p.sample) ?? 0)}) · ปิดรอบแล้วตัดออกจากสต๊อก</span>
                     </div>
-                  ))}
-                  <label className="flex h-20 w-20 cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed border-slate-300 text-xs text-slate-500 hover:bg-slate-50">
-                    <Icon name="photo-plus" size="1.4em" /> เลือกรูป
-                    <input type="file" accept="image/*" multiple className="hidden" onChange={(e) => { const fs = Array.from(e.target.files ?? []); e.target.value = ""; if (fs.length) void addFiles(fs); }} />
-                  </label>
-                </div>
-                <PhotoCapture onFiles={(fs) => addFiles(fs)} maxSide={1600} size="sm" className="mt-2" />
-              </div>
-            </>
-          )}
-        </div>
-
-        {target?.kind === "new" && (
-          <div className="space-y-3">
-            {/* ข้อมูลสินค้า (สินค้าใหม่) — ป๊อปอัปกลางจอ ฟอร์มเดียวกับ "แก้ไข" (session 2 · new-product-form.tsx) */}
-            <div className="rounded-xl border border-slate-200 bg-white p-3">
-              <div className="flex items-start gap-2">
-                <div className="min-w-0 flex-1">
-                  <div className="text-sm font-medium text-slate-700">{form.name || "สินค้าใหม่ (ยังไม่มีชื่อ)"}</div>
-                  <div className="mt-0.5 text-[12px] text-slate-500"><span className="font-mono">{np.sku_code || target.item?.temp_code || "ยังไม่มีรหัส"}</span>{np.type_name ? ` · ${np.type_name}` : ""}{np.color ? ` · ${np.color}` : ""}</div>
-                  <div className="mt-1 text-[11px] text-amber-700">รอตรวจสอบ · เก็บไว้กับรหัสชั่วคราวจนหัวหน้าอนุมัติ</div>
-                </div>
-                <button type="button" disabled={locked} onClick={() => setNpOpen(true)} className="h-9 shrink-0 rounded-lg border border-blue-200 px-3 text-sm text-blue-700 hover:bg-blue-50"><Icon name="pencil" /> ข้อมูลสินค้า</button>
-              </div>
-              {target.item && !locked && (
-                <button type="button" onClick={() => setDelNewItem(true)} className="mt-3 text-xs text-red-600 hover:underline"><Icon name="trash" /> ลบสินค้าใหม่นี้ (ผลนับของมันจะถูกเอาออก · ย้อนกลับได้)</button>
-              )}
-            </div>
-            {npOpen && (
-              <ProductFormModal mode={target.item ? "new-saved" : "new"} title={target.item ? `ข้อมูลสินค้า · ${target.item.temp_code ?? ""}` : "เพิ่มสินค้าใหม่"}
-                initial={{ draft: np, name: form.name, parent: null }} lockParent parentHint="ตั้ง Parent ได้ที่ปุ่มแก้ไขในรายการที่บันทึกแล้ว"
-                itemId={target.item?.id ?? null} tempCode={target.item?.temp_code ?? null} qty={qtyNum} disabled={locked}
-                saveLabel="ใช้ข้อมูลนี้"
-                images={{
-                  list: photos.map((p) => ({ id: p.id, url: p.url, primary: p.id === primaryId, removable: p.status !== "done",
-                    tone: p.status === "failed" ? "fail" as const : p.status === "new" ? "new" as const : undefined,
-                    badge: p.status === "uploading" ? "กำลังส่ง…" : p.status === "new" ? "รอส่ง" : p.status === "failed" ? "ส่งไม่สำเร็จ" : undefined })),
-                  onAdd: (fs) => void addFiles(fs), onRemove: (id) => { const ph = photos.find((x) => x.id === id); if (ph) removePhoto(ph); }, onPrimary: setPrimaryId,
-                  note: "รูปส่งตอนกดบันทึกผลนับ",
-                }}
-                shelf={lines.filter((l) => (l.location_code ?? null) === loc && l.counted_qty != null && (l.product_id || l.new_item_id !== target.item?.id)).map((l) => {
-                  if (l.product_id) { const k = skus.find((x) => x.id === l.product_id); return { kind: "sku" as const, id: l.product_id, code: k?.code ?? "", name: k?.name_th ?? null }; }
-                  const n = newItems.find((x) => x.id === l.new_item_id);
-                  return { kind: "new" as const, id: String(l.new_item_id), code: n?.temp_code ?? "", name: n?.name ?? null, data: (n?.data ?? null) as Record<string, unknown> | null };
-                })}
-                onSave={(v) => { setNp(v.draft); setForm((f) => ({ ...f, name: v.name })); setNpOpen(false); toast.info("ใส่ข้อมูลสินค้าแล้ว — กรอกจำนวนแล้วกดบันทึกผลนับ"); }}
-                onClose={() => setNpOpen(false)}
-                onOpenSku={(id) => { setNpOpen(false); guard(() => { void loadSku(id); }); }}
-                onOpenNewItem={(id) => { const n = newItems.find((x) => x.id === id); setNpOpen(false); if (n) guard(() => loadNewItem(n)); else toast.info("สินค้าใหม่ตัวนั้นอยู่รอบนับอื่น"); }}
-                onApproved={() => { setNpOpen(false); resetItem(); void reload(); }} />
-            )}
-          </div>
-        )}
-        {target?.kind === "sku" && (
-          <div className="space-y-3">
-            {/* ข้อมูลสินค้า — มือถือพับได้ (ข้อเสนอ 2) */}
-            <div className="rounded-xl border border-slate-200 bg-white p-3">
-              <button type="button" onClick={() => setSalesOpen((v) => !v)} className="flex w-full items-center justify-between text-left lg:pointer-events-none">
-                <span className="text-sm font-medium text-slate-700">ข้อมูลสินค้า <span className="text-[11px] font-normal text-slate-400">ดึงค่าเดิมมาให้แล้ว</span></span>
-                <span className="text-xs text-slate-400 lg:hidden">{salesOpen ? "พับ" : "เปิด"}</span>
-              </button>
-              <div className={`${salesOpen ? "" : "hidden"} mt-2 space-y-2 lg:block`}>
-                {salesLocked && <div className="rounded bg-slate-50 px-2 py-1 text-[11px] text-slate-500">คุณไม่มีสิทธิ์แก้ข้อมูลสินค้า — ดูได้อย่างเดียว ส่งผลนับได้ตามปกติ</div>}
-                <label className="block"><span className="text-xs text-slate-500">ชื่อสินค้า</span>
-                  <input value={form.name} onChange={set("name")} disabled={salesLocked || locked} className={`${inputCls} mt-1`} /></label>
-                <div className="grid grid-cols-2 gap-2">
-                  <label className="block"><span className="text-xs text-slate-500">ตัวเลือก / สีสินค้า</span><input value={form.color} onChange={set("color")} disabled={salesLocked || locked} className={`${inputCls} mt-1`} /></label>
-                  <label className="block"><span className="text-xs text-slate-500">สีอะไหล่</span><input value={form.hardware} onChange={set("hardware")} disabled={salesLocked || locked} placeholder="ทอง / เงิน / รมดำ" className={`${inputCls} mt-1`} /></label>
-                </div>
-                <div>
-                  <span className="text-xs text-slate-500">ขนาด ยาว × สูง × หนา (ซม.) <span className="ml-1 rounded bg-amber-50 px-1.5 py-0.5 text-[11px] text-amber-700">ใช้ร่วมทุกสีของรุ่นนี้</span></span>
-                  <div className="mt-1 grid grid-cols-3 gap-2">
-                    <input inputMode="decimal" value={form.sizeL} onChange={set("sizeL")} disabled={salesLocked || locked} placeholder="ยาว" className={inputCls} />
-                    <input inputMode="decimal" value={form.sizeH} onChange={set("sizeH")} disabled={salesLocked || locked} placeholder="สูง" className={inputCls} />
-                    <input inputMode="decimal" value={form.sizeT} onChange={set("sizeT")} disabled={salesLocked || locked} placeholder="หนา" className={inputCls} />
+                  )}
+                  {sum && sum.others.length > 0 && (
+                    <div className="mt-1.5 text-xs text-amber-700"><Icon name="alert-triangle" /> นับไว้แล้วที่ {sum.others.map((o) => `${binLabel(o.location_code)} (${fmt(Number(o.counted_qty))})`).join(" · ")} — ผลต่างคิดรวมทุกช่อง</div>
+                  )}
+                  {here?.counted_qty != null && <div className="mt-1 text-[11px] text-slate-400">ช่องนี้เคยบันทึก {fmt(Number(here.counted_qty))} — บันทึกใหม่ = แทนค่าเดิม</div>}
+                  {p.error && <div className="mt-1.5 text-xs text-red-600"><Icon name="alert-triangle" /> {p.error}</div>}
+                  <div className="mt-2">
+                    <StripHeader open={p.open} onToggle={() => upd(p.key, (x) => ({ ...x, open: !x.open }))} gaps={gaps} />
+                    {p.open && p.kind === "sku" && (
+                      m && p.strip
+                        ? <SkuStripFields master={m} value={p.strip} rules={rules} suppliers={suppliers} disabled={locked}
+                            onChange={(fn) => upd(p.key, (x) => (x.strip ? { ...x, strip: fn(x.strip) } : x))} onUploadError={(msg) => toast.error(msg)} />
+                        : <div className="px-3 py-2 text-sm text-slate-500">กำลังโหลดข้อมูลสินค้า…</div>
+                    )}
+                    {p.open && p.kind === "new" && (
+                      <div className="flex flex-wrap items-center gap-2 px-1 pt-2 text-xs text-slate-600">
+                        {(p.npImages ?? []).slice(0, 4).map((im) => <img key={im.key} src={img(im.key, 80)} alt="" className="h-10 w-10 rounded object-cover" />)}
+                        <span className="min-w-0 flex-1">
+                          <span className="font-mono">{p.np?.sku_code || p.item?.temp_code || "ยังไม่มีรหัส"}</span>{p.np?.type_name ? ` · ${p.np.type_name}` : ""}{p.np?.color ? ` · ${p.np.color}` : ""}
+                          <span className="block text-[11px] text-amber-700">รอตรวจสอบ · เก็บไว้กับรหัสชั่วคราวจนหัวหน้าอนุมัติ</span>
+                        </span>
+                        <button type="button" disabled={locked} onClick={() => setFormKey(p.key)} className="h-8 rounded-lg border border-blue-200 px-3 text-xs text-blue-700 hover:bg-blue-50"><Icon name="pencil" /> กรอกข้อมูลสินค้า</button>
+                      </div>
+                    )}
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <label className="block"><span className="text-xs text-slate-500">หน่วย</span>
-                    <div className="mt-1"><UomPicker value={form.uomId || null} onChange={(v) => setForm((f) => ({ ...f, uomId: v ?? "" }))} disabled={salesLocked || locked} /></div></label>
-                  <label className="block"><span className="text-xs text-slate-500">ราคาขาย (บาท)</span><input inputMode="decimal" value={form.price} onChange={set("price")} disabled={salesLocked || locked} className={`${inputCls} mt-1 text-right tabular-nums`} /></label>
-                </div>
-                <label className="block"><span className="text-xs text-slate-500">รายละเอียด</span>
-                  <textarea value={form.description} onChange={set("description")} disabled={salesLocked || locked} rows={3} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-blue-400 disabled:bg-slate-50" /></label>
-              </div>
-            </div>
+              );
+            })}
           </div>
-        )}
-      </div>
-
-      {/* ปุ่มเดียว + ผลแยกส่วน */}
-      {target && !locked && (
-        <div className="sticky bottom-2 z-10 rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
-          <button type="button" onClick={() => void save()} disabled={saving}
-            className="h-12 w-full rounded-lg bg-blue-600 text-base font-medium text-white hover:bg-blue-700 disabled:opacity-60">
-            {saving ? "กำลังบันทึก…" : hasFail ? <><Icon name="refresh" /> ลองใหม่เฉพาะส่วนที่พลาด</> : <><Icon name="device-floppy" /> บันทึกผลนับและข้อมูลสินค้า</>}
-          </button>
-          {result.count !== "idle" && (
-            <div className="mt-2 grid gap-1 text-[13px]">
-              <PartLine label="ผลนับ" state={result.count} msg={result.countMsg} />
-              <PartLine label="ข้อมูลสินค้า" state={result.sales} msg={result.salesMsg} />
-              <PartLine label="รูป" state={result.photos} msg={result.photosMsg} />
-            </div>
-          )}
         </div>
       )}
 
-      {/* รายการที่บันทึกแล้ว + ต้องเติม + แก้/อัปเดต SKU หลัก/Parent (count-saved-panel · สเปกข้อ 4-5 · ภาคผนวก D) */}
-      <CountSavedPanel session={session} lines={lines} newItems={newItems} skus={skus} reload={reload}
-        onOpenInStation={(l) => openRow({ line: l, kind: l.product_id ? "sku" : "new" } as SavedRow)} />
+      {/* แถบบันทึก — ลอยตามจอเฉพาะตอนมีรายการรอบันทึก · อยู่ก่อนตาราง */}
+      {pending.length > 0 && !locked && (
+        <div className="sticky bottom-2 z-20 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-white p-3 shadow-lg">
+          <div className="min-w-0 flex-1 text-sm text-slate-600">
+            จะบันทึก <b className="text-slate-800">{pending.length}</b> รายการ · <span className="font-mono">{binLabel(loc)}</span>
+            {pendingFills > 0 && <span className="ml-2 text-xs text-red-600">ข้อมูลยังขาด {pendingFills} รายการ (บันทึกผลนับได้ เติมทีหลังได้)</span>}
+          </div>
+          <SaveButton onSave={() => saveAll()} saving={saving} label={pending.some((p) => p.error) ? "บันทึกส่วนที่ค้าง" : "บันทึกผลนับ"} ctrlEnter showKeys size="lg" />
+        </div>
+      )}
 
-      <ConfirmDialog open={!!pendingSwitch} onClose={() => setPendingSwitch(null)}
-        onConfirm={() => { const fn = pendingSwitch; setPendingSwitch(null); fn?.(); }}
-        title="ยังไม่ได้บันทึกสินค้านี้"
-        message="คุณมีข้อมูลที่ยังไม่ได้บันทึก ต้องการเปลี่ยนไปสินค้าอื่นโดยไม่บันทึกหรือไม่?"
-        confirmText="เปลี่ยนโดยไม่บันทึก" cancelText="อยู่ต่อ" variant="danger" />
-      <ConfirmDialog open={delNewItem} onClose={() => setDelNewItem(false)} onConfirm={() => void deleteNewItem()}
-        title="ลบสินค้าใหม่นี้?" message="สินค้าใหม่และผลนับของมันในรอบนี้จะถูกเอาออก — กดย้อนกลับได้ทันทีหลังลบ หรือให้แอดมินคืนจากประวัติ"
-        confirmText="ลบ" variant="danger" />
+      {/* ตารางบันทึกในรอบนี้ + ต้องเติม (count-saved-panel) */}
+      <CountSavedPanel session={session} lines={lines} newItems={newItems} skus={skus} reload={reload}
+        onOpenInStation={(l) => openLine(l)} onRecount={(l) => openLine(l, true)} />
+
+      {formItem && (
+        <ProductFormModal mode={formItem.item ? "new-saved" : "new"} title={formItem.item ? `ข้อมูลสินค้า · ${formItem.item.temp_code}` : "เพิ่มสินค้าใหม่"}
+          initial={{ draft: formItem.np ?? EMPTY_DRAFT, name: formItem.npName ?? "", parent: null }} lockParent parentHint="ตั้ง Parent ได้ที่ปุ่มแก้ไขในตาราง “บันทึกในรอบนี้”"
+          itemId={formItem.item?.id ?? null} tempCode={formItem.item?.temp_code ?? null} qty={num(formItem.qty)} disabled={locked} saveLabel="ใช้ข้อมูลนี้"
+          images={{
+            list: (formItem.npImages ?? []).map((im) => ({ id: im.key, url: img(im.key, 240), primary: !!im.primary, removable: true })),
+            onAdd: (fs) => void addNewPhotos(formItem.key, fs),
+            onRemove: (id) => upd(formItem.key, (x) => ({ ...x, npImages: (x.npImages ?? []).filter((im) => im.key !== id) })),
+            onPrimary: (id) => upd(formItem.key, (x) => ({ ...x, npImages: (x.npImages ?? []).map((im) => ({ ...im, primary: im.key === id })) })),
+            busy: (formItem.npUploading ?? 0) > 0, note: "รูปและข้อมูลบันทึกพร้อมผลนับ (กดบันทึกผลนับ)",
+          }}
+          shelf={lines.filter((l) => (l.location_code ?? null) === loc && l.counted_qty != null && (l.product_id || l.new_item_id !== formItem.item?.id)).map((l) => {
+            if (l.product_id) { const k = skus.find((x) => x.id === l.product_id); return { kind: "sku" as const, id: l.product_id, code: k?.code ?? "", name: k?.name_th ?? null }; }
+            const n = newItems.find((x) => x.id === l.new_item_id);
+            return { kind: "new" as const, id: String(l.new_item_id), code: n?.temp_code ?? "", name: n?.name ?? null, data: (n?.data ?? null) as Record<string, unknown> | null };
+          })}
+          onSave={(v) => { upd(formItem.key, (x) => ({ ...x, np: v.draft, npName: v.name })); const k = formItem.key; setFormKey(null); focusQty(k); toast.info("ใส่ข้อมูลสินค้าแล้ว — กรอกจำนวนแล้วกดบันทึกผลนับ"); return true; }}
+          onClose={() => { const k = formItem.key; setFormKey(null); focusQty(k); }}
+          onOpenSku={(id) => { setFormKey(null); const s2 = skus.find((x) => x.id === id); addSku({ id, code: s2?.code ?? "", name: s2?.name_th ?? "", image: s2?.cover_image_r2_key ? img(s2.cover_image_r2_key) : null }); }}
+          onOpenNewItem={(id) => { setFormKey(null); const n = newItems.find((x) => x.id === id); if (n) addNew(n); else toast.info("สินค้าใหม่ตัวนั้นอยู่รอบนับอื่น"); }}
+          onApproved={() => { const k = formItem.key; setFormKey(null); setPending((ps) => ps.filter((x) => x.key !== k)); void reload(); }} />
+      )}
+      <ConfirmDialog open={!!switchTo} onClose={() => setSwitchTo(null)} loading={saving}
+        onConfirm={async () => { const t = switchTo; if (!t) return; const ok = await saveAll(); if (ok) { setSwitchTo(null); applyBin(t.code); t.then?.(); } else setSwitchTo(null); }}
+        title="บันทึกรายการที่กำลังนับก่อนเปลี่ยนช่อง?"
+        message={`มี ${pending.length} รายการที่ยังไม่บันทึกในช่อง ${binLabel(loc)} — กดบันทึกแล้วไปช่อง ${switchTo?.code == null ? "ยังไม่มีบนผัง" : switchTo.code}`}
+        confirmText="บันทึกแล้วเปลี่ยนช่อง" cancelText="อยู่ช่องเดิม" />
     </div>
   );
 }
 
-function PartLine({ label, state, msg }: { label: string; state: PartState; msg?: string }) {
-  if (state === "idle") return null;
-  const cls = state === "ok" ? "text-emerald-700" : state === "fail" ? "text-red-600" : "text-slate-500";
-  const icon = state === "ok" ? "check" : state === "fail" ? "alert-triangle" : "minus";
-  const word = state === "ok" ? "บันทึกแล้ว" : state === "fail" ? "ยังไม่สำเร็จ" : "ไม่มีอะไรต้องส่ง";
-  return <div className={cls}><Icon name={icon} /> {label}: {word}{msg ? ` — ${msg}` : ""}</div>;
-}
-
-function newItemData(f: Form, scannedCode?: string, np?: NpDraft): Record<string, unknown> {
+function newItemData(item: CountNewItem | null, scannedCode?: string, np?: NpDraft): Record<string, unknown> {
   return {
-    color: f.color.trim() || null, hardware: f.hardware.trim() || null,
-    size_l: numOrNull(f.sizeL), size_h: numOrNull(f.sizeH), size_t: numOrNull(f.sizeT),
-    uom_id: f.uomId || null, price: numOrNull(f.price), description: f.description.trim() || null,
+    ...((item?.data ?? {}) as Record<string, unknown>),   // ค่าเดิม (เช่น สีอะไหล่/รายละเอียด จากฟอร์มเก่า) ไม่หาย
     ...(scannedCode ? { scanned_code: scannedCode } : {}),
-    ...(np ? draftToData(np) : {}),   // ฟอร์มสินค้าใหม่ (ทับช่องเดิมที่ชื่อซ้ำ: color/size_l/uom_id/price)
+    ...(np ? draftToData(np) : {}),
   };
 }
 
-async function patchJson(url: string, body: Record<string, unknown>): Promise<string | null> {
-  try {
-    const res = await apiFetch(url, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    const j = await res.json().catch(() => ({}));
-    if (!res.ok || j.error) return j.error || `บันทึกไม่สำเร็จ (${res.status})`;
-    if (Array.isArray(j.skipped_no_permission) && j.skipped_no_permission.length) return `ไม่มีสิทธิ์แก้: ${j.skipped_no_permission.join(", ")}`;
-    return null;
-  } catch { return "เน็ตหลุด — ลองใหม่"; }
-}

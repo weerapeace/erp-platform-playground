@@ -28,6 +28,12 @@ export async function getEditBundle(countId: string): Promise<EditBundle> {
   return readJson(await apiFetch(`/api/inventory/count/edit?count_id=${encodeURIComponent(countId)}`));
 }
 
+/** ข้อมูล SKU หลัก + ร่างในรอบ ของสินค้าที่กำลังนับ (แถบข้อมูลสินค้าใต้รายการ) */
+export async function getMasters(countId: string, productIds: string[]): Promise<{ masters: SkuMaster[]; drafts: CountDraft[] }> {
+  const q = new URLSearchParams({ count_id: countId, product_ids: productIds.join(",") });
+  return readJson(await apiFetch(`/api/inventory/count/edit?${q}`));
+}
+
 export async function getHistory(countId: string, item: { product_id?: string | null; new_item_id?: string | null }): Promise<HistoryRow[]> {
   const q = new URLSearchParams({ history: "1", count_id: countId });
   if (item.product_id) q.set("product_id", item.product_id); else if (item.new_item_id) q.set("new_item_id", item.new_item_id);

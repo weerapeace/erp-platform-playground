@@ -96,6 +96,22 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ history, error: null });
   }
 
+  // หน้านับ: ข้อมูล SKU หลัก + ร่าง ของสินค้าที่กำลังนับ (ยังไม่มีผลนับก็ได้) — แถบข้อมูลสินค้าใต้รายการ
+  if (q.get("product_ids") != null) {
+    const ids = [...new Set((q.get("product_ids") ?? "").split(",").filter(isUuid))].slice(0, 100);
+    if (!ids.length) return NextResponse.json({ masters: [], drafts: [], error: null });
+    try {
+      const [masters, { data: drafts }] = await Promise.all([
+        loadSkuMasters(admin, ids),
+        admin.from("erp_stock_count_item_drafts").select("id, count_id, product_id, data, synced_at, synced_by, updated_by, updated_at").eq("count_id", countId as string).in("product_id", ids).is("deleted_at", null),
+      ]);
+      return NextResponse.json({ masters, drafts: drafts ?? [], error: null });
+    } catch (e) {
+      console.error("[count/edit GET product_ids]", e);
+      return NextResponse.json({ error: "โหลดข้อมูลสินค้าไม่ได้ ลองใหม่อีกครั้ง" }, { status: 500 });
+    }
+  }
+
   const lines = await fetchAllPages<{ product_id: string | null; new_item_id: string | null; counted_qty: number | null }>((from, to) =>
     admin.from("erp_stock_count_lines").select("product_id, new_item_id, counted_qty").eq("count_id", countId as string).order("id", { ascending: true }).range(from, to));
   const skuIds = [...new Set(lines.filter((l) => l.product_id && l.counted_qty != null).map((l) => l.product_id as string))];

@@ -12,7 +12,8 @@
  * ⚠️ กล้องต้องเป็นหน้าเต็ม ไม่อยู่ในกรอบซ้อน (iframe) — iOS บล็อกกล้องใน iframe
  *    แอปเดี่ยว /app/<key> เปิดหน้าในกรอบ → หน้าสแกนจึงต้องเปิดเป็นหน้าเต็มเสมอ
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Icon } from "@/components/icon";
 import { useScanFocus, ScanReadyBadge } from "./scan-focus";
 import { useScanGun } from "./use-scan-gun";
 import { useScanInBox } from "./use-scan-in-box";
@@ -29,6 +30,21 @@ type Props = {
   keepFocus?: boolean;
   /** ยิงเครื่องยิงได้แม้เคอร์เซอร์ไม่อยู่ในช่อง (useScanGun) — อย่าเปิดถ้าหน้าเรียก useScanGun เองอยู่แล้ว */
   scanGun?: boolean;
+  /**
+   * แบบกะทัดรัด (opt-in · หน้านับสต๊อก 2026-12-09): ช่องเดียว ไม่มีปุ่ม "ค้นหา" · ไอคอนกล้องอยู่ริมขวาในช่อง · กล้องเปิดใต้ช่อง
+   * ใช้คู่ onTextChange + onKeyDownFirst + below ทำ "สแกน + ค้นหา" ช่องเดียว (รายการแนะนำใต้ช่อง)
+   */
+  compact?: boolean;
+  /** แจ้งข้อความที่กำลังพิมพ์ (ไว้ค้นรายการแนะนำ) */
+  onTextChange?: (text: string) => void;
+  /** ดูปุ่มก่อน (เช่น ↑↓ Enter เลือกรายการแนะนำ) — คืน true = จัดการแล้ว ไม่ส่งเป็นการสแกน */
+  onKeyDownFirst?: (e: KeyboardEvent<HTMLInputElement>, text: string) => boolean;
+  /** วางใต้ช่องพิมพ์ (กล่องอ้างอิงตำแหน่ง relative) เช่น รายการแนะนำ */
+  below?: ReactNode;
+  /** เปลี่ยนค่านี้ = ล้างช่องพิมพ์ (เช่น หลังเลือกรายการแนะนำ) */
+  clearSignal?: number;
+  /** ปิดกล้องในตัว (หน้าไม่ต้องการปุ่มกล้อง) */
+  noCamera?: boolean;
 };
 
 type CamState = "off" | "starting" | "on" | "error";
@@ -45,8 +61,13 @@ export const getBarcodeDetector = (): BarcodeDetectorCtor | undefined =>
 /** กันอ่านซ้ำรัว ๆ — รหัสเดิมภายใน 2.5 วิ ถือว่าเป็นการอ่านครั้งเดิม */
 const REPEAT_MS = 2500;
 
-export function ScanInput({ onScan, paused = false, autoFocus = true, placeholder = "ยิงบาร์โค้ด หรือพิมพ์รหัสแล้วกด Enter", allowTypedRepeat = false, keepFocus = autoFocus, scanGun = false }: Props) {
-  const [text, setText] = useState("");
+export function ScanInput({ onScan, paused = false, autoFocus = true, placeholder = "ยิงบาร์โค้ด หรือพิมพ์รหัสแล้วกด Enter", allowTypedRepeat = false, keepFocus = autoFocus, scanGun = false,
+  compact = false, onTextChange, onKeyDownFirst, below, clearSignal, noCamera = false }: Props) {
+  const [text, setTextRaw] = useState("");
+  const onTextRef = useRef(onTextChange);
+  onTextRef.current = onTextChange;
+  const setText = useCallback((v: string) => { setTextRaw(v); onTextRef.current?.(v); }, []);
+  useEffect(() => { if (clearSignal !== undefined) setText(""); }, [clearSignal, setText]);
   const inputRef = useRef<HTMLInputElement | null>(null);
   // เคอร์เซอร์รอในช่องยิง (ของกลาง useScanFocus · PC เท่านั้น — มือถือไม่เด้งคีย์บอร์ดเอง) · Esc = ล้างช่อง
   const focusState = useScanFocus(inputRef, { enabled: keepFocus && !paused, onEscape: () => setText("") });
@@ -163,6 +184,50 @@ export function ScanInput({ onScan, paused = false, autoFocus = true, placeholde
       setTorchOn((t) => !t);
     } catch { setCamNote("อุปกรณ์นี้เปิดไฟฉายจากในเว็บไม่ได้"); }
   }, [torchOn]);
+
+  const camView = cam !== "off" && (
+    <div className="relative rounded-xl overflow-hidden bg-black">
+      <video ref={videoRef} muted playsInline className="w-full max-h-[46vh] object-cover" />
+      <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+        <div className="w-2/3 aspect-square border-2 border-white/80 rounded-2xl shadow-[0_0_0_9999px_rgba(0,0,0,0.35)]" />
+      </div>
+      <div className="absolute top-2 right-2 flex gap-2">
+        <button type="button" onClick={() => void toggleTorch()} className="h-9 px-3 rounded-lg bg-black/60 text-white text-sm backdrop-blur">{torchOn ? "ปิดไฟ" : "เปิดไฟ"}</button>
+        <button type="button" onClick={stopCam} className="h-9 px-3 rounded-lg bg-black/60 text-white text-sm backdrop-blur">ปิดกล้อง</button>
+      </div>
+      {cam === "starting" && <div className="absolute inset-0 grid place-items-center text-white text-sm">กำลังเปิดกล้อง...</div>}
+    </div>
+  );
+
+  if (compact) {
+    return (
+      <div className="space-y-2">
+        <form onSubmit={(e) => { e.preventDefault(); emit(text, true); setText(""); }} className="relative">
+          <input
+            ref={inputRef}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => { if (onKeyDownFirst?.(e, text)) { e.preventDefault(); return; } inBox.onKeyDown(e); }}
+            placeholder={placeholder}
+            inputMode="text"
+            autoComplete="off"
+            spellCheck={false}
+            className={`h-11 w-full rounded-xl border border-slate-300 bg-white pl-3 ${noCamera ? "pr-3" : "pr-11"} font-mono text-base focus:outline-none focus:ring-2 focus:ring-blue-500`}
+          />
+          {!noCamera && (
+            <button type="button" onClick={() => (cam === "off" ? void startCam() : stopCam())} title={cam === "off" ? "เปิดกล้องสแกน" : "ปิดกล้อง"} aria-label={cam === "off" ? "เปิดกล้องสแกน" : "ปิดกล้อง"}
+              className={`absolute right-1.5 top-1.5 grid h-8 w-8 place-items-center rounded-lg ${cam === "off" ? "text-slate-500 hover:bg-slate-100" : "bg-blue-600 text-white"}`}>
+              <Icon name="camera" />
+            </button>
+          )}
+          {below}
+        </form>
+        <ScanReadyBadge state={focusState} className="-mt-1" />
+        {camView}
+        {camNote && <div className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">{camNote}</div>}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-3">

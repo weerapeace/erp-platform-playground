@@ -261,3 +261,21 @@ export function guessParentPrefix(codes: string[]): string {
   for (const h of heads.slice(1)) { while (p && !h.startsWith(p)) p = p.slice(0, -1); }
   return p.replace(/[-_ ]+$/, "");
 }
+
+// ─────────── มีข้อมูลแล้วไหม ตามช่องตั้งค่า "ต้องมี / ควรมี" (lib/stock-count-fill-rules · รอบ 9 ธ.ค.) ───────────
+// คืนรูปเดียวกับ FillPresence (photo/supplier/buy_price/uom/parent) · ช่องที่ไม่รู้ = ไม่ใส่ (ไม่นับว่าขาด)
+export type ItemPresence = Partial<Record<"photo" | "supplier" | "buy_price" | "uom" | "parent" | "note", boolean>>;
+
+/** SKU เดิม: ค่าหลังร่างในรอบ (กรอกในรอบแล้วแต่ยังไม่อัปเดต SKU หลัก = นับว่ามีแล้ว) */
+export function skuPresenceOf(m: SkuMaster, draft?: DraftData | null): ItemPresence {
+  const v = { ...masterValues(m), ...(draft ?? {}) } as Record<string, unknown>;
+  const photos = m.image_count + (draft?.images_add?.length ?? 0) - (draft?.images_remove?.length ?? 0);
+  return { photo: photos > 0 || !!m.cover_image_r2_key, supplier: has(v.buy_partner_id), buy_price: pos(v.buy_price), uom: has(v.uom_id), parent: !!m.parent_sku_id };
+}
+
+/** สินค้าใหม่ (data ของ erp_stock_count_new_items) · parent = จำ Parent ไว้แล้ว */
+export function newItemPresenceOf(n: { data?: Record<string, unknown> | null; images?: { key: string }[] | null }, hasParent?: boolean): ItemPresence {
+  const d = (n.data ?? {}) as Record<string, unknown>;
+  const any = (keys: readonly string[], test: (v: unknown) => boolean) => keys.some((k) => test(d[k]));
+  return { photo: !!n.images?.length, supplier: any(NEW_ITEM_KEYS.supplier, has), buy_price: any(NEW_ITEM_KEYS.buy_price, pos), uom: has(d.uom_id), ...(hasParent !== undefined ? { parent: hasParent } : {}) };
+}

@@ -193,7 +193,8 @@ function skuImageUrl(key: unknown): string | null {
   return key ? `/api/r2-image?key=${encodeURIComponent(String(key))}` : null;
 }
 
-function mapSkuRow(row: Record<string, unknown>): SkuPickerValue {
+/** แถวจาก /api/pickers/skus → SkuPickerValue (ใช้ร่วม: ช่องสแกน+ค้นหาหน้านับสต๊อก) */
+export function mapSkuRow(row: Record<string, unknown>): SkuPickerValue {
   const code = String(row.code ?? "");
   const imageKey = row.image_key ?? row.cover_image_r2_key;
   return {

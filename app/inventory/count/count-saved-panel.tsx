@@ -1,11 +1,12 @@
 "use client";
 
 /**
- * "บันทึกแล้วในรอบนี้" + "ต้องเติม" ของหน้านับสต๊อก (สเปกข้อ 4 · 5 · ภาคผนวก D · เจ้าของเลือกแบบ A + ข้อเสนอ 1-4 · 2026-12-07)
- *   - กดแถว/ดินสอ = ป๊อปแก้ (count-item-editor) · ติ๊กแถว = โหมดเลือก (components/select-mode) → สร้าง/ใส่/เอาออก Parent
+ * ตาราง "บันทึกในรอบนี้" + "ต้องเติม" ของหน้านับสต๊อก (รอบ 9 ธ.ค. · สเปก B/E4/E10 · เดิม: สเปกข้อ 4 · 5 · ภาคผนวก D)
+ *   - ตารางกลาง MiniTable กระชับ มีรูปย่อ · เลือกคอลัมน์ได้ จำต่อผู้ใช้ (ไอคอนคอลัมน์ข้างแท็บ) · ราคาซื้อเฉพาะสิทธิ์ products.cost.view
+ *   - ปุ่มแถวเป็นไอคอน: พิมพ์ฉลาก · แก้ไข (ป๊อปแก้ count-item-editor) · นับซ้ำ (เมื่อต่างเกินเกณฑ์ ไม่บังคับ)
+ *   - ติ๊กหลายแถว → พิมพ์ฉลากที่เลือก · สร้าง/ใส่/เอาออก Parent · ติด/ถอดแท็ก
+ *   - แท็บ "ต้องเติม" = ช่องที่ขาดตามตั้งค่า ต้องมี (แดง) / ควรมี (เหลือง) · ปุ่ม "เติม" · ไอคอนตั้งค่า (หัวหน้า stock.count_approve)
  *   - ปุ่มรวม "อัปเดต SKU หลักที่ค้าง (N)" (สิทธิ์แก้สินค้า) → หน้ายืนยัน เก่า → ใหม่ ทีเดียว
- *   - โน้ต/แท็กต่อผลนับ (ชำรุด/ตัวอย่าง/รอตรวจ QC) กรองได้ · แท็บ "ต้องเติม" = ข้อมูลไม่ครบ
- *   - แท็กสินค้า (product_families) กรอง + ติด/ถอดหลายรายการ = count-tag-tools ของ session ฟอร์มสินค้าใหม่
  * ข้อมูลเสริม (SKU หลัก/ร่าง/Parent) = GET /api/inventory/count/edit · โหลดใหม่ทุกครั้งที่ผลนับเปลี่ยน
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -13,22 +14,28 @@ import dynamic from "next/dynamic";
 import { Icon } from "@/components/icon";
 import { useToast } from "@/components/toast";
 import { usePermission } from "@/components/auth";
-import { useSelectMode, SelectModeBar } from "@/components/select-mode";
+import { MiniTable } from "@/components/mini-table";
+import { ColumnChooser, useColumnPrefs } from "@/components/mini-table/column-chooser";
+import { Popover } from "@/components/popover";
 import { openBarcodePrint } from "@/components/barcode-print/open";
+import { useCountDiffRule } from "@/components/warehouse-bin-picker/shared";
+import { apiFetch } from "@/lib/api";
+import { isBigDiff } from "@/lib/warehouse-layout";
 import type { CountLine, CountNewItem, CountSession, CountSkuSummary } from "@/app/api/inventory/count/route";
-import { MISSING_LABEL, draftPending, newItemMissingData, parseNote, skuMissingData } from "@/lib/count-item-edit";
-import { binLabel, savedRows, type SavedRow } from "./count-helpers";
-import { fmtQty, getEditBundle, r2img, type EditBundle } from "./count-edit-api";
+import { draftPending, masterValues, newItemPresenceOf, parseNote, skuPresenceOf } from "@/lib/count-item-edit";
+import { FILL_FIELDS, FILL_FIELD_LABEL, FILL_LEVEL_LABEL, fillGaps, type FillLevel, type FillRules } from "@/lib/stock-count-fill-rules";
+import { savedRows } from "./count-helpers";
+import { getEditBundle, type EditBundle } from "./count-edit-api";
+import { countColumns, type CountTableRow } from "./count-table-cols";
+import { loadFillRules, useFillRules } from "./count-info-strip";
 import type { EditorTarget } from "./count-item-editor";
 import type { SyncItem } from "./count-master-sync";
 import type { ParentPick } from "./count-parent-tools";
-import type { FillItem } from "./count-fill-list";
 
-// ส่วนที่ใช้ตอนกดเท่านั้น → โหลดทีหลัง (หน้านับเปิดเร็ว · perf-check 2026-12-07 โค้ดหน้าโต 25%)
+// ส่วนที่ใช้ตอนกดเท่านั้น → โหลดทีหลัง (หน้านับเปิดเร็ว)
 const CountItemEditor = dynamic(() => import("./count-item-editor").then((m) => m.CountItemEditor), { ssr: false });
 const CountMasterSyncDialog = dynamic(() => import("./count-master-sync").then((m) => m.CountMasterSyncDialog), { ssr: false });
 const CountParentActions = dynamic(() => import("./count-parent-tools").then((m) => m.CountParentActions), { ssr: false });
-const CountFillList = dynamic(() => import("./count-fill-list").then((m) => m.CountFillList), { ssr: false, loading: () => <div className="px-3 py-6 text-center text-sm text-slate-400">กำลังโหลด…</div> });
 const BulkTagButtons = dynamic(() => import("./count-tag-tools").then((m) => m.BulkTagButtons), { ssr: false });
 const CountTagBridge = dynamic(() => import("./count-tag-bridge"), { ssr: false, loading: () => <div className="h-9 max-w-sm rounded-lg border border-slate-200 bg-slate-50" /> });
 /** ต้องมีแท็กครบทุกอันที่เลือก (กติกาเดียวกับ matchTags ของ count-tag-tools) */
@@ -36,14 +43,20 @@ const hasAllTags = (lineTags: string[] | undefined, filter: string[]) => !filter
 
 const EMPTY: EditBundle = { masters: [], drafts: [], new_parents: {}, uom_names: {}, partner_names: {} };
 const itemKey = (l: CountLine) => (l.product_id ? `sku:${l.product_id}` : `new:${l.new_item_id}`);
+const extraOf = (l: CountLine) => { const x = l as CountLine & { damaged_qty?: number | null; sample_qty?: number | null }; return Number(x.damaged_qty ?? 0) + Number(x.sample_qty ?? 0); };
 
-export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpenInStation }: {
+export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpenInStation, onRecount }: {
   session: CountSession; lines: CountLine[]; newItems: CountNewItem[]; skus: CountSkuSummary[];
   reload: () => Promise<void>; onOpenInStation: (line: CountLine) => void;
+  /** นับซ้ำ (ไม่บังคับ) → หน้านับเปิดช่องนั้น + ช่องนับว่างให้นับใหม่ */
+  onRecount?: (line: CountLine) => void;
 }) {
   const toast = useToast();
   const canEditProduct = usePermission("products.edit");
+  const canCost = usePermission("products.cost.view");
   const locked = session.status !== "counting";
+  const [rules, canEditRules, refreshRules] = useFillRules();
+  const [diffRule] = useCountDiffRule();
   const [bundle, setBundle] = useState<EditBundle>(EMPTY);
   const [bundleErr, setBundleErr] = useState<string | null>(null);
   const [tab, setTab] = useState<"saved" | "fill">("saved");
@@ -70,47 +83,118 @@ export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpen
   const names = useMemo(() => ({ uoms: new Map(Object.entries(bundle.uom_names)), partners: new Map(Object.entries(bundle.partner_names)) }), [bundle]);
   const newById = useMemo(() => new Map(newItems.map((n) => [n.id, n])), [newItems]);
 
-  const rows = useMemo(() => savedRows(lines, skus, newItems), [lines, skus, newItems]);
-  const allTags = useMemo(() => [...new Set(rows.flatMap((r) => parseNote(r.line.note).tags))].sort(), [rows]);
-  const shownRows = useMemo(() => rows
-    .filter((r) => !tagFilter || parseNote(r.line.note).tags.includes(tagFilter))
-    .filter((r) => hasAllTags(lineTags[r.line.id], tagIds))
-    .slice(0, 300), [rows, tagFilter, lineTags, tagIds]);
-
   // ── ร่างที่รออัปเดต SKU หลัก ──
   const pending: SyncItem[] = useMemo(() => bundle.drafts
     .filter((d) => draftPending(masters.get(d.product_id), d))
     .map((d) => ({ master: masters.get(d.product_id)!, draft: d })), [bundle.drafts, masters]);
   const pendingSet = useMemo(() => new Set(pending.map((p) => p.master.id)), [pending]);
 
-  // ── ต้องเติม (ต่อสินค้า) ──
-  const fillItems: FillItem[] = useMemo(() => {
-    const by = new Map<string, FillItem>();
+  // ── ยอดรวมต่อสินค้า (ผลต่างคิดรวมทุกช่อง · นับ + เสีย + ตัวอย่าง − ยอดระบบ) ──
+  const totals = useMemo(() => {
+    const m = new Map<string, { counted: number; extra: number; system: number; bins: string[] }>();
+    for (const l of lines) {
+      if (l.counted_qty == null) continue;
+      const k = itemKey(l);
+      const t = m.get(k) ?? { counted: 0, extra: 0, system: Number(l.system_qty ?? 0), bins: [] };
+      t.counted += Number(l.counted_qty); t.extra += extraOf(l); t.bins.push(l.location_code ?? "");
+      m.set(k, t);
+    }
+    return m;
+  }, [lines]);
+
+  /** ข้อมูลแถวของสินค้าหนึ่งตัว (ใช้ร่วมทั้ง 2 แท็บ) */
+  const itemInfo = useCallback((l: CountLine) => {
+    const k = itemKey(l);
+    const t = totals.get(k);
+    if (l.product_id) {
+      const m = masters.get(l.product_id), d = drafts.get(l.product_id);
+      const dd = d?.synced_at ? null : d?.data ?? null;
+      const v = m ? ({ ...masterValues(m), ...(dd ?? {}) } as Record<string, unknown>) : {};
+      const diff = t ? t.counted + t.extra - t.system : null;
+      return {
+        type: m?.families?.join(", ") ?? "", supplier: v.buy_partner_id ? names.partners.get(String(v.buy_partner_id)) ?? "" : "",
+        buyPrice: v.buy_price == null || v.buy_price === "" ? null : Number(v.buy_price), buyCur: (v.buy_currency as string | null) ?? null,
+        uom: v.uom_id ? names.uoms.get(String(v.uom_id)) ?? "" : "",
+        diff, big: t && diff != null ? isBigDiff(t.counted + t.extra, t.system, diffRule) : false,
+        gaps: m ? fillGaps(skuPresenceOf(m, dd), rules) : { required: [], recommended: [] }, known: !!m,
+        parentCode: m?.parent_code ?? null, parentWaiting: false, pendingMaster: pendingSet.has(l.product_id),
+      };
+    }
+    const n = l.new_item_id ? newById.get(l.new_item_id) : undefined;
+    const d = (n?.data ?? {}) as Record<string, unknown>;
+    const np = l.new_item_id ? bundle.new_parents[l.new_item_id] : undefined;
+    return {
+      type: String(d.type_name ?? ""), supplier: String(d.supplier_name ?? ""),
+      buyPrice: d.buy_price == null || d.buy_price === "" ? null : Number(d.buy_price), buyCur: (d.buy_currency as string | null) ?? null,
+      uom: d.uom_id ? names.uoms.get(String(d.uom_id)) ?? "" : "",
+      diff: null, big: false,
+      gaps: n ? fillGaps(newItemPresenceOf(n, !!np), rules) : { required: [], recommended: [] }, known: !!n,
+      parentCode: np?.code ?? null, parentWaiting: !!np, pendingMaster: false,
+    };
+  }, [totals, masters, drafts, names, newById, bundle.new_parents, rules, diffRule, pendingSet]);
+
+  // ── แท็บบันทึกในรอบนี้ (ต่อบรรทัดนับ) ──
+  const rows = useMemo(() => savedRows(lines, skus, newItems), [lines, skus, newItems]);
+  const allNoteTags = useMemo(() => [...new Set(rows.flatMap((r) => parseNote(r.line.note).tags))].sort(), [rows]);
+  const savedTable: CountTableRow[] = useMemo(() => rows
+    .filter((r) => !tagFilter || parseNote(r.line.note).tags.includes(tagFilter))
+    .filter((r) => hasAllTags(lineTags[r.line.id], tagIds))
+    .slice(0, 500)
+    .map((r) => {
+      const inf = itemInfo(r.line);
+      const note = parseNote(r.line.note);
+      return {
+        id: r.line.id, itemKey: itemKey(r.line), line: r.line, kind: r.kind, code: r.code, name: r.name, imageKey: r.imageKey,
+        bins: [r.line.location_code ?? ""], type: inf.type, supplier: inf.supplier, buyPrice: inf.buyPrice, buyCur: inf.buyCur, uom: inf.uom,
+        counted: Number(r.line.counted_qty ?? 0), diff: inf.diff, big: inf.big, gaps: inf.gaps,
+        parentCode: inf.parentCode, parentWaiting: inf.parentWaiting, pendingMaster: inf.pendingMaster,
+        noteTags: note.tags, noteText: note.text, labelReady: r.labelReady, productId: r.line.product_id,
+      };
+    }), [rows, tagFilter, lineTags, tagIds, itemInfo]);
+
+  // ── แท็บต้องเติม (ต่อสินค้า · รวมทุกช่อง) ──
+  const fillTable: CountTableRow[] = useMemo(() => {
+    const by = new Map<string, CountTableRow>();
     for (const r of rows) {
       const k = itemKey(r.line);
       const cur = by.get(k);
-      if (cur) { cur.counted += Number(r.line.counted_qty ?? 0); continue; }
-      let missing: FillItem["missing"] = [];
-      if (r.line.product_id) {
-        const m = masters.get(r.line.product_id);
-        if (!m) continue;
-        missing = skuMissingData(m, drafts.get(m.id)?.synced_at ? null : drafts.get(m.id)?.data);
-      } else {
-        const n = r.line.new_item_id ? newById.get(r.line.new_item_id) : undefined;
-        if (!n) continue;
-        missing = newItemMissingData(n);
-      }
-      by.set(k, { key: k, kind: r.kind, code: r.code, name: r.name, imageKey: r.imageKey, missing, counted: Number(r.line.counted_qty ?? 0), pendingMaster: !!r.line.product_id && pendingSet.has(r.line.product_id) });
+      if (cur) continue;
+      const inf = itemInfo(r.line);
+      if (!inf.known || inf.gaps.required.length + inf.gaps.recommended.length === 0) continue;
+      const t = totals.get(k);
+      by.set(k, {
+        id: k, itemKey: k, line: r.line, kind: r.kind, code: r.code, name: r.name, imageKey: r.imageKey,
+        bins: t?.bins ?? [r.line.location_code ?? ""], type: inf.type, supplier: inf.supplier, buyPrice: inf.buyPrice, buyCur: inf.buyCur, uom: inf.uom,
+        counted: t?.counted ?? Number(r.line.counted_qty ?? 0), diff: inf.diff, big: inf.big, gaps: inf.gaps,
+        parentCode: inf.parentCode, parentWaiting: inf.parentWaiting, pendingMaster: inf.pendingMaster,
+        noteTags: [], noteText: "", labelReady: r.labelReady, productId: r.line.product_id,
+      });
     }
-    return [...by.values()].filter((i) => i.missing.length > 0);
-  }, [rows, masters, drafts, newById, pendingSet]);
-  const itemTotal = useMemo(() => new Set(rows.map((r) => itemKey(r.line))).size, [rows]);
+    return [...by.values()].sort((a, b) => (b.gaps.required.length - a.gaps.required.length) || (b.gaps.recommended.length - a.gaps.recommended.length) || a.code.localeCompare(b.code));
+  }, [rows, itemInfo, totals]);
+  const fillRequired = fillTable.filter((r) => r.gaps.required.length > 0).length;
 
-  // ── เลือกหลายรายการ (ของกลาง select-mode · ติ๊ก = เข้าโหมดเอง) ──
-  const order = useMemo(() => [...new Set(shownRows.map((r) => itemKey(r.line)))], [shownRows]);
-  const sm = useSelectMode({ order, selected, onChange: setSelected, enabled: !locked && tab === "saved" });
-  useEffect(() => { setSelected((s) => { const keep = new Set([...s].filter((k) => order.includes(k))); return keep.size === s.size ? s : keep; }); }, [order]);
-  const picks: ParentPick[] = useMemo(() => [...selected].map((k): ParentPick | null => {
+  // ── ปุ่ม ──
+  const openEditor = (r: CountTableRow, focus?: string) => {
+    const k = r.itemKey;
+    if (k.startsWith("sku:")) {
+      if (!masters.get(k.slice(4))) { toast.info(bundleErr ?? "กำลังโหลดข้อมูลสินค้า ลองอีกครั้ง"); void loadBundle(); return; }
+      setEditor({ kind: "sku", productId: k.slice(4), code: r.code, focus });
+    } else setEditor({ kind: "new", newItemId: k.slice(4), code: r.code, focus });
+  };
+  const FOCUS: Record<string, string> = { photo: "photo", buy_price: "buy_price", supplier: "buy_partner_id", uom: "uom_id" };
+  const printRows = (rs: CountTableRow[]) => {
+    const items = rs.filter((r) => r.labelReady && r.productId).map((r) => ({ skuId: r.productId, qty: Math.max(1, Math.round(r.counted) || 1) }));
+    if (!items.length) { toast.info("รายการที่เลือกยังไม่มีรหัส SKU จริง — พิมพ์ฉลากไม่ได้"); return; }
+    openBarcodePrint(items);
+    if (items.length < rs.length) toast.info(`ข้าม ${rs.length - items.length} รายการที่ยังไม่มีรหัส SKU`);
+  };
+
+  // ── เลือกหลายรายการ (ติ๊กในตาราง) ──
+  useEffect(() => { setSelected(new Set()); }, [tab]);
+  const selRows = useMemo(() => (tab === "saved" ? savedTable : fillTable).filter((r) => selected.has(r.id)), [tab, savedTable, fillTable, selected]);
+  const selItemKeys = useMemo(() => [...new Set(selRows.map((r) => r.itemKey))], [selRows]);
+  const picks: ParentPick[] = useMemo(() => selItemKeys.map((k): ParentPick | null => {
     if (k.startsWith("sku:")) {
       const m = masters.get(k.slice(4)); if (!m) return null;
       const d = drafts.get(m.id)?.data;
@@ -122,25 +206,23 @@ export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpen
     const dd = (n.data ?? {}) as Record<string, unknown>;
     return { key: k, id: n.id, kind: "new", code: n.temp_code, name: n.name ?? "", cover: n.images?.find((i) => i.primary)?.key ?? n.images?.[0]?.key ?? null,
       families: [], uom_id: (dd.uom_id as string) ?? null, partner_id: null, parent_sku_id: p?.id ?? null, parent_code: p?.code ?? null };
-  }).filter((x): x is ParentPick => !!x), [selected, masters, drafts, newById, bundle.new_parents]);
+  }).filter((x): x is ParentPick => !!x), [selItemKeys, masters, drafts, newById, bundle.new_parents]);
 
-  const openEditor = (row: SavedRow | FillItem, focus?: string) => {
-    const k = "line" in row ? itemKey(row.line) : row.key;
-    const code = row.code;
-    if (k.startsWith("sku:")) {
-      if (!masters.get(k.slice(4))) { toast.info(bundleErr ?? "กำลังโหลดข้อมูลสินค้า ลองอีกครั้ง"); void loadBundle(); return; }
-      setEditor({ kind: "sku", productId: k.slice(4), code, focus });
-    } else setEditor({ kind: "new", newItemId: k.slice(4), code, focus });
-  };
+  const colOpts = { canCost, locked, onPrint: (r: CountTableRow) => printRows([r]), onEdit: (r: CountTableRow) => openEditor(r),
+    onRecount: onRecount ? (r: CountTableRow) => { if (r.line) onRecount(r.line); } : undefined,
+    onFix: (r: CountTableRow) => openEditor(r, FOCUS[r.gaps.required[0] ?? r.gaps.recommended[0] ?? ""]) };
+  const savedCols = useColumnPrefs("stock_count_saved_cols", useMemo(() => countColumns({ mode: "saved", ...colOpts }), [canCost, locked, savedTable, onRecount])); // eslint-disable-line react-hooks/exhaustive-deps
+  const fillCols = useColumnPrefs("stock_count_fill_cols", useMemo(() => countColumns({ mode: "fill", ...colOpts }), [canCost, locked, fillTable])); // eslint-disable-line react-hooks/exhaustive-deps
+  const cols = tab === "saved" ? savedCols : fillCols;
 
-  const tabCls = (on: boolean) => `h-9 border-b-2 px-3 text-sm ${on ? "border-blue-600 font-medium text-blue-700" : "border-transparent text-slate-500 hover:text-slate-700"}`;
+  const tabCls = (on: boolean) => `h-10 border-b-2 px-3 text-sm ${on ? "border-blue-600 font-medium text-blue-700" : "border-transparent text-slate-500 hover:text-slate-700"}`;
 
   return (
     <div className="rounded-xl border border-slate-200 bg-white">
       <div className="flex flex-wrap items-center gap-1 border-b border-slate-100 px-2">
-        <button type="button" onClick={() => setTab("saved")} className={tabCls(tab === "saved")}>บันทึกแล้วในรอบนี้ ({rows.length})</button>
+        <button type="button" onClick={() => setTab("saved")} className={tabCls(tab === "saved")}>บันทึกในรอบนี้ ({rows.length})</button>
         <button type="button" onClick={() => setTab("fill")} className={tabCls(tab === "fill")}>
-          ต้องเติม {fillItems.length > 0 && <span className="ml-1 rounded-full bg-amber-100 px-1.5 text-[11px] text-amber-800">{fillItems.length}</span>}
+          ต้องเติม {fillTable.length > 0 && <span className={`ml-1 rounded-full px-1.5 text-[11px] ${fillRequired ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-800"}`}>{fillTable.length}</span>}
         </button>
         <span className="flex-1" />
         {canEditProduct && !locked && pending.length > 0 && (
@@ -148,78 +230,51 @@ export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpen
             <Icon name="upload" /> อัปเดต SKU หลักที่ค้าง ({pending.length})
           </button>
         )}
+        {selRows.length > 0 && (
+          <button type="button" onClick={() => printRows(selRows)} className="my-1 h-8 rounded-lg border border-emerald-300 bg-emerald-50 px-3 text-xs font-medium text-emerald-700 hover:bg-emerald-100">
+            <Icon name="printer" /> พิมพ์ฉลากที่เลือก ({selRows.length})
+          </button>
+        )}
+        <ColumnChooser state={cols} className="my-1" />
+        <FillRulesButton rules={rules} canEdit={canEditRules} onSaved={() => { void loadFillRules(true).then(refreshRules); }} />
       </div>
       {bundleErr && <div className="border-b border-red-100 bg-red-50 px-3 py-1.5 text-xs text-red-700">{bundleErr} <button type="button" onClick={() => void loadBundle()} className="underline">ลองใหม่</button></div>}
 
-      {tab === "fill" ? (
-        <CountFillList items={fillItems} total={itemTotal} onFix={(i, focus) => openEditor(i, focus)} />
-      ) : rows.length === 0 ? (
-        <div className="px-3 py-8 text-center text-sm text-slate-400">ยังไม่มีรายการที่นับ — เริ่มจากใส่ช่องเก็บแล้วสแกนสินค้า</div>
+      {rows.length === 0 ? (
+        <div className="px-3 py-8 text-center text-sm text-slate-400">ยังไม่มีรายการที่นับ — เลือกช่องเก็บจากคลัง 3D แล้วสแกนสินค้า</div>
       ) : (
         <>
           <div className="space-y-2 px-3 pt-2">
-            <CountTagBridge lines={lines} newItems={newItems} value={tagIds} onChange={setTagIds} onLineTags={setLineTags} reloadRef={tagReloadRef} />
-            {allTags.length > 0 && (
+            {tab === "saved" && <CountTagBridge lines={lines} newItems={newItems} value={tagIds} onChange={setTagIds} onLineTags={setLineTags} reloadRef={tagReloadRef} />}
+            {tab === "saved" && allNoteTags.length > 0 && (
               <div className="flex flex-wrap items-center gap-1 text-xs">
                 <span className="text-slate-500">โน้ต:</span>
                 <button type="button" onClick={() => setTagFilter(null)} className={`rounded-full border px-2 py-0.5 ${tagFilter == null ? "border-blue-300 bg-blue-50 text-blue-700" : "border-slate-200 text-slate-600"}`}>ทั้งหมด</button>
-                {allTags.map((t) => (
+                {allNoteTags.map((t) => (
                   <button key={t} type="button" onClick={() => setTagFilter(tagFilter === t ? null : t)} className={`rounded-full border px-2 py-0.5 ${tagFilter === t ? "border-amber-300 bg-amber-50 text-amber-800" : "border-slate-200 text-slate-600"}`}>{t}</button>
                 ))}
               </div>
             )}
-            {sm.mode && (
-              <div className="space-y-1.5">
-                <SelectModeBar count={selected.size} total={order.length} onAll={sm.selectAll} onClear={sm.exit} unit="รายการ" />
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <CountParentActions picks={picks} locked={locked} onDone={async () => { setSelected(new Set()); await reloadAll(); }} />
-                  <BulkTagButtons disabled={locked}
-                    skuIds={[...selected].filter((k) => k.startsWith("sku:")).map((k) => k.slice(4))}
-                    newItemIds={[...selected].filter((k) => k.startsWith("new:")).map((k) => k.slice(4))}
-                    onDone={async () => { await reloadAll(); await reloadTags(); }} />
-                </div>
+            {selRows.length > 0 && !locked && (
+              <div className="flex flex-wrap items-center gap-1.5 rounded-lg bg-blue-50/60 px-2 py-1.5 text-xs">
+                <span className="font-medium text-blue-800">เลือก {selItemKeys.length} สินค้า</span>
+                <CountParentActions picks={picks} locked={locked} onDone={async () => { setSelected(new Set()); await reloadAll(); }} />
+                <BulkTagButtons disabled={locked}
+                  skuIds={selItemKeys.filter((k) => k.startsWith("sku:")).map((k) => k.slice(4))}
+                  newItemIds={selItemKeys.filter((k) => k.startsWith("new:")).map((k) => k.slice(4))}
+                  onDone={async () => { await reloadAll(); await reloadTags(); }} />
+                <button type="button" onClick={() => setSelected(new Set())} className="ml-auto text-slate-500 hover:text-slate-700">ยกเลิกเลือก</button>
               </div>
             )}
           </div>
-          <ul className="divide-y divide-slate-50">
-            {shownRows.map((row) => {
-              const k = itemKey(row.line);
-              const on = selected.has(k);
-              const m = row.line.product_id ? masters.get(row.line.product_id) : undefined;
-              const nParent = row.line.new_item_id && !row.line.product_id ? bundle.new_parents[row.line.new_item_id] : undefined;
-              const parentCode = m?.parent_code ?? nParent?.code ?? null;
-              const note = parseNote(row.line.note);
-              const d = m ? drafts.get(m.id) : undefined;
-              const miss = m ? skuMissingData(m, d?.synced_at ? null : d?.data) : row.line.new_item_id ? newItemMissingData(newById.get(row.line.new_item_id) ?? {}) : [];
-              return (
-                <li key={row.line.id} {...(locked ? {} : sm.pressProps(k))}
-                  className={`flex flex-wrap items-center gap-2 px-3 py-2 text-sm ${on ? "bg-blue-50/60" : ""}`}>
-                  {!locked && (
-                    <input type="checkbox" checked={on} aria-label={`เลือก ${row.code}`} onClick={(e) => { e.stopPropagation(); sm.pick(k, e); }} onChange={() => {}} className="h-4 w-4 shrink-0" />
-                  )}
-                  <button type="button" onClick={(e) => (sm.mode ? sm.pick(k, e) : openEditor(row))} className="flex min-w-0 flex-1 items-center gap-2 text-left">
-                    <div className="h-10 w-10 shrink-0 overflow-hidden rounded bg-slate-100">{row.imageKey && <img src={r2img(row.imageKey, 96)} alt="" className="h-full w-full object-cover" />}</div>
-                    <div className="min-w-0">
-                      <div className="truncate"><span className="font-mono text-xs text-slate-500">{row.code}</span> <span className="text-slate-700">{row.name}</span></div>
-                      <div className="text-xs text-slate-500">{binLabel(row.line.location_code)} · นับ <b className="font-semibold text-slate-700">{fmtQty(Number(row.line.counted_qty))}</b>{note.text && <span className="ml-1 text-slate-400">· {note.text}</span>}</div>
-                    </div>
-                  </button>
-                  <div className="flex flex-wrap items-center gap-1">
-                    {note.tags.map((t) => <span key={t} className="rounded bg-amber-50 px-1.5 py-0.5 text-[11px] text-amber-800">{t}</span>)}
-                    {parentCode ? <span className="rounded bg-violet-50 px-1.5 py-0.5 text-[11px] text-violet-700" title={nParent ? "จำไว้ ผูกตอนได้ SKU จริง" : "Parent SKU"}><Icon name="hierarchy-2" /> {parentCode}{nParent ? " (รอ)" : ""}</span> : null}
-                    {m && pendingSet.has(m.id) && <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[11px] text-blue-700">แก้ในรอบ · รออัปเดต SKU หลัก</span>}
-                    {miss.length > 0 && <button type="button" onClick={() => openEditor(row)} className="rounded bg-amber-50 px-1.5 py-0.5 text-[11px] text-amber-700 hover:bg-amber-100">ขาด{miss.map((x) => MISSING_LABEL[x]).join("/")}</button>}
-                    {row.labelReady
-                      ? <button type="button" onClick={() => openBarcodePrint([{ skuId: row.line.product_id, qty: Math.max(1, Number(row.line.counted_qty) || 1) }])} title="เปิดหน้าพิมพ์ฉลาก (จำนวนดวง = จำนวนที่นับ · แก้ได้)" className="rounded bg-emerald-50 px-1.5 py-0.5 text-[11px] text-emerald-700 hover:bg-emerald-100"><Icon name="printer" /> พิมพ์ฉลาก</button>
-                      : <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-600">รอรหัส SKU</span>}
-                    <button type="button" onClick={() => openEditor(row)} title={locked ? "ดู" : "แก้"} className="p-1 text-slate-400 hover:text-blue-600"><Icon name={locked ? "eye" : "pencil"} /></button>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-          {shownRows.length === 0 && <div className="px-3 py-6 text-center text-sm text-slate-400">ไม่มีรายการตรงตัวกรอง</div>}
-          {rows.length > shownRows.length && shownRows.length >= 300 && <div className="px-3 py-2 text-xs text-slate-400">แสดง {shownRows.length} รายการล่าสุด</div>}
+          <MiniTable<CountTableRow> rows={tab === "saved" ? savedTable : fillTable} columns={cols.visible} rowKey={(r) => r.id} dense
+            searchText={(r) => `${r.code} ${r.name} ${r.bins.join(" ")} ${r.supplier} ${r.type}`} searchPlaceholder="ค้นในตาราง…"
+            selectable selected={selected} onSelectedChange={setSelected}
+            onRowClick={tab === "saved" ? (r) => openEditor(r) : undefined}
+            countUnit="รายการ"
+            emptyText={tab === "fill" ? "ข้อมูลครบทุกรายการแล้ว" : "ไม่มีรายการตรงตัวกรอง"}
+            className="px-1 pb-1" />
+          {tab === "saved" && rows.length > savedTable.length && savedTable.length >= 500 && <div className="px-3 py-2 text-xs text-slate-400">แสดง {savedTable.length} รายการล่าสุด</div>}
         </>
       )}
 
@@ -236,5 +291,61 @@ export function CountSavedPanel({ session, lines, newItems, skus, reload, onOpen
           onClose={() => setSyncAll(false)} onDone={reloadAll} />
       )}
     </div>
+  );
+}
+
+/** ไอคอนตั้งค่า: ช่องไหน "ต้องมี / ควรมี / ไม่บังคับ" (ใช้ร่วมทั้งบริษัท · แก้ได้เฉพาะ stock.count_approve · API ของ session ปิดรอบ) */
+function FillRulesButton({ rules, canEdit, onSaved }: { rules: FillRules; canEdit: boolean; onSaved: () => void }) {
+  const toast = useToast();
+  const [draft, setDraft] = useState<FillRules>(rules);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setDraft(rules); }, [rules]);
+  const levels: FillLevel[] = ["required", "recommended", "optional"];
+  const tone: Record<FillLevel, string> = { required: "border-red-300 bg-red-50 text-red-700", recommended: "border-amber-300 bg-amber-50 text-amber-800", optional: "border-slate-300 bg-slate-50 text-slate-600" };
+  const save = async (close: () => void) => {
+    const before = rules;
+    setBusy(true);
+    try {
+      const res = await apiFetch("/api/inventory/count/fill-rules", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rules: draft }) });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok || j.error) throw new Error(j.error || "บันทึกการตั้งค่าไม่สำเร็จ");
+      onSaved(); close();
+      toast.undo("บันทึกการตั้งค่าช่องแล้ว", async () => {
+        await apiFetch("/api/inventory/count/fill-rules", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ rules: before }) });
+        onSaved();
+      });
+    } catch (e) { toast.error(e instanceof Error ? e.message : "บันทึกการตั้งค่าไม่สำเร็จ"); }
+    finally { setBusy(false); }
+  };
+  return (
+    <Popover align="right" panelClassName="w-72 p-3"
+      trigger={(toggle) => (
+        <button type="button" onClick={toggle} title="ตั้งค่าช่องต้องมี / ควรมี" aria-label="ตั้งค่าช่องต้องมี / ควรมี"
+          className="my-1 grid h-8 w-8 place-items-center rounded-lg text-slate-500 hover:bg-slate-100"><Icon name="settings" /></button>
+      )}>
+      {(close) => (
+        <div className="space-y-2 text-sm">
+          <div className="font-medium text-slate-700">ช่องที่ต้องมี / ควรมี</div>
+          <p className="text-[11px] text-slate-500">ต้องมี = กรอบแดง · ควรมี = กรอบเหลือง · ใช้ร่วมทั้งบริษัท{canEdit ? "" : " (หัวหน้าเป็นคนตั้ง)"}</p>
+          {FILL_FIELDS.map((f) => (
+            <div key={f} className="flex items-center justify-between gap-2">
+              <span className="text-slate-700">{FILL_FIELD_LABEL[f]}</span>
+              <div className="flex gap-0.5">
+                {levels.map((lv) => (
+                  <button key={lv} type="button" disabled={!canEdit || busy} onClick={() => setDraft((d) => ({ ...d, [f]: lv }))}
+                    className={`h-7 rounded-md border px-1.5 text-[11px] ${draft[f] === lv ? tone[lv] : "border-transparent text-slate-400 hover:bg-slate-50"} disabled:cursor-default`}>{FILL_LEVEL_LABEL[lv]}</button>
+                ))}
+              </div>
+            </div>
+          ))}
+          {canEdit && (
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" onClick={() => { setDraft(rules); close(); }} className="h-8 rounded-lg px-3 text-xs text-slate-600 hover:bg-slate-100">ยกเลิก</button>
+              <button type="button" disabled={busy || JSON.stringify(draft) === JSON.stringify(rules)} onClick={() => void save(close)} className="h-8 rounded-lg bg-blue-600 px-3 text-xs font-medium text-white disabled:opacity-50">{busy ? "กำลังบันทึก…" : "บันทึก"}</button>
+            </div>
+          )}
+        </div>
+      )}
+    </Popover>
   );
 }
