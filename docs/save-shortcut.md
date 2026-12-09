@@ -70,3 +70,16 @@ Ctrl+S แค่ "กดปุ่มแทน" — สิทธิ์ การ�
 
 แกน: `lib/save-shortcut.ts` (ส่วนตัดสินใจ `decideSave` เป็น pure เทสต์ได้) · เทสต์: `lib/__tests__/save-shortcut.test.ts`
 ตัวติดตั้งตัวฟังทั้งระบบ + แจ้งผลมุมจอ: `ToastProvider` (components/toast) — วางที่ root layout อยู่แล้ว
+
+## Ctrl+Enter (เปิดใช้เฉพาะที่ต้องการ · 2026-12-09)
+
+หน้าที่พิมพ์/สแกนต่อเนื่อง (เช่น หน้านับสต๊อก · ป๊อปอัปข้อมูลสินค้า) ให้กด **Ctrl+Enter** (Mac ⌘Enter) บันทึกได้อีกคีย์ — ห้ามเขียน keydown เอง
+
+```tsx
+<SaveButton onSave={save} ctrlEnter showKeys />          // ปุ่ม + ป้ายคีย์ลัด "Ctrl+S  Ctrl+Enter"
+useSaveShortcut(save, { enabled: dirty, ctrlEnter: true }) // ไม่ใช้ปุ่มกลาง
+```
+
+- ทำงานเฉพาะตัวบันทึกที่ **อยู่ชั้นป๊อปบนสุด** — มีป๊อปอื่น (ที่ไม่ได้เปิดใช้) ทับอยู่ = ไม่ทำอะไร ปล่อยคีย์ไปช่องพิมพ์ตามปกติ
+- ไม่มีโหมดหาปุ่ม "บันทึก" ในป๊อปอัตโนมัติแบบ Ctrl+S (กันกด Ctrl+Enter ในช่องคอมเมนต์แล้วไปบันทึกอย่างอื่น)
+- ตัดสินใจด้วย `decideSaveEnter` (pure · เทสต์ใน `lib/__tests__/save-shortcut.test.ts`) · ป้ายคีย์ = `saveShortcutLabels`

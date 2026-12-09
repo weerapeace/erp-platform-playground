@@ -68,3 +68,32 @@ describe("decideSave — Ctrl+S บันทึกอะไร", () => {
     expect(decideSave({ handlers: [], popupDepth: 1, popupButtons: [b("ปิด")] }).kind).toBe("none");
   });
 });
+
+describe("Ctrl+Enter (opt-in)", () => {
+  const he = (name: string, depth: number, ctrlEnter: boolean, on = true) => ({ name, depth, ctrlEnter, enabled: () => on });
+  it("ไม่มีใครเปิดใช้ = ไม่ทำอะไร (ปล่อยคีย์ไปช่องพิมพ์)", async () => {
+    const { decideSaveEnter } = await import("@/lib/save-shortcut");
+    expect(decideSaveEnter({ handlers: [he("page", 0, false)], popupDepth: 0 }).kind).toBe("none");
+  });
+  it("ตัวที่เปิดใช้บนสุดได้บันทึก", async () => {
+    const { decideSaveEnter } = await import("@/lib/save-shortcut");
+    const d = decideSaveEnter({ handlers: [he("count", 0, true), he("other", 0, false)], popupDepth: 0 });
+    expect(d.kind === "handler" && d.handler.name).toBe("count");
+  });
+  it("มีป๊อปทับ (ที่ไม่ได้เปิดใช้) = หน้าข้างล่างไม่โดนบันทึก", async () => {
+    const { decideSaveEnter } = await import("@/lib/save-shortcut");
+    expect(decideSaveEnter({ handlers: [he("count", 0, true)], popupDepth: 1 }).kind).toBe("none");
+  });
+  it("เปิดใช้แต่ยังไม่มีอะไรให้บันทึก = แจ้ง", async () => {
+    const { decideSaveEnter } = await import("@/lib/save-shortcut");
+    expect(decideSaveEnter({ handlers: [he("count", 0, true, false)], popupDepth: 0 }).kind).toBe("nothing");
+  });
+  it("คีย์ + ป้าย", async () => {
+    const { isSaveEnterShortcut, saveShortcutLabels } = await import("@/lib/save-shortcut");
+    expect(isSaveEnterShortcut({ key: "Enter", ctrlKey: true, metaKey: false, altKey: false, shiftKey: false })).toBe(true);
+    expect(isSaveEnterShortcut({ key: "Enter", ctrlKey: false, metaKey: false, altKey: false, shiftKey: false })).toBe(false);
+    expect(isSaveEnterShortcut({ key: "Enter", ctrlKey: true, metaKey: false, altKey: false, shiftKey: true })).toBe(false);
+    expect(saveShortcutLabels(true, false)).toEqual(["Ctrl+S", "Ctrl+Enter"]);
+    expect(saveShortcutLabels(false, true)).toEqual(["⌘S"]);
+  });
+});
