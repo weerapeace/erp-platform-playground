@@ -19,7 +19,6 @@ import { ConfirmDialog } from "@/components/modal";
 import { SaveButton } from "@/components/save-button";
 import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
-import { usePartnerSuppliers } from "@/components/supplier-picker";
 import { useScanInBox } from "@/components/scan-input/use-scan-in-box";
 import { playTone } from "@/components/sound-slot/player";
 import { apiFetch } from "@/lib/api";
@@ -35,9 +34,11 @@ import { getMasters, postEdit, useRoundThresholds } from "./count-edit-api";
 import { CountSavedPanel } from "./count-saved-panel";
 import { CountScanBox } from "./count-scan-box";
 import { CountBinCard } from "./count-bin-card";
-import { SkuStripFields, StripHeader, skuPresence, stripDirty, stripDraft, stripFrom, uploadCountPhotos, useFillRules, type StripValue } from "./count-info-strip";
+import { StripHeader, skuPresence, stripDirty, stripDraft, stripFrom, uploadCountPhotos, useFillRules, type StripValue } from "./count-info-strip";
 
 // ป๊อปอัปข้อมูลสินค้า (session 2 · ฟอร์มเดียวทั้งเพิ่มใหม่/แก้ไข) — โหลดตอนกดเปิดเท่านั้น
+// ช่องกรอกแถบข้อมูลสินค้า (ตัวเลือกร้าน/หน่วย/รูป) — โหลดตอนกางแถบ
+const SkuStripFields = dynamic(() => import("./count-info-fields").then((m) => m.SkuStripFields), { ssr: false, loading: () => <div className="px-3 py-2 text-sm text-slate-400">กำลังโหลด…</div> });
 const ProductFormModal = dynamic(() => import("./new-product-form"), { ssr: false });
 
 const fmt = (n: number) => Number(n || 0).toLocaleString("th-TH", { maximumFractionDigits: 2 });
@@ -131,8 +132,6 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
       }));
     }).catch(() => { need.forEach((id) => askedRef.current.delete(id)); });
   }, [pending, masters, session.id]);
-  const anySkuOpen = pending.some((p) => p.kind === "sku" && p.open);
-  const [suppliers] = usePartnerSuppliers(anySkuOpen);
 
   // ── โฟกัสช่องนับของรายการ (สแกนแล้วเคอร์เซอร์ไปช่องนับทันที) ──
   const qtyRefs = useRef<Map<string, HTMLInputElement>>(new Map());
@@ -454,7 +453,7 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
                     <StripHeader open={p.open} onToggle={() => upd(p.key, (x) => ({ ...x, open: !x.open }))} gaps={gaps} />
                     {p.open && p.kind === "sku" && (
                       m && p.strip
-                        ? <SkuStripFields master={m} value={p.strip} rules={rules} suppliers={suppliers} disabled={locked}
+                        ? <SkuStripFields master={m} value={p.strip} rules={rules} disabled={locked}
                             onChange={(fn) => upd(p.key, (x) => (x.strip ? { ...x, strip: fn(x.strip) } : x))} onUploadError={(msg) => toast.error(msg)} />
                         : <div className="px-3 py-2 text-sm text-slate-500">กำลังโหลดข้อมูลสินค้า…</div>
                     )}
