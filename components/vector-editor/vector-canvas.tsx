@@ -1,0 +1,647 @@
+"use client";
+/**
+ * Vector Editor — ผ้าใบ (เซสชัน 2 · สเปก 2 · 4 · 22.4 · 22.5 · 22.6)
+ *   วาดด้วย Canvas2D จากฉาก (lib/vector-editor/scene) · ระหว่างซูม/เลื่อน = ขยับ "ภาพถ่ายผ้าใบ" ด้วย CSS transform (การ์ดจอทำ ลื่นเสมอ)
+ *   หยุด ~120 ms ค่อยวาดเต็มใหม่ (แบ่งวาดทีละช่วงต่อเฟรม — ไฟล์ใหญ่บนเครื่องอ่อนไม่ค้าง) แล้วสลับภาพ
+ *   ลากชิ้น = ถ่ายภาพเฉพาะชิ้นที่ลากครั้งเดียว แล้วขยับภาพนั้น (ไม่วาดเส้นใหม่ทุกเฟรม) · ปล่อยเมาส์ = 1 คำสั่ง Undo
+ *   เมาส์: ลูกกลิ้ง = ซูมที่ตำแหน่งเมาส์ (สลับเป็น "เลื่อน" ได้ · ทัชแพด 2 นิ้ว = เลื่อน · ถ่าง = ซูม) · ปุ่มกลาง/Space ค้าง/เครื่องมือมือ = เลื่อน
+ *          เลือก (V ทั้งกลุ่ม · A ชิ้นในกลุ่ม) · Shift+คลิก เพิ่ม/เอาออก · ลากกรอบเลือก · Alt+คลิก เลือกชิ้นที่ถูกบัง
+ *          ดับเบิลคลิกกลุ่ม = เข้าไปแก้ในกลุ่ม (ชิ้นอื่นจาง) · Esc ระหว่างลาก = ยกเลิก · Shift ระหว่างลาก = ล็อกแนว 0/45/90°
+ *          ซูม (Z): คลิก = เข้า · Alt+คลิก = ออก · ลากกรอบ = ซูมตรงนั้น · วัดระยะ (I): ลากเส้นโชว์ระยะเป็นมม.
+ *   มือถือ: นิ้วเดียวลากที่ว่าง = เลื่อน · แตะ = เลือก · ลากชิ้นที่เลือกอยู่ = ย้าย · สองนิ้ว = ถ่างซูม/เลื่อน
+ *   ใช้ wheelAction ของชุดกระดานกลาง (components/board-kit) ตอนตั้ง "ลูกกลิ้ง = เลื่อน"
+ * ใช้ที่: app/design/vector/[id]/editor-view.tsx · app/design/vector/bench (ชุดวัดความลื่น)
+ */
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef } from "react";
+import { wheelAction, isTypingTarget } from "@/lib/board-kit";
+import { boxEmpty, type Box } from "@/lib/vector-editor/geometry";
+import { hitTest, marqueeHits, renderItems, type View, type VectorScene } from "@/lib/vector-editor/scene";
+
+export type CanvasTool = "select" | "direct" | "hand" | "zoom" | "measure";
+export type WheelMode = "zoom" | "pan";
+export const ZOOM_MIN_PCT = 1;
+export const ZOOM_MAX_PCT = 6400;
+const SETTLE_MS = 120;
+const FRAME_BUDGET_MS = 10;
+const SEL = "#2B55C8";
+
+export type CanvasApi = {
+  fit: () => void;
+  actual: () => void;
+  zoomBy: (f: number, at?: { x: number; y: number }) => void;
+  zoomToPct: (pct: number) => void;
+  fitBox: (box: Box) => void;
+  panBy: (dx: number, dy: number) => void;
+  getView: () => View;
+  /** % ซูม (100% = ขนาดจริงโดยประมาณ 96 จุดต่อนิ้ว) */
+  zoomPct: () => number;
+  /** สำหรับชุดวัดความลื่น */
+  bench: {
+    lastRenderMs: () => number;
+    whenSettled: () => Promise<number>;
+    dragStart: (vids: string[]) => number;
+    dragTo: (dxPx: number, dyPx: number) => void;
+    dragCancel: () => void;
+  };
+};
+
+type Props = {
+  scene: VectorScene | null;
+  /** เปลี่ยนเมื่อฉากถูกแก้ (scene.rev) → วาดใหม่ */
+  rev: number;
+  selection: string[];
+  hover?: string | null;
+  tool: CanvasTool;
+  isolate: string | null;
+  wheelMode: WheelMode;
+  darkBg?: boolean;
+  outline?: boolean;
+  phone?: boolean;
+  pageLabel?: string;
+  /** จุดเตือนบนผ้าใบ (หน่วยเอกสาร) เช่น ปลายเส้น DXF ที่ไม่เชื่อม */
+  markers?: { x: number; y: number }[] | null;
+  onSelect?: (vids: string[], mode: "set" | "toggle" | "add") => void;
+  onHover?: (vid: string | null) => void;
+  onMoveCommit?: (vids: string[], dx: number, dy: number) => void;
+  onLockedHit?: (vid: string) => void;
+  onIsolate?: (vid: string | null) => void;
+  onZoomChange?: (pct: number) => void;
+  /** ชิ้นที่ลากอยู่/ขนาดที่ลาก — โชว์ข้างเมาส์ */
+  className?: string;
+};
+
+type Drag =
+  | { kind: "pan"; x: number; y: number; tx: number; ty: number }
+  | { kind: "move"; x: number; y: number; vids: string[]; started: boolean; dx: number; dy: number; shift: boolean }
+  | { kind: "marquee"; x: number; y: number; cx: number; cy: number; add: boolean; zoom: boolean }
+  | { kind: "measure"; x: number; y: number; cx: number; cy: number }
+  | { kind: "pinch"; d: number; mx: number; my: number; s: number; tx: number; ty: number };
+
+export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p, ref) {
+  const wrap = useRef<HTMLDivElement>(null);
+  const front = useRef<HTMLCanvasElement>(null);
+  const dragCv = useRef<HTMLCanvasElement>(null);
+  const ui = useRef<HTMLCanvasElement>(null);
+  const back = useRef<HTMLCanvasElement | null>(null);
+  const hitCtx = useRef<CanvasRenderingContext2D | null>(null);
+  const props = useRef(p);
+  props.current = p;
+  const size = useRef({ w: 0, h: 0, dpr: 1 });
+  const view = useRef<View>({ s: 1, tx: 0, ty: 0 });
+  const rendered = useRef<View>({ s: 1, tx: 0, ty: 0 });
+  const fitted = useRef<VectorScene | null>(null);
+  const settleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const job = useRef<{ id: number; raf: number } | null>(null);
+  const jobSeq = useRef(0);
+  const lastRenderMs = useRef(0);
+  const settledWaiters = useRef<((ms: number) => void)[]>([]);
+  const exclude = useRef<{ ranges: [number, number][] } | null>(null);
+  const drag = useRef<Drag | null>(null);
+  const pointers = useRef(new Map<number, { x: number; y: number; type: string }>());
+  const space = useRef(false);
+  const uiRaf = useRef(0);
+  const hoverRaf = useRef(0);
+  const lastHover = useRef<string | null>(null);
+  const dragView = useRef<View | null>(null);
+  const zoomCb = useRef(0);
+
+  const s100 = () => (96 / 25.4) * (props.current.scene?.mmPerUnit ?? 25.4 / 96);
+  const pct = () => (view.current.s / s100()) * 100;
+
+  // ── ภาพถ่ายระหว่างซูม/เลื่อน: CSS transform จากมุมมองที่วาดไว้ → มุมมองปัจจุบัน ──
+  const applySnapshot = useCallback(() => {
+    const r = rendered.current, v = view.current, cv = front.current;
+    if (!cv) return;
+    const k = v.s / r.s;
+    const tx = v.tx - r.tx * k, ty = v.ty - r.ty * k;
+    cv.style.transform = k === 1 && tx === 0 && ty === 0 ? "" : `translate(${tx}px, ${ty}px) scale(${k})`;
+    const dv = dragView.current, dc = dragCv.current;
+    if (dv && dc && drag.current?.kind !== "move") {
+      const k2 = v.s / dv.s;
+      dc.style.transform = `translate(${v.tx - dv.tx * k2}px, ${v.ty - dv.ty * k2}px) scale(${k2})`;
+    }
+  }, []);
+
+  const requestUi = useCallback(() => {
+    if (uiRaf.current) return;
+    uiRaf.current = requestAnimationFrame(() => { uiRaf.current = 0; drawUi(); });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const notifyZoom = useCallback(() => {
+    if (zoomCb.current) return;
+    zoomCb.current = requestAnimationFrame(() => { zoomCb.current = 0; props.current.onZoomChange?.(pct()); });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ── วาดเต็ม (แบ่งช่วง) ลงผ้าหลัง แล้วสลับขึ้นหน้า ──
+  const fullRender = useCallback((immediate = false) => {
+    if (settleTimer.current) { clearTimeout(settleTimer.current); settleTimer.current = null; }
+    const start = () => {
+      const sc = props.current.scene, cv = front.current;
+      if (!cv) return;
+      if (job.current) cancelAnimationFrame(job.current.raf);
+      const id = ++jobSeq.current;
+      const { w, h, dpr } = size.current;
+      if (!back.current) back.current = document.createElement("canvas");
+      const bc = back.current;
+      if (bc.width !== cv.width || bc.height !== cv.height) { bc.width = cv.width; bc.height = cv.height; }
+      const ctx = bc.getContext("2d")!;
+      const v = { ...view.current };
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, bc.width, bc.height);
+      const t0 = performance.now();
+      if (sc) {
+        // หน้า (อาร์ตบอร์ด) สีขาว
+        const pg = sc.page;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.shadowColor = "rgba(0,0,0,.18)"; ctx.shadowBlur = 4; ctx.shadowOffsetY = 1;
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(pg[0] * v.s + v.tx, pg[1] * v.s + v.ty, (pg[2] - pg[0]) * v.s, (pg[3] - pg[1]) * v.s);
+        ctx.shadowColor = "transparent"; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+      }
+      const iso = props.current.isolate && sc ? sc.node(props.current.isolate) : null;
+      const ex = exclude.current?.ranges ?? null;
+      const opts = {
+        w, h, dpr, outline: props.current.outline,
+        dimOutside: iso ? ([iso.start, iso.end] as [number, number]) : null,
+        filter: ex ? (_: unknown, i: number) => !ex.some((r) => i >= r[0] && i < r[1]) : undefined,
+      };
+      let i = 0;
+      const step = () => {
+        if (id !== jobSeq.current) return;
+        if (sc) i = renderItems(ctx, sc, v, { ...opts, from: i }, FRAME_BUDGET_MS);
+        if (sc && i < sc.items.length) { job.current = { id, raf: requestAnimationFrame(step) }; return; }
+        job.current = null;
+        const fctx = cv.getContext("2d")!;
+        fctx.setTransform(1, 0, 0, 1, 0, 0);
+        fctx.clearRect(0, 0, cv.width, cv.height);
+        fctx.drawImage(bc, 0, 0);
+        rendered.current = v;
+        applySnapshot();
+        lastRenderMs.current = performance.now() - t0;
+        // ลากเสร็จแล้วรอภาพใหม่ก่อนค่อยเอาภาพลากออก (กันกะพริบ)
+        if (!drag.current && dragView.current && !exclude.current) { dragView.current = null; const dc = dragCv.current; if (dc) { dc.style.display = "none"; dc.style.transform = ""; } }
+        const waiters = settledWaiters.current; settledWaiters.current = [];
+        waiters.forEach((f) => f(lastRenderMs.current));
+        // ระหว่างวาดผู้ใช้ขยับต่อ → วาดใหม่อีกรอบ
+        if (v.s !== view.current.s || v.tx !== view.current.tx || v.ty !== view.current.ty) scheduleSettle();
+      };
+      step();
+    };
+    if (immediate) start(); else settleTimer.current = setTimeout(start, SETTLE_MS);
+  }, [applySnapshot]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const scheduleSettle = useCallback(() => {
+    if (job.current) { cancelAnimationFrame(job.current.raf); job.current = null; jobSeq.current++; }
+    fullRender(false);
+  }, [fullRender]);
+
+  const setView = useCallback((v: View, settle = true) => {
+    const minS = (ZOOM_MIN_PCT / 100) * s100(), maxS = (ZOOM_MAX_PCT / 100) * s100();
+    if (v.s < minS || v.s > maxS) {
+      const s = Math.min(maxS, Math.max(minS, v.s));
+      // คงจุดกลางจอไว้
+      const { w, h } = size.current;
+      const cx = (w / 2 - v.tx) / v.s, cy = (h / 2 - v.ty) / v.s;
+      v = { s, tx: w / 2 - cx * s, ty: h / 2 - cy * s };
+    }
+    view.current = v;
+    applySnapshot();
+    requestUi();
+    notifyZoom();
+    if (settle) scheduleSettle();
+  }, [applySnapshot, requestUi, notifyZoom, scheduleSettle]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const zoomAt = useCallback((f: number, x: number, y: number) => {
+    const v = view.current;
+    const s = v.s * f;
+    setView({ s, tx: x - (x - v.tx) * f, ty: y - (y - v.ty) * f });
+  }, [setView]);
+
+  const fitBox = useCallback((b: Box) => {
+    const { w, h } = size.current;
+    if (!w || !h || boxEmpty(b)) return;
+    const pad = props.current.phone ? 16 : 48;
+    const bw = Math.max(b[2] - b[0], 1e-6), bh = Math.max(b[3] - b[1], 1e-6);
+    const s = Math.min((w - pad * 2) / bw, (h - pad * 2) / bh);
+    setView({ s, tx: w / 2 - ((b[0] + b[2]) / 2) * s, ty: h / 2 - ((b[1] + b[3]) / 2) * s });
+  }, [setView]);
+  const fit = useCallback(() => { const sc = props.current.scene; if (sc) fitBox(sc.page); }, [fitBox]);
+
+  // ── ขนาดจอ ──
+  useEffect(() => {
+    const el = wrap.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => {
+      const r = el.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = Math.max(1, Math.round(r.width)), h = Math.max(1, Math.round(r.height));
+      if (w === size.current.w && h === size.current.h && dpr === size.current.dpr) return;
+      size.current = { w, h, dpr };
+      for (const c of [front.current, dragCv.current, ui.current]) {
+        if (!c) continue;
+        c.width = w * dpr; c.height = h * dpr; c.style.width = `${w}px`; c.style.height = `${h}px`;
+      }
+      if (props.current.scene && fitted.current !== props.current.scene) { fitted.current = props.current.scene; fit(); }
+      fullRender(true);
+      requestUi();
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [fit, fullRender, requestUi]);
+
+  // ── ฉากใหม่ = พอดีจอ · ฉากถูกแก้ = วาดใหม่ทันที ──
+  useEffect(() => {
+    const sc = p.scene;
+    if (!sc) return;
+    sc.onImageLoad = () => fullRender(true);
+    if (fitted.current !== sc && size.current.w) { fitted.current = sc; fit(); }
+    fullRender(true);
+    requestUi();
+  }, [p.scene, p.rev, p.isolate, p.outline, fit, fullRender, requestUi]);
+  useEffect(() => { requestUi(); }, [p.selection, p.hover, p.darkBg, p.pageLabel, p.markers, requestUi]);
+
+  // ── วาดชั้นบน: กรอบเลือก · ชิ้นที่ชี้ · กรอบลาก · เส้นวัด ──
+  function drawUi() {
+    const c = ui.current, sc = props.current.scene;
+    if (!c) return;
+    const ctx = c.getContext("2d")!;
+    const { dpr } = size.current;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, c.width, c.height);
+    if (!sc) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const v = view.current;
+    const toS = (b: Box): Box => [b[0] * v.s + v.tx, b[1] * v.s + v.ty, b[2] * v.s + v.tx, b[3] * v.s + v.ty];
+    // ป้ายหน้า
+    const pg = toS(sc.page);
+    ctx.font = "12px 'IBM Plex Sans Thai', system-ui, sans-serif";
+    ctx.fillStyle = props.current.darkBg ? "#C9C8C2" : "#6B6B66";
+    ctx.textBaseline = "bottom";
+    ctx.fillText(props.current.pageLabel ?? "อาร์ตบอร์ด 1", pg[0], pg[1] - 6);
+    const mk = props.current.markers;
+    if (mk?.length) {
+      ctx.strokeStyle = "#D6336C"; ctx.lineWidth = 1.5; ctx.setLineDash([]);
+      for (const m of mk) { const x = m.x * v.s + v.tx, y = m.y * v.s + v.ty; if (x < -10 || y < -10 || x > size.current.w + 10 || y > size.current.h + 10) continue; ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.stroke(); }
+    }
+    const d = drag.current;
+    const moving = d?.kind === "move" && d.started ? d : null;
+    // ชิ้นที่ชี้ (ไม่ได้เลือก)
+    const hv = props.current.hover;
+    if (hv && !props.current.selection.includes(hv) && !moving) {
+      const b = sc.boxOf(hv);
+      if (!boxEmpty(b)) { const s = toS(b); ctx.strokeStyle = SEL; ctx.lineWidth = 1; ctx.setLineDash([]); ctx.globalAlpha = 0.6; ctx.strokeRect(s[0] + 0.5, s[1] + 0.5, s[2] - s[0], s[3] - s[1]); ctx.globalAlpha = 1; }
+    }
+    // กรอบเลือก
+    const sel = props.current.selection;
+    if (sel.length) {
+      let b = sc.boxOfMany(sel);
+      if (!boxEmpty(b)) {
+        if (moving) b = [b[0] + moving.dx, b[1] + moving.dy, b[2] + moving.dx, b[3] + moving.dy];
+        const s = toS(b);
+        ctx.strokeStyle = SEL; ctx.lineWidth = 1.5; ctx.setLineDash([]);
+        ctx.strokeRect(s[0], s[1], s[2] - s[0], s[3] - s[1]);
+        if (sel.length > 1) for (const vid of sel) { const bb = sc.boxOf(vid); if (boxEmpty(bb)) continue; const q = toS(moving ? [bb[0] + moving.dx, bb[1] + moving.dy, bb[2] + moving.dx, bb[3] + moving.dy] : bb); ctx.globalAlpha = 0.45; ctx.lineWidth = 1; ctx.strokeRect(q[0] + 0.5, q[1] + 0.5, q[2] - q[0], q[3] - q[1]); ctx.globalAlpha = 1; }
+        ctx.fillStyle = "#fff";
+        for (const [x, y] of [[s[0], s[1]], [s[2], s[1]], [s[0], s[3]], [s[2], s[3]]]) { ctx.fillRect(x - 3.5, y - 3.5, 7, 7); ctx.lineWidth = 1.5; ctx.strokeRect(x - 3.5, y - 3.5, 7, 7); }
+        // ป้ายขนาด มม. (ลากอยู่ = ระยะที่ขยับ)
+        const mm = sc.mmPerUnit;
+        const label = moving
+          ? `ย้าย ${fmtMm(moving.dx * mm)}, ${fmtMm(moving.dy * mm)} มม.`
+          : `${fmtMm((b[2] - b[0]) * mm)} × ${fmtMm((b[3] - b[1]) * mm)} มม.`;
+        pill(ctx, label, (s[0] + s[2]) / 2, s[3] + 10);
+      }
+    }
+    if (d?.kind === "marquee") {
+      const x = Math.min(d.x, d.cx), y = Math.min(d.y, d.cy), w = Math.abs(d.cx - d.x), h = Math.abs(d.cy - d.y);
+      ctx.fillStyle = d.zoom ? "rgba(43,85,200,.06)" : "rgba(43,85,200,.08)";
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeStyle = SEL; ctx.lineWidth = 1; ctx.setLineDash([4, 3]);
+      ctx.strokeRect(x + 0.5, y + 0.5, w, h);
+      ctx.setLineDash([]);
+    }
+    if (d?.kind === "measure") {
+      ctx.strokeStyle = "#D68A00"; ctx.lineWidth = 1.5; ctx.setLineDash([]);
+      ctx.beginPath(); ctx.moveTo(d.x, d.y); ctx.lineTo(d.cx, d.cy); ctx.stroke();
+      for (const [x, y] of [[d.x, d.y], [d.cx, d.cy]]) { ctx.beginPath(); ctx.arc(x, y, 3, 0, Math.PI * 2); ctx.fillStyle = "#D68A00"; ctx.fill(); }
+      const ux = (d.cx - d.x) / v.s * sc.mmPerUnit, uy = (d.cy - d.y) / v.s * sc.mmPerUnit;
+      const dist = Math.hypot(ux, uy), ang = (Math.atan2(-uy, ux) * 180) / Math.PI;
+      pill(ctx, `${fmtMm(dist)} มม. · ${Math.round(ang)}° · กว้าง ${fmtMm(Math.abs(ux))} สูง ${fmtMm(Math.abs(uy))}`, (d.x + d.cx) / 2, (d.y + d.cy) / 2 + 12, "#8A5A00");
+    }
+  }
+
+  // ── ลาก: ถ่ายภาพชิ้นที่ลากครั้งเดียว ──
+  const beginMoveSnapshot = useCallback((vids: string[]) => {
+    const sc = props.current.scene, dc = dragCv.current;
+    if (!sc || !dc) return 0;
+    const t0 = performance.now();
+    const ranges: [number, number][] = [];
+    for (const v of vids) { const n = sc.node(v); if (n && n.end > n.start) ranges.push([n.start, n.end]); }
+    const ctx = dc.getContext("2d")!;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, dc.width, dc.height);
+    const { w, h, dpr } = size.current;
+    for (const r of ranges) renderItems(ctx, sc, view.current, { w, h, dpr, from: r[0], to: r[1], outline: props.current.outline });
+    dragView.current = { ...view.current };
+    dc.style.transform = "";
+    dc.style.display = "block";
+    // ชิ้นเดิมหายจากภาพหลัก (วาดเบื้องหลัง ไม่รอ)
+    exclude.current = { ranges };
+    fullRender(true);
+    return performance.now() - t0;
+  }, [fullRender]);
+
+  const endMove = useCallback((commit: boolean) => {
+    const d = drag.current;
+    drag.current = null;
+    exclude.current = null;
+    if (d?.kind === "move" && d.started) {
+      if (commit && (d.dx || d.dy)) {
+        // ภาพลากค้างไว้ที่ตำแหน่งใหม่จนกว่าภาพหลักจะวาดเสร็จ (fullRender ตามมาจาก rev ใหม่)
+        dragView.current = { s: view.current.s, tx: view.current.tx, ty: view.current.ty };
+        const dc = dragCv.current;
+        const shiftX = d.dx * view.current.s, shiftY = d.dy * view.current.s;
+        if (dc) dc.style.transform = `translate(${shiftX}px, ${shiftY}px)`;
+        props.current.onMoveCommit?.(d.vids, d.dx, d.dy);
+        // ถ้าหน้าไม่ได้เปลี่ยน rev (ไม่ได้ย้ายจริง) ก็ยังต้องวาดใหม่
+        fullRender(true);
+      } else {
+        fullRender(true);
+      }
+    }
+    requestUi();
+  }, [fullRender, requestUi]);
+
+  useImperativeHandle(ref, () => ({
+    fit,
+    actual: () => { const { w, h } = size.current; zoomAt((s100()) / view.current.s, w / 2, h / 2); },
+    zoomBy: (f, at) => { const { w, h } = size.current; zoomAt(f, at?.x ?? w / 2, at?.y ?? h / 2); },
+    zoomToPct: (z) => { const { w, h } = size.current; zoomAt(((z / 100) * s100()) / view.current.s, w / 2, h / 2); },
+    fitBox,
+    panBy: (dx, dy) => setView({ ...view.current, tx: view.current.tx + dx, ty: view.current.ty + dy }),
+    getView: () => ({ ...view.current }),
+    zoomPct: pct,
+    bench: {
+      lastRenderMs: () => lastRenderMs.current,
+      whenSettled: () => new Promise<number>((res) => { settledWaiters.current.push(res); if (!job.current && !settleTimer.current) fullRender(true); }),
+      dragStart: (vids) => { drag.current = { kind: "move", x: 0, y: 0, vids, started: true, dx: 0, dy: 0, shift: false }; return beginMoveSnapshot(vids); },
+      dragTo: (dxPx, dyPx) => { const d = drag.current; if (d?.kind !== "move") return; d.dx = dxPx / view.current.s; d.dy = dyPx / view.current.s; const dc = dragCv.current; if (dc) dc.style.transform = `translate(${dxPx}px, ${dyPx}px)`; requestUi(); },
+      dragCancel: () => endMove(false),
+    },
+  }), [fit, fitBox, zoomAt, setView, beginMoveSnapshot, endMove, fullRender, requestUi]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ── Space ค้าง = เลื่อน ──
+  useEffect(() => {
+    const down = (e: KeyboardEvent) => {
+      if (e.code === "Space" && !isTypingTarget(e.target as HTMLElement)) {
+        if (!space.current) { space.current = true; setCursor(); }
+        if ((e.target as HTMLElement)?.tagName !== "BUTTON") e.preventDefault();
+      }
+      if (e.key === "Escape" && drag.current) { e.stopPropagation(); if (drag.current.kind === "move") endMove(false); else { drag.current = null; requestUi(); } }
+    };
+    const up = (e: KeyboardEvent) => { if (e.code === "Space") { space.current = false; setCursor(); } };
+    const blur = () => { space.current = false; setCursor(); };
+    window.addEventListener("keydown", down, true);
+    window.addEventListener("keyup", up);
+    window.addEventListener("blur", blur);
+    return () => { window.removeEventListener("keydown", down, true); window.removeEventListener("keyup", up); window.removeEventListener("blur", blur); };
+  }, [endMove, requestUi]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function setCursor(over?: "item" | null) {
+    const el = wrap.current;
+    if (!el) return;
+    const t = props.current.tool;
+    el.style.cursor = drag.current?.kind === "pan" ? "grabbing"
+      : space.current || t === "hand" ? "grab"
+      : t === "zoom" ? "zoom-in"
+      : t === "measure" ? "crosshair"
+      : over === "item" ? "move" : "default";
+  }
+  useEffect(() => { setCursor(); }, [p.tool]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ── ลูกกลิ้ง ──
+  useEffect(() => {
+    const el = wrap.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const r = el.getBoundingClientRect();
+      const x = e.clientX - r.left, y = e.clientY - r.top;
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? r.height : 1;
+      const dx = e.deltaX * unit, dy = e.deltaY * unit;
+      const ctrl = e.ctrlKey || e.metaKey;
+      // ทัชแพด: เลื่อนสองนิ้วส่ง deltaX / ค่าทศนิยม / ค่าเล็ก ๆ — เมาส์ลูกกลิ้งส่งเป็นก้าวใหญ่
+      const trackpad = e.deltaMode === 0 && (e.deltaX !== 0 || !Number.isInteger(e.deltaY) || Math.abs(e.deltaY) < 40);
+      const zoom = props.current.wheelMode === "pan" ? wheelAction(ctrl) === "zoom" : ctrl || e.altKey || !trackpad;
+      if (zoom) zoomAt(Math.exp(-dy * (ctrl && trackpad ? 0.01 : 0.0015)), x, y);
+      else {
+        const v = view.current;
+        setView(e.shiftKey && !dx ? { ...v, tx: v.tx - dy } : { ...v, tx: v.tx - dx, ty: v.ty - dy });
+      }
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [zoomAt, setView]);
+
+  // ── เมาส์/นิ้ว ──
+  const local = (e: { clientX: number; clientY: number }) => {
+    const r = wrap.current!.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+  const hitAt = (x: number, y: number, opts: { skip?: Set<string>; includeLocked?: boolean } = {}) => {
+    const sc = props.current.scene;
+    if (!sc) return -1;
+    if (!hitCtx.current) hitCtx.current = document.createElement("canvas").getContext("2d");
+    const iso = props.current.isolate ? sc.node(props.current.isolate) : null;
+    return hitTest(hitCtx.current!, sc, view.current, x, y, { tolPx: props.current.phone ? 10 : 4, skipVids: opts.skip, includeLocked: opts.includeLocked, range: iso ? [iso.start, iso.end] : null });
+  };
+  const mode = () => (props.current.tool === "direct" ? "direct" : "group") as "group" | "direct";
+
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const sc = props.current.scene;
+    if (!sc) return;
+    (e.target as Element).setPointerCapture?.(e.pointerId);
+    const pt = local(e);
+    pointers.current.set(e.pointerId, { ...pt, type: e.pointerType });
+    if (pointers.current.size === 2) {
+      if (drag.current?.kind === "move") endMove(false);
+      const [a, b] = [...pointers.current.values()];
+      drag.current = { kind: "pinch", d: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, ...view.current };
+      requestUi();
+      return;
+    }
+    if (pointers.current.size > 2) return;
+    const tool = props.current.tool;
+    const touch = e.pointerType === "touch";
+    const panNow = e.button === 1 || space.current || tool === "hand";
+    if (panNow) { e.preventDefault(); drag.current = { kind: "pan", x: pt.x, y: pt.y, tx: view.current.tx, ty: view.current.ty }; setCursor(); return; }
+    if (e.button !== 0) return;
+    if (tool === "zoom") { drag.current = { kind: "marquee", x: pt.x, y: pt.y, cx: pt.x, cy: pt.y, add: false, zoom: true }; return; }
+    if (tool === "measure") { drag.current = { kind: "measure", x: pt.x, y: pt.y, cx: pt.x, cy: pt.y }; return; }
+    // เลือก
+    const sel = props.current.selection;
+    const idx = hitAt(pt.x, pt.y, e.altKey ? { skip: new Set(sel.flatMap((v) => leafVidsOf(sc, v))) } : {});
+    if (idx < 0) {
+      const lockedIdx = hitAt(pt.x, pt.y, { includeLocked: true });
+      if (lockedIdx >= 0 && sc.items[lockedIdx].locked && !touch) props.current.onLockedHit?.(sc.items[lockedIdx].vid);
+      if (touch) { drag.current = { kind: "pan", x: pt.x, y: pt.y, tx: view.current.tx, ty: view.current.ty }; return; }
+      drag.current = { kind: "marquee", x: pt.x, y: pt.y, cx: pt.x, cy: pt.y, add: e.shiftKey, zoom: false };
+      return;
+    }
+    const target = sc.pickTarget(sc.items[idx].vid, mode(), props.current.isolate);
+    if (!target) return;
+    if (e.shiftKey) { props.current.onSelect?.([target], "toggle"); return; }
+    const already = sel.includes(target);
+    if (touch && !already) { props.current.onSelect?.([target], "set"); drag.current = { kind: "pan", x: pt.x, y: pt.y, tx: view.current.tx, ty: view.current.ty }; return; }
+    if (!already) props.current.onSelect?.([target], "set");
+    const vids = (already ? sel : [target]).filter((v) => !sc.node(v)?.effLocked);
+    drag.current = { kind: "move", x: pt.x, y: pt.y, vids, started: false, dx: 0, dy: 0, shift: false };
+  };
+
+  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const pt = local(e);
+    if (pointers.current.has(e.pointerId)) pointers.current.set(e.pointerId, { ...pt, type: e.pointerType });
+    const d = drag.current;
+    if (!d) {
+      // ชี้เมาส์ = ไฮไลต์ชิ้น (ทำเฟรมละครั้ง)
+      if (e.pointerType === "mouse" && !hoverRaf.current && (props.current.tool === "select" || props.current.tool === "direct") && !space.current) {
+        hoverRaf.current = requestAnimationFrame(() => {
+          hoverRaf.current = 0;
+          const sc = props.current.scene;
+          if (!sc) return;
+          const i = hitAt(pt.x, pt.y);
+          const t = i >= 0 ? sc.pickTarget(sc.items[i].vid, mode(), props.current.isolate) : null;
+          setCursor(t ? "item" : null);
+          if (t !== lastHover.current) { lastHover.current = t; props.current.onHover?.(t); }
+        });
+      }
+      return;
+    }
+    if (d.kind === "pinch") {
+      const ps = [...pointers.current.values()];
+      if (ps.length < 2) return;
+      const [a, b] = ps;
+      const dist = Math.hypot(a.x - b.x, a.y - b.y), mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      const f = dist / Math.max(d.d, 1);
+      const s = d.s * f;
+      setView({ s, tx: mx - (d.mx - d.tx) * f, ty: my - (d.my - d.ty) * f });
+      return;
+    }
+    if (d.kind === "pan") { setView({ ...view.current, tx: d.tx + pt.x - d.x, ty: d.ty + pt.y - d.y }); return; }
+    if (d.kind === "marquee" || d.kind === "measure") { d.cx = pt.x; d.cy = pt.y; requestUi(); return; }
+    if (d.kind === "move") {
+      let dxp = pt.x - d.x, dyp = pt.y - d.y;
+      if (!d.started) {
+        if (Math.hypot(dxp, dyp) < (e.pointerType === "touch" ? 8 : 3)) return;
+        if (!d.vids.length) { const sc = props.current.scene; const lv = props.current.selection.find((v) => sc?.node(v)?.effLocked); if (lv) props.current.onLockedHit?.(lv); drag.current = null; return; }
+        d.started = true;
+        beginMoveSnapshot(d.vids);
+      }
+      if (e.shiftKey) { // ล็อกแนว 0 / 45 / 90°
+        const ang = Math.round(Math.atan2(dyp, dxp) / (Math.PI / 4)) * (Math.PI / 4);
+        const len = Math.hypot(dxp, dyp) * Math.cos(Math.atan2(dyp, dxp) - ang);
+        dxp = Math.round(Math.cos(ang) * len); dyp = Math.round(Math.sin(ang) * len);
+      }
+      d.dx = dxp / view.current.s; d.dy = dyp / view.current.s;
+      const dc = dragCv.current;
+      if (dc) dc.style.transform = `translate(${dxp}px, ${dyp}px)`;
+      requestUi();
+    }
+  };
+
+  const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    pointers.current.delete(e.pointerId);
+    const d = drag.current;
+    if (!d) return;
+    if (d.kind === "pinch") { if (pointers.current.size < 2) drag.current = null; return; }
+    const sc = props.current.scene;
+    if (d.kind === "pan") {
+      drag.current = null; setCursor();
+      // แตะที่ว่างบนมือถือ (ไม่ได้ลาก) = เลิกเลือก
+      const pt = local(e);
+      if (e.pointerType === "touch" && Math.hypot(pt.x - d.x, pt.y - d.y) < 6 && sc && hitAt(pt.x, pt.y) < 0 && props.current.selection.length) props.current.onSelect?.([], "set");
+      return;
+    }
+    if (d.kind === "move") {
+      if (d.started) endMove(true);
+      else drag.current = null;
+      return;
+    }
+    if (d.kind === "measure") { drag.current = null; requestUi(); return; }
+    if (d.kind === "marquee") {
+      drag.current = null;
+      const w = Math.abs(d.cx - d.x), h = Math.abs(d.cy - d.y);
+      const v = view.current;
+      if (d.zoom) {
+        if (w < 5 && h < 5) zoomAt(e.altKey ? 0.5 : 2, d.x, d.y);
+        else fitBox([(Math.min(d.x, d.cx) - v.tx) / v.s, (Math.min(d.y, d.cy) - v.ty) / v.s, (Math.max(d.x, d.cx) - v.tx) / v.s, (Math.max(d.y, d.cy) - v.ty) / v.s]);
+        requestUi();
+        return;
+      }
+      if (w < 3 && h < 3) { if (!d.add) props.current.onSelect?.([], "set"); requestUi(); return; }
+      if (sc) {
+        const box: Box = [(Math.min(d.x, d.cx) - v.tx) / v.s, (Math.min(d.y, d.cy) - v.ty) / v.s, (Math.max(d.x, d.cx) - v.tx) / v.s, (Math.max(d.y, d.cy) - v.ty) / v.s];
+        props.current.onSelect?.(marqueeHits(sc, box, mode(), props.current.isolate), d.add ? "add" : "set");
+      }
+      requestUi();
+    }
+  };
+
+  const onDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const sc = props.current.scene;
+    const t = props.current.tool;
+    if (!sc) return;
+    if (t === "hand") { fit(); return; }
+    if (t === "zoom") { const { w, h } = size.current; zoomAt(s100() / view.current.s, w / 2, h / 2); return; }
+    if (t !== "select" && t !== "direct") return;
+    const pt = local(e);
+    const i = hitAt(pt.x, pt.y);
+    if (i < 0) { if (props.current.isolate) props.current.onIsolate?.(null); return; }
+    const target = sc.pickTarget(sc.items[i].vid, "group", props.current.isolate);
+    const n = sc.node(target);
+    if (n && n.children.length) props.current.onIsolate?.(n.vid);
+  };
+
+  useEffect(() => () => {
+    if (job.current) cancelAnimationFrame(job.current.raf);
+    if (settleTimer.current) clearTimeout(settleTimer.current);
+    cancelAnimationFrame(uiRaf.current); cancelAnimationFrame(hoverRaf.current); cancelAnimationFrame(zoomCb.current);
+  }, []);
+
+  return (
+    <div ref={wrap} className={`relative h-full w-full select-none overflow-hidden ${p.className ?? ""}`} style={{ touchAction: "none", overscrollBehavior: "contain" }}
+      onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
+      onPointerLeave={() => { if (!drag.current && lastHover.current) { lastHover.current = null; props.current.onHover?.(null); } }}
+      onDoubleClick={onDoubleClick} onContextMenu={(e) => e.preventDefault()}
+      role="application" aria-label="ผ้าใบ Vector Editor">
+      <canvas ref={front} className="pointer-events-none absolute left-0 top-0" style={{ transformOrigin: "0 0", willChange: "transform" }} />
+      <canvas ref={dragCv} className="pointer-events-none absolute left-0 top-0" style={{ transformOrigin: "0 0", display: "none", willChange: "transform" }} />
+      <canvas ref={ui} className="pointer-events-none absolute left-0 top-0" />
+    </div>
+  );
+});
+
+function leafVidsOf(sc: VectorScene, vid: string): string[] {
+  const out: string[] = [];
+  const n = sc.node(vid);
+  if (!n) return out;
+  for (let i = n.start; i < n.end; i++) out.push(sc.items[i].vid);
+  return out;
+}
+
+export function fmtMm(v: number): string {
+  const a = Math.abs(v);
+  return String(parseFloat(v.toFixed(a >= 100 ? 0 : a >= 10 ? 1 : 2)));
+}
+
+function pill(ctx: CanvasRenderingContext2D, text: string, cx: number, y: number, bg = SEL) {
+  ctx.font = "11px 'IBM Plex Sans Thai', system-ui, sans-serif";
+  const w = ctx.measureText(text).width + 12;
+  ctx.fillStyle = bg;
+  const x = cx - w / 2;
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(x, y, w, 18, 4); else ctx.rect(x, y, w, 18);
+  ctx.fill();
+  ctx.fillStyle = "#fff";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, x + 6, y + 9.5);
+}

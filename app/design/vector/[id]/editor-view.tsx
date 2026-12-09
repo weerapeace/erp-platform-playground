@@ -1,72 +1,120 @@
 "use client";
 /**
- * ตัวแก้ไข Vector — เซสชัน 1: เปิดไฟล์จริงในเบราว์เซอร์ (SVG · PDF หลายหน้า · AI · EPS · DXF · PNG/JPG เป็นรูปอ้างอิง)
- *   โหลดจาก Drive ทีละชิ้น → แปลงใน Web Worker (แถบความคืบหน้า) → ภาพตัวอย่าง + ต้นไม้โครงสร้าง + แจ้งเตือนภาษาคน
- *   PC: ซ้าย = โครงสร้าง (หน้า > เลเยอร์ > กลุ่ม > ชิ้น) · กลาง = ภาพ · ขวา = แจ้งเตือน/ข้อมูล/รูปฝัง/เวอร์ชัน
- *   มือถือ: ภาพด้านบน + แท็บ โครงสร้าง / แจ้งเตือน / ข้อมูล
- *   ฟอนต์หาย → เลือกฟอนต์แทน/อัปฟอนต์/เก็บเป็นเส้น (จำใน font_map) · DXF → เลือกหน่วย + ไฮไลต์เส้นไม่เชื่อม · รูปฝัง → ดาวน์โหลด/บันทึกลง Drive "ส่งออก"
- *   แปลงไม่สำเร็จ → โชว์ภาพตัวอย่างจาก Drive แทน + บอกเหตุผล · เปิดหน้า = ลง audit "vector.open"
- *   ผ้าใบแก้ไขได้ (ซูม/เลือก/วาด) = เซสชัน 2
+ * ตัวแก้ไข Vector — หน้าแก้ไขไฟล์ (หน้าตาใหม่ตามแบบที่เจ้าของเลือก 2026-12-09 · PC + มือถือ)
+ *   เซสชัน 1: เปิดไฟล์จริงในเบราว์เซอร์ (SVG · PDF หลายหน้า · AI · EPS · DXF · PNG/JPG) → แปลงใน Web Worker (แถบความคืบหน้า)
+ *   เซสชัน 2: ผ้าใบวาดเอง (ไฟล์หลายหมื่นจุดซูม/เลื่อน/เลือก/ลากลื่น) · ซ่อน/ล็อก/โชว์เดี่ยว/เปลี่ยนชื่อ/จัดลำดับในแผงเลเยอร์
+ *             · เลือกในต้นไม้ ↔ ผ้าใบ · ปุ่มลัดกลาง (lib/vector-editor/shortcuts) · Undo/Redo ทุกการแก้ (lib/vector-editor/command-history)
+ *   PC: หัว (กลับ · ชื่อ · ป้ายล็อก · เวอร์ชัน ▾ · หน้าต่าง ▾ · สถานะ · ส่งออก · อัปเวอร์ชันใหม่) · ซ้าย = แถบเครื่องมือ 52px
+ *       กลาง = ผ้าใบ (ป้ายเตือนบนกลาง · ปุ่มซูม + พื้นหลังล่างกลาง) · ขวา = แผงแบบ Illustrator (components/vector-editor/editor-dock) · ล่าง = แถบข้อมูล
+ *   มือถือ: หัว + ⋯ · ป้ายเตือน · ผ้าใบเต็ม + ปุ่มซูมลอยขวา · แผ่นล่าง (เลเยอร์ / ข้อมูล / เวอร์ชัน) · ปุ่มล่าง ส่งออก / อัปเวอร์ชันใหม่
+ *   การแก้ตอนนี้อยู่ในเครื่อง (ยังไม่บันทึกกลับ Drive — เซสชัน 5) → ขึ้น "ยังไม่บันทึก" + เตือนก่อนปิดหน้า
+ *   ตั้งค่าที่จำต่อผู้ใช้: ลำดับ/เปิด/โชว์แผง · พื้นหลังผ้าใบ · ลูกกลิ้งเมาส์ (useUserPref)
+ *   ฟอนต์หาย → เลือกฟอนต์แทน (font_map) · DXF → หน่วย + วงจุดเส้นไม่เชื่อม · แปลงไม่ได้ → ภาพตัวอย่างจาก Drive · เปิดหน้า = audit "vector.open"
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { useAuth } from "@/components/auth";
 import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
+import { Popover } from "@/components/popover";
+import { ERPModal } from "@/components/modal";
 import { BgJobsDock } from "@/components/bg-jobs-dock";
-import { ScrollTabs } from "@/components/scroll-tabs";
 import { UploadProgress } from "@/components/upload-progress";
 import { ErrorState, LoadingState } from "@/components/state-views";
+import { BoardShortcuts } from "@/components/board-kit";
+import { isTypingTarget } from "@/lib/board-kit";
 import { useMediaQuery } from "@/lib/use-media-query";
+import { useUserPref } from "@/lib/use-user-pref";
+import { usePageWantsFullFrame } from "@/lib/app-shell-bar";
 import { formatDateTime } from "@/lib/date";
 import { fmtBytes, VECTOR_KIND_LABEL, vectorKindOf, type VectorFileDetail, type VectorFontMap, type VectorVersionRow } from "@/lib/vector-editor/shared";
 import { deleteVectorFile, getVectorFile, restoreVectorFile, updateVectorFile, vectorThumbUrl } from "@/lib/vector-editor/client";
 import { missingFonts } from "@/lib/vector-editor/import";
 import type { VTreeNode } from "@/lib/vector-editor/import-svg";
+import { VectorScene, type SceneItem, type SceneNode } from "@/lib/vector-editor/scene";
+import { CommandHistory } from "@/lib/vector-editor/command-history";
+import { EDITOR_SHORTCUTS, matchShortcut, shortcutLabel } from "@/lib/vector-editor/shortcuts";
+import { boxEmpty } from "@/lib/vector-editor/geometry";
 import { VectorUploadBox } from "@/components/vector-editor/upload-box";
 import { VectorEditModal } from "@/components/vector-editor/edit-modal";
 import { VectorImage } from "@/components/vector-editor/vector-image";
 import { useVectorOpen } from "@/components/vector-editor/use-vector-open";
-import { StructureTree } from "@/components/vector-editor/structure-tree";
-import { VectorPreview } from "@/components/vector-editor/vector-preview";
+import { NODE_TYPE_TH, StructureTree } from "@/components/vector-editor/structure-tree";
+import { VectorCanvas, fmtMm, type CanvasApi, type CanvasTool, type WheelMode } from "@/components/vector-editor/vector-canvas";
+import { EditorDock, parseDockLayout, DEFAULT_DOCK, WindowMenuItems, type DockLayout, type PanelId } from "@/components/vector-editor/editor-dock";
 import { EmbeddedImages, FileSummary, ImportIssues } from "@/components/vector-editor/import-panels";
 import { MissingFontModal } from "@/components/vector-editor/missing-font-modal";
 import { DxfUnitModal } from "@/components/vector-editor/dxf-unit-modal";
 import { useBrandFonts } from "@/app/tasks/studio/use-type";
 
 const KIND_TH: Record<VectorVersionRow["kind"], string> = { original: "ต้นฉบับ", version: "เวอร์ชัน", export: "ส่งออก" };
-type MobileTab = "tree" | "issues" | "info";
-const H3 = "text-xs font-semibold uppercase tracking-wide text-slate-500";
+type Bg = "light" | "white" | "mid" | "dark" | "checker";
+const BG_LIST: { key: Bg; label: string; swatch: string }[] = [
+  { key: "light", label: "เทาอ่อน (จุด)", swatch: "#E9E8E4" },
+  { key: "white", label: "ขาว", swatch: "#FFFFFF" },
+  { key: "mid", label: "เทากลาง", swatch: "#A9A8A3" },
+  { key: "dark", label: "เข้ม", swatch: "#2F2F2E" },
+  { key: "checker", label: "ตาราง (ดูส่วนโปร่งใส)", swatch: "repeating-conic-gradient(#ddd 0 25%, #fff 0 50%) 0 0 / 8px 8px" },
+];
+const BG_STYLE: Record<Bg, React.CSSProperties> = {
+  light: { background: "radial-gradient(#D3D2CC 1px, transparent 1px) 0 0 / 18px 18px, #E9E8E4" },
+  white: { background: "#FFFFFF" },
+  mid: { background: "#A9A8A3" },
+  dark: { background: "radial-gradient(#3E3E3C 1px, transparent 1px) 0 0 / 18px 18px, #2F2F2E" },
+  checker: { background: "repeating-conic-gradient(#E4E4E1 0 25%, #FFFFFF 0 50%) 0 0 / 16px 16px" },
+};
+const parseBg = (v: unknown): Bg | null => (BG_LIST.some((b) => b.key === v) ? (v as Bg) : null);
+const parseWheel = (v: unknown): WheelMode | null => (v === "zoom" || v === "pan" ? v : null);
+const ZOOM_PRESETS = [25, 50, 100, 200, 400, 800];
+const H3 = "text-[11px] font-semibold uppercase tracking-wide text-[#8A8984]";
 
 function findByImage(n: VTreeNode, imageId: string): string | null {
   if (n.imageId === imageId) return n.vid;
   for (const c of n.children ?? []) { const v = findByImage(c, imageId); if (v) return v; }
   return null;
 }
-function findNode(n: VTreeNode, vid: string): VTreeNode | null {
-  if (n.vid === vid) return n;
-  for (const c of n.children ?? []) { const v = findNode(c, vid); if (v) return v; }
-  return null;
+function dayLabel(iso: string): string {
+  const d = new Date(iso), now = new Date();
+  const days = Math.floor((new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / 86400000);
+  if (days <= 0) return "วันนี้";
+  if (days === 1) return "เมื่อวาน";
+  if (days < 7) return `${days} วันก่อน`;
+  return d.toLocaleDateString("th-TH", { day: "numeric", month: "short" });
 }
+function versionTag(v: VectorVersionRow): string { return v.kind === "original" ? "ต้นฉบับ" : v.kind === "export" ? `ส่งออก ${v.version_no}` : `v${v.version_no}`; }
 
 export function VectorEditorView({ id }: { id: string }) {
   const { can, permsReady } = useAuth();
   const toast = useToast();
   const phone = !useMediaQuery("(min-width: 768px)");
+  usePageWantsFullFrame(true);
   const canEdit = can("vector.edit");
   const canExport = can("vector.export");
   const [file, setFile] = useState<VectorFileDetail | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [selId, setSelId] = useState<string | null>(null);
   const [editOpen, setEditOpen] = useState(false);
-  const [showUpload, setShowUpload] = useState(false);
-  const [zoom, setZoom] = useState(1);
+  const [uploadOpen, setUploadOpen] = useState(false);
   const [pageIdx, setPageIdx] = useState(0);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [mTab, setMTab] = useState<MobileTab>("tree");
   const [fontModal, setFontModal] = useState<{ focus: string | null } | null>(null);
   const [dxfModal, setDxfModal] = useState(false);
   const [showGaps, setShowGaps] = useState(true);
+  const [helpOpen, setHelpOpen] = useState(false);
   const fontsApi = useBrandFonts();
+  // ผ้าใบ
+  const [selection, setSelection] = useState<string[]>([]);
+  const [hover, setHover] = useState<string | null>(null);
+  const [tool, setTool] = useState<CanvasTool>("select");
+  const [isolate, setIsolate] = useState<string | null>(null);
+  const [zoomPct, setZoomPct] = useState(100);
+  const [rev, bump] = useReducer((x: number) => x + 1, 0);
+  const canvasApi = useRef<CanvasApi>(null);
+  // ตั้งค่าที่จำต่อผู้ใช้
+  const [layout, setLayout] = useUserPref<DockLayout>("vector_editor_layout", DEFAULT_DOCK, (r) => parseDockLayout(r));
+  const [bg, setBg] = useUserPref<Bg>("vector_editor_bg", "light", parseBg);
+  const [wheelMode, setWheelMode] = useUserPref<WheelMode>("vector_editor_wheel", "zoom", parseWheel);
+  // มือถือ
+  const [mTab, setMTab] = useState<"layers" | "info" | "versions">("layers");
+  const [sheetTall, setSheetTall] = useState(false);
 
   const load = useCallback(async (open = false) => {
     try { const d = await getVectorFile(id, open); setFile(d); setErr(null); }
@@ -77,24 +125,214 @@ export function VectorEditorView({ id }: { id: string }) {
   // เวอร์ชันที่กำลังดู: ค่าเริ่ม = ล่าสุด (เวอร์ชันใหม่สุด ถ้าไม่มี = ต้นฉบับ) · ไฟล์ส่งออกเปิดดูได้ถ้าเลือกเอง
   const versions = useMemo(() => [...(file?.versions ?? [])].sort((a, b) => (a.created_at < b.created_at ? 1 : -1)), [file]);
   const current = versions.find((v) => v.id === selId) ?? versions.find((v) => v.kind !== "export") ?? versions[0] ?? null;
+  const original = versions.find((v) => v.kind === "original") ?? null;
   const kind = current ? vectorKindOf(current.file_name) : null;
   const fileId = file?.id ?? null, curId = current?.id ?? null;
   const target = useMemo(() => (fileId && current ? { fileId, versionId: current.id, kind, size: current.size_bytes, name: current.file_name } : null), [fileId, curId]); // eslint-disable-line react-hooks/exhaustive-deps
   const { state, reopen, cancel } = useVectorOpen(target);
-  useEffect(() => { setPageIdx(0); setSelected(null); }, [curId]);
+  useEffect(() => { setPageIdx(0); }, [curId]);
 
   const doc = state.phase === "ready" ? state.doc : null;
+  const urls = state.phase === "ready" ? state.urls : null;
   const page = doc?.pages[Math.min(pageIdx, doc.pages.length - 1)] ?? null;
   const fontMap: VectorFontMap = useMemo(() => file?.font_map ?? {}, [file?.font_map]);
   const notInLibrary = useMemo(() => (doc ? missingFonts(doc.fonts, fontsApi.fonts.filter((f) => !f.deleted_at)) : []), [doc, fontsApi.fonts]);
   const unresolved = useMemo(() => new Set(notInLibrary.filter((f) => !fontMap[f.name]).map((f) => f.name)), [notInLibrary, fontMap]);
-  const selNode = page && selected ? findNode(page.tree, selected) : null;
+
+  // ── ฉาก + ประวัติ Undo (ต่อหน้า) ──
+  const scene = useMemo(() => {
+    if (!page) return null;
+    try { return new VectorScene(page.svg, page.tree, { width: page.width, height: page.height, mmPerUnit: page.mmPerUnit, resolveImage: (iid) => urls?.get(iid) }); }
+    catch (e) { console.error("vector scene", e); return null; }
+  }, [page, urls]);
+  const history = useMemo(() => new CommandHistory(), [scene]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [, histTick] = useReducer((x: number) => x + 1, 0);
+  useEffect(() => history.subscribe(histTick), [history]);
+  useEffect(() => { if (scene) scene.onImageLoad = bump; setSelection([]); setIsolate(null); setHover(null); }, [scene]);
+  const dirty = history.canUndo;
+
+  // เตือนก่อนปิดหน้า ถ้ามีการแก้ที่ยังไม่บันทึก
+  useEffect(() => {
+    if (!dirty) return;
+    const h = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
+    window.addEventListener("beforeunload", h);
+    return () => window.removeEventListener("beforeunload", h);
+  }, [dirty]);
+
+  const refresh = useCallback(() => { scene?.rebuild(); bump(); }, [scene]);
+  const flagLabel = (flag: "hidden" | "locked", on: boolean, n: number) => `${flag === "hidden" ? (on ? "ซ่อน" : "แสดง") : on ? "ล็อก" : "ปลดล็อก"}${n > 1 ? ` ${n.toLocaleString()} ชิ้น` : ""}`;
+
+  const setFlags = useCallback((vids: string[], flag: "hidden" | "locked", on: boolean, label?: string) => {
+    if (!scene) return;
+    const list = vids.filter((v) => { const n = scene.node(v); return n && n !== scene.root && (flag === "hidden" ? n.hidden : n.locked) !== on; });
+    if (!list.length) return;
+    const prev = list.map((v) => [v, !on] as const);
+    history.run({
+      label: label ?? flagLabel(flag, on, list.length),
+      do: () => { list.forEach((v) => scene.setFlag(v, flag, on)); refresh(); },
+      undo: () => { prev.forEach(([v, was]) => scene.setFlag(v, flag, was)); refresh(); },
+    });
+    if (on) setSelection((s) => s.filter((v) => !list.some((x) => x === v || scene.isAncestor(x, v))));
+  }, [scene, history, refresh]);
+
+  /** Alt+คลิกตา/กุญแจ = ชิ้นนี้เท่านั้น (พี่น้องที่เหลือซ่อน/ล็อก) · ทำซ้ำ = คืนทั้งหมด */
+  const solo = useCallback((vid: string, flag: "hidden" | "locked") => {
+    if (!scene) return;
+    const n = scene.node(vid);
+    if (!n?.parent) return;
+    const sibs = n.parent.children.filter((c) => c !== n);
+    const isSolo = sibs.length > 0 && sibs.every((c) => (flag === "hidden" ? c.hidden : c.locked)) && !(flag === "hidden" ? n.hidden : n.locked);
+    const before = [n, ...sibs].map((c) => [c.vid, flag === "hidden" ? c.hidden : c.locked] as const);
+    const after = isSolo ? sibs.map((c) => [c.vid, false] as const) : [[n.vid, false] as const, ...sibs.map((c) => [c.vid, true] as const)];
+    history.run({
+      label: isSolo ? (flag === "hidden" ? "แสดงทุกชิ้นกลับ" : "ปลดล็อกทุกชิ้นกลับ") : flag === "hidden" ? `แสดงเฉพาะ "${n.name}"` : `ล็อกทุกชิ้นยกเว้น "${n.name}"`,
+      do: () => { after.forEach(([v, on]) => scene.setFlag(v, flag, on)); refresh(); },
+      undo: () => { before.forEach(([v, on]) => scene.setFlag(v, flag, on)); refresh(); },
+    });
+    if (flag === "hidden" && !isSolo) setSelection((s) => s.filter((v) => v === vid || scene.isAncestor(vid, v)));
+  }, [scene, history, refresh]);
+
+  const rename = useCallback((vid: string, name: string) => {
+    if (!scene) return;
+    const n = scene.node(vid);
+    if (!n) return;
+    const next = scene.uniqueName(name, vid), prev = n.name;
+    if (next === prev) return;
+    history.run({ label: `เปลี่ยนชื่อเป็น "${next}"`, do: () => { scene.rename(vid, next); bump(); }, undo: () => { scene.rename(vid, prev); bump(); } });
+    if (next !== name) toast.info(`มีชื่อนี้แล้ว — ตั้งเป็น "${next}"`);
+  }, [scene, history, toast]);
+
+  const reorder = useCallback((vid: string, targetVid: string, where: "before" | "after" | "inside") => {
+    if (!scene) return;
+    const pos = scene.positionOf(vid);
+    if (!pos) return;
+    const n = scene.node(vid), t = scene.node(targetVid);
+    if (!scene.move(vid, targetVid, where)) return;
+    refresh();
+    history.record({
+      label: where === "inside" ? `ย้าย "${n?.name}" เข้า "${t?.name}"` : `จัดลำดับ "${n?.name}"`,
+      do: () => { scene.move(vid, targetVid, where); refresh(); },
+      undo: () => { scene.restorePosition(vid, pos); refresh(); },
+    });
+  }, [scene, history, refresh]);
+
+  const translate = useCallback((vids: string[], dx: number, dy: number, mergeKey?: string) => {
+    if (!scene || (!dx && !dy) || !vids.length) return;
+    history.run({
+      label: vids.length > 1 ? `ย้าย ${vids.length} ชิ้น` : `ย้าย "${scene.node(vids[0])?.name ?? "ชิ้น"}"`,
+      mergeKey,
+      do: () => { vids.forEach((v) => scene.translate(v, dx, dy)); refresh(); },
+      undo: () => { vids.forEach((v) => scene.translate(v, -dx, -dy)); refresh(); },
+    });
+  }, [scene, history, refresh]);
+
+  const allWith = useCallback((flag: "hidden" | "locked") => {
+    const out: string[] = [];
+    if (!scene) return out;
+    const walk = (n: SceneNode) => { if (n !== scene.root && (flag === "hidden" ? n.hidden : n.locked)) out.push(n.vid); n.children.forEach(walk); };
+    walk(scene.root);
+    return out;
+  }, [scene]);
+
+  const onLockedHit = useCallback((vid: string) => {
+    if (!scene) return;
+    let n = scene.node(vid);
+    while (n && !n.locked) n = n.parent;
+    const lockedVid = n?.vid ?? vid;
+    toast.action(`"${n?.name ?? "ชิ้นนี้"}" ถูกล็อกอยู่`, "ปลดล็อก", () => setFlags([lockedVid], "locked", false), { variant: "info" });
+  }, [scene, toast, setFlags]);
+
+  const undo = useCallback(() => { const c = history.undo(); if (c) toast.info(`ย้อนกลับ: ${c.label}`); }, [history, toast]);
+  const redo = useCallback(() => { const c = history.redo(); if (c) toast.info(`ทำซ้ำ: ${c.label}`); }, [history, toast]);
+
+  const selectAll = useCallback(() => {
+    if (!scene) return;
+    const base = isolate ? scene.node(isolate) : null;
+    const out: string[] = [];
+    const take = (n: SceneNode) => { if (!n.effHidden && !n.effLocked) out.push(n.vid); };
+    if (base) base.children.forEach(take);
+    else for (const l of scene.root.children) { if (l.type === "layer") l.children.forEach(take); else take(l); }
+    setSelection(out);
+  }, [scene, isolate]);
+
+  const togglePanel = useCallback((pid: PanelId) => {
+    const vis = layout.shown[pid] && !layout.icons;
+    setLayout({ ...layout, icons: false, shown: { ...layout.shown, [pid]: !vis }, open: { ...layout.open, [pid]: true } });
+  }, [layout, setLayout]);
+
+  // ── ปุ่มลัด (ทะเบียนกลาง lib/vector-editor/shortcuts · แป้นไทยใช้ได้) ──
+  const keyCtx = useRef({ selection, scene, isolate, tool });
+  keyCtx.current = { selection, scene, isolate, tool };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || isTypingTarget(e.target as HTMLElement | null)) return;
+      if (document.querySelector("[role=dialog][aria-modal=true]")) return;
+      const { selection: sel, scene: sc, isolate: iso } = keyCtx.current;
+      if (e.key === "F7") { e.preventDefault(); togglePanel("layers"); return; }
+      if (e.key === "F3" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); togglePanel("props"); return; }
+      if (e.key.startsWith("Arrow") && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key] ?? [0, 0];
+        if (sel.length && sc && canEdit) {
+          const step = (e.shiftKey ? 10 : 1) / sc.mmPerUnit;
+          translate(sel, dir[0] * step, dir[1] * step, `nudge:${sel.join(",")}`);
+        } else canvasApi.current?.panBy(-dir[0] * (e.shiftKey ? 200 : 40), -dir[1] * (e.shiftKey ? 200 : 40));
+        return;
+      }
+      const id = matchShortcut(e);
+      if (!id) return;
+      e.preventDefault();
+      switch (id) {
+        case "tool.select": setTool("select"); break;
+        case "tool.direct": setTool("direct"); break;
+        case "tool.hand": setTool("hand"); break;
+        case "tool.zoom": setTool("zoom"); break;
+        case "tool.measure": setTool("measure"); break;
+        case "edit.undo": undo(); break;
+        case "edit.redo": redo(); break;
+        case "edit.selectAll": selectAll(); break;
+        case "edit.deselect": if (sel.length) setSelection([]); else if (iso) setIsolate(null); break;
+        case "obj.lock": if (canEdit) setFlags(sel, "locked", true); break;
+        case "obj.unlockAll": if (canEdit) setFlags(allWith("locked"), "locked", false, "ปลดล็อกทั้งหมด"); break;
+        case "obj.hide": if (canEdit) setFlags(sel, "hidden", true); break;
+        case "obj.showAll": if (canEdit) setFlags(allWith("hidden"), "hidden", false, "แสดงทั้งหมด"); break;
+        case "view.fit": canvasApi.current?.fit(); break;
+        case "view.actual": canvasApi.current?.actual(); break;
+        case "view.zoomIn": canvasApi.current?.zoomBy(1.25); break;
+        case "view.zoomOut": canvasApi.current?.zoomBy(1 / 1.25); break;
+        case "view.fitSelection": if (sc && sel.length) { const b = sc.boxOfMany(sel); if (!boxEmpty(b)) canvasApi.current?.fitBox(b); } break;
+        case "help.shortcuts": setHelpOpen((o) => !o); break;
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [undo, redo, selectAll, setFlags, allWith, translate, togglePanel, canEdit]);
+
+  // ── ค่าที่คำนวณ ──
+  const selBox = scene && selection.length ? scene.boxOfMany(selection) : null;
+  const selNode = scene && selection.length === 1 ? scene.node(selection[0]) : null;
+  const markers = useMemo(() => {
+    if (!showGaps || !scene || !doc?.dxf?.gapPoints?.length) return null;
+    const mm = scene.mmPerUnit, [ox, oy] = scene.page;
+    return doc.dxf.gapPoints.map((g) => ({ x: ox + g.x / mm, y: oy + g.y / mm }));
+  }, [showGaps, scene, doc]);
+  const issueList = doc?.issues.filter((i) => i.level !== "info") ?? [];
+  const issueCount = issueList.length + (unresolved.size ? 1 : 0);
+  const pageMm = scene ? { w: (scene.page[2] - scene.page[0]) * scene.mmPerUnit, h: (scene.page[3] - scene.page[1]) * scene.mmPerUnit } : null;
+  const shortcutRows = useMemo(() => EDITOR_SHORTCUTS.map((s) => ({ keys: shortcutLabel(s.id), label: s.label })).concat([
+    { keys: "ลูกศร", label: "ขยับชิ้นที่เลือก 1 มม. (Shift = 10 มม.) · ไม่ได้เลือก = เลื่อนภาพ" },
+    { keys: "Alt + คลิก", label: "เลือกชิ้นที่ถูกบังอยู่ข้างหลัง" },
+    { keys: "ดับเบิลคลิก", label: "เข้าไปแก้ในกลุ่ม (Esc = ออก)" },
+    { keys: "F7", label: "เปิด/ปิดแผงเลเยอร์" },
+    { keys: "Ctrl + F3", label: "เปิด/ปิดแผงคุณสมบัติ" },
+  ]), []);
 
   if (!permsReady) return <LoadingState />;
   if (!can("vector.view")) return <ErrorState title="คุณไม่มีสิทธิ์เปิด Vector Editor" />;
   if (err) return <div className="p-6"><ErrorState title="เปิดไฟล์ไม่สำเร็จ" hint={err} onRetry={() => void load()} /></div>;
   if (!file) return <LoadingState label="กำลังเปิดไฟล์…" />;
 
+  const backHref = file.so_order_id ? `/design/vector?so=${file.so_order_id}` : "/design/vector";
   const trash = async () => {
     try {
       await deleteVectorFile(file.id);
@@ -102,221 +340,450 @@ export function VectorEditorView({ id }: { id: string }) {
       void load();
     } catch (e) { toast.error((e as Error).message); }
   };
+  const restore = () => void restoreVectorFile(file.id).then(() => load()).catch((e) => toast.error((e as Error).message));
   const saveFontMap = async (next: VectorFontMap) => { const d = await updateVectorFile(file.id, { font_map: next }); setFile(d); };
   const applyDxf = (unitMm: number, gapTolMm: number) => { void reopen({ dxfUnitMm: unitMm, gapTolMm }); };
+  const pickVersion = (vid: string) => {
+    if (dirty && !window.confirm("มีการแก้ที่ยังไม่บันทึก — เปลี่ยนเวอร์ชันแล้วการแก้จะหาย ต้องการเปลี่ยนไหม?")) return;
+    setSelId(vid);
+  };
+  const pickPage = (i: number) => {
+    if (i === pageIdx) return;
+    if (dirty && !window.confirm("มีการแก้ที่ยังไม่บันทึกในหน้านี้ — เปลี่ยนหน้าแล้วการแก้จะหาย ต้องการเปลี่ยนไหม?")) return;
+    setPageIdx(i);
+  };
+  const lockedOriginal = !!(current?.kind === "original" ? current.locked : original?.locked);
 
-  // ── ส่วนประกอบ ──
-  const canvas = (
-    <div className="relative min-h-[260px] flex-1 overflow-auto bg-slate-100">
-      <div className="flex min-h-full min-w-full items-start justify-center p-4 md:items-center md:p-6">
-        {!current ? <div className="text-sm text-slate-500">ยังไม่มีไฟล์ในงานนี้</div>
-          : state.phase === "download" || state.phase === "convert" || state.phase === "idle" ? (
-            <div className="w-full max-w-md space-y-2 pt-6">
-              <UploadProgress label={state.phase === "download" ? "กำลังโหลดไฟล์จาก Drive" : state.phase === "convert" ? state.step : "เตรียมเปิดไฟล์"}
-                name={current.file_name} size={current.size_bytes ?? undefined} pct={state.phase === "idle" ? 0 : state.pct} onCancel={cancel} />
-              <p className="text-center text-[12px] text-slate-500">แปลงในเครื่องนี้ ไม่ส่งไฟล์ไปที่อื่น · ไฟล์ใหญ่/EPS ครั้งแรกอาจนานหน่อย</p>
-            </div>
-          ) : state.phase === "error" ? (
-            <div className="w-full max-w-lg space-y-3">
-              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-900">
-                <div className="font-medium"><Icon name="alert-triangle" /> เปิดไฟล์แบบอ่านโครงสร้างไม่ได้</div>
-                <div className="mt-0.5">{state.message}</div>
-                <button type="button" className="mt-1 text-[12px] underline" onClick={() => void reopen()}>ลองใหม่</button>
-              </div>
-              <div className="bg-white shadow-md">
-                <VectorImage key={current.id} eager alt={current.file_name} className="block w-full" srcs={[vectorThumbUrl(file.id, 1600, current.id)]}
-                  fallback={<div className="p-8 text-sm text-slate-500">ยังไม่มีภาพตัวอย่างจาก Drive — ลองรีเฟรชอีกครู่ หรือเปิดใน Drive</div>} />
-              </div>
-              <p className="text-center text-[12px] text-slate-500">ด้านบนคือภาพตัวอย่างจาก Google Drive (ดูอย่างเดียว)</p>
-            </div>
-          ) : page ? (
-            <VectorPreview page={page} urls={state.urls} selected={selected} zoom={zoom} gapPoints={doc?.dxf?.gapPoints} showGaps={showGaps} />
-          ) : null}
+  // ── ชิ้นส่วนเนื้อหา ──
+  const loadingView = !current ? <div className="text-sm text-[#6B6B66]">ยังไม่มีไฟล์ในงานนี้</div>
+    : state.phase === "download" || state.phase === "convert" || state.phase === "idle" ? (
+      <div className="w-full max-w-md space-y-2 px-4">
+        <UploadProgress label={state.phase === "download" ? "กำลังโหลดไฟล์จาก Drive" : state.phase === "convert" ? state.step : "เตรียมเปิดไฟล์"}
+          name={current.file_name} size={current.size_bytes ?? undefined} pct={state.phase === "idle" ? 0 : state.pct} onCancel={cancel} />
+        <p className="text-center text-[12px] text-[#6B6B66]">แปลงในเครื่องนี้ ไม่ส่งไฟล์ไปที่อื่น · ไฟล์ใหญ่/EPS ครั้งแรกอาจนานหน่อย</p>
       </div>
-      {selNode && (
-        <div className="absolute bottom-2 left-2 right-2 flex items-center gap-2 rounded-md bg-white/95 px-3 py-1.5 text-[12px] text-slate-700 shadow md:right-auto">
-          <span className="truncate font-medium">{selNode.name}</span>
-          {selNode.spot && <span className="text-slate-500">สี {selNode.spot}</span>}
-          {selNode.font && <span className="text-slate-500">ฟอนต์ {selNode.font}</span>}
-          {selNode.nodes ? <span className="text-slate-500">{selNode.nodes} จุด</span> : null}
-          <button type="button" className="ml-1 text-slate-400 hover:text-slate-700" onClick={() => setSelected(null)} aria-label="เลิกเลือก"><Icon name="x" /></button>
+    ) : state.phase === "error" || (page && !scene) ? (
+      <div className="w-full max-w-lg space-y-3 overflow-y-auto p-4">
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-900">
+          <div className="font-medium"><Icon name="alert-triangle" /> เปิดไฟล์แบบอ่านโครงสร้างไม่ได้</div>
+          <div className="mt-0.5">{state.phase === "error" ? state.message : "วาดไฟล์นี้บนผ้าใบไม่สำเร็จ"}</div>
+          <button type="button" className="mt-1 text-[12px] underline" onClick={() => void reopen()}>ลองใหม่</button>
         </div>
-      )}
-    </div>
-  );
-
-  const treePanel = page ? (
-    <StructureTree root={page.tree} selected={selected} onSelect={setSelected} missingFonts={unresolved} onFixFont={(f) => setFontModal({ focus: f })} />
-  ) : <p className="px-3 py-4 text-[12px] text-slate-500">{state.phase === "error" ? "ไม่มีโครงสร้าง (เปิดได้แค่ภาพตัวอย่าง)" : "กำลังอ่านโครงสร้าง…"}</p>;
+        <div className="bg-white shadow-md">
+          <VectorImage key={current.id} eager alt={current.file_name} className="block w-full" srcs={[vectorThumbUrl(file.id, 1600, current.id)]}
+            fallback={<div className="p-8 text-sm text-slate-500">ยังไม่มีภาพตัวอย่างจาก Drive — ลองรีเฟรชอีกครู่ หรือเปิดใน Drive</div>} />
+        </div>
+        <p className="text-center text-[12px] text-[#6B6B66]">ด้านบนคือภาพตัวอย่างจาก Google Drive (ดูอย่างเดียว)</p>
+      </div>
+    ) : null;
 
   const issuesPanel = doc ? (
     <ImportIssues doc={doc} missingFontCount={unresolved.size} resolvedFontCount={notInLibrary.length - unresolved.size}
       actions={{ onFixFonts: notInLibrary.length ? () => setFontModal({ focus: null }) : undefined, onDxfSettings: doc.dxf ? () => setDxfModal(true) : undefined, showGaps, onToggleGaps: () => setShowGaps((v) => !v) }} />
   ) : null;
 
-  const infoPanel = (
-    <div className="space-y-4">
-      {doc && (
-        <section>
-          <h3 className={`mb-1 ${H3}`}>ในไฟล์</h3>
-          <FileSummary doc={doc} pageIndex={pageIdx} />
-          {doc.dxf && <button type="button" className="mt-1 text-[12px] text-blue-600 hover:underline" onClick={() => setDxfModal(true)}><Icon name="ruler" /> หน่วย/ระยะเชื่อมเส้น DXF</button>}
-        </section>
-      )}
-      {doc && doc.images.length > 0 && state.phase === "ready" && (
-        <section>
-          <h3 className={`mb-1 ${H3}`}>รูปที่ฝังในไฟล์ ({doc.images.length})</h3>
-          <EmbeddedImages images={doc.images} urls={state.urls} fileId={file.id} fileName={file.name} canSave={canEdit && !file.deleted_at}
-            selectedImageId={selNode?.imageId ?? null}
-            onSelect={(imgId) => {
-              const pi = doc.pages.findIndex((p) => findByImage(p.tree, imgId));
-              if (pi >= 0) { setPageIdx(pi); setSelected(findByImage(doc.pages[pi].tree, imgId)); }
-            }} />
-        </section>
-      )}
-      <section>
-        <h3 className={`mb-1 ${H3}`}>ข้อมูลงาน</h3>
-        <dl className="grid grid-cols-[88px_1fr] gap-x-2 gap-y-1 text-sm">
-          <dt className="text-slate-500">ชนิด</dt><dd>{VECTOR_KIND_LABEL[file.file_kind]}</dd>
-          <dt className="text-slate-500">ใบสั่งขาย</dt><dd>{file.order_no ?? "—"}</dd>
-          <dt className="text-slate-500">ลูกค้า</dt><dd>{file.customer_name ?? "—"}</dd>
-          <dt className="text-slate-500">แบรนด์</dt><dd>{file.brand_name ?? "—"}</dd>
-          <dt className="text-slate-500">Design sheet</dt><dd>{file.design_sheet_code ? `${file.design_sheet_code} · ${file.design_sheet_name ?? ""}` : "—"}</dd>
-          <dt className="text-slate-500">SKU</dt><dd>{file.sku_code ?? "—"}</dd>
-          <dt className="text-slate-500">แท็ก</dt>
-          <dd className="flex flex-wrap gap-1">{file.tags?.length ? file.tags.map((t) => <span key={t} className="rounded bg-slate-100 px-1.5 text-xs">{t}</span>) : "—"}</dd>
-          {file.note && <><dt className="text-slate-500">โน้ต</dt><dd className="whitespace-pre-wrap">{file.note}</dd></>}
-        </dl>
-      </section>
-      <section>
-        <div className="mb-1 flex items-center gap-2">
-          <h3 className={H3}>เวอร์ชัน ({versions.length})</h3>
-          {canExport && file.drive_folder_url && (
-            <a href={file.drive_folder_url} target="_blank" rel="noreferrer" className="ml-auto inline-flex items-center gap-1 text-xs text-indigo-600 hover:underline">
-              <Icon value="i:folder" /> โฟลเดอร์ Drive
-            </a>
-          )}
+  const warningPill = (() => {
+    if (file.deleted_at) return (
+      <Pill tone="danger" text="ไฟล์นี้อยู่ในถังขยะ" action={canEdit ? { label: "กู้คืน", onClick: restore } : undefined} />
+    );
+    if (!issueCount || !doc) return null;
+    const first = unresolved.size ? `ฟอนต์หาย ${unresolved.size} ตัว — ข้อความอาจไม่ตรงต้นฉบับ` : issueList[0]?.title ?? "";
+    return (
+      <Popover align="left" panelClassName="w-[340px] p-3" trigger={(toggle) => (
+        <Pill tone="warn" text={issueCount > 1 ? `${first} · อีก ${issueCount - 1} เรื่อง` : first} onClick={toggle}
+          action={unresolved.size ? { label: "แก้ไข", onClick: () => setFontModal({ focus: null }) } : { label: "ดู", onClick: toggle }} />
+      )}>
+        {() => <div className="text-[13px]"><div className={`mb-1.5 ${H3}`}>แจ้งเตือนในไฟล์</div>{issuesPanel}</div>}
+      </Popover>
+    );
+  })();
+
+  const canvasEl = (
+    <div className="relative min-h-0 flex-1 overflow-hidden overscroll-none" style={BG_STYLE[bg]}>
+      {scene ? (
+        <VectorCanvas ref={canvasApi} scene={scene} rev={rev} selection={selection} hover={hover} tool={tool} isolate={isolate} wheelMode={wheelMode}
+          darkBg={bg === "dark" || bg === "mid"} phone={phone} pageLabel={page?.name || `อาร์ตบอร์ด ${pageIdx + 1}`} markers={markers}
+          onSelect={(vids, mode) => setSelection((s) => mode === "set" ? vids : mode === "add" ? [...new Set([...s, ...vids])] : vids.reduce((acc, v) => (acc.includes(v) ? acc.filter((x) => x !== v) : [...acc, v]), s))}
+          onHover={setHover}
+          onMoveCommit={canEdit ? (vids, dx, dy) => translate(vids, dx, dy) : undefined}
+          onLockedHit={onLockedHit}
+          onIsolate={setIsolate}
+          onZoomChange={setZoomPct}
+          className="absolute inset-0" />
+      ) : <div className="absolute inset-0 flex items-center justify-center">{loadingView}</div>}
+      {warningPill && <div className="pointer-events-none absolute inset-x-0 top-3 z-10 flex justify-center px-3"><div className="pointer-events-auto max-w-full">{warningPill}</div></div>}
+      {isolate && scene && (
+        <div className="absolute left-3 top-3 z-10 flex items-center gap-2 rounded-full border border-[#C9D5F5] bg-white/95 px-3 py-1 text-[12px] shadow-sm">
+          <Icon name="folder" /> กำลังแก้ในกลุ่ม “{scene.node(isolate)?.name}”
+          <button type="button" className="text-[#2B55C8] hover:underline" onClick={() => setIsolate(null)}>ออก (Esc)</button>
         </div>
-        <ul className="space-y-1">
-          {versions.map((v) => (
-            <li key={v.id}>
-              <button type="button" onClick={() => setSelId(v.id)}
-                className={`w-full rounded-md border px-2 py-1.5 text-left text-sm ${current?.id === v.id ? "border-blue-400 bg-blue-50" : "border-slate-200 hover:bg-slate-50"}`}>
-                <div className="flex items-center gap-1.5">
-                  <span className="font-medium">{KIND_TH[v.kind]}{v.kind !== "original" ? ` ${v.version_no}` : ""}</span>
-                  {v.locked && <span className="rounded bg-slate-800 px-1 text-[10px] text-white" title="ล็อกใน Drive — แก้ทับไม่ได้">ล็อก</span>}
-                  <span className="ml-auto text-xs text-slate-500">{fmtBytes(v.size_bytes)}</span>
-                </div>
-                <div className="truncate text-xs text-slate-500">{v.kind === "export" ? `${v.file_name} · ` : ""}{formatDateTime(v.created_at)}{v.created_by_name ? ` · ${v.created_by_name}` : ""}</div>
-              </button>
-              {canExport && v.drive_url && current?.id === v.id && (
-                <a href={v.drive_url} target="_blank" rel="noreferrer" className="mt-0.5 inline-flex items-center gap-1 px-2 text-xs text-indigo-600 hover:underline">
-                  <Icon value="i:external-link" /> เปิดไฟล์นี้ใน Drive
-                </a>
-              )}
-            </li>
+      )}
+      {scene && !phone && (
+        <div className="absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1 rounded-full border border-[#E6E5E1] bg-white/95 px-1.5 py-1 text-[12px] text-[#1C1C1B] shadow-sm">
+          <RoundBtn label={`ซูมออก (${shortcutLabel("view.zoomOut")})`} onClick={() => canvasApi.current?.zoomBy(1 / 1.25)}><Icon name="minus" /></RoundBtn>
+          <Popover align="left" panelClassName="w-56 py-1" trigger={(toggle) => (
+            <button type="button" onClick={toggle} className="h-7 min-w-[52px] rounded-full px-1.5 tabular-nums hover:bg-[#F6F6F4]" title="เลือกระดับซูม">{zoomPct >= 10 ? Math.round(zoomPct) : zoomPct.toFixed(1)}%</button>
+          )}>
+            {(close) => (
+              <div className="text-[13px]">
+                {ZOOM_PRESETS.map((z) => <MenuRow key={z} onClick={() => { canvasApi.current?.zoomToPct(z); close(); }} hint={z === 100 ? shortcutLabel("view.actual") : undefined}>{z}%</MenuRow>)}
+                <MenuRow onClick={() => { canvasApi.current?.fit(); close(); }} hint={shortcutLabel("view.fit")}>พอดีจอ</MenuRow>
+                <MenuRow disabled={!selBox} onClick={() => { if (selBox) canvasApi.current?.fitBox(selBox); close(); }} hint={shortcutLabel("view.fitSelection")}>ซูมไปที่ชิ้นที่เลือก</MenuRow>
+                <div className="my-1 border-t border-[#EEEDE9]" />
+                <div className={`px-3 py-1 ${H3}`}>ลูกกลิ้งเมาส์</div>
+                <MenuRow checked={wheelMode === "zoom"} onClick={() => setWheelMode("zoom")}>ซูม (แบบ Illustrator)</MenuRow>
+                <MenuRow checked={wheelMode === "pan"} onClick={() => setWheelMode("pan")}>เลื่อนภาพ (Ctrl+ลูกกลิ้ง = ซูม)</MenuRow>
+              </div>
+            )}
+          </Popover>
+          <RoundBtn label={`ซูมเข้า (${shortcutLabel("view.zoomIn")})`} onClick={() => canvasApi.current?.zoomBy(1.25)}><Icon name="plus" /></RoundBtn>
+          <button type="button" className="h-7 rounded-full px-2.5 hover:bg-[#F6F6F4]" onClick={() => canvasApi.current?.fit()} title={`พอดีจอ (${shortcutLabel("view.fit")})`}>พอดีจอ</button>
+          <span className="mx-1 h-4 w-px bg-[#E6E5E1]" />
+          <span className="pl-1 text-[11px] text-[#8A8984]">พื้นหลัง</span>
+          {BG_LIST.map((b) => (
+            <button key={b.key} type="button" title={b.label} aria-label={`พื้นหลัง${b.label}`} aria-pressed={bg === b.key} onClick={() => setBg(b.key)}
+              className={`h-5 w-5 rounded-full border ${bg === b.key ? "ring-2 ring-[#2B55C8] ring-offset-1" : "border-[#CFCEC8]"}`} style={{ background: b.swatch }} />
           ))}
-        </ul>
-      </section>
-      {canEdit && !file.deleted_at && (
-        <section>
-          <button type="button" onClick={() => setShowUpload((s) => !s)} className="inline-flex items-center gap-1 rounded-md border border-slate-300 px-2.5 py-1 text-sm hover:bg-slate-50">
-            <Icon value="i:upload" /> อัปเวอร์ชันใหม่
-          </button>
-          {showUpload && (
-            <div className="mt-2">
-              <VectorUploadBox target={{ kind: "version", fileId: file.id }} multiple={false} hint="ไฟล์เดียว · ต้นฉบับเดิมยังอยู่ครบ"
-                onUploaded={() => { setShowUpload(false); setSelId(null); void load(); toast.success("เพิ่มเวอร์ชันใหม่แล้ว"); }} />
-            </div>
-          )}
-        </section>
+        </div>
       )}
-      <section className="border-t border-slate-100 pt-3 text-[12px]">
-        <a href="/design/vector/fonts" className="inline-flex items-center gap-1 text-indigo-600 hover:underline"><Icon name="typography" /> คลังฟอนต์ (สลัก/ปัก/พิมพ์)</a>
-      </section>
-      {canEdit && !file.deleted_at && (
-        <section className="border-t border-slate-100 pt-3">
-          <button type="button" onClick={() => void trash()} className="inline-flex items-center gap-1 text-sm text-red-600 hover:underline"><Icon value="i:trash" /> ย้ายไปถังขยะ</button>
-        </section>
-      )}
-      {file.deleted_at && canEdit && (
-        <button type="button" onClick={() => void restoreVectorFile(file.id).then(() => load()).catch((e) => toast.error((e as Error).message))}
-          className="inline-flex items-center gap-1 rounded-md border border-slate-300 px-2.5 py-1 text-sm"><Icon value="i:arrow-back-up" /> กู้คืนจากถังขยะ</button>
+      {scene && phone && (
+        <div className="absolute right-3 top-14 z-10 flex flex-col gap-1.5">
+          <RoundBtn big label="ซูมเข้า" onClick={() => canvasApi.current?.zoomBy(1.25)}><Icon name="plus" /></RoundBtn>
+          <RoundBtn big label="ซูมออก" onClick={() => canvasApi.current?.zoomBy(1 / 1.25)}><Icon name="minus" /></RoundBtn>
+          <button type="button" onClick={() => canvasApi.current?.fit()} className="h-10 w-10 rounded-full border border-[#E6E5E1] bg-white text-[11px] shadow-sm">พอดี</button>
+        </div>
       )}
     </div>
   );
 
-  const issueCount = (doc?.issues.filter((i) => i.level !== "info").length ?? 0) + (unresolved.size ? 1 : 0);
+  const layersPanel = scene ? (
+    <StructureTree scene={scene} rev={rev} selection={selection} hover={hover} phone={phone} missingFonts={unresolved} readOnly={!canEdit}
+      onFixFont={(f) => setFontModal({ focus: f })}
+      onSelect={(vids, mode) => setSelection((s) => (mode === "set" ? vids : vids.reduce((acc, v) => (acc.includes(v) ? acc.filter((x) => x !== v) : [...acc, v]), s)))}
+      onHover={setHover}
+      onSetFlag={(vids, flag, on) => setFlags(vids, flag, on)}
+      onSolo={solo} onRename={rename} onMove={reorder} />
+  ) : <p className="px-3 py-4 text-[12px] text-[#8A8984]">{state.phase === "error" ? "ไม่มีโครงสร้าง (เปิดได้แค่ภาพตัวอย่าง)" : "กำลังอ่านโครงสร้าง…"}</p>;
+
+  const propsPanel = (
+    <div className="px-3 text-[12px]">
+      {!scene || !selection.length || !selBox || boxEmpty(selBox) ? (
+        <p className="py-1 text-[#8A8984]">{scene ? "คลิกชิ้นบนผ้าใบหรือในแผงเลเยอร์เพื่อดูค่า" : "รอเปิดไฟล์…"}</p>
+      ) : (
+        <>
+          <div className="mb-2 flex items-center gap-2">
+            <span className="min-w-0 flex-1 truncate font-medium text-[#1C1C1B]">{selNode ? selNode.name : `เลือก ${selection.length.toLocaleString()} ชิ้น`}</span>
+            {selNode && <span className="shrink-0 text-[#8A8984]">{NODE_TYPE_TH[selNode.type]}</span>}
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            {([["X", (selBox[0] - scene.page[0]) * scene.mmPerUnit], ["Y", (selBox[1] - scene.page[1]) * scene.mmPerUnit], ["W", (selBox[2] - selBox[0]) * scene.mmPerUnit], ["H", (selBox[3] - selBox[1]) * scene.mmPerUnit]] as const).map(([k, v]) => (
+              <div key={k} className="flex h-7 items-center gap-1.5 rounded-md border border-[#E6E5E1] bg-[#FAFAF8] px-2">
+                <span className="w-3 text-[#8A8984]">{k}</span><span className="flex-1 text-right tabular-nums">{fmtMm(v)}</span><span className="text-[#A8A7A1]">มม.</span>
+              </div>
+            ))}
+          </div>
+          {selNode && (() => {
+            const it = selNode.end > selNode.start ? scene.items[selNode.start] : null;
+            const col = (p: SceneItem["fill"]) => (p && p.kind === "color" ? p.v : p ? "ไล่สี" : null);
+            const fill = it ? col(it.fill) : null, stroke = it ? col(it.stroke) : null;
+            return (
+              <div className="mt-2 grid grid-cols-2 gap-1.5">
+                {([["พื้น", fill], ["เส้น", stroke]] as const).map(([k, c]) => (
+                  <div key={k} className="flex h-7 items-center gap-1.5 rounded-md border border-[#E6E5E1] px-2">
+                    <span className="h-4 w-4 shrink-0 rounded border border-[#CFCEC8]" style={{ background: c && c !== "ไล่สี" ? c : c ? "linear-gradient(90deg,#999,#eee)" : "repeating-linear-gradient(45deg,#fff 0 3px,#e5e5e5 3px 6px)" }} />
+                    <span className="text-[#8A8984]">{k}</span><span className="ml-auto truncate text-[11px]">{c ?? "ไม่มี"}</span>
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
+          {selNode?.font && <div className="mt-2 text-[#6B6B66]">ฟอนต์ {selNode.font}{unresolved.has(selNode.font) ? " (หาย)" : ""}</div>}
+          {selNode?.spot && <div className="mt-1 text-[#6B6B66]">สี spot {selNode.spot}</div>}
+          <p className="mt-2 text-[11px] text-[#A8A7A1]">ตอนนี้ดูค่าได้อย่างเดียว · ลากบนผ้าใบหรือกดลูกศรเพื่อย้าย</p>
+        </>
+      )}
+    </div>
+  );
+
+  const pagesPanel = (
+    <div className="space-y-0.5 px-1.5">
+      {(doc?.pages ?? []).map((pg, i) => (
+        <button key={i} type="button" onClick={() => pickPage(i)}
+          className={`flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[13px] ${i === pageIdx ? "bg-[#EEF2FD] text-[#1D3E9A]" : "hover:bg-[#F6F6F4]"}`}>
+          <span className="w-5 text-[11px] tabular-nums text-[#8A8984]">{i + 1}</span>
+          <span className="min-w-0 flex-1 truncate">{pg.name || `อาร์ตบอร์ด ${i + 1}`}</span>
+          <span className="text-[11px] tabular-nums text-[#A8A7A1]">{fmtMm(pg.width * pg.mmPerUnit)}×{fmtMm(pg.height * pg.mmPerUnit)}</span>
+        </button>
+      ))}
+      {!doc && <p className="px-2 py-1 text-[12px] text-[#8A8984]">รอเปิดไฟล์…</p>}
+    </div>
+  );
+
+  const imagesPanel = doc && urls && doc.images.length > 0 ? (
+    <div className="px-3">
+      <EmbeddedImages images={doc.images} urls={urls} fileId={file.id} fileName={file.name} canSave={canEdit && !file.deleted_at}
+        selectedImageId={selNode?.imageId ?? null}
+        onSelect={(imgId) => {
+          const pi = doc.pages.findIndex((p) => findByImage(p.tree, imgId));
+          if (pi < 0) return;
+          const vid = findByImage(doc.pages[pi].tree, imgId);
+          if (pi !== pageIdx) pickPage(pi);
+          if (vid) setTimeout(() => setSelection([vid]), 0);
+        }} />
+    </div>
+  ) : <p className="px-3 py-1 text-[12px] text-[#8A8984]">{doc ? "ไฟล์นี้ไม่มีรูปฝัง" : "รอเปิดไฟล์…"}</p>;
+
+  const infoPanel = (
+    <div className="space-y-3 px-3 text-[13px]">
+      {doc && <FileSummary doc={doc} pageIndex={pageIdx} />}
+      {doc?.dxf && <button type="button" className="text-[12px] text-[#2B55C8] hover:underline" onClick={() => setDxfModal(true)}><Icon name="ruler" /> หน่วย/ระยะเชื่อมเส้น DXF</button>}
+      <dl className="grid grid-cols-[84px_1fr] gap-x-2 gap-y-1">
+        <dt className="text-[#8A8984]">ชนิด</dt><dd>{VECTOR_KIND_LABEL[file.file_kind]}</dd>
+        <dt className="text-[#8A8984]">ใบสั่งขาย</dt><dd>{file.order_no ?? "—"}</dd>
+        <dt className="text-[#8A8984]">ลูกค้า</dt><dd>{file.customer_name ?? "—"}</dd>
+        <dt className="text-[#8A8984]">แบรนด์</dt><dd>{file.brand_name ?? "—"}</dd>
+        <dt className="text-[#8A8984]">Design sheet</dt><dd>{file.design_sheet_code ? `${file.design_sheet_code} · ${file.design_sheet_name ?? ""}` : "—"}</dd>
+        <dt className="text-[#8A8984]">SKU</dt><dd>{file.sku_code ?? "—"}</dd>
+        <dt className="text-[#8A8984]">แท็ก</dt>
+        <dd className="flex flex-wrap gap-1">{file.tags?.length ? file.tags.map((t) => <span key={t} className="rounded bg-[#F1F0EC] px-1.5 text-xs">{t}</span>) : "—"}</dd>
+        {file.note && <><dt className="text-[#8A8984]">โน้ต</dt><dd className="whitespace-pre-wrap">{file.note}</dd></>}
+      </dl>
+      <div className="flex flex-wrap gap-x-3 gap-y-1 text-[12px]">
+        {canEdit && !file.deleted_at && <button type="button" className="text-[#2B55C8] hover:underline" onClick={() => setEditOpen(true)}><Icon name="pencil" /> แก้ข้อมูล</button>}
+        <a href="/design/vector/fonts" className="text-[#2B55C8] hover:underline"><Icon name="typography" /> คลังฟอนต์</a>
+        {canExport && file.drive_folder_url && <a href={file.drive_folder_url} target="_blank" rel="noreferrer" className="text-[#2B55C8] hover:underline"><Icon name="folder" /> โฟลเดอร์ Drive</a>}
+      </div>
+      {canEdit && !file.deleted_at && <button type="button" onClick={() => void trash()} className="text-[12px] text-red-600 hover:underline"><Icon name="trash" /> ย้ายไปถังขยะ</button>}
+      {file.deleted_at && canEdit && <button type="button" onClick={restore} className="rounded-md border border-[#E6E5E1] px-2.5 py-1 text-[12px]"><Icon name="arrow-back-up" /> กู้คืนจากถังขยะ</button>}
+    </div>
+  );
+
+  const versionList = (onPick?: () => void) => (
+    <ul className="space-y-1">
+      {versions.map((v) => (
+        <li key={v.id}>
+          <button type="button" onClick={() => { pickVersion(v.id); onPick?.(); }}
+            className={`w-full rounded-md border px-2 text-left text-[13px] ${phone ? "py-2.5" : "py-1.5"} ${current?.id === v.id ? "border-[#2B55C8] bg-[#EEF2FD]" : "border-[#E6E5E1] hover:bg-[#F6F6F4]"}`}>
+            <div className="flex items-center gap-1.5">
+              <span className="font-medium">{KIND_TH[v.kind]}{v.kind !== "original" ? ` ${v.version_no}` : ""}</span>
+              {v.locked && <span className="rounded bg-[#1C1C1B] px-1 text-[10px] text-white" title="ล็อกใน Drive — แก้ทับไม่ได้">ล็อก</span>}
+              <span className="ml-auto text-xs text-[#8A8984]">{fmtBytes(v.size_bytes)}</span>
+            </div>
+            <div className="truncate text-xs text-[#8A8984]">{v.kind === "export" ? `${v.file_name} · ` : ""}{formatDateTime(v.created_at)}{v.created_by_name ? ` · ${v.created_by_name}` : ""}</div>
+          </button>
+          {canExport && v.drive_url && current?.id === v.id && (
+            <a href={v.drive_url} target="_blank" rel="noreferrer" className="mt-0.5 inline-flex items-center gap-1 px-2 text-xs text-[#2B55C8] hover:underline"><Icon name="external-link" /> เปิดไฟล์นี้ใน Drive</a>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+  const versionsPanel = <div className="px-3">{versionList()}</div>;
+
+  const exportMenu = (close: () => void) => (
+    <div className="text-[13px]">
+      {current?.drive_url && <MenuRow href={current.drive_url} onClick={close}>เปิดไฟล์ที่ดูอยู่ใน Drive</MenuRow>}
+      {file.drive_folder_url && <MenuRow href={file.drive_folder_url} onClick={close}>เปิดโฟลเดอร์งานใน Drive</MenuRow>}
+      {doc && doc.images.length > 0 && <MenuRow onClick={() => { if (phone) setMTab("info"); else setLayout({ ...layout, icons: false, shown: { ...layout.shown, images: true }, open: { ...layout.open, images: true } }); close(); }}>รูปที่ฝังในไฟล์ ({doc.images.length})</MenuRow>}
+      <div className="my-1 border-t border-[#EEEDE9]" />
+      <div className="px-3 py-1.5 text-[12px] text-[#8A8984]">ส่งออก PDF / SVG / DXF / PNG — เร็ว ๆ นี้</div>
+    </div>
+  );
+
+  const statusText = dirty ? "แก้แล้ว · ยังไม่บันทึก" : "ล่าสุดแล้ว";
+  const statusTitle = dirty ? `การแก้อยู่ในเครื่องนี้ (บันทึกกลับ Drive จะมาในรอบถัดไป) · ล่าสุด: ${history.undoLabel ?? ""}` : "ยังไม่ได้แก้อะไร";
+
+  // ══════════ มือถือ ══════════
+  if (phone) {
+    return (
+      <div className="fixed inset-0 z-40 flex flex-col overflow-hidden overscroll-none bg-[#F6F6F4]">
+        <header className="flex h-14 shrink-0 items-center gap-2 border-b border-[#E6E5E1] bg-white px-2">
+          <a href={backHref} className="flex h-10 w-10 items-center justify-center rounded-full text-[18px] text-[#1C1C1B] hover:bg-[#F6F6F4]" aria-label="กลับคลังไฟล์"><Icon name="arrow-left" /></a>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[15px] font-semibold text-[#1C1C1B]">{file.name}</div>
+            <div className="truncate text-[11px] text-[#8A8984]">{[lockedOriginal ? "ต้นฉบับล็อก" : null, current ? versionTag(current) : null, dirty ? "ยังไม่บันทึก" : null].filter(Boolean).join(" · ")}</div>
+          </div>
+          <RoundBtn big label="ย้อนกลับ" disabled={!history.canUndo} onClick={undo}><Icon name="arrow-back-up" /></RoundBtn>
+          <Popover align="right" panelClassName="w-56 py-1" trigger={(toggle) => (
+            <button type="button" onClick={toggle} className="flex h-10 w-10 items-center justify-center rounded-full text-[18px] hover:bg-[#F6F6F4]" aria-label="เมนูเพิ่มเติม">⋯</button>
+          )}>
+            {(close) => (
+              <div className="text-[14px]">
+                <MenuRow disabled={!history.canRedo} onClick={() => { redo(); close(); }}>ทำซ้ำ</MenuRow>
+                {canEdit && !file.deleted_at && <MenuRow onClick={() => { setEditOpen(true); close(); }}>แก้ข้อมูลงาน</MenuRow>}
+                {doc && doc.pages.length > 1 && doc.pages.map((pg, i) => <MenuRow key={i} checked={i === pageIdx} onClick={() => { pickPage(i); close(); }}>{pg.name || `อาร์ตบอร์ด ${i + 1}`}</MenuRow>)}
+                <div className="my-1 border-t border-[#EEEDE9]" />
+                {BG_LIST.map((b) => <MenuRow key={b.key} checked={bg === b.key} onClick={() => setBg(b.key)}>พื้นหลัง{b.label}</MenuRow>)}
+                {canEdit && !file.deleted_at && <><div className="my-1 border-t border-[#EEEDE9]" /><MenuRow danger onClick={() => { void trash(); close(); }}>ย้ายไปถังขยะ</MenuRow></>}
+              </div>
+            )}
+          </Popover>
+        </header>
+        {canvasEl}
+        <div className="flex shrink-0 flex-col rounded-t-2xl border-t border-[#E6E5E1] bg-white shadow-[0_-4px_16px_rgba(0,0,0,.06)] transition-[height] duration-200" style={{ height: sheetTall ? 560 : 380, maxHeight: "70dvh" }}>
+          <button type="button" className="flex h-5 shrink-0 items-center justify-center" onClick={() => setSheetTall((t) => !t)} aria-label={sheetTall ? "ย่อแผ่นล่าง" : "ขยายแผ่นล่าง"}>
+            <span className="h-1 w-10 rounded-full bg-[#CFCEC8]" />
+          </button>
+          <div className="flex shrink-0 gap-1 border-b border-[#EEEDE9] px-3" role="tablist">
+            {([["layers", "เลเยอร์"], ["info", "ข้อมูล"], ["versions", "เวอร์ชัน"]] as const).map(([k, l]) => (
+              <button key={k} type="button" role="tab" aria-selected={mTab === k} onClick={() => setMTab(k)}
+                className={`h-10 flex-1 border-b-2 text-[14px] ${mTab === k ? "border-[#1C1C1B] font-semibold text-[#1C1C1B]" : "border-transparent text-[#8A8984]"}`}>
+                {l}{k === "layers" && page ? <span className="ml-1 text-[11px] font-normal text-[#A8A7A1]">{page.objects.toLocaleString()}</span> : null}
+              </button>
+            ))}
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+            {mTab === "layers" ? layersPanel : mTab === "info" ? (
+              <div className="space-y-4 py-3">
+                {selection.length > 0 && <section><div className={`mb-1 px-3 ${H3}`}>ชิ้นที่เลือก</div>{propsPanel}</section>}
+                {issuesPanel && <section className="px-3"><div className={`mb-1 ${H3}`}>แจ้งเตือน</div>{issuesPanel}</section>}
+                {doc && doc.images.length > 0 && <section><div className={`mb-1 px-3 ${H3}`}>รูปฝัง ({doc.images.length})</div>{imagesPanel}</section>}
+                {infoPanel}
+              </div>
+            ) : <div className="py-3">{versionsPanel}</div>}
+          </div>
+          <div className="flex shrink-0 gap-2 border-t border-[#EEEDE9] p-2 pb-[max(8px,env(safe-area-inset-bottom))]">
+            {canExport ? (
+              <Popover align="left" panelClassName="w-64 py-1" trigger={(toggle) => (
+                <button type="button" onClick={toggle} className="h-11 w-full rounded-lg border border-[#E6E5E1] text-[14px]">ส่งออก</button>
+              )}>{exportMenu}</Popover>
+            ) : <span className="flex-1" />}
+            {canEdit && !file.deleted_at && <button type="button" onClick={() => setUploadOpen(true)} className="h-11 flex-1 rounded-lg bg-[#1C1C1B] text-[14px] font-medium text-white">อัปเวอร์ชันใหม่</button>}
+          </div>
+        </div>
+        {modals()}
+      </div>
+    );
+  }
+
+  // ══════════ PC ══════════
+  const RAIL: { id: CanvasTool | "pen" | "shape" | "text"; label: string; icon: ReactNode; key?: string; soon?: boolean }[] = [
+    { id: "select", label: "เลือก", icon: <Icon name="pointer" />, key: "V · A = ชิ้นในกลุ่ม" },
+    { id: "hand", label: "เลื่อนภาพ", icon: <Icon name="hand-stop" />, key: "H · Space ค้าง" },
+    { id: "zoom", label: "ซูม", icon: <Icon name="zoom-in" />, key: "Z" },
+    { id: "measure", label: "วัดระยะ", icon: <Icon name="ruler-measure" />, key: "I" },
+    { id: "pen", label: "ปากกา", icon: <Icon name="vector-bezier" />, soon: true },
+    { id: "shape", label: "รูปทรง", icon: <Icon name="square" />, soon: true },
+    { id: "text", label: "ข้อความ", icon: <Icon name="typography" />, soon: true },
+  ];
 
   return (
-    <div className="flex h-[calc(100dvh-56px)] min-h-[520px] flex-col bg-slate-100">
-      {/* แถบบน */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-white px-3 py-2">
-        <a href={file.so_order_id ? `/design/vector?so=${file.so_order_id}` : "/design/vector"} className="inline-flex items-center gap-1 text-sm text-slate-600 hover:text-slate-900">
-          <Icon value="i:arrow-back-up" /> คลังไฟล์
-        </a>
-        <div className="min-w-0 flex-1">
-          <div className="truncate font-semibold text-slate-900">{file.name}</div>
-          <div className="truncate text-xs text-slate-500">{[file.order_no, file.customer_name, file.brand_name].filter(Boolean).join(" · ") || "ไม่ผูกออเดอร์"}</div>
+    <div className="fixed inset-0 z-40 flex flex-col overflow-hidden overscroll-none bg-[#F6F6F4] text-[#1C1C1B]">
+      {/* หัว */}
+      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-[#E6E5E1] bg-white px-3">
+        <a href={backHref} className="flex h-8 w-8 items-center justify-center rounded-md text-[16px] hover:bg-[#F6F6F4]" title="กลับคลังไฟล์" aria-label="กลับคลังไฟล์"><Icon name="arrow-left" /></a>
+        <div className="min-w-0 max-w-[34vw] truncate text-[14px] font-semibold" title={file.name}>{file.name}</div>
+        {lockedOriginal && <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#F1F0EC] px-2 py-0.5 text-[11px] text-[#4A4A46]" title="ต้นฉบับล็อกใน Drive — แก้ทับไม่ได้ ทุกการแก้จะเป็นเวอร์ชันใหม่"><Icon name="lock" /> ต้นฉบับล็อก</span>}
+        {file.deleted_at && <span className="shrink-0 rounded-full bg-red-50 px-2 py-0.5 text-[11px] text-red-700">อยู่ในถังขยะ</span>}
+        <Popover align="left" panelClassName="w-80 p-2" trigger={(toggle) => (
+          <button type="button" onClick={toggle} className="h-7 shrink-0 rounded-md border border-[#E6E5E1] px-2 text-[12px] hover:bg-[#F6F6F4]">{current ? `${versionTag(current)} · ${dayLabel(current.created_at)}` : "ไม่มีเวอร์ชัน"} ▾</button>
+        )}>{(close) => versionList(close)}</Popover>
+        <Popover align="left" panelClassName="w-60 py-1" trigger={(toggle) => (
+          <button type="button" onClick={toggle} className="h-7 shrink-0 rounded-md px-2 text-[12px] text-[#4A4A46] hover:bg-[#F6F6F4]">หน้าต่าง ▾</button>
+        )}>{(close) => <WindowMenuItems layout={layout} setLayout={setLayout} close={close} />}</Popover>
+        <div className="ml-1 flex items-center gap-0.5">
+          <RoundBtn label={history.canUndo ? `ย้อนกลับ: ${history.undoLabel} (Ctrl+Z)` : "ย้อนกลับ (Ctrl+Z)"} disabled={!history.canUndo} onClick={undo}><Icon name="arrow-back-up" /></RoundBtn>
+          <RoundBtn label={history.canRedo ? `ทำซ้ำ: ${history.redoLabel} (Ctrl+Shift+Z)` : "ทำซ้ำ (Ctrl+Shift+Z)"} disabled={!history.canRedo} onClick={redo}><Icon name="arrow-forward-up" /></RoundBtn>
         </div>
-        {file.deleted_at && <span className="rounded-full bg-red-50 px-2 py-0.5 text-xs text-red-700">อยู่ในถังขยะ</span>}
-        {doc && doc.pages.length > 1 && (
-          <div className="flex items-center gap-1 rounded-md border border-slate-200 px-1 text-sm">
-            <button type="button" className="px-1.5 py-0.5 disabled:opacity-30" disabled={pageIdx === 0} onClick={() => { setPageIdx((p) => p - 1); setSelected(null); }} aria-label="หน้าก่อน"><Icon name="chevron-up" /></button>
-            <span className="tabular-nums">หน้า {pageIdx + 1}/{doc.pages.length}</span>
-            <button type="button" className="px-1.5 py-0.5 disabled:opacity-30" disabled={pageIdx >= doc.pages.length - 1} onClick={() => { setPageIdx((p) => p + 1); setSelected(null); }} aria-label="หน้าถัดไป"><Icon name="chevron-down" /></button>
-          </div>
+        <span className="flex-1" />
+        <span className={`inline-flex items-center gap-1.5 text-[12px] ${dirty ? "text-[#8A5A00]" : "text-[#6B6B66]"}`} title={statusTitle}>
+          <span className={`h-1.5 w-1.5 rounded-full ${dirty ? "bg-[#D68A00]" : "bg-[#3C8A4A]"}`} />{statusText}
+        </span>
+        {canExport && (
+          <Popover align="right" panelClassName="w-64 py-1" trigger={(toggle) => (
+            <button type="button" onClick={toggle} className="h-8 rounded-md border border-[#E6E5E1] px-3 text-[13px] hover:bg-[#F6F6F4]">ส่งออก</button>
+          )}>{exportMenu}</Popover>
         )}
-        <div className="flex items-center gap-1 rounded-md border border-slate-200 px-1 text-sm">
-          <button type="button" className="px-1.5 py-0.5" onClick={() => setZoom((z) => Math.max(0.25, +(z / 1.25).toFixed(2)))} title="ซูมออก">−</button>
-          <button type="button" className="w-12 tabular-nums" onClick={() => setZoom(1)} title="พอดี">{Math.round(zoom * 100)}%</button>
-          <button type="button" className="px-1.5 py-0.5" onClick={() => setZoom((z) => Math.min(8, +(z * 1.25).toFixed(2)))} title="ซูมเข้า">＋</button>
-        </div>
-        {canEdit && !file.deleted_at && (
-          <button type="button" onClick={() => setEditOpen(true)} className="inline-flex items-center gap-1 rounded-md border border-slate-300 px-2.5 py-1 text-sm hover:bg-slate-50">
-            <Icon value="i:pencil" /> แก้ข้อมูล
-          </button>
-        )}
+        {canEdit && !file.deleted_at && <button type="button" onClick={() => setUploadOpen(true)} className="h-8 rounded-md bg-[#1C1C1B] px-3 text-[13px] font-medium text-white hover:bg-black">อัปเวอร์ชันใหม่</button>}
+      </header>
+
+      <div className="flex min-h-0 flex-1">
+        {/* แถบเครื่องมือ */}
+        <nav className="flex w-[52px] shrink-0 flex-col items-center gap-1 border-r border-[#E6E5E1] bg-white py-2" aria-label="เครื่องมือ">
+          {RAIL.map((t) => {
+            const active = !t.soon && (tool === t.id || (t.id === "select" && tool === "direct"));
+            return (
+              <button key={t.id} type="button" disabled={t.soon} aria-pressed={active}
+                title={t.soon ? `${t.label} — เร็ว ๆ นี้` : `${t.label} (${t.key})`} aria-label={t.label}
+                onClick={() => !t.soon && setTool(t.id as CanvasTool)}
+                className={`relative flex h-9 w-9 items-center justify-center rounded-md text-[18px] ${active ? "bg-[#1C1C1B] text-white" : t.soon ? "cursor-not-allowed text-[#CFCEC8]" : "text-[#4A4A46] hover:bg-[#F6F6F4]"}`}>
+                {t.icon}
+                {t.id === "select" && tool === "direct" && <span className="absolute bottom-0.5 right-0.5 text-[8px] font-bold leading-none">A</span>}
+              </button>
+            );
+          })}
+          <span className="flex-1" />
+          <button type="button" onClick={() => setHelpOpen(true)} className="flex h-9 w-9 items-center justify-center rounded-md text-[17px] text-[#6B6B66] hover:bg-[#F6F6F4]" title="ปุ่มลัดทั้งหมด (?)" aria-label="ปุ่มลัดทั้งหมด"><Icon name="keyboard" /></button>
+        </nav>
+
+        {canvasEl}
+
+        <EditorDock layout={layout} setLayout={setLayout} panels={{
+          layers: { content: layersPanel, grow: true, badge: page ? page.objects.toLocaleString() : undefined },
+          props: { content: propsPanel, badge: selection.length > 1 ? selection.length.toLocaleString() : undefined },
+          info: { content: infoPanel },
+          versions: { content: versionsPanel, badge: versions.length },
+          pages: { content: pagesPanel, badge: doc ? doc.pages.length : undefined },
+          images: { content: imagesPanel, badge: doc?.images.length || undefined },
+        }} />
       </div>
 
-      {phone ? (
-        <div className="flex min-h-0 flex-1 flex-col">
-          <div className="flex h-[46%] min-h-[240px] flex-col">{canvas}</div>
-          <div className="border-y border-slate-200 bg-white px-2 py-1">
-            <ScrollTabs items={[
-              { key: "tree", label: "โครงสร้าง", icon: "stack-2", count: page?.objects ?? null },
-              { key: "issues", label: "แจ้งเตือน", icon: "alert-triangle", count: issueCount || null },
-              { key: "info", label: "ข้อมูล", icon: "info-circle" },
-            ]} activeKey={mTab} onChange={(k) => setMTab(k as MobileTab)} />
-          </div>
-          <div className="min-h-0 flex-1 overflow-y-auto bg-white p-2">
-            {mTab === "tree" ? treePanel : mTab === "issues" ? (issuesPanel ?? <p className="p-3 text-[12px] text-slate-500">รอเปิดไฟล์…</p>) : infoPanel}
-          </div>
-        </div>
-      ) : (
-        <div className="flex min-h-0 flex-1">
-          <aside className="flex w-72 shrink-0 flex-col border-r border-slate-200 bg-white pt-2">
-            <div className="flex items-center gap-2 px-3 pb-2">
-              <h3 className={H3}>โครงสร้าง</h3>
-              {page && <span className="ml-auto text-[11px] text-slate-400">{page.objects.toLocaleString()} ชิ้น · {page.nodes.toLocaleString()} จุด</span>}
-            </div>
-            {treePanel}
-          </aside>
-          {canvas}
-          <aside className="w-80 shrink-0 space-y-4 overflow-y-auto border-l border-slate-200 bg-white p-3">
-            {issuesPanel && <section><h3 className={`mb-1 ${H3}`}>แจ้งเตือน</h3>{issuesPanel}</section>}
-            {infoPanel}
-          </aside>
-        </div>
-      )}
-
-      {doc && notInLibrary.length > 0 && (
-        <MissingFontModal open={!!fontModal} onClose={() => setFontModal(null)} phone={phone} missing={notInLibrary} fontMap={fontMap}
-          library={fontsApi.fonts} canUpload={fontsApi.can.edit} onFontAdded={fontsApi.upsert} onSave={saveFontMap} focusFont={fontModal?.focus ?? null} />
-      )}
-      {doc?.dxf && <DxfUnitModal open={dxfModal} onClose={() => setDxfModal(false)} phone={phone} info={doc.dxf} onApply={applyDxf} />}
-      <VectorEditModal row={file} open={editOpen} onClose={() => setEditOpen(false)} onSaved={() => void load()} />
-      <BgJobsDock />
+      {/* แถบล่าง */}
+      <footer className="flex h-[30px] shrink-0 items-center gap-4 border-t border-[#E6E5E1] bg-white px-3 text-[11px] text-[#6B6B66]">
+        {pageMm && <span className="tabular-nums">{fmtMm(pageMm.w)} × {fmtMm(pageMm.h)} มม.</span>}
+        {page && <span className="tabular-nums">{page.objects.toLocaleString()} ชิ้น · {page.nodes.toLocaleString()} จุด</span>}
+        {doc && doc.pages.length > 1 && <span>หน้า {pageIdx + 1}/{doc.pages.length}</span>}
+        {doc && <span>เปิดใน {(doc.ms / 1000).toFixed(1)} วิ</span>}
+        {selection.length > 0 && <span className="text-[#2B55C8]">เลือก {selection.length.toLocaleString()} ชิ้น</span>}
+        <span className="flex-1" />
+        <span>หน่วย: มม.</span>
+      </footer>
+      {modals()}
     </div>
   );
+
+  function modals() {
+    return (
+      <>
+        {doc && notInLibrary.length > 0 && (
+          <MissingFontModal open={!!fontModal} onClose={() => setFontModal(null)} phone={phone} missing={notInLibrary} fontMap={fontMap}
+            library={fontsApi.fonts} canUpload={fontsApi.can.edit} onFontAdded={fontsApi.upsert} onSave={saveFontMap} focusFont={fontModal?.focus ?? null} />
+        )}
+        {doc?.dxf && <DxfUnitModal open={dxfModal} onClose={() => setDxfModal(false)} phone={phone} info={doc.dxf} onApply={applyDxf} />}
+        <VectorEditModal row={file!} open={editOpen} onClose={() => setEditOpen(false)} onSaved={() => void load()} />
+        <ERPModal open={uploadOpen} onClose={() => setUploadOpen(false)} title="อัปเวอร์ชันใหม่" size="md" description="ไฟล์เดียว · ต้นฉบับและเวอร์ชันเดิมยังอยู่ครบ">
+          <VectorUploadBox target={{ kind: "version", fileId: file!.id }} multiple={false} hint="ไฟล์เดียว · ต้นฉบับเดิมยังอยู่ครบ"
+            onUploaded={() => { setUploadOpen(false); setSelId(null); void load(); toast.success("เพิ่มเวอร์ชันใหม่แล้ว"); }} />
+        </ERPModal>
+        <BoardShortcuts open={helpOpen} onClose={() => setHelpOpen(false)} groups={[]} zoom={false} fullscreen={false} extra={shortcutRows} />
+        <BgJobsDock />
+      </>
+    );
+  }
+}
+
+// ── ชิ้นเล็กในหน้า ──
+function Pill({ tone, text, action, onClick }: { tone: "warn" | "danger"; text: string; action?: { label: string; onClick: () => void }; onClick?: () => void }) {
+  const c = tone === "warn" ? "border-[#F0D9A8] bg-[#FFF8EA] text-[#7A4E00]" : "border-red-200 bg-red-50 text-red-800";
+  return (
+    <div className={`flex max-w-[640px] items-center gap-2 rounded-full border px-3 py-1 text-[12px] shadow-sm ${c}`}>
+      <Icon name="alert-triangle" />
+      <button type="button" className="min-w-0 truncate text-left" onClick={onClick} disabled={!onClick}>{text}</button>
+      {action && <button type="button" className="shrink-0 font-semibold underline-offset-2 hover:underline" onClick={(e) => { e.stopPropagation(); action.onClick(); }}>{action.label}</button>}
+    </div>
+  );
+}
+function RoundBtn({ label, onClick, disabled, big, children }: { label: string; onClick: () => void; disabled?: boolean; big?: boolean; children: ReactNode }) {
+  return (
+    <button type="button" title={label} aria-label={label} disabled={disabled} onClick={onClick}
+      className={`flex items-center justify-center rounded-full disabled:opacity-30 ${big ? "h-10 w-10 border border-[#E6E5E1] bg-white text-[16px] shadow-sm" : "h-7 w-7 text-[14px] hover:bg-[#F6F6F4]"}`}>
+      {children}
+    </button>
+  );
+}
+function MenuRow({ children, onClick, hint, checked, disabled, danger, href }: { children: ReactNode; onClick?: () => void; hint?: string; checked?: boolean; disabled?: boolean; danger?: boolean; href?: string }) {
+  const cls = `flex min-h-8 w-full items-center gap-2 px-3 py-1 text-left hover:bg-[#F6F6F4] disabled:opacity-40 ${danger ? "text-red-600" : ""}`;
+  const inner = (<><span className="w-4 text-[#2B55C8]">{checked ? "✓" : ""}</span><span className="flex-1">{children}</span>{hint && <span className="text-[11px] text-[#A8A7A1]">{hint}</span>}</>);
+  if (href) return <a href={href} target="_blank" rel="noreferrer" className={cls} onClick={onClick}>{inner}</a>;
+  return <button type="button" className={cls} onClick={onClick} disabled={disabled}>{inner}</button>;
 }

@@ -81,7 +81,7 @@ SVG · PDF · AI · EPS · DXF · PNG · JPG · ไม่เกิน 200 MB ต
 - `pages[i].width/height` หน่วย SVG · `mmPerUnit` = มม. ต่อหน่วย (DXF = 1 มม.)
 - `images[]` — `{ id, mime, bytes, width, height, page, name }` (bytes จริง ไม่ใช่ base64 — SVG เบาลงมาก)
 - `issues[]` — `{ code, level: info|warn|error, title, detail?, items? }` ภาษาคน พร้อมโชว์
-- แนวทางเซสชัน 2: Paper.js `importSVG(page.svg)` = ข้อมูล · วาดด้วย Canvas2D · อ้างชิ้นด้วย `data-vid`
+- เซสชัน 2 (ทำแล้ว 2026-12-09): ฉาก `lib/vector-editor/scene.ts` อ่าน `page.svg` (DOM = ข้อมูลจริง) + `page.tree` · วาดด้วย Canvas2D (`components/vector-editor/vector-canvas.tsx`) · อ้างชิ้นด้วย `data-vid` · Paper.js ยังไม่ใส่ (ใส่ตอนคำนวณรูปทรง) — รายละเอียด HANDOFF หัวข้อเซสชัน 2
 
 ### ฟอนต์
 
@@ -99,7 +99,7 @@ SVG · PDF · AI · EPS · DXF · PNG · JPG · ไม่เกิน 200 MB ต
 ### ชิ้นส่วนเซสชัน 1
 
 - `lib/vector-editor/svg-xml.ts` (อ่าน/เขียน XML ไม่ต้องใช้ DOM — ใช้ได้ใน Worker/Node) · `import-svg.ts` · `import.ts` · `import.worker.ts` · `open.ts`
-- `components/vector-editor/use-vector-open.ts` · `structure-tree.tsx` · `vector-preview.tsx` · `import-panels.tsx` (แจ้งเตือน · สรุปไฟล์ · รูปฝัง) · `missing-font-modal.tsx` · `dxf-unit-modal.tsx`
+- `components/vector-editor/use-vector-open.ts` · `structure-tree.tsx` (แผงเลเยอร์ · แก้ได้ตั้งแต่เซสชัน 2) · `vector-canvas.tsx` (ผ้าใบ) · `editor-dock.tsx` (แผงขวา 6 แผง) · `vector-preview.tsx` (เลิกใช้แล้ว ยังไม่ลบ) · `import-panels.tsx` (แจ้งเตือน · สรุปไฟล์ · รูปฝัง) · `missing-font-modal.tsx` · `dxf-unit-modal.tsx`
 - ทดสอบ: `lib/__tests__/vector-import.test.ts` (ไฟล์ใน `docs/vector-editor/test-files/`)
 
 ## คลังฟอนต์แบบใหม่ (R-D · 2026-12-09)
@@ -118,3 +118,9 @@ SVG · PDF · AI · EPS · DXF · PNG · JPG · ไม่เกิน 200 MB ต
 - **ใช้ในกี่ไฟล์**: นับจาก `erp_vector_files.font_map` ที่อ้าง `upload:<id>` (ฟอนต์ที่ใส่ในไฟล์ผ่าน Editor ยังไม่นับ จนกว่า Editor จะจดลง font_map หรือคอลัมน์ใหม่)
 - ลบ = ลบแบบเก็บไว้ (deleted_at) ทั้งตระกูล + ปุ่มย้อนกลับ · อัปแล้วย้อนกลับ = ย้ายไฟล์ที่เพิ่งอัปลงถังขยะ · แก้ข้อมูลแล้วย้อนกลับได้
 - เมนูซ้าย = `VectorNav` กลาง (R-A) · ตัวกรองประเภท/ใช้กับงาน ใส่ในช่อง `extra`
+## ผ้าใบ + ปุ่มลัด + Undo (เซสชัน 2)
+
+- `lib/vector-editor/scene.ts` ฉาก · `geometry.ts` เมทริกซ์/กล่อง · `command-history.ts` แกน Undo/Redo เดียว (ทุกการแก้ต้องผ่าน) · `shortcuts.ts` ทะเบียนปุ่มลัด (เพิ่มปุ่มลัดที่นี่ที่เดียว · ป๊อปปุ่มลัดอ่านจากที่นี่) · `bench-gen.ts` ไฟล์ทดสอบความลื่น
+- หน้า `/design/vector/bench` วัดความลื่น (ไม่แตะข้อมูลจริง · สิทธิ์ vector.view)
+- ตั้งค่าที่จำต่อคน: `vector_editor_layout` · `vector_editor_bg` · `vector_editor_wheel` (useUserPref)
+- การแก้ยังไม่บันทึกกลับ Drive (เซสชัน 5) — หน้าขึ้น "ยังไม่บันทึก" + เตือนก่อนปิด
