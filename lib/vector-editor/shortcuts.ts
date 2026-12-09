@@ -16,6 +16,7 @@ export type EditorShortcutId =
   | "obj.group" | "obj.ungroup" | "obj.outlineText" | "arrange.front" | "arrange.forward" | "arrange.backward" | "arrange.back"
   | "edit.undo" | "edit.redo" | "edit.selectAll" | "edit.deselect"
   | "obj.lock" | "obj.unlockAll" | "obj.hide" | "obj.showAll"
+  | "view.rulers" | "view.guides" | "view.grid" | "view.snap"
   | "view.fit" | "view.actual" | "view.zoomIn" | "view.zoomOut" | "view.fitSelection" | "view.pan"
   | "help.shortcuts";
 
@@ -73,6 +74,10 @@ export const EDITOR_SHORTCUTS: EditorShortcut[] = [
   { id: "obj.unlockAll", label: "ปลดล็อกทั้งหมด", group: "edit", combos: [{ key: "2", ctrl: true, alt: true }] },
   { id: "obj.hide", label: "ซ่อนชิ้นที่เลือก", group: "edit", combos: [{ key: "3", ctrl: true }] },
   { id: "obj.showAll", label: "แสดงทั้งหมด", group: "edit", combos: [{ key: "3", ctrl: true, alt: true }] },
+  { id: "view.rulers", label: "เปิด/ปิดไม้บรรทัด", group: "view", combos: [{ key: "r", ctrl: true }] },
+  { id: "view.guides", label: "แสดง/ซ่อนเส้นไกด์", group: "view", combos: [{ key: ";", ctrl: true }] },
+  { id: "view.grid", label: "แสดง/ซ่อนกริด", group: "view", combos: [{ key: "'", ctrl: true }] },
+  { id: "view.snap", label: "เปิด/ปิดดูดติด", group: "view", combos: [{ key: "u", ctrl: true }] },
   { id: "view.fit", label: "พอดีจอ", group: "view", combos: [{ key: "0", ctrl: true }] },
   { id: "view.actual", label: "ขนาด 100%", group: "view", combos: [{ key: "1", ctrl: true }] },
   { id: "view.zoomIn", label: "ซูมเข้า", group: "view", combos: [{ key: "=", ctrl: true }, { key: "+", ctrl: true }] },

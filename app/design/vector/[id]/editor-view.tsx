@@ -24,6 +24,7 @@ import { BoardShortcuts } from "@/components/board-kit";
 import { isTypingTarget } from "@/lib/board-kit";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { useUserPref } from "@/lib/use-user-pref";
+import { cleanAids, cleanGuides, DEFAULT_AIDS, type AidSettings, type Guide } from "@/lib/vector-editor/aids";
 import { usePageWantsFullFrame } from "@/lib/app-shell-bar";
 import { formatDateTime } from "@/lib/date";
 import { fmtBytes, VECTOR_KIND_LABEL, vectorKindOf, type VectorFileDetail, type VectorFontMap, type VectorVersionRow } from "@/lib/vector-editor/shared";
@@ -131,6 +132,17 @@ export function VectorEditorView({ id }: { id: string }) {
   // ตั้งค่าที่จำต่อผู้ใช้
   const [layout, setLayout] = useUserPref<DockLayout>("vector_editor_layout", DEFAULT_DOCK, (r) => parseDockLayout(r));
   const [bg, setBg] = useUserPref<Bg>("vector_editor_bg", "light", parseBg);
+  const [aids, setAids] = useUserPref<AidSettings>("vector_editor_aids", DEFAULT_AIDS, (r) => cleanAids(r));
+  const patchAids = (p: Partial<AidSettings>) => setAids({ ...aids, ...p });
+  const [guides, setGuidesState] = useState<Guide[]>([]);
+  const guideKey = file ? `ve-guides-v1:${file.id}:${pageIdx}` : null;
+  useEffect(() => {
+    if (!guideKey) { setGuidesState([]); return; }
+    try { setGuidesState(cleanGuides(JSON.parse(localStorage.getItem(guideKey) || "[]"))); } catch { setGuidesState([]); }
+  }, [guideKey]);
+  const setGuides = (g: Guide[]) => { setGuidesState(g); if (guideKey) try { if (g.length) localStorage.setItem(guideKey, JSON.stringify(g)); else localStorage.removeItem(guideKey); } catch { /* เต็ม/ปิดไว้ = ไม่จำ */ } };
+  const snapAny = aids.snapGuides || aids.snapObjects || aids.snapPage || aids.snapGrid;
+  const toggleSnap = () => { const on = !snapAny; patchAids(on ? { snapGuides: true, snapObjects: true, snapPage: true } : { snapGuides: false, snapObjects: false, snapPage: false, snapGrid: false }); };
   const [wheelMode, setWheelMode] = useUserPref<WheelMode>("vector_editor_wheel", "zoom", parseWheel);
   // มือถือ
   const [mTab, setMTab] = useState<"layers" | "info" | "versions">("layers");
@@ -365,6 +377,8 @@ export function VectorEditorView({ id }: { id: string }) {
   const lastFactory = useRef<"stitch" | "notch" | "punch" | "seam">("stitch");
   const onToolPick = (t: string) => {
     if (isCanvasTool(t)) { setTool(t); return; }
+    if (t === "ruler") { patchAids({ rulers: !aids.rulers }); return; }
+    if (t === "guides") { patchAids({ guides: !aids.guides }); return; }
     if (!canEdit) { toast.info("ต้องมีสิทธิ์แก้ไฟล์"); return; }
     if (t === "stitch" || t === "notch" || t === "punch") { if (file?.deleted_at) { toast.info("ไฟล์อยู่ในถังขยะ — กู้คืนก่อนจึงแก้ได้"); return; } lastFactory.current = t; setFactoryOpen(t); return; }
     if (t === "trace") { if (file?.deleted_at) { toast.info("ไฟล์อยู่ในถังขยะ — กู้คืนก่อนจึงแก้ได้"); return; } setTraceOpen(true); return; }
@@ -483,6 +497,10 @@ export function VectorEditorView({ id }: { id: string }) {
         case "obj.unlockAll": if (canEdit) setFlags(allWith("locked"), "locked", false, "ปลดล็อกทั้งหมด"); break;
         case "obj.hide": if (canEdit) setFlags(sel, "hidden", true); break;
         case "obj.showAll": if (canEdit) setFlags(allWith("hidden"), "hidden", false, "แสดงทั้งหมด"); break;
+        case "view.rulers": patchAids({ rulers: !aids.rulers }); break;
+        case "view.guides": patchAids({ guides: !aids.guides }); break;
+        case "view.grid": patchAids({ gridOn: !aids.gridOn }); break;
+        case "view.snap": toggleSnap(); break;
         case "view.fit": canvasApi.current?.fit(); break;
         case "view.actual": canvasApi.current?.actual(); break;
         case "view.zoomIn": canvasApi.current?.zoomBy(1.25); break;
@@ -588,7 +606,7 @@ export function VectorEditorView({ id }: { id: string }) {
   const canvasEl = (
     <div className="relative min-h-0 flex-1 overflow-hidden overscroll-none" style={BG_STYLE[bg]}>
       {scene ? (
-        <VectorCanvas ref={canvasApi} scene={scene} rev={rev} selection={selection} hover={hover} tool={tool} isolate={isolate} wheelMode={wheelMode}
+        <VectorCanvas ref={canvasApi} aids={aids} guides={guides} onGuidesChange={setGuides} scene={scene} rev={rev} selection={selection} hover={hover} tool={tool} isolate={isolate} wheelMode={wheelMode}
           darkBg={bg === "dark" || bg === "mid"} phone={phone} pageLabel={page?.name || `อาร์ตบอร์ด ${pageIdx + 1}`} markers={markers}
           onSelect={(vids, mode) => setSelection((s) => mode === "set" ? vids : mode === "add" ? [...new Set([...s, ...vids])] : vids.reduce((acc, v) => (acc.includes(v) ? acc.filter((x) => x !== v) : [...acc, v]), s))}
           onHover={setHover}
@@ -635,6 +653,21 @@ export function VectorEditorView({ id }: { id: string }) {
                 {ZOOM_PRESETS.map((z) => <MenuRow key={z} onClick={() => { canvasApi.current?.zoomToPct(z); close(); }} hint={z === 100 ? shortcutLabel("view.actual") : undefined}>{z}%</MenuRow>)}
                 <MenuRow onClick={() => { canvasApi.current?.fit(); close(); }} hint={shortcutLabel("view.fit")}>พอดีจอ</MenuRow>
                 <MenuRow disabled={!selBox} onClick={() => { if (selBox) canvasApi.current?.fitBox(selBox); close(); }} hint={shortcutLabel("view.fitSelection")}>ซูมไปที่ชิ้นที่เลือก</MenuRow>
+                <div className="my-1 border-t border-[#EEEDE9]" />
+                <div className={`px-3 py-1 ${H3}`}>ตัวช่วยจัดวาง</div>
+                <MenuRow checked={aids.rulers} onClick={() => patchAids({ rulers: !aids.rulers })} hint={shortcutLabel("view.rulers")}>ไม้บรรทัด</MenuRow>
+                <MenuRow checked={aids.guides} onClick={() => patchAids({ guides: !aids.guides })} hint={shortcutLabel("view.guides")}>เส้นไกด์ ({guides.length})</MenuRow>
+                <MenuRow checked={aids.lockGuides} onClick={() => patchAids({ lockGuides: !aids.lockGuides })}>ล็อกเส้นไกด์</MenuRow>
+                <MenuRow disabled={!guides.length} onClick={() => { setGuides([]); close(); }}>ล้างเส้นไกด์ทั้งหมด</MenuRow>
+                <MenuRow checked={aids.gridOn} onClick={() => patchAids({ gridOn: !aids.gridOn })} hint={shortcutLabel("view.grid")}>กริด ({aids.gridMm} มม.)</MenuRow>
+                <div className="flex flex-wrap gap-1 px-3 pb-1">
+                  {[1, 5, 10, 20, 50].map((g) => <button key={g} type="button" onClick={() => patchAids({ gridMm: g, gridOn: true })} className={`h-6 rounded-full px-2 text-[11px] ${aids.gridMm === g ? "bg-[#1C1C1B] text-white" : "bg-[#F1F0EC]"}`}>{g}</button>)}
+                </div>
+                <MenuRow checked={snapAny} onClick={toggleSnap} hint={shortcutLabel("view.snap")}>ดูดติด (กด Ctrl ค้าง = ชั่วคราวไม่ดูด)</MenuRow>
+                <MenuRow checked={aids.snapGrid} onClick={() => patchAids({ snapGrid: !aids.snapGrid })}>ดูดติดกริด</MenuRow>
+                <MenuRow checked={aids.snapGuides} onClick={() => patchAids({ snapGuides: !aids.snapGuides })}>ดูดติดเส้นไกด์</MenuRow>
+                <MenuRow checked={aids.snapObjects} onClick={() => patchAids({ snapObjects: !aids.snapObjects })}>ดูดติดชิ้นอื่น</MenuRow>
+                <MenuRow checked={aids.snapPage} onClick={() => patchAids({ snapPage: !aids.snapPage })}>ดูดติดขอบ/กลางหน้า</MenuRow>
                 <div className="my-1 border-t border-[#EEEDE9]" />
                 <div className={`px-3 py-1 ${H3}`}>ลูกกลิ้งเมาส์</div>
                 <MenuRow checked={wheelMode === "zoom"} onClick={() => setWheelMode("zoom")}>ซูม (แบบ Illustrator)</MenuRow>
