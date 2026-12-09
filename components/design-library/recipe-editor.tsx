@@ -31,17 +31,19 @@ import { UploadProgress, type UploadProgressState } from "@/components/upload-pr
 import {
   allSkuIds, applyColorway, bodyPickOf, categoryOf, chosenRenders, cleanSpec, colorwayLabel, logoWarnings, pickInfo, RENDER_VIEWS, ruleHits, setColorwayPick, sizeKnown, skuIdOf, stockHits, toStudioParams,
   MAX_PINS, nudgePos, offsetPos, PANELS, type Pin, type PinCopy, type Spec,
+  applyFrameSize, depthFromFrame, frameMismatchPct, FRAME_MISMATCH_WARN, heightFromFrame,
   accessoryLabel, frameForImage, logoBoxPct, pinExtraText, pinsToClipboard, placeGroup, recipeChecks, type AccessoryPick, type ViewImage,
 } from "@/lib/design-library";
 import { PATTERN_SCHEMA } from "@/lib/pattern-project";
 import { apiFetch } from "@/lib/api";
 import { PickPanel, PickThumb } from "./pick-panel";
 import { PocketEditor } from "./pocket-editor";
-import { HandleFields } from "./template-form";
+import { HandleCountPills, HandleSizeFields } from "./template-form";
+import { SizeFrameStep } from "./size-frame";
 import { ColorwayBar, ColorwayTable } from "./colorways";
 import { CostPanel } from "./cost-panel";
 import type { MaterialInfo } from "@/lib/design-library-cost";
-import { LenInput, UnitToggle, useLenUnit } from "./units";
+import { fmtLen, LenInput, UnitToggle, useLenUnit } from "./units";
 import { SendToSheetModal, sheetHref } from "./send-to-sheet";
 import { ToProductModal } from "./to-product";
 import { PromptsPanel } from "./prompts-panel";
@@ -398,21 +400,50 @@ export function RecipeEditor({ id }: { id: string }) {
 
       {curTab === "size" && (
       <div className="space-y-4 mt-4">
+        {/* หมวด D (2026-12-09): หัว + ซม./นิ้ว เล็ก + หมายเหตุบรรทัดเดียว (ขยายเองเมื่อขึ้นบรรทัดใหม่) · ขนาด + หู แถวเดียว · ช่องขนาดหูโผล่เมื่อเลือก 1/2 หู */}
         <div className="rounded-xl border border-slate-200 bg-white p-3">
-          <div className="flex items-center gap-2 mb-2"><span className="text-[14px] font-medium text-slate-800">ขนาดกระเป๋า</span><span className="ml-auto"><UnitToggle unit={unit.unit} set={unit.set} /></span></div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <div className="flex flex-wrap items-start gap-x-2 gap-y-1.5">
+            <span className="text-[14px] font-medium text-slate-800 pt-1">ขนาดกระเป๋า</span>
+            <span className="pt-1"><UnitToggle small unit={unit.unit} set={unit.set} /></span>
+            <AutoGrowNote value={meta.note} disabled={readOnly} onChange={(v) => { setMeta((m) => ({ ...m, note: v })); setDirty(true); }} />
+          </div>
+          <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-[repeat(4,minmax(0,1fr))_auto] gap-2 mt-2.5 items-end">
             {(["w", "h", "d", "strap"] as const).map((k) => (
-              <label key={k} className="text-[12px] text-slate-500 block">{{ w: "กว้าง", h: "สูง", d: "หนา", strap: "สายยาว (ว่าง = ไม่มี)" }[k]}
-                <LenInput optional cm={spec.size[k]} unit={unit.unit} disabled={readOnly} onChange={(v) => update((s) => ({ ...s, size: { ...s.size, [k]: v } }))} className="mt-1" />
+              <label key={k} className="text-[12px] text-slate-500 block">{{ w: "กว้าง", h: "สูง", d: "หนา", strap: "สายยาว" }[k]}
+                {k === "h" && spec.size_auto.h && spec.pocket_bg.front && <span className="text-slate-400"> (จากกรอบ)</span>}
+                {k === "d" && spec.size_auto.d && spec.side_bg && <span className="text-slate-400"> (จากรูปข้าง)</span>}
+                {k === "strap" && <span className="text-slate-400"> (ว่าง = ไม่มี)</span>}
+                <LenInput optional cm={spec.size[k]} unit={unit.unit} disabled={readOnly} className="mt-1"
+                  onChange={(v) => update((s) => applyFrameSize({ ...s, size: { ...s.size, [k]: v }, size_auto: k === "h" ? { ...s.size_auto, h: false } : k === "d" ? { ...s.size_auto, d: false } : s.size_auto }))} />
               </label>
             ))}
+            <div className="col-span-2 md:col-span-4 lg:col-span-1"><HandleCountPills handle={spec.handle} disabled={readOnly} onChange={(h) => update((s) => ({ ...s, handle: h }))} /></div>
           </div>
-          <div className="mt-3"><HandleFields handle={spec.handle} unit={unit.unit} disabled={readOnly} onChange={(h) => update((s) => ({ ...s, handle: h }))} /></div>
-          <label className="block text-[12px] text-slate-500 mt-3">หมายเหตุของสูตร
-            <textarea rows={2} disabled={readOnly} value={meta.note} onChange={(e) => { setMeta((m) => ({ ...m, note: e.target.value })); setDirty(true); }}
-              className="mt-1 w-full px-2 py-1.5 border border-slate-200 rounded-lg text-sm text-slate-800 disabled:bg-slate-50" />
-          </label>
+          {spec.handle.count > 0 && <div className="mt-2"><HandleSizeFields handle={spec.handle} unit={unit.unit} disabled={readOnly} onChange={(h) => update((s) => ({ ...s, handle: h }))} /></div>}
+          {(() => {
+            const hC = heightFromFrame(spec.size.w, spec.pocket_bg.front), dC = depthFromFrame(spec.size.h, spec.side_bg);
+            const rows = [
+              !spec.size_auto.h && frameMismatchPct(spec.size.h, hC) > FRAME_MISMATCH_WARN ? { k: "h" as const, text: `สูงที่พิมพ์ (${fmtLen(spec.size.h, unit.unit)}) ต่างจากกรอบบนรูปหน้า (${fmtLen(hC, unit.unit)}) ${frameMismatchPct(spec.size.h, hC)}%` } : null,
+              !spec.size_auto.d && frameMismatchPct(spec.size.d, dC) > FRAME_MISMATCH_WARN ? { k: "d" as const, text: `หนาที่พิมพ์ (${fmtLen(spec.size.d, unit.unit)}) ต่างจากกรอบบนรูปข้าง (${fmtLen(dC, unit.unit)}) ${frameMismatchPct(spec.size.d, dC)}%` } : null,
+            ].filter(Boolean) as { k: "h" | "d"; text: string }[];
+            return rows.map((r) => (
+              <div key={r.k} className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-[12px] text-amber-800">
+                <Icon value="i:alert-triangle" />{r.text} — ใช้ค่าที่พิมพ์อยู่
+                {!readOnly && <button type="button" onClick={() => update((s) => applyFrameSize({ ...s, size_auto: { ...s.size_auto, [r.k]: true } }))} className="ml-auto h-6 px-2 rounded-md border border-amber-300 bg-white hover:bg-amber-100">ใช้ค่าจากกรอบ</button>}
+              </div>
+            ));
+          })()}
         </div>
+
+        {/* ── ขั้น 1 วาดกรอบครอบตัวกระเป๋า (หน้า/หลัง/ข้าง) ── */}
+        <SizeFrameStep spec={spec} unit={unit.unit} readOnly={readOnly} update={update} mainKey={t.image_key}
+          sources={[
+            ...(t.image_key ? [{ key: t.image_key, label: "รูปแม่แบบ", w: t.image_w, h: t.image_h }] : []),
+            ...(t.vector_image_key ? [{ key: t.vector_image_key, label: "Vector", w: null, h: null }] : []),
+            ...spec.views.map((v) => ({ key: v.image_key, label: v.label, w: v.w, h: v.h })),
+            ...spec.refs.map((r) => ({ key: r.image_key, label: "รูปอ้างอิง", w: r.w, h: r.h })),
+            ...b.renders.filter((r) => (r.colorway_id ?? null) === cw).slice(0, 8).map((r, i) => ({ key: r.image_key, label: `GPT ${i + 1}`, w: null, h: null })),
+          ].filter((o, i, a) => a.findIndex((x) => x.key === o.key) === i)} />
 
       {/* ── ช่อง ── */}
       <section className="rounded-xl border border-slate-200 bg-white p-3">
@@ -425,7 +456,7 @@ export function RecipeEditor({ id }: { id: string }) {
             ...spec.views.map((v) => ({ key: v.image_key, label: v.label, w: v.w, h: v.h })),
           ]}
           onRefs={(refs) => update((s) => ({ ...s, refs }))}
-          onBg={(k, bg) => update((s) => { const next = { ...s.pocket_bg }; if (bg) next[k] = bg; else delete next[k]; return { ...s, pocket_bg: next }; })} />
+          onBg={(k, bg) => update((s) => { const next = { ...s.pocket_bg }; if (bg) next[k] = bg; else delete next[k]; return applyFrameSize({ ...s, pocket_bg: next }); })} />
       </section>
       </div>
       )}
@@ -790,5 +821,15 @@ function Renders({ recipeId, sheetId, renders, allRenders, colorwayId, colorway,
       <ConfirmDialog open={!!del} onClose={() => setDel(null)} onConfirm={() => del && void remove(del)} variant="danger" confirmText="ลบ"
         title="ลบรูปนี้?" message="รูปนี้จะหายจากแกลเลอรีของสูตร (รูปอื่นยังอยู่)" />
     </section>
+  );
+}
+
+/** หมายเหตุสูตร (หมวด D): บรรทัดเดียวข้างหัว "ขนาดกระเป๋า" · กด Enter ขึ้นบรรทัดใหม่แล้วสูงขึ้นเอง (ไม่มีแถบเลื่อน) */
+function AutoGrowNote({ value, onChange, disabled }: { value: string; onChange: (v: string) => void; disabled?: boolean }) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => { const el = ref.current; if (!el) return; el.style.height = "auto"; el.style.height = `${el.scrollHeight + 2}px`; }, [value]);
+  return (
+    <textarea ref={ref} rows={1} disabled={disabled} value={value} onChange={(e) => onChange(e.target.value)} placeholder="หมายเหตุของสูตร…" aria-label="หมายเหตุของสูตร"
+      className="flex-1 min-w-[180px] resize-none overflow-hidden px-2 py-1 leading-5 border border-slate-200 rounded-lg text-[13px] text-slate-800 placeholder:text-slate-400 disabled:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-indigo-200" />
   );
 }

@@ -93,7 +93,11 @@ export type Frame = { x: number; y: number; w: number; h: number };
 export type PanelBg = { key: string; w: number; h: number; frame: Frame };
 export const DEFAULT_FRAME: Frame = { x: 10, y: 10, w: 80, h: 80 };
 export type Spec = { size: Size; handle: Handle; hw_color: string | null; pins: Pin[]; pockets: Record<PanelKey, PocketBox[]>; colorways: Colorway[]; cost: RecipeCost; prompts: RecipePrompts; accessories: AccessoryPick[];
-  refs: RefImage[]; pocket_bg: Partial<Record<PanelKey, PanelBg>>; views: ViewImage[] };
+  refs: RefImage[]; pocket_bg: Partial<Record<PanelKey, PanelBg>>; views: ViewImage[];
+  /** หมวด D (2026-12-09): รูปด้านข้าง + กรอบครอบตัวกระเป๋า → คิด "หนา" · ด้านหน้า/หลังใช้ pocket_bg.front/back ร่วมกับวาดช่อง */
+  side_bg: PanelBg | null;
+  /** สูง/หนา คิดจากกรอบเอง (true) หรือผู้ใช้พิมพ์ทับ (false = ใช้ค่าที่พิมพ์ · เตือนถ้าต่างจากรูปเกิน 10%) */
+  size_auto: { h: boolean; d: boolean } };
 export const MAX_COLORWAYS = 8;
 export const MAIN_COLORWAY_LABEL = "สีหลัก";
 
@@ -237,7 +241,13 @@ export function cleanSpec(v: unknown): Spec {
   }
   const accessories = cleanAccessories(o.accessories).map((a) => (a.pos?.view && !viewIds.has(a.pos.view) ? { ...a, pos: null } : a));   // มุมถูกลบ = ส่วนเสริมหลุดจากรูป
   return { size, handle: cleanHandle(o.handle), hw_color: str(o.hw_color, 40) || null, pins, pockets, colorways: cleanColorways(o.colorways, pins), cost: cleanCost(o.cost), prompts: cleanPrompts(o.prompts), accessories,
-    refs: cleanRefs(o.refs), pocket_bg: cleanPocketBg(o.pocket_bg), views };
+    refs: cleanRefs(o.refs), pocket_bg: cleanPocketBg(o.pocket_bg), views, side_bg: cleanPanelBg(o.side_bg), size_auto: cleanSizeAuto(o.size_auto, size) };
+}
+/** ไม่มีค่าเก็บไว้ (สูตรก่อนหมวด D) = ช่องที่พิมพ์ไว้แล้วถือว่าพิมพ์เอง (ไม่ถูกคำนวณทับเงียบ ๆ) · ช่องว่าง = อัตโนมัติ */
+function cleanSizeAuto(v: unknown, size: Size): { h: boolean; d: boolean } {
+  if (!v || typeof v !== "object") return { h: !(size.h > 0), d: !(size.d > 0) };
+  const o = v as Record<string, unknown>;
+  return { h: o.h !== false, d: o.d !== false };
 }
 
 type PinExtra = { qty?: number; len?: number; dim?: Dim; view?: string };
@@ -302,14 +312,46 @@ export function cleanPocketBg(v: unknown): Partial<Record<PanelKey, PanelBg>> {
   const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
   const out: Partial<Record<PanelKey, PanelBg>> = {};
   for (const p of PANELS) {
-    const b = o[p.key];
-    if (!b || typeof b !== "object") continue;
-    const q = b as Record<string, unknown>; const key = str(q.key, 300);
-    const w = Number(q.w), h = Number(q.h);
-    if (!key || !(w > 0) || !(h > 0)) continue;
-    out[p.key] = { key, w: Math.round(w), h: Math.round(h), frame: cleanFrame(q.frame) };
+    const b = cleanPanelBg(o[p.key]);
+    if (b) out[p.key] = b;
   }
   return out;
+}
+export function cleanPanelBg(b: unknown): PanelBg | null {
+  if (!b || typeof b !== "object") return null;
+  const q = b as Record<string, unknown>; const key = str(q.key, 300);
+  const w = Number(q.w), h = Number(q.h);
+  if (!key || !(w > 0) || !(h > 0)) return null;
+  return { key, w: Math.round(w), h: Math.round(h), frame: cleanFrame(q.frame) };
+}
+
+/**
+ * หมวด D — ขนาดจากกรอบบนรูป: สัดส่วนกรอบเป็นพิกเซลจริง (กรอบ % × ขนาดรูป) → อีกด้านของกระเป๋า
+ * หน้า: สูง = กว้าง × (กรอบสูง px / กรอบกว้าง px) · ข้าง: หนา = สูง × (กรอบกว้าง px / กรอบสูง px)
+ * ใช้ไม่ได้ (ไม่มีรูป / ยังไม่ใส่ค่าตั้งต้น) = 0 · ปัดทศนิยม 1 ตำแหน่ง
+ */
+export function heightFromFrame(widthCm: number, bg: PanelBg | null | undefined): number {
+  if (!bg || !(widthCm > 0) || !(bg.frame.w > 0)) return 0;
+  return r1((widthCm * bg.frame.h * bg.h) / (bg.frame.w * bg.w));
+}
+export function depthFromFrame(heightCm: number, bg: PanelBg | null | undefined): number {
+  if (!bg || !(heightCm > 0) || !(bg.frame.h > 0)) return 0;
+  return r1((heightCm * bg.frame.w * bg.w) / (bg.frame.h * bg.h));
+}
+/** ค่าที่พิมพ์เองต่างจากที่คิดจากรูปกี่ % (ไม่มีอะไรเทียบ = 0) */
+export function frameMismatchPct(actual: number, fromFrame: number): number {
+  if (!(actual > 0) || !(fromFrame > 0)) return 0;
+  return Math.round((Math.abs(actual - fromFrame) / fromFrame) * 100);
+}
+export const FRAME_MISMATCH_WARN = 10;
+/** ใส่ขนาดที่คิดจากกรอบลงสเปก (เฉพาะช่องที่ยังเป็นโหมดอัตโนมัติ) — เรียกหลังแก้กว้าง/สูง/กรอบ/รูป */
+export function applyFrameSize(s: Spec): Spec {
+  let size = s.size;
+  const h = s.size_auto.h ? heightFromFrame(size.w, s.pocket_bg.front) : 0;
+  if (h > 0 && h !== size.h) size = { ...size, h };
+  const d = s.size_auto.d ? depthFromFrame(size.h, s.side_bg) : 0;
+  if (d > 0 && d !== size.d) size = { ...size, d };
+  return size === s.size ? s : { ...s, size };
 }
 /**
  * วางรูปพื้นหลังในช่องวาด: กรอบบนรูป → ทับพอดีกรอบกระเป๋า (ox, oy, กว้าง pw, สูง ph หน่วยจอ)

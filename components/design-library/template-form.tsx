@@ -189,3 +189,28 @@ export function HandleFields({ handle: h, unit, onChange, disabled }: { handle: 
     </div>
   );
 }
+
+/** หมวด D (หน้าสูตร): ปุ่มจำนวนหู แบบช่องเดียวในแถวขนาด (หัวข้อเล็กเหมือนช่องกว้าง/สูง) — ใช้คู่กับ HandleSizeFields */
+export function HandleCountPills({ handle: h, onChange, disabled }: { handle: Handle; onChange: (h: Handle) => void; disabled?: boolean }) {
+  return (
+    <div>
+      <span className="block text-[12px] text-slate-500">หูกระเป๋า</span>
+      <span className="mt-1 flex flex-wrap gap-1">{[HANDLE_UNSET, 0, 1, 2].map((n) => (
+        <button key={n} type="button" disabled={disabled} onClick={() => onChange({ ...h, count: n })}
+          className={`h-7 px-2.5 text-[12px] rounded-full border whitespace-nowrap ${h.count === n ? "bg-indigo-50 border-indigo-300 text-indigo-700" : "border-slate-200 text-slate-600 bg-white"}`}>{handleCountText(n)}</button>
+      ))}</span>
+    </div>
+  );
+}
+/** ช่องขนาดหู — โผล่เฉพาะเลือก 1 หู / 2 หู (ไม่ระบุ / ไม่มีหู = ไม่แสดงอะไร) */
+export function HandleSizeFields({ handle: h, unit, onChange, disabled }: { handle: Handle; unit: "cm" | "in"; onChange: (h: Handle) => void; disabled?: boolean }) {
+  if (!(h.count > 0)) return null;
+  const f = (label: string, k: "drop" | "w" | "gap" | "total", ph?: string) => (
+    <label className="block text-[12px] text-slate-500">{label}{ph && <span className="text-slate-400"> ({ph})</span>}<LenInput optional cm={h[k]} unit={unit} disabled={disabled} onChange={(v) => onChange({ ...h, [k]: v })} className="mt-1" /></label>
+  );
+  return (
+    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+      {f("ความสูงหู", "drop")}{f("ความกว้างหู", "w")}{f("ห่างโคนหู", "gap")}{f("ยาวรวม", "total", "ว่าง = ประมาณให้")}
+    </div>
+  );
+}

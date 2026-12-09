@@ -22,12 +22,13 @@ const round = (cm: number, u: LengthUnit) => { const v = toUnit(cm, u); const k 
 /** ตัวเลขในหน่วยที่เลือก (ไว้โชว์) เช่น fmtLen(30,"in") = "11.81 นิ้ว" */
 export const fmtLen = (cm: number, u: LenUnit) => `${round(cm, u)} ${unitLabel(u)}`;
 
-export function UnitToggle({ unit, set }: { unit: LenUnit; set: (u: LenUnit) => void }) {
+/** small = ปุ่มเล็ก (หน้าสูตร หมวด D · วางข้างหัวข้อ) */
+export function UnitToggle({ unit, set, small = false }: { unit: LenUnit; set: (u: LenUnit) => void; small?: boolean }) {
   return (
-    <span className="inline-flex rounded-lg border border-slate-200 overflow-hidden" title="หน่วยที่แสดง (จำแยกต่อคน) — ระบบเก็บเป็นเซนติเมตรเสมอ">
+    <span className={`inline-flex ${small ? "rounded-md" : "rounded-lg"} border border-slate-200 overflow-hidden`} title="หน่วยที่แสดง (จำแยกต่อคน) — ระบบเก็บเป็นเซนติเมตรเสมอ">
       {UNITS.map((u, i) => (
         <button key={u} type="button" onClick={() => set(u)}
-          className={`h-7 px-2.5 text-[12px] ${i ? "border-l border-slate-200" : ""} ${unit === u ? "bg-indigo-50 text-indigo-700" : "bg-white text-slate-600 hover:bg-slate-50"}`}>{unitLabel(u)}</button>
+          className={`${small ? "h-5 px-1.5 text-[11px]" : "h-7 px-2.5 text-[12px]"} ${i ? "border-l border-slate-200" : ""} ${unit === u ? "bg-indigo-50 text-indigo-700" : "bg-white text-slate-600 hover:bg-slate-50"}`}>{unitLabel(u)}</button>
       ))}
     </span>
   );
