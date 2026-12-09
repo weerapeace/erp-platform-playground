@@ -59,7 +59,7 @@ export const EDITOR_TOOLS: EditorTool[] = [
   { id: "ruler", label: "ไม้บรรทัด", icon: "ruler", key: "Ctrl+R", session: "7", enabled: false, group: "guide" },
   { id: "guides", label: "เส้นไกด์ + ดูดติด", icon: "line-dashed", key: "Ctrl+;", session: "7", enabled: false, group: "guide" },
   { id: "dimension", label: "เส้นบอกขนาด (Dimension)", icon: "ruler-measure", session: "7", enabled: false, group: "guide" },
-  { id: "trace", label: "แปลงรูปเป็นเส้น (Trace)", icon: "wand", session: "8", enabled: true, group: "trace", href: "/design/vector/trace", hint: "เปิดหน้าแปลงรูปในแท็บใหม่" },
+  { id: "trace", label: "แปลงรูปเป็นเส้น (Trace)", icon: "wand", session: "8", enabled: true, group: "trace", hint: "เปิดหน้าต่างแปลงรูปในหน้านี้ · ผลใส่ลงผ้าใบได้ทันที" },
   { id: "stitch", label: "เส้นเย็บ (Stitch)", icon: "needle-thread", session: "9", enabled: false, group: "factory" },
   { id: "notch", label: "บากรอยต่อ (Notch)", icon: "triangle", session: "9", enabled: false, group: "factory" },
   { id: "punch", label: "เจาะรู (Punch)", icon: "circle-dot", session: "9", enabled: false, group: "factory" },

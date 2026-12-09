@@ -153,9 +153,9 @@ describe("vector editor registry", () => {
     expect(new Set(EDITOR_TOOLS.map((t) => t.id)).size).toBe(EDITOR_TOOLS.length);
   });
   it("เครื่องมือที่เปิดใช้ = ตัวที่ผ้าใบรู้จัก", () => {
-    expect(EDITOR_TOOLS.filter((t) => t.enabled && !t.href).map((t) => t.id).sort()).toEqual(["align", "anchor", "clone", "direct", "ellipse", "eyedropper", "group", "hand", "line", "measure", "pen", "rect", "rotate", "scale", "scissors", "select", "text", "zoom"]);
-    // เครื่องมือแบบลิงก์ (เปิดหน้าอื่น ไม่ใช่เครื่องมือบนผ้าใบ)
-    expect(EDITOR_TOOLS.filter((t) => t.enabled && t.href).map((t) => t.id)).toEqual(["trace"]);
+    expect(EDITOR_TOOLS.filter((t) => t.enabled && !t.href).map((t) => t.id).sort()).toEqual(["align", "anchor", "clone", "direct", "ellipse", "eyedropper", "group", "hand", "line", "measure", "pen", "rect", "rotate", "scale", "scissors", "select", "text", "trace", "zoom"]);
+    // เครื่องมือแบบลิงก์ (เปิดหน้าอื่น) — ตอนนี้ไม่มี: Trace เปิดเป็นหน้าต่างในตัวแก้ไข
+    expect(EDITOR_TOOLS.filter((t) => t.enabled && t.href).map((t) => t.id)).toEqual([]);
   });
   it("แผง/หมวดไม่ซ้ำ · แผงที่ยังไม่เปิดไม่โชว์เป็นค่าเริ่ม", () => {
     expect(new Set(EDITOR_PANELS.map((p) => p.id)).size).toBe(EDITOR_PANELS.length);

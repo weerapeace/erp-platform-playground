@@ -28,6 +28,10 @@ const BORDER = "#E6E5E1";
 const ACCEPT = /\.(png|jpe?g|webp|gif|bmp)$/i;
 type Src = { name: string; url: string; img: RawImage };
 
+/** ฝังในตัวแก้ไข: ส่งผลกลับให้ใส่ลงผ้าใบ (ไม่เปลี่ยนหน้า) */
+export type TraceEmbed = { onInsert: (svg: string, name: string) => boolean; onClose: () => void };
+
+/** หน้าเต็ม (/design/vector/trace) */
 export function TraceView() {
   const { can, permsReady } = useAuth();
   if (!permsReady) return <LoadingState />;
@@ -35,7 +39,12 @@ export function TraceView() {
   return <TraceInner canSave={can("vector.edit")} />;
 }
 
-function TraceInner({ canSave }: { canSave: boolean }) {
+/** ตัวแปลงรูปแบบฝัง — ใช้ในตัวแก้ไข เปิดเป็นหน้าต่างทับผ้าใบ */
+export function TraceEmbedded({ embed }: { embed: TraceEmbed }) {
+  return <TraceInner canSave embed={embed} />;
+}
+
+function TraceInner({ canSave, embed }: { canSave: boolean; embed?: TraceEmbed }) {
   const router = useRouter();
   const toast = useToast();
   const phone = useMediaQuery("(max-width: 767px)");
@@ -48,7 +57,7 @@ function TraceInner({ canSave }: { canSave: boolean }) {
   const [mode, setMode] = useState<CompareMode>("split");
   const [zoom, setZoom] = useState<"fit" | 1 | 2>("fit");
   const [checker, setChecker] = useState(false);
-  const [withRef, setWithRef] = useState(true);
+  const [withRef, setWithRef] = useState(!embed);
   const [saving, setSaving] = useState(false);
   const runId = useRef(0);
   const lastPush = useRef(0);
@@ -134,6 +143,10 @@ function TraceInner({ canSave }: { canSave: boolean }) {
       router.push(`/design/vector/${row.id}`);
     } catch (e) { toast.error((e as Error).message); setSaving(false); }
   };
+  const insertHere = () => {
+    if (!res || !src || !embed) return;
+    if (embed.onInsert(finalSvg(), src.name)) { toast.success("ใส่ลงผ้าใบแล้ว — กด Ctrl+Z เพื่อย้อน"); embed.onClose(); }
+  };
   const clear = () => { if (src) URL.revokeObjectURL(src.url); setSrc(null); setRes(null); setErr(null); };
 
   /* ───── ส่วนประกอบ ───── */
@@ -210,12 +223,18 @@ function TraceInner({ canSave }: { canSave: boolean }) {
   );
   const actions = (
     <div className="space-y-2">
-      {check("ใส่รูปต้นฉบับเป็นชั้นอ้างอิง (จาง)", withRef, setWithRef, "ช่วยเทียบตอนแก้ต่อ · ลบชั้นนี้ในตัวแก้ไขได้")}
+      {!embed && check("ใส่รูปต้นฉบับเป็นชั้นอ้างอิง (จาง)", withRef, setWithRef, "ช่วยเทียบตอนแก้ต่อ · ลบชั้นนี้ในตัวแก้ไขได้")}
       <div className="flex gap-2">
         <button type="button" onClick={download} disabled={!res || !!busy} className="h-10 flex-1 rounded-lg border border-[#DCDBD6] bg-white text-sm disabled:opacity-40">ดาวน์โหลด SVG</button>
-        <button type="button" onClick={() => void openInEditor()} disabled={!res || !!busy || saving || !canSave || res.stats.paths === 0}
-          title={canSave ? "บันทึกเป็นงานใหม่ในคลังไฟล์ แล้วเปิดตัวแก้ไข" : "ต้องมีสิทธิ์แก้ Vector Editor"}
-          className="h-10 flex-1 rounded-lg bg-[#1C1C1B] text-sm font-medium text-white disabled:opacity-40">{saving ? "กำลังบันทึก…" : "เปิดต่อในตัวแก้ไข"}</button>
+        {embed ? (
+          <button type="button" onClick={insertHere} disabled={!res || !!busy || res.stats.paths === 0}
+            title="ใส่ผลแปลงลงผ้าใบของไฟล์นี้ (ย้อนได้)"
+            className="h-10 flex-1 rounded-lg bg-[#1C1C1B] text-sm font-medium text-white disabled:opacity-40">ใส่ลงผ้าใบ</button>
+        ) : (
+          <button type="button" onClick={() => void openInEditor()} disabled={!res || !!busy || saving || !canSave || res.stats.paths === 0}
+            title={canSave ? "บันทึกเป็นงานใหม่ในคลังไฟล์ แล้วเปิดตัวแก้ไข" : "ต้องมีสิทธิ์แก้ Vector Editor"}
+            className="h-10 flex-1 rounded-lg bg-[#1C1C1B] text-sm font-medium text-white disabled:opacity-40">{saving ? "กำลังบันทึก…" : "เปิดต่อในตัวแก้ไข"}</button>
+        )}
       </div>
     </div>
   );
@@ -261,6 +280,40 @@ function TraceInner({ canSave }: { canSave: boolean }) {
       <FileDropHint show={!!drop.over} label="วางเพื่อเปลี่ยนรูป" />
     </div>
   ) : empty;
+
+  /* ───── ฝังในตัวแก้ไข: หน้าต่างเต็มจอทับผ้าใบ (ไม่เปลี่ยนหน้า · งานในผ้าใบไม่หาย) ───── */
+  if (embed) {
+    const head = (
+      <div className="flex h-12 shrink-0 items-center gap-2 border-b bg-white px-3" style={{ borderColor: BORDER }}>
+        <button type="button" onClick={embed.onClose} className="flex h-8 w-8 items-center justify-center rounded-md hover:bg-[#F6F6F4]" aria-label="ปิด กลับตัวแก้ไข"><Icon value="i:x" size={18} /></button>
+        <div className="min-w-0 flex-1"><div className="truncate text-[15px] font-semibold text-[#1C1C1B]">แปลงรูปเป็นเส้น</div><div className="truncate text-[11px] text-[#6B6B66]">ผลจะใส่ลงผ้าใบของไฟล์นี้ · ทำในเครื่อง ไม่เสียเงิน</div></div>
+      </div>
+    );
+    return (
+      <div className="fixed inset-0 z-[60] flex flex-col bg-[#FAFAF8]" role="dialog" aria-modal="true" aria-label="แปลงรูปเป็นเส้น">
+        {fileInput}
+        {head}
+        {phone ? (
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+            {toolbar}
+            <div className="flex h-[48vh] min-h-[240px] shrink-0 flex-col">{stage}</div>
+            {src && <div className="space-y-3 p-3">{stats}{warnBox}{settings}</div>}
+            {src && <div className="sticky bottom-0 mt-auto border-t bg-white p-3" style={{ borderColor: BORDER }}>{actions}</div>}
+          </div>
+        ) : (
+          <div className="flex min-h-0 flex-1">
+            <aside className="flex w-[300px] shrink-0 flex-col border-r bg-white" style={{ borderColor: BORDER }}>
+              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-3">
+                {src ? <>{settings}{warnBox}</> : <div className="text-[13px] text-[#8A8A84]">วางรูปก่อน แล้วค่อยปรับค่า · เลือกพรีเซ็ตให้ตรงงานจะได้ผลเร็วสุด</div>}
+              </div>
+              <div className="space-y-2 border-t px-4 py-3" style={{ borderColor: BORDER }}>{stats}{actions}</div>
+            </aside>
+            <main className="flex min-w-0 flex-1 flex-col">{toolbar}{stage}</main>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   /* ───── มือถือ ───── */
   if (phone) {

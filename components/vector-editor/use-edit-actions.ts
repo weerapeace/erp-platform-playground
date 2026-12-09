@@ -11,7 +11,7 @@ import type { CommandHistory } from "@/lib/vector-editor/command-history";
 import { boxEmpty, inv, isIdent, matToString, mul, parseTransform, type Box, type Mat } from "@/lib/vector-editor/geometry";
 import type { SceneNode, VectorScene } from "@/lib/vector-editor/scene";
 import {
-  alignOffsets, applyDocMatrix, attach, cloneNode, detach, distributeOffsets, insertTarget, makeGroup, makeShape, paintOrder,
+  alignOffsets, applyDocMatrix, attach, cloneNode, detach, distributeOffsets, insertTarget, makeGroup, makeShape, makeTraceGroup, paintOrder,
   rotateAt, scaleAt, setTransformAttr, translateM, type AlignMode, type Pos,
 } from "@/lib/vector-editor/scene-edit";
 
@@ -331,6 +331,17 @@ export function useEditActions({ scene, history, refresh, selection, setSelectio
     insertNodes([{ node, parent, ref: null }], `วาด${SHAPE_TH[shape]}`);
   }, [scene, selection, isolate, insertNodes, toast]);
 
+  /** ใส่ผลแปลงรูปเป็นเส้น (SVG) ลงผ้าใบ เป็นกลุ่มใหม่ในเลเยอร์ปัจจุบัน — ย้อนได้ */
+  const insertTrace = useCallback((svgText: string, name: string): boolean => {
+    if (!scene) return false;
+    const parent = insertTarget(scene, selection, isolate);
+    if (parent.effLocked || parent.effHidden) { toast.info(`"${parent.name}" ${parent.effLocked ? "ล็อก" : "ซ่อน"}อยู่ — เลือกเลเยอร์อื่นก่อน`); return false; }
+    const node = makeTraceGroup(scene, parent, svgText, scene.uniqueName(name || "เส้นที่แปลง"));
+    if (!node) { toast.error("ผลแปลงไม่มีเส้นให้ใส่"); return false; }
+    insertNodes([{ node, parent, ref: null }], `ใส่ผลแปลงรูป ${node.name}`);
+    return true;
+  }, [scene, selection, isolate, insertNodes, toast]);
+
   // ── เลือกชิ้นที่เหมือนกัน (สเปก 3) ──
   const selectSame = useCallback((kind: "fill" | "stroke" | "strokeWidth" | "size") => {
     if (!scene || selection.length !== 1) { toast.info("เลือกชิ้นตัวอย่าง 1 ชิ้นก่อน"); return; }
@@ -364,6 +375,6 @@ export function useEditActions({ scene, history, refresh, selection, setSelectio
     xf(vids, () => M, `${kind === "rotate" ? "หมุน" : "ย่อ/ขยาย"} ${nameOf(vids)}`);
   }, [xf]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  return { transformBy, setBoxMm, rotate, scalePct, flip, align, distribute, remove, duplicate, copy, paste, group, ungroup, arrange, drawShape, selectSame, hasClip: () => clip.current.length > 0 };
+  return { transformBy, insertTrace, setBoxMm, rotate, scalePct, flip, align, distribute, remove, duplicate, copy, paste, group, ungroup, arrange, drawShape, selectSame, hasClip: () => clip.current.length > 0 };
 }
 

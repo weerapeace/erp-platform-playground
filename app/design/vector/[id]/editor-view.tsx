@@ -51,6 +51,7 @@ import { useEditActions } from "@/components/vector-editor/use-edit-actions";
 import { isAttached } from "@/lib/vector-editor/scene-edit";
 import { useStyleActions, type TextSpec } from "@/components/vector-editor/use-style-actions";
 import { FindReplaceModal, TextModal } from "@/components/vector-editor/text-modal";
+import { TraceEmbedded } from "../trace/trace-view";
 import { googleFontsPreviewHref, useFontLink } from "@/components/font-select";
 import { GOOGLE_THAI_FONTS } from "@/lib/brand-fonts-catalog";
 import { EditorDock, parseDockLayout, DEFAULT_DOCK, WindowMenuItems, type DockLayout, type PanelId } from "@/components/vector-editor/editor-dock";
@@ -350,14 +351,22 @@ export function VectorEditorView({ id }: { id: string }) {
   const editRef = useRef(edit);
   editRef.current = edit;
   /** ปุ่มบนแถบเครื่องมือ: เครื่องมือผ้าใบ = สลับ · คำสั่ง (กลุ่ม/โคลน/จัดชิด/หมุน/ย่อ) = ทำทันทีหรือไปที่ช่องในแผงคุณสมบัติ */
+  const [traceOpen, setTraceOpen] = useState(false);
   const onToolPick = (t: string) => {
     if (isCanvasTool(t)) { setTool(t); return; }
     if (!canEdit) { toast.info("ต้องมีสิทธิ์แก้ไฟล์"); return; }
+    if (t === "trace") { if (file?.deleted_at) { toast.info("ไฟล์อยู่ในถังขยะ — กู้คืนก่อนจึงแก้ได้"); return; } setTraceOpen(true); return; }
     const showProps = () => { if (!layout.shown.props || layout.icons) setLayout({ ...layout, icons: false, shown: { ...layout.shown, props: true }, open: { ...layout.open, props: true } }); };
     if (t === "group") edit.group();
     else if (t === "clone") edit.duplicate();
     else if (t === "align") { showProps(); if (!selection.length) toast.info("เลือกชิ้นก่อน แล้วกดปุ่มจัดชิดในแผงคุณสมบัติ"); }
-    else if (t === "rotate" || t === "scale") { showProps(); if (selection.length) focusPropField(t === "rotate" ? "rotate" : "w"); else toast.info("เลือกชิ้นก่อน"); }
+    else if (t === "rotate" || t === "scale") {
+      // เลือกชิ้น + เครื่องมือเลือก = จุดจับย่อ/หมุนขึ้นบนผ้าใบ · แผงคุณสมบัติเพิ่งเปิดยังไม่ติดตั้ง ต้องรอให้วาดก่อนถึงโฟกัสช่องได้
+      if (!selection.length) { toast.info("เลือกชิ้นก่อน"); return; }
+      if (tool !== "select" && tool !== "direct") setTool("select");
+      showProps();
+      window.setTimeout(() => focusPropField(t === "rotate" ? "rotate" : "w"), 120);
+    }
   };
 
   const allWith = useCallback((flag: "hidden" | "locked") => {
@@ -875,6 +884,7 @@ export function VectorEditorView({ id }: { id: string }) {
         {fontCss && <style>{fontCss}</style>}
         <TextModal open={!!textModal} phone={phone} onClose={() => setTextModal(null)} initial={textModal?.initial ?? null} library={fontsApi.fonts}
           onSave={(spec) => { if (!textModal) return; if (textModal.vid) style.updateText(textModal.vid, spec); else if (textModal.at) style.createText(textModal.at, spec); }} />
+        {traceOpen && <TraceEmbedded embed={{ onInsert: (svg, name) => edit.insertTrace(svg, name), onClose: () => setTraceOpen(false) }} />}
         <FindReplaceModal open={findOpen} phone={phone} onClose={() => setFindOpen(false)} onRun={style.findReplace} />
         {doc && notInLibrary.length > 0 && (
           <MissingFontModal open={!!fontModal} onClose={() => setFontModal(null)} phone={phone} missing={notInLibrary} fontMap={fontMap}

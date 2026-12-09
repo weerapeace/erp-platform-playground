@@ -168,6 +168,43 @@ export function makeGroup(scene: VectorScene, name: string): SceneNode {
   return { vid, type: "group", name, named: true, parent: null, children: [], depth: 0, el, start: 0, end: 0, hidden: false, locked: false, effHidden: false, effLocked: false };
 }
 
+/**
+ * สร้างกลุ่มจากผลแปลงรูปเป็นเส้น (SVG ของ buildTraceSvg · 1 px = 25.4/300 มม.) — ยังไม่ใส่เข้าฉาก
+ *   วางกึ่งกลางหน้า · ใหญ่เกิน 80% ของหน้า = ย่อให้พอดี · ใช้เฉพาะ <path> ในกลุ่ม #traced (ชั้นรูปอ้างอิงไม่เอา)
+ */
+export function makeTraceGroup(scene: VectorScene, parent: SceneNode, svgText: string, name: string): SceneNode | null {
+  const src = new DOMParser().parseFromString(svgText, "image/svg+xml");
+  const root = src.documentElement;
+  const vb = (root.getAttribute("viewBox") ?? "").split(/[\s,]+/).map(Number);
+  if (vb.length !== 4 || !vb.every(Number.isFinite) || vb[2] <= 0 || vb[3] <= 0) return null;
+  const paths = Array.from(root.querySelectorAll("path")).filter((p) => p.getAttribute("d"));
+  if (!paths.length) return null;
+  const g = makeGroup(scene, name);
+  g.depth = parent.depth + 1;
+  const kids: SceneNode[] = paths.map((p, i) => {
+    const el = scene.doc.createElementNS(SVGNS, "path");
+    el.setAttribute("d", p.getAttribute("d")!);
+    el.setAttribute("fill", p.getAttribute("fill") ?? "#000");
+    el.setAttribute("fill-rule", p.getAttribute("fill-rule") ?? "nonzero");
+    const vid = newVid(), nm = `เส้น ${i + 1}`;
+    el.setAttribute("data-vid", vid); el.setAttribute("data-name", nm);
+    g.el!.appendChild(el);
+    return { vid, type: "path", name: nm, named: true, parent: g, children: [], depth: g.depth + 1, el, start: 0, end: 0, hidden: false, locked: false, effHidden: false, effLocked: false, nodes: 0 };
+  });
+  g.children = kids;
+  // ขนาด/ตำแหน่ง (พิกัดเอกสาร) → พิกัดของแม่
+  const [px0, py0, px1, py1] = scene.page;
+  const pw = px1 - px0, ph = py1 - py0;
+  let k = 25.4 / 300 / scene.mmPerUnit;
+  const fit = Math.min((pw * 0.8) / (vb[2] * k), (ph * 0.8) / (vb[3] * k), 1);
+  k *= fit;
+  const tx = px0 + (pw - vb[2] * k) / 2 - vb[0] * k, ty = py0 + (ph - vb[3] * k) / 2 - vb[1] * k;
+  const P = scene.ctm(parent.el === scene.svg ? null : parent.el);
+  const local = mul(inv(P), [k, 0, 0, k, tx, ty] as Mat);
+  if (!isIdent(local)) g.el!.setAttribute("transform", matToString(local));
+  return g;
+}
+
 /** ชิ้นยังอยู่ในฉากไหม (ลบ/ย้อนแล้ว element อาจยังอยู่ใน map แต่หลุดจากต้นไม้) */
 export function isAttached(scene: VectorScene, vid: string): boolean {
   let n = scene.node(vid);
