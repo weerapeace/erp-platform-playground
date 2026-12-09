@@ -17,6 +17,7 @@
  * - 📋 วางจากคลิปบอร์ด (2026-11-17): ชี้เมาส์ที่ช่อง (หรือคลิกในช่อง) แล้วกด Ctrl+V = ส่งรูป/ไฟล์ที่คัดลอกไว้ให้ช่องนั้น — ทุกช่องได้เอง
  *   ไฟล์จากคลิปบอร์ดตั้งชื่อใหม่ "วางรูป-YYYYMMDD-HHMMSS.png" (กันชื่อซ้ำ image.png) · ปิดได้ด้วย opts.paste = false
  *   หาช่องจาก data-file-drop-* (ไม่แตะ ref/onMouseEnter ของหน้า) + ตำแหน่งเมาส์ล่าสุด
+ * - count = จำนวนไฟล์ที่กำลังลากอยู่เหนือช่อง (ไว้โชว์ "กำลังลาก N ไฟล์" · 0 = ไม่ได้ลาก)
  * ไม่ทำ: อัปโหลดเอง (ส่งไฟล์ให้ callback ของหน้า — หน้าใช้ uploadResizedImage/ช่องทางเดิมของมัน)
  */
 import { useEffect, useId, useRef, useState, type DragEvent } from "react";
@@ -106,9 +107,16 @@ export function useFileDrop(
   }, [pasteOn, hookId]);
   const [over, setOver] = useState<string | null>(null);
   const overRef = useRef<string | null>(null);
+  // จำนวนไฟล์ที่กำลังลากอยู่ (โชว์ "กำลังลาก N ไฟล์" · 2026-12-09) — ลากทั้งโฟลเดอร์ = นับเป็น 1 รายการ · 0 = ไม่ได้ลาก
+  const [count, setCount] = useState(0);
   const setOverKey = (k: string | null) => {
     overRef.current = k;
     setOver(k);
+    if (!k) setCount(0);
+  };
+  const noteCount = (e: DragEvent<HTMLElement>) => {
+    const n = Array.from(e.dataTransfer?.items ?? []).filter((it) => it.kind === "file").length;
+    setCount((c) => (c === n ? c : n));
   };
 
   const accepts = (f: File) => {
@@ -133,6 +141,7 @@ export function useFileDrop(
       // disabled ยังให้วางได้ (ไม่ไฮไลต์) — วางแล้วบอกเหตุผลผ่าน onBusy ดีกว่าเคอร์เซอร์ห้ามเฉย ๆ
       e.dataTransfer.dropEffect = "copy";
       if (!opts.disabled && overRef.current !== key) setOverKey(key);
+      if (!opts.disabled) noteCount(e);
     },
     onDragLeave: (e: DragEvent<HTMLElement>) => {
       // ยังอยู่ในช่องเดิม (แค่ผ่านลูกข้างใน) = ไม่นับว่าออก
@@ -188,7 +197,8 @@ export function useFileDrop(
     },
   };
 
-  return { over, zone, guard };
+  /** count = จำนวนไฟล์ที่กำลังลากอยู่เหนือช่องของ hook นี้ (0 = ไม่ได้ลาก) */
+  return { over, count, zone, guard };
 }
 
 /** ป้ายลอยกลางช่องตอนลากไฟล์อยู่เหนือ (ใส่ใน element ที่เป็น relative) */

@@ -104,7 +104,7 @@ function NoteMark({ note }: { note: string }) {
 
 /** การ์ดอัลบั้ม ปกรวมรูป (ของกลาง AlbumCover แบบ C) — หน้าแฟ้ม (ชื่อ = วันที่/ชื่อจริง + แบรนด์) หรือ sub = อัลบั้มย่อย (ไอคอนแฟ้ม + ชื่อ)
  *  highlight = ไฮไลต์ตอนลากผ่าน · extra = props ลาก-วางจากหน้าเจ้าของ */
-export function SampleAlbumCard({ album, brand, onOpen, sub, highlight, extra, inside, edge, selected, menu, dropLabel, order, bigOrder, onShift, dateTag, onLink, onLinkChip }: {
+export function SampleAlbumCard({ album, brand, onOpen, sub, highlight, extra, inside, edge, selected, menu, dropLabel, dim, order, bigOrder, onShift, dateTag, onLink, onLinkChip }: {
   album: SampleAlbum; brand?: SampleBrand | null; onOpen: () => void; sub?: boolean; highlight?: boolean; extra?: CardExtra;
   /** ถูกเลือกอยู่ (ลากกรอบเลือก) — กรอบม่วง + ติ๊ก */
   selected?: boolean;
@@ -116,6 +116,8 @@ export function SampleAlbumCard({ album, brand, onOpen, sub, highlight, extra, i
   menu?: { label: string; icon?: string; onClick: () => void }[];
   /** ลากไฟล์จากเครื่องมาค้างบนการ์ด → ป้ายทับ "วางเพื่อลงรูปใน …" */
   dropLabel?: string | null;
+  /** กำลังลากไฟล์ไปวางการ์ดอื่น → การ์ดนี้จาง (โฟกัสที่การ์ดที่ชี้อยู่) */
+  dim?: boolean;
   /** เลขลำดับ #n บนปก (อัลบั้มย่อย) · ชื่อที่ระบบตั้งเอง (Product 012) ไม่โชว์ — โชว์สินค้าที่เชื่อมแทน */
   order?: number;
   /** โหมดจัดลำดับ: เลขใหญ่ + ปุ่ม ← → */
@@ -133,12 +135,15 @@ export function SampleAlbumCard({ album, brand, onOpen, sub, highlight, extra, i
   const bar = edge ? <span aria-hidden className={`pointer-events-none absolute inset-y-1 z-10 w-1 rounded-full bg-violet-500 ${edge === "before" ? "-left-2" : "-right-2"}`} /> : null;
   const auto = order !== undefined && isAutoAlbumName(a.name);
   const link = productLinkLabel(a);
+  // ลากไฟล์จากเครื่องมาค้างบนการ์ด (2026-12-09 แบบ Claude Design): กรอบม่วง + ป้าย "วางลงอัลบั้มนี้" · การ์ดอื่นจาง (dim)
+  const dropTag = dropLabel ? <span className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-xl bg-violet-600/15 p-2"><span className="rounded-full bg-violet-600 px-3 py-1 text-center text-[12.5px] font-medium text-white shadow">{dropLabel}</span></span> : null;
+  const fade = dim && !dropLabel ? "opacity-[.55]" : "";
   if (sub) return (
     <button type="button" onClick={onOpen} {...extra}
-      className={`relative overflow-visible rounded-xl border bg-white text-left transition hover:shadow-md ${highlight ? "border-emerald-400 ring-2 ring-emerald-300" : selected ? "border-violet-500 ring-2 ring-violet-300" : "border-slate-200 hover:border-slate-300"}`}>
+      className={`relative overflow-visible rounded-xl border bg-white text-left transition hover:shadow-md ${fade} ${dropLabel ? "border-violet-600 ring-2 ring-violet-500" : highlight ? "border-emerald-400 ring-2 ring-emerald-300" : selected ? "border-violet-500 ring-2 ring-violet-300" : "border-slate-200 hover:border-slate-300"}`}>
       {bar}
       {selected && <span className="absolute right-1.5 top-1.5 z-10 rounded-full bg-white text-xl text-violet-600"><Icon value="i:circle-check" /></span>}
-      {dropLabel && <span className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-xl bg-emerald-500/85 p-2 text-center text-[13px] font-semibold text-white">{dropLabel}</span>}
+      {dropTag}
       {/* หัวการ์ด: ชื่ออัลบั้ม (ระบบตั้งเอง = "อัลบั้ม #n" จาง) + เมนู ⋮ — เจ้าของขอ 2026-11-19 "ชื่อไปอยู่ข้างบน · ข้างล่างโชว์ Parent SKU + เชื่อม" */}
       <div className="flex items-center gap-1 px-2.5 pb-1.5 pt-2 text-[13px] font-medium text-slate-800">
         <Icon value="i:folder" /><span className={`min-w-0 flex-1 truncate ${auto ? "font-normal text-slate-400" : ""}`} title={a.name}>{auto ? t(`อัลบั้ม #${order}`, `Album #${order}`) : a.name}</span>
@@ -206,8 +211,8 @@ export function SampleAlbumCard({ album, brand, onOpen, sub, highlight, extra, i
   );
   return (
     <button type="button" onClick={onOpen} {...extra}
-      className={`relative overflow-hidden rounded-xl border bg-white text-left transition hover:shadow-md ${highlight || dropLabel ? "border-emerald-400 ring-2 ring-emerald-300" : "border-slate-200 hover:border-slate-300"}`}>
-      {dropLabel && <span className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-emerald-500/85 p-2 text-center text-[13px] font-semibold text-white">{dropLabel}</span>}
+      className={`relative overflow-hidden rounded-xl border bg-white text-left transition hover:shadow-md ${fade} ${dropLabel ? "border-violet-600 ring-2 ring-violet-500" : highlight ? "border-emerald-400 ring-2 ring-emerald-300" : "border-slate-200 hover:border-slate-300"}`}>
+      {dropTag}
       <AlbumCover keys={a.preview_keys} total={a.deep.photos} />
       <div className="space-y-1.5 p-3">
         <div className="font-medium text-slate-800">{albumCardLabel(a)}</div>

@@ -22,6 +22,7 @@ import { Icon } from "@/components/icon";
 import { useAuth } from "@/components/auth";
 import { usePushToast, useToast } from "@/components/toast";
 import { ConfirmDialog } from "@/components/modal";
+import { Popover } from "@/components/popover";
 import { askConfirm, askText } from "@/components/modal/ask-dialog";
 import { getAlbumSettings } from "@/components/asset-library/contents/api";
 import { filePathOf, useFileDrop } from "@/components/file-drop";
@@ -106,6 +107,14 @@ function AlbumNoteBox({ albumId, note, canEdit, label, onSaved }: { albumId: str
   );
 }
 
+/** โหมดหน้า (อยู่ในเมนู ⋯ ตั้งแต่ 2026-12-09 · ไอคอนเส้นแทนอีโมจิ) */
+const MODE_ITEMS = [
+  { k: "normal", th: "ปกติ", en: "Normal", icon: "i:layout-grid" },
+  { k: "reorder", th: "ลากสลับจัดเรียง", en: "Reorder", icon: "i:arrows-sort" },
+  { k: "two", th: "จัดเรียง 2 ฝั่ง", en: "Two panes", icon: "i:columns" },
+  { k: "mass", th: "ใส่ SKU แบบ Mass", en: "Mass link", icon: "i:link" },
+] as const;
+
 /** ลากภายในหน้า (รูป/อัลบั้ม) — ใช้ชนิดข้อมูลของเราเอง ตัวรับไฟล์จากเครื่อง (useFileDrop) จะไม่ยุ่ง */
 const DRAG_MIME = "application/x-erp-sample";
 type DragItem = { kind: "photos"; ids: string[] } | { kind: "album"; id: string };
@@ -158,7 +167,6 @@ export function SampleImagesPage() {
   const [dropHost, setDropHost] = useState<SampleAlbum | null>(null);   // อัลบั้มแม่ของป๊อปลงรูป (อัลบั้มที่เปิด / อัลบั้มของวันนี้ตอนลงจากหน้าแบรนด์)
   const [noteOpen, setNoteOpen] = useState(false);
   const isLg = useMediaQuery("(min-width: 1024px)");
-  const [dropKind, setDropKind] = useUserPref<"one" | "many">("sample_images_drop_kind", "one", (r) => (r === "one" || r === "many" ? r : null));   // โหมดลงรูป (ลงชุดเดียว / ลงหลายอัลบั้ม)
   const [, setDropSplit] = useUserPref<DropSplit>("sample_images_drop_split", "one", (r) => (r === "one" || r === "sku" || r === "album" ? r : null));   // แบบแบ่งรูปล่าสุด   // Parent ล่าสุดที่เลือกในป๊อปลงรูป
   // เชื่อมสินค้า (2026-11-17): ป๊อปเชื่อม + รูปที่มีอยู่แล้วของสินค้าที่อัลบั้มเชื่อม (ไว้เทียบ)
   const [linkTarget, setLinkTarget] = useState<SampleAlbum | null>(null);   // หน้าเชื่อมสินค้า (อัลบั้มที่เปิด / การ์ดไหนก็ได้)
@@ -301,14 +309,32 @@ export function SampleImagesPage() {
   //   ลงชุดเดียว (ค่าเริ่ม) = สร้างอัลบั้มย่อยใหม่ (ชื่อโฟลเดอร์ / Product ### / Version N) แล้วลงทันที ไม่มีป๊อป
   //   ลงหลายอัลบั้ม = เปิดหน้าจัดรูป · กด Shift ค้างตอนวาง = ใช้อีกโหมดครั้งเดียว
   // วางบนการ์ดอัลบั้ม (key "card:<id>") = ลงอัลบั้มนั้นตรง ๆ · หน้ารวมอัลบั้ม (ไม่ได้เปิดอัลบั้ม) = ลงอัลบั้มของวันนี้ (แบบเดิม)
+  // 2026-12-09 (แบบ Claude Design · เจ้าของเลือกข้อ 1): ไม่มีกล่องเส้นประแล้ว — ทั้งหน้าเป็นที่วาง
+  //   หน้ารายการ วางตรงไหนก็ได้ / ช่อง "อัลบั้มใหม่" = อัลบั้มใหม่ (ในอัลบั้มของวันนี้ของแบรนด์)
+  //   ในอัลบั้ม วางตรงไหนก็ได้ = เพิ่มเข้าอัลบั้มนั้น · ช่อง "อัลบั้มย่อยใหม่" (key "new") = สร้างอัลบั้มย่อยแล้วลง · Shift ค้าง = หน้าจัดรูปลงหลายอัลบั้ม
   const onDropFiles = (files: File[], key = "main", info?: { shiftKey: boolean }) => {
     if (key.startsWith("card:")) { void dropOnCard(key.slice(5), files); return; }
     const openNow = albums?.find((a) => a.id === albumId) ?? null;
     if (trashView || !canUpload || !splitSampleFiles(files).ok.length) { void upload(files); return; }
-    const kind = info?.shiftKey ? (dropKind === "one" ? "many" : "one") : dropKind;
-    if (!openNow) { void dropAtBrand(files, kind); return; }
-    if (kind === "many") { setDropHost(openNow); setDropMode("new"); setDropFiles(files); return; }
-    void quickAlbum(openNow, files);
+    const many = !!info?.shiftKey;
+    if (!openNow) { void dropAtBrand(files, many ? "many" : "one"); return; }
+    if (many) { setDropHost(openNow); setDropMode("new"); setDropFiles(files); return; }
+    if (key === "new") { void quickAlbum(openNow, files); return; }
+    void dropHere(openNow, files);
+  };
+  /** ลงเข้าอัลบั้มที่เปิดอยู่ตรง ๆ + ปุ่มย้อนกลับ (= รูปที่เพิ่งลงไปถังขยะ · รูปที่เคยมีอยู่แล้วไม่แตะ) */
+  const dropHere = async (target: SampleAlbum, files: File[]) => {
+    const before = new Set((photos ?? []).map((p) => p.id));
+    const done = await upload(files, { id: target.id, name: nameOf(target), brand_id: target.brand_id }, target.id, true);
+    if (!done) return;
+    toast.action(t(`ลง ${done} รูปใน "${nameOf(target)}" แล้ว`, `Added ${done} to "${nameOf(target)}"`), t("ย้อนกลับ", "Undo"),
+      () => void act(async () => {
+        const d = await loadSamples(target.id);
+        const fresh = (d.photos ?? []).filter((p) => !p.trashed && !before.has(p.id)).map((p) => p.id);
+        for (const id of fresh) await trashSample(id);
+        return t(`ย้อนกลับแล้ว — ${fresh.length} รูปที่เพิ่งลงไปอยู่ถังขยะ (เอากลับได้)`, "Undone");
+      }, target.id),
+      { ms: 12000 });
   };
   // หน้าแบรนด์ / ทุกแบรนด์: อัลบั้มสินค้าไปอยู่ในอัลบั้มของวันนี้ของแบรนด์ (ซ่อนชั้นวันที่ไว้ · หน้าจอยังอยู่หน้าแบรนด์)
   const dropAtBrand = async (files: File[], kind: "one" | "many") => {
@@ -367,7 +393,7 @@ export function SampleImagesPage() {
       onDrop: (e: React.DragEvent<HTMLElement>) => { z.onDrop(e); if (!e.defaultPrevented) inner.onDrop?.(e); },
     };
   };
-  const cardDropLabel = (a: SampleAlbum) => (drop.over === `card:${a.id}` ? t(`วางเพื่อลงรูปใน "${nameOf(a)}"`, `Drop to add to "${nameOf(a)}"`) : null);
+  const cardDropLabel = (a: SampleAlbum) => (drop.over === `card:${a.id}` ? t("วางลงอัลบั้มนี้", "Drop into this album") : null);
   const dropName = useMemo(() => {
     if (!dropFiles) return "";
     const openNow = dropHost;
@@ -404,6 +430,9 @@ export function SampleImagesPage() {
     if (plan.rest?.length) await upload(plan.rest, { id: parent.id, name: parent.name, brand_id: parent.brand_id }, stay);
   };
   const drop = useFileDrop((files, key, info) => onDropFiles(files, key, info), { folders: true, disabled: !canUpload || !!up, onBusy: () => pushToast("info", t("กำลังลงรูปอยู่ — รอสักครู่", "Uploading — please wait")) });
+  // สถานะตอนลากไฟล์จากเครื่อง: กรอบม่วงรอบหน้า · แถบ "กำลังลาก N ไฟล์" · ช่องอัลบั้มใหม่โผล่เป็นช่องแรก · การ์ดอื่นจาง
+  const dragging = canUpload && !organize && !!drop.over;
+  const dragOnCard = dragging && !!drop.over?.startsWith("card:");
 
   // ── รายการ ──
   const album = albums?.find((a) => a.id === albumId) ?? null;
@@ -824,32 +853,99 @@ export function SampleImagesPage() {
   if (permsReady && !canView) return <EmptyState icon={<Icon value="i:lock" />} title={t("คุณไม่มีสิทธิ์ดูคลังไฟล์", "You can't view the file library")} hint={t("ขอสิทธิ์ \"ดูคลังไฟล์\" จากแอดมิน", "Ask an admin for file library access")} />;
 
   const dot = (color: string | null | undefined) => <BrandDot color={color} />;
+  // ── ตอนลากไฟล์: ข้อความแถบบน + ช่อง "อัลบั้มใหม่" (ช่องแรกของกริด) ──
+  const dragBanner = () => {
+    const n = drop.count;
+    const head = n > 0 ? t(`กำลังลาก ${n} ไฟล์`, `Dragging ${n} file(s)`) : t("กำลังลากไฟล์", "Dragging files");
+    const over = drop.over ?? "";
+    const target = over.startsWith("card:") ? albums?.find((a) => a.id === over.slice(5)) : null;
+    const brandName = brandOf(uploadBrandId)?.name ?? t("ไม่ระบุแบรนด์", "no brand");
+    const where = target ? t(`ปล่อย = เพิ่มเข้า "${nameOf(target)}"`, `Drop = add to "${nameOf(target)}"`)
+      : trashView ? t(`ปล่อย = ลงใน "${nameOf(album)}"`, `Drop = add to "${nameOf(album)}"`)
+      : album ? (over === "new" ? t(`ปล่อย = สร้างอัลบั้มย่อยใหม่ "${subNameFor(album)}"`, `Drop = new sub-album "${subNameFor(album)}"`)
+        : t(`ปล่อยตรงไหนก็ได้ = เพิ่มเข้า "${nameOf(album)}" · Shift ค้าง = แบ่งลงหลายอัลบั้ม`, `Drop anywhere = add to "${nameOf(album)}" · hold Shift = split into albums`))
+      : t(`ปล่อยตรงไหนก็ได้ = อัลบั้มใหม่ใน ${brandName} · ${thaiShortDate(new Date())} · Shift ค้าง = แบ่งหลายอัลบั้ม`, `Drop anywhere = new album in ${brandName} · today · hold Shift = split`);
+    return `${head} · ${where}`;
+  };
+  const newSlot = (key: string) => dragging && !trashView ? (
+    <div key="__new" {...drop.zone("new")}
+      className={`flex min-h-[120px] flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed p-3 text-center text-[13px] transition ${drop.over === "new" ? "border-violet-600 bg-violet-100 text-violet-800" : "border-violet-400 bg-violet-50 text-violet-700"} ${dragOnCard ? "opacity-[.55]" : ""}`}
+      data-slot={key}>
+      <span className="text-2xl"><Icon value="i:folder-plus" /></span>
+      <span className="font-medium">{album ? t("อัลบั้มย่อยใหม่", "New sub-album") : t("อัลบั้มใหม่", "New album")}</span>
+      <span className="text-[11.5px] text-violet-600/80">{album ? t(`วางที่นี่ = สร้าง "${subNameFor(album)}"`, `Drop here = "${subNameFor(album)}"`) : t("วางตรงไหนก็ได้", "Drop anywhere")}</span>
+    </div>
+  ) : null;
   const albumLabel = albumCardLabel;
 
   return (
-    <div {...drop.guard} ref={album ? wheelRef : albumGrid.wheelRef} className="space-y-4 px-4 py-5 sm:px-8">
-      <div className="flex flex-wrap items-start gap-3">
-        <div className="min-w-0 flex-1">
-          <h1 className="flex items-center gap-2 text-xl font-bold text-slate-900"><Icon value="i:camera" /> SAMPLE Images</h1>
-          <p className="mt-0.5 text-sm text-slate-500">{t("อัลบั้มรูปตัวอย่างของแต่ละแบรนด์ — เลือกรูปส่งเข้าใบงานใน Design Dashboard ได้ · รูปแปลงเป็น JPEG และเก็บในคลังไฟล์กลาง", "Sample photo albums per brand — send photos into Design Dashboard sheets")}</p>
+    <div {...(organize ? drop.guard : drop.zone("main"))} ref={album ? wheelRef : albumGrid.wheelRef}
+      className={`relative space-y-4 rounded-xl px-4 py-5 sm:px-8 ${dragging ? "outline-dashed outline-2 -outline-offset-4 outline-violet-600" : ""}`}>
+      {/* แถบ "กำลังลาก N ไฟล์" — ลอยบนสุดของจอ (ไม่ดันเนื้อหา · ไม่บังการวาง) */}
+      {dragging && (
+        <div className="pointer-events-none fixed left-1/2 top-3 z-[70] flex max-w-[92vw] -translate-x-1/2 items-center gap-2 rounded-lg bg-violet-600 px-4 py-2 text-[13px] text-white shadow-lg">
+          <Icon value="i:upload" />
+          <span className="truncate">{dragBanner()}</span>
         </div>
+      )}
+      {/* หัวจอ (แบบ Claude Design 2026-12-09): ชื่อ · [แบรนด์ที่จะลง] · ถ่ายรูป · เลือกรูป · เมนู ⋯ (โหมด + Design Dashboard) — มือถือไม่มีคำอธิบาย ปุ่มสูง 44px */}
+      <div className="flex flex-wrap items-center gap-2">
+        <h1 className="flex min-w-0 flex-1 items-center gap-2 text-xl font-bold text-slate-900"><Icon value="i:camera" /> SAMPLE Images</h1>
         {canUpload && (
-          <>
+          <div className="flex items-center gap-2 max-sm:order-last max-sm:w-full">
             <input ref={fileRef} type="file" multiple accept="image/*,.heic,.heif" className="hidden" onChange={(e) => { const fs = Array.from(e.target.files ?? []); e.target.value = ""; void upload(fs); }} />
-            {cap.touch && <button type="button" onClick={cap.openCamera} disabled={!!up} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-violet-300 bg-white px-4 text-sm font-medium text-violet-700 disabled:opacity-60"><Icon name="camera" /> {t("ถ่ายรูป", "Camera")}</button>}
+            {!album && tab === ALL && brands.length > 0 && (
+              // แท็บทุกแบรนด์: เลือกแบรนด์ที่จะลงรูป (จำล่าสุด) — เดิมอยู่ในกล่องเส้นประ
+              <Popover align="right" panelClassName="w-56 py-1"
+                trigger={(toggle) => (
+                  <button type="button" onClick={toggle} title={t("ลงรูปเข้าแบรนด์ไหน", "Upload into which brand")}
+                    className="inline-flex h-11 min-w-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-[13px] text-slate-700 hover:bg-slate-50 sm:h-9 max-sm:max-w-[40%]">
+                    {dot(brandOf(uploadBrandId)?.color)}<span className="truncate">{brandOf(uploadBrandId)?.name ?? t("ไม่ระบุแบรนด์", "No brand")}</span><Icon value="i:chevron-down" />
+                  </button>
+                )}>
+                {(close) => (<>
+                  <div className="px-3 pb-1 pt-1.5 text-[11.5px] text-slate-400">{t("ลงรูปใหม่เข้าแบรนด์", "Upload new photos into")}</div>
+                  {brands.map((b) => (
+                    <button key={b.id} type="button" onClick={() => { setLastBrand(b.id); close(); }}
+                      className={`flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] hover:bg-violet-50 ${uploadBrandId === b.id ? "font-medium text-violet-800" : "text-slate-700"}`}>
+                      {dot(b.color)}<span className="flex-1 truncate">{b.name}</span>{uploadBrandId === b.id && <Icon value="i:check" />}
+                    </button>
+                  ))}
+                </>)}
+              </Popover>
+            )}
+            {cap.touch && <button type="button" onClick={cap.openCamera} disabled={!!up} className="inline-flex h-11 items-center justify-center gap-1.5 rounded-lg border border-violet-300 bg-white px-4 text-sm font-medium text-violet-700 disabled:opacity-60 sm:h-9 max-sm:flex-1"><Icon name="camera" /> {t("ถ่ายรูป", "Camera")}</button>}
             {cap.ui}
-            <button type="button" onClick={() => fileRef.current?.click()} disabled={!!up} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-violet-600 px-4 text-sm font-medium text-white hover:bg-violet-700 disabled:opacity-60"><Icon value="i:upload" />{t("เลือกรูป", "Choose images")}</button>
-          </>
-        )}
-        {canEdit && albums && (
-          <div role="radiogroup" aria-label={t("โหมด", "Mode")} className="inline-flex max-w-full flex-wrap overflow-hidden rounded-lg border border-slate-200 text-[12.5px]">
-            {([["normal", "ปกติ", "Normal"], ["reorder", "↕ ลากสลับจัดเรียง", "↕ Reorder"], ["two", "⇆ จัดเรียง 2 ฝั่ง", "⇆ Two panes"], ["mass", "🔗 ใส่ SKU แบบ Mass", "🔗 Mass link"]] as const).map(([k, th, en]) => (
-              <button key={k} type="button" role="radio" aria-checked={mode === k} onClick={() => setMode(k)}
-                className={`h-9 px-3 ${mode === k ? "bg-violet-600 font-medium text-white" : "bg-white text-slate-700 hover:bg-slate-50"}`}>{t(th, en)}</button>
-            ))}
+            <button type="button" onClick={() => fileRef.current?.click()} disabled={!!up} className="inline-flex h-11 items-center justify-center gap-1.5 rounded-lg bg-violet-600 px-4 text-sm font-medium text-white hover:bg-violet-700 disabled:opacity-60 sm:h-9 max-sm:flex-1"><Icon value="i:upload" />{t("เลือกรูป", "Choose images")}</button>
           </div>
         )}
-        <a href="/master/design-dashboard" target="_blank" rel="noopener noreferrer" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-600 hover:bg-slate-50"><Icon value="i:external-link" />Design Dashboard</a>
+        {/* โหมดที่เปิดอยู่ (ไม่ใช่ปกติ) — โชว์ป้ายพร้อมปุ่มปิด ให้รู้ว่าอยู่โหมดไหน */}
+        {mode !== "normal" && (
+          <button type="button" onClick={() => setMode("normal")} title={t("กลับโหมดปกติ", "Back to normal")}
+            className="inline-flex h-11 items-center gap-1.5 rounded-full bg-violet-100 px-3 text-[12.5px] font-medium text-violet-800 hover:bg-violet-200 sm:h-9">
+            <Icon value={MODE_ITEMS.find((m) => m.k === mode)?.icon ?? "i:check"} />{t(MODE_ITEMS.find((m) => m.k === mode)?.th ?? "", MODE_ITEMS.find((m) => m.k === mode)?.en ?? "")}<Icon value="i:x" />
+          </button>
+        )}
+        <Popover align="right" panelClassName="w-60 py-1"
+          trigger={(toggle, open) => (
+            <button type="button" onClick={toggle} aria-expanded={open} aria-label={t("เมนูเพิ่มเติม", "More")} title={t("เมนูเพิ่มเติม", "More")}
+              className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 sm:h-9 sm:w-9"><Icon value="i:dots-vertical" /></button>
+          )}>
+          {(close) => (<>
+            {canEdit && albums && (<>
+              <div className="px-3 pb-1 pt-1.5 text-[11.5px] text-slate-400">{t("โหมด", "Mode")}</div>
+              {MODE_ITEMS.map((m) => (
+                <button key={m.k} type="button" onClick={() => { setMode(m.k); close(); }}
+                  className={`flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] hover:bg-violet-50 ${mode === m.k ? "font-medium text-violet-800" : "text-slate-700"}`}>
+                  <Icon value={m.icon} /><span className="flex-1">{t(m.th, m.en)}</span>{mode === m.k && <Icon value="i:check" />}
+                </button>
+              ))}
+              <div className="my-1 border-t border-slate-100" />
+            </>)}
+            <a href="/master/design-dashboard" target="_blank" rel="noopener noreferrer" onClick={() => close()}
+              className="flex w-full items-center gap-2 px-3 py-2 text-[13px] text-slate-700 hover:bg-violet-50"><Icon value="i:external-link" />Design Dashboard</a>
+          </>)}
+        </Popover>
       </div>
 
       {err ? <ErrorState title={t("โหลดรูปตัวอย่างไม่สำเร็จ", "Could not load sample images")} hint={err} onRetry={() => void reload()} />
@@ -879,51 +975,8 @@ export function SampleImagesPage() {
                 </>
               )}
 
-              {/* ที่วางรูป / ความคืบหน้า — เปิดอัลบั้มอยู่ = เพิ่มเข้าอัลบั้มนั้น · หน้าแฟ้ม = อัลบั้มของแบรนด์ + วันนี้ */}
-              <div className={album && !trashView && isLg ? "grid items-stretch gap-3 lg:grid-cols-[minmax(0,1fr)_340px]" : ""}>
-              <div className="min-w-0">
-              {up ? <UploadProgress {...up} onCancel={() => { cancelRef.current = true; }} />
-                : canUpload && (
-                  <div {...drop.zone("main")} className={`rounded-xl border-2 border-dashed px-4 py-4 text-center text-sm transition ${drop.over === "main" ? "border-violet-400 bg-violet-50 text-violet-700" : "border-slate-200 bg-white text-slate-500"}`}>
-                    {album && !trashView && (
-                      // สวิตช์โหมดลงรูป (จำรายคน) — ลงชุดเดียว = สร้างอัลบั้มให้เลย · ลงหลายอัลบั้ม = เปิดหน้าจัดรูป
-                      <div role="radiogroup" className="mb-2 inline-flex overflow-hidden rounded-lg border border-slate-200 text-left text-[12px]">
-                        {([["one", "ลงชุดเดียว", "สร้างอัลบั้มให้เลย", "One set", "auto new album"], ["many", "ลงหลายอัลบั้ม", "เปิดหน้าจัดรูปก่อน", "Many albums", "sort first"]] as const).map(([k, th, subTh, en, subEn]) => (
-                          <button key={k} type="button" role="radio" aria-checked={dropKind === k} onClick={() => setDropKind(k)}
-                            className={`px-3 py-1.5 ${dropKind === k ? "bg-violet-600 text-white" : "bg-white text-slate-600 hover:bg-slate-50"}`}>
-                            <span className="block font-medium">{t(th, en)}</span><span className={`block text-[10.5px] ${dropKind === k ? "text-violet-100" : "text-slate-400"}`}>{t(subTh, subEn)}</span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                    <button type="button" onClick={() => fileRef.current?.click()} className="w-full">
-                      <div className="text-2xl text-slate-400"><Icon value="i:upload" /></div>
-                      {t("ลากรูปมาวางได้ทีละหลายรูป (ทั้งโฟลเดอร์ก็ได้) หรือกดเพื่อเลือก", "Drag in many photos (or a whole folder), or click to choose")}
-                      <div className="mt-0.5 text-[12px] text-slate-400">
-                        {album
-                          ? (dropKind === "one"
-                            ? t(`สร้าง "${subNameFor(album)}" ใน ${albumLabel(album)} แล้วลงทันที · วางบนการ์ดอัลบั้ม = ลงอัลบั้มนั้น · Shift ค้าง = ใช้อีกโหมด`, `Creates "${subNameFor(album)}" and adds · drop on a card = add there · hold Shift = other mode`)
-                            : t(`เปิดหน้าจัดรูปลงหลายอัลบั้มใน ${albumLabel(album)} · วางบนการ์ดอัลบั้ม = ลงอัลบั้มนั้น · Shift ค้าง = ใช้อีกโหมด`, "Opens the sorter · drop on a card = add there · hold Shift = other mode"))
-                          : t(`เข้าอัลบั้ม ${brandOf(uploadBrandId)?.name ?? "ไม่ระบุแบรนด์"} · ${thaiShortDate(new Date())} · ย่อไม่เกิน 2,400px + แปลงเป็น JPEG ให้เอง`, `Goes into ${brandOf(uploadBrandId)?.name ?? "no brand"} · today · shrunk to ≤2,400px JPEG`)}
-                      </div>
-                    </button>
-                    {!album && tab === ALL && brands.length > 0 && (
-                      <div className="mt-2 flex flex-wrap items-center justify-center gap-1">
-                        <span className="text-[12px] text-slate-500">{t("ลงเข้าแบรนด์:", "Into brand:")}</span>
-                        {brands.map((b) => (
-                          <button key={b.id} type="button" onClick={() => setLastBrand(b.id)} className={`inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[12px] ${uploadBrandId === b.id ? "border-violet-300 bg-violet-50 text-violet-800" : "border-slate-200 bg-white text-slate-600 hover:border-slate-300"}`}>{dot(b.color)}{b.name}</button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-              </div>
-              {album && !trashView && isLg && (
-                <div className="min-w-0"><AlbumNoteBox key={album.id} albumId={album.id} note={album.note ?? null} canEdit={canEdit} label={nameOf(album)}
-                  onSaved={(n) => setAlbums((as) => as && as.map((a) => (a.id === album.id ? { ...a, note: n } : a)))} /></div>
-              )}
-              </div>
+              {/* ความคืบหน้าลงรูป (กล่องเส้นประเอาออกแล้ว 2026-12-09 — ลากมาวางตรงไหนก็ได้ · ปุ่ม "เลือกรูป" อยู่บนหัว) */}
+              {up && <UploadProgress {...up} onCancel={() => { cancelRef.current = true; }} />}
 
               {album ? (
                 <>
@@ -1000,9 +1053,9 @@ export function SampleImagesPage() {
                   </div>
                 )}
 
-                {/* มือถือ/จอเล็ก: โน้ตเป็นปุ่ม กดแล้วกาง (PC อยู่ข้างช่องวางรูป) */}
-                {!trashView && !isLg && (canEdit || album.note) && (
-                  noteOpen || album.note
+                {/* โน้ตของอัลบั้ม — PC กางเลย · มือถือ/จอเล็กเป็นปุ่ม กดแล้วกาง */}
+                {!trashView && (canEdit || album.note) && (
+                  isLg || noteOpen || album.note
                     ? <AlbumNoteBox key={album.id} albumId={album.id} note={album.note ?? null} canEdit={canEdit} label={nameOf(album)}
                         onSaved={(n) => setAlbums((as) => as && as.map((a) => (a.id === album.id ? { ...a, note: n } : a)))} />
                     : <button type="button" onClick={() => setNoteOpen(true)} className="inline-flex h-8 items-center gap-1 rounded-lg border border-amber-200 bg-amber-50/60 px-3 text-[12px] text-amber-900"><Icon value="i:notes" />{t("เขียนโน้ต", "Add a note")}</button>
@@ -1062,11 +1115,12 @@ export function SampleImagesPage() {
                       {canReorder && shownChildren.length > 1 && (
                         <button type="button" onClick={() => setMode(orderMode ? "normal" : "reorder")}
                           className={`inline-flex h-7 items-center gap-1 rounded-md border px-2.5 ${orderMode ? "border-violet-600 bg-violet-600 text-white" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
-                          {orderMode ? t("✓ เสร็จ", "✓ Done") : t("↕ โหมดจัดลำดับ", "↕ Reorder")}</button>
+                          <Icon value={orderMode ? "i:check" : "i:arrows-sort"} />{orderMode ? t("เสร็จ", "Done") : t("โหมดจัดลำดับ", "Reorder")}</button>
                       )}
                       {orderMode && <span className="text-slate-500">{t("ลากการ์ดสลับ หรือกด ← → · บันทึกทันที", "Drag cards or use ← → · saved right away")}</span>}
                     </div>
                     <div className="grid max-sm:!grid-cols-2" style={gridStyle} {...compactAttr}>
+                      {newSlot("sub")}
                       {shownChildren.filter((c) => !(massMode && massOnly && (c.parent_sku_codes ?? []).length)).map((c, ci) => (<Fragment key={c.id}>
                         {subSort === "parent" && !orderMode && (ci === 0 || parentGroupOf(shownChildren[ci - 1]) !== parentGroupOf(c)) && (
                           <div className="col-span-full mt-1 border-b border-dashed border-slate-200 pb-0.5 text-[12px] font-semibold text-slate-500">
@@ -1075,7 +1129,7 @@ export function SampleImagesPage() {
                         )}
                         <SampleAlbumCard sub album={c} order={ci + 1} bigOrder={orderMode} onLink={canEdit ? () => setLinkTarget(c) : undefined} onLinkChip={massMode ? () => setChipFor(c) : undefined}
                           onShift={orderMode ? (d) => { const nb = shownChildren[ci + d]; if (nb) void moveAlbumOrder(c.id, nb.id, d < 0 ? "before" : "after"); } : undefined}
-                          selected={selAlbums.has(c.id)} onOpen={() => (orderMode ? undefined : massMode || selAlbums.size ? toggleAlbum(c.id) : void openAlbum(c.id))} highlight={overKey === `al:${c.id}` || productOver === c.id}
+                          selected={selAlbums.has(c.id)} onOpen={() => (orderMode ? undefined : massMode || selAlbums.size ? toggleAlbum(c.id) : void openAlbum(c.id))} highlight={overKey === `al:${c.id}` || productOver === c.id} dim={dragOnCard}
                           edge={overKey === `alo:${c.id}:before` ? "before" : overKey === `alo:${c.id}:after` ? "after" : null}
                           dropLabel={cardDropLabel(c)}
                           extra={{ ...dragProps(() => ({ kind: "album", id: c.id })), ...withProductDrop(c, withFileDrop(c.id, subAlbumDrop(c))), ...selAttr(`a:${c.id}`) }}
@@ -1098,11 +1152,12 @@ export function SampleImagesPage() {
                 )}
 
                 {photos === null ? <LoadingState className="py-12 text-sm" />
-                  : !list.length ? ((shownChildren.length && !trashView) ? null : searching && allInView.length ? <EmptyState icon={<Icon value="i:search" />} className="p-8" title={t(`ไม่พบ "${query.trim()}"`, `No match for "${query.trim()}"`)} hint={t("ลองคำอื่น หรือกดกากบาทในช่องค้นเพื่อดูทั้งหมด", "Try another word, or clear the search")} /> : <EmptyState icon={<Icon value={trashView ? "i:trash" : "i:photo"} />} className="p-8"
+                  : !list.length ? ((shownChildren.length && !trashView) ? null : dragging && !trashView ? <div className="grid max-sm:!grid-cols-2" style={gridStyle}>{newSlot("empty")}</div> : searching && allInView.length ? <EmptyState icon={<Icon value="i:search" />} className="p-8" title={t(`ไม่พบ "${query.trim()}"`, `No match for "${query.trim()}"`)} hint={t("ลองคำอื่น หรือกดกากบาทในช่องค้นเพื่อดูทั้งหมด", "Try another word, or clear the search")} /> : <EmptyState icon={<Icon value={trashView ? "i:trash" : "i:photo"} />} className="p-8"
                       title={trashView ? t("ถังขยะว่าง", "Trash is empty") : t("ยังไม่มีรูปในอัลบั้มนี้", "No images yet")}
-                      hint={trashView ? undefined : t("ลากรูปมาวางด้านบนได้เลย", "Drop images above")} />)
+                      hint={trashView ? undefined : t("ลากรูปมาวางตรงไหนก็ได้ หรือกด \"เลือกรูป\"", "Drop images anywhere, or press Choose images")} />)
                   : (
                     <div className="grid" style={gridStyle} {...compactAttr}>
+                      {!(shownChildren.length && !trashView) && newSlot("photos")}
                       {list.map((p) => {
                         const on = sel.has(p.id);
                         const zone = overKey?.startsWith(`ph:${p.id}:`) ? (overKey.slice(`ph:${p.id}:`.length) as DropZone) : null;
@@ -1122,8 +1177,9 @@ export function SampleImagesPage() {
                 </>
               ) : !searching && tab === ALL ? (
                 /* หน้าแรก: การ์ดแบรนด์ (ไม่มีรูป = ไม่โชว์) */
-                !bCards.length ? <EmptyState icon={<Icon value="i:folder" />} className="p-8" title={t("ยังไม่มีรูป", "No photos yet")} hint={canUpload ? t("ลากรูปมาวางด้านบน", "Drop photos above") : undefined} />
+                !bCards.length ? <EmptyState icon={<Icon value="i:folder" />} className="p-8" title={t("ยังไม่มีรูป", "No photos yet")} hint={canUpload ? t("ลากรูปมาวางตรงไหนก็ได้", "Drop photos anywhere") : undefined} />
                 : <div style={albumGrid.gridStyle} {...albumGrid.compactAttr} className="max-sm:!grid-cols-2 max-[419px]:!grid-cols-1">
+                  {newSlot("brands")}
                   {bCards.map((b) => (
                     <button key={b.id} type="button" onClick={() => switchTab(b.id)} className="overflow-hidden rounded-xl border border-slate-200 bg-white text-left transition hover:border-violet-300 hover:shadow-md">
                       <AlbumCover keys={b.keys} total={b.photos} />
@@ -1147,13 +1203,14 @@ export function SampleImagesPage() {
                       ))}
                     </div>
                   )}
-                  {!bItems.length ? <EmptyState icon={<Icon value="i:folder" />} className="p-8" title={t("ยังไม่มีอัลบั้มในแบรนด์นี้", "No albums in this brand yet")} hint={canUpload ? t("ลากรูปมาวางด้านบน ระบบสร้างอัลบั้มให้เอง", "Drop photos above — an album is created for you") : undefined} />
+                  {!bItems.length ? <EmptyState icon={<Icon value="i:folder" />} className="p-8" title={t("ยังไม่มีอัลบั้มในแบรนด์นี้", "No albums in this brand yet")} hint={canUpload ? t("ลากรูปมาวางตรงไหนก็ได้ ระบบสร้างอัลบั้มให้เอง", "Drop photos anywhere — an album is created for you") : undefined} />
                   : (
                     <div style={albumGrid.gridStyle} {...albumGrid.compactAttr} className="max-sm:!grid-cols-2 max-[419px]:!grid-cols-1">
+                      {newSlot("brand")}
                       {bItems.filter((it) => !(massMode && (it.kind === "loose" || (massOnly && (it.album.parent_sku_codes ?? []).length)))).map((it, i, arr) => it.kind === "loose" ? (
                         <button key={`l:${it.album.id}`} type="button" onClick={() => void openAlbum(it.album.id)} {...withFileDrop(it.album.id, dropOnAlbumCard(it.album))}
-                          className={`relative overflow-hidden rounded-xl border-2 border-dashed bg-white text-left transition hover:shadow-md ${overKey === `al:${it.album.id}` || cardDropLabel(it.album) ? "border-emerald-400" : "border-amber-300"}`}>
-                          {cardDropLabel(it.album) && <span className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-emerald-500/85 p-2 text-center text-[13px] font-semibold text-white">{cardDropLabel(it.album)}</span>}
+                          className={`relative overflow-hidden rounded-xl border-2 border-dashed bg-white text-left transition hover:shadow-md ${dragOnCard && !cardDropLabel(it.album) ? "opacity-[.55]" : ""} ${overKey === `al:${it.album.id}` || cardDropLabel(it.album) ? (cardDropLabel(it.album) ? "border-violet-600" : "border-emerald-400") : "border-amber-300"}`}>
+                          {cardDropLabel(it.album) && <span className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-violet-600/15 p-2"><span className="rounded-full bg-violet-600 px-3 py-1 text-[12.5px] font-medium text-white shadow">{cardDropLabel(it.album)}</span></span>}
                           <AlbumCover keys={it.album.preview_keys} total={it.count} />
                           <div className="space-y-1 p-2.5">
                             <div className="flex items-center gap-1 text-[13px] font-medium text-amber-800"><Icon value="i:photo" />{t("รูปยังไม่จัด", "Unsorted photos")}</div>
@@ -1165,7 +1222,7 @@ export function SampleImagesPage() {
                           onShift={orderMode ? (d) => shiftBrandAlbum(it.album.id, d) : undefined}
                           selected={selAlbums.has(it.album.id)} onLinkChip={massMode ? () => setChipFor(it.album) : undefined}
                           dateTag={it.day ? albumCardLabel(it.day) : thaiShortDate(new Date(it.album.created_at))}
-                          onOpen={() => (orderMode ? undefined : massMode ? toggleAlbum(it.album.id) : void openAlbum(it.album.id))} highlight={overKey === `al:${it.album.id}` || productOver === it.album.id} dropLabel={cardDropLabel(it.album)}
+                          onOpen={() => (orderMode ? undefined : massMode ? toggleAlbum(it.album.id) : void openAlbum(it.album.id))} highlight={overKey === `al:${it.album.id}` || productOver === it.album.id} dropLabel={cardDropLabel(it.album)} dim={dragOnCard}
                           onLink={canEdit ? () => setLinkTarget(it.album) : undefined}
                           menu={canEdit ? [
                             { label: (it.album.parent_sku_codes ?? []).length ? t("แก้การเชื่อมสินค้า", "Edit product link") : t("เชื่อมสินค้า", "Link product"), icon: "i:link", onClick: () => setLinkTarget(it.album) },
@@ -1178,12 +1235,13 @@ export function SampleImagesPage() {
                 </div>
               ) : !cards.length ? (
                 searching ? <EmptyState icon={<Icon value="i:search" />} className="p-8" title={t(`ไม่พบ "${query.trim()}"`, `No match for "${query.trim()}"`)} hint={t("ลองคำอื่น หรือเปลี่ยนแบรนด์ด้านบน", "Try another word or brand")} />
-                : <EmptyState icon={<Icon value="i:folder" />} className="p-8" title={t("ยังไม่มีอัลบั้ม", "No albums yet")} hint={canUpload ? t("ลากรูปมาวางด้านบน ระบบสร้างอัลบั้มของวันนี้ให้เอง", "Drop photos above — today's album is created for you") : undefined} />
+                : <EmptyState icon={<Icon value="i:folder" />} className="p-8" title={t("ยังไม่มีอัลบั้ม", "No albums yet")} hint={canUpload ? t("ลากรูปมาวางตรงไหนก็ได้ ระบบสร้างอัลบั้มของวันนี้ให้เอง", "Drop photos anywhere — today's album is created for you") : undefined} />
               ) : (
                 /* หน้าแฟ้ม: การ์ดอัลบั้ม ปกรวมรูปแบบปรับตามจำนวนรูป (ของกลาง AlbumCover — แบบ C ที่เจ้าของเลือก) */
                 /* จำนวนการ์ดต่อแถวตามที่เลือก (Ctrl + ลูกกลิ้ง / ▦) · มือถือคงไว้ 1–2 ต่อแถวเหมือนเดิม */
                 <div style={albumGrid.gridStyle} {...albumGrid.compactAttr} className="max-sm:!grid-cols-2 max-[419px]:!grid-cols-1">
-                  {cards.map(({ album: a, inside }) => <SampleAlbumCard key={a.id} album={a} brand={brandOf(a.brand_id)} inside={inside} onOpen={() => void openAlbum(a.id)} dropLabel={cardDropLabel(a)} extra={withFileDrop(a.id)} />)}
+                  {newSlot("cards")}
+                  {cards.map(({ album: a, inside }) => <SampleAlbumCard key={a.id} album={a} brand={brandOf(a.brand_id)} inside={inside} onOpen={() => void openAlbum(a.id)} dropLabel={cardDropLabel(a)} dim={dragOnCard} extra={withFileDrop(a.id)} />)}
                 </div>
               )}
             </div>
