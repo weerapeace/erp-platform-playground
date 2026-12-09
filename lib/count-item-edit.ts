@@ -8,8 +8,9 @@
  */
 
 export type EditFieldKey =
-  | "name_th" | "color" | "hardware" | "uom_id" | "list_price" | "description"
+  | "name_th" | "color" | "uom_id" | "list_price"
   | "size_length_cm" | "size_height_cm" | "size_thickness_cm"
+  | "inner_w" | "inner_h" | "weight_g" | "item_condition" | "note"
   | "buy_partner_id" | "buy_price" | "buy_currency";
 
 export type EditField = {
@@ -23,7 +24,6 @@ export type EditField = {
 export const EDIT_FIELDS: readonly EditField[] = [
   { key: "name_th", label: "ชื่อสินค้า", kind: "text", target: "sku" },
   { key: "color", label: "ตัวเลือก / สี", kind: "text", target: "sku" },
-  { key: "hardware", label: "สีอะไหล่", kind: "text", target: "sku" },
   { key: "uom_id", label: "หน่วย", kind: "uom", target: "sku" },
   { key: "list_price", label: "ราคาขาย (บาท)", kind: "number", target: "sku" },
   { key: "size_length_cm", label: "ยาว (ซม.)", kind: "number", target: "parent" },
@@ -32,7 +32,12 @@ export const EDIT_FIELDS: readonly EditField[] = [
   { key: "buy_partner_id", label: "ร้านที่ซื้อ", kind: "partner", target: "supplier" },
   { key: "buy_price", label: "ราคาซื้อ", kind: "number", target: "supplier" },
   { key: "buy_currency", label: "สกุลเงิน", kind: "currency", target: "supplier" },
-  { key: "description", label: "รายละเอียด", kind: "textarea", target: "sku" },
+  // ฟอร์มสินค้าชุดเดียว (สเปก C · 2026-12-09): วงใน/น้ำหนัก/สถานะ/หมายเหตุ · เอา สีอะไหล่ + รายละเอียด ออก
+  { key: "inner_w", label: "วงในแนวนอน (ซม.)", kind: "number", target: "sku" },
+  { key: "inner_h", label: "วงในแนวตั้ง (ซม.)", kind: "number", target: "sku" },
+  { key: "weight_g", label: "น้ำหนัก (กรัม)", kind: "number", target: "sku" },
+  { key: "item_condition", label: "สถานะสินค้า", kind: "text", target: "sku" },
+  { key: "note", label: "หมายเหตุ", kind: "textarea", target: "sku" },
 ];
 export const FIELD_BY_KEY = new Map(EDIT_FIELDS.map((f) => [f.key, f]));
 export const CURRENCIES = ["THB", "CNY"] as const;
@@ -45,6 +50,9 @@ export type SkuMaster = {
   parent_sku_id: string | null; parent_code: string | null; parent_name: string | null;
   size_length_cm: number | null; size_height_cm: number | null; size_thickness_cm: number | null;
   cover_image_r2_key: string | null; image_count: number; families: string[];
+  inner_w?: number | null; inner_h?: number | null; weight_g?: number | null; item_condition?: string | null; note?: string | null;
+  /** id ของประเภท/แท็ก (product_families) — ฟอร์มสินค้าใช้เทียบแท็กที่แก้ */
+  family_ids?: string[];
 };
 
 /** ร่างที่แก้ในรอบ (คอลัมน์ data) */
@@ -63,7 +71,8 @@ export type CountDraft = {
 export function masterValues(m: SkuMaster): Record<EditFieldKey, string | number | null> {
   const cny = m.rmb_cost != null && Number(m.rmb_cost) > 0;
   return {
-    name_th: m.name_th, color: m.color, hardware: m.hardware, uom_id: m.uom_id, list_price: m.list_price, description: m.description,
+    name_th: m.name_th, color: m.color, uom_id: m.uom_id, list_price: m.list_price,
+    inner_w: m.inner_w ?? null, inner_h: m.inner_h ?? null, weight_g: m.weight_g ?? null, item_condition: m.item_condition ?? null, note: m.note ?? null,
     size_length_cm: m.size_length_cm, size_height_cm: m.size_height_cm, size_thickness_cm: m.size_thickness_cm,
     buy_partner_id: m.seller_partner_id,
     buy_price: cny ? m.rmb_cost : m.standard_price,

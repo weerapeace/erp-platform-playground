@@ -17,7 +17,7 @@ describe("ร่างที่แก้ในรอบ", () => {
     expect(masterValues({ ...M, rmb_cost: null, standard_price: null }).buy_currency).toBeNull();
   });
   it("เก็บเฉพาะช่องที่ต่างจาก SKU หลัก · แก้กลับเป็นค่าเดิม = หายจากร่าง", () => {
-    const d = compactDraft(M, { name_th: "หัวเข็มขัด 4 ซม. ทอง", color: "ทองเงา", list_price: "120", hardware: "" });
+    const d = compactDraft(M, { name_th: "หัวเข็มขัด 4 ซม. ทอง", color: "ทองเงา", list_price: "120", weight_g: "" });
     expect(d).toEqual({ color: "ทองเงา" });
     expect(compactDraft(M, { color: "ทอง" })).toEqual({});
   });

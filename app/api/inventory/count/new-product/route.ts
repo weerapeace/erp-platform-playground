@@ -129,20 +129,27 @@ export async function POST(request: NextRequest) {
     const denied = await guardApi(request, "stock.view"); if (denied) return denied;
     const skuId = str(body.sku_id);
     if (!UUID.test(skuId)) return bad("เลือกสินค้าต้นแบบก่อน");
-    const { data: s } = await admin.from("skus_v2").select("id, code, name_th, color, color_th, uom_id, size_w, size_h, size_t, size_unit, inner_w, inner_h, weight_g, item_condition, purchase_description, list_price, rmb_cost, standard_price, seller_partner_id, supplier_sku_code, purchase_link, sale_ok").eq("id", skuId).maybeSingle();
+    const { data: s } = await admin.from("skus_v2").select("id, code, name_th, color, color_th, uom_id, size_w, size_h, size_t, size_unit, inner_w, inner_h, weight_g, item_condition, purchase_description, list_price, rmb_cost, standard_price, seller_partner_id, supplier_sku_code, purchase_link, sale_ok, note, parent_sku_id").eq("id", skuId).maybeSingle();
     if (!s) return bad("ไม่พบสินค้าต้นแบบ", 404);
     const r = s as Record<string, unknown>;
-    const [{ data: links }, { data: si }] = await Promise.all([
+    const [{ data: links }, { data: si }, { data: par }] = await Promise.all([
       admin.from("skus_v2_product_family_m2m").select("tgt_id").eq("src_id", skuId),
       admin.from("supplier_items").select("supplier_partner_id, price, currency, supplier_sku, purchase_link, partner:supplier_partner_id(display_name, name_th)").eq("item_sku_id", skuId).eq("is_default", true).maybeSingle(),
+      r.parent_sku_id ? admin.from("parent_skus_v2").select("id, code, name_th, size_length_cm, size_height_cm, size_thickness_cm").eq("id", String(r.parent_sku_id)).maybeSingle() : Promise.resolve({ data: null }),
     ]);
+    const pp = par as { id: string; code: string; name_th: string | null; size_length_cm: number | null; size_height_cm: number | null; size_thickness_cm: number | null } | null;
+    // ขนาดเก่าอยู่ที่ Parent (ซม.) — SKU ยังไม่มีขนาดของตัวเอง = ใช้ของ Parent
+    const ownSize = r.size_w != null || r.size_h != null || r.size_t != null;
     const canCost = await apiCan(request, "products.cost.view");
     const def = si as { supplier_partner_id?: string; price?: number; currency?: string; supplier_sku?: string; purchase_link?: string; partner?: { display_name?: string; name_th?: string } } | null;
     const cny = def?.currency ? ["RMB", "YUAN", "CNY"].includes(def.currency.toUpperCase()) : numOrNull(r.rmb_cost) != null;
     const buy = def?.price ?? (cny ? r.rmb_cost : r.standard_price);
     const draft: Partial<NpDraft> = {
       color: str(r.color_th || r.color), uom_id: str(r.uom_id),
-      size_l: str(r.size_w), size_h: str(r.size_h), size_t: str(r.size_t), size_unit: r.size_unit === "cm" ? "cm" : "mm",
+      ...(ownSize || !pp
+        ? { size_l: str(r.size_w), size_h: str(r.size_h), size_t: str(r.size_t), size_unit: r.size_unit === "cm" ? "cm" as const : "mm" as const }
+        : { size_l: str(pp.size_length_cm), size_h: str(pp.size_height_cm), size_t: str(pp.size_thickness_cm), size_unit: "cm" as const }),
+      note: str(r.note),
       inner_w: str(r.inner_w), inner_h: str(r.inner_h), weight_g: str(r.weight_g),
       item_condition: (str(r.item_condition) as NpDraft["item_condition"]) || "",
       detail: str(r.purchase_description), price: str(r.list_price),
@@ -152,7 +159,36 @@ export async function POST(request: NextRequest) {
       ...(canCost ? { buy_price: str(buy), buy_currency: cny ? "CNY" : "THB" } : {}),
       copied_from: String(r.code ?? ""),
     };
-    return NextResponse.json({ draft, family_ids: ((links ?? []) as { tgt_id: string }[]).map((l) => l.tgt_id), source: { id: r.id, code: r.code, name: r.name_th } });
+    return NextResponse.json({
+      draft, family_ids: ((links ?? []) as { tgt_id: string }[]).map((l) => l.tgt_id), source: { id: r.id, code: r.code, name: r.name_th },
+      name: str(r.name_th), parent: pp ? { id: pp.id, code: pp.code, name: pp.name_th ?? "" } : null,
+    });
+  }
+
+  // ปุ่ม Copy: SKU อื่นใน Parent เดียวกัน (สเปก A4)
+  if (op === "siblings") {
+    const denied = await guardApi(request, "stock.view"); if (denied) return denied;
+    const pid = str(body.parent_id);
+    if (!UUID.test(pid)) return NextResponse.json({ rows: [] });
+    const { data, error } = await admin.from("skus_v2").select("id, code, name_th, color, cover_image_r2_key").eq("parent_sku_id", pid).not("is_active", "is", false).order("code").limit(100);
+    if (error) return bad(error.message, 500);
+    return NextResponse.json({ rows: data ?? [] });
+  }
+
+  // ปุ่ม "ดูรายการที่ใช้ประเภทนี้" ข้างช่องรหัส (สเปก A9)
+  if (op === "type_skus") {
+    const denied = await guardApi(request, "stock.view"); if (denied) return denied;
+    const tid = str(body.type_id);
+    if (!UUID.test(tid)) return NextResponse.json({ rows: [], total: 0 });
+    const { data: links, count } = await admin.from("skus_v2_product_family_m2m").select("src_id", { count: "exact" }).eq("tgt_id", tid).limit(500);
+    const ids = ((links ?? []) as { src_id: string }[]).map((l) => l.src_id);
+    const rows: Record<string, unknown>[] = [];
+    for (let i = 0; i < ids.length; i += 200) {
+      const { data } = await admin.from("skus_v2").select("id, code, name_th, color, cover_image_r2_key").in("id", ids.slice(i, i + 200)).not("is_active", "is", false);
+      rows.push(...((data ?? []) as Record<string, unknown>[]));
+    }
+    rows.sort((a, b) => String(a.code ?? "").localeCompare(String(b.code ?? ""), "en", { numeric: true }));
+    return NextResponse.json({ rows, total: count ?? rows.length });
   }
 
   if (op === "price_history") {

@@ -26,11 +26,13 @@ import { layoutBinHref } from "@/lib/warehouse-layout";
 import dynamic from "next/dynamic";
 import { findNextUncountedBin, useCountDiffRule } from "@/components/warehouse-bin-picker/shared";
 import type { CountLine, CountNewItem, CountSession, CountSkuSummary } from "@/app/api/inventory/count/route";
-import { NewProductForm, loadSticky, saveSticky } from "./new-product-form";
+import { loadSticky, saveSticky } from "./np-sticky";
 import { EMPTY_DRAFT, cloneForNewColor, dataToDraft, draftToData, invalidNumbers, type NpDraft } from "@/lib/count-new-product";
 import { binLabel, changedFields, itemSummary, lineAt, newClientKey, normBin, numOrNull, type SavedRow } from "./count-helpers";
 import { CountSavedPanel } from "./count-saved-panel";
 // ป๊อปเลือกช่องจากคลัง 3D (ของกลาง) — โหลดตอนกดเปิดเท่านั้น หน้านับไม่หนักขึ้น
+// ป๊อปอัปข้อมูลสินค้า (session 2) โหลดตอนกดเปิดเท่านั้น
+const ProductFormModal = dynamic(() => import("./new-product-form"), { ssr: false });
 const WarehouseBinPickerModal = dynamic(() => import("@/components/warehouse-bin-picker").then((m) => m.WarehouseBinPickerModal), { ssr: false });
 
 
@@ -130,6 +132,7 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
   // ฟอร์มสินค้าใหม่ (session 2 · new-product-form.tsx) — ค่าทั้งหมดเก็บใน data ของสินค้าใหม่
   const [np, setNp] = useState<NpDraft>(EMPTY_DRAFT);
   const [npOrig, setNpOrig] = useState<NpDraft>(EMPTY_DRAFT);
+  const [npOpen, setNpOpen] = useState(false);
   const [lastNp, setLastNp] = useState<NpDraft | null>(null);
 
   // ── บันทึก (กันส่งซ้ำ + ลองใหม่เฉพาะส่วนที่พลาด) ──
@@ -215,7 +218,7 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
     setTarget({ kind: "new", item, scannedCode: opts.scannedCode ?? s(d.scanned_code) });
     setForm(f); setOrig(item ? f : EMPTY_FORM); setPhotos(ph);
     const dr: NpDraft = item ? dataToDraft(d) : opts.draft ?? { ...EMPTY_DRAFT, ...loadSticky() };
-    setNp(dr); setNpOrig(dr);
+    setNp(dr); setNpOrig(dr); setNpOpen(!item);
     const pid = prim >= 0 ? ph[prim].id : ph[0]?.id ?? null;
     setPrimaryId(pid); setOrigPrimaryId(item ? pid : null);
     const at = opts.atLoc !== undefined ? opts.atLoc : loc;
@@ -568,18 +571,43 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
 
         {target?.kind === "new" && (
           <div className="space-y-3">
-            {/* ข้อมูลสินค้า (สินค้าใหม่) — ฟอร์มเต็ม session 2 */}
+            {/* ข้อมูลสินค้า (สินค้าใหม่) — ป๊อปอัปกลางจอ ฟอร์มเดียวกับ "แก้ไข" (session 2 · new-product-form.tsx) */}
             <div className="rounded-xl border border-slate-200 bg-white p-3">
-              <div className="mb-2 text-sm font-medium text-slate-700">ข้อมูลสินค้า <span className="text-[11px] font-normal text-slate-400">เก็บไว้กับรหัสชั่วคราว จนกว่าหัวหน้าอนุมัติ</span></div>
-              <NewProductForm draft={np} onDraft={setNp} name={form.name} onName={(n) => setForm((f) => ({ ...f, name: n }))}
-                itemId={target.item?.id ?? null} tempCode={target.item?.temp_code ?? null} disabled={locked} dirty={unsaved} qty={qtyNum}
-                onOpenSku={(id) => guard(() => { void loadSku(id); })}
-                onOpenNewItem={(id) => { const n = newItems.find((x) => x.id === id); if (n) guard(() => loadNewItem(n)); else toast.info("สินค้าใหม่ตัวนั้นอยู่รอบนับอื่น"); }}
-                onApproved={() => { resetItem(); void reload(); }} />
+              <div className="flex items-start gap-2">
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-medium text-slate-700">{form.name || "สินค้าใหม่ (ยังไม่มีชื่อ)"}</div>
+                  <div className="mt-0.5 text-[12px] text-slate-500"><span className="font-mono">{np.sku_code || target.item?.temp_code || "ยังไม่มีรหัส"}</span>{np.type_name ? ` · ${np.type_name}` : ""}{np.color ? ` · ${np.color}` : ""}</div>
+                  <div className="mt-1 text-[11px] text-amber-700">รอตรวจสอบ · เก็บไว้กับรหัสชั่วคราวจนหัวหน้าอนุมัติ</div>
+                </div>
+                <button type="button" disabled={locked} onClick={() => setNpOpen(true)} className="h-9 shrink-0 rounded-lg border border-blue-200 px-3 text-sm text-blue-700 hover:bg-blue-50"><Icon name="pencil" /> ข้อมูลสินค้า</button>
+              </div>
               {target.item && !locked && (
                 <button type="button" onClick={() => setDelNewItem(true)} className="mt-3 text-xs text-red-600 hover:underline"><Icon name="trash" /> ลบสินค้าใหม่นี้ (ผลนับของมันจะถูกเอาออก · ย้อนกลับได้)</button>
               )}
             </div>
+            {npOpen && (
+              <ProductFormModal mode={target.item ? "new-saved" : "new"} title={target.item ? `ข้อมูลสินค้า · ${target.item.temp_code ?? ""}` : "เพิ่มสินค้าใหม่"}
+                initial={{ draft: np, name: form.name, parent: null }} lockParent parentHint="ตั้ง Parent ได้ที่ปุ่มแก้ไขในรายการที่บันทึกแล้ว"
+                itemId={target.item?.id ?? null} tempCode={target.item?.temp_code ?? null} qty={qtyNum} disabled={locked}
+                saveLabel="ใช้ข้อมูลนี้"
+                images={{
+                  list: photos.map((p) => ({ id: p.id, url: p.url, primary: p.id === primaryId, removable: p.status !== "done",
+                    tone: p.status === "failed" ? "fail" as const : p.status === "new" ? "new" as const : undefined,
+                    badge: p.status === "uploading" ? "กำลังส่ง…" : p.status === "new" ? "รอส่ง" : p.status === "failed" ? "ส่งไม่สำเร็จ" : undefined })),
+                  onAdd: (fs) => void addFiles(fs), onRemove: (id) => { const ph = photos.find((x) => x.id === id); if (ph) removePhoto(ph); }, onPrimary: setPrimaryId,
+                  note: "รูปส่งตอนกดบันทึกผลนับ",
+                }}
+                shelf={lines.filter((l) => (l.location_code ?? null) === loc && l.counted_qty != null && (l.product_id || l.new_item_id !== target.item?.id)).map((l) => {
+                  if (l.product_id) { const k = skus.find((x) => x.id === l.product_id); return { kind: "sku" as const, id: l.product_id, code: k?.code ?? "", name: k?.name_th ?? null }; }
+                  const n = newItems.find((x) => x.id === l.new_item_id);
+                  return { kind: "new" as const, id: String(l.new_item_id), code: n?.temp_code ?? "", name: n?.name ?? null, data: (n?.data ?? null) as Record<string, unknown> | null };
+                })}
+                onSave={(v) => { setNp(v.draft); setForm((f) => ({ ...f, name: v.name })); setNpOpen(false); toast.info("ใส่ข้อมูลสินค้าแล้ว — กรอกจำนวนแล้วกดบันทึกผลนับ"); }}
+                onClose={() => setNpOpen(false)}
+                onOpenSku={(id) => { setNpOpen(false); guard(() => { void loadSku(id); }); }}
+                onOpenNewItem={(id) => { const n = newItems.find((x) => x.id === id); setNpOpen(false); if (n) guard(() => loadNewItem(n)); else toast.info("สินค้าใหม่ตัวนั้นอยู่รอบนับอื่น"); }}
+                onApproved={() => { setNpOpen(false); resetItem(); void reload(); }} />
+            )}
           </div>
         )}
         {target?.kind === "sku" && (

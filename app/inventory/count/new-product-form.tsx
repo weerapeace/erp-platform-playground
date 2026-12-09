@@ -1,29 +1,37 @@
 "use client";
 
 /**
- * ฟอร์ม "ข้อมูลสินค้า" ของสินค้าใหม่ในหน้านับสต๊อก (session 2 · spec ข้อ 2-3 + ภาคผนวก C · เจ้าของเลือก ข้อ 1,7,8,9,10,13,15,18,19,20 + ก + ข)
- *   ประเภท (กรอกก่อน · แยกสินค้า/วัตถุดิบ) → รหัส SKU (= บาร์โค้ด ล็อก · ตรวจซ้ำทันที · แนะนำรหัสถัดไป) → ขนาด/วงใน/สี/หน่วย/น้ำหนัก/สถานะ
- *   → ชื่ออัตโนมัติ (ตั้งรูปแบบได้ · แก้เองได้) → ร้าน + ราคาซื้อ CNY/THB + เลขรุ่นร้าน + ลิงก์ → แท็ก → ข้อมูลขาย (ไม่บังคับ)
- *   ตัวช่วย: ไมค์แยกคำลงช่อง (ตรวจก่อนใช้) · คัดลอกจากสินค้าเดิม · จำค่าล่าสุด · ตรวจของซ้ำ (ประเภท+ขนาด+สี) · อนุมัติสร้าง SKU + พิมพ์ฉลาก
- * ค่าในฟอร์มทั้งหมดเก็บใน data ของ erp_stock_count_new_items (สถานี count-station เป็นคนบันทึก) — ไฟล์นี้ไม่บันทึกเอง ยกเว้นปุ่มอนุมัติ
+ * ป๊อปอัป "ข้อมูลสินค้า" กลางจอ — ฟอร์มเดียวใช้ทั้ง "เพิ่มสินค้าใหม่" และ "แก้ไข" (สเปกนับสต๊อก C + E5-E7 · 2026-12-09)
+ *   ลำดับช่อง: รูป (ลากวาง/Ctrl+V) → ประเภท · สถานะ → รหัส SKU (+ดูรายการที่ใช้ประเภทนี้) → ชื่อ
+ *             → ตัวเลือก | หน่วย | ราคาขาย → Parent SKU → กว้าง/ยาว/สูง → วงในแนวนอน/แนวตั้ง · น้ำหนัก
+ *             → ร้านค้า + ราคาซื้อ (สกุลเงินตามร้าน แก้เองได้) → แท็ก → หมายเหตุ
+ *   หัวป๊อป: ไอคอน Copy จากสินค้าอื่น (สินค้าในชั้นที่นับ / SKU ใน Parent เดียวกัน / ค้นเอง) → ป๊อปเทียบ "ค่าตอนนี้ → จะเปลี่ยนเป็น"
+ *            ติ๊กเฉพาะค่าที่ต่าง → ใส่ลงฟอร์ม (ยังไม่บันทึก · ย้อนกลับได้)
+ *   ประเภท = OptionPicker inlineManage (เพิ่ม/เปลี่ยนชื่อ/ลบในดรอปดาวน์เลย) · ไม่มีไอคอนตั้งค่าประเภทแล้ว
+ *   พูดกรอก เฉพาะตอนเพิ่มสินค้าใหม่ (mode "new") · บันทึก = Ctrl+S / Ctrl+Enter (SaveButton กลาง) · ปิดที่ยังไม่บันทึก = ERPModal ถามก่อน
+ * ไฟล์นี้ไม่บันทึกเอง (ยกเว้นปุ่มอนุมัติ) — คนเปิดส่ง onSave มาว่าจะเก็บที่ไหน (หน้านับ / ร่างในรอบ / สินค้าใหม่)
+ * โหลดแบบ dynamic ตอนกดเปิดเท่านั้น (default export) — หน้านับไม่ต้องแบกฟอร์มนี้ตอนเปิดหน้า
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { OptionPicker, useOptions } from "@/components/option-manager";
 import { SupplierPicker, usePartnerSuppliers } from "@/components/supplier-picker";
 import { SupplierWizard } from "@/components/supplier-wizard";
-import { SkuPicker } from "@/components/pickers";
+import { SkuPicker, ParentSkuPicker, type ParentSkuPickerValue } from "@/components/pickers";
 import { ConfirmDialog, ERPModal } from "@/components/modal";
+import { SaveButton } from "@/components/save-button";
+import { PhotoCapture } from "@/components/photo-capture";
+import { useFileDrop } from "@/components/file-drop";
 import { useToast } from "@/components/toast";
 import { usePermission } from "@/components/auth";
 import { Icon } from "@/components/icon";
 import { useVoiceInput } from "@/components/voice-assistant/use-voice-input";
-import { openBarcodePrint } from "@/components/barcode-print/open";
 import { apiFetch } from "@/lib/api";
 import {
-  DEFAULT_NAME_PATTERN, EMPTY_DRAFT, ITEM_CONDITIONS, NAME_PARTS, STICKY_KEYS, composeName, invalidNumbers, normCode, normName,
-  parseVoiceLocal, stickyFrom, unitLabel, type NamePart, type NpDraft,
+  DEFAULT_NAME_PATTERN, EMPTY_DRAFT, ITEM_CONDITIONS, NAME_PARTS, STICKY_KEYS, composeName, dataToDraft, invalidNumbers, normCode, normName,
+  parseVoiceLocal, unitLabel, type NamePart, type NpDraft,
 } from "@/lib/count-new-product";
 import type { OptionItem } from "@/lib/option-kinds";
+import { clearSticky, loadSticky } from "./np-sticky";
 
 const API = "/api/inventory/count/new-product";
 async function npPost<T = Record<string, unknown>>(body: Record<string, unknown>): Promise<T> {
@@ -32,14 +40,7 @@ async function npPost<T = Record<string, unknown>>(body: Record<string, unknown>
   if (!res.ok || j.error) throw new Error(j.error || `ทำไม่สำเร็จ (${res.status})`);
   return j as T;
 }
-
-// ── จำค่าล่าสุด (ภาคผนวก C) ──
-const STICKY_STORE = "stock_count_np_sticky";
-export function loadSticky(): Partial<NpDraft> {
-  try { const v = JSON.parse(localStorage.getItem(STICKY_STORE) ?? "null"); return v && typeof v === "object" ? (v as Partial<NpDraft>) : {}; } catch { return {}; }
-}
-export function saveSticky(d: NpDraft) { try { localStorage.setItem(STICKY_STORE, JSON.stringify(stickyFrom(d))); } catch { /* */ } }
-function clearSticky() { try { localStorage.removeItem(STICKY_STORE); } catch { /* */ } }
+const r2thumb = (key: string | null | undefined, w = 120) => (key ? `/api/r2-image?key=${encodeURIComponent(key)}&w=${w}` : "");
 
 // ── รูปแบบชื่อ (โหลดครั้งเดียวต่อหน้า) ──
 let patternCache: { pattern: NamePart[]; canEdit: boolean } | null = null;
@@ -53,28 +54,61 @@ function useNamePattern() {
   return [st, (p: NamePart[]) => { patternCache = { ...st, pattern: p }; setSt(patternCache); }] as const;
 }
 
+export type FormValues = { draft: NpDraft; name: string; parent: ParentSkuPickerValue | null };
+export type FormImage = { id: string; url: string; primary?: boolean; badge?: string; tone?: "new" | "gone" | "fail"; removable?: boolean };
+export type FormImagesApi = {
+  list: FormImage[];
+  onAdd?: (files: File[]) => void;
+  onRemove?: (id: string) => void;
+  onPrimary?: (id: string) => void;
+  busy?: boolean;
+  /** ข้อความใต้กล่อง (เช่น "รูปส่งตอนกดบันทึก") */
+  note?: string;
+};
+/** แหล่ง Copy: สินค้าอื่นในชั้นที่นับ (SKU จริง หรือสินค้าใหม่ที่มีข้อมูลในรอบ) */
+export type CopySource =
+  | { kind: "sku"; id: string; code: string; name: string | null }
+  | { kind: "new"; id: string; code: string; name: string | null; data: Record<string, unknown> | null };
+
+export type ProductFormModalProps = {
+  /** new = เพิ่มสินค้าใหม่ (มีพูดกรอก) · new-saved = สินค้าใหม่ที่บันทึกแล้ว (อนุมัติได้) · sku = SKU เดิม */
+  mode: "new" | "new-saved" | "sku";
+  title: string;
+  description?: string;
+  initial: FormValues;
+  images?: FormImagesApi;
+  itemId?: string | null;
+  tempCode?: string | null;
+  qty?: number | null;
+  /** สินค้าอื่นในชั้นที่นับ (แหล่ง Copy) */
+  shelf?: CopySource[];
+  /** SKU ตัวนี้เอง (ไม่โชว์ในรายการ Copy) */
+  selfSkuId?: string | null;
+  lockCode?: boolean;
+  lockParent?: boolean;
+  /** ล็อกหน่วยขนาดเป็น ซม. (SKU เดิมเก็บขนาดเป็น ซม.) */
+  lockUnit?: boolean;
+  parentHint?: string;
+  disabled?: boolean;
+  saveLabel?: string;
+  /** คืน false = ไม่ปิด/ไม่ล้างสถานะแก้ */
+  onSave: (v: FormValues) => Promise<boolean | void> | boolean | void;
+  onClose: () => void;
+  onOpenSku?: (skuId: string) => void;
+  onOpenNewItem?: (newItemId: string) => void;
+  onApproved?: (sku: { id: string; code: string }) => void;
+  /** ส่วนเสริมใต้ฟอร์ม (ป๊อปแก้รายการ: ผลนับ/ประวัติ) */
+  children?: ReactNode;
+  footerLeft?: ReactNode;
+  /** มีของอื่นที่ยังไม่บันทึก (เช่น รูป/ผลนับ) */
+  extraDirty?: boolean;
+};
+
 type DupHit = { skus: { id: string; code: string; name_th: string | null }[]; new_items: { id: string; temp_code: string; name: string | null }[] };
 type CodeCheck = { code: string; sku: { id: string; code: string; name_th: string | null; is_active: boolean } | null; reserved: { id: string; temp_code: string; name: string | null } | null };
 
-export function NewProductForm({
-  draft, onDraft, name, onName, itemId, tempCode, disabled, dirty, qty, onOpenSku, onOpenNewItem, onApproved,
-}: {
-  draft: NpDraft;
-  onDraft: (d: NpDraft) => void;
-  name: string;
-  onName: (n: string) => void;
-  /** id ของสินค้าใหม่ (มีแล้ว = บันทึกครั้งแรกแล้ว → อนุมัติได้) */
-  itemId: string | null;
-  tempCode: string | null;
-  disabled?: boolean;
-  /** มีช่องที่ยังไม่บันทึก → อนุมัติไม่ได้ */
-  dirty: boolean;
-  /** จำนวนที่นับ (ใช้เป็นจำนวนฉลากตอนพิมพ์) */
-  qty: number | null;
-  onOpenSku: (skuId: string) => void;
-  onOpenNewItem: (newItemId: string) => void;
-  onApproved: (sku: { id: string; code: string }) => void;
-}) {
+export default function ProductFormModal(props: ProductFormModalProps) {
+  const { mode, title, initial, images, itemId = null, tempCode = null, qty = null, disabled, lockCode, lockParent, lockUnit } = props;
   const toast = useToast();
   const canApprove = usePermission("stock.count.approve_new");
   const canCost = usePermission("products.cost.view");
@@ -84,13 +118,19 @@ export function NewProductForm({
   const { items: tags } = useOptions("tag");
   const [suppliers, setSuppliers] = usePartnerSuppliers(true);
   const [{ pattern, canEdit: canEditPattern }, setPattern] = useNamePattern();
+
+  const base = useRef<FormValues>(initial);
+  const [v, setV] = useState<FormValues>(initial);
+  const draft = v.draft;
+  const dirty = JSON.stringify(v) !== JSON.stringify(base.current) || !!props.extraDirty;
+
   const [wizard, setWizard] = useState(false);
   const [patternOpen, setPatternOpen] = useState(false);
   const [copyOpen, setCopyOpen] = useState(false);
+  const [typeListOpen, setTypeListOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [approveOpen, setApproveOpen] = useState(false);
   const [approving, setApproving] = useState(false);
-  const [salesOpen, setSalesOpen] = useState(!!draft.price);
   const [codeCheck, setCodeCheck] = useState<CodeCheck | null>(null);
   const [dup, setDup] = useState<DupHit | null>(null);
   const [voiceText, setVoiceText] = useState("");
@@ -98,71 +138,67 @@ export function NewProductForm({
   const [voiceBusy, setVoiceBusy] = useState(false);
   const [listen, setListen] = useState(false);
 
-  const set = <K extends keyof NpDraft>(k: K, v: NpDraft[K]) => onDraft({ ...draft, [k]: v });
-  const patch = (p: Partial<NpDraft>) => onDraft({ ...draft, ...p });
+  const setDraft = (p: Partial<NpDraft>) => setV((x) => ({ ...x, draft: { ...x.draft, ...p } }));
+  const set = <K extends keyof NpDraft>(k: K, val: NpDraft[K]) => setDraft({ [k]: val } as Partial<NpDraft>);
+  const setName = (name: string) => setV((x) => ({ ...x, name }));
   const inputCls = "h-10 w-full rounded-lg border border-slate-200 px-3 text-sm outline-none focus:border-blue-400 focus:ring-1 focus:ring-blue-100 disabled:bg-slate-50 disabled:text-slate-500";
-  const lbl = "text-xs text-slate-500";
+  const lbl = "mb-1 block text-xs text-slate-500";
   const typeItem = types.find((t) => t.id === draft.type_id) ?? null;
   const colorItem = useMemo(() => colors.find((c) => normName(c.name) === normName(draft.color)) ?? null, [colors, draft.color]);
   const bad = invalidNumbers(draft);
+  const unit = lockUnit ? "cm" : draft.size_unit;
 
-  // ── ชื่ออัตโนมัติ: ตามรูปแบบจนกว่าผู้ใช้แก้เอง ──
-  const autoName = composeName(draft, pattern);
+  // ── ชื่ออัตโนมัติ (เฉพาะสินค้าใหม่ · ตามรูปแบบจนกว่าผู้ใช้แก้เอง) ──
+  const autoName = mode === "sku" ? "" : composeName(draft, pattern);
   useEffect(() => {
-    if (draft.name_auto && autoName && autoName !== name) onName(autoName);
+    if (mode !== "sku" && draft.name_auto && autoName && autoName !== v.name) setName(autoName);
   }, [autoName, draft.name_auto]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── ตรวจรหัสซ้ำทันที (หน่วง 400ms) ──
   const code = normCode(draft.sku_code);
   useEffect(() => {
-    if (!code) { setCodeCheck(null); return; }
+    if (!code || lockCode) { setCodeCheck(null); return; }
     const t = setTimeout(() => { void npPost<CodeCheck>({ op: "check_code", code, exclude_new_item_id: itemId }).then(setCodeCheck).catch(() => {}); }, 400);
     return () => clearTimeout(t);
-  }, [code, itemId]);
+  }, [code, itemId, lockCode]);
 
-  // ── ข้อ 9: ตรวจของซ้ำ ประเภท + ขนาด + สี ──
+  // ── ตรวจของซ้ำ ประเภท + ขนาด + สี (สินค้าใหม่) ──
   const dupSig = JSON.stringify([draft.type_id, draft.color, draft.size_l, draft.size_h, draft.size_t, draft.inner_w, draft.inner_h]);
   useEffect(() => {
-    if (!draft.type_id || !(draft.color || draft.size_l || draft.inner_w)) { setDup(null); return; }
+    if (mode === "sku" || !draft.type_id || !(draft.color || draft.size_l || draft.inner_w)) { setDup(null); return; }
     const t = setTimeout(() => {
       void npPost<DupHit>({ op: "dup", type_id: draft.type_id, color: draft.color, size_l: draft.size_l, size_h: draft.size_h, size_t: draft.size_t, inner_w: draft.inner_w, inner_h: draft.inner_h, exclude_new_item_id: itemId })
         .then((j) => setDup(j.skus.length || j.new_items.length ? j : null)).catch(() => {});
     }, 600);
     return () => clearTimeout(t);
-  }, [dupSig, itemId]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [dupSig, itemId, mode]);   // eslint-disable-line react-hooks/exhaustive-deps
 
-  // ── แนะนำรหัสถัดไปตามประเภท ──
-  const suggest = async (typeId: string, fillIfEmpty: boolean) => {
+  const suggest = async (typeId: string, quiet: boolean) => {
     try {
       const j = await npPost<{ prefix: string | null; code: string | null }>({ op: "suggest_code", type_id: typeId, exclude_new_item_id: itemId });
-      if (j.code && (!fillIfEmpty || !normCode(draft.sku_code))) return j.code;
-      if (!j.prefix && !fillIfEmpty) toast.info("ประเภทนี้ยังไม่ได้ตั้งรหัสนำหน้า — ตั้งได้ที่ \"จัดการประเภท\" (ไอคอนดินสอ)");
+      if (j.code) return j.code;
+      if (!j.prefix && !quiet) toast.info("ประเภทนี้ยังไม่ได้ตั้งรหัสนำหน้า — กด \"ดูรายการที่ใช้ประเภทนี้\" แล้วเลือกรหัสต่อจากตัวเดิมได้");
     } catch { /* */ }
     return null;
   };
   const pickType = async (id: string | null, it: OptionItem | null) => {
-    const next: NpDraft = { ...draft, type_id: id ?? "", type_name: it?.name ?? "", kind: it?.kind ?? draft.kind };
-    if (it?.default_uom_id && !draft.uom_id) next.uom_id = it.default_uom_id;
-    onDraft(next);
-    if (id && !normCode(draft.sku_code)) { const c = await suggest(id, true); if (c) onDraft({ ...next, sku_code: c }); }
+    const p: Partial<NpDraft> = { type_id: id ?? "", type_name: it?.name ?? "", kind: it?.kind ?? draft.kind };
+    if (it?.default_uom_id && !draft.uom_id) p.uom_id = it.default_uom_id;
+    setDraft(p);
+    if (id && !lockCode && !normCode(draft.sku_code)) { const c = await suggest(id, true); if (c) setDraft({ sku_code: c }); }
+  };
+  const pickSupplier = (id: string, nm: string) => {
+    const s = suppliers.find((x) => x.id === id);
+    // หน่วยราคาซื้อดึงจากร้าน (ร้านจีน = หยวน) — แก้เองได้
+    setDraft({ supplier_id: id, supplier_name: nm, ...(id && s ? { buy_currency: s.cn ? "CNY" : "THB" } : {}) });
   };
 
-  // ── ข้อ 10: คัดลอกจากสินค้าเดิม ──
-  const copyFrom = async (skuId: string) => {
-    try {
-      const j = await npPost<{ draft: Partial<NpDraft>; family_ids: string[]; source: { code: string } }>({ op: "copy", sku_id: skuId });
-      const typeIds = new Set(types.map((t) => t.id));
-      const tid = j.family_ids.find((f) => typeIds.has(f)) ?? "";
-      const t = types.find((x) => x.id === tid);
-      const tagIds = j.family_ids.filter((f) => !typeIds.has(f) && tags.some((x) => x.id === f));
-      onDraft({ ...draft, ...j.draft, sku_code: "", type_id: tid || draft.type_id, type_name: t?.name ?? draft.type_name, kind: (t?.kind ?? j.draft.kind ?? draft.kind) as NpDraft["kind"], tag_ids: tagIds, name_auto: true });
-      setCopyOpen(false);
-      toast.success(`คัดลอกจาก ${j.source.code} แล้ว — ใส่รหัส SKU ใหม่ และแก้ช่องที่ต่าง`);
-    } catch (e) { toast.error(e instanceof Error ? e.message : "คัดลอกไม่สำเร็จ"); }
-  };
-
-  // ── ไมค์: พูด → แยกคำลงช่อง → ให้ตรวจก่อนใช้ ──
-  useEffect(() => { apiFetch("/api/voice-assistant/command").then((r) => (r.ok ? r.json() : null)).then((j) => setListen(!!j?.listen)).catch(() => {}); }, []);
+  // ── พูดกรอก (เฉพาะเพิ่มสินค้าใหม่ · สเปก A6) ──
+  const voiceOn = mode === "new";
+  useEffect(() => {
+    if (!voiceOn) return;
+    apiFetch("/api/voice-assistant/command").then((r) => (r.ok ? r.json() : null)).then((j) => setListen(!!j?.listen)).catch(() => {});
+  }, [voiceOn]);
   const voiceOpts = useMemo(() => ({
     types: types.map((t) => ({ id: t.id, name: t.name, kind: t.kind ?? null })),
     colors: colors.map((c) => c.name),
@@ -188,7 +224,7 @@ export function NewProductForm({
         for (const k of ["size_l", "size_h", "size_t", "inner_w", "inner_h", "weight_g", "buy_price", "price"] as const) { const n = Number(sv(k)); if (sv(k) && Number.isFinite(n)) ai[k] = String(n); }
         if (sv("size_unit") === "cm" || sv("size_unit") === "mm") ai.size_unit = sv("size_unit") as NpDraft["size_unit"];
         if (sv("buy_currency") === "THB" || sv("buy_currency") === "CNY") ai.buy_currency = sv("buy_currency") as NpDraft["buy_currency"];
-        if (sv("detail")) ai.detail = sv("detail");
+        if (sv("detail")) ai.note = sv("detail");
         if (sv("supplier_sku")) ai.supplier_sku = sv("supplier_sku");
         if (sv("sku_code")) ai.sku_code = normCode(sv("sku_code"));
         setVoicePreview({ ...local, ...ai });
@@ -196,248 +232,514 @@ export function NewProductForm({
     } catch { /* AI ปิด = ใช้ตัวแยกฟรี */ }
     finally { setVoiceBusy(false); }
   };
-  const voice = useVoiceInput({ listenAvailable: listen, disabled: disabled || voiceBusy, onText: (t) => void runVoice(t), onInterim: setVoiceText });
+  const voice = useVoiceInput({ listenAvailable: listen, disabled: !voiceOn || disabled || voiceBusy, onText: (t) => void runVoice(t), onInterim: setVoiceText });
   const VOICE_LABEL: Partial<Record<keyof NpDraft, string>> = {
-    type_name: "ประเภท", sku_code: "รหัส", size_l: "กว้าง/ยาว", size_h: "สูง", size_t: "หนา", size_unit: "หน่วยขนาด", inner_w: "วงในแนวนอน", inner_h: "วงในแนวตั้ง",
-    color: "สี", uom_id: "หน่วย", weight_g: "น้ำหนัก (ก.)", buy_price: "ราคาซื้อ", buy_currency: "สกุลเงิน", price: "ราคาขาย", supplier_sku: "เลขรุ่นร้าน", supplier_name: "ร้าน", detail: "รายละเอียด",
+    type_name: "ประเภท", sku_code: "รหัส", size_l: "กว้าง", size_h: "ยาว", size_t: "สูง", size_unit: "หน่วยขนาด", inner_w: "วงในแนวนอน", inner_h: "วงในแนวตั้ง",
+    color: "ตัวเลือก", uom_id: "หน่วย", weight_g: "น้ำหนัก (ก.)", buy_price: "ราคาซื้อ", buy_currency: "สกุลเงิน", price: "ราคาขาย", supplier_sku: "เลขรุ่นร้าน", supplier_name: "ร้าน", note: "หมายเหตุ",
   };
-  const shownVoice = voicePreview ? (Object.entries(voicePreview) as [keyof NpDraft, string][]).filter(([k, v]) => VOICE_LABEL[k] && v) : [];
+  const shownVoice = voicePreview ? (Object.entries(voicePreview) as [keyof NpDraft, string][]).filter(([k, val]) => VOICE_LABEL[k] && val) : [];
 
-  // ── อนุมัติ → สร้าง SKU จริง (ข้อ 1) + พิมพ์ฉลาก (ข้อ 8) ──
+  // ── อนุมัติ → สร้าง SKU จริง + พิมพ์ฉลาก (โหลดตัวพิมพ์ตอนกด) ──
   const approve = async () => {
     if (!itemId || approving) return;
     setApproving(true);
     try {
-      const j = await npPost<{ sku: { id: string; code: string; name: string }; moved: unknown }>({ op: "approve", new_item_id: itemId });
+      const j = await npPost<{ sku: { id: string; code: string; name: string } }>({ op: "approve", new_item_id: itemId });
       setApproveOpen(false);
-      toast.action(`สร้าง SKU ${j.sku.code} แล้ว · ผลนับย้ายไปที่ SKU นี้`, "พิมพ์ฉลาก", () => openBarcodePrint([{ skuId: j.sku.id, qty: Math.max(1, qty ?? 1) }]));
-      onApproved(j.sku);
+      toast.action(`สร้าง SKU ${j.sku.code} แล้ว · ผลนับย้ายไปที่ SKU นี้`, "พิมพ์ฉลาก", () => {
+        void import("@/components/barcode-print/open").then((m) => m.openBarcodePrint([{ skuId: j.sku.id, qty: Math.max(1, qty ?? 1) }]));
+      });
+      props.onApproved?.(j.sku);
     } catch (e) { toast.error(e instanceof Error ? e.message : "อนุมัติไม่สำเร็จ"); }
     finally { setApproving(false); }
   };
-  const approveBlock = !code ? "ยังไม่มีรหัส SKU" : codeCheck?.sku ? "รหัสซ้ำกับ SKU ที่มีอยู่" : codeCheck?.reserved ? "รหัสซ้ำกับสินค้าใหม่ตัวอื่น" : !draft.type_id ? "ยังไม่เลือกประเภท" : !name.trim() ? "ยังไม่มีชื่อ" : dirty ? "มีช่องที่ยังไม่บันทึก — กดบันทึกก่อน" : !itemId ? "ต้องบันทึกครั้งแรกก่อน" : null;
-  const sticky = useMemo(() => loadSticky(), [itemId]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const stickyN = STICKY_KEYS.filter((k) => { const v = sticky[k]; return Array.isArray(v) ? v.length : !!v; }).length;
+  const approveBlock = !code ? "ยังไม่มีรหัส SKU" : codeCheck?.sku ? "รหัสซ้ำกับ SKU ที่มีอยู่" : codeCheck?.reserved ? "รหัสซ้ำกับสินค้าใหม่ตัวอื่น" : !draft.type_id ? "ยังไม่เลือกประเภท" : !v.name.trim() ? "ยังไม่มีชื่อ" : dirty ? "มีช่องที่ยังไม่บันทึก — กดบันทึกก่อน" : !itemId ? "ต้องบันทึกครั้งแรกก่อน" : null;
+  const sticky = useMemo(() => (mode === "new" ? loadSticky() : {}), [mode]);
+  const stickyN = STICKY_KEYS.filter((k) => { const x = sticky[k]; return Array.isArray(x) ? x.length : !!x; }).length;
+
+  const save = async () => {
+    if (bad.length) { toast.warning("มีช่องตัวเลขที่ไม่ถูกต้อง (กรอบแดง) — แก้ก่อนบันทึก"); return; }
+    if (!v.name.trim() && mode !== "sku") { toast.warning("ใส่ชื่อสินค้าก่อน"); return; }
+    const ok = await props.onSave(v);
+    if (ok !== false) base.current = v;
+  };
+
+  const copyIcon = (
+    <button type="button" disabled={disabled} onClick={() => setCopyOpen(true)} title="Copy จากสินค้าอื่น (สินค้าในชั้นนี้ / SKU ใน Parent เดียวกัน)"
+      aria-label="Copy จากสินค้าอื่น" className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-50 hover:text-slate-800 disabled:opacity-40">
+      <Icon name="copy" />
+    </button>
+  );
 
   return (
-    <div className="space-y-3">
-      {/* แถบตัวช่วย */}
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">รอตรวจสอบ · ยังไม่เป็น SKU จริง</span>
-        <span className="flex-1" />
-        <button type="button" disabled={disabled || voice.listenMode === "none"} {...voice.holdProps}
-          className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-xs ${voice.phase === "recording" ? "border-red-300 bg-red-50 text-red-700" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
-          <Icon name="microphone" /> {voice.phase === "recording" ? "กำลังฟัง… (แตะอีกครั้งเพื่อจบ)" : voice.phase === "transcribing" || voiceBusy ? "กำลังแยกคำ…" : "พูดกรอก"}
-        </button>
-        <button type="button" disabled={disabled} onClick={() => setCopyOpen(true)} className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-2 text-xs text-slate-600 hover:bg-slate-50"><Icon name="copy" /> คัดลอกจากสินค้าเดิม</button>
-      </div>
-      {stickyN > 0 && !itemId && (
-        <div className="flex items-center gap-2 rounded-lg bg-slate-50 px-2 py-1 text-[12px] text-slate-600">
-          <Icon name="history" /> ใช้ค่าที่จำไว้จากชิ้นก่อน ({stickyN} ช่อง: ประเภท/หน่วย/ร้าน/แท็ก…)
-          <button type="button" onClick={() => { clearSticky(); onDraft({ ...EMPTY_DRAFT, sku_code: draft.sku_code }); }} className="ml-auto text-blue-600 hover:underline">ล้างค่าที่จำ</button>
-        </div>
-      )}
-      {(voiceText || voicePreview) && (
-        <div className="rounded-lg border border-blue-200 bg-blue-50/60 p-2 text-[13px]">
-          <div className="text-slate-600">ได้ยินว่า: &ldquo;{voiceText}&rdquo;</div>
-          {shownVoice.length > 0 ? (
-            <>
+    <>
+      <ERPModal open onClose={props.onClose} title={title} description={props.description} size="lg" storageKey="count-product-form" defaultExpanded={false}
+        hasUnsavedChanges={dirty} headerActions={copyIcon}
+        footer={
+          <div className="flex w-full flex-wrap items-center gap-2">
+            {props.footerLeft}
+            <span className="flex-1" />
+            <button type="button" onClick={props.onClose} className="h-9 rounded-lg border border-slate-200 px-3 text-sm text-slate-600 hover:bg-slate-50">ยกเลิก</button>
+            {!disabled && <SaveButton onSave={save} disabled={!dirty} label={props.saveLabel ?? "บันทึก"} ctrlEnter showKeys />}
+          </div>
+        }>
+        <div className="space-y-3">
+          {/* ตัวช่วย: พูดกรอก (เฉพาะเพิ่มใหม่) · ค่าที่จำไว้ */}
+          {mode !== "sku" && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">รอตรวจสอบ · ยังไม่เป็น SKU จริง{tempCode ? ` · ${tempCode}` : ""}</span>
+              <span className="flex-1" />
+              {voiceOn && (
+                <button type="button" disabled={disabled || voice.listenMode === "none"} {...voice.holdProps}
+                  className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-xs ${voice.phase === "recording" ? "border-red-300 bg-red-50 text-red-700" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
+                  <Icon name="microphone" /> {voice.phase === "recording" ? "กำลังฟัง… (แตะอีกครั้งเพื่อจบ)" : voice.phase === "transcribing" || voiceBusy ? "กำลังแยกคำ…" : "พูดกรอก"}
+                </button>
+              )}
+            </div>
+          )}
+          {stickyN > 0 && mode === "new" && (
+            <div className="flex items-center gap-2 rounded-lg bg-slate-50 px-2 py-1 text-[12px] text-slate-600">
+              <Icon name="history" /> ใช้ค่าที่จำไว้จากชิ้นก่อน ({stickyN} ช่อง: ประเภท/หน่วย/ร้าน/แท็ก…)
+              <button type="button" onClick={() => { clearSticky(); setV((x) => ({ ...x, draft: { ...EMPTY_DRAFT, sku_code: x.draft.sku_code } })); }} className="ml-auto text-blue-600 hover:underline">ล้างค่าที่จำ</button>
+            </div>
+          )}
+          {(voiceText || voicePreview) && (
+            <div className="rounded-lg border border-blue-200 bg-blue-50/60 p-2 text-[13px]">
+              <div className="text-slate-600">ได้ยินว่า: &ldquo;{voiceText}&rdquo;</div>
+              {shownVoice.length > 0 ? (
+                <>
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    {shownVoice.map(([k, val]) => <span key={k} className="rounded bg-white px-1.5 py-0.5 text-[12px] text-slate-700 ring-1 ring-blue-100">{VOICE_LABEL[k]}: <b>{k === "uom_id" ? uoms.find((u) => u.id === val)?.name ?? val : val}</b></span>)}
+                  </div>
+                  <div className="mt-2 flex gap-2">
+                    <button type="button" onClick={() => { setDraft(voicePreview ?? {}); setVoicePreview(null); setVoiceText(""); toast.success("ใส่ลงช่องแล้ว — ตรวจอีกครั้งก่อนบันทึก"); }} className="h-8 rounded-lg bg-blue-600 px-3 text-xs text-white">ใส่ลงช่อง</button>
+                    <button type="button" onClick={() => { setVoicePreview(null); setVoiceText(""); }} className="h-8 rounded-lg border border-slate-200 bg-white px-3 text-xs">ไม่ใช้</button>
+                  </div>
+                </>
+              ) : !voiceBusy && <div className="mt-1 text-[12px] text-slate-500">ไม่พบช่องที่ตรง — ลองพูดแบบ &ldquo;ห่วงตัวดี วงใน 30 คูณ 20 สีทอง ราคา 5 หยวน&rdquo;</div>}
+            </div>
+          )}
+
+          {/* 1) รูป */}
+          {images && <ImagesBox api={images} disabled={disabled} />}
+
+          {/* 2) ประเภท · สถานะ */}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <div className="mb-1 flex items-center gap-2">
+                <span className="text-xs text-slate-500">ประเภท{mode !== "sku" && " *"}</span>
+                <div className="ml-auto flex rounded-lg border border-slate-200 p-0.5 text-[11px]">
+                  {([["product", "สินค้า"], ["material", "วัตถุดิบ"]] as const).map(([k, l]) => (
+                    <button key={k} type="button" disabled={disabled} onClick={() => set("kind", draft.kind === k ? "" : k)} className={`rounded-md px-2 py-0.5 ${draft.kind === k ? "bg-slate-800 text-white" : "text-slate-500"}`}>{l}</button>
+                  ))}
+                </div>
+              </div>
+              <OptionPicker kind="type" inlineManage value={draft.type_id || null} disabled={disabled} createKind={draft.kind || null}
+                filter={draft.kind ? (t) => !t.kind || t.kind === draft.kind : undefined}
+                placeholder="ค้นหา / เลือกประเภท" onChange={(id, it) => void pickType(id, it)} />
+            </div>
+            <label className="block"><span className={lbl}>สถานะสินค้า</span>
+              <select value={draft.item_condition} disabled={disabled} onChange={(e) => set("item_condition", e.target.value as NpDraft["item_condition"])} className={inputCls}>
+                <option value="">ใช้งานปกติ</option>
+                {ITEM_CONDITIONS.filter((c) => c.key !== "active").map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
+              </select></label>
+          </div>
+
+          {/* 3) รหัส SKU = บาร์โค้ด */}
+          <div>
+            <span className={lbl}>รหัส SKU (บาร์โค้ดใช้รหัสเดียวกัน)</span>
+            <div className="flex flex-wrap gap-2 sm:flex-nowrap">
+              {lockCode ? (
+                <div className={`${inputCls} flex items-center gap-1 bg-slate-50 font-mono text-slate-600`}><Icon name="lock" /> {code || "—"}</div>
+              ) : (
+                <input value={draft.sku_code} disabled={disabled} onChange={(e) => set("sku_code", e.target.value.toUpperCase())} onBlur={() => set("sku_code", normCode(draft.sku_code))}
+                  placeholder={typeItem?.code_prefix ? `เช่น ${typeItem.code_prefix}0001` : "พิมพ์รหัส"}
+                  className={`${inputCls} min-w-0 flex-1 font-mono ${codeCheck?.sku || codeCheck?.reserved ? "border-red-400" : ""}`} />
+              )}
+              <button type="button" disabled={!draft.type_id} onClick={() => setTypeListOpen(true)} title={draft.type_id ? "ดูสินค้าประเภทเดียวกัน แล้วเลือกรหัสต่อ" : "เลือกประเภทก่อน"}
+                className="h-10 shrink-0 rounded-lg border border-slate-200 px-3 text-sm text-slate-600 hover:bg-slate-50 disabled:opacity-50">ดูรายการที่ใช้ประเภทนี้</button>
+            </div>
+            {!lockCode && code && codeCheck?.code === code && !codeCheck.sku && !codeCheck.reserved && <div className="mt-1 text-[12px] text-emerald-700"><Icon name="check" /> รหัสนี้ยังไม่มีใครใช้</div>}
+            {codeCheck?.sku && (
+              <div className="mt-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1.5 text-[13px] text-red-700">
+                รหัสนี้มีแล้ว: <b className="font-mono">{codeCheck.sku.code}</b> {codeCheck.sku.name_th}{!codeCheck.sku.is_active && " (ปิดใช้งาน)"}
+                {props.onOpenSku && <button type="button" onClick={() => props.onOpenSku?.(codeCheck.sku!.id)} className="ml-2 rounded border border-red-300 bg-white px-2 py-0.5 text-[12px]">เปิดสินค้านี้นับแทน</button>}
+              </div>
+            )}
+            {codeCheck?.reserved && !codeCheck.sku && (
+              <div className="mt-1 rounded-lg border border-amber-200 bg-amber-50 px-2 py-1.5 text-[13px] text-amber-800">
+                สินค้าใหม่ <b className="font-mono">{codeCheck.reserved.temp_code}</b> ({codeCheck.reserved.name ?? "ไม่มีชื่อ"}) จองรหัสนี้ไว้แล้ว
+                {props.onOpenNewItem && <button type="button" onClick={() => props.onOpenNewItem?.(codeCheck.reserved!.id)} className="ml-2 rounded border border-amber-300 bg-white px-2 py-0.5 text-[12px]">เปิดตัวนั้น</button>}
+              </div>
+            )}
+          </div>
+
+          {dup && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-2 py-1.5 text-[13px] text-amber-800">
+              <Icon name="alert-triangle" /> อาจซ้ำกับของเดิม (ประเภท + ขนาด + สี ตรงกัน):
               <div className="mt-1 flex flex-wrap gap-1">
-                {shownVoice.map(([k, v]) => <span key={k} className="rounded bg-white px-1.5 py-0.5 text-[12px] text-slate-700 ring-1 ring-blue-100">{VOICE_LABEL[k]}: <b>{k === "uom_id" ? uoms.find((u) => u.id === v)?.name ?? v : v}</b></span>)}
+                {dup.skus.map((s) => <button key={s.id} type="button" onClick={() => props.onOpenSku?.(s.id)} className="rounded border border-amber-300 bg-white px-2 py-0.5 text-[12px]"><span className="font-mono">{s.code}</span> {s.name_th}</button>)}
+                {dup.new_items.map((n) => <button key={n.id} type="button" onClick={() => props.onOpenNewItem?.(n.id)} className="rounded border border-amber-300 bg-white px-2 py-0.5 text-[12px]"><span className="font-mono">{n.temp_code}</span> {n.name} (สินค้าใหม่)</button>)}
               </div>
-              <div className="mt-2 flex gap-2">
-                <button type="button" onClick={() => { const p = voicePreview ?? {}; patch(p); setVoicePreview(null); setVoiceText(""); toast.success("ใส่ลงช่องแล้ว — ตรวจอีกครั้งก่อนบันทึก"); }} className="h-8 rounded-lg bg-blue-600 px-3 text-xs text-white">ใส่ลงช่อง</button>
-                <button type="button" onClick={() => { setVoicePreview(null); setVoiceText(""); }} className="h-8 rounded-lg border border-slate-200 bg-white px-3 text-xs">ไม่ใช้</button>
+            </div>
+          )}
+
+          {/* 4) ชื่อ */}
+          <div>
+            <div className="mb-1 flex items-center gap-2">
+              <span className="text-xs text-slate-500">ชื่อสินค้า *</span>
+              {mode !== "sku" && <span className="text-[11px] text-slate-400">{draft.name_auto ? `อัตโนมัติ: ${pattern.map((p) => NAME_PARTS.find((x) => x.key === p)?.label).join(" + ")}` : "แก้เองแล้ว"}</span>}
+              <span className="flex-1" />
+              {mode !== "sku" && !draft.name_auto && <button type="button" onClick={() => setV((x) => ({ ...x, name: autoName, draft: { ...x.draft, name_auto: true } }))} className="text-[12px] text-blue-600 hover:underline">กลับไปใช้ชื่ออัตโนมัติ</button>}
+              {mode !== "sku" && <button type="button" onClick={() => setPatternOpen(true)} className="text-[12px] text-slate-400 hover:text-slate-700">รูปแบบชื่อ</button>}
+            </div>
+            <input value={v.name} disabled={disabled} onChange={(e) => setV((x) => ({ ...x, name: e.target.value, draft: x.draft.name_auto && mode !== "sku" ? { ...x.draft, name_auto: false } : x.draft }))}
+              placeholder={autoName || "ชื่อสินค้า"} className={inputCls} />
+          </div>
+
+          {/* 5) ตัวเลือก | หน่วย | ราคาขาย */}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            <div><span className={lbl}>ตัวเลือก (สี/ขนาด)</span>
+              <OptionPicker kind="color" value={colorItem?.id ?? null} disabled={disabled} placeholder={draft.color && !colorItem ? draft.color : "เลือก"}
+                onChange={(_id, it) => set("color", it?.name ?? "")} /></div>
+            <div><span className={lbl}>หน่วย</span>
+              <OptionPicker kind="uom" value={draft.uom_id || null} disabled={disabled} placeholder="ชิ้น / คู่ / เมตร" onChange={(id) => set("uom_id", id ?? "")} /></div>
+            <label className="col-span-2 block sm:col-span-1"><span className={lbl}>ราคาขาย (บาท)</span>
+              <input inputMode="decimal" value={draft.price} disabled={disabled} onChange={(e) => set("price", e.target.value)} className={`${inputCls} text-right tabular-nums ${bad.includes("price") ? "border-red-400" : ""}`} /></label>
+          </div>
+
+          {/* 6) Parent SKU */}
+          <div><span className={lbl}>Parent SKU</span>
+            {lockParent
+              ? <div className={`${inputCls} flex items-center bg-slate-50 text-slate-600`}>{v.parent ? <><span className="font-mono text-xs">{v.parent.code}</span>&nbsp;{v.parent.name}</> : "ยังไม่มี"}</div>
+              : <ParentSkuPicker value={v.parent} onChange={(p) => setV((x) => ({ ...x, parent: p }))} disabled={disabled} disableCreate />}
+            {props.parentHint && <div className="mt-0.5 text-[11px] text-slate-400">{props.parentHint}</div>}
+          </div>
+
+          {/* 7) ขนาด กว้าง/ยาว/สูง · วงใน · น้ำหนัก */}
+          <div>
+            <div className="mb-1 flex items-center gap-2">
+              <span className="text-xs text-slate-500">ขนาด ({unitLabel(unit)})</span>
+              {!lockUnit && (
+                <div className="ml-auto flex rounded-lg border border-slate-200 p-0.5 text-[11px]">
+                  {(["mm", "cm"] as const).map((u) => <button key={u} type="button" disabled={disabled} onClick={() => set("size_unit", u)} className={`rounded-md px-2 py-0.5 ${draft.size_unit === u ? "bg-slate-800 text-white" : "text-slate-500"}`}>{unitLabel(u)}</button>)}
+                </div>
+              )}
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              {(["size_l", "size_h", "size_t"] as const).map((k, i) => (
+                <label key={k} className="block"><span className="text-[11px] text-slate-400">{["กว้าง", "ยาว", "สูง"][i]}</span>
+                  <input inputMode="decimal" value={draft[k]} disabled={disabled} onChange={(e) => set(k, e.target.value)} className={`${inputCls} text-right tabular-nums ${bad.includes(k) ? "border-red-400" : ""}`} /></label>
+              ))}
+              <label className="block"><span className="text-[11px] text-slate-400">วงใน แนวนอน</span>
+                <input inputMode="decimal" value={draft.inner_w} disabled={disabled} onChange={(e) => set("inner_w", e.target.value)} className={`${inputCls} text-right tabular-nums ${bad.includes("inner_w") ? "border-red-400" : ""}`} /></label>
+              <label className="block"><span className="text-[11px] text-slate-400">วงใน แนวตั้ง</span>
+                <input inputMode="decimal" value={draft.inner_h} disabled={disabled} onChange={(e) => set("inner_h", e.target.value)} className={`${inputCls} text-right tabular-nums ${bad.includes("inner_h") ? "border-red-400" : ""}`} /></label>
+              <label className="block"><span className="text-[11px] text-slate-400">น้ำหนัก (กรัม)</span>
+                <input inputMode="decimal" value={draft.weight_g} disabled={disabled} onChange={(e) => set("weight_g", e.target.value)} className={`${inputCls} text-right tabular-nums ${bad.includes("weight_g") ? "border-red-400" : ""}`} /></label>
+            </div>
+          </div>
+
+          {/* 8) ร้านค้า + ราคาซื้อ */}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div><span className={lbl}>ร้านค้า</span>
+              <SupplierPicker value={draft.supplier_id} suppliers={suppliers} disabled={disabled} onChange={pickSupplier} onAddNew={() => setWizard(true)} placeholder="เลือกร้าน (เพิ่มร้านใหม่ได้)" /></div>
+            <div><span className={lbl}>ราคาซื้อ</span>
+              {canCost ? (
+                <div className="flex gap-2">
+                  <input inputMode="decimal" value={draft.buy_price} disabled={disabled} onChange={(e) => set("buy_price", e.target.value)} className={`${inputCls} text-right tabular-nums ${bad.includes("buy_price") ? "border-red-400" : ""}`} />
+                  <div className="flex shrink-0 rounded-lg border border-slate-200 p-0.5 text-sm">
+                    {([["CNY", "หยวน"], ["THB", "บาท"]] as const).map(([c, l]) => <button key={c} type="button" disabled={disabled} onClick={() => set("buy_currency", c)} className={`rounded-md px-2 ${draft.buy_currency === c ? "bg-slate-800 text-white" : "text-slate-500"}`}>{l}</button>)}
+                  </div>
+                  <button type="button" disabled={!draft.supplier_id} onClick={() => setHistoryOpen(true)} title="ประวัติราคาซื้อของร้านนี้" className="h-10 shrink-0 rounded-lg border border-slate-200 px-2 text-slate-500 disabled:opacity-40"><Icon name="history" /></button>
+                </div>
+              ) : <div className={`${inputCls} flex items-center bg-slate-50 text-[12px] text-slate-400`}>คุณไม่มีสิทธิ์ดูต้นทุน</div>}
+            </div>
+          </div>
+          {mode !== "sku" && (
+            <div className="grid grid-cols-2 gap-3">
+              <input value={draft.supplier_sku} disabled={disabled} onChange={(e) => set("supplier_sku", e.target.value)} placeholder="เลขรุ่นของร้าน" className={inputCls} />
+              <input value={draft.supplier_link} disabled={disabled} onChange={(e) => set("supplier_link", e.target.value)} placeholder="ลิงก์สินค้าในร้าน" className={inputCls} />
+            </div>
+          )}
+
+          {/* 9) แท็ก */}
+          <div><span className={lbl}>แท็ก (พิมพ์แล้ว Enter = เป็นป้าย)</span>
+            <OptionPicker kind="tag" multi value={draft.tag_ids} disabled={disabled} onChange={(ids) => set("tag_ids", ids)} placeholder="พิมพ์ชื่อแท็ก หรือเลือกจากที่มี" /></div>
+
+          {/* 10) หมายเหตุ */}
+          <label className="block"><span className={lbl}>หมายเหตุ</span>
+            <textarea value={draft.note} disabled={disabled} onChange={(e) => set("note", e.target.value)} rows={4} placeholder="เช่น มีรอยตำหนิเล็กน้อย · ตัวล็อกแบบกด · เก็บคู่กับรุ่น…"
+              className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-blue-400 focus:ring-1 focus:ring-blue-100 disabled:bg-slate-50" /></label>
+
+          {/* อนุมัติสร้าง SKU จริง (สินค้าใหม่ที่บันทึกแล้ว) */}
+          {mode === "new-saved" && itemId && (
+            <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="min-w-0 flex-1 text-[13px] text-slate-700">
+                  <b>อนุมัติสร้าง SKU จริง</b>
+                  <div className="text-[11px] text-slate-500">{canApprove ? (approveBlock ?? `สร้าง ${code} + ย้ายผลนับ ${tempCode ?? ""} ไปที่ SKU นี้ แล้วพิมพ์ฉลากได้ทันที`) : "หัวหน้า/แอดมินเป็นคนอนุมัติ — กรอกให้ครบแล้วบันทึกไว้ได้เลย"}</div>
+                </div>
+                {canApprove && <button type="button" disabled={!!approveBlock || disabled} onClick={() => setApproveOpen(true)} className="h-9 rounded-lg bg-emerald-600 px-3 text-sm text-white disabled:opacity-50"><Icon name="check" /> อนุมัติ</button>}
               </div>
-            </>
-          ) : !voiceBusy && <div className="mt-1 text-[12px] text-slate-500">ยังจับช่องไม่ได้ — ลองพูดแบบ &ldquo;ห่วงตัวดี วงใน 30 คูณ 20 สีทอง ราคา 5 หยวน&rdquo;</div>}
-        </div>
-      )}
-
-      {/* 1) ประเภท — กรอกก่อน (ข้อ 7 แยกสินค้า/วัตถุดิบ) */}
-      <div>
-        <div className="flex items-center gap-2">
-          <span className={lbl}>ประเภท *</span>
-          <div className="ml-auto flex rounded-lg border border-slate-200 p-0.5 text-[12px]">
-            {([["product", "สินค้า"], ["material", "วัตถุดิบ"]] as const).map(([k, l]) => (
-              <button key={k} type="button" disabled={disabled} onClick={() => set("kind", draft.kind === k ? "" : k)} className={`rounded-md px-2 py-0.5 ${draft.kind === k ? "bg-slate-800 text-white" : "text-slate-500"}`}>{l}</button>
-            ))}
-          </div>
-        </div>
-        <OptionPicker kind="type" className="mt-1" value={draft.type_id || null} disabled={disabled} createKind={draft.kind || null}
-          filter={draft.kind ? (t) => !t.kind || t.kind === draft.kind : undefined}
-          placeholder={draft.kind === "material" ? "เลือกประเภทวัตถุดิบ เช่น ห่วง ซิป" : "เลือกประเภท เช่น กระเป๋า ห่วง ซิป"}
-          onChange={(id, it) => void pickType(id, it)} />
-      </div>
-
-      {/* 2) รหัส SKU = บาร์โค้ด */}
-      <div>
-        <span className={lbl}>รหัส SKU (บาร์โค้ดใช้รหัสเดียวกัน · ใช้สแกนตอนแพ็ก/QC)</span>
-        <div className="mt-1 flex gap-2">
-          <input value={draft.sku_code} disabled={disabled} onChange={(e) => set("sku_code", e.target.value.toUpperCase())} onBlur={() => set("sku_code", normCode(draft.sku_code))}
-            placeholder={typeItem?.code_prefix ? `เช่น ${typeItem.code_prefix}0001` : "พิมพ์รหัส หรือกด แนะนำ"}
-            className={`${inputCls} font-mono ${codeCheck?.sku || codeCheck?.reserved ? "border-red-400" : ""}`} />
-          <button type="button" disabled={disabled || !draft.type_id} onClick={async () => { const c = await suggest(draft.type_id, false); if (c) set("sku_code", c); }}
-            title={draft.type_id ? "รหัสถัดไปตามรหัสนำหน้าของประเภท" : "เลือกประเภทก่อน"} className="h-10 shrink-0 rounded-lg border border-slate-200 px-3 text-sm text-slate-600 hover:bg-slate-50 disabled:opacity-50">แนะนำ</button>
-        </div>
-        <div className="mt-1 flex items-center gap-2 text-[12px]">
-          <span className="text-slate-400">บาร์โค้ด</span>
-          <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-slate-600"><Icon name="lock" /> {code || "—"}</span>
-          {code && codeCheck?.code === code && !codeCheck.sku && !codeCheck.reserved && <span className="text-emerald-700"><Icon name="check" /> ยังไม่มีใครใช้</span>}
-        </div>
-        {codeCheck?.sku && (
-          <div className="mt-1 rounded-lg border border-red-200 bg-red-50 px-2 py-1.5 text-[13px] text-red-700">
-            รหัสนี้มีแล้ว: <b className="font-mono">{codeCheck.sku.code}</b> {codeCheck.sku.name_th}{!codeCheck.sku.is_active && " (ปิดใช้งาน)"}
-            <button type="button" onClick={() => onOpenSku(codeCheck.sku!.id)} className="ml-2 rounded border border-red-300 bg-white px-2 py-0.5 text-[12px]">เปิดสินค้านี้นับแทน</button>
-          </div>
-        )}
-        {codeCheck?.reserved && !codeCheck.sku && (
-          <div className="mt-1 rounded-lg border border-amber-200 bg-amber-50 px-2 py-1.5 text-[13px] text-amber-800">
-            สินค้าใหม่ <b className="font-mono">{codeCheck.reserved.temp_code}</b> ({codeCheck.reserved.name ?? "ไม่มีชื่อ"}) จองรหัสนี้ไว้แล้ว
-            <button type="button" onClick={() => onOpenNewItem(codeCheck.reserved!.id)} className="ml-2 rounded border border-amber-300 bg-white px-2 py-0.5 text-[12px]">เปิดตัวนั้น</button>
-          </div>
-        )}
-      </div>
-
-      {/* ข้อ 9: เจอของที่หน้าตาเหมือนกัน */}
-      {dup && (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 px-2 py-1.5 text-[13px] text-amber-800">
-          <Icon name="alert-triangle" /> อาจซ้ำกับของเดิม (ประเภท + ขนาด + สี ตรงกัน):
-          <div className="mt-1 flex flex-wrap gap-1">
-            {dup.skus.map((s) => <button key={s.id} type="button" onClick={() => onOpenSku(s.id)} className="rounded border border-amber-300 bg-white px-2 py-0.5 text-[12px]"><span className="font-mono">{s.code}</span> {s.name_th}</button>)}
-            {dup.new_items.map((n) => <button key={n.id} type="button" onClick={() => onOpenNewItem(n.id)} className="rounded border border-amber-300 bg-white px-2 py-0.5 text-[12px]"><span className="font-mono">{n.temp_code}</span> {n.name} (สินค้าใหม่)</button>)}
-          </div>
-          <div className="mt-1 text-[11px]">ถ้าเป็นตัวเดียวกัน กดเปิดตัวนั้นแล้วนับแทน · ถ้าคนละตัวจริง กรอกต่อได้เลย</div>
-        </div>
-      )}
-
-      {/* 3) รายละเอียด */}
-      <div>
-        <div className="flex items-center gap-2">
-          <span className={lbl}>ขนาด กว้าง × สูง × หนา</span>
-          <div className="ml-auto flex rounded-lg border border-slate-200 p-0.5 text-[12px]">
-            {(["mm", "cm"] as const).map((u) => <button key={u} type="button" disabled={disabled} onClick={() => set("size_unit", u)} className={`rounded-md px-2 py-0.5 ${draft.size_unit === u ? "bg-slate-800 text-white" : "text-slate-500"}`}>{unitLabel(u)}</button>)}
-          </div>
-        </div>
-        <div className="mt-1 grid grid-cols-3 gap-2">
-          {(["size_l", "size_h", "size_t"] as const).map((k, i) => (
-            <input key={k} inputMode="decimal" value={draft[k]} disabled={disabled} onChange={(e) => set(k, e.target.value)} placeholder={["กว้าง", "สูง", "หนา"][i]} className={`${inputCls} ${bad.includes(k) ? "border-red-400" : ""}`} />
-          ))}
-        </div>
-      </div>
-      <div>
-        <span className={lbl}>วงใน แนวนอน × แนวตั้ง ({unitLabel(draft.size_unit)})</span>
-        <div className="mt-1 grid grid-cols-2 gap-2">
-          <input inputMode="decimal" value={draft.inner_w} disabled={disabled} onChange={(e) => set("inner_w", e.target.value)} placeholder="แนวนอน" className={`${inputCls} ${bad.includes("inner_w") ? "border-red-400" : ""}`} />
-          <input inputMode="decimal" value={draft.inner_h} disabled={disabled} onChange={(e) => set("inner_h", e.target.value)} placeholder="แนวตั้ง" className={`${inputCls} ${bad.includes("inner_h") ? "border-red-400" : ""}`} />
-        </div>
-      </div>
-      <div className="grid grid-cols-2 gap-2">
-        <label className="block"><span className={lbl}>สี</span>
-          <OptionPicker kind="color" className="mt-1" value={colorItem?.id ?? null} disabled={disabled} placeholder={draft.color && !colorItem ? draft.color : "เลือกสี"}
-            onChange={(_id, it) => set("color", it?.name ?? "")} /></label>
-        <label className="block"><span className={lbl}>หน่วยนับ</span>
-          <OptionPicker kind="uom" className="mt-1" value={draft.uom_id || null} disabled={disabled} placeholder="ชิ้น / คู่ / เมตร"
-            onChange={(id) => set("uom_id", id ?? "")} /></label>
-      </div>
-      <div className="grid grid-cols-2 gap-2">
-        <label className="block"><span className={lbl}>น้ำหนัก (กรัม)</span>
-          <input inputMode="decimal" value={draft.weight_g} disabled={disabled} onChange={(e) => set("weight_g", e.target.value)} className={`${inputCls} mt-1 ${bad.includes("weight_g") ? "border-red-400" : ""}`} /></label>
-        <label className="block"><span className={lbl}>สถานะสินค้า</span>
-          <select value={draft.item_condition} disabled={disabled} onChange={(e) => set("item_condition", e.target.value as NpDraft["item_condition"])} className={`${inputCls} mt-1`}>
-            <option value="">— ใช้งานปกติ —</option>
-            {ITEM_CONDITIONS.filter((c) => c.key !== "active").map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
-          </select></label>
-      </div>
-      <label className="block"><span className={lbl}>รายละเอียดพิเศษ</span>
-        <textarea value={draft.detail} disabled={disabled} onChange={(e) => set("detail", e.target.value)} rows={2} placeholder="เช่น มีรอยตำหนิเล็กน้อย · ตัวล็อกแบบกด" className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-blue-400 disabled:bg-slate-50" /></label>
-
-      {/* 4) ชื่อ */}
-      <div>
-        <div className="flex items-center gap-2">
-          <span className={lbl}>ชื่อสินค้า *</span>
-          <span className="text-[11px] text-slate-400">{draft.name_auto ? `อัตโนมัติ: ${pattern.map((p) => NAME_PARTS.find((x) => x.key === p)?.label).join(" + ")}` : "แก้เองแล้ว"}</span>
-          <span className="flex-1" />
-          {!draft.name_auto && <button type="button" onClick={() => { set("name_auto", true); onName(autoName); }} className="text-[12px] text-blue-600 hover:underline">กลับไปใช้ชื่ออัตโนมัติ</button>}
-          <button type="button" onClick={() => setPatternOpen(true)} className="text-[12px] text-slate-500 hover:text-slate-700"><Icon name="settings" /> รูปแบบชื่อ</button>
-        </div>
-        <input value={name} disabled={disabled} onChange={(e) => { onName(e.target.value); if (draft.name_auto) set("name_auto", false); }} placeholder={autoName || "เลือกประเภท/สี แล้วชื่อจะขึ้นเอง"} className={`${inputCls} mt-1`} />
-      </div>
-
-      {/* 5) ร้าน + ราคาซื้อ (ข้อ 18 · เชื่อมใบสั่งซื้อผ่านทะเบียนร้านต่อสินค้า) */}
-      <div className="rounded-lg border border-slate-100 bg-slate-50/50 p-2">
-        <div className="text-xs font-medium text-slate-600">ร้าน + ราคาซื้อ</div>
-        <div className="mt-1"><SupplierPicker value={draft.supplier_id} suppliers={suppliers} disabled={disabled} onChange={(id, nm) => patch({ supplier_id: id, supplier_name: nm })} onAddNew={() => setWizard(true)} placeholder="— เลือกร้าน (เพิ่มร้านใหม่ได้) —" /></div>
-        {canCost ? (
-          <div className="mt-2 flex gap-2">
-            <input inputMode="decimal" value={draft.buy_price} disabled={disabled} onChange={(e) => set("buy_price", e.target.value)} placeholder="ราคาซื้อ" className={`${inputCls} text-right tabular-nums ${bad.includes("buy_price") ? "border-red-400" : ""}`} />
-            <div className="flex shrink-0 rounded-lg border border-slate-200 bg-white p-0.5 text-sm">
-              {([["CNY", "หยวน"], ["THB", "บาท"]] as const).map(([c, l]) => <button key={c} type="button" disabled={disabled} onClick={() => set("buy_currency", c)} className={`rounded-md px-2.5 ${draft.buy_currency === c ? "bg-slate-800 text-white" : "text-slate-500"}`}>{l}</button>)}
             </div>
-            <button type="button" disabled={!draft.supplier_id && !draft.copied_from} onClick={() => setHistoryOpen(true)} title="ประวัติราคาซื้อ" className="h-10 shrink-0 rounded-lg border border-slate-200 bg-white px-2 text-slate-500 disabled:opacity-40"><Icon name="history" /></button>
-          </div>
-        ) : <div className="mt-2 text-[12px] text-slate-400">ราคาซื้อ: คุณไม่มีสิทธิ์ดูต้นทุน</div>}
-        <div className="mt-2 grid grid-cols-2 gap-2">
-          <input value={draft.supplier_sku} disabled={disabled} onChange={(e) => set("supplier_sku", e.target.value)} placeholder="เลขรุ่นของร้าน" className={inputCls} />
-          <input value={draft.supplier_link} disabled={disabled} onChange={(e) => set("supplier_link", e.target.value)} placeholder="ลิงก์สินค้าในร้าน" className={inputCls} />
+          )}
+
+          {props.children}
         </div>
-      </div>
-
-      {/* 6) แท็ก */}
-      <div>
-        <span className={lbl}>แท็ก (หลายอัน · พิมพ์ชื่อใหม่แล้ว Enter = สร้าง)</span>
-        <OptionPicker kind="tag" multi className="mt-1" value={draft.tag_ids} disabled={disabled} onChange={(ids) => set("tag_ids", ids)} placeholder="เพิ่มแท็ก" />
-      </div>
-
-      {/* 7) ข้อมูลขาย — แยกออกมา ไม่บังคับ (spec ข้อ 2) */}
-      <div className="rounded-lg border border-slate-100">
-        <button type="button" onClick={() => setSalesOpen((v) => !v)} className="flex w-full items-center justify-between px-2 py-1.5 text-left text-xs text-slate-600">
-          <span>ข้อมูลขาย <span className="text-slate-400">(ไม่บังคับ · กรอกทีหลังที่หน้าสินค้าได้)</span></span>
-          <Icon name={salesOpen ? "chevron-down" : "chevron-right"} />
-        </button>
-        {salesOpen && (
-          <div className="px-2 pb-2">
-            <label className="block"><span className={lbl}>ราคาขาย (บาท)</span>
-              <input inputMode="decimal" value={draft.price} disabled={disabled} onChange={(e) => set("price", e.target.value)} className={`${inputCls} mt-1 text-right tabular-nums ${bad.includes("price") ? "border-red-400" : ""}`} /></label>
-            <p className="mt-1 text-[11px] text-slate-400">ช่องทางขาย/ลงร้านออนไลน์ ทำต่อที่หน้าสินค้าหลังอนุมัติ</p>
-          </div>
-        )}
-      </div>
-
-      {/* อนุมัติ (ข้อ 1) */}
-      {itemId && (
-        <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="min-w-0 flex-1 text-[13px] text-slate-700">
-              <b>อนุมัติสร้าง SKU จริง</b>
-              <div className="text-[11px] text-slate-500">{canApprove ? (approveBlock ?? `สร้าง ${code} + ย้ายผลนับ ${tempCode ?? ""} ไปที่ SKU นี้ แล้วพิมพ์ฉลากได้ทันที`) : "หัวหน้า/แอดมินเป็นคนอนุมัติ — กรอกให้ครบแล้วบันทึกไว้ได้เลย"}</div>
-            </div>
-            {canApprove && <button type="button" disabled={!!approveBlock || disabled} onClick={() => setApproveOpen(true)} className="h-9 rounded-lg bg-emerald-600 px-3 text-sm text-white disabled:opacity-50"><Icon name="check" /> อนุมัติ</button>}
-          </div>
-        </div>
-      )}
-
-      {/* ป๊อป: คัดลอกจากสินค้าเดิม */}
-      <ERPModal open={copyOpen} onClose={() => setCopyOpen(false)} title="คัดลอกจากสินค้าเดิม" size="sm">
-        <p className="mb-2 text-sm text-slate-600">เลือกสินค้าที่คล้ายกัน — ระบบคัดลอกประเภท/ขนาด/สี/ร้าน/แท็กมาให้ แล้วแก้เฉพาะที่ต่าง (รหัส SKU ต้องใส่ใหม่)</p>
-        <SkuPicker value={null} placeholder="ค้นจากชื่อ / รหัส…" onChange={(v) => { if (v) void copyFrom(v.id); }} />
       </ERPModal>
 
-      {/* ป๊อป: รูปแบบชื่อ */}
+      {copyOpen && (
+        <CopyFromModal onClose={() => setCopyOpen(false)} shelf={props.shelf ?? []} selfSkuId={props.selfSkuId ?? null} parentId={v.parent?.id ?? null}
+          current={v} types={types} tags={tags} uoms={uoms} suppliers={suppliers} canCost={canCost} lockCode={!!lockCode} lockParent={!!lockParent}
+          onApply={(next, label, n) => {
+            const before = v;
+            setV(next); setCopyOpen(false);
+            toast.undo(`คัดลอกจาก ${label} แล้ว ${n} ช่อง (ยังไม่บันทึก)`, () => { setV(before); toast.success("ย้อนแล้ว"); });
+          }} />
+      )}
+      {typeListOpen && draft.type_id && (
+        <TypeSkusModal typeId={draft.type_id} typeName={typeItem?.name ?? draft.type_name} canPick={!lockCode && !disabled} onClose={() => setTypeListOpen(false)}
+          onPick={(c) => { set("sku_code", c); setTypeListOpen(false); }} />
+      )}
       <NamePatternModal open={patternOpen} onClose={() => setPatternOpen(false)} pattern={pattern} canEdit={canEditPattern} draft={draft}
-        onSaved={(p) => { setPattern(p); if (draft.name_auto) onName(composeName(draft, p)); }} />
-
+        onSaved={(p) => { setPattern(p); if (draft.name_auto) setName(composeName(draft, p)); }} />
       {historyOpen && <PriceHistoryModal onClose={() => setHistoryOpen(false)} supplierId={draft.supplier_id} supplierName={draft.supplier_name} />}
-
-      {wizard && <SupplierWizard onClose={() => setWizard(false)} onCreated={(p) => { setSuppliers((arr) => [...arr, { id: p.id, name: p.name }].sort((a, b) => a.name.localeCompare(b.name, "th"))); patch({ supplier_id: p.id, supplier_name: p.name }); setWizard(false); }} />}
-
+      {wizard && <SupplierWizard onClose={() => setWizard(false)} onCreated={(p) => { setSuppliers((arr) => [...arr, { id: p.id, name: p.name }].sort((a, b) => a.name.localeCompare(b.name, "th"))); setDraft({ supplier_id: p.id, supplier_name: p.name }); setWizard(false); }} />}
       <ConfirmDialog open={approveOpen} onClose={() => setApproveOpen(false)} onConfirm={() => void approve()} loading={approving}
         title={`อนุมัติสร้าง SKU ${code}?`} confirmText="อนุมัติ สร้าง SKU"
         message={<>
-          ระบบจะสร้าง SKU <b className="font-mono">{code}</b> &ldquo;{name}&rdquo; (บาร์โค้ด = รหัสเดียวกัน) พร้อมแท็ก ร้าน ราคาซื้อ และรูป แล้วย้ายผลนับของ {tempCode} ไปที่ SKU นี้
+          ระบบจะสร้าง SKU <b className="font-mono">{code}</b> &ldquo;{v.name}&rdquo; (บาร์โค้ด = รหัสเดียวกัน) พร้อมแท็ก ร้าน ราคาซื้อ และรูป แล้วย้ายผลนับของ {tempCode} ไปที่ SKU นี้
           <div className="mt-2 text-[12px] text-amber-700">ย้อนกลับอัตโนมัติไม่ได้ — ถ้าสร้างผิด ปิดใช้งาน SKU ได้ที่หน้าสินค้า</div>
         </>} />
+    </>
+  );
+}
+
+// ─────────── กล่องรูป (ลากวาง · Ctrl+V · เลือกไฟล์ · ถ่ายจากมือถือ) ───────────
+function ImagesBox({ api, disabled }: { api: FormImagesApi; disabled?: boolean }) {
+  const toast = useToast();
+  const canAdd = !!api.onAdd && !disabled;
+  const drop = useFileDrop((files) => api.onAdd?.(files), { accept: "image/", disabled: !canAdd, onReject: () => toast.error("วางได้เฉพาะรูป") });
+  return (
+    <div {...drop.guard}>
+      <div {...drop.zone("product-images")} className={`rounded-xl border-2 border-dashed p-3 transition ${drop.over ? "border-blue-400 bg-blue-50" : "border-slate-200 bg-slate-50/50"}`}>
+        <div className="flex flex-wrap gap-2">
+          {api.list.map((p) => (
+            <div key={p.id} className={`relative h-20 w-20 overflow-hidden rounded-lg border-2 ${p.tone === "gone" ? "border-red-300 opacity-40" : p.tone === "fail" ? "border-dashed border-red-400" : p.primary ? "border-blue-500" : "border-transparent"}`}>
+              <img src={p.url} alt="" className="h-full w-full object-cover" />
+              {api.onPrimary && p.tone !== "gone" && !disabled && (
+                <button type="button" onClick={() => api.onPrimary?.(p.id)} title="ตั้งเป็นรูปหลัก" className="absolute left-1 top-1 rounded bg-white/90 px-1 text-xs"><Icon name="star" className={p.primary ? "text-amber-500" : "text-slate-400"} /></button>
+              )}
+              {api.onRemove && p.removable !== false && !disabled && (
+                <button type="button" onClick={() => api.onRemove?.(p.id)} title={p.tone === "gone" ? "เอากลับ" : "เอารูปนี้ออก"} className="absolute right-1 top-1 rounded bg-white/90 px-1 text-xs text-slate-600"><Icon name={p.tone === "gone" ? "arrow-back-up" : "x"} /></button>
+              )}
+              {p.badge && <div className={`absolute inset-x-0 bottom-0 py-0.5 text-center text-[10px] text-white ${p.tone === "gone" || p.tone === "fail" ? "bg-red-600/85" : p.tone === "new" ? "bg-blue-600/80" : "bg-slate-700/70"}`}>{p.badge}</div>}
+            </div>
+          ))}
+          {canAdd && (
+            <label className="flex h-20 min-w-[5rem] flex-1 cursor-pointer flex-col items-center justify-center rounded-lg text-center text-xs text-slate-500 hover:bg-white">
+              <Icon name="photo-plus" size="1.4em" />
+              <span className="mt-0.5 font-medium text-slate-600">{api.busy ? "กำลังส่ง…" : "รูปสินค้า (หลายรูปได้)"}</span>
+              <span className="text-[11px] text-slate-400">ลากรูปมาวาง · Ctrl+V · หรือกดเลือกรูป</span>
+              <input type="file" accept="image/*" multiple className="hidden" onChange={(e) => { const fs = Array.from(e.target.files ?? []); e.target.value = ""; if (fs.length) api.onAdd?.(fs); }} />
+            </label>
+          )}
+          {!canAdd && !api.list.length && <div className="py-4 text-xs text-slate-400">ยังไม่มีรูป</div>}
+        </div>
+        {canAdd && <PhotoCapture onFiles={(fs) => api.onAdd?.(fs)} maxSide={1600} size="sm" className="mt-2" />}
+        {api.note && <div className="mt-1 text-[11px] text-slate-400">{api.note}</div>}
+      </div>
     </div>
+  );
+}
+
+// ─────────── Copy จากสินค้าอื่น (สเปก A4) ───────────
+type CopyData = { draft: Partial<NpDraft>; familyIds: string[]; name: string; parent: ParentSkuPickerValue | null; label: string };
+type CmpRow = { key: string; label: string; cur: string; next: string; apply: (x: FormValues) => FormValues };
+
+function CopyFromModal({ onClose, shelf, selfSkuId, parentId, current, types, tags, uoms, suppliers, canCost, lockCode, lockParent, onApply }: {
+  onClose: () => void; shelf: CopySource[]; selfSkuId: string | null; parentId: string | null; current: FormValues;
+  types: OptionItem[]; tags: OptionItem[]; uoms: OptionItem[]; suppliers: { id: string; name: string }[]; canCost: boolean; lockCode: boolean; lockParent: boolean;
+  onApply: (next: FormValues, label: string, n: number) => void;
+}) {
+  const toast = useToast();
+  const [tab, setTab] = useState<"shelf" | "parent" | "search">(shelf.length ? "shelf" : parentId ? "parent" : "search");
+  const [sibs, setSibs] = useState<{ id: string; code: string; name_th: string | null; color: string | null; cover_image_r2_key: string | null }[] | null>(null);
+  const [src, setSrc] = useState<CopyData | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [off, setOff] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (tab !== "parent" || !parentId || sibs) return;
+    void npPost<{ rows: NonNullable<typeof sibs> }>({ op: "siblings", parent_id: parentId }).then((j) => setSibs(j.rows)).catch(() => setSibs([]));
+  }, [tab, parentId, sibs]);
+
+  const loadSku = async (id: string) => {
+    setLoading(true);
+    try {
+      const j = await npPost<{ draft: Partial<NpDraft>; family_ids: string[]; source: { code: string }; name: string; parent: { id: string; code: string; name: string } | null }>({ op: "copy", sku_id: id });
+      setSrc({ draft: j.draft, familyIds: j.family_ids, name: j.name, parent: j.parent ? { ...j.parent, image_key: null } : null, label: j.source.code }); setOff(new Set());
+    } catch (e) { toast.error(e instanceof Error ? e.message : "โหลดสินค้าต้นแบบไม่สำเร็จ"); }
+    finally { setLoading(false); }
+  };
+  const loadNew = (s: Extract<CopySource, { kind: "new" }>) => {
+    const d = dataToDraft(s.data);
+    setSrc({ draft: d, familyIds: [d.type_id, ...d.tag_ids].filter(Boolean), name: s.name ?? "", parent: null, label: s.code }); setOff(new Set());
+  };
+
+  const rows = useMemo<CmpRow[]>(() => {
+    if (!src) return [];
+    const out: CmpRow[] = [];
+    const cd = current.draft, sd = src.draft;
+    const typeIds = new Set(types.map((t) => t.id));
+    const srcType = src.familyIds.find((f) => typeIds.has(f)) ?? "";
+    const srcTags = src.familyIds.filter((f) => !typeIds.has(f) && tags.some((t) => t.id === f));
+    const nm = (list: OptionItem[], id: string) => list.find((x) => x.id === id)?.name ?? "";
+    const add = (key: string, label: string, cur: string, next: string, apply: CmpRow["apply"]) => {
+      if (!next.trim() || normName(cur) === normName(next)) return;
+      out.push({ key, label, cur: cur || "—", next, apply });
+    };
+    const d = (p: Partial<NpDraft>) => (x: FormValues): FormValues => ({ ...x, draft: { ...x.draft, ...p } });
+    add("name", "ชื่อ", current.name, src.name, (x) => ({ ...x, name: src.name, draft: { ...x.draft, name_auto: false } }));
+    if (!lockParent && src.parent) add("parent", "Parent SKU", current.parent?.code ?? "", src.parent.code, (x) => ({ ...x, parent: src.parent }));
+    if (srcType) add("type", "ประเภท", nm(types, cd.type_id) || cd.type_name, nm(types, srcType), d({ type_id: srcType, type_name: nm(types, srcType), kind: types.find((t) => t.id === srcType)?.kind ?? cd.kind }));
+    if (srcTags.length) {
+      const curNames = cd.tag_ids.map((t) => nm(tags, t)).filter(Boolean).sort().join(", ");
+      const nextNames = srcTags.map((t) => nm(tags, t)).filter(Boolean).sort().join(", ");
+      add("tags", "แท็ก", curNames, nextNames, d({ tag_ids: srcTags }));
+    }
+    if (sd.supplier_id) add("supplier", "ร้านค้า", cd.supplier_name || suppliers.find((s) => s.id === cd.supplier_id)?.name || "", sd.supplier_name || suppliers.find((s) => s.id === sd.supplier_id)?.name || "ร้าน", d({ supplier_id: sd.supplier_id, supplier_name: sd.supplier_name ?? "" }));
+    if (canCost && sd.buy_price) {
+      const cur = cd.buy_price ? `${cd.buy_price} ${cd.buy_currency === "THB" ? "บาท" : "หยวน"}` : "";
+      add("buy", "ราคาซื้อ", cur, `${sd.buy_price} ${sd.buy_currency === "THB" ? "บาท" : "หยวน"}`, d({ buy_price: sd.buy_price, buy_currency: sd.buy_currency ?? cd.buy_currency }));
+    }
+    if (sd.uom_id) add("uom", "หน่วย", nm(uoms, cd.uom_id), nm(uoms, sd.uom_id) || "หน่วย", d({ uom_id: sd.uom_id }));
+    if (sd.color) add("color", "ตัวเลือก", cd.color, sd.color, d({ color: sd.color }));
+    if (sd.price) add("price", "ราคาขาย", cd.price, sd.price, d({ price: sd.price }));
+    const size = (x: Partial<NpDraft>) => [x.size_l, x.size_h, x.size_t].some(Boolean) ? `${[x.size_l, x.size_h, x.size_t].map((n) => n || "-").join(" × ")} ${unitLabel(x.size_unit ?? "mm")}` : "";
+    add("size", "ขนาด กว้าง×ยาว×สูง", size(cd), size(sd), d({ size_l: sd.size_l ?? "", size_h: sd.size_h ?? "", size_t: sd.size_t ?? "", size_unit: sd.size_unit ?? cd.size_unit }));
+    const inner = (x: Partial<NpDraft>) => (x.inner_w || x.inner_h ? `${x.inner_w || "-"} × ${x.inner_h || "-"}` : "");
+    add("inner", "วงใน", inner(cd), inner(sd), d({ inner_w: sd.inner_w ?? "", inner_h: sd.inner_h ?? "" }));
+    if (sd.weight_g) add("weight", "น้ำหนัก (กรัม)", cd.weight_g, sd.weight_g, d({ weight_g: sd.weight_g }));
+    if (!lockCode && sd.supplier_sku) add("supplier_sku", "เลขรุ่นร้าน", cd.supplier_sku, sd.supplier_sku, d({ supplier_sku: sd.supplier_sku, supplier_link: sd.supplier_link ?? cd.supplier_link }));
+    return out;
+  }, [src, current, types, tags, uoms, suppliers, canCost, lockCode, lockParent]);
+
+  const picked = rows.filter((r) => !off.has(r.key));
+  const apply = () => {
+    if (!src || !picked.length) return;
+    let next = current;
+    for (const r of picked) next = r.apply(next);
+    next = { ...next, draft: { ...next.draft, copied_from: src.label } };
+    onApply(next, src.label, picked.length);
+  };
+
+  const tabBtn = (k: typeof tab, l: string, n?: number) => (
+    <button type="button" onClick={() => { setTab(k); setSrc(null); }} className={`rounded-lg px-3 py-1 text-sm ${tab === k ? "bg-slate-800 text-white" : "text-slate-600 hover:bg-slate-100"}`}>{l}{n != null ? ` (${n})` : ""}</button>
+  );
+  const shelfList = shelf.filter((s) => !(s.kind === "sku" && s.id === selfSkuId));
+
+  return (
+    <ERPModal open onClose={onClose} title="Copy จากสินค้าอื่น" size="md" zIndex={60} defaultExpanded={false}
+      footer={src ? (
+        <div className="flex w-full items-center gap-2">
+          <button type="button" onClick={() => setSrc(null)} className="h-9 rounded-lg border border-slate-200 px-3 text-sm text-slate-600 hover:bg-slate-50">เลือกตัวอื่น</button>
+          <span className="flex-1" />
+          <button type="button" disabled={!picked.length} onClick={apply} className="h-9 rounded-lg bg-blue-600 px-3 text-sm text-white disabled:opacity-50">ยืนยันคัดลอก {picked.length} ช่อง</button>
+        </div>
+      ) : undefined}>
+      {!src ? (
+        <div className="space-y-3">
+          <div className="flex flex-wrap gap-1">{tabBtn("shelf", "สินค้าในชั้นนี้", shelfList.length)}{tabBtn("parent", "Parent เดียวกัน")}{tabBtn("search", "ค้นสินค้าอื่น")}</div>
+          {loading && <div className="py-6 text-center text-sm text-slate-400">กำลังโหลด…</div>}
+          {!loading && tab === "shelf" && (shelfList.length ? (
+            <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
+              {shelfList.map((s) => (
+                <li key={`${s.kind}-${s.id}`}><button type="button" onClick={() => (s.kind === "sku" ? void loadSku(s.id) : loadNew(s))} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-slate-50">
+                  <span className="font-mono text-xs text-slate-500">{s.code}</span><span className="min-w-0 flex-1 truncate">{s.name ?? "—"}</span>
+                  {s.kind === "new" && <span className="rounded bg-amber-50 px-1.5 text-[11px] text-amber-700">สินค้าใหม่</span>}
+                </button></li>
+              ))}
+            </ul>
+          ) : <div className="rounded-lg bg-slate-50 px-3 py-4 text-center text-sm text-slate-500">ยังไม่มีสินค้าอื่นที่นับในชั้นนี้</div>)}
+          {!loading && tab === "parent" && (!parentId ? <div className="rounded-lg bg-slate-50 px-3 py-4 text-center text-sm text-slate-500">ยังไม่ได้เลือก Parent SKU — เลือกในฟอร์มก่อน หรือใช้ &ldquo;ค้นสินค้าอื่น&rdquo;</div>
+            : sibs == null ? <div className="py-6 text-center text-sm text-slate-400">กำลังโหลด…</div>
+            : !sibs.filter((s) => s.id !== selfSkuId).length ? <div className="rounded-lg bg-slate-50 px-3 py-4 text-center text-sm text-slate-500">ยังไม่มี SKU อื่นใน Parent นี้</div>
+            : (
+              <ul className="max-h-80 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200">
+                {sibs.filter((s) => s.id !== selfSkuId).map((s) => (
+                  <li key={s.id}><button type="button" onClick={() => void loadSku(s.id)} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm hover:bg-slate-50">
+                    {s.cover_image_r2_key ? <img src={r2thumb(s.cover_image_r2_key, 64)} alt="" className="h-8 w-8 rounded object-cover" /> : <span className="h-8 w-8 rounded bg-slate-100" />}
+                    <span className="font-mono text-xs text-slate-500">{s.code}</span><span className="min-w-0 flex-1 truncate">{s.name_th}</span><span className="text-[11px] text-slate-400">{s.color}</span>
+                  </button></li>
+                ))}
+              </ul>
+            ))}
+          {!loading && tab === "search" && <SkuPicker value={null} placeholder="ค้นจากชื่อ / รหัส…" onChange={(x) => { if (x) void loadSku(x.id); }} />}
+        </div>
+      ) : (
+        <div className="space-y-2">
+          <div className="text-sm text-slate-600">เทียบกับ <b className="font-mono">{src.label}</b> — ติ๊กเฉพาะค่าที่ต้องการคัดลอก (ยังไม่บันทึกจนกดบันทึกในฟอร์ม)</div>
+          {!rows.length ? <div className="rounded-lg bg-slate-50 px-3 py-4 text-center text-sm text-slate-500">ค่าเหมือนกันทุกช่อง — ไม่มีอะไรให้คัดลอก</div> : (
+            <table className="w-full text-sm">
+              <thead><tr className="text-left text-[11px] text-slate-400"><th className="w-8" /><th className="py-1">ช่อง</th><th>ค่าตอนนี้</th><th /><th>จะเปลี่ยนเป็น</th></tr></thead>
+              <tbody className="divide-y divide-slate-100">
+                {rows.map((r) => {
+                  const on = !off.has(r.key);
+                  return (
+                    <tr key={r.key} className={on ? "" : "opacity-50"} onClick={() => setOff((s) => { const n = new Set(s); if (n.has(r.key)) n.delete(r.key); else n.add(r.key); return n; })}>
+                      <td className="py-1.5"><Icon name={on ? "square-check" : "square"} className={on ? "text-blue-600" : "text-slate-300"} /></td>
+                      <td className="cursor-pointer py-1.5 text-slate-500">{r.label}</td>
+                      <td className="max-w-[9rem] truncate py-1.5 text-slate-400 line-through">{r.cur}</td>
+                      <td className="px-1 text-slate-300"><Icon name="arrow-right" /></td>
+                      <td className="max-w-[10rem] truncate py-1.5 font-medium text-blue-700">{r.next}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
+    </ERPModal>
+  );
+}
+
+// ─────────── ดูรายการที่ใช้ประเภทนี้ (สเปก A9) ───────────
+/** รหัสถัดไปจากรหัสต้นแบบ: เพิ่มเลขท้าย 1 คงจำนวนหลักเดิม (ไม่มีเลข = ต่อ 01) */
+export function nextCodeAfter(code: string): string {
+  const c = normCode(code);
+  const m = /^(.*?)(\d+)([^\d]*)$/.exec(c);
+  if (!m) return `${c}01`;
+  const n = String(Number(m[2]) + 1).padStart(m[2].length, "0");
+  return `${m[1]}${n}${m[3]}`;
+}
+
+function TypeSkusModal({ typeId, typeName, canPick, onClose, onPick }: { typeId: string; typeName: string; canPick: boolean; onClose: () => void; onPick: (code: string) => void }) {
+  type Row = { id: string; code: string; name_th: string | null; color: string | null; cover_image_r2_key: string | null };
+  const [rows, setRows] = useState<Row[] | null>(null);
+  const [total, setTotal] = useState(0);
+  const [q, setQ] = useState("");
+  useEffect(() => { void npPost<{ rows: Row[]; total: number }>({ op: "type_skus", type_id: typeId }).then((j) => { setRows(j.rows); setTotal(j.total); }).catch(() => setRows([])); }, [typeId]);
+  const nq = normName(q);
+  const shown = (rows ?? []).filter((r) => !nq || normName(`${r.code} ${r.name_th ?? ""}`).includes(nq));
+  return (
+    <ERPModal open onClose={onClose} title={`สินค้าประเภท ${typeName || ""}`} description={rows ? `${total.toLocaleString("th-TH")} รายการ${canPick ? " · กดเพื่อใช้รหัสถัดจากตัวนั้น" : ""}` : undefined} size="md" zIndex={60} defaultExpanded={false}>
+      <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นรหัส / ชื่อ…" className="mb-2 h-9 w-full rounded-lg border border-slate-200 px-3 text-sm outline-none focus:border-blue-400" />
+      {rows == null ? <div className="py-6 text-center text-sm text-slate-400">กำลังโหลด…</div> : !shown.length ? <div className="py-6 text-center text-sm text-slate-400">ยังไม่มีสินค้าประเภทนี้</div> : (
+        <ul className="max-h-[60vh] divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200">
+          {shown.map((r) => (
+            <li key={r.id} className="flex items-center gap-2 px-3 py-1.5 text-sm">
+              {r.cover_image_r2_key ? <img src={r2thumb(r.cover_image_r2_key, 64)} alt="" className="h-8 w-8 rounded object-cover" /> : <span className="h-8 w-8 rounded bg-slate-100" />}
+              <span className="font-mono text-xs text-slate-600">{r.code}</span>
+              <span className="min-w-0 flex-1 truncate text-slate-700">{r.name_th}</span>
+              {canPick && <button type="button" onClick={() => onPick(nextCodeAfter(r.code))} title={`ใช้ ${nextCodeAfter(r.code)}`} className="shrink-0 rounded border border-slate-200 px-2 py-0.5 text-[12px] text-blue-700 hover:bg-blue-50">ใช้ต่อ → <span className="font-mono">{nextCodeAfter(r.code)}</span></button>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </ERPModal>
   );
 }
 
@@ -458,11 +760,12 @@ function NamePatternModal({ open, onClose, pattern, canEdit, draft, onSaved }: {
     } catch (e) { toast.error(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ"); }
     finally { setBusy(false); }
   };
+  if (!open) return null;
   return (
-    <ERPModal open={open} onClose={onClose} title="รูปแบบชื่ออัตโนมัติ" size="sm" hasUnsavedChanges={JSON.stringify(p) !== JSON.stringify(pattern)}
+    <ERPModal open onClose={onClose} title="รูปแบบชื่ออัตโนมัติ" size="sm" zIndex={60} hasUnsavedChanges={JSON.stringify(p) !== JSON.stringify(pattern)}
       footer={canEdit ? <div className="flex justify-end gap-2"><button type="button" onClick={onClose} className="h-9 rounded-lg border border-slate-200 px-3 text-sm">ยกเลิก</button><button type="button" disabled={busy || !p.length} onClick={() => void save()} className="h-9 rounded-lg bg-blue-600 px-3 text-sm text-white disabled:opacity-50">บันทึก</button></div> : undefined}>
       <div className="space-y-2 text-sm">
-        <p className="text-slate-600">ชื่อจะต่อจากส่วนที่ติ๊ก ตามลำดับ · ช่องที่ว่างจะข้ามไปไม่เว้นช่อง{!canEdit && " — ดูได้อย่างเดียว (ต้องมีสิทธิ์จัดการตัวเลือก)"}</p>
+        <p className="text-slate-600">ชื่อจะต่อจากส่วนที่ติ๊ก ตามลำดับ · ช่องที่ว่างจะข้ามไป{!canEdit && " — ดูได้อย่างเดียว (ต้องมีสิทธิ์จัดการตัวเลือก)"}</p>
         {[...p, ...NAME_PARTS.map((x) => x.key).filter((k) => !p.includes(k))].map((k) => {
           const on = p.includes(k), i = p.indexOf(k);
           return (
@@ -487,7 +790,7 @@ function PriceHistoryModal({ onClose, supplierId, supplierName }: { onClose: () 
     void npPost<{ rows: Row[] }>({ op: "price_history", supplier_id: supplierId }).then((j) => setRows(j.rows)).catch((e) => setErr(e instanceof Error ? e.message : "โหลดไม่ได้"));
   }, [supplierId]);
   return (
-    <ERPModal open onClose={onClose} title={`ประวัติราคาซื้อ · ${supplierName || "ร้านนี้"}`} size="md">
+    <ERPModal open onClose={onClose} title={`ประวัติราคาซื้อ · ${supplierName || "ร้านนี้"}`} size="md" zIndex={60} defaultExpanded={false}>
       {err ? <div className="text-sm text-red-600">{err}</div> : !rows ? <div className="py-6 text-center text-sm text-slate-400">กำลังโหลด…</div> : !rows.length ? <div className="py-6 text-center text-sm text-slate-400">ยังไม่มีประวัติราคาของร้านนี้</div> : (
         <ul className="divide-y divide-slate-100 text-sm">
           {rows.map((r) => (
@@ -503,4 +806,3 @@ function PriceHistoryModal({ onClose, supplierId, supplierName }: { onClose: () 
     </ERPModal>
   );
 }
-

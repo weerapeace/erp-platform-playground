@@ -8,7 +8,7 @@ import type { SkuMaster } from "@/lib/count-item-edit";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 
-const SKU_COLS = "id, code, name_th, color, hardware, uom_id, list_price, description, standard_price, rmb_cost, seller_partner_id, parent_sku_id, cover_image_r2_key";
+const SKU_COLS = "id, code, name_th, color, hardware, uom_id, list_price, description, standard_price, rmb_cost, seller_partner_id, parent_sku_id, cover_image_r2_key, inner_w, inner_h, weight_g, item_condition, note";
 
 /** ข้อมูล SKU หลักของรายการนับ (ทีละ 200) + ร้าน + แม่ + ขนาดจากแม่ + จำนวนรูป + ประเภท/แท็ก */
 export async function loadSkuMasters(admin: Admin, ids: string[]): Promise<SkuMaster[]> {
@@ -52,6 +52,8 @@ export async function loadSkuMasters(admin: Admin, ids: string[]): Promise<SkuMa
         size_length_cm: p ? num(p.size_length_cm) : null, size_height_cm: p ? num(p.size_height_cm) : null, size_thickness_cm: p ? num(p.size_thickness_cm) : null,
         cover_image_r2_key: (r.cover_image_r2_key as string) ?? null, image_count: imgN.get(String(r.id)) ?? 0,
         families: famBy.get(String(r.id)) ?? [],
+        family_ids: famLinks.filter((l) => l.src_id === String(r.id)).map((l) => l.tgt_id),
+        inner_w: num(r.inner_w), inner_h: num(r.inner_h), weight_g: num(r.weight_g), item_condition: (r.item_condition as string) ?? null, note: (r.note as string) ?? null,
       });
     }
   }

@@ -5,6 +5,8 @@
  *   OptionPicker       = ช่องเลือก (ตัวเดียว/หลายตัว) ค้นได้ · พิมพ์ชื่อใหม่ + Enter = สร้างทันที · เสนอตัวที่ชื่อคล้ายกันก่อน (กันซ้ำ)
  *   OptionManagerModal = ป๊อป "จัดการ": ดูทั้งหมด + จำนวนสินค้าที่ใช้ · เพิ่ม · เปลี่ยนชื่อ · รวมตัวซ้ำ · ลบ (ถังขยะ + เตือนจำนวน) · ตั้งสี · ตั้งรหัสนำหน้า (ประเภท)
  *   ทุกการแก้ลง audit และกด "ย้อนกลับ" ได้จากแจ้งผลมุมจอ
+ *   inlineManage (เลือกเปิด) = จัดการในดรอปดาวน์เลย: ช่องเพิ่มใหม่ล่างสุด · ดินสอเปลี่ยนชื่อ (Enter/✓) · ✕ ลบแล้วยืนยันในแถว (บอกจำนวนที่ใช้) · ห้ามลบจนเหลือ 0
+ *     ไม่ส่ง = หน้าตาเหมือนเดิมทุกหน้า (มีลิงก์ "จัดการ…" เปิดป๊อป)
  * สิทธิ์: สร้างใหม่ = products.edit · เปลี่ยนชื่อ/รวม/ลบ/ตั้งสี = products.options.manage
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -83,6 +85,8 @@ type PickerProps = {
   createKind?: ItemKind | null;
   /** ซ่อนลิงก์ "จัดการ" */
   noManage?: boolean;
+  /** จัดการในดรอปดาวน์เลย (เพิ่ม/เปลี่ยนชื่อ/ลบ ในแถว) แทนลิงก์ "จัดการ…" — ไม่ส่ง = แบบเดิม */
+  inlineManage?: boolean;
   className?: string;
 } & (
   | { multi?: false; value: string | null; onChange: (id: string | null, item: OptionItem | null) => void }
@@ -90,10 +94,12 @@ type PickerProps = {
 );
 
 export function OptionPicker(props: PickerProps) {
-  const { kind, placeholder, disabled, filter, createKind, noManage, className } = props;
+  const { kind, placeholder, disabled, filter, createKind, noManage, inlineManage, className } = props;
   const toast = useToast();
   const { items } = useOptions(kind);
   const canCreate = usePermission("products.edit") && OPTION_CAPS[kind].create;
+  const canManage = usePermission("products.options.manage");
+  const im = useInlineManage(kind, !!inlineManage, createKind ?? null);
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
@@ -199,6 +205,36 @@ export function OptionPicker(props: PickerProps) {
           )}
           {shown.map((it) => {
             const on = selectedIds.includes(it.id);
+            if (inlineManage && im.editId === it.id) return (
+              <div key={it.id} className="flex items-center gap-1 rounded bg-blue-50 px-1 py-1">
+                <input autoFocus value={im.editName} onChange={(e) => im.setEditName(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void im.saveRename(it); } if (e.key === "Escape") { e.stopPropagation(); im.cancel(); } }}
+                  className="h-8 min-w-0 flex-1 rounded border border-blue-300 bg-white px-2 text-sm outline-none" />
+                <button type="button" disabled={im.busy} onClick={() => void im.saveRename(it)} title="บันทึกชื่อ (Enter)" className="rounded p-1 text-emerald-700 hover:bg-emerald-50"><Icon name="check" /></button>
+                <button type="button" onClick={im.cancel} title="ยกเลิก" className="rounded p-1 text-slate-400 hover:bg-slate-100"><Icon name="x" /></button>
+              </div>
+            );
+            if (inlineManage && im.delId === it.id) return (
+              <div key={it.id} className="flex flex-wrap items-center gap-1 rounded bg-red-50 px-2 py-1.5 text-[13px] text-red-700">
+                <span className="min-w-0 flex-1">ลบ &ldquo;{it.name}&rdquo;?{im.usage == null ? " (กำลังนับ…)" : im.usage[it.id] ? ` ใช้อยู่ ${im.usage[it.id].toLocaleString("th-TH")} รายการ` : " ยังไม่มีรายการใช้"}</span>
+                <button type="button" disabled={im.busy} onClick={() => void im.archive(it, pool.length)} className="rounded bg-red-600 px-2 py-0.5 text-[12px] text-white disabled:opacity-50">ลบ</button>
+                <button type="button" onClick={im.cancel} className="rounded border border-red-200 bg-white px-2 py-0.5 text-[12px]">ยกเลิก</button>
+              </div>
+            );
+            if (inlineManage) return (
+              <div key={it.id} className={`group flex w-full items-center gap-1 rounded pr-1 hover:bg-slate-50 ${on ? "bg-blue-50" : ""}`}>
+                <button type="button" onClick={() => pick(it)} className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left">
+                  {props.multi ? <Icon name={on ? "square-check" : "square"} className={on ? "text-blue-600" : "text-slate-300"} />
+                    : (kind === "tag" || kind === "type") ? <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: chipStyle(it.color).color }} /> : null}
+                  <span className="min-w-0 flex-1 truncate">{it.name}</span>
+                  {kind === "type" && it.code_prefix && <span className="font-mono text-[11px] text-slate-400">{it.code_prefix}</span>}
+                </button>
+                {canManage && <>
+                  <button type="button" onClick={() => im.startRename(it)} title="เปลี่ยนชื่อ" className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><Icon name="pencil" /></button>
+                  <button type="button" onClick={() => im.startDelete(it)} title="ลบ (เก็บเข้าถังขยะ · ย้อนได้)" className="rounded p-1 text-slate-300 hover:bg-red-50 hover:text-red-600"><Icon name="x" /></button>
+                </>}
+              </div>
+            );
             return (
               <button key={it.id} type="button" onClick={() => pick(it)}
                 className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-slate-50 ${on ? "bg-blue-50" : ""}`}>
@@ -216,7 +252,15 @@ export function OptionPicker(props: PickerProps) {
                 <Icon name={busy ? "refresh" : "plus"} className={busy ? "animate-spin" : ""} /> สร้าง{OPTION_KIND_LABEL[kind]}ใหม่ &ldquo;{q.trim()}&rdquo;
               </button>
             : <div className="px-2 py-1.5 text-[12px] text-slate-400">{OPTION_CAPS[kind].create ? "ไม่มีสิทธิ์สร้างใหม่ — ขอหัวหน้าเพิ่มให้" : "เพิ่มหน่วยใหม่ที่หน้า \"หน่วยนับ\""}</div>)}
-          {!noManage && (
+          {inlineManage && canCreate && (
+            <div className="mt-1 flex items-center gap-1 border-t border-slate-100 pt-1.5">
+              <input value={im.addName} onChange={(e) => im.setAddName(e.target.value)} placeholder={`ชื่อ${OPTION_KIND_LABEL[kind]}ใหม่`}
+                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void im.add((it) => pick(it)); } }}
+                className="h-8 min-w-0 flex-1 rounded border border-slate-200 px-2 text-sm outline-none focus:border-blue-400" />
+              <button type="button" disabled={im.busy || !im.addName.trim()} onClick={() => void im.add((it) => pick(it))} className="h-8 shrink-0 rounded border border-slate-200 px-2 text-[12px] text-slate-600 hover:bg-slate-50 disabled:opacity-50"><Icon name="plus" /> เพิ่ม</button>
+            </div>
+          )}
+          {!noManage && !inlineManage && (
             <button type="button" onClick={() => { setOpen(false); setManage(true); }} className="mt-1 flex w-full items-center gap-1 border-t border-slate-100 px-2 pt-1.5 pb-1 text-left text-[12px] text-slate-500 hover:text-slate-700">
               <Icon name="adjustments" /> จัดการ{OPTION_KIND_LABEL[kind]} (เปลี่ยนชื่อ · รวม · ลบ{OPTION_CAPS[kind].color ? " · ตั้งสี" : ""})
             </button>
@@ -225,6 +269,57 @@ export function OptionPicker(props: PickerProps) {
       {manage && <OptionManagerModal kind={kind} open={manage} onClose={() => setManage(false)} />}
     </div>
   );
+}
+
+// ── จัดการในดรอปดาวน์ (inlineManage) — ใช้ op เดิมของ /api/options (audit + ย้อนได้ทุกครั้ง) ──
+function useInlineManage(kind: OptionKind, on: boolean, createKind: ItemKind | null) {
+  const toast = useToast();
+  const label = OPTION_KIND_LABEL[kind];
+  const [editId, setEditId] = useState<string | null>(null);
+  const [editName, setEditName] = useState("");
+  const [delId, setDelId] = useState<string | null>(null);
+  const [usage, setUsage] = useState<Record<string, number> | null>(null);
+  const [addName, setAddName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const cancel = () => { setEditId(null); setDelId(null); };
+  const undoToast = (msg: string, auditId: unknown) => {
+    if (auditId) toast.undo(msg, async () => { await undoOption(String(auditId), kind); toast.success("ย้อนแล้ว"); }, { ms: 8000 });
+    else toast.success(msg);
+  };
+  const run = async (body: Record<string, unknown>) => {
+    setBusy(true);
+    try { const j = await postOp({ kind, ...body }); await reloadOptions(kind); return j; }
+    catch (e) { toast.error(e instanceof Error ? e.message : "ทำไม่สำเร็จ"); return null; }
+    finally { setBusy(false); }
+  };
+  return {
+    editId, editName, setEditName, delId, usage, addName, setAddName, busy, cancel,
+    startRename: (it: OptionItem) => { setDelId(null); setEditId(it.id); setEditName(it.name); },
+    startDelete: (it: OptionItem) => {
+      setEditId(null); setDelId(it.id);
+      if (!on) return;
+      void apiFetch(`/api/options?kind=${kind}&usage=1`).then((r) => r.json())
+        .then((j) => setUsage(Object.fromEntries(((j.items ?? []) as OptionItem[]).map((x) => [x.id, Number(x.usage ?? 0)])))).catch(() => setUsage({}));
+    },
+    saveRename: async (it: OptionItem) => {
+      const name = editName.trim();
+      if (!name || name === it.name) { cancel(); return; }
+      const j = await run({ op: "rename", id: it.id, name });
+      if (j) { cancel(); undoToast(`เปลี่ยนชื่อ${label}เป็น "${name}" แล้ว · รายการที่ใช้อยู่เปลี่ยนตาม`, j.audit_id); }
+    },
+    archive: async (it: OptionItem, activeCount: number) => {
+      if (activeCount <= 1) { toast.warning(`ต้องเหลือ${label}อย่างน้อย 1 ตัว — เพิ่มตัวใหม่ก่อนแล้วค่อยลบ`); return; }
+      const j = await run({ op: "archive", id: it.id });
+      if (j) { cancel(); undoToast(`ลบ${label} "${it.name}" แล้ว (อยู่ในถังขยะ)`, j.audit_id); }
+    },
+    add: async (onPick: (it: OptionItem) => void) => {
+      const name = addName.trim();
+      if (!name) return;
+      const j = await run({ op: "create", name, item_kind: createKind });
+      const it = j?.item as OptionItem | null | undefined;
+      if (it) { setAddName(""); onPick(it); if (!j?.existed) undoToast(`เพิ่ม${label} "${it.name}" แล้ว`, j?.audit_id); else toast.info(`มี "${it.name}" อยู่แล้ว — เลือกให้แล้ว`); }
+    },
+  };
 }
 
 // ─────────────────────────── ป๊อปจัดการ ───────────────────────────

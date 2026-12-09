@@ -201,6 +201,8 @@ export interface ERPModalProps {
   draggable?: boolean;
   /** พื้นหลังด้านหลังป๊อป: "dim" มืด (ค่าเริ่ม) · "light" จาง — ป๊อปตั้งค่าที่ต้องเห็นผลบนหน้าด้านหลังทันที */
   backdrop?: "dim" | "light";
+  /** ปุ่มไอคอนเสริมที่หัวป๊อป (ซ้ายของปุ่มย่อ/ปิด) เช่น ปุ่ม Copy จากสินค้าอื่น — ไม่ส่ง = หัวป๊อปเหมือนเดิม */
+  headerActions?: React.ReactNode;
 }
 
 export interface ConfirmDialogProps {
@@ -345,6 +347,7 @@ export function ERPModal({
   zIndex,
   draggable = true,
   backdrop = "dim",
+  headerActions,
 }: ERPModalProps) {
   const [showUnsavedWarning, setShowUnsavedWarning] = useState(false);
   const [mounted, setMounted] = useState(false);
@@ -703,6 +706,7 @@ export function ERPModal({
             {description && <p className="text-sm text-slate-500 mt-0.5">{description}</p>}
           </div>
           <div className="ml-4 flex-shrink-0 flex items-center gap-1">
+            {headerActions && <div className="flex items-center gap-1" onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>{headerActions}</div>}
             {docked && (
               <button
                 onClick={undock}

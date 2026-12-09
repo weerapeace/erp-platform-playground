@@ -43,6 +43,8 @@ export type NpDraft = {
   buy_price: string; buy_currency: Currency;
   supplier_id: string; supplier_name: string; supplier_sku: string; supplier_link: string;
   price: string;
+  /** หมายเหตุ (กล่องใหญ่ · skus_v2.note) */
+  note: string;
   tag_ids: string[];
   /** true = ชื่อยังตามรูปแบบอัตโนมัติ · false = ผู้ใช้แก้ชื่อเองแล้ว (ไม่ทับ) */
   name_auto: boolean;
@@ -53,7 +55,7 @@ export const EMPTY_DRAFT: NpDraft = {
   size_l: "", size_h: "", size_t: "", size_unit: "mm", inner_w: "", inner_h: "",
   color: "", uom_id: "", detail: "", weight_g: "", item_condition: "",
   buy_price: "", buy_currency: "CNY", supplier_id: "", supplier_name: "", supplier_sku: "", supplier_link: "",
-  price: "", tag_ids: [], name_auto: true, copied_from: "",
+  price: "", note: "", tag_ids: [], name_auto: true, copied_from: "",
 };
 
 /** ค่าที่ "จำไว้" ข้ามชิ้น (ข้อ C: เพิ่มติดกันหลายชิ้นไม่ต้องกรอกซ้ำ) */
@@ -266,7 +268,7 @@ export type NewProductData = {
   color: string | null; uom_id: string | null; detail: string | null; weight_g: number | null; item_condition: ItemCondition | null;
   buy_price: number | null; buy_currency: Currency;
   supplier_id: string | null; supplier_name: string | null; supplier_sku: string | null; supplier_link: string | null;
-  price: number | null; tag_ids: string[]; name_auto: boolean; copied_from: string | null;
+  price: number | null; note?: string | null; tag_ids: string[]; name_auto: boolean; copied_from: string | null;
 };
 const t = (s: string) => s.trim() || null;
 export function draftToData(d: NpDraft): NewProductData {
@@ -277,7 +279,7 @@ export function draftToData(d: NpDraft): NewProductData {
     color: t(d.color), uom_id: d.uom_id || null, detail: t(d.detail), weight_g: num(d.weight_g), item_condition: d.item_condition || null,
     buy_price: num(d.buy_price), buy_currency: d.buy_currency,
     supplier_id: d.supplier_id || null, supplier_name: t(d.supplier_name), supplier_sku: t(d.supplier_sku), supplier_link: t(d.supplier_link),
-    price: num(d.price), tag_ids: [...new Set(d.tag_ids.filter(Boolean))], name_auto: d.name_auto, copied_from: d.copied_from || null,
+    price: num(d.price), note: t(d.note ?? ""), tag_ids: [...new Set(d.tag_ids.filter(Boolean))], name_auto: d.name_auto, copied_from: d.copied_from || null,
   };
 }
 /** อ่าน data เดิม (รวมของเก่าที่เคยมี color/hardware/description/size_l) กลับเป็นค่าในฟอร์ม */
@@ -294,7 +296,7 @@ export function dataToDraft(raw: Record<string, unknown> | null | undefined): Np
     color: s("color"), uom_id: s("uom_id"), detail: s("detail") || s("description"), weight_g: s("weight_g"), item_condition: cond,
     buy_price: s("buy_price") || s("price_buy"), buy_currency: d.buy_currency === "THB" ? "THB" : "CNY",
     supplier_id: s("supplier_id") || s("partner_id"), supplier_name: s("supplier_name"), supplier_sku: s("supplier_sku"), supplier_link: s("supplier_link"),
-    price: s("price"), tag_ids: Array.isArray(d.tag_ids) ? (d.tag_ids as unknown[]).map(String).filter(Boolean) : [],
+    price: s("price"), note: s("note"), tag_ids: Array.isArray(d.tag_ids) ? (d.tag_ids as unknown[]).map(String).filter(Boolean) : [],
     name_auto: d.name_auto !== false, copied_from: s("copied_from"),
   };
 }
@@ -310,7 +312,7 @@ export function dataToSkuColumns(d: NewProductData, name: string): Record<string
     size_w: d.size_l, size_h: d.size_h, size_t: d.size_t,
     size_unit: d.size_l != null || d.size_h != null || d.size_t != null || d.inner_w != null || d.inner_h != null ? d.size_unit : null,
     inner_w: d.inner_w, inner_h: d.inner_h, weight_g: d.weight_g,
-    item_condition: d.item_condition, purchase_description: d.detail,
+    item_condition: d.item_condition, purchase_description: d.detail, note: d.note ?? null,
     list_price: d.price, rmb_cost: cny, standard_price: thb, standard_price_is_estimate: false,
     seller_partner_id: d.supplier_id, supplier_sku_code: d.supplier_sku, purchase_link: d.supplier_link,
     product_type: "consu",   // ข้อมูลจริงทั้งตารางเป็น consu (มาจาก Odoo) · แยกสินค้า/วัตถุดิบด้วย sale_ok + แท็กประเภท

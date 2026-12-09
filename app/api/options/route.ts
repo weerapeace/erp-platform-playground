@@ -361,6 +361,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   if (body.op === "archive" || body.op === "restore") {
     if (!UUID.test(body.id)) return bad("ไม่พบตัวเลือก");
     const on = body.op === "restore";
+    if (!on) {
+      // ห้ามลบจนเหลือ 0 (สเปกนับสต๊อก E6) — ประเภทนับแยกตามกลุ่มสินค้า/วัตถุดิบ
+      const act = await listItems(admin, kind, false, false);
+      const me = act.find((x) => x.id === body.id);
+      const same = me?.kind ? act.filter((x) => x.kind === me.kind) : act;
+      if (me && same.length <= 1) return bad("ต้องเหลืออย่างน้อย 1 ตัว — เพิ่มตัวใหม่ก่อนแล้วค่อยลบ");
+    }
     const [table, col] = isFam(kind) ? ["product_families", "is_active"] : kind === "color" ? ["erp_color_dictionary", "is_active"] : ["uoms", "active"];
     const { error } = await admin.from(table).update({ [col]: on }).eq("id", body.id);
     if (error) return bad(error.message, 500);
