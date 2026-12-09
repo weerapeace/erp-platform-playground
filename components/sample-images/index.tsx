@@ -47,6 +47,7 @@ import { ImageLightbox } from "@/components/image-lightbox";
 import { brandCards, brandViewItems, albumMonthKey } from "@/lib/sample-images";
 import { SAMPLE_SUB_SORTS, isAutoAlbumName, isSubSort, sortSubAlbums, parentGroupOf, type SampleSubSort } from "@/lib/sample-images";
 import { SampleAlbumPickerModal } from "./album-picker";
+import { SampleSendDialog } from "./send-dialog";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { SAMPLE_ALBUM_SORTS, SAMPLE_NOTE_MAX, SAMPLE_PHOTO_SORTS, SAMPLE_TAB_ALL, SAMPLE_TAB_NONE, albumCardLabel, albumFullName, albumMatches, albumPath, browseAlbums, nextVersionName, productLinkLabel, canMoveAlbum, inBrandTab, isDayAlbum, nextProductName, photoMatches, photosToMove, reorderIds, sortAlbums, sortPhotos, splitSampleFiles, thaiShortDate, type SampleAlbum, type SampleBrand, type SamplePhoto } from "@/lib/sample-images";
 import { BrandDot, SampleAlbumCard, SampleAlbumPath, SampleBrandBar, SamplePhotoTile, SampleSearchSort, sampleImgUrl, useSampleSorts } from "./parts";
@@ -177,6 +178,7 @@ export function SampleImagesPage() {
   const [kwOpen, setKwOpen] = useState(false);   // ป๊อปคำค้นของรูปที่เลือก
   const cancelRef = useRef(false);
   const [picking, setPicking] = useState(false);
+  const [sendOpen, setSendOpen] = useState(false);   // หน้าต่าง "ส่งรูป" ปุ่มเดียว (2026-12-09)
   const [askDelete, setAskDelete] = useState(false);
   const [toBrand, setToBrand] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -867,6 +869,48 @@ export function SampleImagesPage() {
       : t(`ปล่อยตรงไหนก็ได้ = อัลบั้มใหม่ใน ${brandName} · ${thaiShortDate(new Date())} · Shift ค้าง = แบ่งหลายอัลบั้ม`, `Drop anywhere = new album in ${brandName} · today · hold Shift = split`);
     return `${head} · ${where}`;
   };
+  // ── ดูรูปใหญ่ (รอบ 2): ส่งรูปที่ดูอยู่รูปเดียว + แผงรายละเอียด ──
+  const sendOne = (id: string) => { setSel(new Set([id])); setSelAlbums(new Set()); setViewAt(-1); setSendOpen(true); };
+  const photoSide = (p: SamplePhoto) => {
+    const row = "space-y-0.5";
+    const lbl = "text-[11.5px] text-white/50";
+    const d = new Date(p.created_at);
+    return (
+      <div className="space-y-4">
+        <div className="break-all text-[14px] font-medium text-white">{p.file_name}</div>
+        <div className={row}>
+          <div className={lbl}>{t("ขนาด · วันที่ลง", "Size · added")}</div>
+          <div>{p.width && p.height ? `${p.width} × ${p.height} px · ` : ""}{thaiShortDate(d)} {d.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" })}</div>
+        </div>
+        {album && (
+          <div className={row}>
+            <div className={lbl}>{t("อัลบั้ม", "Album")}</div>
+            <div>{path.map((a) => nameOf(a)).join(" › ")}</div>
+          </div>
+        )}
+        <div className={row}>
+          <div className={lbl}>{t("ส่งเข้าใบงานแล้ว", "Sent to sheets")}</div>
+          {p.moved_to.length ? (
+            <div className="flex flex-wrap gap-1">
+              {p.moved_to.map((s) => (
+                <a key={s.id} href={`/master/design-dashboard?open=${encodeURIComponent(s.id)}`} target="_blank" rel="noopener noreferrer" title={s.name}
+                  className="inline-flex items-center gap-1 rounded-full bg-sky-500/20 px-2 py-0.5 text-[12px] text-sky-100 hover:bg-sky-500/35"><Icon value="i:file-text" />{s.code}</a>
+              ))}
+            </div>
+          ) : <div className="text-white/50">{t("ยังไม่ได้ส่ง", "Not sent yet")}</div>}
+        </div>
+        <div className={row}>
+          <div className={lbl}>{t("คำค้น", "Keywords")}</div>
+          {/* ชิปคำค้นของกลาง (หน้าตาสว่าง) วางบนการ์ดขาวในแผงมืด · แก้แล้วบันทึกทันที + ย้อนกลับได้ */}
+          <div className="rounded-lg bg-white p-2 text-slate-800">
+            <KeywordChips value={p.keywords ?? []} canEdit={canEdit && !trashView} busy={busy} pool={keywordPool} compact
+              onChange={(next) => { const old = p.keywords ?? []; void savePhotoKw([p], { add: next.filter((k) => !old.includes(k)), remove: old.filter((k) => !next.includes(k)) }); }}
+              onPick={(k) => { setViewAt(-1); setQuery(k); }} />
+          </div>
+        </div>
+      </div>
+    );
+  };
   const newSlot = (key: string) => dragging && !trashView ? (
     <div key="__new" {...drop.zone("new")}
       className={`flex min-h-[120px] flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed p-3 text-center text-[13px] transition ${drop.over === "new" ? "border-violet-600 bg-violet-100 text-violet-800" : "border-violet-400 bg-violet-50 text-violet-700"} ${dragOnCard ? "opacity-[.55]" : ""}`}
@@ -1260,13 +1304,12 @@ export function SampleImagesPage() {
             {album && canUpload && <button type="button" onClick={() => void createSub(selected.map((p) => p.id))} disabled={busy} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-60"><Icon value="i:folders" />{!isDayAlbum(album) ? t("สร้าง Version จากที่เลือก", "New version from selection") : t("สร้างอัลบั้มจากที่เลือก", "New album from selection")}</button>}
             {album && canUpload && !isDayAlbum(album) && <button type="button" onClick={() => void createOutside(selected.map((p) => p.id))} disabled={busy} title={t("สร้างอัลบั้มใหม่ระดับเดียวกับอัลบั้มนี้ แล้วย้ายรูปที่เลือกไปไว้", "New album next to this one with the selected photos")} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-60"><Icon value="i:arrow-back-up" />{t("สร้างอัลบั้มไว้ข้างนอก", "New album outside")}</button>}
             {canEdit && selected.length > 0 && <button type="button" onClick={() => setKwOpen(true)} disabled={busy} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-sky-200 bg-white px-3 text-sm text-sky-700 hover:bg-sky-50 disabled:opacity-60"><Icon value="i:tag" />{t("คำค้น", "Keywords")}</button>}
-            {album && canEdit && <button type="button" onClick={() => setChooser("photos")} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50"><Icon value="i:transfer-out" />{t("ย้ายไปอัลบั้ม…", "Move to album…")}</button>}
             {/* ทางลัด: ใบงานที่มีสินค้าเดียวกับอัลบั้มนี้ (สเปก §11) — ส่งตรงไม่ต้องหาใบงาน */}
             {canMove && album?.sheets?.slice(0, 2).map((s) => (
               <button key={s.id} type="button" disabled={busy} onClick={() => void doMove({ id: s.id, code: s.code, name: s.name, brand_name: null, cover_url: null })} title={t(`ส่งรูปที่เลือกเข้า ${s.code} · ${s.name}`, `Send selected photos to ${s.code}`)}
                 className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-violet-300 bg-white px-3 text-sm font-medium text-violet-700 hover:bg-violet-50 disabled:opacity-60"><Icon value="i:file-text" />{t(`ส่งเข้า ${s.code}`, `Send to ${s.code}`)}</button>
             ))}
-            {canMove && <button type="button" onClick={() => setPicking(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-violet-600 px-3 text-sm font-medium text-white hover:bg-violet-700"><Icon value="i:arrow-right" />{album?.sheets?.length ? t("ส่งไปใบงานอื่น…", "Send to another sheet…") : t("ส่งไป Design Dashboard", "Send to Design Dashboard")}</button>}
+            {(canMove || (album && canEdit)) && selected.length > 0 && <button type="button" onClick={() => setSendOpen(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-violet-600 px-3 text-sm font-medium text-white hover:bg-violet-700"><Icon value="i:send" />{t(`ส่งรูป (${selected.length})`, `Send (${selected.length})`)}</button>}
             {canDelete && <button type="button" onClick={() => setAskDelete(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-rose-200 bg-white px-3 text-sm text-rose-600 hover:bg-rose-50"><Icon value="i:trash" />{t("ลบ (ไปถังขยะ)", "Delete (to trash)")}</button>}
             {!canMove && !canDelete && <span className="text-[12px] text-slate-500">{t("คุณดูได้อย่างเดียว — ส่ง/ลบต้องมีสิทธิ์เพิ่ม", "View only — sending/deleting needs more access")}</span>}
           </>
@@ -1298,23 +1341,33 @@ export function SampleImagesPage() {
         defaultParentCode={dropHost?.parent_sku_codes?.[0] || lastParent || null} defaultSplit="album"
         onCancel={() => { setDropFiles(null); setDropHost(null); }} onConfirm={(plan) => void confirmDrop(plan)} />
 
-      {/* ดูรูปใหญ่: เลื่อนซ้าย/ขวา (ลูกศร · ปัดนิ้ว) · ซูม · แถบรูปเล็ก — ของกลาง ImageLightbox */}
-      <ImageLightbox index={viewAt} onClose={() => setViewAt(-1)} onIndex={setViewAt} thumbnails
+      {/* ดูรูปใหญ่ (ของกลาง ImageLightbox · รอบ 2 2026-12-09): มือถือรูปเลื่อนตามนิ้ว · PC แผงข้างรายละเอียด · ปุ่ม เลือก / ส่งรูปนี้ / ไฟล์ต้นฉบับ */}
+      <ImageLightbox index={viewAt} onClose={() => setViewAt(-1)} onIndex={setViewAt} thumbnails swipe="follow"
         images={list.map((p) => ({ url: sampleImgUrl(p.r2_key), thumbUrl: sampleImgUrl(p.r2_key, 240), label: p.file_name }))}
+        side={(i) => { const p = list[i]; return p ? photoSide(p) : null; }}
         footer={(i) => {
           const p = list[i];
           if (!p) return null;
           const on = sel.has(p.id);
+          const pill = "inline-flex h-11 items-center justify-center gap-1.5 rounded-full px-4 text-[13px] sm:h-9";
           return (<>
-            <button type="button" onClick={() => toggle(p.id)} className={`inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-[13px] ${on ? "bg-violet-600 text-white hover:bg-violet-700" : "bg-white/15 text-white hover:bg-white/30"}`}>
-              <Icon value="i:circle-check" />{on ? t(`เลือกแล้ว (${sel.size})`, `Selected (${sel.size})`) : t("เลือกรูปนี้", "Select this photo")}
+            <button type="button" onClick={() => toggle(p.id)} className={`${pill} ${on ? "bg-violet-600 text-white hover:bg-violet-700" : "bg-white/15 text-white hover:bg-white/30"}`}>
+              <Icon value="i:circle-check" />{on ? t(`เลือกแล้ว (${sel.size})`, `Selected (${sel.size})`) : t("เลือก", "Select")}
             </button>
+            {!trashView && (canMove || canEdit) && (
+              <button type="button" onClick={() => sendOne(p.id)} className={`${pill} bg-violet-600 text-white hover:bg-violet-700`}><Icon value="i:send" />{t("ส่งรูปนี้", "Send this")}</button>
+            )}
             <button type="button" onClick={() => void downloadOriginal(p)} disabled={savingOrig} title={t(`โหลดไฟล์ ${p.file_name} ตามที่เก็บไว้ (ไม่แปลงไฟล์)`, `Download ${p.file_name} as stored`)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-full bg-white/15 px-4 text-[13px] text-white hover:bg-white/30 disabled:opacity-50">
-              <Icon value="i:download" />{savingOrig ? t("กำลังโหลด…", "Downloading…") : t("ไฟล์ต้นฉบับ", "Original file")}
+              className={`${pill} bg-white/15 text-white hover:bg-white/30 disabled:opacity-50`}>
+              <Icon value="i:download" />{savingOrig ? t("กำลังโหลด…", "Downloading…") : t("ต้นฉบับ", "Original")}
             </button>
           </>);
         }} />
+
+      {/* ส่งรูป ปุ่มเดียว → ตัวเลือกเดิมของปลายทาง */}
+      <SampleSendDialog open={sendOpen && selected.length > 0} onClose={() => setSendOpen(false)} photos={selected}
+        canDesign={canMove} canAlbum={!!album && canEdit}
+        onPick={(d) => { setSendOpen(false); if (d === "design") setPicking(true); else setChooser("photos"); }} />
 
       {/* 🔗 ใส่ SKU แบบ Mass: แผงสินค้า + ติ๊ก SKU ลูก */}
       {massMode && !organize && (() => {
