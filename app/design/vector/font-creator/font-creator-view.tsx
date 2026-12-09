@@ -1,0 +1,372 @@
+"use client";
+/**
+ * สร้างฟอนต์เอง — หน้ารายการฟอนต์ (ไม่มี ?id) และหน้าทำฟอนต์ (?id=...)
+ *   PC: หัว + แผงซ้าย (ชุดตัวอักษร · สไตล์) + ตารางตัวอักษร + แถบทดสอบพิมพ์ + แผงขวา (ตัวที่เลือก) — ตาม FontCreator.dc.html
+ *   มือถือ: หัวย่อ · ชุดตัวอักษรเป็นชิปเลื่อนข้าง · ตารางเล็กลง · กดตัวไหน = แผ่นล่าง (BottomSheet) แสดงแผงตัวที่เลือก
+ */
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useAuth } from "@/components/auth";
+import { useToast } from "@/components/toast";
+import { Icon } from "@/components/icon";
+import { BottomSheet } from "@/components/modal";
+import { ErrorState, LoadingState } from "@/components/state-views";
+import { useMediaQuery } from "@/lib/use-media-query";
+import { VectorPageLayout } from "@/components/vector-editor/vector-nav";
+import { GLYPH_SETS, STATUS_DOT, STATUS_LABEL, STYLE_TAGS, glyphsOfSets, setOf, uniCode, weightLabel, weightName, type SetKey } from "@/lib/font-creator/glyphs";
+import {
+  createFontProject, deleteFontProject, getFontProject, listFontProjects, restoreFontProject, updateFontProject,
+} from "@/lib/font-creator/client";
+import type { FontGlyph, FontProject } from "@/lib/font-creator/types";
+import { GlyphMini, TestLine } from "./glyph-svg";
+import { GlyphPanel } from "./glyph-panel";
+import { PromptModal } from "./prompt-modal";
+import { SettingsModal, type SettingsForm } from "./settings-modal";
+import { ExportModal } from "./export-modal";
+
+const BORDER = "#E6E5E1";
+const btnLine = "h-9 shrink-0 rounded-lg border border-[#DCDBD6] bg-white px-3 text-[13px] text-[#1C1C1B] disabled:opacity-40";
+
+export function FontCreatorView() {
+  const sp = useSearchParams();
+  const id = sp.get("id");
+  const { can, permsReady } = useAuth();
+  if (!permsReady) return <LoadingState />;
+  if (!can("vector.view")) return <div className="p-8 text-sm text-[#6B6B66]">คุณไม่มีสิทธิ์ใช้หน้าสร้างฟอนต์ (ต้องมีสิทธิ์ดู Vector Editor)</div>;
+  return id ? <FontEditor id={id} canEdit={can("vector.edit")} /> : <ProjectList canEdit={can("vector.edit")} />;
+}
+
+/* ───────── รายการฟอนต์ ───────── */
+function ProjectList({ canEdit }: { canEdit: boolean }) {
+  const router = useRouter();
+  const toast = useToast();
+  const [trash, setTrash] = useState(false);
+  const [rows, setRows] = useState<FontProject[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const load = useCallback(async () => {
+    setErr(null); setRows(null);
+    try { setRows(await listFontProjects(trash)); } catch (e) { setErr((e as Error).message); }
+  }, [trash]);
+  useEffect(() => { void load(); }, [load]);
+
+  const create = async (f: SettingsForm) => {
+    const p = await createFontProject({ ...f, sets: ["thc", "up"] as SetKey[] });
+    router.push(`/design/vector/font-creator?id=${p.id}`);
+  };
+  const remove = async (p: FontProject) => {
+    try {
+      await deleteFontProject(p.id);
+      setRows((xs) => (xs ?? []).filter((x) => x.id !== p.id));
+      toast.undo(`ย้าย "${p.name}" ลงถังขยะแล้ว`, async () => { await restoreFontProject(p.id); void load(); }, { ms: 10000 });
+    } catch (e) { toast.error((e as Error).message); }
+  };
+  const restore = async (p: FontProject) => {
+    try { await restoreFontProject(p.id); setRows((xs) => (xs ?? []).filter((x) => x.id !== p.id)); toast.success(`กู้ "${p.name}" คืนแล้ว`); }
+    catch (e) { toast.error((e as Error).message); }
+  };
+
+  return (
+    <VectorPageLayout active="font-creator">
+      <div className="mx-auto max-w-5xl p-4 md:p-6">
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <div className="min-w-0 flex-1">
+            <h1 className="text-lg font-semibold text-[#1C1C1B]">{trash ? "ฟอนต์ในถังขยะ" : "สร้างฟอนต์เอง"}</h1>
+            <p className="text-[13px] text-[#6B6B66]">ให้ AI ช่วยร่างตัวอักษร แล้วจัดลงกล่องทีละตัว · ส่งออกเป็น TTF/OTF ได้เลย</p>
+          </div>
+          <button type="button" className={btnLine} onClick={() => setTrash(!trash)}>{trash ? "‹ กลับรายการ" : "ถังขยะ"}</button>
+          {!trash && canEdit && <button type="button" onClick={() => setCreating(true)} className="h-9 rounded-lg bg-[#1C1C1B] px-3 text-[13px] font-medium text-white">+ ฟอนต์ใหม่</button>}
+        </div>
+        {err ? <ErrorState hint={err} onRetry={() => void load()} /> : !rows ? <LoadingState /> : rows.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-[#DCDBD6] bg-white p-10 text-center text-sm text-[#6B6B66]">
+            {trash ? "ถังขยะว่าง" : "ยังไม่มีฟอนต์ — กด “+ ฟอนต์ใหม่” เพื่อเริ่ม"}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {rows.map((p) => {
+              const c = p.counts ?? { approved: 0, drawn: 0, total: 0 };
+              const pct = c.total ? Math.round((c.approved / c.total) * 100) : 0;
+              const body = (
+                <>
+                  <div className="flex items-start gap-3">
+                    <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-[#F4F4F2] text-2xl text-[#1C1C1B]">{p.ref_glyph || "ก"}</div>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-semibold text-[#1C1C1B]">{p.name}</div>
+                      <div className="truncate text-xs text-[#6B6B66]">{p.style_desc || "ยังไม่ได้เขียนสไตล์"}</div>
+                    </div>
+                  </div>
+                  <div className="mt-3 flex justify-between text-xs text-[#6B6B66]"><span>อนุมัติ {c.approved}/{c.total} · ร่าง {c.drawn}</span><span>{pct}%</span></div>
+                  <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-[#ECEBE7]"><div className="h-full bg-[#2E7D4F]" style={{ width: `${pct}%` }} /></div>
+                </>
+              );
+              return (
+                <div key={p.id} className="relative rounded-xl border bg-white p-3" style={{ borderColor: BORDER }}>
+                  {trash ? body : <Link href={`/design/vector/font-creator?id=${p.id}`} className="block text-inherit hover:text-inherit">{body}</Link>}
+                  {canEdit && (
+                    <div className="mt-2 flex justify-end">
+                      {trash
+                        ? <button type="button" className={btnLine} onClick={() => void restore(p)}>กู้คืน</button>
+                        : <button type="button" className="h-8 px-2 text-xs text-[#A32626]" onClick={() => void remove(p)}>ย้ายลงถังขยะ</button>}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+      <SettingsModal open={creating} onClose={() => setCreating(false)} project={null} onSave={create} canEdit={canEdit} />
+    </VectorPageLayout>
+  );
+}
+
+/* ───────── หน้าทำฟอนต์ ───────── */
+function FontEditor({ id, canEdit }: { id: string; canEdit: boolean }) {
+  const router = useRouter();
+  const toast = useToast();
+  const phone = useMediaQuery("(max-width: 767px)");
+  const [project, setProject] = useState<FontProject | null>(null);
+  const [glyphs, setGlyphs] = useState<Map<string, FontGlyph>>(new Map());
+  const [err, setErr] = useState<string | null>(null);
+  const [sel, setSel] = useState<string | null>(null);
+  const [sheet, setSheet] = useState(false);
+  const [modal, setModal] = useState<null | "prompt" | "settings" | "export">(null);
+  const [testText, setTestText] = useState("");
+
+  const load = useCallback(async () => {
+    setErr(null);
+    try {
+      const r = await getFontProject(id);
+      setProject(r.project);
+      setGlyphs(new Map(r.glyphs.map((g) => [g.ch, g])));
+      setTestText(r.project.test_text ?? "");
+    } catch (e) { setErr((e as Error).message); }
+  }, [id]);
+  useEffect(() => { void load(); }, [load]);
+
+  const items = useMemo(() => glyphsOfSets(project?.sets ?? []), [project?.sets]);
+  const cur = sel && items.some((x) => x.ch === sel) ? sel : items[0]?.ch ?? null;
+  const onSaved = useCallback((rows: FontGlyph[]) => setGlyphs((m) => { const n = new Map(m); rows.forEach((g) => n.set(g.ch, g)); return n; }), []);
+
+  if (err) return <VectorPageLayout active="font-creator"><div className="p-6"><ErrorState hint={err} onRetry={() => void load()} /></div></VectorPageLayout>;
+  if (!project) return <LoadingState />;
+
+  const approvedAll = items.filter((x) => glyphs.get(x.ch)?.status === 3).length;
+  const pct = items.length ? Math.round((approvedAll / items.length) * 100) : 0;
+  const allOn = project.sets.length === GLYPH_SETS.length;
+
+  const saveProject = async (patch: Partial<FontProject>) => {
+    const prev = project;
+    setProject({ ...project, ...patch });
+    try { setProject(await updateFontProject(id, patch)); }
+    catch (e) { setProject(prev); toast.error((e as Error).message); }
+  };
+  const toggleSet = (k: SetKey) => {
+    const on = project.sets.includes(k);
+    void saveProject({ sets: on ? project.sets.filter((x) => x !== k) : GLYPH_SETS.map((s) => s.key).filter((x) => x === k || project.sets.includes(x)) });
+  };
+  const pickAll = () => void saveProject({ sets: allOn ? [] : GLYPH_SETS.map((s) => s.key) });
+  const saveSettings = async (f: SettingsForm) => { setProject(await updateFontProject(id, f)); toast.success("บันทึกตั้งค่าแล้ว"); };
+  const trashProject = async () => {
+    try {
+      await deleteFontProject(id);
+      toast.undo(`ย้าย "${project.name}" ลงถังขยะแล้ว`, async () => { await restoreFontProject(id); router.push(`/design/vector/font-creator?id=${id}`); }, { ms: 10000 });
+      router.push("/design/vector/font-creator");
+    } catch (e) { toast.error((e as Error).message); }
+  };
+  const step = (d: number) => {
+    if (!cur) return;
+    const i = items.findIndex((x) => x.ch === cur);
+    setSel(items[(i + d + items.length) % items.length].ch);
+  };
+  const pick = (ch: string) => { setSel(ch); if (phone) setSheet(true); };
+  const refG = project.ref_glyph ? glyphs.get(project.ref_glyph) : undefined;
+  const baseFor = (ch: string | null) => {
+    // เครื่องหมาย: ใช้ตัวต้นแบบ (หรือ ก) เป็นตัวพื้นจาง ๆ
+    if (!ch) return undefined;
+    return glyphs.get(project.ref_glyph && project.ref_glyph !== ch ? project.ref_glyph : "ก");
+  };
+  const glyphList = Array.from(glyphs.values());
+
+  const panel = cur && (
+    <GlyphPanel project={project} ch={cur} glyph={glyphs.get(cur)} base={baseFor(cur)} onSaved={onSaved}
+      onPrev={() => step(-1)} onNext={() => step(1)} canEdit={canEdit} compact={phone} />
+  );
+
+  const addToLibrary = (
+    <button type="button" disabled title="รอคลังฟอนต์ใหม่ขึ้นเว็บก่อน แล้วปุ่มนี้จะใช้ได้" className="h-9 shrink-0 rounded-lg bg-[#1C1C1B] px-3 text-[13px] font-medium text-white opacity-40">
+      {phone ? "รอคลังฟอนต์" : "เพิ่มเข้าคลังฟอนต์ · รอคลังฟอนต์ใหม่"}
+    </button>
+  );
+
+  /* ตารางตัวอักษรแบ่งกลุ่มตามชุด */
+  const groups = project.sets.map((k) => {
+    const s = setOf(k)!;
+    const list = items.filter((x) => x.set === k);
+    return { key: k, label: s.th, list, done: list.filter((x) => glyphs.get(x.ch)?.status === 3).length };
+  });
+  const grid = (
+    <div className="space-y-4">
+      {groups.map((gr) => (
+        <section key={gr.key}>
+          <div className="mb-2 flex items-baseline gap-2"><span className="text-[13px] font-semibold text-[#3E3E3A]">{gr.label}</span><span className="text-xs text-[#8A8A84]">{gr.done}/{gr.list.length}</span></div>
+          <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${phone ? 64 : 84}px, 1fr))` }}>
+            {gr.list.map((x) => {
+              const g = glyphs.get(x.ch);
+              const st = g?.status ?? 0;
+              const on = x.ch === cur;
+              return (
+                <button key={x.ch} type="button" onClick={() => pick(x.ch)} aria-label={`ตัว ${x.ch}`}
+                  className="relative flex items-center justify-center rounded-[10px] bg-white"
+                  style={{ height: phone ? 76 : 100, border: on ? "2px solid #2B55C8" : `1px solid ${BORDER}` }}>
+                  <span className="absolute left-2 top-2 h-2 w-2 rounded-full" style={{ background: STATUS_DOT[st] }} title={STATUS_LABEL[st]} />
+                  <GlyphMini g={g} ch={x.ch} size={phone ? 38 : 52} faint={st === 1} />
+                  <span className="absolute bottom-1 right-1.5 text-[9px] text-[#A8A7A1]">{uniCode(x.ch)}</span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      ))}
+      {project.sets.length === 0 && <div className="rounded-xl border border-dashed border-[#DCDBD6] p-8 text-center text-sm text-[#6B6B66]">ติ๊กเลือกชุดตัวอักษร{phone ? "ด้านบน" : "ทางซ้าย"}อย่างน้อย 1 ชุด</div>}
+    </div>
+  );
+
+  const legend = (
+    <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#6B6B66]">
+      {STATUS_LABEL.map((l, i) => <span key={l} className="flex items-center gap-1"><span className="h-2 w-2 rounded-full" style={{ background: STATUS_DOT[i] }} />{l}</span>)}
+    </span>
+  );
+  const testStrip = (
+    <div className="flex items-center gap-3 border-t bg-white px-4 py-2" style={{ borderColor: BORDER }}>
+      <span className="shrink-0 text-xs text-[#6B6B66]">ทดสอบพิมพ์</span>
+      <div className="min-w-0 flex-1 overflow-x-auto">
+        <TestLine text={testText || `กขค ${project.name}`} glyphs={glyphs} height={phone ? 30 : 40} />
+      </div>
+      <input value={testText} onChange={(e) => setTestText(e.target.value)} maxLength={120}
+        onBlur={() => { if ((project.test_text ?? "") !== testText && canEdit) void saveProject({ test_text: testText }); }}
+        placeholder="พิมพ์ทดสอบ…" className="w-28 shrink-0 rounded-lg border border-[#DCDBD6] px-2 py-1 text-xs md:w-44" />
+      {!phone && <span className="shrink-0 text-[11px] text-[#A8A7A1]">กรอบประ = ยังไม่มีตัวนั้น</span>}
+    </div>
+  );
+  const modals = (
+    <>
+      <PromptModal open={modal === "prompt"} onClose={() => setModal(null)} project={project} glyphs={glyphs} onSaved={onSaved} canEdit={canEdit} />
+      <SettingsModal open={modal === "settings"} onClose={() => setModal(null)} project={project} onSave={saveSettings} onDelete={() => { setModal(null); void trashProject(); }} canEdit={canEdit} />
+      <ExportModal open={modal === "export"} onClose={() => setModal(null)} project={project} glyphs={glyphList} />
+    </>
+  );
+  const promptBtn = (
+    <button type="button" onClick={() => setModal("prompt")} className="flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-[#6A2A7A] px-3 text-[13px] font-medium text-white">
+      <Icon value="i:sparkles" size={15} />{phone ? "prompt ChatGPT" : "สร้าง prompt สำหรับ ChatGPT"}
+    </button>
+  );
+
+  /* ── มือถือ ── */
+  if (phone) {
+    return (
+      <div className="flex min-h-[calc(100dvh-3.5rem)] flex-col bg-[#F4F4F2]">
+        <header className="flex items-center gap-2 border-b bg-white px-3 py-2" style={{ borderColor: BORDER }}>
+          <Link href="/design/vector/font-creator" aria-label="กลับรายการฟอนต์" className="flex h-9 w-9 items-center justify-center rounded-lg text-[#1C1C1B]"><Icon value="i:chevron-left" size={18} /></Link>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[15px] font-semibold">{project.name} <span className="text-xs font-normal text-[#8A8A84]">· {weightName(project.weight)}</span></div>
+            <div className="flex items-center gap-2 text-[11px] text-[#6B6B66]"><div className="h-1 w-20 overflow-hidden rounded-full bg-[#ECEBE7]"><div className="h-full bg-[#2E7D4F]" style={{ width: `${pct}%` }} /></div>{approvedAll}/{items.length}</div>
+          </div>
+          <button type="button" aria-label="ตั้งค่าฟอนต์" onClick={() => setModal("settings")} className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#DCDBD6] bg-white"><Icon value="i:settings" size={16} /></button>
+          <button type="button" aria-label="ส่งออก" onClick={() => setModal("export")} className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#DCDBD6] bg-white"><Icon value="i:download" size={16} /></button>
+        </header>
+        <div className="flex gap-1.5 overflow-x-auto border-b bg-white px-3 py-2" style={{ borderColor: BORDER }}>
+          <button type="button" onClick={pickAll} className="h-8 shrink-0 rounded-full bg-[#F0EFEB] px-3 text-xs">{allOn ? "ล้าง" : "ทั้งหมด"}</button>
+          {GLYPH_SETS.map((s) => { const on = project.sets.includes(s.key); return (
+            <button key={s.key} type="button" disabled={!canEdit} onClick={() => toggleSet(s.key)} aria-pressed={on}
+              className={`h-8 shrink-0 rounded-full px-3 text-xs ${on ? "bg-[#2B55C8] text-white" : "border border-[#DCDBD6] bg-white text-[#3E3E3A]"}`}>{s.th}</button>
+          ); })}
+        </div>
+        <div className="flex items-center gap-2 px-3 pt-3">{promptBtn}<div className="flex-1" />{addToLibrary}</div>
+        <div className="px-3 pt-2">{legend}</div>
+        <div className="flex-1 p-3">{grid}</div>
+        <div className="sticky bottom-0">{testStrip}</div>
+        <BottomSheet open={sheet && !!cur} onClose={() => setSheet(false)} title={cur ? `ตัว ${cur}` : ""} subtitle={cur ? `${uniCode(cur)} · ${STATUS_LABEL[glyphs.get(cur)?.status ?? 0]}` : undefined} backKey="font-glyph">
+          {panel}
+        </BottomSheet>
+        {modals}
+      </div>
+    );
+  }
+
+  /* ── PC ── */
+  const tags = STYLE_TAGS.filter((t) => project.style_tags.includes(t.key));
+  return (
+    <div className="flex h-[calc(100dvh-3.5rem)] flex-col bg-[#F4F4F2]">
+      <header className="flex h-[60px] shrink-0 items-center gap-3 border-b bg-white px-4" style={{ borderColor: BORDER }}>
+        <Link href="/design/vector/font-creator" aria-label="กลับรายการฟอนต์" className="flex h-9 w-9 items-center justify-center rounded-lg text-[#1C1C1B] hover:bg-[#F4F4F2]"><Icon value="i:chevron-left" size={18} /></Link>
+        <div className="min-w-0">
+          <div className="truncate text-[15px] font-semibold text-[#1C1C1B]">{project.name} <span className="text-[13px] font-normal text-[#8A8A84]">· ร่าง · {weightName(project.weight)}</span></div>
+          <div className="truncate text-xs text-[#6B6B66]">สร้างฟอนต์เอง — ให้ AI ช่วยร่างตัวอักษร แล้วจัดลงกล่องทีละตัว</div>
+        </div>
+        <div className="flex-1" />
+        <div className="w-48">
+          <div className="flex justify-between text-[11px] text-[#6B6B66]"><span>อนุมัติแล้ว {approvedAll} / {items.length} ตัว</span><span>{pct}%</span></div>
+          <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-[#ECEBE7]"><div className="h-full bg-[#2E7D4F]" style={{ width: `${pct}%` }} /></div>
+        </div>
+        <button type="button" className={btnLine} onClick={() => setModal("settings")}>ตั้งค่าฟอนต์</button>
+        <button type="button" className={btnLine} onClick={() => setModal("export")}>ส่งออก TTF / OTF</button>
+        {addToLibrary}
+      </header>
+      <div className="flex min-h-0 flex-1">
+        <aside className="flex w-[240px] shrink-0 flex-col gap-3.5 overflow-y-auto overscroll-contain border-r bg-white px-2.5 py-3.5" style={{ borderColor: BORDER }}>
+          <div>
+            <div className="mb-1.5 flex items-center justify-between px-1.5"><span className="text-xs font-semibold text-[#6B6B66]">ชุดตัวอักษร · เลือกได้หลายชุด</span>
+              {canEdit && <button type="button" onClick={pickAll} className="text-xs text-[#2B55C8]">{allOn ? "ล้าง" : "เลือกทั้งหมด"}</button>}</div>
+            {GLYPH_SETS.map((s) => {
+              const on = project.sets.includes(s.key);
+              const list = Array.from(s.chars);
+              const d = list.filter((ch) => glyphs.get(ch)?.status === 3).length;
+              return (
+                <button key={s.key} type="button" role="checkbox" aria-checked={on} disabled={!canEdit} onClick={() => toggleSet(s.key)}
+                  className="flex w-full items-center gap-2.5 rounded-lg px-1.5 py-2 text-left text-[13px] hover:bg-[#F4F4F2]">
+                  <span className="flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[5px]" style={{ background: on ? "#2B55C8" : "#fff", border: on ? 0 : "1.5px solid #BEBDB7" }}>
+                    {on && <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="3" aria-hidden><path d="M5 12l5 5 9-10" /></svg>}
+                  </span>
+                  <span className="flex-1 text-[#1C1C1B]">{s.th}</span>
+                  <span className="text-xs text-[#8A8A84]">{d}/{list.length}</span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="rounded-xl border p-3" style={{ borderColor: BORDER }}>
+            <div className="flex items-center justify-between"><span className="text-[13px] font-semibold">สไตล์ของฟอนต์</span>
+              {canEdit && <button type="button" onClick={() => setModal("settings")} className="text-xs text-[#2B55C8]">แก้</button>}</div>
+            <div className="text-[11px] text-[#8A8A84]">ใช้คุมทุกตัวให้หน้าตาไปทางเดียวกัน</div>
+            <div className="mt-2 text-[13px] text-[#3E3E3A]">{project.style_desc || "ยังไม่ได้เขียนสไตล์ — กด “แก้”"}</div>
+            <div className="mt-2 flex flex-wrap gap-1">
+              {tags.map((t) => <span key={t.key} className="rounded-full bg-[#F0EFEB] px-2 py-0.5 text-[11px] text-[#3E3E3A]">{t.th}</span>)}
+              <span className="rounded-full bg-[#F0EFEB] px-2 py-0.5 text-[11px] text-[#3E3E3A]">{weightLabel(project.weight)}</span>
+            </div>
+            {project.ref_glyph && (
+              <div className="mt-3 flex items-center gap-2.5 rounded-lg bg-[#F4F4F2] p-2">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md bg-white"><GlyphMini g={refG} ch={project.ref_glyph} size={34} /></div>
+                <div className="text-[11px] text-[#6B6B66]">ตัวต้นแบบ: {project.ref_glyph} ({STATUS_LABEL[refG?.status ?? 0]}) — AI จะยึดตัวนี้</div>
+              </div>
+            )}
+          </div>
+        </aside>
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="flex shrink-0 flex-wrap items-center gap-3 px-5 pb-2 pt-4">
+            <h1 className="text-base font-semibold text-[#1C1C1B]">{project.sets.length === 1 ? setOf(project.sets[0])?.th : `${project.sets.length} ชุดที่เลือก`}</h1>
+            {legend}
+            <div className="flex-1" />
+            {promptBtn}
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-5">{grid}</div>
+          {testStrip}
+        </main>
+        <aside className="w-[360px] shrink-0 overflow-y-auto overscroll-contain border-l bg-white" style={{ borderColor: BORDER }}>
+          {panel ?? <div className="p-6 text-sm text-[#6B6B66]">เลือกชุดตัวอักษรก่อน</div>}
+        </aside>
+      </div>
+      {modals}
+    </div>
+  );
+}

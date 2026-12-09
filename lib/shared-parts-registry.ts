@@ -699,6 +699,15 @@ export const SHARED_PARTS: SharedPart[] = [
     note: "✂️ รอบ 5 (2026-12-06): เลือกไฟล์ต้นทางจากคลัง (AssetPicker splitSources · หลายไฟล์เป็นคิว · ค่าตั้งตามไปไฟล์ถัดไป) · ปุ่มแยกชิ้นในรายละเอียด/แถบล่าง · โหลด Drive ทีละ 4MB · ย่อขนาด px/ซม./% (lib/split-size ชั่วคราว รอรวมตัวคำนวณขนาดกลาง) · PNG Artwork ผูก source_asset_id + อัป Google Drive แบรนด์›ชิ้นจากไฟล์ออกแบบ›ชื่อไฟล์ (lib/split-pieces-server · ลองใหม่อัตโนมัติ) · ลบทั้งชุดย้อนได้ · 📄 .psd (2026-11-29 เจ้าของเลือกข้อ 1,2,3,5) = ตัวนี้เปิด components/psd-splitter เอง: เลือกเลเยอร์ · กลุ่มรวม/แยก · PNG ตัดขอบเข้าอัลบั้มย่อยชื่อไฟล์ · AssetPicker ส่ง onPlaceLayout = วางลงงานตามตำแหน่งเดิม + เลเยอร์ล่างเป็นพื้น (ตัวออกแบบการ์ด) · ตัวอ่าน ag-psd ใน public/vendor (MIT ~1MB) · ตรรกะ lib/psd-layers · เจ้าของเลือกจาก widget 2026-11-27 (ข้อเสนอ 1 ตั้งชื่ออัตโนมัติ · 2 ลบพื้นขาว · 3 มาจากไฟล์ไหน · 6 ลากรูปลงอัลบั้มย่อย) · ไฟล์ต้นฉบับ >4MB เก็บเป็นภาพรวมแผ่นแทน (Vercel รับ ≤4.5MB) · .eps แปลงด้วย Ghostscript wasm ใน public/vendor (AGPL · โหลดตอนใช้ ~16MB) เจ้าของสั่ง 2026-11-27",
   },
   {
+    key: "image-tracer", label: "แปลงรูปขาวดำเป็นเส้นเวกเตอร์ (vtracer ในเบราว์เซอร์)", code: "traceImage · lib/vector-editor/trace", category: "file",
+    source: { path: "lib/vector-editor/trace", names: ["traceImage", "parsePathD", "normalizeWinding"] },
+    what: "รูปพื้นขาวหมึกดำ → เส้นโค้ง (contours: M/L/Q/C) + SVG · ทำในเครื่องผู้ใช้ ไม่เสียค่าบริการ · มีตัวช่วย อ่าน path d (คำสั่งครบ) · กรอบ · ย่อ/ย้าย · กลับทิศขอบนอก/รู (เตรียมทำฟอนต์)",
+    when: "ต้องการเส้นจากรูปสแกน/รูป AI — สร้างฟอนต์เอง (/design/vector/font-creator) · ตัวแปลงรูปเป็นเส้นใน Vector Editor (แผน session 8)",
+    notWhen: "รูปสี/ภาพถ่ายหลายสี (ตัวนี้ทำขาวดำ) · แยกชิ้นจากไฟล์เวกเตอร์ที่เป็นเส้นอยู่แล้ว → vector-splitter",
+    doc: "font-creator.md",
+    note: "vtracer 0.1.2 (MIT) อยู่ public/vendor/vectortracer-0.1.2 โหลดตอนใช้ (~200KB wasm) · เทสต์ตั้ง __VTRACER_URL__/__VTRACER_WASM__ · R-E 2026-12-09",
+  },
+  {
     key: "asset-recolor", label: "เปลี่ยนสีรูปในคลัง → สำเนาใหม่ (ทีละสีจากเวกเตอร์ / สีเดียวทั้งชิ้น)", code: "AssetRecolorModal · lib/svg-recolor · /api/assets/vector · lib/brand-swatches", category: "file",
     source: { path: "components/asset-recolor" },
     what: "รูปที่มีเวกเตอร์คู่ (assets.vector_key · ตัวแยกชิ้นเก็บ SVG ให้) = เปลี่ยนทีละสี (พื้น/เส้น/จุด) + ทาสีเดียวทั้งชิ้น · PNG ธรรมดา = ทาสีเดียวคงความโปร่งใส · ปุ่มสีแบรนด์ · บันทึก = PNG + SVG ชุดใหม่ผูกกลับไฟล์ต้นทาง (source_asset_id) · ย้อนกลับจากแจ้งผล (ลงถังขยะ) · lib/svg-recolor = หาสี/แทนสี/ตัดสคริปต์ (ใช้ร่วมกับตัวออกแบบการ์ดที่เปลี่ยนสีชิ้นบนการ์ดโดยไม่สร้างสำเนา)",
