@@ -10,12 +10,15 @@
  *   badge(f)   = ป้ายท้ายชื่อไฟล์ (เช่น "ลิงก์จากโฟลเดอร์กลาง")
  *   onPreview  = กดภาพตัวอย่างแล้วทำอะไร (เช่น เปิดรูปใหญ่)
  *   onRemove   = มีปุ่มเอาออกต่อไฟล์ (ผู้เรียกถามยืนยัน + ลบเอง)
+ *   openWith   = ปุ่ม "เปิดใน Vector Editor" ตามชนิดไฟล์ (ทะเบียน lib/open-with · ค่าเริ่ม เปิด) · openOrigin = "มาจากไหน" (ไม่ส่ง = หน้าปัจจุบัน)
  * ส่งออกเพิ่ม: DriveThumb (ภาพตัวอย่าง 1 ไฟล์) · driveThumbUrl(id, w) — ใช้ในหน้าต่างเลือกไฟล์ DriveFilePicker
  */
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { apiFetch } from "@/lib/api";
 import { FileTypeIcon } from "@/components/file-type-icon";
 import { Icon } from "@/components/icon";
+import { OpenWithButtons } from "@/components/open-with";
+import type { OpenWithOrigin } from "@/lib/open-with";
 
 export type DriveFile = {
   id: string; name: string; mimeType: string; size?: number; webViewLink?: string; modifiedTime?: string;
@@ -71,7 +74,7 @@ export function DriveThumb({ file, size = 44, fill = false, onClick }: { file: D
   );
 }
 
-export function DriveFolderFiles({ folder, title = "ไฟล์ในโฟลเดอร์", reloadKey, files: given, loading: givenLoading, thumbs = false, badge, onPreview, onRemove, emptyText }: {
+export function DriveFolderFiles({ folder, title = "ไฟล์ในโฟลเดอร์", reloadKey, files: given, loading: givenLoading, thumbs = false, badge, onPreview, onRemove, emptyText, openWith = true, openOrigin }: {
   /** ลิงก์โฟลเดอร์ Drive หรือ folder id — ว่าง = ไม่โชว์อะไร (ยกเว้นส่ง files มาเอง) */
   folder?: string | null;
   title?: string;
@@ -84,6 +87,9 @@ export function DriveFolderFiles({ folder, title = "ไฟล์ในโฟล�
   onPreview?: (f: DriveFile) => void;
   onRemove?: (f: DriveFile) => void;
   emptyText?: string;
+  /** ปุ่ม "เปิดใน …" ตามชนิดไฟล์ (lib/open-with) · false = ไม่โชว์ */
+  openWith?: boolean;
+  openOrigin?: OpenWithOrigin;
 }) {
   const external = given !== undefined;
   const [loaded, setLoaded] = useState<DriveFile[]>([]);
@@ -139,6 +145,7 @@ export function DriveFolderFiles({ folder, title = "ไฟล์ในโฟล�
                   {badge?.(f)}
                 </div>
               </div>
+              {openWith && <OpenWithButtons file={{ name: f.name, size: f.size }} source={{ type: "drive", driveFileId: f.shortcutTargetId || f.id }} origin={openOrigin} />}
               {f.webViewLink && (
                 <a href={f.webViewLink} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}
                   className="shrink-0 text-[11px] text-emerald-600 hover:underline" title="เปิดไฟล์นี้ใน Google Drive">เปิด ↗</a>
@@ -158,6 +165,7 @@ export function DriveFolderFiles({ folder, title = "ไฟล์ในโฟล�
               <span className="text-sm shrink-0">{iconOf(f)}</span>
               <span className="flex-1 min-w-0 text-[11px] text-slate-700 truncate" title={f.name}>{f.name}</span>
               <span className="text-[10px] text-slate-400 shrink-0">{fmtDriveBytes(f.size)}</span>
+              {openWith && <OpenWithButtons file={{ name: f.name, size: f.size }} source={{ type: "drive", driveFileId: f.shortcutTargetId || f.id }} origin={openOrigin} />}
               {f.webViewLink && (
                 <a href={f.webViewLink} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}
                   className="text-[10px] text-emerald-600 hover:underline shrink-0" title="เปิดไฟล์นี้ใน Google Drive">↗ เปิด</a>

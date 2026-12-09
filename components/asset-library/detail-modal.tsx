@@ -25,6 +25,7 @@ import { resizableType } from "@/lib/image-library-resize";
 import { useRefresh } from "@/lib/refresh-bus";
 import { Icon } from "@/components/icon";
 import { canSplitAsset } from "./split-actions";
+import { OpenWithButtons } from "@/components/open-with";
 import nextDynamicRecolor from "next/dynamic";
 // 🎨 เปลี่ยนสี → สำเนาใหม่ (ของกลาง · โหลดตอนกด)
 const AssetRecolorModal = nextDynamicRecolor(() => import("@/components/asset-recolor").then((m) => m.AssetRecolorModal), { ssr: false });
@@ -276,6 +277,10 @@ export function DetailModal({ id, actor, collections, artTypes, onClose, onChang
         <div className="flex items-center justify-between w-full gap-2">
           <div className="flex gap-2">
             {d && <a href={d.url} target="_blank" rel="noreferrer" className="h-9 px-3 text-sm border border-slate-200 rounded-lg hover:bg-slate-50 flex items-center">{t("⬇ ดาวน์โหลด", "⬇ Download")}</a>}
+            {/* เปิดใน Vector Editor ตามชนิดไฟล์ (ทะเบียน lib/open-with) · ไฟล์ใน Drive ("drive:<id>" เช่น ไฟล์ลูกค้าจาก LINE) = ทำสำเนาฝั่ง Google */}
+            {d && !trashed && <OpenWithButtons variant="button" file={{ name: d.ext && !/\.[a-z0-9]{2,5}$/i.test(d.file_name) ? `${d.file_name}.${d.ext}` : d.file_name, size: d.size_bytes }}
+              source={d.r2_key.startsWith("drive:") ? { type: "drive", driveFileId: d.r2_key.slice(6) } : { type: "url", url: d.url, key: `r2:${d.r2_key}` }}
+              origin={{ label: `คลังไฟล์: ${d.title || d.file_name}`, href: typeof window !== "undefined" ? window.location.pathname + window.location.search : null }} />}
             <button onClick={copyLink} className="h-9 px-3 text-sm border border-slate-200 rounded-lg hover:bg-slate-50">{t("🔗 คัดลอกลิงก์", "🔗 Copy link")}</button>
             {!trashed && (
               <button onClick={() => replaceRef.current?.click()} disabled={replacing}

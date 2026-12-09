@@ -812,6 +812,14 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "drive-upload-box.md",
   },
   {
+    key: "open-with", label: "เปิดด้วย… (เปิดไฟล์ในแอปอื่นของ ERP)", code: "OpenWithButtons", category: "file",
+    source: { path: "components/open-with" },
+    what: "ปุ่ม \"เปิดใน …\" ตามชนิดไฟล์ จากทะเบียน lib/open-with (ตอนนี้: เปิดใน Vector Editor สำหรับ .ai .pdf .eps .svg .dxf .psd) · ไม่มีสิทธิ์ = ไม่โชว์ · ใหญ่เกิน = ปุ่มจาง+เหตุผล · กดแล้ว ทำสำเนาเข้าคลัง Vector เป็นต้นฉบับ (ล็อก) จำว่ามาจากไหน เปิดซ้ำ = งานเดิม · ไฟล์ Drive ทำสำเนาฝั่ง Google · ไฟล์อื่นโหลดในเบราว์เซอร์มีแถบ % · เอกสารลับ (พนักงาน/เงินเดือน/สัญญา/บัญชี) ไม่โชว์ (openWithAllowedFor) · ฝังแล้วใน DriveFolderFiles (→ DriveUploadBox · ไฟล์ Drive สินค้า · ใบงานออกแบบ) · RecordFilesField · ป๊อปรายละเอียดคลังรูป (→ ไฟล์ลูกค้าจาก LINE)",
+    when: "ชิ้นแสดงไฟล์ใหม่ที่อยากให้กดเปิดไฟล์ในแอปของ ERP ได้ — ใส่ <OpenWithButtons file source /> ข้างปุ่มเปิด/ดาวน์โหลด · แอปใหม่ที่เปิดไฟล์ได้ = เพิ่มแถวใน OPEN_WITH_APPS",
+    notWhen: "ห้ามทำปุ่ม \"เปิดใน Vector Editor\" เองทีละหน้า · ไฟล์ที่ยังไม่มีที่อยู่ถาวร (กำลังอัป) → ส่ง source=null",
+    doc: "open-with.md",
+  },
+  {
     key: "drive-file-picker", label: "เลือกไฟล์จากโฟลเดอร์กลางใน Drive", code: "DriveFilePicker", category: "file",
     source: { path: "components/drive-file-picker" },
     what: "หน้าต่างเดินดูโฟลเดอร์กลางของแบรนด์ (<โฟลเดอร์แบรนด์>/ไฟล์กลาง) · เข้า-ออกโฟลเดอร์ย่อย · ค้นชื่อ · สลับแบรนด์ · ภาพตัวอย่าง + ดูรูปใหญ่ · ติ๊กหลายไฟล์ → onPick(files, brandId)",

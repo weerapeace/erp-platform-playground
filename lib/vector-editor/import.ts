@@ -2,6 +2,7 @@
  * Vector Editor — เปิดไฟล์ (นำเข้า) ทุกชนิดเป็นรูปแบบเดียวกัน · เซสชัน 1 (สเปก 1 · 24.1 นำเข้า · 5 รูปฝัง · 3 ต้นไม้ · 22.2 · 20.6 ตรวจฟอนต์)
  *   SVG → ล้าง · PDF / AI (PDF compatible) → MuPDF (lib/pdf-to-svg) · EPS / AI รุ่นเก่า → Ghostscript (lib/eps-convert) → PDF → MuPDF
  *   DXF → lib/pattern-dxf-import (parseDxfDrawing — ตัวอ่าน DXF ตัวเดียวของระบบ) · PNG/JPG → รูปอ้างอิง
+ *   PSD → ./import-psd (ag-psd ใน public/vendor) · เลเยอร์รูป = รูปฝัง · ข้อความ/shape = แก้ได้ (เซสชัน 1b)
  *   ทุกหน้าเข้า lib/vector-editor/import-svg (prepareSvgPage) → ต้นไม้ + data-vid + รูปฝังแยกเป็น bytes
  *   รันใน Web Worker ได้ (lib/vector-editor/import.worker.ts) — ไม่แตะ DOM · ข้อความแจ้งทุกข้อเป็นภาษาคน
  *
@@ -14,11 +15,13 @@ import { pdfToSvgPages } from "@/lib/pdf-to-svg";
 import { epsToPdf } from "@/lib/eps-convert";
 import { dxfDrawingToSvg, dxfGaps, parseDxfDrawing } from "@/lib/pattern-dxf-import";
 import { prepareSvgPage, type VFontUse, type VImage, type VTreeNode } from "./import-svg";
+import { psdToSvg } from "./import-psd";
 import { sniffVectorKind, type VectorKind } from "./shared";
 
 export type VIssueCode =
   | "ai-regrouped" | "font-missing" | "link-missing" | "script-removed" | "external-removed"
-  | "dxf-unit" | "dxf-gaps" | "dxf-duplicates" | "dxf-skipped" | "page-limit" | "spot-colors" | "reference-image";
+  | "dxf-unit" | "dxf-gaps" | "dxf-duplicates" | "dxf-skipped" | "page-limit" | "spot-colors" | "reference-image"
+  | "psd-raster" | "psd-unsupported";
 export type VIssue = { code: VIssueCode; level: "info" | "warn" | "error"; title: string; detail?: string; items?: string[] };
 
 export type VPage = {
@@ -139,6 +142,15 @@ export async function importVectorBytes(bytes: Uint8Array, kind: VectorKind, opt
     if (gaps) issues.push({ code: "dxf-gaps", level: "warn", title: `พบเส้นไม่เชื่อมกัน ${gaps} จุด (ช่องว่างไม่เกิน ${tolMm} มม.)`, detail: "เครื่องตัดอาจตัดไม่ขาด · ไฮไลต์บนภาพแล้ว · เครื่องมือเชื่อมเส้นมาในเซสชันวาดเส้น" });
     if (dr.duplicates) issues.push({ code: "dxf-duplicates", level: "warn", title: `พบเส้นซ้ำทับกัน ${dr.duplicates} เส้น`, detail: "เครื่องตัดจะตัดซ้ำที่เดิม" });
     if (dr.skipped) issues.push({ code: "dxf-skipped", level: "info", title: `มีของในไฟล์ ${dr.skipped} ชิ้นที่ยังอ่านไม่ได้ (เช่น เส้นบอกขนาด/ลวดลาย 3 มิติ)`, detail: "เส้นตัดและข้อความหลักอ่านครบแล้ว" });
+  } else if (kind === "psd") {
+    const r = await psdToSvg(bytes, prog);
+    raw.push({ svg: r.svg });
+    extraImages.push(...r.images);
+    const c = r.counts;
+    issues.push({ code: "psd-raster", level: "info", title: "ไฟล์ PSD เป็นภาพพิกเซล — ส่วนที่เป็นรูปแก้ได้แบบรูป ไม่ใช่เส้น",
+      detail: `เลเยอร์รูป ${c.image} · ข้อความ ${c.text} (แก้ข้อความได้) · รูปทรง ${c.shape} (เป็นเส้นแล้ว) · ความละเอียด ${Math.round(r.notes.dpi)} dpi${r.notes.composite ? " · ไฟล์ถูกรวมเลเยอร์มาแล้ว เปิดเป็นภาพเดียว" : ""} · ต้องการเส้นจากรูป ใช้เครื่องมือ Trace` });
+    const miss = [r.notes.effects && "เอฟเฟกต์เลเยอร์ (เงา/ขอบ/เรืองแสง)", r.notes.blend && "โหมดผสมสี (Multiply/Screen ฯลฯ — แสดงเป็นปกติ)", r.notes.clipping && "clipping mask (แสดงแบบไม่ตัดขอบ)", r.notes.limited && "เลเยอร์รูปเกิน 400 ชั้น (เปิดให้ 400 ชั้นแรก)"].filter(Boolean) as string[];
+    if (miss.length) issues.push({ code: "psd-unsupported", level: "warn", title: "บางอย่างในไฟล์ PSD ยังแสดงไม่ได้", detail: "ถ้าหน้าตาต่างจาก Photoshop ให้รวมเลเยอร์ส่วนนั้นก่อนบันทึก", items: miss });
   } else {
     // png / jpg = รูปอ้างอิง (ยังไม่ใช่เวกเตอร์)
     const sz = imageSize(bytes) ?? { w: 1000, h: 1000 };

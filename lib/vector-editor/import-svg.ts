@@ -132,6 +132,7 @@ export function prepareSvgPage(src: string, opts: PrepareOpts): PreparedPage {
           const val = v.trim();
           if (val.startsWith("#")) return true;
           if (tag === "image" && IMG_MIME.test(val)) return true;
+          if (tag === "image" && /^vector-img:[\w-]+$/.test(val)) return true;   // รูปที่ตัวแปลงแยกไว้แล้ว (PNG/JPG อ้างอิง · PSD) — ไม่ใช่ลิงก์หาย
           if (tag === "image" && val) { missingLinks.push(baseName(val)); x.attrs.push(["data-missing-href", baseName(val)]); return false; }
           if (val) removed.external++;
           return false;

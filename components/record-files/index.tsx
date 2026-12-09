@@ -10,6 +10,8 @@ import { useToast } from "@/components/toast";
 import { ConfirmDialog } from "@/components/modal";
 import { supabaseBrowser } from "@/lib/supabase-browser";
 import { RECORD_FILES_BUCKET, RECORD_FILES_MAX } from "@/lib/record-files";
+import { OpenWithButtons } from "@/components/open-with";
+import { openWithAllowedFor } from "@/lib/open-with";
 
 // อ่าน response แบบกัน "ไม่ใช่ JSON" (เช่น 413 Request Entity Too Large คืนข้อความเปล่า)
 async function readJson(res: Response): Promise<Record<string, unknown>> {
@@ -79,13 +81,15 @@ const iconOf = (f: RecordFile): string => {
   return "📎";
 };
 
-export function RecordFilesField({ entityType, entityId, actor, readonly, title, description, maxItems, maxSizeBytes, noUpload = false, hideWhenEmpty = false }: {
+export function RecordFilesField({ entityType, entityId, actor, readonly, title, description, maxItems, maxSizeBytes, noUpload = false, hideWhenEmpty = false, openWith }: {
   entityType: string; entityId: string; actor?: string; readonly?: boolean;
   title?: string; description?: string; maxItems?: number; maxSizeBytes?: number;
   /** ซ่อนช่องอัปเพิ่ม (ยังเปิด/ลบได้) — เช่น ไฟล์เดิมของสินค้าที่ย้ายไปแนบใน Drive แล้ว */
   noUpload?: boolean;
   /** ไม่มีไฟล์ = ไม่โชว์อะไรเลย */
   hideWhenEmpty?: boolean;
+  /** ปุ่ม "เปิดใน Vector Editor" ตามชนิดไฟล์ (lib/open-with) · ไม่ส่ง = เปิด ยกเว้นเอกสารลับ (พนักงาน/เงินเดือน/สัญญา/บัญชี) */
+  openWith?: boolean;
 }) {
   const toast = useToast();
   const [files, setFiles] = useState<RecordFile[]>([]);
@@ -96,6 +100,7 @@ export function RecordFilesField({ entityType, entityId, actor, readonly, title,
   const [delTarget, setDelTarget] = useState<RecordFile | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const maxBytes = maxSizeBytes ?? RECORD_FILES_MAX;
+  const showOpenWith = openWith ?? openWithAllowedFor(entityType);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -167,6 +172,7 @@ export function RecordFilesField({ entityType, entityId, actor, readonly, title,
                     <span className="block text-[12px] text-slate-700 truncate">{f.file_name}</span>
                     <span className="block text-[10px] text-slate-400">{fmtBytes(f.size_bytes)}</span>
                   </span>
+                  {f.url && showOpenWith && <OpenWithButtons file={{ name: f.file_name, size: f.size_bytes }} source={{ type: "url", url: f.url, key: `record-file:${f.id}` }} />}
                   {f.url && <a href={f.url} target="_blank" rel="noreferrer" className="text-[11px] text-indigo-600 hover:underline shrink-0" title="เปิด/ดาวน์โหลด">↗ เปิด</a>}
                   {!readonly && (
                     <button type="button" onClick={() => setDelTarget(f)} disabled={busy}

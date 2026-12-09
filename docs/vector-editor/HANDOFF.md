@@ -49,6 +49,15 @@
 - เทสต์ `lib/__tests__/vector-import.test.ts` 21 ข้อ (MuPDF จริงใน Node) · ไฟล์ทดสอบสร้างเอง 4 ไฟล์ใหม่ใน `test-files/`
 - รูปแบบข้อมูลหลังเปิดไฟล์ (ให้เซสชัน 2): `docs/vector-editor.md` หัวข้อ "รูปแบบข้อมูลหลังเปิดไฟล์"
 
+## เซสชัน 1b — เสร็จแล้ว (เปิดจากทุกที่ในระบบ + PSD)
+
+- ทะเบียน "เปิดด้วย" กลาง `lib/open-with.ts` + ปุ่ม `components/open-with` (OpenWithButtons) · doc `docs/open-with.md`
+- ปุ่มฝังใน DriveFolderFiles (→ DriveUploadBox · ไฟล์ Drive สินค้า · ใบงานออกแบบ) · RecordFilesField · ป๊อปรายละเอียดคลังรูป (→ ไฟล์ลูกค้า LINE) · แชต = ข้าม (ไม่มีตัวไฟล์)
+- เปิด = สำเนาเข้าคลังเป็นต้นฉบับ (ล็อก) · `erp_vector_files.source_key/source_label/source_href` (VectorFileRow มีให้แล้ว — หน้า Editor/คลังเอาไปโชว์ "มาจากไหน" ได้) · เปิดซ้ำ = งานเดิม
+- PSD: `lib/vector-editor/import-psd.ts` (ag-psd ใน public/vendor · Worker ใช้ OffscreenCanvas) · ชนิดไฟล์ `psd` เพิ่มใน VECTOR_KINDS
+- แก้บั๊กเดิม: import-svg ตัด href="vector-img:…" ทิ้งเป็น "รูปลิงก์หาย" (รูปอ้างอิง PNG/JPG หายด้วย) → รับแล้ว
+- หน้า Editor ไม่ต้องแก้: ปุ่มพาไป `/design/vector/<id>` ที่เปิดไฟล์ด้วย id อยู่แล้ว
+
 ## ค้าง / ยังไม่ทำ
 
 - **เซสชัน 2:** ผ้าใบแก้ไขได้ (Paper.js ข้อมูล + Canvas2D วาด) · ซูม/เลื่อน/เลือกบนภาพ (ตอนนี้ภาพตัวอย่าง = SVG ในหน้า ดูอย่างเดียว · ซูมแบบขยายรูป)

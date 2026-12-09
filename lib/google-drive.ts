@@ -115,6 +115,22 @@ export async function driveMoveFile(fileId: string, addParentId: string, removeP
   return res.ok;
 }
 
+/**
+ * ทำสำเนาไฟล์ใน Drive ไปโฟลเดอร์อื่น (ฝั่ง Google ทั้งหมด — ไม่โหลดผ่านเซิร์ฟเวอร์ · ไฟล์ใหญ่ก็เร็ว) → { id, webViewLink, size }
+ *   ไฟล์ต้นทางไม่ถูกแตะ · ทางลัด (shortcut) ต้องส่ง id ไฟล์จริงมา · ใช้ที่: Vector Editor "เปิดจากที่อื่น" (/api/vector-files/from-source)
+ */
+export async function driveCopyFile(fileId: string, name: string, parentId: string): Promise<{ id: string; webViewLink: string; size: number | null; mimeType: string }> {
+  const fid = (fileId || "").trim(); if (!/^[a-zA-Z0-9_-]+$/.test(fid)) throw new Error("รหัสไฟล์ Drive ไม่ถูกต้อง");
+  const token = await getAccessToken();
+  const res = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fid)}/copy?supportsAllDrives=true&fields=id,webViewLink,size,mimeType`, {
+    method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ name, parents: [parentId] }),
+  });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok || !j.id) throw new Error(`ทำสำเนาไฟล์ใน Drive ไม่สำเร็จ: ${j.error?.message || res.status}`);
+  return { id: j.id as string, webViewLink: (j.webViewLink as string) || `https://drive.google.com/file/d/${j.id}/view`, size: j.size ? Number(j.size) : null, mimeType: String(j.mimeType || "") };
+}
+
 /** โหลดไฟล์จาก Drive → { bytes, mimeType, name } หรือ null */
 export async function driveDownloadFile(fileId: string): Promise<{ bytes: Uint8Array; mimeType: string; name: string } | null> {
   const token = await getAccessToken();

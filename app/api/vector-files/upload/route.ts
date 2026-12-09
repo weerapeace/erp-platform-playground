@@ -6,7 +6,8 @@
  *   → { upload_url, folder_url }   หา/สร้างโฟลเดอร์ <แบรนด์>/Vector Editor/<ใบสั่งขาย>/ต้นฉบับ|เวอร์ชัน แล้วเปิด resumable session
  *   ตัวไฟล์ส่งทีละชิ้นจากเบราว์เซอร์ผ่าน /api/drive/upload-chunk (lib/drive-chunk-upload) → ได้รหัสไฟล์ Drive
  * POST { action:"finish", drive_file_id, name, size, mime, sha256?, kind, file_id?, so_order_id?, brand_id?, customer_id?,
- *        design_sheet_id?, sku_id?, tags? }
+ *        design_sheet_id?, sku_id?, tags?, source_key?, source_label?, source_href? }
+ *   source_* = เปิดมาจากไฟล์ที่อื่นในระบบ (lib/open-with · เซสชัน 1b) — กุญแจซ้ำ = คืนงานเดิม ไม่สร้างซ้ำ
  *   → { data: VectorFileRow }      ตรวจว่าไฟล์อยู่ในโฟลเดอร์ของเราจริง · ต้นฉบับ = ล็อกอ่านอย่างเดียวใน Drive · ลงรายการ + ประวัติ
  *   kind=original ไม่มี file_id = งานใหม่ · kind=version + file_id = เวอร์ชันใหม่ของงานเดิม (ต้นฉบับไม่ถูกแตะ)
  * สิทธิ์ vector.edit · จำกัดชนิด/ขนาด lib/vector-editor/shared (vectorFileProblem)
@@ -20,7 +21,9 @@ import { writeAudit } from "@/lib/audit";
 import { driveCreateResumableSession, driveGetEntry, driveSetReadOnly } from "@/lib/google-drive";
 import { safeDriveName } from "@/lib/content-drive";
 import { MIME_OF, cleanTags, vectorFileProblem, vectorKindOf } from "@/lib/vector-editor/shared";
-import { VECTOR_FILE_SELECT, ensureVectorFolders, isUuid, loadOrder, toVectorFileRow } from "@/lib/vector-editor/server";
+import { VECTOR_FILE_SELECT, ensureVectorFolders, findVectorFileBySource, isUuid, loadOrder, toVectorFileRow } from "@/lib/vector-editor/server";
+import { cleanOriginHref } from "@/lib/open-with";
+import { driveTrashFile } from "@/lib/google-drive";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -90,15 +93,30 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   let fileId: string;
   let versionNo = 0;
 
+  // เปิดจากไฟล์ที่อื่นในระบบ: กุญแจต้นทาง (ตรวจรูปแบบเดียวกับ lib/open-with sourceKeyOf)
+  const sourceKey = !existing && typeof b.source_key === "string" && /^[a-z][a-z0-9-]{1,30}:/.test(b.source_key) && b.source_key.length <= 400 ? b.source_key : null;
+  const sourceLabel = sourceKey && typeof b.source_label === "string" ? b.source_label.replace(/\s+/g, " ").trim().slice(0, 200) || null : null;
+  const sourceHref = sourceKey ? cleanOriginHref(typeof b.source_href === "string" ? b.source_href : null) : null;
+
   if (!existing) {
     const { data: f, error } = await admin.from("erp_vector_files").insert({
+      source_key: sourceKey, source_label: sourceLabel, source_href: sourceHref,
       name, file_kind: fileKind, brand_id: brandId, tags: cleanTags(b.tags),
       so_order_id: order?.id ?? null, customer_id: uuidOrNull(b.customer_id) ?? order?.customer_id ?? null,
       design_sheet_id: uuidOrNull(b.design_sheet_id), sku_id: uuidOrNull(b.sku_id),
       drive_folder_id: folders.orderId, drive_folder_url: folders.orderUrl, version_count: 0, size_bytes: size,
       created_by: actor.id, created_by_name: actor.name, updated_by: actor.id, updated_by_name: actor.name,
     }).select("id").single();
-    if (error || !f) return err("บันทึกรายการไฟล์ไม่สำเร็จ กรุณาลองใหม่", 500);
+    if (error || !f) {
+      // เปิดไฟล์เดียวกันซ้ำพร้อมกัน → ทิ้งไฟล์ที่เพิ่งอัป แล้วคืนงานเดิม
+      const dup = error?.code === "23505" && sourceKey ? await findVectorFileBySource(admin, sourceKey) : null;
+      if (dup) {
+        await driveTrashFile(driveId).catch(() => false);
+        const { data: row } = await admin.from("erp_vector_files").select(VECTOR_FILE_SELECT).eq("id", dup).single();
+        return NextResponse.json({ data: toVectorFileRow(row as unknown as Record<string, unknown>), error: null });
+      }
+      return err("บันทึกรายการไฟล์ไม่สำเร็จ กรุณาลองใหม่", 500);
+    }
     fileId = (f as { id: string }).id;
   } else {
     fileId = existing.id;
@@ -128,9 +146,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   }
 
   await writeAudit(admin, {
-    action: kind === "export" ? "vector.export" : existing ? "vector.version" : "vector.upload", entityType: "erp_vector_files", entityId: fileId,
+    action: kind === "export" ? "vector.export" : existing ? "vector.version" : sourceKey ? "vector.open_from" : "vector.upload", entityType: "erp_vector_files", entityId: fileId,
     actorId: actor.id, actorName: actor.name,
-    metadata: { name: existing?.name ?? name, file: name, size, kind, version_no: versionNo, order_no: order?.order_no ?? null, drive_file_id: driveId, locked },
+    metadata: { name: existing?.name ?? name, file: name, size, kind, version_no: versionNo, order_no: order?.order_no ?? null, drive_file_id: driveId, locked, source_key: sourceKey, source_label: sourceLabel, source_href: sourceHref },
   });
 
   const { data: row } = await admin.from("erp_vector_files").select(VECTOR_FILE_SELECT).eq("id", fileId).single();

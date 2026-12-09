@@ -15,7 +15,7 @@ import {
 type Admin = ReturnType<typeof supabaseAdmin>;
 
 export const VECTOR_FILE_SELECT =
-  "id, name, file_kind, tags, note, brand_id, so_order_id, customer_id, design_sheet_id, sku_id, drive_folder_id, drive_folder_url, version_count, size_bytes, font_map, " +
+  "id, name, file_kind, tags, note, brand_id, so_order_id, customer_id, design_sheet_id, sku_id, drive_folder_id, drive_folder_url, version_count, size_bytes, font_map, source_key, source_label, source_href, " +
   "created_by_name, updated_by_name, created_at, updated_at, deleted_at, deleted_by_name, " +
   "brands(name), so_orders(order_no, customer_name), partners_v2(display_name, name_th), design_sheets(code, name), skus_v2(code), " +
   "erp_vector_file_versions(kind, sha256)";
@@ -45,6 +45,7 @@ export function toVectorFileRow(r: Record<string, unknown>): VectorFileRow {
     version_count: Number(r.version_count ?? 0), size_bytes: r.size_bytes == null ? null : Number(r.size_bytes),
     font_map: cleanFontMap(r.font_map),
     original_sha256: vers.find((v) => v.kind === "original")?.sha256 ?? null,
+    source_key: (r.source_key as string | null) ?? null, source_label: (r.source_label as string | null) ?? null, source_href: (r.source_href as string | null) ?? null,
     created_by_name: (r.created_by_name as string | null) ?? null, updated_by_name: (r.updated_by_name as string | null) ?? null,
     created_at: String(r.created_at), updated_at: String(r.updated_at),
     deleted_at: (r.deleted_at as string | null) ?? null, deleted_by_name: (r.deleted_by_name as string | null) ?? null,
@@ -62,6 +63,21 @@ export function toVersionRow(r: Record<string, unknown>): VectorVersionRow {
 }
 
 export const isUuid = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f-]{36}$/i.test(v);
+
+/**
+ * เคยเปิดไฟล์ต้นทางนี้เข้าคลังแล้วไหม (เซสชัน 1b · lib/open-with) → id งานเดิม (ยังไม่อยู่ในถังขยะ) หรือ null
+ *   drive:<id> ที่เป็นไฟล์ของคลัง Vector เองอยู่แล้ว (ต้นฉบับ/เวอร์ชัน) = คืนงานนั้น ไม่ทำสำเนาซ้ำ
+ */
+export async function findVectorFileBySource(admin: Admin, sourceKey: string): Promise<string | null> {
+  const { data } = await admin.from("erp_vector_files").select("id").eq("source_key", sourceKey).is("deleted_at", null).limit(1).maybeSingle();
+  if (data) return (data as { id: string }).id;
+  if (sourceKey.startsWith("drive:")) {
+    const { data: v } = await admin.from("erp_vector_file_versions").select("file_id, erp_vector_files!inner(deleted_at)")
+      .eq("drive_file_id", sourceKey.slice(6)).is("erp_vector_files.deleted_at", null).limit(1).maybeSingle();
+    if (v) return String((v as { file_id: string }).file_id);
+  }
+  return null;
+}
 
 export type VectorOrder = { id: string; order_no: string | null; customer_id: string | null; customer_name: string | null };
 
