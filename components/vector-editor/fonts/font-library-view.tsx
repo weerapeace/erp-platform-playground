@@ -7,6 +7,7 @@
  *   ปุ่ม: ใช้ในไฟล์ที่เปิดอยู่ · ติดตั้งลงคอม · เพิ่มน้ำหนัก · แก้ข้อมูล · ย้ายไปถังขยะ (ย้อนกลับได้)
  *   ข้อมูลกลาง gift_card_fonts (ใช้ร่วม Creative Studio + การ์ดของขวัญ) · สิทธิ์ vector.view/studio.view ดู · vector.edit/studio.edit แก้
  *   "ใช้ในไฟล์ที่เปิดอยู่" = ส่งข้อความ BroadcastChannel "vector-editor" { type: "use-font", font: "upload:<id>", family, weight }
+ *   เมนูซ้าย = VectorNav กลาง (ตัวกรองประเภท/ใช้กับงาน ใส่ในช่อง extra) · มือถือ = แท็บด้านบนของ VectorNav
  *     หน้า Editor ที่เปิดอยู่ตอบ { type: "use-font-ack" } (ยังไม่มีคนตอบ = แจ้งให้เปิดไฟล์ก่อน)
  */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -27,6 +28,7 @@ import { FONT_GLYPH_SET, FONT_SAMPLES, FONT_TYPE_LIST, fontTypeLabel, styleLabel
 import { useFontLibrary, type FontLibraryApi } from "./use-font-library";
 import { FontUploadModal } from "./font-upload-modal";
 import { FontEditModal } from "./font-edit-modal";
+import { VectorNav } from "@/components/vector-editor/vector-nav";
 
 const INK = "#1C1C1B", MUTED = "#6B6B66", LINE = "#E6E5E1";
 const faceOf = (f: BrandFont) => `'${uploadFontFamily(f.id)}', 'Sarabun', sans-serif`;
@@ -46,23 +48,6 @@ function LicBadge({ f }: { f: FontFamily }) {
   return <span className={`rounded-md px-2 py-0.5 text-[11px] ${ok ? "bg-[#E3F2E8] text-[#1E5A33]" : no ? "bg-[#FBE5E5] text-[#8A1F1F]" : "bg-[#F0EFEB] text-[#5E5E59]"}`}>{ok ? "ใช้เชิงพาณิชย์ได้" : no ? "ห้ามใช้ขาย" : "ยังไม่ระบุ"}</span>;
 }
 const OldChip = () => <span className="rounded-full bg-[#FBF0D9] px-2 py-px text-[11px] text-[#6E4300]">ฟอนต์ไทยเก่า วรรณยุกต์อาจลอย</span>;
-
-/** TODO(R-A): เมื่อเมนูซ้ายกลาง components/vector-editor/vector-nav.tsx ขึ้นแล้ว ให้ใช้ตัวนั้นแทนลิงก์ 4 อันข้างบน แล้วเหลือแค่ตัวกรอง */
-function VectorLinks({ count }: { count: number }) {
-  const a = "flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm text-[#3E3E3A] hover:bg-slate-50";
-  return (
-    <>
-      <div className="flex items-center gap-2.5 px-2.5 pb-4 pt-1">
-        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#1C1C1B] text-white"><Icon name="design" /></div>
-        <div><div className="text-[15px] font-semibold">Vector Editor</div><div className="text-xs text-[#6B6B66]">ไฟล์งานลูกค้า</div></div>
-      </div>
-      <Link href="/design/vector" className={a}><Icon name="grid-view" />คลังไฟล์</Link>
-      <span className={`${a} bg-[#EEF2FD] font-medium !text-[#1D3E9A]`}><Icon name="document" />คลังฟอนต์<span className="ml-auto text-xs">{count}</span></span>
-      <Link href="/design/vector/font-creator" className={a}><Icon name="ai" />สร้างฟอนต์เอง</Link>
-      <Link href="/design/vector/trash" className={a}><Icon name="delete" />ถังขยะ</Link>
-    </>
-  );
-}
 
 export function FontLibraryView() {
   const { can: canPerm, permsReady } = useAuth();
@@ -218,9 +203,9 @@ export function FontLibraryView() {
   if (phone) {
     return (
       <div className="min-h-full bg-[#F4F4F2] pb-6" style={{ color: INK }}>
+        <VectorNav active="fonts" counts={{ fonts: fams.length }} />
         <div className="sticky top-0 z-10 space-y-2.5 bg-[#F4F4F2] px-3 pb-2 pt-3">
           <div className="flex items-center gap-2">
-            <Link href="/design/vector" aria-label="กลับคลังไฟล์" className="flex h-9 w-9 items-center justify-center rounded-lg text-[#3E3E3A]"><Icon name="back" /></Link>
             <h1 className="flex-1 text-xl font-semibold">คลังฟอนต์ <span className="text-sm font-normal text-[#6B6B66]">{fams.length}</span></h1>
             {uploadBtn}
           </div>
@@ -230,7 +215,6 @@ export function FontLibraryView() {
           <ChipScroll label="ประเภท">{typeOpts.map(([k, l]) => <button key={k} type="button" onClick={() => setType(k)} className={pill(type === k)}>{l} <span className="opacity-60">{countType(k)}</span></button>)}</ChipScroll>
         </div>
         <div className="px-3">{rows}</div>
-        <div className="px-3 pt-3 text-center"><Link href="/design/vector/font-creator" className="text-sm text-[#2B55C8]">สร้างฟอนต์เอง</Link></div>
         <BottomSheet open={sheet && !!cur} onClose={() => setSheet(false)} title={cur?.name ?? ""} subtitle={cur ? `${wl(cur.weights.length)} · ${fontTypeLabel(cur.font_type)}` : ""}>
           {detail}
         </BottomSheet>
@@ -241,14 +225,13 @@ export function FontLibraryView() {
 
   // ─── PC ───
   return (
-    <div className="flex h-[calc(100dvh-var(--shell-top,56px))] min-h-[640px] overflow-hidden bg-[#F4F4F2]" style={{ color: INK }}>
-      <nav aria-label="เมนู Vector Editor" className="flex w-[232px] flex-none flex-col gap-0.5 overflow-y-auto border-r bg-white px-3 py-5 text-sm" style={{ borderColor: LINE }}>
-        <VectorLinks count={fams.length} />
+    <div className="flex h-[calc(100dvh-3.5rem)] min-h-[640px] overflow-hidden bg-[#F4F4F2] [&>nav]:overflow-y-auto" style={{ color: INK }}>
+      <VectorNav active="fonts" counts={{ fonts: fams.length }} extra={<>
         <div className="px-2.5 pb-1.5 pt-3.5 text-xs" style={{ color: MUTED }}>ประเภทฟอนต์</div>
         {typeOpts.map(([k, l]) => <button key={k} type="button" onClick={() => setType(k)} className={navBtn(type === k)}><span className="flex-1">{l}</span><span className="text-xs text-[#8A8984]">{countType(k)}</span></button>)}
         <div className="px-2.5 pb-1.5 pt-3.5 text-xs" style={{ color: MUTED }}>ใช้กับงาน</div>
         {catOpts.map(([k, l]) => <button key={k} type="button" onClick={() => setCat(k)} className={navBtn(cat === k)}><span className="flex-1">{l}</span><span className="text-xs text-[#8A8984]">{countCat(k)}</span></button>)}
-      </nav>
+      </>} />
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">
         <div className="flex flex-col gap-3 px-7 pb-3.5 pt-5">
           <div className="flex items-center gap-3">
