@@ -11,6 +11,9 @@ import { StepInput } from "@/components/step-input";
 import { docMatrixOf, rotationOf, type AlignMode } from "@/lib/vector-editor/scene-edit";
 import type { useEditActions } from "./use-edit-actions";
 import type { useStyleActions } from "./use-style-actions";
+import type { usePathActions } from "./use-path-actions";
+import type { PathEdit } from "./vector-canvas";
+import { apply } from "@/lib/vector-editor/geometry";
 import { ColorInput } from "@/components/color-picker";
 import { useBrandSwatches } from "@/lib/brand-swatches";
 import { docColors } from "@/lib/vector-editor/scene-style";
@@ -29,6 +32,11 @@ type Props = {
   style?: Sty | null;
   onEditText?: (vid: string) => void;
   onFindReplace?: () => void;
+  /** เซสชัน 6a: แก้เส้น */
+  paths?: ReturnType<typeof usePathActions> | null;
+  pathEdit?: PathEdit | null;
+  nodeSel?: string[];
+  onNodeSel?: (keys: string[]) => void;
 };
 
 /** ปุ่ม R / S บนแถบเครื่องมือ → โฟกัสช่องหมุน / ช่องกว้าง ในแผงนี้ */
@@ -36,7 +44,7 @@ export const focusPropField = (field: "rotate" | "w") => window.dispatchEvent(ne
 
 const colorOf = (p: SceneItem["fill"]) => (p && p.kind === "color" ? p.v : p ? "ไล่สี" : null);
 
-export function PropSections({ scene, selection, missingFonts, edit, style, onEditText, onFindReplace }: Props) {
+export function PropSections({ scene, selection, missingFonts, edit, style, onEditText, onFindReplace, paths, pathEdit, nodeSel = [], onNodeSel }: Props) {
   const brandSwatches = useBrandSwatches(!!style);
   const [pick, setPick] = useState<string | null>(null);
   const [replTo, setReplTo] = useState("#1C1C1B");
@@ -209,6 +217,44 @@ export function PropSections({ scene, selection, missingFonts, edit, style, onEd
           {it && it.sw > 0 && stroke && <Field k="หนา" v={fmtMm(it.sw * mm)} unit="มม." />}
           {it && <Field k="ทึบ" v={`${Math.round(it.alpha * 100)}`} unit="%" />}
           {node.font && <div className="col-span-2 text-[#6B6B66]">ฟอนต์ {node.font}{missingFonts.has(node.font) ? " (หาย)" : ""}</div>}
+        </div>
+      );
+    })(),
+    path: !paths ? null : (() => {
+      const mm = scene?.mmPerUnit ?? 1;
+      const one = nodeSel.length === 1 && pathEdit ? (() => { const [si, ni] = nodeSel[0].split(":").map(Number); const n = pathEdit.subs[si]?.nodes[ni]; return n ? apply(pathEdit.m, n.x, n.y) : null; })() : null;
+      const nodesTotal = pathEdit ? pathEdit.subs.reduce((a, p) => a + p.nodes.length, 0) : 0;
+      return (
+        <div className="space-y-2">
+          {pathEdit ? (
+            <>
+              <div className="text-[11px] text-[#6B6B66]">{nodesTotal.toLocaleString()} จุด · {pathEdit.subs.length} ท่อน{pathEdit.subs.some((p) => !p.closed) ? " · มีเส้นเปิด" : ""} · เลือกแล้ว {nodeSel.length} จุด</div>
+              {one && pathEdit && (
+                <div className="grid grid-cols-2 gap-1.5">
+                  <label className="flex items-center gap-1"><span className="w-4 text-[11px] text-[#8A8984]">X</span><StepInput value={Math.round(one[0] * mm * 100) / 100} step={0.1} unit="มม." className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="ตำแหน่งจุด X มม." onChange={(n) => n != null && paths.setNodeDoc(pathEdit.vid, nodeSel[0], n / mm, one[1])} /></label>
+                  <label className="flex items-center gap-1"><span className="w-4 text-[11px] text-[#8A8984]">Y</span><StepInput value={Math.round(one[1] * mm * 100) / 100} step={0.1} unit="มม." className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="ตำแหน่งจุด Y มม." onChange={(n) => n != null && paths.setNodeDoc(pathEdit.vid, nodeSel[0], one[0], n / mm)} /></label>
+                </div>
+              )}
+              <div className="flex flex-wrap gap-1">
+                <Act icon="checks" label="เลือกทุกจุด" onClick={() => onNodeSel?.(pathEdit.subs.flatMap((p, si) => p.nodes.map((_, ni) => `${si}:${ni}`)))} />
+                {nodeSel.length > 0 && <Act icon="vector-bezier" label="มุม ↔ โค้ง" onClick={() => paths.toggleNodeSmooth(pathEdit.vid, nodeSel)} />}
+                {nodeSel.length > 0 && <Act icon="trash" label="ลบจุด" onClick={() => { if (paths.deleteNodes(pathEdit.vid, nodeSel)) onNodeSel?.([]); }} />}
+              </div>
+              <p className="text-[11px] text-[#8A8984]">ลากจุด/มือจับ · Shift = ล็อก 45° · Alt+ลากมือจับ = หักมุม · ลูกศร = ขยับ 1 มม. (Shift 10)</p>
+            </>
+          ) : <p className="text-[#8A8984]">กด A (เลือกจุด) แล้วคลิกเส้น 1 ชิ้นเพื่อแก้จุดโหนด · P = ปากกา · C = กรรไกร</p>}
+          {hasSel && (
+            <div className="flex flex-wrap gap-1 border-t border-[#F1F0EC] pt-2">
+              {paths.canConvert() && <Act icon="vector-bezier" label="แปลงเป็นเส้น (แก้จุดได้)" onClick={() => paths.convertToPath()} />}
+              <Act icon="link" label="ต่อ/ปิดเส้น" onClick={() => paths.join()} />
+              <Act icon="layers-subtract" label="Compound" onClick={() => paths.makeCompound()} />
+              <Act icon="circle-dashed" label="แยก Compound" onClick={() => paths.releaseCompound()} />
+              <Act icon="crop" label="ตัดกรอบ" onClick={() => paths.makeClip()} />
+              <Act icon="circle-x" label="เลิกตัดกรอบ" onClick={() => paths.releaseClip()} />
+              <Act icon="droplet" label="เจาะช่อง even-odd" onClick={() => paths.setFillRule("evenodd")} />
+              <Act icon="circle" label="nonzero" onClick={() => paths.setFillRule("nonzero")} />
+            </div>
+          )}
         </div>
       );
     })(),

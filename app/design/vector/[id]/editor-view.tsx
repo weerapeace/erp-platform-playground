@@ -29,6 +29,7 @@ import { formatDateTime } from "@/lib/date";
 import { fmtBytes, VECTOR_KIND_LABEL, vectorKindOf, type VectorFileDetail, type VectorFontMap, type VectorVersionRow } from "@/lib/vector-editor/shared";
 import { deleteVectorFile, getVectorFile, restoreVectorFile, updateVectorFile, uploadVectorBlob, vectorThumbUrl } from "@/lib/vector-editor/client";
 import { HistoryPanel } from "@/components/vector-editor/history-panel";
+import { usePathActions } from "@/components/vector-editor/use-path-actions";
 import { clearDraft, draftKey, loadDraft, saveDraft, type VectorDraft } from "@/lib/vector-editor/draft-store";
 import { sceneToSvgText, versionFileName } from "@/lib/vector-editor/save";
 import { SaveButton } from "@/components/save-button";
@@ -78,7 +79,7 @@ const BG_STYLE: Record<Bg, React.CSSProperties> = {
 };
 const parseBg = (v: unknown): Bg | null => (BG_LIST.some((b) => b.key === v) ? (v as Bg) : null);
 const parseWheel = (v: unknown): WheelMode | null => (v === "zoom" || v === "pan" ? v : null);
-const CANVAS_TOOLS: CanvasTool[] = ["select", "direct", "hand", "zoom", "measure", "rect", "ellipse", "line", "eyedropper", "text"];
+const CANVAS_TOOLS: CanvasTool[] = ["select", "direct", "hand", "zoom", "measure", "rect", "ellipse", "line", "eyedropper", "text", "pen", "anchor", "scissors"];
 const isCanvasTool = (t: string): t is CanvasTool => (CANVAS_TOOLS as string[]).includes(t);
 const ZOOM_PRESETS = [25, 50, 100, 200, 400, 800];
 const H3 = "text-[11px] font-semibold uppercase tracking-wide text-[#8A8984]";
@@ -280,6 +281,26 @@ export function VectorEditorView({ id }: { id: string }) {
     fs.addEventListener("loadingdone", h);
     return () => fs.removeEventListener("loadingdone", h);
   }, [scene]);
+  // ── แก้เส้น/จุดโหนด (เซสชัน 6a) ──
+  const paths = usePathActions({ scene, history, refresh, selection, setSelection, isolate, toast });
+  const [nodeSel, setNodeSel] = useState<string[]>([]);
+  const nodeTool = tool === "direct" || tool === "anchor" || tool === "scissors" || tool === "pen";
+  const pathEdit = useMemo(() => (canEdit && !file?.deleted_at && nodeTool && selection.length === 1 ? paths.pathOf(selection[0]) : null),
+    [canEdit, file?.deleted_at, nodeTool, selection, rev, paths]); // eslint-disable-line react-hooks/exhaustive-deps
+  const peVid = pathEdit?.vid ?? null;
+  useEffect(() => { setNodeSel([]); }, [peVid]);
+  // จุดที่เลือกหายไป (ลบ/ย้อน) → ตัดออก
+  useEffect(() => {
+    if (!pathEdit || !nodeSel.length) return;
+    const ok = nodeSel.filter((k) => { const [si, ni] = k.split(":").map(Number); return !!pathEdit.subs[si]?.nodes[ni]; });
+    if (ok.length !== nodeSel.length) setNodeSel(ok);
+  }, [pathEdit]); // eslint-disable-line react-hooks/exhaustive-deps
+  const onNodeSel = useCallback((keys: string[], mode: "set" | "toggle" | "add") => {
+    setNodeSel((cur) => mode === "set" ? keys : mode === "add" ? [...new Set([...cur, ...keys])] : cur.includes(keys[0]) ? cur.filter((k) => k !== keys[0]) : [...cur, keys[0]]);
+  }, []);
+  const nodeCtx = useRef({ pathEdit, nodeSel });
+  nodeCtx.current = { pathEdit, nodeSel };
+
   // ── บันทึก · สำเนาในเครื่อง · กู้คืน (เซสชัน 5) ──
   const [saving, setSaving] = useState(false);
   const [draft, setDraft] = useState<VectorDraft | null>(null);
@@ -324,6 +345,8 @@ export function VectorEditorView({ id }: { id: string }) {
   }, [file, scene, doc, saving, canEdit, current, urls, pageIdx, dKey, load, toast]);
   const discardDraft = useCallback(async () => { if (dKey) await clearDraft(dKey); setDraft(null); }, [dKey]);
 
+  const pathsRef = useRef(paths);
+  pathsRef.current = paths;
   const editRef = useRef(edit);
   editRef.current = edit;
   /** ปุ่มบนแถบเครื่องมือ: เครื่องมือผ้าใบ = สลับ · คำสั่ง (กลุ่ม/โคลน/จัดชิด/หมุน/ย่อ) = ทำทันทีหรือไปที่ช่องในแผงคุณสมบัติ */
@@ -384,6 +407,12 @@ export function VectorEditorView({ id }: { id: string }) {
       if (e.key.startsWith("Arrow") && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key] ?? [0, 0];
+        const nc = nodeCtx.current;
+        if (nc.pathEdit && nc.nodeSel.length && sc && canEdit) {
+          const step = (e.shiftKey ? 10 : 1) / sc.mmPerUnit;
+          pathsRef.current.moveNodes(nc.pathEdit.vid, nc.nodeSel, dir[0] * step, dir[1] * step, `nudgenode:${nc.pathEdit.vid}`);
+          return;
+        }
         if (sel.length && sc && canEdit) {
           const step = (e.shiftKey ? 10 : 1) / sc.mmPerUnit;
           translate(sel, dir[0] * step, dir[1] * step, `nudge:${sel.join(",")}`);
@@ -409,7 +438,15 @@ export function VectorEditorView({ id }: { id: string }) {
         case "edit.paste": if (canEdit) editRef.current.paste(); break;
         case "edit.pasteInPlace": if (canEdit) editRef.current.paste(true); break;
         case "edit.duplicate": if (canEdit) editRef.current.duplicate(); break;
-        case "edit.delete": if (canEdit) editRef.current.remove(); break;
+        case "edit.delete": if (canEdit) { const nc = nodeCtx.current; if (nc.pathEdit && nc.nodeSel.length) { if (pathsRef.current.deleteNodes(nc.pathEdit.vid, nc.nodeSel)) setNodeSel([]); } else editRef.current.remove(); } break;
+        case "tool.pen": if (canEdit) setTool("pen"); break;
+        case "tool.anchor": if (canEdit) setTool("anchor"); break;
+        case "tool.scissors": if (canEdit) setTool("scissors"); break;
+        case "path.join": if (canEdit) pathsRef.current.join(); break;
+        case "path.compound": if (canEdit) pathsRef.current.makeCompound(); break;
+        case "path.releaseCompound": if (canEdit) pathsRef.current.releaseCompound(); break;
+        case "path.clip": if (canEdit) pathsRef.current.makeClip(); break;
+        case "path.releaseClip": if (canEdit) pathsRef.current.releaseClip(); break;
         case "obj.group": if (canEdit) editRef.current.group(); break;
         case "obj.ungroup": if (canEdit) editRef.current.ungroup(); break;
         case "arrange.front": if (canEdit) editRef.current.arrange("front"); break;
@@ -536,6 +573,11 @@ export function VectorEditorView({ id }: { id: string }) {
           onMoveCommit={canEdit ? (vids, dx, dy) => translate(vids, dx, dy) : undefined}
           onDraw={canEdit ? (shape, a, b) => edit.drawShape(shape, a, b) : undefined}
           onEyedrop={canEdit ? (i) => style.eyedrop(i) : undefined}
+          pathEdit={pathEdit} nodeSel={nodeSel} onNodeSel={onNodeSel}
+          onPathDrag={(vid, subs, what) => paths.commitDrag(vid, subs, what)}
+          onAnchorClick={(vid, at, key, alt) => { if (key && alt) paths.toggleNodeSmooth(vid, [key]); else if (key) { if (paths.deleteNodes(vid, [key])) setNodeSel([]); } else { const k = paths.addNodeAt(vid, at.x, at.y); if (k) setNodeSel([k]); } }}
+          onScissors={canEdit ? (i, at) => { const v = scene?.items[i]?.vid; if (v) paths.scissorsAt(v, at.x, at.y); } : undefined}
+          onPen={(nodes, closed) => { paths.penCommit(nodes, closed); }}
           onTextAt={canEdit && !file?.deleted_at ? onTextAt : undefined}
           onTransformCommit={canEdit && !file?.deleted_at ? (vids, m, kind) => edit.transformBy(vids, m, kind) : undefined}
           onLockedHit={onLockedHit}
@@ -608,7 +650,8 @@ export function VectorEditorView({ id }: { id: string }) {
   ) : <p className="px-3 py-4 text-[12px] text-[#8A8984]">{state.phase === "error" ? "ไม่มีโครงสร้าง (เปิดได้แค่ภาพตัวอย่าง)" : "กำลังอ่านโครงสร้าง…"}</p>;
 
   const propsPanel = <PropSections scene={scene} selection={selection} missingFonts={unresolved} rev={rev} edit={canEdit && !file?.deleted_at ? edit : null}
-    style={canEdit && !file?.deleted_at ? style : null} onEditText={(vid) => setTextModal({ at: null, vid, initial: style.readText(vid) })} onFindReplace={() => setFindOpen(true)} />;
+    style={canEdit && !file?.deleted_at ? style : null}
+    paths={canEdit && !file?.deleted_at ? paths : null} pathEdit={pathEdit} nodeSel={nodeSel} onNodeSel={setNodeSel} onEditText={(vid) => setTextModal({ at: null, vid, initial: style.readText(vid) })} onFindReplace={() => setFindOpen(true)} />;
 
   const pagesPanel = (
     <div className="space-y-0.5 px-1.5">

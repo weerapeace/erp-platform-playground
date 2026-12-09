@@ -153,7 +153,7 @@ describe("vector editor registry", () => {
     expect(new Set(EDITOR_TOOLS.map((t) => t.id)).size).toBe(EDITOR_TOOLS.length);
   });
   it("เครื่องมือที่เปิดใช้ = ตัวที่ผ้าใบรู้จัก", () => {
-    expect(EDITOR_TOOLS.filter((t) => t.enabled && !t.href).map((t) => t.id).sort()).toEqual(["align", "clone", "direct", "ellipse", "eyedropper", "group", "hand", "line", "measure", "rect", "rotate", "scale", "select", "text", "zoom"]);
+    expect(EDITOR_TOOLS.filter((t) => t.enabled && !t.href).map((t) => t.id).sort()).toEqual(["align", "anchor", "clone", "direct", "ellipse", "eyedropper", "group", "hand", "line", "measure", "pen", "rect", "rotate", "scale", "scissors", "select", "text", "zoom"]);
     // เครื่องมือแบบลิงก์ (เปิดหน้าอื่น ไม่ใช่เครื่องมือบนผ้าใบ)
     expect(EDITOR_TOOLS.filter((t) => t.enabled && t.href).map((t) => t.id)).toEqual(["trace"]);
   });
@@ -232,5 +232,42 @@ describe("vector editor 5 history/save", () => {
   it("ชื่อไฟล์เวอร์ชัน", () => {
     expect(versionFileName("โลโก้ลูกค้า.ai", 0, 1)).toBe("โลโก้ลูกค้า.svg");
     expect(versionFileName("a/b.pdf", 1, 3)).toBe("a-b-หน้า2.svg");
+  });
+});
+import { insertNode, joinOpen, nearestOnPath, parsePath, segPoint, serializePath, splitAt, toggleSmooth } from "@/lib/vector-editor/path-model";
+describe("vector editor 6a path model", () => {
+  it("อ่าน/เขียน d ทุกคำสั่ง (สัมพัทธ์ · H/V · Q · A · Z)", () => {
+    const s = parsePath("m10 10 h20 v20 H10 z");
+    expect(s).toHaveLength(1); expect(s[0].closed).toBe(true); expect(s[0].nodes.map((n) => [n.x, n.y])).toEqual([[10, 10], [30, 10], [30, 30], [10, 30]]);
+    expect(serializePath(s)).toBe("M10 10L30 10L30 30L10 30Z");
+    const q = parsePath("M0 0Q10 10 20 0");
+    expect(q[0].nodes[1].x).toBe(20); expect(q[0].nodes[0].ox).toBeCloseTo(20 / 3);
+    const a = parsePath("M0 0A10 10 0 0 1 20 0");
+    const [mx, my] = segPoint(a[0], 0, 1); expect(mx).toBeCloseTo(10, 3); expect(Math.abs(my)).toBeCloseTo(10, 3);
+    expect(parsePath("M0 0L5 5M10 10L20 20")).toHaveLength(2);
+  });
+  it("เพิ่มจุดบนเส้นโค้งโดยรูปทรงไม่เปลี่ยน", () => {
+    const s = parsePath("M0 0C0 10 10 10 10 0")[0];
+    const before = segPoint(s, 0, 0.25);
+    insertNode(s, 0, 0.5);
+    expect(s.nodes).toHaveLength(3);
+    const after = segPoint(s, 0, 0.5);
+    expect(after[0]).toBeCloseTo(before[0]); expect(after[1]).toBeCloseTo(before[1]);
+  });
+  it("หาจุดใกล้สุดบนเส้น + กรรไกรตัด", () => {
+    const subs = parsePath("M0 0L100 0");
+    const h = nearestOnPath(subs, 40, 5)!;
+    expect(h.x).toBeCloseTo(40, 2); expect(h.dist).toBeCloseTo(5, 3);
+    const parts = splitAt(subs[0], h.seg, h.t);
+    expect(parts).toHaveLength(2); expect(parts[0].nodes[1].x).toBeCloseTo(40, 1); expect(parts[1].nodes[0].x).toBeCloseTo(40, 1);
+    const ring = splitAt(parsePath("M0 0H10V10H0Z")[0], 1, 0.5);
+    expect(ring).toHaveLength(1); expect(ring[0].closed).toBe(false); expect(ring[0].nodes[0].y).toBeCloseTo(5);
+  });
+  it("ต่อปลายเส้นที่ใกล้กันที่สุด + สลับจุดมุม/โค้ง", () => {
+    const j = joinOpen(parsePath("M0 0L10 0")[0], parsePath("M20 0L10 0")[0]);
+    expect(j.nodes.map((n) => n.x)).toEqual([0, 10, 20]);
+    const s = parsePath("M0 0L10 0L20 0")[0];
+    toggleSmooth(s, 1); expect(s.nodes[1].ix).toBeLessThan(10); expect(s.nodes[1].ox).toBeGreaterThan(10);
+    toggleSmooth(s, 1); expect(s.nodes[1].ix).toBe(10);
   });
 });

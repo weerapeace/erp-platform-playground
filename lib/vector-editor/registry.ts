@@ -42,10 +42,10 @@ export const EDITOR_TOOLS: EditorTool[] = [
   { id: "rect", label: "สี่เหลี่ยม", icon: "square", key: "M", session: "3a", enabled: true, group: "shape" },
   { id: "ellipse", label: "วงรี", icon: "circle", key: "L", session: "3a", enabled: true, group: "shape" },
   { id: "line", label: "เส้นตรง", icon: "line", key: "\\", session: "3a", enabled: true, group: "shape" },
-  { id: "pen", label: "ปากกา", icon: "vector-bezier", key: "P", session: "6a", enabled: false, group: "pen" },
-  { id: "anchor", label: "แก้จุดโหนด (เพิ่ม/ลบ/แปลงจุด)", icon: "anchor-add", key: "+", session: "6a", enabled: false, group: "pen" },
-  { id: "scissors", label: "กรรไกร (ตัดเส้นที่จุด)", icon: "scissors", key: "C", session: "6a", enabled: false, group: "pen" },
-  { id: "knife", label: "มีด (ผ่ารูปทรง)", icon: "eraser", session: "6a", enabled: false, group: "pen" },
+  { id: "pen", label: "ปากกา", icon: "vector-bezier", key: "P", session: "6a", enabled: true, group: "pen" },
+  { id: "anchor", label: "แก้จุดโหนด (เพิ่ม/ลบ/แปลงจุด)", icon: "anchor-add", key: "+", session: "6a", enabled: true, group: "pen" },
+  { id: "scissors", label: "กรรไกร (ตัดเส้นที่จุด)", icon: "scissors", key: "C", session: "6a", enabled: true, group: "pen" },
+  { id: "knife", label: "มีด (ผ่ารูปทรง)", icon: "eraser", session: "6b", enabled: false, group: "pen" },
   { id: "text", label: "ข้อความไทย", icon: "typography", key: "T", session: "3b", enabled: true, group: "text" },
   { id: "eyedropper", label: "ดูดสี / ดูดลักษณะ", icon: "color-picker", key: "I", session: "3b", enabled: true, group: "paint" },
   { id: "measure", label: "วัดระยะ", icon: "ruler-measure", key: "Shift+I", session: "2", enabled: true, group: "paint" },
@@ -105,11 +105,12 @@ export const EDITOR_PANELS: EditorPanel[] = [
 ];
 
 // ───────────── หมวดในแผงคุณสมบัติ (เรียงแบบ Illustrator) ─────────────
-export type PropSectionId = "transform" | "align" | "appearance" | "character" | "pathfinder" | "swatches" | "measure";
+export type PropSectionId = "transform" | "align" | "path" | "appearance" | "character" | "pathfinder" | "swatches" | "measure";
 export type PropSection = { id: PropSectionId; title: string; session: EditorSession; enabled: boolean; /** ตอนนี้ดูได้อย่างเดียว */ readOnly?: boolean; note?: string };
 export const PROP_SECTIONS: PropSection[] = [
   { id: "transform", title: "ตำแหน่งและขนาด", session: "3a", enabled: true, note: "พิมพ์ค่าแล้วกด Enter · ย่อขยายนับจากมุมซ้ายบน" },
   { id: "align", title: "จัดชิด · กระจาย · จัดเรียง", session: "3a", enabled: true },
+  { id: "path", title: "แก้เส้น · จุดโหนด", session: "6a", enabled: true },
   { id: "appearance", title: "ลักษณะ (พื้น · เส้น · ความโปร่ง)", session: "3b", enabled: true },
   { id: "character", title: "ตัวอักษร / ย่อหน้า", session: "3b", enabled: true },
   { id: "pathfinder", title: "รวม/ตัดรูปทรง (Pathfinder)", session: "6b", enabled: false },
