@@ -113,8 +113,8 @@ export function PropSections({ scene, selection, missingFonts, edit, style, onEd
               <Chip on={lock} onClick={() => setLock((l) => !l)} icon={lock ? "lock" : "lock-open"} label="คงสัดส่วน" />
               <Act icon="rotate-2" label="↺ 90°" onClick={() => edit.rotate(90)} />
               <Act icon="rotate-clockwise-2" label="↻ 90°" onClick={() => edit.rotate(-90)} />
-              <Act icon="flip-vertical" label="พลิกซ้าย-ขวา" onClick={() => edit.flip("h")} />
-              <Act icon="flip-horizontal" label="พลิกบน-ล่าง" onClick={() => edit.flip("v")} />
+              <Act icon="arrows-exchange" label="พลิกซ้าย-ขวา" onClick={() => edit.flip("h")} />
+              <Act icon="arrows-sort" label="พลิกบน-ล่าง" onClick={() => edit.flip("v")} />
             </div>
           </div>
         ) : (
@@ -133,19 +133,19 @@ export function PropSections({ scene, selection, missingFonts, edit, style, onEd
             <IconBtn key={m} icon={ic} title={t} onClick={() => edit.align(m, toPage)} />
           ))}
           <span className="mx-0.5 h-5 w-px bg-[#E6E5E1]" />
-          <IconBtn icon="layout-distribute-vertical" title="กระจายระยะห่างแนวนอนให้เท่ากัน (3 ชิ้นขึ้นไป)" onClick={() => edit.distribute("h")} />
-          <IconBtn icon="layout-distribute-horizontal" title="กระจายระยะห่างแนวตั้งให้เท่ากัน (3 ชิ้นขึ้นไป)" onClick={() => edit.distribute("v")} />
+          <IconBtn icon="columns" title="กระจายระยะห่างแนวนอนให้เท่ากัน (3 ชิ้นขึ้นไป)" onClick={() => edit.distribute("h")} />
+          <IconBtn icon="layout-list" title="กระจายระยะห่างแนวตั้งให้เท่ากัน (3 ชิ้นขึ้นไป)" onClick={() => edit.distribute("v")} />
         </div>
         <Chip on={toPage || selection.length === 1} onClick={() => setToPage((t) => !t)} icon="file" label={selection.length === 1 ? "ชิดกับหน้า (ชิ้นเดียว)" : "ชิดกับหน้า แทนชิดกันเอง"} />
         <div className="flex flex-wrap items-center gap-1">
-          <Act icon="stack-front" label="หน้าสุด" onClick={() => edit.arrange("front")} />
-          <Act icon="arrow-up" label="ขึ้น 1" onClick={() => edit.arrange("forward")} />
-          <Act icon="arrow-down" label="ลง 1" onClick={() => edit.arrange("backward")} />
-          <Act icon="stack-back" label="หลังสุด" onClick={() => edit.arrange("back")} />
+          <Act icon="stack-2" label="หน้าสุด" onClick={() => edit.arrange("front")} />
+          <Act icon="chevron-up" label="ขึ้น 1" onClick={() => edit.arrange("forward")} />
+          <Act icon="chevron-down" label="ลง 1" onClick={() => edit.arrange("backward")} />
+          <Act icon="stack" label="หลังสุด" onClick={() => edit.arrange("back")} />
         </div>
         <div className="flex flex-wrap items-center gap-1">
           <Act icon="folders" label="จัดกลุ่ม" onClick={edit.group} />
-          <Act icon="folder-off" label="แยกกลุ่ม" onClick={edit.ungroup} />
+          <Act icon="arrows-split-2" label="แยกกลุ่ม" onClick={edit.ungroup} />
           <Act icon="copy" label="ทำสำเนา" onClick={() => edit.duplicate()} />
           <Act icon="trash" label="ลบ" onClick={() => edit.remove()} />
         </div>

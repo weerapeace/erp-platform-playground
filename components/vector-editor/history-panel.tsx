@@ -19,7 +19,7 @@ export function HistoryPanel({ history, canSave, saving, onSaveVersion }: { hist
     <button key={`${depth}-${label}`} type="button" onClick={() => history.jumpTo(depth)} disabled={state === "current"}
       className={`flex min-h-7 w-full items-center gap-2 px-3 py-1 text-left text-[12px] ${state === "current" ? "bg-[#EEF2FC] font-medium text-[#1C1C1B]" : state === "undone" ? "text-[#B5B4AE] hover:bg-[#FAFAF8]" : "text-[#4A4A46] hover:bg-[#FAFAF8]"}`}
       title={state === "current" ? "อยู่ที่ก้าวนี้" : "คลิกเพื่อกลับไปที่ก้าวนี้"}>
-      <span className="w-4 shrink-0 text-center text-[11px] text-[#A8A7A1]">{state === "current" ? <Icon name="point-filled" /> : state === "start" ? <Icon name="file" /> : depth}</span>
+      <span className="w-4 shrink-0 text-center text-[11px] text-[#A8A7A1]">{state === "current" ? <Icon name="circle-dot" /> : state === "start" ? <Icon name="file" /> : depth}</span>
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {at && <span className="shrink-0 text-[10px] tabular-nums text-[#A8A7A1]">{hhmm(at)}</span>}
     </button>
