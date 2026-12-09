@@ -5,6 +5,8 @@
  * ใช้ที่: app/design/vector/font-creator/*
  */
 import { apiFetch } from "@/lib/api";
+import { uploadFontToLibrary } from "@/lib/font-library-client";
+import type { BrandFont } from "@/lib/creative-studio-type";
 import { traceImage, type RawImage } from "@/lib/vector-editor/trace";
 import { cutWhole } from "@/lib/font-creator/slice";
 import { autoPlace, readPath, type Placed } from "@/lib/font-creator/place";
@@ -71,16 +73,30 @@ export async function traceSingle(ch: string, img: RawImage, threshold = 140): P
 
 /** ส่งออก .ttf / .otf แล้วดาวน์โหลด · คืนจำนวนตัวที่ใส่ */
 export async function exportFont(project: FontProject, glyphs: FontGlyph[], fmt: "ttf" | "otf", approvedOnly: boolean): Promise<{ count: number; bytes: Uint8Array; fileName: string }> {
+  const r = await buildFontFile(project, glyphs, fmt, approvedOnly);
+  const blob = new Blob([r.bytes as BlobPart], { type: fmt === "ttf" ? "font/ttf" : "font/otf" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = r.fileName; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  return r;
+}
+
+/** เพิ่มเข้าคลังฟอนต์กลาง ผ่านบริการของคลังฟอนต์ (R-D · ไม่เขียนตารางฟอนต์เอง) — TTF เฉพาะตัวที่อนุมัติ · ตระกูล = ชื่อฟอนต์ */
+export async function addFontToLibrary(project: FontProject, glyphs: FontGlyph[]): Promise<{ count: number; font: BrandFont }> {
+  const r = await buildFontFile(project, glyphs, "ttf", true);
+  const font = await uploadFontToLibrary(new Blob([r.bytes as BlobPart], { type: "font/ttf" }), {
+    family: project.name, weight: project.weight, italic: false, fileName: r.fileName, from: "font-creator",
+  });
+  return { count: r.count, font };
+}
+
+/** สร้างไฟล์ฟอนต์ในเครื่อง (ไม่ดาวน์โหลด) */
+export async function buildFontFile(project: FontProject, glyphs: FontGlyph[], fmt: "ttf" | "otf", approvedOnly: boolean): Promise<{ count: number; bytes: Uint8Array; fileName: string }> {
   const list: FontGlyphInput[] = glyphs
     .filter((g) => g.path && (approvedOnly ? g.status === 3 : g.status > 0))
     .map((g) => ({ ch: g.ch, contours: readPath(g.path), advance: g.advance ?? 0 }));
   if (!list.length) throw new Error(approvedOnly ? "ยังไม่มีตัวที่อนุมัติ — อนุมัติก่อน หรือเลือก \"ทุกตัวที่มีเส้น\"" : "ยังไม่มีตัวที่แปลงเป็นเส้น");
   const meta = { family: project.name, style: weightName(project.weight), weight: project.weight, designer: project.created_by_name ?? undefined };
   const bytes = fmt === "ttf" ? buildTtf(meta, list) : await (await import("@/lib/font-creator/otf")).buildOtf(meta, list);
-  const fileName = fontFileName(project.name, meta.style, fmt);
-  const blob = new Blob([bytes as BlobPart], { type: fmt === "ttf" ? "font/ttf" : "font/otf" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob); a.download = fileName; a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-  return { count: list.length, bytes, fileName };
+  return { count: list.length, bytes, fileName: fontFileName(project.name, meta.style, fmt) };
 }

@@ -16,7 +16,7 @@ import { useMediaQuery } from "@/lib/use-media-query";
 import { VectorPageLayout } from "@/components/vector-editor/vector-nav";
 import { GLYPH_SETS, STATUS_DOT, STATUS_LABEL, STYLE_TAGS, glyphsOfSets, setOf, uniCode, weightLabel, weightName, type SetKey } from "@/lib/font-creator/glyphs";
 import {
-  createFontProject, deleteFontProject, getFontProject, listFontProjects, restoreFontProject, updateFontProject,
+  addFontToLibrary, createFontProject, deleteFontProject, getFontProject, listFontProjects, restoreFontProject, updateFontProject,
 } from "@/lib/font-creator/client";
 import type { FontGlyph, FontProject } from "@/lib/font-creator/types";
 import { GlyphMini, TestLine } from "./glyph-svg";
@@ -133,6 +133,7 @@ function FontEditor({ id, canEdit }: { id: string; canEdit: boolean }) {
   const [sheet, setSheet] = useState(false);
   const [modal, setModal] = useState<null | "prompt" | "settings" | "export">(null);
   const [testText, setTestText] = useState("");
+  const [adding, setAdding] = useState(false);
 
   const load = useCallback(async () => {
     setErr(null);
@@ -194,9 +195,19 @@ function FontEditor({ id, canEdit }: { id: string; canEdit: boolean }) {
       onPrev={() => step(-1)} onNext={() => step(1)} canEdit={canEdit} compact={phone} />
   );
 
+  const approvedWithPath = Array.from(glyphs.values()).filter((g) => g.status === 3 && g.path).length;
+  const doAddToLibrary = async () => {
+    setAdding(true);
+    try {
+      const r = await addFontToLibrary(project, Array.from(glyphs.values()));
+      toast.success(`เพิ่ม "${project.name}" (${r.count} ตัว) เข้าคลังฟอนต์แล้ว — ดู/ลบได้ที่หน้าคลังฟอนต์`);
+    } catch (e) { toast.error((e as Error).message); } finally { setAdding(false); }
+  };
   const addToLibrary = (
-    <button type="button" disabled title="รอคลังฟอนต์ใหม่ขึ้นเว็บก่อน แล้วปุ่มนี้จะใช้ได้" className="h-9 shrink-0 rounded-lg bg-[#1C1C1B] px-3 text-[13px] font-medium text-white opacity-40">
-      {phone ? "รอคลังฟอนต์" : "เพิ่มเข้าคลังฟอนต์ · รอคลังฟอนต์ใหม่"}
+    <button type="button" disabled={!canEdit || adding || approvedWithPath === 0} onClick={() => void doAddToLibrary()}
+      title={approvedWithPath === 0 ? "อนุมัติอย่างน้อย 1 ตัวก่อน" : "ส่งไฟล์ TTF (เฉพาะตัวที่อนุมัติ) เข้าคลังฟอนต์ — ชื่อตระกูล = ชื่อฟอนต์นี้"}
+      className="h-9 shrink-0 rounded-lg bg-[#1C1C1B] px-3 text-[13px] font-medium text-white disabled:opacity-40">
+      {adding ? "กำลังเพิ่ม…" : phone ? "เข้าคลังฟอนต์" : "เพิ่มเข้าคลังฟอนต์"}
     </button>
   );
 
