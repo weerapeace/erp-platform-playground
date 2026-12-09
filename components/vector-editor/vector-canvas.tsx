@@ -608,7 +608,7 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
   }, []);
 
   return (
-    <div ref={wrap} className={`relative h-full w-full select-none overflow-hidden ${p.className ?? ""}`} style={{ touchAction: "none", overscrollBehavior: "contain" }}
+    <div ref={wrap} className={`absolute inset-0 select-none overflow-hidden ${p.className ?? ""}`} style={{ touchAction: "none", overscrollBehavior: "contain" }}
       onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
       onPointerLeave={() => { if (!drag.current && lastHover.current) { lastHover.current = null; props.current.onHover?.(null); } }}
       onDoubleClick={onDoubleClick} onContextMenu={(e) => e.preventDefault()}

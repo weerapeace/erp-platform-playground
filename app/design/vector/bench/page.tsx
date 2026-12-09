@@ -103,7 +103,7 @@ function Bench() {
       </div>
       <div className="relative min-h-0 flex-1" style={{ background: "#E9E8E4" }}>
         {scene ? (
-          <VectorCanvas ref={api} scene={scene} rev={0} selection={[]} tool="select" isolate={null} wheelMode="zoom" pageLabel={`ไฟล์ทดสอบ ${spec.label}`} className="absolute inset-0" />
+          <VectorCanvas ref={api} scene={scene} rev={0} selection={[]} tool="select" isolate={null} wheelMode="zoom" pageLabel={`ไฟล์ทดสอบ ${spec.label}`} />
         ) : <div className="absolute inset-0 flex items-center justify-center text-[13px] text-[#6B6B66]">กำลังสร้างไฟล์ทดสอบ {spec.label}…</div>}
       </div>
       <div className="max-h-[40%] overflow-auto border-t border-[#E6E5E1] bg-white p-3 text-[13px]">

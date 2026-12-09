@@ -413,7 +413,7 @@ export function VectorEditorView({ id }: { id: string }) {
           onLockedHit={onLockedHit}
           onIsolate={setIsolate}
           onZoomChange={setZoomPct}
-          className="absolute inset-0" />
+          />
       ) : <div className="absolute inset-0 flex items-center justify-center">{loadingView}</div>}
       {warningPill && <div className="pointer-events-none absolute inset-x-0 top-3 z-10 flex justify-center px-3"><div className="pointer-events-auto max-w-full">{warningPill}</div></div>}
       {isolate && scene && (
