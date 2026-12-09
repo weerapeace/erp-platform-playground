@@ -11,7 +11,7 @@ import type { StageBox, StageLabel, StageModel, StagePlate, StageDraggable, Stag
 import { drawBuildingExterior, drawDecor, type ExtOut } from "./exterior";
 import {
   rackColor, stockZoneColor, rackLevelHeights, shade, aisleWarnings, wallSegments, openingSeg, doorClearance, isOpening, WALL_T, openingVert, OPENING_MAX_TOP, rackTotalHeight, rackTotalLimit,
-  parkArea, toStage, lampZone, lampWatts, type ParkArea,
+  parkArea, toStage, lampZone, lampWatts, type ParkArea, paintZoneColor, paintLegend,
   itemColor, itemBaseSize, mobileUnits, MOBILE_UNIT_D, MOBILE_GAP, PACK_TABLE_H, boxColor, boxesOfStack, boxesInBin, binCounts, holderIdOf, glassLevelsOf, type WhBox, type WhBinItem,
   type WhLayoutTree, type WhStockZone, type WhRack, type WhZoneKind, type WhFloorPart, type WallSeg, type WhFloorZone, type WhFloorItem,
   buildingStyle, DECOR_DEF,
@@ -22,7 +22,7 @@ const BASE_H = 0.08;             // ขาตั้งใต้แผ่นช�
 const POST = 0.06;               // เสาชั้นวาง (เมตร)
 const PLATE = 0.03;              // ความหนาแผ่นชั้น
 
-const ZONE_COLOR: Record<WhZoneKind, string> = { lift: "#AFA9EC", door: "#85B7EB", pack: "#5DCAA5", aisle: "#FAC775", nogo: "#F09595", other: "#D3D1C7" };
+const ZONE_COLOR: Record<WhZoneKind, string> = { lift: "#AFA9EC", door: "#85B7EB", pack: "#5DCAA5", aisle: "#FAC775", nogo: "#F09595", other: "#D3D1C7", paint: "#5DCAA5" };
 const WALL = ["#F1EFE8", "#E8E5DC"];
 const WARN = "#E24B4A";
 
@@ -70,6 +70,10 @@ type Opts = {
   boxes?: WhBox[];
   /** ผนังเต็มความสูง (ด้านที่หันเข้ากล้องโปร่งเอง) · ไม่ใส่ = ผนังเตี้ยตัดไว้ 1.2 ม. */
   fullWalls?: boolean;
+  /** เครื่องมือยางลบ: ผนังรอบตึกกดได้ด้วย (pick "w:edge:<ด้าน>") */
+  erasing?: boolean;
+  /** โซนสีที่ซ่อนไว้ (กดตาในคำอธิบายสี) = key "ชื่อ|สี" */
+  hidePaint?: string[];
   /** ของที่วางตรงในช่องชั้นวาง → ช่องที่มีของ = ก้อนสีเขียว + ตัวเลขจำนวนรายการ (ชั้นวางที่เลือก) · ไฮไลต์ช่อง = hits "bin:<rack>:<ระดับ>:<ช่อง>" */
   binItems?: WhBinItem[];
   /** แสดงที่พักชั้นวาง (เส้นประข้างตึก) · ชิ้น parked วาดในที่พักเสมอ · true = โชว์กรอบแม้ยังว่าง (โหมดจัดผัง) */
@@ -182,7 +186,7 @@ function floorInterior(tree: WhLayoutTree, floorId: string, o: Opts, dx: number,
   drawStructure((tree.parts ?? []).filter((p) => p.floor_id === floorId), lo, W, D, B, P, L);
   const zm = zoneById(o);
   for (const zn of tree.zones.filter((x) => x.floor_id === floorId)) {
-    P.push({ x: zn.pos_x, y: zn.pos_y, z: 0.015, w: zn.width, d: zn.depth, color: ZONE_COLOR[zn.kind] ?? ZONE_COLOR.other, opacity: 0.4 });
+    P.push({ x: zn.pos_x, y: zn.pos_y, z: zn.kind === "paint" ? 0.008 : 0.015, w: zn.width, d: zn.depth, color: zn.kind === "paint" ? paintZoneColor(zn, o.stockZones, o.zoneColors) : ZONE_COLOR[zn.kind] ?? ZONE_COLOR.other, opacity: 0.4 });
     if (zn.kind === "pack" || zn.kind === "lift" || zn.kind === "door") zoneModel(zn, lo, W, D, B, P, L);
   }
   let top = WALL_H;
@@ -303,7 +307,7 @@ function drawWall(seg: WallSeg, openings: WhFloorPart[], o: Opts, out: StageBox[
   const mine = openings.filter((op) => openingSeg(op, [seg]) === seg)
     .map((op) => ({ op, a: seg.horiz ? op.pos_x : op.pos_y, b: (seg.horiz ? op.pos_x + op.width : op.pos_y + op.depth) }))
     .sort((p, q) => p.a - q.a);
-  const wallPick = seg.side ? undefined : `p:${seg.id}`;
+  const wallPick = seg.side ? (o.erasing ? `w:${seg.id}` : undefined) : `p:${seg.id}`;
   const wallDrag = seg.side || !o.editable ? undefined : seg.id;
   const fade = o.fullWalls && seg.side ? seg.side : undefined;
   const box = (a: number, b: number, z: number, h: number, color: string, extra: Partial<StageBox> = {}) => {
@@ -329,6 +333,9 @@ function drawWall(seg: WallSeg, openings: WhFloorPart[], o: Opts, out: StageBox[
       box(m.a, m.b, 0, sill, WALL_C, { pick, dragId });
       if (ov.top > ov.sill + 0.01) box(m.a, m.b, ov.sill, ov.top - ov.sill, GLASS, { opacity: 0.45, edges: true, pick, dragId, fade: undefined });
       if (WALL_H > gt + 0.01) box(m.a, m.b, gt, WALL_H - gt, WALL_C, { pick, dragId });   // ผนังเหนือหน้าต่าง (ผนังเต็ม)
+    } else if (m.op.kind === "gap") {
+      // ช่องโล่ง (ยางลบเจาะผนังรอบตึก) = ไม่มีผนังช่วงนี้ · มีแค่กล่องกดได้ด้านล่าง
+      plates.push({ x: m.op.pos_x, y: m.op.pos_y, z: 0.01, w: m.op.width, d: m.op.depth, color: WALL_TOP, opacity: 0.25 });
     } else {
       // บานประตูเปิดตั้งฉาก (ฝั่งในตึก) + พื้นที่เปิดประตู (ห้ามวางของ)
       const L = m.b - m.a;
@@ -397,7 +404,7 @@ function partHandles(p: WhFloorPart): StageHandles {
     id: p.id, x: p.pos_x, y: p.pos_y, w: p.width, d: p.depth, z: 0, h: p.kind === "column" ? COL_H : openingH(p),
     edges: lengthOnly ? (horiz ? ["e", "w"] : ["n", "s"]) : ["n", "s", "e", "w"],
     rotate: p.kind === "wall" || p.kind === "stairs", min: p.kind === "column" ? 0.2 : 0.5,
-    ...(isOpening(p.kind) ? { vert: { cx: p.pos_x + p.width / 2, cy: p.pos_y + p.depth / 2, ...openingVert(p), canSill: p.kind === "window", minH: p.kind === "window" ? 0.2 : 1.5, maxTop: OPENING_MAX_TOP } } : {}),
+    ...(isOpening(p.kind) && p.kind !== "gap" ? { vert: { cx: p.pos_x + p.width / 2, cy: p.pos_y + p.depth / 2, ...openingVert(p), canSill: p.kind === "window", minH: p.kind === "window" ? 0.2 : 1.5, maxTop: OPENING_MAX_TOP } } : {}),
   };
 }
 
@@ -423,7 +430,26 @@ export function floorModel(tree0: WhLayoutTree, floorId: string, o: Opts): Stage
     if (o.editable) draggables.push({ id: p.id, x: p.pos_x, y: p.pos_y, w: p.width, d: p.depth, z: 0 });
     if (o.editable && single && !o.noHandles && o.selected?.kind === "part" && o.selected.id === p.id) handles = partHandles(p);
   }
-  for (const zn of tree.zones.filter((x) => x.floor_id === floorId)) {
+  // โซนสี (ปูพื้น): ชื่อโซนบนชิ้นใหญ่สุดของแต่ละโซน · ซ่อนได้จากคำอธิบายสี · ลากย้ายได้เมื่อเลือกอยู่ (ไม่งั้นลากพื้นห้อง = ตีกรอบเลือกเหมือนเดิม)
+  const floorZones = tree.zones.filter((x) => x.floor_id === floorId);
+  const legend = paintLegend(floorZones, o.stockZones, o.zoneColors);
+  const hidden = new Set(legend.filter((r) => o.hidePaint?.includes(r.key)).flatMap((r) => r.ids));
+  for (const r of legend) {
+    if (hidden.has(r.ids[0])) continue;
+    const big = floorZones.filter((z) => r.ids.includes(z.id)).sort((a, b) => b.width * b.depth - a.width * a.depth)[0];
+    if (big) labels.push({ text: r.label, x: big.pos_x + big.width / 2, y: big.pos_y + big.depth / 2, z: 0.15, size: 0.55, color: shade(r.color, -0.45), bg: "none" });
+  }
+  floorZones.forEach((zn, i) => {
+    if (zn.kind !== "paint" || hidden.has(zn.id)) return;
+    const sel = isPicked(o, "zone", zn.id);
+    plates.push({ x: zn.pos_x, y: zn.pos_y, z: 0.006 + Math.min(i, 40) * 0.0002, w: zn.width, d: zn.depth, color: paintZoneColor(zn, o.stockZones, o.zoneColors), opacity: 0.45, outline: sel ? "sel" : o.hits?.includes(zn.id) ? "hit" : null,
+      pick: o.editable ? `z:${zn.id}` : undefined, dragId: o.editable && sel ? zn.id : undefined });
+    if (o.editable && sel) draggables.push({ id: zn.id, x: zn.pos_x, y: zn.pos_y, w: zn.width, d: zn.depth, z: 0 });
+    if (o.editable && single && !o.noHandles && o.selected?.kind === "zone" && o.selected.id === zn.id)
+      handles = { id: zn.id, x: zn.pos_x, y: zn.pos_y, w: zn.width, d: zn.depth, z: 0, h: 0.05, edges: ["n", "s", "e", "w"], rotate: true, min: 0.5 };
+  });
+  for (const zn of floorZones) {
+    if (zn.kind === "paint") continue;
     const sel = isPicked(o, "zone", zn.id);
     plates.push({ x: zn.pos_x, y: zn.pos_y, z: 0.015, w: zn.width, d: zn.depth, color: ZONE_COLOR[zn.kind] ?? ZONE_COLOR.other, opacity: zn.kind === "aisle" ? 0.6 : 0.4, outline: sel ? "sel" : o.hits?.includes(zn.id) ? "hit" : null,
       pick: o.editable ? `z:${zn.id}` : undefined, dragId: o.editable ? zn.id : undefined });

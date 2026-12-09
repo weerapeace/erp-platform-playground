@@ -20,14 +20,14 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { loadThree } from "@/lib/three-loader";
 import { Icon } from "@/components/icon";
-import { createStage, type Stage, type StageCallbacks, type StageModel, type StageRect, type StageTool } from "./engine";
+import { createStage, type Stage, type StageCallbacks, type StageModel, type StageRect, type StageTool, type StageFloorToolEvent } from "./engine";
 
-export type { StageModel, StageRect, StageTool, StageQuality, StageLighting, StageHeat, StagePrism } from "./engine";
+export type { StageModel, StageRect, StageTool, StageQuality, StageLighting, StageHeat, StagePrism, StageFloorToolEvent } from "./engine";
 export { siteModel, buildingModel, floorModel, parsePick, rackHeight, COUNT_TINT, COUNT_TINT_LABEL, type Pick } from "./models";
 
 const TOP_KEY = "wh3d.topView";
 
-export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, placeAt, onPlace, onPlaceMove, onPlaceCancel, tool = "select", toolbox, corner, bottomBar, children, className = "" }: {
+export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel, tool = "select", toolbox, corner, bottomBar, children, className = "" }: {
   model: StageModel;
   onPick: (pick: string | null, mods: { shift: boolean }) => void;
   canPlace?: (id: string, x: number, y: number) => boolean;
@@ -46,6 +46,7 @@ export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd,
   /** ลากจุดจับบน/ล่างของหน้าต่าง/ประตู */
   onOpeningHeight?: StageCallbacks["onOpeningHeight"];
   onDrawWall?: (r: StageRect, kind: "wall" | "rail") => void;
+  onFloorTool?: (tool: "erase" | "paint", ev: StageFloorToolEvent) => void;
   placeAt?: StageCallbacks["placeAt"];
   onPlace?: StageCallbacks["onPlace"];
   onPlaceMove?: StageCallbacks["onPlaceMove"];
@@ -67,8 +68,8 @@ export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd,
   const [top, setTop] = useState(false);
   const [space, setSpace] = useState(false);
   // ค่าล่าสุดของ callback — เครื่องวาดสร้างครั้งเดียว ไม่ต้องสร้างใหม่ทุกครั้งที่หน้า render
-  const cb = useRef({ onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, placeAt, onPlace, onPlaceMove, onPlaceCancel });
-  cb.current = { onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, placeAt, onPlace, onPlaceMove, onPlaceCancel };
+  const cb = useRef({ onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel });
+  cb.current = { onPick, canPlace, constrainDrag, onDragEnd, onDragMove, canResize, onResize, onRotate, canSpin, spinFits, onSpin, onBoxSelect, onOpeningHeight, onDrawWall, onFloorTool, placeAt, onPlace, onPlaceMove, onPlaceCancel };
   const latest = useRef(model);
   latest.current = model;
   const effTool: StageTool = space ? "hand" : tool;
@@ -95,6 +96,7 @@ export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd,
           onBoxSelect: (ids, m) => cb.current.onBoxSelect?.(ids, m),
           onOpeningHeight: (id, a, b) => cb.current.onOpeningHeight?.(id, a, b),
           onDrawWall: (r, k) => cb.current.onDrawWall?.(r, k),
+          onFloorTool: (t, ev) => cb.current.onFloorTool?.(t, ev),
           placeAt: (x, y) => cb.current.placeAt?.(x, y) ?? null,
           onPlace: (x, y, m) => cb.current.onPlace?.(x, y, m),
           onPlaceMove: (x, y) => cb.current.onPlaceMove?.(x, y),
@@ -149,7 +151,7 @@ export function Warehouse3D({ model, onPick, canPlace, constrainDrag, onDragEnd,
       )}
       {state === "ready" && children && <div className="pointer-events-none absolute right-2 top-2 z-[5] flex max-w-[calc(100%-1rem)] flex-col items-end gap-1 md:max-w-[60%]">{children}</div>}
       {state === "ready" && toolbox}
-      {state === "ready" && bottomBar && <div className="absolute bottom-2 left-1/2 z-[6] flex max-w-[calc(100%-1rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 md:bottom-12">{bottomBar}</div>}
+      {state === "ready" && bottomBar && <div className="absolute bottom-16 left-1/2 z-[6] flex max-w-[calc(100%-1rem)] -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 md:bottom-12">{bottomBar}</div>}
       {state === "ready" && (
         <div className="absolute right-2 top-1/2 z-[5] flex -translate-y-1/2 flex-col gap-1 md:bottom-2 md:top-auto md:translate-y-0 md:flex-row">
           <button type="button" className={`${btn} text-xs font-medium`} onClick={toggleTop} title={top ? "กลับเป็นภาพ 3 มิติ" : "มองจากด้านบน (แปลน 2D)"} aria-label="สลับ 2D / 3D">{top ? "3D" : "2D"}</button>

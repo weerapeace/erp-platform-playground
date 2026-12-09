@@ -26,7 +26,7 @@ export function perimeterOpenings(parts: WhFloorPart[], W: number, D: number, fl
   const segs = wallSegments(parts, W, D);
   const out: Opening[] = [];
   for (const p of parts) {
-    if (!isOpening(p.kind)) continue;
+    if (!isOpening(p.kind) || p.kind === "gap") continue;   // ช่องโล่ง = ไม่วาดบนผนังนอก
     const s = openingSeg(p, segs);
     if (!s?.side) continue;
     const v = openingVert(p);

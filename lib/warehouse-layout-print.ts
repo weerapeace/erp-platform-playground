@@ -52,7 +52,9 @@ function wallSvg(seg: WallSeg, openings: WhFloorPart[]): string {
   let cur = along;
   for (const m of mine) {
     rect(cur, m.a, "#5F5E5A");
-    if (m.o.kind === "window") {
+    if (m.o.kind === "gap") {
+      // ช่องโล่ง = ไม่มีผนังช่วงนี้
+    } else if (m.o.kind === "window") {
       rect(m.a, m.b, "#FFFFFF", `stroke="#378ADD" stroke-width="0.03"`);
       out.push(seg.horiz ? `<line x1="${n2(m.a)}" y1="${n2(seg.y + seg.d / 2)}" x2="${n2(m.b)}" y2="${n2(seg.y + seg.d / 2)}" stroke="#378ADD" stroke-width="0.03"/>`
         : `<line x1="${n2(seg.x + seg.w / 2)}" y1="${n2(m.a)}" x2="${n2(seg.x + seg.w / 2)}" y2="${n2(m.b)}" stroke="#378ADD" stroke-width="0.03"/>`);
@@ -124,6 +126,7 @@ export function floorPlanSvg(o: Pick<FloorPlanPrintOpts, "building" | "racks" | 
   for (let x = 1; x < W; x++) out.push(`<line x1="${x}" y1="0" x2="${x}" y2="${D}" stroke="#EEEDE8" stroke-width="0.015"/>`);
   for (let y = 1; y < D; y++) out.push(`<line x1="0" y1="${y}" x2="${W}" y2="${y}" stroke="#EEEDE8" stroke-width="0.015"/>`);
   for (const z of o.zones) {
+    if (z.kind === "paint") continue;   // โซนสีปูพื้น = ดูในภาพ 3D (ยังไม่พิมพ์ · ข้อเสนอ 6 ไม่ได้เลือก)
     out.push(`<rect x="${n2(z.pos_x)}" y="${n2(z.pos_y)}" width="${n2(z.width)}" height="${n2(z.depth)}" fill="${o.color ? ZONE_FILL[z.kind] ?? ZONE_FILL.other : "#F4F4F2"}" stroke="#B4B2A9" stroke-width="0.02" stroke-dasharray="0.1 0.08"/>`);
     // แบบย่อยของโซน: บันไดขึ้น/ลง · ลิฟต์ · ทางเดินทิศ (รอบ 2.5)
     const along = z.width >= z.depth;

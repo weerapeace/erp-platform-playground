@@ -32,10 +32,15 @@ export type WhRack = {
 };
 export type WhFloorZone = { id: string; floor_id: string; label: string; kind: WhZoneKind; pos_x: number; pos_y: number; width: number; depth: number;
   /** แบบย่อย (รอบ 2.5): ลิฟต์/บันได up | down | elevator · ทางเดิน both | fwd | back · ไม่ใส่ = ค่าเริ่ม */
-  style?: string | null };
-export type WhZoneKind = "lift" | "door" | "pack" | "aisle" | "nogo" | "other";
+  style?: string | null;
+  /** โซนสี (ปูพื้น · 2026-12-09): สีที่ตั้งเอง · ไม่ใส่ = ตามโซนสต๊อก (warehouse_id) หรือสีตามประเภท */
+  color?: string | null;
+  /** โซนสี: ผูกกับคลัง/โซนสต๊อก (FG · RAW …) = สีเดียวกับแถบโซน */
+  warehouse_id?: string | null };
+/** paint = โซนสีปูพื้น (ทับพื้นได้ทุกที่ ไม่กันการวางของ · หลายชิ้นชื่อ+สีเดียวกัน = โซนเดียวกัน) */
+export type WhZoneKind = "lift" | "door" | "pack" | "aisle" | "nogo" | "other" | "paint";
 /** โครงอาคารในชั้น — ประตู/หน้าต่าง = กรอบบนแนวผนัง (ผนังรอบตึก: ตำแหน่งติดลบ/เกินพื้นได้ เพราะผนังอยู่นอกพื้น) */
-export type WhPartKind = "wall" | "column" | "door" | "window" | "stairs";
+export type WhPartKind = "wall" | "column" | "door" | "window" | "stairs" | "gap";
 export type WhFloorPart = { id: string; floor_id: string; kind: WhPartKind; label: string; pos_x: number; pos_y: number; width: number; depth: number;
   /** หน้าต่าง: ขอบล่างสูงจากพื้น (ม.) · ไม่ใส่ = 0.8 */ sill_h?: number | null;
   /** หน้าต่าง/ประตู: ความสูงช่อง (ม.) · ไม่ใส่ = หน้าต่าง 1.2 / ประตู 2.1 */ height?: number | null };
@@ -87,7 +92,7 @@ export type WhLayoutResponse = WhLayoutTree & {
 
 /** ป้ายโซนพื้น */
 export const ZONE_KIND_LABEL: Record<WhZoneKind, string> = {
-  lift: "ลิฟต์/บันได", door: "ประตูรับ-ส่งของ", pack: "โต๊ะแพ็ก", aisle: "ทางเดิน", nogo: "ห้ามเข้า", other: "โซนอื่น",
+  lift: "ลิฟต์/บันได", door: "ประตูรับ-ส่งของ", pack: "โต๊ะแพ็ก", aisle: "ทางเดิน", nogo: "ห้ามเข้า", other: "โซนอื่น", paint: "โซนสี",
 };
 export const ZONE_KINDS = Object.keys(ZONE_KIND_LABEL) as WhZoneKind[];
 
@@ -386,6 +391,8 @@ export function cleanZone(v: Partial<WhFloorZone>): Omit<WhFloorZone, "id" | "fl
     pos_x: Math.max(0, num(v.pos_x, 0)), pos_y: Math.max(0, num(v.pos_y, 0)),
     width: clamp(num(v.width, 3), LIMITS.zoneSize[0], LIMITS.zoneSize[1]),
     depth: clamp(num(v.depth, 2), LIMITS.zoneSize[0], LIMITS.zoneSize[1]),
+    color: kind === "paint" && isHexColor(v.color) ? v.color.toUpperCase() : null,
+    warehouse_id: kind === "paint" && typeof v.warehouse_id === "string" && UUID_RE.test(v.warehouse_id) ? v.warehouse_id : null,
   };
 }
 
@@ -432,15 +439,16 @@ export const rackBinCount = (r: Pick<WhRack, "levels" | "bins">) => r.levels * r
 // ══ รอบ 2 (2026-12-02): โครงอาคาร · เทมเพลตชั้นวาง · ประวัติผังชั้น ══════════════════
 
 // ── โครงอาคาร ─────────────────────────────────────────────────────────────────
-export const PART_KIND_LABEL: Record<WhPartKind, string> = { wall: "ผนัง", column: "เสา", door: "ประตู", window: "หน้าต่าง", stairs: "บันได" };
+export const PART_KIND_LABEL: Record<WhPartKind, string> = { wall: "ผนัง", column: "เสา", door: "ประตู", window: "หน้าต่าง", stairs: "บันได", gap: "ช่องโล่ง" };
 export const PART_KINDS = Object.keys(PART_KIND_LABEL) as WhPartKind[];
 /** ความหนาผนัง (เมตร) — ผนังรอบตึกอยู่นอกพื้น (−WALL_T..0 และ กว้าง..กว้าง+WALL_T) ไม่กินที่วางของ */
 export const WALL_T = 0.2;
 /** ขนาดเริ่มต้นตอนเพิ่ม (กว้าง × ลึก) */
 export const PART_DEFAULT: Record<WhPartKind, { w: number; d: number }> = {
-  wall: { w: 3, d: WALL_T }, column: { w: 0.4, d: 0.4 }, door: { w: 1, d: WALL_T }, window: { w: 1.2, d: WALL_T }, stairs: { w: 1.2, d: 3 },
+  wall: { w: 3, d: WALL_T }, column: { w: 0.4, d: 0.4 }, door: { w: 1, d: WALL_T }, window: { w: 1.2, d: WALL_T }, stairs: { w: 1.2, d: 3 }, gap: { w: 2, d: WALL_T },
 };
-export const isOpening = (k: WhPartKind) => k === "door" || k === "window";
+/** ช่องเปิดบนแนวผนัง: ประตู · หน้าต่าง · ช่องโล่ง (ยางลบเจาะผนังรอบตึก = ไม่มีผนังช่วงนั้น · 2026-12-09) */
+export const isOpening = (k: WhPartKind) => k === "door" || k === "window" || k === "gap";
 /** ระยะเปิดประตูที่ต้องเว้นว่าง (ด้านในตึก · ผนังภายใน = ทั้ง 2 ฝั่ง) */
 export const DOOR_SWING_MAX = 1.2;
 
@@ -502,7 +510,7 @@ export function structureBlockers(parts: WhFloorPart[], W: number, D: number): (
   const segs = wallSegments(parts, W, D);
   const out: (Rect & { id: string })[] = [];
   for (const p of parts) {
-    if (p.kind === "window") continue;
+    if (p.kind === "window" || p.kind === "gap") continue;
     if (p.kind === "door") { const c = doorClearance(p, segs, W, D); if (c) out.push({ ...c, id: `swing:${p.id}` }); continue; }
     out.push({ id: p.id, pos_x: p.pos_x, pos_y: p.pos_y, width: p.width, depth: p.depth });
   }
@@ -589,7 +597,7 @@ export function floorSnapshot(tree: Pick<WhLayoutTree, "racks" | "zones" | "part
   return { racks: tree.racks.filter((r) => r.floor_id === floorId), zones: tree.zones.filter((z) => z.floor_id === floorId), parts: (tree.parts ?? []).filter((p) => p.floor_id === floorId), items: (tree.items ?? []).filter((x) => x.floor_id === floorId) };
 }
 const RACK_KEYS = ["code", "pos_x", "pos_y", "width", "depth", "levels", "bins", "warehouse_id", "color", "level_heights", "parked"] as const;
-const ZONE_KEYS = ["label", "kind", "pos_x", "pos_y", "width", "depth", "style"] as const;
+const ZONE_KEYS = ["label", "kind", "pos_x", "pos_y", "width", "depth", "style", "color", "warehouse_id"] as const;
 const ITEM_KEYS = ["kind", "label", "pos_x", "pos_y", "width", "depth", "height", "elev", "rot", "color", "levels", "bins", "parked", "watts", "light_zone"] as const;
 const PART_KEYS = ["kind", "label", "pos_x", "pos_y", "width", "depth"] as const;
 // parked: เวอร์ชันเก่าไม่มีช่องนี้ = ไม่ได้พัก (false) — กันนับว่า "เปลี่ยน" ทุกตัว
@@ -1672,3 +1680,127 @@ export function placedByZone(locs: WhBinLoc[]): Record<string, number> {
   for (const l of locs) m[l.warehouse_id] = Math.round(((m[l.warehouse_id] ?? 0) + l.qty) * 1000) / 1000;
   return m;
 }
+
+// ══ ยางลบผนัง + ปูพื้นสี (เจ้าของเลือก 2026-12-09 · แตะ = ทั้งเส้น · ลาก = เป็นช่วง · เติมทั้งห้อง + ลากสี่เหลี่ยม) ══
+type Side = "n" | "s" | "e" | "w";
+export type WallErasePlan =
+  | { kind: "none" }
+  /** ผนังภายใน: keep = ผนังที่เหลือ (0-2 ชิ้น · ไม่มี = ลบทั้งเส้น) · drop = ช่องเปิดในช่วงที่ลบ (ไปถังขยะด้วย) */
+  | { kind: "interior"; wall: WhFloorPart; keep: Rect[]; drop: WhFloorPart[] }
+  /** ผนังรอบตึก (ลบทั้งเส้นไม่ได้ = ตัวตึก): เจาะเป็นช่องโล่ง · drop = ประตู/หน้าต่าง/ช่องโล่งเดิมที่ทับ (ช่องโล่งเดิมรวมเข้าช่องใหม่) */
+  | { kind: "perimeter"; side: Side; gap: Rect; drop: WhFloorPart[] };
+const r3w = (v: number) => Math.round(v * 1000) / 1000;
+const alongOf = (o: Rect, horiz: boolean): [number, number] => (horiz ? [o.pos_x, o.pos_x + o.width] : [o.pos_y, o.pos_y + o.depth]);
+/**
+ * ยางลบ: ช่วงที่ลาก (a→b ตามแนวยาว · ที่ระยะ at ตั้งฉาก) ตรงแนวผนังไหน
+ * - ผนังภายใน → ตัดช่วงนั้นออก (เหลือ 2 ข้าง · สั้นกว่า 20 ซม. = ทิ้ง)
+ * - ผนังรอบตึก → เจาะช่องโล่ง (อย่างน้อย 50 ซม.)
+ * tol = ห่างจากกลางแนวผนังได้ไม่เกิน (ม.) · ไม่ตรงผนังไหน = none
+ */
+export function planWallErase(parts: WhFloorPart[], W: number, D: number, line: { horiz: boolean; a: number; b: number; at: number }, tol = 0.5): WallErasePlan {
+  const lo = Math.min(line.a, line.b), hi = Math.max(line.a, line.b);
+  let best: { s: WallSeg; dist: number } | null = null;
+  for (const s of wallSegments(parts, W, D)) {
+    if (s.horiz !== line.horiz) continue;
+    const cc = s.horiz ? s.y + s.d / 2 : s.x + s.w / 2;
+    const [s0, s1] = s.horiz ? [s.x, s.x + s.w] : [s.y, s.y + s.d];
+    const dist = Math.abs(line.at - cc);
+    if (dist > tol || Math.min(hi, s1) - Math.max(lo, s0) < Math.min(0.1, hi - lo) - EPS) continue;
+    if (!best || dist < best.dist) best = { s, dist };
+  }
+  if (!best) return { kind: "none" };
+  const s = best.s, horiz = s.horiz;
+  const [s0, s1] = horiz ? [s.x, s.x + s.w] : [s.y, s.y + s.d];
+  const openings = parts.filter((p) => isOpening(p.kind) && openingSeg(p, [s]) === s);
+  if (!s.side) {
+    const wall = parts.find((p) => p.id === s.id)!;
+    const c0 = Math.max(s0, lo), c1 = Math.min(s1, hi);
+    const piece = (a: number, b: number): Rect => (horiz ? { pos_x: r3w(a), pos_y: s.y, width: r3w(b - a), depth: s.d } : { pos_x: s.x, pos_y: r3w(a), width: s.w, depth: r3w(b - a) });
+    const keep: Rect[] = [];
+    if (c0 - s0 >= 0.2) keep.push(piece(s0, c0));
+    if (s1 - c1 >= 0.2) keep.push(piece(c1, s1));
+    // ช่องเปิดที่ไม่อยู่ในผนังที่เหลือทั้งชิ้น = ไปด้วย
+    const inKeep = (o: WhFloorPart) => { const [o0, o1] = alongOf(o, horiz); return keep.some((k) => { const [k0, k1] = alongOf(k, horiz); return o0 >= k0 - EPS && o1 <= k1 + EPS; }); };
+    return { kind: "interior", wall, keep, drop: openings.filter((o) => !inKeep(o)) };
+  }
+  const len = horiz ? W : D;
+  let c0 = clamp(lo, 0, len), c1 = clamp(hi, 0, len);
+  if (c1 - c0 < 0.5) { const m = (c0 + c1) / 2; c0 = clamp(m - 0.25, 0, len - 0.5); c1 = c0 + 0.5; }
+  const hits = openings.filter((o) => { const [o0, o1] = alongOf(o, horiz); return o1 > c0 + EPS && o0 < c1 - EPS; });
+  for (const g of hits) if (g.kind === "gap") { const [o0, o1] = alongOf(g, horiz); c0 = Math.min(c0, o0); c1 = Math.max(c1, o1); }
+  const gap: Rect = horiz ? { pos_x: r3w(c0), pos_y: s.y, width: r3w(c1 - c0), depth: WALL_T } : { pos_x: s.x, pos_y: r3w(c0), width: WALL_T, depth: r3w(c1 - c0) };
+  return { kind: "perimeter", side: s.side, gap, drop: hits };
+}
+
+/**
+ * ถังสี: พื้นที่ห้องที่ผนังภายในล้อม (นับจากจุด x,y) เป็นสี่เหลี่ยมหลายชิ้น (ห้องรูปตัว L = 2 ชิ้น)
+ * ประตู/หน้าต่างบนผนังภายใน = ปิด (สีไม่ทะลุ) · ช่วงที่ยางลบตัดผนังออก = เปิด · จุดอยู่บนผนัง/นอกพื้น = null
+ */
+export function roomRectsAt(parts: Pick<WhFloorPart, "kind" | "pos_x" | "pos_y" | "width" | "depth">[], W: number, D: number, x: number, y: number): Rect[] | null {
+  if (x < 0 || y < 0 || x > W || y > D) return null;
+  const c = Math.max(0.1, Math.sqrt((W * D) / 200000));
+  const nx = Math.ceil(W / c - EPS), ny = Math.ceil(D / c - EPS);
+  const blocked = new Uint8Array(nx * ny);
+  for (const p of parts) {
+    if (p.kind !== "wall") continue;
+    const i0 = Math.max(0, Math.floor((p.pos_x + 1e-6) / c)), i1 = Math.min(nx - 1, Math.ceil((p.pos_x + p.width - 1e-6) / c) - 1);
+    const j0 = Math.max(0, Math.floor((p.pos_y + 1e-6) / c)), j1 = Math.min(ny - 1, Math.ceil((p.pos_y + p.depth - 1e-6) / c) - 1);
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) blocked[j * nx + i] = 1;
+  }
+  const si = Math.min(nx - 1, Math.floor(x / c)), sj = Math.min(ny - 1, Math.floor(y / c));
+  if (blocked[sj * nx + si]) return null;
+  const fill = new Uint8Array(nx * ny);
+  const q: number[] = [sj * nx + si]; fill[q[0]] = 1;
+  while (q.length) {
+    const k = q.pop()!, i = k % nx, j = (k - i) / nx;
+    const nb = [i > 0 ? k - 1 : -1, i < nx - 1 ? k + 1 : -1, j > 0 ? k - nx : -1, j < ny - 1 ? k + nx : -1];
+    for (const n of nb) if (n >= 0 && !fill[n] && !blocked[n]) { fill[n] = 1; q.push(n); }
+  }
+  // แถวละช่วงต่อเนื่อง → รวมแถวติดกันที่ช่วงเท่ากันเป็นสี่เหลี่ยมเดียว
+  const out: { i0: number; i1: number; j0: number; j1: number }[] = [];
+  let open = new Map<string, { i0: number; i1: number; j0: number; j1: number }>();
+  for (let j = 0; j < ny; j++) {
+    const next = new Map<string, { i0: number; i1: number; j0: number; j1: number }>();
+    for (let i = 0; i < nx; i++) {
+      if (!fill[j * nx + i]) continue;
+      let e = i; while (e + 1 < nx && fill[j * nx + e + 1]) e++;
+      const key = `${i}:${e}`, prev = open.get(key);
+      if (prev) { prev.j1 = j; next.set(key, prev); open.delete(key); } else next.set(key, { i0: i, i1: e, j0: j, j1: j });
+      i = e;
+    }
+    for (const r of open.values()) out.push(r);
+    open = next;
+  }
+  for (const r of open.values()) out.push(r);
+  const r2 = (v: number) => Math.round(v * 100) / 100;
+  return out
+    .map((r) => { const x0 = r.i0 * c, y0 = r.j0 * c; return { pos_x: r2(x0), pos_y: r2(y0), width: r2(Math.min(W, (r.i1 + 1) * c) - x0), depth: r2(Math.min(D, (r.j1 + 1) * c) - y0) }; })
+    .filter((r) => r.width >= LIMITS.zoneSize[0] && r.depth >= LIMITS.zoneSize[0])
+    .sort((a, b) => b.width * b.depth - a.width * a.depth);
+}
+
+/** สีของโซนสี: ตั้งเอง > ตามโซนสต๊อกที่ผูก > เขียวเริ่มต้น */
+export const PAINT_DEFAULT_COLOR = "#5DCAA5";
+export const PAINT_SWATCHES = ["#5DCAA5", "#FAC775", "#AFA9EC", "#F4C0D1", "#85B7EB", "#F0997B", "#C0DD97", "#D3D1C7"] as const;
+export function paintZoneColor(z: Pick<WhFloorZone, "color" | "warehouse_id">, stockZones: WhStockZone[] = [], zoneColors: Record<string, string> = {}): string {
+  if (isHexColor(z.color)) return z.color;
+  const sz = z.warehouse_id ? stockZones.find((v) => v.id === z.warehouse_id) : null;
+  return sz ? stockZoneColor(sz, zoneColors) : PAINT_DEFAULT_COLOR;
+}
+/** คำอธิบายสี: รวมชิ้นชื่อ+สีเดียวกันเป็น 1 แถว + พื้นที่รวม (ตร.ม.) */
+export type PaintLegendRow = { key: string; label: string; color: string; area: number; ids: string[] };
+export function paintLegend(zones: WhFloorZone[], stockZones: WhStockZone[] = [], zoneColors: Record<string, string> = {}): PaintLegendRow[] {
+  const m = new Map<string, PaintLegendRow>();
+  for (const z of zones) {
+    if (z.kind !== "paint") continue;
+    const color = paintZoneColor(z, stockZones, zoneColors), key = `${z.label}|${color}`;
+    const row = m.get(key) ?? { key, label: z.label, color, area: 0, ids: [] };
+    row.area += z.width * z.depth; row.ids.push(z.id); m.set(key, row);
+  }
+  return [...m.values()].map((r) => ({ ...r, area: Math.round(r.area * 10) / 10 })).sort((a, b) => b.area - a.area);
+}
+/** ชิ้นที่นับเป็นโซนเดียวกับชิ้นนี้ (ชื่อ+สีเดียวกัน บนชั้นเดียวกัน) */
+export const samePaintZone = (z: WhFloorZone, zones: WhFloorZone[], stockZones: WhStockZone[] = [], zoneColors: Record<string, string> = {}) => {
+  const c = paintZoneColor(z, stockZones, zoneColors);
+  return zones.filter((v) => v.kind === "paint" && v.floor_id === z.floor_id && v.label === z.label && paintZoneColor(v, stockZones, zoneColors) === c);
+};

@@ -85,7 +85,9 @@ export type StageLighting = {
   indirect: number;
 };
 export type StageHeat = { x: number; y: number; w: number; d: number; cols: number; rows: number; rgba: Uint8ClampedArray };
-export type StageTool = "select" | "hand" | "orbit" | "resize" | "measure" | "wall" | "rail" | "box";
+export type StageTool = "select" | "hand" | "orbit" | "resize" | "measure" | "wall" | "rail" | "box" | "erase" | "paint";
+/** ยางลบ / ถังสี (2026-12-09): rect = ลาก (ยางลบ = แนวผนัง · ถังสี = สี่เหลี่ยม) · null = แตะ (x,y = จุดที่แตะบนพื้น/ผนัง · pick = ชิ้นที่แตะ) */
+export type StageFloorToolEvent = { rect: StageRect | null; x: number; y: number; pick: string | null };
 /** ความหนาผนังที่วาดด้วยเครื่องมือ "วาดผนัง" (เมตร · ตรงกับ WALL_T ใน lib/warehouse-layout) */
 const DRAW_WALL_T = 0.2;
 /** ความหนาราวกั้นที่วาดด้วยเครื่องมือ "วาดราวกั้น" */
@@ -113,6 +115,8 @@ export type StageCallbacks = {
   onBoxSelect?: (ids: string[], mode: "replace" | "add" | "remove") => void;
   /** เครื่องมือวาดผนัง: ลากเสร็จ = กรอบผนัง (แนวนอน/แนวตั้งตามทิศที่ลากมากกว่า) */
   onDrawWall?: (r: StageRect, kind: "wall" | "rail") => void;
+  /** เครื่องมือยางลบ/ถังสี: แตะ หรือ ลากเสร็จ */
+  onFloorTool?: (tool: "erase" | "paint", ev: StageFloorToolEvent) => void;
   /** ถือของ: จุดกลาง (cx, cy) บนพื้น → กรอบที่จะวางจริง + วางได้ไหม (null = ไม่วาดเงา) */
   placeAt?: (cx: number, cy: number) => { rect: StageRect; ok: boolean; z?: number; h?: number } | null;
   /** ถือของ: คลิก/แตะ (เมาส์) = วางที่จุดนี้ · shift = ถือต่อวางชิ้นถัดไป */
@@ -613,6 +617,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     | { kind: "spin"; sx: number; sy: number; moved: boolean; id: string; ids: string[]; cx: number; cy: number; r: number; a0: number | null; turns: number; ok: boolean }
     | { kind: "measure"; sx: number; sy: number; moved: boolean; a: { x: number; y: number }; last: StageRect | null }
     | { kind: "wall"; sx: number; sy: number; moved: boolean; a: { x: number; y: number }; last: StageRect | null; rail: boolean }
+    | { kind: "ftool"; sx: number; sy: number; moved: boolean; a: { x: number; y: number }; last: StageRect | null; tool: "erase" | "paint"; tap: { x: number; y: number }; pick: string | null }
     | { kind: "pinch"; dist: number; radius: number; mid: { x: number; y: number }; target: Three; grab?: Three | null };
   let drag: Drag | null = null;
 
@@ -671,6 +676,19 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
       if (p) {
         const a = tool === "measure" ? { x: Math.round((p.x + ox) * 20) / 20, y: Math.round((p.z + oy) * 20) / 20 } : { x: snapV(p.x + ox), y: snapV(p.z + oy) };
         drag = tool === "measure" ? { kind: "measure", sx: e.clientX, sy: e.clientY, moved: false, a, last: null } : { kind: "wall", sx: e.clientX, sy: e.clientY, moved: false, a, last: null, rail: tool === "rail" };
+        return;
+      }
+    }
+    // ยางลบ / ถังสี: แตะ = ชิ้น/จุดที่แตะ · ลาก = แนวผนัง (ยางลบ) หรือสี่เหลี่ยม (ถังสี)
+    if (e.button === 0 && (tool === "erase" || tool === "paint") && model?.editable) {
+      const p = onPlane(e.clientX, e.clientY, new THREE.Plane(new THREE.Vector3(0, 1, 0), 0));
+      setRay(e.clientX, e.clientY);
+      const h0 = ray.intersectObjects(pickables, false)[0];
+      const pick = (h0?.object.userData.pick as string | undefined) ?? null;
+      const at = h0 && tool === "erase" ? h0.point : p;
+      if (p || at) {
+        const base = p ?? at!;
+        drag = { kind: "ftool", sx: e.clientX, sy: e.clientY, moved: false, a: { x: snapV(base.x + ox), y: snapV(base.z + oy) }, last: null, tool, tap: { x: (at ?? base).x + ox, y: (at ?? base).z + oy }, pick };
         return;
       }
     }
@@ -783,6 +801,15 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
         cb.onDragMove?.(drag.id, nx, ny);
         el.style.cursor = "grabbing"; render();
       }
+    } else if (drag.kind === "ftool") {
+      const p = onPlane(e.clientX, e.clientY, new THREE.Plane(new THREE.Vector3(0, 1, 0), 0));
+      if (!p) return;
+      const b = { x: snapV(p.x + ox), y: snapV(p.z + oy) }, a = drag.a;
+      const r3 = (v: number) => Math.round(v * 1000) / 1000;
+      const r = drag.tool === "erase" ? wallRect(a, b, 0.3)
+        : { x: r3(Math.min(a.x, b.x)), y: r3(Math.min(a.y, b.y)), w: r3(Math.max(0.5, Math.abs(b.x - a.x))), d: r3(Math.max(0.5, Math.abs(b.y - a.y))) };
+      drag.last = r;
+      showGhost(r, drag.tool === "erase" ? 1.3 : 0.05, 0);
     } else if (drag.kind === "measure" || drag.kind === "wall") {
       const p = onPlane(e.clientX, e.clientY, new THREE.Plane(new THREE.Vector3(0, 1, 0), 0));
       if (!p) return;
@@ -858,7 +885,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     pointers.delete(e.pointerId);
     const d = drag;
     if (d?.kind === "pinch") { drag = null; return; }   // ยกนิ้วจากการซูม = ไม่นับเป็นการกด
-    drag = null; el.style.cursor = tool === "hand" ? "grab" : tool === "measure" || tool === "wall" || tool === "rail" || placing() ? "crosshair" : "";
+    drag = null; el.style.cursor = tool === "hand" ? "grab" : tool === "measure" || tool === "wall" || tool === "rail" || tool === "erase" || tool === "paint" || placing() ? "crosshair" : "";
     if (!d) return;
     if (spinTimer) { clearTimeout(spinTimer); spinTimer = 0; }
     if (d.kind === "rotate") { if (!d.moved || Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 12) cb.onRotate?.(d.id); return; }
@@ -874,6 +901,11 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
       if (d.turns) cb.onSpin?.(d.id, d.turns);
       const seq = modelSeq;
       setTimeout(() => { if (seq === modelSeq) render(); }, 150);
+      return;
+    }
+    if (d.kind === "ftool") {
+      drawHandles();
+      cb.onFloorTool?.(d.tool, d.moved && d.last ? { rect: d.last, x: d.tap.x, y: d.tap.y, pick: d.pick } : { rect: null, x: d.tap.x, y: d.tap.y, pick: d.pick });
       return;
     }
     if (d.kind === "measure" || d.kind === "wall") {
@@ -920,7 +952,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     boxDiv.style.display = "none";
     if (drag?.kind === "spin") { clearSpin(drag); render(); }
     if (drag?.kind === "object") { moveGroups(drag.ids, 0, 0); cb.onDragMove?.(null, 0, 0); render(); }
-    if (drag?.kind === "resize" || drag?.kind === "wall" || drag?.kind === "vresize") drawHandles();
+    if (drag?.kind === "resize" || drag?.kind === "wall" || drag?.kind === "vresize" || drag?.kind === "ftool") drawHandles();
     drag = null;
   }
   function onWheel(e: WheelEvent) {
@@ -946,7 +978,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
       if (tool === t) return;
       tool = t;
       if (t !== "measure") { measure = null; clearMeasure(); }
-      el.style.cursor = t === "hand" ? "grab" : t === "measure" || t === "wall" || t === "rail" || t === "box" ? "crosshair" : "";
+      el.style.cursor = t === "hand" ? "grab" : t === "measure" || t === "wall" || t === "rail" || t === "box" || t === "erase" || t === "paint" ? "crosshair" : "";
       drawHandles();
       if (!placing()) clearPlace(); else if (placeLast) drawPlace(placeLast.x, placeLast.y);
       if (placing()) el.style.cursor = "crosshair";

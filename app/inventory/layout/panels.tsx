@@ -9,6 +9,7 @@ import { Icon } from "@/components/icon";
 import { SkuPicker } from "@/components/pickers";
 import { RackContents, type BinOps, type StockInfo } from "./rack-contents";
 import { SectionJumpNav, useSectionSpy, type JumpSection } from "@/components/section-jump-nav";
+import { ColorInput } from "@/components/color-picker";
 
 /** แถบหมวดบนสุดของแผงจัดผัง (ของกลาง SectionJumpNav · เจ้าของเลือก 2026-12-04) — กดแล้วเลื่อนไปหมวดนั้น */
 const HOME_SECS: JumpSection[] = [
@@ -29,6 +30,7 @@ import {
   COLOR_SWATCHES, SNAP_STEPS, DEFAULT_LEVEL_H, LEVEL_H_LIMIT, NO_ZONE_TONE,
   glassLevelsOf, ITEM_PRESETS,
   PART_KIND_LABEL, isOpening, openingLen, openingVert, OPENING_DEFAULT, WINDOW_PRESETS, OPENING_MAX_TOP, templateSummary, floorSnapshot, diffSnapshot,
+  paintZoneColor, samePaintZone, PAINT_SWATCHES,
   ITEM_DEF, ITEM_KINDS, ZONE_STYLES, itemColor, isStorageItem, mobileUnits, mobileUnitCode, lightZones, nextZoneName, lampLumen,
   boxColor, boxSummary, boxSizeText, boxesOfStack, boxesInBin, searchBoxes, searchBinItems, stackHeight, BOX_CM, holderOf, holderIdOf, holderBinCode,
   type WhBox, type WhBoxLine, type WhBoxSize, type WhBinItem,
@@ -64,6 +66,8 @@ export type EditApi = {
   copyFloor: (id: string) => void; deleteFloor: (id: string) => void;
   addRack: (at?: PlaceSpot) => void; updateRack: (id: string, patch: Partial<WhRack>) => void; rotateRack: (id: string, n?: number) => void; deleteRack: (id: string) => void;
   addZone: (kind: WhZoneKind) => void; updateZone: (id: string, patch: Partial<WhFloorZone>) => void; rotateZone: (id: string, n?: number) => void; deleteZone: (id: string) => void;
+  /** โซนสี: แก้ชื่อ/สี/โซนสต๊อก ทุกชิ้นของโซนเดียวกัน (ชื่อ+สีเดียวกัน) · ลบทั้งโซน */
+  updatePaintZone: (id: string, patch: Pick<Partial<WhFloorZone>, "label" | "color" | "warehouse_id">) => void; deletePaintZone: (id: string) => void;
   /** ทำสำเนาตัวที่เลือก (Ctrl+D) · เพิ่มเป็นแถว · จัดแนวหลายตัว · ขยับ · แก้/ลบหลายตัว */
   duplicate: () => void;
   addRow: (o: { perRow: number; rows: number; aisle: number }) => void;
@@ -660,14 +664,45 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
         {(rack || (!zone && multi.length < 2)) && <div id="whs-tpl" className="scroll-mt-14"><TemplatesCard templates={templates} api={api} rack={rack ?? null} /></div>}
         {!rack && !zone && multi.length < 2 && <div id="whs-lib" className="scroll-mt-14"><LibraryCard api={api} count={tree.items.filter((x) => x.floor_id === floor.id).length} /></div>}
         {!rack && !zone && multi.length < 2 && <div id="whs-struct" className="scroll-mt-14"><StructureCard api={api} count={tree.parts.filter((x) => x.floor_id === floor.id).length} /></div>}
-        {zone && (
+        {zone && zone.kind === "paint" && (() => {
+          const group = samePaintZone(zone, tree.zones, stockZones, zoneColors);
+          const area = Math.round(group.reduce((s, z) => s + z.width * z.depth, 0) * 10) / 10;
+          return (
+            <div className={card}>
+              {head("แก้โซนสี")}
+              <p className="mb-1 text-xs text-slate-500">{group.length > 1 ? `โซนนี้มี ${group.length} ชิ้น · ` : ""}รวม {area.toLocaleString("th-TH")} ตร.ม. · แก้ชื่อ/สี = เปลี่ยนทั้งโซน</p>
+              <TextField label="ชื่อโซน" value={zone.label} maxLength={40} onCommit={(v) => api.updatePaintZone(zone.id, { label: v })} />
+              <div className="py-1 text-sm">
+                <span className="text-slate-500">สี</span>
+                <div className="mt-0.5"><ColorInput value={paintZoneColor(zone, stockZones, zoneColors)} allowText={false} swatches={PAINT_SWATCHES.map((c) => ({ color: c, label: c }))} onChange={(v) => api.updatePaintZone(zone.id, { color: v, warehouse_id: null })} /></div>
+              </div>
+              {stockZones.length > 0 && (
+                <label className="block py-1 text-sm">
+                  <span className="text-slate-500">ผูกโซนสต๊อก (สีตามแถบโซน)</span>
+                  <select className={`${input} mt-0.5`} value={zone.warehouse_id ?? ""} onChange={(e) => { const sz = stockZones.find((v) => v.id === e.target.value); api.updatePaintZone(zone.id, sz ? { warehouse_id: sz.id, color: null, label: zone.label || sz.name } : { warehouse_id: null, color: paintZoneColor(zone, stockZones, zoneColors) }); }}>
+                    <option value="">ไม่ผูก</option>
+                    {stockZones.map((sz) => <option key={sz.id} value={sz.id}>{sz.code} {sz.name}</option>)}
+                  </select>
+                </label>
+              )}
+              <SizeHead />
+              <LenField label="กว้าง (ชิ้นนี้)" value={zone.width} stepM={0.1} min={LIMITS.zoneSize[0]} max={LIMITS.zoneSize[1]} onCommit={(v) => api.updateZone(zone.id, { width: v })} />
+              <LenField label="ลึก (ชิ้นนี้)" value={zone.depth} stepM={0.1} min={LIMITS.zoneSize[0]} max={LIMITS.zoneSize[1]} onCommit={(v) => api.updateZone(zone.id, { depth: v })} />
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <button type="button" className={btnDanger} onClick={() => api.deleteZone(zone.id)}><Icon name="trash" />ลบชิ้นนี้</button>
+                <button type="button" className={btnDanger} disabled={group.length < 2} onClick={() => api.deletePaintZone(zone.id)}><Icon name="trash" />ลบทั้งโซน</button>
+              </div>
+            </div>
+          );
+        })()}
+        {zone && zone.kind !== "paint" && (
           <div className={card}>
             {head(`แก้โซนพื้น`)}
             <TextField label="ชื่อ" value={zone.label} maxLength={40} onCommit={(v) => api.updateZone(zone.id, { label: v })} />
             <label className="block py-1 text-sm">
               <span className="text-slate-500">ประเภท</span>
               <select className={`${input} mt-0.5`} value={zone.kind} onChange={(e) => api.updateZone(zone.id, { kind: e.target.value as WhZoneKind })}>
-                {ZONE_KINDS.map((k) => <option key={k} value={k}>{ZONE_KIND_LABEL[k]}</option>)}
+                {ZONE_KINDS.filter((k) => k !== "paint").map((k) => <option key={k} value={k}>{ZONE_KIND_LABEL[k]}</option>)}
               </select>
             </label>
             {ZONE_STYLES[zone.kind] && (
@@ -868,7 +903,7 @@ function TemplatesCard({ templates, api, rack }: { templates: WhRackTemplate[]; 
   );
 }
 
-const PART_ICON: Record<WhPartKind, string> = { wall: "wall", column: "square", door: "door", window: "columns", stairs: "stack-3" };
+const PART_ICON: Record<WhPartKind, string> = { wall: "wall", column: "square", door: "door", window: "columns", stairs: "stack-3", gap: "dots" };
 
 /** โครงอาคาร: เพิ่มผนังภายใน/เสา/ประตู/หน้าต่าง/บันได (ผนังรอบตึกขึ้นให้เอง) */
 function StructureCard({ api, count }: { api: EditApi; count: number }) {
@@ -928,7 +963,8 @@ function PartCard({ part, api, head, snap, fullWalls, onFullWalls, windowCount =
           {onFullWalls && <button type="button" className="ml-1 underline" onClick={() => onFullWalls(true)}>ดูผนังเต็ม</button>}
         </div>
       )}
-      {opening && <p className="text-[11px] text-slate-400">เครื่องมือ &quot;ปรับขนาด&quot; (S) มีจุดจับบน/ล่างที่{PART_KIND_LABEL[part.kind]}ให้ลากขึ้นลงได้ · ค่าเริ่ม {part.kind === "window" ? `ขอบล่าง ${OPENING_DEFAULT.window.sill} สูง ${OPENING_DEFAULT.window.h}` : `สูง ${OPENING_DEFAULT.door.h}`} ม.</p>}
+      {part.kind === "gap" && <p className="mt-1 rounded-lg bg-slate-50 p-2 text-xs text-slate-600">ช่องโล่ง = ผนังช่วงนี้ถูกยางลบเอาออก (ผนังรอบตึกลบทั้งเส้นไม่ได้) · ลบชิ้นนี้ = ผนังกลับมาเหมือนเดิม</p>}
+      {opening && part.kind !== "gap" && <p className="text-[11px] text-slate-400">เครื่องมือ &quot;ปรับขนาด&quot; (S) มีจุดจับบน/ล่างที่{PART_KIND_LABEL[part.kind]}ให้ลากขึ้นลงได้ · ค่าเริ่ม {part.kind === "window" ? `ขอบล่าง ${OPENING_DEFAULT.window.sill} สูง ${OPENING_DEFAULT.window.h}` : `สูง ${OPENING_DEFAULT.door.h}`} ม.</p>}
       {part.kind === "stairs" && <button type="button" className={`${btn} my-1 w-full`} onClick={() => api.railAroundStairs(part.id)}><Icon name="minus" />กั้นราวรอบบันได (เว้นทางขึ้น)</button>}
       <p className="text-xs text-slate-500">{opening ? "ลากในภาพเพื่อเลื่อนไปตามผนัง (ไปผนังด้านอื่นก็ได้) · ลูกศรเลื่อนทีละนิด" : "ลากในภาพเพื่อย้าย · เครื่องมือ \"ปรับขนาด\" (S) เพื่อยืด/หด"}{part.kind === "wall" ? " · ย้าย/ลบผนัง = ประตู/หน้าต่างบนผนังไปด้วย" : ""}</p>
       <div className={`mt-2 grid gap-2 ${canRotate ? "grid-cols-3" : "grid-cols-2"}`}>
