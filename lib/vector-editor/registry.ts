@@ -115,5 +115,5 @@ export const PROP_SECTIONS: PropSection[] = [
   { id: "character", title: "ตัวอักษร / ย่อหน้า", session: "3b", enabled: true },
   { id: "pathfinder", title: "รวม/ตัดรูปทรง (Pathfinder)", session: "6b", enabled: false },
   { id: "swatches", title: "ชุดสี / สี spot", session: "3b", enabled: true },
-  { id: "measure", title: "วัดงาน (ความยาวเส้น · พื้นที่ · จำนวนสี)", session: "2", enabled: true, readOnly: true, note: "ความยาวเส้นรวม/พื้นที่/จำนวนสี = เซสชัน 7" },
+  { id: "measure", title: "วัดงาน (ความยาวเส้น · พื้นที่ · จำนวนสี)", session: "7", enabled: true },
 ];

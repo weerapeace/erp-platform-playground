@@ -14,6 +14,7 @@ import type { useStyleActions } from "./use-style-actions";
 import type { usePathActions } from "./use-path-actions";
 import type { PathEdit } from "./vector-canvas";
 import { apply } from "@/lib/vector-editor/geometry";
+import { measureScene, type MeasureResult } from "@/lib/vector-editor/measure";
 import { ColorInput } from "@/components/color-picker";
 import { useBrandSwatches } from "@/lib/brand-swatches";
 import { docColors } from "@/lib/vector-editor/scene-style";
@@ -44,11 +45,14 @@ export const focusPropField = (field: "rotate" | "w") => window.dispatchEvent(ne
 
 const colorOf = (p: SceneItem["fill"]) => (p && p.kind === "color" ? p.v : p ? "ไล่สี" : null);
 
-export function PropSections({ scene, selection, missingFonts, edit, style, onEditText, onFindReplace, paths, pathEdit, nodeSel = [], onNodeSel }: Props) {
+export function PropSections({ scene, selection, missingFonts, rev, edit, style, onEditText, onFindReplace, paths, pathEdit, nodeSel = [], onNodeSel }: Props) {
   const brandSwatches = useBrandSwatches(!!style);
   const [pick, setPick] = useState<string | null>(null);
   const [replTo, setReplTo] = useState("#1C1C1B");
   const [swatchMode, setSwatchMode] = useState<"fill" | "stroke">("fill");
+  // วัดความยาว/พื้นที่: คำนวณเมื่อกด (ไฟล์ใหญ่หลายพันเส้นใช้เวลา) · เปลี่ยนชิ้นที่เลือก/แก้ฉาก = ล้างผล
+  const [measured, setMeasured] = useState<{ key: string; r: MeasureResult } | null>(null);
+  const measureKey = `${selection.join(",")}|${rev ?? 0}`;
   const [open, setOpen] = useState<Record<string, boolean>>(() => Object.fromEntries(PROP_SECTIONS.map((s) => [s.id, s.enabled])));
   const [lock, setLock] = useState(true);
   const [toPage, setToPage] = useState(false);
@@ -321,8 +325,13 @@ export function PropSections({ scene, selection, missingFonts, edit, style, onEd
         <Row k={selection.length ? "ชิ้นที่เลือก" : "ทั้งหน้า"} v={`${stats.items.toLocaleString()} ชิ้น · ${stats.points.toLocaleString()} จุด`} />
         <Row k="สีที่ใช้" v={`${stats.colors} สี`} />
         {stats.spots.length > 0 && <div className="flex flex-wrap items-center gap-1"><span className="w-20 text-[#8A8984]">สี spot</span>{stats.spots.map((s) => <SpotChip key={s} name={s} />)}</div>}
-        <Row k="ความยาวเส้นรวม" v={soonLabel("7")} muted />
-        <Row k="พื้นที่งาน" v={soonLabel("7")} muted />
+        {measured?.key === measureKey ? (
+          <>
+            <Row k="ความยาวเส้นรวม" v={`${fmtNum(measured.r.lengthMm, 1)} มม. (${fmtNum(measured.r.lengthMm / 1000, 2)} ม.)`} />
+            <Row k="พื้นที่ระบาย" v={`${fmtNum(measured.r.areaMm2 / 100, 2)} ตร.ซม.`} />
+            <p className="text-[11px] text-[#8A8984]">วัดจาก {measured.r.shapes.toLocaleString()} เส้น/รูปทรง{measured.r.texts ? ` · ข้อความ ${measured.r.texts} ชิ้นยังไม่นับ (แปลงเป็นเส้นก่อน)` : ""} · ความยาวนับทุกขอบ (ใช้คิดเวลาเลเซอร์/ตัด)</p>
+          </>
+        ) : scene && <Act icon="ruler-measure" label="วัดความยาวเส้น + พื้นที่" onClick={() => setMeasured({ key: measureKey, r: measureScene(scene, selection) })} />}
       </div>
     ),
   };
@@ -358,6 +367,7 @@ function Act({ icon, label, onClick }: { icon?: string; label: string; onClick: 
 function Chip({ on, onClick, icon, label }: { on: boolean; onClick: () => void; icon: string; label: string }) {
   return <button type="button" onClick={onClick} aria-pressed={on} className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] ${on ? "border-[#1C1C1B] bg-[#1C1C1B] text-white" : "border-[#E6E5E1] text-[#4A4A46] hover:bg-[#F6F6F4]"}`}><Icon name={icon} />{label}</button>;
 }
+const fmtNum = (v: number, dp: number) => v.toLocaleString("th-TH", { minimumFractionDigits: dp, maximumFractionDigits: dp });
 function Empty() { return <p className="text-[#8A8984]">คลิกชิ้นบนผ้าใบหรือในแผงเลเยอร์เพื่อดูค่า</p>; }
 function Field({ k, v, unit, soon }: { k: string; v: string; unit: string; soon?: string }) {
   return (

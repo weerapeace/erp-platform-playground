@@ -271,3 +271,16 @@ describe("vector editor 6a path model", () => {
     toggleSmooth(s, 1); expect(s.nodes[1].ix).toBe(10);
   });
 });
+import { pathArea, pathLength } from "@/lib/vector-editor/path-model";
+describe("vector editor 7 measure", () => {
+  it("ความยาวเส้นรวม + พื้นที่ (รวมเมทริกซ์ย่อขยาย)", () => {
+    const sq = parsePath("M0 0H10V10H0Z");
+    expect(pathLength(sq, [1, 0, 0, 1, 0, 0])).toBeCloseTo(40);
+    expect(pathArea(sq, [2, 0, 0, 2, 5, 5])).toBeCloseTo(400);
+    const ring = parsePath("M0 0H10V10H0Z M2 2V8H8V2Z"); // รูเจาะทิศสวน
+    expect(pathArea(ring, [1, 0, 0, 1, 0, 0])).toBeCloseTo(64);
+    const circle = parsePath("M-10 0A10 10 0 1 0 10 0A10 10 0 1 0 -10 0Z");
+    expect(pathLength(circle, [1, 0, 0, 1, 0, 0])).toBeCloseTo(2 * Math.PI * 10, 0);
+    expect(pathArea(circle, [1, 0, 0, 1, 0, 0])).toBeCloseTo(Math.PI * 100, -1);
+  });
+});

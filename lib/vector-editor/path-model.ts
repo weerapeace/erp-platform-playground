@@ -218,3 +218,36 @@ export function toggleSmooth(s: SubPath, idx: number): void {
   const li = hasPrev ? Math.hypot(n.x - prev.x, n.y - prev.y) / 3 : 0, lo = hasNext ? Math.hypot(next.x - n.x, next.y - n.y) / 3 : 0;
   n.ix = n.x - dx * li; n.iy = n.y - dy * li; n.ox = n.x + dx * lo; n.oy = n.y + dy * lo;
 }
+
+// ───────────── วัดงาน (เซสชัน 7 · สเปก 6 ความยาวเส้นรวม / พื้นที่งาน) ─────────────
+/** แตกเส้นเป็นจุดถี่ ๆ (พิกัดหลังคูณเมทริกซ์ m) — ใช้วัดความยาว/พื้นที่ */
+export function flatten(s: SubPath, m: Mat, steps = 16): [number, number][] {
+  const pts: [number, number][] = [];
+  if (!s.nodes.length) return pts;
+  pts.push(apply(m, s.nodes[0].x, s.nodes[0].y));
+  for (let k = 0; k < segCount(s); k++) {
+    const [a, b] = segEnds(s, k);
+    const curved = hasOut(a) || hasIn(b);
+    if (!curved) { pts.push(apply(m, b.x, b.y)); continue; }
+    for (let j = 1; j <= steps; j++) { const [x, y] = segPoint(s, k, j / steps); pts.push(apply(m, x, y)); }
+  }
+  return pts;
+}
+/** ความยาวเส้นรวม (หน่วยหลังคูณ m) — เส้นปิดนับรอบสุดท้ายด้วย */
+export function pathLength(subs: SubPath[], m: Mat): number {
+  let len = 0;
+  for (const s of subs) { const p = flatten(s, m); for (let i = 1; i < p.length; i++) len += Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]); }
+  return len;
+}
+/** พื้นที่ที่ระบายได้ (หน่วย² หลังคูณ m) · even-odd: ท่อนที่อยู่ในท่อนอื่นหักออก (ประมาณด้วยทิศทาง) · ทุกท่อนนับเป็นเส้นปิด */
+export function pathArea(subs: SubPath[], m: Mat): number {
+  let sum = 0;
+  for (const s of subs) {
+    const p = flatten(s, m);
+    let a = 0;
+    for (let i = 0; i < p.length; i++) { const [x1, y1] = p[i], [x2, y2] = p[(i + 1) % p.length]; a += x1 * y2 - x2 * y1; }
+    sum += a / 2;
+  }
+  // ท่อนทิศสวนกัน (รูเจาะ) หักกันเอง · ทิศเดียวกันทั้งหมด = รวม
+  return Math.abs(sum);
+}
