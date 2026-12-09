@@ -10,7 +10,7 @@ import { shortcutKey } from "@/lib/shortcut-key";
 
 export type EditorShortcutId =
   | "tool.select" | "tool.direct" | "tool.hand" | "tool.zoom" | "tool.measure"
-  | "tool.rect" | "tool.ellipse" | "tool.line"
+  | "tool.rect" | "tool.ellipse" | "tool.line" | "tool.text" | "tool.eyedropper"
   | "edit.copy" | "edit.cut" | "edit.paste" | "edit.pasteInPlace" | "edit.duplicate" | "edit.delete"
   | "obj.group" | "obj.ungroup" | "arrange.front" | "arrange.forward" | "arrange.backward" | "arrange.back"
   | "edit.undo" | "edit.redo" | "edit.selectAll" | "edit.deselect"
@@ -35,7 +35,9 @@ export const EDITOR_SHORTCUTS: EditorShortcut[] = [
   { id: "tool.direct", label: "เลือกชิ้นในกลุ่ม", group: "tool", combos: [{ key: "a" }] },
   { id: "tool.hand", label: "เลื่อนภาพ (มือ)", group: "tool", combos: [{ key: "h" }] },
   { id: "tool.zoom", label: "ซูม (คลิก = เข้า · Alt+คลิก = ออก · ลากกรอบ = ซูมตรงนั้น)", group: "tool", combos: [{ key: "z" }] },
-  { id: "tool.measure", label: "วัดระยะ", group: "tool", combos: [{ key: "i" }] },
+  { id: "tool.measure", label: "วัดระยะ", group: "tool", combos: [{ key: "i", shift: true }] },
+  { id: "tool.eyedropper", label: "ดูดสี (คลิกชิ้น = เอาสี/เส้นใส่ชิ้นที่เลือก)", group: "tool", combos: [{ key: "i" }] },
+  { id: "tool.text", label: "ข้อความ (คลิกที่ว่าง = พิมพ์ใหม่ · คลิกข้อความ = แก้)", group: "tool", combos: [{ key: "t" }] },
   // เซสชัน 3a
   { id: "tool.rect", label: "สี่เหลี่ยม (Shift = จัตุรัส · Alt = วาดจากกลาง)", group: "tool", combos: [{ key: "m" }] },
   { id: "tool.ellipse", label: "วงรี (Shift = วงกลม)", group: "tool", combos: [{ key: "l" }] },

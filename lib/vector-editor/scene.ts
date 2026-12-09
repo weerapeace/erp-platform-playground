@@ -534,6 +534,16 @@ export class VectorScene {
   }
   clearDragOffset(): void { for (const it of this.items) { it.ox = 0; it.oy = 0; } }
 
+  /** สไตล์ที่มีผลจริงของ element (รวมที่สืบจากแม่ + class + inline) — เซสชัน 3b ใช้อ่านสี/เส้นไปโชว์และดูดสี */
+  resolvedStyle(el: Element): Record<string, string> {
+    const chain: Element[] = [];
+    for (let e: Element | null = el; e && e !== this.svg; e = e.parentElement) chain.push(e);
+    let st = this.styleOf(this.svg, DEFAULT_STYLE);
+    for (let i = chain.length - 1; i >= 0; i--) st = this.styleOf(chain[i], st);
+    return st;
+  }
+  /** ล้าง cache ไล่สี (หลังเปลี่ยนสีที่อ้าง gradient) */
+  clearPaintCache(): void { this.grads.clear(); }
   /** เขียนฉากกลับเป็น SVG (เซสชัน 4-5 ใช้ส่งออก/บันทึก) */
   serialize(): string { return new XMLSerializer().serializeToString(this.doc); }
 }

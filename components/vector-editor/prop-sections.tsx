@@ -10,6 +10,10 @@ import { useEffect, useState, type ReactNode } from "react";
 import { StepInput } from "@/components/step-input";
 import { docMatrixOf, rotationOf, type AlignMode } from "@/lib/vector-editor/scene-edit";
 import type { useEditActions } from "./use-edit-actions";
+import type { useStyleActions } from "./use-style-actions";
+import { ColorInput } from "@/components/color-picker";
+import { useBrandSwatches } from "@/lib/brand-swatches";
+import { docColors } from "@/lib/vector-editor/scene-style";
 import { Icon } from "@/components/icon";
 import { boxEmpty, type Box } from "@/lib/vector-editor/geometry";
 import { PROP_SECTIONS, soonLabel, type PropSectionId } from "@/lib/vector-editor/registry";
@@ -18,14 +22,25 @@ import { NODE_TYPE_TH, SpotChip } from "./structure-tree";
 import { fmtMm } from "./vector-canvas";
 
 type Edit = ReturnType<typeof useEditActions>;
-type Props = { scene: VectorScene | null; selection: string[]; missingFonts: Set<string>; rev?: number; edit?: Edit | null };
+type Sty = ReturnType<typeof useStyleActions>;
+type Props = {
+  scene: VectorScene | null; selection: string[]; missingFonts: Set<string>; rev?: number; edit?: Edit | null;
+  /** เซสชัน 3b: สี/ลักษณะ/ข้อความ (null = ดูอย่างเดียว) */
+  style?: Sty | null;
+  onEditText?: (vid: string) => void;
+  onFindReplace?: () => void;
+};
 
 /** ปุ่ม R / S บนแถบเครื่องมือ → โฟกัสช่องหมุน / ช่องกว้าง ในแผงนี้ */
 export const focusPropField = (field: "rotate" | "w") => window.dispatchEvent(new CustomEvent("ve-focus-field", { detail: field }));
 
 const colorOf = (p: SceneItem["fill"]) => (p && p.kind === "color" ? p.v : p ? "ไล่สี" : null);
 
-export function PropSections({ scene, selection, missingFonts, edit }: Props) {
+export function PropSections({ scene, selection, missingFonts, edit, style, onEditText, onFindReplace }: Props) {
+  const brandSwatches = useBrandSwatches(!!style);
+  const [pick, setPick] = useState<string | null>(null);
+  const [replTo, setReplTo] = useState("#1C1C1B");
+  const [swatchMode, setSwatchMode] = useState<"fill" | "stroke">("fill");
   const [open, setOpen] = useState<Record<string, boolean>>(() => Object.fromEntries(PROP_SECTIONS.map((s) => [s.id, s.enabled])));
   const [lock, setLock] = useState(true);
   const [toPage, setToPage] = useState(false);
@@ -154,7 +169,33 @@ export function PropSections({ scene, selection, missingFonts, edit }: Props) {
         )}
       </div>
     ),
-    appearance: !node ? (hasSel ? <p className="text-[#8A8984]">เลือกชิ้นเดียวเพื่อดูสี</p> : <Empty />) : (() => {
+    appearance: style && hasSel ? (() => {
+      const look = style.currentLook();
+      if (!look) return <p className="text-[#8A8984]">ชิ้นนี้ไม่มีเส้นหรือพื้นให้แก้</p>;
+      const colorRow = (k: "fill" | "stroke", label: string) => (
+        <div className="flex items-center gap-1.5">
+          <span className="w-9 shrink-0 text-[11px] text-[#8A8984]">{label}</span>
+          <div className="min-w-0 flex-1"><ColorInput value={look[k] && look[k] !== "ไล่สี" ? look[k]! : ""} swatches={brandSwatches} onChange={(v) => v && style.setLook({ [k]: v })} /></div>
+          <button type="button" onClick={() => style.setLook({ [k]: null })} title={`ไม่มี${label}`} aria-label={`ไม่มี${label}`}
+            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md border text-[13px] ${look[k] ? "border-[#E6E5E1] text-[#8A8984] hover:bg-[#F6F6F4]" : "border-[#1C1C1B] text-[#1C1C1B]"}`}><Icon name="ban" /></button>
+        </div>
+      );
+      return (
+        <div className="space-y-1.5">
+          {colorRow("fill", "พื้น")}
+          {colorRow("stroke", "เส้น")}
+          <div className="grid grid-cols-2 gap-1.5">
+            <label className="flex items-center gap-1"><span className="w-9 shrink-0 text-[11px] text-[#8A8984]">หนา</span><StepInput value={Math.round(look.strokeMm * 100) / 100} step={0.1} min={0} unit="มม." className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="ความหนาเส้น มม." onChange={(n) => n != null && n >= 0 && style.setLook({ strokeMm: n })} /></label>
+            <label className="flex items-center gap-1"><span className="w-9 shrink-0 text-[11px] text-[#8A8984]">ทึบ</span><StepInput value={Math.round(look.opacity * 100)} step={5} min={0} max={100} unit="%" className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="ความทึบ %" onChange={(n) => n != null && style.setLook({ opacity: Math.min(100, Math.max(0, n)) / 100 })} /></label>
+          </div>
+          <div className="flex flex-wrap gap-1">
+            <Chip on={look.dashed} onClick={() => style.setLook({ dashed: !look.dashed })} icon="line-dashed" label="เส้นประ" />
+            <Chip on={look.round} onClick={() => style.setLook({ round: !look.round })} icon="circle-dot" label="ปลาย/มุมมน" />
+          </div>
+          {node?.font && <div className="text-[#6B6B66]">ฟอนต์ {node.font}{missingFonts.has(node.font) ? " (หาย)" : ""}</div>}
+        </div>
+      );
+    })() : !node ? (hasSel ? <p className="text-[#8A8984]">เลือกชิ้นเดียวเพื่อดูสี</p> : <Empty />) : (() => {
       const it = node.end > node.start ? scene.items[node.start] : null;
       const fill = it ? colorOf(it.fill) : null, stroke = it ? colorOf(it.stroke) : null;
       return (
@@ -171,9 +212,64 @@ export function PropSections({ scene, selection, missingFonts, edit }: Props) {
         </div>
       );
     })(),
-    character: null,
+    character: !style ? null : (
+      <div className="space-y-2">
+        {node?.type === "text" ? (
+          <>
+            <div className="rounded-md bg-[#FAFAF8] px-2 py-1.5 text-[13px]" style={{ fontFamily: node.font ? `'${node.font}', sans-serif` : undefined }}>{(node.text ?? "").slice(0, 80) || "—"}</div>
+            <div className="text-[11px] text-[#8A8984]">ฟอนต์ {node.font ?? "—"}{node.font && missingFonts.has(node.font) ? " (ไม่มีในคลัง)" : ""}</div>
+            <Act icon="pencil" label="แก้ข้อความ / ฟอนต์ / ขนาด" onClick={() => onEditText?.(node.vid)} />
+          </>
+        ) : <p className="text-[#8A8984]">เลือกข้อความเพื่อแก้ · กด T แล้วคลิกบนผ้าใบเพื่อพิมพ์ใหม่</p>}
+        <Act icon="search" label="ค้นหา-แทนที่ข้อความทั้งไฟล์" onClick={() => onFindReplace?.()} />
+      </div>
+    ),
     pathfinder: null,
-    swatches: null,
+    swatches: !style ? null : (() => {
+      const cols = docColors(scene).slice(0, 40);
+      return (
+        <div className="space-y-2">
+          <div className="flex items-center gap-1">
+            <span className="text-[11px] text-[#8A8984]">กดสี = ใส่</span>
+            <Chip on={swatchMode === "fill"} onClick={() => setSwatchMode("fill")} icon="paint" label="พื้น" />
+            <Chip on={swatchMode === "stroke"} onClick={() => setSwatchMode("stroke")} icon="line" label="เส้น" />
+          </div>
+          <div>
+            <div className="mb-1 text-[11px] font-medium text-[#6B6B66]">สีในไฟล์ ({cols.length}) · กดค้าง/คลิกขวา = แทนสีนี้</div>
+            <div className="flex flex-wrap gap-1">
+              {cols.map((c) => (
+                <button key={c.color} type="button" title={`${c.color} · ${c.count} ชิ้น`}
+                  onClick={() => (hasSel ? style.setLook({ [swatchMode]: c.color }) : setPick(c.color))}
+                  onContextMenu={(e) => { e.preventDefault(); setPick(c.color); }}
+                  className={`h-6 w-6 rounded border ${pick === c.color ? "ring-2 ring-[#2B55C8] ring-offset-1" : "border-[#CFCEC8]"}`} style={{ background: c.color }} />
+              ))}
+            </div>
+          </div>
+          {pick && (
+            <div className="rounded-md border border-[#EEEDE9] p-2">
+              <div className="mb-1.5 flex items-center gap-1.5 text-[11px] text-[#6B6B66]">แทนสี <span className="inline-block h-4 w-4 rounded border border-[#CFCEC8]" style={{ background: pick }} />{pick} ด้วย</div>
+              <ColorInput value={replTo} onChange={setReplTo} swatches={brandSwatches} />
+              <div className="mt-1.5 flex gap-1">
+                <button type="button" onClick={() => { style.replaceColor(pick, replTo); setPick(null); }} className="h-7 flex-1 rounded-md bg-[#1C1C1B] text-[12px] font-medium text-white hover:bg-black">แทนทั้งไฟล์</button>
+                {hasSel && <button type="button" onClick={() => { style.replaceColor(pick, replTo, true); setPick(null); }} className="h-7 flex-1 rounded-md border border-[#E6E5E1] text-[12px] hover:bg-[#F6F6F4]">เฉพาะที่เลือก</button>}
+                <button type="button" onClick={() => setPick(null)} className="h-7 rounded-md px-2 text-[12px] text-[#6B6B66] hover:bg-[#F6F6F4]">ยกเลิก</button>
+              </div>
+            </div>
+          )}
+          {brandSwatches.length > 0 && (
+            <div>
+              <div className="mb-1 text-[11px] font-medium text-[#6B6B66]">สีของบริษัท</div>
+              <div className="flex flex-wrap gap-1">
+                {brandSwatches.slice(0, 48).map((c) => (
+                  <button key={c.color + c.label} type="button" title={c.label} disabled={!hasSel} onClick={() => style.setLook({ [swatchMode]: c.color })}
+                    className="h-6 w-6 rounded border border-[#CFCEC8] disabled:opacity-50" style={{ background: c.color }} />
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    })(),
     measure: (
       <div className="space-y-1">
         <Row k={selection.length ? "ชิ้นที่เลือก" : "ทั้งหน้า"} v={`${stats.items.toLocaleString()} ชิ้น · ${stats.points.toLocaleString()} จุด`} />

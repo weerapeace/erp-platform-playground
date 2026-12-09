@@ -18,7 +18,7 @@ import { apply, boxEmpty, inv, mul, type Box, type Mat } from "@/lib/vector-edit
 import { rotateAt, scaleAt } from "@/lib/vector-editor/scene-edit";
 import { hitTest, marqueeHits, renderItems, type View, type VectorScene } from "@/lib/vector-editor/scene";
 
-export type CanvasTool = "select" | "direct" | "hand" | "zoom" | "measure" | DrawShape;
+export type CanvasTool = "select" | "direct" | "hand" | "zoom" | "measure" | DrawShape | "eyedropper" | "text";
 /** เครื่องมือวาดรูปทรง (เซสชัน 3a) */
 export type DrawShape = "rect" | "ellipse" | "line";
 const isDrawTool = (t: CanvasTool): t is DrawShape => t === "rect" || t === "ellipse" || t === "line";
@@ -85,6 +85,10 @@ type Props = {
   onDraw?: (shape: DrawShape, a: { x: number; y: number }, b: { x: number; y: number }) => void;
   /** ลากจุดจับย่อ/ขยาย/หมุนเสร็จ — เมทริกซ์ในพิกัดเอกสาร (ไม่ส่ง = ไม่โชว์จุดจับให้ลาก) */
   onTransformCommit?: (vids: string[], m: Mat, kind: "scale" | "rotate") => void;
+  /** เครื่องมือดูดสี: คลิกชิ้น (index ใน scene.items) */
+  onEyedrop?: (itemIndex: number) => void;
+  /** เครื่องมือข้อความ: คลิกที่ว่าง = พิมพ์ใหม่ · คลิกข้อความเดิม = แก้ (vid) */
+  onTextAt?: (at: { x: number; y: number }, textVid: string | null) => void;
   /** ชิ้นที่ลากอยู่/ขนาดที่ลาก — โชว์ข้างเมาส์ */
   className?: string;
 };
@@ -529,6 +533,8 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
       : space.current || t === "hand" ? "grab"
       : t === "zoom" ? "zoom-in"
       : t === "measure" || isDrawTool(t) ? "crosshair"
+      : t === "text" ? "text"
+      : t === "eyedropper" ? "copy"
       : over === "item" ? "move" : "default";
   }
   useEffect(() => { setCursor(); }, [p.tool]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -593,6 +599,15 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     if (e.button !== 0) return;
     if (tool === "zoom") { drag.current = { kind: "marquee", x: pt.x, y: pt.y, cx: pt.x, cy: pt.y, add: false, zoom: true }; return; }
     if (tool === "measure") { drag.current = { kind: "measure", x: pt.x, y: pt.y, cx: pt.x, cy: pt.y }; return; }
+    if (tool === "eyedropper") { const i = hitAt(pt.x, pt.y, { includeLocked: true }); if (i >= 0) props.current.onEyedrop?.(i); return; }
+    if (tool === "text") {
+      const i = hitAt(pt.x, pt.y);
+      let tv: string | null = null;
+      for (let n = i >= 0 ? sc.node(sc.items[i].vid) : null; n; n = n.parent) if (n.type === "text") { tv = n.vid; break; }
+      const v = view.current;
+      props.current.onTextAt?.({ x: (pt.x - v.tx) / v.s, y: (pt.y - v.ty) / v.s }, tv);
+      return;
+    }
     if (isDrawTool(tool)) { drag.current = { kind: "draw", shape: tool, x: pt.x, y: pt.y, cx: pt.x, cy: pt.y, shift: e.shiftKey, alt: e.altKey }; return; }
     // จุดจับย่อขยาย/หมุน
     const hh = space.current ? null : handleAt(pt.x, pt.y);

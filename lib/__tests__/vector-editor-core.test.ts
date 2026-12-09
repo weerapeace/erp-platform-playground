@@ -153,7 +153,7 @@ describe("vector editor registry", () => {
     expect(new Set(EDITOR_TOOLS.map((t) => t.id)).size).toBe(EDITOR_TOOLS.length);
   });
   it("เครื่องมือที่เปิดใช้ = ตัวที่ผ้าใบรู้จัก", () => {
-    expect(EDITOR_TOOLS.filter((t) => t.enabled && !t.href).map((t) => t.id).sort()).toEqual(["align", "clone", "direct", "ellipse", "group", "hand", "line", "measure", "rect", "rotate", "scale", "select", "zoom"]);
+    expect(EDITOR_TOOLS.filter((t) => t.enabled && !t.href).map((t) => t.id).sort()).toEqual(["align", "clone", "direct", "ellipse", "eyedropper", "group", "hand", "line", "measure", "rect", "rotate", "scale", "select", "text", "zoom"]);
     // เครื่องมือแบบลิงก์ (เปิดหน้าอื่น ไม่ใช่เครื่องมือบนผ้าใบ)
     expect(EDITOR_TOOLS.filter((t) => t.enabled && t.href).map((t) => t.id)).toEqual(["trace"]);
   });
@@ -207,5 +207,14 @@ describe("vector editor 3a handles", () => {
     expect(Math.abs(r.deg)).toBeCloseTo(90);
     const s = handleMatrix("rotate", "rot", [0, 0, 10, 10], { x: 5, y: -5 }, { x: 6, y: -5 }, true, false);
     expect(Math.abs(Math.round(s.deg) % 15)).toBe(0);
+  });
+});
+import { parseStyle, styleString } from "@/lib/vector-editor/scene-style";
+describe("vector editor 3b style", () => {
+  it("อ่าน/เขียน style ไม่ทำค่าอื่นหาย", () => {
+    const o = parseStyle("fill: #FF0000; stroke-width:2 ;font-family:'TH Sarabun', sans-serif");
+    expect(o.fill).toBe("#FF0000"); expect(o["stroke-width"]).toBe("2"); expect(o["font-family"]).toBe("'TH Sarabun', sans-serif");
+    o.fill = "#00ff00"; delete o["stroke-width"];
+    expect(styleString(o)).toBe("fill:#00ff00;font-family:'TH Sarabun', sans-serif");
   });
 });

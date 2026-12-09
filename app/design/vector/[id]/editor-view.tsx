@@ -44,6 +44,10 @@ import { ToolRail } from "@/components/vector-editor/tool-rail";
 import { PropSections, focusPropField } from "@/components/vector-editor/prop-sections";
 import { useEditActions } from "@/components/vector-editor/use-edit-actions";
 import { isAttached } from "@/lib/vector-editor/scene-edit";
+import { useStyleActions, type TextSpec } from "@/components/vector-editor/use-style-actions";
+import { FindReplaceModal, TextModal } from "@/components/vector-editor/text-modal";
+import { googleFontsPreviewHref, useFontLink } from "@/components/font-select";
+import { GOOGLE_THAI_FONTS } from "@/lib/brand-fonts-catalog";
 import { EditorDock, parseDockLayout, DEFAULT_DOCK, WindowMenuItems, type DockLayout, type PanelId } from "@/components/vector-editor/editor-dock";
 import { EmbeddedImages, FileSummary, ImportIssues } from "@/components/vector-editor/import-panels";
 import { MissingFontModal } from "@/components/vector-editor/missing-font-modal";
@@ -70,7 +74,7 @@ const BG_STYLE: Record<Bg, React.CSSProperties> = {
 };
 const parseBg = (v: unknown): Bg | null => (BG_LIST.some((b) => b.key === v) ? (v as Bg) : null);
 const parseWheel = (v: unknown): WheelMode | null => (v === "zoom" || v === "pan" ? v : null);
-const CANVAS_TOOLS: CanvasTool[] = ["select", "direct", "hand", "zoom", "measure", "rect", "ellipse", "line"];
+const CANVAS_TOOLS: CanvasTool[] = ["select", "direct", "hand", "zoom", "measure", "rect", "ellipse", "line", "eyedropper", "text"];
 const isCanvasTool = (t: string): t is CanvasTool => (CANVAS_TOOLS as string[]).includes(t);
 const ZOOM_PRESETS = [25, 50, 100, 200, 400, 800];
 const H3 = "text-[11px] font-semibold uppercase tracking-wide text-[#8A8984]";
@@ -243,6 +247,35 @@ export function VectorEditorView({ id }: { id: string }) {
     setSelection((cur) => { const f = cur.filter((v) => isAttached(scene, v)); return f.length === cur.length ? cur : f; });
     setHover((h) => (h && !isAttached(scene, h) ? null : h));
   }, [rev, scene]);
+  // ── สี/ลักษณะ/ข้อความ (เซสชัน 3b) ──
+  const style = useStyleActions({ scene, history, refresh, selection, setSelection, isolate, toast });
+  const [textModal, setTextModal] = useState<{ at: { x: number; y: number } | null; vid: string | null; initial: TextSpec | null } | null>(null);
+  const [findOpen, setFindOpen] = useState(false);
+  const onTextAt = (at: { x: number; y: number }, vid: string | null) => setTextModal({ at, vid, initial: vid ? style.readText(vid) : null });
+  // ฟอนต์บนผ้าใบ: คลังบริษัท (ชื่อในคลัง = family) + ฟอนต์ไฟล์ที่จับคู่แทนไว้ + Google Fonts ไทยที่ไฟล์ใช้
+  const fontCss = useMemo(() => {
+    const live = fontsApi.fonts.filter((f) => !f.deleted_at);
+    const url = (id: string) => `/api/order-gift-cards/fonts/${id}`;
+    const rules = live.map((f) => `@font-face{font-family:'${f.name.replace(/'/g, "")}';src:url('${url(f.id)}');font-display:swap}`);
+    for (const [name, c] of Object.entries(fontMap)) if (c.action === "substitute" && c.font.startsWith("upload:")) rules.push(`@font-face{font-family:'${name.replace(/'/g, "")}';src:url('${url(c.font.slice(7))}');font-display:swap}`);
+    return rules.join("");
+  }, [fontsApi.fonts, fontMap]);
+  const googleUsed = useMemo(() => {
+    if (!scene) return [] as string[];
+    const names = new Set(GOOGLE_THAI_FONTS.map((g) => g.family));
+    const out = new Set<string>();
+    for (const n of scene.nodes.values()) if (n.font && names.has(n.font)) out.add(n.font);
+    for (const c of Object.values(fontMap)) if (c.action === "substitute" && names.has(c.font)) out.add(c.font);
+    return [...out];
+  }, [scene, rev, fontMap]); // eslint-disable-line react-hooks/exhaustive-deps
+  useFontLink(googleFontsPreviewHref(googleUsed));
+  useEffect(() => {
+    const fs = typeof document !== "undefined" ? document.fonts : null;
+    if (!fs) return;
+    const h = () => { scene?.clearPaintCache(); bump(); };
+    fs.addEventListener("loadingdone", h);
+    return () => fs.removeEventListener("loadingdone", h);
+  }, [scene]);
   const editRef = useRef(edit);
   editRef.current = edit;
   /** ปุ่มบนแถบเครื่องมือ: เครื่องมือผ้าใบ = สลับ · คำสั่ง (กลุ่ม/โคลน/จัดชิด/หมุน/ย่อ) = ทำทันทีหรือไปที่ช่องในแผงคุณสมบัติ */
@@ -321,6 +354,8 @@ export function VectorEditorView({ id }: { id: string }) {
         case "tool.rect": if (canEdit) setTool("rect"); break;
         case "tool.ellipse": if (canEdit) setTool("ellipse"); break;
         case "tool.line": if (canEdit) setTool("line"); break;
+        case "tool.text": if (canEdit) setTool("text"); break;
+        case "tool.eyedropper": if (canEdit) setTool("eyedropper"); break;
         case "edit.copy": editRef.current.copy(); break;
         case "edit.cut": if (canEdit) editRef.current.copy(true); break;
         case "edit.paste": if (canEdit) editRef.current.paste(); break;
@@ -452,6 +487,8 @@ export function VectorEditorView({ id }: { id: string }) {
           onHover={setHover}
           onMoveCommit={canEdit ? (vids, dx, dy) => translate(vids, dx, dy) : undefined}
           onDraw={canEdit ? (shape, a, b) => edit.drawShape(shape, a, b) : undefined}
+          onEyedrop={canEdit ? (i) => style.eyedrop(i) : undefined}
+          onTextAt={canEdit && !file?.deleted_at ? onTextAt : undefined}
           onTransformCommit={canEdit && !file?.deleted_at ? (vids, m, kind) => edit.transformBy(vids, m, kind) : undefined}
           onLockedHit={onLockedHit}
           onIsolate={setIsolate}
@@ -512,7 +549,8 @@ export function VectorEditorView({ id }: { id: string }) {
       onSolo={solo} onRename={rename} onMove={reorder} />
   ) : <p className="px-3 py-4 text-[12px] text-[#8A8984]">{state.phase === "error" ? "ไม่มีโครงสร้าง (เปิดได้แค่ภาพตัวอย่าง)" : "กำลังอ่านโครงสร้าง…"}</p>;
 
-  const propsPanel = <PropSections scene={scene} selection={selection} missingFonts={unresolved} rev={rev} edit={canEdit && !file?.deleted_at ? edit : null} />;
+  const propsPanel = <PropSections scene={scene} selection={selection} missingFonts={unresolved} rev={rev} edit={canEdit && !file?.deleted_at ? edit : null}
+    style={canEdit && !file?.deleted_at ? style : null} onEditText={(vid) => setTextModal({ at: null, vid, initial: style.readText(vid) })} onFindReplace={() => setFindOpen(true)} />;
 
   const pagesPanel = (
     <div className="space-y-0.5 px-1.5">
@@ -731,6 +769,10 @@ export function VectorEditorView({ id }: { id: string }) {
   function modals() {
     return (
       <>
+        {fontCss && <style>{fontCss}</style>}
+        <TextModal open={!!textModal} phone={phone} onClose={() => setTextModal(null)} initial={textModal?.initial ?? null} library={fontsApi.fonts}
+          onSave={(spec) => { if (!textModal) return; if (textModal.vid) style.updateText(textModal.vid, spec); else if (textModal.at) style.createText(textModal.at, spec); }} />
+        <FindReplaceModal open={findOpen} phone={phone} onClose={() => setFindOpen(false)} onRun={style.findReplace} />
         {doc && notInLibrary.length > 0 && (
           <MissingFontModal open={!!fontModal} onClose={() => setFontModal(null)} phone={phone} missing={notInLibrary} fontMap={fontMap}
             library={fontsApi.fonts} canUpload={fontsApi.can.edit} onFontAdded={fontsApi.upsert} onSave={saveFontMap} focusFont={fontModal?.focus ?? null} />
