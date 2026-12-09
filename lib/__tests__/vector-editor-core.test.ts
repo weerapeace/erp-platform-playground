@@ -218,3 +218,19 @@ describe("vector editor 3b style", () => {
     expect(styleString(o)).toBe("fill:#00ff00;font-family:'TH Sarabun', sans-serif");
   });
 });
+import { versionFileName } from "@/lib/vector-editor/save";
+describe("vector editor 5 history/save", () => {
+  it("กระโดดไปก้าวใดก็ได้ในประวัติ", () => {
+    const h = new CommandHistory();
+    let v = 0;
+    for (let i = 1; i <= 4; i++) h.run({ label: `+${i}`, do: () => { v += i; }, undo: () => { v -= i; } });
+    expect(v).toBe(10);
+    h.jumpTo(1); expect(v).toBe(1); expect(h.undoneEntries().map((e) => e.label)).toEqual(["+2", "+3", "+4"]);
+    h.jumpTo(3); expect(v).toBe(6);
+    h.jumpTo(0); expect(v).toBe(0); expect(h.canUndo).toBe(false);
+  });
+  it("ชื่อไฟล์เวอร์ชัน", () => {
+    expect(versionFileName("โลโก้ลูกค้า.ai", 0, 1)).toBe("โลโก้ลูกค้า.svg");
+    expect(versionFileName("a/b.pdf", 1, 3)).toBe("a-b-หน้า2.svg");
+  });
+});

@@ -27,7 +27,11 @@ import { useUserPref } from "@/lib/use-user-pref";
 import { usePageWantsFullFrame } from "@/lib/app-shell-bar";
 import { formatDateTime } from "@/lib/date";
 import { fmtBytes, VECTOR_KIND_LABEL, vectorKindOf, type VectorFileDetail, type VectorFontMap, type VectorVersionRow } from "@/lib/vector-editor/shared";
-import { deleteVectorFile, getVectorFile, restoreVectorFile, updateVectorFile, vectorThumbUrl } from "@/lib/vector-editor/client";
+import { deleteVectorFile, getVectorFile, restoreVectorFile, updateVectorFile, uploadVectorBlob, vectorThumbUrl } from "@/lib/vector-editor/client";
+import { HistoryPanel } from "@/components/vector-editor/history-panel";
+import { clearDraft, draftKey, loadDraft, saveDraft, type VectorDraft } from "@/lib/vector-editor/draft-store";
+import { sceneToSvgText, versionFileName } from "@/lib/vector-editor/save";
+import { SaveButton } from "@/components/save-button";
 import { missingFonts } from "@/lib/vector-editor/import";
 import type { VTreeNode } from "@/lib/vector-editor/import-svg";
 import { VectorScene, type SceneNode } from "@/lib/vector-editor/scene";
@@ -276,6 +280,50 @@ export function VectorEditorView({ id }: { id: string }) {
     fs.addEventListener("loadingdone", h);
     return () => fs.removeEventListener("loadingdone", h);
   }, [scene]);
+  // ── บันทึก · สำเนาในเครื่อง · กู้คืน (เซสชัน 5) ──
+  const [saving, setSaving] = useState(false);
+  const [draft, setDraft] = useState<VectorDraft | null>(null);
+  const dKey = file && scene ? draftKey(file.id, current?.id ?? null, pageIdx) : null;
+  // เปิดหน้า: มีสำเนาที่ยังไม่บันทึกไหม
+  useEffect(() => {
+    setDraft(null);
+    if (!dKey) return;
+    let alive = true;
+    void loadDraft(dKey).then((d) => { if (alive && d && d.steps > 0) setDraft(d); });
+    return () => { alive = false; };
+  }, [dKey]);
+  // แก้แล้ว → เก็บสำเนาในเครื่องทุก ~2.5 วิ (ไม่ส่งขึ้นเซิร์ฟเวอร์)
+  useEffect(() => {
+    if (!dirty || !scene || !dKey || !urls) return;
+    const t = setTimeout(() => { void sceneToSvgText(scene, (iid) => urls.get(iid)).then((svg) => saveDraft({ key: dKey, svg, at: Date.now(), label: history.undoLabel, steps: history.depth })); }, 2500);
+    return () => clearTimeout(t);
+  }, [rev, dirty, scene, dKey, urls, history]);
+
+  /** บันทึกเป็นเวอร์ชันใหม่ใน Drive (ต้นฉบับไม่ถูกแตะ) · svgText ไม่ส่ง = ฉากปัจจุบัน (ส่ง = กู้คืนจากสำเนา) */
+  const saveVersion = useCallback(async (note?: string, svgText?: string) => {
+    if (!file || !scene || !doc || saving) return;
+    if (!canEdit) { toast.error("ต้องมีสิทธิ์แก้ไฟล์"); return; }
+    setSaving(true);
+    try {
+      // ไม่ทับงานคนอื่นเงียบ ๆ: ถ้ามีคนบันทึกเวอร์ชันใหม่หลังจากเราเปิด → ถามก่อน
+      const fresh = await getVectorFile(file.id).catch(() => null);
+      const latest = fresh?.versions.filter((v) => v.kind !== "export").sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0];
+      if (latest && current && latest.id !== current.id && latest.created_at > current.created_at
+        && !window.confirm(`มีเวอร์ชันใหม่กว่า (${versionTag(latest)} โดย ${latest.created_by_name ?? "คนอื่น"}) บันทึกหลังจากคุณเปิด — ยังจะบันทึกงานของคุณเป็นเวอร์ชันใหม่อีกอันไหม? (ของเขาไม่หาย)`)) return;
+      const text = svgText ?? await sceneToSvgText(scene, (iid) => urls?.get(iid));
+      const f = new File([text], versionFileName(file.name, pageIdx, doc.pages.length), { type: "image/svg+xml" });
+      await uploadVectorBlob(f, { kind: "version", fileId: file.id, note: (note ?? "").trim() || (doc.pages.length > 1 ? `แก้ในตัวแก้ไข · หน้า ${pageIdx + 1}` : "แก้ในตัวแก้ไข") });
+      if (dKey) await clearDraft(dKey);
+      setDraft(null);
+      toast.info(doc.pages.length > 1 ? `บันทึกเวอร์ชันใหม่แล้ว (เฉพาะหน้า ${pageIdx + 1})` : "บันทึกเวอร์ชันใหม่แล้ว");
+      setSelId(null);
+      await load();
+    } catch (e) {
+      toast.error(`บันทึกไม่สำเร็จ: ${(e as Error).message}`);
+    } finally { setSaving(false); }
+  }, [file, scene, doc, saving, canEdit, current, urls, pageIdx, dKey, load, toast]);
+  const discardDraft = useCallback(async () => { if (dKey) await clearDraft(dKey); setDraft(null); }, [dKey]);
+
   const editRef = useRef(edit);
   editRef.current = edit;
   /** ปุ่มบนแถบเครื่องมือ: เครื่องมือผ้าใบ = สลับ · คำสั่ง (กลุ่ม/โคลน/จัดชิด/หมุน/ย่อ) = ทำทันทีหรือไปที่ช่องในแผงคุณสมบัติ */
@@ -496,6 +544,16 @@ export function VectorEditorView({ id }: { id: string }) {
           />
       ) : <div className="absolute inset-0 flex items-center justify-center">{loadingView}</div>}
       {warningPill && <div className="pointer-events-none absolute inset-x-0 top-3 z-10 flex justify-center px-3"><div className="pointer-events-auto max-w-full">{warningPill}</div></div>}
+      {draft && !dirty && canEdit && (
+        <div className="absolute inset-x-0 top-12 z-20 flex justify-center px-3">
+          <div className="flex max-w-full flex-wrap items-center gap-2 rounded-xl border border-[#F0D9A8] bg-[#FFF8EA] px-3 py-2 text-[12px] text-[#5C4100] shadow-sm">
+            <Icon name="alert-triangle" />
+            <span>มีงานที่ยังไม่ได้บันทึกจาก {new Date(draft.at).toLocaleString("th-TH", { dateStyle: "short", timeStyle: "short" })} ({draft.steps} ก้าว{draft.label ? ` · ล่าสุด: ${draft.label}` : ""})</span>
+            <button type="button" disabled={saving} onClick={() => void saveVersion("กู้คืนงานที่ยังไม่ได้บันทึก", draft.svg)} className="h-7 rounded-md bg-[#1C1C1B] px-2.5 font-medium text-white hover:bg-black disabled:opacity-50">{saving ? "กำลังกู้…" : "กู้คืนเป็นเวอร์ชันใหม่"}</button>
+            <button type="button" onClick={() => { if (window.confirm("ทิ้งงานที่ยังไม่ได้บันทึกนี้? (ย้อนไม่ได้)")) void discardDraft(); }} className="h-7 rounded-md px-2 text-[#8A5A00] hover:bg-[#FCEFD2]">ทิ้ง</button>
+          </div>
+        </div>
+      )}
       {isolate && scene && (
         <div className="absolute left-3 top-3 z-10 flex items-center gap-2 rounded-full border border-[#C9D5F5] bg-white/95 px-3 py-1 text-[12px] shadow-sm">
           <Icon name="folder" /> กำลังแก้ในกลุ่ม “{scene.node(isolate)?.name}”
@@ -640,7 +698,7 @@ export function VectorEditorView({ id }: { id: string }) {
   );
 
   const statusText = dirty ? "แก้แล้ว · ยังไม่บันทึก" : "ล่าสุดแล้ว";
-  const statusTitle = dirty ? `การแก้อยู่ในเครื่องนี้ (บันทึกกลับ Drive จะมาในรอบถัดไป) · ล่าสุด: ${history.undoLabel ?? ""}` : "ยังไม่ได้แก้อะไร";
+  const statusTitle = dirty ? `มีสำเนาในเครื่องนี้แล้ว (ปิดแท็บไม่หาย) · กด "บันทึก" หรือ Ctrl+S เพื่อเก็บเป็นเวอร์ชันใหม่ใน Drive · ล่าสุด: ${history.undoLabel ?? ""}` : "ยังไม่ได้แก้อะไร";
 
   // ══════════ มือถือ ══════════
   if (phone) {
@@ -725,6 +783,7 @@ export function VectorEditorView({ id }: { id: string }) {
           <RoundBtn label={history.canRedo ? `ทำซ้ำ: ${history.redoLabel} (Ctrl+Shift+Z)` : "ทำซ้ำ (Ctrl+Shift+Z)"} disabled={!history.canRedo} onClick={redo}><Icon name="arrow-forward-up" /></RoundBtn>
         </div>
         <span className="flex-1" />
+        {canEdit && !file.deleted_at && dirty && <SaveButton onSave={() => saveVersion()} saving={saving} label="บันทึก" size="sm" variant="primary" title="บันทึกเป็นเวอร์ชันใหม่ใน Drive (Ctrl+S) — ต้นฉบับไม่ถูกแตะ" />}
         <span className={`inline-flex items-center gap-1.5 text-[12px] ${dirty ? "text-[#8A5A00]" : "text-[#6B6B66]"}`} title={statusTitle}>
           <span className={`h-1.5 w-1.5 rounded-full ${dirty ? "bg-[#D68A00]" : "bg-[#3C8A4A]"}`} />{statusText}
         </span>
@@ -747,6 +806,7 @@ export function VectorEditorView({ id }: { id: string }) {
           props: { content: propsPanel, badge: selection.length > 1 ? selection.length.toLocaleString() : undefined },
           info: { content: infoPanel },
           versions: { content: versionsPanel, badge: versions.length },
+          history: { content: <HistoryPanel history={history} canSave={canEdit && !file.deleted_at} saving={saving} onSaveVersion={(n) => void saveVersion(n)} />, badge: history.depth || undefined },
           pages: { content: pagesPanel, badge: doc ? doc.pages.length : undefined },
           images: { content: imagesPanel, badge: doc?.images.length || undefined },
         }} />

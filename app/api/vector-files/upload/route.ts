@@ -9,7 +9,7 @@
  *        design_sheet_id?, sku_id?, tags?, source_key?, source_label?, source_href? }
  *   source_* = เปิดมาจากไฟล์ที่อื่นในระบบ (lib/open-with · เซสชัน 1b) — กุญแจซ้ำ = คืนงานเดิม ไม่สร้างซ้ำ
  *   → { data: VectorFileRow }      ตรวจว่าไฟล์อยู่ในโฟลเดอร์ของเราจริง · ต้นฉบับ = ล็อกอ่านอย่างเดียวใน Drive · ลงรายการ + ประวัติ
- *   kind=original ไม่มี file_id = งานใหม่ · kind=version + file_id = เวอร์ชันใหม่ของงานเดิม (ต้นฉบับไม่ถูกแตะ)
+ *   kind=original ไม่มี file_id = งานใหม่ · kind=version + file_id = เวอร์ชันใหม่ของงานเดิม (ต้นฉบับไม่ถูกแตะ) · note? = โน้ตของเวอร์ชัน
  * สิทธิ์ vector.edit · จำกัดชนิด/ขนาด lib/vector-editor/shared (vectorFileProblem)
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -130,6 +130,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const { error: vErr } = await admin.from("erp_vector_file_versions").insert({
     file_id: fileId, kind, version_no: versionNo, drive_file_id: driveId, drive_url: driveUrl,
     file_name: name, mime, size_bytes: size, sha256, locked, created_by: actor.id, created_by_name: actor.name,
+    // โน้ตของเวอร์ชัน (เช่น "ส่งลูกค้ารอบ 2" จากปุ่มบันทึกในตัวแก้ไข · เซสชัน 5)
+    note: kind === "version" && typeof b.note === "string" && b.note.trim() ? b.note.trim().slice(0, 200) : null,
   });
   if (vErr) {
     if (!existing) await admin.from("erp_vector_files").delete().eq("id", fileId);

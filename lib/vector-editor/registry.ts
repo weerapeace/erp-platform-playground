@@ -100,7 +100,7 @@ export const EDITOR_PANELS: EditorPanel[] = [
   { id: "versions", title: "เวอร์ชัน", icon: "history", session: "2", enabled: true, defaultShown: true, defaultOpen: false },
   { id: "pages", title: "หน้า", icon: "crop", session: "2", enabled: true, defaultShown: false, defaultOpen: false },
   { id: "images", title: "รูปฝัง", icon: "photo", session: "2", enabled: true, defaultShown: false, defaultOpen: false },
-  { id: "history", title: "ประวัติการแก้", icon: "clock", session: "5", enabled: false, defaultShown: false, defaultOpen: false },
+  { id: "history", title: "ประวัติการแก้", icon: "clock", session: "5", enabled: true, defaultShown: false, defaultOpen: true },
   { id: "comments", title: "คอมเมนต์", icon: "message-circle", session: "10", enabled: false, defaultShown: false, defaultOpen: false },
 ];
 

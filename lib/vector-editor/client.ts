@@ -40,11 +40,11 @@ export type VectorUploadTarget =
   | { kind: "original"; soOrderId?: string | null; brandId?: string | null; customerId?: string | null; designSheetId?: string | null; skuId?: string | null; tags?: string[];
       /** เปิดมาจากไฟล์ที่อื่นในระบบ (lib/open-with) — กุญแจต้นทาง + มาจากไหน + ลิงก์กลับ */
       source?: { key: string; label?: string | null; href?: string | null } }
-  | { kind: "version"; fileId: string }
+  | { kind: "version"; fileId: string; note?: string | null }
   | { kind: "export"; fileId: string };
 
 const targetBody = (t: VectorUploadTarget) => t.kind !== "original"
-  ? { kind: t.kind, file_id: t.fileId }
+  ? { kind: t.kind, file_id: t.fileId, ...(t.kind === "version" && t.note ? { note: t.note } : {}) }
   : { kind: "original", so_order_id: t.soOrderId ?? null, brand_id: t.brandId ?? null, customer_id: t.customerId ?? null, design_sheet_id: t.designSheetId ?? null, sku_id: t.skuId ?? null, tags: t.tags ?? [],
       ...(t.source ? { source_key: t.source.key, source_label: t.source.label ?? null, source_href: t.source.href ?? null } : {}) };
 

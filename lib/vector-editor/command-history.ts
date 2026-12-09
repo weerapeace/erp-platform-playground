@@ -86,6 +86,14 @@ export class CommandHistory {
   /** จำนวนก้าวที่ทำไปแล้ว (0 = ยังไม่แก้อะไร/ย้อนจนสุด) */
   get depth() { return this.done.length; }
   entries(): { label: string; at: number }[] { return this.done.map((e) => ({ label: e.label, at: e.at })); }
+  /** ก้าวที่ย้อนไปแล้ว (ทำซ้ำได้) — ตัวแรก = ก้าวถัดไปที่ทำซ้ำ (แผงประวัติ เซสชัน 5) */
+  undoneEntries(): { label: string; at: number }[] { return [...this.undone].reverse().map((e) => ({ label: e.label, at: e.at })); }
+  /** กระโดดไปที่ก้าวที่ depth (0 = ก่อนแก้อะไร) — ย้อน/ทำซ้ำทีละก้าวจนถึง */
+  jumpTo(depth: number): void {
+    const target = Math.max(0, Math.min(depth, this.done.length + this.undone.length));
+    while (this.done.length > target) if (!this.undo()) break;
+    while (this.done.length < target) if (!this.redo()) break;
+  }
   clear(): void { this.done = []; this.undone = []; this.emit(); }
   subscribe(fn: () => void): () => void { this.subs.add(fn); return () => { this.subs.delete(fn); }; }
   private emit() { this.version++; for (const fn of this.subs) fn(); }
