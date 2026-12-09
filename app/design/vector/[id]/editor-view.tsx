@@ -46,6 +46,8 @@ import { EditorDock, parseDockLayout, DEFAULT_DOCK, WindowMenuItems, type DockLa
 import { EmbeddedImages, FileSummary, ImportIssues } from "@/components/vector-editor/import-panels";
 import { MissingFontModal } from "@/components/vector-editor/missing-font-modal";
 import { DxfUnitModal } from "@/components/vector-editor/dxf-unit-modal";
+import { VectorExportDialog } from "@/components/vector-editor/export-dialog";
+import { quickCopyPng } from "@/lib/vector-editor/export-run";
 import { useBrandFonts } from "@/app/tasks/studio/use-type";
 
 const KIND_TH: Record<VectorVersionRow["kind"], string> = { original: "ต้นฉบับ", version: "เวอร์ชัน", export: "ส่งออก" };
@@ -106,6 +108,7 @@ export function VectorEditorView({ id }: { id: string }) {
   const fontsApi = useBrandFonts();
   // ผ้าใบ
   const [selection, setSelection] = useState<string[]>([]);
+  const [exportOpen, setExportOpen] = useState(false);   // ป๊อปส่งออก (เซสชัน 4)
   const [hover, setHover] = useState<string | null>(null);
   const [tool, setTool] = useState<CanvasTool>("select");
   const [isolate, setIsolate] = useState<string | null>(null);
@@ -552,7 +555,9 @@ export function VectorEditorView({ id }: { id: string }) {
       {file.drive_folder_url && <MenuRow href={file.drive_folder_url} onClick={close}>เปิดโฟลเดอร์งานใน Drive</MenuRow>}
       {doc && doc.images.length > 0 && <MenuRow onClick={() => { if (phone) setMTab("info"); else setLayout({ ...layout, icons: false, shown: { ...layout.shown, images: true }, open: { ...layout.open, images: true } }); close(); }}>รูปที่ฝังในไฟล์ ({doc.images.length})</MenuRow>}
       <div className="my-1 border-t border-[#EEEDE9]" />
-      <div className="px-3 py-1.5 text-[12px] text-[#8A8984]">ส่งออก PDF / SVG / DXF / PNG — เร็ว ๆ นี้</div>
+      {page && selection.length > 0 && <MenuRow hint="พื้นใส" onClick={() => { close(); quickCopyPng({ svg: scene?.serialize() ?? page.svg, mmPerUnit: page.mmPerUnit, images: doc?.images ?? [], scope: "selection", vids: selection, baseName: file.name, page: pageIdx + 1, pages: doc?.pages.length }, file.id).then((r) => toast.success(`คัดลอกภาพแล้ว (${r.px?.w}×${r.px?.h} px) — กด Ctrl+V ใน Photoshop ได้เลย`), (e: Error) => toast.error(e.message)); }}>คัดลอก PNG ชิ้นที่เลือก</MenuRow>}
+      {page && <MenuRow onClick={() => { close(); setExportOpen(true); }}>ส่งออกไฟล์… (PNG · SVG · PDF)</MenuRow>}
+      {!page && <div className="px-3 py-1.5 text-[12px] text-[#8A8984]">เปิดไฟล์เสร็จแล้วถึงจะส่งออกได้</div>}
     </div>
   );
 
@@ -689,6 +694,10 @@ export function VectorEditorView({ id }: { id: string }) {
         {doc && notInLibrary.length > 0 && (
           <MissingFontModal open={!!fontModal} onClose={() => setFontModal(null)} phone={phone} missing={notInLibrary} fontMap={fontMap}
             library={fontsApi.fonts} canUpload={fontsApi.can.edit} onFontAdded={fontsApi.upsert} onSave={saveFontMap} focusFont={fontModal?.focus ?? null} />
+        )}
+        {page && exportOpen && (
+          <VectorExportDialog open onClose={() => setExportOpen(false)} fileId={file!.id} fileName={file!.name} svg={scene?.serialize() ?? page.svg} mmPerUnit={page.mmPerUnit}
+            images={doc?.images ?? []} selectedVids={selection} page={pageIdx + 1} pages={doc?.pages.length} canSave={canEdit && !file!.deleted_at} onSaved={() => void load()} />
         )}
         {doc?.dxf && <DxfUnitModal open={dxfModal} onClose={() => setDxfModal(false)} phone={phone} info={doc.dxf} onApply={applyDxf} />}
         <VectorEditModal row={file!} open={editOpen} onClose={() => setEditOpen(false)} onSaved={() => void load()} />

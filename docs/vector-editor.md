@@ -124,3 +124,13 @@ SVG · PDF · AI · EPS · DXF · PNG · JPG · ไม่เกิน 200 MB ต
 - หน้า `/design/vector/bench` วัดความลื่น (ไม่แตะข้อมูลจริง · สิทธิ์ vector.view)
 - ตั้งค่าที่จำต่อคน: `vector_editor_layout` · `vector_editor_bg` · `vector_editor_wheel` (useUserPref)
 - การแก้ยังไม่บันทึกกลับ Drive (เซสชัน 5) — หน้าขึ้น "ยังไม่บันทึก" + เตือนก่อนปิด
+
+## ส่งออก + คัดลอก (เซสชัน 4 · 2026-12-09)
+
+- **ใช้ทำอะไร:** ส่งงานออกเป็น PNG (พื้นใสได้) · SVG (เวกเตอร์แก้ต่อได้) · PDF (เวกเตอร์ หรือ แบบภาพตรงจอ) — ทั้งหน้า หรือเฉพาะชิ้นที่เลือก · คัดลอกไปวางใน Photoshop (ภาพ) / Affinity · Illustrator (เวกเตอร์) · บันทึกลงโฟลเดอร์ "ส่งออก" ใน Drive ของงาน
+- **ทางลัด 3 คลิก:** คลิกชิ้นงาน → "ส่งออก" → "คัดลอก PNG ชิ้นที่เลือก" (300 dpi พื้นใส)
+- **ของกลางที่ใช้:** `ERPModal` · `ERPInput` · `toast` · `UploadProgress` · `lib/image-clipboard` (`canCopyImage` / `downloadBlob`) · pdf-lib ใน public/vendor ผ่าน `loadPdfLib` (lib/pdf-merge-engine) · `uploadVectorBlob` (kind export)
+- **สิทธิ์:** ปุ่มส่งออกโชว์เมื่อมี `vector.export` · บันทึกลง Drive ต้องมี `vector.edit` (ด่านเดิมของ upload) · ประวัติ `vector.export` ทุกครั้ง (ดาวน์โหลด/คัดลอก = /api/vector-files/[id]/export-log · Drive = upload route)
+- **ห้ามใช้เมื่อ:** ต้องการไฟล์ตัดเครื่อง (EPS/DXF/PLT) → เซสชัน 9 · ต้องการข้อความเป็นเส้นใน PDF เวกเตอร์ → ยังไม่ได้ (เลือก PDF แบบภาพ)
+- **ข้อจำกัด:** ไล่เฉดสีใน PDF เวกเตอร์ = สีแรก · มาสก์/ฟิลเตอร์ข้าม · ภาพใหญ่เกิน 10000 px/ด้าน หรือ 60 ล้านพิกเซล ลด dpi ให้อัตโนมัติ (บอกในหน้าจอ) · ส่งออกทีละหน้า
+- ไฟล์: `lib/vector-editor/export.ts` (pure) · `lib/vector-editor/export-run.ts` · `components/vector-editor/export-dialog.tsx` · รายละเอียด docs/vector-editor/HANDOFF.md
