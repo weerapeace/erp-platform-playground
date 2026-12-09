@@ -8,12 +8,13 @@
  * POST { action }
  *   pause / resume          พักนับ (จำช่องล่าสุด ใช้ข้ามเครื่องได้) / นับต่อ            stock.view
  *   skip_bin / unskip_bin   ข้ามช่อง (ต้องมีเหตุผล) / เลิกข้าม                          stock.view
- *   recount                 ยอดนับซ้ำของ SKU ที่ต่างเกินเกณฑ์                          stock.view
- *   decide / undo_decision  อนุมัติปรับ หรือ ไม่ปรับ (หลายรายการ) / ย้อนผลตัดสิน          stock.count_approve
+ *   recount                 ยอดนับซ้ำ (ยอดในช่อง · ไม่บังคับ) ของ SKU ที่ต่างเกินเกณฑ์   stock.view
+ *   decide / undo_decision  ยืนยันยอด หรือ ไม่ปรับ (หลายรายการ · ไม่บังคับ) / ย้อน      stock.count_approve
  *   set_thresholds          เกณฑ์ผลต่างของรอบ (% · ชิ้น)                              stock.count_approve
- *   apply                   ปรับยอดเข้าสต๊อก (ตรวจครบทุกช่อง + ตรวจผลต่างครบก่อน)       stock.adjust
+ *   apply                   ปิดรอบ: ปรับยอด + ของเสียเข้า WH-SCRAP + ตัดจ่ายตัวอย่าง (ต้องครบทุกช่อง)  stock.adjust
  *   revert                  ปรับกลับทั้งรอบ (รายการปรับสวนทาง ไม่ลบประวัติ)            stock.adjust + stock.count_approve
  * ทุกการแก้ลง audit_logs (changes: auditDiff)
+ * 2026-12-09: นับซ้ำ/อนุมัติไม่บังคับแล้ว (เกินเกณฑ์ = ป้ายเตือน) · บรรทัดนับมี damaged_qty / sample_qty
  */
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
@@ -41,7 +42,7 @@ type CountRow = {
 export type RoundInfo = {
   id: string; count_no: string | null; status: string; created_at: string; actor: string | null;
   thresholds: Thresholds; paused_at: string | null; paused_by: string | null; last_location: string | null;
-  skipped: SkippedBin[]; apply_summary: { product_id: string; sku: string; system: number; before: number; after: number }[] | null;
+  skipped: SkippedBin[]; apply_summary: { product_id: string; sku: string; system: number; before: number; after: number; physical?: number; damaged?: number; sample?: number; adjusted?: boolean }[] | null;
   applied_at: string | null; applied_by: string | null; reverted_at: string | null; reverted_by: string | null;
 };
 export type RoundResume = {
@@ -50,7 +51,7 @@ export type RoundResume = {
   bins_total: number; bins_done: number; next_bin: string | null; skus_counted: number; skus_total: number;
 };
 
-const LINE_COLS = "product_id, new_item_id, product_sku, product_name, system_qty, counted_qty, location_code, counted_by, counted_at";
+const LINE_COLS = "product_id, new_item_id, product_sku, product_name, system_qty, counted_qty, damaged_qty, sample_qty, location_code, counted_by, counted_at";
 const REVIEW_COLS = "id, product_id, product_sku, system_qty, first_qty, first_by, recount_qty, recount_by, recount_at, status, decided_by, decided_at, note";
 const num = (v: unknown) => Number(v ?? 0) || 0;
 const bad = (error: string, status = 400) => NextResponse.json({ error }, { status });
@@ -233,7 +234,7 @@ export async function POST(request: NextRequest) {
       if (!t || t.counted == null) { skipped.push(pid); continue; }
       const prev = rm.get(pid);
       const rv = reviewOf(t, prev);
-      if (decision === "approved" && (rv.stale || prev?.recount_qty == null)) { skipped.push(t.sku); continue; }   // ต้องนับซ้ำก่อนอนุมัติ
+      // นับซ้ำไม่บังคับแล้ว (2026-12-09) · "ยืนยันยอด" ได้เลยโดยไม่นับซ้ำ = ใช้ยอดนับแรก + ปิดป้ายเตือน
       const row = {
         count_id: c.id, product_id: pid, product_sku: t.sku, system_qty: t.system, first_qty: t.counted,
         first_by: prev?.first_by ?? (t.counters.join(", ") || null), recount_qty: rv.stale ? null : prev?.recount_qty ?? null,
@@ -271,14 +272,15 @@ export async function POST(request: NextRequest) {
     const p = binProgress(all, lines, skippedOf(c));
     const ready = roundReadiness({ status: c.status, totals, reviews: live, th, bins: p });
     if (!ready.ready) return NextResponse.json({ error: "ยังปรับยอดไม่ได้", blockers: ready.blockers }, { status: 400 });
-    const preview = applyPreview(totals, live, th);
+    const preview = applyPreview(totals, live);
     if (preview.length > TYPED_CONFIRM_OVER && body.confirm !== TYPED_CONFIRM_WORD) return bad(`ปรับเกิน ${TYPED_CONFIRM_OVER} รายการ — พิมพ์ "${TYPED_CONFIRM_WORD}" ก่อน`);
-    // รายการเกินเกณฑ์ที่ตรวจแล้วแต่ยังไม่มีแถวตรวจในฐานข้อมูล ไม่มี (roundReadiness บังคับไว้แล้ว) → ฐานข้อมูลใช้แถวตรวจตรงกับหน้าจอ
     const { data, error } = await admin.rpc("erp_stock_count_apply", { p_count_id: c.id, p_actor: actor });
     if (error) return bad(error.message);
     await audit("count_apply", {
       count_no: c.count_no, adjusted: data, increase: preview.filter((x) => x.delta > 0).reduce((s, x) => s + x.delta, 0),
       decrease: preview.filter((x) => x.delta < 0).reduce((s, x) => s + x.delta, 0), skipped_bins: skippedOf(c).length,
+      to_scrap: preview.reduce((s, x) => s + x.damaged, 0), samples_out: preview.reduce((s, x) => s + x.sample, 0),
+      over_unchecked: ready.overUnchecked,
       changes: auditDiff({ status: "counting" }, { status: "applied" }),
     });
     return NextResponse.json({ adjusted: data, error: null });

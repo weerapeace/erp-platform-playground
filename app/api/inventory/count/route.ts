@@ -26,6 +26,8 @@ export type CountLine = {
   /** สินค้าใหม่ที่ยังไม่มี SKU (รหัสชั่วคราว NEW-xxxx อยู่ใน product_sku) · เชื่อม SKU แล้ว = product_id มีค่า */
   new_item_id?: string | null;
   note?: string | null; counted_by?: string | null; counted_at?: string | null;
+  /** ของเสีย / ตัวอย่างที่เจอในช่องนี้ (ไม่รวมใน counted_qty · สเปก A3) — ปิดรอบ: เสีย → WH-SCRAP · ตัวอย่าง → ตัดจ่าย */
+  damaged_qty?: number | null; sample_qty?: number | null;
 };
 /** สินค้าใหม่ที่เจอตอนนับ (ยังไม่มี SKU) — ตาราง erp_stock_count_new_items */
 export type CountNewItem = {
@@ -71,6 +73,21 @@ async function whMap(admin: Admin, ids: (string | null)[]) {
 }
 
 // GET ?id=  → หัว+รายการ · GET → ลิสต์รอบนับ
+/**
+ * ของเสีย/ตัวอย่างของบรรทัดนับ (สเปก A3) — ไม่ส่งมา = ไม่แตะค่าเดิม · ว่าง/null = 0 · ต้องเป็น 0 ขึ้นไป
+ * นับจริง 100 = counted_qty 90 + damaged_qty 9 + sample_qty 1 (ห้ามใส่ 100 ในช่องนับ)
+ */
+function extraQtys(body: Record<string, unknown>): { patch: { damaged_qty?: number; sample_qty?: number }; error: string | null } {
+  const patch: { damaged_qty?: number; sample_qty?: number } = {};
+  for (const k of ["damaged_qty", "sample_qty"] as const) {
+    if (body[k] === undefined) continue;
+    const v = body[k] === null || body[k] === "" ? 0 : Number(body[k]);
+    if (!isFinite(v) || v < 0) return { patch, error: k === "damaged_qty" ? "ของเสียต้องเป็น 0 ขึ้นไป" : "ตัวอย่างต้องเป็น 0 ขึ้นไป" };
+    patch[k] = v;
+  }
+  return { patch, error: null };
+}
+
 export async function GET(request: NextRequest) {
   const denied = await guardApi(request, "stock.view"); if (denied) return denied;
   const admin = supabaseAdmin();
@@ -162,9 +179,26 @@ export async function POST(request: NextRequest) {
     if (!body.line_id) return NextResponse.json({ error: "ไม่พบรายการ" }, { status: 400 });
     const locked = await lockedReason(admin, await countIdOfLine(admin, body.line_id));
     if (locked) return NextResponse.json({ error: locked }, { status: 400 });
-    const val = body.counted_qty === null || body.counted_qty === "" ? null : Number(body.counted_qty);
-    const { error } = await admin.from("erp_stock_count_lines").update({ counted_qty: val }).eq("id", body.line_id);
-    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    const extra = extraQtys(body);
+    if (extra.error) return NextResponse.json({ error: extra.error }, { status: 400 });
+    const upd: Record<string, unknown> = { ...extra.patch };
+    if (body.counted_qty !== undefined) {
+      const val = body.counted_qty === null || body.counted_qty === "" ? null : Number(body.counted_qty);
+      if (val != null && (!isFinite(val) || val < 0)) return NextResponse.json({ error: "จำนวนที่นับต้องเป็น 0 ขึ้นไป" }, { status: 400 });
+      upd.counted_qty = val;
+    }
+    if (!Object.keys(upd).length) return NextResponse.json({ error: "ไม่มีค่าที่ต้องบันทึก" }, { status: 400 });
+    const { data: prev } = await admin.from("erp_stock_count_lines").select("count_id, product_sku, location_code, counted_qty, damaged_qty, sample_qty").eq("id", body.line_id).maybeSingle();
+    const { error } = await admin.from("erp_stock_count_lines").update(upd).eq("id", body.line_id);
+    if (error) return NextResponse.json({ error: "บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง" }, { status: 500 });
+    if (prev) {
+      const p0 = prev as Record<string, unknown>;
+      const before = Object.fromEntries(Object.keys(upd).map((k) => [k, p0[k] ?? null]));
+      await writeAudit(admin, {
+        action: "count_line_update", entityType: "erp_stock_count_lines", entityId: String(body.line_id), actorId: user?.id ?? null, actorName: actor,
+        metadata: { count_id: p0.count_id, product_sku: p0.product_sku, location_code: p0.location_code, changes: auditDiff(before, upd) },
+      });
+    }
     return NextResponse.json({ error: null });
   }
 
@@ -364,15 +398,18 @@ export async function POST(request: NextRequest) {
     if (!count_id) return NextResponse.json({ error: "ไม่พบรอบนับ" }, { status: 400 });
     if (!product_id === !new_item_id) return NextResponse.json({ error: "เลือกสินค้าก่อน" }, { status: 400 });
     if (body.qty === null || body.qty === "" || !isFinite(qty) || qty < 0) return NextResponse.json({ error: "จำนวนที่นับต้องเป็น 0 ขึ้นไป" }, { status: 400 });
+    const extra = extraQtys(body);
+    if (extra.error) return NextResponse.json({ error: extra.error }, { status: 400 });
     const locked = await lockedReason(admin, count_id);
     if (locked) return NextResponse.json({ error: locked }, { status: 400 });
     // ค่าเดิมของช่องนี้ (ไว้ลงประวัติ "จากอะไรเป็นอะไร")
     const putLoc = typeof body.location_code === "string" && body.location_code.trim() ? body.location_code.trim() : null;
-    let prevQ = admin.from("erp_stock_count_lines").select("id, counted_qty").eq("count_id", count_id);
+    let prevQ = admin.from("erp_stock_count_lines").select("id, counted_qty, damaged_qty, sample_qty").eq("count_id", count_id);
     prevQ = product_id ? prevQ.eq("product_id", product_id) : prevQ.eq("new_item_id", new_item_id as string).is("product_id", null);
     prevQ = putLoc ? prevQ.eq("location_code", putLoc) : prevQ.is("location_code", null);
     const { data: prevLine } = await prevQ.limit(1).maybeSingle();
-    const prevQty = (prevLine as { counted_qty?: number | null } | null)?.counted_qty ?? null;
+    const prevRow = prevLine as { counted_qty?: number | null; damaged_qty?: number | null; sample_qty?: number | null } | null;
+    const prevQty = prevRow?.counted_qty ?? null;
     const { data, error } = await admin.rpc("erp_stock_count_put_line", {
       p_count_id: count_id, p_product_id: product_id, p_new_item_id: new_item_id,
       p_location_code: typeof body.location_code === "string" ? body.location_code : null,
@@ -382,15 +419,27 @@ export async function POST(request: NextRequest) {
     });
     if (error) return NextResponse.json({ error: error.message }, { status: 400 });
     const row = (Array.isArray(data) ? data[0] : data) as Record<string, unknown> | undefined;
-    if (row && !row.replayed && Number(prevQty ?? NaN) !== Number(row.cnt_qty)) {
+    // ของเสีย/ตัวอย่าง (ค่าที่ส่งมา = ตั้งค่า ไม่บวกเพิ่ม · ไม่ส่ง = คงเดิม)
+    const extraKeys = Object.keys(extra.patch) as ("damaged_qty" | "sample_qty")[];
+    if (row && !row.replayed && extraKeys.length) {
+      const { error: exErr } = await admin.from("erp_stock_count_lines").update(extra.patch).eq("id", String(row.line_id));
+      if (exErr) return NextResponse.json({ error: "บันทึกของเสีย/ตัวอย่างไม่สำเร็จ ลองใหม่อีกครั้ง" }, { status: 500 });
+    }
+    const before: Record<string, unknown> = { counted_qty: prevQty }, after: Record<string, unknown> = { counted_qty: row ? Number(row.cnt_qty) : null };
+    for (const k of extraKeys) { before[k] = Number(prevRow?.[k] ?? 0); after[k] = extra.patch[k]; }
+    const changes = auditDiff(before, after);
+    if (row && !row.replayed && changes.length) {
       await writeAudit(admin, {
         action: prevQty == null ? "count_line_set" : "count_line_update", entityType: "erp_stock_count_lines", entityId: String(row.line_id),
         actorId: user?.id ?? null, actorName: actor,
-        metadata: { count_id, product_sku: row.product_sku, location_code: row.location_code, mode: body.mode === "add" ? "add" : "set", changes: auditDiff({ counted_qty: prevQty }, { counted_qty: Number(row.cnt_qty) }) },
+        metadata: { count_id, product_sku: row.product_sku, location_code: row.location_code, mode: body.mode === "add" ? "add" : "set", changes },
       });
     }
     return NextResponse.json({
-      line: row ? { id: row.line_id, product_sku: row.product_sku, product_name: row.product_name, location_code: row.location_code, system_qty: Number(row.sys_qty), counted_qty: Number(row.cnt_qty) } : null,
+      line: row ? {
+        id: row.line_id, product_sku: row.product_sku, product_name: row.product_name, location_code: row.location_code, system_qty: Number(row.sys_qty), counted_qty: Number(row.cnt_qty),
+        damaged_qty: extra.patch.damaged_qty ?? Number(prevRow?.damaged_qty ?? 0), sample_qty: extra.patch.sample_qty ?? Number(prevRow?.sample_qty ?? 0),
+      } : null,
       replayed: !!row?.replayed, error: null,
     });
   }

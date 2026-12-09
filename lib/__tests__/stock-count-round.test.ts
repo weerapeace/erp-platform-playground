@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   skuTotals, isOverThreshold, varianceOf, reviewOf, binProgress, nextBin, lastCountedBin, applyPreview,
-  roundReadiness, roundSteps, staleInfo, cleanThresholds, sameCounterWarning,
+  roundReadiness, staleInfo, cleanThresholds, sameCounterWarning, lineCounted,
   type RoundLine, type CountReview, type Thresholds,
 } from "../stock-count-round";
 
@@ -46,14 +46,35 @@ describe("รวมยอดต่อ SKU", () => {
   });
 });
 
-describe("นับซ้ำ / อนุมัติ", () => {
+describe("ของเสีย / ตัวอย่าง (A3)", () => {
+  it("นับจริง 100 = ช่อง 90 + เสีย 9 + ตัวอย่าง 1 → ผลต่างคิดจาก 100", () => {
+    const t = skuTotals([L({ system_qty: 100, counted_qty: 90, damaged_qty: 9, sample_qty: 1, location_code: "X" })])[0];
+    expect(t).toMatchObject({ counted: 100, shelf: 90, damaged: 9, sample: 1 });
+    expect(varianceOf(t, TH)).toBe("match");
+  });
+  it("มีแต่ของเสีย (ช่องนับว่าง) = นับแล้ว", () => {
+    expect(lineCounted({ counted_qty: null, damaged_qty: 2, sample_qty: 0 })).toBe(true);
+    expect(lineCounted({ counted_qty: null, damaged_qty: 0 })).toBe(false);
+    expect(binProgress(["X"], [L({ location_code: "X", damaged_qty: 2 })], []).complete).toBe(true);
+  });
+  it("ปิดรอบ: ตรงยอดแต่มีของเสีย/ตัวอย่าง ก็ยังขยับสต๊อก · หลังปิด = จริง − เสีย − ตัวอย่าง", () => {
+    const t = skuTotals([L({ system_qty: 100, counted_qty: 90, damaged_qty: 9, sample_qty: 1, location_code: "X" })]);
+    expect(applyPreview(t, [])).toEqual([{ product_id: "A", sku: "A-1", name: "a", system: 100, final: 100, delta: 0, damaged: 9, sample: 1, after: 90 }]);
+  });
+});
+
+describe("นับซ้ำ (ไม่บังคับ)", () => {
   const t = skuTotals([L({ counted_qty: 4, location_code: "X" })])[0];
-  it("ยังไม่มีแถวตรวจ = รอนับซ้ำ", () => expect(reviewOf(t, undefined).status).toBe("recount"));
-  it("นับซ้ำแล้ว → ใช้ยอดนับซ้ำ", () => {
+  it("ยังไม่มีแถวตรวจ = ยังไม่ได้ทำอะไร ใช้ยอดนับแรก", () => expect(reviewOf(t, undefined)).toEqual({ status: null, stale: false, finalQty: 4 }));
+  it("นับซ้ำแล้ว → ใช้ยอดนับซ้ำ (ไม่ต้องอนุมัติ)", () => {
     expect(reviewOf(t, R({ first_qty: 4, recount_qty: 6, status: "recounted" }))).toEqual({ status: "recounted", stale: false, finalQty: 6 });
   });
-  it("นับเพิ่มหลังตรวจ = ผลตรวจเดิมใช้ไม่ได้ กลับไปรอนับซ้ำ", () => {
-    expect(reviewOf(t, R({ first_qty: 3, recount_qty: 6, status: "approved" }))).toMatchObject({ status: "recount", stale: true, finalQty: 4 });
+  it("นับซ้ำ = ยอดในช่อง · ของเสีย/ตัวอย่างคงเดิม", () => {
+    const t2 = skuTotals([L({ system_qty: 100, counted_qty: 90, damaged_qty: 9, sample_qty: 1, location_code: "X" })])[0];
+    expect(reviewOf(t2, R({ first_qty: 100, recount_qty: 80, status: "recounted" })).finalQty).toBe(90);
+  });
+  it("นับเพิ่มหลังนับซ้ำ = ผลเดิมใช้ไม่ได้ กลับไปใช้ยอดนับล่าสุด", () => {
+    expect(reviewOf(t, R({ first_qty: 3, recount_qty: 6, status: "approved" }))).toMatchObject({ status: null, stale: true, finalQty: 4 });
   });
 });
 
@@ -87,32 +108,29 @@ describe("พร้อมปรับยอด + รายการที่จ�
   ];
   const totals = skuTotals(lines);
   const bins = { total: 2, complete: true, remaining: [] as string[] };
-  it("ยังไม่นับซ้ำ = ปรับไม่ได้", () => {
+  it("เกินเกณฑ์ยังไม่นับซ้ำ = แค่เตือน ปิดรอบได้", () => {
     const r = roundReadiness({ status: "counting", totals, reviews: [], th: TH, bins });
-    expect(r.ready).toBe(false);
-    expect(r.needRecount).toBe(1);
+    expect(r.ready).toBe(true);
+    expect(r.overUnchecked).toBe(1);
     expect(r.over.map((x) => x.sku)).toEqual(["A"]);
     expect(r.minor.map((x) => x.sku)).toEqual(["B"]);
     expect(r.uncountedSku.map((x) => x.sku)).toEqual(["D"]);
   });
-  it("อนุมัติแล้ว = พร้อม · ใช้ยอดนับซ้ำ · ไม่ปรับ D (ยังไม่นับ) และ C (ตรง)", () => {
-    const reviews = [R({ product_id: "A", first_qty: 4, recount_qty: 6, status: "approved" })];
-    expect(roundReadiness({ status: "counting", totals, reviews, th: TH, bins }).ready).toBe(true);
-    expect(applyPreview(totals, reviews, TH).map((c) => [c.sku, c.final, c.delta])).toEqual([["A", 6, -4], ["B", 98, -2]]);
+  it("นับซ้ำแล้ว = ใช้ยอดนับซ้ำ · ไม่ขยับ D (ยังไม่นับ) และ C (ตรง)", () => {
+    const reviews = [R({ product_id: "A", first_qty: 4, recount_qty: 6, status: "recounted" })];
+    const r = roundReadiness({ status: "counting", totals, reviews, th: TH, bins });
+    expect(r.ready).toBe(true);
+    expect(r.overUnchecked).toBe(0);
+    expect(applyPreview(totals, reviews).map((c) => [c.sku, c.final, c.delta])).toEqual([["A", 6, -4], ["B", 98, -2]]);
   });
-  it("ไม่ปรับ (excluded) = ข้าม SKU นั้น", () => {
-    const reviews = [R({ product_id: "A", first_qty: 4, status: "excluded" })];
-    expect(applyPreview(totals, reviews, TH).map((c) => c.sku)).toEqual(["B"]);
+  it("ไม่ปรับ (excluded) = ข้าม SKU นั้น · ยืนยันยอดโดยไม่นับซ้ำ = ยอดนับแรก", () => {
+    expect(applyPreview(totals, [R({ product_id: "A", first_qty: 4, status: "excluded" })]).map((c) => c.sku)).toEqual(["B"]);
+    expect(applyPreview(totals, [R({ product_id: "A", first_qty: 4, status: "approved" })])[0]).toMatchObject({ sku: "A", final: 4 });
   });
   it("ช่องไม่ครบ = ปรับไม่ได้", () => {
     const r = roundReadiness({ status: "counting", totals, reviews: [R({ product_id: "A", first_qty: 4, status: "excluded" })], th: TH, bins: { total: 3, complete: false, remaining: ["Z"] } });
     expect(r.ready).toBe(false);
     expect(r.blockers[0]).toContain("1 ช่อง");
-  });
-  it("ขั้นตอน: ขั้นแรกที่ยังไม่เสร็จ = กำลังทำ · ปรับแล้ว = สรุป", () => {
-    const st = roundSteps({ status: "counting", totals, reviews: [], th: TH, bins });
-    expect(st.map((s) => s.state)).toEqual(["done", "done", "current", "todo", "todo", "todo"]);
-    expect(roundSteps({ status: "applied", totals, reviews: [], th: TH, bins }).at(-1)?.state).toBe("current");
   });
 });
 

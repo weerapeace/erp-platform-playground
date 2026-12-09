@@ -2,10 +2,12 @@
  * ขั้นตอนรอบนับ (ของกลาง · pure ไม่มี React/ฐานข้อมูล — ใช้ได้ทั้งหน้าจอ API และเทสต์)
  *   สเปกหน้านับ ข้อ 2-6 + ภาคผนวก A (เจ้าของเลือก 2026-12-07)
  *
- *   ผลต่าง (ข้อ 3)     variantOf / skuTotals — รวมทุกช่องต่อ SKU เทียบยอดระบบตอนเปิดรอบ · เกินเกณฑ์ = ต่าง ≥ % หรือ ≥ ชิ้น ข้อใดข้อหนึ่ง
- *   นับซ้ำ/อนุมัติ (4)  reviewOf — SKU เกินเกณฑ์ต้องนับซ้ำ แล้วผู้มีสิทธิ์อนุมัติ/ไม่ปรับ · นับใหม่หลังตรวจ = ต้องตรวจใหม่
- *   ครบทุกช่อง (5)     binProgress / nextBin — ช่องบนผังของคลังนี้ต้องนับหรือข้าม (มีเหตุผล) ก่อนปรับยอด
- *   ขั้นตอน (5)        roundSteps — นับ → ผลต่าง → นับซ้ำ → อนุมัติ → ปรับยอด → สรุป
+ *   ผลต่าง (ข้อ 3)     varianceOf / skuTotals — รวมทุกช่องต่อ SKU เทียบยอดระบบตอนเปิดรอบ · เกินเกณฑ์ = ต่าง ≥ % หรือ ≥ ชิ้น ข้อใดข้อหนึ่ง
+ *   ของเสีย/ตัวอย่าง    (สเปก A3 · 2026-12-09) นับจริง 100 = ช่องนับ 90 + ของเสีย 9 + ตัวอย่าง 1
+ *                      ผลต่าง = (นับ + เสีย + ตัวอย่าง) − ยอดระบบ · ปิดรอบ: เสีย → โอนเข้า WH-SCRAP · ตัวอย่าง → ตัดจ่าย (เหตุผล "ตัวอย่าง")
+ *   นับซ้ำ (ไม่บังคับ)  reviewOf — เกินเกณฑ์ = ป้ายเตือน + ปุ่มนับซ้ำในแถว (เจ้าของตัดสิน 2026-12-09 เอาขั้นนับซ้ำ/แถบ 6 ขั้นออก)
+ *                      ยอดนับซ้ำ = ยอดในช่อง (ของดี) แทนยอดนับแรก · นับเพิ่มหลังนับซ้ำ = ยอดนับซ้ำใช้ไม่ได้แล้ว
+ *   ครบทุกช่อง (5)     binProgress / nextBin — ช่องบนผังของคลังนี้ต้องนับหรือข้าม (มีเหตุผล) ก่อนปรับยอด (ตัวเดียวที่กันปรับยอด)
  *   รอบค้าง (6)        staleInfo — เปิดเกิน STALE_DAYS วัน
  * ใช้ที่: app/inventory/count/round-panel.tsx · app/api/inventory/count/round/route.ts · lib/stock-count-round-server.ts
  */
@@ -18,6 +20,10 @@ export const TYPED_CONFIRM_WORD = "ยืนยัน";
 export type RoundLine = {
   product_id: string | null; new_item_id?: string | null; product_sku: string | null; product_name: string | null;
   system_qty: number; counted_qty: number | null; location_code?: string | null; counted_by?: string | null; counted_at?: string | null;
+  /** ของเสียที่เจอในช่องนี้ (ไม่รวมในช่องนับ) → ปิดรอบโอนเข้า WH-SCRAP */
+  damaged_qty?: number | null;
+  /** ตัวอย่างที่เจอในช่องนี้ (ไม่รวมในช่องนับ) → ปิดรอบตัดจ่ายออก เหตุผล "ตัวอย่าง" */
+  sample_qty?: number | null;
 };
 export type Thresholds = { pct: number; abs: number };
 export type ReviewStatus = "recount" | "recounted" | "approved" | "excluded";
@@ -30,20 +36,29 @@ export type SkippedBin = { code: string; reason: string; by: string | null; at: 
 
 export type SkuTotal = {
   product_id: string; sku: string; name: string; system: number;
-  /** null = ยังไม่นับสักช่อง */
-  counted: number | null; bins: number; counters: string[];
+  /** ยอดจริงทั้งหมด = ในช่อง + ของเสีย + ตัวอย่าง (ใช้คิดผลต่าง) · null = ยังไม่นับสักช่อง */
+  counted: number | null;
+  /** ยอดในช่อง (ของดี) · ของเสีย · ตัวอย่าง */
+  shelf: number; damaged: number; sample: number;
+  bins: number; counters: string[];
 };
 
 const n = (v: unknown) => Number(v ?? 0) || 0;
+
+/** บรรทัดนี้นับแล้วไหม (กรอกช่องนับ หรือมีของเสีย/ตัวอย่าง — ตรงกับฟังก์ชันปรับยอดในฐานข้อมูล) */
+export function lineCounted(l: Pick<RoundLine, "counted_qty" | "damaged_qty" | "sample_qty">): boolean {
+  return l.counted_qty != null || n(l.damaged_qty) > 0 || n(l.sample_qty) > 0;
+}
 
 /** รวมยอดนับทุกช่องต่อ SKU (เฉพาะ SKU จริง — สินค้าใหม่ที่ยังไม่มี SKU ไม่ถูกปรับยอด) */
 export function skuTotals(lines: RoundLine[]): SkuTotal[] {
   const m = new Map<string, SkuTotal>();
   for (const l of lines) {
     if (!l.product_id) continue;
-    const cur = m.get(l.product_id) ?? { product_id: l.product_id, sku: l.product_sku ?? "—", name: l.product_name ?? "", system: n(l.system_qty), counted: null, bins: 0, counters: [] };
-    if (l.counted_qty != null) {
-      cur.counted = (cur.counted ?? 0) + n(l.counted_qty); cur.bins += 1;
+    const cur = m.get(l.product_id) ?? { product_id: l.product_id, sku: l.product_sku ?? "—", name: l.product_name ?? "", system: n(l.system_qty), counted: null, shelf: 0, damaged: 0, sample: 0, bins: 0, counters: [] };
+    if (lineCounted(l)) {
+      cur.shelf += n(l.counted_qty); cur.damaged += n(l.damaged_qty); cur.sample += n(l.sample_qty);
+      cur.counted = cur.shelf + cur.damaged + cur.sample; cur.bins += 1;
       if (l.counted_by && !cur.counters.includes(l.counted_by)) cur.counters.push(l.counted_by);
     }
     m.set(l.product_id, cur);
@@ -69,15 +84,16 @@ export function varianceOf(t: Pick<SkuTotal, "system" | "counted">, th: Threshol
 }
 
 /**
- * สถานะตรวจของ SKU ที่เกินเกณฑ์
- *   ยังไม่มีแถวตรวจ = รอนับซ้ำ · นับเพิ่มหลังตรวจ (ยอดครั้งแรกเปลี่ยน) = กลับไปรอนับซ้ำ (ผลตรวจเดิมใช้ไม่ได้แล้ว)
+ * ผลนับซ้ำ/การตัดสินของ SKU (ไม่บังคับ)
+ *   ไม่มีแถวตรวจ = ใช้ยอดนับแรก · นับเพิ่มหลังนับซ้ำ (ยอดรวมเปลี่ยน) = ผลเดิมใช้ไม่ได้ (stale) กลับไปใช้ยอดนับแรก
+ *   finalQty = ยอดจริงทั้งหมด — นับซ้ำแทนเฉพาะยอดในช่อง (ของเสีย/ตัวอย่างคงเดิม)
  */
-export function reviewOf(t: SkuTotal, review: CountReview | undefined): { status: ReviewStatus; stale: boolean; finalQty: number } {
+export function reviewOf(t: SkuTotal, review: CountReview | undefined): { status: ReviewStatus | null; stale: boolean; finalQty: number } {
   const first = t.counted ?? 0;
-  if (!review) return { status: "recount", stale: false, finalQty: first };
-  const stale = n(review.first_qty) !== first;
-  if (stale) return { status: "recount", stale: true, finalQty: first };
-  return { status: review.status, stale: false, finalQty: review.recount_qty != null ? n(review.recount_qty) : first };
+  if (!review) return { status: null, stale: false, finalQty: first };
+  if (n(review.first_qty) !== first) return { status: null, stale: true, finalQty: first };
+  const recounted = review.recount_qty != null && review.status !== "recount";
+  return { status: review.status, stale: false, finalQty: recounted ? n(review.recount_qty) + t.damaged + t.sample : first };
 }
 
 /** นับซ้ำโดยคนเดิม = เตือน (ไม่บล็อก) */
@@ -88,7 +104,7 @@ export function sameCounterWarning(t: SkuTotal, recountBy: string | null): boole
 /** ช่องที่นับแล้ว = มีบรรทัดในช่องนั้นที่กรอกจำนวนแล้ว (นับ 0 ก็นับว่านับแล้ว) */
 export function countedBins(lines: RoundLine[]): Set<string> {
   const s = new Set<string>();
-  for (const l of lines) if (l.location_code && l.counted_qty != null) s.add(l.location_code.toUpperCase());
+  for (const l of lines) if (l.location_code && lineCounted(l)) s.add(l.location_code.toUpperCase());
   return s;
 }
 
@@ -114,35 +130,33 @@ export function nextBin(allBins: string[], remaining: string[], last: string | n
 export function lastCountedBin(lines: RoundLine[]): { code: string; at: string; by: string | null } | null {
   let best: RoundLine | null = null;
   for (const l of lines) {
-    if (!l.location_code || l.counted_qty == null || !l.counted_at) continue;
+    if (!l.location_code || !lineCounted(l) || !l.counted_at) continue;
     if (!best || String(l.counted_at) > String(best.counted_at)) best = l;
   }
   return best ? { code: best.location_code as string, at: String(best.counted_at), by: best.counted_by ?? null } : null;
 }
 
-export type ChangeRow = { product_id: string; sku: string; name: string; system: number; final: number; delta: number };
+/**
+ * แถวที่ปิดรอบแล้วจะขยับสต๊อก (ตรงกับฟังก์ชันปรับยอดในฐานข้อมูล)
+ *   final = ยอดจริงทั้งหมด (ปรับยอดคลังเป็นค่านี้ ถ้าต่างจากระบบ) · แล้วโอนของเสียเข้า WH-SCRAP + ตัดจ่ายตัวอย่าง
+ *   after = ยอดคลังนี้หลังปิดรอบ = final − ของเสีย − ตัวอย่าง
+ */
+export type ChangeRow = { product_id: string; sku: string; name: string; system: number; final: number; delta: number; damaged: number; sample: number; after: number };
 
-/** รายการที่จะปรับยอดจริง (ตรงกับฟังก์ชันปรับยอดในฐานข้อมูล): นับแล้ว · ไม่ถูก "ไม่ปรับ" · ยอดสุดท้ายต่างจากระบบ */
-export function applyPreview(totals: SkuTotal[], reviews: CountReview[], th: Thresholds): ChangeRow[] {
+export function applyPreview(totals: SkuTotal[], reviews: CountReview[]): ChangeRow[] {
   const rm = new Map(reviews.map((r) => [r.product_id, r]));
   const out: ChangeRow[] = [];
   for (const t of totals) {
     if (t.counted == null) continue;
-    const r = rm.get(t.product_id);
-    let final = t.counted;
-    if (varianceOf(t, th) === "over" || r) {
-      const rv = reviewOf(t, r);
-      if (rv.status === "excluded" && !rv.stale) continue;
-      final = rv.finalQty;
+    const rv = reviewOf(t, rm.get(t.product_id));
+    if (rv.status === "excluded") continue;
+    const final = rv.finalQty;
+    if (final !== t.system || t.damaged > 0 || t.sample > 0) {
+      out.push({ product_id: t.product_id, sku: t.sku, name: t.name, system: t.system, final, delta: final - t.system, damaged: t.damaged, sample: t.sample, after: final - t.damaged - t.sample });
     }
-    if (final !== t.system) out.push({ product_id: t.product_id, sku: t.sku, name: t.name, system: t.system, final, delta: final - t.system });
   }
   return out;
 }
-
-export type StepKey = "count" | "variance" | "recount" | "approve" | "apply" | "summary";
-export type StepState = "done" | "current" | "todo" | "blocked";
-export const STEP_LABEL: Record<StepKey, string> = { count: "นับ", variance: "ผลต่าง", recount: "นับซ้ำ", approve: "อนุมัติ", apply: "ปรับยอด", summary: "สรุป" };
 
 export type RoundState = {
   status: string;
@@ -152,42 +166,22 @@ export type RoundState = {
   bins: { total: number; complete: boolean; remaining: string[] };
 };
 
-/** สรุปความพร้อมของรอบ (ทั้งหน้าจอและ API ใช้ตัวเดียวกัน — API ใช้กันปรับยอดก่อนพร้อม) */
+/**
+ * สรุปความพร้อมของรอบ (ทั้งหน้าจอและ API ใช้ตัวเดียวกัน — API ใช้กันปรับยอดก่อนพร้อม)
+ *   กันปรับยอดแค่: ยังไม่นับเลย · ช่องบนผังยังไม่ครบ · ต่างเกินเกณฑ์ = แค่เตือน (overUnchecked) ไม่กัน
+ */
 export function roundReadiness(s: RoundState) {
   const rm = new Map(s.reviews.map((r) => [r.product_id, r]));
   const over = s.totals.filter((t) => varianceOf(t, s.th) === "over");
   const minor = s.totals.filter((t) => varianceOf(t, s.th) === "minor");
   const uncountedSku = s.totals.filter((t) => t.counted == null);
-  const st = over.map((t) => reviewOf(t, rm.get(t.product_id)).status);
-  const needRecount = st.filter((x) => x === "recount").length;
-  const needApprove = st.filter((x) => x === "recounted").length;
+  /** เกินเกณฑ์แต่ยังไม่ได้นับซ้ำ/ตัดสิน (เตือนเท่านั้น) */
+  const overUnchecked = over.filter((t) => reviewOf(t, rm.get(t.product_id)).status == null).length;
   const counted = s.totals.some((t) => t.counted != null);
   const blockers: string[] = [];
   if (!counted) blockers.push("ยังไม่ได้นับสักรายการ");
   if (!s.bins.complete) blockers.push(`ยังไม่นับ ${s.bins.remaining.length} ช่อง — นับให้ครบ หรือกด "ข้ามช่อง" พร้อมเหตุผล`);
-  if (needRecount) blockers.push(`รอนับซ้ำ ${needRecount} รายการ (ต่างเกินเกณฑ์)`);
-  if (needApprove) blockers.push(`รออนุมัติ ${needApprove} รายการ`);
-  return { over, minor, uncountedSku, needRecount, needApprove, counted, blockers, ready: blockers.length === 0 };
-}
-
-export function roundSteps(s: RoundState): { key: StepKey; state: StepState }[] {
-  const keys: StepKey[] = ["count", "variance", "recount", "approve", "apply", "summary"];
-  if (s.status === "applied") return keys.map((key) => ({ key, state: key === "summary" ? "current" : "done" }));
-  if (s.status === "cancelled") return keys.map((key) => ({ key, state: "blocked" }));
-  const r = roundReadiness(s);
-  const done: Record<StepKey, boolean> = {
-    count: r.counted && s.bins.complete,
-    variance: r.counted,
-    recount: r.counted && r.needRecount === 0,
-    approve: r.counted && r.needRecount === 0 && r.needApprove === 0,
-    apply: false, summary: false,
-  };
-  let currentSet = false;
-  return keys.map((key) => {
-    if (done[key]) return { key, state: "done" as StepState };
-    if (!currentSet) { currentSet = true; return { key, state: "current" as StepState }; }
-    return { key, state: "todo" as StepState };
-  });
+  return { over, minor, uncountedSku, overUnchecked, counted, blockers, ready: blockers.length === 0 };
 }
 
 /** รอบค้าง: เปิดนานเกินกำหนด (นับจากวันที่เปิด) */
