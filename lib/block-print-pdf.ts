@@ -15,7 +15,8 @@ type JsPdf = any;
 type Win = Window & { jspdf?: { jsPDF: new (o: Record<string, unknown>) => JsPdf } };
 
 let loader: Promise<void> | null = null;
-function loadJsPdf(): Promise<void> {
+/** โหลด jsPDF จาก public/vendor ครั้งเดียว (ใช้ร่วม: lib/vector-editor/cut-pdf.ts) */
+export function loadJsPdf(): Promise<void> {
   if ((window as Win).jspdf) return Promise.resolve();
   loader ??= new Promise<void>((resolve, reject) => {
     const s = document.createElement("script");

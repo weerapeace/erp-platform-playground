@@ -16,12 +16,13 @@ import { epsToPdf } from "@/lib/eps-convert";
 import { dxfDrawingToSvg, dxfGaps, parseDxfDrawing } from "@/lib/pattern-dxf-import";
 import { prepareSvgPage, type VFontUse, type VImage, type VTreeNode } from "./import-svg";
 import { psdToSvg } from "./import-psd";
+import { hpglToSvg, parseHpgl } from "./import-plt";
 import { sniffVectorKind, type VectorKind } from "./shared";
 
 export type VIssueCode =
   | "ai-regrouped" | "font-missing" | "link-missing" | "script-removed" | "external-removed"
   | "dxf-unit" | "dxf-gaps" | "dxf-duplicates" | "dxf-skipped" | "page-limit" | "spot-colors" | "reference-image"
-  | "psd-raster" | "psd-unsupported";
+  | "psd-raster" | "psd-unsupported" | "plt-info" | "plt-unknown";
 export type VIssue = { code: VIssueCode; level: "info" | "warn" | "error"; title: string; detail?: string; items?: string[] };
 
 export type VPage = {
@@ -51,6 +52,8 @@ export type ImportOptions = {
   dxfUnitMm?: number;
   /** DXF: ปลายเส้นห่างกันไม่เกินกี่มม. ถือว่า "ควรเชื่อม" (ค่าเริ่ม 0.1) */
   gapTolMm?: number;
+  /** PLT/HPGL: หน่วยไฟล์ต่อ 1 มม. (ค่าเริ่ม 40 ตามมาตรฐาน) */
+  pltUnitsPerMm?: number;
   maxPages?: number;
   onProgress?: (step: string, pct: number) => void;
 };
@@ -142,6 +145,15 @@ export async function importVectorBytes(bytes: Uint8Array, kind: VectorKind, opt
     if (gaps) issues.push({ code: "dxf-gaps", level: "warn", title: `พบเส้นไม่เชื่อมกัน ${gaps} จุด (ช่องว่างไม่เกิน ${tolMm} มม.)`, detail: "เครื่องตัดอาจตัดไม่ขาด · ไฮไลต์บนภาพแล้ว · เครื่องมือเชื่อมเส้นมาในเซสชันวาดเส้น" });
     if (dr.duplicates) issues.push({ code: "dxf-duplicates", level: "warn", title: `พบเส้นซ้ำทับกัน ${dr.duplicates} เส้น`, detail: "เครื่องตัดจะตัดซ้ำที่เดิม" });
     if (dr.skipped) issues.push({ code: "dxf-skipped", level: "info", title: `มีของในไฟล์ ${dr.skipped} ชิ้นที่ยังอ่านไม่ได้ (เช่น เส้นบอกขนาด/ลวดลาย 3 มิติ)`, detail: "เส้นตัดและข้อความหลักอ่านครบแล้ว" });
+  } else if (kind === "plt") {
+    prog("อ่านไฟล์ PLT", 10);
+    const dr = parseHpgl(td.decode(bytes));
+    if (!dr.box) throw new Error("อ่านไฟล์ PLT ไม่ได้ หรือไม่มีเส้นในไฟล์ — ไฟล์อาจเสีย หรือเป็นไฟล์ของเครื่องรุ่นเฉพาะ ลองส่งออกจากโปรแกรมเครื่องตัดเป็น HPGL/DXF ใหม่");
+    prog("สร้างภาพจาก PLT", 50);
+    const r = hpglToSvg(dr, opts.pltUnitsPerMm);
+    raw.push({ svg: r.svg, fallbackLayer: "ปากกา 1" });
+    issues.push({ code: "plt-info", level: "info", title: `ไฟล์ PLT: ${dr.paths.length} เส้น · ${dr.circles.length} วงกลม · ปากกา ${dr.pens.join(", ") || "-"} (แยกเป็นเลเยอร์)`, detail: `ขนาด ${Math.round(r.widthMm * 10) / 10} × ${Math.round(r.heightMm * 10) / 10} มม. (คิด 40 หน่วย = 1 มม. ตามมาตรฐาน HPGL) — ถ้าขนาดไม่ตรงของจริง แจ้งทีมเพื่อตั้งหน่วยของเครื่อง` });
+    if (dr.unknown.length) issues.push({ code: "plt-unknown", level: "warn", title: "มีคำสั่งในไฟล์ PLT ที่ยังอ่านไม่ได้ (ข้ามไป)", detail: "เส้นหลักอ่านครบ — คำสั่งพวกนี้มักเป็นค่าตั้งเครื่อง", items: dr.unknown.slice(0, 20) });
   } else if (kind === "psd") {
     const r = await psdToSvg(bytes, prog);
     raw.push({ svg: r.svg });
@@ -160,7 +172,7 @@ export async function importVectorBytes(bytes: Uint8Array, kind: VectorKind, opt
     issues.push({ code: "reference-image", level: "info", title: "รูป PNG/JPG เปิดเป็นรูปอ้างอิง (ยังไม่ใช่เวกเตอร์)", detail: "แปลงเป็นเส้นได้ในเครื่องมือ Trace (เซสชันถัดไป)" });
   }
 
-  if (pageCount > raw.length && kind !== "dxf") issues.push({ code: "page-limit", level: "warn", title: `ไฟล์มี ${pageCount} หน้า เปิดให้ ${raw.length} หน้าแรก`, detail: "ถ้าต้องใช้หน้าอื่น แยกไฟล์ก่อนอัป" });
+  if (pageCount > raw.length && kind !== "dxf" && kind !== "plt") issues.push({ code: "page-limit", level: "warn", title: `ไฟล์มี ${pageCount} หน้า เปิดให้ ${raw.length} หน้าแรก`, detail: "ถ้าต้องใช้หน้าอื่น แยกไฟล์ก่อนอัป" });
 
   prog("จัดโครงสร้างไฟล์", 92);
   const pages: VPage[] = [];
@@ -170,7 +182,7 @@ export async function importVectorBytes(bytes: Uint8Array, kind: VectorKind, opt
   let scripts = 0, external = 0;
   raw.forEach((r, i) => {
     const p = prepareSvgPage(r.svg, { page: i + 1, spotOps: r.spotOps, pdfFonts: r.pdfFonts, topGroupsAsLayers: r.topGroupsAsLayers, fallbackLayer: r.fallbackLayer });
-    pages.push({ index: i + 1, name: `หน้า ${i + 1}`, svg: p.svg, tree: p.tree, width: p.width, height: p.height, mmPerUnit: kind === "dxf" ? 1 : kind === "png" || kind === "jpg" ? 25.4 / 96 : p.mmPerUnit, objects: p.objects, nodes: p.nodes });
+    pages.push({ index: i + 1, name: `หน้า ${i + 1}`, svg: p.svg, tree: p.tree, width: p.width, height: p.height, mmPerUnit: kind === "dxf" || kind === "plt" ? 1 : kind === "png" || kind === "jpg" ? 25.4 / 96 : p.mmPerUnit, objects: p.objects, nodes: p.nodes });
     images.push(...p.images);
     fontLists.push(p.fonts); spotLists.push(p.spots);
     for (const l of p.layers) if (!layers.includes(l)) layers.push(l);

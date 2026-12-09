@@ -141,6 +141,31 @@
 
 **ให้เซสชันถัดไป:** แปลงข้อความเป็นเส้น (3b/6b) แล้วใส่ใน `collectDrawOps` ตรง `tag === "text"` (ตอนนี้นับเป็น warnings.text แล้วข้าม) · ส่งออกหลายหน้าเป็น PDF ไฟล์เดียว (ตอนนี้ทีละหน้า) · EPS/DXF = เซสชัน 9
 
+## เซสชัน 9 — งานโรงงานเครื่องหนัง (ส่วนคำนวณ + นำเข้า/ส่งออก เสร็จ · ปุ่มบนผ้าใบรอเซสชันตัวแก้ไข) · 2026-12-09
+
+**ทำแล้ว (ไฟล์ pure เทสต์ได้ · lib/__tests__/vector-leather.test.ts 16 ข้อ)**
+- `lib/vector-editor/leather.ts` — เส้นเย็บ (ห่างขอบ · ฝีเข็ม/เว้น · เส้นคู่ · เส้นอ้างอิงต่อเนื่อง) · เผื่อขอบ (ค่าเดียว/แยกต่อด้าน · มุมแหลม/ตัด/มน · เก็บเส้นเย็บแยกเลเยอร์) · บากรอย (ขีด/V/รู · จำนวนหรือตำแหน่ง · ชื่อคู่ A-A) · เจาะรู (แถว a→b · รอบขอบห่างขอบ) — ใช้ `offsetPolygon/offsetPolygonBy` ของสตูดิโอแพทเทิร์นตัวเดิม
+- `FACTORY_TOOL_ACTIONS` = ทะเบียนการทำงาน id stitch / seam / notch / punch: ป้าย + ช่องค่าตั้ง (มม. · ค่าเริ่ม) + `apply(outline, closed, values)` → CutItem[]
+- `lib/vector-editor/cut-export.ts` — ประเภทงาน 7 แบบ (ตัด/ขีด/สลัก/เย็บ/บาก/เจาะ/ข้อความ) · โปรไฟล์เครื่อง (ชื่อเลเยอร์ + สี ACI + สี RGB + ส่งออกไหม + ลำดับ) `cleanCutProfile` · สีเส้น → ประเภทงาน `jobOfColor` · path d + เมทริกซ์ → เส้นมม. `pathDToCutItems` · ลำดับตัด (เจาะ→บาก→ขีด/สลัก→เย็บ→ตัด · ชิ้นในก่อนนอก) `sortForCutting` · **DXF R12** `buildCutDxf` (ตาราง LAYER + สี · POLYLINE ปิด · CIRCLE · ตราประทับอักษรอังกฤษใต้ชิ้นงาน) · หน้า PDF `cutPdfPage`
+- `lib/vector-editor/cut-pdf.ts` — **PDF ขนาดจริง 1:1** แยกสีตามเลเยอร์ · เส้น 0.01 มม. · ตั้ง PrintScaling = None (กันย่อขยาย) · ใช้ `loadJsPdf` ของ lib/block-print-pdf (export เพิ่ม)
+- `lib/vector-editor/import-plt.ts` — **นำเข้า PLT/HPGL** (IN SP PU PD PA PR CI AA AR LB DT · ล้างคำสั่ง ESC · 40 หน่วย = 1 มม.) → SVG มม. ปากกาละเลเยอร์ · ต่อเข้า import.ts แล้ว (ชนิดไฟล์ใหม่ `plt` .plt/.hpgl/.hpg · migration `202701120200_vector_file_kind_plt.sql` ลงฐานแล้ว · ปุ่ม "เปิดด้วย" รับ .plt ด้วย)
+- ไฟล์ทดสอบที่สร้างเอง: `docs/vector-editor/test-files/sample-cut-100x50.plt`
+
+**ตัดสินแทน (เจ้าของไม่อยู่)**
+- ยังไม่ได้ข้อมูลเครื่องจริง (สเปก 24.7) → ค่าสี/ชื่อเลเยอร์ตั้งตามธรรมเนียมทั่วไป (แดง CUT ACI1 · น้ำเงิน SCORE ACI5 · ดำ ENGRAVE ACI7 · เขียว STITCH · ม่วงแดง NOTCH · ฟ้า PUNCH · เทา TEXT) เป็นโปรไฟล์แก้ได้ · ค่าเริ่มเครื่องมือ: เย็บห่างขอบ 3 / ฝี 4 / เว้น 2 · เผื่อขอบ 5 · บาก 3 · รู 1.5 ห่าง 4 มม.
+- ไม่แตะหน้าตัวแก้ไข (ของเซสชัน vec-editor2) → ปุ่ม Stitch/Notch/Punch ในทะเบียนยัง `enabled: false` (ใส่ hint ไว้) เพราะเปิดแล้วต้องมีตัวจัดการบนผ้าใบ (เทสต์ core เช็กว่าตัวที่เปิด = ตัวที่ผ้าใบรู้จัก)
+- PDF ใช้สี RGB ตรงค่า ไม่ใช่สี spot แยกเพลต (jsPDF ทำ Separation ไม่ได้)
+
+**วิธีต่อเข้าผ้าใบ (ให้เซสชันตัวแก้ไข)**
+1. เลือกเส้น → แปลงเป็นมม.: `pathDToCutItems(d, job, ctm, page.mmPerUnit)` (ctm = เมทริกซ์ของชิ้นในฉาก) → ได้ `pts/closed`
+2. ป๊อปค่าตั้ง (ERPModal) วาดจาก `FACTORY_TOOL_ACTIONS[i].params` · ค่าเริ่ม `factoryDefaults` → `apply(pts, closed, values)`
+3. ผล CutItem → เพิ่มเป็น `<path>` / `<circle>` ในเลเยอร์ใหม่ชื่อตามงาน (สีจาก `DEFAULT_CUT_PROFILE.layers[job].color` · หาร mmPerUnit กลับเป็นหน่วยฉาก) ผ่าน CommandHistory → Ctrl+Z ย้อนได้
+4. เปิด `enabled: true` + เพิ่มใน `CanvasTool`/`CANVAS_TOOLS` (หรือทำเป็นคำสั่งบนชิ้นที่เลือก) ตาม "ทะเบียนเครื่องมือ" ด้านบน
+5. ส่งออก (เซสชัน 4): เก็บทุกเส้นในฉาก → `jobOfColor(stroke)` หรือชื่อเลเยอร์ → `buildCutDxf` / `buildCutPdf` · ชื่อไฟล์ เลขออเดอร์_ชื่องาน_เวอร์ชัน · ตราประทับ = เลขออเดอร์ + ขนาด + วันที่
+6. พรีเซ็ตต่อเครื่อง/แผนก: ยังไม่มีที่เก็บ — เก็บ JSON ผ่าน `cleanCutProfile` (แนะนำตาราง settings กลาง)
+
+**ยังไม่ได้ทดสอบ:** ตัดบนเครื่องจริง (เกณฑ์จบเซสชัน 9) · PDF เปิดใน Illustrator/โปรแกรมเลเซอร์ · PLT จากเครื่องจริงของโรงงาน
+
 ## ค้าง / ยังไม่ทำ
 
 - PLT (นอกขอบเขตเซสชัน 1) · DXF ไบนารี · CDR

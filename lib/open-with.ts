@@ -27,7 +27,7 @@ export type OpenWithApp = {
 export const OPEN_WITH_APPS: OpenWithApp[] = [
   {
     key: "vector", label: "เปิดใน Vector Editor", labelEn: "Open in Vector Editor", icon: "i:vector-bezier",
-    exts: ["ai", "pdf", "eps", "svg", "dxf", "psd"],
+    exts: ["ai", "pdf", "eps", "svg", "dxf", "psd", "plt", "hpgl"],
     // ทำสำเนาเข้าคลัง Vector = สร้างงานในคลัง → ต้องมีสิทธิ์อัป/แก้ไฟล์ Vector
     permission: "vector.edit",
     maxBytes: 200 * 1024 * 1024,   // = VECTOR_MAX_BYTES (lib/vector-editor/shared)

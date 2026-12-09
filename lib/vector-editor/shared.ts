@@ -3,13 +3,14 @@
  *   ชนิด/ขนาด/จำนวนไฟล์ที่รับ · ชื่อโฟลเดอร์ Drive · ถังขยะ 30 วัน · หน้าตาข้อมูลที่ API ส่งกลับ
  * ใช้ที่: app/api/vector-files/* · app/design/vector/* · components/vector-editor/* · docs/vector-editor/HANDOFF.md
  */
+import { looksLikeHpgl } from "./import-plt";
 
 /** ชนิดไฟล์ที่รับ (สเปกข้อ 1) — png/jpg = รูปอ้างอิง (ยังไม่ใช่เวกเตอร์) */
-export const VECTOR_KINDS = ["svg", "pdf", "ai", "eps", "dxf", "png", "jpg", "psd"] as const;
+export const VECTOR_KINDS = ["svg", "pdf", "ai", "eps", "dxf", "png", "jpg", "psd", "plt"] as const;
 export type VectorKind = (typeof VECTOR_KINDS)[number];
 
 /** นามสกุล → ชนิด */
-const EXT_KIND: Record<string, VectorKind> = { svg: "svg", pdf: "pdf", ai: "ai", eps: "eps", epsf: "eps", ps: "eps", dxf: "dxf", png: "png", jpg: "jpg", jpeg: "jpg", psd: "psd" };
+const EXT_KIND: Record<string, VectorKind> = { svg: "svg", pdf: "pdf", ai: "ai", eps: "eps", epsf: "eps", ps: "eps", dxf: "dxf", png: "png", jpg: "jpg", jpeg: "jpg", psd: "psd", plt: "plt", hpgl: "plt", hpg: "plt" };
 
 /** จำกัดขนาด/จำนวน (สเปกข้อ 13) */
 export const VECTOR_MAX_BYTES = 200 * 1024 * 1024;   // 200 MB ต่อไฟล์
@@ -27,8 +28,8 @@ export type VectorVersionKind = keyof typeof VECTOR_SUBFOLDER;
 export const AI_NOT_PDF_MESSAGE_SHORT = "ถ้าเปิดไม่ได้ ให้เปิดใน Illustrator แล้ว Save As ติ๊ก \"Create PDF Compatible File\" หรือขอไฟล์ PDF/SVG จากลูกค้า";
 
 /** ข้อความรับไฟล์ (ใช้ทั้งปุ่มและ input accept) */
-export const VECTOR_ACCEPT = ".svg,.pdf,.ai,.eps,.ps,.dxf,.psd,.png,.jpg,.jpeg";
-export const VECTOR_ACCEPT_HINT = "SVG · PDF · AI · EPS · DXF · PSD · PNG · JPG · ไม่เกิน 200 MB ต่อไฟล์ · ครั้งละไม่เกิน 20 ไฟล์";
+export const VECTOR_ACCEPT = ".svg,.pdf,.ai,.eps,.ps,.dxf,.plt,.hpgl,.psd,.png,.jpg,.jpeg";
+export const VECTOR_ACCEPT_HINT = "SVG · PDF · AI · EPS · DXF · PLT · PSD · PNG · JPG · ไม่เกิน 200 MB ต่อไฟล์ · ครั้งละไม่เกิน 20 ไฟล์";
 
 export function extOf(name: string): string {
   const m = /\.([a-z0-9]+)$/i.exec((name || "").trim());
@@ -41,7 +42,7 @@ export function vectorKindOf(name: string): VectorKind | null {
 }
 
 export const VECTOR_KIND_LABEL: Record<VectorKind, string> = {
-  svg: "SVG", pdf: "PDF", ai: "AI", eps: "EPS", dxf: "DXF", png: "PNG (รูปอ้างอิง)", jpg: "JPG (รูปอ้างอิง)", psd: "PSD (Photoshop)",
+  svg: "SVG", pdf: "PDF", ai: "AI", eps: "EPS", dxf: "DXF", png: "PNG (รูปอ้างอิง)", jpg: "JPG (รูปอ้างอิง)", psd: "PSD (Photoshop)", plt: "PLT (เครื่องตัด)",
 };
 
 /** ชนิดไฟล์ที่เปิดดูในตัวแก้ไขได้ตรง ๆ (ภาพ) — ที่เหลือใช้ภาพตัวอย่างจาก Drive จนกว่าเซสชัน 1 จะทำตัวแปลง */
@@ -51,7 +52,7 @@ export const VECTOR_INLINE_MAX_BYTES = 4 * 1024 * 1024;
 
 export const MIME_OF: Record<VectorKind, string> = {
   svg: "image/svg+xml", pdf: "application/pdf", ai: "application/postscript", eps: "application/postscript",
-  dxf: "image/vnd.dxf", png: "image/png", jpg: "image/jpeg", psd: "image/vnd.adobe.photoshop",
+  dxf: "image/vnd.dxf", png: "image/png", jpg: "image/jpeg", psd: "image/vnd.adobe.photoshop", plt: "application/vnd.hp-hpgl",
 };
 
 /** ตรวจไฟล์ 1 ไฟล์ก่อนอัป → ข้อความปัญหาภาษาคน · null = ผ่าน */
@@ -154,7 +155,7 @@ export function fmtBytes(n: number | null | undefined): string {
  * ดูหัวไฟล์ (ไม่เกิน ~1KB แรก) ว่าข้างในเป็นชนิดอะไรจริง — กันไฟล์เปลี่ยนนามสกุลมั่ว
  *   "ai-pdf" = AI ที่เซฟแบบ PDF compatible (เปิดได้) · "ps" = PostScript/EPS/AI รุ่นเก่า
  */
-export type SniffKind = "pdf" | "ps" | "svg" | "png" | "jpg" | "dxf" | "psd" | null;
+export type SniffKind = "pdf" | "ps" | "svg" | "png" | "jpg" | "dxf" | "psd" | "plt" | null;
 export function sniffVectorKind(head: Uint8Array): SniffKind {
   const b = head;
   if (b.length >= 4 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return "png";
@@ -169,6 +170,7 @@ export function sniffVectorKind(head: Uint8Array): SniffKind {
   if (/<svg[\s>]/i.test(text)) return "svg";
   if (t.startsWith("AutoCAD Binary DXF") || /^0\s*\r?\n\s*SECTION/.test(t)) return "dxf";
   if (/^<\?xml/i.test(t)) return "svg";   // หัว XML แต่แท็ก svg อยู่ไกลกว่า 1KB
+  if (looksLikeHpgl(text)) return "plt";   // PLT/HPGL (IN; SP1; PU…)
   return null;
 }
 
@@ -176,7 +178,7 @@ export function sniffVectorKind(head: Uint8Array): SniffKind {
 export function sniffProblem(name: string, sniffed: SniffKind): { level: "error" | "warn"; message: string } | null {
   const kind = vectorKindOf(name);
   if (!kind) return null;
-  const ok: Record<VectorKind, SniffKind[]> = { svg: ["svg"], pdf: ["pdf"], ai: ["pdf", "ps"], eps: ["ps"], dxf: ["dxf"], png: ["png"], jpg: ["jpg"], psd: ["psd"] };
+  const ok: Record<VectorKind, SniffKind[]> = { svg: ["svg"], pdf: ["pdf"], ai: ["pdf", "ps"], eps: ["ps"], dxf: ["dxf"], png: ["png"], jpg: ["jpg"], psd: ["psd"], plt: ["plt"] };
   if (sniffed && ok[kind].includes(sniffed)) {
     if (kind === "ai" && sniffed === "ps") return { level: "warn", message: `"${name}" เป็นไฟล์ AI รุ่นเก่าที่ไม่ได้เซฟแบบ PDF compatible — เก็บไว้ได้ แต่ตัวแก้ไขอาจเปิดไม่ได้ ถ้าเปิดไม่ได้ให้ขอ PDF/SVG จากลูกค้า` };
     return null;
