@@ -33,6 +33,12 @@ export function ToolRail({ tool, onTool, onHelp }: Props) {
   );
 }
 
+/** เครื่องมือแบบลิงก์ (href) = เปิดหน้าในแท็บใหม่ · ที่เหลือ = เปลี่ยนเครื่องมือบนผ้าใบ */
+function pick(t: EditorTool, onTool: (id: EditorToolId) => void) {
+  if (t.href) window.open(t.href, "_blank", "noopener");
+  else onTool(t.id);
+}
+
 function tip(t: EditorTool) {
   return t.enabled ? `${t.label}${t.key ? ` (${t.key})` : ""}${t.hint ? ` — ${t.hint}` : ""}` : `${t.label} — ${soonLabel(t.session)}`;
 }
@@ -43,7 +49,7 @@ function ToolButton({ tools, shown, active, onTool, groupLabel }: { tools: Edito
     <Popover align="left" panelClassName="w-72 py-1" trigger={(toggle) => (
       <div className="relative shrink-0">
         <button type="button" aria-pressed={active} aria-label={shown.label} title={many ? `${tip(shown)} · กดค้าง/สามเหลี่ยม = ดูเครื่องมือในกลุ่ม${groupLabel}` : tip(shown)}
-          onClick={() => (shown.enabled ? onTool(shown.id) : toggle())}
+          onClick={() => (shown.enabled ? pick(shown, onTool) : toggle())}
           onContextMenu={(e) => { if (many) { e.preventDefault(); toggle(); } }}
           className={`flex h-9 w-9 items-center justify-center rounded-md text-[18px] ${active ? "bg-[#1C1C1B] text-white" : shown.enabled ? "text-[#4A4A46] hover:bg-[#F6F6F4]" : "text-[#CFCEC8] hover:bg-[#F6F6F4]"}`}>
           <Icon name={shown.icon} />
@@ -60,7 +66,7 @@ function ToolButton({ tools, shown, active, onTool, groupLabel }: { tools: Edito
         <div className="text-[13px]" role="menu" aria-label={groupLabel}>
           <div className="px-3 pb-1 pt-1.5 text-[11px] font-semibold uppercase tracking-wide text-[#8A8984]">{groupLabel}</div>
           {tools.map((t) => (
-            <button key={t.id} type="button" role="menuitem" disabled={!t.enabled} onClick={() => { onTool(t.id); close(); }}
+            <button key={t.id} type="button" role="menuitem" disabled={!t.enabled} onClick={() => { pick(t, onTool); close(); }}
               className={`flex min-h-8 w-full items-center gap-2 px-3 py-1 text-left ${t.enabled ? "hover:bg-[#F6F6F4]" : "cursor-not-allowed text-[#B5B4AE]"}`}>
               <span className="text-[15px]"><Icon name={t.icon} /></span>
               <span className="flex-1">{t.label}</span>
