@@ -75,7 +75,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   if (error) { console.error("[doc-locks] insert", error.message); return bad("บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง", 500); }
   await writeAudit(admin, {
     action: action === "unlock" ? "unlock_printed" : "relock_printed",
-    entityType: docType === "quotation" ? "erp_playground_quote" : "so_orders",
+    entityType: docType === "quotation" ? "erp_playground_quote" : docType === "so_round" ? "so_delivery_round" : "so_order",
     entityId: docId, actorId: actor.id, actorName: actor.name,
     metadata: {
       doc_no: docNo, doc_label: LOCK_DOC_LABEL[docType], reason: reason || null,

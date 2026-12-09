@@ -12,13 +12,13 @@
  */
 
 /** เอกสารที่ "พิมพ์แล้วล็อก" — doc_type ตรงกับ print_logs (lib/print-log PRINT_DOC_TYPES) */
-export const LOCK_DOC_TYPES = ["quotation", "so_doc"] as const;
+export const LOCK_DOC_TYPES = ["quotation", "so_doc", "so_round"] as const;
 export type LockDocType = (typeof LOCK_DOC_TYPES)[number];
 export const isLockDocType = (t: unknown): t is LockDocType => typeof t === "string" && (LOCK_DOC_TYPES as readonly string[]).includes(t);
 
-export const LOCK_DOC_LABEL: Record<LockDocType, string> = { quotation: "ใบเสนอราคา", so_doc: "ใบสั่งขาย" };
+export const LOCK_DOC_LABEL: Record<LockDocType, string> = { quotation: "ใบเสนอราคา", so_doc: "ใบสั่งขาย", so_round: "ใบส่งของ (รอบส่ง)" };
 /** สิทธิ์ดูสถานะล็อกต่อชนิด (คนเปิดเอกสารนั้นได้) */
-export const LOCK_DOC_VIEW_PERM: Record<LockDocType, string> = { quotation: "qt.view", so_doc: "so.view" };
+export const LOCK_DOC_VIEW_PERM: Record<LockDocType, string> = { quotation: "qt.view", so_doc: "so.view", so_round: "so.view" };
 /** สิทธิ์ปลดล็อก/ล็อกกลับ — ตำแหน่ง admin มีตั้งแต่ต้น · หัวหน้าฝ่ายขายเพิ่มรายคนที่หน้าสิทธิ์ */
 export const UNLOCK_PERM = "sales.unlock_printed";
 

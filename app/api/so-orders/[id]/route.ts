@@ -22,6 +22,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { guardApi } from "@/lib/api-auth";
 import { docLockError } from "@/lib/doc-print-lock-server";
 import { soOrderActionError } from "@/lib/so-order-status";
+import { remapRoundLines, syncOrderDueFromRounds } from "@/lib/so-delivery-rounds-server";
 import { writeAudit, auditDiff } from "@/lib/audit";
 import { checkQuotePull, orderQuoteIds, quotePullProblems, syncQuoteConversions } from "@/lib/quote-convert";
 import { checkLineSkus, computeTotals, lineQuoteIds, lineRow, resolveLineGroups, writeBackQuoteLineSkus, type SoOrderHeaderInput, type SoOrderLineInput } from "../shared";
@@ -205,8 +206,16 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
 
     // บรรทัด: เขียนทับทั้งชุด แต่ "คงการผูกใบสั่งผลิตเดิม" ไว้ (ห้ามทำให้ MO หลุดจากใบ)
     await admin.from("so_order_lines").delete().eq("order_id", id);
-    const { error: lineErr } = await admin.from("so_order_lines").insert(lines.map((l, i) => lineRow(id, l, i, groups.groupOf(l))));
+    const { data: newLines, error: lineErr } = await admin.from("so_order_lines").insert(lines.map((l, i) => lineRow(id, l, i, groups.groupOf(l)))).select("id, line_no, qty");
     if (lineErr) return NextResponse.json({ error: lineErr.message }, { status: 400 });
+    // รอบส่ง (รอบ 3): บรรทัดได้ id ใหม่ → ย้ายรายการในรอบตาม prev_id (บรรทัดที่ลบออก = ออกจากรอบ · จำนวนลด = ตัดรอบท้าย)
+    {
+      const byNo = new Map(((newLines ?? []) as { id: string; line_no: number; qty: number }[]).map((r) => [r.line_no, r]));
+      const prevToNew = new Map<string, string>(), newQty = new Map<string, number>();
+      lines.forEach((l, i) => { const n = byNo.get(i + 1); if (n) { newQty.set(n.id, Number(n.qty) || 0); if (l.prev_id) prevToNew.set(String(l.prev_id), n.id); } });
+      await remapRoundLines(admin, id, prevToNew, newQty).catch(() => undefined);
+      await syncOrderDueFromRounds(admin, id).catch(() => null);
+    }
     const quotes = await syncQuoteConversions(admin, [...oldQuoteIds, ...quoteIds], actor);
     const quoteSkuWritten = await writeBackQuoteLineSkus(admin, lines);
     // รายการที่อ้างใบสั่งผลิตไว้ (ดึงจากใบสั่งผลิต / กดผูกในตาราง) → ผูกฝั่งใบสั่งผลิตด้วย · ไม่เปิดใบใหม่

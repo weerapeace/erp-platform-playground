@@ -16,6 +16,8 @@ export type SoOrderStatus = "confirmed" | "shipped" | "cancelled";
 
 export type SoOrderLineInput = {
   id?: string;
+  /** id บรรทัดเดิม (ก่อนบันทึกเขียนทับ) — ใช้ย้ายรายการในรอบส่งไปบรรทัดใหม่ (lib/so-delivery-rounds-server) */
+  prev_id?: string | null;
   sku?: string | null;
   product_name?: string;
   qty?: number;

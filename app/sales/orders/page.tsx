@@ -47,6 +47,7 @@ import { VectorFilesSoPanel } from "@/components/vector-editor/so-panel";   // �
 import { SoBillMatchModal } from "./bill-match-modal";
 import { SoBillModal, ShipResultPanel, type ShipResult } from "./bill-modal";
 import { SoMergeModal } from "./merge-modal";
+import { SoRoundsPanel } from "./rounds-panel";   // 🚚 รอบส่ง + โหมดเก็บเงิน (รอบ 3)
 import { SoDueEditor, useSaveSoDue, type SoDueItem } from "./due-editor";
 import { useViewPref } from "@/lib/use-view-pref";
 import { openLink, useOpenParam } from "@/lib/open-param";
@@ -478,6 +479,7 @@ export default function SoOrdersPage() {
         const g = m?.group ?? null;
         if (g && !g.id) newGroups[`new:${g.name}`] = g.name;
         return {
+          prev_id: l.tempId,   // ย้ายรายการในรอบส่งตามบรรทัด (บรรทัดถูกเขียนใหม่ตอนบันทึก)
           sku: l.sku, product_name: l.product_name, qty: l.qty, unit: l.unit, unit_price: l.unit_price,
           discount_type: l.discount_type, discount_value: l.discount_value, note: l.note ?? null,
           mo_id: m?.mo_id ?? null, mo_no: m?.mo_no ?? null, due_date: m?.due_date ?? null,
@@ -746,6 +748,12 @@ export default function SoOrdersPage() {
             }).catch((e) => toast.error(e instanceof Error ? e.message : "เติมราคาไม่สำเร็จ")) : undefined}
             mergedLines={mergedLines}
             onUnmerge={canEdit ? () => setAskUnmerge(true) : undefined} />
+        )}
+        {form && form.id && !editing && form.status !== "cancelled" && (
+          <SoRoundsPanel orderId={form.id} orderNo={form.order_no} canEdit={canEdit} canShip={canShip}
+            lines={form.lines.filter((l) => l.product_name.trim() || l.sku).map((l) => ({ id: l.tempId, sku: l.sku ?? null, product_name: l.product_name, qty: Number(l.qty) || 0,
+              unit_price: Number(l.unit_price) || 0, discount_type: l.discount_type, discount_value: Number(l.discount_value) || 0, stage: meta[l.tempId]?.stage ?? null }))}
+            onChanged={() => { void openRow({ id: form.id! }); void load(); }} />
         )}
         {form && form.id && !editing && <CustomerFilesPanel soOrderId={form.id} partnerId={form.customer?.id ?? null} />}
         {form && form.id && !editing && <VectorFilesSoPanel soOrderId={form.id} customerId={form.customer?.id ?? null} />}
