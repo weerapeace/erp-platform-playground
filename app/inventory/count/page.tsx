@@ -5,21 +5,28 @@
  *   เพิ่ม = เปิดรอบนับ · ลบ = "ยกเลิกรอบนับ" (ไม่ลบทิ้ง เปิดกลับได้)
  *   ในรอบ = นับหน้าเดียว (count-station.tsx · S1): ช่องเก็บ → สแกน → จำนวน → รูป → ข้อมูลขาย → บันทึกครั้งเดียว
  *   ลิงก์: ?id=<รอบ> หรือ ?count=<รอบ>&loc=<รหัสช่อง> (จากผังคลัง 3D · loc= ว่าง = "ยังไม่มีบนผัง")
+ *   เปิดรอบ = เลือกขอบเขตจากผังคลัง 3D (ตึก/ชั้น/โซน/ชั้นวาง) → ส่วนนับในรอบของโซนนั้น (count-parts.tsx · lib/stock-count-parts) · ทางเดิม "นับทั้งคลังจากรายการ" ยังอยู่
  *   ขั้นตอนรอบนับ (พัก/นับต่อ · ครบทุกช่อง · ผลต่าง → นับซ้ำ → อนุมัติ → ปรับยอด → สรุป/ปรับกลับ) = round-panel.tsx
  */
 import { LoadingState } from "@/components/state-views";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
+import dynamic from "next/dynamic";
 import { PlaygroundShell } from "@/components/playground-shell";
 import { ConfirmDialog } from "@/components/modal";
 import { WarehousePicker } from "@/components/pickers";
 import type { WarehousePickerValue } from "@/components/pickers";
-import { usePermission, AccessDenied } from "@/components/auth";
+import { usePermission, AccessDenied, useAuth } from "@/components/auth";
 import { useToast } from "@/components/toast";
+import { Icon } from "@/components/icon";
 import { apiFetch } from "@/lib/api";
 import type { CountSession, CountLine, CountNewItem, CountSkuSummary } from "@/app/api/inventory/count/route";
 import { CountStation } from "./count-station";
 import { normBin } from "./count-helpers";
 import { RoundPanel, RoundResumeList } from "./round-panel";
+import { CountPartsList } from "./count-parts";
+import { activeParts, busyHolders, myPartHolders } from "@/lib/stock-count-parts";
+// ป๊อปเลือกขอบเขตจากผังคลัง 3D (ของกลาง warehouse-bin-picker โหมดขอบเขต) — โหลดตอนกดเปิดเท่านั้น
+const WarehouseScopePickerModal = dynamic(() => import("@/components/warehouse-bin-picker/scope").then((m) => m.WarehouseScopePickerModal), { ssr: false });
 
 const STATUS: Record<string, { label: string; cls: string }> = {
   counting: { label: "กำลังนับ", cls: "bg-amber-50 text-amber-700 border-amber-200" },
@@ -48,6 +55,15 @@ export default function CountPage() {
   const [stationKey, setStationKey] = useState(0);
   const [cancelTarget, setCancelTarget] = useState<CountSession | null>(null);
   const [statusBusy, setStatusBusy] = useState(false);
+  const { user } = useAuth();
+  const me = user?.email ?? null;
+  const [scopeOpen, setScopeOpen] = useState(false);
+  const [scopeSaving, setScopeSaving] = useState(false);
+  /** ขอบเขตที่ซ้อนกับส่วนที่มีคนนับอยู่ → ถามก่อนว่า "นับร่วม" ไหม */
+  const [overlapAsk, setOverlapAsk] = useState<{ body: Record<string, unknown>; text: string } | null>(null);
+  const [listOpen, setListOpen] = useState(false);
+  /** ปุ่ม "ส่วนของฉัน": ช่องถัดไปพาเดินเฉพาะที่เก็บในส่วนที่ฉันนับ */
+  const [onlyMine, setOnlyMine] = useState(true);
 
   const loadSessions = useCallback(async () => {
     setLoading(true); setError(null);
@@ -100,6 +116,28 @@ export default function CountPage() {
     finally { setOpening(false); }
   };
 
+  const openScope = async (body: Record<string, unknown>) => {
+    setScopeSaving(true); setError(null);
+    try {
+      const res = await apiFetch("/api/inventory/count", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "open_scope", ...body }) });
+      const j = await res.json();
+      if (res.status === 409 && Array.isArray(j.overlaps)) {
+        const list = (j.overlaps as { code: string; count_no: string | null; by: string | null }[]).map((o) => `${o.code} (${o.count_no ?? ""} · ${o.by ?? "ไม่ระบุคน"})`).join(", ");
+        setOverlapAsk({ body, text: `${list} มีคนนับอยู่แล้ว — เปิดต่อเพื่อนับร่วมกันไหม? (หรือกลับไปเอาชั้นวางนั้นออก)` });
+        return;
+      }
+      if (j.error) throw new Error(j.error);
+      const rounds = (j.rounds ?? []) as { id: string; count_no: string | null; opened: boolean; label: string }[];
+      setScopeOpen(false); setOverlapAsk(null);
+      toast.success(rounds.map((r) => `${r.opened ? "เปิดรอบ" : "เพิ่มส่วนนับในรอบ"} ${r.count_no ?? ""} · ${r.label}`).join(" / ") + (j.no_zone ? ` · ข้าม ${j.no_zone} ที่เก็บที่ยังไม่ตั้งโซน` : ""));
+      await loadSessions();
+      if (rounds[0]) await openSession(rounds[0].id);
+    } catch (e) { setError(e instanceof Error ? e.message : "เปิดรอบไม่สำเร็จ"); }
+    finally { setScopeSaving(false); }
+  };
+  const busy = useMemo(() => busyHolders(sessions), [sessions]);
+  const roundOfZone = useCallback((wh: string) => sessions.find((x) => x.status === "counting" && x.warehouse_id === wh)?.count_no ?? null, [sessions]);
+
   const setSessionStatus = async (s: CountSession, action: "cancel" | "reopen") => {
     setStatusBusy(true); setError(null);
     try {
@@ -133,6 +171,7 @@ export default function CountPage() {
   const isLocked = !!active && active.session.status !== "counting";
   const isCancelled = active?.session.status === "cancelled";
   const counting = sessions.filter((s) => s.status === "counting");
+  const myHolders = active ? myPartHolders(active.session.parts, me) : [];
 
   return (
     <PlaygroundShell>
@@ -161,7 +200,17 @@ export default function CountPage() {
               onCancel={(id) => setCancelTarget(sessions.find((x) => x.id === id) ?? null)} />
             <div className="mb-5 rounded-xl border border-slate-200 bg-white p-4">
               <div className="mb-2 text-sm font-medium text-slate-700">เปิดรอบนับใหม่</div>
-              <div className="flex flex-wrap items-end gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button onClick={() => setScopeOpen(true)} disabled={scopeSaving}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">
+                  <Icon name="map-pin" />{scopeSaving ? "กำลังเปิด…" : "เลือกขอบเขตจากคลัง 3D"}
+                </button>
+                <span className="text-xs text-slate-500">เลือกทั้งตึก / ทั้งชั้น / ทั้งโซน / ชั้นวางที่จะนับ — ระบบรู้คลังจากชั้นวางเอง</span>
+              </div>
+              <button type="button" onClick={() => setListOpen((v) => !v)} aria-expanded={listOpen} className="mt-3 inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-700">
+                <Icon name={listOpen ? "chevron-down" : "chevron-right"} />นับทั้งคลังจากรายการ (ของที่ยังไม่อยู่บนผัง เช่น กองพื้น คลังที่ยังไม่วาดผัง)
+              </button>
+              {listOpen && <div className="mt-2 flex flex-wrap items-end gap-2">
                 <div className="w-full sm:w-64">
                   <span className="text-xs text-slate-500">เลือกคลังที่จะนับ</span>
                   <div className="mt-1"><WarehousePicker value={openWh} onChange={setOpenWh} /></div>
@@ -174,7 +223,7 @@ export default function CountPage() {
                   className="h-10 rounded-lg border border-blue-300 bg-blue-50 px-3 text-sm font-medium text-blue-700 hover:bg-blue-100 disabled:opacity-50">
                   ＋ รอบนับคลังออนไลน์ (WH-ONLINE)
                 </button>
-              </div>
+              </div>}
               <p className="mt-2 text-[11px] text-slate-400">ระบบจะถ่ายยอดปัจจุบันของคลังไว้เป็นยอดอ้างอิง แล้วเดินนับทีละช่อง</p>
             </div>
 
@@ -199,6 +248,9 @@ export default function CountPage() {
                         <button onClick={() => void openSession(s.id)} className="rounded-md border border-blue-200 px-2.5 py-1 text-xs text-blue-700 hover:bg-blue-50">
                           {s.status === "counting" ? "นับต่อ" : "ดู"}
                         </button>
+                        {(s.parts?.length ?? 0) > 0 && (
+                          <div className="w-full pl-1"><CountPartsList countId={s.id} parts={s.parts} editable={s.status === "counting"} me={me} onChanged={loadSessions} compact /></div>
+                        )}
                       </li>
                     );
                   })}
@@ -214,7 +266,7 @@ export default function CountPage() {
               <select value={active.session.id} onChange={(e) => void openSession(e.target.value)}
                 className="h-9 min-w-0 flex-1 rounded-lg border border-slate-200 px-2 text-sm sm:flex-none">
                 {[active.session, ...counting.filter((s) => s.id !== active.session.id)].map((s) => (
-                  <option key={s.id} value={s.id}>{s.count_no} · {s.warehouse_name ?? s.warehouse_code ?? "—"}</option>
+                  <option key={s.id} value={s.id}>{s.count_no} · {s.warehouse_name ?? s.warehouse_code ?? "—"}{activeParts(s.parts).length ? ` · ${activeParts(s.parts).map((p) => p.label).join(" + ")}` : ""}</option>
                 ))}
               </select>
               <span className={`rounded border px-2 py-0.5 text-[11px] ${(STATUS[active.session.status] ?? STATUS.counting).cls}`}>{(STATUS[active.session.status] ?? STATUS.counting).label}</span>
@@ -227,8 +279,23 @@ export default function CountPage() {
               )}
             </div>
 
+            {activeParts(active.session.parts).length > 0 && (
+              <div className="mb-3 rounded-xl border border-slate-200 bg-white p-3">
+                <div className="mb-1.5 flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-medium text-slate-700">ส่วนนับในรอบนี้</span>
+                  {myHolders.length > 0 && (
+                    <button type="button" onClick={() => setOnlyMine((v) => !v)} aria-pressed={onlyMine}
+                      className={`h-7 rounded-full border px-2.5 text-xs ${onlyMine ? "border-blue-300 bg-blue-50 text-blue-800" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
+                      {onlyMine ? "ส่วนของฉัน: ช่องถัดไปพาเดินเฉพาะส่วนนี้" : "ส่วนของฉัน (ปิดอยู่ — เดินทุกช่องของคลัง)"}
+                    </button>
+                  )}
+                </div>
+                <CountPartsList countId={active.session.id} parts={active.session.parts} editable={!isLocked} me={me} onChanged={async () => { await reload(); await loadSessions(); }} />
+                {!isLocked && <button type="button" onClick={() => setScopeOpen(true)} className="mt-1.5 text-xs text-blue-700 hover:underline">＋ เพิ่มส่วนนับจากคลัง 3D</button>}
+              </div>
+            )}
             <CountStation key={`${active.session.id}:${stationKey}`} session={active.session} lines={active.lines} newItems={active.newItems} skus={active.skus}
-              reload={reload} initialLoc={linkLoc} />
+              reload={reload} initialLoc={linkLoc} myHolders={onlyMine ? myHolders : undefined} />
 
             <RoundPanel session={active.session} lines={active.lines} reload={reload} onStatusChange={() => void loadSessions()}
               onGoBin={(code) => { setLinkLoc(code); setStationKey((k) => k + 1); window.scrollTo({ top: 0, behavior: "smooth" }); }}
@@ -247,6 +314,14 @@ export default function CountPage() {
         title="ยกเลิกรอบนับนี้?"
         message={`รอบนับ ${cancelTarget?.count_no ?? ""} · คลัง ${cancelTarget?.warehouse_name ?? cancelTarget?.warehouse_code ?? "—"} จะถูกยกเลิก — ไม่กระทบยอดสต๊อก จำนวนที่นับไว้ยังเก็บอยู่ และเปิดกลับมานับต่อได้ภายหลัง`}
         confirmText="ยกเลิกรอบนับ" cancelText="ไม่ยกเลิก" variant="danger" />
+      {scopeOpen && (
+        <WarehouseScopePickerModal open onClose={() => { if (!scopeSaving) setScopeOpen(false); }} saving={scopeSaving} busy={busy} roundOfZone={roundOfZone}
+          me={user ? { email: user.email, name: user.name } : null}
+          onConfirm={({ holders, by, by_name }) => openScope({ holders, by, by_name })} />
+      )}
+      <ConfirmDialog open={overlapAsk !== null} onClose={() => { if (!scopeSaving) setOverlapAsk(null); }} loading={scopeSaving}
+        onConfirm={() => { if (overlapAsk) void openScope({ ...overlapAsk.body, allow_overlap: true }); }}
+        title="ขอบเขตซ้อนกับคนที่นับอยู่" message={overlapAsk?.text ?? ""} confirmText="นับร่วมกัน" cancelText="กลับไปแก้ขอบเขต" />
     </PlaygroundShell>
   );
 }

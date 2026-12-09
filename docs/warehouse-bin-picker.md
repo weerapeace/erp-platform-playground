@@ -42,8 +42,27 @@ const r = await findNextUncountedBin({ warehouseId, lines, current: bin, rule })
 | `suggestEmpty` | เปิดโหมดช่องว่างให้เลย (เพิ่มสินค้าใหม่) |
 | `imageOf(skuCode)` | รูปของผลนับรอบนี้ (บรรทัดนับไม่มีรูปในตัว) |
 
+## โหมดเลือกขอบเขต — `WarehouseScopePickerModal` (เปิดรอบนับจากผัง · เจ้าของเลือก 2026-12-09 แบบ A + ข้อเสนอ 1-3)
+ใช้เลือก "ที่เก็บ" (ชั้นวาง/ตู้) หลายตัวแทนการเลือกช่องเดียว — ตัววาดผังและตัวโหลดผังชุดเดียวกัน (ไฟล์ `./scope`)
+
+- ชิปลัด: ทั้งตึก · ทั้งชั้น · ทั้งโซนสต็อก · แตะในภาพ = เลือก/เอาออกทีละตัว · สีทั้งชั้นวาง: ฟ้า = เลือกแล้ว · ส้ม = มีคนนับอยู่ · เทา = ไม่ได้เลือก
+- บอกล่วงหน้าแต่ละโซน "เพิ่มเป็นส่วนนับในรอบ SC-…" หรือ "เปิดรอบใหม่" · เลือกคละโซน = แยกเข้ารอบของแต่ละโซนเอง
+- คนนับส่วนนี้ (UserPicker · ค่าเริ่มตัวเอง) · ที่เก็บที่ยังไม่ตั้งโซน = เตือน + ลิงก์ไปตั้งในผัง (ไม่เข้ารอบ)
+
+```tsx
+const WarehouseScopePickerModal = dynamic(() => import("@/components/warehouse-bin-picker/scope").then((m) => m.WarehouseScopePickerModal), { ssr: false });
+<WarehouseScopePickerModal open onClose={…} busy={busyHolders(sessions)} roundOfZone={(wh) => countNoOf(wh)}
+  me={{ email, name }} saving={saving} onConfirm={({ holders, by, by_name }) => openScope({ holders, by, by_name })} />
+```
+
+ฝั่งข้อมูล (หน้านับสต๊อก): `POST /api/inventory/count { action: "open_scope", holders, by, by_name, allow_overlap? }` → แยกตามโซน · โซนที่มีรอบกำลังนับ = เพิ่ม "ส่วนนับ" · ไม่มี = เปิดรอบใหม่ (ฟังก์ชันเปิดรอบเดิม) · ซ้อนกับส่วนที่มีคนนับ = ตอบ 409 + รายการ (ถามก่อน "นับร่วมกัน")
+`{ action: "part", op: cancel | restore | set_by }` = ยกเลิก (ไม่ลบ · ย้อนกลับได้) / เปิดกลับ / เปลี่ยนคนนับ · ลง audit log ทุกครั้ง
+ส่วนนับเก็บใน `erp_stock_counts.parts` (jsonb · migration 202701210600) · กติกา pure `lib/stock-count-parts.ts` (มีเทสต์)
+⚠️ ปรับยอดยังเป็นของรอบทั้งโซน (ต้องนับครบทุกช่องของโซน — `lib/stock-count-round`) ส่วนนับเป็นแค่การแบ่งงาน/ตั้งชื่อ ไม่ปรับยอดแยก (กันสินค้าที่วางหลายชั้นวางถูกลดยอดผิด)
+
 ## ที่ใช้อยู่
-- หน้านับสต๊อก `/inventory/count` (count-station: ปุ่ม "เลือกจากคลัง 3D" + "ช่องถัดไป")
+- หน้านับสต๊อก `/inventory/count` (count-station: ปุ่ม "เลือกจากคลัง 3D" + "ช่องถัดไป" · ส่วนของฉัน = ส่ง `holders` ให้ findNextUncountedBin)
+- หน้านับสต๊อก `/inventory/count` หน้าแรก: "เลือกขอบเขตจากคลัง 3D" (WarehouseScopePickerModal) · รายการส่วนนับ `app/inventory/count/count-parts.tsx`
 - หน้าผังคลัง `/inventory/layout` แผงนับสต๊อก ใช้ `CountLegend` · `DiffRuleField` · `useCountDiffRule` (สี/เกณฑ์ตรงกับป๊อป)
 
 ## สิทธิ์ / ประวัติ

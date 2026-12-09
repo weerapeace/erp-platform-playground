@@ -5,6 +5,8 @@ import { guardApi, apiCan } from "@/lib/api-auth";
 import { writeAudit, auditDiff } from "@/lib/audit";
 import { fetchAllPages } from "@/lib/fetch-all";
 import { applyNewItemParent } from "@/lib/count-item-edit-server";
+import { openScopeParts, updatePart } from "@/lib/stock-count-parts-server";
+import { cleanPartInput, type CountPart } from "@/lib/stock-count-parts";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -13,6 +15,8 @@ export type CountSession = {
   id: string; count_no: string | null; warehouse_id: string | null;
   warehouse_code: string | null; warehouse_name: string | null;
   status: string; note: string | null; created_at: string; applied_at: string | null;
+  /** ส่วนนับจากผังคลัง 3D (ขอบเขต + คนนับ) · lib/stock-count-parts */
+  parts?: CountPart[] | null;
 };
 export type CountLine = {
   id: string; product_id: string | null; product_sku: string | null; product_name: string | null;
@@ -107,7 +111,7 @@ export async function GET(request: NextRequest) {
   return NextResponse.json({ sessions, error: null });
 }
 
-// POST { action: open | save | apply | scan | add_line | add_needed | import_lines | put_line | save_new_item | delete_new_item | restore_new_item | link_new_item | delete_line | cancel | reopen }
+// POST { action: open | open_scope | part | save | apply | scan | add_line | add_needed | import_lines | put_line | save_new_item | delete_new_item | restore_new_item | link_new_item | delete_line | cancel | reopen }
 export async function POST(request: NextRequest) {
   let body: Record<string, unknown>;
   try { body = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
@@ -128,6 +132,29 @@ export async function POST(request: NextRequest) {
     const { data, error } = await admin.rpc("erp_stock_count_open", { p_warehouse_id: whId, p_actor: actor });
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     return NextResponse.json({ id: data, error: null });
+  }
+
+  // เปิดรอบนับจากขอบเขตในผังคลัง 3D (ตึก/ชั้น/โซน/ชั้นวาง) → แยกตามโซน · โซนที่มีรอบกำลังนับ = เพิ่มเป็นส่วนนับ · ไม่มี = เปิดรอบใหม่
+  //   ซ้อนกับส่วนที่มีคนนับอยู่ = 409 + overlaps (ยังไม่เขียน) · ส่ง allow_overlap = นับร่วม
+  if (action === "open_scope") {
+    const denied = await guardApi(request, "stock.view"); if (denied) return denied;
+    const inp = cleanPartInput({ holders: body.holders, by: body.by, by_name: body.by_name });
+    if (!inp) return NextResponse.json({ error: "เลือกชั้นวางอย่างน้อย 1 ตัว" }, { status: 400 });
+    const r = await openScopeParts(admin, { id: user?.id ?? null, email: actor }, { holders: inp.holders, by: inp.by, by_name: inp.by_name, allowOverlap: body.allow_overlap === true });
+    const { status, ...rest } = r;
+    return NextResponse.json({ error: null, ...rest }, { status });
+  }
+
+  // ส่วนนับ: ยกเลิก (ไม่ลบ) / เปิดกลับ / เปลี่ยนคนนับ
+  if (action === "part") {
+    const denied = await guardApi(request, "stock.view"); if (denied) return denied;
+    const op = String(body.op ?? "");
+    if (!body.count_id || !body.part_id || !["cancel", "restore", "set_by"].includes(op)) return NextResponse.json({ error: "ข้อมูลไม่ครบ" }, { status: 400 });
+    const str = (x: unknown, n: number) => (typeof x === "string" && x.trim() ? x.trim().slice(0, n) : null);
+    const r = await updatePart(admin, { id: user?.id ?? null, email: actor }, await apiCan(request, "stock.adjust"),
+      { countId: String(body.count_id), partId: String(body.part_id), op: op as "cancel" | "restore" | "set_by", by: str(body.by, 200), by_name: str(body.by_name, 120) });
+    const { status, ...rest } = r;
+    return NextResponse.json({ error: null, ...rest }, { status });
   }
 
   if (action === "save") {

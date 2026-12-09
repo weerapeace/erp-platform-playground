@@ -26,6 +26,8 @@ import { binFill, emptySpots, floorSpots, goodsAt, searchSpots, zoneFloors, type
 import { layoutTreeOf as treeOf, loadWarehouseLayout, useCountDiffRule, zoneSpots } from "./shared";
 
 export { loadWarehouseLayout, findNextUncountedBin, useCountDiffRule } from "./shared";
+/** โหมดเลือกขอบเขต (เปิดรอบนับจากผัง) — หน้าที่ใช้แค่โหมดนี้ import จาก "./scope" ตรง ๆ จะเบากว่า */
+export { WarehouseScopePickerModal, type ScopeBusy } from "./scope";
 export type BinPickerLine = WhCountLineLite & { product_name?: string | null };
 
 /** ช่องตั้งเกณฑ์ต่างมาก: "ต่าง ≥ [10]% หรือ ≥ [5] ชิ้น" */

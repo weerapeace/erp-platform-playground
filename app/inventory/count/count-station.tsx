@@ -73,9 +73,11 @@ const NO_RESULT: Result = { count: "idle", sales: "idle", photos: "idle" };
 
 let photoSeq = 0;
 
-export function CountStation({ session, lines, newItems, skus, reload, initialLoc }: {
+export function CountStation({ session, lines, newItems, skus, reload, initialLoc, myHolders }: {
   session: CountSession; lines: CountLine[]; newItems: CountNewItem[]; skus: CountSkuSummary[];
   reload: () => Promise<void>; initialLoc?: string | null;
+  /** ส่วนนับของฉัน (ที่เก็บจากผังคลัง) → "ช่องถัดไป" พาเดินเฉพาะส่วนนี้ · ไม่ส่ง = ทุกช่องของคลัง */
+  myHolders?: string[];
 }) {
   const toast = useToast();
   const canEditProduct = usePermission("products.edit");
@@ -105,9 +107,9 @@ export function CountStation({ session, lines, newItems, skus, reload, initialLo
   const goNextBin = async () => {
     setNextBusy(true);
     try {
-      const r = await findNextUncountedBin({ warehouseId: session.warehouse_id, lines, current: loc, rule: diffRule });
+      const r = await findNextUncountedBin({ warehouseId: session.warehouse_id, lines, current: loc, rule: diffRule, holders: myHolders });
       if (!r.total) toast.warning("คลังนี้ยังไม่มีชั้นวางบนผังคลัง 3D — พิมพ์/สแกนรหัสช่องเองได้");
-      else if (!r.code) toast.success("นับครบทุกช่องของคลังนี้แล้ว");
+      else if (!r.code) toast.success(myHolders?.length ? "นับครบทุกช่องในส่วนของคุณแล้ว" : "นับครบทุกช่องของคลังนี้แล้ว");
       else { takeBin(r.code); toast.info(`ไปช่อง ${r.code} · เหลือยังไม่นับ ${r.left.toLocaleString("th-TH")} ช่อง`); }
     } catch (e) { toast.error(e instanceof Error ? e.message : "หาช่องถัดไปไม่ได้"); }
     finally { setNextBusy(false); }

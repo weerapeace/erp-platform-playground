@@ -1177,9 +1177,9 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "warehouse-layout-3d.md",
   },
   {
-    key: "warehouse-bin-picker", label: "ป๊อปเลือกช่องเก็บจากผังคลัง 3D", code: "WarehouseBinPickerModal · findNextUncountedBin · useCountDiffRule · DiffRuleField · CountLegend", category: "feature",
+    key: "warehouse-bin-picker", label: "ป๊อปเลือกช่องเก็บจากผังคลัง 3D", code: "WarehouseBinPickerModal · WarehouseScopePickerModal · findNextUncountedBin · useCountDiffRule · DiffRuleField · CountLegend", category: "feature",
     source: { path: "components/warehouse-bin-picker" },
-    what: "เปิดผังคลัง 3D (ตัววาดเดิม warehouse-3d) ให้แตะช่อง/ชั้น แล้วส่งรหัสช่องกลับ (A-2F-R-03-2-1) · เห็นของในช่องก่อนเลือก (รูป ชื่อ ยอดล่าสุด · วางตรง/ในกล่อง/ผลนับรอบนี้) · ระบายสีรอบนับ 4 แบบ ยังไม่นับ/กำลังนับ (มีคนบันทึกใน 10 นาที + ชื่อ)/นับแล้ว/ต่างจากระบบมาก (เกณฑ์ % หรือชิ้น จำต่อคน) · ค้นสินค้าแล้วไฮไลต์ช่องทุกชั้นของคลัง · ปุ่มช่องว่าง (เรียงใกล้ช่องปัจจุบัน) + เตือนช่องเต็ม/ใกล้เต็ม (กล่อง ≥90% หรือเกิน 3 ชนิด) · findNextUncountedBin = ช่องถัดไปที่ยังไม่นับ (ไม่โหลด 3D) · กติกา pure lib/warehouse-bin-picker (มีเทสต์)",
+    what: "เปิดผังคลัง 3D (ตัววาดเดิม warehouse-3d) ให้แตะช่อง/ชั้น แล้วส่งรหัสช่องกลับ (A-2F-R-03-2-1) · เห็นของในช่องก่อนเลือก (รูป ชื่อ ยอดล่าสุด · วางตรง/ในกล่อง/ผลนับรอบนี้) · ระบายสีรอบนับ 4 แบบ ยังไม่นับ/กำลังนับ (มีคนบันทึกใน 10 นาที + ชื่อ)/นับแล้ว/ต่างจากระบบมาก (เกณฑ์ % หรือชิ้น จำต่อคน) · ค้นสินค้าแล้วไฮไลต์ช่องทุกชั้นของคลัง · ปุ่มช่องว่าง (เรียงใกล้ช่องปัจจุบัน) + เตือนช่องเต็ม/ใกล้เต็ม (กล่อง ≥90% หรือเกิน 3 ชนิด) · findNextUncountedBin = ช่องถัดไปที่ยังไม่นับ (ไม่โหลด 3D · ส่ง holders = เฉพาะส่วนของฉัน) · โหมดเลือกขอบเขต WarehouseScopePickerModal (./scope) = เลือกทั้งตึก/ทั้งชั้น/ทั้งโซน/หลายชั้นวาง + คนนับ + เตือนซ้อนกับส่วนที่มีคนนับ (เปิดรอบนับจากผัง · กติกา lib/stock-count-parts) · กติกา pure lib/warehouse-bin-picker (มีเทสต์)",
     when: "หน้าไหนต้องให้คนเลือกช่องเก็บของในคลัง (นับสต๊อก · รับของเข้าช่อง · ย้ายของ) — ใช้ป๊อปนี้คู่กับช่องพิมพ์/สแกนรหัสช่องเดิม · หน้าที่มีปุ่มเปิดป๊อปให้ import แบบ dynamic (โหลดตอนกดเท่านั้น)",
     notWhen: "จัดผัง/ใส่-ย้ายของในช่องจริง ใช้หน้า /inventory/layout · ห้ามทำตัววาดผังหรือตัวเลือกช่องตัวที่ 2 · ห้ามคิดสีสถานะรอบนับเอง ใช้ binCountStatus (lib/warehouse-layout)",
     doc: "warehouse-bin-picker.md",

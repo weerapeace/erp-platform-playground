@@ -36,9 +36,11 @@ export function zoneSpots(tree: WhLayoutTree, warehouseId?: string | null): BinS
 }
 
 /** ช่องถัดไปที่ยังไม่นับ · total 0 = คลังนี้ยังไม่มีบนผัง · code null + total > 0 = นับครบแล้ว */
-export async function findNextUncountedBin(o: { warehouseId?: string | null; lines: WhCountLineLite[]; current?: string | null; rule?: CountDiffRule }): Promise<{ code: string | null; total: number; left: number }> {
+/** holders = เฉพาะที่เก็บในส่วนนับของฉัน (ปุ่ม "ส่วนของฉัน") · ไม่ส่ง/ว่าง = ทุกช่องของคลัง */
+export async function findNextUncountedBin(o: { warehouseId?: string | null; lines: WhCountLineLite[]; current?: string | null; rule?: CountDiffRule; holders?: string[] | null }): Promise<{ code: string | null; total: number; left: number }> {
   const tree = layoutTreeOf(await loadWarehouseLayout());
-  const spots = zoneSpots(tree, o.warehouseId);
+  const only = o.holders?.length ? new Set(o.holders) : null;
+  const spots = zoneSpots(tree, o.warehouseId).filter((s) => !only || only.has(s.holder.id));
   const status = binCountStatus(o.lines, { rule: o.rule });
   const left = spots.filter((s) => !status.has(s.code.toUpperCase())).length;
   return { code: nextUncounted(spots, status, o.current)?.code ?? null, total: spots.length, left };

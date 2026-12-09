@@ -1,0 +1,95 @@
+/**
+ * ส่วนนับ — ฝั่งเซิร์ฟเวอร์ (⚠️ server เท่านั้น · ใช้ supabaseAdmin)
+ *   openScopeParts  เปิดรอบนับจากขอบเขตในผังคลัง 3D: แยกตามโซน → หารอบที่กำลังนับของโซนนั้น (ไม่มี = เปิดรอบใหม่ด้วย erp_stock_count_open เดิม)
+ *                   → เพิ่ม "ส่วนนับ" เข้ารอบ · ซ้อนกับส่วนที่มีคนนับอยู่ = คืน overlaps (ยังไม่เขียนอะไร) เว้นแต่ allowOverlap
+ *   updatePart      ยกเลิก / เปิดกลับ / เปลี่ยนคนนับ ของส่วนนับ (ไม่ลบทิ้ง)
+ * กติกา pure: lib/stock-count-parts.ts · ตรรกะปรับยอด/ครบทุกช่อง ยังเป็นของรอบ (lib/stock-count-round) ไม่เปลี่ยน
+ */
+import type { supabaseAdmin } from "@/lib/supabase-admin";
+import { writeAudit, auditDiff } from "@/lib/audit";
+import type { WhLayoutTree } from "@/lib/warehouse-layout";
+import { partOverlaps, scopeLabel, splitByZone, type CountPart } from "@/lib/stock-count-parts";
+
+type Admin = ReturnType<typeof supabaseAdmin>;
+type Round = { id: string; count_no: string | null; status: string; warehouse_id: string | null; actor: string | null; parts: CountPart[] | null; created_at: string };
+type Actor = { id: string | null; email: string | null };
+
+async function loadTree(admin: Admin): Promise<Pick<WhLayoutTree, "buildings" | "floors" | "racks" | "items">> {
+  const [b, f, r, it] = await Promise.all([
+    admin.from("erp_wh_buildings").select("*").order("sort").order("code"),
+    admin.from("erp_wh_floors").select("*").order("sort").order("name"),
+    admin.from("erp_wh_racks").select("*").is("deleted_at", null),
+    admin.from("erp_wh_floor_items").select("*").is("deleted_at", null),
+  ]);
+  return { buildings: (b.data ?? []) as never, floors: (f.data ?? []) as never, racks: (r.data ?? []) as never, items: (it.data ?? []) as never };
+}
+
+const holderCode = (tree: Awaited<ReturnType<typeof loadTree>>, id: string) =>
+  tree.racks.find((r) => r.id === id)?.code ?? tree.items.find((x) => x.id === id)?.label ?? id.slice(0, 6);
+
+export async function openScopeParts(admin: Admin, actor: Actor, input: { holders: string[]; by: string | null; by_name: string | null; allowOverlap?: boolean }) {
+  const tree = await loadTree(admin);
+  const { zones, noZone } = splitByZone(tree, input.holders);
+  if (!zones.size) return { error: noZone.length ? "ที่เก็บที่เลือกยังไม่ได้ตั้งโซนสต็อก — ไปตั้งในผังคลัง 3D ก่อน" : "ไม่พบชั้นวางที่เลือกบนผังคลัง", status: 400 as const };
+
+  const { data: counting } = await admin.from("erp_stock_counts").select("id, count_no, status, warehouse_id, actor, parts, created_at").eq("status", "counting").order("created_at", { ascending: false });
+  const rounds = (counting ?? []) as Round[];
+  if (!input.allowOverlap) {
+    const ov = partOverlaps(rounds, [...zones.values()].flat());
+    if (ov.length) return {
+      overlaps: ov.map((o) => ({ holder: o.holder, code: holderCode(tree, o.holder), count_id: o.count_id, count_no: o.count_no, by: o.part.by_name || o.part.by, label: o.part.label })),
+      error: "บางชั้นวางมีคนนับอยู่แล้ว", status: 409 as const,
+    };
+  }
+
+  const out: { id: string; count_no: string | null; warehouse_id: string; opened: boolean; label: string; part_id: string }[] = [];
+  for (const [wh, ids] of zones) {
+    let round = rounds.find((r) => r.warehouse_id === wh) ?? null;
+    let opened = false;
+    if (!round) {
+      const { data: newId, error } = await admin.rpc("erp_stock_count_open", { p_warehouse_id: wh, p_actor: actor.email });
+      if (error) return { error: error.message, status: 500 as const };
+      const { data: r } = await admin.from("erp_stock_counts").select("id, count_no, status, warehouse_id, actor, parts, created_at").eq("id", String(newId)).maybeSingle();
+      if (!r) return { error: "เปิดรอบไม่สำเร็จ", status: 500 as const };
+      round = r as Round; opened = true;
+    }
+    const part: CountPart = {
+      id: crypto.randomUUID(), label: scopeLabel(tree, ids), holders: ids, by: input.by, by_name: input.by_name,
+      created_by: actor.email, created_at: new Date().toISOString(), cancelled_at: null, cancelled_by: null,
+    };
+    const parts = [...(round.parts ?? []), part];
+    const { error } = await admin.from("erp_stock_counts").update({ parts, updated_at: new Date().toISOString() }).eq("id", round.id);
+    if (error) return { error: error.message, status: 500 as const };
+    await writeAudit(admin, {
+      action: opened ? "create" : "update", entityType: "erp_stock_counts", entityId: round.id, actorId: actor.id, actorName: actor.email,
+      metadata: { count_no: round.count_no, add_part: { label: part.label, holders: ids.length, by: part.by }, opened },
+    });
+    out.push({ id: round.id, count_no: round.count_no, warehouse_id: wh, opened, label: part.label, part_id: part.id });
+  }
+  return { rounds: out, no_zone: noZone.length, status: 200 as const };
+}
+
+export async function updatePart(admin: Admin, actor: Actor, canAdjust: boolean, input: { countId: string; partId: string; op: "cancel" | "restore" | "set_by"; by?: string | null; by_name?: string | null }) {
+  const { data: c } = await admin.from("erp_stock_counts").select("id, count_no, status, actor, parts").eq("id", input.countId).maybeSingle();
+  if (!c) return { error: "ไม่พบรอบนับ", status: 404 as const };
+  if (c.status !== "counting") return { error: "รอบนี้ไม่ได้อยู่ระหว่างนับแล้ว แก้ส่วนนับไม่ได้", status: 400 as const };
+  const parts = ((c.parts ?? []) as CountPart[]).map((p) => ({ ...p }));
+  const p = parts.find((x) => x.id === input.partId);
+  if (!p) return { error: "ไม่พบส่วนนับ", status: 404 as const };
+  const me = (actor.email ?? "").toLowerCase();
+  const allowed = canAdjust || [p.created_by, p.by, c.actor].some((x) => !!me && (x ?? "").toLowerCase() === me);
+  if (!allowed) return { error: "แก้ได้เฉพาะคนที่สร้างส่วนนี้ คนนับ คนเปิดรอบ หรือคนที่มีสิทธิ์ปรับสต๊อก", status: 403 as const };
+  const before = { by: p.by, by_name: p.by_name ?? null, cancelled_at: p.cancelled_at ?? null };
+  if (input.op === "cancel") { p.cancelled_at = new Date().toISOString(); p.cancelled_by = actor.email; }
+  else if (input.op === "restore") { p.cancelled_at = null; p.cancelled_by = null; }   // เปิดกลับได้แม้ซ้อน (= นับร่วม)
+  else { p.by = input.by ?? null; p.by_name = input.by_name ?? null; }
+  const after = { by: p.by, by_name: p.by_name ?? null, cancelled_at: p.cancelled_at ?? null };
+  const { error } = await admin.from("erp_stock_counts").update({ parts, updated_at: new Date().toISOString() }).eq("id", c.id);
+  if (error) return { error: error.message, status: 500 as const };
+  await writeAudit(admin, {
+    action: input.op === "cancel" ? "cancel" : input.op === "restore" ? "restore" : "update", entityType: "erp_stock_counts", entityId: String(c.id),
+    actorId: actor.id, actorName: actor.email,
+    metadata: { count_no: c.count_no, part: p.label, part_id: p.id, changes: auditDiff(before, after) },
+  });
+  return { parts, status: 200 as const };
+}
