@@ -142,3 +142,14 @@ describe("PLT / HPGL", () => {
     expect(dr.paths[1].pts.length).toBeGreaterThan(4);
   });
 });
+
+describe("cutItemsFromSvg (ฉากทั้งหน้า → เครื่องตัด)", () => {
+  it("แยกงานตามสีเส้น + transform + ขนาดมม.", async () => {
+    const { cutItemsFromSvg } = await import("@/lib/vector-editor/cut-export");
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><g transform="translate(10 0)"><rect x="0" y="0" width="50" height="20" fill="none" stroke="#ff0000"/></g><path d="M0 50 L100 50" stroke="blue" fill="none"/><circle cx="150" cy="50" r="5" fill="none" stroke="#000"/></svg>`;
+    const r = cutItemsFromSvg(svg, 0.5);
+    expect(r.items.map((i) => i.job)).toEqual(["cut", "score", "engrave"]);
+    expect(cutItemsBox([r.items[0]])).toEqual({ x: 5, y: 0, w: 25, h: 10 });
+    expect(r.items[2]).toMatchObject({ closed: true });
+  });
+});

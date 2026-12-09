@@ -161,7 +161,7 @@
 2. ป๊อปค่าตั้ง (ERPModal) วาดจาก `FACTORY_TOOL_ACTIONS[i].params` · ค่าเริ่ม `factoryDefaults` → `apply(pts, closed, values)`
 3. ผล CutItem → เพิ่มเป็น `<path>` / `<circle>` ในเลเยอร์ใหม่ชื่อตามงาน (สีจาก `DEFAULT_CUT_PROFILE.layers[job].color` · หาร mmPerUnit กลับเป็นหน่วยฉาก) ผ่าน CommandHistory → Ctrl+Z ย้อนได้
 4. เปิด `enabled: true` + เพิ่มใน `CanvasTool`/`CANVAS_TOOLS` (หรือทำเป็นคำสั่งบนชิ้นที่เลือก) ตาม "ทะเบียนเครื่องมือ" ด้านบน
-5. ส่งออก (เซสชัน 4): เก็บทุกเส้นในฉาก → `jobOfColor(stroke)` หรือชื่อเลเยอร์ → `buildCutDxf` / `buildCutPdf` · ชื่อไฟล์ เลขออเดอร์_ชื่องาน_เวอร์ชัน · ตราประทับ = เลขออเดอร์ + ขนาด + วันที่
+5. ส่งออกไฟล์เครื่องตัด (ต่อจากป๊อปส่งออกของเซสชัน 4): `cutItemsFromSvg(scene.serialize(), page.mmPerUnit, { onlyVids })` (ใช้ `collectDrawOps` ของเซสชัน 4 · แยกงานตามสีเส้น) → `buildCutDxf` / `buildCutPdf` · ชื่อไฟล์ เลขออเดอร์_ชื่องาน_เวอร์ชัน · ตราประทับ = เลขออเดอร์ + ขนาด + วันที่
 6. พรีเซ็ตต่อเครื่อง/แผนก: ยังไม่มีที่เก็บ — เก็บ JSON ผ่าน `cleanCutProfile` (แนะนำตาราง settings กลาง)
 
 **ยังไม่ได้ทดสอบ:** ตัดบนเครื่องจริง (เกณฑ์จบเซสชัน 9) · PDF เปิดใน Illustrator/โปรแกรมเลเซอร์ · PLT จากเครื่องจริงของโรงงาน

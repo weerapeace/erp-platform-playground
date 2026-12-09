@@ -12,6 +12,7 @@ import { OP, eachOp } from "@/lib/block-print";
 import { dxfAscii } from "@/lib/pattern-sheet";
 import type { Pt } from "@/lib/pattern-shape";
 import { apply, type Mat } from "./geometry";
+import { collectDrawOps } from "./export";
 
 export type CutJob = "cut" | "score" | "engrave" | "stitch" | "notch" | "punch" | "text";
 export const CUT_JOBS: { key: CutJob; label: string }[] = [
@@ -226,4 +227,27 @@ export function cutPdfPage(items: CutItem[], o: { profile?: CutProfile; margin?:
   const stampSpace = o.stamp ? 8 : 0;
   const layers = profile.order.map((job) => ({ job, color: profile.layers[job].color, items: moved.filter((it) => it.job === job) })).filter((l) => l.items.length);
   return { w: r3(box.w + margin * 2), h: r3(box.h + margin * 2 + stampSpace), margin, layers, stamp: o.stamp ? dxfAscii(o.stamp) : null };
+}
+
+// ───────────── ทั้งหน้า/ชิ้นที่เลือก → ชิ้นงานเครื่องตัด (ใช้ตัวอ่านฉากของเซสชัน 4) ─────────────
+/**
+ * SVG ของหน้า (scene.serialize()) → CutItem[] หน่วยมม. · ประเภทงานจากสีเส้น (ไม่มีเส้น = สีพื้น) เทียบโปรไฟล์
+ *   ใช้ collectDrawOps (lib/vector-editor/export — transform/use/กลุ่ม/ชิ้นที่ซ่อน จัดการให้แล้ว) · รูปภาพข้าม (เครื่องตัดไม่ใช้)
+ */
+export function cutItemsFromSvg(svg: string, mmPerUnit: number, o: { profile?: CutProfile; onlyVids?: Iterable<string> | null } = {}): { items: CutItem[]; skippedImages: number; textCount: number } {
+  const { ops, warnings } = collectDrawOps(svg, { onlyVids: o.onlyVids ?? null });
+  const items: CutItem[] = [];
+  let skippedImages = 0;
+  const tol = 0.02 / (mmPerUnit || 1);
+  for (const op of ops) {
+    if (op.kind !== "path") { skippedImages++; continue; }
+    const c = op.stroke ?? op.fill;
+    if (!c || c.a <= 0) continue;
+    const hex = `#${[c.r, c.g, c.b].map((v) => Math.max(0, Math.min(255, Math.round(v * 255))).toString(16).padStart(2, "0")).join("")}`;
+    const job = jobOfColor(hex, o.profile);
+    const flat: number[] = [];
+    for (const s of op.segs) flat.push(s.op === "M" ? OP.M : s.op === "L" ? OP.L : s.op === "C" ? OP.C : OP.Z, ...s.p);
+    for (const { pts, closed } of opsToPolylines(flat, tol)) items.push({ job, closed, pts: pts.map(([x, y]) => [r3(x * mmPerUnit), r3(y * mmPerUnit)] as Pt) });
+  }
+  return { items, skippedImages, textCount: warnings.text };
 }
