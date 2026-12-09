@@ -43,8 +43,9 @@ export function FontUploadModal({ open, onClose, api, addTo, defaultUses = [] }:
     setName(addTo?.name ?? ""); setLicense(addTo?.license ?? "unknown"); setType(addTo?.font_type ?? null); setUses(addTo?.uses ?? defaultUses);
   }, [open, addTo]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // คืนหน่วยความจำของรูปตัวอย่างฟอนต์
-  useEffect(() => () => rows.forEach((r) => URL.revokeObjectURL(r.url)), [rows]);
+  // คืนหน่วยความจำของไฟล์ตัวอย่างฟอนต์ ตอนปิดป๊อป (ไม่คืนระหว่างเลือก — ฟอนต์ยังโหลดอยู่)
+  const urls = useRef<string[]>([]);
+  useEffect(() => { if (open) return; urls.current.forEach((u) => URL.revokeObjectURL(u)); urls.current = []; }, [open]);
   useEffect(() => {
     rows.forEach((r) => {
       const fam = `fu-${r.key}`;
@@ -64,6 +65,7 @@ export function FontUploadModal({ open, onClose, api, addTo, defaultUses = [] }:
     if (mode === "single") files = files.slice(0, 1);
     const infos = await Promise.all(files.map(readFontFile));
     const next: Row[] = infos.map((i) => ({ ...i, key: Math.random().toString(36).slice(2, 10), url: URL.createObjectURL(i.file) }));
+    urls.current.push(...next.map((n) => n.url));
     setRows((l) => (mode === "single" ? next : [...l, ...next.filter((n) => !l.some((x) => x.file.name === n.file.name && x.file.size === n.file.size))]));
     if (!addTo && !touched.current.name && next[0]) setName(next[0].family);
     if (!addTo && !touched.current.type && next[0]) setType(next[0].guessedType);
