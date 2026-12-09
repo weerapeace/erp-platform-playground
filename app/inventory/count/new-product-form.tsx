@@ -31,6 +31,7 @@ import {
   parseVoiceLocal, unitLabel, type NamePart, type NpDraft,
 } from "@/lib/count-new-product";
 import type { OptionItem } from "@/lib/option-kinds";
+import { FILL_RULES_DEFAULT, cleanFillRules, fillTone, type FillField, type FillRules } from "@/lib/stock-count-fill-rules";
 import { clearSticky, loadSticky } from "./np-sticky";
 
 const API = "/api/inventory/count/new-product";
@@ -41,6 +42,17 @@ async function npPost<T = Record<string, unknown>>(body: Record<string, unknown>
   return j as T;
 }
 const r2thumb = (key: string | null | undefined, w = 120) => (key ? `/api/r2-image?key=${encodeURIComponent(key)}&w=${w}` : "");
+
+// ── ช่อง ต้องมี/ควรมี (สเปก A5 · ตั้งค่าที่ /api/inventory/count/fill-rules · โหลดครั้งเดียวต่อหน้า) ──
+let fillCache: FillRules | null = null;
+function useFillRules(): FillRules {
+  const [r, setR] = useState<FillRules>(fillCache ?? FILL_RULES_DEFAULT);
+  useEffect(() => {
+    if (fillCache) return;
+    apiFetch("/api/inventory/count/fill-rules").then((x) => (x.ok ? x.json() : null)).then((j) => { if (j?.rules) { fillCache = cleanFillRules(j.rules); setR(fillCache); } }).catch(() => {});
+  }, []);
+  return r;
+}
 
 // ── รูปแบบชื่อ (โหลดครั้งเดียวต่อหน้า) ──
 let patternCache: { pattern: NamePart[]; canEdit: boolean } | null = null;
@@ -118,6 +130,7 @@ export default function ProductFormModal(props: ProductFormModalProps) {
   const { items: tags } = useOptions("tag");
   const [suppliers, setSuppliers] = usePartnerSuppliers(true);
   const [{ pattern, canEdit: canEditPattern }, setPattern] = useNamePattern();
+  const fillRules = useFillRules();
 
   const base = useRef<FormValues>(initial);
   const [v, setV] = useState<FormValues>(initial);
@@ -147,6 +160,14 @@ export default function ProductFormModal(props: ProductFormModalProps) {
   const colorItem = useMemo(() => colors.find((c) => normName(c.name) === normName(draft.color)) ?? null, [colors, draft.color]);
   const bad = invalidNumbers(draft);
   const unit = lockUnit ? "cm" : draft.size_unit;
+  // กรอบสี ต้องมี (แดง) / ควรมี (เหลือง) — กรอกแล้วหาย
+  const filled: Record<FillField, boolean> = {
+    photo: (images?.list ?? []).some((x) => x.tone !== "gone"), supplier: !!draft.supplier_id, buy_price: !!draft.buy_price.trim(),
+    uom: !!draft.uom_id, parent: !!v.parent, note: !!draft.note.trim(),
+  };
+  const tone = (f: FillField) => (disabled ? null : fillTone(f, filled[f], fillRules));
+  const ring = (f: FillField) => (tone(f) === "red" ? " rounded-lg ring-2 ring-red-300" : tone(f) === "amber" ? " rounded-lg ring-2 ring-amber-300" : "");
+  const pill = (f: FillField) => { const t = tone(f); return t ? <span className={`ml-1 rounded px-1 text-[10px] font-medium ${t === "red" ? "bg-red-50 text-red-600" : "bg-amber-50 text-amber-700"}`}>{t === "red" ? "ต้องมี" : "ควรมี"}</span> : null; };
 
   // ── ชื่ออัตโนมัติ (เฉพาะสินค้าใหม่ · ตามรูปแบบจนกว่าผู้ใช้แก้เอง) ──
   const autoName = mode === "sku" ? "" : composeName(draft, pattern);
@@ -321,7 +342,7 @@ export default function ProductFormModal(props: ProductFormModalProps) {
           )}
 
           {/* 1) รูป */}
-          {images && <ImagesBox api={images} disabled={disabled} />}
+          {images && <div className={ring("photo").replace("rounded-lg", "rounded-xl")}><ImagesBox api={images} disabled={disabled} /></div>}
 
           {/* 2) ประเภท · สถานะ */}
           <div className="grid gap-3 sm:grid-cols-2">
@@ -402,14 +423,14 @@ export default function ProductFormModal(props: ProductFormModalProps) {
             <div><span className={lbl}>ตัวเลือก (สี/ขนาด)</span>
               <OptionPicker kind="color" value={colorItem?.id ?? null} disabled={disabled} placeholder={draft.color && !colorItem ? draft.color : "เลือก"}
                 onChange={(_id, it) => set("color", it?.name ?? "")} /></div>
-            <div><span className={lbl}>หน่วย</span>
+            <div className={ring("uom")}><span className={lbl}>หน่วย{pill("uom")}</span>
               <OptionPicker kind="uom" value={draft.uom_id || null} disabled={disabled} placeholder="ชิ้น / คู่ / เมตร" onChange={(id) => set("uom_id", id ?? "")} /></div>
             <label className="col-span-2 block sm:col-span-1"><span className={lbl}>ราคาขาย (บาท)</span>
               <input inputMode="decimal" value={draft.price} disabled={disabled} onChange={(e) => set("price", e.target.value)} className={`${inputCls} text-right tabular-nums ${bad.includes("price") ? "border-red-400" : ""}`} /></label>
           </div>
 
           {/* 6) Parent SKU */}
-          <div><span className={lbl}>Parent SKU</span>
+          <div className={ring("parent")}><span className={lbl}>Parent SKU{pill("parent")}</span>
             {lockParent
               ? <div className={`${inputCls} flex items-center bg-slate-50 text-slate-600`}>{v.parent ? <><span className="font-mono text-xs">{v.parent.code}</span>&nbsp;{v.parent.name}</> : "ยังไม่มี"}</div>
               : <ParentSkuPicker value={v.parent} onChange={(p) => setV((x) => ({ ...x, parent: p }))} disabled={disabled} disableCreate />}
@@ -442,9 +463,9 @@ export default function ProductFormModal(props: ProductFormModalProps) {
 
           {/* 8) ร้านค้า + ราคาซื้อ */}
           <div className="grid gap-3 sm:grid-cols-2">
-            <div><span className={lbl}>ร้านค้า</span>
+            <div className={ring("supplier")}><span className={lbl}>ร้านค้า{pill("supplier")}</span>
               <SupplierPicker value={draft.supplier_id} suppliers={suppliers} disabled={disabled} onChange={pickSupplier} onAddNew={() => setWizard(true)} placeholder="เลือกร้าน (เพิ่มร้านใหม่ได้)" /></div>
-            <div><span className={lbl}>ราคาซื้อ</span>
+            <div className={canCost ? ring("buy_price") : ""}><span className={lbl}>ราคาซื้อ{canCost && pill("buy_price")}</span>
               {canCost ? (
                 <div className="flex gap-2">
                   <input inputMode="decimal" value={draft.buy_price} disabled={disabled} onChange={(e) => set("buy_price", e.target.value)} className={`${inputCls} text-right tabular-nums ${bad.includes("buy_price") ? "border-red-400" : ""}`} />
@@ -468,7 +489,7 @@ export default function ProductFormModal(props: ProductFormModalProps) {
             <OptionPicker kind="tag" multi value={draft.tag_ids} disabled={disabled} onChange={(ids) => set("tag_ids", ids)} placeholder="พิมพ์ชื่อแท็ก หรือเลือกจากที่มี" /></div>
 
           {/* 10) หมายเหตุ */}
-          <label className="block"><span className={lbl}>หมายเหตุ</span>
+          <label className={`block${ring("note")}`}><span className={lbl}>หมายเหตุ{pill("note")}</span>
             <textarea value={draft.note} disabled={disabled} onChange={(e) => set("note", e.target.value)} rows={4} placeholder="เช่น มีรอยตำหนิเล็กน้อย · ตัวล็อกแบบกด · เก็บคู่กับรุ่น…"
               className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-blue-400 focus:ring-1 focus:ring-blue-100 disabled:bg-slate-50" /></label>
 
