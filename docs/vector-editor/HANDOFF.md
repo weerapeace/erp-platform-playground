@@ -112,6 +112,15 @@
 
 **ให้เซสชัน 3a:** จุดจับ 8 จุด (ย่อ/ยืด) + หมุน ใน `drawUi()` ของ vector-canvas (ใช้ `scene.boxOfMany` + เขียน transform ผ่าน CommandHistory แบบเดียวกับ `translate` ใน editor-view) · แผงคุณสมบัติให้พิมพ์ X/Y/W/H ได้ (ตอนนี้ดูอย่างเดียว) · ปุ่มลัดใหม่ → เพิ่มใน `EDITOR_SHORTCUTS` เท่านั้น · หลังแก้ฉากเรียก `scene.rebuild()` แล้วเพิ่ม rev (ดู `refresh` ใน editor-view)
 
+## R-E สร้างฟอนต์เอง — เสร็จแล้ว · 2026-12-09
+- หน้า `/design/vector/font-creator` · คู่มือ `docs/font-creator.md` · ตาราง `erp_font_creator_*` · ตัวแปลงเส้นกลาง `lib/vector-editor/trace.ts` (vtracer · ทะเบียน `image-tracer`)
+
+## เซสชัน 8 — เสร็จแล้ว (แปลง PNG เป็นเวกเตอร์) · 2026-12-09
+- หน้า `/design/vector/trace` (เมนูซ้าย "แปลงรูปเป็นเส้น") · คู่มือ `docs/vector-trace.md` · ตรรกะ `lib/vector-editor/trace-color.ts` · เทสต์ `lib/__tests__/vector-trace.test.ts`
+- พรีเซ็ต 5 แบบ · สีเดียว/หลายสี (k-means + ซ้อนชั้น) · เตรียมภาพไม่ใช้ AI · เทียบแยกครึ่ง/ซ้อนทับ · เตือนคุณภาพ · ดาวน์โหลด SVG · เปิดต่อในตัวแก้ไข (บันทึกเป็นงานใหม่ในคลัง + ชั้นรูปอ้างอิงจาง)
+- **ให้เซสชันตัวแก้ไข:** ตัวแก้ไขยังไม่มีทะเบียนเครื่องมือกลาง (RAIL อยู่ใน editor-view) → ถ้าจะใส่ปุ่ม "แปลงรูปเป็นเส้น" ในแถบเครื่องมือ ให้ลิงก์ไป `/design/vector/trace` (หรือรับรูปที่เลือกในผ้าใบแล้วเรียก `traceRaster` ตรง)
+- พักไว้ตาม D1: ขยายรูป/ลบพื้นด้วย AI · ไม่ใช้ potrace (GPL)
+
 ## ค้าง / ยังไม่ทำ
 
 - PLT (นอกขอบเขตเซสชัน 1) · DXF ไบนารี · CDR

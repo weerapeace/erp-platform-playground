@@ -1,0 +1,77 @@
+/**
+ * Vector Editor เซสชัน 8 — แปลงรูปเป็นเส้น (สีเดียว/หลายสี) ด้วย vtracer wasm จริง + เตรียมภาพ + เตือนคุณภาพ
+ * ภาพทดสอบสร้างในเทสต์ (โลโก้สมมติ: วงกลมแดง + สี่เหลี่ยมน้ำเงิน บนพื้นขาว)
+ */
+import { beforeAll, describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import type { RawImage } from "@/lib/vector-editor/trace";
+import { backgroundIndex, buildTraceSvg, median3, prepareRaster, qualityWarnings, quantize, resizeRaw, traceRaster, TRACE_PRESETS, DEFAULT_PRESET } from "@/lib/vector-editor/trace-color";
+
+const g = globalThis as Record<string, unknown>;
+beforeAll(() => {
+  g.__VTRACER_URL__ = pathToFileURL("public/vendor/vectortracer-0.1.2/vectortracer_bg.js").href;
+  g.__VTRACER_WASM__ = new Uint8Array(readFileSync("public/vendor/vectortracer-0.1.2/vectortracer_bg.wasm"));
+});
+
+function logo(w = 200, h = 120): RawImage {
+  const data = new Uint8ClampedArray(w * h * 4).fill(255);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 4;
+    if (Math.hypot(x - 50, y - 60) < 35) { data[i] = 220; data[i + 1] = 30; data[i + 2] = 30; }
+    else if (x > 110 && x < 180 && y > 30 && y < 90) { data[i] = 30; data[i + 1] = 60; data[i + 2] = 200; }
+  }
+  return { data, width: w, height: h };
+}
+
+describe("เตรียมภาพ", () => {
+  it("resize / median คงขนาดและค่า", () => {
+    const img = logo();
+    const r = resizeRaw(img, 100, 60);
+    expect([r.width, r.height]).toEqual([100, 60]);
+    const m = median3(img);
+    expect(m.data.length).toBe(img.data.length);
+    expect(m.data[(60 * 200 + 50) * 4]).toBe(220);
+  });
+  it("prepareRaster ขยายรูปเล็ก ×2 · ย่อรูปใหญ่", () => {
+    expect(prepareRaster(logo(), { ...DEFAULT_PRESET.s, upscale: true }).scale).toBe(2);
+    expect(prepareRaster(logo(), { ...DEFAULT_PRESET.s, upscale: false }).scale).toBe(1);
+  });
+  it("quantize ได้ 3 สี + พื้นหลัง = ขาว", () => {
+    const img = logo();
+    const p = quantize(img, 3);
+    expect(p.colors).toHaveLength(3);
+    const bg = backgroundIndex(p, img.width, img.height);
+    expect(p.colors[bg].every((v) => v > 240)).toBe(true);
+  });
+});
+
+describe("traceRaster", () => {
+  it("สีเดียว: ได้ 1 ชั้นสีดำ มีเส้น 2 ชิ้น", async () => {
+    const r = await traceRaster(logo(), { ...DEFAULT_PRESET.s, threshold: 200 });
+    expect(r.layers).toHaveLength(1);
+    expect(r.layers[0].color).toBe("#000000");
+    expect(r.stats.paths).toBe(2);
+    expect(r.svg).toContain('viewBox="0 0 200 120"');
+  }, 30000);
+  it("หลายสี + ลบพื้น: 2 ชั้น (แดง/น้ำเงิน) พิกัดอยู่ในกรอบรูปต้นฉบับ", async () => {
+    const preset = TRACE_PRESETS.find((p) => p.key === "logo-color")!;
+    const r = await traceRaster(logo(), { ...preset.s, colors: 3 });
+    expect(r.layers).toHaveLength(2);
+    const cols = r.layers.map((l) => l.color);
+    expect(cols.some((c) => c.startsWith("#d") || c.startsWith("#e"))).toBe(true);
+    const nums = r.layers.flatMap((l) => (l.d.match(/-?\d+(\.\d+)?/g) ?? []).map(Number));
+    expect(Math.max(...nums)).toBeLessThanOrEqual(201);
+    const withBg = await traceRaster(logo(), { ...preset.s, colors: 3, dropBg: false });
+    expect(withBg.layers).toHaveLength(3);
+  }, 30000);
+  it("SVG + ชั้นรูปอ้างอิง + เตือนรูปเล็ก", async () => {
+    const r = await traceRaster(logo(), DEFAULT_PRESET.s);
+    const svg = buildTraceSvg(r, { title: "a<b", refDataUrl: "data:image/png;base64,AAA" });
+    expect(svg).toContain('id="ref-image"');
+    expect(svg).toContain("a&lt;b");
+    expect(svg).toMatch(/width="16.93mm"/);
+    const w = qualityWarnings(logo(), r, DEFAULT_PRESET.s);
+    expect(w.some((x) => x.text.includes("รูปเล็กมาก"))).toBe(true);
+  }, 30000);
+});

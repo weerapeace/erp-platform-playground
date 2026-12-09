@@ -1,7 +1,7 @@
 "use client";
 /**
  * VectorNav — เมนูซ้ายกลางของทุกหน้า Vector Editor (ของกลาง · แบบ RedesignLibrary 2026-12-09)
- *   คลังไฟล์ · ล่าสุดของฉัน · ปักหมุด · คลังฟอนต์ · สร้างฟอนต์เอง · ถังขยะ
+ *   คลังไฟล์ · ล่าสุดของฉัน · ปักหมุด · คลังฟอนต์ · สร้างฟอนต์เอง · แปลงรูปเป็นเส้น · ถังขยะ
  *   PC (≥768px) = แผงซ้ายสีขาว · มือถือ = แถบแท็บเลื่อนข้างด้านบน (ScrollTabs กลาง —
  *   ไม่ทำแถบล่างแบบ mock เพราะเปลือกระบบมีเมนูล่างของแอปอยู่แล้ว ชนกัน)
  *
@@ -18,7 +18,7 @@ import type { ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import { ScrollTabs } from "@/components/scroll-tabs";
 
-export type VectorNavKey = "library" | "recent" | "pinned" | "fonts" | "font-creator" | "trash";
+export type VectorNavKey = "library" | "recent" | "pinned" | "fonts" | "font-creator" | "trace" | "trash";
 
 export const VECTOR_NAV_ITEMS: { key: VectorNavKey; label: string; short: string; href: string; icon: string }[] = [
   { key: "library", label: "คลังไฟล์", short: "คลังไฟล์", href: "/design/vector", icon: "i:layout-grid" },
@@ -26,6 +26,7 @@ export const VECTOR_NAV_ITEMS: { key: VectorNavKey; label: string; short: string
   { key: "pinned", label: "ปักหมุด", short: "ปักหมุด", href: "/design/vector?view=pinned", icon: "i:pin" },
   { key: "fonts", label: "คลังฟอนต์", short: "ฟอนต์", href: "/design/vector/fonts", icon: "i:typography" },
   { key: "font-creator", label: "สร้างฟอนต์เอง", short: "สร้างฟอนต์", href: "/design/vector/font-creator", icon: "i:pencil" },
+  { key: "trace", label: "แปลงรูปเป็นเส้น", short: "แปลงรูป", href: "/design/vector/trace", icon: "i:scan" },
   { key: "trash", label: "ถังขยะ", short: "ถังขยะ", href: "/design/vector/trash", icon: "i:trash" },
 ];
 

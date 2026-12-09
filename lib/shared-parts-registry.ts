@@ -699,13 +699,13 @@ export const SHARED_PARTS: SharedPart[] = [
     note: "✂️ รอบ 5 (2026-12-06): เลือกไฟล์ต้นทางจากคลัง (AssetPicker splitSources · หลายไฟล์เป็นคิว · ค่าตั้งตามไปไฟล์ถัดไป) · ปุ่มแยกชิ้นในรายละเอียด/แถบล่าง · โหลด Drive ทีละ 4MB · ย่อขนาด px/ซม./% (lib/split-size ชั่วคราว รอรวมตัวคำนวณขนาดกลาง) · PNG Artwork ผูก source_asset_id + อัป Google Drive แบรนด์›ชิ้นจากไฟล์ออกแบบ›ชื่อไฟล์ (lib/split-pieces-server · ลองใหม่อัตโนมัติ) · ลบทั้งชุดย้อนได้ · 📄 .psd (2026-11-29 เจ้าของเลือกข้อ 1,2,3,5) = ตัวนี้เปิด components/psd-splitter เอง: เลือกเลเยอร์ · กลุ่มรวม/แยก · PNG ตัดขอบเข้าอัลบั้มย่อยชื่อไฟล์ · AssetPicker ส่ง onPlaceLayout = วางลงงานตามตำแหน่งเดิม + เลเยอร์ล่างเป็นพื้น (ตัวออกแบบการ์ด) · ตัวอ่าน ag-psd ใน public/vendor (MIT ~1MB) · ตรรกะ lib/psd-layers · เจ้าของเลือกจาก widget 2026-11-27 (ข้อเสนอ 1 ตั้งชื่ออัตโนมัติ · 2 ลบพื้นขาว · 3 มาจากไฟล์ไหน · 6 ลากรูปลงอัลบั้มย่อย) · ไฟล์ต้นฉบับ >4MB เก็บเป็นภาพรวมแผ่นแทน (Vercel รับ ≤4.5MB) · .eps แปลงด้วย Ghostscript wasm ใน public/vendor (AGPL · โหลดตอนใช้ ~16MB) เจ้าของสั่ง 2026-11-27",
   },
   {
-    key: "image-tracer", label: "แปลงรูปขาวดำเป็นเส้นเวกเตอร์ (vtracer ในเบราว์เซอร์)", code: "traceImage · lib/vector-editor/trace", category: "file",
+    key: "image-tracer", label: "แปลงรูปเป็นเส้นเวกเตอร์ (ขาวดำ/หลายสี · vtracer ในเบราว์เซอร์)", code: "traceImage · traceRaster (lib/vector-editor/trace-color) · lib/vector-editor/trace", category: "file",
     source: { path: "lib/vector-editor/trace", names: ["traceImage", "parsePathD", "normalizeWinding"] },
     what: "รูปพื้นขาวหมึกดำ → เส้นโค้ง (contours: M/L/Q/C) + SVG · ทำในเครื่องผู้ใช้ ไม่เสียค่าบริการ · มีตัวช่วย อ่าน path d (คำสั่งครบ) · กรอบ · ย่อ/ย้าย · กลับทิศขอบนอก/รู (เตรียมทำฟอนต์)",
-    when: "ต้องการเส้นจากรูปสแกน/รูป AI — สร้างฟอนต์เอง (/design/vector/font-creator) · ตัวแปลงรูปเป็นเส้นใน Vector Editor (แผน session 8)",
-    notWhen: "รูปสี/ภาพถ่ายหลายสี (ตัวนี้ทำขาวดำ) · แยกชิ้นจากไฟล์เวกเตอร์ที่เป็นเส้นอยู่แล้ว → vector-splitter",
+    when: "ต้องการเส้นจากรูปสแกน/รูป AI — สร้างฟอนต์เอง (/design/vector/font-creator) · หน้าแปลงรูปเป็นเส้น (/design/vector/trace · หลายสี/พรีเซ็ต/เตือนคุณภาพ = traceRaster)",
+    notWhen: "ภาพถ่ายจริง (ได้ผลไม่ดี) · แยกชิ้นจากไฟล์เวกเตอร์ที่เป็นเส้นอยู่แล้ว → vector-splitter · ลอกเส้นรอบชิ้นแพทเทิร์นกระดาษเป็นหน่วย ซม. → lib/pattern-trace (คนละงาน: ได้รูปทรงตัววาดแพทเทิร์น ไม่ใช่ SVG)",
     doc: "font-creator.md",
-    note: "vtracer 0.1.2 (MIT) อยู่ public/vendor/vectortracer-0.1.2 โหลดตอนใช้ (~200KB wasm) · เทสต์ตั้ง __VTRACER_URL__/__VTRACER_WASM__ · R-E 2026-12-09",
+    note: "vtracer 0.1.2 (MIT) อยู่ public/vendor/vectortracer-0.1.2 โหลดตอนใช้ (~200KB wasm) · เทสต์ตั้ง __VTRACER_URL__/__VTRACER_WASM__ · R-E 2026-12-09 · เซสชัน 8: lib/vector-editor/trace-color = เตรียมภาพไม่ใช้ AI (ย่อ/ขยาย/median/ลบพื้น) + หลายสี (k-means → ซ้อนชั้นไม่มีรอยแตก) + พรีเซ็ต + เตือนคุณภาพ · potrace ไม่ใช้ (GPL · เจ้าของเลือก vtracer)",
   },
   {
     key: "asset-recolor", label: "เปลี่ยนสีรูปในคลัง → สำเนาใหม่ (ทีละสีจากเวกเตอร์ / สีเดียวทั้งชิ้น)", code: "AssetRecolorModal · lib/svg-recolor · /api/assets/vector · lib/brand-swatches", category: "file",
