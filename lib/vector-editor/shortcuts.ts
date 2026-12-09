@@ -10,6 +10,9 @@ import { shortcutKey } from "@/lib/shortcut-key";
 
 export type EditorShortcutId =
   | "tool.select" | "tool.direct" | "tool.hand" | "tool.zoom" | "tool.measure"
+  | "tool.rect" | "tool.ellipse" | "tool.line"
+  | "edit.copy" | "edit.cut" | "edit.paste" | "edit.pasteInPlace" | "edit.duplicate" | "edit.delete"
+  | "obj.group" | "obj.ungroup" | "arrange.front" | "arrange.forward" | "arrange.backward" | "arrange.back"
   | "edit.undo" | "edit.redo" | "edit.selectAll" | "edit.deselect"
   | "obj.lock" | "obj.unlockAll" | "obj.hide" | "obj.showAll"
   | "view.fit" | "view.actual" | "view.zoomIn" | "view.zoomOut" | "view.fitSelection" | "view.pan"
@@ -33,11 +36,27 @@ export const EDITOR_SHORTCUTS: EditorShortcut[] = [
   { id: "tool.hand", label: "เลื่อนภาพ (มือ)", group: "tool", combos: [{ key: "h" }] },
   { id: "tool.zoom", label: "ซูม (คลิก = เข้า · Alt+คลิก = ออก · ลากกรอบ = ซูมตรงนั้น)", group: "tool", combos: [{ key: "z" }] },
   { id: "tool.measure", label: "วัดระยะ", group: "tool", combos: [{ key: "i" }] },
+  // เซสชัน 3a
+  { id: "tool.rect", label: "สี่เหลี่ยม (Shift = จัตุรัส · Alt = วาดจากกลาง)", group: "tool", combos: [{ key: "m" }] },
+  { id: "tool.ellipse", label: "วงรี (Shift = วงกลม)", group: "tool", combos: [{ key: "l" }] },
+  { id: "tool.line", label: "เส้นตรง (Shift = 45°)", group: "tool", combos: [{ key: "\\" }] },
   { id: "view.pan", label: "เลื่อนภาพชั่วคราว (กดค้างแล้วลาก)", group: "view", combos: [{ key: " " }], display: "Space", manual: true },
   { id: "edit.undo", label: "ย้อนกลับ", group: "edit", combos: [{ key: "z", ctrl: true }] },
   { id: "edit.redo", label: "ทำซ้ำ", group: "edit", combos: [{ key: "z", ctrl: true, shift: true }, { key: "y", ctrl: true }] },
   { id: "edit.selectAll", label: "เลือกทั้งหมด", group: "edit", combos: [{ key: "a", ctrl: true }] },
   { id: "edit.deselect", label: "เลิกเลือก / ออกจากโหมดแก้ในกลุ่ม", group: "edit", combos: [{ key: "escape" }, { key: "a", ctrl: true, shift: true }] },
+  { id: "edit.copy", label: "คัดลอกชิ้น (ในตัวแก้ไข)", group: "edit", combos: [{ key: "c", ctrl: true }] },
+  { id: "edit.cut", label: "ตัด", group: "edit", combos: [{ key: "x", ctrl: true }] },
+  { id: "edit.paste", label: "วาง (เลื่อนจากที่เดิม 5 มม.)", group: "edit", combos: [{ key: "v", ctrl: true }] },
+  { id: "edit.pasteInPlace", label: "วางที่ตำแหน่งเดิม", group: "edit", combos: [{ key: "v", ctrl: true, shift: true }] },
+  { id: "edit.duplicate", label: "ทำสำเนา (เลื่อน 5 มม.)", group: "edit", combos: [{ key: "d", ctrl: true }] },
+  { id: "edit.delete", label: "ลบชิ้นที่เลือก (ย้อนได้)", group: "edit", combos: [{ key: "delete" }, { key: "backspace" }], display: "Delete" },
+  { id: "obj.group", label: "จัดกลุ่ม", group: "edit", combos: [{ key: "g", ctrl: true }] },
+  { id: "obj.ungroup", label: "แยกกลุ่ม", group: "edit", combos: [{ key: "g", ctrl: true, shift: true }] },
+  { id: "arrange.front", label: "ไว้หน้าสุด", group: "edit", combos: [{ key: "]", ctrl: true, shift: true }, { key: "}", ctrl: true, shift: true }] },
+  { id: "arrange.forward", label: "เลื่อนขึ้น 1 ชั้น", group: "edit", combos: [{ key: "]", ctrl: true }] },
+  { id: "arrange.backward", label: "เลื่อนลง 1 ชั้น", group: "edit", combos: [{ key: "[", ctrl: true }] },
+  { id: "arrange.back", label: "ไว้หลังสุด", group: "edit", combos: [{ key: "[", ctrl: true, shift: true }, { key: "{", ctrl: true, shift: true }] },
   { id: "obj.lock", label: "ล็อกชิ้นที่เลือก", group: "edit", combos: [{ key: "2", ctrl: true }] },
   { id: "obj.unlockAll", label: "ปลดล็อกทั้งหมด", group: "edit", combos: [{ key: "2", ctrl: true, alt: true }] },
   { id: "obj.hide", label: "ซ่อนชิ้นที่เลือก", group: "edit", combos: [{ key: "3", ctrl: true }] },
@@ -50,7 +69,7 @@ export const EDITOR_SHORTCUTS: EditorShortcut[] = [
   { id: "help.shortcuts", label: "เปิดหน้ารวมปุ่มลัด", group: "view", combos: [{ key: "?" }, { key: "/", shift: true }], display: "?" },
 ];
 
-const KEY_TH: Record<string, string> = { escape: "Esc", " ": "Space", "=": "+" };
+const KEY_TH: Record<string, string> = { escape: "Esc", " ": "Space", "=": "+", delete: "Delete", backspace: "Backspace" };
 export function comboLabel(c: ShortcutCombo, mac = false): string {
   const parts: string[] = [];
   if (c.ctrl) parts.push(mac ? "⌘" : "Ctrl");

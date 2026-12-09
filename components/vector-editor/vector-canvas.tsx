@@ -14,10 +14,25 @@
  */
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef } from "react";
 import { wheelAction, isTypingTarget } from "@/lib/board-kit";
-import { boxEmpty, type Box } from "@/lib/vector-editor/geometry";
+import { apply, boxEmpty, inv, mul, type Box, type Mat } from "@/lib/vector-editor/geometry";
+import { rotateAt, scaleAt } from "@/lib/vector-editor/scene-edit";
 import { hitTest, marqueeHits, renderItems, type View, type VectorScene } from "@/lib/vector-editor/scene";
 
-export type CanvasTool = "select" | "direct" | "hand" | "zoom" | "measure";
+export type CanvasTool = "select" | "direct" | "hand" | "zoom" | "measure" | DrawShape;
+/** เครื่องมือวาดรูปทรง (เซสชัน 3a) */
+export type DrawShape = "rect" | "ellipse" | "line";
+const isDrawTool = (t: CanvasTool): t is DrawShape => t === "rect" || t === "ellipse" || t === "line";
+
+/** จุดเริ่ม/จุดปลายที่ลาก (px จอ) → กรอบ/เส้นจริงหลังกด Shift (จัตุรัส/วงกลม · เส้น 45°) และ Alt (วาดจากกลาง) */
+export function constrainDraw(shape: DrawShape, x: number, y: number, cx: number, cy: number, shift: boolean, alt: boolean): { a: { x: number; y: number }; b: { x: number; y: number } } {
+  let dx = cx - x, dy = cy - y;
+  if (shape === "line") {
+    if (shift) { const ang = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4); const len = Math.hypot(dx, dy); dx = Math.cos(ang) * len; dy = Math.sin(ang) * len; }
+    return alt ? { a: { x: x - dx, y: y - dy }, b: { x: x + dx, y: y + dy } } : { a: { x, y }, b: { x: x + dx, y: y + dy } };
+  }
+  if (shift) { const m = Math.max(Math.abs(dx), Math.abs(dy)); dx = Math.sign(dx || 1) * m; dy = Math.sign(dy || 1) * m; }
+  return alt ? { a: { x: x - dx, y: y - dy }, b: { x: x + dx, y: y + dy } } : { a: { x, y }, b: { x: x + dx, y: y + dy } };
+}
 export type WheelMode = "zoom" | "pan";
 export const ZOOM_MIN_PCT = 1;
 export const ZOOM_MAX_PCT = 6400;
@@ -66,6 +81,10 @@ type Props = {
   onLockedHit?: (vid: string) => void;
   onIsolate?: (vid: string | null) => void;
   onZoomChange?: (pct: number) => void;
+  /** วาดรูปทรงเสร็จ (หน่วยเอกสาร) — a/b = มุมตรงข้ามของกรอบ หรือปลายเส้น */
+  onDraw?: (shape: DrawShape, a: { x: number; y: number }, b: { x: number; y: number }) => void;
+  /** ลากจุดจับย่อ/ขยาย/หมุนเสร็จ — เมทริกซ์ในพิกัดเอกสาร (ไม่ส่ง = ไม่โชว์จุดจับให้ลาก) */
+  onTransformCommit?: (vids: string[], m: Mat, kind: "scale" | "rotate") => void;
   /** ชิ้นที่ลากอยู่/ขนาดที่ลาก — โชว์ข้างเมาส์ */
   className?: string;
 };
@@ -75,7 +94,46 @@ type Drag =
   | { kind: "move"; x: number; y: number; vids: string[]; started: boolean; dx: number; dy: number; shift: boolean }
   | { kind: "marquee"; x: number; y: number; cx: number; cy: number; add: boolean; zoom: boolean }
   | { kind: "measure"; x: number; y: number; cx: number; cy: number }
+  | { kind: "draw"; shape: DrawShape; x: number; y: number; cx: number; cy: number; shift: boolean; alt: boolean }
+  | { kind: "xf"; mode: "scale" | "rotate"; handle: Handle; x: number; y: number; vids: string[]; box: Box; started: boolean; m: Mat; info: string }
   | { kind: "pinch"; d: number; mx: number; my: number; s: number; tx: number; ty: number };
+
+type Handle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w" | "rot";
+const HANDLES: Handle[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
+/** ตำแหน่งจุดจับของกรอบ (จอ) · rot = ปุ่มหมุนเหนือขอบบน 22px */
+function handlePos(s: Box, h: Handle): [number, number] {
+  const cx = (s[0] + s[2]) / 2, cy = (s[1] + s[3]) / 2;
+  switch (h) {
+    case "nw": return [s[0], s[1]]; case "n": return [cx, s[1]]; case "ne": return [s[2], s[1]]; case "e": return [s[2], cy];
+    case "se": return [s[2], s[3]]; case "s": return [cx, s[3]]; case "sw": return [s[0], s[3]]; case "w": return [s[0], cy];
+    default: return [cx, s[1] - 22];
+  }
+}
+const HANDLE_CURSOR: Record<Handle, string> = { nw: "nwse-resize", se: "nwse-resize", ne: "nesw-resize", sw: "nesw-resize", n: "ns-resize", s: "ns-resize", e: "ew-resize", w: "ew-resize", rot: "grab" };
+
+/** เมทริกซ์ย่อขยาย/หมุนจากการลากจุดจับ (พิกัดเอกสาร) */
+export function handleMatrix(mode: "scale" | "rotate", h: Handle, box: Box, start: { x: number; y: number }, p: { x: number; y: number }, shift: boolean, alt: boolean): { m: Mat; sx: number; sy: number; deg: number } {
+  const cx = (box[0] + box[2]) / 2, cy = (box[1] + box[3]) / 2;
+  if (mode === "rotate") {
+    let th = Math.atan2(p.y - cy, p.x - cx) - Math.atan2(start.y - cy, start.x - cx);
+    if (shift) th = Math.round(th / (Math.PI / 12)) * (Math.PI / 12);
+    const deg = (-th * 180) / Math.PI;
+    return { m: rotateAt(deg, cx, cy), sx: 1, sy: 1, deg };
+  }
+  const hx = h.includes("e") ? box[2] : h.includes("w") ? box[0] : cx;
+  const hy = h.includes("s") ? box[3] : h.includes("n") ? box[1] : cy;
+  const ax = alt ? cx : h.includes("e") ? box[0] : h.includes("w") ? box[2] : cx;
+  const ay = alt ? cy : h.includes("s") ? box[1] : h.includes("n") ? box[3] : cy;
+  let sx = h.includes("e") || h.includes("w") ? (p.x - ax) / (hx - ax || 1e-9) : 1;
+  let sy = h.includes("n") || h.includes("s") ? (p.y - ay) / (hy - ay || 1e-9) : 1;
+  if (shift) {
+    if (h.length === 2) { const k = Math.abs(sx) > Math.abs(sy) ? sx : sy; sx = sy = k; }
+    else if (sx !== 1) sy = Math.abs(sx); else sx = Math.abs(sy);
+  }
+  if (Math.abs(sx) < 1e-4) sx = 1e-4 * Math.sign(sx || 1);
+  if (Math.abs(sy) < 1e-4) sy = 1e-4 * Math.sign(sy || 1);
+  return { m: scaleAt(sx, sy, ax, ay), sx, sy, deg: 0 };
+}
 
 export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p, ref) {
   const wrap = useRef<HTMLDivElement>(null);
@@ -116,7 +174,7 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     const tx = v.tx - r.tx * k, ty = v.ty - r.ty * k;
     cv.style.transform = k === 1 && tx === 0 && ty === 0 ? "" : `translate(${tx}px, ${ty}px) scale(${k})`;
     const dv = dragView.current, dc = dragCv.current;
-    if (dv && dc && drag.current?.kind !== "move") {
+    if (dv && dc && drag.current?.kind !== "move" && drag.current?.kind !== "xf") {
       const k2 = v.s / dv.s;
       dc.style.transform = `translate(${v.tx - dv.tx * k2}px, ${v.ty - dv.ty * k2}px) scale(${k2})`;
     }
@@ -297,12 +355,29 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
       let b = sc.boxOfMany(sel);
       if (!boxEmpty(b)) {
         if (moving) b = [b[0] + moving.dx, b[1] + moving.dy, b[2] + moving.dx, b[3] + moving.dy];
+        const xfd = d?.kind === "xf" && d.started ? d : null;
+        if (xfd) {
+          // กรอบที่ย่อ/หมุนแล้ว (4 มุมผ่านเมทริกซ์)
+          const q = [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]].map(([x, y]) => apply(xfd.m, x, y)).map(([x, y]) => [x * v.s + v.tx, y * v.s + v.ty]);
+          ctx.strokeStyle = SEL; ctx.lineWidth = 1.5; ctx.setLineDash([]);
+          ctx.beginPath(); q.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath(); ctx.stroke();
+          pill(ctx, xfd.info, (q[2][0] + q[3][0]) / 2, Math.max(...q.map((p) => p[1])) + 10);
+          return;
+        }
         const s = toS(b);
         ctx.strokeStyle = SEL; ctx.lineWidth = 1.5; ctx.setLineDash([]);
         ctx.strokeRect(s[0], s[1], s[2] - s[0], s[3] - s[1]);
         if (sel.length > 1) for (const vid of sel) { const bb = sc.boxOf(vid); if (boxEmpty(bb)) continue; const q = toS(moving ? [bb[0] + moving.dx, bb[1] + moving.dy, bb[2] + moving.dx, bb[3] + moving.dy] : bb); ctx.globalAlpha = 0.45; ctx.lineWidth = 1; ctx.strokeRect(q[0] + 0.5, q[1] + 0.5, q[2] - q[0], q[3] - q[1]); ctx.globalAlpha = 1; }
         ctx.fillStyle = "#fff";
-        for (const [x, y] of [[s[0], s[1]], [s[2], s[1]], [s[0], s[3]], [s[2], s[3]]]) { ctx.fillRect(x - 3.5, y - 3.5, 7, 7); ctx.lineWidth = 1.5; ctx.strokeRect(x - 3.5, y - 3.5, 7, 7); }
+        const canXf = !!props.current.onTransformCommit && !moving && (props.current.tool === "select" || props.current.tool === "direct");
+        const hs = canXf ? HANDLES : (["nw", "ne", "sw", "se"] as Handle[]);
+        const hsz = props.current.phone ? 10 : 7;
+        for (const h of hs) { const [x, y] = handlePos(s, h); ctx.fillRect(x - hsz / 2, y - hsz / 2, hsz, hsz); ctx.lineWidth = 1.5; ctx.strokeRect(x - hsz / 2, y - hsz / 2, hsz, hsz); }
+        if (canXf) {
+          const [rx, ry] = handlePos(s, "rot");
+          ctx.beginPath(); ctx.moveTo((s[0] + s[2]) / 2, s[1]); ctx.lineTo(rx, ry + 5); ctx.lineWidth = 1; ctx.stroke();
+          ctx.beginPath(); ctx.arc(rx, ry, props.current.phone ? 7 : 5, 0, Math.PI * 2); ctx.fill(); ctx.lineWidth = 1.5; ctx.stroke();
+        }
         // ป้ายขนาด มม. (ลากอยู่ = ระยะที่ขยับ)
         const mm = sc.mmPerUnit;
         const label = moving
@@ -318,6 +393,17 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
       ctx.strokeStyle = SEL; ctx.lineWidth = 1; ctx.setLineDash([4, 3]);
       ctx.strokeRect(x + 0.5, y + 0.5, w, h);
       ctx.setLineDash([]);
+    }
+    if (d?.kind === "draw") {
+      const { a, b } = constrainDraw(d.shape, d.x, d.y, d.cx, d.cy, d.shift, d.alt);
+      ctx.strokeStyle = SEL; ctx.lineWidth = 1.5; ctx.setLineDash([]);
+      ctx.beginPath();
+      if (d.shape === "line") { ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); }
+      else if (d.shape === "rect") ctx.rect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+      else ctx.ellipse((a.x + b.x) / 2, (a.y + b.y) / 2, Math.abs(b.x - a.x) / 2, Math.abs(b.y - a.y) / 2, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      const mm = sc.mmPerUnit / v.s;
+      pill(ctx, d.shape === "line" ? `${fmtMm(Math.hypot(b.x - a.x, b.y - a.y) * mm)} มม.` : `${fmtMm(Math.abs(b.x - a.x) * mm)} × ${fmtMm(Math.abs(b.y - a.y) * mm)} มม.`, (a.x + b.x) / 2, Math.max(a.y, b.y) + 12);
     }
     if (d?.kind === "measure") {
       ctx.strokeStyle = "#D68A00"; ctx.lineWidth = 1.5; ctx.setLineDash([]);
@@ -371,6 +457,21 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     requestUi();
   }, [fullRender, requestUi]);
 
+  const endXf = useCallback((commit: boolean) => {
+    const d = drag.current;
+    drag.current = null;
+    exclude.current = null;
+    if (d?.kind === "xf" && d.started) {
+      if (commit) {
+        dragView.current = { ...view.current };
+        props.current.onTransformCommit?.(d.vids, d.m, d.mode);
+      }
+      if (!commit) { const dc = dragCv.current; if (dc) dc.style.transform = ""; }
+      fullRender(true);
+    }
+    requestUi();
+  }, [fullRender, requestUi]);
+
   useImperativeHandle(ref, () => ({
     fit,
     actual: () => { const { w, h } = size.current; zoomAt((s100()) / view.current.s, w / 2, h / 2); },
@@ -396,7 +497,7 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
         if (!space.current) { space.current = true; setCursor(); }
         if ((e.target as HTMLElement)?.tagName !== "BUTTON") e.preventDefault();
       }
-      if (e.key === "Escape" && drag.current) { e.stopPropagation(); if (drag.current.kind === "move") endMove(false); else { drag.current = null; requestUi(); } }
+      if (e.key === "Escape" && drag.current) { e.stopPropagation(); if (drag.current.kind === "move") endMove(false); else if (drag.current.kind === "xf") endXf(false); else { drag.current = null; requestUi(); } }
     };
     const up = (e: KeyboardEvent) => { if (e.code === "Space") { space.current = false; setCursor(); } };
     const blur = () => { space.current = false; setCursor(); };
@@ -404,7 +505,21 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     window.addEventListener("keyup", up);
     window.addEventListener("blur", blur);
     return () => { window.removeEventListener("keydown", down, true); window.removeEventListener("keyup", up); window.removeEventListener("blur", blur); };
-  }, [endMove, requestUi]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [endMove, endXf, requestUi]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** จุดจับใต้เมาส์ (จอ) */
+  const handleAt = (x: number, y: number): Handle | null => {
+    const sc = props.current.scene, sel = props.current.selection;
+    if (!sc || !sel.length || !props.current.onTransformCommit) return null;
+    const t = props.current.tool;
+    if (t !== "select" && t !== "direct") return null;
+    const b = sc.boxOfMany(sel);
+    if (boxEmpty(b)) return null;
+    const v = view.current, sb: Box = [b[0] * v.s + v.tx, b[1] * v.s + v.ty, b[2] * v.s + v.tx, b[3] * v.s + v.ty];
+    const tol = props.current.phone ? 14 : 6;
+    for (const h of ["rot", ...HANDLES] as Handle[]) { const [hx, hy] = handlePos(sb, h); if (Math.abs(x - hx) <= tol && Math.abs(y - hy) <= tol) return h; }
+    return null;
+  };
 
   function setCursor(over?: "item" | null) {
     const el = wrap.current;
@@ -413,7 +528,7 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     el.style.cursor = drag.current?.kind === "pan" ? "grabbing"
       : space.current || t === "hand" ? "grab"
       : t === "zoom" ? "zoom-in"
-      : t === "measure" ? "crosshair"
+      : t === "measure" || isDrawTool(t) ? "crosshair"
       : over === "item" ? "move" : "default";
   }
   useEffect(() => { setCursor(); }, [p.tool]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -464,6 +579,7 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     pointers.current.set(e.pointerId, { ...pt, type: e.pointerType });
     if (pointers.current.size === 2) {
       if (drag.current?.kind === "move") endMove(false);
+      if (drag.current?.kind === "xf") endXf(false);
       const [a, b] = [...pointers.current.values()];
       drag.current = { kind: "pinch", d: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, ...view.current };
       requestUi();
@@ -477,6 +593,13 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     if (e.button !== 0) return;
     if (tool === "zoom") { drag.current = { kind: "marquee", x: pt.x, y: pt.y, cx: pt.x, cy: pt.y, add: false, zoom: true }; return; }
     if (tool === "measure") { drag.current = { kind: "measure", x: pt.x, y: pt.y, cx: pt.x, cy: pt.y }; return; }
+    if (isDrawTool(tool)) { drag.current = { kind: "draw", shape: tool, x: pt.x, y: pt.y, cx: pt.x, cy: pt.y, shift: e.shiftKey, alt: e.altKey }; return; }
+    // จุดจับย่อขยาย/หมุน
+    const hh = space.current ? null : handleAt(pt.x, pt.y);
+    if (hh) {
+      const sel0 = props.current.selection.filter((v) => !sc.node(v)?.effLocked);
+      if (sel0.length) { drag.current = { kind: "xf", mode: hh === "rot" ? "rotate" : "scale", handle: hh, x: pt.x, y: pt.y, vids: sel0, box: sc.boxOfMany(sel0), started: false, m: [1, 0, 0, 1, 0, 0], info: "" }; return; }
+    }
     // เลือก
     const sel = props.current.selection;
     const idx = hitAt(pt.x, pt.y, e.altKey ? { skip: new Set(sel.flatMap((v) => leafVidsOf(sc, v))) } : {});
@@ -508,6 +631,8 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
           hoverRaf.current = 0;
           const sc = props.current.scene;
           if (!sc) return;
+          const hh = handleAt(pt.x, pt.y);
+          if (hh) { if (wrap.current) wrap.current.style.cursor = HANDLE_CURSOR[hh]; return; }
           const i = hitAt(pt.x, pt.y);
           const t = i >= 0 ? sc.pickTarget(sc.items[i].vid, mode(), props.current.isolate) : null;
           setCursor(t ? "item" : null);
@@ -528,6 +653,21 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     }
     if (d.kind === "pan") { setView({ ...view.current, tx: d.tx + pt.x - d.x, ty: d.ty + pt.y - d.y }); return; }
     if (d.kind === "marquee" || d.kind === "measure") { d.cx = pt.x; d.cy = pt.y; requestUi(); return; }
+    if (d.kind === "xf") {
+      if (!d.started) { if (Math.hypot(pt.x - d.x, pt.y - d.y) < 3) return; d.started = true; beginMoveSnapshot(d.vids); }
+      const v = view.current, doc = (x: number, y: number) => ({ x: (x - v.tx) / v.s, y: (y - v.ty) / v.s });
+      const r = handleMatrix(d.mode, d.handle, d.box, doc(d.x, d.y), doc(pt.x, pt.y), e.shiftKey, e.altKey);
+      d.m = r.m;
+      const mm = props.current.scene?.mmPerUnit ?? 1;
+      d.info = d.mode === "rotate" ? `หมุน ${Math.round(r.deg * 10) / 10}°` : `${fmtMm(Math.abs((d.box[2] - d.box[0]) * r.sx) * mm)} × ${fmtMm(Math.abs((d.box[3] - d.box[1]) * r.sy) * mm)} มม.`;
+      const V: Mat = [v.s, 0, 0, v.s, v.tx, v.ty];
+      const sm = mul(mul(V, r.m), inv(V));
+      const dc = dragCv.current;
+      if (dc) dc.style.transform = `matrix(${sm.join(",")})`;
+      requestUi();
+      return;
+    }
+    if (d.kind === "draw") { d.cx = pt.x; d.cy = pt.y; d.shift = e.shiftKey; d.alt = e.altKey; requestUi(); return; }
     if (d.kind === "move") {
       let dxp = pt.x - d.x, dyp = pt.y - d.y;
       if (!d.started) {
@@ -566,7 +706,16 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
       else drag.current = null;
       return;
     }
+    if (d.kind === "xf") { if (d.started) endXf(true); else { drag.current = null; requestUi(); } return; }
     if (d.kind === "measure") { drag.current = null; requestUi(); return; }
+    if (d.kind === "draw") {
+      drag.current = null; requestUi();
+      const { a, b } = constrainDraw(d.shape, d.x, d.y, d.cx, d.cy, d.shift, d.alt);
+      if (Math.hypot(b.x - a.x, b.y - a.y) < 4) return;
+      const v = view.current, doc = (q: { x: number; y: number }) => ({ x: (q.x - v.tx) / v.s, y: (q.y - v.ty) / v.s });
+      props.current.onDraw?.(d.shape, doc(a), doc(b));
+      return;
+    }
     if (d.kind === "marquee") {
       drag.current = null;
       const w = Math.abs(d.cx - d.x), h = Math.abs(d.cy - d.y);

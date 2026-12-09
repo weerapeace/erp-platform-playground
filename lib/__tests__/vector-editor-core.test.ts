@@ -153,7 +153,7 @@ describe("vector editor registry", () => {
     expect(new Set(EDITOR_TOOLS.map((t) => t.id)).size).toBe(EDITOR_TOOLS.length);
   });
   it("เครื่องมือที่เปิดใช้ = ตัวที่ผ้าใบรู้จัก", () => {
-    expect(EDITOR_TOOLS.filter((t) => t.enabled && !t.href).map((t) => t.id).sort()).toEqual(["direct", "hand", "measure", "select", "zoom"]);
+    expect(EDITOR_TOOLS.filter((t) => t.enabled && !t.href).map((t) => t.id).sort()).toEqual(["align", "clone", "direct", "ellipse", "group", "hand", "line", "measure", "rect", "rotate", "scale", "select", "zoom"]);
     // เครื่องมือแบบลิงก์ (เปิดหน้าอื่น ไม่ใช่เครื่องมือบนผ้าใบ)
     expect(EDITOR_TOOLS.filter((t) => t.enabled && t.href).map((t) => t.id)).toEqual(["trace"]);
   });
@@ -161,5 +161,51 @@ describe("vector editor registry", () => {
     expect(new Set(EDITOR_PANELS.map((p) => p.id)).size).toBe(EDITOR_PANELS.length);
     expect(new Set(PROP_SECTIONS.map((p) => p.id)).size).toBe(PROP_SECTIONS.length);
     for (const p of EDITOR_PANELS) if (!p.enabled) expect(p.defaultShown).toBe(false);
+  });
+});
+
+// ── เซสชัน 3a: คณิตจัดชิด/กระจาย/หมุน/ย่อ (lib/vector-editor/scene-edit) ──
+import { alignOffsets, distributeOffsets, rotateAt, rotationOf, scaleAt } from "@/lib/vector-editor/scene-edit";
+import { constrainDraw } from "@/components/vector-editor/vector-canvas";
+describe("vector editor 3a math", () => {
+  it("จัดชิดซ้าย/กลาง/ล่าง", () => {
+    const boxes: [number, number, number, number][] = [[10, 0, 20, 10], [30, 5, 50, 25]];
+    expect(alignOffsets(boxes, "left", [10, 0, 50, 25])).toEqual([[0, 0], [-20, 0]]);
+    expect(alignOffsets(boxes, "hcenter", [0, 0, 100, 100])).toEqual([[35, 0], [10, 0]]);
+    expect(alignOffsets(boxes, "bottom", [0, 0, 100, 100])).toEqual([[0, 90], [0, 75]]);
+  });
+  it("กระจายระยะห่างเท่ากัน · ตัวริมอยู่ที่เดิม", () => {
+    const off = distributeOffsets([[0, 0, 10, 10], [12, 0, 22, 10], [50, 0, 60, 10]], "h");
+    expect(off[0]).toEqual([0, 0]); expect(off[2]).toEqual([0, 0]);
+    expect(off[1][0]).toBeCloseTo(25 - 12);
+    expect(distributeOffsets([[0, 0, 10, 10], [40, 0, 50, 10]], "h", 5)[1]).toEqual([-25, 0]);
+  });
+  it("หมุนรอบจุด 90° แล้วอ่านมุมกลับได้ · ย่อรอบจุด", () => {
+    const m = rotateAt(90, 10, 10);
+    expect(rotationOf(m)).toBeCloseTo(90);
+    expect(apply(m, 20, 10)[0]).toBeCloseTo(10); expect(apply(m, 20, 10)[1]).toBeCloseTo(0);
+    expect(apply(scaleAt(2, 2, 5, 5), 10, 10)).toEqual([15, 15]);
+  });
+  it("วาดรูปทรง: Shift = จัตุรัส / เส้น 45° · Alt = จากกลาง", () => {
+    expect(constrainDraw("rect", 0, 0, 30, 10, true, false).b).toEqual({ x: 30, y: 30 });
+    expect(constrainDraw("rect", 10, 10, 20, 15, false, true).a).toEqual({ x: 0, y: 5 });
+    const l = constrainDraw("line", 0, 0, 10, 9, true, false).b;
+    expect(l.x).toBeCloseTo(l.y);
+  });
+});
+import { handleMatrix } from "@/components/vector-editor/vector-canvas";
+describe("vector editor 3a handles", () => {
+  it("ลากมุมขวาล่าง = ขยายจากมุมซ้ายบน · Shift คงสัดส่วน", () => {
+    const r = handleMatrix("scale", "se", [0, 0, 10, 10], { x: 10, y: 10 }, { x: 20, y: 15 }, false, false);
+    expect(r.sx).toBeCloseTo(2); expect(r.sy).toBeCloseTo(1.5);
+    expect(apply(r.m, 0, 0)).toEqual([0, 0]);
+    const k = handleMatrix("scale", "se", [0, 0, 10, 10], { x: 10, y: 10 }, { x: 20, y: 15 }, true, false);
+    expect(k.sx).toBeCloseTo(k.sy);
+  });
+  it("ลากปุ่มหมุน 90° · Shift ปัดทีละ 15°", () => {
+    const r = handleMatrix("rotate", "rot", [0, 0, 10, 10], { x: 5, y: -5 }, { x: 15, y: 5 }, false, false);
+    expect(Math.abs(r.deg)).toBeCloseTo(90);
+    const s = handleMatrix("rotate", "rot", [0, 0, 10, 10], { x: 5, y: -5 }, { x: 6, y: -5 }, true, false);
+    expect(Math.abs(Math.round(s.deg) % 15)).toBe(0);
   });
 });

@@ -6,7 +6,10 @@
  *   เซสชันถัดไป: สลับ enabled ในทะเบียน แล้วเติมเนื้อหาในหมวดนั้นที่ไฟล์นี้ (ช่องพิมพ์มม. ใช้ MoneyInput/ช่องตัวเลขกลาง + CommandHistory)
  * ใช้ที่: app/design/vector/[id]/editor-view.tsx (แผงคุณสมบัติ PC · แท็บข้อมูลบนมือถือ)
  */
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { StepInput } from "@/components/step-input";
+import { docMatrixOf, rotationOf, type AlignMode } from "@/lib/vector-editor/scene-edit";
+import type { useEditActions } from "./use-edit-actions";
 import { Icon } from "@/components/icon";
 import { boxEmpty, type Box } from "@/lib/vector-editor/geometry";
 import { PROP_SECTIONS, soonLabel, type PropSectionId } from "@/lib/vector-editor/registry";
@@ -14,12 +17,36 @@ import type { SceneItem, SceneNode, VectorScene } from "@/lib/vector-editor/scen
 import { NODE_TYPE_TH, SpotChip } from "./structure-tree";
 import { fmtMm } from "./vector-canvas";
 
-type Props = { scene: VectorScene | null; selection: string[]; missingFonts: Set<string> };
+type Edit = ReturnType<typeof useEditActions>;
+type Props = { scene: VectorScene | null; selection: string[]; missingFonts: Set<string>; rev?: number; edit?: Edit | null };
+
+/** ปุ่ม R / S บนแถบเครื่องมือ → โฟกัสช่องหมุน / ช่องกว้าง ในแผงนี้ */
+export const focusPropField = (field: "rotate" | "w") => window.dispatchEvent(new CustomEvent("ve-focus-field", { detail: field }));
 
 const colorOf = (p: SceneItem["fill"]) => (p && p.kind === "color" ? p.v : p ? "ไล่สี" : null);
 
-export function PropSections({ scene, selection, missingFonts }: Props) {
+export function PropSections({ scene, selection, missingFonts, edit }: Props) {
   const [open, setOpen] = useState<Record<string, boolean>>(() => Object.fromEntries(PROP_SECTIONS.map((s) => [s.id, s.enabled])));
+  const [lock, setLock] = useState(true);
+  const [toPage, setToPage] = useState(false);
+  const [arr, setArr] = useState({ n: 3, dx: 20, dy: 0 });
+  const selKey = selection.join(",");
+  // ช่องหมุน/ย่อ: เก็บค่าที่พิมพ์ล่าสุด แล้วหมุน/ย่อเพิ่มเท่าส่วนต่าง (เลือกชิ้นใหม่ = รีเซ็ต)
+  const [rot, setRot] = useState(0);
+  const [pct, setPct] = useState(100);
+  useEffect(() => {
+    const m = scene && selection.length === 1 ? docMatrixOf(scene, selection[0]) : null;
+    setRot(m ? Math.round(rotationOf(m) * 100) / 100 : 0); setPct(100);
+  }, [selKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const h = (e: Event) => {
+      const f = (e as CustomEvent<string>).detail;
+      setOpen((o) => ({ ...o, transform: true }));
+      requestAnimationFrame(() => (document.querySelector(`[data-ve-field="${f}"] input`) as HTMLInputElement | null)?.focus());
+    };
+    window.addEventListener("ve-focus-field", h);
+    return () => window.removeEventListener("ve-focus-field", h);
+  }, []);
   if (!scene) return <p className="px-3 py-1 text-[12px] text-[#8A8984]">รอเปิดไฟล์…</p>;
   const box: Box | null = selection.length ? scene.boxOfMany(selection) : null;
   const hasSel = !!box && !boxEmpty(box);
@@ -48,15 +75,85 @@ export function PropSections({ scene, selection, missingFonts }: Props) {
           <span className="min-w-0 flex-1 truncate font-medium text-[#1C1C1B]">{node ? node.name : `เลือก ${selection.length.toLocaleString()} ชิ้น`}</span>
           {node && <span className="shrink-0 text-[#8A8984]">{NODE_TYPE_TH[node.type]}</span>}
         </div>
-        <div className="grid grid-cols-2 gap-1.5">
-          {([["X", (box![0] - scene.page[0]) * mm], ["Y", (box![1] - scene.page[1]) * mm], ["W", (box![2] - box![0]) * mm], ["H", (box![3] - box![1]) * mm]] as const).map(([k, v]) => (
-            <Field key={k} k={k} v={fmtMm(v)} unit="มม." />
-          ))}
-          <Field k="↻" v="—" unit="องศา" soon="3a" />
-        </div>
+        {edit ? (
+          <div className="grid grid-cols-2 gap-1.5">
+            {([["x", "X", (box![0] - scene.page[0]) * mm], ["y", "Y", (box![1] - scene.page[1]) * mm], ["w", "กว้าง", (box![2] - box![0]) * mm], ["h", "สูง", (box![3] - box![1]) * mm]] as const).map(([f, k, v]) => (
+              <label key={f} className="flex items-center gap-1" data-ve-field={f}>
+                <span className="w-7 shrink-0 text-[11px] text-[#8A8984]">{k}</span>
+                <StepInput value={Math.round(v * 100) / 100} step={1} unit="มม." className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel={`${k} มม.`}
+                  onChange={(n) => n != null && edit.setBoxMm(f, n, lock, `box:${f}:${selKey}`)} />
+              </label>
+            ))}
+            <label className="flex items-center gap-1" data-ve-field="rotate">
+              <span className="w-7 shrink-0 text-[11px] text-[#8A8984]">หมุน</span>
+              <StepInput value={rot} step={1} unit="°" className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="หมุน องศา"
+                onChange={(n) => { if (n == null) return; edit.rotate(n - rot, `rot:${selKey}`); setRot(n); }} />
+            </label>
+            <label className="flex items-center gap-1" data-ve-field="pct">
+              <span className="w-7 shrink-0 text-[11px] text-[#8A8984]">ขนาด</span>
+              <StepInput value={pct} step={5} min={1} unit="%" className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="ย่อขยาย เปอร์เซ็นต์"
+                onChange={(n) => { if (n == null || n <= 0) return; edit.scalePct((n / pct) * 100, (n / pct) * 100, `pct:${selKey}`); setPct(n); }} />
+            </label>
+            <div className="col-span-2 flex flex-wrap items-center gap-1 pt-0.5">
+              <Chip on={lock} onClick={() => setLock((l) => !l)} icon={lock ? "lock" : "lock-open"} label="คงสัดส่วน" />
+              <Act icon="rotate-2" label="↺ 90°" onClick={() => edit.rotate(90)} />
+              <Act icon="rotate-clockwise-2" label="↻ 90°" onClick={() => edit.rotate(-90)} />
+              <Act icon="flip-vertical" label="พลิกซ้าย-ขวา" onClick={() => edit.flip("h")} />
+              <Act icon="flip-horizontal" label="พลิกบน-ล่าง" onClick={() => edit.flip("v")} />
+            </div>
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-1.5">
+            {([["X", (box![0] - scene.page[0]) * mm], ["Y", (box![1] - scene.page[1]) * mm], ["W", (box![2] - box![0]) * mm], ["H", (box![3] - box![1]) * mm]] as const).map(([k, v]) => (
+              <Field key={k} k={k} v={fmtMm(v)} unit="มม." />
+            ))}
+          </div>
+        )}
       </>
     ),
-    align: null,
+    align: !edit ? <p className="text-[#8A8984]">ต้องมีสิทธิ์แก้ไฟล์</p> : !hasSel ? <Empty /> : (
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center gap-1">
+          {(([["left", "layout-align-left", "ชิดซ้าย"], ["hcenter", "layout-align-center", "กึ่งกลางแนวนอน"], ["right", "layout-align-right", "ชิดขวา"], ["top", "layout-align-top", "ชิดบน"], ["vcenter", "layout-align-middle", "กึ่งกลางแนวตั้ง"], ["bottom", "layout-align-bottom", "ชิดล่าง"]]) as [AlignMode, string, string][]).map(([m, ic, t]) => (
+            <IconBtn key={m} icon={ic} title={t} onClick={() => edit.align(m, toPage)} />
+          ))}
+          <span className="mx-0.5 h-5 w-px bg-[#E6E5E1]" />
+          <IconBtn icon="layout-distribute-vertical" title="กระจายระยะห่างแนวนอนให้เท่ากัน (3 ชิ้นขึ้นไป)" onClick={() => edit.distribute("h")} />
+          <IconBtn icon="layout-distribute-horizontal" title="กระจายระยะห่างแนวตั้งให้เท่ากัน (3 ชิ้นขึ้นไป)" onClick={() => edit.distribute("v")} />
+        </div>
+        <Chip on={toPage || selection.length === 1} onClick={() => setToPage((t) => !t)} icon="file" label={selection.length === 1 ? "ชิดกับหน้า (ชิ้นเดียว)" : "ชิดกับหน้า แทนชิดกันเอง"} />
+        <div className="flex flex-wrap items-center gap-1">
+          <Act icon="stack-front" label="หน้าสุด" onClick={() => edit.arrange("front")} />
+          <Act icon="arrow-up" label="ขึ้น 1" onClick={() => edit.arrange("forward")} />
+          <Act icon="arrow-down" label="ลง 1" onClick={() => edit.arrange("backward")} />
+          <Act icon="stack-back" label="หลังสุด" onClick={() => edit.arrange("back")} />
+        </div>
+        <div className="flex flex-wrap items-center gap-1">
+          <Act icon="folders" label="จัดกลุ่ม" onClick={edit.group} />
+          <Act icon="folder-off" label="แยกกลุ่ม" onClick={edit.ungroup} />
+          <Act icon="copy" label="ทำสำเนา" onClick={() => edit.duplicate()} />
+          <Act icon="trash" label="ลบ" onClick={() => edit.remove()} />
+        </div>
+        <div className="rounded-md border border-[#EEEDE9] p-2">
+          <div className="mb-1.5 text-[11px] font-medium text-[#6B6B66]">ทำซ้ำเป็นแถว (Array)</div>
+          <div className="grid grid-cols-3 gap-1">
+            <StepInput value={arr.n} step={1} min={1} max={500} integer unit="ชุด" className="h-7 text-[12px]" ariaLabel="จำนวนชุด" onChange={(n) => setArr((a) => ({ ...a, n: n ?? 1 }))} />
+            <StepInput value={arr.dx} step={1} unit="→มม." className="h-7 text-[12px]" ariaLabel="ระยะแนวนอน มม." onChange={(n) => setArr((a) => ({ ...a, dx: n ?? 0 }))} />
+            <StepInput value={arr.dy} step={1} unit="↓มม." className="h-7 text-[12px]" ariaLabel="ระยะแนวตั้ง มม." onChange={(n) => setArr((a) => ({ ...a, dy: n ?? 0 }))} />
+          </div>
+          <button type="button" onClick={() => edit.duplicate(arr.dx, arr.dy, arr.n)} className="mt-1.5 h-7 w-full rounded-md bg-[#1C1C1B] text-[12px] font-medium text-white hover:bg-black">ทำซ้ำ {arr.n} ชุด</button>
+        </div>
+        {selection.length === 1 && (
+          <div className="flex flex-wrap items-center gap-1">
+            <span className="text-[11px] text-[#8A8984]">เลือกชิ้นที่เหมือนกัน:</span>
+            <Act label="สีพื้น" onClick={() => edit.selectSame("fill")} />
+            <Act label="สีเส้น" onClick={() => edit.selectSame("stroke")} />
+            <Act label="ความหนาเส้น" onClick={() => edit.selectSame("strokeWidth")} />
+            <Act label="ขนาด" onClick={() => edit.selectSame("size")} />
+          </div>
+        )}
+      </div>
+    ),
     appearance: !node ? (hasSel ? <p className="text-[#8A8984]">เลือกชิ้นเดียวเพื่อดูสี</p> : <Empty />) : (() => {
       const it = node.end > node.start ? scene.items[node.start] : null;
       const fill = it ? colorOf(it.fill) : null, stroke = it ? colorOf(it.stroke) : null;
@@ -110,6 +207,15 @@ export function PropSections({ scene, selection, missingFonts }: Props) {
   );
 }
 
+function IconBtn({ icon, title, onClick }: { icon: string; title: string; onClick: () => void }) {
+  return <button type="button" onClick={onClick} title={title} aria-label={title} className="flex h-7 w-7 items-center justify-center rounded-md border border-[#E6E5E1] text-[15px] text-[#4A4A46] hover:bg-[#F6F6F4]"><Icon name={icon} /></button>;
+}
+function Act({ icon, label, onClick }: { icon?: string; label: string; onClick: () => void }) {
+  return <button type="button" onClick={onClick} className="inline-flex h-7 items-center gap-1 rounded-md border border-[#E6E5E1] px-2 text-[11px] text-[#4A4A46] hover:bg-[#F6F6F4]">{icon && <Icon name={icon} />}{label}</button>;
+}
+function Chip({ on, onClick, icon, label }: { on: boolean; onClick: () => void; icon: string; label: string }) {
+  return <button type="button" onClick={onClick} aria-pressed={on} className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] ${on ? "border-[#1C1C1B] bg-[#1C1C1B] text-white" : "border-[#E6E5E1] text-[#4A4A46] hover:bg-[#F6F6F4]"}`}><Icon name={icon} />{label}</button>;
+}
 function Empty() { return <p className="text-[#8A8984]">คลิกชิ้นบนผ้าใบหรือในแผงเลเยอร์เพื่อดูค่า</p>; }
 function Field({ k, v, unit, soon }: { k: string; v: string; unit: string; soon?: string }) {
   return (

@@ -41,7 +41,9 @@ import { useVectorOpen } from "@/components/vector-editor/use-vector-open";
 import { StructureTree } from "@/components/vector-editor/structure-tree";
 import { VectorCanvas, fmtMm, type CanvasApi, type CanvasTool, type WheelMode } from "@/components/vector-editor/vector-canvas";
 import { ToolRail } from "@/components/vector-editor/tool-rail";
-import { PropSections } from "@/components/vector-editor/prop-sections";
+import { PropSections, focusPropField } from "@/components/vector-editor/prop-sections";
+import { useEditActions } from "@/components/vector-editor/use-edit-actions";
+import { isAttached } from "@/lib/vector-editor/scene-edit";
 import { EditorDock, parseDockLayout, DEFAULT_DOCK, WindowMenuItems, type DockLayout, type PanelId } from "@/components/vector-editor/editor-dock";
 import { EmbeddedImages, FileSummary, ImportIssues } from "@/components/vector-editor/import-panels";
 import { MissingFontModal } from "@/components/vector-editor/missing-font-modal";
@@ -68,7 +70,7 @@ const BG_STYLE: Record<Bg, React.CSSProperties> = {
 };
 const parseBg = (v: unknown): Bg | null => (BG_LIST.some((b) => b.key === v) ? (v as Bg) : null);
 const parseWheel = (v: unknown): WheelMode | null => (v === "zoom" || v === "pan" ? v : null);
-const CANVAS_TOOLS: CanvasTool[] = ["select", "direct", "hand", "zoom", "measure"];
+const CANVAS_TOOLS: CanvasTool[] = ["select", "direct", "hand", "zoom", "measure", "rect", "ellipse", "line"];
 const isCanvasTool = (t: string): t is CanvasTool => (CANVAS_TOOLS as string[]).includes(t);
 const ZOOM_PRESETS = [25, 50, 100, 200, 400, 800];
 const H3 = "text-[11px] font-semibold uppercase tracking-wide text-[#8A8984]";
@@ -233,6 +235,27 @@ export function VectorEditorView({ id }: { id: string }) {
     });
   }, [scene, history, refresh]);
 
+  // ── แก้ชิ้นงาน (เซสชัน 3a) ──
+  const edit = useEditActions({ scene, history, refresh, selection, setSelection, isolate, toast });
+  // ลบ/ย้อนแล้วชิ้นที่เลือกอาจหลุดจากฉาก → เอาออกจากที่เลือก
+  useEffect(() => {
+    if (!scene) return;
+    setSelection((cur) => { const f = cur.filter((v) => isAttached(scene, v)); return f.length === cur.length ? cur : f; });
+    setHover((h) => (h && !isAttached(scene, h) ? null : h));
+  }, [rev, scene]);
+  const editRef = useRef(edit);
+  editRef.current = edit;
+  /** ปุ่มบนแถบเครื่องมือ: เครื่องมือผ้าใบ = สลับ · คำสั่ง (กลุ่ม/โคลน/จัดชิด/หมุน/ย่อ) = ทำทันทีหรือไปที่ช่องในแผงคุณสมบัติ */
+  const onToolPick = (t: string) => {
+    if (isCanvasTool(t)) { setTool(t); return; }
+    if (!canEdit) { toast.info("ต้องมีสิทธิ์แก้ไฟล์"); return; }
+    const showProps = () => { if (!layout.shown.props || layout.icons) setLayout({ ...layout, icons: false, shown: { ...layout.shown, props: true }, open: { ...layout.open, props: true } }); };
+    if (t === "group") edit.group();
+    else if (t === "clone") edit.duplicate();
+    else if (t === "align") { showProps(); if (!selection.length) toast.info("เลือกชิ้นก่อน แล้วกดปุ่มจัดชิดในแผงคุณสมบัติ"); }
+    else if (t === "rotate" || t === "scale") { showProps(); if (selection.length) focusPropField(t === "rotate" ? "rotate" : "w"); else toast.info("เลือกชิ้นก่อน"); }
+  };
+
   const allWith = useCallback((flag: "hidden" | "locked") => {
     const out: string[] = [];
     if (!scene) return out;
@@ -295,6 +318,21 @@ export function VectorEditorView({ id }: { id: string }) {
         case "tool.hand": setTool("hand"); break;
         case "tool.zoom": setTool("zoom"); break;
         case "tool.measure": setTool("measure"); break;
+        case "tool.rect": if (canEdit) setTool("rect"); break;
+        case "tool.ellipse": if (canEdit) setTool("ellipse"); break;
+        case "tool.line": if (canEdit) setTool("line"); break;
+        case "edit.copy": editRef.current.copy(); break;
+        case "edit.cut": if (canEdit) editRef.current.copy(true); break;
+        case "edit.paste": if (canEdit) editRef.current.paste(); break;
+        case "edit.pasteInPlace": if (canEdit) editRef.current.paste(true); break;
+        case "edit.duplicate": if (canEdit) editRef.current.duplicate(); break;
+        case "edit.delete": if (canEdit) editRef.current.remove(); break;
+        case "obj.group": if (canEdit) editRef.current.group(); break;
+        case "obj.ungroup": if (canEdit) editRef.current.ungroup(); break;
+        case "arrange.front": if (canEdit) editRef.current.arrange("front"); break;
+        case "arrange.forward": if (canEdit) editRef.current.arrange("forward"); break;
+        case "arrange.backward": if (canEdit) editRef.current.arrange("backward"); break;
+        case "arrange.back": if (canEdit) editRef.current.arrange("back"); break;
         case "edit.undo": undo(); break;
         case "edit.redo": redo(); break;
         case "edit.selectAll": selectAll(); break;
@@ -413,6 +451,8 @@ export function VectorEditorView({ id }: { id: string }) {
           onSelect={(vids, mode) => setSelection((s) => mode === "set" ? vids : mode === "add" ? [...new Set([...s, ...vids])] : vids.reduce((acc, v) => (acc.includes(v) ? acc.filter((x) => x !== v) : [...acc, v]), s))}
           onHover={setHover}
           onMoveCommit={canEdit ? (vids, dx, dy) => translate(vids, dx, dy) : undefined}
+          onDraw={canEdit ? (shape, a, b) => edit.drawShape(shape, a, b) : undefined}
+          onTransformCommit={canEdit && !file?.deleted_at ? (vids, m, kind) => edit.transformBy(vids, m, kind) : undefined}
           onLockedHit={onLockedHit}
           onIsolate={setIsolate}
           onZoomChange={setZoomPct}
@@ -472,7 +512,7 @@ export function VectorEditorView({ id }: { id: string }) {
       onSolo={solo} onRename={rename} onMove={reorder} />
   ) : <p className="px-3 py-4 text-[12px] text-[#8A8984]">{state.phase === "error" ? "ไม่มีโครงสร้าง (เปิดได้แค่ภาพตัวอย่าง)" : "กำลังอ่านโครงสร้าง…"}</p>;
 
-  const propsPanel = <PropSections scene={scene} selection={selection} missingFonts={unresolved} />;
+  const propsPanel = <PropSections scene={scene} selection={selection} missingFonts={unresolved} rev={rev} edit={canEdit && !file?.deleted_at ? edit : null} />;
 
   const pagesPanel = (
     <div className="space-y-0.5 px-1.5">
@@ -660,7 +700,7 @@ export function VectorEditorView({ id }: { id: string }) {
 
       <div className="flex min-h-0 flex-1">
         {/* แถบเครื่องมือ (ทะเบียนกลาง lib/vector-editor/registry) */}
-        <ToolRail tool={tool} onHelp={() => setHelpOpen(true)} onTool={(t) => { if (isCanvasTool(t)) setTool(t); }} />
+        <ToolRail tool={tool} onHelp={() => setHelpOpen(true)} onTool={onToolPick} />
 
         {canvasEl}
 
