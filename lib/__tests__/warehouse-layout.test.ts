@@ -707,3 +707,46 @@ describe("ความสูงรวมชั้นวาง + หน่วย 
     expect(fromLenUnit(1234, "mm")).toBe(1.23);
   });
 });
+
+// ── หน้าตาตึกจากข้างนอก + ของตกแต่ง (2026-12-09) ──
+import { buildingStyle, cleanBuildingStyle, cleanDecor, cleanSite } from "../warehouse-layout";
+import { perimeterOpenings, autoOpenings } from "../../components/warehouse-3d/exterior";
+describe("ดีไซน์ตึก + ของตกแต่ง", () => {
+  it("ค่าเริ่ม = ปูน หลังคาแบน ป้าย+ลายหน้าต่างเปิด · เก็บเฉพาะค่าที่ต่าง", () => {
+    const st = buildingStyle({ style: null });
+    expect(st).toMatchObject({ material: "concrete", roof: "flat", sign: true, autoWindows: true, wall: "#E9E4DA" });
+    expect(cleanBuildingStyle({ material: "concrete", roof: "flat", sign: true, frame: "#444441" })).toBeNull();
+    expect(cleanBuildingStyle({ material: "brick", roof: "saw", wall: "#abcdef", sign: false, auto_windows: false, junk: 1 } as never))
+      .toEqual({ material: "brick", roof: "saw", wall: "#ABCDEF", sign: false, auto_windows: false });
+    expect(cleanBuildingStyle({ material: "gold", wall: "red" } as never)).toBeNull();
+    expect(buildingStyle({ style: { material: "metal" } }).wall).toBe("#B9C3CC");
+    expect(cleanBuilding({ code: "a", style: { roof: "gable" } }).style).toEqual({ roof: "gable" });
+  });
+  it("ของตกแต่ง: ตัดชนิดแปลก/ขนาดเพี้ยน · ว่าง = null", () => {
+    expect(cleanDecor([])).toBeNull();
+    expect(cleanDecor("x")).toBeNull();
+    const d = cleanDecor([{ id: "a1", kind: "tree", x: -3, y: 2, w: 0.01, d: 999 }, { id: "b", kind: "ufo", x: 0, y: 0, w: 1, d: 1 }, { kind: "car" }]);
+    expect(d).toEqual([{ id: "a1", kind: "tree", x: 0, y: 2, w: 0.3, d: 200 }]);
+    expect(cleanSite({ name: "s", decor: [{ id: "c", kind: "car", x: 1, y: 1, w: 1.8, d: 4.5, color: "#ff0000" }] }).decor).toEqual([{ id: "c", kind: "car", x: 1, y: 1, w: 1.8, d: 4.5, color: "#FF0000" }]);
+  });
+  it("หน้าต่างด้านนอก = หน้าต่างบนผนังรอบตึกจริง (ผนังภายในไม่นับ)", () => {
+    const W = 9, D = 20, T = 0.2;
+    const parts = [
+      { id: "w1", floor_id: "f", kind: "window" as const, label: "", pos_x: W, pos_y: 2.5, width: T, depth: 1.4 },
+      { id: "d1", floor_id: "f", kind: "door" as const, label: "", pos_x: 3, pos_y: D, width: 1.5, depth: T },
+      { id: "iw", floor_id: "f", kind: "wall" as const, label: "", pos_x: 4, pos_y: 5, width: T, depth: 6 },
+      { id: "w2", floor_id: "f", kind: "window" as const, label: "", pos_x: 4, pos_y: 6, width: T, depth: 1 },
+    ];
+    const ops = perimeterOpenings(parts, W, D, 3);
+    expect(ops.map((o) => [o.face, o.a, o.len, o.door])).toEqual([["e", 2.5, 1.4, false], ["s", 3, 1.5, true]]);
+    expect(ops[0].sill).toBe(0.8);
+  });
+  it("ลายหน้าต่างอัตโนมัติ: ชั้นล่างมีประตูหน้า ไม่มีหน้าต่างทับประตู", () => {
+    const g = autoOpenings(9, 20, 3, true);
+    const door = g.find((o) => o.door)!;
+    expect(door.face).toBe("s");
+    expect(g.filter((o) => !o.door && o.face === "s").every((o) => o.a + o.len <= door.a - 0.3 || o.a >= door.a + door.len + 0.3)).toBe(true);
+    expect(autoOpenings(9, 20, 3, false).some((o) => o.door)).toBe(false);
+    expect(autoOpenings(9, 20, 3, false).filter((o) => o.face === "e").length).toBe(6);
+  });
+});

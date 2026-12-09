@@ -12,10 +12,14 @@
  * คู่มือ: docs/warehouse-layout-3d.md
  */
 
-export type WhSite = { id: string; name: string; sort: number; grid_w: number; grid_d: number };
+export type WhSite = { id: string; name: string; sort: number; grid_w: number; grid_d: number;
+  /** ของตกแต่งรอบตึก (ต้นไม้/รถ/ที่จอด/ถนน · 2026-12-09) · null = ไม่มี */
+  decor?: WhDecor[] | null };
 export type WhBuilding = { id: string; site_id: string; code: string; name: string; pos_x: number; pos_y: number; width: number; depth: number; sort: number;
   /** ทิศเหนือ (องศา ตามเข็มนาฬิกา จากด้านบนของผัง) — ใช้คำนวณแดดเข้าหน้าต่าง (ระบบแสง 2026-12-05) */
-  north_deg?: number };
+  north_deg?: number;
+  /** ดีไซน์ตึกจากข้างนอก (2026-12-09) · null = ค่าเริ่ม — อ่านผ่าน buildingStyle() เสมอ */
+  style?: WhBuildingStyle | null };
 export type WhFloor = { id: string; building_id: string; name: string; sort: number };
 export type WhRack = {
   id: string; floor_id: string; code: string; pos_x: number; pos_y: number; width: number; depth: number; levels: number; bins: number; warehouse_id: string | null;
@@ -279,6 +283,7 @@ export function cleanSite(v: Partial<WhSite>): Omit<WhSite, "id"> {
     sort: Math.round(num(v.sort, 0)),
     grid_w: clamp(num(v.grid_w, 40), LIMITS.siteSize[0], LIMITS.siteSize[1]),
     grid_d: clamp(num(v.grid_d, 28), LIMITS.siteSize[0], LIMITS.siteSize[1]),
+    decor: cleanDecor(v.decor),
   };
 }
 export function cleanBuilding(v: Partial<WhBuilding>): Omit<WhBuilding, "id" | "site_id"> {
@@ -290,6 +295,7 @@ export function cleanBuilding(v: Partial<WhBuilding>): Omit<WhBuilding, "id" | "
     depth: clamp(num(v.depth, 8), LIMITS.buildingSize[0], LIMITS.buildingSize[1]),
     sort: Math.round(num(v.sort, 0)),
     north_deg: ((Math.round(num(v.north_deg, 0)) % 360) + 360) % 360,
+    style: cleanBuildingStyle(v.style),
   };
 }
 export function cleanFloor(v: Partial<WhFloor>): Omit<WhFloor, "id" | "building_id"> {
@@ -1553,4 +1559,85 @@ export function binBusyBy(lines: WhCountLineLite[], o: { now?: number; busyMin?:
     if (!cur || Date.parse(l.counted_at!) > Date.parse(cur.at)) out.set(code, { by: (l.counted_by ?? "").split("@")[0] || "มีคน", at: l.counted_at! });
   }
   return out;
+}
+
+
+// ══ หน้าตาตึกจากข้างนอก + ของตกแต่งรอบตึก (2026-12-09 · เจ้าของเลือก รายละเอียด A + หลังคาแบน + ข้อเสนอ 1-6) ══
+export type WhWallMaterial = "concrete" | "brick" | "metal" | "glass";
+export type WhRoof = "flat" | "gable" | "saw";
+export type WhBuildingStyle = {
+  /** วัสดุผนัง → สีเริ่ม + ลายผนัง (อิฐ = เส้นแนวนอน · เมทัลชีท = ลอนแนวตั้ง · กระจก = ผนังกระจกทั้งด้าน) */
+  material?: WhWallMaterial;
+  /** สีผนัง #RRGGBB · null = ตามวัสดุ */ wall?: string | null;
+  roof?: WhRoof;
+  /** สีหลังคา · null = เริ่มตามแบบหลังคา */ roof_color?: string | null;
+  /** สีกรอบหน้าต่าง/ประตู */ frame?: string | null;
+  /** ป้ายชื่อตึกบนผนังหน้า (ค่าเริ่ม เปิด) */ sign?: boolean;
+  /** ชั้นที่ยังไม่วางหน้าต่าง/ประตูที่ผนังรอบตึก → ลายหน้าต่างอัตโนมัติ (ค่าเริ่ม เปิด) · ปิด = ผนังเรียบ */ auto_windows?: boolean;
+};
+export const WALL_MATERIALS: Record<WhWallMaterial, { label: string; color: string }> = {
+  concrete: { label: "ปูน", color: "#E9E4DA" },
+  brick: { label: "อิฐ", color: "#C8826A" },
+  metal: { label: "เมทัลชีท", color: "#B9C3CC" },
+  glass: { label: "กระจก", color: "#9FC7DE" },
+};
+export const ROOF_KINDS: Record<WhRoof, { label: string; color: string }> = {
+  flat: { label: "แบน", color: "#B4B2A9" },
+  gable: { label: "จั่ว", color: "#A35B45" },
+  saw: { label: "ฟันเลื่อย", color: "#B4B2A9" },
+};
+export const FRAME_DEFAULT = "#444441";
+export const isWallMaterial = (v: unknown): v is WhWallMaterial => typeof v === "string" && v in WALL_MATERIALS;
+export const isRoofKind = (v: unknown): v is WhRoof => typeof v === "string" && v in ROOF_KINDS;
+/** ค่าดีไซน์ที่ใช้วาดจริง (เติมค่าเริ่มให้ครบ) */
+export function buildingStyle(b: Pick<WhBuilding, "style">) {
+  const s = b.style ?? {};
+  const material: WhWallMaterial = isWallMaterial(s.material) ? s.material : "concrete";
+  const roof: WhRoof = isRoofKind(s.roof) ? s.roof : "flat";
+  return {
+    material, roof,
+    wall: isHexColor(s.wall) ? s.wall : WALL_MATERIALS[material].color,
+    roofColor: isHexColor(s.roof_color) ? s.roof_color : ROOF_KINDS[roof].color,
+    frame: isHexColor(s.frame) ? s.frame : FRAME_DEFAULT,
+    sign: s.sign !== false,
+    autoWindows: s.auto_windows !== false,
+  };
+}
+/** เก็บเฉพาะค่าที่ต่างจากค่าเริ่ม · ไม่มีเลย = null (กดกลับค่าเริ่ม = null) */
+export function cleanBuildingStyle(v: unknown): WhBuildingStyle | null {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const s = v as WhBuildingStyle, out: WhBuildingStyle = {};
+  if (isWallMaterial(s.material) && s.material !== "concrete") out.material = s.material;
+  if (isHexColor(s.wall)) out.wall = s.wall.toUpperCase();
+  if (isRoofKind(s.roof) && s.roof !== "flat") out.roof = s.roof;
+  if (isHexColor(s.roof_color)) out.roof_color = s.roof_color.toUpperCase();
+  if (isHexColor(s.frame) && s.frame.toUpperCase() !== FRAME_DEFAULT) out.frame = s.frame.toUpperCase();
+  if (s.sign === false) out.sign = false;
+  if (s.auto_windows === false) out.auto_windows = false;
+  return Object.keys(out).length ? out : null;
+}
+
+export type WhDecorKind = "tree" | "bush" | "car" | "parking" | "road";
+export type WhDecor = { id: string; kind: WhDecorKind; x: number; y: number; w: number; d: number; color?: string | null };
+export const DECOR_DEF: Record<WhDecorKind, { label: string; w: number; d: number; color: string; icon: string; min: number }> = {
+  tree: { label: "ต้นไม้", w: 2, d: 2, color: "#639922", icon: "tree", min: 0.6 },
+  bush: { label: "พุ่มไม้", w: 1.5, d: 0.8, color: "#97C459", icon: "plant", min: 0.4 },
+  car: { label: "รถ", w: 1.8, d: 4.5, color: "#378ADD", icon: "car", min: 1 },
+  parking: { label: "ที่จอดรถ", w: 2.5, d: 5, color: "#888780", icon: "parking", min: 1 },
+  road: { label: "ถนน", w: 6, d: 20, color: "#5F5E5A", icon: "road", min: 2 },
+};
+export const isDecorKind = (v: unknown): v is WhDecorKind => typeof v === "string" && v in DECOR_DEF;
+/** ของตกแต่งไม่เกิน 300 ชิ้นต่อสาขา · ขนาด 0.3-200 ม. · ตำแหน่งไม่ติดลบ */
+export function cleanDecor(v: unknown): WhDecor[] | null {
+  if (!Array.isArray(v)) return null;
+  const out: WhDecor[] = [];
+  for (const x of v.slice(0, 300)) {
+    if (!x || typeof x !== "object") continue;
+    const r = x as Partial<WhDecor>;
+    if (!isDecorKind(r.kind) || typeof r.id !== "string" || !r.id || r.id.length > 40) continue;
+    const def = DECOR_DEF[r.kind];
+    out.push({ id: r.id, kind: r.kind, x: Math.max(0, num(r.x, 0)), y: Math.max(0, num(r.y, 0)), w: clamp(num(r.w, def.w), 0.3, 200), d: clamp(num(r.d, def.d), 0.3, 200),
+      ...(isHexColor(r.color) ? { color: r.color.toUpperCase() } : {}) });
+  }
+  return out.length ? out : null;
 }

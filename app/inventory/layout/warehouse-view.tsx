@@ -34,6 +34,7 @@ import {
   type WhFloorPart, type WhPartKind, type WhRackTemplate, type WhFloorVersion,
   parkArea, parkedOfFloor, parkSpot, inPark, canParkItem, withFloorSnapshot, compareDraft, draftSummary, draftApplyCheck, toStage, goodsCount, draftHasChanges, type WhFloorSnapshot,
   lightScene, floorLux, darkBins, luxColor, lightZones, isLamp, lampWatts, holderBinCode, DEFAULT_LUX_MIN, shrinkBlock, levelHeightsForTotal, isLenUnit, type LenUnit, findBinByCode, floorBinIndex,
+  lampZone, DECOR_DEF, type WhDecor,
 } from "@/lib/warehouse-layout";
 import { LightingCard, hhmm, monthName, type LightPrefs } from "./lighting-panel";
 import type { StageQuality } from "@/components/warehouse-3d";
@@ -91,6 +92,9 @@ export function WarehouseView() {
   const [multi, setMulti] = useState<string[]>([]);
   /** ผนังเต็มความสูง (ด้านที่หันเข้ากล้องโปร่งเอง · เจ้าของเลือก 2026-12-04 แบบ A) */
   const [fullWalls, setFullWalls] = useState(false);
+  /** หน้าสาขา (2026-12-09): กลางคืน (จำต่อคน) · เปิดดูข้างในชั้นไหน (แตะผนังชั้น · ข้อเสนอ 6) */
+  const [siteNight, setSiteNight] = useUserPref<boolean>("warehouse3d_site_night", false, (v) => (typeof v === "boolean" ? v : null));
+  const [peek, setPeek] = useState<string | null>(null);
   const [pickMany, setPickMany] = useState(false);   // มือถือไม่มี Shift → ปุ่ม "เลือกหลายตัว"
   const [snapStep, setSnapStep] = useState(0.5);
   const [gaps, setGaps] = useState<Gaps | null>(null);
@@ -366,6 +370,13 @@ export function WarehouseView() {
   useEffect(() => { setCoarse(typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches); }, []);
   const quality: StageQuality = qualityPref ?? (coarse ? "low" : "mid");   // ข้อเสนอ 1: มือถือเริ่มที่ "ต่ำ"
   const lightActive = lightOn && nav.level === "floor" && !!floor && !!building && !preview;
+  /** กลางคืนหน้าสาขา: ชั้นที่มีโคมเปิดอยู่ (ตามสวิตช์ในภาพจำลองของคนนี้) → หน้าต่างเรืองแสง (ข้อเสนอ 4) */
+  const litFloors = useMemo(() => {
+    if (!siteNight || !data) return [] as string[];
+    const out = new Set<string>();
+    for (const it of data.items ?? []) if (isLamp(it) && !it.parked && !(lightOffMap[it.floor_id] ?? []).includes(lampZone(it))) out.add(it.floor_id);
+    return [...out];
+  }, [siteNight, data, lightOffMap]);
   const offZones = useMemo(() => (floor ? lightOffMap[floor.id] ?? [] : []), [floor, lightOffMap]);
 
   // ── นับสต๊อก (S2): ระบายสีช่องตามรอบนับ ──
@@ -402,8 +413,8 @@ export function WarehouseView() {
     }
     if (nav.level === "floor" && floor) return floorModel(t, floor.id, { ...o, park: editable });
     if (nav.level === "building" && building) return buildingModel(t, building.id, o);
-    return siteModel(t, site.id, o);
-  }, [data, site, building, floor, nav.level, editable, zoneFilter, sel, multi, snapStep, preview, mobileGap, searchHits, draft, compareOn, realView, fullWalls, lightActive, offZones, countTint]);
+    return siteModel(t, site.id, { ...o, night: siteNight ? { lit: litFloors } : null, peekFloor: editable ? null : peek });
+  }, [data, site, building, floor, nav.level, editable, zoneFilter, sel, multi, snapStep, preview, mobileGap, searchHits, draft, compareOn, realView, fullWalls, lightActive, offZones, countTint, siteNight, litFloors, peek]);
 
   // ฉากแสง + แผนที่ความสว่าง + ช่องมืด (คิดจากผังชั้นที่เห็นอยู่ · ร่างก็ได้)
   const lightCalc = useMemo(() => {
@@ -449,7 +460,7 @@ export function WarehouseView() {
       canMove: !!stockRaw?.canMove, canAdjust: !!stockRaw?.canAdjust, loaded: !!stockRaw, zoneCode: (id) => (id ? zm.get(id) ?? "?" : "?"),
     };
   }, [data, tree, stockRaw]);
-  const go = useCallback((level: Level, ids: Partial<Nav> = {}) => { setNav((n) => ({ ...n, ...ids, level })); setSel(null); setMulti([]); setPreview(null); }, []);
+  const go = useCallback((level: Level, ids: Partial<Nav> = {}) => { setNav((n) => ({ ...n, ...ids, level })); setSel(null); setMulti([]); setPreview(null); setPeek(null); }, []);
   const goBuilding = (id: string) => go("building", { buildingId: id });
   const goFloor = (id: string) => { const f = tree?.floors.find((x) => x.id === id); if (f) go("floor", { buildingId: f.building_id, floorId: id }); };
   const stepFloor = (dir: 1 | -1) => {
@@ -692,8 +703,16 @@ export function WarehouseView() {
 
   const onPick = (p: string | null, mods: { shift: boolean }) => {
     const k = parsePick(p);
-    if (!k) { if (!mods.shift && !pickMany) clearSel(); return; }
-    if (nav.level === "site" && k.kind === "building") { if (editable) setSel({ kind: "building", id: k.id }); else goBuilding(k.id); return; }
+    if (!k) { if (!mods.shift && !pickMany) clearSel(); setPeek(null); return; }
+    if (nav.level === "site" && (k.kind === "building" || k.kind === "bfloor")) {
+      const bId = k.kind === "building" ? k.id : tree?.floors.find((f) => f.id === k.id)?.building_id;
+      if (!bId) return;
+      if (editable) { setSel({ kind: "building", id: bId }); return; }
+      // ข้อเสนอ 6: แตะผนังชั้น = เปิดดูข้างใน (ชั้นบนยกออก) · แตะชั้นเดิมอีกครั้ง = เข้าไปผังชั้นนั้น · แตะหลังคา = ดูทั้งตึก
+      if (k.kind === "bfloor") { if (peek === k.id) goFloor(k.id); else setPeek(k.id); return; }
+      goBuilding(bId); return;
+    }
+    if (nav.level === "site" && k.kind === "decor") { if (editable) setSel({ kind: "decor", id: k.id }); return; }
     if (nav.level === "building" && k.kind === "floor") { goFloor(k.id); return; }
     if (nav.level === "floor" && k.kind === "box") { setMulti([]); setSel({ kind: "box", id: k.id }); return; }
     if (nav.level === "floor" && k.kind === "item") {
@@ -797,9 +816,18 @@ export function WarehouseView() {
       && zs.filter((z) => set.has(z.id)).every((z) => canPlace(z, zs, area.w, area.d))
       && is.filter((v) => set.has(v.id)).every((v) => itemFits(v, is, rs, floorParts, area.w, area.d));
   };
+  /** ของตกแต่งรอบตึก: อยู่ในพื้นที่สาขา + ไม่ทับตึก (ทับกันเองได้ เช่น รถบนที่จอด/ถนน) */
+  const decorRect = (v: WhDecor) => ({ id: v.id, pos_x: v.x, pos_y: v.y, width: v.w, depth: v.d });
+  const decorFits = (v: WhDecor) => {
+    if (!site || !tree) return false;
+    if (v.x < -1e-6 || v.y < -1e-6 || v.x + v.w > site.grid_w + 1e-6 || v.y + v.d > site.grid_d + 1e-6) return false;
+    return !tree.buildings.some((b) => b.site_id === site.id && v.x < b.pos_x + b.width - 1e-6 && v.x + v.w > b.pos_x + 1e-6 && v.y < b.pos_y + b.depth - 1e-6 && v.y + v.d > b.pos_y + 1e-6);
+  };
   const placeCheck = (id: string, x: number, y: number) => {
     if (!tree) return false;
     if (nav.level === "site" && site) {
+      const dc = (site.decor ?? []).find((v) => v.id === id);
+      if (dc) return decorFits({ ...dc, x, y });
       const b = tree.buildings.find((v) => v.id === id); if (!b) return false;
       return canPlace({ ...b, pos_x: x, pos_y: y }, tree.buildings.filter((v) => v.site_id === site.id), site.grid_w, site.grid_d);
     }
@@ -915,6 +943,7 @@ export function WarehouseView() {
     if (!tree) return;
     setGaps(null);
     if (nav.level === "site" && site) {
+      if ((site.decor ?? []).some((v) => v.id === id)) { api.updateDecor(id, { x, y }); setSel({ kind: "decor", id }); return; }
       const b = tree.buildings.find((v) => v.id === id);
       commit((t) => ({ ...t, buildings: t.buildings.map((v) => (v.id === id ? { ...v, pos_x: x, pos_y: y } : v)) }), [{ kind: "site", id: site.id }], `ย้าย ${b?.name ?? "ตึก"}`);
       setSel({ kind: "building", id });
@@ -962,7 +991,11 @@ export function WarehouseView() {
   const resizeCheck = (id: string, r: StageRect) => {
     if (!tree) return false;
     const next = { id, pos_x: r.x, pos_y: r.y, width: r.w, depth: r.d };
-    if (nav.level === "site" && site) return canPlace(next, tree.buildings.filter((v) => v.site_id === site.id), site.grid_w, site.grid_d);
+    if (nav.level === "site" && site) {
+      const dc = (site.decor ?? []).find((v) => v.id === id);
+      if (dc) return decorFits({ ...dc, x: r.x, y: r.y, w: r.w, d: r.d });
+      return canPlace(next, tree.buildings.filter((v) => v.site_id === site.id), site.grid_w, site.grid_d);
+    }
     const part = floorParts.find((v) => v.id === id);
     if (part) return partPatchOk(part, next);
     const item = floorItems.find((v) => v.id === id);
@@ -984,7 +1017,8 @@ export function WarehouseView() {
   };
   const onResize = (id: string, r: StageRect) => {
     const patch = { pos_x: r.x, pos_y: r.y, width: r.w, depth: r.d };
-    if (nav.level === "site") api.updateBuilding(id, { width: r.w, depth: r.d });
+    if (nav.level === "site" && (site?.decor ?? []).some((v) => v.id === id)) api.updateDecor(id, { x: r.x, y: r.y, w: r.w, d: r.d });
+    else if (nav.level === "site") api.updateBuilding(id, { width: r.w, depth: r.d });
     else if (floorParts.some((v) => v.id === id)) api.updatePart(id, patch);
     else if (floorItems.some((v) => v.id === id)) api.updateItem(id, patch);
     else if (floorRacks.some((v) => v.id === id)) api.updateRack(id, patch);
@@ -1011,6 +1045,7 @@ export function WarehouseView() {
     else if (floorZones.some((v) => v.id === id)) { api.rotateZone(id, turns); setSel({ kind: "zone", id }); }
   };
   const onRotate = (id: string) => {
+    if (nav.level === "site") { if ((site?.decor ?? []).some((v) => v.id === id)) api.rotateDecor(id); return; }
     if (floorParts.some((v) => v.id === id)) api.rotatePart(id);
     else if (floorItems.some((v) => v.id === id)) api.rotateItem(id);
     else if (floorRacks.some((v) => v.id === id)) api.rotateRack(id); else api.rotateZone(id);
@@ -1097,6 +1132,35 @@ export function WarehouseView() {
       commit((t) => ({ ...t, buildings: t.buildings.filter((v) => v.id !== id) }), [{ kind: "site", id: site.id }], `ลบ${b.name}`);
       setSel(null);
       toast.undo(`ย้าย ${b.name} ไปถังขยะแล้ว (ชั้นข้างในไปด้วย)`, undo);
+    },
+    addDecor: (kind) => {
+      if (!site || !tree) return;
+      const def = DECOR_DEF[kind];
+      const taken = [...tree.buildings.filter((b) => b.site_id === site.id), ...(site.decor ?? []).map(decorRect)];
+      // วางใกล้ขอบหน้ากลางพื้นที่ (ฝั่งกล้อง) ให้เห็นทันที
+      const spot = findNearestFreeSpot(def.w, def.d, taken, site.grid_w, site.grid_d, site.grid_w / 2, site.grid_d - def.d / 2 - 1, 0.5);
+      if (!spot) { warn("พื้นที่สาขาไม่มีที่ว่างพอ — ขยายพื้นที่ในแผงสาขาก่อน"); return; }
+      const dc: WhDecor = { id: newId(), kind, x: spot.x, y: spot.y, w: def.w, d: def.d };
+      commit((t) => ({ ...t, sites: t.sites.map((s) => (s.id === site.id ? { ...s, decor: [...(s.decor ?? []), dc] } : s)) }), [{ kind: "sites" }], `เพิ่ม${def.label}`);
+      setSel({ kind: "decor", id: dc.id });
+    },
+    updateDecor: (id, patch) => {
+      if (!site) return;
+      const dc = (site.decor ?? []).find((v) => v.id === id); if (!dc) return;
+      const nd = { ...dc, ...patch };
+      if (!decorFits(nd)) { warn("วางตรงนี้ไม่ได้ — ทับตึกหรือเกินพื้นที่สาขา"); return; }
+      commit((t) => ({ ...t, sites: t.sites.map((s) => (s.id === site.id ? { ...s, decor: (s.decor ?? []).map((v) => (v.id === id ? nd : v)) } : s)) }), [{ kind: "sites" }], `แก้${DECOR_DEF[dc.kind].label}`);
+    },
+    rotateDecor: (id) => {
+      const dc = (site?.decor ?? []).find((v) => v.id === id); if (!dc) return;
+      api.updateDecor(id, { x: snapTo(Math.max(0, dc.x + dc.w / 2 - dc.d / 2), 0.01), y: snapTo(Math.max(0, dc.y + dc.d / 2 - dc.w / 2), 0.01), w: dc.d, d: dc.w });
+    },
+    deleteDecor: (id) => {
+      if (!site) return;
+      const dc = (site.decor ?? []).find((v) => v.id === id); if (!dc) return;
+      commit((t) => ({ ...t, sites: t.sites.map((s) => (s.id === site.id ? { ...s, decor: (s.decor ?? []).filter((v) => v.id !== id) } : s)) }), [{ kind: "sites" }], `ลบ${DECOR_DEF[dc.kind].label}`);
+      setSel(null);
+      toast.undo(`ลบ${DECOR_DEF[dc.kind].label}แล้ว`, undo);
     },
     enterBuilding: (id) => goBuilding(id),
     addFloor: (bId) => {
@@ -1247,6 +1311,7 @@ export function WarehouseView() {
       commit((t) => ({ ...t, racks: t.racks.map((v) => (ids.has(v.id) ? { ...v, ...patch } : v)) }), [{ kind: "floor", id: floor.id }], `แก้ ${ids.size} ชั้นวาง`);
     },
     deleteSelected: () => {
+      if (nav.level === "site" && sel?.kind === "decor") { api.deleteDecor(sel.id); return; }
       if (!floor || !selectedIds.length) return;
       const ids = new Set(selectedIds);
       const full = [...ids].find((id) => goodsIn(id) > 0);
@@ -2272,7 +2337,18 @@ export function WarehouseView() {
                       <button type="button" onClick={rotateHeld} title="หมุน 90° (R)" aria-label="หมุน 90°" className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white hover:bg-slate-50"><Icon name="refresh" /></button>
                       <button type="button" onClick={() => setHeld(null)} title="ยกเลิก (Esc)" aria-label="ยกเลิกการวาง" className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white hover:bg-slate-50"><Icon name="x" /></button>
                     </div>
-                  ) : editable && nav.level === "floor" && floor && !preview ? (() => {
+                  ) : nav.level === "site" && !editable && peek && tree ? (() => {
+                    const pf = tree.floors.find((f) => f.id === peek), pb = pf ? tree.buildings.find((b) => b.id === pf.building_id) : undefined;
+                    if (!pf || !pb) return undefined;
+                    return (
+                      <div className="flex flex-wrap items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-white/95 px-2 py-1.5 text-xs text-slate-700 shadow-sm">
+                        <span className="font-medium text-blue-700">{pb.name} · ชั้น {pf.name}</span>
+                        <button type="button" onClick={() => goFloor(pf.id)} className="inline-flex h-8 items-center gap-1 rounded-lg bg-blue-600 px-2.5 text-white hover:bg-blue-700"><Icon name="arrow-right" />เข้าผังชั้นนี้</button>
+                        <button type="button" onClick={() => goBuilding(pb.id)} className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 hover:bg-slate-50"><Icon name="stack-2" />ดูทั้งตึก</button>
+                        <button type="button" onClick={() => setPeek(null)} title="ปิด" aria-label="ปิดการเปิดดูชั้น" className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white hover:bg-slate-50"><Icon name="x" /></button>
+                      </div>
+                    );
+                  })() : editable && nav.level === "floor" && floor && !preview ? (() => {
                     const sp = sel && (sel.kind === "rack" || sel.kind === "item") && sel.level == null ? parkable(sel.id) : null;
                     return <ParkStrip rows={parkedHere.map((p) => ({ id: p.id, label: pieceLabel(p), goods: goodsCount(p.id, data.binItems ?? [], data.boxes ?? []) }))}
                       selected={sp && !sp.parked ? { id: sp.id, label: pieceLabel(sp) } : null} heldId={null}
@@ -2280,6 +2356,12 @@ export function WarehouseView() {
                   })() : undefined}
                   toolbox={<BoardToolbox prefKey="warehouse3d_toolbox" groups={toolGroups} extraShortcuts={[{ keys: "Space ค้าง", label: "มือชั่วคราว" }, { keys: "ลูกศร", label: "ขยับชิ้นที่เลือก (Shift = 1 ม.)" }, { keys: "Delete", label: "ลบชิ้นที่เลือก" }, { keys: "Esc", label: "ยกเลิกเลือก" }]} />}
                   corner={<div className="flex gap-1">
+                    {nav.level === "site" && (
+                      <button type="button" onClick={() => setSiteNight(!siteNight)} aria-pressed={siteNight} aria-label={siteNight ? "กลางคืน" : "กลางวัน"} title={siteNight ? "กลับเป็นกลางวัน" : "กลางคืน — หน้าต่างชั้นที่เปิดไฟอยู่จะเรืองแสง"}
+                        className={`flex h-8 items-center gap-1 rounded-lg border px-2 text-xs shadow-sm ${siteNight ? "border-slate-700 bg-slate-800 text-amber-100" : "border-slate-200 bg-white/95 text-slate-700 hover:bg-slate-50"}`}>
+                        <Icon name={siteNight ? "moon" : "sun"} /><span className="hidden md:inline">{siteNight ? "กลางคืน" : "กลางวัน"}</span>
+                      </button>
+                    )}
                     {nav.level === "floor" && (
                       <button type="button" onClick={() => setFullWalls((v) => !v)} aria-pressed={fullWalls} title={fullWalls ? "ผนังเตี้ย (เห็นข้างในชัด)" : "ผนังเต็มความสูง — ด้านที่หันเข้ากล้องโปร่งเอง"}
                         className={`flex h-8 items-center gap-1 rounded-lg border px-2 text-xs shadow-sm ${fullWalls ? "border-violet-300 bg-violet-50 text-violet-700" : "border-slate-200 bg-white/95 text-slate-700 hover:bg-slate-50"}`}>
@@ -2290,6 +2372,7 @@ export function WarehouseView() {
                   </div>}
                   className={fs.on ? "min-h-[320px] flex-1 border border-slate-200 lg:h-full" : "h-[var(--wh-h,52vh)] min-h-[200px] border border-slate-200 lg:h-[calc(100vh-200px)] lg:min-h-[320px]"}>
                   {toolHint[tool] && <span className="rounded-md bg-slate-800/85 px-2 py-0.5 text-xs text-white">{toolHint[tool]}</span>}
+                  {nav.level === "site" && !editable && !peek && <span className="rounded-md bg-slate-800/75 px-2 py-0.5 text-xs text-white">แตะชั้นของตึก = เปิดดูข้างใน · แตะหลังคา = ดูทั้งตึก</span>}
                   {gaps && <GapBadge gaps={gaps} />}
                   {boxHint && !held && <span className={`rounded-md px-2 py-0.5 text-xs text-white ${boxHint.ok ? "bg-emerald-600" : "bg-red-600"}`}>{boxHint.text}</span>}
                   {editable && pickMany && <span className="rounded-md bg-blue-600 px-2 py-0.5 text-xs text-white">โหมดเลือกหลายตัว — แตะเพื่อเพิ่ม/เอาออก</span>}

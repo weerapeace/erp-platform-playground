@@ -4,7 +4,7 @@
  * แผงข้างของหน้าผังคลัง 3D (/inventory/layout) — โหมด "ดูของ" กับ "จัดผัง" ตามระดับที่ดูอยู่ (สาขา / ตึก / ชั้น)
  * ทุกการแก้เรียกฟังก์ชันจาก page.tsx (ซึ่งบันทึกอัตโนมัติ + ย้อนกลับได้) — แผงนี้ไม่ยิง API เอง
  */
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import { SkuPicker } from "@/components/pickers";
 import { RackContents, type BinOps, type StockInfo } from "./rack-contents";
@@ -34,9 +34,11 @@ import {
   type WhBox, type WhBoxLine, type WhBoxSize, type WhBinItem,
   type WhBuilding, type WhFloor, type WhFloorZone, type WhLayoutTree, type WhRack, type WhSite, type WhStockZone, type WhTrashItem, type WhZoneKind, type AlignMode,
   type WhFloorPart, type WhPartKind, type WhRackTemplate, type WhFloorVersion, type WhFloorItem, type WhItemKind,
+  buildingStyle, cleanBuildingStyle, WALL_MATERIALS, ROOF_KINDS, FRAME_DEFAULT, DECOR_DEF,
+  type WhBuildingStyle, type WhWallMaterial, type WhRoof, type WhDecor, type WhDecorKind,
 } from "@/lib/warehouse-layout";
 
-export type Sel = { kind: "building" | "rack" | "zone" | "part" | "item" | "box"; id: string; level?: number; bin?: number } | null;
+export type Sel = { kind: "building" | "rack" | "zone" | "part" | "item" | "box" | "decor"; id: string; level?: number; bin?: number } | null;
 /** ที่วางกล่อง: บนกอง หรือ ในช่องชั้นวาง */
 export type BoxPlace = { stack_id?: string | null; rack_id?: string | null; level?: number | null; bin?: number | null };
 
@@ -56,6 +58,8 @@ export type EditApi = {
   held: string | null;
   addSite: () => void; updateSite: (patch: Partial<WhSite>) => void; deleteSite: () => void;
   addBuilding: () => void; updateBuilding: (id: string, patch: Partial<WhBuilding>) => void; deleteBuilding: (id: string) => void;
+  /** ของตกแต่งรอบตึก (หน้าสาขา · ข้อเสนอ 5) */
+  addDecor: (kind: WhDecorKind) => void; updateDecor: (id: string, patch: Partial<WhDecor>) => void; rotateDecor: (id: string) => void; deleteDecor: (id: string) => void;
   addFloor: (buildingId: string) => void; updateFloor: (id: string, patch: Partial<WhFloor>) => void; moveFloor: (id: string, dir: 1 | -1) => void;
   copyFloor: (id: string) => void; deleteFloor: (id: string) => void;
   addRack: (at?: PlaceSpot) => void; updateRack: (id: string, patch: Partial<WhRack>) => void; rotateRack: (id: string, n?: number) => void; deleteRack: (id: string) => void;
@@ -426,6 +430,67 @@ function BuildingFields({ b, api, sizeOnly }: { b: WhBuilding; api: EditApi; siz
   );
 }
 
+/** ดีไซน์ตึกจากข้างนอก (หน้าสาขา · ข้อเสนอ 1 · 2026-12-09) — วัสดุ · สีผนัง · หลังคา · สีกรอบหน้าต่าง · ป้ายชื่อ · ลายหน้าต่างอัตโนมัติ
+ *  เก็บต่อตึก (erp_wh_buildings.style) · ทุกครั้งที่แก้ = ย้อนได้ (Ctrl+Z / แจ้งผล) + ลงประวัติ · กลับค่าเริ่มต้นได้ */
+function BuildingDesign({ b, api }: { b: WhBuilding; api: EditApi }) {
+  const st = buildingStyle(b);
+  const raw = b.style ?? {};
+  const set = (patch: Partial<WhBuildingStyle>) => api.updateBuilding(b.id, { style: cleanBuildingStyle({ ...raw, ...patch }) });
+  const seg = (on: boolean) => `h-8 flex-1 rounded-lg border px-2 text-xs ${on ? "border-blue-500 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`;
+  return (
+    <div className="mt-3 border-t border-slate-100 pt-2">
+      <div className="mb-1 flex items-center justify-between">
+        <span className="text-xs font-semibold text-slate-700">ดีไซน์ตึก (ภาพจากข้างนอก)</span>
+        {b.style && <button type="button" className="text-xs text-slate-500 underline" onClick={() => api.updateBuilding(b.id, { style: null })}>กลับค่าเริ่มต้น</button>}
+      </div>
+      <div className="text-xs text-slate-500">วัสดุผนัง</div>
+      <div className="mt-1 flex gap-1">
+        {(Object.keys(WALL_MATERIALS) as WhWallMaterial[]).map((m) => (
+          <button key={m} type="button" aria-pressed={st.material === m} className={seg(st.material === m)} onClick={() => set({ material: m, wall: null })}>
+            <span className="mr-1 inline-block h-2.5 w-2.5 rounded-full align-middle" style={{ background: WALL_MATERIALS[m].color }} />{WALL_MATERIALS[m].label}
+          </button>
+        ))}
+      </div>
+      <div className="mt-2 text-xs text-slate-500">สีผนัง</div>
+      <Swatches value={raw.wall ?? null} onPick={(c) => set({ wall: c })} auto={{ label: "ตามวัสดุ", color: WALL_MATERIALS[st.material].color }} />
+      <div className="mt-1 text-xs text-slate-500">หลังคา</div>
+      <div className="mt-1 flex gap-1">
+        {(Object.keys(ROOF_KINDS) as WhRoof[]).map((r) => (
+          <button key={r} type="button" aria-pressed={st.roof === r} className={seg(st.roof === r)} onClick={() => set({ roof: r, roof_color: null })}>{ROOF_KINDS[r].label}</button>
+        ))}
+      </div>
+      <Swatches value={raw.roof_color ?? null} onPick={(c) => set({ roof_color: c })} auto={{ label: "สีเริ่ม", color: ROOF_KINDS[st.roof].color }} />
+      <div className="mt-1 text-xs text-slate-500">สีกรอบหน้าต่าง/ประตู</div>
+      <Swatches value={raw.frame ?? null} onPick={(c) => set({ frame: c })} auto={{ label: "เทาเข้ม", color: FRAME_DEFAULT }} />
+      <label className="mt-1 flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={st.sign} onChange={(e) => set({ sign: e.target.checked })} />ป้ายชื่อตึกบนผนังหน้า</label>
+      <label className="mt-1 flex items-start gap-2 text-sm text-slate-700"><input type="checkbox" className="mt-1" checked={st.autoWindows} onChange={(e) => set({ auto_windows: e.target.checked })} />
+        <span>ลายหน้าต่างอัตโนมัติ<span className="block text-xs text-slate-500">ชั้นที่ยังไม่วางหน้าต่าง/ประตูที่ผนังรอบตึก · วางของจริงในชั้นนั้นแล้วลายนี้หายเอง · ปิด = ผนังเรียบ</span></span></label>
+    </div>
+  );
+}
+
+/** แก้ของตกแต่งรอบตึก 1 ชิ้น (ข้อเสนอ 5) */
+function DecorCard({ dc, api, head }: { dc: WhDecor; api: EditApi; head: (t: string) => ReactNode }) {
+  const def = DECOR_DEF[dc.kind];
+  return (
+    <div className={card}>
+      {head(def.label)}
+      <SizeHead />
+      <LenField label="กว้าง" value={dc.w} stepM={0.5} min={def.min} max={200} onCommit={(v) => api.updateDecor(dc.id, { w: v })} />
+      <LenField label="ลึก" value={dc.d} stepM={0.5} min={def.min} max={200} onCommit={(v) => api.updateDecor(dc.id, { d: v })} />
+      {dc.kind !== "road" && dc.kind !== "parking" && <>
+        <div className="mt-1 text-xs text-slate-500">สี</div>
+        <Swatches value={dc.color ?? null} onPick={(c) => api.updateDecor(dc.id, { color: c })} auto={{ label: "สีเริ่ม", color: def.color }} />
+      </>}
+      <p className="text-xs text-slate-500">ลากในภาพเพื่อย้าย · สี่เหลี่ยมที่ขอบ = ยืด/หด</p>
+      <div className="mt-2 flex gap-2">
+        <button type="button" className={`${btn} flex-1`} onClick={() => api.rotateDecor(dc.id)}><Icon name="refresh" />หมุน</button>
+        <button type="button" className={`${btnDanger} flex-1`} onClick={() => api.deleteDecor(dc.id)}><Icon name="trash" />ลบ</button>
+      </div>
+    </div>
+  );
+}
+
 export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, building, floor, sel, multi, pickMany, onPickMany, snap, onSnap, minAisle, api, onClear,
   templates, versions, versionsErr, preview, onRetryVersions, boxes = [], boxSizes = [], binItems = [], binOps, onSelectBin, stock, fullWalls = false, onFullWalls }: {
   tree: WhLayoutTree; stockZones: WhStockZone[]; zoneColors: Record<string, string>; trash: WhTrashItem[]; level: "site" | "building" | "floor";
@@ -446,6 +511,7 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
 
   if (level === "site") {
     const b = sel?.kind === "building" ? tree.buildings.find((x) => x.id === sel.id) : undefined;
+    const dc = sel?.kind === "decor" ? (site.decor ?? []).find((x) => x.id === sel.id) : undefined;
     return (
       <div className="space-y-3">
         {b ? (
@@ -453,13 +519,23 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
             {head(`แก้ ${b.name}`)}
             <BuildingFields b={b} api={api} />
             <p className="text-xs text-slate-500">ลากตึกในภาพเพื่อย้ายตำแหน่ง</p>
+            <BuildingDesign b={b} api={api} />
             <div className="mt-2 flex gap-2"><button type="button" className={`${btn} flex-1`} onClick={() => api.enterBuilding(b.id)}><Icon name="stack-2" />แก้ชั้นในตึก</button><button type="button" className={`${btnDanger} flex-1`} onClick={() => api.deleteBuilding(b.id)}><Icon name="trash" />ลบตึก</button></div>
           </div>
+        ) : dc ? (
+          <DecorCard dc={dc} api={api} head={head} />
         ) : (
           <div className={card}>
             <div className="text-sm font-semibold text-slate-800">จัดผังทุกตึก</div>
-            <p className="mb-2 text-xs text-slate-500">ลากตึกในภาพเพื่อย้าย · แตะตึกเพื่อแก้ชื่อ/ขนาด หรือเข้าไปแก้ชั้น</p>
+            <p className="mb-2 text-xs text-slate-500">ลากตึกในภาพเพื่อย้าย · แตะตึกเพื่อแก้ชื่อ/ขนาด/ดีไซน์ หรือเข้าไปแก้ชั้น</p>
             <button type="button" className={`${btn} w-full`} onClick={api.addBuilding}><Icon name="plus" />เพิ่มตึก</button>
+            <div className="mt-3 text-xs font-semibold text-slate-700">ของตกแต่งรอบตึก</div>
+            <p className="mb-1 text-xs text-slate-500">กดเพื่อวางที่ว่าง แล้วลากไปที่ต้องการ · แตะชิ้นเพื่อแก้ขนาด/สี/ลบ</p>
+            <div className="grid grid-cols-3 gap-1">
+              {(Object.keys(DECOR_DEF) as WhDecorKind[]).map((k) => (
+                <button key={k} type="button" className={`${btn} px-1 text-xs`} onClick={() => api.addDecor(k)}><Icon name={DECOR_DEF[k].icon} />{DECOR_DEF[k].label}</button>
+              ))}
+            </div>
           </div>
         )}
         <div className={card}>
@@ -485,6 +561,7 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
         <div className={card}>
           <div className="text-sm font-semibold text-slate-800">ตึก {building.name}</div>
           <BuildingFields b={building} api={api} />
+          <BuildingDesign b={building} api={api} />
         </div>
         <div className={card}>
           <div className="text-sm font-semibold text-slate-800">ชั้นของ {building.name}</div>
@@ -670,7 +747,7 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
 
 /** แผงแก้ชั้นวาง 1 ตัว: รหัส · โซน · สี · ระดับ/ช่อง · ความสูงแต่ละระดับ · ขนาด · หมุน/สำเนา/ลบ */
 function RackCard({ rack, stockZones, zoneColors, zone, api, head }: {
-  rack: WhRack; stockZones: WhStockZone[]; zoneColors: Record<string, string>; zone: WhStockZone | null | undefined; api: EditApi; head: (t: string) => React.ReactNode;
+  rack: WhRack; stockZones: WhStockZone[]; zoneColors: Record<string, string>; zone: WhStockZone | null | undefined; api: EditApi; head: (t: string) => ReactNode;
 }) {
   const [showHeights, setShowHeights] = useState(!!rack.level_heights);
   const heights = rackLevelHeights(rack);
@@ -810,7 +887,7 @@ function StructureCard({ api, count }: { api: EditApi; count: number }) {
 }
 
 /** แก้โครงอาคารชิ้นที่เลือก: ชื่อ · ขนาด · หมุน/สำเนา/ลบ */
-function PartCard({ part, api, head, snap, fullWalls, onFullWalls, windowCount = 0 }: { part: WhFloorPart; api: EditApi; head: (t: string) => React.ReactNode; snap: number; fullWalls?: boolean; onFullWalls?: (on: boolean) => void; windowCount?: number }) {
+function PartCard({ part, api, head, snap, fullWalls, onFullWalls, windowCount = 0 }: { part: WhFloorPart; api: EditApi; head: (t: string) => ReactNode; snap: number; fullWalls?: boolean; onFullWalls?: (on: boolean) => void; windowCount?: number }) {
   const ov = openingVert(part);
   const opening = isOpening(part.kind);
   const horiz = part.width >= part.depth;
@@ -966,7 +1043,7 @@ function LibraryCard({ api, count }: { api: EditApi; count: number }) {
 }
 
 /** แก้วัตถุที่เลือก: ป้าย/รหัส · สี · ขนาด/สูง · ระดับ×ช่อง (ตู้/ล็อกเกอร์/pegboard/ชั้นเลื่อน) · หมุน/สำเนา/ลบ */
-function ItemCard({ item, api, head, snap, stockZones = [], zones = [] }: { item: WhFloorItem; api: EditApi; head: (t: string) => React.ReactNode; snap: number; stockZones?: WhStockZone[]; zones?: string[] }) {
+function ItemCard({ item, api, head, snap, stockZones = [], zones = [] }: { item: WhFloorItem; api: EditApi; head: (t: string) => ReactNode; snap: number; stockZones?: WhStockZone[]; zones?: string[] }) {
   const def = ITEM_DEF[item.kind];
   const storage = isStorageItem(item);
   const st = Math.min(snap, 0.1);
@@ -1228,7 +1305,7 @@ function RackBoxesCard({ rack, boxes, sizes, api }: { rack: WhRack; boxes: WhBox
 }
 
 /** จัดผัง: แก้กล่อง — ของในกล่อง (เลือกสินค้าจากระบบ + จำนวน) · ขนาด · สี · หมายเหตุ · ย้าย · ป้าย · ลบ (บันทึกทันทีทุกครั้งที่แก้) */
-function BoxCard({ bx, tree, boxes, sizes, api, head }: { bx: WhBox; tree: WhLayoutTree; boxes: WhBox[]; sizes: WhBoxSize[]; api: EditApi; head: (t: string) => React.ReactNode }) {
+function BoxCard({ bx, tree, boxes, sizes, api, head }: { bx: WhBox; tree: WhLayoutTree; boxes: WhBox[]; sizes: WhBoxSize[]; api: EditApi; head: (t: string) => ReactNode }) {
   void boxes;
   const [newSize, setNewSize] = useState("");
   const [moveTo, setMoveTo] = useState("");

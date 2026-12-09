@@ -30,6 +30,9 @@ export type StageBox = {
   glow?: boolean;
 };
 export type StagePlate = { x: number; y: number; z: number; w: number; d: number; color: string; opacity?: number; outline?: "sel" | "hit" | null; pick?: string; dragId?: string; grid?: boolean; fade?: HandleEdge };
+/** แท่งสามเหลี่ยม (หลังคาจั่ว/ฟันเลื่อย · 2026-12-09) — กรอบ x,y,z,w,d,h · สันหลังคาวิ่งตามแกน axis
+ *  peak = ตำแหน่งยอดตามด้านขวาง (0-1): 0.5 = จั่วกลาง · 0 หรือ 1 = ด้านหนึ่งตั้งตรง (ฟันเลื่อย) */
+export type StagePrism = { x: number; y: number; z: number; w: number; d: number; h: number; axis: "x" | "y"; peak: number; color: string; opacity?: number; pick?: string; dragId?: string };
 export type StageLabel = { text: string; x: number; y: number; z: number; size?: number; color?: string; bg?: string };
 export type StageDraggable = { id: string; x: number; y: number; w: number; d: number; z: number;
   /** ชิ้นอื่นที่ต้องลากตามไปด้วย (เช่น กล่องที่ซ้อนอยู่ข้างบน · ชั้นหนังสือ 3D) — ไม่ใส่ = ลากชิ้นเดียว */
@@ -51,6 +54,8 @@ export type StageModel = {
   viewKey: string;
   area: { w: number; d: number; h: number };
   boxes: StageBox[]; plates: StagePlate[]; labels: StageLabel[];
+  /** แท่งสามเหลี่ยม (หลังคา) */
+  prisms?: StagePrism[];
   draggables: StageDraggable[];
   editable: boolean;
   /** ระยะปัดตอนลาก/ยืด (เมตร · ค่าเริ่ม 0.5) */
@@ -288,6 +293,31 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
       line.position.copy(mesh.position);
       g.add(line);
     }
+  }
+  function addPrism(p: StagePrism) {
+    // หน้าตัดสามเหลี่ยม (u ขวาง 0-1 · v สูง 0-1) ยืดไปตามแกน axis (t 0-1) · หน้าแบนทุกด้าน (ไม่แชร์จุด)
+    const at = (u: number, t: number, v: number) => p.axis === "y" ? W(p.x + u * p.w, p.y + t * p.d, p.z + v * p.h) : W(p.x + t * p.w, p.y + u * p.d, p.z + v * p.h);
+    const T: [number, number][] = [[0, 0], [1, 0], [p.peak, 1]];
+    const pos: number[] = [];
+    const tri = (a: Three, b: Three, c: Three) => pos.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+    tri(at(...T[0], 0), at(T[1][0], 0, T[1][1]), at(T[2][0], 0, T[2][1]));
+    tri(at(T[0][0], 1, T[0][1]), at(T[2][0], 1, T[2][1]), at(T[1][0], 1, T[1][1]));
+    for (let i = 0; i < 3; i++) {
+      const a = T[i], b = T[(i + 1) % 3];
+      if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-6) continue;
+      const a0 = at(a[0], 0, a[1]), b0 = at(b[0], 0, b[1]), a1 = at(a[0], 1, a[1]), b1 = at(b[0], 1, b[1]);
+      tri(a0, b0, b1); tri(a0, b1, a1);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    geo.computeVertexNormals();
+    const op = p.opacity ?? 1;
+    const mat = new THREE.MeshStandardMaterial({ color: p.color, roughness: 0.8, metalness: 0.05, side: THREE.DoubleSide, transparent: op < 1, opacity: op, depthWrite: op >= 0.6 });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.castShadow = op > 0.5; mesh.receiveShadow = op > 0.5;
+    if (p.pick) { mesh.userData.pick = p.pick; mesh.userData.dragId = p.dragId; pickables.push(mesh); }
+    const g = groupFor(p.dragId); g.add(mesh);
+    g.add(edges(geo, "#ffffff", 0.35 * op));
   }
   function addPlate(p: StagePlate) {
     const geo = new THREE.PlaneGeometry(Math.max(p.w, 0.01), Math.max(p.d, 0.01));
@@ -556,7 +586,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
   function setModel(m: StageModel) {
     model = m; ox = m.area.w / 2; oy = m.area.d / 2; modelSeq++;
     clear();
-    m.plates.forEach(addPlate); m.boxes.forEach(addBox); m.labels.forEach(addLabel);
+    m.plates.forEach(addPlate); m.boxes.forEach(addBox); (m.prisms ?? []).forEach(addPrism); m.labels.forEach(addLabel);
     const span = Math.max(m.area.w, m.area.d, 10);
     sun.position.set(span * 0.6, span * 1.2 + m.area.h, span * 0.4); sun.target.position.set(0, 0, 0);
     const sc = sun.shadow.camera; sc.left = -span; sc.right = span; sc.top = span; sc.bottom = -span; sc.near = 0.5; sc.far = span * 4 + m.area.h * 2; sc.updateProjectionMatrix();
