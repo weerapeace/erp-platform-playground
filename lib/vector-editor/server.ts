@@ -45,6 +45,7 @@ export function toVectorFileRow(r: Record<string, unknown>): VectorFileRow {
     version_count: Number(r.version_count ?? 0), size_bytes: r.size_bytes == null ? null : Number(r.size_bytes),
     font_map: cleanFontMap(r.font_map),
     original_sha256: vers.find((v) => v.kind === "original")?.sha256 ?? null,
+    kind_counts: { original: vers.filter((v) => v.kind === "original").length, version: vers.filter((v) => v.kind === "version").length, export: vers.filter((v) => v.kind === "export").length },
     source_key: (r.source_key as string | null) ?? null, source_label: (r.source_label as string | null) ?? null, source_href: (r.source_href as string | null) ?? null,
     created_by_name: (r.created_by_name as string | null) ?? null, updated_by_name: (r.updated_by_name as string | null) ?? null,
     created_at: String(r.created_at), updated_at: String(r.updated_at),

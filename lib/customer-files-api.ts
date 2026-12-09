@@ -15,6 +15,8 @@ export type CustomerFileItemView = {
   thumb: string | null; drive_url: string | null; trashed: boolean; sender_name: string | null; created_at: string;
   /** ประเภทรายการ (key CUSTOMER_ITEM_TYPES) · เลขที่ใบ — ใส่ตอนส่งจากหน้าระบบ (2026-12-09) */
   item_type: string | null; doc_no: string | null;
+  /** ที่เก็บไฟล์ในคลัง (R2 key หรือ "drive:<id>") — ใช้ปุ่ม "เปิดใน Vector Editor" (lib/open-with) */
+  r2_key: string | null;
 };
 export type CustomerFileAlbumView = {
   id: string; title: string; custom_title: string | null; partner: { id: string; name: string } | null; so: { id: string; order_no: string } | null;
@@ -56,7 +58,7 @@ export async function listCustomerFileAlbums(admin: Admin, f: { partnerId?: stri
       id: it.id as string, asset_id: (it.asset_id as string | null) ?? null,
       name: s(a?.title) ? `${s(a?.title)}${it.ext ? `.${it.ext}` : ""}` : s(it.original_name) || s(a?.file_name) || "รูป",
       ext: s(it.ext), size: (it.size_bytes as number | null) ?? null, status: s(it.status), storage: (it.storage as string | null) ?? null,
-      thumb: thumbFor(a?.r2_key as string | null), drive_url: (it.drive_url as string | null) ?? null, trashed: s(a?.status) === "trashed",
+      thumb: thumbFor(a?.r2_key as string | null), r2_key: (a?.r2_key as string | null) ?? null, drive_url: (it.drive_url as string | null) ?? null, trashed: s(a?.status) === "trashed",
       sender_name: (it.sender_name as string | null) ?? null, created_at: s(it.created_at),
       item_type: (it.item_type as string | null) ?? null, doc_no: (it.doc_no as string | null) ?? null,
     };

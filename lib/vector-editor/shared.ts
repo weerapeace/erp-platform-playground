@@ -116,6 +116,8 @@ export type VectorFileRow = {
   original_sha256: string | null;
   /** เปิดมาจากไฟล์ที่อื่นในระบบ (เซสชัน 1b · lib/open-with): กุญแจต้นทาง + "มาจากไหน" ภาษาคน + ลิงก์กลับหน้าต้นทาง · อัปเองในคลัง = null */
   source_key: string | null; source_label: string | null; source_href: string | null;
+  /** นับเวอร์ชันแยกชนิด (ต้นฉบับ / เวอร์ชันแก้ / ไฟล์ส่งออก) — ใช้บอกสถานะในกล่องใบสั่งขาย · ไม่มี = ไม่รู้ */
+  kind_counts?: { original: number; version: number; export: number };
   created_by_name: string | null; updated_by_name: string | null; created_at: string; updated_at: string;
   deleted_at: string | null; deleted_by_name: string | null;
 };
