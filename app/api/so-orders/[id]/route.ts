@@ -20,6 +20,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { guardApi } from "@/lib/api-auth";
+import { docLockError } from "@/lib/doc-print-lock-server";
+import { soOrderActionError } from "@/lib/so-order-status";
 import { writeAudit, auditDiff } from "@/lib/audit";
 import { checkQuotePull, orderQuoteIds, quotePullProblems, syncQuoteConversions } from "@/lib/quote-convert";
 import { checkLineSkus, computeTotals, lineQuoteIds, lineRow, resolveLineGroups, writeBackQuoteLineSkus, type SoOrderHeaderInput, type SoOrderLineInput } from "../shared";
@@ -168,7 +170,10 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
 
   // ── แก้ไขใบ ─────────────────────────────────────────────
   if (action === "save") {
-    if (order.status === "cancelled") return NextResponse.json({ error: "ใบที่ยกเลิกแล้ว แก้ไม่ได้" }, { status: 400 });
+    const stErr = soOrderActionError(order.status as string, "save");   // กติกาสถานะกลาง lib/so-order-status
+    if (stErr) return NextResponse.json({ error: stErr }, { status: 400 });
+    const locked = await docLockError(admin, "so_doc", id);   // พิมพ์ใบสั่งขายแล้ว = ล็อก (lib/doc-print-lock)
+    if (locked) return NextResponse.json({ error: locked, locked: true }, { status: 423 });
     const header = b.header ?? {};
     const lines = (b.lines ?? []).filter((l) => (l.product_name ?? "").trim() || l.sku);
     if (lines.length === 0) return NextResponse.json({ error: "ต้องมีรายการสินค้าอย่างน้อย 1 บรรทัด" }, { status: 400 });
@@ -263,7 +268,8 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
 
   // ── ส่งแล้ว (ออกใบขายให้เลยได้) ─────────────────────────
   if (action === "ship") {
-    if (order.status === "cancelled") return NextResponse.json({ error: "ใบที่ยกเลิกแล้ว ส่งไม่ได้" }, { status: 400 });
+    const stErr = soOrderActionError(order.status as string, "ship");
+    if (stErr) return NextResponse.json({ error: stErr }, { status: 400 });
     let invoiceId = (order.invoice_so_id as string | null) ?? null;
 
     let warning: string | null = null;
@@ -289,6 +295,8 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
 
   // ── ยกเลิก / เปิดใหม่ ───────────────────────────────────
   if (action === "cancel") {
+    const stErr = soOrderActionError(order.status as string, "cancel");
+    if (stErr) return NextResponse.json({ error: stErr }, { status: 400 });
     const { error } = await admin.from("so_orders")
       .update({ status: "cancelled", cancelled_at: now, cancel_reason: b.reason ?? null, updated_at: now }).eq("id", id);
     if (error) return NextResponse.json({ error: error.message }, { status: 400 });
@@ -297,6 +305,8 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     return NextResponse.json({ ok: true, error: null });
   }
   if (action === "reopen") {
+    const stErr = soOrderActionError(order.status as string, "reopen");
+    if (stErr) return NextResponse.json({ error: stErr }, { status: 400 });
     // ใบเสนอราคาที่ระหว่างนี้ถูกใช้ที่อื่น/ถูกปฏิเสธ → ปลดออกจากบรรทัด (รายการยังอยู่ ไม่ผูกใบเสนอราคาแล้ว)
     const quoteIds = await orderQuoteIds(admin, id);
     const problems = await quotePullProblems(admin, quoteIds, { orderId: id });
@@ -323,6 +333,8 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
   const { data: cur } = await admin.from("so_orders").select("order_no, mo_opened_at, invoice_so_id").eq("id", id).maybeSingle();
   if (!cur) return NextResponse.json({ error: "ไม่พบใบสั่งขาย" }, { status: 404 });
   const o = cur as { order_no: string | null; mo_opened_at: string | null; invoice_so_id: string | null };
+  const locked = await docLockError(admin, "so_doc", id);   // พิมพ์แล้ว = ล็อก ลบไม่ได้
+  if (locked) return NextResponse.json({ error: locked, locked: true }, { status: 423 });
   if (o.mo_opened_at || o.invoice_so_id) {
     return NextResponse.json({ error: "ใบนี้เปิดใบสั่งผลิต/ออกใบขายไปแล้ว — ใช้ 'ยกเลิก' แทนการลบ" }, { status: 400 });
   }

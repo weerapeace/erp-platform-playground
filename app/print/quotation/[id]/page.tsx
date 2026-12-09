@@ -4,6 +4,8 @@ import { LoadingState } from "@/components/state-views";
 import { useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { PrintToolbar, PrintFrame, ReportLayoutControls } from "@/components/report";
+import { usePrintLog } from "@/components/report/use-print-log";
+import { useDocLock } from "@/components/doc-print-lock";
 import { usePrintPartEditor } from "@/components/print-part-style";
 import { PrintPresetMenu } from "@/components/print-presets";
 import { usePrintBlocksEditor } from "@/components/print-blocks-editor";
@@ -164,6 +166,10 @@ export default function PrintQuotationPage() {
 
   // ชื่อไฟล์ตอนบันทึก PDF — "ใบเสนอราคา - QT-202607-0005" (ของกลาง lib/print-filename)
   const fileName = useMemo(() => docFileName("ใบเสนอราคา", quote?.quote_number), [quote?.quote_number]);
+  // ประวัติพิมพ์ (ของกลาง) — พิมพ์แล้ว = ล็อกไม่ให้แก้ (lib/doc-print-lock · สเปกข้อ 2)
+  const logItems = useMemo(() => (quote ? [{ doc_id: id, doc_no: quote.quote_number ?? null }] : []), [id, quote]);
+  usePrintLog("quotation", logItems);
+  const lock = useDocLock("quotation", id);
 
   const html = useMemo(() => {
     if (!quote) return "";
@@ -231,7 +237,7 @@ export default function PrintQuotationPage() {
   };
   // ใบร่าง = แก้ได้ · ส่งแล้ว/ตอบรับแล้ว = แอดมิน (qt.edit_sent) แก้ได้ · แปลงแล้ว/ปิดแล้ว = ห้าม
   const canEditSent = usePermission("qt.edit_sent");
-  const isDraft = quote?.status === "draft" || (canEditSent && (QUOTE_EDITABLE_AFTER_SEND as readonly string[]).includes(quote?.status ?? ""));
+  const isDraft = !lock.state.locked && (quote?.status === "draft" || (canEditSent && (QUOTE_EDITABLE_AFTER_SEND as readonly string[]).includes(quote?.status ?? "")));
 
   const loadDefaultLayout = async () => {
     setLayoutDefaultMessage("กำลังโหลดค่าเริ่มต้น...");
@@ -296,7 +302,7 @@ export default function PrintQuotationPage() {
                 onSetDefault={saveDefaultLayout} onUseDefault={loadDefaultLayout} savingDefault={savingLayoutDefault} />}
               trailing={(
                 <button type="button" onClick={() => isDraft && setEditOpen(true)} disabled={!isDraft}
-                  title={isDraft ? "แก้ลูกค้า รายการ ราคา ในใบนี้" : "ใบที่ส่งลูกค้าแล้ว/ปิดแล้ว แก้ไม่ได้ — แก้ได้เฉพาะใบร่าง (ใบที่ส่งแล้วใช้ \"ไม่ผ่าน · เปิดใบใหม่แทน\" ในใบงาน)"}
+                  title={isDraft ? "แก้ลูกค้า รายการ ราคา ในใบนี้" : lock.state.locked ? "ใบนี้พิมพ์แล้ว ล็อกไม่ให้แก้ — ปลดล็อกที่หน้าใบเสนอราคา หรือทำเป็นใบใหม่" : "ใบที่ส่งลูกค้าแล้ว/ปิดแล้ว แก้ไม่ได้ — แก้ได้เฉพาะใบร่าง (ใบที่ส่งแล้วใช้ \"ไม่ผ่าน · เปิดใบใหม่แทน\" ในใบงาน)"}
                   className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 text-sm font-medium text-sky-700 hover:bg-sky-100 disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-50 disabled:text-slate-400">
                   <Icon value="i:edit" className="text-[15px]" />แก้ใบเสนอราคา
                 </button>

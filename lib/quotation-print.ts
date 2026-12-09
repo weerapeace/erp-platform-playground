@@ -34,6 +34,8 @@ export type QuotePrintDetail = {
   total_vat?: number | null;
   grand_total?: number | null;
   note?: string | null;
+  /** ชื่อหัวใบ (ค่าเริ่ม "ใบเสนอราคา") — ใบสั่งขายใช้ตัวสร้างนี้ร่วมกัน: /print/so-order/<id> */
+  doc_title?: string | null;
   lines: QuoteLinePrint[];
 };
 
@@ -349,6 +351,7 @@ export function buildQuotationHtml(
   layoutInput: Partial<ReportLayoutSettings> = {},
 ): string {
   const layout = normalizeReportLayout(layoutInput);
+  const docTitle = quote.doc_title?.trim() || "ใบเสนอราคา";
   const pageValues = quotePageValues(quote);
   const rows = sortQuoteLines(quote.lines, layout).map((line, index) => {
     const src = imageSrc(line, origin);
@@ -394,7 +397,7 @@ export function buildQuotationHtml(
       <div class="qh-left">
         <div class="qh-company" data-pp="company">${escapeHtml(COMPANY_NAME)}</div>
         <div class="qh-address" data-pp="address">${escapeHtml(COMPANY_ADDRESS)}</div>
-        <div class="qh-title" data-pp="title">ใบเสนอราคา</div>
+        <div class="qh-title" data-pp="title">${escapeHtml(docTitle)}</div>
       </div>
       <table class="qh-meta" data-pp="meta">
         <tr><td>เลขที่</td><td>${escapeHtml(quote.quote_number || "-")}</td></tr>
@@ -420,7 +423,7 @@ export function buildQuotationHtml(
 <html lang="th">
 <head>
   <meta charset="utf-8">
-  <title>${escapeHtml(docFileName("ใบเสนอราคา", quote.quote_number))}</title>
+  <title>${escapeHtml(docFileName(docTitle, quote.quote_number))}</title>
   <base href="${escapeHtml(origin || "/")}">
   ${isCards ? printPartFontLinks(layout.partStyles) : ""}
   <style>
@@ -516,7 +519,7 @@ export function buildQuotationHtml(
       <div class="company-name">${escapeHtml(COMPANY_NAME)}</div>
       <div class="company-address">${escapeHtml(COMPANY_ADDRESS)}</div>
     </div>
-    <h1>ใบเสนอราคา</h1>
+    <h1>${escapeHtml(docTitle)}</h1>
 
     <section class="header-box${layout.showCustomer ? "" : " header-no-customer"}">
       ${layout.showCustomer ? `<div class="header-left">
@@ -527,7 +530,7 @@ export function buildQuotationHtml(
       </div>` : ""}
       <div class="header-right">
         <div><span class="label">วันที่:</span> ${escapeHtml(thaiDate(quote.quote_date))}</div>
-        <div><span class="label">เลขที่ใบเสนอราคา:</span> ${escapeHtml(quote.quote_number || "-")}</div>
+        <div><span class="label">เลขที่${escapeHtml(docTitle)}:</span> ${escapeHtml(quote.quote_number || "-")}</div>
         ${layout.showResponsible ? `<div><span class="label">ผู้รับผิดชอบ:</span> ${escapeHtml(quote.sale_person_name || "-")}</div>` : ""}
       </div>
     </section>`}

@@ -15,16 +15,16 @@ import type { ColumnDef } from "@tanstack/react-table";
 import type { QuoteListItem, QuoteDetail, QuoteLine } from "@/app/api/quotations/route";
 import { SOLineEditor, SalesLineCompactTable } from "@/components/sales-line-items";
 import { QuotationFormModal, quoteLinesToEditor, QUOTE_EDITABLE_AFTER_SEND } from "@/components/quotation-form-modal";
+import { DocLockBanner, DocPrintChip, useDocLock, useDocLockStates } from "@/components/doc-print-lock";
+import { QUOTE_STATUS_LABEL } from "@/lib/quote-status";
 
 // ---- helpers ----
 
 const baht = (n: number | null | undefined) =>
   "฿" + Number(n ?? 0).toLocaleString("th-TH", { minimumFractionDigits: 2 });
 
-const STATUS_LABEL: Record<string, string> = {
-  draft: "ร่าง", sent: "ส่งแล้ว", accepted: "ตอบรับแล้ว", converted: "แปลงเป็น SO แล้ว",
-  rejected: "ปฏิเสธ", expired: "หมดอายุ", cancelled: "ยกเลิก",
-};
+// ป้ายสถานะ = ของกลาง lib/quote-status (ส่งแล้ว = รออนุมัติ · ตอบรับ = อนุมัติแล้ว · เจ้าของเลือก 2026-12-09)
+const STATUS_LABEL = QUOTE_STATUS_LABEL;
 const STATUS_STYLE: Record<string, string> = {
   draft: "bg-slate-100 text-slate-600", sent: "bg-amber-100 text-amber-700",
   accepted: "bg-blue-100 text-blue-700", converted: "bg-emerald-100 text-emerald-700",
@@ -80,6 +80,11 @@ export default function QuotationsPage() {
   const [expandedDetails, setExpandedDetails] = useState<Record<string, QuoteDetailView>>({});
   const [expandedLoading, setExpandedLoading] = useState<Record<string, boolean>>({});
   const [visibleRows, setVisibleRows] = useState<QuoteListItem[]>([]);
+  // พิมพ์แล้วล็อก (ของกลาง components/doc-print-lock · สเปกข้อ 2) — ป้ายในตาราง + ตัวกรองยังไม่พิมพ์ + ปิดปุ่มแก้
+  const [lockReload, setLockReload] = useState(0);
+  const lockStates = useDocLockStates("quotation", useMemo(() => rows.map((r) => r.id), [rows]), lockReload);
+  const detailLock = useDocLock("quotation", detailOpen ? detail?.id : null);
+  const isLocked = useCallback((id: string) => !!lockStates.get(id)?.locked, [lockStates]);
 
   // workflow
   const [wfLoading, setWfLoading] = useState(false);
@@ -190,7 +195,7 @@ export default function QuotationsPage() {
     });
     const json = await res.json();
     if (json.error) throw new Error(json.error);
-  }, [user?.name]);
+  }, [user?.name, lockStates]);
 
   const transition = async (id: string, action: string, reason?: string) => {
     setWfLoading(true);
@@ -339,13 +344,13 @@ export default function QuotationsPage() {
     { ...QUOTATION_ROW_ACTIONS[0], iconKey: QUOTATION_ROW_ACTIONS[0].defaultIconKey, onClick: (row: QuoteListItem) => openDetail(row.id) },
     { ...QUOTATION_ROW_ACTIONS[1], iconKey: QUOTATION_ROW_ACTIONS[1].defaultIconKey, onClick: (row: QuoteListItem) => toggleExpanded(row) },
     { ...QUOTATION_ROW_ACTIONS[2], iconKey: QUOTATION_ROW_ACTIONS[2].defaultIconKey, onClick: (row: QuoteListItem) => openPrint(row.id) },
-    { ...QUOTATION_ROW_ACTIONS[3], iconKey: QUOTATION_ROW_ACTIONS[3].defaultIconKey, show: (row: QuoteListItem) => canEditQuote(row.status), onClick: (row: QuoteListItem) => openEditFromRow(row) },
+    { ...QUOTATION_ROW_ACTIONS[3], iconKey: QUOTATION_ROW_ACTIONS[3].defaultIconKey, show: (row: QuoteListItem) => canEditQuote(row.status) && !isLocked(row.id), onClick: (row: QuoteListItem) => openEditFromRow(row) },
     { ...QUOTATION_ROW_ACTIONS[4], iconKey: QUOTATION_ROW_ACTIONS[4].defaultIconKey, show: (row: QuoteListItem) => row.status === "draft" && canSend, onClick: (row: QuoteListItem) => transition(row.id, "send") },
     { ...QUOTATION_ROW_ACTIONS[5], iconKey: QUOTATION_ROW_ACTIONS[5].defaultIconKey, show: (row: QuoteListItem) => row.status === "sent" && canAccept, onClick: (row: QuoteListItem) => transition(row.id, "accept") },
     { ...QUOTATION_ROW_ACTIONS[6], iconKey: QUOTATION_ROW_ACTIONS[6].defaultIconKey, show: (row: QuoteListItem) => ["sent", "accepted"].includes(row.status) && canAccept, onClick: (row: QuoteListItem) => convertToSO(row.id) },
     { ...QUOTATION_ROW_ACTIONS[7], iconKey: QUOTATION_ROW_ACTIONS[7].defaultIconKey, show: (row: QuoteListItem) => row.status === "sent" && canReject, onClick: (row: QuoteListItem) => rejectFromRow(row) },
     { ...QUOTATION_ROW_ACTIONS[8], iconKey: QUOTATION_ROW_ACTIONS[8].defaultIconKey, variant: "danger" as const, show: (row: QuoteListItem) => row.status === "draft" && canCancel, onClick: (row: QuoteListItem) => transition(row.id, "cancel") },
-  ], [canAccept, canCancel, canEditQuote, canReject, canSend, openEditFromRow, openPrint, rejectFromRow, toggleExpanded]);
+  ], [canAccept, canCancel, canEditQuote, canReject, canSend, isLocked, openEditFromRow, openPrint, rejectFromRow, toggleExpanded]);
 
   const bulkActions = useMemo(() => [
     { label: "ส่งที่เลือก", onClick: (selectedRows: QuoteListItem[]) => bulkTransition(selectedRows, "send") },
@@ -414,21 +419,29 @@ export default function QuotationsPage() {
       id: "line_count", accessorKey: "line_count", header: "รายการ", size: 70,
       cell: ({ getValue }) => <span className="text-xs text-slate-500">{getValue() as number}</span>,
     },
-  ], [expandedIds, toggleExpanded]);
+    {
+      id: "print_state", header: "พิมพ์", size: 100, enableSorting: false,
+      cell: ({ row }) => <DocPrintChip state={lockStates.get(row.original.id)} />,
+    },
+  ], [expandedIds, lockStates, toggleExpanded]);
 
   // ---- Saved Views (ของกลาง §14) ----
   const views = useMemo(() => {
     const monthPrefix = new Date().toISOString().slice(0, 7);
     const myName = user?.name ?? "";
     return [
+      // เปิดมาเห็น "กำลังดำเนินการ" (ร่าง + รออนุมัติ) ก่อน · ยกเลิกซ่อนไว้แท็บของตัวเอง ไม่ลบ (สเปกข้อ 1)
+      { id: "active",    label: "กำลังดำเนินการ", filter: (r: Record<string, unknown>) => r.status === "draft" || r.status === "sent" },
       { id: "all",       label: "ทั้งหมด" },
       { id: "mine",      label: "👤 ของฉัน",     filter: (r: Record<string, unknown>) => String(r.sale_person_name ?? "") === myName },
       { id: "draft",     label: "📝 ร่าง",        filter: (r: Record<string, unknown>) => r.status === "draft" },
-      { id: "sent",      label: "📤 ส่งแล้ว",     filter: (r: Record<string, unknown>) => r.status === "sent" },
-      { id: "accepted",  label: "👍 ตอบรับแล้ว",  filter: (r: Record<string, unknown>) => r.status === "accepted" },
+      { id: "sent",      label: "⏳ รออนุมัติ",   filter: (r: Record<string, unknown>) => r.status === "sent" },
+      { id: "accepted",  label: "👍 อนุมัติแล้ว", filter: (r: Record<string, unknown>) => r.status === "accepted" },
       { id: "converted", label: "✅ แปลงเป็น SO",  filter: (r: Record<string, unknown>) => r.status === "converted" },
       { id: "rejected",  label: "❌ ปฏิเสธ",      filter: (r: Record<string, unknown>) => r.status === "rejected" },
       { id: "expired",   label: "⏰ หมดอายุ",     filter: (r: Record<string, unknown>) => r.status === "expired" },
+      { id: "cancelled", label: "⊘ ยกเลิก",      filter: (r: Record<string, unknown>) => r.status === "cancelled" },
+      { id: "unprinted", label: "🖨 ยังไม่พิมพ์", filter: (r: Record<string, unknown>) => r.status !== "cancelled" && !lockStates.get(String(r.id))?.printed },
       { id: "month",     label: "🗓 เดือนนี้",    filter: (r: Record<string, unknown>) => String(r.quote_date ?? "").startsWith(monthPrefix) },
     ];
   }, [user?.name]);
@@ -501,6 +514,7 @@ export default function QuotationsPage() {
               canReject={canReject}
               canCancel={canCancel}
               canEditSent={canEditSent}
+              locked={isLocked(row.id)}
               onOpenDetail={() => openDetail(row.id)}
               onPrint={() => openPrint(row.id)}
               onEdit={() => openEditFromRow(row)}
@@ -530,8 +544,8 @@ export default function QuotationsPage() {
 
             {detail.status === "draft" && (
               <>
-                <button onClick={() => openEdit(detail)}
-                  className="h-9 px-4 text-sm border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50">✎ แก้ไข</button>
+                {!detailLock.state.locked && <button onClick={() => openEdit(detail)}
+                  className="h-9 px-4 text-sm border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50">✎ แก้ไข</button>}
                 {canSend && (
                   <button onClick={() => transition(detail.id, "send")} disabled={wfLoading}
                     className="h-9 px-4 text-sm bg-amber-600 text-white rounded-lg hover:bg-amber-700 disabled:opacity-50">📤 ส่งใบเสนอราคา</button>
@@ -541,16 +555,16 @@ export default function QuotationsPage() {
                     className="h-9 px-4 text-sm border border-red-200 text-red-600 rounded-lg hover:bg-red-50 disabled:opacity-50">⊘ ยกเลิก</button>
                 )}
                 {/* ใบร่างลบได้เลย (ของกลาง) — ใบที่ส่งแล้วใช้ ยกเลิก */}
-                <DeleteDraftButton apiPath="/api/quotations" id={detail.id} docLabel="ใบเสนอราคา" number={detail.quote_number} disabled={wfLoading}
+                {!detailLock.state.locked && <DeleteDraftButton apiPath="/api/quotations" id={detail.id} docLabel="ใบเสนอราคา" number={detail.quote_number} disabled={wfLoading}
                   onDeleted={(msg) => {
                     flash(msg); setDetailOpen(false);
                     setExpandedDetails(prev => { const next = { ...prev }; delete next[detail.id]; return next; });
                     void fetchList();
-                  }} />
+                  }} />}
               </>
             )}
 
-            {canEditSent && (QUOTE_EDITABLE_AFTER_SEND as readonly string[]).includes(detail.status) && (
+            {canEditSent && !detailLock.state.locked && (QUOTE_EDITABLE_AFTER_SEND as readonly string[]).includes(detail.status) && (
               <button onClick={() => openEdit(detail)} title="ใบนี้ส่งลูกค้าแล้ว — แก้ได้เฉพาะแอดมิน · ยอดคำนวณใหม่ + บันทึกประวัติว่าแก้อะไร"
                 className="h-9 px-4 text-sm border border-amber-300 bg-amber-50 rounded-lg text-amber-800 hover:bg-amber-100">✏️ แก้ไข (แอดมิน)</button>
             )}
@@ -591,6 +605,8 @@ export default function QuotationsPage() {
           <div className="h-64 bg-slate-100 animate-pulse rounded" />
         ) : (
           <div className="space-y-4">
+            <DocLockBanner lock={detailLock} docNo={detail.quote_number} onDuplicate={canCreate ? () => void copyQuote(detail.id) : undefined}
+              onChanged={() => setLockReload((n) => n + 1)} />
             <div className="grid grid-cols-4 gap-3 text-sm">
               <Info label="ลูกค้า" value={detail.customer_name} />
               <Info label="เซลส์" value={detail.sale_person_name} />
@@ -703,6 +719,7 @@ function QuoteExpandedPanel({
   canReject,
   canCancel,
   canEditSent,
+  locked = false,
   onOpenDetail,
   onPrint,
   onEdit,
@@ -723,6 +740,8 @@ function QuoteExpandedPanel({
   canReject: boolean;
   canCancel: boolean;
   canEditSent: boolean;
+  /** พิมพ์แล้วล็อก = ซ่อนปุ่มแก้ไข (lib/doc-print-lock) */
+  locked?: boolean;
   onOpenDetail: () => void;
   onPrint: () => void;
   onEdit: () => void;
@@ -770,7 +789,7 @@ function QuoteExpandedPanel({
                 ⧉ คัดลอก
               </button>
             )}
-            {(detail.status === "draft" || (canEditSent && (QUOTE_EDITABLE_AFTER_SEND as readonly string[]).includes(detail.status))) && (
+            {!locked && (detail.status === "draft" || (canEditSent && (QUOTE_EDITABLE_AFTER_SEND as readonly string[]).includes(detail.status))) && (
               <button type="button" onClick={onEdit}
                 className={`h-8 px-3 text-xs border rounded-lg ${detail.status === "draft" ? "border-slate-200 text-slate-700 hover:bg-slate-50" : "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"}`}>
                 {detail.status === "draft" ? "แก้ไข" : "แก้ไข (แอดมิน)"}

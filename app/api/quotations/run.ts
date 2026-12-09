@@ -9,6 +9,7 @@
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { auditChangeMeta, auditLinesDiff, writeAudit, type AuditChangeRecord } from "@/lib/audit";
 import type { QuoteLine } from "./route";
+import { docLockError } from "@/lib/doc-print-lock-server";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 type RunResult = { status: number; body: Record<string, unknown> };
@@ -32,6 +33,9 @@ export async function runQuoteCreate(rpc: QuoteRpc, body: QuoteCreateBody): Prom
 
 export async function runQuoteUpdate(rpc: QuoteRpc, admin: Admin, id: string, body: QuotePatchBody, user: { id: string; email?: string | null } | null): Promise<RunResult> {
   // สิทธิ์ + สถานะตรวจในฟังก์ชันฐานข้อมูล: ร่าง = qt.edit · ส่งแล้ว/ตอบรับแล้ว = qt.edit_sent (แอดมิน) · อื่น ๆ ห้ามแก้
+  // พิมพ์แล้ว = ล็อก (lib/doc-print-lock · ปลดล็อกได้ด้วยสิทธิ์ sales.unlock_printed) — กันทั้งหน้าเว็บและประตู Claude
+  const locked = await docLockError(admin, "quotation", id);
+  if (locked) return J({ error: locked, locked: true }, { status: 423 });
   const before = await quoteSnapshot(admin, id);
   const { data, error } = await rpc("erp_playground_quote_update", {
     p_id: id, p_header: body.header ?? null, p_lines: body.lines ?? null, p_actor: body.actor ?? null,   // null = ไม่แก้หัวใบ (ส่ง {} ชนบั๊ก v_cust ในฟังก์ชัน)

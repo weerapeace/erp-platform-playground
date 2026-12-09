@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { guardApi, requireSignedIn, rpcAccessDenied } from "@/lib/api-auth";
+import { docLockError } from "@/lib/doc-print-lock-server";
 import { deleteDraftSalesDoc } from "@/lib/sales-doc-delete";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { runQuoteUpdate, quoteRpcFromClient, type QuotePatchBody } from "../run";
@@ -128,6 +129,8 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
   const { id } = await params;
   const { data: { user } } = await supabaseFromRequest(request).auth.getUser();
   const actorName = new URL(request.url).searchParams.get("actor") || (user?.user_metadata?.name as string) || user?.email || null;
+  const locked = await docLockError(supabaseAdmin(), "quotation", id);   // พิมพ์แล้ว = ล็อก ลบไม่ได้ (ใช้ "ยกเลิก" หรือปลดล็อกก่อน)
+  if (locked) return NextResponse.json({ error: locked, locked: true }, { status: 423 });
   const r = await deleteDraftSalesDoc(supabaseAdmin(), "quotation", id, { id: user?.id ?? null, name: actorName });
   if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status });
   return NextResponse.json({ deleted: true, number: r.number, error: null });

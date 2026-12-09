@@ -32,6 +32,8 @@ import { SOLineEditor, SalesTotalsPreview, VatModeToggle, calculateEditorTotals,
 import { DateInput } from "@/components/date-input";
 import { Icon } from "@/components/icon";
 import { PrintHistoryBadge } from "@/components/print-history";
+import { DocLockBanner, DocPrintChip, useDocLock, useDocLockStates } from "@/components/doc-print-lock";   // พิมพ์ใบสั่งขายแล้วล็อก
+import { SO_ORDER_STATUS } from "@/lib/so-order-status";
 import type { SoLineMo, SoLineProgress } from "@/lib/mo-so-rule";
 import type { SoLineStage } from "@/lib/so-order-stage";
 import { SourceDocPickerModal, type SourceDocRow } from "@/components/source-doc-picker";
@@ -78,11 +80,8 @@ type LineMeta = { mo_id: string | null; mo_no: string | null; quote_id?: string 
   due_date?: string | null };
 type Company = { id: string; company_code: string; name: string; is_default: boolean; vat_registered: boolean };
 
-const ST: Record<string, { label: string; color: string }> = {
-  confirmed: { label: "ยืนยันแล้ว", color: "#378ADD" },
-  shipped:   { label: "ส่งแล้ว",    color: "#1D9E75" },
-  cancelled: { label: "ยกเลิก",     color: "#DC2626" },
-};
+// ป้าย/สี + กติกาเปลี่ยนสถานะ = ของกลาง lib/so-order-status
+const ST = SO_ORDER_STATUS;
 const money = (n: number) => "฿" + (Math.round(n) || 0).toLocaleString("th-TH");
 const dayText = (s: string | null) => (s ? new Date(s + "T00:00:00").toLocaleDateString("th-TH", { day: "numeric", month: "short" }) : "—");
 /** ใบที่ยังต้องใส่วันนัดส่ง (ยืนยันแล้ว · ยังไม่ส่ง · ไม่ถูกรวม) — ปุ่มกรอง "ยังไม่ใส่วันนัดส่ง" */
@@ -117,6 +116,8 @@ export default function SoOrdersPage() {
   const toast = useToast();
 
   const [rows, setRows] = useState<Row[]>([]);
+  const [lockReload, setLockReload] = useState(0);
+  const lockStates = useDocLockStates("so_doc", useMemo(() => rows.map((r) => r.id), [rows]), lockReload);
   const [companies, setCompanies] = useState<Company[]>([]);
   const [loading, setLoading] = useState(true);
   const [status, setStatus] = useState("");
@@ -148,6 +149,7 @@ export default function SoOrdersPage() {
   // ป๊อปตั้งวันนัดส่ง (ทั้งใบ / เฉพาะรายการ / หลายใบ) — ./due-editor
   const [dueFor, setDueFor] = useState<{ title: string; subtitle?: string; value: string | null; baseDate: string | null; moHint: string | null; items: (due: string | null) => SoDueItem[]; label: (due: string | null) => string; reopen?: string } | null>(null);
   const [noDue, setNoDue] = useState(false);
+  const [unprinted, setUnprinted] = useState(false);   // ตัวกรอง "ยังไม่พิมพ์ใบสั่งขาย"
   // ลิงก์ ?nodue=1 (ทางลัดจากหน้าจัดการ LINE) = เปิดมากรอง "ยังไม่ใส่วันนัดส่ง" ไว้เลย
   useEffect(() => { if (new URLSearchParams(window.location.search).get("nodue") === "1") setNoDue(true); }, []);
   const [mergeIds, setMergeIds] = useState<string[] | null>(null);
@@ -187,8 +189,9 @@ export default function SoOrdersPage() {
       .filter((r) => (status ? r.status === status : !r.merged_into_id))
       .filter((r) => !groupFilter || (r.groups ?? []).some((g) => g.id === groupFilter))
       .filter((r) => !noDue || needsDue(r))
+      .filter((r) => !unprinted || (r.status !== "cancelled" && !r.merged_into_id && !lockStates.get(r.id)?.printed))
       .filter((r) => !q || `${r.order_no ?? ""} ${r.customer_name ?? ""} ${r.customer_po_no ?? ""}`.toLowerCase().includes(q));
-  }, [rows, status, search, groupFilter, noDue]);
+  }, [rows, status, search, groupFilter, noDue, unprinted, lockStates]);
   // ชุดที่มีใบสั่งขายอยู่ (ไว้ทำปุ่มกรอง)
   const groupChips = useMemo(() => {
     const m = new Map<string, { id: string; name: string; n: number }>();
@@ -265,6 +268,19 @@ export default function SoOrdersPage() {
     headerDiscountType: form?.header_discount_type ?? "amount", headerDiscountValue: form?.header_discount_value ?? 0,
     shippingFee: form?.shipping_fee ?? 0,
   }), [form]);
+
+  // พิมพ์ใบสั่งขายแล้ว = ล็อก (lib/doc-print-lock · doc_type so_doc) — ใบเช็กไม่ล็อก
+  const formLock = useDocLock("so_doc", form?.id ?? null);
+  const locked = formLock.state.locked;
+  /** ทำเป็นใบใหม่ = คัดลอกหัวใบ+รายการเป็นใบใหม่ (ยังไม่บันทึก · ไม่ผูกใบสั่งผลิต/ใบเสนอราคาเดิม) */
+  const duplicateForm = () => {
+    if (!form) return;
+    setMeta({}); setOrphanMos([]); setMergedLines(0);
+    setEditing(true);
+    setForm({ ...form, id: null, order_no: null, status: "confirmed", mo_opened_at: null, invoice_so_id: null, order_date: today(),
+      lines: form.lines.map((l) => ({ ...l, tempId: String(Math.random()).slice(2) })) });
+    toast.success("คัดลอกเป็นใบใหม่แล้ว — ตรวจแล้วกดบันทึก (ใบเดิมไม่เปลี่ยน)");
+  };
 
   // ---- เปิดใบ ----
   const openNew = () => {
@@ -550,6 +566,8 @@ export default function SoOrdersPage() {
         <span className={`text-[10px] px-1.5 py-0.5 rounded ${r.mo_opened_at ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-400"}`}>{r.mo_opened_at ? "🏭 เปิดผลิตแล้ว" : "ยังไม่เปิดผลิต"}</span>
         {r.invoice_so_id && <a href={openLink("/sales-orders", r.invoice_so_id)} onClick={(e) => e.stopPropagation()} className="text-[10px] px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 hover:underline">🧾 ใบขาย</a>}
       </div> },
+    { key: "print", header: "พิมพ์", width: "6.5rem", align: "center",
+      cell: (r) => (r.status === "cancelled" || r.merged_into_id ? <span className="text-[10px] text-slate-300">—</span> : <DocPrintChip state={lockStates.get(r.id)} />) },
     { key: "status", header: "สถานะ", width: "7rem", align: "center", sortValue: (r) => ST[r.status]?.label ?? r.status, sortLabel: "สถานะ",
       cell: (r) => {
         if (r.merged_into_id) return <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 whitespace-nowrap">รวมเข้าใบอื่น</span>;
@@ -604,6 +622,9 @@ export default function SoOrdersPage() {
             className={`h-8 px-3 inline-flex items-center gap-1 text-sm rounded-lg border ${noDue ? "bg-amber-500 text-white border-amber-500" : "bg-white text-amber-700 border-amber-200"}`}>
             <Icon name="calendar" /> ยังไม่ใส่วันนัดส่ง ({rows.filter(needsDue).length})</button>
         )}
+        <button onClick={() => setUnprinted(!unprinted)} title="ใบสั่งขายที่ยังไม่ได้พิมพ์ให้ลูกค้า (พิมพ์แล้วจะล็อกไม่ให้แก้)"
+          className={`h-8 px-3 inline-flex items-center gap-1 text-sm rounded-lg border ${unprinted ? "bg-slate-700 text-white border-slate-700" : "bg-white text-slate-600 border-slate-200"}`}>
+          <Icon name="print" /> ยังไม่พิมพ์ ({rows.filter((r) => r.status !== "cancelled" && !r.merged_into_id && !lockStates.get(r.id)?.printed).length})</button>
         {groupChips.length > 0 && <span className="ml-2 text-[11px] text-slate-400">ชุด:</span>}
         {groupChips.map((g) => (
           <button key={g.id} onClick={() => setGroupFilter(groupFilter === g.id ? "" : g.id)}
@@ -676,6 +697,10 @@ export default function SoOrdersPage() {
             <button onClick={() => setBillMatch({ id: form.id!, no: form.order_no ?? null })} title="ผูกใบขาย (บิล) เข้ารายการ — อัปเดตใบสั่งขายและใบสั่งผลิตพร้อมกัน"
               className="h-9 px-3 inline-flex items-center gap-1.5 text-sm border border-violet-200 text-violet-700 rounded-lg hover:bg-violet-50"><Icon name="refresh" /> อัปเดตสถานะ</button>
           )}
+          {form.id && !editing && form.status !== "cancelled" && (
+            <a href={`/print/so-order/${form.id}`} target="_blank" rel="noopener noreferrer" title="ใบสั่งขายฉบับให้ลูกค้า — พิมพ์/บันทึก PDF แล้วใบนี้จะล็อกไม่ให้แก้"
+              className="h-9 px-3 inline-flex items-center gap-1.5 text-sm border border-blue-200 text-blue-700 rounded-lg hover:bg-blue-50"><Icon name="print" /> พิมพ์ใบสั่งขาย</a>
+          )}
           {form.id && !editing && (
             <a href={`/print/so-order-status/${form.id}`} target="_blank" rel="noopener noreferrer" title="ใบไว้เดินเช็กของจริง — ระบบบอกขั้นไหน · ติ๊กขั้นที่เห็นจริง · นับได้กี่ชิ้น"
               className="h-9 px-3 inline-flex items-center gap-1.5 text-sm border border-slate-200 text-slate-600 rounded-lg hover:bg-slate-50"><Icon name="print" /> พิมพ์ใบเช็กสถานะ</a>
@@ -685,7 +710,7 @@ export default function SoOrdersPage() {
             <button onClick={() => void openRow({ id: form.id! })} disabled={saving} className="h-9 px-3 text-sm border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50">ยกเลิกการแก้</button>
           )}
           <button onClick={() => setForm(null)} disabled={saving} className="h-9 px-4 text-sm border border-slate-200 rounded-lg">ปิด</button>
-          {canEdit && form.status !== "cancelled" && (form.id && !editing ? (
+          {canEdit && form.status !== "cancelled" && !(form.id && !editing && locked) && (form.id && !editing ? (
             <button onClick={() => setEditing(true)} className="h-9 px-4 inline-flex items-center gap-1.5 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700">
               <Icon name="edit" /> แก้ไขรายการ
             </button>
@@ -695,6 +720,10 @@ export default function SoOrdersPage() {
             </button>
           ))}
         </> : null}>
+        {form && form.id && !editing && form.status !== "cancelled" && (
+          <div className="mb-3"><DocLockBanner lock={formLock} docNo={form.order_no} onDuplicate={canEdit ? duplicateForm : undefined}
+            onChanged={() => setLockReload((n) => n + 1)} /></div>
+        )}
         {form && form.id && !editing && (
           <SoOrderReadView
             header={{

@@ -1190,6 +1190,14 @@ export const SHARED_PARTS: SharedPart[] = [
     what: "บอกว่าเอกสารนี้พิมพ์ไปกี่ครั้ง ล่าสุดเมื่อไหร่ ใครพิมพ์",
   },
   {
+    key: "doc-print-lock", label: "พิมพ์แล้วล็อก + ปลดล็อก", code: "DocLockBanner · DocPrintChip · useDocLock", category: "print",
+    source: { path: "components/doc-print-lock" },
+    what: "เอกสารที่พิมพ์ให้ลูกค้าแล้วล็อกไม่ให้แก้ · ป้ายพิมพ์แล้ว/ยังไม่พิมพ์ในตาราง · ปลดล็อกต้องมีสิทธิ์ sales.unlock_printed + เหตุผล · ล็อกกลับได้ · ทำเป็นใบใหม่",
+    when: "เอกสารขายที่ส่งให้ลูกค้าแล้วห้ามแก้เงียบ ๆ (ใบเสนอราคา · ใบสั่งขาย) — เพิ่มประเภทที่ LOCK_DOC_TYPES ใน lib/doc-print-lock + เช็กฝั่ง API ด้วย docLockError",
+    notWhen: "แค่อยากโชว์ว่าพิมพ์กี่ครั้ง (ไม่ล็อก) — ใช้ PrintHistoryBadge · ใบเช็กภายใน/ใบงาน ไม่ต้องล็อก",
+    doc: "doc-print-lock.md",
+  },
+  {
     key: "pdfme-designer", label: "ตัวออกแบบเอกสารแบบลากวาง", code: "PdfmeDesigner", category: "print",
     source: { path: "components/pdfme-designer" },
     what: "ลากช่องข้อความ/ตาราง/รูป วางบนกระดาษ (pdfme) ฟอนต์ไทยพร้อม เก็บเป็นแม่แบบใน erp_report_templates",
