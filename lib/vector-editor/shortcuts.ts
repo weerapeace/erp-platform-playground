@@ -13,7 +13,7 @@ export type EditorShortcutId =
   | "tool.rect" | "tool.ellipse" | "tool.line" | "tool.text" | "tool.eyedropper" | "tool.pen" | "tool.anchor" | "tool.scissors"
   | "path.join" | "path.compound" | "path.releaseCompound" | "path.clip" | "path.releaseClip"
   | "edit.copy" | "edit.cut" | "edit.paste" | "edit.pasteInPlace" | "edit.duplicate" | "edit.delete"
-  | "obj.group" | "obj.ungroup" | "arrange.front" | "arrange.forward" | "arrange.backward" | "arrange.back"
+  | "obj.group" | "obj.ungroup" | "obj.outlineText" | "arrange.front" | "arrange.forward" | "arrange.backward" | "arrange.back"
   | "edit.undo" | "edit.redo" | "edit.selectAll" | "edit.deselect"
   | "obj.lock" | "obj.unlockAll" | "obj.hide" | "obj.showAll"
   | "view.fit" | "view.actual" | "view.zoomIn" | "view.zoomOut" | "view.fitSelection" | "view.pan"
@@ -64,6 +64,7 @@ export const EDITOR_SHORTCUTS: EditorShortcut[] = [
   { id: "edit.delete", label: "ลบชิ้นที่เลือก (ย้อนได้)", group: "edit", combos: [{ key: "delete" }, { key: "backspace" }], display: "Delete" },
   { id: "obj.group", label: "จัดกลุ่ม", group: "edit", combos: [{ key: "g", ctrl: true }] },
   { id: "obj.ungroup", label: "แยกกลุ่ม", group: "edit", combos: [{ key: "g", ctrl: true, shift: true }] },
+  { id: "obj.outlineText", label: "แปลงข้อความเป็นเส้น", group: "edit", combos: [{ key: "o", ctrl: true, shift: true }] },
   { id: "arrange.front", label: "ไว้หน้าสุด", group: "edit", combos: [{ key: "]", ctrl: true, shift: true }, { key: "}", ctrl: true, shift: true }] },
   { id: "arrange.forward", label: "เลื่อนขึ้น 1 ชั้น", group: "edit", combos: [{ key: "]", ctrl: true }] },
   { id: "arrange.backward", label: "เลื่อนลง 1 ชั้น", group: "edit", combos: [{ key: "[", ctrl: true }] },

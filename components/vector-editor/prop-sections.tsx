@@ -32,6 +32,8 @@ type Props = {
   /** เซสชัน 3b: สี/ลักษณะ/ข้อความ (null = ดูอย่างเดียว) */
   style?: Sty | null;
   onEditText?: (vid: string) => void;
+  /** แปลงข้อความเป็นเส้น (all = ทั้งไฟล์ · ไม่ใส่ = ที่เลือก) */
+  onOutlineText?: (all?: boolean) => void;
   onFindReplace?: () => void;
   /** เซสชัน 6a: แก้เส้น */
   paths?: ReturnType<typeof usePathActions> | null;
@@ -45,7 +47,7 @@ export const focusPropField = (field: "rotate" | "w") => window.dispatchEvent(ne
 
 const colorOf = (p: SceneItem["fill"]) => (p && p.kind === "color" ? p.v : p ? "ไล่สี" : null);
 
-export function PropSections({ scene, selection, missingFonts, rev, edit, style, onEditText, onFindReplace, paths, pathEdit, nodeSel = [], onNodeSel }: Props) {
+export function PropSections({ scene, selection, missingFonts, rev, edit, style, onEditText, onOutlineText, onFindReplace, paths, pathEdit, nodeSel = [], onNodeSel }: Props) {
   const brandSwatches = useBrandSwatches(!!style);
   const [pick, setPick] = useState<string | null>(null);
   const [replTo, setReplTo] = useState("#1C1C1B");
@@ -269,9 +271,11 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
             <div className="rounded-md bg-[#FAFAF8] px-2 py-1.5 text-[13px]" style={{ fontFamily: node.font ? `'${node.font}', sans-serif` : undefined }}>{(node.text ?? "").slice(0, 80) || "—"}</div>
             <div className="text-[11px] text-[#8A8984]">ฟอนต์ {node.font ?? "—"}{node.font && missingFonts.has(node.font) ? " (ไม่มีในคลัง)" : ""}</div>
             <Act icon="pencil" label="แก้ข้อความ / ฟอนต์ / ขนาด" onClick={() => onEditText?.(node.vid)} />
+            <Act icon="vector-bezier" label="แปลงเป็นเส้น (Ctrl+Shift+O)" onClick={() => onOutlineText?.()} />
           </>
         ) : <p className="text-[#8A8984]">เลือกข้อความเพื่อแก้ · กด T แล้วคลิกบนผ้าใบเพื่อพิมพ์ใหม่</p>}
         <Act icon="search" label="ค้นหา-แทนที่ข้อความทั้งไฟล์" onClick={() => onFindReplace?.()} />
+        <Act icon="vector-bezier" label="แปลงข้อความทั้งไฟล์เป็นเส้น" onClick={() => onOutlineText?.(true)} />
       </div>
     ),
     pathfinder: null,

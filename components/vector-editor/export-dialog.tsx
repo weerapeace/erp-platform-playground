@@ -159,11 +159,11 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
   const w = info?.warnings;
   const warnLines: string[] = [];
   if (w && format === "pdf" && mode === "vector") {
-    if (w.text) warnLines.push(`มีข้อความ ${w.text} จุด — PDF เวกเตอร์ยังใส่ข้อความไม่ได้ (ข้อความจะหาย) · เลือก "PDF แบบภาพ" หรือแปลงข้อความเป็นเส้นก่อน`);
+    if (w.text) warnLines.push(`มีข้อความ ${w.text} จุด — PDF เวกเตอร์ยังใส่ข้อความไม่ได้ (ข้อความจะหาย) · เลือก "PDF แบบภาพ" หรือปิดหน้าต่างนี้แล้วกด Ctrl+Shift+O แปลงข้อความเป็นเส้นก่อน`);
     if (w.gradient) warnLines.push(`สีไล่เฉด ${w.gradient} จุด จะเป็นสีเรียบ (สีแรกของไล่เฉด)`);
     if (w.mask || w.filter) warnLines.push(`มาสก์/เอฟเฟกต์ ${w.mask + w.filter} จุด จะไม่ติดไป — ถ้าต้องตรงจอ เลือก "PDF แบบภาพ"`);
   }
-  if (w && w.text && format !== "pdf") warnLines.push("ข้อความที่ใช้ฟอนต์บริษัท อาจแสดงเป็นฟอนต์อื่นในไฟล์ที่ส่งออก — แปลงข้อความเป็นเส้นก่อนถ้าต้องตรงเป๊ะ");
+  if (w && w.text && format !== "pdf") warnLines.push("ข้อความที่ใช้ฟอนต์บริษัท อาจแสดงเป็นฟอนต์อื่นในไฟล์ที่ส่งออก — แปลงข้อความเป็นเส้นก่อน (Ctrl+Shift+O) ถ้าต้องตรงเป๊ะ");
 
   const btn = "inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg border px-3 text-[13px] font-medium disabled:cursor-not-allowed disabled:opacity-50";
   const locked = !!busy || !!empty;

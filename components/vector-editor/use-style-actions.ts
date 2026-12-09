@@ -12,6 +12,8 @@ import type { CommandHistory } from "@/lib/vector-editor/command-history";
 import { inv, isIdent, matScale, matToString } from "@/lib/vector-editor/geometry";
 import type { SceneNode, VectorScene } from "@/lib/vector-editor/scene";
 import { attach, detach, insertTarget, newVid } from "@/lib/vector-editor/scene-edit";
+import { apiFetch } from "@/lib/api";
+import { pickLibraryFont, textOutlineD, type FkFont, type LibFont, type OutlineLine } from "@/lib/vector-editor/text-outline";
 import { drawLeaves, readLook, replaceColor as replaceColorIn, restoreStyle, setStyleProps, strokeUnits, type Look } from "@/lib/vector-editor/scene-style";
 
 type Toast = { info: (m: string) => void; error: (m: string) => void };
@@ -67,6 +69,28 @@ function writeText(el: Element, spec: TextSpec, sizeU: number, x: number, y: num
     el.appendChild(t);
   });
 }
+
+
+// ── แปลงข้อความเป็นเส้น: โหลดไฟล์ฟอนต์ (คลังบริษัท → ไม่มีลอง Google ที่ระบบรองรับ) + จำไว้ ──
+const fontCache = new Map<string, Promise<FkFont>>();
+async function loadFont(url: string): Promise<FkFont> {
+  let p = fontCache.get(url);
+  if (!p) {
+    p = (async () => {
+      const res = await apiFetch(url);
+      if (!res.ok) throw new Error("โหลดไฟล์ฟอนต์ไม่สำเร็จ");
+      const m = await import("fontkit");
+      const f = ((m as unknown as { default?: unknown }).default ?? m) as { create(b: Uint8Array): FkFont };
+      const font = f.create(new Uint8Array(await res.arrayBuffer()));
+      if (!font || typeof font.layout !== "function") throw new Error("ไฟล์ฟอนต์นี้เป็นชุดหลายตัว (.ttc) — แยกเป็นไฟล์เดียวก่อน");
+      return font;
+    })();
+    p.catch(() => fontCache.delete(url));
+    fontCache.set(url, p);
+  }
+  return p;
+}
+export type OutlineResult = { done: number; failed: { name: string; why: string }[] };
 
 export function useStyleActions({ scene, history, refresh, selection, setSelection, isolate, toast }: Args) {
   const editable = useCallback((vids: string[]) => (scene ? vids.filter((v) => { const n = scene.node(v); return n?.el && !n.effLocked && n !== scene.root; }) : []), [scene]);
@@ -220,6 +244,73 @@ export function useStyleActions({ scene, history, refresh, selection, setSelecti
     });
   }, [scene, history, refresh, toast]);
 
+
+  /**
+   * แปลงข้อความที่เลือก (ไม่ได้เลือก = ทั้งไฟล์) เป็นเส้น — ตัวอักษรกลายเป็น <path> ย้อนได้ (Ctrl+Z คืนเป็นข้อความแก้ได้)
+   *   ฟอนต์ต้องอยู่ในคลังฟอนต์บริษัท · ตัวไหนทำไม่ได้ (ไม่มีฟอนต์/ฟอนต์ไม่มีตัวอักษร) ข้ามและรายงานชื่อ
+   */
+  const outlineText = useCallback(async (fonts: LibFont[], vids?: string[]): Promise<OutlineResult> => {
+    const res: OutlineResult = { done: 0, failed: [] };
+    if (!scene) return res;
+    const roots = (vids ?? selection).length ? (vids ?? selection) : [scene.root.vid];
+    const texts: SceneNode[] = [];
+    for (const n of scene.nodes.values()) {
+      if (n.type !== "text" || !n.el || n.effLocked) continue;
+      if (roots.some((r) => r === n.vid || scene.isAncestor(r, n.vid))) texts.push(n);
+    }
+    if (!texts.length) { toast.info("ไม่มีข้อความให้แปลง"); return res; }
+    const swaps: { n: SceneNode; oldEl: Element; newEl: Element }[] = [];
+    for (const n of texts) {
+      const el = n.el!;
+      try {
+        const st = scene.resolvedStyle(el);
+        const family = (st["font-family"] ?? "").split(",")[0].replace(/['"]/g, "").trim();
+        const weight = /^(bold|[6-9]00)$/.test(st["font-weight"] ?? "") ? 700 : 400;
+        const italic = st["font-style"] === "italic";
+        const pick = pickLibraryFont(fonts, family, weight, italic);
+        if (!pick) throw new Error(`ฟอนต์ "${family || "ไม่ระบุ"}" ไม่อยู่ในคลังฟอนต์ — เพิ่มฟอนต์ในคลังก่อน`);
+        const font = await loadFont(`/api/order-gift-cards/fonts/${pick.id}`);
+        const sizeU = parseFloat(st["font-size"] ?? "16") || 16;
+        const ls = st["letter-spacing"] ?? "";
+        const spacingU = ls.endsWith("em") ? parseFloat(ls) * sizeU : parseFloat(ls) || 0;
+        const anchor = (st["text-anchor"] === "middle" || st["text-anchor"] === "end" ? st["text-anchor"] : "start") as "start" | "middle" | "end";
+        const lines: OutlineLine[] = [];
+        let cx = parseFloat(el.getAttribute("x") ?? "0") || 0, cy = parseFloat(el.getAttribute("y") ?? "0") || 0;
+        const spans = Array.from(el.children).filter((c) => (c.localName || c.nodeName).toLowerCase() === "tspan");
+        if (spans.length) {
+          for (const sp of spans) {
+            const sx = sp.getAttribute("x"), sy = sp.getAttribute("y"), sdy = sp.getAttribute("dy");
+            if (sx != null) cx = parseFloat(sx) || 0;
+            if (sy != null) cy = parseFloat(sy) || 0;
+            if (sdy != null) cy += parseFloat(sdy) || 0;
+            lines.push({ text: sp.textContent ?? "", x: cx, y: cy });
+          }
+        } else lines.push({ text: el.textContent ?? "", x: cx, y: cy });
+        const d = textOutlineD(font, lines, { sizeU, spacingU, anchor, underline: (st["text-decoration"] ?? "").includes("underline") });
+        if (!d) throw new Error("ข้อความว่างเปล่า");
+        const np = scene.doc.createElementNS(SVGNS, "path");
+        np.setAttribute("d", d);
+        for (const a of ["transform", "opacity", "clip-path", "data-vid", "data-name", "data-ve-hidden", "data-ve-locked", "id"]) { const v = el.getAttribute(a); if (v != null) np.setAttribute(a, v); }
+        np.setAttribute("fill", readLook(scene, el).fill ?? "#000000");
+        if (st["fill-opacity"] && st["fill-opacity"] !== "1") np.setAttribute("fill-opacity", st["fill-opacity"]);
+        swaps.push({ n, oldEl: el, newEl: np });
+      } catch (e) { res.failed.push({ name: n.name, why: (e as Error).message }); }
+    }
+    if (!swaps.length) return res;
+    const apply = (toNew: boolean) => {
+      for (const s of swaps) {
+        const from = toNew ? s.oldEl : s.newEl, to = toNew ? s.newEl : s.oldEl;
+        from.replaceWith(to);
+        s.n.el = to; s.n.type = toNew ? "path" : "text";
+      }
+      scene.clearPaintCache(); refresh();
+    };
+    apply(true);
+    res.done = swaps.length;
+    history.record({ label: `แปลงข้อความเป็นเส้น ${swaps.length} ชิ้น`, do: () => apply(true), undo: () => apply(false) });
+    return res;
+  }, [scene, selection, history, refresh, toast]);
+
   /** ค้นหา-แทนที่ข้อความทั้งไฟล์ · คืนจำนวนที่แทน */
   const findReplace = useCallback((find: string, repl: string, matchCase = false): number => {
     if (!scene || !find) return 0;
@@ -249,5 +340,5 @@ export function useStyleActions({ scene, history, refresh, selection, setSelecti
     return count;
   }, [scene, history, refresh]);
 
-  return { currentLook, setLook, eyedrop, replaceColor, readText, createText, updateText, findReplace };
+  return { currentLook, setLook, eyedrop, replaceColor, readText, createText, updateText, findReplace, outlineText };
 }

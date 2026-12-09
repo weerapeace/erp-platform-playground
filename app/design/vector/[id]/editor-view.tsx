@@ -256,6 +256,14 @@ export function VectorEditorView({ id }: { id: string }) {
   }, [rev, scene]);
   // ── สี/ลักษณะ/ข้อความ (เซสชัน 3b) ──
   const style = useStyleActions({ scene, history, refresh, selection, setSelection, isolate, toast });
+  /** แปลงข้อความเป็นเส้น (ที่เลือก · ไม่ได้เลือก = ทั้งไฟล์) — Ctrl+Shift+O หรือปุ่มในแผงตัวอักษร */
+  const outlineRef = useRef<(all?: boolean) => Promise<void>>(async () => {});
+  outlineRef.current = async (all = false) => {
+    if (!canEdit || file?.deleted_at) { toast.info("ต้องมีสิทธิ์แก้ไฟล์"); return; }
+    const r = await style.outlineText(fontsApi.fonts, all ? [] : undefined);
+    if (r.done) toast.success(`แปลงข้อความเป็นเส้น ${r.done.toLocaleString()} ชิ้นแล้ว — กด Ctrl+Z เพื่อย้อน`);
+    if (r.failed.length) toast.error(`แปลงไม่ได้ ${r.failed.length} ชิ้น: ${r.failed.slice(0, 2).map((f) => `"${f.name}" ${f.why}`).join(" · ")}${r.failed.length > 2 ? " …" : ""}`);
+  };
   const [textModal, setTextModal] = useState<{ at: { x: number; y: number } | null; vid: string | null; initial: TextSpec | null } | null>(null);
   const [findOpen, setFindOpen] = useState(false);
   const onTextAt = (at: { x: number; y: number }, vid: string | null) => setTextModal({ at, vid, initial: vid ? style.readText(vid) : null });
@@ -462,6 +470,7 @@ export function VectorEditorView({ id }: { id: string }) {
         case "path.releaseClip": if (canEdit) pathsRef.current.releaseClip(); break;
         case "obj.group": if (canEdit) editRef.current.group(); break;
         case "obj.ungroup": if (canEdit) editRef.current.ungroup(); break;
+        case "obj.outlineText": if (canEdit) void outlineRef.current(); break;
         case "arrange.front": if (canEdit) editRef.current.arrange("front"); break;
         case "arrange.forward": if (canEdit) editRef.current.arrange("forward"); break;
         case "arrange.backward": if (canEdit) editRef.current.arrange("backward"); break;
@@ -664,7 +673,7 @@ export function VectorEditorView({ id }: { id: string }) {
 
   const propsPanel = <PropSections scene={scene} selection={selection} missingFonts={unresolved} rev={rev} edit={canEdit && !file?.deleted_at ? edit : null}
     style={canEdit && !file?.deleted_at ? style : null}
-    paths={canEdit && !file?.deleted_at ? paths : null} pathEdit={pathEdit} nodeSel={nodeSel} onNodeSel={setNodeSel} onEditText={(vid) => setTextModal({ at: null, vid, initial: style.readText(vid) })} onFindReplace={() => setFindOpen(true)} />;
+    paths={canEdit && !file?.deleted_at ? paths : null} pathEdit={pathEdit} nodeSel={nodeSel} onNodeSel={setNodeSel} onEditText={(vid) => setTextModal({ at: null, vid, initial: style.readText(vid) })} onOutlineText={(all) => void outlineRef.current(all)} onFindReplace={() => setFindOpen(true)} />;
 
   const pagesPanel = (
     <div className="space-y-0.5 px-1.5">
