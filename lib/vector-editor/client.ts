@@ -148,8 +148,8 @@ export async function uploadVectorBlob(file: File, target: VectorUploadTarget, o
 }
 
 /** รายชื่อแบรนด์ที่ใช้งานอยู่ (สำหรับ BrandSelect) — โหลดครั้งเดียวต่อหน้า */
-let brandCache: Promise<{ id: string; name: string }[]> | null = null;
-export function loadVectorBrands(): Promise<{ id: string; name: string }[]> {
-  brandCache ??= apiFetch("/api/brands").then((r) => r.json()).then((j) => ((j.data ?? []) as { id: string; name: string }[]).map((b) => ({ id: b.id, name: b.name }))).catch(() => { brandCache = null; return []; });
+let brandCache: Promise<{ id: string; name: string; color: string | null }[]> | null = null;
+export function loadVectorBrands(): Promise<{ id: string; name: string; color: string | null }[]> {
+  brandCache ??= apiFetch("/api/brands").then((r) => r.json()).then((j) => ((j.data ?? []) as { id: string; name: string; color?: string | null }[]).map((b) => ({ id: b.id, name: b.name, color: b.color ?? null }))).catch(() => { brandCache = null; return []; });
   return brandCache;
 }
