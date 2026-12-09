@@ -16,7 +16,7 @@ import { absoluteUrl } from "@/lib/app-url";
 import {
   CUSTOMER_FILES_BELL_EVENT, CUSTOMER_FILES_SETTINGS_KEY, CUSTOMER_FILES_UNLINKED_BELL, CUSTOMER_FILE_SOURCE,
   MIME_FOR_EXT, albumTitle, assetTypeOf, decideFile, extOf, fileSizeText, normalizeCustomerFilesSettings, safeFileName,
-  type CustomerFilesSettings,
+  type CustomerFilesSettings, type CustomerFileSource, type CustomerItemType,
 } from "@/lib/customer-files";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
@@ -355,4 +355,57 @@ export async function finishCustomerFileBatch(admin: Admin, submissionId: string
     vars: { customer, count: String(n), files, sender: s(sub.sender_name) || "-", text: s(sub.message_text).slice(0, 300) || "-", album: title },
     link: absoluteUrl(link), dedupeKey: `customer_files:${submissionId}`,
   }).catch(() => null);
+}
+
+// ── บันทึกไฟล์ที่อยู่ในคลังแล้วลงหมวด "ไฟล์จากลูกค้า" (ส่งจากหน้าระบบ · SAMPLE Images รอบ 4 2026-12-09) ──
+//   ลิงก์ ไม่ทำสำเนา: 1 ครั้ง = 1 อัลบั้ม (customer_file_submissions ไม่มีกลุ่มแชต) + แถว customer_file_items ชี้ assets เดิม
+//   ไฟล์ต้นฉบับอยู่ Drive (assets.drive_file_id) = แถว storage "drive" · ไม่งั้น "r2" · ใช้ได้ทุกหน้า (ใบเสนอราคา/ใบสั่งขาย/ใบงาน)
+//   ไฟล์ใหม่จากเครื่อง → ลงคลังก่อน (เช่น /api/assets หรือ /api/sample-images/design) แล้วค่อยส่ง id มาที่นี่
+export type SaveToCustomerFilesInput = {
+  assetIds: string[];
+  partnerId: string | null;
+  soOrderId?: string | null;
+  docNo?: string | null;
+  itemType?: CustomerItemType | null;
+  source: CustomerFileSource;
+  actorName?: string | null;
+  note?: string | null;
+};
+
+export async function saveToCustomerFiles(admin: Admin, input: SaveToCustomerFilesInput): Promise<{ submissionId: string; itemIds: string[]; assetIds: string[] }> {
+  const ids = [...new Set(input.assetIds.filter(Boolean))].slice(0, 500);
+  if (!ids.length) throw new Error("ไม่มีไฟล์ให้บันทึก");
+  const { data: assets, error: aErr } = await admin.from("assets").select("id, file_name, ext, size_bytes, content_type, drive_file_id, master_url, status").in("id", ids);
+  if (aErr) throw new Error(aErr.message);
+  const rows = ((assets ?? []) as Rec[]).filter((a) => s(a.status) !== "trashed");
+  if (!rows.length) throw new Error("ไม่พบไฟล์ในคลัง");
+  const now = new Date().toISOString();
+  const { data: sub, error: sErr } = await admin.from("customer_file_submissions").insert({
+    group_id: null, partner_id: input.partnerId, so_order_id: input.soOrderId ?? null, channel: "erp", source: input.source,
+    sender_name: input.actorName ?? null, message_text: input.note?.slice(0, 2000) || null, started_at: now, last_at: now, file_count: rows.length,
+  }).select("id").single();
+  if (sErr || !sub) throw new Error(sErr?.message ?? "สร้างอัลบั้มไม่สำเร็จ");
+  const submissionId = sub.id as string;
+  const { data: items, error: iErr } = await admin.from("customer_file_items").insert(rows.map((a) => {
+    const drive = !!s(a.drive_file_id);
+    return {
+      submission_id: submissionId, group_id: null, asset_id: a.id, channel: "erp", external_message_id: `${input.source}:${submissionId}:${a.id}`,
+      message_type: "file", original_name: s(a.file_name) || null, ext: s(a.ext) || extOf(s(a.file_name)) || null, mime: s(a.content_type) || null,
+      size_bytes: (a.size_bytes as number | null) ?? null, sender_name: input.actorName ?? null, message_text: input.note?.slice(0, 2000) || null,
+      status: drive ? "drive" : "stored", storage: drive ? "drive" : "r2", drive_file_id: s(a.drive_file_id) || null, drive_url: s(a.master_url) || null,
+      item_type: input.itemType ?? null, doc_no: input.docNo?.slice(0, 60) || null,
+    };
+  })).select("id, asset_id");
+  if (iErr) {
+    await admin.from("customer_file_submissions").update({ deleted_at: new Date().toISOString() }).eq("id", submissionId);
+    throw new Error(iErr.message);
+  }
+  return { submissionId, itemIds: (items ?? []).map((i) => i.id as string), assetIds: (items ?? []).map((i) => i.asset_id as string) };
+}
+
+/** ย้อนกลับการบันทึก = ซ่อนอัลบั้มนั้น (ลบแบบเก็บไว้ · ไฟล์ในคลังไม่แตะ) · source กันไปซ่อนอัลบั้มของช่องทางอื่น */
+export async function unsaveCustomerFiles(admin: Admin, submissionId: string, source: CustomerFileSource): Promise<boolean> {
+  const { data } = await admin.from("customer_file_submissions").update({ deleted_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+    .eq("id", submissionId).eq("source", source).is("deleted_at", null).select("id");
+  return (data ?? []).length > 0;
 }

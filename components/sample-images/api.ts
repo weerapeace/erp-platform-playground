@@ -3,6 +3,8 @@
 //   ลบ (ถังขยะ) / เอากลับ = /api/assets/[id]
 import { apiFetch } from "@/lib/api";
 import { prepareResizedImage } from "@/components/image-attach";
+import { makeFilePreview, makePlaceholderJpeg, previewKindOf } from "@/lib/file-preview";
+import { uploadFileToDrive } from "@/lib/drive-chunk-upload";
 import { SAMPLE_MAX_PX, SAMPLE_SOURCE, type SampleAlbum, type SampleBrand, type SamplePhoto } from "@/lib/sample-images";
 
 const JSON_HDR = { "Content-Type": "application/json" };
@@ -53,7 +55,9 @@ export async function setAlbumBrand(albumId: string, brandId: string): Promise<{
 }
 
 /** ย่อ + แปลงเป็น JPEG แล้วลงคลังไฟล์กลาง (เข้าอัลบั้ม) → duplicate = รูปนี้เคยลงแล้ว ใช้แถวเดิม ไม่อัปซ้ำ */
-export async function uploadSample(file: File, albumId: string, brandId: string | null, actor: string | null, onStep?: (step: "prepare" | "upload") => void): Promise<{ duplicate: boolean }> {
+export type SampleUploadStep = "prepare" | "upload" | "preview" | "drive";
+export async function uploadSample(file: File, albumId: string, brandId: string | null, actor: string | null, onStep?: (step: SampleUploadStep, pct?: number) => void): Promise<{ duplicate: boolean }> {
+  if (previewKindOf(file.name, file.type)) { await uploadSampleDesign(file, albumId, brandId, actor, onStep); return { duplicate: false }; }
   onStep?.("prepare");
   const jpg = await prepareResizedImage(file, SAMPLE_MAX_PX, { jpeg: true });
   let width = 0, height = 0;
@@ -150,3 +154,50 @@ export const savePhotoKeywords = (assetIds: string[], edit: { add?: string[]; re
 export async function loadAlbumZipFiles(albumId: string): Promise<{ name: string; files: { key: string; name: string }[] }> {
   return (await json<{ data: { name: string; files: { key: string; name: string }[] } }>(await apiFetch(`/api/sample-images?zip=${encodeURIComponent(albumId)}`), "โหลดรายการรูปไม่สำเร็จ")).data;
 }
+
+// ── ไฟล์งาน PDF / AI / EPS / PSD (รอบ 4 · 2026-12-09) ──
+//   1) ทำรูปพรีวิว JPEG ในเครื่อง (lib/file-preview) · ทำไม่ได้ = รูปแทนชั่วคราว + ปุ่ม "แนบรูปพรีวิว" ทีหลัง
+//   2) ต้นฉบับ → Google Drive ทีละชิ้น (ของกลาง lib/drive-chunk-upload) · 3) บันทึกรูปพรีวิว + แถวคลัง (/api/sample-images/design)
+const DESIGN_API = "/api/sample-images/design";
+
+export async function uploadSampleDesign(file: File, albumId: string, brandId: string | null, actor: string | null, onStep?: (step: SampleUploadStep, pct?: number) => void): Promise<string> {
+  onStep?.("preview");
+  const pv = await makeFilePreview(file);
+  const jpeg = pv.jpeg ?? await makePlaceholderJpeg(file.name);
+  const start = await json<{ data: { upload_url: string } }>(await apiFetch(DESIGN_API, { method: "POST", headers: JSON_HDR,
+    body: JSON.stringify({ step: "start", album_id: albumId, name: file.name, mime: file.type || "application/octet-stream", size: file.size }) }), "เตรียมเก็บไฟล์ต้นฉบับไม่สำเร็จ");
+  onStep?.("drive", 0);
+  const driveId = await uploadFileToDrive(file, start.data.upload_url, (sent, total) => onStep?.("drive", Math.round((sent / total) * 100)));
+  onStep?.("upload");
+  const fd = new FormData();
+  fd.append("step", "finish"); fd.append("album_id", albumId); fd.append("drive_file_id", driveId);
+  fd.append("name", file.name); fd.append("mime", file.type || ""); fd.append("size", String(file.size));
+  fd.append("preview", jpeg, "preview.jpg"); fd.append("via", pv.via);
+  if (pv.width) { fd.append("width", String(pv.width)); fd.append("height", String(pv.height)); }
+  if (brandId) fd.append("brand_id", brandId);
+  if (actor) fd.append("actor", actor);
+  const j = await json<{ data: { id: string } }>(await apiFetch(DESIGN_API, { method: "POST", body: fd }), "บันทึกไฟล์งานไม่สำเร็จ");
+  return j.data.id;
+}
+
+/** แนบ/แทนรูปพรีวิวของไฟล์งาน (เลือกรูปจากเครื่อง) · ย่อ ≤2400px เป็น JPEG ก่อนส่ง */
+export async function replaceDesignPreview(assetId: string, image: File): Promise<void> {
+  const jpg = await prepareResizedImage(image, SAMPLE_MAX_PX, { jpeg: true });
+  let width = 0, height = 0;
+  try { const bmp = await createImageBitmap(jpg); width = bmp.width; height = bmp.height; bmp.close(); } catch { /* ไม่รู้ขนาดก็ได้ */ }
+  const fd = new FormData();
+  fd.append("step", "preview"); fd.append("asset_id", assetId); fd.append("via", "manual");
+  fd.append("preview", jpg, "preview.jpg");
+  if (width) { fd.append("width", String(width)); fd.append("height", String(height)); }
+  await json(await apiFetch(DESIGN_API, { method: "POST", body: fd }), "แนบรูปพรีวิวไม่สำเร็จ");
+}
+
+/** ไฟล์งานในอัลบั้มที่ยังไม่มีพรีวิว → ใช้ภาพที่ Google Drive ทำให้ (ทีละ 20) */
+export const makeDrivePreviews = async (albumId: string) =>
+  (await json<{ data: { done: number; left: number } }>(await apiFetch(DESIGN_API, { method: "POST", headers: JSON_HDR, body: JSON.stringify({ step: "drive_previews", album_id: albumId }) }), "ทำรูปพรีวิวไม่สำเร็จ")).data;
+
+// ── บันทึกลงคลังไฟล์กลาง หมวด "ไฟล์จากลูกค้า" (ลิงก์ ไม่ทำสำเนา · ของกลาง saveToCustomerFiles) ──
+export const saveSamplesToCustomerFiles = (assetIds: string[], partnerId: string | null, itemType: string | null, opts: { soOrderId?: string | null; docNo?: string | null; note?: string | null } = {}) =>
+  post<{ submission_id: string; count: number }>({ action: "customer_files_save", asset_ids: assetIds, partner_id: partnerId, item_type: itemType, so_order_id: opts.soOrderId ?? null, doc_no: opts.docNo ?? null, note: opts.note ?? null }, "บันทึกลงคลังไฟล์ลูกค้าไม่สำเร็จ");
+export const unsaveSamplesFromCustomerFiles = (submissionId: string) =>
+  post<{ ok: boolean }>({ action: "customer_files_unsave", submission_id: submissionId }, "ย้อนกลับไม่สำเร็จ");

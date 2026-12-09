@@ -9,6 +9,8 @@
  * POST {action:"move_photos", asset_ids, from_album_id, to_album_id} → ย้ายรูปจากอัลบั้มนี้ไปอีกอัลบั้ม
  * POST {action:"copy_photos", asset_ids, to_album_id} → คัดลอก (รูปเดียวกันอยู่หลายอัลบั้ม) คืน added
  * POST {action:"unlink_photos", asset_ids, album_id} → เอาออกจากอัลบั้มนี้อย่างเดียว (เฉพาะรูปที่ยังอยู่อัลบั้มอื่น) คืน removed
+ * POST {action:"customer_files_save", asset_ids, partner_id, item_type?, so_order_id?, doc_no?, note?} → ลงคลังไฟล์ลูกค้า (ลิงก์) คืน submission_id
+ * POST {action:"customer_files_unsave", submission_id} → ย้อนกลับ (ซ่อนอัลบั้มนั้น)
  * POST {action:"move_album", album_id, to_parent_id|null}           → ย้ายทั้งอัลบั้มเข้าไปในอีกอัลบั้ม / ขึ้นชั้นบนสุด (กันวนซ้ำ)
  * POST {action:"create_top", brand_id?, name}                      → สร้างอัลบั้มชั้นบนสุดตั้งชื่อเอง (Louis Batch · ชื่อ+แบรนด์ซ้ำ = ใช้อันเดิม)
  * POST {action:"rename", album_id, name}                            → เปลี่ยนชื่ออัลบั้ม · อัลบั้มของวัน = ตั้ง "ชื่อที่โชว์" (display_name · ว่าง = กลับไปโชว์วันที่ · ชื่อจริงตามวันที่คงไว้)
@@ -34,6 +36,10 @@ import { guardApi } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { auditDiff, writeAudit } from "@/lib/audit";
 import { actorId } from "@/app/api/assets/shared";
+import { supabaseFromRequest } from "@/lib/supabase-auth-server";
+import { requestActor } from "@/lib/request-actor";
+import { saveToCustomerFiles, unsaveCustomerFiles } from "@/lib/customer-files-server";
+import { isCustomerItemType } from "@/lib/customer-files";
 import { albumsForProduct, childSkus, codeList, productImages } from "@/lib/sample-product-links";
 import { sheetsForCodes } from "@/lib/design-sheet-album-links-server";
 import {
@@ -51,7 +57,7 @@ const NAME_MAX = 80;
 type Admin = ReturnType<typeof supabaseAdmin>;
 const chunks = <T,>(xs: T[]): T[][] => { const out: T[][] = []; for (let i = 0; i < xs.length; i += CHUNK) out.push(xs.slice(i, i + CHUNK)); return out; };
 
-type AssetLite = { id: string; r2_key: string; file_name: string | null; width: number | null; height: number | null; status: string | null; created_at: string; keywords: string | null };
+type AssetLite = { id: string; r2_key: string; file_name: string | null; width: number | null; height: number | null; status: string | null; created_at: string; keywords: string | null; ext: string | null; size_bytes: number | null; master_url: string | null; drive_file_id: string | null; preview_via: string | null };
 type BrandRow = SampleBrand & { is_customer_job: boolean | null };
 type AlbumRow = { id: string; name: string; description: string | null; created_at: string; note: string | null; display_name: string | null; sort_order: number | null; parent_sku_codes?: unknown; sku_codes?: unknown; keywords?: unknown; brandId: string | null; parentId: string | null };
 
@@ -83,9 +89,17 @@ async function sheetsByKey(admin: Admin, keys: string[]): Promise<Map<string, Sa
 }
 
 async function loadBrands(admin: Admin): Promise<BrandRow[]> {
-  const { data, error } = await admin.from("brands").select("id, name, color, logo_url, is_customer_job").eq("is_active", true).order("name", { ascending: true });
+  const { data, error } = await admin.from("brands").select("id, name, color, logo_url, is_customer_job, default_customer_id").eq("is_active", true).order("name", { ascending: true });
   if (error) throw new Error(error.message);
-  return (data ?? []) as BrandRow[];
+  const rows = (data ?? []) as (BrandRow & { default_customer_id: string | null })[];
+  // ลูกค้าประจำของแบรนด์ → ชื่อ (ไว้เดาลูกค้าตอนบันทึกลงคลังไฟล์ลูกค้า)
+  const pids = [...new Set(rows.map((b) => b.default_customer_id).filter((x): x is string => !!x))];
+  const names = new Map<string, { id: string; code: string | null; name: string }>();
+  if (pids.length) {
+    const { data: ps } = await admin.from("partners_v2").select("id, code, display_name, name_th").in("id", pids);
+    for (const p of (ps ?? []) as { id: string; code: string | null; display_name: string | null; name_th: string | null }[]) names.set(p.id, { id: p.id, code: p.code, name: p.display_name || p.name_th || p.code || "ลูกค้า" });
+  }
+  return rows.map(({ default_customer_id, ...b }) => ({ ...b, default_customer: default_customer_id ? names.get(default_customer_id) ?? null : null }));
 }
 
 /** อัลบั้ม SAMPLE ทั้งหมด (ล่าสุดก่อน) พร้อมแบรนด์/อัลบั้มแม่จากป้าย */
@@ -130,7 +144,7 @@ export async function GET(request: NextRequest) {
     }
     const assets = new Map<string, AssetLite>();
     for (const part of chunks([...new Set(map.map((m) => m.asset_id))])) {
-      const { data, error: e } = await admin.from("assets").select("id, r2_key, file_name, width, height, status, created_at, keywords").in("id", part);
+      const { data, error: e } = await admin.from("assets").select("id, r2_key, file_name, width, height, status, created_at, keywords, ext, size_bytes, master_url, drive_file_id, preview_via").in("id", part);
       if (e) throw new Error(e.message);
       for (const a of (data ?? []) as AssetLite[]) assets.set(a.id, a);
     }
@@ -143,7 +157,7 @@ export async function GET(request: NextRequest) {
       const a = assets.get(m.asset_id);
       if (!a) continue;
       const list = byAlbum.get(m.collection_id) ?? [];
-      list.push({ id: a.id, r2_key: a.r2_key, file_name: a.file_name ?? "", width: a.width, height: a.height, created_at: a.created_at, trashed: a.status === "trashed", moved_to: moved.get(a.r2_key) ?? [], sort_order: m.sort_order ?? null, keywords: cleanKeywords(a.keywords), in_albums: albumsOfAsset.get(a.id) ?? [m.collection_id] });
+      list.push({ id: a.id, r2_key: a.r2_key, file_name: a.file_name ?? "", width: a.width, height: a.height, created_at: a.created_at, trashed: a.status === "trashed", moved_to: moved.get(a.r2_key) ?? [], sort_order: m.sort_order ?? null, keywords: cleanKeywords(a.keywords), in_albums: albumsOfAsset.get(a.id) ?? [m.collection_id], ...(a.drive_file_id ? { ext: a.ext, size_bytes: a.size_bytes, original_url: a.master_url, preview_via: a.preview_via } : {}) });
       byAlbum.set(m.collection_id, list);
     }
     const tree = albumsRaw.map((a) => ({ id: a.id, parent_id: a.parentId }));
@@ -173,7 +187,7 @@ export async function GET(request: NextRequest) {
     //   (เดิมกรองงานลูกค้าออก → Good Goods ที่ติ๊กงานลูกค้าไว้หายจากแถบ ทั้งที่เจ้าของใช้จริง · ตรวจหลังขึ้นเว็บ 2026-11-13)
     const brands: SampleBrand[] = [...brandRows]
       .sort((x, y) => Number(!!x.is_customer_job) - Number(!!y.is_customer_job))
-      .map(({ id, name, color, logo_url }) => ({ id, name, color, logo_url }));
+      .map(({ id, name, color, logo_url, default_customer }) => ({ id, name, color, logo_url, default_customer: default_customer ?? null }));
     // ── ดาวน์โหลด .zip ทั้งอัลบั้ม: รายการไฟล์ (รวมอัลบั้มย่อยเป็นโฟลเดอร์) — เบราว์เซอร์โหลดรูปจากตัวเสิร์ฟรูปเอง (ไม่ผ่าน Vercel) ──
     const zipId = sp.get("zip");
     if (zipId) {
@@ -226,7 +240,7 @@ async function rebrandBranch(admin: Admin, all: AlbumRow[], rootId: string, bran
 const cleanName = (v: unknown) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, NAME_MAX) : "");
 
 export async function POST(request: NextRequest) {
-  let body: { action?: string; brand_id?: string | null; album_id?: string; parent_id?: string | null; to_parent_id?: string | null; name?: string; note?: string | null; asset_ids?: string[]; album_ids?: string[]; from_album_id?: string; to_album_id?: string; parent_codes?: unknown; sku_codes?: unknown; keywords?: unknown; add?: unknown; remove?: unknown };
+  let body: { partner_id?: string | null; item_type?: string | null; so_order_id?: string | null; doc_no?: string | null; submission_id?: string; action?: string; brand_id?: string | null; album_id?: string; parent_id?: string | null; to_parent_id?: string | null; name?: string; note?: string | null; asset_ids?: string[]; album_ids?: string[]; from_album_id?: string; to_album_id?: string; parent_codes?: unknown; sku_codes?: unknown; keywords?: unknown; add?: unknown; remove?: unknown };
   try { body = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
   const admin = supabaseAdmin();
   const brandOf = async (id: string | null | undefined) => {
@@ -301,6 +315,41 @@ export async function POST(request: NextRequest) {
     }
 
     // ── ย้ายรูประหว่างอัลบั้ม ──
+    // ── บันทึกลงคลังไฟล์กลาง หมวด "ไฟล์จากลูกค้า" (รอบ 4 · ลิงก์รูปเดิม ไม่ทำสำเนา · ของกลาง saveToCustomerFiles) ──
+    if (body.action === "customer_files_save") {
+      const denied = await guardApi(request, "assets.edit");
+      if (denied) return denied;
+      if (!assetIds.length) return NextResponse.json({ error: "เลือกรูปก่อน" }, { status: 400 });
+      const uuidOk = (v: unknown) => typeof v === "string" && /^[0-9a-f-]{36}$/i.test(v);
+      if (body.partner_id != null && !uuidOk(body.partner_id)) return NextResponse.json({ error: "ลูกค้าไม่ถูกต้อง" }, { status: 400 });
+      if (body.so_order_id != null && !uuidOk(body.so_order_id)) return NextResponse.json({ error: "ใบสั่งขายไม่ถูกต้อง" }, { status: 400 });
+      // รับเฉพาะรูปที่อยู่ในอัลบั้ม SAMPLE จริง
+      const sampleIds = (await loadAlbums(admin, 2000)).map((a) => a.id);
+      const okIds = new Set<string>();
+      for (const part of chunks(assetIds)) {
+        const { data } = await admin.from("asset_collection_map").select("asset_id").in("asset_id", part).in("collection_id", sampleIds);
+        for (const m of (data ?? []) as { asset_id: string }[]) okIds.add(m.asset_id);
+      }
+      const ids = assetIds.filter((id) => okIds.has(id));
+      if (!ids.length) return NextResponse.json({ error: "ไม่พบรูปในอัลบั้ม SAMPLE" }, { status: 404 });
+      const who = await requestActor(supabaseFromRequest(request));
+      const r = await saveToCustomerFiles(admin, {
+        assetIds: ids, partnerId: body.partner_id ?? null, soOrderId: body.so_order_id ?? null, docNo: body.doc_no ?? null,
+        itemType: isCustomerItemType(body.item_type) ? body.item_type : null, source: "sample_images", actorName: who.name, note: body.note ?? null,
+      });
+      await writeAudit(admin, { action: "create", entityType: "customer_file_submission", entityId: r.submissionId, actorId: who.id, actorName: who.name,
+        metadata: { kind: "sample_to_customer_files", partner_id: body.partner_id ?? null, item_type: body.item_type ?? null, asset_ids: r.assetIds.slice(0, 200) } });
+      return NextResponse.json({ data: { submission_id: r.submissionId, count: r.itemIds.length }, error: null });
+    }
+    if (body.action === "customer_files_unsave") {
+      const denied = await guardApi(request, "assets.edit");
+      if (denied) return denied;
+      if (!body.submission_id || !/^[0-9a-f-]{36}$/i.test(body.submission_id)) return NextResponse.json({ error: "ไม่พบรายการ" }, { status: 400 });
+      const ok = await unsaveCustomerFiles(admin, body.submission_id, "sample_images");
+      if (ok) await writeAudit(admin, { action: "delete", entityType: "customer_file_submission", entityId: body.submission_id, actorId: await actorId(request), metadata: { kind: "sample_to_customer_files_undo", soft: true } });
+      return NextResponse.json({ data: { ok }, error: null });
+    }
+
     if (body.action === "move_photos") {
       const denied = await guardApi(request, "assets.edit");
       if (denied) return denied;

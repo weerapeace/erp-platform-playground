@@ -15,7 +15,8 @@ type AgPsd = { width: number; height: number; canvas?: HTMLCanvasElement; childr
 type AgModule = { readPsd: (buf: ArrayBuffer, opts?: Record<string, unknown>) => AgPsd };
 
 let loader: Promise<AgModule> | null = null;
-function loadAgPsd(): Promise<AgModule> {
+/** โหลดตัวอ่าน PSD (ag-psd · ครั้งเดียว) — ใช้ร่วมกับ lib/file-preview (ภาพรวมที่ฝังในไฟล์) */
+export function loadAgPsd(): Promise<AgModule> {
   const w = window as unknown as { agPsd?: AgModule };
   if (w.agPsd) return Promise.resolve(w.agPsd);
   loader ??= new Promise<AgModule>((resolve, reject) => {

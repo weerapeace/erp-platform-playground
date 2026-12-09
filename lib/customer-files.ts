@@ -193,3 +193,32 @@ export const ITEM_STATUS_LABEL: Record<string, string> = {
   queued: "รอเก็บ", processing: "กำลังเก็บ", stored: "เก็บในคลังแล้ว", drive: "อยู่ใน Google Drive",
   pending_drive: "พักไว้ในคลัง รอขึ้น Drive", skipped: "ไม่เก็บ", failed: "เก็บไม่สำเร็จ",
 };
+
+// ── ประเภทรายการจากลูกค้า (สเปกใบเสนอราคา/ใบสั่งขาย §3.1 · ตกลงกับห้องใบเสนอราคา 2026-12-09) ──
+//   ค่าที่เก็บ = key เสมอ (ป้ายภาษาไทยเปลี่ยนชื่อได้ภายหลังจากหน้าตั้งค่า โดยไม่กระทบข้อมูล)
+export const CUSTOMER_ITEM_TYPES = [
+  { key: "new_sample", th: "ตัวอย่างใหม่", en: "New sample" },
+  { key: "revise_sample", th: "แก้ตัวอย่าง", en: "Revise sample" },
+  { key: "artwork", th: "ส่ง artwork ให้ทำ art", en: "Artwork" },
+  { key: "ship_plan", th: "แผนการส่ง", en: "Delivery plan" },
+  { key: "prod_deadline", th: "Deadline การผลิต", en: "Production deadline" },
+  { key: "follow_up", th: "ตามของ", en: "Follow-up" },
+  { key: "other", th: "ตารางไซส์/อื่น ๆ", en: "Size chart / other" },
+] as const;
+export type CustomerItemType = (typeof CUSTOMER_ITEM_TYPES)[number]["key"];
+export const isCustomerItemType = (v: unknown): v is CustomerItemType => CUSTOMER_ITEM_TYPES.some((t) => t.key === v);
+export const customerItemTypeLabel = (key: string | null | undefined, lang: "th" | "en" = "th"): string | null => {
+  const t = CUSTOMER_ITEM_TYPES.find((x) => x.key === key);
+  return t ? t[lang] : null;
+};
+
+/** ที่มาของอัลบั้มในคลังไฟล์ลูกค้า (customer_file_submissions.source) · line = บอทกลุ่มแชต (ข้อมูลเดิม source ว่าง = line) */
+export const CUSTOMER_FILE_SOURCES = {
+  line: "กลุ่มแชต LINE",
+  sample_images: "หน้า SAMPLE Images",
+  quotation: "ใบเสนอราคา",
+  so_order: "ใบสั่งขาย",
+  design_sheet: "ใบงาน Design Dashboard",
+} as const;
+export type CustomerFileSource = keyof typeof CUSTOMER_FILE_SOURCES;
+export const isCustomerFileSource = (v: unknown): v is CustomerFileSource => typeof v === "string" && v in CUSTOMER_FILE_SOURCES;

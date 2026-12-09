@@ -11,6 +11,7 @@
 import { useMemo, type ButtonHTMLAttributes, type HTMLAttributes, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
+import { FilePreviewBadge } from "@/components/file-preview";
 import { AlbumCover } from "@/components/album-cover";
 import { Popover } from "@/components/popover";
 import { safeColor } from "@/components/design-dashboard/dashboard-helpers";
@@ -283,6 +284,8 @@ export function SamplePhotoTile({ photo, on, onToggle, faded, highlight, extra, 
         title={viewMode ? (selecting ? t(`${p.file_name} · คลิก = เลือก/เอาออก`, `${p.file_name} · click to select`) : t(`${p.file_name} · คลิก = ดูรูปใหญ่ · Ctrl/Shift+คลิก = เลือก`, `${p.file_name} · click to view · Ctrl/Shift+click to select`)) : onView ? t(`${p.file_name} · ดับเบิลคลิก = ดูรูปใหญ่`, `${p.file_name} · double-click to view`) : p.file_name}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={sampleImgUrl(p.r2_key, thumbW)} alt={p.file_name} loading="lazy" draggable={false} className={`aspect-square w-full bg-slate-50 object-contain ${faded ? "opacity-60" : ""}`} />
+        {/* ไฟล์งาน AI/PDF/EPS/PSD (รอบ 4): ป้ายชนิด · ชื่อ · ขนาด ทับมุมรูปพรีวิว (ของกลาง FilePreviewBadge) */}
+        {p.original_url && <FilePreviewBadge name={p.file_name} ext={p.ext} size={p.size_bytes} className={`absolute left-1.5 top-1.5 ${viewMode ? "max-w-[calc(100%-48px)]" : "max-w-[calc(100%-12px)]"}`} />}
         {/* รูปเดียวกันอยู่หลายอัลบั้ม (คัดลอกไว้ · 2026-12-09 รอบ 3) */}
         {(p.in_albums?.length ?? 0) > 1 && <span className="pointer-events-none absolute bottom-1.5 left-1.5 inline-flex items-center gap-1 rounded-full bg-white/95 px-2 py-0.5 text-[10.5px] text-slate-700 shadow-sm"><Icon value="i:copy" />{t(`อยู่ ${p.in_albums!.length} อัลบั้ม`, `In ${p.in_albums!.length} albums`)}</span>}
       </button>

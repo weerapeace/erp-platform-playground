@@ -102,12 +102,12 @@ describe("รูปในอัลบั้ม (ไม่มีระบบร�
 });
 
 describe("แยกไฟล์ที่ลากมา", () => {
-  it("รูปทั่วไป + HEIC (บางเครื่องไม่บอกชนิด) ลงได้ · RAW/ไฟล์งานแปลงไม่ได้ · อื่น ๆ ไม่ใช่รูป", () => {
+  it("รูปทั่วไป + HEIC (บางเครื่องไม่บอกชนิด) + ไฟล์งาน PDF/AI/EPS/PSD ลงได้ · RAW/TIFF แปลงไม่ได้ · อื่น ๆ ไม่ใช่รูป", () => {
     const f = (name: string, type = "") => ({ name, type });
-    const r = splitSampleFiles([f("a.jpg", "image/jpeg"), f("b.PNG", "image/png"), f("c.heic"), f("d.CR2"), f("e.psd", "image/vnd.adobe.photoshop"), f("f.pdf", "application/pdf"), f("g.webp", "image/webp")]);
-    expect(r.ok.map((x) => x.name)).toEqual(["a.jpg", "b.PNG", "c.heic", "g.webp"]);
-    expect(r.unsupported.map((x) => x.name)).toEqual(["d.CR2", "e.psd"]);
-    expect(r.notImage.map((x) => x.name)).toEqual(["f.pdf"]);
+    const r = splitSampleFiles([f("a.jpg", "image/jpeg"), f("b.PNG", "image/png"), f("c.heic"), f("d.CR2"), f("e.psd", "image/vnd.adobe.photoshop"), f("f.pdf", "application/pdf"), f("g.webp", "image/webp"), f("h.tif", "image/tiff"), f("i.docx")]);
+    expect(r.ok.map((x) => x.name)).toEqual(["a.jpg", "b.PNG", "c.heic", "e.psd", "f.pdf", "g.webp"]);
+    expect(r.unsupported.map((x) => x.name)).toEqual(["d.CR2", "h.tif"]);
+    expect(r.notImage.map((x) => x.name)).toEqual(["i.docx"]);
   });
 });
 

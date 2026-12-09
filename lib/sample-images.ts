@@ -9,6 +9,7 @@
 // ============================================================
 
 import { scoreRow, tokenize } from "@/lib/search-score";
+import { previewKindOf } from "@/lib/file-preview-kind";
 
 /** ป้ายใน asset_collections.description ที่บอกว่าอัลบั้มนี้เป็นอัลบั้ม SAMPLE (+ ":<brand_id>" = ของแบรนด์นั้น) */
 export const SAMPLE_ALBUM_MARK = "sample-images";
@@ -17,7 +18,8 @@ export const SAMPLE_SOURCE = "sample";
 /** ย่อด้านยาวไม่เกินเท่านี้ (เจ้าของเลือก 2026-11-13) · แปลงเป็น JPEG ทุกไฟล์ */
 export const SAMPLE_MAX_PX = 2400;
 /** ไฟล์ที่เบราว์เซอร์แปลงเป็น JPEG ไม่ได้ (RAW จากกล้อง/ไฟล์งาน) */
-export const SAMPLE_UNSUPPORTED_EXT = ["cr2", "cr3", "nef", "arw", "raf", "orf", "rw2", "dng", "psd", "ai", "tif", "tiff"];
+/** แปลงในเว็บไม่ได้ (RAW กล้อง / TIFF) · ไฟล์งาน PDF/AI/EPS/PSD รับแล้ว (รอบ 4: ต้นฉบับ → Drive + รูปพรีวิว) */
+export const SAMPLE_UNSUPPORTED_EXT = ["cr2", "cr3", "nef", "arw", "raf", "orf", "rw2", "dng", "tif", "tiff"];
 
 export type SampleSheetRef = { id: string; code: string; name: string; brand_id: string | null };
 export type SamplePhoto = {
@@ -30,10 +32,14 @@ export type SamplePhoto = {
   sort_order?: number | null;
   /** อัลบั้ม SAMPLE ทั้งหมดที่รูปนี้อยู่ (คัดลอกได้หลายอัลบั้ม · 2026-12-09 รอบ 3) */
   in_albums?: string[];
+  /** ไฟล์งาน (AI/PDF/EPS/PSD · รอบ 4): r2_key = รูปพรีวิว JPEG · ต้นฉบับอยู่ Google Drive (original_url) · preview_via "none" = ยังไม่มีพรีวิวจริง */
+  ext?: string | null; size_bytes?: number | null; original_url?: string | null; preview_via?: string | null;
   /** คำค้นของรูป (assets.keywords · 2026-11-25) */
   keywords?: string[];
 };
-export type SampleBrand = { id: string; name: string; color: string | null; logo_url: string | null };
+export type SampleBrand = { id: string; name: string; color: string | null; logo_url: string | null;
+  /** ลูกค้าประจำของแบรนด์ (brands.default_customer_id) — เดาลูกค้าตอนบันทึกลงคลังไฟล์ลูกค้า (รอบ 4) */
+  default_customer?: { id: string; code: string | null; name: string } | null };
 export type SampleAlbum = {
   id: string; name: string; created_at: string;
   brand_id: string | null;
@@ -100,7 +106,7 @@ export function keywordSuggestions(lists: readonly (readonly string[] | undefine
 /** ไฟล์ใน .zip ทั้งอัลบั้ม: รูปของอัลบั้มนี้อยู่ชั้นนอก · อัลบั้มย่อยเป็นโฟลเดอร์ (ซ้อนตามชั้น) · ไม่รวมรูปในถังขยะ · ชื่อซ้ำในที่เดียวกัน = ต่อเลข */
 export function albumZipFiles<T extends { id: string; parent_id: string | null }>(
   albums: readonly T[], rootId: string, nameOf: (id: string) => string,
-  photosOf: (albumId: string) => readonly Pick<SamplePhoto, "r2_key" | "file_name" | "trashed">[],
+  photosOf: (albumId: string) => readonly (Pick<SamplePhoto, "r2_key" | "file_name" | "trashed"> & { original_url?: string | null })[],
 ): { key: string; name: string }[] {
   const safe = (s: string) => s.replace(/[\\/:*?"<>|]+/g, "-").trim() || "album";
   const out: { key: string; name: string }[] = [];
@@ -110,7 +116,9 @@ export function albumZipFiles<T extends { id: string; parent_id: string | null }
     const folder = path.slice(path.indexOf(rootId) + 1).map((x) => safe(nameOf(x))).join("/");
     photosOf(id).forEach((p, i) => {
       if (p.trashed || !p.r2_key) return;
-      let name = (folder ? `${folder}/` : "") + safe(p.file_name || `image_${i + 1}.jpg`);
+      // ไฟล์งาน (ต้นฉบับอยู่ Drive) → ใน .zip เป็นรูปพรีวิว "<ชื่อ>_preview.jpg" (ไม่ใช่ .ai ปลอม)
+      const base0 = p.file_name || `image_${i + 1}.jpg`;
+      let name = (folder ? `${folder}/` : "") + safe(p.original_url ? `${base0.replace(/\.[^.]+$/, "")}_preview.jpg` : base0);
       if (used.has(name.toLowerCase())) {
         const dot = name.lastIndexOf("."), hasExt = dot > name.lastIndexOf("/");
         const base = hasExt ? name.slice(0, dot) : name, ext = hasExt ? name.slice(dot) : "";
@@ -421,7 +429,7 @@ export function splitSampleFiles<F extends { name: string; type: string }>(files
   for (const f of files) {
     const ext = (f.name.split(".").pop() ?? "").toLowerCase();
     if (SAMPLE_UNSUPPORTED_EXT.includes(ext)) unsupported.push(f);
-    else if (f.type.startsWith("image/") || ext === "heic" || ext === "heif") ok.push(f);
+    else if (f.type.startsWith("image/") || ext === "heic" || ext === "heif" || previewKindOf(f.name, f.type)) ok.push(f);
     else notImage.push(f);
   }
   return { ok, unsupported, notImage };

@@ -47,7 +47,8 @@ import { ImageLightbox } from "@/components/image-lightbox";
 import { brandCards, brandViewItems, albumMonthKey } from "@/lib/sample-images";
 import { SAMPLE_SUB_SORTS, isAutoAlbumName, isSubSort, sortSubAlbums, parentGroupOf, type SampleSubSort } from "@/lib/sample-images";
 import { SampleAlbumPickerModal } from "./album-picker";
-import { SampleSendDialog } from "./send-dialog";
+import { SampleSendDialog, type SampleCustomerSave } from "./send-dialog";
+import { AttachPreviewButton } from "@/components/file-preview";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { SAMPLE_ALBUM_SORTS, SAMPLE_NOTE_MAX, SAMPLE_PHOTO_SORTS, SAMPLE_TAB_ALL, SAMPLE_TAB_NONE, albumCardLabel, albumFullName, albumMatches, albumPath, browseAlbums, nextVersionName, productLinkLabel, canMoveAlbum, inBrandTab, isDayAlbum, nextProductName, photoMatches, photosToMove, reorderIds, sortAlbums, sortPhotos, splitSampleFiles, thaiShortDate, type SampleAlbum, type SampleBrand, type SamplePhoto } from "@/lib/sample-images";
 import { BrandDot, SampleAlbumCard, SampleAlbumPath, SampleBrandBar, SamplePhotoTile, SampleSearchSort, sampleImgUrl, useSampleSorts } from "./parts";
@@ -56,7 +57,7 @@ import { KeywordChips, PhotoKeywordsDialog } from "./keywords";
 import { downloadImagesAsZip } from "@/lib/zip";
 import { fetchR2Blob } from "@/lib/r2-image";
 import { downloadBlob } from "@/lib/image-clipboard";
-import { copyPhotosTo, unlinkPhotos } from "./api";
+import { copyPhotosTo, makeDrivePreviews, replaceDesignPreview, saveSamplesToCustomerFiles, unlinkPhotos, unsaveSamplesFromCustomerFiles } from "./api";
 import { createSubAlbum, deleteEmptyAlbum, ensureTodayAlbum, loadSamples, moveAlbumTo, movePhotosTo, moveToSheet, renameAlbum, reorderAlbums, reorderPhotos, restoreSample, saveAlbumNote, setAlbumBrand, trashSample, uploadSample } from "./api";
 
 /** ลากสลับลำดับ: ตำแหน่งที่ชี้บนรูป/การ์ด — ขอบซ้าย 30% = วางก่อน · ขอบขวา 30% = วางหลัง · กลาง = รวม/ย้ายเข้า (แบบเดิม) */
@@ -179,6 +180,8 @@ export function SampleImagesPage() {
   const [kwOpen, setKwOpen] = useState(false);   // ป๊อปคำค้นของรูปที่เลือก
   const cancelRef = useRef(false);
   const [picking, setPicking] = useState(false);
+  const [attachingId, setAttachingId] = useState<string | null>(null);   // ไฟล์งานที่กำลังแนบรูปพรีวิว (รอบ 4)
+  const [saveCf, setSaveCf] = useUserPref<"1" | "0">("sample_images_save_customer_files", "0", (r) => (r === "1" || r === "0" ? r : null));   // แถวเขียว ติ๊กไว้ไหม (จำรายคน)
   const [sendOpen, setSendOpen] = useState(false);   // หน้าต่าง "ส่งรูป" ปุ่มเดียว (2026-12-09)
   const [askDelete, setAskDelete] = useState(false);
   // ส่งไปอัลบั้มอื่น: คัดลอก / ย้าย — จำค่าที่เลือกล่าสุดรายคน (รอบ 3 ข้อ 4)
@@ -289,7 +292,7 @@ export function SampleImagesPage() {
         if (cancelRef.current) break;
         const f = ok[i];
         try {
-          const r = await uploadSample(f, album.id, brandId, actor, (step) => setUp({ name: f.name, size: f.size, count: { current: i + 1, total: ok.length }, pct: Math.round((i / ok.length) * 100), label: step === "prepare" ? t("กำลังย่อ + แปลงเป็น JPEG", "Resizing to JPEG") : t("กำลังอัปโหลด", "Uploading") }));
+          const r = await uploadSample(f, album.id, brandId, actor, (step, pct) => setUp({ name: f.name, size: f.size, count: { current: i + 1, total: ok.length }, pct: Math.round((i / ok.length) * 100), label: step === "prepare" ? t("กำลังย่อ + แปลงเป็น JPEG", "Resizing to JPEG") : step === "preview" ? t("กำลังทำรูปพรีวิว (ไฟล์งาน)", "Making a preview") : step === "drive" ? t(`กำลังเก็บต้นฉบับใน Google Drive${pct != null ? ` ${pct}%` : ""}`, "Saving the original to Google Drive") : t("กำลังอัปโหลด", "Uploading") }));
           done++; if (r.duplicate) dup++;
         } catch (e) { fails.push(`${f.name}: ${(e as Error).message}`); }
       }
@@ -462,7 +465,9 @@ export function SampleImagesPage() {
   const selected = list.filter((p) => sel.has(p.id));
   const toggle = (id: string) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   // โหลดไฟล์ตามที่เก็บไว้ ชื่อเดิม (ไม่แปลงเป็น JPG ใหม่) · ดึงจากตัวเสิร์ฟรูปตรง ไม่ผ่าน Vercel
-  const downloadOriginal = async (p: { r2_key: string; file_name: string }) => {
+  const downloadOriginal = async (p: { r2_key: string; file_name: string; original_url?: string | null }) => {
+    // ไฟล์งาน (AI/PDF/EPS/PSD) ต้นฉบับอยู่ Google Drive → เปิดหน้า Drive (โหลดไฟล์จริงจากที่นั่น)
+    if (p.original_url) { window.open(p.original_url, "_blank", "noopener,noreferrer"); return; }
     if (savingOrig) return;
     setSavingOrig(true);
     try { downloadBlob(await fetchR2Blob(sampleImgUrl(p.r2_key)), p.file_name || "sample.jpg"); }
@@ -499,6 +504,30 @@ export function SampleImagesPage() {
       pushToast("success", t(`ส่ง ${n} รูปไป ${sheet.code} · ${sheet.name} แล้ว`, `Sent ${n} image(s) to ${sheet.code}`));
       setPicking(false);
       await reload();
+    } catch (e) { pushToast("error", (e as Error).message); }
+  };
+  // ── รอบ 4: คลังไฟล์ลูกค้า + รูปพรีวิวไฟล์งาน ──
+  const guessCustomer = brandOf(album?.brand_id ?? (tab !== ALL && tab !== NONE ? tab : null))?.default_customer ?? null;
+  const saveCustomer = async (ids: string[], save: SampleCustomerSave) => {
+    try {
+      const r = await saveSamplesToCustomerFiles(ids, save.partnerId, save.itemType);
+      toast.action(t(`บันทึก ${r.count} ไฟล์ลงคลังไฟล์ลูกค้า${save.partnerName ? ` (${save.partnerName})` : ""} แล้ว`, `Saved ${r.count} file(s) to customer files`), t("ย้อนกลับ", "Undo"), () => {
+        void unsaveSamplesFromCustomerFiles(r.submission_id).then(() => pushToast("success", t("ย้อนกลับแล้ว", "Undone"))).catch((e) => pushToast("error", (e as Error).message));
+      }, { ms: 8000 });
+    } catch (e) { pushToast("error", (e as Error).message); }
+  };
+  const attachPreview = async (id: string, img: File) => {
+    setAttachingId(id);
+    try { await replaceDesignPreview(id, img); pushToast("success", t("แนบรูปพรีวิวแล้ว", "Preview attached")); await reload(); }
+    catch (e) { pushToast("error", (e as Error).message); }
+    finally { setAttachingId(null); }
+  };
+  const drivePreviews = async () => {
+    if (!album) return;
+    try {
+      const r = await makeDrivePreviews(album.id);
+      pushToast(r.done ? "success" : "info", r.done ? t(`ทำรูปพรีวิวให้ ${r.done} ไฟล์แล้ว${r.left ? ` · เหลือ ${r.left} (กดอีกครั้ง)` : ""}`, `Made ${r.done} preview(s)`) : r.left ? t(`ยังทำไม่ได้ ${r.left} ไฟล์ (Drive ยังไม่มีภาพให้) — กด "แนบรูปพรีวิว" ที่การ์ดแทน`, `${r.left} file(s) still without preview`) : t("ไฟล์ในอัลบั้มนี้มีรูปพรีวิวครบแล้ว", "All files already have previews"));
+      if (r.done) await reload();
     } catch (e) { pushToast("error", (e as Error).message); }
   };
   const runEach = async (ids: string[], fn: (id: string) => Promise<void>) => {
@@ -972,7 +1001,7 @@ export function SampleImagesPage() {
         <h1 className="flex min-w-0 flex-1 items-center gap-2 text-xl font-bold text-slate-900"><Icon value="i:camera" /> SAMPLE Images</h1>
         {canUpload && (
           <div className="flex items-center gap-2 max-sm:order-last max-sm:w-full">
-            <input ref={fileRef} type="file" multiple accept="image/*,.heic,.heif" className="hidden" onChange={(e) => { const fs = Array.from(e.target.files ?? []); e.target.value = ""; void upload(fs); }} />
+            <input ref={fileRef} type="file" multiple accept="image/*,.heic,.heif,.pdf,.ai,.eps,.psd" className="hidden" onChange={(e) => { const fs = Array.from(e.target.files ?? []); e.target.value = ""; void upload(fs); }} />
             {!album && tab === ALL && brands.length > 0 && (
               // แท็บทุกแบรนด์: เลือกแบรนด์ที่จะลงรูป (จำล่าสุด) — เดิมอยู่ในกล่องเส้นประ
               <Popover align="right" panelClassName="w-56 py-1"
@@ -1021,6 +1050,11 @@ export function SampleImagesPage() {
               ))}
               <div className="my-1 border-t border-slate-100" />
             </>)}
+            {album && canEdit && (
+              <button type="button" onClick={() => { close(); void drivePreviews(); }}
+                title={t("ไฟล์งานในอัลบั้มนี้ที่ยังไม่มีรูปพรีวิว → ใช้ภาพที่ Google Drive ทำให้", "Use Google Drive's preview for design files without one")}
+                className="flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] text-slate-700 hover:bg-violet-50"><Icon value="i:photo" />{t("ทำพรีวิวให้ไฟล์เก่า", "Make previews for old files")}</button>
+            )}
             <a href="/master/design-dashboard" target="_blank" rel="noopener noreferrer" onClick={() => close()}
               className="flex w-full items-center gap-2 px-3 py-2 text-[13px] text-slate-700 hover:bg-violet-50"><Icon value="i:external-link" />Design Dashboard</a>
           </>)}
@@ -1256,6 +1290,13 @@ export function SampleImagesPage() {
                             {over && <span className="pointer-events-none absolute inset-x-1.5 top-1.5 rounded-md bg-emerald-600/90 px-1.5 py-0.5 text-center text-[11px] text-white">{t("ปล่อย = รวมเป็นอัลบั้มใหม่", "Drop to make an album")}</span>}
                             {(zone === "before" || zone === "after") && <span aria-hidden className={`pointer-events-none absolute inset-y-1 z-10 w-1.5 rounded-full bg-violet-500 ${zone === "before" ? "left-0" : "right-0"}`} />}
                             {photoSort === "manual" && !searching && !trashView && <span className="pointer-events-none absolute bottom-[34px] left-1.5 rounded-md bg-white/90 px-1.5 text-[10.5px] font-medium text-slate-600 shadow-sm">{idx === 0 ? t("ปก", "Cover") : idx + 1}</span>}
+                            {/* ไฟล์งานที่ทำรูปพรีวิวไม่ได้ → แถบเตือน + ปุ่มแนบรูปพรีวิว (รอบ 4 ข้อ 3 · ของกลาง AttachPreviewButton) */}
+                            {p.original_url && p.preview_via === "none" && !trashView && (
+                              <div className="flex flex-col items-center gap-1 border-t border-amber-200 bg-amber-50 px-2 py-1.5 text-center text-[11.5px] text-amber-800">
+                                <span className="inline-flex items-center gap-1"><Icon value="i:alert-triangle" />{t("สร้างรูปพรีวิวไม่ได้", "Couldn't make a preview")}</span>
+                                {canEdit && <AttachPreviewButton busy={attachingId === p.id} onPick={(img) => void attachPreview(p.id, img)} />}
+                              </div>
+                            )}
                           </SamplePhotoTile>
                         );
                       })}
@@ -1410,7 +1451,13 @@ export function SampleImagesPage() {
       {/* ส่งรูป ปุ่มเดียว → ตัวเลือกเดิมของปลายทาง */}
       <SampleSendDialog open={sendOpen && selected.length > 0} onClose={() => setSendOpen(false)} photos={selected}
         canDesign={canMove} canAlbum={!!album && canEdit}
-        onPick={(d) => { setSendOpen(false); if (d === "design") setPicking(true); else setChooser("photos"); }} />
+        canSave={canEdit} guessCustomer={guessCustomer} saveDefault={saveCf === "1"} onSaveDefault={(on) => setSaveCf(on ? "1" : "0")}
+        onPick={(d, save) => {
+          setSendOpen(false);
+          const ids = selected.map((p) => p.id);
+          if (save) void saveCustomer(ids, save);
+          if (d === "design") setPicking(true); else if (d === "album") setChooser("photos");
+        }} />
 
       {/* 🔗 ใส่ SKU แบบ Mass: แผงสินค้า + ติ๊ก SKU ลูก */}
       {massMode && !organize && (() => {

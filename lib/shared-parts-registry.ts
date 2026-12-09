@@ -496,6 +496,23 @@ export const SHARED_PARTS: SharedPart[] = [
     note: "ไม่กรองตามสิทธิ์ — โชว์ทุกหน้าที่เปิดอยู่ในเมนู หน้าปลายทางตรวจสิทธิ์เองตอนเปิด · ตรรกะล้วน + เทสต์ lib/menu-pages.ts",
   },
   {
+    key: "file-preview-maker", label: "ทำรูปพรีวิว JPEG ของไฟล์งาน (PDF/AI/EPS/PSD)", code: "makeFilePreview", category: "file",
+    source: { path: "lib/file-preview", names: ["makeFilePreview", "makePlaceholderJpeg"] },
+    what: "ทำรูปพรีวิว JPEG ≤2400px ในเครื่องผู้ใช้ ลำดับ: ภาพที่ฝังในไฟล์ → แปลงไฟล์ (Ghostscript/รวมเลเยอร์) → ตัวแปลงสำรอง MuPDF → ไม่ได้ = via none (ให้ขึ้นปุ่มแนบรูปพรีวิว)",
+    when: "ลง/แนบไฟล์งาน PDF AI EPS PSD ที่ต้องโชว์เป็นรูปบนการ์ด/ตัวดูรูป/ส่งต่อ — หน้า SAMPLE Images · ห้องใบเสนอราคา/ใบสั่งขาย (ไฟล์จากลูกค้า)",
+    notWhen: "รูปธรรมดา (jpg/png/heic) → prepareResizedImage · แยกเวกเตอร์/เลเยอร์เป็นหลายไฟล์ → vector-splitter / psd-splitter · ฝั่งเซิร์ฟเวอร์/เทสต์ใช้แค่ lib/file-preview-kind (previewKindOf/fitWithin)",
+    doc: "file-preview.md",
+    note: "ตัวแปลงทุกตัวอยู่ public/vendor โหลดตอนใช้ (pdf.js · MuPDF · Ghostscript ~16MB · ag-psd) · SAMPLE Images รอบ 4 2026-12-09",
+  },
+  {
+    key: "file-preview-thumb", label: "ป้าย/การ์ดพรีวิวไฟล์งาน + ปุ่มแนบรูปพรีวิว", code: "FilePreviewThumb", category: "file",
+    source: { path: "components/file-preview", names: ["FilePreviewThumb", "FilePreviewBadge", "AttachPreviewButton"] },
+    what: "ป้ายมุมรูป (ชนิดไฟล์ · ชื่อ · ขนาด) · การ์ดพรีวิวพร้อมแถบเตือน \"สร้างรูปพรีวิวไม่ได้\" · ปุ่มเลือกรูปจากเครื่องมาเป็นพรีวิว (ส่งไฟล์กลับ คนเรียกบันทึกเอง)",
+    when: "โชว์ไฟล์งานที่มีรูปพรีวิวแทน (คู่กับ makeFilePreview) — SAMPLE Images · ไฟล์จากลูกค้าในใบเสนอราคา/ใบสั่งขาย",
+    notWhen: "ไอคอนชนิดไฟล์อย่างเดียว → FileTypeIcon · แนบรูปทั่วไป → ImageAttach",
+    doc: "file-preview.md",
+  },
+  {
     key: "album-cover", label: "ปกอัลบั้ม (รูปรวมบนการ์ดแฟ้ม)", code: "AlbumCover", category: "file",
     source: { path: "components/album-cover" },
     what: "ปกรวมรูปบนการ์ดอัลบั้ม/แฟ้ม แบบปรับตามจำนวนรูป: 1 รูป เต็มปก · 2 ซ้ายขวา · 3 ใหญ่ 1 + เล็ก 2 · 4+ ใหญ่ 1 + เล็ก 3 ช่องสุดท้าย +N (ทรงเดียวกับการ์ดอัลบั้ม Contents แต่ไม่มีช่องว่าง)",

@@ -13,6 +13,8 @@ const one = (v: unknown): Rec | null => (Array.isArray(v) ? ((v[0] as Rec) ?? nu
 export type CustomerFileItemView = {
   id: string; asset_id: string | null; name: string; ext: string; size: number | null; status: string; storage: string | null;
   thumb: string | null; drive_url: string | null; trashed: boolean; sender_name: string | null; created_at: string;
+  /** ประเภทรายการ (key CUSTOMER_ITEM_TYPES) · เลขที่ใบ — ใส่ตอนส่งจากหน้าระบบ (2026-12-09) */
+  item_type: string | null; doc_no: string | null;
 };
 export type CustomerFileAlbumView = {
   id: string; title: string; custom_title: string | null; partner: { id: string; name: string } | null; so: { id: string; order_no: string } | null;
@@ -45,7 +47,7 @@ export async function listCustomerFileAlbums(admin: Admin, f: { partnerId?: stri
   const ids = (subs ?? []).map((x) => x.id as string);
   if (!ids.length) return [];
   const { data: items } = await admin.from("customer_file_items")
-    .select("id, submission_id, asset_id, original_name, ext, size_bytes, status, storage, drive_url, sender_name, created_at, assets(r2_key, file_name, title, status)")
+    .select("id, submission_id, asset_id, original_name, ext, size_bytes, status, storage, drive_url, sender_name, created_at, item_type, doc_no, assets(r2_key, file_name, title, status)")
     .in("submission_id", ids).in("status", ["queued", "processing", "stored", "drive", "pending_drive", "failed"]).order("created_at");
   const by = new Map<string, CustomerFileItemView[]>();
   for (const it of items ?? []) {
@@ -56,6 +58,7 @@ export async function listCustomerFileAlbums(admin: Admin, f: { partnerId?: stri
       ext: s(it.ext), size: (it.size_bytes as number | null) ?? null, status: s(it.status), storage: (it.storage as string | null) ?? null,
       thumb: thumbFor(a?.r2_key as string | null), drive_url: (it.drive_url as string | null) ?? null, trashed: s(a?.status) === "trashed",
       sender_name: (it.sender_name as string | null) ?? null, created_at: s(it.created_at),
+      item_type: (it.item_type as string | null) ?? null, doc_no: (it.doc_no as string | null) ?? null,
     };
     const k = it.submission_id as string;
     by.set(k, [...(by.get(k) ?? []), v]);
