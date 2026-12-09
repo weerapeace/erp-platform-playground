@@ -40,8 +40,8 @@ type Row = VectorFileRow & { tags_text: string } & Record<string, unknown>;
 type LibView = "library" | "recent" | "pinned";
 type Recent = { id: string; at: string };
 
-const KIND_ORDER: VectorKind[] = ["ai", "pdf", "eps", "svg", "dxf", "png", "jpg"];
-const KIND_SHORT: Record<VectorKind, string> = { svg: "SVG", pdf: "PDF", ai: "AI", eps: "EPS", dxf: "DXF", png: "PNG", jpg: "JPG" };
+const KIND_ORDER: VectorKind[] = ["ai", "pdf", "eps", "svg", "dxf", "psd", "png", "jpg"];
+const KIND_SHORT: Record<VectorKind, string> = { svg: "SVG", pdf: "PDF", ai: "AI", eps: "EPS", dxf: "DXF", png: "PNG", jpg: "JPG", psd: "PSD" };
 const VIEW_TITLE: Record<LibView, string> = { library: "คลังไฟล์", recent: "ล่าสุดของฉัน", pinned: "ปักหมุด" };
 const RECENT_MAX = 40;
 
