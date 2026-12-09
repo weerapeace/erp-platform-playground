@@ -15,6 +15,7 @@ import { formatDateTime } from "@/lib/date";
 import { fmtBytes, trashDaysLeft, VECTOR_KIND_LABEL, VECTOR_TRASH_DAYS, type VectorFileRow } from "@/lib/vector-editor/shared";
 import { deleteVectorFile, listVectorFiles, purgeVectorFile, restoreVectorFile } from "@/lib/vector-editor/client";
 import { VectorImage, thumbSrcs } from "@/components/vector-editor/vector-image";
+import { VectorPageLayout } from "@/components/vector-editor/vector-nav";
 
 function VectorTrashView() {
   const { can, permsReady } = useAuth();
@@ -122,7 +123,9 @@ function VectorTrashView() {
 export default function VectorTrashPage() {
   return (
     <PlaygroundShell>
-      <VectorTrashView />
+      <VectorPageLayout active="trash">
+        <VectorTrashView />
+      </VectorPageLayout>
     </PlaygroundShell>
   );
 }
