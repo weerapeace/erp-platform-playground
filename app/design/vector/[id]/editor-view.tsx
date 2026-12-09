@@ -30,7 +30,7 @@ import { fmtBytes, VECTOR_KIND_LABEL, vectorKindOf, type VectorFileDetail, type 
 import { deleteVectorFile, getVectorFile, restoreVectorFile, updateVectorFile, vectorThumbUrl } from "@/lib/vector-editor/client";
 import { missingFonts } from "@/lib/vector-editor/import";
 import type { VTreeNode } from "@/lib/vector-editor/import-svg";
-import { VectorScene, type SceneItem, type SceneNode } from "@/lib/vector-editor/scene";
+import { VectorScene, type SceneNode } from "@/lib/vector-editor/scene";
 import { CommandHistory } from "@/lib/vector-editor/command-history";
 import { EDITOR_SHORTCUTS, matchShortcut, shortcutLabel } from "@/lib/vector-editor/shortcuts";
 import { boxEmpty } from "@/lib/vector-editor/geometry";
@@ -38,8 +38,10 @@ import { VectorUploadBox } from "@/components/vector-editor/upload-box";
 import { VectorEditModal } from "@/components/vector-editor/edit-modal";
 import { VectorImage } from "@/components/vector-editor/vector-image";
 import { useVectorOpen } from "@/components/vector-editor/use-vector-open";
-import { NODE_TYPE_TH, StructureTree } from "@/components/vector-editor/structure-tree";
+import { StructureTree } from "@/components/vector-editor/structure-tree";
 import { VectorCanvas, fmtMm, type CanvasApi, type CanvasTool, type WheelMode } from "@/components/vector-editor/vector-canvas";
+import { ToolRail } from "@/components/vector-editor/tool-rail";
+import { PropSections } from "@/components/vector-editor/prop-sections";
 import { EditorDock, parseDockLayout, DEFAULT_DOCK, WindowMenuItems, type DockLayout, type PanelId } from "@/components/vector-editor/editor-dock";
 import { EmbeddedImages, FileSummary, ImportIssues } from "@/components/vector-editor/import-panels";
 import { MissingFontModal } from "@/components/vector-editor/missing-font-modal";
@@ -64,6 +66,8 @@ const BG_STYLE: Record<Bg, React.CSSProperties> = {
 };
 const parseBg = (v: unknown): Bg | null => (BG_LIST.some((b) => b.key === v) ? (v as Bg) : null);
 const parseWheel = (v: unknown): WheelMode | null => (v === "zoom" || v === "pan" ? v : null);
+const CANVAS_TOOLS: CanvasTool[] = ["select", "direct", "hand", "zoom", "measure"];
+const isCanvasTool = (t: string): t is CanvasTool => (CANVAS_TOOLS as string[]).includes(t);
 const ZOOM_PRESETS = [25, 50, 100, 200, 400, 800];
 const H3 = "text-[11px] font-semibold uppercase tracking-wide text-[#8A8984]";
 
@@ -465,45 +469,7 @@ export function VectorEditorView({ id }: { id: string }) {
       onSolo={solo} onRename={rename} onMove={reorder} />
   ) : <p className="px-3 py-4 text-[12px] text-[#8A8984]">{state.phase === "error" ? "ไม่มีโครงสร้าง (เปิดได้แค่ภาพตัวอย่าง)" : "กำลังอ่านโครงสร้าง…"}</p>;
 
-  const propsPanel = (
-    <div className="px-3 text-[12px]">
-      {!scene || !selection.length || !selBox || boxEmpty(selBox) ? (
-        <p className="py-1 text-[#8A8984]">{scene ? "คลิกชิ้นบนผ้าใบหรือในแผงเลเยอร์เพื่อดูค่า" : "รอเปิดไฟล์…"}</p>
-      ) : (
-        <>
-          <div className="mb-2 flex items-center gap-2">
-            <span className="min-w-0 flex-1 truncate font-medium text-[#1C1C1B]">{selNode ? selNode.name : `เลือก ${selection.length.toLocaleString()} ชิ้น`}</span>
-            {selNode && <span className="shrink-0 text-[#8A8984]">{NODE_TYPE_TH[selNode.type]}</span>}
-          </div>
-          <div className="grid grid-cols-2 gap-1.5">
-            {([["X", (selBox[0] - scene.page[0]) * scene.mmPerUnit], ["Y", (selBox[1] - scene.page[1]) * scene.mmPerUnit], ["W", (selBox[2] - selBox[0]) * scene.mmPerUnit], ["H", (selBox[3] - selBox[1]) * scene.mmPerUnit]] as const).map(([k, v]) => (
-              <div key={k} className="flex h-7 items-center gap-1.5 rounded-md border border-[#E6E5E1] bg-[#FAFAF8] px-2">
-                <span className="w-3 text-[#8A8984]">{k}</span><span className="flex-1 text-right tabular-nums">{fmtMm(v)}</span><span className="text-[#A8A7A1]">มม.</span>
-              </div>
-            ))}
-          </div>
-          {selNode && (() => {
-            const it = selNode.end > selNode.start ? scene.items[selNode.start] : null;
-            const col = (p: SceneItem["fill"]) => (p && p.kind === "color" ? p.v : p ? "ไล่สี" : null);
-            const fill = it ? col(it.fill) : null, stroke = it ? col(it.stroke) : null;
-            return (
-              <div className="mt-2 grid grid-cols-2 gap-1.5">
-                {([["พื้น", fill], ["เส้น", stroke]] as const).map(([k, c]) => (
-                  <div key={k} className="flex h-7 items-center gap-1.5 rounded-md border border-[#E6E5E1] px-2">
-                    <span className="h-4 w-4 shrink-0 rounded border border-[#CFCEC8]" style={{ background: c && c !== "ไล่สี" ? c : c ? "linear-gradient(90deg,#999,#eee)" : "repeating-linear-gradient(45deg,#fff 0 3px,#e5e5e5 3px 6px)" }} />
-                    <span className="text-[#8A8984]">{k}</span><span className="ml-auto truncate text-[11px]">{c ?? "ไม่มี"}</span>
-                  </div>
-                ))}
-              </div>
-            );
-          })()}
-          {selNode?.font && <div className="mt-2 text-[#6B6B66]">ฟอนต์ {selNode.font}{unresolved.has(selNode.font) ? " (หาย)" : ""}</div>}
-          {selNode?.spot && <div className="mt-1 text-[#6B6B66]">สี spot {selNode.spot}</div>}
-          <p className="mt-2 text-[11px] text-[#A8A7A1]">ตอนนี้ดูค่าได้อย่างเดียว · ลากบนผ้าใบหรือกดลูกศรเพื่อย้าย</p>
-        </>
-      )}
-    </div>
-  );
+  const propsPanel = <PropSections scene={scene} selection={selection} missingFonts={unresolved} />;
 
   const pagesPanel = (
     <div className="space-y-0.5 px-1.5">
@@ -657,16 +623,6 @@ export function VectorEditorView({ id }: { id: string }) {
   }
 
   // ══════════ PC ══════════
-  const RAIL: { id: CanvasTool | "pen" | "shape" | "text"; label: string; icon: ReactNode; key?: string; soon?: boolean }[] = [
-    { id: "select", label: "เลือก", icon: <Icon name="pointer" />, key: "V · A = ชิ้นในกลุ่ม" },
-    { id: "hand", label: "เลื่อนภาพ", icon: <Icon name="hand-stop" />, key: "H · Space ค้าง" },
-    { id: "zoom", label: "ซูม", icon: <Icon name="zoom-in" />, key: "Z" },
-    { id: "measure", label: "วัดระยะ", icon: <Icon name="ruler-measure" />, key: "I" },
-    { id: "pen", label: "ปากกา", icon: <Icon name="vector-bezier" />, soon: true },
-    { id: "shape", label: "รูปทรง", icon: <Icon name="square" />, soon: true },
-    { id: "text", label: "ข้อความ", icon: <Icon name="typography" />, soon: true },
-  ];
-
   return (
     <div className="fixed inset-0 z-40 flex flex-col overflow-hidden overscroll-none bg-[#F6F6F4] text-[#1C1C1B]">
       {/* หัว */}
@@ -698,23 +654,8 @@ export function VectorEditorView({ id }: { id: string }) {
       </header>
 
       <div className="flex min-h-0 flex-1">
-        {/* แถบเครื่องมือ */}
-        <nav className="flex w-[52px] shrink-0 flex-col items-center gap-1 border-r border-[#E6E5E1] bg-white py-2" aria-label="เครื่องมือ">
-          {RAIL.map((t) => {
-            const active = !t.soon && (tool === t.id || (t.id === "select" && tool === "direct"));
-            return (
-              <button key={t.id} type="button" disabled={t.soon} aria-pressed={active}
-                title={t.soon ? `${t.label} — เร็ว ๆ นี้` : `${t.label} (${t.key})`} aria-label={t.label}
-                onClick={() => !t.soon && setTool(t.id as CanvasTool)}
-                className={`relative flex h-9 w-9 items-center justify-center rounded-md text-[18px] ${active ? "bg-[#1C1C1B] text-white" : t.soon ? "cursor-not-allowed text-[#CFCEC8]" : "text-[#4A4A46] hover:bg-[#F6F6F4]"}`}>
-                {t.icon}
-                {t.id === "select" && tool === "direct" && <span className="absolute bottom-0.5 right-0.5 text-[8px] font-bold leading-none">A</span>}
-              </button>
-            );
-          })}
-          <span className="flex-1" />
-          <button type="button" onClick={() => setHelpOpen(true)} className="flex h-9 w-9 items-center justify-center rounded-md text-[17px] text-[#6B6B66] hover:bg-[#F6F6F4]" title="ปุ่มลัดทั้งหมด (?)" aria-label="ปุ่มลัดทั้งหมด"><Icon name="keyboard" /></button>
-        </nav>
+        {/* แถบเครื่องมือ (ทะเบียนกลาง lib/vector-editor/registry) */}
+        <ToolRail tool={tool} onHelp={() => setHelpOpen(true)} onTool={(t) => { if (isCanvasTool(t)) setTool(t); }} />
 
         {canvasEl}
 

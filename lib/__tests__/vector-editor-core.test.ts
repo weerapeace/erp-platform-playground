@@ -143,3 +143,21 @@ describe("ชุดวัดความลื่น", () => {
     expect(benchVerdict({ zoomFps: 40, panFps: 90, dragFps: 60, settleMs: 300 }).notes.length).toBe(2);
   });
 });
+
+// ── ทะเบียนเครื่องมือ/แผง/หมวด (lib/vector-editor/registry) ──
+import { EDITOR_TOOLS, TOOL_GROUPS, EDITOR_PANELS, PROP_SECTIONS } from "@/lib/vector-editor/registry";
+describe("vector editor registry", () => {
+  it("ทุกเครื่องมืออยู่ในกลุ่มที่มีจริง · id ไม่ซ้ำ", () => {
+    const groups = new Set(TOOL_GROUPS.map((g) => g.id));
+    for (const t of EDITOR_TOOLS) expect(groups.has(t.group)).toBe(true);
+    expect(new Set(EDITOR_TOOLS.map((t) => t.id)).size).toBe(EDITOR_TOOLS.length);
+  });
+  it("เครื่องมือที่เปิดใช้ = ตัวที่ผ้าใบรู้จัก", () => {
+    expect(EDITOR_TOOLS.filter((t) => t.enabled).map((t) => t.id).sort()).toEqual(["direct", "hand", "measure", "select", "zoom"]);
+  });
+  it("แผง/หมวดไม่ซ้ำ · แผงที่ยังไม่เปิดไม่โชว์เป็นค่าเริ่ม", () => {
+    expect(new Set(EDITOR_PANELS.map((p) => p.id)).size).toBe(EDITOR_PANELS.length);
+    expect(new Set(PROP_SECTIONS.map((p) => p.id)).size).toBe(PROP_SECTIONS.length);
+    for (const p of EDITOR_PANELS) if (!p.enabled) expect(p.defaultShown).toBe(false);
+  });
+});

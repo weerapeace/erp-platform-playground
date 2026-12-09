@@ -1,0 +1,116 @@
+/**
+ * Vector Editor — ทะเบียนกลางของ "เครื่องมือ · แผง · หมวดในแผงคุณสมบัติ" (เจ้าของสั่ง 2026-12-09: โชว์ครบทุกตัวที่คุยไว้ ตัวที่ยังไม่มาเป็นสีเทา)
+ *   แต่ละตัวบอกว่ามาในเซสชันไหน (session) และใช้ได้แล้วหรือยัง (enabled)
+ *   เซสชันถัดไปแค่สลับ enabled: true + ต่อการทำงาน — ห้ามสร้างรายการแยกในหน้า
+ *   แถบเครื่องมือซ้าย · เมนู "หน้าต่าง" · แผงขวา · หัวข้อในแผงคุณสมบัติ อ่านจากไฟล์นี้ที่เดียว
+ * ใช้ที่: app/design/vector/[id]/editor-view.tsx · components/vector-editor/editor-dock.tsx · docs/vector-editor/HANDOFF.md ("ทะเบียนเครื่องมือ")
+ */
+
+export type EditorSession = "2" | "3a" | "3b" | "4" | "5" | "6a" | "6b" | "7" | "8" | "9" | "10" | "11" | "12";
+
+// ───────────── เครื่องมือ (แถบซ้าย) ─────────────
+/** เครื่องมือที่ผ้าใบรู้จักตอนนี้ (vector-canvas CanvasTool) — ตัวอื่นเพิ่มตอนเปิดใช้ */
+export type EditorToolId =
+  | "select" | "direct" | "hand" | "zoom" | "measure"
+  | "rect" | "ellipse" | "line" | "rotate" | "scale" | "align" | "group" | "clone"
+  | "text" | "eyedropper"
+  | "pen" | "anchor" | "scissors" | "knife"
+  | "shapeBuilder" | "gradient"
+  | "ruler" | "guides" | "dimension"
+  | "trace"
+  | "stitch" | "notch" | "punch";
+
+export type EditorTool = {
+  id: EditorToolId;
+  label: string;
+  /** ชื่อไอคอนในชุดไอคอนกลาง (<Icon name=…>) */
+  icon: string;
+  /** ปุ่มลัดที่โชว์ (ตัวจริงอยู่ lib/vector-editor/shortcuts.ts) */
+  key?: string;
+  session: EditorSession;
+  enabled: boolean;
+  /** กลุ่มบนแถบซ้าย (เครื่องมือกลุ่มเดียวกันซ้อนในปุ่มเดียว แบบ Illustrator) */
+  group: string;
+  hint?: string;
+};
+
+export const EDITOR_TOOLS: EditorTool[] = [
+  { id: "select", label: "เลือก (ทั้งกลุ่ม)", icon: "pointer", key: "V", session: "2", enabled: true, group: "select" },
+  { id: "direct", label: "เลือกจุด / ชิ้นในกลุ่ม", icon: "direct-select", key: "A", session: "2", enabled: true, group: "select" },
+  { id: "rect", label: "สี่เหลี่ยม", icon: "square", key: "M", session: "3a", enabled: false, group: "shape" },
+  { id: "ellipse", label: "วงรี", icon: "circle", key: "L", session: "3a", enabled: false, group: "shape" },
+  { id: "line", label: "เส้นตรง", icon: "line", key: "\\", session: "3a", enabled: false, group: "shape" },
+  { id: "pen", label: "ปากกา", icon: "vector-bezier", key: "P", session: "6a", enabled: false, group: "pen" },
+  { id: "anchor", label: "แก้จุดโหนด (เพิ่ม/ลบ/แปลงจุด)", icon: "anchor-add", key: "+", session: "6a", enabled: false, group: "pen" },
+  { id: "scissors", label: "กรรไกร (ตัดเส้นที่จุด)", icon: "scissors", key: "C", session: "6a", enabled: false, group: "pen" },
+  { id: "knife", label: "มีด (ผ่ารูปทรง)", icon: "eraser", session: "6a", enabled: false, group: "pen" },
+  { id: "text", label: "ข้อความไทย", icon: "typography", key: "T", session: "3b", enabled: false, group: "text" },
+  { id: "eyedropper", label: "ดูดสี / ดูดลักษณะ", icon: "color-picker", key: "I", session: "3b", enabled: false, group: "paint" },
+  { id: "measure", label: "วัดระยะ", icon: "ruler-measure", key: "I", session: "2", enabled: true, group: "paint", hint: "ตอนนี้ใช้ปุ่ม I · เซสชัน 3b ย้าย I ไปดูดสี" },
+  { id: "shapeBuilder", label: "Shape Builder (รวม/ลบส่วนทับ)", icon: "shape", key: "Shift+M", session: "6b", enabled: false, group: "build" },
+  { id: "gradient", label: "ไล่สี", icon: "paint", key: "G", session: "6b", enabled: false, group: "build" },
+  { id: "rotate", label: "หมุน / ย่อขยาย (Transform)", icon: "arrows-exchange", key: "R", session: "3a", enabled: false, group: "arrange" },
+  { id: "scale", label: "ย่อ/ขยายตามตัวเลข", icon: "dimensions", key: "S", session: "3a", enabled: false, group: "arrange" },
+  { id: "align", label: "จัดชิด / กระจาย", icon: "align-center", session: "3a", enabled: false, group: "arrange" },
+  { id: "group", label: "จัดกลุ่ม", icon: "folders", key: "Ctrl+G", session: "3a", enabled: false, group: "arrange" },
+  { id: "clone", label: "โคลน / ทำซ้ำเป็นแถว / กลับด้าน", icon: "copy", key: "Ctrl+D", session: "3a", enabled: false, group: "arrange" },
+  { id: "ruler", label: "ไม้บรรทัด", icon: "ruler", key: "Ctrl+R", session: "7", enabled: false, group: "guide" },
+  { id: "guides", label: "เส้นไกด์ + ดูดติด", icon: "line-dashed", key: "Ctrl+;", session: "7", enabled: false, group: "guide" },
+  { id: "dimension", label: "เส้นบอกขนาด (Dimension)", icon: "ruler-measure", session: "7", enabled: false, group: "guide" },
+  { id: "trace", label: "แปลงรูปเป็นเส้น (Trace)", icon: "wand", session: "8", enabled: false, group: "trace" },
+  { id: "stitch", label: "เส้นเย็บ (Stitch)", icon: "needle-thread", session: "9", enabled: false, group: "factory" },
+  { id: "notch", label: "บากรอยต่อ (Notch)", icon: "triangle", session: "9", enabled: false, group: "factory" },
+  { id: "punch", label: "เจาะรู (Punch)", icon: "circle-dot", session: "9", enabled: false, group: "factory" },
+  { id: "hand", label: "เลื่อนภาพ (มือ)", icon: "hand-stop", key: "H · Space ค้าง", session: "2", enabled: true, group: "view" },
+  { id: "zoom", label: "ซูม", icon: "zoom-in", key: "Z", session: "2", enabled: true, group: "view" },
+];
+
+/** ลำดับกลุ่มบนแถบซ้าย + เส้นคั่นหลังกลุ่ม */
+export const TOOL_GROUPS: { id: string; label: string; divider?: boolean }[] = [
+  { id: "select", label: "เลือก" },
+  { id: "shape", label: "รูปทรง" },
+  { id: "pen", label: "ปากกา / แก้เส้น" },
+  { id: "text", label: "ข้อความ" },
+  { id: "paint", label: "ดูดสี / วัด" },
+  { id: "build", label: "รวมรูปทรง / ไล่สี", divider: true },
+  { id: "arrange", label: "จัดการชิ้น" },
+  { id: "guide", label: "ขนาดจริง" },
+  { id: "trace", label: "แปลงรูป" },
+  { id: "factory", label: "งานโรงงาน", divider: true },
+  { id: "view", label: "มุมมอง" },
+];
+
+export function toolsInGroup(group: string): EditorTool[] { return EDITOR_TOOLS.filter((t) => t.group === group); }
+export function toolById(id: string): EditorTool | undefined { return EDITOR_TOOLS.find((t) => t.id === id); }
+export function soonLabel(session: EditorSession): string { return `มาในเซสชัน ${session}`; }
+
+// ───────────── แผงขวา (เมนู "หน้าต่าง") ─────────────
+export type EditorPanelId = "layers" | "props" | "info" | "versions" | "pages" | "images" | "history" | "comments";
+export type EditorPanel = {
+  id: EditorPanelId; title: string; icon: string; key?: string;
+  session: EditorSession; enabled: boolean;
+  defaultShown: boolean; defaultOpen: boolean;
+};
+export const EDITOR_PANELS: EditorPanel[] = [
+  { id: "layers", title: "เลเยอร์", icon: "stack-2", key: "F7", session: "2", enabled: true, defaultShown: true, defaultOpen: true },
+  { id: "props", title: "คุณสมบัติ", icon: "adjustments-horizontal", key: "Ctrl+F3", session: "2", enabled: true, defaultShown: true, defaultOpen: true },
+  { id: "info", title: "ข้อมูลงาน", icon: "info-circle", session: "2", enabled: true, defaultShown: true, defaultOpen: false },
+  { id: "versions", title: "เวอร์ชัน", icon: "history", session: "2", enabled: true, defaultShown: true, defaultOpen: false },
+  { id: "pages", title: "หน้า", icon: "crop", session: "2", enabled: true, defaultShown: false, defaultOpen: false },
+  { id: "images", title: "รูปฝัง", icon: "photo", session: "2", enabled: true, defaultShown: false, defaultOpen: false },
+  { id: "history", title: "ประวัติการแก้", icon: "clock", session: "5", enabled: false, defaultShown: false, defaultOpen: false },
+  { id: "comments", title: "คอมเมนต์", icon: "message-circle", session: "10", enabled: false, defaultShown: false, defaultOpen: false },
+];
+
+// ───────────── หมวดในแผงคุณสมบัติ (เรียงแบบ Illustrator) ─────────────
+export type PropSectionId = "transform" | "align" | "appearance" | "character" | "pathfinder" | "swatches" | "measure";
+export type PropSection = { id: PropSectionId; title: string; session: EditorSession; enabled: boolean; /** ตอนนี้ดูได้อย่างเดียว */ readOnly?: boolean; note?: string };
+export const PROP_SECTIONS: PropSection[] = [
+  { id: "transform", title: "ตำแหน่งและขนาด", session: "2", enabled: true, readOnly: true, note: "พิมพ์ตัวเลข มม. + หมุน = เซสชัน 3a" },
+  { id: "align", title: "จัดชิด", session: "3a", enabled: false },
+  { id: "appearance", title: "ลักษณะ (พื้น · เส้น · ความโปร่ง)", session: "2", enabled: true, readOnly: true, note: "แก้สี/เส้น/ความโปร่ง = เซสชัน 3b" },
+  { id: "character", title: "ตัวอักษร / ย่อหน้า", session: "3b", enabled: false },
+  { id: "pathfinder", title: "รวม/ตัดรูปทรง (Pathfinder)", session: "6b", enabled: false },
+  { id: "swatches", title: "ชุดสี / สี spot", session: "3b", enabled: false },
+  { id: "measure", title: "วัดงาน (ความยาวเส้น · พื้นที่ · จำนวนสี)", session: "2", enabled: true, readOnly: true, note: "ความยาวเส้นรวม/พื้นที่/จำนวนสี = เซสชัน 7" },
+];

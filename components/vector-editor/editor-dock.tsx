@@ -1,7 +1,7 @@
 "use client";
 /**
  * Vector Editor — แผงขวาแบบ Illustrator (แบบที่เจ้าของเลือก 2026-12-09)
- *   6 แผง: เลเยอร์ · หน้า · รูปฝัง · คุณสมบัติ · ข้อมูลงาน · เวอร์ชัน
+ *   แผงอ่านจากทะเบียนกลาง lib/vector-editor/registry (ตอนนี้ใช้ได้ 6: เลเยอร์ · คุณสมบัติ · ข้อมูลงาน · เวอร์ชัน · หน้า · รูปฝัง · ประวัติ = เซสชัน 5 · คอมเมนต์ = 10)
  *   แต่ละแผง: พับ/กาง (▾/▸) · ลากที่ ⋮⋮ เพื่อสลับลำดับ · × ซ่อน (เปิดกลับที่เมนู "หน้าต่าง")
  *   ย่อทั้งแถบเหลือแถบไอคอน 44px (») — กดไอคอน = แผงลอยออกมาข้าง ๆ · « = ขยายกลับ · + = เปิดแผงที่ซ่อน
  *   ลำดับ/เปิด/โชว์/โหมดไอคอน จำต่อผู้ใช้ (หน้าเป็นคนเก็บด้วย useUserPref — ไฟล์นี้รับ layout + setLayout)
@@ -10,26 +10,16 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import { Popover } from "@/components/popover";
+import { EDITOR_PANELS, soonLabel, type EditorPanel, type EditorPanelId } from "@/lib/vector-editor/registry";
 
-export type PanelId = "layers" | "pages" | "images" | "props" | "info" | "versions";
-export const PANEL_IDS: PanelId[] = ["layers", "props", "info", "versions", "pages", "images"];
+/** แผงทั้งหมดมาจากทะเบียนกลาง lib/vector-editor/registry (EDITOR_PANELS) · แผงที่ยังไม่ถึงเซสชัน = โชว์สีเทาในเมนู "หน้าต่าง" */
+export type PanelId = EditorPanelId;
+export const PANEL_IDS: PanelId[] = EDITOR_PANELS.map((p) => p.id);
+const ENABLED_IDS = new Set(EDITOR_PANELS.filter((p) => p.enabled).map((p) => p.id));
 export type DockLayout = { order: PanelId[]; shown: Record<PanelId, boolean>; open: Record<PanelId, boolean>; icons: boolean };
-
-export const PANEL_META: Record<PanelId, { title: string; icon: string; key?: string }> = {
-  layers: { title: "เลเยอร์", icon: "stack-2", key: "F7" },
-  pages: { title: "หน้า", icon: "crop" },
-  images: { title: "รูปฝัง", icon: "photo" },
-  props: { title: "คุณสมบัติ", icon: "adjustments-horizontal", key: "Ctrl+F3" },
-  info: { title: "ข้อมูลงาน", icon: "info-circle" },
-  versions: { title: "เวอร์ชัน", icon: "history" },
-};
-
-export const DEFAULT_DOCK: DockLayout = {
-  order: [...PANEL_IDS],
-  shown: { layers: true, props: true, info: true, versions: true, pages: false, images: false },
-  open: { layers: true, props: true, info: false, versions: false, pages: false, images: false },
-  icons: false,
-};
+export const PANEL_META = Object.fromEntries(EDITOR_PANELS.map((p) => [p.id, p])) as Record<PanelId, EditorPanel>;
+const flags = (k: "defaultShown" | "defaultOpen") => Object.fromEntries(EDITOR_PANELS.map((p) => [p.id, p.enabled && p[k]])) as Record<PanelId, boolean>;
+export const DEFAULT_DOCK: DockLayout = { order: [...PANEL_IDS], shown: flags("defaultShown"), open: flags("defaultOpen"), icons: false };
 
 /** อ่านค่าที่จำไว้แบบปลอดภัย (ค่าเสีย/ของรุ่นเก่า = ใช้ค่าเริ่ม · แผงใหม่ที่ยังไม่อยู่ในลำดับ = ต่อท้าย) */
 export function parseDockLayout(raw: unknown): DockLayout {
@@ -50,7 +40,8 @@ export type DockPanel = { content: ReactNode; badge?: ReactNode; grow?: boolean;
 type Props = {
   layout: DockLayout;
   setLayout: (next: DockLayout) => void;
-  panels: Record<PanelId, DockPanel>;
+  /** เนื้อหาของแผงที่ใช้ได้แล้ว (แผงที่ไม่มีเนื้อหา = ไม่โชว์) */
+  panels: Partial<Record<PanelId, DockPanel>>;
 };
 
 export function EditorDock({ layout, setLayout, panels }: Props) {
@@ -63,7 +54,7 @@ export function EditorDock({ layout, setLayout, panels }: Props) {
   const [dropAt, setDropAt] = useState<{ id: PanelId; after: boolean } | null>(null);
   const dragId = useRef<PanelId | null>(null);
   const flyRef = useRef<HTMLDivElement>(null);
-  const visible = layout.order.filter((id) => layout.shown[id]);
+  const visible = layout.order.filter((id) => layout.shown[id] && ENABLED_IDS.has(id) && panels[id]);
 
   useEffect(() => {
     if (!fly) return;
@@ -94,7 +85,7 @@ export function EditorDock({ layout, setLayout, panels }: Props) {
             onClick={() => setFly((f) => (f === id ? null : id))}
             className={`relative flex h-9 w-9 items-center justify-center rounded-md text-[17px] ${fly === id ? "bg-[#EEF2FD] text-[#1D3E9A]" : "text-[#4A4A46] hover:bg-[#F6F6F4]"}`}>
             <Icon name={PANEL_META[id].icon} />
-            {panels[id].badge != null && <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-[#2B55C8]" />}
+            {panels[id]!.badge != null && <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-[#2B55C8]" />}
           </button>
         ))}
         {addMenu((toggle) => (
@@ -104,11 +95,11 @@ export function EditorDock({ layout, setLayout, panels }: Props) {
         {fly && (
           <div ref={flyRef} className="absolute right-[48px] top-2 z-30 flex max-h-[calc(100%-16px)] w-[280px] flex-col overflow-hidden rounded-lg border border-[#E6E5E1] bg-white shadow-xl">
             <div className="flex h-9 shrink-0 items-center gap-2 border-b border-[#EEEDE9] px-3 text-[12px] font-semibold text-[#1C1C1B]">
-              {PANEL_META[fly].title}{panels[fly].badge != null && <span className="font-normal text-[#8A8984]">{panels[fly].badge}</span>}
-              <span className="ml-auto flex items-center gap-1">{panels[fly].actions}</span>
+              {PANEL_META[fly].title}{panels[fly]!.badge != null && <span className="font-normal text-[#8A8984]">{panels[fly]!.badge}</span>}
+              <span className="ml-auto flex items-center gap-1">{panels[fly]!.actions}</span>
               <button type="button" className="text-[#8A8984] hover:text-[#1C1C1B]" onClick={() => setFly(null)} aria-label="ปิด"><Icon name="x" /></button>
             </div>
-            <div className={`min-h-0 overflow-y-auto overscroll-contain ${panels[fly].grow ? "h-[60vh]" : ""}`}>{panels[fly].content}</div>
+            <div className={`min-h-0 overflow-y-auto overscroll-contain ${panels[fly]!.grow ? "h-[60vh]" : ""}`}>{panels[fly]!.content}</div>
           </div>
         )}
       </div>
@@ -129,7 +120,7 @@ export function EditorDock({ layout, setLayout, panels }: Props) {
           </div>
         )}
         {visible.map((id) => {
-          const meta = PANEL_META[id], pn = panels[id], open = layout.open[id];
+          const meta = PANEL_META[id], pn = panels[id]!, open = layout.open[id];
           return (
             <section key={id} className={`flex flex-col border-b border-[#EEEDE9] ${open && pn.grow ? "min-h-[240px] flex-1" : "shrink-0"}`}
               onDragOver={(e) => {
