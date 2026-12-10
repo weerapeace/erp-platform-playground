@@ -35,6 +35,8 @@ type Props = {
   onFindReplace?: () => void;
   /** เซสชัน 6a: แก้เส้น */
   paths?: ReturnType<typeof usePathActions> | null;
+  /** แปลงข้อความที่เลือกเป็นเส้น */
+  onOutline?: () => void;
   pathEdit?: PathEdit | null;
   nodeSel?: string[];
   onNodeSel?: (keys: string[]) => void;
@@ -45,7 +47,7 @@ export const focusPropField = (field: "rotate" | "w") => window.dispatchEvent(ne
 
 const colorOf = (p: SceneItem["fill"]) => (p && p.kind === "color" ? p.v : p ? "ไล่สี" : null);
 
-export function PropSections({ scene, selection, missingFonts, rev, edit, style, onEditText, onFindReplace, paths, pathEdit, nodeSel = [], onNodeSel }: Props) {
+export function PropSections({ scene, selection, missingFonts, rev, edit, style, onEditText, onFindReplace, paths, pathEdit, nodeSel = [], onNodeSel, onOutline }: Props) {
   const brandSwatches = useBrandSwatches(!!style);
   const [pick, setPick] = useState<string | null>(null);
   const [replTo, setReplTo] = useState("#1C1C1B");
@@ -280,6 +282,18 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
         </div>
       );
     })(),
+    pathfinder: !paths ? null : selection.length < 2 ? <p className="text-[#8A8984]">เลือกรูปทรงปิดตั้งแต่ 2 ชิ้น · มีด (ในแถบเครื่องมือ) = ลากผ่าชิ้นให้ขาด</p> : (
+      <div className="space-y-1.5">
+        <div className="flex flex-wrap gap-1">
+          <Act icon="square-plus" label="รวม" onClick={() => void paths.pathfinder("unite")} />
+          <Act icon="minus" label="ลบด้วยชิ้นบน" onClick={() => void paths.pathfinder("subtract")} />
+          <Act icon="square-rounded" label="เหลือส่วนทับ" onClick={() => void paths.pathfinder("intersect")} />
+          <Act icon="circle-dashed" label="ตัดส่วนทับออก" onClick={() => void paths.pathfinder("exclude")} />
+          <Act icon="arrows-split-2" label="แบ่งตามรอยทับ" onClick={() => void paths.pathfinder("divide")} />
+        </div>
+        <p className="text-[10px] text-[#A8A7A1]">ผลลัพธ์ใช้สี/เส้นของชิ้นล่างสุด · Ctrl+Z ย้อนได้</p>
+      </div>
+    ),
     character: !style ? null : (
       <div className="space-y-2">
         {node?.type === "text" ? (
@@ -287,12 +301,12 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
             <div className="rounded-md bg-[#FAFAF8] px-2 py-1.5 text-[13px]" style={{ fontFamily: node.font ? `'${node.font}', sans-serif` : undefined }}>{(node.text ?? "").slice(0, 80) || "—"}</div>
             <div className="text-[11px] text-[#8A8984]">ฟอนต์ {node.font ?? "—"}{node.font && missingFonts.has(node.font) ? " (ไม่มีในคลัง)" : ""}</div>
             <Act icon="pencil" label="แก้ข้อความ / ฟอนต์ / ขนาด" onClick={() => onEditText?.(node.vid)} />
+            {onOutline && <More><Act icon="vector-bezier" label="แปลงเป็นเส้น (Ctrl+Shift+O)" onClick={onOutline} /></More>}
           </>
         ) : <p className="text-[#8A8984]">เลือกข้อความเพื่อแก้ · กด T แล้วคลิกบนผ้าใบเพื่อพิมพ์ใหม่</p>}
         <Act icon="search" label="ค้นหา-แทนที่ข้อความทั้งไฟล์" onClick={() => onFindReplace?.()} />
       </div>
     ),
-    pathfinder: null,
     swatches: !style ? null : (() => {
       const cols = docColors(scene).slice(0, 40);
       return (

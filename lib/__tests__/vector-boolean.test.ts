@@ -1,0 +1,41 @@
+// รวม/ตัดรูปทรง + มีด (Paper.js ตัวเดียวกับที่โหลดในเบราว์เซอร์ /vendor/paper-0.17.0)
+import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { booleanShapes, knifeShape } from "@/lib/vector-editor/boolean";
+
+// โหลดแบบเบราว์เซอร์ (ไม่มี module/require) → ไฟล์ตัวเดียวกับที่ใช้จริง
+const src = readFileSync(resolve("public/vendor/paper-0.17.0/paper-core.min.js"), "utf8");
+const paper = new Function("self", "module", "require", "define", src + ";return paper;")({ navigator: { userAgent: "node" } }, undefined, undefined, undefined);
+const sc = new paper.PaperScope(); sc.setup(new sc.Size(1, 1));
+const areaOf = (d: string) => Math.abs(new sc.CompoundPath({ pathData: d, insert: false }).area);
+const A = { d: "M0 0H10V10H0Z" }, B = { d: "M5 5H15V15H5Z" };
+
+describe("pathfinder", () => {
+  it("รวม / ลบ / ทับ / ตัดทับ", () => {
+    expect(areaOf(booleanShapes(sc, [A, B], "unite")[0])).toBeCloseTo(175);
+    expect(areaOf(booleanShapes(sc, [A, B], "subtract")[0])).toBeCloseTo(75);
+    expect(areaOf(booleanShapes(sc, [A, B], "intersect")[0])).toBeCloseTo(25);
+    expect(areaOf(booleanShapes(sc, [A, B], "exclude")[0])).toBeCloseTo(150);
+  });
+  it("ไม่ทับกันเลย → เหลือส่วนที่ทับ = ว่าง", () => {
+    expect(booleanShapes(sc, [A, { d: "M20 20H30V30H20Z" }], "intersect")).toEqual([]);
+  });
+  it("แบ่งตามรอยทับ = 3 ก้อน พื้นที่รวมเท่าเดิม", () => {
+    const parts = booleanShapes(sc, [A, B], "divide");
+    expect(parts.length).toBe(3);
+    expect(parts.reduce((s, d) => s + areaOf(d), 0)).toBeCloseTo(175);
+  });
+});
+
+describe("knife", () => {
+  it("ผ่ากลางสี่เหลี่ยม → 2 ก้อน", () => {
+    const parts = knifeShape(sc, A, [{ x: 5, y: -2 }, { x: 5, y: 12 }])!;
+    expect(parts.length).toBe(2);
+    expect(areaOf(parts[0]) + areaOf(parts[1])).toBeCloseTo(100, 0);
+  });
+  it("รอยมีดไม่โดนชิ้น / ผ่าไม่ขาด → null", () => {
+    expect(knifeShape(sc, A, [{ x: 20, y: 0 }, { x: 20, y: 10 }])).toBeNull();
+    expect(knifeShape(sc, A, [{ x: 5, y: -2 }, { x: 5, y: 4 }])).toBeNull();
+  });
+});

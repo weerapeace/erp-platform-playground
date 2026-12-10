@@ -45,7 +45,7 @@ export const EDITOR_TOOLS: EditorTool[] = [
   { id: "pen", label: "ปากกา", icon: "vector-bezier", key: "P", session: "6a", enabled: true, group: "pen" },
   { id: "anchor", label: "แก้จุดโหนด (เพิ่ม/ลบ/แปลงจุด)", icon: "anchor-add", key: "+", session: "6a", enabled: true, group: "pen" },
   { id: "scissors", label: "กรรไกร (ตัดเส้นที่จุด)", icon: "scissors", key: "C", session: "6a", enabled: true, group: "pen" },
-  { id: "knife", label: "มีด (ผ่ารูปทรง)", icon: "eraser", session: "6b", enabled: false, group: "pen" },
+  { id: "knife", label: "มีด (ลากผ่ารูปทรงให้ขาด)", icon: "arrows-split-2", session: "6b", enabled: true, group: "pen" },
   { id: "text", label: "ข้อความไทย", icon: "typography", key: "T", session: "3b", enabled: true, group: "text" },
   { id: "eyedropper", label: "ดูดสี / ดูดลักษณะ", icon: "color-picker", key: "I", session: "3b", enabled: true, group: "paint" },
   { id: "measure", label: "วัดระยะ", icon: "ruler-measure", key: "Shift+I", session: "2", enabled: true, group: "paint" },
@@ -113,7 +113,7 @@ export const PROP_SECTIONS: PropSection[] = [
   { id: "path", title: "แก้เส้น · จุดโหนด", session: "6a", enabled: true },
   { id: "appearance", title: "ลักษณะ (พื้น · เส้น · ความโปร่ง)", session: "3b", enabled: true },
   { id: "character", title: "ตัวอักษร / ย่อหน้า", session: "3b", enabled: true },
-  { id: "pathfinder", title: "รวม/ตัดรูปทรง (Pathfinder)", session: "6b", enabled: false },
+  { id: "pathfinder", title: "รวม/ตัดรูปทรง (Pathfinder)", session: "6b", enabled: true },
   { id: "swatches", title: "ชุดสี / สี spot", session: "3b", enabled: true },
   { id: "measure", title: "วัดงาน (ความยาวเส้น · พื้นที่ · จำนวนสี)", session: "7", enabled: true },
 ];

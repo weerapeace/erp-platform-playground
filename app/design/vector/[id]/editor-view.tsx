@@ -61,6 +61,7 @@ import { EmbeddedImages, FileSummary, ImportIssues } from "@/components/vector-e
 import { MissingFontModal } from "@/components/vector-editor/missing-font-modal";
 import { DxfUnitModal } from "@/components/vector-editor/dxf-unit-modal";
 import { VectorExportDialog } from "@/components/vector-editor/export-dialog";
+import { apiFetch } from "@/lib/api";
 import { quickCopyPng } from "@/lib/vector-editor/export-run";
 import { useBrandFonts } from "@/app/tasks/studio/use-type";
 
@@ -82,7 +83,7 @@ const BG_STYLE: Record<Bg, React.CSSProperties> = {
 };
 const parseBg = (v: unknown): Bg | null => (BG_LIST.some((b) => b.key === v) ? (v as Bg) : null);
 const parseWheel = (v: unknown): WheelMode | null => (v === "zoom" || v === "pan" ? v : null);
-const CANVAS_TOOLS: CanvasTool[] = ["select", "direct", "hand", "zoom", "measure", "rect", "ellipse", "line", "eyedropper", "text", "pen", "anchor", "scissors"];
+const CANVAS_TOOLS: CanvasTool[] = ["select", "direct", "hand", "zoom", "measure", "rect", "ellipse", "line", "eyedropper", "text", "pen", "anchor", "scissors", "knife"];
 const isCanvasTool = (t: string): t is CanvasTool => (CANVAS_TOOLS as string[]).includes(t);
 const ZOOM_PRESETS = [25, 50, 100, 200, 400, 800];
 const H3 = "text-[11px] font-semibold uppercase tracking-wide text-[#8A8984]";
@@ -279,6 +280,21 @@ export function VectorEditorView({ id }: { id: string }) {
     for (const [name, c] of Object.entries(fontMap)) if (c.action === "substitute" && c.font.startsWith("upload:")) rules.push(`@font-face{font-family:'${name.replace(/'/g, "")}';src:url('${url(c.font.slice(7))}');font-display:swap}`);
     return rules.join("");
   }, [fontsApi.fonts, fontMap]);
+  /** ไฟล์ฟอนต์สำหรับแปลงข้อความเป็นเส้น: คลังฟอนต์บริษัท (ชื่อตรง หรือที่จับคู่แทนไว้) · Google/woff = ไม่มี */
+  const fontBytesFor = useCallback(async (family: string): Promise<Uint8Array | null> => {
+    const live = fontsApi.fonts.filter((f) => !f.deleted_at);
+    const sub = fontMap[family];
+    const id = sub?.action === "substitute" && sub.font.startsWith("upload:") ? sub.font.slice(7) : live.find((f) => f.name === family)?.id;
+    if (!id) return null;
+    const res = await apiFetch(`/api/order-gift-cards/fonts/${id}`);
+    if (!res.ok) return null;
+    const b = new Uint8Array(await res.arrayBuffer());
+    const sig = String.fromCharCode(...b.slice(0, 4));
+    return sig === "wOFF" || sig === "wOF2" ? null : b;
+  }, [fontsApi.fonts, fontMap]);
+  const outlineSel = () => { void style.outlineTexts((f) => fontBytesFor(f)); };
+  const outlineRef = useRef(outlineSel);
+  outlineRef.current = outlineSel;
   const googleUsed = useMemo(() => {
     if (!scene) return [] as string[];
     const names = new Set(GOOGLE_THAI_FONTS.map((g) => g.family));
@@ -489,6 +505,7 @@ export function VectorEditorView({ id }: { id: string }) {
         case "tool.pen": if (canEdit) setTool("pen"); break;
         case "tool.anchor": if (canEdit) setTool("anchor"); break;
         case "tool.scissors": if (canEdit) setTool("scissors"); break;
+        case "text.outline": if (canEdit) outlineRef.current(); break;
         case "path.join": if (canEdit) pathsRef.current.join(); break;
         case "path.compound": if (canEdit) pathsRef.current.makeCompound(); break;
         case "path.releaseCompound": if (canEdit) pathsRef.current.releaseCompound(); break;
@@ -624,6 +641,7 @@ export function VectorEditorView({ id }: { id: string }) {
           onPathDrag={(vid, subs, what) => paths.commitDrag(vid, subs, what)}
           onAnchorClick={(vid, at, key, alt) => { if (key && alt) paths.toggleNodeSmooth(vid, [key]); else if (key) { if (paths.deleteNodes(vid, [key])) setNodeSel([]); } else { const k = paths.addNodeAt(vid, at.x, at.y); if (k) setNodeSel([k]); } }}
           onScissors={canEdit ? (i, at) => { const v = scene?.items[i]?.vid; if (v) paths.scissorsAt(v, at.x, at.y); } : undefined}
+          onKnife={canEdit ? (pts) => { void paths.knife(pts); } : undefined}
           onPen={(nodes, closed, cont) => { paths.penCommit(nodes, closed, cont); }}
           onTextAt={canEdit && !file?.deleted_at ? onTextAt : undefined}
           onTransformCommit={canEdit && !file?.deleted_at ? (vids, m, kind) => edit.transformBy(vids, m, kind) : undefined}
@@ -698,7 +716,7 @@ export function VectorEditorView({ id }: { id: string }) {
 
   const propsPanel = <PropSections scene={scene} selection={selection} missingFonts={unresolved} rev={rev} edit={canEdit && !file?.deleted_at ? edit : null}
     style={canEdit && !file?.deleted_at ? style : null}
-    paths={canEdit && !file?.deleted_at ? paths : null} pathEdit={pathEdit} nodeSel={nodeSel} onNodeSel={setNodeSel} onEditText={(vid) => setTextModal({ at: null, vid, initial: style.readText(vid) })} onFindReplace={() => setFindOpen(true)} />;
+    paths={canEdit && !file?.deleted_at ? paths : null} pathEdit={pathEdit} nodeSel={nodeSel} onNodeSel={setNodeSel} onEditText={(vid) => setTextModal({ at: null, vid, initial: style.readText(vid) })} onFindReplace={() => setFindOpen(true)} onOutline={canEdit && !file?.deleted_at ? outlineSel : undefined} />;
 
   const pagesPanel = (
     <div className="space-y-0.5 px-1.5">

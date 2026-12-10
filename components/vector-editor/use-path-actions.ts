@@ -14,8 +14,10 @@ import {
   cloneSubs, insertNode, joinOpen, nearestOnPath, node as mkNode, parsePath, serializePath, splitAt, toggleSmooth, transformSubs, type PNode, type SubPath,
 } from "@/lib/vector-editor/path-model";
 
+import { BOOL_LABEL, booleanShapes, knifeShape, loadPaper, type BoolOp } from "@/lib/vector-editor/boolean";
+
 const SVGNS = "http://www.w3.org/2000/svg";
-type Toast = { info: (m: string) => void; error: (m: string) => void };
+type Toast = { info: (m: string) => void; error: (m: string) => void; success?: (m: string) => void };
 type Args = { scene: VectorScene | null; history: CommandHistory; refresh: () => void; selection: string[]; setSelection: (v: string[]) => void; isolate: string | null; toast: Toast };
 
 export type NodeKey = string;
@@ -360,7 +362,95 @@ export function usePathActions({ scene, history, refresh, selection, setSelectio
     });
   }, [selection, nodeOf, history, refresh, toast]);
 
+  /** ชิ้นที่ปิดรอบ (มีพื้นที่) · คืน d ในพิกัดชิ้น */
+  const closedD = (el: Element): string | null => {
+    const t = tag(el);
+    if (t === "line" || t === "polyline") return null;
+    const d = shapeToD(el);
+    if (d == null) return null;
+    if (t !== "path") return d;
+    const subs = parsePath(d);
+    return subs.length && subs.every((x) => x.closed) ? d : null;
+  };
+  const evenOdd = (el: Element) => (scene?.resolvedStyle(el)["fill-rule"] ?? el.getAttribute("fill-rule")) === "evenodd";
+
+  /** แทนชิ้น base ด้วยหลายก้อน (d พิกัดชิ้น base) · ก้อนแรกใช้ชิ้นเดิม ที่เหลือก๊อปลักษณะจากชิ้นเดิม · ต้องอยู่ใน history.batch */
+  const putPieces = (baseVid: string, pieces: string[], label: string): string[] => {
+    if (!scene) return [];
+    convertToPath([baseVid], true);
+    const n = nodeOf(baseVid)!, parent = n.parent!;
+    setSubs(baseVid, parsePath(pieces[0]), label);
+    const made = [baseVid];
+    let ref = n.el!.nextElementSibling;
+    for (let i = 1; i < pieces.length; i++) {
+      const c = cloneNode(scene, baseVid);
+      if (!c?.el) continue;
+      c.el.setAttribute("d", pieces[i]);
+      c.name = `${n.name} ${i + 1}`; c.el.setAttribute("data-name", c.name);
+      const r = ref;
+      let pos: Pos | null = null;
+      history.run({ label, do: () => { if (pos) scene.restorePosition(c.vid, pos); else attach(scene, c, parent, r); refresh(); }, undo: () => { pos = detach(scene, c.vid); refresh(); } });
+      ref = c.el.nextElementSibling;
+      made.push(c.vid);
+    }
+    return made;
+  };
+
+  /** Pathfinder: รวม / ลบด้วยชิ้นบน / เหลือส่วนที่ทับ / ตัดส่วนที่ทับออก / แบ่งตามรอยทับ */
+  const pathfinder = useCallback(async (op: BoolOp) => {
+    if (!scene) return;
+    const vids = selection.filter((v) => { const n = nodeOf(v); return !!n && closedD(n.el!) != null; });
+    if (vids.length < 2) { toast.info("เลือกรูปทรงปิด (มีพื้นที่) อย่างน้อย 2 ชิ้น — เส้นเปิด/กลุ่ม/ข้อความใช้ไม่ได้"); return; }
+    let sc: unknown;
+    try { sc = await loadPaper(); } catch (e) { toast.error((e as Error).message); return; }
+    const order = paintOrder(scene, vids), base = order[0];
+    const bm = scene.ctm(base.el);
+    const shapes = order.map((n) => ({ d: serializePath(transformSubs(parsePath(closedD(n.el!)!), mul(inv(bm), scene.ctm(n.el)))), evenOdd: evenOdd(n.el!) }));
+    let out: string[];
+    try { out = booleanShapes(sc, shapes, op); } catch { toast.error("คำนวณรูปทรงไม่สำเร็จ — ลองแยก Compound หรือลดจำนวนชิ้น"); return; }
+    if (!out.length) { toast.info(op === "intersect" ? "ชิ้นที่เลือกไม่ได้ทับกัน — ไม่มีส่วนให้เหลือ" : "ผลลัพธ์ว่างเปล่า — ไม่ได้เปลี่ยนอะไร"); return; }
+    history.batch(`${BOOL_LABEL[op]} ${vids.length} ชิ้น`, () => {
+      const made = putPieces(base.vid, out, BOOL_LABEL[op]);
+      const pos: [string, Pos][] = [];
+      for (const n of [...order.slice(1)].reverse()) { const p = detach(scene, n.vid); if (p) pos.push([n.vid, p]); }
+      history.record({ label: "รวม", do: () => { pos.forEach(([v]) => detach(scene, v)); refresh(); }, undo: () => { [...pos].reverse().forEach(([v, p]) => scene.restorePosition(v, p)); refresh(); } });
+      refresh();
+      setSelection(made);
+    });
+    toast.success?.(`${BOOL_LABEL[op]}แล้ว${out.length > 1 ? ` (ได้ ${out.length} ชิ้น)` : ""} — Ctrl+Z ย้อนได้`);
+  }, [scene, selection, nodeOf, convertToPath, setSubs, history, refresh, setSelection, toast]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** มีด: ลากผ่ารูปทรงปิด (เลือกไว้ = ผ่าเฉพาะที่เลือก · ไม่ได้เลือก = ทุกชิ้นที่รอยมีดผ่าน) */
+  const knife = useCallback(async (pts: { x: number; y: number }[]) => {
+    if (!scene || pts.length < 2) return;
+    const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+    const kb = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+    const cand = selection.length ? scene.items.filter((it) => selection.some((v) => v === it.vid || scene.isAncestor(v, it.vid))) : scene.items;
+    const targets = cand.filter((it) => {
+      const n = nodeOf(it.vid);
+      if (!n || n.effHidden || it.kind !== "path") return false;
+      const b = it.bb;
+      return b[0] <= kb[2] && b[2] >= kb[0] && b[1] <= kb[3] && b[3] >= kb[1] && closedD(n.el!) != null;
+    });
+    if (!targets.length) { toast.info("รอยมีดไม่ผ่านรูปทรงปิด — ลากให้ทะลุชิ้นตั้งแต่ขอบถึงขอบ"); return; }
+    let sc: unknown;
+    try { sc = await loadPaper(); } catch (e) { toast.error((e as Error).message); return; }
+    const jobs: { vid: string; parts: string[] }[] = [];
+    for (const it of targets) {
+      const el = nodeOf(it.vid)!.el!;
+      const m = scene.ctm(el), im = inv(m);
+      const local = pts.map((p) => apply(im, p.x, p.y)).map(([x, y]) => ({ x, y }));
+      const gap = 0.05 / scene.mmPerUnit / Math.max(matScale(m), 1e-9);
+      try { const parts = knifeShape(sc, { d: closedD(el)!, evenOdd: evenOdd(el) }, local, gap); if (parts) jobs.push({ vid: it.vid, parts }); } catch { /* ชิ้นนี้ผ่าไม่ได้ ข้าม */ }
+    }
+    if (!jobs.length) { toast.info("รอยมีดยังไม่ผ่าชิ้นขาด — ลากให้ทะลุจากขอบหนึ่งไปอีกขอบ"); return; }
+    const made: string[] = [];
+    history.batch(`มีดผ่า ${jobs.length} ชิ้น`, () => { for (const j of jobs) made.push(...putPieces(j.vid, j.parts, "มีดผ่า")); refresh(); setSelection(made); });
+    toast.success?.(`ผ่าแล้ว ได้ ${made.length} ชิ้น — Ctrl+Z ย้อนได้`);
+  }, [scene, selection, nodeOf, convertToPath, setSubs, history, refresh, setSelection, toast]); // eslint-disable-line react-hooks/exhaustive-deps
+
   return {
+    pathfinder, knife,
     pathOf, convertToPath, moveNodes, setNodeDoc, deleteNodes, addNodeAt, toggleNodeSmooth, commitDrag,
     penCommit, scissorsAt, join, makeCompound, releaseCompound, setFillRule, makeClip, releaseClip,
     /** มีชิ้นที่แปลงเป็นเส้นได้ */

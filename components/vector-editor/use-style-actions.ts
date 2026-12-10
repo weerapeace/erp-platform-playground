@@ -12,6 +12,7 @@ import type { CommandHistory } from "@/lib/vector-editor/command-history";
 import { inv, isIdent, matScale, matToString } from "@/lib/vector-editor/geometry";
 import type { SceneNode, VectorScene } from "@/lib/vector-editor/scene";
 import { attach, detach, insertTarget, newVid } from "@/lib/vector-editor/scene-edit";
+import { outlineSvgTexts, type FontResolver } from "@/lib/vector-editor/text-outline";
 import { drawLeaves, readLook, replaceColor as replaceColorIn, restoreStyle, setStyleProps, strokeUnits, type Look } from "@/lib/vector-editor/scene-style";
 
 type Toast = { info: (m: string) => void; error: (m: string) => void };
@@ -252,5 +253,47 @@ export function useStyleActions({ scene, history, refresh, selection, setSelecti
     return count;
   }, [scene, history, refresh]);
 
-  return { currentLook, setLook, eyedrop, replaceColor, readText, createText, updateText, findReplace };
+  /** แปลงข้อความเป็นเส้น (Ctrl+Shift+O) · จัดเรียงไทยด้วย harfbuzz · ฟอนต์ต้องอยู่ในคลังฟอนต์บริษัท */
+  const outlineTexts = useCallback(async (fontFor: FontResolver) => {
+    if (!scene) return;
+    const vids = editable(selection).filter((v) => scene.node(v)?.type === "text");
+    if (!vids.length) { toast.info("เลือกข้อความก่อน แล้วกดแปลงเป็นเส้น"); return; }
+    const ser = new XMLSerializer();
+    const jobs: { vid: string; el: Element }[] = [];
+    const missing = new Set<string>();
+    for (const vid of vids) {
+      const n = scene.node(vid)!, st = scene.resolvedStyle(n.el!);
+      const inh = ["font-family", "font-size", "font-weight", "font-style", "text-anchor", "letter-spacing", "fill"].map((k) => (st[k] ? `${k}:${st[k]}` : "")).filter(Boolean).join(";");
+      const src = `<svg xmlns="${SVGNS}"><g style="${inh.replace(/"/g, "'")}">${ser.serializeToString(n.el!)}</g></svg>`;
+      let r: Awaited<ReturnType<typeof outlineSvgTexts>>;
+      try { r = await outlineSvgTexts(src, fontFor); } catch { toast.error("โหลดตัวจัดเรียงตัวอักษรไม่สำเร็จ — ลองใหม่"); return; }
+      r.missing.forEach((m) => missing.add(m));
+      if (!r.converted) continue;
+      const doc = new DOMParser().parseFromString(r.svg, "image/svg+xml");
+      const p = doc.querySelector("path");
+      if (!p) continue;
+      const el = scene.doc.importNode(p, true) as Element;
+      if (!el.getAttribute("fill") && !/fills*:/.test(el.getAttribute("style") ?? "") && st.fill) el.setAttribute("fill", st.fill);
+      jobs.push({ vid, el });
+    }
+    if (!jobs.length) { toast.info(missing.size ? `ยังไม่มีไฟล์ฟอนต์ ${[...missing].join(", ")} ในคลังฟอนต์บริษัท — อัปฟอนต์ก่อนแล้วลองใหม่` : "ไม่มีข้อความให้แปลง"); return; }
+    const made: string[] = [];
+    history.batch(`แปลงข้อความเป็นเส้น ${jobs.length} ชิ้น`, () => {
+      for (const { vid, el } of jobs) {
+        const t = scene.node(vid)!, parent = t.parent!, ref = t.el!.nextElementSibling;
+        const nv = newVid(), name = scene.uniqueName(`${t.name} (เส้น)`);
+        el.setAttribute("data-vid", nv); el.setAttribute("data-name", name);
+        const node: SceneNode = { vid: nv, type: "path", name, named: true, parent: null, children: [], depth: t.depth, el, start: 0, end: 0, hidden: false, locked: false, effHidden: false, effLocked: false };
+        let pos: ReturnType<typeof detach> = null;
+        const ins = () => { attach(scene, node, parent, ref); pos = detach(scene, vid); refresh(); };
+        ins();
+        history.record({ label: "แปลงข้อความเป็นเส้น", do: ins, undo: () => { detach(scene, nv); if (pos) scene.restorePosition(vid, pos); refresh(); } });
+        made.push(nv);
+      }
+    });
+    setSelection(made);
+    toast.info(`แปลงเป็นเส้นแล้ว ${made.length} ชิ้น${missing.size ? ` · ข้าม (ไม่มีไฟล์ฟอนต์): ${[...missing].join(", ")}` : ""} — Ctrl+Z ย้อนได้`);
+  }, [scene, selection, editable, history, refresh, setSelection, toast]);
+
+  return { currentLook, setLook, eyedrop, replaceColor, readText, createText, updateText, findReplace, outlineTexts };
 }
