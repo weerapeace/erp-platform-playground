@@ -368,5 +368,24 @@ export function useStyleActions({ scene, history, refresh, selection, setSelecti
     }, mk);
   }, [scene, history, readText, updateText]);
 
-  return { currentLook, setLook, eyedrop, replaceColor, readText, createText, updateText, setTextProps, findReplace, outlineTexts };
+  /** ปลายเส้น / มุมเส้น (แผงลักษณะ · แบบ Illustrator Stroke panel) */
+  const strokeShape = useCallback((): { cap: string; join: string } | null => {
+    if (!scene) return null;
+    const v = editable(selection)[0];
+    const el = v ? drawLeaves(scene, [v])[0] : null;
+    if (!el) return null;
+    const st = scene.resolvedStyle(el);
+    return { cap: st["stroke-linecap"] || "butt", join: st["stroke-linejoin"] || "miter" };
+  }, [scene, selection, editable]);
+  const setStrokeShape = useCallback((p: { cap?: "butt" | "round" | "square"; join?: "miter" | "round" | "bevel" }) => {
+    if (!scene) return;
+    const list = editable(selection);
+    if (!list.length) return;
+    styleCmd(drawLeaves(scene, list), (el) => setStyleProps(el, {
+      ...(p.cap ? { "stroke-linecap": p.cap === "butt" ? null : p.cap } : {}),
+      ...(p.join ? { "stroke-linejoin": p.join === "miter" ? null : p.join } : {}),
+    }), p.cap ? "ปลายเส้น" : "มุมเส้น");
+  }, [scene, selection, editable, styleCmd]);
+
+  return { strokeShape, setStrokeShape, currentLook, setLook, eyedrop, replaceColor, readText, createText, updateText, setTextProps, findReplace, outlineTexts };
 }

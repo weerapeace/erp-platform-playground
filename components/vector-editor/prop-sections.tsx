@@ -248,7 +248,19 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
           </div>
           <div className="flex flex-wrap gap-1">
             <Chip on={look.dashed} onClick={() => style.setLook({ dashed: !look.dashed })} icon="line-dashed" label="เส้นประ" />
-            <Chip on={look.round} onClick={() => style.setLook({ round: !look.round })} icon="circle-dot" label="ปลาย/มุมมน" />
+            {(() => {
+              const ss = style.strokeShape();
+              if (!ss || !look.stroke) return <Chip on={look.round} onClick={() => style.setLook({ round: !look.round })} icon="circle-dot" label="ปลาย/มุมมน" />;
+              const Seg = ({ on, label, onClick }: { on: boolean; label: string; onClick: () => void }) => <button type="button" onClick={onClick} aria-pressed={on} className={`h-6 rounded px-1.5 text-[11px] ${on ? "bg-[#1C1C1B] text-white" : "text-[#4A4A46] hover:bg-[#F6F6F4]"}`}>{label}</button>;
+              return (
+                <span className="flex w-full flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="inline-flex items-center gap-0.5 rounded-md border border-[#E6E5E1] p-0.5"><span className="px-1 text-[10px] text-[#8A8984]">ปลาย</span>
+                    <Seg on={ss.cap === "butt"} label="ตัด" onClick={() => style.setStrokeShape({ cap: "butt" })} /><Seg on={ss.cap === "round"} label="มน" onClick={() => style.setStrokeShape({ cap: "round" })} /><Seg on={ss.cap === "square"} label="เหลี่ยม" onClick={() => style.setStrokeShape({ cap: "square" })} /></span>
+                  <span className="inline-flex items-center gap-0.5 rounded-md border border-[#E6E5E1] p-0.5"><span className="px-1 text-[10px] text-[#8A8984]">มุม</span>
+                    <Seg on={ss.join === "miter"} label="แหลม" onClick={() => style.setStrokeShape({ join: "miter" })} /><Seg on={ss.join === "round"} label="มน" onClick={() => style.setStrokeShape({ join: "round" })} /><Seg on={ss.join === "bevel"} label="ตัดมุม" onClick={() => style.setStrokeShape({ join: "bevel" })} /></span>
+                </span>
+              );
+            })()}
           </div>
           {node?.font && <div className="text-[#6B6B66]">ฟอนต์ {node.font}{missingFonts.has(node.font) ? " (หาย)" : ""}</div>}
         </div>
