@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanReadinessRules, readinessKeysFor, readinessSummary, taskReadiness, DEFAULT_READINESS, type ReadinessParent } from "../task-readiness";
+import { cleanReadinessRules, matchTaskSkuCodes, readinessHint, readinessKeysFor, readinessModeFor, readinessSummary, taskReadiness, DEFAULT_READINESS, type ReadinessParent } from "../task-readiness";
 
 const full: ReadinessParent = {
   id: "p1", code: "LY22", name: "LY22",
@@ -44,3 +44,55 @@ describe("rules", () => {
   });
 });
 
+
+describe("ตามประเภทงาน (เพิ่มสี / แก้ไขสี)", () => {
+  const sku = (code: string, over: Partial<ReadinessParent["skus"][number]> = {}) => ({ code, color_th: "ดำ", color_en: "Black", list_price: 590, fake_price: 990, images: 2, ...over });
+  const base: ReadinessParent = { ...full, code: "MGN161", skus: [sku("MGN161-01", { images: 0, list_price: null }), sku("MGN161-10"), sku("MGN161-10L"), sku("MGN161-100")] };
+
+  it("วิธีเช็กเริ่มต้น: เพิ่มสี/แก้ไขสี มีชุดของตัวเอง · ตั้งเองชนะ", () => {
+    expect(readinessModeFor(null, "opt_1")).toBe("add_color");
+    expect(readinessModeFor(null, "opt_2")).toBe("edit_color");
+    expect(readinessModeFor(null, "opt")).toBe("new");
+    expect(readinessKeysFor(null, "opt_1")).toEqual(["img", "price", "color", "platform"]);
+    expect(readinessKeysFor(null, "opt_2")).not.toContain("price");
+    expect(readinessModeFor(cleanReadinessRules({ modeByType: { opt_1: "new", z: "bogus" } }), "opt_1")).toBe("new");
+    expect(cleanReadinessRules({ modeByType: { z: "bogus" } }).modeByType).toEqual({});
+  });
+
+  it("หารหัส SKU จากชื่องาน + นับไซส์ย่อย · -10 ไม่โดน -100", () => {
+    const all = base.skus.map((s) => s.code);
+    expect(matchTaskSkuCodes(all, [], "MGN161-10 สีน้ำตาล")).toEqual({ codes: ["MGN161-10", "MGN161-10L"], source: "title" });
+    expect(matchTaskSkuCodes(["KCPB014-01", "KCPB014-02", "KCPB014-03"], [], "KCPB014 - 02 ,  KCPB014 -03").codes).toEqual(["KCPB014-02", "KCPB014-03"]);
+    expect(matchTaskSkuCodes(all, ["MGN161-01"], "MGN161-10").source).toBe("task");
+    expect(matchTaskSkuCodes(all, [], "CVRB001").source).toBe("none");
+  });
+
+  it("เพิ่มสี: เช็กเฉพาะ SKU สีใหม่ (สีเดิมที่ขาดรูป/ราคาไม่นับ)", () => {
+    const p: ReadinessParent = { ...base, scope: { mode: "add_color", targets: ["MGN161-10", "MGN161-10L"], source: "title" } };
+    const items = taskReadiness([p], ["img", "price", "color"], {});
+    expect(items.every((i) => i.ok)).toBe(true);
+    const p2: ReadinessParent = { ...p, skus: p.skus.map((s) => (s.code === "MGN161-10L" ? { ...s, color_en: null } : s)) };
+    expect(taskReadiness([p2], ["color"], {})[0].ok).toBe(false);
+  });
+
+  it("เพิ่มสี: ไม่เจอ SKU สีใหม่ = ข้อแดงบอกวิธีระบุ", () => {
+    const p: ReadinessParent = { ...base, scope: { mode: "add_color", targets: [], source: "none" } };
+    const it0 = taskReadiness([p], ["img"], {})[0];
+    expect(it0.ok).toBe(false);
+    expect(it0.issues[0]).toContain("ยังไม่ระบุ SKU สีใหม่");
+  });
+
+  it("แก้ไขสี: ดูประวัติเวอร์ชันหลังเปิดงาน", () => {
+    const p: ReadinessParent = { ...base, scope: { mode: "edit_color", targets: ["MGN161-10", "MGN161-10L"], source: "title", history: { parentImg: true, desc: false, skuImg: ["MGN161-10"] } } };
+    const items = taskReadiness([p], ["upd_parent_img", "upd_sku_img", "upd_desc"], {});
+    expect(items.map((i) => [i.key, i.ok])).toEqual([["upd_parent_img", true], ["upd_sku_img", false], ["upd_desc", false]]);
+    expect(items[1].issues[0]).toContain("MGN161-10L");
+    const noHist: ReadinessParent = { ...base, scope: { mode: "edit_color", targets: [], source: "none" } };
+    expect(taskReadiness([noHist], ["upd_desc"], {})[0].pending).toBe(true);
+  });
+
+  it("ข้อ ⓘ: เพิ่มสีอธิบายเฉพาะ SKU สีใหม่", () => {
+    expect(readinessHint("img", "add_color")).toContain("สีใหม่");
+    expect(readinessHint("img", "new")).toContain("Parent");
+  });
+});

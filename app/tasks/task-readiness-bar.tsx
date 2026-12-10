@@ -12,7 +12,8 @@ import { apiFetch } from "@/lib/api";
 import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
 import { sizeFilled } from "@/lib/product-listing-checks";
-import { cleanReadinessRules, readinessKeysFor, readinessSummary, taskReadiness, READINESS_RULES_KEY, type ReadinessItem, type ReadinessParent, type ReadinessRules } from "@/lib/task-readiness";
+import { cleanReadinessRules, readinessHint, readinessKeysFor, readinessSummary, taskReadiness, READINESS_MODES, READINESS_RULES_KEY, type ReadinessItem, type ReadinessParent, type ReadinessRules } from "@/lib/task-readiness";
+import { InfoHint } from "@/components/info-hint";
 import { getTaskQuickCheck } from "./data";
 import { platformLabel } from "./use-options";
 import type { PlatformListedStatus } from "./task-platform-listing";
@@ -108,6 +109,12 @@ export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, statu
   if (!items) return <div className="h-5 w-40 rounded bg-slate-100 animate-pulse" />;
   if (!items.length) return null;
   const sum = readinessSummary(items);
+  // วิธีเช็กของงาน (เพิ่มสี/แก้ไขสี) — บอกว่าเช็ก SKU ไหน · ไอคอน ⓘ ท้ายแต่ละข้อ = เช็กยังไง (เจ้าของขอ 2026-12-10)
+  const scope = (parents ?? []).find((p) => p.scope)?.scope ?? null;
+  const mode = scope?.mode ?? "new";
+  const targets = (parents ?? []).flatMap((p) => p.scope?.targets ?? []);
+  const modeLabel = READINESS_MODES.find((m) => m.key === mode);
+  const hint = (it: ReadinessItem) => <InfoHint label={t("เช็กยังไง", "How it's checked")} className="ml-0.5">{readinessHint(it.key, mode)}</InfoHint>;
   const pct = sum.total ? Math.round((sum.done / sum.total) * 100) : 0;
 
   return (
@@ -123,11 +130,21 @@ export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, statu
           </button>
         )}
       </div>
+      {mode !== "new" && modeLabel && (
+        <div className="text-[10.5px] text-slate-500">
+          {t(`เช็กแบบ${modeLabel.label}`, `Checked as ${modeLabel.label_en}`)}
+          {" · "}
+          {targets.length
+            ? <>{t("SKU ของงาน", "Task SKUs")}: <span className="font-medium text-slate-600">{targets.slice(0, 8).join(", ")}{targets.length > 8 ? ` +${targets.length - 8}` : ""}</span>{scope?.source === "title" ? t(" (อ่านจากชื่องาน)", " (from task title)") : ""}</>
+            : t("ยังไม่ระบุ SKU — ติ๊ก SKU ในงาน หรือใส่รหัสสีในชื่องาน", "No SKU set — tick SKUs in the task or put the color code in the title")}
+          <InfoHint label={t("วิธีเช็ก", "Check mode")} className="ml-1">{modeLabel.hint}</InfoHint>
+        </div>
+      )}
       <div className="flex flex-wrap gap-1 empty:hidden">
         {items.map((it) => {
           const label = t(it.label, it.label_en);
-          if (it.pending) return <span key={it.key} className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-2 py-0.5 text-[11px] text-slate-400">… {label}</span>;
-          if (it.ok) return showAll ? <span key={it.key} className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] text-emerald-700">✓ {label}</span> : null;
+          if (it.pending) return <span key={it.key} className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-2 py-0.5 text-[11px] text-slate-400">… {label}{hint(it)}</span>;
+          if (it.ok) return showAll ? <span key={it.key} className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] text-emerald-700">✓ {label}{hint(it)}</span> : null;
           const canJump = it.parentIds.length > 0;
           const chip = (
             <button key={it.key} type="button" title={it.issues.join("\n")} disabled={!canJump}
@@ -138,7 +155,7 @@ export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, statu
           );
           if (it.key === "size" && noSizeIds.length > 0) return (
             <span key={it.key} className="inline-flex items-center gap-1">
-              {chip}
+              {chip}{hint(it)}
               <button type="button" disabled={sizeBusy} onClick={() => void markNoSize()}
                 title={t("สินค้านี้ไม่มีขนาดให้วัด — ไม่ต้องเตือนเรื่องขนาดอีก (น้ำหนักยังต้องใส่) · ย้อนกลับได้", "This product has no size to measure — stop warning about size (weight still required) · undoable")}
                 className="rounded-full border border-slate-200 px-2 py-0.5 text-[11px] text-slate-500 hover:bg-slate-50 disabled:opacity-50">
@@ -146,7 +163,7 @@ export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, statu
               </button>
             </span>
           );
-          return chip;
+          return <span key={it.key} className="inline-flex items-center">{chip}{hint(it)}</span>;
         })}
       </div>
     </div>

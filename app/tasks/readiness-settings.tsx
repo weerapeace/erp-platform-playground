@@ -10,7 +10,8 @@ import { useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { useT } from "@/components/i18n";
 import { useCreativeOptions } from "./use-options";
-import { DEFAULT_READINESS, READINESS_DEFS, READINESS_RULES_KEY, type ReadinessKey, type ReadinessRules } from "@/lib/task-readiness";
+import { DEFAULT_READINESS, MODE_DEFAULT_KEYS, READINESS_DEFS, READINESS_MODES, READINESS_RULES_KEY, readinessHint, readinessModeFor, type ReadinessKey, type ReadinessMode, type ReadinessRules } from "@/lib/task-readiness";
+import { InfoHint } from "@/components/info-hint";
 import { clearReadinessRulesCache, loadReadinessRules } from "./task-readiness-bar";
 import { AUTO_REVIEW_KEY, cleanAutoReviewSettings, type AutoReviewSettings } from "@/lib/task-auto-review";
 
@@ -73,7 +74,14 @@ export function ReadinessRulesManager({ showToast }: { showToast: (m: string) =>
   const def = rules.default ?? DEFAULT_READINESS;
   const toggleIn = (list: ReadinessKey[], k: ReadinessKey) => (list.includes(k) ? list.filter((x) => x !== k) : [...list, k]);
   const setDefault = (k: ReadinessKey) => save({ ...rules, default: toggleIn(def, k) }, t("บันทึกค่ากลางแล้ว", "Default saved"));
-  const setType = (type: string, k: ReadinessKey) => save({ ...rules, byType: { ...rules.byType, [type]: toggleIn(rules.byType[type] ?? def, k) } }, t("บันทึกแล้ว", "Saved"));
+  // ประเภทที่ยังไม่ติ๊กเอง = ชุดเริ่มต้นของวิธีเช็ก (เพิ่มสี/แก้ไขสี) หรือค่ากลาง
+  const baseFor = (type: string): ReadinessKey[] => MODE_DEFAULT_KEYS[readinessModeFor(rules, type)] ?? def;
+  const setType = (type: string, k: ReadinessKey) => save({ ...rules, byType: { ...rules.byType, [type]: toggleIn(rules.byType[type] ?? baseFor(type), k) } }, t("บันทึกแล้ว", "Saved"));
+  // เปลี่ยนวิธีเช็ก → ล้างข้อที่ติ๊กเองของประเภทนั้น (ใช้ชุดเริ่มต้นของวิธีใหม่) · เปลี่ยนกลับได้ทุกเมื่อ (ลงประวัติที่ /api/ui-config)
+  const setMode = (type: string, mode: ReadinessMode) => {
+    const bt = { ...rules.byType }; delete bt[type];
+    void save({ ...rules, byType: bt, modeByType: { ...(rules.modeByType ?? {}), [type]: mode } }, t("เปลี่ยนวิธีเช็กแล้ว", "Check mode changed"));
+  };
   const resetType = (type: string) => { const bt = { ...rules.byType }; delete bt[type]; void save({ ...rules, byType: bt }, t("กลับไปใช้ค่ากลางแล้ว", "Back to default")); };
 
   return (
@@ -81,7 +89,7 @@ export function ReadinessRulesManager({ showToast }: { showToast: (m: string) =>
       <AutoReviewSwitch showToast={showToast} />
       <div>
         <h3 className="text-sm font-semibold text-slate-800">{t("ความพร้อมสินค้า (ยังขาดอะไร)", "Product readiness (what's missing)")}</h3>
-        <p className="text-xs text-slate-500">{t("เลือกเรื่องที่ลิ้นชักงานจะเช็กใต้ความคืบหน้า · โชว์เฉพาะงานที่ผูก Parent SKU · ประเภทงานที่ไม่ได้ตั้ง = ใช้ค่ากลาง · ไม่ติ๊กเลย = ไม่โชว์แถบ", "Pick what the task drawer checks under progress · only for tasks linked to a Parent SKU · unset task types use the default · none ticked = bar hidden")}</p>
+        <p className="text-xs text-slate-500">{t("เลือกเรื่องที่ลิ้นชักงานจะเช็กใต้ความคืบหน้า · โชว์เฉพาะงานที่ผูก Parent SKU · ประเภทงานที่ไม่ได้ตั้ง = ใช้ค่ากลาง · ไม่ติ๊กเลย = ไม่โชว์แถบ · ช่องเลือกใต้ชื่อประเภท = วิธีเช็ก (สินค้าใหม่ = ทั้ง Parent · เพิ่มสี = เฉพาะ SKU สีใหม่ · แก้ไขสี = เช็กว่าแก้แล้ว) · กด ⓘ ดูว่าแต่ละข้อเช็กยังไง", "Pick what the task drawer checks under progress · only for tasks linked to a Parent SKU · unset task types use the default · none ticked = bar hidden · the dropdown under each type = check mode · tap ⓘ to see how each check works")}</p>
       </div>
       {err && <p className="text-xs text-red-600">{err}</p>}
       <div className="overflow-x-auto rounded-lg border border-slate-200">
@@ -93,9 +101,13 @@ export function ReadinessRulesManager({ showToast }: { showToast: (m: string) =>
               {taskTypes.map((tt) => (
                 <th key={tt.value} className="font-medium px-2 py-2 whitespace-nowrap">
                   <div>{tt.label}</div>
+                  <select value={readinessModeFor(rules, tt.value)} disabled={saving} onChange={(e) => setMode(tt.value, e.target.value as ReadinessMode)}
+                    title={t("วิธีเช็ก", "Check mode")} className="mt-0.5 rounded border border-slate-200 bg-white px-1 py-0.5 text-[10.5px] font-normal text-slate-600">
+                    {READINESS_MODES.map((m) => <option key={m.key} value={m.key}>{t(m.label, m.label_en)}</option>)}
+                  </select>
                   {rules.byType[tt.value]
                     ? <button type="button" disabled={saving} onClick={() => resetType(tt.value)} className="text-[10px] text-violet-600 hover:underline">{t("ใช้ค่ากลาง", "Use default")}</button>
-                    : <span className="text-[10px] text-slate-400">{t("(ตามค่ากลาง)", "(default)")}</span>}
+                    : <span className="text-[10px] text-slate-400">{MODE_DEFAULT_KEYS[readinessModeFor(rules, tt.value)] ? t("(ชุดเริ่มต้น)", "(preset)") : t("(ตามค่ากลาง)", "(default)")}</span>}
                 </th>
               ))}
             </tr>
@@ -103,11 +115,11 @@ export function ReadinessRulesManager({ showToast }: { showToast: (m: string) =>
           <tbody>
             {READINESS_DEFS.map((d) => (
               <tr key={d.key} className="border-t border-slate-100">
-                <td className="px-3 py-1.5"><div className="text-slate-700">{t(d.label, d.label_en)}</div><div className="text-[10px] text-slate-400">{d.hint}</div></td>
+                <td className="px-3 py-1.5"><div className="text-slate-700 flex items-center gap-1">{t(d.label, d.label_en)}<InfoHint label={t("เช็กยังไง", "How it's checked")}>{d.hint}{readinessHint(d.key, "add_color") !== d.hint && <><br /><b className="font-medium">{t("งานเพิ่มสี", "Add color")}:</b> {readinessHint(d.key, "add_color")}</>}</InfoHint></div><div className="text-[10px] text-slate-400">{d.hint}</div></td>
                 <td className="text-center"><input type="checkbox" disabled={saving} checked={def.includes(d.key)} onChange={() => setDefault(d.key)} /></td>
                 {taskTypes.map((tt) => {
                   const own = rules.byType[tt.value];
-                  return <td key={tt.value} className="text-center"><input type="checkbox" disabled={saving} className={own ? "" : "opacity-40"} checked={(own ?? def).includes(d.key)} onChange={() => setType(tt.value, d.key)} /></td>;
+                  return <td key={tt.value} className="text-center"><input type="checkbox" disabled={saving} className={own ? "" : "opacity-40"} checked={(own ?? baseFor(tt.value)).includes(d.key)} onChange={() => setType(tt.value, d.key)} /></td>;
                 })}
               </tr>
             ))}

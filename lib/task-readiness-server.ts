@@ -9,7 +9,8 @@
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { loadTaskImages } from "@/lib/task-images-server";
 import { plainColor } from "@/lib/product-listing-checks";
-import { cleanReadinessRules, readinessKeysFor, readinessSummary, taskReadiness, READINESS_RULES_KEY, type ReadinessParent } from "@/lib/task-readiness";
+import { memoTtl } from "@/lib/server-memo";
+import { cleanReadinessRules, matchTaskSkuCodes, readinessKeysFor, readinessModeFor, readinessSummary, taskReadiness, READINESS_RULES_KEY, type ReadinessParent, type ReadinessScope } from "@/lib/task-readiness";
 
 type Db = ReturnType<typeof supabaseAdmin>;
 const num = (v: unknown): number | null => { const n = Number(v); return v == null || v === "" || !Number.isFinite(n) ? null : n; };
@@ -23,6 +24,7 @@ export async function loadReadinessParents(admin: Db, taskId: string): Promise<R
     skuCols: ", color_platform_th, color_platform_en, list_price, fake_price",
   });
   if (!r.ok) return { ok: false, status: r.status, error: r.error };
+  const scopeOf = await loadReadinessScope(admin, taskId, r.data.parents).catch(() => null);   // พลาด = เช็กแบบสินค้าใหม่ (ไม่ทำให้หน้าล้ม)
   const pRow = new Map(r.parentRows.map((x) => [String(x.id), x]));
   const sRow = new Map(r.skuRows.map((x) => [String(x.id), x]));
   const parents: ReadinessParent[] = r.data.parents.map((p) => {
@@ -36,6 +38,7 @@ export async function loadReadinessParents(admin: Db, taskId: string): Promise<R
       size_description_id: row.size_description_id != null ? String(row.size_description_id) : null,
       warranty: str(row.warranty), weight_g: num(row.weight_g), category_id: row.category_id != null ? String(row.category_id) : null,
       platform_category_id: row.platform_category_id != null ? String(row.platform_category_id) : null,
+      ...(scopeOf?.get(p.id) ? { scope: scopeOf.get(p.id) } : {}),
       parent_images: p.images.length, description_images: p.description.length, thumbs: p.images.slice(0, 6).map((x) => x.key),
       skus: p.skus.map((s) => {
         const sr = sRow.get(s.id) ?? {};
@@ -50,6 +53,63 @@ export async function loadReadinessParents(admin: Db, taskId: string): Promise<R
     };
   });
   return { ok: true, parents };
+}
+
+const UPD_KEYS = new Set(["upd_parent_img", "upd_sku_img", "upd_desc"]);
+const DESC_FIELDS = ["description", "english_description", "introduction", "introduction_en"];
+const normCode = (s: unknown) => String(s ?? "").toUpperCase().replace(/\s+/g, "");
+
+/**
+ * วิธีเช็ก + SKU ของงาน + ผลประวัติเวอร์ชัน ต่อ Parent (เจ้าของสั่ง 2026-12-10)
+ *  • สินค้าใหม่ที่ไม่ได้ติ๊กข้อ "อัปเดตแล้ว" = คืน null (ไม่เพิ่มงานให้ฐานข้อมูล)
+ *  • ประวัติเวอร์ชันโหลดเฉพาะงานที่มีข้อ "อัปเดตแล้ว" (entity_field_history หลังวันเปิดงาน)
+ */
+async function loadReadinessScope(admin: Db, taskId: string, parents: { id: string; skus: { id: string; code: string | null }[] }[]): Promise<Map<string, ReadinessScope> | null> {
+  if (!parents.length) return null;
+  const [tRes, rules] = await Promise.all([
+    admin.from("erp_creative_tasks").select("task_type, title, created_at").eq("id", taskId).maybeSingle(),
+    memoTtl("task-readiness-rules", 30_000, () => loadReadinessRules(admin)),   // งานวนหลายงานติดกัน (เติมผล/แจ้งเตือน) ถามครั้งเดียว · ตั้งค่าแล้วมีผลภายใน 30 วิ
+  ]);
+  const task = tRes.data as { task_type: string | null; title: string | null; created_at: string | null } | null;
+  if (!task) return null;
+  const mode = readinessModeFor(rules, task.task_type);
+  const needHistory = readinessKeysFor(rules, task.task_type).some((k) => UPD_KEYS.has(k));
+  if (mode === "new" && !needHistory) return null;
+
+  const { data: picked } = await admin.from("erp_creative_task_skus").select("sku:skus_v2!sku_id(code)").eq("task_id", taskId);
+  const pickedCodes = ((picked ?? []) as { sku: { code: string | null } | { code: string | null }[] | null }[])
+    .map((x) => (Array.isArray(x.sku) ? x.sku[0] : x.sku)?.code ?? "").filter(Boolean);
+  const allCodes = parents.flatMap((p) => p.skus.map((s) => s.code ?? ""));
+  const m = matchTaskSkuCodes(allCodes, pickedCodes, task.title);
+  const targetSet = new Set(m.codes);
+
+  type HistRow = { entity_type: string; entity_id: string; field_key: string; kind: string };
+  let hist: HistRow[] | null = null;
+  if (needHistory) {
+    const ids = [...parents.map((p) => p.id), ...parents.flatMap((p) => p.skus.map((s) => s.id))];
+    let q = admin.from("entity_field_history").select("entity_type, entity_id, field_key, kind").in("entity_id", ids)
+      .in("kind", ["image", "field"]).in("field_key", ["gallery", "description_images", ...DESC_FIELDS]).limit(2000);
+    if (task.created_at) q = q.gte("changed_at", task.created_at);
+    const { data, error } = await q;
+    if (error) throw error;
+    // รูป = kind image (gallery / description_images) · รายละเอียด = kind field ช่องข้อความ
+    hist = ((data ?? []) as unknown as HistRow[]).filter((h) => (h.kind === "image" ? h.field_key !== "" : DESC_FIELDS.includes(h.field_key)));
+  }
+  const out = new Map<string, ReadinessScope>();
+  for (const p of parents) {
+    const mine = hist?.filter((h) => h.entity_id === p.id) ?? [];
+    const skuById = new Map(p.skus.map((s) => [s.id, normCode(s.code)]));
+    out.set(p.id, {
+      mode, source: m.source, since: task.created_at,
+      targets: p.skus.map((s) => normCode(s.code)).filter((c) => targetSet.has(c)),
+      ...(hist ? { history: {
+        parentImg: mine.some((h) => h.kind === "image"),
+        desc: mine.some((h) => h.kind === "field" && DESC_FIELDS.includes(h.field_key)),
+        skuImg: [...new Set(hist.filter((h) => h.kind === "image" && skuById.has(h.entity_id)).map((h) => skuById.get(h.entity_id)!))],
+      } } : {}),
+    });
+  }
+  return out;
 }
 
 /** ข้อเช็กที่ตั้งไว้ต่อประเภทงาน (ui_config) — ใช้ร่วมกับประตู Claude/Codex (get_task_readiness) */

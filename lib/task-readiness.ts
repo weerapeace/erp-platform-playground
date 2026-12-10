@@ -11,7 +11,30 @@ import { listingChecks, type QuickCheckParent } from "@/lib/product-listing-chec
 
 export const READINESS_RULES_KEY = "task_readiness_rules";
 
-export type ReadinessKey = "desc" | "warranty" | "price" | "sku" | "img" | "size" | "color" | "platform" | "category";
+export type ReadinessKey = "desc" | "warranty" | "price" | "sku" | "img" | "size" | "color" | "platform" | "category"
+  | "upd_parent_img" | "upd_sku_img" | "upd_desc";
+
+/**
+ * วิธีเช็กตามประเภทงาน (เจ้าของสั่ง 2026-12-10)
+ *  new        = สินค้าใหม่ — เช็กทั้ง Parent + ทุก SKU (เหมือนเดิม)
+ *  add_color  = เพิ่มสี — ข้อรูป/ราคา/ชื่อสี เช็กเฉพาะ "SKU สีใหม่" ของงาน · ข้อลงร้าน = สีใหม่ขึ้นหน้าร้านแล้ว
+ *  edit_color = แก้ไขสี — เช็กว่าแก้แล้ว (มีเวอร์ชันเก่าเก็บไว้หลังวันเปิดงาน): รูป Parent · รูป SKU ที่แก้ · รายละเอียด · ไม่เช็กราคา
+ * SKU ของงาน = SKU ที่ติ๊กในงาน → ถ้าไม่มี อ่านรหัสจากชื่องาน (นับไซส์ย่อยของสีนั้นด้วย เช่น MGN161-10 → -10L/-10M/-10S)
+ */
+export type ReadinessMode = "new" | "add_color" | "edit_color";
+export const READINESS_MODES: { key: ReadinessMode; label: string; label_en: string; hint: string }[] = [
+  { key: "new", label: "สินค้าใหม่", label_en: "New product", hint: "เช็กทั้ง Parent และทุก SKU" },
+  { key: "add_color", label: "เพิ่มสี", label_en: "Add color", hint: "เช็กเฉพาะ SKU สีใหม่ของงาน (SKU ที่ติ๊กในงาน หรือรหัสในชื่องาน): รูป · ราคา · ชื่อสีไทย/อังกฤษ · ลงร้านแล้ว" },
+  { key: "edit_color", label: "แก้ไขสี", label_en: "Edit color", hint: "เช็กว่าแก้แล้วจริง (มีเวอร์ชันเก่าเก็บไว้หลังวันเปิดงาน): รูป Parent · รูป SKU ที่แก้ · รายละเอียด · ไม่เช็กราคา" },
+];
+/** ค่าเริ่มต้นของวิธีเช็กต่อประเภทงาน (รหัสจริงในตาราง erp_task_types · เปลี่ยนได้ที่หน้าตั้งค่า) */
+export const DEFAULT_MODE_BY_TYPE: Record<string, ReadinessMode> = { opt_1: "add_color", opt_2: "edit_color" };
+/** ข้อเช็กเริ่มต้นของแต่ละวิธี (ประเภทงานที่ยังไม่ได้ติ๊กเอง) */
+export const MODE_DEFAULT_KEYS: Record<ReadinessMode, ReadinessKey[] | null> = {
+  new: null,   // = ค่ากลาง
+  add_color: ["img", "price", "color", "platform"],
+  edit_color: ["upd_parent_img", "upd_sku_img", "upd_desc"],
+};
 export const READINESS_DEFS: { key: ReadinessKey; label: string; label_en: string; hint: string }[] = [
   { key: "desc", label: "รายละเอียดสินค้า", label_en: "Description", hint: "Description ไทย+อังกฤษ ครบ ไม่ซ้ำ ตัวเลขตรงกัน (กฎเดียวกับปุ่มตรวจเร็ว)" },
   { key: "warranty", label: "ข้อมูลรับประกัน", label_en: "Warranty", hint: "ช่องรับประกันของ Parent (ใส่ \"ไม่มีรับประกัน\" ก็นับว่าตั้งแล้ว)" },
@@ -24,29 +47,85 @@ export const READINESS_DEFS: { key: ReadinessKey; label: string; label_en: strin
   // เดิม (11-21) เช็กหมวด Odoo (category_id) เพราะตอนนั้นหมวดกลางยังว่างเกือบหมด · 2026-11-30 หมวดกลางมี 1,269/1,516 แล้ว
   // เจ้าของเลือก (ข้อ 12) เปลี่ยนเป็น "หมวดกลางสำหรับลงขาย" (platform_category_id) = หมวดที่ระบบใช้จับคู่หมวดของแต่ละร้านจริง
   { key: "category", label: "หมวดกลางสำหรับลงขาย", label_en: "Central listing category", hint: "ตั้งหมวดกลางสำหรับลงขายของ Parent แล้ว (ระบบใช้จับคู่หมวดของแต่ละร้าน)" },
+  // งานแก้ไขสี (2026-12-10) — "แก้แล้ว" = มีประวัติเวอร์ชัน (entity_field_history) หลังวันเปิดงาน = ของเก่าเก็บไว้ย้อนได้
+  { key: "upd_parent_img", label: "รูป Parent อัปเดตแล้ว", label_en: "Parent images updated", hint: "รูปของ Parent (รูปหลักหรือรูปรายละเอียด) ถูกแก้หลังวันเปิดงาน และมีรูปชุดเก่าเก็บไว้ในประวัติเวอร์ชัน" },
+  { key: "upd_sku_img", label: "รูป SKU ที่แก้ อัปเดตแล้ว", label_en: "Edited SKU images updated", hint: "SKU ที่แก้ (ติ๊กในงาน หรือรหัสในชื่องาน) มีรูปถูกแก้หลังวันเปิดงาน · ไม่ได้ระบุ SKU = มี SKU ใดก็ได้ถูกแก้รูป" },
+  { key: "upd_desc", label: "รายละเอียดอัปเดตแล้ว", label_en: "Description updated", hint: "รายละเอียด/คำโปรยไทยหรืออังกฤษของ Parent ถูกแก้หลังวันเปิดงาน (มีเวอร์ชันเก่าเก็บไว้)" },
 ];
+/** ข้อความ ⓘ "เช็กยังไง" — ตามวิธีเช็กของงาน (เพิ่มสี = เฉพาะ SKU สีใหม่) */
+export function readinessHint(key: ReadinessKey, mode: ReadinessMode = "new"): string {
+  const base = READINESS_DEFS.find((d) => d.key === key)?.hint ?? "";
+  if (mode !== "add_color") return base;
+  if (key === "img") return "SKU สีใหม่ของงานทุกตัวมีรูป (SKU สีเดิมไม่นับ · ไม่เช็กรูป Parent)";
+  if (key === "price") return "SKU สีใหม่ของงานมีราคาขาย และราคาขีดฆ่าสูงกว่าราคาขาย";
+  if (key === "color") return "SKU สีใหม่ของงานมีชื่อสีไทยและอังกฤษ ถูกภาษา";
+  if (key === "platform") return "ทุกร้านที่เลือกในงานลงครบทุกรุ่นแล้ว (รวมสีใหม่) — ดูจากสถานะลงร้านเดียวกับแถบ Platform";
+  return base;
+}
 /** ค่าเริ่มต้น (ยังไม่ตั้ง) = ชุดที่เจ้าของเลือก 2026-11-21 · เช็กลิสต์รูปถ่ายไม่นับเข้าความพร้อม (เจ้าของสั่ง 2026-11-30) */
 export const DEFAULT_READINESS: ReadinessKey[] = ["desc", "warranty", "price", "sku", "img", "size", "color", "platform", "category"];
 
-export type ReadinessRules = { default: ReadinessKey[] | null; byType: Record<string, ReadinessKey[]> };
+/** modeByType = วิธีเช็กต่อประเภทงาน (ไม่ตั้ง = DEFAULT_MODE_BY_TYPE → สินค้าใหม่) */
+export type ReadinessRules = { default: ReadinessKey[] | null; byType: Record<string, ReadinessKey[]>; modeByType?: Record<string, ReadinessMode> };
 const KEYS = new Set<string>(READINESS_DEFS.map((d) => d.key));
+const MODES = new Set<string>(READINESS_MODES.map((m) => m.key));
 const cleanKeys = (v: unknown): ReadinessKey[] => (Array.isArray(v) ? v.filter((k): k is ReadinessKey => typeof k === "string" && KEYS.has(k)) : []);
 export function cleanReadinessRules(raw: unknown): ReadinessRules {
   const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const byType: Record<string, ReadinessKey[]> = {};
   const bt = (o.byType && typeof o.byType === "object" ? o.byType : {}) as Record<string, unknown>;
   for (const [k, v] of Object.entries(bt)) if (Array.isArray(v)) byType[k] = cleanKeys(v);
-  return { default: Array.isArray(o.default) ? cleanKeys(o.default) : null, byType };
+  const modeByType: Record<string, ReadinessMode> = {};
+  const mt = (o.modeByType && typeof o.modeByType === "object" ? o.modeByType : {}) as Record<string, unknown>;
+  for (const [k, v] of Object.entries(mt)) if (typeof v === "string" && MODES.has(v)) modeByType[k] = v as ReadinessMode;
+  return { default: Array.isArray(o.default) ? cleanKeys(o.default) : null, byType, modeByType };
 }
-/** รายการเช็กที่ใช้กับประเภทงานนี้ (ตั้งเฉพาะประเภท > ค่ากลาง > ค่าเริ่มต้น) */
+/** วิธีเช็กของประเภทงานนี้ (ตั้งเอง > ค่าเริ่มต้นตามรหัส > สินค้าใหม่) */
+export function readinessModeFor(rules: ReadinessRules | null, taskType: string | null | undefined): ReadinessMode {
+  if (!taskType) return "new";
+  return rules?.modeByType?.[taskType] ?? DEFAULT_MODE_BY_TYPE[taskType] ?? "new";
+}
+/** รายการเช็กที่ใช้กับประเภทงานนี้ (ตั้งเฉพาะประเภท > ชุดเริ่มต้นของวิธีเช็ก > ค่ากลาง > ค่าเริ่มต้น) */
 export function readinessKeysFor(rules: ReadinessRules | null, taskType: string | null | undefined): ReadinessKey[] {
   if (rules && taskType && rules.byType[taskType]) return rules.byType[taskType];
+  const modeKeys = MODE_DEFAULT_KEYS[readinessModeFor(rules, taskType)];
+  if (modeKeys) return modeKeys;
   return rules?.default ?? DEFAULT_READINESS;
+}
+
+/**
+ * SKU ของงาน (สีใหม่ / สีที่แก้) จากรหัส — รหัสที่ติ๊กในงาน หรือรหัสที่พิมพ์ในชื่องาน
+ *  ชื่องาน: ตัดช่องว่าง + ตัวใหญ่ แล้วหารหัส SKU ที่มีจริง (ตัวถัดไปต้องไม่ใช่ตัวอักษร/ตัวเลข กัน -1 ไปโดน -10)
+ *  ไซส์ย่อย: รหัสฐาน MGN161-10 นับ MGN161-10L / -10M / -10S ด้วย (ส่วนต่อท้ายเป็นตัวอักษรล้วน)
+ */
+export function matchTaskSkuCodes(allCodes: string[], picked: string[], title: string | null | undefined): { codes: string[]; source: "task" | "title" | "none" } {
+  const norm = (s: string) => s.toUpperCase().replace(/\s+/g, "");
+  const codes = [...new Set(allCodes.filter(Boolean).map(norm))];
+  const expand = (bases: string[]) => codes.filter((c) => bases.some((b) => c === b || (c.startsWith(b) && /^[A-Z]+$/.test(c.slice(b.length)))));
+  const pickedN = picked.filter(Boolean).map(norm).filter((c) => codes.includes(c));
+  if (pickedN.length) return { codes: expand(pickedN), source: "task" };
+  const t = norm(title ?? "");
+  if (!t) return { codes: [], source: "none" };
+  const bases = codes.filter((c) => { let i = t.indexOf(c); while (i >= 0) { const nx = t[i + c.length]; if (!nx || !/[A-Z0-9]/.test(nx)) return true; i = t.indexOf(c, i + 1); } return false; });
+  return bases.length ? { codes: expand(bases), source: "title" } : { codes: [], source: "none" };
 }
 
 /** ข้อมูล Parent ที่ใช้เช็ก = ข้อมูลตรวจเร็ว + ช่องเพิ่ม (รับประกัน/น้ำหนัก/หมวดสินค้า) */
 export type ReadinessParent = QuickCheckParent & { warranty?: string | null; weight_g?: number | null; category_id?: string | null; category_name?: string | null;
-  platform_category_id?: string | null };
+  platform_category_id?: string | null;
+  /** วิธีเช็ก + SKU ของงาน + ผลประวัติเวอร์ชัน (ตัวโหลด lib/task-readiness-server ใส่ให้ · ไม่มี = สินค้าใหม่แบบเดิม) */
+  scope?: ReadinessScope };
+export type ReadinessScope = {
+  mode: ReadinessMode;
+  /** รหัส SKU ของงาน (สีใหม่/สีที่แก้) ของ Parent นี้ — ตัวใหญ่ ไม่มีช่องว่าง */
+  targets: string[];
+  /** ได้รหัสมาจากไหน (ทั้งงาน): ติ๊กในงาน / ชื่องาน / ไม่เจอ */
+  source: "task" | "title" | "none";
+  /** วันเปิดงาน (ISO) — นับการแก้หลังวันนี้ */
+  since?: string | null;
+  /** โหลดประวัติเวอร์ชันแล้ว (เฉพาะงานที่มีข้อ "อัปเดตแล้ว") */
+  history?: { parentImg: boolean; desc: boolean; skuImg: string[] };
+};
 /** สถานะลงร้าน: code ร้าน → ลงครบทุกรุ่นไหม (ร้านที่ระบบลงสินค้าไม่ได้ = ไม่อยู่ใน map) · null = ยังโหลดไม่เสร็จ */
 export type PlatformListed = Record<string, boolean> | null;
 
@@ -72,7 +151,12 @@ const LISTING_KEYS: Partial<Record<ReadinessKey, string[]>> = {
 export function taskReadiness(parents: ReadinessParent[], keys: ReadinessKey[], opts: { platforms?: string[]; listed?: PlatformListed; platformLabel?: (code: string) => string } = {}): ReadinessItem[] {
   const want = new Set(keys);
   const out: ReadinessItem[] = [];
-  const checks = new Map(parents.map((p) => [p.id, listingChecks(p)]));
+  const mode: ReadinessMode = parents.find((p) => p.scope)?.scope?.mode ?? "new";
+  const isTarget = (p: ReadinessParent, code: string | null | undefined) => !!code && (p.scope?.targets ?? []).includes(code.toUpperCase().replace(/\s+/g, ""));
+  const anyTarget = parents.some((p) => (p.scope?.targets ?? []).length > 0);
+  // เพิ่มสี: ข้อรูป/ราคา/ชื่อสี เช็กเฉพาะ SKU สีใหม่ (Parent ที่ไม่มีสีใหม่ = ไม่มี SKU ให้เช็ก)
+  const checks = new Map(parents.map((p) => [p.id, listingChecks(mode === "add_color" ? { ...p, skus: p.skus.filter((s) => isTarget(p, s.code)) } : p)]));
+  const SKU_SCOPED: ReadinessKey[] = ["img", "price", "color"];
   const prefix = (p: ReadinessParent, s: string) => (parents.length > 1 ? `${p.code}: ${s}` : s);
   for (const def of READINESS_DEFS) {
     if (!want.has(def.key)) continue;
@@ -87,9 +171,31 @@ export function taskReadiness(parents: ReadinessParent[], keys: ReadinessKey[], 
       out.push(item); continue;
     }
     if (!parents.length) { fail(null, "ยังไม่ผูก Parent SKU"); out.push(item); continue; }
+    if (mode === "add_color" && SKU_SCOPED.includes(def.key) && !anyTarget) {
+      fail(null, "ยังไม่ระบุ SKU สีใหม่ — ติ๊ก SKU ในงาน หรือใส่รหัสสีในชื่องาน (เช่น MGN161-10)"); out.push(item); continue;
+    }
+    if (def.key === "upd_parent_img" || def.key === "upd_desc" || def.key === "upd_sku_img") {
+      const h = parents.map((p) => p.scope?.history);
+      if (h.some((x) => !x)) { item.pending = true; out.push(item); continue; }   // ยังไม่ได้โหลดประวัติ (ไม่ควรเกิด)
+      for (const p of parents) {
+        const hist = p.scope!.history!;
+        if (def.key === "upd_parent_img" && !hist.parentImg) fail(p, "รูป Parent ยังไม่ถูกแก้หลังเปิดงาน");
+        if (def.key === "upd_desc" && !hist.desc) fail(p, "รายละเอียดยังไม่ถูกแก้หลังเปิดงาน");
+      }
+      if (def.key === "upd_sku_img") {
+        if (!anyTarget) { if (!parents.some((p) => p.scope!.history!.skuImg.length)) fail(parents[0], "ยังไม่มี SKU ไหนถูกแก้รูปหลังเปิดงาน (ไม่ได้ระบุ SKU ที่แก้)"); }
+        else for (const p of parents) {
+          const done = new Set(p.scope!.history!.skuImg);
+          const left = p.skus.filter((s) => isTarget(p, s.code) && !done.has(String(s.code).toUpperCase().replace(/\s+/g, ""))).map((s) => s.code);
+          if (left.length) fail(p, `รูปยังไม่ถูกแก้: ${left.slice(0, 6).join(", ")}${left.length > 6 ? ` +${left.length - 6}` : ""}`);
+        }
+      }
+      out.push(item); continue;
+    }
     for (const p of parents) {
       const lk = LISTING_KEYS[def.key];
-      if (lk) for (const c of checks.get(p.id) ?? []) if (lk.includes(c.key)) fail(p, c.text);
+      // เพิ่มสี: ข้อรูปไม่เช็กรูป Parent (Parent มีรูปอยู่แล้ว)
+      if (lk) for (const c of checks.get(p.id) ?? []) if (lk.includes(c.key) && !(mode === "add_color" && c.key === "parent_no_images")) fail(p, c.text);
       if (def.key === "size" && !(Number(p.weight_g) > 0)) fail(p, "ยังไม่ใส่น้ำหนัก");
       if (def.key === "warranty" && !String(p.warranty ?? "").trim()) fail(p, "ยังไม่ตั้งข้อมูลรับประกัน");
       if (def.key === "sku" && !p.skus.length) fail(p, "ยังไม่มี SKU");
