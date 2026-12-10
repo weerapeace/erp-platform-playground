@@ -76,7 +76,7 @@ export type StageModel = {
 };
 export type StageQuality = "low" | "mid" | "high";
 export type StageLighting = {
-  lamps: { x: number; y: number; z: number; lumen: number }[];
+  lamps: { x: number; y: number; z: number; lumen: number; color?: string; angle?: number }[];
   windows: { x: number; y: number; z0: number; z1: number; w: number; nx: number; ny: number }[];
   /** ทิศไปหาดวงอาทิตย์ (พิกัดผัง) · null = กลางคืน */
   sun: { x: number; y: number; z: number } | null;
@@ -557,7 +557,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     const lamps = [...L.lamps].sort((a, b) => Math.hypot(a.x - cx, a.y - cy) - Math.hypot(b.x - cx, b.y - cy)).slice(0, q.lamps);
     lamps.forEach((lp, i) => {
       // โคมส่องลง: กระจายแสงแบบ cos (ใกล้เคียงโคมทั่วไป) · ความเข้ม = ลูเมน/π แคนเดลา
-      const sp = new THREE.SpotLight(0xfff3e2, lp.lumen / Math.PI, 0, 1.45, 1, 2);
+      const sp = new THREE.SpotLight(lp.color ? new THREE.Color(lp.color) : 0xfff3e2, lp.lumen / Math.PI, 0, Math.min(1.45, lp.angle ?? 1.45), lp.angle && lp.angle < 1 ? 0.4 : 1, 2);   // สีแสง/มุมกระจายตามชนิดโคม (รอบ ③)
       sp.position.copy(W(lp.x, lp.y, lp.z - 0.05)); sp.target.position.copy(W(lp.x, lp.y, 0));
       if (i < q.lampShadow) { sp.castShadow = true; sp.shadow.mapSize.set(512, 512); sp.shadow.bias = -0.002; sp.shadow.camera.near = 0.2; sp.shadow.camera.far = lp.z + 1; }
       lightG.add(sp); lightG.add(sp.target);

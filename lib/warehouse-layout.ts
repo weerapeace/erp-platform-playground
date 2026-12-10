@@ -666,7 +666,7 @@ export function floorSnapshot(tree: Pick<WhLayoutTree, "racks" | "zones" | "part
 }
 const RACK_KEYS = ["code", "pos_x", "pos_y", "width", "depth", "levels", "bins", "warehouse_id", "color", "level_heights", "parked"] as const;
 const ZONE_KEYS = ["label", "kind", "pos_x", "pos_y", "width", "depth", "style", "color", "warehouse_id"] as const;
-const ITEM_KEYS = ["kind", "label", "pos_x", "pos_y", "width", "depth", "height", "elev", "rot", "color", "levels", "bins", "parked", "watts", "light_zone"] as const;
+const ITEM_KEYS = ["kind", "label", "pos_x", "pos_y", "width", "depth", "height", "elev", "rot", "color", "levels", "bins", "parked", "watts", "light_zone", "kelvin"] as const;
 const PART_KEYS = ["kind", "label", "pos_x", "pos_y", "width", "depth", "sill_h", "height", "style"] as const;
 // parked: เวอร์ชันเก่าไม่มีช่องนี้ = ไม่ได้พัก (false) — กันนับว่า "เปลี่ยน" ทุกตัว
 const pickKeys = (o: Record<string, unknown>, keys: readonly string[]) => keys.map((k) => { const v = o[k]; return k === "parked" ? !!v : typeof v === "number" ? Math.round(v * 1000) / 1000 : Array.isArray(v) ? v.map(Number) : v ?? null; });
@@ -711,7 +711,9 @@ export type WhItemKind =
   // ติดผนัง (เลื่อนตามแนวผนัง · ตั้งความสูงจากพื้น)
   | "wall_pegboard" | "wall_shelf" | "wall_cabinet" | "whiteboard" | "wall_hanger" | "wall_extinguisher"
   // โคมไฟเพดาน (ระบบแสง 2026-12-05)
-  | "lamp_tube" | "lamp_panel" | "lamp_highbay";
+  | "lamp_tube" | "lamp_panel" | "lamp_highbay"
+  // หมวดไฟ (รอบ ③ · 2026-12-10): LED ยาว/รางไฟ · โคมห้อย · ดาวน์ไลท์ · สปอตไลท์
+  | "lamp_strip" | "lamp_pendant" | "lamp_downlight" | "lamp_spot";
 export type WhFloorItem = {
   id: string; floor_id: string; kind: WhItemKind; label: string;
   pos_x: number; pos_y: number; width: number; depth: number;
@@ -735,6 +737,8 @@ export type WhFloorItem = {
   watts?: number | null;
   /** โคมไฟ: ชื่อสวิตช์/โซนไฟ (เปิด-ปิดพร้อมกัน) · ว่าง = ไม่อยู่ในสวิตช์ไหน */
   light_zone?: string | null;
+  /** โคมไฟ: สีแสง (เคลวิน) · ว่าง = 4000 (กลาง) */
+  kelvin?: number | null;
 };
 type ItemDef = {
   label: string; icon: string; w: number; d: number; h: number; color: string;
@@ -749,7 +753,7 @@ type ItemDef = {
   /** ตัวกั้น (ราว/เสากั้น) — วาดเป็นเส้นด้วยเครื่องมือ "วาดราวกั้น" ได้ */
   barrier?: boolean;
   /** โคมไฟเพดาน: วัตต์เริ่มต้น · ความสูงติดตั้ง (elev) · ลูเมนต่อวัตต์ · ไม่กันพื้น */
-  light?: { watts: number; elev: number; eff: number };
+  light?: { watts: number; elev: number; eff: number; /** มุมกระจายแสง (เรเดียน · ครึ่งกรวย) · ไม่ใส่ = 1.45 */ angle?: number };
 };
 export const ITEM_DEF: Record<WhItemKind, ItemDef> = {
   cabinet: { label: "ตู้บานเปิด", icon: "archive", w: 1, d: 0.5, h: 1.8, color: "#C9C7BE", storage: { levels: 4, bins: 2, prefix: "C" } },
@@ -781,6 +785,10 @@ export const ITEM_DEF: Record<WhItemKind, ItemDef> = {
   lamp_tube: { label: "โคมหลอดยาว LED", icon: "bulb", w: 1.2, d: 0.12, h: 0.06, color: "#F1EFE8", light: { watts: 36, elev: 2.8, eff: 100 } },
   lamp_panel: { label: "โคมพาเนล LED", icon: "bulb", w: 0.6, d: 0.6, h: 0.05, color: "#F1EFE8", light: { watts: 40, elev: 2.8, eff: 100 } },
   lamp_highbay: { label: "โคมไฮเบย์ (เพดานสูง)", icon: "bulb", w: 0.45, d: 0.45, h: 0.25, color: "#B4B2A9", light: { watts: 100, elev: 4.5, eff: 130 } },
+  lamp_strip: { label: "LED ยาว / รางไฟ", icon: "bulb", w: 2.4, d: 0.06, h: 0.05, color: "#E8E6E0", light: { watts: 24, elev: 2.8, eff: 110 } },
+  lamp_pendant: { label: "โคมห้อย", icon: "bulb", w: 0.4, d: 0.4, h: 0.6, color: "#444441", light: { watts: 30, elev: 2.2, eff: 90, angle: 1.1 } },
+  lamp_downlight: { label: "ดาวน์ไลท์ (โคมเพดาน)", icon: "bulb", w: 0.2, d: 0.2, h: 0.06, color: "#F1EFE8", light: { watts: 12, elev: 2.8, eff: 90, angle: 0.9 } },
+  lamp_spot: { label: "สปอตไลท์", icon: "bulb", w: 0.15, d: 0.15, h: 0.2, color: "#2C2C2A", light: { watts: 10, elev: 2.6, eff: 80, angle: 0.45 } },
 };
 export const ITEM_KINDS = Object.keys(ITEM_DEF) as WhItemKind[];
 export const isStorageItem = (x: Pick<WhFloorItem, "kind">) => !!ITEM_DEF[x.kind]?.storage;
@@ -849,6 +857,7 @@ export function cleanItem(v: Partial<WhFloorItem>): Omit<WhFloorItem, "id" | "fl
     parked: v.parked === true && canParkItem({ kind }),
     watts: def.light ? Math.round(clamp(num(v.watts, def.light.watts), 1, 2000)) : null,
     light_zone: def.light && typeof v.light_zone === "string" && v.light_zone.trim() ? v.light_zone.trim().slice(0, 30) : null,
+    kelvin: def.light && v.kelvin != null ? Math.round(clamp(num(v.kelvin, 4000), 2700, 6500)) : null,
   };
 }
 
@@ -1310,7 +1319,16 @@ export function nextZoneName(used: string[]): string {
 }
 
 export type Vec3 = { x: number; y: number; z: number };
-export type LightLamp = { x: number; y: number; z: number; lumen: number };
+export type LightLamp = { x: number; y: number; z: number; lumen: number; /** สีแสง #RRGGBB */ color?: string; /** มุมกระจาย (ครึ่งกรวย เรเดียน) */ angle?: number };
+/** สีแสงตามเคลวิน (2700 วอร์ม · 4000 กลาง · 6500 ขาวอมฟ้า) */
+export const KELVIN_PRESETS = [{ k: 3000, label: "วอร์ม" }, { k: 4000, label: "กลาง" }, { k: 6500, label: "ขาว" }] as const;
+export const lampKelvin = (x: Pick<WhFloorItem, "kelvin">) => x.kelvin ?? 4000;
+export function kelvinHex(k: number): string {
+  const stops: [number, [number, number, number]][] = [[2700, [255, 197, 138]], [4000, [255, 236, 214]], [6500, [236, 243, 255]]];
+  const kk = Math.min(6500, Math.max(2700, k));
+  const i = kk <= 4000 ? 0 : 1, [k0, a] = stops[i], [k1, b] = stops[i + 1], t = (kk - k0) / (k1 - k0);
+  return "#" + a.map((v, j) => Math.round(v + (b[j] - v) * t).toString(16).padStart(2, "0")).join("").toUpperCase();
+}
 /** หน้าต่าง: จุดกลางบนผนัง (x, y) · ขอบล่าง/บนกระจก · กว้าง · ทิศที่หันเข้าห้อง (nx, ny) */
 export type LightWindow = { x: number; y: number; z0: number; z1: number; w: number; nx: number; ny: number };
 export type LightBlocker = { x: number; y: number; w: number; d: number; h: number };
@@ -1501,7 +1519,7 @@ export function lightScene(o: {
 }): LightScene {
   const off = new Set(o.offZones);
   const lamps: LightLamp[] = o.items.filter((x) => isLamp(x) && !x.parked && !off.has(lampZone(x)))
-    .map((x) => ({ x: x.pos_x + x.width / 2, y: x.pos_y + x.depth / 2, z: x.elev, lumen: lampLumen(x) }));
+    .map((x) => ({ x: x.pos_x + x.width / 2, y: x.pos_y + x.depth / 2, z: x.elev, lumen: lampLumen(x), color: kelvinHex(lampKelvin(x)), angle: ITEM_DEF[x.kind]?.light?.angle }));
   const windows = windowsOf(o.parts, o.W, o.D);
   const sp = sunPosition(o.hour, o.month);
   const sun = sunPlanDir(sp, o.northDeg);

@@ -10,7 +10,7 @@
 import type { StageBox, StageLabel, StageModel, StagePlate, StageDraggable, StageHandles, StagePrism } from "./engine";
 import { drawBuildingExterior, drawDecor, type ExtOut } from "./exterior";
 import {
-  rackColor, stockZoneColor, rackLevelHeights, shade, aisleWarnings, wallSegments, openingSeg, doorClearance, isOpening, WALL_T, openingVert, OPENING_MAX_TOP, partStyle, wallGlassFrom, floorNeighbor, stairHoles, stairTopEdge, rackTotalHeight, rackTotalLimit,
+  rackColor, stockZoneColor, rackLevelHeights, shade, aisleWarnings, wallSegments, openingSeg, doorClearance, isOpening, WALL_T, openingVert, OPENING_MAX_TOP, partStyle, wallGlassFrom, floorNeighbor, stairHoles, stairTopEdge, kelvinHex, lampKelvin, rackTotalHeight, rackTotalLimit,
   parkArea, toStage, lampZone, lampWatts, type ParkArea, paintZoneColor, paintLegend,
   itemColor, itemBaseSize, mobileUnits, MOBILE_UNIT_D, MOBILE_GAP, PACK_TABLE_H, boxColor, boxesOfStack, boxesInBin, binCounts, holderIdOf, glassLevelsOf, type WhBox, type WhBinItem,
   type WhLayoutTree, type WhStockZone, type WhRack, type WhZoneKind, type WhFloorPart, type WallSeg, type WhFloorZone, type WhFloorItem,
@@ -895,10 +895,28 @@ function drawItem(it: WhFloorItem, o: Opts, out: StageBox[], labels: StageLabel[
       break;
     }
     // โคมไฟเพดาน (ระบบแสง 2026-12-05): ตัวโคม + หน้าโคมด้านล่าง · โหมดแสงจริง: เปิด = เรืองแสง · ปิด = เทา
-    case "lamp_tube": case "lamp_panel": case "lamp_highbay": {
+    case "lamp_tube": case "lamp_panel": case "lamp_highbay": case "lamp_strip": case "lamp_pendant": case "lamp_downlight": case "lamp_spot": {
       const on = !!o.lit && !o.lit.off.includes(lampZone(it));
-      const face = on ? "#FFF6E0" : o.lit ? "#8A877F" : "#FBFAF6";
-      if (it.kind === "lamp_highbay") {
+      const face = on ? kelvinHex(lampKelvin(it)) : o.lit ? "#8A877F" : "#FBFAF6";
+      if (it.kind === "lamp_pendant") {
+        // โคมห้อย: สายห้อยจากเพดาน + ฝาครอบทรงกลม (ประมาณด้วยกล่อง 2 ชั้น)
+        add(W0 / 2 - 0.01, D0 / 2 - 0.01, H * 0.45, 0.02, 0.02, H * 0.55, DARK);
+        add(W0 * 0.15, D0 * 0.15, H * 0.2, W0 * 0.7, D0 * 0.7, H * 0.25, c, { edges: true });
+        add(0, 0, 0.03, W0, D0, H * 0.17, c, { edges: true });
+        add(W0 * 0.1, D0 * 0.1, 0, W0 * 0.8, D0 * 0.8, 0.03, face, { glow: on });
+      } else if (it.kind === "lamp_spot") {
+        // สปอตไลท์: ขาจับเพดาน + กระบอกไฟส่องลง
+        add(W0 * 0.4, D0 * 0.4, H * 0.6, W0 * 0.2, D0 * 0.2, H * 0.4, DARK);
+        add(0, 0, 0.02, W0, D0, H * 0.6, c, { edges: true });
+        add(W0 * 0.2, D0 * 0.2, 0, W0 * 0.6, D0 * 0.6, 0.02, face, { glow: on });
+      } else if (it.kind === "lamp_downlight") {
+        add(0, 0, 0.012, W0, D0, H - 0.012, c, { edges: true });
+        add(W0 * 0.15, D0 * 0.15, 0, W0 * 0.7, D0 * 0.7, 0.012, face, { glow: on });
+      } else if (it.kind === "lamp_strip") {
+        // LED ยาว/รางไฟ: รางบาง + แถบเรืองแสงตลอดเส้น
+        add(0, 0, 0.01, W0, D0, H - 0.01, c, { edges: true });
+        add(W0 * 0.01, D0 * 0.2, 0, W0 * 0.98, D0 * 0.6, 0.01, face, { glow: on });
+      } else if (it.kind === "lamp_highbay") {
         add(W0 * 0.3, D0 * 0.3, H * 0.55, W0 * 0.4, D0 * 0.4, H * 0.45, METAL);
         add(0, 0, 0.02, W0, D0, H * 0.55, c, { edges: true });
         add(W0 * 0.08, D0 * 0.08, 0, W0 * 0.84, D0 * 0.84, 0.02, face, { glow: on });

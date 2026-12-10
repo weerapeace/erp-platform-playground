@@ -15,6 +15,7 @@ import { ColorInput } from "@/components/color-picker";
 const HOME_SECS: JumpSection[] = [
   { id: "whs-tpl", label: "เทมเพลต", tone: "blue" },
   { id: "whs-lib", label: "คลังวัตถุ", tone: "violet" },
+  { id: "whs-light", label: "ไฟ", tone: "amber" },
   { id: "whs-struct", label: "โครงอาคาร", tone: "slate" },
   { id: "whs-add", label: "ชั้นวาง/โซน", tone: "teal" },
   { id: "whs-row", label: "เพิ่มเป็นแถว", tone: "indigo" },
@@ -29,7 +30,7 @@ import {
   binCode, LIMITS, ZONE_KIND_LABEL, ZONE_KINDS, rackBinCount, stockZoneColor, rackLevelHeights, resizeLevelHeights, aisleWarnings,
   COLOR_SWATCHES, SNAP_STEPS, DEFAULT_LEVEL_H, LEVEL_H_LIMIT, NO_ZONE_TONE,
   glassLevelsOf, ITEM_PRESETS,
-  PART_KIND_LABEL, PART_STYLES, hasStyles, partStyle, floorNeighbor, isOpening, openingLen, openingVert, OPENING_DEFAULT, WINDOW_PRESETS, OPENING_MAX_TOP, templateSummary, floorSnapshot, diffSnapshot,
+  PART_KIND_LABEL, PART_STYLES, hasStyles, partStyle, floorNeighbor, KELVIN_PRESETS, kelvinHex, lampKelvin, isOpening, openingLen, openingVert, OPENING_DEFAULT, WINDOW_PRESETS, OPENING_MAX_TOP, templateSummary, floorSnapshot, diffSnapshot,
   paintZoneColor, samePaintZone, PAINT_SWATCHES,
   ITEM_DEF, ITEM_KINDS, ZONE_STYLES, itemColor, isStorageItem, mobileUnits, mobileUnitCode, lightZones, nextZoneName, lampLumen,
   boxColor, boxSummary, boxSizeText, boxesOfStack, boxesInBin, searchBoxes, searchBinItems, stackHeight, BOX_CM, holderOf, holderIdOf, holderBinCode,
@@ -666,7 +667,8 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
         )}
         {rack && <RackBoxesCard rack={rack} boxes={boxes} sizes={boxSizes} api={api} />}
         {(rack || (!zone && multi.length < 2)) && <div id="whs-tpl" className="scroll-mt-14"><TemplatesCard templates={templates} api={api} rack={rack ?? null} /></div>}
-        {!rack && !zone && multi.length < 2 && <div id="whs-lib" className="scroll-mt-14"><LibraryCard api={api} count={tree.items.filter((x) => x.floor_id === floor.id).length} /></div>}
+        {!rack && !zone && multi.length < 2 && <div id="whs-lib" className="scroll-mt-14"><LibraryCard api={api} count={tree.items.filter((x) => x.floor_id === floor.id && !ITEM_DEF[x.kind]?.light).length} /></div>}
+        {!rack && !zone && multi.length < 2 && <div id="whs-light" className="scroll-mt-14"><LibraryCard api={api} lights count={tree.items.filter((x) => x.floor_id === floor.id && !!ITEM_DEF[x.kind]?.light).length} /></div>}
         {!rack && !zone && multi.length < 2 && <div id="whs-struct" className="scroll-mt-14"><StructureCard api={api} count={tree.parts.filter((x) => x.floor_id === floor.id).length} /></div>}
         {zone && zone.kind === "paint" && (() => {
           const group = samePaintZone(zone, tree.zones, stockZones, zoneColors);
@@ -1101,19 +1103,21 @@ function VersionPreviewCard({ tree, floor, v, api }: { tree: WhLayoutTree; floor
 // ══ รอบ 2.5 ═════════════════════════════════════════════════════════════════════
 
 /** คลังวัตถุ: แตะชิ้น = วางในที่ว่างใกล้ ๆ (ของชิ้นเล็กวางบนโต๊ะให้ก่อน) แล้วลากไปที่ต้องการ (เจ้าของเลือกแบบ A) */
-function LibraryCard({ api, count }: { api: EditApi; count: number }) {
+function LibraryCard({ api, count, lights = false }: { api: EditApi; count: number; /** หมวด "ไฟ" (รอบ ③): โชว์เฉพาะโคมไฟ · ไม่ใส่ = คลังวัตถุ (ไม่มีโคม) */ lights?: boolean }) {
   const [open, setOpen] = useState(true);
+  const kinds = ITEM_KINDS.filter((k) => !!ITEM_DEF[k].light === lights);
   return (
     <div className={card}>
       <button type="button" className="flex w-full items-center justify-between text-left" onClick={() => setOpen(!open)}>
-        <span className="flex items-center gap-1.5 text-sm font-semibold text-slate-800"><Icon name="box" />คลังวัตถุ{count ? <span className="text-xs font-normal text-slate-500"> · ในชั้นนี้ {count} ชิ้น</span> : null}</span>
+        <span className="flex items-center gap-1.5 text-sm font-semibold text-slate-800"><Icon name={lights ? "bulb" : "box"} />{lights ? "ไฟ" : "คลังวัตถุ"}{count ? <span className="text-xs font-normal text-slate-500"> · ในชั้นนี้ {count} ชิ้น</span> : null}</span>
         <Icon name={open ? "chevron-up" : "chevron-down"} />
       </button>
       {open && (
         <>
-          <p className="mb-2 text-xs text-slate-500">แตะแล้วของติดเมาส์ → คลิกพื้นตรงที่จะวาง (R หมุน · Shift+คลิก วางต่อ · Esc ยกเลิก) · ย้าย/ปรับขนาด/หมุน/เปลี่ยนสี/ลบ ได้เหมือนชั้นวาง · เครื่องชั่ง/เครื่องพิมพ์ฉลาก วางบนโต๊ะได้</p>
+          {lights && <p className="mb-2 text-xs text-slate-500">โคมลอยที่เพดาน ไม่กันพื้น · เลือกโคมแล้วตั้งวัตต์ · สีแสง (วอร์ม/กลาง/ขาว) · สวิตช์ได้ · เปิดแผง "แสง" เพื่อดูแสงจริง</p>}
+          {!lights && <p className="mb-2 text-xs text-slate-500">แตะแล้วของติดเมาส์ → คลิกพื้นตรงที่จะวาง (R หมุน · Shift+คลิก วางต่อ · Esc ยกเลิก) · ย้าย/ปรับขนาด/หมุน/เปลี่ยนสี/ลบ ได้เหมือนชั้นวาง · เครื่องชั่ง/เครื่องพิมพ์ฉลาก วางบนโต๊ะได้ · โคมไฟอยู่หมวด "ไฟ"</p>}
           <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4 lg:grid-cols-3">
-            {ITEM_KINDS.map((k) => (
+            {kinds.map((k) => (
               <button key={k} type="button" onClick={() => api.hold({ kind: "item", key: k })} {...dragHold(api, { kind: "item", key: k })} title={`หยิบ${ITEM_DEF[k].label}ไปวาง (คลิกพื้น)`} aria-pressed={api.held === `item:${k}`}
                 className={`flex select-none flex-col items-center gap-1 rounded-lg border border-slate-200 bg-white px-1 py-2 text-[11px] leading-tight text-slate-700 hover:border-blue-300 hover:bg-blue-50 ${api.held === `item:${k}` ? heldCls : ""}`}>
                 <span className="flex h-7 w-7 items-center justify-center rounded-md" style={{ background: ITEM_DEF[k].color + "33", color: ITEM_DEF[k].color === "#2C2C2A" ? "#2C2C2A" : undefined }}><Icon name={ITEM_DEF[k].icon} size={17} /></span>
@@ -1178,6 +1182,16 @@ function ItemCard({ item, api, head, snap, stockZones = [], zones = [] }: { item
       {def.light && (
         <>
           <NumField label="กำลังไฟ" unit="วัตต์" value={item.watts ?? def.light.watts} step={1} min={1} max={2000} onCommit={(v) => api.updateItem(item.id, { watts: v }, "ตั้งวัตต์โคมไฟ")} />
+          <div className="mt-1 text-sm text-slate-500">สีแสง <span className="text-xs">({lampKelvin(item)}K)</span></div>
+          <div className="mt-0.5 grid grid-cols-3 gap-1.5">
+            {KELVIN_PRESETS.map((p) => (
+              <button key={p.k} type="button" aria-pressed={lampKelvin(item) === p.k} onClick={() => api.updateItem(item.id, { kelvin: p.k }, "ตั้งสีแสงโคมไฟ")}
+                className={`flex items-center justify-center gap-1.5 rounded-lg border px-1 py-1.5 text-xs ${lampKelvin(item) === p.k ? "border-blue-500 bg-blue-50 text-blue-800" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}>
+                <span className="h-3.5 w-3.5 rounded-full border border-slate-300" style={{ background: kelvinHex(p.k) }} />{p.label}
+              </button>
+            ))}
+          </div>
+          <NumField label="ปรับละเอียด" unit="K" value={lampKelvin(item)} step={100} min={2700} max={6500} onCommit={(v) => api.updateItem(item.id, { kelvin: v }, "ตั้งสีแสงโคมไฟ")} />
           <LenField label="ความสูงติดตั้ง" value={item.elev} stepM={0.1} min={1.5} max={15} onCommit={(v) => api.updateItem(item.id, { elev: v }, "ตั้งความสูงโคมไฟ")} />
           <label className="mt-1 block text-sm text-slate-500">สวิตช์ (เปิด-ปิดพร้อมกัน)
             <select className={`${input} mt-0.5`} value={item.light_zone ?? ""} onChange={(e) => api.updateItem(item.id, { light_zone: e.target.value === "__new" ? nextZoneName(zones) : e.target.value || null }, "ตั้งสวิตช์โคมไฟ")}>
