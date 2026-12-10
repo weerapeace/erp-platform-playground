@@ -91,7 +91,7 @@ export const TASK_TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
-        id: { type: "string", description: "Parent SKU id (from get_task_readiness / find_products)" },
+        id: { type: "string", description: "Parent SKU code (e.g. KCPB019, a child SKU code also works) or id (from get_task_readiness / find_products)" },
         task: { type: "string", description: "Task number/id to refresh its readiness score" },
         fields: {
           type: "object",
@@ -486,6 +486,9 @@ export async function runTaskTool(ctx: AiConnectCtx, name: TaskToolName, args: R
   }
 
   // save_product_fields
+  // id = รหัสภายใน หรือรหัสสินค้า (KCPB019 / รหัส SKU ลูก → สินค้าแม่) — ใช้ทั้งตัวอย่างและบันทึกจริง
+  const rawId = typeof args.id === "string" ? args.id.trim() : "";
+  const parentId = UUID.test(rawId) ? rawId : await parentIdFromCode(ctx, rawId);
   const f = { ...((args.fields && typeof args.fields === "object" ? args.fields : {}) as Record<string, unknown>) };
   // แบรนด์ (แอดมินเท่านั้น) — รับชื่อแล้วค้นจากตารางแบรนด์ · ยังไม่ยืนยัน = คืนตัวอย่าง เก่า → ใหม่ + ร่างลงร้านที่กระทบ
   const brandAsked = (typeof f.brand_name === "string" && f.brand_name.trim()) || (typeof f.brand_id === "string" && f.brand_id.trim());
@@ -495,8 +498,8 @@ export async function runTaskTool(ctx: AiConnectCtx, name: TaskToolName, args: R
     const rb = await resolveBrand(ctx.admin, { id: f.brand_id, name: f.brand_name });
     if (!rb.ok) return json({ result: "brand_not_matched", error: rb.error, options: rb.options, next: "Ask the user which brand (from options), then call again with brand_name set to it." });
     f.brand_id = rb.brand.id;
-    const pid = typeof args.id === "string" && UUID.test(args.id.trim()) ? args.id.trim() : "";
-    const [cur, impact] = pid ? await Promise.all([currentBrandOf(ctx.admin, pid), brandChangeImpact(ctx.admin, pid)]) : [null, []];
+    if (!parentId) return err(`Product "${rawId}" not found — pass the Parent SKU code or id.`);
+    const [cur, impact] = await Promise.all([currentBrandOf(ctx.admin, parentId), brandChangeImpact(ctx.admin, parentId)]);
     brandPreview = {
       product: cur?.code ?? undefined, old: cur?.name ?? (readsThai(ctx.lang) ? "ไม่มีแบรนด์" : "no brand"), new: rb.brand.name,
       unchanged: cur?.id === rb.brand.id || undefined,
@@ -512,8 +515,7 @@ export async function runTaskTool(ctx: AiConnectCtx, name: TaskToolName, args: R
     return err("Show the preview to the user first and save only after they agree (user_confirmed=true).");
   }
   if (ctx.mode === "read") return err("This account/token is read-only. Ask an admin to change the mode in the ERP (Connect AI page, /account/ai-connect).");
-  const parentId = typeof args.id === "string" && UUID.test(args.id.trim()) ? args.id.trim() : "";
-  if (!parentId) return err("id must be the Parent SKU id (from get_task_readiness).");
+  if (!parentId) return err(`Product "${rawId}" not found — pass the Parent SKU code (e.g. KCPB019) or id.`);
   if (typeof f.category_name === "string" && f.category_name.trim() && !f.category_id) {
     const { data: c } = await ctx.admin.from("product_categories").select("id").ilike("name", f.category_name.trim().replace(/[%_]/g, "")).limit(1);
     const cid = ((c ?? []) as { id: string }[])[0]?.id;
@@ -926,4 +928,15 @@ async function createProductDraftTool(ctx: AiConnectCtx, args: Record<string, un
     result: "draft_sent", draft_id: r.draft.id, ...preview, similar_codes: check.near.length ? check.near : undefined,
     undo: "undo_last discards this draft.",
   });
+}
+
+/** รหัสสินค้า → id สินค้าแม่ (รหัส Parent ตรงตัว ก่อน · ไม่เจอ = รหัส SKU ลูก → Parent ของมัน) */
+async function parentIdFromCode(ctx: AiConnectCtx, code: string): Promise<string> {
+  const c = code.trim();
+  if (!c || c.length > 80) return "";
+  const { data: p } = await ctx.admin.from("parent_skus_v2").select("id").ilike("code", c.replace(/[%_]/g, "")).limit(1);
+  const pid = ((p ?? []) as { id: string }[])[0]?.id;
+  if (pid) return pid;
+  const { data: s } = await ctx.admin.from("skus_v2").select("parent_sku_id").ilike("code", c.replace(/[%_]/g, "")).not("parent_sku_id", "is", null).limit(1);
+  return ((s ?? []) as { parent_sku_id: string }[])[0]?.parent_sku_id ?? "";
 }
