@@ -8,7 +8,7 @@
  */
 import { useCallback, useRef } from "react";
 import type { CommandHistory } from "@/lib/vector-editor/command-history";
-import { boxEmpty, inv, isIdent, matToString, mul, parseTransform, type Box, type Mat } from "@/lib/vector-editor/geometry";
+import { boxEmpty, inv, isIdent, matScale, matToString, mul, parseTransform, type Box, type Mat } from "@/lib/vector-editor/geometry";
 import type { SceneNode, VectorScene } from "@/lib/vector-editor/scene";
 import type { DrawLook } from "@/lib/vector-editor/draw-look";
 import { bakeTransform, hasScale, restoreSnap, snapTree, type AttrSnap } from "@/lib/vector-editor/bake";
@@ -30,7 +30,7 @@ type Args = {
   drawLook?: DrawLook;
 };
 
-const SHAPE_TH = { rect: "สี่เหลี่ยม", ellipse: "วงรี", line: "เส้นตรง" } as const;
+const SHAPE_TH = { rect: "สี่เหลี่ยม", ellipse: "วงรี", line: "เส้นตรง", polygon: "รูปหลายเหลี่ยม" } as const;
 
 /** ก๊อปชิ้นที่อาจถูกตัดออกจากฉากไปแล้ว (cloneNode ต้องหาเจอใน scene.nodes — ชิ้นที่ตัดยังอยู่ใน map) */
 function cloneOrphan(scene: VectorScene, src: SceneNode): SceneNode | null {
@@ -331,11 +331,11 @@ export function useEditActions({ scene, history, refresh, selection, setSelectio
   }, [scene, selection, editable, history, refresh]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── วาดรูปทรง ──
-  const drawShape = useCallback((shape: "rect" | "ellipse" | "line", a: { x: number; y: number }, b: { x: number; y: number }) => {
+  const drawShape = useCallback((shape: "rect" | "ellipse" | "line" | "polygon", a: { x: number; y: number }, b: { x: number; y: number }, sides = 6) => {
     if (!scene) return;
     const parent = insertTarget(scene, selection, isolate);
     if (parent.effLocked || parent.effHidden) { toast.info(`"${parent.name}" ${parent.effLocked ? "ล็อก" : "ซ่อน"}อยู่ — เลือกเลเยอร์อื่นก่อนวาด`); return; }
-    const node = makeShape(scene, parent, shape, a, b, scene.uniqueName(SHAPE_TH[shape]), drawLook);
+    const node = makeShape(scene, parent, shape, a, b, scene.uniqueName(SHAPE_TH[shape]), drawLook, sides);
     insertNodes([{ node, parent, ref: null }], `วาด${SHAPE_TH[shape]}`);
   }, [scene, selection, isolate, insertNodes, toast, drawLook]);
 
@@ -372,6 +372,28 @@ export function useEditActions({ scene, history, refresh, selection, setSelectio
     xf(vids, () => M, `${kind === "rotate" ? "หมุน" : "ย่อ/ขยาย"} ${nameOf(vids)}`);
   }, [xf]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  return { transformBy, setBoxMm, rotate, scalePct, flip, align, distribute, remove, duplicate, copy, paste, group, ungroup, arrange, drawShape, selectSame, hasClip: () => clip.current.length > 0 };
+  /** มุมมนของสี่เหลี่ยม (มม.) — rect เท่านั้น · จำกัดไม่เกินครึ่งด้านสั้น */
+  const cornerMm = useCallback((vid: string): number | null => {
+    const el = scene?.node(vid)?.el;
+    if (!scene || !el || (el.localName || el.nodeName).toLowerCase() !== "rect") return null;
+    const rx = parseFloat(el.getAttribute("rx") ?? el.getAttribute("ry") ?? "0") || 0;
+    return Math.round(rx * scene.mmPerUnit * matScale(scene.ctm(el)) * 100) / 100;
+  }, [scene]);
+  const setCornerMm = useCallback((vids: string[], mm: number, mergeKey?: string) => {
+    if (!scene) return;
+    const els = vids.map((v) => scene.node(v)).filter((n) => n?.el && !n.effLocked && (n.el.localName || n.el.nodeName).toLowerCase() === "rect").map((n) => n!.el!);
+    if (!els.length) return;
+    const before = els.map((e) => [e.getAttribute("rx"), e.getAttribute("ry")] as const);
+    const after = els.map((e) => {
+      const w = parseFloat(e.getAttribute("width") ?? "0") || 0, h = parseFloat(e.getAttribute("height") ?? "0") || 0;
+      const u = Math.min(Math.max(0, mm) / scene.mmPerUnit / Math.max(matScale(scene.ctm(e)), 1e-9), Math.min(w, h) / 2);
+      const v = u > 0 ? String(Math.round(u * 1000) / 1000) : null;
+      return [v, v] as const;
+    });
+    const put = (vals: (readonly [string | null, string | null])[]) => { els.forEach((e, i) => { for (const [k, v] of [["rx", vals[i][0]], ["ry", vals[i][1]]] as const) { if (v == null) e.removeAttribute(k); else e.setAttribute(k, v); } }); refresh(); };
+    history.run({ label: `มุมมน ${mm} มม.`, mergeKey, do: () => put(after), undo: () => put(before) });
+  }, [scene, history, refresh]);
+
+  return { cornerMm, setCornerMm, transformBy, setBoxMm, rotate, scalePct, flip, align, distribute, remove, duplicate, copy, paste, group, ungroup, arrange, drawShape, selectSame, hasClip: () => clip.current.length > 0 };
 }
 

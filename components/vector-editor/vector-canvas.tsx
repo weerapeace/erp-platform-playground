@@ -15,7 +15,8 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef } from "react";
 import { wheelAction, isTypingTarget } from "@/lib/board-kit";
 import { apply, boxEmpty, inv, mul, type Box, type Mat } from "@/lib/vector-editor/geometry";
-import { rotateAt, scaleAt } from "@/lib/vector-editor/scene-edit";
+import { polygonPoints, rotateAt, scaleAt } from "@/lib/vector-editor/scene-edit";
+import { snapMove, snapTargets, type SnapGuide, type SnapTargets } from "@/lib/vector-editor/snap";
 import { hitTest, marqueeHits, renderItems, type View, type VectorScene } from "@/lib/vector-editor/scene";
 import { cloneSubs, node as pnode, reverseSub, transformSubs, type PNode, type SubPath } from "@/lib/vector-editor/path-model";
 
@@ -24,12 +25,13 @@ export type CanvasTool = "select" | "direct" | "hand" | "zoom" | "measure" | Dra
 export type PathEdit = { vid: string; subs: SubPath[]; m: Mat };
 const NODE_TOOLS = new Set<CanvasTool>(["direct", "anchor", "scissors", "pen"]);
 /** เครื่องมือวาดรูปทรง (เซสชัน 3a) */
-export type DrawShape = "rect" | "ellipse" | "line";
-const isDrawTool = (t: CanvasTool): t is DrawShape => t === "rect" || t === "ellipse" || t === "line";
+export type DrawShape = "rect" | "ellipse" | "line" | "polygon";
+const isDrawTool = (t: CanvasTool): t is DrawShape => t === "rect" || t === "ellipse" || t === "line" || t === "polygon";
 
 /** จุดเริ่ม/จุดปลายที่ลาก (px จอ) → กรอบ/เส้นจริงหลังกด Shift (จัตุรัส/วงกลม · เส้น 45°) และ Alt (วาดจากกลาง) */
 export function constrainDraw(shape: DrawShape, x: number, y: number, cx: number, cy: number, shift: boolean, alt: boolean): { a: { x: number; y: number }; b: { x: number; y: number } } {
   let dx = cx - x, dy = cy - y;
+  if (shape === "polygon") return { a: { x, y }, b: { x: cx, y: cy } };
   if (shape === "line") {
     if (shift) { const ang = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4); const len = Math.hypot(dx, dy); dx = Math.cos(ang) * len; dy = Math.sin(ang) * len; }
     return alt ? { a: { x: x - dx, y: y - dy }, b: { x: x + dx, y: y + dy } } : { a: { x, y }, b: { x: x + dx, y: y + dy } };
@@ -73,6 +75,10 @@ type Props = {
   tool: CanvasTool;
   isolate: string | null;
   wheelMode: WheelMode;
+  /** ดูดติด / Smart Guides ตอนลากย้าย (Ctrl+U สลับ) */
+  snap?: boolean;
+  /** จำนวนเหลี่ยมของเครื่องมือรูปหลายเหลี่ยม */
+  polySides?: number;
   darkBg?: boolean;
   outline?: boolean;
   phone?: boolean;
@@ -123,7 +129,7 @@ type Props = {
 
 type Drag =
   | { kind: "pan"; x: number; y: number; tx: number; ty: number }
-  | { kind: "move"; x: number; y: number; vids: string[]; started: boolean; dx: number; dy: number; shift: boolean }
+  | { kind: "move"; x: number; y: number; vids: string[]; started: boolean; dx: number; dy: number; shift: boolean; /** ดูดติด: กรอบเดิม + เป้า + เส้นนำ */ box0?: Box; snapT?: SnapTargets; guides?: SnapGuide[] }
   | { kind: "marquee"; x: number; y: number; cx: number; cy: number; add: boolean; zoom: boolean; /** เครื่องมือข้อความ (vid ข้อความที่คลิกโดน หรือ "") */ text?: string }
   | { kind: "measure"; x: number; y: number; cx: number; cy: number }
   | { kind: "draw"; shape: DrawShape; x: number; y: number; cx: number; cy: number; shift: boolean; alt: boolean }
@@ -459,11 +465,12 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
       ctx.strokeStyle = SEL; ctx.lineWidth = 1.5; ctx.setLineDash([]);
       ctx.beginPath();
       if (d.shape === "line") { ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); }
+      else if (d.shape === "polygon") { polygonPoints(a.x, a.y, Math.hypot(b.x - a.x, b.y - a.y), props.current.polySides ?? 6).forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath(); }
       else if (d.shape === "rect") ctx.rect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
       else ctx.ellipse((a.x + b.x) / 2, (a.y + b.y) / 2, Math.abs(b.x - a.x) / 2, Math.abs(b.y - a.y) / 2, 0, 0, Math.PI * 2);
       ctx.stroke();
       const mm = sc.mmPerUnit / v.s;
-      pill(ctx, d.shape === "line" ? `${fmtMm(Math.hypot(b.x - a.x, b.y - a.y) * mm)} มม.` : `${fmtMm(Math.abs(b.x - a.x) * mm)} × ${fmtMm(Math.abs(b.y - a.y) * mm)} มม.`, (a.x + b.x) / 2, Math.max(a.y, b.y) + 12);
+      pill(ctx, d.shape === "polygon" ? `รัศมี ${fmtMm(Math.hypot(b.x - a.x, b.y - a.y) * mm)} มม. · ${props.current.polySides ?? 6} เหลี่ยม` : d.shape === "line" ? `${fmtMm(Math.hypot(b.x - a.x, b.y - a.y) * mm)} มม.` : `${fmtMm(Math.abs(b.x - a.x) * mm)} × ${fmtMm(Math.abs(b.y - a.y) * mm)} มม.`, (a.x + b.x) / 2, Math.max(a.y, b.y) + 12);
     }
     if (d?.kind === "measure") {
       ctx.strokeStyle = "#D68A00"; ctx.lineWidth = 1.5; ctx.setLineDash([]);
@@ -472,6 +479,16 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
       const ux = (d.cx - d.x) / v.s * sc.mmPerUnit, uy = (d.cy - d.y) / v.s * sc.mmPerUnit;
       const dist = Math.hypot(ux, uy), ang = (Math.atan2(-uy, ux) * 180) / Math.PI;
       pill(ctx, `${fmtMm(dist)} มม. · ${Math.round(ang)}° · กว้าง ${fmtMm(Math.abs(ux))} สูง ${fmtMm(Math.abs(uy))}`, (d.x + d.cx) / 2, (d.y + d.cy) / 2 + 12, "#8A5A00");
+    }
+    if (d?.kind === "move" && d.started && d.guides?.length) {
+      const v = view.current, { w, h } = size.current;
+      ctx.strokeStyle = "#E0338A"; ctx.lineWidth = 1; ctx.setLineDash([]);
+      ctx.beginPath();
+      for (const g of d.guides) {
+        if (g.axis === "x") { const x = Math.round(g.at * v.s + v.tx) + 0.5; ctx.moveTo(x, 0); ctx.lineTo(x, h); }
+        else { const y = Math.round(g.at * v.s + v.ty) + 0.5; ctx.moveTo(0, y); ctx.lineTo(w, y); }
+      }
+      ctx.stroke();
     }
     if (d?.kind === "knife" && (d.pts.length > 1 || d.sb)) {
       ctx.strokeStyle = d.sb ? (d.alt ? "#C92A2A" : "#2B55C8") : "#C92A2A"; ctx.lineWidth = 1.5; ctx.setLineDash([5, 3]);
@@ -953,6 +970,14 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
         if (!d.vids.length) { const sc = props.current.scene; const lv = props.current.selection.find((v) => sc?.node(v)?.effLocked); if (lv) props.current.onLockedHit?.(lv); drag.current = null; return; }
         d.started = true;
         beginMoveSnapshot(d.vids);
+        const sc = props.current.scene;
+        if (sc && props.current.snap !== false) {
+          const moving = new Set<string>();
+          const add = (v: string) => { const n = sc.node(v); if (!n || moving.has(v)) return; moving.add(v); n.children.forEach((c) => add(c.vid)); };
+          d.vids.forEach(add);
+          d.box0 = sc.boxOfMany(d.vids);
+          d.snapT = snapTargets([sc.page, ...sc.items.filter((it) => !it.hidden && !moving.has(it.vid)).map((it) => it.bb)]);
+        }
       }
       if (e.shiftKey) { // ล็อกแนว 0 / 45 / 90°
         const ang = Math.round(Math.atan2(dyp, dxp) / (Math.PI / 4)) * (Math.PI / 4);
@@ -960,6 +985,13 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
         dxp = Math.round(Math.cos(ang) * len); dyp = Math.round(Math.sin(ang) * len);
       }
       d.dx = dxp / view.current.s; d.dy = dyp / view.current.s;
+      d.guides = undefined;
+      if (d.box0 && d.snapT && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+        // ดูดติด (กด Ctrl ค้าง = ปิดชั่วคราว)
+        const r = snapMove(d.box0, d.dx, d.dy, d.snapT, 6 / view.current.s);
+        d.dx = r.dx; d.dy = r.dy; d.guides = r.guides;
+        dxp = d.dx * view.current.s; dyp = d.dy * view.current.s;
+      }
       const dc = dragCv.current;
       if (dc) dc.style.transform = `translate(${dxp}px, ${dyp}px)`;
       requestUi();

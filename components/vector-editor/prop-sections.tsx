@@ -137,6 +137,16 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
               <StepInput value={pct} step={5} min={1} unit="%" className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="ย่อขยาย เปอร์เซ็นต์"
                 onChange={(n) => { if (n == null || n <= 0) return; edit.scalePct((n / pct) * 100, (n / pct) * 100, `pct:${selKey}`); setPct(n); }} />
             </label>
+            {(() => {
+              const cm = selection.length ? edit.cornerMm(selection[0]) : null;
+              return cm == null ? null : (
+                <label className="col-span-2 flex items-center gap-1" data-ve-field="corner">
+                  <span className="w-7 shrink-0 text-[11px] text-[#8A8984]">มุมมน</span>
+                  <StepInput value={cm} step={0.5} min={0} unit="มม." className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="มุมมน มม."
+                    onChange={(n) => n != null && n >= 0 && edit.setCornerMm(selection, n, `corner:${selKey}`)} />
+                </label>
+              );
+            })()}
             <div className="col-span-2 flex flex-wrap items-center gap-1 pt-0.5">
               <Chip on={lock} onClick={() => setLock((l) => !l)} icon={lock ? "lock" : "lock-open"} label="คงสัดส่วน" />
               <Act icon="rotate-2" label="↺ 90°" onClick={() => edit.rotate(90)} />
@@ -212,6 +222,7 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
               className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md border text-[13px] ${drawLook[k] ? "border-[#E6E5E1] text-[#8A8984] hover:bg-[#F6F6F4]" : "border-[#1C1C1B] text-[#1C1C1B]"}`}><Icon name="ban" /></button>
           </div>
         ))}
+        <label className="flex items-center gap-1"><span className="w-9 shrink-0 text-[11px] text-[#8A8984]">เหลี่ยม</span><StepInput value={drawLook.sides ?? 6} step={1} min={3} max={100} className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="จำนวนเหลี่ยม (เครื่องมือรูปหลายเหลี่ยม)" onChange={(n) => n != null && n >= 3 && onDrawLook({ ...drawLook, sides: Math.min(100, Math.round(n)) })} /></label>
         <label className="flex items-center gap-1"><span className="w-9 shrink-0 text-[11px] text-[#8A8984]">หนา</span><StepInput value={drawLook.strokeMm} step={0.1} min={0} unit="มม." className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="ความหนาเส้นชิ้นถัดไป มม." onChange={(n) => n != null && n >= 0 && onDrawLook({ ...drawLook, strokeMm: n })} /></label>
       </div>
     ) : null) : style ? (() => {

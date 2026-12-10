@@ -1,0 +1,33 @@
+import { describe, expect, it } from "vitest";
+import { snapMove, snapTargets } from "@/lib/vector-editor/snap";
+
+describe("ดูดติด (smart guides)", () => {
+  const t = snapTargets([[100, 0, 200, 50]]);
+  it("ขอบซ้ายเข้าใกล้ขอบขวาของชิ้นอื่น = ดูดติด", () => {
+    const r = snapMove([0, 0, 50, 50], 152, 0, t, 3);
+    expect(r.dx).toBe(150);
+    expect(r.guides.some((g) => g.axis === "x")).toBe(true);
+  });
+  it("ห่างเกินระยะ = ไม่ดูด", () => {
+    const r = snapMove([0, 0, 50, 50], 120, 300, t, 3);
+    expect(r.dx).toBe(120);
+    expect(r.dy).toBe(300);
+    expect(r.guides).toEqual([]);
+  });
+  it("ดูดแนวตั้งด้วย", () => {
+    const r = snapMove([0, 0, 10, 10], 500, 49, t, 3);
+    expect(r.dy).toBe(50); // ขอบบน 49 → กลางชิ้นอื่น 50
+  });
+});
+
+import { polygonPoints } from "@/lib/vector-editor/scene-edit";
+describe("รูปหลายเหลี่ยม", () => {
+  it("6 เหลี่ยม = 6 จุด ห่างจากกลางเท่ารัศมี · ขอบล่างเรียบ", () => {
+    const p = polygonPoints(0, 0, 10, 6);
+    expect(p.length).toBe(6);
+    p.forEach(([x, y]) => expect(Math.hypot(x, y)).toBeCloseTo(10));
+    const ys = p.map(([, y]) => Math.round(y * 1000) / 1000).sort((a, b) => b - a);
+    expect(ys[0]).toBeCloseTo(ys[1]);
+  });
+  it("น้อยกว่า 3 = ปัดเป็น 3", () => { expect(polygonPoints(0, 0, 1, 1).length).toBe(3); });
+});

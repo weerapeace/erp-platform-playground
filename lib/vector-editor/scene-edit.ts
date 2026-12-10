@@ -145,7 +145,15 @@ export function insertTarget(scene: VectorScene, selection: string[], isolate: s
 }
 
 /** สร้างรูปทรงใหม่ (พิกัดเอกสาร) · เส้นขอบดำ 0.3 มม. ไม่มีพื้น — ยังไม่ใส่เข้าฉาก */
-export function makeShape(scene: VectorScene, parent: SceneNode, shape: "rect" | "ellipse" | "line", a: { x: number; y: number }, b: { x: number; y: number }, name: string, look: DrawLook = DEFAULT_DRAW_LOOK): SceneNode {
+/** จุดของรูป n เหลี่ยมด้านเท่า (กลาง c · รัศมี r) — ฐานเรียบแบบ Illustrator (เลขคู่ = ขอบบน/ล่างเรียบ) */
+export function polygonPoints(cx: number, cy: number, r: number, sides: number): [number, number][] {
+  const n = Math.max(3, Math.min(100, Math.round(sides)));
+  const start = -Math.PI / 2 + (n % 2 === 0 ? Math.PI / n : 0);
+  return Array.from({ length: n }, (_, i) => { const t = start + (i * 2 * Math.PI) / n; return [cx + r * Math.cos(t), cy + r * Math.sin(t)] as [number, number]; });
+}
+
+/** shape "polygon": a = จุดกลาง · b = มุมหนึ่ง (รัศมี) · sides = จำนวนเหลี่ยม */
+export function makeShape(scene: VectorScene, parent: SceneNode, shape: "rect" | "ellipse" | "line" | "polygon", a: { x: number; y: number }, b: { x: number; y: number }, name: string, look: DrawLook = DEFAULT_DRAW_LOOK, sides = 6): SceneNode {
   const el = scene.doc.createElementNS(SVGNS, shape);
   const P = scene.ctm(parent.el === scene.svg ? null : parent.el);
   const local = inv(P);
@@ -153,11 +161,12 @@ export function makeShape(scene: VectorScene, parent: SceneNode, shape: "rect" |
   const r = (v: number) => String(Math.round(v * 1000) / 1000);
   if (shape === "line") { el.setAttribute("x1", r(a.x)); el.setAttribute("y1", r(a.y)); el.setAttribute("x2", r(b.x)); el.setAttribute("y2", r(b.y)); }
   else if (shape === "rect") { el.setAttribute("x", r(Math.min(a.x, b.x))); el.setAttribute("y", r(Math.min(a.y, b.y))); el.setAttribute("width", r(Math.abs(b.x - a.x))); el.setAttribute("height", r(Math.abs(b.y - a.y))); }
+  else if (shape === "polygon") el.setAttribute("points", polygonPoints(a.x, a.y, Math.hypot(b.x - a.x, b.y - a.y), sides).map(([x, y]) => `${r(x)},${r(y)}`).join(" "));
   else { el.setAttribute("cx", r((a.x + b.x) / 2)); el.setAttribute("cy", r((a.y + b.y) / 2)); el.setAttribute("rx", r(Math.abs(b.x - a.x) / 2)); el.setAttribute("ry", r(Math.abs(b.y - a.y) / 2)); }
   applyDrawLook(el, shape === "line" && !look.stroke ? { ...look, stroke: "#1C1C1B" } : look, 1 / scene.mmPerUnit / Math.max(matScale(local), 1e-9));
   const vid = newVid();
   el.setAttribute("data-vid", vid); el.setAttribute("data-name", name);
-  return { vid, type: "shape", name, named: true, parent: null, children: [], depth: parent.depth + 1, el, start: 0, end: 0, hidden: false, locked: false, effHidden: false, effLocked: false, nodes: shape === "line" ? 2 : 4 };
+  return { vid, type: "shape", name, named: true, parent: null, children: [], depth: parent.depth + 1, el, start: 0, end: 0, hidden: false, locked: false, effHidden: false, effLocked: false, nodes: shape === "line" ? 2 : shape === "polygon" ? Math.max(3, Math.round(sides)) : 4 };
 }
 
 /** สร้างกลุ่มว่าง — ยังไม่ใส่เข้าฉาก */

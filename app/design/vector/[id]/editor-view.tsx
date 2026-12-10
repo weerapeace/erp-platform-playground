@@ -98,7 +98,7 @@ const BG_STYLE: Record<Bg, React.CSSProperties> = {
 };
 const parseBg = (v: unknown): Bg | null => (BG_LIST.some((b) => b.key === v) ? (v as Bg) : null);
 const parseWheel = (v: unknown): WheelMode | null => (v === "zoom" || v === "pan" ? v : null);
-const CANVAS_TOOLS: CanvasTool[] = ["select", "direct", "hand", "zoom", "measure", "rect", "ellipse", "line", "eyedropper", "text", "pen", "anchor", "scissors", "knife", "shapeBuilder"];
+const CANVAS_TOOLS: CanvasTool[] = ["select", "direct", "hand", "zoom", "measure", "rect", "ellipse", "line", "polygon", "eyedropper", "text", "pen", "anchor", "scissors", "knife", "shapeBuilder"];
 const isCanvasTool = (t: string): t is CanvasTool => (CANVAS_TOOLS as string[]).includes(t);
 const ZOOM_PRESETS = [25, 50, 100, 200, 400, 800];
 const H3 = "text-[11px] font-semibold uppercase tracking-wide text-[#8A8984]";
@@ -152,6 +152,7 @@ export function VectorEditorView({ id }: { id: string }) {
   // วาดเสร็จแล้วกลับไปเครื่องมือเลือก (V) แบบ Illustrator · ตั้ง "คงเครื่องมือไว้หลังวาด" ได้ · Shift+คลิก/ดับเบิลคลิกปุ่มเครื่องมือ = ล็อกเฉพาะครั้งนี้
   const [keepTool, setKeepTool] = useUserPref<boolean>("vector_editor_keep_tool", false, (r) => r === true);
   const [toolLock, setToolLock] = useState<string | null>(null);
+  const [snapOn, setSnapOn] = useUserPref<boolean>("vector_editor_snap", true, (r) => r !== false);
   // มือถือ
   const [mTab, setMTab] = useState<"layers" | "info" | "versions">("layers");
   const [sheetTall, setSheetTall] = useState(false);
@@ -632,13 +633,14 @@ export function VectorEditorView({ id }: { id: string }) {
         case "view.actual": canvasApi.current?.actual(); break;
         case "view.zoomIn": canvasApi.current?.zoomBy(1.25); break;
         case "view.zoomOut": canvasApi.current?.zoomBy(1 / 1.25); break;
+        case "view.snap": setSnapOn(!snapOn); toast.info(snapOn ? "ปิดดูดติด" : "เปิดดูดติด (Smart Guides)"); break;
         case "view.fitSelection": if (sc && sel.length) { const b = sc.boxOfMany(sel); if (!boxEmpty(b)) canvasApi.current?.fitBox(b); } break;
         case "help.shortcuts": setHelpOpen((o) => !o); break;
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [undo, redo, selectAll, setFlags, allWith, translate, togglePanel, canEdit]);
+  }, [undo, redo, selectAll, setFlags, allWith, translate, togglePanel, canEdit, snapOn, setSnapOn]);
 
   // ── ค่าที่คำนวณ ──
   const selBox = scene && selection.length ? scene.boxOfMany(selection) : null;
@@ -741,12 +743,12 @@ export function VectorEditorView({ id }: { id: string }) {
           onText={(text) => setTextEdit((t) => (t ? { ...t, spec: { ...t.spec, text } } : t))} onDone={() => { finishText(); afterDraw(); }} />
       )}
       {scene ? (
-        <VectorCanvas ref={canvasApi} scene={scene} rev={rev} selection={selection} hover={hover} tool={tool} isolate={isolate} wheelMode={wheelMode}
+        <VectorCanvas ref={canvasApi} scene={scene} rev={rev} selection={selection} hover={hover} tool={tool} isolate={isolate} wheelMode={wheelMode} snap={snapOn}
           darkBg={bg === "dark" || bg === "mid"} phone={phone} pageLabel={page?.name || `อาร์ตบอร์ด ${pageIdx + 1}`} markers={markers}
           onSelect={(vids, mode) => setSelection((s) => mode === "set" ? vids : mode === "add" ? [...new Set([...s, ...vids])] : vids.reduce((acc, v) => (acc.includes(v) ? acc.filter((x) => x !== v) : [...acc, v]), s))}
           onHover={setHover}
           onMoveCommit={canEdit ? (vids, dx, dy) => translate(vids, dx, dy) : undefined}
-          onDraw={canEdit ? (shape, a, b) => { edit.drawShape(shape, a, b); afterDraw(); } : undefined}
+          onDraw={canEdit ? (shape, a, b) => { edit.drawShape(shape, a, b, drawLook.sides ?? 6); afterDraw(); } : undefined} polySides={drawLook.sides ?? 6}
           onEyedrop={canEdit ? (i, o) => style.eyedrop(i, o) : undefined}
           pathEdit={pathEdit} nodeSel={nodeSel} onNodeSel={onNodeSel}
           onPathDrag={(vid, subs, what) => paths.commitDrag(vid, subs, what)}
@@ -804,6 +806,7 @@ export function VectorEditorView({ id }: { id: string }) {
                 <div className="my-1 border-t border-[#EEEDE9]" />
                 <div className={`px-3 py-1 ${H3}`}>หลังวาดเสร็จ</div>
                 <MenuRow checked={keepTool} onClick={() => setKeepTool(!keepTool)}>คงเครื่องมือไว้หลังวาด</MenuRow>
+                <MenuRow checked={snapOn} onClick={() => setSnapOn(!snapOn)} hint={shortcutLabel("view.snap")}>ดูดติด (Smart Guides)</MenuRow>
               </div>
             )}
           </Popover>

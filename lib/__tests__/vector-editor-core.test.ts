@@ -153,7 +153,7 @@ describe("vector editor registry", () => {
     expect(new Set(EDITOR_TOOLS.map((t) => t.id)).size).toBe(EDITOR_TOOLS.length);
   });
   it("เครื่องมือที่เปิดใช้ = ตัวที่ผ้าใบรู้จัก", () => {
-    expect(EDITOR_TOOLS.filter((t) => t.enabled && !t.href).map((t) => t.id).sort()).toEqual(["align", "anchor", "clone", "direct", "ellipse", "eyedropper", "group", "hand", "knife", "line", "measure", "notch", "pen", "punch", "rect", "rotate", "scale", "scissors", "select", "shapeBuilder", "stitch", "text", "trace", "zoom"]);
+    expect(EDITOR_TOOLS.filter((t) => t.enabled && !t.href).map((t) => t.id).sort()).toEqual(["align", "anchor", "clone", "direct", "ellipse", "eyedropper", "group", "hand", "knife", "line", "measure", "notch", "pen", "polygon", "punch", "rect", "rotate", "scale", "scissors", "select", "shapeBuilder", "stitch", "text", "trace", "zoom"]);
     // แปลงรูปเป็นแผงในตัวแก้ไขแล้ว (2026-12-10) — ไม่มีเครื่องมือที่พาออกจากหน้า
     expect(EDITOR_TOOLS.filter((t) => t.enabled && t.href).map((t) => t.id)).toEqual([]);
   });

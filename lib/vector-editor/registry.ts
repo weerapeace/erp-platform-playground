@@ -12,7 +12,7 @@ export type EditorSession = "2" | "3a" | "3b" | "4" | "5" | "6a" | "6b" | "7" | 
 /** เครื่องมือที่ผ้าใบรู้จักตอนนี้ (vector-canvas CanvasTool) — ตัวอื่นเพิ่มตอนเปิดใช้ */
 export type EditorToolId =
   | "select" | "direct" | "hand" | "zoom" | "measure"
-  | "rect" | "ellipse" | "line" | "rotate" | "scale" | "align" | "group" | "clone"
+  | "rect" | "ellipse" | "line" | "polygon" | "rotate" | "scale" | "align" | "group" | "clone"
   | "text" | "eyedropper"
   | "pen" | "anchor" | "scissors" | "knife"
   | "shapeBuilder" | "gradient"
@@ -42,6 +42,7 @@ export const EDITOR_TOOLS: EditorTool[] = [
   { id: "rect", label: "สี่เหลี่ยม", icon: "square", key: "M", session: "3a", enabled: true, group: "shape" },
   { id: "ellipse", label: "วงรี", icon: "circle", key: "L", session: "3a", enabled: true, group: "shape" },
   { id: "line", label: "เส้นตรง", icon: "line", key: "\\", session: "3a", enabled: true, group: "shape" },
+  { id: "polygon", label: "รูปหลายเหลี่ยม", icon: "hexagon", session: "3a", enabled: true, group: "shape", hint: "ลากจากจุดกลาง · จำนวนเหลี่ยมตั้งที่หมวดลักษณะ (ตอนไม่ได้เลือกชิ้น)" },
   { id: "pen", label: "ปากกา", icon: "vector-bezier", key: "P", session: "6a", enabled: true, group: "pen" },
   { id: "anchor", label: "แก้จุดโหนด (เพิ่ม/ลบ/แปลงจุด)", icon: "anchor-add", key: "+", session: "6a", enabled: true, group: "pen" },
   { id: "scissors", label: "กรรไกร (ตัดเส้นที่จุด)", icon: "scissors", key: "C", session: "6a", enabled: true, group: "pen" },
