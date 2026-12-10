@@ -65,6 +65,8 @@ export type KanbanTheme = { view: KanbanView; groupBy: KanbanGroupBy; cover: boo
   wipCalPinned?: boolean; wipCalCollapsed?: boolean;
   /** กระดาน WIP: โชว์ช่องตัวเลข 4 ช่อง + แถวการ์ดสรุป (ไม่ตั้ง = ซ่อน · เจ้าของสั่ง 2026-12-06) */
   wipTilesShown?: boolean;
+  /** กล่อง "แคมเปญที่กำลังทำ" หน้าภาพรวม พับอยู่ (PC = แถบแนวตั้งแคบ · จอแคบ = เหลือหัว · เจ้าของเลือก 2026-12-10) */
+  campaignsFolded?: boolean;
   /** การ์ดในช่องงานอื่นๆ: แบบ · ขนาด · ข้อมูลที่โชว์ (ไม่ตั้ง = แบบ B · lib/wip-board otherCardOf) */
   wipOtherCard?: OtherCardCfg };
 export type CardAlign = "left" | "center" | "right";

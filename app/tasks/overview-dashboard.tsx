@@ -33,6 +33,7 @@ import { subStatusDot, subStatusLabel } from "./subtask-status";
 import { SUBTASKS_RETIRED } from "@/lib/creative-tasks";
 import { otherTypesOf } from "@/lib/wip-board";
 import { WipCalendar } from "./wip-calendar";
+import { MyPatternTicketsBox, useMyPatternTickets } from "./my-pattern-tickets";
 import { todayBangkok } from "@/lib/date";
 import dynamic from "next/dynamic";
 // ป๊อปเพิ่มงานอื่นๆ (บอร์ด WIP) — โหลดเมื่อกด ＋
@@ -126,6 +127,10 @@ export function OverviewDashboard({
   const [personFilter, setPersonFilter] = useState("");  // คน (ผู้รับผิดชอบ) — "" = ทุกคน (ตัวกรองบนกระดาน WIP)
   const [wipTile, setWipTile] = useState<WipTile | null>(null);   // ช่องตัวเลขบนกระดาน WIP ที่กดอยู่ (กรองบอร์ด)
   const isWip = theme.kanban.view === "wip";
+  // 🧵 ตั๋วช่าง Pattern ของฉัน (กล่องใต้กระดาน WIP) — โหลดเฉพาะตอนอยู่ WIP
+  // TODO(ต้องดูวันนี้): patternTickets.overdue = ตั๋วของฉันที่เลยกำหนด → บวกเข้าชิป "เลยกำหนด" ของแถบ "ต้องดูวันนี้"
+  //   (แถบนั้นอยู่ในงานของ wt-tasklate ยังไม่ขึ้นสาขา feat/host-portable — ต่อสายเมื่องานนั้นลง)
+  const patternTickets = useMyPatternTickets(isWip);
   const setKanbanView = (v: KanbanView) => onThemeChange({ ...theme, kanban: { ...theme.kanban, view: v } });
   // 🔍 Ctrl + ลูกกลิ้ง บนบอร์ด (เจ้าของขอ 2026-11-20 · ของกลาง useCtrlWheel)
   //   WIP = จำนวนการ์ดต่อแถวในช่องใหญ่ (1–6 · ค่าเดียวกับ ⚙️ คอลัมน์) · การ์ด = ขนาดการ์ด เล็ก/กลาง/ใหญ่ · จำต่อคนในธีมเดิม
@@ -281,6 +286,8 @@ export function OverviewDashboard({
     .filter((c) => c.status === "active" || c.status === "planning")
     .sort((a, b) => (openByCampaign[b.id] ?? 0) - (openByCampaign[a.id] ?? 0))
     .slice(0, 6), [campaigns, openByCampaign]);
+  const campFolded = theme.kanban.campaignsFolded === true;   // กล่องแคมเปญพับอยู่ (จำต่อคน)
+  const setCampFolded = (v: boolean) => onThemeChange({ ...theme, kanban: { ...theme.kanban, campaignsFolded: v } });
 
   const heroLine = mineCount > 0
     ? `${t("คุณมีงานในมือ", "You have")} ${mineCount} ${t("งาน", "tasks on your plate")}${counts.overdue ? ` · ${t("เกินกำหนด", "overdue")} ${counts.overdue}` : ""}`
@@ -680,15 +687,36 @@ export function OverviewDashboard({
               />
             </div>
           )}
+          {/* 🧵 งานช่าง Pattern ของฉัน (แบบ A · 2026-12-10) — ใต้กระดาน WIP · ว่าง = ซ่อน · กด = ลิ้นชักตั๋วทับหน้า */}
+          {isWip && <MyPatternTicketsBox data={patternTickets} accent={theme.accent} />}
           </>)}
         </section>
 
         {/* คอลัมน์ 3 — แคมเปญที่กำลังทำ (แคบขวา, รายการแนวตั้ง) */}
-        {theme.show.campaigns && (
+        {/* พับได้ (ข้อ 1 · 2026-12-10 · จำต่อคนในธีม kanban.campaignsFolded): PC = แถบแนวตั้งแคบ "แคมเปญ · N" กดกาง · มือถือ/จอแคบ = แตะหัวเปิด-ปิด */}
+        {theme.show.campaigns && campFolded && (
+          <button type="button" onClick={() => setCampFolded(false)} aria-expanded={false}
+            title={t("กางแคมเปญที่กำลังทำ", "Expand active campaigns")}
+            className="flex items-center gap-2 bg-white rounded-xl border border-slate-200 shadow-sm px-4 py-3 text-left hover:border-violet-300 hover:bg-violet-50/40 transition-colors lg:w-10 lg:shrink-0 lg:flex-col lg:justify-start lg:px-0 lg:py-3">
+            <Icon value="i:ad" className="text-slate-500" />
+            <span className="flex-1 text-sm font-semibold text-slate-700 lg:flex-none lg:[writing-mode:vertical-rl]">{t("แคมเปญ", "Campaigns")} · {activeCampaigns.length}</span>
+            <Icon value="i:chevron-down" className="text-slate-400 lg:hidden" />
+            <Icon value="i:chevron-left" className="hidden text-slate-400 lg:inline-block" />
+          </button>
+        )}
+        {theme.show.campaigns && !campFolded && (
           <section className="bg-white rounded-xl border border-slate-200 shadow-sm flex flex-col lg:w-72 lg:shrink-0">
             <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-slate-100">
-              <p className="text-sm font-semibold text-slate-700"><Icon value="i:ad" className="mr-1" />{t("แคมเปญที่กำลังทำ", "Active campaigns")}</p>
-              <Link href="/tasks/campaigns" style={{ color: theme.accent }} className="text-xs font-medium hover:underline">{t("ดูทั้งหมด", "See all")} →</Link>
+              <button type="button" onClick={() => setCampFolded(true)} aria-expanded title={t("พับเก็บ", "Collapse")}
+                className="flex min-w-0 flex-1 items-center gap-1 text-left text-sm font-semibold text-slate-700">
+                <Icon value="i:ad" className="mr-0.5" /><span className="truncate">{t("แคมเปญที่กำลังทำ", "Active campaigns")}</span>
+                <Icon value="i:chevron-up" className="ml-auto text-slate-400 lg:hidden" />
+              </button>
+              <Link href="/tasks/campaigns" style={{ color: theme.accent }} className="shrink-0 text-xs font-medium hover:underline">{t("ดูทั้งหมด", "See all")} →</Link>
+              <button type="button" onClick={() => setCampFolded(true)} aria-label={t("พับเป็นแถบแคบ", "Collapse to a strip")} title={t("พับเป็นแถบแคบ", "Collapse to a strip")}
+                className="hidden h-7 w-7 shrink-0 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-600 lg:inline-flex">
+                <Icon value="i:chevron-right" />
+              </button>
             </div>
             <div className="p-2">
               {activeCampaigns.length === 0 ? (

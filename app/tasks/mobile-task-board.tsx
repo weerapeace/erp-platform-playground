@@ -21,6 +21,8 @@ import type { CreativeTask } from "./data";
 import { isOtherTask, otherTypesOf } from "@/lib/wip-board";
 import { TaskTypeIcon } from "./task-type-icon";
 import { WipDayStrip } from "./wip-calendar";
+import { ErrorState, LoadingState } from "@/components/state-views";
+import { PATTERN_TICKETS_HREF, PatternTicketDrawerHost, PatternTicketList, useMyPatternTickets } from "./my-pattern-tickets";
 
 export type MobileTab = "all" | "mine";
 type Group = "due" | "status";
@@ -44,6 +46,13 @@ export function MobileTaskBoard({ tasks, myTasks, statuses, reviewCount, tab, on
   const [group, setGroup] = useState<Group>("due");
   const [sheetFor, setSheetFor] = useState<CreativeTask | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);   // การ์ดที่ปัดเปิดปุ่มค้างอยู่ (เปิดได้ทีละใบ)
+  // 🧵 ตั๋วช่าง Pattern ของฉัน → ชิป "Pattern · N" (กด = รายการตั๋ว · แตะตั๋ว = ลิ้นชักตั๋วทับหน้า · อ่านอย่างเดียว)
+  const pt = useMyPatternTickets(true);
+  const [patternOpen, setPatternOpen] = useState<string | null>(null);
+  const patternShown = useMemo(() => {
+    const s = q.trim().toLowerCase();
+    return s ? pt.rows.filter((r) => [r.ticket_no, r.title, r.title_en, r.sku_code].some((v) => (v ?? "").toLowerCase().includes(s))) : pt.rows;
+  }, [pt.rows, q]);
   const today = todayBangkok();
   // สถานะปิดงาน อ่านจากรายการสถานะที่ส่งมา (ไม่พึ่งค่าที่โหลดไว้ที่อื่น)
   const terminal = useMemo(() => new Set(statuses.filter((s) => s.is_terminal).map((s) => s.key)), [statuses]);
@@ -87,6 +96,8 @@ export function MobileTaskBoard({ tasks, myTasks, statuses, reviewCount, tab, on
       <div className="flex gap-1.5 overflow-x-auto border-b border-slate-200 bg-white px-4 py-2 [scrollbar-width:none]">
         <Chip on={status === "__open"} onClick={() => setStatus("__open")} label={t("ยังไม่เสร็จ", "Open")} n={counts.open} />
         {(otherN > 0 || status === "__other") && <Chip on={status === "__other"} onClick={() => setStatus("__other")} label={t("งานอื่นๆ", "Other")} n={otherN} />}
+        {/* 🧵 ตั๋วช่าง Pattern ของฉัน (ช่างที่ถูกมอบหมาย + รอฉันตรวจ) · ไม่มี = ไม่โชว์ชิป */}
+        {(pt.rows.length > 0 || status === "__pattern") && <Chip on={status === "__pattern"} onClick={() => setStatus("__pattern")} label="Pattern" n={pt.rows.length} />}
         {ordered.filter((s) => counts.m.get(s.key) || status === s.key).map((s) => (
           <Chip key={s.key} on={status === s.key} onClick={() => setStatus(s.key)} label={t(s.label, s.label_en || s.label)} n={counts.m.get(s.key) ?? 0} color={s.color} />
         ))}
@@ -97,6 +108,18 @@ export function MobileTaskBoard({ tasks, myTasks, statuses, reviewCount, tab, on
       </div>
       {/* รายการ */}
       <div className="flex-1 px-3 py-2">
+        {status === "__pattern" ? (
+          <section>
+            <div className="mb-1.5 flex items-center justify-between px-1">
+              <p className="text-[11.5px] font-semibold text-slate-600">{t("งานช่าง Pattern ของฉัน", "My pattern tickets")} <span className="font-normal text-slate-400">{patternShown.length}</span></p>
+              <a href={PATTERN_TICKETS_HREF} className="text-[11.5px] font-medium text-violet-600">{t("ดูทั้งหมด", "See all")} →</a>
+            </div>
+            {pt.loading ? <LoadingState rows={3} />
+              : pt.error ? <ErrorState title={pt.error} onRetry={() => void pt.reload()} />
+              : patternShown.length === 0 ? <div className="py-16 text-center text-sm text-slate-400">{q ? t("ไม่พบตั๋วที่ค้นหา ลองเปลี่ยนคำค้น", "No tickets match your search") : t("ไม่มีงานช่าง Pattern ค้างอยู่", "No open pattern tickets")}</div>
+              : <PatternTicketList data={{ ...pt, rows: patternShown }} onOpen={setPatternOpen} dense />}
+          </section>
+        ) : <>
         {groups.length === 0 && (
           <div className="py-16 text-center text-sm text-slate-400">
             {q ? t("ไม่พบงานที่ค้นหา ลองเปลี่ยนคำค้น", "No tasks match your search") : t("ไม่มีงานในหมวดนี้", "No tasks here")}
@@ -113,7 +136,9 @@ export function MobileTaskBoard({ tasks, myTasks, statuses, reviewCount, tab, on
             </div>
           </section>
         ))}
+        </>}
       </div>
+      <PatternTicketDrawerHost id={patternOpen} data={pt} onClose={() => setPatternOpen(null)} />
 
       {/* ปุ่ม ＋ ลอย */}
       <button type="button" onClick={onCreate} aria-label={t("สร้างงาน", "New task")}

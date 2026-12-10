@@ -6,6 +6,8 @@
  *      open_counts = { <type_key>: จำนวนตั๋วที่ยังไม่ปิด } — ป้าย "ค้าง X" บนแผ่นประเภทงาน (นับทุกตั๋ว ไม่ขึ้นกับ view/q)
  * PATCH /api/pattern-tickets/types = เปลี่ยนไอคอนประเภทงาน (ดู types/route.ts)
  *      open (ค่าเริ่ม) = ยังไม่ปิด · done = เสร็จ/ยกเลิก (ล่าสุด 300) · all = ทั้งหมด
+ *      mine = ตั๋วที่ยังไม่ปิดของ "คนที่เรียก" เท่านั้น → { data, types, me } (กล่อง "งานช่าง Pattern ของฉัน" หน้า /tasks · อ่านอย่างเดียว)
+ *             = ตั๋วที่ตัวเองเป็นช่างที่ถูกมอบหมาย (assignee_id) + ตั๋ว "รออนุมัติ" ที่ตัวเองเป็นผู้สั่ง (requester_id) · ตั๋วไม่มีช่าง = ไม่ขึ้น
  * POST { type_key, title, title_en?, sku_code?, parent_sku_id?, description_th? (ไม่ใส่ก็ได้), description_en?, priority?, due_date?, assignee_id?, assignee_name?, links?, design_sheet_ids? }
  *      → สร้างตั๋ว (pattern.create) · เลขตั๋วจาก erp_next_number('pattern_ticket') · เช็กลิสต์ตั้งต้นตามประเภทงาน
  * กติกาสถานะดู lib/pattern-tickets.ts
@@ -29,6 +31,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const view = sp.get("view") ?? "open";
   const type = sp.get("type");
   const q = (sp.get("q") ?? "").trim();
+
+  if (view === "mine") return listMine(request, admin);
 
   let query = admin.from(PATTERN_TABLE).select(LIST_COLS);
   if (view === "open") query = query.in("status", ["new", "doing", "review", "fix"]).order("due_date", { ascending: true, nullsFirst: false }).order("created_at", { ascending: true }).limit(500);
@@ -57,6 +61,22 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     me: { id: actor.userId, name: actor.name, role_label: actor.roleLabel, can_work: actor.canWork, can_manage: actor.canManage, can_create: actor.canCreate },
     error: null,
   });
+}
+
+/** ตั๋วของฉัน (หน้า /tasks) — ช่างที่ถูกมอบหมาย + รออนุมัติที่ฉันเป็นผู้สั่ง · ไม่มีตัวตน = รายการว่าง */
+async function listMine(request: NextRequest, admin: ReturnType<typeof supabaseAdmin>): Promise<NextResponse> {
+  const actor = await loadActor(request, admin);
+  const me = { id: actor.userId, name: actor.name, role_label: actor.roleLabel, can_work: actor.canWork, can_manage: actor.canManage, can_create: actor.canCreate };
+  const uid = (actor.userId ?? "").replace(/[^0-9a-f-]/gi, "");   // uuid ล้วน (กันตัวอักษรพิเศษใน .or)
+  if (!uid) return NextResponse.json({ data: [], types: [], me, error: null });
+  const [list, types] = await Promise.all([
+    admin.from(PATTERN_TABLE).select(LIST_COLS).in("status", OPEN_STATUSES)
+      .or(`assignee_id.eq.${uid},and(status.eq.review,requester_id.eq.${uid})`)
+      .order("due_date", { ascending: true, nullsFirst: false }).order("created_at", { ascending: true }).limit(200),
+    admin.from(PATTERN_TYPES_TABLE).select("*").order("sort_order"),
+  ]);
+  if (list.error) return NextResponse.json({ data: [], types: [], me, error: "โหลดตั๋วงานไม่สำเร็จ กรุณาลองใหม่" }, { status: 500 });
+  return NextResponse.json({ data: list.data ?? [], types: types.data ?? [], me, error: null });
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
