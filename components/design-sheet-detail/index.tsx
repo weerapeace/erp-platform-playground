@@ -23,6 +23,7 @@ import { createDesignMaterial } from "@/lib/material-quick-create";
 import { formatDate, todayBangkok, addDaysYmd } from "@/lib/date";
 import { RECENT_KEYS, loadRecent, pushRecent } from "@/lib/recent-picks";
 import { ImageManager, ImageThumbnail } from "@/components/image-manager";
+import type { SeedItem } from "@/lib/record-tasks";
 import { ChecklistSeedPicker, RecordChecklist, RecordTasksButton } from "@/components/record-tasks";
 import { SplitPanes, type SplitSize } from "@/components/split-panes";
 import { DateCards } from "@/components/date-cards";
@@ -1010,7 +1011,7 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
   // ---- รูปก่อนบันทึก (ตอนสร้างใหม่): พักไว้ในเครื่อง → อัปโหลดอัตโนมัติตอนกดบันทึก ----
   const [pendImgs, setPendImgs] = useState<Array<{ file: File; url: string }>>([]);
   // ⏳ รออะไรอยู่ ที่จะใส่ให้ "ตอนสร้าง" (ยังไม่มีเลขใบ) — null = ยังไม่แตะ ใช้ค่าตั้งต้น "ใบใหม่" (เจ้าของขอ 2026-11-12: ปรับได้ตอนสร้าง)
-  const [seedChecklist, setSeedChecklist] = useState<string[] | null>(null);
+  const [seedChecklist, setSeedChecklist] = useState<SeedItem[] | null>(null);
   const [pendDragging, setPendDragging] = useState(false);
   const pendFileRef = useRef<HTMLInputElement>(null);
 

@@ -1,6 +1,7 @@
 /**
  * Record Tasks — แก้/ลบ รายการเช็คลิสต์
- * PATCH  /api/record-tasks/[id]  body { status?, title?, assigned_to?, links?, actor? }   status: 'open' | 'done'
+ * PATCH  /api/record-tasks/[id]  body { status?, title?, assigned_to?, links?, description?, due?, actor? }   status: 'open' | 'done'
+ *        description = รายละเอียดต่อข้อ (null/"" = ลบ) · due = วันที่ต้องเสร็จ YYYY-MM-DD (null = ลบ) — 2026-12-10
  *        links = ลิงก์ทั้งชุดของข้อนี้ [{ url, label? }] (แทนชุดเดิม · [] = ลบหมด) → metadata.links (ค่าอื่นใน metadata คงไว้)
  *        สิทธิ์ products.edit · หรือ "ผู้รับผิดชอบติ๊กข้อของตัวเอง" (เปลี่ยนแค่ status) ได้แม้ไม่มีสิทธิ์แก้
  *        เปลี่ยนผู้รับผิดชอบ → กระดิ่งเด้งบอกคนใหม่
@@ -12,7 +13,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { apiCan, guardApi } from "@/lib/api-auth";
 import { writeAudit, auditChangeMeta } from "@/lib/audit";
 import { isUuid, notifyAssignee, toRecordTask, userNames } from "@/lib/record-tasks-server";
-import { normalizeTaskLinks } from "@/lib/record-tasks";
+import { cleanDueDay, dueDayToDb, MAX_TASK_DESC, normalizeTaskLinks } from "@/lib/record-tasks";
 import type { RecordTask } from "@/app/api/record-tasks/route";
 
 export const dynamic = "force-dynamic";
@@ -23,15 +24,15 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
   if (!user) return NextResponse.json({ error: "ต้อง login" }, { status: 401 });
   const { id } = await params;
 
-  let body: { status?: string; title?: string; actor?: string; assigned_to?: string | null; links?: unknown };
+  let body: { status?: string; title?: string; actor?: string; assigned_to?: string | null; links?: unknown; description?: string | null; due?: string | null };
   try { body = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
   const actor = body.actor ?? user.email ?? "system";
 
   const admin = supabaseAdmin();
-  const { data: before } = await admin.from("erp_record_tasks").select("id, module_key, record_id, title, status, assigned_to, metadata, resolved_at, resolved_by").eq("id", id).maybeSingle();
+  const { data: before } = await admin.from("erp_record_tasks").select("id, module_key, record_id, title, status, assigned_to, metadata, resolved_at, resolved_by, description, due_at").eq("id", id).maybeSingle();
   if (!before) return NextResponse.json({ error: "ไม่พบรายการนี้ (อาจถูกลบไปแล้ว)" }, { status: 404 });
   const b = before as { module_key: string; record_id: string; title: string; status: string; assigned_to: string | null; metadata: Record<string, unknown> | null };
-  const onlyStatus = body.title === undefined && body.assigned_to === undefined && body.links === undefined;
+  const onlyStatus = body.title === undefined && body.assigned_to === undefined && body.links === undefined && body.description === undefined && body.due === undefined;
   if (!(await apiCan(request, "products.edit")) && !(onlyStatus && b.assigned_to === user.id)) {
     return NextResponse.json({ error: "ต้องเข้าสู่ระบบและมีสิทธิ์ใช้งาน (products.edit)" }, { status: 401 });
   }
@@ -48,6 +49,12 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     patch.status = st;
     patch.resolved_at = st === "resolved" ? new Date().toISOString() : null;
     patch.resolved_by = st === "resolved" ? actor : null;
+  }
+  if (body.description !== undefined) patch.description = typeof body.description === "string" ? body.description.trim().slice(0, MAX_TASK_DESC) || null : null;
+  if (body.due !== undefined) {
+    const day = body.due === null || body.due === "" ? null : cleanDueDay(body.due);
+    if (body.due && !day) return NextResponse.json({ error: "วันที่ไม่ถูกต้อง" }, { status: 400 });
+    patch.due_at = dueDayToDb(day);
   }
   if (body.links !== undefined) {
     if (!Array.isArray(body.links)) return NextResponse.json({ error: "ลิงก์ไม่ถูกต้อง" }, { status: 400 });

@@ -8,7 +8,7 @@
  * doc: docs/record-tasks.md
  */
 import type { supabaseAdmin } from "@/lib/supabase-admin";
-import { isAutoNewPreset, linksOf, summarizeTasks, type ChecklistSummary } from "@/lib/record-tasks";
+import { dueDayToDb, isAutoNewPreset, linksOf, normalizeSeedItems, summarizeTasks, type ChecklistSummary, type SeedItem } from "@/lib/record-tasks";
 import type { RecordTask } from "@/app/api/record-tasks/route";
 import { DESIGN_WAITING } from "@/lib/design-sheet-waiting";
 import { TEAM_PLAN_CHECK } from "@/lib/team-plan";
@@ -43,10 +43,10 @@ export async function loadChecklistSummaries(admin: Admin, moduleKey: string, re
   const out = new Map<string, ChecklistSummary>();
   const ids = [...new Set(recordIds)].filter(Boolean);
   if (!ids.length) return out;
-  type Row = { id: string; record_id: string; title: string; status: string; assigned_to: string | null; metadata: unknown };
+  type Row = { id: string; record_id: string; title: string; status: string; assigned_to: string | null; metadata: unknown; description: string | null; due_at: string | null };
   const by = new Map<string, Row[]>();
   for (let i = 0; i < ids.length; i += 150) {   // .in() ยาวเกินจะชนเพดานความยาว URL
-    const { data, error } = await admin.from("erp_record_tasks").select("id, record_id, title, status, assigned_to, metadata")
+    const { data, error } = await admin.from("erp_record_tasks").select("id, record_id, title, status, assigned_to, metadata, description, due_at")
       .eq("module_key", moduleKey).in("record_id", ids.slice(i, i + 150))
       .order("created_at", { ascending: true }).limit(5000);
     if (error) throw new Error(error.message);
@@ -112,28 +112,34 @@ export async function seedChecklistOnCreate(admin: Admin, moduleKey: string, rec
   const t = TARGETS[moduleKey];
   if (!t || !isUuid(recordId)) return [];
   try {
-    let titles: string[];
+    let seeds: SeedItem[];
     if (Array.isArray(explicit)) {
-      titles = [...new Set(explicit.map((s) => String(s ?? "").trim().slice(0, 300)).filter(Boolean))].slice(0, 10);
+      // แบบใหม่ (2026-12-10) ส่งเป็นก้อน { title, assigned_to, links, description, due } · แบบเก่า = ข้อความล้วน
+      seeds = normalizeSeedItems(explicit).map((s) => ({ ...s, assigned_to: isUuid(s.assigned_to) ? s.assigned_to : null }));
     } else {
       if (!t.presetType) return [];
       const { data } = await admin.from("erp_lookups").select("name, metadata").eq("lookup_type", t.presetType).eq("is_active", true)
         .order("sort_order", { ascending: true }).order("name", { ascending: true }).limit(50);
-      titles = [...new Set(((data ?? []) as { name: string | null; metadata: unknown }[])
-        .filter((r) => isAutoNewPreset(r.metadata)).map((r) => (r.name ?? "").trim().slice(0, 300)).filter(Boolean))].slice(0, 10);
+      seeds = [...new Set(((data ?? []) as { name: string | null; metadata: unknown }[])
+        .filter((r) => isAutoNewPreset(r.metadata)).map((r) => (r.name ?? "").trim().slice(0, 300)).filter(Boolean))].slice(0, 10).map((title) => ({ title }));
     }
-    if (!titles.length) return [];
+    if (!seeds.length) return [];
     const base = Date.now();
-    const { data: rows, error } = await admin.from("erp_record_tasks").insert(titles.map((title, i) => ({
-      module_key: moduleKey, record_id: recordId, record_type: t.entity, title, status: "open", created_by: actor.name,
+    const { data: rows, error } = await admin.from("erp_record_tasks").insert(seeds.map((s, i) => ({
+      module_key: moduleKey, record_id: recordId, record_type: t.entity, title: s.title, status: "open", created_by: actor.name,
       created_at: new Date(base + i).toISOString(),
-    }))).select("id, title");
+      assigned_to: s.assigned_to ?? null, description: s.description ?? null, due_at: dueDayToDb(s.due ?? null),
+      ...(s.links?.length ? { metadata: { links: s.links } } : {}),
+    }))).select("id, title, assigned_to, description, due_at");
     if (error) return [];
-    for (const r of (rows ?? []) as { id: string; title: string }[]) {
+    for (const r of (rows ?? []) as { id: string; title: string; assigned_to: string | null; description: string | null; due_at: string | null }[]) {
       await writeAudit(admin, { action: "create", entityType: "record_task", entityId: r.id, actorId: actor.id, actorName: actor.name,
-        metadata: { module_key: moduleKey, record_id: recordId, title: r.title, via: Array.isArray(explicit) ? "picked_on_create" : "auto_new" } });
+        metadata: { module_key: moduleKey, record_id: recordId, title: r.title, via: Array.isArray(explicit) ? "picked_on_create" : "auto_new",
+          ...(r.assigned_to ? { assigned_to: r.assigned_to } : {}), ...(r.description ? { description: r.description } : {}), ...(r.due_at ? { due_at: r.due_at } : {}) } });
+      // มอบหมายตั้งแต่ตอนสร้าง → กระดิ่งเด้งบอกคนนั้น (ไม่เด้งถ้ามอบให้ตัวเอง)
+      if (r.assigned_to) await notifyAssignee(admin, { module_key: moduleKey, record_id: recordId, title: r.title, assigned_to: r.assigned_to }, actor);
     }
-    return titles;
+    return seeds.map((s) => s.title);
   } catch { return []; }
 }
 

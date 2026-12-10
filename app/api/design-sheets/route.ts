@@ -203,7 +203,7 @@ type CreateBody = {
   parent_sku_codes?: string[];            // ใหม่ — หลายรหัส
   parent_sku_drafts?: string[];           // ข้อ 6: ร่าง Parent (ชื่อ ยังไม่มีรหัสจริง)
   line_inbox_id?: string | null;          // เปิดจากร่างในกล่องงานจากไลน์
-  checklist?: string[];                   // ⏳ รออะไรอยู่ ที่เลือกในฟอร์มสร้าง (ไม่ส่ง = ค่าตั้งต้น "ใบใหม่")
+  checklist?: unknown[];                  // ⏳ (ข้อความล้วน หรือ { title, assigned_to, links, description, due } · lib/record-tasks SeedItem) รออะไรอยู่ ที่เลือกในฟอร์มสร้าง (ไม่ส่ง = ค่าตั้งต้น "ใบใหม่")
   idea_id?: string | null;                // เริ่มทำงานจริงจากหน้าไอเดีย
 };
 

@@ -11,8 +11,40 @@ export const MAX_TASK_LINKS = 10;
 const MAX_LINK_LABEL = 60;
 
 /** open[i] = ข้อความข้อที่ค้าง · who[i] = ชื่อผู้รับผิดชอบ (null = ยังไม่มีคนรับ) · ids[i] = id ข้อ (ติ๊กบนการ์ดได้ตรง) · aids[i] = user id ผู้รับผิดชอบ
- *  links[i] = ลิงก์ของข้อนั้น (มีเฉพาะเมื่อมีข้อค้างที่ใส่ลิงก์ไว้) */
-export type ChecklistSummary = { open: string[]; who?: (string | null)[]; ids?: string[]; aids?: (string | null)[]; links?: TaskLink[][]; done: number };
+ *  links[i] = ลิงก์ของข้อนั้น (มีเฉพาะเมื่อมีข้อค้างที่ใส่ลิงก์ไว้) · desc[i] = รายละเอียด · due[i] = วันที่ต้องเสร็จ YYYY-MM-DD (มีเฉพาะเมื่อมีข้อที่ใส่ไว้ · 2026-12-10) */
+export type ChecklistSummary = { open: string[]; who?: (string | null)[]; ids?: string[]; aids?: (string | null)[]; links?: TaskLink[][]; desc?: (string | null)[]; due?: (string | null)[]; done: number };
+
+/** รายละเอียดต่อข้อ (erp_record_tasks.description) ยาวสุด */
+export const MAX_TASK_DESC = 2000;
+/** วันที่ต้องเสร็จของข้อ: เก็บใน due_at (timestamptz) เป็นเที่ยงวันเวลาไทย (05:00Z) → ตัด 10 ตัวแรกได้วันเดียวกันเสมอ */
+export function cleanDueDay(v: unknown): string | null {
+  const s = typeof v === "string" ? v.trim().slice(0, 10) : "";
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
+}
+export const dueDayToDb = (day: string | null) => (day ? `${day}T05:00:00.000Z` : null);
+export const dueDayOf = (iso: string | null | undefined) => cleanDueDay(iso ?? "");
+
+/** ข้อที่เลือกไว้ "ตอนสร้าง" (ChecklistSeedPicker) — ใส่คนรับผิดชอบ/ลิงก์/รายละเอียด/วันที่ได้ตั้งแต่ก่อนมีเลขเรคคอร์ด
+ *  รับได้ทั้งแบบเก่า (ข้อความล้วน) และแบบใหม่ (ก้อน) */
+export type SeedItem = { title: string; assigned_to?: string | null; assigned_name?: string | null; links?: TaskLink[]; description?: string | null; due?: string | null };
+export const SEED_MAX_ITEMS = 10;
+export function normalizeSeedItems(raw: unknown): SeedItem[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SeedItem[] = [];
+  for (const x of raw) {
+    const r = (typeof x === "string" ? { title: x } : x) as Record<string, unknown> | null;
+    const title = typeof r?.title === "string" ? r.title.trim().slice(0, 300) : "";
+    if (!title || out.some((o) => o.title === title)) continue;
+    const desc = typeof r?.description === "string" ? r.description.trim().slice(0, MAX_TASK_DESC) : "";
+    const who = typeof r?.assigned_to === "string" && r.assigned_to.trim() ? r.assigned_to.trim() : null;
+    out.push({
+      title, assigned_to: who, assigned_name: who && typeof r?.assigned_name === "string" ? r.assigned_name : null,
+      links: normalizeTaskLinks(r?.links), description: desc || null, due: cleanDueDay(r?.due),
+    });
+    if (out.length >= SEED_MAX_ITEMS) break;
+  }
+  return out;
+}
 
 /** สวิตช์ในค่าที่ใช้บ่อย (erp_lookups.metadata.auto_new) = "ใส่ข้อนี้ให้เองทุกครั้งที่สร้างเรคคอร์ดใหม่" — ฝั่งสร้างเรียก seedChecklistOnCreate */
 export const PRESET_AUTO_NEW = "auto_new";
@@ -58,13 +90,15 @@ export function linkHost(url: string): string {
 /** ชื่อที่โชว์ของลิงก์ = ชื่อกำกับ หรือชื่อเว็บ */
 export const linkLabel = (l: TaskLink) => l.label?.trim() || linkHost(l.url);
 
-export function summarizeTasks(items: { id?: string; title: string; status: string; assigned_to?: string | null; assigned_name?: string | null; links?: TaskLink[] }[]): ChecklistSummary {
+export function summarizeTasks(items: { id?: string; title: string; status: string; assigned_to?: string | null; assigned_name?: string | null; links?: TaskLink[]; description?: string | null; due_at?: string | null }[]): ChecklistSummary {
   const open = items.filter((t) => !isTaskDone(t.status));
   return {
     open: open.map((t) => t.title),
     who: open.map((t) => t.assigned_name ?? null),
     ...(open.every((t) => t.id) ? { ids: open.map((t) => t.id!), aids: open.map((t) => t.assigned_to ?? null) } : {}),
     ...(open.some((t) => t.links?.length) ? { links: open.map((t) => t.links ?? []) } : {}),
+    ...(open.some((t) => t.description?.trim()) ? { desc: open.map((t) => t.description?.trim() || null) } : {}),
+    ...(open.some((t) => dueDayOf(t.due_at)) ? { due: open.map((t) => dueDayOf(t.due_at)) } : {}),
     done: items.filter((t) => isTaskDone(t.status)).length,
   };
 }

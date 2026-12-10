@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useToast } from "@/components/toast";
 import { useAuth } from "@/components/auth";
 import { apiFetch } from "@/lib/api";
-import { isTaskDone, type TaskLink } from "@/lib/record-tasks";
+import { dueDayToDb, isTaskDone, type TaskLink } from "@/lib/record-tasks";
 import type { RecordTask } from "@/app/api/record-tasks/route";
 
 export function useRecordTasks({ moduleKey, recordId = null, recordType = null, enabled = true, onChange }: {
@@ -99,13 +99,22 @@ export function useRecordTasks({ moduleKey, recordId = null, recordType = null, 
     } catch (e) { update((p) => p.map((x) => (x.id === it.id ? it : x))); toast.error(e instanceof Error ? e.message : "บันทึกลิงก์ไม่สำเร็จ"); return false; }
   };
 
+  /** รายละเอียด / วันที่ต้องเสร็จ ของข้อ (ส่งเฉพาะที่เปลี่ยน · null = ลบ) — 2026-12-10 */
+  const setDetail = async (it: RecordTask, p: { description?: string | null; due?: string | null }) => {
+    update((list) => list.map((x) => (x.id === it.id ? { ...x, ...(p.description !== undefined ? { description: p.description } : {}), ...(p.due !== undefined ? { due_at: dueDayToDb(p.due) } : {}) } : x)));
+    try {
+      const r = await apiFetch(`/api/record-tasks/${it.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...p, actor: user?.name }) });
+      if (!r.ok) throw new Error();
+    } catch { update((list) => list.map((x) => (x.id === it.id ? it : x))); toast.error("บันทึกไม่สำเร็จ"); }
+  };
+
   const remove = async (it: RecordTask) => {
     update((p) => p.filter((x) => x.id !== it.id));
     try { const r = await apiFetch(`/api/record-tasks/${it.id}`, { method: "DELETE" }); if (!r.ok) throw new Error(); }
     catch { toast.error("ลบไม่สำเร็จ"); void load(); }
   };
 
-  return { items, loading, loaded, load, add, toggle, rename, assign, setLinks, remove };
+  return { items, loading, loaded, load, add, toggle, rename, assign, setLinks, setDetail, remove };
 }
 
 /** "เมื่อสักครู่ / 5 นาทีที่แล้ว / 23 ต.ค." */

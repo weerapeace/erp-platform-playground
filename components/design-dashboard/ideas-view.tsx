@@ -23,6 +23,7 @@ import { ImageLightbox } from "@/components/image-lightbox";
 import { BrandSelect, type BrandSelectOption } from "@/components/brand-select";
 import { useGalleryColumns, GalleryColumnsControl } from "@/components/gallery-columns";
 import { ChecklistSeedPicker } from "@/components/record-tasks";
+import type { SeedItem } from "@/lib/record-tasks";
 import { TaskLinkList } from "@/components/record-tasks/task-links";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
 import { LineGroupSetup } from "@/components/line-group-setup";
@@ -479,7 +480,7 @@ function PromoteModal({ idea, onClose, onDone, onStale }: {
 }) {
   const t = useT();
   const toast = useToast();
-  const [checklist, setChecklist] = useState<string[] | null>(null);
+  const [checklist, setChecklist] = useState<SeedItem[] | null>(null);
   const [busy, setBusy] = useState(false);
   const canPromote = (IDEA_PROMOTABLE as readonly string[]).includes(idea.status);
   const go = async () => {

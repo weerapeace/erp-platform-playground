@@ -145,7 +145,9 @@ export function SheetHoverWrap({ sheet, pref, status, deadline, own, off, classN
                   return (
                     <li key={i} className="flex items-start gap-1.5">
                       <span aria-hidden className="mt-0.5 h-4 w-4 shrink-0 rounded border border-slate-300 bg-white" />
-                      <span className="min-w-0 flex-1">{taskTitleWithLinks(w, sheet.waiting_items?.links?.[i] ?? [])}{who && <span className="text-amber-600"> — {who}</span>}</span>
+                      <span className="min-w-0 flex-1">{taskTitleWithLinks(w, sheet.waiting_items?.links?.[i] ?? [])}{who && <span className="text-amber-600"> — {who}</span>}
+                        {sheet.waiting_items?.due?.[i] && <span className="ml-1 whitespace-nowrap text-[10px] text-slate-500">📅 {+sheet.waiting_items.due[i]!.slice(8, 10)}/{+sheet.waiting_items.due[i]!.slice(5, 7)}</span>}
+                        {sheet.waiting_items?.desc?.[i] && <span className="block whitespace-pre-wrap text-[11px] text-slate-500">{sheet.waiting_items.desc[i]}</span>}</span>
                     </li>
                   );
                 })}</ul>

@@ -13,15 +13,17 @@
  *   <ChecklistPresetsEditor .../> = ป๊อปตั้งค่าค่าที่ใช้บ่อย (ตัวเดียวกับ ⚙️) เปิดจากที่อื่นได้ เช่น เมนูตั้งค่า Design Dashboard → Checklist งานใหม่
  *   <ChecklistSeedPicker .../>    = เลือกข้อที่จะใส่ "ตอนสร้าง" (ยังไม่มีเลขเรคคอร์ด) — ตั้งต้น = ข้อที่เปิดสวิตช์ "ใบใหม่" · ส่งไปกับการสร้าง → seedChecklistOnCreate(..., explicit)
  */
-import { useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode, type SyntheticEvent } from "react";
+import { useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode, type SyntheticEvent } from "react";
 import { FloatingDropdown } from "@/components/floating-dropdown";
 import { LookupValuesEditor, refreshLookup, useLookupRows, type LookupFlag, type LookupRow } from "@/components/lookup-values-editor";
 import { Icon } from "@/components/icon";
 import { UserPicker, useRecentUsers } from "@/components/pickers";
 import { useAuth } from "@/components/auth";
 import { useToast } from "@/components/toast";
+import { useT } from "@/components/i18n";
+import { todayBangkok } from "@/lib/date";
 import { apiFetch } from "@/lib/api";
-import { checklistProgress, isAutoNewPreset, splitPastedLines, isTaskDone, MAX_TASK_LINKS, parseTaskLinkUrl, PRESET_AUTO_NEW, summarizeTasks, taskTitleWithLinks, taskWithWho, TEMPLATE_MAX_ITEMS, templateItems, templateTitlesToAdd, type ChecklistSummary, type TaskLink } from "@/lib/record-tasks";
+import { checklistProgress, dueDayOf, isAutoNewPreset, MAX_TASK_DESC, SEED_MAX_ITEMS, type SeedItem, splitPastedLines, isTaskDone, MAX_TASK_LINKS, parseTaskLinkUrl, PRESET_AUTO_NEW, summarizeTasks, taskTitleWithLinks, taskWithWho, TEMPLATE_MAX_ITEMS, templateItems, templateTitlesToAdd, type ChecklistSummary, type TaskLink } from "@/lib/record-tasks";
 import type { RecordTask } from "@/app/api/record-tasks/route";
 import { relTime, useRecordTasks } from "./use-record-tasks";
 import { TaskLinkList, TaskLinksButton } from "./task-links";
@@ -52,6 +54,45 @@ export function WhoChip({ name, onClick, compact = false, title }: { name: strin
   return onClick
     ? <button type="button" onClick={onClick} title={title ?? (name ? `ผู้รับผิดชอบ: ${name} (กดเพื่อเปลี่ยน)` : "ใส่ผู้รับผิดชอบ")} className={`${cls} ${name ? "border-slate-200 pl-0.5" : "border-dashed border-slate-300"}`}>{inner}</button>
     : <span className={`${cls} ${name ? "border-slate-200 pl-0.5" : "border-dashed border-slate-300"}`}>{inner}</span>;
+}
+
+/** ตัวย่อชื่อผู้รับผิดชอบบนการ์ด (วงกลมตัวแรก · ชี้ = ชื่อเต็ม) — ประหยัดที่กว่าพิมพ์ชื่อเต็ม (2026-12-10) */
+export function WhoDot({ name, dim = false }: { name: string; dim?: boolean }) {
+  return (
+    <span title={name} aria-label={name} className={`mr-1 mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[9px] font-semibold text-white ${dim ? "opacity-50" : ""}`}
+      style={{ backgroundColor: avColor(name) }}>{[...name][0]}</span>
+  );
+}
+
+const dueShort = (d: string) => `${+d.slice(8, 10)}/${+d.slice(5, 7)}`;
+/** วันที่ต้องเสร็จของข้อ — มีวัน = "📅 13/12" (เลยแล้ว = แดง) · ไม่มี = ปุ่มประ 📅 (โผล่ตอนชี้) · กดแล้วเลือกวันจากปฏิทิน · มีวันแล้วกด ✕ เอาออกได้ */
+export function DueChip({ day, onChange, done = false }: { day: string | null; onChange?: (day: string | null) => void; done?: boolean }) {
+  const t = useT();
+  const late = !!day && !done && day < todayBangkok();
+  const cls = `relative inline-flex h-6 shrink-0 items-center gap-0.5 rounded-full border px-1.5 text-[11px] whitespace-nowrap ${day
+    ? late ? "border-rose-200 bg-rose-50 text-rose-700" : "border-slate-200 text-slate-600"
+    : "border-dashed border-slate-300 text-slate-400 opacity-0 hover:text-slate-600 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100"}`;
+  if (!onChange) return day ? <span className={cls} title={t("วันที่ต้องเสร็จ", "Due date")}>📅 {dueShort(day)}</span> : null;
+  return (
+    <span className={cls}>
+      <label className="relative inline-flex cursor-pointer items-center gap-0.5" title={t("วันที่ต้องเสร็จ (กดเพื่อเลือก)", "Due date (click to pick)")}>
+        📅{day ? ` ${dueShort(day)}` : ""}
+        <input type="date" value={day ?? ""} aria-label={t("วันที่ต้องเสร็จ", "Due date")} className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+          onClick={(e) => { try { (e.currentTarget as HTMLInputElement & { showPicker?: () => void }).showPicker?.(); } catch { /* ปฏิทินปกติ */ } }}
+          onChange={(e) => onChange(e.target.value || null)} />
+      </label>
+      {day && <button type="button" onClick={() => onChange(null)} title={t("เอาวันออก", "Clear date")} className="px-0.5 text-slate-400 hover:text-rose-500">✕</button>}
+    </span>
+  );
+}
+
+/** จำคนรับผิดชอบรายข้อ (ต่อเครื่อง) — เช่น "ทำ Pattern" ใส่ช่างคนเดิมให้ก่อนตอนสร้างใบใหม่ · แก้ได้ */
+const whoKey = (presetType: string, title: string) => `erp:checklist-who:${presetType}:${title.trim()}`;
+function rememberedWho(presetType: string, title: string): { id: string; name: string } | null {
+  try { const v = JSON.parse(localStorage.getItem(whoKey(presetType, title)) ?? "null"); return v?.id && v?.name ? { id: String(v.id), name: String(v.name) } : null; } catch { return null; }
+}
+function rememberWho(presetType: string, title: string, who: { id: string; name: string } | null) {
+  try { if (who) localStorage.setItem(whoKey(presetType, title), JSON.stringify(who)); else localStorage.removeItem(whoKey(presetType, title)); } catch { /* โหมดส่วนตัว */ }
 }
 
 /** เลือกผู้รับผิดชอบแบบเปิดในแถว (ไม่ซ้อน popover กับรายการของ UserPicker)
@@ -134,9 +175,12 @@ export function RecordChecklist({ moduleKey, recordType = null, recordId, canEdi
   /** ใส่ผู้รับผิดชอบรายข้อได้ */
   assignable?: boolean;
 }) {
-  const { items, loading, loaded, add, toggle, rename, assign, setLinks, remove } = useRecordTasks({
+  const { items, loading, loaded, add, toggle, rename, assign, setLinks, setDetail, remove } = useRecordTasks({
     moduleKey, recordId, recordType, onChange: onChange ? (list) => onChange(summarizeTasks(list)) : undefined,
   });
+  const tt = useT();
+  const [descFor, setDescFor] = useState<{ id: string; text: string } | null>(null);   // ข้อที่กำลังแก้รายละเอียด
+  const commitDesc = () => { const d = descFor; setDescFor(null); if (!d) return; const it = items.find((x) => x.id === d.id); if (it && (it.description ?? "") !== d.text.trim()) void setDetail(it, { description: d.text.trim() || null }); };
   const presetRows = useLookupRows(presetType);
   const presets = presetRows.map((r) => r.name);
   const linkPresets = new Set(presetRows.filter((r) => r.metadata.links).map((r) => r.name.trim()));   // ค่าที่เปิดช่องลิงก์ให้เอง
@@ -236,8 +280,23 @@ export function RecordChecklist({ moduleKey, recordType = null, recordId, canEdi
             <button type="button" disabled={!canEdit} onClick={() => setEditing({ id: it.id, text: it.title })} title={canEdit ? "กดเพื่อแก้" : undefined}
               className={`block w-full break-words text-left ${focus ? "text-[15px] leading-snug" : "text-sm"} disabled:cursor-default ${done ? "text-slate-400 line-through" : focus ? "text-slate-800" : "text-slate-700"}`}>{it.title}</button>
           )}
+          {descFor?.id === it.id ? (
+            <textarea autoFocus value={descFor.text} maxLength={MAX_TASK_DESC} rows={2} aria-label={tt("รายละเอียด", "Details")}
+              onChange={(e) => setDescFor({ id: it.id, text: e.target.value })} onBlur={commitDesc}
+              onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); commitDesc(); } if (e.key === "Escape") setDescFor(null); }}
+              placeholder={tt("รายละเอียด เช่น สเปก / จำนวน / ร้าน", "Details e.g. spec / qty / shop")}
+              className="mt-0.5 w-full rounded-md border border-blue-400 bg-white px-1.5 py-1 text-xs focus:outline-none" />
+          ) : it.description ? (
+            <button type="button" disabled={!canEdit} onClick={() => setDescFor({ id: it.id, text: it.description ?? "" })} title={canEdit ? tt("กดเพื่อแก้รายละเอียด", "Click to edit details") : undefined}
+              className={`mt-0.5 block w-full whitespace-pre-wrap break-words text-left text-[11px] disabled:cursor-default ${done ? "text-slate-300" : "text-slate-500"}`}>{it.description}</button>
+          ) : null}
           <TaskLinkList links={it.links} className="mt-0.5" onRemove={canEdit ? (url) => void setLinks(it, (it.links ?? []).filter((l) => l.url !== url)) : undefined} />
         </div>
+        {canEdit && !it.description && descFor?.id !== it.id && (
+          <button type="button" onClick={() => setDescFor({ id: it.id, text: "" })} title={tt("ใส่รายละเอียด", "Add details")} aria-label={tt(`ใส่รายละเอียด ${it.title}`, `Add details to ${it.title}`)}
+            className="inline-flex h-6 shrink-0 items-center rounded-full border border-dashed border-slate-300 px-1.5 text-[11px] text-slate-400 opacity-0 hover:text-slate-600 group-hover:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100">📝</button>
+        )}
+        {(dueDayOf(it.due_at) || canEdit) && <DueChip day={dueDayOf(it.due_at)} done={done} onChange={canEdit ? (d) => void setDetail(it, { due: d }) : undefined} />}
         {canEdit && (
           <button type="button" onClick={() => setLinkFor(linkFor === it.id ? null : it.id)} aria-pressed={linkFor === it.id}
             title={it.links?.length ? `ลิงก์ ${it.links.length} อัน — กดเพื่อเพิ่ม` : "ใส่ลิงก์ (เช่น ร้านที่จะซื้อ)"}
@@ -406,11 +465,12 @@ export function RecordChecklistChip({ moduleKey, recordType = null, recordId, ca
         const idx = rows.findIndex((x) => x.id === r.id);
         if (done) {
           setDoneLocal((d) => [...d.filter((x) => x.id !== r.id), r]);
-          if (idx >= 0) onChange?.({ open: summary.open.filter((_, i) => i !== idx), who: summary.who?.filter((_, i) => i !== idx), ids: summary.ids!.filter((_, i) => i !== idx), aids: summary.aids?.filter((_, i) => i !== idx), links: summary.links?.filter((_, i) => i !== idx), done: summary.done + 1 });
+          if (idx >= 0) onChange?.({ open: summary.open.filter((_, i) => i !== idx), who: summary.who?.filter((_, i) => i !== idx), ids: summary.ids!.filter((_, i) => i !== idx), aids: summary.aids?.filter((_, i) => i !== idx), links: summary.links?.filter((_, i) => i !== idx), desc: summary.desc?.filter((_, i) => i !== idx), due: summary.due?.filter((_, i) => i !== idx), done: summary.done + 1 });
         } else {
           setDoneLocal((d) => d.filter((x) => x.id !== r.id));
           onChange?.({ open: [...summary.open, r.title], who: [...(summary.who ?? summary.open.map(() => null)), r.who], ids: [...summary.ids!, r.id], aids: [...(summary.aids ?? summary.open.map(() => null)), r.aid],
-            links: summary.links || r.links.length ? [...(summary.links ?? summary.open.map(() => [])), r.links] : undefined, done: Math.max(0, summary.done - 1) });
+            links: summary.links || r.links.length ? [...(summary.links ?? summary.open.map(() => [])), r.links] : undefined,
+            desc: summary.desc ? [...summary.desc, null] : undefined, due: summary.due ? [...summary.due, null] : undefined, done: Math.max(0, summary.done - 1) });
         }
       } catch { toast.error("ติ๊กไม่สำเร็จ ลองใหม่อีกครั้ง"); }
       finally { setBusy(null); }
@@ -425,7 +485,7 @@ export function RecordChecklistChip({ moduleKey, recordType = null, recordId, ca
             title={can ? (done ? "กดเพื่อยกเลิกติ๊ก" : "ติ๊กเมื่อเสร็จ") : "ติ๊กได้เฉพาะคนที่แก้ใบงานได้ / ผู้รับผิดชอบข้อนี้"}
             className={`flex min-w-0 flex-1 items-start gap-1.5 rounded-md px-1.5 py-0.5 text-left text-[11px] transition ${done ? "text-slate-400" : "text-amber-900"} ${can ? "hover:bg-amber-100" : "cursor-default"} ${busy === r.id ? "opacity-60" : ""}`}>
             <span className={tickCls(done)}>✓</span>
-            <span className={`min-w-0 flex-1 truncate ${done ? "line-through" : ""}`} title={taskTitleWithLinks(r.title, r.links)}>{taskTitleWithLinks(r.title, r.links)}{r.who && <span className={done ? "" : "text-amber-700/70"}> · {r.who}</span>}</span>
+            <span className={`min-w-0 flex-1 truncate ${done ? "line-through" : ""}`} title={taskTitleWithLinks(r.title, r.links)}>{taskTitleWithLinks(r.title, r.links)}</span>{r.who && <WhoDot name={r.who} dim={done} />}
           </button>
           {!done && <TaskLinksButton links={r.links} />}
         </span>
@@ -519,28 +579,53 @@ export function ChecklistPresetsEditor({ presetType, open, onClose, title = "ค
 /** เลือกเช็กลิสต์ที่จะใส่ให้ "ตอนสร้าง" (ยังไม่มีเลขเรคคอร์ด จึงยังบันทึกทีละข้อไม่ได้)
  *  value null = ยังไม่แตะ → ใช้ข้อที่เปิดสวิตช์ "ใบใหม่" · กดชิป = เอาออก/ใส่ · พิมพ์เพิ่มเฉพาะงานนี้ได้ · ⚙️ = แก้ค่าตั้งต้นของทุกงาน
  *  หน้าที่สร้าง ส่ง value (ถ้าไม่ใช่ null) ไปกับการสร้าง → server เรียก seedChecklistOnCreate(..., value) */
-export function ChecklistSeedPicker({ presetType, value, onChange, disabled = false, label = null, settingsTitle = "Checklist งานใหม่" }: {
-  presetType: string; value: string[] | null; onChange: (v: string[]) => void; disabled?: boolean; label?: ReactNode; settingsTitle?: string;
+export function ChecklistSeedPicker({ presetType, value, onChange, disabled = false, label = null, settingsTitle = "Checklist งานใหม่", assignable = true }: {
+  presetType: string; value: SeedItem[] | null; onChange: (v: SeedItem[]) => void; disabled?: boolean; label?: ReactNode; settingsTitle?: string;
+  /** ใส่คนรับผิดชอบรายข้อได้ตั้งแต่ตอนสร้าง (บันทึกแล้วกระดิ่งเด้งบอกคนนั้น) */
+  assignable?: boolean;
 }) {
+  const t = useT();
   const rows = useLookupRows(presetType);
   const [text, setText] = useState("");
   const [cfgOpen, setCfgOpen] = useState(false);
+  const [pickFor, setPickFor] = useState<string | null>(null);   // ข้อที่กำลังเลือกคน
+  const [linkFor, setLinkFor] = useState<string | null>(null);   // ข้อที่เปิดช่องวางลิงก์
   const names = rows.map((r) => r.name.trim()).filter(Boolean);
-  const sel = value ?? rows.filter((r) => isAutoNewPreset(r.metadata)).map((r) => r.name.trim()).filter(Boolean);
-  const all = [...names, ...sel.filter((s) => !names.includes(s))];
-  const toggle = (n: string) => onChange(sel.includes(n) ? sel.filter((x) => x !== n) : [...sel, n].slice(0, 10));
+  const linkPresets = new Set(rows.filter((r) => r.metadata.links).map((r) => r.name.trim()));
+  const withMemory = (title: string): SeedItem => {
+    const w = assignable ? rememberedWho(presetType, title) : null;
+    return w ? { title, assigned_to: w.id, assigned_name: w.name } : { title };
+  };
+  const defaults = rows.filter((r) => isAutoNewPreset(r.metadata)).map((r) => r.name.trim()).filter(Boolean);
+  const sel: SeedItem[] = value ?? defaults.map(withMemory);
+  const selTitles = sel.map((x) => x.title);
+  // ข้อตั้งต้นที่จำคนไว้ → ส่งขึ้นไปให้หน้าแม่ (ไม่งั้นกดบันทึกโดยไม่แตะ = เซิร์ฟเวอร์ใส่แค่ชื่อข้อ)
+  const defKey = defaults.join("|");
+  useEffect(() => {
+    if (value === null && !disabled && sel.some((x) => x.assigned_to)) onChange(sel);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value === null, defKey]);
+  const all = [...names, ...selTitles.filter((x) => !names.includes(x))];
+  const patch = (title: string, p: Partial<SeedItem>) => onChange(sel.map((x) => (x.title === title ? { ...x, ...p } : x)));
+  const addItem = (title: string) => {
+    if (selTitles.includes(title)) return;
+    onChange([...sel, withMemory(title)].slice(0, SEED_MAX_ITEMS));
+    if (linkPresets.has(title)) setLinkFor(title);   // เช่น "ซื้อของ" → เปิดช่องวางลิงก์ให้เลย
+  };
+  const toggle = (n: string) => (selTitles.includes(n) ? onChange(sel.filter((x) => x.title !== n)) : addItem(n));
   const addText = () => {
     const v = text.trim().slice(0, 300);
     if (!v) return;
-    if (!sel.includes(v)) onChange([...sel, v].slice(0, 10));
+    addItem(v);
     setText("");
   };
+  const assigned = sel.filter((x) => x.assigned_to).length;
   return (
     <div>
       {label && <div className="text-[11px] text-slate-500">{label}</div>}
       <div className="mt-0.5 flex flex-wrap items-center gap-1">
         {all.map((n) => {
-          const on = sel.includes(n);
+          const on = selTitles.includes(n);
           return (
             <button key={n} type="button" disabled={disabled} onClick={() => toggle(n)} aria-pressed={on}
               className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] disabled:opacity-60 ${on ? "border-blue-300 bg-blue-50 text-blue-700" : "border-dashed border-slate-300 text-slate-500 hover:border-blue-300 hover:text-blue-700"}`}>
@@ -549,17 +634,49 @@ export function ChecklistSeedPicker({ presetType, value, onChange, disabled = fa
           );
         })}
         {!disabled && (
-          <input value={text} maxLength={300} onChange={(e) => setText(e.target.value)} aria-label="เพิ่มข้อเฉพาะงานนี้"
+          <input value={text} maxLength={300} onChange={(e) => setText(e.target.value)} aria-label={t("เพิ่มข้อเฉพาะงานนี้", "Add an item for this job")}
             onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addText(); } }}
-            placeholder="＋ เพิ่มเฉพาะงานนี้ (Enter)"
+            placeholder={t("＋ เพิ่มเฉพาะงานนี้ (Enter)", "＋ Add for this job (Enter)")}
             className="h-6 w-40 rounded-full border border-slate-200 px-2 text-[11px] focus:outline-none focus:ring-2 focus:ring-blue-400" />
         )}
         {!disabled && (
-          <button type="button" onClick={() => setCfgOpen(true)} title="แก้ข้อที่ใส่ให้ทุกงานใหม่ (ใช้ร่วมกันทั้งทีม)"
-            className="ml-auto inline-flex items-center gap-0.5 rounded px-1 text-[11px] text-slate-400 hover:text-blue-600"><Icon name="settings" /> ตั้งค่า</button>
+          <button type="button" onClick={() => setCfgOpen(true)} title={t("แก้ข้อที่ใส่ให้ทุกงานใหม่ (ใช้ร่วมกันทั้งทีม)", "Edit items added to every new job (shared)")}
+            className="ml-auto inline-flex items-center gap-0.5 rounded px-1 text-[11px] text-slate-400 hover:text-blue-600"><Icon name="settings" /> {t("ตั้งค่า", "Settings")}</button>
         )}
       </div>
-      <p className="mt-0.5 text-[11px] text-slate-400">{sel.length ? `จะใส่ให้ ${sel.length} ข้อตอนกดบันทึก` : "ไม่ใส่เช็กลิสต์ให้งานนี้"}</p>
+      {/* แบบ A (เจ้าของเลือก 2026-12-10): ข้อที่ติ๊ก = แถวใต้ชิป · มอบหมายคน · ลิงก์ · วันที่ · รายละเอียด */}
+      {sel.length > 0 && (
+        <div className="mt-1.5 space-y-1">
+          {sel.map((x) => (
+            <div key={x.title} className="group">
+              <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-1">
+                <span className="min-w-[4.5rem] text-[12px] font-medium text-slate-700">{x.title}</span>
+                {assignable && <WhoChip compact name={x.assigned_name} title={x.assigned_name ? t(`มอบหมาย: ${x.assigned_name} (กดเพื่อเปลี่ยน)`, `Assigned: ${x.assigned_name} (click to change)`) : t("มอบหมายให้ใคร", "Assign to")}
+                  onClick={disabled ? undefined : () => setPickFor(pickFor === x.title ? null : x.title)} />}
+                {!disabled && (
+                  <button type="button" onClick={() => setLinkFor(linkFor === x.title ? null : x.title)} aria-pressed={linkFor === x.title}
+                    title={x.links?.length ? t(`ลิงก์ ${x.links.length} อัน — กดเพื่อเพิ่ม`, `${x.links.length} links — click to add`) : t("ใส่ลิงก์ (เช่น ร้านที่จะซื้อ)", "Add a link (e.g. shop)")}
+                    className={`inline-flex h-5 shrink-0 items-center rounded-full border px-1.5 text-[11px] ${x.links?.length ? "border-slate-200 text-blue-700" : "border-dashed border-slate-300 text-slate-400 hover:text-slate-600"}`}>
+                    🔗{x.links?.length ? ` ${x.links.length}` : ` ${t("ลิงก์", "Link")}`}
+                  </button>
+                )}
+                <span className="[&>span]:!opacity-100"><DueChip day={x.due ?? null} onChange={disabled ? undefined : (d) => patch(x.title, { due: d })} /></span>
+                <input value={x.description ?? ""} maxLength={MAX_TASK_DESC} disabled={disabled} onChange={(e) => patch(x.title, { description: e.target.value })}
+                  placeholder={t("📝 รายละเอียด (ไม่บังคับ)", "📝 Details (optional)")} aria-label={t(`รายละเอียด ${x.title}`, `Details for ${x.title}`)}
+                  className="h-6 min-w-[10rem] flex-1 rounded border border-slate-200 px-1.5 text-[11px] focus:outline-none focus:ring-2 focus:ring-blue-400" />
+              </div>
+              <TaskLinkList links={x.links} className="ml-2 mt-0.5" onRemove={disabled ? undefined : (url) => patch(x.title, { links: (x.links ?? []).filter((l) => l.url !== url) })} />
+              {pickFor === x.title && <WhoPicker allowNone={!!x.assigned_to} onCancel={() => setPickFor(null)}
+                onPick={(u) => { setPickFor(null); rememberWho(presetType, x.title, u); patch(x.title, { assigned_to: u?.id ?? null, assigned_name: u?.name ?? null }); }} />}
+              {linkFor === x.title && !disabled && <LinkAdder existing={x.links ?? []} onClose={() => setLinkFor(null)}
+                onAdd={async (l) => { patch(x.title, { links: [...(x.links ?? []), l] }); return true; }} />}
+            </div>
+          ))}
+        </div>
+      )}
+      <p className="mt-0.5 text-[11px] text-slate-400">{sel.length
+        ? t(`จะใส่ให้ ${sel.length} ข้อตอนกดบันทึก${assigned ? ` · มอบหมายแล้ว ${assigned} ข้อ (ได้แจ้งเตือนตอนบันทึก)` : ""}`, `${sel.length} items will be added on save${assigned ? ` · ${assigned} assigned (notified on save)` : ""}`)
+        : t("ไม่ใส่เช็กลิสต์ให้งานนี้", "No checklist for this job")}</p>
       <ChecklistPresetsEditor presetType={presetType} open={cfgOpen} onClose={() => setCfgOpen(false)} title={settingsTitle} />
     </div>
   );
