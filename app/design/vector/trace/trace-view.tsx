@@ -6,7 +6,8 @@
  *   ส่งต่อ: ดาวน์โหลด SVG · "เปิดต่อในตัวแก้ไข" = บันทึก SVG เป็นงานใหม่ในคลัง (Drive) แล้วเปิดหน้าแก้ไข
  *   พักไว้ (D1): ขยายรูปด้วย AI / ลบพื้นหลังด้วย AI
  */
-import { useRouter } from "next/navigation";
+import dynamic from "next/dynamic";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/components/auth";
 import { useToast } from "@/components/toast";
@@ -22,9 +23,14 @@ import {
   type TraceResult, type TraceSettings,
 } from "@/lib/vector-editor/trace-color";
 import { uploadVectorBlob } from "@/lib/vector-editor/client";
+import { fetchR2Blob } from "@/lib/r2-image";
+import { apiFetch } from "@/lib/api";
+import type { AssetRow } from "@/app/api/assets/shared";
 import { isTraceCancelled, traceInBackground, type TraceJob } from "@/lib/vector-editor/trace-run";
 import { CompareView, COMPARE_MODES, type CompareMode } from "./compare-view";
 
+// คลังรูปกลาง — โหลดโค้ดตอนกดเปิดเท่านั้น
+const AssetPicker = dynamic(() => import("@/components/asset-picker").then((m) => m.AssetPicker), { ssr: false });
 const BORDER = "#E6E5E1";
 const ACCEPT = /\.(png|jpe?g|webp|gif|bmp)$/i;
 type Src = { name: string; url: string; img: RawImage };
@@ -57,6 +63,8 @@ function TraceInner({ canSave }: { canSave: boolean }) {
   const lastPush = useRef(0);
   const fileRef = useRef<HTMLInputElement>(null);
   const [history, setHistory] = useState<TraceSettings[]>([]);
+  const [pickOpen, setPickOpen] = useState(false);
+  const sp = useSearchParams();
 
   /* รับรูป */
   const takeFile = useCallback(async (f: File) => {
@@ -69,6 +77,33 @@ function TraceInner({ canSave }: { canSave: boolean }) {
       if (hasTransparency(img)) setChecker(true);
     } catch (e) { setErr((e as Error).message || "อ่านรูปไม่ได้"); } finally { setBusy(null); }
   }, [toast]);
+  /* รูปจากคลังรูปกลาง (T1) — ปุ่ม "เลือกจากคลังรูป" หรือเปิดหน้าด้วย ?asset=<id> */
+  const takeAsset = useCallback(async (a: Pick<AssetRow, "url" | "file_name" | "title">) => {
+    if (!a.url) { toast.warning("รายการนี้ไม่มีรูปให้แปลง"); return; }
+    setErr(null); setBusy("กำลังโหลดรูปจากคลัง…");
+    try {
+      const blob = await fetchR2Blob(a.url);
+      const name = a.file_name || `${a.title || "รูปจากคลัง"}.png`;
+      setBusy(null);
+      await takeFile(new File([blob], name, { type: blob.type || "image/png" }));
+    } catch (e) { setBusy(null); setErr((e as Error).message || "โหลดรูปจากคลังไม่ได้"); }
+  }, [takeFile, toast]);
+  const assetParam = sp.get("asset");
+  useEffect(() => {
+    if (!assetParam) return;
+    let off = false;
+    (async () => {
+      setBusy("กำลังโหลดรูปจากคลัง…");
+      try {
+        const r = await apiFetch(`/api/assets/${encodeURIComponent(assetParam)}`);
+        const j = (await r.json().catch(() => ({}))) as { data?: AssetRow | null; error?: string | null };
+        if (!r.ok || !j.data) throw new Error(r.status === 401 || r.status === 403 ? "ไม่มีสิทธิ์ดูรูปนี้ในคลังไฟล์" : j.error || "ไม่พบรูปในคลัง");
+        if (!off) await takeAsset(j.data);
+      } catch (e) { if (!off) { setBusy(null); setErr((e as Error).message); } }
+    })();
+    return () => { off = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [assetParam]);
   const drop = useFileDrop((files) => { if (files[0]) void takeFile(files[0]); }, { accept: "image/", paste: false, onReject: () => toast.warning("รับเฉพาะรูป PNG / JPG / WebP") });
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
@@ -249,6 +284,7 @@ function TraceInner({ canSave }: { canSave: boolean }) {
       <div className="flex-1" />
       <span className="max-w-[40%] truncate text-xs text-[#6B6B66]" title={src.name}>{src.name} · {src.img.width}×{src.img.height}</span>
       <button type="button" onClick={() => fileRef.current?.click()} className="h-7 rounded-md border border-[#DCDBD6] bg-white px-2.5 text-xs">เปลี่ยนรูป</button>
+      <button type="button" onClick={() => setPickOpen(true)} className="h-7 rounded-md border border-[#DCDBD6] bg-white px-2.5 text-xs">จากคลัง</button>
       <button type="button" onClick={clear} className="h-7 px-1.5 text-xs text-[#A32626]">ล้าง</button>
     </div>
   );
@@ -258,14 +294,21 @@ function TraceInner({ canSave }: { canSave: boolean }) {
         <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#F0EFEB]"><Icon value="i:scan" size={24} /></div>
         <div className="text-[15px] font-semibold text-[#1C1C1B]">วางรูปที่จะแปลงเป็นเส้น</div>
         <div className="text-[13px] text-[#6B6B66]">ลากรูปมาวาง · กด Ctrl+V · หรือเลือกไฟล์ (PNG / JPG / WebP)</div>
-        <button type="button" onClick={() => fileRef.current?.click()} className="h-10 rounded-lg bg-[#1C1C1B] px-4 text-sm font-medium text-white">เลือกรูป</button>
+        <div className="flex flex-wrap justify-center gap-2">
+          <button type="button" onClick={() => fileRef.current?.click()} className="h-10 rounded-lg bg-[#1C1C1B] px-4 text-sm font-medium text-white">เลือกรูป</button>
+          <button type="button" onClick={() => setPickOpen(true)} className="h-10 rounded-lg border border-[#DCDBD6] bg-white px-4 text-sm text-[#1C1C1B]">เลือกจากคลังรูป</button>
+        </div>
         <div className="text-[11px] text-[#A8A7A1]">แปลงในเครื่องนี้ ไม่ส่งรูปออกไปที่ไหน · ได้ผลดีกับโลโก้/ลายเส้น/ตัวอักษร พื้นเรียบ</div>
       </div>
       {err && <div className="text-sm text-[#A32626]">{err}</div>}
       {busy && <div className="text-sm text-[#6B6B66]">{busy}</div>}
     </div>
   );
-  const fileInput = <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void takeFile(f); }} />;
+  const picker = pickOpen && (
+    <AssetPicker open onClose={() => setPickOpen(false)} typeFilter="image" title="เลือกรูปที่จะแปลงเป็นเส้น" favoriteKey="vector-trace" rememberAlbum
+      onSelect={(rows) => { setPickOpen(false); if (rows[0]) void takeAsset(rows[0]); }} />
+  );
+  const fileInput = <><input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void takeFile(f); }} />{picker}</>;
   const stage = src ? (
     <div {...drop.zone("trace")} className="relative min-h-0 flex-1 bg-[#F4F4F2]">
       <CompareView srcUrl={src.url} svgUrl={svgUrl} width={src.img.width} height={src.img.height} mode={mode} zoom={phone ? "fit" : zoom} checker={checker} busy={busy} />
