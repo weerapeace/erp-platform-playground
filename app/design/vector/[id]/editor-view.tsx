@@ -901,7 +901,6 @@ export function VectorEditorView({ id }: { id: string }) {
   const charSpec: TextSpec = textEdit ? textEdit.spec : (selTexts.length ? style.readText(selTexts[0]) : null) ?? nextText;
   const characterBody = canEdit && !file?.deleted_at ? (
     <div className="space-y-1.5">
-      <p className="text-[11px] text-[#8A8984]">{textEdit ? "กำลังพิมพ์ — ปรับแล้วเห็นทันที · Esc = เสร็จ" : selTexts.length ? `ใช้กับข้อความที่เลือก (${selTexts.length})` : "ค่าสำหรับข้อความใหม่ · กด T แล้วคลิก (ข้อความจุด) หรือลาก (กล่องข้อความ) บนผ้าใบ"}</p>
       <CharacterControls spec={charSpec} library={fontsApi.fonts} sample={charSpec.text}
         onChange={(p, mk) => {
           if (textEditRef.current) setTextEdit((t) => (t ? { ...t, spec: { ...t.spec, ...p } } : t));
@@ -910,7 +909,8 @@ export function VectorEditorView({ id }: { id: string }) {
         }} />
     </div>
   ) : null;
-  const propsPanel = <PropSections artboard={artboardCtl} scene={scene} selection={selection} missingFonts={unresolved} rev={rev} edit={canEdit && !file?.deleted_at ? edit : null}
+  const characterHint = textEdit ? "กำลังพิมพ์ — ปรับแล้วเห็นทันที · Esc = เสร็จ" : selTexts.length ? `ใช้กับข้อความที่เลือก (${selTexts.length}) · ดับเบิลคลิกบนผ้าใบ = พิมพ์แก้` : "ค่าสำหรับข้อความใหม่ · กด T แล้วคลิก (ข้อความจุด) หรือลาก (กล่องข้อความ) บนผ้าใบ";
+  const propsPanel = <PropSections artboard={artboardCtl} characterHint={characterHint} textActive={!!textEdit || tool === "text"} onDirect={canEdit && !file?.deleted_at ? () => setTool("direct") : undefined} scene={scene} selection={selection} missingFonts={unresolved} rev={rev} edit={canEdit && !file?.deleted_at ? edit : null}
     style={canEdit && !file?.deleted_at ? style : null}
     paths={canEdit && !file?.deleted_at ? paths : null} pathEdit={pathEdit} nodeSel={nodeSel} onNodeSel={setNodeSel} onEditText={(vid) => { const b = scene?.boxOfMany([vid]); if (b) onTextAt({ x: b[0], y: b[3] }, vid); }} characterBody={characterBody} onFindReplace={() => setFindOpen(true)} onOutline={canEdit && !file?.deleted_at ? outlineSel : undefined} drawLook={drawLook} onDrawLook={setDrawLook} onTraceImage={tools.selImage ? () => { void trace.openFor(tools.selImage!, null); } : undefined} tools={canEdit && !file?.deleted_at ? tools : null} />;
 

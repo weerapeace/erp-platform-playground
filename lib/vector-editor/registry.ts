@@ -107,17 +107,21 @@ export const EDITOR_PANELS: EditorPanel[] = [
 ];
 
 // ───────────── หมวดในแผงคุณสมบัติ (เรียงแบบ Illustrator) ─────────────
-export type PropSectionId = "artboard" | "transform" | "align" | "path" | "appearance" | "character" | "pathfinder" | "swatches" | "measure" | "factory";
-export type PropSection = { id: PropSectionId; title: string; session: EditorSession; enabled: boolean; /** ตอนนี้ดูได้อย่างเดียว */ readOnly?: boolean; note?: string };
+export type PropSectionId = "artboard" | "transform" | "align" | "path" | "appearance" | "character" | "pathfinder" | "swatches" | "measure" | "factory" | "quick";
+/** hint = คำอธิบายวิธีใช้ใน ⓘ ข้างหัวหมวด (ไม่โชว์ค้างในแผง · แบบ B) */
+export type PropSection = { id: PropSectionId; title: string; session: EditorSession; enabled: boolean; /** ตอนนี้ดูได้อย่างเดียว */ readOnly?: boolean; note?: string; hint?: string };
 export const PROP_SECTIONS: PropSection[] = [
-  { id: "artboard", title: "อาร์ตบอร์ด (ขนาดหน้า)", session: "7", enabled: true, note: "ตอนไม่ได้เลือกชิ้น หรือใช้เครื่องมืออาร์ตบอร์ด (Shift+O)" },
-  { id: "transform", title: "ตำแหน่งและขนาด", session: "3a", enabled: true, note: "พิมพ์ค่าแล้วกด Enter · ย่อขยายนับจากมุมซ้ายบน" },
-  { id: "align", title: "จัดชิด · กระจาย · จัดเรียง", session: "3a", enabled: true },
-  { id: "path", title: "แก้เส้น · จุดโหนด", session: "6a", enabled: true },
-  { id: "appearance", title: "ลักษณะ (พื้น · เส้น · ความโปร่ง)", session: "3b", enabled: true },
-  { id: "character", title: "ตัวอักษร / ย่อหน้า", session: "3b", enabled: true },
-  { id: "pathfinder", title: "รวม/ตัดรูปทรง (Pathfinder)", session: "6b", enabled: true },
-  { id: "swatches", title: "ชุดสี / สี spot", session: "3b", enabled: true },
-  { id: "factory", title: "งานโรงงาน (เย็บ · เผื่อขอบ · บาก · เจาะ) · แปลงรูปเป็นเส้น", session: "9", enabled: true },
-  { id: "measure", title: "วัดงาน (ความยาวเส้น · พื้นที่ · จำนวนสี)", session: "7", enabled: true },
+  { id: "artboard", title: "เอกสาร", session: "7", enabled: true, note: "ตอนไม่ได้เลือกชิ้น หรือใช้เครื่องมืออาร์ตบอร์ด (Shift+O)",
+    hint: "ขนาดหน้า (อาร์ตบอร์ด) · เปลี่ยนขนาดจากจุดกลาง ชิ้นงานไม่ขยับ · ลากขอบหน้าได้ด้วยเครื่องมืออาร์ตบอร์ด (Shift+O) · Ctrl+Z ย้อนได้" },
+  { id: "transform", title: "ตำแหน่ง · ขนาด · จัดชิด", session: "3a", enabled: true, note: "พิมพ์ค่าแล้วกด Enter · ย่อขยายนับจากมุมซ้ายบน",
+    hint: "X · Y · ก (กว้าง) · ส (สูง) หน่วย มม. · พิมพ์ค่าแล้วกด Enter · ย่อขยายนับจากมุมซ้ายบน · 🔗 = คงสัดส่วนกว้าง-สูง · ปุ่มจัดชิด: เลือกชิ้นเดียว = ชิดกับหน้า · หลายชิ้น = ชิดกันเอง (เปลี่ยนได้ใน “กระจาย · ทำซ้ำ”)" },
+  { id: "align", title: "จัดชิด · กระจาย", session: "3a", enabled: true },
+  { id: "appearance", title: "ลักษณะ", session: "3b", enabled: true, hint: "สีพื้น/เส้น · % ข้างสี = ความทึบของสีนั้น · “ทั้งชิ้น” = ความทึบทั้งชิ้น · มุมมน = เฉพาะสี่เหลี่ยม (ลากจุดกลมในกรอบบนผ้าใบได้ด้วย)" },
+  { id: "character", title: "ตัวอักษร", session: "3b", enabled: true, hint: "ฟอนต์ · ขนาด · ระยะ ของข้อความ · ดับเบิลคลิกข้อความบนผ้าใบ = พิมพ์แก้" },
+  { id: "path", title: "แก้เส้น", session: "6a", enabled: true, hint: "ลากจุด/มือจับ · Shift = ล็อก 45° · Alt+ลากมือจับ = หักมุม · ลูกศร = ขยับ 1 มม. (Shift 10) · คลิกบนเส้น = เพิ่มจุด · P = ปากกา · C = กรรไกร" },
+  { id: "pathfinder", title: "รวม/ตัดรูปทรง", session: "6b", enabled: true, hint: "รวม/ลบ/ทับ/แบ่ง ใช้สีชิ้นล่างสุด · Trim/Merge แต่ละชิ้นคงสีเดิม · มีด (แถบเครื่องมือ) = ลากผ่าชิ้นให้ขาด · Shape Builder (Shift+M) = ลากผ่านส่วนทับเพื่อรวม · Ctrl+Z ย้อนได้" },
+  { id: "swatches", title: "ชุดสี", session: "3b", enabled: true, hint: "กดสี = ใส่ให้ที่เลือก (เลือกพื้น/เส้นก่อน) · กดค้าง/คลิกขวาที่สีในไฟล์ = แทนสีนี้ทั้งไฟล์หรือเฉพาะที่เลือก" },
+  { id: "factory", title: "งานโรงงาน · แปลงรูป", session: "9", enabled: true, hint: "เลือกเส้นขอบชิ้นงาน แล้วเลือกเครื่องมือ (เย็บ · เผื่อขอบ · บาก · เจาะ) ดูพรีวิวจางบนผ้าใบก่อนกดใช้ · เลือกรูปบนผ้าใบ = แปลงรูปเป็นเส้น" },
+  { id: "measure", title: "วัดงาน", session: "7", enabled: true, hint: "นับชิ้น/จุด/สี ของที่เลือก · กดวัด = ความยาวเส้นรวม + พื้นที่ระบาย (ไฟล์ใหญ่ใช้เวลาสักครู่)" },
+  { id: "quick", title: "คำสั่งด่วน", session: "3a", enabled: true, hint: "จัดกลุ่ม · เรียงชั้น · Pathfinder · แก้จุด (A) · ทำสำเนา · ลบ · เมนู “เส้น” = Compound/ตัดกรอบ/ต่อเส้น · Ctrl+Z ย้อนได้ทุกคำสั่ง" },
 ];

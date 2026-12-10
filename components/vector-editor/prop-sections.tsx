@@ -1,12 +1,15 @@
 "use client";
 /**
  * Vector Editor — แผงคุณสมบัติ แบ่งหมวดแบบ Illustrator (อ่านหมวดจากทะเบียนกลาง lib/vector-editor/registry PROP_SECTIONS)
+ *   แบบ B (2026-12-10): หมวดคั่นด้วยเส้นบาง · พับได้ (จำต่อผู้ใช้) · คำอธิบายวิธีใช้อยู่ใน ⓘ ข้างหัวหมวด (InfoHint กลาง)
+ *   โชว์เฉพาะหมวดที่ใช้กับสิ่งที่เลือก: ไม่เลือก = เอกสาร + สีเริ่มต้น · ตัวอักษร = เฉพาะข้อความ · แก้เส้น = โหมดแก้จุด
+ *   "ตำแหน่ง · ขนาด · จัดชิด" รวม X|Y · ก|ส 🔗 · หมุน · จัดชิด ไว้หมวดเดียว · ท้ายแผง = คำสั่งด่วน
  *   ตำแหน่งและขนาด · จัดชิด · ลักษณะ · ตัวอักษร/ย่อหน้า · Pathfinder · ชุดสี/spot · วัดงาน
  *   หมวดที่ยังไม่ถึงเซสชัน = พับไว้ + ป้าย "มาในเซสชัน X" · หมวดที่ใช้ได้ตอนนี้ (เซสชัน 2) = ดูค่าอย่างเดียว
  *   เซสชันถัดไป: สลับ enabled ในทะเบียน แล้วเติมเนื้อหาในหมวดนั้นที่ไฟล์นี้ (ช่องพิมพ์มม. ใช้ MoneyInput/ช่องตัวเลขกลาง + CommandHistory)
  * ใช้ที่: app/design/vector/[id]/editor-view.tsx (แผงคุณสมบัติ PC · แท็บข้อมูลบนมือถือ)
  */
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { DrawLook } from "@/lib/vector-editor/draw-look";
 import { StepInput } from "@/components/step-input";
 import { docMatrixOf, rotationOf, type AlignMode } from "@/lib/vector-editor/scene-edit";
@@ -22,6 +25,9 @@ import { ColorInput } from "@/components/color-picker";
 import { useBrandSwatches } from "@/lib/brand-swatches";
 import { docColors } from "@/lib/vector-editor/scene-style";
 import { Icon } from "@/components/icon";
+import { InfoHint } from "@/components/info-hint";
+import { Popover } from "@/components/popover";
+import { useUserPref } from "@/lib/use-user-pref";
 import { boxEmpty, type Box } from "@/lib/vector-editor/geometry";
 import { PROP_SECTIONS, soonLabel, type PropSectionId } from "@/lib/vector-editor/registry";
 import type { SceneItem, SceneNode, VectorScene } from "@/lib/vector-editor/scene";
@@ -51,6 +57,12 @@ type Props = {
   characterBody?: React.ReactNode;
   /** อาร์ตบอร์ด (ไม่ได้เลือกชิ้น / เครื่องมืออาร์ตบอร์ด): ขนาดหน้า มม. + พอดีกับงาน/ที่เลือก */
   artboard?: { wMm: number; hMm: number; onSize: (wMm: number, hMm: number) => void; onFitArt: () => void; onFitSel?: () => void } | null;
+  /** คำอธิบายหมวดตัวอักษร (ⓘ) — editor-view บอกว่ากำลังพิมพ์ / ใช้กับที่เลือก / ค่าข้อความใหม่ */
+  characterHint?: string;
+  /** โชว์หมวดตัวอักษรแม้ไม่ได้เลือกข้อความ (กำลังพิมพ์ / ถือเครื่องมือข้อความ) */
+  textActive?: boolean;
+  /** ปุ่ม "แก้จุด (A)" ในคำสั่งด่วน */
+  onDirect?: () => void;
   pathEdit?: PathEdit | null;
   nodeSel?: string[];
   onNodeSel?: (keys: string[]) => void;
@@ -61,7 +73,7 @@ export const focusPropField = (field: "rotate" | "w") => window.dispatchEvent(ne
 
 const colorOf = (p: SceneItem["fill"]) => (p && p.kind === "color" ? p.v : p ? "ไล่สี" : null);
 
-export function PropSections({ scene, selection, missingFonts, rev, edit, style, onEditText, onFindReplace, paths, pathEdit, nodeSel = [], onNodeSel, onOutline, onTraceImage, drawLook, onDrawLook, characterBody, tools, artboard }: Props) {
+export function PropSections({ scene, selection, missingFonts, rev, edit, style, onEditText, onFindReplace, paths, pathEdit, nodeSel = [], onNodeSel, onOutline, onTraceImage, drawLook, onDrawLook, characterBody, tools, artboard, characterHint, textActive, onDirect }: Props) {
   const brandSwatches = useBrandSwatches(!!style);
   const [pick, setPick] = useState<string | null>(null);
   const [replTo, setReplTo] = useState("#1C1C1B");
@@ -69,7 +81,10 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
   // วัดความยาว/พื้นที่: คำนวณเมื่อกด (ไฟล์ใหญ่หลายพันเส้นใช้เวลา) · เปลี่ยนชิ้นที่เลือก/แก้ฉาก = ล้างผล
   const [measured, setMeasured] = useState<{ key: string; r: MeasureResult } | null>(null);
   const measureKey = `${selection.join(",")}|${rev ?? 0}`;
-  const [open, setOpen] = useState<Record<string, boolean>>(() => Object.fromEntries(PROP_SECTIONS.map((s) => [s.id, s.enabled])));
+  // หมวดที่พับไว้ จำต่อผู้ใช้ (ค่าเริ่ม = เปิดทุกหมวด)
+  const [open, setOpenPref] = useUserPref<Record<string, boolean>>("vector_editor_prop_open", {}, (r) => (r && typeof r === "object" && !Array.isArray(r) ? (r as Record<string, boolean>) : {}));
+  const openRef = useRef(open); openRef.current = open;
+  const setOpen = (f: (o: Record<string, boolean>) => Record<string, boolean>) => setOpenPref(f(openRef.current));
   const factoryId = tools?.factory?.id ?? null;
   useEffect(() => { if (factoryId) setOpen((o) => ({ ...o, factory: true })); }, [factoryId]);
   const [lock, setLock] = useState(true);
@@ -113,64 +128,79 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
     return { items, points, spots: [...spots], colors: colors.size };
   })();
 
+  // ปุ่มเส้นที่ใช้ได้กับสิ่งที่เลือก (คำสั่งด่วน › เส้น)
+  const pathAvail = (() => {
+    const ps = paths ? selection.map((v) => paths.pathOf(v)).filter((p): p is NonNullable<typeof p> => !!p) : [];
+    const openCount = ps.filter((p) => p.subs.some((x) => !x.closed)).length;
+    return {
+      join: ps.length === 1 && openCount === 1 ? 1 : ps.length === 2 && openCount === 2 ? 2 : 0,
+      release: selection.length === 1 && ps.length === 1 && ps[0].subs.length > 1,
+      clipped: selection.some((v) => { const el = scene.node(v)?.el; return !!el && (el.hasAttribute("clip-path") || /clip-path/.test(el.getAttribute("style") ?? "")); }),
+    };
+  })();
+  const textSel = selection.some((v) => scene.node(v)?.type === "text");
+  const allText = selection.length > 0 && selection.every((v) => scene.node(v)?.type === "text");
+
   const body: Record<PropSectionId, ReactNode> = {
     artboard: !artboard ? null : (
       <div className="space-y-1.5">
         <div className="flex items-center gap-1.5">
-          <label className="flex min-w-0 flex-1 items-center gap-1"><span className="w-4 shrink-0 text-[11px] text-[#8A8984]">ก</span><StepInput value={Math.round(artboard.wMm * 100) / 100} step={1} min={1} unit="มม." className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="ความกว้างอาร์ตบอร์ด มม." onChange={(n) => n != null && n > 0 && artboard.onSize(n, artboard.hMm)} /></label>
-          <label className="flex min-w-0 flex-1 items-center gap-1"><span className="w-4 shrink-0 text-[11px] text-[#8A8984]">ส</span><StepInput value={Math.round(artboard.hMm * 100) / 100} step={1} min={1} unit="มม." className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="ความสูงอาร์ตบอร์ด มม." onChange={(n) => n != null && n > 0 && artboard.onSize(artboard.wMm, n)} /></label>
+          <label className="flex min-w-0 flex-1 items-center gap-1"><span className="w-4 shrink-0 text-[11px] text-[#8A8984]">ก</span><StepInput compact value={Math.round(artboard.wMm * 100) / 100} step={1} min={1} unit="มม." className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="ความกว้างอาร์ตบอร์ด มม." onChange={(n) => n != null && n > 0 && artboard.onSize(n, artboard.hMm)} /></label>
+          <label className="flex min-w-0 flex-1 items-center gap-1"><span className="w-4 shrink-0 text-[11px] text-[#8A8984]">ส</span><StepInput compact value={Math.round(artboard.hMm * 100) / 100} step={1} min={1} unit="มม." className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="ความสูงอาร์ตบอร์ด มม." onChange={(n) => n != null && n > 0 && artboard.onSize(artboard.wMm, n)} /></label>
         </div>
         <div className="flex flex-wrap gap-1">
           <Act icon="maximize" label="พอดีกับงานทั้งหมด" onClick={artboard.onFitArt} />
           {artboard.onFitSel && <Act icon="crop" label="พอดีกับที่เลือก" onClick={artboard.onFitSel} />}
         </div>
-        <p className="text-[10px] text-[#A8A7A1]">เปลี่ยนขนาดจากจุดกลาง · ชิ้นงานไม่ขยับ · ลากขอบหน้าได้ด้วยเครื่องมืออาร์ตบอร์ด (Shift+O) · Ctrl+Z ย้อนได้</p>
       </div>
     ),
-    transform: !hasSel ? <Empty /> : (
+    transform: !hasSel ? null : (
       <>
         <div className="mb-2 flex items-center gap-2">
           <span className="min-w-0 flex-1 truncate font-medium text-[#1C1C1B]">{node ? node.name : `เลือก ${selection.length.toLocaleString()} ชิ้น`}</span>
           {node && <span className="shrink-0 text-[#8A8984]">{NODE_TYPE_TH[node.type]}</span>}
         </div>
-        {edit ? (
-          <div className="grid grid-cols-2 gap-1.5">
-            {([["x", "X", (box![0] - scene.page[0]) * mm], ["y", "Y", (box![1] - scene.page[1]) * mm], ["w", "กว้าง", (box![2] - box![0]) * mm], ["h", "สูง", (box![3] - box![1]) * mm]] as const).map(([f, k, v]) => (
-              <label key={f} className="flex items-center gap-1" data-ve-field={f}>
-                <span className="w-7 shrink-0 text-[11px] text-[#8A8984]">{k}</span>
-                <StepInput value={Math.round(v * 100) / 100} step={1} unit="มม." className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel={`${k} มม.`}
-                  onChange={(n) => n != null && edit.setBoxMm(f, n, lock, `box:${f}:${selKey}`)} />
-              </label>
-            ))}
-            <label className="flex items-center gap-1" data-ve-field="rotate">
-              <span className="w-7 shrink-0 text-[11px] text-[#8A8984]">หมุน</span>
-              <StepInput value={rot} step={1} unit="°" className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="หมุน องศา"
-                onChange={(n) => { if (n == null) return; edit.rotate(n - rot, `rot:${selKey}`); setRot(n); }} />
+        {edit ? (() => {
+          const fld = (f: "x" | "y" | "w" | "h", k: string, name: string, v: number) => (
+            <label key={f} className="flex min-w-0 items-center gap-1" data-ve-field={f} title={`${name} (มม.)`}>
+              <span className="w-3.5 shrink-0 text-[11px] text-[#8A8984]">{k}</span>
+              <StepInput compact value={Math.round(v * 100) / 100} step={1} className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel={`${name} มม.`}
+                onChange={(n) => n != null && edit.setBoxMm(f, n, lock, `box:${f}:${selKey}`)} />
             </label>
-            <label className="flex items-center gap-1" data-ve-field="pct">
-              <span className="w-7 shrink-0 text-[11px] text-[#8A8984]">ขนาด</span>
-              <StepInput value={pct} step={5} min={1} unit="%" className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="ย่อขยาย เปอร์เซ็นต์"
-                onChange={(n) => { if (n == null || n <= 0) return; edit.scalePct((n / pct) * 100, (n / pct) * 100, `pct:${selKey}`); setPct(n); }} />
-            </label>
-            {(() => {
-              const cm = selection.length ? edit.cornerMm(selection[0]) : null;
-              return cm == null ? null : (
-                <label className="col-span-2 flex items-center gap-1" data-ve-field="corner">
-                  <span className="w-7 shrink-0 text-[11px] text-[#8A8984]">มุมมน</span>
-                  <StepInput value={cm} step={0.5} min={0} unit="มม." className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="มุมมน มม."
-                    onChange={(n) => n != null && n >= 0 && edit.setCornerMm(selection, n, `corner:${selKey}`)} />
+          );
+          return (
+            <div className="space-y-1.5">
+              <div className="grid grid-cols-[1fr_1fr_28px] items-center gap-1.5">
+                {fld("x", "X", "ตำแหน่ง X", (box![0] - scene.page[0]) * mm)}
+                {fld("y", "Y", "ตำแหน่ง Y", (box![1] - scene.page[1]) * mm)}
+                <span />
+                {fld("w", "ก", "กว้าง", (box![2] - box![0]) * mm)}
+                {fld("h", "ส", "สูง", (box![3] - box![1]) * mm)}
+                <button type="button" onClick={() => setLock((l) => !l)} aria-pressed={lock} title={lock ? "คงสัดส่วน (เปิดอยู่)" : "ไม่คงสัดส่วน"} aria-label="คงสัดส่วน กว้าง-สูง"
+                  className={`flex h-7 w-7 items-center justify-center rounded-md border text-[14px] ${lock ? "border-[#1C1C1B] bg-[#1C1C1B] text-white" : "border-[#E6E5E1] text-[#8A8984] hover:bg-[#F6F6F4]"}`}><Icon name="link" /></button>
+              </div>
+              <div className="grid grid-cols-[1fr_1fr_28px] items-center gap-1.5">
+                <label className="flex min-w-0 items-center gap-1" data-ve-field="rotate" title="หมุน (องศา)">
+                  <span className="w-3.5 shrink-0 text-[12px] text-[#8A8984]"><Icon name="ve-rotate-right" /></span>
+                  <StepInput compact value={rot} step={1} unit="°" className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="หมุน องศา"
+                    onChange={(n) => { if (n == null) return; edit.rotate(n - rot, `rot:${selKey}`); setRot(n); }} />
                 </label>
-              );
-            })()}
-            <div className="col-span-2 flex flex-wrap items-center gap-1 pt-0.5">
-              <Chip on={lock} onClick={() => setLock((l) => !l)} icon={lock ? "lock" : "lock-open"} label="คงสัดส่วน" />
-              <Act icon="rotate-2" label="↺ 90°" onClick={() => edit.rotate(90)} />
-              <Act icon="rotate-clockwise-2" label="↻ 90°" onClick={() => edit.rotate(-90)} />
-              <Act icon="arrows-exchange" label="พลิกซ้าย-ขวา" onClick={() => edit.flip("h")} />
-              <Act icon="arrows-sort" label="พลิกบน-ล่าง" onClick={() => edit.flip("v")} />
+                <label className="flex min-w-0 items-center gap-1" data-ve-field="pct" title="ย่อขยาย (%)">
+                  <span className="w-3.5 shrink-0 text-[12px] text-[#8A8984]"><Icon name="maximize" /></span>
+                  <StepInput compact value={pct} step={5} min={1} unit="%" className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="ย่อขยาย เปอร์เซ็นต์"
+                    onChange={(n) => { if (n == null || n <= 0) return; edit.scalePct((n / pct) * 100, (n / pct) * 100, `pct:${selKey}`); setPct(n); }} />
+                </label>
+                <span />
+              </div>
+              <div className="flex flex-wrap items-center gap-1">
+                <IconBtn icon="ve-rotate-left" title="หมุนซ้าย 90°" onClick={() => edit.rotate(90)} />
+                <IconBtn icon="ve-rotate-right" title="หมุนขวา 90°" onClick={() => edit.rotate(-90)} />
+                <IconBtn icon="arrows-exchange" title="พลิกซ้าย-ขวา" onClick={() => edit.flip("h")} />
+                <IconBtn icon="arrows-sort" title="พลิกบน-ล่าง" onClick={() => edit.flip("v")} />
+              </div>
             </div>
-          </div>
-        ) : (
+          );
+        })() : (
           <div className="grid grid-cols-2 gap-1.5">
             {([["X", (box![0] - scene.page[0]) * mm], ["Y", (box![1] - scene.page[1]) * mm], ["W", (box![2] - box![0]) * mm], ["H", (box![3] - box![1]) * mm]] as const).map(([k, v]) => (
               <Field key={k} k={k} v={fmtMm(v)} unit="มม." />
@@ -179,56 +209,44 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
         )}
       </>
     ),
-    align: !edit ? <p className="text-[#8A8984]">ต้องมีสิทธิ์แก้ไฟล์</p> : !hasSel ? <Empty /> : (
-      <div className="space-y-2">
+    align: !edit || !hasSel ? null : (
+      <div className="space-y-1.5 border-t border-[#F1F0EC] pt-2">
         <div className="flex flex-wrap items-center gap-1">
-          {(([["left", "layout-align-left", "ชิดซ้าย"], ["hcenter", "layout-align-center", "กึ่งกลางแนวนอน"], ["right", "layout-align-right", "ชิดขวา"], ["top", "layout-align-top", "ชิดบน"], ["vcenter", "layout-align-middle", "กึ่งกลางแนวตั้ง"], ["bottom", "layout-align-bottom", "ชิดล่าง"]]) as [AlignMode, string, string][]).map(([m, ic, t]) => (
+          {(([["left", "ve-align-left", "ชิดซ้าย"], ["hcenter", "ve-align-hcenter", "กึ่งกลางแนวนอน"], ["right", "ve-align-right", "ชิดขวา"], ["top", "ve-align-top", "ชิดบน"], ["vcenter", "ve-align-vcenter", "กึ่งกลางแนวตั้ง"], ["bottom", "ve-align-bottom", "ชิดล่าง"]]) as [AlignMode, string, string][]).map(([m, ic, t]) => (
             <IconBtn key={m} icon={ic} title={t} onClick={() => edit.align(m, toPage)} />
           ))}
-          {selection.length >= 3 && <>
-            <span className="mx-0.5 h-5 w-px bg-[#E6E5E1]" />
-            <IconBtn icon="columns" title="กระจายระยะห่างแนวนอนให้เท่ากัน" onClick={() => edit.distribute("h")} />
-            <IconBtn icon="layout-list" title="กระจายระยะห่างแนวตั้งให้เท่ากัน" onClick={() => edit.distribute("v")} />
-          </>}
         </div>
-        <Chip on={toPage || selection.length === 1} onClick={() => setToPage((t) => !t)} icon="file" label={selection.length === 1 ? "ชิดกับหน้า (ชิ้นเดียว)" : "ชิดกับหน้า แทนชิดกันเอง"} />
-        <div className="flex flex-wrap items-center gap-1">
-          <Act icon="stack-2" label="หน้าสุด" onClick={() => edit.arrange("front")} />
-          <Act icon="stack" label="หลังสุด" onClick={() => edit.arrange("back")} />
-          {selection.length >= 2 && <Act icon="folders" label="จัดกลุ่ม" onClick={edit.group} />}
-          {selection.some((v) => (scene?.node(v)?.children.length ?? 0) > 0) && <Act icon="arrows-split-2" label="แยกกลุ่ม" onClick={edit.ungroup} />}
-          <Act icon="copy" label="ทำสำเนา" onClick={() => edit.duplicate()} />
-          <Act icon="trash" label="ลบ" onClick={() => edit.remove()} />
-        </div>
-        <More>
-        <div className="flex flex-wrap items-center gap-1">
-          <Act icon="chevron-up" label="ขึ้น 1 ชั้น" onClick={() => edit.arrange("forward")} />
-          <Act icon="chevron-down" label="ลง 1 ชั้น" onClick={() => edit.arrange("backward")} />
-        </div>
-        <div className="rounded-md border border-[#EEEDE9] p-2">
-          <div className="mb-1.5 text-[11px] font-medium text-[#6B6B66]">ทำซ้ำเป็นแถว (Array)</div>
-          <div className="grid grid-cols-3 gap-1">
-            <StepInput value={arr.n} step={1} min={1} max={500} integer unit="ชุด" className="h-7 text-[12px]" ariaLabel="จำนวนชุด" onChange={(n) => setArr((a) => ({ ...a, n: n ?? 1 }))} />
-            <StepInput value={arr.dx} step={1} unit="→มม." className="h-7 text-[12px]" ariaLabel="ระยะแนวนอน มม." onChange={(n) => setArr((a) => ({ ...a, dx: n ?? 0 }))} />
-            <StepInput value={arr.dy} step={1} unit="↓มม." className="h-7 text-[12px]" ariaLabel="ระยะแนวตั้ง มม." onChange={(n) => setArr((a) => ({ ...a, dy: n ?? 0 }))} />
-          </div>
-          <button type="button" onClick={() => edit.duplicate(arr.dx, arr.dy, arr.n)} className="mt-1.5 h-7 w-full rounded-md bg-[#1C1C1B] text-[12px] font-medium text-white hover:bg-black">ทำซ้ำ {arr.n} ชุด</button>
-        </div>
-        {selection.length === 1 && (
+        <More label="กระจาย · ทำซ้ำ · เลือกที่เหมือนกัน">
           <div className="flex flex-wrap items-center gap-1">
-            <span className="text-[11px] text-[#8A8984]">เลือกชิ้นที่เหมือนกัน:</span>
-            <Act label="สีพื้น" onClick={() => edit.selectSame("fill")} />
-            <Act label="สีเส้น" onClick={() => edit.selectSame("stroke")} />
-            <Act label="ความหนาเส้น" onClick={() => edit.selectSame("strokeWidth")} />
-            <Act label="ขนาด" onClick={() => edit.selectSame("size")} />
+            {selection.length >= 3 && <>
+              <IconBtn icon="ve-distribute-h" title="กระจายระยะห่างแนวนอนให้เท่ากัน" onClick={() => edit.distribute("h")} />
+              <IconBtn icon="ve-distribute-v" title="กระจายระยะห่างแนวตั้งให้เท่ากัน" onClick={() => edit.distribute("v")} />
+            </>}
+            <Chip on={toPage || selection.length === 1} onClick={() => setToPage((t) => !t)} icon="file" label={selection.length === 1 ? "ชิดกับหน้า (ชิ้นเดียว)" : "ชิดกับหน้า"} />
           </div>
-        )}
+          <div className="rounded-md border border-[#EEEDE9] p-2">
+            <div className="mb-1.5 text-[11px] font-medium text-[#6B6B66]">ทำซ้ำเป็นแถว (Array)</div>
+            <div className="grid grid-cols-3 gap-1">
+              <StepInput compact value={arr.n} step={1} min={1} max={500} integer unit="ชุด" className="h-7 text-[12px]" ariaLabel="จำนวนชุด" onChange={(n) => setArr((a) => ({ ...a, n: n ?? 1 }))} />
+              <StepInput compact value={arr.dx} step={1} unit="→มม." className="h-7 text-[12px]" ariaLabel="ระยะแนวนอน มม." onChange={(n) => setArr((a) => ({ ...a, dx: n ?? 0 }))} />
+              <StepInput compact value={arr.dy} step={1} unit="↓มม." className="h-7 text-[12px]" ariaLabel="ระยะแนวตั้ง มม." onChange={(n) => setArr((a) => ({ ...a, dy: n ?? 0 }))} />
+            </div>
+            <button type="button" onClick={() => edit.duplicate(arr.dx, arr.dy, arr.n)} className="mt-1.5 h-7 w-full rounded-md bg-[#1C1C1B] text-[12px] font-medium text-white hover:bg-black">ทำซ้ำ {arr.n} ชุด</button>
+          </div>
+          {selection.length === 1 && (
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="text-[11px] text-[#8A8984]">เลือกชิ้นที่เหมือนกัน:</span>
+              <Act label="สีพื้น" onClick={() => edit.selectSame("fill")} />
+              <Act label="สีเส้น" onClick={() => edit.selectSame("stroke")} />
+              <Act label="ความหนาเส้น" onClick={() => edit.selectSame("strokeWidth")} />
+              <Act label="ขนาด" onClick={() => edit.selectSame("size")} />
+            </div>
+          )}
         </More>
       </div>
     ),
     appearance: !hasSel ? (drawLook && onDrawLook ? (
       <div className="space-y-1.5">
-        <p className="text-[11px] text-[#8A8984]">ไม่ได้เลือกชิ้น — สีนี้ใช้กับชิ้นที่จะวาดต่อไป (หลอดดูดสีคลิกชิ้นไหน = เก็บสีชิ้นนั้นมาไว้ตรงนี้)</p>
         {(["fill", "stroke"] as const).map((k) => (
           <div key={k} className="flex items-center gap-1.5">
             <span className="w-9 shrink-0 text-[11px] text-[#8A8984]">{k === "fill" ? "พื้น" : "เส้น"}</span>
@@ -237,8 +255,8 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
               className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md border text-[13px] ${drawLook[k] ? "border-[#E6E5E1] text-[#8A8984] hover:bg-[#F6F6F4]" : "border-[#1C1C1B] text-[#1C1C1B]"}`}><Icon name="ban" /></button>
           </div>
         ))}
-        <label className="flex items-center gap-1"><span className="w-9 shrink-0 text-[11px] text-[#8A8984]">เหลี่ยม</span><StepInput value={drawLook.sides ?? 6} step={1} min={3} max={100} className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="จำนวนเหลี่ยม (เครื่องมือรูปหลายเหลี่ยม)" onChange={(n) => n != null && n >= 3 && onDrawLook({ ...drawLook, sides: Math.min(100, Math.round(n)) })} /></label>
-        <label className="flex items-center gap-1"><span className="w-9 shrink-0 text-[11px] text-[#8A8984]">หนา</span><StepInput value={drawLook.strokeMm} step={0.1} min={0} unit="มม." className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="ความหนาเส้นชิ้นถัดไป มม." onChange={(n) => n != null && n >= 0 && onDrawLook({ ...drawLook, strokeMm: n })} /></label>
+        <label className="flex items-center gap-1"><span className="w-9 shrink-0 text-[11px] text-[#8A8984]">เหลี่ยม</span><StepInput compact value={drawLook.sides ?? 6} step={1} min={3} max={100} className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="จำนวนเหลี่ยม (เครื่องมือรูปหลายเหลี่ยม)" onChange={(n) => n != null && n >= 3 && onDrawLook({ ...drawLook, sides: Math.min(100, Math.round(n)) })} /></label>
+        <label className="flex items-center gap-1"><span className="w-9 shrink-0 text-[11px] text-[#8A8984]">หนา</span><StepInput compact value={drawLook.strokeMm} step={0.1} min={0} unit="มม." className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="ความหนาเส้นชิ้นถัดไป มม." onChange={(n) => n != null && n >= 0 && onDrawLook({ ...drawLook, strokeMm: n })} /></label>
       </div>
     ) : null) : style ? (() => {
       const look = style.currentLook();
@@ -247,7 +265,7 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
         <div className="flex items-center gap-1.5">
           <span className="w-9 shrink-0 text-[11px] text-[#8A8984]">{label}</span>
           <div className="min-w-0 flex-1"><ColorInput value={look[k] && look[k] !== "ไล่สี" ? look[k]! : ""} swatches={brandSwatches} onChange={(v) => v && style.setLook({ [k]: v })} /></div>
-          {look[k] && <StepInput value={Math.round((k === "fill" ? look.fillOpacity : look.strokeOpacity) * 100)} step={5} min={0} max={100} unit="%" className="h-7 w-[72px] shrink-0 text-[12px]" ariaLabel={`ความทึบ${label} %`}
+          {look[k] && <StepInput compact value={Math.round((k === "fill" ? look.fillOpacity : look.strokeOpacity) * 100)} step={5} min={0} max={100} unit="%" className="h-7 w-[72px] shrink-0 text-[12px]" ariaLabel={`ความทึบ${label} %`}
             onChange={(n) => n != null && style.setLook(k === "fill" ? { fillOpacity: Math.min(100, Math.max(0, n)) / 100 } : { strokeOpacity: Math.min(100, Math.max(0, n)) / 100 })} />}
           <button type="button" onClick={() => style.setLook({ [k]: null })} title={`ไม่มี${label}`} aria-label={`ไม่มี${label}`}
             className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md border text-[13px] ${look[k] ? "border-[#E6E5E1] text-[#8A8984] hover:bg-[#F6F6F4]" : "border-[#1C1C1B] text-[#1C1C1B]"}`}><Icon name="ban" /></button>
@@ -258,8 +276,8 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
           {colorRow("fill", "พื้น")}
           {colorRow("stroke", "เส้น")}
           <div className="grid grid-cols-2 gap-1.5">
-            <label className="flex items-center gap-1"><span className="w-9 shrink-0 text-[11px] text-[#8A8984]">หนา</span><StepInput value={Math.round(look.strokeMm * 100) / 100} step={0.1} min={0} unit="มม." className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="ความหนาเส้น มม." onChange={(n) => n != null && n >= 0 && style.setLook({ strokeMm: n })} /></label>
-            <label className="flex items-center gap-1"><span className="w-9 shrink-0 text-[11px] text-[#8A8984]" title="ความทึบทั้งชิ้น">ทั้งชิ้น</span><StepInput value={Math.round(look.opacity * 100)} step={5} min={0} max={100} unit="%" className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="ความทึบ %" onChange={(n) => n != null && style.setLook({ opacity: Math.min(100, Math.max(0, n)) / 100 })} /></label>
+            <label className="flex items-center gap-1"><span className="w-9 shrink-0 text-[11px] text-[#8A8984]">หนา</span><StepInput compact value={Math.round(look.strokeMm * 100) / 100} step={0.1} min={0} unit="มม." className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="ความหนาเส้น มม." onChange={(n) => n != null && n >= 0 && style.setLook({ strokeMm: n })} /></label>
+            <label className="flex items-center gap-1"><span className="w-9 shrink-0 text-[11px] text-[#8A8984]" title="ความทึบทั้งชิ้น">ทั้งชิ้น</span><StepInput compact value={Math.round(look.opacity * 100)} step={5} min={0} max={100} unit="%" className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="ความทึบ %" onChange={(n) => n != null && style.setLook({ opacity: Math.min(100, Math.max(0, n)) / 100 })} /></label>
           </div>
           <div className="flex flex-wrap gap-1">
             <Chip on={look.dashed} onClick={() => style.setLook({ dashed: !look.dashed })} icon="line-dashed" label="เส้นประ" />
@@ -277,10 +295,20 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
               );
             })()}
           </div>
+          {(() => {
+            const cm = edit && selection.length ? edit.cornerMm(selection[0]) : null;
+            return cm == null || !edit ? null : (
+              <label className="flex items-center gap-1" data-ve-field="corner" title="มุมมน (ลากจุดกลมในกรอบบนผ้าใบได้ด้วย)">
+                <span className="w-9 shrink-0 text-[11px] text-[#8A8984]">มุมมน</span>
+                <StepInput compact value={cm} step={0.5} min={0} unit="มม." className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="มุมมน มม."
+                  onChange={(n) => n != null && n >= 0 && edit.setCornerMm(selection, n, `corner:${selKey}`)} />
+              </label>
+            );
+          })()}
           {node?.font && <div className="text-[#6B6B66]">ฟอนต์ {node.font}{missingFonts.has(node.font) ? " (หาย)" : ""}</div>}
         </div>
       );
-    })() : !node ? (hasSel ? <p className="text-[#8A8984]">เลือกชิ้นเดียวเพื่อดูสี</p> : <Empty />) : (() => {
+    })() : !node ? (hasSel ? <p className="text-[#8A8984]">เลือกชิ้นเดียวเพื่อดูสี</p> : null) : (() => {
       const it = node.end > node.start ? scene.items[node.start] : null;
       const fill = it ? colorOf(it.fill) : null, stroke = it ? colorOf(it.stroke) : null;
       return (
@@ -298,14 +326,6 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
       );
     })(),
     path: !paths ? null : (() => {
-      // ปุ่มที่ใช้ได้กับสิ่งที่เลือก (ที่เหลือซ่อน · E1)
-      const ps = selection.map((v) => paths.pathOf(v)).filter((p): p is NonNullable<typeof p> => !!p);
-      const openCount = ps.filter((p) => p.subs.some((x) => !x.closed)).length;
-      const pathAvail = {
-        join: ps.length === 1 && openCount === 1 ? 1 : ps.length === 2 && openCount === 2 ? 2 : 0,
-        release: selection.length === 1 && ps.length === 1 && ps[0].subs.length > 1,
-        clipped: selection.some((v) => { const el = scene?.node(v)?.el; return !!el && (el.hasAttribute("clip-path") || /clip-path/.test(el.getAttribute("style") ?? "")); }),
-      };
       const mm = scene?.mmPerUnit ?? 1;
       const one = nodeSel.length === 1 && pathEdit ? (() => { const [si, ni] = nodeSel[0].split(":").map(Number); const n = pathEdit.subs[si]?.nodes[ni]; return n ? apply(pathEdit.m, n.x, n.y) : null; })() : null;
       const nodesTotal = pathEdit ? pathEdit.subs.reduce((a, p) => a + p.nodes.length, 0) : 0;
@@ -316,8 +336,8 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
               <div className="text-[11px] text-[#6B6B66]">{nodesTotal.toLocaleString()} จุด · {pathEdit.subs.length} ท่อน{pathEdit.subs.some((p) => !p.closed) ? " · มีเส้นเปิด" : ""} · เลือกแล้ว {nodeSel.length} จุด</div>
               {one && pathEdit && (
                 <div className="grid grid-cols-2 gap-1.5">
-                  <label className="flex items-center gap-1"><span className="w-4 text-[11px] text-[#8A8984]">X</span><StepInput value={Math.round(one[0] * mm * 100) / 100} step={0.1} unit="มม." className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="ตำแหน่งจุด X มม." onChange={(n) => n != null && paths.setNodeDoc(pathEdit.vid, nodeSel[0], n / mm, one[1])} /></label>
-                  <label className="flex items-center gap-1"><span className="w-4 text-[11px] text-[#8A8984]">Y</span><StepInput value={Math.round(one[1] * mm * 100) / 100} step={0.1} unit="มม." className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="ตำแหน่งจุด Y มม." onChange={(n) => n != null && paths.setNodeDoc(pathEdit.vid, nodeSel[0], one[0], n / mm)} /></label>
+                  <label className="flex items-center gap-1"><span className="w-4 text-[11px] text-[#8A8984]">X</span><StepInput compact value={Math.round(one[0] * mm * 100) / 100} step={0.1} unit="มม." className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="ตำแหน่งจุด X มม." onChange={(n) => n != null && paths.setNodeDoc(pathEdit.vid, nodeSel[0], n / mm, one[1])} /></label>
+                  <label className="flex items-center gap-1"><span className="w-4 text-[11px] text-[#8A8984]">Y</span><StepInput compact value={Math.round(one[1] * mm * 100) / 100} step={0.1} unit="มม." className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="ตำแหน่งจุด Y มม." onChange={(n) => n != null && paths.setNodeDoc(pathEdit.vid, nodeSel[0], one[0], n / mm)} /></label>
                 </div>
               )}
               <div className="flex flex-wrap gap-1">
@@ -325,29 +345,12 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
                 {nodeSel.length > 0 && <Act icon="vector-bezier" label="มุม ↔ โค้ง" onClick={() => paths.toggleNodeSmooth(pathEdit.vid, nodeSel)} />}
                 {nodeSel.length > 0 && <Act icon="trash" label="ลบจุด" onClick={() => { if (paths.deleteNodes(pathEdit.vid, nodeSel)) onNodeSel?.([]); }} />}
               </div>
-              <p className="text-[11px] text-[#8A8984]">ลากจุด/มือจับ · Shift = ล็อก 45° · Alt+ลากมือจับ = หักมุม · ลูกศร = ขยับ 1 มม. (Shift 10)</p>
             </>
-          ) : <p className="text-[#8A8984]">กด A (เลือกจุด) แล้วคลิกเส้น 1 ชิ้นเพื่อแก้จุดโหนด · P = ปากกา · C = กรรไกร</p>}
-          {hasSel && (
-            <div className="flex flex-wrap gap-1 border-t border-[#F1F0EC] pt-2">
-              {paths.canConvert() && <Act icon="vector-bezier" label="แปลงเป็นเส้น (แก้จุดได้)" onClick={() => paths.convertToPath()} />}
-              {pathAvail.join && <Act icon="link" label={pathAvail.join === 1 ? "ปิดเส้น" : "ต่อ 2 เส้น"} onClick={() => paths.join()} />}
-              {selection.length >= 2 && <Act icon="layers-subtract" label="Compound" onClick={() => paths.makeCompound()} />}
-              {pathAvail.release && <Act icon="circle-dashed" label="แยก Compound" onClick={() => paths.releaseCompound()} />}
-              {selection.length >= 2 && <Act icon="crop" label="ตัดกรอบ" onClick={() => paths.makeClip()} />}
-              {pathAvail.clipped && <Act icon="circle-x" label="เลิกตัดกรอบ" onClick={() => paths.releaseClip()} />}
-              <More>
-                <div className="flex flex-wrap gap-1">
-                  <Act icon="droplet" label="เจาะช่อง even-odd" onClick={() => paths.setFillRule("evenodd")} />
-                  <Act icon="circle" label="เจาะช่อง nonzero" onClick={() => paths.setFillRule("nonzero")} />
-                </div>
-              </More>
-            </div>
-          )}
+          ) : null}
         </div>
       );
     })(),
-    pathfinder: !paths ? null : !selection.length ? <p className="text-[#8A8984]">เลือกรูปทรงปิดตั้งแต่ 2 ชิ้น · มีด (ในแถบเครื่องมือ) = ลากผ่าชิ้นให้ขาด · Shape Builder (Shift+M) = ลากผ่านส่วนทับเพื่อรวม</p> : (
+    pathfinder: !paths || selection.length < 2 ? null : (
       <div className="space-y-1.5">
         {selection.length >= 2 ? (
           <>
@@ -365,9 +368,8 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
               <Act icon="square-plus" label="ตัด + รวมสีเดียวกัน (Merge)" onClick={() => void paths.pathfinder("merge")} />
               <Act icon="layers-subtract" label="ลบด้วยชิ้นล่าง" onClick={() => void paths.pathfinder("minusBack")} />
             </div>
-            <p className="text-[10px] text-[#A8A7A1]">รวม/ลบ/ทับ/แบ่ง ใช้สีชิ้นล่างสุด · Trim/Merge แต่ละชิ้นคงสีเดิม · Ctrl+Z ย้อนได้</p>
           </>
-        ) : <p className="text-[#8A8984]">รวม/ตัด ต้องเลือกรูปทรงปิดตั้งแต่ 2 ชิ้น</p>}
+        ) : null}
         <Act icon="vector-bezier" label="แปลงเส้นขอบเป็นรูปทรง (Outline Stroke)" onClick={() => void paths.outlineStroke()} />
       </div>
     ),
@@ -397,7 +399,7 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
                   ) : typeof p.default === "string" ? (
                     <input value={String(v ?? "")} onChange={(e) => tools.setValue(p.key, e.target.value)} className="h-7 w-28 rounded-md border border-[#E6E5E1] px-1.5 text-[12px]" />
                   ) : (
-                    <StepInput value={typeof v === "number" ? v : Number(p.default)} step={p.step ?? 1} min={p.min} max={p.max} unit={p.unit === "mm" ? "มม." : undefined} className="h-7 w-[92px] text-[12px]" ariaLabel={p.label}
+                    <StepInput compact value={typeof v === "number" ? v : Number(p.default)} step={p.step ?? 1} min={p.min} max={p.max} unit={p.unit === "mm" ? "มม." : undefined} className="h-7 w-[92px] text-[12px]" ariaLabel={p.label}
                       onChange={(n) => n != null && tools.setValue(p.key, n)} />
                   )}
                 </label>
@@ -409,7 +411,7 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
               <Act icon="x" label="ปิด" onClick={() => tools.setFactory(null)} />
             </div>
           </div>
-        ) : !tools.selImage && <p className="text-[#8A8984]">เลือกเส้นขอบชิ้นงาน แล้วเลือกเครื่องมือ · เลือกรูปบนผ้าใบ = แปลงรูปเป็นเส้นตรงนั้น · สีเส้นตามงานเครื่องตัด (ส่งออก DXF แยกเลเยอร์เอง)</p>}
+        ) : null}
       </div>
     ),
     character: !style ? null : (
@@ -430,12 +432,11 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
       return (
         <div className="space-y-2">
           <div className="flex items-center gap-1">
-            <span className="text-[11px] text-[#8A8984]">กดสี = ใส่</span>
             <Chip on={swatchMode === "fill"} onClick={() => setSwatchMode("fill")} icon="paint" label="พื้น" />
             <Chip on={swatchMode === "stroke"} onClick={() => setSwatchMode("stroke")} icon="line" label="เส้น" />
           </div>
           <div>
-            <div className="mb-1 text-[11px] font-medium text-[#6B6B66]">สีในไฟล์ ({cols.length}) · กดค้าง/คลิกขวา = แทนสีนี้</div>
+            <div className="mb-1 text-[11px] font-medium text-[#6B6B66]">สีในไฟล์ ({cols.length})</div>
             <div className="flex flex-wrap gap-1">
               {cols.map((c) => (
                 <button key={c.color} type="button" title={`${c.color} · ${c.count} ชิ้น`}
@@ -484,24 +485,71 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
         ) : scene && <Act icon="ruler-measure" label="วัดความยาวเส้น + พื้นที่" onClick={() => setMeasured({ key: measureKey, r: measureScene(scene, selection) })} />}
       </div>
     ),
+    quick: !edit || !hasSel ? null : (
+      <div className="flex flex-wrap items-center gap-1">
+        {selection.length >= 2 && <Act icon="folders" label="จัดกลุ่ม" onClick={edit.group} />}
+        {selection.some((v) => (scene?.node(v)?.children.length ?? 0) > 0) && <Act icon="arrows-split-2" label="ยกเลิกกลุ่ม" onClick={edit.ungroup} />}
+        <Menu icon="stack-2" label="เรียงชั้น" items={[["stack-2", "หน้าสุด", () => edit.arrange("front")], ["chevron-up", "ขึ้น 1 ชั้น", () => edit.arrange("forward")], ["chevron-down", "ลง 1 ชั้น", () => edit.arrange("backward")], ["stack", "หลังสุด", () => edit.arrange("back")]]} />
+        {allText ? (onOutline && <Act icon="vector-bezier" label="แปลงเป็นเส้น" onClick={onOutline} />) : paths && (
+          <Menu icon="layers-subtract" label="Pathfinder" items={[
+            ...(selection.length >= 2 ? ([["square-plus", "รวม", () => void paths.pathfinder("unite")], ["minus", "ลบด้วยชิ้นบน", () => void paths.pathfinder("subtract")], ["square-rounded", "เหลือส่วนทับ", () => void paths.pathfinder("intersect")], ["circle-dashed", "ตัดส่วนทับออก", () => void paths.pathfinder("exclude")], ["arrows-split-2", "แบ่งตามรอยทับ", () => void paths.pathfinder("divide")]] as MenuItem[]) : []),
+            ["vector-bezier", "แปลงเส้นขอบเป็นรูปทรง", () => void paths.outlineStroke()],
+          ]} />
+        )}
+        {onDirect && !allText && <Act icon="direct-select" label="แก้จุด (A)" onClick={onDirect} />}
+        <Act icon="copy" label="ทำสำเนา" onClick={() => edit.duplicate()} />
+        <Act icon="trash" label="ลบ" onClick={() => edit.remove()} />
+        {paths && <Menu icon="dots-vertical" label="เส้น" items={[
+          ...(paths.canConvert() ? [["vector-bezier", "แปลงเป็นเส้น (แก้จุดได้)", () => paths.convertToPath()]] as MenuItem[] : []),
+          ...(pathAvail.join ? [["link", pathAvail.join === 1 ? "ปิดเส้น" : "ต่อ 2 เส้น", () => paths.join()]] as MenuItem[] : []),
+          ...(selection.length >= 2 ? [["layers-subtract", "รวมเป็น Compound", () => paths.makeCompound()], ["crop", "ตัดกรอบ (Clip)", () => paths.makeClip()]] as MenuItem[] : []),
+          ...(pathAvail.release ? [["circle-dashed", "แยก Compound", () => paths.releaseCompound()]] as MenuItem[] : []),
+          ...(pathAvail.clipped ? [["circle-x", "เลิกตัดกรอบ", () => paths.releaseClip()]] as MenuItem[] : []),
+          ["droplet", "เจาะช่อง even-odd", () => paths.setFillRule("evenodd")],
+          ["circle", "เจาะช่อง nonzero", () => paths.setFillRule("nonzero")],
+        ]} />}
+      </div>
+    ),
   };
+
+  // โชว์เฉพาะหมวดที่ใช้กับสิ่งที่เลือก (แบบ B)
+  const visible: Record<PropSectionId, boolean> = {
+    artboard: !!artboard,
+    transform: hasSel,
+    align: false, // รวมอยู่ในหมวดตำแหน่ง · ขนาด · จัดชิด
+    appearance: hasSel || !!(drawLook && onDrawLook),
+    character: !!style && (textSel || !!textActive),
+    path: !!pathEdit,
+    pathfinder: !!paths && selection.length >= 2,
+    swatches: !!style && hasSel,
+    factory: !!tools && (hasSel || !!tools.factory),
+    measure: hasSel,
+    quick: !!edit && hasSel,
+  };
+  const titleOf = (s: (typeof PROP_SECTIONS)[number]) => (s.id === "appearance" && !hasSel ? "สีเริ่มต้น" : s.title);
+  const hintOf = (s: (typeof PROP_SECTIONS)[number]) =>
+    s.id === "appearance" && !hasSel ? "ใช้กับชิ้นที่จะวาดต่อไป · หลอดดูดสีคลิกชิ้นไหน = เก็บสีชิ้นนั้นมาไว้ตรงนี้"
+      : s.id === "character" && characterHint ? characterHint : s.hint;
 
   return (
     <div className="text-[12px]">
       {PROP_SECTIONS.map((s) => {
-        if (s.id === "artboard" && !artboard) return null;
-        const isOpen = open[s.id] && s.enabled;
+        if (!visible[s.id]) return null;
+        const isOpen = (open[s.id] ?? true) && s.enabled;
+        const hint = hintOf(s);
         return (
-          <section key={s.id} className="border-t border-[#F1F0EC] first:border-t-0">
-            <button type="button" disabled={!s.enabled} onClick={() => setOpen((o) => ({ ...o, [s.id]: !o[s.id] }))} aria-expanded={isOpen}
-              className={`flex h-8 w-full items-center gap-1.5 px-3 text-left ${s.enabled ? "text-[#1C1C1B] hover:bg-[#FAFAF8]" : "cursor-default text-[#B5B4AE]"}`}
-              title={s.enabled ? s.note : soonLabel(s.session)}>
-              <span className="text-[10px] text-[#A8A7A1]"><Icon name={isOpen ? "chevron-down" : "chevron-right"} /></span>
-              <span className="flex-1 font-medium">{s.title}</span>
+          <section key={s.id} data-prop-section={s.id} className="border-t border-[#F1F0EC] first:border-t-0">
+            <div className="flex h-8 items-center gap-1.5 pr-3">
+              <button type="button" disabled={!s.enabled} onClick={() => setOpen((o) => ({ ...o, [s.id]: !(o[s.id] ?? true) }))} aria-expanded={isOpen}
+                className={`flex h-8 min-w-0 flex-1 items-center gap-1.5 pl-3 text-left ${s.enabled ? "text-[#1C1C1B] hover:bg-[#FAFAF8]" : "cursor-default text-[#B5B4AE]"}`}>
+                <span className="text-[10px] text-[#A8A7A1]"><Icon name={isOpen ? "chevron-down" : "chevron-right"} /></span>
+                <span className="truncate font-medium">{titleOf(s)}</span>
+              </button>
+              {hint && <InfoHint side="right" label={`วิธีใช้ ${titleOf(s)}`}>{hint}</InfoHint>}
               {!s.enabled ? <span className="rounded bg-[#F1F0EC] px-1.5 py-0.5 text-[10px] text-[#8A8984]">{soonLabel(s.session)}</span>
                 : s.readOnly ? <span className="text-[10px] text-[#A8A7A1]">ดูอย่างเดียว</span> : null}
-            </button>
-            {isOpen && <div className="px-3 pb-2.5">{body[s.id]}{s.readOnly && s.note && <p className="mt-1.5 text-[10px] text-[#A8A7A1]">{s.note}</p>}</div>}
+            </div>
+            {isOpen && <div className="px-3 pb-2.5">{body[s.id]}{s.id === "transform" && body.align}</div>}
           </section>
         );
       })}
@@ -520,15 +568,32 @@ function Chip({ on, onClick, icon, label }: { on: boolean; onClick: () => void; 
 }
 const fmtNum = (v: number, dp: number) => v.toLocaleString("th-TH", { minimumFractionDigits: dp, maximumFractionDigits: dp });
 /** ปุ่มที่ใช้ไม่บ่อย เก็บไว้ใน "เพิ่มเติม…" (E1) */
-function More({ children }: { children: ReactNode }) {
+function More({ children, label = "เพิ่มเติม…" }: { children: ReactNode; label?: string }) {
   return (
     <details className="group w-full">
-      <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-[#6B6B66] hover:bg-[#F6F6F4]"><span className="inline-flex transition-transform group-open:rotate-90"><Icon name="chevron-right" /></span>เพิ่มเติม…</summary>
+      <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-[#6B6B66] hover:bg-[#F6F6F4]"><span className="inline-flex transition-transform group-open:rotate-90"><Icon name="chevron-right" /></span>{label}</summary>
       <div className="mt-1 space-y-2">{children}</div>
     </details>
   );
 }
-function Empty() { return <p className="text-[#8A8984]">คลิกชิ้นบนผ้าใบหรือในแผงเลเยอร์เพื่อดูค่า</p>; }
+type MenuItem = [icon: string, label: string, run: () => void];
+/** ปุ่ม ▾ เปิดเมนูสั้น (คำสั่งด่วน) — ใช้ Popover กลาง */
+function Menu({ icon, label, items }: { icon: string; label: string; items: MenuItem[] }) {
+  if (!items.length) return null;
+  return (
+    <Popover align="left" panelClassName="w-56 py-1" trigger={(toggle, isOpen) => (
+      <button type="button" onClick={toggle} aria-expanded={isOpen} aria-haspopup="menu" className="inline-flex h-7 items-center gap-1 rounded-md border border-[#E6E5E1] px-2 text-[11px] text-[#4A4A46] hover:bg-[#F6F6F4]"><Icon name={icon} />{label}<span className="text-[9px] text-[#8A8984]"><Icon name="chevron-down" /></span></button>
+    )}>
+      {(close) => (
+        <div role="menu" aria-label={label} className="text-[12px]">
+          {items.map(([ic, l, run]) => (
+            <button key={l} type="button" role="menuitem" onClick={() => { run(); close(); }} className="flex min-h-8 w-full items-center gap-2 px-3 py-1 text-left hover:bg-[#F6F6F4]"><span className="text-[14px] text-[#6B6B66]"><Icon name={ic} /></span>{l}</button>
+          ))}
+        </div>
+      )}
+    </Popover>
+  );
+}
 function Field({ k, v, unit, soon }: { k: string; v: string; unit: string; soon?: string }) {
   return (
     <div className={`flex h-7 items-center gap-1.5 rounded-md border border-[#E6E5E1] px-2 ${soon ? "bg-[#F6F6F4] text-[#B5B4AE]" : "bg-[#FAFAF8]"}`} title={soon ? `แก้ได้ในเซสชัน ${soon}` : undefined}>
