@@ -49,3 +49,19 @@ describe("PDF เวกเตอร์ (pdf-lib ใน public/vendor)", () => {
     expect(green).toContain("M16 10H64");   // y 10..50 (หน่วยเดิม) = ครึ่งบน
   }, 60000);
 });
+
+describe("PDF หลายหน้า (F2)", () => {
+  it("2 หน้า ขนาดต่างกัน → ไฟล์เดียว 2 หน้า ขนาดถูกทุกหน้า", async () => {
+    const { buildMultiPagePdf } = await import("@/lib/vector-editor/export-run");
+    const p1 = collectDrawOps(SVG);
+    const p2 = collectDrawOps(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 300"><rect x="0" y="0" width="100" height="300" fill="#ff0000"/></svg>`);
+    const pdf = await buildMultiPagePdf(PDFLib, [{ ops: p1.ops, box: p1.page, mmPerUnit: 0.5 }, { ops: p2.ops, box: p2.page, mmPerUnit: 1 }], [{ id: "img1", mime: "image/png", bytes: PNG1, width: 2, height: 2, page: 1, name: "a.png" }], "หลายหน้า");
+    const { pdfPagesToSvg } = await import("@/lib/pdf-to-svg");
+    const pages = await pdfPagesToSvg(pdf, 5);
+    expect(pages).toHaveLength(2);
+    expect(pages[0].width).toBeCloseTo((100 * 72) / 25.4, 0);
+    expect(pages[1].width).toBeCloseTo((100 * 72) / 25.4, 0);
+    expect(pages[1].height).toBeCloseTo((300 * 72) / 25.4, 0);
+    expect(pages[1].svg).toMatch(/#ff0000/i);
+  }, 60000);
+});

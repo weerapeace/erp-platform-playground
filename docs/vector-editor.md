@@ -132,5 +132,5 @@ SVG · PDF · AI · EPS · DXF · PNG · JPG · ไม่เกิน 200 MB ต
 - **ของกลางที่ใช้:** `ERPModal` · `ERPInput` · `toast` · `UploadProgress` · `lib/image-clipboard` (`canCopyImage` / `downloadBlob`) · pdf-lib ใน public/vendor ผ่าน `loadPdfLib` (lib/pdf-merge-engine) · `uploadVectorBlob` (kind export)
 - **สิทธิ์:** ปุ่มส่งออกโชว์เมื่อมี `vector.export` · บันทึกลง Drive ต้องมี `vector.edit` (ด่านเดิมของ upload) · ประวัติ `vector.export` ทุกครั้ง (ดาวน์โหลด/คัดลอก = /api/vector-files/[id]/export-log · Drive = upload route)
 - **ห้ามใช้เมื่อ:** ต้องการไฟล์ตัดเครื่อง (EPS/DXF/PLT) → เซสชัน 9 · ต้องการข้อความเป็นเส้นใน PDF เวกเตอร์ → ยังไม่ได้ (เลือก PDF แบบภาพ)
-- **ข้อจำกัด:** ไล่เฉดสีใน PDF เวกเตอร์ = สีแรก · มาสก์/ฟิลเตอร์ข้าม · ภาพใหญ่เกิน 10000 px/ด้าน หรือ 60 ล้านพิกเซล ลด dpi ให้อัตโนมัติ (บอกในหน้าจอ) · ส่งออกทีละหน้า
+- **ข้อจำกัด:** ไล่เฉดสีใน PDF เวกเตอร์ = สีแรก · มาสก์/ฟิลเตอร์ข้าม · ภาพใหญ่เกิน 10000 px/ด้าน หรือ 60 ล้านพิกเซล ลด dpi ให้อัตโนมัติ (บอกในหน้าจอ) · ส่งออกทุกหน้าเป็น PDF ไฟล์เดียวได้ (PNG/SVG ทีละหน้า)
 - ไฟล์: `lib/vector-editor/export.ts` (pure) · `lib/vector-editor/export-run.ts` · `components/vector-editor/export-dialog.tsx` · รายละเอียด docs/vector-editor/HANDOFF.md

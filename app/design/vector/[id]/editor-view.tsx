@@ -891,7 +891,8 @@ export function VectorEditorView({ id }: { id: string }) {
         )}
         {page && exportOpen && (
           <VectorExportDialog open onClose={() => setExportOpen(false)} fileId={file!.id} fileName={file!.name} svg={scene?.serialize() ?? page.svg} mmPerUnit={page.mmPerUnit}
-            images={doc?.images ?? []} selectedVids={selection} page={pageIdx + 1} pages={doc?.pages.length} canSave={canEdit && !file!.deleted_at} onSaved={() => void load()} />
+            images={doc?.images ?? []} selectedVids={selection} page={pageIdx + 1} pages={doc?.pages.length} canSave={canEdit && !file!.deleted_at} onSaved={() => void load()}
+            allPages={doc && doc.pages.length > 1 ? () => doc.pages.map((pg, i) => ({ svg: i === pageIdx ? (scene?.serialize() ?? pg.svg) : pg.svg, mmPerUnit: pg.mmPerUnit })) : undefined} />
         )}
         {doc?.dxf && <DxfUnitModal open={dxfModal} onClose={() => setDxfModal(false)} phone={phone} info={doc.dxf} onApply={applyDxf} />}
         <VectorEditModal row={file!} open={editOpen} onClose={() => setEditOpen(false)} onSaved={() => void load()} />

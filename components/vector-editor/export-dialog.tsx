@@ -19,7 +19,7 @@ import { canCopyImage, downloadBlob } from "@/lib/image-clipboard";
 import { uploadVectorBlob } from "@/lib/vector-editor/client";
 import type { VImage } from "@/lib/vector-editor/import-svg";
 import { EXPORT_DPI, EXPORT_DEFAULT_DPI, buildExportSvg, exportFileName, exportPixelSize, type ExportFormat, type ExportScope } from "@/lib/vector-editor/export";
-import { copyPng, copySvg, imageHrefResolver, inspectExport, logExport, makeExport, type PdfMode } from "@/lib/vector-editor/export-run";
+import { copyPng, copySvg, imageHrefResolver, inspectExport, logExport, makeAllPagesPdf, makeExport, type PdfMode } from "@/lib/vector-editor/export-run";
 
 export type VectorExportDialogProps = {
   open: boolean; onClose: () => void;
@@ -30,7 +30,10 @@ export type VectorExportDialogProps = {
   /** บันทึกลง Drive ได้ไหม (สิทธิ์แก้ + ไฟล์ไม่อยู่ในถังขยะ) */
   canSave: boolean;
   onSaved?: () => void;
+  /** ทุกหน้าของไฟล์ (หน้าที่แก้อยู่ = ฉบับแก้แล้ว) — ส่งมาเมื่อมีมากกว่า 1 หน้า → โชว์ตัวเลือก "ทุกหน้า (PDF เดียว)" */
+  allPages?: () => { svg: string; mmPerUnit: number }[];
 };
+type UiScope = ExportScope | "all";
 
 const MARGINS = [0, 1, 2, 5] as const;
 const FORMATS: { key: ExportFormat; label: string; hint: string }[] = [
@@ -62,8 +65,12 @@ const Row = ({ label, children }: { label: string; children: React.ReactNode }) 
 export function VectorExportDialog(p: VectorExportDialogProps) {
   const toast = useToast();
   const hasSel = p.selectedVids.length > 0;
-  const [scope, setScope] = useState<ExportScope>(hasSel ? "selection" : "page");
-  const [format, setFormat] = useState<ExportFormat>("png");
+  const [scope, setScope] = useState<UiScope>(hasSel ? "selection" : "page");
+  const [pickedFormat, setFormat] = useState<ExportFormat>("png");
+  const multi = !!p.allPages && (p.pages ?? 1) > 1;
+  const isAll = scope === "all" && multi;
+  const format: ExportFormat = isAll ? "pdf" : pickedFormat;   // ทุกหน้า = PDF ไฟล์เดียวเท่านั้น
+  const exportScope: ExportScope = scope === "selection" ? "selection" : "page";
   const [dpi, setDpi] = useState<number>(EXPORT_DEFAULT_DPI);
   const [bg, setBg] = useState<"transparent" | "white">("transparent");
   const [margin, setMargin] = useState<number>(0);
@@ -78,14 +85,24 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
 
   const vids = scope === "selection" ? p.selectedVids : null;
   const info = useMemo(() => (p.open ? inspectExport(p.svg, vids) : null), [p.open, p.svg, vids]);
-  const mode: PdfMode = pdfMode ?? (info && info.warnings.text > 0 ? "raster" : "vector");
+  // ทุกหน้า: นับข้อความ/ไล่สีรวมทุกหน้า (ใช้เลือกแบบ PDF ให้ + แจ้งเตือน)
+  const allInfo = useMemo(() => {
+    if (!isAll || !p.allPages) return null;
+    const pages = p.allPages();
+    const sum = { text: 0, gradient: 0, mask: 0, filter: 0 };
+    for (const pg of pages) { const w = inspectExport(pg.svg, null).warnings; sum.text += w.text; sum.gradient += w.gradient; sum.mask += w.mask; sum.filter += w.filter; }
+    return { count: pages.length, warnings: sum };
+  }, [isAll, p.allPages, p.svg]); // eslint-disable-line react-hooks/exhaustive-deps
+  const mode: PdfMode = pdfMode ?? ((allInfo ?? info)?.warnings.text ? "raster" : "vector");
   const box = useMemo(() => {
     if (!info?.box) return null;
     const m = scope === "selection" ? margin / (p.mmPerUnit || 1) : 0;
     return { x: info.box.x - m, y: info.box.y - m, w: info.box.w + 2 * m, h: info.box.h + 2 * m };
   }, [info, margin, scope, p.mmPerUnit]);
   const px = box ? exportPixelSize(box, p.mmPerUnit, dpi) : null;
-  const autoName = exportFileName(p.fileName, format, { scope, page: p.page, pages: p.pages, dpi: format === "png" ? px?.dpi ?? dpi : undefined });
+  const autoName = isAll
+    ? exportFileName(p.fileName, "pdf", { scope: "page" }).replace(/\.pdf$/, "-ทุกหน้า.pdf")
+    : exportFileName(p.fileName, format, { scope: exportScope, page: p.page, pages: p.pages, dpi: format === "png" ? px?.dpi ?? dpi : undefined });
   useEffect(() => { if (!nameTouched) setName(autoName); }, [autoName, nameTouched]);
   const finalName = (() => {
     const n = name.trim() || autoName;
@@ -108,18 +125,22 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
   }, [p.open, p.svg, vids, margin, p.mmPerUnit, resolver]);
 
   const req = (fmt: ExportFormat) => ({
-    svg: p.svg, mmPerUnit: p.mmPerUnit, images: p.images, format: fmt, scope, vids: p.selectedVids,
+    svg: p.svg, mmPerUnit: p.mmPerUnit, images: p.images, format: fmt, scope: exportScope, vids: p.selectedVids,
     dpi, background: bg, marginMm: margin, pdfMode: mode, baseName: p.fileName, page: p.page, pages: p.pages,
   });
+  /** ไฟล์ที่จะดาวน์โหลด/บันทึก — ทุกหน้า = PDF ไฟล์เดียว */
+  const produce = () => (isAll && p.allPages
+    ? makeAllPagesPdf({ pages: p.allPages(), images: p.images, pdfMode: mode, dpi, baseName: p.fileName })
+    : makeExport(req(format)));
   const fail = (e: unknown) => toast.error((e as Error).message || "ส่งออกไม่สำเร็จ ลองใหม่อีกครั้ง");
   const empty = scope === "selection" && (!hasSel || info?.empty);
 
   const download = async () => {
     setBusy("download");
     try {
-      const r = await makeExport(req(format));
+      const r = await produce();
       downloadBlob(r.blob, finalName);
-      logExport(p.fileId, { action: "download", format, scope, name: finalName, page: p.page, size: r.blob.size });
+      logExport(p.fileId, { action: "download", format, scope: exportScope, name: finalName, page: isAll ? undefined : p.page, size: r.blob.size });
       toast.success(r.px?.scaled ? `ดาวน์โหลดแล้ว — ภาพใหญ่เกินเลยลดเหลือ ${r.px.dpi} dpi` : "ดาวน์โหลดแล้ว");
     } catch (e) { fail(e); } finally { setBusy(null); }
   };
@@ -130,7 +151,7 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
     try {
       await copyPng(job.then((r) => r.blob));
       const r = await job;
-      logExport(p.fileId, { action: "copy", format: "png", scope, name: r.name, page: p.page, size: r.blob.size });
+      logExport(p.fileId, { action: "copy", format: "png", scope: exportScope, name: r.name, page: p.page, size: r.blob.size });
       toast.success(`คัดลอกภาพแล้ว (${r.px?.w}×${r.px?.h} px${bg === "transparent" ? " พื้นใส" : ""}) — ไปกด Ctrl+V ใน Photoshop ได้เลย`);
     } catch (e) { fail(e); } finally { setBusy(null); }
   };
@@ -140,14 +161,14 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
     try {
       const how = await copySvg(job.then((r) => r.blob.text()));
       const r = await job;
-      logExport(p.fileId, { action: "copy", format: "svg-text", scope, name: r.name, page: p.page, size: r.blob.size });
+      logExport(p.fileId, { action: "copy", format: "svg-text", scope: exportScope, name: r.name, page: p.page, size: r.blob.size });
       toast.success(how === "svg+text" ? "คัดลอกเวกเตอร์แล้ว — กด Ctrl+V ใน Affinity / Illustrator ได้เลย" : "คัดลอกเป็นโค้ด SVG แล้ว — Affinity / Illustrator / Figma วางเป็นเส้นได้ (ถ้าวางไม่ได้ ใช้ดาวน์โหลด SVG)");
     } catch (e) { fail(e); } finally { setBusy(null); }
   };
   const save = async () => {
     setBusy("save"); setSavePct(0);
     try {
-      const r = await makeExport(req(format));
+      const r = await produce();
       const file = new File([r.blob], finalName, { type: r.mime });
       await uploadVectorBlob(file, { kind: "export", fileId: p.fileId }, setSavePct);
       toast.success(`บันทึก "${finalName}" ลงโฟลเดอร์ "ส่งออก" ใน Drive แล้ว`);
@@ -156,7 +177,7 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
   };
 
   const mm = (u: number) => (u * p.mmPerUnit).toFixed(u * p.mmPerUnit >= 100 ? 0 : 1);
-  const w = info?.warnings;
+  const w = allInfo?.warnings ?? info?.warnings;
   const warnLines: string[] = [];
   if (w && format === "pdf" && mode === "vector") {
     if (w.text) warnLines.push(`มีข้อความ ${w.text} จุด — PDF เวกเตอร์ยังใส่ข้อความไม่ได้ (ข้อความจะหาย) · เลือก "PDF แบบภาพ" หรือแปลงข้อความเป็นเส้นก่อน`);
@@ -172,11 +193,11 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
     <ERPModal open={p.open} onClose={p.onClose} title="ส่งออก" size="lg" defaultExpanded={false} storageKey="vector-export" loading={busy === "save"}
       footer={
         <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:justify-end">
-          <button type="button" disabled={locked || !canCopyImage()} onClick={() => void doCopyPng()} title={canCopyImage() ? "คัดลอกเป็นภาพ PNG — วางใน Photoshop / แชต" : "เบราว์เซอร์นี้คัดลอกรูปไม่ได้ ใช้ดาวน์โหลดแทน"}
+          <button type="button" disabled={locked || isAll || !canCopyImage()} onClick={() => void doCopyPng()} title={canCopyImage() ? "คัดลอกเป็นภาพ PNG — วางใน Photoshop / แชต" : "เบราว์เซอร์นี้คัดลอกรูปไม่ได้ ใช้ดาวน์โหลดแทน"}
             className={`${btn} border-slate-300 bg-white text-slate-800 hover:bg-slate-50`}>
             <Icon name={busy === "copy-png" ? "refresh" : "copy"} className={busy === "copy-png" ? "animate-spin" : ""} /> คัดลอก PNG
           </button>
-          <button type="button" disabled={locked} onClick={() => void doCopySvg()} title="คัดลอกเป็นเวกเตอร์ — วางใน Affinity / Illustrator"
+          <button type="button" disabled={locked || isAll} onClick={() => void doCopySvg()} title="คัดลอกเป็นเวกเตอร์ — วางใน Affinity / Illustrator"
             className={`${btn} border-slate-300 bg-white text-slate-800 hover:bg-slate-50`}>
             <Icon name={busy === "copy-svg" ? "refresh" : "vector-bezier"} className={busy === "copy-svg" ? "animate-spin" : ""} /> คัดลอก SVG
           </button>
@@ -198,14 +219,16 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
             <Seg value={scope} onChange={setScope} options={[
               { key: "selection", label: hasSel ? `ชิ้นที่เลือก${p.selectedVids.length > 1 ? ` (${p.selectedVids.length})` : ""}` : "ชิ้นที่เลือก", disabled: !hasSel },
               { key: "page", label: (p.pages ?? 1) > 1 ? `ทั้งหน้า ${p.page ?? 1}` : "ทั้งหน้า" },
+              ...(multi ? [{ key: "all" as const, label: `ทุกหน้า (PDF เดียว · ${p.pages} หน้า)` }] : []),
             ]} />
+            {isAll && <div className="mt-1 text-[12px] text-slate-500">รวมทุกหน้าเป็นไฟล์ PDF เดียว · แต่ละหน้าขนาดจริงตามอาร์ตบอร์ด · ชิ้นที่ซ่อนไม่ติดไป</div>}
             {!hasSel && <div className="mt-1 text-[12px] text-slate-500">อยากส่งออกบางชิ้น: ปิดป๊อปนี้ คลิกชิ้นงานในภาพหรือในโครงสร้าง แล้วกด "ส่งออก" อีกครั้ง</div>}
           </Row>
           <Row label="ชนิดไฟล์">
             <div className="grid grid-cols-3 gap-1.5">
               {FORMATS.map((f) => (
-                <button key={f.key} type="button" onClick={() => setFormat(f.key)}
-                  className={`rounded-lg border px-2 py-1.5 text-left ${format === f.key ? "border-slate-900 bg-slate-900 text-white" : "border-slate-300 bg-white hover:bg-slate-50"}`}>
+                <button key={f.key} type="button" disabled={isAll && f.key !== "pdf"} onClick={() => setFormat(f.key)}
+                  className={`rounded-lg border px-2 py-1.5 text-left ${format === f.key ? "border-slate-900 bg-slate-900 text-white" : "border-slate-300 bg-white hover:bg-slate-50"} disabled:cursor-not-allowed disabled:opacity-40`}>
                   <div className="text-[13px] font-semibold">{f.label}</div>
                   <div className={`text-[11px] ${format === f.key ? "text-slate-200" : "text-slate-500"}`}>{f.hint}</div>
                 </button>
@@ -255,7 +278,12 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
               : preview ? <PreviewImg src={preview} />
               : <div className="text-[12px] text-slate-400">กำลังเตรียมภาพ…</div>}
           </div>
-          {box && !empty && (
+          {isAll && allInfo && (
+            <div className="rounded-lg bg-slate-50 px-3 py-2 text-[12px] leading-5 text-slate-600">
+              <div><b className="text-slate-800">{allInfo.count} หน้า</b> ในไฟล์ PDF เดียว · ภาพตัวอย่าง = หน้าที่เปิดอยู่</div>
+            </div>
+          )}
+          {box && !empty && !isAll && (
             <div className="rounded-lg bg-slate-50 px-3 py-2 text-[12px] leading-5 text-slate-600">
               <div>ขนาดจริง <b className="text-slate-800">{mm(box.w)} × {mm(box.h)} มม.</b></div>
               {(format === "png" || (format === "pdf" && mode === "raster")) && px && (

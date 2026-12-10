@@ -113,12 +113,16 @@ const dataUrlBytes = (u: string): { mime: string; bytes: Uint8Array } | null => 
   return { mime: m[1] || "image/png", bytes };
 };
 
-/** คำสั่งวาด → PDF เวกเตอร์ (รับไลบรารี pdf-lib เข้ามา → เทสต์ใน Node ได้ · รูปที่ไม่ใช่ PNG/JPG ต้องใช้เบราว์เซอร์แปลง) */
-export async function buildVectorPdf(lib: unknown, ops: DrawOp[], box: Box, mmPerUnit: number, images: VImage[], title: string): Promise<Uint8Array> {
-  const L = lib as PL;
-  const f = <T,>(n: string) => L[n] as T;
+async function newPdfDoc(L: PL, title: string): Promise<PdfDocX> {
   const doc = (await (L.PDFDocument.create as () => Promise<unknown>)()) as PdfDocX;
   doc.setCreator("ERP Vector Editor"); doc.setTitle(title);
+  return doc;
+}
+
+/** หน้าเวกเตอร์ 1 หน้า (รับ pdf-lib เข้ามา → เทสต์ใน Node ได้ · รูปที่ไม่ใช่ PNG/JPG ต้องใช้เบราว์เซอร์แปลง) */
+export type PdfVectorPage = { ops: DrawOp[]; box: Box; mmPerUnit: number };
+async function addVectorPage(L: PL, doc: PdfDocX, { ops, box, mmPerUnit }: PdfVectorPage, images: VImage[], embedded: Map<string, unknown>): Promise<void> {
+  const f = <T,>(n: string) => L[n] as T;
   const k = mmPerUnit * PT_PER_MM;
   const page = doc.addPage([box.w * k, box.h * k]);
   const [moveTo, lineTo, curve, closePath, fill, fillEO, stroke, fillStroke, endPath, clip, clipEO, cm, push, pop, rgbF, rgbS, lw, join, cap, dash, gs] = [
@@ -137,7 +141,6 @@ export async function buildVectorPdf(lib: unknown, ops: DrawOp[], box: Box, mmPe
   };
   // พิกัด SVG (ลงล่าง) → PDF (ขึ้นบน) · หน่วย = pt
   page.pushOperators(push(), cm(k, 0, 0, -k, -box.x * k, (box.y + box.h) * k));
-  const embedded = new Map<string, unknown>();
   const resolve = imageHrefResolver(images);
   for (const o of ops) {
     const clipOps = o.clips.flatMap((c) => [...pathOps(c.segs), c.evenOdd ? clipEO() : clip(), endPath()]);
@@ -173,16 +176,29 @@ export async function buildVectorPdf(lib: unknown, ops: DrawOp[], box: Box, mmPe
     page.pushOperators(pop());
   }
   page.pushOperators(pop());
-  return doc.save();
 }
 
-async function rasterPdf(png: Blob, box: Box, mmPerUnit: number, title: string): Promise<Uint8Array> {
-  const L = await loadPdfLib();
-  const doc = (await (L.PDFDocument.create as () => Promise<unknown>)()) as PdfDocX;
-  doc.setCreator("ERP Vector Editor"); doc.setTitle(title);
+async function addRasterPage(doc: PdfDocX, png: Blob, box: Box, mmPerUnit: number): Promise<void> {
   const k = mmPerUnit * PT_PER_MM, w = box.w * k, h = box.h * k;
   const page = doc.addPage([w, h]);
   page.drawImage(await doc.embedPng(new Uint8Array(await png.arrayBuffer())), { x: 0, y: 0, width: w, height: h });
+}
+
+/** คำสั่งวาด → PDF เวกเตอร์ 1 หน้า */
+export async function buildVectorPdf(lib: unknown, ops: DrawOp[], box: Box, mmPerUnit: number, images: VImage[], title: string): Promise<Uint8Array> {
+  return buildMultiPagePdf(lib, [{ ops, box, mmPerUnit }], images, title);
+}
+/** หลายหน้า → PDF ไฟล์เดียว (รูปฝังซ้ำใช้ก้อนเดียวกันทั้งไฟล์) */
+export async function buildMultiPagePdf(lib: unknown, pages: PdfVectorPage[], images: VImage[], title: string): Promise<Uint8Array> {
+  const L = lib as PL;
+  const doc = await newPdfDoc(L, title);
+  const embedded = new Map<string, unknown>();
+  for (const pg of pages) await addVectorPage(L, doc, pg, images, embedded);
+  return doc.save();
+}
+async function rasterPdf(pngs: { png: Blob; box: Box; mmPerUnit: number }[], title: string): Promise<Uint8Array> {
+  const doc = await newPdfDoc((await loadPdfLib()) as PL, title);
+  for (const x of pngs) await addRasterPage(doc, x.png, x.box, x.mmPerUnit);
   return doc.save();
 }
 
@@ -204,12 +220,45 @@ export async function makeExport(r: ExportRequest): Promise<ExportResult> {
   }
   const title = name.replace(/\.pdf$/, "");
   let bytes: Uint8Array;
-  if (r.pdfMode === "raster") bytes = await rasterPdf(await svgToPng(built.svg, px.w, px.h, "white"), built.box, r.mmPerUnit, title);
+  if (r.pdfMode === "raster") bytes = await rasterPdf([{ png: await svgToPng(built.svg, px.w, px.h, "white"), box: built.box, mmPerUnit: r.mmPerUnit }], title);
   else {
     const { ops } = collectDrawOps(r.svg, { onlyVids: vids });
     bytes = await buildVectorPdf(await loadPdfLib(), ops, built.box, r.mmPerUnit, r.images, title);
   }
   return { blob: new Blob([bytes as BlobPart], { type: "application/pdf" }), name, mime: "application/pdf", px: r.pdfMode === "raster" ? px : undefined, box: built.box };
+}
+
+export type AllPagesRequest = {
+  pages: { svg: string; mmPerUnit: number }[]; images: VImage[];
+  pdfMode: PdfMode; dpi?: number; baseName: string;
+  onProgress?: (done: number, total: number) => void;
+};
+/** ทุกหน้า → PDF ไฟล์เดียว (ข้ามชิ้นที่ซ่อน · ขนาดหน้า = ขนาดจริงของแต่ละหน้า) */
+export async function makeAllPagesPdf(r: AllPagesRequest): Promise<ExportResult & { pages: number }> {
+  if (!r.pages.length) throw new Error("ไฟล์นี้ไม่มีหน้าให้ส่งออก");
+  const resolveHref = imageHrefResolver(r.images);
+  const name = exportFileName(r.baseName, "pdf", { scope: "page" }).replace(/\.pdf$/, "-ทุกหน้า.pdf");
+  const title = name.replace(/\.pdf$/, "");
+  let bytes: Uint8Array;
+  let first: Box | null = null;
+  if (r.pdfMode === "raster") {
+    const pngs: { png: Blob; box: Box; mmPerUnit: number }[] = [];
+    for (let i = 0; i < r.pages.length; i++) {
+      const pg = r.pages[i];
+      const built = buildExportSvg(pg.svg, { mmPerUnit: pg.mmPerUnit, resolveHref });
+      const px = exportPixelSize(built.box, pg.mmPerUnit, r.dpi ?? 300);
+      pngs.push({ png: await svgToPng(built.svg, px.w, px.h, "white"), box: built.box, mmPerUnit: pg.mmPerUnit });
+      first ??= built.box;
+      r.onProgress?.(i + 1, r.pages.length);
+    }
+    bytes = await rasterPdf(pngs, title);
+  } else {
+    const pages: PdfVectorPage[] = r.pages.map((pg) => { const c = collectDrawOps(pg.svg); return { ops: c.ops, box: c.page, mmPerUnit: pg.mmPerUnit }; });
+    first = pages[0].box;
+    bytes = await buildMultiPagePdf(await loadPdfLib(), pages, r.images, title);
+    r.onProgress?.(r.pages.length, r.pages.length);
+  }
+  return { blob: new Blob([bytes as BlobPart], { type: "application/pdf" }), name, mime: "application/pdf", box: first ?? { x: 0, y: 0, w: 0, h: 0 }, pages: r.pages.length };
 }
 
 /* ───────── คัดลอก ───────── */
