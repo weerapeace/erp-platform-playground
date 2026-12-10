@@ -84,6 +84,7 @@ import { makeExport, quickCopyPng } from "@/lib/vector-editor/export-run";
 import { ApprovalModal } from "@/components/vector-editor/approval-modal";
 import { FileActivityModal } from "@/components/vector-editor/file-activity-modal";
 import { useBrandFonts } from "@/app/tasks/studio/use-type";
+import { ScrollTabs } from "@/components/scroll-tabs";
 
 const KIND_TH: Record<VectorVersionRow["kind"], string> = { original: "ต้นฉบับ", version: "เวอร์ชัน", export: "ส่งออก" };
 type Bg = "light" | "white" | "mid" | "dark" | "checker" | "custom";
@@ -848,7 +849,20 @@ export function VectorEditorView({ id }: { id: string }) {
     );
   })();
 
+  // ไฟล์หลายอาร์ตบอร์ด/หลายหน้า → แถบสลับเหนือผ้าใบ (เดิมซ่อนอยู่ในแท็บ "หน้า" + เมนูมุมมอง จนเจ้าของนึกว่าเปิดมาหน้าเดียว · 2026-12-10)
+  const artboardBar = doc && doc.pages.length > 1 ? (
+    <div className="flex shrink-0 items-center gap-1 border-b border-[#E6E5E1] bg-white px-2 py-1" aria-label="อาร์ตบอร์ด">
+      <button type="button" disabled={pageIdx <= 0} onClick={() => pickPage(pageIdx - 1)} className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#1C1C1B] hover:bg-[#F6F6F4] disabled:opacity-30" aria-label="อาร์ตบอร์ดก่อนหน้า"><span className="inline-flex rotate-180"><Icon name="chevron-right" /></span></button>
+      <div className="min-w-0 flex-1">
+        <ScrollTabs items={doc.pages.map((pg, i) => ({ key: String(i), label: pg.name || `อาร์ตบอร์ด ${i + 1}`, title: `${fmtMm(pg.width * pg.mmPerUnit)} × ${fmtMm(pg.height * pg.mmPerUnit)} มม.` }))} activeKey={String(Math.min(pageIdx, doc.pages.length - 1))} onChange={(k) => pickPage(Number(k))} />
+      </div>
+      <span className="shrink-0 text-[11px] tabular-nums text-[#8A8984]">{pageIdx + 1}/{doc.pages.length}</span>
+      <button type="button" disabled={pageIdx >= doc.pages.length - 1} onClick={() => pickPage(pageIdx + 1)} className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#1C1C1B] hover:bg-[#F6F6F4] disabled:opacity-30" aria-label="อาร์ตบอร์ดถัดไป"><Icon name="chevron-right" /></button>
+    </div>
+  ) : null;
   const canvasEl = (
+    <div className="flex min-h-0 flex-1 flex-col">
+    {artboardBar}
     <div className="relative min-h-0 flex-1 overflow-hidden overscroll-none" style={bgStyle} {...(canEdit && !file?.deleted_at ? placeDrop.zone("canvas") : {})}
       onPointerDownCapture={(e) => {
         // กำลังพิมพ์ข้อความ + คลิกนอกกล่อง = จบการพิมพ์ (คลิกนั้นไม่ทำอย่างอื่น)
@@ -952,6 +966,7 @@ export function VectorEditorView({ id }: { id: string }) {
           <button type="button" onClick={() => canvasApi.current?.fit()} className="h-10 w-10 rounded-full border border-[#E6E5E1] bg-white text-[11px] shadow-sm">พอดี</button>
         </div>
       )}
+    </div>
     </div>
   );
 

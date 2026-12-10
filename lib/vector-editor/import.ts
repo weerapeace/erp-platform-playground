@@ -192,7 +192,7 @@ export async function importVectorBytes(bytes: Uint8Array, kind: VectorKind, opt
   let scripts = 0, external = 0;
   raw.forEach((r, i) => {
     const p = prepareSvgPage(r.svg, { page: i + 1, spotOps: r.spotOps, pdfFonts: r.pdfFonts, topGroupsAsLayers: r.topGroupsAsLayers, fallbackLayer: r.fallbackLayer });
-    pages.push({ index: i + 1, name: `หน้า ${i + 1}`, svg: p.svg, tree: p.tree, width: p.width, height: p.height, mmPerUnit: kind === "dxf" || kind === "plt" ? 1 : kind === "png" || kind === "jpg" ? 25.4 / 96 : p.mmPerUnit, objects: p.objects, nodes: p.nodes });
+    pages.push({ index: i + 1, name: kind === "ai" && raw.length > 1 ? `${String(i + 1).padStart(2, "0")} - Artboard ${i + 1}` : `หน้า ${i + 1}`, svg: p.svg, tree: p.tree, width: p.width, height: p.height, mmPerUnit: kind === "dxf" || kind === "plt" ? 1 : kind === "png" || kind === "jpg" ? 25.4 / 96 : p.mmPerUnit, objects: p.objects, nodes: p.nodes });
     images.push(...p.images);
     // หน้าจาก PDF ที่ไม่มี <text> = ตัวอักษรเป็นเส้นแล้ว (ใช้ฟอนต์ที่ฝังในไฟล์) → ฟอนต์หน้านี้ไม่ต้องเตือนว่าหาย
     const outlinedPage = !!r.pdfFonts && !/<text[\s>]/.test(p.svg);
