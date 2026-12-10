@@ -68,6 +68,7 @@ import { VectorExportDialog } from "@/components/vector-editor/export-dialog";
 import { apiFetch } from "@/lib/api";
 import { makeExport, quickCopyPng } from "@/lib/vector-editor/export-run";
 import { ApprovalModal } from "@/components/vector-editor/approval-modal";
+import { FileActivityModal } from "@/components/vector-editor/file-activity-modal";
 import { useBrandFonts } from "@/app/tasks/studio/use-type";
 
 const KIND_TH: Record<VectorVersionRow["kind"], string> = { original: "ต้นฉบับ", version: "เวอร์ชัน", export: "ส่งออก" };
@@ -371,6 +372,7 @@ export function VectorEditorView({ id }: { id: string }) {
     } catch (e) { toast.error((e as Error).message); }
   }, [file, toast]);
   const [approvalOpen, setApprovalOpen] = useState(false);
+  const [activityOpen, setActivityOpen] = useState(false);
   /** รูปตัวอย่างให้ลูกค้า: หน้าที่เปิดอยู่ (รวมที่แก้ยังไม่บันทึก) PNG 150 dpi พื้นขาว → โฟลเดอร์ส่งออก (เซสชัน 11) */
   const makeMockup = useCallback(async () => {
     if (!file || !page) throw new Error("ยังเปิดไฟล์ไม่เสร็จ");
@@ -844,6 +846,7 @@ export function VectorEditorView({ id }: { id: string }) {
       {page && selection.length > 0 && <MenuRow hint={shortcutLabel("edit.copyPng")} onClick={() => { close(); copySelPng(); }}>คัดลอก PNG ชิ้นที่เลือก (พื้นใส)</MenuRow>}
       {page && <MenuRow onClick={() => { close(); setExportOpen(true); }}>ส่งออกไฟล์… (PNG · SVG · PDF)</MenuRow>}
       {page && <MenuRow onClick={() => { close(); setApprovalOpen(true); }}>ส่งให้ลูกค้าตรวจ / อนุมัติ…</MenuRow>}
+      <MenuRow onClick={() => { close(); setActivityOpen(true); }}>คอมเมนต์ · ประวัติไฟล์…</MenuRow>
       {!page && <div className="px-3 py-1.5 text-[12px] text-[#8A8984]">เปิดไฟล์เสร็จแล้วถึงจะส่งออกได้</div>}
     </div>
   );
@@ -1002,6 +1005,7 @@ export function VectorEditorView({ id }: { id: string }) {
     return (
       <>
         {fontCss && <style>{fontCss}</style>}
+        {file && <FileActivityModal open={activityOpen} phone={phone} onClose={() => setActivityOpen(false)} fileId={file.id} fileName={file.name} />}
         {file && <ApprovalModal open={approvalOpen} phone={phone} onClose={() => setApprovalOpen(false)} fileId={file.id} fileName={file.name} versionId={current?.id ?? null} canEdit={canEdit && !file.deleted_at} makeMockup={makeMockup}
           onChanged={() => { void getVectorFile(file.id).then(setFile).catch(() => {}); }} />}
         <TextModal open={!!textModal} phone={phone} onClose={() => setTextModal(null)} initial={textModal?.initial ?? null} library={fontsApi.fonts}
