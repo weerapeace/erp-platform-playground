@@ -10,16 +10,20 @@
  *
  * ทางเข้า 2 ทาง: ไฟล์ที่ส่งในกลุ่มไลน์ (storeLineFile — webhook) · ลากไฟล์วางในเว็บ (startManualFileUpload + finishManualFile)
  * ทุกการเพิ่ม/เอาออก/คืน ลงประวัติ (audit) ที่ร่าง (entity design_sheet_line_inbox)
+ * ส่งต่อ (รอบ 2): ใบงาน / ตั๋วงานช่าง = ทางลัด (shortcut) ใน Drive ชี้ไฟล์เดิม + แถว asset_usages · ไฟล์เดียวส่งได้หลายที่ · ย้อนกลับ = unlinkFile
  */
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { writeAudit, auditDiff } from "@/lib/audit";
 import { r2PutObject } from "@/lib/r2";
 import {
-  DRIVE_ROOT_FOLDER_ID, driveConfigured, driveCreateResumableSession, driveEnsureFolder, driveFileMeta, driveThumbnail, driveUploadStream,
+  DRIVE_ROOT_FOLDER_ID, driveConfigured, driveCreateResumableSession, driveCreateShortcut, driveEnsureFolder, driveFileMeta, driveGetEntry,
+  driveThumbnail, driveTrashFile, driveUploadStream,
 } from "@/lib/google-drive";
+import { ensureDesignSheetFolder, type DesignSheetDriveRow } from "@/lib/design-sheet-drive-server";
+import { ensureTicketFolder, PATTERN_TABLE } from "@/lib/pattern-tickets-server";
 import { safeDriveName } from "@/lib/content-drive";
 import { openLineContent, type LineEvent } from "@/lib/line-intake";
-import { LINE_FILE_MAX_BYTES, type LineInboxFile, type LineInboxFileTarget } from "@/lib/design-line-inbox-shared";
+import { LINE_FILE_MAX_BYTES, type LineFileLink, type LineInboxFile, type LineInboxFileTarget } from "@/lib/design-line-inbox-shared";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 type Rec = Record<string, unknown>;
@@ -282,4 +286,105 @@ export async function restoreInboxFile(admin: Admin, inboxId: string, assetId: s
     metadata: { asset_id: assetId, file: str((a as Rec).file_name) },
   });
   return { ok: true };
+}
+
+// ---------------------------------------------------------------- ส่งไฟล์ต่อ: ใบงาน / ตั๋วงานช่าง (ชี้ไฟล์เดิม ไม่ก๊อปซ้ำ)
+
+/** สิ่งที่สร้างตอนส่งไฟล์ไปที่หนึ่ง — ใช้ "ย้อนกลับ" (ทางลัดใน Drive + แถวทะเบียนการใช้ไฟล์) */
+export type FileLink = LineFileLink;
+
+async function loadLineFile(admin: Admin, assetId: string): Promise<{ id: string; name: string; driveId: string } | null> {
+  const { data } = await admin.from("assets").select("id, file_name, drive_file_id, source, status").eq("id", assetId).maybeSingle();
+  const a = data as Rec | null;
+  if (!a || a.source !== LINE_DESIGN_FILE_SOURCE || a.status === "trashed" || !str(a.drive_file_id)) return null;
+  return { id: String(a.id), name: str(a.file_name) || "file", driveId: str(a.drive_file_id) };
+}
+
+async function alreadySent(admin: Admin, assetId: string, module: string, recordId: string): Promise<boolean> {
+  const { data } = await admin.from("asset_usages").select("id").eq("asset_id", assetId).eq("module", module).eq("record_id", recordId).eq("field", LINE_FILE_FIELD).maybeSingle();
+  return !!data;
+}
+
+/**
+ * ไฟล์ → โฟลเดอร์ Drive ของใบงาน (ทางลัดชี้ไฟล์เดิม · โชว์ในส่วน "ไฟล์งาน" ของใบงาน) + ทะเบียนการใช้ไฟล์ + ประวัติใบงาน
+ *   ส่งซ้ำใบเดิม = แจ้งว่าอยู่แล้ว (ไม่สร้างทางลัดซ้ำ)
+ */
+export async function linkFileToSheet(admin: Admin, assetId: string, sheetId: string, actor: Actor, via = "line_inbox"): Promise<{ ok: true; link: FileLink } | { ok: false; error: string }> {
+  const f = await loadLineFile(admin, assetId);
+  if (!f) return { ok: false, error: "ไม่พบไฟล์นี้ (อาจถูกเอาออกไปแล้ว)" };
+  const { data: s } = await admin.from("design_sheets").select("id, code, name, brand_id, drive_link, is_active").eq("id", sheetId).maybeSingle();
+  const sheet = s as (DesignSheetDriveRow & { is_active?: boolean }) | null;
+  if (!sheet || sheet.is_active === false) return { ok: false, error: "ไม่พบใบงานนี้ (อาจถูกลบไปแล้ว)" };
+  const label = str(sheet.code) || "ใบงาน";
+  if (await alreadySent(admin, assetId, "design_sheet", sheetId)) return { ok: false, error: `ไฟล์นี้อยู่ในใบงาน ${label} แล้ว` };
+  let shortcutId: string;
+  try {
+    const folder = await ensureDesignSheetFolder(admin, sheet);
+    shortcutId = (await driveCreateShortcut(f.driveId, f.name, folder.id)).id;
+  } catch (e) { return { ok: false, error: `ใส่ไฟล์ในโฟลเดอร์ Drive ของใบงานไม่สำเร็จ: ${e instanceof Error ? e.message : e}` }; }
+  await admin.from("asset_usages").upsert({ asset_id: assetId, module: "design_sheet", record_id: sheetId, field: LINE_FILE_FIELD, record_label: label, sort_order: 0 },
+    { onConflict: "asset_id,module,record_id,field", ignoreDuplicates: true });
+  await writeAudit(admin, {
+    action: "file_attach", entityType: "design_sheet", entityId: sheetId, actorId: actor.id, actorName: actor.name,
+    metadata: { from: via, asset_id: assetId, file: f.name, drive_file_id: f.driveId, shortcut_id: shortcutId },
+  });
+  return { ok: true, link: { asset_id: assetId, kind: "design_sheet", record_id: sheetId, shortcut_id: shortcutId, label } };
+}
+
+/** ไฟล์ → โฟลเดอร์ Drive ของตั๋วงานช่าง Pattern (ทางลัดชี้ไฟล์เดิม) — ผู้เรียกเช็กสิทธิ์ตั๋วเอง (canWorkOn / pattern.create) */
+export async function linkFileToTicket(admin: Admin, assetId: string, ticketId: string, actor: Actor): Promise<{ ok: true; link: FileLink } | { ok: false; error: string }> {
+  const f = await loadLineFile(admin, assetId);
+  if (!f) return { ok: false, error: "ไม่พบไฟล์นี้ (อาจถูกเอาออกไปแล้ว)" };
+  const { data: t } = await admin.from(PATTERN_TABLE).select("id, ticket_no, title, drive_folder_id, drive_folder_url").eq("id", ticketId).maybeSingle();
+  const ticket = t as { id: string; ticket_no: string | null; title: string; drive_folder_id: string | null; drive_folder_url: string | null } | null;
+  if (!ticket) return { ok: false, error: "ไม่พบตั๋วนี้" };
+  const label = str(ticket.ticket_no) || "ตั๋วงานช่าง";
+  if (await alreadySent(admin, assetId, "pattern_ticket", ticketId)) return { ok: false, error: `ไฟล์นี้อยู่ในตั๋ว ${label} แล้ว` };
+  let shortcutId: string;
+  try {
+    const folder = await ensureTicketFolder(admin, ticket);
+    shortcutId = (await driveCreateShortcut(f.driveId, f.name, folder.folderId)).id;
+  } catch (e) { return { ok: false, error: `ใส่ไฟล์ในโฟลเดอร์ Drive ของตั๋วไม่สำเร็จ: ${e instanceof Error ? e.message : e}` }; }
+  await admin.from("asset_usages").upsert({ asset_id: assetId, module: "pattern_ticket", record_id: ticketId, field: LINE_FILE_FIELD, record_label: label, sort_order: 0 },
+    { onConflict: "asset_id,module,record_id,field", ignoreDuplicates: true });
+  await writeAudit(admin, {
+    action: "pattern.attach", entityType: PATTERN_TABLE, entityId: ticketId, actorId: actor.id, actorName: actor.name,
+    metadata: { from: "line_inbox", asset_id: assetId, file: f.name, drive_file_id: f.driveId, shortcut_id: shortcutId, ticket_no: ticket.ticket_no },
+  });
+  return { ok: true, link: { asset_id: assetId, kind: "pattern_ticket", record_id: ticketId, shortcut_id: shortcutId, label } };
+}
+
+/**
+ * ย้อนกลับการส่งไฟล์ — ทิ้งทางลัด (ตรวจกับ Drive ก่อนว่าชี้ไฟล์นี้จริง · ต้นฉบับไม่ถูกแตะ) + เอาแถวทะเบียนการใช้ไฟล์ออก + ประวัติ
+ */
+export async function unlinkFile(admin: Admin, link: FileLink, actor: Actor): Promise<{ ok: true } | { ok: false; error: string }> {
+  const { data: a } = await admin.from("assets").select("drive_file_id, file_name, source").eq("id", link.asset_id).maybeSingle();
+  if (!a || (a as Rec).source !== LINE_DESIGN_FILE_SOURCE) return { ok: false, error: "ไม่พบไฟล์นี้" };
+  const module = link.kind;
+  const { data: u } = await admin.from("asset_usages").select("id").eq("asset_id", link.asset_id).eq("module", module).eq("record_id", link.record_id).eq("field", LINE_FILE_FIELD).maybeSingle();
+  if (!u) return { ok: false, error: "ย้อนกลับไม่ได้ — ไฟล์นี้ถูกเอาออกไปแล้ว" };
+  if (/^[\w-]{10,}$/.test(link.shortcut_id)) {
+    const e = await driveGetEntry(link.shortcut_id).catch(() => null);
+    if (e && e.shortcutTargetId === str((a as Rec).drive_file_id)) await driveTrashFile(link.shortcut_id).catch(() => false);
+  }
+  await admin.from("asset_usages").delete().eq("id", String((u as Rec).id));
+  await writeAudit(admin, {
+    action: module === "pattern_ticket" ? "pattern.detach" : "file_detach", entityType: module === "pattern_ticket" ? PATTERN_TABLE : "design_sheet",
+    entityId: link.record_id, actorId: actor.id, actorName: actor.name,
+    metadata: { from: "line_inbox", asset_id: link.asset_id, file: str((a as Rec).file_name), shortcut_id: link.shortcut_id, undo: true },
+  });
+  return { ok: true };
+}
+
+/** ส่งไฟล์ของร่างทั้งหมด (หรือเฉพาะที่เลือก) เข้าใบงาน — ใช้ตอนเปิดใบงาน / รวมกับใบงานที่มีแล้ว · คืนสิ่งที่สร้าง (ไว้ย้อนกลับ) */
+export async function linkInboxFilesToSheet(admin: Admin, inboxId: string, sheetId: string, actor: Actor, only?: string[] | null): Promise<FileLink[]> {
+  const files = (await listInboxFiles(admin, [inboxId])).get(inboxId) ?? [];
+  const pick = only ? files.filter((f) => only.includes(f.asset_id)) : files;
+  const out: FileLink[] = [];
+  for (const f of pick) {
+    const r = await linkFileToSheet(admin, f.asset_id, sheetId, actor);
+    if (r.ok) out.push(r.link);
+    else console.warn("[design-line-inbox] file → sheet", f.name, r.error);
+  }
+  return out;
 }

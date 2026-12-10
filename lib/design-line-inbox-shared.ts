@@ -52,6 +52,21 @@ export type LineInboxFile = {
 
 export type LineInboxFileTarget = { kind: "design_sheet" | "pattern_ticket"; id: string; label: string };
 
+/** สิ่งที่สร้างตอนส่งไฟล์ไปที่หนึ่ง (ทางลัดใน Drive + แถวทะเบียนการใช้ไฟล์) — เก็บไว้ทำ "ย้อนกลับ" · server ตรวจซ้ำก่อนลบ */
+export type LineFileLink = { asset_id: string; kind: "design_sheet" | "pattern_ticket"; record_id: string; shortcut_id: string; label: string };
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** ตรวจ/ทำความสะอาด LineFileLink ที่หน้าจอส่งกลับมา (ย้อนกลับ) */
+export function cleanFileLinks(raw: unknown): LineFileLink[] {
+  return (Array.isArray(raw) ? raw : []).slice(0, 50).flatMap((x) => {
+    const o = (x && typeof x === "object" ? x : {}) as Record<string, unknown>;
+    const kind = o.kind === "pattern_ticket" ? "pattern_ticket" : o.kind === "design_sheet" ? "design_sheet" : null;
+    const asset = String(o.asset_id ?? ""), rec = String(o.record_id ?? ""), sc = String(o.shortcut_id ?? "");
+    if (!kind || !UUID_RE.test(asset) || !UUID_RE.test(rec) || !/^[\w-]{10,}$/.test(sc)) return [];
+    return [{ asset_id: asset, kind, record_id: rec, shortcut_id: sc, label: String(o.label ?? "").slice(0, 60) }];
+  });
+}
+
 // ---------------------------------------------------------------- ไฟล์งานจากไลน์
 
 /** ไฟล์ใหญ่สุดที่บอทรับจากไลน์ (เกินนี้บอทตอบให้วางในเว็บแทน) */
@@ -166,6 +181,8 @@ export type AttachToSheetOptions = {
   /** ลงช่องวันที่ของใบงาน (null = ไม่แตะช่องนั้น) */
   deadline: string | null;
   appointment_date: string | null;
+  /** ไฟล์งานที่จะส่งเข้าโฟลเดอร์ Drive ของใบงาน (asset id) · null = ทุกไฟล์ · [] = ไม่ส่ง */
+  file_ids: string[] | null;
 };
 
 /** ข้อมูลไว้ "ย้อนกลับ" หลังแนบเข้าใบงาน — server ตรวจซ้ำว่าเป็นของที่เพิ่งใส่จริงก่อนลบ */
@@ -176,6 +193,8 @@ export type AttachUndoToken = {
   comment_id: string | null;
   /** ช่องวันที่ที่เปลี่ยน: ค่าเดิม → ค่าที่ใส่ (ย้อนกลับเฉพาะช่องที่ยังเป็นค่าที่ใส่อยู่) */
   dates: { field: "deadline" | "appointment_date"; old: string | null; new: string }[];
+  /** ไฟล์งานที่ส่งเข้าใบงาน (ทางลัดใน Drive) */
+  file_links?: LineFileLink[];
 };
 
 /** ตรวจ/ทำความสะอาดตัวเลือกที่หน้าจอส่งมา */
@@ -185,5 +204,6 @@ export function cleanAttachOptions(raw: unknown, imageCount: number): AttachToSh
   const image_dest: AttachImageDest[] = Array.from({ length: imageCount }, (_, i) => (dests[i] === "comment" ? "comment" : "attach"));
   const text = String(o.comment_text ?? "").trim().slice(0, 4000);
   const iso = (v: unknown) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v ?? "")) ? String(v) : null);
-  return { image_dest, comment_text: text || null, deadline: iso(o.deadline), appointment_date: iso(o.appointment_date) };
+  const file_ids = Array.isArray(o.file_ids) ? o.file_ids.map(String).filter((x) => UUID_RE.test(x)).slice(0, 100) : null;
+  return { image_dest, comment_text: text || null, deadline: iso(o.deadline), appointment_date: iso(o.appointment_date), file_ids };
 }

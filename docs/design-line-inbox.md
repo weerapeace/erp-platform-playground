@@ -43,6 +43,13 @@
    - แผง: ชิปไฟล์ใต้ข้อความ (พรีวิวหรือไอคอน `FileTypeIcon` · ชื่อ · ชนิด · ขนาด) + ปุ่ม ⋯ / คลิกขวา / กดค้าง = เมนูไฟล์: เปิดใน Drive · ดาวน์โหลด · เอาไฟล์ออกจากงานนี้ (ย้อนกลับได้จากแจ้งผล · ไฟล์ที่ไม่ได้ส่งไปไหนเข้าถังขยะของคลัง ต้นฉบับใน Drive ไม่ถูกลบ)
    - **ลากไฟล์วางในเว็บ** (สำรองตอนไฟล์ใหญ่เกินที่ไลน์ส่ง): กล่องท้ายลิ้นชัก = ไฟล์ชุดเดียวกันเปิดเป็นร่างใหม่ 1 ร่าง · เมนูแถว "แนบไฟล์งาน…" = เข้าร่างเดิม — ใช้ของกลาง `DriveUploadBox` (ส่งทีละชิ้นผ่าน /api/drive/upload-chunk · ไฟล์ละไม่เกิน 5GB)
    - รวมร่าง (`design_line_inbox_merge`) = ไฟล์ย้ายตามไปร่างปลายทาง (`moveInboxFiles`)
+   - **ส่งไฟล์ต่อทีละไฟล์** (รอบ 2) — เมนูไฟล์ ⋯:
+     - **บันทึกเข้าใบงาน…** → ป๊อปเลือกใบงานกลาง (`DesignSheetPickerModal`) → ทางลัด Drive ในโฟลเดอร์ของใบงาน (`ensureDesignSheetFolder` · `linkFileToSheet`)
+     - **ส่งให้งานช่าง…** → เปิดตั๋วใหม่ (ป๊อปเปิดตั๋วตัวจริง `CreateTicketModal` เติมชื่องาน + ใบงานที่ผูก + โชว์ไฟล์ "แนบให้หลังสร้างตั๋ว" · `afterCreate`) หรือเลือกตั๋วที่เปิดอยู่ → ทางลัดในโฟลเดอร์ตั๋ว (`ensureTicketFolder` · `linkFileToTicket`) · สิทธิ์ = คนที่แนบไฟล์ในตั๋วนั้นได้ หรือ pattern.create
+     - **ไฟล์เดียวส่งหลายที่ได้** — ทุกที่เป็นทางลัดชี้ไฟล์เดิม ไม่ก๊อป · จดใน `asset_usages` (module `design_sheet` / `pattern_ticket` · field `line_file`) → ชิปโชว์ "ส่งแล้ว: DS-… · ตั๋ว …"
+     - ทุกการส่งย้อนกลับได้จากแจ้งผล (`file_unsend` = ทิ้งทางลัดลงถังขยะ Drive + ลบแถว usage · ไฟล์จริงไม่ถูกแตะ)
+     - เครื่องมือ "นำเข้าไฟล์ › จากตั๋วงานช่าง" อ่านทางลัดได้ (`/api/pattern-tickets/[id]/files` ใช้ไฟล์จริงที่ทางลัดชี้)
+   - **เปิดใบงาน** จากร่างที่มีไฟล์ = ไฟล์ทั้งหมดเข้าโฟลเดอร์ Drive ของใบงานตอนบันทึก (`linkInboxFilesToSheet`) · **รวมกับงาน… › ใบงานที่มีแล้ว** = ติ๊กเลือกไฟล์ที่จะส่ง (ค่าเริ่มต้นทุกไฟล์) · ย้อนกลับจากแจ้งผลเอาทางลัดออกด้วย
 8. กด **รวมกับงาน…** (รูปส่งช้าเกิน 5 นาที / คนอื่นส่งรูปช่วย) — ป๊อปเลือกปลายทาง งานที่ป้าย "อาจซ้ำ" ชี้ไว้ขึ้นก่อนพร้อมป้าย "แนะนำ"
    - ร่างอื่นที่รอ → RPC `design_line_inbox_merge` (ล็อก 2 แถว · ต่อข้อความ/รูป/เลขข้อความไลน์ท้ายร่างปลายทาง) → ร่างนี้เป็น `merged` (`merged_into`) หายจากกล่อง · มีข้อความติดมา = AI อ่านร่างปลายทางใหม่
    - ใบงานที่มีแล้ว (รายการบนบอร์ด ค้นด้วยเลข DS/ชื่อ/แบรนด์) → `attachInboxToSheet` แนบรูปต่อท้าย (ไม่ทับรูปหลัก) · ร่างย้ายไป "เปิดใบงานแล้ว" ผูกใบนั้น · ข้อความไม่แตะรายละเอียดใบงาน
@@ -59,7 +66,7 @@
 | --- | --- |
 | ตาราง | `design_sheet_line_inbox` (RLS ไม่มี policy + revoke anon/authenticated — เปิดผ่าน API เท่านั้น) · migration `202611120500` + `202611120600` (หลายรูป/รวมงาน) · สถานะ pending / converted / rejected / merged |
 | API | `/api/design-sheets/line-inbox` — ดู = `products.view` · ตีตก/กู้คืน/อ่านใหม่/วางเอง/รวมงาน = `products.edit` · ตั้งกลุ่ม (`?setup=1`) = `admin.users` |
-| ประวัติ (audit) | entity `design_sheet_line_inbox`: `file_add` (via line / web) · `file_remove` · `file_restore` · `create` (วางเอง) · `reject` (คน/AI) · `restore` · `convert` (รวมเข้าใบที่มีแล้ว = metadata `mode: attach_existing`) · `merge` / `merge_in` · ใบงาน: `create` (metadata `from_line_inbox`) + `attach` |
+| ประวัติ (audit) | entity `design_sheet_line_inbox`: `file_add` (via line / web) · `file_remove` · `file_restore` · ใบงาน `file_attach` / `file_detach` · ตั๋วงานช่าง `pattern.attach` / `pattern.detach` (metadata `from: line_inbox`) · `create` (วางเอง) · `reject` (คน/AI) · `restore` · `convert` (รวมเข้าใบที่มีแล้ว = metadata `mode: attach_existing`) · `merge` / `merge_in` · ใบงาน: `create` (metadata `from_line_inbox`) + `attach` |
 | ของกลาง | `lib/line-intake.ts` = ตัวรับไลน์ที่ใช้ร่วมกับคำสั่งซื้อจากไลน์ (ดึงรูป/ตอบกลับ/ชื่อคนส่ง/รายการกลุ่ม) |
 
 ## ป้าย "อาจซ้ำ"

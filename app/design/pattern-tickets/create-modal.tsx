@@ -4,6 +4,7 @@
  * ป๊อปเปิดตั๋วงาน Pattern (ของกลาง ERPModal)
  *   ประเภทงาน → ชื่องาน/รุ่นสินค้า → รายละเอียดไทย (+ แปลอังกฤษอัตโนมัติ แก้ได้) → ด่วน/กำหนดส่ง → มอบหมายช่าง (ไม่ใส่ = ใครก็กดรับได้)
  *   ไฟล์แนบ (AI/PSD/PNG/PDF/DXF ไฟล์ใหญ่ได้) อัปขึ้น Drive หลังสร้างตั๋ว
+ *   เปิดจากที่อื่นพร้อมไฟล์ที่อยู่ Drive แล้ว (เช่น ไฟล์จากกลุ่มไลน์ส่งงานออกแบบ): initialTitle + linkedFiles + afterCreate (แนบให้หลังสร้างตั๋ว ไม่อัปซ้ำ)
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ERPModal } from "@/components/modal";
@@ -47,12 +48,18 @@ function rememberAssignee(typeKey: string, a: UserPickerValue | null) {
   } catch { /* ไม่มีที่เก็บ — ไม่เป็นไร */ }
 }
 
-export function CreateTicketModal({ types, initialType, initialSheetIds, onClose, onCreated }: {
+export function CreateTicketModal({ types, initialType, initialSheetIds, initialTitle, linkedFiles, afterCreate, onClose, onCreated }: {
   types: TicketType[];
   /** ประเภทที่เลือกไว้ให้ก่อน (กดจากแผ่นประเภทงานบนหน้า) — เปลี่ยนในป๊อปได้ */
   initialType?: string;
   /** Design sheet ที่แนบไว้ให้ก่อน (เปิดตั๋วจากหน้า Design sheet → ?ds=<id>) */
   initialSheetIds?: string[];
+  /** ชื่องานตั้งต้น (แก้ได้) */
+  initialTitle?: string;
+  /** ไฟล์ที่อยู่ใน Drive แล้ว จะแนบให้หลังสร้างตั๋ว (โชว์ในส่วนไฟล์แนบ) */
+  linkedFiles?: { name: string; size?: number | null }[];
+  /** หลังสร้างตั๋ว (ก่อนปิดป๊อป) — เช่น ใส่ไฟล์จากไลน์เข้าโฟลเดอร์ของตั๋ว · โยน Error = แจ้งเตือน (ตั๋วยังถูกสร้าง) */
+  afterCreate?: (id: string) => Promise<void>;
   onClose: () => void;
   onCreated: (id: string) => void;
 }) {
@@ -62,7 +69,7 @@ export function CreateTicketModal({ types, initialType, initialSheetIds, onClose
   const active = useMemo(() => types.filter((x) => x.is_active), [types]);
   const startType = initialType && active.some((x) => x.key === initialType) ? initialType : "";
   const [typeKey, setTypeKey] = useState(startType);
-  const [title, setTitle] = useState("");
+  const [title, setTitle] = useState(initialTitle ?? "");
   const [sku, setSku] = useState<ParentSkuPickerValue | null>(null);
   const [descTh, setDescTh] = useState("");
   const [descEn, setDescEn] = useState("");
@@ -95,7 +102,7 @@ export function CreateTicketModal({ types, initialType, initialSheetIds, onClose
     return () => { alive = false; };
   }, [initialSheetIds]);
 
-  const dirty = !!(typeKey !== startType || title || sku || descTh || files.length || sheets.map((x) => x.id).join() !== startSheetsKey.current);
+  const dirty = !!(typeKey !== startType || title !== (initialTitle ?? "") || sku || descTh || files.length || sheets.map((x) => x.id).join() !== startSheetsKey.current);
   const ty = active.find((x) => x.key === typeKey);
 
   const addFiles = (list: File[]) => setFiles((cur) => [...cur, ...list.filter((f) => f.size > 0 && !cur.some((c) => c.name === f.name && c.size === f.size))]);
@@ -170,6 +177,10 @@ export function CreateTicketModal({ types, initialType, initialSheetIds, onClose
         catch { failed.push(f.name); }
       }
       setUp(null);
+      if (afterCreate) {
+        try { await afterCreate(id); }
+        catch (e) { failed.push((e as Error).message || "ไฟล์ที่แนบให้"); }
+      }
       if (failed.length) toast.warning(t(`สร้างตั๋วแล้ว แต่อัปไฟล์ไม่สำเร็จ ${failed.length} ไฟล์ — แนบใหม่ในตั๋วได้`, `Ticket created, but ${failed.length} file(s) failed — re-attach in the ticket`));
       else toast.success(t(`เปิดตั๋ว ${j.data.ticket_no ?? ""} แล้ว`, `Ticket ${j.data.ticket_no ?? ""} created`));
       rememberAssignee(typeKey, assignee);
@@ -309,6 +320,18 @@ export function CreateTicketModal({ types, initialType, initialSheetIds, onClose
           <Label>{t("ไฟล์แนบ (เก็บใน Google Drive)", "Attachments (stored in Google Drive)")}</Label>
           <div {...drop.zone("files")} className="relative rounded-lg border border-dashed border-slate-300 p-3">
             <FileDropHint show={drop.over === "files"} label={t("วางไฟล์ตรงนี้", "Drop files here")} />
+            {!!linkedFiles?.length && (
+              <ul className="mb-2 flex flex-col gap-1">
+                {linkedFiles.map((f) => (
+                  <li key={f.name} className="flex items-center gap-2 rounded-md bg-emerald-50 px-2 py-1 text-sm">
+                    <ExtBadge name={f.name} />
+                    <span className="min-w-0 flex-1 truncate">{f.name}</span>
+                    {f.size ? <span className="text-xs text-slate-400">{fmtBytes(f.size)}</span> : null}
+                    <span className="text-[11px] text-emerald-700">{t("แนบให้หลังสร้างตั๋ว", "attached after create")}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
             {files.length > 0 && (
               <ul className="mb-2 flex flex-col gap-1">
                 {files.map((f) => (

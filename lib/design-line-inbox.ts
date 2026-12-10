@@ -26,7 +26,7 @@ import {
   fetchLineImage, isLineMessageId, lineMemberName, lineReply, putLineImage, sha256Hex, type LineEvent,
 } from "@/lib/line-intake";
 import {
-  fillFilePreviews, inboxFileNames, linkFileToInbox, listInboxFiles, moveInboxFiles, storeLineFile, type LineFileResult,
+  fillFilePreviews, inboxFileNames, linkFileToInbox, linkInboxFilesToSheet, listInboxFiles, moveInboxFiles, storeLineFile, unlinkFile, type LineFileResult,
 } from "@/lib/design-line-inbox-files";
 import {
   cleanAiDate, decideDesignReply, fileReplyLines, sanitizeDesignAi, splitNewJobKeyword, todayBangkok,
@@ -531,9 +531,11 @@ export async function finishInboxConvert(
     if (error) console.error("[design-line-inbox] attach", error.message);
     else attached = rows.length;
   }
+  // ไฟล์งาน → โฟลเดอร์ Drive ของใบงาน (ทางลัดชี้ไฟล์เดิม)
+  const fileLinks = await linkInboxFilesToSheet(admin, id, sheet.id, actor).catch(() => []);
   await writeAudit(admin, {
     action: "convert", entityType: INBOX_TABLE, entityId: id, actorId: actor.id, actorName: actor.name,
-    metadata: { sheet_id: sheet.id, code: sheet.code, images: attached, source: row.source, ...(attachToExisting ? { mode: "attach_existing" } : {}) },
+    metadata: { sheet_id: sheet.id, code: sheet.code, images: attached, files: fileLinks.length, source: row.source, ...(attachToExisting ? { mode: "attach_existing" } : {}) },
   });
   if (attached) {
     await writeAudit(admin, {
@@ -569,7 +571,7 @@ export async function restoreInbox(admin: Admin, id: string, actor: Actor): Prom
 // ---------------------------------------------------------------- รวมกับงาน… (รูปส่งช้าเกิน 5 นาที / คนอื่นส่งรูปช่วย)
 
 type MergeResult =
-  | { ok: true; images: number; target_label: string; comment_images?: number; comment?: boolean; dates?: string[]; undo?: AttachUndoToken }
+  | { ok: true; images: number; target_label: string; comment_images?: number; comment?: boolean; dates?: string[]; files?: number; undo?: AttachUndoToken }
   | { ok: false; error: string };
 
 /** รวมร่างนี้เข้าร่างอื่นที่ยังรอเปิดใบงาน — ร่างนี้ปิดเป็น merged (หายจากกล่อง) · มีข้อความติดมา = AI อ่านร่างปลายทางใหม่ */
@@ -618,8 +620,9 @@ export async function attachInboxToSheet(
   const src = await loadRaw(admin, sourceId);
   const keys = arr(src?.image_keys);
   const code = str(sheet.code);
+  const fileCount = ((await listInboxFiles(admin, [sourceId])).get(sourceId) ?? []).length;
   if (!opts) {
-    if (src && keys.length === 0) return { ok: false, error: "งานนี้ไม่มีรูปให้แนบ — ใช้ \"ไม่ใช่งาน\" หรือรวมกับร่างอื่นแทน" };
+    if (src && keys.length === 0 && fileCount === 0) return { ok: false, error: "งานนี้ไม่มีรูป/ไฟล์ให้แนบ — ใช้ \"ไม่ใช่งาน\" หรือรวมกับร่างอื่นแทน" };
     const claim = await claimInboxForSheet(admin, sourceId, actor);
     if (!claim.ok) return claim;
     const images = await finishInboxConvert(admin, claim.row, { id: sheetId, code }, actor, true);
@@ -632,7 +635,8 @@ export async function attachInboxToSheet(
   const datePatch: Record<string, string> = {};
   if (opts.deadline) datePatch.deadline = opts.deadline;
   if (opts.appointment_date) datePatch.appointment_date = opts.appointment_date;
-  if (!keys.length && !wantComment && !Object.keys(datePatch).length) {
+  const wantFiles = fileCount > 0 && (opts.file_ids === null || opts.file_ids.length > 0);
+  if (!keys.length && !wantComment && !Object.keys(datePatch).length && !wantFiles) {
     return { ok: false, error: "ยังไม่ได้เลือกว่าจะใส่อะไรเข้าใบงาน — ติ๊กข้อความหรือวันที่อย่างน้อย 1 อย่าง" };
   }
   const claim = await claimInboxForSheet(admin, sourceId, actor);
@@ -640,7 +644,7 @@ export async function attachInboxToSheet(
   const now = new Date().toISOString();
   await admin.from(INBOX_TABLE).update({ sheet_id: sheetId, updated_at: now }).eq("id", sourceId);
 
-  const undo: AttachUndoToken = { inbox_id: sourceId, sheet_id: sheetId, attachment_ids: [], comment_id: null, dates: [] };
+  const undo: AttachUndoToken = { inbox_id: sourceId, sheet_id: sheetId, attachment_ids: [], comment_id: null, dates: [], file_links: [] };
   const imgRow = (entityType: string, entityId: string, k: string, i: number, sort: number, primary: boolean) => {
     const ext = (k.split(".").pop() || "jpg").toLowerCase();
     return {
@@ -683,6 +687,9 @@ export async function attachInboxToSheet(
     }
   }
 
+  // 2.5) ไฟล์งาน → โฟลเดอร์ Drive ของใบงาน (ทางลัดชี้ไฟล์เดิม · เลือกรายไฟล์ได้)
+  if (wantFiles) undo.file_links = await linkInboxFilesToSheet(admin, sourceId, sheetId, actor, opts.file_ids).catch(() => []);
+
   // 3) วันที่ของใบงาน (Deadline ส่งงาน / วันนัด / ได้ตัวอย่าง)
   const before = { deadline: str(sheet.deadline) || null, appointment_date: str(sheet.appointment_date) || null };
   const changes = auditDiff(before, datePatch);
@@ -702,7 +709,7 @@ export async function attachInboxToSheet(
 
   await writeAudit(admin, {
     action: "convert", entityType: INBOX_TABLE, entityId: sourceId, actorId: actor.id, actorName: actor.name,
-    metadata: { sheet_id: sheetId, code, images: attached, comment_images: commentImages, comment: !!undo.comment_id, dates: undo.dates.map((d) => d.field), source: claim.row.source, mode: "attach_existing" },
+    metadata: { sheet_id: sheetId, code, images: attached, files: undo.file_links?.length ?? 0, comment_images: commentImages, comment: !!undo.comment_id, dates: undo.dates.map((d) => d.field), source: claim.row.source, mode: "attach_existing" },
   });
   if (attached) {
     await writeAudit(admin, {
@@ -712,7 +719,7 @@ export async function attachInboxToSheet(
   }
   return {
     ok: true, images: attached, target_label: code || "ใบงาน", comment_images: commentImages, comment: !!undo.comment_id,
-    dates: undo.dates.map((d) => d.field), undo,
+    dates: undo.dates.map((d) => d.field), files: undo.file_links?.length ?? 0, undo,
   };
 }
 
@@ -745,6 +752,10 @@ export async function undoAttachInbox(admin: Admin, token: AttachUndoToken, acto
       removedComment = true;
     }
   }
+  let removedFiles = 0;
+  for (const l of (token.file_links ?? []).filter((x) => x.kind === "design_sheet" && x.record_id === token.sheet_id)) {
+    if ((await unlinkFile(admin, l, actor)).ok) removedFiles++;
+  }
   const { data: s } = await admin.from("design_sheets").select("deadline, appointment_date").eq("id", token.sheet_id).maybeSingle();
   const cur = (s ?? {}) as Rec;
   const restore: Record<string, string | null> = {};
@@ -759,7 +770,7 @@ export async function undoAttachInbox(admin: Admin, token: AttachUndoToken, acto
   }).eq("id", token.inbox_id).eq("status", "converted");
   await writeAudit(admin, {
     action: "undo_attach", entityType: "design_sheet", entityId: token.sheet_id, actorId: actor.id, actorName: actor.name,
-    metadata: { from: "line_inbox", inbox_id: token.inbox_id, removed_images: removedImages, removed_comment: removedComment, changes },
+    metadata: { from: "line_inbox", inbox_id: token.inbox_id, removed_images: removedImages, removed_files: removedFiles, removed_comment: removedComment, changes },
   });
   await writeAudit(admin, {
     action: "undo_convert", entityType: INBOX_TABLE, entityId: token.inbox_id, actorId: actor.id, actorName: actor.name,

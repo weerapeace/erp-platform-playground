@@ -5,12 +5,13 @@
  *      เฉพาะไฟล์ที่อ่านได้: ai · eps · pdf · svg · dxf (ไฟล์อื่นในโฟลเดอร์ไม่ส่ง)
  * GET /api/pattern-tickets/[id]/files?file=ID&chunk=N    → เนื้อไฟล์ท่อนที่ N (ท่อนละ 4MB · Vercel ส่งกลับได้ ~4.5MB/ครั้ง)
  *      หัว x-total-size = ขนาดทั้งไฟล์ · ไฟล์ต้องอยู่ในโฟลเดอร์ของตั๋วนี้เท่านั้น (เช็กทุกครั้ง กันขอไฟล์ Drive อื่น)
- * ดูอย่างเดียว ไม่แก้อะไร · ของกลาง: lib/google-drive driveListFiles · lib/split-pieces-server driveReadChunk · สิทธิ์ pattern.view
+ * ทางลัด (เช่น ไฟล์จากกลุ่มไลน์ส่งงานออกแบบที่ "ส่งให้งานช่าง") = ใช้ไฟล์จริงที่ทางลัดชี้ (id = ไฟล์จริง)
+ * ดูอย่างเดียว ไม่แก้อะไร · ของกลาง: lib/google-drive driveListEntries · lib/split-pieces-server driveReadChunk · สิทธิ์ pattern.view
  */
 import { NextRequest, NextResponse } from "next/server";
 import { guardApi } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
-import { driveConfigured, driveListFiles } from "@/lib/google-drive";
+import { driveConfigured, driveFileMeta, driveListEntries } from "@/lib/google-drive";
 import { driveReadChunk, SPLIT_CHUNK_BYTES } from "@/lib/split-pieces-server";
 import { PATTERN_TABLE } from "@/lib/pattern-tickets-server";
 
@@ -35,7 +36,10 @@ export async function GET(request: NextRequest, { params }: Params): Promise<Nex
   if (!driveConfigured()) return NextResponse.json({ error: "ยังไม่ได้ต่อ Google Drive ของบริษัท" }, { status: 503 });
 
   let all;
-  try { all = await driveListFiles(t.drive_folder_id); }
+  try {
+    all = (await driveListEntries(t.drive_folder_id)).filter((e) => !e.isFolder)
+      .map((e) => (e.shortcutTargetId ? { ...e, id: e.shortcutTargetId, size: undefined as number | undefined, shortcut: true } : { ...e, shortcut: false }));
+  }
   catch { return NextResponse.json({ error: "เปิดโฟลเดอร์ Drive ของตั๋วไม่สำเร็จ กรุณาลองใหม่" }, { status: 502 }); }
   const files = all.filter((f) => VECTOR_EXTS.has(extOf(f.name)));
 
@@ -43,7 +47,8 @@ export async function GET(request: NextRequest, { params }: Params): Promise<Nex
   if (fileId != null) {
     const f = files.find((x) => x.id === fileId);
     if (!f) return NextResponse.json({ error: "ไม่พบไฟล์นี้ในโฟลเดอร์ของตั๋ว" }, { status: 404 });
-    if ((f.size ?? 0) > MAX_BYTES) return NextResponse.json({ error: "ไฟล์ใหญ่เกิน 60MB — ส่งออกเฉพาะชิ้นแพทเทิร์นเป็นไฟล์ใหม่ก่อน" }, { status: 413 });
+    const size = f.size ?? (f.shortcut ? (await driveFileMeta(f.id))?.size : undefined);
+    if ((size ?? 0) > MAX_BYTES) return NextResponse.json({ error: "ไฟล์ใหญ่เกิน 60MB — ส่งออกเฉพาะชิ้นแพทเทิร์นเป็นไฟล์ใหม่ก่อน" }, { status: 413 });
     const n = Number(request.nextUrl.searchParams.get("chunk") ?? "0");
     if (!Number.isInteger(n) || n < 0) return NextResponse.json({ error: "ท่อนไฟล์ไม่ถูกต้อง" }, { status: 400 });
     try {

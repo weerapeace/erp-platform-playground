@@ -26,10 +26,16 @@ import { FileTypeIcon } from "@/components/file-type-icon";
 import { DriveUploadBox } from "@/components/drive-upload-box";
 import {
   LINE_INBOX_TAB_LABEL, fileSizeLabel, type LineInboxFile, type AttachImageDest, type AttachToSheetOptions, type AttachUndoToken,
-  type LineInboxItem, type LineInboxTab, type MergeSheetOption,
+  type LineInboxItem, type LineInboxTab, type MergeSheetOption, type LineFileLink,
 } from "@/lib/design-line-inbox-shared";
 import { DateInput } from "@/components/date-input";
 import { useContextMenu, type ContextMenuItem } from "@/components/context-menu";
+import dynamic from "next/dynamic";
+import { DesignSheetPickerModal } from "@/components/design-sheet-picker";
+import { patternStatus } from "@/lib/pattern-tickets";
+import type { TicketRow, TicketType } from "@/app/design/pattern-tickets/types";
+// ป๊อปเปิดตั๋วงานช่างตัวจริง (โหลดเมื่อกด "ส่งให้งานช่าง…" เท่านั้น)
+const CreateTicketModal = dynamic(() => import("@/app/design/pattern-tickets/create-modal").then((m) => m.CreateTicketModal), { ssr: false });
 
 const API = "/api/design-sheets/line-inbox";
 const TABS: LineInboxTab[] = ["pending", "rejected", "converted"];
@@ -88,6 +94,9 @@ export function LineInboxDrawer({ open, onClose, canEdit, isAdmin, sheets, onCon
   const [consoleOpen, setConsoleOpen] = useState(false);
   const [mergeFrom, setMergeFrom] = useState<LineInboxItem | null>(null);
   const [attachTo, setAttachTo] = useState<LineInboxItem | null>(null);
+  /** ไฟล์ที่กำลังส่งเข้าใบงาน / ตั๋วงานช่าง */
+  const [sendSheet, setSendSheet] = useState<{ it: LineInboxItem; f: LineInboxFile } | null>(null);
+  const [sendTicket, setSendTicket] = useState<{ it: LineInboxItem; f: LineInboxFile } | null>(null);
   // 🖱️ คลิกขวา/กดค้างที่รายการ = คำสั่งเดียวกับปุ่มในแถว (ของกลาง components/context-menu)
   const ctx = useContextMenu();
   const rowMenu = (it: LineInboxItem): ContextMenuItem[] => {
@@ -111,6 +120,11 @@ export function LineInboxDrawer({ open, onClose, canEdit, isAdmin, sheets, onCon
       { key: "drive", icon: "external-link", label: t("เปิดใน Drive", "Open in Drive"), onSelect: () => { window.open(f.drive_url, "_blank", "noopener"); } },
       { key: "download", icon: "download", label: t("ดาวน์โหลด", "Download"), onSelect: () => { window.open(`https://drive.google.com/uc?export=download&id=${encodeURIComponent(f.drive_file_id)}`, "_blank", "noopener"); } },
     ];
+    // ไฟล์เดียวส่งเข้าหลายที่ได้ (ทางลัด Drive ชี้ไฟล์เดิม ไม่ก๊อปซ้ำ) — ส่งแล้วยังส่งที่อื่นต่อได้
+    if (canEdit) {
+      m.push({ key: "to-sheet", icon: "file-text", label: t("บันทึกเข้าใบงาน…", "Save to design sheet…"), onSelect: () => setSendSheet({ it, f }) });
+      m.push({ key: "to-ticket", icon: "send", label: t("ส่งให้งานช่าง…", "Send to pattern maker…"), onSelect: () => setSendTicket({ it, f }) });
+    }
     if (canEdit && it.status === "pending" && busyId !== it.id) {
       m.push({ key: "remove", icon: "trash", label: t("เอาไฟล์ออกจากงานนี้", "Remove from this job"), danger: true, onSelect: () => void removeFile(it, f) });
     }
@@ -123,6 +137,26 @@ export function LineInboxDrawer({ open, onClose, canEdit, isAdmin, sheets, onCon
   const fileAct = async (it: LineInboxItem, f: LineInboxFile, action: "file_remove" | "file_restore") => {
     const r = await apiFetch(API, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: it.id, action, asset_id: f.asset_id }) });
     const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error || t("ทำรายการไม่สำเร็จ", "Action failed"));
+  };
+  /** ส่งไฟล์ 1 ไฟล์เข้าใบงาน / ตั๋ว → คืน link (ใช้ย้อนกลับ) */
+  const sendFile = async (it: LineInboxItem, f: LineInboxFile, target: "sheet" | "ticket", targetId: string): Promise<LineFileLink> => {
+    const r = await apiFetch(API, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: it.id, action: "file_send", asset_id: f.asset_id, target, target_id: targetId }) });
+    const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error || t("ส่งไฟล์ไม่สำเร็จ", "Could not send the file"));
+    return j.link as LineFileLink;
+  };
+  const unsendFile = async (it: LineInboxItem, link: LineFileLink) => {
+    try {
+      const r = await apiFetch(API, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: it.id, action: "file_unsend", link }) });
+      const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error || t("ย้อนกลับไม่สำเร็จ", "Undo failed"));
+      toast.success(t("ย้อนกลับแล้ว — เอาไฟล์ออกจากปลายทางแล้ว", "Undone — file removed from the target"));
+      void load();
+    } catch (e) { toast.error(e instanceof Error ? e.message : t("ย้อนกลับไม่สำเร็จ", "Undo failed")); }
+  };
+  /** ส่งแล้ว: แจ้งผล + ปุ่มย้อนกลับ */
+  const sentToast = (it: LineInboxItem, f: LineInboxFile, link: LineFileLink) => {
+    const where = link.kind === "design_sheet" ? t(`ใบงาน ${link.label}`, `sheet ${link.label}`) : t(`ตั๋วงานช่าง ${link.label}`, `ticket ${link.label}`);
+    toast.action(t(`ใส่ ${f.name} เข้า${where}แล้ว (ทางลัดชี้ไฟล์เดิม)`, `Added ${f.name} to ${where} (shortcut to the same file)`),
+      t("ย้อนกลับ", "Undo"), () => { void unsendFile(it, link); }, { ms: 10000 });
   };
   /** เอาไฟล์ออก (ไฟล์ใน Drive ไม่ถูกลบ) + ปุ่มย้อนกลับในแจ้งผล */
   const removeFile = async (it: LineInboxItem, f: LineInboxFile) => {
@@ -179,6 +213,7 @@ export function LineInboxDrawer({ open, onClose, canEdit, isAdmin, sheets, onCon
         // แจ้งผลบอกว่าอะไรไปลงตรงไหน + ปุ่ม "ย้อนกลับ" (เอารูป/คอมเมนต์/วันที่ที่เพิ่งใส่ออก)
         const parts: string[] = [];
         if (j.images) parts.push(t(`รูป ${j.images} รูป → ไฟล์แนบ`, `${j.images} image(s) → attachments`));
+        if (j.files) parts.push(t(`ไฟล์งาน ${j.files} ไฟล์ → Drive ใบงาน`, `${j.files} file(s) → sheet Drive`));
         if (j.comment) parts.push(j.comment_images ? t(`Comment ลูกค้า + รูป ${j.comment_images}`, `customer comment + ${j.comment_images} image(s)`) : t("Comment ลูกค้า", "customer comment"));
         for (const f of (j.dates ?? []) as string[]) parts.push(f === "deadline" ? "Deadline" : t("วันนัด", "appointment"));
         const undoToken = j.undo as AttachUndoToken;
@@ -277,6 +312,21 @@ export function LineInboxDrawer({ open, onClose, canEdit, isAdmin, sheets, onCon
           description={t(`เข้างาน "${attachTo.name ?? "ร่างนี้"}" · ต้นฉบับเก็บใน Google Drive`, `Into "${attachTo.name ?? "this draft"}" · originals kept in Google Drive`)}>
           <LineFileDrop inboxId={attachTo.id} onDone={() => { setAttachTo(null); void load(); }} />
         </ERPModal>
+      )}
+      {sendSheet && (
+        <DesignSheetPickerModal open onClose={() => setSendSheet(null)}
+          title={t("บันทึกไฟล์เข้าใบงาน", "Save file to design sheet")} confirmText={t("ใส่เข้าใบงานนี้", "Add to this sheet")}
+          initialBrand={sendSheet.it.brand_name}
+          head={<FileHead f={sendSheet.f} note={t("ไฟล์เข้าโฟลเดอร์ Drive ของใบงาน (ทางลัดชี้ไฟล์เดิม ไม่ก๊อปซ้ำ)", "Goes into the sheet's Drive folder (shortcut, no copy)")} />}
+          onConfirm={async (s) => {
+            const { it, f } = sendSheet;
+            try { const link = await sendFile(it, f, "sheet", s.id); setSendSheet(null); sentToast(it, f, link); void load(); }
+            catch (e) { toast.error(e instanceof Error ? e.message : t("ส่งไฟล์ไม่สำเร็จ", "Could not send the file")); }
+          }} />
+      )}
+      {sendTicket && (
+        <TicketSendDialog it={sendTicket.it} f={sendTicket.f} onClose={() => setSendTicket(null)}
+          onSend={async (ticketId) => { const { it, f } = sendTicket; const link = await sendFile(it, f, "ticket", ticketId); sentToast(it, f, link); void load(); }} />
       )}
       {ctx.element}
       {isAdmin && consoleOpen && <LineConsole open={consoleOpen} onClose={() => { setConsoleOpen(false); setSetupKey((k) => k + 1); }} />}
@@ -458,9 +508,10 @@ function MergeDialog({ from, drafts, sheets, busy, onClose, onMerge }: {
   }, [sheets, query, sugSheets]);
 
   const n = from.images.length;
+  const nf = from.files.length;
   const summary = !pick ? null
     : pick.kind === "draft"
-      ? t(`ย้ายรูป ${n} รูป${from.text ? " + ข้อความ" : ""} ไปต่อท้าย "${pick.item.name ?? "ร่างที่เลือก"}" · งานนี้จะหายจากกล่อง (มีประวัติเก็บไว้)`,
+      ? t(`ย้ายรูป ${n} รูป${nf ? ` + ไฟล์งาน ${nf} ไฟล์` : ""}${from.text ? " + ข้อความ" : ""} ไปต่อท้าย "${pick.item.name ?? "ร่างที่เลือก"}" · งานนี้จะหายจากกล่อง (มีประวัติเก็บไว้)`,
         `Move ${n} image(s)${from.text ? " + text" : ""} into "${pick.item.name ?? "selected draft"}" · this draft leaves the inbox (kept in history)`)
       : sheetSummary(dest, pick.sheet.code, t);
 
@@ -468,8 +519,8 @@ function MergeDialog({ from, drafts, sheets, busy, onClose, onMerge }: {
     if (!pick) { toast.error(t("เลือกงานที่จะรวมก่อน", "Pick a job to merge into")); return; }
     if (pick.kind === "draft") { void onMerge({ inboxId: pick.item.id }); return; }
     const options = destToOptions(dest);
-    if (n === 0 && !options.comment_text && !options.deadline && !options.appointment_date) {
-      toast.error(t("ยังไม่ได้เลือกว่าจะใส่อะไรเข้าใบงาน — ติ๊กข้อความหรือวันที่อย่างน้อย 1 อย่าง", "Nothing selected — tick the text or a date"));
+    if (n === 0 && !options.comment_text && !options.deadline && !options.appointment_date && !options.file_ids?.length) {
+      toast.error(t("ยังไม่ได้เลือกว่าจะใส่อะไรเข้าใบงาน — ติ๊กข้อความ ไฟล์ หรือวันที่อย่างน้อย 1 อย่าง", "Nothing selected — tick the text, a file or a date"));
       return;
     }
     void onMerge({ sheetId: pick.sheet.id, options });
@@ -573,6 +624,7 @@ function sheetSummary(d: DestState, code: string, t: (th: string, en: string) =>
   const parts: string[] = [];
   if (att) parts.push(t(`รูป ${att} → ไฟล์แนบ`, `${att} img → files`));
   if (o.comment_text || com) parts.push(com ? t(`Comment ลูกค้า + รูป ${com}`, `comment + ${com} img`) : t("Comment ลูกค้า", "comment"));
+  if (o.file_ids?.length) parts.push(t(`ไฟล์งาน ${o.file_ids.length} → Drive ใบงาน`, `${o.file_ids.length} file(s) → sheet Drive`));
   if (o.deadline) parts.push(`Deadline ${shortDate(o.deadline)}`);
   if (o.appointment_date) parts.push(t(`วันนัด ${shortDate(o.appointment_date)}`, `appt ${shortDate(o.appointment_date)}`));
   return t(`ใส่ใบงาน ${code}: ${parts.join(" · ") || "ยังไม่ได้เลือก"} · ย้อนกลับได้จากแจ้งผล`, `Into ${code}: ${parts.join(" · ") || "nothing yet"} · undo from the notice`);
@@ -660,6 +712,25 @@ function SheetDestination({ from, sheet, value, onChange }: {
         </div>
       )}
 
+      {from.files.length > 0 && (
+        <div className="space-y-1.5">
+          <p className="text-xs font-medium text-slate-600">{t(`ไฟล์งาน ${from.files.length} ไฟล์ → โฟลเดอร์ Drive ของใบงาน`, `${from.files.length} work file(s) → the sheet's Drive folder`)}</p>
+          <ul className="divide-y divide-slate-100 overflow-hidden rounded-lg border border-slate-200 bg-white">
+            {from.files.map((f) => (
+              <li key={f.asset_id}>
+                <label className="flex items-center gap-2 px-3 py-1.5 text-sm">
+                  <input type="checkbox" checked={value.files.includes(f.asset_id)}
+                    onChange={(e) => set({ files: e.target.checked ? [...value.files, f.asset_id] : value.files.filter((x) => x !== f.asset_id) })} />
+                  <FileTypeIcon ext={f.ext ?? ""} size={18} />
+                  <span className="min-w-0 flex-1 truncate">{f.name}</span>
+                  <span className="shrink-0 text-[11px] text-slate-400">{fileSizeLabel(f.size)}</span>
+                </label>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       <div className="space-y-1.5">
         <label className="flex items-center gap-2 text-sm text-slate-700">
           <input type="checkbox" checked={value.useComment} onChange={(e) => set({ useComment: e.target.checked })} />
@@ -691,18 +762,22 @@ function SheetDestination({ from, sheet, value, onChange }: {
 
 type DestState = {
   dest: AttachImageDest[];
+  /** asset_id ของไฟล์งานที่จะส่งเข้า Drive ใบงาน */
+  files: string[];
   useComment: boolean; comment: string;
   useDeadline: boolean; deadline: string;
   useAppointment: boolean; appointment: string;
 };
 const initialDest = (from: LineInboxItem): DestState => ({
   dest: from.images.map(() => "attach"),
+  files: from.files.map((f) => f.asset_id),
   useComment: !!from.text, comment: from.text ?? "",
   useDeadline: !!from.deadline, deadline: from.deadline ?? "",
   useAppointment: !!from.appointment, appointment: from.appointment ?? "",
 });
 const destToOptions = (d: DestState): AttachToSheetOptions => ({
   image_dest: d.dest,
+  file_ids: d.files,
   comment_text: d.useComment ? d.comment.trim() || null : null,
   deadline: d.useDeadline && d.deadline ? d.deadline : null,
   appointment_date: d.useAppointment && d.appointment ? d.appointment : null,
@@ -781,5 +856,111 @@ function ManualDraft({ onDone }: { onDone: () => void }) {
           className="h-8 rounded-md bg-slate-900 px-3 text-xs font-medium text-white disabled:opacity-50">{sending ? t("กำลังให้ AI อ่าน…", "AI reading…") : t("เพิ่มเข้ากล่อง", "Add to inbox")}</button>
       </div>
     </div>
+  );
+}
+
+/** หัวป๊อปส่งไฟล์: ไอคอน + ชื่อ + ขนาด */
+function FileHead({ f, note }: { f: LineInboxFile; note?: string }) {
+  return (
+    <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+      {f.preview_url ? <HoverImage url={f.preview_url} size={36} previewSize={320} rounded="rounded-md" /> : <FileTypeIcon ext={f.ext ?? ""} size={28} />}
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-medium text-slate-800">{f.name}</span>
+        <span className="block truncate text-[11px] text-slate-500">{fileSizeLabel(f.size)}{note ? ` · ${note}` : ""}</span>
+      </span>
+    </div>
+  );
+}
+
+/**
+ * "ส่งให้งานช่าง…" — เปิดตั๋วใหม่ (ป๊อปเปิดตั๋วตัวจริง เติมชื่องาน + ใบงาน + แนบไฟล์ให้) หรือใส่ตั๋วที่เปิดอยู่
+ * ไฟล์เข้าโฟลเดอร์ Drive ของตั๋วเป็นทางลัดชี้ไฟล์เดิม
+ */
+function TicketSendDialog({ it, f, onClose, onSend }: {
+  it: LineInboxItem; f: LineInboxFile; onClose: () => void; onSend: (ticketId: string) => Promise<void>;
+}) {
+  const t = useT();
+  const toast = useToast();
+  const [rows, setRows] = useState<TicketRow[] | null>(null);
+  const [types, setTypes] = useState<TicketType[]>([]);
+  const [canCreate, setCanCreate] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [q, setQ] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    apiFetch("/api/pattern-tickets?view=open").then((r) => r.json()).then((j) => {
+      if (!alive) return;
+      if (j?.error) { setErr(String(j.error)); return; }
+      setRows((j.data ?? []) as TicketRow[]); setTypes((j.types ?? []) as TicketType[]); setCanCreate(!!j.me?.can_create);
+    }).catch(() => { if (alive) setErr(t("โหลดตั๋วงานช่างไม่สำเร็จ", "Could not load tickets")); });
+    return () => { alive = false; };
+  }, [t]);
+  const query = q.trim().toLowerCase();
+  const list = (rows ?? []).filter((r) => !query || `${r.ticket_no ?? ""} ${r.title} ${r.sku_code ?? ""} ${r.assignee_name ?? ""}`.toLowerCase().includes(query)).slice(0, 40);
+  const sheetIds = [it.sheet?.id, ...f.sent_to.filter((x) => x.kind === "design_sheet").map((x) => x.id)].filter((x): x is string => !!x);
+  const pick = async (id: string) => {
+    setBusy(id);
+    try { await onSend(id); onClose(); }
+    catch (e) { toast.error(e instanceof Error ? e.message : t("ส่งไฟล์ไม่สำเร็จ", "Could not send the file")); }
+    finally { setBusy(null); }
+  };
+
+  if (creating) {
+    return (
+      <CreateTicketModal types={types} initialTitle={it.name ?? ""} initialSheetIds={[...new Set(sheetIds)]}
+        linkedFiles={[{ name: f.name, size: f.size }]}
+        afterCreate={async (id) => { await onSend(id); }}
+        onClose={() => setCreating(false)} onCreated={() => { onClose(); }} />
+    );
+  }
+  return (
+    <ERPModal open onClose={onClose} size="md" storageKey="design-line-inbox-ticket"
+      title={t("ส่งให้งานช่าง", "Send to pattern maker")}
+      description={t("เปิดตั๋วใหม่ หรือใส่ไฟล์เข้าตั๋วที่เปิดอยู่ · ไฟล์เป็นทางลัดชี้ไฟล์เดิม", "Open a new ticket or add to an open one · the file is a shortcut, not a copy")}>
+      <div className="space-y-3">
+        <FileHead f={f} />
+        {canCreate && (
+          <button type="button" onClick={() => setCreating(true)} disabled={!rows}
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-emerald-300 bg-emerald-50 px-3 py-2.5 text-sm font-medium text-emerald-800 hover:bg-emerald-100 disabled:opacity-50">
+            <Icon name="plus" /> {t("เปิดตั๋วใหม่พร้อมไฟล์นี้", "New ticket with this file")}
+          </button>
+        )}
+        <div className="relative">
+          <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400"><Icon name="search" /></span>
+          <input value={q} onChange={(e) => setQ(e.target.value)} autoFocus
+            placeholder={t("ค้นเลขตั๋ว / ชื่องาน / SKU / ช่าง", "Search ticket no. / title / SKU / maker")}
+            className="h-9 w-full rounded-lg border border-slate-200 pl-8 pr-3 text-sm" />
+        </div>
+        {err ? <ErrorState hint={err} />
+          : !rows ? <LoadingState />
+          : list.length === 0 ? <EmptyState title={t("ไม่มีตั๋วที่เปิดอยู่", "No open tickets")} hint={canCreate ? t("กด \"เปิดตั๋วใหม่\" ด้านบน", "Use \"New ticket\" above") : undefined} />
+          : (
+            <ul className="max-h-[50vh] divide-y divide-slate-100 overflow-auto rounded-lg border border-slate-200">
+              {list.map((r) => {
+                const st = patternStatus(r.status);
+                const sent = f.sent_to.some((x) => x.kind === "pattern_ticket" && x.id === r.id);
+                return (
+                  <li key={r.id}>
+                    <button type="button" disabled={!!busy || sent} onClick={() => void pick(r.id)}
+                      className="flex w-full items-center gap-2.5 px-3 py-2 text-left hover:bg-slate-50 disabled:opacity-60">
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-1.5 text-sm text-slate-800">
+                          {r.ticket_no && <span className="shrink-0 font-medium">{r.ticket_no}</span>}<span className="truncate">{r.title}</span>
+                        </span>
+                        <span className="block truncate text-[11px] text-slate-500">{r.assignee_name ?? t("ยังไม่มีช่าง", "Unassigned")}{r.sku_code ? ` · ${r.sku_code}` : ""}</span>
+                      </span>
+                      <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${st.cls}`}>{t(st.th, st.en)}</span>
+                      {sent ? <span className="shrink-0 text-[11px] text-emerald-700">{t("ส่งแล้ว", "Sent")}</span>
+                        : busy === r.id ? <span className="shrink-0 text-[11px] text-slate-400">…</span> : null}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+      </div>
+    </ERPModal>
   );
 }

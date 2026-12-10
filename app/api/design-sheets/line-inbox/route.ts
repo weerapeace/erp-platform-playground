@@ -8,6 +8,9 @@
  * POST JSON { step:"file_start", name, mime, size }  → { upload_url, folder_url }  ไฟล์งานลากวางในเว็บ (กล่องของกลาง DriveUploadBox)
  * POST JSON { step:"file_finish", drive_file_id, name, mime, size, inbox_id? } → { inbox_id, asset_id }  ไม่ส่ง inbox_id = เปิดร่างใหม่
  * PATCH { id, action: file_remove | file_restore, asset_id }   เอาไฟล์ออกจากร่าง (ย้อนกลับได้) / คืนไฟล์
+ * PATCH { id, action: file_send, asset_id, target: "sheet"|"ticket", target_id } → { link }   ส่งไฟล์เข้าใบงาน / ตั๋วงานช่าง (ทางลัด Drive ชี้ไฟล์เดิม)
+ * PATCH { id, action: file_unsend, link }   ย้อนกลับการส่งไฟล์ (ปุ่มในแจ้งผล)
+ *   สิทธิ์ส่งเข้าตั๋ว = ผู้สั่ง/ช่าง/ผู้จัดการตั๋ว หรือ pattern.create (เหมือนแนบไฟล์ในตั๋ว)
  * PATCH { id, action: reject|restore|reread, reason? }
  * PATCH { id, action: merge, target_inbox_id | target_sheet_id, options? }   "รวมกับงาน…" (ร่างอื่นที่รอ / ใบงานที่มีแล้ว)
  *        options (เฉพาะใบงานที่มีแล้ว) = ปลายทางรูปรายรูป · ข้อความเป็น Comment ลูกค้า · ลง Deadline / วันนัด → คืน undo
@@ -28,8 +31,12 @@ import {
   DESIGN_INTAKE_SLOT, attachInboxToSheet, countPending, createManualDraft, listInbox, mergeInboxInto, readDraftWithAi,
   rejectInbox, restoreInbox, sheetDates, undoAttachInbox,
 } from "@/lib/design-line-inbox";
-import { cleanAttachOptions, type AttachUndoToken, type LineInboxTab } from "@/lib/design-line-inbox-shared";
-import { finishManualFile, removeInboxFile, restoreInboxFile, startManualFileUpload } from "@/lib/design-line-inbox-files";
+import { cleanAttachOptions, cleanFileLinks, type AttachUndoToken, type LineInboxTab } from "@/lib/design-line-inbox-shared";
+import {
+  finishManualFile, linkFileToSheet, linkFileToTicket, removeInboxFile, restoreInboxFile, startManualFileUpload, unlinkFile,
+} from "@/lib/design-line-inbox-files";
+import { canWorkOn } from "@/lib/pattern-tickets";
+import { loadActor, PATTERN_TABLE } from "@/lib/pattern-tickets-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -121,7 +128,7 @@ async function postFile(request: NextRequest): Promise<NextResponse> {
 
 export async function PATCH(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "products.edit"); if (denied) return denied;
-  let body: { id?: string; action?: string; reason?: string; target_inbox_id?: string; target_sheet_id?: string; options?: unknown; undo?: unknown; asset_id?: string };
+  let body: { id?: string; action?: string; reason?: string; target_inbox_id?: string; target_sheet_id?: string; options?: unknown; undo?: unknown; asset_id?: string; target?: string; target_id?: string; link?: unknown };
   try { body = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
   const id = str(body.id);
   if (!UUID.test(id)) return NextResponse.json({ error: "id ไม่ถูกต้อง" }, { status: 400 });
@@ -160,6 +167,29 @@ export async function PATCH(request: NextRequest): Promise<NextResponse> {
     const r = body.action === "file_remove" ? await removeInboxFile(admin, id, assetId, who) : await restoreInboxFile(admin, id, assetId, who);
     return r.ok ? NextResponse.json({ ...r, error: null }) : NextResponse.json({ error: r.error }, { status: 409 });
   }
+  if (body.action === "file_send" || body.action === "file_unsend") {
+    const asTicket = body.action === "file_send" ? body.target === "ticket" : cleanFileLinks([body.link])[0]?.kind === "pattern_ticket";
+    const ticketId = body.action === "file_send" ? str(body.target_id) : cleanFileLinks([body.link])[0]?.record_id ?? "";
+    if (asTicket) {
+      const { data: t } = await admin.from(PATTERN_TABLE).select("status, requester_id, assignee_id").eq("id", ticketId).maybeSingle();
+      const pa = await loadActor(request, admin);
+      if (!t) return NextResponse.json({ error: "ไม่พบตั๋วนี้" }, { status: 404 });
+      if (!canWorkOn(t, pa) && !pa.canCreate) return NextResponse.json({ error: "คุณแนบไฟล์ในตั๋วนี้ไม่ได้" }, { status: 403 });
+    }
+    if (body.action === "file_unsend") {
+      const link = cleanFileLinks([body.link])[0];
+      if (!link) return NextResponse.json({ error: "ข้อมูลย้อนกลับไม่ถูกต้อง" }, { status: 400 });
+      const r = await unlinkFile(admin, link, who);
+      return r.ok ? NextResponse.json({ ok: true, error: null }) : NextResponse.json({ error: r.error }, { status: 409 });
+    }
+    const assetId = str(body.asset_id), targetId = str(body.target_id);
+    if (!UUID.test(assetId) || !UUID.test(targetId)) return NextResponse.json({ error: "เลือกปลายทางก่อน" }, { status: 400 });
+    // ไฟล์ต้องเป็นของร่างนี้ (กันส่งไฟล์อื่นในคลังผ่านช่องนี้)
+    const { data: own } = await admin.from("asset_usages").select("id").eq("asset_id", assetId).eq("module", "design_line_inbox").eq("record_id", id).maybeSingle();
+    if (!own) return NextResponse.json({ error: "ไม่พบไฟล์นี้ในงาน" }, { status: 404 });
+    const r = asTicket ? await linkFileToTicket(admin, assetId, targetId, who) : await linkFileToSheet(admin, assetId, targetId, who);
+    return r.ok ? NextResponse.json({ link: r.link, error: null }) : NextResponse.json({ error: r.error }, { status: 409 });
+  }
   if (body.action === "undo_attach") {
     const u = (body.undo ?? {}) as Partial<AttachUndoToken>;
     if (str(u.inbox_id) !== id || !UUID.test(str(u.sheet_id))) return NextResponse.json({ error: "ข้อมูลย้อนกลับไม่ถูกต้อง" }, { status: 400 });
@@ -169,7 +199,7 @@ export async function PATCH(request: NextRequest): Promise<NextResponse> {
     const dates = (Array.isArray(u.dates) ? u.dates : [])
       .filter((d) => d && (d.field === "deadline" || d.field === "appointment_date") && ISO.test(str(d.new)))
       .map((d) => ({ field: d.field, old: ISO.test(str(d.old)) ? str(d.old) : null, new: str(d.new) }));
-    const r = await undoAttachInbox(admin, { inbox_id: id, sheet_id: str(u.sheet_id), attachment_ids: ids, comment_id: UUID.test(cid) ? cid : null, dates }, who);
+    const r = await undoAttachInbox(admin, { inbox_id: id, sheet_id: str(u.sheet_id), attachment_ids: ids, comment_id: UUID.test(cid) ? cid : null, dates, file_links: cleanFileLinks(u.file_links) }, who);
     return r.ok ? NextResponse.json({ ok: true, error: null }) : NextResponse.json({ error: r.error }, { status: 409 });
   }
   return NextResponse.json({ error: "คำสั่งไม่ถูกต้อง" }, { status: 400 });

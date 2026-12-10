@@ -149,7 +149,7 @@ export function DesignDashboard() {
       // ข้อความจากไลน์ (มักเป็นแชตลูกค้าที่ส่งต่อมา) → ช่อง Note ตามเดิมทุกบรรทัด · "รายละเอียดงาน" เว้นว่างให้ทีมสรุปเอง (เจ้าของเลือก 2026-11-03)
       name: it.name, brand_id: it.brand_id, deadline: it.deadline, note: it.text,
       lineInboxId: it.id, images: it.images,
-      sourceLabel: t(`มาจากไลน์${from ? ` · ${from}` : ""} · ชื่อ/แบรนด์/วันส่ง AI กรอกให้ · ข้อความไลน์อยู่ในช่อง Note — ตรวจก่อนบันทึก`, `From LINE${from ? ` · ${from}` : ""} · name/brand/due date filled by AI · LINE text is in Note — check before saving`),
+      sourceLabel: t(`มาจากไลน์${from ? ` · ${from}` : ""} · ชื่อ/แบรนด์/วันส่ง AI กรอกให้ · ข้อความไลน์อยู่ในช่อง Note${it.files.length ? ` · ไฟล์งาน ${it.files.length} ไฟล์เข้าโฟลเดอร์ Drive ของใบงานตอนบันทึก` : ""} — ตรวจก่อนบันทึก`, `From LINE${from ? ` · ${from}` : ""} · name/brand/due date filled by AI · LINE text is in Note${it.files.length ? ` · ${it.files.length} work file(s) go to the sheet Drive folder on save` : ""} — check before saving`),
     });
     setInboxOpen(false);
     setCreateOpen(true);

@@ -69,7 +69,10 @@ describe("design-line-inbox · รวมเข้าใบงานที่ม�
     expect(o.comment_text).toBe("ส่งลูกค้า");
     expect(o.deadline).toBe("2026-11-20");
     expect(o.appointment_date).toBeNull();
-    expect(cleanAttachOptions(null, 0)).toEqual({ image_dest: [], comment_text: null, deadline: null, appointment_date: null });
+    expect(cleanAttachOptions(null, 0)).toEqual({ image_dest: [], comment_text: null, deadline: null, appointment_date: null, file_ids: null });
+    // ไฟล์งาน: ไม่ส่งมา = ทุกไฟล์ (null) · ส่ง [] = ไม่เอาไฟล์ · id แปลก ๆ ถูกตัดทิ้ง
+    expect(cleanAttachOptions({ file_ids: [] }, 0).file_ids).toEqual([]);
+    expect(cleanAttachOptions({ file_ids: ["x", "11111111-1111-4111-8111-111111111111"] }, 0).file_ids).toEqual(["11111111-1111-4111-8111-111111111111"]);
   });
 });
 
