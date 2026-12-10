@@ -825,7 +825,7 @@ export const SHARED_PARTS: SharedPart[] = [
   {
     key: "vector-nav", label: "เมนูซ้ายของ Vector Editor (คลังไฟล์ · ล่าสุด · ปักหมุด · ฟอนต์ · สร้างฟอนต์ · ถังขยะ)", code: "VectorNav · VectorPageLayout", category: "layout",
     source: { path: "components/vector-editor/vector-nav" },
-    what: "เมนูเดียวของทุกหน้า Vector Editor · prop active = หน้าที่เปิดอยู่ · counts = ตัวเลขท้ายเมนู · extra = ของเพิ่มใต้เมนู (PC) · onSelect คืน true = หน้าจัดการเอง · PC = แผงซ้าย · มือถือ = แถบล่างของ Vector (คลังไฟล์ · ล่าสุด · ฟอนต์ · ถังขยะ · เพิ่มเติม→ที่เหลือ + เมนูแอป ERP) ซ่อนเมนูล่างของแอปเฉพาะหน้า Vector ผ่าน usePhoneBottomBarOverride · VectorPageLayout = เมนู + พื้นที่เนื้อหาพร้อมใช้",
+    what: "เมนูเดียวของทุกหน้า Vector Editor · prop active = หน้าที่เปิดอยู่ · counts = ตัวเลขท้ายเมนู · extra = ของเพิ่มใต้เมนู (PC · ใส่แล้วเมนูกางค้าง) · PC ค่าเริ่มต้น = แถบไอคอนแคบ 48px ชี้ดูชื่อ กางได้ จำต่อคน (vector_nav_expanded) · onSelect คืน true = หน้าจัดการเอง · มือถือ = แถบล่างของ Vector (คลังไฟล์ · ล่าสุด · ฟอนต์ · ถังขยะ · เพิ่มเติม→ที่เหลือ + เมนูแอป ERP) ซ่อนเมนูล่างของแอปเฉพาะหน้า Vector ผ่าน usePhoneBottomBarOverride · VectorPageLayout = เมนู + พื้นที่เนื้อหาพร้อมใช้",
     when: "ทุกหน้าใต้ /design/vector (คลังไฟล์ · คลังฟอนต์ · สร้างฟอนต์ · ถังขยะ)",
     notWhen: "ตัวแก้ไขไฟล์ /design/vector/[id] (มีแถบเครื่องมือของตัวเอง) · หน้าอื่นนอก Vector Editor",
     doc: "vector-editor.md",

@@ -51,7 +51,7 @@ SVG · PDF · AI · EPS · DXF · PNG · JPG · ไม่เกิน 200 MB ต
 - `components/vector-editor/upload-box.tsx` — `VectorUploadBox` กล่องอัป (ตรวจไฟล์ + ลงรายการ) ใช้ 3 ที่: คลัง · ใบสั่งขาย · ตัวแก้ไข (อัปเวอร์ชันใหม่)
 - `components/vector-editor/edit-modal.tsx` — ป๊อปแก้ข้อมูลไฟล์ (มีย้อนกลับ)
 - `components/vector-editor/so-panel.tsx` — กล่องในใบสั่งขาย + ปุ่ม "เปิดใน Vector Editor"
-- `components/vector-editor/vector-nav.tsx` — `VectorNav` / `VectorPageLayout` เมนูซ้ายเดียวของทุกหน้า Vector Editor (prop `active`) · มือถือ = แถบล่าง (คลังไฟล์ · ล่าสุด · ฟอนต์ · ถังขยะ · เพิ่มเติม) แทนเมนูล่างของแอปเฉพาะหน้า Vector (`usePhoneBottomBarOverride` ใน playground-shell) · กลับเมนูแอป = เพิ่มเติม → เมนูแอป ERP หรือ ☰ มุมซ้ายบน
+- `components/vector-editor/vector-nav.tsx` — `VectorNav` / `VectorPageLayout` เมนูซ้ายเดียวของทุกหน้า Vector Editor (prop `active`) · PC = แถบไอคอนแคบ 48px (ชี้ = ชื่อ) กางเป็นแผงเต็มได้ จำต่อคน · ตัวกรองของหน้าให้อยู่แถวชิป ไม่ใช่ในเมนู (extra ทำให้เมนูกางค้าง) · มือถือ = แถบล่าง (คลังไฟล์ · ล่าสุด · ฟอนต์ · ถังขยะ · เพิ่มเติม) แทนเมนูล่างของแอปเฉพาะหน้า Vector (`usePhoneBottomBarOverride` ใน playground-shell) · กลับเมนูแอป = เพิ่มเติม → เมนูแอป ERP หรือ ☰ มุมซ้ายบน
 - `lib/vector-editor/shared.ts` (ค่าคงที่ + ตัวตรวจไฟล์ pure) · `server.ts` (โฟลเดอร์ Drive + ลบถาวร) · `client.ts` (เรียก API + ตรวจไฟล์) · `file-check.worker.ts`
 
 ## เปิดไฟล์ในเบราว์เซอร์ (เซสชัน 1)

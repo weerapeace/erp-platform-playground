@@ -323,26 +323,6 @@ export function VectorLibraryView() {
 
   const closeUpload = () => { setUploadOpen(false); if (upCount) void load(); setUpCount(0); };
 
-  const brandBtn = (on: boolean) => `flex items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left ${on ? "bg-slate-100 font-medium text-slate-900" : "text-slate-700 hover:bg-slate-50"}`;
-  const brandNav = (brandList.list.length > 0 || brandList.none > 0) ? (
-    <>
-      <div className="px-2.5 pb-1.5 pt-5 text-xs text-slate-500">แบรนด์</div>
-      {brandList.list.map((b) => (
-        <button key={b.id} type="button" onClick={() => setBrandF(brandF === b.id ? "" : b.id)} aria-pressed={brandF === b.id} className={brandBtn(brandF === b.id)}>
-          <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: b.color || "#9A9A94" }} />
-          <span className="min-w-0 flex-1 truncate">{b.name}</span>
-          <span className="text-xs tabular-nums text-slate-400">{b.n}</span>
-        </button>
-      ))}
-      {brandList.none > 0 && (
-        <button type="button" onClick={() => setBrandF(brandF === "none" ? "" : "none")} aria-pressed={brandF === "none"} className={brandBtn(brandF === "none")}>
-          <span className="h-2 w-2 shrink-0 rounded-full bg-[#9A9A94]" />
-          <span className="min-w-0 flex-1 truncate">ไม่ระบุแบรนด์</span>
-          <span className="text-xs tabular-nums text-slate-400">{brandList.none}</span>
-        </button>
-      )}
-    </>
-  ) : null;
 
   const emptyText = view === "pinned" ? "ยังไม่ได้ปักหมุดไฟล์ — กดไอคอนหมุดบนการ์ดเพื่อเก็บไฟล์ที่ใช้บ่อยไว้ที่นี่"
     : view === "recent" ? "ยังไม่มีไฟล์ที่คุณเปิดหรือแก้ล่าสุด"
@@ -358,7 +338,7 @@ export function VectorLibraryView() {
   const dropBrandName = brandF && brandF !== "none" ? brandList.list.find((b) => b.id === brandF)?.name ?? "" : "";
 
   return (
-    <VectorPageLayout active={view} onSelect={onNav} extra={brandNav}
+    <VectorPageLayout active={view} onSelect={onNav}
       counts={{ library: rows.length || null, pinned: pinCount || null }}>
       <div {...dropper.zone("page")} className="relative flex min-h-full flex-col gap-3 p-3 md:gap-4 md:px-7 md:py-6">
         <FileDropHint show={!!dropper.over} label={dropper.count > 1 ? `วางเพื่ออัป ${dropper.count} ไฟล์เป็นต้นฉบับ` : "วางเพื่ออัปเป็นต้นฉบับ"} />
@@ -417,10 +397,10 @@ export function VectorLibraryView() {
             <Chip on={noOrder} onClick={() => setNoOrder(!noOrder)}>ไม่ผูกออเดอร์</Chip>
             <Chip on={cutOnly} onClick={() => setCutOnly(!cutOnly)}>มีเส้นตัด</Chip>
             <Chip on={fontMissOnly} onClick={() => setFontMissOnly(!fontMissOnly)}>ฟอนต์ขาด</Chip>
-            {/* มือถือไม่มีเมนูแบรนด์ด้านซ้าย → ชิปแบรนด์แทน */}
-            <span className="contents md:hidden">
-              {brandList.list.map((b) => <Chip key={b.id} dot={b.color} on={brandF === b.id} onClick={() => setBrandF(brandF === b.id ? "" : b.id)}>{b.name}</Chip>)}
-            </span>
+            {/* แบรนด์ = ชิปในแถวเดียวกัน (เดิมเป็นรายการในเมนูซ้าย · เมนูซ้ายเป็นแถบไอคอนแล้ว 2026-12-10) */}
+            {(brandList.list.length > 0 || brandList.none > 0) && <span aria-hidden className="mx-0.5 w-px shrink-0 self-stretch bg-slate-200" />}
+            {brandList.list.map((b) => <Chip key={b.id} dot={b.color} on={brandF === b.id} onClick={() => setBrandF(brandF === b.id ? "" : b.id)}>{b.name} <span className="tabular-nums opacity-60">{b.n}</span></Chip>)}
+            {brandList.none > 0 && brandList.list.length > 0 && <Chip dot={null} on={brandF === "none"} onClick={() => setBrandF(brandF === "none" ? "" : "none")}>ไม่ระบุแบรนด์ <span className="tabular-nums opacity-60">{brandList.none}</span></Chip>}
           </div>
           <span className="hidden md:block"><LayoutSwitch value={layout} onChange={setLayout} /></span>
         </div>
