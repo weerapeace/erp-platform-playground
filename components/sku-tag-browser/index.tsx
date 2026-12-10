@@ -118,7 +118,7 @@ const SkuMergeModal = nextDynamic(() => import("@/components/sku-merge").then((m
 // ตรวจรูปที่ไฟล์หายจากที่เก็บ — โหลดเฉพาะตอนกด
 const MissingImagesModal = nextDynamic(() => import("@/components/missing-images").then((m) => ({ default: m.MissingImagesModal })), { ssr: false });
 
-type Crumb = { id: string; name: string };
+type Crumb = { id: string; name: string; /** ชื่ออังกฤษ (ประวัติเก่าไม่มี = ใช้ไทย) */ name_en?: string | null };
 
 // ── สถานะการเดินเก็บในประวัติเบราว์เซอร์ (ของกลาง lib/use-step-history · key "sku-nav") — รอดตอน refresh + ปุ่ม Back ย้อนได้ ──
 const NAV_KEY = "sku-nav";
@@ -314,7 +314,7 @@ export function SkuTagBrowser({ mode = "manage", onPickSku, onPick, entity: enti
       }).catch(() => {});
   }, [entity]);
 
-  const tagNameById = useMemo(() => new Map((tree?.tags ?? []).map((t) => [t.id, t.name])), [tree]);
+  const tagNameById = useMemo(() => new Map((tree?.tags ?? []).map((x) => [x.id, t(x.name, x.name_en || x.name)])), [tree, t]);
   const fieldLabels = useMemo(() => new Map(availFields.map((f) => [f.key, f.label])), [availFields]);
   const extraDefs = useMemo<FieldDef[]>(() => cardFields.filter((k) => !CORE_KEYS.has(k)).map((k) => ({ key: k, label: fieldLabels.get(k) ?? k })), [cardFields, fieldLabels]);
   const cardsMode = !!search.trim() || tagFilter.tagIds.length > 0 || special !== null;
@@ -459,7 +459,7 @@ export function SkuTagBrowser({ mode = "manage", onPickSku, onPick, entity: enti
     pushStep({ gp, tf, sp, page: 0, en: entityRef.current });
   }, [pushStep]);
 
-  const openGroup   = (g: BrowseGroup) => pushNav([...groupPath, { id: g.id, name: g.name }], EMPTY_FILTER);
+  const openGroup   = (g: BrowseGroup) => pushNav([...groupPath, { id: g.id, name: g.name, name_en: g.name_en }], EMPTY_FILTER);
   const openTag     = (t: BrowseTag)   => pushNav(groupPath, { tagIds: [t.id], none: false });
   const openSpecial = (kind: "all" | "recent" | "trash") => { setSearch(""); pushNav([], EMPTY_FILTER, kind); };
   const goRoot      = () => { setSearch(""); pushNav([], EMPTY_FILTER); };
@@ -548,11 +548,11 @@ export function SkuTagBrowser({ mode = "manage", onPickSku, onPick, entity: enti
   const exportCsv = () => {
     const rows = shown.filter((c) => selected.has(c.id)); if (rows.length === 0) return;
     const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-    const costCols = costAllowed ? ["ราคาซื้อล่าสุด", "สกุลเงินซื้อ", "ที่มาราคาซื้อ"] : [];
-    const lines = [["รหัส", "ชื่อ", "ราคาขาย", ...costCols, "สต๊อก", "แท็ก", "สถานะ"].join(",")]
+    const costCols = costAllowed ? [tr("ราคาซื้อล่าสุด", "Latest buy price"), tr("สกุลเงินซื้อ", "Buy currency"), tr("ที่มาราคาซื้อ", "Buy price source")] : [];
+    const lines = [[tr("รหัส", "Code"), tr("ชื่อ", "Name"), tr("ราคาขาย", "Selling price"), ...costCols, tr("สต๊อก", "Stock"), tr("แท็ก", "Tags"), tr("สถานะ", "Status")].join(",")]
       .concat(rows.map((c) => [c.code, c.name, c.list_price ?? "",
         ...(costAllowed ? [c.buy_price?.price ?? "", c.buy_price?.currency ?? "", c.buy_price?.label ?? ""] : []),
-        c.qty_on_hand ?? "", c.tags.join("|"), c.is_active ? "ใช้งาน" : "ปิด"].map(esc).join(",")));
+        c.qty_on_hand ?? "", c.tags.join("|"), c.is_active ? tr("ใช้งาน", "Active") : tr("ปิด", "Off")].map(esc).join(",")));
     const blob = new Blob(["﻿" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "skus-export.csv"; a.click(); URL.revokeObjectURL(a.href);
     toast.success(tr(`Export ${rows.length} รายการแล้ว`, `Exported ${rows.length} items`));
@@ -713,7 +713,7 @@ export function SkuTagBrowser({ mode = "manage", onPickSku, onPick, entity: enti
         {!cardsMode && groupPath.map((c, i) => (
           <span key={c.id} className="flex items-center gap-1">
             <span className="text-slate-300">›</span>
-            <button onClick={() => goCrumb(i)} className={`hover:underline ${i === groupPath.length - 1 ? "text-slate-700 font-medium" : "text-indigo-600"}`}>{c.name}</button>
+            <button onClick={() => goCrumb(i)} className={`hover:underline ${i === groupPath.length - 1 ? "text-slate-700 font-medium" : "text-indigo-600"}`}>{t(c.name, c.name_en || c.name)}</button>
           </span>
         ))}
       </div>
@@ -805,7 +805,7 @@ export function SkuTagBrowser({ mode = "manage", onPickSku, onPick, entity: enti
                 <button key={g.id} onClick={() => openGroup(g)}
                   className="group text-left rounded-xl border border-slate-200 bg-white p-3.5 hover:border-indigo-300 hover:shadow-sm transition">
                   <div className="flex items-center justify-between"><span className="text-2xl inline-flex"><Icon value={groupIconValue(g)} className={ICON_FX} /></span><span className="text-slate-300">›</span></div>
-                  <p className="text-sm font-medium text-slate-800 mt-1">{g.name}</p>
+                  <p className="text-sm font-medium text-slate-800 mt-1">{t(g.name, g.name_en || g.name)}</p>
                   <p className="text-[11px] text-slate-400">{t("กลุ่ม", "Group")}</p>
                 </button>
               ))}
@@ -813,7 +813,7 @@ export function SkuTagBrowser({ mode = "manage", onPickSku, onPick, entity: enti
                 <button key={tg.id} onClick={() => openTag(tg)}
                   className="group text-left rounded-xl border border-slate-200 bg-white p-3.5 hover:border-indigo-300 hover:shadow-sm transition">
                   <div className="flex items-center justify-between"><span className="text-2xl inline-flex"><Icon value={tagIconValue(tg.icon)} className={ICON_FX} /></span><span className="text-[11px] text-slate-400">{tg.sku_count.toLocaleString("th-TH")} SKU</span></div>
-                  <p className="text-sm font-medium text-slate-800 mt-1">{tg.name}</p>
+                  <p className="text-sm font-medium text-slate-800 mt-1">{t(tg.name, tg.name_en || tg.name)}</p>
                   <p className="text-[11px] text-indigo-500">{t("ดูการ์ด SKU", "View SKU cards")} →</p>
                 </button>
               ))}
@@ -838,7 +838,7 @@ export function SkuTagBrowser({ mode = "manage", onPickSku, onPick, entity: enti
           <select onChange={(e) => { const v = e.target.value; e.currentTarget.value = ""; if (v) void bulkAddTag(v); }} defaultValue=""
             className="h-8 px-2 text-[12px] rounded-lg text-slate-700 bg-white">
             <option value="">{t("+ ติดแท็ก…", "+ Add tag…")}</option>
-            {(tree?.tags ?? []).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+            {(tree?.tags ?? []).map((x) => <option key={x.id} value={x.id}>{t(x.name, x.name_en || x.name)}</option>)}
           </select>
           <button onClick={() => bulkStatus(true)} className="text-[12px] px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25">{t("เปิดใช้งาน", "Activate")}</button>
           <button onClick={() => bulkStatus(false)} className="text-[12px] px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25">{t("ปิดใช้งาน", "Deactivate")}</button>
@@ -1002,7 +1002,7 @@ function SkuCardView({ c, img = null, fields, extraDefs, thumbW = 320, selected,
         )}
         {has("tags") && c.tags.length > 0 && (
           <div className={`${GALLERY_LABEL} flex flex-wrap gap-1 mt-1.5`}>
-            {c.tags.slice(0, 3).map((t) => <span key={t} className="text-[10px] px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-600">{t}</span>)}
+            {c.tags.slice(0, 3).map((x, i) => <span key={x} className="text-[10px] px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-600">{t(x, c.tags_en?.[i] || x)}</span>)}
             {c.tags.length > 3 && <span className="text-[10px] text-slate-400">+{c.tags.length - 3}</span>}
           </div>
         )}
@@ -1166,7 +1166,7 @@ function SkuTable({ rows, selected, selectMode, onToggle, onOpen, sortKey, onSor
                 <td className="px-3 py-1.5 text-right tabular-nums text-slate-500 whitespace-nowrap">{c.qty_on_hand != null ? Number(c.qty_on_hand).toLocaleString("th-TH") : "—"}</td>
                 <td className="px-3 py-1.5">
                   <div className="flex flex-wrap gap-1">
-                    {c.tags.slice(0, 2).map((t) => <span key={t} className="text-[10px] px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-600">{t}</span>)}
+                    {c.tags.slice(0, 2).map((x, i) => <span key={x} className="text-[10px] px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-600">{t(x, c.tags_en?.[i] || x)}</span>)}
                     {c.tags.length > 2 && <span className="text-[10px] text-slate-400">+{c.tags.length - 2}</span>}
                   </div>
                 </td>

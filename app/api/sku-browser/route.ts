@@ -15,13 +15,14 @@ import { fetchAllPages } from "@/lib/fetch-all";
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-export type BrowseGroup = { id: string; name: string; parent_group_id: string | null; icon: string | null; color: string | null; sort_order: number };
-export type BrowseTag   = { id: string; name: string; group_id: string | null; sort_order: number; sku_count: number; /** ไอคอนแท็ก "i:key#hex" (ว่าง = tag สีส้ม) */ icon: string | null };
+export type BrowseGroup = { id: string; name: string; /** ชื่ออังกฤษ (ว่าง = ใช้ไทย) */ name_en: string | null; parent_group_id: string | null; icon: string | null; color: string | null; sort_order: number };
+export type BrowseTag   = { id: string; name: string; group_id: string | null; sort_order: number; sku_count: number; /** ชื่ออังกฤษ (ว่าง = ใช้ไทย) */ name_en: string | null; /** ไอคอนแท็ก "i:key#hex" (ว่าง = tag สีส้ม) */ icon: string | null };
 export type BrowseTree  = { groups: BrowseGroup[]; tags: BrowseTag[] };
 export type SkuCard = {
   id: string; code: string; name: string; image: string | null;
   image_from_child?: boolean;   // รูปนี้มาจาก SKU ลูก (Parent ไม่มีรูปของตัวเอง) — ไว้ใส่ป้ายตัวอย่าง
   list_price: number | null; qty_on_hand: number | null; is_active: boolean; tags: string[];
+  tags_en?: string[];   // ชื่ออังกฤษของแท็ก (ลำดับเดียวกับ tags · ว่าง = ใช้ไทย)
   has_bom: boolean;   // มีสูตร BOM ไหม (ไว้เตือน "ข้อมูลไม่ครบ")
   variant_count?: number | null;     // จำนวน SKU ลูก (เฉพาะ Parent SKU — แทนราคา/สต๊อก)
   extra?: Record<string, unknown>;   // ฟิลด์เพิ่มที่เลือกโชว์บนการ์ด (จาก Field Registry — ไม่ hardcode)
@@ -60,8 +61,8 @@ export async function GET(request: NextRequest) {
   // ── โหมดต้นไม้ ──
   if (familyIds.length === 0 && !search && !showAll && !trash) {
     const [gRes, tRes, mRes] = await Promise.all([
-      admin.from("product_family_groups").select("id, name, parent_group_id, icon, color, sort_order").eq("is_active", true).order("sort_order"),
-      admin.from("product_families").select("id, name, group_id, sort_order, icon").eq("is_active", true).order("sort_order"),
+      admin.from("product_family_groups").select("id, name, name_en, parent_group_id, icon, color, sort_order").eq("is_active", true).order("sort_order"),
+      admin.from("product_families").select("id, name, name_en, group_id, sort_order, icon").eq("is_active", true).order("sort_order"),
       admin.rpc(ENT.countsRpc),   // นับฝั่ง DB (group by) เลี่ยงเพดาน 1,000 แถว — ตาม entity
     ]);
     const counts = new Map<string, number>();
@@ -159,6 +160,7 @@ export async function GET(request: NextRequest) {
   const stock   = new Map<string, number>();
   const bomSet  = new Set<string>();
   const tagMap  = new Map<string, string[]>();
+  const tagEnMap = new Map<string, string[]>();   // ชื่ออังกฤษ คู่กับ tagMap (ลำดับเดียวกัน)
   const variant = new Map<string, number>();   // จำนวน SKU ลูก ต่อ Parent
   const childCover = new Map<string, string>();   // รูปปกของ SKU ลูกตัวแรก (fallback ตอน Parent ไม่มีรูป)
   const buyMap = new Map<string, BuyPrice>();     // ราคาซื้อล่าสุด ต่อ SKU (เฉพาะ canCost)
@@ -249,12 +251,14 @@ export async function GET(request: NextRequest) {
     // ชื่อแท็ก (m2m → product_families.name)
     const tgtIds = [...new Set(linkData.map((l) => l.tgt_id))];
     if (tgtIds.length) {
-      const { data: fams } = await admin.from("product_families").select("id, name").in("id", tgtIds);
+      const { data: fams } = await admin.from("product_families").select("id, name, name_en").in("id", tgtIds);
       const nameById = new Map<string, string>();
-      for (const f of (fams ?? []) as { id: string; name: string }[]) nameById.set(f.id, f.name);
+      const enById = new Map<string, string>();
+      for (const f of (fams ?? []) as { id: string; name: string; name_en: string | null }[]) { nameById.set(f.id, f.name); enById.set(f.id, (f.name_en ?? "").trim()); }
       for (const l of linkData) {
         const name = nameById.get(l.tgt_id); if (!name) continue;
         const arr = tagMap.get(l.src_id) ?? []; arr.push(name); tagMap.set(l.src_id, arr);
+        const arrEn = tagEnMap.get(l.src_id) ?? []; arrEn.push(enById.get(l.tgt_id) ?? ""); tagEnMap.set(l.src_id, arrEn);
       }
     }
   }
@@ -270,7 +274,7 @@ export async function GET(request: NextRequest) {
     list_price: ENT.hasPrice ? (r.list_price ?? null) : null,
     qty_on_hand: ENT.hasPrice ? (stock.has(r.id) ? (stock.get(r.id) as number) : null) : null,
     variant_count: ENT.hasPrice ? null : (variant.get(r.id) ?? 0),
-    is_active: r.is_active, tags: tagMap.get(r.id) ?? [], has_bom: ENT.hasPrice ? bomSet.has(r.code) : false,
+    is_active: r.is_active, tags: tagMap.get(r.id) ?? [], tags_en: tagEnMap.get(r.id) ?? [], has_bom: ENT.hasPrice ? bomSet.has(r.code) : false,
     extra: extraCols.length ? Object.fromEntries(extraCols.map((col) => [col, r[col] ?? null])) : undefined,
     buy_price: canCost && ENT.hasPrice ? (buyMap.get(r.id) ?? null) : undefined,
     parent: ENT.hasPrice ? (typeof r.parent_sku_id === "string" ? (parentMap.get(r.parent_sku_id) ?? null) : null) : undefined,

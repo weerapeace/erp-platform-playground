@@ -35,7 +35,7 @@ const TagSuggestModal = dynamic(() => import("@/components/tag-suggest").then((m
 
 type Rec = { id: string; code: string; name: string; image: string | null };
 type Tag = { id: string; label: string; group_id: string | null; /** ไอคอนบนการ์ดหน้าเลือกดูตามแท็ก ("i:key#hex" · ว่าง = tag สีส้ม) */ icon?: string | null };
-type Grp = { id: string; name: string; parent_group_id: string | null; sort_order: number; icon: string | null; single_select: boolean };
+type Grp = { id: string; name: string; /** ชื่ออังกฤษ (ว่าง = ใช้ไทย) */ name_en?: string | null; parent_group_id: string | null; sort_order: number; icon: string | null; single_select: boolean };
 
 const ENTITIES = {
   "parent-skus": { label: "Parent SKU", api: "parent-skus", junction: "parent_skus_v2_product_family_m2m" },
@@ -195,7 +195,7 @@ export default function TagsManagerPage() {
   const loadGroups = useCallback(() => {
     apiFetch(`/api/master-v2/product_family_groups?limit=500`).then((r) => r.json())
       .then((j) => setGroups(((j.data ?? []) as Record<string, unknown>[]).map((g) => ({
-        id: String(g.id), name: String(g.name ?? ""), parent_group_id: g.parent_group_id ? String(g.parent_group_id) : null,
+        id: String(g.id), name: String(g.name ?? ""), name_en: g.name_en ? String(g.name_en) : null, parent_group_id: g.parent_group_id ? String(g.parent_group_id) : null,
         sort_order: Number(g.sort_order ?? 100), icon: g.icon ? String(g.icon) : null,
         single_select: !!g.single_select,
       } as Grp)))).catch(() => {});
@@ -822,7 +822,7 @@ export default function TagsManagerPage() {
 // ============================================================
 // GroupManager — จัดการกลุ่มแท็ก (เพิ่ม/ลบ/แก้ไข + โหมดเลือก หลาย/1)
 // ============================================================
-type GForm = { id?: string; name: string; icon: string; parent_group_id: string; single_select: boolean };
+type GForm = { id?: string; name: string; name_en: string; icon: string; parent_group_id: string; single_select: boolean };
 function GroupManager({ groups, onClose, onChanged }: { groups: Grp[]; onClose: () => void; onChanged: () => void }) {
   const [form, setForm] = useState<GForm | null>(null);   // null = ดูรายการ; มีค่า = กำลังเพิ่ม/แก้
   const [busy, setBusy] = useState(false);
@@ -831,14 +831,14 @@ function GroupManager({ groups, onClose, onChanged }: { groups: Grp[]; onClose: 
   const tops = groups.filter((g) => !g.parent_group_id).sort((a, b) => a.sort_order - b.sort_order);
   const subsOf = (id: string) => groups.filter((g) => g.parent_group_id === id).sort((a, b) => a.sort_order - b.sort_order);
 
-  const openNew = () => { setErr(null); setForm({ name: "", icon: "🏷️", parent_group_id: "", single_select: false }); };
-  const openEdit = (g: Grp) => { setErr(null); setForm({ id: g.id, name: g.name, icon: g.icon ?? "🏷️", parent_group_id: g.parent_group_id ?? "", single_select: g.single_select }); };
+  const openNew = () => { setErr(null); setForm({ name: "", name_en: "", icon: "🏷️", parent_group_id: "", single_select: false }); };
+  const openEdit = (g: Grp) => { setErr(null); setForm({ id: g.id, name: g.name, name_en: g.name_en ?? "", icon: g.icon ?? "🏷️", parent_group_id: g.parent_group_id ?? "", single_select: g.single_select }); };
 
   const save = async () => {
     if (!form || !form.name.trim()) return;
     setBusy(true); setErr(null);
     const body = JSON.stringify({
-      name: form.name.trim(), icon: form.icon || null,
+      name: form.name.trim(), name_en: form.name_en.trim() || null, icon: form.icon || null,
       parent_group_id: form.parent_group_id || null, single_select: form.single_select,
     });
     try {
@@ -868,7 +868,7 @@ function GroupManager({ groups, onClose, onChanged }: { groups: Grp[]; onClose: 
   const Row = ({ g, sub }: { g: Grp; sub?: boolean }) => (
     <div className={`flex items-center gap-2 px-3 py-2 text-sm ${sub ? "pl-8" : ""}`}>
       <span className="text-lg"><Icon value={g.icon || "🏷️"} /></span>
-      <span className="flex-1 min-w-0 truncate">{sub ? "↳ " : ""}{g.name}</span>
+      <span className="flex-1 min-w-0 truncate">{sub ? "↳ " : ""}{g.name}<span className={`ml-1 text-[10px] ${g.name_en ? "text-slate-400" : "text-amber-500 font-medium"}`}>{g.name_en ? `· ${g.name_en}` : "· ไม่มี EN"}</span></span>
       <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${g.single_select ? "bg-amber-100 text-amber-700" : "bg-slate-100 text-slate-500"}`}>
         {g.single_select ? "เลือก 1" : "หลายรายการ"}
       </span>
@@ -892,6 +892,9 @@ function GroupManager({ groups, onClose, onChanged }: { groups: Grp[]; onClose: 
               <div className="flex-1"><div className="text-[11px] text-slate-500 mb-1">ชื่อกลุ่ม *</div>
                 <input autoFocus value={form.name} onChange={(e) => setForm((f) => f ? { ...f, name: e.target.value } : f)} className={inp} placeholder="เช่น สี" /></div>
             </div>
+            {/* ชื่ออังกฤษ — โชว์ในหน้าเลือกดูตามแท็ก/ตัวกรองแท็ก เมื่อผู้ใช้เลือกภาษาอังกฤษ (ว่าง = ใช้ชื่อไทย) */}
+            <div><div className="text-[11px] text-slate-500 mb-1">ชื่ออังกฤษ</div>
+              <input value={form.name_en} onChange={(e) => setForm((f) => f ? { ...f, name_en: e.target.value } : f)} className={inp} placeholder="เช่น Colors" /></div>
             <div>
               <div className="text-[11px] text-slate-500 mb-1">กลุ่มแม่ (ถ้าเป็นกลุ่มย่อย)</div>
               <SearchableSelect value={form.parent_group_id} onChange={(v) => setForm((f) => f ? { ...f, parent_group_id: v } : f)} placeholder="— ไม่มี (กลุ่มหลัก) —"

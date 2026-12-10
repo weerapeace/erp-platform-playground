@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { Icon } from "@/components/icon";
+import { tr } from "@/lib/lang";
 // ไอคอนสีบนปุ่ม (เหมือนหน้าเลือกดูตามแท็ก) — ชี้แล้วขยับเบา ๆ · เคารพ "ลดการเคลื่อนไหว"
 const BTN_ICON_FX = "mr-1.5 transition-transform duration-200 ease-out motion-safe:group-hover:scale-110 motion-safe:group-hover:-rotate-6";
 import { useToast } from "@/components/toast";
@@ -321,11 +322,11 @@ export function MaterialRequestButton({ compact = false }: { compact?: boolean }
     <>
       <button onClick={() => setFormOpen(true)}
         className="group h-9 px-3 text-sm rounded-lg border border-indigo-200 text-indigo-700 bg-white hover:bg-indigo-50 whitespace-nowrap">
-        <Icon value="i:file-plus#d97706" className={BTN_ICON_FX} />ขอเพิ่มวัตถุดิบ
+        <Icon value="i:file-plus#d97706" className={BTN_ICON_FX} />{tr("ขอเพิ่มวัตถุดิบ", "Request material")}
       </button>
-      <button onClick={() => setQueueOpen(true)} title="คำขอเพิ่มวัตถุดิบ"
+      <button onClick={() => setQueueOpen(true)} title={tr("คำขอเพิ่มวัตถุดิบ", "Material requests")}
         className="group h-9 px-3 text-sm rounded-lg border border-slate-200 text-slate-600 bg-white hover:bg-slate-50 whitespace-nowrap">
-        <Icon value="i:clipboard-list#0891b2" className={compact ? BTN_ICON_FX.replace("mr-1.5 ", "") : BTN_ICON_FX} />{compact ? "" : "คำขอ"}{pending > 0 && <span className="ml-1 px-1.5 py-0.5 text-[10px] rounded-full bg-amber-100 text-amber-700">{pending}</span>}
+        <Icon value="i:clipboard-list#0891b2" className={compact ? BTN_ICON_FX.replace("mr-1.5 ", "") : BTN_ICON_FX} />{compact ? "" : tr("คำขอ", "Requests")}{pending > 0 && <span className="ml-1 px-1.5 py-0.5 text-[10px] rounded-full bg-amber-100 text-amber-700">{pending}</span>}
       </button>
 
       <MaterialRequestForm open={formOpen} onClose={() => setFormOpen(false)} onSaved={refresh} />
