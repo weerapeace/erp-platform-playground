@@ -11,7 +11,7 @@ import type { CommandHistory } from "@/lib/vector-editor/command-history";
 
 const hhmm = (t: number) => new Date(t).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
-export function HistoryPanel({ history, canSave, saving, onSaveVersion }: { history: CommandHistory; canSave: boolean; saving: boolean; onSaveVersion: (note: string) => void }) {
+export function HistoryPanel({ history, canSave, saving, onSaveVersion, marks }: { history: CommandHistory; canSave: boolean; saving: boolean; onSaveVersion: (note: string) => void; /** รหัสก้าว → "บันทึกเป็นเวอร์ชัน N ตรงนี้" */ marks?: Map<number, string> }) {
   useSyncExternalStore((cb) => history.subscribe(cb), () => history.depth + history.undoneEntries().length * 10000, () => 0);
   const done = history.entries(), undone = history.undoneEntries();
   const [note, setNote] = useState("");
@@ -24,12 +24,16 @@ export function HistoryPanel({ history, canSave, saving, onSaveVersion }: { hist
       {at && <span className="shrink-0 text-[10px] tabular-nums text-[#A8A7A1]">{hhmm(at)}</span>}
     </button>
   );
+  const mark = (id: number) => {
+    const m = marks?.get(id);
+    return m ? <div key={`m${id}`} className="mx-3 my-0.5 flex items-center gap-2 text-[10px] font-medium text-[#3C8A4A]"><span className="h-px flex-1 bg-[#BFDCC3]" /><Icon name="device-floppy" />{m}<span className="h-px flex-1 bg-[#BFDCC3]" /></div> : null;
+  };
   return (
     <div className="pb-2">
       <div className="max-h-[40vh] overflow-y-auto">
         {row("เปิดไฟล์", null, 0, done.length === 0 ? "current" : "start")}
-        {done.map((e, i) => row(e.label, e.at, i + 1, i === done.length - 1 ? "current" : "done"))}
-        {undone.map((e, i) => row(e.label, e.at, done.length + i + 1, "undone"))}
+        {done.map((e, i) => [row(e.label, e.at, i + 1, i === done.length - 1 ? "current" : "done"), mark(e.id)])}
+        {undone.map((e, i) => [row(e.label, e.at, done.length + i + 1, "undone"), mark(e.id)])}
       </div>
       {!done.length && !undone.length && <p className="px-3 pt-1 text-[11px] text-[#8A8984]">ยังไม่ได้แก้อะไร — ทุกการแก้จะขึ้นที่นี่ (ย้อนได้สูงสุด 300 ก้าว)</p>}
       {canSave && (

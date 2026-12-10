@@ -32,6 +32,8 @@ import { HistoryPanel } from "@/components/vector-editor/history-panel";
 import { usePathActions } from "@/components/vector-editor/use-path-actions";
 import { clearDraft, draftKey, loadDraft, saveDraft, type VectorDraft } from "@/lib/vector-editor/draft-store";
 import { sceneToSvgText, versionFileName } from "@/lib/vector-editor/save";
+import { pagesToPdf } from "@/lib/vector-editor/save-pdf";
+import { downloadVectorVersion } from "@/lib/vector-editor/open";
 import { SaveButton } from "@/components/save-button";
 import { missingFonts } from "@/lib/vector-editor/import";
 import { importMetaChanged, importMetaOf } from "@/lib/vector-editor/import-meta";
@@ -176,7 +178,10 @@ export function VectorEditorView({ id }: { id: string }) {
   const [, histTick] = useReducer((x: number) => x + 1, 0);
   useEffect(() => history.subscribe(histTick), [history]);
   useEffect(() => { if (scene) scene.onImageLoad = bump; setSelection([]); setIsolate(null); setHover(null); }, [scene]);
-  const dirty = history.canUndo;
+  // งานค้าง = ก้าวล่าสุดไม่ใช่ก้าวที่บันทึกไว้ (บันทึกแล้วประวัติ Undo ยังอยู่ · E4)
+  const [saved, setSaved] = useState<{ h: CommandHistory; id: number | null; marks: Map<number, string> } | null>(null);
+  const savedOf = saved?.h === history ? saved : null;
+  const dirty = history.topId !== (savedOf?.id ?? null);
 
   // เตือนก่อนปิดหน้า ถ้ามีการแก้ที่ยังไม่บันทึก
   useEffect(() => {
@@ -330,6 +335,7 @@ export function VectorEditorView({ id }: { id: string }) {
   }, [rev, dirty, scene, dKey, urls, history]);
 
   /** บันทึกเป็นเวอร์ชันใหม่ใน Drive (ต้นฉบับไม่ถูกแตะ) · svgText ไม่ส่ง = ฉากปัจจุบัน (ส่ง = กู้คืนจากสำเนา) */
+  const mySaves = useRef(new Set<string>());
   const saveVersion = useCallback(async (note?: string, svgText?: string) => {
     if (!file || !scene || !doc || saving) return;
     if (!canEdit) { toast.error("ต้องมีสิทธิ์แก้ไฟล์"); return; }
@@ -338,20 +344,42 @@ export function VectorEditorView({ id }: { id: string }) {
       // ไม่ทับงานคนอื่นเงียบ ๆ: ถ้ามีคนบันทึกเวอร์ชันใหม่หลังจากเราเปิด → ถามก่อน
       const fresh = await getVectorFile(file.id).catch(() => null);
       const latest = fresh?.versions.filter((v) => v.kind !== "export").sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0];
-      if (latest && current && latest.id !== current.id && latest.created_at > current.created_at
+      if (latest && current && latest.id !== current.id && latest.created_at > current.created_at && !mySaves.current.has(latest.id)
         && !window.confirm(`มีเวอร์ชันใหม่กว่า (${versionTag(latest)} โดย ${latest.created_by_name ?? "คนอื่น"}) บันทึกหลังจากคุณเปิด — ยังจะบันทึกงานของคุณเป็นเวอร์ชันใหม่อีกอันไหม? (ของเขาไม่หาย)`)) return;
-      const text = svgText ?? await sceneToSvgText(scene, (iid) => urls?.get(iid));
-      const f = new File([text], versionFileName(file.name, pageIdx, doc.pages.length), { type: "image/svg+xml" });
-      await uploadVectorBlob(f, { kind: "version", fileId: file.id, note: (note ?? "").trim() || (doc.pages.length > 1 ? `แก้ในตัวแก้ไข · หน้า ${pageIdx + 1}` : "แก้ในตัวแก้ไข") });
+      const multi = doc.pages.length > 1;
+      let f: File;
+      if (multi) {
+        // หลายหน้า → PDF ไฟล์เดียว · หน้าที่ไม่ได้แก้ก๊อปจากต้นฉบับ (E3)
+        const pageSvgs = doc.pages.map((p, i) => (i === pageIdx ? svgText ?? scene.serialize() : p.svg));
+        const isPdf = kind === "pdf" || kind === "ai";
+        const origPdf = isPdf && current ? await downloadVectorVersion(file.id, current.id, current.size_bytes).catch(() => null) : null;
+        const bytes = await pagesToPdf({ pageSvgs, mmPerUnit: doc.pages.map((p) => p.mmPerUnit), editedIdx: pageIdx, origPdf, images: doc.images, title: file.name });
+        f = new File([bytes as BlobPart], versionFileName(file.name, 0, 1).replace(/.svg$/, ".pdf"), { type: "application/pdf" });
+      } else {
+        const text = svgText ?? await sceneToSvgText(scene, (iid) => urls?.get(iid));
+        f = new File([text], versionFileName(file.name, pageIdx, doc.pages.length), { type: "image/svg+xml" });
+      }
+      await uploadVectorBlob(f, { kind: "version", fileId: file.id, note: (note ?? "").trim() || (multi ? `แก้ในตัวแก้ไข · หน้า ${pageIdx + 1} (ไฟล์ ${doc.pages.length} หน้า)` : "แก้ในตัวแก้ไข") });
       if (dKey) await clearDraft(dKey);
       setDraft(null);
-      toast.info(doc.pages.length > 1 ? `บันทึกเวอร์ชันใหม่แล้ว (เฉพาะหน้า ${pageIdx + 1})` : "บันทึกเวอร์ชันใหม่แล้ว");
-      setSelId(null);
-      await load();
+      // ยังแก้ต่อบนฉากเดิม (ไม่เปิดใหม่) → ประวัติ Undo อยู่ครบ + เส้นคั่นในแผงประวัติ (E4)
+      if (current) setSelId(current.id);
+      const d = await getVectorFile(file.id).catch(() => null);
+      const mine = d?.versions.filter((v) => v.kind === "version").sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0];
+      if (mine) mySaves.current.add(mine.id);
+      if (d) setFile(d);
+      const label = `บันทึกเป็นเวอร์ชัน ${mine?.version_no ?? ""} ตรงนี้`.replace("  ", " ");
+      const top = history.topId;
+      setSaved((prev) => {
+        const marks = new Map(prev?.h === history ? prev.marks : []);
+        if (top != null && !svgText) marks.set(top, label);
+        return { h: history, id: svgText ? (prev?.h === history ? prev.id : null) : top, marks };
+      });
+      toast.info(multi ? `บันทึกเวอร์ชันใหม่แล้ว — PDF ${doc.pages.length} หน้า (แก้หน้า ${pageIdx + 1})` : "บันทึกเวอร์ชันใหม่แล้ว");
     } catch (e) {
       toast.error(`บันทึกไม่สำเร็จ: ${(e as Error).message}`);
     } finally { setSaving(false); }
-  }, [file, scene, doc, saving, canEdit, current, urls, pageIdx, dKey, load, toast]);
+  }, [file, scene, doc, saving, canEdit, current, urls, pageIdx, dKey, toast, kind, history]);
   const discardDraft = useCallback(async () => { if (dKey) await clearDraft(dKey); setDraft(null); }, [dKey]);
 
   /** คัดลอกชิ้นที่เลือกเป็น PNG พื้นใส (เมนูส่งออก + Ctrl+Shift+C · F6) */
@@ -873,7 +901,7 @@ export function VectorEditorView({ id }: { id: string }) {
           props: { content: propsPanel, badge: selection.length > 1 ? selection.length.toLocaleString() : undefined },
           info: { content: infoPanel },
           versions: { content: versionsPanel, badge: versions.length },
-          history: { content: <HistoryPanel history={history} canSave={canEdit && !file.deleted_at} saving={saving} onSaveVersion={(n) => void saveVersion(n)} />, badge: history.depth || undefined },
+          history: { content: <HistoryPanel history={history} marks={savedOf?.marks} canSave={canEdit && !file.deleted_at} saving={saving} onSaveVersion={(n) => void saveVersion(n)} />, badge: history.depth || undefined },
           pages: { content: pagesPanel, badge: doc ? doc.pages.length : undefined },
           images: { content: imagesPanel, badge: doc?.images.length || undefined },
         }} />

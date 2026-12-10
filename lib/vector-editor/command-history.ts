@@ -19,7 +19,8 @@ export type Command = {
   /** คำสั่งชนิดเดียวกันติดกันรวมเป็นก้าวเดียว (เช่น "nudge:v1-2,v1-3") */
   mergeKey?: string;
 };
-type Entry = Command & { at: number };
+type Entry = Command & { at: number; id: number };
+let entrySeq = 0;
 
 export const HISTORY_LIMIT = 300;
 const MERGE_MS = 1000;
@@ -45,9 +46,9 @@ export class CommandHistory {
     const last = this.done[this.done.length - 1];
     if (cmd.mergeKey && last && last.mergeKey === cmd.mergeKey && t - last.at < MERGE_MS) {
       const firstUndo = last.undo;
-      this.done[this.done.length - 1] = { ...cmd, undo: firstUndo, at: t };
+      this.done[this.done.length - 1] = { ...cmd, undo: firstUndo, at: t, id: ++entrySeq };
     } else {
-      this.done.push({ ...cmd, at: t });
+      this.done.push({ ...cmd, at: t, id: ++entrySeq });
       if (this.done.length > this.limit) this.done.splice(0, this.done.length - this.limit);
     }
     this.undone = [];
@@ -85,9 +86,11 @@ export class CommandHistory {
   get redoLabel() { return this.undone[this.undone.length - 1]?.label ?? null; }
   /** จำนวนก้าวที่ทำไปแล้ว (0 = ยังไม่แก้อะไร/ย้อนจนสุด) */
   get depth() { return this.done.length; }
-  entries(): { label: string; at: number }[] { return this.done.map((e) => ({ label: e.label, at: e.at })); }
+  entries(): { label: string; at: number; id: number }[] { return this.done.map((e) => ({ label: e.label, at: e.at, id: e.id })); }
+  /** รหัสก้าวล่าสุด (null = ยังไม่ได้แก้) — จำตอนบันทึกไว้เทียบว่ามีงานค้างไหม */
+  get topId(): number | null { return this.done[this.done.length - 1]?.id ?? null; }
   /** ก้าวที่ย้อนไปแล้ว (ทำซ้ำได้) — ตัวแรก = ก้าวถัดไปที่ทำซ้ำ (แผงประวัติ เซสชัน 5) */
-  undoneEntries(): { label: string; at: number }[] { return [...this.undone].reverse().map((e) => ({ label: e.label, at: e.at })); }
+  undoneEntries(): { label: string; at: number; id: number }[] { return [...this.undone].reverse().map((e) => ({ label: e.label, at: e.at, id: e.id })); }
   /** กระโดดไปที่ก้าวที่ depth (0 = ก่อนแก้อะไร) — ย้อน/ทำซ้ำทีละก้าวจนถึง */
   jumpTo(depth: number): void {
     const target = Math.max(0, Math.min(depth, this.done.length + this.undone.length));

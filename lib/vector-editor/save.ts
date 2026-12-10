@@ -3,6 +3,7 @@
  * Vector Editor — แปลงฉากที่แก้แล้วเป็นไฟล์ SVG สำหรับบันทึกเป็นเวอร์ชันใหม่ (เซสชัน 5)
  *   รูปฝัง: ตัวนำเข้าเก็บเป็น href="vector-img:<id>" → แปลงกลับเป็นรูปในไฟล์ (data URL) ให้เปิดที่ไหนก็เห็นรูป
  *   ลบของชั่วคราวของผ้าใบ (data-ve-src = ลิงก์ blob ในเครื่อง) · คงชื่อ/ซ่อน/ล็อก (data-name · data-ve-hidden · data-ve-locked) ไว้เปิดต่อได้เหมือนเดิม
+ *   ไฟล์หลายหน้า (PDF/AI) → save-pdf.ts pagesToPdf
  * ใช้ที่: app/design/vector/[id]/editor-view.tsx
  */
 import type { VectorScene } from "./scene";
@@ -36,3 +37,4 @@ export function versionFileName(name: string, page: number, pages: number): stri
   const base = name.replace(/\.[a-z0-9]{1,5}$/i, "").replace(/[\/:*?"<>|]+/g, "-").slice(0, 100) || "vector";
   return `${base}${pages > 1 ? `-หน้า${page + 1}` : ""}.svg`;
 }
+

@@ -299,3 +299,15 @@ describe("vector editor small fixes (E5 · F6)", () => {
     expect(serializePath([r])).toBe("M10 0C10 10 0 10 0 0");
   });
 });
+describe("vector editor E4 saved marker", () => {
+  it("topId เปลี่ยนทุกก้าว · ย้อนกลับไปก้าวที่บันทึก = ไม่มีงานค้าง", () => {
+    const h = new CommandHistory();
+    expect(h.topId).toBeNull();
+    h.run({ label: "a", do: () => {}, undo: () => {} });
+    const saved = h.topId;
+    h.run({ label: "b", do: () => {}, undo: () => {} });
+    expect(h.topId).not.toBe(saved);
+    h.undo();
+    expect(h.topId).toBe(saved);
+  });
+});
