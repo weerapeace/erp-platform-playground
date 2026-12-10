@@ -198,6 +198,18 @@ export type AttachUndoToken = {
   file_links?: LineFileLink[];
 };
 
+/** ตอน "เปิดใบงานใหม่" จากร่าง: รูปรายรูปไปรูปงาน / Comment ลูกค้า + ข้อความเป็น Comment (ข้อความลง Note หน้าจอใส่เองในฟอร์ม) */
+export type ConvertOptions = { image_dest: AttachImageDest[]; comment_text: string | null };
+
+export function cleanConvertOptions(raw: unknown, imageCount: number): ConvertOptions {
+  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const dests = Array.isArray(o.image_dest) ? o.image_dest : [];
+  return {
+    image_dest: Array.from({ length: imageCount }, (_, i) => (dests[i] === "comment" ? "comment" : "attach")),
+    comment_text: String(o.comment_text ?? "").trim().slice(0, 4000) || null,
+  };
+}
+
 /** ตรวจ/ทำความสะอาดตัวเลือกที่หน้าจอส่งมา */
 export function cleanAttachOptions(raw: unknown, imageCount: number): AttachToSheetOptions {
   const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;

@@ -42,6 +42,7 @@ import type { Attachment } from "@/app/api/attachments/route";
 import { lineShapeArea, normalizePiece, pieceGeometry, refitLineShape, shapeBox, shapePathD, type LineShape, type Shape } from "@/lib/pattern-shape";
 import type { EditorPiece, PieceMat, RefImage, ShapeEditorResult } from "@/components/pattern-sheet/shape-editor";
 import { SheetImagePicker } from "./sheet-image-picker";
+import { useSheetImageSwap } from "./image-swap";
 import { COST_QTY_TIERS, costItemPatch, costLineFromItem, isPieceGroup, isZeroCostLine, missingCostFields, pieceArea, recomputeCostLine, restorePrevItem, withPrevItem } from "@/lib/design-sheet-cost-row";
 import { buildStatusMeta, isOwnBrandJob, statusOptsFor, UNKNOWN_STATUS_CLS, type StatusMeta, type WfStatusRow } from "@/lib/design-sheets-meta";
 import { LineItemsGrid, AddMenuButton, type AddMenuItem, type LineColumn } from "@/components/line-items-grid";
@@ -459,6 +460,9 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
   const [loadingForm, setLoadingForm] = useState(false);
   const [formErr, setFormErr] = useState<string | null>(null);
   const [createMore, setCreateMore] = useState(false);   // ฟอร์มสร้างใหม่ (แบบสั้น): กาง "ใส่ข้อมูลอื่น" แล้วหรือยัง
+  // เปิดใบงานจากไลน์: เลือกรายรูปว่าเป็น "รูปงาน" หรือ "Comment ลูกค้า" + ข้อความไลน์ลง Note / Comment / ทั้งสอง (เจ้าของเลือก 2026-12-10)
+  const [inboxDest, setInboxDest] = useState<("attach" | "comment")[]>([]);
+  const [inboxTextTo, setInboxTextTo] = useState<"note" | "comment" | "both">("note");
   const [recentBrandIds, setRecentBrandIds] = useState<string[]>([]);   // แบรนด์ที่คนนี้ใช้สร้างใบงานล่าสุด (อ่านตอนเปิดฟอร์มสร้าง)
   const [archiveTarget, setArchiveTarget] = useState<DesignSheetListItem | null>(null);
   const [archiving, setArchiving] = useState(false);
@@ -1631,6 +1635,9 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
       parent_sku_codes: parentCodes,
       parent_sku_drafts: form.parent_sku_drafts,
       ...(!form.id && prefill?.lineInboxId ? { line_inbox_id: prefill.lineInboxId } : {}),   // เปิดจากกล่องงานจากไลน์
+      // รูป/ข้อความจากไลน์ที่เลือกเป็น Comment ลูกค้า (ไม่เลือก = แบบเดิม: รูปเข้ารูปงานทั้งหมด)
+      ...(!form.id && prefill?.lineInboxId && (inboxDest.includes("comment") || inboxTextTo !== "note")
+        ? { line_inbox_options: { image_dest: inboxDest, comment_text: inboxTextTo !== "note" ? (prefill.note ?? null) : null } } : {}),
       ...(!form.id && seedChecklist ? { checklist: seedChecklist } : {}),                     // ⏳ ที่เลือกเองตอนสร้าง (ไม่แตะ = ค่าตั้งต้น)
     };
     try {
@@ -1978,9 +1985,15 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
     onAttachmentsChanged: () => setImgRev((n) => n + 1),
     onStatusChanged: (status) => setForm((f) => (f ? { ...f, status } : f)),
   });
+  // 🔁 สลับรูป รูปงานออกแบบ ⇄ รูปใน Comment ลูกค้า (คลิกขวา / ⋯ · ถามก่อน · ย้อนกลับได้ · เจ้าของเลือก 2026-12-10)
+  const imgSwap = useSheetImageSwap({
+    sheetId: form?.id ?? null, comments, canEdit,
+    onMoved: () => { setImgRev((n) => n + 1); if (form?.id) void loadCq(form.id); },
+  });
   // ส่วนรูปภาพ (คอลัมน์ซ้ายของ modal — เห็นตลอดทุกแท็บ): บันทึกแล้ว=ImageManager แกลเลอรี · ยังไม่บันทึก=ที่พักรูป (อัปตอนกดบันทึก)
   const imageSection = !form ? null : form.id ? (
-    <ImageManager key={`ds-img-${imgRev}`} entityType="design_sheet" entityId={form.id} actor={user?.name ?? user?.email ?? undefined} readonly={!canEdit} layout="gallery" />
+    <ImageManager key={`ds-img-${imgRev}`} entityType="design_sheet" entityId={form.id} actor={user?.name ?? user?.email ?? undefined} readonly={!canEdit} layout="gallery"
+      itemMenu={(a) => imgSwap.menuFor(a, "gallery")} itemBadge={(a) => imgSwap.badge(a.id)} />
   ) : (
     <div>
       {(prefill?.images?.length ?? 0) > 0 && (
@@ -1990,9 +2003,44 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
             {prefill?.sourceLabel ? <span className="block text-[11px] text-emerald-700/80">{prefill.sourceLabel}</span> : null}
           </p>
           <div className="grid grid-cols-3 gap-1.5">
-            {prefill!.images!.map((u) => (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img key={u} src={u} alt="" className="aspect-square w-full rounded-lg border border-emerald-200 object-cover" />
+            {prefill!.images!.map((u, i) => {
+              const dest = inboxDest[i] ?? "attach";
+              const setDest = (d: "attach" | "comment") => setInboxDest((cur) => prefill!.images!.map((_, k) => (k === i ? d : cur[k] ?? "attach")));
+              return (
+                <div key={u}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={u} alt="" className={`aspect-square w-full rounded-lg border object-cover ${dest === "comment" ? "border-amber-400 ring-2 ring-amber-200" : "border-emerald-200"}`} />
+                  {prefill?.lineInboxId && (
+                    <div className="mt-1 grid grid-cols-2 gap-0.5 text-[10px]">
+                      <button type="button" onClick={() => setDest("attach")} title={t("ใส่ในรูปงานออกแบบ", "Put in design images")}
+                        className={`h-6 rounded border ${dest === "attach" ? "border-blue-300 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-500"}`}>{t("รูปงาน", "Design")}</button>
+                      <button type="button" onClick={() => setDest("comment")} title={t("ใส่เป็นรูปใน Comment ลูกค้า", "Put in a customer comment")}
+                        className={`h-6 rounded border ${dest === "comment" ? "border-amber-300 bg-amber-50 text-amber-800" : "border-slate-200 bg-white text-slate-500"}`}>{t("คอมเมนต์", "Comment")}</button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          {prefill?.lineInboxId && (inboxDest.includes("comment") || inboxTextTo !== "note") && (
+            <p className="mt-1.5 text-[11px] text-amber-800">{t(`บันทึกแล้วจะสร้าง Comment ลูกค้าใหม่ 1 อัน (${inboxTextTo !== "note" ? "ข้อความ + " : ""}รูป ${inboxDest.filter((d) => d === "comment").length})`, `Saving creates 1 new customer comment (${inboxTextTo !== "note" ? "text + " : ""}${inboxDest.filter((d) => d === "comment").length} image(s))`)}</p>
+          )}
+        </div>
+      )}
+      {prefill?.lineInboxId && !!prefill.note?.trim() && (
+        <div className="mb-2 rounded-lg border border-slate-200 bg-white p-2">
+          <p className="mb-1 text-xs text-slate-600">{t("ข้อความจากไลน์ใส่ที่ไหน", "Where should the LINE text go")}</p>
+          <div className="grid grid-cols-3 gap-1 text-[11px]">
+            {([["note", t("ช่อง Note", "Note")], ["comment", t("Comment ลูกค้า", "Customer comment")], ["both", t("ทั้งสองที่", "Both")]] as const).map(([k, l]) => (
+              <button key={k} type="button"
+                onClick={() => {
+                  setInboxTextTo(k);
+                  // ช่อง Note ตามที่เลือก: ไม่ใส่ Note = เอาข้อความไลน์ออก (ถ้ายังไม่ได้แก้) · ใส่ Note = เติมกลับถ้าว่าง
+                  const raw = prefill.note ?? "";
+                  if (k === "comment") { if ((form.note ?? "").trim() === raw.trim()) patch({ note: "" }); }
+                  else if (!(form.note ?? "").trim()) patch({ note: raw });
+                }}
+                className={`h-7 rounded border ${inboxTextTo === k ? "border-blue-300 bg-blue-50 text-blue-700" : "border-slate-200 text-slate-500"}`}>{l}</button>
             ))}
           </div>
         </div>
@@ -2617,7 +2665,8 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
                   )}
                   {openImgCid === c.id && (
                     <div className="mt-2 pt-2 border-t border-slate-100">
-                      <ImageManager entityType="design_sheet_comment" entityId={c.id} actor={user?.name ?? user?.email ?? undefined} readonly={!canEdit} />
+                      <ImageManager key={`cm-img-${c.id}-${imgRev}`} entityType="design_sheet_comment" entityId={c.id} actor={user?.name ?? user?.email ?? undefined} readonly={!canEdit}
+                        itemMenu={(a) => imgSwap.menuFor(a, "comment", c.id)} />
                       <p className="text-[10px] text-slate-300 mt-1">{t("ปิดช่องรูป (กด 🖼 อีกครั้ง) แล้วรูปย่อในแถวจะอัปเดตตาม", "Close the image panel (press 🖼 again) to refresh the thumbnails in the row")}</p>
                     </div>
                   )}
@@ -3290,6 +3339,7 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
             toast.success(t(`ใส่เวอร์ชันที่เลือกกลับเข้าตารางแล้ว (${rows.length} บรรทัด) — กด 💾 บันทึกตีราคา เพื่อยืนยัน`, `Selected version loaded into the table (${rows.length} lines) — press 💾 Save costing to confirm`));
           }} />
       )}
+      {imgSwap.element}
       <ConfirmDialog open={delComment !== null} onClose={() => setDelComment(null)} onConfirm={doDeleteComment}
         title={t("ลบ comment", "Delete comment")} variant="danger" confirmText={t("ลบ", "Delete")} cancelText={t("ยกเลิก", "Cancel")}
         message={t(`ลบ comment วันที่ ${delComment ? formatDate(delComment.comment_date) : ""} หรือไม่? รูปประกอบของ comment นี้จะถูกลบออกจาก R2 ด้วย`, `Delete the comment dated ${delComment ? formatDate(delComment.comment_date) : ""}? Its images will also be removed from R2.`)} />

@@ -42,6 +42,8 @@ import { costTabLabel, generalLabelOf } from "@/lib/design-sheet-cost-labels";
 import { useT } from "@/components/i18n";
 import { tr, getLang } from "@/lib/lang";
 import { usePageOwnsBottomBar } from "@/lib/app-shell-bar";
+import { useContextMenu, type ContextMenuItem } from "@/components/context-menu";
+import { useSheetImageSwap } from "@/components/design-sheet-detail/image-swap";
 
 // ป๊อปอัปเต็ม (ของกลางเดิม) โหลดเฉพาะตอนกด "แก้ไขเต็ม"
 const DesignSheetDetail = dynamic(() => import("@/components/design-sheet-detail").then((m) => m.DesignSheetsDetail), { ssr: false });
@@ -220,6 +222,26 @@ export function DesignSheetMobileView({ id }: { id: string }) {
   const latestQuote = quotes.length ? quotes[quotes.length - 1] : null;
   const lightboxImages = images.map((im) => ({ url: im.url, label: im.source_label }));
 
+  // 🔁 สลับรูป รูปงานออกแบบ ⇄ รูปใน Comment ลูกค้า — กดค้างที่รูป หรือปุ่ม ⋯ มุมรูป (ตัวเดียวกับใบงาน PC)
+  const reloadImgs = async () => {
+    if (!sheet) return;
+    const sid = encodeURIComponent(sheet.id);
+    const [im, cm] = await Promise.all([
+      apiFetch(`/api/design-sheets/${sid}/images`).then((r) => r.ok ? r.json() as Promise<{ data: DesignSheetImage[] }> : { data: [] }).catch(() => ({ data: [] })),
+      apiFetch(`/api/design-sheets/${sid}/comments`).then((r) => r.ok ? r.json() as Promise<{ data: DesignSheetComment[] }> : { data: [] }).catch(() => ({ data: [] })),
+    ]);
+    setImages(Array.isArray(im.data) ? im.data : []); setComments(Array.isArray(cm.data) ? cm.data : []);
+    setImgIdx(0); stripRef.current?.scrollTo({ left: 0 });
+  };
+  const imgSwap = useSheetImageSwap({ sheetId: sheet?.id ?? null, comments, canEdit, onMoved: () => void reloadImgs() });
+  const imgCtx = useContextMenu();
+  const imgMenu = (im: DesignSheetImage | undefined): ContextMenuItem[] => {
+    if (!im?.attachment_id) return [];
+    if (im.source === "design_sheet") return imgSwap.menuFor({ id: im.attachment_id, file_name: im.source_label }, "gallery");
+    if (im.source === "design_sheet_comment") return imgSwap.menuFor({ id: im.attachment_id, file_name: im.source_label }, "comment", im.entity_id);
+    return [];
+  };
+
   // บันทึกฟิลด์เดี่ยว (สถานะ / กำหนดส่ง / โน้ต) — optimistic + toast
   async function patchField(patch: Record<string, unknown>, label: string, opts: { silent?: boolean } = {}): Promise<boolean> {
     if (!sheet || !canEdit) return false;
@@ -295,6 +317,7 @@ export function DesignSheetMobileView({ id }: { id: string }) {
           {images.map((im, i) => (
             // eslint-disable-next-line @next/next/no-img-element
             <img key={im.key} src={withImageWidth(im.url, 900) ?? im.url} alt={im.source_label} loading={i === 0 ? "eager" : "lazy"}
+              {...imgCtx.bind(() => imgMenu(im), { title: im.source_label })}
               onClick={() => setLightbox(i)}
               className="aspect-square w-full shrink-0 snap-center cursor-zoom-in object-contain" />
           ))}
@@ -309,6 +332,15 @@ export function DesignSheetMobileView({ id }: { id: string }) {
         </>
       )}
       {images[imgIdx] && <span className="absolute left-2 top-2 rounded-md bg-white/85 px-1.5 py-0.5 text-[10px] text-slate-600">{images[imgIdx].source_label}</span>}
+      {images[imgIdx] && imgSwap.badge(images[imgIdx].attachment_id) && (
+        <span className="absolute left-2 top-7 rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-800">{imgSwap.badge(images[imgIdx].attachment_id)}</span>
+      )}
+      {imgMenu(images[imgIdx]).length > 0 && (
+        <button type="button" aria-label={t("เมนูรูปนี้", "Image menu")} onClick={() => imgCtx.open(null, imgMenu(images[imgIdx]), { title: images[imgIdx].source_label })}
+          className="absolute right-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-white/90 text-lg leading-none text-slate-700 shadow-sm">⋯</button>
+      )}
+      {imgCtx.element}
+      {imgSwap.element}
     </div>
   );
 
@@ -573,6 +605,7 @@ export function DesignSheetMobileView({ id }: { id: string }) {
                       const gi = images.findIndex((im) => im.url === u);
                       // eslint-disable-next-line @next/next/no-img-element
                       return <img key={u} src={withImageWidth(u, 200) ?? u} alt="" loading="lazy" onClick={() => gi >= 0 && setLightbox(gi)}
+                        {...imgCtx.bind(() => imgMenu(images[gi]), { title: t("รูปในคอมเมนต์", "Comment image") })}
                         className="h-16 w-16 shrink-0 rounded-md border border-slate-200 object-cover" />;
                     })}
                   </div>

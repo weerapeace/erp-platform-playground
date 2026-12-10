@@ -19,6 +19,8 @@ export const revalidate = 0;
 
 export type DesignSheetImage = {
   key: string; url: string; source: string; source_label: string; is_primary: boolean;
+  /** แถวไฟล์แนบจริง (ไว้สลับรูปงาน ⇄ คอมเมนต์) · entity_id = ใบงาน หรือ comment id */
+  attachment_id: string; entity_id: string;
 };
 
 // ลำดับความสำคัญของแหล่ง (เลขน้อย = มาก่อน / เก็บไว้ตอน dedup)
@@ -30,7 +32,7 @@ const SOURCE_LABEL: Record<string, string> = {
 };
 
 type AttRow = {
-  entity_type: string; file_path: string; content_type: string | null;
+  id: string; entity_id: string; entity_type: string; file_path: string; content_type: string | null;
   is_primary: boolean; sort_order: number | null; created_at: string;
 };
 
@@ -43,7 +45,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
 
   // แหล่ง 1+2: แกลเลอรีหลัก + รายละเอียดงาน (entity_id = รหัสใบงาน)
   const { data: sheetAtts } = await admin.from("erp_playground_attachments")
-    .select("entity_type, file_path, content_type, is_primary, sort_order, created_at")
+    .select("id, entity_id, entity_type, file_path, content_type, is_primary, sort_order, created_at")
     .in("entity_type", ["design_sheet", "design_sheet_detail"]).eq("entity_id", id);
 
   // แหล่ง 3: คอมเมนต์ลูกค้า (รูปแนบผูกกับ comment id ไม่ใช่ sheet id)
@@ -52,7 +54,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   let commentAtts: AttRow[] = [];
   if (commentIds.length > 0) {
     const { data } = await admin.from("erp_playground_attachments")
-      .select("entity_type, file_path, content_type, is_primary, sort_order, created_at")
+      .select("id, entity_id, entity_type, file_path, content_type, is_primary, sort_order, created_at")
       .eq("entity_type", "design_sheet_comment").in("entity_id", commentIds);
     commentAtts = (data ?? []) as AttRow[];
   }
@@ -88,6 +90,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     source: a.entity_type,
     source_label: SOURCE_LABEL[a.entity_type] ?? "อื่น ๆ",
     is_primary: isGalleryPrimary(a),
+    attachment_id: String(a.id), entity_id: String(a.entity_id),
   }));
 
   return NextResponse.json({ data, error: null });

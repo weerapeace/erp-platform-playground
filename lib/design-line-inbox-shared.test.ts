@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { sanitizeDesignAi, splitNewJobKeyword, decideDesignReply, cleanAttachOptions, fileReplyLines, fileSizeLabel } from "./design-line-inbox-shared";
+import { sanitizeDesignAi, splitNewJobKeyword, decideDesignReply, cleanAttachOptions, cleanConvertOptions, fileReplyLines, fileSizeLabel } from "./design-line-inbox-shared";
 
 const brands = [
   { id: "b1", name: "Pixie Dustie" },
@@ -97,5 +97,15 @@ describe("design-line-inbox · ไฟล์งานจากไลน์", () =
   it("ไฟล์นับรวมกับรูปตอนตัดสินใจตอบ", () => {
     const after = { replied_at: "2026-12-10T00:00:00Z", replied_images: 2, replied_text: true, image_count: 2, has_text: true };
     expect(decideDesignReply({ ...after, image_count: 3 })).toEqual({ reply: true, first: false, added: 1 });   // ไฟล์ตามมา 1
+  });
+});
+
+describe("design-line-inbox · เปิดใบงานใหม่ เลือกรูป/ข้อความเป็น Comment ลูกค้า", () => {
+  it("ปลายทางรายรูปครบตามจำนวนรูป · ค่าแปลก = รูปงาน", () => {
+    expect(cleanConvertOptions({ image_dest: ["comment", "x"], comment_text: "  ขอโลโก้ใหญ่ขึ้น " }, 3))
+      .toEqual({ image_dest: ["comment", "attach", "attach"], comment_text: "ขอโลโก้ใหญ่ขึ้น" });
+  });
+  it("ไม่มีข้อความ = null · ข้อมูลเสีย = แบบเดิมทั้งหมด", () => {
+    expect(cleanConvertOptions(null, 2)).toEqual({ image_dest: ["attach", "attach"], comment_text: null });
   });
 });

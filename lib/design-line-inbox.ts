@@ -30,7 +30,7 @@ import {
 } from "@/lib/design-line-inbox-files";
 import {
   cleanAiDate, decideDesignReply, fileReplyLines, sanitizeDesignAi, splitNewJobKeyword, todayBangkok,
-  type AttachToSheetOptions, type AttachUndoToken, type InboxBrand, type LineInboxDup, type LineInboxItem, type LineInboxTab,
+  type AttachToSheetOptions, type AttachUndoToken, type ConvertOptions, type InboxBrand, type LineInboxDup, type LineInboxItem, type LineInboxTab,
 } from "@/lib/design-line-inbox-shared";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
@@ -509,11 +509,39 @@ const MIME: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", pn
  * ใช้ทั้งตอนเปิดใบงานใหม่ และตอน "รวมกับงาน…" เข้าใบงานที่มีอยู่แล้ว (attachToExisting = true → ไม่ตั้งรูปหลักทับของเดิม)
  */
 export async function finishInboxConvert(
-  admin: Admin, row: Rec, sheet: { id: string; code: string }, actor: Actor, attachToExisting = false,
+  admin: Admin, row: Rec, sheet: { id: string; code: string }, actor: Actor, attachToExisting = false, opts?: ConvertOptions,
 ): Promise<number> {
   const id = String(row.id);
   await admin.from(INBOX_TABLE).update({ sheet_id: sheet.id, updated_at: new Date().toISOString() }).eq("id", id);
-  const keys = arr(row.image_keys);
+  const allKeys = arr(row.image_keys);
+  // เลือกรายรูปตอนเปิดใบงาน: รูปที่ติ๊ก "คอมเมนต์" ไปเป็นรูปใน Comment ลูกค้าใหม่ (พร้อมข้อความถ้าเลือก) · ที่เหลือเข้ารูปงานตามเดิม
+  const keys = opts ? allKeys.filter((_, i) => opts.image_dest[i] !== "comment") : allKeys;
+  const commentKeys = opts ? allKeys.filter((_, i) => opts.image_dest[i] === "comment") : [];
+  if (opts && (commentKeys.length || opts.comment_text)) {
+    const { data: c, error } = await admin.from("design_sheet_comments").insert({
+      sheet_id: sheet.id, comment_date: todayBangkok(), body: opts.comment_text || "รูปจากไลน์", created_by: actor.id,
+    }).select("id").single();
+    if (error) console.error("[design-line-inbox] convert comment", error.message);
+    else {
+      const cid = String((c as Rec).id);
+      let commentImages = 0;
+      if (commentKeys.length) {
+        const { data: ins, error: e2 } = await admin.from("erp_playground_attachments").insert(commentKeys.map((k, i) => {
+          const ext = (k.split(".").pop() || "jpg").toLowerCase();
+          return {
+            entity_type: "design_sheet_comment", entity_id: cid, file_name: `line-c${i + 1}.${ext}`, file_path: k, public_url: imgUrl(k),
+            content_type: MIME[ext] ?? "image/jpeg", size_bytes: null, uploaded_by: actor.name ?? "line", is_primary: i === 0, sort_order: i,
+          };
+        })).select("id");
+        if (e2) console.error("[design-line-inbox] convert comment images", e2.message);
+        else commentImages = (ins ?? []).length;
+      }
+      await writeAudit(admin, {
+        action: "comment_add", entityType: "design_sheet", entityId: sheet.id, actorId: actor.id, actorName: actor.name,
+        metadata: { comment_id: cid, body: (opts.comment_text ?? "").slice(0, 200), images: commentImages, from: "line_inbox", inbox_id: id },
+      });
+    }
+  }
   let attached = 0;
   if (keys.length) {
     const { count } = await admin.from("erp_playground_attachments").select("id", { count: "exact", head: true })

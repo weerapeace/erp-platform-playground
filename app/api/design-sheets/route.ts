@@ -24,6 +24,7 @@ import { DESIGN_WAITING } from "@/lib/design-sheet-waiting";
 import type { ChecklistSummary } from "@/lib/record-tasks";
 import { requestActor } from "@/lib/request-actor";
 import { claimInboxForSheet, finishInboxConvert, releaseInboxClaim } from "@/lib/design-line-inbox";
+import { cleanConvertOptions } from "@/lib/design-line-inbox-shared";
 import { claimIdeaForSheet, finishIdeaPromote, releaseIdeaClaim } from "@/lib/design-ideas-server";
 import { sheetQuoteBadges, type SheetQuoteBadge } from "@/lib/design-sheet-quotations-db";
 
@@ -203,6 +204,7 @@ type CreateBody = {
   parent_sku_codes?: string[];            // ใหม่ — หลายรหัส
   parent_sku_drafts?: string[];           // ข้อ 6: ร่าง Parent (ชื่อ ยังไม่มีรหัสจริง)
   line_inbox_id?: string | null;          // เปิดจากร่างในกล่องงานจากไลน์
+  line_inbox_options?: unknown;           // เลือกรายรูป รูปงาน/Comment ลูกค้า + ข้อความเป็น Comment (ไม่ส่ง = แบบเดิม)
   checklist?: unknown[];                  // ⏳ (ข้อความล้วน หรือ { title, assigned_to, links, description, due } · lib/record-tasks SeedItem) รออะไรอยู่ ที่เลือกในฟอร์มสร้าง (ไม่ส่ง = ค่าตั้งต้น "ใบใหม่")
   idea_id?: string | null;                // เริ่มทำงานจริงจากหน้าไอเดีย
 };
@@ -296,7 +298,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const waitingSeeded = await seedChecklistOnCreate(admin, DESIGN_WAITING.moduleKey, String(row.id), { id: actor.id ?? user?.id ?? null, name: actor.name ?? user?.email ?? "system" },
     Array.isArray(body.checklist) ? body.checklist : null);
   const lineImages = inboxRow
-    ? await finishInboxConvert(admin, inboxRow, { id: String(row.id), code }, { id: actor?.id ?? null, name: actor?.name ?? null })
+    ? await finishInboxConvert(admin, inboxRow, { id: String(row.id), code }, { id: actor?.id ?? null, name: actor?.name ?? null }, false,
+      body.line_inbox_options !== undefined ? cleanConvertOptions(body.line_inbox_options, Array.isArray(inboxRow.image_keys) ? inboxRow.image_keys.length : 0) : undefined)
     : 0;
   const ideaImages = ideaRow
     ? await finishIdeaPromote(admin, ideaRow, { id: String(row.id), code }, { id: actor?.id ?? null, name: actor?.name ?? null })

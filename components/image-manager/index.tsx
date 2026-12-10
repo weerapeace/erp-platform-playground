@@ -16,6 +16,7 @@ import { useAuth } from "@/components/auth";
 import { canDeleteAttachment } from "@/lib/attachment-delete-perm";
 import { copyImageToClipboard, downloadImageAsJpg, canCopyImage } from "@/lib/image-clipboard";
 import { ImageThumbnail, printImageWindow } from "./thumbnail";
+import { useContextMenu, type ContextMenuItem } from "@/components/context-menu";
 // รูปย่อแยกไฟล์แล้ว (เบา) — export ต่อให้ที่เคย import จากที่นี่ใช้ได้เหมือนเดิม · ที่ใหม่ควร import จาก "@/components/image-manager/thumbnail"
 export { ImageThumbnail, printImageWindow };
 
@@ -77,6 +78,8 @@ export function ImageManager({
   fallbackLabel,
   onCountChange,
   extraTiles,
+  itemMenu,
+  itemBadge,
 }: {
   entityType: string;
   entityId:   string;
@@ -99,6 +102,13 @@ export function ImageManager({
    * muted = ซ่อนอยู่ (โชว์จาง) · onAction = ปุ่มเล็กบนรูป เช่น ซ่อน / แสดง
    */
   extraTiles?: { key: string; r2Key: string; label: string; hint?: string; muted?: boolean; actionLabel?: string; onAction?: () => void }[];
+  /**
+   * คำสั่งเพิ่มของรูปแต่ละใบ (หน้าเจ้าของเป็นคนทำงานจริง) — มีแล้วรูปได้: คลิกขวา · กดค้างบนมือถือ · ปุ่ม ⋯ มุมขวาบน
+   * (ของกลาง components/context-menu) · คืน [] = ไม่มีเมนูสำหรับรูปนั้น · reload = โหลดรายการใหม่หลังทำเสร็จ
+   */
+  itemMenu?: (a: Attachment, ctx: { reload: () => void }) => ContextMenuItem[];
+  /** ป้ายเล็กมุมล่างซ้ายของรูป เช่น "จากคอมเมนต์" (null = ไม่มีป้าย) */
+  itemBadge?: (a: Attachment) => string | null;
 }) {
   const [items,   setItems]   = useState<Attachment[]>([]);
   const [loading, setLoading] = useState(true);
@@ -125,6 +135,8 @@ export function ImageManager({
   }, [entityType, entityId]);
 
   useEffect(() => { fetchList(); }, [fetchList]);
+  const ctxMenu = useContextMenu();
+  const menuFor = (a: Attachment) => (itemMenu ? itemMenu(a, { reload: () => void fetchList() }) : []);
 
   // gallery: รูปที่โชว์ใหญ่ฝั่งขวา = รูปหลัก (หรือรูปแรก) · คงไว้ถ้าตัวที่เลือกยังอยู่
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -292,7 +304,7 @@ export function ImageManager({
 
   // รูปย่อ 1 ใบ (ใช้ทั้งกริดและแกลเลอรี) — pickable=true → กดเลือกมาโชว์ใหญ่ฝั่งขวา (โหมด gallery)
   const renderTile = (a: Attachment, pickable: boolean) => (
-    <div key={a.id} onClick={pickable ? () => { setSelectedId(a.id); if (isImage(a.content_type)) openLightbox(a.id); } : undefined}
+    <div key={a.id} {...(itemMenu ? ctxMenu.bind(() => menuFor(a), { title: a.file_name }) : {})} onClick={pickable ? () => { setSelectedId(a.id); if (isImage(a.content_type)) openLightbox(a.id); } : undefined}
       title={pickable && isImage(a.content_type) ? "กดเพื่อดูเต็มจอ" : undefined}
       className={`relative group aspect-square rounded-lg overflow-hidden border bg-slate-50 ${pickable ? "cursor-pointer" : ""} ${pickable && selectedId === a.id ? "border-blue-500 ring-2 ring-blue-300" : "border-slate-200"}`}>
       {isImage(a.content_type) ? (
@@ -306,6 +318,15 @@ export function ImageManager({
       )}
       {a.is_primary && (
         <span className="absolute top-1 left-1 text-[10px] bg-blue-600 text-white px-1.5 rounded-full">หลัก</span>
+      )}
+      {itemBadge?.(a) && (
+        <span className="absolute bottom-1 left-1 z-[1] max-w-[90%] truncate text-[10px] bg-amber-100 text-amber-800 px-1.5 rounded">{itemBadge(a)}</span>
+      )}
+      {itemMenu && (
+        // ปุ่ม ⋯ = ทางกดปกติของเมนูเดียวกับคลิกขวา (คนไม่รู้ว่ามีคลิกขวาก็กดได้ · มือถือกดได้เลย)
+        <button type="button" aria-label="เมนูรูปนี้" title="เมนูรูปนี้ (หรือคลิกขวา)"
+          onClick={(e) => { e.stopPropagation(); const items = menuFor(a); if (items.length) ctxMenu.open({ clientX: e.clientX, clientY: e.clientY }, items, { title: a.file_name }); }}
+          className="absolute top-1 right-1 z-[2] h-6 w-6 flex items-center justify-center rounded-md bg-white/90 border border-slate-200 text-slate-600 text-sm leading-none hover:bg-white shadow-sm">⋯</button>
       )}
       {!readonly && (
         // overlay กดทะลุได้ (pointer-events-none) → กดรูปเปิดดูใหญ่ · ปุ่มเท่านั้นที่กดได้ (pointer-events-auto) + กันเปิดรูปใหญ่
@@ -514,6 +535,7 @@ export function ImageManager({
         document.body,
       )}
 
+      {itemMenu && ctxMenu.element}
       <ConfirmDialog open={clearOpen} onClose={() => setClearOpen(false)} onConfirm={() => void clearAll()}
         title="ล้างรูปทั้งหมด?" message={`ลบรูปทั้งหมด ${items.length} รูป ออกจากสินค้านี้ และลบไฟล์ออกจากคลัง/R2 ด้วย (กู้คืนได้ 30 วัน)`}
         confirmText="ล้างทั้งหมด" variant="danger" />
