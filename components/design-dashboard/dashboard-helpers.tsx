@@ -94,9 +94,11 @@ export function sheetIsOwn(sheet: DesignSheetListItem): boolean {
 export function sheetDueFrame(sheet: DesignSheetListItem): DueFrame {
   return dueFrame(sheet, sheetIsOwn(sheet), todayBangkok());
 }
-/** class กรอบการ์ด (แทนเส้นขอบปกติ) — ไม่มีกรอบ = null */
-export function dueFrameBorder(f: DueFrame): string | null {
-  return !f ? null : f.kind === "nodate" ? "border-2 border-amber-400" : "border-2 border-rose-500";
+/** กรอบการ์ด = ชั้นซ้อนในการ์ด (ไม่ใช้สีเส้นขอบการ์ดตรง ๆ เพราะธีมแบรนด์ .brand-themed [data-gg-task-card] บังคับ border-color !important)
+ *  การ์ดต้องเป็น relative · ไม่มีกรอบ = null */
+export function DueFrameRing({ frame }: { frame: DueFrame }) {
+  if (!frame) return null;
+  return <span aria-hidden="true" className={`pointer-events-none absolute inset-0 z-[3] rounded-[inherit] border-[3px] ${frame.kind === "nodate" ? "border-amber-400" : "border-rose-500"}`} />;
 }
 /** ป้ายบนการ์ด "ยังไม่นัดวัน" / "เลยวันนัด n วัน" · ส่ง onSetDate = กดป้ายแล้วเลือกวันส่งได้เลย (ไม่เปิดใบงาน) */
 export function DueFrameTag({ frame, onSetDate }: { frame: DueFrame; onSetDate?: (day: string) => void }) {

@@ -8,7 +8,7 @@ import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
 import { BrandSlot } from "@/components/brand-theme/slots";
 import { SheetHoverWrap, type SheetHoverPref } from "./sheet-hover";
-import { CardDeadline, CoverPreview, DueFrameTag, NoPickVeil, PickBadge, deadlineLabel, deadlineTone, dueFrameBorder, safeColor, sheetCoverUrl, sheetDueFrame, sheetIsOwn } from "./dashboard-helpers";
+import { CardDeadline, CoverPreview, DueFrameRing, DueFrameTag, NoPickVeil, PickBadge, deadlineLabel, deadlineTone, safeColor, sheetCoverUrl, sheetDueFrame, sheetIsOwn } from "./dashboard-helpers";
 import { RecordChecklistChip } from "@/components/record-tasks";
 import { DESIGN_WAITING } from "@/lib/design-sheet-waiting";
 import { prefetchDesignSheet } from "@/components/design-sheet-detail/prefetch";
@@ -95,7 +95,6 @@ export function GalleryCard({ sheet, statusInfo, statusMeta, pickedIds, pickMode
   const st = statusInfo.get(sheet.status);
   const picked = pickedIds.has(sheet.id);
   const frame = sheetDueFrame(sheet);
-  const frameCls = dueFrameBorder(frame);
   const lp = useLongPress(() => onLongPress?.(sheet), { disabled: !onLongPress || pickMode });
   const activate = () => { if (lp.consumed()) return; if (pickMode) togglePicked(sheet.id); else openDetail(sheet.id); };
   const warm = () => { if (!pickMode) prefetchDesignSheet(sheet.id); };   // ⚡ ชี้การ์ด = โหลดใบงานไว้ก่อน
@@ -112,8 +111,9 @@ export function GalleryCard({ sheet, statusInfo, statusMeta, pickedIds, pickMode
       onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); activate(); } }}
       data-gg-task-card
       title={pickMode ? t("กดเพื่อเลือก/ยกเลิกเลือก", "Click to select/deselect") : hoverOn ? undefined : `${sheet.code} • ${sheet.name}`}
-      className={`group relative flex h-full cursor-pointer flex-col overflow-hidden rounded-lg border bg-white shadow-[3px_3px_0_rgba(15,23,42,0.08)] transition hover:-translate-y-0.5 ${picked ? "border-indigo-500 ring-2 ring-indigo-300" : frameCls ?? "border-slate-200 hover:border-amber-300"}`}
+      className={`group relative flex h-full cursor-pointer flex-col overflow-hidden rounded-lg border bg-white shadow-[3px_3px_0_rgba(15,23,42,0.08)] transition hover:-translate-y-0.5 ${picked ? "border-indigo-500 ring-2 ring-indigo-300" : "border-slate-200 hover:border-amber-300"}`}
     >
+      {!picked && <DueFrameRing frame={frame} />}
       {pickMode && (canPick(sheet) ? <PickBadge checked={picked} /> : <NoPickVeil />)}
       {brandStrip && <BrandStrip color={brandColor} title={sheet.brand_name ?? undefined} />}
       <BrandSlot theme={brandTheme} id="task_corner" />
@@ -196,7 +196,6 @@ export function BoardCard({ sheet, statusInfo, statusMeta, pickedIds, pickMode, 
   const picked = pickedIds.has(sheet.id);
   const row = cardSize === "row";
   const frame = sheetDueFrame(sheet);
-  const frameCls = dueFrameBorder(frame);
   const frameTag = <DueFrameTag frame={frame} onSetDate={onSetDeadline && !pickMode && !isMoving ? (d) => onSetDeadline(sheet, d) : undefined} />;
   const lp = useLongPress(() => onLongPress?.(sheet), { disabled: !onLongPress || pickMode || isDesktop });
   const activate = () => { if (lp.consumed() || isMoving) return; if (pickMode) togglePicked(sheet.id); else openDetail(sheet.id); };
@@ -280,8 +279,9 @@ export function BoardCard({ sheet, statusInfo, statusMeta, pickedIds, pickMode, 
       onDragEnd={() => { setDraggingSheetId(null); setDropTargetStatus(null); }}
       aria-busy={isMoving}
       title={pickMode ? t("กดเพื่อเลือก/ยกเลิกเลือก", "Click to select/deselect") : hoverOn && isDesktop ? undefined : isDesktop ? `${sheet.code} • ${sheet.name} — ${t("ลากเพื่อเปลี่ยนสถานะ หรือกดเพื่อเปิด", "drag to change status or click to open")}` : onLongPress ? t("แตะเพื่อเปิด · กดค้างเพื่อดูคำสั่ง", "Tap to open · press and hold for commands") : t("แตะเพื่อเปิด (เปลี่ยนสถานะได้ในป๊อปอัป)", "Tap to open (change status in the popup)")}
-      className={`relative overflow-hidden rounded-lg border bg-white shadow-[2px_2px_0_rgba(15,23,42,0.06)] transition hover:-translate-y-0.5 ${row ? "flex items-center gap-2 p-1.5" : "block p-1.5"} ${brandStrip ? "pl-2.5" : ""} ${picked ? "border-indigo-500 ring-2 ring-indigo-300" : frameCls ?? "border-slate-200 hover:border-amber-300"} ${isDragging ? "opacity-45" : ""} ${isMoving ? "pointer-events-none opacity-60" : pickMode || !isDesktop ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"}`}
+      className={`relative overflow-hidden rounded-lg border bg-white shadow-[2px_2px_0_rgba(15,23,42,0.06)] transition hover:-translate-y-0.5 ${row ? "flex items-center gap-2 p-1.5" : "block p-1.5"} ${brandStrip ? "pl-2.5" : ""} ${picked ? "border-indigo-500 ring-2 ring-indigo-300" : "border-slate-200 hover:border-amber-300"} ${isDragging ? "opacity-45" : ""} ${isMoving ? "pointer-events-none opacity-60" : pickMode || !isDesktop ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"}`}
     >
+      {!picked && <DueFrameRing frame={frame} />}
       {pickMode && (canPick(sheet) ? <PickBadge checked={picked} /> : <NoPickVeil />)}
       {brandStrip && <BrandStrip color={brandColor} title={sheet.brand_name ?? undefined} />}
       <BrandSlot theme={brandTheme} id="task_corner" />
