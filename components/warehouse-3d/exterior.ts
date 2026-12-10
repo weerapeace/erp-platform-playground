@@ -10,7 +10,7 @@
  */
 import type { StageBox, StageLabel, StagePlate, StagePrism } from "./engine";
 import {
-  buildingStyle, wallSegments, openingSeg, openingVert, isOpening, shade, DECOR_DEF,
+  buildingStyle, wallSegments, openingSeg, openingVert, isOpening, shade, DECOR_DEF, WALL_T,
   type WhBuilding, type WhFloor, type WhFloorPart, type WhDecor,
 } from "@/lib/warehouse-layout";
 
@@ -33,6 +33,34 @@ export function perimeterOpenings(parts: WhFloorPart[], W: number, D: number, fl
     const horiz = s.side === "n" || s.side === "s";
     out.push({ face: s.side, a: horiz ? p.pos_x : p.pos_y, len: horiz ? p.width : p.depth, sill: v.sill, top: Math.min(v.top, floorH - 0.25), door: p.kind === "door" });
   }
+  return out;
+}
+
+/** ช่องโล่งบนผนังรอบตึกของชั้นนี้ (ยางลบผนัง) → ด้าน → ช่วง [a0,a1] (เรียง · รวมช่วงที่ต่อกัน) */
+export function perimeterGaps(parts: WhFloorPart[], W: number, D: number): Record<Face, [number, number][]> {
+  const segs = wallSegments(parts, W, D);
+  const out: Record<Face, [number, number][]> = { n: [], s: [], e: [], w: [] };
+  for (const p of parts) {
+    if (p.kind !== "gap") continue;
+    const s = openingSeg(p, segs);
+    if (!s?.side) continue;
+    const horiz = s.side === "n" || s.side === "s", L = horiz ? W : D;
+    const a0 = Math.max(0, horiz ? p.pos_x : p.pos_y), a1 = Math.min(L, a0 + (horiz ? p.width : p.depth));
+    if (a1 - a0 > 0.05) out[s.side].push([a0, a1]);
+  }
+  for (const f of Object.keys(out) as Face[]) {
+    const g = out[f].sort((x, y) => x[0] - y[0]), m: [number, number][] = [];
+    for (const r of g) { const last = m[m.length - 1]; if (last && r[0] <= last[1] + 1e-6) last[1] = Math.max(last[1], r[1]); else m.push([r[0], r[1]]); }
+    out[f] = m;
+  }
+  return out;
+}
+/** ช่วงผนังทึบของด้านยาว L หลังหักช่องโล่ง (สั้นกว่า 5 ซม. ไม่วาด) */
+export function solidSpans(L: number, gaps: [number, number][]): [number, number][] {
+  const out: [number, number][] = [];
+  let a = 0;
+  for (const [g0, g1] of gaps) { if (g0 - a > 0.05) out.push([a, g0]); a = Math.max(a, g1); }
+  if (L - a > 0.05) out.push([a, L]);
   return out;
 }
 
@@ -96,24 +124,36 @@ export function drawBuildingExterior(b: WhBuilding, floors: WhFloor[], partsOf: 
     const op = lifted ? 0.35 : 1;
     const pick = f ? `bf:${f.id}` : `b:${b.id}`;
     const lit = !!f && o.night && o.lit.has(f.id);
-    // ผนังทั้งชั้น (ก้อนเดียว · กดแล้วรู้ว่าชั้นไหน)
-    out.boxes.push({ x: b.pos_x, y: b.pos_y, z, w: W, d: D, h: FH, color: glassWall ? (lit ? shade(GLASS_LIT, -0.1) : o.night ? GLASS_NIGHT : wallC) : wallC, opacity: glassWall ? Math.min(op, 0.9) : op, glow: glassWall && lit, edges: false, pick, dragId });
+    const parts = f ? partsOf(f.id) : [];
+    // ผนังรอบตึกที่ลบในหน้าชั้น (ยางลบ = ช่องโล่ง) → ด้านนอกเปิดโล่งตรงนั้นด้วย · ไม่มีช่อง = ก้อนทึบแบบเดิม
+    const gaps = perimeterGaps(parts, W, D);
+    const faces: [Face, number][] = [["n", W], ["s", W], ["w", D], ["e", D]];
+    const spans = new Map(faces.map(([face, L]) => [face, solidSpans(L, gaps[face])]));
+    const open = faces.some(([face]) => gaps[face].length > 0);
+    const wallFill = glassWall ? (lit ? shade(GLASS_LIT, -0.1) : o.night ? GLASS_NIGHT : wallC) : wallC, wallOp = glassWall ? Math.min(op, 0.9) : op;
+    if (!open) {
+      // ผนังทั้งชั้น (ก้อนเดียว · กดแล้วรู้ว่าชั้นไหน)
+      out.boxes.push({ x: b.pos_x, y: b.pos_y, z, w: W, d: D, h: FH, color: wallFill, opacity: wallOp, glow: glassWall && lit, edges: false, pick, dragId });
+    } else {
+      // พื้นชั้น + ผนังทึบเฉพาะช่วงที่ไม่ได้ลบ (เพดาน = ขอบแบ่งชั้นด้านล่าง)
+      out.boxes.push({ x: b.pos_x, y: b.pos_y, z, w: W, d: D, h: 0.12, color: shade(st.wall, o.night ? -0.6 : -0.3), opacity: op, edges: false, pick, dragId });
+      for (const [face] of faces) for (const [s0, s1] of spans.get(face)!) out.boxes.push(faceBox(b, face, s0, s1 - s0, z, FH, WALL_T, -WALL_T, wallFill, { opacity: wallOp, glow: glassWall && lit, pick, dragId }));
+    }
     // ขอบแบ่งชั้น
     out.boxes.push({ x: b.pos_x - 0.08, y: b.pos_y - 0.08, z: z + FH - BAND_H, w: W + 0.16, d: D + 0.16, h: BAND_H, color: band, opacity: op, edges: false, pick, dragId });
     if (lifted) { topZ = z + FH; continue; }
-    // ลายผนังตามวัสดุ
-    const faces: [Face, number][] = [["n", W], ["s", W], ["w", D], ["e", D]];
+    // ลายผนังตามวัสดุ (เฉพาะช่วงผนังทึบ)
+    const inSpan = (face: Face, a0: number, a1: number) => spans.get(face)!.some(([s0, s1]) => a0 >= s0 - 1e-6 && a1 <= s1 + 1e-6);
     if (st.material === "brick") {
-      for (const [face, L] of faces) for (let lz = 0.45; lz < FH - BAND_H - 0.1; lz += 0.45) out.boxes.push(faceBox(b, face, 0, L, z + lz, 0.025, 0.012, 0, shade(wallC, -0.18), { pick, dragId }));
+      for (const [face] of faces) for (const [s0, s1] of spans.get(face)!) for (let lz = 0.45; lz < FH - BAND_H - 0.1; lz += 0.45) out.boxes.push(faceBox(b, face, s0, s1 - s0, z + lz, 0.025, 0.012, 0, shade(wallC, -0.18), { pick, dragId }));
     } else if (st.material === "metal") {
-      for (const [face, L] of faces) for (let a = 0.4; a < L - 0.1; a += 0.8) out.boxes.push(faceBox(b, face, a - 0.03, 0.06, z, FH - BAND_H, 0.035, 0, shade(wallC, -0.12), { pick, dragId }));
+      for (const [face, L] of faces) for (let a = 0.4; a < L - 0.1; a += 0.8) if (inSpan(face, a - 0.03, a + 0.03)) out.boxes.push(faceBox(b, face, a - 0.03, 0.06, z, FH - BAND_H, 0.035, 0, shade(wallC, -0.12), { pick, dragId }));
     } else if (glassWall) {
-      for (const [face, L] of faces) for (let a = 0; a <= L + 1e-6; a += Math.max(1.2, L / Math.max(1, Math.round(L / 1.5)))) out.boxes.push(faceBox(b, face, Math.min(a, L) - 0.04, 0.08, z, FH - BAND_H, 0.05, 0, frame, { pick, dragId }));
+      for (const [face, L] of faces) for (let a = 0; a <= L + 1e-6; a += Math.max(1.2, L / Math.max(1, Math.round(L / 1.5)))) { const c = Math.min(a, L); if (inSpan(face, c, c)) out.boxes.push(faceBox(b, face, c - 0.04, 0.08, z, FH - BAND_H, 0.05, 0, frame, { pick, dragId })); }
     }
-    // หน้าต่าง/ประตู: ของจริงในชั้นนี้ → ไม่มีเลย + เปิดลายอัตโนมัติ = ลายอัตโนมัติ
-    const parts = f ? partsOf(f.id) : [];
+    // หน้าต่าง/ประตู: ของจริงในชั้นนี้ → ไม่มีเลย + เปิดลายอัตโนมัติ = ลายอัตโนมัติ (ไม่วางบนช่วงที่ลบผนัง)
     let ops = perimeterOpenings(parts, W, D, FH);
-    if (!ops.length && st.autoWindows) ops = autoOpenings(W, D, FH, i === 0);
+    if (!ops.length && st.autoWindows) ops = autoOpenings(W, D, FH, i === 0).filter((w) => inSpan(w.face, w.a, w.a + w.len));
     for (const w of ops) {
       if (glassWall && !w.door) continue;   // ผนังกระจกทั้งด้านอยู่แล้ว
       const h = w.top - w.sill;
