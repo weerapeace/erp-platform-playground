@@ -67,6 +67,7 @@ import { EditorDock, parseDockLayout, DEFAULT_DOCK, WindowMenuItems, type DockLa
 import { EmbeddedImages, FileSummary, ImportIssues } from "@/components/vector-editor/import-panels";
 import { MissingFontModal } from "@/components/vector-editor/missing-font-modal";
 import { DxfUnitModal } from "@/components/vector-editor/dxf-unit-modal";
+import { useLoadBrandFonts } from "@/lib/brand-font-loader";
 import { VectorExportDialog } from "@/components/vector-editor/export-dialog";
 import { apiFetch } from "@/lib/api";
 import { makeExport, quickCopyPng } from "@/lib/vector-editor/export-run";
@@ -282,13 +283,14 @@ export function VectorEditorView({ id }: { id: string }) {
   const [findOpen, setFindOpen] = useState(false);
   const onTextAt = (at: { x: number; y: number }, vid: string | null) => setTextModal({ at, vid, initial: vid ? style.readText(vid) : null });
   // ฟอนต์บนผ้าใบ: คลังบริษัท (ชื่อในคลัง = family) + ฟอนต์ไฟล์ที่จับคู่แทนไว้ + Google Fonts ไทยที่ไฟล์ใช้
-  const fontCss = useMemo(() => {
+  //   ดึงไฟล์พร้อมบัตรผ่านแล้วลงทะเบียนด้วยชื่อในไฟล์ (@font-face url ตรง ๆ ได้ 401 → ฟอนต์สำรอง · บั๊ก 2026-12-10)
+  const brandFaces = useMemo(() => {
     const live = fontsApi.fonts.filter((f) => !f.deleted_at);
-    const url = (id: string) => `/api/order-gift-cards/fonts/${id}`;
-    const rules = live.map((f) => `@font-face{font-family:'${f.name.replace(/'/g, "")}';src:url('${url(f.id)}');font-display:swap}`);
-    for (const [name, c] of Object.entries(fontMap)) if (c.action === "substitute" && c.font.startsWith("upload:")) rules.push(`@font-face{font-family:'${name.replace(/'/g, "")}';src:url('${url(c.font.slice(7))}');font-display:swap}`);
-    return rules.join("");
+    const list = live.map((f) => ({ id: f.id, aliases: [f.name] }));
+    for (const [name, c] of Object.entries(fontMap)) if (c.action === "substitute" && c.font.startsWith("upload:")) list.push({ id: c.font.slice(7), aliases: [name] });
+    return list;
   }, [fontsApi.fonts, fontMap]);
+  useLoadBrandFonts(brandFaces);
   /** ไฟล์ฟอนต์สำหรับแปลงข้อความเป็นเส้น: คลังฟอนต์บริษัท (ชื่อตรง หรือที่จับคู่แทนไว้) · Google/woff = ไม่มี */
   const fontBytesFor = useCallback(async (family: string): Promise<Uint8Array | null> => {
     const live = fontsApi.fonts.filter((f) => !f.deleted_at);
@@ -1018,7 +1020,6 @@ export function VectorEditorView({ id }: { id: string }) {
   function modals() {
     return (
       <>
-        {fontCss && <style>{fontCss}</style>}
         <ImageTracePanel t={trace} phone={phone} />
         {ctxMenu.element}
         {file && <FileActivityModal open={activityOpen} phone={phone} onClose={() => setActivityOpen(false)} fileId={file.id} fileName={file.name} />}

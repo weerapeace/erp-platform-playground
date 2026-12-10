@@ -27,6 +27,7 @@ import { FONT_USES, licenseInfo, type BrandFont, type FontType, type FontUse } f
 import { FONT_GLYPH_SET, FONT_SAMPLES, FONT_TYPE_LIST, fontTypeLabel, styleLabel, type FontFamily } from "@/lib/font-family";
 import { useFontLibrary, type FontLibraryApi } from "./use-font-library";
 import { askConfirm } from "@/components/modal/ask-dialog";
+import { loadBrandFont, useBrandFontStatus } from "@/lib/brand-font-loader";
 import { importTeamFonts } from "@/lib/font-library-client";
 import { TEAM_FONT_SET, findGoogleFont, teamFontPicks } from "@/lib/brand-fonts-catalog";
 import { FontUploadModal } from "./font-upload-modal";
@@ -58,7 +59,22 @@ export function FontLibraryView() {
   const phone = useMediaQuery("(max-width: 767px)");
   const wide = useMediaQuery("(min-width: 1200px)");
   const api = useFontLibrary();
-  useCardFonts(useMemo(() => api.fonts.map((f) => ({ id: f.id, name: f.name })), [api.fonts]));
+  useCardFonts(useMemo(() => api.fonts.map((f) => ({ id: f.id, name: f.name, weight: f.weight, italic: f.italic })), [api.fonts]));
+  const fontSt = useBrandFontStatus();
+  /** ฟอนต์โหลดไม่ได้ = บอกตรง ๆ (ไม่ปล่อยให้แสดงฟอนต์สำรองเงียบ ๆ) · กดลองใหม่ได้ */
+  const loadNote = (f: BrandFont) => {
+    const st = fontSt(f.id);
+    if (st === "error") return (
+      <span className="inline-flex items-center gap-1.5 text-[12px] text-rose-700">
+        <Icon name="alert-triangle" className="h-3.5 w-3.5" />โหลดฟอนต์ไม่ได้ — ตัวอย่างนี้เป็นฟอนต์สำรอง
+        <span role="button" tabIndex={0} onClick={(e) => { e.stopPropagation(); void loadBrandFont(f.id, { weight: f.weight, italic: f.italic }); }}
+          onKeyDown={(e) => { if (e.key === "Enter") { e.stopPropagation(); void loadBrandFont(f.id, { weight: f.weight, italic: f.italic }); } }}
+          className="cursor-pointer underline">ลองใหม่</span>
+      </span>
+    );
+    if (st === "loading" || st === undefined) return <span className="text-[12px] text-[#9A9993]">กำลังโหลดฟอนต์…</span>;
+    return null;
+  };
 
   const [text, setText] = useState("");
   const [preset, setPreset] = useState("lux");
@@ -181,7 +197,8 @@ ${names}
                   {!phone && f.uses.map((u) => <span key={u} className="rounded-full bg-[#F0EFEB] px-2 py-px text-[11px] text-[#4A4A46]">{FONT_USES.find((x) => x.key === u)?.th}</span>)}
                   {f.old && <OldChip />}
                 </div>
-                <div className="truncate whitespace-nowrap" style={{ fontFamily: faceOf(f.main), fontWeight: f.main.weight, fontStyle: f.main.italic ? "italic" : undefined, fontSize: phone ? Math.round(size * 0.75) : size, lineHeight: 1.4 }}>{shown}</div>
+                <div className="truncate whitespace-nowrap" style={{ fontFamily: faceOf(f.main), fontWeight: f.main.weight, fontStyle: f.main.italic ? "italic" : undefined, fontSize: phone ? Math.round(size * 0.75) : size, lineHeight: 1.4, opacity: fontSt(f.main.id) === "ok" ? 1 : 0.45 }}>{shown}</div>
+                {loadNote(f.main)}
               </button>
               <div className="flex flex-none flex-col items-end gap-2">
                 <button type="button" onClick={() => void fav(f)} aria-label="ฟอนต์โปรด" aria-pressed={isFav} className={`flex h-[34px] w-[34px] items-center justify-center rounded-lg hover:bg-slate-50 ${isFav ? "text-[#C98A00]" : "text-[#B4B3AD]"}`}><Star on={isFav} /></button>
@@ -195,7 +212,8 @@ ${names}
                 {f.weights.map((w) => (
                   <div key={w.id} className="flex items-center gap-3.5 border-b border-[#F3F2EF] py-1.5 last:border-0">
                     <span className={`flex-none text-xs text-[#6B6B66] ${phone ? "w-20" : "w-[118px]"}`}>{styleLabel(w.weight, w.italic)}<span className="text-[#A8A7A1]"> · {w.weight}</span></span>
-                    <span className="min-w-0 flex-1 truncate whitespace-nowrap" style={{ fontFamily: faceOf(w), fontWeight: w.weight, fontStyle: w.italic ? "italic" : undefined, fontSize: Math.max(18, Math.round(size * (phone ? 0.5 : 0.6))), lineHeight: 1.35 }}>{shown}</span>
+                    <span className="min-w-0 flex-1 truncate whitespace-nowrap" style={{ fontFamily: faceOf(w), fontWeight: w.weight, fontStyle: w.italic ? "italic" : undefined, fontSize: Math.max(18, Math.round(size * (phone ? 0.5 : 0.6))), lineHeight: 1.35, opacity: fontSt(w.id) === "ok" ? 1 : 0.45 }}>{shown}</span>
+                    {fontSt(w.id) === "error" && <span className="flex-none text-[11px] text-rose-700">โหลดไม่ได้</span>}
                   </div>
                 ))}
               </div>
@@ -283,7 +301,8 @@ ${names}
           {wide && cur && (
             <aside className="flex w-[300px] flex-none flex-col overflow-y-auto overscroll-contain rounded-[14px] border bg-white" style={{ borderColor: LINE }}>
               <div className="border-b border-[#ECEBE7] p-[18px]">
-                <div style={{ fontFamily: faceOf(cur.main), fontSize: 60, lineHeight: 1.1 }}>กข Aa</div>
+                <div style={{ fontFamily: faceOf(cur.main), fontSize: 60, lineHeight: 1.1, opacity: fontSt(cur.main.id) === "ok" ? 1 : 0.45 }}>กข Aa</div>
+                {loadNote(cur.main)}
                 <div className="mt-2 text-lg font-semibold">{cur.name}</div>
                 <div className="text-[13px]" style={{ color: MUTED }}>{wl(cur.weights.length)} · {cur.lang === "th" ? "ไทย + อังกฤษ" : cur.lang === "en" ? "อังกฤษ" : "ยังไม่ทราบภาษา"}</div>
               </div>

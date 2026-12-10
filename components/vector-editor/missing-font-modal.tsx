@@ -14,7 +14,8 @@ import { UploadProgress, type UploadProgressState } from "@/components/upload-pr
 import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
 import { apiFetch } from "@/lib/api";
-import { fontStack, uploadFontFaces } from "@/lib/gift-card-design";
+import { fontStack } from "@/lib/gift-card-design";
+import { useLoadBrandFonts } from "@/lib/brand-font-loader";
 import { FONT_USES, type BrandFont, type FontUse } from "@/lib/creative-studio-type";
 import { GOOGLE_THAI_FONTS } from "@/lib/brand-fonts-catalog";
 import type { VFontUse } from "@/lib/vector-editor/import-svg";
@@ -54,7 +55,8 @@ export function MissingFontModal({ open, onClose, phone, missing, fontMap, libra
     ...live.map((f) => ({ value: `upload:${f.id}`, label: f.name, family: fontStack(`upload:${f.id}`), group: "คลังฟอนต์บริษัท", note: [...FONT_USES.filter((u) => f.uses.includes(u.key)).map((u) => u.th), f.thai_no_gpos ? "ไทยเก่า" : ""].filter(Boolean).join(" · ") || undefined })),
     ...GOOGLE_THAI_FONTS.map((g) => ({ value: g.family, label: `${g.family} · ${g.th}`, family: `'${g.family}', sans-serif`, group: "Google Fonts ไทย (ฟรี)" })),
   ], [live]);
-  const faces = useMemo(() => uploadFontFaces(live.map((f) => `upload:${f.id}`)), [live]);
+  // ตัวอย่างฟอนต์ในรายการ: ดึงไฟล์พร้อมบัตรผ่าน (url ตรง ๆ ได้ 401)
+  useLoadBrandFonts(live.map((f) => ({ id: f.id, weight: f.weight, italic: f.italic })));
 
   const set = (name: string, c: VectorFontChoice | null) => setDraft((d) => ({ ...d, [name]: c }));
   const dirty = missing.some((m) => JSON.stringify(draft[m.name] ?? null) !== JSON.stringify(fontMap[m.name] ?? null));
@@ -96,7 +98,6 @@ export function MissingFontModal({ open, onClose, phone, missing, fontMap, libra
 
   const body = (
     <div className="space-y-3">
-      <style>{faces}</style>
       <p className="rounded-md bg-slate-50 px-3 py-2 text-[12px] text-slate-600">
         ภาพที่เห็นตอนนี้ถูกต้องแล้ว (ตัวอักษรในไฟล์มาเป็นเส้น) — เลือกฟอนต์แทนไว้สำหรับตอนแก้ข้อความ · ระบบจำไว้กับไฟล์นี้ เปิดครั้งหน้าไม่ถามซ้ำ
       </p>

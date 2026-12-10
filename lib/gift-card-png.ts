@@ -6,14 +6,16 @@
  *     Google Fonts (fonts.gstatic.com เปิดให้ดึงข้ามโดเมน) · ฟอนต์แบรนด์ = /api/order-gift-cards/fonts/<id> (โดเมนเดียวกัน)
  *   ฟอนต์โหลดไม่ได้ = ใช้ฟอนต์สำรอง (ไม่ให้ทั้งใบพัง)
  */
+import { apiFetch } from "@/lib/api";
 import { htmlToPngBlob } from "@/lib/html-to-png";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { cardHtml, docFonts, findCardFont, googleFontsHref, isUploadFont, uploadFontFamily, type CardDoc } from "@/lib/gift-card-design";
 
 const cache = new Map<string, Promise<string>>();
 
-async function toDataUrl(url: string, init?: RequestInit): Promise<string> {
-  const res = await fetch(url, init);
+async function toDataUrl(url: string, init?: RequestInit, viaApi = false): Promise<string> {
+  // ไฟล์ฟอนต์บริษัทอยู่หลังด่านสิทธิ์ (อ่านแค่หัว Authorization) → ต้องใช้ apiFetch · fetch เปล่าได้ 401
+  const res = viaApi ? await apiFetch(url) : await fetch(url, init);
   if (!res.ok) throw new Error(String(res.status));
   const blob = await res.blob();
   return await new Promise<string>((ok, fail) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result)); fr.onerror = () => fail(fr.error); fr.readAsDataURL(blob); });
@@ -29,7 +31,7 @@ async function embeddedFontCss(doc: CardDoc): Promise<string> {
       if (isUploadFont(f)) {
         const id = f.slice(7);
         const key = `up:${id}`;
-        if (!cache.has(key)) cache.set(key, toDataUrl(`/api/order-gift-cards/fonts/${id}`, { credentials: "same-origin" }));
+        if (!cache.has(key)) cache.set(key, toDataUrl(`/api/order-gift-cards/fonts/${id}`, undefined, true));
         parts.push(`@font-face{font-family:'${uploadFontFamily(id)}';src:url('${await cache.get(key)!}')}`);
       } else if (findCardFont(f)) {
         const href = `${googleFontsHref([f])}&text=${encodeURIComponent(text || "Aa")}`;

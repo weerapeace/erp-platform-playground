@@ -6,17 +6,18 @@
  *   ตัวออกแบบเต็ม (ย่อ/หมุน/รูป/สติ๊กเกอร์) = CardDesigner ใน index.tsx — โหลดแยกเฉพาะตอนกด "ออกแบบเต็ม"
  * วาดด้วยสูตรเดียวกับหน้าพิมพ์ (elBox / textCss)
  */
+import { loadBrandFont } from "@/lib/brand-font-loader";
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as RPointerEvent } from "react";
 import { Icon } from "@/components/icon";
 import { r2ImageUrl } from "@/lib/r2-image";
 import type { TextFontOption } from "@/lib/text-style";
 import {
-  CARD_FONTS, CARD_MAX_ELS, FONT_SIZE_MAX, FONT_SIZE_MIN, elBox, elSrc, fontStack, googleFontsHref, newTextEl, resolveSrc, textCss, uploadFontFaces,
+  CARD_FONTS, CARD_MAX_ELS, FONT_SIZE_MAX, FONT_SIZE_MIN, elBox, elSrc, fontStack, googleFontsHref, newTextEl, resolveSrc, textCss,
   faceDoc, isFolded, withFace, sampleView,
   type CardDoc, type CardEl, type CardFace, type CardRole, type CardTextStyle,
 } from "@/lib/gift-card-design";
 
-export type UploadedFont = { id: string; name: string };
+export type UploadedFont = { id: string; name: string; weight?: number | null; italic?: boolean | null };
 const r2Url = (k: string) => r2ImageUrl(k);
 const ROLE_LABEL: Record<CardRole, string> = { message: "ข้อความจากลูกค้า", to: "ถึง", from: "จาก" };
 
@@ -60,9 +61,8 @@ export function useCardFonts(uploaded: UploadedFont[] = []) {
       l.id = "gcd-fonts"; l.rel = "stylesheet"; l.href = googleFontsHref(CARD_FONTS.map((f) => f.family));
       document.head.appendChild(l);
     }
-    let st = document.getElementById("gcd-upfonts") as HTMLStyleElement | null;
-    if (!st) { st = document.createElement("style"); st.id = "gcd-upfonts"; document.head.appendChild(st); }
-    st.textContent = uploadFontFaces(uploaded.map((f) => `upload:${f.id}`));
+    // ฟอนต์บริษัท: ดึงไฟล์พร้อมบัตรผ่านแล้วลงทะเบียน (@font-face url ตรง ๆ ได้ 401 → ฟอนต์สำรองทุกตัว)
+    for (const f of uploaded) void loadBrandFont(f.id, { weight: f.weight, italic: f.italic });
   }, [uploaded]);
 }
 
