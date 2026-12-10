@@ -10,9 +10,11 @@ import { Icon } from "@/components/icon";
 import { Popover } from "@/components/popover";
 import { TOOL_GROUPS, soonLabel, toolsInGroup, type EditorTool, type EditorToolId } from "@/lib/vector-editor/registry";
 
-type Props = { tool: string; onTool: (id: EditorToolId) => void; onHelp: () => void };
+type Props = { tool: string; onTool: (id: EditorToolId) => void; onHelp: () => void;
+  /** เครื่องมือที่ล็อกค้างไว้ (Shift+คลิก / ดับเบิลคลิกปุ่ม) — วาดเสร็จไม่เด้งกลับเครื่องมือเลือก */
+  locked?: string | null; onLock?: (id: EditorToolId) => void };
 
-export function ToolRail({ tool, onTool, onHelp }: Props) {
+export function ToolRail({ tool, onTool, onHelp, locked, onLock }: Props) {
   return (
     <nav className="flex w-[52px] shrink-0 flex-col items-center gap-0.5 overflow-y-auto overscroll-contain border-r border-[#E6E5E1] bg-white py-2 [scrollbar-width:none]" aria-label="เครื่องมือ">
       {TOOL_GROUPS.map((g) => {
@@ -22,7 +24,7 @@ export function ToolRail({ tool, onTool, onHelp }: Props) {
         const shown = activeInGroup ?? tools.find((t) => t.enabled) ?? tools[0];
         return (
           <div key={g.id} className="contents">
-            <ToolButton tools={tools} shown={shown} active={!!activeInGroup} onTool={onTool} groupLabel={g.label} />
+            <ToolButton tools={tools} shown={shown} active={!!activeInGroup} onTool={onTool} groupLabel={g.label} locked={!!activeInGroup && locked === shown.id} onLock={onLock} />
             {g.divider && <span className="my-1 h-px w-7 shrink-0 bg-[#EEEDE9]" />}
           </div>
         );
@@ -43,17 +45,19 @@ function tip(t: EditorTool) {
   return t.enabled ? `${t.label}${t.key ? ` (${t.key})` : ""}${t.hint ? ` — ${t.hint}` : ""}` : `${t.label} — ${soonLabel(t.session)}`;
 }
 
-function ToolButton({ tools, shown, active, onTool, groupLabel }: { tools: EditorTool[]; shown: EditorTool; active: boolean; onTool: (id: EditorToolId) => void; groupLabel: string }) {
+function ToolButton({ tools, shown, active, onTool, groupLabel, locked, onLock }: { tools: EditorTool[]; shown: EditorTool; active: boolean; onTool: (id: EditorToolId) => void; groupLabel: string; locked?: boolean; onLock?: (id: EditorToolId) => void }) {
   const many = tools.length > 1;
   return (
     <Popover align="left" panelClassName="w-72 py-1" trigger={(toggle) => (
       <div className="relative shrink-0">
         <button type="button" aria-pressed={active} aria-label={shown.label} title={many ? `${tip(shown)} · กดค้าง/สามเหลี่ยม = ดูเครื่องมือในกลุ่ม${groupLabel}` : tip(shown)}
-          onClick={() => (shown.enabled ? pick(shown, onTool) : toggle())}
+          onClick={(e) => { if (!shown.enabled) { toggle(); return; } pick(shown, onTool); if (e.shiftKey && !shown.href) onLock?.(shown.id); }}
+          onDoubleClick={() => { if (shown.enabled && !shown.href) onLock?.(shown.id); }}
           onContextMenu={(e) => { if (many) { e.preventDefault(); toggle(); } }}
           className={`flex h-9 w-9 items-center justify-center rounded-md text-[18px] ${active ? "bg-[#1C1C1B] text-white" : shown.enabled ? "text-[#4A4A46] hover:bg-[#F6F6F4]" : "text-[#CFCEC8] hover:bg-[#F6F6F4]"}`}>
           <Icon name={shown.icon} />
         </button>
+        {locked && <span className="pointer-events-none absolute left-0.5 top-0.5 text-[9px] text-white" title="ล็อกเครื่องมือค้างไว้"><Icon name="lock" /></span>}
         {many && (
           <button type="button" onClick={toggle} aria-label={`เครื่องมือในกลุ่ม${groupLabel}`} title={`เครื่องมือในกลุ่ม${groupLabel}`}
             className="absolute bottom-0 right-0 flex h-3.5 w-3.5 items-end justify-end p-[2px]">

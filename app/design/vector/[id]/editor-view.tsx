@@ -147,6 +147,9 @@ export function VectorEditorView({ id }: { id: string }) {
   const [layout, setLayout] = useUserPref<DockLayout>("vector_editor_layout", DEFAULT_DOCK, (r) => parseDockLayout(r));
   const [bg, setBg] = useUserPref<Bg>("vector_editor_bg", "light", parseBg);
   const [wheelMode, setWheelMode] = useUserPref<WheelMode>("vector_editor_wheel", "zoom", parseWheel);
+  // วาดเสร็จแล้วกลับไปเครื่องมือเลือก (V) แบบ Illustrator · ตั้ง "คงเครื่องมือไว้หลังวาด" ได้ · Shift+คลิก/ดับเบิลคลิกปุ่มเครื่องมือ = ล็อกเฉพาะครั้งนี้
+  const [keepTool, setKeepTool] = useUserPref<boolean>("vector_editor_keep_tool", false, (r) => r === true);
+  const [toolLock, setToolLock] = useState<string | null>(null);
   // มือถือ
   const [mTab, setMTab] = useState<"layers" | "info" | "versions">("layers");
   const [sheetTall, setSheetTall] = useState(false);
@@ -293,7 +296,7 @@ export function VectorEditorView({ id }: { id: string }) {
   const fontOpts = useFontOptions(fontsApi.fonts);
   const [findOpen, setFindOpen] = useState(false);
   // เปลี่ยนเครื่องมือระหว่างพิมพ์ = จบการพิมพ์ · ซูม/เลื่อนระหว่างพิมพ์ = กล่องพิมพ์ตามไป
-  useEffect(() => { if (textEditRef.current) finishText(); }, [tool]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (textEditRef.current) finishText(); if (toolLock && tool !== toolLock) setToolLock(null); }, [tool]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!textEdit) return;
     const id = window.setInterval(() => {
@@ -502,6 +505,8 @@ export function VectorEditorView({ id }: { id: string }) {
   const editRef = useRef(edit);
   editRef.current = edit;
   /** ปุ่มบนแถบเครื่องมือ: เครื่องมือผ้าใบ = สลับ · คำสั่ง (กลุ่ม/โคลน/จัดชิด/หมุน/ย่อ) = ทำทันทีหรือไปที่ช่องในแผงคุณสมบัติ */
+  /** เรียกหลังวาด/พิมพ์เสร็จ — กลับไปเครื่องมือเลือก ถ้าไม่ได้ตั้งให้คงไว้ */
+  const afterDraw = () => { if (!keepTool && toolLock !== tool) setTool("select"); };
   const onToolPick = (t: string) => {
     if (isCanvasTool(t)) { setTool(t); return; }
     if (!canEdit) { toast.info("ต้องมีสิทธิ์แก้ไฟล์"); return; }
@@ -723,11 +728,11 @@ export function VectorEditorView({ id }: { id: string }) {
     <div className="relative min-h-0 flex-1 overflow-hidden overscroll-none" style={BG_STYLE[bg]}
       onPointerDownCapture={(e) => {
         // กำลังพิมพ์ข้อความ + คลิกนอกกล่อง = จบการพิมพ์ (คลิกนั้นไม่ทำอย่างอื่น)
-        if (textEditRef.current && !(e.target as HTMLElement).closest("textarea")) { e.stopPropagation(); e.preventDefault(); finishText(); }
+        if (textEditRef.current && !(e.target as HTMLElement).closest("textarea")) { e.stopPropagation(); e.preventDefault(); finishText(); afterDraw(); }
       }}>
       {textEdit && scene && textView && (
         <CanvasTextEditor edit={textEdit} view={textView} mmPerUnit={scene.mmPerUnit} famCss={fontOpts.famCss}
-          onText={(text) => setTextEdit((t) => (t ? { ...t, spec: { ...t.spec, text } } : t))} onDone={finishText} />
+          onText={(text) => setTextEdit((t) => (t ? { ...t, spec: { ...t.spec, text } } : t))} onDone={() => { finishText(); afterDraw(); }} />
       )}
       {scene ? (
         <VectorCanvas ref={canvasApi} scene={scene} rev={rev} selection={selection} hover={hover} tool={tool} isolate={isolate} wheelMode={wheelMode}
@@ -735,7 +740,7 @@ export function VectorEditorView({ id }: { id: string }) {
           onSelect={(vids, mode) => setSelection((s) => mode === "set" ? vids : mode === "add" ? [...new Set([...s, ...vids])] : vids.reduce((acc, v) => (acc.includes(v) ? acc.filter((x) => x !== v) : [...acc, v]), s))}
           onHover={setHover}
           onMoveCommit={canEdit ? (vids, dx, dy) => translate(vids, dx, dy) : undefined}
-          onDraw={canEdit ? (shape, a, b) => edit.drawShape(shape, a, b) : undefined}
+          onDraw={canEdit ? (shape, a, b) => { edit.drawShape(shape, a, b); afterDraw(); } : undefined}
           onEyedrop={canEdit ? (i, o) => style.eyedrop(i, o) : undefined}
           pathEdit={pathEdit} nodeSel={nodeSel} onNodeSel={onNodeSel}
           onPathDrag={(vid, subs, what) => paths.commitDrag(vid, subs, what)}
@@ -750,7 +755,7 @@ export function VectorEditorView({ id }: { id: string }) {
             setSelection([n.vid]);
             ctxMenu.open(at, [{ key: "trace", label: "แปลงเป็นเส้น…", icon: "wand", onSelect: () => { void trace.openFor(n.vid, { x: at.clientX, y: at.clientY }); } }], { title: n.name });
           } : undefined}
-          onPen={(nodes, closed, cont) => { paths.penCommit(nodes, closed, cont); }}
+          onPen={(nodes, closed, cont) => { paths.penCommit(nodes, closed, cont); afterDraw(); }}
           onTextAt={canEdit && !file?.deleted_at ? onTextAt : undefined}
           onTransformCommit={canEdit && !file?.deleted_at ? (vids, m, kind) => edit.transformBy(vids, m, kind) : undefined}
           onLockedHit={onLockedHit}
@@ -799,6 +804,9 @@ export function VectorEditorView({ id }: { id: string }) {
                 <div className={`px-3 py-1 ${H3}`}>ลูกกลิ้งเมาส์</div>
                 <MenuRow checked={wheelMode === "zoom"} onClick={() => setWheelMode("zoom")}>ซูม (แบบ Illustrator)</MenuRow>
                 <MenuRow checked={wheelMode === "pan"} onClick={() => setWheelMode("pan")}>เลื่อนภาพ (Ctrl+ลูกกลิ้ง = ซูม)</MenuRow>
+                <div className="my-1 border-t border-[#EEEDE9]" />
+                <div className={`px-3 py-1 ${H3}`}>หลังวาดเสร็จ</div>
+                <MenuRow checked={keepTool} onClick={() => setKeepTool(!keepTool)}>คงเครื่องมือไว้หลังวาด</MenuRow>
               </div>
             )}
           </Popover>
@@ -1059,7 +1067,7 @@ export function VectorEditorView({ id }: { id: string }) {
 
       <div className="flex min-h-0 flex-1">
         {/* แถบเครื่องมือ (ทะเบียนกลาง lib/vector-editor/registry) */}
-        <ToolRail tool={tool} onHelp={() => setHelpOpen(true)} onTool={onToolPick} />
+        <ToolRail tool={tool} onHelp={() => setHelpOpen(true)} onTool={onToolPick} locked={toolLock} onLock={(id) => { setToolLock((l) => (l === id ? null : id)); toast.info(toolLock === id ? "ปลดล็อกเครื่องมือ" : "ล็อกเครื่องมือค้างไว้ — วาดเสร็จไม่กลับไปเครื่องมือเลือก (ดับเบิลคลิกอีกครั้ง = ปลด)"); }} />
 
         {canvasEl}
 
