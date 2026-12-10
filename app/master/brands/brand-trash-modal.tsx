@@ -11,7 +11,7 @@ import { useT } from "@/components/i18n";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
 import { apiFetch } from "@/lib/api";
 import { r2ImageUrl } from "@/lib/r2-image";
-import { brandInitials } from "./brand-drawer";
+import { brandInitials } from "./brand-utils";
 
 type TrashBrand = { id: string; name: string; name_en: string | null; color: string | null; logo_url: string | null; updated_at: string | null };
 

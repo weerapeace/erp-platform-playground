@@ -11,6 +11,7 @@
  */
 import { useState, useEffect, useCallback, useMemo } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useToast } from "@/components/toast";
 import { usePermission, AccessDenied } from "@/components/auth";
 import { apiFetch } from "@/lib/api";
@@ -22,8 +23,11 @@ import { useGalleryColumns, GALLERY_LABEL } from "@/components/gallery-columns";
 import { useDragReorder, moveItem } from "@/components/sortable-list";
 import { r2ImageUrl } from "@/lib/r2-image";
 import type { Brand } from "@/app/api/brands/route";
-import { BrandDrawer, isCustomerBrand, brandInitials } from "./brand-drawer";
-import { BrandTrashModal } from "./brand-trash-modal";
+import { isCustomerBrand, brandInitials } from "./brand-utils";
+
+// ลิ้นชัก/ถังขยะ โหลดตอนเปิดครั้งแรก — หน้าการ์ดเบา (ลิ้นชักดึงประวัติ/ตัวเลือกลูกค้า/ป๊อปหลายระบบ)
+const BrandDrawer = dynamic(() => import("./brand-drawer").then((m) => m.BrandDrawer), { ssr: false });
+const BrandTrashModal = dynamic(() => import("./brand-trash-modal").then((m) => m.BrandTrashModal), { ssr: false });
 
 type Filter = "all" | "own" | "customer";
 
@@ -40,6 +44,10 @@ export default function BrandsPage() {
   const [openId, setOpenId] = useState<string | null>(null);
   const [trashOpen, setTrashOpen] = useState(false);
   const [newBrand, setNewBrand] = useState<string | null>(null);   // null = ช่องเพิ่มปิดอยู่
+  const [drawerUsed, setDrawerUsed] = useState(false);
+  const [trashUsed, setTrashUsed] = useState(false);
+  useEffect(() => { if (openId) setDrawerUsed(true); }, [openId]);
+  useEffect(() => { if (trashOpen) setTrashUsed(true); }, [trashOpen]);
 
   const loadBrands = useCallback(async () => {
     try {
@@ -176,9 +184,10 @@ export default function BrandsPage() {
         })}
       </CardGrid>
 
-      <BrandDrawer brand={openBrand} navIds={shown.map((b) => b.id)} onClose={() => setOpenId(null)} onNavigate={setOpenId}
-        onPatched={patchLocal} onDeleted={removeLocal} onRestored={() => void loadBrands()} />
-      <BrandTrashModal open={trashOpen} onClose={() => setTrashOpen(false)} onRestored={() => void loadBrands()} />
+      {/* ยังไม่เคยเปิด = ไม่โหลดโค้ดลิ้นชัก · เปิดแล้วค้างไว้ (ปิดมีภาพเลื่อนออกตามปกติ) */}
+      {(openBrand || drawerUsed) && <BrandDrawer brand={openBrand} navIds={shown.map((b) => b.id)} onClose={() => setOpenId(null)} onNavigate={setOpenId}
+        onPatched={patchLocal} onDeleted={removeLocal} onRestored={() => void loadBrands()} />}
+      {(trashOpen || trashUsed) && <BrandTrashModal open={trashOpen} onClose={() => setTrashOpen(false)} onRestored={() => void loadBrands()} />}
     </div>
   );
 }

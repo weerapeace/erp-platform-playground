@@ -32,17 +32,13 @@ import { HUB_CONN_LABEL, parentSkusOfBrandHref, type HubDetail } from "@/lib/bra
 import { channelHref } from "@/components/brand-hub/sections";
 import type { Brand } from "@/app/api/brands/route";
 import { ShopBrandNamesModal } from "./shop-names-modal";
+import { isCustomerBrand } from "./brand-utils";
 
 // ป๊อปของระบบอื่น — โหลดตอนกดเท่านั้น (หน้านี้ไม่หนักขึ้น)
 const BrandProfileModal = dynamic(() => import("@/app/tasks/content/brand-profile-modal").then((m) => m.BrandProfileModal), { ssr: false });
 const HashtagLibraryModal = dynamic(() => import("@/app/tasks/content/content-settings-modals").then((m) => m.HashtagLibraryModal), { ssr: false });
 const CaptionTemplateSettings = dynamic(() => import("@/app/tasks/content/content-settings-modals").then((m) => m.CaptionTemplateSettings), { ssr: false });
 const BrandThemeBuilder = dynamic(() => import("@/components/brand-theme-builder").then((m) => m.BrandThemeBuilder), { ssr: false });
-
-/** งานลูกค้า หรือ OEM = ไม่ใช่แบรนด์เรา (ไม่มีแท็บร้าน/คอนเทนต์) */
-export const isCustomerBrand = (b: Pick<Brand, "is_customer_job" | "pricing_mode">) => !!b.is_customer_job || b.pricing_mode === "oem";
-export const brandInitials = (name: string) =>
-  name.replace(/[^A-Za-z0-9ก-๙ ]/g, "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "–";
 
 type TabKey = "overview" | "customers" | "shops" | "content" | "history";
 type Popup = null | "shop_names" | "profile" | "hashtags" | "captions" | "theme";
