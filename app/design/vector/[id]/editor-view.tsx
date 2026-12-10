@@ -27,7 +27,9 @@ import { useUserPref } from "@/lib/use-user-pref";
 import { usePageWantsFullFrame } from "@/lib/app-shell-bar";
 import { formatDateTime } from "@/lib/date";
 import { fmtBytes, VECTOR_KIND_LABEL, vectorKindOf, type VectorFileDetail, type VectorFontMap, type VectorVersionRow } from "@/lib/vector-editor/shared";
-import { deleteVectorFile, getVectorFile, restoreVectorFile, saveVectorImportMeta, updateVectorFile, uploadVectorBlob, vectorThumbUrl } from "@/lib/vector-editor/client";
+import { VECTOR_JOB_STATUSES, VECTOR_JOB_STATUS_INFO, readVectorJobStatus, type VectorJobStatus } from "@/lib/vector-editor/job-status";
+import { ToneChip } from "@/components/tone-chip";
+import { deleteVectorFile, getVectorFile, restoreVectorFile, saveVectorImportMeta, setVectorJobStatus, updateVectorFile, uploadVectorBlob, vectorThumbUrl } from "@/lib/vector-editor/client";
 import { HistoryPanel } from "@/components/vector-editor/history-panel";
 import { usePathActions } from "@/components/vector-editor/use-path-actions";
 import { clearDraft, draftKey, loadDraft, saveDraft, type VectorDraft } from "@/lib/vector-editor/draft-store";
@@ -354,6 +356,17 @@ export function VectorEditorView({ id }: { id: string }) {
   }, [rev, dirty, scene, dKey, urls, history]);
 
   /** บันทึกเป็นเวอร์ชันใหม่ใน Drive (ต้นฉบับไม่ถูกแตะ) · svgText ไม่ส่ง = ฉากปัจจุบัน (ส่ง = กู้คืนจากสำเนา) */
+  /** สถานะงานของไฟล์นี้ (ของกลาง lib/vector-editor/job-status · audit ที่ API) — ย้อนได้ในแจ้งผล */
+  const setJob = useCallback(async (next: VectorJobStatus | null) => {
+    if (!file) return;
+    const prev = readVectorJobStatus(file);
+    if (prev === next) return;
+    const apply = async (v: VectorJobStatus | null) => { await setVectorJobStatus(file.id, v); setFile((f) => (f && f.id === file.id ? { ...f, job_status: v } : f)); };
+    try {
+      await apply(next);
+      toast.undo(next ? `ตั้งสถานะงานเป็น "${VECTOR_JOB_STATUS_INFO[next].label}" แล้ว` : "ล้างสถานะงานแล้ว", () => apply(prev).catch((e: Error) => toast.error(e.message)));
+    } catch (e) { toast.error((e as Error).message); }
+  }, [file, toast]);
   const mySaves = useRef(new Set<string>());
   const saveVersion = useCallback(async (note?: string, svgText?: string) => {
     if (!file || !scene || !doc || saving) return;
@@ -906,6 +919,22 @@ export function VectorEditorView({ id }: { id: string }) {
           <RoundBtn label={history.canRedo ? `ทำซ้ำ: ${history.redoLabel} (Ctrl+Shift+Z)` : "ทำซ้ำ (Ctrl+Shift+Z)"} disabled={!history.canRedo} onClick={redo}><Icon name="arrow-forward-up" /></RoundBtn>
         </div>
         <span className="flex-1" />
+        {!file.deleted_at && (() => {
+          const js = readVectorJobStatus(file);
+          const chip = js ? <ToneChip tone={VECTOR_JOB_STATUS_INFO[js].tone} dot>{VECTOR_JOB_STATUS_INFO[js].label}</ToneChip> : <ToneChip tone="neutral">ยังไม่ตั้งสถานะ</ToneChip>;
+          return canEdit ? (
+            <Popover align="right" panelClassName="w-52 py-1" trigger={(toggle) => (
+              <button type="button" onClick={toggle} className="inline-flex items-center rounded-full hover:opacity-80" title="สถานะงานของไฟล์นี้ (กล่องใบสั่งขายเห็นด้วย)">{chip}</button>
+            )}>
+              {(close) => (
+                <div className="text-[13px]">
+                  {VECTOR_JOB_STATUSES.map((st) => <MenuRow key={st} checked={js === st} onClick={() => { close(); void setJob(st); }}>{VECTOR_JOB_STATUS_INFO[st].label}</MenuRow>)}
+                  {js && <MenuRow onClick={() => { close(); void setJob(null); }}>ล้างสถานะ</MenuRow>}
+                </div>
+              )}
+            </Popover>
+          ) : chip;
+        })()}
         {canEdit && !file.deleted_at && (
           <span className="relative inline-flex">
             <SaveButton onSave={() => saveVersion()} saving={saving} disabled={!dirty} label="บันทึก" size="sm" variant={dirty ? "primary" : "subtle"} title={dirty ? "บันทึกเป็นเวอร์ชันใหม่ใน Drive (Ctrl+S) — ต้นฉบับไม่ถูกแตะ" : "ยังไม่มีอะไรให้บันทึก"} />
