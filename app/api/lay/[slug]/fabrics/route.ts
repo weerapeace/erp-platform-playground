@@ -1,0 +1,36 @@
+/**
+ * ✂️ โหมดลูกค้า — ผ้าของลูกค้า (เห็น/แก้ได้แค่ของลิงก์ตัวเอง)
+ * GET  ?trash=1 → { data: rows[] }      POST → เพิ่มผ้า (ตรวจค่าเหมือนฝั่งพนักงาน FABRICS.clean)
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { supabaseAdmin } from "@/lib/supabase-admin";
+import { writeAudit } from "@/lib/audit";
+import { friendlyDbError } from "@/app/api/master-v2/[entity]/route";
+import { customerActor } from "@/lib/fabric-lay-customer-server";
+import { FABRICS, auditSummary, knownDbError } from "@/app/api/fabric-lay/_shared";
+import { layBad, needLogin, requireLink, type LayCtx } from "../_ctx";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
+export async function GET(request: NextRequest, ctx: LayCtx): Promise<NextResponse> {
+  const link = await requireLink(request, (await ctx.params).slug); if (!link) return needLogin();
+  const trash = new URL(request.url).searchParams.get("trash") === "1";
+  const { data, error } = await supabaseAdmin().from(FABRICS.table).select(FABRICS.listCols).eq("customer_link_id", link.id).eq("is_active", !trash).order("updated_at", { ascending: false }).limit(500);
+  if (error) return layBad("โหลดผ้าไม่สำเร็จ กรุณาลองใหม่", 500);
+  return NextResponse.json({ data: data ?? [], error: null });
+}
+
+export async function POST(request: NextRequest, ctx: LayCtx): Promise<NextResponse> {
+  const link = await requireLink(request, (await ctx.params).slug); if (!link) return needLogin();
+  let body: Record<string, unknown>;
+  try { body = await request.json(); } catch { return layBad("ข้อมูลที่ส่งมาไม่ถูกต้อง"); }
+  const v = FABRICS.clean(body, false, null);
+  if (!v.ok) return layBad(v.error);
+  for (const k of ["photo_key", "image_key"]) { const key = v.patch[k]; if (typeof key === "string" && !key.startsWith(`fabric-lay/customer/${link.id}/`)) return layBad("รูปไม่ถูกต้อง"); }
+  const admin = supabaseAdmin();
+  const { data, error } = await admin.from(FABRICS.table).insert({ ...v.patch, customer_link_id: link.id, is_active: true }).select("*").single();
+  if (error) return layBad(knownDbError(error.message) ?? friendlyDbError(error.message));
+  await writeAudit(admin, { action: "create", entityType: FABRICS.entity, entityId: data.id, ...customerActor(link), metadata: { code: data.code, name: data.name, customer_link: link.id, ...auditSummary(FABRICS, data) } });
+  return NextResponse.json({ data, error: null });
+}

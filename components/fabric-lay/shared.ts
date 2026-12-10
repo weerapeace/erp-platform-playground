@@ -47,12 +47,12 @@ export async function api<T>(url: string, init?: RequestInit & { json?: unknown 
 }
 
 /** อัปรูปขึ้นที่เก็บรูป (R2 · กฎหมวด board_images) — คืน key */
-export async function uploadImage(blob: Blob, name: string): Promise<string> {
+export async function uploadImage(blob: Blob, name: string, url = "/api/admin/upload"): Promise<string> {
   const fd = new FormData();
   fd.append("file", new File([blob], name, { type: blob.type || "image/jpeg" }));
   fd.append("folder", "fabric-lay");
   fd.append("no_library", "1");
-  const res = await apiFetch("/api/admin/upload", { method: "POST", body: fd });
+  const res = await apiFetch(url, { method: "POST", body: fd });
   let j: { r2_key?: string; error?: string } = {};
   try { j = await res.json(); } catch { /* ตอบไม่ใช่ JSON */ }
   if (!res.ok || j.error || !j.r2_key) throw new Error(j.error || (res.status === 413 ? "รูปใหญ่เกินไป" : "อัปโหลดรูปไม่สำเร็จ"));
