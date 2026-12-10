@@ -8,6 +8,7 @@
  * ใช้ที่: app/design/vector/[id]/editor-view.tsx
  */
 import { useCallback } from "react";
+import { eyedropSource } from "@/lib/vector-editor/eyedrop";
 import type { CommandHistory } from "@/lib/vector-editor/command-history";
 import { inv, isIdent, matScale, matToString } from "@/lib/vector-editor/geometry";
 import type { SceneNode, VectorScene } from "@/lib/vector-editor/scene";
@@ -156,19 +157,35 @@ export function useStyleActions({ scene, history, refresh, selection, setSelecti
    *   มีชิ้นที่เลือก: ใส่ สีพื้น+สีเส้น+ความหนา+เส้นประ+ความทึบ+ปลายเส้น ให้ชิ้นที่เลือก · ข้อความ→ข้อความ = ฟอนต์/ขนาด/น้ำหนัก/ระยะตัวอักษรด้วย
    *   shift = ดูดสีเดียว (สีพื้นของต้นแบบ ถ้าไม่มีใช้สีเส้น) ใส่เป็นสีพื้น
    *   ไม่ได้เลือกอะไร: เก็บเป็นสีสำหรับชิ้นที่จะวาดต่อ (โชว์ในช่องสีของแผง)
+   *   pixel = สีพิกเซลจริง (คลิกรูปถ่าย หรือ Shift) — ใช้เป็นสีพื้นอย่างเดียว (แบบ Illustrator ดูดจากรูป) · lib/vector-editor/eyedrop
    */
-  const eyedrop = useCallback((itemIndex: number, opts: { shift?: boolean } = {}) => {
+  const eyedrop = useCallback((itemIndex: number, opts: { shift?: boolean; pixel?: string | null } = {}) => {
     if (!scene) return;
-    const it = scene.items[itemIndex];
-    const el = scene.node(it?.vid)?.el;
-    if (!it || !el) return;
-    const look = readLook(scene, el);
+    const it = itemIndex >= 0 ? scene.items[itemIndex] : undefined;
+    const el = it ? scene.node(it.vid)?.el : undefined;
+    const src = it && el ? eyedropSource(it.kind, scene.resolvedStyle(el), (id) => scene.gradientFirstStop(id)) : null;
+    // รูปถ่าย / Shift: สีพิกเซล → เป็นสีพื้น (เส้นคงเดิม)
+    if (opts.pixel !== undefined || src?.mode === "pixel") {
+      const px = opts.pixel ?? null;
+      if (!px) { toast.info("ตรงนี้ไม่มีสีให้ดูด (พื้นใส)"); return; }
+      const targets = editable(selection).filter((v) => v !== it?.vid);
+      if (!targets.length) {
+        if (!setDrawLook) { toast.info(`สี ${px}`); return; }
+        setDrawLook({ ...drawLook, fill: px });
+        toast.info(`เก็บสีไว้วาดชิ้นถัดไป · พื้น ${px} · เส้น ${drawLook.stroke ?? "ไม่มี"}`);
+        return;
+      }
+      styleCmd(drawLeaves(scene, targets), (e) => setStyleProps(e, { fill: px }), `ดูดสี ${px}`);
+      return;
+    }
+    if (!it || !el || !src || src.mode !== "vector") return;
+    const look = { ...readLook(scene, el), fill: src.fill, stroke: src.stroke };
     const st = scene.resolvedStyle(el);
     const list = editable(selection).filter((v) => v !== it.vid);
-    const one = look.fill && look.fill !== "ไล่สี" ? look.fill : look.stroke && look.stroke !== "ไล่สี" ? look.stroke : null;
+    const one = look.fill ?? look.stroke ?? null;
     if (!list.length) {
       if (!setDrawLook) { toast.info(`สีพื้น ${look.fill ?? "ไม่มี"} · สีเส้น ${look.stroke ?? "ไม่มี"}`); return; }
-      const next: DrawLook = opts.shift ? { ...drawLook, fill: one } : { fill: look.fill === "ไล่สี" ? null : look.fill, stroke: look.stroke === "ไล่สี" ? null : look.stroke, strokeMm: look.stroke ? look.strokeMm : drawLook.strokeMm };
+      const next: DrawLook = opts.shift ? { ...drawLook, fill: one } : { fill: look.fill, stroke: look.stroke, strokeMm: look.stroke ? look.strokeMm : drawLook.strokeMm };
       setDrawLook(next);
       toast.info(`เก็บสีไว้วาดชิ้นถัดไป · พื้น ${next.fill ?? "ไม่มี"} · เส้น ${next.stroke ?? "ไม่มี"}`);
       return;

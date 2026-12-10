@@ -17,6 +17,7 @@ import { wheelAction, isTypingTarget } from "@/lib/board-kit";
 import { apply, boxEmpty, inv, matScale, mul, type Box, type Mat } from "@/lib/vector-editor/geometry";
 import { polygonPoints, rotateAt, scaleAt } from "@/lib/vector-editor/scene-edit";
 import { pointGrid, rulerStep, snapMove, snapPoints, snapTargets, type PointGrid, type SnapGuide, type SnapTargets } from "@/lib/vector-editor/snap";
+import { imagePixelAt, pixelHex } from "@/lib/vector-editor/eyedrop";
 import { hitTest, marqueeHits, renderItems, type View, type VectorScene } from "@/lib/vector-editor/scene";
 import { cloneSubs, node as pnode, reverseSub, transformSubs, type PNode, type SubPath } from "@/lib/vector-editor/path-model";
 
@@ -117,8 +118,8 @@ type Props = {
   /** ลากจุดจับย่อ/ขยาย/หมุนเสร็จ — เมทริกซ์ในพิกัดเอกสาร (ไม่ส่ง = ไม่โชว์จุดจับให้ลาก) */
   onTransformCommit?: (vids: string[], m: Mat, kind: "scale" | "rotate") => void;
   /** เครื่องมือดูดสี: คลิกชิ้น (index ใน scene.items) */
-  /** หลอดดูดสี: คลิกชิ้นต้นแบบ (index ใน scene.items) · shift = ดูดสีเดียว */
-  onEyedrop?: (itemIndex: number, opts: { shift: boolean }) => void;
+  /** หลอดดูดสี: คลิกชิ้นต้นแบบ (index ใน scene.items · -1 = ไม่โดนชิ้น ใช้แค่ pixel) · shift = ดูดสีเดียว · pixel = สีพิกเซลจริง (รูปถ่าย / Shift) */
+  onEyedrop?: (itemIndex: number, opts: { shift: boolean; pixel?: string | null }) => void;
   /** เครื่องมือข้อความ: คลิกที่ว่าง = พิมพ์ใหม่ · คลิกข้อความเดิม = แก้ (vid) */
   /** เครื่องมือข้อความ: คลิก = พิมพ์ตรงจุดนั้น (textVid = คลิกโดนข้อความเดิม → แก้) · ลาก = กล่องข้อความ (box พิกัดเอกสาร) */
   onTextAt?: (at: { x: number; y: number }, textVid: string | null, box?: Box) => void;
@@ -203,6 +204,9 @@ export function handleMatrix(mode: "scale" | "rotate", h: Handle, box: Box, star
 export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p, ref) {
   const wrap = useRef<HTMLDivElement>(null);
   const front = useRef<HTMLCanvasElement>(null);
+  /** หลอดดูดสี: แว่นขยายสีตามเมาส์ · ผ้าใบ 1×1 ไว้อ่านพิกเซลรูป */
+  const loupe = useRef<{ x: number; y: number; hex: string | null } | null>(null);
+  const sampleCtx = useRef<CanvasRenderingContext2D | null>(null);
   const dragCv = useRef<HTMLCanvasElement>(null);
   const ui = useRef<HTMLCanvasElement>(null);
   const back = useRef<HTMLCanvasElement | null>(null);
@@ -530,6 +534,7 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     }
     drawNodes(ctx, d);
     drawPen(ctx);
+    drawLoupe(ctx);
     drawCorners(ctx, d);
     drawArtboard(ctx, d);
     drawGuidesRulers(ctx, d);
@@ -657,6 +662,73 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
   }
 
   /** ปากกา: เส้นที่วางแล้ว + เส้นยางไปที่เมาส์ */
+  /** แว่นขยายสีของหลอดดูดสี — วงสีเล็ก ๆ ข้างเคอร์เซอร์ + รหัสสี */
+  function drawLoupe(ctx: CanvasRenderingContext2D) {
+    const l = loupe.current;
+    if (!l || props.current.tool !== "eyedropper") return;
+    const x = l.x + 26, y = l.y - 26;
+    ctx.save(); ctx.setLineDash([]);
+    ctx.beginPath(); ctx.arc(x, y, 15, 0, Math.PI * 2);
+    if (l.hex) { ctx.fillStyle = l.hex; ctx.fill(); }
+    else { ctx.fillStyle = "#fff"; ctx.fill(); ctx.strokeStyle = "#C9C8C3"; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x - 10, y + 10); ctx.lineTo(x + 10, y - 10); ctx.stroke(); ctx.beginPath(); ctx.arc(x, y, 15, 0, Math.PI * 2); }
+    ctx.lineWidth = 3; ctx.strokeStyle = "#fff"; ctx.stroke();
+    ctx.lineWidth = 1; ctx.strokeStyle = "rgba(0,0,0,.45)"; ctx.beginPath(); ctx.arc(x, y, 16.5, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+    pill(ctx, l.hex ? l.hex.toUpperCase() : "ไม่มีสี", x, y + 30);
+  }
+  /** สีพิกเซลบนจอ (ภาพที่วาดแล้ว) · นอกงาน/ใส = null · อ่านไม่ได้ (รูปข้ามโดเมน) = undefined */
+  const screenPixel = (x: number, y: number): string | null | undefined => {
+    const cv = front.current;
+    if (!cv) return undefined;
+    const dpr = size.current.dpr;
+    try { return pixelHex(cv.getContext("2d")!.getImageData(Math.floor(x * dpr), Math.floor(y * dpr), 1, 1).data); } catch { return undefined; }
+  };
+  /** สีพิกเซลของรูปเอง ณ จุดบนจอ · "clear" = ใส (ทะลุ) · undefined = อ่านไม่ได้ (ยังโหลดไม่เสร็จ/ข้ามโดเมน) */
+  const imagePixel = (i: number, x: number, y: number): string | "clear" | undefined => {
+    const sc = props.current.scene, it = sc?.items[i];
+    if (!sc || !it || it.kind !== "image" || !it.img) return undefined;
+    const im = sc.image(it.img.src);
+    if (!im) return undefined;
+    const v = view.current, m = it.m;
+    const local = apply(inv([m[0], m[1], m[2], m[3], m[4] + it.ox, m[5] + it.oy]), (x - v.tx) / v.s, (y - v.ty) / v.s);
+    const at = imagePixelAt(local, it.img, { w: im.naturalWidth, h: im.naturalHeight });
+    if (!at) return "clear";
+    if (!sampleCtx.current) { const c = document.createElement("canvas"); c.width = c.height = 1; sampleCtx.current = c.getContext("2d", { willReadFrequently: true }); }
+    const cx = sampleCtx.current;
+    if (!cx) return undefined;
+    try {
+      cx.clearRect(0, 0, 1, 1);
+      cx.drawImage(im, at[0], at[1], 1, 1, 0, 0, 1, 1);
+      return pixelHex(cx.getImageData(0, 0, 1, 1).data) ?? "clear";
+    } catch { return undefined; }
+  };
+  /**
+   * หลอดดูดสี: ชิ้นบนสุดที่ "มองเห็น" ตรงจุดนั้น (เข้าในกลุ่ม/กลุ่มตัดขอบ — hitTest เคารพ clip แล้ว)
+   *   รูป: ใช้สีพิกเซลของรูป · ส่วนใสของรูป = ทะลุไปชิ้นล่าง · Shift = สีพิกเซลบนจอเสมอ
+   */
+  const eyedropPick = (x: number, y: number, shift: boolean): { i: number; pixel?: string | null } | null => {
+    const sc = props.current.scene;
+    if (!sc) return null;
+    const skip = new Set<string>();
+    const scr = () => screenPixel(x, y) ?? null;
+    for (let guard = 0; guard < 32; guard++) {
+      const i = hitAt(x, y, { includeLocked: true, skip });
+      if (i < 0) break;
+      const it = sc.items[i];
+      if (it.kind === "image") {
+        const p = imagePixel(i, x, y);
+        if (p === "clear") { skip.add(it.vid); continue; }
+        return { i, pixel: shift ? scr() : p ?? scr() };
+      }
+      return shift ? { i, pixel: scr() } : { i };
+    }
+    // คลิกในรูปทรงที่ไม่มีสีพื้น (เช่น สี่เหลี่ยมที่เพิ่งวาด) = นับเป็นชิ้นนั้น — ชิ้นบนสุดที่กรอบครอบจุดที่คลิก
+    const v = view.current, dx = (x - v.tx) / v.s, dy = (y - v.ty) / v.s;
+    for (let k = sc.items.length - 1; k >= 0; k--) { const it = sc.items[k]; if (!it.hidden && it.kind !== "image" && !skip.has(it.vid) && dx >= it.bb[0] && dx <= it.bb[2] && dy >= it.bb[1] && dy <= it.bb[3]) return shift ? { i: k, pixel: scr() } : { i: k }; }
+    if (shift) { const p = scr(); if (p) return { i: -1, pixel: p }; }
+    return null;
+  };
+
   function drawPen(ctx: CanvasRenderingContext2D) {
     const ns = pen.current;
     if (props.current.tool !== "pen" || !ns.length) return;
@@ -945,13 +1017,8 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     if (tool === "zoom") { drag.current = { kind: "marquee", x: pt.x, y: pt.y, cx: pt.x, cy: pt.y, add: false, zoom: true }; return; }
     if (tool === "measure") { drag.current = { kind: "measure", x: pt.x, y: pt.y, cx: pt.x, cy: pt.y }; return; }
     if (tool === "eyedropper") {
-      let i = hitAt(pt.x, pt.y, { includeLocked: true });
-      if (i < 0) {
-        // คลิกในรูปทรงที่ไม่มีสีพื้น (เช่น สี่เหลี่ยมที่เพิ่งวาด) = นับเป็นชิ้นนั้น — ชิ้นบนสุดที่กรอบครอบจุดที่คลิก
-        const v = view.current, dx = (pt.x - v.tx) / v.s, dy = (pt.y - v.ty) / v.s;
-        for (let k = sc.items.length - 1; k >= 0; k--) { const it = sc.items[k]; if (!it.hidden && it.kind !== "image" && dx >= it.bb[0] && dx <= it.bb[2] && dy >= it.bb[1] && dy <= it.bb[3]) { i = k; break; } }
-      }
-      if (i >= 0) props.current.onEyedrop?.(i, { shift: e.shiftKey });
+      const pick = eyedropPick(pt.x, pt.y, e.shiftKey);
+      if (pick) props.current.onEyedrop?.(pick.i, { shift: e.shiftKey, pixel: pick.pixel });
       return;
     }
     if (tool === "text") {
@@ -1058,6 +1125,7 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     if (pointers.current.has(e.pointerId)) pointers.current.set(e.pointerId, { ...pt, type: e.pointerType });
     const d = drag.current;
     if (!d && props.current.tool === "pen" && pen.current.length) { penHover.current = pt; requestUi(); return; }
+    if (!d && props.current.tool === "eyedropper" && e.pointerType !== "touch") { loupe.current = { ...pt, hex: screenPixel(pt.x, pt.y) ?? null }; requestUi(); }
     if (d?.kind === "pen") {
       const n = pen.current[d.idx];
       if (!n) return;
@@ -1329,13 +1397,13 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
   useEffect(() => () => {
     if (job.current) cancelAnimationFrame(job.current.raf);
     if (settleTimer.current) clearTimeout(settleTimer.current);
-    cancelAnimationFrame(uiRaf.current); cancelAnimationFrame(hoverRaf.current); cancelAnimationFrame(zoomCb.current);
+    cancelAnimationFrame(uiRaf.current); cancelAnimationFrame(hoverRaf.current); cancelAnimationFrame(zoomCb.current); uiRaf.current = 0; hoverRaf.current = 0; zoomCb.current = 0;
   }, []);
 
   return (
     <div ref={wrap} className={`absolute inset-0 select-none overflow-hidden ${p.className ?? ""}`} style={{ touchAction: "none", overscrollBehavior: "contain" }}
       onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
-      onPointerLeave={() => { if (!drag.current && lastHover.current) { lastHover.current = null; props.current.onHover?.(null); } }}
+      onPointerLeave={() => { if (loupe.current) { loupe.current = null; requestUi(); } if (!drag.current && lastHover.current) { lastHover.current = null; props.current.onHover?.(null); } }}
       onDoubleClick={onDoubleClick} onContextMenu={onContextMenu}
       role="application" aria-label="ผ้าใบ Vector Editor">
       <canvas ref={front} className="pointer-events-none absolute left-0 top-0" style={{ transformOrigin: "0 0", willChange: "transform" }} />

@@ -579,12 +579,22 @@ export class VectorScene {
     for (let i = chain.length - 1; i >= 0; i--) st = this.styleOf(chain[i], st);
     return st;
   }
+  /** สีจุดแรกของไล่สี (หลอดดูดสี) · ตาม href ต่อกันได้ · ไม่มี = null */
+  gradientFirstStop(id: string): string | null {
+    for (let e: Element | undefined = this.ids.get(id), i = 0; e && i < 8; i++) {
+      const s = e.getElementsByTagName("stop")[0];
+      if (s) { const ss = this.styleOf(s, DEFAULT_STYLE); return normColorLoose(s.getAttribute("stop-color") ?? ss["stop-color"] ?? "#000"); }
+      e = this.ids.get((hrefOf(e) ?? "").replace(/^#/, ""));
+    }
+    return null;
+  }
   /** ล้าง cache ไล่สี (หลังเปลี่ยนสีที่อ้าง gradient) */
   clearPaintCache(): void { this.grads.clear(); }
   /** เขียนฉากกลับเป็น SVG (เซสชัน 4-5 ใช้ส่งออก/บันทึก) */
   serialize(): string { return new XMLSerializer().serializeToString(this.doc); }
 }
 
+function normColorLoose(c: string): string | null { const t = c.trim().toLowerCase(); return /^#[0-9a-f]{6}$/.test(t) ? t : /^#[0-9a-f]{3}$/.test(t) ? "#" + t.slice(1).split("").map((x) => x + x).join("") : t || null; }
 function withAlpha(col: string, a: number): string {
   const h = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(col.trim());
   if (!h) return col;
