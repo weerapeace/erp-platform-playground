@@ -29,7 +29,7 @@ import {
   binCode, LIMITS, ZONE_KIND_LABEL, ZONE_KINDS, rackBinCount, stockZoneColor, rackLevelHeights, resizeLevelHeights, aisleWarnings,
   COLOR_SWATCHES, SNAP_STEPS, DEFAULT_LEVEL_H, LEVEL_H_LIMIT, NO_ZONE_TONE,
   glassLevelsOf, ITEM_PRESETS,
-  PART_KIND_LABEL, PART_STYLES, hasStyles, partStyle, isOpening, openingLen, openingVert, OPENING_DEFAULT, WINDOW_PRESETS, OPENING_MAX_TOP, templateSummary, floorSnapshot, diffSnapshot,
+  PART_KIND_LABEL, PART_STYLES, hasStyles, partStyle, floorNeighbor, isOpening, openingLen, openingVert, OPENING_DEFAULT, WINDOW_PRESETS, OPENING_MAX_TOP, templateSummary, floorSnapshot, diffSnapshot,
   paintZoneColor, samePaintZone, PAINT_SWATCHES,
   ITEM_DEF, ITEM_KINDS, ZONE_STYLES, itemColor, isStorageItem, mobileUnits, mobileUnitCode, lightZones, nextZoneName, lampLumen,
   boxColor, boxSummary, boxSizeText, boxesOfStack, boxesInBin, searchBoxes, searchBinItems, stackHeight, BOX_CM, holderOf, holderIdOf, holderBinCode,
@@ -60,6 +60,8 @@ export type EditApi = {
   held: string | null;
   /** แบบผนังที่เครื่องมือ "วาดผนัง" (W) จะใช้ (ทึบ/กระจกเต็ม/กระจกครึ่งบน) */
   wallStyle: string; setWallStyle: (s: string) => void;
+  /** ไปผังชั้นอื่น (บันไดเชื่อมชั้น) */
+  goFloor: (id: string) => void;
   addSite: () => void; updateSite: (patch: Partial<WhSite>) => void; deleteSite: () => void;
   addBuilding: () => void; updateBuilding: (id: string, patch: Partial<WhBuilding>) => void; deleteBuilding: (id: string) => void;
   /** ของตกแต่งรอบตึก (หน้าสาขา · ข้อเสนอ 5) */
@@ -598,7 +600,7 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
     const zone = sel?.kind === "zone" ? tree.zones.find((z) => z.id === sel.id) : undefined;
     const home = !(sel?.kind === "rack") && !zone && multi.length < 2;
     const part = sel?.kind === "part" ? tree.parts.find((x) => x.id === sel.id) : undefined;
-    if (part) return <div className="space-y-3"><PartCard part={part} api={api} head={head} snap={snap} fullWalls={fullWalls} onFullWalls={onFullWalls} windowCount={tree.parts.filter((x) => x.floor_id === part.floor_id && x.kind === "window").length} /><TrashList trash={trash} onRestore={api.restore} /></div>;
+    if (part) return <div className="space-y-3"><PartCard part={part} api={api} head={head} snap={snap} fullWalls={fullWalls} onFullWalls={onFullWalls} windowCount={tree.parts.filter((x) => x.floor_id === part.floor_id && x.kind === "window").length} upFloor={floorNeighbor(tree, part.floor_id, 1)} /><TrashList trash={trash} onRestore={api.restore} /></div>;
     const item = sel?.kind === "item" ? tree.items.find((x) => x.id === sel.id) : undefined;
     const ebox = sel?.kind === "box" ? boxes.find((b) => b.id === sel.id) : undefined;
     if (ebox) return <div className="space-y-3"><BoxCard bx={ebox} tree={tree} boxes={boxes} sizes={boxSizes} api={api} head={head} /><TrashList trash={trash} onRestore={api.restore} /></div>;
@@ -947,7 +949,7 @@ function StructureCard({ api, count }: { api: EditApi; count: number }) {
 }
 
 /** แก้โครงอาคารชิ้นที่เลือก: ชื่อ · ขนาด · หมุน/สำเนา/ลบ */
-function PartCard({ part, api, head, snap, fullWalls, onFullWalls, windowCount = 0 }: { part: WhFloorPart; api: EditApi; head: (t: string) => ReactNode; snap: number; fullWalls?: boolean; onFullWalls?: (on: boolean) => void; windowCount?: number }) {
+function PartCard({ part, api, head, snap, fullWalls, onFullWalls, windowCount = 0, upFloor }: { part: WhFloorPart; api: EditApi; head: (t: string) => ReactNode; snap: number; fullWalls?: boolean; onFullWalls?: (on: boolean) => void; windowCount?: number; upFloor?: { id: string; name: string } | null }) {
   const ov = openingVert(part);
   const opening = isOpening(part.kind);
   const horiz = part.width >= part.depth;
@@ -1005,6 +1007,13 @@ function PartCard({ part, api, head, snap, fullWalls, onFullWalls, windowCount =
       )}
       {part.kind === "gap" && <p className="mt-1 rounded-lg bg-slate-50 p-2 text-xs text-slate-600">ช่องโล่ง = ผนังช่วงนี้ถูกยางลบเอาออก (ผนังรอบตึกลบทั้งเส้นไม่ได้) · ลบชิ้นนี้ = ผนังกลับมาเหมือนเดิม</p>}
       {opening && part.kind !== "gap" && <p className="text-[11px] text-slate-400">เครื่องมือ &quot;ปรับขนาด&quot; (S) มีจุดจับบน/ล่างที่{PART_KIND_LABEL[part.kind]}ให้ลากขึ้นลงได้ · ค่าเริ่ม {part.kind === "window" ? `ขอบล่าง ${OPENING_DEFAULT.window.sill} สูง ${OPENING_DEFAULT.window.h}` : `สูง ${OPENING_DEFAULT.door.h}`} ม.</p>}
+      {part.kind === "stairs" && upFloor && (
+        <div className="my-1 rounded-lg bg-blue-50 p-2 text-xs text-blue-800">
+          บันไดนี้ขึ้นไป <b>ชั้น {upFloor.name}</b> — ชั้นบนมีช่องพื้นตรงนี้ให้เอง (ย้าย/ลบบันได ช่องชั้นบนตาม · ชั้นบนวางของทับช่องไม่ได้)
+          <button type="button" className={`${btn} mt-1 w-full`} onClick={() => api.goFloor(upFloor.id)}><Icon name="arrow-up" />ไปดูชั้น {upFloor.name}</button>
+        </div>
+      )}
+      {part.kind === "stairs" && !upFloor && <p className="my-1 text-[11px] text-slate-400">ชั้นนี้เป็นชั้นบนสุด — เพิ่มชั้นในตึกนี้ แล้วบันไดจะเชื่อมขึ้นไปเอง</p>}
       {part.kind === "stairs" && <button type="button" className={`${btn} my-1 w-full`} onClick={() => api.railAroundStairs(part.id)}><Icon name="minus" />กั้นราวรอบบันได (เว้นทางขึ้น)</button>}
       <p className="text-xs text-slate-500">{opening ? "ลากในภาพเพื่อเลื่อนไปตามผนัง (ไปผนังด้านอื่นก็ได้) · ลูกศรเลื่อนทีละนิด" : "ลากในภาพเพื่อย้าย · เครื่องมือ \"ปรับขนาด\" (S) เพื่อยืด/หด"}{part.kind === "wall" ? " · ย้าย/ลบผนัง = ประตู/หน้าต่างบนผนังไปด้วย" : ""}</p>
       <div className={`mt-2 grid gap-2 ${canRotate ? "grid-cols-3" : "grid-cols-2"}`}>

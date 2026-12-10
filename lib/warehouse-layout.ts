@@ -79,6 +79,31 @@ export function styleDef(kind: StyledKind, key: string | null | undefined) {
   const list = PART_STYLES[kind] as readonly { key: string; label: string; w: number; sill: number; h: number }[];
   return list.find((x) => x.key === key) ?? list[0];
 }
+/** ชั้นถัดขึ้นไป (dir 1) / ลงมา (dir -1) ในตึกเดียวกัน เรียงตามลำดับชั้น · ไม่มี = null */
+export function floorNeighbor(tree: Pick<WhLayoutTree, "floors">, floorId: string, dir: 1 | -1): WhFloor | null {
+  const f = tree.floors.find((x) => x.id === floorId); if (!f) return null;
+  const list = tree.floors.filter((x) => x.building_id === f.building_id).sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name));
+  return list[list.findIndex((x) => x.id === floorId) + dir] ?? null;
+}
+/** บันไดเชื่อมชั้น (รอบ ② · 2026-12-10): บันไดชั้นล่าง = ช่องพื้นชั้นนี้ (ชิ้นเสมือน id "hole:<id>" · ไม่บันทึก · ห้ามวางของทับ) */
+export function stairHoles(tree: Pick<WhLayoutTree, "floors" | "parts">, floorId: string): WhFloorPart[] {
+  const below = floorNeighbor(tree, floorId, -1); if (!below) return [];
+  return (tree.parts ?? []).filter((p) => p.floor_id === below.id && p.kind === "stairs").map((p) => ({ ...p, id: `hole:${p.id}`, floor_id: floorId, label: "" }));
+}
+/** ด้านที่ขึ้นมาถึงชั้นบน (ปลายสูงของบันได) — บันไดสูงขึ้นตามด้านยาว จาก pos ไปปลาย */
+export const stairTopEdge = (p: Pick<WhFloorPart, "width" | "depth">): "s" | "e" => (p.depth >= p.width ? "s" : "e");
+/** ของชั้นบนที่ทับช่องบันได (ชั้นวาง · วัตถุบนพื้น · เสา/ผนัง) → ชื่อ · ไม่มี = null */
+export function upperStairClash(tree: Pick<WhLayoutTree, "floors" | "parts" | "racks" | "items"> & { zones?: WhFloorZone[] }, floorId: string, r: Rect): string | null {
+  const up = floorNeighbor(tree, floorId, 1); if (!up) return null;
+  const rk = tree.racks.find((x) => x.floor_id === up.id && !x.parked && rectsOverlap(x, r));
+  if (rk) return `ชั้นวาง ${rk.code}`;
+  const it = (tree.items ?? []).find((x) => x.floor_id === up.id && !x.parked && !isRaisedWallItem(x) && !ITEM_DEF[x.kind]?.light && rectsOverlap(x, r));
+  if (it) return `${ITEM_DEF[it.kind]?.label ?? "วัตถุ"}${it.label ? ` ${it.label}` : ""}`;
+  const pt = (tree.parts ?? []).find((x) => x.floor_id === up.id && (x.kind === "column" || x.kind === "wall") && rectsOverlap(x, r));
+  if (pt) return PART_KIND_LABEL[pt.kind];
+  const zn = (tree.zones ?? []).find((x) => x.floor_id === up.id && x.kind === "pack" && rectsOverlap(x, r));
+  return zn ? (zn.label || ZONE_KIND_LABEL.pack) : null;
+}
 /** ประตูที่ไม่มีบานกวาด (ม้วน/เลื่อน) — ยังเว้นหน้าประตูไว้ แต่ไม่วาดบาน */
 export const isSlidingDoor = (p: Pick<WhFloorPart, "kind" | "style">) => p.kind === "door" && (p.style === "roller" || p.style === "steel_sliding");
 /** ผนังกระจก: ขอบล่างทึบสูงเท่าไหร่ (กระจกเต็ม = 0 · ครึ่งบน = 1.0 ม.) · ทึบ = null */

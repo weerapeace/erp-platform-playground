@@ -36,7 +36,7 @@ import {
   parkArea, parkedOfFloor, parkSpot, inPark, canParkItem, withFloorSnapshot, compareDraft, draftSummary, draftApplyCheck, toStage, goodsCount, draftHasChanges, type WhFloorSnapshot,
   lightScene, floorLux, darkBins, luxColor, lightZones, isLamp, lampWatts, holderBinCode, DEFAULT_LUX_MIN, shrinkBlock, levelHeightsForTotal, isLenUnit, type LenUnit, findBinByCode, floorBinIndex,
   lampZone, DECOR_DEF, type WhDecor, stockZoneColor,
-  planWallErase, planWallRestore, clampIntoFloor, PART_STYLES, styleDef, hasStyles, rectsOverlap, isRaisedWallItem, roomRectsAt, paintLegend, paintZoneColor, samePaintZone, PAINT_SWATCHES, WALL_T, type WallErasePlan,
+  planWallErase, planWallRestore, clampIntoFloor, stairHoles, upperStairClash, floorNeighbor, PART_STYLES, styleDef, hasStyles, rectsOverlap, isRaisedWallItem, roomRectsAt, paintLegend, paintZoneColor, samePaintZone, PAINT_SWATCHES, WALL_T, type WallErasePlan,
 } from "@/lib/warehouse-layout";
 import { LightingCard, hhmm, monthName, type LightPrefs } from "./lighting-panel";
 import type { StageQuality } from "@/components/warehouse-3d";
@@ -526,13 +526,19 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   const zoneMates = (z: Pick<WhFloorZone, "kind">) => (z.kind === "paint" ? [] : solidZones);
   const floorParts = tree && floor ? tree.parts.filter((x) => x.floor_id === floor.id) : [];
   const floorItems = floorItemsAll.filter((x) => !x.parked);
+  /** ช่องบันไดจากชั้นล่าง (รอบ ② · ชิ้นเสมือน ไม่บันทึก) — ใช้ตรวจชน · fitParts = โครงอาคารจริง + ช่องบันได */
+  const holeParts = tree && floor ? stairHoles(tree, floor.id) : [];
+  const fitParts = holeParts.length ? [...floorParts, ...holeParts] : floorParts;
   /** ที่พักชั้นวางของชั้นนี้ (กรอบในภาพ · พิกัดเดียวกับพื้น) */
   const parkedHere = tree && floor ? parkedOfFloor(tree, floor.id) : [];
   const pk = floor ? parkArea(area.w, area.d, parkedHere) : null;
   /** ที่ชั้นวางวางทับไม่ได้: ผนังภายใน · เสา · บันได · ที่เปิดประตู (รอบ 2 ข้อเสนอ 1) · วัตถุทุกชิ้น (รอบ 2.5 ข้อเสนอ 2) */
-  const blockers = floor ? [...structureBlockers(floorParts, area.w, area.d), ...itemBlockers(floorItems)] : [];
+  const blockers = floor ? [...structureBlockers(fitParts, area.w, area.d), ...itemBlockers(floorItems)] : [];
   /** ของที่โครงอาคารทับไม่ได้ = ชั้นวาง + วัตถุ */
-  const solidForParts = [...floorRacks, ...itemBlockers(floorItems)];
+  const solidForParts = [...floorRacks, ...itemBlockers(floorItems), ...holeParts];
+  /** บันได: ชั้นบนต้องว่างตรงช่องบันได (ชั้นวาง/วัตถุ/เสา/ผนัง) → ชื่อของที่ทับ */
+  const stairClash = (p: WhFloorPart) => (p.kind === "stairs" && tree && floor ? upperStairClash(tree, floor.id, p) : null);
+  const fitsPart = (p: WhFloorPart) => partFits(p, floorParts, solidForParts, area.w, area.d) && !stairClash(p);
   const partSpot = useRef<{ id: string; rect: { pos_x: number; pos_y: number; width: number; depth: number } } | null>(null);
   /** ของติดผนังระหว่างลาก: ตำแหน่ง/หันหน้าใหม่ตามผนัง */
   const itemSpot = useRef<{ id: string; rect: { pos_x: number; pos_y: number; width: number; depth: number; rot: number } } | null>(null);
@@ -589,7 +595,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
           hint: { text: ok ? `ซ้อนทั้ง ${list.length} ใบบน ${dst.label || "กอง"} · รวม ${total} ชั้น สูง ${Math.round(H * 100) / 100} ม.${H > 2.5 ? " (สูงมาก)" : ""}` : "รวมเกิน 50 ใบ ซ้อนไม่ได้", ok } };
       }
       const spot = box();
-      const ok = itemFits({ ...src, ...spot }, floorItems, floorRacks, floorParts, area.w, area.d);
+      const ok = itemFits({ ...src, ...spot }, floorItems, floorRacks, fitParts, area.w, area.d);
       return { spot, ok, z: 0, h: b.h, hint: { text: ok ? `ย้ายกอง ${src.label || ""} มาตรงนี้` : "วางไม่ได้ (ชนของอื่น)", ok } };
     }
     if (h.kind === "part") {
@@ -598,10 +604,11 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
         const sp = snapOpening(b.w, cx, cy, wallSegments(floorParts, area.w, area.d), 0.1);
         if (!sp) return { spot: box(), ok: false, z: 0, h: b.h };
         const spot: PlaceSpot = { pos_x: sp.pos_x, pos_y: sp.pos_y, width: sp.width, depth: sp.depth };
-        return { spot, ok: partFits(part(spot), floorParts, solidForParts, area.w, area.d), z: 0, h: b.h };
+        return { spot, ok: fitsPart(part(spot)), z: 0, h: b.h };
       }
       const spot = box();
-      return { spot, ok: partFits(part(spot), floorParts, solidForParts, area.w, area.d), z: 0, h: b.h };
+      const clash = stairClash(part(spot)), up = clash && tree && floor ? floorNeighbor(tree, floor.id, 1) : null;
+      return { spot, ok: fitsPart(part(spot)), z: 0, h: b.h, ...(clash ? { hint: { text: `ชั้นบน (${up?.name ?? ""}) มี${clash}ตรงช่องบันได — ย้ายของชั้นบนก่อน หรือวางบันไดที่อื่น`, ok: false } } : {}) };
     }
     if (h.kind === "item") {
       const def = ITEM_DEF[h.key];
@@ -610,12 +617,12 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
         const sp = snapWallItem({ w: def.w, d: def.d }, cx, cy, wallSegments(floorParts, area.w, area.d), 0.1);
         if (!sp) return { spot: box(), ok: false, z: def.wall.elev, h: def.h };
         const spot: PlaceSpot = { ...sp, elev: def.wall.elev };
-        return { spot, ok: itemFits(draft(spot), floorItems, floorRacks, floorParts, area.w, area.d), z: def.wall.elev, h: def.h };
+        return { spot, ok: itemFits(draft(spot), floorItems, floorRacks, fitParts, area.w, area.d), z: def.wall.elev, h: def.h };
       }
       const spot: PlaceSpot = { ...box(), rot: h.rot % 4 };
       const it = draft(spot);
       spot.elev = def.light ? def.light.elev : itemElevation(it, floorItems, floorZones);   // โคมไฟ = ติดเพดาน
-      return { spot, ok: itemFits({ ...it, elev: spot.elev }, floorItems, floorRacks, floorParts, area.w, area.d), z: spot.elev, h: def.h };
+      return { spot, ok: itemFits({ ...it, elev: spot.elev }, floorItems, floorRacks, fitParts, area.w, area.d), z: spot.elev, h: def.h };
     }
     if (h.kind === "unpark") {
       // เอาจากที่พักกลับลงพื้น: ชั้นวาง = เช็กชนแบบชั้นวาง · ตู้/กอง = เช็กแบบวัตถุ (หมุนได้ด้วย R)
@@ -625,7 +632,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       const { _k: _x, ...item } = p;
       const it: WhFloorItem = { ...item, ...spot, parked: false, rot: (item.rot + h.rot) % 4 };
       spot.rot = it.rot; spot.elev = itemElevation(it, floorItems, floorZones);
-      return { spot, ok: itemFits({ ...it, elev: spot.elev }, floorItems, floorRacks, floorParts, area.w, area.d), z: spot.elev, h: b.h };
+      return { spot, ok: itemFits({ ...it, elev: spot.elev }, floorItems, floorRacks, fitParts, area.w, area.d), z: spot.elev, h: b.h };
     }
     const spot = box();
     return { spot, ok: canPlace(spot, [...floorRacks, ...blockers], area.w, area.d), z: 0, h: b.h };
@@ -768,6 +775,12 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     if (nav.level === "site" && k.kind === "decor") { if (editable) setSel({ kind: "decor", id: k.id }); return; }
     if (nav.level === "building" && k.kind === "floor") { goFloor(k.id); return; }
     if (nav.level === "floor" && k.kind === "box") { setMulti([]); setSel({ kind: "box", id: k.id }); return; }
+    // ช่องบันไดจากชั้นล่าง (รอบ ②): ดูของ = ไปชั้นล่าง · จัดผัง = บอกว่าแก้ที่ชั้นล่าง
+    if (nav.level === "floor" && k.kind === "stairgo") {
+      const f = tree?.floors.find((x) => x.id === k.id);
+      if (!editable) { goFloor(k.id); return; }
+      toast.info(`ช่องบันไดมาจากบันไดชั้น ${f?.name ?? "ล่าง"} — ย้าย/ลบที่ชั้นนั้น แล้วช่องนี้ตามเอง`); return;
+    }
     if (nav.level === "floor" && k.kind === "item") {
       const it = floorItems.find((x) => x.id === k.id);
       // ชั้นเลื่อน (โหมดดูของ): แตะตู้ = เลื่อนเปิดช่องหน้าตู้นั้น
@@ -781,7 +794,12 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       return;
     }
     if (nav.level === "floor" && k.kind === "part") {
-      if (!editable) return;
+      if (!editable) {
+        // ดูของ: แตะบันได = ขึ้นไปชั้นบน (ถ้ามี)
+        const pt = floorParts.find((v) => v.id === k.id), up = pt?.kind === "stairs" && tree && floor ? floorNeighbor(tree, floor.id, 1) : null;
+        if (up) goFloor(up.id);
+        return;
+      }
       // เสา/บันได เลือกเป็นกลุ่มได้ (Shift+คลิก / ปุ่มเลือกหลายตัว) — ย้าย/ลบพร้อมกัน
       const pt = floorParts.find((v) => v.id === k.id);
       if ((mods.shift || pickMany) && pt && groupPart(pt)) { const cur = pickedNow(); setPicked(cur.includes(k.id) ? cur.filter((x) => x !== k.id) : [...cur, k.id]); return; }
@@ -863,7 +881,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     // จากที่พักลงพื้น
     if (p._k === "rack") return { park: false, ok: canPlace({ id: p.id, width: p.width, depth: p.depth, pos_x: x, pos_y: y }, [...floorRacks, ...blockers], area.w, area.d) };
     const { _k: _x, ...item } = p;
-    return { park: false, ok: itemFits({ ...item, parked: false, pos_x: x, pos_y: y }, floorItems, floorRacks, floorParts, area.w, area.d) };
+    return { park: false, ok: itemFits({ ...item, parked: false, pos_x: x, pos_y: y }, floorItems, floorRacks, fitParts, area.w, area.d) };
   };
 
   /** ย้ายกลุ่มไปตามระยะ dx, dy ได้ไหม (ทุกตัวต้องอยู่ในพื้น + ไม่ทับตัวนอกกลุ่มชนิดเดียวกัน) */
@@ -874,7 +892,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     return ps.filter((v) => set.has(v.id)).every((v) => canPlace(v, [...rs, ...itemBlockers(is)], area.w, area.d))
       && rs.filter((r) => set.has(r.id)).every((r) => canPlace(r, [...rs, ...blockers.filter((b) => !set.has(b.id ?? ""))], area.w, area.d))
       && zs.filter((z) => set.has(z.id)).every((z) => canPlace(z, z.kind === "paint" ? [] : zs.filter((v) => v.kind !== "paint"), area.w, area.d))
-      && is.filter((v) => set.has(v.id)).every((v) => itemFits(v, is, rs, floorParts, area.w, area.d));
+      && is.filter((v) => set.has(v.id)).every((v) => itemFits(v, is, rs, fitParts, area.w, area.d));
   };
   /** ของตกแต่งรอบตึก: อยู่ในพื้นที่สาขา + ไม่ทับตึก (ทับกันเองได้ เช่น รถบนที่จอด/ถนน) */
   const decorRect = (v: WhDecor) => ({ id: v.id, pos_x: v.x, pos_y: v.y, width: v.w, depth: v.d });
@@ -898,13 +916,13 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       if (part && !(multi.length > 1 && multi.includes(id))) {
         const spot = partSpot.current?.id === id ? partSpot.current.rect : null;
         const cand = isOpening(part.kind) && spot ? { ...part, ...spot } : { ...part, pos_x: x, pos_y: y };
-        return partFits(cand, floorParts, solidForParts, area.w, area.d);
+        return fitsPart(cand);
       }
       if (id.startsWith("box:")) return x >= -0.5 && y >= -0.5 && x <= area.w && y <= area.d;
       const item = floorItems.find((v) => v.id === id);
       if (item && !(multi.length > 1 && multi.includes(id))) {
         const spot = ITEM_DEF[item.kind].wall && itemSpot.current?.id === id ? itemSpot.current.rect : null;
-        return itemFits({ ...item, ...(spot ?? { pos_x: x, pos_y: y }) }, floorItems, floorRacks, floorParts, area.w, area.d);
+        return itemFits({ ...item, ...(spot ?? { pos_x: x, pos_y: y }) }, floorItems, floorRacks, fitParts, area.w, area.d);
       }
       const it = floorRacks.find((v) => v.id === id) ?? floorZones.find((v) => v.id === id) ?? floorParts.find((v) => v.id === id);
       if (!it) return false;
@@ -973,7 +991,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     const srcEmptied = src && !(dataRef.current?.boxes ?? []).some((b) => b.id !== bx.id && b.stack_id === src.id) ? src : undefined;
     const used = [...floorRacksAll.map((r) => r.code), ...floorItems.filter((v) => v.id !== srcEmptied?.id).map((v) => v.label).filter(Boolean)];
     const ni: WhFloorItem = { id: "new", floor_id: floor.id, kind: "box_stack", label: nextRackCode(used, "K"), pos_x: snapTo(Math.max(0, cx - w / 2), 0.01), pos_y: snapTo(Math.max(0, cy - d / 2), 0.01), width: w, depth: d, height: ITEM_DEF.box_stack.h, elev: 0, rot: 0, color: null, levels: 1, bins: 1 };
-    return { kind: "floor", ni, ok: itemFits(ni, floorItems.filter((v) => v.id !== srcEmptied?.id), floorRacks, floorParts, area.w, area.d), srcEmptied };
+    return { kind: "floor", ni, ok: itemFits(ni, floorItems.filter((v) => v.id !== srcEmptied?.id), floorRacks, fitParts, area.w, area.d), srcEmptied };
   }
   /** ป้ายบอกปลายทาง (ข้อเสนอ 3) */
   function boxTargetHint(bx: WhBox, t: BoxTarget): { text: string; ok: boolean } {
@@ -1059,7 +1077,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     const part = floorParts.find((v) => v.id === id);
     if (part) return partPatchOk(part, next);
     const item = floorItems.find((v) => v.id === id);
-    if (item) return itemFits({ ...item, ...next }, floorItems, floorRacks, floorParts, area.w, area.d);
+    if (item) return itemFits({ ...item, ...next }, floorItems, floorRacks, fitParts, area.w, area.d);
     if (floorRacks.some((v) => v.id === id)) return canPlace(next, [...floorRacks, ...blockers], area.w, area.d);
     const zz = floorZones.find((v) => v.id === id);
     return canPlace(next, zz ? zoneMates(zz) : solidZones, area.w, area.d);
@@ -1067,7 +1085,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   /** แก้โครงอาคารแบบนี้ได้ไหม (ผนังภายใน: ประตู/หน้าต่างบนผนังต้องยังอยู่ในแนวผนังใหม่) */
   const partPatchOk = (part: WhFloorPart, patch: Partial<WhFloorPart>) => {
     const np = { ...part, ...patch };
-    if (!partFits(np, floorParts, solidForParts, area.w, area.d)) return false;
+    if (!fitsPart(np)) return false;
     if (part.kind === "wall") {
       const seg = wallSegments([np], area.w, area.d).find((sg) => sg.id === np.id)!;
       const dx = np.pos_x - part.pos_x, dy = np.pos_y - part.pos_y;
@@ -1097,7 +1115,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     const z = floorZones.find((v) => v.id === id);
     if (z) return canPlace(sw(z), zoneMates(z).filter((v) => v.id !== id), area.w, area.d);
     const it = floorItems.find((v) => v.id === id);
-    if (it) return itemFits(sw(it), floorItems, floorRacks, floorParts, area.w, area.d);
+    if (it) return itemFits(sw(it), floorItems, floorRacks, fitParts, area.w, area.d);
     return true;
   };
   const onSpin = (id: string, turns: number) => {
@@ -1132,6 +1150,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       if (typeof window !== "undefined" && window.innerWidth < 1024) document.querySelector("[data-wh3d-stage]")?.scrollIntoView({ behavior: "smooth", block: "center" });
     },
     held: heldKeyStr,
+    goFloor,
     wallStyle, setWallStyle: (s) => { setWallStyle(s); setTool("wall"); },
     addSite: () => {
       const id = newId();
@@ -1353,7 +1372,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       const mv = <R extends { id: string; pos_x: number; pos_y: number }>(v: R): R => { const p = pos.get(v.id); return p ? { ...v, pos_x: p.x, pos_y: p.y } : v; };
       const rs = floorRacks.map(mv), zs = floorZones.map(mv), is = floorItems.map(mv), ps = floorParts.map(mv);
       const ok = ps.filter((v) => pos.has(v.id)).every((v) => canPlace(v, [...rs, ...itemBlockers(is)], area.w, area.d)) && rs.filter((r) => pos.has(r.id)).every((r) => canPlace(r, [...rs, ...blockers.filter((b) => !pos.has(b.id ?? ""))], area.w, area.d)) && zs.filter((z) => pos.has(z.id)).every((z) => canPlace(z, zs, area.w, area.d))
-        && is.filter((v) => pos.has(v.id)).every((v) => itemFits(v, is, rs, floorParts, area.w, area.d));
+        && is.filter((v) => pos.has(v.id)).every((v) => itemFits(v, is, rs, fitParts, area.w, area.d));
       if (!ok) { warn("จัดแนวแล้วจะทับกันหรือเกินพื้น — ขยับให้ห่างกันก่อน"); return; }
       commit((t) => ({ ...t, racks: t.racks.map(mv), zones: t.zones.map(mv), items: t.items.map(mv), parts: t.parts.map(mv) }), [{ kind: "floor", id: floor.id }], "จัดแนว");
     },
@@ -1469,7 +1488,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
             const sp = snapOpening(def.w, sg.horiz ? sg.x + c : sg.x + sg.w / 2, sg.horiz ? sg.y + sg.d / 2 : sg.y + c, [sg], 0.1);
             if (!sp) continue;
             const cand: WhFloorPart = { id: "new", floor_id: floor.id, kind, label: "", pos_x: sp.pos_x, pos_y: sp.pos_y, width: sp.width, depth: sp.depth };
-            if (partFits(cand, floorParts, solidForParts, area.w, area.d)) { rect = sp; break outer; }
+            if (fitsPart(cand)) { rect = sp; break outer; }
           }
         }
       } else {
@@ -1497,7 +1516,8 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       const np = { ...part, ...patch };
       const geo = ["pos_x", "pos_y", "width", "depth"].some((k) => k in patch);
       if (geo && !partPatchOk(part, patch)) {
-        warn(isOpening(part.kind) ? `${PART_KIND_LABEL[part.kind]}ต้องอยู่บนแนวผนัง และที่เปิดประตูต้องไม่ทับชั้นวาง` : `${PART_KIND_LABEL[part.kind]}ชนชั้นวางหรือเกินพื้น`);
+        const sc = stairClash(np);
+        warn(sc ? `ชั้นบนมี${sc}ตรงช่องบันได — ย้ายของชั้นบนก่อน` : isOpening(part.kind) ? `${PART_KIND_LABEL[part.kind]}ต้องอยู่บนแนวผนัง และที่เปิดประตูต้องไม่ทับชั้นวาง` : `${PART_KIND_LABEL[part.kind]}ชนชั้นวาง/ช่องบันไดหรือเกินพื้น`);
         return;
       }
       // ย้ายผนังภายใน = ประตู/หน้าต่างบนผนังไปด้วย
@@ -1527,7 +1547,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
         for (let k = 1; k < 60 && !rect; k++) for (const sign of [1, -1]) {
           const c = { x: part.pos_x + part.width / 2 + (horiz ? sign * k * 0.5 : 0), y: part.pos_y + part.depth / 2 + (horiz ? 0 : sign * k * 0.5) };
           const sp = snapOpening(len, c.x, c.y, segs, 0.1);
-          if (sp && partFits({ ...part, id: "new", ...sp }, floorParts, solidForParts, area.w, area.d)) { rect = sp; break; }
+          if (sp && fitsPart({ ...part, id: "new", ...sp })) { rect = sp; break; }
         }
       } else {
         const solid = [...solidForParts, ...floorParts.filter((x) => !isOpening(x.kind))];
@@ -1552,7 +1572,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       if (sel?.kind === "item") {
         const it = floorItems.find((v) => v.id === sel.id); if (!it) return;
         const np = { pos_x: snapTo(it.pos_x + dx, 0.001), pos_y: snapTo(it.pos_y + dy, 0.001) };
-        if (itemFits({ ...it, ...np }, floorItems, floorRacks, floorParts, area.w, area.d)) api.updateItem(it.id, np, "ขยับ");
+        if (itemFits({ ...it, ...np }, floorItems, floorRacks, fitParts, area.w, area.d)) api.updateItem(it.id, np, "ขยับ");
         return;
       }
       if (sel?.kind === "part") {
@@ -1586,7 +1606,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
         const tops = [...floorItems.filter((t) => ITEM_DEF[t.kind].surface), ...floorZones.filter((z) => z.kind === "pack")];
         outer: for (const t of tops) for (let yy = t.pos_y; yy + d <= t.pos_y + t.depth + 1e-6; yy += 0.1) for (let xx = t.pos_x; xx + w <= t.pos_x + t.width + 1e-6; xx += 0.1) {
           const c = draft(snapTo(xx, 0.01), snapTo(yy, 0.01));
-          if (itemFits(c, floorItems, floorRacks, floorParts, area.w, area.d) && !floorItems.some((o) => ITEM_DEF[o.kind].small && canPlace(c, [o], Infinity, Infinity) === false)) { spot = { x: c.pos_x, y: c.pos_y }; break outer; }
+          if (itemFits(c, floorItems, floorRacks, fitParts, area.w, area.d) && !floorItems.some((o) => ITEM_DEF[o.kind].small && canPlace(c, [o], Infinity, Infinity) === false)) { spot = { x: c.pos_x, y: c.pos_y }; break outer; }
         }
       }
       if (def.wall) {
@@ -1600,7 +1620,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
             const sp = snapWallItem({ w: def.w, d: def.d }, sg.horiz ? sg.x + c : sg.x + (sg.side === "e" ? -0.3 : sg.w + 0.3), sg.horiz ? sg.y + (sg.side === "s" ? -0.3 : sg.d + 0.3) : sg.y + c, [sg], 0.1);
             if (!sp) continue;
             const cand: WhFloorItem = { ...draft(sp.pos_x, sp.pos_y), width: sp.width, depth: sp.depth, rot: sp.rot, elev: def.wall.elev };
-            if (itemFits(cand, floorItems, floorRacks, floorParts, area.w, area.d)) {
+            if (itemFits(cand, floorItems, floorRacks, fitParts, area.w, area.d)) {
               const ni: WhFloorItem = { ...cand, id: newId() };
               commit((t) => ({ ...t, items: [...t.items, ni] }), [{ kind: "floor", id: floor.id }], `เพิ่ม${def.label}`);
               setMulti([]); setSel({ kind: "item", id: ni.id });
@@ -1632,7 +1652,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       const it = floorItems.find((v) => v.id === id); if (!it) return;
       const ni = { ...it, ...patch };
       const geo = ["pos_x", "pos_y", "width", "depth"].some((k) => k in patch);
-      if (geo && !itemFits(ni, floorItems, floorRacks, floorParts, area.w, area.d)) { warn(`${ITEM_DEF[it.kind].label}ชนชั้นวาง/ผนัง/วัตถุอื่น หรือเกินพื้น`); return; }
+      if (geo && !itemFits(ni, floorItems, floorRacks, fitParts, area.w, area.d)) { warn(`${ITEM_DEF[it.kind].label}ชนชั้นวาง/ผนัง/วัตถุอื่น หรือเกินพื้น`); return; }
       if (patch.label && floorItems.some((v) => v.id !== id && v.label === patch.label) && ITEM_DEF[it.kind].storage) { warn(`รหัส ${patch.label} มีชิ้นอื่นใช้แล้วในชั้นนี้`); return; }
       if (tree && ITEM_DEF[it.kind].storage) { const why = shrinkWhy(id, { ...tree, items: tree.items.map((v) => (v.id === id ? ni : v)) }); if (why) { warn(why); return; } }
       if (geo && !("elev" in patch) && !ITEM_DEF[it.kind].light) ni.elev = itemElevation(ni, floorItems, floorZones);   // โคมไฟคงความสูงเพดาน
@@ -1664,7 +1684,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       let spot: { x: number; y: number } | null = null;
       for (let k = 1; k < 80 && !spot; k++) for (const [sx, sy] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
         const c = { ...it, id: "new", pos_x: snapTo(it.pos_x + sx * (it.width + 0.1) * Math.ceil(k / 4), 0.01), pos_y: snapTo(it.pos_y + sy * (it.depth + 0.1) * Math.ceil(k / 4), 0.01) };
-        if (itemFits(c, floorItems, floorRacks, floorParts, area.w, area.d)) { spot = { x: c.pos_x, y: c.pos_y }; break; }
+        if (itemFits(c, floorItems, floorRacks, fitParts, area.w, area.d)) { spot = { x: c.pos_x, y: c.pos_y }; break; }
       }
       if (!spot) { warn("ไม่มีที่ว่างพอสำหรับสำเนา"); return; }
       const used = [...floorRacksAll.map((r) => r.code), ...floorItemsAll.map((x) => x.label).filter(Boolean)];
@@ -1692,7 +1712,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       let skipped = 0;
       for (const r of rects) {
         const it: WhFloorItem = { id: newId(), floor_id: floor.id, kind: "railing", label: "", ...r, height: ITEM_DEF.railing.h, elev: 0, rot: r.width >= r.depth ? 0 : 1, color: null, levels: 1, bins: 1 };
-        if (itemFits(it, [...floorItems, ...made], floorRacks, floorParts.filter((pp) => pp.id !== zoneOrPartId), area.w, area.d)) made.push(it); else skipped++;
+        if (itemFits(it, [...floorItems, ...made], floorRacks, fitParts.filter((pp) => pp.id !== zoneOrPartId), area.w, area.d)) made.push(it); else skipped++;
       }
       if (!made.length) { warn("รอบบันไดไม่มีที่ว่างให้ตั้งราว (ติดผนัง/ชั้นวาง/วัตถุอื่น)"); return; }
       commit((t) => ({ ...t, items: [...t.items, ...made] }), [{ kind: "floor", id: floor.id }], "กั้นราวรอบบันได");
@@ -2078,7 +2098,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     if (!floor || nav.level !== "floor") return;
     if (kind === "rail") {
       const it: WhFloorItem = { id: newId(), floor_id: floor.id, kind: "railing", label: "", pos_x: r.x, pos_y: r.y, width: r.w, depth: r.d, height: ITEM_DEF.railing.h, elev: 0, rot: r.w >= r.d ? 0 : 1, color: null, levels: 1, bins: 1 };
-      if (!itemFits(it, floorItems, floorRacks, floorParts, area.w, area.d)) { warn("ราวกั้นทับชั้นวาง/ผนัง/วัตถุ หรือเกินพื้น — ลากใหม่ในที่ว่าง"); return; }
+      if (!itemFits(it, floorItems, floorRacks, fitParts, area.w, area.d)) { warn("ราวกั้นทับชั้นวาง/ผนัง/วัตถุ หรือเกินพื้น — ลากใหม่ในที่ว่าง"); return; }
       commit((t) => ({ ...t, items: [...t.items, it] }), [{ kind: "floor", id: floor.id }], "วาดราวกั้น");
       setMulti([]); setSel({ kind: "item", id: it.id });
       return;
@@ -2099,7 +2119,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     const fit = clampIntoFloor(rr, area.w, area.d);
     if (!fit) { warn("ผนังเลยขอบพื้น — ลากให้อยู่ในตึก"); return; }
     const np: WhFloorPart = { id: newId(), floor_id: floor.id, kind: "wall", label: "", ...fit, style: wallStyle === "solid" ? null : wallStyle };
-    if (!partFits(np, floorParts, solidForParts, area.w, area.d)) {
+    if (!fitsPart(np)) {
       // บอกชัดว่าชนอะไร (ผนังกับผนัง/เสา/โซนสี/ทางเดินบนพื้น ไม่นับว่าชน)
       const rk = floorRacks.find((v) => rectsOverlap(v, np)), it = rk ? null : floorItems.find((v) => !isRaisedWallItem(v) && rectsOverlap(v, np));
       warn(rk ? `ผนังทับชั้นวาง ${rk.code} — ลากเลี่ยง หรือย้ายชั้นวางก่อน` : it ? `ผนังทับ${ITEM_DEF[it.kind]?.label ?? "วัตถุ"}${it.label ? ` ${it.label}` : ""} — ลากเลี่ยง หรือย้ายของก่อน` : "ผนังเลยขอบพื้น — ลากให้อยู่ในตึก");
@@ -2233,7 +2253,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       const cx = st.pos_x + st.width / 2, cy = st.pos_y + st.depth / 2;
       const cand = { ...st, width: w, depth: d, rot: 0, pos_x: Math.round(Math.max(0, cx - w / 2) * 1000) / 1000, pos_y: Math.round(Math.max(0, cy - d / 2) * 1000) / 1000 };
       const others = floorItems.filter((x) => !patch.has(x.id)).concat([...patch.values()]);
-      if (itemFits(cand, others, floorRacks, floorParts, area.w, area.d)) patch.set(st.id, cand);
+      if (itemFits(cand, others, floorRacks, fitParts, area.w, area.d)) patch.set(st.id, cand);
     }
     if (patch.size) commit((t) => ({ ...t, items: t.items.map((v) => patch.get(v.id) ?? v) }), [{ kind: "floor", id: floor.id }], "ปรับแท่นวางให้เท่ากล่อง");
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -10,7 +10,7 @@
 import type { StageBox, StageLabel, StageModel, StagePlate, StageDraggable, StageHandles, StagePrism } from "./engine";
 import { drawBuildingExterior, drawDecor, type ExtOut } from "./exterior";
 import {
-  rackColor, stockZoneColor, rackLevelHeights, shade, aisleWarnings, wallSegments, openingSeg, doorClearance, isOpening, WALL_T, openingVert, OPENING_MAX_TOP, partStyle, wallGlassFrom, rackTotalHeight, rackTotalLimit,
+  rackColor, stockZoneColor, rackLevelHeights, shade, aisleWarnings, wallSegments, openingSeg, doorClearance, isOpening, WALL_T, openingVert, OPENING_MAX_TOP, partStyle, wallGlassFrom, floorNeighbor, stairHoles, stairTopEdge, rackTotalHeight, rackTotalLimit,
   parkArea, toStage, lampZone, lampWatts, type ParkArea, paintZoneColor, paintLegend,
   itemColor, itemBaseSize, mobileUnits, MOBILE_UNIT_D, MOBILE_GAP, PACK_TABLE_H, boxColor, boxesOfStack, boxesInBin, binCounts, holderIdOf, glassLevelsOf, type WhBox, type WhBinItem,
   type WhLayoutTree, type WhStockZone, type WhRack, type WhZoneKind, type WhFloorPart, type WallSeg, type WhFloorZone, type WhFloorItem,
@@ -30,7 +30,9 @@ export type Pick =
   | { kind: "building"; id: string } | { kind: "floor"; id: string }
   /** หน้าสาขา: ผนังชั้นของตึก (id = ชั้น) · ของตกแต่งรอบตึก */
   | { kind: "bfloor"; id: string } | { kind: "decor"; id: string }
-  | { kind: "rack"; id: string; level?: number; bin?: number } | { kind: "zone"; id: string } | { kind: "part"; id: string } | { kind: "item"; id: string; unit?: number } | { kind: "box"; id: string };
+  | { kind: "rack"; id: string; level?: number; bin?: number } | { kind: "zone"; id: string } | { kind: "part"; id: string } | { kind: "item"; id: string; unit?: number } | { kind: "box"; id: string }
+  /** ช่องบันไดจากชั้นล่าง: แตะ = ไปชั้นนั้น (id = ชั้นปลายทาง) */
+  | { kind: "stairgo"; id: string };
 export function parsePick(p: string | null): Pick | null {
   if (!p) return null;
   const [k, id, l, b] = p.split(":");
@@ -41,6 +43,7 @@ export function parsePick(p: string | null): Pick | null {
   if (k === "z") return { kind: "zone", id };
   if (k === "p") return { kind: "part", id };
   if (k === "x") return { kind: "box", id };
+  if (k === "sg") return { kind: "stairgo", id };
   if (k === "i") return l === "u" ? { kind: "item", id, unit: Number(b) } : { kind: "item", id };
   if (k === "r") return l != null ? { kind: "rack", id, level: Number(l), bin: Number(b) } : { kind: "rack", id };
   return null;
@@ -165,7 +168,7 @@ export function buildingModel(tree: WhLayoutTree, buildingId: string, o: Opts): 
   floors.forEach((f, i) => {
     const z = i * gap;
     const sel = o.selected?.kind === "floor" && o.selected.id === f.id;
-    floorInterior(tree, f.id, o, 0, 0, z, `f:${f.id}`, out, true, sel ? "sel" : null);
+    floorInterior(tree, f.id, o, 0, 0, z, `f:${f.id}`, out, true, sel ? "sel" : null, i < floors.length - 1 ? gap : undefined);   // บันไดไต่ถึงพื้นชั้นบน (รอบ ②)
     labels.push({ text: `ชั้น ${f.name}`, x: -0.4, y: area.d + 0.4, z: z + 0.3, size: 0.9 });
     area.h = z + gap;
   });
@@ -174,7 +177,7 @@ export function buildingModel(tree: WhLayoutTree, buildingId: string, o: Opts): 
 
 /** ข้างในชั้น 1 ชั้นแบบย่อ (รายละเอียด A): พื้น + โครงอาคาร + โซนพื้น + วัตถุทรงจริง + ชั้นวางเห็นเสา/แผ่นชั้น · ไม่วาดกล่อง/ของในช่อง (เร็ว)
  *  ทุกชิ้นกดได้เป็น pick เดียว · ขยับไปที่ (dx, dy, dz) · full = ผนังรอบตึกเต็มสูง ด้านที่หันเข้ากล้องโปร่ง · ไม่ full = ผนังเตี้ย 1.2 ม. · คืนความสูงของสูงสุด */
-function floorInterior(tree: WhLayoutTree, floorId: string, o: Opts, dx: number, dy: number, dz: number, pick: string, out: { boxes: StageBox[]; plates: StagePlate[] }, full: boolean, outline: "sel" | null): number {
+function floorInterior(tree: WhLayoutTree, floorId: string, o: Opts, dx: number, dy: number, dz: number, pick: string, out: { boxes: StageBox[]; plates: StagePlate[] }, full: boolean, outline: "sel" | null, stairH?: number): number {
   const f = tree.floors.find((x) => x.id === floorId);
   const b = f ? tree.buildings.find((x) => x.id === f.building_id) : undefined;
   if (!b) return 0;
@@ -183,7 +186,7 @@ function floorInterior(tree: WhLayoutTree, floorId: string, o: Opts, dx: number,
   const lo: Opts = { editable: false, stockZones: o.stockZones, zoneColors: o.zoneColors, zoneFilter: o.zoneFilter, fullWalls: full, noHandles: true, lit: null };
   const B: StageBox[] = [], P: StagePlate[] = [], L: StageLabel[] = [];
   P.push({ x: 0, y: 0, z: 0, w: W, d: D, color: "#FFFFFF", opacity: 0.85, grid: true, outline });
-  drawStructure((tree.parts ?? []).filter((p) => p.floor_id === floorId), lo, W, D, B, P, L);
+  drawStructure((tree.parts ?? []).filter((p) => p.floor_id === floorId), lo, W, D, B, P, L, { holes: stairHoles(tree, floorId), stairH });
   const zm = zoneById(o);
   for (const zn of tree.zones.filter((x) => x.floor_id === floorId)) {
     P.push({ x: zn.pos_x, y: zn.pos_y, z: zn.kind === "paint" ? 0.008 : 0.015, w: zn.width, d: zn.depth, color: zn.kind === "paint" ? paintZoneColor(zn, o.stockZones, o.zoneColors) : ZONE_COLOR[zn.kind] ?? ZONE_COLOR.other, opacity: 0.4 });
@@ -403,7 +406,19 @@ function windowFrame(style: string | null, a: number, b: number, sill: number, t
 }
 
 /** โครงอาคารทั้งชั้น: ผนังรอบตึก (+ มุม) · ผนังภายใน · เสา · บันได · ประตู/หน้าต่าง */
-function drawStructure(parts: WhFloorPart[], o: Opts, W: number, D: number, out: StageBox[], plates: StagePlate[], labels: StageLabel[]) {
+/** บันไดเชื่อมชั้น (รอบ ② · 2026-12-10): upName/downName = ชั้นปลายทาง · holes = ช่องบันไดจากชั้นล่าง · stairH = บันไดสูงถึง (หน้าตึก = ถึงพื้นชั้นบน) */
+type StairCtx = { upName?: string; downName?: string; downId?: string; holes?: WhFloorPart[]; stairH?: number };
+const RAIL_C = "#5F5E5A", HOLE_C = "#2C2C2A";
+/** ราวกันตกเส้นตรง (เสาทุก ~1 ม. + ราวบน) */
+function railLine(x0: number, y0: number, x1: number, y1: number, z: number, out: StageBox[], pick?: string) {
+  const horiz = Math.abs(y1 - y0) < 1e-6, L = horiz ? x1 - x0 : y1 - y0, t = 0.04, h = 1.0;
+  if (L <= 0.05) return;
+  const n = Math.max(1, Math.round(L / 1));
+  for (let i = 0; i <= n; i++) { const a = (L - t) * (i / n); out.push(horiz ? { x: x0 + a, y: y0 - t / 2, z, w: t, d: t, h, color: RAIL_C, edges: false, pick } : { x: x0 - t / 2, y: y0 + a, z, w: t, d: t, h, color: RAIL_C, edges: false, pick }); }
+  out.push(horiz ? { x: x0, y: y0 - t / 2, z: z + h - t, w: L, d: t, h: t, color: RAIL_C, edges: false, pick } : { x: x0 - t / 2, y: y0, z: z + h - t, w: t, d: L, h: t, color: RAIL_C, edges: false, pick });
+}
+
+function drawStructure(parts: WhFloorPart[], o: Opts, W: number, D: number, out: StageBox[], plates: StagePlate[], labels: StageLabel[], ctx: StairCtx = {}) {
   const segs = wallSegments(parts, W, D);
   const openings = parts.filter((p) => isOpening(p.kind));
   for (const s of segs) drawWall(s, openings, o, out, plates, W, D, parts);
@@ -425,16 +440,35 @@ function drawStructure(parts: WhFloorPart[], o: Opts, W: number, D: number, out:
       const vertical = p.depth >= p.width;
       const len = vertical ? p.depth : p.width;
       const n = Math.max(3, Math.min(16, Math.round(len / 0.28)));
-      const step = len / n;
+      const step = len / n, topZ = ctx.stairH ?? COL_H * 0.9;
       for (let i = 0; i < n; i++) {
-        const h = ((i + 1) / n) * COL_H * 0.9;
+        const h = ((i + 1) / n) * topZ;
+        // ราวกันตก 2 ข้าง (ข้อเสนอ 3): เสาทุก 2 ขั้น + ราวจับไล่ตามขั้น
+        const t = 0.04;
+        for (const side of [0, 1]) {
+          const sx = vertical ? p.pos_x + (side ? p.width - t : 0) : p.pos_x + i * step, sy = vertical ? p.pos_y + i * step : p.pos_y + (side ? p.depth - t : 0);
+          if (i % 2 === 0) out.push(vertical ? { x: sx, y: sy + step / 2 - t / 2, z: h, w: t, d: t, h: 0.9, color: RAIL_C, edges: false, pick, dragId } : { x: sx + step / 2 - t / 2, y: sy, z: h, w: t, d: t, h: 0.9, color: RAIL_C, edges: false, pick, dragId });
+          out.push(vertical ? { x: sx, y: sy, z: h + 0.86, w: t, d: step, h: t, color: RAIL_C, edges: false, pick, dragId } : { x: sx, y: sy, z: h + 0.86, w: step, d: t, h: t, color: RAIL_C, edges: false, pick, dragId });
+        }
         out.push(vertical ? { x: p.pos_x, y: p.pos_y + i * step, z: 0, w: p.width, d: step, h, color: shade(STAIR_C, i % 2 ? -0.05 : 0), edges: false, pick, dragId }
           : { x: p.pos_x + i * step, y: p.pos_y, z: 0, w: step, d: p.depth, h, color: shade(STAIR_C, i % 2 ? -0.05 : 0), edges: false, pick, dragId });
       }
-      if (outline) out.push({ x: p.pos_x - 0.04, y: p.pos_y - 0.04, z: 0, w: p.width + 0.08, d: p.depth + 0.08, h: COL_H * 0.9 + 0.04, color: "#000000", opacity: 0, outline, dragId });
-      labels.push({ text: p.label || "บันได", x: p.pos_x + p.width / 2, y: p.pos_y + p.depth / 2, z: COL_H + 0.3, size: 0.45, color: "#5F5E5A" });
+      if (outline) out.push({ x: p.pos_x - 0.04, y: p.pos_y - 0.04, z: 0, w: p.width + 0.08, d: p.depth + 0.08, h: topZ + 0.04, color: "#000000", opacity: 0, outline, dragId });
+      labels.push({ text: `${p.label || "บันได"}${ctx.upName ? ` · ขึ้น ${ctx.upName}` : ""}`, x: p.pos_x + p.width / 2, y: p.pos_y + p.depth / 2, z: Math.max(COL_H, topZ) + 0.3, size: 0.45, color: "#5F5E5A" });
     }
     if (p.label && (p.kind === "door" || p.kind === "window" || p.kind === "column")) labels.push({ text: p.label, x: p.pos_x + p.width / 2, y: p.pos_y + p.depth / 2, z: (p.kind === "column" ? COL_H : openingH(p)) + 0.3, size: 0.4, color: "#5F5E5A" });
+  }
+  // ช่องบันไดจากชั้นล่าง (รอบ ②): พื้นเป็นช่องมืด + ขั้นบันไดลง + ราวกันตก 3 ด้าน (เว้นด้านที่ขึ้นมาถึง) · แตะ = ไปชั้นล่าง
+  for (const h of ctx.holes ?? []) {
+    const pick = ctx.downId ? `sg:${ctx.downId}` : undefined;
+    plates.push({ x: h.pos_x, y: h.pos_y, z: 0.006, w: h.width, d: h.depth, color: HOLE_C, opacity: 0.6 });
+    const vertical = h.depth >= h.width, len = vertical ? h.depth : h.width, n = Math.max(3, Math.min(16, Math.round(len / 0.28)));
+    for (let i = 1; i < n; i++) { const a = (len / n) * i; plates.push(vertical ? { x: h.pos_x, y: h.pos_y + a, z: 0.008, w: h.width, d: 0.03, color: "#888780", opacity: 0.9 } : { x: h.pos_x + a, y: h.pos_y, z: 0.008, w: 0.03, d: h.depth, color: "#888780", opacity: 0.9 }); }
+    const x0 = h.pos_x, y0 = h.pos_y, x1 = h.pos_x + h.width, y1 = h.pos_y + h.depth, top = stairTopEdge(h);
+    const edges: Record<"n" | "s" | "e" | "w", [number, number, number, number]> = { w: [x0, y0, x0, y1], e: [x1, y0, x1, y1], n: [x0, y0, x1, y0], s: [x0, y1, x1, y1] };
+    for (const [k, [a, b, c, d]] of Object.entries(edges)) if (k !== top) railLine(a, b, c, d, 0, out, pick);
+    out.push({ x: x0, y: y0, z: 0, w: h.width, d: h.depth, h: 1.0, color: "#000000", opacity: 0, edges: false, pick });
+    labels.push({ text: `ช่องบันได${ctx.downName ? ` · ลง ${ctx.downName}` : ""}`, x: x0 + h.width / 2, y: y0 + h.depth / 2, z: 1.3, size: 0.45, color: "#5F5E5A" });
   }
 }
 
@@ -466,7 +500,8 @@ export function floorModel(tree0: WhLayoutTree, floorId: string, o: Opts): Stage
   let handles: StageHandles | null = null;
   const single = !o.multi || o.multi.length <= 1;
   const parts = (tree.parts ?? []).filter((x) => x.floor_id === floorId);
-  drawStructure(parts, o, area.w, area.d, boxes, plates, labels);
+  const upF = floorNeighbor(tree0, floorId, 1), downF = floorNeighbor(tree0, floorId, -1);
+  drawStructure(parts, o, area.w, area.d, boxes, plates, labels, { upName: upF?.name, downName: downF?.name, downId: downF?.id, holes: stairHoles(tree0, floorId) });
   area.h = WALL_H;
   for (const p of parts) {
     if (o.editable) draggables.push({ id: p.id, x: p.pos_x, y: p.pos_y, w: p.width, d: p.depth, z: 0 });
