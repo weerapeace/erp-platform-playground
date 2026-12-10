@@ -46,6 +46,7 @@ import { useFileDrop } from "@/components/file-drop";
 import { sceneToSvgText, versionFileName } from "@/lib/vector-editor/save";
 import { publishHandoffResult, readVectorHandoff } from "@/lib/vector-editor/handoff";
 import { pagesToPdf } from "@/lib/vector-editor/save-pdf";
+import { embedEditablePdf } from "@/lib/vector-editor/editable-pdf";
 import { artboardLabel, combinePages, cropToArtboard, splitArtboards } from "@/lib/vector-editor/artboards";
 import { useArtboardActions } from "@/components/vector-editor/use-artboard-actions";
 import { downloadVectorVersion } from "@/lib/vector-editor/open";
@@ -581,7 +582,9 @@ export function VectorEditorView({ id }: { id: string }) {
         const edited = pageSvgs.map((s, i) => (srcIdx[i] == null || !base || base[srcIdx[i]!] !== s ? i : -1)).filter((i) => i >= 0);
         const isPdf = kind === "pdf" || kind === "ai";
         const origPdf = isPdf && current ? await downloadVectorVersion(file.id, current.id, current.size_bytes).catch(() => null) : null;
-        const bytes = await pagesToPdf({ pageSvgs, mmPerUnit: pageSvgs.map(() => scene.mmPerUnit), editedIdx: edited, srcIdx, origPdf, images: doc.images, title: file.name });
+        const drawn = await pagesToPdf({ pageSvgs, mmPerUnit: pageSvgs.map(() => scene.mmPerUnit), editedIdx: edited, srcIdx, origPdf, images: doc.images, title: file.name });
+        // ฝังสำเนาแก้ต่อได้ (กลุ่ม/ชื่อ/ล็อก/ตำแหน่งเส้น/อาร์ตบอร์ด) — PDF เก็บแค่ภาพ เปิดใหม่แล้วกลุ่มหาย (lib/vector-editor/editable-pdf)
+        const bytes = await embedEditablePdf(drawn, { v: 1, svg: await sceneToSvgText(scene, (iid) => urls?.get(iid)) });
         f = new File([bytes as BlobPart], versionFileName(file.name, 0, 1).replace(/.svg$/, ".pdf"), { type: "application/pdf" });
       } else {
         const text = svgText ?? await sceneToSvgText(scene, (iid) => urls?.get(iid));

@@ -19,6 +19,7 @@ import { prepareSvgPage, type VFontUse, type VImage, type VTreeNode } from "./im
 import { psdToSvg } from "./import-psd";
 import { hpglToSvg, parseHpgl } from "./import-plt";
 import { sniffVectorKind, type VectorKind } from "./shared";
+import { readEditablePdf } from "./editable-pdf";
 
 export type VIssueCode =
   | "ai-regrouped" | "font-missing" | "link-missing" | "script-removed" | "external-removed"
@@ -56,6 +57,8 @@ export type ImportOptions = {
   /** PLT/HPGL: หน่วยไฟล์ต่อ 1 มม. (ค่าเริ่ม 40 ตามมาตรฐาน) */
   pltUnitsPerMm?: number;
   maxPages?: number;
+  /** ไม่ใช้สำเนาแก้ต่อได้ที่ฝังใน PDF (editable-pdf) — อ่านจากภาพใน PDF ตรง ๆ */
+  ignoreEditable?: boolean;
   /** ตัวแปลงรูปสำหรับอบหน้ากากความโปร่งใส (SMask) เข้ารูป · ไม่ส่ง = ของเบราว์เซอร์ · null = ไม่อบ (bake-masks.ts) */
   imageCodec?: ImageCodec | null;
   onProgress?: (step: string, pct: number) => void;
@@ -106,6 +109,7 @@ export async function importVectorBytes(bytes: Uint8Array, kind: VectorKind, opt
   let dxf: DxfInfo | undefined;
   const extraImages: VImage[] = [];
   const head = sniffVectorKind(bytes.subarray(0, 1024));
+  const editable = (kind === "pdf" || (kind === "ai" && head === "pdf")) && !opts.ignoreEditable ? await readEditablePdf(bytes) : null;
 
   const fromPdf = async (pdf: Uint8Array, base: number) => {
     const r = await pdfToSvgPages(pdf, { max: maxPages, inspect: true, onPage: (d, n) => prog(`แปลงหน้า ${d}/${n}`, base + Math.round(((100 - base) * 0.8 * d) / n)) });
@@ -123,6 +127,11 @@ export async function importVectorBytes(bytes: Uint8Array, kind: VectorKind, opt
     // ไฟล์ที่บันทึกจากตัวแก้ไขก่อนแก้บั๊กพื้นดำ ยังมี <mask> ค้าง → อบตอนเปิดด้วย (เปิดใหม่แล้วหายเอง)
     const codec = opts.imageCodec === undefined ? browserImageCodec() : opts.imageCodec;
     raw.push({ svg: (await bakeSoftMasks(td.decode(bytes), codec)).svg, topGroupsAsLayers: true });
+  } else if (editable) {
+    // PDF ที่บันทึกจากตัวแก้ไขนี้ (หลายอาร์ตบอร์ด) → เปิดจากสำเนาแก้ต่อได้ที่ฝังไว้: กลุ่ม · ชื่อ · ล็อก/ซ่อน · ตำแหน่งเส้น · อาร์ตบอร์ด ครบ
+    prog("อ่านงานที่บันทึกจากตัวแก้ไข", 10);
+    const codec = opts.imageCodec === undefined ? browserImageCodec() : opts.imageCodec;
+    raw.push({ svg: (await bakeSoftMasks(editable.svg, codec)).svg, topGroupsAsLayers: true });
   } else if (kind === "pdf" || (kind === "ai" && head === "pdf")) {
     prog("โหลดตัวแปลง PDF", 5);
     await fromPdf(bytes, 10);
