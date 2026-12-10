@@ -3,6 +3,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { guardApi, apiCan } from "@/lib/api-auth";
 import { writeAuditMany, auditDiff, type AuditEntry } from "@/lib/audit";
+import { cleanFloorPaint } from "@/lib/warehouse-paint";
 import {
   binLocations, placedByZone, type WhBinLoc,
   fixLampElev, cleanSite, cleanBuilding, cleanFloor, cleanRack, cleanZone, cleanPart, cleanItem, cleanTemplate, ITEM_DEF, cleanBoxFields, BOX_CM, cleanBinFields, cleanBoxLines, sameProduct, holderOf, holderBinCode, primaryLocation, isLayoutLocation, canPlace, isUuid, isHexColor, snapshotKey, PART_KIND_LABEL, nextDraftLabel,
@@ -545,6 +546,19 @@ export async function POST(request: NextRequest) {
         // หน้าเว็บรุ่นก่อนรอบ 2 ไม่ส่ง parts → ไม่แตะโครงอาคาร (กันลบทิ้งทั้งหมด)
         if (Array.isArray(body.parts)) await saveChildren(admin, "part", String(body.floor_id), body.parts, audits, who);
         if (Array.isArray(body.items)) await saveChildren(admin, "item", String(body.floor_id), body.items, audits, who);
+        // ทาสีผนังรอบตึก (รอบ 4b): ส่งมา = บันทึก · ไม่ส่ง (หน้าเว็บรุ่นเก่า) = ไม่แตะ
+        if (body.wall_paint !== undefined) {
+          const fid = String(body.floor_id);
+          const { data: fr, error: fe } = await admin.from(T.floor).select("name, wall_paint").eq("id", fid).maybeSingle();
+          if (fe) throw new Bad("อ่านข้อมูลเดิมไม่ได้", 500);
+          const next = cleanFloorPaint(body.wall_paint), before = (fr?.wall_paint ?? null) as Row | null;
+          if (JSON.stringify(before) !== JSON.stringify(next)) {
+            const { error } = await admin.from(T.floor).update({ wall_paint: next }).eq("id", fid);
+            if (error) throw new Bad("บันทึกสีผนังไม่ได้ ลองใหม่อีกครั้ง", 500);
+            audits.push({ action: "update", entityType: ENTITY.floor, entityId: fid, actorId: who.id, actorName: who.name,
+              metadata: { label: `ทาสีผนังรอบตึก ชั้น ${fr?.name ?? ""}`, changes: auditDiff({ wall_paint: before } as Row, { wall_paint: next } as unknown as Row) } });
+          }
+        }
         break;
       case "save_template": {
         const v = (body.template ?? {}) as Row;

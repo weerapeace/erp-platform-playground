@@ -28,6 +28,8 @@ export type StageBox = {
   fade?: HandleEdge;
   /** เรืองแสงเอง (โคมไฟที่เปิด) — ไม่ขึ้นกับแสงในฉาก */
   glow?: boolean;
+  /** ลวดลายผิวผนัง (ทาสีผนัง รอบ 4b) — วาดจากโค้ดบน canvas · สีลาย = color */
+  tex?: "paint" | "tile" | "brick" | "wood" | "concrete";
 };
 export type StagePlate = { x: number; y: number; z: number; w: number; d: number; color: string; opacity?: number; outline?: "sel" | "hit" | null; pick?: string; dragId?: string; grid?: boolean; fade?: HandleEdge };
 /** แท่งสามเหลี่ยม (หลังคาจั่ว/ฟันเลื่อย · 2026-12-09) — กรอบ x,y,z,w,d,h · สันหลังคาวิ่งตามแกน axis
@@ -91,7 +93,7 @@ export type StageLighting = {
   indirect: number;
 };
 export type StageHeat = { x: number; y: number; w: number; d: number; cols: number; rows: number; rgba: Uint8ClampedArray };
-export type StageTool = "select" | "hand" | "orbit" | "resize" | "measure" | "wall" | "rail" | "box" | "erase" | "paint";
+export type StageTool = "select" | "hand" | "orbit" | "resize" | "measure" | "wall" | "rail" | "box" | "erase" | "paint" | "wallpaint";
 /** ยางลบ / ถังสี (2026-12-09): rect = ลาก (ยางลบ = แนวผนัง · ถังสี = สี่เหลี่ยม) · null = แตะ (x,y = จุดที่แตะบนพื้น/ผนัง · pick = ชิ้นที่แตะ) */
 export type StageFloorToolEvent = { rect: StageRect | null; x: number; y: number; pick: string | null };
 /** ความหนาผนังที่วาดด้วยเครื่องมือ "วาดผนัง" (เมตร · ตรงกับ WALL_T ใน lib/warehouse-layout) */
@@ -318,12 +320,46 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
   const edges = (geo: Three, color: string, opacity: number) =>
     new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color, transparent: opacity < 1, opacity }));
 
+  // ลวดลายผิว (ทาสีผนัง): ลายเทาอ่อนบน canvas ครั้งเดียวต่อแบบ · คูณกับสีของกล่อง · ต่อกล่อง = สำเนาที่ตั้งจำนวนซ้ำตามขนาด
+  const texBase = new Map<string, Three>();
+  const TEX_M: Record<Exclude<StageBox["tex"], "paint" | undefined>, number> = { tile: 0.6, brick: 0.5, wood: 1.2, concrete: 1.5 };   // 1 รูป = กี่เมตร
+  function texFor(kind: Exclude<StageBox["tex"], "paint" | undefined>, u: number, v: number): Three {
+    let base = texBase.get(kind);
+    if (!base) {
+      const S = 128, cv = document.createElement("canvas"); cv.width = cv.height = S;
+      const g = cv.getContext("2d")!;
+      g.fillStyle = "#ffffff"; g.fillRect(0, 0, S, S);
+      g.strokeStyle = "#9a9a9a"; g.lineWidth = 3;
+      if (kind === "tile") { g.strokeRect(1.5, 1.5, S / 2 - 1, S / 2 - 1); g.strokeRect(S / 2 + 1.5, 1.5, S / 2 - 3, S / 2 - 1); g.strokeRect(1.5, S / 2 + 1.5, S / 2 - 1, S / 2 - 3); g.strokeRect(S / 2 + 1.5, S / 2 + 1.5, S / 2 - 3, S / 2 - 3); }
+      else if (kind === "brick") {
+        const rh = S / 4;
+        for (let r = 0; r < 4; r++) { g.fillStyle = r % 2 ? "#e6e6e6" : "#f2f2f2"; g.fillRect(0, r * rh, S, rh); g.beginPath(); g.moveTo(0, r * rh); g.lineTo(S, r * rh); for (let c = (r % 2) * (S / 4); c < S; c += S / 2) { g.moveTo(c, r * rh); g.lineTo(c, (r + 1) * rh); } g.stroke(); }
+      } else if (kind === "wood") {
+        const pw = S / 6;
+        for (let k = 0; k < 6; k++) { g.fillStyle = k % 2 ? "#ececec" : "#f7f7f7"; g.fillRect(k * pw, 0, pw, S); g.beginPath(); g.moveTo(k * pw, 0); g.lineTo(k * pw, S); g.stroke(); }
+        g.strokeStyle = "#cfcfcf"; g.lineWidth = 1; for (let y = 8; y < S; y += 13) { g.beginPath(); g.moveTo(0, y); g.bezierCurveTo(S / 3, y + 4, (2 * S) / 3, y - 4, S, y); g.stroke(); }
+      } else {
+        // ปูนเปลือย: จุดด่างสุ่มแบบคงที่ (ไม่สุ่มใหม่ทุกครั้ง) + รูแบบหล่อ
+        let s = 7; const rnd = () => ((s = (s * 9301 + 49297) % 233280) / 233280);
+        for (let k = 0; k < 260; k++) { const c = 215 + Math.floor(rnd() * 40); g.fillStyle = `rgb(${c},${c},${c})`; g.fillRect(rnd() * S, rnd() * S, 2 + rnd() * 6, 2 + rnd() * 6); }
+        g.fillStyle = "#b0b0b0"; for (const [x, y] of [[S * 0.15, S * 0.25], [S * 0.85, S * 0.25], [S * 0.15, S * 0.75], [S * 0.85, S * 0.75]]) { g.beginPath(); g.arc(x, y, 3, 0, Math.PI * 2); g.fill(); }
+      }
+      base = new THREE.CanvasTexture(cv);
+      base.wrapS = base.wrapT = THREE.RepeatWrapping;
+      texBase.set(kind, base);
+    }
+    const t = base.clone();
+    t.needsUpdate = true;
+    t.repeat.set(Math.max(0.2, u / TEX_M[kind]), Math.max(0.2, v / TEX_M[kind]));
+    return t;
+  }
+
   function addBox(b: StageBox) {
     const geo = new THREE.BoxGeometry(Math.max(b.w, 0.01), Math.max(b.h, 0.01), Math.max(b.d, 0.01));
     const op = b.opacity ?? 1;
     const mat = b.glow
       ? new THREE.MeshBasicMaterial({ color: b.color, transparent: op < 1, opacity: op })
-      : new THREE.MeshStandardMaterial({ color: b.color, roughness: 0.7, metalness: 0.05, transparent: op < 1, opacity: op, depthWrite: op >= 0.6 });
+      : new THREE.MeshStandardMaterial({ color: b.color, roughness: 0.7, metalness: 0.05, transparent: op < 1, opacity: op, depthWrite: op >= 0.6, ...(b.tex && b.tex !== "paint" ? { map: texFor(b.tex, Math.max(b.w, b.d), b.h) } : {}) });
     const mesh = new THREE.Mesh(geo, mat);
     if (b.fade) { mat.transparent = true; fades.push({ obj: mesh, side: b.fade, op }); }
     mesh.position.copy(W(b.x + b.w / 2, b.y + b.d / 2, b.z + b.h / 2));

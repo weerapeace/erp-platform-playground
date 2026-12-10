@@ -139,6 +139,14 @@ export function drawBuildingExterior(b: WhBuilding, floors: WhFloor[], partsOf: 
       out.boxes.push({ x: b.pos_x, y: b.pos_y, z, w: W, d: D, h: 0.12, color: shade(st.wall, o.night ? -0.6 : -0.3), opacity: op, edges: false, pick, dragId });
       for (const [face] of faces) for (const [s0, s1] of spans.get(face)!) out.boxes.push(faceBox(b, face, s0, s1 - s0, z, FH, WALL_T, -WALL_T, wallFill, { opacity: wallOp, glow: glassWall && lit, pick, dragId }));
     }
+    // ทาสีผนังด้านนอกตึก (รอบ 4b · ข้อเสนอ 2): ต่อชั้น ต่อด้าน · สองสี = แบ่งที่ความสูง sh ของชั้นนั้น
+    if (f?.wall_paint && !glassWall) for (const [face] of faces) {
+      const sp = f.wall_paint[face]?.o;
+      if (!sp) continue;
+      const bands: [number, number, string][] = sp.c2 && sp.sh != null ? [[0, Math.min(FH, sp.sh), sp.c2], [Math.min(FH, sp.sh), FH - BAND_H, sp.c]] : [[0, FH - BAND_H, sp.c]];
+      for (const [z0, z1, c] of bands) if (z1 - z0 > 0.01) for (const [s0, s1] of spans.get(face)!)
+        out.boxes.push(faceBox(b, face, s0, s1 - s0, z + z0, z1 - z0, 0.01, 0.002, o.night ? shade(c, -0.45) : c, { opacity: op, pick, dragId, ...(sp.f ? { tex: sp.f } : {}) }));
+    }
     // ขอบแบ่งชั้น
     out.boxes.push({ x: b.pos_x - 0.08, y: b.pos_y - 0.08, z: z + FH - BAND_H, w: W + 0.16, d: D + 0.16, h: BAND_H, color: band, opacity: op, edges: false, pick, dragId });
     if (lifted) { topZ = z + FH; continue; }

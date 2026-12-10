@@ -11,6 +11,7 @@
  *        + erp_wh_rack_templates (เทมเพลตของเรา) + erp_wh_floor_versions (ประวัติผังชั้น) · API /api/inventory/layout
  * คู่มือ: docs/warehouse-layout-3d.md
  */
+import { cleanPartPaint, type FloorPaint, type PartPaint } from "@/lib/warehouse-paint";
 
 export type WhSite = { id: string; name: string; sort: number; grid_w: number; grid_d: number;
   /** ทิศเหนือของผังสาขา (องศาตามเข็มนาฬิกาจากด้านบน · รอบ ④ 2026-12-10) — แดด/เงาภาพรวมสาขา */
@@ -22,7 +23,8 @@ export type WhBuilding = { id: string; site_id: string; code: string; name: stri
   north_deg?: number;
   /** ดีไซน์ตึกจากข้างนอก (2026-12-09) · null = ค่าเริ่ม — อ่านผ่าน buildingStyle() เสมอ */
   style?: WhBuildingStyle | null };
-export type WhFloor = { id: string; building_id: string; name: string; sort: number };
+export type WhFloor = { id: string; building_id: string; name: string; sort: number;
+  /** ทาสีผนังรอบตึก (รอบ 4b · lib/warehouse-paint) — บันทึกผ่าน save_floor เท่านั้น (cleanFloor ไม่แตะ) */ wall_paint?: FloorPaint | null };
 export type WhRack = {
   id: string; floor_id: string; code: string; pos_x: number; pos_y: number; width: number; depth: number; levels: number; bins: number; warehouse_id: string | null;
   /** สีเฉพาะตัว (#RRGGBB) · null = ใช้สีตามโซนสต็อก */
@@ -45,6 +47,7 @@ export type WhZoneKind = "lift" | "door" | "pack" | "aisle" | "nogo" | "other" |
 export type WhPartKind = "wall" | "column" | "door" | "window" | "stairs" | "gap";
 export type WhFloorPart = { id: string; floor_id: string; kind: WhPartKind; label: string; pos_x: number; pos_y: number; width: number; depth: number;
   /** หน้าต่าง: ขอบล่างสูงจากพื้น (ม.) · ไม่ใส่ = 0.8 */ sill_h?: number | null;
+  /** ทาสีผนังภายใน/เสา แยกด้าน (รอบ 4b · lib/warehouse-paint) */ paint?: PartPaint | null;
   /** หน้าต่าง/ประตู: ความสูงช่อง (ม.) · ไม่ใส่ = หน้าต่าง 1.2 / ประตู 2.1 */ height?: number | null;
   /** แบบ (2026-12-10): หน้าต่าง/ประตู/ผนัง — ดู PART_STYLES · ไม่ใส่ = แบบแรกของชนิดนั้น */ style?: string | null };
 /** แบบของหน้าต่าง/ประตู/ผนัง (เจ้าของเลือก 2026-12-10) · ค่าเริ่ม = ตัวแรก · w/sill/h = ขนาดตั้งต้นเมื่อเลือกแบบนี้ */
@@ -628,6 +631,7 @@ export function cleanPart(v: Partial<WhFloorPart>): Omit<WhFloorPart, "id" | "fl
     width: r3(clamp(num(v.width, PART_DEFAULT[kind].w), 0.1, 60)), depth: r3(clamp(num(v.depth, PART_DEFAULT[kind].d), 0.1, 60)),
     ...cleanOpeningHeights(kind, v),
     style: hasStyles(kind) && v.style && (PART_STYLES[kind] as readonly { key: string }[]).some((x) => x.key === v.style) ? String(v.style) : null,
+    paint: kind === "wall" || kind === "column" ? cleanPartPaint(v.paint) : null,
   };
 }
 /** ความสูงช่องเปิด: หน้าต่าง ขอบล่าง 0-2.6 · สูง 0.2 ถึง (2.8 - ขอบล่าง) · ประตู สูง 1.5-2.8 · อย่างอื่น = ไม่มี */
@@ -686,7 +690,7 @@ export function floorSnapshot(tree: Pick<WhLayoutTree, "racks" | "zones" | "part
 const RACK_KEYS = ["code", "pos_x", "pos_y", "width", "depth", "levels", "bins", "warehouse_id", "color", "level_heights", "parked"] as const;
 const ZONE_KEYS = ["label", "kind", "pos_x", "pos_y", "width", "depth", "style", "color", "warehouse_id"] as const;
 const ITEM_KEYS = ["kind", "label", "pos_x", "pos_y", "width", "depth", "height", "elev", "rot", "color", "levels", "bins", "parked", "watts", "light_zone", "kelvin", "ref", "grp", "grp_label", "grp_src"] as const;
-const PART_KEYS = ["kind", "label", "pos_x", "pos_y", "width", "depth", "sill_h", "height", "style"] as const;
+const PART_KEYS = ["kind", "label", "pos_x", "pos_y", "width", "depth", "sill_h", "height", "style", "paint"] as const;
 // parked: เวอร์ชันเก่าไม่มีช่องนี้ = ไม่ได้พัก (false) — กันนับว่า "เปลี่ยน" ทุกตัว
 const pickKeys = (o: Record<string, unknown>, keys: readonly string[]) => keys.map((k) => { const v = o[k]; return k === "parked" ? !!v : typeof v === "number" ? Math.round(v * 1000) / 1000 : Array.isArray(v) ? v.map(Number) : v ?? null; });
 /** ลายนิ้วมือของผังชั้น — เท่ากัน = ผังเหมือนเดิม (ไม่จดเวอร์ชันซ้ำ) */

@@ -22,6 +22,8 @@ import { apiFetch } from "@/lib/api";
 import { shortcutKey } from "@/lib/shortcut-key";
 import { Warehouse3D, siteModel, buildingModel, floorModel, parsePick, type StageRect, type StageTool, type StageFloorToolEvent } from "@/components/warehouse-3d";
 import { PaintBrushBar, PaintLegend, type PaintBrush } from "./paint-tools";
+import { WallPaintBar, DEFAULT_WALL_BRUSH, type WallBrush } from "./wall-paint-bar";
+import { applyPaint, faceSpec, isPerim, roomFaces, usedPaintColors, type PaintSpec, type WallFace } from "@/lib/warehouse-paint";
 import { BoardToolbox, BoardFullscreenButton, type BoardToolGroup } from "@/components/board-kit";
 import { FullscreenStage, useFullscreenStage } from "@/components/fullscreen-stage";
 import {
@@ -257,7 +259,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     // โหมดทดลอง: ชั้นที่ทดลองอยู่ = บันทึกลงร่าง (ไม่แตะผังจริง)
     const dr = draftRef.current;
     if (dr && dr.floor_id === t.id) return { action: "save_draft", id: dr.id, snapshot: floorSnapshot(d, t.id) };
-    return { action: "save_floor", floor_id: t.id, racks: d.racks.filter((r) => r.floor_id === t.id), zones: d.zones.filter((z) => z.floor_id === t.id), parts: (d.parts ?? []).filter((x) => x.floor_id === t.id), items: (d.items ?? []).filter((x) => x.floor_id === t.id) };
+    return { action: "save_floor", floor_id: t.id, racks: d.racks.filter((r) => r.floor_id === t.id), zones: d.zones.filter((z) => z.floor_id === t.id), parts: (d.parts ?? []).filter((x) => x.floor_id === t.id), items: (d.items ?? []).filter((x) => x.floor_id === t.id), wall_paint: d.floors.find((f) => f.id === t.id)?.wall_paint ?? null };
   };
   const flush = useCallback(async () => {
     if (flushing.current) { timer.current = setTimeout(() => void flush(), 300); return; }
@@ -332,6 +334,46 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     dataRef.current = nd; setData(nd);
     queue(targets);
   }, [queue, toast]);
+  /** ทาสีผนัง: คลิกด้านผนัง/เสา → ทา/ล้าง/ดูดสี ตามแปรง · บันทึก+ย้อนผ่าน commit เดิม (ประวัติ audit ฝั่ง API) */
+  const paintWallAt = (k: NonNullable<ReturnType<typeof parsePick>>) => {
+    const fl = floor, tr0 = dataRef.current;
+    if (!fl || !tr0) return;
+    const parts = (tr0.parts ?? []).filter((x) => x.floor_id === fl.id);
+    const face: WallFace | null = k.kind === "wallface" ? { seg: k.id, face: k.face } : k.kind === "part" && parts.find((x) => x.id === k.id)?.kind === "column" ? { seg: k.id, face: "a" } : null;
+    if (!face) { toast.info(tr("คลิกที่ผนังหรือเสาเพื่อทาสี", "Click a wall or column to paint it")); return; }
+    const flRow = tr0.floors.find((f) => f.id === fl.id);
+    const b = wallBrush;
+    if (altRef.current) {
+      const sp = faceSpec(flRow, parts, face);
+      if (!sp) { toast.info(tr("ผนังด้านนี้ยังไม่ได้ทาสี", "This side isn't painted yet")); return; }
+      setWallBrush({ ...b, c: sp.c, f: sp.f ?? "paint", c2: sp.c2 ?? b.c2, sh: sp.sh ?? b.sh, cover: sp.c2 ? "half" : b.cover === "half" ? "wall" : b.cover, target: "upper", erase: false });
+      toast.success(tr("ดูดสีแล้ว — คลิกผนังอื่นเพื่อทาสีเดียวกัน", "Colour picked — click another wall to apply it"));
+      return;
+    }
+    let faces: WallFace[];
+    if (b.cover === "room" && face.face !== "o") faces = roomFaces(parts, area.w, area.d, face);
+    else {
+      const opp = (f: WallFace): WallFace | null => isPerim(f.seg) ? { seg: f.seg, face: f.face === "o" ? "i" : "o" } : f.face === "a" && parts.find((x) => x.id === f.seg)?.kind === "wall" ? { seg: f.seg, face: "b" } : f.face === "b" ? { seg: f.seg, face: "a" } : null;
+      faces = b.side === "outside" && isPerim(face.seg) ? [{ seg: face.seg, face: "o" }] : [face];
+      if (b.side === "both") { const o2 = opp(face); if (o2) faces.push(o2); }
+    }
+    // โหมดทดลอง: ร่างเก็บแค่ชิ้นในชั้น — ผนังรอบตึกเก็บที่ชั้นจริง จึงข้าม
+    if (draftRef.current?.floor_id === fl.id && faces.some((f) => isPerim(f.seg))) {
+      faces = faces.filter((f) => !isPerim(f.seg));
+      toast.warning(tr("โหมดทดลอง: ทาสีผนังรอบตึกไม่ได้ (ทาได้เฉพาะผนังภายใน/เสา)", "Draft mode: outer walls can't be painted (inner walls / columns only)"));
+      if (!faces.length) return;
+    }
+    const spec: PaintSpec | null = b.erase ? null : { c: b.c, ...(b.f !== "paint" ? { f: b.f } : {}), ...(b.cover === "half" ? { c2: b.c2, sh: b.sh } : {}) };
+    const res = applyPaint(flRow ?? { wall_paint: null }, parts, faces, spec);
+    const label = b.erase ? tr("ล้างสีผนัง", "Remove wall paint") : faces.length > 2 ? tr(`ทาสีทั้งห้อง (${faces.length} ด้าน)`, `Paint whole room (${faces.length} sides)`) : tr("ทาสีผนัง", "Paint wall");
+    commit((t) => ({ ...t, floors: t.floors.map((f) => (f.id === fl.id ? { ...f, wall_paint: res.wall_paint } : f)), parts: t.parts.map((x) => (res.parts.has(x.id) ? { ...x, paint: res.parts.get(x.id) ?? null } : x)) }), [{ kind: "floor", id: fl.id }], label);
+  };
+  const clearWallPaint = () => {
+    const fl = floor;
+    if (!fl) return;
+    commit((t) => ({ ...t, floors: t.floors.map((f) => (f.id === fl.id ? { ...f, wall_paint: null } : f)), parts: t.parts.map((x) => (x.floor_id === fl.id && x.paint ? { ...x, paint: null } : x)) }), [{ kind: "floor", id: fl.id }], tr("ล้างสีผนังทั้งชั้น", "Clear all wall paint on this floor"));
+    toast.undo(tr("ล้างสีผนังทั้งชั้นแล้ว", "Cleared all wall paint on this floor"), undo);
+  };
   const undo = useCallback(() => {
     const last = undoStack.current.pop(); setUndoCount(undoStack.current.length);
     const d = dataRef.current;
@@ -386,6 +428,10 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   const [lenUnit, setLenUnit] = useUserPref<LenUnit>("warehouse3d_len_unit", "m", (v) => (isLenUnit(v) ? v : null));
   const lenCtx = useMemo(() => ({ unit: lenUnit, setUnit: setLenUnit }), [lenUnit, setLenUnit]);
   const [qualityPref, setQualityPref] = useUserPref<StageQuality | null>("warehouse3d_quality", null, (v) => (v === "low" || v === "mid" || v === "high" ? v : null));
+  // ทาสีผนัง (รอบ 4b): แปรงตอนนี้ + Alt ตอนกด (Alt+คลิก = ดูดสี)
+  const [wallBrush, setWallBrush] = useState<WallBrush>(DEFAULT_WALL_BRUSH);
+  const altRef = useRef(false);
+  useEffect(() => { const on = (e: PointerEvent) => { altRef.current = e.altKey; }; window.addEventListener("pointerdown", on, true); return () => window.removeEventListener("pointerdown", on, true); }, []);
   const [camCones, setCamCones] = useUserPref<boolean>("warehouse3d_cam_cones", false, (v) => (typeof v === "boolean" ? v : null));
   const [lightOffMap, setLightOffMap] = useUserPref<Record<string, string[]>>("warehouse3d_light_off", {}, (v) => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, string[]> : null));
   const [coarse, setCoarse] = useState(false);
@@ -421,7 +467,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   const model = useMemo(() => {
     if (!data || !site) return null;
     const t = pickTree(data);
-    const o = { modelUrls, camCones, editable, stockZones: data.stockZones, zoneColors: data.zoneColors ?? {}, zoneFilter, selected: sel, multi, snap: snapStep, minAisle: MIN_AISLE, mobileGap, boxes: data.boxes ?? [], binItems: data.binItems ?? [], hits: [...searchHits, ...(paintFocus && floor ? data.zones.filter((z) => z.floor_id === floor.id && z.kind === "paint" && `${z.label}|${paintZoneColor(z, data.stockZones, data.zoneColors ?? {})}` === paintFocus).map((z) => z.id) : [])], fullWalls, erasing: editable && tool === "erase", hidePaint, lit: lightActive ? { off: offZones } : null, countTint: nav.level === "floor" && countTint ? { bins: countTint.bins, pendingOnly: countTint.pendingOnly } : null };
+    const o = { modelUrls, camCones, paintWalls: editable && tool === "wallpaint" && nav.level === "floor", editable, stockZones: data.stockZones, zoneColors: data.zoneColors ?? {}, zoneFilter, selected: sel, multi, snap: snapStep, minAisle: MIN_AISLE, mobileGap, boxes: data.boxes ?? [], binItems: data.binItems ?? [], hits: [...searchHits, ...(paintFocus && floor ? data.zones.filter((z) => z.floor_id === floor.id && z.kind === "paint" && `${z.label}|${paintZoneColor(z, data.stockZones, data.zoneColors ?? {})}` === paintFocus).map((z) => z.id) : [])], fullWalls, erasing: editable && tool === "erase", hidePaint, lit: lightActive ? { off: offZones } : null, countTint: nav.level === "floor" && countTint ? { bins: countTint.bins, pendingOnly: countTint.pendingOnly } : null };
     if (nav.level === "floor" && floor && preview && preview.floor_id === floor.id) {
       // พรีวิวเวอร์ชัน: วาดผังในเวอร์ชันนั้น · กรอบส้ม = จะเปลี่ยน/ได้คืน · แผ่นแดง = จะหายไป (ข้อเสนอ 2)
       const cur = floorSnapshot(t, floor.id), ver = preview.snapshot;
@@ -816,6 +862,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
 
   const onPick = (p: string | null, mods: { shift: boolean }) => {
     const k = parsePick(p);
+    if (editable && tool === "wallpaint" && nav.level === "floor" && floor && tree) { if (k) paintWallAt(k); return; }
     if (!k) { if (!mods.shift && !pickMany) clearSel(); setPeek(null); return; }
     if (nav.level === "site" && (k.kind === "building" || k.kind === "bfloor")) {
       const bId = k.kind === "building" ? k.id : tree?.floors.find((f) => f.id === k.id)?.building_id;
@@ -2298,7 +2345,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     if (t === "erase") eraseAt(ev); else paintAt(ev);
   };
   // ออกจากโหมดจัดผัง = เครื่องมือที่ใช้ได้แค่ตอนจัดผัง กลับเป็น "เลือก"
-  useEffect(() => { if ((!editable || nav.level !== "floor") && (tool === "wall" || tool === "rail" || tool === "erase" || tool === "paint")) setTool("select"); else if (!editable && tool === "resize") setTool("select"); }, [editable, tool, nav.level]);
+  useEffect(() => { if ((!editable || nav.level !== "floor") && (tool === "wall" || tool === "rail" || tool === "erase" || tool === "paint" || tool === "wallpaint")) setTool("select"); else if (!editable && tool === "resize") setTool("select"); }, [editable, tool, nav.level]);
   const selPart = sel?.kind === "part" ? floorParts.find((x) => x.id === sel.id) : undefined;
   // หมุนได้: ชั้นวาง · โซนพื้น · ผนังภายใน · บันได (ประตู/หน้าต่างหมุนตามผนัง · เสาไม่ต้องหมุน)
   const rotTarget = selPart ? (selPart.kind === "wall" || selPart.kind === "stairs" ? selPart.id : null) : sel?.kind === "item" ? sel.id : selectedIds.length === 1 ? selectedIds[0] : multi.length > 1 && groupIds(multi[0])?.length === multi.length ? multi[0] : null;
@@ -2314,7 +2361,8 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       ...(editable && nav.level === "floor" ? [{ key: "wall", icon: "i:wall", label: "วาดผนัง", hotkey: "W", active: tool === "wall", onClick: () => setTool("wall") },
         { key: "rail", icon: "i:minus", label: "วาดราวกั้น", hotkey: "G", active: tool === "rail", onClick: () => setTool("rail") },
         { key: "erase", icon: "i:eraser", label: "ยางลบผนัง", hotkey: "E", hint: "แตะ = ทั้งเส้น · ลาก = ช่วง", active: tool === "erase", onClick: () => setTool("erase") },
-        { key: "paint", icon: "i:paint", label: "ปูพื้นสี", hotkey: "P", hint: "แตะ = ทั้งห้อง · ลาก = สี่เหลี่ยม", active: tool === "paint", onClick: () => setTool("paint") }] : []),
+        { key: "paint", icon: "i:paint", label: "ปูพื้นสี", hotkey: "P", hint: "แตะ = ทั้งห้อง · ลาก = สี่เหลี่ยม", active: tool === "paint", onClick: () => setTool("paint") },
+        { key: "wallpaint", icon: "i:brush", label: tr("ทาสีผนัง", "Paint walls"), hotkey: "T", hint: tr("คลิกผนัง/เสา = ทา · Alt+คลิก = ดูดสี", "Click wall/column = paint · Alt+click = pick"), active: tool === "wallpaint", onClick: () => setTool("wallpaint") }] : []),
     ] },
     ...(editable && nav.level === "floor" ? [{ key: "obj", label: "ชิ้นที่เลือก", tools: [
       { key: "rotate", icon: "i:refresh", label: held ? "หมุนของที่ถือ 90°" : "หมุน 90°", hotkey: "R", disabled: !rotTarget && !held, onClick: () => { if (heldRef.current) rotateHeld(); else if (rotTarget) onRotate(rotTarget); } },
@@ -2631,7 +2679,10 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                   onOpeningHeight={(id, sill, top) => { const rk = floorRacks.find((v) => v.id === id); if (rk) { api.updateRack(id, { level_heights: levelHeightsForTotal(rk, top) }); return; } const pt = floorParts.find((v) => v.id === id); if (!pt) return; api.updatePart(id, pt.kind === "window" ? { sill_h: sill, height: Math.round((top - sill) * 100) / 100 } : { height: top }, `ปรับความสูง${PART_KIND_LABEL[pt.kind]}`); }} onDrawWall={drawWall} tool={tool}
                   placeAt={placeAt} onPlace={(x, y, m) => { placeAtRef.current = { x, y }; placeHeld(x, y, m.shift); }} onPlaceMove={onHeldMove} onPlaceCancel={() => setHeld(null)}
                   onFloorTool={onFloorTool}
-                  bottomBar={editable && tool === "paint" && nav.level === "floor" && !held ? (
+                  bottomBar={editable && tool === "wallpaint" && nav.level === "floor" && floor && !held ? (
+                    <WallPaintBar brush={wallBrush} onChange={setWallBrush} used={usedPaintColors(floor, floorParts)} onUndo={undo} canUndo={!!undoCount} onClear={clearWallPaint}
+                      hasPaint={!!floor.wall_paint || floorParts.some((x) => !!x.paint)} />
+                  ) : editable && tool === "paint" && nav.level === "floor" && !held ? (
                     <PaintBrushBar brush={brush} onChange={setBrush} stockZones={data.stockZones} zoneColors={data.zoneColors ?? {}} />
                   ) : held ? (
                     <div className="flex flex-wrap items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-white/95 px-2 py-1.5 text-xs text-slate-700 shadow-sm">
