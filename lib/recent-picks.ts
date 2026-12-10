@@ -41,6 +41,7 @@ export const RECENT_KEYS = {
   designSheets: "erp-recent-design-sheets",   // ตัวเลือกใบงานออกแบบ (components/design-sheet-picker)
   albums:      "erp-recent-albums",           // ตัวเลือกอัลบั้มคลังไฟล์ (components/album-picker) — "ใช้ล่าสุด" บนสุด
   adminPages:  "erp-recent-admin-pages",      // หน้าแรกแอดมิน /admin — หน้าที่เพิ่งเปิด + ปักหมุด (id = href)
+  vectorFonts: "erp-recent-vector-fonts",    // ตัวแก้ไข Vector › ฟอนต์ที่ใช้พิมพ์ข้อความล่าสุด (id = ชื่อฟอนต์) — ชุดเทียบฟอนต์เริ่มต้น
   assets:      "erp-recent-assets",           // ตัวเลือกรูปจากคลัง (components/asset-picker) — แท็บ "⏱ ใช้ล่าสุด" (เก็บ 30)
 } as const;
 

@@ -164,11 +164,20 @@ export function usePathActions({ scene, history, refresh, selection, setSelectio
     return vid;
   }, [scene, selection, isolate, history, refresh, setSelection]);
 
-  /** ปากกา: วาดเสร็จ (พิกัดเอกสาร) */
-  const penCommit = useCallback((nodes: PNode[], closed: boolean) => {
+  /** ปากกา: วาดเสร็จ (พิกัดเอกสาร) · cont = วาดต่อจากเส้นเปิดเดิม (แทนท่อนนั้นด้วยเส้นที่ยาวขึ้น) */
+  const penCommit = useCallback((nodes: PNode[], closed: boolean, cont: { vid: string; si: number } | null = null) => {
     if (nodes.length < 2) return null;
+    if (cont) {
+      const p = pathOf(cont.vid);
+      if (p && p.subs[cont.si]) {
+        const subs = cloneSubs(p.subs);
+        subs[cont.si] = transformSubs([{ nodes, closed }], inv(p.m))[0];
+        setSubs(cont.vid, subs, closed ? "ต่อเส้นด้วยปากกาจนปิด" : "ต่อเส้นด้วยปากกา");
+        return cont.vid;
+      }
+    }
     return addPath([{ nodes, closed }], "เส้นปากกา");
-  }, [addPath]);
+  }, [addPath, pathOf, setSubs]);
 
   /** กรรไกร: ตัดเส้นที่จุดที่คลิก · เส้นเปิดแยกเป็น 2 ชิ้น · เส้นปิดเปิดออกที่จุดนั้น */
   const scissorsAt = useCallback((vid: string, docX: number, docY: number) => {

@@ -284,3 +284,18 @@ describe("vector editor 7 measure", () => {
     expect(pathArea(circle, [1, 0, 0, 1, 0, 0])).toBeCloseTo(Math.PI * 100, -1);
   });
 });
+import { matchShortcut as ms2 } from "@/lib/vector-editor/shortcuts";
+import { reverseSub } from "@/lib/vector-editor/path-model";
+describe("vector editor small fixes (E5 · F6)", () => {
+  it("Ctrl+Shift+C = คัดลอก PNG · Ctrl+C = คัดลอกชิ้น · แป้นไทยก็ได้", () => {
+    expect(ms2({ key: "C", code: "KeyC", ctrlKey: true, shiftKey: true, altKey: false, metaKey: false } as never)).toBe("edit.copyPng");
+    expect(ms2({ key: "c", code: "KeyC", ctrlKey: true, shiftKey: false, altKey: false, metaKey: false } as never)).toBe("edit.copy");
+    expect(ms2({ key: "ฉ", code: "KeyC", ctrlKey: true, shiftKey: true, altKey: false, metaKey: false } as never)).toBe("edit.copyPng");
+  });
+  it("กลับทิศเส้นแล้วมือจับสลับถูก (ปากกาต่อจากจุดแรก)", () => {
+    const s = parsePath("M0 0C0 10 10 10 10 0")[0];
+    const r = reverseSub(s);
+    expect(r.nodes[0].x).toBe(10); expect(r.nodes[0].ox).toBe(10); expect(r.nodes[0].oy).toBe(10);
+    expect(serializePath([r])).toBe("M10 0C10 10 0 10 0 0");
+  });
+});

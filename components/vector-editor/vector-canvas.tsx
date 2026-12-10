@@ -17,7 +17,7 @@ import { wheelAction, isTypingTarget } from "@/lib/board-kit";
 import { apply, boxEmpty, inv, mul, type Box, type Mat } from "@/lib/vector-editor/geometry";
 import { rotateAt, scaleAt } from "@/lib/vector-editor/scene-edit";
 import { hitTest, marqueeHits, renderItems, type View, type VectorScene } from "@/lib/vector-editor/scene";
-import { cloneSubs, node as pnode, type PNode, type SubPath } from "@/lib/vector-editor/path-model";
+import { cloneSubs, node as pnode, reverseSub, transformSubs, type PNode, type SubPath } from "@/lib/vector-editor/path-model";
 
 export type CanvasTool = "select" | "direct" | "hand" | "zoom" | "measure" | DrawShape | "eyedropper" | "text" | "pen" | "anchor" | "scissors";
 /** เส้นที่กำลังแก้จุด (เซสชัน 6a): พิกัดในชิ้น + เมทริกซ์ ชิ้น → เอกสาร */
@@ -104,7 +104,7 @@ type Props = {
   /** กรรไกร: คลิกบนเส้น (index ใน scene.items + พิกัดเอกสาร) */
   onScissors?: (itemIndex: number, at: { x: number; y: number }) => void;
   /** ปากกาวาดเสร็จ (พิกัดเอกสาร) */
-  onPen?: (nodes: PNode[], closed: boolean) => void;
+  onPen?: (nodes: PNode[], closed: boolean, cont: { vid: string; si: number } | null) => void;
   /** ชิ้นที่ลากอยู่/ขนาดที่ลาก — โชว์ข้างเมาส์ */
   className?: string;
 };
@@ -186,10 +186,12 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
   // ปากกา: จุดที่วางแล้ว (พิกัดเอกสาร) + ตำแหน่งเมาส์ (จอ) สำหรับเส้นยาง
   const pen = useRef<PNode[]>([]);
   const penHover = useRef<{ x: number; y: number } | null>(null);
+  /** ปากกาวาดต่อจากปลายเส้นเปิดที่เลือกอยู่ (E5) */
+  const penCont = useRef<{ vid: string; si: number } | null>(null);
   const finishPen = useCallback((closed: boolean) => {
-    const ns = pen.current;
-    pen.current = []; penHover.current = null;
-    if (ns.length >= 2) props.current.onPen?.(ns, closed);
+    const ns = pen.current, cont = penCont.current;
+    pen.current = []; penHover.current = null; penCont.current = null;
+    if (ns.length >= 2) props.current.onPen?.(ns, closed, cont);
   }, []);
   const zoomCb = useRef(0);
 
@@ -745,6 +747,25 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     if (tool === "pen") {
       const ns = pen.current;
       if (ns.length > 1) { const f = ns[0], v = view.current; if (Math.hypot(f.x * v.s + v.tx - pt.x, f.y * v.s + v.ty - pt.y) < (touch ? 14 : 8)) { finishPen(true); requestUi(); return; } }
+      // เริ่มที่ปลายเส้นเปิดของชิ้นที่เลือก = วาดต่อจากเส้นนั้น
+      const peC = props.current.pathEdit;
+      if (!ns.length && peC) {
+        const S = screenM(peC.m), tol = touch ? 14 : 8;
+        for (let si = 0; si < peC.subs.length && !penCont.current; si++) {
+          const sp = peC.subs[si];
+          if (sp.closed || sp.nodes.length < 2) continue;
+          for (const atStart of [false, true]) {
+            const n = atStart ? sp.nodes[0] : sp.nodes[sp.nodes.length - 1];
+            const [sx, sy] = apply(S, n.x, n.y);
+            if (Math.hypot(sx - pt.x, sy - pt.y) > tol) continue;
+            const docSub = transformSubs([atStart ? reverseSub(sp) : sp], peC.m)[0];
+            pen.current = docSub.nodes;
+            penCont.current = { vid: peC.vid, si };
+            requestUi();
+            return;
+          }
+        }
+      }
       let q = docPt;
       if (e.shiftKey && ns.length) { const l = ns[ns.length - 1], dx = q.x - l.x, dy = q.y - l.y, a = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4), len = Math.hypot(dx, dy); q = { x: l.x + Math.cos(a) * len, y: l.y + Math.sin(a) * len }; }
       ns.push(pnode(q.x, q.y));

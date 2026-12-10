@@ -56,7 +56,7 @@ export function strokeMm(scene: VectorScene, el: Element, sw: number): number {
   return sw * scene.mmPerUnit * matScale(scene.ctm(el));
 }
 
-export type Look = { fill: string | null; stroke: string | null; strokeMm: number; opacity: number; fillOpacity: number; dashed: boolean; round: boolean };
+export type Look = { fill: string | null; stroke: string | null; strokeMm: number; opacity: number; fillOpacity: number; strokeOpacity: number; dashed: boolean; round: boolean };
 /** ลักษณะของชิ้นแรก (ไว้โชว์ในแผง/ดูดสี) */
 export function readLook(scene: VectorScene, el: Element): Look {
   const st = scene.resolvedStyle(el);
@@ -68,6 +68,7 @@ export function readLook(scene: VectorScene, el: Element): Look {
     strokeMm: Number.isFinite(sw) ? strokeMm(scene, el, sw) : 0,
     opacity: Number.isFinite(parseFloat(st.opacity)) ? parseFloat(st.opacity) : 1,
     fillOpacity: Number.isFinite(parseFloat(st["fill-opacity"])) ? parseFloat(st["fill-opacity"]) : 1,
+    strokeOpacity: Number.isFinite(parseFloat(st["stroke-opacity"])) ? parseFloat(st["stroke-opacity"]) : 1,
     dashed: dash !== "none" && dash !== "" && dash !== "0",
     round: st["stroke-linecap"] === "round",
   };

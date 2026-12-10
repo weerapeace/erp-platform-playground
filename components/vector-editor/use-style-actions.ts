@@ -114,9 +114,12 @@ export function useStyleActions({ scene, history, refresh, selection, setSelecti
         const w = strokeUnits(scene, el, Math.max(p.strokeMm ?? readLook(scene, el).strokeMm, 0.1));
         props["stroke-dasharray"] = p.dashed ? `${Math.round(w * 4 * 1000) / 1000} ${Math.round(w * 3 * 1000) / 1000}` : null;
       }
+      const op = (v: number) => (v >= 1 ? null : String(Math.max(0, Math.round(v * 1000) / 1000)));
+      if (p.fillOpacity != null) props["fill-opacity"] = op(p.fillOpacity);
+      if (p.strokeOpacity != null) props["stroke-opacity"] = op(p.strokeOpacity);
       if (p.round != null) { props["stroke-linecap"] = p.round ? "round" : null; props["stroke-linejoin"] = p.round ? "round" : null; }
       setStyleProps(el, props);
-    }, p.fill !== undefined ? "เปลี่ยนสีพื้น" : p.stroke !== undefined ? "เปลี่ยนสีเส้น" : p.strokeMm != null ? "เปลี่ยนความหนาเส้น" : p.dashed != null ? "เส้นประ" : "ปลายเส้น", key);
+    }, p.fill !== undefined ? "เปลี่ยนสีพื้น" : p.stroke !== undefined ? "เปลี่ยนสีเส้น" : p.strokeMm != null ? "เปลี่ยนความหนาเส้น" : p.dashed != null ? "เส้นประ" : p.fillOpacity != null ? "ความทึบสีพื้น" : p.strokeOpacity != null ? "ความทึบสีเส้น" : "ปลายเส้น", key);
   }, [scene, selection, editable, styleCmd, toast]);
 
   /** ดูดลักษณะจากชิ้นที่คลิก (index ใน scene.items) ใส่ให้ชิ้นที่เลือก */

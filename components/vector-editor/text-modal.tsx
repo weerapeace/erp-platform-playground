@@ -16,6 +16,7 @@ import { Icon } from "@/components/icon";
 import { GOOGLE_THAI_FONTS } from "@/lib/brand-fonts-catalog";
 import type { BrandFont } from "@/lib/creative-studio-type";
 import { useUserPref } from "@/lib/use-user-pref";
+import { RECENT_KEYS, loadRecent, useRecentPicks } from "@/lib/recent-picks";
 import { DEFAULT_TEXT, type TextSpec } from "./use-style-actions";
 
 type Props = {
@@ -29,11 +30,15 @@ type Props = {
 const FAV_MAX = 8;
 const parseFav = (r: unknown): string[] => (Array.isArray(r) ? r.filter((x): x is string => typeof x === "string").slice(0, FAV_MAX) : []);
 
+const loadRecentFont = () => loadRecent<{ id: string }>(RECENT_KEYS.vectorFonts)[0]?.id ?? null;
+
 export function TextModal({ open, phone, onClose, initial, library, onSave }: Props) {
   const [spec, setSpec] = useState<TextSpec>(initial ?? DEFAULT_TEXT);
   const [compare, setCompare] = useState(false);
   const [fav, setFav] = useUserPref<string[]>("vector_editor_fav_fonts", [], parseFav);
-  useEffect(() => { if (open) { setSpec(initial ?? { ...DEFAULT_TEXT, family: fav[0] ?? DEFAULT_TEXT.family }); setCompare(false); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  // ฟอนต์ที่ใช้ล่าสุด (ของกลาง recent picks) — ชุดเทียบเริ่มต้นโดยไม่ต้องติดดาวเอง (E7)
+  const { recent: recentFonts, remember: rememberFont } = useRecentPicks<{ id: string }>(RECENT_KEYS.vectorFonts, open);
+  useEffect(() => { if (open) { setSpec(initial ?? { ...DEFAULT_TEXT, family: fav[0] ?? loadRecentFont() ?? DEFAULT_TEXT.family }); setCompare(false); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const set = (p: Partial<TextSpec>) => setSpec((s) => ({ ...s, ...p }));
 
   const live = library.filter((f) => !f.deleted_at);
@@ -45,10 +50,10 @@ export function TextModal({ open, phone, onClose, initial, library, onSave }: Pr
   const dirty = JSON.stringify(spec) !== JSON.stringify(initial ?? { ...DEFAULT_TEXT, family: spec.family });
   const isFav = fav.includes(spec.family);
   const toggleFav = () => setFav(isFav ? fav.filter((f) => f !== spec.family) : [spec.family, ...fav].slice(0, FAV_MAX));
-  const compareFonts = [...new Set([spec.family, ...fav, ...live.slice(0, 4).map((f) => f.name), "Sarabun", "Kanit"])].slice(0, 6);
+  const compareFonts = [...new Set([spec.family, ...recentFonts.map((r) => r.id), ...fav, ...live.slice(0, 4).map((f) => f.name), "Sarabun", "Kanit"])].slice(0, 6);
   const famCss = (f: string) => options.find((o) => o.value === f)?.family ?? `'${f}', sans-serif`;
 
-  const save = async () => { if (!spec.text.trim()) return; onSave(spec); onClose(); };
+  const save = async () => { if (!spec.text.trim()) return; rememberFont({ id: spec.family }); onSave(spec); onClose(); };
 
   const Toggle = ({ on, onClick, label, children }: { on: boolean; onClick: () => void; label: string; children: React.ReactNode }) => (
     <button type="button" onClick={onClick} aria-pressed={on} title={label} aria-label={label}

@@ -354,6 +354,15 @@ export function VectorEditorView({ id }: { id: string }) {
   }, [file, scene, doc, saving, canEdit, current, urls, pageIdx, dKey, load, toast]);
   const discardDraft = useCallback(async () => { if (dKey) await clearDraft(dKey); setDraft(null); }, [dKey]);
 
+  /** คัดลอกชิ้นที่เลือกเป็น PNG พื้นใส (เมนูส่งออก + Ctrl+Shift+C · F6) */
+  const copySelPng = () => {
+    if (!page || !file) return;
+    if (!selection.length) { toast.info("เลือกชิ้นก่อน แล้วกด Ctrl+Shift+C"); return; }
+    quickCopyPng({ svg: scene?.serialize() ?? page.svg, mmPerUnit: page.mmPerUnit, images: doc?.images ?? [], scope: "selection", vids: selection, baseName: file.name, page: pageIdx + 1, pages: doc?.pages.length }, file.id)
+      .then((r) => toast.success(`คัดลอกภาพแล้ว (${r.px?.w}×${r.px?.h} px) — กด Ctrl+V ใน Photoshop ได้เลย`), (e: Error) => toast.error(e.message));
+  };
+  const copyPngRef = useRef(copySelPng);
+  copyPngRef.current = copySelPng;
   const pathsRef = useRef(paths);
   pathsRef.current = paths;
   const editRef = useRef(edit);
@@ -443,6 +452,7 @@ export function VectorEditorView({ id }: { id: string }) {
         case "tool.text": if (canEdit) setTool("text"); break;
         case "tool.eyedropper": if (canEdit) setTool("eyedropper"); break;
         case "edit.copy": editRef.current.copy(); break;
+        case "edit.copyPng": copyPngRef.current(); break;
         case "edit.cut": if (canEdit) editRef.current.copy(true); break;
         case "edit.paste": if (canEdit) editRef.current.paste(); break;
         case "edit.pasteInPlace": if (canEdit) editRef.current.paste(true); break;
@@ -586,7 +596,7 @@ export function VectorEditorView({ id }: { id: string }) {
           onPathDrag={(vid, subs, what) => paths.commitDrag(vid, subs, what)}
           onAnchorClick={(vid, at, key, alt) => { if (key && alt) paths.toggleNodeSmooth(vid, [key]); else if (key) { if (paths.deleteNodes(vid, [key])) setNodeSel([]); } else { const k = paths.addNodeAt(vid, at.x, at.y); if (k) setNodeSel([k]); } }}
           onScissors={canEdit ? (i, at) => { const v = scene?.items[i]?.vid; if (v) paths.scissorsAt(v, at.x, at.y); } : undefined}
-          onPen={(nodes, closed) => { paths.penCommit(nodes, closed); }}
+          onPen={(nodes, closed, cont) => { paths.penCommit(nodes, closed, cont); }}
           onTextAt={canEdit && !file?.deleted_at ? onTextAt : undefined}
           onTransformCommit={canEdit && !file?.deleted_at ? (vids, m, kind) => edit.transformBy(vids, m, kind) : undefined}
           onLockedHit={onLockedHit}
@@ -743,7 +753,7 @@ export function VectorEditorView({ id }: { id: string }) {
       {file.drive_folder_url && <MenuRow href={file.drive_folder_url} onClick={close}>เปิดโฟลเดอร์งานใน Drive</MenuRow>}
       {doc && doc.images.length > 0 && <MenuRow onClick={() => { if (phone) setMTab("info"); else setLayout({ ...layout, icons: false, shown: { ...layout.shown, images: true }, open: { ...layout.open, images: true } }); close(); }}>รูปที่ฝังในไฟล์ ({doc.images.length})</MenuRow>}
       <div className="my-1 border-t border-[#EEEDE9]" />
-      {page && selection.length > 0 && <MenuRow hint="พื้นใส" onClick={() => { close(); quickCopyPng({ svg: scene?.serialize() ?? page.svg, mmPerUnit: page.mmPerUnit, images: doc?.images ?? [], scope: "selection", vids: selection, baseName: file.name, page: pageIdx + 1, pages: doc?.pages.length }, file.id).then((r) => toast.success(`คัดลอกภาพแล้ว (${r.px?.w}×${r.px?.h} px) — กด Ctrl+V ใน Photoshop ได้เลย`), (e: Error) => toast.error(e.message)); }}>คัดลอก PNG ชิ้นที่เลือก</MenuRow>}
+      {page && selection.length > 0 && <MenuRow hint={shortcutLabel("edit.copyPng")} onClick={() => { close(); copySelPng(); }}>คัดลอก PNG ชิ้นที่เลือก (พื้นใส)</MenuRow>}
       {page && <MenuRow onClick={() => { close(); setExportOpen(true); }}>ส่งออกไฟล์… (PNG · SVG · PDF)</MenuRow>}
       {!page && <div className="px-3 py-1.5 text-[12px] text-[#8A8984]">เปิดไฟล์เสร็จแล้วถึงจะส่งออกได้</div>}
     </div>
@@ -835,7 +845,12 @@ export function VectorEditorView({ id }: { id: string }) {
           <RoundBtn label={history.canRedo ? `ทำซ้ำ: ${history.redoLabel} (Ctrl+Shift+Z)` : "ทำซ้ำ (Ctrl+Shift+Z)"} disabled={!history.canRedo} onClick={redo}><Icon name="arrow-forward-up" /></RoundBtn>
         </div>
         <span className="flex-1" />
-        {canEdit && !file.deleted_at && dirty && <SaveButton onSave={() => saveVersion()} saving={saving} label="บันทึก" size="sm" variant="primary" title="บันทึกเป็นเวอร์ชันใหม่ใน Drive (Ctrl+S) — ต้นฉบับไม่ถูกแตะ" />}
+        {canEdit && !file.deleted_at && (
+          <span className="relative inline-flex">
+            <SaveButton onSave={() => saveVersion()} saving={saving} disabled={!dirty} label="บันทึก" size="sm" variant={dirty ? "primary" : "subtle"} title={dirty ? "บันทึกเป็นเวอร์ชันใหม่ใน Drive (Ctrl+S) — ต้นฉบับไม่ถูกแตะ" : "ยังไม่มีอะไรให้บันทึก"} />
+            {dirty && <span className="pointer-events-none absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-white bg-[#E8590C]" aria-label="มีงานที่ยังไม่บันทึก" />}
+          </span>
+        )}
         <span className={`inline-flex items-center gap-1.5 text-[12px] ${dirty ? "text-[#8A5A00]" : "text-[#6B6B66]"}`} title={statusTitle}>
           <span className={`h-1.5 w-1.5 rounded-full ${dirty ? "bg-[#D68A00]" : "bg-[#3C8A4A]"}`} />{statusText}
         </span>

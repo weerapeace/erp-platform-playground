@@ -251,3 +251,8 @@ export function pathArea(subs: SubPath[], m: Mat): number {
   // ท่อนทิศสวนกัน (รูเจาะ) หักกันเอง · ทิศเดียวกันทั้งหมด = รวม
   return Math.abs(sum);
 }
+
+/** กลับทิศเส้น (สลับมือจับเข้า/ออก) — ปากกาต่อจากจุดแรกของเส้นเดิม */
+export function reverseSub(s: SubPath): SubPath {
+  return { closed: s.closed, nodes: [...s.nodes].reverse().map((n) => ({ ...n, ix: n.ox, iy: n.oy, ox: n.ix, oy: n.iy })) };
+}
