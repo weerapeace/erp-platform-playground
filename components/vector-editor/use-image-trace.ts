@@ -3,7 +3,7 @@
  * แผงแปลงรูปเป็นเส้นในตัวแก้ไข (แบบ Illustrator · เจ้าของเลือกแบบ A + ข้อ 1,2,3,4,5,7 · 2026-12-10)
  *   เปิด: ไม้กายสิทธิ์ตอนเลือกรูป · ดับเบิลคลิกรูป · คลิกขวารูป › แปลงเป็นเส้น · ปุ่มในแผงคุณสมบัติ
  *   ปรับค่า → แปลงใหม่เบื้องหลัง (traceInBackground = Web Worker · หน่วง 350ms · งานเก่าถูกยกเลิก) → พรีวิวทึบทับรูปจริงบนผ้าใบ
- *   กดค้าง "ดูต้นฉบับ" = ซ่อนพรีวิว · "ใช้" = ใส่กลุ่มเส้นตรงที่เดิม + ซ่อนรูปเดิม (ไม่ลบ) = 1 ก้าว Ctrl+Z
+ *   พรีวิววางตรงกรอบรูปพอดี (ใช้เมทริกซ์เดียวกับที่ผ้าใบวาดรูป รวม use/svg ซ้อนจากไฟล์ PDF/AI) · "ดูต้นฉบับ" = สลับซ่อน/โชว์พรีวิว · "ใช้" = ใส่กลุ่มเส้นตรงที่เดิม + ซ่อนรูปเดิม (ไม่ลบ) = 1 ก้าว Ctrl+Z
  *   ใช้แล้วเหลือชั้นสีขาว → แจ้งผลมีปุ่ม "ลบส่วนสีขาว" (ย้อนได้) · ค่าที่ใช้ล่าสุดจำต่อคน (useUserPref)
  *   ค่าคำนวณ: lib/vector-editor/image-trace.ts · ตัวแปลง: lib/vector-editor/trace-color.ts (ตัวเดียวกับหน้าแปลงรูป)
  */
@@ -95,14 +95,21 @@ export function useImageTrace({ scene, history, refresh, setSelection, toast, im
   }, [target, src, settings, toast]);
   useEffect(() => () => { job.current?.cancel(); }, []);
 
-  /** พิกัดพิกเซลรูป → ผ้าใบ (เอกสาร) และ → ใน parent ของรูป */
+  /** พิกัดพิกเซลรูป → ผ้าใบ (เอกสาร) และ → ใน parent ของรูป
+   *  ใช้กรอบ + เมทริกซ์ของรูปจากฉาก (ตัวเดียวกับที่ผ้าใบวาดรูป: ยืดเต็มกรอบ x/y/width/height) — เดิมใช้ ctm + preserveAspectRatio
+   *  ทำให้พรีวิวเลื่อนไปข้าง ๆ เมื่อรูปอยู่ใน <use>/svg ซ้อน หรือสัดส่วนกรอบไม่ตรงรูป (บั๊กเจ้าของ 2026-12-10) */
   const mats = useMemo(() => {
     if (!scene || !target || !src) return null;
     const n = imageEl(target.vid);
     if (!n) return null;
     const el = n.el!;
-    const num = (a: string) => parseFloat(el.getAttribute(a) ?? "0") || 0;
     const { width: w, height: h } = src.raw;
+    const it = n.end > n.start ? scene.items[n.start] : null;
+    if (it?.kind === "image" && it.img) {
+      const fit: Mat = [it.img.w / w, 0, 0, it.img.h / h, it.img.x, it.img.y];
+      return { doc: mul(it.m, fit), local: mul(parseTransform(el.getAttribute("transform")), fit) };
+    }
+    const num = (a: string) => parseFloat(el.getAttribute(a) ?? "0") || 0;
     const fit = imageFitMatrix(num("x"), num("y"), num("width") || w, num("height") || h, w, h, el.getAttribute("preserveAspectRatio"));
     return { doc: mul(scene.ctm(el), fit), local: mul(parseTransform(el.getAttribute("transform")), fit) };
   }, [scene, target, src, imageEl]);

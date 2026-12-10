@@ -67,10 +67,9 @@ export function ImageTracePanel({ t, phone }: { t: T; phone: boolean }) {
   const footer = (
     <div className="flex items-center gap-2 border-t border-[#F1F0EC] p-2.5">
       <button type="button" disabled={!t.result}
-        onPointerDown={peekOn} onPointerUp={peekOff} onPointerLeave={peekOff} onPointerCancel={peekOff} onContextMenu={(e) => e.preventDefault()}
-        onKeyDown={(e) => { if (e.key === " " || e.key === "Enter") peekOn(); }} onKeyUp={peekOff}
+        onClick={() => (t.peek ? peekOff() : peekOn())} aria-pressed={t.peek}
         className={`inline-flex h-9 flex-1 select-none items-center justify-center gap-1 rounded-md border text-[13px] disabled:opacity-40 ${t.peek ? "border-[#2B55C8] bg-[#EEF2FD] text-[#1D3E9A]" : "border-[#D9D8D3]"}`}
-        title="กดค้างเพื่อดูรูปต้นฉบับ"><Icon name="eye" />ดูต้นฉบับ</button>
+        title="กด = สลับดูรูปต้นฉบับ / พรีวิวเส้น"><Icon name={t.peek ? "eye-off" : "eye"} />{t.peek ? "ดูพรีวิว" : "ดูต้นฉบับ"}</button>
       <button type="button" disabled={!t.result || !!t.busy} onClick={t.apply}
         className="inline-flex h-9 flex-1 items-center justify-center gap-1 rounded-md bg-[#1C1C1B] text-[13px] font-medium text-white disabled:opacity-40"><Icon name="check" />ใช้</button>
     </div>
