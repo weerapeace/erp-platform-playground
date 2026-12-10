@@ -8,7 +8,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { Icon } from "@/components/icon";
 import { GlyphTile } from "./part-style-glyph";
 import { LibraryPanel, useLibMode } from "./library-panel";
-import type { LibMode } from "@/lib/warehouse-library";
+import { itemDisplayName, type LibMode } from "@/lib/warehouse-library";
 import { tr } from "@/lib/lang";
 import { SkuPicker } from "@/components/pickers";
 import { RackContents, type BinOps, type StockInfo } from "./rack-contents";
@@ -42,7 +42,7 @@ import {
   boxColor, boxSummary, boxSizeText, boxesOfStack, boxesInBin, searchBoxes, searchBinItems, stackHeight, BOX_CM, holderOf, holderIdOf, holderBinCode,
   type WhBox, type WhBoxLine, type WhBoxSize, type WhBinItem,
   type WhBuilding, type WhFloor, type WhFloorZone, type WhLayoutTree, type WhRack, type WhSite, type WhStockZone, type WhTrashItem, type WhZoneKind, type AlignMode,
-  type WhFloorPart, type WhPartKind, type WhRackTemplate, type WhFloorVersion, type WhFloorItem, type WhItemKind,
+  type WhFloorPart, type WhPartKind, type WhRackTemplate, type WhFloorVersion, type WhFloorItem, type WhItemKind, type ItemOver,
   buildingStyle, cleanBuildingStyle, WALL_MATERIALS, ROOF_KINDS, FRAME_DEFAULT, DECOR_DEF,
   type WhBuildingStyle, type WhWallMaterial, type WhRoof, type WhDecor, type WhDecorKind,
 } from "@/lib/warehouse-layout";
@@ -52,11 +52,11 @@ export type Sel = { kind: "building" | "rack" | "zone" | "part" | "item" | "box"
 export type BoxPlace = { stack_id?: string | null; rack_id?: string | null; level?: number | null; bin?: number | null };
 
 /** ถือของติดเมาส์ไปวาง (เจ้าของเลือก 2026-12-03 แบบ The Sims) — กดในแผง = ถือ · คลิกพื้น = วาง */
-export type HoldSpec = { kind: "part"; key: WhPartKind; style?: string } | { kind: "item"; key: WhItemKind } | { kind: "rack" } | { kind: "tpl"; tpl: WhRackTemplate }
+export type HoldSpec = { kind: "part"; key: WhPartKind; style?: string } | { kind: "item"; key: WhItemKind; /** ของร้าน/โมเดล: ขนาด/ref/สี จากคลัง */ over?: ItemOver; /** ชื่อที่โชว์ตอนถือ */ name?: string } | { kind: "rack" } | { kind: "tpl"; tpl: WhRackTemplate }
   | { kind: "box"; box: WhBox } | { kind: "stack"; stack: WhFloorItem }
   /** เอาชั้นวาง/ตู้จากที่พักกลับลงพื้น (แถบที่พัก · มือถือแตะพื้นวาง) */
   | { kind: "unpark"; id: string };
-export const holdKey = (h: HoldSpec) => (h.kind === "part" ? `part:${h.key}${h.style ? `:${h.style}` : ""}` : h.kind === "item" ? `item:${h.key}` : h.kind === "tpl" ? `tpl:${h.tpl.id}` : h.kind === "box" ? `box:${h.box.id}` : h.kind === "stack" ? `stack:${h.stack.id}` : h.kind === "unpark" ? `unpark:${h.id}` : "rack");
+export const holdKey = (h: HoldSpec) => (h.kind === "part" ? `part:${h.key}${h.style ? `:${h.style}` : ""}` : h.kind === "item" ? `item:${h.key}${h.over?.ref ? `:${h.over.ref}` : ""}` : h.kind === "tpl" ? `tpl:${h.tpl.id}` : h.kind === "box" ? `box:${h.box.id}` : h.kind === "stack" ? `stack:${h.stack.id}` : h.kind === "unpark" ? `unpark:${h.id}` : "rack");
 /** ตำแหน่งที่จะวาง (เมตร · หมุนแล้ว) */
 export type PlaceSpot = { pos_x: number; pos_y: number; width: number; depth: number; rot?: number; elev?: number };
 
@@ -101,7 +101,7 @@ export type EditApi = {
   /** ขยับตัวที่เลือก (โครงอาคาร: ประตู/หน้าต่างเลื่อนตามผนัง) */
   moveSelectedBy: (dx: number, dy: number) => void;
   // วัตถุ (รอบ 2.5)
-  addItem: (kind: WhItemKind, at?: PlaceSpot) => void;
+  addItem: (kind: WhItemKind, at?: PlaceSpot, over?: ItemOver) => void;
   updateItem: (id: string, patch: Partial<WhFloorItem>, label?: string) => void;
   rotateItem: (id: string, n?: number) => void;
   duplicateItem: (id: string) => void;
@@ -1085,7 +1085,7 @@ function ItemCard({ item, api, head, snap, stockZones = [], zones = [] }: { item
   const st = Math.min(snap, 0.1);
   return (
     <div className={card}>
-      {head(`แก้${def.label}`)}
+      {head(`แก้${itemDisplayName(item, tr)}`)}
       <TextField label={storage ? "รหัส (ใช้ในรหัสช่อง)" : "ชื่อ/ป้าย (ไม่ใส่ก็ได้)"} value={item.label || ""} maxLength={storage ? 16 : 40} onCommit={(v) => api.updateItem(item.id, { label: v })} />
       <div className="pt-1 text-sm text-slate-500">สี</div>
       <Swatches value={item.color ?? null} onPick={(c) => api.updateItem(item.id, { color: c })} auto={{ label: "สีเริ่ม", color: def.color }} />

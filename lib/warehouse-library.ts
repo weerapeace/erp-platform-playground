@@ -5,7 +5,8 @@
  * ที่เดียวที่บอกว่า "ของชิ้นไหนอยู่หมวดไหน ชื่ออังกฤษอะไร" — แผง (library-panel.tsx) แค่วาดตามนี้
  * เพิ่มชนิดวัตถุใหม่ใน ITEM_DEF แล้วต้องใส่ ITEM_CAT + ITEM_EN ด้วย (TS บังคับ — ไม่งั้นของหายจากแผง)
  */
-import { ITEM_DEF, ITEM_KINDS, PART_KIND_LABEL, PART_STYLES, type WhItemKind, type WhPartKind } from "@/lib/warehouse-layout";
+import { ITEM_DEF, ITEM_KINDS, PART_KIND_LABEL, PART_STYLES, type ItemOver, type WhItemKind, type WhPartKind } from "@/lib/warehouse-layout";
+import { SHOP_CATALOG, CATALOG_BY_KEY, type CatalogItem, type LibModel } from "@/lib/shop-planner";
 
 export type LibMode = "obj" | "open" | "light";
 export const LIB_MODES: LibMode[] = ["obj", "open", "light"];
@@ -13,11 +14,12 @@ export const isLibMode = (v: unknown): v is LibMode => v === "obj" || v === "ope
 
 /** สิ่งที่เกิดเมื่อแตะช่อง: หยิบวัตถุ / หยิบโครงอาคาร / เปลี่ยนแบบผนังที่จะวาด */
 export type LibAct =
-  | { t: "item"; kind: WhItemKind }
+  | { t: "item"; kind: WhItemKind; over?: ItemOver }
   | { t: "part"; kind: WhPartKind; style?: string }
   | { t: "wallStyle"; style: string };
 /** id = เหมือน holdKey ของแผง (item:<kind> · part:<kind>[:<style>]) → เทียบ "กำลังถืออยู่" ได้ตรง ๆ · แบบผนัง = wstyle:<style> */
-export type LibEntry = { id: string; mode: LibMode; cat: string; th: string; en: string; act: LibAct; icon?: string; glyph?: string; color?: string };
+export type LibEntry = { id: string; mode: LibMode; cat: string; th: string; en: string; act: LibAct; icon?: string; glyph?: string; color?: string;
+  /** ราคาประมาณต่อชิ้น (บาท · จากคลังแอปจัดร้าน) — โชว์เฉพาะคนที่มีสิทธิ์แอปจัดร้าน */ price?: number };
 export type LibCat = { key: string; mode: LibMode; th: string; en: string; icon: string };
 
 export const LIB_CATS: LibCat[] = [
@@ -34,6 +36,9 @@ export const LIB_CATS: LibCat[] = [
   { key: "break", mode: "obj", th: "ห้องพัก", en: "Break room", icon: "coffee" },
   { key: "utility", mode: "obj", th: "ห้องน้ำ·งานระบบ", en: "Restroom · utilities", icon: "droplet" },
   { key: "decor", mode: "obj", th: "ตกแต่ง", en: "Decor", icon: "plant" },
+  { key: "shop", mode: "obj", th: "ร้าน·ป๊อปอัป", en: "Shop · pop-up", icon: "building-store" },
+  { key: "mymodel", mode: "obj", th: "โมเดลของฉัน", en: "My models", icon: "box" },
+  { key: "shopplan", mode: "obj", th: "แผนร้านทั้งชุด", en: "Whole shop plans", icon: "layout-board" },
   { key: "door", mode: "open", th: "ประตู", en: "Doors", icon: "door" },
   { key: "window", mode: "open", th: "หน้าต่าง", en: "Windows", icon: "columns" },
   { key: "wallsp", mode: "open", th: "ผนังพิเศษ", en: "Special walls", icon: "wall" },
@@ -55,6 +60,7 @@ export const ITEM_CAT: Record<WhItemKind, string> = {
   extinguisher: "safety", wall_extinguisher: "safety", nogo_sign: "safety",
   cart: "whgear", pallet: "whgear", box_stack: "whgear", scale: "whgear", trash_bin: "whgear", railing: "whgear", stanchion: "whgear",
   lamp_tube: "ceiling", lamp_panel: "ceiling", lamp_highbay: "ceiling", lamp_strip: "ceiling", lamp_pendant: "ceiling", lamp_downlight: "ceiling", lamp_spot: "ceiling",
+  shop: "shop", model: "mymodel",
 };
 
 /** ชื่ออังกฤษของวัตถุ (ชื่อไทยอยู่ ITEM_DEF.label) */
@@ -67,7 +73,36 @@ export const ITEM_EN: Record<WhItemKind, string> = {
   wall_hanger: "Wall-mounted rail", wall_extinguisher: "Wall extinguisher",
   lamp_tube: "LED tube light", lamp_panel: "LED panel", lamp_highbay: "High-bay lamp", lamp_strip: "LED strip / track light",
   lamp_pendant: "Pendant lamp", lamp_downlight: "Downlight", lamp_spot: "Spotlight",
+  shop: "Shop fixture", model: "3D model",
 };
+
+/* ── คลังกลางร่วมกับแอปจัดร้าน (ข้อเสนอ 8 · 2026-12-10) ──
+ * ของร้านมาจาก SHOP_CATALOG (lib/shop-planner) ตัวเดียวกับแอปจัดร้าน → เพิ่มของที่นั่น = ขึ้นในคลัง 3D เอง
+ * ตัวที่คลัง 3D มีอยู่แล้ว (ไฟจริง · ถังดับเพลิง · ถังขยะ) ไม่โชว์ซ้ำ — ใช้ชนิดของคลัง 3D แทน (SHOP_DUP) · โครงสร้างห้องใช้ผนัง/เสาของคลัง 3D */
+export const SHOP_DUP: Record<string, WhItemKind> = {
+  "track-light": "lamp_strip", downlight: "lamp_downlight", spotlight: "lamp_spot", pendant: "lamp_pendant", "fire-ext": "extinguisher", "trash-bin": "trash_bin",
+};
+export const shopInLibrary = (c: CatalogItem) => c.group !== "structure" && !SHOP_DUP[c.key];
+/** ชื่ออังกฤษของของร้าน (ไทยอยู่ SHOP_CATALOG.name) · ไม่มี = ใช้ชื่อไทย */
+export const SHOP_EN: Record<string, string> = {
+  "wall-shelf-120": "Wall shelf 120", "wall-shelf-90": "Wall shelf 90", "wall-cube": "Wall cube display 3×3", slatwall: "Slatwall + hooks",
+  "glass-cabinet": "Glass display cabinet", gondola: "Double-sided gondola", "window-display": "Window display plinth",
+  "hang-rail": "Floor hanging rail", "hang-tree": "Bag display tree", "wall-rail": "Wall hanging rail", "hang-z": "Z-rail on wheels",
+  "table-center": "Centre display table", "table-nesting": "Nesting tables (3 tiers)", "plinth-round": "Round plinth", "plinth-square": "Square plinth", "table-island": "Long display island",
+  "cashier-160": "Cashier counter", "cashier-l": "L-shaped cashier counter", "wrap-table": "Wrapping / packing table", "back-wall": "Logo back wall",
+  "fitting-room": "Fitting room", "mirror-stand": "Standing mirror", "mirror-wall": "Wall mirror", "mirror-table": "Table mirror", mannequin: "Full mannequin", "mannequin-torso": "Torso mannequin",
+  "shelf-led": "Under-shelf LED", "sign-front": "Shopfront sign", "sign-light": "Light-box logo", "sign-hang": "Hanging ceiling sign", "sign-shelf": "Shelf header sign",
+  "sign-table": "Table sign (A5)", "poster-stand": "Poster stand A1", plant: "Decor plant", rug: "Centre rug",
+  bench: "Bench", armchair: "Armchair", "bag-stand": "Customer bag stand",
+  "stock-cabinet": "Stock cabinet", "stock-rack": "Back-room steel rack", cctv: "CCTV camera", aircon: "Wall air-conditioner", "anti-theft": "Anti-theft gates (pair)",
+};
+const CEIL_M = 2.8;
+/** ของร้าน → ค่าที่ใช้วางในคลัง 3D (ซม. → ม. · ติดเพดาน = ชิดเพดาน 2.8 ม.) */
+export function shopOver(c: CatalogItem): ItemOver {
+  const h = c.h / 100;
+  const elev = c.ceiling ? Math.max(0, CEIL_M - h) : (c.elev ?? 0) / 100;
+  return { ref: c.key, w: Math.max(0.05, c.w / 100), d: Math.max(0.02, c.d / 100), h: Math.max(0.01, h), elev: Math.min(3, elev), color: c.color.toUpperCase() };
+}
 
 /** ชื่ออังกฤษของแบบประตู/หน้าต่าง/ผนัง (key = "<ชนิด>:<แบบ>") */
 export const PART_STYLE_EN: Record<string, string> = {
@@ -80,12 +115,29 @@ export const PART_KIND_EN: Record<WhPartKind, string> = { wall: "Wall", column: 
 /** ชื่อวัตถุตามภาษา (ใช้กับ t ของหน้า) */
 export const itemName = (kind: WhItemKind, t: (th: string, en: string) => string) => t(ITEM_DEF[kind]?.label ?? kind, ITEM_EN[kind] ?? ITEM_DEF[kind]?.label ?? kind);
 
+/** ชื่อชิ้นที่วางแล้ว (หัวแผงแก้) — ของร้าน = ชื่อในคลังแอปจัดร้าน · โมเดล = ชื่อที่ตั้งตอนอัปโหลด */
+export function itemDisplayName(it: { kind: WhItemKind; ref?: string | null; label?: string }, t: (th: string, en: string) => string): string {
+  if (it.kind === "shop") { const c = it.ref ? CATALOG_BY_KEY[it.ref] : null; return c ? t(c.name, SHOP_EN[c.key] ?? c.name) : itemName("shop", t); }
+  if (it.kind === "model") return it.label || itemName("model", t);
+  return itemName(it.kind, t);
+}
+/** โมเดลในคลังโมเดลของแอปจัดร้าน → ช่องในหมวด "โมเดลของฉัน" (ref = ไฟล์โมเดล · วางแล้วไม่ผูกกับแถวในคลัง ลบจากคลังภายหลังก็ไม่พัง) */
+export function modelEntry(m: Pick<LibModel, "name" | "model_ref" | "w" | "d" | "h" | "color" | "price">): LibEntry {
+  const over: ItemOver = { ref: m.model_ref, w: Math.max(0.05, Number(m.w) / 100), d: Math.max(0.02, Number(m.d) / 100), h: Math.max(0.05, Math.min(6, Number(m.h) / 100)), color: m.color ? m.color.toUpperCase() : null, label: m.name.slice(0, 40) };
+  return { id: `item:model:${m.model_ref}`, mode: "obj", cat: "mymodel", th: m.name, en: m.name, act: { t: "item", kind: "model", over }, icon: "box", color: m.color ?? "#E7E5E4", price: Number(m.price) || 0 };
+}
+
 /** ทุกช่องในคลัง เรียงตามหมวด */
-export function libraryEntries(): LibEntry[] {
+export function libraryEntries(extra: LibEntry[] = []): LibEntry[] {
   const out: LibEntry[] = [];
   for (const k of ITEM_KINDS) {
     const d = ITEM_DEF[k];
+    if (d.catalog) continue;   // ของร้าน/โมเดล = ทีละรายการข้างล่าง
     out.push({ id: `item:${k}`, mode: d.light ? "light" : "obj", cat: ITEM_CAT[k], th: d.label, en: ITEM_EN[k], act: { t: "item", kind: k }, icon: d.icon, color: d.color });
+  }
+  for (const c of SHOP_CATALOG) {
+    if (!shopInLibrary(c)) continue;
+    out.push({ id: `item:shop:${c.key}`, mode: "obj", cat: "shop", th: c.name, en: SHOP_EN[c.key] ?? c.name, act: { t: "item", kind: "shop", over: shopOver(c) }, icon: "building-store", color: c.color, price: c.price });
   }
   for (const kind of ["door", "window"] as const) {
     for (const st of PART_STYLES[kind]) {
@@ -99,6 +151,7 @@ export function libraryEntries(): LibEntry[] {
   for (const k of ["wall", "column", "stairs"] as const) {
     out.push({ id: `part:${k}`, mode: "open", cat: "struct", th: PART_KIND_LABEL[k], en: PART_KIND_EN[k], act: { t: "part", kind: k }, glyph: k });
   }
+  out.push(...extra);
   const order = new Map(LIB_CATS.map((c, i) => [c.key, i]));
   return out.sort((a, b) => (order.get(a.cat) ?? 99) - (order.get(b.cat) ?? 99));
 }

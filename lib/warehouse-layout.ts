@@ -669,7 +669,7 @@ export function floorSnapshot(tree: Pick<WhLayoutTree, "racks" | "zones" | "part
 }
 const RACK_KEYS = ["code", "pos_x", "pos_y", "width", "depth", "levels", "bins", "warehouse_id", "color", "level_heights", "parked"] as const;
 const ZONE_KEYS = ["label", "kind", "pos_x", "pos_y", "width", "depth", "style", "color", "warehouse_id"] as const;
-const ITEM_KEYS = ["kind", "label", "pos_x", "pos_y", "width", "depth", "height", "elev", "rot", "color", "levels", "bins", "parked", "watts", "light_zone", "kelvin"] as const;
+const ITEM_KEYS = ["kind", "label", "pos_x", "pos_y", "width", "depth", "height", "elev", "rot", "color", "levels", "bins", "parked", "watts", "light_zone", "kelvin", "ref", "grp", "grp_label", "grp_src"] as const;
 const PART_KEYS = ["kind", "label", "pos_x", "pos_y", "width", "depth", "sill_h", "height", "style"] as const;
 // parked: เวอร์ชันเก่าไม่มีช่องนี้ = ไม่ได้พัก (false) — กันนับว่า "เปลี่ยน" ทุกตัว
 const pickKeys = (o: Record<string, unknown>, keys: readonly string[]) => keys.map((k) => { const v = o[k]; return k === "parked" ? !!v : typeof v === "number" ? Math.round(v * 1000) / 1000 : Array.isArray(v) ? v.map(Number) : v ?? null; });
@@ -716,7 +716,9 @@ export type WhItemKind =
   // โคมไฟเพดาน (ระบบแสง 2026-12-05)
   | "lamp_tube" | "lamp_panel" | "lamp_highbay"
   // หมวดไฟ (รอบ ③ · 2026-12-10): LED ยาว/รางไฟ · โคมห้อย · ดาวน์ไลท์ · สปอตไลท์
-  | "lamp_strip" | "lamp_pendant" | "lamp_downlight" | "lamp_spot";
+  | "lamp_strip" | "lamp_pendant" | "lamp_downlight" | "lamp_spot"
+  // คลังกลางร่วมกับแอปจัดร้าน (2026-12-10): ของร้าน (ref = รหัสคลังแอปจัดร้าน) · โมเดล .glb ที่อัปโหลด (ref = id คลังโมเดล)
+  | "shop" | "model";
 export type WhFloorItem = {
   id: string; floor_id: string; kind: WhItemKind; label: string;
   pos_x: number; pos_y: number; width: number; depth: number;
@@ -742,7 +744,16 @@ export type WhFloorItem = {
   light_zone?: string | null;
   /** โคมไฟ: สีแสง (เคลวิน) · ว่าง = 4000 (กลาง) */
   kelvin?: number | null;
+  /** ของร้าน = รหัสในคลังแอปจัดร้าน · โมเดล = id ในคลังโมเดล · ชิ้นอื่น = null */
+  ref?: string | null;
+  /** กลุ่ม (แผนร้านทั้งชุด / ชุดสำเร็จรูป): ชิ้นที่ grp เดียวกันย้าย/หมุนพร้อมกัน · null = ชิ้นเดี่ยว */
+  grp?: string | null;
+  grp_label?: string | null;
+  /** ที่มาของกลุ่ม เช่น "shop_plan:<id>" (ปุ่มเปิดในแอปจัดร้าน) */
+  grp_src?: string | null;
 };
+/** ค่าที่ทับค่าตั้งต้นของชนิดตอนหยิบจากคลัง (ของร้าน/โมเดล/ชิ้นปรับได้) — ขนาดเป็นเมตร */
+export type ItemOver = { ref?: string; w?: number; d?: number; h?: number; elev?: number; color?: string | null; label?: string; levels?: number; bins?: number };
 type ItemDef = {
   label: string; icon: string; w: number; d: number; h: number; color: string;
   /** มีช่องเก็บของ (รหัสช่อง · ข้อเสนอ 4) */
@@ -757,6 +768,8 @@ type ItemDef = {
   barrier?: boolean;
   /** โคมไฟเพดาน: วัตต์เริ่มต้น · ความสูงติดตั้ง (elev) · ลูเมนต่อวัตต์ · ไม่กันพื้น */
   light?: { watts: number; elev: number; eff: number; /** มุมกระจายแสง (เรเดียน · ครึ่งกรวย) · ไม่ใส่ = 1.45 */ angle?: number };
+  /** ชนิดที่หยิบผ่านรายการในคลังเท่านั้น (ต้องมี ref) — ไม่โชว์เป็นช่องของตัวเอง */
+  catalog?: boolean;
 };
 export const ITEM_DEF: Record<WhItemKind, ItemDef> = {
   cabinet: { label: "ตู้บานเปิด", icon: "archive", w: 1, d: 0.5, h: 1.8, color: "#C9C7BE", storage: { levels: 4, bins: 2, prefix: "C" } },
@@ -792,7 +805,11 @@ export const ITEM_DEF: Record<WhItemKind, ItemDef> = {
   lamp_pendant: { label: "โคมห้อย", icon: "bulb", w: 0.4, d: 0.4, h: 0.6, color: "#444441", light: { watts: 30, elev: 2.2, eff: 90, angle: 1.1 } },
   lamp_downlight: { label: "ดาวน์ไลท์ (โคมเพดาน)", icon: "bulb", w: 0.2, d: 0.2, h: 0.06, color: "#F1EFE8", light: { watts: 12, elev: 2.8, eff: 90, angle: 0.9 } },
   lamp_spot: { label: "สปอตไลท์", icon: "bulb", w: 0.15, d: 0.15, h: 0.2, color: "#2C2C2A", light: { watts: 10, elev: 2.6, eff: 80, angle: 0.45 } },
+  shop: { label: "ของตกแต่งร้าน", icon: "building-store", w: 1, d: 0.5, h: 1, color: "#C8B8A2", catalog: true },
+  model: { label: "โมเดล 3D", icon: "box", w: 1, d: 0.5, h: 1, color: "#E7E5E4", catalog: true },
 };
+/** ของที่ความสูงจากพื้นมาจากคลัง (ป้าย/ราวติดผนัง/ของบนเคาน์เตอร์) — คิดใหม่ตอนย้าย/หมุน = คงเดิม */
+export const keepsElev = (k: WhItemKind) => !!ITEM_DEF[k]?.catalog;
 export const ITEM_KINDS = Object.keys(ITEM_DEF) as WhItemKind[];
 export const isStorageItem = (x: Pick<WhFloorItem, "kind">) => !!ITEM_DEF[x.kind]?.storage;
 /** สีของวัตถุ: สีที่ตั้ง → สีเริ่มของชนิด */
@@ -830,6 +847,7 @@ export function fixLampElev<T extends { kind: WhItemKind; elev: number }>(x: T):
 }
 export function itemElevation(x: Rect & { kind: WhItemKind; id?: string; elev?: number | null }, items: WhFloorItem[], zones: Pick<WhFloorZone, "kind" | "pos_x" | "pos_y" | "width" | "depth">[]): number {
   if (ITEM_DEF[x.kind]?.light) return lampElev(x);   // โคมไฟ: คงความสูงติดตั้งเดิม (หมุน/ย้าย/สำเนา/วางจากที่พัก ไม่ตกพื้น)
+  if (keepsElev(x.kind)) return Math.max(0, Number(x.elev) || 0);   // ของร้าน/โมเดล: ความสูงตามคลัง
   if (!ITEM_DEF[x.kind]?.small) return 0;
   const cx = x.pos_x + x.width / 2, cy = x.pos_y + x.depth / 2;
   const inside = (r: Rect) => cx > r.pos_x + EPS && cx < r.pos_x + r.width - EPS && cy > r.pos_y + EPS && cy < r.pos_y + r.depth - EPS;
@@ -876,6 +894,10 @@ export function cleanItem(v: Partial<WhFloorItem>): Omit<WhFloorItem, "id" | "fl
     watts: def.light ? Math.round(clamp(num(v.watts, def.light.watts), 1, 2000)) : null,
     light_zone: def.light && typeof v.light_zone === "string" && v.light_zone.trim() ? v.light_zone.trim().slice(0, 30) : null,
     kelvin: def.light && v.kelvin != null ? Math.round(clamp(num(v.kelvin, 4000), 2700, 6500)) : null,
+    ref: def.catalog && typeof v.ref === "string" && v.ref.trim() ? v.ref.trim().slice(0, 120) : null,
+    grp: typeof v.grp === "string" && v.grp.trim() ? v.grp.trim().slice(0, 60) : null,
+    grp_label: typeof v.grp === "string" && v.grp.trim() && typeof v.grp_label === "string" ? v.grp_label.trim().slice(0, 80) || null : null,
+    grp_src: typeof v.grp === "string" && v.grp.trim() && typeof v.grp_src === "string" ? v.grp_src.trim().slice(0, 120) || null : null,
   };
 }
 

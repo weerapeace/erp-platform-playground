@@ -13,7 +13,7 @@
  * เครื่องมือ (setTool · รอบ 2 เจ้าของเลือก 2026-12-02): select = ลากชิ้นย้าย · hand = ลากเลื่อนภาพ · orbit = ลากหมุนมุมมอง
  *   resize = จุดจับยืด/หด (ลากตัวชิ้นไม่ขยับ) · measure = ลากวัดระยะบนพื้น · wall = ลากวาดผนังภายใน (onDrawWall)
  */
-import type { Three } from "@/lib/three-loader";
+import { loadGltfLoader, type Three } from "@/lib/three-loader";
 
 export type StageBox = {
   x: number; y: number; z: number; w: number; d: number; h: number;
@@ -75,8 +75,12 @@ export type StageModel = {
   quality?: StageQuality;
   /** แดดจริงภาพนอกตึก (รอบ ④): dir = ทิศไปหาดวงอาทิตย์ (พิกัดผัง) · null = กลางคืน · ไม่ใส่ = แสงเริ่มต้น */
   outdoorSun?: { dir: { x: number; y: number; z: number } | null };
+  /** โมเดล .glb ที่อัปโหลด (ระหว่างโหลด/โหลดไม่ได้ = เห็นกล่องตัวแทนที่ models.ts วาดไว้) */
+  meshes?: StageMesh[];
 };
 export type StageQuality = "low" | "mid" | "high";
+/** โมเดล .glb (คลังโมเดลของแอปจัดร้าน · 2026-12-10) — ยืดให้พอดีกรอบ x,y,z,w,d,h แล้วหมุนตาม rot · โหลดเฉพาะตอนมีชิ้นนี้ในภาพ (ไฟล์ละครั้ง) */
+export type StageMesh = { url: string; x: number; y: number; z: number; w: number; d: number; h: number; rot: number; dragId?: string };
 export type StageLighting = {
   lamps: { x: number; y: number; z: number; lumen: number; color?: string; angle?: number }[];
   windows: { x: number; y: number; z0: number; z1: number; w: number; nx: number; ny: number }[];
@@ -234,7 +238,40 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
   ro?.observe(host); size();
 
   // ── วาดแบบจำลอง ──────────────────────────────────────────────────────────
-  const disposeObj = (o: Three) => o.traverse((c: Three) => { c.geometry?.dispose(); if (c.material) { c.material.map?.dispose(); c.material.dispose(); } });
+  // โมเดล .glb ใช้เรขาคณิต/วัสดุร่วมกับตัวที่จำไว้ (sharedModel) → ห้ามทิ้ง ไม่งั้นวาดรอบหน้าพัง
+  const disposeObj = (o: Three) => o.traverse((c: Three) => { if (c.userData?.sharedModel) return; c.geometry?.dispose(); if (c.material) { c.material.map?.dispose(); c.material.dispose(); } });
+  const gltfCache = new Map<string, Promise<{ scene: Three; size: { x: number; y: number; z: number } } | null>>();
+  const loadMesh = (url: string) => {
+    let p = gltfCache.get(url);
+    if (!p) {
+      p = loadGltfLoader().then((T) => new Promise<{ scene: Three; size: { x: number; y: number; z: number } } | null>((resolve) => {
+        new T.GLTFLoader().load(url, (gltf: Three) => {
+          const b = new T.Box3().setFromObject(gltf.scene), s = new T.Vector3(); b.getSize(s);
+          gltf.scene.traverse((n: Three) => { n.userData.sharedModel = true; if (n.isMesh) { n.castShadow = true; n.receiveShadow = true; } });
+          resolve({ scene: gltf.scene, size: { x: s.x || 1, y: s.y || 1, z: s.z || 1 } });
+        }, undefined, () => resolve(null));
+      })).catch(() => null);
+      gltfCache.set(url, p);
+    }
+    return p;
+  };
+  function addMesh(m: StageMesh, seq: number) {
+    void loadMesh(m.url).then((got) => {
+      if (!got || seq !== modelSeq) return;   // แบบจำลองเปลี่ยนไปแล้ว = ไม่ต้องใส่
+      const odd = m.rot % 2 === 1;
+      const inner = got.scene.clone(true);
+      // ขนาดตามหน้าก่อนหมุน: หมุนคี่ = กว้าง/ลึกสลับ
+      const bw = odd ? m.d : m.w, bd = odd ? m.w : m.d;
+      inner.scale.set(bw / got.size.x, m.h / got.size.y, bd / got.size.z);
+      const holder = new THREE.Group(); holder.add(inner);
+      const bb = new THREE.Box3().setFromObject(inner), c = new THREE.Vector3(); bb.getCenter(c);
+      inner.position.set(-c.x, -bb.min.y, -c.z);
+      holder.rotation.y = -m.rot * Math.PI / 2;
+      holder.position.copy(W(m.x + m.w / 2, m.y + m.d / 2, m.z));
+      groupFor(m.dragId).add(holder);
+      render();
+    });
+  }
   function clearGroup(g: Three) { for (const c of [...g.children]) { g.remove(c); disposeObj(c); } }
   function clear() { clearGroup(root); groups.clear(); pickables.length = 0; labelSprites.length = 0; fades.length = 0; clearOverlay(); clearMeasure(); }
   function updateFades() {
@@ -612,6 +649,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     model = m; ox = m.area.w / 2; oy = m.area.d / 2; modelSeq++;
     clear();
     m.plates.forEach(addPlate); m.boxes.forEach(addBox); (m.prisms ?? []).forEach(addPrism); m.labels.forEach(addLabel);
+    for (const ms of m.meshes ?? []) addMesh(ms, modelSeq);
     const span = Math.max(m.area.w, m.area.d, 10);
     sun.position.set(span * 0.6, span * 1.2 + m.area.h, span * 0.4); sun.target.position.set(0, 0, 0);
     const sc = sun.shadow.camera; sc.left = -span; sc.right = span; sc.top = span; sc.bottom = -span; sc.near = 0.5; sc.far = span * 4 + m.area.h * 2; sc.updateProjectionMatrix();

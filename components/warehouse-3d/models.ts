@@ -7,7 +7,8 @@
  * โครงอาคาร (รอบ 2): ผนังรอบตึกวาดเองจากขนาดตึก (นอกพื้น) · ผนังภายใน/เสา/บันได · ประตู/หน้าต่าง = ช่องเปิดบนแนวผนัง (ผนังเว้นช่องให้)
  * ชั้นวาง = ชั้นเหล็กเปิดโล่ง (เสา 4 มุม + แผ่นชั้นแต่ละระดับ + ฉากแบ่งช่องบาง ๆ) · สี = สีเฉพาะตัว → สีโซนสต็อก (ค่าตั้ง)
  */
-import type { StageBox, StageLabel, StageModel, StagePlate, StageDraggable, StageHandles, StagePrism } from "./engine";
+import type { StageBox, StageLabel, StageModel, StagePlate, StageDraggable, StageHandles, StagePrism, StageMesh } from "./engine";
+import { drawShopShape, shopShape } from "./models-extra";
 import { drawBuildingExterior, drawDecor, type ExtOut } from "./exterior";
 import {
   rackColor, stockZoneColor, rackLevelHeights, shade, aisleWarnings, wallSegments, openingSeg, doorClearance, isOpening, WALL_T, openingVert, OPENING_MAX_TOP, partStyle, wallGlassFrom, floorNeighbor, stairHoles, stairTopEdge, kelvinHex, lampKelvin, lampElev, rackTotalHeight, rackTotalLimit,
@@ -89,6 +90,8 @@ type Opts = {
   night?: { lit: string[] } | null;
   /** หน้าสาขา ข้อเสนอ 6: เปิดดูข้างในชั้นนี้ (ชั้นบนยกออก) · null = ไม่เปิด */
   peekFloor?: string | null;
+  /** โมเดล .glb ที่วางในผัง: ไฟล์ (ref) → ลิงก์ที่เซ็นแล้ว · ไม่มี/ยังไม่ได้ = กล่องตัวแทน (ไม่มีสิทธิ์แอปจัดร้าน = เห็นแค่กล่อง) */
+  modelUrls?: Record<string, string | null | undefined>;
 };
 /** สีก้อนของที่วางตรงในช่อง */
 const GOODS = "#5DCAA5";
@@ -537,8 +540,9 @@ export function floorModel(tree0: WhLayoutTree, floorId: string, o: Opts): Stage
       handles = { id: zn.id, x: zn.pos_x, y: zn.pos_y, w: zn.width, d: zn.depth, z: 0, h: 0.05, edges: ["n", "s", "e", "w"], rotate: true, min: 0.5 };
   }
   // วัตถุ (รอบ 2.5)
+  const meshes: StageMesh[] = [];
   for (const it of (tree.items ?? []).filter((x) => x.floor_id === floorId)) {
-    drawItem(it, o, boxes, labels);
+    drawItem(it, o, boxes, labels, meshes);
     if (it.kind === "box_stack") area.h = Math.max(area.h, stackBoxes(it, o, boxes, labels, draggables));
     area.h = Math.max(area.h, it.elev + it.height);
     if (o.editable) draggables.push({ id: it.id, x: it.pos_x, y: it.pos_y, w: it.width, d: it.depth, z: it.elev });
@@ -571,7 +575,7 @@ export function floorModel(tree0: WhLayoutTree, floorId: string, o: Opts): Stage
     drawPark(pk, parkedHere.length, boxes, plates, labels);
     area.w = pk.x + pk.w + 0.3; area.d = Math.max(area.d, pk.y + pk.d);
   }
-  return { viewKey: `floor:${floorId}:${area.w}x${area.d}`, area, boxes, plates, labels, draggables, editable: o.editable, snap: o.snap ?? 0.5, handles, group: o.multi, boxSelect: o.editable };
+  return { viewKey: `floor:${floorId}:${area.w}x${area.d}`, area, boxes, plates, labels, draggables, editable: o.editable, snap: o.snap ?? 0.5, handles, group: o.multi, boxSelect: o.editable, meshes };
 }
 
 /** ที่พักชั้นวาง: พื้นจาง + ขอบเส้นประ + ป้าย (ลากชั้นวาง/ตู้/กองกล่องออกมาพัก แล้วลากกลับ) */
@@ -665,7 +669,7 @@ function zoneModel(zn: WhFloorZone, o: Opts, W: number, D: number, boxes: StageB
 }
 
 /** วาดวัตถุ 1 ชิ้น — ออกแบบในกรอบของตัวเอง (หน้า = ฝั่ง +y) แล้วหมุนตาม rot */
-function drawItem(it: WhFloorItem, o: Opts, out: StageBox[], labels: StageLabel[]) {
+function drawItem(it: WhFloorItem, o: Opts, out: StageBox[], labels: StageLabel[], meshes?: StageMesh[]) {
   const sel = isPicked(o, "item", it.id), hit = o.hits?.includes(it.id);
   const pick = `i:${it.id}`, dragId = o.editable ? it.id : undefined;
   const c = itemColor(it), H = it.height, z0 = lampElev(it);   // โคม = ความสูงติดตั้ง (ซ่อมค่าเสียให้ด้วย) · ชิ้นอื่น = elev เดิม
@@ -696,6 +700,19 @@ function drawItem(it: WhFloorItem, o: Opts, out: StageBox[], labels: StageLabel[
     return { lvH, t };
   };
   switch (it.kind) {
+    case "shop":
+      drawShopShape(shopShape(it.ref), W0, D0, H, c, add);
+      break;
+    case "model": {
+      const url = it.ref ? o.modelUrls?.[it.ref] : null;
+      if (url && meshes) {
+        meshes.push({ url, x: it.pos_x, y: it.pos_y, z: z0, w: it.width, d: it.depth, h: H, rot: it.rot, dragId });
+        add(0, 0, 0, W0, D0, H, c, { opacity: 0 });   // ตัวกดโดน (มองไม่เห็น)
+      } else {
+        add(0, 0, 0, W0, D0, H, c, { opacity: 0.35, edges: true });   // ตัวแทนระหว่างโหลด / ไม่มีสิทธิ์ดูไฟล์
+      }
+      break;
+    }
     case "glass_cabinet": {
       // ตู้เหล็กบานกระจก: ช่องบน = บานกระจก (เห็นของข้างใน) · ช่องล่าง = บานทึบ · มือจับ + กุญแจ
       const g = glassLevelsOf(it), solid = it.levels - g;

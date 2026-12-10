@@ -6,15 +6,18 @@
  * ของชิ้นไหนอยู่หมวดไหน = lib/warehouse-library.ts (แผงนี้แค่วาด) · การวางของ = api.hold เดิม (หยิบ → คลิกพื้น)
  * PC 3 คอลัมน์ · มือถือ (แผงล่างที่ลากขยายได้) 4 คอลัมน์
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useAuth } from "@/components/auth";
+import { apiFetch } from "@/lib/api";
 import { Icon } from "@/components/icon";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { useT } from "@/components/i18n";
 import { useUserPref } from "@/lib/use-user-pref";
 import { PartGlyph } from "./part-style-glyph";
 import type { EditApi, HoldSpec } from "./panels";
+import type { LibModel } from "@/lib/shop-planner";
 import {
-  libraryEntries, libraryCats, searchLibrary, pushLibRecent, toggleLibFav, parseIdList, isLibMode, LIB_CATS,
+  libraryEntries, libraryCats, searchLibrary, pushLibRecent, toggleLibFav, parseIdList, isLibMode, LIB_CATS, modelEntry,
   type LibEntry, type LibMode,
 } from "@/lib/warehouse-library";
 
@@ -29,12 +32,29 @@ export function useLibMode(): [LibMode, (m: LibMode) => void] {
   return useUserPref<LibMode>("warehouse3d_lib_mode", "obj", (v) => (isLibMode(v) ? v : null));
 }
 
-const toHold = (e: LibEntry): HoldSpec | null =>
-  e.act.t === "item" ? { kind: "item", key: e.act.kind } : e.act.t === "part" ? { kind: "part", key: e.act.kind, style: e.act.style } : null;
+const toHold = (e: LibEntry, name?: string): HoldSpec | null =>
+  e.act.t === "item" ? { kind: "item", key: e.act.kind, over: e.act.over, name } : e.act.t === "part" ? { kind: "part", key: e.act.kind, style: e.act.style } : null;
+
+/** คลังโมเดลของแอปจัดร้าน (หมวด "โมเดลของฉัน") — โหลดเฉพาะคนที่มีสิทธิ์แอปจัดร้าน และเปิดโหมดคลังวัตถุ */
+function useShopModels(on: boolean): LibEntry[] {
+  const [list, setList] = useState<LibEntry[]>([]);
+  useEffect(() => {
+    if (!on) return;
+    let alive = true;
+    apiFetch("/api/shop-planner/models").then((r) => (r.ok ? r.json() : null)).then((j: { data?: LibModel[] } | null) => {
+      if (alive && Array.isArray(j?.data)) setList(j!.data.filter((m) => m.model_ref && m.name).map(modelEntry));
+    }).catch(() => { /* ไม่มีสิทธิ์/เน็ตหลุด = ไม่มีหมวดนี้ */ });
+    return () => { alive = false; };
+  }, [on]);
+  return list;
+}
 
 export function LibraryPanel({ api, mode, onMode, counts }: { api: EditApi; mode: LibMode; onMode: (m: LibMode) => void; counts: Record<LibMode, number> }) {
   const t = useT();
-  const all = useMemo(() => libraryEntries(), []);
+  const { can, permsReady } = useAuth();
+  const shopOk = permsReady && can("shop_planner.view");
+  const models = useShopModels(shopOk && mode === "obj");
+  const all = useMemo(() => libraryEntries(models), [models]);
   const [q, setQ] = useState("");
   const [cat, setCat] = useState<string>("all");
   const [recent, setRecent] = useUserPref<string[]>("warehouse3d_lib_recent", [], parseIdList);
@@ -53,7 +73,7 @@ export function LibraryPanel({ api, mode, onMode, counts }: { api: EditApi; mode
   const pick = (e: LibEntry) => {
     setRecent(pushLibRecent(recent, e.id));
     if (e.act.t === "wallStyle") { api.setWallStyle(e.act.style); return; }
-    const h = toHold(e);
+    const h = toHold(e, t(e.th, e.en));
     if (h) api.hold(h);
   };
   const isOn = (e: LibEntry) => (e.act.t === "wallStyle" ? api.wallStyle === e.act.style : api.held === e.id);
@@ -98,6 +118,11 @@ export function LibraryPanel({ api, mode, onMode, counts }: { api: EditApi; mode
           "Lamps mount on the ceiling and don't block the floor · set watts / colour / switch after placing · open the Light panel to preview")}
       </p>
 
+      {!searching && shopOk && (curCat === "shop" || curCat === "mymodel") && (
+        <a href="/misc/shop-planner" target="_blank" rel="noreferrer" className="mb-1.5 inline-flex items-center gap-1 text-[11px] text-blue-700 hover:underline">
+          <Icon name="external-link" size={12} />{curCat === "mymodel" ? t("อัปโหลด/แก้โมเดลในแอปจัดร้าน", "Upload / edit models in Shop planner") : t("ของชุดเดียวกับแอปจัดร้าน — เปิดแอป", "Same catalogue as Shop planner — open app")}
+        </a>
+      )}
       {searching && <div className="mb-1 text-[11px] text-slate-500">{t(`พบ ${shown.length} ชิ้น`, `${shown.length} found`)}</div>}
       {shown.length > 0 ? (
         <div className="grid grid-cols-4 gap-1.5 lg:grid-cols-3">
@@ -125,7 +150,7 @@ export function LibraryPanel({ api, mode, onMode, counts }: { api: EditApi; mode
 
 function Tile({ e, on, fav, label, sub, onPick, onFav, api }: { e: LibEntry; on: boolean; fav: boolean; label: string; sub?: string; onPick: () => void; onFav: () => void; api: EditApi }) {
   const t = useT();
-  const h = toHold(e);
+  const h = toHold(e, label);
   return (
     <div className="relative">
       <button type="button" onClick={onPick} aria-pressed={on} title={label}
