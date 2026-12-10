@@ -434,7 +434,7 @@ export function DesignSheetMobileView({ id }: { id: string }) {
         </a>
       )}
       {/* โยนไฟล์ AI / PSD / PDF ขึ้นโฟลเดอร์ Drive ของใบ (ของกลาง DriveUploadBox — ตัวเดียวกับหน้าคอม) */}
-      <DriveUploadBox key={sheet.id} folderUrl={driveFolderUrl} canUpload={canEdit}
+      <DriveUploadBox key={sheet.id} folderUrl={driveFolderUrl} canUpload={canEdit} thumbs shortcuts columns={1}
         title={t("ไฟล์งานใน Drive", "Work files in Drive")}
         hint={t("AI · PSD · PDF ฯลฯ ได้ถึง 5GB", "AI · PSD · PDF etc. up to 5GB")}
         startUpload={(file) => startSheetDriveUpload(sheet.id, file)}
