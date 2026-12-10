@@ -12,8 +12,9 @@ import { ScrollTabs } from "@/components/scroll-tabs";
 import { useSwipeNav } from "@/lib/use-swipe-nav";
 
 const FOLD_W = 44;   // ความกว้างคอลัมน์ที่พับ (px)
+const FOLD_DROP_W = 150;   // ระหว่างลากการ์ด: แถบที่พับกางเป็นช่องวางกว้างเท่านี้ (px) — เจ้าของเลือก 2026-12-10
 
-export function StatusBoard({ boardColumns, cardSize, renderBoardCard, renderGalleryCard, isDesktop, isPhone, dropTargetStatus, handleColumnDragOver, handleColumnDragLeave, handleColumnDrop, brandTheme, foldedCols, onToggleFold, expandedCols, setExpandedCols, phoneCol, setPhoneStatus, stickyTop = null, cardMinW = 130 }: {
+export function StatusBoard({ boardColumns, cardSize, renderBoardCard, renderGalleryCard, isDesktop, isPhone, dropTargetStatus, handleColumnDragOver, handleColumnDragLeave, handleColumnDrop, brandTheme, foldedCols, autoFoldedCols, dragging = false, onToggleFold, expandedCols, setExpandedCols, phoneCol, setPhoneStatus, stickyTop = null, cardMinW = 130 }: {
   boardColumns: BoardColumn[];
   cardSize: "compact" | "row";
   renderBoardCard: (sheet: DesignSheetListItem) => ReactNode;
@@ -27,6 +28,10 @@ export function StatusBoard({ boardColumns, cardSize, renderBoardCard, renderGal
   brandTheme: BrandTheme;
   /** คอลัมน์ที่พับเป็นแถบแคบ (จำรายคน · จอคอม/แท็บเล็ต) */
   foldedCols: Set<string>;
+  /** คอลัมน์ที่ระบบพับให้เพราะไม่มีงาน (ไม่ได้พับเอง) — lib/board-auto-fold */
+  autoFoldedCols?: Set<string>;
+  /** กำลังลากการ์ดอยู่ → แถบที่พับกางเป็นช่อง "วางที่นี่" */
+  dragging?: boolean;
   onToggleFold: (key: string) => void;
   expandedCols: Set<string>;
   setExpandedCols: Dispatch<SetStateAction<Set<string>>>;
@@ -58,10 +63,12 @@ export function StatusBoard({ boardColumns, cardSize, renderBoardCard, renderGal
               const on = phoneCol?.key === column.key;
               return (
                 <button key={column.key} type="button" data-tab-key={column.key} onClick={() => setPhoneStatus(column.key)}
-                  className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition ${on ? "text-white" : "bg-white text-slate-700"}`}
+                  title={column.label} aria-label={`${column.label} ${column.sheets.length}`}
+                  className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border ${on || column.sheets.length > 0 ? "px-3" : "px-2"} text-xs font-medium transition ${on ? "text-white" : "bg-white text-slate-700"}`}
                   style={on ? { backgroundColor: column.color, borderColor: column.color } : { borderColor: `${column.color}66` }}>
                   {!on && <span className="h-2 w-2 rounded-full" style={{ backgroundColor: column.color }} />}
-                  {column.notForOwn && "⚠ "}{column.label}
+                  {/* สถานะที่ไม่มีงาน = ชิปแคบ (จุดสี + 0) เหมือนคอลัมน์พับบนจอคอม · แตะแล้วโชว์ชื่อเต็ม */}
+                  {(on || column.sheets.length > 0) && <>{column.notForOwn && "⚠ "}{column.label}</>}
                   <span className={on ? "opacity-80" : "text-slate-400"}>{column.sheets.length}</span>
                 </button>
               );
@@ -107,7 +114,7 @@ export function StatusBoard({ boardColumns, cardSize, renderBoardCard, renderGal
         {/* จอคอม: เห็นครบทุกคอลัมน์พอดีจอ (minmax(0,1fr) = คอลัมน์หดพอดี ไม่ต้องเลื่อนแนวนอน) · gap-4 เว้นช่องไฟ
             แท็บเล็ต/มือถือ: แถวเลื่อนแนวนอน + snap ทีละคอลัมน์ (มือถือ 1 คอลัมน์/จอ · แท็บเล็ต ~2.5 คอลัมน์) */}
         <div className={isDesktop ? "grid gap-4" : "flex snap-x snap-mandatory gap-3 overflow-x-auto pb-2"}
-          style={isDesktop ? { gridTemplateColumns: boardColumns.map((c) => (foldedCols.has(c.key) ? `${FOLD_W}px` : "minmax(0, 1fr)")).join(" ") } : undefined}>
+          style={isDesktop ? { gridTemplateColumns: boardColumns.map((c) => (foldedCols.has(c.key) ? `${dragging && !c.old && !c.notForOwn ? FOLD_DROP_W : FOLD_W}px` : "minmax(0, 1fr)")).join(" ") } : undefined}>
           {boardColumns.map((column, index) => {
             const isDropTarget = dropTargetStatus === column.key;
             const dropProps = {
@@ -119,14 +126,29 @@ export function StatusBoard({ boardColumns, cardSize, renderBoardCard, renderGal
               onDrop: (event: DragEvent<HTMLDivElement>) => handleColumnDrop(event, column),
               ref: (el: HTMLDivElement | null) => { colRefs.current[column.key] = el; },
             };
+            if (foldedCols.has(column.key) && dragging && !column.old && !column.notForOwn) {
+              /* ── ระหว่างลากการ์ด: แถบที่พับกางเป็นช่องวางกว้าง "วางที่นี่" (วางแล้วคอลัมน์มีงาน = กางค้างเอง) ── */
+              return (
+                <div key={`${column.key}-${index}`} {...dropProps} data-gg-column-dropzone
+                  className={`relative flex min-h-[220px] flex-col items-center justify-start gap-2 rounded-xl border-2 border-dashed px-2 py-3 text-center transition-colors ${isDesktop ? "" : "shrink-0 snap-start"} ${isDropTarget ? "bg-amber-50 ring-2 ring-amber-300 ring-offset-2" : "bg-white/80"}`}
+                  style={{ borderColor: isDropTarget ? "#f59e0b" : `${column.color}88`, ...(isDesktop ? {} : { width: FOLD_DROP_W }) }}>
+                  <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: column.color }} />
+                  <span className="text-xs font-semibold text-slate-700">{column.label}</span>
+                  <span className="mt-6 inline-flex items-center gap-1 text-[11px] font-medium" style={{ color: column.color }}>
+                    <Icon value="i:chevron-down" className="text-[12px]" />{t("วางที่นี่", "Drop here")}
+                  </span>
+                </div>
+              );
+            }
             if (foldedCols.has(column.key)) {
+              const auto = autoFoldedCols?.has(column.key) ?? false;
               /* ── คอลัมน์ที่พับ: แถบแคบ (สีสถานะ + จำนวน + ชื่อแนวตั้ง) · กด = กางกลับ · ลากการ์ดมาวางยังได้ ── */
               return (
                 <div key={`${column.key}-${index}`} {...dropProps}
                   className={`relative rounded-xl transition-colors ${isDesktop ? "" : "shrink-0 snap-start"} ${isDropTarget ? "bg-amber-50/70 ring-2 ring-amber-300 ring-offset-2" : ""}`}
                   style={{ ...(isDropTarget ? {} : { background: `${column.color}12`, border: `1px solid ${column.color}26` }), ...(isDesktop ? {} : { width: FOLD_W }) }}>
                   <button type="button" data-gg-column-folded onClick={() => onToggleFold(column.key)}
-                    title={t(`กางคอลัมน์ "${column.label}" (${column.sheets.length} งาน)`, `Expand "${column.label}" (${column.sheets.length} jobs)`)}
+                    title={auto ? t(`"${column.label}" ไม่มีงาน — ระบบพับให้ (กดเพื่อกางค้างไว้)`, `"${column.label}" has no jobs — folded automatically (click to keep it open)`) : t(`กางคอลัมน์ "${column.label}" (${column.sheets.length} งาน)`, `Expand "${column.label}" (${column.sheets.length} jobs)`)}
                     className={`${isDesktop ? `sticky ${stickyTop == null ? "top-16" : ""}` : ""} flex min-h-[220px] w-full flex-col items-center gap-2 rounded-xl px-1 py-2 text-slate-600 hover:bg-white/70`}
                     style={isDesktop && stickyTop != null ? { top: stickyTop + 8 } : undefined}>
                     <Icon value="i:chevron-down" className="-rotate-90 text-[13px] text-slate-400" />

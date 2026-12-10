@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent } from "react";
 import type { DesignSheetListItem } from "@/app/api/design-sheets/route";
 import { apiFetch } from "@/lib/api";
+import { autoFoldedCols, effectiveFoldedCols, toggleFold } from "@/lib/board-auto-fold";
 import { tr } from "@/lib/lang";
 import { useT } from "@/components/i18n";
 import { buildStatusMeta, type WfStatusRow } from "@/lib/design-sheets-meta";
@@ -256,8 +257,19 @@ export function DesignDashboard() {
     setFoldedCols(next);
     void apiFetch("/api/user-prefs", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: "design_dashboard_folded_cols", value: next }) }).catch(() => {});
   };
-  const toggleFoldCol = (key: string) => { const cur = foldedRef.current; saveFoldedCols(cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key]); };
-  const foldedSet = useMemo(() => new Set(foldedCols), [foldedCols]);
+  // คอลัมน์ว่างพับให้อัตโนมัติ (เจ้าของเลือก 2026-12-10) — "กางเองทั้งที่ว่าง" จำรายคนแยกอีกค่า ไม่ชนกับที่พับเอง (lib/board-auto-fold)
+  const [openedCols, setOpenedCols] = useState<string[]>([]);
+  const openedRef = useRef<string[]>([]);
+  useEffect(() => {
+    apiFetch("/api/user-prefs?key=design_dashboard_opened_cols").then((r) => r.json())
+      .then((j) => { const v = j?.value; if (Array.isArray(v)) { openedRef.current = v.map(String); setOpenedCols(openedRef.current); } })
+      .catch(() => {});
+  }, []);
+  const saveOpenedCols = (next: string[]) => {
+    openedRef.current = next;
+    setOpenedCols(next);
+    void apiFetch("/api/user-prefs", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: "design_dashboard_opened_cols", value: next }) }).catch(() => {});
+  };
   // ขนาดการ์ดบนบอร์ด (เจ้าของขอ compact): ▦ การ์ดเล็ก (เรียงหลายใบในคอลัมน์กว้าง) / ☰ แถวย่อ (รูปจิ๋ว+ชื่อ) — จำรายคน
   const [cardSize, setCardSize] = useState<"compact" | "row">("compact");
   useEffect(() => {
@@ -633,6 +645,15 @@ export function DesignDashboard() {
   // บอร์ด/แท็บสถานะมือถือ ใช้เฉพาะคอลัมน์ที่ไม่ได้ซ่อน · ที่ซ่อนไว้เปิดกลับได้จากปุ่ม 👁 (สถิติด้านบนยังนับทุกสถานะ)
   const hiddenSet = new Set(hiddenCols);
   const boardColumns = allBoardColumns.filter((c) => !hiddenSet.has(c.key));
+  const foldCols = boardColumns.map((c) => ({ key: c.key, count: c.sheets.length }));
+  const foldedSet = effectiveFoldedCols(foldCols, foldedCols, openedCols);
+  const autoFoldedSet = autoFoldedCols(foldCols, foldedCols, openedCols);
+  const toggleFoldCol = (key: string) => {
+    const col = foldCols.find((c) => c.key === key) ?? { key, count: 1 };
+    const next = toggleFold(col, foldedRef.current, openedRef.current);
+    saveFoldedCols(next.folded);
+    if (next.opened.join("|") !== openedRef.current.join("|")) saveOpenedCols(next.opened);
+  };
   const hiddenBoardColumns = allBoardColumns.filter((c) => hiddenSet.has(c.key));
   // มือถือ: สถานะที่เลือกดูอยู่ (ค่าเริ่มต้น = คอลัมน์แรก)
   const phoneCol = boardColumns.find((c) => c.key === phoneStatus) ?? boardColumns[0] ?? null;
@@ -837,7 +858,7 @@ export function DesignDashboard() {
               </div>
             ) },
           ...(allFolded ? [] : [{ key: "fold-all", icon: "minus", label: t("พับทุกคอลัมน์", "Fold all columns"), onSelect: () => saveFoldedCols(boardColumns.map((c) => c.key)) }]),
-          ...(foldedCols.length > 0 ? [{ key: "unfold-all", icon: "maximize", label: t("กางทุกคอลัมน์", "Expand all columns"), hint: foldedCols.length, onSelect: () => saveFoldedCols([]) }] : []),
+          ...(foldedSet.size > 0 ? [{ key: "unfold-all", icon: "maximize", label: t("กางทุกคอลัมน์", "Expand all columns"), hint: foldedSet.size, onSelect: () => { saveFoldedCols([]); saveOpenedCols(foldCols.filter((c) => c.count === 0).map((c) => c.key)); } }] : []),
         ] : viewMode === "gallery" ? [
           { type: "submenu", key: "gcols", icon: "layout-grid", label: t("การ์ดต่อแถว", "Cards per row"), hint: galleryCols, width: 220,
             render: () => <div className="p-2"><GalleryColumnsControl cols={galleryCols} onChange={setGalleryCols} /></div> },
@@ -1215,7 +1236,7 @@ export function DesignDashboard() {
                 </div>
               ) : (
                 /* ห้ามใส่ overflow-* ที่กรอบนี้ — จะทำให้หัวคอลัมน์ sticky ยึดกับกรอบแทนหน้าจอ (คอลัมน์พอดีจอแล้ว ไม่ต้อง scroll แนวนอน) */
-                <StatusBoard boardColumns={boardColumns} cardSize={cardSize} renderBoardCard={renderBoardCard} renderGalleryCard={renderGalleryCard} isDesktop={isDesktop} isPhone={isPhone} dropTargetStatus={dropTargetStatus} handleColumnDragOver={handleColumnDragOver} handleColumnDragLeave={handleColumnDragLeave} handleColumnDrop={handleColumnDrop} brandTheme={brandTheme} foldedCols={foldedSet} onToggleFold={toggleFoldCol} expandedCols={expandedCols} setExpandedCols={setExpandedCols} phoneCol={phoneCol} setPhoneStatus={setPhoneStatus} stickyTop={calPinOn && calStuck && sticky.below != null ? sticky.below + 4 + calH : sticky.below} cardMinW={cardSize === "row" ? undefined : CARD_IMG_MIN_W[cardImg]} />
+                <StatusBoard boardColumns={boardColumns} cardSize={cardSize} renderBoardCard={renderBoardCard} renderGalleryCard={renderGalleryCard} isDesktop={isDesktop} isPhone={isPhone} dropTargetStatus={dropTargetStatus} handleColumnDragOver={handleColumnDragOver} handleColumnDragLeave={handleColumnDragLeave} handleColumnDrop={handleColumnDrop} brandTheme={brandTheme} foldedCols={foldedSet} autoFoldedCols={autoFoldedSet} dragging={!!draggingSheetId} onToggleFold={toggleFoldCol} expandedCols={expandedCols} setExpandedCols={setExpandedCols} phoneCol={phoneCol} setPhoneStatus={setPhoneStatus} stickyTop={calPinOn && calStuck && sticky.below != null ? sticky.below + 4 + calH : sticky.below} cardMinW={cardSize === "row" ? undefined : CARD_IMG_MIN_W[cardImg]} />
               )}
               {isPhone && viewMode === "board" && filteredSheets.length > 0 && <p className="mt-3 text-center text-[11px] text-slate-400">{t("ปัดซ้าย-ขวาตรงรายการ = ดูสถานะถัดไป", "Swipe the list left/right to see the next status")}{onCardLongPress ? t(" · กดค้างที่การ์ด = เปลี่ยนสถานะเร็ว", " · Press and hold a card to change its status") : ""}</p>}
             </section>
