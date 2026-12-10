@@ -74,13 +74,6 @@ function Badges({ p }: { p: Partner }) {
   );
 }
 
-/** ตัวย่อวงกลม หรือโลโก้ร้าน (partners_v2.logo_url) */
-function PartnerAvatar({ p, size = 36 }: { p: Partner; size?: number }) {
-  if (s(p, "logo_url")) return <AppLogo src={s(p, "logo_url")} name={nameOf(p)} size={size} className="rounded-[10px] flex-none" />;
-  return <div style={{ width: size, height: size, background: avColor(s(p, "code") || p.id) }}
-    className="rounded-[10px] flex-none flex items-center justify-center font-bold text-[12px] text-white">{initials(nameOf(p))}</div>;
-}
-
 /** แถวที่ส่งเข้าตารางกลาง = ข้อมูลคู่ค้า + สรุป + ช่องข้อความสำเร็จรูป (ใช้ค้นหา/กรอง/โหมดการ์ดบนมือถือ) */
 type Row = Partner & {
   _name: string; _type: string; _country: string; _contact: string; _last: string; _lastDate: string;
@@ -271,8 +264,7 @@ export function PartnerManager() {
     {
       id: "_name", accessorKey: "_name", header: "Partner", size: 230,
       cell: ({ row: { original: p } }) => (
-        <div className="flex items-center gap-2 min-w-0" title={`${p._name}${s(p, "code") ? ` · ${s(p, "code")}` : ""}`}>
-          <PartnerAvatar p={p} size={22} />
+        <div className="flex items-center min-w-0" title={`${p._name}${s(p, "code") ? ` · ${s(p, "code")}` : ""}`}>
           <span className="font-medium text-[12.5px] truncate">{p._name}</span>
         </div>
       ),
