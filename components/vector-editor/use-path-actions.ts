@@ -40,21 +40,34 @@ export function usePathActions({ scene, history, refresh, selection, setSelectio
     return n?.el && n.el !== scene!.svg && !n.effLocked ? n : null;
   }, [scene]);
 
-  /** เส้นของชิ้น (เฉพาะ <path>) + เมทริกซ์ พิกัดชิ้น → เอกสาร */
+  /** เส้นของชิ้น + เมทริกซ์ พิกัดชิ้น → เอกสาร · สี่เหลี่ยม/วงรี/เส้นตรง/polygon ก็แก้จุดได้ (แก้ครั้งแรก = แปลงเป็นเส้นให้เอง แบบ Illustrator) */
   const pathOf = useCallback((vid: string | null | undefined): { vid: string; subs: SubPath[]; m: Mat } | null => {
     const n = nodeOf(vid);
-    if (!n || tag(n.el!) !== "path" || !scene) return null;
-    return { vid: n.vid, subs: parsePath(n.el!.getAttribute("d") ?? ""), m: scene.ctm(n.el) };
+    if (!n || !scene) return null;
+    const d = shapeToD(n.el!);
+    if (d == null) return null;
+    return { vid: n.vid, subs: parsePath(d), m: scene.ctm(n.el) };
   }, [scene, nodeOf]);
 
   /** เขียน d ใหม่ + จด 1 ก้าว */
   const setSubs = useCallback((vid: string, subs: SubPath[], label: string, mergeKey?: string) => {
     const n = nodeOf(vid);
     if (!n) return;
-    const el = n.el!, before = el.getAttribute("d"), after = serializePath(subs);
+    const el = n.el!, after = serializePath(subs);
+    if (tag(el) !== "path") {
+      // รูปทรงพื้นฐาน → เปลี่ยนเป็น <path> พร้อมจุดที่แก้ (ย้อนกลับ = ได้รูปทรงเดิมคืน)
+      if (!scene || shapeToD(el) == null) return;
+      const pel = scene.doc.createElementNS(SVGNS, "path");
+      for (const a of Array.from(el.attributes)) if (!GEOM_ATTRS.includes(a.name)) pel.setAttribute(a.name, a.value);
+      pel.setAttribute("d", after);
+      const op = swapEl(n, pel);
+      history.run({ label: `${label} (แปลงเป็นเส้น)`, do: () => { op.do(); refresh(); }, undo: () => { op.undo(); refresh(); } });
+      return;
+    }
+    const before = el.getAttribute("d");
     if (before === after) return;
     history.run({ label, mergeKey, do: () => { el.setAttribute("d", after); refresh(); }, undo: () => { if (before == null) el.removeAttribute("d"); else el.setAttribute("d", before); refresh(); } });
-  }, [nodeOf, history, refresh]);
+  }, [nodeOf, history, refresh, scene]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** แทนที่ element ของชิ้น (เช่น rect → path) แบบย้อนได้ */
   const swapEl = (n: SceneNode, next: Element) => {

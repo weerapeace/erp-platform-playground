@@ -408,7 +408,7 @@ export class VectorScene {
   /** คืนค่าหน้าเดิม (undo ของ setPage) */
   restorePage(prev: { viewBox: string | null; width: string | null; height: string | null }): void {
     for (const k of ["viewBox", "width", "height"] as const) { const v = prev[k]; if (v == null) this.svg.removeAttribute(k); else this.svg.setAttribute(k, v); }
-    const vb = (prev.viewBox ?? "").split(/[s,]+/).map(Number);
+    const vb = (prev.viewBox ?? "").split(/[\s,]+/).map(Number);
     if (vb.length === 4 && vb.every(Number.isFinite)) this.page = [vb[0], vb[1], vb[0] + vb[2], vb[1] + vb[3]];
   }
 
