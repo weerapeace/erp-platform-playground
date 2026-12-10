@@ -3,6 +3,7 @@
  * 🧩 จัดเมนูแบบลากวาง — หน้า /admin/menu แบบใหม่ (เจ้าของเลือก widget แบบ B + ข้อเสนอ 1-5 · 2026-11-29)
  *   ซ้าย = ต้นไม้ แอป › หมวด › เมนู › เมนูย่อย (ลากได้ทุกชั้น) + "ยังไม่อยู่ในแอปไหน" + ถังขยะ
  *   ขวา = แผงจัดการเมนู/แอปที่เลือก (2026-12-10 เจ้าของเลือก: รวมตั้งค่าแอปทั้งหมดไว้ที่แผงนี้ · เอาพรีวิวออก · + เพิ่มแอป)
+ *   รอบ 2 (2026-12-10 แบบ A + ข้อ 1-4): บันทึก/ย้อน/ประวัติ อยู่บนหัวหน้าแถวเดียว (ไม่มีแถบลอยล่าง) · ตัวกรองเป็นปุ่มเดียว · แผงแอปมีแท็บ
  *   มือถือ = ต้นไม้คอลัมน์เดียว · แตะเมนู/แอป = แผ่นแก้จากด้านล่าง
  *
  * ลาก (กดค้างที่หูจับ ⠿ — มือถือกดค้างแป๊บหนึ่ง):
@@ -29,6 +30,8 @@ import { apiFetch } from "@/lib/api";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { menuPlace } from "@/lib/app-menu-layout";
 import { useT } from "@/components/i18n";
+import { SaveButton } from "@/components/save-button";
+import { Popover } from "@/components/popover";
 import { tr } from "@/lib/lang";
 import type { MenuPage } from "@/components/menu-page-picker";
 import type { Role } from "@/components/app-settings-panel/menus-tab";
@@ -41,6 +44,7 @@ import {
 } from "@/lib/menu-builder";
 import { MenuEditPanel, AppEditPanel, CreateAppPanel } from "./edit-panel";
 
+const hdrIcon = "inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:hover:bg-transparent";
 type Focus = { kind: "menu"; id: string; app: string | null } | { kind: "app"; key: string } | { kind: "new" } | null;
 type Hist = { label: string; state: MBState };
 type Zone = "before" | "after" | "nest";
@@ -411,7 +415,9 @@ export function MenuBuilder() {
       onTrash={() => { commit(trashApp(draft, fa.key), t(`ลบแอป “${fa.label}” ลงถังขยะ`, `Move app “${fa.label}” to trash`)); setFocus(null); }}
       onAddPages={(ps) => addPages(fa.key, ps)}
       onNewLink={(label, href) => newLink(fa.key, label, href)}
-      onPermission={(pk) => setPermBoth(fa.key, pk)} />
+      onPermission={(pk) => setPermBoth(fa.key, pk)}
+      onOpenMenu={(id) => { setFocus({ kind: "menu", id, app: fa.key }); if (!wide) setSheet("edit"); }}
+      onMoveMenu={(id, section, beforeId) => commit(dropMenus(draft, [id], fa.key, { app: fa.key, section, beforeId: beforeId ?? undefined }, "move").state, t(`เรียง “${draft.menus[id]?.label ?? ""}” ใหม่`, `Reorder “${draft.menus[id]?.label ?? ""}”`))} />
   ) : focus?.kind === "new" ? (
     <CreateAppPanel state={draft} onCancel={() => { setFocus(null); setSheet(null); }}
       onCreate={(v, from) => {
@@ -453,34 +459,57 @@ export function MenuBuilder() {
   const appCount = (k: string) => Object.values(draft.menus).filter((m) => inApp(m, k)).length;
 
   return (
-    <div className="mx-auto max-w-[1500px] px-3 py-4 pb-28 sm:px-6">
-      <div className="mb-3 flex flex-wrap items-center gap-2">
-        <h1 className="mr-auto text-xl font-semibold text-slate-800 sm:text-2xl">{t("จัดการเมนู", "Menu manager")}</h1>
-        <button type="button" onClick={newApp} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-violet-600 px-3 text-sm font-medium text-white hover:bg-violet-700"><Icon value="i:plus" /> {t("เพิ่มแอป", "Add app")}</button>
-        <a href="/admin/app-manager?view=trash" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-sm text-slate-600 hover:bg-slate-50" title={t("ลบถาวร", "Delete permanently")}><Icon value="i:trash" /> {t("ถังขยะ (ลบถาวร)", "Trash (delete forever)")}</a>
+    <div className="mx-auto max-w-[1500px] px-3 pb-8 sm:px-6">
+      {/* หัวหน้า: ชื่อ + ทุกปุ่มหลักในแถวเดียว (ข้อเสนอ 1 · ไม่มีแถบบันทึกลอยด้านล่างแล้ว) */}
+      <div className="sticky top-0 z-30 -mx-3 mb-3 flex flex-wrap items-center gap-1.5 border-b border-slate-100 bg-white/95 px-3 py-2 backdrop-blur sm:-mx-6 sm:px-6">
+        <h1 className="mr-auto text-lg font-semibold text-slate-800 sm:text-xl" title={t("กดแอปเพื่อตั้งค่าในแผงข้าง ๆ · ลากหูจับเพื่อเรียง · ทุกอย่างเป็นร่างจนกว่าจะกดบันทึก", "Click an app to set it up · drag handles to reorder · everything is a draft until you save")}>{t("จัดการเมนู", "Menu manager")}</h1>
+        {dirty && (
+          <button type="button" onClick={() => setConfirmReset(true)} disabled={saving} title={t("ยกเลิกร่างทั้งหมด", "Discard the whole draft")}
+            className="inline-flex h-8 items-center gap-1 rounded-full bg-amber-50 px-2.5 text-xs text-amber-800 hover:bg-amber-100">
+            {t(`แก้ค้าง ${plan.length}`, `${plan.length} unsaved`)} <Icon value="i:x" className="text-amber-600" />
+          </button>
+        )}
+        <button type="button" onClick={undo} disabled={!past.length} className={hdrIcon} aria-label={t("ย้อนกลับ", "Undo")} title={t("ย้อนกลับ (Ctrl+Z)", "Undo (Ctrl+Z)")}><Icon value="i:arrow-back-up" /></button>
+        <button type="button" onClick={redo} disabled={!future.length} className={hdrIcon} aria-label={t("ทำซ้ำ", "Redo")} title={t("ทำซ้ำ (Ctrl+Shift+Z)", "Redo (Ctrl+Shift+Z)")}><Icon value="i:arrow-forward-up" /></button>
+        <button type="button" onClick={() => (wide ? setShowHistory((v) => !v) : setSheet("history"))} aria-pressed={showHistory} className={`${hdrIcon} ${showHistory ? "bg-violet-50 text-violet-700" : ""}`} aria-label={t("ประวัติ", "History")} title={t("ประวัติการจัด", "Change history")}><Icon value="i:history" /></button>
+        <a href="/admin/app-manager?view=trash" className={hdrIcon} aria-label={t("ถังขยะ (ลบถาวร)", "Trash (delete forever)")} title={t("ถังขยะ (ลบถาวร)", "Trash (delete forever)")}><Icon value="i:trash" /></a>
+        <button type="button" onClick={newApp} className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-sm text-slate-700 hover:bg-slate-50"><Icon value="i:plus" /> {t("แอป", "App")}</button>
+        <SaveButton onSave={save} saving={saving} disabled={!dirty} size="sm" label={t("บันทึก", "Save")} savingLabel={t("กำลังบันทึก…", "Saving…")} />
       </div>
-      <p className="mb-3 text-sm text-slate-500">{t("กดแอปเพื่อตั้งค่าทั้งหมดในแผงข้าง ๆ · ลากหูจับเพื่อเรียงแอป/ย้ายเมนู · วางกลางเมนูอื่น = เมนูย่อย · ทุกอย่างเป็นร่างจนกว่าจะกดบันทึก", "Click an app to set everything in the side panel · drag handles to reorder apps/move menus · drop on a menu = sub-menu · all changes are a draft until you save")}</p>
 
       {/* แถบเครื่องมือ */}
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <div className="relative min-w-[200px] flex-1">
           <Icon value="i:search" className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ค้นหาเมนู (ชื่อหรือลิงก์)", "Search menus (name or link)")} className="h-9 w-full rounded-lg border border-slate-200 pl-8 pr-2 text-sm" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ค้นหาเมนู (ชื่อหรือลิงก์)", "Search menus (name or link)")} className="h-8 w-full rounded-lg border border-slate-200 pl-8 pr-2 text-sm" />
         </div>
+        {/* ข้อเสนอ 2: ตัวกรองยุบเป็นปุ่มเดียว */}
+        <Popover align="right" panelClassName="w-56 p-1"
+          trigger={(toggle) => (
+            <button type="button" onClick={toggle} className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs ${filter !== "all" ? "border-violet-300 bg-violet-50 text-violet-800" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
+              <Icon value="i:filter" /> {filter === "all" ? t("กรอง", "Filter") : FILTERS(t).find(([f]) => f === filter)?.[1]} <Icon value="i:chevron-down" className="text-slate-400" />
+            </button>
+          )}>
+          {(close) => (
+            <div>
+              {FILTERS(t).map(([f, label]) => (
+                <button key={f} type="button" onClick={() => { setFilter(f); close(); }} aria-pressed={filter === f}
+                  className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm ${filter === f ? "bg-violet-50 text-violet-800" : "text-slate-700 hover:bg-slate-50"}`}>
+                  <span className="flex-1">{label}</span>{filter === f && <Icon value="i:check" />}
+                </button>
+              ))}
+              {!filtering && (
+                <button type="button" onClick={() => { setOpenApps(openApps.size ? new Set() : new Set(draft.apps.map((a) => a.key))); close(); }} className="mt-1 flex w-full items-center gap-2 rounded-md border-t border-slate-100 px-2.5 py-1.5 text-left text-sm text-slate-600 hover:bg-slate-50">
+                  <Icon value={openApps.size ? "i:minimize" : "i:maximize"} /> {openApps.size ? t("พับทั้งหมด", "Collapse all") : t("กางทั้งหมด", "Expand all")}
+                </button>
+              )}
+            </div>
+          )}
+        </Popover>
         <div className="inline-flex rounded-lg border border-slate-200 p-0.5" role="group" aria-label={t("ลากแล้วย้ายหรือก๊อป", "Drag to move or copy")}>
-          <button type="button" onClick={() => setMode("move")} aria-pressed={mode === "move"} className={`h-8 rounded-md px-2.5 text-xs ${mode === "move" ? "bg-violet-100 text-violet-800" : "text-slate-600"}`}>{t("ลาก = ย้าย", "Drag = move")}</button>
-          <button type="button" onClick={() => setMode("copy")} aria-pressed={mode === "copy"} className={`h-8 rounded-md px-2.5 text-xs ${mode === "copy" ? "bg-violet-100 text-violet-800" : "text-slate-600"}`} title={t("เมนูจะอยู่ทั้งแอปเดิมและแอปใหม่ · PC กด Ctrl ค้างตอนปล่อยก็ได้", "The menu stays in both apps · on PC hold Ctrl when dropping")}><Icon value="i:copy" /> {t("ลาก = ก๊อป", "Drag = copy")}</button>
+          <button type="button" onClick={() => setMode("move")} aria-pressed={mode === "move"} className={`h-7 rounded-md px-2.5 text-xs ${mode === "move" ? "bg-violet-100 text-violet-800" : "text-slate-600"}`}>{t("ลาก = ย้าย", "Drag = move")}</button>
+          <button type="button" onClick={() => setMode("copy")} aria-pressed={mode === "copy"} className={`h-7 rounded-md px-2.5 text-xs ${mode === "copy" ? "bg-violet-100 text-violet-800" : "text-slate-600"}`} title={t("เมนูจะอยู่ทั้งแอปเดิมและแอปใหม่ · PC กด Ctrl ค้างตอนปล่อยก็ได้", "The menu stays in both apps · on PC hold Ctrl when dropping")}><Icon value="i:copy" /> {t("ลาก = ก๊อป", "Drag = copy")}</button>
         </div>
-        <button type="button" onClick={undo} disabled={!past.length} className="h-9 w-9 rounded-lg border border-slate-200 text-slate-600 disabled:opacity-40" aria-label={t("ย้อนกลับ", "Undo")} title={t("ย้อนกลับ (Ctrl+Z)", "Undo (Ctrl+Z)")}><Icon value="i:arrow-back-up" /></button>
-        <button type="button" onClick={redo} disabled={!future.length} className="h-9 w-9 rounded-lg border border-slate-200 text-slate-600 disabled:opacity-40" aria-label={t("ทำซ้ำ", "Redo")} title={t("ทำซ้ำ (Ctrl+Shift+Z)", "Redo (Ctrl+Shift+Z)")}><Icon value="i:arrow-forward-up" /></button>
-        <button type="button" onClick={() => (wide ? setShowHistory((v) => !v) : setSheet("history"))} aria-pressed={showHistory} className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs text-slate-600"><Icon value="i:history" /> {t("ประวัติ", "History")}</button>
-      </div>
-      <div className="mb-3 flex flex-wrap gap-1.5">
-        {FILTERS(t).map(([f, label]) => (
-          <button key={f} type="button" onClick={() => setFilter(f)} aria-pressed={filter === f}
-            className={`h-7 rounded-full border px-3 text-xs ${filter === f ? "border-violet-300 bg-violet-100 text-violet-800" : "border-slate-200 bg-white text-slate-600 hover:border-slate-400"}`}>{label}</button>
-        ))}
-        {!filtering && <button type="button" onClick={() => setOpenApps(openApps.size ? new Set() : new Set(draft.apps.map((a) => a.key)))} className="ml-auto h-7 px-2 text-xs text-slate-500 hover:text-slate-800">{openApps.size ? t("พับทั้งหมด", "Collapse all") : t("กางทั้งหมด", "Expand all")}</button>}
       </div>
       {selected.size > 0 && (
         <div className="sticky top-2 z-20 mb-3 space-y-1.5">
@@ -569,7 +598,7 @@ export function MenuBuilder() {
           </div>
 
           {wide && (
-            <div className="sticky top-4 rounded-xl border border-slate-200 bg-white p-4">
+            <div className="sticky top-16 max-h-[calc(100vh-5rem)] overflow-y-auto rounded-xl border border-slate-200 bg-white p-4">
               {showHistory ? historyList : editPanel}
             </div>
           )}
@@ -584,18 +613,6 @@ export function MenuBuilder() {
         </DragOverlay>
       </DndContext>
 
-      {/* แถบบันทึก */}
-      {dirty && (
-        <div className="fixed inset-x-0 bottom-0 z-40 border-t border-violet-200 bg-white/95 px-3 py-2.5 backdrop-blur sm:px-6">
-          <div className="mx-auto flex max-w-[1500px] flex-wrap items-center gap-2">
-            <span className="mr-auto text-sm text-slate-700">{t("ยังไม่บันทึก", "Not saved")} · {describePlan(plan)}</span>
-            <button type="button" onClick={() => setConfirmReset(true)} disabled={saving} className="h-9 rounded-lg border border-slate-200 px-3 text-sm text-slate-600 hover:bg-slate-50">{t("ยกเลิกทั้งหมด", "Discard all")}</button>
-            <button type="button" onClick={() => void save()} disabled={saving} className="h-9 rounded-lg bg-violet-600 px-4 text-sm font-medium text-white hover:bg-violet-700 disabled:opacity-60">
-              <Icon value="i:device-floppy" /> {saving ? t("กำลังบันทึก…", "Saving…") : `${t("บันทึก", "Save")} (${plan.length})`}
-            </button>
-          </div>
-        </div>
-      )}
       <ConfirmDialog open={confirmReset} onClose={() => setConfirmReset(false)} title={t("ยกเลิกร่างทั้งหมด?", "Discard the whole draft?")}
         message={t("ที่จัดไว้ยังไม่บันทึกจะหายทั้งหมด กลับไปเป็นเมนูตามที่ใช้อยู่จริง", "Unsaved changes will be lost and menus go back to what is live")} confirmText={t("ยกเลิกร่าง", "Discard draft")} variant="danger"
         onConfirm={() => { resetDraft(orig); setConfirmReset(false); if (focus?.kind === "app" && !orig.apps.some((a) => a.key === focus.key)) setFocus(null); }} />
