@@ -226,3 +226,18 @@
 - บันทึกเป็น **ลิงก์รูปเดิม ไม่ทำสำเนา** (`saveToCustomerFiles` · submission source `sample_images`) · กดย้อนกลับใน 8 วิ = ซ่อนอัลบั้มนั้น (soft delete) · ลงประวัติทุกครั้ง
 - API: `POST /api/sample-images/design` (start / finish / preview / drive_previews) · `POST /api/sample-images` action `customer_files_save` / `customer_files_unsave`
 - ฐานข้อมูล (เพิ่มอย่างเดียว): `assets.preview_via` · `customer_file_submissions.source` + `group_id` ว่างได้ · `customer_file_items.item_type` + `doc_no`
+
+## ผูกใบงานกับอัลบั้มแบบตรง + ซิงค์รูปอัตโนมัติ (2026-12-10 · เจ้าของเลือกปุ่มแบบ B)
+
+> ต่างจาก "อัลบั้มรูปที่เชื่อม" (ผูกผ่านสินค้า · `linked-albums.tsx`) — แบบนี้ผูกตรงกับใบงาน ใช้ได้ตั้งแต่ใบงานยังไม่มีสินค้า (เช็ก DB 2026-12-10: ใบงานสถานะ "ออกแบบ" มีสินค้า 0/37 ใบ)
+
+- **ในป๊อปใบงาน** ฝั่งซ้าย (มือถือ = บนสุด): ยังไม่ผูก = กล่องเส้นประ "เชื่อมอัลบั้ม SAMPLE Images" · ผูกแล้ว = กล่อง "รูปจาก SAMPLE" (รูปในอัลบั้ม + ✓ ที่อยู่ในใบงานแล้ว · n/m ซิงค์แล้ว) · ปุ่มหัวส่วน "รูปภาพงานออกแบบ" = "เชื่อม SAMPLE Images" / "SAMPLE (n)"
+- ผูกได้หลายอัลบั้ม (ป๊อปเลือกเปิดค้าง · ขึ้นอัลบั้มแบรนด์เดียวกับใบงานก่อน) · **เลิกผูก** ถามว่า "เก็บรูปไว้ / เอารูปออกด้วย" (เอาออกเฉพาะรูปที่ระบบซิงค์เข้า — รูปที่แนบเองก่อนผูกไม่แตะ) · ผูก/เลิกผูก ย้อนได้ (toast) + audit `sample_link` / `sample_unlink` / `sample_link_restore`
+- **ซิงค์** = รูปในอัลบั้มเข้า "ไฟล์แนบ" ของใบงาน (ชี้ไฟล์เดิม ไม่ก๊อป · rpc `erp_playground_attachments_add` ด้วยสิทธิ์ผู้ใช้ + `asset_usages`) · กันซ้ำด้วยไฟล์จริง r2_key + รายการ "เคยซิงค์แล้ว" (ผู้ใช้เอารูปออกจากใบงานเอง = ไม่ซิงค์กลับ) — ไม่ใช้ชื่อไฟล์
+- **เมื่อไหร่ซิงค์ (รูปที่ลงอัลบั้มทีหลังตามเข้ามาเอง):** ตอนเปิดใบงาน + ตอนเปิด Design Dashboard (ซิงค์เฉพาะใบที่มีรูปใหม่ ≤25 ใบ/รอบ) — เลือกแบบนี้แทนการซิงค์ตอนอัปโหลดเข้าอัลบั้ม เพราะตอนย้ายสถานะต้องมีคนเห็นแจ้งผลพร้อมปุ่มย้อนกลับ และไม่ต้องแก้ทางอัปโหลดของหน้า SAMPLE
+- **ย้ายสถานะให้:** ครั้งแรกที่มีรูปเข้า + สถานะ `design` (ออกแบบ) / `revising` (กำลังทำตัวอย่าง/แก้ไขตาม Comment) → `quoted` (รอส่งลูกค้า) ผ่านตัวแก้ใบงานกลาง `runDesignSheetPatch` (ตรวจ workflow · audit มี `auto: true, auto_reason`) · ครั้งเดียวต่อใบ · ผู้ใช้ไม่มีสิทธิ์แก้ใบงาน = ซิงค์รูปอย่างเดียว
+  - ไม่ขยับ: แบรนด์เรา (`isOwnBrandJob`) · แบรนด์ที่ปิดสวิตช์ (⚙️ ตั้งค่าแบรนด์ → "รูป SAMPLE เข้าใบงาน → ขยับสถานะอัตโนมัติ" · ค่าเริ่มต้นเปิด · มีผลกับทุกคน · ต้องมี products.edit)
+  - แจ้งผลมีปุ่ม "ย้อนกลับ" (= PATCH สถานะเดิม)
+- **ป้าย "SAMPLE +n"** บนการ์ดบอร์ด/มือถือ = รูปที่ซิงค์เข้าหลังจากฉันเปิดใบงานครั้งล่าสุด (จำรายคน user-prefs `design_sample_seen`)
+- ที่เก็บ (ไม่มีตาราง/คอลัมน์ใหม่): `china_app_settings` skey `ds_sample:<sheet_id>` = `{ album_ids, synced:[{id,at}], first_synced_at }` · `ds_sample_auto_off` = `{ <brand_id>: true }`
+- โค้ด: ตรรกะล้วน `lib/design-sheet-sample-sync.ts` (+เทสต์) · server `lib/design-sheet-sample-sync-server.ts` · API `app/api/design-sheets/sample-links` · UI `components/design-sheet-detail/sample-sync-box.tsx` + `sample-seen.ts`

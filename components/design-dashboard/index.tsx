@@ -3,10 +3,12 @@
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { DragEvent } from "react";
+import type { DragEvent, ReactNode } from "react";
 import type { DesignSheetListItem } from "@/app/api/design-sheets/route";
 import { apiFetch } from "@/lib/api";
 import { autoFoldedCols, effectiveFoldedCols, toggleFold } from "@/lib/board-auto-fold";
+import { unseenCount } from "@/lib/design-sheet-sample-sync";
+import { loadSampleSeen, onSampleSeen } from "@/components/design-sheet-detail/sample-seen";
 import { tr } from "@/lib/lang";
 import { useT } from "@/components/i18n";
 import { buildStatusMeta, type WfStatusRow } from "@/lib/design-sheets-meta";
@@ -394,6 +396,33 @@ export function DesignDashboard() {
       .then((j) => { if (!j.error && Array.isArray(j.data)) { setSheets(j.data as DesignSheetListItem[]); setTotal(typeof j.total === "number" ? j.total : j.data.length); } })
       .catch(() => {});
   };
+  // 📷 SAMPLE Images (ผูกตรงกับใบงาน · 2026-12-10): เปิดบอร์ด = ซิงค์รูปที่ลงอัลบั้มทีหลังเข้าใบงานให้ + ป้าย "SAMPLE +n" (รูปใหม่ที่ฉันยังไม่ได้เปิดดู)
+  //   ระบบย้ายสถานะให้ (ครั้งแรกที่มีรูปเข้า) → แจ้งในแถบแจ้งผลพร้อมปุ่มย้อนกลับ
+  const [sampleSynced, setSampleSynced] = useState<Record<string, string[]>>({});
+  const [sampleSeen, setSampleSeen] = useState<Record<string, string>>({});
+  useEffect(() => {
+    void loadSampleSeen().then(setSampleSeen);
+    const off = onSampleSeen(setSampleSeen);
+    let alive = true;
+    void apiFetch("/api/design-sheets/sample-links", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ op: "sync_all" }) })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j: { data?: { results: Record<string, { added: number; moved: { from: string; to: string; to_label: string } | null }>; sheets: Record<string, { synced_at: string[] }> } } | null) => {
+        if (!alive || !j?.data) return;
+        setSampleSynced(Object.fromEntries(Object.entries(j.data.sheets).map(([id, v]) => [id, v.synced_at])));
+        const moved = Object.entries(j.data.results).filter(([, r]) => r.moved);
+        if (Object.keys(j.data.results).length) silentRefresh();
+        if (moved.length) {
+          const label = moved[0][1].moved!.to_label;
+          say("success", tr(`รูป SAMPLE เข้าใบงาน — ระบบย้าย ${moved.length} ใบไป "${label}" ให้แล้ว`, `SAMPLE photos arrived — moved ${moved.length} job(s) to "${label}"`), () => {
+            void Promise.all(moved.map(([id, r]) => apiFetch(`/api/design-sheets/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status: r.moved!.from }) })))
+              .then(() => { silentRefresh(); say("success", tr("ย้อนสถานะกลับแล้ว", "Status restored")); })
+              .catch(() => say("error", tr("ย้อนสถานะไม่สำเร็จ", "Couldn't restore status")));
+          });
+        }
+      }).catch(() => {});
+    return () => { alive = false; off(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // ตัวกรองด่วน — overdue/due2/await_quote/nodl ใช้กับตัวเลขสรุปบนมือถือ (จอคอมยังมี 5 ตัวเดิมในเมนู)
   const [quickFilter, setQuickFilter] = useState<"all" | "active" | "urgent" | "soon" | "closed" | "overdue" | "due2" | "await_quote" | "nodl">("all");
 
@@ -930,18 +959,33 @@ export function DesignDashboard() {
     ];
   };
   const cardProps = { statusInfo, statusMeta, pickedIds, pickMode, canPick, togglePicked, openDetail, hoverPref, hoverOn, brandTheme, canEditWaiting: canEdit, onWaitingChange, brandStrip, onLongPress: onCardLongPress, onCardMenu };
-  const renderGalleryCard = (sheet: DesignSheetListItem) => <GalleryCard key={sheet.id} sheet={sheet} {...cardProps} />;
+  // ป้าย "SAMPLE +n" = รูปใหม่จากอัลบั้ม SAMPLE ที่ยังไม่ได้เปิดดู (เปิดใบงานแล้วหาย) — บอร์ดจอคอม + การ์ดมือถือ
+  const withSampleBadge = (sheet: DesignSheetListItem, card: ReactNode) => {
+    const fresh = sampleSynced[sheet.id] ? unseenCount(sampleSynced[sheet.id], sampleSeen[sheet.id]) : 0;
+    if (!fresh) return card;
+    return (
+      <div key={sheet.id} className="relative">
+        {card}
+        <span className="pointer-events-none absolute -top-1.5 right-1 z-[5] rounded-full bg-amber-500 px-1.5 py-px text-[10px] font-semibold text-white shadow"
+          title={tr(`รูปใหม่จาก SAMPLE Images ${fresh} รูป`, `${fresh} new SAMPLE photo(s)`)}>SAMPLE +{fresh}</span>
+      </div>
+    );
+  };
+  const renderGalleryCard = (sheet: DesignSheetListItem) => withSampleBadge(sheet, <GalleryCard key={sheet.id} sheet={sheet} {...cardProps} />);
   // หน้า "วันนี้" (มือถือ) ใช้การ์ดแถวย่อเสมอ — ตัวเดียวกับบอร์ด
   const renderRowCard = (sheet: DesignSheetListItem) => (
     <BoardCard key={sheet.id} sheet={sheet} {...cardProps} draggingSheetId={null} movingSheetId={movingSheetId} cardSize="row" isDesktop={isDesktop}
       handleCardDragStart={handleCardDragStart} setDraggingSheetId={setDraggingSheetId} setDropTargetStatus={setDropTargetStatus}
       cardFields={cardLayout.fields} imgSize={cardImg} />
   );
-  const renderBoardCard = (sheet: DesignSheetListItem) => (
-    <BoardCard key={sheet.id} sheet={sheet} {...cardProps} draggingSheetId={draggingSheetId} movingSheetId={movingSheetId} cardSize={cardSize} isDesktop={isDesktop}
-      handleCardDragStart={handleCardDragStart} setDraggingSheetId={setDraggingSheetId} setDropTargetStatus={setDropTargetStatus}
-      cardFields={cardLayout.fields} imgSize={cardImg} />
-  );
+  const renderBoardCard = (sheet: DesignSheetListItem) => {
+    const card = (
+      <BoardCard key={sheet.id} sheet={sheet} {...cardProps} draggingSheetId={draggingSheetId} movingSheetId={movingSheetId} cardSize={cardSize} isDesktop={isDesktop}
+        handleCardDragStart={handleCardDragStart} setDraggingSheetId={setDraggingSheetId} setDropTargetStatus={setDropTargetStatus}
+        cardFields={cardLayout.fields} imgSize={cardImg} />
+    );
+    return withSampleBadge(sheet, card);
+  };
   // 📌 ปฏิทินปักหมุด: รู้ว่า "ค้างอยู่" ไหม (จุดอ้างอิงเหนือปฏิทินเลื่อนพ้นหัวหน้า) + วัดความสูง → หัวคอลัมน์บอร์ดค้างต่อใต้ปฏิทิน
   const calPinOn = calPinned && isDesktop;
   useEffect(() => {
@@ -1039,7 +1083,7 @@ export function DesignDashboard() {
         )}
 
         {/* ป๊อปอัปตั้งค่าแบรนด์ (เรียง/ซ่อน) — บันทึกรายคน */}
-        <BrandSettingsModal brandSettingsOpen={brandSettingsOpen} setBrandSettingsOpen={setBrandSettingsOpen} orderedAll={orderedAll} brandPrefs={brandPrefs} topBrands={topBrands} moveBrand={moveBrand} brandMark={brandMark} toggleHiddenBrand={toggleHiddenBrand} />
+        <BrandSettingsModal brandSettingsOpen={brandSettingsOpen} setBrandSettingsOpen={setBrandSettingsOpen} orderedAll={orderedAll} brandPrefs={brandPrefs} topBrands={topBrands} moveBrand={moveBrand} brandMark={brandMark} toggleHiddenBrand={toggleHiddenBrand} canEditAuto={canEdit} />
 
         <div className={isDesktop ? "flex items-start gap-3" : ""}>
         {isDesktop && (
