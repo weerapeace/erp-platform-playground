@@ -23,7 +23,7 @@ export type LineInboxItem = {
   brand_id: string | null;     // AI เดาแบรนด์
   brand_name: string | null;
   deadline: string | null;     // AI เดากำหนดส่ง (YYYY-MM-DD)
-  appointment: string | null;  // AI เดาวันนัด / ได้ตัวอย่าง (YYYY-MM-DD) — อ่านจาก ai_raw.appointment
+  appointment: string | null;  // เลิกใช้ 2026-12-10 (รวมเข้า deadline) — คงช่องไว้ให้โค้ดเดิมไม่พัง ค่าเป็น null เสมอ
   ai_error: string | null;
   sheet: { id: string; code: string | null; name: string | null } | null;   // ใบงานที่เปิดแล้ว
   converted_by_name: string | null;
@@ -136,8 +136,9 @@ export function sanitizeDesignAi(raw: Record<string, unknown>, brands: InboxBran
     ? brands.filter((x) => b.includes(x.name.toLowerCase()) || x.name.toLowerCase().includes(b))
     : [];
   const brand = b ? brands.find((x) => x.name.toLowerCase() === b) ?? (partial.length === 1 ? partial[0] : undefined) : undefined;
-  const deadline = cleanAiDate(raw.deadline, today);
-  const appointment = cleanAiDate(raw.appointment, today);
+  // วันนัด รวมเข้า "วันส่งงาน / วันนัด" (deadline) แล้ว 2026-12-10 — ผลเก่าที่ AI แยก appointment ไว้ ใช้เป็น deadline ถ้า deadline ว่าง
+  const deadline = cleanAiDate(raw.deadline, today) ?? cleanAiDate(raw.appointment, today);
+  const appointment = null;
   const isJob = typeof raw.is_job === "boolean" ? raw.is_job : null;
   return { is_job: isJob, name, brand_id: brand?.id ?? null, deadline, appointment };
 }

@@ -84,14 +84,14 @@ type SheetTab = "overview" | "cost" | "quote" | "chat" | "files";
  *  ครึ่ง 2 กล่องติดกัน = วางคู่ในแถวเดียว · เพิ่มกล่องใหม่ = เพิ่มที่นี่ + ใน renderBlock (คนที่จัดไว้แล้วจะเห็นกล่องใหม่ต่อท้าย) */
 const DS_BLOCKS = (): BlockDef[] => [
   { key: "gallery", label: tr("รูปงาน", "Job images"), icon: "image", hint: tr("แท็บเล็ต = อยู่คอลัมน์ซ้าย", "Tablet: left column") },
-  { key: "status", label: tr("สถานะ + กำหนดส่ง", "Status + deadline"), icon: "flag" },
+  { key: "status", label: tr("สถานะ + วันส่งงาน", "Status + due date"), icon: "flag" },
   { key: "waiting", label: tr("รออะไรอยู่", "Waiting for"), icon: "waiting" },
   { key: "cost", label: tr("ต้นทุน/ใบ", "Cost/unit"), icon: "calc", sizes: ["half", "full"] },
   { key: "quote", label: tr("เสนอราคา", "Quote"), icon: "receipt", sizes: ["half", "full"] },
   { key: "note", label: tr("โน้ต", "Note"), icon: "note" },
   { key: "detail", label: tr("รายละเอียดงาน", "Job details"), icon: "document" },
   { key: "sku", label: "SKU", icon: "tag", sizes: ["half", "full"], hint: tr("แตะ = กางดู SKU", "Tap to view SKUs") },
-  { key: "dates", label: tr("วันที่สั่ง / นัดลูกค้า", "Order / appointment"), icon: "calendar", sizes: ["half", "full"] },
+  { key: "dates", label: tr("วันที่สั่ง / วันส่งงาน", "Order / due date"), icon: "calendar", sizes: ["half", "full"] },
   { key: "links", label: tr("Parent SKU + ไฟล์ Drive", "Parent SKU + Drive"), icon: "link" },
 ];
 
@@ -488,7 +488,7 @@ export function DesignSheetMobileView({ id }: { id: string }) {
       case "dates": return (
         <div className={`${sectionCls} h-full text-sm`}>
           <div className="text-[11px] text-slate-400">{t("วันที่สั่ง", "Order date")}</div><div className="text-slate-800">{fmtDate(sheet.order_date)}</div>
-          <div className="mt-1.5 text-[11px] text-slate-400">{t("นัดลูกค้า", "Customer appointment")}</div><div className="text-slate-800">{fmtDate(sheet.appointment_date)}</div>
+          <div className="mt-1.5 text-[11px] text-slate-400">{t("วันส่งงาน / วันนัด", "Due / appointment date")}</div><div className="text-slate-800">{fmtDate(sheet.deadline)}</div>
         </div>
       );
       // โน้ต — แก้ได้ทันที

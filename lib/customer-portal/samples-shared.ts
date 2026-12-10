@@ -20,7 +20,7 @@ export type PortalSample = {
   /** ขั้นที่ 1-4 (ออกแบบ → ทำตัวอย่าง → ส่งให้ดู → อนุมัติ) */
   step: number;
   waiting_you: boolean;
-  /** วันนัดส่งที่บอกลูกค้า (appointment_date) — ไม่ใช้กำหนดเสร็จภายใน */
+  /** วันนัดส่งที่บอกลูกค้า = "วันส่งงาน / วันนัด" ของใบงาน (deadline · ใบเก่าที่มีแต่ appointment_date ใช้ค่านั้น) — รวมช่อง 2026-12-10 */
   appointment_date: string | null;
   cover_url: string | null;
   updated_at: string | null;

@@ -13,7 +13,7 @@ import { SAMPLE_CLOSED_FALLBACK, sampleStage, sortSamples, type PortalSample, ty
 const MAX_SHEETS = 300;
 const MAX_IMAGES = 40;
 
-type SheetRow = { id: string; code: string | null; name: string | null; status: string | null; brand_id: string | null; appointment_date: string | null; updated_at: string | null };
+type SheetRow = { id: string; code: string | null; name: string | null; status: string | null; brand_id: string | null; deadline: string | null; appointment_date: string | null; updated_at: string | null };
 
 /** สถานะที่จบแล้วของใบงานออกแบบ — อ่านจากตั้งค่าสถานะ (เจ้าของแก้ได้) · อ่านไม่ได้ = ใช้ค่าสำรอง */
 async function closedStatuses(admin: PortalAdmin): Promise<string[]> {
@@ -23,14 +23,15 @@ async function closedStatuses(admin: PortalAdmin): Promise<string[]> {
   return Array.from(new Set([...keys, "cancelled", "sku_created"]));
 }
 
-const SHEET_COLS = "id, code, name, status, brand_id, appointment_date, updated_at";
+const SHEET_COLS = "id, code, name, status, brand_id, deadline, appointment_date, updated_at";
 
 function toSample(r: SheetRow, brandName: Map<string, string>, cover: string | null): PortalSample {
   const st = sampleStage(r.status);
   return {
     id: String(r.id), code: r.code ?? "", name: r.name ?? "", brand_name: r.brand_id ? brandName.get(r.brand_id) ?? null : null,
     stage_label: st.label, tone: st.tone, step: st.step, waiting_you: st.waiting_you,
-    appointment_date: r.appointment_date ?? null, cover_url: cover, updated_at: r.updated_at ?? null,
+    // รวมวันนัดเข้า "วันส่งงาน / วันนัด" (deadline) 2026-12-10 · ใบเก่าที่มีแต่วันนัดยังโชว์
+    appointment_date: r.deadline ?? r.appointment_date ?? null, cover_url: cover, updated_at: r.updated_at ?? null,
   };
 }
 

@@ -2113,7 +2113,7 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
     ) : (
       // สร้างใหม่: ปุ่มลัด วันนี้ +1 / +3 / +7 วัน (นับทุกวันตามปฏิทิน · กดซ้ำ = เอาออก) หรือเลือกวันเองในปฏิทิน
       <div>
-        <span className="text-[11px] text-slate-500">{t("ส่งงานภายใน (Deadline)", "Due within (Deadline)")}</span>
+        <span className="text-[11px] text-slate-500">{t("ส่งงานภายใน (วันส่งงาน / วันนัด)", "Due within (due / appointment date)")}</span>
         <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
           {DEADLINE_QUICK.map((n) => {
             const v = addDaysYmd(todayStr(), n);
@@ -2129,13 +2129,7 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
         <p className="mt-0.5 text-[11px] text-slate-400">{t(`นับจากวันนี้ (${formatDate(todayStr())}) · เลือกวันเองในปฏิทินก็ได้`, `Counted from today (${formatDate(todayStr())}) · or pick a date in the calendar`)}</p>
       </div>
     ),
-    appointment: (
-      <label className="block">
-        <span className="text-[11px] text-slate-500">{t("วันนัด / วันได้ตัวอย่าง", "Appointment / sample date")}</span>
-        <input type="date" value={form.appointment_date} onChange={(e) => patch({ appointment_date: e.target.value })} disabled={!canEdit}
-          className="w-full h-8 mt-0.5 px-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:bg-slate-50" />
-      </label>
-    ),
+    // วันนัด รวมเข้า "วันส่งงาน / วันนัด" (deadline) แล้ว · เจ้าของเลือก 2026-12-10 · คอลัมน์ appointment_date เก็บค่าเดิมไว้ (ไม่ลบ ไม่โชว์)
     // ⏳ รออะไรอยู่ = เช็กลิสต์กลาง (บันทึกทันทีทีละข้อ ไม่ต้องกดบันทึกใบงาน) — โชว์บนการ์ด + กล่อง hover ของ Design Dashboard · ต้องมีเลขใบก่อน
     waiting: form.id ? (
       <RecordChecklist moduleKey={DESIGN_WAITING.moduleKey} recordType={DESIGN_WAITING.recordType} recordId={form.id} canEdit={canEdit}
@@ -2203,7 +2197,7 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
   // ── ฟอร์มสร้างใบงานใหม่ (แบบสั้น · เจ้าของเลือก 2026-10-24): รูป + ชื่องาน + แบรนด์ + ส่งงานภายใน + รายละเอียด
   //    ช่องที่เหลือพับไว้ใต้ "＋ ใส่ข้อมูลอื่น" · บันทึกแล้วกลายเป็นฟอร์มเต็ม (แท็บ/รออะไรอยู่/Comment/ตีราคา) เหมือนเดิม
   //    บันทึกไม่ผ่าน → กางให้เองด้วย (เผื่อปัญหาอยู่ในช่องที่พับไว้)
-  const createMoreFilled = !form ? 0 : [form.appointment_date, form.drive_link.trim(), form.note.trim()].filter(Boolean).length
+  const createMoreFilled = !form ? 0 : [form.drive_link.trim(), form.note.trim()].filter(Boolean).length
     + form.parent_sku_codes.length + form.parent_sku_drafts.length;
   const createOpenMore = createMore || !!formErr;
   const createLayout = !form || !fld ? null : (
@@ -2223,12 +2217,12 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
           className="inline-flex items-center gap-1.5 text-sm text-blue-600 hover:text-blue-800">
           <span className="inline-block w-3 text-center">{createOpenMore ? "−" : "＋"}</span>
           {createOpenMore ? t("ซ่อนข้อมูลอื่น", "Hide other fields") : t("ใส่ข้อมูลอื่น", "Add other fields")}
-          <span className="text-xs text-slate-400">{t("(สถานะ · วันสั่ง · วันนัด · Drive · Parent SKU · Note)", "(Status · order date · appointment · Drive · Parent SKU · Note)")}</span>
+          <span className="text-xs text-slate-400">{t("(สถานะ · วันสั่ง · Drive · Parent SKU · Note)", "(Status · order date · Drive · Parent SKU · Note)")}</span>
           {!createOpenMore && createMoreFilled > 0 && <span className="rounded-full bg-blue-50 px-1.5 text-[11px] text-blue-700">{t(`ใส่แล้ว ${createMoreFilled}`, `${createMoreFilled} filled`)}</span>}
         </button>
         {createOpenMore && (
           <div className="mt-2 space-y-2 rounded-lg border border-slate-200 bg-slate-50/60 p-3">
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">{fld.status}{fld.orderDate}{fld.appointment}</div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">{fld.status}{fld.orderDate}</div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">{fld.drive}{fld.parent}</div>
             {fld.note}
           </div>
@@ -2532,10 +2526,9 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
                       {/* 📅 วันสำคัญ — การ์ดกลาง DateCards (กดการ์ดเลือกวัน · ป้ายอีก/เลยกี่วัน · เส้นเวลา) · งานปิดแล้วไม่เตือนสี */}
                       <div>
                         <div className="mb-1 flex items-center gap-1.5 text-[11px] text-slate-500"><Icon name="calendar" className="text-slate-400" /> {t("วันสำคัญ", "Key dates")}</div>
-                        <DateCards compact={narrow} muted={wfMeta.finished.has(form.status)} timeline={{ from: "order", to: ["due", "appt"] }} items={[
+                        <DateCards compact={narrow} muted={wfMeta.finished.has(form.status)} timeline={{ from: "order", to: ["due"] }} items={[
                           { key: "order", label: t("วันที่สั่ง", "Order date"), icon: "cart", kind: "since", value: form.order_date, onChange: fullEdit ? (v) => patch({ order_date: v }) : undefined },
-                          { key: "appt", label: t("วันนัด / ได้ตัวอย่าง", "Appointment / sample"), icon: "calendar", kind: "due", value: form.appointment_date, onChange: canEdit ? (v) => patch({ appointment_date: v }) : undefined },
-                          { key: "due", label: t("Deadline ส่งงาน", "Deadline"), icon: "flag", kind: "due", value: form.deadline, onChange: canEdit ? (v) => patch({ deadline: v }) : undefined },
+                          { key: "due", label: t("วันส่งงาน / วันนัด", "Due / appointment date"), icon: "flag", kind: "due", value: form.deadline, onChange: canEdit ? (v) => patch({ deadline: v }) : undefined },
                         ]} />
                       </div>
                       {fld.parent}

@@ -57,11 +57,12 @@ describe("design-line-inbox · ตรวจคำตอบ AI งานออก
 });
 
 describe("design-line-inbox · รวมเข้าใบงานที่มีแล้ว", () => {
-  it("AI แยกวันนัดออกจาก deadline + ตรวจปีเหมือนกัน", () => {
+  it("วันนัดรวมเข้า deadline (2026-12-10): appointment เป็น null เสมอ · ผลเก่าที่มีแต่วันนัด ใช้เป็น deadline", () => {
     const r = sanitizeDesignAi({ deadline: "2026-11-20", appointment: "2569-11-10" }, brands, TODAY);
     expect(r.deadline).toBe("2026-11-20");
-    expect(r.appointment).toBe("2026-11-10");
-    expect(sanitizeDesignAi({ appointment: "2020-01-01" }, brands, TODAY).appointment).toBeNull();
+    expect(r.appointment).toBeNull();
+    expect(sanitizeDesignAi({ appointment: "2569-11-10" }, brands, TODAY).deadline).toBe("2026-11-10");
+    expect(sanitizeDesignAi({ appointment: "2020-01-01" }, brands, TODAY).deadline).toBeNull();
   });
   it("ตัวเลือกจากหน้าจอ: ปลายทางรายรูปครบตามจำนวนรูป · ค่าแปลก = ไฟล์แนบ · วันที่ผิดรูปแบบ = ไม่แตะ", () => {
     const o = cleanAttachOptions({ image_dest: ["comment", "x"], comment_text: "  ส่งลูกค้า  ", deadline: "2026-11-20", appointment_date: "20/11" }, 3);

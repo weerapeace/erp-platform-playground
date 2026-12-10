@@ -61,13 +61,12 @@ async function loadBrands(admin: Admin): Promise<Brand[]> {
 function aiSystem(today: string): string {
   return [
     "คุณช่วยทีมออกแบบสินค้า อ่านข้อความที่คนส่งงานในกลุ่มไลน์ แล้วสรุปเป็นใบงานออกแบบ ตอบเป็น JSON เท่านั้น:",
-    '{"is_job": boolean, "name": string|null, "brand": string|null, "deadline": "YYYY-MM-DD"|null, "appointment": "YYYY-MM-DD"|null}',
+    '{"is_job": boolean, "name": string|null, "brand": string|null, "deadline": "YYYY-MM-DD"|null}',
     "- ข้อความอาจเป็นพนักงานพิมพ์สั่งงานเอง หรือเป็นแชตลูกค้าที่ส่งต่อมาทั้งก้อน (ลูกค้าขอสินค้า/ขอแบบ/ถามราคางานสั่งทำ ปนกับคำทักทาย)",
     "- is_job: เป็นการสั่ง/ขอให้ออกแบบ/แก้แบบ/ทำตัวอย่างงาน หรือลูกค้าขอสินค้าสั่งทำไหม (คุยเล่น ขอบคุณ รับทราบ ถามเรื่องอื่นล้วน ๆ = false)",
     "- name: ชื่องานสั้น ๆ ไม่เกิน 60 ตัวอักษร บอกว่าเป็นสินค้าอะไร เช่น \"กระเป๋าผ้าลายแมว\" — ไม่ใส่ชื่อแบรนด์ ไม่ใส่วันที่ ไม่ใส่คำทักทาย · ไม่รู้ = null",
     "- brand: ชื่อแบรนด์ที่ตรงกับรายชื่อแบรนด์ที่ให้ (คัดลอกตัวสะกดจากรายชื่อ) · ไม่ได้พูดถึงหรือไม่ตรงรายชื่อ = null",
-    `- deadline: วันที่ต้องส่ง/นัดส่ง/ส่งลูกค้าดู/วันที่ลูกค้าต้องการ เป็นปีคริสต์ศักราช · วันนี้คือ ${today} · ไม่บอกปี = วันที่ข้างหน้าที่ใกล้ที่สุด · "พรุ่งนี้"/"ศุกร์นี้" ให้คำนวณจากวันนี้ · ไม่มี = null`,
-    "- appointment: วันนัดลูกค้า / วันนัดดูของ / วันที่ต้องได้ตัวอย่าง (ถ้าข้อความแยกจากวันส่งงาน) รูปแบบเดียวกับ deadline · ข้อความมีวันเดียว = ใส่ที่ deadline อย่างเดียว appointment = null · ไม่มี = null",
+    `- deadline: วันที่ต้องส่ง/นัดส่ง/วันนัดลูกค้า/วันนัดดูของ/วันที่ต้องได้ตัวอย่าง/ส่งลูกค้าดู/วันที่ลูกค้าต้องการ (ใบงานมีวันเดียว ถ้ามีหลายวันเลือกวันที่ทีมต้องส่งงานเร็วที่สุด) เป็นปีคริสต์ศักราช · วันนี้คือ ${today} · ไม่บอกปี = วันที่ข้างหน้าที่ใกล้ที่สุด · "พรุ่งนี้"/"ศุกร์นี้" ให้คำนวณจากวันนี้ · ไม่มี = null`,
   ].join("\n");
 }
 
@@ -364,8 +363,9 @@ function toItem(r: Rec, brandName: Map<string, string>, sheets: Map<string, { co
     sender_name: str(r.sender_name) || null, created_at: String(r.created_at), last_message_at: String(r.last_message_at),
     name: str(r.ai_name) || null, brand_id: str(r.ai_brand_id) || null,
     brand_name: r.ai_brand_id ? brandName.get(String(r.ai_brand_id)) ?? null : null,
-    deadline: str(r.ai_deadline) || null,
-    appointment: cleanAiDate((r.ai_raw as Rec | null)?.appointment, str(r.created_at).slice(0, 10) || undefined),
+    // ร่างเก่าที่ AI แยกวันนัดไว้ (ai_raw.appointment) ใช้เป็นวันส่งงานถ้ายังไม่มี — รวมช่อง 2026-12-10
+    deadline: str(r.ai_deadline) || cleanAiDate((r.ai_raw as Rec | null)?.appointment, str(r.created_at).slice(0, 10) || undefined),
+    appointment: null,
     ai_error: str(r.ai_error) || null,
     sheet: sheetId ? { id: sheetId, code: s?.code ?? null, name: s?.name ?? null } : null,
     converted_by_name: str(r.converted_by_name) || null, converted_at: str(r.converted_at) || null,

@@ -215,7 +215,7 @@ export function LineInboxDrawer({ open, onClose, canEdit, sheets, onConvert, onO
         if (j.images) parts.push(t(`รูป ${j.images} รูป → ไฟล์แนบ`, `${j.images} image(s) → attachments`));
         if (j.files) parts.push(t(`ไฟล์งาน ${j.files} ไฟล์ → Drive ใบงาน`, `${j.files} file(s) → sheet Drive`));
         if (j.comment) parts.push(j.comment_images ? t(`Comment ลูกค้า + รูป ${j.comment_images}`, `customer comment + ${j.comment_images} image(s)`) : t("Comment ลูกค้า", "customer comment"));
-        for (const f of (j.dates ?? []) as string[]) parts.push(f === "deadline" ? "Deadline" : t("วันนัด", "appointment"));
+        for (const f of (j.dates ?? []) as string[]) parts.push(f === "deadline" ? t("วันส่งงาน", "due date") : t("วันนัด", "appointment"));
         const undoToken = j.undo as AttachUndoToken;
         toast.action(t(`ใส่ใบงาน ${j.target_label} แล้ว: ${parts.join(" · ") || "-"}`, `Added to ${j.target_label}: ${parts.join(" · ") || "-"}`),
           t("ย้อนกลับ", "Undo"), () => { void undoAttach(undoToken); }, { ms: 10000 });
@@ -740,8 +740,7 @@ function SheetDestination({ from, sheet, value, onChange }: {
           {(from.deadline || from.appointment) && <span className="ml-1 font-normal text-slate-400">· <Icon name="ai" /> {t("AI อ่านจากข้อความ", "read by AI from the text")}</span>}
         </p>
         <div className="grid gap-2 sm:grid-cols-2">
-          {dateRow("deadline", t("Deadline ส่งงาน", "Delivery deadline"), old?.deadline)}
-          {dateRow("appointment", t("วันนัด / ได้ตัวอย่าง", "Appointment / sample"), old?.appointment_date)}
+          {dateRow("deadline", t("วันส่งงาน / วันนัด", "Due / appointment date"), old?.deadline)}
         </div>
       </div>
     </section>
