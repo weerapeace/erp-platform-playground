@@ -8,6 +8,8 @@ import { useT } from "@/components/i18n";
 import { isOwnBrandJob, type StatusMeta, type WfStatusRow } from "@/lib/design-sheets-meta";
 import { withImageWidth } from "@/lib/r2-image";
 import { HoverPreview } from "@/components/hover-image";
+import { dueFrame, type DueFrame } from "@/lib/design-due-frame";
+import { todayBangkok } from "@/lib/date";
 
 export const SUMMARY_MAX = 100;   // ใบงานต่อสรุป (ตรงกับกฎ normalizeSummaryDoc)
 
@@ -86,6 +88,35 @@ export function brandNameOf(sheet: DesignSheetListItem): string {
 // ใบงานนี้เป็นของแบรนด์เราไหม (กฎกลาง isOwnBrandJob) — ไม่ระบุแบรนด์ = งานลูกค้า
 export function sheetIsOwn(sheet: DesignSheetListItem): boolean {
   return isOwnBrandJob(sheet.brand_id && sheet.brand_is_customer_job !== null ? { is_customer_job: sheet.brand_is_customer_job } : null);
+}
+
+/** 🟧/🟥 กรอบวันนัดบนการ์ด (lib/design-due-frame · 3 สถานะ · ไม่นับงานแบรนด์เรา) */
+export function sheetDueFrame(sheet: DesignSheetListItem): DueFrame {
+  return dueFrame(sheet, sheetIsOwn(sheet), todayBangkok());
+}
+/** class กรอบการ์ด (แทนเส้นขอบปกติ) — ไม่มีกรอบ = null */
+export function dueFrameBorder(f: DueFrame): string | null {
+  return !f ? null : f.kind === "nodate" ? "border-2 border-amber-400" : "border-2 border-rose-500";
+}
+/** ป้ายบนการ์ด "ยังไม่นัดวัน" / "เลยวันนัด n วัน" · ส่ง onSetDate = กดป้ายแล้วเลือกวันส่งได้เลย (ไม่เปิดใบงาน) */
+export function DueFrameTag({ frame, onSetDate }: { frame: DueFrame; onSetDate?: (day: string) => void }) {
+  const t = useT();
+  if (!frame) return null;
+  const nodate = frame.kind === "nodate";
+  const label = nodate ? t("ยังไม่นัดวัน", "No due date") : t(`เลยวันนัด ${frame.days} วัน`, `${frame.days}d past due`);
+  const cls = `relative mt-1 inline-flex w-fit items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium ${nodate ? "bg-amber-50 text-amber-700" : "bg-rose-50 text-rose-700"}`;
+  if (!onSetDate) return <span className={cls}>{label}</span>;
+  return (
+    <label className={`${cls} cursor-pointer hover:ring-1 ${nodate ? "hover:ring-amber-300" : "hover:ring-rose-300"}`}
+      title={t("กดเพื่อตั้งวันส่งงาน / วันนัด", "Click to set the due / appointment date")}
+      onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+      {label} <span aria-hidden="true">›</span>
+      <input type="date" aria-label={t("ตั้งวันส่งงาน / วันนัด", "Set due / appointment date")}
+        className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+        onClick={(e) => { e.stopPropagation(); try { (e.currentTarget as HTMLInputElement & { showPicker?: () => void }).showPicker?.(); } catch { /* เบราว์เซอร์เก่า = ปฏิทินปกติ */ } }}
+        onChange={(e) => { if (e.target.value) onSetDate(e.target.value); }} />
+    </label>
+  );
 }
 
 export function daysUntil(date: string | null): number | null {
@@ -213,5 +244,28 @@ export function LoadingCard() {
       <div className="mt-3 h-8 w-14 animate-pulse rounded bg-slate-200" />
       <div className="mt-3 h-3 w-32 animate-pulse rounded bg-slate-100" />
     </div>
+  );
+}
+
+/** ปุ่มสรุปกรอบวันนัด "ยังไม่นัดวัน n · เลยวันนัด n" — กด = กรองเหลือใบนั้น · กดซ้ำ = เลิกกรอง (PC หัวบอร์ด + มือถือ) */
+export function DueFramePills({ counts, value, onPick }: {
+  counts: { frame_nodate: number; frame_overdue: number }; value: string; onPick: (k: "frame_nodate" | "frame_overdue") => void;
+}) {
+  const t = useT();
+  const items = [
+    { key: "frame_nodate" as const, n: counts.frame_nodate, label: t("ยังไม่นัดวัน", "No due date"), on: "border-amber-500 bg-amber-500 text-white", off: "border-amber-300 bg-amber-50 text-amber-800" },
+    { key: "frame_overdue" as const, n: counts.frame_overdue, label: t("เลยวันนัด", "Past due"), on: "border-rose-500 bg-rose-500 text-white", off: "border-rose-300 bg-rose-50 text-rose-700" },
+  ].filter((i) => i.n > 0 || value === i.key);
+  if (!items.length) return null;
+  return (
+    <>
+      {items.map((i) => (
+        <button key={i.key} type="button" onClick={() => onPick(i.key)} aria-pressed={value === i.key}
+          title={t("ออกแบบ · กำลังทำตัวอย่าง · รอส่งลูกค้า (ไม่นับงานแบรนด์เรา) — กดเพื่อกรอง", "Design · sampling · waiting to send (customer jobs only) — click to filter")}
+          className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full border px-2.5 text-xs font-medium transition ${value === i.key ? i.on : i.off}`}>
+          {i.label} <span className="tabular-nums">{i.n}</span>
+        </button>
+      ))}
+    </>
   );
 }

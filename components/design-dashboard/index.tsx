@@ -30,7 +30,7 @@ import { useViewportLayout, useDeviceMode, DevicePreviewFrame, DEVICE_PARAM } fr
 import { NewSheetFromLibraryModal, useCanSheetFromLibrary } from "@/components/design-library/new-sheet-from-library";
 import { LIB_HREF } from "@/components/design-library/shared";
 import { useStickyHeader } from "@/components/sticky-header";
-import { type ListResponse, type StatusResponse, type BrandSummary, type StatusColumn, type BrandGroup, GROUP_KEY, MINE_KEY, GROUP_LABEL, DEFAULT_HIDDEN_COLS, DASHBOARD_LIMIT, readApi, safeColor, brandKeyOf, brandNameOf, sheetIsOwn, daysUntil, isUrgent, passPhoneFilter, LoadingCard, sheetCoverUrl, deadlineLabel, deadlineTone } from "./dashboard-helpers";
+import { type ListResponse, type StatusResponse, type BrandSummary, type StatusColumn, type BrandGroup, GROUP_KEY, MINE_KEY, GROUP_LABEL, DEFAULT_HIDDEN_COLS, DASHBOARD_LIMIT, readApi, safeColor, brandKeyOf, brandNameOf, sheetIsOwn, sheetDueFrame, DueFramePills, daysUntil, isUrgent, passPhoneFilter, LoadingCard, sheetCoverUrl, deadlineLabel, deadlineTone } from "./dashboard-helpers";
 import { BoardCard, GalleryCard, BOARD_CARD_FIELDS, BOARD_CARD_SCOPE, CARD_IMG_MIN_W, type CardImgSize } from "./dashboard-cards";
 import { useCardLayout, CardLayoutEditor } from "@/components/card-layout";
 import { DeadlineSummaryModal } from "./deadline-summary";
@@ -425,7 +425,7 @@ export function DesignDashboard() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // ตัวกรองด่วน — overdue/due2/await_quote/nodl ใช้กับตัวเลขสรุปบนมือถือ (จอคอมยังมี 5 ตัวเดิมในเมนู)
-  const [quickFilter, setQuickFilter] = useState<"all" | "active" | "urgent" | "soon" | "closed" | "overdue" | "due2" | "await_quote" | "nodl">("all");
+  const [quickFilter, setQuickFilter] = useState<"all" | "active" | "urgent" | "soon" | "closed" | "overdue" | "due2" | "await_quote" | "nodl" | "frame_nodate" | "frame_overdue">("all");
 
   // ── โหมดติ๊กเลือกใบงาน — ใช้ 2 งาน: 🎨 ส่งขึ้นกระดานแคมเปญ (ของกลาง campaign-board-send) / 📋 สรุปงาน (ของกลาง design-sheet-summary) ──
   const [pickMode, setPickMode] = useState(false);
@@ -589,6 +589,9 @@ export function DesignDashboard() {
     if (f === "soon") { const dd = daysUntil(sheet.deadline); return !statusMeta.finished.has(sheet.status) && dd !== null && dd <= 7; }
     if (f === "closed") return statusMeta.finished.has(sheet.status);
     if (f === "overdue" || f === "due2" || f === "await_quote" || f === "nodl") return passPhoneFilter(sheet, f, statusMeta);
+    // 🟧/🟥 กรอบวันนัด (3 สถานะ · ไม่นับแบรนด์เรา) — ปุ่มสรุปบนหัวบอร์ด
+    if (f === "frame_nodate") return sheetDueFrame(sheet)?.kind === "nodate";
+    if (f === "frame_overdue") return sheetDueFrame(sheet)?.kind === "overdue";
     return true;
   };
   const filteredSheets = useMemo(() => {
@@ -613,8 +616,8 @@ export function DesignDashboard() {
   }, [scopedSheets, statusMeta, calLabel]);
   const sheetById = useMemo(() => new Map(scopedSheets.map((s) => [s.id, s])), [scopedSheets]);
   const filterCounts = useMemo(() => {
-    const c = { all: scopedSheets.length, active: 0, urgent: 0, soon: 0, closed: 0, overdue: 0, due2: 0, await_quote: 0, nodl: 0 };
-    for (const s of scopedSheets) for (const f of ["active", "urgent", "soon", "closed", "overdue", "due2", "await_quote", "nodl"] as const) if (passQuick(s, f)) c[f]++;
+    const c = { all: scopedSheets.length, active: 0, urgent: 0, soon: 0, closed: 0, overdue: 0, due2: 0, await_quote: 0, nodl: 0, frame_nodate: 0, frame_overdue: 0 };
+    for (const s of scopedSheets) for (const f of ["active", "urgent", "soon", "closed", "overdue", "due2", "await_quote", "nodl", "frame_nodate", "frame_overdue"] as const) if (passQuick(s, f)) c[f]++;
     return c;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scopedSheets, statusMeta]);
@@ -803,6 +806,8 @@ export function DesignDashboard() {
     { key: "urgent", label: t("ด่วน", "Urgent"), icon: "alert-triangle" },
     { key: "soon", label: t("ใกล้กำหนด (7 วัน)", "Due within 7 days"), icon: "clock" },
     { key: "closed", label: t("ปิดงานแล้ว", "Closed"), icon: "circle-check" },
+    { key: "frame_nodate", label: t("ยังไม่นัดวัน (กรอบส้ม)", "No due date (orange frame)"), icon: "calendar" },
+    { key: "frame_overdue", label: t("เลยวันนัด (กรอบแดง)", "Past due (red frame)"), icon: "alert-triangle" },
   ] as const;
   const activeFilter = FILTER_DEFS.find((f) => f.key === quickFilter) ?? FILTER_DEFS[0];
   const allFolded = boardColumns.length > 0 && boardColumns.every((c) => foldedSet.has(c.key));
@@ -960,7 +965,8 @@ export function DesignDashboard() {
       } },
     ];
   };
-  const cardProps = { statusInfo, statusMeta, pickedIds, pickMode, canPick, togglePicked, openDetail, hoverPref, hoverOn, brandTheme, canEditWaiting: canEdit, onWaitingChange, brandStrip, onLongPress: onCardLongPress, onCardMenu };
+  const cardProps = { statusInfo, statusMeta, pickedIds, pickMode, canPick, togglePicked, openDetail, hoverPref, hoverOn, brandTheme, canEditWaiting: canEdit, onWaitingChange, brandStrip, onLongPress: onCardLongPress, onCardMenu,
+    onSetDeadline: canEdit ? (s: DesignSheetListItem, day: string) => void moveSheetDeadline(s.id, day) : undefined };
   // ป้าย "SAMPLE +n" = รูปใหม่จากอัลบั้ม SAMPLE ที่ยังไม่ได้เปิดดู (เปิดใบงานแล้วหาย) — บอร์ดจอคอม + การ์ดมือถือ
   const withSampleBadge = (sheet: DesignSheetListItem, card: ReactNode) => {
     const fresh = sampleSynced[sheet.id] ? unseenCount(sampleSynced[sheet.id], sampleSeen[sheet.id]) : 0;
@@ -1197,8 +1203,9 @@ export function DesignDashboard() {
                     })}
                   </div>}
                   {/* งานที่ยังไม่ตั้ง Deadline = ตัวเลขข้างบนนับไม่ได้ → บอกให้รู้ + แตะดูรายการไปตั้งทีละใบ */}
-                  {viewMode !== "ideas" && (filterCounts.nodl > 0 || quickFilter !== "all") && (
+                  {viewMode !== "ideas" && (filterCounts.nodl > 0 || filterCounts.frame_nodate > 0 || filterCounts.frame_overdue > 0 || quickFilter !== "all") && (
                     <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                      <DueFramePills counts={filterCounts} value={quickFilter} onPick={(k) => setQuickFilter(quickFilter === k ? "all" : k)} />
                       {filterCounts.nodl > 0 && (
                         <button type="button" onClick={() => setQuickFilter(quickFilter === "nodl" ? "all" : "nodl")}
                           className={`rounded-full border px-2.5 py-1 ${quickFilter === "nodl" ? "border-slate-900 bg-slate-900 text-white" : "border-dashed border-slate-300 text-slate-500"}`}>
@@ -1245,6 +1252,7 @@ export function DesignDashboard() {
                   ))}
                 </div>
                 {/* แถบเมนู (ของกลาง components/menu-bar): ชี้แล้วเมนูโผล่ — ตัวกรอง · ทำงาน · มุมมอง · ตั้งค่า (เจ้าของขอ 2026-11-07 ให้แถบไม่รก) */}
+                {viewMode !== "ideas" && <DueFramePills counts={filterCounts} value={quickFilter} onPick={(k) => setQuickFilter(quickFilter === k ? "all" : k)} />}
                 <MenuBar menus={toolbarMenus} />
                 {pickMode && (
                   <button type="button" onClick={exitPickMode}
