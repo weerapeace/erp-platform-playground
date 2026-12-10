@@ -18,7 +18,8 @@ import { canOpenWithAny, sourceKeyOf, type OpenWithSource } from "@/lib/open-wit
 import { r2ImageUrl } from "@/lib/r2-image";
 import type { CustomerFileAlbumView } from "@/lib/customer-files-api";
 import { fmtBytes, VECTOR_KIND_LABEL, type VectorFileRow } from "@/lib/vector-editor/shared";
-import { deleteVectorFile, listVectorFiles, restoreVectorFile } from "@/lib/vector-editor/client";
+import { deleteVectorFile, listVectorFiles, restoreVectorFile, setVectorJobStatus } from "@/lib/vector-editor/client";
+import { VECTOR_JOB_STATUS_INFO, readVectorJobStatus, type VectorJobStatus } from "@/lib/vector-editor/job-status";
 import { SO_VECTOR_STATUS, countSoVectorStatus, filterSoVectorFiles, soVectorReadiness, soVectorStatus, soVectorWhen, type SoVectorFilter } from "@/lib/vector-editor/so-status";
 import { VectorImage, thumbSrcs } from "@/components/vector-editor/vector-image";
 import { VectorUploadBox } from "./upload-box";
@@ -84,6 +85,14 @@ export function VectorFilesSoPanel({ soOrderId, customerId }: { soOrderId: strin
 
   if (!permsReady || !allowed) return null;
 
+  // ทำเครื่องหมาย/ยกเลิก "พร้อมผลิต" (สถานะงานต่อไฟล์ · lib/vector-editor/job-status) — ย้อนกลับได้ในแจ้งผล
+  const setJob = async (r: VectorFileRow, next: VectorJobStatus | null) => {
+    const prev = readVectorJobStatus(r);
+    try {
+      await setVectorJobStatus(r.id, next); void load();
+      toast.undo(next === "production" ? `ทำเครื่องหมาย "${r.name}" พร้อมผลิตแล้ว` : `ยกเลิกพร้อมผลิต "${r.name}" แล้ว`, async () => { await setVectorJobStatus(r.id, prev); void load(); });
+    } catch (e) { toast.error((e as Error).message); }
+  };
   const remove = async (r: VectorFileRow) => {
     try {
       await deleteVectorFile(r.id);
@@ -136,7 +145,7 @@ export function VectorFilesSoPanel({ soOrderId, customerId }: { soOrderId: strin
 
           {shown.length > 0 && (
             <ul className="space-y-2">
-              {shown.map((r) => <FileCard key={r.id} r={r} canEdit={canEdit} onRemove={() => void remove(r)} />)}
+              {shown.map((r) => <FileCard key={r.id} r={r} canEdit={canEdit} onRemove={() => void remove(r)} onJob={(s) => void setJob(r, s)} />)}
             </ul>
           )}
 
@@ -211,9 +220,11 @@ export function VectorFilesSoPanel({ soOrderId, customerId }: { soOrderId: strin
   );
 }
 
-function FileCard({ r, canEdit, onRemove }: { r: VectorFileRow; canEdit: boolean; onRemove: () => void }) {
+function FileCard({ r, canEdit, onRemove, onJob }: { r: VectorFileRow; canEdit: boolean; onRemove: () => void; onJob: (s: VectorJobStatus | null) => void }) {
   const st = soVectorStatus(r);
-  const info = SO_VECTOR_STATUS[st];
+  const job = readVectorJobStatus(r);
+  // ตั้งสถานะงานแล้ว = ป้ายตามสถานะนั้น (เช่น "รอลูกค้ายืนยัน") · ยังไม่ตั้ง = เดาจากเวอร์ชัน
+  const info = job ? VECTOR_JOB_STATUS_INFO[job] : SO_VECTOR_STATUS[st];
   const who = r.updated_by_name || r.created_by_name;
   const when = soVectorWhen(r.updated_at);
   // ข้อความที่ยังเป็นตัวอักษร (ไม่ใช่เส้น) → เตือนก่อนส่งผลิต · อ่านจากตัวนำเข้า (live_text_count ตอนเปิดล่าสุด) · ยังไม่เคยเปิดตรวจ = ใช้ฟอนต์ที่เลือกแทนใน font_map แบบเดิม
@@ -228,6 +239,9 @@ function FileCard({ r, canEdit, onRemove }: { r: VectorFileRow; canEdit: boolean
     { label: "เปิดในคลังไฟล์ Vector", onClick: () => { window.location.href = `/design/vector?so=${r.so_order_id ?? ""}`; } },
     ...(r.drive_folder_url ? [{ label: "เปิดโฟลเดอร์ใน Google Drive", onClick: () => { window.open(r.drive_folder_url as string, "_blank", "noopener"); } }] : []),
     ...(r.source_href ? [{ label: `ไปหน้าต้นทาง${r.source_label ? ` (${r.source_label})` : ""}`, onClick: () => { window.location.href = r.source_href as string; } }] : []),
+    ...(canEdit ? [job === "production"
+      ? { label: "ยกเลิกพร้อมผลิต", onClick: () => onJob(null) }
+      : { label: "ทำเครื่องหมายพร้อมผลิต", onClick: () => onJob("production") }] : []),
     ...(canEdit ? [{ label: "ย้ายไปถังขยะ", danger: true, onClick: onRemove }] : []),
   ];
   return (

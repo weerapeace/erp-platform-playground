@@ -6,6 +6,7 @@
  */
 import { apiFetch } from "@/lib/api";
 import type { VectorImportMeta } from "./import-meta";
+import type { VectorJobStatus } from "./job-status";
 import { runBgJob } from "@/lib/bg-jobs";
 import { askConfirm } from "@/components/modal/ask-dialog";
 import { tr } from "@/lib/lang";
@@ -31,6 +32,8 @@ export const listVectorFiles = (opts: { soOrderId?: string; trash?: boolean } = 
 export const getVectorFile = (id: string, open = false) => call<VectorFileDetail>(`/api/vector-files/${id}${open ? "?open=1" : ""}`);
 /** บันทึกข้อมูลจากตัวนำเข้า (มีเส้นตัด/ฟอนต์ขาด/ข้อความยังไม่แปลงเป็นเส้น) — ไม่ลงประวัติ ไม่เปลี่ยนผู้แก้ล่าสุด */
 export const saveVectorImportMeta = (id: string, meta: VectorImportMeta) => call<{ id: string }>(`/api/vector-files/${id}`, json("POST", { action: "import-meta", meta }));
+/** ตั้งสถานะงานต่อไฟล์ (null = ล้าง) — vector.edit · audit (lib/vector-editor/job-status) */
+export const setVectorJobStatus = (id: string, status: VectorJobStatus | null) => call<{ id: string; job_status: VectorJobStatus | null; job_status_at: string | null; job_status_by_name: string | null }>(`/api/vector-files/${id}`, json("POST", { action: "job-status", status }));
 export const updateVectorFile = (id: string, patch: Record<string, unknown>) => call<VectorFileDetail>(`/api/vector-files/${id}`, json("PATCH", patch));
 export const deleteVectorFile = (id: string) => call<{ id: string }>(`/api/vector-files/${id}`, { method: "DELETE" });
 export const restoreVectorFile = (id: string) => call<{ id: string }>(`/api/vector-files/${id}`, json("POST", { action: "restore" }));

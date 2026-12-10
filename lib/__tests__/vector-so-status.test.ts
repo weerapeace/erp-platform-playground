@@ -27,3 +27,14 @@ describe("so-status", () => {
     expect(soVectorWhen("bad", now)).toBe("");
   });
 });
+
+describe("soVectorStatus + สถานะงานต่อไฟล์", () => {
+  it("job_status มาก่อนการเดาจากเวอร์ชัน", async () => {
+    const { soVectorStatus } = await import("@/lib/vector-editor/so-status");
+    const k = { original: 1, version: 0, export: 3 };
+    expect(soVectorStatus({ kind_counts: k, version_count: 4, job_status: "production" })).toBe("ready");
+    expect(soVectorStatus({ kind_counts: k, version_count: 4, job_status: "waiting_customer" })).toBe("editing");
+    expect(soVectorStatus({ kind_counts: k, version_count: 4, job_status: "weird" })).toBe("ready");
+    expect(soVectorStatus({ kind_counts: { original: 1, version: 0, export: 0 }, version_count: 1, job_status: null })).toBe("original");
+  });
+});

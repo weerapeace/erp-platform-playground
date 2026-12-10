@@ -16,6 +16,7 @@ import { auditDiff, writeAudit } from "@/lib/audit";
 import { safeDriveName } from "@/lib/content-drive";
 import { cleanTags, vectorKindOf, cleanFontMap } from "@/lib/vector-editor/shared";
 import { cleanImportMeta } from "@/lib/vector-editor/import-meta";
+import { isVectorJobStatus } from "@/lib/vector-editor/job-status";
 import { VECTOR_FILE_SELECT, VECTOR_VERSION_SELECT, isUuid, loadOrder, purgeVectorFile, toVectorFileRow, toVersionRow } from "@/lib/vector-editor/server";
 
 export const dynamic = "force-dynamic";
@@ -136,6 +137,27 @@ export async function POST(request: NextRequest, { params }: Params): Promise<Ne
     const { error } = await admin.from("erp_vector_files").update({ ...meta, import_checked_at: new Date().toISOString() }).eq("id", id);
     if (error) return err("บันทึกไม่สำเร็จ", 500);
     return NextResponse.json({ data: { id }, error: null });
+  }
+
+  // สถานะงานต่อไฟล์ (lib/vector-editor/job-status) — status null = ล้าง
+  if (b.action === "job-status") {
+    const denied = await guardApi(request, "vector.edit"); if (denied) return denied;
+    const status = b.status == null ? null : isVectorJobStatus(b.status) ? b.status : undefined;
+    if (status === undefined) return err("สถานะไม่ถูกต้อง");
+    const { data: before } = await admin.from("erp_vector_files").select("name, job_status, deleted_at").eq("id", id).maybeSingle();
+    if (!before) return err("ไม่พบไฟล์", 404);
+    const bf = before as { name: string; job_status: string | null; deleted_at: string | null };
+    if (bf.deleted_at) return err("ไฟล์นี้อยู่ในถังขยะ — กู้คืนก่อนจึงแก้ได้");
+    const actor = await requestActor(supabaseFromRequest(request));
+    const now = new Date().toISOString();
+    const row = { job_status: status, job_status_at: status ? now : null, job_status_by_name: status ? actor.name : null };
+    if (bf.job_status !== status) {
+      const { error } = await admin.from("erp_vector_files").update(row).eq("id", id);
+      if (error) return err("บันทึกสถานะไม่สำเร็จ กรุณาลองใหม่", 500);
+      await writeAudit(admin, { action: "vector.job_status", entityType: "erp_vector_files", entityId: id, actorId: actor.id, actorName: actor.name,
+        metadata: { name: bf.name, changes: [{ field: "job_status", old: bf.job_status, new: status }] } });
+    }
+    return NextResponse.json({ data: { id, ...row }, error: null });
   }
 
   if (b.action === "purge") {

@@ -1,6 +1,7 @@
 /**
  * สถานะไฟล์ Vector ในกล่อง "ไฟล์ Vector" ของใบสั่งขาย (pure — เทสต์ได้ · ไม่มี React)
- *   คิดจากเวอร์ชันที่มีจริงในฐานข้อมูล (erp_vector_file_versions.kind) ไม่มีช่องสถานะแยก:
+ *   ถ้าตั้งสถานะงานต่อไฟล์แล้ว (job_status · lib/vector-editor/job-status): ส่งผลิต = "พร้อมผลิต" · อื่น ๆ = "กำลังแก้"
+ *   ยังไม่ตั้ง → คิดจากเวอร์ชันที่มีจริงในฐานข้อมูล (erp_vector_file_versions.kind):
  *     มีไฟล์ส่งออก (export)      → "พร้อมผลิต"
  *     มีเวอร์ชันแก้ (version)     → "กำลังแก้"
  *     มีแต่ต้นฉบับ (original)     → "ต้นฉบับลูกค้า · ล็อก"
@@ -8,6 +9,9 @@
  */
 import type { Tone } from "@/lib/tone";
 import type { VectorFileRow } from "./shared";
+import { readVectorJobStatus } from "./job-status";
+
+type StatusInput = Pick<VectorFileRow, "kind_counts" | "version_count"> & { job_status?: string | null };
 
 export type SoVectorStatus = "ready" | "editing" | "original";
 
@@ -17,7 +21,9 @@ export const SO_VECTOR_STATUS: Record<SoVectorStatus, { label: string; short: st
   original: { label: "ต้นฉบับลูกค้า · ล็อก", short: "ต้นฉบับลูกค้า", tone: "neutral" },
 };
 
-export function soVectorStatus(r: Pick<VectorFileRow, "kind_counts" | "version_count">): SoVectorStatus {
+export function soVectorStatus(r: StatusInput): SoVectorStatus {
+  const js = readVectorJobStatus(r);
+  if (js) return js === "production" ? "ready" : "editing";
   const k = r.kind_counts;
   if (k) {
     if (k.export > 0) return "ready";
@@ -30,18 +36,18 @@ export function soVectorStatus(r: Pick<VectorFileRow, "kind_counts" | "version_c
 
 export type SoVectorFilter = "all" | SoVectorStatus;
 
-export function filterSoVectorFiles<T extends Pick<VectorFileRow, "kind_counts" | "version_count">>(rows: T[], f: SoVectorFilter): T[] {
+export function filterSoVectorFiles<T extends StatusInput>(rows: T[], f: SoVectorFilter): T[] {
   return f === "all" ? rows : rows.filter((r) => soVectorStatus(r) === f);
 }
 
-export function countSoVectorStatus(rows: Pick<VectorFileRow, "kind_counts" | "version_count">[]): Record<SoVectorFilter, number> {
+export function countSoVectorStatus(rows: StatusInput[]): Record<SoVectorFilter, number> {
   const c: Record<SoVectorFilter, number> = { all: rows.length, ready: 0, editing: 0, original: 0 };
   for (const r of rows) c[soVectorStatus(r)]++;
   return c;
 }
 
 /** ความพร้อมไฟล์ส่งผลิต: กี่ไฟล์พร้อม จากทั้งหมด (ไม่มีไฟล์ = 0%) */
-export function soVectorReadiness(rows: Pick<VectorFileRow, "kind_counts" | "version_count">[]): { ready: number; total: number; pct: number } {
+export function soVectorReadiness(rows: StatusInput[]): { ready: number; total: number; pct: number } {
   const c = countSoVectorStatus(rows);
   return { ready: c.ready, total: c.all, pct: c.all ? Math.round((c.ready / c.all) * 100) : 0 };
 }

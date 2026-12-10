@@ -121,6 +121,8 @@ export type VectorFileRow = {
   kind_counts?: { original: number; version: number; export: number };
   /** จากตัวนำเข้า ตอนเปิดล่าสุด (lib/vector-editor/import-meta) · null = ยังไม่เคยเปิดตรวจ */
   has_cut_line: boolean | null; missing_fonts: string[] | null; live_text_count: number | null;
+  /** สถานะงานต่อไฟล์ (lib/vector-editor/job-status) · null = ยังไม่ตั้ง */
+  job_status: string | null; job_status_at: string | null; job_status_by_name: string | null;
   created_by_name: string | null; updated_by_name: string | null; created_at: string; updated_at: string;
   deleted_at: string | null; deleted_by_name: string | null;
 };
