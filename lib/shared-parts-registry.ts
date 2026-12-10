@@ -2068,8 +2068,16 @@ export const SHARED_PARTS: SharedPart[] = [
     source: { path: "components/image-crop-picker", names: ["ImageCropPicker", "ImageFreeCropModal", "cropImageSource", "rotateImageSource"] },
     what: "ImageCropPicker = เลือกรูปจากกลุ่ม (เช่น รูป SKU) แล้วตัดกรอบสัดส่วนคงที่ อัปเป็นไฟล์ใหม่ · ImageFreeCropModal = รูปเดียว (ไฟล์ในเครื่องหรือรูป r2) กรอบสัดส่วนอะไรก็ได้ + หมุน 90° คืนเป็น Blob ให้ผู้เรียกอัปเอง (บอกกรอบ/การหมุน เพื่อเลื่อนจุดบนรูปตามได้)",
     when: "ต้องตัดรูปทิ้งจริงก่อนเก็บ เช่น ครอปรูปแผงผ้าตอนเพิ่มแผ่น Swatch · ตัดลายจากรูปสินค้าไปเป็นจุดสี",
-    notWhen: "แค่เลื่อน/ซูมการแสดงผลของรูปเดิม (ไม่สร้างไฟล์ใหม่) ให้ใช้ ImageCropBox · วาด/เขียนบนรูป ให้ใช้ ImageMarkup",
+    notWhen: "แค่เลื่อน/ซูมการแสดงผลของรูปเดิม (ไม่สร้างไฟล์ใหม่) ให้ใช้ ImageCropBox · วาด/เขียนบนรูป ให้ใช้ ImageMarkup · ครอปเกินขอบรูป (เติมสีพื้น) / ลากขยับสินค้าในกรอบ / ยางลบเชือก ให้ใช้ ImageEditModal",
     doc: "image-crop-picker.md",
+  },
+  {
+    key: "image-edit-modal", label: "แต่งรูป: ครอปเกินขอบ + เติมสีพื้น + ขยับ + ยางลบ", code: "ImageEditModal", category: "file",
+    source: { path: "components/image-edit-modal", names: ["ImageEditModal"] },
+    what: "ป๊อปแต่งรูปเดียว: สัดส่วน (ตามรูปเดิม/1:1/4:5/3:4) · ซูมเข้า (ครอป) / ซูมออกเกินขอบรูป → เติมสี อัตโนมัติจากขอบรูป/ขาว/เลือกเอง · ลากรูปขยับทุกทิศ ดูดเข้ากึ่งกลาง + ปุ่มลูกศร + จัดกลาง (หาสินค้าจากสีพื้น) · ยางลบระบายแล้วเติมจากรอบข้าง (ทำในเครื่อง ฟรี) · ย้อน Ctrl+Z · ปิดตอนมีการแก้ = ถามก่อน · คืน Blob ให้ผู้เรียกบันทึกเอง · ตรรกะ lib/image-edit (เทสต์)",
+    when: "แต่งรูปสินค้า/รูปตัวอย่างก่อนใช้งาน เช่น ลบเชือกแขวนกระเป๋า · จัดสินค้าให้อยู่กลางรูปสัดส่วนร้านค้า · หน้า SAMPLE Images (บันทึกผ่าน /api/assets/[id]/replace เก็บต้นฉบับเป็นเวอร์ชัน)",
+    notWhen: "ตัดเฉพาะส่วนในรูป + หมุน 90° ให้ใช้ ImageFreeCropModal · วาด/เขียนลูกศรบนรูป ให้ใช้ ImageMarkup · ลบพื้นหลังทั้งรูป/ทำเงา ไม่ใช่งานนี้ · พื้นมีลายซับซ้อน ยางลบอาจเห็นรอย",
+    doc: "image-edit-modal.md",
   },
   {
     key: "zoom-box", label: "กล่องซูมรูป (Ctrl + ลูกกลิ้ง)", code: "ZoomBox · ZoomControls", category: "file",

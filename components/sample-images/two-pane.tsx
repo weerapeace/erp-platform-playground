@@ -179,7 +179,7 @@ function Pane({ side, albumId, setAlbumId, other, sendTo, sh }: {
       </div>
 
       <ImageLightbox index={viewAt} onClose={() => setViewAt(-1)} onIndex={setViewAt} thumbnails
-        images={list.map((p) => ({ url: sampleImgUrl(p.r2_key), thumbUrl: sampleImgUrl(p.r2_key, 240), label: p.file_name }))} />
+        images={list.map((p) => ({ url: sampleImgUrl(p.r2_key, undefined, p.rev), thumbUrl: sampleImgUrl(p.r2_key, 240, p.rev), label: p.file_name }))} />
       <SampleAlbumPickerModal open={picking} onClose={() => setPicking(false)} title={t("เปิดอัลบั้มในฝั่งนี้", "Open an album here")} brandName={brandName}
         albums={picks} labelOf={(a) => albumPath(tree, a.id).map((id) => nameOf(albums.find((x) => x.id === id))).join(" › ")}
         onPick={(a) => { setPicking(false); setAlbumId(a.id); }} />

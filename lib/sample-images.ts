@@ -36,6 +36,8 @@ export type SamplePhoto = {
   ext?: string | null; size_bytes?: number | null; original_url?: string | null; preview_via?: string | null;
   /** คำค้นของรูป (assets.keywords · 2026-11-25) */
   keywords?: string[];
+  /** แก้ไฟล์ล่าสุดเมื่อ (assets.updated_at · ไม่มี = ไม่เคยแก้) — ต่อท้าย URL รูป กันเบราว์เซอร์โชว์รูปเก่าหลังแต่งรูป (ไฟล์เขียนทับ key เดิม) */
+  rev?: string;
 };
 export type SampleBrand = { id: string; name: string; color: string | null; logo_url: string | null;
   /** ลูกค้าประจำของแบรนด์ (brands.default_customer_id) — เดาลูกค้าตอนบันทึกลงคลังไฟล์ลูกค้า (รอบ 4) */

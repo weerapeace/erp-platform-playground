@@ -57,7 +57,7 @@ const NAME_MAX = 80;
 type Admin = ReturnType<typeof supabaseAdmin>;
 const chunks = <T,>(xs: T[]): T[][] => { const out: T[][] = []; for (let i = 0; i < xs.length; i += CHUNK) out.push(xs.slice(i, i + CHUNK)); return out; };
 
-type AssetLite = { id: string; r2_key: string; file_name: string | null; width: number | null; height: number | null; status: string | null; created_at: string; keywords: string | null; ext: string | null; size_bytes: number | null; master_url: string | null; drive_file_id: string | null; preview_via: string | null };
+type AssetLite = { id: string; r2_key: string; file_name: string | null; width: number | null; height: number | null; status: string | null; created_at: string; updated_at: string | null; keywords: string | null; ext: string | null; size_bytes: number | null; master_url: string | null; drive_file_id: string | null; preview_via: string | null };
 type BrandRow = SampleBrand & { is_customer_job: boolean | null };
 type AlbumRow = { id: string; name: string; description: string | null; created_at: string; note: string | null; display_name: string | null; sort_order: number | null; parent_sku_codes?: unknown; sku_codes?: unknown; keywords?: unknown; brandId: string | null; parentId: string | null };
 
@@ -144,7 +144,7 @@ export async function GET(request: NextRequest) {
     }
     const assets = new Map<string, AssetLite>();
     for (const part of chunks([...new Set(map.map((m) => m.asset_id))])) {
-      const { data, error: e } = await admin.from("assets").select("id, r2_key, file_name, width, height, status, created_at, keywords, ext, size_bytes, master_url, drive_file_id, preview_via").in("id", part);
+      const { data, error: e } = await admin.from("assets").select("id, r2_key, file_name, width, height, status, created_at, updated_at, keywords, ext, size_bytes, master_url, drive_file_id, preview_via").in("id", part);
       if (e) throw new Error(e.message);
       for (const a of (data ?? []) as AssetLite[]) assets.set(a.id, a);
     }
@@ -157,7 +157,7 @@ export async function GET(request: NextRequest) {
       const a = assets.get(m.asset_id);
       if (!a) continue;
       const list = byAlbum.get(m.collection_id) ?? [];
-      list.push({ id: a.id, r2_key: a.r2_key, file_name: a.file_name ?? "", width: a.width, height: a.height, created_at: a.created_at, trashed: a.status === "trashed", moved_to: moved.get(a.r2_key) ?? [], sort_order: m.sort_order ?? null, keywords: cleanKeywords(a.keywords), in_albums: albumsOfAsset.get(a.id) ?? [m.collection_id], ...(a.drive_file_id ? { ext: a.ext, size_bytes: a.size_bytes, original_url: a.master_url, preview_via: a.preview_via } : {}) });
+      list.push({ id: a.id, r2_key: a.r2_key, file_name: a.file_name ?? "", width: a.width, height: a.height, created_at: a.created_at, ...(a.updated_at && a.updated_at !== a.created_at ? { rev: a.updated_at } : {}), trashed: a.status === "trashed", moved_to: moved.get(a.r2_key) ?? [], sort_order: m.sort_order ?? null, keywords: cleanKeywords(a.keywords), in_albums: albumsOfAsset.get(a.id) ?? [m.collection_id], ...(a.drive_file_id ? { ext: a.ext, size_bytes: a.size_bytes, original_url: a.master_url, preview_via: a.preview_via } : {}) });
       byAlbum.set(m.collection_id, list);
     }
     const tree = albumsRaw.map((a) => ({ id: a.id, parent_id: a.parentId }));

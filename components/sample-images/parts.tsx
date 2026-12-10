@@ -61,8 +61,9 @@ export function SampleSearchSort<K extends string>({ query, onQuery, placeholder
 }
 
 /** ลิงก์รูปจากคลัง (w = ย่อความกว้างให้โหลดเร็ว) */
-export const sampleImgUrl = (key: string, w?: number) => {
-  const u = `/api/r2-image?key=${encodeURIComponent(key)}`;
+/** rev = SamplePhoto.rev (แต่งรูปแล้วไฟล์ทับ key เดิม → ต่อ &v= ให้เบราว์เซอร์โหลดใหม่) */
+export const sampleImgUrl = (key: string, w?: number, rev?: string | null) => {
+  const u = `/api/r2-image?key=${encodeURIComponent(key)}${rev ? `&v=${encodeURIComponent(rev)}` : ""}`;
   return w ? withImageWidth(u, w) ?? u : u;
 };
 
@@ -259,7 +260,7 @@ export function SampleAlbumPath({ path, brandColor, nameOf, onBack, onOpen, crum
 
 /** ช่องรูป 1 รูป: กด = เลือก/เลิกเลือก · ชี้แล้วมีปุ่มดูรูปเต็ม · ป้าย → DS-xxxx = อยู่ในใบงานแล้ว
  *  faded = รูปในถังขยะ · highlight = ลากผ่าน · extra = props ลาก-วาง · children = ป้ายลอยเพิ่ม (เช่น "ปล่อย = รวมเป็นอัลบั้มใหม่") */
-export function SamplePhotoTile({ photo, on, onToggle, faded, highlight, extra, children, thumbW = 480, onView, onKeyword, clickToView, selecting }: {
+export function SamplePhotoTile({ photo, on, onToggle, faded, highlight, extra, children, thumbW = 480, onView, onKeyword, clickToView, selecting, onEdit }: {
   photo: SamplePhoto; on: boolean; onToggle: () => void; faded?: boolean; highlight?: boolean; thumbW?: number;
   /** คลิกรูป = ดูรูปใหญ่ · เลือก = วงกลมมุมขวาบน / Ctrl·Shift+คลิก (แบบ Google Photos · เจ้าของเลือก 2026-12-07) — ต้องส่ง onView คู่ */
   clickToView?: boolean;
@@ -269,6 +270,8 @@ export function SamplePhotoTile({ photo, on, onToggle, faded, highlight, extra, 
   onView?: () => void;
   /** กดชิปคำค้นของรูป = ค้นด้วยคำนั้น (2026-11-25) */
   onKeyword?: (k: string) => void;
+  /** ปุ่มดินสอ "แต่งรูป" มุมซ้ายบน (ชี้การ์ด · มือถือโชว์ตลอด) — ไม่ส่ง = ไม่มีปุ่ม (2026-12-10) */
+  onEdit?: () => void;
   extra?: HTMLAttributes<HTMLDivElement>; children?: ReactNode;
 }) {
   const t = useT();
@@ -283,7 +286,7 @@ export function SamplePhotoTile({ photo, on, onToggle, faded, highlight, extra, 
       <button type="button" onClick={onImgClick} onDoubleClick={onView && !viewMode ? (e) => { e.preventDefault(); onView(); } : undefined} className={`relative block w-full ${viewMode && !selecting ? "cursor-zoom-in" : "cursor-pointer"}`} aria-pressed={viewMode ? undefined : on}
         title={viewMode ? (selecting ? t(`${p.file_name} · คลิก = เลือก/เอาออก`, `${p.file_name} · click to select`) : t(`${p.file_name} · คลิก = ดูรูปใหญ่ · Ctrl/Shift+คลิก = เลือก`, `${p.file_name} · click to view · Ctrl/Shift+click to select`)) : onView ? t(`${p.file_name} · ดับเบิลคลิก = ดูรูปใหญ่`, `${p.file_name} · double-click to view`) : p.file_name}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={sampleImgUrl(p.r2_key, thumbW)} alt={p.file_name} loading="lazy" draggable={false} className={`aspect-square w-full bg-slate-50 object-contain ${faded ? "opacity-60" : ""}`} />
+        <img src={sampleImgUrl(p.r2_key, thumbW, p.rev)} alt={p.file_name} loading="lazy" draggable={false} className={`aspect-square w-full bg-slate-50 object-contain ${faded ? "opacity-60" : ""}`} />
         {/* ไฟล์งาน AI/PDF/EPS/PSD (รอบ 4): ป้ายชนิด · ชื่อ · ขนาด ทับมุมรูปพรีวิว (ของกลาง FilePreviewBadge) */}
         {p.original_url && <FilePreviewBadge name={p.file_name} ext={p.ext} size={p.size_bytes} className={`absolute left-1.5 top-1.5 ${viewMode ? "max-w-[calc(100%-48px)]" : "max-w-[calc(100%-12px)]"}`} />}
         {/* รูปเดียวกันอยู่หลายอัลบั้ม (คัดลอกไว้ · 2026-12-09 รอบ 3) */}
@@ -297,6 +300,10 @@ export function SamplePhotoTile({ photo, on, onToggle, faded, highlight, extra, 
             className="absolute left-1.5 top-1.5 inline-flex h-7 w-7 items-center justify-center rounded-full bg-white/90 text-slate-600 shadow-sm hover:text-violet-700 sm:hidden sm:group-hover:inline-flex"><Icon value="i:zoom-in" /></button>
         : <a href={sampleImgUrl(p.r2_key)} target="_blank" rel="noopener noreferrer" title={t("ดูรูปเต็ม", "Open full image")} draggable={false}
             className="absolute left-1.5 top-1.5 hidden h-7 w-7 items-center justify-center rounded-full bg-white/90 text-slate-600 shadow-sm hover:text-violet-700 group-hover:inline-flex"><Icon value="i:external-link" /></a>}
+      {onEdit && viewMode && !p.original_url && (
+        <button type="button" onClick={(e) => { e.stopPropagation(); onEdit(); }} title={t("แต่งรูป (ครอป · เติมขอบ · ยางลบ)", "Edit (crop · fill · eraser)")} aria-label={t("แต่งรูป", "Edit image")} draggable={false}
+          className={`absolute left-1.5 top-1.5 z-[1] inline-flex h-7 w-7 items-center justify-center rounded-full bg-white/90 text-slate-600 shadow-sm hover:text-violet-700 ${selecting ? "hidden" : "sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100"}`}><Icon value="i:pencil" /></button>
+      )}
       {on && !viewMode && <span className="absolute right-1.5 top-1.5 rounded-full bg-white text-xl text-violet-600"><Icon value="i:circle-check" /></span>}
       {children}
       <div className="gallery-label space-y-1 px-2 py-1.5">

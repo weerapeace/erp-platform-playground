@@ -201,3 +201,18 @@ export const saveSamplesToCustomerFiles = (assetIds: string[], partnerId: string
   post<{ submission_id: string; count: number }>({ action: "customer_files_save", asset_ids: assetIds, partner_id: partnerId, item_type: itemType, so_order_id: opts.soOrderId ?? null, doc_no: opts.docNo ?? null, note: opts.note ?? null }, "บันทึกลงคลังไฟล์ลูกค้าไม่สำเร็จ");
 export const unsaveSamplesFromCustomerFiles = (submissionId: string) =>
   post<{ ok: boolean }>({ action: "customer_files_unsave", submission_id: submissionId }, "ย้อนกลับไม่สำเร็จ");
+
+// ── แต่งรูป (2026-12-10) — ใช้ API กลางของคลังไฟล์: แทนที่ไฟล์ key เดิม + เก็บต้นฉบับเป็นเวอร์ชัน (lib/asset-file-versions-server) ──
+/** บันทึกรูปที่แต่งแล้วทับรูปเดิม (ลิงก์/ใบงานที่ใช้รูปนี้เห็นรูปใหม่) → คืน version_id ของต้นฉบับ ไว้ย้อนกลับ */
+export async function replaceSamplePhoto(assetId: string, file: { blob: Blob; fileName: string; type: string; w: number; h: number }, actor: string | null): Promise<string | null> {
+  const fd = new FormData();
+  fd.append("file", new File([file.blob], file.fileName, { type: file.type }));
+  fd.append("width", String(file.w)); fd.append("height", String(file.h));
+  if (actor) fd.append("actor", actor);
+  const j = await json<{ version_id?: string }>(await apiFetch(`/api/assets/${assetId}/replace`, { method: "POST", body: fd }), "บันทึกรูปไม่สำเร็จ");
+  return j.version_id ?? null;
+}
+/** กู้รูปเวอร์ชันที่เก็บไว้กลับ (ไฟล์ปัจจุบันถูกเก็บเป็นเวอร์ชันใหม่ก่อน → ย้อนได้อีก) */
+export async function restoreSamplePhotoVersion(assetId: string, versionId: string, actor: string | null): Promise<void> {
+  await json(await apiFetch(`/api/assets/${assetId}/versions`, { method: "POST", headers: JSON_HDR, body: JSON.stringify({ version_id: versionId, actor }) }), "ย้อนกลับไม่สำเร็จ");
+}

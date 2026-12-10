@@ -52,7 +52,12 @@ import { AttachPreviewButton } from "@/components/file-preview";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { SAMPLE_ALBUM_SORTS, SAMPLE_NOTE_MAX, SAMPLE_PHOTO_SORTS, SAMPLE_TAB_ALL, SAMPLE_TAB_NONE, albumCardLabel, albumFullName, albumMatches, albumPath, browseAlbums, nextVersionName, productLinkLabel, canMoveAlbum, inBrandTab, isDayAlbum, nextProductName, photoMatches, photosToMove, reorderIds, sortAlbums, sortPhotos, splitSampleFiles, thaiShortDate, type SampleAlbum, type SampleBrand, type SamplePhoto } from "@/lib/sample-images";
 import { BrandDot, SampleAlbumCard, SampleAlbumPath, SampleBrandBar, SamplePhotoTile, SampleSearchSort, sampleImgUrl, useSampleSorts } from "./parts";
-import { linkAlbumProduct, reorderAlbumsFlat, loadAlbumZipFiles, saveAlbumKeywords, savePhotoKeywords } from "./api";
+import { linkAlbumProduct, reorderAlbumsFlat, loadAlbumZipFiles, saveAlbumKeywords, savePhotoKeywords, replaceSamplePhoto, restoreSamplePhotoVersion } from "./api";
+import dynamic from "next/dynamic";
+import { AssetFileVersions } from "@/components/asset-library/resize-versions";
+import type { ImageEditResult } from "@/components/image-edit-modal";
+// ตัวแต่งรูป (ครอป · เติมขอบ · ขยับ · ยางลบ) โหลดเมื่อกดแต่งรูปเท่านั้น
+const ImageEditModal = dynamic(() => import("@/components/image-edit-modal").then((m) => m.ImageEditModal), { ssr: false });
 import { KeywordChips, PhotoKeywordsDialog } from "./keywords";
 import { downloadImagesAsZip } from "@/lib/zip";
 import { fetchR2Blob } from "@/lib/r2-image";
@@ -162,6 +167,8 @@ export function SampleImagesPage() {
   const [chipFor, setChipFor] = useState<SampleAlbum | null>(null);   // Mass: ติ๊ก SKU ลูกของอัลบั้มนี้
   const [organize, setOrganize] = useState(false);   // ⇆ จัดเรียง 2 ฝั่ง
   const [savingOrig, setSavingOrig] = useState(false);   // ปุ่ม "ไฟล์ต้นฉบับ" ในป๊อปดูรูป
+  const [editing, setEditing] = useState<SamplePhoto | null>(null);   // แต่งรูป (2026-12-10)
+  const [verRev, setVerRev] = useState(0);                          // โหลดประวัติไฟล์ใหม่หลังแต่ง/กู้คืน
   const [viewAt, setViewAt] = useState(-1);   // ดูรูปใหญ่ (ImageLightbox) — ลำดับในรายการรูปที่เห็น
   const [paneL, setPaneL] = useState<string | null>(null);
   const [paneR, setPaneR] = useState<string | null>(null);
@@ -470,9 +477,19 @@ export function SampleImagesPage() {
     if (p.original_url) { window.open(p.original_url, "_blank", "noopener,noreferrer"); return; }
     if (savingOrig) return;
     setSavingOrig(true);
-    try { downloadBlob(await fetchR2Blob(sampleImgUrl(p.r2_key)), p.file_name || "sample.jpg"); }
+    try { downloadBlob(await fetchR2Blob(sampleImgUrl(p.r2_key, undefined, (p as { rev?: string }).rev)), p.file_name || "sample.jpg"); }
     catch (e) { pushToast("error", t(`โหลดไฟล์ไม่ได้ — ${(e as Error).message}`, `Download failed — ${(e as Error).message}`)); }
     finally { setSavingOrig(false); }
+  };
+  // แต่งรูปแล้วบันทึก = แทนที่ไฟล์เดิม (ต้นฉบับเก็บในประวัติ) + แจ้งผลมีปุ่มย้อนกลับ
+  const saveEdited = async (p: SamplePhoto, r: ImageEditResult) => {
+    const versionId = await replaceSamplePhoto(p.id, r, actor);
+    await reload(); setVerRev((v) => v + 1);
+    toast.undo(t("บันทึกรูปแล้ว · ต้นฉบับเก็บไว้ในประวัติไฟล์", "Saved · original kept in file history"), async () => {
+      if (!versionId) return;
+      try { await restoreSamplePhotoVersion(p.id, versionId, actor); await reload(); setVerRev((v) => v + 1); toast.success(t("กลับเป็นรูปก่อนแต่งแล้ว", "Restored the original")); }
+      catch (e) { toast.error((e as Error).message); }
+    });
   };
   const allOn = list.length > 0 && list.every((p) => sel.has(p.id));
   // ลากกรอบจากที่ว่าง = เลือกหลายรูป + การ์ดอัลบั้มย่อย (เจ้าของขอ 2026-11-17 · ของกลาง lib/use-marquee-select) · id = "p:<รูป>" / "a:<อัลบั้ม>"
@@ -972,6 +989,10 @@ export function SampleImagesPage() {
               onPick={(k) => { setViewAt(-1); setQuery(k); }} />
           </div>
         </div>
+        {/* ประวัติไฟล์ (ของกลางคลังไฟล์) — มีเมื่อเคยแต่งรูป/แทนที่ · กู้ต้นฉบับกลับได้ · ไม่มีประวัติ = ไม่แสดง */}
+        <div className="rounded-lg bg-white px-1 pb-1 text-slate-800 empty:hidden">
+          <AssetFileVersions assetId={p.id} reloadKey={verRev} canRestore={canEdit && !trashView} actor={actor} onRestored={async () => { await reload(); setVerRev((v) => v + 1); }} />
+        </div>
       </div>
     );
   };
@@ -1285,7 +1306,7 @@ export function SampleImagesPage() {
                         const over = zone === "merge";
                         const idx = list.indexOf(p);
                         return (
-                          <SamplePhotoTile key={p.id} photo={p} on={on} onToggle={() => toggle(p.id)} faded={trashView} highlight={over} thumbW={thumbW(480)} onView={() => setViewAt(idx)} onKeyword={(k) => setQuery(k)} clickToView selecting={sel.size > 0}
+                          <SamplePhotoTile key={p.id} photo={p} on={on} onToggle={() => toggle(p.id)} faded={trashView} highlight={over} thumbW={thumbW(480)} onView={() => setViewAt(idx)} onEdit={canEdit && !trashView ? () => setEditing(p) : undefined} onKeyword={(k) => setQuery(k)} clickToView selecting={sel.size > 0}
                             extra={{ ...dragProps(() => photoDrag(p.id)), ...(trashView ? {} : photoDrop(p.id)), ...selAttr(`p:${p.id}`) }}>
                             {over && <span className="pointer-events-none absolute inset-x-1.5 top-1.5 rounded-md bg-emerald-600/90 px-1.5 py-0.5 text-center text-[11px] text-white">{t("ปล่อย = รวมเป็นอัลบั้มใหม่", "Drop to make an album")}</span>}
                             {(zone === "before" || zone === "after") && <span aria-hidden className={`pointer-events-none absolute inset-y-1 z-10 w-1.5 rounded-full bg-violet-500 ${zone === "before" ? "left-0" : "right-0"}`} />}
@@ -1427,7 +1448,7 @@ export function SampleImagesPage() {
 
       {/* ดูรูปใหญ่ (ของกลาง ImageLightbox · รอบ 2 2026-12-09): มือถือรูปเลื่อนตามนิ้ว · PC แผงข้างรายละเอียด · ปุ่ม เลือก / ส่งรูปนี้ / ไฟล์ต้นฉบับ */}
       <ImageLightbox index={viewAt} onClose={() => setViewAt(-1)} onIndex={setViewAt} thumbnails swipe="follow"
-        images={list.map((p) => ({ url: sampleImgUrl(p.r2_key), thumbUrl: sampleImgUrl(p.r2_key, 240), label: p.file_name }))}
+        images={list.map((p) => ({ url: sampleImgUrl(p.r2_key, undefined, p.rev), thumbUrl: sampleImgUrl(p.r2_key, 240, p.rev), label: p.file_name }))}
         side={(i) => { const p = list[i]; return p ? photoSide(p) : null; }}
         footer={(i) => {
           const p = list[i];
@@ -1438,6 +1459,9 @@ export function SampleImagesPage() {
             <button type="button" onClick={() => toggle(p.id)} className={`${pill} ${on ? "bg-violet-600 text-white hover:bg-violet-700" : "bg-white/15 text-white hover:bg-white/30"}`}>
               <Icon value="i:circle-check" />{on ? t(`เลือกแล้ว (${sel.size})`, `Selected (${sel.size})`) : t("เลือก", "Select")}
             </button>
+            {!trashView && canEdit && !p.original_url && (
+              <button type="button" onClick={() => { setViewAt(-1); setEditing(p); }} className={`${pill} bg-white/15 text-white hover:bg-white/30`}><Icon value="i:pencil" />{t("แต่งรูป", "Edit")}</button>
+            )}
             {!trashView && (canMove || canEdit) && (
               <button type="button" onClick={() => sendOne(p.id)} className={`${pill} bg-violet-600 text-white hover:bg-violet-700`}><Icon value="i:send" />{t("ส่งรูปนี้", "Send this")}</button>
             )}
@@ -1447,6 +1471,12 @@ export function SampleImagesPage() {
             </button>
           </>);
         }} />
+
+      {/* แต่งรูป (ของกลาง ImageEditModal · 2026-12-10): ครอปตามสัดส่วน · ซูมเกินขอบเติมสีพื้น · ลากขยับ/จัดกลาง · ยางลบ → แทนที่ไฟล์ เก็บต้นฉบับ */}
+      {editing && (
+        <ImageEditModal open src={sampleImgUrl(editing.r2_key, undefined, editing.rev)} fileName={editing.file_name} zIndex={10000}
+          onClose={() => setEditing(null)} onSave={(r) => saveEdited(editing, r)} />
+      )}
 
       {/* ส่งรูป ปุ่มเดียว → ตัวเลือกเดิมของปลายทาง */}
       <SampleSendDialog open={sendOpen && selected.length > 0} onClose={() => setSendOpen(false)} photos={selected}
