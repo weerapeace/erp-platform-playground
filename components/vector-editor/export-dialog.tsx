@@ -8,8 +8,17 @@
  * ใช้: <VectorExportDialog open onClose fileId fileName svg mmPerUnit images selectedVids page pages canSave onSaved />
  *   svg = SVG ของหน้าปัจจุบัน (หน้าที่แก้แล้ว ส่ง scene.serialize() มาแทนได้เลย)
  * งานหลัก = lib/vector-editor/export-run.ts (เบราว์เซอร์) + lib/vector-editor/export.ts (pure)
+ * รอบ 2026-12-10 (เจ้าของอนุมัติ · เปิดด้วย Ctrl+Alt+E / คลิกขวา "ส่งออกชิ้นที่เลือก…"):
+ *   + JPG · ขนาด 1x/2x/3x/300/600 dpi · แยกทีละชิ้น (N ชิ้น = N ไฟล์ ตั้งชื่อตามชื่อชิ้น)
+ *   + ปลายทาง ดาวน์โหลด / คลังรูปกลาง / ทั้งสองที่ — คลังใช้ทางอัปโหลดกลาง uploadMediaAsset (ไม่มีที่เก็บใหม่)
+ *     รับเฉพาะ PNG/JPG (SVG/PDF → ปุ่ม "บันทึกลง Drive" ตามกติกาไฟล์งานพิมพ์อยู่ Drive) · เลือกอัลบั้มได้ · ติดแท็กใบสั่งขาย/ลูกค้าให้เอง
+ *   + SVG แปลงข้อความเป็นเส้นได้ · จำค่าที่ใช้ล่าสุดต่อผู้ใช้ (useUserPref vector_export_last)
  */
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useUserPref } from "@/lib/use-user-pref";
+import { apiFetch } from "@/lib/api";
+import { uploadMediaAsset } from "@/lib/media-upload";
+import { AlbumSelect } from "@/components/album-picker";
 import { ERPModal } from "@/components/modal";
 import { ERPInput } from "@/components/form";
 import { useToast } from "@/components/toast";
@@ -18,7 +27,7 @@ import { UploadProgress } from "@/components/upload-progress";
 import { canCopyImage, downloadBlob } from "@/lib/image-clipboard";
 import { uploadVectorBlob } from "@/lib/vector-editor/client";
 import type { VImage } from "@/lib/vector-editor/import-svg";
-import { EXPORT_DPI, EXPORT_DEFAULT_DPI, buildExportSvg, exportFileName, exportPixelSize, type ExportFormat, type ExportScope } from "@/lib/vector-editor/export";
+import { EXPORT_SCALE_PRESETS, EXPORT_DEFAULT_DPI, buildExportSvg, exportFileName, exportItemFileName, exportPixelSize, type ExportFormat, type ExportScope } from "@/lib/vector-editor/export";
 import { copyPng, copySvg, imageHrefResolver, inspectExport, logExport, makeAllPagesPdf, makeExport, type ExportResult, type PdfMode } from "@/lib/vector-editor/export-run";
 import type { FontResolver } from "@/lib/vector-editor/text-outline";
 
@@ -35,15 +44,36 @@ export type VectorExportDialogProps = {
   allPages?: () => { svg: string; mmPerUnit: number }[];
   /** ไฟล์ฟอนต์จากคลังบริษัท → PDF เวกเตอร์แปลงข้อความเป็นเส้นให้ (หาไม่เจอ = เปลี่ยนเป็นแบบภาพให้เอง) */
   fontFor?: FontResolver;
+  /** ชื่อชิ้น (ชื่อเลเยอร์) — ใช้ตั้งชื่อไฟล์ตอน "แยกทีละชิ้น" */
+  nameOf?: (vid: string) => string;
+  /** แท็กที่ติดให้เองตอนบันทึกลงคลังรูปกลาง (เช่น เลขใบสั่งขาย · ชื่อลูกค้า ของงานนี้) */
+  libraryTags?: string[];
 };
 type UiScope = ExportScope | "all";
+type Dest = "download" | "library" | "both";
+type LastExport = { format: ExportFormat; dpi: number; bg: "transparent" | "white"; margin: number; split: boolean; dest: Dest; albumId: string; outlineText: boolean };
+const LAST_DEFAULT: LastExport = { format: "png", dpi: EXPORT_DEFAULT_DPI, bg: "transparent", margin: 0, split: false, dest: "download", albumId: "", outlineText: true };
+const parseLast = (v: unknown): LastExport | null => {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Partial<LastExport>;
+  return {
+    format: o.format === "jpg" || o.format === "svg" || o.format === "pdf" ? o.format : "png",
+    dpi: typeof o.dpi === "number" && o.dpi >= 36 && o.dpi <= 1200 ? o.dpi : EXPORT_DEFAULT_DPI,
+    bg: o.bg === "white" ? "white" : "transparent",
+    margin: typeof o.margin === "number" && o.margin >= 0 && o.margin <= 50 ? o.margin : 0,
+    split: o.split === true, dest: o.dest === "library" || o.dest === "both" ? o.dest : "download",
+    albumId: typeof o.albumId === "string" ? o.albumId : "", outlineText: o.outlineText !== false,
+  };
+};
 
 const MARGINS = [0, 1, 2, 5] as const;
 const FORMATS: { key: ExportFormat; label: string; hint: string }[] = [
   { key: "png", label: "PNG", hint: "ภาพ · พื้นใสได้" },
+  { key: "jpg", label: "JPG", hint: "ภาพพื้นขาว · ไฟล์เล็ก" },
   { key: "svg", label: "SVG", hint: "เวกเตอร์ แก้ต่อได้" },
   { key: "pdf", label: "PDF", hint: "ส่งพิมพ์/ส่งลูกค้า" },
 ];
+const isRaster = (f: ExportFormat) => f === "png" || f === "jpg";
 
 function Seg<T extends string | number>({ value, options, onChange, disabled }: { value: T; options: { key: T; label: React.ReactNode; disabled?: boolean }[]; onChange: (v: T) => void; disabled?: boolean }) {
   return (
@@ -69,14 +99,37 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
   const toast = useToast();
   const hasSel = p.selectedVids.length > 0;
   const [scope, setScope] = useState<UiScope>(hasSel ? "selection" : "page");
-  const [pickedFormat, setFormat] = useState<ExportFormat>("png");
+  // ค่าที่ใช้ล่าสุด (จำต่อผู้ใช้) — Ctrl+Alt+E เปิดมาพร้อมค่าเดิม
+  const [last, setLast] = useUserPref<LastExport>("vector_export_last", LAST_DEFAULT, parseLast);
+  const [pickedFormat, setFormat] = useState<ExportFormat>(last.format);
   const multi = !!p.allPages && (p.pages ?? 1) > 1;
   const isAll = scope === "all" && multi;
   const format: ExportFormat = isAll ? "pdf" : pickedFormat;   // ทุกหน้า = PDF ไฟล์เดียวเท่านั้น
   const exportScope: ExportScope = scope === "selection" ? "selection" : "page";
-  const [dpi, setDpi] = useState<number>(EXPORT_DEFAULT_DPI);
-  const [bg, setBg] = useState<"transparent" | "white">("transparent");
-  const [margin, setMargin] = useState<number>(0);
+  const [dpi, setDpi] = useState<number>(last.dpi);
+  const [bg, setBg] = useState<"transparent" | "white">(last.bg);
+  const [margin, setMargin] = useState<number>(last.margin);
+  const [splitPick, setSplit] = useState<boolean>(last.split);
+  const [destPick, setDest] = useState<Dest>(last.dest);
+  const [albumId, setAlbumId] = useState<string>(last.albumId);
+  const [outlineText, setOutlineText] = useState<boolean>(last.outlineText);
+  // ค่าที่จำไว้โหลดมาช้ากว่าเปิดป๊อป (ครั้งแรก) → ตั้งตามทีเดียว ถ้ายังไม่ได้แตะ
+  const touched = useRef(false);
+  const touch = <T,>(f: (v: T) => void) => (v: T) => { touched.current = true; f(v); };
+  useEffect(() => {
+    if (touched.current) return;
+    setFormat(last.format); setDpi(last.dpi); setBg(last.bg); setMargin(last.margin); setSplit(last.split); setDest(last.dest); setAlbumId(last.albumId); setOutlineText(last.outlineText);
+  }, [last]);
+  const split = splitPick && scope === "selection" && p.selectedVids.length > 1 && !isAll;
+  const libOk = isRaster(format) && !isAll;   // คลังรูปกลางรับเฉพาะภาพ
+  const dest: Dest = libOk ? destPick : "download";
+  const [albums, setAlbums] = useState<{ id: string; name: string; parent_id?: string | null }[] | null>(null);
+  useEffect(() => {
+    if (!p.open || dest === "download" || albums) return;
+    let off = false;
+    void apiFetch("/api/assets/collections").then((r) => r.json()).then((j) => { if (!off) setAlbums((j.data ?? []) as { id: string; name: string; parent_id?: string | null }[]); }).catch(() => { if (!off) setAlbums([]); });
+    return () => { off = true; };
+  }, [p.open, dest, albums]);
   const [pdfMode, setPdfMode] = useState<PdfMode | null>(null);   // null = เลือกให้ตามเนื้อหา
   const [name, setName] = useState("");
   const [nameTouched, setNameTouched] = useState(false);
@@ -106,11 +159,11 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
   const px = box ? exportPixelSize(box, p.mmPerUnit, dpi) : null;
   const autoName = isAll
     ? exportFileName(p.fileName, "pdf", { scope: "page" }).replace(/\.pdf$/, "-ทุกหน้า.pdf")
-    : exportFileName(p.fileName, format, { scope: exportScope, page: p.page, pages: p.pages, dpi: format === "png" ? px?.dpi ?? dpi : undefined });
+    : exportFileName(p.fileName, format, { scope: exportScope, page: p.page, pages: p.pages, dpi: isRaster(format) ? px?.dpi ?? dpi : undefined });
   useEffect(() => { if (!nameTouched) setName(autoName); }, [autoName, nameTouched]);
   const finalName = (() => {
     const n = name.trim() || autoName;
-    return n.toLowerCase().endsWith(`.${format}`) ? n : `${n.replace(/\.(png|svg|pdf)$/i, "")}.${format}`;
+    return n.toLowerCase().endsWith(`.${format}`) ? n : `${n.replace(/\.(png|jpe?g|svg|pdf)$/i, "")}.${format}`;
   })();
 
   // ภาพตัวอย่าง (SVG ที่จะส่งออกจริง)
@@ -131,6 +184,7 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
   const req = (fmt: ExportFormat) => ({
     svg: p.svg, mmPerUnit: p.mmPerUnit, images: p.images, format: fmt, scope: exportScope, vids: p.selectedVids,
     dpi, background: bg, marginMm: margin, pdfMode: mode, baseName: p.fileName, page: p.page, pages: p.pages, fontFor: p.fontFor,
+    outlineText: fmt === "svg" && outlineText,
   });
   /** ไฟล์ที่จะดาวน์โหลด/บันทึก — ทุกหน้า = PDF ไฟล์เดียว */
   const produce = () => (isAll && p.allPages
@@ -138,19 +192,58 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
     : makeExport(req(format)));
   /** ต่อท้ายข้อความแจ้งผล: ข้อความแปลงเป็นเส้น / เปลี่ยนเป็นแบบภาพเพราะฟอนต์ขาด */
   const pdfNote = (r: ExportResult) => (r.fellBack
-    ? " — มีข้อความที่หาไฟล์ฟอนต์ไม่เจอ" + (r.fellBack.missing.length ? " (" + r.fellBack.missing.join(", ") + ")" : "") + " เลยทำเป็น PDF แบบภาพให้"
+    ? " — มีข้อความที่หาไฟล์ฟอนต์ไม่เจอ" + (r.fellBack.missing.length ? " (" + r.fellBack.missing.join(", ") + ")" : "") + (r.mime === "application/pdf" ? " เลยทำเป็น PDF แบบภาพให้" : " เลยคงเป็นข้อความไว้")
     : r.outlined ? " — แปลงข้อความ " + r.outlined + " จุดเป็นเส้นแล้ว" : "");
+  /** ไฟล์ทั้งหมดที่จะส่งออก: ปกติ 1 ไฟล์ · แยกทีละชิ้น = 1 ไฟล์ต่อชิ้น (ตั้งชื่อตามชื่อชิ้น) */
+  const produceAll = async (): Promise<{ r: ExportResult; name: string }[]> => {
+    if (!split) { const r = await produce(); return [{ r, name: finalName }]; }
+    const used = new Set<string>(), out: { r: ExportResult; name: string }[] = [];
+    const base = (nameTouched ? name.trim() : "") || p.fileName;
+    for (const v of p.selectedVids) {
+      try {
+        const r = await makeExport({ ...req(format), vids: [v] });
+        out.push({ r, name: exportItemFileName(base, p.nameOf?.(v) ?? "ชิ้น", format, used, isRaster(format) ? r.px?.dpi : undefined) });
+      } catch { /* ชิ้นไม่มีขนาด (ข้อความว่าง/ซ่อน) = ข้าม */ }
+    }
+    if (!out.length) throw new Error("ชิ้นที่เลือกไม่มีขนาด (อาจเป็นข้อความหรือชิ้นที่ซ่อนอยู่)");
+    return out;
+  };
+  const remember = () => { touched.current = true; setLast({ format: pickedFormat, dpi, bg, margin, split: splitPick, dest: destPick, albumId, outlineText }); };
   const fail = (e: unknown) => toast.error((e as Error).message || "ส่งออกไม่สำเร็จ ลองใหม่อีกครั้ง");
   const empty = scope === "selection" && (!hasSel || info?.empty);
 
+  /** ปุ่มหลัก: ดาวน์โหลด / ลงคลังรูปกลาง / ทั้งสองที่ (ตามปลายทางที่เลือก) · แยกทีละชิ้น = ทีละไฟล์ */
   const download = async () => {
     setBusy("download");
     try {
-      const r = await produce();
-      downloadBlob(r.blob, finalName);
-      logExport(p.fileId, { action: "download", format, scope: exportScope, name: finalName, page: isAll ? undefined : p.page, size: r.blob.size });
-      toast.success((r.px?.scaled ? `ดาวน์โหลดแล้ว — ภาพใหญ่เกินเลยลดเหลือ ${r.px.dpi} dpi` : "ดาวน์โหลดแล้ว") + pdfNote(r));
-    } catch (e) { fail(e); } finally { setBusy(null); }
+      const files = await produceAll();
+      const toDisk = dest !== "library", toLib = dest !== "download";
+      let libOkCount = 0, dup = 0;
+      for (let i = 0; i < files.length; i++) {
+        const { r, name: fname } = files[i];
+        if (toDisk) {
+          downloadBlob(r.blob, fname);
+          logExport(p.fileId, { action: "download", format, scope: exportScope, name: fname, page: isAll ? undefined : p.page, size: r.blob.size });
+          if (files.length > 1) await new Promise((res) => setTimeout(res, 250));   // เบราว์เซอร์บล็อกดาวน์โหลดรัว ๆ
+        }
+        if (toLib) {
+          setSavePct(Math.round((i / files.length) * 100));
+          const up = await uploadMediaAsset(new File([r.blob], fname, { type: r.mime }), {
+            folder: "vector-exports", keepOriginal: true,
+            library: { tags: (p.libraryTags ?? []).filter(Boolean), collectionId: albumId || undefined },
+          });
+          if (up.asset || up.key) libOkCount++;
+          if (up.duplicate) dup++;
+          logExport(p.fileId, { action: "library", format, scope: exportScope, name: fname, page: p.page, size: r.blob.size });
+        }
+      }
+      remember();
+      const first = files[0].r;
+      const what = files.length > 1 ? `${files.length} ไฟล์` : `"${files[0].name}"`;
+      const where = toDisk && toLib ? "ดาวน์โหลด + บันทึกลงคลังรูปกลางแล้ว" : toLib ? "บันทึกลงคลังรูปกลางแล้ว" : "ดาวน์โหลดแล้ว";
+      toast.success(`${what} ${where}` + (toLib && dup ? ` (${dup} ไฟล์มีในคลังอยู่แล้ว ใช้ของเดิม)` : "") + (toLib && libOkCount < files.length ? ` · ลงคลังได้ ${libOkCount}/${files.length}` : "")
+        + (first.px?.scaled ? ` — ภาพใหญ่เกินเลยลดเหลือ ${first.px.dpi} dpi` : "") + pdfNote(first));
+    } catch (e) { fail(e); } finally { setBusy(null); setSavePct(null); }
   };
   const doCopyPng = async () => {
     setBusy("copy-png");
@@ -176,10 +269,10 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
   const save = async () => {
     setBusy("save"); setSavePct(0);
     try {
-      const r = await produce();
-      const file = new File([r.blob], finalName, { type: r.mime });
-      await uploadVectorBlob(file, { kind: "export", fileId: p.fileId }, setSavePct);
-      toast.success(`บันทึก "${finalName}" ลงโฟลเดอร์ "ส่งออก" ใน Drive แล้ว` + pdfNote(r));
+      const files = await produceAll();
+      for (const { r, name: fname } of files) await uploadVectorBlob(new File([r.blob], fname, { type: r.mime }), { kind: "export", fileId: p.fileId }, setSavePct);
+      remember();
+      toast.success(`บันทึก ${files.length > 1 ? `${files.length} ไฟล์` : `"${files[0].name}"`} ลงโฟลเดอร์ "ส่งออก" ใน Drive แล้ว` + pdfNote(files[0].r));
       p.onSaved?.();
     } catch (e) { fail(e); } finally { setBusy(null); setSavePct(null); }
   };
@@ -217,7 +310,8 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
           )}
           <button type="button" disabled={locked} onClick={() => void download()}
             className={`${btn} ${p.canSave ? "" : "col-span-2 sm:col-span-1"} border-slate-900 bg-slate-900 text-white hover:bg-slate-800`}>
-            <Icon name={busy === "download" ? "refresh" : "download"} className={busy === "download" ? "animate-spin" : ""} /> ดาวน์โหลด {format.toUpperCase()}
+            <Icon name={busy === "download" ? "refresh" : dest === "library" ? "photo" : "download"} className={busy === "download" ? "animate-spin" : ""} />
+            {dest === "library" ? "บันทึกลงคลังรูป" : dest === "both" ? "ดาวน์โหลด + ลงคลัง" : `ดาวน์โหลด ${format.toUpperCase()}`}{split ? ` (${p.selectedVids.length} ไฟล์)` : ""}
           </button>
         </div>
       }>
@@ -233,9 +327,9 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
             {!hasSel && <div className="mt-1 text-[12px] text-slate-500">อยากส่งออกบางชิ้น: ปิดป๊อปนี้ คลิกชิ้นงานในภาพหรือในโครงสร้าง แล้วกด "ส่งออก" อีกครั้ง</div>}
           </Row>
           <Row label="ชนิดไฟล์">
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className="grid grid-cols-2 gap-1.5">
               {FORMATS.map((f) => (
-                <button key={f.key} type="button" disabled={isAll && f.key !== "pdf"} onClick={() => setFormat(f.key)}
+                <button key={f.key} type="button" disabled={isAll && f.key !== "pdf"} onClick={() => touch(setFormat)(f.key)}
                   className={`rounded-lg border px-2 py-1.5 text-left ${format === f.key ? "border-slate-900 bg-slate-900 text-white" : "border-slate-300 bg-white hover:bg-slate-50"} disabled:cursor-not-allowed disabled:opacity-40`}>
                   <div className="text-[13px] font-semibold">{f.label}</div>
                   <div className={`text-[11px] ${format === f.key ? "text-slate-200" : "text-slate-500"}`}>{f.hint}</div>
@@ -243,14 +337,20 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
               ))}
             </div>
           </Row>
-          {(format === "png" || (format === "pdf" && mode === "raster")) && (
-            <Row label="ความละเอียด">
-              <Seg value={dpi} onChange={setDpi} options={EXPORT_DPI.map((d) => ({ key: d as number, label: `${d} dpi` }))} />
+          {(isRaster(format) || (format === "pdf" && mode === "raster")) && (
+            <Row label="ขนาดภาพ">
+              <Seg value={dpi} onChange={touch(setDpi)} options={EXPORT_SCALE_PRESETS.map((d) => ({ key: d.dpi, label: d.label }))} />
             </Row>
           )}
           {format === "png" && (
             <Row label="พื้นหลัง">
-              <Seg value={bg} onChange={setBg} options={[{ key: "transparent", label: "โปร่งใส" }, { key: "white", label: "สีขาว" }]} />
+              <Seg value={bg} onChange={touch(setBg)} options={[{ key: "transparent", label: "โปร่งใส" }, { key: "white", label: "สีขาว" }]} />
+            </Row>
+          )}
+          {format === "svg" && (info?.warnings.text ?? 0) > 0 && (
+            <Row label="ข้อความ">
+              <Seg value={outlineText ? 1 : 0} onChange={(v) => touch(setOutlineText)(v === 1)} options={[{ key: 1, label: "แปลงเป็นเส้น (ตรงทุกเครื่อง)" }, { key: 0, label: "คงเป็นข้อความ (แก้ต่อได้)" }]} />
+              {outlineText && !p.fontFor && <div className="mt-1 text-[12px] text-amber-700">ยังหาไฟล์ฟอนต์ไม่ได้ — ข้อความจะคงเป็นข้อความ</div>}
             </Row>
           )}
           {format === "pdf" && (
@@ -261,7 +361,28 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
           )}
           {scope === "selection" && (
             <Row label="ขอบเผื่อ">
-              <Seg value={margin} onChange={setMargin} options={MARGINS.map((m) => ({ key: m as number, label: m ? `${m} มม.` : "ชิดชิ้นงาน" }))} />
+              <Seg value={margin} onChange={touch(setMargin)} options={MARGINS.map((m) => ({ key: m as number, label: m ? `${m} มม.` : "ชิดชิ้นงาน" }))} />
+            </Row>
+          )}
+          {scope === "selection" && p.selectedVids.length > 1 && !isAll && (
+            <Row label="จำนวนไฟล์">
+              <Seg value={splitPick ? 1 : 0} onChange={(v) => touch(setSplit)(v === 1)} options={[{ key: 0, label: "รวมเป็นไฟล์เดียว" }, { key: 1, label: `แยกทีละชิ้น (${p.selectedVids.length} ไฟล์)` }]} />
+              {split && <div className="mt-1 text-[12px] text-slate-500">ตั้งชื่อไฟล์ตามชื่อชิ้นในแผงเลเยอร์ เช่น {exportItemFileName(p.fileName, p.nameOf?.(p.selectedVids[0]) ?? "ชิ้น", format, new Set(), isRaster(format) ? dpi : undefined)}</div>}
+            </Row>
+          )}
+          <Row label="ส่งไปที่">
+            <Seg value={dest} onChange={touch(setDest)} options={[
+              { key: "download", label: "ดาวน์โหลด" },
+              { key: "library", label: "คลังรูปกลาง", disabled: !libOk },
+              { key: "both", label: "ทั้งสองที่", disabled: !libOk },
+            ]} />
+            {!libOk && <div className="mt-1 text-[12px] text-slate-500">คลังรูปกลางรับเฉพาะภาพ PNG / JPG · SVG / PDF ใช้ปุ่ม &quot;บันทึกลง Drive&quot;</div>}
+          </Row>
+          {dest !== "download" && (
+            <Row label="อัลบั้ม">
+              {albums ? <AlbumSelect albums={albums} value={albumId} onChange={touch(setAlbumId)} noneLabel="— ไม่ใส่อัลบั้ม —" compact />
+                : <div className="text-[12px] text-slate-400">กำลังโหลดอัลบั้ม…</div>}
+              {(p.libraryTags ?? []).filter(Boolean).length > 0 && <div className="mt-1 text-[12px] text-slate-500">ติดแท็กให้เอง: {(p.libraryTags ?? []).filter(Boolean).join(" · ")}</div>}
             </Row>
           )}
           <Row label="ชื่อไฟล์">

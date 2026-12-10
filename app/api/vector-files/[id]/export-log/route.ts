@@ -1,6 +1,6 @@
 /**
  * /api/vector-files/[id]/export-log — ลงประวัติ "ส่งออก" ที่ไม่ผ่านเซิร์ฟเวอร์ (ดาวน์โหลด / คัดลอก ทำในเบราว์เซอร์)
- *   POST { action:"download"|"copy", format:"png"|"svg"|"pdf"|"svg-text", scope:"page"|"selection", name, page?, size? } — vector.export
+ *   POST { action:"download"|"copy"|"library", format:"png"|"jpg"|"svg"|"pdf"|"svg-text", scope:"page"|"selection", name, page?, size? } — vector.export
  *   บันทึกลง Drive "ส่งออก" ไม่ต้องเรียกตัวนี้ (upload kind=export ลงประวัติเองแล้ว)
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -16,14 +16,14 @@ export const revalidate = 0;
 
 type Params = { params: Promise<{ id: string }> };
 const err = (msg: string, status = 400) => NextResponse.json({ error: msg }, { status });
-const FORMATS = new Set(["png", "svg", "pdf", "svg-text"]);
+const FORMATS = new Set(["png", "jpg", "svg", "pdf", "svg-text"]);
 
 export async function POST(request: NextRequest, { params }: Params): Promise<NextResponse> {
   const denied = await guardApi(request, "vector.export"); if (denied) return denied;
   const { id } = await params;
   if (!isUuid(id)) return err("ไม่พบไฟล์", 404);
   const b = (await request.json().catch(() => ({}))) as Record<string, unknown>;
-  const action = b.action === "copy" ? "copy" : "download";
+  const action = b.action === "copy" ? "copy" : b.action === "library" ? "library" : "download";
   const format = typeof b.format === "string" && FORMATS.has(b.format) ? b.format : null;
   if (!format) return err("รูปแบบไฟล์ไม่ถูกต้อง");
   const admin = supabaseAdmin();

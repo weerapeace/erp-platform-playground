@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildExportSvg, collectDrawOps, exportFileName, exportPixelSize, opsBox, parseColor, parseTransform, pathToSegs, segsBox } from "@/lib/vector-editor/export";
+import { buildExportSvg, collectDrawOps, exportFileName, exportItemFileName, exportPixelSize, opsBox, parseColor, parseTransform, pathToSegs, segsBox } from "@/lib/vector-editor/export";
 
 const PAGE = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 200 100" width="200pt" height="100pt" data-ve-root="1">
 <defs><clipPath id="c1"><rect x="0" y="0" width="50" height="50"/></clipPath><linearGradient id="g1"><stop offset="0" stop-color="#ff0000"/></linearGradient></defs>
@@ -89,5 +89,13 @@ describe("ตัวช่วย", () => {
   it("ชื่อไฟล์", () => {
     expect(exportFileName("ป้าย/ร้าน.pdf", "png", { scope: "selection", page: 2, pages: 3, dpi: 300 })).toBe("ป้าย-ร้าน-หน้า2-เลือก-300dpi.png");
     expect(exportFileName("logo.ai", "svg", { scope: "page" })).toBe("logo.svg");
+    expect(exportFileName("logo.ai", "jpg", { scope: "page", dpi: 144 })).toBe("logo-144dpi.jpg");
+  });
+  it("ชื่อไฟล์แยกทีละชิ้น — ตามชื่อชิ้น · ชื่อซ้ำต่อท้ายเลข · อักษรต้องห้ามเป็นขีด", () => {
+    const used = new Set<string>();
+    expect(exportItemFileName("ป้ายร้าน.ai", "โลโก้", "png", used, 300)).toBe("ป้ายร้าน-โลโก้-300dpi.png");
+    expect(exportItemFileName("ป้ายร้าน.ai", "โลโก้", "png", used, 300)).toBe("ป้ายร้าน-โลโก้-300dpi-2.png");
+    expect(exportItemFileName("ป้ายร้าน.ai", "ชั้น 1.5 a/b", "svg", used)).toBe("ป้ายร้าน-ชั้น 1.5 a-b.svg");
+    expect(exportItemFileName("", "", "pdf", used)).toBe("งาน-ชิ้น.pdf");
   });
 });

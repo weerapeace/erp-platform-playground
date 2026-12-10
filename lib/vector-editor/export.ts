@@ -9,7 +9,7 @@
  */
 import { attr, localTag, parseXml, serializeXml, type XEl, type XNode } from "./svg-xml";
 
-export type ExportFormat = "png" | "svg" | "pdf";
+export type ExportFormat = "png" | "jpg" | "svg" | "pdf";
 export type ExportScope = "page" | "selection";
 export type Mat = [number, number, number, number, number, number];
 export type Box = { x: number; y: number; w: number; h: number };
@@ -27,6 +27,21 @@ export type ExportWarnings = { text: number; gradient: number; mask: number; fil
 
 export const EXPORT_DPI = [72, 150, 300, 600] as const;
 export const EXPORT_DEFAULT_DPI = 300;
+/** ขนาดภาพแบบ Illustrator (1x = 72 ppi) + dpi งานพิมพ์ — ป๊อปส่งออก */
+export const EXPORT_SCALE_PRESETS: { dpi: number; label: string }[] = [
+  { dpi: 72, label: "1x" }, { dpi: 144, label: "2x" }, { dpi: 216, label: "3x" }, { dpi: 300, label: "300 dpi" }, { dpi: 600, label: "600 dpi" },
+];
+/** ชื่อไฟล์ของ "แยกทีละชิ้น": <งาน>-<ชื่อชิ้น>[-dpi].<ชนิด> · ชื่อซ้ำ = ต่อท้าย -2, -3 (ส่ง used ร่วมกันทั้งชุด) */
+export function exportItemFileName(base: string, itemName: string, fmt: ExportFormat, used: Set<string>, dpi?: number): string {
+  const clean = (s: string) => s.replace(/[\\/:*?"<>|]+/g, "-").replace(/\s+/g, " ").trim();
+  const parts = [clean(base.replace(/\.[a-z0-9]{2,5}$/i, "")) || "งาน", clean(itemName) || "ชิ้น"];
+  if ((fmt === "png" || fmt === "jpg") && dpi) parts.push(`${dpi}dpi`);
+  const stem = parts.join("-");
+  let n = `${stem}.${fmt}`, k = 2;
+  while (used.has(n.toLowerCase())) n = `${stem}-${k++}.${fmt}`;
+  used.add(n.toLowerCase());
+  return n;
+}
 /** กันเครื่องค้าง: ด้านยาวไม่เกิน 10000 px และรวมไม่เกิน 60 ล้านพิกเซล (เกิน = ลด dpi ให้เอง + บอก) */
 export const EXPORT_MAX_SIDE = 10000;
 export const EXPORT_MAX_PIXELS = 60_000_000;
@@ -506,8 +521,8 @@ export function exportFileName(base: string, fmt: ExportFormat, o: { scope: Expo
   const parts = [stem];
   if ((o.pages ?? 1) > 1 && o.page) parts.push(`หน้า${o.page}`);
   if (o.scope === "selection") parts.push("เลือก");
-  if (fmt === "png" && o.dpi) parts.push(`${o.dpi}dpi`);
+  if ((fmt === "png" || fmt === "jpg") && o.dpi) parts.push(`${o.dpi}dpi`);
   return `${parts.join("-")}.${fmt}`;
 }
 
-export const EXPORT_FORMAT_LABEL: Record<ExportFormat, string> = { png: "PNG (ภาพ)", svg: "SVG (เวกเตอร์)", pdf: "PDF" };
+export const EXPORT_FORMAT_LABEL: Record<ExportFormat, string> = { png: "PNG (ภาพ)", jpg: "JPG (ภาพ พื้นขาว)", svg: "SVG (เวกเตอร์)", pdf: "PDF" };

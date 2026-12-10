@@ -26,6 +26,8 @@ export type ExportRequest = {
   baseName: string; page?: number; pages?: number;
   /** ไฟล์ฟอนต์สำหรับแปลงข้อความเป็นเส้นตอนทำ PDF เวกเตอร์ (ไม่ส่ง/หาไม่เจอ = เปลี่ยนเป็น PDF แบบภาพให้เอง) */
   fontFor?: FontResolver;
+  /** SVG: แปลงข้อความเป็นเส้นก่อน (ต้องมี fontFor · หาฟอนต์ไม่เจอ = คงเป็นข้อความ + บอกใน fellBack) */
+  outlineText?: boolean;
 };
 export type ExportResult = {
   blob: Blob; name: string; mime: string; px?: { w: number; h: number; dpi: number; scaled: boolean }; box: Box;
@@ -84,7 +86,7 @@ function loadImg(url: string): Promise<HTMLImageElement> {
     im.src = url;
   });
 }
-export async function svgToPng(svg: string, w: number, h: number, background: "transparent" | "white" = "transparent"): Promise<Blob> {
+export async function svgToPng(svg: string, w: number, h: number, background: "transparent" | "white" = "transparent", mime: "image/png" | "image/jpeg" = "image/png"): Promise<Blob> {
   const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
   try {
     const im = await loadImg(url);
@@ -92,11 +94,11 @@ export async function svgToPng(svg: string, w: number, h: number, background: "t
     c.width = w; c.height = h;
     const ctx = c.getContext("2d");
     if (!ctx) throw new Error("เบราว์เซอร์นี้วาดภาพขนาดนี้ไม่ได้ — ลองลด dpi");
-    if (background === "white") { ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, w, h); }
+    if (background === "white" || mime === "image/jpeg") { ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, w, h); }
     ctx.drawImage(im, 0, 0, w, h);
-    const blob = await new Promise<Blob | null>((r) => c.toBlob(r, "image/png"));
+    const blob = await new Promise<Blob | null>((r) => c.toBlob(r, mime, mime === "image/jpeg" ? 0.92 : undefined));
     c.width = c.height = 0;
-    if (!blob) throw new Error("สร้างไฟล์ PNG ไม่สำเร็จ — ลองลด dpi");
+    if (!blob) throw new Error(`สร้างไฟล์ ${mime === "image/jpeg" ? "JPG" : "PNG"} ไม่สำเร็จ — ลองลด dpi`);
     return blob;
   } finally { URL.revokeObjectURL(url); }
 }
@@ -232,12 +234,27 @@ export async function makeExport(r: ExportRequest): Promise<ExportResult> {
   const built = buildExportSvg(r.svg, { onlyVids: vids, marginMm: vids ? r.marginMm ?? 0 : 0, mmPerUnit: r.mmPerUnit, resolveHref });
   if (built.box.w <= 0 || built.box.h <= 0) throw new Error("ชิ้นที่เลือกไม่มีขนาด (อาจเป็นข้อความหรือชิ้นที่ซ่อนอยู่)");
   const name = exportFileName(r.baseName, r.format, { scope: r.scope, page: r.page, pages: r.pages, dpi: r.dpi });
-  if (r.format === "svg") return { blob: new Blob([built.svg], { type: "image/svg+xml" }), name, mime: "image/svg+xml", box: built.box };
+  if (r.format === "svg") {
+    // ข้อความ → เส้น (ไฟล์ไปเปิดเครื่องที่ไม่มีฟอนต์บริษัทก็ยังตรง) · ฟอนต์ขาด = คงข้อความไว้ + บอก
+    if (r.outlineText && HAS_TEXT.test(built.svg)) {
+      const o = await outlineForPdf(r.svg, r.fontFor);
+      if (o.ok) {
+        const b2 = buildExportSvg(o.svg, { onlyVids: vids, marginMm: vids ? r.marginMm ?? 0 : 0, mmPerUnit: r.mmPerUnit, resolveHref });
+        return { blob: new Blob([b2.svg], { type: "image/svg+xml" }), name, mime: "image/svg+xml", box: b2.box, outlined: o.converted };
+      }
+      return { blob: new Blob([built.svg], { type: "image/svg+xml" }), name, mime: "image/svg+xml", box: built.box, fellBack: { missing: o.missing } };
+    }
+    return { blob: new Blob([built.svg], { type: "image/svg+xml" }), name, mime: "image/svg+xml", box: built.box };
+  }
   const dpi = r.dpi ?? 300;
   const px = exportPixelSize(built.box, r.mmPerUnit, dpi);
   if (r.format === "png") {
     const blob = await svgToPng(built.svg, px.w, px.h, r.background);
     return { blob, name: exportFileName(r.baseName, "png", { scope: r.scope, page: r.page, pages: r.pages, dpi: px.dpi }), mime: "image/png", px, box: built.box };
+  }
+  if (r.format === "jpg") {
+    const blob = await svgToPng(built.svg, px.w, px.h, "white", "image/jpeg");
+    return { blob, name: exportFileName(r.baseName, "jpg", { scope: r.scope, page: r.page, pages: r.pages, dpi: px.dpi }), mime: "image/jpeg", px, box: built.box };
   }
   const title = name.replace(/\.pdf$/, "");
   let bytes: Uint8Array;
@@ -326,7 +343,7 @@ export async function copySvg(svg: string | Promise<string>): Promise<"svg+text"
 }
 
 /** ลงประวัติการส่งออก (ดาวน์โหลด / คัดลอก) — พลาดไม่เป็นไร (ไม่ขวางผู้ใช้) */
-export function logExport(fileId: string, d: { action: "download" | "copy"; format: ExportFormat | "svg-text"; scope: ExportScope; name: string; page?: number; size?: number }): void {
+export function logExport(fileId: string, d: { action: "download" | "copy" | "library"; format: ExportFormat | "svg-text"; scope: ExportScope; name: string; page?: number; size?: number }): void {
   void apiFetch(`/api/vector-files/${fileId}/export-log`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(d) }).catch(() => undefined);
 }
 
