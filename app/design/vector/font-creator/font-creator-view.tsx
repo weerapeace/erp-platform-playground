@@ -143,6 +143,8 @@ function FontEditor({ id, canEdit }: { id: string; canEdit: boolean }) {
   useEffect(() => { try { setStepsHidden(localStorage.getItem(STEPS_KEY) === "1"); } catch { /* */ } }, []);
   const hideSteps = (v: boolean) => { setStepsHidden(v); try { localStorage.setItem(STEPS_KEY, v ? "1" : "0"); } catch { /* */ } };
   const stepFileRef = useRef<HTMLInputElement>(null);
+  // กรองตารางตามสถานะ (C3) — null = ทั้งหมด
+  const [filter, setFilter] = useState<number | null>(null);
   const sheetDrop = useFileDrop((files) => { setSheetFile(files[0]); setModal("prompt"); }, {
     accept: "image/", disabled: !canEdit || modal !== null, folders: false,
     onReject: () => toast.error("วางได้เฉพาะรูปแผ่นตัวอักษรจาก ChatGPT"),
@@ -189,10 +191,14 @@ function FontEditor({ id, canEdit }: { id: string; canEdit: boolean }) {
       router.push("/design/vector/font-creator");
     } catch (e) { toast.error((e as Error).message); }
   };
+  const stOf = (ch: string) => glyphs.get(ch)?.status ?? 0;
+  const shown = (ch: string) => filter === null || stOf(ch) === filter;
   const step = (d: number) => {
     if (!cur) return;
-    const i = items.findIndex((x) => x.ch === cur);
-    setSel(items[(i + d + items.length) % items.length].ch);
+    // ก่อน/ถัดไป เดินเฉพาะตัวที่โชว์ตามตัวกรอง (ถ้าตัวที่เลือกอยู่ในนั้น)
+    const nav = filter !== null && shown(cur) ? items.filter((x) => shown(x.ch)) : items;
+    const i = nav.findIndex((x) => x.ch === cur);
+    setSel(nav[(i + d + nav.length) % nav.length].ch);
   };
   const pick = (ch: string) => { setSel(ch); if (phone) setSheet(true); };
   const refG = project.ref_glyph ? glyphs.get(project.ref_glyph) : undefined;
@@ -227,14 +233,15 @@ function FontEditor({ id, canEdit }: { id: string; canEdit: boolean }) {
   /* ตารางตัวอักษรแบ่งกลุ่มตามชุด */
   const groups = project.sets.map((k) => {
     const s = setOf(k)!;
-    const list = items.filter((x) => x.set === k);
-    return { key: k, label: s.th, list, done: list.filter((x) => glyphs.get(x.ch)?.status === 3).length };
-  });
+    const all = items.filter((x) => x.set === k);
+    return { key: k, label: s.th, total: all.length, list: all.filter((x) => shown(x.ch)), done: all.filter((x) => glyphs.get(x.ch)?.status === 3).length };
+  }).filter((gr) => filter === null || gr.list.length > 0);
+  const counts = [0, 1, 2, 3].map((st) => items.filter((x) => stOf(x.ch) === st).length);
   const grid = (
     <div className="space-y-4">
       {groups.map((gr) => (
         <section key={gr.key}>
-          <div className="mb-2 flex items-baseline gap-2"><span className="text-[13px] font-semibold text-[#3E3E3A]">{gr.label}</span><span className="text-xs text-[#8A8A84]">{gr.done}/{gr.list.length}</span></div>
+          <div className="mb-2 flex items-baseline gap-2"><span className="text-[13px] font-semibold text-[#3E3E3A]">{gr.label}</span><span className="text-xs text-[#8A8A84]">{gr.done}/{gr.total}</span></div>
           <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${phone ? 64 : 84}px, 1fr))` }}>
             {gr.list.map((x) => {
               const g = glyphs.get(x.ch);
@@ -253,13 +260,25 @@ function FontEditor({ id, canEdit }: { id: string; canEdit: boolean }) {
           </div>
         </section>
       ))}
+      {project.sets.length > 0 && filter !== null && groups.length === 0 && (
+        <div className="rounded-xl border border-dashed border-[#DCDBD6] p-8 text-center text-sm text-[#6B6B66]">
+          ไม่มีตัวที่สถานะ “{STATUS_LABEL[filter]}” · <button type="button" onClick={() => setFilter(null)} className="text-[#2B55C8]">ดูทั้งหมด</button>
+        </div>
+      )}
       {project.sets.length === 0 && <div className="rounded-xl border border-dashed border-[#DCDBD6] p-8 text-center text-sm text-[#6B6B66]">ติ๊กเลือกชุดตัวอักษร{phone ? "ด้านบน" : "ทางซ้าย"}อย่างน้อย 1 ชุด</div>}
     </div>
   );
 
+  /* สัญลักษณ์สี = ตัวกรอง (กดสีไหน โชว์เฉพาะสถานะนั้น · กดซ้ำ = ทั้งหมด) */
+  const chip = (on: boolean) => `flex h-7 shrink-0 items-center gap-1 rounded-full px-2.5 text-xs ${on ? "bg-[#1C1C1B] text-white" : "text-[#6B6B66] hover:bg-[#ECEBE7]"}`;
   const legend = (
-    <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#6B6B66]">
-      {STATUS_LABEL.map((l, i) => <span key={l} className="flex items-center gap-1"><span className="h-2 w-2 rounded-full" style={{ background: STATUS_DOT[i] }} />{l}</span>)}
+    <span role="group" aria-label="กรองตามสถานะ" className="flex flex-wrap items-center gap-1">
+      <button type="button" aria-pressed={filter === null} onClick={() => setFilter(null)} className={chip(filter === null)}>ทั้งหมด {items.length}</button>
+      {STATUS_LABEL.map((l, i) => (
+        <button key={l} type="button" aria-pressed={filter === i} onClick={() => setFilter(filter === i ? null : i)} className={chip(filter === i)} title={`โชว์เฉพาะตัวที่ ${l}`}>
+          <span className="h-2 w-2 rounded-full" style={{ background: STATUS_DOT[i] }} />{l} <span className={filter === i ? "text-white/70" : "text-[#A8A7A1]"}>{counts[i]}</span>
+        </button>
+      ))}
     </span>
   );
   const testStrip = (
