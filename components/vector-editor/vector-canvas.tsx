@@ -12,7 +12,7 @@
  *   ใช้ wheelAction ของชุดกระดานกลาง (components/board-kit) ตอนตั้ง "ลูกกลิ้ง = เลื่อน"
  * ใช้ที่: app/design/vector/[id]/editor-view.tsx · app/design/vector/bench (ชุดวัดความลื่น)
  */
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef } from "react";
 import { wheelAction, isTypingTarget } from "@/lib/board-kit";
 import { apply, boxEmpty, inv, mul, type Box, type Mat } from "@/lib/vector-editor/geometry";
 import { rotateAt, scaleAt } from "@/lib/vector-editor/scene-edit";
@@ -103,6 +103,8 @@ type Props = {
   onAnchorClick?: (vid: string, at: { x: number; y: number }, key: string | null, alt: boolean) => void;
   /** กรรไกร: คลิกบนเส้น (index ใน scene.items + พิกัดเอกสาร) */
   onScissors?: (itemIndex: number, at: { x: number; y: number }) => void;
+  /** พรีวิวจาง ๆ (พิกัดเอกสาร) เช่น เครื่องมือโรงงานก่อนกดใช้ */
+  overlay?: { color: string; d: string }[] | null;
   /** มีด: ลากผ่ารูปทรงเสร็จ (จุดตามรอยมีด พิกัดเอกสาร) */
   onKnife?: (pts: { x: number; y: number }[]) => void;
   /** ปากกาวาดเสร็จ (พิกัดเอกสาร) */
@@ -365,6 +367,12 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const v = view.current;
     const toS = (b: Box): Box => [b[0] * v.s + v.tx, b[1] * v.s + v.ty, b[2] * v.s + v.tx, b[3] * v.s + v.ty];
+    if (overlayRef.current.length) {
+      ctx.save(); ctx.transform(v.s, 0, 0, v.s, v.tx, v.ty);
+      ctx.globalAlpha = 0.6; ctx.lineWidth = 1.2 / v.s; ctx.setLineDash([]);
+      for (const o of overlayRef.current) { ctx.strokeStyle = o.color; ctx.stroke(o.path); }
+      ctx.restore();
+    }
     // ป้ายหน้า
     const pg = toS(sc.page);
     ctx.font = "12px 'IBM Plex Sans Thai', system-ui, sans-serif";
@@ -650,7 +658,10 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
   }, [endMove, endXf, requestUi, finishPen]); // eslint-disable-line react-hooks/exhaustive-deps
   // เปลี่ยนเครื่องมือกลางคัน = จบเส้นปากกาที่วาดค้าง
   useEffect(() => { if (p.tool !== "pen" && pen.current.length) { finishPen(false); requestUi(); } }, [p.tool, finishPen, requestUi]);
-  useEffect(() => { requestUi(); }, [p.pathEdit, p.nodeSel, requestUi]);
+  useEffect(() => { requestUi(); }, [p.pathEdit, p.nodeSel, p.overlay, requestUi]);
+  const overlayPaths = useMemo(() => (p.overlay ?? []).map((o) => ({ color: o.color, path: new Path2D(o.d) })), [p.overlay]);
+  const overlayRef = useRef(overlayPaths);
+  overlayRef.current = overlayPaths;
 
   /** จุดจับใต้เมาส์ (จอ) */
   const handleAt = (x: number, y: number): Handle | null => {

@@ -12,6 +12,9 @@ import { docMatrixOf, rotationOf, type AlignMode } from "@/lib/vector-editor/sce
 import type { useEditActions } from "./use-edit-actions";
 import type { useStyleActions } from "./use-style-actions";
 import type { usePathActions } from "./use-path-actions";
+import type { useCanvasTools } from "./use-canvas-tools";
+import { FACTORY_TOOL_ACTIONS } from "@/lib/vector-editor/leather";
+import { TRACE_PRESETS } from "@/lib/vector-editor/trace-color";
 import type { PathEdit } from "./vector-canvas";
 import { apply } from "@/lib/vector-editor/geometry";
 import { measureScene, type MeasureResult } from "@/lib/vector-editor/measure";
@@ -35,6 +38,8 @@ type Props = {
   onFindReplace?: () => void;
   /** เซสชัน 6a: แก้เส้น */
   paths?: ReturnType<typeof usePathActions> | null;
+  /** เครื่องมือโรงงาน + แปลงรูปในที่ */
+  tools?: ReturnType<typeof useCanvasTools> | null;
   /** แปลงข้อความที่เลือกเป็นเส้น */
   onOutline?: () => void;
   pathEdit?: PathEdit | null;
@@ -47,7 +52,8 @@ export const focusPropField = (field: "rotate" | "w") => window.dispatchEvent(ne
 
 const colorOf = (p: SceneItem["fill"]) => (p && p.kind === "color" ? p.v : p ? "ไล่สี" : null);
 
-export function PropSections({ scene, selection, missingFonts, rev, edit, style, onEditText, onFindReplace, paths, pathEdit, nodeSel = [], onNodeSel, onOutline }: Props) {
+export function PropSections({ scene, selection, missingFonts, rev, edit, style, onEditText, onFindReplace, paths, pathEdit, nodeSel = [], onNodeSel, onOutline, tools }: Props) {
+  const [tracePreset, setTracePreset] = useState(TRACE_PRESETS[0].key);
   const brandSwatches = useBrandSwatches(!!style);
   const [pick, setPick] = useState<string | null>(null);
   const [replTo, setReplTo] = useState("#1C1C1B");
@@ -56,6 +62,8 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
   const [measured, setMeasured] = useState<{ key: string; r: MeasureResult } | null>(null);
   const measureKey = `${selection.join(",")}|${rev ?? 0}`;
   const [open, setOpen] = useState<Record<string, boolean>>(() => Object.fromEntries(PROP_SECTIONS.map((s) => [s.id, s.enabled])));
+  const factoryId = tools?.factory?.id ?? null;
+  useEffect(() => { if (factoryId) setOpen((o) => ({ ...o, factory: true })); }, [factoryId]);
   const [lock, setLock] = useState(true);
   const [toPage, setToPage] = useState(false);
   const [arr, setArr] = useState({ n: 3, dx: 20, dy: 0 });
@@ -292,6 +300,49 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
           <Act icon="arrows-split-2" label="แบ่งตามรอยทับ" onClick={() => void paths.pathfinder("divide")} />
         </div>
         <p className="text-[10px] text-[#A8A7A1]">ผลลัพธ์ใช้สี/เส้นของชิ้นล่างสุด · Ctrl+Z ย้อนได้</p>
+      </div>
+    ),
+    factory: !tools ? null : (
+      <div className="space-y-2">
+        {tools.selImage && (
+          <div className="space-y-1.5 rounded-md bg-[#FAFAF8] p-2">
+            <div className="text-[11px] font-medium text-[#4A4A46]">แปลงรูปนี้เป็นเส้น (วางทับตรงที่เดิม · รูปเดิมซ่อนไว้)</div>
+            <div className="flex flex-wrap gap-1">{TRACE_PRESETS.map((p) => <button key={p.key} type="button" title={p.hint} onClick={() => setTracePreset(p.key)} className={`h-6 rounded-full border px-2 text-[11px] ${tracePreset === p.key ? "border-[#2B55C8] bg-[#EEF3FF] text-[#2B55C8]" : "border-[#E6E5E1] text-[#6B6B66]"}`}>{p.th}</button>)}</div>
+            {tools.tracing ? <div className="text-[11px] text-[#2B55C8]">กำลังแปลง… {tools.tracing}</div>
+              : <Act icon="wand" label="แปลงเป็นเส้นตรงนี้" onClick={() => void tools.traceSelected(tracePreset)} />}
+          </div>
+        )}
+        <div className="flex flex-wrap gap-1">
+          {FACTORY_TOOL_ACTIONS.map((a) => <button key={a.id} type="button" onClick={() => tools.setFactory(tools.factory?.id === a.id ? null : a.id)}
+            className={`h-7 rounded-md border px-2 text-[11px] ${tools.factory?.id === a.id ? "border-[#2B55C8] bg-[#EEF3FF] text-[#2B55C8]" : "border-[#E6E5E1] text-[#4A4A46] hover:bg-[#F6F6F4]"}`}>{a.label.replace(/s*(.*)$/, "")}</button>)}
+        </div>
+        {tools.action && tools.factory ? (
+          <div className="space-y-1.5">
+            {tools.action.params.map((p) => {
+              const v = tools.factory!.values[p.key];
+              return (
+                <label key={p.key} className="flex items-center gap-1.5">
+                  <span className="min-w-0 flex-1 text-[11px] text-[#6B6B66]">{p.label}</span>
+                  {p.options ? (
+                    <span className="flex gap-0.5">{p.options.map((o) => <button key={o.key} type="button" onClick={() => tools.setValue(p.key, o.key)} className={`h-6 rounded border px-1.5 text-[11px] ${v === o.key ? "border-[#2B55C8] bg-[#EEF3FF] text-[#2B55C8]" : "border-[#E6E5E1] text-[#6B6B66]"}`}>{o.label}</button>)}</span>
+                  ) : typeof p.default === "boolean" ? (
+                    <input type="checkbox" checked={v === true} onChange={(e) => tools.setValue(p.key, e.target.checked)} />
+                  ) : typeof p.default === "string" ? (
+                    <input value={String(v ?? "")} onChange={(e) => tools.setValue(p.key, e.target.value)} className="h-7 w-28 rounded-md border border-[#E6E5E1] px-1.5 text-[12px]" />
+                  ) : (
+                    <StepInput value={typeof v === "number" ? v : Number(p.default)} step={p.step ?? 1} min={p.min} max={p.max} unit={p.unit === "mm" ? "มม." : undefined} className="h-7 w-[92px] text-[12px]" ariaLabel={p.label}
+                      onChange={(n) => n != null && tools.setValue(p.key, n)} />
+                  )}
+                </label>
+              );
+            })}
+            <div className="text-[11px] text-[#8A8984]">{tools.sources ? `พรีวิวจางบนผ้าใบ ${tools.shapesCount} ชิ้น จากเส้นขอบ ${tools.sources} ชิ้น` : "เลือกเส้นขอบชิ้นงาน (รูปทรง/เส้น) บนผ้าใบ"}</div>
+            <div className="flex gap-1">
+              <Act icon="check" label="ใช้" onClick={tools.applyFactory} />
+              <Act icon="x" label="ปิด" onClick={() => tools.setFactory(null)} />
+            </div>
+          </div>
+        ) : !tools.selImage && <p className="text-[#8A8984]">เลือกเส้นขอบชิ้นงาน แล้วเลือกเครื่องมือ · เลือกรูปบนผ้าใบ = แปลงรูปเป็นเส้นตรงนั้น · สีเส้นตามงานเครื่องตัด (ส่งออก DXF แยกเลเยอร์เอง)</p>}
       </div>
     ),
     character: !style ? null : (

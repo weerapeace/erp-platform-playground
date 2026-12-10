@@ -153,7 +153,7 @@ describe("vector editor registry", () => {
     expect(new Set(EDITOR_TOOLS.map((t) => t.id)).size).toBe(EDITOR_TOOLS.length);
   });
   it("เครื่องมือที่เปิดใช้ = ตัวที่ผ้าใบรู้จัก", () => {
-    expect(EDITOR_TOOLS.filter((t) => t.enabled && !t.href).map((t) => t.id).sort()).toEqual(["align", "anchor", "clone", "direct", "ellipse", "eyedropper", "group", "hand", "knife", "line", "measure", "pen", "rect", "rotate", "scale", "scissors", "select", "text", "zoom"]);
+    expect(EDITOR_TOOLS.filter((t) => t.enabled && !t.href).map((t) => t.id).sort()).toEqual(["align", "anchor", "clone", "direct", "ellipse", "eyedropper", "group", "hand", "knife", "line", "measure", "notch", "pen", "punch", "rect", "rotate", "scale", "scissors", "select", "stitch", "text", "zoom"]);
     // เครื่องมือแบบลิงก์ (เปิดหน้าอื่น ไม่ใช่เครื่องมือบนผ้าใบ)
     expect(EDITOR_TOOLS.filter((t) => t.enabled && t.href).map((t) => t.id)).toEqual(["trace"]);
   });
