@@ -8,8 +8,9 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { Icon } from "@/components/icon";
 import { GlyphTile } from "./part-style-glyph";
 import { LibraryPanel, useLibMode } from "./library-panel";
-import { itemDisplayName, type LibMode } from "@/lib/warehouse-library";
+import { itemDisplayName, shopPlanIdOf, type LibMode } from "@/lib/warehouse-library";
 import { tr } from "@/lib/lang";
+import { useT } from "@/components/i18n";
 import { SkuPicker } from "@/components/pickers";
 import { RackContents, type BinOps, type StockInfo } from "./rack-contents";
 import { SectionJumpNav, useSectionSpy, type JumpSection } from "@/components/section-jump-nav";
@@ -42,7 +43,7 @@ import {
   boxColor, boxSummary, boxSizeText, boxesOfStack, boxesInBin, searchBoxes, searchBinItems, stackHeight, BOX_CM, holderOf, holderIdOf, holderBinCode,
   type WhBox, type WhBoxLine, type WhBoxSize, type WhBinItem,
   type WhBuilding, type WhFloor, type WhFloorZone, type WhLayoutTree, type WhRack, type WhSite, type WhStockZone, type WhTrashItem, type WhZoneKind, type AlignMode,
-  type WhFloorPart, type WhPartKind, type WhRackTemplate, type WhFloorVersion, type WhFloorItem, type WhItemKind, type ItemOver,
+  type WhFloorPart, type WhPartKind, type WhRackTemplate, type WhFloorVersion, type WhFloorItem, type WhItemKind, type ItemOver, type GroupSpec,
   buildingStyle, cleanBuildingStyle, WALL_MATERIALS, ROOF_KINDS, FRAME_DEFAULT, DECOR_DEF,
   type WhBuildingStyle, type WhWallMaterial, type WhRoof, type WhDecor, type WhDecorKind,
 } from "@/lib/warehouse-layout";
@@ -52,11 +53,11 @@ export type Sel = { kind: "building" | "rack" | "zone" | "part" | "item" | "box"
 export type BoxPlace = { stack_id?: string | null; rack_id?: string | null; level?: number | null; bin?: number | null };
 
 /** ถือของติดเมาส์ไปวาง (เจ้าของเลือก 2026-12-03 แบบ The Sims) — กดในแผง = ถือ · คลิกพื้น = วาง */
-export type HoldSpec = { kind: "part"; key: WhPartKind; style?: string } | { kind: "item"; key: WhItemKind; /** ของร้าน/โมเดล: ขนาด/ref/สี จากคลัง */ over?: ItemOver; /** ชื่อที่โชว์ตอนถือ */ name?: string } | { kind: "rack" } | { kind: "tpl"; tpl: WhRackTemplate }
+export type HoldSpec = { kind: "part"; key: WhPartKind; style?: string } | { kind: "item"; key: WhItemKind; /** ของร้าน/โมเดล: ขนาด/ref/สี จากคลัง */ over?: ItemOver; /** ชื่อที่โชว์ตอนถือ */ name?: string } | { kind: "rack" } | { kind: "tpl"; tpl: WhRackTemplate } | { kind: "group"; /** แผนร้านทั้งชุด */ g: GroupSpec; id: string }
   | { kind: "box"; box: WhBox } | { kind: "stack"; stack: WhFloorItem }
   /** เอาชั้นวาง/ตู้จากที่พักกลับลงพื้น (แถบที่พัก · มือถือแตะพื้นวาง) */
   | { kind: "unpark"; id: string };
-export const holdKey = (h: HoldSpec) => (h.kind === "part" ? `part:${h.key}${h.style ? `:${h.style}` : ""}` : h.kind === "item" ? `item:${h.key}${h.over?.ref ? `:${h.over.ref}` : ""}` : h.kind === "tpl" ? `tpl:${h.tpl.id}` : h.kind === "box" ? `box:${h.box.id}` : h.kind === "stack" ? `stack:${h.stack.id}` : h.kind === "unpark" ? `unpark:${h.id}` : "rack");
+export const holdKey = (h: HoldSpec) => (h.kind === "group" ? h.id : h.kind === "part" ? `part:${h.key}${h.style ? `:${h.style}` : ""}` : h.kind === "item" ? `item:${h.key}${h.over?.ref ? `:${h.over.ref}` : ""}` : h.kind === "tpl" ? `tpl:${h.tpl.id}` : h.kind === "box" ? `box:${h.box.id}` : h.kind === "stack" ? `stack:${h.stack.id}` : h.kind === "unpark" ? `unpark:${h.id}` : "rack");
 /** ตำแหน่งที่จะวาง (เมตร · หมุนแล้ว) */
 export type PlaceSpot = { pos_x: number; pos_y: number; width: number; depth: number; rot?: number; elev?: number };
 
@@ -104,6 +105,11 @@ export type EditApi = {
   addItem: (kind: WhItemKind, at?: PlaceSpot, over?: ItemOver) => void;
   updateItem: (id: string, patch: Partial<WhFloorItem>, label?: string) => void;
   rotateItem: (id: string, n?: number) => void;
+  /** กลุ่มวัตถุ (id = ชิ้นใดก็ได้ในกลุ่ม) */
+  rotateGroup: (id: string) => void;
+  ungroup: (id: string) => void;
+  makeGroup: () => void;
+  renameGroup: (id: string, label: string) => void;
   duplicateItem: (id: string) => void;
   deleteItem: (id: string) => void;
   // ตัวกั้น
@@ -255,6 +261,28 @@ function NumField({ label, value, step = 1, precision, min, max, onCommit, unit 
     </label>
   );
 }
+/** แถบจัดการกลุ่ม (แผนร้านทั้งชุด / กลุ่มที่รวมเอง): ตั้งชื่อ · หมุนทั้งกลุ่ม · แยกกลุ่ม · เปิดผังต้นทางในแอปจัดร้าน */
+function GroupBar({ items, api }: { items: WhFloorItem[]; api: EditApi }) {
+  const t = useT();
+  const first = items[0], planId = shopPlanIdOf(first.grp_src);
+  return (
+    <div className="space-y-2">
+      <p className="text-xs text-slate-500">{t(`${items.length} ชิ้นในกลุ่ม — ลากชิ้นไหนก็ย้ายทั้งกลุ่ม · ลูกศรบนแป้นพิมพ์ขยับได้`, `${items.length} pieces — drag any piece to move the whole group · arrow keys nudge`)}</p>
+      <TextField label={t("ชื่อกลุ่ม", "Group name")} value={first.grp_label ?? ""} maxLength={60} onCommit={(v) => api.renameGroup(first.id, v)} />
+      <div className="grid grid-cols-2 gap-1.5">
+        <button type="button" className={`${btn} text-xs`} onClick={() => api.rotateGroup(first.id)}><Icon name="refresh" />{t("หมุนทั้งกลุ่ม 90°", "Rotate group 90°")}</button>
+        <button type="button" className={`${btn} text-xs`} onClick={() => api.ungroup(first.id)} title={t("แยกเป็นชิ้นเดี่ยว จัดทีละชิ้นได้ (Ctrl+Z รวมกลับ)", "Split into single pieces (Ctrl+Z to undo)")}><Icon name="layout-grid" />{t("แยกกลุ่ม", "Ungroup")}</button>
+      </div>
+      {planId && (
+        <a href={`/misc/shop-planner?plan=${planId}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-blue-700 hover:underline">
+          <Icon name="external-link" size={12} />{t("เปิดในแอปจัดร้าน ↗", "Open in Shop planner ↗")}
+        </a>
+      )}
+      {planId && <p className="text-[11px] text-slate-400">{t("แก้ผังในแอปจัดร้านแล้ว กลุ่มนี้ไม่เปลี่ยนตาม — ลบกลุ่มแล้ววางผังใหม่ได้", "Edits in Shop planner don't sync — delete and place the plan again")}</p>}
+    </div>
+  );
+}
+
 function TextField({ label, value, onCommit, maxLength = 80 }: { label: string; value: string; onCommit: (v: string) => void; maxLength?: number }) {
   const [txt, setTxt] = useState(value);
   useEffect(() => setTxt(value), [value]);
@@ -630,6 +658,9 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
     const warns = aisleWarnings(floorRacks, minAisle);
     const codeOf = (id: string) => floorRacks.find((r) => r.id === id)?.code ?? "?";
     const manyRacks = multi.filter((id) => floorRacks.some((r) => r.id === id));
+    const multiItems = (tree.items ?? []).filter((x) => x.floor_id === floor.id && !x.parked && multi.includes(x.id)), multiItemCount = multiItems.length;
+    const g0 = multiItems[0]?.grp;
+    const grpItems = g0 && multiItemCount === multi.length && multiItems.every((x) => x.grp === g0) && (tree.items ?? []).filter((x) => x.floor_id === floor.id && !x.parked && x.grp === g0).length === multiItemCount ? multiItems : null;
     return (
       <div className="space-y-3">
         {home && (
@@ -639,8 +670,8 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
         )}
         {multi.length > 1 && (
           <div className={card}>
-            {head(`เลือกไว้ ${multi.length} ชิ้น`)}
-            <p className="text-xs text-slate-500">ลากตัวใดตัวหนึ่งในภาพ = ย้ายทั้งกลุ่ม · ลูกศรบนแป้นพิมพ์ขยับได้</p>
+            {head(grpItems ? (grpItems[0].grp_label || tr("กลุ่ม", "Group")) : `เลือกไว้ ${multi.length} ชิ้น`)}
+            {grpItems ? <GroupBar items={grpItems} api={api} /> : <p className="text-xs text-slate-500">ลากตัวใดตัวหนึ่งในภาพ = ย้ายทั้งกลุ่ม · ลูกศรบนแป้นพิมพ์ขยับได้</p>}
             <div className="mt-2 text-xs font-medium text-slate-600">จัดแนว</div>
             <div className="mt-1 grid grid-cols-4 gap-1">
               {([["left", "ชิดซ้าย"], ["centerX", "กลาง ↔"], ["right", "ชิดขวา"], ["spreadX", "เว้นเท่า ↔"], ["back", "ชิดหลัง"], ["centerY", "กลาง ↕"], ["front", "ชิดหน้า"], ["spreadY", "เว้นเท่า ↕"]] as [AlignMode, string][]).map(([m, l]) => (
@@ -660,6 +691,11 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
                 <div className="mt-1 text-sm text-slate-500">สีชั้นวาง</div>
                 <Swatches value={undefined} onPick={(c) => api.updateMany({ color: c })} auto={{ label: "ตามโซน", color: NO_ZONE_TONE[1] }} />
               </>
+            )}
+            {!grpItems && multiItemCount > 1 && (
+              <button type="button" className={`${btn} mt-2 w-full`} onClick={api.makeGroup} title={tr("รวมวัตถุที่เลือกเป็นกลุ่ม — แตะชิ้นไหนก็เลือกทั้งกลุ่ม ลาก/หมุนไปด้วยกัน", "Group the selected objects — tap any to select all, move/rotate together")}>
+                <Icon name="layout-grid" />{tr(`รวมเป็นกลุ่ม (${multiItemCount} วัตถุ)`, `Group (${multiItemCount} objects)`)}
+              </button>
             )}
             <div className="mt-2 flex gap-2">
               <button type="button" className={`${btn} flex-1`} onClick={api.duplicate}><Icon name="copy" />ทำสำเนา</button>

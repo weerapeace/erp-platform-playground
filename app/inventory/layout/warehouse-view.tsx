@@ -29,7 +29,7 @@ import {
   nextBuildingCode, nextFloorName, nextRackCode, copyFloorLayout, ZONE_KIND_LABEL, SNAP_STEPS,
   structureBlockers, partFits, snapOpening, wallSegments, openingsOnWall, openingSeg, isOpening, openingLen, PART_DEFAULT, PART_KIND_LABEL,
   SYSTEM_RACK_TEMPLATES, templateFromRack, floorSnapshot, diffSnapshot,
-  ITEM_DEF, itemBlockers, itemFits, itemElevation, nextItemCode, type WhFloorItem, type WhItemKind, type ItemOver,
+  ITEM_DEF, itemBlockers, itemFits, itemElevation, nextItemCode, rotatePieces, groupBBox, type WhFloorItem, type WhItemKind, type ItemOver, type GroupSpec,
   snapWallItem, stairRailings, nogoHits, itemBaseSize, SYSTEM_BOX_SIZES, boxesOfStack, stackHeight, sameProduct, holderOf, holderIdOf, locatedQty, stockKey, type WhBox, type WhBoxSize, type WhBinItem, type WhFloorContentRow, type WhStockRow,
   type WhLayoutResponse, type WhLayoutTree, type WhBuilding, type WhFloor, type WhRack, type WhFloorZone, type WhSite, type WhTrashItem, type WhZoneKind, type AlignMode,
   type WhFloorPart, type WhPartKind, type WhRackTemplate, type WhFloorVersion,
@@ -560,17 +560,40 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   /** จุดล่าสุดที่เงาอยู่ (มือถือ: แตะพื้นย้ายเงา แล้วกด "วางตรงนี้") */
   const placeAtRef = useRef<{ x: number; y: number } | null>(null);
   const liveBox = (id: string) => (dataRef.current?.boxes ?? []).find((b) => b.id === id);
+  /** กลุ่มที่ถือ → วัตถุจริงบนพื้น (ตำแหน่งตามจุดวาง · หมุนตามที่ถือ) */
+  const groupItems = (g: GroupSpec, at: { pos_x: number; pos_y: number }, rot: number, grp: string): WhFloorItem[] => {
+    const r = rotatePieces(g.pieces, g.w, g.d, rot);
+    return r.pieces.map((p, i) => ({ ...p, id: grp === "new" ? `new-${i}` : newId(), floor_id: floor?.id ?? "", pos_x: Math.round((at.pos_x + p.pos_x) * 1000) / 1000, pos_y: Math.round((at.pos_y + p.pos_y) * 1000) / 1000,
+      grp: grp === "new" ? null : grp, grp_label: grp === "new" ? null : g.label, grp_src: grp === "new" ? null : g.src }));
+  };
+  const addGroup = (g: GroupSpec, at: PlaceSpot, rot: number) => {
+    if (!floor) return;
+    const grp = newId(), made = groupItems(g, at, rot, grp);
+    commit((t) => ({ ...t, items: [...t.items, ...made] }), [{ kind: "floor", id: floor.id }], `วาง${g.label} (${made.length} ชิ้น)`);
+    setSel(null); setMulti(made.map((x) => x.id));
+    toast.info(`วาง${g.label} แล้ว ${made.length} ชิ้น — ลาก/หมุนไปพร้อมกัน · กด "แยกกลุ่ม" ถ้าจะจัดทีละชิ้น`);
+  };
+  /** ชิ้นทั้งหมดในกลุ่มเดียวกับ id (โหมดจัดผัง) · ไม่ได้อยู่ในกลุ่ม = null */
+  const groupIds = (id: string): string[] | null => {
+    const it = floorItems.find((v) => v.id === id);
+    if (!editable || !it?.grp) return null;
+    const ids = floorItems.filter((v) => v.grp === it.grp).map((v) => v.id);
+    return ids.length > 1 ? ids : null;
+  };
+  /** ลาก id นี้ = ย้ายอะไรบ้าง: ที่เลือกไว้หลายชิ้น > ทั้งกลุ่ม > ตัวเดียว */
+  const dragIds = (id: string): string[] => (multi.length > 1 && multi.includes(id) ? multi : groupIds(id) ?? [id]);
   const heldBase = (h: HoldSpec) => {
     if (h.kind === "box") { const b = liveBox(h.box.id) ?? h.box; return { w: b.w_cm / 100, d: b.d_cm / 100, h: b.h_cm / 100 }; }
     if (h.kind === "stack") return { w: h.stack.width, d: h.stack.depth, h: Math.max(0.15, stackHeight(boxesOfStack(dataRef.current?.boxes ?? [], h.stack.id)) + 0.05) };
     if (h.kind === "part") { const d = PART_DEFAULT[h.key], sd = hasStyles(h.key) && h.style ? styleDef(h.key, h.style) : null; return { w: sd && h.key !== "wall" ? sd.w : d.w, d: d.d, h: h.key === "stairs" ? 1.6 : h.key === "window" ? (sd ? sd.sill + sd.h : 1.4) : h.key === "door" ? (sd?.h ?? 2.1) : 2.4 }; }
     if (h.kind === "item") { const d = ITEM_DEF[h.key], ov = h.over; return { w: Math.min(ov?.w ?? d.w, area.w), d: Math.min(ov?.d ?? d.d, area.d), h: ov?.h ?? d.h }; }
     if (h.kind === "tpl") return { w: Math.min(h.tpl.width, area.w), d: Math.min(h.tpl.depth, area.d), h: 2 };
+    if (h.kind === "group") return { w: h.g.w, d: h.g.d, h: h.g.h };
     if (h.kind === "unpark") { const p = parkedHere.find((x) => x.id === h.id); return p ? { w: p.width, d: p.depth, h: p._k === "item" ? p.height : 2 } : { w: 1, d: 1, h: 1 }; }
     return { w: Math.min(3, area.w), d: Math.min(1, area.d), h: 2 };
   };
   const pieceLabel = (p: { _k: "rack" | "item" } & (WhRack | WhFloorItem)) => ("code" in p ? `ชั้นวาง ${p.code}` : `${itemDisplayName(p, tr)}${p.label && p.kind !== "model" ? ` ${p.label}` : ""}`);
-  const heldLabel = (h: HoldSpec) => (h.kind === "box" ? `กล่อง ${h.box.code}` : h.kind === "stack" ? `ทั้งกอง ${h.stack.label || ""} (${boxesOfStack(dataRef.current?.boxes ?? [], h.stack.id).length} ใบ)` : h.kind === "part" ? (hasStyles(h.key) && h.style ? styleDef(h.key, h.style).label : PART_KIND_LABEL[h.key]) : h.kind === "item" ? (h.name || ITEM_DEF[h.key].label) : h.kind === "tpl" ? h.tpl.name : h.kind === "unpark" ? (() => { const p = parkedHere.find((x) => x.id === h.id); return p ? `${pieceLabel(p)} (จากที่พัก)` : "จากที่พัก"; })() : "ชั้นวาง");
+  const heldLabel = (h: HoldSpec) => (h.kind === "group" ? `${h.g.label} (${h.g.pieces.length} ชิ้น)` : h.kind === "box" ? `กล่อง ${h.box.code}` : h.kind === "stack" ? `ทั้งกอง ${h.stack.label || ""} (${boxesOfStack(dataRef.current?.boxes ?? [], h.stack.id).length} ใบ)` : h.kind === "part" ? (hasStyles(h.key) && h.style ? styleDef(h.key, h.style).label : PART_KIND_LABEL[h.key]) : h.kind === "item" ? (h.name || ITEM_DEF[h.key].label) : h.kind === "tpl" ? h.tpl.name : h.kind === "unpark" ? (() => { const p = parkedHere.find((x) => x.id === h.id); return p ? `${pieceLabel(p)} (จากที่พัก)` : "จากที่พัก"; })() : "ชั้นวาง");
   /** ของที่ถือ + จุดกลาง (cx, cy) → ที่จะวางจริง (ปัดตามระยะปัด · ประตู/ของติดผนังเกาะผนังใกล้สุด) + วางได้ไหม */
   const heldSpot = (h: HoldSpec & { rot: number }, cx: number, cy: number): { spot: PlaceSpot; ok: boolean; z: number; h: number; hint?: { text: string; ok: boolean } } | null => {
     if (!floor) return null;
@@ -633,6 +656,14 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       spot.elev = def.light ? def.light.elev : itemElevation(it, floorItems, floorZones);   // โคมไฟ = ติดเพดาน · ของร้าน/โมเดล = ความสูงตามคลัง
       return { spot, ok: itemFits({ ...it, elev: spot.elev }, floorItems, floorRacks, fitParts, area.w, area.d), z: spot.elev, h: hh };
     }
+    if (h.kind === "group") {
+      // ทั้งกลุ่ม (แผนร้านทั้งชุด): ทุกชิ้นต้องอยู่ในพื้นและไม่ชนของเดิม (ชิ้นในกลุ่มชนกันเองได้ เช่น ของบนโต๊ะ)
+      const spot = box();
+      if (w > area.w + 1e-6 || d > area.d + 1e-6) return { spot, ok: false, z: 0, h: b.h, hint: { text: `กลุ่มนี้ใหญ่กว่าพื้นชั้นนี้ (${w.toFixed(1)}×${d.toFixed(1)} ม.)`, ok: false } };
+      const pcs = groupItems(h.g, spot, h.rot, "new");
+      const ok = pcs.every((p) => itemFits(p, floorItems, floorRacks, fitParts, area.w, area.d));
+      return { spot, ok, z: 0, h: b.h, hint: { text: ok ? `วาง${h.g.label} · ${pcs.length} ชิ้น` : "บางชิ้นในกลุ่มชนของเดิม/ผนัง — ขยับไปที่โล่งกว่านี้", ok } };
+    }
     if (h.kind === "unpark") {
       // เอาจากที่พักกลับลงพื้น: ชั้นวาง = เช็กชนแบบชั้นวาง · ตู้/กอง = เช็กแบบวัตถุ (หมุนได้ด้วย R)
       const p = parkedHere.find((x) => x.id === h.id); if (!p) return null;
@@ -674,6 +705,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     if (h.kind === "unpark") { unparkAt(h.id, r.spot); setHeld(null); return; }
     if (h.kind === "part") api.addPart(h.key, r.spot, h.style);
     else if (h.kind === "item") api.addItem(h.key, r.spot, h.over);
+    else if (h.kind === "group") addGroup(h.g, r.spot, h.rot);
     else if (h.kind === "tpl") api.addFromTemplate(h.tpl, r.spot);
     else api.addRack(r.spot);
     if (!keep) setHeld(null);
@@ -808,6 +840,8 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
         setPicked(cur.includes(k.id) ? cur.filter((x) => x !== k.id) : [...cur, k.id]);
         return;
       }
+      const g = groupIds(k.id);
+      if (g) { setSel(null); setMulti(g); return; }   // แตะชิ้นในกลุ่ม = เลือกทั้งกลุ่ม
       setMulti([]); setSel({ kind: "item", id: k.id });
       return;
     }
@@ -938,13 +972,13 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       }
       if (id.startsWith("box:")) return x >= -0.5 && y >= -0.5 && x <= area.w && y <= area.d;
       const item = floorItems.find((v) => v.id === id);
-      if (item && !(multi.length > 1 && multi.includes(id))) {
+      if (item && dragIds(id).length === 1) {
         const spot = ITEM_DEF[item.kind].wall && itemSpot.current?.id === id ? itemSpot.current.rect : null;
         return itemFits({ ...item, ...(spot ?? { pos_x: x, pos_y: y }) }, floorItems, floorRacks, fitParts, area.w, area.d);
       }
-      const it = floorRacks.find((v) => v.id === id) ?? floorZones.find((v) => v.id === id) ?? floorParts.find((v) => v.id === id);
+      const it = floorRacks.find((v) => v.id === id) ?? floorZones.find((v) => v.id === id) ?? floorParts.find((v) => v.id === id) ?? item;
       if (!it) return false;
-      const ids = multi.length > 1 && multi.includes(id) ? multi : [id];
+      const ids = dragIds(id);
       return groupFits(ids, x - it.pos_x, y - it.pos_y);
     }
     return false;
@@ -1066,7 +1100,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       }
       if (id.startsWith("box:")) { void dropBox(id.slice(4), x, y); return; }
       const item = floorItems.find((v) => v.id === id);
-      if (item) {
+      if (item && dragIds(id).length === 1) {
         const spot = ITEM_DEF[item.kind].wall && itemSpot.current?.id === id ? itemSpot.current.rect : { pos_x: x, pos_y: y };
         itemSpot.current = null;
         api.updateItem(id, spot, `ย้าย${ITEM_DEF[item.kind].label}`);
@@ -1076,8 +1110,9 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       }
       const it = floorRacks.find((v) => v.id === id) ?? floorZones.find((v) => v.id === id) ?? floorItems.find((v) => v.id === id) ?? floorParts.find((v) => v.id === id);
       if (!it) return;
-      const ids = new Set(multi.length > 1 && multi.includes(id) ? multi : [id]);
+      const ids = new Set(dragIds(id));
       const dx = x - it.pos_x, dy = y - it.pos_y;
+      if (ids.size > 1 && !(multi.length > 1 && multi.includes(id))) { setSel(null); setMulti([...ids]); }   // ลากชิ้นในกลุ่ม = ย้ายทั้งกลุ่ม แล้วเลือกทั้งกลุ่มไว้
       const mv = <R extends { id: string; pos_x: number; pos_y: number }>(v: R): R => (ids.has(v.id) ? { ...v, pos_x: snapTo(v.pos_x + dx, 0.001), pos_y: snapTo(v.pos_y + dy, 0.001) } : v);
       commit((t) => ({ ...t, racks: t.racks.map(mv), zones: t.zones.map(mv), items: t.items.map(mv), parts: t.parts.map(mv) }), [{ kind: "floor", id: floor.id }], ids.size > 1 ? `ย้าย ${ids.size} ชิ้น` : floorRacks.some((r) => r.id === id) ? "ย้ายชั้นวาง" : "ย้ายโซนพื้น");
       for (const r of floorRacks) if (ids.has(r.id)) { warnNogo({ ...r, pos_x: r.pos_x + dx, pos_y: r.pos_y + dy }); break; }
@@ -1143,6 +1178,8 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   };
   const onRotate = (id: string) => {
     if (nav.level === "site") { if ((site?.decor ?? []).some((v) => v.id === id)) api.rotateDecor(id); return; }
+    const g = groupIds(id);
+    if (g && multi.length > 1 && g.every((x) => multi.includes(x))) { api.rotateGroup(id); return; }
     if (floorParts.some((v) => v.id === id)) api.rotatePart(id);
     else if (floorItems.some((v) => v.id === id)) api.rotateItem(id);
     else if (floorRacks.some((v) => v.id === id)) api.rotateRack(id); else api.rotateZone(id);
@@ -1697,6 +1734,40 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       ni.elev = itemElevation(ni, floorItems, floorZones);
       commit((t) => ({ ...t, items: t.items.map((v) => (v.id === id ? ni : v)) }), [{ kind: "floor", id: floor.id }], `หมุน${ITEM_DEF[it.kind].label}`);
     },
+    rotateGroup: (id) => {
+      // หมุนทั้งกลุ่ม 90° รอบกลางกลุ่ม (ทุกชิ้นต้องยังอยู่ในพื้นและไม่ชนของนอกกลุ่ม)
+      if (!floor) return;
+      const ids = new Set(groupIds(id) ?? []); if (ids.size < 2) return;
+      const mem = floorItems.filter((v) => ids.has(v.id)), bb = groupBBox(mem);
+      const r = rotatePieces(mem.map((v) => ({ ...v, pos_x: v.pos_x - bb.x, pos_y: v.pos_y - bb.y })), bb.w, bb.d, 1);
+      const ox = snapTo(bb.x + (bb.w - r.w) / 2, 0.05), oy = snapTo(bb.y + (bb.d - r.d) / 2, 0.05);
+      const moved = new Map(r.pieces.map((p) => [p.id, { ...p, pos_x: Math.round((ox + p.pos_x) * 1000) / 1000, pos_y: Math.round((oy + p.pos_y) * 1000) / 1000 }]));
+      const rest = floorItems.filter((v) => !ids.has(v.id)), all = [...rest, ...moved.values()];
+      if (![...moved.values()].every((v) => itemFits(v, all, floorRacks, fitParts, area.w, area.d))) { warn("หมุนแล้วบางชิ้นชนของอื่นหรือเกินพื้น — ย้ายกลุ่มไปที่โล่งก่อน"); return; }
+      commit((t) => ({ ...t, items: t.items.map((v) => moved.get(v.id) ?? v) }), [{ kind: "floor", id: floor.id }], `หมุน${mem[0].grp_label || "กลุ่ม"}`);
+    },
+    ungroup: (id) => {
+      if (!floor) return;
+      const ids = new Set(groupIds(id) ?? []); if (!ids.size) return;
+      const label = floorItems.find((v) => v.id === id)?.grp_label || "กลุ่ม";
+      commit((t) => ({ ...t, items: t.items.map((v) => (ids.has(v.id) ? { ...v, grp: null, grp_label: null, grp_src: null } : v)) }), [{ kind: "floor", id: floor.id }], `แยก${label}`);
+      toast.info(`แยก${label} แล้ว — แต่ละชิ้นจัดเองได้ · Ctrl+Z รวมกลับ`);
+    },
+    makeGroup: () => {
+      // รวมวัตถุที่เลือกไว้เป็นกลุ่มเดียว (ชั้นวาง/โซน/ผนัง ไม่รวม)
+      if (!floor) return;
+      const ids = new Set(multi.filter((id) => floorItems.some((v) => v.id === id)));
+      if (ids.size < 2) { warn("เลือกวัตถุอย่างน้อย 2 ชิ้นก่อน (ชั้นวาง/ผนังรวมกลุ่มไม่ได้)"); return; }
+      const grp = newId(), label = `กลุ่ม ${ids.size} ชิ้น`;
+      commit((t) => ({ ...t, items: t.items.map((v) => (ids.has(v.id) ? { ...v, grp, grp_label: label, grp_src: null } : v)) }), [{ kind: "floor", id: floor.id }], `รวมเป็น${label}`);
+      setSel(null); setMulti([...ids]);
+    },
+    renameGroup: (id, label) => {
+      if (!floor) return;
+      const ids = new Set(groupIds(id) ?? []); const v = label.trim().slice(0, 60);
+      if (!ids.size || !v) return;
+      commit((t) => ({ ...t, items: t.items.map((x) => (ids.has(x.id) ? { ...x, grp_label: v } : x)) }), [{ kind: "floor", id: floor.id }], `ตั้งชื่อกลุ่ม ${v}`);
+    },
     duplicateItem: (id) => {
       if (!floor) return;
       const it = floorItems.find((v) => v.id === id); if (!it) return;
@@ -2227,7 +2298,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   useEffect(() => { if ((!editable || nav.level !== "floor") && (tool === "wall" || tool === "rail" || tool === "erase" || tool === "paint")) setTool("select"); else if (!editable && tool === "resize") setTool("select"); }, [editable, tool, nav.level]);
   const selPart = sel?.kind === "part" ? floorParts.find((x) => x.id === sel.id) : undefined;
   // หมุนได้: ชั้นวาง · โซนพื้น · ผนังภายใน · บันได (ประตู/หน้าต่างหมุนตามผนัง · เสาไม่ต้องหมุน)
-  const rotTarget = selPart ? (selPart.kind === "wall" || selPart.kind === "stairs" ? selPart.id : null) : sel?.kind === "item" ? sel.id : selectedIds.length === 1 ? selectedIds[0] : null;
+  const rotTarget = selPart ? (selPart.kind === "wall" || selPart.kind === "stairs" ? selPart.id : null) : sel?.kind === "item" ? sel.id : selectedIds.length === 1 ? selectedIds[0] : multi.length > 1 && groupIds(multi[0])?.length === multi.length ? multi[0] : null;
   const dupOk = !!selPart || sel?.kind === "item" || selectedIds.length > 0;
   const toolGroups: BoardToolGroup[] = [
     { key: "tool", label: "เครื่องมือ", tools: [

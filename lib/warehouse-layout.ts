@@ -810,6 +810,29 @@ export const ITEM_DEF: Record<WhItemKind, ItemDef> = {
 };
 /** ของที่ความสูงจากพื้นมาจากคลัง (ป้าย/ราวติดผนัง/ของบนเคาน์เตอร์) — คิดใหม่ตอนย้าย/หมุน = คงเดิม */
 export const keepsElev = (k: WhItemKind) => !!ITEM_DEF[k]?.catalog;
+
+// ─── กลุ่มวัตถุ (แผนร้านทั้งชุด / ชุดที่จับกลุ่มเอง) ─────────────────────────────
+/** ชิ้นในกลุ่ม — ตำแหน่งนับจากมุมซ้ายบนของกรอบกลุ่ม (เมตร · กรอบ = ขนาดที่กินพื้นจริง) */
+export type GroupPiece = Pick<WhFloorItem, "kind" | "label" | "pos_x" | "pos_y" | "width" | "depth" | "height" | "elev" | "rot" | "color" | "levels" | "bins"> & { ref: string | null };
+export type GroupSpec = { label: string; src: string | null; pieces: GroupPiece[]; w: number; d: number; h: number };
+const r3g = (v: number) => Math.round(v * 1000) / 1000;
+/** กรอบรวมของชิ้น (เมตร) */
+export function groupBBox(list: { pos_x: number; pos_y: number; width: number; depth: number }[]) {
+  if (!list.length) return { x: 0, y: 0, w: 0, d: 0 };
+  const x = Math.min(...list.map((p) => p.pos_x)), y = Math.min(...list.map((p) => p.pos_y));
+  return { x, y, w: Math.max(...list.map((p) => p.pos_x + p.width)) - x, d: Math.max(...list.map((p) => p.pos_y + p.depth)) - y };
+}
+/** หมุนทั้งกลุ่มตามเข็ม turns × 90° รอบกลางกรอบ — ตำแหน่งในผลลัพธ์ยังนับจากมุมกรอบใหม่ (กว้าง/ลึกสลับเมื่อหมุนคี่) */
+export function rotatePieces<P extends { pos_x: number; pos_y: number; width: number; depth: number; rot: number }>(pieces: P[], w: number, d: number, turns: number): { pieces: P[]; w: number; d: number } {
+  let list = pieces, W = w, D = d;
+  for (let i = 0; i < ((turns % 4) + 4) % 4; i++) {
+    // จุดกลางชิ้น (cx, cy) → (D − cy, cx) · ชิ้นเองหมุน +1 (กรอบสลับ) — ทิศเดียวกับหมุนชิ้นเดี่ยว
+    list = list.map((p) => { const cx = p.pos_x + p.width / 2, cy = p.pos_y + p.depth / 2, nx = D - cy, ny = cx;
+      return { ...p, width: p.depth, depth: p.width, pos_x: r3g(nx - p.depth / 2), pos_y: r3g(ny - p.width / 2), rot: (p.rot + 1) % 4 }; });
+    [W, D] = [D, W];
+  }
+  return { pieces: list, w: W, d: D };
+}
 export const ITEM_KINDS = Object.keys(ITEM_DEF) as WhItemKind[];
 export const isStorageItem = (x: Pick<WhFloorItem, "kind">) => !!ITEM_DEF[x.kind]?.storage;
 /** สีของวัตถุ: สีที่ตั้ง → สีเริ่มของชนิด */

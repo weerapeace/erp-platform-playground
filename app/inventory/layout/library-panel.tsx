@@ -15,9 +15,10 @@ import { useT } from "@/components/i18n";
 import { useUserPref } from "@/lib/use-user-pref";
 import { PartGlyph } from "./part-style-glyph";
 import type { EditApi, HoldSpec } from "./panels";
-import type { LibModel } from "@/lib/shop-planner";
+import type { LibModel, PlanData } from "@/lib/shop-planner";
+import { useToast } from "@/components/toast";
 import {
-  libraryEntries, libraryCats, searchLibrary, pushLibRecent, toggleLibFav, parseIdList, isLibMode, LIB_CATS, modelEntry,
+  libraryEntries, libraryCats, searchLibrary, pushLibRecent, toggleLibFav, parseIdList, isLibMode, LIB_CATS, modelEntry, planEntry, planToGroup,
   type LibEntry, type LibMode,
 } from "@/lib/warehouse-library";
 
@@ -34,6 +35,20 @@ export function useLibMode(): [LibMode, (m: LibMode) => void] {
 
 const toHold = (e: LibEntry, name?: string): HoldSpec | null =>
   e.act.t === "item" ? { kind: "item", key: e.act.kind, over: e.act.over, name } : e.act.t === "part" ? { kind: "part", key: e.act.kind, style: e.act.style } : null;
+
+/** ผังร้านที่บันทึกไว้ในแอปจัดร้าน (หมวด "แผนร้านทั้งชุด") — รายการเบา ๆ ไม่มีผังเต็ม · ผังเต็มโหลดตอนกด */
+function useShopPlans(on: boolean): LibEntry[] {
+  const [list, setList] = useState<LibEntry[]>([]);
+  useEffect(() => {
+    if (!on) return;
+    let alive = true;
+    apiFetch("/api/shop-planner").then((r) => (r.ok ? r.json() : null)).then((j: { data?: { id: string; name: string; item_count?: number; total_price?: number }[] } | null) => {
+      if (alive && Array.isArray(j?.data)) setList(j!.data.filter((p) => p.id && p.name && (p.item_count ?? 1) > 0).map(planEntry));
+    }).catch(() => { /* ไม่มีสิทธิ์/เน็ตหลุด = ไม่มีหมวดนี้ */ });
+    return () => { alive = false; };
+  }, [on]);
+  return list;
+}
 
 /** คลังโมเดลของแอปจัดร้าน (หมวด "โมเดลของฉัน") — โหลดเฉพาะคนที่มีสิทธิ์แอปจัดร้าน และเปิดโหมดคลังวัตถุ */
 function useShopModels(on: boolean): LibEntry[] {
@@ -54,7 +69,23 @@ export function LibraryPanel({ api, mode, onMode, counts }: { api: EditApi; mode
   const { can, permsReady } = useAuth();
   const shopOk = permsReady && can("shop_planner.view");
   const models = useShopModels(shopOk && mode === "obj");
-  const all = useMemo(() => libraryEntries(models), [models]);
+  const plans = useShopPlans(shopOk && mode === "obj");
+  const all = useMemo(() => libraryEntries([...models, ...plans]), [models, plans]);
+  const toast = useToast();
+  const [loadingPlan, setLoadingPlan] = useState<string | null>(null);
+  const holdPlan = async (e: LibEntry, id: string) => {
+    // ผังเต็มโหลดตอนกด → แปลงเป็นกลุ่ม → ถือไปวาง
+    setLoadingPlan(e.id);
+    try {
+      const r = await apiFetch(`/api/shop-planner/${id}`);
+      const j = (await r.json().catch(() => null)) as { data?: { id: string; name: string; data: PlanData | null }; error?: string } | null;
+      if (!r.ok || !j?.data) { toast.error(j?.error || t("เปิดผังร้านไม่สำเร็จ ลองใหม่อีกครั้ง", "Couldn't open the shop plan — try again")); return; }
+      const g = planToGroup(j.data);
+      if (!g) { toast.warning(t("ผังนี้ยังไม่มีของ — ไปวางของในแอปจัดร้านก่อน", "This plan has no items yet")); return; }
+      api.hold({ kind: "group", g, id: e.id });
+    } catch { toast.error(t("เน็ตหลุด — เปิดผังร้านไม่สำเร็จ", "Network error — couldn't open the plan")); }
+    finally { setLoadingPlan(null); }
+  };
   const [q, setQ] = useState("");
   const [cat, setCat] = useState<string>("all");
   const [recent, setRecent] = useUserPref<string[]>("warehouse3d_lib_recent", [], parseIdList);
@@ -73,6 +104,7 @@ export function LibraryPanel({ api, mode, onMode, counts }: { api: EditApi; mode
   const pick = (e: LibEntry) => {
     setRecent(pushLibRecent(recent, e.id));
     if (e.act.t === "wallStyle") { api.setWallStyle(e.act.style); return; }
+    if (e.act.t === "plan") { if (api.held === e.id) api.hold(null); else if (!loadingPlan) void holdPlan(e, e.act.id); return; }
     const h = toHold(e, t(e.th, e.en));
     if (h) api.hold(h);
   };
@@ -118,9 +150,9 @@ export function LibraryPanel({ api, mode, onMode, counts }: { api: EditApi; mode
           "Lamps mount on the ceiling and don't block the floor · set watts / colour / switch after placing · open the Light panel to preview")}
       </p>
 
-      {!searching && shopOk && (curCat === "shop" || curCat === "mymodel") && (
+      {!searching && shopOk && (curCat === "shop" || curCat === "mymodel" || curCat === "shopplan") && (
         <a href="/misc/shop-planner" target="_blank" rel="noreferrer" className="mb-1.5 inline-flex items-center gap-1 text-[11px] text-blue-700 hover:underline">
-          <Icon name="external-link" size={12} />{curCat === "mymodel" ? t("อัปโหลด/แก้โมเดลในแอปจัดร้าน", "Upload / edit models in Shop planner") : t("ของชุดเดียวกับแอปจัดร้าน — เปิดแอป", "Same catalogue as Shop planner — open app")}
+          <Icon name="external-link" size={12} />{curCat === "mymodel" ? t("อัปโหลด/แก้โมเดลในแอปจัดร้าน", "Upload / edit models in Shop planner") : curCat === "shopplan" ? t("วางทั้งผังเป็นกลุ่มเดียว — จัด/แก้ผังในแอปจัดร้าน", "Place a whole plan as one group — edit plans in Shop planner") : t("ของชุดเดียวกับแอปจัดร้าน — เปิดแอป", "Same catalogue as Shop planner — open app")}
         </a>
       )}
       {searching && <div className="mb-1 text-[11px] text-slate-500">{t(`พบ ${shown.length} ชิ้น`, `${shown.length} found`)}</div>}
