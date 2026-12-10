@@ -15,16 +15,18 @@ import {
 import { cellRect, cutCell, detectGrid, type Grid } from "@/lib/font-creator/slice";
 import { autoPlace, sheetScale } from "@/lib/font-creator/place";
 import { traceImage, type RawImage } from "@/lib/vector-editor/trace";
-import { loadRawImage, rawToDataUrl, undoGlyphs, writeGlyphs } from "@/lib/font-creator/client";
+import { loadRawImage, rawToDataUrl, readPromptMemo, undoGlyphs, writeGlyphs, writePromptMemo } from "@/lib/font-creator/client";
 import type { FontGlyph, FontProject, GlyphWrite } from "@/lib/font-creator/types";
 
 type Cut = { i: number; ch: string; url: string | null; image: RawImage | null; inkH: number; on: boolean };
 
 const pill = (on: boolean) => `h-[30px] rounded-full px-3 text-[13px] ${on ? "bg-[#1C1C1B] text-white" : "bg-[#F0EFEB] text-[#3E3E3A]"}`;
 
-export function PromptModal({ open, onClose, project, glyphs, onSaved, canEdit }: {
+export function PromptModal({ open, onClose, project, glyphs, onSaved, canEdit, initialFile, onInitialUsed }: {
   open: boolean; onClose: () => void; project: FontProject; glyphs: Map<string, FontGlyph>;
   onSaved: (rows: FontGlyph[]) => void; canEdit: boolean;
+  /** รูปแผ่นที่วาง/ลากมาบนหน้าหลัก → เปิดขั้นตรวจการตัดทันที */
+  initialFile?: File | null; onInitialUsed?: () => void;
 }) {
   const toast = useToast();
   const phone = useMediaQuery("(max-width: 767px)");
@@ -49,11 +51,38 @@ export function PromptModal({ open, onClose, project, glyphs, onSaved, canEdit }
   const cols = gridCols(chars.length), rows = gridRows(chars.length);
   const promptText = chars.length ? sheetPrompt(chars, styleSentence(project)) : "ไม่มีตัวที่ต้องสร้างในชุดที่เลือก";
 
-  useEffect(() => { if (!open) { setSheet(null); setSheetUrl(null); setCuts([]); setCopied(null); } }, [open]);
-  useEffect(() => { setBatch(0); }, [per, only]);
+  // เปิดป๊อป = กลับไปที่ prompt รูปล่าสุดที่คัดลอก (จำในเครื่อง) · รูปที่วางมาจากหน้าหลัก → รอให้ตารางรูปนั้นพร้อมแล้วค่อยตัด
+  const [pendingFile, setPendingFile] = useState<File | null>(null);
+  useEffect(() => {
+    if (!open) { setSheet(null); setSheetUrl(null); setCuts([]); setCopied(null); return; }
+    const m = readPromptMemo(project.id);
+    if (m.per && PER_IMAGE_CHOICES.includes(m.per as never)) setPer(m.per);
+    if (m.only) setOnly(m.only);
+    setBatch(m.batch ?? 0);
+    if (initialFile) { setPendingFile(initialFile); onInitialUsed?.(); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+  useEffect(() => {
+    if (!pendingFile || !open) return;
+    const f = pendingFile;
+    setPendingFile(null);
+    void takeFile(f);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingFile, open]);
+  // ตรวจรูปอยู่แล้วเปลี่ยน "รูปที่" = ตัดรูปเดิมใหม่ตามตารางของรูปนั้น (ไม่ต้องวางรูปซ้ำ)
+  useEffect(() => {
+    if (sheet && chars.length) recut(sheet, threshold, inset);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bi, per, only]);
+  const pickPer = (n: number) => { setPer(n); setBatch(0); };
+  const pickOnly = (v: "empty" | "all") => { setOnly(v); setBatch(0); };
 
   const copy = async () => {
-    try { await navigator.clipboard.writeText(promptText); setCopied(`b${bi}`); toast.success(`คัดลอก prompt รูปที่ ${bi + 1} แล้ว — ไปวางใน ChatGPT`); }
+    try {
+      await navigator.clipboard.writeText(promptText); setCopied(`b${bi}`);
+      writePromptMemo(project.id, { per, only, batch: bi, copiedAt: Date.now() });
+      toast.success(`คัดลอก prompt รูปที่ ${bi + 1} แล้ว — ไปวางใน ChatGPT · ได้รูปแล้ววาง (Ctrl+V) บนหน้าหลักได้เลย`);
+    }
     catch { toast.error("คัดลอกไม่ได้ — เลือกข้อความในกล่องแล้วกด Ctrl+C เอง"); }
   };
 
@@ -102,6 +131,7 @@ export function PromptModal({ open, onClose, project, glyphs, onSaved, canEdit }
       setBusy("กำลังบันทึก…");
       const rowsSaved = await writeGlyphs(project.id, out, "sheet");
       onSaved(rowsSaved);
+      writePromptMemo(project.id, { appliedAt: Date.now() });
       const chs = out.map((o) => o.ch);
       toast.undo(`ลงกล่องแล้ว ${out.length} ตัว (สถานะ ร่าง AI) — ตรวจทีละตัวแล้วกดอนุมัติ`, async () => {
         try { onSaved(await undoGlyphs(project.id, chs)); toast.info("ย้อนกลับแล้ว"); } catch (e) { toast.error((e as Error).message); }
@@ -132,11 +162,11 @@ export function PromptModal({ open, onClose, project, glyphs, onSaved, canEdit }
           <div className="flex min-w-0 flex-1 flex-col gap-2.5">
             <div className="flex flex-wrap items-center gap-2 text-[13px]">
               <span className="text-[#6B6B66]">ตัวต่อรูป</span>
-              {PER_IMAGE_CHOICES.map((n) => <button key={n} type="button" onClick={() => setPer(n)} className={pill(per === n)}>{n} ตัว</button>)}
+              {PER_IMAGE_CHOICES.map((n) => <button key={n} type="button" onClick={() => pickPer(n)} className={pill(per === n)}>{n} ตัว</button>)}
               <span className="mx-1 h-5 w-px bg-[#E6E5E1]" />
               <span className="text-[#6B6B66]">เอาเฉพาะ</span>
-              <button type="button" onClick={() => setOnly("empty")} className={pill(only === "empty")}>ตัวที่ยังว่าง</button>
-              <button type="button" onClick={() => setOnly("all")} className={pill(only === "all")}>ทุกตัวในชุด</button>
+              <button type="button" onClick={() => pickOnly("empty")} className={pill(only === "empty")}>ตัวที่ยังว่าง</button>
+              <button type="button" onClick={() => pickOnly("all")} className={pill(only === "all")}>ทุกตัวในชุด</button>
             </div>
             <div role="tablist" className="flex gap-1.5 overflow-x-auto pb-0.5 md:flex-wrap">
               {chunks.map((c, i) => (
@@ -193,6 +223,13 @@ export function PromptModal({ open, onClose, project, glyphs, onSaved, canEdit }
               <label className="block">เว้นขอบช่อง ({inset}%) — ติดเส้นตารางให้เพิ่ม · ตัวโดนตัดให้ลด
                 <input type="range" min={0} max={15} value={inset} onChange={(e) => setInset(Number(e.target.value))} onMouseUp={() => sheet && recut(sheet, threshold, inset)} onTouchEnd={() => sheet && recut(sheet, threshold, inset)} className="w-full" />
               </label>
+              {chunks.length > 1 && (
+                <label className="flex items-center gap-2">รูปนี้คือ
+                  <select value={bi} onChange={(e) => setBatch(Number(e.target.value))} disabled={!!busy} className="min-w-0 flex-1 rounded border border-[#DCDBD6] bg-white px-1.5 py-1 text-[13px] text-[#1C1C1B]">
+                    {chunks.map((c, i) => <option key={i} value={i}>รูปที่ {i + 1} · {c[0].ch}–{c[c.length - 1].ch} ({c.length} ตัว)</option>)}
+                  </select>
+                </label>
+              )}
               <p>เส้นสีน้ำเงิน = ตารางที่ระบบหาเจอ · ถ้าจำนวนช่องในรูปไม่ตรง ให้กลับไปเลือกรูปที่ (แท็บ) ให้ตรงก่อน</p>
             </div>
           </div>

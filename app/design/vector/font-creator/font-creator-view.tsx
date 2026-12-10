@@ -13,6 +13,7 @@ import { Icon } from "@/components/icon";
 import { BottomSheet } from "@/components/modal";
 import { ErrorState, LoadingState } from "@/components/state-views";
 import { useMediaQuery } from "@/lib/use-media-query";
+import { useFileDrop, FileDropHint } from "@/components/file-drop";
 import { VectorPageLayout } from "@/components/vector-editor/vector-nav";
 import { GLYPH_SETS, STATUS_DOT, STATUS_LABEL, STYLE_TAGS, glyphsOfSets, setOf, uniCode, weightLabel, weightName, type SetKey } from "@/lib/font-creator/glyphs";
 import {
@@ -134,6 +135,12 @@ function FontEditor({ id, canEdit }: { id: string; canEdit: boolean }) {
   const [modal, setModal] = useState<null | "prompt" | "settings" | "export">(null);
   const [testText, setTestText] = useState("");
   const [adding, setAdding] = useState(false);
+  // วาง/ลากรูปแผ่นจาก ChatGPT บนตารางหน้าหลัก → เปิดป๊อปที่ขั้นตรวจการตัดเลย (ไม่ต้องเปิดป๊อป prompt ซ้ำ)
+  const [sheetFile, setSheetFile] = useState<File | null>(null);
+  const sheetDrop = useFileDrop((files) => { setSheetFile(files[0]); setModal("prompt"); }, {
+    accept: "image/", disabled: !canEdit || modal !== null, folders: false,
+    onReject: () => toast.error("วางได้เฉพาะรูปแผ่นตัวอักษรจาก ChatGPT"),
+  });
 
   const load = useCallback(async () => {
     setErr(null);
@@ -263,7 +270,8 @@ function FontEditor({ id, canEdit }: { id: string; canEdit: boolean }) {
   );
   const modals = (
     <>
-      <PromptModal open={modal === "prompt"} onClose={() => setModal(null)} project={project} glyphs={glyphs} onSaved={onSaved} canEdit={canEdit} />
+      <PromptModal open={modal === "prompt"} onClose={() => setModal(null)} project={project} glyphs={glyphs} onSaved={onSaved} canEdit={canEdit}
+        initialFile={sheetFile} onInitialUsed={() => setSheetFile(null)} />
       <SettingsModal open={modal === "settings"} onClose={() => setModal(null)} project={project} onSave={saveSettings} onDelete={() => { setModal(null); void trashProject(); }} canEdit={canEdit} />
       <ExportModal open={modal === "export"} onClose={() => setModal(null)} project={project} glyphs={glyphList} />
     </>
@@ -273,6 +281,14 @@ function FontEditor({ id, canEdit }: { id: string; canEdit: boolean }) {
       <Icon value="i:sparkles" size={15} />{phone ? "prompt ChatGPT" : "สร้าง prompt สำหรับ ChatGPT"}
     </button>
   );
+
+  const sheetBtn = canEdit && (
+    <label className={`${btnLine} flex cursor-pointer items-center gap-1.5`} title="เลือกรูปแผ่นที่ได้จาก ChatGPT — ระบบตัดตามตาราง prompt รูปล่าสุดที่คัดลอก แล้วให้ตรวจก่อนลงกล่อง">
+      <Icon value="i:upload" size={15} />{phone ? "อัปรูปแผ่น" : "วางรูปแผ่น"}
+      <input type="file" accept="image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) { setSheetFile(f); setModal("prompt"); } }} />
+    </label>
+  );
+  const dropHint = <FileDropHint show={sheetDrop.over === "grid"} label="วางรูปแผ่นจาก ChatGPT — ระบบจะตัดให้ตรวจก่อนลงกล่อง" />;
 
   /* ── มือถือ ── */
   if (phone) {
@@ -294,9 +310,9 @@ function FontEditor({ id, canEdit }: { id: string; canEdit: boolean }) {
               className={`h-8 shrink-0 rounded-full px-3 text-xs ${on ? "bg-[#2B55C8] text-white" : "border border-[#DCDBD6] bg-white text-[#3E3E3A]"}`}>{s.th}</button>
           ); })}
         </div>
-        <div className="flex items-center gap-2 px-3 pt-3">{promptBtn}<div className="flex-1" />{addToLibrary}</div>
+        <div className="flex flex-wrap items-center gap-2 px-3 pt-3">{promptBtn}{sheetBtn}<div className="flex-1" />{addToLibrary}</div>
         <div className="px-3 pt-2">{legend}</div>
-        <div className="flex-1 p-3">{grid}</div>
+        <div {...sheetDrop.zone("grid")} className="relative flex-1 p-3">{dropHint}{grid}</div>
         <div className="sticky bottom-0">{testStrip}</div>
         <BottomSheet open={sheet && !!cur} onClose={() => setSheet(false)} title={cur ? `ตัว ${cur}` : ""} subtitle={cur ? `${uniCode(cur)} · ${STATUS_LABEL[glyphs.get(cur)?.status ?? 0]}` : undefined} backKey="font-glyph">
           {panel}
@@ -368,9 +384,11 @@ function FontEditor({ id, canEdit }: { id: string; canEdit: boolean }) {
             <h1 className="text-base font-semibold text-[#1C1C1B]">{project.sets.length === 1 ? setOf(project.sets[0])?.th : `${project.sets.length} ชุดที่เลือก`}</h1>
             {legend}
             <div className="flex-1" />
+            {canEdit && <span className="text-[11px] text-[#A8A7A1]">ได้รูปแล้ว กด Ctrl+V หรือลากมาวางบนตารางได้เลย</span>}
+            {sheetBtn}
             {promptBtn}
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-5">{grid}</div>
+          <div {...sheetDrop.zone("grid")} className="relative flex min-h-0 flex-1 flex-col">{dropHint}<div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-5">{grid}</div></div>
           {testStrip}
         </main>
         <aside className="w-[360px] shrink-0 overflow-y-auto overscroll-contain border-l bg-white" style={{ borderColor: BORDER }}>

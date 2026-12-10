@@ -100,3 +100,14 @@ export async function buildFontFile(project: FontProject, glyphs: FontGlyph[], f
   const bytes = fmt === "ttf" ? buildTtf(meta, list) : await (await import("@/lib/font-creator/otf")).buildOtf(meta, list);
   return { count: list.length, bytes, fileName: fontFileName(project.name, meta.style, fmt) };
 }
+
+/** จำในเครื่อง: prompt รูปไหนที่คัดลอกล่าสุด (ไว้วางรูปบนหน้าหลักแล้วตัดตามตารางรูปนั้น) + เวลาคัดลอก/ลงกล่อง (ไว้บอกขั้นตอน) */
+export type PromptMemo = { per?: number; only?: "empty" | "all"; batch?: number; copiedAt?: number; appliedAt?: number };
+const memoKey = (id: string) => `font-creator:prompt:${id}`;
+export function readPromptMemo(id: string): PromptMemo {
+  try { return JSON.parse(localStorage.getItem(memoKey(id)) ?? "{}") as PromptMemo; } catch { return {}; }
+}
+export function writePromptMemo(id: string, patch: PromptMemo) {
+  try { localStorage.setItem(memoKey(id), JSON.stringify({ ...readPromptMemo(id), ...patch })); } catch { /* โหมดส่วนตัว — ไม่จำก็ได้ */ }
+}
+export const promptPending = (m: PromptMemo) => !!m.copiedAt && (m.appliedAt ?? 0) < m.copiedAt;
