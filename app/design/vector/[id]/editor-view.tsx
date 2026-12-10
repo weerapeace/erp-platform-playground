@@ -52,7 +52,7 @@ import type { VTreeNode } from "@/lib/vector-editor/import-svg";
 import { VectorScene, type SceneNode } from "@/lib/vector-editor/scene";
 import { CommandHistory } from "@/lib/vector-editor/command-history";
 import { EDITOR_SHORTCUTS, matchShortcut, shortcutLabel } from "@/lib/vector-editor/shortcuts";
-import { boxEmpty } from "@/lib/vector-editor/geometry";
+import { boxEmpty, matScale } from "@/lib/vector-editor/geometry";
 import { VectorUploadBox } from "@/components/vector-editor/upload-box";
 import { VectorEditModal } from "@/components/vector-editor/edit-modal";
 import { VectorImage } from "@/components/vector-editor/vector-image";
@@ -768,7 +768,7 @@ export function VectorEditorView({ id }: { id: string }) {
           onText={(text) => setTextEdit((t) => (t ? { ...t, spec: { ...t.spec, text } } : t))} onDone={() => { finishText(); afterDraw(); }} />
       )}
       {scene ? (
-        <VectorCanvas ref={canvasApi} scene={scene} rev={rev} selection={selection} hover={hover} tool={tool} isolate={isolate} wheelMode={wheelMode} snap={snapOn} rulers={rulersOn} guides={guides} onGuides={setGuides}
+        <VectorCanvas ref={canvasApi} scene={scene} rev={rev} selection={selection} hover={hover} tool={tool} isolate={isolate} wheelMode={wheelMode} snap={snapOn} rulers={rulersOn} onCorner={canEdit && !file?.deleted_at ? (vid, r, key) => { const el = scene?.node(vid)?.el; if (!scene || !el) return; edit.setCornerMm([vid], Math.round(r * scene.mmPerUnit * matScale(scene.ctm(el)) * 100) / 100, key); } : undefined} guides={guides} onGuides={setGuides}
           darkBg={bg === "dark" || bg === "mid"} phone={phone} pageLabel={page?.name || `อาร์ตบอร์ด ${pageIdx + 1}`} markers={markers}
           onSelect={(vids, mode) => setSelection((s) => mode === "set" ? vids : mode === "add" ? [...new Set([...s, ...vids])] : vids.reduce((acc, v) => (acc.includes(v) ? acc.filter((x) => x !== v) : [...acc, v]), s))}
           onHover={setHover}
