@@ -63,6 +63,17 @@ export function policyAllows(policy: AiConnectClientPolicy, access: ToolAccess):
   return policy === "draft" && access === "draft";
 }
 
+/** แอดมินปิดเครื่องมือนี้รายตัวไหม (settings.disabledTools · ห้ามปิด whoami — normalizeDisabledTools ตัดทิ้งให้แล้ว แต่กันซ้ำที่นี่ด้วย) */
+export function isToolDisabled(name: string, disabled: readonly string[] | null | undefined): boolean {
+  return !!disabled?.length && name !== "whoami" && disabled.includes(name);
+}
+
+/** รายการเครื่องมือที่ประกาศใน tools/list — ตัดตัวที่แอดมินปิดออก (ปิดไว้ = AI ไม่เห็น ไม่ต้องลองเรียก) */
+export function visibleTools<T extends object>(tools: readonly T[], disabled: readonly string[] | null | undefined): T[] {
+  if (!disabled?.length) return [...tools];
+  return tools.filter((t) => !isToolDisabled(String((t as { name?: unknown }).name ?? ""), disabled));
+}
+
 /** รายชื่อเครื่องมือที่แอประดับนี้ใช้ไม่ได้ (op ที่อ่านได้ยังใช้ได้ — นับเครื่องมือเป็น "ใช้ได้บางส่วน") — ไว้โชว์ในหน้าตั้งค่า/whoami */
 export function blockedTools(tools: readonly ToolLike[], policy: AiConnectClientPolicy): { name: string; partial: boolean }[] {
   if (policy === "full") return [];

@@ -74,7 +74,8 @@ export async function PUT(request: NextRequest): Promise<NextResponse> {
   try { body = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
   const admin = supabaseAdmin();
   const before = await loadAiConnectSettings(admin);
-  const next = normalizeSettings(body);
+  // เครื่องมือที่ปิดรายตัวแก้ที่ /api/ai-connect/tools เท่านั้น — คงค่าเดิมไว้ (กันหน้าตั้งค่าที่เปิดค้างเขียนทับค่าเก่า)
+  const next = normalizeSettings({ ...(body && typeof body === "object" ? body : {}), disabledTools: before.disabledTools });
   await saveAiConnectSettings(admin, next);
   const flat = (s: typeof next) => ({
     ...Object.fromEntries(Object.entries(s.roles).map(([k, v]) => [`role:${k}`, v])),

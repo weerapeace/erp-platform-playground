@@ -81,6 +81,8 @@ export type AiConnectCtx = {
   mode: AiConnectMode; lang: AiConnectLang;
   /** ระดับของแอป AI นี้ (ตั้งในหน้า /account/ai-connect › ตั้งค่าแอดมิน) — runTool ตัดเครื่องมือตามนี้ (lib/mcp/tool-access) */
   clientPolicy: AiConnectClientPolicy;
+  /** เครื่องมือที่แอดมินปิดรายตัว (settings.disabledTools) — runTool ปฏิเสธ + tools/list ซ่อน (lib/mcp/tool-access) */
+  disabledTools?: readonly string[];
 };
 export type AuthFail = { ok: false; status: 401 | 403 | 429 | 503; message: string };
 
@@ -134,6 +136,7 @@ export async function authenticateAiConnect(request: Request): Promise<{ ok: tru
       token: { id: t.id, name: t.name, client: t.client, scope: t.scope },
       user: { id: t.user_id, name: p.display_name || p.username || "ผู้ใช้", role },
       can: access.can, isAdmin: access.isAdmin, mode, lang: userLang(settings, t.user_id), clientPolicy,
+      disabledTools: settings.disabledTools,
     },
   };
 }

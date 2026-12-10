@@ -17,6 +17,7 @@ import { serverInstructions } from "@/lib/ai-connect";
 import { requestOrigin, resourceMetadataUrl } from "@/lib/ai-connect-oauth";
 import { ALL_TOOLS, runTool } from "@/lib/mcp/erp-tools-server";
 import { mcpAppResources, readMcpAppResource, showsMcpApps, stripAppUi } from "@/lib/mcp/app-resources";
+import { visibleTools } from "@/lib/mcp/tool-access";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -76,7 +77,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         break;
       case "tools/list":
         // กล่องในแชตเฉพาะแอป Claude — ChatGPT/Claude Code/Codex ได้รายการเครื่องมือที่ไม่มีช่องกล่อง (ตอบเป็นข้อความธรรมดา)
-        replies.push(ok(m.id, { tools: showsMcpApps(ctx.token.client) ? ALL_TOOLS : stripAppUi(ALL_TOOLS) }));
+        // + ซ่อนเครื่องมือที่แอดมินปิดรายตัว (/admin/mcp แท็บเครื่องมือ) — ถึงจะจำชื่อเดิมแล้วเรียก runTool ก็ปฏิเสธ blocked_by_admin
+        replies.push(ok(m.id, { tools: visibleTools(showsMcpApps(ctx.token.client) ? ALL_TOOLS : stripAppUi(ALL_TOOLS), ctx.disabledTools) }));
         break;
       case "tools/call": {
         const name = String(m.params?.name ?? "");

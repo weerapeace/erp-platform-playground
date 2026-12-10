@@ -67,7 +67,20 @@ export type AiConnectSettings = {
   roles: Record<string, AiConnectMode>; users: Record<string, AiConnectUserSetting>;
   /** ระดับต่อแอป AI (ไม่มีในค่าที่เก็บ = ค่าเริ่มต้น DEFAULT_CLIENT_POLICIES) */
   clients: Record<AiConnectClient, AiConnectClientPolicy>;
+  /** เครื่องมือ MCP ที่แอดมินปิดรายตัว (ทุกแอป AI · ทุกคน) — ค่าเริ่ม = ว่าง · แก้ที่ /admin/mcp แท็บเครื่องมือ (API /api/ai-connect/tools) */
+  disabledTools: string[];
 };
+
+/** เครื่องมือที่ห้ามปิด — AI ต้องเรียก whoami ก่อนทุกแชต (ปิดแล้วใช้อะไรไม่ได้เลย) */
+export const NEVER_DISABLE_TOOLS: readonly string[] = ["whoami"];
+const TOOL_NAME_RE = /^[a-z][a-z0-9_]{1,63}$/;
+/** ทำความสะอาดรายชื่อเครื่องมือที่ปิด: ชื่อรูปแบบถูก · ไม่ซ้ำ · ตัดตัวที่ห้ามปิด · เรียงตามตัวอักษร */
+export function normalizeDisabledTools(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out = new Set<string>();
+  for (const v of raw) if (typeof v === "string" && TOOL_NAME_RE.test(v) && !NEVER_DISABLE_TOOLS.includes(v)) out.add(v);
+  return [...out].sort();
+}
 
 /** ค่าเริ่มต้นตามที่เจ้าของเลือก — แอดมิน/ผู้จัดการ บันทึกตรง · ตำแหน่งอื่นที่แก้สินค้าได้ = ร่าง · ผู้ชม = อ่าน */
 export const DEFAULT_ROLE_MODES: Record<string, AiConnectMode> = {
@@ -81,7 +94,7 @@ export const isMode = (v: unknown): v is AiConnectMode => typeof v === "string" 
 export const isLang = (v: unknown): v is AiConnectLang => v === "th" || v === "en" || v === "my";
 
 export function normalizeSettings(raw: unknown): AiConnectSettings {
-  const r = (raw && typeof raw === "object" ? raw : {}) as { roles?: unknown; users?: unknown; clients?: unknown };
+  const r = (raw && typeof raw === "object" ? raw : {}) as { roles?: unknown; users?: unknown; clients?: unknown; disabledTools?: unknown };
   const roles: Record<string, AiConnectMode> = { ...DEFAULT_ROLE_MODES };
   if (r.roles && typeof r.roles === "object")
     for (const [k, v] of Object.entries(r.roles as Record<string, unknown>)) if (isMode(v)) roles[k] = v;
@@ -97,7 +110,7 @@ export function normalizeSettings(raw: unknown): AiConnectSettings {
   const clients: Record<AiConnectClient, AiConnectClientPolicy> = { ...DEFAULT_CLIENT_POLICIES };
   if (r.clients && typeof r.clients === "object")
     for (const [k, v] of Object.entries(r.clients as Record<string, unknown>)) if (k in clients && isClientPolicy(v)) clients[k as AiConnectClient] = v;
-  return { roles, users, clients };
+  return { roles, users, clients, disabledTools: normalizeDisabledTools(r.disabledTools) };
 }
 /** ระดับของแอป AI หนึ่งตัว (ไม่รู้จัก/ไม่ส่ง = เต็ม เหมือนเดิม) */
 export function clientPolicyOf(settings: Pick<AiConnectSettings, "clients"> | null | undefined, client: AiConnectClient | null | undefined): AiConnectClientPolicy {

@@ -19,7 +19,7 @@ import { saveProductText } from "@/lib/product-text-save-server";
 import { createDraft, draftProductLabels, listDrafts } from "@/lib/ai-drafts-server";
 import { viaLabel, type AiConnectCtx } from "@/lib/ai-connect-server";
 import { AI_TEXT_FIELDS, OPTION_ID_TABLES, DRAFT_STATUS_LABEL, aiFieldLabel, cleanMeanings, cleanTextPatch, clientPolicyLabel, readsThai, uiLang } from "@/lib/ai-connect";
-import { blockedTools, policyAllows, toolAccess, type ToolAccess } from "@/lib/mcp/tool-access";
+import { blockedTools, isToolDisabled, policyAllows, toolAccess, type ToolAccess } from "@/lib/mcp/tool-access";
 import { TASK_TOOLS, isTaskTool, runTaskTool } from "@/lib/mcp/erp-task-tools-server";
 import { CONTENT_TOOLS, imageUrl, isContentTool, runContentTool } from "@/lib/mcp/erp-content-tools-server";
 import { VOICE_TOOLS, isVoiceTool, runVoiceTool } from "@/lib/mcp/erp-voice-tools-server";
@@ -181,6 +181,22 @@ function blockedByClientPolicy(ctx: AiConnectCtx, name: string, access: ToolAcce
         ? `ERP ตั้ง ${app} ไว้ที่ "${level}" — คำสั่งนี้${access === "draft" ? "บันทึกร่าง" : "แก้ข้อมูลจริง"} จึงทำจากแชตนี้ไม่ได้ · ทำเองได้ใน ERP หรือให้ผู้ดูแลสลับ ${app} เป็น "เต็ม"`
         : `The ERP limits ${app} to "${level}" — this ${access === "draft" ? "saves a draft" : "changes live data"}, so it can't be done from this chat. Do it in the ERP, or ask an admin to switch ${app} to "Full".`,
       erp_link: link(manualPath(name)), settings_link: link("/account/ai-connect"),
+      next: "Tell the user in one sentence and give erp_link. Do not retry and do not use another tool for the same change.",
+    }, null, 1) }],
+    isError: true,
+  };
+}
+
+/** แอดมินปิดเครื่องมือนี้รายตัว (/admin/mcp แท็บเครื่องมือ · settings.disabledTools) → ปฏิเสธทุกแอป AI · รูปแบบเดียวกับ blocked_by_client_policy */
+function blockedByAdmin(ctx: AiConnectCtx, name: string): ToolResult {
+  const th = uiLang(ctx.lang) === "th";
+  return {
+    content: [{ type: "text", text: JSON.stringify({
+      error: "blocked_by_admin", tool: name, app: viaLabel(ctx.token.client),
+      say: th
+        ? `ผู้ดูแลปิดคำสั่ง "${name}" ไว้ใน ERP — ทำจากแชตนี้ไม่ได้ · ทำเองได้ใน ERP หรือให้ผู้ดูแลเปิดกลับที่หน้าตั้งค่า MCP`
+        : `An admin has turned off "${name}" in the ERP, so it can't be used from this chat. Do it in the ERP, or ask an admin to turn it back on.`,
+      erp_link: link(manualPath(name)), settings_link: link("/admin/mcp"),
       next: "Tell the user in one sentence and give erp_link. Do not retry and do not use another tool for the same change.",
     }, null, 1) }],
     isError: true,
@@ -512,9 +528,12 @@ export async function runTool(ctx: AiConnectCtx, name: string, rawArgs: unknown)
   const args = (rawArgs && typeof rawArgs === "object" ? rawArgs : {}) as Record<string, unknown>;
   // ระดับของแอป AI (เต็ม / อ่าน + ร่าง / อ่าน) — ตัดก่อนเรียกเครื่องมือจริง (lib/mcp/tool-access)
   const access = toolAccess(TOOL_BY_NAME.get(name), args);
-  const blocked = !policyAllows(ctx.clientPolicy, access);
+  // แอดมินปิดรายตัว (ชนะทุกระดับ) → แล้วค่อยดูระดับของแอป
+  const adminOff = isToolDisabled(name, ctx.disabledTools);
+  const blocked = adminOff || !policyAllows(ctx.clientPolicy, access);
   let res: ToolResult;
-  if (blocked) res = blockedByClientPolicy(ctx, name, access);
+  if (adminOff) res = blockedByAdmin(ctx, name);
+  else if (blocked) res = blockedByClientPolicy(ctx, name, access);
   else try {
     res = isStatusTool(name) ? await runStatusTool(ctx, name, args)
       : isPartnerTool(name) ? await runPartnerTool(ctx, name, args)
@@ -550,7 +569,7 @@ export async function runTool(ctx: AiConnectCtx, name: string, rawArgs: unknown)
   if (MEMORY_TOOL_NAMES.has(name)) delete brief.query;
   await writeAudit(ctx.admin, {
     action: "ai_connect.tool", entityType: "erp_api_tokens", entityId: ctx.token.id, actorId: ctx.user.id, actorName: ctx.user.name,
-    metadata: { tool: name, via: viaLabel(ctx.token.client), client: ctx.token.client, client_policy: ctx.clientPolicy, access, token: ctx.token.name, mode: ctx.mode, args: brief, ok: !res.isError, blocked: blocked ? "client_policy" : undefined },
+    metadata: { tool: name, via: viaLabel(ctx.token.client), client: ctx.token.client, client_policy: ctx.clientPolicy, access, token: ctx.token.name, mode: ctx.mode, args: brief, ok: !res.isError, blocked: adminOff ? "admin" : blocked ? "client_policy" : undefined },
   });
   // ไคลเอนต์ที่ไม่เรียก whoami (เช่น ChatGPT) → แนบความจำหลักไปกับเครื่องมือแรก · ทุก ~3 ชม. ต่อการเชื่อมต่อ
   if (name !== "whoami" && !MEMORY_TOOL_NAMES.has(name) && !res.isError) {
