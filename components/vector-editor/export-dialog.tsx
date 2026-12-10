@@ -28,7 +28,7 @@ import { canCopyImage, downloadBlob } from "@/lib/image-clipboard";
 import { uploadVectorBlob } from "@/lib/vector-editor/client";
 import type { VImage } from "@/lib/vector-editor/import-svg";
 import { EXPORT_SCALE_PRESETS, EXPORT_DEFAULT_DPI, buildExportSvg, exportFileName, exportItemFileName, exportPixelSize, type ExportFormat, type ExportScope } from "@/lib/vector-editor/export";
-import { copyPng, copySvg, imageHrefResolver, inspectExport, logExport, makeAllPagesPdf, makeExport, type ExportResult, type PdfMode } from "@/lib/vector-editor/export-run";
+import { canvasLooksEmpty, copyPng, copySvg, imageHrefResolver, inspectExport, logExport, makeAllPagesPdf, makeExport, type ExportResult, type PdfMode } from "@/lib/vector-editor/export-run";
 import type { FontResolver } from "@/lib/vector-editor/text-outline";
 
 export type VectorExportDialogProps = {
@@ -430,8 +430,15 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
 function PreviewImg({ src }: { src: string }) {
   const ref = useRef<HTMLImageElement>(null);
   const [bad, setBad] = useState(false);
-  useEffect(() => setBad(false), [src]);
+  const [blank, setBlank] = useState(false);
+  useEffect(() => { setBad(false); setBlank(false); }, [src]);
   if (bad) return <div className="px-4 text-center text-[12px] text-slate-500">ดูตัวอย่างไม่ได้ (ไฟล์ใหญ่) — ส่งออกได้ตามปกติ</div>;
-  // eslint-disable-next-line @next/next/no-img-element
-  return <img ref={ref} src={src} alt="ตัวอย่างไฟล์ที่จะส่งออก" className="max-h-full max-w-full object-contain" onError={() => setBad(true)} />;
+  return (
+    <div className="relative flex h-full w-full items-center justify-center">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img ref={ref} src={src} alt="ตัวอย่างไฟล์ที่จะส่งออก" className="max-h-full max-w-full object-contain" onError={() => setBad(true)}
+        onLoad={(e) => { const im = e.currentTarget; setBlank(canvasLooksEmpty(im, im.naturalWidth || 96, im.naturalHeight || 96)); }} />
+      {blank && <div className="absolute inset-x-3 bottom-2 rounded-md bg-amber-50 px-2 py-1 text-center text-[11.5px] text-amber-800">ตัวอย่างว่าง — ชิ้นที่เลือกอาจอยู่นอกกรอบตัดขอบหรือซ่อนอยู่ ลองเลือกทั้งกลุ่ม หรือส่งออกเป็น SVG/PDF</div>}
+    </div>
+  );
 }

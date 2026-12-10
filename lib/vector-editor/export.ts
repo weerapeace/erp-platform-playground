@@ -487,7 +487,8 @@ export function buildExportSvg(svg: string, o: BuildSvgOptions): { svg: string; 
         if ((k === "href" || k === "xlink:href") && o.resolveHref) { const r = o.resolveHref(v); return [k, r ?? v]; }
         return [k, v];
       });
-      out.push({ t: "el", tag: n.tag, attrs, children: clean(n.children, selecting && !selfOn) });
+      // ของใน defs/clipPath/symbol/gradient = ของอ้างอิง ต้องเก็บครบทั้งก้อน (ไม่งั้นกรอบตัดขอบว่าง → ภาพหายหมด · ตัวอักษรที่แปลงเป็นเส้นหาย)
+      out.push({ t: "el", tag: n.tag, attrs, children: clean(n.children, selecting && !selfOn && !SKIP_WALK.has(tag)) });
     }
     return out;
   };

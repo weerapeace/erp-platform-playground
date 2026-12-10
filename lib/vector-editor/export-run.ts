@@ -78,13 +78,28 @@ export function inspectExport(svg: string, vids: string[] | null): { warnings: E
 
 /* ───────── PNG ───────── */
 
-function loadImg(url: string): Promise<HTMLImageElement> {
+function loadImg(url: string, timeoutMs = 60000): Promise<HTMLImageElement> {
   return new Promise((res, rej) => {
     const im = new Image();
-    im.onload = () => res(im);
-    im.onerror = () => rej(new Error("วาดภาพไม่สำเร็จ — ไฟล์อาจใหญ่เกินไป ลองลด dpi"));
+    // ค้างนานเกิน = แจ้ง ไม่ปล่อยปุ่มหมุนค้างเงียบ ๆ
+    const t = setTimeout(() => rej(new Error("วาดภาพนานเกินไป — ไฟล์อาจใหญ่ ลองลด dpi หรือเลือกชิ้นให้น้อยลง")), timeoutMs);
+    im.onload = () => { clearTimeout(t); res(im); };
+    im.onerror = () => { clearTimeout(t); rej(new Error("วาดภาพไม่สำเร็จ — ไฟล์อาจใหญ่เกินไป ลองลด dpi")); };
     im.src = url;
   });
+}
+/** ภาพว่างทั้งภาพไหม (ย่อลงก่อนตรวจ ไม่หนักเครื่อง) */
+export function canvasLooksEmpty(src: CanvasImageSource, w: number, h: number): boolean {
+  const s = 96, c = document.createElement("canvas");
+  c.width = Math.max(1, Math.min(s, w)); c.height = Math.max(1, Math.min(s, h));
+  const x = c.getContext("2d", { willReadFrequently: true });
+  if (!x) return false;
+  try {
+    x.drawImage(src, 0, 0, c.width, c.height);
+    const d = x.getImageData(0, 0, c.width, c.height).data;
+    for (let i = 3; i < d.length; i += 4) if (d[i] > 0) return false;
+    return true;
+  } catch { return false; } finally { c.width = c.height = 0; }
 }
 export async function svgToPng(svg: string, w: number, h: number, background: "transparent" | "white" = "transparent", mime: "image/png" | "image/jpeg" = "image/png"): Promise<Blob> {
   const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
@@ -96,6 +111,10 @@ export async function svgToPng(svg: string, w: number, h: number, background: "t
     if (!ctx) throw new Error("เบราว์เซอร์นี้วาดภาพขนาดนี้ไม่ได้ — ลองลด dpi");
     if (background === "white" || mime === "image/jpeg") { ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, w, h); }
     ctx.drawImage(im, 0, 0, w, h);
+    if (background === "transparent" && mime === "image/png" && canvasLooksEmpty(c, w, h)) {
+      c.width = c.height = 0;
+      throw new Error("ภาพที่ได้ว่างเปล่า — ชิ้นที่เลือกอาจอยู่นอกกรอบตัดขอบ หรือเป็นรูปที่เบราว์เซอร์อ่านไม่ได้ ลองส่งออกเป็น SVG/PDF แทน");
+    }
     const blob = await new Promise<Blob | null>((r) => c.toBlob(r, mime, mime === "image/jpeg" ? 0.92 : undefined));
     c.width = c.height = 0;
     if (!blob) throw new Error(`สร้างไฟล์ ${mime === "image/jpeg" ? "JPG" : "PNG"} ไม่สำเร็จ — ลองลด dpi`);
