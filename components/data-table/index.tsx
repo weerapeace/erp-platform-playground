@@ -15,6 +15,7 @@ import { ImageThumbnail } from "@/components/image-manager/thumbnail";   // ร�
 import { RelationPicker, type RelationConfig } from "@/components/relation-picker";
 import { readRelationLabel } from "@/lib/relation";
 import { formatDate } from "@/lib/date";
+import { tr } from "@/lib/lang";
 import { formatAmount } from "@/lib/money";
 import { getStatusStyle, isUrgentStatus } from "@/lib/status-config";
 import type { TableLayoutSettings, RowColorRule } from "@/app/api/table-layouts/route";
@@ -389,6 +390,9 @@ export interface DataTableProps<T extends Record<string, unknown>> {
   serverRefreshKey?: number;
   /** แจ้งแถวที่แสดงอยู่ (ตามลำดับ) ออกไป — ใช้ทำปุ่มเลื่อนรายการก่อนหน้า/ถัดไปในป๊อปอัป */
   onVisibleRowsChange?: (rows: T[]) => void;
+  /** ยุบปุ่มรองในแถบเครื่องมือ (ตรึง/รวม · ตั้งค่าฟิลด์ · ตาราง/การ์ด · แน่น/ปกติ · ความสูง · Export) ไว้หลังปุ่ม ⋯
+   *  กดแล้วโผล่ในแถวเดิม · เปิดใช้เฉพาะหน้าที่อยากให้แถบโล่ง (หน้า Partners 2026-12-10) · ค่าเริ่ม = โชว์ครบเหมือนเดิม */
+  toolbarMore?: boolean;
   /** เปิด Card view (toggle table/cards) — ถ้าระบุจะมีปุ่มสลับ */
   enableCards?: boolean;
   /** Card config เริ่มต้น (ถ้าไม่ระบุ — auto-detect จาก columns) */
@@ -556,6 +560,7 @@ export function DataTable<T extends Record<string, unknown>>({
   serverFetch,
   serverRefreshKey = 0,
   onVisibleRowsChange,
+  toolbarMore = false,
   enableCards,
   cardConfig,
   defaultViewMode = "table",
@@ -588,7 +593,11 @@ export function DataTable<T extends Record<string, unknown>>({
   );
 
   // ---- Density (แน่น/ปกติ) ----
-  const [density, setDensity] = useState<"normal" | "compact">("normal");
+  // ค่าเริ่มต้นทั้งระบบ = แน่น (เจ้าของเลือก 2026-12-10 ตอนออกแบบหน้า Partners) · แอดมินตั้งรายตารางได้ที่ /admin/table-layouts
+  const [density, setDensity] = useState<"normal" | "compact">("compact");
+  // toolbarMore: ปุ่มรองซ่อนจนกด ⋯ (ค่าเริ่ม = โชว์ครบ)
+  const [toolbarMoreOpen, setToolbarMoreOpen] = useState(false);
+  const showMoreTools = !toolbarMore || toolbarMoreOpen;
   const cellPad = density === "compact" ? "px-3 py-1" : "px-4 py-3";
 
   // ---- Group by (จัดกลุ่ม) — ของกลาง (client mode เท่านั้น) ----
@@ -1786,7 +1795,7 @@ export function DataTable<T extends Record<string, unknown>>({
         )}
 
         {/* 📌 ตรึงคอลัมน์แรก (ชื่อ/รหัส) ไว้ซ้ายตอนเลื่อนขวา · Σ แถวรวมยอด */}
-        {(() => {
+        {showMoreTools && (() => {
           const pinnedNow = (columnPinning.left?.length ?? 0) > 0;
           const firstData = table.getVisibleLeafColumns().find((c) => !isInternalCol(c.id));
           return (
@@ -1918,7 +1927,7 @@ export function DataTable<T extends Record<string, unknown>>({
         </div>
 
         {/* F2: ปุ่มเข้าหน้าตั้งค่าฟิลด์ (Field Registry) ของโมดูลนี้ */}
-        {tableId && (
+        {showMoreTools && tableId && (
           <a href={`/admin/module/${tableId.replace(/^master-/, "")}`}
             title="ตั้งค่าฟิลด์ของตารางนี้ (Field Registry)"
             className="flex items-center gap-1.5 h-8 px-3 text-sm text-slate-600 border border-slate-200 rounded-md bg-white hover:bg-slate-50 transition-colors">
@@ -1927,7 +1936,7 @@ export function DataTable<T extends Record<string, unknown>>({
         )}
 
         {/* View Switcher (Table / Cards) */}
-        {showCardToggle && (
+        {showMoreTools && showCardToggle && (
           <div className="flex items-center h-8 border border-slate-200 rounded-md overflow-hidden">
             <button onClick={() => setViewMode("table")} title="แสดงแบบตาราง"
               className={`h-full px-2.5 text-sm transition-colors ${viewMode === "table" ? "bg-blue-50 text-blue-700" : "bg-white text-slate-600 hover:bg-slate-50"}`}>📋</button>
@@ -1942,7 +1951,7 @@ export function DataTable<T extends Record<string, unknown>>({
 
 
         {/* Density toggle (เฉพาะ table) */}
-        {viewMode === "table" && (
+        {showMoreTools && viewMode === "table" && (
           <button
             onClick={() => setDensity(d => d === "normal" ? "compact" : "normal")}
             title={density === "normal" ? "แสดงแบบแน่น (เห็นข้อมูลมากขึ้น)" : "แสดงแบบปกติ"}
@@ -1952,7 +1961,7 @@ export function DataTable<T extends Record<string, unknown>>({
         )}
 
         {/* ความสูงกรอบตาราง (lib/table-height) — เลือกแบบ / คืนค่าเดิม · ลากขอบล่างตารางก็ได้ */}
-        {viewMode === "table" && !pageSticky && (() => {
+        {showMoreTools && viewMode === "table" && !pageSticky && (() => {
           const adminH = normalizeTableHeight(layoutSettings?.table_height);
           const effH = userHeight ?? adminH;
           const isMode = (m: string, v?: number) => (effH?.mode ?? "fit") === m && (v == null || effH?.value === v);
@@ -2040,8 +2049,17 @@ export function DataTable<T extends Record<string, unknown>>({
           </div>
         )}
 
+        {/* ⋯ ปุ่มรอง (toolbarMore) — กดแล้วปุ่ม ตรึง/รวม/ตั้งค่าฟิลด์/แน่น/ความสูง/Export โผล่ในแถวนี้ */}
+        {toolbarMore && (
+          <button type="button" onClick={() => setToolbarMoreOpen((o) => !o)} aria-expanded={toolbarMoreOpen}
+            title={toolbarMoreOpen ? tr("ซ่อนเครื่องมือเพิ่มเติม", "Hide more tools") : tr("เครื่องมือเพิ่มเติม (ตรึง · รวม · ตั้งค่าฟิลด์ · ความหนาแน่น · ความสูง · Export)", "More tools (pin · totals · fields · density · height · export)")}
+            className={`flex items-center h-8 px-2.5 text-sm border rounded-md transition-colors ${toolbarMoreOpen ? "border-blue-300 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" /></svg>
+          </button>
+        )}
+
         {/* Export — dropdown */}
-        <div className="relative">
+        {showMoreTools && <div className="relative">
           <button
             onClick={() => setExportOpen(o => !o)}
             disabled={filteredData.length === 0 || exporting}
@@ -2086,7 +2104,7 @@ export function DataTable<T extends Record<string, unknown>>({
               </div>
             </>
           )}
-        </div>
+        </div>}
       </div>
 
       {/* Filter Panel */}

@@ -29,6 +29,8 @@ export type StatFilterCard = {
   alert?: boolean;
   /** ข้อความแทนตัวเลข เช่น "฿1,996,496.00" / "เดือนนี้" (ใส่แล้วการ์ดไม่ถูกซ่อนแม้ value = 0) */
   display?: ReactNode;
+  /** สีของการ์ด "#rrggbb" — ใช้กับ StatFilterCardsCustom (การ์ดที่ผู้ใช้แต่งได้ · ./custom) */
+  color?: string;
 };
 export { StatFilterDropdown } from "./dropdown";
 

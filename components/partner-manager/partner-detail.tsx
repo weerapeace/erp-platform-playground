@@ -17,6 +17,9 @@ import { useToast } from "@/components/toast";
 import { useAuth } from "@/components/auth";
 import { Spinner } from "@/components/spinner";
 import { Icon } from "@/components/icon";
+import { useT } from "@/components/i18n";
+import { useStatCardsLook } from "@/components/stat-filter-cards/custom";
+import { statCardBackground } from "@/lib/stat-cards-look";
 import { PoPayChip } from "@/components/po-pay-chip";
 import { poPayState } from "@/lib/po-pay-state";
 import { r2ImageUrl } from "@/lib/r2-image";
@@ -84,12 +87,16 @@ function Thumb({ img, size, className = "" }: { img: string | null; size: number
   );
 }
 
-const Chip = ({ children, tone = "slate" }: { children: ReactNode; tone?: "slate" | "green" | "red" | "amber" | "blue" | "indigo" }) => {
+const Chip = ({ children, tone = "slate", icon }: { children: ReactNode; tone?: "slate" | "green" | "red" | "amber" | "blue" | "indigo"; icon?: string }) => {
   const C = { slate: "bg-slate-100 text-slate-600", green: "bg-emerald-50 text-emerald-700", red: "bg-red-50 text-red-700", amber: "bg-amber-50 text-amber-700", blue: "bg-blue-50 text-blue-700", indigo: "bg-indigo-50 text-indigo-700" }[tone];
-  return <span className={`inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-full whitespace-nowrap ${C}`}>{children}</span>;
+  return <span className={`inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-full whitespace-nowrap ${C}`}>{icon && <Icon name={icon} />}{children}</span>;
 };
-const SecLab = ({ children, right }: { children: ReactNode; right?: ReactNode }) =>
-  <div className="flex items-center gap-2 mb-2"><div className="text-[11px] font-bold tracking-wide text-slate-400">{children}</div>{right && <div className="ml-auto">{right}</div>}</div>;
+/** หัวข้อหมวด — ไอคอนเส้นสี + ชื่อ (แต่ง drawer 2026-12-10 ข้อเสนอ 6) */
+const SecLab = ({ children, right, icon, color = "#64748b" }: { children: ReactNode; right?: ReactNode; icon?: string; color?: string }) =>
+  <div className="flex items-center gap-2 mb-2">
+    <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-slate-700">{icon && <span style={{ color }} className="inline-flex"><Icon name={icon} /></span>}{children}</div>
+    {right && <div className="ml-auto">{right}</div>}
+  </div>;
 
 // ───────── แก้ในช่อง (ข้อเสนอ 11) ─────────
 type FieldKind = "text" | "textarea" | "money" | "term" | "lead" | "select" | "toggle";
@@ -178,7 +185,10 @@ export function PartnerDetail({ partner, canEdit, summary, avatar, badges, topSl
   topSlot?: ReactNode;
   onSaved: (p: Partner) => void; onEditAll: () => void; onDeactivate: () => void;
 }) {
+  const t = useT();
   const toast = useToast();
+  // แถบปกด้านบน = พื้นหลังเดียวกับการ์ดตัวเลขของหน้า Partners (ที่ผู้ใช้แต่งไว้) · สีตามประเภทคู่ค้า
+  const cardLook = useStatCardsLook("partners");
   const { can } = useAuth();
   const showMoney = can("cashflow.view");
   const canPo = can("products.edit" as Parameters<typeof can>[0]);
@@ -199,12 +209,12 @@ export function PartnerDetail({ partner, canEdit, summary, avatar, badges, topSl
 
   const tabs = useMemo(() => {
     const c = rel?.counts ?? {};
-    const t: { k: TabKey; label: string; n?: number }[] = [{ k: "ov", label: "ภาพรวม" }];
-    if (isSup) t.push({ k: "pr", label: "สินค้า", n: c.materials }, { k: "po", label: "ใบสั่งซื้อ", n: c.purchase_orders }, { k: "cb", label: "บิลจีน", n: c.china_bills }, { k: "ph", label: "ประวัติราคา", n: c.price_history });
-    if (isCus) t.push({ k: "qt", label: "ใบเสนอราคา", n: c.offer_sheets });
-    t.push({ k: "ct", label: "ติดต่อ/ที่อยู่" }, { k: "fi", label: "ไฟล์แนบ" }, { k: "nt", label: "โน้ตทีม" }, { k: "hi", label: "ประวัติแก้" });
-    return t;
-  }, [rel, isSup, isCus]);
+    const out: { k: TabKey; label: string; n?: number }[] = [{ k: "ov", label: t("ภาพรวม", "Overview") }];
+    if (isSup) out.push({ k: "pr", label: t("สินค้า", "Products"), n: c.materials }, { k: "po", label: t("ใบสั่งซื้อ", "Purchase orders"), n: c.purchase_orders }, { k: "cb", label: t("บิลจีน", "China bills"), n: c.china_bills }, { k: "ph", label: t("ประวัติราคา", "Price history"), n: c.price_history });
+    if (isCus) out.push({ k: "qt", label: t("ใบเสนอราคา", "Quotations"), n: c.offer_sheets });
+    out.push({ k: "ct", label: t("ติดต่อ/ที่อยู่", "Contact/address") }, { k: "fi", label: t("ไฟล์แนบ", "Files") }, { k: "nt", label: t("โน้ตทีม", "Team notes") }, { k: "hi", label: t("ประวัติแก้", "History") });
+    return out;
+  }, [rel, isSup, isCus, t]);
 
   // จำแท็บล่าสุด (ข้อเสนอ 10) — แท็บที่ร้านนี้ไม่มี → ภาพรวม
   const [tab, setTabState] = useState<TabKey>(() => (lsGet(TAB_LS) as TabKey) || "ov");
@@ -260,55 +270,59 @@ export function PartnerDetail({ partner, canEdit, summary, avatar, badges, topSl
   };
 
   const phone = s(partner, "mobile") || s(partner, "phone");
-  const copy = async (text: string, what: string) => { try { await navigator.clipboard.writeText(text); toast.success(`คัดลอก ${what} แล้ว`); } catch { toast.error("คัดลอกไม่ได้"); } };
+  const copy = async (text: string, what: string) => { try { await navigator.clipboard.writeText(text); toast.success(t(`คัดลอก ${what} แล้ว`, `Copied ${what}`)); } catch { toast.error(t("คัดลอกไม่ได้", "Copy failed")); } };
 
   // ── ตัวเลขสรุป (ข้อเสนอ 1) ──
   const kpis: { label: string; value: string; tone?: string }[] = isSup ? [
-    { label: "ยอดสั่งซื้อปีนี้", value: rel ? fmtByCur(rel.kpi.year_buy) : "…" },
-    showMoney ? { label: "ค้างจ่าย", value: fmtMoney(summary?.payOpen, "THB") || "—", tone: (summary?.payOpen ?? 0) > 0 ? "text-red-600" : "" }
-      : { label: "ใบค้างจ่าย", value: rel ? `${rel.purchase_orders.filter((p) => p.status !== "cancelled" && p.payment_status !== "paid").length} ใบ` : "…" },
-    { label: "ครบกำหนดถัดไป", value: (showMoney && summary?.nextDue ? fmtD(summary.nextDue) : "") || formatCreditTerm(s(partner, "purchase_credit_term") || null) || "—",
+    { label: t("ยอดสั่งซื้อปีนี้", "Bought this year"), value: rel ? fmtByCur(rel.kpi.year_buy) : "…" },
+    showMoney ? { label: t("ค้างจ่าย", "To pay"), value: fmtMoney(summary?.payOpen, "THB") || "—", tone: (summary?.payOpen ?? 0) > 0 ? "text-red-600" : "" }
+      : { label: t("ใบค้างจ่าย", "Unpaid POs"), value: rel ? `${rel.purchase_orders.filter((p) => p.status !== "cancelled" && p.payment_status !== "paid").length}` : "…" },
+    { label: t("ครบกำหนดถัดไป", "Next due"), value: (showMoney && summary?.nextDue ? fmtD(summary.nextDue) : "") || formatCreditTerm(s(partner, "purchase_credit_term") || null) || "—",
       tone: showMoney && (summary?.overdueDocs ?? 0) > 0 ? "text-red-600" : "" },
-    { label: "ซื้อล่าสุด", value: fmtD(rel?.kpi.last_po ?? summary?.buyLast) || "—" },
+    { label: t("ซื้อล่าสุด", "Last purchase"), value: fmtD(rel?.kpi.last_po ?? summary?.buyLast) || "—" },
   ] : [
-    { label: "ใบเสนอราคา", value: rel ? `${rel.counts.offer_sheets ?? 0} ใบ` : "…" },
-    showMoney ? { label: "ค้างรับ", value: fmtMoney(summary?.recvOpen, "THB") || "—", tone: (summary?.recvOpen ?? 0) > 0 ? "text-amber-600" : "" }
-      : { label: "ใบขาย", value: `${summary?.sellCount ?? 0} ใบ` },
-    { label: "ครบกำหนดถัดไป", value: (showMoney && summary?.nextDue ? fmtD(summary.nextDue) : "") || formatCreditTerm(salesCreditTermOf(partner as { sales_credit_term?: unknown })) || "—" },
-    { label: "ขายล่าสุด", value: fmtD(summary?.sellLast) || "—" },
+    { label: t("ใบเสนอราคา", "Quotations"), value: rel ? `${rel.counts.offer_sheets ?? 0}` : "…" },
+    showMoney ? { label: t("ค้างรับ", "To receive"), value: fmtMoney(summary?.recvOpen, "THB") || "—", tone: (summary?.recvOpen ?? 0) > 0 ? "text-amber-600" : "" }
+      : { label: t("ใบขาย", "Sales docs"), value: `${summary?.sellCount ?? 0}` },
+    { label: t("ครบกำหนดถัดไป", "Next due"), value: (showMoney && summary?.nextDue ? fmtD(summary.nextDue) : "") || formatCreditTerm(salesCreditTermOf(partner as { sales_credit_term?: unknown })) || "—" },
+    { label: t("ขายล่าสุด", "Last sale"), value: fmtD(summary?.sellLast) || "—" },
   ];
 
+  const coverColor = isSup && isCus ? "#7c3aed" : isSup ? "#059669" : "#0284c7";
+  const coverBg = statCardBackground(cardLook.bg === "none" ? "tint" : cardLook.bg, cardLook.look.color || coverColor, cardLook.photoUrl);
   const left = (
-    <div className="p-4 md:p-5 flex flex-col gap-3.5">
-      <div className="flex gap-3 items-start pr-9 md:pr-0">
-        {avatar}
-        <div className="min-w-0">
+    <div className="flex flex-col">
+      <div className="h-16 md:h-[72px] flex-none" style={{ background: coverBg }} aria-hidden />
+    <div className="px-4 md:px-5 pb-4 md:pb-5 flex flex-col gap-3.5">
+      <div className="flex gap-3 items-end pr-9 md:pr-0 -mt-7">
+        <div className="flex-none rounded-[12px] ring-[3px] ring-white bg-white">{avatar}</div>
+        <div className="min-w-0 pb-0.5">
           <h2 className="text-[17px] font-bold leading-tight break-words">{s(partner, "display_name") || s(partner, "name_th") || s(partner, "name_en") || s(partner, "code")}</h2>
           <div className="text-[12px] text-slate-500 mt-0.5 break-words">{s(partner, "name_en") && <>{s(partner, "name_en")} · </>}<span className="font-mono">{s(partner, "code") || "—"}</span></div>
         </div>
       </div>
       <div className="flex gap-1 flex-wrap">
         {badges}
-        {china && <Chip tone="red">ร้านจีน</Chip>}
-        {b(partner, "is_taobao") && <Chip tone="amber">Taobao</Chip>}
-        {china && (b(partner, "ship_before_pay") ? <Chip tone="green">ส่งก่อนจ่าย</Chip> : <Chip tone="amber">จ่ายก่อนส่ง</Chip>)}
-        {china && (b(partner, "buy_bill") ? <Chip tone="blue">มีบิล</Chip> : <Chip>ไม่มีบิล</Chip>)}
+        {china && <Chip tone="red" icon="world">{t("ร้านจีน", "China shop")}</Chip>}
+        {b(partner, "is_taobao") && <Chip tone="amber" icon="building-store">Taobao</Chip>}
+        {china && (b(partner, "ship_before_pay") ? <Chip tone="green" icon="truck">{t("ส่งก่อนจ่าย", "Ships before pay")}</Chip> : <Chip tone="amber" icon="cash">{t("จ่ายก่อนส่ง", "Pay before ship")}</Chip>)}
+        {china && (b(partner, "buy_bill") ? <Chip tone="blue" icon="receipt">{t("มีบิล", "Issues bill")}</Chip> : <Chip icon="receipt">{t("ไม่มีบิล", "No bill")}</Chip>)}
       </div>
 
       {/* ปุ่มด่วน (ข้อเสนอ 2) */}
       <div className="flex gap-1.5 flex-wrap">
         {isSup && canPo && (
-          <button onClick={() => setCreatingPo(true)} className="h-8 px-3 text-[12.5px] font-semibold rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 inline-flex items-center gap-1.5"><Icon name="cart" /> สร้างใบสั่งซื้อ</button>
+          <button onClick={() => setCreatingPo(true)} className="h-8 px-3 text-[12.5px] font-semibold rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 inline-flex items-center gap-1.5"><Icon name="cart" /> {t("สร้างใบสั่งซื้อ", "Create PO")}</button>
         )}
-        {phone && <a href={`tel:${phone}`} className="h-8 px-2.5 text-[12.5px] font-semibold rounded-lg border border-slate-200 text-slate-700 inline-flex items-center gap-1.5 no-underline hover:border-indigo-300"><Icon name="phone" /> โทร</a>}
-        {s(partner, "line_id") && <a href={lineUrl(s(partner, "line_id"))} target="_blank" rel="noopener noreferrer" className="h-8 px-2.5 text-[12.5px] font-semibold rounded-lg border border-slate-200 text-slate-700 inline-flex items-center gap-1.5 no-underline hover:border-indigo-300"><Icon name="chat" /> LINE</a>}
-        {s(partner, "wechat_id") && <button onClick={() => void copy(s(partner, "wechat_id"), "WeChat")} className="h-8 px-2.5 text-[12.5px] font-semibold rounded-lg border border-slate-200 text-slate-700 inline-flex items-center gap-1.5 hover:border-indigo-300"><Icon name="list" /> WeChat</button>}
-        {s(partner, "email") && <a href={`mailto:${s(partner, "email")}`} className="h-8 px-2.5 text-[12.5px] font-semibold rounded-lg border border-slate-200 text-slate-700 inline-flex items-center gap-1.5 no-underline hover:border-indigo-300"><Icon name="mail" /> อีเมล</a>}
+        {phone && <a href={`tel:${phone}`} className="h-8 px-2.5 text-[12.5px] font-semibold rounded-lg border border-slate-200 text-slate-700 inline-flex items-center gap-1.5 no-underline hover:border-indigo-300"><Icon name="phone" className="text-emerald-600" /> {t("โทร", "Call")}</a>}
+        {s(partner, "line_id") && <a href={lineUrl(s(partner, "line_id"))} target="_blank" rel="noopener noreferrer" className="h-8 px-2.5 text-[12.5px] font-semibold rounded-lg border border-slate-200 text-slate-700 inline-flex items-center gap-1.5 no-underline hover:border-indigo-300"><Icon name="brand-line" className="text-green-600" /> LINE</a>}
+        {s(partner, "wechat_id") && <button onClick={() => void copy(s(partner, "wechat_id"), "WeChat")} className="h-8 px-2.5 text-[12.5px] font-semibold rounded-lg border border-slate-200 text-slate-700 inline-flex items-center gap-1.5 hover:border-indigo-300"><Icon name="message-circle" className="text-green-700" /> WeChat</button>}
+        {s(partner, "email") && <a href={`mailto:${s(partner, "email")}`} className="h-8 px-2.5 text-[12.5px] font-semibold rounded-lg border border-slate-200 text-slate-700 inline-flex items-center gap-1.5 no-underline hover:border-indigo-300"><Icon name="mail" className="text-sky-600" /> {t("อีเมล", "Email")}</a>}
       </div>
 
       <div className="grid grid-cols-2 gap-2">
         {kpis.map((k) => (
-          <div key={k.label} className="bg-slate-50 rounded-[10px] px-3 py-2 min-w-0">
+          <div key={k.label} className="bg-white border border-slate-200 rounded-[10px] px-3 py-2 min-w-0">
             <div className="text-[10.5px] text-slate-400">{k.label}</div>
             <div className={`text-[14px] font-bold mt-0.5 truncate ${k.tone || "text-slate-800"}`} title={k.value}>{k.value}</div>
           </div>
@@ -317,7 +331,7 @@ export function PartnerDetail({ partner, canEdit, summary, avatar, badges, topSl
 
       {gaps.length > 0 && (
         <div className="rounded-[10px] bg-amber-50 border border-amber-100 px-3 py-2 text-[12px] text-amber-800">
-          <div className="flex items-center gap-1.5 font-semibold"><Icon name="warning" /> ขาดข้อมูล</div>
+          <div className="flex items-center gap-1.5 font-semibold"><Icon name="warning" /> {t("ขาดข้อมูล", "Missing info")}</div>
           <div className="flex gap-1 flex-wrap mt-1.5">
             {gaps.map((g) => <button key={g.label} onClick={() => goFix(g.k)} className="text-[11.5px] px-2 py-0.5 rounded-full bg-white border border-amber-200 hover:border-amber-400">{g.label}{canEdit ? " +" : ""}</button>)}
           </div>
@@ -326,10 +340,11 @@ export function PartnerDetail({ partner, canEdit, summary, avatar, badges, topSl
 
       {canEdit && (
         <div className="hidden md:flex gap-1.5 pt-1">
-          <button onClick={onEditAll} className="h-8 px-3 text-[12.5px] font-semibold rounded-lg bg-indigo-50 text-indigo-700 inline-flex items-center gap-1.5"><Icon name="edit" /> แก้ไขทั้งหมด</button>
-          <button onClick={onDeactivate} title="ย้ายไปถังขยะ (กู้คืนได้ · เอกสารเก่ายังอ้างถึงได้)" className="h-8 px-3 text-[12.5px] font-semibold rounded-lg border border-red-200 text-red-600 hover:bg-red-50 inline-flex items-center gap-1.5 ml-auto"><Icon name="delete" /> ถังขยะ</button>
+          <button onClick={onEditAll} className="h-8 px-3 text-[12.5px] font-semibold rounded-lg bg-indigo-50 text-indigo-700 inline-flex items-center gap-1.5"><Icon name="edit" /> {t("แก้ไขทั้งหมด", "Edit all")}</button>
+          <button onClick={onDeactivate} title={t("ย้ายไปถังขยะ (กู้คืนได้ · เอกสารเก่ายังอ้างถึงได้)", "Move to trash (restorable · old documents still work)")} className="h-8 px-3 text-[12.5px] font-semibold rounded-lg border border-red-200 text-red-600 hover:bg-red-50 inline-flex items-center gap-1.5 ml-auto"><Icon name="delete" /> {t("ถังขยะ", "Trash")}</button>
         </div>
       )}
+    </div>
     </div>
   );
 
@@ -354,10 +369,10 @@ export function PartnerDetail({ partner, canEdit, summary, avatar, badges, topSl
       <aside className="md:w-[290px] md:flex-none md:border-r border-slate-100 md:overflow-y-auto bg-white">{left}</aside>
       <section className="flex-1 min-w-0 flex flex-col md:min-h-0">
         <div className="sticky top-0 z-10 bg-white flex gap-0.5 px-3 border-b border-slate-100 overflow-x-auto md:pr-12">
-          {tabs.map((t) => (
-            <button key={t.k} onClick={() => setTab(t.k)}
-              className={`text-[13px] font-semibold px-2.5 py-2.5 border-b-2 -mb-px whitespace-nowrap ${activeTab === t.k ? "text-indigo-700 border-indigo-500" : "text-slate-400 border-transparent hover:text-slate-600"}`}>
-              {t.label}{t.n != null && t.n > 0 && <span className="ml-1 text-[10.5px] px-1.5 rounded-full bg-slate-100 text-slate-500 tabular-nums">{t.n}</span>}
+          {tabs.map((tb) => (
+            <button key={tb.k} onClick={() => setTab(tb.k)}
+              className={`text-[13px] font-semibold px-2.5 py-2.5 border-b-2 -mb-px whitespace-nowrap ${activeTab === tb.k ? "text-indigo-700 border-indigo-500" : "text-slate-400 border-transparent hover:text-slate-600"}`}>
+              {tb.label}{tb.n != null && tb.n > 0 && <span className="ml-1 text-[10.5px] px-1.5 rounded-full bg-slate-100 text-slate-500 tabular-nums">{tb.n}</span>}
             </button>
           ))}
         </div>
@@ -368,9 +383,9 @@ export function PartnerDetail({ partner, canEdit, summary, avatar, badges, topSl
         {/* มือถือ: แถบปุ่มล่าง */}
         {(canEdit || (isSup && canPo)) && (
           <div className="md:hidden sticky bottom-0 bg-white border-t border-slate-100 p-2.5 flex gap-2">
-            {isSup && canPo && <button onClick={() => setCreatingPo(true)} className="flex-1 h-10 text-[13px] font-semibold rounded-lg bg-indigo-600 text-white inline-flex items-center justify-center gap-1.5"><Icon name="cart" /> สร้างใบสั่งซื้อ</button>}
-            {canEdit && <button onClick={onEditAll} className="flex-1 h-10 text-[13px] font-semibold rounded-lg bg-indigo-50 text-indigo-700 inline-flex items-center justify-center gap-1.5"><Icon name="edit" /> แก้ไข</button>}
-            {canEdit && <button onClick={onDeactivate} aria-label="ย้ายไปถังขยะ" className="h-10 w-10 rounded-lg border border-red-200 text-red-600 inline-flex items-center justify-center"><Icon name="delete" /></button>}
+            {isSup && canPo && <button onClick={() => setCreatingPo(true)} className="flex-1 h-10 text-[13px] font-semibold rounded-lg bg-indigo-600 text-white inline-flex items-center justify-center gap-1.5"><Icon name="cart" /> {t("สร้างใบสั่งซื้อ", "Create PO")}</button>}
+            {canEdit && <button onClick={onEditAll} className="flex-1 h-10 text-[13px] font-semibold rounded-lg bg-indigo-50 text-indigo-700 inline-flex items-center justify-center gap-1.5"><Icon name="edit" /> {t("แก้ไข", "Edit")}</button>}
+            {canEdit && <button onClick={onDeactivate} aria-label={t("ย้ายไปถังขยะ", "Move to trash")} className="h-10 w-10 rounded-lg border border-red-200 text-red-600 inline-flex items-center justify-center"><Icon name="delete" /></button>}
           </div>
         )}
       </section>
@@ -393,6 +408,7 @@ function OverviewTab({ partner, rel, isSup, isCus, showMoney, field, onOpenSku, 
   partner: Partner; rel: Related; isSup: boolean; isCus: boolean; showMoney: boolean; field: FieldFn;
   onOpenSku: (id: string) => void; onOpenPo: (id: string) => void; onTab: (k: TabKey) => void;
 }) {
+  const t = useT();
   const cur = s(partner, "default_currency") || "THB";
   const frequent = useMemo(() => [...rel.materials].filter((m) => m.sku_id)
     .sort((a, b) => (b.last_buy?.date ?? "").localeCompare(a.last_buy?.date ?? "") || Number(b.is_default) - Number(a.is_default)).slice(0, 8), [rel.materials]);
@@ -400,20 +416,20 @@ function OverviewTab({ partner, rel, isSup, isCus, showMoney, field, onOpenSku, 
   return (
     <div className="space-y-5">
       <section>
-        <SecLab>การเงินและเครดิต</SecLab>
-        <div className="grid grid-cols-2 lg:grid-cols-3 gap-x-4 bg-slate-50 rounded-[10px] px-3.5 py-2">
-          {isSup && field({ k: "purchase_credit_term", label: "เทอมการจ่าย (เราจ่ายร้าน)", kind: "term", display: (p) => s(p, "purchase_credit_term") ? formatCreditTerm(s(p, "purchase_credit_term")) : "" })}
-          {isCus && field({ k: "sales_credit_term", label: "เทอมชำระ (ลูกค้าจ่ายเรา)", kind: "term", display: (p) => { const t = salesCreditTermOf(p as { sales_credit_term?: unknown }); return t ? formatCreditTerm(t) : ""; } })}
-          {showMoney && field({ k: "credit_limit", label: "วงเงินเครดิต", kind: "money", display: (p) => fmtMoney(Number(p.credit_limit), cur) || "ไม่จำกัด" })}
-          {field({ k: "default_currency", label: "สกุลเงิน", kind: "select", options: CURRENCIES })}
-          {field({ k: "purchase_lead_time", label: isSup ? "ระยะส่งของ" : "รอบวางบิล", kind: "lead", display: (p) => s(p, "purchase_lead_time") ? formatLeadTime(s(p, "purchase_lead_time")) : "" })}
+        <SecLab icon="receipt-2" color="#0284c7">{t("การเงินและเครดิต", "Finance and credit")}</SecLab>
+        <div className="grid grid-cols-2 lg:grid-cols-3 gap-x-4 bg-white border border-slate-200 rounded-xl px-3.5 py-2">
+          {isSup && field({ k: "purchase_credit_term", label: t("เทอมการจ่าย (เราจ่ายร้าน)", "Payment term (we pay)"), kind: "term", display: (p) => s(p, "purchase_credit_term") ? formatCreditTerm(s(p, "purchase_credit_term")) : "" })}
+          {isCus && field({ k: "sales_credit_term", label: t("เทอมชำระ (ลูกค้าจ่ายเรา)", "Payment term (customer pays)"), kind: "term", display: (p) => { const term = salesCreditTermOf(p as { sales_credit_term?: unknown }); return term ? formatCreditTerm(term) : ""; } })}
+          {showMoney && field({ k: "credit_limit", label: t("วงเงินเครดิต", "Credit limit"), kind: "money", display: (p) => fmtMoney(Number(p.credit_limit), cur) || t("ไม่จำกัด", "No limit") })}
+          {field({ k: "default_currency", label: t("สกุลเงิน", "Currency"), kind: "select", options: CURRENCIES })}
+          {field({ k: "purchase_lead_time", label: isSup ? t("ระยะส่งของ", "Lead time") : t("รอบวางบิล", "Billing cycle"), kind: "lead", display: (p) => s(p, "purchase_lead_time") ? formatLeadTime(s(p, "purchase_lead_time")) : "" })}
         </div>
       </section>
 
       {isSup && (
         <section>
-          <SecLab right={rel.materials.length > 0 && <button onClick={() => onTab("pr")} className="text-[12px] text-indigo-600 hover:underline">ดูทั้งหมด {rel.counts.materials} →</button>}>สินค้าที่ซื้อบ่อย</SecLab>
-          {frequent.length === 0 ? <div className="text-[12.5px] text-slate-400">ยังไม่มีสินค้าผูกกับร้านนี้</div> : (
+          <SecLab right={rel.materials.length > 0 && <button onClick={() => onTab("pr")} className="text-[12px] text-indigo-600 hover:underline">{t("ดูทั้งหมด", "View all")} {rel.counts.materials} →</button>} icon="package" color="#059669">{t("สินค้าที่ซื้อบ่อย", "Frequently bought")}</SecLab>
+          {frequent.length === 0 ? <div className="text-[12.5px] text-slate-400">{t("ยังไม่มีสินค้าผูกกับร้านนี้", "No products linked to this shop yet")}</div> : (
             <div className="flex gap-2 overflow-x-auto pb-1">
               {frequent.map((m) => (
                 <button key={m.id} onClick={() => m.sku_id && onOpenSku(m.sku_id)} title={`${m.sku_code} ${m.sku_name}`} className="flex-none w-[84px] text-left">
@@ -429,51 +445,58 @@ function OverviewTab({ partner, rel, isSup, isCus, showMoney, field, onOpenSku, 
 
       {isSup && recentPo.length > 0 && (
         <section>
-          <SecLab right={<button onClick={() => onTab("po")} className="text-[12px] text-indigo-600 hover:underline">ดูทั้งหมด {rel.purchase_orders.length} →</button>}>ใบสั่งซื้อล่าสุด</SecLab>
-          <div className="border border-slate-100 rounded-[10px] divide-y divide-slate-100">
+          <SecLab right={<button onClick={() => onTab("po")} className="text-[12px] text-indigo-600 hover:underline">{t("ดูทั้งหมด", "View all")} {rel.purchase_orders.length} →</button>} icon="shopping-cart" color="#4f46e5">{t("ใบสั่งซื้อล่าสุด", "Recent purchase orders")}</SecLab>
+          <div className="border border-slate-200 rounded-xl divide-y divide-slate-100">
             {recentPo.map((p) => <PoRow key={p.id} p={p} partner={partner} onOpen={onOpenPo} />)}
           </div>
         </section>
       )}
 
       <section>
-        <SecLab>โน้ตสั้นของร้าน</SecLab>
-        {field({ k: "notes", label: "โน้ต (โชว์ในหน้าร้าน)", kind: "textarea", ph: "เช่น ส่งช้าช่วงตรุษจีน · ต้องสั่งขั้นต่ำ 500 ชิ้น" })}
+        <SecLab icon="note" color="#d97706">{t("โน้ตสั้นของร้าน", "Shop note")}</SecLab>
+        {field({ k: "notes", label: t("โน้ต (โชว์ในหน้าร้าน)", "Note (shown on shop)"), kind: "textarea", ph: t("เช่น ส่งช้าช่วงตรุษจีน · ต้องสั่งขั้นต่ำ 500 ชิ้น", "e.g. slow around Chinese New Year · min. order 500 pcs") })}
       </section>
     </div>
   );
 }
 
 function ContactTab({ field, china }: { field: FieldFn; china: boolean }) {
-  const G = ({ title, children }: { title: string; children: ReactNode }) => (
-    <section><SecLab>{title}</SecLab><div className="grid grid-cols-1 sm:grid-cols-2 gap-x-5">{children}</div></section>
+  const t = useT();
+  // หมวดเป็นกล่องมีกรอบ + ไอคอนเส้นสี (แต่ง drawer 2026-12-10 ข้อเสนอ 6)
+  const G = ({ title, icon, color, children }: { title: string; icon: string; color: string; children: ReactNode }) => (
+    <section className="rounded-xl border border-slate-200 bg-white px-3.5 pt-3 pb-1.5">
+      <SecLab icon={icon} color={color}>{title}</SecLab>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-5">{children}</div>
+    </section>
   );
   return (
-    <div className="space-y-5">
-      <G title="ติดต่อ">
-        {field({ k: "phone", label: "เบอร์โทร" })}{field({ k: "mobile", label: "มือถือ" })}
+    <div className="grid gap-3 lg:grid-cols-2">
+      <G title={t("ติดต่อ", "Contact")} icon="phone" color="#059669">
+        {field({ k: "phone", label: t("เบอร์โทร", "Phone") })}{field({ k: "mobile", label: t("มือถือ", "Mobile") })}
         {field({ k: "line_id", label: "LINE ID" })}{field({ k: "wechat_id", label: "WeChat ID" })}
-        {field({ k: "email", label: "อีเมล" })}{field({ k: "website", label: "เว็บไซต์ / ลิงก์ร้าน" })}
-        {field({ k: "sale_name", label: "ผู้ติดต่อขาย" })}
+        {field({ k: "email", label: t("อีเมล", "Email") })}{field({ k: "website", label: t("เว็บไซต์ / ลิงก์ร้าน", "Website / shop link") })}
+        {field({ k: "sale_name", label: t("ผู้ติดต่อขาย", "Sales contact") })}
       </G>
-      <G title="ที่อยู่">
-        {field({ k: "address_line", label: "ที่อยู่" })}{field({ k: "sub_district", label: "ตำบล/แขวง" })}
-        {field({ k: "district", label: "อำเภอ/เขต" })}{field({ k: "province", label: "จังหวัด" })}
-        {field({ k: "postal_code", label: "รหัสไปรษณีย์" })}{field({ k: "country", label: "ประเทศ" })}
+      <G title={t("ที่อยู่", "Address")} icon="map-pin" color="#e11d48">
+        {field({ k: "address_line", label: t("ที่อยู่", "Address") })}{field({ k: "sub_district", label: t("ตำบล/แขวง", "Sub-district") })}
+        {field({ k: "district", label: t("อำเภอ/เขต", "District") })}{field({ k: "province", label: t("จังหวัด", "Province") })}
+        {field({ k: "postal_code", label: t("รหัสไปรษณีย์", "Postal code") })}{field({ k: "country", label: t("ประเทศ", "Country") })}
       </G>
-      <G title="ภาษี">{field({ k: "tax_id", label: "เลขผู้เสียภาษี", ph: "13 หลัก" })}{field({ k: "tax_branch", label: "สาขา", ph: "สำนักงานใหญ่ / 00000" })}</G>
-      <G title="ธนาคาร">{field({ k: "bank_name_brief", label: "ธนาคาร" })}{field({ k: "account_number", label: "เลขบัญชี" })}{field({ k: "bank_account_name", label: "ชื่อบัญชี" })}</G>
+      <G title={t("ภาษี", "Tax")} icon="receipt" color="#d97706">
+        {field({ k: "tax_id", label: t("เลขผู้เสียภาษี", "Tax ID"), ph: t("13 หลัก", "13 digits") })}{field({ k: "tax_branch", label: t("สาขา", "Branch"), ph: t("สำนักงานใหญ่ / 00000", "Head office / 00000") })}
+      </G>
+      <G title={t("ธนาคาร", "Bank")} icon="building-bank" color="#4f46e5">
+        {field({ k: "bank_name_brief", label: t("ธนาคาร", "Bank") })}{field({ k: "account_number", label: t("เลขบัญชี", "Account no.") })}{field({ k: "bank_account_name", label: t("ชื่อบัญชี", "Account name") })}
+      </G>
       {china && (
-        <section><SecLab>ร้านจีน</SecLab>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-5">
-            {field({ k: "shop_country", label: "ประเทศร้าน", ph: "เช่น จีน" })}
-            <div>
-              {field({ k: "is_taobao", label: "ร้าน Taobao", kind: "toggle" })}
-              {field({ k: "ship_before_pay", label: "ส่งก่อนจ่ายได้", kind: "toggle" })}
-              {field({ k: "buy_bill", label: "ออกบิลซื้อได้", kind: "toggle" })}
-            </div>
+        <G title={t("ร้านจีน", "China shop")} icon="world" color="#e11d48">
+          {field({ k: "shop_country", label: t("ประเทศร้าน", "Shop country"), ph: t("เช่น จีน", "e.g. China") })}
+          <div>
+            {field({ k: "is_taobao", label: t("ร้าน Taobao", "Taobao shop"), kind: "toggle" })}
+            {field({ k: "ship_before_pay", label: t("ส่งก่อนจ่ายได้", "Ships before payment"), kind: "toggle" })}
+            {field({ k: "buy_bill", label: t("ออกบิลซื้อได้", "Can issue bill"), kind: "toggle" })}
           </div>
-        </section>
+        </G>
       )}
     </div>
   );
@@ -527,7 +550,7 @@ function ProductsTab({ rows, total, onOpen }: { rows: Material[]; total: number;
             ))}
           </div>
         ) : (
-          <div className="border border-slate-100 rounded-[10px] divide-y divide-slate-100">
+          <div className="border border-slate-200 rounded-xl divide-y divide-slate-100">
             {shown.map((r) => (
               <button key={r.id} onClick={() => r.sku_id && onOpen(r.sku_id)} className="w-full text-left flex items-center gap-3 px-3 py-2 hover:bg-slate-50">
                 <Thumb img={r.img} size={44} />
@@ -590,7 +613,7 @@ function PoTab({ rows, partner, onOpen }: { rows: PoItem[]; partner: Partner; on
         <span className="ml-auto text-[12px] text-slate-500">รวม <b className="text-slate-800">{fmtByCur(total)}</b></span>
       </div>
       {list.length === 0 ? <div className="py-8 text-center text-slate-400 text-[13px]">ไม่มีใบในกลุ่มนี้</div> : (
-        <div className="border border-slate-100 rounded-[10px] divide-y divide-slate-100">{list.map((p) => <PoRow key={p.id} p={p} partner={partner} onOpen={onOpen} />)}</div>
+        <div className="border border-slate-200 rounded-xl divide-y divide-slate-100">{list.map((p) => <PoRow key={p.id} p={p} partner={partner} onOpen={onOpen} />)}</div>
       )}
       <p className="text-[11px] text-slate-400 mt-2">กดใบเพื่อเปิดรายละเอียด · สถานะจ่ายเงินตามเครดิตของร้าน</p>
     </div>
@@ -606,7 +629,7 @@ function BillsTab({ rows }: { rows: Bill[] }) {
   );
   const tone = (st: string | null) => st === "โอนแล้ว" ? "green" : st === "ยกเลิก" ? "slate" : "amber";
   return (
-    <div className="border border-slate-100 rounded-[10px] divide-y divide-slate-100">
+    <div className="border border-slate-200 rounded-xl divide-y divide-slate-100">
       {rows.map((c) => (
         <a key={c.id} href={`/app/china-pay?bill=${encodeURIComponent(c.id)}`} target="_blank" rel="noopener noreferrer" className="flex items-center gap-3 px-3 py-2.5 hover:bg-slate-50 no-underline text-inherit">
           <div className="w-9 h-9 rounded-lg bg-slate-100 text-slate-500 flex items-center justify-center flex-none"><Icon name="yuan" /></div>
@@ -631,7 +654,7 @@ function PriceTab({ rows, onOpenSku, onOpenPo }: { rows: PriceRow[]; onOpenSku: 
   return (
     <div>
       <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหาสินค้า…" className="h-8 w-full mb-3 border border-slate-200 rounded-lg px-2.5 text-[12.5px] focus:outline-2 focus:outline-indigo-500" />
-      <div className="border border-slate-100 rounded-[10px] divide-y divide-slate-100">
+      <div className="border border-slate-200 rounded-xl divide-y divide-slate-100">
         {list.map((r) => {
           const now = r.points[0]; const pct = r.change_pct; const isOpen = open === r.sku_id;
           return (
@@ -666,7 +689,7 @@ function PriceTab({ rows, onOpenSku, onOpenPo }: { rows: PriceRow[]; onOpenSku: 
 function QuotesTab({ rows }: { rows: Related["offer_sheets"] }) {
   if (rows.length === 0) return <div className="py-10 text-center text-slate-400 text-[13px]">ยังไม่มีใบเสนอราคา</div>;
   return (
-    <div className="border border-slate-100 rounded-[10px] divide-y divide-slate-100">
+    <div className="border border-slate-200 rounded-xl divide-y divide-slate-100">
       {rows.map((o) => (
         <div key={o.id} className="flex items-center gap-3 px-3 py-2.5">
           <div className="w-9 h-9 rounded-lg bg-slate-100 text-slate-500 flex items-center justify-center flex-none"><Icon name="receipt" /></div>

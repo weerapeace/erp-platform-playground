@@ -19,11 +19,16 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { ColumnDef } from "@tanstack/react-table";
 import { DataTable, type BulkAction, type DataTableView, type RowAction } from "@/components/data-table";
+import type { StatFilterCard } from "@/components/stat-filter-cards";
+import { StatFilterCardsCustom } from "@/components/stat-filter-cards/custom";
+import { Icon } from "@/components/icon";
+import { useT } from "@/components/i18n";
 import { AppLogo, LogoPicker } from "@/components/logo-picker";
 import { formatDate } from "@/lib/date";
 import { todayTH } from "@/lib/partner-insights";
 import type { PartnerSummaryRow } from "@/app/api/partners/summary/route";
 import { apiFetch } from "@/lib/api";
+import { tr } from "@/lib/lang";
 import { useOpenParam, useNewParam } from "@/lib/open-param";
 import { useToast } from "@/components/toast";
 import { useAuth } from "@/components/auth";
@@ -44,7 +49,7 @@ const RecordHistoryDrawer = nextDynamic(() => import("@/components/activity-feed
 const DuplicateScanModal = nextDynamic(() => import("./duplicate-scan").then((m) => m.DuplicateScanModal), { ssr: false });
 
 type Partner = Record<string, unknown> & { id: string };
-type Tab = "all" | "customer" | "supplier" | "china" | "suspect" | "incomplete" | "trash";
+type Tab = "all" | "customer" | "supplier" | "china" | "suspect" | "incomplete" | "due" | "trash";
 type Mode = "view" | "edit" | "create";
 
 const s = (p: Partner | null, k: string): string => { const v = p?.[k]; return v == null ? "" : String(v); };
@@ -60,10 +65,11 @@ const CUR_SYM: Record<string, string> = { CNY: "¥", RMB: "¥", YUAN: "¥", USD:
 function money(v: unknown, cur: string) { const n = Number(v); return n > 0 ? (CUR_SYM[(cur || "THB").toUpperCase()] ?? "") + n.toLocaleString("th-TH") + (CUR_SYM[(cur || "").toUpperCase()] ? "" : ` ${cur}`) : ""; }
 
 function Badges({ p }: { p: Partner }) {
+  const t = useT();
   return (
     <div className="flex gap-1 flex-wrap">
-      {b(p, "is_customer") && <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-blue-50 text-blue-700">ลูกค้า</span>}
-      {b(p, "is_supplier") && <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700">ผู้จำหน่าย</span>}
+      {b(p, "is_customer") && <span className="inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-full bg-sky-50 text-sky-700"><Icon name="user-heart" />{t("ลูกค้า", "Customer")}</span>}
+      {b(p, "is_supplier") && <span className="inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700"><Icon name="truck" />{t("ผู้จำหน่าย", "Supplier")}</span>}
     </div>
   );
 }
@@ -85,6 +91,7 @@ const lineUrl = (id: string) => `https://line.me/R/ti/p/${id.startsWith("@") ? i
 const THB = (n: number) => n.toLocaleString("th-TH", { maximumFractionDigits: 0 });
 
 export function PartnerManager() {
+  const t = useT();
   const toast = useToast();
   const router = useRouter();
   const { can } = useAuth();
@@ -152,6 +159,7 @@ export function PartnerManager() {
     suspect: active.filter((p) => sum[p.id]?.suspectSupplier).length,
     // ตัวเลขบนการ์ด = รายที่เคยออกเอกสารแล้ว และขาดช่องที่เอกสารต้องพิมพ์ (กรอกพวกนี้ก่อนคุ้มสุด)
     incomplete: inc.filter((r) => r.doc_count > 0 && r.missing_required).length,
+    due: active.filter((p) => Number(sum[p.id]?.overdueDocs) > 0).length,
     trash: trash.length,
   }), [active, trash, inc, sum]);
 
@@ -189,6 +197,7 @@ export function PartnerManager() {
       if (tab === "supplier") return b(p, "is_supplier");
       if (tab === "china") return isChina(p);
       if (tab === "suspect") return !!sum[p.id]?.suspectSupplier;
+      if (tab === "due") return Number(sum[p.id]?.overdueDocs) > 0;
       return true;
     }).map(toRow);
   }, [tab, active, trash, sum, toRow]);
@@ -232,7 +241,7 @@ export function PartnerManager() {
   const bulkPatch = useCallback(async (rows: Partner[], change: (p: Partner) => Record<string, unknown>, done: string) => {
     const edits = rows.map((p) => ({ id: p.id, changes: change(p) }))
       .filter((e) => Object.entries(e.changes).some(([k, v]) => (rows.find((r) => r.id === e.id)?.[k] ?? null) !== v));
-    if (!edits.length) { toast.info("ทุกรายเป็นแบบนี้อยู่แล้ว"); return; }
+    if (!edits.length) { toast.info(tr("ทุกรายเป็นแบบนี้อยู่แล้ว", "Already set")); return; }
     const before = edits.map((e) => { const p = rows.find((r) => r.id === e.id)!; return { id: e.id, changes: Object.fromEntries(Object.keys(e.changes).map((k) => [k, p[k] ?? null])) }; });
     const send = async (list: typeof edits) => {
       const res = await apiFetch("/api/master-v2/partners/bulk-update", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ edits: list }) });
@@ -245,216 +254,211 @@ export function PartnerManager() {
     try {
       await send(edits);
       setResetSel((k) => k + 1);
-      toast.undo(`${done} ${edits.length} ราย`, async () => {
-        try { await send(before); toast.success("ย้อนกลับแล้ว"); } catch (e) { toast.error(e instanceof Error ? e.message : "ย้อนกลับไม่สำเร็จ"); }
+      toast.undo(`${done} ${edits.length} ${tr("ราย", "partners")}`, async () => {
+        try { await send(before); toast.success(tr("ย้อนกลับแล้ว", "Undone")); } catch (e) { toast.error(e instanceof Error ? e.message : tr("ย้อนกลับไม่สำเร็จ", "Undo failed")); }
       }, { ms: 10000 });
       void loadSum(); void loadInc();
     } catch (e) { toast.error(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ"); }
     finally { setBusy(false); }
   }, [toast, loadSum, loadInc]);
 
-  const toSupplierOnly = (rows: Partner[]) => bulkPatch(rows, () => ({ is_supplier: true, is_customer: false }), "เปลี่ยนเป็นผู้จำหน่ายแล้ว");
-  const addSupplier = (rows: Partner[]) => bulkPatch(rows, () => ({ is_supplier: true }), "ติดป้ายผู้จำหน่ายเพิ่มแล้ว");
-  const copy = (text: string) => { void navigator.clipboard?.writeText(text).then(() => toast.success(`คัดลอก ${text} แล้ว`)).catch(() => toast.error("คัดลอกไม่ได้")); };
+  const toSupplierOnly = (rows: Partner[]) => bulkPatch(rows, () => ({ is_supplier: true, is_customer: false }), tr("เปลี่ยนเป็นผู้จำหน่ายแล้ว", "Changed to supplier"));
+  const addSupplier = (rows: Partner[]) => bulkPatch(rows, () => ({ is_supplier: true }), tr("ติดป้ายผู้จำหน่ายเพิ่มแล้ว", "Supplier tag added"));
+  const copy = (text: string) => { void navigator.clipboard?.writeText(text).then(() => toast.success(tr(`คัดลอก ${text} แล้ว`, `Copied ${text}`))).catch(() => toast.error(tr("คัดลอกไม่ได้", "Copy failed"))); };
 
+  // ตารางแบบ A (เจ้าของเลือก 2026-12-10): ทุกช่องบรรทัดเดียว ตัวเล็กลง ป้ายประเภทเป็นจุดสี — รายละเอียดเต็มอยู่ใน drawer / ชี้ดู
   const columns = useMemo<ColumnDef<Row>[]>(() => [
     {
-      id: "_name", accessorKey: "_name", header: "Partner", size: 250,
+      id: "_name", accessorKey: "_name", header: "Partner", size: 230,
       cell: ({ row: { original: p } }) => (
-        <div className="flex items-center gap-2.5 min-w-0">
-          <PartnerAvatar p={p} />
-          <div className="min-w-0"><div className="font-semibold text-[13px] truncate max-w-[210px]" title={p._name}>{p._name}</div><div className="text-[11px] text-slate-400 font-mono">{s(p, "code") || "—"}</div></div>
+        <div className="flex items-center gap-2 min-w-0" title={`${p._name}${s(p, "code") ? ` · ${s(p, "code")}` : ""}`}>
+          <PartnerAvatar p={p} size={22} />
+          <span className="font-medium text-[12.5px] truncate">{p._name}</span>
         </div>
       ),
     },
     {
-      id: "_type", accessorKey: "_type", header: "ประเภท", size: 170, meta: { filterType: "select" },
-      cell: ({ row: { original: p } }) => (
-        <div className="space-y-1">
-          <Badges p={p} />
-          {p._suspect && (
-            <div className="text-[10.5px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-1.5 py-1 leading-snug" onClick={(e) => e.stopPropagation()}>
-              <span title={`มีสินค้า ${sum[p.id]?.items ?? 0} รายการ · ใบสั่งซื้อ ${sum[p.id]?.buyCount ?? 0} ใบ ผูกกับร้านนี้`}>น่าจะเป็นผู้จำหน่าย?</span>
-              {canEdit && <span className="flex gap-1.5 mt-0.5">
-                <button type="button" disabled={busy} className="underline hover:text-amber-950" onClick={() => void toSupplierOnly([p])}>เปลี่ยน</button>
-                <button type="button" disabled={busy} className="underline hover:text-amber-950" onClick={() => void addSupplier([p])}>เป็นทั้งสอง</button>
-              </span>}
-            </div>
-          )}
-        </div>
-      ),
+      id: "_type", accessorKey: "_type", header: t("ประเภท", "Type"), size: 130, meta: { filterType: "select" },
+      cell: ({ row: { original: p } }) => {
+        const cus = b(p, "is_customer"), sup = b(p, "is_supplier");
+        const label = cus && sup ? t("ทั้งสอง", "Both") : sup ? t("ผู้จำหน่าย", "Supplier") : cus ? t("ลูกค้า", "Customer") : "—";
+        const dot = cus && sup ? "bg-violet-500" : sup ? "bg-emerald-500" : cus ? "bg-sky-500" : "bg-slate-300";
+        return (
+          <div className="flex items-center gap-1.5 text-[12px] whitespace-nowrap min-w-0">
+            <span className={`h-[7px] w-[7px] rounded-full flex-none ${dot}`} />{label}
+            {p._suspect && (
+              <span onClick={(e) => e.stopPropagation()} className="inline-flex items-center gap-1 text-[10.5px] px-1.5 rounded bg-amber-50 text-amber-700"
+                title={t(`น่าจะเป็นผู้จำหน่าย — มีสินค้า ${sum[p.id]?.items ?? 0} รายการ · ใบสั่งซื้อ ${sum[p.id]?.buyCount ?? 0} ใบ ผูกกับร้านนี้`, `Likely a supplier — ${sum[p.id]?.items ?? 0} items · ${sum[p.id]?.buyCount ?? 0} POs linked`)}>
+                <Icon name="alert-triangle" />
+                {canEdit && <>
+                  <button type="button" disabled={busy} className="underline hover:text-amber-900" onClick={() => void toSupplierOnly([p])}>{t("เปลี่ยน", "Switch")}</button>
+                  <button type="button" disabled={busy} className="underline hover:text-amber-900" onClick={() => void addSupplier([p])}>{t("ทั้งสอง", "Both")}</button>
+                </>}
+              </span>
+            )}
+          </div>
+        );
+      },
     },
-    { id: "_country", accessorKey: "_country", header: "ประเทศ", size: 80, meta: { filterType: "select" },
-      cell: ({ getValue }) => <span className={`text-[11px] px-2 py-0.5 rounded-full ${getValue() === "จีน" ? "bg-rose-50 text-rose-600" : "bg-slate-100 text-slate-600"}`}>{String(getValue())}</span> },
+    { id: "_country", accessorKey: "_country", header: t("ประเทศ", "Country"), size: 70, meta: { filterType: "select" },
+      cell: ({ getValue }) => <span className={`text-[12px] ${getValue() === "จีน" ? "text-rose-600" : "text-slate-500"}`}>{getValue() === "จีน" ? t("จีน", "China") : t("ไทย", "Thailand")}</span> },
     {
-      id: "_contact", accessorKey: "_contact", header: "ติดต่อ", size: 190, enableSorting: false,
+      id: "_contact", accessorKey: "_contact", header: t("ติดต่อ", "Contact"), size: 150, enableSorting: false,
       cell: ({ row: { original: p } }) => {
         const tel = s(p, "mobile") || s(p, "phone");
-        if (!tel && !s(p, "line_id") && !s(p, "wechat_id")) return <span className="text-slate-300">—</span>;
+        const others = [s(p, "line_id") && "LINE", s(p, "wechat_id") && "WeChat"].filter(Boolean).length;
+        if (!tel && !others) return <span className="text-slate-300">—</span>;
         return (
-          <div className="flex flex-col gap-0.5 text-[12px]" onClick={(e) => e.stopPropagation()}>
-            {tel && <a href={`tel:${tel.replace(/[^\d+]/g, "")}`} className="text-slate-700 hover:text-indigo-600 no-underline">📞 {tel}</a>}
-            {s(p, "line_id") && <a href={lineUrl(s(p, "line_id"))} target="_blank" rel="noreferrer" className="text-emerald-700 hover:underline no-underline">LINE {s(p, "line_id")}</a>}
-            {s(p, "wechat_id") && <button type="button" onClick={() => copy(s(p, "wechat_id"))} title="กดเพื่อคัดลอก ไปวางใน WeChat" className="text-left text-green-700 hover:underline">WeChat {s(p, "wechat_id")}</button>}
+          <div className="flex items-center gap-1.5 text-[12px] whitespace-nowrap min-w-0" onClick={(e) => e.stopPropagation()}>
+            {tel
+              ? <a href={`tel:${tel.replace(/[^\d+]/g, "")}`} className="inline-flex items-center gap-1 text-slate-700 hover:text-indigo-600 no-underline truncate"><Icon name="phone" className="text-emerald-600" />{tel}</a>
+              : s(p, "line_id") ? <a href={lineUrl(s(p, "line_id"))} target="_blank" rel="noreferrer" className="text-emerald-700 hover:underline no-underline truncate">LINE {s(p, "line_id")}</a>
+              : <button type="button" onClick={() => copy(s(p, "wechat_id"))} title={t("กดเพื่อคัดลอก ไปวางใน WeChat", "Click to copy for WeChat")} className="text-green-700 hover:underline truncate">WeChat {s(p, "wechat_id")}</button>}
+            {tel && others > 0 && <span className="text-[10.5px] text-slate-400" title={[s(p, "line_id") && `LINE ${s(p, "line_id")}`, s(p, "wechat_id") && `WeChat ${s(p, "wechat_id")}`].filter(Boolean).join(" · ")}>+{others}</span>}
           </div>
         );
       },
     },
-    { id: "province", accessorKey: "province", header: "จังหวัด", size: 110, meta: { filterType: "select" },
-      cell: ({ getValue }) => getValue() ? <span className="text-[12px]">{String(getValue())}</span> : <span className="text-slate-300">—</span> },
-    { id: "default_currency", accessorKey: "default_currency", header: "สกุลเงิน", size: 80, meta: { filterType: "select" } },
+    { id: "province", accessorKey: "province", header: t("จังหวัด", "Province"), size: 100, meta: { filterType: "select" },
+      cell: ({ getValue }) => getValue() ? <span className="text-[12px] text-slate-600">{String(getValue())}</span> : <span className="text-slate-300">—</span> },
+    { id: "default_currency", accessorKey: "default_currency", header: t("สกุลเงิน", "Currency"), size: 70, meta: { filterType: "select" },
+      cell: ({ getValue }) => <span className="text-[12px] text-slate-500">{String(getValue() || "—")}</span> },
     {
-      id: "_lastDate", accessorKey: "_lastDate", header: "ซื้อขายล่าสุด", size: 150,
+      id: "_lastDate", accessorKey: "_lastDate", header: t("ซื้อขายล่าสุด", "Last trade"), size: 110,
       cell: ({ row: { original: p } }) => {
         const sm = sum[p.id];
-        if (!sm || (!sm.buyCount && !sm.sellCount && !sm.items)) return <span className="text-slate-300">—</span>;
-        return (
-          <div className="text-[12px] leading-snug">
-            {p._lastDate && <div className="font-medium">{formatDate(p._lastDate)}</div>}
-            <div className="text-[11px] text-slate-400">{[sm.buyCount ? `ซื้อ ${sm.buyCount}` : "", sm.sellCount ? `ขาย ${sm.sellCount}` : "", sm.items ? `สินค้า ${sm.items}` : ""].filter(Boolean).join(" · ")}</div>
-          </div>
-        );
+        if (!sm || !p._lastDate) return <span className="text-slate-300">—</span>;
+        const detail = [sm.buyCount ? t(`ซื้อ ${sm.buyCount}`, `${sm.buyCount} buys`) : "", sm.sellCount ? t(`ขาย ${sm.sellCount}`, `${sm.sellCount} sales`) : "", sm.items ? t(`สินค้า ${sm.items}`, `${sm.items} items`) : ""].filter(Boolean).join(" · ");
+        return <span className="text-[12px] tabular-nums" title={detail}>{formatDate(p._lastDate)}</span>;
       },
     },
     {
-      id: "_open", accessorKey: "_open", header: "ยอดค้าง", size: 140, meta: { permission: "cashflow.view", filterType: "number" },
+      id: "_open", accessorKey: "_open", header: t("ยอดค้าง", "Outstanding"), size: 110, meta: { permission: "cashflow.view", filterType: "number" },
       cell: ({ row: { original: p } }) => {
         const sm = sum[p.id];
         if (!sm || !p._open) return <span className="text-slate-300">—</span>;
-        return (
-          <div className="text-[12px] leading-snug tabular-nums">
-            {!!sm.payOpen && <div>ต้องจ่าย {THB(sm.payOpen)}</div>}
-            {!!sm.recvOpen && <div>ต้องรับ {THB(sm.recvOpen)}</div>}
-            {!!sm.overdueDocs && <span className="text-[10.5px] px-1.5 rounded bg-red-50 text-red-600">เลยกำหนด {sm.overdueDocs} ใบ</span>}
-          </div>
-        );
+        const tip = [sm.payOpen ? t(`ต้องจ่าย ${THB(sm.payOpen)}`, `To pay ${THB(sm.payOpen)}`) : "", sm.recvOpen ? t(`ต้องรับ ${THB(sm.recvOpen)}`, `To receive ${THB(sm.recvOpen)}`) : "", sm.overdueDocs ? t(`เลยกำหนด ${sm.overdueDocs} ใบ`, `${sm.overdueDocs} overdue`) : ""].filter(Boolean).join(" · ");
+        return <span className={`text-[12px] tabular-nums ${sm.overdueDocs ? "text-red-600 font-medium" : "text-slate-700"}`} title={tip}>{sm.payOpen ? "−" : ""}{THB(p._open)}</span>;
       },
     },
     {
-      id: "nextDue", accessorFn: (p) => sum[p.id]?.nextDue ?? "", header: "ครบกำหนด", size: 110, meta: { permission: "cashflow.view" },
+      id: "nextDue", accessorFn: (p) => sum[p.id]?.nextDue ?? "", header: t("ครบกำหนด", "Due"), size: 90, meta: { permission: "cashflow.view" },
       cell: ({ getValue }) => { const d = String(getValue() || ""); return d ? <span className={`text-[12px] tabular-nums ${d < todayTH() ? "text-red-600 font-medium" : ""}`}>{formatDate(d)}</span> : <span className="text-slate-300">—</span>; },
     },
     {
-      id: "_credit", accessorKey: "_credit", header: "เครดิต / วงเงิน", size: 170, enableSorting: false,
+      id: "_credit", accessorKey: "_credit", header: t("เครดิต / วงเงิน", "Credit / limit"), size: 150, enableSorting: false,
       cell: ({ row: { original: p } }) => {
         const lim = Number(p.credit_limit);
         if (!p._credit && !(showMoney && lim > 0)) return <span className="text-slate-300">—</span>;
-        return (
-          <div className="flex flex-wrap gap-1">
-            {p._credit.split(" · ").filter(Boolean).map((t) => <span key={t} className="text-[10.5px] px-2 py-0.5 rounded-full bg-sky-50 text-sky-700">{t}</span>)}
-            {showMoney && lim > 0 && <span className="text-[10.5px] px-2 py-0.5 rounded-full bg-amber-50 text-amber-700">วงเงิน {money(lim, s(p, "default_currency") || "THB")}</span>}
-          </div>
-        );
+        const txt = [p._credit, showMoney && lim > 0 ? t(`วงเงิน ${money(lim, s(p, "default_currency") || "THB")}`, `Limit ${money(lim, s(p, "default_currency") || "THB")}`) : ""].filter(Boolean).join(" · ");
+        return <span className="text-[12px] text-sky-700 truncate block" title={txt}>{txt}</span>;
       },
     },
     {
-      id: "_gaps", accessorKey: "_gapCount", header: "ข้อมูลขาด", size: 150, meta: { filterType: "number" },
+      id: "_gaps", accessorKey: "_gapCount", header: t("ข้อมูลขาด", "Missing"), size: 110, meta: { filterType: "number" },
       cell: ({ row: { original: p } }) => p._gapCount
-        ? <div className="flex flex-wrap gap-1">{p._gaps.replace(/^ขาด /, "").split(", ").map((g) => <span key={g} className="text-[10.5px] px-1.5 py-0.5 rounded bg-amber-50 text-amber-700">ขาด{g}</span>)}</div>
-        : <span className="text-[11px] text-emerald-600">ครบ</span>,
+        ? <span className="text-[12px] text-amber-700 truncate block" title={p._gaps}>{t(`ขาด ${p._gapCount}`, `${p._gapCount} missing`)}</span>
+        : <span className="text-[12px] text-emerald-600">{t("ครบ", "Complete")}</span>,
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  ], [sum, canEdit, busy, showMoney]);
+  ], [sum, canEdit, busy, showMoney, t]);
 
   const views = useMemo<DataTableView[]>(() => [
-    { id: "all", label: "ทั้งหมด" },
-    { id: "gaps", label: "ข้อมูลไม่ครบ", filter: (r) => Number((r as Row)._gapCount) > 0 },
-    { id: "noterm", label: "ยังไม่ตั้งเครดิต", filter: (r) => !(r as Row)._credit },
-    { id: "active90", label: "ซื้อขายใน 90 วัน", filter: (r) => { const d = String((r as Row)._lastDate || ""); return !!d && d >= new Date(Date.now() - 90 * 864e5).toISOString().slice(0, 10); } },
+    { id: "all", label: t("ทั้งหมด", "All") },
+    { id: "gaps", label: t("ข้อมูลไม่ครบ", "Incomplete"), filter: (r) => Number((r as Row)._gapCount) > 0 },
+    { id: "noterm", label: t("ยังไม่ตั้งเครดิต", "No credit term"), filter: (r) => !(r as Row)._credit },
+    { id: "active90", label: t("ซื้อขายใน 90 วัน", "Traded in 90 days"), filter: (r) => { const d = String((r as Row)._lastDate || ""); return !!d && d >= new Date(Date.now() - 90 * 864e5).toISOString().slice(0, 10); } },
     ...(showMoney ? [
-      { id: "open", label: "มียอดค้าง", filter: (r: Record<string, unknown>) => Number((r as Row)._open) > 0 },
-      { id: "overdue", label: "เลยกำหนด", filter: (r: Record<string, unknown>) => Number(sum[String(r.id)]?.overdueDocs) > 0 },
+      { id: "open", label: t("มียอดค้าง", "Outstanding"), filter: (r: Record<string, unknown>) => Number((r as Row)._open) > 0 },
+      { id: "overdue", label: t("เลยกำหนด", "Overdue"), filter: (r: Record<string, unknown>) => Number(sum[String(r.id)]?.overdueDocs) > 0 },
     ] : []),
-  ], [showMoney, sum]);
+  ], [showMoney, sum, t]);
 
   const bulkActions = useMemo<BulkAction<Row>[]>(() => {
     if (!canEdit) return [];
-    if (tab === "trash") return [{ label: "↩ กู้คืน", onClick: (rows) => void bulkPatch(rows, () => ({ is_active: true }), "กู้คืนแล้ว") }];
+    if (tab === "trash") return [{ label: t("↩ กู้คืน", "↩ Restore"), onClick: (rows) => void bulkPatch(rows, () => ({ is_active: true }), t("กู้คืนแล้ว", "Restored")) }];
     return [
-      { label: "เปลี่ยนเป็นผู้จำหน่าย", onClick: (rows) => void toSupplierOnly(rows) },
-      { label: "+ ป้ายผู้จำหน่าย", onClick: (rows) => void addSupplier(rows) },
-      { label: "+ ป้ายลูกค้า", onClick: (rows) => void bulkPatch(rows, () => ({ is_customer: true }), "ติดป้ายลูกค้าเพิ่มแล้ว") },
-      { label: "เปลี่ยนเป็นลูกค้า", onClick: (rows) => void bulkPatch(rows, () => ({ is_customer: true, is_supplier: false }), "เปลี่ยนเป็นลูกค้าแล้ว") },
-      { label: "ตั้งเครดิต →", onClick: (rows) => router.push(`/cashflow/credit-terms?side=${rows.every((r) => b(r, "is_supplier")) ? "supplier" : "customer"}`) },
-      { label: "ย้ายไปถังขยะ", variant: "danger", onClick: (rows) => setToTrash(rows) },
+      { label: t("เปลี่ยนเป็นผู้จำหน่าย", "Make supplier"), onClick: (rows) => void toSupplierOnly(rows) },
+      { label: t("+ ป้ายผู้จำหน่าย", "+ Supplier tag"), onClick: (rows) => void addSupplier(rows) },
+      { label: t("+ ป้ายลูกค้า", "+ Customer tag"), onClick: (rows) => void bulkPatch(rows, () => ({ is_customer: true }), t("ติดป้ายลูกค้าเพิ่มแล้ว", "Customer tag added")) },
+      { label: t("เปลี่ยนเป็นลูกค้า", "Make customer"), onClick: (rows) => void bulkPatch(rows, () => ({ is_customer: true, is_supplier: false }), t("เปลี่ยนเป็นลูกค้าแล้ว", "Changed to customer")) },
+      { label: t("ตั้งเครดิต →", "Set credit →"), onClick: (rows) => router.push(`/cashflow/credit-terms?side=${rows.every((r) => b(r, "is_supplier")) ? "supplier" : "customer"}`) },
+      { label: t("ย้ายไปถังขยะ", "Move to trash"), variant: "danger", onClick: (rows) => setToTrash(rows) },
     ];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canEdit, tab, bulkPatch]);
+  }, [canEdit, tab, bulkPatch, t]);
 
   const rowActions = useMemo<RowAction<Row>[]>(() => [
-    { id: "open", label: "เปิดดู", onClick: (p) => openView(p), defaultPlacement: "menu" },
-    { id: "history", label: "ประวัติการแก้ไข", onClick: (p) => setHistory(p), defaultPlacement: "menu" },
+    { id: "open", label: t("เปิดดู", "Open"), onClick: (p) => openView(p), defaultPlacement: "menu" },
+    { id: "history", label: t("ประวัติการแก้ไข", "Edit history"), onClick: (p) => setHistory(p), defaultPlacement: "menu" },
     ...(canEdit ? [
       tab === "trash"
-        ? { id: "restore", label: "↩ กู้คืน", onClick: (p: Row) => void bulkPatch([p], () => ({ is_active: true }), "กู้คืนแล้ว"), defaultPlacement: "menu" as const }
-        : { id: "trash", label: "ย้ายไปถังขยะ", variant: "danger" as const, onClick: (p: Row) => setToTrash([p]), defaultPlacement: "menu" as const },
+        ? { id: "restore", label: t("↩ กู้คืน", "↩ Restore"), onClick: (p: Row) => void bulkPatch([p], () => ({ is_active: true }), t("กู้คืนแล้ว", "Restored")), defaultPlacement: "menu" as const }
+        : { id: "trash", label: t("ย้ายไปถังขยะ", "Move to trash"), variant: "danger" as const, onClick: (p: Row) => setToTrash([p]), defaultPlacement: "menu" as const },
     ] : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  ], [canEdit, tab, bulkPatch]);
+  ], [canEdit, tab, bulkPatch, t]);
 
-  const TABS: { key: Tab; label: string; n: number }[] = [
-    { key: "all", label: "ทั้งหมด", n: counts.all },
-    { key: "customer", label: "ลูกค้า", n: counts.customer },
-    { key: "supplier", label: "ผู้จำหน่าย", n: counts.supplier },
-    { key: "china", label: "ร้านจีน", n: counts.china },
-    { key: "suspect", label: "ป้ายน่าสงสัย", n: counts.suspect },
-    { key: "incomplete", label: "ข้อมูลไม่ครบ", n: counts.incomplete },
-    { key: "trash", label: "ถังขยะ", n: counts.trash },
+  // การ์ดกดกรอง = ของกลาง StatFilterCardsCustom (แต่งได้ · เจ้าของเลือก 2026-12-10) — แทนการ์ดใหญ่ + แถบชิปซ้ำเดิม · ถังขยะย้ายไปไอคอนบนหัวหน้า
+  const STAT_CARDS: StatFilterCard[] = [
+    { key: "all", label: t("ทั้งหมด", "All"), value: counts.all, color: "#4f46e5", icon: <Icon name="users-group" />, keep: true },
+    { key: "customer", label: t("ลูกค้า", "Customers"), value: counts.customer, color: "#0284c7", icon: <Icon name="user-heart" /> },
+    { key: "supplier", label: t("ผู้จำหน่าย", "Suppliers"), value: counts.supplier, color: "#059669", icon: <Icon name="truck" /> },
+    { key: "china", label: t("ร้านจีน", "China shops"), value: counts.china, color: "#e11d48", icon: <Icon name="world" /> },
+    { key: "suspect", label: t("ป้ายน่าสงสัย", "Suspect label"), value: counts.suspect, color: "#d97706", icon: <Icon name="alert-triangle" />,
+      hint: t("ติดลูกค้า แต่มีสินค้า/ใบสั่งซื้อ", "Tagged customer but has items/POs") },
+    { key: "incomplete", label: t("ข้อมูลไม่ครบ", "Incomplete"), value: incLoading ? null : counts.incomplete, color: "#ea580c", icon: <Icon name="clipboard-list" />,
+      hint: t("เฉพาะรายที่ออกเอกสารแล้ว", "Only partners with documents") },
+    ...(showMoney ? [{ key: "due", label: t("เลยกำหนด", "Overdue"), value: counts.due, color: "#db2777", icon: <Icon name="clock" />,
+      hint: t("มีเอกสารเลยกำหนดชำระ", "Has overdue documents") }] : []),
   ];
-  const STATS: { key: Tab; label: string; n: number; color: string; rail: string; hint?: string }[] = [
-    { key: "all", label: "ทั้งหมด", n: counts.all, color: "text-slate-800", rail: "bg-indigo-500" },
-    { key: "customer", label: "ลูกค้า", n: counts.customer, color: "text-blue-600", rail: "bg-blue-500" },
-    { key: "supplier", label: "ผู้จำหน่าย", n: counts.supplier, color: "text-emerald-600", rail: "bg-emerald-500" },
-    { key: "china", label: "ร้านจีน", n: counts.china, color: "text-rose-600", rail: "bg-rose-500" },
-    { key: "suspect", label: "ป้ายน่าสงสัย", n: counts.suspect, color: counts.suspect > 0 ? "text-amber-600" : "text-slate-300", rail: "bg-amber-500", hint: "ติดลูกค้า แต่มีสินค้า/ใบสั่งซื้อ" },
-    { key: "incomplete", label: "ข้อมูลไม่ครบ", n: counts.incomplete, color: counts.incomplete > 0 ? "text-amber-600" : "text-slate-300", rail: "bg-amber-500", hint: "เฉพาะรายที่ออกเอกสารแล้ว" },
-  ];
+  const headBtn = "h-9 px-3 text-[12.5px] font-medium border border-slate-200 bg-white text-slate-600 rounded-[10px] hover:bg-slate-50 inline-flex items-center gap-1.5 no-underline";
 
   return (
     <div className="p-3 sm:p-5 max-w-[1400px] mx-auto">
-      <div className="flex items-start justify-between gap-3 flex-wrap mb-4">
-        <div>
-          <h1 className="text-[22px] font-bold tracking-tight flex items-center gap-2.5">🤝 Partners <span className="text-[15px] font-semibold text-slate-400 tabular-nums">{counts.all}</span></h1>
-          <p className="mt-1 text-[13px] text-slate-500">ลูกค้า &amp; ผู้จำหน่าย — ติดต่อ ที่อยู่ ภาษี เครดิต และธนาคาร รวมที่เดียว</p>
+      <div className="flex items-start justify-between gap-3 flex-wrap mb-3">
+        <div className="min-w-0">
+          <h1 className="text-[20px] font-bold tracking-tight flex items-center gap-2">
+            <Icon name="users-group" className="text-indigo-600" /> Partners <span className="text-[14px] font-semibold text-slate-400 tabular-nums">{counts.all}</span>
+          </h1>
+          <p className="mt-0.5 text-[12.5px] text-slate-500 hidden sm:block">{t("ลูกค้า และผู้จำหน่าย — ติดต่อ ที่อยู่ ภาษี เครดิต และธนาคาร รวมที่เดียว", "Customers and suppliers — contacts, addresses, tax, credit and bank in one place")}</p>
         </div>
-        <div className="flex gap-2 flex-wrap">
-          <Link href="/cashflow/credit-terms" className="h-[38px] px-3.5 text-[12.5px] font-semibold border border-slate-200 bg-white text-slate-600 rounded-[10px] hover:bg-slate-50 inline-flex items-center no-underline">💳 จัดการเครดิตเทอม</Link>
-          <button onClick={() => setDupOpen(true)} title="หาคู่ค้า/ร้านที่ชื่อคล้ายกันมาก (มักเกิดจากพิมพ์ชื่อไม่เหมือนเดิมตอนสร้างใหม่)"
-            className="h-[38px] px-3.5 text-[12.5px] font-semibold border border-slate-200 bg-white text-slate-600 rounded-[10px] hover:bg-slate-50">🔍 สแกนร้านซ้ำ</button>
-          {canCreate && <button onClick={openCreate} className="h-[38px] px-4 text-[13px] font-semibold bg-indigo-600 text-white rounded-[10px] hover:bg-indigo-700">＋ เพิ่ม Partner</button>}
-        </div>
-      </div>
-
-      <div className="grid grid-cols-3 md:grid-cols-6 gap-2 sm:gap-3 mb-4">
-        {STATS.map((st) => (
-          <button key={st.key} onClick={() => setTab(st.key)} title={st.hint}
-            className={`relative overflow-hidden text-left bg-white border rounded-[14px] px-3 sm:px-4 py-2.5 sm:py-3.5 transition hover:-translate-y-px ${tab === st.key ? "border-indigo-300 ring-1 ring-indigo-200" : "border-slate-200 hover:border-indigo-300"}`}>
-            <span className={`absolute left-0 top-0 bottom-0 w-[3px] ${st.rail}`} />
-            <div className="text-[11.5px] sm:text-[12px] text-slate-500 truncate">{st.label}</div>
-            <div className={`text-[20px] sm:text-[26px] font-bold mt-0.5 tabular-nums ${st.color}`}>{st.key === "incomplete" && incLoading ? <Spinner /> : st.n}</div>
-            {st.hint && <div className="text-[10.5px] text-slate-400 truncate hidden sm:block">{st.hint}</div>}
+        <div className="flex gap-1.5 flex-wrap items-center">
+          <Link href="/cashflow/credit-terms" className={headBtn} title={t("จัดการเครดิตเทอม", "Manage credit terms")}>
+            <Icon name="credit-card" className="text-sky-600" /><span className="hidden sm:inline">{t("เครดิตเทอม", "Credit terms")}</span>
+          </Link>
+          <button onClick={() => setDupOpen(true)} className={headBtn}
+            title={t("หาคู่ค้า/ร้านที่ชื่อคล้ายกันมาก (มักเกิดจากพิมพ์ชื่อไม่เหมือนเดิมตอนสร้างใหม่)", "Find partners with very similar names (often typed differently when created)")}>
+            <Icon name="copy" className="text-emerald-600" /><span className="hidden sm:inline">{t("สแกนร้านซ้ำ", "Find duplicates")}</span>
           </button>
-        ))}
-      </div>
-
-      <div className="overflow-x-auto mb-3 -mx-3 px-3 sm:mx-0 sm:px-0">
-        <div className="inline-flex bg-white border border-slate-200 rounded-[11px] p-[3px] gap-0.5 whitespace-nowrap">
-          {TABS.map((t) => (
-            <button key={t.key} onClick={() => setTab(t.key)}
-              className={`text-[13px] font-semibold px-3 py-[7px] rounded-lg transition flex items-center gap-1.5 ${tab === t.key ? "bg-indigo-50 text-indigo-700" : "text-slate-500 hover:bg-slate-50"}`}>
-              {t.label} <span className="text-[11px] text-slate-400 tabular-nums">{t.n}</span>
+          <button onClick={() => setTab(tab === "trash" ? "all" : "trash")} aria-pressed={tab === "trash"}
+            className={`${headBtn} ${tab === "trash" ? "!border-rose-300 !bg-rose-50 !text-rose-700" : ""}`}
+            title={t(`ถังขยะ — คู่ค้าที่ปิดใช้งาน ${counts.trash} ราย (กู้คืนได้)`, `Trash — ${counts.trash} deactivated partners (restorable)`)}>
+            <Icon name="trash" className="text-rose-500" />
+            {counts.trash > 0 && <span className="text-[11px] tabular-nums px-1.5 rounded-full bg-rose-50 text-rose-600">{counts.trash}</span>}
+          </button>
+          {canCreate && (
+            <button onClick={openCreate} className="h-9 px-3.5 text-[13px] font-semibold bg-indigo-600 text-white rounded-[10px] hover:bg-indigo-700 inline-flex items-center gap-1.5">
+              <Icon name="plus" /><span className="hidden sm:inline">{t("เพิ่ม Partner", "Add partner")}</span>
             </button>
-          ))}
+          )}
         </div>
       </div>
+
+      {tab === "trash" ? (
+        <div className="mb-3 flex items-center gap-3 flex-wrap text-[12.5px] bg-rose-50/60 border border-rose-200 text-rose-800 rounded-[10px] px-3.5 py-2.5">
+          <Icon name="trash" />
+          <span className="flex-1 min-w-[200px]">{t("ถังขยะ = คู่ค้าที่ปิดใช้งานแล้ว ไม่โชว์ในตัวเลือกคู่ค้า แต่เอกสารเก่ายังอ้างถึงได้ · ติ๊กแล้วกด “กู้คืน” เพื่อนำกลับมา",
+            "Trash = deactivated partners, hidden from pickers but old documents still refer to them · tick and press “Restore” to bring back")}</span>
+          <button onClick={() => setTab("all")} className="h-8 px-3 rounded-lg bg-white border border-rose-200 text-rose-700 font-medium hover:bg-rose-50">{t("← กลับรายชื่อ", "← Back to list")}</button>
+        </div>
+      ) : (
+        <StatFilterCardsCustom scope="partners" cards={STAT_CARDS} value={tab} onChange={(k) => setTab(k as Tab)} defaultHidden={["due"]} className="mb-3" />
+      )}
       {tab === "suspect" && counts.suspect > 0 && (
         <div className="mb-3 text-[12.5px] bg-amber-50 border border-amber-200 text-amber-800 rounded-[10px] px-3.5 py-2.5">
-          รายเหล่านี้ติดป้าย &quot;ลูกค้า&quot; อย่างเดียว แต่มีสินค้าหรือใบสั่งซื้อผูกกับร้าน — น่าจะเป็นผู้จำหน่าย · กด &quot;เปลี่ยน&quot; ทีละราย หรือติ๊กหลายรายแล้วเลือกคำสั่งด้านล่าง (ย้อนกลับได้)
-        </div>
-      )}
-      {tab === "trash" && (
-        <div className="mb-3 text-[12.5px] bg-slate-50 border border-slate-200 text-slate-600 rounded-[10px] px-3.5 py-2.5">
-          ถังขยะ = คู่ค้าที่ปิดใช้งานแล้ว ไม่โชว์ในตัวเลือกคู่ค้า แต่เอกสารเก่ายังอ้างถึงได้ · กด &quot;↩ กู้คืน&quot; เพื่อนำกลับมา
+          {t("รายเหล่านี้ติดป้าย “ลูกค้า” อย่างเดียว แต่มีสินค้าหรือใบสั่งซื้อผูกกับร้าน — น่าจะเป็นผู้จำหน่าย · กด “เปลี่ยน” ทีละราย หรือติ๊กหลายรายแล้วเลือกคำสั่งด้านล่าง (ย้อนกลับได้)",
+            "These are tagged “customer” only but have items or POs — likely suppliers · press “Switch” per row, or tick several and pick an action below (undoable)")}
         </div>
       )}
 
@@ -469,21 +473,22 @@ export function PartnerManager() {
           error={loadErr ?? undefined}
           onRetry={() => void load()}
           views={views}
-          searchPlaceholder="ค้นหาชื่อ / รหัส / เบอร์โทร / เลขภาษี / จังหวัด / LINE / WeChat…"
+          searchPlaceholder={t("ค้นหาชื่อ / รหัส / เบอร์โทร / เลขภาษี / จังหวัด / LINE / WeChat…", "Search name / code / phone / tax ID / province / LINE / WeChat…")}
           searchableKeys={["_name", "code", "name_en", "phone", "mobile", "tax_id", "province", "line_id", "wechat_id"]}
           onRowClick={(p) => openView(p)}
           rowActions={rowActions}
           bulkActions={bulkActions}
           bulkBarPosition="bottom"
-          bulkUnit="ราย"
+          bulkUnit={t("ราย", "partners")}
           selectionResetKey={resetSel}
           pageSize={50}
           canCheck={(perm) => can(perm as Parameters<typeof can>[0])}
           exportFilename="partners"
           exportEntityType="partners_v2"
+          toolbarMore
           enableCards
           cardConfig={{ primary: "_name", subtitle: "_type", lines: ["_contact", "_last", "_credit", "_gaps"] }}
-          emptyMessage={tab === "trash" ? "ถังขยะว่าง" : "ไม่พบ Partner ที่ตรงเงื่อนไข"}
+          emptyMessage={tab === "trash" ? t("ถังขยะว่าง", "Trash is empty") : t("ไม่พบ Partner ที่ตรงเงื่อนไข ลองเปลี่ยนคำค้นหรือการ์ดที่เลือก", "No partners match — try another search or card")}
         />
       )}
 
@@ -496,9 +501,9 @@ export function PartnerManager() {
         onOpenPartner={(id) => { const p = all.find((r) => r.id === id); if (p) { setDupOpen(false); openView(p); } }} />
 
       <ConfirmDialog open={!!toTrash} onClose={() => { if (!busy) setToTrash(null); }} loading={busy} variant="danger"
-        title={`ย้าย ${toTrash?.length ?? 0} รายไปถังขยะ?`} confirmText="ย้ายไปถังขยะ" cancelText="ไม่ย้าย"
-        message="จะหายจากรายชื่อและตัวเลือกคู่ค้า — เอกสารเก่าที่อ้างถึงยังดูได้ตามเดิม · กู้คืนได้ที่แท็บ ถังขยะ (หรือกด ย้อนกลับ ที่แจ้งผลมุมจอ)"
-        onConfirm={() => { const rows = toTrash ?? []; void bulkPatch(rows, () => ({ is_active: false }), "ย้ายไปถังขยะแล้ว").then(() => setToTrash(null)); }} />
+        title={t(`ย้าย ${toTrash?.length ?? 0} รายไปถังขยะ?`, `Move ${toTrash?.length ?? 0} to trash?`)} confirmText={t("ย้ายไปถังขยะ", "Move to trash")} cancelText={t("ไม่ย้าย", "Cancel")}
+        message={t("จะหายจากรายชื่อและตัวเลือกคู่ค้า — เอกสารเก่าที่อ้างถึงยังดูได้ตามเดิม · กู้คืนได้ที่ไอคอนถังขยะบนหัวหน้า (หรือกด ย้อนกลับ ที่แจ้งผลมุมจอ)", "They disappear from lists and pickers — old documents still work · restore from the trash icon at the top (or press Undo on the toast)")}
+        onConfirm={() => { const rows = toTrash ?? []; void bulkPatch(rows, () => ({ is_active: false }), tr("ย้ายไปถังขยะแล้ว", "Moved to trash")).then(() => setToTrash(null)); }} />
 
       {history && <RecordHistoryDrawer target={{ entityType: "partners_v2", entityId: history.id, title: nameOf(history), subtitle: "ประวัติการแก้ไข" }} onClose={() => setHistory(null)} />}
     </div>
@@ -632,7 +637,7 @@ function PartnerDrawer({ partner, mode, canEdit, others, onMode, onClose, onSave
       </DrawerShell>
       <ConfirmDialog open={confirmOff} onClose={() => { if (!removing) setConfirmOff(false); }} onConfirm={() => void deactivate()} loading={removing}
         variant="danger" title="ปิดใช้งานคู่ค้านี้?" confirmText="ปิดใช้งาน" cancelText="ไม่ปิด"
-        message={`"${nameOf(form)}" จะหายจากรายชื่อและตัวเลือกคู่ค้า — เอกสารเก่าที่อ้างถึงยังดูได้ตามเดิม · กู้คืนได้ที่แท็บ "ถังขยะ" ของหน้านี้`} />
+        message={`"${nameOf(form)}" จะหายจากรายชื่อและตัวเลือกคู่ค้า — เอกสารเก่าที่อ้างถึงยังดูได้ตามเดิม · กู้คืนได้ที่ไอคอนถังขยะบนหัวหน้านี้`} />
       <ConfirmDialog open={confirmClose} onClose={() => setConfirmClose(false)} onConfirm={() => { setConfirmClose(false); onClose(); }}
         title="ออกโดยไม่บันทึก?" message="คุณมีข้อมูลที่ยังไม่ได้บันทึก ต้องการออกหรือไม่?" confirmText="ออกโดยไม่บันทึก" variant="danger" />
     </>

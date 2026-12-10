@@ -37,7 +37,7 @@ async function upsert(request: NextRequest) {
     p_label:             body.label,
     p_description:       body.description ?? null,
     p_columns:           body.columns ?? [],
-    p_default_density:   body.default_density ?? "normal",
+    p_default_density:   body.default_density ?? "compact",
     p_default_page_size: body.default_page_size ?? 20,
     p_default_view_mode: body.default_view_mode ?? "table",
     p_notes:             body.notes ?? null,

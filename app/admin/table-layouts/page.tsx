@@ -153,7 +153,7 @@ export default function AdminTableLayoutsPage() {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           table_id: tid.trim(), label: tid.trim(), columns: [],
-          default_density: "normal", default_page_size: 20, default_view_mode: "table",
+          default_density: "compact", default_page_size: 20, default_view_mode: "table",
           actor: user?.name,
         }),
       });
