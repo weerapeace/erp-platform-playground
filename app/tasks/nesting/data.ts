@@ -5,6 +5,7 @@
  * ตัวคำนวณ (ตัวช่วยในเครื่อง) อยู่ที่ lib/nesting-helper.ts
  */
 import { apiFetch } from "@/lib/api";
+import { pickDriveMatch } from "./drive-match";
 import type {
   NestingItem, NestingJobRow, NestingLayout, NestingLock, NestingPiece, NestingResult, NestingStatus, PlacedPiece, RotateLock, SplitParams,
 } from "@/app/api/nesting-jobs/shared";
@@ -153,4 +154,23 @@ export async function listPrintTypes(): Promise<PrintType[]> {
 /** ขนาดในหน่วยใด ๆ → mm */
 export function toMm(v: number, unit: string): number {
   return unit === "cm" ? v * 10 : unit === "in" ? v * 25.4 : v;
+}
+
+export { pickDriveMatch, printStem } from "./drive-match";
+
+/**
+ * ลายที่ยังไม่มีไฟล์พิมพ์: โฟลเดอร์ Drive ของลายมี PNG ชื่อตรงกันไฟล์เดียว → คัดลอกเข้าคลังเป็นไฟล์พิมพ์ของลาย (ของกลาง /api/assets/[id]/print-file)
+ * คืนไฟล์ที่ผูก หรือ null (ไม่มีโฟลเดอร์ / ไม่ตรง / หลายไฟล์ / ไม่มีสิทธิ์)
+ */
+export async function autoPrintFromDrive(assetId: string, names: (string | null | undefined)[]): Promise<CloudPrint | null> {
+  try {
+    const info = await json<{ has_folder: boolean; drive?: { files: { id: string; name: string }[] } }>(await apiFetch(`/api/assets/${assetId}/print-file?drive=1`));
+    if (!info.has_folder || !info.drive?.files.length) return null;
+    const hit = pickDriveMatch(info.drive.files, names);
+    if (!hit) return null;
+    const r = await json<{ file: { sha: string; name: string; size: number } | null }>(await apiFetch(`/api/assets/${assetId}/print-file`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "from_drive", file_id: hit.id }),
+    }));
+    return r.file ? { sha: r.file.sha, name: r.file.name, size: r.file.size } : null;
+  } catch { return null; }
 }

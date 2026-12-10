@@ -25,7 +25,8 @@ import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
 import { UploadProgress } from "@/components/upload-progress";
 import { canCopyImage, downloadBlob } from "@/lib/image-clipboard";
-import { uploadVectorBlob } from "@/lib/vector-editor/client";
+import { linkExportToLibrary, uploadVectorBlob } from "@/lib/vector-editor/client";
+import { useT } from "@/components/i18n";
 import type { VImage } from "@/lib/vector-editor/import-svg";
 import { LONG_SIDE_PRESETS, SIZE_PREF_DEFAULT, SIZE_UNITS, effectiveDpi, estimateBytes, formatBytes, fromUnit, lockedPair, longSideSize, outputPx, parseSizePref, sizeWarning, toUnit, type SizePref, type SizeUnit } from "@/lib/vector-editor/export-size";
 import { EXPORT_SCALE_PRESETS, EXPORT_DEFAULT_DPI, buildExportSvg, exportFileName, exportItemFileName, type ExportFormat, type ExportScope } from "@/lib/vector-editor/export";
@@ -115,6 +116,7 @@ const Row = ({ label, children }: { label: string; children: React.ReactNode }) 
 
 export function VectorExportDialog(p: VectorExportDialogProps) {
   const toast = useToast();
+  const t = useT();
   const hasSel = p.selectedVids.length > 0;
   const [scope, setScope] = useState<UiScope>(hasSel ? "selection" : "page");
   // ค่าที่ใช้ล่าสุด (จำต่อผู้ใช้) — Ctrl+Alt+E เปิดมาพร้อมค่าเดิม
@@ -277,7 +279,7 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
     try {
       const files = await produceAll();
       const toDisk = dest !== "library", toLib = dest !== "download";
-      let libOkCount = 0, dup = 0;
+      let libOkCount = 0, dup = 0, printCount = 0, linkFail = 0;
       for (let i = 0; i < files.length; i++) {
         const { r, name: fname } = files[i];
         if (toDisk) {
@@ -293,6 +295,11 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
           });
           if (up.asset || up.key) libOkCount++;
           if (up.duplicate) dup++;
+          // ผูกให้ใช้ต่อได้ทันที: หมวด Artwork · โฟลเดอร์ Drive "ส่งออก" · PNG = ไฟล์พิมพ์ (หน้าจัดเรียงงานพิมพ์ใส่ให้เอง)
+          if (up.asset?.id) {
+            const ln = await linkExportToLibrary(p.fileId, up.asset.id);
+            if (!ln) linkFail++; else if (ln.print) printCount++;
+          }
           logExport(p.fileId, { action: "library", format, scope: exportScope, name: fname, page: p.page, size: r.blob.size });
         }
       }
@@ -301,6 +308,8 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
       const what = files.length > 1 ? `${files.length} ไฟล์` : `"${files[0].name}"`;
       const where = toDisk && toLib ? "ดาวน์โหลด + บันทึกลงคลังรูปกลางแล้ว" : toLib ? "บันทึกลงคลังรูปกลางแล้ว" : "ดาวน์โหลดแล้ว";
       toast.success(`${what} ${where}` + (toLib && dup ? ` (${dup} ไฟล์มีในคลังอยู่แล้ว ใช้ของเดิม)` : "") + (toLib && libOkCount < files.length ? ` · ลงคลังได้ ${libOkCount}/${files.length}` : "")
+        + (printCount ? t(` · ตั้งเป็นไฟล์พิมพ์แล้ว ${printCount} ลาย (หน้าจัดเรียงงานพิมพ์ใส่ให้เอง)`, ` · set as the print file for ${printCount} artwork(s) (the print layout page attaches it by itself)`) : "")
+        + (linkFail ? t(` · ${linkFail} ไฟล์ยังไม่ได้ผูกเป็นงาน Artwork — เปิดการ์ดในคลังแล้วตั้งเอง`, ` · ${linkFail} file(s) not linked as Artwork yet — open the card in the library to set it`) : "")
         + (first.px?.scaled ? ` — ภาพใหญ่เกินเลยลดเหลือ ${first.px.dpi} dpi` : "") + pdfNote(first));
     } catch (e) { fail(e); } finally { setBusy(null); setSavePct(null); }
   };

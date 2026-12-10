@@ -162,3 +162,16 @@ export function loadVectorBrands(): Promise<{ id: string; name: string; color: s
   brandCache ??= apiFetch("/api/brands").then((r) => r.json()).then((j) => ((j.data ?? []) as { id: string; name: string; color?: string | null }[]).map((b) => ({ id: b.id, name: b.name, color: b.color ?? null }))).catch(() => { brandCache = null; return []; });
   return brandCache;
 }
+
+/**
+ * หลังส่งออกลงคลังรูปกลาง: ผูกรูปให้ใช้ต่อได้ทันที (หมวด Artwork · โฟลเดอร์ Drive "ส่งออก" ของงาน · PNG = ไฟล์พิมพ์ของลาย)
+ * พลาด = รูปยังอยู่ในคลัง แค่ยังไม่ผูก → คืน null (ไม่ทำให้การส่งออกล้ม)
+ */
+export async function linkExportToLibrary(fileId: string, assetId: string): Promise<{ print: boolean; folder: boolean; warnings: string[] } | null> {
+  try {
+    const r = await apiFetch(`/api/vector-files/${fileId}/library-link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ asset_id: assetId }) });
+    const j = (await r.json().catch(() => ({}))) as { data?: { print?: unknown; folder_url?: string | null; warnings?: string[]; skipped?: boolean } };
+    if (!r.ok || !j.data || j.data.skipped) return null;
+    return { print: !!j.data.print, folder: !!j.data.folder_url, warnings: j.data.warnings ?? [] };
+  } catch { return null; }
+}

@@ -12,7 +12,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { useT, useLang } from "@/components/i18n";
 import { useFileDrop } from "@/components/file-drop";
 import { DragHandle, moveItem, useDragReorder } from "@/components/sortable-list";
-import { helperFileUrl } from "@/lib/nesting-helper";
+import { helperFileUrl, type HelperState } from "@/lib/nesting-helper";
 import type { AssetSize } from "@/app/api/assets/shared";
 import { toMm, type NestingItem, type RotateLock } from "./data";
 import {
@@ -37,7 +37,7 @@ export type MissWhy = "old" | "none" | "fail";
 export function ItemsPanel({
   items, infos, missing, previews, settings, resultByKey, busy, onChange, onAttach, onAddFiles, onPickLibrary,
   canSplit, onSplit, onMergeBack, variant = "cards", cloud = {}, onLibrarySize, librarySizeOf, onSaveSize,
-  missWhy = {}, cloudReady = false, helperVersion = null, onDrivePick,
+  missWhy = {}, cloudReady = false, helperVersion = null, helperState, onDrivePick,
   cardBusy = {}, canCard = false, onKeepCard, onManageCard, artworkBar = null,
 }: {
   items: NestingItem[];
@@ -62,6 +62,7 @@ export function ItemsPanel({
   missWhy?: Record<string, MissWhy>;
   cloudReady?: boolean;                    // ตัวช่วยรุ่นนี้ส่ง/โหลดไฟล์กับคลังได้ (v1.5.0+)
   helperVersion?: string | null;
+  helperState?: HelperState;              // สถานะตัวช่วยเครื่องนี้ — ไม่มี/เก่า = บอกเหตุผลจริงบนการ์ด (ไฟล์มาเองไม่ได้)
   onDrivePick?: (key: string) => void;     // ใช้ไฟล์จาก Drive ของลายในคลัง
   cardBusy?: Record<string, "saving" | "error">;   // การ์ดในคลัง Artwork กำลังสร้าง/พลาด (ตาม sha) — artwork-card.ts
   canCard?: boolean;                       // เก็บเข้าคลัง Artwork ได้ (สิทธิ์ assets.upload)
@@ -210,7 +211,9 @@ export function ItemsPanel({
   );
   /** ข้อความเมื่อไฟล์ไม่อยู่ในเครื่อง — บอกตามสาเหตุจริง */
   const missText = (it: NestingItem, c: Ctx) => {
-    if (!c.miss) return t("ยังไม่มีไฟล์พิมพ์ — ลาก PNG ตัวจริงมาวางที่การ์ดนี้", "No print file yet — drop the real PNG onto this card");
+    if (!c.miss) return it.asset_id
+      ? t("ลายนี้ยังไม่มีไฟล์พิมพ์ในคลัง — ลาก PNG ตัวจริงมาวาง หรือกด \"ใช้ไฟล์จาก Drive\" (ใส่ครั้งเดียว ทุกเครื่องได้ไฟล์)", "This artwork has no print file in the library yet — drop the real PNG or press \"Use a file from Drive\" (add it once, every computer gets it)")
+      : t("ยังไม่มีไฟล์พิมพ์ — ลาก PNG ตัวจริงมาวางที่การ์ดนี้", "No print file yet — drop the real PNG onto this card");
     const why = it.file ? missWhy[it.file.sha] : undefined;
     const name = it.piece ? it.piece.source.name : it.file?.name ?? "";
     if (why === "old") return t(`ไฟล์อยู่ในคลังแล้ว แต่ตัวช่วยเครื่องนี้ยังเก่า (${helperVersion ?? "?"}) — อัปเดตแล้วไฟล์จะมาเอง: คลิกขวาไอคอนกรรไกรข้างนาฬิกา → ตรวจหาเวอร์ชันใหม่`,
@@ -229,9 +232,20 @@ export function ItemsPanel({
     const why = c.miss && it.file ? missWhy[it.file.sha] : undefined;
     return why === "none" ? "text-rose-700" : "text-amber-700";
   };
+  /** มีไฟล์ แต่เครื่องนี้ยังไม่มีตัวช่วย / ตัวช่วยเก่า → ไฟล์มาเองไม่ได้ (ไม่ใช่ "ยังไม่มีไฟล์พิมพ์") */
+  const helperBlock = (it: NestingItem): string | null => {
+    if (!it.file || !helperState || helperState.state === "ready" || helperState.state === "checking") return null;
+    const what = it.asset_id ? t("ไฟล์พิมพ์ของลายนี้อยู่ในคลังแล้ว", "This artwork's print file is in the library")
+      : t(`ไฟล์ ${it.file.name} ถูกใส่ไว้จากเครื่องอื่น`, `File ${it.file.name} was added on another computer`);
+    return helperState.state === "missing"
+      ? t(`${what} แต่เครื่องนี้ยังไม่ได้เปิดตัวช่วยจัดเรียง — เปิดตัวช่วย (ดูวิธีติดตั้งด้านบน) แล้วไฟล์จะมาเอง`, `${what}, but the nesting helper isn't running on this computer — start it (see the setup steps above) and the file comes by itself`)
+      : t(`${what} แต่ตัวช่วยเครื่องนี้เก่า (${helperState.version}) — อัปเดตเป็น 1.5 ขึ้นไปแล้วไฟล์จะมาเอง`, `${what}, but this computer's helper is old (${helperState.version}) — update it to 1.5+ and the file comes by itself`);
+  };
   const fileLine = (it: NestingItem, c: Ctx) => (
     <div className="flex items-center gap-2 text-xs">
-      {it.file && !c.miss ? (
+      {helperBlock(it) ? (
+        <span className="min-w-0 text-amber-700">{helperBlock(it)}</span>
+      ) : it.file && !c.miss ? (
         <span className="flex min-w-0 items-center gap-1.5">
           <span className="truncate text-slate-600" title={it.file.name}><Icon value="i:file-text" className="mr-1" />{it.file.name}</span>
           {cloudChip(it)}

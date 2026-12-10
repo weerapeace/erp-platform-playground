@@ -24,7 +24,7 @@ import { apiFetch } from "@/lib/api";
 import { HELPER_CLOUD_VERSION, HELPER_FILL_LEVEL_VERSION, HELPER_RESTORE_VERSION, HELPER_ROWS_VERSION, HELPER_SPLIT_VERSION, helperApi, helperDownload, helperLink, versionAtLeast, type SplitResult } from "@/lib/nesting-helper";
 import type { AssetDetail, AssetRow, AssetSize } from "@/app/api/assets/shared";
 import {
-  ROTATE_LOCK_ANGLES, addAssetSize, confirmPrintUpload, createNestingJob, getAssetPrints, getAssetSplits, getNestingJob, listPrintTypes,
+  ROTATE_LOCK_ANGLES, addAssetSize, autoPrintFromDrive, confirmPrintUpload, createNestingJob, getAssetPrints, getAssetSplits, getNestingJob, listPrintTypes,
   openPrintUpload, printDownloadUrl, saveAssetSplit, toMm, updateNestingJob, type CloudPrint,
   type JobDraft, type NestingItem, type NestingJobRow, type NestingLayout, type NestingResult, type NestingStatus, type PrintType, type PublishResult, type SplitParams,
 } from "./data";
@@ -535,6 +535,23 @@ export function NestingEditor({ id }: { id: string }) {
       setSplits((m) => ({ ...m, ...sm }));
       for (const id of ids) askedSplits.current.add(id);
       const byKey = new Map(added.filter((x) => x.asset_id && pm[x.asset_id]).map((x) => [x.key, pm[x.asset_id!]]));
+      // ลายที่ยังไม่มีไฟล์พิมพ์ → โฟลเดอร์ Drive ของลายมี PNG ชื่อตรงกันไฟล์เดียว = ใส่ให้เอง (หลายไฟล์ = ให้เลือกเองตามเดิม)
+      if (canRun) {
+        const rest = added.filter((x) => x.asset_id && !pm[x.asset_id]);
+        void Promise.all(rest.map(async (x) => {
+          const a = assets.find((z) => z.id === x.asset_id);
+          const p = await autoPrintFromDrive(x.asset_id!, [a?.title, a?.file_name]);
+          return p ? ([x, p] as const) : null;
+        })).then((found) => {
+          const got = found.filter((g): g is readonly [NestingItem, CloudPrint] => !!g);
+          if (!got.length) return;
+          const m = new Map(got.map(([x, p]) => [x.key, p]));
+          setPrints((cur) => ({ ...cur, ...Object.fromEntries(got.map(([x, p]) => [x.asset_id!, p])) }));
+          for (const [x] of got) if (x.asset_id && sm[x.asset_id]) autoSplit.current.add(x.key);
+          setItems((list) => list.map((x) => (m.has(x.key) && !x.file ? { ...x, file: { name: m.get(x.key)!.name, sha: m.get(x.key)!.sha } } : x)));
+          toast("success", t(`ใส่ไฟล์พิมพ์จากโฟลเดอร์ Drive ของลายให้แล้ว ${got.length} ลาย`, `Attached the print file from the artwork's Drive folder for ${got.length} artwork(s)`));
+        });
+      }
       if (!byKey.size) return;
       for (const x of added) if (byKey.has(x.key) && x.asset_id && sm[x.asset_id]) autoSplit.current.add(x.key);
       setItems((list) => list.map((x) => (byKey.has(x.key) && !x.file ? { ...x, file: { name: byKey.get(x.key)!.name, sha: byKey.get(x.key)!.sha } } : x)));
@@ -1028,7 +1045,7 @@ export function NestingEditor({ id }: { id: string }) {
               busy={!!busy} onChange={setItems} onAttach={attachFile} onAddFiles={addFiles} onPickLibrary={() => setPickerOpen(true)}
               canSplit={canSplit} onSplit={setSplitKey} onMergeBack={mergeBack}
               cloud={cloud} onLibrarySize={applyLibrarySize} librarySizeOf={canRun ? librarySizeOf : () => null} onSaveSize={openSaveSize}
-              missWhy={missWhy} cloudReady={cloudVer} helperVersion={helper.state === "ready" ? helper.version : null}
+              missWhy={missWhy} cloudReady={cloudVer} helperVersion={helper.state === "ready" ? helper.version : null} helperState={helper}
               onDrivePick={canRun ? (key) => setDrivePick(items.find((x) => x.key === key) ?? null) : undefined}
               cardBusy={cardBusy} canCard={canCard && canRun} onKeepCard={(key) => void keepToLibrary(key)} onManageCard={setManageId}
               artworkBar={canCard && canRun ? <ArtworkBar value={artTarget} onChange={changeTarget} /> : null} />
@@ -1248,7 +1265,7 @@ export function NestingEditor({ id }: { id: string }) {
           busy={!!busy} onChange={setItems} onAttach={attachFile} onAddFiles={addFiles} onPickLibrary={() => setPickerOpen(true)}
           canSplit={canSplit} onSplit={setSplitKey} onMergeBack={mergeBack}
               cloud={cloud} onLibrarySize={applyLibrarySize} librarySizeOf={canRun ? librarySizeOf : () => null} onSaveSize={openSaveSize}
-              missWhy={missWhy} cloudReady={cloudVer} helperVersion={helper.state === "ready" ? helper.version : null}
+              missWhy={missWhy} cloudReady={cloudVer} helperVersion={helper.state === "ready" ? helper.version : null} helperState={helper}
               onDrivePick={canRun ? (key) => setDrivePick(items.find((x) => x.key === key) ?? null) : undefined}
               cardBusy={cardBusy} canCard={canCard && canRun} onKeepCard={(key) => void keepToLibrary(key)} onManageCard={setManageId}
               artworkBar={canCard && canRun ? <ArtworkBar value={artTarget} onChange={changeTarget} /> : null} />
