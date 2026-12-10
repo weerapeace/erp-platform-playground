@@ -6,8 +6,10 @@
  *   ทุกฟังก์ชันรับ/คืน path d ในพิกัดเดียวกัน (ผู้เรียกแปลงพิกัดเอง) · ไม่ยุ่งกับฉาก → ย้อนกลับ/บันทึกจัดการที่ use-path-actions
  */
 
-export type BoolOp = "unite" | "subtract" | "intersect" | "exclude" | "divide";
-export const BOOL_LABEL: Record<BoolOp, string> = { unite: "รวมรูปทรง", subtract: "ลบด้วยชิ้นบน", intersect: "เหลือส่วนที่ทับกัน", exclude: "ตัดส่วนที่ทับออก", divide: "แบ่งตามรอยทับ" };
+export type BoolOp = "unite" | "subtract" | "intersect" | "exclude" | "divide" | "minusBack";
+/** ตัดแต่ง (trim) / รวมสีเดียวกัน (merge) — แต่ละชิ้นคงสีของตัวเอง */
+export type KeepOp = "trim" | "merge";
+export const BOOL_LABEL: Record<BoolOp | KeepOp, string> = { unite: "รวมรูปทรง", subtract: "ลบด้วยชิ้นบน", intersect: "เหลือส่วนที่ทับกัน", exclude: "ตัดส่วนที่ทับออก", divide: "แบ่งตามรอยทับ", minusBack: "ลบด้วยชิ้นล่าง", trim: "ตัดส่วนที่ถูกบัง", merge: "ตัดส่วนที่ถูกบัง + รวมสีเดียวกัน" };
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type PItem = any;
@@ -55,12 +57,45 @@ export function booleanShapes(sc: PScope, shapes: Shape[], op: BoolOp): string[]
     }
     return pieces.flatMap((p) => splitPieces(sc, p)).filter(Boolean);
   }
+  if (op === "minusBack") {
+    let top: PItem = items[items.length - 1];
+    for (const s of items.slice(0, -1)) top = top.subtract(s, opt);
+    const d = area(top) > MIN_AREA ? dOf(top) : "";
+    return d ? [d] : [];
+  }
   let acc: PItem = items[0];
   for (const s of items.slice(1)) {
     acc = op === "unite" ? acc.unite(s, opt) : op === "subtract" ? acc.subtract(s, opt) : op === "intersect" ? acc.intersect(s, opt) : acc.exclude(s, opt);
   }
   const d = area(acc) > MIN_AREA ? dOf(acc) : "";
   return d ? [d] : [];
+}
+
+/**
+ * Trim / Merge (แบบ Illustrator) — ตัดส่วนที่ถูกชิ้นบนบังออกจากแต่ละชิ้น (ตัวแรก = ล่างสุด) · แต่ละชิ้นคงสีของตัวเอง
+ *   merge: ชิ้นสีพื้นเดียวกัน (keys เท่ากัน) ที่เหลือ รวมเป็นก้อนเดียว (เก็บไว้ที่ชิ้นล่างสุดของสีนั้น)
+ *   คืน ds[i] = ผลของชิ้นที่ i (ว่าง = ชิ้นนั้นหายหมด/ถูกรวมไปแล้ว)
+ */
+export function keepShapes(sc: PScope, shapes: Shape[], op: KeepOp, keys: string[] = []): string[][] {
+  const opt = { insert: false };
+  const items = shapes.map((s) => mk(sc, s));
+  let res: PItem[] = items.map((it, i) => {
+    let a: PItem = it;
+    for (const above of items.slice(i + 1)) a = a.subtract(above, opt);
+    return area(a) > MIN_AREA ? a : null;
+  });
+  if (op === "merge") {
+    const firstOf = new Map<string, number>();
+    for (let i = 0; i < res.length; i++) {
+      const it = res[i], k = keys[i];
+      if (!it || k == null || k === "") continue;
+      const f = firstOf.get(k);
+      if (f == null) { firstOf.set(k, i); continue; }
+      res[f] = res[f].unite(it, opt);
+      res[i] = null;
+    }
+  }
+  return res.map((it) => (it ? splitPieces(sc, it) : []));
 }
 
 /** ผลที่มีหลายก้อนแยกกัน → ก้อนละ d (รูในก้อนติดไปกับก้อนที่ล้อมมัน) */
@@ -106,4 +141,65 @@ export function knifeShape(sc: PScope, shape: Shape, pts: { x: number; y: number
   const res = target.subtract(blade, { insert: false });
   const parts = splitPieces(sc, res);
   return parts.length >= 2 ? parts : null;
+}
+
+/**
+ * แปลงเส้นขอบเป็นรูปทรง (Outline Stroke · 2026-12-10)
+ *   Paper.js ไม่มีคำสั่งขยายเส้น → แตกเส้นโค้งเป็นเส้นตรงถี่ ๆ (ละเอียด ~1/20 ของความหนา) แล้วรวม แถบ+มุม+ปลายเส้น
+ *   มุม: miter (เกินเกณฑ์ 4 เท่า = bevel) / round / bevel · ปลาย: butt / square / round · เส้นประยังไม่รองรับ
+ *   คืน d รูปทรงปิด (พิกัดเดียวกับที่ส่งมา) หรือ "" ถ้าไม่มีเส้น
+ */
+export type StrokeSpec = { width: number; join?: "miter" | "round" | "bevel"; cap?: "butt" | "square" | "round"; miterLimit?: number };
+export function outlineStrokeD(sc: PScope, d: string, spec: StrokeSpec): string {
+  const h = spec.width / 2;
+  if (!(h > 0)) return "";
+  const src = new sc.CompoundPath({ pathData: d, insert: false });
+  const kids: PItem[] = src.className === "CompoundPath" ? [...src.children] : [src];
+  const parts: PItem[] = [];
+  const poly = (pts: [number, number][]) => parts.push(new sc.Path({ segments: pts, closed: true, insert: false }));
+  const circle = (x: number, y: number) => parts.push(new sc.Path.Circle({ center: [x, y], radius: h, insert: false }));
+  const join = spec.join ?? "miter", cap = spec.cap ?? "butt", limit = spec.miterLimit ?? 4;
+  for (const k0 of kids) {
+    const k = k0.clone({ insert: false });
+    k.flatten(Math.max(h / 10, 1e-4));
+    const raw: [number, number][] = k.segments.map((sg: PItem) => [sg.point.x, sg.point.y]);
+    const pts = raw.filter((p, i) => i === 0 || Math.hypot(p[0] - raw[i - 1][0], p[1] - raw[i - 1][1]) > 1e-9);
+    const closed = !!k0.closed;
+    if (closed && pts.length > 2 && Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) < 1e-9) pts.pop();
+    if (pts.length < 2) continue;
+    const n = pts.length, segs = closed ? n : n - 1;
+    const dir = (i: number) => { const a = pts[i % n], b = pts[(i + 1) % n]; const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [(b[0] - a[0]) / L, (b[1] - a[1]) / L] as const; };
+    for (let i = 0; i < segs; i++) {
+      const a = pts[i], b = pts[(i + 1) % n], [ux, uy] = dir(i), nx = -uy * h, ny = ux * h;
+      let ax = a[0], ay = a[1], bx = b[0], by = b[1];
+      if (!closed && cap === "square") { if (i === 0) { ax -= ux * h; ay -= uy * h; } if (i === segs - 1) { bx += ux * h; by += uy * h; } }
+      poly([[ax + nx, ay + ny], [bx + nx, by + ny], [bx - nx, by - ny], [ax - nx, ay - ny]]);
+    }
+    // มุมต่อ
+    const joinAt = (i: number) => {
+      const p = pts[i], [ux, uy] = dir((i - 1 + n) % n), [vx, vy] = dir(i);
+      const cross = ux * vy - uy * vx;
+      if (Math.abs(cross) < 1e-9 && ux * vx + uy * vy > 0) return;
+      if (join === "round") { circle(p[0], p[1]); return; }
+      const s = cross > 0 ? -1 : 1;
+      const A: [number, number] = [p[0] + s * -uy * h, p[1] + s * ux * h], B: [number, number] = [p[0] + s * -vy * h, p[1] + s * vx * h];
+      const mx = -uy + -vy, my = ux + vx, dot = 1 + (ux * vx + uy * vy);
+      if (join === "miter" && dot > 1e-6) {
+        const M: [number, number] = [p[0] + (s * mx * h) / dot, p[1] + (s * my * h) / dot];
+        if (Math.hypot(M[0] - p[0], M[1] - p[1]) <= limit * h) { poly([p, A, M, B]); return; }
+      }
+      poly([p, A, B]);
+    };
+    for (let i = closed ? 0 : 1; i < (closed ? n : n - 1); i++) joinAt(i);
+    if (!closed && cap === "round") { circle(pts[0][0], pts[0][1]); circle(pts[n - 1][0], pts[n - 1][1]); }
+  }
+  if (!parts.length) return "";
+  // รวมแบบจับคู่ (เร็วกว่ารวมทีละชิ้น)
+  let level = parts;
+  while (level.length > 1) {
+    const next: PItem[] = [];
+    for (let i = 0; i < level.length; i += 2) next.push(i + 1 < level.length ? level[i].unite(level[i + 1], { insert: false }) : level[i]);
+    level = next;
+  }
+  return area(level[0]) > MIN_AREA ? dOf(level[0]) : "";
 }

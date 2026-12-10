@@ -309,16 +309,28 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
         </div>
       );
     })(),
-    pathfinder: !paths ? null : selection.length < 2 ? <p className="text-[#8A8984]">เลือกรูปทรงปิดตั้งแต่ 2 ชิ้น · มีด (ในแถบเครื่องมือ) = ลากผ่าชิ้นให้ขาด</p> : (
+    pathfinder: !paths ? null : !selection.length ? <p className="text-[#8A8984]">เลือกรูปทรงปิดตั้งแต่ 2 ชิ้น · มีด (ในแถบเครื่องมือ) = ลากผ่าชิ้นให้ขาด · Shape Builder (Shift+M) = ลากผ่านส่วนทับเพื่อรวม</p> : (
       <div className="space-y-1.5">
-        <div className="flex flex-wrap gap-1">
-          <Act icon="square-plus" label="รวม" onClick={() => void paths.pathfinder("unite")} />
-          <Act icon="minus" label="ลบด้วยชิ้นบน" onClick={() => void paths.pathfinder("subtract")} />
-          <Act icon="square-rounded" label="เหลือส่วนทับ" onClick={() => void paths.pathfinder("intersect")} />
-          <Act icon="circle-dashed" label="ตัดส่วนทับออก" onClick={() => void paths.pathfinder("exclude")} />
-          <Act icon="arrows-split-2" label="แบ่งตามรอยทับ" onClick={() => void paths.pathfinder("divide")} />
-        </div>
-        <p className="text-[10px] text-[#A8A7A1]">ผลลัพธ์ใช้สี/เส้นของชิ้นล่างสุด · Ctrl+Z ย้อนได้</p>
+        {selection.length >= 2 ? (
+          <>
+            <div className="text-[10px] font-medium text-[#8A8984]">รูปทรง</div>
+            <div className="flex flex-wrap gap-1">
+              <Act icon="square-plus" label="รวม" onClick={() => void paths.pathfinder("unite")} />
+              <Act icon="minus" label="ลบด้วยชิ้นบน" onClick={() => void paths.pathfinder("subtract")} />
+              <Act icon="square-rounded" label="เหลือส่วนทับ" onClick={() => void paths.pathfinder("intersect")} />
+              <Act icon="circle-dashed" label="ตัดส่วนทับออก" onClick={() => void paths.pathfinder("exclude")} />
+            </div>
+            <div className="text-[10px] font-medium text-[#8A8984]">แบ่ง/ตัดแต่ง</div>
+            <div className="flex flex-wrap gap-1">
+              <Act icon="arrows-split-2" label="แบ่งตามรอยทับ" onClick={() => void paths.pathfinder("divide")} />
+              <Act icon="scissors" label="ตัดส่วนที่ถูกบัง (Trim)" onClick={() => void paths.pathfinder("trim")} />
+              <Act icon="square-plus" label="ตัด + รวมสีเดียวกัน (Merge)" onClick={() => void paths.pathfinder("merge")} />
+              <Act icon="layers-subtract" label="ลบด้วยชิ้นล่าง" onClick={() => void paths.pathfinder("minusBack")} />
+            </div>
+            <p className="text-[10px] text-[#A8A7A1]">รวม/ลบ/ทับ/แบ่ง ใช้สีชิ้นล่างสุด · Trim/Merge แต่ละชิ้นคงสีเดิม · Ctrl+Z ย้อนได้</p>
+          </>
+        ) : <p className="text-[#8A8984]">รวม/ตัด ต้องเลือกรูปทรงปิดตั้งแต่ 2 ชิ้น</p>}
+        <Act icon="vector-bezier" label="แปลงเส้นขอบเป็นรูปทรง (Outline Stroke)" onClick={() => void paths.outlineStroke()} />
       </div>
     ),
     factory: !tools ? null : (

@@ -10,7 +10,7 @@ import { shortcutKey } from "@/lib/shortcut-key";
 
 export type EditorShortcutId =
   | "tool.select" | "tool.direct" | "tool.hand" | "tool.zoom" | "tool.measure"
-  | "tool.rect" | "tool.ellipse" | "tool.line" | "tool.text" | "tool.eyedropper" | "tool.pen" | "tool.anchor" | "tool.scissors"
+  | "tool.rect" | "tool.ellipse" | "tool.line" | "tool.text" | "tool.eyedropper" | "tool.pen" | "tool.anchor" | "tool.scissors" | "tool.shapeBuilder"
   | "edit.copyPng" | "text.outline" | "path.join" | "path.compound" | "path.releaseCompound" | "path.clip" | "path.releaseClip"
   | "edit.copy" | "edit.cut" | "edit.paste" | "edit.pasteInPlace" | "edit.duplicate" | "edit.delete"
   | "obj.group" | "obj.ungroup" | "arrange.front" | "arrange.forward" | "arrange.backward" | "arrange.back"
@@ -46,6 +46,7 @@ export const EDITOR_SHORTCUTS: EditorShortcut[] = [
   { id: "tool.pen", label: "ปากกา (คลิก = จุดมุม · ลาก = จุดโค้ง · Enter = จบ · คลิกจุดแรก = ปิดเส้น)", group: "tool", combos: [{ key: "p" }] },
   { id: "tool.anchor", label: "แก้จุดโหนด (คลิกเส้น = เพิ่มจุด · คลิกจุด = ลบ · Alt+คลิก = มุม/โค้ง)", group: "tool", combos: [{ key: "+" }, { key: "=" }] },
   { id: "tool.scissors", label: "กรรไกร (คลิกบนเส้น = ตัด)", group: "tool", combos: [{ key: "c" }] },
+  { id: "tool.shapeBuilder", label: "Shape Builder (ลากผ่านส่วนทับ = รวม · Alt = ลบ)", group: "tool", combos: [{ key: "m", shift: true }] },
   { id: "path.join", label: "ต่อเส้น / ปิดเส้น", group: "edit", combos: [{ key: "j", ctrl: true }] },
   { id: "path.compound", label: "รวมเป็น Compound (เจาะช่อง)", group: "edit", combos: [{ key: "8", ctrl: true }] },
   { id: "path.releaseCompound", label: "แยก Compound", group: "edit", combos: [{ key: "8", ctrl: true, alt: true, shift: true }] },

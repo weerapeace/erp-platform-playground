@@ -98,7 +98,7 @@ const BG_STYLE: Record<Bg, React.CSSProperties> = {
 };
 const parseBg = (v: unknown): Bg | null => (BG_LIST.some((b) => b.key === v) ? (v as Bg) : null);
 const parseWheel = (v: unknown): WheelMode | null => (v === "zoom" || v === "pan" ? v : null);
-const CANVAS_TOOLS: CanvasTool[] = ["select", "direct", "hand", "zoom", "measure", "rect", "ellipse", "line", "eyedropper", "text", "pen", "anchor", "scissors", "knife"];
+const CANVAS_TOOLS: CanvasTool[] = ["select", "direct", "hand", "zoom", "measure", "rect", "ellipse", "line", "eyedropper", "text", "pen", "anchor", "scissors", "knife", "shapeBuilder"];
 const isCanvasTool = (t: string): t is CanvasTool => (CANVAS_TOOLS as string[]).includes(t);
 const ZOOM_PRESETS = [25, 50, 100, 200, 400, 800];
 const H3 = "text-[11px] font-semibold uppercase tracking-wide text-[#8A8984]";
@@ -305,6 +305,30 @@ export function VectorEditorView({ id }: { id: string }) {
     }, 120);
     return () => window.clearInterval(id);
   }, [!!textEdit]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Shape Builder: แบ่งชิ้นที่เลือกเป็นส่วนย่อย (โชว์เส้นประฟ้า) → ลากผ่าน = รวม · Alt+ลาก = ลบ
+  const [sbState, setSbState] = useState<{ vids: string[]; pieces: string[] } | null>(null);
+  const sbBusy = useRef(false);
+  useEffect(() => {
+    if (tool !== "shapeBuilder" || !canEdit) { setSbState(null); return; }
+    let alive = true;
+    void paths.shapePieces().then((r) => {
+      if (!alive) return;
+      setSbState(r);
+      if (!r) toast.info("Shape Builder: เลือกรูปทรงปิดที่ทับกันตั้งแต่ 2 ชิ้นก่อน (เครื่องมือเลือก V แล้วลากคลุม)");
+    });
+    return () => { alive = false; };
+  }, [tool, selection, rev]); // eslint-disable-line react-hooks/exhaustive-deps
+  const onShapeBuild = (pts: { x: number; y: number }[], alt: boolean) => {
+    const st = sbState;
+    if (!st || sbBusy.current) return;
+    const ctx = document.createElement("canvas").getContext("2d");
+    if (!ctx) return;
+    const hit: number[] = [];
+    st.pieces.forEach((d, i) => { const p = new Path2D(d); if (pts.some((q) => ctx.isPointInPath(p, q.x, q.y, "evenodd"))) hit.push(i); });
+    if (!hit.length) return;
+    sbBusy.current = true;
+    void paths.shapeBuild(st, hit, alt).finally(() => { sbBusy.current = false; });
+  };
   const finishText = () => {
     const t = textEditRef.current;
     if (!t) return;
@@ -583,6 +607,7 @@ export function VectorEditorView({ id }: { id: string }) {
         case "tool.pen": if (canEdit) setTool("pen"); break;
         case "tool.anchor": if (canEdit) setTool("anchor"); break;
         case "tool.scissors": if (canEdit) setTool("scissors"); break;
+        case "tool.shapeBuilder": if (canEdit) setTool("shapeBuilder"); break;
         case "text.outline": if (canEdit) outlineRef.current(); break;
         case "path.join": if (canEdit) pathsRef.current.join(); break;
         case "path.compound": if (canEdit) pathsRef.current.makeCompound(); break;
@@ -728,7 +753,8 @@ export function VectorEditorView({ id }: { id: string }) {
           onAnchorClick={(vid, at, key, alt) => { if (key && alt) paths.toggleNodeSmooth(vid, [key]); else if (key) { if (paths.deleteNodes(vid, [key])) setNodeSel([]); } else { const k = paths.addNodeAt(vid, at.x, at.y); if (k) setNodeSel([k]); } }}
           onScissors={canEdit ? (i, at) => { const v = scene?.items[i]?.vid; if (v) paths.scissorsAt(v, at.x, at.y); } : undefined}
           onKnife={canEdit ? (pts) => { void paths.knife(pts); } : undefined}
-          overlay={canEdit ? (trace.overlay ?? tools.preview) : null}
+          overlay={canEdit ? (trace.overlay ?? (tool === "shapeBuilder" && sbState ? sbState.pieces.map((d) => ({ color: "#2B55C8", d })) : tools.preview)) : null}
+          onShapeBuild={canEdit ? onShapeBuild : undefined}
           onImageOpen={canEdit && !file?.deleted_at ? (vid, at) => { void trace.openFor(vid, at); } : undefined}
           onItemContext={canEdit && !file?.deleted_at ? (vid, at) => {
             const n = vid ? scene?.node(vid) : null;

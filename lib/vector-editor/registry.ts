@@ -49,7 +49,7 @@ export const EDITOR_TOOLS: EditorTool[] = [
   { id: "text", label: "ข้อความไทย", icon: "typography", key: "T", session: "3b", enabled: true, group: "text" },
   { id: "eyedropper", label: "ดูดสี / ดูดลักษณะ", icon: "color-picker", key: "I", session: "3b", enabled: true, group: "paint" },
   { id: "measure", label: "วัดระยะ", icon: "ruler-measure", key: "Shift+I", session: "2", enabled: true, group: "paint" },
-  { id: "shapeBuilder", label: "Shape Builder (รวม/ลบส่วนทับ)", icon: "shape", key: "Shift+M", session: "6b", enabled: false, group: "build" },
+  { id: "shapeBuilder", label: "Shape Builder (ลากผ่านส่วนทับ = รวม · Alt+ลาก = ลบ)", icon: "shape", key: "Shift+M", session: "6b", enabled: true, group: "build", hint: "เลือกรูปทรงปิดตั้งแต่ 2 ชิ้นก่อน — เส้นประฟ้า = ส่วนที่แบ่งได้" },
   { id: "gradient", label: "ไล่สี", icon: "paint", key: "G", session: "6b", enabled: false, group: "build" },
   { id: "rotate", label: "หมุน (พิมพ์องศา)", icon: "arrows-exchange", key: "R", session: "3a", enabled: true, group: "arrange", hint: "ไปที่ช่องหมุนในแผงคุณสมบัติ · หรือลากปุ่มกลมเหนือกรอบที่เลือก (Shift = ทีละ 15°)" },
   { id: "scale", label: "ย่อ/ขยาย (พิมพ์ขนาด มม. / %)", icon: "dimensions", key: "S", session: "3a", enabled: true, group: "arrange", hint: "ไปที่ช่องกว้าง/สูงในแผงคุณสมบัติ · หรือลากจุดจับที่กรอบ (Shift = คงสัดส่วน · Alt = จากกลาง)" },

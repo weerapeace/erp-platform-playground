@@ -19,7 +19,7 @@ import { rotateAt, scaleAt } from "@/lib/vector-editor/scene-edit";
 import { hitTest, marqueeHits, renderItems, type View, type VectorScene } from "@/lib/vector-editor/scene";
 import { cloneSubs, node as pnode, reverseSub, transformSubs, type PNode, type SubPath } from "@/lib/vector-editor/path-model";
 
-export type CanvasTool = "select" | "direct" | "hand" | "zoom" | "measure" | DrawShape | "eyedropper" | "text" | "pen" | "anchor" | "scissors" | "knife";
+export type CanvasTool = "select" | "direct" | "hand" | "zoom" | "measure" | DrawShape | "eyedropper" | "text" | "pen" | "anchor" | "scissors" | "knife" | "shapeBuilder";
 /** เส้นที่กำลังแก้จุด (เซสชัน 6a): พิกัดในชิ้น + เมทริกซ์ ชิ้น → เอกสาร */
 export type PathEdit = { vid: string; subs: SubPath[]; m: Mat };
 const NODE_TOOLS = new Set<CanvasTool>(["direct", "anchor", "scissors", "pen"]);
@@ -113,6 +113,8 @@ type Props = {
   onItemContext?: (vid: string | null, at: { clientX: number; clientY: number }) => void;
   /** มีด: ลากผ่ารูปทรงเสร็จ (จุดตามรอยมีด พิกัดเอกสาร) */
   onKnife?: (pts: { x: number; y: number }[]) => void;
+  /** Shape Builder: ลากผ่านส่วนที่แบ่งไว้ (พิกัดเอกสาร) · alt = ลบส่วนนั้น */
+  onShapeBuild?: (pts: { x: number; y: number }[], alt: boolean) => void;
   /** ปากกาวาดเสร็จ (พิกัดเอกสาร) */
   onPen?: (nodes: PNode[], closed: boolean, cont: { vid: string; si: number } | null) => void;
   /** ชิ้นที่ลากอยู่/ขนาดที่ลาก — โชว์ข้างเมาส์ */
@@ -129,7 +131,7 @@ type Drag =
   | { kind: "pinch"; d: number; mx: number; my: number; s: number; tx: number; ty: number }
   | { kind: "node"; x: number; y: number; vid: string; keys: string[]; handle: { si: number; ni: number; side: "i" | "o" } | null; base: SubPath[]; preview: SubPath[] | null; alt: boolean }
   | { kind: "pen"; idx: number }
-  | { kind: "knife"; pts: [number, number][] };
+  | { kind: "knife"; pts: [number, number][]; /** Shape Builder (ไม่ใช่มีด) */ sb?: boolean; alt?: boolean };
 
 type Handle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w" | "rot";
 const HANDLES: Handle[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
@@ -471,8 +473,8 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
       const dist = Math.hypot(ux, uy), ang = (Math.atan2(-uy, ux) * 180) / Math.PI;
       pill(ctx, `${fmtMm(dist)} มม. · ${Math.round(ang)}° · กว้าง ${fmtMm(Math.abs(ux))} สูง ${fmtMm(Math.abs(uy))}`, (d.x + d.cx) / 2, (d.y + d.cy) / 2 + 12, "#8A5A00");
     }
-    if (d?.kind === "knife" && d.pts.length > 1) {
-      ctx.strokeStyle = "#C92A2A"; ctx.lineWidth = 1.5; ctx.setLineDash([5, 3]);
+    if (d?.kind === "knife" && (d.pts.length > 1 || d.sb)) {
+      ctx.strokeStyle = d.sb ? (d.alt ? "#C92A2A" : "#2B55C8") : "#C92A2A"; ctx.lineWidth = 1.5; ctx.setLineDash([5, 3]);
       ctx.beginPath(); d.pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.stroke(); ctx.setLineDash([]);
     }
     drawNodes(ctx, d);
@@ -700,7 +702,7 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     el.style.cursor = drag.current?.kind === "pan" ? "grabbing"
       : space.current || t === "hand" ? "grab"
       : t === "zoom" ? "zoom-in"
-      : t === "measure" || isDrawTool(t) || t === "pen" || t === "anchor" || t === "scissors" || t === "knife" ? "crosshair"
+      : t === "measure" || isDrawTool(t) || t === "pen" || t === "anchor" || t === "scissors" || t === "knife" || t === "shapeBuilder" ? "crosshair"
       : t === "text" ? "text"
       : t === "eyedropper" ? "copy"
       : over === "item" ? "move" : "default";
@@ -816,6 +818,7 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     }
     if (tool === "scissors") { const i = hitAt(pt.x, pt.y); if (i >= 0) props.current.onScissors?.(i, docPt); return; }
     if (tool === "knife") { drag.current = { kind: "knife", pts: [[pt.x, pt.y]] }; requestUi(); return; }
+    if (tool === "shapeBuilder") { drag.current = { kind: "knife", pts: [[pt.x, pt.y]], sb: true, alt: e.altKey }; requestUi(); return; }
     const pe = props.current.pathEdit;
     if (pe && (tool === "direct" || tool === "anchor")) {
       const nh = nodeHitAt(pt.x, pt.y);
@@ -988,7 +991,9 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     if (d.kind === "knife") {
       drag.current = null; requestUi();
       const v = view.current;
-      if (d.pts.length >= 2) props.current.onKnife?.(d.pts.map(([x, y]) => ({ x: (x - v.tx) / v.s, y: (y - v.ty) / v.s })));
+      const ptsDoc = d.pts.map(([x, y]) => ({ x: (x - v.tx) / v.s, y: (y - v.ty) / v.s }));
+      if (d.sb) props.current.onShapeBuild?.(ptsDoc, !!d.alt);
+      else if (d.pts.length >= 2) props.current.onKnife?.(ptsDoc);
       return;
     }
     if (d.kind === "draw") {
