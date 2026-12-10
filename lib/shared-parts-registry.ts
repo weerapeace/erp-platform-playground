@@ -1118,7 +1118,7 @@ export const SHARED_PARTS: SharedPart[] = [
   {
     key: "print-panels", label: "พิมพ์เอกสาร / พิมพ์ตาราง", code: "DocPrintPanel · ListPrintPanel · usePrintLog", category: "print",
     source: { path: "components/report" },
-    what: "แผงตั้งค่าพิมพ์ เลือกคอลัมน์ บันทึกประวัติการพิมพ์ บันทึกเป็นรูป · ปุ่ม ⤓ พอดี 1 หน้า (ListPrintPanel ส่ง pageGroups · fitListToOnePage) · แผงพิมพ์เอกสารจำค่าที่ใช้ล่าสุดต่อคน · ปุ่ม 📤 ส่ง PDF ในแถบพิมพ์ (SendPdfButton · ทำ PDF ในเครื่อง → Drive → LINE ลิงก์ / อีเมลแนบ · /api/print-send · lib/print-send)",
+    what: "แผงตั้งค่าพิมพ์ เลือกคอลัมน์ บันทึกประวัติการพิมพ์ บันทึกเป็นรูป · ปุ่ม ⤓ พอดี 1 หน้า (ListPrintPanel ส่ง pageGroups · fitListToOnePage) · แผงพิมพ์เอกสารจำค่าที่ใช้ล่าสุดต่อคน · ปุ่ม 📤 ส่ง PDF ในแถบพิมพ์ (SendPdfButton · ทำ PDF ในเครื่อง → Drive → LINE ลิงก์ / อีเมลแนบ · /api/print-send · lib/print-send) · ปุ่มคัดลอกรูป (วางไลน์ Ctrl+V · ปุ่มลัด Ctrl+Shift+C) / แชร์รูปเข้าไลน์ (มือถือ) / บันทึก JPG ในแถบพิมพ์ทุกหน้าที่มีกรอบพรีวิว (PrintImageActions ใน save-image-button · ปิดด้วย PrintToolbar imageButtons={false})",
     when: "ทุกหน้าพิมพ์เอกสารและพิมพ์รายการ",
     doc: "list-print.md",
   },

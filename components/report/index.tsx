@@ -1,6 +1,7 @@
 "use client";
 
 import { SendPdfButton } from "./send-pdf";
+import { PrintImageActions } from "./save-image-button";
 import { shortcutKey } from "@/lib/shortcut-key";
 import { sanitizeFileName } from "@/lib/print-filename";
 import { PRINT_EVENT, type PrintHow } from "@/lib/print-log";
@@ -323,11 +324,30 @@ function closeOrBack(onBack?: () => void) {
  * @param fileName ใส่แล้วจะมีปุ่ม "⬇ ดาวน์โหลด PDF" + ตั้งชื่อไฟล์ให้ตอนเลือก "บันทึกเป็น PDF"
  *                 (เว็บสั่งเซฟไฟล์เองเงียบ ๆ ไม่ได้ — ต้องผ่านหน้าต่างพิมพ์ของเบราว์เซอร์)
  */
-export function PrintToolbar({ onBack, onPrint, fileName }: {
+/** html ของใบในกรอบพรีวิว (PrintFrame) — ใช้ทำรูป · ไม่มีกรอบ = null */
+function readPrintFrameHtml(): string | null {
+  if (typeof document === "undefined") return null;
+  const f = document.querySelector<HTMLIFrameElement>("iframe[data-report-print-frame]");
+  return f?.srcdoc || null;
+}
+
+export function PrintToolbar({ onBack, onPrint, fileName, imageButtons = true, imageJpg = true }: {
   onBack?: () => void;
   onPrint?: (fileName?: string) => void;
   fileName?: string;
+  /** ปุ่มคัดลอกรูป/แชร์รูป/บันทึก JPG (อ่านใบจากกรอบพรีวิว PrintFrame) — ตั้งต้นเปิด · ไม่มีกรอบพรีวิว = ไม่โผล่ */
+  imageButtons?: boolean;
+  /** ซ่อนเฉพาะปุ่มบันทึก JPG (หน้าที่มีปุ่ม JPG ตั้งค่าเองอยู่แล้ว) */
+  imageJpg?: boolean;
 }) {
+  const [hasFrame, setHasFrame] = useState(false);
+  useEffect(() => {
+    if (!imageButtons) return;
+    const check = () => setHasFrame(!!readPrintFrameHtml());
+    check();
+    const t = window.setInterval(check, 1000);
+    return () => window.clearInterval(t);
+  }, [imageButtons]);
   const base = typeof fileName === "string" ? fileName.trim() : "";
   // คำนำหน้าชื่อไฟล์ — จำต่อใบ (ตามชื่อไฟล์ตั้งต้น) + ปุ่มลัด "ใช้ล่าสุด"
   const [prefix, setPrefixState] = useState("");
@@ -374,6 +394,8 @@ export function PrintToolbar({ onBack, onPrint, fileName }: {
         <>
           {/* 📤 ส่ง PDF ไป LINE/อีเมล (ของกลาง components/report/send-pdf) — มีให้ทุกหน้าที่ตั้งชื่อไฟล์ */}
           <SendPdfButton fileName={name} />
+          {/* 📋 คัดลอกรูป (วางไลน์) / แชร์รูป (มือถือ) / บันทึก JPG — ของกลาง save-image-button */}
+          {imageButtons && hasFrame && <PrintImageActions getHtml={readPrintFrameHtml} fileName={name} showJpg={imageJpg} />}
           <button onClick={run} title="เปิดหน้าต่างพิมพ์เพื่อพิมพ์ออกกระดาษ"
             className="h-9 px-4 text-sm text-slate-600 border border-slate-200 bg-white rounded-lg hover:bg-slate-50">
             🖨️ พิมพ์

@@ -121,7 +121,7 @@ export default function PrintDesignSheetNoticePage() {
 
   return (
     <div className="min-h-screen bg-slate-100">
-      <PrintToolbar onBack={() => router.back()} fileName={fileName} />
+      <PrintToolbar onBack={() => router.back()} fileName={fileName} imageJpg={false} />
       <div className="py-6 px-4">
         {loading ? (
           <LoadingState />
