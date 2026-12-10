@@ -37,7 +37,7 @@ export function ExportModal({ open, onClose, project, glyphs }: { open: boolean;
         <label className="flex items-center gap-2"><input type="checkbox" checked={approvedOnly} onChange={(e) => setApprovedOnly(e.target.checked)} />เอาเฉพาะตัวที่อนุมัติแล้ว ({approved} ตัว)</label>
         {!approvedOnly && <div className="text-xs text-[#6B6B66]">รวมตัวที่ยังเป็นร่าง — ทั้งหมด {drawn} ตัว</div>}
         {n === 0 && <div className="rounded-lg bg-[#FFF6E5] p-2 text-xs text-[#8A5A00]">ยังไม่มีตัวที่ส่งออกได้ — อนุมัติอย่างน้อย 1 ตัว หรือเอาติ๊กออกเพื่อรวมตัวร่าง</div>}
-        <div className="text-xs text-[#6B6B66]">สระบน/ล่างและวรรณยุกต์วางตำแหน่งตายตัว (ยังไม่ขยับหลบกันอัตโนมัติ) — เหมาะกับงานหัวเรื่อง ป้าย สลัก</div>
+        <div className="text-xs text-[#6B6B66]">สระ/วรรณยุกต์ไทยจัดตำแหน่งอัตโนมัติ (วรรณยุกต์ลงต่ำเมื่อไม่มีสระบน · หลบหาง ป ฝ ฟ · สระล่างหลบ ฎ ฏ) — ตรงกับตัวอย่างในหน้า · ยังไม่ตัดเชิง ญ ฐ</div>
       </div>
     </ERPModal>
   );

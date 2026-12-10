@@ -235,7 +235,7 @@ function FontEditor({ id, canEdit }: { id: string; canEdit: boolean }) {
   const glyphList = Array.from(glyphs.values());
 
   const panel = cur && (
-    <GlyphPanel project={project} ch={cur} glyph={glyphs.get(cur)} base={baseFor(cur)} onSaved={onSaved}
+    <GlyphPanel project={project} ch={cur} glyph={glyphs.get(cur)} base={baseFor(cur)} all={glyphs} onSaved={onSaved}
       onPrev={() => step(-1)} onNext={() => step(1)} canEdit={canEdit} compact={phone} />
   );
 

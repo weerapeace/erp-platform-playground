@@ -138,7 +138,7 @@ describe("ตัดแผ่น → แปลงเส้น → วาง → T
       { ch: "่", contours: mark.contours, advance: 0 },
     ]);
     const tags = (fontTables(ttf) ?? []).map((t) => t.tag).sort();
-    expect(tags).toEqual(["OS/2", "cmap", "glyf", "head", "hhea", "hmtx", "loca", "maxp", "name", "post"]);
+    expect(tags.filter((t) => !["GDEF", "GPOS", "GSUB"].includes(t))).toEqual(["OS/2", "cmap", "glyf", "head", "hhea", "hmtx", "loca", "maxp", "name", "post"]);
     // checksum ทั้งไฟล์ต้องเป็น 0xB1B0AFBA หลังใส่ checkSumAdjustment
     const dv = new DataView(ttf.buffer, ttf.byteOffset, ttf.byteLength);
     let sum = 0;

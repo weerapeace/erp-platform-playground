@@ -2,7 +2,10 @@
 /**
  * วาดตัวอักษรจากเส้นที่เก็บไว้ (หน่วยฟอนต์ · y ขึ้น) — ช่องในตาราง · กล่องใหญ่พร้อมเส้นอ้างอิง · แถบทดสอบพิมพ์
  */
+import { useMemo } from "react";
 import { METRICS, isMark } from "@/lib/font-creator/glyphs";
+import { layoutText, thaiShifts } from "@/lib/font-creator/thai-layout";
+import { contoursToPathD, parsePathD, type Contour } from "@/lib/vector-editor/trace";
 import type { FontGlyph } from "@/lib/font-creator/types";
 
 const TOP = 960, BOTTOM = -330, H = TOP - BOTTOM;
@@ -50,25 +53,24 @@ export function GlyphBox({ ch, path, advance, base, faint }: { ch: string; path:
   );
 }
 
-/** แถบทดสอบพิมพ์: วางตัวต่อกันตามความกว้าง · เครื่องหมายซ้อนตัวก่อนหน้า · ตัวที่ยังไม่มี = กรอบประ */
+/** แถบทดสอบพิมพ์: วางตัวต่อกันตามความกว้าง · สระ/วรรณยุกต์ไทยจัดตำแหน่งด้วยกฎเดียวกับไฟล์ฟอนต์ (thai-layout · C4) · ตัวที่ยังไม่มี = กรอบประ */
 export function TestLine({ text, glyphs, height = 40 }: { text: string; glyphs: Map<string, FontGlyph>; height?: number }) {
-  let x = 0;
-  const parts: React.ReactNode[] = [];
-  Array.from(text).forEach((ch, i) => {
-    if (ch === " ") { x += METRICS.spaceAdvance; return; }
-    const g = glyphs.get(ch);
-    const mark = isMark(ch);
-    if (g?.path && g.status > 0) {
-      parts.push(<path key={i} d={g.path} transform={`translate(${x},0) scale(1,-1)`} fill={g.status === 1 ? "#5E5240" : "#1C1C1B"} />);
-      x += mark ? 0 : g.advance ?? 0;
-    } else if (mark) {
-      parts.push(<rect key={i} x={x - 300} y={-860} width={200} height={200} rx={20} fill="none" stroke="#CFCEC8" strokeWidth={14} strokeDasharray="40 28" />);
-    } else {
-      parts.push(<rect key={i} x={x + 50} y={-640} width={380} height={640} rx={30} fill="none" stroke="#CFCEC8" strokeWidth={16} strokeDasharray="44 30" />);
-      x += 480;
-    }
+  const laid = useMemo(() => {
+    const cache = new Map<string, { contours: Contour[]; advance: number } | null>();
+    const get = (ch: string) => {
+      if (!cache.has(ch)) { const g = glyphs.get(ch); cache.set(ch, g?.path && g.status > 0 ? { contours: parsePathD(g.path), advance: g.advance ?? 0 } : null); }
+      return cache.get(ch)!;
+    };
+    const all = [...glyphs.values()].filter((g) => g.path && g.status > 0).map((g) => ({ ch: g.ch, contours: get(g.ch)!.contours, advance: g.advance ?? 0 }));
+    return layoutText(text, get, { space: METRICS.spaceAdvance, missingAdvance: 480, shifts: thaiShifts(all) });
+  }, [text, glyphs]);
+  const parts = laid.pieces.map((p, i) => {
+    const g = glyphs.get(p.ch);
+    if (p.contours) return <path key={i} d={contoursToPathD(p.contours)} transform={`translate(${p.x},0) scale(1,-1)`} fill={g?.status === 1 ? "#5E5240" : "#1C1C1B"} />;
+    if (p.mark) return <rect key={i} x={p.x - 300} y={-860} width={200} height={200} rx={20} fill="none" stroke="#CFCEC8" strokeWidth={14} strokeDasharray="40 28" />;
+    return <rect key={i} x={p.x + 50} y={-640} width={380} height={640} rx={30} fill="none" stroke="#CFCEC8" strokeWidth={16} strokeDasharray="44 30" />;
   });
-  const w = Math.max(x, 400);
+  const w = Math.max(laid.width, 400);
   return (
     <svg viewBox={`-40 ${-TOP} ${w + 80} ${H}`} style={{ height, width: (height * (w + 80)) / H, maxWidth: "none" }} aria-label={text}>
       {parts}

@@ -17,12 +17,13 @@ import type { FontGlyph, FontProject } from "@/lib/font-creator/types";
 import { glyphToSvg } from "@/lib/font-creator/handoff";
 import { findHandoffFile, startVectorHandoff } from "@/lib/vector-editor/handoff";
 import { uploadVectorBlob } from "@/lib/vector-editor/client";
-import { GlyphBox } from "./glyph-svg";
+import { GlyphBox, TestLine } from "./glyph-svg";
+import { markSamples } from "@/lib/font-creator/thai-layout";
 
 const btn = "h-9 rounded-lg border border-[#DCDBD6] bg-white px-2.5 text-xs text-[#1C1C1B] disabled:opacity-40";
 
-export function GlyphPanel({ project, ch, glyph, base, onSaved, onPrev, onNext, canEdit, compact }: {
-  project: FontProject; ch: string; glyph: FontGlyph | undefined; base: FontGlyph | undefined;
+export function GlyphPanel({ project, ch, glyph, base, all, onSaved, onPrev, onNext, canEdit, compact }: {
+  project: FontProject; ch: string; glyph: FontGlyph | undefined; base: FontGlyph | undefined; all?: Map<string, FontGlyph>;
   onSaved: (rows: FontGlyph[]) => void; onPrev: () => void; onNext: () => void; canEdit: boolean; compact?: boolean;
 }) {
   const toast = useToast();
@@ -39,6 +40,14 @@ export function GlyphPanel({ project, ch, glyph, base, onSaved, onPrev, onNext, 
   const b = useMemo(() => bearings(path, advance), [path, advance]);
   const mark = isMark(ch);
   const style = styleSentence(project);
+  // ตัวอย่างจัดสระ/วรรณยุกต์ (C4): ใช้เส้นที่กำลังแก้ด้วย · ไม่มีสระบน / มีสระบน
+  const samples = markSamples(ch);
+  const sampleMap = useMemo(() => {
+    if (!samples || !all) return null;
+    const m = new Map(all);
+    if (path) m.set(ch, { ...(glyph ?? ({ ch } as FontGlyph)), path, advance, status: Math.max(2, glyph?.status ?? 0) } as FontGlyph);
+    return m;
+  }, [samples, all, path, advance, ch, glyph]);
   const ref = project.ref_glyph && project.ref_glyph !== ch ? project.ref_glyph : null;
 
   const save = async (rows: Parameters<typeof writeGlyphs>[1], why: string, undoMsg?: string) => {
@@ -147,6 +156,17 @@ export function GlyphPanel({ project, ch, glyph, base, onSaved, onPrev, onNext, 
         )}
       </div>
       <div className="flex flex-col gap-3 px-4 pb-3.5 pt-2">
+        {samples && sampleMap && (
+          <div className="flex flex-col gap-1.5 rounded-xl border border-[#E6E5E1] px-3 py-2.5">
+            <div className="text-[11px] text-[#6B6B66]">ตัวอย่างการวางสระ/วรรณยุกต์ (ตรงกับไฟล์ฟอนต์ที่ส่งออก)</div>
+            {([["ไม่มีสระบน", samples.plain], ["มีสระบน", samples.upper]] as const).map(([label, text]) => (
+              <div key={label} className="flex items-center gap-2">
+                <span className="w-[68px] shrink-0 text-[11px] text-[#8A8984]">{label}</span>
+                <div className="min-w-0 flex-1 overflow-x-auto"><TestLine text={text} glyphs={sampleMap} height={compact ? 34 : 40} /></div>
+              </div>
+            ))}
+          </div>
+        )}
         <div className="flex gap-1 text-[11px]">
           {steps.map((s, i) => (
             <span key={s} className={`flex-1 rounded-md py-[5px] text-center ${i < stepNow ? "bg-[#E3F2E8] text-[#1E5A33]" : i === stepNow ? "bg-[#EEF2FD] text-[#1D3E9A]" : "bg-[#F3F2EF] text-[#8A8984]"}`}>{s}</span>

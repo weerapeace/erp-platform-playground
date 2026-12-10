@@ -1,11 +1,12 @@
 /**
  * สร้างไฟล์ฟอนต์ .ttf ในเบราว์เซอร์ (pure · ไม่พึ่งไลบรารี) — เส้นโค้ง TrueType (quadratic) จากเส้นที่เก็บไว้
  *   ตาราง: head hhea maxp OS/2 hmtx cmap(format 4) loca glyf name post
- *   ⚠️ ไม่มี GSUB/GPOS → สระบน/วรรณยุกต์วางตำแหน่งตายตัว (ซ้อนตัวก่อนหน้าด้วยความกว้าง 0) ไม่ขยับหลบกันเอง
+ *   + GSUB/GPOS/GDEF จัดสระ/วรรณยุกต์ไทย (lib/font-creator/thai-layout.ts · C4) — โปรแกรมที่ไม่อ่านตารางนี้ยังเห็นตำแหน่งตายตัว
  *   .otf (เส้น CFF) สร้างด้วย opentype.js ใน lib/font-creator/otf.ts
  */
 import type { Contour, Pt } from "@/lib/vector-editor/trace";
 import { METRICS, UPM } from "@/lib/font-creator/glyphs";
+import { buildThaiTables } from "@/lib/font-creator/thai-layout";
 
 export type FontGlyphInput = { ch: string; contours: Contour[]; advance: number };
 export type FontMeta = { family: string; style?: string; weight?: number; version?: string; designer?: string };
@@ -152,6 +153,10 @@ export function buildTtf(meta: FontMeta, glyphs: FontGlyphInput[]): Uint8Array {
     { code: 32, rec: encodeGlyph([], M.spaceAdvance) },
     ...glyphs.filter((g) => g.ch !== " ").map((g) => ({ code: g.ch.codePointAt(0) ?? 0, rec: encodeGlyph(g.contours, Math.max(0, Math.round(g.advance))) })),
   ];
+  // ตัวแปรสระ/วรรณยุกต์ไทย (ไม่มีรหัสตัวอักษร · ถูกเรียกผ่าน GSUB) ต่อท้าย
+  const real = glyphs.filter((g) => g.ch !== " ");
+  const thai = buildThaiTables(real.map((g, k) => ({ gid: k + 2, ch: g.ch, contours: g.contours, advance: g.advance })), list.length);
+  for (const e of thai?.extras ?? []) list.push({ code: null, rec: encodeGlyph(e.contours, 0) });
   const recs = list.map((l) => l.rec);
   const nonEmpty = recs.filter((r) => r.nCont > 0);
   const xMin = Math.min(0, ...nonEmpty.map((r) => r.xMin)), yMin = Math.min(M.descender, ...nonEmpty.map((r) => r.yMin));
@@ -176,7 +181,8 @@ export function buildTtf(meta: FontMeta, glyphs: FontGlyphInput[]): Uint8Array {
 
   const maxp = new W();
   maxp.u32(0x00010000).u16(recs.length).u16(Math.max(0, ...recs.map((r) => r.nPts))).u16(Math.max(0, ...recs.map((r) => r.nCont)))
-    .u16(0).u16(0).u16(2).u16(0).u16(0).u16(0).u16(0).u16(0).u16(0).u16(0);
+    // maxCompositePoints/Contours · maxZones · twilight · storage · functionDefs · instructionDefs · stack · sizeOfInstructions · componentElements · componentDepth (ครบ 32 ไบต์ — ขาดไป 2 ไบต์ = โปรแกรมเข้มงวดอ่านเป็น 0 ตัว)
+    .u16(0).u16(0).u16(2).u16(0).u16(0).u16(0).u16(0).u16(0).u16(0).u16(0).u16(0);
 
   const codes = list.filter((l) => l.code != null).map((l) => l.code as number);
   const hasThai = codes.some((c) => c >= 0x0e00 && c <= 0x0e7f);
@@ -202,16 +208,23 @@ export function buildTtf(meta: FontMeta, glyphs: FontGlyphInput[]): Uint8Array {
     ["OS/2", os2.out()], ["cmap", cmap], ["glyf", glyf.out()], ["head", head.out()], ["hhea", hhea.out()],
     ["hmtx", hmtx.out()], ["loca", loca.out()], ["maxp", maxp.out()], ["name", nameTable(meta)], ["post", post.out()],
   ];
+  if (thai) tables.unshift(["GDEF", thai.GDEF], ["GPOS", thai.GPOS], ["GSUB", thai.GSUB]);
+  return writeSfnt(0x00010000, tables);
+}
+
+/** เขียนไฟล์ sfnt จากรายการตาราง (เรียงตามชื่อ · checksum + head.checkSumAdjustment) */
+function writeSfnt(version: number, tablesIn: [string, Uint8Array][]): Uint8Array {
+  const tables = [...tablesIn].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
   const n = tables.length;
   let sr = 1, es = 0; while (sr * 2 <= n) { sr *= 2; es++; }
   const dir = new W();
-  dir.u32(0x00010000).u16(n).u16(sr * 16).u16(es).u16(n * 16 - sr * 16);
+  dir.u32(version).u16(n).u16(sr * 16).u16(es).u16(n * 16 - sr * 16);
   let off = 12 + n * 16;
   const body = new W();
   let headOffset = 0;
   for (const [tag, data] of tables) {
+    if (tag === "head") { headOffset = off; data[8] = data[9] = data[10] = data[11] = 0; }
     dir.tag(tag).u32(checksum(data)).u32(off).u32(data.length);
-    if (tag === "head") headOffset = off;
     body.bytes(data).pad4();
     off += Math.ceil(data.length / 4) * 4;
   }
@@ -220,6 +233,22 @@ export function buildTtf(meta: FontMeta, glyphs: FontGlyphInput[]): Uint8Array {
   const adj = (0xb1b0afba - checksum(out)) >>> 0;
   out[headOffset + 8] = (adj >>> 24) & 255; out[headOffset + 9] = (adj >>> 16) & 255; out[headOffset + 10] = (adj >>> 8) & 255; out[headOffset + 11] = adj & 255;
   return out;
+}
+
+/** เติม/แทนตารางในไฟล์ฟอนต์ที่มีอยู่ (ใช้กับ .otf จาก opentype.js) */
+export function addSfntTables(font: Uint8Array, add: [string, Uint8Array][]): Uint8Array {
+  const dv = new DataView(font.buffer, font.byteOffset, font.byteLength);
+  const version = dv.getUint32(0), n = dv.getUint16(4);
+  const keep = new Set(add.map((a) => a[0]));
+  const tables: [string, Uint8Array][] = [];
+  for (let k = 0; k < n; k++) {
+    const p = 12 + k * 16;
+    const tag = String.fromCharCode(font[p], font[p + 1], font[p + 2], font[p + 3]);
+    if (keep.has(tag)) continue;
+    const off = dv.getUint32(p + 8), len = dv.getUint32(p + 12);
+    tables.push([tag, font.slice(off, off + len)]);
+  }
+  return writeSfnt(version, [...tables, ...add]);
 }
 
 /** ชื่อไฟล์ปลอดภัย */
