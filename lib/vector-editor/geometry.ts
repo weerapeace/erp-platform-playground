@@ -104,6 +104,38 @@ const cubicAt = (p0: number, p1: number, p2: number, p3: number, t: number) => {
  * กรอบของ path d ในพิกัดของ path เอง + จำนวนจุดโหนด (นับปลายส่วนโค้ง/เส้น ไม่นับ Z)
  *   โค้งเบซิเยร์ = จุดสุดจริง · ส่วนโค้งวงรี (A) = ปลาย 2 ข้าง + ระยะรัศมีจากกึ่งกลางคอร์ด (กรอบหลวมเล็กน้อยแต่ไม่ตกขอบ)
  */
+/**
+ * จุดสุดขอบของส่วนโค้ง SVG (คำสั่ง A) — แปลงเป็นแบบมีจุดศูนย์กลางตามสเปก SVG (F.6.5)
+ * แล้วเพิ่มจุดที่ x/y สุดขอบซึ่งอยู่ในช่วงที่โค้งกวาดผ่าน (เดิมประมาณผิด: ครึ่งวงรีแนวนอนได้ความสูง 0)
+ */
+function arcExtremes(x1: number, y1: number, rx: number, ry: number, phiDeg: number, fa: boolean, fs: boolean, x2: number, y2: number, add: (x: number, y: number) => void) {
+  if (!rx || !ry || (x1 === x2 && y1 === y2)) return;
+  const phi = (phiDeg * Math.PI) / 180, c = Math.cos(phi), s = Math.sin(phi);
+  const dx = (x1 - x2) / 2, dy = (y1 - y2) / 2;
+  const x1p = c * dx + s * dy, y1p = -s * dx + c * dy;
+  const lam = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry);
+  if (lam > 1) { const k = Math.sqrt(lam); rx *= k; ry *= k; }
+  const num = rx * rx * ry * ry - rx * rx * y1p * y1p - ry * ry * x1p * x1p;
+  const den = rx * rx * y1p * y1p + ry * ry * x1p * x1p;
+  let co = den ? Math.sqrt(Math.max(0, num / den)) : 0;
+  if (fa === fs) co = -co;
+  const cxp = (co * rx * y1p) / ry, cyp = (-co * ry * x1p) / rx;
+  const cx = c * cxp - s * cyp + (x1 + x2) / 2, cy = s * cxp + c * cyp + (y1 + y2) / 2;
+  const ang = (ux: number, uy: number, vx: number, vy: number) => Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
+  const t1 = ang(1, 0, (x1p - cxp) / rx, (y1p - cyp) / ry);
+  let dt = ang((x1p - cxp) / rx, (y1p - cyp) / ry, (-x1p - cxp) / rx, (-y1p - cyp) / ry);
+  if (!fs && dt > 0) dt -= 2 * Math.PI; else if (fs && dt < 0) dt += 2 * Math.PI;
+  const pt = (t: number) => add(cx + rx * c * Math.cos(t) - ry * s * Math.sin(t), cy + rx * s * Math.cos(t) + ry * c * Math.sin(t));
+  const inSweep = (t: number) => {
+    const TAU = 2 * Math.PI;
+    let r = ((t - t1) % TAU + TAU) % TAU;
+    if (dt < 0) r = r === 0 ? 0 : r - TAU;
+    return dt >= 0 ? r <= dt : r >= dt;
+  };
+  const tx = Math.atan2(-ry * s, rx * c), ty = Math.atan2(ry * c, rx * s);
+  for (const t of [tx, tx + Math.PI, ty, ty + Math.PI]) if (inSweep(t)) pt(t);
+}
+
 export function pathBounds(d: string | null | undefined): { box: Box; nodes: number } {
   const box: Box = [...EMPTY_BOX];
   if (!d) return { box, nodes: 0 };
@@ -153,11 +185,10 @@ export function pathBounds(d: string | null | undefined): { box: Box; nodes: num
         qx = x1; qy = y1; x = x3; y = y3; nodes++; break;
       }
       case "A": {
-        const rx = Math.abs(n()), ry = Math.abs(n()); n(); n(); n();
+        const rx = Math.abs(n()), ry = Math.abs(n()), phi = n(), fa = n(), fs = n();
         const x3 = ox + n(), y3 = oy + n();
-        const r = Math.max(rx, ry), mx = (x + x3) / 2, my = (y + y3) / 2;
         add(x3, y3);
-        if (r > 0) { add(Math.max(Math.min(x, x3), mx - r), Math.max(Math.min(y, y3), my - r)); add(Math.min(Math.max(x, x3), mx + r), Math.min(Math.max(y, y3), my + r)); }
+        arcExtremes(x, y, rx, ry, phi, fa !== 0, fs !== 0, x3, y3, add);
         x = x3; y = y3; nodes++; break;
       }
       default: i++;

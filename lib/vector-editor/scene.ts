@@ -98,7 +98,8 @@ export class VectorScene {
   totalNodes = 0;
   private css = new Map<string, Style>();
   private ids = new Map<string, Element>();
-  private geo = new WeakMap<Element, { p: Path2D; box: Box; nodes: number } | null>();
+  /** แคชรูปทรงต่อ element — จำ d ไว้ด้วย: แก้ x/y/width/d ที่ element เดิม (เช่น อบสเกลตอนย่อขยาย) ต้องคำนวณใหม่ ไม่ใช่ใช้รูปเก่า */
+  private geo = new WeakMap<Element, { d: string | null; g: { p: Path2D; box: Box; nodes: number } | null }>();
   private grads = new Map<string, CanvasGradient | null>();
   private clipCache = new Map<string, { paths: ClipChain["paths"] } | null>();
   private imgCache = new Map<string, HTMLImageElement>();
@@ -223,14 +224,15 @@ export class VectorScene {
   }
 
   private geometry(el: Element, tag: string) {
-    if (this.geo.has(el)) return this.geo.get(el)!;
     const d = tag === "path" ? el.getAttribute("d") : shapeToPath(tag, (k) => el.getAttribute(k));
+    const hit = this.geo.get(el);
+    if (hit && hit.d === d) return hit.g;
     let g: { p: Path2D; box: Box; nodes: number } | null = null;
     if (d) {
       const b = pathBounds(d);
       try { g = boxEmpty(b.box) ? null : { p: new Path2D(d), box: b.box, nodes: b.nodes }; } catch { g = null; }
     }
-    this.geo.set(el, g);
+    this.geo.set(el, { d, g });
     return g;
   }
 
