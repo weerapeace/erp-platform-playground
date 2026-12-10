@@ -48,7 +48,7 @@ import { SplitHandle, useSplitWidth } from "@/components/split-handle";
 import { useUserPref } from "@/lib/use-user-pref";
 import { useFileRefUrls } from "@/components/file-ref";
 import { itemDisplayName, itemsToShopPlan } from "@/lib/warehouse-library";
-import { CATALOG_BY_KEY } from "@/lib/shop-planner";
+import { itemPrice } from "@/lib/warehouse-prices";
 import { tr } from "@/lib/lang";
 import { FloorContentsModal, type BinOps, type StockInfo } from "./rack-contents";
 import { ConfirmDialog } from "@/components/modal";
@@ -1807,7 +1807,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     openAsShopPlan: async (ids) => {
       // ส่งกลับ (รอบ 5 · ข้อเสนอ 10): วัตถุที่เลือก → ผังร้านใหม่ในแอปจัดร้าน (สำเนา · ผังคลังไม่เปลี่ยน) → เปิดแท็บใหม่
       const list = floorItems.filter((v) => ids.includes(v.id) && !v.parked);
-      const data = itemsToShopPlan(list, tr, (it) => (it.kind === "shop" && it.ref ? CATALOG_BY_KEY[it.ref]?.price ?? 0 : 0));
+      const data = itemsToShopPlan(list, tr, (it) => itemPrice(it));
       if (!data) { warn(tr("เลือกวัตถุอย่างน้อย 1 ชิ้นก่อน (ชั้นวาง/ผนังส่งไปแอปจัดร้านไม่ได้)", "Select at least 1 object first (racks/walls can't be sent)")); return; }
       const g0 = list[0]?.grp && list.every((v) => v.grp === list[0].grp) ? list[0].grp_label : null;
       const name = (g0 || tr(`จากคลัง ${floor?.name ?? ""} · ${list.length} ชิ้น`, `From warehouse ${floor?.name ?? ""} · ${list.length} pcs`)).slice(0, 80);

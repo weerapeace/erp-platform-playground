@@ -13,6 +13,8 @@ import { WH_CAT_BY_KEY } from "@/lib/warehouse-catalog";
 import { tr } from "@/lib/lang";
 import { useT } from "@/components/i18n";
 import { useAuth } from "@/components/auth";
+import { BudgetCard } from "./budget-card";
+import { itemPrice, baht } from "@/lib/warehouse-prices";
 import { SkuPicker } from "@/components/pickers";
 import { RackContents, type BinOps, type StockInfo } from "./rack-contents";
 import { SectionJumpNav, useSectionSpy, type JumpSection } from "@/components/section-jump-nav";
@@ -451,6 +453,7 @@ export function ViewPanel({ tree, stockZones, zoneColors, level, siteId, buildin
           )}
           {racks.length === 0 && <div className="mt-2 text-sm text-slate-500">ชั้นนี้ยังไม่มีชั้นวาง — กด &quot;จัดผัง&quot; แล้วเพิ่มชั้นวาง</div>}
         </div>
+        <BudgetCard tree={tree} floorId={floor.id} />
         <Legend zones={stockZones} zoneColors={zoneColors} />
       </div>
     );
@@ -792,6 +795,7 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
             </div>
           </div>
         )}
+        {!rack && !zone && multi.length < 2 && !sel && <BudgetCard tree={tree} floorId={floor.id} />}
         {!rack && !zone && multi.length < 2 && (
           <div id="whs-add" className={`${card} scroll-mt-14`}>
             <div className="text-sm font-semibold text-slate-800">จัดผังชั้น {floor.name}</div>
@@ -1127,6 +1131,15 @@ function VersionPreviewCard({ tree, floor, v, api }: { tree: WhLayoutTree; floor
 // ══ รอบ 2.5 ═════════════════════════════════════════════════════════════════════
 
 /** แก้วัตถุที่เลือก: ป้าย/รหัส · สี · ขนาด/สูง · ระดับ×ช่อง (ตู้/ล็อกเกอร์/pegboard/ชั้นเลื่อน) · หมุน/สำเนา/ลบ */
+/** ราคาประมาณของชิ้นนี้ (รอบ 5b) — เฉพาะคนมีสิทธิ์ shop_planner.view · ราคา 0 = ไม่แสดง */
+function ItemPriceLine({ item }: { item: WhFloorItem }) {
+  const t = useT();
+  const { can, permsReady } = useAuth();
+  if (!permsReady || !can("shop_planner.view") || item.kind === "model") return null;
+  const p = itemPrice(item);
+  if (!p) return null;
+  return <div className="-mt-1 mb-1 text-xs text-slate-500">{t("ราคาประมาณ", "Est. price")} <span className="font-medium tabular-nums text-slate-700">{baht(p)}</span> <span className="text-slate-400">· {t("ราคากลางโดยประมาณ", "rough estimate")}</span></div>;
+}
 function ItemCard({ item, api, head, snap, stockZones = [], zones = [] }: { item: WhFloorItem; api: EditApi; head: (t: string) => ReactNode; snap: number; stockZones?: WhStockZone[]; zones?: string[] }) {
   const def = ITEM_DEF[item.kind];
   const storage = isStorageItem(item);
@@ -1134,6 +1147,7 @@ function ItemCard({ item, api, head, snap, stockZones = [], zones = [] }: { item
   return (
     <div className={card}>
       {head(`แก้${itemDisplayName(item, tr)}`)}
+      <ItemPriceLine item={item} />
       <TextField label={storage ? "รหัส (ใช้ในรหัสช่อง)" : "ชื่อ/ป้าย (ไม่ใส่ก็ได้)"} value={item.label || ""} maxLength={storage ? 16 : 40} onCommit={(v) => api.updateItem(item.id, { label: v })} />
       <div className="pt-1 text-sm text-slate-500">สี</div>
       <Swatches value={item.color ?? null} onPick={(c) => api.updateItem(item.id, { color: c })} auto={{ label: "สีเริ่ม", color: (item.ref && WH_CAT_BY_KEY[item.ref]?.color) || def.color }} />

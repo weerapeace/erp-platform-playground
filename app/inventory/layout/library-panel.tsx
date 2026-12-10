@@ -52,7 +52,8 @@ function useShopPlans(on: boolean): LibEntry[] {
 }
 
 /** คลังโมเดลของแอปจัดร้าน (หมวด "โมเดลของฉัน") — โหลดเฉพาะคนที่มีสิทธิ์แอปจัดร้าน และเปิดโหมดคลังวัตถุ */
-function useShopModels(on: boolean): LibEntry[] {
+/** คลังโมเดลของแอปจัดร้าน (เฉพาะคนมีสิทธิ์) — ใช้ในคลังวัตถุ + ราคาโมเดลในการ์ดงบ */
+export function useShopModels(on: boolean): LibEntry[] {
   const [list, setList] = useState<LibEntry[]>([]);
   useEffect(() => {
     if (!on) return;
