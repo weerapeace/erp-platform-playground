@@ -216,10 +216,15 @@ function FileCard({ r, canEdit, onRemove }: { r: VectorFileRow; canEdit: boolean
   const info = SO_VECTOR_STATUS[st];
   const who = r.updated_by_name || r.created_by_name;
   const when = soVectorWhen(r.updated_at);
-  // ฟอนต์ที่เครื่องไม่มีแล้วเลือก "ใช้ฟอนต์แทน" = ข้อความยังเป็นตัวอักษร ไม่ใช่เส้น → เตือนก่อนส่งผลิต
+  // ข้อความที่ยังเป็นตัวอักษร (ไม่ใช่เส้น) → เตือนก่อนส่งผลิต · อ่านจากตัวนำเข้า (live_text_count ตอนเปิดล่าสุด) · ยังไม่เคยเปิดตรวจ = ใช้ฟอนต์ที่เลือกแทนใน font_map แบบเดิม
   const liveFonts = Object.entries(r.font_map ?? {}).filter(([, c]) => c.action === "substitute").map(([name]) => name);
+  const liveText = r.live_text_count;
+  const missing = r.missing_fonts ?? [];
   const hasExport = (r.kind_counts?.export ?? 0) > 0;
+  const downloadUrl = `/api/vector-files/${r.id}/file?as=download`;
   const menu: RowMenuItem[] = [
+    // มือถือ: ปุ่มส่งออกซ่อน → อยู่ในเมนูนี้แทน (PC ก็มีไว้ด้วย ไม่เสียหาย)
+    ...(hasExport ? [{ label: "ดาวน์โหลดไฟล์ส่งออกล่าสุด", onClick: () => { window.location.href = downloadUrl; } }] : []),
     { label: "เปิดในคลังไฟล์ Vector", onClick: () => { window.location.href = `/design/vector?so=${r.so_order_id ?? ""}`; } },
     ...(r.drive_folder_url ? [{ label: "เปิดโฟลเดอร์ใน Google Drive", onClick: () => { window.open(r.drive_folder_url as string, "_blank", "noopener"); } }] : []),
     ...(r.source_href ? [{ label: `ไปหน้าต้นทาง${r.source_label ? ` (${r.source_label})` : ""}`, onClick: () => { window.location.href = r.source_href as string; } }] : []),
@@ -239,19 +244,29 @@ function FileCard({ r, canEdit, onRemove }: { r: VectorFileRow; canEdit: boolean
           v{Math.max(1, r.version_count)}{who ? ` · ${who}` : ""}{when ? ` แก้ล่าสุด${when}` : ""} · {VECTOR_KIND_LABEL[r.file_kind]}{r.size_bytes ? ` · ${fmtBytes(r.size_bytes)}` : ""}
         </div>
         {r.source_label && <div className="truncate text-[11px] text-slate-400" title={r.source_label}>มาจาก: {r.source_label}</div>}
-        {liveFonts.length > 0 && (
+        {liveText != null ? (liveText > 0 && (
+          <div className="mt-0.5 text-[11px] text-amber-700" title="เครื่องตัด/โรงพิมพ์อาจไม่มีฟอนต์นี้ — แปลงข้อความเป็นเส้นก่อนส่งผลิต">
+            ข้อความ {liveText.toLocaleString()} จุดยังไม่ได้แปลงเป็นเส้น{missing.length ? ` · ฟอนต์ขาด ${missing.slice(0, 2).join(", ")}${missing.length > 2 ? ` และอีก ${missing.length - 2}` : ""}` : ""}
+          </div>
+        )) : liveFonts.length > 0 && (
           <div className="mt-0.5 text-[11px] text-amber-700">ฟอนต์ {liveFonts.slice(0, 2).join(", ")}{liveFonts.length > 2 ? ` และอีก ${liveFonts.length - 2}` : ""} ยังไม่ได้แปลงเป็นเส้น</div>
         )}
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
           <a href={`/design/vector/${r.id}`} className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2.5 py-1 text-[12px] font-medium text-indigo-800 hover:bg-indigo-100">
-            <Icon value="i:vector-bezier" /> เปิดใน Vector Editor
+            <Icon value="i:vector-bezier" /> <span className="md:hidden">เปิด</span><span className="hidden md:inline">เปิดใน Vector Editor</span>
           </a>
-          <button type="button" disabled={!hasExport || !r.drive_folder_url}
-            title={hasExport ? "เปิดโฟลเดอร์ไฟล์ส่งออกใน Google Drive" : "ยังไม่มีไฟล์ส่งออก — ส่งออกได้จากหน้าตัวแก้ไข"}
-            onClick={() => r.drive_folder_url && window.open(r.drive_folder_url, "_blank", "noopener")}
-            className="rounded-md border border-slate-200 px-2.5 py-1 text-[12px] text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50">
-            ส่งออก
-          </button>
+          {/* มือถือซ่อน (อยู่ในเมนู ⋯) · ไฟล์ใหญ่เกิน 4MB ระบบพาไปหน้าไฟล์ใน Drive แทน */}
+          {hasExport ? (
+            <a href={downloadUrl} title="ดาวน์โหลดไฟล์ส่งออกล่าสุด"
+              className="hidden items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-[12px] text-slate-700 hover:bg-slate-50 md:inline-flex">
+              <Icon value="i:download" /> ส่งออก
+            </a>
+          ) : (
+            <button type="button" disabled title="ยังไม่มีไฟล์ส่งออก — ส่งออกได้จากหน้าตัวแก้ไข"
+              className="hidden cursor-not-allowed rounded-md border border-slate-200 px-2.5 py-1 text-[12px] text-slate-700 opacity-50 md:inline-block">
+              ส่งออก
+            </button>
+          )}
           <RowMenu items={menu} buttonClassName="rounded-md border border-slate-200 px-2 py-1 text-[12px] text-slate-600 hover:bg-slate-50" />
         </div>
       </div>
