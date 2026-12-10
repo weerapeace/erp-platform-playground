@@ -21,8 +21,10 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
 import { LineGroupSetup } from "@/components/line-group-setup";
 import { LineConsole } from "@/components/line-console";
 import {
-  LINE_INBOX_TAB_LABEL, type LineInboxItem, type LineInboxTab, type MergeSheetOption,
+  LINE_INBOX_TAB_LABEL, type AttachImageDest, type AttachToSheetOptions, type AttachUndoToken,
+  type LineInboxItem, type LineInboxTab, type MergeSheetOption,
 } from "@/lib/design-line-inbox-shared";
+import { DateInput } from "@/components/date-input";
 
 const API = "/api/design-sheets/line-inbox";
 const TABS: LineInboxTab[] = ["pending", "rejected", "converted"];
@@ -108,23 +110,48 @@ export function LineInboxDrawer({ open, onClose, canEdit, isAdmin, sheets, onCon
   };
 
   /** รวมร่าง mergeFrom เข้าร่างอื่น / ใบงานที่มีแล้ว — คืน true = สำเร็จ (ปิดป๊อป) */
-  const merge = async (target: { inboxId?: string; sheetId?: string }): Promise<boolean> => {
+  const merge = async (target: { inboxId?: string; sheetId?: string; options?: AttachToSheetOptions }): Promise<boolean> => {
     if (!mergeFrom) return false;
-    setBusyId(mergeFrom.id);
+    const fromId = mergeFrom.id;
+    setBusyId(fromId);
     try {
       const r = await apiFetch(API, {
         method: "PATCH", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: mergeFrom.id, action: "merge", target_inbox_id: target.inboxId, target_sheet_id: target.sheetId }),
+        body: JSON.stringify({ id: fromId, action: "merge", target_inbox_id: target.inboxId, target_sheet_id: target.sheetId, options: target.options }),
       });
       const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error || t("รวมงานไม่สำเร็จ", "Merge failed"));
-      toast.success(target.sheetId
-        ? t(`แนบรูป ${j.images} รูปเข้าใบงาน ${j.target_label} แล้ว`, `Attached ${j.images} image(s) to ${j.target_label}`)
-        : t(`รวมเข้ากับ "${j.target_label}" แล้ว`, `Merged into "${j.target_label}"`));
+      if (target.sheetId && j.undo) {
+        // แจ้งผลบอกว่าอะไรไปลงตรงไหน + ปุ่ม "ย้อนกลับ" (เอารูป/คอมเมนต์/วันที่ที่เพิ่งใส่ออก)
+        const parts: string[] = [];
+        if (j.images) parts.push(t(`รูป ${j.images} รูป → ไฟล์แนบ`, `${j.images} image(s) → attachments`));
+        if (j.comment) parts.push(j.comment_images ? t(`Comment ลูกค้า + รูป ${j.comment_images}`, `customer comment + ${j.comment_images} image(s)`) : t("Comment ลูกค้า", "customer comment"));
+        for (const f of (j.dates ?? []) as string[]) parts.push(f === "deadline" ? "Deadline" : t("วันนัด", "appointment"));
+        const undoToken = j.undo as AttachUndoToken;
+        toast.action(t(`ใส่ใบงาน ${j.target_label} แล้ว: ${parts.join(" · ") || "-"}`, `Added to ${j.target_label}: ${parts.join(" · ") || "-"}`),
+          t("ย้อนกลับ", "Undo"), () => { void undoAttach(undoToken); }, { ms: 10000 });
+      } else {
+        toast.success(target.sheetId
+          ? t(`แนบรูป ${j.images} รูปเข้าใบงาน ${j.target_label} แล้ว`, `Attached ${j.images} image(s) to ${j.target_label}`)
+          : t(`รวมเข้ากับ "${j.target_label}" แล้ว`, `Merged into "${j.target_label}"`));
+      }
       setMergeFrom(null);
       await load(); onChanged();
       return true;
     } catch (e) { toast.error(e instanceof Error ? e.message : t("รวมงานไม่สำเร็จ", "Merge failed")); return false; }
     finally { setBusyId(null); }
+  };
+
+  /** ย้อนกลับการแนบเข้าใบงาน — ร่างกลับไป "รอเปิดใบงาน" */
+  const undoAttach = async (undo: AttachUndoToken) => {
+    try {
+      const r = await apiFetch(API, {
+        method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: undo.inbox_id, action: "undo_attach", undo }),
+      });
+      const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error || t("ย้อนกลับไม่สำเร็จ", "Undo failed"));
+      toast.success(t("ย้อนกลับแล้ว — งานกลับไปรอเปิดใบงาน", "Undone — the draft is back in the inbox"));
+      await load(); onChanged();
+    } catch (e) { toast.error(e instanceof Error ? e.message : t("ย้อนกลับไม่สำเร็จ", "Undo failed")); }
   };
 
   return (
@@ -213,6 +240,7 @@ function InboxRow({ it, canEdit, busy, expanded, onToggle, onConvert, onAct, onM
             <span>{it.brand_name ?? t("ไม่ระบุแบรนด์", "No brand")}</span>
             <span>·</span>
             <span>{deadline ? `${t("ส่ง", "Due")} ${deadline}` : t("ไม่มีวันส่ง", "No due date")}</span>
+            {it.appointment && <><span>·</span><span>{t("นัด", "Appt")} {shortDate(it.appointment)}</span></>}
             <span>·</span>
             <span>{it.images.length} {t("รูป", "img")}</span>
             <span>·</span>
@@ -285,12 +313,13 @@ type MergePick = { kind: "draft"; item: LineInboxItem } | { kind: "sheet"; sheet
  */
 function MergeDialog({ from, drafts, sheets, busy, onClose, onMerge }: {
   from: LineInboxItem; drafts: LineInboxItem[]; sheets: MergeSheetOption[]; busy: boolean;
-  onClose: () => void; onMerge: (target: { inboxId?: string; sheetId?: string }) => Promise<boolean>;
+  onClose: () => void; onMerge: (target: { inboxId?: string; sheetId?: string; options?: AttachToSheetOptions }) => Promise<boolean>;
 }) {
   const t = useT();
   const toast = useToast();
   const [q, setQ] = useState("");
   const [pick, setPick] = useState<MergePick | null>(null);
+  const [dest, setDest] = useState<DestState>(() => initialDest(from));
   const query = q.trim().toLowerCase();
   const sugSheets = useMemo(() => new Set(from.dups.map((d) => d.sheet_id).filter(Boolean) as string[]), [from]);
   const sugDrafts = useMemo(() => new Set(from.dups.map((d) => d.inbox_id).filter(Boolean) as string[]), [from]);
@@ -309,13 +338,17 @@ function MergeDialog({ from, drafts, sheets, busy, onClose, onMerge }: {
     : pick.kind === "draft"
       ? t(`ย้ายรูป ${n} รูป${from.text ? " + ข้อความ" : ""} ไปต่อท้าย "${pick.item.name ?? "ร่างที่เลือก"}" · งานนี้จะหายจากกล่อง (มีประวัติเก็บไว้)`,
         `Move ${n} image(s)${from.text ? " + text" : ""} into "${pick.item.name ?? "selected draft"}" · this draft leaves the inbox (kept in history)`)
-      : t(`แนบรูป ${n} รูปเข้าใบงาน ${pick.sheet.code} · งานนี้ย้ายไป "เปิดใบงานแล้ว" (ข้อความไม่แตะรายละเอียดใบงาน)`,
-        `Attach ${n} image(s) to ${pick.sheet.code} · this draft moves to "Opened" (sheet details unchanged)`);
+      : sheetSummary(dest, pick.sheet.code, t);
 
   const confirm = () => {
     if (!pick) { toast.error(t("เลือกงานที่จะรวมก่อน", "Pick a job to merge into")); return; }
-    if (pick.kind === "sheet" && n === 0) { toast.error(t("งานนี้ไม่มีรูปให้แนบ", "This draft has no images to attach")); return; }
-    void onMerge(pick.kind === "draft" ? { inboxId: pick.item.id } : { sheetId: pick.sheet.id });
+    if (pick.kind === "draft") { void onMerge({ inboxId: pick.item.id }); return; }
+    const options = destToOptions(dest);
+    if (n === 0 && !options.comment_text && !options.deadline && !options.appointment_date) {
+      toast.error(t("ยังไม่ได้เลือกว่าจะใส่อะไรเข้าใบงาน — ติ๊กข้อความหรือวันที่อย่างน้อย 1 อย่าง", "Nothing selected — tick the text or a date"));
+      return;
+    }
+    void onMerge({ sheetId: pick.sheet.id, options });
   };
 
   const rowCls = (on: boolean) =>
@@ -323,7 +356,7 @@ function MergeDialog({ from, drafts, sheets, busy, onClose, onMerge }: {
   const sugTag = <span className="rounded bg-amber-100 px-1.5 text-[10px] font-medium text-amber-800">{t("แนะนำ", "Suggested")}</span>;
 
   return (
-    <ERPModal open onClose={onClose} size="md" defaultExpanded={false} storageKey="design-line-inbox-merge"
+    <ERPModal open onClose={onClose} size={pick?.kind === "sheet" ? "lg" : "md"} defaultExpanded={false} storageKey="design-line-inbox-merge"
       title={t("รวมกับงาน…", "Merge into…")}
       description={t(`"${from.name ?? "ร่างนี้"}" · ${n} รูป — เลือกงานที่จะรวมด้วย`, `"${from.name ?? "This draft"}" · ${n} image(s) — pick where it belongs`)}
       footer={(
@@ -337,6 +370,14 @@ function MergeDialog({ from, drafts, sheets, busy, onClose, onMerge }: {
         </div>
       )}>
       <div className="space-y-3">
+        {pick?.kind === "sheet" && (
+          <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
+            <span className="min-w-0 flex-1 truncate text-sm"><span className="font-medium">{pick.sheet.code}</span> {pick.sheet.name}</span>
+            <button type="button" onClick={() => setPick(null)} className="shrink-0 text-xs text-slate-500 underline">{t("เปลี่ยนใบงาน", "Change")}</button>
+          </div>
+        )}
+        {pick?.kind === "sheet" && <SheetDestination from={from} sheet={pick.sheet} value={dest} onChange={setDest} />}
+        {pick?.kind !== "sheet" && (<>
         <div className="relative">
           <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400"><Icon name="search" /></span>
           <input value={q} onChange={(e) => setQ(e.target.value)} autoFocus
@@ -375,7 +416,7 @@ function MergeDialog({ from, drafts, sheets, busy, onClose, onMerge }: {
               <ul className="divide-y divide-slate-100 overflow-hidden rounded-lg border border-slate-200">
                 {sheetList.map((s) => (
                   <li key={s.id}>
-                    <button type="button" className={rowCls(pick?.kind === "sheet" && pick.sheet.id === s.id)} onClick={() => setPick({ kind: "sheet", sheet: s })}>
+                    <button type="button" className={rowCls(false)} onClick={() => setPick({ kind: "sheet", sheet: s })}>
                       {s.cover_url
                         ? <HoverImage url={s.cover_url} size={36} previewSize={280} rounded="rounded-md" />
                         : <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-slate-100 text-slate-300"><Icon name="image" /></span>}
@@ -394,10 +435,155 @@ function MergeDialog({ from, drafts, sheets, busy, onClose, onMerge }: {
             <p className="mt-1 text-[11px] text-slate-400">{t("แสดงใบที่แก้ล่าสุด — พิมพ์ค้นเพื่อหาใบอื่น", "Showing recently updated — type to search others")}</p>
           )}
         </section>
+        </>)}
       </div>
     </ERPModal>
   );
 }
+
+/** สรุปท้ายป๊อป: อะไรจะไปลงตรงไหน */
+function sheetSummary(d: DestState, code: string, t: (th: string, en: string) => string): string {
+  const o = destToOptions(d);
+  const att = o.image_dest.filter((x) => x === "attach").length;
+  const com = o.image_dest.length - att;
+  const parts: string[] = [];
+  if (att) parts.push(t(`รูป ${att} → ไฟล์แนบ`, `${att} img → files`));
+  if (o.comment_text || com) parts.push(com ? t(`Comment ลูกค้า + รูป ${com}`, `comment + ${com} img`) : t("Comment ลูกค้า", "comment"));
+  if (o.deadline) parts.push(`Deadline ${shortDate(o.deadline)}`);
+  if (o.appointment_date) parts.push(t(`วันนัด ${shortDate(o.appointment_date)}`, `appt ${shortDate(o.appointment_date)}`));
+  return t(`ใส่ใบงาน ${code}: ${parts.join(" · ") || "ยังไม่ได้เลือก"} · ย้อนกลับได้จากแจ้งผล`, `Into ${code}: ${parts.join(" · ") || "nothing yet"} · undo from the notice`);
+}
+
+/** ใช้ทั้งปุ่มเลือกปลายทางรายรูปและปุ่ม "ทั้งหมด" */
+function DestToggle({ value, onChange, small = false }: { value: AttachImageDest | "mixed"; onChange: (v: AttachImageDest) => void; small?: boolean }) {
+  const t = useT();
+  const btn = (k: AttachImageDest, label: string) => (
+    <button type="button" onClick={() => onChange(k)} aria-pressed={value === k}
+      className={`${small ? "h-6 px-1.5 text-[10px]" : "h-7 px-2.5 text-xs"} rounded-md font-medium ${value === k ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-white"}`}>
+      {label}
+    </button>
+  );
+  return (
+    <span className="inline-flex gap-0.5 rounded-lg bg-slate-100 p-0.5">
+      {btn("attach", small ? t("ไฟล์แนบ", "Files") : t("ไฟล์แนบ / รูปภาพงานออกแบบ", "Attachments / design images"))}
+      {btn("comment", small ? "Comment" : t("รูปใน Comment ลูกค้า", "Customer comment image"))}
+    </span>
+  );
+}
+
+/**
+ * ส่วน "ใส่อะไรลงตรงไหน" ตอนเลือกใบงานที่มีแล้ว — รูปรายรูป · ข้อความเป็น Comment ลูกค้า · Deadline / วันนัด
+ * วันที่: ติ๊กไว้ให้ถ้า AI เจอวัน · ใบงานมีวันอยู่แล้วโชว์ค่าเดิม + เตือน "จะถูกทับ"
+ */
+function SheetDestination({ from, sheet, value, onChange }: {
+  from: LineInboxItem; sheet: MergeSheetOption; value: DestState; onChange: (v: DestState) => void;
+}) {
+  const t = useT();
+  const [old, setOld] = useState<{ deadline: string | null; appointment_date: string | null } | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setOld(null);
+    apiFetch(`${API}?sheet_dates=${sheet.id}`).then((r) => r.json()).then((j) => {
+      if (alive && !j?.error) setOld({ deadline: j.deadline ?? null, appointment_date: j.appointment_date ?? null });
+    }).catch(() => { /* ไม่รู้ค่าเดิมก็ยังเลือกได้ */ });
+    return () => { alive = false; };
+  }, [sheet.id]);
+
+  const n = from.images.length;
+  const allDest: AttachImageDest | "mixed" = value.dest.every((d) => d === "attach") ? "attach" : value.dest.every((d) => d === "comment") ? "comment" : "mixed";
+  const set = (patch: Partial<DestState>) => onChange({ ...value, ...patch });
+  const dateRow = (key: "deadline" | "appointment", label: string, oldVal: string | null | undefined) => {
+    const on = key === "deadline" ? value.useDeadline : value.useAppointment;
+    const v = key === "deadline" ? value.deadline : value.appointment;
+    const willOverwrite = on && !!v && !!oldVal && oldVal !== v;
+    return (
+      <div className="rounded-lg border border-slate-200 px-3 py-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex min-w-[9rem] flex-1 items-center gap-2 text-sm text-slate-700">
+            <input type="checkbox" checked={on}
+              onChange={(e) => set(key === "deadline" ? { useDeadline: e.target.checked } : { useAppointment: e.target.checked })} />
+            {label}
+          </label>
+          <DateInput value={v} disabled={!on} quick={false} className="w-36"
+            onChange={(iso) => set(key === "deadline" ? { deadline: iso, useDeadline: !!iso || value.useDeadline } : { appointment: iso, useAppointment: !!iso || value.useAppointment })} />
+        </div>
+        <p className="mt-1 text-[11px] text-slate-500">
+          {t("ในใบงานตอนนี้", "Sheet now")}: {old === null ? "…" : shortDate(oldVal ?? null) ?? t("ยังไม่มี", "empty")}
+          {willOverwrite && <span className="ml-1.5 font-medium text-amber-700"><Icon name="warning" /> {t("จะถูกทับ", "will be replaced")}</span>}
+        </p>
+      </div>
+    );
+  };
+
+  return (
+    <section className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/40 p-3">
+      <p className="text-xs font-semibold text-emerald-800">{t(`ใส่อะไรลงใบงาน ${sheet.code} ตรงไหน`, `What goes where in ${sheet.code}`)}</p>
+
+      {n > 0 && (
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-medium text-slate-600">{t(`รูป ${n} รูป`, `${n} image(s)`)}</span>
+            <DestToggle value={allDest} onChange={(d) => set({ dest: value.dest.map(() => d) })} />
+          </div>
+          <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+            {from.images.map((u, i) => (
+              <div key={u} className="flex flex-col items-center gap-1 rounded-lg border border-slate-200 bg-white p-1.5">
+                <HoverImage url={u} size={64} previewSize={360} rounded="rounded-md" />
+                <DestToggle small value={value.dest[i] ?? "attach"} onChange={(d) => set({ dest: value.dest.map((x, k) => (k === i ? d : x)) })} />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="space-y-1.5">
+        <label className="flex items-center gap-2 text-sm text-slate-700">
+          <input type="checkbox" checked={value.useComment} onChange={(e) => set({ useComment: e.target.checked })} />
+          {t("ใส่ข้อความเป็น Comment ลูกค้า", "Add the text as a customer comment")}
+        </label>
+        {value.useComment && (
+          <textarea value={value.comment} onChange={(e) => set({ comment: e.target.value })} rows={3}
+            placeholder={t("ข้อความที่จะใส่ใน Comment ลูกค้า", "Text for the customer comment")}
+            className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm" />
+        )}
+        {!value.useComment && value.dest.includes("comment") && (
+          <p className="text-[11px] text-slate-500">{t("มีรูปไป Comment — ระบบใส่ข้อความ \"รูปจากไลน์\" ให้", "Images go to a comment — it will say \"รูปจากไลน์\"")}</p>
+        )}
+      </div>
+
+      <div className="space-y-1.5">
+        <p className="text-xs font-medium text-slate-600">
+          {t("วันที่", "Dates")}
+          {(from.deadline || from.appointment) && <span className="ml-1 font-normal text-slate-400">· <Icon name="ai" /> {t("AI อ่านจากข้อความ", "read by AI from the text")}</span>}
+        </p>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {dateRow("deadline", t("Deadline ส่งงาน", "Delivery deadline"), old?.deadline)}
+          {dateRow("appointment", t("วันนัด / ได้ตัวอย่าง", "Appointment / sample"), old?.appointment_date)}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+type DestState = {
+  dest: AttachImageDest[];
+  useComment: boolean; comment: string;
+  useDeadline: boolean; deadline: string;
+  useAppointment: boolean; appointment: string;
+};
+const initialDest = (from: LineInboxItem): DestState => ({
+  dest: from.images.map(() => "attach"),
+  useComment: !!from.text, comment: from.text ?? "",
+  useDeadline: !!from.deadline, deadline: from.deadline ?? "",
+  useAppointment: !!from.appointment, appointment: from.appointment ?? "",
+});
+const destToOptions = (d: DestState): AttachToSheetOptions => ({
+  image_dest: d.dest,
+  comment_text: d.useComment ? d.comment.trim() || null : null,
+  deadline: d.useDeadline && d.deadline ? d.deadline : null,
+  appointment_date: d.useAppointment && d.appointment ? d.appointment : null,
+});
+
 
 /** วางเอง (สำรองตอนไลน์มีปัญหา / ทดสอบ): ข้อความ + รูป (เลือก/ลาก/Ctrl+V) → AI อ่าน → เข้ากล่อง */
 function ManualDraft({ onDone }: { onDone: () => void }) {

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { sanitizeDesignAi, splitNewJobKeyword, decideDesignReply } from "./design-line-inbox-shared";
+import { sanitizeDesignAi, splitNewJobKeyword, decideDesignReply, cleanAttachOptions } from "./design-line-inbox-shared";
 
 const brands = [
   { id: "b1", name: "Pixie Dustie" },
@@ -53,5 +53,22 @@ describe("design-line-inbox · ตรวจคำตอบ AI งานออก
     expect(decideDesignReply(after).reply).toBe(false);                                          // "ขอบคุณ" ตามมา
     expect(decideDesignReply({ ...after, image_count: 6 })).toEqual({ reply: true, first: false, added: 2 });
     expect(decideDesignReply({ ...after, replied_text: false }).reply).toBe(true);               // ส่งรูปก่อน ข้อความตามมา
+  });
+});
+
+describe("design-line-inbox · รวมเข้าใบงานที่มีแล้ว", () => {
+  it("AI แยกวันนัดออกจาก deadline + ตรวจปีเหมือนกัน", () => {
+    const r = sanitizeDesignAi({ deadline: "2026-11-20", appointment: "2569-11-10" }, brands, TODAY);
+    expect(r.deadline).toBe("2026-11-20");
+    expect(r.appointment).toBe("2026-11-10");
+    expect(sanitizeDesignAi({ appointment: "2020-01-01" }, brands, TODAY).appointment).toBeNull();
+  });
+  it("ตัวเลือกจากหน้าจอ: ปลายทางรายรูปครบตามจำนวนรูป · ค่าแปลก = ไฟล์แนบ · วันที่ผิดรูปแบบ = ไม่แตะ", () => {
+    const o = cleanAttachOptions({ image_dest: ["comment", "x"], comment_text: "  ส่งลูกค้า  ", deadline: "2026-11-20", appointment_date: "20/11" }, 3);
+    expect(o.image_dest).toEqual(["comment", "attach", "attach"]);
+    expect(o.comment_text).toBe("ส่งลูกค้า");
+    expect(o.deadline).toBe("2026-11-20");
+    expect(o.appointment_date).toBeNull();
+    expect(cleanAttachOptions(null, 0)).toEqual({ image_dest: [], comment_text: null, deadline: null, appointment_date: null });
   });
 });

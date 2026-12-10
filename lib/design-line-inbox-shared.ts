@@ -23,6 +23,7 @@ export type LineInboxItem = {
   brand_id: string | null;     // AI เดาแบรนด์
   brand_name: string | null;
   deadline: string | null;     // AI เดากำหนดส่ง (YYYY-MM-DD)
+  appointment: string | null;  // AI เดาวันนัด / ได้ตัวอย่าง (YYYY-MM-DD) — อ่านจาก ai_raw.appointment
   ai_error: string | null;
   sheet: { id: string; code: string | null; name: string | null } | null;   // ใบงานที่เปิดแล้ว
   converted_by_name: string | null;
@@ -42,10 +43,23 @@ export const LINE_INBOX_TAB_LABEL: Record<LineInboxTab, string> = {
 // ---------------------------------------------------------------- ผล AI (ตรวจ/ทำความสะอาด)
 
 export type InboxBrand = { id: string; name: string };
-export type DesignAiResult = { is_job: boolean | null; name: string | null; brand_id: string | null; deadline: string | null };
+export type DesignAiResult = {
+  is_job: boolean | null; name: string | null; brand_id: string | null; deadline: string | null; appointment: string | null;
+};
 
 /** วันนี้ตามเวลาไทย (YYYY-MM-DD) */
 export const todayBangkok = () => new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+
+/** วันที่จาก AI → YYYY-MM-DD ที่สมเหตุผล (พ.ศ. → ค.ศ. · ย้อนหลังเกิน 60 วัน / ไกลเกิน 2 ปี = AI เดาปีผิด → null) */
+export function cleanAiDate(v: unknown, today = todayBangkok()): string | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v ?? "").trim());
+  if (!m) return null;
+  let y = Number(m[1]);
+  if (y > 2400) y -= 543;
+  const d = `${y}-${m[2]}-${m[3]}`;
+  const t = Date.parse(`${d}T00:00:00Z`), now = Date.parse(`${today}T00:00:00Z`);
+  return !isNaN(t) && t >= now - 60 * 86400000 && t <= now + 730 * 86400000 ? d : null;
+}
 
 /** ตรวจ/ทำความสะอาดคำตอบ AI — แบรนด์ต้องอยู่ในรายชื่อจริง · วันที่ต้องสมเหตุผล (กัน AI เดาปีผิด) */
 export function sanitizeDesignAi(raw: Record<string, unknown>, brands: InboxBrand[], today = todayBangkok()): DesignAiResult {
@@ -57,18 +71,10 @@ export function sanitizeDesignAi(raw: Record<string, unknown>, brands: InboxBran
     ? brands.filter((x) => b.includes(x.name.toLowerCase()) || x.name.toLowerCase().includes(b))
     : [];
   const brand = b ? brands.find((x) => x.name.toLowerCase() === b) ?? (partial.length === 1 ? partial[0] : undefined) : undefined;
-  let deadline: string | null = null;
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s(raw.deadline));
-  if (m) {
-    let y = Number(m[1]);
-    if (y > 2400) y -= 543;   // พ.ศ. → ค.ศ.
-    const d = `${y}-${m[2]}-${m[3]}`;
-    const t = Date.parse(`${d}T00:00:00Z`), now = Date.parse(`${today}T00:00:00Z`);
-    // ย้อนหลังเกิน 60 วัน หรือไกลเกิน 2 ปี = AI เดาปีผิด → ไม่ใส่
-    if (!isNaN(t) && t >= now - 60 * 86400000 && t <= now + 730 * 86400000) deadline = d;
-  }
+  const deadline = cleanAiDate(raw.deadline, today);
+  const appointment = cleanAiDate(raw.appointment, today);
   const isJob = typeof raw.is_job === "boolean" ? raw.is_job : null;
-  return { is_job: isJob, name, brand_id: brand?.id ?? null, deadline };
+  return { is_job: isJob, name, brand_id: brand?.id ?? null, deadline, appointment };
 }
 
 // ---------------------------------------------------------------- หลายรูป / หลายงาน
@@ -95,3 +101,38 @@ export function decideDesignReply(s: {
 
 /** ใบงานที่ให้เลือกตอนกด "รวมกับงาน…" (หน้าแม่ส่งมาจากรายการบนบอร์ด) */
 export type MergeSheetOption = { id: string; code: string; name: string; brand_name: string | null; cover_url: string | null; updated_at: string };
+
+// ---------------------------------------------------------------- "รวมกับงาน…" เข้าใบงานที่มีแล้ว: เลือกว่าอะไรไปลงตรงไหน
+
+/** ปลายทางของรูปแต่ละรูป: ไฟล์แนบ/รูปภาพงานออกแบบ (แบบเดิม) หรือ รูปประกอบใน Comment ลูกค้า */
+export type AttachImageDest = "attach" | "comment";
+
+export type AttachToSheetOptions = {
+  /** ปลายทางรายรูป เรียงตามรูปในร่าง (ขาด = attach) */
+  image_dest: AttachImageDest[];
+  /** ข้อความที่จะใส่เป็น Comment ลูกค้า (null/ว่าง = ไม่ใส่ · ถ้ามีรูปไปคอมเมนต์แต่ไม่มีข้อความ ระบบใส่ "รูปจากไลน์") */
+  comment_text: string | null;
+  /** ลงช่องวันที่ของใบงาน (null = ไม่แตะช่องนั้น) */
+  deadline: string | null;
+  appointment_date: string | null;
+};
+
+/** ข้อมูลไว้ "ย้อนกลับ" หลังแนบเข้าใบงาน — server ตรวจซ้ำว่าเป็นของที่เพิ่งใส่จริงก่อนลบ */
+export type AttachUndoToken = {
+  inbox_id: string;
+  sheet_id: string;
+  attachment_ids: string[];
+  comment_id: string | null;
+  /** ช่องวันที่ที่เปลี่ยน: ค่าเดิม → ค่าที่ใส่ (ย้อนกลับเฉพาะช่องที่ยังเป็นค่าที่ใส่อยู่) */
+  dates: { field: "deadline" | "appointment_date"; old: string | null; new: string }[];
+};
+
+/** ตรวจ/ทำความสะอาดตัวเลือกที่หน้าจอส่งมา */
+export function cleanAttachOptions(raw: unknown, imageCount: number): AttachToSheetOptions {
+  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const dests = Array.isArray(o.image_dest) ? o.image_dest : [];
+  const image_dest: AttachImageDest[] = Array.from({ length: imageCount }, (_, i) => (dests[i] === "comment" ? "comment" : "attach"));
+  const text = String(o.comment_text ?? "").trim().slice(0, 4000);
+  const iso = (v: unknown) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v ?? "")) ? String(v) : null);
+  return { image_dest, comment_text: text || null, deadline: iso(o.deadline), appointment_date: iso(o.appointment_date) };
+}

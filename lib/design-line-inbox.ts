@@ -20,14 +20,14 @@ import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { imagesToDataUrls } from "@/lib/ai-caption";
 import { aiChat } from "@/lib/paid-services-server";
 import { appBaseUrl } from "@/lib/app-url";
-import { writeAudit } from "@/lib/audit";
+import { auditDiff, writeAudit } from "@/lib/audit";
 import { nameSimilarity } from "@/lib/text-similarity";
 import {
   fetchLineImage, isLineMessageId, lineMemberName, lineReply, putLineImage, sha256Hex, type LineEvent,
 } from "@/lib/line-intake";
 import {
-  decideDesignReply, sanitizeDesignAi, splitNewJobKeyword, todayBangkok,
-  type InboxBrand, type LineInboxDup, type LineInboxItem, type LineInboxTab,
+  cleanAiDate, decideDesignReply, sanitizeDesignAi, splitNewJobKeyword, todayBangkok,
+  type AttachToSheetOptions, type AttachUndoToken, type InboxBrand, type LineInboxDup, type LineInboxItem, type LineInboxTab,
 } from "@/lib/design-line-inbox-shared";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
@@ -58,12 +58,13 @@ async function loadBrands(admin: Admin): Promise<Brand[]> {
 function aiSystem(today: string): string {
   return [
     "คุณช่วยทีมออกแบบสินค้า อ่านข้อความที่คนส่งงานในกลุ่มไลน์ แล้วสรุปเป็นใบงานออกแบบ ตอบเป็น JSON เท่านั้น:",
-    '{"is_job": boolean, "name": string|null, "brand": string|null, "deadline": "YYYY-MM-DD"|null}',
+    '{"is_job": boolean, "name": string|null, "brand": string|null, "deadline": "YYYY-MM-DD"|null, "appointment": "YYYY-MM-DD"|null}',
     "- ข้อความอาจเป็นพนักงานพิมพ์สั่งงานเอง หรือเป็นแชตลูกค้าที่ส่งต่อมาทั้งก้อน (ลูกค้าขอสินค้า/ขอแบบ/ถามราคางานสั่งทำ ปนกับคำทักทาย)",
     "- is_job: เป็นการสั่ง/ขอให้ออกแบบ/แก้แบบ/ทำตัวอย่างงาน หรือลูกค้าขอสินค้าสั่งทำไหม (คุยเล่น ขอบคุณ รับทราบ ถามเรื่องอื่นล้วน ๆ = false)",
     "- name: ชื่องานสั้น ๆ ไม่เกิน 60 ตัวอักษร บอกว่าเป็นสินค้าอะไร เช่น \"กระเป๋าผ้าลายแมว\" — ไม่ใส่ชื่อแบรนด์ ไม่ใส่วันที่ ไม่ใส่คำทักทาย · ไม่รู้ = null",
     "- brand: ชื่อแบรนด์ที่ตรงกับรายชื่อแบรนด์ที่ให้ (คัดลอกตัวสะกดจากรายชื่อ) · ไม่ได้พูดถึงหรือไม่ตรงรายชื่อ = null",
     `- deadline: วันที่ต้องส่ง/นัดส่ง/ส่งลูกค้าดู/วันที่ลูกค้าต้องการ เป็นปีคริสต์ศักราช · วันนี้คือ ${today} · ไม่บอกปี = วันที่ข้างหน้าที่ใกล้ที่สุด · "พรุ่งนี้"/"ศุกร์นี้" ให้คำนวณจากวันนี้ · ไม่มี = null`,
+    "- appointment: วันนัดลูกค้า / วันนัดดูของ / วันที่ต้องได้ตัวอย่าง (ถ้าข้อความแยกจากวันส่งงาน) รูปแบบเดียวกับ deadline · ข้อความมีวันเดียว = ใส่ที่ deadline อย่างเดียว appointment = null · ไม่มี = null",
   ].join("\n");
 }
 
@@ -298,7 +299,9 @@ function toItem(r: Rec, brandName: Map<string, string>, sheets: Map<string, { co
     sender_name: str(r.sender_name) || null, created_at: String(r.created_at), last_message_at: String(r.last_message_at),
     name: str(r.ai_name) || null, brand_id: str(r.ai_brand_id) || null,
     brand_name: r.ai_brand_id ? brandName.get(String(r.ai_brand_id)) ?? null : null,
-    deadline: str(r.ai_deadline) || null, ai_error: str(r.ai_error) || null,
+    deadline: str(r.ai_deadline) || null,
+    appointment: cleanAiDate((r.ai_raw as Rec | null)?.appointment, str(r.created_at).slice(0, 10) || undefined),
+    ai_error: str(r.ai_error) || null,
     sheet: sheetId ? { id: sheetId, code: s?.code ?? null, name: s?.name ?? null } : null,
     converted_by_name: str(r.converted_by_name) || null, converted_at: str(r.converted_at) || null,
     rejected_by: str(r.rejected_by) || null, rejected_at: str(r.rejected_at) || null, reject_reason: str(r.reject_reason) || null,
@@ -490,7 +493,9 @@ export async function restoreInbox(admin: Admin, id: string, actor: Actor): Prom
 
 // ---------------------------------------------------------------- รวมกับงาน… (รูปส่งช้าเกิน 5 นาที / คนอื่นส่งรูปช่วย)
 
-type MergeResult = { ok: true; images: number; target_label: string } | { ok: false; error: string };
+type MergeResult =
+  | { ok: true; images: number; target_label: string; comment_images?: number; comment?: boolean; dates?: string[]; undo?: AttachUndoToken }
+  | { ok: false; error: string };
 
 /** รวมร่างนี้เข้าร่างอื่นที่ยังรอเปิดใบงาน — ร่างนี้ปิดเป็น merged (หายจากกล่อง) · มีข้อความติดมา = AI อ่านร่างปลายทางใหม่ */
 export async function mergeInboxInto(admin: Admin, sourceId: string, targetId: string, actor: Actor): Promise<MergeResult> {
@@ -514,16 +519,175 @@ export async function mergeInboxInto(admin: Admin, sourceId: string, targetId: s
   return { ok: true, images, target_label: label };
 }
 
-/** แนบรูปของร่างนี้เข้าใบงานที่มีอยู่แล้ว — ร่างย้ายไป "เปิดใบงานแล้ว" ผูกกับใบนั้น (ข้อความไม่แตะรายละเอียดใบงาน) */
-export async function attachInboxToSheet(admin: Admin, sourceId: string, sheetId: string, actor: Actor): Promise<MergeResult> {
-  const { data: s } = await admin.from("design_sheets").select("id, code, is_active").eq("id", sheetId).maybeSingle();
+/** วันที่ปัจจุบันของใบงาน — ให้หน้าต่าง "รวมกับงาน…" โชว์ค่าเดิมก่อนทับ */
+export async function sheetDates(admin: Admin, sheetId: string): Promise<{ deadline: string | null; appointment_date: string | null } | null> {
+  const { data } = await admin.from("design_sheets").select("deadline, appointment_date, is_active").eq("id", sheetId).maybeSingle();
+  const r = data as Rec | null;
+  if (!r || r.is_active === false) return null;
+  return { deadline: str(r.deadline) || null, appointment_date: str(r.appointment_date) || null };
+}
+
+/**
+ * แนบร่างนี้เข้าใบงานที่มีอยู่แล้ว — ร่างย้ายไป "เปิดใบงานแล้ว" ผูกกับใบนั้น
+ *   ไม่ส่ง opts = แบบเดิม (รูปทั้งหมดเข้า "รูปภาพงานออกแบบ" · ข้อความไม่แตะใบงาน)
+ *   ส่ง opts = เลือกเอง: รูปรายรูปไปไฟล์แนบ หรือรูปประกอบ Comment ลูกค้า · ข้อความเป็น Comment ลูกค้า · ลง Deadline / วันนัด
+ *   คืน undo = ของที่เพิ่งใส่ (ให้ปุ่ม "ย้อนกลับ" ในแจ้งผลเรียก undoAttachInbox)
+ */
+export async function attachInboxToSheet(
+  admin: Admin, sourceId: string, sheetId: string, actor: Actor, opts?: AttachToSheetOptions,
+): Promise<MergeResult> {
+  const { data: s } = await admin.from("design_sheets").select("id, code, is_active, deadline, appointment_date").eq("id", sheetId).maybeSingle();
   const sheet = s as Rec | null;
   if (!sheet || sheet.is_active === false) return { ok: false, error: "ไม่พบใบงานนี้ (อาจถูกลบไปแล้ว)" };
   const src = await loadRaw(admin, sourceId);
-  if (src && arr(src.image_keys).length === 0) return { ok: false, error: "งานนี้ไม่มีรูปให้แนบ — ใช้ \"ไม่ใช่งาน\" หรือรวมกับร่างอื่นแทน" };
+  const keys = arr(src?.image_keys);
+  const code = str(sheet.code);
+  if (!opts) {
+    if (src && keys.length === 0) return { ok: false, error: "งานนี้ไม่มีรูปให้แนบ — ใช้ \"ไม่ใช่งาน\" หรือรวมกับร่างอื่นแทน" };
+    const claim = await claimInboxForSheet(admin, sourceId, actor);
+    if (!claim.ok) return claim;
+    const images = await finishInboxConvert(admin, claim.row, { id: sheetId, code }, actor, true);
+    return { ok: true, images, target_label: code || "ใบงาน" };
+  }
+
+  const attachKeys = keys.filter((_, i) => opts.image_dest[i] !== "comment");
+  const commentKeys = keys.filter((_, i) => opts.image_dest[i] === "comment");
+  const wantComment = !!opts.comment_text || commentKeys.length > 0;
+  const datePatch: Record<string, string> = {};
+  if (opts.deadline) datePatch.deadline = opts.deadline;
+  if (opts.appointment_date) datePatch.appointment_date = opts.appointment_date;
+  if (!keys.length && !wantComment && !Object.keys(datePatch).length) {
+    return { ok: false, error: "ยังไม่ได้เลือกว่าจะใส่อะไรเข้าใบงาน — ติ๊กข้อความหรือวันที่อย่างน้อย 1 อย่าง" };
+  }
   const claim = await claimInboxForSheet(admin, sourceId, actor);
   if (!claim.ok) return claim;
-  const code = str(sheet.code);
-  const images = await finishInboxConvert(admin, claim.row, { id: sheetId, code }, actor, true);
-  return { ok: true, images, target_label: code || "ใบงาน" };
+  const now = new Date().toISOString();
+  await admin.from(INBOX_TABLE).update({ sheet_id: sheetId, updated_at: now }).eq("id", sourceId);
+
+  const undo: AttachUndoToken = { inbox_id: sourceId, sheet_id: sheetId, attachment_ids: [], comment_id: null, dates: [] };
+  const imgRow = (entityType: string, entityId: string, k: string, i: number, sort: number, primary: boolean) => {
+    const ext = (k.split(".").pop() || "jpg").toLowerCase();
+    return {
+      entity_type: entityType, entity_id: entityId, file_name: `line-${i + 1}.${ext}`, file_path: k, public_url: imgUrl(k),
+      content_type: MIME[ext] ?? "image/jpeg", size_bytes: null, uploaded_by: actor.name ?? "line", is_primary: primary, sort_order: sort,
+    };
+  };
+
+  // 1) รูปไปไฟล์แนบ / รูปภาพงานออกแบบ (ต่อท้ายของเดิม ไม่ตั้งรูปหลักทับ)
+  if (attachKeys.length) {
+    const { count } = await admin.from("erp_playground_attachments").select("id", { count: "exact", head: true })
+      .eq("entity_type", "design_sheet").eq("entity_id", sheetId);
+    const base = count ?? 0;
+    const { data: ins, error } = await admin.from("erp_playground_attachments")
+      .insert(attachKeys.map((k, i) => imgRow("design_sheet", sheetId, k, i, base + i, base + i === 0))).select("id");
+    if (error) console.error("[design-line-inbox] attach", error.message);
+    else undo.attachment_ids.push(...((ins ?? []) as Rec[]).map((r) => String(r.id)));
+  }
+  const attached = undo.attachment_ids.length;
+
+  // 2) Comment ลูกค้า (ข้อความ + รูปประกอบ)
+  let commentImages = 0;
+  if (wantComment) {
+    const { data: c, error } = await admin.from("design_sheet_comments").insert({
+      sheet_id: sheetId, comment_date: todayBangkok(), body: opts.comment_text || "รูปจากไลน์", created_by: actor.id,
+    }).select("id").single();
+    if (error) console.error("[design-line-inbox] comment", error.message);
+    else {
+      undo.comment_id = String((c as Rec).id);
+      if (commentKeys.length) {
+        const { data: ins, error: e2 } = await admin.from("erp_playground_attachments")
+          .insert(commentKeys.map((k, i) => imgRow("design_sheet_comment", undo.comment_id as string, k, i, i, i === 0))).select("id");
+        if (e2) console.error("[design-line-inbox] comment images", e2.message);
+        else commentImages = (ins ?? []).length;
+      }
+      await writeAudit(admin, {
+        action: "comment_add", entityType: "design_sheet", entityId: sheetId, actorId: actor.id, actorName: actor.name,
+        metadata: { comment_id: undo.comment_id, body: (opts.comment_text ?? "").slice(0, 200), images: commentImages, from: "line_inbox", inbox_id: sourceId },
+      });
+    }
+  }
+
+  // 3) วันที่ของใบงาน (Deadline ส่งงาน / วันนัด / ได้ตัวอย่าง)
+  const before = { deadline: str(sheet.deadline) || null, appointment_date: str(sheet.appointment_date) || null };
+  const changes = auditDiff(before, datePatch);
+  if (changes.length) {
+    const { error } = await admin.from("design_sheets").update({ ...datePatch, updated_at: now }).eq("id", sheetId);
+    if (error) console.error("[design-line-inbox] dates", error.message);
+    else {
+      for (const f of ["deadline", "appointment_date"] as const) {
+        if (datePatch[f] && datePatch[f] !== before[f]) undo.dates.push({ field: f, old: before[f], new: datePatch[f] });
+      }
+      await writeAudit(admin, {
+        action: "update", entityType: "design_sheet", entityId: sheetId, actorId: actor.id, actorName: actor.name,
+        metadata: { from: "line_inbox", inbox_id: sourceId, changes },
+      });
+    }
+  }
+
+  await writeAudit(admin, {
+    action: "convert", entityType: INBOX_TABLE, entityId: sourceId, actorId: actor.id, actorName: actor.name,
+    metadata: { sheet_id: sheetId, code, images: attached, comment_images: commentImages, comment: !!undo.comment_id, dates: undo.dates.map((d) => d.field), source: claim.row.source, mode: "attach_existing" },
+  });
+  if (attached) {
+    await writeAudit(admin, {
+      action: "attach", entityType: "design_sheet", entityId: sheetId, actorId: actor.id, actorName: actor.name,
+      metadata: { from: "line_inbox", inbox_id: sourceId, count: attached },
+    });
+  }
+  return {
+    ok: true, images: attached, target_label: code || "ใบงาน", comment_images: commentImages, comment: !!undo.comment_id,
+    dates: undo.dates.map((d) => d.field), undo,
+  };
+}
+
+/**
+ * ย้อนกลับ "แนบเข้าใบงาน" — เอารูป/คอมเมนต์ที่เพิ่งใส่ออก · คืนวันที่เดิม (เฉพาะช่องที่ยังเป็นค่าที่ใส่ ไม่ทับที่คนแก้ทีหลัง)
+ *   แล้วร่างกลับไป "รอเปิดใบงาน" · ตรวจซ้ำทุกอย่างกับ DB (ไม่เชื่อ token จากหน้าจอล้วน ๆ)
+ */
+export async function undoAttachInbox(admin: Admin, token: AttachUndoToken, actor: Actor): Promise<{ ok: true } | { ok: false; error: string }> {
+  const row = await loadRaw(admin, token.inbox_id);
+  if (!row || row.status !== "converted" || str(row.sheet_id) !== token.sheet_id) {
+    return { ok: false, error: "ย้อนกลับไม่ได้ — งานนี้ถูกเปลี่ยนไปแล้ว" };
+  }
+  const keys = new Set(arr(row.image_keys));
+  let removedImages = 0;
+  if (token.attachment_ids.length) {
+    const { data: atts } = await admin.from("erp_playground_attachments").select("id, file_path")
+      .eq("entity_type", "design_sheet").eq("entity_id", token.sheet_id).in("id", token.attachment_ids.slice(0, 50));
+    const ids = ((atts ?? []) as Rec[]).filter((a) => keys.has(str(a.file_path))).map((a) => String(a.id));
+    if (ids.length) { await admin.from("erp_playground_attachments").delete().in("id", ids); removedImages = ids.length; }
+  }
+  let removedComment = false;
+  if (token.comment_id) {
+    const { data: c } = await admin.from("design_sheet_comments").select("id").eq("id", token.comment_id).eq("sheet_id", token.sheet_id).maybeSingle();
+    if (c) {
+      const { data: catts } = await admin.from("erp_playground_attachments").select("id, file_path")
+        .eq("entity_type", "design_sheet_comment").eq("entity_id", token.comment_id);
+      const cids = ((catts ?? []) as Rec[]).filter((a) => keys.has(str(a.file_path))).map((a) => String(a.id));
+      if (cids.length) await admin.from("erp_playground_attachments").delete().in("id", cids);
+      await admin.from("design_sheet_comments").delete().eq("id", token.comment_id).eq("sheet_id", token.sheet_id);
+      removedComment = true;
+    }
+  }
+  const { data: s } = await admin.from("design_sheets").select("deadline, appointment_date").eq("id", token.sheet_id).maybeSingle();
+  const cur = (s ?? {}) as Rec;
+  const restore: Record<string, string | null> = {};
+  for (const d of token.dates ?? []) {
+    if ((d.field === "deadline" || d.field === "appointment_date") && str(cur[d.field]) === d.new) restore[d.field] = d.old;
+  }
+  const changes = auditDiff({ deadline: str(cur.deadline) || null, appointment_date: str(cur.appointment_date) || null }, restore);
+  const now = new Date().toISOString();
+  if (changes.length) await admin.from("design_sheets").update({ ...restore, updated_at: now }).eq("id", token.sheet_id);
+  await admin.from(INBOX_TABLE).update({
+    status: "pending", sheet_id: null, converted_at: null, converted_by: null, converted_by_name: null, updated_at: now,
+  }).eq("id", token.inbox_id).eq("status", "converted");
+  await writeAudit(admin, {
+    action: "undo_attach", entityType: "design_sheet", entityId: token.sheet_id, actorId: actor.id, actorName: actor.name,
+    metadata: { from: "line_inbox", inbox_id: token.inbox_id, removed_images: removedImages, removed_comment: removedComment, changes },
+  });
+  await writeAudit(admin, {
+    action: "undo_convert", entityType: INBOX_TABLE, entityId: token.inbox_id, actorId: actor.id, actorName: actor.name,
+    metadata: { sheet_id: token.sheet_id, changes: [{ field: "status", old: "converted", new: "pending" }] },
+  });
+  return { ok: true };
 }
