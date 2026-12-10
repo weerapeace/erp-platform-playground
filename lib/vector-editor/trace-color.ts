@@ -18,7 +18,7 @@ export type TraceSettings = {
   threshold: number;
   /** สีเดียว: หมึกสว่างบนพื้นเข้ม */
   invert: boolean;
-  /** หลายสี: จำนวนสี 2–12 (รวมพื้นหลัง) */
+  /** หลายสี: จำนวนสี 2–12 (เปิดลบพื้น = นับเฉพาะสีที่เหลือ · สีพื้นที่เก็บไว้ข้างในนับเป็น 1 สี) */
   colors: number;
   /** ทิ้งจุดเล็กกว่ากี่ px (หลังขยาย/ย่อ) */
   speckle: number;
@@ -26,7 +26,7 @@ export type TraceSettings = {
   smooth: number;
   /** โค้ง (spline) หรือเส้นตรงหักมุม (polygon) */
   curve: "spline" | "polygon";
-  /** ลบพื้นหลัง (สีที่ติดขอบรูปมากที่สุด) */
+  /** ลบพื้นหลัง ("ลบพื้นขาว") = เฉพาะส่วนของสีพื้นที่ต่อกับขอบรูป · สีเดียวกันที่อยู่ข้างใน (เส้นขอบขาวในโลโก้) เก็บไว้เป็นชั้นของตัวเอง */
   dropBg: boolean;
   /** ขยายรูปเล็ก ×2 ก่อนแปลง (ไม่ใช้ AI · ช่วยให้ขอบเนียน) */
   upscale: boolean;
@@ -209,6 +209,21 @@ export function backgroundIndex(pal: Palette, w: number, h: number): number {
   return bi;
 }
 
+/** พิกเซลของสี bg ที่ต่อกับขอบรูป (เติมจากขอบ 4 ทิศ) → 1 = พื้นหลังจริง · สี bg ที่ถูกล้อมไว้ข้างใน = 0 */
+export function edgeConnected(index: Uint8Array, w: number, h: number, bg: number): Uint8Array {
+  const seen = new Uint8Array(w * h);
+  const stack = new Int32Array(w * h);
+  let top = 0;
+  const push = (p: number) => { if (!seen[p] && index[p] === bg) { seen[p] = 1; stack[top++] = p; } };
+  for (let x = 0; x < w; x++) { push(x); push((h - 1) * w + x); }
+  for (let y = 0; y < h; y++) { push(y * w); push(y * w + w - 1); }
+  while (top) {
+    const p = stack[--top]; const x = p % w;
+    if (x > 0) push(p - 1); if (x < w - 1) push(p + 1); if (p >= w) push(p - w); if (p < (h - 1) * w) push(p + w);
+  }
+  return seen;
+}
+
 export const hex = (c: readonly number[]) => "#" + c.slice(0, 3).map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
 
 /* ───────── แปลง ───────── */
@@ -271,11 +286,29 @@ export async function traceRaster(src: RawImage, s: TraceSettings, onStep?: (msg
     if (!s.dropBg && s.invert) layers.unshift({ color: "#000000", d: `M0 0H${src.width}V${src.height}H0Z`, paths: 1, nodes: 4, area: w * h });
   } else {
     onStep?.("ลดสี", 15);
-    const pal0 = quantize(img, s.colors);
-    const pal = s.mergeNear ? mergeNearColors(pal0) : pal0;
-    const bg = backgroundIndex(pal, w, h);
+    const make = (k: number) => {
+      const p0 = quantize(img, k);
+      const pal = s.mergeNear ? mergeNearColors(p0) : p0;
+      const bg = backgroundIndex(pal, w, h);
+      if (!s.dropBg) return { pal, bg };
+      // ลบพื้น: ลบเฉพาะสีพื้นที่ต่อกับขอบ · สีพื้นที่ถูกล้อมข้างใน (เช่น เส้นขอบขาวในโลโก้) = ชั้นใหม่สีเดียวกัน
+      const outside = edgeConnected(pal.index, w, h, bg);
+      const inner = pal.colors.length;
+      let n = 0;
+      for (let p = 0; p < w * h; p++) if (pal.index[p] === bg && !outside[p]) n++;
+      // จุดสีพื้นข้างในเล็กมาก (ขอบเบลอ) ไม่นับเป็นชั้น
+      if (n <= Math.max(4, s.speckle * s.speckle)) return { pal, bg, inner: -1 };
+      const index = new Uint8Array(pal.index);
+      for (let p = 0; p < w * h; p++) if (index[p] === bg && !outside[p]) index[p] = inner;
+      const counts = [...pal.counts, n]; counts[bg] -= n;
+      return { pal: { colors: [...pal.colors, pal.colors[bg]], index, counts }, bg, inner };
+    };
+    // จำนวนสีที่ขอ = สีที่เห็นในผล: ลบพื้นแล้วไม่มีสีพื้นข้างใน → ลดสีเผื่อพื้นอีก 1 สี
+    let q = make(s.colors);
+    if (s.dropBg && q.inner === -1 && s.colors < 16) q = make(s.colors + 1);
+    const { pal, bg } = q;
     // เรียงชั้นจากพื้นที่มาก → น้อย (พื้นหลังอยู่ล่างสุดเสมอ)
-    const order = pal.colors.map((_, i) => i).filter((i) => pal.counts[i] > 0).sort((a, b) => (a === bg ? -1 : b === bg ? 1 : pal.counts[b] - pal.counts[a]));
+    const order = pal.colors.map((_, i) => i).filter((i) => pal.counts[i] > 0 || i === bg).sort((a, b) => (a === bg ? -1 : b === bg ? 1 : pal.counts[b] - pal.counts[a]));
     const rank = new Map(order.map((ci, r) => [ci, r]));
     const start = s.dropBg ? 1 : 0;
     for (let r = start; r < order.length; r++) {

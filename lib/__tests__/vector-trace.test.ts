@@ -6,6 +6,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import type { RawImage } from "@/lib/vector-editor/trace";
+import { settingsFor } from "@/lib/vector-editor/image-trace";
 import { backgroundIndex, buildTraceSvg, median3, mergeNearColors, prepareRaster, qualityWarnings, quantize, resizeRaw, traceRaster, TRACE_PRESETS, TRACE_JOBS, DEFAULT_PRESET, uiColors, withUiColors } from "@/lib/vector-editor/trace-color";
 
 const g = globalThis as Record<string, unknown>;
@@ -56,7 +57,8 @@ describe("traceRaster", () => {
   }, 30000);
   it("หลายสี + ลบพื้น: 2 ชั้น (แดง/น้ำเงิน) พิกัดอยู่ในกรอบรูปต้นฉบับ", async () => {
     const preset = TRACE_PRESETS.find((p) => p.key === "logo-color")!;
-    const r = await traceRaster(logo(), { ...preset.s, colors: 3 });
+    // ลบพื้น: จำนวนสี = สีที่เหลือ (ไม่นับพื้น) — 2 สี = แดง/น้ำเงิน
+    const r = await traceRaster(logo(), { ...preset.s, colors: 2 });
     expect(r.layers).toHaveLength(2);
     const cols = r.layers.map((l) => l.color);
     expect(cols.some((c) => c.startsWith("#d") || c.startsWith("#e"))).toBe(true);
@@ -73,6 +75,41 @@ describe("traceRaster", () => {
     expect(svg).toMatch(/width="16.93mm"/);
     const w = qualityWarnings(logo(), r, DEFAULT_PRESET.s);
     expect(w.some((x) => x.text.includes("รูปเล็กมาก"))).toBe(true);
+  }, 30000);
+});
+
+/** โลโก้สมมติแบบช้าง: ก้อนแดงบนพื้นขาว มีเส้นขอบขาว (วงแหวน + เส้นตรง) อยู่ข้างในก้อนแดง */
+function whiteStrokeLogo(w = 200, h = 160): RawImage {
+  const data = new Uint8ClampedArray(w * h * 4).fill(255);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 4; const r = Math.hypot(x - 100, y - 80);
+    const red = r < 65 && !(r > 38 && r < 46) && !(Math.abs(y - 80) < 3 && x > 50 && x < 150);
+    if (red) { data[i] = 210; data[i + 1] = 25; data[i + 2] = 35; }
+  }
+  return { data, width: w, height: h };
+}
+
+describe("ลบพื้นขาว — ลบเฉพาะพื้นที่ติดขอบ เก็บเส้นขาวข้างใน", () => {
+  it("จำนวนสี 2 + ลบพื้นขาว: ได้แดง + ขาว (เส้นขาวในโลโก้ไม่หาย) · นับ 2 สี", async () => {
+    const r = await traceRaster(whiteStrokeLogo(), settingsFor({ job: "logo", colors: 2, detail: 3, dropWhite: true }));
+    const cols = r.layers.map((l) => l.color);
+    expect(r.stats.colors).toBe(2);
+    expect(cols.some((c) => /^#f[a-f0-9]f[a-f0-9]f/.test(c))).toBe(true); // ขาว
+    expect(cols.some((c) => c.startsWith("#d"))).toBe(true); // แดง
+    const white = r.layers.find((l) => /^#f/.test(l.color))!;
+    const px = 200 * 160 * r.stats.scale ** 2; // พื้นที่นับเป็นพิกเซลของภาพที่แปลง
+    expect(white.area).toBeGreaterThan(px * 0.03); // วงแหวน + เส้นตรง
+    expect(white.area).toBeLessThan(px * 0.2); // ไม่ใช่พื้นทั้งแผ่น (พื้นรอบนอกถูกลบจริง)
+  }, 30000);
+  it("ไม่มีขาวข้างใน: ขอ 2 สี + ลบพื้น → ได้ 2 สีที่ไม่ใช่พื้น", async () => {
+    const r = await traceRaster(logo(), settingsFor({ job: "logo", colors: 2, detail: 3, dropWhite: true }));
+    expect(r.stats.colors).toBe(2);
+    expect(r.layers.every((l) => !/^#f[a-f0-9]f[a-f0-9]f/.test(l.color))).toBe(true);
+  }, 30000);
+  it("ปิดลบพื้นขาว: พื้นขาวเต็มกรอบยังอยู่ (เหมือนเดิม)", async () => {
+    const r = await traceRaster(whiteStrokeLogo(), settingsFor({ job: "logo", colors: 2, detail: 3, dropWhite: false }));
+    expect(r.layers[0].color).toMatch(/^#f[a-f0-9]f[a-f0-9]f/);
+    expect(r.layers[0].area).toBeGreaterThan(200 * 160 * r.stats.scale ** 2 * 0.5); // พื้นทั้งแผ่น
   }, 30000);
 });
 
