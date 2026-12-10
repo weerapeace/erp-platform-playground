@@ -13,19 +13,20 @@ import { useState, useEffect, useCallback, useMemo } from "react";
 import dynamic from "next/dynamic";
 import { PlaygroundShell } from "@/components/playground-shell";
 import { ConfirmDialog } from "@/components/modal";
-import { WarehousePicker } from "@/components/pickers";
-import type { WarehousePickerValue } from "@/components/pickers";
+import { WarehousePicker, type WarehousePickerValue } from "@/components/pickers/master";   // ตรงตัว ไม่ลากตัวเลือก SKU ทั้งชุดมาตอนเปิดหน้า
 import { usePermission, AccessDenied, useAuth } from "@/components/auth";
 import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
 import { apiFetch } from "@/lib/api";
 import type { CountSession, CountLine, CountNewItem, CountSkuSummary } from "@/app/api/inventory/count/route";
-import { CountStation } from "./count-station";
 import { normBin } from "./count-helpers";
-import { RoundPanel, RoundResumeList } from "./round-panel";
 import { CountPartsList } from "./count-parts";
 import { activeParts, busyHolders, myPartHolders } from "@/lib/stock-count-parts";
 // ป๊อปเลือกขอบเขตจากผังคลัง 3D (ของกลาง warehouse-bin-picker โหมดขอบเขต) — โหลดตอนกดเปิดเท่านั้น
+// หน้าจอนับ + แผงรอบ โหลดตอนเปิดรอบ (หน้ารายการรอบไม่ต้องลากโค้ดหน้านับมาทั้งก้อน · perf 2026-12-10)
+const CountStation = dynamic(() => import("./count-station").then((m) => m.CountStation), { ssr: false, loading: () => <LoadingState /> });
+const RoundPanel = dynamic(() => import("./round-panel").then((m) => m.RoundPanel), { ssr: false });
+const RoundResumeList = dynamic(() => import("./round-panel").then((m) => m.RoundResumeList), { ssr: false });
 const WarehouseScopePickerModal = dynamic(() => import("@/components/warehouse-bin-picker/scope").then((m) => m.WarehouseScopePickerModal), { ssr: false });
 
 const STATUS: Record<string, { label: string; cls: string }> = {

@@ -2448,6 +2448,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                       {tree.sites.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                     </select>
                   ) : <button type="button" className={crumbBtn} onClick={() => go("site")}>{site.name}</button>}
+                  {nav.level !== "site" && (tree.sites.length > 1 || editable) && <button type="button" className={crumbBtn} onClick={() => go("site")} title="กลับไปภาพรวมทุกตึกของสาขานี้">ทุกตึก</button>}
                   {nav.level !== "site" && building && <><span className="text-slate-300">›</span><button type="button" className={nav.level === "floor" ? crumbBtn : "px-1.5 font-medium text-slate-800"} onClick={() => go("building")}>{building.name}</button></>}
                   {nav.level === "site" && <button type="button" className="ml-1 text-xs text-slate-500 underline" onClick={() => go("site")}>ทุกตึก</button>}
                   {nav.level === "floor" && floor && (

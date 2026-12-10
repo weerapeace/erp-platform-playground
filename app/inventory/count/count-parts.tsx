@@ -9,7 +9,7 @@
 import { useState } from "react";
 import { Icon } from "@/components/icon";
 import { useToast } from "@/components/toast";
-import { UserPicker } from "@/components/pickers";
+import { UserPicker } from "@/components/pickers/master";
 import { apiFetch } from "@/lib/api";
 import type { CountPart } from "@/lib/stock-count-parts";
 
