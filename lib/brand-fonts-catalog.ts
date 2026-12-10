@@ -44,6 +44,7 @@ export const GOOGLE_THAI_FONTS: GoogleFont[] = [
   { dir: "maitree", family: "Maitree", th: "ไมตรี", group: "formal", weights: ["ExtraLight", "Light", "Regular", "Medium", "SemiBold", "Bold"] },
   { dir: "notoserifthai", family: "Noto Serif Thai", th: "โนโต้ เซริฟ", group: "formal", variable: "NotoSerifThai[wdth,wght].ttf", weights: ["Regular"] },
   { dir: "notosansthailooped", family: "Noto Sans Thai Looped", th: "โนโต้ มีหัว", group: "read", variable: "NotoSansThaiLooped[wdth,wght].ttf", weights: ["Regular"] },
+  { dir: "ibmplexsansthailooped", family: "IBM Plex Sans Thai Looped", th: "ไอบีเอ็ม เพล็กซ์ มีหัว", group: "read", weights: ["Thin", "ExtraLight", "Light", "Regular", "Medium", "SemiBold", "Bold"] },
 ];
 
 export const GOOGLE_FONT_LICENSE_NOTE = "Google Fonts · OFL (ใช้ขายได้)";
@@ -52,6 +53,12 @@ const RAW = "https://raw.githubusercontent.com/google/fonts/main/ofl";
 /** ฟอนต์อังกฤษที่ทีมใช้บ่อย (ไม่โชว์ในรายการฟอนต์ไทยของ Creative Studio · ใช้ในชุด "ฟอนต์ที่ทีมใช้บ่อย") */
 export const GOOGLE_EXTRA_FONTS: GoogleFont[] = [
   { dir: "playfairdisplay", family: "Playfair Display", th: "เพลย์แฟร์", group: "formal", variable: "PlayfairDisplay[wght].ttf", weights: ["Regular"] },
+  // เจ้าของเลือก 2026-12-10 (ตัวอังกฤษสำหรับงานสลัก/ปัก)
+  { dir: "greatvibes", family: "Great Vibes", th: "เกรทไวบ์ส", group: "script", weights: ["Regular"] },
+  { dir: "dancingscript", family: "Dancing Script", th: "แดนซิ่ง สคริปต์", group: "script", variable: "DancingScript[wght].ttf", weights: ["Regular"] },
+  { dir: "cinzel", family: "Cinzel", th: "ซินเซล", group: "formal", variable: "Cinzel[wght].ttf", weights: ["Regular"] },
+  { dir: "bebasneue", family: "Bebas Neue", th: "บีบาส นีว", group: "modern", weights: ["Regular"] },
+  { dir: "montserrat", family: "Montserrat", th: "มอนต์เซอร์รัต", group: "modern", variable: "Montserrat[wght].ttf", weights: ["Regular"] },
 ];
 
 export const findGoogleFont = (dir: string) => GOOGLE_THAI_FONTS.find((f) => f.dir === dir) ?? GOOGLE_EXTRA_FONTS.find((f) => f.dir === dir) ?? null;
@@ -60,7 +67,7 @@ export const findGoogleFont = (dir: string) => GOOGLE_THAI_FONTS.find((f) => f.d
  * ชุด "นำเข้าฟอนต์ที่ทีมใช้บ่อย" (คลังฟอนต์ Vector Editor · แอดมิน) — ทุกน้ำหนักที่มี · ใบอนุญาต OFL ใส่ให้เอง
  *   type = ประเภทในคลัง (lib/font-family) · uses = ใช้กับ สลัก/ปัก/พิมพ์ (แก้ทีหลังได้ในคลัง)
  */
-export const TEAM_FONT_SET: { dir: string; type: "head" | "modern" | "hand" | "script" | "serif" | "display"; uses: ("engrave" | "embroider" | "print")[] }[] = [
+export const TEAM_FONT_SET: { dir: string; type: "head" | "modern" | "hand" | "script" | "serif" | "display"; uses: ("engrave" | "embroider" | "print")[]; weights?: string[] }[] = [
   { dir: "sarabun", type: "modern", uses: ["print", "engrave"] },
   { dir: "kanit", type: "head", uses: ["print", "embroider", "engrave"] },
   { dir: "prompt", type: "modern", uses: ["print", "embroider", "engrave"] },
@@ -71,13 +78,42 @@ export const TEAM_FONT_SET: { dir: string; type: "head" | "modern" | "hand" | "s
   { dir: "mitr", type: "head", uses: ["print", "embroider"] },
   { dir: "baijamjuree", type: "modern", uses: ["print", "engrave"] },
   { dir: "playfairdisplay", type: "serif", uses: ["print", "engrave"] },
+  // ── เจ้าของเลือก 2026-12-10 (ฟอนต์ฟรีใช้ขายได้ 28 ตระกูล) · นำเข้าแค่ปกติ + หนา (เพิ่มน้ำหนักอื่นทีหลังที่ "เพิ่มจาก Google Fonts" ใน Creative Studio)
+  { dir: "anuphan", type: "modern", uses: ["print"] },
+  { dir: "ibmplexsansthai", type: "modern", uses: ["print", "engrave"], weights: ["Regular", "Bold"] },
+  { dir: "ibmplexsansthailooped", type: "modern", uses: ["print", "engrave"], weights: ["Regular", "Bold"] },
+  { dir: "notosansthailooped", type: "modern", uses: ["print"] },
+  { dir: "athiti", type: "modern", uses: ["print", "engrave"], weights: ["Regular", "Bold"] },
+  { dir: "k2d", type: "modern", uses: ["print", "embroider"], weights: ["Regular", "Bold"] },
+  { dir: "krub", type: "modern", uses: ["print", "engrave"], weights: ["Regular", "Bold"] },
+  { dir: "niramit", type: "modern", uses: ["print"], weights: ["Regular", "Bold"] },
+  { dir: "taviraj", type: "serif", uses: ["print", "engrave"], weights: ["Regular", "Bold"] },
+  { dir: "trirong", type: "serif", uses: ["print", "engrave"], weights: ["Regular", "Bold"] },
+  { dir: "pridi", type: "serif", uses: ["print"], weights: ["Regular", "Bold"] },
+  { dir: "maitree", type: "serif", uses: ["print"], weights: ["Regular", "Bold"] },
+  { dir: "chonburi", type: "display", uses: ["print", "embroider"] },
+  { dir: "pattaya", type: "display", uses: ["print", "embroider"] },
+  { dir: "kodchasan", type: "display", uses: ["print", "embroider"], weights: ["Regular", "Bold"] },
+  { dir: "fahkwang", type: "head", uses: ["print", "engrave"], weights: ["Regular", "Bold"] },
+  { dir: "koho", type: "modern", uses: ["print"], weights: ["Regular", "Bold"] },
+  { dir: "thasadith", type: "modern", uses: ["print", "engrave"], weights: ["Regular", "Bold"] },
+  { dir: "sriracha", type: "hand", uses: ["print", "embroider", "engrave"] },
+  { dir: "itim", type: "hand", uses: ["print", "embroider"] },
+  { dir: "mali", type: "hand", uses: ["print", "embroider"], weights: ["Regular", "Bold"] },
+  { dir: "charmonman", type: "script", uses: ["print", "engrave", "embroider"], weights: ["Regular", "Bold"] },
+  { dir: "srisakdi", type: "script", uses: ["print", "engrave"], weights: ["Regular", "Bold"] },
+  { dir: "greatvibes", type: "script", uses: ["engrave", "embroider", "print"] },
+  { dir: "dancingscript", type: "script", uses: ["engrave", "embroider", "print"] },
+  { dir: "cinzel", type: "serif", uses: ["engrave", "print"] },
+  { dir: "bebasneue", type: "display", uses: ["print", "embroider"] },
+  { dir: "montserrat", type: "modern", uses: ["print", "engrave", "embroider"] },
 ];
 /** น้ำหนักชื่อ Google → ตัวเลข (Regular = 400) */
 export const GOOGLE_WEIGHT_NUM: Record<string, number> = { Thin: 100, ExtraLight: 200, Light: 300, Regular: 400, Medium: 500, SemiBold: 600, Bold: 700, ExtraBold: 800, Black: 900 };
 /** ทุกไฟล์ในชุดทีม (ทุกน้ำหนัก) */
 export function teamFontPicks(): GooglePick[] {
   const out: GooglePick[] = [];
-  for (const t of TEAM_FONT_SET) { const f = findGoogleFont(t.dir); if (f) for (const w of f.weights) out.push({ dir: f.dir, weight: w }); }
+  for (const t of TEAM_FONT_SET) { const f = findGoogleFont(t.dir); if (f) for (const w of f.weights) if (!t.weights || t.weights.includes(w)) out.push({ dir: f.dir, weight: w }); }
   return out;
 }
 /** ชื่อในทะเบียน เช่น "Kanit Bold" (Regular = ชื่อ family เฉย ๆ) */

@@ -150,10 +150,10 @@ export function FontLibraryView() {
     const names = TEAM_FONT_SET.map((t) => findGoogleFont(t.dir)?.family).filter(Boolean).join(" · ");
     const ok = await askConfirm({
       title: "นำเข้าฟอนต์ที่ทีมใช้บ่อย",
-      message: `ฟอนต์ฟรี (Google Fonts · OFL ใช้ขายได้) ${TEAM_FONT_SET.length} ตระกูล รวม ${teamFontPicks().length} ไฟล์ ทุกน้ำหนัก:
+      message: `ฟอนต์ฟรี (Google Fonts · OFL ใช้ขายได้) ${TEAM_FONT_SET.length} ตระกูล รวม ${teamFontPicks().length} ไฟล์:
 ${names}
 
-ตัวที่มีในคลังแล้วจะข้าม · ใช้เวลาประมาณ 1 นาที · นำเข้าแล้วกด "ย้อนกลับ" ได้`,
+ตัวที่มีในคลังแล้วจะข้าม · ใช้เวลาประมาณ 2–3 นาที · นำเข้าแล้วกด "ย้อนกลับ" ได้`,
       confirmText: "นำเข้า",
     });
     if (!ok) return;
@@ -168,7 +168,7 @@ ${names}
     } catch (e) { toast.error((e as Error).message); } finally { setTeamJob(null); }
   };
   const teamBtn = api.can.manage && (
-    <button type="button" disabled={!!teamJob} onClick={() => void importTeam()} title="ฟอนต์ฟรีที่ทีมใช้บ่อย ทุกน้ำหนัก (แอดมิน)"
+    <button type="button" disabled={!!teamJob} onClick={() => void importTeam()} title="ฟอนต์ฟรีใช้ขายได้ที่ทีมใช้บ่อย (แอดมิน)"
       className={`inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg border border-[#DCDBD6] bg-white px-3 text-sm text-[#1C1C1B] hover:bg-slate-50 disabled:opacity-60`}>
       <Icon name={teamJob ? "refresh" : "download"} className={teamJob ? "animate-spin" : ""} />
       {teamJob ? `กำลังนำเข้า ${teamJob.done}/${teamJob.total}` : phone ? "ชุดทีม" : "นำเข้าฟอนต์ที่ทีมใช้บ่อย"}
