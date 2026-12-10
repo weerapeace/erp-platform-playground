@@ -36,7 +36,7 @@ import {
   parkArea, parkedOfFloor, parkSpot, inPark, canParkItem, withFloorSnapshot, compareDraft, draftSummary, draftApplyCheck, toStage, goodsCount, draftHasChanges, type WhFloorSnapshot,
   lightScene, floorLux, darkBins, luxColor, lightZones, isLamp, lampWatts, holderBinCode, DEFAULT_LUX_MIN, shrinkBlock, levelHeightsForTotal, isLenUnit, type LenUnit, findBinByCode, floorBinIndex,
   lampZone, DECOR_DEF, type WhDecor, stockZoneColor,
-  planWallErase, roomRectsAt, paintLegend, paintZoneColor, samePaintZone, PAINT_SWATCHES, WALL_T, type WallErasePlan,
+  planWallErase, planWallRestore, clampIntoFloor, rectsOverlap, isRaisedWallItem, roomRectsAt, paintLegend, paintZoneColor, samePaintZone, PAINT_SWATCHES, WALL_T, type WallErasePlan,
 } from "@/lib/warehouse-layout";
 import { LightingCard, hhmm, monthName, type LightPrefs } from "./lighting-panel";
 import type { StageQuality } from "@/components/warehouse-3d";
@@ -2066,8 +2066,28 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       setMulti([]); setSel({ kind: "item", id: it.id });
       return;
     }
-    const np: WhFloorPart = { id: newId(), floor_id: floor.id, kind: "wall", label: "", pos_x: r.x, pos_y: r.y, width: r.w, depth: r.d };
-    if (!partFits(np, floorParts, solidForParts, area.w, area.d)) { warn("ผนังทับชั้นวาง/วัตถุ หรือเกินพื้น — ลากใหม่ในที่ว่าง"); return; }
+    const rr = { pos_x: r.x, pos_y: r.y, width: r.w, depth: r.d };
+    // วาดตรงแนวผนังรอบตึกที่เจาะช่องโล่งไว้ = ปิดช่องกลับ (บั๊ก 2026-12-10: เดิมผนังเลยขอบพื้นครึ่งหนึ่ง → โดนปัดตก)
+    const restore = planWallRestore(floorParts, area.w, area.d, rr);
+    if (restore) {
+      const drop = new Set(restore.drop.map((g) => g.id));
+      const keep: WhFloorPart[] = restore.keep.map((k) => ({ id: newId(), floor_id: floor.id, kind: "gap", label: "", ...k, sill_h: null, height: null }));
+      commit((t) => ({ ...t, parts: [...t.parts.filter((v) => !drop.has(v.id)), ...keep] }), [{ kind: "floor", id: floor.id }], "ปิดช่องโล่งผนังรอบตึก");
+      setMulti([]); setSel(null);
+      toast.undo(keep.length ? "ปิดช่องโล่งผนังรอบตึกช่วงที่วาดแล้ว" : "ปิดช่องโล่งผนังรอบตึกกลับเต็มแล้ว", undo);
+      return;
+    }
+    const horiz = r.w >= r.d, at = horiz ? r.y + r.d / 2 : r.x + r.w / 2, edge = horiz ? [0, area.d] : [0, area.w];
+    if (edge.some((e) => Math.abs(at - e) <= 0.15)) { warn("ตรงนี้มีผนังรอบตึกอยู่แล้ว — ใช้ยางลบ (E) เจาะ หรือวาดเข้ามาในพื้น"); return; }
+    const fit = clampIntoFloor(rr, area.w, area.d);
+    if (!fit) { warn("ผนังเลยขอบพื้น — ลากให้อยู่ในตึก"); return; }
+    const np: WhFloorPart = { id: newId(), floor_id: floor.id, kind: "wall", label: "", ...fit };
+    if (!partFits(np, floorParts, solidForParts, area.w, area.d)) {
+      // บอกชัดว่าชนอะไร (ผนังกับผนัง/เสา/โซนสี/ทางเดินบนพื้น ไม่นับว่าชน)
+      const rk = floorRacks.find((v) => rectsOverlap(v, np)), it = rk ? null : floorItems.find((v) => !isRaisedWallItem(v) && rectsOverlap(v, np));
+      warn(rk ? `ผนังทับชั้นวาง ${rk.code} — ลากเลี่ยง หรือย้ายชั้นวางก่อน` : it ? `ผนังทับ${ITEM_DEF[it.kind]?.label ?? "วัตถุ"}${it.label ? ` ${it.label}` : ""} — ลากเลี่ยง หรือย้ายของก่อน` : "ผนังเลยขอบพื้น — ลากให้อยู่ในตึก");
+      return;
+    }
     commit((t) => ({ ...t, parts: [...t.parts, np] }), [{ kind: "floor", id: floor.id }], "วาดผนัง");
     setMulti([]); setSel({ kind: "part", id: np.id });
   };

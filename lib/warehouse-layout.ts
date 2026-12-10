@@ -1804,3 +1804,38 @@ export const samePaintZone = (z: WhFloorZone, zones: WhFloorZone[], stockZones: 
   const c = paintZoneColor(z, stockZones, zoneColors);
   return zones.filter((v) => v.kind === "paint" && v.floor_id === z.floor_id && v.label === z.label && paintZoneColor(v, stockZones, zoneColors) === c);
 };
+
+/**
+ * วาดผนังตรงแนวผนังรอบตึกที่ถูกเจาะช่องโล่ง (บั๊ก 2026-12-10: วาดทับตรงที่ลบไปไม่ได้ — ผนังเลยขอบพื้นครึ่งหนึ่ง)
+ * = ปิดช่องโล่งกลับ: ช่องที่ทับช่วงที่วาดถูกตัด (เหลือส่วนที่ไม่ทับ ≥ 10 ซม.) · ไม่ตรงแนวรอบตึก/ไม่มีช่อง = null
+ */
+export function planWallRestore(parts: WhFloorPart[], W: number, D: number, r: Rect, tol = 0.3): { side: Side; drop: WhFloorPart[]; keep: Rect[] } | null {
+  const horiz = r.width >= r.depth;
+  const at = horiz ? r.pos_y + r.depth / 2 : r.pos_x + r.width / 2;
+  const side: Side | null = horiz ? (Math.abs(at) <= tol ? "n" : Math.abs(at - D) <= tol ? "s" : null) : (Math.abs(at) <= tol ? "w" : Math.abs(at - W) <= tol ? "e" : null);
+  if (!side) return null;
+  const seg = wallSegments([], W, D).find((s) => s.side === side)!;
+  const [lo, hi] = alongOf(r, horiz);
+  const drop = parts.filter((p) => p.kind === "gap" && openingSeg(p, [seg]) === seg && (() => { const [o0, o1] = alongOf(p, horiz); return o1 > lo + EPS && o0 < hi - EPS; })());
+  if (!drop.length) return null;
+  const keep: Rect[] = [];
+  for (const g of drop) {
+    const [o0, o1] = alongOf(g, horiz);
+    const piece = (a: number, b: number): Rect => (horiz ? { pos_x: r3w(a), pos_y: g.pos_y, width: r3w(b - a), depth: g.depth } : { pos_x: g.pos_x, pos_y: r3w(a), width: g.width, depth: r3w(b - a) });
+    if (lo - o0 >= 0.1) keep.push(piece(o0, lo));
+    if (o1 - hi >= 0.1) keep.push(piece(hi, o1));
+  }
+  return { side, drop, keep };
+}
+/** ผนังที่วาดเลยขอบพื้น (วาดชิดขอบ) → ตัดความยาวส่วนที่เกิน + ดันความหนาเข้ามาในพื้น · เลยมาก/เหลือสั้นกว่า 50 ซม. = null */
+export function clampIntoFloor<R extends Rect>(r: R, W: number, D: number, slack = 0.5): R | null {
+  const horiz = r.width >= r.depth;
+  if (horiz) {
+    const x0 = Math.max(0, r.pos_x), x1 = Math.min(W, r.pos_x + r.width), y = clamp(r.pos_y, 0, Math.max(0, D - r.depth));
+    if (x1 - x0 < 0.5 || Math.abs(y - r.pos_y) > slack) return null;
+    return { ...r, pos_x: r3w(x0), width: r3w(x1 - x0), pos_y: r3w(y) };
+  }
+  const y0 = Math.max(0, r.pos_y), y1 = Math.min(D, r.pos_y + r.depth), x = clamp(r.pos_x, 0, Math.max(0, W - r.width));
+  if (y1 - y0 < 0.5 || Math.abs(x - r.pos_x) > slack) return null;
+  return { ...r, pos_y: r3w(y0), depth: r3w(y1 - y0), pos_x: r3w(x) };
+}

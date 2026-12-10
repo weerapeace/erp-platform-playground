@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { planWallErase, roomRectsAt, paintLegend, paintZoneColor, samePaintZone, cleanZone, cleanPart, wallSegments, structureBlockers, isOpening, PAINT_DEFAULT_COLOR, WALL_T, type WhFloorPart, type WhFloorZone } from "../warehouse-layout";
+import { planWallErase, planWallRestore, clampIntoFloor, partFits, roomRectsAt, paintLegend, paintZoneColor, samePaintZone, cleanZone, cleanPart, wallSegments, structureBlockers, isOpening, PAINT_DEFAULT_COLOR, WALL_T, type WhFloorPart, type WhFloorZone } from "../warehouse-layout";
 
 const wall = (id: string, x: number, y: number, w: number, d: number): WhFloorPart => ({ id, floor_id: "f", kind: "wall", label: "", pos_x: x, pos_y: y, width: w, depth: d });
 const op = (id: string, kind: "door" | "window" | "gap", x: number, y: number, w: number, d: number): WhFloorPart => ({ id, floor_id: "f", kind, label: "", pos_x: x, pos_y: y, width: w, depth: d });
@@ -97,5 +97,35 @@ describe("โซนสี + คำอธิบายสี", () => {
     expect(cleanZone({ kind: "paint", label: "A", color: "#5dcaa5", warehouse_id: uuid, pos_x: 0, pos_y: 0, width: 2, depth: 2 })).toMatchObject({ kind: "paint", color: "#5DCAA5", warehouse_id: uuid });
     expect(cleanZone({ kind: "pack", color: "#5dcaa5", warehouse_id: uuid })).toMatchObject({ color: null, warehouse_id: null });
     expect(cleanZone({ kind: "paint", color: "red", warehouse_id: "x" })).toMatchObject({ color: null, warehouse_id: null });
+  });
+});
+
+describe("วาดผนังทับตรงที่ลบไป (บั๊ก 2026-12-10)", () => {
+  // ข้อมูลจริงของเจ้าของ: ตึก 10.5×20 · ผนังรอบตึกด้านตะวันตกถูกเจาะช่องโล่ง y 1.5→13
+  const gap = op("g", "gap", -WALL_T, 1.5, WALL_T, 11.5);
+  it("วาดตรงแนวขอบตึกทับช่องโล่ง = ปิดช่องกลับ (เหลือส่วนที่ไม่ได้วาด)", () => {
+    const p = planWallRestore([gap], 10.5, 20, { pos_x: -0.1, pos_y: 4, width: WALL_T, depth: 5 })!;
+    expect(p.side).toBe("w");
+    expect(p.drop.map((g) => g.id)).toEqual(["g"]);
+    expect(p.keep).toEqual([{ pos_x: -WALL_T, pos_y: 1.5, width: WALL_T, depth: 2.5 }, { pos_x: -WALL_T, pos_y: 9, width: WALL_T, depth: 4 }]);
+  });
+  it("วาดคลุมทั้งช่อง = ผนังกลับมาเต็ม", () => {
+    expect(planWallRestore([gap], 10.5, 20, { pos_x: -0.1, pos_y: 1, width: WALL_T, depth: 13 })!.keep).toEqual([]);
+  });
+  it("วาดเข้ามาในพื้น / ไม่มีช่องโล่ง = ไม่ใช่การปิดช่อง", () => {
+    expect(planWallRestore([gap], 10.5, 20, { pos_x: 0.9, pos_y: 4, width: WALL_T, depth: 5 })).toBeNull();
+    expect(planWallRestore([], 10.5, 20, { pos_x: -0.1, pos_y: 4, width: WALL_T, depth: 5 })).toBeNull();
+  });
+  it("ผนังเลยขอบพื้น = ตัดส่วนเกิน + ดันเข้ามา · เลยมาก = ไม่รับ", () => {
+    expect(clampIntoFloor({ pos_x: -0.1, pos_y: 2, width: WALL_T, depth: 5 }, 10.5, 20)).toEqual({ pos_x: 0, pos_y: 2, width: WALL_T, depth: 5 });
+    expect(clampIntoFloor({ pos_x: 8, pos_y: 5, width: 4, depth: WALL_T }, 10.5, 20)).toEqual({ pos_x: 8, pos_y: 5, width: 2.5, depth: WALL_T });
+    expect(clampIntoFloor({ pos_x: -2, pos_y: 2, width: WALL_T, depth: 5 }, 10.5, 20)).toBeNull();
+  });
+  it("ผนังใหม่ต่อปลาย/ทับผนังเดิม · ทับโซนสี = วางได้ (กันแค่ชั้นวาง/วัตถุ)", () => {
+    const old = wall("w1", 0, 3.9, 5, WALL_T);
+    const nw = wall("w2", 5, 3.9, 3, WALL_T), over = wall("w3", 2, 3.9, 2, WALL_T);
+    expect(partFits(nw, [old], [], 10, 8)).toBe(true);
+    expect(partFits(over, [old], [], 10, 8)).toBe(true);
+    expect(partFits(nw, [old], [{ pos_x: 6, pos_y: 3, width: 1, depth: 2 }], 10, 8)).toBe(false);
   });
 });
