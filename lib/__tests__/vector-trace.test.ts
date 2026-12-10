@@ -6,7 +6,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import type { RawImage } from "@/lib/vector-editor/trace";
-import { backgroundIndex, buildTraceSvg, median3, prepareRaster, qualityWarnings, quantize, resizeRaw, traceRaster, TRACE_PRESETS, DEFAULT_PRESET } from "@/lib/vector-editor/trace-color";
+import { backgroundIndex, buildTraceSvg, median3, mergeNearColors, prepareRaster, qualityWarnings, quantize, resizeRaw, traceRaster, TRACE_PRESETS, TRACE_JOBS, DEFAULT_PRESET, uiColors, withUiColors } from "@/lib/vector-editor/trace-color";
 
 const g = globalThis as Record<string, unknown>;
 beforeAll(() => {
@@ -87,5 +87,26 @@ describe("แปลงเบื้องหลัง (trace-run)", () => {
     const job = traceInBackground(logo(), { ...DEFAULT_PRESET.s, mode: "color", colors: 4 });
     job.cancel();
     await expect(job.promise).rejects.toSatisfy(isTraceCancelled);
+  });
+});
+
+describe("หน้า Trace แบบใหม่ — แบบงาน 6 แบบ · ความละเอียด · รวมสีใกล้กัน", () => {
+  it("แบบงานครบ 6 · จำนวนสี 1 = สีเดียว", () => {
+    expect(TRACE_JOBS.map((j) => j.key)).toEqual(["logo", "line", "multi", "photo", "stitch", "sign"]);
+    for (const j of TRACE_JOBS) expect(uiColors(j.s)).toBe(j.s.mode === "mono" ? 1 : j.s.colors);
+    expect(withUiColors(TRACE_JOBS[0].s, 1).mode).toBe("mono");
+    expect(withUiColors(TRACE_JOBS[1].s, 5)).toMatchObject({ mode: "color", colors: 5 });
+  });
+  it("รวมสีที่ใกล้กัน: แดง 2 เฉด → สีเดียว", () => {
+    const pal = { colors: [[255, 255, 255], [220, 30, 30], [210, 40, 35]] as [number, number, number][], index: Uint8Array.from([0, 1, 2, 2, 1, 0]), counts: [2, 2, 2] };
+    const m = mergeNearColors(pal);
+    expect(new Set(m.index).size).toBe(2);
+    expect(m.counts.filter((c) => c > 0)).toHaveLength(2);
+  });
+  it("ความละเอียดมาก = จุดไม่น้อยกว่าหยาบ", async () => {
+    const lo = await traceRaster(logo(), { ...TRACE_JOBS[0].s, detail: 1 });
+    const hi = await traceRaster(logo(), { ...TRACE_JOBS[0].s, detail: 5 });
+    expect(hi.stats.nodes).toBeGreaterThanOrEqual(lo.stats.nodes);
+    expect(lo.stats.paths).toBeGreaterThan(0);
   });
 });

@@ -32,6 +32,10 @@ export type TraceSettings = {
   upscale: boolean;
   /** ลดจุดรบกวน (median 3×3 · ช่วยรูป JPG) */
   denoise: boolean;
+  /** ความละเอียดเส้น 1–5 (ไม่ใส่ = 3) · มาก = เก็บรายละเอียดเล็ก จุดเยอะขึ้น */
+  detail?: number;
+  /** หลายสี: รวมสีที่ใกล้กันมาก (เช่น สีขอบที่เบลอ) เป็นสีเดียว */
+  mergeNear?: boolean;
 };
 
 export type TracePreset = { key: string; th: string; hint: string; s: TraceSettings };
@@ -44,6 +48,47 @@ export const TRACE_PRESETS: TracePreset[] = [
   { key: "photo", th: "ภาพหลายสี", hint: "ภาพวาด/การ์ตูนหลายสี (ภาพถ่ายจริงได้ผลไม่ดี)", s: { ...base, mode: "color", colors: 10, speckle: 8, smooth: 60, denoise: true, dropBg: false } },
 ];
 export const DEFAULT_PRESET = TRACE_PRESETS[0];
+
+/**
+ * แบบงาน 6 แบบ (หน้า /design/vector/trace · รอบออกแบบใหม่ 2026-12-10) — ค่าจริงของตัวแปลง
+ *   TRACE_PRESETS เดิมยังอยู่ (เครื่องมือแปลงรูปบนผ้าใบใช้)
+ */
+export type TraceJob = TracePreset & { sub: string; icon: string };
+export const TRACE_JOBS: TraceJob[] = [
+  { key: "logo", th: "โลโก้ สีน้อย", sub: "ขอบคม สีเรียบ", hint: "โลโก้ 2–4 สี พื้นเรียบ", icon: "M4 22L14 6l6 10 6-6 10 12z",
+    s: { ...base, mode: "color", colors: 3, detail: 3, smooth: 40, speckle: 4, mergeNear: true } },
+  { key: "line", th: "ลายเส้น 1 สี", sub: "สลัก/ปั๊มนูน", hint: "ลายเส้นสีเดียว สำหรับสลัก ปั๊ม เลเซอร์", icon: "M4 20c6-14 10-14 16 0s10 14 16 0",
+    s: { ...base, mode: "mono", colors: 1, threshold: 160, detail: 4, smooth: 35, speckle: 2 } },
+  { key: "multi", th: "ภาพหลายสี", sub: "การ์ตูน/สติกเกอร์", hint: "ภาพวาดสีเรียบหลายสี", icon: "M6 6h10v10H6zM20 12h12v12H20z",
+    s: { ...base, mode: "color", colors: 8, detail: 3, smooth: 50, speckle: 6, mergeNear: true } },
+  { key: "photo", th: "ภาพถ่าย → โปสเตอร์", sub: "ลดสีเป็นชั้น", hint: "ภาพถ่ายลดสีเป็นชั้นแบบโปสเตอร์ (ไม่เหมือนภาพจริง)", icon: "M4 22l9-9 6 6 5-5 12 8M4 6h32v18H4z",
+    s: { ...base, mode: "color", colors: 6, detail: 2, smooth: 60, speckle: 10, denoise: true, dropBg: false, mergeNear: true } },
+  { key: "stitch", th: "ลายปัก", sub: "เส้นหนา ปิดช่อง", hint: "ลายสำหรับงานปัก — ชิ้นใหญ่ ไม่มีจุดเล็ก", icon: "M4 14h32M8 8l4 12M16 8l4 12M24 8l4 12",
+    s: { ...base, mode: "color", colors: 4, detail: 2, smooth: 55, speckle: 12, denoise: true, mergeNear: true } },
+  { key: "sign", th: "ลายเซ็น/ลายมือ", sub: "เส้นลื่น ไม่มีพื้น", hint: "ลายเซ็น/ลายมือสีเดียว พื้นโปร่ง", icon: "M4 18c4-10 8 4 12-4s6 10 10 0 6-6 10 2",
+    s: { ...base, mode: "mono", colors: 1, threshold: 150, detail: 5, smooth: 70, speckle: 3 } },
+];
+/** จำนวนสีในหน้า (1 = สีเดียว) ↔ ตั้งค่า */
+export const uiColors = (s: TraceSettings) => (s.mode === "mono" ? 1 : s.colors);
+export const withUiColors = (s: TraceSettings, n: number): TraceSettings => (n <= 1 ? { ...s, mode: "mono" } : { ...s, mode: "color", colors: Math.min(12, n) });
+export const DETAIL_LABELS = ["หยาบ", "น้อย", "กลาง", "ละเอียด", "ละเอียดมาก"];
+
+/** รวมสีในจานสีที่ใกล้กันกว่า tol (ระยะ RGB) — สีที่ใช้มากกว่าเป็นตัวหลัก (pure) */
+export function mergeNearColors(pal: Palette, tol = 30): Palette {
+  const order = pal.colors.map((_, i) => i).sort((a, b) => pal.counts[b] - pal.counts[a]);
+  const to = pal.colors.map((_, i) => i);
+  const keep: number[] = [];
+  for (const i of order) {
+    const c = pal.colors[i];
+    const j = keep.find((k) => Math.hypot(c[0] - pal.colors[k][0], c[1] - pal.colors[k][1], c[2] - pal.colors[k][2]) < tol);
+    if (j === undefined) keep.push(i); else to[i] = j;
+  }
+  if (keep.length === pal.colors.length) return pal;
+  const counts = pal.colors.map(() => 0);
+  const index = new Uint8Array(pal.index.length);
+  for (let p = 0; p < index.length; p++) { const t = to[pal.index[p]]; index[p] = t; counts[t]++; }
+  return { colors: pal.colors, index, counts };
+}
 
 export const TRACE_MAX_SIDE = 2000;
 export const TRACE_SMALL_SIDE = 600;
@@ -182,7 +227,9 @@ function maskOf(w: number, h: number, on: (p: number) => boolean): RawImage {
 }
 function traceOpts(s: TraceSettings) {
   const t = Math.max(0, Math.min(100, s.smooth)) / 100;
-  return { mode: s.curve, cornerDeg: 30 + t * 80, lengthThreshold: 2.5 + t * 6, spliceDeg: 30 + t * 40, filterSpeckle: Math.max(0, Math.round(s.speckle)) };
+  // ความละเอียด 1–5: 3 = เท่าเดิม · มาก = ช่วงเส้นสั้นลง (เก็บรายละเอียด) · น้อย = ยาวขึ้น (จุดน้อย)
+  const k = [1.9, 1.4, 1, 0.7, 0.45][Math.max(1, Math.min(5, Math.round(s.detail ?? 3))) - 1];
+  return { mode: s.curve, cornerDeg: 30 + t * 80, lengthThreshold: (2.5 + t * 6) * k, spliceDeg: 30 + t * 40, filterSpeckle: Math.max(0, Math.round(s.speckle)) };
 }
 
 /** เตรียมภาพตามตั้งค่า → ภาพที่จะแปลง + มาตราส่วน (ภาพที่แปลง ÷ ภาพต้นฉบับ) */
@@ -224,7 +271,8 @@ export async function traceRaster(src: RawImage, s: TraceSettings, onStep?: (msg
     if (!s.dropBg && s.invert) layers.unshift({ color: "#000000", d: `M0 0H${src.width}V${src.height}H0Z`, paths: 1, nodes: 4, area: w * h });
   } else {
     onStep?.("ลดสี", 15);
-    const pal = quantize(img, s.colors);
+    const pal0 = quantize(img, s.colors);
+    const pal = s.mergeNear ? mergeNearColors(pal0) : pal0;
     const bg = backgroundIndex(pal, w, h);
     // เรียงชั้นจากพื้นที่มาก → น้อย (พื้นหลังอยู่ล่างสุดเสมอ)
     const order = pal.colors.map((_, i) => i).filter((i) => pal.counts[i] > 0).sort((a, b) => (a === bg ? -1 : b === bg ? 1 : pal.counts[b] - pal.counts[a]));
