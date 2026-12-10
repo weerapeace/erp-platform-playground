@@ -6,7 +6,7 @@
  */
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/components/auth";
 import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
@@ -15,9 +15,9 @@ import { ErrorState, LoadingState } from "@/components/state-views";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { useFileDrop, FileDropHint } from "@/components/file-drop";
 import { VectorPageLayout } from "@/components/vector-editor/vector-nav";
-import { GLYPH_SETS, STATUS_DOT, STATUS_LABEL, STYLE_TAGS, glyphsOfSets, setOf, uniCode, weightLabel, weightName, type SetKey } from "@/lib/font-creator/glyphs";
+import { FONT_STEPS, fontStep, GLYPH_SETS, STATUS_DOT, STATUS_LABEL, STYLE_TAGS, glyphsOfSets, setOf, uniCode, weightLabel, weightName, type SetKey } from "@/lib/font-creator/glyphs";
 import {
-  addFontToLibrary, createFontProject, deleteFontProject, getFontProject, listFontProjects, restoreFontProject, updateFontProject,
+  addFontToLibrary, promptPending, readPromptMemo, createFontProject, deleteFontProject, getFontProject, listFontProjects, restoreFontProject, updateFontProject,
 } from "@/lib/font-creator/client";
 import type { FontGlyph, FontProject } from "@/lib/font-creator/types";
 import { GlyphMini, TestLine } from "./glyph-svg";
@@ -27,6 +27,7 @@ import { SettingsModal, type SettingsForm } from "./settings-modal";
 import { ExportModal } from "./export-modal";
 
 const BORDER = "#E6E5E1";
+const STEPS_KEY = "font-creator:steps-hidden";
 const btnLine = "h-9 shrink-0 rounded-lg border border-[#DCDBD6] bg-white px-3 text-[13px] text-[#1C1C1B] disabled:opacity-40";
 
 export function FontCreatorView() {
@@ -137,6 +138,11 @@ function FontEditor({ id, canEdit }: { id: string; canEdit: boolean }) {
   const [adding, setAdding] = useState(false);
   // วาง/ลากรูปแผ่นจาก ChatGPT บนตารางหน้าหลัก → เปิดป๊อปที่ขั้นตรวจการตัดเลย (ไม่ต้องเปิดป๊อป prompt ซ้ำ)
   const [sheetFile, setSheetFile] = useState<File | null>(null);
+  // แถบ 4 ขั้น — ซ่อนได้ (จำในเครื่อง)
+  const [stepsHidden, setStepsHidden] = useState(false);
+  useEffect(() => { try { setStepsHidden(localStorage.getItem(STEPS_KEY) === "1"); } catch { /* */ } }, []);
+  const hideSteps = (v: boolean) => { setStepsHidden(v); try { localStorage.setItem(STEPS_KEY, v ? "1" : "0"); } catch { /* */ } };
+  const stepFileRef = useRef<HTMLInputElement>(null);
   const sheetDrop = useFileDrop((files) => { setSheetFile(files[0]); setModal("prompt"); }, {
     accept: "image/", disabled: !canEdit || modal !== null, folders: false,
     onReject: () => toast.error("วางได้เฉพาะรูปแผ่นตัวอักษรจาก ChatGPT"),
@@ -290,6 +296,43 @@ function FontEditor({ id, canEdit }: { id: string; canEdit: boolean }) {
   );
   const dropHint = <FileDropHint show={sheetDrop.over === "grid"} label="วางรูปแผ่นจาก ChatGPT — ระบบจะตัดให้ตรวจก่อนลงกล่อง" />;
 
+  /* แถบ 4 ขั้น (C1) — ไฮไลต์ขั้นที่ทำอยู่ตามสถานะตัวอักษร · กดขั้นไหน = ไปทำขั้นนั้น */
+  const stepNow = fontStep(items.map((x) => glyphs.get(x.ch)?.status ?? 0), promptPending(readPromptMemo(id)));
+  const goStep = (n: number) => {
+    if (n === 1) setModal("prompt");
+    else if (n === 2) { if (canEdit) stepFileRef.current?.click(); else setModal("prompt"); }
+    else if (n === 3) { const x = items.find((it) => { const st = glyphs.get(it.ch)?.status ?? 0; return st === 1 || st === 2; }); if (x) pick(x.ch); else toast.info("ยังไม่มีตัวที่รอตรวจ — วางรูปแผ่นจาก ChatGPT ก่อน"); }
+    else setModal("export");
+  };
+  const stepHint = stepNow === 1 ? "เริ่มที่นี่: กดสร้าง prompt แล้วคัดลอกไปวางใน ChatGPT"
+    : stepNow === 2 ? "ได้รูปจาก ChatGPT แล้ว วาง (Ctrl+V) หรือลากมาวางบนตารางได้เลย"
+    : stepNow === 3 ? "ตรวจทีละตัว จัดตำแหน่ง แล้วกดอนุมัติ"
+    : "อนุมัติครบแล้ว ส่งออก TTF/OTF หรือเพิ่มเข้าคลังฟอนต์";
+  const stepBar = stepsHidden ? null : (
+    <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b bg-white px-3 py-1.5 md:px-4" style={{ borderColor: BORDER }}>
+      <input ref={stepFileRef} type="file" accept="image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) { setSheetFile(f); setModal("prompt"); } }} />
+      {FONT_STEPS.map((st, i) => {
+        const done = st.n < stepNow, now = st.n === stepNow;
+        return (
+          <span key={st.n} className="flex shrink-0 items-center gap-1">
+            {i > 0 && <span className="h-px w-3 bg-[#DCDBD6] md:w-6" />}
+            <button type="button" onClick={() => goStep(st.n)} aria-current={now ? "step" : undefined}
+              className={`flex h-7 items-center gap-1.5 rounded-full px-2 text-xs ${now ? "bg-[#EEF2FD] font-semibold text-[#1D3E9A]" : done ? "text-[#2E7D4F]" : "text-[#8A8A84]"} hover:bg-[#F4F4F2]`}>
+              <span className={`flex h-[18px] w-[18px] items-center justify-center rounded-full text-[10px] ${now ? "bg-[#2B55C8] text-white" : done ? "bg-[#2E7D4F] text-white" : "border border-[#C9C8C2]"}`}>
+                {done ? <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="3.5" aria-hidden><path d="M5 12l5 5 9-10" /></svg> : st.n}
+              </span>
+              {phone ? st.short : st.th}
+            </button>
+          </span>
+        );
+      })}
+      <span className="ml-2 hidden truncate text-[11px] text-[#6B6B66] lg:inline">{stepHint}</span>
+      <span className="flex-1" />
+      <button type="button" onClick={() => hideSteps(true)} aria-label="ซ่อนแถบขั้นตอน" title="ซ่อนแถบขั้นตอน (เปิดกลับได้ที่ปุ่ม “ขั้นตอน” ข้างสัญลักษณ์สี)" className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#8A8A84] hover:bg-[#F4F4F2]"><Icon value="i:x" size={14} /></button>
+    </div>
+  );
+  const showStepsBtn = stepsHidden && <button type="button" onClick={() => hideSteps(false)} className="text-xs text-[#2B55C8]">ขั้นตอน ▸</button>;
+
   /* ── มือถือ ── */
   if (phone) {
     return (
@@ -303,6 +346,7 @@ function FontEditor({ id, canEdit }: { id: string; canEdit: boolean }) {
           <button type="button" aria-label="ตั้งค่าฟอนต์" onClick={() => setModal("settings")} className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#DCDBD6] bg-white"><Icon value="i:settings" size={16} /></button>
           <button type="button" aria-label="ส่งออก" onClick={() => setModal("export")} className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#DCDBD6] bg-white"><Icon value="i:download" size={16} /></button>
         </header>
+        {stepBar}
         <div className="flex gap-1.5 overflow-x-auto border-b bg-white px-3 py-2" style={{ borderColor: BORDER }}>
           <button type="button" disabled={!canEdit} onClick={pickAll} className="h-8 shrink-0 rounded-full bg-[#F0EFEB] px-3 text-xs disabled:opacity-40">{allOn ? "ล้าง" : "ทั้งหมด"}</button>
           {GLYPH_SETS.map((s) => { const on = project.sets.includes(s.key); return (
@@ -311,7 +355,7 @@ function FontEditor({ id, canEdit }: { id: string; canEdit: boolean }) {
           ); })}
         </div>
         <div className="flex flex-wrap items-center gap-2 px-3 pt-3">{promptBtn}{sheetBtn}<div className="flex-1" />{addToLibrary}</div>
-        <div className="px-3 pt-2">{legend}</div>
+        <div className="flex items-center gap-3 px-3 pt-2">{legend}{showStepsBtn}</div>
         <div {...sheetDrop.zone("grid")} className="relative flex-1 p-3">{dropHint}{grid}</div>
         <div className="sticky bottom-0">{testStrip}</div>
         <BottomSheet open={sheet && !!cur} onClose={() => setSheet(false)} title={cur ? `ตัว ${cur}` : ""} subtitle={cur ? `${uniCode(cur)} · ${STATUS_LABEL[glyphs.get(cur)?.status ?? 0]}` : undefined} backKey="font-glyph">
@@ -341,6 +385,7 @@ function FontEditor({ id, canEdit }: { id: string; canEdit: boolean }) {
         <button type="button" className={btnLine} onClick={() => setModal("export")}>ส่งออก TTF / OTF</button>
         {addToLibrary}
       </header>
+      {stepBar}
       <div className="flex min-h-0 flex-1">
         <aside className="flex w-[240px] shrink-0 flex-col gap-3.5 overflow-y-auto overscroll-contain border-r bg-white px-2.5 py-3.5" style={{ borderColor: BORDER }}>
           <div>
@@ -383,6 +428,7 @@ function FontEditor({ id, canEdit }: { id: string; canEdit: boolean }) {
           <div className="flex shrink-0 flex-wrap items-center gap-3 px-5 pb-2 pt-4">
             <h1 className="text-base font-semibold text-[#1C1C1B]">{project.sets.length === 1 ? setOf(project.sets[0])?.th : `${project.sets.length} ชุดที่เลือก`}</h1>
             {legend}
+            {showStepsBtn}
             <div className="flex-1" />
             {canEdit && <span className="text-[11px] text-[#A8A7A1]">ได้รูปแล้ว กด Ctrl+V หรือลากมาวางบนตารางได้เลย</span>}
             {sheetBtn}

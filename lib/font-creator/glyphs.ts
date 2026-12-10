@@ -179,3 +179,20 @@ export function singlePrompt(ch: string, style: string): string {
   const thRule = /[฀-๿]/.test(ch) ? " Draw the exact Thai letterform; do not replace it with a similar-looking letter." : "";
   return `Draw a single character "${shown}" as a font glyph. ${style} Solid black on pure white, centered, no outline, no shadow, no text, square image.${thRule}${markRule}`;
 }
+
+// ── ขั้นตอนทำฟอนต์ (แถบ 4 ขั้นใต้หัวหน้า) ──
+export const FONT_STEPS = [
+  { n: 1, th: "สร้าง prompt", short: "prompt" },
+  { n: 2, th: "วางรูปจาก ChatGPT", short: "วางรูป" },
+  { n: 3, th: "ตรวจ / จัดทีละตัว", short: "ตรวจ" },
+  { n: 4, th: "อนุมัติ / ส่งออก", short: "ส่งออก" },
+] as const;
+/**
+ * ขั้นที่กำลังทำ — ดูจากสถานะตัวอักษรในชุดที่เลือก
+ *   มีร่าง/แปลงแล้วที่ยังไม่อนุมัติ = 3 · อนุมัติครบ = 4 · ที่เหลือ: เพิ่งคัดลอก prompt (ยังไม่ได้วางรูป) = 2 ไม่งั้น 1
+ */
+export function fontStep(statuses: readonly number[], promptPending: boolean): 1 | 2 | 3 | 4 {
+  if (statuses.some((s) => s === 1 || s === 2)) return 3;
+  if (statuses.length > 0 && statuses.every((s) => s === 3)) return 4;
+  return promptPending ? 2 : 1;
+}

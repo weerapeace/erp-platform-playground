@@ -5,7 +5,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { sheetPrompt, singlePrompt, gridCols, gridRows, chunk, glyphClass, PROMPT_MARKS } from "@/lib/font-creator/glyphs";
+import { sheetPrompt, singlePrompt, gridCols, gridRows, chunk, glyphClass, PROMPT_MARKS, fontStep } from "@/lib/font-creator/glyphs";
 import { contourBounds, contoursToPathD, normalizeWinding, parsePathD, signedArea, flattenContour, traceImage, type RawImage } from "@/lib/vector-editor/trace";
 import { autoPlace, bearings, adjustGlyph, sheetScale } from "@/lib/font-creator/place";
 import { buildTtf, contourToQuadPoints } from "@/lib/font-creator/ttf";
@@ -50,6 +50,15 @@ describe("prompt", () => {
   it("ขนาดตาราง + แบ่งรอบ", () => {
     expect(gridCols(12)).toBe(4); expect(gridCols(24)).toBe(6); expect(gridRows(24)).toBe(4); expect(gridRows(36)).toBe(6);
     expect(chunk([1, 2, 3, 4, 5], 2)).toEqual([[1, 2], [3, 4], [5]]);
+  });
+  it("แถบขั้นตอน: ดูจากสถานะตัวอักษร", () => {
+    expect(fontStep([0, 0], false)).toBe(1);
+    expect(fontStep([0, 0], true)).toBe(2);
+    expect(fontStep([3, 1, 0], false)).toBe(3);
+    expect(fontStep([3, 2], true)).toBe(3);
+    expect(fontStep([3, 3], false)).toBe(4);
+    expect(fontStep([], false)).toBe(1);
+    expect(fontStep([3, 0], false)).toBe(1);
   });
   it("จัดกลุ่มตำแหน่ง", () => {
     expect(glyphClass("ก").kind).toBe("base");
