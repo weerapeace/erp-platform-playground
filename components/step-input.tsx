@@ -8,6 +8,7 @@
  *   - ปุ่ม − / + · ลูกศร ↑↓ บนคีย์บอร์ด · หมุนลูกกลิ้ง (ขึ้น = เพิ่ม) → ทีละ step · กด Shift ค้าง = ทีละ step × 10
  *   - ลูกกลิ้งใช้ useWheelStep ตัวเดียวกับ WheelSelect: ต้องขยับเมาส์มาชี้ก่อน (เลื่อนหน้าผ่าน ๆ ค่าไม่เปลี่ยน)
  *   - min / max = ปุ่ม/ลูกกลิ้งไม่พาเกินขอบ (พิมพ์เองยังได้ — ผู้เรียกตรวจเอง)
+ *   - compact = ไม่มีปุ่ม −/+ (ช่องแคบ เช่น แผงคุณสมบัติ Vector Editor) · ลูกศร ↑↓ + ลูกกลิ้งยังใช้ได้
  * หน่วยเป็นของผู้เรียก (เช่น แสดง cm ก็ส่ง step = 0.1 ให้ได้ทีละ 1 mm)
  * เอกสาร: docs/step-input.md
  */
@@ -19,7 +20,7 @@ const clean = (n: number) => Number(n.toFixed(6));   // กันเลขเพ
 const show = (v: number | null) => (v == null || !Number.isFinite(v) ? "" : String(clean(v)));
 
 export function StepInput({
-  value, onChange, step = 1, min, max, unit, integer = false, className = "", disabled, placeholder, ariaLabel,
+  value, onChange, step = 1, min, max, unit, integer = false, className = "", disabled, placeholder, ariaLabel, compact = false,
 }: {
   value: number | null;
   onChange: (v: number | null) => void;
@@ -32,6 +33,8 @@ export function StepInput({
   disabled?: boolean;
   placeholder?: string;
   ariaLabel?: string;
+  /** ซ่อนปุ่ม −/+ ให้ตัวเลขมีที่ (ช่องแคบ) — ลูกศร ↑↓ / ลูกกลิ้งเมาส์ยังปรับทีละ step ได้ */
+  compact?: boolean;
 }) {
   const t = useT();
   const [text, setText] = useState(show(value));
@@ -59,13 +62,14 @@ export function StepInput({
   return (
     <div ref={wrap} className={`flex items-stretch overflow-hidden rounded-lg border border-slate-300 bg-white focus-within:border-violet-400 ${disabled ? "opacity-60" : ""} ${className}`}
       onPointerMove={(e) => { shift.current = e.shiftKey; }}>
-      <button type="button" tabIndex={-1} className={`${btn} border-r border-slate-200`} disabled={disabled}
-        aria-label={t("ลด", "Decrease")} title={t("ลด (Shift = ×10) · หมุนลูกกลิ้งเมาส์ได้", "Decrease (Shift = ×10) · mouse wheel works too")} onClick={(e) => bump(-1, e.shiftKey)}>−</button>
+      {!compact && <button type="button" tabIndex={-1} className={`${btn} border-r border-slate-200`} disabled={disabled}
+        aria-label={t("ลด", "Decrease")} title={t("ลด (Shift = ×10) · หมุนลูกกลิ้งเมาส์ได้", "Decrease (Shift = ×10) · mouse wheel works too")} onClick={(e) => bump(-1, e.shiftKey)}>−</button>}
       <input
         type="text"
         inputMode={integer ? "numeric" : "decimal"}
         aria-label={ariaLabel}
-        className="min-w-0 flex-1 bg-transparent px-1.5 text-center text-sm outline-none"
+        className={`min-w-0 flex-1 bg-transparent outline-none ${compact ? "px-2 text-left" : "px-1.5 text-center text-sm"}`}
+        title={compact ? t("↑↓ หรือหมุนลูกกลิ้ง = ปรับทีละขั้น (Shift = ×10)", "↑↓ or mouse wheel = step (Shift = ×10)") : undefined}
         placeholder={placeholder}
         disabled={disabled}
         value={text}
@@ -85,8 +89,8 @@ export function StepInput({
         }}
       />
       {unit && <span className="flex items-center pr-1 text-[11px] text-slate-400">{unit}</span>}
-      <button type="button" tabIndex={-1} className={`${btn} border-l border-slate-200`} disabled={disabled}
-        aria-label={t("เพิ่ม", "Increase")} title={t("เพิ่ม (Shift = ×10) · หมุนลูกกลิ้งเมาส์ได้", "Increase (Shift = ×10) · mouse wheel works too")} onClick={(e) => bump(1, e.shiftKey)}>+</button>
+      {!compact && <button type="button" tabIndex={-1} className={`${btn} border-l border-slate-200`} disabled={disabled}
+        aria-label={t("เพิ่ม", "Increase")} title={t("เพิ่ม (Shift = ×10) · หมุนลูกกลิ้งเมาส์ได้", "Increase (Shift = ×10) · mouse wheel works too")} onClick={(e) => bump(1, e.shiftKey)}>+</button>}
     </div>
   );
 }
