@@ -3,11 +3,13 @@
  * Vector Editor — แผงขวาแบบ Illustrator (แบบที่เจ้าของเลือก 2026-12-09)
  *   แผงอ่านจากทะเบียนกลาง lib/vector-editor/registry (ตอนนี้ใช้ได้ 6: เลเยอร์ · คุณสมบัติ · ข้อมูลงาน · เวอร์ชัน · หน้า · รูปฝัง · ประวัติ = เซสชัน 5 · คอมเมนต์ = 10)
  *   แต่ละแผง: พับ/กาง (▾/▸) · ลากที่ ⋮⋮ เพื่อสลับลำดับ · × ซ่อน (เปิดกลับที่เมนู "หน้าต่าง")
- *   ย่อทั้งแถบเหลือแถบไอคอน 44px (») — กดไอคอน = แผงลอยออกมาข้าง ๆ · « = ขยายกลับ · + = เปิดแผงที่ซ่อน
+ *   ย่อทั้งแถบเหลือแถบไอคอน 44px (») — กดไอคอน = เปิดแผงนั้นติดขวา (ปักไว้ ไม่หายเอง) · « = ขยายกลับ · + = เปิดแผงที่ซ่อน
+ *   แบบ Illustrator (2026-12-10): เปิดแผงจากเมนู/ไอคอน/ปุ่มลัด = ติดแถบขวา ซ้อนต่อท้ายแผงที่เปิดอยู่ · ไม่มีแผงลอยที่ปิดเองเมื่อคลิกที่อื่น
+ *   เริ่มต้นเปิดแค่ เลเยอร์ + คุณสมบัติ (ไม่เปิดทุกแผงพร้อมกัน)
  *   ลำดับ/เปิด/โชว์/โหมดไอคอน จำต่อผู้ใช้ (หน้าเป็นคนเก็บด้วย useUserPref — ไฟล์นี้รับ layout + setLayout)
  * ใช้ที่: app/design/vector/[id]/editor-view.tsx
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import { Popover } from "@/components/popover";
 import { EDITOR_PANELS, soonLabel, type EditorPanel, type EditorPanelId } from "@/lib/vector-editor/registry";
@@ -35,6 +37,18 @@ export function parseDockLayout(raw: unknown): DockLayout {
   return { order: [...new Set(order)], shown: pick(r.shown, DEFAULT_DOCK.shown), open: pick(r.open, DEFAULT_DOCK.open), icons: r.icons === true };
 }
 
+/** เปิดแผง (แบบ Illustrator) = ติดแถบขวา + กางออก · ถ้ายังไม่เปิดอยู่ ย้ายไปต่อท้ายแผงที่เปิดอยู่ (ซ้อนลงล่าง) */
+export function openPanel(layout: DockLayout, id: PanelId): DockLayout {
+  const order = layout.order.filter((x) => x !== id);
+  if (layout.shown[id]) order.splice(layout.order.indexOf(id), 0, id);
+  else {
+    let last = -1;
+    order.forEach((x, i) => { if (layout.shown[x] && ENABLED_IDS.has(x)) last = i; });
+    order.splice(last + 1, 0, id);
+  }
+  return { ...layout, icons: false, order, shown: { ...layout.shown, [id]: true }, open: { ...layout.open, [id]: true } };
+}
+
 export type DockPanel = { content: ReactNode; badge?: ReactNode; grow?: boolean; actions?: ReactNode };
 
 type Props = {
@@ -50,21 +64,9 @@ export function EditorDock({ layout, setLayout, panels }: Props) {
       {(close) => <WindowMenuItems layout={layout} setLayout={setLayout} close={close} />}
     </Popover>
   );
-  const [fly, setFly] = useState<PanelId | null>(null);
   const [dropAt, setDropAt] = useState<{ id: PanelId; after: boolean } | null>(null);
   const dragId = useRef<PanelId | null>(null);
-  const flyRef = useRef<HTMLDivElement>(null);
   const visible = layout.order.filter((id) => layout.shown[id] && ENABLED_IDS.has(id) && panels[id]);
-
-  useEffect(() => {
-    if (!fly) return;
-    const close = (e: PointerEvent) => { if (flyRef.current && !flyRef.current.contains(e.target as Node) && !(e.target as HTMLElement).closest?.("[data-dock-icon]")) setFly(null); };
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setFly(null); };
-    window.addEventListener("pointerdown", close);
-    window.addEventListener("keydown", esc);
-    return () => { window.removeEventListener("pointerdown", close); window.removeEventListener("keydown", esc); };
-  }, [fly]);
-  useEffect(() => { if (fly && (!layout.icons || !layout.shown[fly])) setFly(null); }, [fly, layout]);
 
   const hide = (id: PanelId) => setLayout({ ...layout, shown: { ...layout.shown, [id]: false } });
   const toggle = (id: PanelId) => setLayout({ ...layout, open: { ...layout.open, [id]: !layout.open[id] } });
@@ -81,9 +83,9 @@ export function EditorDock({ layout, setLayout, panels }: Props) {
         <button type="button" className="mb-1 flex h-7 w-7 items-center justify-center rounded-md text-[13px] text-[#6B6B66] hover:bg-[#F6F6F4]" title="ขยายแผง" aria-label="ขยายแผง"
           onClick={() => setLayout({ ...layout, icons: false })}>«</button>
         {visible.map((id) => (
-          <button key={id} type="button" data-dock-icon title={PANEL_META[id].title} aria-label={PANEL_META[id].title} aria-pressed={fly === id}
-            onClick={() => setFly((f) => (f === id ? null : id))}
-            className={`relative flex h-9 w-9 items-center justify-center rounded-md text-[17px] ${fly === id ? "bg-[#EEF2FD] text-[#1D3E9A]" : "text-[#4A4A46] hover:bg-[#F6F6F4]"}`}>
+          <button key={id} type="button" data-dock-icon title={PANEL_META[id].title} aria-label={PANEL_META[id].title}
+            onClick={() => setLayout(openPanel(layout, id))}
+            className={`relative flex h-9 w-9 items-center justify-center rounded-md text-[17px] text-[#4A4A46] hover:bg-[#F6F6F4]`}>
             <Icon name={PANEL_META[id].icon} />
             {panels[id]!.badge != null && <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-[#2B55C8]" />}
           </button>
@@ -92,16 +94,6 @@ export function EditorDock({ layout, setLayout, panels }: Props) {
           <button type="button" className="mt-1 flex h-8 w-8 items-center justify-center rounded-md border border-dashed border-[#CFCEC8] text-[#8A8984] hover:bg-[#F6F6F4]" title="เปิดแผงอื่น" aria-label="เปิดแผงอื่น"
             onClick={toggle}><Icon name="plus" /></button>
         ))}
-        {fly && (
-          <div ref={flyRef} className="absolute right-[48px] top-2 z-30 flex max-h-[calc(100%-16px)] w-[280px] flex-col overflow-hidden rounded-lg border border-[#E6E5E1] bg-white shadow-xl">
-            <div className="flex h-9 shrink-0 items-center gap-2 border-b border-[#EEEDE9] px-3 text-[12px] font-semibold text-[#1C1C1B]">
-              {PANEL_META[fly].title}{panels[fly]!.badge != null && <span className="font-normal text-[#8A8984]">{panels[fly]!.badge}</span>}
-              <span className="ml-auto flex items-center gap-1">{panels[fly]!.actions}</span>
-              <button type="button" className="text-[#8A8984] hover:text-[#1C1C1B]" onClick={() => setFly(null)} aria-label="ปิด"><Icon name="x" /></button>
-            </div>
-            <div className={`min-h-0 overflow-y-auto overscroll-contain ${panels[fly]!.grow ? "h-[60vh]" : ""}`}>{panels[fly]!.content}</div>
-          </div>
-        )}
       </div>
     );
   }
@@ -109,6 +101,7 @@ export function EditorDock({ layout, setLayout, panels }: Props) {
   return (
     <aside className="flex w-[280px] shrink-0 flex-col border-l border-[#E6E5E1] bg-white" aria-label="แผงขวา">
       <div className="flex h-8 shrink-0 items-center justify-end gap-1 border-b border-[#EEEDE9] px-2">
+        {addMenu((toggle) => <button type="button" onClick={toggle} className="mr-auto flex h-6 items-center gap-1 rounded px-1.5 text-[11px] text-[#6B6B66] hover:bg-[#F6F6F4]" title="เปิดแผงอื่น (ติดขวา ซ้อนต่อท้าย)"><Icon name="plus" />แผง</button>)}
         <button type="button" className="flex h-6 w-6 items-center justify-center rounded text-[13px] text-[#6B6B66] hover:bg-[#F6F6F4]" title="ย่อเป็นแถบไอคอน" aria-label="ย่อเป็นแถบไอคอน"
           onClick={() => setLayout({ ...layout, icons: true })}>»</button>
       </div>
@@ -161,7 +154,7 @@ export function WindowMenuItems({ layout, setLayout, close }: { layout: DockLayo
     <div role="menu" className="text-[13px]">
       {PANEL_IDS.map((id) => (
         <button key={id} type="button" role="menuitemcheckbox" aria-checked={layout.shown[id]}
-          onClick={() => setLayout({ ...layout, shown: { ...layout.shown, [id]: !layout.shown[id] }, open: layout.shown[id] ? layout.open : { ...layout.open, [id]: true } })}
+          onClick={() => setLayout(layout.shown[id] ? { ...layout, shown: { ...layout.shown, [id]: false } } : openPanel(layout, id))}
           className="flex h-8 w-full items-center gap-2 px-3 text-left hover:bg-[#F6F6F4]">
           <span className="w-4 text-[#2B55C8]">{layout.shown[id] ? "✓" : ""}</span>
           <span className="text-[#6B6B66]"><Icon name={PANEL_META[id].icon} /></span>

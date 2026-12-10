@@ -68,7 +68,7 @@ import { CanvasTextEditor, type TextEditState } from "@/components/vector-editor
 import { CharacterControls, useFontOptions } from "@/components/vector-editor/character-controls";
 import { googleFontsPreviewHref, useFontLink } from "@/components/font-select";
 import { GOOGLE_THAI_FONTS } from "@/lib/brand-fonts-catalog";
-import { EditorDock, parseDockLayout, DEFAULT_DOCK, WindowMenuItems, type DockLayout, type PanelId } from "@/components/vector-editor/editor-dock";
+import { EditorDock, openPanel, parseDockLayout, DEFAULT_DOCK, WindowMenuItems, type DockLayout, type PanelId } from "@/components/vector-editor/editor-dock";
 import { EmbeddedImages, FileSummary, ImportIssues } from "@/components/vector-editor/import-panels";
 import { MissingFontModal } from "@/components/vector-editor/missing-font-modal";
 import { DxfUnitModal } from "@/components/vector-editor/dxf-unit-modal";
@@ -491,7 +491,7 @@ export function VectorEditorView({ id }: { id: string }) {
   const onToolPick = (t: string) => {
     if (isCanvasTool(t)) { setTool(t); return; }
     if (!canEdit) { toast.info("ต้องมีสิทธิ์แก้ไฟล์"); return; }
-    const showProps = () => { if (!layout.shown.props || layout.icons) setLayout({ ...layout, icons: false, shown: { ...layout.shown, props: true }, open: { ...layout.open, props: true } }); };
+    const showProps = () => { if (!layout.shown.props || layout.icons || !layout.open.props) setLayout(openPanel(layout, "props")); };
     if (t === "group") edit.group();
     else if (t === "clone") edit.duplicate();
     else if (t === "align") { showProps(); if (!selection.length) toast.info("เลือกชิ้นก่อน แล้วกดปุ่มจัดชิดในแผงคุณสมบัติ"); }
@@ -531,7 +531,7 @@ export function VectorEditorView({ id }: { id: string }) {
 
   const togglePanel = useCallback((pid: PanelId) => {
     const vis = layout.shown[pid] && !layout.icons;
-    setLayout({ ...layout, icons: false, shown: { ...layout.shown, [pid]: !vis }, open: { ...layout.open, [pid]: true } });
+    setLayout(vis ? { ...layout, shown: { ...layout.shown, [pid]: false } } : openPanel(layout, pid));
   }, [layout, setLayout]);
 
   // ── ปุ่มลัด (ทะเบียนกลาง lib/vector-editor/shortcuts · แป้นไทยใช้ได้) ──
@@ -907,7 +907,7 @@ export function VectorEditorView({ id }: { id: string }) {
     <div className="text-[13px]">
       {current?.drive_url && <MenuRow href={current.drive_url} onClick={close}>เปิดไฟล์ที่ดูอยู่ใน Drive</MenuRow>}
       {file.drive_folder_url && <MenuRow href={file.drive_folder_url} onClick={close}>เปิดโฟลเดอร์งานใน Drive</MenuRow>}
-      {doc && doc.images.length > 0 && <MenuRow onClick={() => { if (phone) setMTab("info"); else setLayout({ ...layout, icons: false, shown: { ...layout.shown, images: true }, open: { ...layout.open, images: true } }); close(); }}>รูปที่ฝังในไฟล์ ({doc.images.length})</MenuRow>}
+      {doc && doc.images.length > 0 && <MenuRow onClick={() => { if (phone) setMTab("info"); else setLayout(openPanel(layout, "images")); close(); }}>รูปที่ฝังในไฟล์ ({doc.images.length})</MenuRow>}
       <div className="my-1 border-t border-[#EEEDE9]" />
       {page && selection.length > 0 && <MenuRow hint={shortcutLabel("edit.copyPng")} onClick={() => { close(); copySelPng(); }}>คัดลอก PNG ชิ้นที่เลือก (พื้นใส)</MenuRow>}
       {page && <MenuRow onClick={() => { close(); setExportOpen(true); }}>ส่งออกไฟล์… (PNG · SVG · PDF)</MenuRow>}

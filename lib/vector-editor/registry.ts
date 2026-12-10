@@ -96,8 +96,8 @@ export type EditorPanel = {
 export const EDITOR_PANELS: EditorPanel[] = [
   { id: "layers", title: "เลเยอร์", icon: "stack-2", key: "F7", session: "2", enabled: true, defaultShown: true, defaultOpen: true },
   { id: "props", title: "คุณสมบัติ", icon: "adjustments-horizontal", key: "Ctrl+F3", session: "2", enabled: true, defaultShown: true, defaultOpen: true },
-  { id: "info", title: "ข้อมูลงาน", icon: "info-circle", session: "2", enabled: true, defaultShown: true, defaultOpen: false },
-  { id: "versions", title: "เวอร์ชัน", icon: "history", session: "2", enabled: true, defaultShown: true, defaultOpen: false },
+  { id: "info", title: "ข้อมูลงาน", icon: "info-circle", session: "2", enabled: true, defaultShown: false, defaultOpen: true },
+  { id: "versions", title: "เวอร์ชัน", icon: "history", session: "2", enabled: true, defaultShown: false, defaultOpen: true },
   { id: "pages", title: "หน้า", icon: "crop", session: "2", enabled: true, defaultShown: false, defaultOpen: false },
   { id: "images", title: "รูปฝัง", icon: "photo", session: "2", enabled: true, defaultShown: false, defaultOpen: false },
   { id: "history", title: "ประวัติการแก้", icon: "clock", session: "5", enabled: true, defaultShown: false, defaultOpen: true },
