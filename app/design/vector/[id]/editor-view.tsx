@@ -66,7 +66,8 @@ import { MissingFontModal } from "@/components/vector-editor/missing-font-modal"
 import { DxfUnitModal } from "@/components/vector-editor/dxf-unit-modal";
 import { VectorExportDialog } from "@/components/vector-editor/export-dialog";
 import { apiFetch } from "@/lib/api";
-import { quickCopyPng } from "@/lib/vector-editor/export-run";
+import { makeExport, quickCopyPng } from "@/lib/vector-editor/export-run";
+import { ApprovalModal } from "@/components/vector-editor/approval-modal";
 import { useBrandFonts } from "@/app/tasks/studio/use-type";
 
 const KIND_TH: Record<VectorVersionRow["kind"], string> = { original: "ต้นฉบับ", version: "เวอร์ชัน", export: "ส่งออก" };
@@ -369,6 +370,15 @@ export function VectorEditorView({ id }: { id: string }) {
       toast.undo(next ? `ตั้งสถานะงานเป็น "${VECTOR_JOB_STATUS_INFO[next].label}" แล้ว` : "ล้างสถานะงานแล้ว", () => apply(prev).catch((e: Error) => toast.error(e.message)));
     } catch (e) { toast.error((e as Error).message); }
   }, [file, toast]);
+  const [approvalOpen, setApprovalOpen] = useState(false);
+  /** รูปตัวอย่างให้ลูกค้า: หน้าที่เปิดอยู่ (รวมที่แก้ยังไม่บันทึก) PNG 150 dpi พื้นขาว → โฟลเดอร์ส่งออก (เซสชัน 11) */
+  const makeMockup = useCallback(async () => {
+    if (!file || !page) throw new Error("ยังเปิดไฟล์ไม่เสร็จ");
+    const r = await makeExport({ svg: scene?.serialize() ?? page.svg, mmPerUnit: page.mmPerUnit, images: doc?.images ?? [], format: "png", scope: "page", dpi: 150, background: "white", baseName: file.name, page: pageIdx + 1, pages: doc?.pages.length });
+    const name = `mockup-${new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14)}.png`;
+    await uploadVectorBlob(new File([r.blob], name, { type: "image/png" }), { kind: "export", fileId: file.id });
+    return name;
+  }, [file, page, scene, doc, pageIdx]);
   const mySaves = useRef(new Set<string>());
   const saveVersion = useCallback(async (note?: string, svgText?: string) => {
     if (!file || !scene || !doc || saving) return;
@@ -833,6 +843,7 @@ export function VectorEditorView({ id }: { id: string }) {
       <div className="my-1 border-t border-[#EEEDE9]" />
       {page && selection.length > 0 && <MenuRow hint={shortcutLabel("edit.copyPng")} onClick={() => { close(); copySelPng(); }}>คัดลอก PNG ชิ้นที่เลือก (พื้นใส)</MenuRow>}
       {page && <MenuRow onClick={() => { close(); setExportOpen(true); }}>ส่งออกไฟล์… (PNG · SVG · PDF)</MenuRow>}
+      {page && <MenuRow onClick={() => { close(); setApprovalOpen(true); }}>ส่งให้ลูกค้าตรวจ / อนุมัติ…</MenuRow>}
       {!page && <div className="px-3 py-1.5 text-[12px] text-[#8A8984]">เปิดไฟล์เสร็จแล้วถึงจะส่งออกได้</div>}
     </div>
   );
@@ -991,6 +1002,8 @@ export function VectorEditorView({ id }: { id: string }) {
     return (
       <>
         {fontCss && <style>{fontCss}</style>}
+        {file && <ApprovalModal open={approvalOpen} phone={phone} onClose={() => setApprovalOpen(false)} fileId={file.id} fileName={file.name} versionId={current?.id ?? null} canEdit={canEdit && !file.deleted_at} makeMockup={makeMockup}
+          onChanged={() => { void getVectorFile(file.id).then(setFile).catch(() => {}); }} />}
         <TextModal open={!!textModal} phone={phone} onClose={() => setTextModal(null)} initial={textModal?.initial ?? null} library={fontsApi.fonts}
           onSave={(spec) => { if (!textModal) return; if (textModal.vid) style.updateText(textModal.vid, spec); else if (textModal.at) style.createText(textModal.at, spec); }} />
         <FindReplaceModal open={findOpen} phone={phone} onClose={() => setFindOpen(false)} onRun={style.findReplace} />
