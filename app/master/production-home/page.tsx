@@ -23,6 +23,8 @@ import { useToast } from "@/components/toast";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { useViewportLayout } from "@/components/device-view";
+import { ShortcutBar } from "@/components/shortcut-bar";
+import type { ShortcutItem } from "@/lib/shortcut-bar";
 import { apiFetch } from "@/lib/api";
 import { soLinkError } from "@/lib/mo-so-rule";
 import { pileLabel, type MatchPile, type MatchRow } from "@/lib/mo-so-match";
@@ -40,6 +42,17 @@ const PILL: Record<string, string> = {
   danger: "bg-rose-50 text-rose-700 border-rose-200", warning: "bg-amber-50 text-amber-700 border-amber-200",
   success: "bg-emerald-50 text-emerald-700 border-emerald-200", info: "bg-sky-50 text-sky-700 border-sky-200", neutral: "bg-slate-50 text-slate-600 border-slate-200",
 };
+/** แถบเมนูลัด ค่าเริ่มต้น (ลำดับตามที่เจ้าของลากไว้ 2026-12-10) — แอดมินตั้งชุดกลางทับได้ในหน้า · ชื่อ/ไอคอนสำรองใช้เมื่อหน้าไม่อยู่ในเมนู */
+const SHORTCUT_DEFAULTS: ShortcutItem[] = [
+  { href: "/master/work-board", label: "บอร์ดจ่ายงาน", label_en: "Work board", icon: "i:layout-kanban#2563eb" },
+  { href: "/master/manufacturing-orders", label: "ใบสั่งผลิต", label_en: "Production orders", icon: "i:building-factory-2#7c3aed" },
+  { href: "/master/bom-headers", label: "สูตรผลิต BOM", label_en: "BOM", icon: "i:hierarchy-2#0d9488" },
+  { href: "/master/material-readiness", label: "เบิกวัตถุดิบ", label_en: "Materials", icon: "i:package#d97706" },
+  { href: "/master/design-sheets", label: "ใบงานออกแบบ", label_en: "Design sheets", icon: "i:palette#db2777" },
+  { href: "/master/piecework-dispatch", label: "เหมารายชิ้น", label_en: "Piecework", icon: "i:needle-thread#65a30d" },
+  { href: "/master/work-submissions", label: "ส่งงานคืน", label_en: "Returned work", icon: "i:package-import#0284c7" },
+  { href: "/master/fabric-plan", label: "ตัดผ้า", label_en: "Fabric cutting", icon: "i:scissors#dc2626" },
+];
 const fmt = (v: number | null | undefined) => v == null ? "—" : (Math.round(v * 100) / 100).toLocaleString("th-TH");
 const IGNORE_REASONS = (t: (a: string, b: string) => string) => [
   t("ส่งครบแล้ว ไม่สร้างย้อนหลัง", "Already delivered, no backfill"),
@@ -69,6 +82,12 @@ export default function ProductionHomePage() {
   const [reasonErr, setReasonErr] = useState(false);
   const [statusMoId, setStatusMoId] = useState<string | null>(null);
   const [brandOpen, setBrandOpen] = useState(false);
+  const [badges, setBadges] = useState<Record<string, number>>({});
+  // ตัวเลขบนเมนูลัด — โหลดหลังข้อมูลหลัก ไม่ถ่วงหน้า
+  useEffect(() => {
+    const id = setTimeout(() => { apiFetch("/api/mo/shortcut-counts").then((r) => r.json()).then((j) => setBadges(j?.counts ?? {})).catch(() => undefined); }, 800);
+    return () => clearTimeout(id);
+  }, []);
 
   const load = useCallback(async (quiet = false) => {
     if (!quiet) setLoading(true);
@@ -268,6 +287,8 @@ export default function ProductionHomePage() {
           <Icon name="refresh" />{t("โหลดใหม่", "Refresh")}
         </button>
       </div>
+
+      <ShortcutBar scope="production" appKey="production" defaults={SHORTCUT_DEFAULTS} badges={badges} />
 
       <StatFilterCards cards={cards} value={pile} onChange={(k) => { setPile(k); setResetKey((x) => x + 1); }} compact={isPhone} />
 
