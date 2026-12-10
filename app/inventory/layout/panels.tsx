@@ -12,6 +12,7 @@ import { itemDisplayName, shopPlanIdOf, type LibMode } from "@/lib/warehouse-lib
 import { WH_CAT_BY_KEY } from "@/lib/warehouse-catalog";
 import { tr } from "@/lib/lang";
 import { useT } from "@/components/i18n";
+import { useAuth } from "@/components/auth";
 import { SkuPicker } from "@/components/pickers";
 import { RackContents, type BinOps, type StockInfo } from "./rack-contents";
 import { SectionJumpNav, useSectionSpy, type JumpSection } from "@/components/section-jump-nav";
@@ -110,6 +111,8 @@ export type EditApi = {
   rotateGroup: (id: string) => void;
   ungroup: (id: string) => void;
   makeGroup: () => void;
+  /** ส่งวัตถุที่เลือกไปเป็นผังร้านใหม่ในแอปจัดร้าน (รอบ 5) */
+  openAsShopPlan: (ids: string[]) => void | Promise<void>;
   renameGroup: (id: string, label: string) => void;
   duplicateItem: (id: string) => void;
   deleteItem: (id: string) => void;
@@ -548,6 +551,8 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
   fullWalls?: boolean; onFullWalls?: (on: boolean) => void;
 }) {
   const homeSecs = HOME_SECS();
+  const { can, permsReady } = useAuth();
+  const shopEdit = permsReady && can("shop_planner.edit");
   const spy = useSectionSpy(homeSecs.map((x) => x.id), 70);
   const [libMode, setLibMode] = useLibMode();
   const jumpHome = (id: string) => { const m = CHIP_MODE[id]; if (m) { setLibMode(m); spy.jump("whs-lib"); } else spy.jump(id); };
@@ -692,6 +697,12 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
                 <div className="mt-1 text-sm text-slate-500">สีชั้นวาง</div>
                 <Swatches value={undefined} onPick={(c) => api.updateMany({ color: c })} auto={{ label: "ตามโซน", color: NO_ZONE_TONE[1] }} />
               </>
+            )}
+            {multiItemCount > 0 && shopEdit && (
+              <button type="button" className={`${btn} mt-2 w-full text-xs`} onClick={() => void api.openAsShopPlan(multiItems.map((x) => x.id))}
+                title={tr("สร้างผังร้านใหม่จากวัตถุที่เลือก แล้วเปิดในแอปจัดร้าน — จัดต่อ/พิมพ์รายการราคาได้ (ผังคลังไม่เปลี่ยน)", "Create a new shop plan from the selected objects and open it in Shop planner (warehouse layout unchanged)")}>
+                <Icon name="building-store" />{tr("เปิดเป็นแผนร้าน ↗", "Open as shop plan ↗")}
+              </button>
             )}
             {!grpItems && multiItemCount > 1 && (
               <button type="button" className={`${btn} mt-2 w-full`} onClick={api.makeGroup} title={tr("รวมวัตถุที่เลือกเป็นกลุ่ม — แตะชิ้นไหนก็เลือกทั้งกลุ่ม ลาก/หมุนไปด้วยกัน", "Group the selected objects — tap any to select all, move/rotate together")}>

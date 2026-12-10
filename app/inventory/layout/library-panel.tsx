@@ -21,6 +21,7 @@ import {
   libraryEntries, libraryCats, searchLibrary, pushLibRecent, toggleLibFav, parseIdList, isLibMode, LIB_CATS, modelEntry, planEntry, planToGroup,
   type LibEntry, type LibMode,
 } from "@/lib/warehouse-library";
+import { presetToGroup } from "@/lib/warehouse-presets";
 
 const MODE_LABEL: Record<LibMode, [string, string, string]> = {
   obj: ["คลังวัตถุ", "Objects", "box"],
@@ -104,6 +105,12 @@ export function LibraryPanel({ api, mode, onMode, counts }: { api: EditApi; mode
   const pick = (e: LibEntry) => {
     setRecent(pushLibRecent(recent, e.id));
     if (e.act.t === "wallStyle") { api.setWallStyle(e.act.style); return; }
+    if (e.act.t === "preset") {
+      if (api.held === e.id) { api.hold(null); return; }
+      const g = presetToGroup(e.act.key, t);
+      if (g) api.hold({ kind: "group", g, id: e.id });
+      return;
+    }
     if (e.act.t === "plan") { if (api.held === e.id) api.hold(null); else if (!loadingPlan) void holdPlan(e, e.act.id); return; }
     const h = toHold(e, t(e.th, e.en));
     if (h) api.hold(h);

@@ -47,7 +47,8 @@ import { ViewPanel, EditPanel, BoxSearch, holdKey, LenUnitCtx, type BoxPlace, ty
 import { SplitHandle, useSplitWidth } from "@/components/split-handle";
 import { useUserPref } from "@/lib/use-user-pref";
 import { useFileRefUrls } from "@/components/file-ref";
-import { itemDisplayName } from "@/lib/warehouse-library";
+import { itemDisplayName, itemsToShopPlan } from "@/lib/warehouse-library";
+import { CATALOG_BY_KEY } from "@/lib/shop-planner";
 import { tr } from "@/lib/lang";
 import { FloorContentsModal, type BinOps, type StockInfo } from "./rack-contents";
 import { ConfirmDialog } from "@/components/modal";
@@ -1802,6 +1803,23 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       const label = floorItems.find((v) => v.id === id)?.grp_label || "กลุ่ม";
       commit((t) => ({ ...t, items: t.items.map((v) => (ids.has(v.id) ? { ...v, grp: null, grp_label: null, grp_src: null } : v)) }), [{ kind: "floor", id: floor.id }], `แยก${label}`);
       toast.info(`แยก${label} แล้ว — แต่ละชิ้นจัดเองได้ · Ctrl+Z รวมกลับ`);
+    },
+    openAsShopPlan: async (ids) => {
+      // ส่งกลับ (รอบ 5 · ข้อเสนอ 10): วัตถุที่เลือก → ผังร้านใหม่ในแอปจัดร้าน (สำเนา · ผังคลังไม่เปลี่ยน) → เปิดแท็บใหม่
+      const list = floorItems.filter((v) => ids.includes(v.id) && !v.parked);
+      const data = itemsToShopPlan(list, tr, (it) => (it.kind === "shop" && it.ref ? CATALOG_BY_KEY[it.ref]?.price ?? 0 : 0));
+      if (!data) { warn(tr("เลือกวัตถุอย่างน้อย 1 ชิ้นก่อน (ชั้นวาง/ผนังส่งไปแอปจัดร้านไม่ได้)", "Select at least 1 object first (racks/walls can't be sent)")); return; }
+      const g0 = list[0]?.grp && list.every((v) => v.grp === list[0].grp) ? list[0].grp_label : null;
+      const name = (g0 || tr(`จากคลัง ${floor?.name ?? ""} · ${list.length} ชิ้น`, `From warehouse ${floor?.name ?? ""} · ${list.length} pcs`)).slice(0, 80);
+      const tab = window.open("about:blank", "_blank");
+      try {
+        const r = await apiFetch("/api/shop-planner", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, data }) });
+        const j = (await r.json().catch(() => null)) as { data?: { id: string }; error?: string } | null;
+        if (!r.ok || !j?.data?.id) { tab?.close(); toast.error(j?.error || tr("สร้างผังร้านไม่สำเร็จ ลองใหม่อีกครั้ง", "Couldn't create the shop plan — try again")); return; }
+        const url = `/misc/shop-planner?plan=${j.data.id}`;
+        if (tab) tab.location.href = url; else window.open(url, "_blank");
+        toast.success(tr(`สร้างผังร้าน "${name}" แล้ว (${data.items.length} ชิ้น) — เปิดในแท็บใหม่ · ผังคลังไม่เปลี่ยน`, `Created shop plan "${name}" (${data.items.length} pcs) — opened in a new tab`));
+      } catch { tab?.close(); toast.error(tr("เน็ตหลุด — สร้างผังร้านไม่สำเร็จ", "Network error — couldn't create the plan")); }
     },
     makeGroup: () => {
       // รวมวัตถุที่เลือกไว้เป็นกลุ่มเดียว (ชั้นวาง/โซน/ผนัง ไม่รวม)

@@ -5,8 +5,9 @@
  * ที่เดียวที่บอกว่า "ของชิ้นไหนอยู่หมวดไหน ชื่ออังกฤษอะไร" — แผง (library-panel.tsx) แค่วาดตามนี้
  * เพิ่มชนิดวัตถุใหม่ใน ITEM_DEF แล้วต้องใส่ ITEM_CAT + ITEM_EN ด้วย (TS บังคับ — ไม่งั้นของหายจากแผง)
  */
-import { ITEM_DEF, ITEM_KINDS, PART_KIND_LABEL, PART_STYLES, groupBBox, type GroupPiece, type GroupSpec, type ItemOver, type WhItemKind, type WhPartKind } from "@/lib/warehouse-layout";
+import { ITEM_DEF, ITEM_KINDS, PART_KIND_LABEL, PART_STYLES, groupBBox, itemColor, type GroupPiece, type GroupSpec, type ItemOver, type WhFloorItem, type WhItemKind, type WhPartKind } from "@/lib/warehouse-layout";
 import { WH_CATALOG, WH_CAT_BY_KEY, MOUNT_KIND, CEIL_H, type WhCatItem } from "@/lib/warehouse-catalog";
+import { WH_PRESETS } from "@/lib/warehouse-presets";
 import { SHOP_CATALOG, CATALOG_BY_KEY, type CatalogItem, type LibModel, type PlanData } from "@/lib/shop-planner";
 
 export type LibMode = "obj" | "open" | "light";
@@ -19,7 +20,9 @@ export type LibAct =
   | { t: "part"; kind: WhPartKind; style?: string }
   | { t: "wallStyle"; style: string }
   /** แผนร้านทั้งชุด (โหลดผังตอนกด แล้วถือทั้งกลุ่ม) */
-  | { t: "plan"; id: string };
+  | { t: "plan"; id: string }
+  /** ชุดสำเร็จรูป (รอบ 5) → ถือทั้งกลุ่ม */
+  | { t: "preset"; key: string };
 /** id = เหมือน holdKey ของแผง (item:<kind> · part:<kind>[:<style>]) → เทียบ "กำลังถืออยู่" ได้ตรง ๆ · แบบผนัง = wstyle:<style> */
 export type LibEntry = { id: string; mode: LibMode; cat: string; th: string; en: string; act: LibAct; icon?: string; glyph?: string; color?: string;
   /** ราคาประมาณต่อชิ้น (บาท · จากคลังแอปจัดร้าน) — โชว์เฉพาะคนที่มีสิทธิ์แอปจัดร้าน */ price?: number;
@@ -43,6 +46,7 @@ export const LIB_CATS: LibCat[] = [
   { key: "shop", mode: "obj", th: "ร้าน·ป๊อปอัป", en: "Shop · pop-up", icon: "building-store" },
   { key: "mymodel", mode: "obj", th: "โมเดลของฉัน", en: "My models", icon: "box" },
   { key: "shopplan", mode: "obj", th: "แผนร้านทั้งชุด", en: "Whole shop plans", icon: "layout-board" },
+  { key: "preset", mode: "obj", th: "ชุดสำเร็จรูป", en: "Ready-made sets", icon: "stack-2" },
   { key: "door", mode: "open", th: "ประตู", en: "Doors", icon: "door" },
   { key: "window", mode: "open", th: "หน้าต่าง", en: "Windows", icon: "columns" },
   { key: "wallsp", mode: "open", th: "ผนังพิเศษ", en: "Special walls", icon: "wall" },
@@ -174,6 +178,34 @@ export function planToGroup(plan: { id: string; name: string; data: Pick<PlanDat
   const pieces = raw.map((p) => ({ ...p, pos_x: Math.round((p.pos_x - bb.x) * 1000) / 1000, pos_y: Math.round((p.pos_y - bb.y) * 1000) / 1000 }));
   return { label: `แผนร้าน: ${plan.name}`.slice(0, 60), src: `shop_plan:${plan.id}`, pieces, w: bb.w, d: bb.d, h: Math.max(...pieces.map((p) => p.elev + p.height)) };
 }
+/** ส่งกลับ (รอบ 5 · ข้อเสนอ 10): วัตถุที่เลือกในคลัง → ข้อมูลผังร้านใหม่ของแอปจัดร้าน (ซม. · จุดกลางชิ้น · องศา)
+ *  ของร้าน = รหัสคลังเดิม · ไฟ/ถังดับเพลิง/ถังขยะ = รหัสคู่ในคลังร้าน · โมเดล = กล่องทำเอง + โมเดลเดิม · ที่เหลือ = กล่องทำเอง (ชื่อ/ขนาด/สีตามคลัง)
+ *  ห้อง = กรอบรวม + ขอบ 50 ซม. · เปิดผนังทั้ง 4 ด้าน (โซนในโกดัง ไม่ใช่ห้องปิด) · ราคา = ราคาที่ใส่ไว้ > ราคาคลัง (priceOf) */
+export function itemsToShopPlan(items: Pick<WhFloorItem, "kind" | "label" | "ref" | "pos_x" | "pos_y" | "width" | "depth" | "height" | "elev" | "rot" | "color">[],
+  t: (th: string, en: string) => string, priceOf: (it: Pick<WhFloorItem, "kind" | "ref">) => number = () => 0): PlanData | null {
+  const list = items.filter((x) => x.width > 0 && x.depth > 0).slice(0, 500);
+  if (!list.length) return null;
+  const bb = groupBBox(list), M = 0.5;
+  const back: Record<string, string> = Object.fromEntries(Object.entries(SHOP_DUP).map(([k, v]) => [v, k]));
+  const cm = (v: number) => Math.round(v * 100);
+  const top = Math.max(...list.map((x) => (Number(x.elev) || 0) + x.height));
+  return {
+    room: { w: Math.min(5000, Math.max(100, cm(bb.w + 2 * M))), d: Math.min(5000, Math.max(100, cm(bb.d + 2 * M))), h: Math.min(1000, Math.max(270, cm(top) + 30)) },
+    openings: [], checklistSkip: [], openWalls: ["n", "s", "e", "w"],
+    items: list.map((x, i) => {
+      const q = ((Number(x.rot) || 0) % 4 + 4) % 4, odd = q % 2 === 1;
+      const cat = x.kind === "shop" && x.ref && CATALOG_BY_KEY[x.ref] ? x.ref : back[x.kind] ?? "custom-box";
+      const name = (x.label || itemDisplayName(x, t)).slice(0, 120);
+      return {
+        id: `wh${i}`, cat, name,
+        w: Math.max(1, cm(odd ? x.depth : x.width)), d: Math.max(1, cm(odd ? x.width : x.depth)), h: Math.max(1, cm(x.height)), elev: Math.max(0, cm(Number(x.elev) || 0)),
+        x: cm(x.pos_x - bb.x + M + x.width / 2), y: cm(x.pos_y - bb.y + M + x.depth / 2), rot: q * 90,
+        color: itemColor(x), price: Math.max(0, Math.round(priceOf(x))),
+        ...(x.kind === "model" && x.ref ? { model: { ref: x.ref, name: name.slice(0, 80) } } : {}),
+      };
+    }),
+  };
+}
 /** id ผังร้านจาก grp_src ("shop_plan:<id>") */
 export const shopPlanIdOf = (src: string | null | undefined) => (src && src.startsWith("shop_plan:") ? src.slice(10) : null);
 
@@ -185,6 +217,7 @@ export function libraryEntries(extra: LibEntry[] = []): LibEntry[] {
     if (d.catalog || d.ref) continue;   // ของร้าน/โมเดล/คลังเฟอร์นิเจอร์ = ทีละรายการข้างล่าง
     out.push({ id: `item:${k}`, mode: d.light ? "light" : "obj", cat: ITEM_CAT[k], th: d.label, en: ITEM_EN[k], act: { t: "item", kind: k }, icon: d.icon, color: d.color });
   }
+  for (const p of WH_PRESETS) out.push({ id: `preset:${p.key}`, mode: "obj", cat: "preset", th: p.th, en: p.en, kw: p.kw, act: { t: "preset", key: p.key }, icon: p.icon, color: p.color });
   for (const c of WH_CATALOG) out.push(catEntry(c));
   for (const c of SHOP_CATALOG) {
     if (!shopInLibrary(c)) continue;
