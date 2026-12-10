@@ -22,3 +22,6 @@ export const isVectorJobStatus = (v: unknown): v is VectorJobStatus => typeof v 
 export function readVectorJobStatus(r: { job_status?: string | null } | null | undefined): VectorJobStatus | null {
   return isVectorJobStatus(r?.job_status) ? r.job_status : null;
 }
+
+/** ชื่อเรียกสั้น (ตามที่แจ้งเซสชันตัวแก้ไข) — ตัวเดียวกับ readVectorJobStatus · เขียนใช้ setVectorJobStatus ใน lib/vector-editor/client */
+export const readJobStatus = readVectorJobStatus;
