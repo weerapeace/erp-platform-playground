@@ -48,7 +48,7 @@ export function LightingCard({ on, onToggle, prefs, onPrefs, zones, off, onZoneT
       </div>
       {!on ? (
         <p className="mt-1 text-xs text-slate-500">
-          {stats.lamps ? `ชั้นนี้มีโคมไฟ ${stats.lamps} ดวง (${stats.watts.toLocaleString("th-TH")} วัตต์)` : "ยังไม่มีโคมไฟ — วางโคมจากหมวด "ไฟ" ในโหมดจัดผัง"} · เปิดโหมดแสงจริงเพื่อดูแสง/แดด/จุดมืด
+          {stats.lamps ? `ชั้นนี้มีโคมไฟ ${stats.lamps} ดวง (${stats.watts.toLocaleString("th-TH")} วัตต์)` : "ยังไม่มีโคมไฟ — วางโคมจากหมวด «ไฟ» ในโหมดจัดผัง"} · เปิดโหมดแสงจริงเพื่อดูแสง/แดด/จุดมืด
         </p>
       ) : (
         <div className="mt-2 space-y-3">
