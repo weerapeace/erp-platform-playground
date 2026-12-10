@@ -280,6 +280,7 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
       const files = await produceAll();
       const toDisk = dest !== "library", toLib = dest !== "download";
       let libOkCount = 0, dup = 0, printCount = 0, linkFail = 0;
+      const sizesAdded = new Set<string>(), sizesKept = new Set<string>();
       for (let i = 0; i < files.length; i++) {
         const { r, name: fname } = files[i];
         if (toDisk) {
@@ -297,8 +298,13 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
           if (up.duplicate) dup++;
           // ผูกให้ใช้ต่อได้ทันที: หมวด Artwork · โฟลเดอร์ Drive "ส่งออก" · PNG = ไฟล์พิมพ์ (หน้าจัดเรียงงานพิมพ์ใส่ให้เอง)
           if (up.asset?.id) {
-            const ln = await linkExportToLibrary(p.fileId, up.asset.id);
-            if (!ln) linkFail++; else if (ln.print) printCount++;
+            // ขนาดชิ้นงานจริง (ไม่รวมขอบเผื่อ) — กล่องที่ส่งออกรวมขอบไว้ ลบออกก่อน
+            const mOff = exportScope === "selection" ? margin * 2 : 0;
+            const ln = await linkExportToLibrary(p.fileId, up.asset.id, { w: r.box.w * p.mmPerUnit - mOff, h: r.box.h * p.mmPerUnit - mOff });
+            if (!ln) linkFail++; else {
+              if (ln.print) printCount++;
+              if (ln.size) { const k = `${ln.size.w} × ${ln.size.h}`; if (ln.sizeAdded) sizesAdded.add(k); else sizesKept.add(k); }
+            }
           }
           logExport(p.fileId, { action: "library", format, scope: exportScope, name: fname, page: p.page, size: r.blob.size });
         }
@@ -309,6 +315,8 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
       const where = toDisk && toLib ? "ดาวน์โหลด + บันทึกลงคลังรูปกลางแล้ว" : toLib ? "บันทึกลงคลังรูปกลางแล้ว" : "ดาวน์โหลดแล้ว";
       toast.success(`${what} ${where}` + (toLib && dup ? ` (${dup} ไฟล์มีในคลังอยู่แล้ว ใช้ของเดิม)` : "") + (toLib && libOkCount < files.length ? ` · ลงคลังได้ ${libOkCount}/${files.length}` : "")
         + (printCount ? t(` · ตั้งเป็นไฟล์พิมพ์แล้ว ${printCount} ลาย (หน้าจัดเรียงงานพิมพ์ใส่ให้เอง)`, ` · set as the print file for ${printCount} artwork(s) (the print layout page attaches it by itself)`) : "")
+        + (sizesAdded.size ? t(` · ใส่ขนาดลงการ์ดลายแล้ว ${[...sizesAdded].join(", ")} ซม.`, ` · added size ${[...sizesAdded].join(", ")} cm to the artwork card`) : "")
+        + (sizesKept.size && !sizesAdded.size ? t(` · การ์ดลายมีขนาด ${[...sizesKept].join(", ")} ซม. อยู่แล้ว`, ` · the artwork card already has size ${[...sizesKept].join(", ")} cm`) : "")
         + (linkFail ? t(` · ${linkFail} ไฟล์ยังไม่ได้ผูกเป็นงาน Artwork — เปิดการ์ดในคลังแล้วตั้งเอง`, ` · ${linkFail} file(s) not linked as Artwork yet — open the card in the library to set it`) : "")
         + (first.px?.scaled ? ` — ภาพใหญ่เกินเลยลดเหลือ ${first.px.dpi} dpi` : "") + pdfNote(first));
     } catch (e) { fail(e); } finally { setBusy(null); setSavePct(null); }

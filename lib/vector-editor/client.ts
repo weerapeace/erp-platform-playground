@@ -164,14 +164,14 @@ export function loadVectorBrands(): Promise<{ id: string; name: string; color: s
 }
 
 /**
- * หลังส่งออกลงคลังรูปกลาง: ผูกรูปให้ใช้ต่อได้ทันที (หมวด Artwork · โฟลเดอร์ Drive "ส่งออก" ของงาน · PNG = ไฟล์พิมพ์ของลาย)
+ * หลังส่งออกลงคลังรูปกลาง: ผูกรูปให้ใช้ต่อได้ทันที (หมวด Artwork · โฟลเดอร์ Drive "ส่งออก" ของงาน · PNG = ไฟล์พิมพ์ของลาย · ขนาดชิ้นงาน มม. → การ์ดลาย cm)
  * พลาด = รูปยังอยู่ในคลัง แค่ยังไม่ผูก → คืน null (ไม่ทำให้การส่งออกล้ม)
  */
-export async function linkExportToLibrary(fileId: string, assetId: string): Promise<{ print: boolean; folder: boolean; warnings: string[] } | null> {
+export async function linkExportToLibrary(fileId: string, assetId: string, sizeMm?: { w: number; h: number } | null): Promise<{ print: boolean; folder: boolean; warnings: string[]; size: { w: number; h: number } | null; sizeAdded: boolean } | null> {
   try {
-    const r = await apiFetch(`/api/vector-files/${fileId}/library-link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ asset_id: assetId }) });
-    const j = (await r.json().catch(() => ({}))) as { data?: { print?: unknown; folder_url?: string | null; warnings?: string[]; skipped?: boolean } };
+    const r = await apiFetch(`/api/vector-files/${fileId}/library-link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ asset_id: assetId, size_mm: sizeMm ?? null }) });
+    const j = (await r.json().catch(() => ({}))) as { data?: { print?: unknown; folder_url?: string | null; warnings?: string[]; skipped?: boolean; size?: { w: number; h: number } | null; size_added?: boolean } };
     if (!r.ok || !j.data || j.data.skipped) return null;
-    return { print: !!j.data.print, folder: !!j.data.folder_url, warnings: j.data.warnings ?? [] };
+    return { print: !!j.data.print, folder: !!j.data.folder_url, warnings: j.data.warnings ?? [], size: j.data.size ?? null, sizeAdded: !!j.data.size_added };
   } catch { return null; }
 }
