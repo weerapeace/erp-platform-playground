@@ -14,6 +14,7 @@
 import { pdfToSvgPages } from "@/lib/pdf-to-svg";
 import { epsToPdf } from "@/lib/eps-convert";
 import { dxfDrawingToSvg, dxfGaps, parseDxfDrawing } from "@/lib/pattern-dxf-import";
+import { bakeSoftMasks, browserImageCodec, type ImageCodec } from "./bake-masks";
 import { prepareSvgPage, type VFontUse, type VImage, type VTreeNode } from "./import-svg";
 import { psdToSvg } from "./import-psd";
 import { hpglToSvg, parseHpgl } from "./import-plt";
@@ -55,6 +56,8 @@ export type ImportOptions = {
   /** PLT/HPGL: หน่วยไฟล์ต่อ 1 มม. (ค่าเริ่ม 40 ตามมาตรฐาน) */
   pltUnitsPerMm?: number;
   maxPages?: number;
+  /** ตัวแปลงรูปสำหรับอบหน้ากากความโปร่งใส (SMask) เข้ารูป · ไม่ส่ง = ของเบราว์เซอร์ · null = ไม่อบ (bake-masks.ts) */
+  imageCodec?: ImageCodec | null;
   onProgress?: (step: string, pct: number) => void;
 };
 
@@ -87,9 +90,9 @@ export function imageSize(b: Uint8Array): { w: number; h: number } | null {
 }
 
 function mergeUses(lists: VFontUse[][]): VFontUse[] {
-  const m = new Map<string, number>();
-  for (const l of lists) for (const f of l) m.set(f.name, (m.get(f.name) ?? 0) + f.count);
-  return [...m].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count);
+  const m = new Map<string, number>(), live = new Set<string>();
+  for (const l of lists) for (const f of l) { m.set(f.name, (m.get(f.name) ?? 0) + f.count); if (!f.outlined) live.add(f.name); }
+  return [...m].map(([name, count]) => (live.has(name) ? { name, count } : { name, count, outlined: true })).sort((a, b) => b.count - a.count);
 }
 
 /** เปิดไฟล์ (bytes ทั้งไฟล์) → เอกสารพร้อมแสดง + ต้นไม้ + รายการปัญหา · ล้ม = throw Error ภาษาคน */
@@ -107,12 +110,19 @@ export async function importVectorBytes(bytes: Uint8Array, kind: VectorKind, opt
   const fromPdf = async (pdf: Uint8Array, base: number) => {
     const r = await pdfToSvgPages(pdf, { max: maxPages, inspect: true, onPage: (d, n) => prog(`แปลงหน้า ${d}/${n}`, base + Math.round(((100 - base) * 0.8 * d) / n)) });
     pageCount = r.pageCount;
-    for (const p of r.pages) raw.push({ svg: p.svg, spotOps: p.spotOps, pdfFonts: p.fonts });
+    const codec = opts.imageCodec === undefined ? browserImageCodec() : opts.imageCodec;
+    for (const p of r.pages) {
+      // รูปที่มีพื้นใส (SMask) → อบเป็น PNG มีช่องใสก่อน ไม่งั้นผ้าใบวาดเป็นพื้นดำ/ขอบหยัก (บั๊กเจ้าของ 2026-12-10)
+      const b = await bakeSoftMasks(p.svg, codec);
+      raw.push({ svg: b.svg, spotOps: p.spotOps, pdfFonts: p.fonts });
+    }
   };
 
   if (kind === "svg") {
     prog("อ่านไฟล์ SVG", 10);
-    raw.push({ svg: td.decode(bytes), topGroupsAsLayers: true });
+    // ไฟล์ที่บันทึกจากตัวแก้ไขก่อนแก้บั๊กพื้นดำ ยังมี <mask> ค้าง → อบตอนเปิดด้วย (เปิดใหม่แล้วหายเอง)
+    const codec = opts.imageCodec === undefined ? browserImageCodec() : opts.imageCodec;
+    raw.push({ svg: (await bakeSoftMasks(td.decode(bytes), codec)).svg, topGroupsAsLayers: true });
   } else if (kind === "pdf" || (kind === "ai" && head === "pdf")) {
     prog("โหลดตัวแปลง PDF", 5);
     await fromPdf(bytes, 10);
@@ -184,7 +194,9 @@ export async function importVectorBytes(bytes: Uint8Array, kind: VectorKind, opt
     const p = prepareSvgPage(r.svg, { page: i + 1, spotOps: r.spotOps, pdfFonts: r.pdfFonts, topGroupsAsLayers: r.topGroupsAsLayers, fallbackLayer: r.fallbackLayer });
     pages.push({ index: i + 1, name: `หน้า ${i + 1}`, svg: p.svg, tree: p.tree, width: p.width, height: p.height, mmPerUnit: kind === "dxf" || kind === "plt" ? 1 : kind === "png" || kind === "jpg" ? 25.4 / 96 : p.mmPerUnit, objects: p.objects, nodes: p.nodes });
     images.push(...p.images);
-    fontLists.push(p.fonts); spotLists.push(p.spots);
+    // หน้าจาก PDF ที่ไม่มี <text> = ตัวอักษรเป็นเส้นแล้ว (ใช้ฟอนต์ที่ฝังในไฟล์) → ฟอนต์หน้านี้ไม่ต้องเตือนว่าหาย
+    const outlinedPage = !!r.pdfFonts && !/<text[\s>]/.test(p.svg);
+    fontLists.push(outlinedPage ? p.fonts.map((f) => ({ ...f, outlined: true })) : p.fonts); spotLists.push(p.spots);
     for (const l of p.layers) if (!layers.includes(l)) layers.push(l);
     missing.push(...p.missingLinks);
     scripts += p.removed.scripts; external += p.removed.external;
@@ -212,5 +224,5 @@ export async function importVectorBytes(bytes: Uint8Array, kind: VectorKind, opt
 export function missingFonts(used: VFontUse[], library: { name: string; ps_name?: string | null }[], resolved: Record<string, unknown> = {}): VFontUse[] {
   const norm = (s: string) => s.toLowerCase().replace(/[\s_-]+/g, "").replace(/(regular|normal|roman)$/, "");
   const have = new Set(library.flatMap((f) => [norm(f.name), f.ps_name ? norm(f.ps_name) : ""]).filter(Boolean));
-  return used.filter((f) => !have.has(norm(f.name)) && !resolved[f.name]);
+  return used.filter((f) => !f.outlined && !have.has(norm(f.name)) && !resolved[f.name]);
 }

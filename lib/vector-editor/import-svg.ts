@@ -24,7 +24,8 @@ export type VTreeNode = {
   /** จำนวนจุดโหนดโดยประมาณ */ nodes?: number;
 };
 export type VImage = { id: string; mime: string; bytes: Uint8Array; width: number | null; height: number | null; page: number; name: string };
-export type VFontUse = { name: string; count: number };
+/** outlined = ตัวอักษรในไฟล์ถูกแปลงเป็นเส้นแล้ว (PDF/AI/EPS ผ่าน MuPDF text=path) → แสดงตรงต้นฉบับเสมอ ฟอนต์ไม่มีในคลังก็ไม่ต้องเตือน */
+export type VFontUse = { name: string; count: number; outlined?: boolean };
 export type PreparedPage = {
   svg: string; tree: VTreeNode; images: VImage[]; fonts: VFontUse[]; spots: VFontUse[]; layers: string[];
   missingLinks: string[]; removed: { scripts: number; external: number };
