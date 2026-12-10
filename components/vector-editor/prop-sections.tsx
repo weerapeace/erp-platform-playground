@@ -21,7 +21,8 @@ import { FACTORY_TOOL_ACTIONS } from "@/lib/vector-editor/leather";
 import type { PathEdit } from "./vector-canvas";
 import { apply } from "@/lib/vector-editor/geometry";
 import { measureScene, type MeasureResult } from "@/lib/vector-editor/measure";
-import { ColorInput } from "@/components/color-picker";
+import { ColorChip, ColorInput, swatchBackground } from "@/components/color-picker";
+import { STROKE_ALIGNS } from "@/lib/vector-editor/stroke-align";
 import { useBrandSwatches } from "@/lib/brand-swatches";
 import { docColors } from "@/lib/vector-editor/scene-style";
 import { Icon } from "@/components/icon";
@@ -250,7 +251,7 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
         {(["fill", "stroke"] as const).map((k) => (
           <div key={k} className="flex items-center gap-1.5">
             <span className="w-9 shrink-0 text-[11px] text-[#8A8984]">{k === "fill" ? "พื้น" : "เส้น"}</span>
-            <div className="min-w-0 flex-1"><ColorInput value={drawLook[k] ?? ""} swatches={brandSwatches} onChange={(v) => v && onDrawLook({ ...drawLook, [k]: v })} /></div>
+            <div className="min-w-0 flex-1"><ColorInput value={drawLook[k] ?? ""} swatches={brandSwatches} onChange={(v) => v && onDrawLook({ ...drawLook, [k]: v })} onNone={() => onDrawLook({ ...drawLook, [k]: null })} /></div>
             <button type="button" onClick={() => onDrawLook({ ...drawLook, [k]: null })} title={k === "fill" ? "ไม่มีพื้น" : "ไม่มีเส้น"} aria-label={k === "fill" ? "ไม่มีพื้น" : "ไม่มีเส้น"}
               className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md border text-[13px] ${drawLook[k] ? "border-[#E6E5E1] text-[#8A8984] hover:bg-[#F6F6F4]" : "border-[#1C1C1B] text-[#1C1C1B]"}`}><Icon name="ban" /></button>
           </div>
@@ -264,7 +265,7 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
       const colorRow = (k: "fill" | "stroke", label: string) => (
         <div className="flex items-center gap-1.5">
           <span className="w-9 shrink-0 text-[11px] text-[#8A8984]">{label}</span>
-          <div className="min-w-0 flex-1"><ColorInput value={look[k] && look[k] !== "ไล่สี" ? look[k]! : ""} swatches={brandSwatches} onChange={(v) => v && style.setLook({ [k]: v })} /></div>
+          <div className="min-w-0 flex-1"><ColorInput value={look[k] && look[k] !== "ไล่สี" ? look[k]! : ""} swatches={brandSwatches} onChange={(v) => v && style.setLook({ [k]: v })} onNone={() => style.setLook({ [k]: null })} /></div>
           {look[k] && <StepInput compact value={Math.round((k === "fill" ? look.fillOpacity : look.strokeOpacity) * 100)} step={5} min={0} max={100} unit="%" className="h-7 w-[72px] shrink-0 text-[12px]" ariaLabel={`ความทึบ${label} %`}
             onChange={(n) => n != null && style.setLook(k === "fill" ? { fillOpacity: Math.min(100, Math.max(0, n)) / 100 } : { strokeOpacity: Math.min(100, Math.max(0, n)) / 100 })} />}
           <button type="button" onClick={() => style.setLook({ [k]: null })} title={`ไม่มี${label}`} aria-label={`ไม่มี${label}`}
@@ -284,13 +285,33 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
             {(() => {
               const ss = style.strokeShape();
               if (!ss || !look.stroke) return <Chip on={look.round} onClick={() => style.setLook({ round: !look.round })} icon="circle-dot" label="ปลาย/มุมมน" />;
-              const Seg = ({ on, label, onClick }: { on: boolean; label: string; onClick: () => void }) => <button type="button" onClick={onClick} aria-pressed={on} className={`h-6 rounded px-1.5 text-[11px] ${on ? "bg-[#1C1C1B] text-white" : "text-[#4A4A46] hover:bg-[#F6F6F4]"}`}>{label}</button>;
+              const Seg = ({ on, label, onClick }: { on: boolean; label: string; onClick: () => void }) => <button type="button" onClick={onClick} aria-pressed={on} className={`h-9 rounded px-2 text-[11px] sm:h-6 sm:px-1.5 ${on ? "bg-[#1C1C1B] text-white" : "text-[#4A4A46] hover:bg-[#F6F6F4]"}`}>{label}</button>;
+              const alignHint = ss.align === "mixed" ? "หลายค่า — ชิ้นที่เลือกตั้งตำแหน่งเส้นไว้ไม่เหมือนกัน" : STROKE_ALIGNS.find((a) => a.key === ss.align)?.hint;
               return (
+                <span className="flex w-full flex-col gap-1">
+                  <span className="flex items-center gap-1.5" data-ve-field="stroke-align">
+                    <span className="w-9 shrink-0 text-[11px] text-[#8A8984]">ตำแหน่ง</span>
+                    <span className="inline-flex items-center gap-0.5 rounded-md border border-[#E6E5E1] p-0.5" role="group" aria-label="ตำแหน่งเส้น">
+                      {STROKE_ALIGNS.map((a) => {
+                        const on = ss.align === a.key;
+                        const blocked = a.key !== "center" && ss.closedCount === 0;
+                        return (
+                          <button key={a.key} type="button" aria-pressed={on} aria-label={`เส้น${a.label}`} onClick={() => style.setStrokeAlign(a.key)}
+                            title={blocked ? `เส้น${a.label} — ใช้กับเส้นปลายเปิดไม่ได้ (ปิดเส้นก่อน)` : `เส้น${a.label} — ${a.hint}`}
+                            className={`flex h-9 w-10 items-center justify-center rounded sm:h-6 sm:w-8 ${on ? "bg-[#1C1C1B] text-white" : blocked ? "text-[#B8B7B1] hover:bg-[#F6F6F4]" : "text-[#4A4A46] hover:bg-[#F6F6F4]"}`}>
+                            <Icon name={a.icon} />
+                          </button>
+                        );
+                      })}
+                    </span>
+                  </span>
+                  {alignHint && <span className="pl-[42px] text-[10.5px] leading-snug text-[#8A8984]">{alignHint}{ss.open && ss.align !== "center" ? " · เส้นปลายเปิดในที่เลือกใช้กึ่งกลาง" : ""}</span>}
                 <span className="flex w-full flex-wrap items-center gap-x-2 gap-y-1">
                   <span className="inline-flex items-center gap-0.5 rounded-md border border-[#E6E5E1] p-0.5"><span className="px-1 text-[10px] text-[#8A8984]">ปลาย</span>
                     <Seg on={ss.cap === "butt"} label="ตัด" onClick={() => style.setStrokeShape({ cap: "butt" })} /><Seg on={ss.cap === "round"} label="มน" onClick={() => style.setStrokeShape({ cap: "round" })} /><Seg on={ss.cap === "square"} label="เหลี่ยม" onClick={() => style.setStrokeShape({ cap: "square" })} /></span>
                   <span className="inline-flex items-center gap-0.5 rounded-md border border-[#E6E5E1] p-0.5"><span className="px-1 text-[10px] text-[#8A8984]">มุม</span>
                     <Seg on={ss.join === "miter"} label="แหลม" onClick={() => style.setStrokeShape({ join: "miter" })} /><Seg on={ss.join === "round"} label="มน" onClick={() => style.setStrokeShape({ join: "round" })} /><Seg on={ss.join === "bevel"} label="ตัดมุม" onClick={() => style.setStrokeShape({ join: "bevel" })} /></span>
+                </span>
                 </span>
               );
             })()}
@@ -315,7 +336,7 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
         <div className="grid grid-cols-2 gap-1.5">
           {([["พื้น", fill], ["เส้น", stroke]] as const).map(([k, c]) => (
             <div key={k} className="flex h-7 items-center gap-1.5 rounded-md border border-[#E6E5E1] px-2">
-              <span className="h-4 w-4 shrink-0 rounded border border-[#CFCEC8]" style={{ background: c && c !== "ไล่สี" ? c : c ? "linear-gradient(90deg,#999,#eee)" : "repeating-linear-gradient(45deg,#fff 0 3px,#e5e5e5 3px 6px)" }} />
+              <ColorChip color={c && c !== "ไล่สี" ? c : null} css={c === "ไล่สี" ? "linear-gradient(90deg,#999,#eee)" : undefined} />
               <span className="text-[#8A8984]">{k}</span><span className="ml-auto truncate text-[11px]">{c ?? "ไม่มี"}</span>
             </div>
           ))}
@@ -442,13 +463,13 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
                 <button key={c.color} type="button" title={`${c.color} · ${c.count} ชิ้น`}
                   onClick={() => (hasSel ? style.setLook({ [swatchMode]: c.color }) : setPick(c.color))}
                   onContextMenu={(e) => { e.preventDefault(); setPick(c.color); }}
-                  className={`h-6 w-6 rounded border ${pick === c.color ? "ring-2 ring-[#2B55C8] ring-offset-1" : "border-[#CFCEC8]"}`} style={{ background: c.color }} />
+                  className={`h-6 w-6 rounded border ${pick === c.color ? "ring-2 ring-[#2B55C8] ring-offset-1" : "border-[#CFCEC8]"}`} style={{ background: swatchBackground(c.color) }} />
               ))}
             </div>
           </div>
           {pick && (
             <div className="rounded-md border border-[#EEEDE9] p-2">
-              <div className="mb-1.5 flex items-center gap-1.5 text-[11px] text-[#6B6B66]">แทนสี <span className="inline-block h-4 w-4 rounded border border-[#CFCEC8]" style={{ background: pick }} />{pick} ด้วย</div>
+              <div className="mb-1.5 flex items-center gap-1.5 text-[11px] text-[#6B6B66]">แทนสี <ColorChip color={pick} />{pick} ด้วย</div>
               <ColorInput value={replTo} onChange={setReplTo} swatches={brandSwatches} />
               <div className="mt-1.5 flex gap-1">
                 <button type="button" onClick={() => { style.replaceColor(pick, replTo); setPick(null); }} className="h-7 flex-1 rounded-md bg-[#1C1C1B] text-[12px] font-medium text-white hover:bg-black">แทนทั้งไฟล์</button>
@@ -463,7 +484,7 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
               <div className="flex flex-wrap gap-1">
                 {brandSwatches.slice(0, 48).map((c) => (
                   <button key={c.color + c.label} type="button" title={c.label} disabled={!hasSel} onClick={() => style.setLook({ [swatchMode]: c.color })}
-                    className="h-6 w-6 rounded border border-[#CFCEC8] disabled:opacity-50" style={{ background: c.color }} />
+                    className="h-6 w-6 rounded border border-[#CFCEC8] disabled:opacity-50" style={{ background: swatchBackground(c.color) }} />
                 ))}
               </div>
             </div>

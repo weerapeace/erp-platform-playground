@@ -15,6 +15,7 @@
  */
 import type { VNodeType, VTreeNode } from "./import-svg";
 import { parsePath, type SubPath } from "./path-model";
+import { OUTSIDE_RECT_D, STROKE_ALIGN_ATTR, effectiveAlign, isClosedD, parseStrokeAlign, strokeOutset, type StrokeAlign } from "./stroke-align";
 import { ARTBOARDS_ATTR, parseArtboards, serializeArtboards, unionBoards, type Artboard } from "./artboards";
 import { apply, boxEmpty, EMPTY_BOX, IDENT, inv, isIdent, matScale, matToString, mul, parseTransform, pathBounds, shapeToPath, unionBox, xfBox, type Box, type Mat } from "./geometry";
 
@@ -30,6 +31,11 @@ export type SceneItem = {
   bb: Box;
   fill: Paint; fillAlpha: number; fillRule: CanvasFillRule;
   stroke: Paint; strokeAlpha: number; sw: number; dash: number[] | null; dashOff: number;
+  /** ตำแหน่งเส้นที่ใช้จริง (เส้นเปิด = กึ่งกลางเสมอ) · lib/vector-editor/stroke-align */
+  align?: StrokeAlign;
+  /** ค่าที่ตั้งไว้ในไฟล์ (อาจเป็นนอก/ในแม้เส้นเปิด — ใช้เตือนในแผง) */
+  alignSet?: StrokeAlign;
+  closed?: boolean;
   cap: CanvasLineCap; join: CanvasLineJoin; miter: number;
   alpha: number;
   clip: ClipChain | null;
@@ -104,7 +110,7 @@ export class VectorScene {
   private css = new Map<string, Style>();
   private ids = new Map<string, Element>();
   /** แคชรูปทรงต่อ element — จำ d ไว้ด้วย: แก้ x/y/width/d ที่ element เดิม (เช่น อบสเกลตอนย่อขยาย) ต้องคำนวณใหม่ ไม่ใช่ใช้รูปเก่า */
-  private geo = new WeakMap<Element, { d: string | null; g: { p: Path2D; box: Box; nodes: number } | null }>();
+  private geo = new WeakMap<Element, { d: string | null; g: { p: Path2D; box: Box; nodes: number; closed: boolean } | null }>();
   private grads = new Map<string, CanvasGradient | null>();
   private clipCache = new Map<string, { paths: ClipChain["paths"] } | null>();
   private imgCache = new Map<string, HTMLImageElement>();
@@ -213,7 +219,7 @@ export class VectorScene {
     for (const k of INHERITED) s[k] = parent[k];
     const tag = localName(el);
     const apply1 = (d: Style | undefined) => { if (d) for (const k in d) s[k] = d[k]; };
-    for (const k of ["fill", "fill-opacity", "fill-rule", "stroke", "stroke-opacity", "stroke-width", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "opacity", "display", "visibility", "font-size", "font-family", "font-weight", "font-style", "text-anchor", "clip-rule", "color"]) {
+    for (const k of ["fill", "fill-opacity", "fill-rule", "stroke", "stroke-opacity", "stroke-width", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", STROKE_ALIGN_ATTR, "opacity", "display", "visibility", "font-size", "font-family", "font-weight", "font-style", "text-anchor", "clip-rule", "color"]) {
       const v = el.getAttribute(k);
       if (v != null) s[k] = v;
     }
@@ -233,10 +239,10 @@ export class VectorScene {
     const d = tag === "path" ? el.getAttribute("d") : shapeToPath(tag, (k) => el.getAttribute(k));
     const hit = this.geo.get(el);
     if (hit && hit.d === d) return hit.g;
-    let g: { p: Path2D; box: Box; nodes: number } | null = null;
+    let g: { p: Path2D; box: Box; nodes: number; closed: boolean } | null = null;
     if (d) {
       const b = pathBounds(d);
-      try { g = boxEmpty(b.box) ? null : { p: new Path2D(d), box: b.box, nodes: b.nodes }; } catch { g = null; }
+      try { g = boxEmpty(b.box) ? null : { p: new Path2D(d), box: b.box, nodes: b.nodes, closed: tag === "rect" || tag === "circle" || tag === "ellipse" || tag === "polygon" || isClosedD(d) }; } catch { g = null; }
     }
     this.geo.set(el, { d, g });
     return g;
@@ -246,7 +252,7 @@ export class VectorScene {
     return { vid, kind: "path", path: null, m, bb: [...EMPTY_BOX], fill: null, fillAlpha: 1, fillRule: "nonzero", stroke: null, strokeAlpha: 1, sw: 1, dash: null, dashOff: 0, cap: "butt", join: "miter", miter: 4, alpha, clip, hidden, locked, ox: 0, oy: 0, nodes: 0 };
   }
 
-  private pathItem(g: { p: Path2D; box: Box; nodes: number }, m: Mat, st: Style, alpha: number, clip: ClipChain | null, vid: string, hidden: boolean, locked: boolean): SceneItem {
+  private pathItem(g: { p: Path2D; box: Box; nodes: number; closed: boolean }, m: Mat, st: Style, alpha: number, clip: ClipChain | null, vid: string, hidden: boolean, locked: boolean): SceneItem {
     const it = this.blank(vid, m, alpha, clip, hidden, locked);
     it.path = g.p; it.nodes = g.nodes;
     it.bb = xfBox(m, g.box);
@@ -262,7 +268,10 @@ export class VectorScene {
     it.cap = (["butt", "round", "square"].includes(st["stroke-linecap"]) ? st["stroke-linecap"] : "butt") as CanvasLineCap;
     it.join = (["miter", "round", "bevel"].includes(st["stroke-linejoin"]) ? st["stroke-linejoin"] : "miter") as CanvasLineJoin;
     it.miter = num(st["stroke-miterlimit"], 4);
-    if (it.stroke) { const pad = (it.sw * matScale(m)) / 2; it.bb = [it.bb[0] - pad, it.bb[1] - pad, it.bb[2] + pad, it.bb[3] + pad]; }
+    it.closed = g.closed;
+    it.alignSet = parseStrokeAlign(st[STROKE_ALIGN_ATTR]);
+    it.align = effectiveAlign(it.alignSet, g.closed);
+    if (it.stroke) { const pad = strokeOutset(it.sw * matScale(m), it.align); it.bb = [it.bb[0] - pad, it.bb[1] - pad, it.bb[2] + pad, it.bb[3] + pad]; }
     return it;
   }
 
@@ -723,7 +732,16 @@ export function renderItems(ctx: CanvasRenderingContext2D, scene: VectorScene, v
         ctx.strokeStyle = it.stroke.kind === "color" ? it.stroke.v : it.stroke.g;
         ctx.lineWidth = it.sw; ctx.lineCap = it.cap; ctx.lineJoin = it.join; ctx.miterLimit = it.miter;
         ctx.setLineDash(it.dash ?? []); if (it.dash) ctx.lineDashOffset = it.dashOff;
-        ctx.stroke(it.path);
+        if (it.align === "inside" || it.align === "outside") {
+          // ด้านใน/นอก = เส้นหนา 2 เท่า ตัดด้วยรูปทรง (ใน) หรือด้านนอกรูปทรง (นอก)
+          ctx.save();
+          if (it.align === "inside") ctx.clip(it.path, it.fillRule);
+          else { const o = new Path2D(OUTSIDE_RECT_D); o.addPath(it.path); ctx.clip(o, "evenodd"); }
+          ctx.lineWidth = it.sw * 2;
+          ctx.stroke(it.path);
+          ctx.restore();
+          lastAlpha = -1;
+        } else ctx.stroke(it.path);
       }
     } else if (it.kind === "image" && it.img) {
       const im = scene.image(it.img.src);

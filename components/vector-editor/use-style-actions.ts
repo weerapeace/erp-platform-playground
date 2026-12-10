@@ -8,6 +8,7 @@
  * ใช้ที่: app/design/vector/[id]/editor-view.tsx
  */
 import { useCallback } from "react";
+import { STROKE_ALIGNS, STROKE_ALIGN_ATTR, isClosedD, parseStrokeAlign, type StrokeAlign } from "@/lib/vector-editor/stroke-align";
 import { eyedropSource } from "@/lib/vector-editor/eyedrop";
 import type { CommandHistory } from "@/lib/vector-editor/command-history";
 import { inv, isIdent, matScale, matToString } from "@/lib/vector-editor/geometry";
@@ -386,14 +387,37 @@ export function useStyleActions({ scene, history, refresh, selection, setSelecti
   }, [scene, history, readText, updateText]);
 
   /** ปลายเส้น / มุมเส้น (แผงลักษณะ · แบบ Illustrator Stroke panel) */
-  const strokeShape = useCallback((): { cap: string; join: string } | null => {
+  /** ปลาย/มุม/ตำแหน่งเส้นของที่เลือก · align "mixed" = หลายชิ้นตั้งไม่เหมือนกัน · open = มีเส้นปลายเปิด */
+  const strokeShape = useCallback((): { cap: string; join: string; align: StrokeAlign | "mixed"; open: boolean; closedCount: number } | null => {
     if (!scene) return null;
-    const v = editable(selection)[0];
-    const el = v ? drawLeaves(scene, [v])[0] : null;
+    const leaves = drawLeaves(scene, editable(selection));
+    const el = leaves[0];
     if (!el) return null;
     const st = scene.resolvedStyle(el);
-    return { cap: st["stroke-linecap"] || "butt", join: st["stroke-linejoin"] || "miter" };
+    const aligns = new Set(leaves.map((e) => parseStrokeAlign(e.getAttribute(STROKE_ALIGN_ATTR))));
+    const nClosed = leaves.filter((e) => elClosed(e)).length;
+    return { cap: st["stroke-linecap"] || "butt", join: st["stroke-linejoin"] || "miter", align: aligns.size === 1 ? [...aligns][0] : "mixed", open: nClosed < leaves.length, closedCount: nClosed };
   }, [scene, selection, editable]);
+  /** ตั้งตำแหน่งเส้น (ด้านนอก/กึ่งกลาง/ด้านใน) · เส้นปลายเปิดข้าม + บอก (แบบ Illustrator) · Ctrl+Z ได้ */
+  const setStrokeAlign = useCallback((a: StrokeAlign) => {
+    if (!scene) return;
+    const leaves = drawLeaves(scene, editable(selection));
+    if (!leaves.length) return;
+    const els = a === "center" ? leaves : leaves.filter((e) => elClosed(e));
+    const skipped = leaves.length - els.length;
+    if (!els.length) { toast.info("เส้นปลายเปิดใช้ได้แค่ตำแหน่งกึ่งกลาง — ปิดเส้นก่อน (คลิกขวา › ปิดเส้น) ถึงจะตั้งด้านใน/นอกได้"); return; }
+    const before = els.map((e) => e.getAttribute(STROKE_ALIGN_ATTR));
+    const put = (e: Element, v: string | null) => { if (v == null || v === "center") e.removeAttribute(STROKE_ALIGN_ATTR); else e.setAttribute(STROKE_ALIGN_ATTR, v); };
+    els.forEach((e) => put(e, a));
+    refresh();
+    const label = `ตำแหน่งเส้น: ${STROKE_ALIGNS.find((x) => x.key === a)?.label ?? a}`;
+    history.record({
+      label,
+      do: () => { els.forEach((e) => put(e, a)); refresh(); },
+      undo: () => { els.forEach((e, i) => put(e, before[i])); refresh(); },
+    });
+    if (skipped) toast.info(`ตั้งให้ ${els.length.toLocaleString()} ชิ้น · ข้ามเส้นปลายเปิด ${skipped.toLocaleString()} ชิ้น (ใช้ได้แค่กึ่งกลาง)`);
+  }, [scene, selection, editable, refresh, history, toast]);
   const setStrokeShape = useCallback((p: { cap?: "butt" | "round" | "square"; join?: "miter" | "round" | "bevel" }) => {
     if (!scene) return;
     const list = editable(selection);
@@ -404,5 +428,12 @@ export function useStyleActions({ scene, history, refresh, selection, setSelecti
     }), p.cap ? "ปลายเส้น" : "มุมเส้น");
   }, [scene, selection, editable, styleCmd]);
 
-  return { strokeShape, setStrokeShape, currentLook, setLook, eyedrop, replaceColor, readText, createText, updateText, setTextProps, findReplace, outlineTexts };
+  return { strokeShape, setStrokeShape, setStrokeAlign, currentLook, setLook, eyedrop, replaceColor, readText, createText, updateText, setTextProps, findReplace, outlineTexts };
+}
+
+/** ชิ้นนี้เป็นรูปทรงปิดไหม (สี่เหลี่ยม/วงกลม/หลายเหลี่ยม = ปิด · path = ทุกท่อนจบด้วย Z · เส้นตรง/polyline = เปิด) */
+function elClosed(e: Element): boolean {
+  const t = e.localName;
+  if (t === "rect" || t === "circle" || t === "ellipse" || t === "polygon") return true;
+  return t === "path" && isClosedD(e.getAttribute("d"));
 }

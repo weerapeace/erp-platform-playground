@@ -59,7 +59,7 @@ const eyeDropperCtor = (): EyeDropperCtor | null =>
 
 export type ColorSwatch = { color: string; label: string };
 
-export function ColorPicker({ value, onChange, swatches }: { value: string; onChange: (hex: string) => void; swatches?: ColorSwatch[] }) {
+export function ColorPicker({ value, onChange, swatches, onNone, noneOn }: { value: string; onChange: (hex: string) => void; swatches?: ColorSwatch[]; onNone?: () => void; noneOn?: boolean }) {
   const hsv = hexToHsv(value);
   const [h, setH] = useState(hsv.h);
   const [s, setS] = useState(hsv.s);
@@ -129,6 +129,15 @@ export function ColorPicker({ value, onChange, swatches }: { value: string; onCh
         style={{ background: "linear-gradient(to right,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)" }}>
         <span className="absolute top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow" style={{ left: `${(h / 360) * 100}%`, background: hsvToHex(h, 1, 1) }} />
       </div>
+      {onNone && (
+        <div className="mt-2 flex items-center gap-1.5">
+          <button type="button" onClick={onNone} title="ไม่มีสี (ใส)" aria-label="ไม่มีสี" aria-pressed={!!noneOn}
+            className={`relative h-5 w-5 shrink-0 overflow-hidden rounded border ${noneOn ? "border-blue-500 ring-1 ring-blue-400" : "border-slate-300"}`} style={{ background: CHECKER_BG }}>
+            <span className="absolute left-1/2 top-[-2px] h-[26px] w-[1.5px] -translate-x-1/2 rotate-45 bg-red-500" />
+          </button>
+          <span className="text-[11px] text-slate-500">ไม่มีสี</span>
+        </div>
+      )}
       {swatches && swatches.length > 0 && (
         <div className="mt-2 flex flex-wrap items-center gap-1" title="สีแบรนด์">
           {swatches.map((sw) => { const c = normHex(sw.color); return c ? (
@@ -161,9 +170,25 @@ export function ColorPicker({ value, onChange, swatches }: { value: string; onCh
   );
 }
 
+/** ลายตารางหมากรุกขาว-เทาแบบ Photoshop = "สีใส" (ใช้ร่วมทุกช่องสี · ห้ามวาดตารางเองทีละจุด) */
+export const CHECKER_BG = "repeating-conic-gradient(#CFCFCF 0 25%, #FFFFFF 0 50%) 0 0 / 8px 8px";
+const isNoColor = (c: string | null | undefined) => !c || c === "none" || c === "transparent";
+/** พื้นหลัง CSS ของช่องสี: สีใส/ไม่มี = ตาราง · สีโปร่งบางส่วน (rgba / #RRGGBBAA) = สีทับตาราง · css = ไล่สีที่ทำมาแล้ว */
+export function swatchBackground(color: string | null | undefined, css?: string): string {
+  if (css) return `${css}, ${CHECKER_BG}`;
+  if (isNoColor(color)) return CHECKER_BG;
+  return `linear-gradient(${color}, ${color}), ${CHECKER_BG}`;
+}
+/** ช่องสีกลาง (สีใสเห็นเป็นตาราง) — ใช้ทุกที่ที่โชว์สี: ช่องพื้น/เส้น · รายการสี · เมนูคลิกขวา · ตัวเลือกสี */
+export function ColorChip({ color, css, size = 16, round, className = "", title }: { color?: string | null; css?: string; size?: number; round?: boolean; className?: string; title?: string }) {
+  return <span title={title ?? (isNoColor(color) && !css ? "ไม่มีสี (ใส)" : color ?? undefined)} className={`inline-block shrink-0 border border-[#CFCEC8] ${round ? "rounded-full" : "rounded"} ${className}`} style={{ width: size, height: size, background: swatchBackground(color, css) }} />;
+}
+
 // ปุ่ม swatch + ช่องพิมพ์ + popover picker (ลอย portal) — ใช้แทน <input type="color"> + ช่อง hex
-export function ColorInput({ value, onChange, allowText = true, invalid, swatches }: {
+export function ColorInput({ value, onChange, allowText = true, invalid, swatches, onNone }: {
   value: string; onChange: (v: string) => void; allowText?: boolean; invalid?: boolean; swatches?: ColorSwatch[];
+  /** ส่งมา = มีปุ่ม "ไม่มีสี" เป็นช่องแรกในแผงเลือกสี (กดทีเดียวเป็นสีใส) */
+  onNone?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ left: number; top: number; up: boolean } | null>(null);
@@ -193,7 +218,7 @@ export function ColorInput({ value, onChange, allowText = true, invalid, swatche
   return (
     <div className="flex items-center gap-1.5">
       <button ref={btnRef} type="button" onClick={() => setOpen((o) => !o)} title="เลือกสี (ลากได้)"
-        className="h-8 w-9 shrink-0 rounded border border-slate-200 cursor-pointer" style={{ background: normHex(value) ?? (value || "#fff") }} />
+        className="h-8 w-9 shrink-0 rounded border border-slate-200 cursor-pointer" style={{ background: swatchBackground(normHex(value) ?? (value || null)) }} />
       {allowText && (
         <input value={value} onChange={(e) => onChange(e.target.value)}
           className={`h-8 flex-1 min-w-0 px-2 text-xs font-mono border rounded ${invalid ? "border-rose-300 bg-rose-50" : "border-slate-200"}`} />
@@ -201,7 +226,7 @@ export function ColorInput({ value, onChange, allowText = true, invalid, swatche
       {open && pos && createPortal(
         <div ref={panelRef} className="fixed z-[1001] bg-white border border-slate-200 rounded-lg shadow-xl p-2"
           style={{ left: pos.left, top: pos.top, transform: pos.up ? "translateY(calc(-100% - 4px))" : "translateY(4px)" }}>
-          <ColorPicker value={normHex(value) ?? "#000000"} onChange={onChange} swatches={swatches} />
+          <ColorPicker value={normHex(value) ?? "#000000"} onChange={onChange} swatches={swatches} onNone={onNone ? () => { onNone(); setOpen(false); } : undefined} noneOn={onNone ? isNoColor(value) : undefined} />
         </div>,
         document.body,
       )}

@@ -37,7 +37,7 @@ import { DEFAULT_DRAW_LOOK, type DrawLook } from "@/lib/vector-editor/draw-look"
 import { ImageTracePanel } from "@/components/vector-editor/image-trace-panel";
 import { useContextMenu, type ContextMenuItem } from "@/components/context-menu";
 import { useSplitWidth } from "@/components/split-handle";
-import { ColorInput } from "@/components/color-picker";
+import { CHECKER_BG, ColorInput } from "@/components/color-picker";
 import { usePathActions } from "@/components/vector-editor/use-path-actions";
 import { clearAllDrafts } from "@/lib/vector-editor/draft-store";
 import { useReportUnsaved } from "@/components/save-bar";
@@ -95,7 +95,7 @@ const BG_LIST: { key: Exclude<Bg, "custom">; label: string; swatch: string }[] =
   { key: "white", label: "ขาว", swatch: "#FFFFFF" },
   { key: "mid", label: "เทากลาง", swatch: "#A9A8A3" },
   { key: "dark", label: "เข้ม", swatch: "#2F2F2E" },
-  { key: "checker", label: "ตาราง (ดูส่วนโปร่งใส)", swatch: "repeating-conic-gradient(#ddd 0 25%, #fff 0 50%) 0 0 / 8px 8px" },
+  { key: "checker", label: "ตาราง (ดูส่วนโปร่งใส)", swatch: CHECKER_BG },
 ];
 /** สีพื้นหลังแบบสีเดียว (ใช้ตอน "อาร์ตบอร์ดใช้สีเดียวกัน") · ตาราง = อาร์ตบอร์ดขาวเหมือนเดิม */
 const BG_SOLID: Record<Exclude<Bg, "custom">, string | null> = { light: "#E9E8E4", white: "#FFFFFF", mid: "#A9A8A3", dark: "#2F2F2E", checker: null };

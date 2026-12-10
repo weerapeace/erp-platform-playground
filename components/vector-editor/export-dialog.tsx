@@ -52,8 +52,8 @@ export type VectorExportDialogProps = {
 };
 type UiScope = ExportScope | "all";
 type Dest = "download" | "library" | "both";
-type LastExport = { format: ExportFormat; dpi: number; bg: "transparent" | "white"; margin: number; split: boolean; dest: Dest; albumId: string; outlineText: boolean; size: SizePref };
-const LAST_DEFAULT: LastExport = { format: "png", dpi: EXPORT_DEFAULT_DPI, bg: "transparent", margin: 0, split: false, dest: "download", albumId: "", outlineText: true, size: SIZE_PREF_DEFAULT };
+type LastExport = { format: ExportFormat; dpi: number; bg: "transparent" | "white"; margin: number; split: boolean; dest: Dest; albumId: string; outlineText: boolean; outlineStrokes: boolean; size: SizePref };
+const LAST_DEFAULT: LastExport = { format: "png", dpi: EXPORT_DEFAULT_DPI, bg: "transparent", margin: 0, split: false, dest: "download", albumId: "", outlineText: true, outlineStrokes: false, size: SIZE_PREF_DEFAULT };
 const parseLast = (v: unknown): LastExport | null => {
   if (!v || typeof v !== "object") return null;
   const o = v as Partial<LastExport>;
@@ -64,6 +64,7 @@ const parseLast = (v: unknown): LastExport | null => {
     margin: typeof o.margin === "number" && o.margin >= 0 && o.margin <= 50 ? o.margin : 0,
     split: o.split === true, dest: o.dest === "library" || o.dest === "both" ? o.dest : "download",
     albumId: typeof o.albumId === "string" ? o.albumId : "", outlineText: o.outlineText !== false,
+    outlineStrokes: o.outlineStrokes === true,
     size: parseSizePref(o.size),
   };
 };
@@ -130,6 +131,7 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
   const [destPick, setDest] = useState<Dest>(last.dest);
   const [albumId, setAlbumId] = useState<string>(last.albumId);
   const [outlineText, setOutlineText] = useState<boolean>(last.outlineText);
+  const [outlineStrokes, setOutlineStrokes] = useState<boolean>(last.outlineStrokes);
   // ขนาดภาพแบบ Photoshop: หน่วย · ล็อกสัดส่วน · ปุ่มด่วนที่เลือก (null = กำหนดเอง) · ขนาดที่พิมพ์เอง (มม.)
   const [unit, setUnit] = useState<SizeUnit>(last.size.unit);
   const [lock, setLock] = useState<boolean>(last.size.lock);
@@ -140,7 +142,7 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
   const touch = <T,>(f: (v: T) => void) => (v: T) => { touched.current = true; f(v); };
   useEffect(() => {
     if (touched.current) return;
-    setFormat(last.format); setDpi(last.dpi); setBg(last.bg); setMargin(last.margin); setSplit(last.split); setDest(last.dest); setAlbumId(last.albumId); setOutlineText(last.outlineText);
+    setFormat(last.format); setDpi(last.dpi); setBg(last.bg); setMargin(last.margin); setSplit(last.split); setDest(last.dest); setAlbumId(last.albumId); setOutlineText(last.outlineText); setOutlineStrokes(last.outlineStrokes);
     setUnit(last.size.unit); setLock(last.size.lock); setPreset(last.size.preset); setCustom(null);
   }, [last]);
   const split = splitPick && scope === "selection" && p.selectedVids.length > 1 && !isAll;
@@ -239,12 +241,13 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
     svg: p.svg, mmPerUnit: p.mmPerUnit, images: p.images, format: fmt, scope: exportScope, vids: p.selectedVids,
     dpi: split ? effDpi : dpi, background: bg, marginMm: margin, pdfMode: mode, baseName: p.fileName, page: p.page, pages: p.pages, fontFor: p.fontFor,
     outlineText: fmt === "svg" && outlineText,
+    outlineStrokes: (fmt === "svg" || (fmt === "pdf" && mode === "vector")) && outlineStrokes,
     // ขนาดที่พิมพ์ใช้กับทุกปลายทาง (ดาวน์โหลด · คลังรูปกลาง · Drive · คัดลอก PNG) · แยกทีละชิ้น = ใช้ dpi เทียบเท่า (แต่ละชิ้นขนาดต่างกัน)
     pixelSize: !split && outPx && (fmt === "png" || fmt === "jpg" || (fmt === "pdf" && mode === "raster")) ? outPx : undefined,
   });
   /** ไฟล์ที่จะดาวน์โหลด/บันทึก — ทุกหน้า = PDF ไฟล์เดียว */
   const produce = () => (isAll && p.allPages
-    ? makeAllPagesPdf({ pages: p.allPages(), images: p.images, pdfMode: mode, dpi, baseName: p.fileName, fontFor: p.fontFor })
+    ? makeAllPagesPdf({ pages: p.allPages(), images: p.images, pdfMode: mode, dpi, baseName: p.fileName, fontFor: p.fontFor, outlineStrokes: mode === "vector" && outlineStrokes })
     : makeExport(req(format)));
   /** ต่อท้ายข้อความแจ้งผล: ข้อความแปลงเป็นเส้น / เปลี่ยนเป็นแบบภาพเพราะฟอนต์ขาด */
   const pdfNote = (r: ExportResult) => (r.fellBack
@@ -264,7 +267,7 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
     if (!out.length) throw new Error("ชิ้นที่เลือกไม่มีขนาด (อาจเป็นข้อความหรือชิ้นที่ซ่อนอยู่)");
     return out;
   };
-  const remember = () => { touched.current = true; setLast({ format: pickedFormat, dpi, bg, margin, split: splitPick, dest: destPick, albumId, outlineText, size: { unit, lock, preset } }); };
+  const remember = () => { touched.current = true; setLast({ format: pickedFormat, dpi, bg, margin, split: splitPick, dest: destPick, albumId, outlineText, outlineStrokes, size: { unit, lock, preset } }); };
   const fail = (e: unknown) => toast.error((e as Error).message || "ส่งออกไม่สำเร็จ ลองใหม่อีกครั้ง");
   const empty = scope === "selection" && (!hasSel || info?.empty);
 
@@ -438,6 +441,11 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
           {format === "png" && (
             <Row label="พื้นหลัง">
               <Seg value={bg} onChange={touch(setBg)} options={[{ key: "transparent", label: "โปร่งใส" }, { key: "white", label: "สีขาว" }]} />
+            </Row>
+          )}
+          {(format === "svg" || (format === "pdf" && mode === "vector")) && (
+            <Row label="เส้นขอบ">
+              <Seg value={outlineStrokes ? 1 : 0} onChange={(v) => touch(setOutlineStrokes)(v === 1)} options={[{ key: 0, label: "คงเป็นเส้น (แก้ความหนาต่อได้)" }, { key: 1, label: "แปลงเส้นเป็นรูปทรง (เลเซอร์/โรงงาน)" }]} />
             </Row>
           )}
           {format === "svg" && (info?.warnings.text ?? 0) > 0 && (

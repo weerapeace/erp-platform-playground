@@ -257,3 +257,17 @@ function smoothLoop(sc: PScope, p: PItem, tol: number): PItem {
   }
   return new sc.Path({ segments: segs, closed: true, insert: false });
 }
+
+/**
+ * แปลงเส้นขอบเป็นรูปทรง ตามตำแหน่งเส้น (2026-12-10)
+ *   กึ่งกลาง = outlineStrokeD ตามเดิม · ด้านใน = เส้นหนา 2 เท่า ∩ รูปทรง · ด้านนอก = เส้นหนา 2 เท่า − รูปทรง
+ */
+export function alignedOutlineD(sc: PScope, d: string, spec: StrokeSpec, align: "center" | "inside" | "outside"): string {
+  if (align === "center") return outlineStrokeD(sc, d, spec);
+  const o = outlineStrokeD(sc, d, { ...spec, width: spec.width * 2 });
+  if (!o) return "";
+  const band = new sc.CompoundPath({ pathData: o, insert: false });
+  const shape = new sc.CompoundPath({ pathData: d, insert: false });
+  const res = align === "inside" ? band.intersect(shape, { insert: false }) : band.subtract(shape, { insert: false });
+  return (res?.pathData as string) ?? "";
+}

@@ -15,7 +15,8 @@ import {
   cloneSubs, insertNode, joinOpen, nearestOnPath, node as mkNode, parsePath, serializePath, splitAt, toggleSmooth, transformSubs, type PNode, type SubPath,
 } from "@/lib/vector-editor/path-model";
 
-import { BOOL_LABEL, booleanShapes, keepShapes, knifeShape, loadPaper, outlineStrokeD, type BoolOp, type KeepOp } from "@/lib/vector-editor/boolean";
+import { BOOL_LABEL, alignedOutlineD, booleanShapes, keepShapes, knifeShape, loadPaper, type BoolOp, type KeepOp } from "@/lib/vector-editor/boolean";
+import { STROKE_ALIGN_ATTR, effectiveAlign, isClosedD, parseStrokeAlign } from "@/lib/vector-editor/stroke-align";
 import { readLook, setStyleProps } from "@/lib/vector-editor/scene-style";
 
 const SVGNS = "http://www.w3.org/2000/svg";
@@ -485,7 +486,8 @@ export function usePathActions({ scene, history, refresh, selection, setSelectio
       const join = st["stroke-linejoin"] === "round" ? "round" : st["stroke-linejoin"] === "bevel" ? "bevel" : "miter";
       const cap = st["stroke-linecap"] === "round" ? "round" : st["stroke-linecap"] === "square" ? "square" : "butt";
       let out = "";
-      try { out = outlineStrokeD(sc, d, { width: parseFloat(st["stroke-width"] ?? "1") || 1, join, cap, miterLimit: parseFloat(st["stroke-miterlimit"] ?? "4") || 4 }); } catch { out = ""; }
+      const al = effectiveAlign(parseStrokeAlign(el.getAttribute(STROKE_ALIGN_ATTR)), ["rect", "circle", "ellipse", "polygon"].includes(tag(el)) || isClosedD(d));
+      try { out = alignedOutlineD(sc as never, d, { width: parseFloat(st["stroke-width"] ?? "1") || 1, join, cap, miterLimit: parseFloat(st["stroke-miterlimit"] ?? "4") || 4 }, al); } catch { out = ""; }
       if (out) jobs.push({ vid: v, d: out, color: st.stroke, hasFill: !!st.fill && st.fill !== "none" });
     }
     if (!jobs.length) { toast.error("แปลงเส้นขอบไม่สำเร็จ"); return; }

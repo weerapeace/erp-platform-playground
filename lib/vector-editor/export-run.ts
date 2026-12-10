@@ -18,6 +18,7 @@ import {
   type Box, type DrawOp, type ExportFormat, type ExportScope, type ExportWarnings, type Seg,
 } from "./export";
 import { effectiveDpi, sizeWarning } from "./export-size";
+import { outlineStrokesInSvg } from "./outline-strokes";
 
 export type PdfMode = "vector" | "raster";
 export type ExportRequest = {
@@ -31,6 +32,8 @@ export type ExportRequest = {
   outlineText?: boolean;
   /** PNG/JPG/PDF แบบภาพ: ขนาดพิกเซลที่ผู้ใช้กำหนดเอง (ช่องกว้าง×สูง) · ไม่ส่ง = คิดจาก dpi · สัดส่วนต่างจากชิ้นงาน = ยืด/บีบตามนั้น */
   pixelSize?: { w: number; h: number };
+  /** SVG/PDF: แปลงเส้นขอบเป็นรูปทรงก่อน (งานเลเซอร์/โรงงาน · เคารพตำแหน่งเส้น ใน/กลาง/นอก) */
+  outlineStrokes?: boolean;
 };
 export type ExportResult = {
   blob: Blob; name: string; mime: string; px?: { w: number; h: number; dpi: number; scaled: boolean }; box: Box;
@@ -249,7 +252,8 @@ async function rasterPdf(pngs: { png: Blob; box: Box; mmPerUnit: number }[], tit
 
 /* ───────── รวม ───────── */
 
-export async function makeExport(r: ExportRequest): Promise<ExportResult> {
+export async function makeExport(r0: ExportRequest): Promise<ExportResult> {
+  const r = r0.outlineStrokes && (r0.format === "svg" || r0.format === "pdf") ? { ...r0, svg: (await outlineStrokesInSvg(r0.svg)).svg } : r0;
   const vids = r.scope === "selection" && r.vids?.length ? r.vids : null;
   if (r.scope === "selection" && !vids) throw new Error("ยังไม่ได้เลือกชิ้นงาน — คลิกเลือกในภาพหรือในโครงสร้างก่อน");
   const resolveHref = imageHrefResolver(r.images);
@@ -307,10 +311,12 @@ export type AllPagesRequest = {
   pdfMode: PdfMode; dpi?: number; baseName: string;
   onProgress?: (done: number, total: number) => void;
   fontFor?: FontResolver;
+  outlineStrokes?: boolean;
 };
 /** ทุกหน้า → PDF ไฟล์เดียว (ข้ามชิ้นที่ซ่อน · ขนาดหน้า = ขนาดจริงของแต่ละหน้า) */
-export async function makeAllPagesPdf(r: AllPagesRequest): Promise<ExportResult & { pages: number }> {
-  if (!r.pages.length) throw new Error("ไฟล์นี้ไม่มีหน้าให้ส่งออก");
+export async function makeAllPagesPdf(r0: AllPagesRequest): Promise<ExportResult & { pages: number }> {
+  if (!r0.pages.length) throw new Error("ไฟล์นี้ไม่มีหน้าให้ส่งออก");
+  const r = r0.outlineStrokes ? { ...r0, pages: await Promise.all(r0.pages.map(async (pg) => ({ ...pg, svg: (await outlineStrokesInSvg(pg.svg)).svg }))) } : r0;
   const resolveHref = imageHrefResolver(r.images);
   const name = exportFileName(r.baseName, "pdf", { scope: "page" }).replace(/\.pdf$/, "-ทุกหน้า.pdf");
   const title = name.replace(/\.pdf$/, "");

@@ -8,6 +8,7 @@ import path from "node:path";
 import { erpIconDef } from "@/lib/erp-icons";
 import { iconMeaning } from "@/lib/icon-registry";
 import { EDITOR_TOOLS, EDITOR_PANELS } from "@/lib/vector-editor/registry";
+import { STROKE_ALIGNS } from "@/lib/vector-editor/stroke-align";
 
 const ROOT = path.resolve(__dirname, "../..");
 const walk = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap((d) => {
@@ -31,6 +32,9 @@ describe("ไอคอน Vector Editor มีครบในชุดกลา�
   it("เครื่องมือ + แผง ในทะเบียน", () => {
     const miss = [...EDITOR_TOOLS.map((t) => t.icon), ...EDITOR_PANELS.map((p) => p.icon)].filter((k) => k && !ok(k));
     expect(miss).toEqual([]);
+  });
+  it("ปุ่มตำแหน่งเส้น (นอก/กลาง/ใน)", () => {
+    expect(STROKE_ALIGNS.map((a) => a.icon).filter((k) => !ok(k))).toEqual([]);
   });
   it("ทุกชื่อไอคอนในไฟล์ของตัวแก้ไข", () => {
     const miss: string[] = [];

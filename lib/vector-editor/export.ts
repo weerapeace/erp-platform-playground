@@ -8,6 +8,15 @@
  *   สีไล่เฉด/ลาย = ใช้สีแรกแทน · มาสก์/ฟิลเตอร์ = ข้าม (หน้าจอแจ้งเตือนจาก warnings)
  */
 import { attr, localTag, parseXml, serializeXml, type XEl, type XNode } from "./svg-xml";
+import { OUTSIDE_RECT_D, STROKE_ALIGN_ATTR, isClosedD, parseStrokeAlign, type StrokeAlign } from "./stroke-align";
+
+/** ตำแหน่งเส้นที่ใช้จริงของชิ้น (เส้นเปิด/ไม่มีเส้น = กึ่งกลาง) */
+function alignOf(el: XEl, tag: string, d: string): StrokeAlign {
+  const a = parseStrokeAlign(attr(el, STROKE_ALIGN_ATTR));
+  if (a === "center") return a;
+  const closed = tag === "rect" || tag === "circle" || tag === "ellipse" || tag === "polygon" || (tag === "path" && isClosedD(d));
+  return closed ? a : "center";
+}
 
 export type ExportFormat = "png" | "jpg" | "svg" | "pdf";
 export type ExportScope = "page" | "selection";
@@ -408,6 +417,14 @@ export function collectDrawOps(svg: string, opt: { onlyVids?: Iterable<string> |
     const fill = s.fill && tag !== "line" ? { ...s.fill, a: s.fill.a * s.fo * s.op } : null;
     const stroke = s.stroke && s.sw > 0 ? { ...s.stroke, a: s.stroke.a * s.so * s.op } : null;
     if (!fill && !stroke) return;
+    const al = stroke ? alignOf(el, tag, d) : "center";
+    if (al !== "center") {
+      // ด้านใน/นอก: พื้นวาดตามปกติ · เส้นหนา 2 เท่า ตัดด้วยรูปทรง (ใน) / ด้านนอกรูปทรง (นอก)
+      if (fill) ops.push({ kind: "path", segs, fill, stroke: null, strokeWidth: 0, evenOdd: s.evenOdd, join: s.join, cap: s.cap, dash: [], clips });
+      const own = al === "inside" ? { segs, evenOdd: s.evenOdd } : { segs: [...pathToSegs(OUTSIDE_RECT_D, m), ...segs], evenOdd: true };
+      ops.push({ kind: "path", segs, fill: null, stroke, strokeWidth: s.sw * scale * 2, evenOdd: s.evenOdd, join: s.join, cap: s.cap, dash: s.dash.map((x) => x * scale), clips: [...clips, own] });
+      return;
+    }
     ops.push({ kind: "path", segs, fill, stroke, strokeWidth: s.sw * scale, evenOdd: s.evenOdd, join: s.join, cap: s.cap, dash: s.dash.map((x) => x * scale), clips });
   };
 
@@ -471,6 +488,7 @@ export function buildExportSvg(svg: string, o: BuildSvgOptions): { svg: string; 
   const margin = (o.marginMm ?? 0) / (o.mmPerUnit || 1);
   if (margin > 0) box = { x: box.x - margin, y: box.y - margin, w: box.w + 2 * margin, h: box.h + 2 * margin };
 
+  let saSeq = 0;
   const clean = (list: XNode[], selecting: boolean): XNode[] => {
     const out: XNode[] = [];
     for (const n of list) {
@@ -483,10 +501,28 @@ export function buildExportSvg(svg: string, o: BuildSvgOptions): { svg: string; 
       const selfOn = !!only && n.attrs.some(([k, v]) => k === "data-vid" && only.has(v));
       // โหมดเลือก: เก็บ defs/style เสมอ · ชิ้นที่ไม่เกี่ยวกับที่เลือก = ทิ้ง
       if (selecting && only && !selfOn && !SKIP_WALK.has(tag) && !keepEl(n, only)) continue;
-      const attrs = n.attrs.filter(([k]) => !k.startsWith("data-ve-") && k !== "data-vid").map(([k, v]): [string, string] => {
+      const attrs = n.attrs.filter(([k]) => !k.startsWith("data-ve-") && k !== "data-vid" && k !== STROKE_ALIGN_ATTR).map(([k, v]): [string, string] => {
         if ((k === "href" || k === "xlink:href") && o.resolveHref) { const r = o.resolveHref(v); return [k, r ?? v]; }
         return [k, v];
       });
+      // ตำแหน่งเส้นด้านใน/นอก: SVG ไม่มีคำสั่งนี้ → แตกเป็น พื้น + เส้นหนา 2 เท่าที่ตัดด้วย clipPath (ไฟล์ไปเปิดที่ไหนก็เหมือนจอ)
+      const sd = attr(n, STROKE_ALIGN_ATTR) ? shapeToD(n) : null;
+      const al = sd && p.stroke && p.stroke !== "none" ? alignOf(n, tag, sd) : "center";
+      if (sd && al !== "center") {
+        const id = `ve-sa-${++saSeq}`;
+        const sw = num(p["stroke-width"], 1);
+        const outer = attrs.filter(([k]) => k === "transform" || k === "clip-path" || k === "mask" || k === "opacity" || k === "id");
+        const inner = attrs.filter(([k]) => !["transform", "clip-path", "mask", "opacity", "id"].includes(k));
+        const styled = (extra: string): [string, string][] => { const st = inner.find(([k]) => k === "style")?.[1]; return [...inner.filter(([k]) => k !== "style"), ["style", `${st ? st.replace(/;?s*$/, ";") : ""}${extra}`]]; };
+        const clipD = al === "inside" ? sd : `${OUTSIDE_RECT_D} ${sd}`;
+        const clipRule = al === "inside" ? (p["fill-rule"] === "evenodd" ? "evenodd" : "nonzero") : "evenodd";
+        out.push({ t: "el", tag: "g", attrs: outer, children: [
+          { t: "el", tag: "clipPath", attrs: [["id", id], ["clipPathUnits", "userSpaceOnUse"]], children: [{ t: "el", tag: "path", attrs: [["d", clipD], ["clip-rule", clipRule]], children: [] }] },
+          ...(p.fill !== "none" ? [{ t: "el" as const, tag: n.tag, attrs: styled("stroke:none"), children: [] }] : []),
+          { t: "el", tag: n.tag, attrs: [...styled(`fill:none;stroke-width:${Math.round(sw * 2 * 10000) / 10000}`), ["clip-path", `url(#${id})`]], children: [] },
+        ] });
+        continue;
+      }
       // ของใน defs/clipPath/symbol/gradient = ของอ้างอิง ต้องเก็บครบทั้งก้อน (ไม่งั้นกรอบตัดขอบว่าง → ภาพหายหมด · ตัวอักษรที่แปลงเป็นเส้นหาย)
       out.push({ t: "el", tag: n.tag, attrs, children: clean(n.children, selecting && !selfOn && !SKIP_WALK.has(tag)) });
     }

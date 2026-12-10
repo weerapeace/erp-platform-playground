@@ -1817,9 +1817,10 @@ export const SHARED_PARTS: SharedPart[] = [
 
   // ช่องกรอก
   {
-    key: "color-picker", label: "เลือกสี", code: "ColorPicker / ColorInput", category: "input",
+    key: "color-picker", label: "เลือกสี", code: "ColorPicker / ColorInput / ColorChip", category: "input",
     source: { path: "components/color-picker" },
     what: "แผงเลือกสีแบบลากได้ + ช่องรหัสสี ใช้ง่ายกว่าช่องสีของเบราว์เซอร์ · สีที่ใช้ล่าสุด 8 สี (จำในเครื่อง) · 💧 ดูดสีจากจอ (Chrome/Edge)",
+    // ColorChip = ช่องโชว์สี (สีใส = ตารางหมากรุก) · ColorInput onNone = ปุ่ม "ไม่มีสี" ช่องแรก (2026-12-10)
   },
   {
     key: "color-family-picker", label: "เลือกสีแบบแม่สี → เฉดย่อย", code: "ColorFamilyPicker · useColorFamilies · lib/color-families", category: "input",
