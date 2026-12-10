@@ -57,7 +57,7 @@ export function CharacterControls({ spec, onChange, library, sample }: Props) {
     <div className="space-y-2">
       <div className="flex items-center gap-1.5">
         <div className="min-w-0 flex-1"><FontSelect value={spec.family} onChange={pickFont} options={options} googleFonts={GOOGLE_THAI_FONTS.map((g) => g.family)} sample={text} size="sm" /></div>
-        <button type="button" onClick={toggleFav} title={isFav ? "เอาออกจากฟอนต์โปรด" : "เพิ่มเป็นฟอนต์โปรด"} aria-label="ฟอนต์โปรด" className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#E6E5E1] text-[14px] ${isFav ? "text-[#D68A00]" : "text-[#8A8984]"} hover:bg-[#F6F6F4]`}><Icon name={isFav ? "star-filled" : "star"} /></button>
+        <button type="button" onClick={toggleFav} title={isFav ? "เอาออกจากฟอนต์โปรด" : "เพิ่มเป็นฟอนต์โปรด"} aria-label="ฟอนต์โปรด" className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#E6E5E1] text-[14px] ${isFav ? "text-[#D68A00]" : "text-[#8A8984]"} hover:bg-[#F6F6F4]`}><Icon name={"star"} /></button>
       </div>
       <div className="grid grid-cols-3 gap-1.5">
         <label className="space-y-0.5"><span className="text-[10px] text-[#8A8984]">ขนาด</span><StepInput value={spec.sizeMm} step={0.5} min={0.5} unit="มม." className="h-7 text-[12px]" ariaLabel="ขนาดตัวอักษร มม." onChange={(n) => n != null && n > 0 && onChange({ sizeMm: n }, "char:size")} /></label>

@@ -66,7 +66,7 @@ export function TextModal({ open, phone, onClose, initial, library, onSave }: Pr
         className="w-full rounded-lg border border-[#E6E5E1] px-3 py-2 text-[15px] focus:border-[#1C1C1B] focus:outline-none" />
       <div className="flex items-center gap-2">
         <div className="min-w-0 flex-1"><FontSelect value={spec.family} onChange={(v) => set({ family: v })} options={options} googleFonts={googleNames} sample={spec.text.split("\n")[0] || "ทดสอบ ภาษาไทย ABC"} size="sm" /></div>
-        <button type="button" onClick={toggleFav} title={isFav ? "เอาออกจากฟอนต์โปรด" : "เพิ่มเป็นฟอนต์โปรด"} aria-label="ฟอนต์โปรด" className={`flex h-8 w-8 items-center justify-center rounded-md border border-[#E6E5E1] text-[15px] ${isFav ? "text-[#D68A00]" : "text-[#8A8984]"} hover:bg-[#F6F6F4]`}><Icon name={isFav ? "star-filled" : "star"} /></button>
+        <button type="button" onClick={toggleFav} title={isFav ? "เอาออกจากฟอนต์โปรด" : "เพิ่มเป็นฟอนต์โปรด"} aria-label="ฟอนต์โปรด" className={`flex h-8 w-8 items-center justify-center rounded-md border border-[#E6E5E1] text-[15px] ${isFav ? "text-[#D68A00]" : "text-[#8A8984]"} hover:bg-[#F6F6F4]`}><Icon name={"star"} /></button>
       </div>
       <div className="grid grid-cols-3 gap-2">
         <label className="space-y-1"><span className="text-[11px] text-[#8A8984]">ขนาด (มม.)</span><StepInput value={spec.sizeMm} step={0.5} min={0.5} unit="มม." className="h-8" onChange={(n) => n != null && n > 0 && set({ sizeMm: n })} /></label>
