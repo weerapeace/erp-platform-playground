@@ -112,7 +112,7 @@ export function useSheetCardMenu(d: CardMenuDeps) {
       .map(([key, label, day]) => ({ type: "radio" as const, key, label, hint: dayLabel(day, t), checked: current === day, onSelect: () => onPick(day) })),
     { type: "submenu", key: "pick", icon: "calendar", label: t("เลือกวัน…", "Pick a date…"), width: 260, render: (close) => <DayPick initial={current} t={t} onPick={(day) => { onPick(day); close(); }} /> },
     { type: "divider", key: "d" },
-    { key: "none", icon: "calendar-off", label: t("ไม่มีกำหนดส่ง", "No deadline"), disabled: current === null, onSelect: () => onPick(null) },
+    { key: "none", icon: "circle-x", label: t("ไม่มีกำหนดส่ง", "No deadline"), disabled: current === null, onSelect: () => onPick(null) },
   ];
 
   function itemsForSheet(s: DesignSheetListItem): ContextMenuItem[] {
@@ -120,7 +120,7 @@ export function useSheetCardMenu(d: CardMenuDeps) {
     const curDay = s.deadline ? String(s.deadline).slice(0, 10) : null;
     const link = sheetLink(s.id);
     const items: ContextMenuItem[] = [
-      { key: "open", icon: "external-link", label: t("เปิดใบงาน", "Open sheet"), shortcut: "Enter", onSelect: () => d.openDetail(s.id) },
+      { key: "open", icon: "eye", label: t("เปิดใบงาน", "Open sheet"), shortcut: "Enter", onSelect: () => d.openDetail(s.id) },
     ];
     if (d.canEdit) {
       items.push(d.isDesktop
@@ -137,11 +137,11 @@ export function useSheetCardMenu(d: CardMenuDeps) {
     items.push({ key: "copy", icon: "link", label: t("คัดลอกลิงก์", "Copy link"), shortcut: "L", onSelect: () => {
       void navigator.clipboard?.writeText(link).then(() => d.say("success", t(`คัดลอกลิงก์ ${s.code} แล้ว`, `Copied link to ${s.code}`)), () => d.say("error", t("คัดลอกไม่ได้", "Couldn't copy")));
     } });
-    items.push({ key: "tab", icon: "window", label: t("เปิดในแท็บใหม่", "Open in new tab"), shortcut: "O", onSelect: () => { window.open(link, "_blank", "noopener"); } });
+    items.push({ key: "tab", icon: "external-link", label: t("เปิดในแท็บใหม่", "Open in new tab"), shortcut: "O", onSelect: () => { window.open(link, "_blank", "noopener"); } });
     if (d.canEdit) {
       items.push({ type: "submenu", key: "note", icon: "note", label: s.note ? t("แก้โน้ต", "Edit note") : t("เพิ่มโน้ต", "Add note"), shortcut: "N", width: 300,
         render: (close) => <NoteEdit initial={s.note ?? ""} t={t} onCancel={close} onSave={(v) => { close(); void setFieldMany("note", new Map([[s.id, v.trim() || null]]), () => t(`บันทึกโน้ต ${s.code} แล้ว`, `Saved note on ${s.code}`)); }} /> });
-      items.push({ key: "select", icon: "checkbox", label: t("เลือกหลายใบ…", "Select multiple…"), shortcut: "M", onSelect: () => d.startSelect(s.id) });
+      items.push({ key: "select", icon: "square-check", label: t("เลือกหลายใบ…", "Select multiple…"), shortcut: "M", onSelect: () => d.startSelect(s.id) });
       items.push({ key: "trash", icon: "trash", label: t("ย้ายไปถังขยะ", "Move to trash"), danger: true, onSelect: () => void trashMany([s.id]) });
     }
     return items;

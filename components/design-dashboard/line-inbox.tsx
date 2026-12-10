@@ -25,6 +25,7 @@ import {
   type LineInboxItem, type LineInboxTab, type MergeSheetOption,
 } from "@/lib/design-line-inbox-shared";
 import { DateInput } from "@/components/date-input";
+import { useContextMenu, type ContextMenuItem } from "@/components/context-menu";
 
 const API = "/api/design-sheets/line-inbox";
 const TABS: LineInboxTab[] = ["pending", "rejected", "converted"];
@@ -82,6 +83,21 @@ export function LineInboxDrawer({ open, onClose, canEdit, isAdmin, sheets, onCon
   const [setupKey, setSetupKey] = useState(0);
   const [consoleOpen, setConsoleOpen] = useState(false);
   const [mergeFrom, setMergeFrom] = useState<LineInboxItem | null>(null);
+  // 🖱️ คลิกขวา/กดค้างที่รายการ = คำสั่งเดียวกับปุ่มในแถว (ของกลาง components/context-menu)
+  const ctx = useContextMenu();
+  const rowMenu = (it: LineInboxItem): ContextMenuItem[] => {
+    const m: ContextMenuItem[] = [];
+    if (it.sheet?.id) m.push({ key: "view", icon: "external-link", label: t("เปิดดูใบงาน", "View sheet"), shortcut: "Enter", onSelect: () => onOpenSheet(it.sheet!.id) });
+    if (!canEdit || busyId === it.id) return m;
+    if (it.status === "pending") {
+      m.push({ key: "convert", icon: "plus", label: t("เปิดใบงาน", "Open sheet"), shortcut: "Enter", onSelect: () => onConvert(it) });
+      m.push({ key: "merge", icon: "link", label: t("รวมกับงาน…", "Merge…"), shortcut: "M", onSelect: () => setMergeFrom(it) });
+      if (it.ai_error) m.push({ key: "reread", icon: "sparkles", label: t("AI อ่านใหม่", "Re-read"), shortcut: "R", onSelect: () => void act(it, "reread") });
+      m.push({ key: "reject", icon: "ban", label: t("ไม่ใช่งาน", "Not a job"), shortcut: "X", danger: true, onSelect: () => void act(it, "reject") });
+    }
+    if (it.status === "rejected") m.push({ key: "restore", icon: "arrow-back-up", label: t("กู้คืน", "Restore"), shortcut: "U", onSelect: () => void act(it, "restore") });
+    return m;
+  };
 
   const load = useCallback(async () => {
     setLoading(true); setError(null);
@@ -198,7 +214,8 @@ export function LineInboxDrawer({ open, onClose, canEdit, isAdmin, sheets, onCon
                 {items.map((it) => (
                   <InboxRow key={it.id} it={it} canEdit={canEdit} busy={busyId === it.id}
                     expanded={!!expanded[it.id]} onToggle={() => setExpanded((m) => ({ ...m, [it.id]: !m[it.id] }))}
-                    onConvert={() => onConvert(it)} onAct={(a) => void act(it, a)} onMerge={() => setMergeFrom(it)} onOpenSheet={onOpenSheet} />
+                    onConvert={() => onConvert(it)} onAct={(a) => void act(it, a)} onMerge={() => setMergeFrom(it)} onOpenSheet={onOpenSheet}
+                    menuProps={ctx.bind(() => rowMenu(it), { title: it.name ?? undefined })} />
                 ))}
               </ul>
             )}
@@ -210,20 +227,23 @@ export function LineInboxDrawer({ open, onClose, canEdit, isAdmin, sheets, onCon
         <MergeDialog from={mergeFrom} drafts={items.filter((x) => x.status === "pending" && x.id !== mergeFrom.id)} sheets={sheets}
           busy={busyId === mergeFrom.id} onClose={() => setMergeFrom(null)} onMerge={merge} />
       )}
+      {ctx.element}
       {isAdmin && consoleOpen && <LineConsole open={consoleOpen} onClose={() => { setConsoleOpen(false); setSetupKey((k) => k + 1); }} />}
     </>
   );
 }
 
-function InboxRow({ it, canEdit, busy, expanded, onToggle, onConvert, onAct, onMerge, onOpenSheet }: {
+function InboxRow({ it, canEdit, busy, expanded, onToggle, onConvert, onAct, onMerge, onOpenSheet, menuProps }: {
   it: LineInboxItem; canEdit: boolean; busy: boolean; expanded: boolean; onToggle: () => void;
   onConvert: () => void; onAct: (a: "reject" | "restore" | "reread") => void; onMerge: () => void; onOpenSheet: (id: string) => void;
+  /** คลิกขวา/กดค้าง = เมนูคำสั่ง (ctx.bind ของเมนูคลิกขวากลาง) */
+  menuProps?: ReturnType<ReturnType<typeof useContextMenu>["bind"]>;
 }) {
   const t = useT();
   const deadline = shortDate(it.deadline);
   const longText = (it.text ?? "").length > 90 || (it.text ?? "").includes("\n");
   return (
-    <li className="px-3 py-2.5">
+    <li className="px-3 py-2.5" {...menuProps}>
       <div className="flex gap-3">
         <div className="flex shrink-0 gap-1">
           {it.images.length === 0

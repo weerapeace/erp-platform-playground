@@ -197,7 +197,7 @@ function SheetMenu({ state, onClose }: { state: State; onClose: () => void }) {
       {top && (
         <button type="button" onClick={() => setStack((s) => s.slice(0, -1))}
           className="mb-1 flex h-10 items-center gap-1 rounded-lg px-2 text-[13px] text-slate-500 active:bg-slate-100">
-          <Icon value="i:chevron-left" /> {t("กลับ", "Back")}
+          <Icon value="i:arrow-left" /> {t("กลับ", "Back")}
         </button>
       )}
       {top?.render ? top.render(onClose) : (
