@@ -10,7 +10,7 @@
 import type { StageBox, StageLabel, StageModel, StagePlate, StageDraggable, StageHandles, StagePrism } from "./engine";
 import { drawBuildingExterior, drawDecor, type ExtOut } from "./exterior";
 import {
-  rackColor, stockZoneColor, rackLevelHeights, shade, aisleWarnings, wallSegments, openingSeg, doorClearance, isOpening, WALL_T, openingVert, OPENING_MAX_TOP, partStyle, wallGlassFrom, floorNeighbor, stairHoles, stairTopEdge, kelvinHex, lampKelvin, rackTotalHeight, rackTotalLimit,
+  rackColor, stockZoneColor, rackLevelHeights, shade, aisleWarnings, wallSegments, openingSeg, doorClearance, isOpening, WALL_T, openingVert, OPENING_MAX_TOP, partStyle, wallGlassFrom, floorNeighbor, stairHoles, stairTopEdge, kelvinHex, lampKelvin, lampElev, rackTotalHeight, rackTotalLimit,
   parkArea, toStage, lampZone, lampWatts, type ParkArea, paintZoneColor, paintLegend,
   itemColor, itemBaseSize, mobileUnits, MOBILE_UNIT_D, MOBILE_GAP, PACK_TABLE_H, boxColor, boxesOfStack, boxesInBin, binCounts, holderIdOf, glassLevelsOf, type WhBox, type WhBinItem,
   type WhLayoutTree, type WhStockZone, type WhRack, type WhZoneKind, type WhFloorPart, type WallSeg, type WhFloorZone, type WhFloorItem,
@@ -668,7 +668,7 @@ function zoneModel(zn: WhFloorZone, o: Opts, W: number, D: number, boxes: StageB
 function drawItem(it: WhFloorItem, o: Opts, out: StageBox[], labels: StageLabel[]) {
   const sel = isPicked(o, "item", it.id), hit = o.hits?.includes(it.id);
   const pick = `i:${it.id}`, dragId = o.editable ? it.id : undefined;
-  const c = itemColor(it), H = it.height, z0 = it.elev;
+  const c = itemColor(it), H = it.height, z0 = lampElev(it);   // โคม = ความสูงติดตั้ง (ซ่อมค่าเสียให้ด้วย) · ชิ้นอื่น = elev เดิม
   const { w: W0, d: D0 } = itemBaseSize(it);
   const op = 1;
   const add = (lx: number, ly: number, lz: number, lw: number, ld: number, lh: number, color: string, extra: Partial<StageBox> = {}) => {

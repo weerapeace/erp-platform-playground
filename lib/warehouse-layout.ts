@@ -814,7 +814,22 @@ export function nextItemCode(kind: WhItemKind, used: string[]): string {
 }
 /** ของชิ้นเล็กวางบนโต๊ะ: กลางชิ้นอยู่บนพื้นโต๊ะไหน → ยกสูงเท่าโต๊ะ · ไม่อยู่บนโต๊ะ = 0 (โต๊ะแพ็ก (โซน) สูง PACK_TABLE_H) */
 export const PACK_TABLE_H = 0.8;
-export function itemElevation(x: Rect & { kind: WhItemKind; id?: string }, items: WhFloorItem[], zones: Pick<WhFloorZone, "kind" | "pos_x" | "pos_y" | "width" | "depth">[]): number {
+/** โคมไฟต้องติดเพดาน: ความสูงติดตั้งต่ำกว่านี้ = ข้อมูลเสีย (เคยตกพื้นตอนหมุน/สำเนา ก่อน 2026-12-10) → ใช้ค่าตั้งต้นของชนิด */
+export const LAMP_MIN_ELEV = 1;
+export function lampElev(x: { kind: WhItemKind; elev?: number | null }): number {
+  const d = ITEM_DEF[x.kind]?.light;
+  if (!d) return Number(x.elev) || 0;
+  const e = Number(x.elev);
+  return Number.isFinite(e) && e >= LAMP_MIN_ELEV ? e : d.elev;
+}
+/** ซ่อมความสูงโคมที่เสีย (ใช้ตอนโหลด) · ชิ้นอื่นคืนตัวเดิม */
+export function fixLampElev<T extends { kind: WhItemKind; elev: number }>(x: T): T {
+  if (!ITEM_DEF[x.kind]?.light) return x;
+  const e = lampElev(x);
+  return e === x.elev ? x : { ...x, elev: e };
+}
+export function itemElevation(x: Rect & { kind: WhItemKind; id?: string; elev?: number | null }, items: WhFloorItem[], zones: Pick<WhFloorZone, "kind" | "pos_x" | "pos_y" | "width" | "depth">[]): number {
+  if (ITEM_DEF[x.kind]?.light) return lampElev(x);   // โคมไฟ: คงความสูงติดตั้งเดิม (หมุน/ย้าย/สำเนา/วางจากที่พัก ไม่ตกพื้น)
   if (!ITEM_DEF[x.kind]?.small) return 0;
   const cx = x.pos_x + x.width / 2, cy = x.pos_y + x.depth / 2;
   const inside = (r: Rect) => cx > r.pos_x + EPS && cx < r.pos_x + r.width - EPS && cy > r.pos_y + EPS && cy < r.pos_y + r.depth - EPS;
@@ -850,7 +865,7 @@ export function cleanItem(v: Partial<WhFloorItem>): Omit<WhFloorItem, "id" | "fl
     kind, label: String(v.label ?? "").trim().slice(0, 40),
     pos_x: r3(Math.max(0, num(v.pos_x, 0))), pos_y: r3(Math.max(0, num(v.pos_y, 0))),
     width: r3(clamp(num(v.width, def.w), 0.1, 30)), depth: r3(clamp(num(v.depth, def.d), 0.1, 30)),
-    height: r3(clamp(num(v.height, def.h), 0.05, 6)), elev: r3(clamp(num(v.elev, def.light?.elev ?? 0), 0, def.light ? 15 : 3)),
+    height: r3(clamp(num(v.height, def.h), 0.05, 6)), elev: def.light ? r3(clamp(lampElev({ kind, elev: num(v.elev, def.light.elev) }), LAMP_MIN_ELEV, 15)) : r3(clamp(num(v.elev, 0), 0, 3)),
     rot: ((Math.round(num(v.rot, 0)) % 4) + 4) % 4,
     color: isHexColor(v.color) ? v.color.toUpperCase() : null,
     levels: def.storage ? Math.round(clamp(num(v.levels, def.storage.levels), LIMITS.levels[0], LIMITS.levels[1])) : 1,
@@ -1531,7 +1546,7 @@ export function lightScene(o: {
 }): LightScene {
   const off = new Set(o.offZones);
   const lamps: LightLamp[] = o.items.filter((x) => isLamp(x) && !x.parked && !off.has(lampZone(x)))
-    .map((x) => ({ x: x.pos_x + x.width / 2, y: x.pos_y + x.depth / 2, z: x.elev, lumen: lampLumen(x), color: kelvinHex(lampKelvin(x)), angle: ITEM_DEF[x.kind]?.light?.angle }));
+    .map((x) => ({ x: x.pos_x + x.width / 2, y: x.pos_y + x.depth / 2, z: lampElev(x), lumen: lampLumen(x), color: kelvinHex(lampKelvin(x)), angle: ITEM_DEF[x.kind]?.light?.angle }));
   const windows = windowsOf(o.parts, o.W, o.D);
   const sp = sunPosition(o.hour, o.month);
   const sun = sunPlanDir(sp, o.northDeg);

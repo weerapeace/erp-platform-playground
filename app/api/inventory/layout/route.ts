@@ -5,7 +5,7 @@ import { guardApi, apiCan } from "@/lib/api-auth";
 import { writeAuditMany, auditDiff, type AuditEntry } from "@/lib/audit";
 import {
   binLocations, placedByZone, type WhBinLoc,
-  cleanSite, cleanBuilding, cleanFloor, cleanRack, cleanZone, cleanPart, cleanItem, cleanTemplate, ITEM_DEF, cleanBoxFields, BOX_CM, cleanBinFields, cleanBoxLines, sameProduct, holderOf, holderBinCode, primaryLocation, isLayoutLocation, canPlace, isUuid, isHexColor, snapshotKey, PART_KIND_LABEL, nextDraftLabel,
+  fixLampElev, cleanSite, cleanBuilding, cleanFloor, cleanRack, cleanZone, cleanPart, cleanItem, cleanTemplate, ITEM_DEF, cleanBoxFields, BOX_CM, cleanBinFields, cleanBoxLines, sameProduct, holderOf, holderBinCode, primaryLocation, isLayoutLocation, canPlace, isUuid, isHexColor, snapshotKey, PART_KIND_LABEL, nextDraftLabel,
   type WhLayoutResponse, type WhTrashItem, type WhTrashKind, type WhSite, type WhBuilding, type WhFloor, type WhRack, type WhFloorZone, type WhFloorPart, type WhFloorItem, type WhItemKind, type WhBox, type WhBoxSize, type WhBinItem, type WhStockRow,
   type WhRackTemplate, type WhFloorSnapshot, type WhFloorVersion, type WhPartKind,
 } from "@/lib/warehouse-layout";
@@ -190,7 +190,8 @@ export async function GET(request: NextRequest) {
       const { deleted_at, created_at: _c, updated_at: _u, ...rest } = row;
       if (deleted_at) { trash.push({ kind, id, label: labelOf(kind, row), where, deleted_at: String(deleted_at) }); continue; }
       if (kind === "site" || kind === "building" || kind === "floor") live[kind].add(id);
-      out[kind].push(numify(rest));
+      // โคมที่ความสูงเสีย (ตกพื้นตอนหมุน/สำเนา ก่อน 2026-12-10) = ส่งกลับเป็นความสูงเพดาน · บันทึกครั้งหน้าเขียนค่าถูกลง DB เอง
+      out[kind].push(kind === "item" ? (fixLampElev(numify(rest) as unknown as WhFloorItem) as unknown as Row) : numify(rest));
     }
   }
   // กล่อง: โชว์เฉพาะที่ชั้นยังอยู่ และกอง/ชั้นวางที่อยู่ยังไม่ถูกลบ · กล่องที่ลบเอง = ถังขยะ
