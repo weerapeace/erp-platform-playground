@@ -5,6 +5,7 @@
  *   วัตถุดิบ: ComponentPicker ของกลาง (components/material-picker) · เลือกแล้วเติมสีจากรูปวัตถุดิบให้เอง (ค่าเฉลี่ยกลางรูป)
  *   ใช้ที่: หน้าแบบตัด (ค่าเริ่มต้นของชิ้น) · การ์ดกระเป๋าในหน้าวางบนผ้า (เปลี่ยนเฉพาะใบ)
  */
+import { useT } from "@/components/i18n";
 import { useEffect, useState } from "react";
 import { ColorInput, type ColorSwatch } from "@/components/color-picker";
 import { ColorFamilyPicker } from "@/components/color-picker/family-picker";
@@ -64,13 +65,15 @@ export async function avgImageColor(src: string, box?: { x: number; y: number; w
 }
 
 /** ผ้าลาย ↔ สีพื้น (+ สี + วัตถุดิบ) · inherit = ข้อความ "ตามแบบตัด" (การ์ดกระเป๋า) */
-export function FillEditor({ value, onChange, ro, compact, inherited, onEyedrop, groups }: {
+export function FillEditor({ value, onChange, ro, compact, inherited, onEyedrop, groups, noMaterial }: {
+  /** โหมดลูกค้า: ซ่อนช่องเลือกวัตถุดิบ */ noMaterial?: boolean;
   value: LayFill; onChange: (f: LayFill) => void; ro?: boolean; compact?: boolean;
   /** กลุ่มวัสดุของแบบตัด — โชว์เป็นปุ่มให้เลือก (เลือกกลุ่ม = สี/วัตถุดิบตามกลุ่ม) */ groups?: LayGroup[];
   /** true = ค่านี้มาจากแบบตัด (ยังไม่ได้เปลี่ยนเฉพาะใบ) */ inherited?: boolean;
   /** ดูดสีจากผ้าบนกระดาน (การ์ดกระเป๋า) */ onEyedrop?: () => void;
 }) {
   const { name, swatches } = useColorNames();
+  const t = useT();
   const plain = value.kind === "plain" && !value.group ? value : null;
   const grp = value.kind === "group" ? groups?.find((g) => g.key === value.group) ?? null : value.kind === "plain" && value.group ? groups?.find((g) => g.key === value.group) ?? null : null;
   const setPlain = (patch: Partial<Extract<LayFill, { kind: "plain" }>>) => {
@@ -93,7 +96,7 @@ export function FillEditor({ value, onChange, ro, compact, inherited, onEyedrop,
     <div className={`flex flex-wrap items-center gap-1.5 ${compact ? "text-[11px]" : "text-xs"}`}>
       <span className="inline-flex overflow-hidden rounded-md border border-slate-200">
         <button type="button" disabled={ro} onClick={() => toggle("fabric")}
-          className={`px-2 py-0.5 ${value.kind === "fabric" ? "bg-indigo-50 font-medium text-indigo-700" : "bg-white text-slate-500 hover:bg-slate-50"}`}>ผ้าลาย</button>
+          className={`px-2 py-0.5 ${value.kind === "fabric" ? "bg-indigo-50 font-medium text-indigo-700" : "bg-white text-slate-500 hover:bg-slate-50"}`}>{t("ผ้าลาย", "Fabric")}</button>
         {(groups ?? []).map((g) => (
           <button key={g.key} type="button" disabled={ro} onClick={() => onChange({ kind: "group", group: g.key })} title={`กลุ่ม ${g.name}: สี${g.th ?? ""}${g.material ? ` · ${g.material.name}` : ""}`}
             className={`inline-flex items-center gap-1 border-l border-slate-200 px-2 py-0.5 ${grp?.key === g.key ? "bg-indigo-50 font-medium text-indigo-700" : "bg-white text-slate-500 hover:bg-slate-50"}`}>
@@ -101,20 +104,20 @@ export function FillEditor({ value, onChange, ro, compact, inherited, onEyedrop,
           </button>
         ))}
         <button type="button" disabled={ro} onClick={() => toggle("plain")}
-          className={`border-l border-slate-200 px-2 py-0.5 ${plain ? "bg-indigo-50 font-medium text-indigo-700" : "bg-white text-slate-500 hover:bg-slate-50"}`}>{groups?.length ? "สีพื้นเอง" : "สีพื้น"}</button>
+          className={`border-l border-slate-200 px-2 py-0.5 ${plain ? "bg-indigo-50 font-medium text-indigo-700" : "bg-white text-slate-500 hover:bg-slate-50"}`}>{groups?.length ? t("สีพื้นเอง", "Own colour") : t("สีพื้น", "Plain colour")}</button>
       </span>
       {grp && value.kind === "plain" && <span className="inline-flex items-center gap-1 text-slate-500"><span className="h-3 w-3 rounded-full border border-slate-300" style={{ background: value.color }} />สี{value.th ?? ""}{value.material ? ` · ${value.material.name}` : ""}</span>}
-      {inherited && <span className="text-slate-400">ตามแบบตัด</span>}
+      {inherited && <span className="text-slate-400">{t("ตามแบบตัด", "Pattern default")}</span>}
       {plain && (
         <>
           <span className={`inline-flex items-center gap-1 ${ro ? "pointer-events-none" : ""}`}>
             <ColorInput value={plain.color} onChange={(v) => /^#[0-9a-f]{6}$/i.test(v) && setPlain({ color: v.toLowerCase() })} swatches={swatches} allowText={false} />
             <span className="text-slate-600">{plain.th ?? ""}</span>
           </span>
-          {onEyedrop && !ro && <button type="button" onClick={onEyedrop} title="ดูดสีจากผ้าบนกระดาน" className="rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-slate-600 hover:bg-slate-50">จิ้มสีจากผ้า</button>}
-          <span className={`min-w-[10rem] max-w-[16rem] flex-1 ${ro ? "pointer-events-none opacity-70" : ""}`}>
+          {onEyedrop && !ro && <button type="button" onClick={onEyedrop} title={t("ดูดสีจากผ้าบนกระดาน", "Pick a colour from the fabric")} className="rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-slate-600 hover:bg-slate-50">{t("จิ้มสีจากผ้า", "Pick from fabric")}</button>}
+          {!noMaterial && <span className={`min-w-[10rem] max-w-[16rem] flex-1 ${ro ? "pointer-events-none opacity-70" : ""}`}>
             <ComponentPicker sku={plain.material?.code ?? ""} name={plain.material?.name ?? ""} imageKey={plain.material?.image ?? null} placeholder="— วัตถุดิบ (เช่น หนังวัว) —" onPick={(c) => void pickMaterial(c)} />
-          </span>
+          </span>}
         </>
       )}
     </div>

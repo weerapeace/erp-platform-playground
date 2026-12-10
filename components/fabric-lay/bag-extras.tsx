@@ -5,6 +5,7 @@
  *   BagColorSummary = แถบสี + ชื่อสีของชิ้นสีพื้นและอะไหล่ (แผง ChatGPT — บอกว่าส่งสีอะไรให้ AI)
  *   GptResults     = ช่องเก็บรูปที่ GPT สร้าง (วาง Ctrl+V · ลากไฟล์ · เลือกไฟล์ — useFileDrop ของกลาง) · ดาว = รูปหลัก · ลบ (ย้อนกลับได้ผ่านประวัติของแผน)
  */
+import { useT } from "@/components/i18n";
 import { useRef } from "react";
 import { ERPModal } from "@/components/modal";
 import { Icon } from "@/components/icon";
@@ -14,11 +15,13 @@ import { ColorInput } from "@/components/color-picker";
 import { FillEditor, HardwareEditor, useColorNames } from "./fill-editor";
 import { imgUrl } from "./shared";
 
-export function BagStyleModal({ bag, pieces, defaults, groups, open, ro, onClose, onChange, onEyedrop }: {
+export function BagStyleModal({ bag, pieces, defaults, groups, open, ro, onClose, onChange, onEyedrop, noMaterial }: {
+  /** โหมดลูกค้า: ไม่มีช่องเลือกวัตถุดิบ (คลังวัตถุดิบของบริษัท) */ noMaterial?: boolean;
   bag: LayBag | null; pieces: LayPiece[]; defaults: { hardware?: LayHardware | null } | null | undefined; groups: LayGroup[]; open: boolean; ro: boolean;
   onClose: () => void; onChange: (patch: Partial<LayBag>) => void; onEyedrop: (pieceId: string) => void;
 }) {
   const { name, swatches } = useColorNames();
+  const t = useT();
   if (!bag) return null;
   /** เปลี่ยนสีทั้งกลุ่มเฉพาะใบนี้ (ข้อ 2) */
   const setGroup = (key: string, color: string | null) => {
@@ -33,13 +36,13 @@ export function BagStyleModal({ bag, pieces, defaults, groups, open, ro, onClose
   };
   const hw = hardwareOf(bag, defaults);
   return (
-    <ERPModal open={open} onClose={onClose} title={`ผ้า · สี · อะไหล่ — ${bag.label}`} size="lg"
-      description="ค่าเริ่มมาจากแบบตัด · เปลี่ยนที่นี่ = เฉพาะใบนี้ · ชิ้นสีพื้นไม่ต้องวางบนผ้า"
-      footer={<div className="flex w-full justify-end"><button type="button" onClick={onClose} className="h-9 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700">เสร็จ</button></div>}>
+    <ERPModal open={open} onClose={onClose} title={`${t("ผ้า · สี · อะไหล่", "Fabric · colour · hardware")} — ${bag.label}`} size="lg"
+      description={t("ค่าเริ่มมาจากแบบตัด · เปลี่ยนที่นี่ = เฉพาะใบนี้ · ชิ้นสีพื้นไม่ต้องวางบนผ้า", "Defaults come from the pattern · changes here apply to this bag only · plain-colour pieces aren't placed on the fabric")}
+      footer={<div className="flex w-full justify-end"><button type="button" onClick={onClose} className="h-9 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700">{t("เสร็จ", "Done")}</button></div>}>
       <div className="space-y-3 text-sm">
         {groups.length > 0 && (
           <div>
-            <div className="mb-1 text-xs font-medium text-slate-600">กลุ่มวัสดุ — เปลี่ยนสีทั้งกลุ่มเฉพาะใบนี้</div>
+            <div className="mb-1 text-xs font-medium text-slate-600">{t("กลุ่มวัสดุ — เปลี่ยนสีทั้งกลุ่มเฉพาะใบนี้", "Material groups — recolour a whole group for this bag")}</div>
             <div className="space-y-1">
               {groups.map((g) => {
                 const ov = bag.groups?.[g.key], v = ov ?? g;
@@ -47,8 +50,8 @@ export function BagStyleModal({ bag, pieces, defaults, groups, open, ro, onClose
                 return (
                   <div key={g.key} className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 px-2 py-1 text-xs">
                     <span className={ro ? "pointer-events-none" : ""}><ColorInput value={v.color} onChange={(c) => /^#[0-9a-f]{6}$/i.test(c) && setGroup(g.key, c.toLowerCase())} swatches={swatches} allowText={false} /></span>
-                    <b>{g.name}</b><span className="text-slate-500">สี{v.th ?? ""}{v.material ? ` · ${v.material.name}` : ""} · {n} ชิ้น</span>
-                    {ov ? (!ro && <button type="button" onClick={() => setGroup(g.key, null)} className="text-[11px] text-indigo-600 hover:underline">กลับไปตามแบบตัด</button>) : <span className="text-[11px] text-slate-400">ตามแบบตัด</span>}
+                    <b>{g.name}</b><span className="text-slate-500">{t("สี", "colour ")}{v.th ?? ""}{v.material ? ` · ${v.material.name}` : ""} · {n} {t("ชิ้น", "pcs")}</span>
+                    {ov ? (!ro && <button type="button" onClick={() => setGroup(g.key, null)} className="text-[11px] text-indigo-600 hover:underline">{t("กลับไปตามแบบตัด", "Back to pattern default")}</button>) : <span className="text-[11px] text-slate-400">{t("ตามแบบตัด", "Pattern default")}</span>}
                   </div>
                 );
               })}
@@ -61,17 +64,17 @@ export function BagStyleModal({ bag, pieces, defaults, groups, open, ro, onClose
             return (
               <div key={p.id} className="flex flex-wrap items-center gap-2 px-2 py-1.5">
                 <span className="w-28 shrink-0 truncate text-xs font-medium" title={p.name}>{p.name}{p.count > 1 ? ` ×${p.count}` : ""}</span>
-                <FillEditor value={(() => { const raw = own ?? p.fill; return raw?.kind === "group" ? fillOf(bag, p, groups) : raw ?? { kind: "fabric" as const }; })()} groups={groups} ro={ro} compact inherited={!own} onChange={(f) => setFill(p.id, f)} onEyedrop={() => onEyedrop(p.id)} />
-                {own && !ro && <button type="button" onClick={() => setFill(p.id, null)} className="text-[11px] text-indigo-600 hover:underline">กลับไปตามแบบตัด</button>}
+                <FillEditor value={(() => { const raw = own ?? p.fill; return raw?.kind === "group" ? fillOf(bag, p, groups) : raw ?? { kind: "fabric" as const }; })()} groups={groups} ro={ro} compact inherited={!own} onChange={(f) => setFill(p.id, f)} onEyedrop={() => onEyedrop(p.id)} noMaterial={noMaterial} />
+                {own && !ro && <button type="button" onClick={() => setFill(p.id, null)} className="text-[11px] text-indigo-600 hover:underline">{t("กลับไปตามแบบตัด", "Back to pattern default")}</button>}
               </div>
             );
           })}
         </div>
         <div>
-          <div className="mb-1 text-xs font-medium text-slate-600">สีอะไหล่ (หัวซิป · ห่วง · ตัวล็อก)</div>
+          <div className="mb-1 text-xs font-medium text-slate-600">{t("สีอะไหล่ (หัวซิป · ห่วง · ตัวล็อก)", "Hardware colour (zip pulls · rings · clasps)")}</div>
           <HardwareEditor value={hw} ro={ro} inherited={!bag.hardware} onChange={(h) => onChange({ hardware: h ?? undefined })} />
-          {bag.hardware && !ro && <button type="button" onClick={() => onChange({ hardware: undefined })} className="mt-1 text-[11px] text-indigo-600 hover:underline">กลับไปตามแบบตัด</button>}
-          <div className="mb-1 mt-3 text-xs font-medium text-slate-600">สีเพ้นท์ขอบ (ทาขอบหนัง / ขอบชิ้น)</div>
+          {bag.hardware && !ro && <button type="button" onClick={() => onChange({ hardware: undefined })} className="mt-1 text-[11px] text-indigo-600 hover:underline">{t("กลับไปตามแบบตัด", "Back to pattern default")}</button>}
+          <div className="mb-1 mt-3 text-xs font-medium text-slate-600">{t("สีเพ้นท์ขอบ (ทาขอบหนัง / ขอบชิ้น)", "Edge paint colour")}</div>
           <HardwareEditor value={bag.edge ?? null} ro={ro} set="edge" fallbackEn="edge paint" onChange={(h) => onChange({ edge: h ?? undefined })} />
         </div>
       </div>

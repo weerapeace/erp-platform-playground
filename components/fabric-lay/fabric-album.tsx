@@ -13,6 +13,7 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
 import { FABRIC_SIZES, fabricLeftPct, fabricSize, type FabricSize } from "@/lib/fabric-lay";
 import { FabricModal } from "./fabric-modal";
 import { NewPlanModal } from "./plan-list";
+import { FromCustomerBadge } from "./customer-links";
 import { API, api, imgUrl, sizeText, thaiDate, type Fabric, type FabricRow } from "./shared";
 
 export function FabricAlbum({ onPick }: { onPick?: (f: FabricRow) => void }) {
@@ -119,6 +120,7 @@ export function FabricAlbum({ onPick }: { onPick?: (f: FabricRow) => void }) {
                         {!ready ? "ยังไม่ตั้งสเกล" : left != null && left < 100 ? `เหลือ ~${left}%` : "ผ้าเต็มผืน"}
                       </span>
                     </div>
+                    {r.customer_link_id && <FromCustomerBadge linkId={r.customer_link_id} />}
                     {r.note && <div className="line-clamp-2 rounded-md bg-amber-50 px-1.5 py-0.5 text-xs leading-snug text-amber-800" title={r.note}><Icon value="i:notes" size={12} className="mr-0.5 inline" />{r.note}</div>}
                     {trash && <div className="text-[11px] text-slate-400">ลบเมื่อ {thaiDate(r.deleted_at)}</div>}
                     {!onPick && canEdit && (

@@ -18,6 +18,7 @@ export type FabricRow = {
   image_key: string | null; photo_key: string | null; img_w: number | null; img_h: number | null;
   width_cm: number | null; height_cm: number | null; used_area_cm2: number;
   is_active: boolean; created_at: string; updated_at: string; deleted_at: string | null;
+  /** ผ้าที่ลูกค้าเพิ่มเอง (โหมดลูกค้า) */ customer_link_id?: string | null;
 };
 export type Fabric = FabricRow & { quad: [number, number][] | null; checks: LayCheck[] };
 
@@ -32,6 +33,7 @@ export type PlanRow = {
   id: string; code: string; name: string; fabric_id: string; bags: LayBag[]; note: string | null;
   cut_area_cm2: number; cut_done_at: string | null; cut_done_by: string | null;
   is_active: boolean; created_at: string; updated_at: string; deleted_at: string | null;
+  /** แผนที่ลูกค้าสร้างเอง (โหมดลูกค้า) */ customer_link_id?: string | null;
 };
 export type CutPlan = { id: string; code: string; name: string; bags: LayBag[]; items: LayItem[]; settings: LaySettings };
 export type PlanFull = PlanRow & { items: LayItem[]; settings: LaySettings; fabric: Fabric | null; patterns: Pattern[]; cut_plans: CutPlan[] };

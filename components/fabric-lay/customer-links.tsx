@@ -19,6 +19,21 @@ import { EXPIRE_PRESETS, LINK_STATUS_LABEL, MAX_AI_QUOTA, linkStatus, shareText,
 import { API, api, thaiDate, type PatternRow } from "./shared";
 
 const BASE = `${API}/customer-links`;
+
+// ── ป้าย "จากลูกค้า" ในรายการแผน/อัลบั้มผ้าของพนักงาน (ชื่อร้านโหลดครั้งเดียวต่อหน้า) ──
+let namesLoad: Promise<Map<string, { th: string; en: string }>> | null = null;
+function loadLinkNames() {
+  namesLoad ??= Promise.all([api<Link[]>(BASE).catch(() => [] as Link[]), api<Link[]>(`${BASE}?trash=1`).catch(() => [] as Link[])])
+    .then(([a, b]) => new Map([...a, ...b].map((l) => [l.id, { th: l.label, en: l.label_en || l.label }])));
+  return namesLoad;
+}
+export function FromCustomerBadge({ linkId, className = "" }: { linkId: string | null | undefined; className?: string }) {
+  const t = useT();
+  const [name, setName] = useState<{ th: string; en: string } | null>(null);
+  useEffect(() => { if (linkId) void loadLinkNames().then((m) => setName(m.get(linkId) ?? null)); }, [linkId]);
+  if (!linkId) return null;
+  return <span title={name ? t(name.th, name.en) : undefined} className={`inline-flex max-w-[12rem] items-center gap-1 truncate rounded-full bg-fuchsia-50 px-1.5 py-0.5 text-[11px] font-medium text-fuchsia-700 ${className}`}><Icon value="i:link" size={11} />{t("จากลูกค้า", "From customer")}{name ? ` · ${t(name.th, name.en)}` : ""}</span>;
+}
 type Link = {
   id: string; slug: string; label: string; label_en: string | null; note: string | null; expires_at: string; pattern_ids: string[];
   ai_quota: number; ai_used: number; code_custom: boolean; code_issued_at: string | null; code_used_at: string | null;

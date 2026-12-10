@@ -44,7 +44,7 @@ const done = (patch: Record<string, unknown>, partial: boolean): Clean =>
 
 export const FABRICS: Resource = {
   table: "fabric_lay_fabrics", entity: "fabric_lay_fabrics", noun: "ผ้า",
-  listCols: "id, code, name, kind, note, image_key, photo_key, img_w, img_h, width_cm, height_cm, used_area_cm2, is_active, created_at, updated_at, deleted_at",
+  listCols: "id, code, name, kind, note, image_key, photo_key, img_w, img_h, width_cm, height_cm, used_area_cm2, is_active, created_at, updated_at, deleted_at, customer_link_id",
   opaque: ["quad", "checks"],
   clean(body, partial) {
     const patch: Record<string, unknown> = {};
@@ -115,7 +115,7 @@ export const PATTERNS: Resource = {
 
 export const PLANS: Resource = {
   table: "fabric_lay_plans", entity: "fabric_lay_plans", noun: "แผนวาง",
-  listCols: "id, code, name, fabric_id, bags, note, cut_area_cm2, cut_done_at, cut_done_by, is_active, created_at, updated_at, deleted_at",
+  listCols: "id, code, name, fabric_id, bags, note, cut_area_cm2, cut_done_at, cut_done_by, is_active, created_at, updated_at, deleted_at, customer_link_id",
   opaque: ["bags", "items", "settings"],
   clean(body, partial, before) {
     const patch: Record<string, unknown> = {};

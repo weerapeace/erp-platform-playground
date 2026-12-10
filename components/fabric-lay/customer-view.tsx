@@ -11,8 +11,12 @@ import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
 import { LangToggle, useT } from "@/components/i18n";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
+import { ERPModal } from "@/components/modal";
+import { BAG_COLORS, MAX_BAGS, newId, sizeTabs, type LayBag, type LayHardware, type LaySize } from "@/lib/fabric-lay";
 import { FabricModal } from "./fabric-modal";
-import { api, imgUrl, sizeText, thaiDate, type Fabric, type FabricRow } from "./shared";
+import { PlanEditor } from "./plan-editor";
+import { HardwareEditor } from "./fill-editor";
+import { api, bagImgUrl, imgUrl, sizeText, thaiDate, type Fabric, type FabricRow, type PlanRow } from "./shared";
 
 type OutInfo = { state: "off" | "expired" | "login"; label: string; renew_requested: boolean; locked_until: string | null };
 type InInfo = { state: "in"; label: string; label_en: string | null; expires_at: string; ai_quota: number; ai_used: number; pattern_count: number };
@@ -124,14 +128,28 @@ function RenewButton({ base, requested, quiet }: { base: string; requested: bool
 }
 
 type Tab = "fabrics" | "plans";
+const TOUR_KEY = "lay_tour_v1";
 function Inside({ base, info, onOut }: { base: string; info: InInfo; onOut: () => void }) {
   const t = useT();
   const [tab, setTab] = useState<Tab>("fabrics");
+  const [open, setOpen] = useState<{ id: string; auto: boolean } | null>(null);
+  const [tour, setTour] = useState(false);
+  useEffect(() => { try { if (!localStorage.getItem(TOUR_KEY)) setTour(true); } catch { /* ไม่มีที่เก็บ */ } }, []);
+  const closeTour = () => { setTour(false); try { localStorage.setItem(TOUR_KEY, "1"); } catch { /* ไม่มีที่เก็บ */ } };
   const out = async () => { await fetch(base, { method: "DELETE", credentials: "same-origin" }).catch(() => null); onOut(); };
   const tabs: { key: Tab; th: string; en: string; icon: string }[] = [
     { key: "fabrics", th: "อัลบั้มผ้า", en: "My fabrics", icon: "i:photo" },
     { key: "plans", th: "แผนวาง", en: "Layout plans", icon: "i:layout-board" },
   ];
+  if (open) return (
+    <div>
+      <div className="flex flex-wrap items-center gap-2 border-b border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs text-emerald-900">
+        <StepDots at={open.auto ? 3 : 4} />
+        <span>{t("ลากชิ้นปรับตำแหน่งได้ · ปุ่มจานสี = เปลี่ยนสีชิ้น/อะไหล่ · เสร็จแล้วกด “ให้ AI” ที่แถบล่าง เพื่อทำรูปกระเป๋าใน ChatGPT", "Drag pieces to adjust · palette button = piece/hardware colours · when done press “AI helper” below to make the bag image in ChatGPT")}</span>
+      </div>
+      <PlanEditor id={open.id} customer={{ apiBase: base, uploadUrl: `${base}/upload`, autoPlace: open.auto, onBack: () => { setOpen(null); setTab("plans"); } }} />
+    </div>
+  );
   return (
     <div className="mx-auto max-w-6xl space-y-3 px-3 pb-24 pt-3 md:pb-6">
       <div className="hidden items-center gap-1 border-b border-slate-200 md:flex">
@@ -139,21 +157,72 @@ function Inside({ base, info, onOut }: { base: string; info: InInfo; onOut: () =
           <button key={x.key} type="button" onClick={() => setTab(x.key)} className={`-mb-px inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm ${tab === x.key ? "border-indigo-600 font-medium text-indigo-700" : "border-transparent text-slate-600 hover:text-slate-900"}`}><Icon value={x.icon} /> {t(x.th, x.en)}</button>
         ))}
         <span className="flex-1" />
+        <button type="button" onClick={() => setTour(true)} className="h-8 rounded-lg px-2 text-xs text-indigo-700 hover:bg-indigo-50">{t("วิธีใช้", "How it works")}</button>
         <span className="text-xs text-slate-500">{t(`ใช้ได้ถึง ${thaiDate(info.expires_at)}`, `Valid until ${thaiDate(info.expires_at)}`)}</span>
         <button type="button" onClick={() => void out()} className="ml-2 h-8 rounded-lg px-2 text-xs text-slate-500 hover:bg-slate-100">{t("ออกจากระบบ", "Sign out")}</button>
       </div>
-      <div className="flex items-center justify-between text-xs text-slate-500 md:hidden">
+      <div className="flex items-center justify-between gap-2 text-xs text-slate-500 md:hidden">
         <span>{t(`ใช้ได้ถึง ${thaiDate(info.expires_at)}`, `Valid until ${thaiDate(info.expires_at)}`)}</span>
-        <button type="button" onClick={() => void out()} className="h-7 rounded-lg px-2 hover:bg-slate-100">{t("ออกจากระบบ", "Sign out")}</button>
+        <span className="flex gap-1">
+          <button type="button" onClick={() => setTour(true)} className="h-7 rounded-lg px-2 text-indigo-700">{t("วิธีใช้", "Help")}</button>
+          <button type="button" onClick={() => void out()} className="h-7 rounded-lg px-2 hover:bg-slate-100">{t("ออกจากระบบ", "Sign out")}</button>
+        </span>
       </div>
-      {tab === "fabrics" ? <CustomerAlbum base={base} onExpired={onOut} /> : <CustomerPlans />}
-      {/* มือถือ: แถบล่าง 2 ปุ่ม */}
+      {tab === "fabrics" ? <CustomerAlbum base={base} onExpired={onOut} /> : <CustomerPlans base={base} onExpired={onOut} onOpen={(id, auto) => setOpen({ id, auto })} onAddFabric={() => setTab("fabrics")} />}
       <nav className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-2 border-t border-slate-200 bg-white md:hidden">
         {tabs.map((x) => (
           <button key={x.key} type="button" onClick={() => setTab(x.key)} className={`flex flex-col items-center gap-0.5 py-2 text-xs ${tab === x.key ? "font-semibold text-indigo-700" : "text-slate-500"}`}><Icon value={x.icon} size={20} /> {t(x.th, x.en)}</button>
         ))}
       </nav>
+      <TourModal open={tour} onClose={closeTour} />
     </div>
+  );
+}
+
+const STEPS = [
+  { th: "เลือกผ้า", en: "Fabric" }, { th: "เลือกกระเป๋า", en: "Bags" }, { th: "จัดวาง", en: "Layout" }, { th: "ให้ AI", en: "AI image" },
+];
+function StepDots({ at }: { at: number }) {
+  const t = useT();
+  return (
+    <span className="inline-flex items-center gap-1">
+      {STEPS.map((s, i) => (
+        <span key={i} className="inline-flex items-center gap-1">
+          {i > 0 && <span className="h-px w-3 bg-current opacity-30" />}
+          <span className={`inline-flex h-5 items-center gap-1 rounded-full px-1.5 text-[11px] ${i + 1 === at ? "bg-indigo-600 font-semibold text-white" : i + 1 < at ? "bg-emerald-100 text-emerald-800" : "bg-white text-slate-500 ring-1 ring-slate-200"}`}>{i + 1 < at ? <Icon value="i:check" size={11} /> : i + 1} <span className="hidden sm:inline">{t(s.th, s.en)}</span></span>
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/** ป๊อปสอนใช้ครั้งแรก (จำในเครื่อง · เปิดใหม่ได้จากปุ่ม "วิธีใช้") */
+function TourModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const t = useT();
+  const [i, setI] = useState(0);
+  useEffect(() => { if (open) setI(0); }, [open]);
+  const pages = [
+    { icon: "i:camera", th: "1. เพิ่มผ้าของคุณ", en: "1. Add your fabric", bth: "ถ่ายรูปผ้าจากด้านบนให้เห็นครบ 4 มุม · วัดกว้าง×ยาวจริง · ลากจุด 4 มุมให้ตรงขอบผ้า ระบบดัดรูปให้ตรงและขนาดเท่าของจริง", ben: "Photograph the fabric from above with all 4 corners · measure width × length · drag the 4 points onto the corners — the photo is straightened to real size" },
+    { icon: "i:bag", th: "2. สร้างแผน เลือกกระเป๋า", en: "2. Create a plan, pick bags", bth: "แท็บ “แผนวาง” → สร้างแผนใหม่ → เลือกผ้า → เลือกแบบกระเป๋าและจำนวนใบ", ben: "“Layout plans” tab → New plan → choose a fabric → choose bag styles and how many" },
+    { icon: "i:layout-board", th: "3. ระบบจัดวางชิ้นให้", en: "3. Pieces are placed for you", bth: "ชิ้นกระเป๋าถูกวางบนผ้าให้อัตโนมัติ · ลากปรับตำแหน่ง หมุน พลิกได้ · เส้นแดง = ล้นขอบหรือทับกัน", ben: "Bag pieces are placed on the fabric automatically · drag, rotate or flip them · red outline = past the edge or overlapping" },
+    { icon: "i:sparkles", th: "4. ทำรูปกระเป๋าด้วย AI", en: "4. Make the bag image with AI", bth: "กด “ให้ AI” → ทำตามเช็กลิสต์: เปิด ChatGPT · คัดลอกรูป · คัดลอกคำสั่ง · ส่ง แล้วอัปรูปที่ได้กลับมา", ben: "Press “AI helper” → follow the checklist: open ChatGPT · copy images · copy the prompt · send, then upload the result back" },
+  ];
+  const p = pages[i];
+  return (
+    <ERPModal open={open} onClose={onClose} size="md" title={t("วิธีใช้งาน", "How it works")}
+      footer={<div className="flex w-full items-center justify-between gap-2">
+        <span className="flex gap-1">{pages.map((_, k) => <span key={k} className={`h-1.5 w-5 rounded-full ${k === i ? "bg-indigo-600" : "bg-slate-200"}`} />)}</span>
+        <span className="flex gap-2">
+          {i > 0 && <button type="button" onClick={() => setI(i - 1)} className="h-9 rounded-lg px-3 text-sm text-slate-600 hover:bg-slate-100">{t("ย้อน", "Back")}</button>}
+          <button type="button" onClick={() => (i < pages.length - 1 ? setI(i + 1) : onClose())} className="h-9 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700">{i < pages.length - 1 ? t("ถัดไป", "Next") : t("เริ่มใช้งาน", "Get started")}</button>
+        </span>
+      </div>}>
+      <div className="py-2 text-center">
+        <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600"><Icon value={p.icon} size={28} /></div>
+        <h3 className="text-base font-semibold text-slate-900">{t(p.th, p.en)}</h3>
+        <p className="mx-auto mt-2 max-w-sm text-sm leading-relaxed text-slate-600">{t(p.bth, p.ben)}</p>
+      </div>
+    </ERPModal>
   );
 }
 
@@ -231,9 +300,175 @@ function CustomerAlbum({ base, onExpired }: { base: string; onExpired: () => voi
   );
 }
 
-/** รอบ 2 จะเปิดตัวช่วยวางแผน 4 ขั้น — ตอนนี้บอกลูกค้าตรง ๆ */
-function CustomerPlans() {
+type PlanCard = PlanRow & { fabric: { id: string; name: string; image_key: string | null; width_cm: number | null; height_cm: number | null } | null };
+function CustomerPlans({ base, onExpired, onOpen, onAddFabric }: { base: string; onExpired: () => void; onOpen: (id: string, auto: boolean) => void; onAddFabric: () => void }) {
   const t = useT();
-  return <EmptyState title={t("ตัวช่วยวางแผนกระเป๋ากำลังจะเปิดเร็ว ๆ นี้", "The bag planner is coming soon")}
-    hint={t("ระหว่างนี้เพิ่มผ้าเข้าอัลบั้มไว้ก่อนได้เลย — พนักงานช่วยวางแผนให้ได้", "Meanwhile, add your fabrics to the album — our staff can plan for you")} />;
+  const toast = useToast();
+  const [trash, setTrash] = useState(false);
+  const [rows, setRows] = useState<PlanCard[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [wizard, setWizard] = useState(false);
+  const call = useCallback(async <T,>(url: string, init?: RequestInit & { json?: unknown }) => {
+    try { return await api<T>(url, init); }
+    catch (e) { if (e instanceof Error && /หมดเวลาใช้งาน/.test(e.message)) onExpired(); throw e; }
+  }, [onExpired]);
+  const load = useCallback(async () => {
+    setErr(null); setRows(null);
+    try { setRows(await call<PlanCard[]>(`${base}/plans${trash ? "?trash=1" : ""}`)); }
+    catch (e) { setErr(e instanceof Error ? e.message : t("โหลดไม่สำเร็จ", "Failed to load")); }
+  }, [base, trash, call, t]);
+  useEffect(() => { void load(); }, [load]);
+  const archive = async (r: PlanCard) => {
+    try {
+      await call(`${base}/plans/${r.id}`, { method: "DELETE" });
+      setRows((c) => c?.filter((x) => x.id !== r.id) ?? c);
+      toast.undo(t(`ลบแผน “${r.name}” แล้ว`, `Deleted plan “${r.name}”`), async () => {
+        try { await call(`${base}/plans/${r.id}`, { method: "PATCH", json: { is_active: true } }); await load(); } catch (e) { toast.error(e instanceof Error ? e.message : t("ย้อนกลับไม่สำเร็จ", "Undo failed")); }
+      });
+    } catch (e) { toast.error(e instanceof Error ? e.message : t("ลบไม่สำเร็จ", "Delete failed")); }
+  };
+  const restore = async (r: PlanCard) => {
+    try { await call(`${base}/plans/${r.id}`, { method: "PATCH", json: { is_active: true } }); setRows((c) => c?.filter((x) => x.id !== r.id) ?? c); toast.success(t("กู้คืนแล้ว", "Restored")); }
+    catch (e) { toast.error(e instanceof Error ? e.message : t("กู้คืนไม่สำเร็จ", "Restore failed")); }
+  };
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="flex-1 text-base font-semibold text-slate-900">{trash ? t("แผนที่ลบไว้", "Deleted plans") : t("แผนของฉัน", "My plans")}</h2>
+        <button type="button" onClick={() => setTrash((x) => !x)} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50"><Icon name="trash" /> {trash ? t("กลับ", "Back") : t("ที่ลบไว้", "Deleted")}</button>
+        {!trash && <button type="button" onClick={() => setWizard(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700"><Icon name="add" /> {t("สร้างแผนใหม่", "New plan")}</button>}
+      </div>
+      {err ? <ErrorState title={err} onRetry={() => void load()} />
+        : rows === null ? <LoadingState />
+        : rows.length === 0 ? <EmptyState title={trash ? t("ไม่มีแผนที่ลบไว้", "Nothing deleted") : t("ยังไม่มีแผน — กด “สร้างแผนใหม่” แล้วทำตาม 4 ขั้น", "No plans yet — press “New plan” and follow 4 steps")} />
+        : <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {rows.map((r) => (
+              <div key={r.id} className="flex gap-3 rounded-xl border border-slate-200 bg-white p-2">
+                <button type="button" onClick={() => (trash ? undefined : onOpen(r.id, false))} className="h-20 w-20 shrink-0 overflow-hidden rounded-lg bg-slate-100">
+                  {r.fabric?.image_key
+                    // eslint-disable-next-line @next/next/no-img-element
+                    ? <img src={imgUrl(r.fabric.image_key, 300) ?? ""} alt="" className="h-full w-full object-cover" loading="lazy" />
+                    : <span className="flex h-full items-center justify-center text-slate-300"><Icon value="i:layout-board" size={24} /></span>}
+                </button>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm font-semibold text-slate-900">{r.name}</div>
+                  <div className="truncate text-xs text-slate-500">{r.fabric?.name ?? "—"} · {t(`กระเป๋า ${r.bags?.length ?? 0} ใบ`, `${r.bags?.length ?? 0} bags`)}</div>
+                  <div className="text-[11px] text-slate-400">{thaiDate(r.updated_at)}{r.cut_done_at ? ` · ${t("ตัดผ้าแล้ว", "Cut")}` : ""}</div>
+                  <div className="mt-1.5 flex gap-1">
+                    {trash
+                      ? <button type="button" onClick={() => void restore(r)} className="h-8 flex-1 rounded-lg bg-emerald-50 text-xs font-medium text-emerald-700 hover:bg-emerald-100">{t("กู้คืน", "Restore")}</button>
+                      : <>
+                          <button type="button" onClick={() => onOpen(r.id, false)} className="h-8 flex-1 rounded-lg bg-indigo-50 text-xs font-medium text-indigo-700 hover:bg-indigo-100">{t("เปิด", "Open")}</button>
+                          <button type="button" onClick={() => void archive(r)} aria-label={t("ลบ", "Delete")} className="h-8 w-8 rounded-lg border border-slate-200 text-slate-500 hover:bg-red-50 hover:text-red-600"><Icon name="trash" /></button>
+                        </>}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>}
+      <PlanWizard open={wizard} base={base} onClose={() => setWizard(false)} onAddFabric={() => { setWizard(false); onAddFabric(); }}
+        onCreated={(id) => { setWizard(false); onOpen(id, true); }} />
+    </div>
+  );
+}
+
+type PatternLite = { id: string; code: string; name: string; bag_image: string | null; piece_count: number; sizes: LaySize[] | null };
+/** ตัวช่วยสร้างแผน: ขั้น 1 เลือกผ้า → ขั้น 2 เลือกกระเป๋า + จำนวน + สีอะไหล่ → สร้าง (ขั้น 3 จัดวางให้เองในกระดาน · ขั้น 4 ให้ AI) */
+function PlanWizard({ open, base, onClose, onCreated, onAddFabric }: { open: boolean; base: string; onClose: () => void; onCreated: (id: string) => void; onAddFabric: () => void }) {
+  const t = useT();
+  const toast = useToast();
+  const [step, setStep] = useState(1);
+  const [fabrics, setFabrics] = useState<FabricRow[] | null>(null);
+  const [pats, setPats] = useState<PatternLite[] | null>(null);
+  const [fabric, setFabric] = useState<FabricRow | null>(null);
+  const [qty, setQty] = useState<Record<string, number>>({});
+  const [hw, setHw] = useState<LayHardware | null>(null);
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    setStep(1); setFabric(null); setQty({}); setHw(null); setName(""); setFabrics(null); setPats(null);
+    void api<FabricRow[]>(`${base}/fabrics`).then(setFabrics, () => setFabrics([]));
+    void api<PatternLite[]>(`${base}/patterns`).then(setPats, () => setPats([]));
+  }, [open, base]);
+  const lines = (pats ?? []).flatMap((p) => sizeTabs(p.sizes).map((sz) => ({ p, size: sz.key, k: `${p.id}|${sz.key}`, label: (p.sizes?.length ?? 0) > 1 ? sz.label : null })));
+  const total = Object.values(qty).reduce((a, b) => a + b, 0);
+  const bump = (k: string, d: number) => setQty((m) => ({ ...m, [k]: Math.max(0, Math.min(MAX_BAGS, (m[k] ?? 0) + d)) }));
+  const ready = (f: FabricRow) => !!f.image_key && !!f.width_cm;
+
+  const create = async () => {
+    if (!fabric || !total) return;
+    setBusy(true);
+    try {
+      const bags: LayBag[] = [];
+      for (const l of lines) for (let n = 0; n < (qty[l.k] ?? 0) && bags.length < MAX_BAGS; n++) {
+        const b: LayBag = { key: newId("b"), pattern_id: l.p.id, label: `${t("ใบที่", "Bag")} ${bags.length + 1}${l.label ? ` · ${l.label}` : ""}`, color: BAG_COLORS[bags.length % BAG_COLORS.length] };
+        if (l.size) b.size = l.size;
+        if (hw) b.hardware = hw;
+        bags.push(b);
+      }
+      const plan = await api<{ id: string }>(`${base}/plans`, { json: { name: name.trim() || `${t("แผน", "Plan")} ${fabric.name}`, fabric_id: fabric.id, bags } });
+      onCreated(plan.id);
+    } catch (e) { toast.error(e instanceof Error ? e.message : t("สร้างแผนไม่สำเร็จ", "Failed to create the plan")); }
+    setBusy(false);
+  };
+
+  return (
+    <ERPModal open={open} onClose={onClose} size="lg" loading={busy} hasUnsavedChanges={!!fabric || total > 0} title={t("สร้างแผนใหม่", "New plan")}
+      footer={<div className="flex w-full items-center justify-between gap-2">
+        <StepDots at={step} />
+        <span className="flex gap-2">
+          {step === 2 && <button type="button" onClick={() => setStep(1)} className="h-9 rounded-lg px-3 text-sm text-slate-600 hover:bg-slate-100">{t("ย้อน", "Back")}</button>}
+          {step === 1
+            ? <button type="button" disabled={!fabric} onClick={() => { setStep(2); if (fabric && !name) setName(`${t("แผน", "Plan")} ${fabric.name}`); }} className="h-9 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-40">{t("ถัดไป", "Next")}</button>
+            : <button type="button" disabled={!total || busy} onClick={() => void create()} className="h-9 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-40">{t(`สร้าง + จัดวางให้ (${total} ใบ)`, `Create + lay out (${total})`)}</button>}
+        </span>
+      </div>}>
+      {step === 1 ? (
+        <div className="space-y-2">
+          <p className="text-sm text-slate-600">{t("ขั้น 1 — เลือกผ้าที่จะใช้", "Step 1 — choose the fabric")}</p>
+          {fabrics === null ? <LoadingState />
+            : fabrics.length === 0 ? <EmptyState title={t("ยังไม่มีผ้าในอัลบั้ม", "No fabrics yet")} hint={t("เพิ่มผ้าก่อน แล้วค่อยกลับมาสร้างแผน", "Add a fabric first, then come back")} action={{ label: t("ไปเพิ่มผ้า", "Add fabric"), onClick: onAddFabric }} />
+            : <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4">
+                {fabrics.map((f) => (
+                  <button key={f.id} type="button" disabled={!ready(f)} onClick={() => setFabric(f)} className={`overflow-hidden rounded-xl border-2 text-left disabled:opacity-50 ${fabric?.id === f.id ? "border-indigo-600" : "border-transparent ring-1 ring-slate-200"}`}>
+                    <div className="aspect-square bg-slate-100">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      {f.image_key && <img src={imgUrl(f.image_key, 400) ?? ""} alt="" className="h-full w-full object-cover" loading="lazy" />}
+                    </div>
+                    <div className="p-1.5"><div className="truncate text-xs font-medium">{f.name}</div><div className="text-[11px] text-slate-500">{ready(f) ? sizeText(f.width_cm, f.height_cm) : t("ยังไม่ใส่ขนาด", "No size yet")}</div></div>
+                  </button>
+                ))}
+              </div>}
+        </div>
+      ) : (
+        <div className="space-y-3">
+          <p className="text-sm text-slate-600">{t("ขั้น 2 — เลือกแบบกระเป๋าและจำนวนใบ (ผ้า: ", "Step 2 — choose bag styles and how many (fabric: ")}<b>{fabric?.name}</b>)</p>
+          {pats === null ? <LoadingState />
+            : !lines.length ? <EmptyState title={t("ยังไม่มีแบบกระเป๋าให้เลือก", "No bag styles available yet")} hint={t("ทักพนักงานทาง LINE ให้เปิดแบบกระเป๋าให้", "Ask our staff on LINE to add bag styles")} />
+            : <div className="grid gap-2 sm:grid-cols-2">
+                {lines.map(({ p, k, label }) => (
+                  <div key={k} className={`flex items-center gap-2 rounded-xl border p-2 ${(qty[k] ?? 0) > 0 ? "border-indigo-300 bg-indigo-50/40" : "border-slate-200"}`}>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    {p.bag_image ? <img src={bagImgUrl(p.bag_image, 160) ?? ""} alt="" className="h-14 w-14 rounded-lg object-cover" /> : <span className="flex h-14 w-14 items-center justify-center rounded-lg bg-slate-100 text-slate-300"><Icon name="bag" /></span>}
+                    <div className="min-w-0 flex-1"><div className="truncate text-sm font-medium">{p.name}</div>{label && <span className="rounded bg-indigo-50 px-1.5 text-[11px] text-indigo-700">{t("ไซส์", "Size")} {label}</span>}</div>
+                    <div className="flex items-center gap-1">
+                      <button type="button" onClick={() => bump(k, -1)} className="h-8 w-8 rounded-lg border border-slate-200" aria-label={t("ลด", "Less")}>−</button>
+                      <span className="w-6 text-center tabular-nums">{qty[k] ?? 0}</span>
+                      <button type="button" disabled={!p.piece_count || total >= MAX_BAGS} onClick={() => bump(k, 1)} className="h-8 w-8 rounded-lg border border-slate-200 disabled:opacity-40" aria-label={t("เพิ่ม", "More")}>+</button>
+                    </div>
+                  </div>
+                ))}
+              </div>}
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block text-sm"><span className="text-xs text-slate-500">{t("ชื่อแผน", "Plan name")}</span>
+              <input value={name} onChange={(e) => setName(e.target.value.slice(0, 120))} className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-2" /></label>
+            <div className="text-sm"><span className="text-xs text-slate-500">{t("สีอะไหล่ (ไม่บังคับ · เปลี่ยนทีหลังได้)", "Hardware colour (optional · change later)")}</span>
+              <HardwareEditor value={hw} onChange={setHw} /></div>
+          </div>
+          <p className="text-[11px] text-slate-500">{t("กดสร้างแล้ว ระบบวางชิ้นกระเป๋าบนผ้าให้ทันที (ขั้น 3) · เปลี่ยนสีชิ้น/ผ้าได้ในกระดาน", "After creating, pieces are placed on the fabric for you (step 3) · change piece colours on the board")}</p>
+        </div>
+      )}
+    </ERPModal>
+  );
 }

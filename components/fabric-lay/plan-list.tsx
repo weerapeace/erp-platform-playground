@@ -17,6 +17,7 @@ import { HoverImage } from "@/components/hover-image";
 import { placeAll, type LayItem } from "@/lib/fabric-lay";
 import { FabricAlbum } from "./fabric-album";
 import { useAsk } from "./ask-modal";
+import { FromCustomerBadge } from "./customer-links";
 import { API, api, bagImgUrl, imgUrl, planHref, sizeText, thaiDate, type FabricRow, type Pattern, type PlanRow } from "./shared";
 
 /** leftPct = % ผ้าที่เหลือ = พื้นที่ผ้า − ที่ตัดไปแล้ว (แผนที่ตัดแล้ว) − ชิ้นที่วางในแผนนี้ (ถ้ายังไม่ตัด) · null = ผ้ายังไม่ตั้งขนาด */
@@ -125,6 +126,7 @@ export function PlanList() {
       {trash
         ? <span className="font-semibold text-slate-900">{row.original.name}</span>
         : <Link href={planHref(row.original.id)} onClick={(e) => e.stopPropagation()} className="font-semibold text-slate-900 hover:text-indigo-700 hover:underline">{row.original.name}</Link>}
+      {row.original.customer_link_id && <div><FromCustomerBadge linkId={row.original.customer_link_id} /></div>}
       {row.original.note && <div className="line-clamp-2 whitespace-pre-line text-xs text-slate-500" title={row.original.note}>{row.original.note}</div>}
     </div> },
     { id: "fabric", header: "ผ้า", size: 160, accessorFn: (r) => r.fabric?.name ?? "", cell: ({ row }) => <span className="text-xs text-slate-700">{row.original.fabric ? `${row.original.fabric.name} · ${sizeText(row.original.fabric.width_cm, row.original.fabric.height_cm)}` : "—"}</span> },
