@@ -14,7 +14,7 @@ import { drawCallout, pinTitles, type CalloutPiece, type CalloutPin } from "./ca
 
 export type SummaryInput = {
   fabricUrl: string; W: number; H: number; fabricName: string; planName: string;
-  bag: { key: string; label: string; color: string; name: string; image: string | null; note?: string | null; pieces: LayPiece[]; views?: SummaryView[]; /** สรุปวัสดุสีพื้นต่อกลุ่ม (ใบตัด) */ materials?: string[] };
+  bag: { key: string; label: string; color: string; name: string; image: string | null; note?: string | null; pieces: LayPiece[]; views?: SummaryView[]; /** สรุปวัสดุสีพื้นต่อกลุ่ม (ใบตัด) */ materials?: string[]; /** รูปที่ AI สร้าง (ใบตัด · ใต้รูปทรงกระเป๋า) */ aiImage?: string | null };
   placed: Placed[];
   mode?: "ai" | "full";
   /** คำสั่งสร้างรูป (mode ai) */ prompt?: { en: string; th: string };
@@ -63,7 +63,7 @@ export async function renderBagSummary(inp: SummaryInput): Promise<HTMLCanvasEle
   const order = [...mine].sort((a, b) => (letters.get(a.item.id) ?? "").localeCompare(letters.get(b.item.id) ?? "", "en", { numeric: true }));
   const ai = inp.mode === "ai";
   const views: SummaryView[] = bag.views?.length ? bag.views : [{ label: "ด้านหน้า", image: bag.image, pins: [] }];
-  const [fab, ...viewImgs] = await Promise.all([loadImageEl(inp.fabricUrl), ...views.map((v) => (v.image ? loadImageEl(v.image).catch(() => null) : Promise.resolve(null)))]);
+  const [fab, aiImg, ...viewImgs] = await Promise.all([loadImageEl(inp.fabricUrl), !ai && bag.aiImage ? loadImageEl(bag.aiImage).catch(() => null) : Promise.resolve(null), ...views.map((v) => (v.image ? loadImageEl(v.image).catch(() => null) : Promise.resolve(null)))]);
   const bagImg = viewImgs[0] ?? null;
   const lettersOf = (pieceId: string) => order.filter((p) => p.piece.id === pieceId).map((p) => letters.get(p.item.id) ?? "").filter(Boolean).join(",");
 
@@ -80,7 +80,7 @@ export async function renderBagSummary(inp: SummaryInput): Promise<HTMLCanvasEle
   const nV = views.length, perRow = Math.min(nV, 3), vGap = 32;
   const vBox = Math.min(560, (OUT_W - PAD * 2 - vGap * (perRow - 1)) / perRow);
   const viewsH = Math.ceil(nV / perRow) * (vBox + 56);
-  const top = 150 + cmdH, row1 = ai ? viewsH : Math.max(bagBox + 40, fabH + 40);
+  const top = 150 + cmdH, row1 = ai ? viewsH : Math.max(bagBox + 40 + (aiImg ? bagBox + 60 : 0), fabH + 40);
   // ชิ้นที่ตัด: สเกลเดียวกันทุกชิ้น ให้ชิ้นใหญ่สุดสูง/กว้างไม่เกิน 520
   const maxSide = Math.max(1, ...order.map((p) => Math.max(p.local.w, p.local.h)));
   const pieceS = Math.min(520 / maxSide, 24);
@@ -161,6 +161,14 @@ export async function renderBagSummary(inp: SummaryInput): Promise<HTMLCanvasEle
   drawView(bagImg, views[0], PAD, by, bagBox);
   ctx.fillStyle = "#334155"; ctx.font = `24px ${FONT}`;
   ctx.fillText("ทรงกระเป๋าที่จะตัดประกอบ", PAD, by + bagBox + 8);
+  if (aiImg) {
+    const ay = by + bagBox + 60;
+    ctx.fillStyle = "#f1f5f9"; ctx.fillRect(PAD, ay, bagBox, bagBox);
+    const k = Math.min(bagBox / aiImg.naturalWidth, bagBox / aiImg.naturalHeight), w = aiImg.naturalWidth * k, h = aiImg.naturalHeight * k;
+    ctx.drawImage(aiImg, PAD + (bagBox - w) / 2, ay + (bagBox - h) / 2, w, h);
+    ctx.fillStyle = "#334155"; ctx.font = `24px ${FONT}`;
+    ctx.fillText("รูปที่ AI สร้าง (ภาพประกอบ)", PAD, ay + bagBox + 8);
+  }
 
   // ── ผ้าทั้งผืน + ตำแหน่งชิ้น ──
   const fx = PAD * 2 + bagBox, fy = top;

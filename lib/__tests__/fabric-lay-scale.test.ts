@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanLayPieces as cleanPieces, layoutPieces, resizePieceTo, turnPiece, type LayPiece } from "@/lib/fabric-lay";
+import { cleanLayPieces as cleanPieces, layoutPieces, printAiResult, resizePieceTo, turnPiece, type LayPiece } from "@/lib/fabric-lay";
 
 const rect = (w: number, h: number) => ({ k: "rect" as const, x: 0, y: 0, w, h });
 const piece = (id: string, w: number, h: number, extra: Partial<LayPiece> = {}): LayPiece => ({ id, part: "other", name: id, shape: rect(w, h), count: 1, mirror: false, allow: 0, src: "rect", ...extra });
@@ -55,5 +55,15 @@ describe("turnPiece", () => {
     expect(turnPiece(turnPiece(p, "cw"), "ccw").holes?.[0]).toMatchObject({ x: 1, y: 1, w: 2, h: 1 });
     expect(turnPiece(p, "flip").holes?.[0]).toMatchObject({ x: 7, y: 1 });
     expect(turnPiece(turnPiece(p, "flip"), "flip").holes?.[0]).toMatchObject({ x: 1, y: 1 });
+  });
+});
+
+describe("printAiResult (รูป AI ในใบตัด)", () => {
+  const results = [{ key: "r1", image: "a.jpg" }, { key: "r2", image: "b.jpg", star: true }];
+  it("ไม่เลือก = รูปดาว · เลือก = รูปนั้น · none = ไม่ใส่", () => {
+    expect(printAiResult({ results })?.key).toBe("r2");
+    expect(printAiResult({ results, print_ai: "r1" })?.key).toBe("r1");
+    expect(printAiResult({ results, print_ai: "none" })).toBeNull();
+    expect(printAiResult({ results: [] })).toBeNull();
   });
 });

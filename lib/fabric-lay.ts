@@ -149,6 +149,8 @@ export type LayBag = {
   hardware?: LayHardware;
   /** รูปที่ GPT สร้าง */
   results?: LayResult[];
+  /** รูป AI ที่โชว์ในใบตัดผ้า: key ของ results · "none" = ไม่ใส่ · ไม่มี = รูปดาว (เจ้าของขอ 2026-12-10) */
+  print_ai?: string;
   /** เปลี่ยนสี/วัตถุดิบทั้งกลุ่มเฉพาะใบนี้ (รหัสกลุ่ม → ค่าใหม่) */
   groups?: Record<string, Omit<LayGroup, "key" | "name">>;
 };
@@ -319,6 +321,8 @@ export function cleanBags(raw: unknown): Clean<LayBag[]> {
       }
       if (res.length) bag.results = res;
     }
+    const pa = String(o.print_ai ?? "");
+    if (pa === "none" || (ID.test(pa) && bag.results?.some((r) => r.key === pa))) bag.print_ai = pa;
     out.push(bag);
   }
   return { ok: true, value: out };
@@ -480,6 +484,13 @@ export function turnPiece(p: Pick<LayPiece, "shape" | "holes" | "inner">, op: "c
 
 /** ชิ้นนี้ต้องวางบนผ้าลายไหม (สีพื้น/กลุ่มวัสดุ = ไม่ · ติ๊ก ไม่วาง = ไม่) */
 export const pieceLaid = (p: Pick<LayPiece, "fill" | "skip">) => !(p.fill?.kind === "plain" || p.fill?.kind === "group") && !p.skip;
+
+/** รูป AI ที่จะโชว์ในใบตัดผ้าของใบนี้ — เลือกไว้ (print_ai) · "none" = ไม่ใส่ · ไม่ได้เลือก = รูปดาว */
+export function printAiResult(bag: Pick<LayBag, "results" | "print_ai">): LayResult | null {
+  if (bag.print_ai === "none") return null;
+  const list = bag.results ?? [];
+  return (bag.print_ai ? list.find((r) => r.key === bag.print_ai) : null) ?? list.find((r) => r.star) ?? null;
+}
 
 // ─── ชิ้นซ้อนกันตอนนำเข้าไฟล์ (เจ้าของขอ 2026-12-10) ──────────────────────────
 /** สองรูปเกือบเหมือนกันเป๊ะ (ชิ้นซ้ำวางทับกัน) — พื้นที่ต่างไม่เกิน 3% และกรอบเหลื่อมไม่เกิน ~2% ของด้านยาว (อย่างน้อย 0.3 ซม.) */

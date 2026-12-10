@@ -3,13 +3,15 @@
  * ✂️ ใบตัดผ้าลาย — /print/fabric-lay/<planId>
  *   1 หน้า = กระเป๋า 1 ใบ: ภาพสรุปตัวเดียวกับปุ่ม JPEG (summary-image) + ช่องเซ็นผู้ตัด/ผู้ตรวจ
  *   บันทึกประวัติพิมพ์ (usePrintLog "fabric_lay" · doc_id = แผน)
+ *   แถบบน: เลือกรูปที่ AI สร้างมาโชว์ใต้รูปทรงกระเป๋า ต่อใบ (ค่าเริ่ม = รูปดาว · "ไม่ใส่" ได้) → จำไว้ในแผน (bag.print_ai · เจ้าของขอ 2026-12-10)
  */
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useToast } from "@/components/toast";
 import { PrintFrame, PrintDocLinkButton, printReportHtmlInNewWindow } from "@/components/report";
 import { usePrintLog } from "@/components/report/use-print-log";
 import { Icon } from "@/components/icon";
 import { docFileName } from "@/lib/print-filename";
-import { bagPieces, withAutoNames, materialSummary, placeAll, resolvePins, viewsOf } from "@/lib/fabric-lay";
+import { bagPieces, withAutoNames, materialSummary, placeAll, printAiResult, resolvePins, viewsOf, type LayBag } from "@/lib/fabric-lay";
 import { renderBagSummary } from "./summary-image";
 import { API, api, bagImgUrl, imgUrl, type PlanFull } from "./shared";
 
@@ -19,6 +21,23 @@ export function FabricLayPrintSheet({ id, onBack }: { id: string; onBack: () => 
   const [plan, setPlan] = useState<PlanFull | null>(null);
   const [pages, setPages] = useState<{ label: string; url: string }[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const toast = useToast();
+  const ctxRef = useRef<{ p: PlanFull; pats: Record<string, PlanFull["patterns"][number]>; placed: ReturnType<typeof placeAll> } | null>(null);
+
+  /** วาดใบตัดของกระเป๋า 1 ใบ (รูป AI = ตามที่เลือกไว้ / รูปดาว) */
+  const renderPage = useCallback(async (b: LayBag) => {
+    const c = ctxRef.current; if (!c) throw new Error("ยังไม่โหลดแผน");
+    const { p, pats, placed } = c, f = p.fabric!;
+    const pt = pats[b.pattern_id], ai = printAiResult(b);
+    const cv = await renderBagSummary({
+      fabricUrl: imgUrl(f.image_key) ?? "", W: Number(f.width_cm), H: Number(f.height_cm), fabricName: f.name, planName: p.name, placed,
+      bag: { key: b.key, label: b.label, color: b.color, name: pt?.name ?? "", image: bagImgUrl(pt?.bag_image, 900), note: pt?.note ?? null, pieces: bagPieces(b, pats), materials: materialSummary(b, bagPieces(b, pats), pt?.defaults?.groups),
+        aiImage: ai ? imgUrl(ai.image, 1200) : null,
+        views: viewsOf(pt).slice(0, 1).map((v) => ({ label: v.label, image: bagImgUrl(v.image, 900), pins: resolvePins(v.pins, bagPieces(b, pats)) })) },
+      mode: "full",
+    });
+    return { label: b.label, url: cv.toDataURL("image/jpeg", 0.85) };
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -30,23 +49,29 @@ export function FabricLayPrintSheet({ id, onBack }: { id: string; onBack: () => 
         const f = p.fabric;
         if (!f?.image_key || !f.width_cm || !f.height_cm) throw new Error("ผ้าของแผนนี้ยังไม่ตั้งสเกล");
         const pats = Object.fromEntries((p.patterns ?? []).map((x) => [x.id, { ...x, pieces: withAutoNames(x.pieces ?? []) }]));
-        const placed = placeAll(p.items ?? [], p.bags ?? [], pats, true);
+        ctxRef.current = { p, pats, placed: placeAll(p.items ?? [], p.bags ?? [], pats, true) };
         const out: { label: string; url: string }[] = [];
-        for (const b of p.bags ?? []) {
-          const pt = pats[b.pattern_id];
-          const cv = await renderBagSummary({
-            fabricUrl: imgUrl(f.image_key) ?? "", W: Number(f.width_cm), H: Number(f.height_cm), fabricName: f.name, planName: p.name, placed,
-            bag: { key: b.key, label: b.label, color: b.color, name: pt?.name ?? "", image: bagImgUrl(pt?.bag_image, 900), note: pt?.note ?? null, pieces: bagPieces(b, pats), materials: materialSummary(b, bagPieces(b, pats), pt?.defaults?.groups),
-              views: viewsOf(pt).slice(0, 1).map((v) => ({ label: v.label, image: bagImgUrl(v.image, 900), pins: resolvePins(v.pins, bagPieces(b, pats)) })) },
-            mode: "full",
-          });
-          out.push({ label: b.label, url: cv.toDataURL("image/jpeg", 0.85) });
-        }
+        for (const b of p.bags ?? []) out.push(await renderPage(b));
         if (alive) setPages(out);
       } catch (e) { if (alive) { setErr(e instanceof Error ? e.message : "โหลดไม่สำเร็จ"); setPages([]); } }
     })();
     return () => { alive = false; };
-  }, [id]);
+  }, [id, renderPage]);
+
+  /** เลือกรูป AI ของใบนี้ → วาดหน้าใหม่ + จำไว้ในแผน (บันทึกไม่ได้ = ใช้เฉพาะพิมพ์ครั้งนี้) */
+  const pickAi = async (b: LayBag, v: string | undefined) => {
+    const c = ctxRef.current; if (!c || !plan) return;
+    const bags = (plan.bags ?? []).map((x) => { if (x.key !== b.key) return x; const n: LayBag = { ...x }; if (v) n.print_ai = v; else delete n.print_ai; return n; });
+    const nb = bags.find((x) => x.key === b.key)!;
+    const np = { ...plan, bags }; c.p = np; setPlan(np);
+    try {
+      const pg = await renderPage(nb);
+      setPages((cur) => (cur ?? []).map((x, i) => (bags[i]?.key === b.key ? pg : x)));
+    } catch (e) { toast.error(e instanceof Error ? e.message : "วาดใบตัดใหม่ไม่สำเร็จ"); }
+    try { await api(`${API}/plans/${plan.id}`, { method: "PATCH", json: { bags } }); }
+    catch (e) { toast.warning(`ใช้รูปนี้เฉพาะพิมพ์ครั้งนี้ — จำไว้ในแผนไม่ได้: ${e instanceof Error ? e.message : ""}`); }
+  };
+  const aiBags = (plan?.bags ?? []).filter((b) => b.results?.length);
 
   const fileName = docFileName("ใบตัดผ้าลาย", plan ? `${plan.code} ${plan.name}` : id);
   const html = useMemo(() => {
@@ -71,6 +96,29 @@ export function FabricLayPrintSheet({ id, onBack }: { id: string; onBack: () => 
         <button type="button" onClick={onBack} className="h-9 rounded-lg border border-slate-200 bg-white px-4 text-sm text-slate-600 hover:bg-slate-50">← กลับ</button>
         <span className="inline-flex items-center gap-1.5 text-sm text-slate-600"><Icon name="printer" /> ใบตัดผ้าลาย {plan && <><b>{plan.code}</b> · {plan.bags?.length ?? 0} ใบ</>}</span>
         <div className="flex-1" />
+        {!!aiBags.length && pages?.length ? (
+          <div className="flex w-full flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-600 sm:order-last">
+            <span className="font-medium">รูป AI ในใบตัด:</span>
+            {aiBags.map((b) => {
+              const curKey = b.print_ai === "none" ? "none" : printAiResult(b)?.key ?? "none";
+              const opt = "h-10 w-12 shrink-0 overflow-hidden rounded-md border-2";
+              return (
+                <span key={b.key} className="inline-flex items-center gap-1.5">
+                  <span className="text-slate-500">{b.label}</span>
+                  {(b.results ?? []).map((r) => (
+                    <button key={r.key} type="button" onClick={() => void pickAi(b, r.key)} aria-pressed={curKey === r.key} title={r.star ? "รูปดาว (ค่าเริ่ม)" : "ใช้รูปนี้"}
+                      className={`${opt} ${curKey === r.key ? "border-blue-600" : "border-transparent hover:border-slate-300"}`}>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={imgUrl(r.image, 200) ?? ""} alt="" className="h-full w-full object-cover" />
+                    </button>
+                  ))}
+                  <button type="button" onClick={() => void pickAi(b, "none")} aria-pressed={curKey === "none"}
+                    className={`h-10 rounded-md border-2 px-2 ${curKey === "none" ? "border-blue-600 bg-white" : "border-transparent bg-white/60 hover:border-slate-300"}`}>ไม่ใส่</button>
+                </span>
+              );
+            })}
+          </div>
+        ) : null}
         {html && <PrintDocLinkButton html={html} fileName={fileName} className="inline-flex h-9 items-center rounded-lg bg-blue-600 px-5 text-sm font-medium text-white hover:bg-blue-700">พิมพ์ / บันทึก PDF</PrintDocLinkButton>}
       </div>
       <div className="px-4 py-6">

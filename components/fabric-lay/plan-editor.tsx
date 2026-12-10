@@ -28,7 +28,8 @@ import { polyD, type Pt } from "@/lib/pattern-shape";
 import { canvasToJpeg, downloadBlob, renderAiPages, renderBagSummary, stackCanvases } from "./summary-image";
 import { useAsk } from "./ask-modal";
 import { useUserPref } from "@/lib/use-user-pref";
-import { BagStyleModal, GptResults } from "./bag-extras";
+import { BagColorSummary, BagStyleModal, GptResults } from "./bag-extras";
+import { AiCopyModal } from "./ai-copy-modal";
 import { avgImageColor, useColorNames } from "./fill-editor";
 import { loadImageEl } from "@/components/image-crop-picker";
 import { API, HOME, api, bagImgUrl, imgUrl, shrinkToJpeg, uploadImage, patternHref, printHref, sizeText, thaiDate, useLeaveGuard, type Pattern, type PatternRow, type PlanFull } from "./shared";
@@ -54,6 +55,7 @@ export function PlanEditor({ id }: { id: string }) {
   const [saved, setSaved] = useState("");
   const [sel, setSel] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [aiPop, setAiPop] = useState<{ start: number } | null>(null);   // ป๊อปให้ AI (เริ่มที่ใบไหน)
   const [addBag, setAddBag] = useState(false);
   const [cutAsk, setCutAsk] = useState<"do" | "undo" | null>(null);
   const [live, setLive] = useState<{ id: string; x: number; y: number } | null>(null);
@@ -273,23 +275,31 @@ export function PlanEditor({ id }: { id: string }) {
       fields: [{ key: "style", label: "คำสั่งตั้งต้น", type: "textarea", value: aiStyle }] });
     if (r) { setAiStyle(r.style.slice(0, 600)); toast.success("บันทึกคำสั่งตั้งต้นแล้ว"); }
   };
+  /** ตัวอักษรของชิ้นสีพื้นของใบนี้ (ต่อจากชิ้นที่วางบนผ้า) */
+  const plainLettersOf = (b: LayBag) => plainLetterMap(b, bagPieces(b, patterns), placed.filter((x) => x.bag.key === b.key && fillOf(b, x.piece, gOf(b)).kind !== "plain").length, gOf(b));
+  /** รูปให้ AI ของใบนี้: 1 รูป ต่อ 1 ด้านกระเป๋า (ชิ้นรอบกระเป๋า + ลูกศร) */
+  const aiPagesOf = async (b: LayBag): Promise<{ label: string; canvas: HTMLCanvasElement }[]> => {
+    if (!plan || !fabric) return [];
+    const info = bagInfo(b);
+    const viewPins = info.views.map((v) => ({ label: v.label, image: v.image, pins: v.pins.map((p) => ({ id: p.id, piece: p.piece.id, x: p.x, y: p.y, px: p.px, py: p.py, label: p.label })) }));
+    const pl = plainLettersOf(b);
+    const plain = info.pieces.flatMap((pc) => { const f = fillOf(b, pc, gOf(b)); return f.kind === "plain" ? [{ piece: pc, letters: pl.get(pc.id) ?? "", color: f.color, th: f.th, en: f.en, material: f.material?.name, texture: f.material?.image ? imgUrl(f.material.image, 600) : null }] : []; });
+    const pages = await renderAiPages({ fabricUrl: fabricFull, W, H, fabricName: fabric.name, planName: doc?.name ?? plan.name, bag: info, placed: placed.filter((x) => !(x.bag.key === b.key && fillOf(b, x.piece, gOf(b)).kind === "plain")), mode: "ai", prompt: promptOf(b), viewPins, plain, hardware: hardwareOf(b, patterns[b.pattern_id]?.defaults) });
+    const withPins = viewPins.filter((v) => v.pins.length);
+    return pages.map((cv, i) => ({ label: pages.length > 1 ? withPins[i]?.label ?? `รูป ${i + 1}` : "ทุกด้าน", canvas: cv }));
+  };
   const makeJpeg = async (bags: LayBag[], mode: "ai" | "full" = "ai") => {
     if (!plan || !fabric || !bags.length) return;
     setBusy("กำลังสร้างภาพ…");
     try {
       if (mode === "ai") {
-        // ให้ AI: 1 รูป ต่อ 1 ด้านกระเป๋า (ชิ้นรอบกระเป๋า + ลูกศร) · โหลดแยกไฟล์ แนบหลายรูปใน ChatGPT ได้
+        // ให้ AI: 1 รูป ต่อ 1 ด้านกระเป๋า · โหลดแยกไฟล์ แนบหลายรูปใน ChatGPT ได้
         let n = 0;
         for (const b of bags) {
-          const info = bagInfo(b);
-          const viewPins = info.views.map((v) => ({ label: v.label, image: v.image, pins: v.pins.map((p) => ({ id: p.id, piece: p.piece.id, x: p.x, y: p.y, px: p.px, py: p.py, label: p.label })) }));
-          const nPlaced = placed.filter((x) => x.bag.key === b.key && fillOf(b, x.piece, gOf(b)).kind !== "plain").length;
-          const pl = plainLetterMap(b, info.pieces, nPlaced, gOf(b));
-          const plain = info.pieces.flatMap((pc) => { const f = fillOf(b, pc, gOf(b)); return f.kind === "plain" ? [{ piece: pc, letters: pl.get(pc.id) ?? "", color: f.color, th: f.th, en: f.en, material: f.material?.name, texture: f.material?.image ? imgUrl(f.material.image, 600) : null }] : []; });
-          const pages = await renderAiPages({ fabricUrl: fabricFull, W, H, fabricName: fabric.name, planName: doc?.name ?? plan.name, bag: info, placed: placed.filter((x) => !(x.bag.key === b.key && fillOf(b, x.piece, gOf(b)).kind === "plain")), mode, prompt: promptOf(b), viewPins, plain, hardware: hardwareOf(b, patterns[b.pattern_id]?.defaults) });
-          for (const [i, cv] of pages.entries()) {
-            const blob = await canvasToJpeg(cv);
-            downloadBlob(blob, `${plan.code}-${b.label}-AI${pages.length > 1 ? `-${i + 1}-${viewPins.filter((v) => v.pins.length)[i]?.label ?? ""}` : ""}.jpg`);
+          const pages = await aiPagesOf(b);
+          for (const [i, pg] of pages.entries()) {
+            const blob = await canvasToJpeg(pg.canvas);
+            downloadBlob(blob, `${plan.code}-${b.label}-AI${pages.length > 1 ? `-${i + 1}-${pg.label}` : ""}.jpg`);
             n++;
             await new Promise((r) => setTimeout(r, 350));   // เบราว์เซอร์บางตัวกันโหลดหลายไฟล์พร้อมกัน
           }
@@ -303,11 +313,6 @@ export function PlanEditor({ id }: { id: string }) {
       downloadBlob(blob, `${plan.code}-${bags.length > 1 ? "ทุกใบ" : bags[0].label}-ใบตัด.jpg`);
     } catch (e) { toast.error(e instanceof Error ? `สร้างภาพไม่สำเร็จ: ${e.message}` : "สร้างภาพไม่สำเร็จ"); }
     setBusy(null);
-  };
-  const copyPrompt = async (b: LayBag) => {
-    const pr = promptOf(b);
-    try { await navigator.clipboard.writeText(`${pr.en}\n\n(ไทย) ${pr.th}`); toast.success("คัดลอกคำสั่งแล้ว — วางใน ChatGPT พร้อมแนบ JPEG ให้ AI ของใบนี้"); }
-    catch { toast.error("คัดลอกไม่ได้ — เบราว์เซอร์ไม่อนุญาต"); }
   };
 
   // ── ลากบนกระดาน ──
@@ -425,7 +430,7 @@ export function PlanEditor({ id }: { id: string }) {
         {cutDone && <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs text-emerald-700" title="หักพื้นที่ออกจากผ้าแล้ว · แผนล็อกไม่ให้แก้ (กดยกเลิกตัดแล้วเพื่อแก้)">ตัดแล้ว {thaiDate(plan.cut_done_at)}</span>}
         {busy && <span className="text-xs text-indigo-600" role="status">{busy}</span>}
         <span className="flex-1" />
-        <button type="button" onClick={() => void makeJpeg(doc.bags, "ai")} disabled={!doc.bags.length || !!busy} title="โหลด JPEG ให้ AI ทุกใบ (1 รูปต่อ 1 ด้านกระเป๋า)"
+        <button type="button" onClick={() => setAiPop({ start: 0 })} disabled={!doc.bags.length || !!busy} title="ป๊อปให้ AI: คัดลอกรูปทีละด้าน + คำสั่ง + สีที่ส่ง (โหลด JPEG ทั้งหมดได้ในป๊อป)"
           className={`${topBtn} border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40`}><Icon value="i:photo" size={16} /> JPEG ให้ AI ทุกใบ</button>
         <Link href={printHref(plan.id)} onClick={(e) => { if (dirty) { e.preventDefault(); toast.warning("บันทึกแผนก่อนพิมพ์"); } }}
           className={`${topBtn} border border-slate-300 bg-white text-slate-700 hover:bg-slate-50`}><Icon value="i:printer" size={16} /> พิมพ์ใบตัดผ้า</Link>
@@ -591,8 +596,7 @@ export function PlanEditor({ id }: { id: string }) {
                     <span className="h-3 w-3 shrink-0 rounded-[3px]" style={{ background: b.color }} />
                     <b className="max-w-[7rem] shrink-0 truncate">{b.label}</b>
                     <GptResults compact bag={b} editable={editable} upload={uploadResult} onChange={(r, msg) => updateBag(b.key, { results: r }, msg)} />
-                    <button type="button" onClick={() => void makeJpeg([b], "ai")} disabled={!!busy} title="JPEG ให้ AI: คำสั่ง + รูปกระเป๋าแต่ละด้านพร้อมหมุด + ชิ้นที่ตัด" className="shrink-0 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs hover:bg-slate-50 disabled:opacity-40">ให้ AI</button>
-                    <button type="button" onClick={() => void copyPrompt(b)} title="คัดลอกคำสั่งไปวางใน ChatGPT" className="shrink-0 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs hover:bg-slate-50">คำสั่ง</button>
+                    <button type="button" onClick={() => setAiPop({ start: doc.bags.findIndex((x) => x.key === b.key) })} disabled={!!busy} title="ป๊อปให้ AI: คัดลอกรูปทีละด้าน + คัดลอกคำสั่ง + สีที่ส่ง" className="shrink-0 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs hover:bg-slate-50 disabled:opacity-40">ให้ AI</button>
                   </div>
                 ))}
               </div>
@@ -602,6 +606,9 @@ export function PlanEditor({ id }: { id: string }) {
       </div>
 
       {askNode}
+      <AiCopyModal open={!!aiPop} bags={doc.bags} start={aiPop?.start ?? 0} onClose={() => setAiPop(null)}
+        build={aiPagesOf} promptOf={promptOf} onDownload={(bs) => void makeJpeg(bs, "ai")}
+        colors={(b) => <BagColorSummary bag={b} pieces={bagPieces(b, patterns)} defaults={patterns[b.pattern_id]?.defaults} groups={gOf(b)} letters={plainLettersOf(b)} />} />
       <BagStyleModal bag={styleBag} open={!!styleKey && !eyedrop} ro={!editable}
         pieces={styleBag ? bagPieces(styleBag, patterns) : []} defaults={styleBag ? patterns[styleBag.pattern_id]?.defaults : null} groups={styleBag ? gOf(styleBag) : []}
         onClose={() => setStyleKey(null)} onChange={(patch) => styleKey && updateBag(styleKey, patch)}
