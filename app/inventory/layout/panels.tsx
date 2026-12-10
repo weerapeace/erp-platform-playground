@@ -7,26 +7,30 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import { GlyphTile } from "./part-style-glyph";
+import { LibraryPanel, useLibMode } from "./library-panel";
+import type { LibMode } from "@/lib/warehouse-library";
+import { tr } from "@/lib/lang";
 import { SkuPicker } from "@/components/pickers";
 import { RackContents, type BinOps, type StockInfo } from "./rack-contents";
 import { SectionJumpNav, useSectionSpy, type JumpSection } from "@/components/section-jump-nav";
 import { ColorInput } from "@/components/color-picker";
 
-/** แถบหมวดบนสุดของแผงจัดผัง (ของกลาง SectionJumpNav · เจ้าของเลือก 2026-12-04) — กดแล้วเลื่อนไปหมวดนั้น */
-const HOME_SECS: JumpSection[] = [
-  { id: "whs-tpl", label: "เทมเพลต", tone: "blue" },
-  { id: "whs-lib", label: "คลังวัตถุ", tone: "violet" },
-  { id: "whs-light", label: "ไฟ", tone: "amber" },
-  { id: "whs-open", label: "ประตู·หน้าต่าง", tone: "rose" },
-  { id: "whs-struct", label: "โครงอาคาร", tone: "slate" },
-  { id: "whs-add", label: "ชั้นวาง/โซน", tone: "teal" },
-  { id: "whs-row", label: "เพิ่มเป็นแถว", tone: "indigo" },
-  { id: "whs-help", label: "ตัวช่วย", tone: "amber" },
-  { id: "whs-ver", label: "ประวัติผัง", tone: "emerald" },
-  { id: "whs-color", label: "สีโซน", tone: "rose" },
-  { id: "whs-size", label: "ขนาดพื้น", tone: "slate" },
-  { id: "whs-trash", label: "ถังขยะ", tone: "slate" },
+/** แถบหมวดบนสุดของแผงจัดผัง (ของกลาง SectionJumpNav · เจ้าของเลือก 2026-12-04) — กดแล้วเลื่อนไปหมวดนั้น
+ *  คลังวัตถุ / ไฟ / ประตู·หน้าต่าง = แผงเดียวกัน (3 โหมด · 2026-12-10) → กดแล้วเลื่อนไปแผงนั้นและสลับโหมดให้ */
+const HOME_SECS = (): JumpSection[] => [
+  { id: "whs-tpl", label: tr("เทมเพลต", "Templates"), tone: "blue" },
+  { id: "whs-lib", label: tr("คลังวัตถุ", "Objects"), tone: "violet" },
+  { id: "whs-light", label: tr("ไฟ", "Lights"), tone: "amber" },
+  { id: "whs-open", label: tr("ประตู·หน้าต่าง", "Doors · windows"), tone: "rose" },
+  { id: "whs-add", label: tr("ชั้นวาง/โซน", "Racks / zones"), tone: "teal" },
+  { id: "whs-row", label: tr("เพิ่มเป็นแถว", "Add a row"), tone: "indigo" },
+  { id: "whs-help", label: tr("ตัวช่วย", "Helpers"), tone: "amber" },
+  { id: "whs-ver", label: tr("ประวัติผัง", "History"), tone: "emerald" },
+  { id: "whs-color", label: tr("สีโซน", "Zone colours"), tone: "rose" },
+  { id: "whs-size", label: tr("ขนาดพื้น", "Floor size"), tone: "slate" },
+  { id: "whs-trash", label: tr("ถังขยะ", "Trash"), tone: "slate" },
 ];
+const CHIP_MODE: Record<string, LibMode> = { "whs-lib": "obj", "whs-light": "light", "whs-open": "open" };
 import {
   rackTotalHeight, rackTotalLimit, levelHeightsForTotal, RACK_HEIGHT_PRESETS, LEN_UNITS, toLenUnit, fromLenUnit, type LenUnit,
   binCode, LIMITS, ZONE_KIND_LABEL, ZONE_KINDS, rackBinCount, stockZoneColor, rackLevelHeights, resizeLevelHeights, aisleWarnings,
@@ -514,7 +518,10 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
   /** ผนังเต็มอยู่ไหม + สลับ (เตือนหน้าต่างสูงเกินผนังเตี้ย · ข้อเสนอ 3) */
   fullWalls?: boolean; onFullWalls?: (on: boolean) => void;
 }) {
-  const spy = useSectionSpy(HOME_SECS.map((x) => x.id), 70);
+  const homeSecs = HOME_SECS();
+  const spy = useSectionSpy(homeSecs.map((x) => x.id), 70);
+  const [libMode, setLibMode] = useLibMode();
+  const jumpHome = (id: string) => { const m = CHIP_MODE[id]; if (m) { setLibMode(m); spy.jump("whs-lib"); } else spy.jump(id); };
   const head = (title: string) => (
     <div className="mb-1 flex items-center justify-between"><span className="text-sm font-semibold text-slate-800">{title}</span>
       <button type="button" className={`${btn} w-8 px-0`} onClick={onClear} aria-label="ปิด"><Icon name="x" /></button></div>
@@ -626,8 +633,8 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
     return (
       <div className="space-y-3">
         {home && (
-          <div className="sticky top-0 z-10 -mx-1 bg-white/95 px-1 py-1.5 backdrop-blur">
-            <SectionJumpNav variant="chips" sections={HOME_SECS} activeId={spy.activeId} onJump={spy.jump} />
+          <div className="sticky top-0 z-10 bg-white/95 py-1.5 backdrop-blur">
+            <SectionJumpNav variant="chips" sections={homeSecs} activeId={spy.activeId === "whs-lib" ? ({ obj: "whs-lib", light: "whs-light", open: "whs-open" } as const)[libMode] : spy.activeId} onJump={jumpHome} />
           </div>
         )}
         {multi.length > 1 && (
@@ -669,10 +676,11 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
         )}
         {rack && <RackBoxesCard rack={rack} boxes={boxes} sizes={boxSizes} api={api} />}
         {(rack || (!zone && multi.length < 2)) && <div id="whs-tpl" className="scroll-mt-14"><TemplatesCard templates={templates} api={api} rack={rack ?? null} /></div>}
-        {!rack && !zone && multi.length < 2 && <div id="whs-lib" className="scroll-mt-14"><LibraryCard api={api} count={tree.items.filter((x) => x.floor_id === floor.id && !ITEM_DEF[x.kind]?.light).length} /></div>}
-        {!rack && !zone && multi.length < 2 && <div id="whs-light" className="scroll-mt-14"><LibraryCard api={api} lights count={tree.items.filter((x) => x.floor_id === floor.id && !!ITEM_DEF[x.kind]?.light).length} /></div>}
-        {!rack && !zone && multi.length < 2 && <div id="whs-open" className="scroll-mt-14"><OpeningsCard api={api} count={tree.parts.filter((x) => x.floor_id === floor.id && (x.kind === "door" || x.kind === "window")).length} /></div>}
-        {!rack && !zone && multi.length < 2 && <div id="whs-struct" className="scroll-mt-14"><StructureCard api={api} count={tree.parts.filter((x) => x.floor_id === floor.id && x.kind !== "gap").length} /></div>}
+        {!rack && !zone && multi.length < 2 && <div id="whs-lib" className="scroll-mt-14"><LibraryPanel api={api} mode={libMode} onMode={setLibMode} counts={{
+          obj: tree.items.filter((x) => x.floor_id === floor.id && !ITEM_DEF[x.kind]?.light).length,
+          light: tree.items.filter((x) => x.floor_id === floor.id && !!ITEM_DEF[x.kind]?.light).length,
+          open: tree.parts.filter((x) => x.floor_id === floor.id && x.kind !== "gap" && x.kind !== "wall").length,
+        }} /></div>}
         {zone && zone.kind === "paint" && (() => {
           const group = samePaintZone(zone, tree.zones, stockZones, zoneColors);
           const area = Math.round(group.reduce((s, z) => s + z.width * z.depth, 0) * 10) / 10;
@@ -916,64 +924,8 @@ function TemplatesCard({ templates, api, rack }: { templates: WhRackTemplate[]; 
 export const dragHold = (api: EditApi, h: HoldSpec) => ({
   onPointerLeave: (e: { pointerType: string; buttons: number }) => { if (e.pointerType === "mouse" && e.buttons === 1 && api.held !== holdKey(h)) api.hold(h); },
 });
-const PART_ICON: Record<WhPartKind, string> = { wall: "wall", column: "square", door: "door", window: "columns", stairs: "stack-3", gap: "dots" };
 
-/** โครงอาคาร: เพิ่มผนังภายใน/เสา/ประตู/หน้าต่าง/บันได (ผนังรอบตึกขึ้นให้เอง) */
-function StructureCard({ api, count }: { api: EditApi; count: number }) {
-  return (
-    <div className={card}>
-      <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-800"><Icon name="wall" />โครงอาคาร</div>
-      <p className="mb-2 text-xs text-slate-500">แตะ (หรือกดค้างลากออกมา) → คลิกวาง · R หมุน · Shift วางต่อ · ชั้นวางวางทับผนัง/เสา/บันไดไม่ได้{count ? ` · มีแล้ว ${count} ชิ้น` : ""}</p>
-      <div className={TILE_GRID}>
-        {(["wall", "column", "stairs"] as WhPartKind[]).map((k) => {
-          const h: HoldSpec = { kind: "part", key: k };
-          return <GlyphTile key={k} glyph={k} label={PART_KIND_LABEL[k]} on={api.held === holdKey(h)} onClick={() => api.hold(h)} extra={dragHold(api, h)} title={`หยิบ${PART_KIND_LABEL[k]}ไปวาง`} />;
-        })}
-      </div>
-      <p className="mt-1.5 text-[11px] text-slate-400">ประตู · หน้าต่าง · แบบผนังกระจก อยู่การ์ด &quot;ประตู·หน้าต่าง&quot;</p>
-    </div>
-  );
-}
-
-const TILE_GRID = "grid grid-cols-3 gap-1.5 sm:grid-cols-4 lg:grid-cols-3";
-/** ประตู · หน้าต่าง · แบบผนังที่วาด (แยกจากโครงอาคาร แบบการ์ด "ไฟ" · เจ้าของเลือก 2026-12-10) */
-function OpeningsCard({ api, count }: { api: EditApi; count: number }) {
-  const [open, setOpen] = useState(true);
-  return (
-    <div className={card}>
-      <button type="button" className="flex w-full items-center justify-between text-left" onClick={() => setOpen(!open)}>
-        <span className="flex items-center gap-1.5 text-sm font-semibold text-slate-800"><Icon name="door" />ประตู · หน้าต่าง{count ? <span className="text-xs font-normal text-slate-500"> · ในชั้นนี้ {count} ชิ้น</span> : null}</span>
-        <Icon name={open ? "chevron-up" : "chevron-down"} />
-      </button>
-      {open && (
-        <>
-          <p className="mb-1 text-xs text-slate-500">แตะ (หรือกดค้างลากออกมา) → เลื่อนไปที่ผนัง ดูดติดเอง → คลิกวาง · Shift วางต่อ</p>
-          {(["door", "window"] as const).map((k) => (
-            <div key={k} className="mt-2">
-              <div className="mb-1 flex items-center gap-1 text-xs font-medium text-slate-600"><Icon name={PART_ICON[k]} size={14} />{PART_KIND_LABEL[k]}</div>
-              <div className={TILE_GRID}>
-                {PART_STYLES[k].map((st) => {
-                  const h: HoldSpec = { kind: "part", key: k, style: st.key };
-                  return <GlyphTile key={st.key} glyph={`${k}:${st.key}`} label={st.short} on={api.held === holdKey(h)} onClick={() => api.hold(h)} extra={dragHold(api, h)} title={`หยิบ${st.label}ไปวางบนผนัง (กว้าง ${st.w} ม.)`} />;
-                })}
-              </div>
-            </div>
-          ))}
-          <div className="mt-2">
-            <div className="mb-1 flex items-center gap-1 text-xs font-medium text-slate-600"><Icon name="wall" size={14} />แบบผนังที่วาด (W)</div>
-            <div className={TILE_GRID}>
-              {PART_STYLES.wall.map((st) => (
-                <GlyphTile key={st.key} glyph={`wall:${st.key}`} label={st.short} on={api.wallStyle === st.key} onClick={() => api.setWallStyle(st.key)} title={`วาดผนัง${st.label}`} />
-              ))}
-            </div>
-            <p className="mt-1 text-[11px] text-slate-400">ผนังรอบตึกทึบเสมอ · ห้องกระจก = วาดผนังกระจกครึ่งบน แล้ววางประตูกระจก</p>
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
-
+const TILE_GRID = "grid grid-cols-4 gap-1.5 lg:grid-cols-3";
 /** แก้โครงอาคารชิ้นที่เลือก: ชื่อ · ขนาด · หมุน/สำเนา/ลบ */
 function PartCard({ part, api, head, snap, fullWalls, onFullWalls, windowCount = 0, upFloor }: { part: WhFloorPart; api: EditApi; head: (t: string) => ReactNode; snap: number; fullWalls?: boolean; onFullWalls?: (on: boolean) => void; windowCount?: number; upFloor?: { id: string; name: string } | null }) {
   const ov = openingVert(part);
@@ -1125,35 +1077,6 @@ function VersionPreviewCard({ tree, floor, v, api }: { tree: WhLayoutTree; floor
 }
 
 // ══ รอบ 2.5 ═════════════════════════════════════════════════════════════════════
-
-/** คลังวัตถุ: แตะชิ้น = วางในที่ว่างใกล้ ๆ (ของชิ้นเล็กวางบนโต๊ะให้ก่อน) แล้วลากไปที่ต้องการ (เจ้าของเลือกแบบ A) */
-function LibraryCard({ api, count, lights = false }: { api: EditApi; count: number; /** หมวด "ไฟ" (รอบ ③): โชว์เฉพาะโคมไฟ · ไม่ใส่ = คลังวัตถุ (ไม่มีโคม) */ lights?: boolean }) {
-  const [open, setOpen] = useState(true);
-  const kinds = ITEM_KINDS.filter((k) => !!ITEM_DEF[k].light === lights);
-  return (
-    <div className={card}>
-      <button type="button" className="flex w-full items-center justify-between text-left" onClick={() => setOpen(!open)}>
-        <span className="flex items-center gap-1.5 text-sm font-semibold text-slate-800"><Icon name={lights ? "bulb" : "box"} />{lights ? "ไฟ" : "คลังวัตถุ"}{count ? <span className="text-xs font-normal text-slate-500"> · ในชั้นนี้ {count} ชิ้น</span> : null}</span>
-        <Icon name={open ? "chevron-up" : "chevron-down"} />
-      </button>
-      {open && (
-        <>
-          {lights && <p className="mb-2 text-xs text-slate-500">โคมลอยที่เพดาน ไม่กันพื้น · เลือกโคมแล้วตั้งวัตต์ · สีแสง (วอร์ม/กลาง/ขาว) · สวิตช์ได้ · เปิดแผง "แสง" เพื่อดูแสงจริง</p>}
-          {!lights && <p className="mb-2 text-xs text-slate-500">แตะแล้วของติดเมาส์ → คลิกพื้นตรงที่จะวาง (R หมุน · Shift+คลิก วางต่อ · Esc ยกเลิก) · ย้าย/ปรับขนาด/หมุน/เปลี่ยนสี/ลบ ได้เหมือนชั้นวาง · เครื่องชั่ง/เครื่องพิมพ์ฉลาก วางบนโต๊ะได้ · โคมไฟอยู่หมวด "ไฟ"</p>}
-          <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4 lg:grid-cols-3">
-            {kinds.map((k) => (
-              <button key={k} type="button" onClick={() => api.hold({ kind: "item", key: k })} {...dragHold(api, { kind: "item", key: k })} title={`หยิบ${ITEM_DEF[k].label}ไปวาง (คลิกพื้น)`} aria-pressed={api.held === `item:${k}`}
-                className={`flex select-none flex-col items-center gap-1 rounded-lg border border-slate-200 bg-white px-1 py-2 text-[11px] leading-tight text-slate-700 hover:border-blue-300 hover:bg-blue-50 ${api.held === `item:${k}` ? heldCls : ""}`}>
-                <span className="flex h-7 w-7 items-center justify-center rounded-md" style={{ background: ITEM_DEF[k].color + "33", color: ITEM_DEF[k].color === "#2C2C2A" ? "#2C2C2A" : undefined }}><Icon name={ITEM_DEF[k].icon} size={17} /></span>
-                <span className="text-center">{ITEM_DEF[k].label}</span>
-              </button>
-            ))}
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
 
 /** แก้วัตถุที่เลือก: ป้าย/รหัส · สี · ขนาด/สูง · ระดับ×ช่อง (ตู้/ล็อกเกอร์/pegboard/ชั้นเลื่อน) · หมุน/สำเนา/ลบ */
 function ItemCard({ item, api, head, snap, stockZones = [], zones = [] }: { item: WhFloorItem; api: EditApi; head: (t: string) => ReactNode; snap: number; stockZones?: WhStockZone[]; zones?: string[] }) {

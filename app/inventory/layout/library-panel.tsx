@@ -1,0 +1,149 @@
+"use client";
+
+/**
+ * แผงคลังวัตถุ 3 โหมด ของผังคลัง 3D (เจ้าของเลือก 2026-12-10 "คลังวัตถุแบบใหม่ รอบ 2 · แบบ AB")
+ *   คลังวัตถุ / ประตู·หน้าต่าง / ไฟ — แต่ละโหมดมีแถบหมวด · ค้นหาไทย+อังกฤษ · ใช้ล่าสุด · รายการโปรด (ติดดาว จำต่อคน ตามไปทุกเครื่อง)
+ * ของชิ้นไหนอยู่หมวดไหน = lib/warehouse-library.ts (แผงนี้แค่วาด) · การวางของ = api.hold เดิม (หยิบ → คลิกพื้น)
+ * PC 3 คอลัมน์ · มือถือ (แผงล่างที่ลากขยายได้) 4 คอลัมน์
+ */
+import { useMemo, useState } from "react";
+import { Icon } from "@/components/icon";
+import { ScrollTabs } from "@/components/scroll-tabs";
+import { useT } from "@/components/i18n";
+import { useUserPref } from "@/lib/use-user-pref";
+import { PartGlyph } from "./part-style-glyph";
+import type { EditApi, HoldSpec } from "./panels";
+import {
+  libraryEntries, libraryCats, searchLibrary, pushLibRecent, toggleLibFav, parseIdList, isLibMode, LIB_CATS,
+  type LibEntry, type LibMode,
+} from "@/lib/warehouse-library";
+
+const MODE_LABEL: Record<LibMode, [string, string, string]> = {
+  obj: ["คลังวัตถุ", "Objects", "box"],
+  open: ["ประตู·หน้าต่าง", "Doors · windows", "door"],
+  light: ["ไฟ", "Lights", "bulb"],
+};
+
+/** โหมดที่เปิดอยู่ (จำต่อคน) — แถบหมวดบนสุดของแผงจัดผังก็สลับโหมดได้ */
+export function useLibMode(): [LibMode, (m: LibMode) => void] {
+  return useUserPref<LibMode>("warehouse3d_lib_mode", "obj", (v) => (isLibMode(v) ? v : null));
+}
+
+const toHold = (e: LibEntry): HoldSpec | null =>
+  e.act.t === "item" ? { kind: "item", key: e.act.kind } : e.act.t === "part" ? { kind: "part", key: e.act.kind, style: e.act.style } : null;
+
+export function LibraryPanel({ api, mode, onMode, counts }: { api: EditApi; mode: LibMode; onMode: (m: LibMode) => void; counts: Record<LibMode, number> }) {
+  const t = useT();
+  const all = useMemo(() => libraryEntries(), []);
+  const [q, setQ] = useState("");
+  const [cat, setCat] = useState<string>("all");
+  const [recent, setRecent] = useUserPref<string[]>("warehouse3d_lib_recent", [], parseIdList);
+  const [favs, setFavs] = useUserPref<string[]>("warehouse3d_lib_favs", [], parseIdList);
+
+  const inMode = all.filter((e) => e.mode === mode);
+  const byId = new Map(all.map((e) => [e.id, e]));
+  const favList = favs.map((id) => byId.get(id)).filter((e): e is LibEntry => !!e && e.mode === mode);
+  const recentList = recent.map((id) => byId.get(id)).filter((e): e is LibEntry => !!e && e.mode === mode);
+  const cats = libraryCats(mode, all);
+  const curCat = cat === "fav" && !favList.length ? "all" : cat === "recent" && !recentList.length ? "all" : cat !== "all" && cat !== "fav" && cat !== "recent" && !cats.some((c) => c.key === cat) ? "all" : cat;
+  const searching = q.trim().length > 0;
+  const shown = searching ? searchLibrary(inMode, q) : curCat === "fav" ? favList : curCat === "recent" ? recentList : curCat === "all" ? inMode : inMode.filter((e) => e.cat === curCat);
+  const elsewhere = searching ? searchLibrary(all.filter((e) => e.mode !== mode), q) : [];
+
+  const pick = (e: LibEntry) => {
+    setRecent(pushLibRecent(recent, e.id));
+    if (e.act.t === "wallStyle") { api.setWallStyle(e.act.style); return; }
+    const h = toHold(e);
+    if (h) api.hold(h);
+  };
+  const isOn = (e: LibEntry) => (e.act.t === "wallStyle" ? api.wallStyle === e.act.style : api.held === e.id);
+  const catName = (k: string) => { const c = LIB_CATS.find((x) => x.key === k); return c ? t(c.th, c.en) : k; };
+
+  const chips: { key: string; label: string; icon?: string }[] = [
+    ...(favList.length ? [{ key: "fav", label: t(`โปรด ${favList.length}`, `Favourites ${favList.length}`), icon: "star" }] : []),
+    ...(recentList.length ? [{ key: "recent", label: t("ล่าสุด", "Recent"), icon: "clock" }] : []),
+    { key: "all", label: t("ทั้งหมด", "All") },
+    ...cats.map((c) => ({ key: c.key, label: t(c.th, c.en), icon: c.icon })),
+  ];
+
+  return (
+    <div className="rounded-xl border border-slate-200 bg-white p-3">
+      <ScrollTabs fill activeKey={mode} onChange={(k) => { if (isLibMode(k)) { onMode(k); setCat("all"); } }} ariaLabel={t("โหมดคลังวัตถุ", "Library mode")}
+        items={(["obj", "open", "light"] as LibMode[]).map((m) => ({ key: m, label: t(MODE_LABEL[m][0], MODE_LABEL[m][1]), icon: MODE_LABEL[m][2], count: counts[m] || null }))} />
+
+      <div className="relative mt-2">
+        <span className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-slate-400"><Icon name="search" size={15} /></span>
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ค้นหา เช่น ตู้ / locker / ประตู", "Search e.g. cabinet / ตู้ / door")}
+          className="h-8 w-full rounded-lg border border-slate-200 pl-7 pr-7 text-sm outline-none focus:border-blue-400" aria-label={t("ค้นหาในคลังวัตถุ", "Search the library")} />
+        {searching && <button type="button" onClick={() => setQ("")} className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700" aria-label={t("ล้างคำค้น", "Clear search")}><Icon name="x" size={15} /></button>}
+      </div>
+
+      {!searching && (
+        <div className="mt-2 flex gap-1 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label={t("หมวด", "Categories")}>
+          {chips.map((c) => (
+            <button key={c.key} type="button" role="tab" aria-selected={curCat === c.key} onClick={() => setCat(c.key)}
+              className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-xs ${curCat === c.key ? "border-violet-500 bg-violet-600 text-white" : "border-slate-200 bg-white text-slate-600 hover:border-violet-300"}`}>
+              {c.icon && <Icon name={c.icon} size={13} />}{c.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <p className="mb-1.5 mt-1 text-[11px] leading-snug text-slate-500">
+        {mode === "obj" && t("แตะ (หรือกดค้างลากออกมา) → คลิกพื้นตรงที่จะวาง · R หมุน · Shift วางต่อ · Esc ยกเลิก · ของชิ้นเล็กวางบนโต๊ะได้ · ☆ = ติดดาวไว้ใช้บ่อย",
+          "Tap (or press-and-drag out) → click the floor to place · R rotate · Shift keep placing · Esc cancel · small things sit on desks · ☆ = favourite")}
+        {mode === "open" && t("ประตู/หน้าต่าง: เลื่อนไปที่ผนัง ดูดติดเอง → คลิกวาง · ผนังพิเศษ = แบบผนังที่จะวาด (W) · บันไดเชื่อมชั้นบนให้เอง",
+          "Doors/windows snap to the nearest wall → click to place · special walls = style for the wall tool (W) · stairs link to the floor above")}
+        {mode === "light" && t("โคมติดเพดานเอง ไม่กันพื้น · เลือกโคมแล้วตั้งวัตต์/สีแสง/สวิตช์ได้ · เปิดแผง \"แสง\" เพื่อดูแสงจริง",
+          "Lamps mount on the ceiling and don't block the floor · set watts / colour / switch after placing · open the Light panel to preview")}
+      </p>
+
+      {searching && <div className="mb-1 text-[11px] text-slate-500">{t(`พบ ${shown.length} ชิ้น`, `${shown.length} found`)}</div>}
+      {shown.length > 0 ? (
+        <div className="grid grid-cols-4 gap-1.5 lg:grid-cols-3">
+          {shown.map((e) => <Tile key={e.id} e={e} on={isOn(e)} fav={favs.includes(e.id)} label={t(e.th, e.en)} sub={searching || curCat === "fav" || curCat === "recent" ? catName(e.cat) : undefined}
+            onPick={() => pick(e)} onFav={() => setFavs(toggleLibFav(favs, e.id))} api={api} />)}
+        </div>
+      ) : (
+        <div className="rounded-lg bg-slate-50 p-3 text-center text-xs text-slate-500">
+          {searching ? t("ไม่พบในโหมดนี้", "Nothing in this mode") : t("ยังไม่มีของในหมวดนี้", "Nothing here yet")}
+        </div>
+      )}
+      {elsewhere.length > 0 && (
+        <div className="mt-2 rounded-lg bg-slate-50 p-2 text-xs text-slate-600">
+          {t("เจอในโหมดอื่นด้วย:", "Also found in:")}{" "}
+          {(["obj", "open", "light"] as LibMode[]).filter((m) => m !== mode && elsewhere.some((e) => e.mode === m)).map((m) => (
+            <button key={m} type="button" className="mr-1 underline decoration-dotted hover:text-blue-700" onClick={() => onMode(m)}>
+              {t(MODE_LABEL[m][0], MODE_LABEL[m][1])} ({elsewhere.filter((e) => e.mode === m).length})
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Tile({ e, on, fav, label, sub, onPick, onFav, api }: { e: LibEntry; on: boolean; fav: boolean; label: string; sub?: string; onPick: () => void; onFav: () => void; api: EditApi }) {
+  const t = useT();
+  const h = toHold(e);
+  return (
+    <div className="relative">
+      <button type="button" onClick={onPick} aria-pressed={on} title={label}
+        onPointerLeave={(ev) => { if (h && ev.pointerType === "mouse" && ev.buttons === 1 && api.held !== e.id) api.hold(h); }}
+        className={`flex w-full select-none flex-col items-center gap-1 rounded-lg border px-1 pb-1.5 pt-2 text-center text-[11px] leading-tight ${on ? "border-blue-400 bg-blue-50 text-blue-700 ring-2 ring-blue-200" : "border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:bg-blue-50"}`}>
+        {e.glyph ? (
+          <span className="flex h-7 w-7 items-center justify-center rounded-md bg-slate-100"><PartGlyph k={e.glyph} size={20} /></span>
+        ) : (
+          <span className="flex h-7 w-7 items-center justify-center rounded-md" style={{ background: (e.color ?? "#B4B2A9") + "33", color: e.color === "#2C2C2A" ? "#2C2C2A" : undefined }}><Icon name={e.icon ?? "box"} size={17} /></span>
+        )}
+        <span className="line-clamp-2">{label}</span>
+        {sub && <span className="text-[10px] text-slate-400">{sub}</span>}
+      </button>
+      <button type="button" onClick={onFav} aria-pressed={fav} title={fav ? t("เอาออกจากรายการโปรด", "Remove from favourites") : t("ติดดาว (รายการโปรด)", "Add to favourites")}
+        aria-label={fav ? t("เอาออกจากรายการโปรด", "Remove from favourites") : t("ติดดาว", "Add to favourites")}
+        className={`absolute right-0.5 top-0.5 flex h-5 w-5 items-center justify-center rounded ${fav ? "text-amber-500" : "text-slate-300 hover:text-amber-400"}`}>
+        <Icon name="star" size={13} />
+      </button>
+    </div>
+  );
+}
