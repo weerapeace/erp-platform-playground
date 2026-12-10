@@ -19,7 +19,8 @@ import { canCopyImage, downloadBlob } from "@/lib/image-clipboard";
 import { uploadVectorBlob } from "@/lib/vector-editor/client";
 import type { VImage } from "@/lib/vector-editor/import-svg";
 import { EXPORT_DPI, EXPORT_DEFAULT_DPI, buildExportSvg, exportFileName, exportPixelSize, type ExportFormat, type ExportScope } from "@/lib/vector-editor/export";
-import { copyPng, copySvg, imageHrefResolver, inspectExport, logExport, makeAllPagesPdf, makeExport, type PdfMode } from "@/lib/vector-editor/export-run";
+import { copyPng, copySvg, imageHrefResolver, inspectExport, logExport, makeAllPagesPdf, makeExport, type ExportResult, type PdfMode } from "@/lib/vector-editor/export-run";
+import type { FontResolver } from "@/lib/vector-editor/text-outline";
 
 export type VectorExportDialogProps = {
   open: boolean; onClose: () => void;
@@ -32,6 +33,8 @@ export type VectorExportDialogProps = {
   onSaved?: () => void;
   /** ทุกหน้าของไฟล์ (หน้าที่แก้อยู่ = ฉบับแก้แล้ว) — ส่งมาเมื่อมีมากกว่า 1 หน้า → โชว์ตัวเลือก "ทุกหน้า (PDF เดียว)" */
   allPages?: () => { svg: string; mmPerUnit: number }[];
+  /** ไฟล์ฟอนต์จากคลังบริษัท → PDF เวกเตอร์แปลงข้อความเป็นเส้นให้ (หาไม่เจอ = เปลี่ยนเป็นแบบภาพให้เอง) */
+  fontFor?: FontResolver;
 };
 type UiScope = ExportScope | "all";
 
@@ -93,7 +96,8 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
     for (const pg of pages) { const w = inspectExport(pg.svg, null).warnings; sum.text += w.text; sum.gradient += w.gradient; sum.mask += w.mask; sum.filter += w.filter; }
     return { count: pages.length, warnings: sum };
   }, [isAll, p.allPages, p.svg]); // eslint-disable-line react-hooks/exhaustive-deps
-  const mode: PdfMode = pdfMode ?? ((allInfo ?? info)?.warnings.text ? "raster" : "vector");
+  // อัตโนมัติ: มีข้อความแต่ไม่มีที่หาฟอนต์ → แบบภาพ · มีที่หาฟอนต์ → เวกเตอร์ (แปลงข้อความเป็นเส้น · ฟอนต์ขาดค่อยเปลี่ยนเป็นภาพ)
+  const mode: PdfMode = pdfMode ?? ((allInfo ?? info)?.warnings.text && !p.fontFor ? "raster" : "vector");
   const box = useMemo(() => {
     if (!info?.box) return null;
     const m = scope === "selection" ? margin / (p.mmPerUnit || 1) : 0;
@@ -126,12 +130,16 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
 
   const req = (fmt: ExportFormat) => ({
     svg: p.svg, mmPerUnit: p.mmPerUnit, images: p.images, format: fmt, scope: exportScope, vids: p.selectedVids,
-    dpi, background: bg, marginMm: margin, pdfMode: mode, baseName: p.fileName, page: p.page, pages: p.pages,
+    dpi, background: bg, marginMm: margin, pdfMode: mode, baseName: p.fileName, page: p.page, pages: p.pages, fontFor: p.fontFor,
   });
   /** ไฟล์ที่จะดาวน์โหลด/บันทึก — ทุกหน้า = PDF ไฟล์เดียว */
   const produce = () => (isAll && p.allPages
-    ? makeAllPagesPdf({ pages: p.allPages(), images: p.images, pdfMode: mode, dpi, baseName: p.fileName })
+    ? makeAllPagesPdf({ pages: p.allPages(), images: p.images, pdfMode: mode, dpi, baseName: p.fileName, fontFor: p.fontFor })
     : makeExport(req(format)));
+  /** ต่อท้ายข้อความแจ้งผล: ข้อความแปลงเป็นเส้น / เปลี่ยนเป็นแบบภาพเพราะฟอนต์ขาด */
+  const pdfNote = (r: ExportResult) => (r.fellBack
+    ? " — มีข้อความที่หาไฟล์ฟอนต์ไม่เจอ" + (r.fellBack.missing.length ? " (" + r.fellBack.missing.join(", ") + ")" : "") + " เลยทำเป็น PDF แบบภาพให้"
+    : r.outlined ? " — แปลงข้อความ " + r.outlined + " จุดเป็นเส้นแล้ว" : "");
   const fail = (e: unknown) => toast.error((e as Error).message || "ส่งออกไม่สำเร็จ ลองใหม่อีกครั้ง");
   const empty = scope === "selection" && (!hasSel || info?.empty);
 
@@ -141,7 +149,7 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
       const r = await produce();
       downloadBlob(r.blob, finalName);
       logExport(p.fileId, { action: "download", format, scope: exportScope, name: finalName, page: isAll ? undefined : p.page, size: r.blob.size });
-      toast.success(r.px?.scaled ? `ดาวน์โหลดแล้ว — ภาพใหญ่เกินเลยลดเหลือ ${r.px.dpi} dpi` : "ดาวน์โหลดแล้ว");
+      toast.success((r.px?.scaled ? `ดาวน์โหลดแล้ว — ภาพใหญ่เกินเลยลดเหลือ ${r.px.dpi} dpi` : "ดาวน์โหลดแล้ว") + pdfNote(r));
     } catch (e) { fail(e); } finally { setBusy(null); }
   };
   const doCopyPng = async () => {
@@ -171,7 +179,7 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
       const r = await produce();
       const file = new File([r.blob], finalName, { type: r.mime });
       await uploadVectorBlob(file, { kind: "export", fileId: p.fileId }, setSavePct);
-      toast.success(`บันทึก "${finalName}" ลงโฟลเดอร์ "ส่งออก" ใน Drive แล้ว`);
+      toast.success(`บันทึก "${finalName}" ลงโฟลเดอร์ "ส่งออก" ใน Drive แล้ว` + pdfNote(r));
       p.onSaved?.();
     } catch (e) { fail(e); } finally { setBusy(null); setSavePct(null); }
   };
@@ -180,7 +188,7 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
   const w = allInfo?.warnings ?? info?.warnings;
   const warnLines: string[] = [];
   if (w && format === "pdf" && mode === "vector") {
-    if (w.text) warnLines.push(`มีข้อความ ${w.text} จุด — PDF เวกเตอร์ยังใส่ข้อความไม่ได้ (ข้อความจะหาย) · เลือก "PDF แบบภาพ" หรือแปลงข้อความเป็นเส้นก่อน`);
+    if (w.text) warnLines.push(p.fontFor ? `มีข้อความ ${w.text} จุด — จะแปลงเป็นเส้นให้ตอนส่งออก (ต้องมีไฟล์ฟอนต์ในคลังฟอนต์บริษัท · หาไม่เจอจะทำเป็น PDF แบบภาพให้เอง)` : `มีข้อความ ${w.text} จุด — PDF เวกเตอร์ยังใส่ข้อความไม่ได้ (ข้อความจะหาย) · เลือก "PDF แบบภาพ" หรือแปลงข้อความเป็นเส้นก่อน`);
     if (w.gradient) warnLines.push(`สีไล่เฉด ${w.gradient} จุด จะเป็นสีเรียบ (สีแรกของไล่เฉด)`);
     if (w.mask || w.filter) warnLines.push(`มาสก์/เอฟเฟกต์ ${w.mask + w.filter} จุด จะไม่ติดไป — ถ้าต้องตรงจอ เลือก "PDF แบบภาพ"`);
   }

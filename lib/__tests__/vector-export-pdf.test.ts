@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import vm from "node:vm";
 import { collectDrawOps } from "@/lib/vector-editor/export";
@@ -63,5 +64,30 @@ describe("PDF หลายหน้า (F2)", () => {
     expect(pages[1].width).toBeCloseTo((100 * 72) / 25.4, 0);
     expect(pages[1].height).toBeCloseTo((300 * 72) / 25.4, 0);
     expect(pages[1].svg).toMatch(/#ff0000/i);
+  }, 60000);
+});
+
+describe("PDF เวกเตอร์ + ข้อความ → เส้น (F1)", () => {
+  const FONT = "C:/erp-local/vector-spike/fonts/Sarabun-Regular.ttf";
+  const TXT = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 60"><text x="10" y="40" font-family="Sarabun" font-size="24" fill="#0000ff">ศุภณัฏฐ์</text></svg>`;
+  it("ไม่มีที่หาฟอนต์ / ฟอนต์ขาด → ok=false (ผู้เรียกเปลี่ยนเป็นแบบภาพ)", async () => {
+    const { outlineForPdf } = await import("@/lib/vector-editor/export-run");
+    expect((await outlineForPdf(TXT)).ok).toBe(false);
+    expect((await outlineForPdf(`<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>`)).ok).toBe(true);
+  });
+  it.skipIf(!existsSync(FONT))("มีฟอนต์ → ข้อความเป็นเส้นใน PDF (สีถูก · ไม่มีข้อความเหลือ)", async () => {
+    const { outlineForPdf, buildVectorPdf } = await import("@/lib/vector-editor/export-run");
+    const hb = await import(/* @vite-ignore */ pathToFileURL(resolve("public/vendor/harfbuzzjs-1.6.4/index.mjs")).href);
+    const font = new Uint8Array(readFileSync(FONT));
+    const miss = await outlineForPdf(TXT, async () => null, hb);
+    expect(miss.ok).toBe(false); expect(miss.missing).toEqual(["Sarabun"]);
+    const o = await outlineForPdf(TXT, async (f) => (f === "Sarabun" ? font : null), hb);
+    expect(o.ok).toBe(true); expect(o.converted).toBe(1);
+    const c = collectDrawOps(o.svg);
+    expect(c.ops.length).toBe(1);
+    const pdf = await buildVectorPdf(PDFLib, c.ops, c.page, 1, [], "ข้อความ");
+    const { pdfPageToSvg } = await import("@/lib/pdf-to-svg");
+    const pg = await pdfPageToSvg(pdf, 0);
+    expect(pg.svg).toMatch(/#0000ff/i);
   }, 60000);
 });

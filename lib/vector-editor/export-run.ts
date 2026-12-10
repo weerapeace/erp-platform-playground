@@ -8,6 +8,7 @@
  * ทำในเครื่องทั้งหมด ไม่ส่งไฟล์ไปที่อื่น · PDF ใช้ pdf-lib ใน public/vendor (โหลดตอนกดเท่านั้น)
  * ส่วน pure (ล้าง SVG / คำสั่งวาด / ขนาด) = lib/vector-editor/export.ts
  */
+import { outlineSvgTexts, type FontResolver, type HbLib } from "@/lib/vector-editor/text-outline";
 import { apiFetch } from "@/lib/api";
 import { canCopyImage } from "@/lib/image-clipboard";
 import { loadPdfLib } from "@/lib/pdf-merge-engine";
@@ -23,8 +24,28 @@ export type ExportRequest = {
   format: ExportFormat; scope: ExportScope; vids?: string[];
   dpi?: number; background?: "transparent" | "white"; marginMm?: number; pdfMode?: PdfMode;
   baseName: string; page?: number; pages?: number;
+  /** ไฟล์ฟอนต์สำหรับแปลงข้อความเป็นเส้นตอนทำ PDF เวกเตอร์ (ไม่ส่ง/หาไม่เจอ = เปลี่ยนเป็น PDF แบบภาพให้เอง) */
+  fontFor?: FontResolver;
 };
-export type ExportResult = { blob: Blob; name: string; mime: string; px?: { w: number; h: number; dpi: number; scaled: boolean }; box: Box };
+export type ExportResult = {
+  blob: Blob; name: string; mime: string; px?: { w: number; h: number; dpi: number; scaled: boolean }; box: Box;
+  /** PDF: ข้อความแปลงเป็นเส้นกี่จุด · fellBack = เปลี่ยนเป็นแบบภาพเพราะฟอนต์ขาด (missing) */
+  outlined?: number; fellBack?: { missing: string[] };
+};
+
+const HAS_TEXT = /<text[\s>]/i;
+/**
+ * ข้อความ → เส้น ก่อนทำ PDF เวกเตอร์ (ของกลาง outlineSvgTexts · harfbuzz)
+ *   ok=false = ยังเหลือข้อความ (ฟอนต์ขาด/โหลดตัวจัดเรียงไม่ได้) → ผู้เรียกใช้ PDF แบบภาพแทน
+ */
+export async function outlineForPdf(svg: string, fontFor?: FontResolver, hb?: HbLib): Promise<{ ok: boolean; svg: string; converted: number; missing: string[] }> {
+  if (!HAS_TEXT.test(svg)) return { ok: true, svg, converted: 0, missing: [] };
+  if (!fontFor) return { ok: false, svg, converted: 0, missing: [] };
+  try {
+    const r = await outlineSvgTexts(svg, fontFor, hb);
+    return { ok: r.missing.length === 0 && !HAS_TEXT.test(r.svg), svg: r.svg, converted: r.converted, missing: r.missing };
+  } catch { return { ok: false, svg, converted: 0, missing: [] }; }
+}
 
 const toB64 = (b: Uint8Array) => {
   let s = "";
@@ -220,18 +241,25 @@ export async function makeExport(r: ExportRequest): Promise<ExportResult> {
   }
   const title = name.replace(/\.pdf$/, "");
   let bytes: Uint8Array;
-  if (r.pdfMode === "raster") bytes = await rasterPdf([{ png: await svgToPng(built.svg, px.w, px.h, "white"), box: built.box, mmPerUnit: r.mmPerUnit }], title);
+  let raster = r.pdfMode === "raster", outlined = 0, fellBack: ExportResult["fellBack"];
+  let vecSvg = r.svg;
+  if (!raster) {
+    const o = await outlineForPdf(r.svg, r.fontFor);
+    if (o.ok) { vecSvg = o.svg; outlined = o.converted; } else { raster = true; fellBack = { missing: o.missing }; }
+  }
+  if (raster) bytes = await rasterPdf([{ png: await svgToPng(built.svg, px.w, px.h, "white"), box: built.box, mmPerUnit: r.mmPerUnit }], title);
   else {
-    const { ops } = collectDrawOps(r.svg, { onlyVids: vids });
+    const { ops } = collectDrawOps(vecSvg, { onlyVids: vids });
     bytes = await buildVectorPdf(await loadPdfLib(), ops, built.box, r.mmPerUnit, r.images, title);
   }
-  return { blob: new Blob([bytes as BlobPart], { type: "application/pdf" }), name, mime: "application/pdf", px: r.pdfMode === "raster" ? px : undefined, box: built.box };
+  return { blob: new Blob([bytes as BlobPart], { type: "application/pdf" }), name, mime: "application/pdf", px: raster ? px : undefined, box: built.box, outlined, fellBack };
 }
 
 export type AllPagesRequest = {
   pages: { svg: string; mmPerUnit: number }[]; images: VImage[];
   pdfMode: PdfMode; dpi?: number; baseName: string;
   onProgress?: (done: number, total: number) => void;
+  fontFor?: FontResolver;
 };
 /** ทุกหน้า → PDF ไฟล์เดียว (ข้ามชิ้นที่ซ่อน · ขนาดหน้า = ขนาดจริงของแต่ละหน้า) */
 export async function makeAllPagesPdf(r: AllPagesRequest): Promise<ExportResult & { pages: number }> {
@@ -241,7 +269,16 @@ export async function makeAllPagesPdf(r: AllPagesRequest): Promise<ExportResult 
   const title = name.replace(/\.pdf$/, "");
   let bytes: Uint8Array;
   let first: Box | null = null;
-  if (r.pdfMode === "raster") {
+  // เวกเตอร์: แปลงข้อความทุกหน้าเป็นเส้นก่อน · หน้าไหนแปลงไม่ครบ → ทั้งไฟล์เป็นแบบภาพ (หน้าตาเสมอกันทั้งไฟล์)
+  let raster = r.pdfMode === "raster", outlined = 0, fellBack: ExportResult["fellBack"];
+  let vecPages = r.pages;
+  if (!raster) {
+    const res: Awaited<ReturnType<typeof outlineForPdf>>[] = [];
+    for (const pg of r.pages) res.push(await outlineForPdf(pg.svg, r.fontFor));
+    if (res.every((x) => x.ok)) { vecPages = r.pages.map((pg, i) => ({ ...pg, svg: res[i].svg })); outlined = res.reduce((a, x) => a + x.converted, 0); }
+    else { raster = true; fellBack = { missing: [...new Set(res.flatMap((x) => x.missing))] }; }
+  }
+  if (raster) {
     const pngs: { png: Blob; box: Box; mmPerUnit: number }[] = [];
     for (let i = 0; i < r.pages.length; i++) {
       const pg = r.pages[i];
@@ -253,12 +290,12 @@ export async function makeAllPagesPdf(r: AllPagesRequest): Promise<ExportResult 
     }
     bytes = await rasterPdf(pngs, title);
   } else {
-    const pages: PdfVectorPage[] = r.pages.map((pg) => { const c = collectDrawOps(pg.svg); return { ops: c.ops, box: c.page, mmPerUnit: pg.mmPerUnit }; });
+    const pages: PdfVectorPage[] = vecPages.map((pg) => { const c = collectDrawOps(pg.svg); return { ops: c.ops, box: c.page, mmPerUnit: pg.mmPerUnit }; });
     first = pages[0].box;
     bytes = await buildMultiPagePdf(await loadPdfLib(), pages, r.images, title);
     r.onProgress?.(r.pages.length, r.pages.length);
   }
-  return { blob: new Blob([bytes as BlobPart], { type: "application/pdf" }), name, mime: "application/pdf", box: first ?? { x: 0, y: 0, w: 0, h: 0 }, pages: r.pages.length };
+  return { blob: new Blob([bytes as BlobPart], { type: "application/pdf" }), name, mime: "application/pdf", box: first ?? { x: 0, y: 0, w: 0, h: 0 }, pages: r.pages.length, outlined, fellBack };
 }
 
 /* ───────── คัดลอก ───────── */
