@@ -16,6 +16,7 @@ import { askConfirm } from "@/components/modal/ask-dialog";
 import { CampaignBoardPicker, useCanSendToBoard } from "@/components/campaign-board-send";
 import { useToast } from "@/components/toast";
 import { SheetLinkedAlbums } from "./linked-albums";
+import { SampleLinkButton, SampleSyncBox, useSheetSamples } from "./sample-sync-box";
 import { useAuth, usePermission, AccessDenied } from "@/components/auth";
 import { apiFetch } from "@/lib/api";
 import { createDesignMaterial } from "@/lib/material-quick-create";
@@ -1969,9 +1970,16 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
       render: (r, u) => textCell(r.note, (v) => u({ note: v }), "—") },
   ], [priceItems, priceGroups, canEdit, fullEdit, createPriceItemInline, groupSwapNode, variantOptions, t]);
 
+  // 📷 เชื่อม SAMPLE Images แบบผูกตรง (ปุ่มหัวส่วนรูป + กล่องฝั่งซ้าย · เจ้าของเลือก 2026-12-10) — ซิงค์รูปเข้าไฟล์แนบ → รีเฟรชแกลเลอรี
+  const [imgRev, setImgRev] = useState(0);
+  const samples = useSheetSamples({
+    sheetId: form?.id ?? null, brandId: form?.brand_id || null, canEdit, statusLabel: (k) => statusOf(k).label,
+    onAttachmentsChanged: () => setImgRev((n) => n + 1),
+    onStatusChanged: (status) => setForm((f) => (f ? { ...f, status } : f)),
+  });
   // ส่วนรูปภาพ (คอลัมน์ซ้ายของ modal — เห็นตลอดทุกแท็บ): บันทึกแล้ว=ImageManager แกลเลอรี · ยังไม่บันทึก=ที่พักรูป (อัปตอนกดบันทึก)
   const imageSection = !form ? null : form.id ? (
-    <ImageManager entityType="design_sheet" entityId={form.id} actor={user?.name ?? user?.email ?? undefined} readonly={!canEdit} layout="gallery" />
+    <ImageManager key={`ds-img-${imgRev}`} entityType="design_sheet" entityId={form.id} actor={user?.name ?? user?.email ?? undefined} readonly={!canEdit} layout="gallery" />
   ) : (
     <div>
       {(prefill?.images?.length ?? 0) > 0 && (
@@ -2484,8 +2492,14 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
           <div className="flex flex-col lg:flex-row gap-4">
             {/* ซ้าย: รูปภาพงานออกแบบ — เห็นตลอดทุกแท็บ */}
             <div className="lg:w-[300px] lg:shrink-0">
-              <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">{t("รูปภาพงานออกแบบ", "Design images")}</span>
+              {/* มือถือ: คอลัมน์นี้อยู่บนสุด → กล่อง SAMPLE อยู่บนสุดเอง */}
+              {form.id && <div className="mb-2"><SampleSyncBox s={samples} /></div>}
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">{t("รูปภาพงานออกแบบ", "Design images")}</span>
+                {form.id && <SampleLinkButton s={samples} />}
+              </div>
               <div className="mt-1">{imageSection}</div>
+              {samples.modals}
             </div>
             {/* ขวา: ข้อมูลงาน + แท็บ (สลับแท็บได้) */}
             <div className="flex-1 min-w-0 space-y-2">

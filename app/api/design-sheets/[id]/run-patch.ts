@@ -28,6 +28,8 @@ export type PatchBody = {
   profit_splits?: Record<string, { name?: string; type?: string; value?: number; on?: boolean }[]>;   // แบ่งกำไรทั้งใบ (ต่อแท็บ Parent)
   order_qty?: Record<string, number> | null;   // จำนวนที่สั่งต่อแท็บตีราคา (แถบ "จำนวนที่สั่ง")
   nest_usage?: unknown;   // ใช้ต่อใบจากการวางบนผ้าจริง ต่อแท็บ ต่อวัสดุ (lib/nest-usage)
+  /** ระบบเปลี่ยนให้เอง (ไม่ใช่คนกด) — จดในประวัติว่าระบบย้ายเพราะอะไร เช่น รูป SAMPLE เข้าใบงาน (ไม่บันทึกลงใบงาน) */
+  auto_reason?: string;
 };
 
 // sanitize ค่าใช้จ่ายเพิ่ม 1 ชุด — คงแบบ "หารจำนวนสั่ง" (ค่าบล็อก) + คิด amount ต่อชิ้นใหม่ฝั่งเซิร์ฟเวอร์ (lib กลาง)
@@ -146,6 +148,7 @@ export async function runDesignSheetPatch(id: string, body: PatchBody, user: { i
     metadata: {
       code: row.code, name: (patch.name as string | undefined) ?? (before?.name as string | undefined) ?? null,
       ...auditChangeMeta(before, patch, { opaque: ["cost_extra", "profit_splits"] }),
+      ...(body.auto_reason ? { auto: true, auto_reason: String(body.auto_reason).slice(0, 200) } : {}),
     },
   });
   return J({ id: row.id, error: null });
