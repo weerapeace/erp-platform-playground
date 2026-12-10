@@ -1,13 +1,13 @@
 "use client";
 /**
  * VectorNav — เมนูซ้ายกลางของทุกหน้า Vector Editor (ของกลาง · แบบ RedesignLibrary 2026-12-09)
- *   คลังไฟล์ · ล่าสุดของฉัน · ปักหมุด · คลังฟอนต์ · สร้างฟอนต์เอง · แปลงรูปเป็นเส้น · ถังขยะ
- *   PC (≥768px) = แถบไอคอนแคบ 48px (ชี้ = ชื่อเมนู) กางเป็นแผงเต็มได้ จำต่อคน (vector_nav_expanded · เจ้าของสั่ง 2026-12-10) · มือถือ = แถบล่างแบบ mock (คลังไฟล์ · ล่าสุด · ฟอนต์ · ถังขยะ · เพิ่มเติม)
+ *   คลังไฟล์ · ล่าสุดของฉัน · ปักหมุด · แปลงรูปเป็นเส้น · ถังขยะ (หน้าฟอนต์ย้ายไปเมนูแอป "ฟอนต์" · FontPageLayout · 2026-12-10)
+ *   PC (≥768px) = แถบไอคอนแคบ 48px (ชี้ = ชื่อเมนู) กางเป็นแผงเต็มได้ จำต่อคน (vector_nav_expanded · เจ้าของสั่ง 2026-12-10) · มือถือ = แถบล่างแบบ mock (คลังไฟล์ · ล่าสุด · ปักหมุด · ถังขยะ · เพิ่มเติม)
  *   มือถือซ่อนเมนูล่างของแอปเฉพาะหน้า Vector (usePhoneBottomBarOverride ของเปลือก) · ทางกลับเมนูแอป = เพิ่มเติม → เมนูแอป
  *   (เจ้าของเลือก 2026-12-10 — เดิมเป็นแท็บเลื่อนข้างด้านบน)
  *
  * ใช้:
- *   <VectorPageLayout active="fonts">…เนื้อหาหน้า…</VectorPageLayout>        ← ง่ายสุด (เมนู + พื้นที่เนื้อหา)
+ *   <VectorPageLayout active="library">…เนื้อหาหน้า…</VectorPageLayout>        ← ง่ายสุด (เมนู + พื้นที่เนื้อหา)
  *   <VectorNav active="library" counts={{ library: 128, trash: 2 }} extra={<รายการแบรนด์ />} onSelect={...} />
  *     - onSelect(key) คืน true = หน้าจัดการเอง (เช่น คลังไฟล์สลับมุมมอง ล่าสุด/ปักหมุด โดยไม่โหลดหน้าใหม่)
  *     - extra = ของเพิ่มใต้เมนู (PC ตอนกางเท่านั้น — ตอนเป็นแถบไอคอนไม่โชว์ ตัวกรองหลักควรอยู่แถวชิปของหน้า)
@@ -27,14 +27,12 @@ export const VECTOR_NAV_ITEMS: { key: VectorNavKey; label: string; short: string
   { key: "library", label: "คลังไฟล์", short: "คลังไฟล์", href: "/design/vector", icon: "i:layout-grid" },
   { key: "recent", label: "ล่าสุดของฉัน", short: "ล่าสุด", href: "/design/vector?view=recent", icon: "i:clock" },
   { key: "pinned", label: "ปักหมุด", short: "ปักหมุด", href: "/design/vector?view=pinned", icon: "i:pin" },
-  { key: "fonts", label: "คลังฟอนต์", short: "ฟอนต์", href: "/design/vector/fonts", icon: "i:typography" },
-  { key: "font-creator", label: "สร้างฟอนต์เอง", short: "สร้างฟอนต์", href: "/design/vector/font-creator", icon: "i:pencil" },
   { key: "trace", label: "แปลงรูปเป็นเส้น", short: "แปลงรูป", href: "/design/vector/trace", icon: "i:scan" },
   { key: "trash", label: "ถังขยะ", short: "ถังขยะ", href: "/design/vector/trash", icon: "i:trash" },
 ];
 
 /** แถบล่างมือถือ: ช่องหลักแบบ mock + เพิ่มเติม (ที่เหลือ + เมนูแอป) · เป็น string ไม่ผูกชนิด — เมนูไหนถูกเอาออกก็แค่ไม่โชว์ */
-const PHONE_MAIN: string[] = ["library", "recent", "fonts", "trash"];
+const PHONE_MAIN: string[] = ["library", "recent", "pinned", "trash"];
 const parseBool = (v: unknown): boolean | null => (typeof v === "boolean" ? v : null);
 
 export function VectorNav({ active, counts, extra, onSelect }: {

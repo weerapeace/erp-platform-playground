@@ -7,10 +7,13 @@
  *   ปุ่ม: ใช้ในไฟล์ที่เปิดอยู่ · ติดตั้งลงคอม · เพิ่มน้ำหนัก · แก้ข้อมูล · ย้ายไปถังขยะ (ย้อนกลับได้)
  *   ข้อมูลกลาง gift_card_fonts (ใช้ร่วม Creative Studio + การ์ดของขวัญ) · สิทธิ์ vector.view/studio.view ดู · vector.edit/studio.edit แก้
  *   "ใช้ในไฟล์ที่เปิดอยู่" = ส่งข้อความ BroadcastChannel "vector-editor" { type: "use-font", font: "upload:<id>", family, weight }
- *   เมนูซ้าย = VectorNav กลาง (ตัวกรองประเภท/ใช้กับงาน ใส่ในช่อง extra) · มือถือ = แท็บด้านบนของ VectorNav
  *     หน้า Editor ที่เปิดอยู่ตอบ { type: "use-font-ack" } (ยังไม่มีคนตอบ = แจ้งให้เปิดไฟล์ก่อน)
+ *   เปลือก = FontPageLayout (เมนูแอป "ฟอนต์" ของตัวเอง · แบบ A 2026-12-10): แท็บ คลังฟอนต์ · สร้างฟอนต์เอง · ถังขยะ (?tab=trash)
+ *     ตัวกรอง ประเภท | ใช้กับงาน = แถวชิปเดียวใต้ช่องค้นหา · ตัวกรองที่เลือกโชว์เป็นชิป ✕ + ล้างทั้งหมด
+ *     แผงข้อมูลขวาซ่อน/เปิดได้ (เริ่มปิด · กดการ์ดแล้วเปิด · จำต่อคน) — ปิดแล้วรายการกว้างเต็ม
  */
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { useAuth } from "@/components/auth";
 import { Icon } from "@/components/icon";
@@ -24,7 +27,7 @@ import { buildZip } from "@/lib/zip";
 import { downloadBlob } from "@/lib/image-clipboard";
 import { uploadFontFamily } from "@/lib/gift-card-design";
 import { FONT_USES, licenseInfo, type BrandFont, type FontType, type FontUse } from "@/lib/creative-studio-type";
-import { FONT_GLYPH_SET, FONT_SAMPLES, FONT_TYPE_LIST, fontTypeLabel, styleLabel, type FontFamily } from "@/lib/font-family";
+import { FONT_GLYPH_SET, FONT_SAMPLES, FONT_TYPE_LIST, fontTypeLabel, groupFontFamilies, styleLabel, type FontFamily } from "@/lib/font-family";
 import { useFontLibrary, type FontLibraryApi } from "./use-font-library";
 import { askConfirm } from "@/components/modal/ask-dialog";
 import { loadBrandFont, useBrandFontStatus } from "@/lib/brand-font-loader";
@@ -32,13 +35,12 @@ import { importTeamFonts } from "@/lib/font-library-client";
 import { TEAM_FONT_SET, findGoogleFont, teamFontPicks } from "@/lib/brand-fonts-catalog";
 import { FontUploadModal } from "./font-upload-modal";
 import { FontEditModal } from "./font-edit-modal";
-import { VectorNav } from "@/components/vector-editor/vector-nav";
+import { FontPageLayout, type FontTab } from "./font-page-layout";
 
 const INK = "#1C1C1B", MUTED = "#6B6B66", LINE = "#E6E5E1";
 const faceOf = (f: BrandFont) => `'${uploadFontFamily(f.id)}', 'Sarabun', sans-serif`;
 const wl = (n: number) => `${n} น้ำหนัก`;
 const pill = (on: boolean) => `h-[30px] shrink-0 whitespace-nowrap rounded-full px-3 text-[13px] ${on ? "bg-[#1C1C1B] text-white" : "bg-[#F0EFEB] text-[#3E3E3A] hover:bg-[#E6E5E1]"}`;
-const navBtn = (on: boolean) => `flex h-[34px] w-full items-center gap-2 rounded-lg px-2.5 text-left text-sm ${on ? "bg-[#EEF2FD] text-[#1D3E9A]" : "text-[#3E3E3A] hover:bg-slate-50"}`;
 const outBtn = "h-9 flex-1 rounded-lg border border-[#DCDBD6] bg-white text-[13px] hover:bg-slate-50 disabled:opacity-40";
 
 type Cat = "all" | "fav" | FontUse;
@@ -53,12 +55,38 @@ function LicBadge({ f }: { f: FontFamily }) {
 }
 const OldChip = () => <span className="rounded-full bg-[#FBF0D9] px-2 py-px text-[11px] text-[#6E4300]">ฟอนต์ไทยเก่า วรรณยุกต์อาจลอย</span>;
 
+/** แผงข้อมูลขวา เปิด/ปิด — จำต่อคน (เครื่องนี้) */
+function usePanelPref(userId: string | null | undefined): [boolean, (v: boolean) => void] {
+  const key = `font-lib-panel:${userId ?? "anon"}`;
+  const [open, setOpen] = useState(false);
+  useEffect(() => { try { setOpen(localStorage.getItem(key) === "1"); } catch { /* ไม่มีที่เก็บ = เริ่มปิด */ } }, [key]);
+  const set = useCallback((v: boolean) => { setOpen(v); try { localStorage.setItem(key, v ? "1" : "0"); } catch { /* ignore */ } }, [key]);
+  return [open, set];
+}
+
 export function FontLibraryView() {
-  const { can: canPerm, permsReady } = useAuth();
+  const { can: canPerm, permsReady, user } = useAuth();
   const toast = useToast();
+  const router = useRouter();
+  const sp = useSearchParams();
   const phone = useMediaQuery("(max-width: 767px)");
-  const wide = useMediaQuery("(min-width: 1200px)");
   const api = useFontLibrary();
+  const [tab, setTabState] = useState<FontTab>(sp.get("tab") === "trash" ? "trash" : "library");
+  const setTab = (t: FontTab) => { setTabState(t); router.replace(t === "trash" ? "/design/vector/fonts?tab=trash" : "/design/vector/fonts", { scroll: false }); };
+  const [panelOpen, setPanelOpen] = usePanelPref(user?.id);
+  const [query, setQuery] = useState("");
+  // ถังขยะ (ตระกูลที่ย้ายลงถัง · กู้คืนได้)
+  const [trashFonts, setTrashFonts] = useState<BrandFont[] | null>(null);
+  const loadTrash = useCallback(async () => {
+    try {
+      const res = await apiFetch("/api/studio/fonts?trash=1");
+      const j = await res.json();
+      if (!res.ok || j.error) throw new Error(j.error || "โหลดถังขยะไม่สำเร็จ");
+      setTrashFonts(j.data ?? []);
+    } catch { setTrashFonts([]); }
+  }, []);
+  useEffect(() => { void loadTrash(); }, [loadTrash, api.fonts.length]);
+  const trashFams = useMemo(() => groupFontFamilies(trashFonts ?? []), [trashFonts]);
   useCardFonts(useMemo(() => api.fonts.map((f) => ({ id: f.id, name: f.name, weight: f.weight, italic: f.italic })), [api.fonts]));
   const fontSt = useBrandFontStatus();
   /** ฟอนต์โหลดไม่ได้ = บอกตรง ๆ (ไม่ปล่อยให้แสดงฟอนต์สำรองเงียบ ๆ) · กดลองใหม่ได้ */
@@ -92,7 +120,8 @@ export function FontLibraryView() {
   const shown = text.trim() || (FONT_SAMPLES.find((p) => p.key === preset)?.text ?? FONT_SAMPLES[0].text);
   const fams = api.families;
   const inCat = (f: FontFamily, c: Cat) => c === "all" || (c === "fav" ? api.favorites.includes(f.key) : f.uses.includes(c));
-  const list = fams.filter((f) => (type === "all" || f.font_type === type) && inCat(f, cat) && (lang === "all" || f.lang === lang || f.lang === "unknown"));
+  const q = query.trim().toLowerCase();
+  const list = fams.filter((f) => (type === "all" || f.font_type === type) && inCat(f, cat) && (lang === "all" || f.lang === lang || f.lang === "unknown") && (!q || f.name.toLowerCase().includes(q)));
   const cur = fams.find((f) => f.key === sel) ?? list[0] ?? null;
   useEffect(() => { if (sel && !fams.some((f) => f.key === sel)) setSel(null); }, [fams, sel]);
 
@@ -100,7 +129,8 @@ export function FontLibraryView() {
   if (!canPerm("vector.view") && !canPerm("studio.view")) return <ErrorState title="คุณไม่มีสิทธิ์ดูคลังฟอนต์" hint="ขอสิทธิ์ vector.view จากผู้ดูแลระบบ" />;
   const canEdit = api.can.edit;
 
-  const pick = (f: FontFamily) => { setSel(f.key); setOpen((o) => (o === f.key ? null : f.key)); };
+  // กดการ์ด = เลือก + กางน้ำหนัก + เปิดแผงข้อมูล (PC) · จำว่าเปิดแผงไว้
+  const pick = (f: FontFamily) => { setSel(f.key); setOpen((o) => (o === f.key ? null : f.key)); if (!phone && !panelOpen) setPanelOpen(true); };
   const fav = (f: FontFamily) => api.toggleFavorite(f.name).catch((e) => toast.error((e as Error).message));
 
   const useInFile = (f: FontFamily) => {
@@ -127,8 +157,19 @@ export function FontLibraryView() {
     try {
       const ids = await api.trashFamily(f.name);
       setSheet(false);
+      void loadTrash();
       toast.undo(`ย้าย ${f.name} (${wl(ids.length)}) ไปถังขยะแล้ว — งานเก่าที่ใช้ยังแสดงได้`, async () => {
-        try { await api.restore(ids); toast.success("กู้คืนแล้ว"); } catch (e) { toast.error((e as Error).message); }
+        try { await api.restore(ids); void loadTrash(); toast.success("กู้คืนแล้ว"); } catch (e) { toast.error((e as Error).message); }
+      });
+    } catch (e) { toast.error((e as Error).message); }
+  };
+  const restoreFamily = async (f: FontFamily) => {
+    const ids = f.weights.map((w) => w.id);
+    try {
+      await api.restore(ids);
+      setTrashFonts((l) => (l ?? []).filter((x) => !ids.includes(x.id)));
+      toast.undo(`กู้คืน ${f.name} (${wl(ids.length)}) กลับเข้าคลังแล้ว`, async () => {
+        try { for (const id of ids) await api.trashIds([id]); void loadTrash(); } catch (e) { toast.error((e as Error).message); }
       });
     } catch (e) { toast.error((e as Error).message); }
   };
@@ -224,17 +265,51 @@ ${names}
     </div>
   );
 
-  const sampleBar = (
-    <div className={`flex flex-wrap items-center gap-3 rounded-xl border bg-white px-3 py-2.5`} style={{ borderColor: LINE }}>
-      <label className="flex min-w-0 flex-[1_1_300px] items-center gap-2">
+  const searchBar = (
+    <div className={`flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border bg-white px-3 py-2`} style={{ borderColor: LINE }}>
+      <label className="flex min-w-0 flex-[1_1_220px] items-center gap-2">
+        <Icon name="search" className="text-[#6B6B66]" />
+        <input aria-label="ค้นหาชื่อฟอนต์" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="ค้นหาชื่อฟอนต์" className="h-9 min-w-0 flex-1 border-0 bg-transparent text-[15px] outline-none" />
+        {query && <button type="button" aria-label="ล้างคำค้น" onClick={() => setQuery("")} className="text-[#8A8984]"><Icon name="cancel" /></button>}
+      </label>
+      {!phone && <div className="h-[26px] w-px bg-[#E6E5E1]" />}
+      <label className="flex min-w-0 flex-[1_1_260px] items-center gap-2">
         <Icon name="edit" className="text-[#6B6B66]" />
-        <input aria-label="ข้อความตัวอย่าง" value={text} onChange={(e) => setText(e.target.value)} placeholder="พิมพ์ชื่อลูกค้าเพื่อลองดูทุกฟอนต์" className="h-9 min-w-0 flex-1 border-0 bg-transparent text-base outline-none" />
+        <input aria-label="ข้อความตัวอย่าง" value={text} onChange={(e) => setText(e.target.value)} placeholder="พิมพ์ชื่อลูกค้าเพื่อลองดูทุกฟอนต์" className="h-9 min-w-0 flex-1 border-0 bg-transparent text-[15px] outline-none" />
         {text && <button type="button" aria-label="ล้างข้อความ" onClick={() => setText("")} className="text-[#8A8984]"><Icon name="cancel" /></button>}
       </label>
       {!phone && <div className="h-[26px] w-px bg-[#E6E5E1]" />}
-      <label className="flex items-center gap-2 text-[13px] text-[#6B6B66]">ขนาด<input type="range" min={20} max={72} step={2} value={size} onChange={(e) => setSize(Number(e.target.value))} aria-label="ขนาดตัวอย่าง" className={phone ? "w-28" : "w-[110px]"} /><span className="w-[26px] text-[#1C1C1B]">{size}</span></label>
-      {!phone && <div className="h-[26px] w-px bg-[#E6E5E1]" />}
+      <label className="flex items-center gap-2 text-[13px] text-[#6B6B66]">ขนาด<input type="range" min={20} max={72} step={2} value={size} onChange={(e) => setSize(Number(e.target.value))} aria-label="ขนาดตัวอย่าง" className={phone ? "w-28" : "w-[100px]"} /><span className="w-[26px] text-[#1C1C1B]">{size}</span></label>
       <div role="group" aria-label="ภาษา" className="flex gap-1">{langOpts.map(([k, l]) => <button key={k} type="button" onClick={() => setLang(k)} className={pill(lang === k)}>{l}</button>)}</div>
+    </div>
+  );
+  // แบบ A: ประเภท | ใช้กับงาน ในแถวเดียว (มือถือเลื่อนข้าง)
+  const chipRow = (
+    <div role="group" aria-label="ตัวกรอง" className={`flex items-center gap-1.5 ${phone ? "-mx-3 overflow-x-auto px-3 pb-0.5" : "flex-wrap"}`}>
+      <span className="shrink-0 text-xs text-[#6B6B66]">ประเภท</span>
+      {typeOpts.map(([k, l]) => <button key={k} type="button" aria-pressed={type === k} onClick={() => setType(k)} className={pill(type === k)}>{l} <span className="opacity-60">{countType(k)}</span></button>)}
+      <span className="mx-1 h-5 w-px shrink-0 bg-[#DCDBD6]" aria-hidden="true" />
+      <span className="shrink-0 text-xs text-[#6B6B66]">ใช้กับงาน</span>
+      {catOpts.map(([k, l]) => <button key={k} type="button" aria-pressed={cat === k} onClick={() => setCat(k)} className={pill(cat === k)}>{l} <span className="opacity-60">{countCat(k)}</span></button>)}
+    </div>
+  );
+  // ตัวกรองที่เลือกอยู่ → ชิป ✕ + ล้างทั้งหมด
+  const active: { key: string; label: string; clear: () => void }[] = [
+    ...(q ? [{ key: "q", label: `ชื่อ: ${query.trim()}`, clear: () => setQuery("") }] : []),
+    ...(type !== "all" ? [{ key: "type", label: `ประเภท: ${typeOpts.find(([k]) => k === type)?.[1] ?? type}`, clear: () => setType("all") }] : []),
+    ...(cat !== "all" ? [{ key: "cat", label: cat === "fav" ? "ฟอนต์โปรด" : `ใช้กับ: ${catOpts.find(([k]) => k === cat)?.[1] ?? cat}`, clear: () => setCat("all") }] : []),
+    ...(lang !== "all" ? [{ key: "lang", label: `ภาษา: ${langOpts.find(([k]) => k === lang)?.[1]}`, clear: () => setLang("all") }] : []),
+  ];
+  const activeRow = active.length > 0 && (
+    <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
+      <span className="text-[#6B6B66]">กรองอยู่ ({list.length} จาก {fams.length})</span>
+      {active.map((a) => (
+        <button key={a.key} type="button" onClick={a.clear} aria-label={`เอาตัวกรอง ${a.label} ออก`}
+          className="inline-flex h-7 items-center gap-1 rounded-full border border-[#C9D6F5] bg-[#EEF2FD] pl-2.5 pr-1.5 text-[#1D3E9A] hover:bg-[#E2E9FB]">
+          {a.label}<Icon name="cancel" className="h-3.5 w-3.5" />
+        </button>
+      ))}
+      <button type="button" onClick={() => { setQuery(""); setType("all"); setCat("all"); setLang("all"); }} className="h-7 px-1.5 text-[#2B55C8] underline-offset-2 hover:underline">ล้างทั้งหมด</button>
     </div>
   );
   const presetRow = (
@@ -250,78 +325,91 @@ ${names}
     </>
   );
   const uploadBtn = canEdit && <button type="button" onClick={() => setUpload({ addTo: null })} className="h-10 shrink-0 rounded-lg bg-[#1C1C1B] px-4 text-sm font-medium text-white hover:bg-black">อัปฟอนต์</button>;
+  const counts = { library: fams.length, trash: trashFams.length || null };
+  const onTab = (k: FontTab) => { if (k === "creator") return false; setTab(k); return true; };
+
+  // ─── ถังขยะ ───
+  const trashView = (
+    <div className={`flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain ${phone ? "px-3 pb-4 pt-3" : "px-7 pb-5 pt-4"}`}>
+      <p className="m-0 text-[13px] text-[#6B6B66]">ฟอนต์ที่ย้ายลงถังขยะ — งานเก่าที่ใช้ยังแสดงได้ · กู้คืนกลับเข้าคลังได้ทุกเมื่อ (ไม่มีการลบถาวรจากหน้านี้)</p>
+      {trashFonts === null && <LoadingState />}
+      {trashFonts !== null && !trashFams.length && <div className="rounded-xl border border-dashed border-[#DCDBD6] bg-white p-8 text-center text-sm text-[#6B6B66]">ถังขยะว่าง</div>}
+      {trashFams.map((f) => (
+        <div key={f.key} className="flex items-center gap-3 rounded-xl border border-[#E6E5E1] bg-white px-4 py-3">
+          <div className="min-w-0 flex-1">
+            <div className="text-[13px] font-semibold">{f.name} <span className="font-normal text-[#6B6B66]">· {wl(f.weights.length)} · {fontTypeLabel(f.font_type)}</span></div>
+            <div className="truncate text-[22px]" style={{ fontFamily: faceOf(f.main) }}>{shown}</div>
+          </div>
+          {canEdit && <button type="button" onClick={() => void restoreFamily(f)} className="h-9 shrink-0 rounded-lg border border-[#DCDBD6] bg-white px-3 text-[13px] hover:bg-slate-50">กู้คืน</button>}
+        </div>
+      ))}
+    </div>
+  );
+
+  const actions = tab === "library" ? <>{teamBtn}{uploadBtn}</> : null;
 
   // ─── มือถือ ───
   if (phone) {
     return (
-      <div className="min-h-full bg-[#F4F4F2] pb-6" style={{ color: INK }}>
-        <VectorNav active="fonts" counts={{ fonts: fams.length }} />
-        <div className="sticky top-0 z-10 space-y-2.5 bg-[#F4F4F2] px-3 pb-2 pt-3">
-          <div className="flex items-center gap-2">
-            <h1 className="flex-1 text-xl font-semibold">คลังฟอนต์ <span className="text-sm font-normal text-[#6B6B66]">{fams.length}</span></h1>
-            {teamBtn}
-            {uploadBtn}
-          </div>
-          {sampleBar}
-          {presetRow}
-          <ChipScroll label="ใช้กับงาน">{catOpts.map(([k, l]) => <button key={k} type="button" onClick={() => setCat(k)} className={pill(cat === k)}>{l} <span className="opacity-60">{countCat(k)}</span></button>)}</ChipScroll>
-          <ChipScroll label="ประเภท">{typeOpts.map(([k, l]) => <button key={k} type="button" onClick={() => setType(k)} className={pill(type === k)}>{l} <span className="opacity-60">{countType(k)}</span></button>)}</ChipScroll>
-        </div>
-        <div className="px-3">{rows}</div>
-        <BottomSheet open={sheet && !!cur} onClose={() => setSheet(false)} title={cur?.name ?? ""} subtitle={cur ? `${wl(cur.weights.length)} · ${fontTypeLabel(cur.font_type)}` : ""}>
-          {detail}
-        </BottomSheet>
+      <FontPageLayout tab={tab} counts={counts} actions={actions} onTab={onTab}>
+        {tab === "trash" ? trashView : (
+          <>
+            <div className="sticky top-0 z-10 space-y-2.5 bg-[#F4F4F2] px-3 pb-2 pt-2.5">
+              {searchBar}
+              {chipRow}
+              {activeRow}
+              {presetRow}
+            </div>
+            <div className="px-3 pb-4">{rows}</div>
+            <BottomSheet open={sheet && !!cur} onClose={() => setSheet(false)} title={cur?.name ?? ""} subtitle={cur ? `${wl(cur.weights.length)} · ${fontTypeLabel(cur.font_type)}` : ""}>
+              {detail}
+            </BottomSheet>
+          </>
+        )}
         {modals}
-      </div>
+      </FontPageLayout>
     );
   }
 
   // ─── PC ───
+  const showPanel = panelOpen && !!cur;
   return (
-    <div className="flex h-[calc(100dvh-3.5rem)] min-h-[640px] overflow-hidden bg-[#F4F4F2] [&>nav]:overflow-y-auto" style={{ color: INK }}>
-      <VectorNav active="fonts" counts={{ fonts: fams.length }} extra={<>
-        <div className="px-2.5 pb-1.5 pt-3.5 text-xs" style={{ color: MUTED }}>ประเภทฟอนต์</div>
-        {typeOpts.map(([k, l]) => <button key={k} type="button" onClick={() => setType(k)} className={navBtn(type === k)}><span className="flex-1">{l}</span><span className="text-xs text-[#8A8984]">{countType(k)}</span></button>)}
-        <div className="px-2.5 pb-1.5 pt-3.5 text-xs" style={{ color: MUTED }}>ใช้กับงาน</div>
-        {catOpts.map(([k, l]) => <button key={k} type="button" onClick={() => setCat(k)} className={navBtn(cat === k)}><span className="flex-1">{l}</span><span className="text-xs text-[#8A8984]">{countCat(k)}</span></button>)}
-      </>} />
-      <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="flex flex-col gap-3 px-7 pb-3.5 pt-5">
-          <div className="flex items-center gap-3">
-            <div className="min-w-0 flex-1"><h1 className="m-0 text-2xl font-semibold">คลังฟอนต์</h1><div className="mt-0.5 text-[13px]" style={{ color: MUTED }}>ฟอนต์บริษัทสำหรับงานสลัก ปัก พิมพ์ · ใช้ร่วมกับ Creative Studio และการ์ดของขวัญ</div></div>
-            <Link href="/design/vector/font-creator" className="inline-flex h-10 items-center rounded-lg border border-[#DCDBD6] bg-white px-3.5 text-sm text-[#1C1C1B] hover:bg-slate-50">สร้างฟอนต์เอง</Link>
-            {teamBtn}
-            {uploadBtn}
+    <FontPageLayout tab={tab} counts={counts} actions={actions} onTab={onTab}>
+      {tab === "trash" ? trashView : (
+        <>
+          <div className="flex flex-none flex-col gap-2.5 px-7 pb-3 pt-3">
+            {searchBar}
+            {chipRow}
+            {activeRow}
+            <div className="flex items-center gap-3">
+              <div className="min-w-0 flex-1">{presetRow}</div>
+              <button type="button" onClick={() => setPanelOpen(!panelOpen)} aria-pressed={panelOpen}
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-[#DCDBD6] bg-white px-2.5 text-[13px] hover:bg-slate-50">
+                <Icon value="i:layout-sidebar-right" size={16} />
+                {panelOpen ? "ซ่อนแผงข้อมูล" : "แสดงแผงข้อมูล"}
+              </button>
+            </div>
           </div>
-          {sampleBar}
-          {presetRow}
-        </div>
-        <div className="flex min-h-0 flex-1 gap-4 px-7 pb-5">
-          <div className="min-w-0 flex-1 overflow-y-auto overscroll-contain">{rows}</div>
-          {wide && cur && (
-            <aside className="flex w-[300px] flex-none flex-col overflow-y-auto overscroll-contain rounded-[14px] border bg-white" style={{ borderColor: LINE }}>
-              <div className="border-b border-[#ECEBE7] p-[18px]">
-                <div style={{ fontFamily: faceOf(cur.main), fontSize: 60, lineHeight: 1.1, opacity: fontSt(cur.main.id) === "ok" ? 1 : 0.45 }}>กข Aa</div>
-                {loadNote(cur.main)}
-                <div className="mt-2 text-lg font-semibold">{cur.name}</div>
-                <div className="text-[13px]" style={{ color: MUTED }}>{wl(cur.weights.length)} · {cur.lang === "th" ? "ไทย + อังกฤษ" : cur.lang === "en" ? "อังกฤษ" : "ยังไม่ทราบภาษา"}</div>
-              </div>
-              {detail}
-            </aside>
-          )}
-          {!wide && cur && (
-            <BottomSheet open={sheet} onClose={() => setSheet(false)} title={cur.name}>{detail}</BottomSheet>
-          )}
-        </div>
-        {!wide && cur && <div className="px-7 pb-3"><button type="button" onClick={() => setSheet(true)} className="h-9 rounded-lg border border-[#DCDBD6] bg-white px-3 text-[13px]">ดูข้อมูล {cur.name}</button></div>}
-      </main>
+          <div className="flex min-h-0 flex-1 gap-4 px-7 pb-5">
+            <div className="min-w-0 flex-1 overflow-y-auto overscroll-contain">{rows}</div>
+            {showPanel && cur && (
+              <aside className="flex w-[300px] flex-none flex-col overflow-y-auto overscroll-contain rounded-[14px] border bg-white" style={{ borderColor: LINE }}>
+                <div className="relative border-b border-[#ECEBE7] p-[18px]">
+                  <button type="button" aria-label="ซ่อนแผงข้อมูล" onClick={() => setPanelOpen(false)} className="absolute right-2.5 top-2.5 flex h-8 w-8 items-center justify-center rounded-lg text-[#8A8984] hover:bg-slate-50"><Icon name="cancel" /></button>
+                  <div style={{ fontFamily: faceOf(cur.main), fontSize: 60, lineHeight: 1.1, opacity: fontSt(cur.main.id) === "ok" ? 1 : 0.45 }}>กข Aa</div>
+                  {loadNote(cur.main)}
+                  <div className="mt-2 text-lg font-semibold">{cur.name}</div>
+                  <div className="text-[13px]" style={{ color: MUTED }}>{wl(cur.weights.length)} · {cur.lang === "th" ? "ไทย + อังกฤษ" : cur.lang === "en" ? "อังกฤษ" : "ยังไม่ทราบภาษา"}</div>
+                </div>
+                {detail}
+              </aside>
+            )}
+          </div>
+        </>
+      )}
       {modals}
-    </div>
+    </FontPageLayout>
   );
-}
-
-function ChipScroll({ label, children }: { label: string; children: ReactNode }) {
-  return <div role="group" aria-label={label} className="-mx-3 flex gap-1.5 overflow-x-auto px-3 pb-0.5">{children}</div>;
 }
 
 function DetailPanel({ f, used, canEdit, onUse, onInstall, onAddWeight, onEdit, onTrash }: {

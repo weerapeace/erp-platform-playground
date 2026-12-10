@@ -61,6 +61,10 @@ export const MENU_PERMISSION_RULES: MenuPermRule[] = [
   // ตั๋วงานช่าง Pattern — ดู / เปิดตั๋ว (ฝ่ายออกแบบ) / รับทำ (ช่าง) / จัดการทั้งหมด
   { href: "/design/pattern-tickets", prefixes: ["pattern."] },
   { href: "/design/vector", prefixes: ["vector."] },   // Vector Editor — ดู / อัป-แก้-ลบลงถัง / ส่งออก / ลบถาวร (docs/vector-editor/HANDOFF.md)
+  // 🔤 เมนูแอป "ฟอนต์" (2026-12-10) — คลังฟอนต์กลางใช้ร่วม Vector + Creative Studio: ดู = vector.view/studio.view · อัป-แก้-ลงถัง = vector.edit/studio.edit · นำเข้าชุดทีม = studio.manage
+  { href: "/design/fonts", keys: ["vector.view", "vector.edit", "studio.view", "studio.edit", "studio.manage"] },
+  { href: "/design/vector/fonts", sameAs: "/design/fonts" },
+  { href: "/design/vector/font-creator", sameAs: "/design/fonts" },
   // 📚 Design Library — ดู / สร้าง-แก้สูตร + อัปรูปจาก GPT / จัดการแม่แบบ+ตัวเลือก (2026-11-13)
   { href: "/master/design-library", prefixes: ["design_library."] },
   // 🧱 บล็อกพิมพ์ — ดู+ดาวน์โหลด PDF / เปิดไฟล์ .ai สร้าง-แก้-ลบงาน (2026-11-24)

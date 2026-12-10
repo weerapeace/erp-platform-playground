@@ -14,7 +14,7 @@ import { BottomSheet } from "@/components/modal";
 import { ErrorState, LoadingState } from "@/components/state-views";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { useFileDrop, FileDropHint } from "@/components/file-drop";
-import { VectorPageLayout } from "@/components/vector-editor/vector-nav";
+import { FontPageLayout } from "@/components/vector-editor/fonts/font-page-layout";
 import { FONT_STEPS, fontStep, GLYPH_SETS, STATUS_DOT, STATUS_LABEL, STYLE_TAGS, glyphsOfSets, setOf, uniCode, weightLabel, weightName, type SetKey } from "@/lib/font-creator/glyphs";
 import {
   addFontToLibrary, promptPending, readPromptMemo, createFontProject, deleteFontProject, getFontProject, listFontProjects, restoreFontProject, undoGlyphs, updateFontProject, writeGlyphs,
@@ -72,7 +72,7 @@ function ProjectList({ canEdit }: { canEdit: boolean }) {
   };
 
   return (
-    <VectorPageLayout active="font-creator">
+    <FontPageLayout tab="creator">
       <div className="mx-auto max-w-5xl p-4 md:p-6">
         <div className="mb-4 flex flex-wrap items-center gap-2">
           <div className="min-w-0 flex-1">
@@ -121,7 +121,7 @@ function ProjectList({ canEdit }: { canEdit: boolean }) {
         )}
       </div>
       <SettingsModal open={creating} onClose={() => setCreating(false)} project={null} onSave={create} canEdit={canEdit} />
-    </VectorPageLayout>
+    </FontPageLayout>
   );
 }
 
@@ -190,7 +190,7 @@ function FontEditor({ id, canEdit }: { id: string; canEdit: boolean }) {
   }, [id, canEdit, onSaved, toast]);
   useEffect(() => onHandoffResult("font-glyph", (r) => void receiveFromEditor(r), (r) => r.meta.projectId === id), [id, receiveFromEditor]);
 
-  if (err) return <VectorPageLayout active="font-creator"><div className="p-6"><ErrorState hint={err} onRetry={() => void load()} /></div></VectorPageLayout>;
+  if (err) return <FontPageLayout tab="creator"><div className="p-6"><ErrorState hint={err} onRetry={() => void load()} /></div></FontPageLayout>;
   if (!project) return <LoadingState />;
 
   const approvedAll = items.filter((x) => glyphs.get(x.ch)?.status === 3).length;
