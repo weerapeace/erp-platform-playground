@@ -8,7 +8,7 @@
  * - การ์ด SKU: เรียงลำดับ · โหลดเพิ่ม · กดการ์ด → ดู/แก้ SKU (SkuFormModal) · ปรับฟิลด์การ์ด
  * - ค้นหา SKU ทั้งหมด · ดึงผ่าน /api/sku-browser (RPC กลาง erp_skus_tag_page)
  */
-import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef, type ReactNode } from "react";
 import nextDynamic from "next/dynamic";
 import { apiFetch } from "@/lib/api";
 import { useRouter } from "next/navigation";
@@ -58,7 +58,30 @@ import { ParentSkuCreateModal } from "@/components/parent-sku-create-modal";
 // ของกลาง bulk edit — type อย่างเดียว (ไม่กิน runtime); ตัว modal โหลดแบบ dynamic ด้านล่าง (กัน data-table เข้า bundle หน้านี้)
 import type { BulkEditField } from "@/components/data-table";
 import type { BrowseTree, BrowseGroup, BrowseTag, SkuCard } from "@/app/api/sku-browser/route";
-import { Icon } from "@/components/icon";
+import { Icon, useIconSettings } from "@/components/icon";
+import { isLegacyIconValue, joinIconColor, splitIconColor, suggestIconForEmoji } from "@/lib/icon-registry";
+
+// ── ไอคอนสีของหน้านี้ (เจ้าของเลือก 2026-12-10 "แบบ A" — ไอคอนเส้นกลางมีสี ไม่มีกล่องพื้น) ──
+// ทุกตัวต้องเป็นชื่อที่มีใน lib/erp-icons.ts (ชื่อไม่มีในชุด = ไอคอนว่างเงียบ ๆ)
+const IC = {
+  sku: "#f97316",      // แท็บ SKU / แท็ก — ส้ม
+  parent: "#2563eb",   // Parent — ฟ้า
+  taobao: "#dc4a1a",   // Taobao — ส้มแดง
+  bundle: "#059669",   // Bundle — เขียว
+  swatch: "#db2777",   // Swatch — ชมพู
+  link: "#7c3aed", export: "#0891b2", search: "#2563eb", settings: "#64748b", trash: "#ef4444",
+  home: "#4f46e5", list: "#0891b2", recent: "#7c3aed", warn: "#d97706", edit: "#4f46e5", done: "#7c3aed",
+} as const;
+/** ไอคอนแท็กที่ยังไม่ได้ตั้ง = tag สีส้ม */
+const TAG_ICON_DEFAULT = `i:tag${IC.sku}`;
+/** กลุ่มที่ยังไม่ได้ตั้งสี = ฟ้า */
+const GROUP_COLOR_DEFAULT = "#2563eb";
+// ชี้ที่ปุ่ม/การ์ด (class "group") แล้วไอคอนขยับเบา ๆ · ผู้ใช้ที่ตั้ง "ลดการเคลื่อนไหว" = ไม่ขยับ (motion-safe)
+const ICON_FX = "transition-transform duration-200 ease-out motion-safe:group-hover:scale-110 motion-safe:group-hover:-rotate-6";
+/** ไอคอนเส้นกลาง + สีประจำ (ข้อ A) · fx = ขยับตอนชี้ที่ตัวแม่ที่มี class group */
+function CI({ k, c, size, fx = true, className = "" }: { k: string; c?: string; size?: number | string; fx?: boolean; className?: string }) {
+  return <Icon value={`i:${k}${c ?? ""}`} size={size} className={`${fx ? ICON_FX : ""} ${className}`.trim() || undefined} />;
+}
 // drawer เก่าตัวจริงของ MasterCRUD — โหลดเฉพาะตอนเปิด (master-crud หนัก) กันบวม bundle
 // loading: โชว์ "กำลังเปิด…" ทันทีระหว่างโหลดก้อนโค้ดครั้งแรก (ไม่ให้รู้สึกค้าง)
 const MasterRecordDrawer = nextDynamic(() => import("@/components/master-crud").then((m) => m.MasterRecordDrawer), {
@@ -411,6 +434,17 @@ export function SkuTagBrowser({ mode = "manage", onPickSku, onPick, entity: enti
   };
 
   const childGroups = (tree?.groups ?? []).filter((g) => g.parent_group_id === currentGroupId);
+  // ไอคอนการ์ดกลุ่ม: ไอคอนที่ตั้งไว้ (อีโมจิเก่า = แปลงเป็นไอคอนเส้นที่ใกล้เคียง · ไม่มี = โฟลเดอร์) + สีของกลุ่ม (g.color · ไม่ได้ตั้ง = ฟ้า) · สีที่ติดมากับไอคอนเองชนะ
+  const iconSettings = useIconSettings();
+  const groupIconValue = (g: BrowseGroup): string => {
+    const raw = (g.icon ?? "").trim();
+    const base = !raw ? "i:folder" : isLegacyIconValue(raw) ? (suggestIconForEmoji(raw, iconSettings) ?? "i:folder") : raw;
+    const own = splitIconColor(base).color;
+    const grp = /^#[0-9a-f]{6}$/i.test((g.color ?? "").trim()) ? (g.color as string).trim() : null;
+    return joinIconColor(base, own ?? grp ?? GROUP_COLOR_DEFAULT);
+  };
+  // ไอคอนการ์ดแท็ก: ตั้งเองได้ที่ Tags Manager (ปุ่ม ✎ ของแท็ก) · ไม่ได้ตั้ง = tag สีส้ม
+  const tagIconValue = (icon: string | null | undefined): string => (icon ?? "").trim() || TAG_ICON_DEFAULT;
   const childTags   = (tree?.tags   ?? []).filter((t) => t.group_id === currentGroupId);
 
   // ผูกการเดินเข้ากลุ่ม/แท็กกับประวัติเบราว์เซอร์ → ปุ่ม Back (รวมปุ่มย้อนของเมาส์) ย้อนทีละชั้น — ของกลาง useStepHistory
@@ -548,21 +582,21 @@ export function SkuTagBrowser({ mode = "manage", onPickSku, onPick, entity: enti
       {/* 📱 มือถือ (เจ้าของเลือก 2026-11-22 แบบ A): แท็บเลื่อนซ้ายขวา · ปุ่ม ＋ ลอยมุมขวาล่าง · ปุ่มรองรวมในเมนู ⋯ (แผ่นเลื่อนขึ้นจากล่าง) */}
       {!pick && isPhone && (() => {
         const plain = !taobao && !bundle && !swatch;
-        const tabs: { key: string; label: string; on: boolean; go: () => void }[] = [
-          { key: "skus", label: "🏷️ SKU", on: plain && entity === "skus", go: () => { setTaobao(false); setBundle(false); setSwatch(false); setEntity("skus"); patchNav({ en: "skus", page: 0 }); } },
-          { key: "parent-skus", label: "📦 Parent SKU", on: plain && entity === "parent-skus", go: () => { setTaobao(false); setBundle(false); setSwatch(false); setEntity("parent-skus"); patchNav({ en: "parent-skus", page: 0 }); } },
-          { key: "taobao", label: `🛒 ${t("จาก Taobao", "From Taobao")}`, on: taobao, go: () => { setTaobao(true); setBundle(false); setSwatch(false); setSelected(new Set()); } },
-          { key: "bundle", label: "📦 Bundle", on: bundle, go: () => { setBundle(true); setTaobao(false); setSwatch(false); setSelected(new Set()); } },
-          { key: "swatch", label: "🎨 Swatch", on: swatch, go: () => { setSwatch(true); setBundle(false); setTaobao(false); setSelected(new Set()); } },
+        const tabs: { key: string; label: ReactNode; on: boolean; go: () => void }[] = [
+          { key: "skus", label: <><CI k="tag" c={IC.sku} className="mr-1" />SKU</>, on: plain && entity === "skus", go: () => { setTaobao(false); setBundle(false); setSwatch(false); setEntity("skus"); patchNav({ en: "skus", page: 0 }); } },
+          { key: "parent-skus", label: <><CI k="box" c={IC.parent} className="mr-1" />Parent SKU</>, on: plain && entity === "parent-skus", go: () => { setTaobao(false); setBundle(false); setSwatch(false); setEntity("parent-skus"); patchNav({ en: "parent-skus", page: 0 }); } },
+          { key: "taobao", label: <><CI k="shopping-cart" c={IC.taobao} className="mr-1" />{t("จาก Taobao", "From Taobao")}</>, on: taobao, go: () => { setTaobao(true); setBundle(false); setSwatch(false); setSelected(new Set()); } },
+          { key: "bundle", label: <><CI k="packages" c={IC.bundle} className="mr-1" />Bundle</>, on: bundle, go: () => { setBundle(true); setTaobao(false); setSwatch(false); setSelected(new Set()); } },
+          { key: "swatch", label: <><CI k="palette" c={IC.swatch} className="mr-1" />Swatch</>, on: swatch, go: () => { setSwatch(true); setBundle(false); setTaobao(false); setSelected(new Set()); } },
         ];
         const act = (fn: () => void) => () => { setMoreOpen(false); fn(); };
-        const item = "w-full flex items-center gap-3 px-4 py-3 text-[14px] text-slate-700 text-left border-b border-slate-100 active:bg-slate-50";
+        const item = "group w-full flex items-center gap-3 px-4 py-3 text-[14px] text-slate-700 text-left border-b border-slate-100 active:bg-slate-50";
         return (
           <>
             <ScrollTabs activeKey={tabs.find((x) => x.on)?.key ?? null} className="mb-2 pb-0.5">
               {tabs.map((x) => (
                 <button key={x.key} data-tab-key={x.key} type="button" onClick={x.go}
-                  className={`shrink-0 h-8 px-3 rounded-full border text-[13px] whitespace-nowrap ${x.on ? "border-indigo-300 bg-indigo-50 text-indigo-700 font-medium" : "border-slate-200 bg-white text-slate-600"}`}>{x.label}</button>
+                  className={`group shrink-0 h-8 px-3 rounded-full border text-[13px] whitespace-nowrap ${x.on ? "border-indigo-300 bg-indigo-50 text-indigo-700 font-medium" : "border-slate-200 bg-white text-slate-600"}`}>{x.label}</button>
               ))}
             </ScrollTabs>
             {plain && (
@@ -573,12 +607,12 @@ export function SkuTagBrowser({ mode = "manage", onPickSku, onPick, entity: enti
             )}
             <BottomSheet open={moreOpen} onClose={() => setMoreOpen(false)} title={t("เมนูเพิ่มเติม", "More")} backKey="sku-more">
               <div className="-mx-4">
-                {plain && entity === "skus" && <button type="button" className={item} onClick={act(() => setMergeOpen(true))}>🔗 {t("จัดการ SKU ซ้ำ", "Merge duplicates")}</button>}
+                {plain && entity === "skus" && <button type="button" className={item} onClick={act(() => setMergeOpen(true))}><CI k="link" c={IC.link} size={18} />{t("จัดการ SKU ซ้ำ", "Merge duplicates")}</button>}
                 {plain && entity === "skus" && <div className="px-4 py-2 border-b border-slate-100"><MaterialRequestButton /></div>}
-                {plain && entity === "parent-skus" && <button type="button" className={item} onClick={act(() => openSpecExport(selected.size ? [...selected] : []))}>📤 {t("ส่งออกรายละเอียด", "Export details")}</button>}
-                {plain && <button type="button" className={item} onClick={act(() => setMissingOpen(true))}>🔎 {t("ตรวจรูปหาย", "Find broken images")}</button>}
-                {plain && <button type="button" className={item} onClick={act(() => setCustomizeOpen(true))}>⚙️ {t("ปรับการ์ด", "Customize cards")}</button>}
-                {plain && <button type="button" className={item} onClick={act(() => openSpecial("trash"))}>🗑 {t("ถังขยะ", "Trash")}</button>}
+                {plain && entity === "parent-skus" && <button type="button" className={item} onClick={act(() => openSpecExport(selected.size ? [...selected] : []))}><CI k="package-export" c={IC.export} size={18} />{t("ส่งออกรายละเอียด", "Export details")}</button>}
+                {plain && <button type="button" className={item} onClick={act(() => setMissingOpen(true))}><CI k="photo" c={IC.search} size={18} />{t("ตรวจรูปหาย", "Find broken images")}</button>}
+                {plain && <button type="button" className={item} onClick={act(() => setCustomizeOpen(true))}><CI k="settings" c={IC.settings} size={18} />{t("ปรับการ์ด", "Customize cards")}</button>}
+                {plain && <button type="button" className={item} onClick={act(() => openSpecial("trash"))}><CI k="trash" c={IC.trash} size={18} />{t("ถังขยะ", "Trash")}</button>}
               </div>
             </BottomSheet>
           </>
@@ -587,17 +621,17 @@ export function SkuTagBrowser({ mode = "manage", onPickSku, onPick, entity: enti
       {!pick && !isPhone && (
       <div className="flex items-center gap-1 mb-3">
         <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden">
-          <button onClick={() => { setTaobao(false); setBundle(false); setSwatch(false); setEntity("skus"); patchNav({ en: "skus", page: 0 }); }} className={`h-9 px-4 text-sm ${!taobao && !bundle && !swatch && entity === "skus" ? "bg-indigo-50 text-indigo-700 font-medium" : "text-slate-500 hover:bg-slate-50"}`}>🏷️ SKU</button>
-          <button onClick={() => { setTaobao(false); setBundle(false); setSwatch(false); setEntity("parent-skus"); patchNav({ en: "parent-skus", page: 0 }); }} className={`h-9 px-4 text-sm border-l border-slate-200 ${!taobao && !bundle && !swatch && entity === "parent-skus" ? "bg-indigo-50 text-indigo-700 font-medium" : "text-slate-500 hover:bg-slate-50"}`}>📦 Parent SKU</button>
+          <button onClick={() => { setTaobao(false); setBundle(false); setSwatch(false); setEntity("skus"); patchNav({ en: "skus", page: 0 }); }} className={`group h-9 px-4 text-sm ${!taobao && !bundle && !swatch && entity === "skus" ? "bg-indigo-50 text-indigo-700 font-medium" : "text-slate-500 hover:bg-slate-50"}`}><CI k="tag" c={IC.sku} className="mr-1.5" />SKU</button>
+          <button onClick={() => { setTaobao(false); setBundle(false); setSwatch(false); setEntity("parent-skus"); patchNav({ en: "parent-skus", page: 0 }); }} className={`group h-9 px-4 text-sm border-l border-slate-200 ${!taobao && !bundle && !swatch && entity === "parent-skus" ? "bg-indigo-50 text-indigo-700 font-medium" : "text-slate-500 hover:bg-slate-50"}`}><CI k="box" c={IC.parent} className="mr-1.5" />Parent SKU</button>
           {/* กล่องพักของที่ดูดมาจาก Taobao — ยังไม่เข้า SKU จนกว่าจะกดจับคู่/สร้าง */}
           <button onClick={() => { setTaobao(true); setBundle(false); setSwatch(false); setSelected(new Set()); }} title={t("สินค้าที่เครื่องมือ taobao-catalog ส่งเข้ามา — รอจับคู่กับ SKU", "Items pulled by the taobao-catalog tool — waiting to match a SKU")}
-            className={`h-9 px-4 text-sm border-l border-slate-200 ${taobao ? "bg-orange-50 text-orange-700 font-medium" : "text-slate-500 hover:bg-slate-50"}`}>🛒 {t("จาก Taobao", "From Taobao")}</button>
+            className={`group h-9 px-4 text-sm border-l border-slate-200 ${taobao ? "bg-orange-50 text-orange-700 font-medium" : "text-slate-500 hover:bg-slate-50"}`}><CI k="shopping-cart" c={IC.taobao} className="mr-1.5" />{t("จาก Taobao", "From Taobao")}</button>
           {/* 📦 Bundle — กลุ่ม SKU ที่จับรวมกัน แต่ละตัวมีลิงก์ Taobao ของตัวเอง */}
           <button onClick={() => { setBundle(true); setTaobao(false); setSwatch(false); setSelected(new Set()); }} title={t("จับกลุ่ม SKU หลายตัวเป็นชุดเดียว — ตั้งชื่อได้ · ลิงก์ Taobao แยกรายตัว", "Group several SKUs into one set — optional name · per-item Taobao link")}
-            className={`h-9 px-4 text-sm border-l border-slate-200 ${bundle ? "bg-emerald-50 text-emerald-700 font-medium" : "text-slate-500 hover:bg-slate-50"}`}>📦 Bundle</button>
+            className={`group h-9 px-4 text-sm border-l border-slate-200 ${bundle ? "bg-emerald-50 text-emerald-700 font-medium" : "text-slate-500 hover:bg-slate-50"}`}><CI k="packages" c={IC.bundle} className="mr-1.5" />Bundle</button>
           {/* 🎨 Swatch — รูปแผ่นตัวอย่างจริง (การ์ดสีผ้า/ด้าย/อะไหล่) กดบนรูปแล้วเปิด SKU ของชิ้นนั้น */}
           <button onClick={() => { setSwatch(true); setBundle(false); setTaobao(false); setSelected(new Set()); }} title={t("รูปแผ่นตัวอย่างจริง — กดที่ชิ้นบนรูปเพื่อเปิด SKU", "Real sample sheets — click a piece on the photo to open its SKU")}
-            className={`h-9 px-4 text-sm border-l border-slate-200 ${swatch ? "bg-pink-50 text-pink-700 font-medium" : "text-slate-500 hover:bg-slate-50"}`}>🎨 Swatch</button>
+            className={`group h-9 px-4 text-sm border-l border-slate-200 ${swatch ? "bg-pink-50 text-pink-700 font-medium" : "text-slate-500 hover:bg-slate-50"}`}><CI k="palette" c={IC.swatch} className="mr-1.5" />Swatch</button>
         </div>
         {/* ปุ่มเพิ่ม — ตามแท็บที่เปิด */}
         {!taobao && !bundle && !swatch && <button onClick={() => setAddOpen(true)}
@@ -606,8 +640,8 @@ export function SkuTagBrowser({ mode = "manage", onPickSku, onPick, entity: enti
         </button>}
         {!taobao && !bundle && !swatch && entity === "skus" && (
           <button onClick={() => setMergeOpen(true)} title={t("รวม SKU ที่ซ้ำกัน เข้าเป็นตัวเดียว (โอนรูป/แท็ก/สต๊อก/BOM ให้ตัวหลัก)", "Merge duplicate SKUs into one (moves images/tags/stock/BOM to the main one)")}
-            className="h-9 px-3 text-sm border border-slate-200 text-slate-600 rounded-lg hover:bg-slate-50 whitespace-nowrap">
-            🔗 {t("จัดการ SKU ซ้ำ", "Merge duplicates")}
+            className="group h-9 px-3 text-sm border border-slate-200 text-slate-600 rounded-lg hover:bg-slate-50 whitespace-nowrap">
+            <CI k="link" c={IC.link} className="mr-1.5" />{t("จัดการ SKU ซ้ำ", "Merge duplicates")}
           </button>
         )}
         {/* ขอเพิ่มวัตถุดิบ — พนักงานกรอกเท่าที่รู้ ยังไม่สร้าง SKU (ของกลาง material-request) */}
@@ -615,17 +649,17 @@ export function SkuTagBrowser({ mode = "manage", onPickSku, onPick, entity: enti
         {!taobao && !bundle && !swatch && entity === "parent-skus" && !pick && (
           <button onClick={() => openSpecExport(selected.size ? [...selected] : [])}
             title={t("รวมรายละเอียดหลายรุ่น (ไทย/อังกฤษ) เป็นไฟล์ Excel — ติ๊กการ์ดก่อนกด = ส่งรุ่นที่ติ๊กไปด้วย", "Combine many models' details (TH/EN) into an Excel file — tick cards first to bring them along")}
-            className="h-9 px-3 text-sm border border-slate-200 text-slate-600 rounded-lg hover:bg-slate-50 whitespace-nowrap">
-            📤 {t("ส่งออกรายละเอียด", "Export details")}
+            className="group h-9 px-3 text-sm border border-slate-200 text-slate-600 rounded-lg hover:bg-slate-50 whitespace-nowrap">
+            <CI k="package-export" c={IC.export} className="mr-1.5" />{t("ส่งออกรายละเอียด", "Export details")}
           </button>
         )}
         {!taobao && !bundle && !swatch && <button onClick={() => setMissingOpen(true)} title={t("ตรวจว่ามีสินค้าตัวไหนรูปเสีย (ไฟล์หายจากที่เก็บ) บ้าง", "Find products whose image files are missing from storage")}
-          className="h-9 px-3 text-sm border border-slate-200 text-slate-500 rounded-lg hover:bg-slate-50 whitespace-nowrap">
-          🔎 {t("ตรวจรูปหาย", "Find broken images")}
+          className="group h-9 px-3 text-sm border border-slate-200 text-slate-500 rounded-lg hover:bg-slate-50 whitespace-nowrap">
+          <CI k="photo" c={IC.search} className="mr-1.5" />{t("ตรวจรูปหาย", "Find broken images")}
         </button>}
         {!taobao && !bundle && !swatch && <button onClick={() => openSpecial("trash")} title={t("ดูรายการที่ลบ/ปิดใช้งานไว้ (กู้คืนได้)", "View deleted/disabled items (restorable)")}
-          className={`h-9 px-3 text-sm rounded-lg whitespace-nowrap border ${special === "trash" ? "border-rose-300 bg-rose-50 text-rose-600 font-medium" : "border-slate-200 text-slate-500 hover:bg-slate-50"}`}>
-          🗑 {t("ถังขยะ", "Trash")}
+          className={`group h-9 px-3 text-sm rounded-lg whitespace-nowrap border ${special === "trash" ? "border-rose-300 bg-rose-50 text-rose-600 font-medium" : "border-slate-200 text-slate-500 hover:bg-slate-50"}`}>
+          <CI k="trash" c={IC.trash} className="mr-1.5" />{t("ถังขยะ", "Trash")}
         </button>}
       </div>
       )}
@@ -646,7 +680,7 @@ export function SkuTagBrowser({ mode = "manage", onPickSku, onPick, entity: enti
       {/* 📱 มือถือ: ติดบนจอตอนเลื่อนลง · ปรับการ์ดย้ายเข้าเมนู ⋯ */}
       <div className={`flex items-center gap-2 mb-3 ${isPhone && !pick ? "sticky top-0 z-20 -mx-1 px-1 py-1.5 bg-white/95 backdrop-blur" : ""}`}>
         <div className="flex items-center gap-2 border border-slate-200 rounded-lg px-3 h-10 flex-1 min-w-0 bg-white focus-within:ring-2 focus-within:ring-indigo-500">
-          <span className="text-slate-400">🔍</span>
+          <CI k="search" c={IC.search} fx={false} />
           <input value={search} onChange={(e) => setSearch(e.target.value)}
             placeholder={t("ค้นหา SKU ทั้งหมด (รหัส / ชื่อ) — หาได้จากทุกกลุ่ม", "Search all SKUs (code / name) — across every group")}
             className="flex-1 h-full text-sm outline-none bg-transparent" />
@@ -654,26 +688,26 @@ export function SkuTagBrowser({ mode = "manage", onPickSku, onPick, entity: enti
         </div>
         <TagGroupFilter value={tagFilter} onChange={setTagFilter} label={t("กรองแท็ก", "Filter tags")} showNone={false} />
         {!pick && !isPhone && <button onClick={() => setCustomizeOpen(true)}
-          className="h-10 px-3 text-[13px] border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50 whitespace-nowrap">⚙️ {t("ปรับการ์ด", "Card settings")}</button>}
+          className="group h-10 px-3 text-[13px] border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50 whitespace-nowrap"><CI k="settings" c={IC.settings} className="mr-1.5" />{t("ปรับการ์ด", "Card settings")}</button>}
         {!pick && isPhone && <button type="button" onClick={() => setMoreOpen(true)} aria-label={t("เมนูเพิ่มเติม", "More")}
-          className="h-10 w-10 shrink-0 inline-flex items-center justify-center border border-slate-200 rounded-lg text-slate-600 text-lg leading-none">⋯</button>}
+          className="group h-10 w-10 shrink-0 inline-flex items-center justify-center border border-slate-200 rounded-lg text-slate-600 text-lg leading-none"><CI k="dots-vertical" c={IC.settings} size={18} /></button>}
       </div>
 
       {/* breadcrumb */}
       <div className="flex items-center gap-1 text-[13px] mb-3 flex-wrap">
-        <button onClick={goRoot} className={`hover:underline ${groupPath.length === 0 && !cardsMode ? "text-slate-700 font-medium" : "text-indigo-600"}`}>🏠 {t("ทั้งหมด", "All")}</button>
+        <button onClick={goRoot} className={`group hover:underline ${groupPath.length === 0 && !cardsMode ? "text-slate-700 font-medium" : "text-indigo-600"}`}><CI k="home" c={IC.home} className="mr-1" />{t("ทั้งหมด", "All")}</button>
         {search.trim() && <><span className="text-slate-300">›</span><span className="text-slate-500">{t("ค้นหา", "Search")} “{search.trim()}”</span></>}
         {!search.trim() && tagFilter.tagIds.length > 0 && (
           <>
             <span className="text-slate-300">›</span>
-            <span className="text-slate-700 font-medium">🔖 {tagFilter.tagIds.map((id) => tagNameById.get(id) ?? t("แท็ก", "Tag")).join(", ")}</span>
+            <span className="text-slate-700 font-medium"><CI k="bookmark" c={IC.sku} fx={false} className="mr-1" />{tagFilter.tagIds.map((id) => tagNameById.get(id) ?? t("แท็ก", "Tag")).join(", ")}</span>
             <button onClick={clearTags} className="text-slate-400 hover:text-rose-500 text-xs ml-1">✕</button>
           </>
         )}
         {special && (
           <span className="flex items-center gap-1">
             <span className="text-slate-300">›</span>
-            <span className="text-slate-700 font-medium">{special === "all" ? t("📋 ทั้งหมด", "📋 All") : special === "trash" ? t("🗑 ถังขยะ", "🗑 Trash") : t("🕒 ล่าสุด", "🕒 Recent")}</span>
+            <span className="text-slate-700 font-medium">{special === "all" ? <><CI k="clipboard-list" c={IC.list} fx={false} className="mr-1" />{t("ทั้งหมด", "All")}</> : special === "trash" ? <><CI k="trash" c={IC.trash} fx={false} className="mr-1" />{t("ถังขยะ", "Trash")}</> : <><CI k="clock" c={IC.recent} fx={false} className="mr-1" />{t("ล่าสุด", "Recent")}</>}</span>
           </span>
         )}
         {!cardsMode && groupPath.map((c, i) => (
@@ -689,7 +723,7 @@ export function SkuTagBrowser({ mode = "manage", onPickSku, onPick, entity: enti
         loadingCards ? (view === "table"
           ? <div className="text-center py-16 text-slate-400 text-sm">{t("กำลังโหลด…", "Loading…")}</div>
           : <CardGrid gallery={gallery} loading />)
-        : cards.length === 0 ? <EmptyState icon="🏷️" title={t("ไม่พบ SKU", "No SKUs found")} hint={t("ลองเปลี่ยนคำค้นหรือตัวกรองแท็ก", "Try another search or tag filter")} />
+        : cards.length === 0 ? <EmptyState icon={<CI k="tag" c={IC.sku} fx={false} />} title={t("ไม่พบ SKU", "No SKUs found")} hint={t("ลองเปลี่ยนคำค้นหรือตัวกรองแท็ก", "Try another search or tag filter")} />
         : <>
             {total > LIMIT && (
               <div className="mb-2 pb-2 border-b border-slate-100">
@@ -702,10 +736,10 @@ export function SkuTagBrowser({ mode = "manage", onPickSku, onPick, entity: enti
               view={view === "table" ? "table" : "cards"} onView={(v) => setViewPersist(v === "table" ? "table" : "card")}>
                 {!pick && <button onClick={allShownSelected ? clearSel : selectAllShown}
                   className={`h-8 px-2.5 text-[12px] rounded-lg border ${allShownSelected ? "bg-indigo-50 border-indigo-300 text-indigo-700 font-medium" : "bg-white border-slate-200 text-slate-500 hover:bg-slate-50"}`}>
-                  {allShownSelected ? `☑ ${t("เลือกแล้ว", "Selected")}` : `☐ ${t("เลือกทั้งหมด", "Select all")}`}
+                  {allShownSelected ? <><CI k="square-check" c={IC.edit} fx={false} className="mr-1" />{t("เลือกแล้ว", "Selected")}</> : <><CI k="square" fx={false} className="mr-1" />{t("เลือกทั้งหมด", "Select all")}</>}
                 </button>}
                 <button onClick={() => setOnlyIncomplete((v) => !v)}
-                  className={`h-8 px-2.5 text-[12px] rounded-lg border ${onlyIncomplete ? "bg-amber-50 border-amber-300 text-amber-700 font-medium" : "bg-white border-slate-200 text-slate-500 hover:bg-slate-50"}`}>⚠️ {t("เฉพาะข้อมูลไม่ครบ", "Incomplete only")}</button>
+                  className={`h-8 px-2.5 text-[12px] rounded-lg border ${onlyIncomplete ? "bg-amber-50 border-amber-300 text-amber-700 font-medium" : "bg-white border-slate-200 text-slate-500 hover:bg-slate-50"}`}><CI k="alert-triangle" c={IC.warn} fx={false} className="mr-1" />{t("เฉพาะข้อมูลไม่ครบ", "Incomplete only")}</button>
                 <div className="flex items-center gap-1.5 text-[12px] text-slate-500">
                   <span>{t("เรียง", "Sort")}</span>
                   <select value={sortKey} onChange={(e) => setSortKey(e.target.value)} className="h-8 px-2 text-[12px] border border-slate-200 rounded-lg bg-white">
@@ -723,7 +757,7 @@ export function SkuTagBrowser({ mode = "manage", onPickSku, onPick, entity: enti
             </CardViewBar>
             {onlyIncomplete && <p className="text-[11px] text-amber-600 mb-2">{t(`กรองเฉพาะในหน้านี้ (${cards.length.toLocaleString("th-TH")} ตัว) — เลื่อนหน้าด้านล่างเพื่อตรวจหน้าถัดไป`, `Filtered within this page only (${cards.length.toLocaleString("en-US")}) — go to the next page to check more`)}</p>}
             {shown.length === 0
-              ? <div className="text-center py-12 text-slate-400 text-sm">{t("หน้านี้ไม่มีรายการที่ข้อมูลไม่ครบ 🎉", "Nothing incomplete on this page 🎉")}</div>
+              ? <div className="text-center py-12 text-slate-400 text-sm">{t("หน้านี้ไม่มีรายการที่ข้อมูลไม่ครบ", "Nothing incomplete on this page")} <CI k="sparkles" c={IC.done} fx={false} /></div>
               : view === "table"
                 ? <SkuTable rows={shown} imgTargetOf={imgTarget} selected={pick ? pickedSet : selected} selectMode={selectMode} showCost={costAllowed} onOpenParent={(id) => setParentPeekId(id)}
                     imgPx={Math.round(TBL_IMG_BASE * tblZoom)} wheelRef={tblWheelRef} compact={isPhone} attEntity={entity === "parent-skus" ? "parent_skus_v2" : "skus_v2"}
@@ -754,14 +788,14 @@ export function SkuTagBrowser({ mode = "manage", onPickSku, onPick, entity: enti
               {currentGroupId === null && (
                 <>
                   <button onClick={() => openSpecial("all")}
-                    className="text-left rounded-xl border border-indigo-200 bg-indigo-50/40 p-3.5 hover:border-indigo-400 hover:shadow-sm transition">
-                    <div className="flex items-center justify-between"><span className="text-2xl">📋</span><span className="text-indigo-300">›</span></div>
+                    className="group text-left rounded-xl border border-indigo-200 bg-indigo-50/40 p-3.5 hover:border-indigo-400 hover:shadow-sm transition">
+                    <div className="flex items-center justify-between"><span className="text-2xl inline-flex"><CI k="clipboard-list" c={IC.list} /></span><span className="text-indigo-300">›</span></div>
                     <p className="text-sm font-medium text-slate-800 mt-1">{t("ทั้งหมด", "All")}</p>
                     <p className="text-[11px] text-indigo-500">{t("ดูทุกรายการ", "See everything")} →</p>
                   </button>
                   <button onClick={() => openSpecial("recent")}
-                    className="text-left rounded-xl border border-indigo-200 bg-indigo-50/40 p-3.5 hover:border-indigo-400 hover:shadow-sm transition">
-                    <div className="flex items-center justify-between"><span className="text-2xl">🕒</span><span className="text-indigo-300">›</span></div>
+                    className="group text-left rounded-xl border border-indigo-200 bg-indigo-50/40 p-3.5 hover:border-indigo-400 hover:shadow-sm transition">
+                    <div className="flex items-center justify-between"><span className="text-2xl inline-flex"><CI k="clock" c={IC.recent} /></span><span className="text-indigo-300">›</span></div>
                     <p className="text-sm font-medium text-slate-800 mt-1">{t("ล่าสุด", "Recent")}</p>
                     <p className="text-[11px] text-indigo-500">{t("สร้าง/แก้ไขล่าสุด", "Recently created/edited")} →</p>
                   </button>
@@ -769,16 +803,16 @@ export function SkuTagBrowser({ mode = "manage", onPickSku, onPick, entity: enti
               )}
               {childGroups.map((g) => (
                 <button key={g.id} onClick={() => openGroup(g)}
-                  className="text-left rounded-xl border border-slate-200 bg-white p-3.5 hover:border-indigo-300 hover:shadow-sm transition">
-                  <div className="flex items-center justify-between"><span className="text-2xl inline-flex"><Icon value={g.icon || "i:folder"} /></span><span className="text-slate-300">›</span></div>
+                  className="group text-left rounded-xl border border-slate-200 bg-white p-3.5 hover:border-indigo-300 hover:shadow-sm transition">
+                  <div className="flex items-center justify-between"><span className="text-2xl inline-flex"><Icon value={groupIconValue(g)} className={ICON_FX} /></span><span className="text-slate-300">›</span></div>
                   <p className="text-sm font-medium text-slate-800 mt-1">{g.name}</p>
                   <p className="text-[11px] text-slate-400">{t("กลุ่ม", "Group")}</p>
                 </button>
               ))}
               {childTags.map((tg) => (
                 <button key={tg.id} onClick={() => openTag(tg)}
-                  className="text-left rounded-xl border border-slate-200 bg-white p-3.5 hover:border-indigo-300 hover:shadow-sm transition">
-                  <div className="flex items-center justify-between"><span className="text-2xl">🏷️</span><span className="text-[11px] text-slate-400">{tg.sku_count.toLocaleString("th-TH")} SKU</span></div>
+                  className="group text-left rounded-xl border border-slate-200 bg-white p-3.5 hover:border-indigo-300 hover:shadow-sm transition">
+                  <div className="flex items-center justify-between"><span className="text-2xl inline-flex"><Icon value={tagIconValue(tg.icon)} className={ICON_FX} /></span><span className="text-[11px] text-slate-400">{tg.sku_count.toLocaleString("th-TH")} SKU</span></div>
                   <p className="text-sm font-medium text-slate-800 mt-1">{tg.name}</p>
                   <p className="text-[11px] text-indigo-500">{t("ดูการ์ด SKU", "View SKU cards")} →</p>
                 </button>
@@ -799,19 +833,19 @@ export function SkuTagBrowser({ mode = "manage", onPickSku, onPick, entity: enti
             </button>
           )}
           {bulkFields.length > 0 && (
-            <button onClick={() => setBulkEditOpen(true)} className="text-[12px] px-2.5 py-1 rounded-lg bg-white text-indigo-700 font-medium hover:bg-indigo-50">✏️ {t("แก้ไขข้อมูล", "Bulk edit")}</button>
+            <button onClick={() => setBulkEditOpen(true)} className="text-[12px] px-2.5 py-1 rounded-lg bg-white text-indigo-700 font-medium hover:bg-indigo-50"><CI k="pencil" c={IC.edit} className="mr-1" />{t("แก้ไขข้อมูล", "Bulk edit")}</button>
           )}
           <select onChange={(e) => { const v = e.target.value; e.currentTarget.value = ""; if (v) void bulkAddTag(v); }} defaultValue=""
             className="h-8 px-2 text-[12px] rounded-lg text-slate-700 bg-white">
-            <option value="">{t("🏷️ ติดแท็ก…", "🏷️ Add tag…")}</option>
+            <option value="">{t("+ ติดแท็ก…", "+ Add tag…")}</option>
             {(tree?.tags ?? []).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
           </select>
           <button onClick={() => bulkStatus(true)} className="text-[12px] px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25">{t("เปิดใช้งาน", "Activate")}</button>
           <button onClick={() => bulkStatus(false)} className="text-[12px] px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25">{t("ปิดใช้งาน", "Deactivate")}</button>
-          <button onClick={exportCsv} className="text-[12px] px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25">⬇ Export CSV</button>
-          {entity === "parent-skus" && <button onClick={() => openSpecExport([...selected])} className="text-[12px] px-2.5 py-1 rounded-lg bg-white text-indigo-700 font-medium hover:bg-indigo-50">{t("📤 ส่งออกรายละเอียด", "📤 Export specs")}</button>}
-          {entity === "skus" && <button onClick={() => setBundleAddOpen(true)} className="text-[12px] px-2.5 py-1 rounded-lg bg-white text-indigo-700 font-medium hover:bg-indigo-50">{t("📦 ส่งเข้า Bundle", "📦 Add to bundle")}</button>}
-          <button onClick={() => setPrintOpen(true)} className="text-[12px] px-2.5 py-1 rounded-lg bg-white text-indigo-700 font-medium hover:bg-indigo-50">{t("🏷️ พิมพ์บาร์โค้ด", "🏷️ Print barcodes")}</button>
+          <button onClick={exportCsv} className="text-[12px] px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25"><CI k="download" className="mr-1" />Export CSV</button>
+          {entity === "parent-skus" && <button onClick={() => openSpecExport([...selected])} className="text-[12px] px-2.5 py-1 rounded-lg bg-white text-indigo-700 font-medium hover:bg-indigo-50"><CI k="package-export" c={IC.export} className="mr-1" />{t("ส่งออกรายละเอียด", "Export specs")}</button>}
+          {entity === "skus" && <button onClick={() => setBundleAddOpen(true)} className="text-[12px] px-2.5 py-1 rounded-lg bg-white text-indigo-700 font-medium hover:bg-indigo-50"><CI k="packages" c={IC.bundle} className="mr-1" />{t("ส่งเข้า Bundle", "Add to bundle")}</button>}
+          <button onClick={() => setPrintOpen(true)} className="text-[12px] px-2.5 py-1 rounded-lg bg-white text-indigo-700 font-medium hover:bg-indigo-50"><CI k="barcode" c={IC.settings} className="mr-1" />{t("พิมพ์บาร์โค้ด", "Print barcodes")}</button>
           <button onClick={clearSel} className="text-[12px] px-2 py-1 rounded-lg hover:bg-white/15">{t("ยกเลิก", "Cancel")}</button>
         </div>
       )}
@@ -929,14 +963,14 @@ function SkuCardView({ c, img = null, fields, extraDefs, thumbW = 320, selected,
                     <button type="button" onClick={img.library} className="h-8 px-3 rounded-full bg-white border border-slate-200 text-[12px] text-slate-700 inline-flex items-center gap-1"><Icon name="photo" size={14} />{t("เลือกรูป", "Choose image")}</button>
                   </div>
                 : <div className="flex flex-col items-center gap-1 text-slate-400 text-[12px]"><Icon name="upload" size={22} />{t("ลากรูปมาวาง", "Drop an image")}<span className="text-[10px]">{t("หรือชี้แล้วกด Ctrl+V", "or hover and press Ctrl+V")}</span></div>)
-              : <span className="text-3xl text-slate-300">🏷️</span>}
+              : <Icon value="i:tag" size="1.875rem" className="text-slate-300" />}
           {c.image_from_child && <span className={`${GALLERY_LABEL} absolute bottom-1 left-1 text-[9px] px-1 py-0.5 rounded bg-slate-800/70 text-white`} title={t("Parent ยังไม่มีรูปของตัวเอง — โชว์รูปจาก SKU ลูก", "Parent has no image of its own — showing a child SKU image")}>{t("ตัวอย่างจากลูก", "From child")}</span>}
         </div>
       )}
       <div className="p-2.5">
         {warns.length > 0 && (
           <div className={`${GALLERY_LABEL} flex flex-wrap gap-1 mb-1.5`}>
-            {warns.map((x) => <span key={x} className="text-[9px] px-1 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">⚠ {x}</span>)}
+            {warns.map((x) => <span key={x} className="text-[9px] px-1 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200"><CI k="alert-triangle" c={IC.warn} fx={false} className="mr-0.5" />{x}</span>)}
           </div>
         )}
         {showTopRow && (
@@ -952,11 +986,11 @@ function SkuCardView({ c, img = null, fields, extraDefs, thumbW = 320, selected,
           <button type="button" onClick={(e) => { e.stopPropagation(); onOpenParent?.(c.parent!.id); }} onPointerDown={(e) => e.stopPropagation()}
             title={t(`Parent SKU: ${c.parent.code} · ${c.parent.name || ""} — กดเพื่อเปิด`, `Parent SKU: ${c.parent.code} · ${c.parent.name || ""} — click to open`)}
             className={`${GALLERY_LABEL} mt-1 inline-flex items-center gap-1 max-w-full text-[10px] px-1.5 py-0.5 rounded border border-violet-200 bg-violet-50 text-violet-700 hover:bg-violet-100`}>
-            <span className="shrink-0">📦</span><span className="font-mono truncate">{c.parent.code}</span>
+            <CI k="box" c={IC.parent} fx={false} className="shrink-0" /><span className="font-mono truncate">{c.parent.code}</span>
           </button>
         )}
         {c.variant_count != null ? (
-          <div className="mt-1.5 text-[12px] text-indigo-600">📦 {c.variant_count.toLocaleString("th-TH")} {t("ตัวลูก (SKU)", "child SKUs")}</div>
+          <div className="mt-1.5 text-[12px] text-indigo-600"><CI k="box" c={IC.parent} fx={false} className="mr-1" />{c.variant_count.toLocaleString("th-TH")} {t("ตัวลูก (SKU)", "child SKUs")}</div>
         ) : showPriceRow ? (
           <div className="flex items-center justify-between mt-1.5">
             {has("price") ? <span className="text-[13px] font-medium text-slate-800">{c.list_price != null && c.list_price > 0 ? `฿${Number(c.list_price).toLocaleString("th-TH")}` : "—"}</span> : <span />}
@@ -1067,7 +1101,7 @@ function SkuTable({ rows, selected, selectMode, onToggle, onOpen, sortKey, onSor
               </div>
               <div className="shrink-0 text-right">
                 <div className="text-[13px] tabular-nums text-slate-700">{price}</div>
-                {w.length > 0 && <div className="text-[11px] text-amber-700">⚠ {w.length}</div>}
+                {w.length > 0 && <div className="text-[11px] text-amber-700"><CI k="alert-triangle" c={IC.warn} fx={false} className="mr-0.5" />{w.length}</div>}
               </div>
             </div>
           );
@@ -1114,7 +1148,7 @@ function SkuTable({ rows, selected, selectMode, onToggle, onOpen, sortKey, onSor
                   <td className="px-3 py-1.5 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                     {c.parent
                       ? <button type="button" onClick={() => onOpenParent?.(c.parent!.id)} title={t(`${c.parent.code} · ${c.parent.name || ""} — กดเพื่อเปิด Parent`, `${c.parent.code} · ${c.parent.name || ""} — click to open Parent`)}
-                          className="font-mono text-[11px] px-1.5 py-0.5 rounded border border-violet-200 bg-violet-50 text-violet-700 hover:bg-violet-100">📦 {c.parent.code}</button>
+                          className="font-mono text-[11px] px-1.5 py-0.5 rounded border border-violet-200 bg-violet-50 text-violet-700 hover:bg-violet-100"><CI k="box" c={IC.parent} fx={false} className="mr-1" />{c.parent.code}</button>
                       : <span className="text-slate-300 text-[11px]">—</span>}
                   </td>
                 )}
@@ -1137,7 +1171,7 @@ function SkuTable({ rows, selected, selectMode, onToggle, onOpen, sortKey, onSor
                   </div>
                 </td>
                 <td className="px-3 py-1.5"><span className={`text-[10px] px-1.5 py-0.5 rounded-full ${c.is_active ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-400"}`}>{c.is_active ? t("ใช้งาน", "Active") : t("ปิด", "Off")}</span></td>
-                <td className="px-3 py-1.5 whitespace-nowrap">{w.length > 0 ? <span className="text-[11px] text-amber-700" title={w.join(", ")}>⚠ {w.length}</span> : <span className="text-emerald-500 text-[11px]">✓</span>}</td>
+                <td className="px-3 py-1.5 whitespace-nowrap">{w.length > 0 ? <span className="text-[11px] text-amber-700" title={w.join(", ")}><CI k="alert-triangle" c={IC.warn} fx={false} className="mr-0.5" />{w.length}</span> : <span className="text-emerald-500 text-[11px]">✓</span>}</td>
               </tr>
             );
           })}

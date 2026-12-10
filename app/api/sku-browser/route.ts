@@ -16,7 +16,7 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 export type BrowseGroup = { id: string; name: string; parent_group_id: string | null; icon: string | null; color: string | null; sort_order: number };
-export type BrowseTag   = { id: string; name: string; group_id: string | null; sort_order: number; sku_count: number };
+export type BrowseTag   = { id: string; name: string; group_id: string | null; sort_order: number; sku_count: number; /** ไอคอนแท็ก "i:key#hex" (ว่าง = tag สีส้ม) */ icon: string | null };
 export type BrowseTree  = { groups: BrowseGroup[]; tags: BrowseTag[] };
 export type SkuCard = {
   id: string; code: string; name: string; image: string | null;
@@ -61,7 +61,7 @@ export async function GET(request: NextRequest) {
   if (familyIds.length === 0 && !search && !showAll && !trash) {
     const [gRes, tRes, mRes] = await Promise.all([
       admin.from("product_family_groups").select("id, name, parent_group_id, icon, color, sort_order").eq("is_active", true).order("sort_order"),
-      admin.from("product_families").select("id, name, group_id, sort_order").eq("is_active", true).order("sort_order"),
+      admin.from("product_families").select("id, name, group_id, sort_order, icon").eq("is_active", true).order("sort_order"),
       admin.rpc(ENT.countsRpc),   // นับฝั่ง DB (group by) เลี่ยงเพดาน 1,000 แถว — ตาม entity
     ]);
     const counts = new Map<string, number>();

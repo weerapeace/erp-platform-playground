@@ -23,6 +23,7 @@ import { IconPicker } from "@/components/icon-picker";
 import { SearchableSelect } from "@/components/searchable-select";
 import { SkuPrefixManager } from "@/components/sku-prefix-manager";
 import { Icon } from "@/components/icon";
+import { IconField } from "@/components/icon/icon-field";
 import { isLegacyIconValue } from "@/lib/icon-registry";
 import { HoverImage } from "@/components/hover-image";
 import { useToast } from "@/components/toast";
@@ -33,7 +34,7 @@ import dynamic from "next/dynamic";
 const TagSuggestModal = dynamic(() => import("@/components/tag-suggest").then((m) => m.TagSuggestModal), { ssr: false });
 
 type Rec = { id: string; code: string; name: string; image: string | null };
-type Tag = { id: string; label: string; group_id: string | null };
+type Tag = { id: string; label: string; group_id: string | null; /** ไอคอนบนการ์ดหน้าเลือกดูตามแท็ก ("i:key#hex" · ว่าง = tag สีส้ม) */ icon?: string | null };
 type Grp = { id: string; name: string; parent_group_id: string | null; sort_order: number; icon: string | null; single_select: boolean };
 
 const ENTITIES = {
@@ -176,7 +177,7 @@ export default function TagsManagerPage() {
     apiFetch(`/api/master-v2/${TAG_MODULE}?limit=500`).then((r) => r.json())
       .then((j) => {
         const rows = (j.data ?? j.rows ?? []) as Record<string, unknown>[];
-        setAllTags(rows.map((r) => ({ id: String(r.id), label: String(r.name ?? r.id), group_id: r.group_id ? String(r.group_id) : null })));
+        setAllTags(rows.map((r) => ({ id: String(r.id), label: String(r.name ?? r.id), group_id: r.group_id ? String(r.group_id) : null, icon: r.icon ? String(r.icon) : null })));
         // ชื่ออังกฤษของแท็ก — เก็บแยกไว้โชว์/แก้ในหน้านี้ (จุดเดียวที่ตั้งค่า EN)
         const map: Record<string, string> = {};
         for (const r of rows) { const en = String(r.name_en ?? "").trim(); if (en) map[String(r.id)] = en; }
@@ -308,6 +309,21 @@ export default function TagsManagerPage() {
     if (!res.ok || j.error) { alert("บันทึกชื่ออังกฤษไม่สำเร็จ: " + (j.error ?? res.status)); return; }
     setTagEnMap((m) => ({ ...m, [enEdit.id]: enEdit.en.trim() }));
     setEnEdit(null);
+  };
+
+  // ไอคอนของแท็ก (โชว์บนการ์ดหน้า "เลือกดูตามแท็ก") — บันทึกทันทีที่เลือก · IconField มีปุ่ม "ย้อนกลับ" ในแจ้งผล (เรียกตัวนี้ด้วยค่าเดิม) · API ลง audit changes
+  const saveTagIcon = async (id: string, icon: string) => {
+    const prev = allTags.find((x) => x.id === id)?.icon ?? null;
+    setAllTags((ts) => ts.map((x) => (x.id === id ? { ...x, icon: icon || null } : x)));
+    const res = await apiFetch("/api/product-tags", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tag_id: id, update: { icon } }),
+    });
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok || j.error) {
+      setAllTags((ts) => ts.map((x) => (x.id === id ? { ...x, icon: prev } : x)));
+      toast.error("บันทึกไอคอนไม่สำเร็จ: " + (j.error ?? res.status));
+    }
   };
 
   // ดึง SKU ลูกของ Parent ที่เลือก (skus_v2.parent_sku_id IN parentIds)
@@ -498,12 +514,12 @@ export default function TagsManagerPage() {
         <button draggable onDragStart={() => { dragRef.current = { type: "tag", id: t.id }; }}
           onClick={() => addTag(t.id)} disabled={inSet}
           className={`px-2.5 py-1 text-xs cursor-grab active:cursor-grabbing ${inSet ? "text-amber-700 opacity-60" : "text-slate-600 hover:bg-amber-50"}`}>
-          {t.label}
+          {t.icon && <Icon value={t.icon} className="mr-1" />}{t.label}
           {/* ชื่ออังกฤษของแท็ก — ยังไม่ตั้งจะขึ้นเตือนสีเหลือง (ต้องมีเพื่อใช้ลงขายต่างประเทศ/ให้ AI) */}
           <span className={`ml-1 text-[10px] ${en ? "text-slate-400" : "text-amber-500 font-medium"}`}>{en ? `· ${en}` : "· ไม่มี EN"}</span>
           {inSet ? " ✓" : ""}
         </button>
-        <button title="ตั้ง/แก้ชื่ออังกฤษของแท็กนี้" onClick={(e) => { e.stopPropagation(); setEnEdit({ id: t.id, name: t.label, en }); }}
+        <button title="ตั้ง/แก้ชื่ออังกฤษ + ไอคอนของแท็กนี้" onClick={(e) => { e.stopPropagation(); setEnEdit({ id: t.id, name: t.label, en }); }}
           className="px-1 py-1 text-[10px] text-slate-300 border-l border-slate-200 hover:text-blue-600">✎</button>
       </span>
     );
@@ -601,6 +617,9 @@ export default function TagsManagerPage() {
 
               {enEdit && (
                 <div className="mt-1.5 p-2 rounded-lg border border-blue-200 bg-blue-50/60 flex items-center gap-2 flex-wrap">
+                  {/* ไอคอนบนการ์ดหน้าเลือกดูตามแท็ก (ของกลาง IconField · เลือกแล้วบันทึกทันที) */}
+                  <IconField size="sm" title="ไอคอนของแท็กนี้ (โชว์ในหน้าเลือกดูตามแท็ก)" placeholderIcon="i:tag#f97316" suggestFrom={enEdit.name}
+                    value={allTags.find((x) => x.id === enEdit.id)?.icon ?? ""} onChange={(v) => void saveTagIcon(enEdit.id, v)} />
                   <span className="text-xs text-slate-600">{enEdit.name} →</span>
                   <input value={enEdit.en} onChange={(e) => setEnEdit({ ...enEdit, en: e.target.value })} autoFocus
                     onKeyDown={(e) => { if (e.key === "Enter") void saveTagEn(); if (e.key === "Escape") setEnEdit(null); }}

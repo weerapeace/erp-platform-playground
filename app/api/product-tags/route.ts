@@ -5,7 +5,7 @@
  *   POST { tag_id, name_en }               → แก้ชื่ออังกฤษของแท็ก
  *   POST { create: { name, name_en?, group_id? } } → สร้างแท็กใหม่ (ชื่อซ้ำ = คืนตัวเดิม) · ป๊อป AI ร่าง ขั้นตั้งต้น
  *   GET  ?usage=<tag_id>                  → { count } สินค้าที่ติดแท็กนี้ (ป๊อปแก้แท็กเตือนก่อนแก้ชื่อ)
- *   POST { tag_id, update: { name?, name_en?, group_id? } } → แก้แท็ก (มีผลกับทุกสินค้าที่ติดแท็กนี้) · audit changes
+ *   POST { tag_id, update: { name?, name_en?, group_id?, icon? } } → แก้แท็ก (icon = ไอคอนบนการ์ดหน้าเลือกดูตามแท็ก) (มีผลกับทุกสินค้าที่ติดแท็กนี้) · audit changes
  *   POST { tag_id, archive: true|false }    → เก็บเข้าถังขยะ / กู้คืน (is_active) — ใช้ตอนกด "ย้อนกลับ" หลังสร้าง
  *
  * ทำไมไม่ใช้ /api/admin/schema/m2m-links: ตัวนั้นต้องมีสิทธิ์ระดับแอดมินโครงสร้างตาราง
@@ -54,7 +54,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 export async function POST(request: NextRequest): Promise<NextResponse> {
   if (!(await apiCan(request, "products.edit")))
     return NextResponse.json({ error: "ต้องมีสิทธิ์แก้สินค้า (products.edit)" }, { status: 401 });
-  let b: { parent_id?: string; tag_id?: string; on?: boolean; name_en?: string | null; archive?: boolean; update?: { name?: string; name_en?: string | null; group_id?: string | null }; create?: { name?: string; name_en?: string | null; group_id?: string | null } };
+  let b: { parent_id?: string; tag_id?: string; on?: boolean; name_en?: string | null; archive?: boolean; update?: { name?: string; name_en?: string | null; group_id?: string | null; icon?: string | null }; create?: { name?: string; name_en?: string | null; group_id?: string | null } };
   try { b = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
 
   const admin = supabaseAdmin();
@@ -82,7 +82,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   // โหมดแก้แท็ก (ชื่อไทย/อังกฤษ/กลุ่ม) — มีผลกับทุกสินค้าที่ติดแท็กนี้ · จดค่าเดิม→ใหม่ (ย้อนกลับได้จากป๊อป)
   if (b.update) {
-    const { data: before } = await admin.from("product_families").select("name, name_en, group_id").eq("id", tagId).maybeSingle();
+    const { data: before } = await admin.from("product_families").select("name, name_en, group_id, icon").eq("id", tagId).maybeSingle();
     if (!before) return NextResponse.json({ error: "ไม่พบแท็ก" }, { status: 404 });
     const patch: Record<string, unknown> = {};
     if (b.update.name !== undefined) {
@@ -94,6 +94,12 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     }
     if (b.update.name_en !== undefined) patch.name_en = String(b.update.name_en ?? "").trim().slice(0, 80) || null;
     if (b.update.group_id !== undefined) patch.group_id = String(b.update.group_id ?? "").trim() || null;
+    // ไอคอนแท็ก (หน้าเลือกดูตามแท็ก) — รับเฉพาะค่าระบบไอคอนกลาง "i:/c:/a:<key>[#rrggbb]" · "" = กลับไปใช้ไอคอนเริ่มต้น
+    if (b.update.icon !== undefined) {
+      const ic = String(b.update.icon ?? "").trim();
+      if (ic && !/^(i|c|a):[\w~-]{1,60}(#[0-9a-f]{6})?$/i.test(ic)) return NextResponse.json({ error: "ค่าไอคอนไม่ถูกต้อง" }, { status: 400 });
+      patch.icon = ic || null;
+    }
     if (!Object.keys(patch).length) return NextResponse.json({ success: true, before, error: null });
     const { error } = await admin.from("product_families").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", tagId);
     if (error) return NextResponse.json({ error: error.message }, { status: 400 });
