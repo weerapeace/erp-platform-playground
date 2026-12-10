@@ -24,6 +24,7 @@ import { apiFetch } from "@/lib/api";
 import { PlaygroundShell } from "@/components/playground-shell";
 import { usePermission, AccessDenied } from "@/components/auth";
 import { useToast } from "@/components/toast";
+import { useT } from "@/components/i18n";
 import { ERPModal, ConfirmDialog } from "@/components/modal";
 import { MiniTable, type MiniColumn } from "@/components/mini-table";
 import { DocCalendar, type CalDoc } from "@/components/doc-calendar";
@@ -115,6 +116,7 @@ export default function SoOrdersPage() {
   // ผูกใบขาย (บิล) เข้าใบสั่งผลิต = สิทธิ์เดียวกับผูกที่บอร์ดจ่ายงาน (/api/mo/sales-match)
   const canLinkBills = usePermission("products.edit");
   const toast = useToast();
+  const t = useT();
 
   const [rows, setRows] = useState<Row[]>([]);
   const [lockReload, setLockReload] = useState(0);
@@ -602,6 +604,11 @@ export default function SoOrdersPage() {
         <div>
           <h1 className="text-2xl font-semibold text-slate-800">🧾 ใบสั่งขาย</h1>
           <p className="text-sm text-slate-500 mt-0.5">ลูกค้าสั่งของ → เปิดใบสั่งผลิต → ส่งของ → ออกใบขาย · ดึงรายการจากใบเสนอราคา/ใบสั่งผลิตได้</p>
+          {priceHidden && canEdit && (
+            <p className="mt-1 inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-1 text-xs text-amber-800">
+              <Icon name="lock" /> {t("ซ่อนราคา — คุณยังไม่มีสิทธิ์ \"ดูราคาใบสั่งขาย\" จึงสร้าง/แก้รายการไม่ได้ · ขอให้หัวหน้าหรือแอดมินเปิดสิทธิ์ให้", "Prices hidden — you don't have the \"Sales order prices\" permission, so you can't create or edit lines · ask a manager or admin to grant it")}
+            </p>
+          )}
         </div>
         <div className="flex items-center gap-2">
           <div className="inline-flex bg-slate-100 rounded-lg p-0.5">

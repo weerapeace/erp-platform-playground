@@ -23,4 +23,7 @@ export function stripMoney<T extends Record<string, unknown>>(row: T, cols: read
 }
 
 /** ข้อความตอบเมื่อคนไม่เห็นราคาพยายามบันทึก/สร้างใบ */
-export const SO_PRICE_SAVE_DENIED = "คุณไม่มีสิทธิ์ดูราคาใบสั่งขาย จึงแก้รายการ/สร้างใบไม่ได้ — ให้หัวหน้าหรือฝ่ายขายทำ";
+//   (API ส่ง 2 ภาษาในข้อความเดียว — ฝั่งเซิร์ฟเวอร์ไม่รู้ภาษาที่ผู้ใช้เลือก)
+export const SO_PRICE_SAVE_DENIED =
+  "คุณยังไม่มีสิทธิ์ \"ดูราคาใบสั่งขาย\" จึงสร้าง/แก้รายการใบสั่งขายไม่ได้ — ขอให้หัวหน้าหรือแอดมินเปิดสิทธิ์นี้ให้ (หน้าจัดการผู้ใช้ › สิทธิ์เฉพาะคน)" +
+  " · You don't have the \"Sales order prices\" permission, so you can't create or edit sales order lines — ask a manager or admin to grant it (Users › personal permissions).";
