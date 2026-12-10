@@ -332,7 +332,7 @@ export function VectorLibraryView() {
         <div className="flex flex-wrap items-center gap-2 md:gap-3">
           <div className="min-w-0 flex-1">
             <h1 className="text-xl font-semibold text-slate-900 md:text-2xl">{VIEW_TITLE[view]}</h1>
-            <p className="hidden text-sm text-slate-500 md:block">ต้นฉบับเก็บใน Google Drive แบบล็อก ไม่ถูกแก้ทับ · ทุกการแก้เป็นเวอร์ชันใหม่</p>
+            <p className="text-xs text-slate-500 md:text-sm">ต้นฉบับเก็บใน Google Drive แบบล็อก ไม่ถูกแก้ทับ · ทุกการแก้เป็นเวอร์ชันใหม่</p>
           </div>
           <span className="md:hidden"><LayoutSwitch value={layout} onChange={setLayout} /></span>
           {canEdit && (
@@ -400,11 +400,6 @@ export function VectorLibraryView() {
                       fallback={<span className="font-serif text-3xl tracking-widest text-slate-400">{KIND_SHORT[r.file_kind]}</span>} />
                     <span className="absolute left-2.5 top-2.5 rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700">{KIND_SHORT[r.file_kind]}</span>
                     <div className="absolute right-2.5 top-2.5 flex gap-1">
-                      {(r.original_sha256 || r.version_count > 0) && (
-                        <span title="ต้นฉบับล็อก — แก้แล้วเก็บเป็นเวอร์ชันใหม่" className="flex h-[26px] w-[26px] items-center justify-center rounded-md bg-white text-amber-700">
-                          <Icon value="i:lock" size={14} />
-                        </span>
-                      )}
                       <button type="button" onClick={(e) => { e.stopPropagation(); togglePin(r); }} aria-pressed={pinned}
                         title={pinned ? "เอาหมุดออก" : "ปักหมุด"} aria-label={pinned ? "เอาหมุดออก" : "ปักหมุด"}
                         className={`flex h-[26px] w-[26px] items-center justify-center rounded-md ${pinned ? "bg-blue-700 text-white" : "bg-white text-slate-500 hover:text-slate-900 md:opacity-0 md:focus:opacity-100 md:group-hover:opacity-100"}`}>
