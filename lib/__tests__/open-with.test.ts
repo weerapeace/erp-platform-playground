@@ -49,7 +49,8 @@ describe("sourceKeyOf", () => {
 describe("openWithAllowedFor", () => {
   it("เอกสารลับไม่โชว์ปุ่ม", () => {
     for (const e of ["payroll-employees", "statement_files", "payment_matches", "debt_cards"]) expect(openWithAllowedFor(e)).toBe(false);
-    for (const e of ["purchase_orders_v2", "erp_playground_so", "partners_v2", "fabric_lay_patterns", "sku_swatches", null]) expect(openWithAllowedFor(e)).toBe(true);
+    for (const e of ["purchase_orders_v2", "erp_playground_quote", "billing_notes"]) expect(openWithAllowedFor(e)).toBe(false);
+    for (const e of ["erp_playground_so", "partners_v2", "fabric_lay_patterns", "sku_swatches", null]) expect(openWithAllowedFor(e)).toBe(true);
   });
 });
 

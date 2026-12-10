@@ -69,8 +69,14 @@ export function openWithActionsFor(nameOrExt: string, opts: { size?: number | nu
  *   เช็กจากชนิดเรกคอร์ด (entityType ของไฟล์แนบ) · เพิ่มคำได้ที่นี่ที่เดียว
  */
 const SENSITIVE_ENTITY = /payroll|employee|salary|payslip|contract|statement|payment|payconfirm|bank|tax|loan|debt|cashflow/i;
+/**
+ * เอกสารการเงิน (ใบเสนอราคา · PO · ใบแจ้งหนี้ · ใบเสร็จ …) — ไฟล์แนบส่วนใหญ่เป็น PDF เอกสาร ไม่ใช่ลายงาน → ซ่อนปุ่ม กันกดผิดแล้วก๊อปเข้าคลัง Vector
+ *   (เจ้าของเลือก 2026-12-10 · ข้อเสนอ O2) · หน้าที่อยากให้มีปุ่มจริง ส่ง openWith={true} เองได้
+ */
+const FINANCE_DOC_ENTITY = /quot|purchase_order|purchase-order|invoice|billing|receipt|credit_note|tax_invoice/i;
 export function openWithAllowedFor(entityType: string | null | undefined): boolean {
-  return !SENSITIVE_ENTITY.test(String(entityType ?? ""));
+  const e = String(entityType ?? "");
+  return !SENSITIVE_ENTITY.test(e) && !FINANCE_DOC_ENTITY.test(e);
 }
 
 /** มีแอปไหนเปิดไฟล์ชนิดนี้ได้ไหม (ไม่สนสิทธิ์/ขนาด) — ใช้คัดก่อนวาด */
