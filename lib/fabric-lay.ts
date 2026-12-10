@@ -8,7 +8,7 @@
  *   สูตรเรขาคณิต (เส้นตัด/เผื่อเย็บ/พลิก) ใช้ของกลาง lib/pattern-shape ทั้งหมด — ไม่เขียนซ้ำ
  *   หน้าจอ: components/fabric-lay · ภาพสรุป JPEG: components/fabric-lay/summary-image.ts
  */
-import { cleanAllow, cleanShape, fitShape, pieceGeometry, shapeBox, type Pt, type Shape } from "@/lib/pattern-shape";
+import { cleanAllow, cleanShape, fitShape, mirrorShape, moveShape, pieceGeometry, rotateShape, shapeBox, type Pt, type Shape } from "@/lib/pattern-shape";
 
 // ─── ส่วนของกระเป๋า ──────────────────────────────────────────────────────────
 export const LAY_PARTS = [
@@ -458,6 +458,28 @@ export function resizePieceTo(p: Pick<LayPiece, "shape" | "holes" | "inner">, nw
   if (p.inner?.length) out.inner = p.inner.map((L) => L.map(([x, y]) => [(x - b.x) * sx, (y - b.y) * sy] as Pt));
   return out;
 }
+
+/** หมุนชิ้น 90° (cw = ตามเข็ม · ccw = ทวนเข็ม) หรือพลิกซ้าย-ขวา (flip) — รูเจาะ + เส้นในตามไปด้วย · มุมซ้ายบนของเส้นเย็บกลับไปที่ 0,0 (เจ้าของขอ 2026-12-10) */
+export function turnPiece(p: Pick<LayPiece, "shape" | "holes" | "inner">, op: "cw" | "ccw" | "flip"): Pick<LayPiece, "shape" | "holes" | "inner"> {
+  const b = shapeBox(p.shape), cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+  const deg = op === "cw" ? 90 : -90;
+  const sh = (s: Shape): Shape => (op === "flip" ? mirrorShape(s, "x", cx) : rotateShape(s, deg, cx, cy));
+  const pt = ([x, y]: Pt): Pt => (op === "flip" ? [2 * cx - x, y] : op === "cw" ? [cx - (y - cy), cy + (x - cx)] : [cx + (y - cy), cy - (x - cx)]);
+  const r4 = (n: number) => Math.round(n * 1e4) / 1e4;   // ตัดเศษจาก cos/sin
+  const rs = (s: Shape): Shape => (s.k === "path"
+    ? { k: "path", nodes: s.nodes.map((n) => { const o = { ...n, x: r4(n.x), y: r4(n.y) }; for (const k of ["ix", "iy", "ox", "oy"] as const) if (o[k] != null) o[k] = r4(o[k] as number); return o; }) }
+    : { ...s, x: r4(s.x), y: r4(s.y), w: r4(s.w), h: r4(s.h) });
+  const shape = sh(p.shape), nb = shapeBox(shape), dx = -nb.x, dy = -nb.y;
+  const out: Pick<LayPiece, "shape" | "holes" | "inner"> = {
+    shape: rs(moveShape(shape, dx, dy)),
+    holes: p.holes?.map((h) => rs(moveShape(sh(h), dx, dy))),
+  };
+  if (p.inner?.length) out.inner = p.inner.map((L) => L.map((q) => { const [x, y] = pt(q); return [r4(x + dx), r4(y + dy)] as Pt; }));
+  return out;
+}
+
+/** ชิ้นนี้ต้องวางบนผ้าลายไหม (สีพื้น/กลุ่มวัสดุ = ไม่ · ติ๊ก ไม่วาง = ไม่) */
+export const pieceLaid = (p: Pick<LayPiece, "fill" | "skip">) => !(p.fill?.kind === "plain" || p.fill?.kind === "group") && !p.skip;
 
 // ─── ชิ้นซ้อนกันตอนนำเข้าไฟล์ (เจ้าของขอ 2026-12-10) ──────────────────────────
 /** สองรูปเกือบเหมือนกันเป๊ะ (ชิ้นซ้ำวางทับกัน) — พื้นที่ต่างไม่เกิน 3% และกรอบเหลื่อมไม่เกิน ~2% ของด้านยาว (อย่างน้อย 0.3 ซม.) */

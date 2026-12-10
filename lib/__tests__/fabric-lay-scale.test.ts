@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanLayPieces as cleanPieces, layoutPieces, resizePieceTo, type LayPiece } from "@/lib/fabric-lay";
+import { cleanLayPieces as cleanPieces, layoutPieces, resizePieceTo, turnPiece, type LayPiece } from "@/lib/fabric-lay";
 
 const rect = (w: number, h: number) => ({ k: "rect" as const, x: 0, y: 0, w, h });
 const piece = (id: string, w: number, h: number, extra: Partial<LayPiece> = {}): LayPiece => ({ id, part: "other", name: id, shape: rect(w, h), count: 1, mirror: false, allow: 0, src: "rect", ...extra });
@@ -38,5 +38,22 @@ describe("layoutPieces", () => {
     const { laid } = layoutPieces([piece("a", 60, 10), piece("b", 60, 10)]);
     const [a, b] = laid;
     expect(b.oy > a.oy + 9 || b.ox >= a.ox + 60).toBe(true);
+  });
+});
+
+describe("turnPiece", () => {
+  it("หมุน 90° สลับกว้าง/ยาว + รูเจาะหมุนตาม · มุมกลับไป 0,0", () => {
+    const r = turnPiece({ shape: rect(10, 4), holes: [{ k: "rect", x: 0, y: 0, w: 2, h: 1 }], inner: [[[0, 0], [10, 0]]] }, "cw");
+    expect(r.shape).toMatchObject({ x: 0, y: 0, w: 4, h: 10 });
+    // มุมซ้ายบนของชิ้นเดิม → มุมขวาบนหลังหมุนตามเข็ม
+    expect(r.holes?.[0]).toMatchObject({ w: 1, h: 2 });
+    expect(r.holes![0]).toMatchObject({ x: 3, y: 0 });
+    expect(r.inner?.[0].map(([x, y]) => [Math.round(x), Math.round(y)])).toEqual([[4, 0], [4, 10]]);
+  });
+  it("หมุน cw แล้ว ccw = กลับที่เดิม · พลิก 2 ครั้ง = กลับที่เดิม", () => {
+    const p = { shape: rect(10, 4), holes: [{ k: "rect" as const, x: 1, y: 1, w: 2, h: 1 }] };
+    expect(turnPiece(turnPiece(p, "cw"), "ccw").holes?.[0]).toMatchObject({ x: 1, y: 1, w: 2, h: 1 });
+    expect(turnPiece(p, "flip").holes?.[0]).toMatchObject({ x: 7, y: 1 });
+    expect(turnPiece(turnPiece(p, "flip"), "flip").holes?.[0]).toMatchObject({ x: 1, y: 1 });
   });
 });

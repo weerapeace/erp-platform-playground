@@ -14,10 +14,10 @@ import Link from "next/link";
 import { useToast } from "@/components/toast";
 import { usePermission } from "@/components/auth";
 import { Icon } from "@/components/icon";
-import { ERPModal } from "@/components/modal";
+import { ConfirmDialog, ERPModal } from "@/components/modal";
 import { ErrorState, LoadingState } from "@/components/state-views";
 import {
-  HARDWARE_PRESETS, LAY_PARTS, MAX_COUNT, MAX_GROUPS, guessPartFromName, resizePieceTo, letterOf, partLabel, pieceCodes, withAutoNames, viewsOf, type BagView, type LayGroup, type LayHardware, MAX_PIECES, MAX_SIZES, newId, piecesOfSize, rectShape, scalePiece, sizeTabs,
+  HARDWARE_PRESETS, LAY_PARTS, MAX_COUNT, MAX_GROUPS, guessPartFromName, resizePieceTo, turnPiece, pieceLaid, letterOf, partLabel, pieceCodes, withAutoNames, viewsOf, type BagView, type LayGroup, type LayHardware, MAX_PIECES, MAX_SIZES, newId, piecesOfSize, rectShape, scalePiece, sizeTabs,
   type LayPart, type LayPiece, type LaySize,
 } from "@/lib/fabric-lay";
 import { cleanShape, fitShape, normalizeShape, shapeBox, type Shape } from "@/lib/pattern-shape";
@@ -65,6 +65,10 @@ export function PatternEditor({ id }: { id: string }) {
   const [noteOpen, setNoteOpen] = useState(false); // "+ เพิ่มโน้ต" ของแบบตัด (มีโน้ตอยู่แล้ว = เปิดไว้)
   const [, force] = useState(0);
   // ตาราง | ภาพรวม (การ์ดรูปชิ้น กดสลับ วาง/ไม่วาง) — จำต่อคน (เจ้าของขอ 2026-12-10)
+  // กลุ่ม วาง / ไม่วาง: เปิด-ซ่อนต่อคน · ค่าเริ่มต้น = ซ่อนกลุ่มไม่วาง (เจ้าของขอ 2026-12-10)
+  const [grpOpen, setGrpOpen] = useUserPref<{ lay: boolean; skip: boolean }>("fabric_lay_piece_groups", { lay: true, skip: false },
+    (v) => (v && typeof v === "object" && typeof (v as { lay?: unknown }).lay === "boolean" && typeof (v as { skip?: unknown }).skip === "boolean" ? (v as { lay: boolean; skip: boolean }) : null));
+  const [delP, setDelP] = useState<LayPiece | null>(null);   // ชิ้นที่รอยืนยันลบ
   const [pieceView, setPieceView] = useUserPref<"table" | "overview" | "scale">("fabric_lay_piece_view", "table", (v) => (v === "table" || v === "overview" || v === "scale" ? v : null));
 
   const load = useCallback(async () => {
@@ -99,6 +103,7 @@ export function PatternEditor({ id }: { id: string }) {
     apply((d) => ({ ...d, pieces: [...d.pieces, ...add] }));
     toast.action(`เพิ่ม ${add.length} ชิ้นเข้าไซส์ ${curLabel} แล้ว${add.length < ps.length ? ` (เต็มเพดาน ตัด ${ps.length - add.length} ชิ้น)` : ""}`, "ย้อนกลับ", () => keyRef.current.undo());
   };
+  const turn = (p: LayPiece, op: "cw" | "ccw" | "flip") => setPiece(p.id, turnPiece(p, op));
   const removePiece = (p: LayPiece) => { apply((d) => ({ ...d, pieces: d.pieces.filter((x) => x.id !== p.id) })); toast.undo(`ลบชิ้น ${p.name} แล้ว`, () => keyRef.current.undo()); };
 
   // ── ไซส์ ──
@@ -236,6 +241,9 @@ export function PatternEditor({ id }: { id: string }) {
   const ro = !canEdit;
   const shown = piecesOfSize(doc.pieces, cur);
   const codes = pieceCodes(doc.pieces);
+  const letterMap = new Map(shown.map((p, i) => [p.id, letterOf(i)]));
+  const groupsOf = ([["lay", "วางบนผ้า"], ["skip", "ไม่วาง"]] as const).map(([k, label]) => ({ k, label, items: shown.filter((p) => pieceLaid(p) === (k === "lay")) }));
+  const scalePieces = groupsOf.flatMap((g) => (grpOpen[g.k] ? g.items : []));
   const shownNamed = withAutoNames(shown);
   const groupCount = Object.fromEntries(doc.groups.map((g) => [g.key, doc.pieces.filter((p) => p.fill?.kind === "group" && p.fill.group === g.key).length]));
   const removeGroup = (key: string) => {
@@ -355,15 +363,27 @@ export function PatternEditor({ id }: { id: string }) {
           </div>
 
           {pieceView === "scale" ? (
-            !shown.length ? <div className="rounded-xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500">ไซส์ {curLabel} ยังไม่มีชิ้นแบบ</div>
-              : <PieceScaleView pieces={shown} codes={codes} letters={new Map(shown.map((p, i) => [p.id, letterOf(i)]))} ro={ro} onPatch={setPiece} />
+            !shown.length ? <div className="rounded-xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500">ไซส์ {curLabel} ยังไม่มีชิ้นแบบ</div> : (
+              <div className="space-y-2">
+                <div className="flex flex-wrap gap-2">
+                  {groupsOf.map((g) => <GroupHead key={g.k} label={g.label} count={g.items.length} open={grpOpen[g.k]} chip onToggle={() => setGrpOpen({ ...grpOpen, [g.k]: !grpOpen[g.k] })} />)}
+                </div>
+                {scalePieces.length ? <PieceScaleView pieces={scalePieces} codes={codes} letters={letterMap} ro={ro} onPatch={setPiece} />
+                  : <div className="rounded-xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">ซ่อนอยู่ทุกกลุ่ม — กดชื่อกลุ่มด้านบนเพื่อแสดง</div>}
+              </div>
+            )
           ) : pieceView === "overview" ? (
             <div className="rounded-xl border border-slate-200 bg-white p-3">
-              {!shown.length ? <div className="p-6 text-center text-sm text-slate-500">ไซส์ {curLabel} ยังไม่มีชิ้นแบบ</div> : (
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
-                  {shown.map((p, i) => <PieceCard key={p.id} p={p} code={codes.get(p.id) ?? ""} letter={letterOf(i)} ro={ro} onToggle={(lay) => setPiece(p.id, { skip: lay ? undefined : true })} />)}
+              {!shown.length ? <div className="p-6 text-center text-sm text-slate-500">ไซส์ {curLabel} ยังไม่มีชิ้นแบบ</div> : groupsOf.map((g) => (
+                <div key={g.k}>
+                  <GroupHead label={g.label} count={g.items.length} open={grpOpen[g.k]} onToggle={() => setGrpOpen({ ...grpOpen, [g.k]: !grpOpen[g.k] })} />
+                  {grpOpen[g.k] && !!g.items.length && (
+                    <div className="grid grid-cols-2 gap-2 py-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
+                      {g.items.map((p) => <PieceCard key={p.id} p={p} code={codes.get(p.id) ?? ""} letter={letterMap.get(p.id) ?? ""} ro={ro} onToggle={(lay) => setPiece(p.id, { skip: lay ? undefined : true })} onTurn={(op) => turn(p, op)} />)}
+                    </div>
+                  )}
                 </div>
-              )}
+              ))}
             </div>
           ) : (
           <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
@@ -372,10 +392,13 @@ export function PatternEditor({ id }: { id: string }) {
                 <th className={th}>ชิ้น</th><th className={th}>ส่วนของกระเป๋า</th><th className={th}>รหัสชิ้น / โน้ต</th><th className={th}>วางบนผ้า</th>
                 <th className={th}>ขนาดสำเร็จ (ซม.)</th><th className={th}>จำนวน</th><th className={th}>คู่ซ้าย-ขวา</th><th className={th}>เผื่อเย็บ</th><th className={th}>ทำจาก</th>{!ro && <th className={th}>จัดการ</th>}
               </tr></thead>
-              <tbody>
-                {shown.map((p, i) => <PieceRow key={p.id} p={p} code={codes.get(p.id) ?? ""} letter={letterOf(i)} ro={ro} groups={doc.groups}
-                  onChange={(patch) => setPiece(p.id, patch)} onRemove={() => removePiece(p)} onDup={() => dupPiece(p)} onNewGroup={() => void newGroupFor(p.id)} />)}
-              </tbody>
+              {!!shown.length && groupsOf.map((g) => (
+                <tbody key={g.k}>
+                  <tr><td colSpan={ro ? 9 : 10} className="border-b border-slate-200 bg-slate-50/60 px-2"><GroupHead label={g.label} count={g.items.length} open={grpOpen[g.k]} onToggle={() => setGrpOpen({ ...grpOpen, [g.k]: !grpOpen[g.k] })} /></td></tr>
+                  {grpOpen[g.k] && g.items.map((p) => <PieceRow key={p.id} p={p} code={codes.get(p.id) ?? ""} letter={letterMap.get(p.id) ?? ""} ro={ro} groups={doc.groups}
+                    onChange={(patch) => setPiece(p.id, patch)} onRemove={() => setDelP(p)} onDup={() => dupPiece(p)} onTurn={(op) => turn(p, op)} onNewGroup={() => void newGroupFor(p.id)} />)}
+                </tbody>
+              ))}
             </table>
             {!shown.length && <div className="p-6 text-center text-sm text-slate-500">ไซส์ {curLabel} ยังไม่มีชิ้นแบบ — เพิ่มชิ้นสี่เหลี่ยม · โยนไฟล์{tabs.length > 1 ? " · คัดลอกจากไซส์อื่น" : ""} · หรือดึงจากสตูดิโอแพทเทิร์น</div>}
           </div>
@@ -385,6 +408,9 @@ export function PatternEditor({ id }: { id: string }) {
       </div>
 
       {askNode}
+      <ConfirmDialog open={!!delP} onClose={() => setDelP(null)} onConfirm={() => { if (delP) removePiece(delP); setDelP(null); }} variant="danger"
+        title="ลบชิ้นนี้?" confirmText="ลบชิ้น"
+        message={<>ลบ <b>{delP ? `${letterMap.get(delP.id) ?? ""} · ${delP.name || partLabel(delP.part)}` : ""}</b> ออกจากแบบตัด ไซส์ {curLabel} · แผนวางที่ใช้แบบตัดนี้จะไม่มีชิ้นนี้หลังบันทึก · ลบแล้วยังกด “ย้อนกลับ” ได้ก่อนบันทึก</>} />
       <PatternImportModal file={importFile} sizeLabel={curLabel} room={MAX_PIECES - doc.pieces.length}
         takenBodies={shown.filter((p) => p.part === "front" || p.part === "back").length}
         onClose={() => { setImportFile(null); setImportFrom(null); }}
@@ -398,15 +424,44 @@ export function PatternEditor({ id }: { id: string }) {
   );
 }
 
+/** หัวกลุ่ม วาง / ไม่วาง — กดเพื่อซ่อน/แสดง · chip = แบบปุ่มเม็ด (มุมมองขนาดจริง) */
+function GroupHead({ label, count, open, chip, onToggle }: { label: string; count: number; open: boolean; chip?: boolean; onToggle: () => void }) {
+  if (chip) return (
+    <button type="button" aria-pressed={open} onClick={onToggle}
+      className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs ${open ? "border-indigo-200 bg-indigo-50 font-medium text-indigo-700" : "border-slate-200 bg-white text-slate-500"}`}>
+      <Icon value={open ? "i:eye" : "i:eye-off"} size={14} /> {label} ({count})
+    </button>
+  );
+  return (
+    <button type="button" aria-expanded={open} onClick={onToggle} className="flex w-full items-center gap-2 py-2 text-left text-sm font-medium text-slate-700">
+      <Icon value={open ? "i:chevron-down" : "i:chevron-right"} size={16} /> {label} <span className="font-normal text-slate-500">({count})</span>
+      <span className="ml-auto text-xs font-normal text-slate-400">{open ? "กดเพื่อซ่อน" : "ซ่อนอยู่ · กดเพื่อแสดง"}</span>
+    </button>
+  );
+}
+
+/** ปุ่มหมุน 90° ทวน/ตามเข็ม + พลิกซ้าย-ขวา (รูเจาะ/เส้นในตามไปด้วย · ย้อนกลับได้) */
+export function TurnButtons({ onTurn }: { onTurn: (op: "cw" | "ccw" | "flip") => void }) {
+  const b = "inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50";
+  return (
+    <span className="inline-flex gap-1">
+      <button type="button" onClick={() => onTurn("ccw")} title="หมุนทวนเข็ม 90°" aria-label="หมุนทวนเข็ม 90°" className={b}><Icon value="i:rotate-2" size={16} /></button>
+      <button type="button" onClick={() => onTurn("cw")} title="หมุนตามเข็ม 90°" aria-label="หมุนตามเข็ม 90°" className={b}><Icon value="i:rotate-clockwise-2" size={16} /></button>
+      <button type="button" onClick={() => onTurn("flip")} title="พลิกซ้าย-ขวา (กระจก)" aria-label="พลิกซ้าย-ขวา" className={b}><Icon value="i:flip-vertical" size={16} /></button>
+    </span>
+  );
+}
+
 /** การ์ดชิ้นในโหมดภาพรวม — รูปชิ้น + รหัส + ส่วน + ขนาด · กด = สลับ วาง/ไม่วาง (ชิ้นสีพื้น/กลุ่มวัสดุ ไม่ต้องวางเสมอ) */
-function PieceCard({ p, code, letter, ro, onToggle }: { p: LayPiece; code: string; letter: string; ro: boolean; onToggle: (lay: boolean) => void }) {
+function PieceCard({ p, code, letter, ro, onToggle, onTurn }: { p: LayPiece; code: string; letter: string; ro: boolean; onToggle: (lay: boolean) => void; onTurn: (op: "cw" | "ccw" | "flip") => void }) {
   const b = shapeBox(p.shape);
   const forced = p.fill?.kind === "plain" || p.fill?.kind === "group", lay = !forced && !p.skip;
   const off = !lay;
   return (
+    <div className={`flex flex-col rounded-xl border ${off ? "border-dashed border-slate-300 bg-slate-50" : "border-indigo-200 bg-white"}`}>
     <button type="button" disabled={ro || forced} onClick={() => onToggle(!lay)} aria-pressed={lay}
       title={forced ? "ชิ้นสีพื้น (กลุ่มวัสดุ) ไม่ต้องวางบนผ้า" : lay ? "กดเพื่อตั้งเป็น ไม่วาง" : "กดเพื่อตั้งเป็น วาง"}
-      className={`flex flex-col items-center gap-1 rounded-xl border p-2 text-center transition ${off ? "border-dashed border-slate-300 bg-slate-50 opacity-60" : "border-indigo-200 bg-white hover:border-indigo-400"} ${ro || forced ? "cursor-default" : "cursor-pointer"}`}>
+      className={`flex flex-col items-center gap-1 rounded-t-xl p-2 text-center transition ${off ? "opacity-60" : "hover:bg-indigo-50/40"} ${ro || forced ? "cursor-default" : "cursor-pointer"}`}>
       <PieceThumb piece={p} size={96} centerLine color={off ? "#94a3b8" : "#4f46e5"} />
       <div className="flex items-center gap-1">
         <span className={`inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-bold text-white ${off ? "bg-slate-400" : "bg-indigo-600"}`}>{letter}</span>
@@ -417,6 +472,8 @@ function PieceCard({ p, code, letter, ro, onToggle }: { p: LayPiece; code: strin
       <span className={`rounded-full px-2 py-px text-[11px] ${forced ? "bg-slate-100 text-slate-500" : lay ? "bg-indigo-50 text-indigo-700" : "bg-slate-200 text-slate-500"}`}>{forced ? "สีพื้น · ไม่ต้องวาง" : lay ? "วาง" : "ไม่วาง"}</span>
       {p.note && <div className="line-clamp-2 w-full text-[11px] text-amber-700">{p.note}</div>}
     </button>
+    {!ro && <div className="flex justify-center border-t border-slate-100 py-1"><TurnButtons onTurn={onTurn} /></div>}
+    </div>
   );
 }
 
@@ -449,7 +506,7 @@ function PartCombo({ p, ro, onChange }: { p: LayPiece; ro: boolean; onChange: (p
   );
 }
 
-function PieceRow({ p, code, letter, ro, groups, onChange, onRemove, onDup, onNewGroup }: { p: LayPiece; code: string; letter: string; ro: boolean; groups: LayGroup[]; onChange: (patch: Partial<LayPiece>) => void; onRemove: () => void; onDup: () => void; onNewGroup: () => void }) {
+function PieceRow({ p, code, letter, ro, groups, onChange, onRemove, onDup, onTurn, onNewGroup }: { p: LayPiece; code: string; letter: string; ro: boolean; groups: LayGroup[]; onChange: (patch: Partial<LayPiece>) => void; onRemove: () => void; onDup: () => void; onTurn: (op: "cw" | "ccw" | "flip") => void; onNewGroup: () => void }) {
   const b = shapeBox(p.shape);
   const [w, setW] = useState(String(r1(b.w))), [h, setH] = useState(String(r1(b.h)));
   const [noteOpen, setNoteOpen] = useState(!!p.note);
@@ -516,6 +573,7 @@ function PieceRow({ p, code, letter, ro, groups, onChange, onRemove, onDup, onNe
       {!ro && (
         <td className={td}>
           <div className="flex items-center gap-1">
+            <TurnButtons onTurn={onTurn} />
             <button type="button" onClick={onDup} title="คัดลอกชิ้น" aria-label="คัดลอกชิ้น" className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"><Icon name="copy" /></button>
             <button type="button" onClick={onRemove} title="ลบชิ้น" aria-label="ลบชิ้น" className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-rose-200 text-rose-500 hover:bg-rose-50"><Icon name="trash" /></button>
           </div>

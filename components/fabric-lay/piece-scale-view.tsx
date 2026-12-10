@@ -3,14 +3,14 @@
  * ✂️ มุมมอง "ขนาดจริง" ของแบบตัด (เจ้าของขอ 2026-12-10) — ทุกชิ้นสเกลเดียวกันเหมือนในไฟล์แพทเทิร์น
  *   ตาราง 5 ซม. + เลขไม้บรรทัดทุก 10 ซม. · ซูม (useCanvasZoom: Ctrl+ลูกกลิ้ง / ถ่างนิ้ว / ปุ่ม) · เส้นทึบ = ขนาดสำเร็จ · เส้นประ = เส้นตัด (บวกเผื่อเย็บ) · รูเจาะ · เส้นใน (แดง)
  *   ชิ้นที่นำเข้าจากไฟล์ (มี piece.at) วางตามตำแหน่งในไฟล์ · ชิ้นอื่นเรียงต่อด้านล่างอัตโนมัติ
- *   กดชิ้น = แผงแก้ ชื่อ · ขนาด · จำนวน · วาง/ไม่วาง · ลากมุมขวาล่าง = ยืดขนาด (ทีละ 0.1 ซม.) — ทุกการแก้ผ่าน onPatch ของหน้า (ย้อนกลับได้)
+ *   กดชิ้น = แผงแก้ ชื่อ · ขนาด · จำนวน · วาง/ไม่วาง · หมุน 90°/พลิก · ลากมุมขวาล่าง = ยืดขนาด (ทีละ 0.1 ซม.) — ทุกการแก้ผ่าน onPatch ของหน้า (ย้อนกลับได้)
  * ใช้ที่: components/fabric-lay/pattern-editor (ปุ่มสลับ ตาราง | ภาพรวม | ขนาดจริง)
  */
 import { useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { Icon } from "@/components/icon";
 import { ToggleSwitch } from "@/components/toggle-switch";
 import { useCanvasZoom } from "@/components/block-print/use-zoom";
-import { MAX_COUNT, layoutPieces, partLabel, resizePieceTo, type LayPiece } from "@/lib/fabric-lay";
+import { MAX_COUNT, layoutPieces, partLabel, resizePieceTo, turnPiece, type LayPiece } from "@/lib/fabric-lay";
 import { polyD, shapeBox, type Pt } from "@/lib/pattern-shape";
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
@@ -114,7 +114,7 @@ export function PieceScaleView({ pieces, codes, letters, ro, onPatch }: {
         </div>
         <p className="mt-1 text-[11px] text-slate-500">ตารางเล็ก 5 ซม. · ใหญ่ 10 ซม. · เส้นทึบ = ขนาดสำเร็จ · เส้นประ = เส้นตัด · แดง = เส้นใน · กดชิ้นเพื่อแก้{!ro ? " · ลากมุมขวาล่าง = ยืด" : ""} · Ctrl+ลูกกลิ้ง = ซูม</p>
       </div>
-      <PiecePanel key={sel?.id ?? "none"} p={sel} code={sel ? codes.get(sel.id) ?? "" : ""} letter={sel ? letters.get(sel.id) ?? "" : ""} ro={ro} onPatch={(patch) => sel && onPatch(sel.id, patch)} onClose={() => setSelId(null)} />
+      <PiecePanel key={sel ? `${sel.id}:${shapeBox(sel.shape).w}x${shapeBox(sel.shape).h}` : "none"} p={sel} code={sel ? codes.get(sel.id) ?? "" : ""} letter={sel ? letters.get(sel.id) ?? "" : ""} ro={ro} onPatch={(patch) => sel && onPatch(sel.id, patch)} onClose={() => setSelId(null)} />
     </div>
   );
 }
@@ -151,6 +151,14 @@ function PiecePanel({ p, code, letter, ro, onPatch, onClose }: { p: LayPiece | n
           <span className="text-slate-400">×</span>
           <input disabled={ro} type="number" min={0.5} max={500} step={0.1} value={h} onChange={(e) => setH(e.target.value)} onBlur={commitSize} onKeyDown={enter} aria-label="ยาว" className={inp} />
         </div>
+        {!ro && (
+          <div className="mt-1.5 flex gap-1">
+            {([["ccw", "i:rotate-2", "หมุนทวนเข็ม 90°"], ["cw", "i:rotate-clockwise-2", "หมุนตามเข็ม 90°"], ["flip", "i:flip-vertical", "พลิกซ้าย-ขวา"]] as const).map(([op, ic, th]) => (
+              <button key={op} type="button" onClick={() => onPatch(turnPiece(p, op))} title={th} aria-label={th}
+                className="inline-flex h-8 flex-1 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50"><Icon value={ic} size={16} /></button>
+            ))}
+          </div>
+        )}
         {p.allow > 0 && <p className="mt-0.5 text-[11px] text-slate-400">เส้นตัด ≈ {r1(b.w + p.allow * 2)} × {r1(b.h + p.allow * 2)} (เผื่อเย็บ {p.allow} ซม.)</p>}
       </div>
       <label className="block"><span className="text-xs text-slate-500">จำนวนที่ตัด</span>
