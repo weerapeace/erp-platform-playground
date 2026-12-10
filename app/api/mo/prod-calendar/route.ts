@@ -36,7 +36,19 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       if (error) throw error;
       lines.push(...((data ?? []) as Row[]));
     }
-    const events = buildProdEvents({ orders, lines, mos, wos, today: todayBangkok() });
+    // ส่งแล้วต่อบรรทัด = รอบส่งที่ติ๊ก "ส่งแล้ว" (so_delivery_rounds.shipped) — ส่งครบแล้วไม่ขึ้นปฏิทิน
+    const shippedByLine = new Map<string, number>();
+    for (let i = 0; i < orderIds.length; i += 150) {
+      const { data: rounds, error: rErr } = await admin.from("so_delivery_rounds").select("id").in("order_id", orderIds.slice(i, i + 150)).eq("shipped", true).eq("is_active", true);
+      if (rErr) throw rErr;
+      const rIds = (rounds ?? []).map((r) => String((r as Row).id));
+      for (let j = 0; j < rIds.length; j += 150) {
+        const { data: rl, error: lErr } = await admin.from("so_delivery_round_lines").select("so_line_id, qty").in("round_id", rIds.slice(j, j + 150));
+        if (lErr) throw lErr;
+        for (const x of (rl ?? []) as Row[]) { const k = String(x.so_line_id ?? ""); if (k) shippedByLine.set(k, (shippedByLine.get(k) ?? 0) + (Number(x.qty) || 0)); }
+      }
+    }
+    const events = buildProdEvents({ orders, lines, shippedByLine, mos, wos, today: todayBangkok() });
     const codes = [...new Set(events.map((e) => e.sku).filter(Boolean))];
     const imgOf = new Map<string, string | null>();
     for (let i = 0; i < codes.length; i += 150) {
