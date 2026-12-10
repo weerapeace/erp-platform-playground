@@ -115,6 +115,7 @@ export const ENTITY_INFO: Record<string, AuditEntityInfo> = {
   purchase_requests_v2:          E("purchasing", "ใบขอซื้อ"),
   design_sheet:                  E("design", "ใบออกแบบ", (id) => `/master/design-sheets?open=${id}`),
   mo:                            E("production", "ใบสั่งผลิต (MO)", (id) => `/master/work-board?mo=${id}`),
+  mo_so_match:                   E("production", "เทียบใบสั่งผลิต↔ใบสั่งขาย", () => `/master/production-home`),
   fabric_buy_calc:               E("production", "คิดผ้าก่อนซื้อ (บันทึกผล)", (id) => `/fabric-calc?calc=${id}`),
   fabric_cut_check:              E("production", "ผลวัดจริงแบบตัดผ้า"),
   brand:                         E("products", "แบรนด์"),
