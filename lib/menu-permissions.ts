@@ -34,7 +34,8 @@ export const MENU_PERMISSION_RULES: MenuPermRule[] = [
   //   หน้านี้ไม่มีสิทธิ์ย่อย (เข้าได้ = app.settings · แต่ละการ์ดกรองตามสิทธิ์ของเมนูนั้นเอง)
   { href: "/admin/paid-services", keys: ["admin.paid_services"] },   // ศูนย์ AI / API ที่เสียเงิน
   { href: "/admin/voice-assistant", sameAs: "/admin/paid-services" },   // ตั้งค่าผู้ช่วยเสียง (คำสั่งไหนเปิด · ทำได้แค่ไหน · ตัวอย่างคำพูด)
-  { href: "/admin/deploy", keys: ["admin.users"] },   // ขึ้นเว็บ (คิวรอขึ้นเว็บ + ปุ่มขึ้นทันที)
+  { href: "/admin/deploy", keys: ["admin.users"] },
+  { href: "/admin/cut-machines", keys: ["vector.manage"] },   // โปรไฟล์เครื่องตัด/เลเซอร์ (สี/ชื่อเลเยอร์ต่อประเภทงาน · เลือกตอนส่งออกไฟล์เครื่องตัด)   // ขึ้นเว็บ (คิวรอขึ้นเว็บ + ปุ่มขึ้นทันที)
   { href: "/admin/app-changes", keys: ["report.manage"] },   // ศูนย์งานแก้แอป (งานแก้ผูกหน้า/ของกลาง/แผนผัง · docs/app-changes.md)
   { href: "/sales/dealers", keys: ["dealers.manage", "so.create", "so.confirm", "so.cancel"] },   // ตัวแทนจำหน่าย — ยืนยันคำสั่งซื้อต้องสร้าง/ยืนยันใบขายได้ (docs/dealer-portal-pos.md)
   { href: "/sales/portal-orders", keys: ["so.view", "so.create"] },   // คำสั่งซื้อจากลูกค้า (พอร์ทัลไลน์) — ยืนยัน = สร้างใบสั่งขาย (docs/customer-portal-order.md)
