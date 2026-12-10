@@ -28,6 +28,7 @@ import {
   canOpenShortcut, moveShortcut, parseShortcutSet, pickShortcutSet, resolveShortcuts, shortcutPrefKey, shortcutTeamKey, SHORTCUT_MAX,
   type ResolvedShortcut, type ShortcutItem, type ShortcutMenu, type ShortcutSet,
 } from "@/lib/shortcut-bar";
+import { shortcutTeamCacheKey } from "@/lib/shortcut-scopes";
 
 type AppRow = { key: string; label: string; label_en?: string | null };
 type Perm = Parameters<ReturnType<typeof useAuth>["can"]>[0];
@@ -58,7 +59,12 @@ export function ShortcutBar({ scope, appKey, defaults, badges, className = "" }:
 
   useEffect(() => {
     let alive = true;
-    apiFetch(`/api/ui-config?key=${shortcutTeamKey(scope)}`).then((r) => r.json()).then((j) => { if (alive) setTeam(parseShortcutSet(j?.value)); }).catch(() => undefined);
+    apiFetch(`/api/ui-config?key=${shortcutTeamKey(scope)}`).then((r) => r.json()).then((j) => {
+      const v = parseShortcutSet(j?.value);
+      if (alive) setTeam(v);
+      // จำไว้ในเครื่อง → ปุ่ม "กลับแดชบอร์ด" ในแถบหัวกลางรู้ชุดกลางโดยไม่ต้องยิงเซิร์ฟเวอร์ทุกหน้า
+      try { if (v && v.items.length) localStorage.setItem(shortcutTeamCacheKey(scope), JSON.stringify(v)); else localStorage.removeItem(shortcutTeamCacheKey(scope)); } catch { /* ignore */ }
+    }).catch(() => undefined);
     apiFetch("/api/menu").then((r) => r.json()).then((j) => { if (alive) setMenus(((j?.data ?? []) as ShortcutMenu[]).filter((m) => m.is_active !== false)); }).catch(() => undefined);
     return () => { alive = false; };
   }, [scope]);
@@ -95,6 +101,7 @@ export function ShortcutBar({ scope, appKey, defaults, badges, className = "" }:
     const r = await apiFetch("/api/ui-config", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: shortcutTeamKey(scope), value: value ?? { items: [] } }) });
     if (!r.ok) { const j = await r.json().catch(() => ({})); toast.error(j?.error || t("บันทึกไม่สำเร็จ", "Couldn't save")); return; }
     setTeam(value);
+    try { if (value && value.items.length) localStorage.setItem(shortcutTeamCacheKey(scope), JSON.stringify(value)); else localStorage.removeItem(shortcutTeamCacheKey(scope)); } catch { /* ignore */ }
     toast.undo(value ? t("ตั้งเป็นชุดกลางแล้ว — ทุกคนที่ยังไม่ปรับเองจะเห็นชุดนี้", "Set as team set — everyone without their own set sees this") : t("ล้างชุดกลางแล้ว (กลับไปใช้ค่าเริ่มต้น)", "Team set cleared"),
       async () => { await apiFetch("/api/ui-config", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: shortcutTeamKey(scope), value: before ?? { items: [] } }) }); setTeam(before); });
   };

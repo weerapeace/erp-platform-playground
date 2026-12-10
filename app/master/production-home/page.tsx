@@ -27,7 +27,9 @@ import { useViewportLayout } from "@/components/device-view";
 import { ShortcutBar } from "@/components/shortcut-bar";
 import { SoOrderDrawer } from "@/components/so-order-drawer";
 import { IssuesButton, IssuesPanel, useMoIssues } from "./issues-panel";
+import { ProdCalendar } from "./prod-calendar";
 import type { ShortcutItem } from "@/lib/shortcut-bar";
+import { PRODUCTION_SHORTCUTS } from "@/lib/shortcut-scopes";
 import { apiFetch } from "@/lib/api";
 import { soLinkError } from "@/lib/mo-so-rule";
 import { pileLabel, type MatchPile, type MatchRow } from "@/lib/mo-so-match";
@@ -45,18 +47,8 @@ const PILL: Record<string, string> = {
   danger: "bg-rose-50 text-rose-700 border-rose-200", warning: "bg-amber-50 text-amber-700 border-amber-200",
   success: "bg-emerald-50 text-emerald-700 border-emerald-200", info: "bg-sky-50 text-sky-700 border-sky-200", neutral: "bg-slate-50 text-slate-600 border-slate-200",
 };
-/** แถบเมนูลัด ค่าเริ่มต้น (ลำดับตามที่เจ้าของลากไว้ 2026-12-10) — แอดมินตั้งชุดกลางทับได้ในหน้า · ชื่อ/ไอคอนสำรองใช้เมื่อหน้าไม่อยู่ในเมนู */
-const SHORTCUT_DEFAULTS: ShortcutItem[] = [
-  { href: "/master/work-board", label: "บอร์ดจ่ายงาน", label_en: "Work board", icon: "i:layout-kanban#2563eb" },
-  { href: "/master/manufacturing-orders", label: "ใบสั่งผลิต", label_en: "Production orders", icon: "i:building-factory-2#7c3aed" },
-  { href: "/master/bom-headers", label: "สูตรผลิต BOM", label_en: "BOM", icon: "i:hierarchy-2#0d9488" },
-  { href: "/master/material-readiness", label: "เบิกวัตถุดิบ", label_en: "Materials", icon: "i:package#d97706" },
-  { href: "/master/design-sheets", label: "ใบงานออกแบบ", label_en: "Design sheets", icon: "i:palette#db2777" },
-  { href: "/master/piecework-dispatch", label: "เหมารายชิ้น", label_en: "Piecework", icon: "i:needle-thread#65a30d" },
-  { href: "/master/work-submissions", label: "ส่งงานคืน", label_en: "Returned work", icon: "i:package-import#0284c7" },
-  { href: "/master/fabric-plan", label: "ตัดผ้า", label_en: "Fabric cutting", icon: "i:scissors#dc2626" },
-  { href: "/sales/orders", label: "ใบสั่งขาย", label_en: "Sales orders", icon: "i:receipt#0891b2" },
-];
+/** แถบเมนูลัด ค่าเริ่มต้น — อยู่ที่ lib/shortcut-scopes (ปุ่มกลับแดชบอร์ดในแถบหัวกลางอ่านชุดเดียวกัน) */
+const SHORTCUT_DEFAULTS: ShortcutItem[] = PRODUCTION_SHORTCUTS;
 /** ใบสั่งขายค้าง (ยืนยันแล้ว ยังไม่ส่งครบ) — จาก GET /api/so-orders?status=confirmed */
 type PendingSo = {
   id: string; order_no: string | null; customer_name: string | null; due_date: string | null; order_date: string;
@@ -402,6 +394,9 @@ export default function ProductionHomePage() {
         exportFilename="mo-so-match"
         pageSize={50}
       />
+
+      {/* ปฏิทินงานผลิต (รอบ 3) — ส่งลูกค้า · ใบผลิตต้องเสร็จ · ช่างส่งคืน · เลยกำหนด */}
+      <ProdCalendar onOpenMo={(id) => setStatusMoId(id)} onOpenSo={(id) => setSoId(id)} />
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
         {[t("งานเลยกำหนด", "Overdue jobs"), t("กำลังผลิต", "In production"), t("รอส่ง", "Waiting to ship")].map((x) => (

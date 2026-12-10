@@ -15,6 +15,7 @@ import { guardApi, apiCan } from "@/lib/api-auth";
 import { fetchAllPages } from "@/lib/fetch-all";
 import { writeAudit, writeAuditMany, auditDiff } from "@/lib/audit";
 import { todayBangkok } from "@/lib/date";
+import { SKU_COVER_SELECT, coverUrl, resolveSkuCover } from "@/lib/sku-cover";
 import { classifyMoIssues, parseIssueSettings, ISSUE_SETTINGS_KEY, type IssueMoIn, type IssueWoFacts } from "@/lib/mo-issues";
 
 export const dynamic = "force-dynamic";
@@ -49,6 +50,14 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     const ignores = new Map(ign.map((r) => [String(r.issue_key), { reason: (r.reason as string) ?? null, by: (r.created_by_name as string) ?? null, at: (r.created_at as string) ?? null }]));
     const settings = parseIssueSettings((cfg.data as { value?: unknown } | null)?.value);
     const r = classifyMoIssues({ mos: mos as unknown as IssueMoIn[], soldByMo, woByMoNo, ignores, settings, today: todayBangkok() });
+    // รูปปก SKU (ของตัวเอง → ของ Parent) — ดึงเฉพาะรหัสที่มีในรายการ แบ่งชุดกัน URL ยาว
+    const codes = [...new Set(r.items.map((i) => i.sku).filter(Boolean))];
+    const imgOf = new Map<string, string | null>();
+    for (let i = 0; i < codes.length; i += 150) {
+      const { data: skus } = await admin.from("skus_v2").select(`code, ${SKU_COVER_SELECT}`).in("code", codes.slice(i, i + 150));
+      for (const k of (skus ?? []) as Row[]) imgOf.set(String(k.code), coverUrl(resolveSkuCover(k).key));
+    }
+    for (const it of r.items) it.image_url = imgOf.get(it.sku) ?? null;
     return NextResponse.json({
       items: r.items, counts: r.counts, ignored_counts: r.ignoredCounts, settings,
       can: { status: canStatus, due: canEdit, ignore: canStatus || canEdit }, error: null,

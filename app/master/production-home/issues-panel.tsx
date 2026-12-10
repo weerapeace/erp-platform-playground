@@ -11,6 +11,7 @@ import { Drawer, ERPModal, ConfirmDialog } from "@/components/modal";
 import { useToast } from "@/components/toast";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
+import { HoverImage } from "@/components/hover-image";
 import { useAuth } from "@/components/auth";
 import { apiFetch } from "@/lib/api";
 import { ISSUE_PILES, ISSUE_SETTINGS_KEY, SO_ISSUE_PILES, issuePileLabel, whyNotAutoClosed, type IssueItem, type IssuePile, type IssueSettings } from "@/lib/mo-issues";
@@ -218,6 +219,7 @@ export function IssuesPanel({ open, onClose, data, reload, soCounts, onPickSoPil
                       <div key={i.key} className={`px-3 py-2 text-sm ${i.ignored ? "opacity-60" : ""}`}>
                         <div className="flex items-start gap-2">
                           <input type="checkbox" className="mt-1" checked={sel.has(i.key)} onChange={() => toggle(i.key)} />
+                          <HoverImage url={i.image_url ?? null} size={36} previewSize={260} caption={`${i.sku} · ${i.name}`} fallback={<Icon value="i:photo" className="text-slate-300" />} />
                           <div className="flex-1 min-w-0">
                             <div className="flex flex-wrap items-center gap-x-2">
                               <button type="button" className="font-mono text-indigo-700 hover:underline" onClick={() => onOpenMo(i.mo_id)}>{i.mo_no}</button>

@@ -48,6 +48,7 @@ import { appHomeHref, appPickState, choosePageApp, visibleAppMenus } from "@/lib
 import { clearAppPick, initialActiveApp, isFullWidthApp, pendingAppPick, pickActiveApp, rememberLastApp, setTabActiveApp } from "@/lib/active-app";
 import { Icon } from "@/components/icon";
 import { AppBar, AppGridButton } from "@/components/app-bar";
+import { ShortcutBackLink } from "@/components/shortcut-bar/back-link";
 import { isLegacyIconValue, splitIconColor } from "@/lib/icon-registry";
 import { erpIconDef } from "@/lib/erp-icons";
 import { AnimatedIcon, isLottieKey } from "@/components/animated-icon";
@@ -828,6 +829,8 @@ function PlaygroundShellFrame({ children }: { children: React.ReactNode }) {
             <line x1="3" y1="6" x2="21" y2="6" /><line x1="3" y1="12" x2="21" y2="12" /><line x1="3" y1="18" x2="21" y2="18" />
           </svg>
         </button>
+        {/* ปุ่มกลับแดชบอร์ด — หน้าที่อยู่ในแถบเมนูลัดของคนนี้ (ของกลาง components/shortcut-bar/back-link) */}
+        <ShortcutBackLink variant="icon" />
         {hasPageChrome ? (
           <PageChromeBar variant="shell" onGlobalSearch={() => setSearchOpen(true)} className="flex-1 min-w-0" />
         ) : (<>
@@ -971,6 +974,7 @@ function PlaygroundShellFrame({ children }: { children: React.ReactNode }) {
         {!focus && appGroups.length > 0 && menuRows && menuRows.length > 0 && (
           <div data-shell-topbar className="sticky top-0 z-20 bg-white/90 backdrop-blur border-b border-slate-200 px-2 hidden xl:flex items-center">
             {/* แถบแอป (ของกลาง components/app-bar · กฎ lib/app-bar) — ปักหมุดต่อคน · เลื่อนได้ไม่มีแถบเลื่อน · ปุ่มตารางแอป Alt+A */}
+            <ShortcutBackLink variant="bar" />
             <AppBar {...appBarProps} />
           </div>
         )}

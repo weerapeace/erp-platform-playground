@@ -64,6 +64,8 @@ export type IssueItem = {
   key: string; pile: IssuePile; mo_id: string; mo_no: string; sku: string; name: string;
   status: string; qty: number; sold: number; due_date: string | null; age_days: number;
   dispatched: number; received: number; open_wo: number;
+  /** รูปปก SKU (lib/sku-cover · API เติมให้) */
+  image_url?: string | null;
   /** กอง dup: เลขใบอื่นที่ SKU เดียวกัน */
   dup_with?: string[];
   ignored?: { reason: string | null; by: string | null; at: string | null };
