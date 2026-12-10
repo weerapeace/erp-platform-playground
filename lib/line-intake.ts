@@ -5,7 +5,7 @@
  *   - คำสั่งซื้อจากไลน์ (lib/order-capture · slot purchase_capture)
  *   - งานออกแบบจากไลน์ (lib/design-line-inbox · slot design_intake)
  *
- * มีให้: ชนิด event ของไลน์ · ดึงรูปจากไลน์ (= ยืนยันว่าข้อความมีจริง) · เก็บรูปลง R2 · ชื่อคนส่งในกลุ่ม
+ * มีให้: ชนิด event ของไลน์ · ดึงรูปจากไลน์ · เปิดสายข้อมูลไฟล์ (openLineContent) (= ยืนยันว่าข้อความมีจริง) · เก็บรูปลง R2 · ชื่อคนส่งในกลุ่ม
  *        · ตอบกลับ (reply = ฟรี ไม่นับโควตา 300/เดือน) · รายการกลุ่มที่บอทอยู่ ให้หน้าตั้งค่ากด "ใช้กลุ่มนี้"
  */
 import type { supabaseAdmin } from "@/lib/supabase-admin";
@@ -24,7 +24,7 @@ export type LineEvent = {
   timestamp?: number;
   deliveryContext?: { isRedelivery?: boolean };
   source?: { type?: string; groupId?: string; roomId?: string; userId?: string };
-  message?: { id?: string; type?: string; text?: string; imageSet?: { id?: string; index?: number; total?: number } };
+  message?: { id?: string; type?: string; text?: string; imageSet?: { id?: string; index?: number; total?: number }; fileName?: string; fileSize?: number };
 };
 
 /** id ข้อความไลน์ที่ถูกรูปแบบ (ตัวเลขล้วน) — กันค่าแปลก ๆ ไปต่อ URL */
@@ -79,6 +79,21 @@ export async function fetchLineImage(token: string, messageId: string): Promise<
     const buf = new Uint8Array(await r.arrayBuffer());
     if (buf.byteLength === 0 || buf.byteLength > 15 * 1024 * 1024) return null;
     return { bytes: buf, type };
+  } catch { return null; }
+}
+
+/**
+ * เปิด "สายข้อมูล" เนื้อไฟล์ของข้อความไฟล์ (message type "file") — ไม่โหลดทั้งก้อนเข้าหน่วยความจำ (ไฟล์งานใหญ่หลายร้อย MB)
+ * คืน body ให้ผู้เรียกส่งต่อ (เช่น driveUploadStream) · size = ขนาดจากหัว content-length · ไลน์ตอบไม่ได้/หมดอายุ = null
+ * ⚠️ ได้ body แล้วต้องอ่านให้หมด (ห้าม cancel แล้วรอ บน Vercel)
+ */
+export async function openLineContent(token: string, messageId: string): Promise<{ body: ReadableStream<Uint8Array>; size: number; type: string } | null> {
+  if (!token || !isLineMessageId(messageId)) return null;
+  try {
+    const r = await fetch(`https://api-data.line.me/v2/bot/message/${encodeURIComponent(messageId)}/content`,
+      { headers: { Authorization: `Bearer ${token}` } });
+    if (!r.ok || !r.body) return null;
+    return { body: r.body, size: Number(r.headers.get("content-length") || 0), type: (r.headers.get("content-type") || "").split(";")[0].trim() };
   } catch { return null; }
 }
 

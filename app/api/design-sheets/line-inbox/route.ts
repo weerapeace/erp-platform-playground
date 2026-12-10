@@ -5,6 +5,9 @@
  * GET  ?count=1                        → { pending }          (ป้ายตัวเลขบนปุ่ม — เบา)
  * GET  ?setup=1                        → (แอดมิน) กลุ่มไลน์ที่บอทอยู่ ให้กด "ใช้กลุ่มนี้" (ตั้งผ่าน /api/admin/line-console)
  * POST (multipart: text + images[])    → วางเอง (สำรองตอนไลน์มีปัญหา / ทดสอบ) → AI อ่าน → คืนร่างใหม่
+ * POST JSON { step:"file_start", name, mime, size }  → { upload_url, folder_url }  ไฟล์งานลากวางในเว็บ (กล่องของกลาง DriveUploadBox)
+ * POST JSON { step:"file_finish", drive_file_id, name, mime, size, inbox_id? } → { inbox_id, asset_id }  ไม่ส่ง inbox_id = เปิดร่างใหม่
+ * PATCH { id, action: file_remove | file_restore, asset_id }   เอาไฟล์ออกจากร่าง (ย้อนกลับได้) / คืนไฟล์
  * PATCH { id, action: reject|restore|reread, reason? }
  * PATCH { id, action: merge, target_inbox_id | target_sheet_id, options? }   "รวมกับงาน…" (ร่างอื่นที่รอ / ใบงานที่มีแล้ว)
  *        options (เฉพาะใบงานที่มีแล้ว) = ปลายทางรูปรายรูป · ข้อความเป็น Comment ลูกค้า · ลง Deadline / วันนัด → คืน undo
@@ -26,6 +29,7 @@ import {
   rejectInbox, restoreInbox, sheetDates, undoAttachInbox,
 } from "@/lib/design-line-inbox";
 import { cleanAttachOptions, type AttachUndoToken, type LineInboxTab } from "@/lib/design-line-inbox-shared";
+import { finishManualFile, removeInboxFile, restoreInboxFile, startManualFileUpload } from "@/lib/design-line-inbox-files";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -70,6 +74,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "products.edit"); if (denied) return denied;
+  if ((request.headers.get("content-type") ?? "").includes("application/json")) return postFile(request);
   let form: FormData;
   try { form = await request.formData(); } catch { return NextResponse.json({ error: "ข้อมูลไม่ถูกต้อง" }, { status: 400 }); }
   const text = str(form.get("text")).slice(0, 4000);
@@ -89,9 +94,34 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   }
 }
 
+/** ไฟล์งานลากวางในเว็บ: เปิดช่องส่งเข้า Drive → (เบราว์เซอร์ส่งทีละชิ้น) → ลงคลัง + ผูกเข้าร่าง */
+async function postFile(request: NextRequest): Promise<NextResponse> {
+  let body: { step?: string; name?: string; mime?: string; size?: number; drive_file_id?: string; inbox_id?: string };
+  try { body = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
+  const size = Number(body.size);
+  try {
+    if (body.step === "file_start") {
+      return NextResponse.json({ data: await startManualFileUpload(str(body.name), str(body.mime), size), error: null });
+    }
+    if (body.step === "file_finish") {
+      const inboxId = str(body.inbox_id);
+      if (inboxId && !UUID.test(inboxId)) return NextResponse.json({ error: "id ไม่ถูกต้อง" }, { status: 400 });
+      const actor = await requestActor(supabaseFromRequest(request));
+      const r = await finishManualFile(supabaseAdmin(), {
+        driveFileId: str(body.drive_file_id), name: str(body.name), mime: str(body.mime), size, inboxId: inboxId || null,
+        actor: { id: actor.id, name: actor.name },
+      });
+      return NextResponse.json({ ...r, error: null });
+    }
+    return NextResponse.json({ error: "คำสั่งไม่ถูกต้อง" }, { status: 400 });
+  } catch (e) {
+    return NextResponse.json({ error: e instanceof Error ? e.message : "ทำรายการไม่สำเร็จ" }, { status: 400 });
+  }
+}
+
 export async function PATCH(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "products.edit"); if (denied) return denied;
-  let body: { id?: string; action?: string; reason?: string; target_inbox_id?: string; target_sheet_id?: string; options?: unknown; undo?: unknown };
+  let body: { id?: string; action?: string; reason?: string; target_inbox_id?: string; target_sheet_id?: string; options?: unknown; undo?: unknown; asset_id?: string };
   try { body = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
   const id = str(body.id);
   if (!UUID.test(id)) return NextResponse.json({ error: "id ไม่ถูกต้อง" }, { status: 400 });
@@ -122,6 +152,12 @@ export async function PATCH(request: NextRequest): Promise<NextResponse> {
       opts = cleanAttachOptions(body.options, Array.isArray(keys) ? keys.length : 0);
     }
     const r = toInbox ? await mergeInboxInto(admin, id, toInbox, who) : await attachInboxToSheet(admin, id, toSheet, who, opts);
+    return r.ok ? NextResponse.json({ ...r, error: null }) : NextResponse.json({ error: r.error }, { status: 409 });
+  }
+  if (body.action === "file_remove" || body.action === "file_restore") {
+    const assetId = str(body.asset_id);
+    if (!UUID.test(assetId)) return NextResponse.json({ error: "ไม่พบไฟล์" }, { status: 400 });
+    const r = body.action === "file_remove" ? await removeInboxFile(admin, id, assetId, who) : await restoreInboxFile(admin, id, assetId, who);
     return r.ok ? NextResponse.json({ ...r, error: null }) : NextResponse.json({ error: r.error }, { status: 409 });
   }
   if (body.action === "undo_attach") {

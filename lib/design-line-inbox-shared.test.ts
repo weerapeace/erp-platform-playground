@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { sanitizeDesignAi, splitNewJobKeyword, decideDesignReply, cleanAttachOptions } from "./design-line-inbox-shared";
+import { sanitizeDesignAi, splitNewJobKeyword, decideDesignReply, cleanAttachOptions, fileReplyLines, fileSizeLabel } from "./design-line-inbox-shared";
 
 const brands = [
   { id: "b1", name: "Pixie Dustie" },
@@ -70,5 +70,28 @@ describe("design-line-inbox · รวมเข้าใบงานที่ม�
     expect(o.deadline).toBe("2026-11-20");
     expect(o.appointment_date).toBeNull();
     expect(cleanAttachOptions(null, 0)).toEqual({ image_dest: [], comment_text: null, deadline: null, appointment_date: null });
+  });
+});
+
+describe("design-line-inbox · ไฟล์งานจากไลน์", () => {
+  it("ขนาดไฟล์อ่านง่าย", () => {
+    expect(fileSizeLabel(0)).toBe("");
+    expect(fileSizeLabel(500)).toBe("1 KB");
+    expect(fileSizeLabel(5 * 1024 * 1024)).toBe("5.0 MB");
+    expect(fileSizeLabel(250 * 1024 * 1024)).toBe("250 MB");
+    expect(fileSizeLabel(2 * 1024 * 1024 * 1024)).toBe("2.0 GB");
+  });
+  it("บรรทัดตอบกลับ: รับแล้ว + ใหญ่เกิน + พลาด", () => {
+    expect(fileReplyLines([], [])).toEqual([]);
+    expect(fileReplyLines(["a.ai", "b.pdf", "c.psd", "d.eps"], [])).toEqual(["ไฟล์ 4: a.ai, b.pdf, c.psd +1"]);
+    const l = fileReplyLines(["a.ai"], [{ name: "big.psd", reason: "too_big" }, { name: "x.pdf", reason: "failed" }]);
+    expect(l[0]).toBe("ไฟล์ 1: a.ai");
+    expect(l[1]).toContain("big.psd ใหญ่เกิน");
+    expect(l[1]).toContain("วางในหน้า");
+    expect(l[2]).toContain("รับ x.pdf ไม่สำเร็จ");
+  });
+  it("ไฟล์นับรวมกับรูปตอนตัดสินใจตอบ", () => {
+    const after = { replied_at: "2026-12-10T00:00:00Z", replied_images: 2, replied_text: true, image_count: 2, has_text: true };
+    expect(decideDesignReply({ ...after, image_count: 3 })).toEqual({ reply: true, first: false, added: 1 });   // ไฟล์ตามมา 1
   });
 });

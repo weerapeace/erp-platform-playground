@@ -300,6 +300,60 @@ export async function driveCreateResumableSession(name: string, mimeType: string
 /** ขอ access token ให้ route อื่นใช้ต่อ (เช่น stream ไฟล์ตรงจาก Drive โดยไม่โหลดเข้าเซิร์ฟเวอร์) */
 export async function driveAccessToken(): Promise<string> { return getAccessToken(); }
 
+/** ชิ้นละ 8MB (Google บังคับเป็นจำนวนเท่าของ 256KB ยกเว้นชิ้นสุดท้าย) */
+const STREAM_CHUNK = 32 * 256 * 1024;
+
+/**
+ * ส่งไฟล์จาก "สายข้อมูล" (เช่น เนื้อไฟล์ที่ดึงจาก LINE) เข้า Drive ทีละชิ้น — ฝั่งเซิร์ฟเวอร์ ไม่ต้องเก็บทั้งไฟล์ไว้ในหน่วยความจำ
+ *   total = ขนาดไฟล์ (ต้องรู้ล่วงหน้า) · deadline = เวลา (ms epoch) ที่ต้องเลิก — ส่งไม่จบ = โยน Error (Drive ทิ้งไฟล์ที่ค้างเอง)
+ *   ใช้ที่: ไฟล์งานจากกลุ่มไลน์ส่งงานออกแบบ (lib/design-line-inbox-files)
+ *   ⚠️ ห้าม cancel สายข้อมูลแล้วรอ (บน Vercel cancel อาจค้าง — memory r2_body_cancel_hang) → ยกเลิกแบบไม่รอเฉพาะตอนพลาด
+ */
+export async function driveUploadStream(
+  name: string, mimeType: string, body: ReadableStream<Uint8Array>, total: number, parentId: string, deadline: number,
+): Promise<{ id: string; webViewLink: string }> {
+  if (!(total > 0)) throw new Error("ไม่รู้ขนาดไฟล์");
+  const loc = await driveCreateResumableSession(name, mimeType, parentId);
+  const reader = body.getReader();
+  let buf = new Uint8Array(0);
+  let sent = 0;
+  let ended = false;
+  const put = async (chunk: Uint8Array): Promise<{ id: string; webViewLink: string } | null> => {
+    const res = await fetch(loc, {
+      method: "PUT", headers: { "Content-Range": `bytes ${sent}-${sent + chunk.byteLength - 1}/${total}` }, body: chunk as BodyInit,
+      signal: AbortSignal.timeout(Math.max(5000, deadline - Date.now())),
+    });
+    if (res.status === 308) { sent += chunk.byteLength; return null; }
+    const j = (await res.json().catch(() => ({}))) as { id?: string; webViewLink?: string; error?: { message?: string } };
+    if ((res.status === 200 || res.status === 201) && j.id) return { id: j.id, webViewLink: j.webViewLink || `https://drive.google.com/file/d/${j.id}/view` };
+    throw new Error(`Drive ไม่รับชิ้นไฟล์ (${res.status}) ${j.error?.message ?? ""}`.trim());
+  };
+  try {
+    while (true) {
+      if (Date.now() > deadline) throw new Error("หมดเวลา — ไฟล์ใหญ่เกินที่ส่งต่อทันในครั้งเดียว");
+      while (!ended && buf.byteLength < STREAM_CHUNK) {
+        const r = await reader.read();
+        if (r.done) { ended = true; break; }
+        const next = new Uint8Array(buf.byteLength + r.value.byteLength);
+        next.set(buf); next.set(r.value, buf.byteLength); buf = next;
+      }
+      if (sent + buf.byteLength > total) throw new Error("ไฟล์ใหญ่กว่าขนาดที่แจ้งไว้");
+      if (ended || sent + buf.byteLength === total) {
+        if (sent + buf.byteLength !== total) throw new Error(`ได้ไฟล์ไม่ครบ (${sent + buf.byteLength}/${total})`);
+        const fin = await put(buf);
+        if (!fin) throw new Error("Drive ยังไม่สร้างไฟล์");
+        return fin;
+      }
+      const chunk = buf.slice(0, STREAM_CHUNK);
+      buf = buf.slice(STREAM_CHUNK);
+      await put(chunk);
+    }
+  } catch (e) {
+    if (!ended) void reader.cancel().catch(() => {});
+    throw e;
+  }
+}
+
 /**
  * ไฟล์ยังอยู่ใน Drive ไหม (ตัวตรวจไฟล์หาย — อัลบั้ม Contents)
  * ok = อยู่ · missing = ไม่เจอ (ลบถาวร) หรืออยู่ในถังขยะ · error = ตอบไม่ได้ (เน็ต/สิทธิ์) → อย่าเพิ่งตัดสินว่าหาย

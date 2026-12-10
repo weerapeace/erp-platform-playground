@@ -32,7 +32,57 @@ export type LineInboxItem = {
   rejected_at: string | null;
   reject_reason: string | null;
   dups: LineInboxDup[];
+  /** ไฟล์งาน (AI/PDF/PSD/EPS/SVG ฯลฯ) ที่ส่งเป็น "ไฟล์" ในกลุ่ม หรือวางเองในเว็บ — ต้นฉบับอยู่ Drive · แถวในคลังไฟล์กลาง (assets) */
+  files: LineInboxFile[];
 };
+
+/** 1 ไฟล์งานในร่าง (ต้นฉบับ Google Drive · พรีวิว R2 ถ้ามี) */
+export type LineInboxFile = {
+  asset_id: string;
+  name: string;
+  ext: string | null;
+  size: number | null;
+  drive_file_id: string;
+  drive_url: string;
+  /** URL รูปพรีวิว (R2) · null = ยังไม่มี → โชว์ไอคอนชนิดไฟล์ */
+  preview_url: string | null;
+  /** ส่งไปที่ไหนแล้วบ้าง (ใบงาน / ตั๋วงานช่าง) — ไฟล์เดียวส่งได้หลายที่ (ชี้ไฟล์เดิม ไม่ก๊อปซ้ำ) */
+  sent_to: LineInboxFileTarget[];
+};
+
+export type LineInboxFileTarget = { kind: "design_sheet" | "pattern_ticket"; id: string; label: string };
+
+// ---------------------------------------------------------------- ไฟล์งานจากไลน์
+
+/** ไฟล์ใหญ่สุดที่บอทรับจากไลน์ (เกินนี้บอทตอบให้วางในเว็บแทน) */
+export const LINE_FILE_MAX_BYTES = 1024 * 1024 * 1024;
+/** ขนาดไฟล์ที่คนอ่านเข้าใจ */
+export function fileSizeLabel(n: number | null | undefined): string {
+  const b = Number(n) || 0;
+  if (b <= 0) return "";
+  if (b < 1024 * 1024) return `${Math.max(1, Math.round(b / 1024))} KB`;
+  if (b < 1024 * 1024 * 1024) return `${(b / 1024 / 1024).toFixed(b < 10 * 1024 * 1024 ? 1 : 0)} MB`;
+  return `${(b / 1024 / 1024 / 1024).toFixed(1)} GB`;
+}
+
+/**
+ * บรรทัดเรื่องไฟล์ในข้อความตอบกลับกลุ่ม — ok = ชื่อไฟล์ที่รับแล้ว (ทั้งร่าง) · failed = ไฟล์ในชุดนี้ที่รับไม่ได้
+ * ไฟล์ใหญ่เกิน/ดึงไม่ทัน → บอกให้วางในเว็บแทน (ลิงก์อยู่บรรทัดท้ายของข้อความตอบอยู่แล้ว)
+ */
+export function fileReplyLines(ok: string[], failed: { name: string; reason: "too_big" | "failed" }[]): string[] {
+  const lines: string[] = [];
+  if (ok.length) {
+    const names = ok.slice(0, 3).join(", ") + (ok.length > 3 ? ` +${ok.length - 3}` : "");
+    lines.push(`ไฟล์ ${ok.length}: ${names}`);
+  }
+  for (const f of failed.slice(0, 3)) {
+    lines.push(f.reason === "too_big"
+      ? `⚠️ ${f.name} ใหญ่เกิน ${fileSizeLabel(LINE_FILE_MAX_BYTES)} — ลากไฟล์วางในหน้า "งานจากไลน์" บนเว็บแทน`
+      : `⚠️ รับ ${f.name} ไม่สำเร็จ — ลองส่งใหม่ หรือลากไฟล์วางในหน้า "งานจากไลน์" บนเว็บ`);
+  }
+  if (failed.length > 3) lines.push(`⚠️ และอีก ${failed.length - 3} ไฟล์ที่รับไม่ได้`);
+  return lines;
+}
 
 export const LINE_INBOX_TAB_LABEL: Record<LineInboxTab, string> = {
   pending: "รอเปิดใบงาน",
@@ -90,6 +140,7 @@ export function splitNewJobKeyword(text: string | null | undefined): { forceNew:
  * บอทควรตอบในกลุ่มไหม — เรียกตอน "ชุดที่ส่งติดกันจบแล้ว" (เงียบไปสักพัก) เท่านั้น
  * ตอบเมื่อ: ยังไม่เคยตอบงานนี้ · มีรูปเพิ่มจากตอนตอบครั้งก่อน · ข้อความแรกมาถึงหลังตอบไปแล้ว (มีชื่อ/แบรนด์/วันใหม่ให้ดู)
  * ไม่ตอบ: ข้อความเพิ่มเติมทีหลัง (เช่น "ขอบคุณ" / แก้รายละเอียด) — AI อ่านใหม่เงียบ ๆ ในระบบ
+ * image_count = รูป + ไฟล์งาน (ช่อง replied_images ในตารางจำ "รูป+ไฟล์" ที่ตอบไปแล้ว — ไม่ต้องเพิ่มคอลัมน์)
  */
 export function decideDesignReply(s: {
   replied_at: string | null; replied_images: number | null; replied_text: boolean; image_count: number; has_text: boolean;

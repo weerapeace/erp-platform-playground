@@ -26,7 +26,10 @@ import {
   fetchLineImage, isLineMessageId, lineMemberName, lineReply, putLineImage, sha256Hex, type LineEvent,
 } from "@/lib/line-intake";
 import {
-  cleanAiDate, decideDesignReply, sanitizeDesignAi, splitNewJobKeyword, todayBangkok,
+  fillFilePreviews, inboxFileNames, linkFileToInbox, listInboxFiles, moveInboxFiles, storeLineFile, type LineFileResult,
+} from "@/lib/design-line-inbox-files";
+import {
+  cleanAiDate, decideDesignReply, fileReplyLines, sanitizeDesignAi, splitNewJobKeyword, todayBangkok,
   type AttachToSheetOptions, type AttachUndoToken, type InboxBrand, type LineInboxDup, type LineInboxItem, type LineInboxTab,
 } from "@/lib/design-line-inbox-shared";
 
@@ -113,13 +116,13 @@ async function loadRaw(admin: Admin, id: string): Promise<Rec | null> {
 
 type LineCfg = { token?: string; groups?: Record<string, string> } & Rec;
 
-/** ข้อความ/รูปในกลุ่มส่งงานออกแบบเท่านั้น (สติกเกอร์/ไฟล์อื่นไม่รับ) */
+/** ข้อความ/รูป/ไฟล์งานในกลุ่มส่งงานออกแบบเท่านั้น (สติกเกอร์/วิดีโอ/เสียงไม่รับ) */
 export function pickDesignEvents(cfg: LineCfg, events: LineEvent[]): LineEvent[] {
   const gid = str(cfg.groups?.[DESIGN_INTAKE_SLOT]);
   if (!gid || !str(cfg.token)) return [];
   return events.filter((e) =>
     e.type === "message" && e.source?.groupId === gid && isLineMessageId(e.message?.id) &&
-    (e.message?.type === "image" || (e.message?.type === "text" && !!str(e.message?.text))));
+    (e.message?.type === "image" || e.message?.type === "file" || (e.message?.type === "text" && !!str(e.message?.text))));
 }
 
 /** ตีตกเงียบ (ข้อความคุยเล่นที่ AI ว่าไม่ใช่งาน) — กู้คืนได้ที่แท็บ "ไม่ใช่งาน" */
@@ -138,12 +141,16 @@ const thaiDate = (d: string) =>
   new Date(`${d}T00:00:00Z`).toLocaleDateString("th-TH", { day: "numeric", month: "short", timeZone: "UTC" });
 
 /** ข้อความตอบกลับในกลุ่ม (ข้อความเดียว) — first = ตอบงานนี้ครั้งแรก · added = รูปที่เพิ่มจากตอบครั้งก่อน */
-export function buildDesignReply(row: Rec, brandName: string | null, first = true, added = 0): string {
+export function buildDesignReply(
+  row: Rec, brandName: string | null, first = true, added = 0,
+  files: { ok: string[]; failed: { name: string; reason: "too_big" | "failed" }[] } = { ok: [], failed: [] },
+): string {
   const n = arr(row.image_keys).length;
-  const lines = [first ? "📥 รับงานแล้ว (รอทีมออกแบบเปิดใบงาน)" : `📥 อัปเดตงานแล้ว${added > 0 ? ` · รูปเพิ่ม +${added}` : ""}`];
+  const lines = [first ? "📥 รับงานแล้ว (รอทีมออกแบบเปิดใบงาน)" : `📥 อัปเดตงานแล้ว${added > 0 ? ` · เพิ่ม +${added}` : ""}`];
   lines.push(str(row.ai_name) || "งานใหม่ (ยังไม่มีชื่อ)");
   lines.push(`แบรนด์ ${brandName ?? "ไม่ระบุ"} · ส่ง ${row.ai_deadline ? thaiDate(str(row.ai_deadline)) : "ไม่ระบุวัน"}`);
-  lines.push(`รูป ${n} · ส่งรูป/ข้อความเพิ่มได้ภายใน ${Math.round(INBOX_WINDOW_SECONDS / 60)} นาที`);
+  lines.push(...fileReplyLines(files.ok, files.failed));
+  lines.push(`รูป ${n}${files.ok.length ? ` · ไฟล์ ${files.ok.length}` : ""} · ส่งรูป/ไฟล์/ข้อความเพิ่มได้ภายใน ${Math.round(INBOX_WINDOW_SECONDS / 60)} นาที`);
   if (first) lines.push(`งานอื่นต่อเลย พิมพ์ "งานใหม่" นำหน้า`);
   lines.push(`ดูในระบบ 👉 ${inboxLink()}`);
   return lines.join("\n");
@@ -154,7 +161,11 @@ const REPLY_QUIET_MS = 6000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** เหตุการณ์ที่อาจต้องตอบ (ตัวล่าสุดของร่างนั้นในคำขอนี้) */
-type ReplyCandidate = { id: string; msgId: string; replyToken: string | undefined };
+type ReplyCandidate = { id: string; msgId: string; replyToken: string | undefined; fileFails: { name: string; reason: "too_big" | "failed" }[] };
+/** webhook มีเวลา 300 วิ (รวมทุกชิ้น) — ไฟล์ใหญ่ต้องส่งเข้า Drive ให้จบก่อนนี้ เหลือเวลาตอบกลับ */
+const FILE_BUDGET_MS = 250_000;
+const failReply = (fails: { name: string; reason: "too_big" | "failed" }[]) =>
+  ["📎 รับไฟล์ไม่ได้", ...fileReplyLines([], fails), `ดูในระบบ 👉 ${inboxLink()}`].join("\n");
 
 /**
  * รับข้อความ/รูปจากไลน์ทีละเหตุการณ์ (เรียกจาก webhook ใน after() — ตอบ 200 ให้ไลน์ไปก่อนแล้ว)
@@ -164,13 +175,28 @@ type ReplyCandidate = { id: string; msgId: string; replyToken: string | undefine
  */
 export async function handleDesignEvents(admin: Admin, cfg: LineCfg, events: LineEvent[]): Promise<void> {
   const token = str(cfg.token);
+  const deadline = Date.now() + FILE_BUDGET_MS;
   const names = new Map<string, string | null>();
   const candidates = new Map<string, ReplyCandidate>();
-  for (const ev of events) {
+  /** ไฟล์ที่รับไม่ได้ (ไม่เกิดร่าง) → ตอบพร้อมร่างของคนเดิมในชุดนี้ หรือตอบแยก */
+  const fails: { userId: string; replyToken: string | undefined; fail: { name: string; reason: "too_big" | "failed" } }[] = [];
+  // ข้อความ/รูปก่อน (เร็ว) แล้วค่อยไฟล์ (ส่งเข้า Drive นาน) — ไฟล์ตามเข้าร่างเดียวกัน
+  const ordered = [...events.filter((e) => e.message?.type !== "file"), ...events.filter((e) => e.message?.type === "file")];
+  const userOfMsg = new Map<string, string>();
+  for (const ev of ordered) {
     try {
-      const c = await handleOne(admin, token, ev, names);
-      if (c) candidates.set(c.id, c);
+      const r = await handleOne(admin, token, ev, names, deadline);
+      if (r && "fail" in r) fails.push({ userId: str(ev.source?.userId), replyToken: ev.replyToken, fail: r.fail });
+      else if (r) {
+        userOfMsg.set(r.msgId, str(ev.source?.userId));
+        candidates.set(r.id, { ...r, fileFails: candidates.get(r.id)?.fileFails ?? [] });
+      }
     } catch (e) { console.error("[design-line-inbox] handle event", e); }
+  }
+  for (const f of fails) {
+    const c = [...candidates.values()].find((x) => userOfMsg.get(x.msgId) === f.userId);
+    if (c) c.fileFails.push(f.fail);
+    else await lineReply(token, f.replyToken, failReply([f.fail]));
   }
   if (candidates.size === 0) return;
   await sleep(REPLY_QUIET_MS);
@@ -186,7 +212,15 @@ async function finishBatchIfDone(admin: Admin, token: string, c: ReplyCandidate)
   const aiRejected = row.status === "rejected" && row.rejected_by === "AI";
   if (row.status !== "pending" && !aiRejected) return;   // เปิดใบงาน/รวม/คนตีตกไปแล้ว
   const ids = arr(row.line_message_ids);
-  if (ids[ids.length - 1] !== c.msgId) return;   // มีข้อความ/รูปใหม่ตามมา → ตัวนั้นทำแทน
+  if (ids[ids.length - 1] !== c.msgId) {
+    // มีข้อความ/รูปใหม่ตามมา → ตัวนั้นทำแทน · แต่ไฟล์ที่พลาดในชุดนี้ต้องบอกเอง (ตัวที่ตามมาไม่รู้)
+    if (c.fileFails.length) await lineReply(token, c.replyToken, failReply(c.fileFails));
+    return;
+  }
+
+  // ไฟล์งานของร่าง (ชื่อไว้ตอบ) + ขอภาพพรีวิวจาก Drive (ไฟล์เพิ่งขึ้น Drive อาจยังไม่มีภาพ — กล่องขอใหม่ตอนเปิดดู)
+  const files = await inboxFileNames(admin, c.id);
+  if (files.assetIds.length) await fillFilePreviews(admin, files.assetIds, 3).catch(() => 0);
 
   // AI อ่านครั้งเดียวต่อชุด: มีข้อความใหม่หลัง AI อ่านครั้งล่าสุด · หรือร่างที่มีแต่รูปและยังไม่เคยอ่าน (ตั้งชื่อจากรูปแรก)
   const hasText = !!str(row.text_body);
@@ -195,7 +229,13 @@ async function finishBatchIfDone(admin: Admin, token: string, c: ReplyCandidate)
   if (hasText ? lastMsgAt > readAt : (!readAt && arr(row.image_keys).length > 0)) {
     row = (await readDraftWithAi(admin, c.id, null)) ?? row;
   }
-  const n = arr(row.image_keys).length;
+  // ร่างที่มีแต่ไฟล์ (ไม่มีข้อความ/รูป) — ตั้งชื่องานจากชื่อไฟล์แรก (ไม่เรียก AI)
+  if (!hasText && arr(row.image_keys).length === 0 && files.names.length && !str(row.ai_name)) {
+    const nm = files.names[0].replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim().slice(0, 80) || null;
+    const { data } = await admin.from(INBOX_TABLE).update({ ai_name: nm, ai_is_job: true, updated_at: new Date().toISOString() }).eq("id", c.id).select("*").maybeSingle();
+    row = (data as Rec | null) ?? row;
+  }
+  const n = arr(row.image_keys).length + files.names.length;   // รูป + ไฟล์งาน
   if (n === 0 && row.ai_is_job === false) {
     if (row.status === "pending") await autoReject(admin, c.id);
     return;   // คุยเล่น → บอทเงียบ
@@ -212,21 +252,27 @@ async function finishBatchIfDone(admin: Admin, token: string, c: ReplyCandidate)
     replied_at: str(row.replied_at) || null, replied_images: row.replied_images == null ? null : Number(row.replied_images),
     replied_text: row.replied_text === true, image_count: n, has_text: hasText,
   });
-  if (!d.reply) return;
+  if (!d.reply) {
+    if (c.fileFails.length) await lineReply(token, c.replyToken, failReply(c.fileFails));
+    return;
+  }
   let brandName: string | null = null;
   if (row.ai_brand_id) {
     const { data: b } = await admin.from("brands").select("name").eq("id", String(row.ai_brand_id)).maybeSingle();
     brandName = str((b as Rec | null)?.name) || null;
   }
-  await lineReply(token, c.replyToken, buildDesignReply(row, brandName, d.first, d.added));
+  await lineReply(token, c.replyToken, buildDesignReply(row, brandName, d.first, d.added, { ok: files.names, failed: c.fileFails }));
   await admin.from(INBOX_TABLE).update({ replied_at: new Date().toISOString(), replied_images: n, replied_text: hasText }).eq("id", c.id);
 }
 
-async function handleOne(admin: Admin, token: string, ev: LineEvent, names: Map<string, string | null>): Promise<ReplyCandidate | null> {
+async function handleOne(
+  admin: Admin, token: string, ev: LineEvent, names: Map<string, string | null>, deadline: number,
+): Promise<Omit<ReplyCandidate, "fileFails"> | { fail: { name: string; reason: "too_big" | "failed" } } | null> {
   const msgId = str(ev.message?.id);
   const groupId = str(ev.source?.groupId);
   const userId = str(ev.source?.userId) || null;
   const isText = ev.message?.type === "text";
+  const isFile = ev.message?.type === "file";
   // ขึ้นต้น "งานใหม่" = เปิดร่างใหม่ทันที (ตัดคำนำออกจากข้อความที่เก็บ)
   const kw = splitNewJobKeyword(isText ? str(ev.message?.text) : "");
   const text = kw.text.slice(0, 4000);
@@ -235,8 +281,20 @@ async function handleOne(admin: Admin, token: string, ev: LineEvent, names: Map<
   const { data: seen } = await admin.from(INBOX_TABLE).select("id").filter("line_message_ids", "cs", JSON.stringify([msgId])).limit(1);
   if ((seen ?? []).length > 0) return null;
 
+  // ไฟล์งาน: ส่งต่อเข้า Drive (เป็นช่วง) + ลงคลังก่อน แล้วค่อยเข้าร่าง — ไฟล์พลาด = ไม่เกิดร่างเปล่า
+  let file: LineFileResult | null = null;
+  if (isFile) {
+    const k0 = userId ?? "";
+    if (!names.has(k0)) names.set(k0, await lineMemberName(token, groupId, userId ?? undefined));
+    file = await storeLineFile(token, admin, ev, names.get(k0) ?? null, deadline);
+    if (!file.ok) {
+      console.warn("[design-line-inbox] file not stored", file.name, file.reason, file.detail);
+      return { fail: { name: file.name, reason: file.reason } };
+    }
+  }
+
   let key: string | null = null, hash: string | null = null;
-  if (!isText) {
+  if (!isText && !isFile) {
     const img = await fetchLineImage(token, msgId);
     if (!img) return null;   // ดึงไม่ได้ = ข้อความปลอม/หมดอายุ → ไม่บันทึก
     key = await putLineImage(IMAGE_FOLDER, img.bytes, img.type);
@@ -256,6 +314,13 @@ async function handleOne(admin: Admin, token: string, ev: LineEvent, names: Map<
   if (error) { console.error("[design-line-inbox] ingest", error.message); return null; }
   const r = ((data ?? []) as Rec[])[0];
   if (!r || r.duplicate) return null;
+  if (file?.ok) {
+    await linkFileToInbox(admin, file.assetId, String(r.inbox_id), senderName);
+    await writeAudit(admin, {
+      action: "file_add", entityType: INBOX_TABLE, entityId: String(r.inbox_id), actorId: null, actorName: senderName ?? "LINE",
+      metadata: { asset_id: file.assetId, file: file.name, size: Number(ev.message?.fileSize) || null, via: "line" },
+    });
+  }
   // AI / ตีตก / ตอบ ทำทีเดียวตอนจบชุด (finishBatchIfDone)
   return { id: String(r.inbox_id), msgId, replyToken: ev.replyToken };
 }
@@ -306,6 +371,7 @@ function toItem(r: Rec, brandName: Map<string, string>, sheets: Map<string, { co
     converted_by_name: str(r.converted_by_name) || null, converted_at: str(r.converted_at) || null,
     rejected_by: str(r.rejected_by) || null, rejected_at: str(r.rejected_at) || null, reject_reason: str(r.reject_reason) || null,
     dups: [],
+    files: [],
   };
 }
 
@@ -354,6 +420,15 @@ export async function listInbox(admin: Admin, tab: LineInboxTab): Promise<{ item
   }
 
   const items = rows.map((r) => toItem(r, brandName, sheets));
+  if (items.length) {
+    let files = await listInboxFiles(admin, items.map((i) => i.id));
+    // ไฟล์ที่ยังไม่มีพรีวิว (Drive ทำภาพเสร็จทีหลัง) → ขอใหม่ทีละนิด แล้วโหลดรายการไฟล์อีกรอบ
+    const noPreview = [...files.values()].flat().filter((f) => !f.preview_url).map((f) => f.asset_id);
+    if (tab === "pending" && noPreview.length && (await fillFilePreviews(admin, noPreview, 3).catch(() => 0)) > 0) {
+      files = await listInboxFiles(admin, items.map((i) => i.id));
+    }
+    for (const it of items) it.files = files.get(it.id) ?? [];
+  }
   if (tab !== "pending" || items.length === 0) return { items, counts };
 
   // ---- ป้ายอาจซ้ำ ----
@@ -506,15 +581,16 @@ export async function mergeInboxInto(admin: Admin, sourceId: string, targetId: s
   const r = ((data ?? []) as Rec[])[0];
   if (!r?.ok) return { ok: false, error: str(r?.error) || "รวมงานไม่สำเร็จ" };
   const images = Number(r.images) || 0;
+  const files = await moveInboxFiles(admin, sourceId, targetId);
   const target = r.had_text === true ? await readDraftWithAi(admin, targetId, null) : await loadRaw(admin, targetId);
   const label = str(target?.ai_name) || "งานในกล่อง";
   await writeAudit(admin, {
     action: "merge", entityType: INBOX_TABLE, entityId: sourceId, actorId: actor.id, actorName: actor.name,
-    metadata: { into_inbox: targetId, images, text: r.had_text === true },
+    metadata: { into_inbox: targetId, images, files, text: r.had_text === true },
   });
   await writeAudit(admin, {
     action: "merge_in", entityType: INBOX_TABLE, entityId: targetId, actorId: actor.id, actorName: actor.name,
-    metadata: { from_inbox: sourceId, images, text: r.had_text === true },
+    metadata: { from_inbox: sourceId, images, files, text: r.had_text === true },
   });
   return { ok: true, images, target_label: label };
 }

@@ -8,9 +8,11 @@
  *   ไม่ใช่งาน   → กู้คืนได้ · เปิดใบงานแล้ว → กดเปิดดูใบงาน
  * มี "วางเอง" (ข้อความ + รูป) เป็นทางสำรองตอนไลน์มีปัญหา · แอดมินเลือกกลุ่มไลน์ได้ในลิ้นชักเลย (ของกลาง LineGroupSetup)
  * "รวมกับงาน…" = รูปที่ส่งช้าเกิน 5 นาที / คนอื่นส่งช่วย → ย้ายไปร่างอื่น หรือแนบเข้าใบงานที่มีแล้ว (ใบงานจากรายการบนบอร์ด)
+ * ไฟล์งาน (AI/PDF/PSD…) ที่ส่งเป็น "ไฟล์" ในกลุ่ม = ชิปไฟล์ในแถว (ไอคอนชนิดไฟล์/พรีวิว · ชื่อ · ขนาด) + เมนู ⋯ ต่อไฟล์
+ *   ไฟล์ใหญ่เกินที่ไลน์ส่ง → ลากวางในกล่องท้ายลิ้นชัก (ของกลาง DriveUploadBox) = ร่างใหม่ · หรือ "แนบไฟล์งาน…" เข้าร่างเดิม
  * API: /api/design-sheets/line-inbox · เปิดใบงานจริง = POST /api/design-sheets + line_inbox_id
  */
-import { useCallback, useEffect, useMemo, useState, type ClipboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent, type MouseEvent as ReactMouseEvent } from "react";
 import { apiFetch } from "@/lib/api";
 import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
@@ -20,8 +22,10 @@ import { HoverImage } from "@/components/hover-image";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
 import { LineGroupSetup } from "@/components/line-group-setup";
 import { LineConsole } from "@/components/line-console";
+import { FileTypeIcon } from "@/components/file-type-icon";
+import { DriveUploadBox } from "@/components/drive-upload-box";
 import {
-  LINE_INBOX_TAB_LABEL, type AttachImageDest, type AttachToSheetOptions, type AttachUndoToken,
+  LINE_INBOX_TAB_LABEL, fileSizeLabel, type LineInboxFile, type AttachImageDest, type AttachToSheetOptions, type AttachUndoToken,
   type LineInboxItem, type LineInboxTab, type MergeSheetOption,
 } from "@/lib/design-line-inbox-shared";
 import { DateInput } from "@/components/date-input";
@@ -83,6 +87,7 @@ export function LineInboxDrawer({ open, onClose, canEdit, isAdmin, sheets, onCon
   const [setupKey, setSetupKey] = useState(0);
   const [consoleOpen, setConsoleOpen] = useState(false);
   const [mergeFrom, setMergeFrom] = useState<LineInboxItem | null>(null);
+  const [attachTo, setAttachTo] = useState<LineInboxItem | null>(null);
   // 🖱️ คลิกขวา/กดค้างที่รายการ = คำสั่งเดียวกับปุ่มในแถว (ของกลาง components/context-menu)
   const ctx = useContextMenu();
   const rowMenu = (it: LineInboxItem): ContextMenuItem[] => {
@@ -92,11 +97,45 @@ export function LineInboxDrawer({ open, onClose, canEdit, isAdmin, sheets, onCon
     if (it.status === "pending") {
       m.push({ key: "convert", icon: "plus", label: t("เปิดใบงาน", "Open sheet"), shortcut: "Enter", onSelect: () => onConvert(it) });
       m.push({ key: "merge", icon: "link", label: t("รวมกับงาน…", "Merge…"), shortcut: "M", onSelect: () => setMergeFrom(it) });
+      m.push({ key: "attach-file", icon: "upload", label: t("แนบไฟล์งาน…", "Attach work files…"), shortcut: "F", onSelect: () => setAttachTo(it) });
       if (it.ai_error) m.push({ key: "reread", icon: "sparkles", label: t("AI อ่านใหม่", "Re-read"), shortcut: "R", onSelect: () => void act(it, "reread") });
       m.push({ key: "reject", icon: "ban", label: t("ไม่ใช่งาน", "Not a job"), shortcut: "X", danger: true, onSelect: () => void act(it, "reject") });
     }
     if (it.status === "rejected") m.push({ key: "restore", icon: "arrow-back-up", label: t("กู้คืน", "Restore"), shortcut: "U", onSelect: () => void act(it, "restore") });
     return m;
+  };
+
+  /** เมนู ⋯ ของไฟล์ 1 ไฟล์ (กด ⋯ / คลิกขวา / กดค้างที่ชิป) */
+  const fileMenu = (it: LineInboxItem, f: LineInboxFile): ContextMenuItem[] => {
+    const m: ContextMenuItem[] = [
+      { key: "drive", icon: "external-link", label: t("เปิดใน Drive", "Open in Drive"), onSelect: () => { window.open(f.drive_url, "_blank", "noopener"); } },
+      { key: "download", icon: "download", label: t("ดาวน์โหลด", "Download"), onSelect: () => { window.open(`https://drive.google.com/uc?export=download&id=${encodeURIComponent(f.drive_file_id)}`, "_blank", "noopener"); } },
+    ];
+    if (canEdit && it.status === "pending" && busyId !== it.id) {
+      m.push({ key: "remove", icon: "trash", label: t("เอาไฟล์ออกจากงานนี้", "Remove from this job"), danger: true, onSelect: () => void removeFile(it, f) });
+    }
+    return m;
+  };
+  const openFileMenu = (e: ReactMouseEvent, it: LineInboxItem, f: LineInboxFile) => {
+    e.preventDefault(); e.stopPropagation();
+    ctx.open(e, fileMenu(it, f), { title: f.name });
+  };
+  const fileAct = async (it: LineInboxItem, f: LineInboxFile, action: "file_remove" | "file_restore") => {
+    const r = await apiFetch(API, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: it.id, action, asset_id: f.asset_id }) });
+    const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error || t("ทำรายการไม่สำเร็จ", "Action failed"));
+  };
+  /** เอาไฟล์ออก (ไฟล์ใน Drive ไม่ถูกลบ) + ปุ่มย้อนกลับในแจ้งผล */
+  const removeFile = async (it: LineInboxItem, f: LineInboxFile) => {
+    setBusyId(it.id);
+    try {
+      await fileAct(it, f, "file_remove");
+      toast.action(t(`เอา ${f.name} ออกจากงานแล้ว (ไฟล์ใน Drive ยังอยู่)`, `Removed ${f.name} (still in Drive)`), t("ย้อนกลับ", "Undo"), () => {
+        void fileAct(it, f, "file_restore").then(() => { toast.success(t("คืนไฟล์แล้ว", "File restored")); void load(); })
+          .catch((e) => toast.error(e instanceof Error ? e.message : t("ย้อนกลับไม่สำเร็จ", "Undo failed")));
+      }, { ms: 10000 });
+      await load();
+    } catch (e) { toast.error(e instanceof Error ? e.message : t("ทำรายการไม่สำเร็จ", "Action failed")); }
+    finally { setBusyId(null); }
   };
 
   const load = useCallback(async () => {
@@ -174,7 +213,7 @@ export function LineInboxDrawer({ open, onClose, canEdit, isAdmin, sheets, onCon
     <>
       <Drawer open={open} onClose={onClose} size="lg" storageKey="design-line-inbox"
         title={t("งานจากไลน์", "Jobs from LINE")}
-        description={t("ข้อความ + รูปที่ส่งในกลุ่มไลน์ส่งงานออกแบบ — ตรวจแล้วกดเปิดใบงาน", "Messages + images sent in the design LINE group — review, then open a design sheet")}
+        description={t("ข้อความ + รูป + ไฟล์งานที่ส่งในกลุ่มไลน์ส่งงานออกแบบ — ตรวจแล้วกดเปิดใบงาน", "Messages, images + work files sent in the design LINE group — review, then open a design sheet")}
         headerActions={() => (
           <button type="button" onClick={() => void load()} title={t("รีเฟรช", "Refresh")} aria-label={t("รีเฟรช", "Refresh")}
             className="h-8 w-8 inline-flex items-center justify-center rounded-md text-slate-500 hover:bg-slate-100"><Icon name="refresh" /></button>
@@ -215,11 +254,16 @@ export function LineInboxDrawer({ open, onClose, canEdit, isAdmin, sheets, onCon
                   <InboxRow key={it.id} it={it} canEdit={canEdit} busy={busyId === it.id}
                     expanded={!!expanded[it.id]} onToggle={() => setExpanded((m) => ({ ...m, [it.id]: !m[it.id] }))}
                     onConvert={() => onConvert(it)} onAct={(a) => void act(it, a)} onMerge={() => setMergeFrom(it)} onOpenSheet={onOpenSheet}
+                    onFileMenu={(e, f) => openFileMenu(e, it, f)}
                     menuProps={ctx.bind(() => rowMenu(it), { title: it.name ?? undefined })} />
                 ))}
               </ul>
             )}
 
+          {canEdit && tab === "pending" && (
+            <LineFileDrop inboxId={null} onDone={() => { void load(); onChanged(); }}
+              hint={t("ไฟล์งานใหญ่ / ไลน์ส่งไม่ได้ — ลากมาวาง = งานใหม่ (ไฟล์ละไม่เกิน 5GB)", "Big work files the LINE group can't take — drop here = new job (up to 5GB each)")} />
+          )}
           {canEdit && tab === "pending" && <ManualDraft onDone={() => { void load(); onChanged(); }} />}
         </div>
       </Drawer>
@@ -227,15 +271,23 @@ export function LineInboxDrawer({ open, onClose, canEdit, isAdmin, sheets, onCon
         <MergeDialog from={mergeFrom} drafts={items.filter((x) => x.status === "pending" && x.id !== mergeFrom.id)} sheets={sheets}
           busy={busyId === mergeFrom.id} onClose={() => setMergeFrom(null)} onMerge={merge} />
       )}
+      {attachTo && (
+        <ERPModal open onClose={() => setAttachTo(null)} size="md" storageKey="design-line-inbox-attach"
+          title={t("แนบไฟล์งาน", "Attach work files")}
+          description={t(`เข้างาน "${attachTo.name ?? "ร่างนี้"}" · ต้นฉบับเก็บใน Google Drive`, `Into "${attachTo.name ?? "this draft"}" · originals kept in Google Drive`)}>
+          <LineFileDrop inboxId={attachTo.id} onDone={() => { setAttachTo(null); void load(); }} />
+        </ERPModal>
+      )}
       {ctx.element}
       {isAdmin && consoleOpen && <LineConsole open={consoleOpen} onClose={() => { setConsoleOpen(false); setSetupKey((k) => k + 1); }} />}
     </>
   );
 }
 
-function InboxRow({ it, canEdit, busy, expanded, onToggle, onConvert, onAct, onMerge, onOpenSheet, menuProps }: {
+function InboxRow({ it, canEdit, busy, expanded, onToggle, onConvert, onAct, onMerge, onOpenSheet, onFileMenu, menuProps }: {
   it: LineInboxItem; canEdit: boolean; busy: boolean; expanded: boolean; onToggle: () => void;
   onConvert: () => void; onAct: (a: "reject" | "restore" | "reread") => void; onMerge: () => void; onOpenSheet: (id: string) => void;
+  onFileMenu: (e: ReactMouseEvent, f: LineInboxFile) => void;
   /** คลิกขวา/กดค้าง = เมนูคำสั่ง (ctx.bind ของเมนูคลิกขวากลาง) */
   menuProps?: ReturnType<ReturnType<typeof useContextMenu>["bind"]>;
 }) {
@@ -247,7 +299,9 @@ function InboxRow({ it, canEdit, busy, expanded, onToggle, onConvert, onAct, onM
       <div className="flex gap-3">
         <div className="flex shrink-0 gap-1">
           {it.images.length === 0
-            ? <span className="flex h-12 w-12 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-300"><Icon name="image" size={20} /></span>
+            ? it.files[0]
+              ? <span className="flex h-12 w-12 items-center justify-center rounded-lg border border-slate-200 bg-slate-50"><FileTypeIcon ext={it.files[0].ext || it.files[0].name} size={26} /></span>
+              : <span className="flex h-12 w-12 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-300"><Icon name="image" size={20} /></span>
             : it.images.slice(0, 2).map((u) => <HoverImage key={u} url={u} size={48} previewSize={360} rounded="rounded-lg" />)}
           {it.images.length > 2 && <span className="self-end text-[11px] text-slate-400">+{it.images.length - 2}</span>}
         </div>
@@ -262,7 +316,7 @@ function InboxRow({ it, canEdit, busy, expanded, onToggle, onConvert, onAct, onM
             <span>{deadline ? `${t("ส่ง", "Due")} ${deadline}` : t("ไม่มีวันส่ง", "No due date")}</span>
             {it.appointment && <><span>·</span><span>{t("นัด", "Appt")} {shortDate(it.appointment)}</span></>}
             <span>·</span>
-            <span>{it.images.length} {t("รูป", "img")}</span>
+            <span>{it.images.length} {t("รูป", "img")}{it.files.length > 0 && ` · ${it.files.length} ${t("ไฟล์", "file(s)")}`}</span>
             <span>·</span>
             <span>{it.sender_name ?? t("ไม่ทราบชื่อ", "Unknown")} {when(it.last_message_at)}</span>
           </div>
@@ -271,6 +325,11 @@ function InboxRow({ it, canEdit, busy, expanded, onToggle, onConvert, onAct, onM
           )}
           {it.text && longText && (
             <button type="button" onClick={onToggle} className="text-[11px] text-slate-400 underline">{expanded ? t("ย่อ", "Less") : t("ดูข้อความทั้งหมด", "Show all")}</button>
+          )}
+          {it.files.length > 0 && (
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {it.files.map((f) => <FileChip key={f.asset_id} f={f} onMenu={(e) => onFileMenu(e, f)} />)}
+            </div>
           )}
           {it.ai_error && (
             <p className="mt-1 text-[11px] text-rose-600"><Icon name="ai" /> {t("AI อ่านไม่สำเร็จ", "AI read failed")}: {it.ai_error}</p>
@@ -322,6 +381,51 @@ function InboxRow({ it, canEdit, busy, expanded, onToggle, onConvert, onAct, onM
         </div>
       )}
     </li>
+  );
+}
+
+/** ชิปไฟล์งาน: พรีวิว (ถ้ามี) หรือไอคอนชนิดไฟล์ · ชื่อ · ขนาด · ส่งไปที่ไหนแล้ว · ⋯ เมนู (คลิกขวา/กดค้างก็เปิดเมนูเดียวกัน) */
+function FileChip({ f, onMenu }: { f: LineInboxFile; onMenu: (e: ReactMouseEvent) => void }) {
+  const t = useT();
+  return (
+    <span onContextMenu={onMenu} title={f.name}
+      className="inline-flex max-w-full items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 py-1 pl-1 pr-0.5 sm:max-w-[18rem]">
+      {f.preview_url
+        ? <HoverImage url={f.preview_url} size={32} previewSize={360} rounded="rounded-md" />
+        : <span className="flex h-8 w-8 shrink-0 items-center justify-center"><FileTypeIcon ext={f.ext || f.name} size={22} /></span>}
+      <span className="min-w-0 flex-1 leading-tight">
+        <span className="block truncate text-xs font-medium text-slate-700">{f.name}</span>
+        <span className="block truncate text-[10.5px] text-slate-500">
+          {[(f.ext ?? "").toUpperCase(), fileSizeLabel(f.size)].filter(Boolean).join(" · ")}
+          {f.sent_to.length > 0 && <span className="ml-1 text-emerald-700">· {t("ส่งแล้ว", "sent")}: {f.sent_to.map((x) => x.label).join(", ")}</span>}
+        </span>
+      </span>
+      <button type="button" onClick={onMenu} aria-label={t("เมนูไฟล์", "File menu")}
+        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-slate-500 hover:bg-white sm:h-7 sm:w-7"><Icon name="dots-vertical" /></button>
+    </span>
+  );
+}
+
+/**
+ * ลากไฟล์งานวาง / กดแนบ → ต้นฉบับขึ้น Google Drive (ของกลาง DriveUploadBox) → ลงคลัง + เข้าร่าง
+ *   inboxId = เข้าร่างนี้ · null = ไฟล์ชุดเดียวกัน (วางทีเดียว) เปิดเป็นร่างใหม่ 1 ร่าง
+ */
+function LineFileDrop({ inboxId, onDone, hint }: { inboxId: string | null; onDone: () => void; hint?: string }) {
+  const target = useRef<string | null>(inboxId);
+  const post = async (body: Record<string, unknown>) => {
+    const r = await apiFetch(API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
+    if (!r.ok || j.error) throw new Error(j.error || `HTTP ${r.status}`);
+    return j;
+  };
+  return (
+    <DriveUploadBox list={null} hint={hint}
+      startUpload={async (file) => (await post({ step: "file_start", name: file.name, mime: file.type, size: file.size })).data}
+      onFileUploaded={async ({ file, driveFileId }) => {
+        const j = await post({ step: "file_finish", drive_file_id: driveFileId, name: file.name, mime: file.type, size: file.size, inbox_id: target.current });
+        target.current = j.inbox_id ?? target.current;
+      }}
+      onUploaded={() => { target.current = inboxId; onDone(); }} />
   );
 }
 
