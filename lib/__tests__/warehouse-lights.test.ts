@@ -5,10 +5,10 @@ const lamp = (kind: WhFloorItem["kind"], extra: Partial<WhFloorItem> = {}): WhFl
   ({ id: kind, floor_id: "f", kind, label: "", pos_x: 1, pos_y: 1, width: 0.2, depth: 0.2, height: 0.1, elev: 2.8, rot: 0, color: null, levels: 1, bins: 1, ...extra } as WhFloorItem);
 
 describe("หมวดไฟ (รอบ ③ · 2026-12-10)", () => {
-  it("มีโคม 7 แบบ และทุกแบบเป็นโคม (ลอยเพดาน)", () => {
+  it("มีโคม 15 แบบ (รอบ 4 เพิ่มไฟผนัง/ฉุกเฉิน/นอกอาคาร 8 แบบ) และทุกแบบเป็นโคม", () => {
     const lights = ITEM_KINDS.filter((k) => ITEM_DEF[k].light);
     expect(lights).toEqual(expect.arrayContaining(["lamp_strip", "lamp_pendant", "lamp_downlight", "lamp_spot", "lamp_tube"]));
-    expect(lights.length).toBe(7);
+    expect(lights.length).toBe(15);
   });
   it("สีแสงตามเคลวิน: วอร์มออกส้ม · ขาวออกฟ้า · ไม่ตั้ง = 4000", () => {
     expect(lampKelvin({ kelvin: null })).toBe(4000);

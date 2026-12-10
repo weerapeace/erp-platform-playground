@@ -386,6 +386,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   const [lenUnit, setLenUnit] = useUserPref<LenUnit>("warehouse3d_len_unit", "m", (v) => (isLenUnit(v) ? v : null));
   const lenCtx = useMemo(() => ({ unit: lenUnit, setUnit: setLenUnit }), [lenUnit, setLenUnit]);
   const [qualityPref, setQualityPref] = useUserPref<StageQuality | null>("warehouse3d_quality", null, (v) => (v === "low" || v === "mid" || v === "high" ? v : null));
+  const [camCones, setCamCones] = useUserPref<boolean>("warehouse3d_cam_cones", false, (v) => (typeof v === "boolean" ? v : null));
   const [lightOffMap, setLightOffMap] = useUserPref<Record<string, string[]>>("warehouse3d_light_off", {}, (v) => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, string[]> : null));
   const [coarse, setCoarse] = useState(false);
   useEffect(() => { setCoarse(typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches); }, []);
@@ -420,7 +421,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   const model = useMemo(() => {
     if (!data || !site) return null;
     const t = pickTree(data);
-    const o = { modelUrls, editable, stockZones: data.stockZones, zoneColors: data.zoneColors ?? {}, zoneFilter, selected: sel, multi, snap: snapStep, minAisle: MIN_AISLE, mobileGap, boxes: data.boxes ?? [], binItems: data.binItems ?? [], hits: [...searchHits, ...(paintFocus && floor ? data.zones.filter((z) => z.floor_id === floor.id && z.kind === "paint" && `${z.label}|${paintZoneColor(z, data.stockZones, data.zoneColors ?? {})}` === paintFocus).map((z) => z.id) : [])], fullWalls, erasing: editable && tool === "erase", hidePaint, lit: lightActive ? { off: offZones } : null, countTint: nav.level === "floor" && countTint ? { bins: countTint.bins, pendingOnly: countTint.pendingOnly } : null };
+    const o = { modelUrls, camCones, editable, stockZones: data.stockZones, zoneColors: data.zoneColors ?? {}, zoneFilter, selected: sel, multi, snap: snapStep, minAisle: MIN_AISLE, mobileGap, boxes: data.boxes ?? [], binItems: data.binItems ?? [], hits: [...searchHits, ...(paintFocus && floor ? data.zones.filter((z) => z.floor_id === floor.id && z.kind === "paint" && `${z.label}|${paintZoneColor(z, data.stockZones, data.zoneColors ?? {})}` === paintFocus).map((z) => z.id) : [])], fullWalls, erasing: editable && tool === "erase", hidePaint, lit: lightActive ? { off: offZones } : null, countTint: nav.level === "floor" && countTint ? { bins: countTint.bins, pendingOnly: countTint.pendingOnly } : null };
     if (nav.level === "floor" && floor && preview && preview.floor_id === floor.id) {
       // พรีวิวเวอร์ชัน: วาดผังในเวอร์ชันนั้น · กรอบส้ม = จะเปลี่ยน/ได้คืน · แผ่นแดง = จะหายไป (ข้อเสนอ 2)
       const cur = floorSnapshot(t, floor.id), ver = preview.snapshot;
@@ -441,7 +442,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     if (nav.level === "floor" && floor) return floorModel(t, floor.id, { ...o, park: editable });
     if (nav.level === "building" && building) return buildingModel(t, building.id, o);
     return siteModel(t, site.id, { ...o, night: siteNight ? { lit: litFloors } : null, peekFloor: editable ? null : peek });
-  }, [data, site, building, floor, nav.level, editable, zoneFilter, sel, multi, snapStep, preview, mobileGap, searchHits, draft, compareOn, realView, fullWalls, lightActive, offZones, countTint, siteNight, litFloors, peek, tool, hidePaint, paintFocus, modelUrlsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [data, site, building, floor, nav.level, editable, zoneFilter, sel, multi, snapStep, preview, mobileGap, searchHits, draft, compareOn, realView, fullWalls, lightActive, offZones, countTint, siteNight, litFloors, peek, tool, hidePaint, paintFocus, modelUrlsKey, camCones]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ฉากแสง + แผนที่ความสว่าง + ช่องมืด (คิดจากผังชั้นที่เห็นอยู่ · ร่างก็ได้)
   const lightCalc = useMemo(() => {
@@ -585,7 +586,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   const heldBase = (h: HoldSpec) => {
     if (h.kind === "box") { const b = liveBox(h.box.id) ?? h.box; return { w: b.w_cm / 100, d: b.d_cm / 100, h: b.h_cm / 100 }; }
     if (h.kind === "stack") return { w: h.stack.width, d: h.stack.depth, h: Math.max(0.15, stackHeight(boxesOfStack(dataRef.current?.boxes ?? [], h.stack.id)) + 0.05) };
-    if (h.kind === "part") { const d = PART_DEFAULT[h.key], sd = hasStyles(h.key) && h.style ? styleDef(h.key, h.style) : null; return { w: sd && h.key !== "wall" ? sd.w : d.w, d: d.d, h: h.key === "stairs" ? 1.6 : h.key === "window" ? (sd ? sd.sill + sd.h : 1.4) : h.key === "door" ? (sd?.h ?? 2.1) : 2.4 }; }
+    if (h.kind === "part") { const d = PART_DEFAULT[h.key], sd = hasStyles(h.key) && h.style ? styleDef(h.key, h.style) : null; return { w: sd && h.key !== "wall" ? sd.w : d.w, d: sd?.d ?? d.d, h: h.key === "stairs" ? 1.6 : h.key === "window" ? (sd ? sd.sill + sd.h : 1.4) : h.key === "door" ? (sd?.h ?? 2.1) : 2.4 }; }
     if (h.kind === "item") { const d = ITEM_DEF[h.key], ov = h.over; return { w: Math.min(ov?.w ?? d.w, area.w), d: Math.min(ov?.d ?? d.d, area.d), h: ov?.h ?? d.h }; }
     if (h.kind === "tpl") return { w: Math.min(h.tpl.width, area.w), d: Math.min(h.tpl.depth, area.d), h: 2 };
     if (h.kind === "group") return { w: h.g.w, d: h.g.d, h: h.g.h };
@@ -1531,7 +1532,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     addPart: (kind: WhPartKind, at?: PlaceSpot, style?: string) => {
       if (!floor) return;
       const sd = hasStyles(kind) && style ? styleDef(kind, style) : null;
-      const def = sd && kind !== "wall" ? { w: sd.w, d: PART_DEFAULT[kind].d } : PART_DEFAULT[kind];
+      const def = sd && kind !== "wall" ? { w: sd.w, d: sd.d ?? PART_DEFAULT[kind].d } : PART_DEFAULT[kind];
       let rect: { pos_x: number; pos_y: number; width: number; depth: number } | null = at ? { pos_x: at.pos_x, pos_y: at.pos_y, width: at.width, depth: at.depth } : null;
       if (rect) { /* วางจากของที่ถือ (ตรวจแล้วตอนวาง) */ }
       else if (isOpening(kind)) {
@@ -2672,6 +2673,12 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                       <button type="button" onClick={() => setFullWalls((v) => !v)} aria-pressed={fullWalls} title={fullWalls ? "ผนังเตี้ย (เห็นข้างในชัด)" : "ผนังเต็มความสูง — ด้านที่หันเข้ากล้องโปร่งเอง"}
                         className={`flex h-8 items-center gap-1 rounded-lg border px-2 text-xs shadow-sm ${fullWalls ? "border-violet-300 bg-violet-50 text-violet-700" : "border-slate-200 bg-white/95 text-slate-700 hover:bg-slate-50"}`}>
                         <Icon value="i:wall" />{fullWalls ? "ผนังเต็ม" : "ผนังเตี้ย"}
+                      </button>
+                    )}
+                    {nav.level === "floor" && floor && data?.items.some((x) => x.floor_id === floor.id && x.ref?.startsWith("cam-") && x.ref !== "cam-nvr" && x.ref !== "cam-monitor") && (
+                      <button type="button" onClick={() => setCamCones(!camCones)} aria-pressed={camCones} title={tr("โชว์มุมที่กล้องวงจรปิดมองเห็นบนพื้น — ช่วงที่ไม่มีสีส้ม = จุดบอด", "Show what each CCTV camera covers — areas without orange are blind spots")}
+                        className={`flex h-8 items-center gap-1 rounded-lg border px-2 text-xs shadow-sm ${camCones ? "border-amber-300 bg-amber-50 text-amber-700" : "border-slate-200 bg-white/95 text-slate-700 hover:bg-slate-50"}`}>
+                        <Icon name="eye" /><span className="hidden md:inline">{tr("มุมกล้อง", "Camera view")}</span>
                       </button>
                     )}
                     <BoardFullscreenButton on={fs.on} onToggle={fs.toggle} />

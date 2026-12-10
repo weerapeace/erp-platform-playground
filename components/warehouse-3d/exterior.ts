@@ -161,7 +161,8 @@ export function drawBuildingExterior(b: WhBuilding, floors: WhFloor[], partsOf: 
       out.boxes.push(faceBox(b, w.face, w.a - 0.06, w.len + 0.12, z + w.sill - (w.door ? 0 : 0.06), h + (w.door ? 0.06 : 0.12), 0.04, 0, frame, { pick, dragId }));
       if (w.door) {
         // แบบประตู (2026-12-10): ม้วนเหล็ก = ลอนแนวนอน · กระจก = ใส · เหล็ก = เทา · บานเปิด = ไม้
-        const dc = w.style === "glass" ? (o.night ? GLASS_NIGHT : GLASS_DAY) : w.style === "roller" || w.style === "steel_hinged" || w.style === "steel_sliding" ? "#8E8C85" : DOOR_C;
+        // รอบ 4: หนีไฟ = แดง · ช่องโล่ง = มืด (มองเข้าไปข้างใน)
+        const dc = w.style === "glass" ? (o.night ? GLASS_NIGHT : GLASS_DAY) : w.style === "roller" || w.style === "steel_hinged" || w.style === "steel_sliding" ? "#8E8C85" : w.style === "fire" ? "#B91C1C" : w.style === "open" ? "#2C2C2A" : DOOR_C;
         out.boxes.push(faceBox(b, w.face, w.a, w.len, z + w.sill, h, 0.04, 0.03, o.night ? shade(dc, -0.4) : dc, { pick, dragId }));
         if (w.style === "roller") for (let k = 0.3; k < h - 0.1; k += 0.3) out.boxes.push(faceBox(b, w.face, w.a, w.len, z + w.sill + k, 0.025, 0.02, 0.07, frame, { pick, dragId }));
         else if (w.len > 1.6) out.boxes.push(faceBox(b, w.face, w.a + w.len / 2 - 0.02, 0.04, z, h, 0.02, 0.07, frame, { pick, dragId }));

@@ -49,3 +49,51 @@ describe("คลังเฟอร์นิเจอร์ของคลัง 
     expect(n(6)).toBe(n(3) + 3);
   });
 });
+
+describe("รอบ 4: ประตู·หน้าต่าง·ผนัง·บันได·ไฟ", () => {
+  it("แบบใหม่เข้าคลังครบ + มีชื่ออังกฤษ · บันไดทุกแบบมีขนาดตั้งต้น", async () => {
+    const { PART_STYLES, styleDef, wallGlassFrom, cleanPart } = await import("@/lib/warehouse-layout");
+    const ids = new Set(libraryEntries().map((e) => e.id));
+    for (const id of ["part:door:double", "part:door:fire", "part:door:open", "part:window:fixed", "wstyle:smart", "wstyle:half", "wstyle:fence", "part:stairs:landing", "part:stairs:ramp", "part:stairs:lift", "item:lamp_exit", "item:lamp_pole"]) expect(ids.has(id), id).toBe(true);
+    expect(PART_STYLES.stairs.every((s) => s.d > 0)).toBe(true);
+    expect(styleDef("stairs", "lift")).toMatchObject({ w: 2, d: 2 });
+    expect(wallGlassFrom({ kind: "wall", style: "smart" })).toBe(1.2);
+    expect(wallGlassFrom({ kind: "wall", style: "fence" })).toBeNull();
+    expect(cleanPart({ id: "s", floor_id: "f", kind: "stairs", label: "", pos_x: 1, pos_y: 1, width: 2, depth: 2, style: "lift" })?.style).toBe("lift");
+  });
+  it("ไฟติดผนังดูดผนัง + ยังเป็นโคม (นับวัตต์) · เสาไฟลอยไม่กันพื้น", () => {
+    expect(ITEM_DEF.lamp_exit.wall && ITEM_DEF.lamp_exit.light).toBeTruthy();
+    expect(isRaisedWallItem(mk({ kind: "lamp_pole", elev: 6 }))).toBe(true);
+    expect(itemElevation(mk({ kind: "lamp_flood", elev: 3 }), [], [])).toBe(3);
+  });
+});
+
+describe("รอบ 4: วาด 3D แบบใหม่ไม่พัง", () => {
+  const base = { sites: [], buildings: [{ id: "b", site_id: "s", code: "A", name: "A", pos_x: 0, pos_y: 0, width: 12, depth: 8, sort: 0 }], floors: [{ id: "f", building_id: "b", name: "1F", sort: 0 }], racks: [], zones: [] };
+  const opts = { editable: true, stockZones: [], zoneFilter: null };
+  it("ประตู/หน้าต่าง/ผนัง/บันไดทุกแบบ วาดได้", () => {
+    const parts = [
+      ...["double", "sliding", "fire", "open"].map((s, i) => ({ id: `d${i}`, floor_id: "f", kind: "door", label: "", pos_x: 1 + i * 2.5, pos_y: -0.2, width: 1.6, depth: 0.2, style: s })),
+      { id: "w1", floor_id: "f", kind: "window", label: "", pos_x: 2, pos_y: 8, width: 1.2, depth: 0.2, style: "fixed" },
+      ...["smart", "half", "fence"].map((s, i) => ({ id: `iw${i}`, floor_id: "f", kind: "wall", label: "", pos_x: 1 + i * 3.5, pos_y: 4, width: 3, depth: 0.15, style: s })),
+      ...["landing", "ramp", "lift"].map((s, i) => ({ id: `s${i}`, floor_id: "f", kind: "stairs", label: "", pos_x: 1 + i * 3.5, pos_y: 4.5, width: 2.5, depth: 3, style: s })),
+    ];
+    const m = floorModel({ ...base, parts, items: [] } as unknown as WhLayoutTree, "f", opts);
+    for (const p of parts) expect(m.boxes.some((b) => b.pick === `p:${p.id}`), p.id).toBe(true);
+  });
+  it("กล้องเปิดมุมมอง = มีพัดบนพื้น ไม่ล้นนอกตึก · ปิด = ไม่มี", () => {
+    const cam = mk({ id: "c", kind: "obj_ceil", ref: "cam-dome", pos_x: 1, pos_y: 1, width: 0.13, depth: 0.13, height: 0.1, elev: 2.7 });
+    const n = (on: boolean) => floorModel({ ...base, parts: [], items: [cam] } as unknown as WhLayoutTree, "f", { ...opts, editable: false, camCones: on }).boxes.filter((b) => b.color === "#F59E0B");
+    expect(n(false)).toHaveLength(0);
+    const on = n(true);
+    expect(on.length).toBeGreaterThan(5);
+    expect(on.every((b) => b.x >= 0 && b.y >= 0 && b.x + b.w <= 12 + 1e-6 && b.y + b.d <= 8 + 1e-6 && b.z < 0.1)).toBe(true);
+  });
+  it("โคมใหม่ทุกแบบวาดได้", () => {
+    const kinds = ["lamp_wall", "lamp_under", "lamp_task", "lamp_emergency", "lamp_exit", "lamp_pole", "lamp_flood", "lamp_bollard"] as const;
+    const items = kinds.map((k, i) => mk({ id: k, kind: k, pos_x: 1 + i, pos_y: 2, width: 0.3, depth: 0.15, height: 0.2, elev: ITEM_DEF[k].light!.elev }));
+    const m = floorModel({ ...base, parts: [], items } as unknown as WhLayoutTree, "f", opts);
+    for (const k of kinds) expect(m.boxes.some((b) => b.pick === `i:${k}`), k).toBe(true);
+    expect(m.boxes.some((b) => b.pick === "i:lamp_pole" && b.z < 0.01)).toBe(true);   // เสาลงถึงพื้น
+  });
+});

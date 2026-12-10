@@ -18,7 +18,7 @@ export type DarkRow = { key: string; label: string; lux: number; onGo: () => voi
 
 const MONTHS = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
 const NORTH = [{ v: 0, l: "บน" }, { v: 45, l: "ขวาบน" }, { v: 90, l: "ขวา" }, { v: 135, l: "ขวาล่าง" }, { v: 180, l: "ล่าง" }, { v: 225, l: "ซ้ายล่าง" }, { v: 270, l: "ซ้าย" }, { v: 315, l: "ซ้ายบน" }];
-const LAMPS: WhItemKind[] = ["lamp_tube", "lamp_panel", "lamp_highbay", "lamp_strip", "lamp_pendant", "lamp_downlight", "lamp_spot"];
+const LAMPS: WhItemKind[] = ["lamp_tube", "lamp_panel", "lamp_highbay", "lamp_strip", "lamp_pendant", "lamp_downlight", "lamp_spot", "lamp_wall", "lamp_under", "lamp_task", "lamp_emergency", "lamp_exit", "lamp_pole", "lamp_flood", "lamp_bollard"];
 const DAYS = Array.from({ length: 31 }, (_, i) => i + 1);
 /** วันที่ + เดือน (มุมแดดรายวัน) */
 function DateSelect({ month, day, onChange }: { month: number; day?: number; onChange: (p: { month?: number; day?: number }) => void }) {

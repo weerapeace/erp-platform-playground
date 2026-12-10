@@ -64,6 +64,7 @@ export const ITEM_CAT: Record<WhItemKind, string> = {
   extinguisher: "safety", wall_extinguisher: "safety", nogo_sign: "safety",
   cart: "whgear", pallet: "whgear", box_stack: "whgear", scale: "whgear", trash_bin: "whgear", railing: "whgear", stanchion: "whgear",
   lamp_tube: "ceiling", lamp_panel: "ceiling", lamp_highbay: "ceiling", lamp_strip: "ceiling", lamp_pendant: "ceiling", lamp_downlight: "ceiling", lamp_spot: "ceiling",
+  lamp_wall: "wallspot", lamp_under: "wallspot", lamp_task: "wallspot", lamp_emergency: "emergency", lamp_exit: "emergency", lamp_pole: "outdoor", lamp_flood: "outdoor", lamp_bollard: "outdoor",
   shop: "shop", model: "mymodel",
   obj: "", obj_table: "", obj_desk: "", obj_wall: "", obj_ceil: "",   // หมวดตามรายการในคลังเฟอร์นิเจอร์
 };
@@ -78,6 +79,7 @@ export const ITEM_EN: Record<WhItemKind, string> = {
   wall_hanger: "Wall-mounted rail", wall_extinguisher: "Wall extinguisher",
   lamp_tube: "LED tube light", lamp_panel: "LED panel", lamp_highbay: "High-bay lamp", lamp_strip: "LED strip / track light",
   lamp_pendant: "Pendant lamp", lamp_downlight: "Downlight", lamp_spot: "Spotlight",
+  lamp_wall: "Wall lamp", lamp_under: "Under-shelf light", lamp_task: "Task / QC lamp", lamp_emergency: "Emergency light", lamp_exit: "Lit exit sign", lamp_pole: "Yard pole light", lamp_flood: "Floodlight", lamp_bollard: "Path bollard light",
   shop: "Shop fixture", model: "3D model",
   obj: "Object", obj_table: "Table / low unit", obj_desk: "Desk item", obj_wall: "Wall item", obj_ceil: "Ceiling item",
 };
@@ -115,6 +117,10 @@ export const PART_STYLE_EN: Record<string, string> = {
   "door:hinged": "Hinged door", "door:roller": "Roller shutter", "door:glass": "Glass door", "door:steel_hinged": "Steel door", "door:steel_sliding": "Steel sliding door",
   "window:sliding": "Sliding window", "window:awning": "Awning window", "window:strip": "Strip window", "window:louver": "Louvre window", "window:picture": "Picture window",
   "wall:solid": "Solid wall", "wall:glass": "Full glass wall", "wall:half_glass": "Glass top, solid bottom",
+  "door:double": "Double door", "door:sliding": "Sliding door", "door:fire": "Fire exit door", "door:open": "Open doorway (no leaf)",
+  "window:fixed": "Fixed window",
+  "wall:smart": "Glass top, smart board bottom", "wall:half": "Half-height wall (1.1 m)", "wall:fence": "Fence / mesh",
+  "stairs:straight": "Straight stairs", "stairs:landing": "U-turn stairs (landing)", "stairs:ramp": "Ramp", "stairs:lift": "Freight lift",
 };
 export const PART_KIND_EN: Record<WhPartKind, string> = { wall: "Wall", column: "Column", door: "Door", window: "Window", stairs: "Stairs", gap: "Opening" };
 
@@ -195,6 +201,10 @@ export function libraryEntries(extra: LibEntry[] = []): LibEntry[] {
   }
   for (const k of ["wall", "column", "stairs"] as const) {
     out.push({ id: `part:${k}`, mode: "open", cat: "struct", th: PART_KIND_LABEL[k], en: PART_KIND_EN[k], act: { t: "part", kind: k }, glyph: k });
+  }
+  // บันไดแบบอื่น (รอบ 4) · แบบแรก = "บันได" ด้านบน
+  for (const st of PART_STYLES.stairs.slice(1)) {
+    out.push({ id: `part:stairs:${st.key}`, mode: "open", cat: "struct", th: st.label, en: PART_STYLE_EN[`stairs:${st.key}`] ?? st.label, act: { t: "part", kind: "stairs", style: st.key }, glyph: `stairs:${st.key}` });
   }
   out.push(...extra);
   const order = new Map(LIB_CATS.map((c, i) => [c.key, i]));

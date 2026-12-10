@@ -984,7 +984,7 @@ function PartCard({ part, api, head, snap, fullWalls, onFullWalls, windowCount =
                   onClick={() => cur !== st.key && api.updatePart(part.id, kind === "window" ? { style: st.key, sill_h: st.sill, height: st.h } : kind === "door" ? { style: st.key, height: st.h } : { style: st.key }, `เปลี่ยนเป็น${st.label}`)} />
               ))}
             </div>
-            {kind !== "wall" && <p className="mt-0.5 text-[11px] text-slate-400">เปลี่ยนแบบ = ความสูงเปลี่ยนเป็นค่าตั้งต้นของแบบนั้น (ความกว้างเท่าเดิม · ย้อนได้ Ctrl+Z)</p>}
+            {(kind === "window" || kind === "door") && <p className="mt-0.5 text-[11px] text-slate-400">เปลี่ยนแบบ = ความสูงเปลี่ยนเป็นค่าตั้งต้นของแบบนั้น (ความกว้างเท่าเดิม · ย้อนได้ Ctrl+Z)</p>}
           </div>
         );
       })()}

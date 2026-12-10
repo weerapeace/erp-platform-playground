@@ -23,8 +23,9 @@ describe("แบบประตู/หน้าต่าง/ผนัง (2026-1
     expect(isSlidingDoor({ kind: "door", style: "roller" })).toBe(true);
     expect(isSlidingDoor({ kind: "door", style: "glass" })).toBe(false);
     expect(styleDef("window", "strip")).toMatchObject({ sill: 2, h: 0.5 });
-    expect(PART_STYLES.door).toHaveLength(5);
-    expect(PART_STYLES.window).toHaveLength(5);
+    expect(PART_STYLES.door).toHaveLength(9);   // รอบ 4: บานคู่ · บานเลื่อน · หนีไฟ · ช่องโล่ง
+    expect(isSlidingDoor({ kind: "door", style: "open" })).toBe(true);
+    expect(PART_STYLES.window).toHaveLength(6);
   });
   it("เปลี่ยนแบบ = ผังนับว่าเปลี่ยน (จดเวอร์ชันได้)", () => {
     const p = { id: "a", floor_id: "f", kind: "door" as const, label: "", pos_x: 1, pos_y: 0, width: 1, depth: 0.2 };

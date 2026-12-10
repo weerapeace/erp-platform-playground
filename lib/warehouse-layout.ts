@@ -55,6 +55,7 @@ export const PART_STYLES = {
     { key: "strip", label: "ช่องแสงยาว", short: "ช่องแสงยาว", w: 3, sill: 2.0, h: 0.5 },
     { key: "louver", label: "บานเกล็ด", short: "บานเกล็ด", w: 0.8, sill: 1.0, h: 1.0 },
     { key: "picture", label: "กระจกบานใหญ่", short: "กระจกใหญ่", w: 2.4, sill: 0.2, h: 2.2 },
+    { key: "fixed", label: "บานติดตาย", short: "ติดตาย", w: 1.2, sill: 0.8, h: 1.2 },
   ],
   door: [
     { key: "hinged", label: "บานเปิด", short: "บานเปิด", w: 1, sill: 0, h: 2.1 },
@@ -62,15 +63,30 @@ export const PART_STYLES = {
     { key: "glass", label: "ประตูกระจก", short: "กระจก", w: 1.6, sill: 0, h: 2.1 },
     { key: "steel_hinged", label: "เหล็กบานพับ", short: "เหล็กบานพับ", w: 1, sill: 0, h: 2.1 },
     { key: "steel_sliding", label: "เหล็กบานเลื่อน", short: "เหล็กเลื่อน", w: 2.4, sill: 0, h: 2.4 },
+    // รอบ 4 (2026-12-10)
+    { key: "double", label: "บานเปิดคู่", short: "บานคู่", w: 1.8, sill: 0, h: 2.1 },
+    { key: "sliding", label: "บานเลื่อน", short: "บานเลื่อน", w: 1.8, sill: 0, h: 2.1 },
+    { key: "fire", label: "ประตูหนีไฟ", short: "หนีไฟ", w: 1.0, sill: 0, h: 2.1 },
+    { key: "open", label: "ช่องประตูโล่ง (ไม่มีบาน)", short: "ช่องโล่ง", w: 1.2, sill: 0, h: 2.4 },
   ],
   wall: [
     { key: "solid", label: "ทึบ", short: "ทึบ", w: 3, sill: 0, h: 0 },
     { key: "glass", label: "กระจกเต็ม", short: "กระจกเต็ม", w: 3, sill: 0, h: 0 },
     { key: "half_glass", label: "กระจกครึ่งบน", short: "กระจกครึ่งบน", w: 3, sill: 0, h: 0 },
+    { key: "smart", label: "กระจกบน + สมาร์ทบอร์ดล่าง", short: "สมาร์ทบอร์ด", w: 3, sill: 0, h: 0 },
+    { key: "half", label: "ครึ่งตัว (เตี้ย 1.1 ม.)", short: "ครึ่งตัว", w: 3, sill: 0, h: 0 },
+    { key: "fence", label: "รั้ว / ตะแกรง", short: "รั้ว·ตะแกรง", w: 3, sill: 0, h: 0 },
+  ],
+  // บันได (รอบ 4): ทุกแบบเชื่อมชั้นบนเหมือนกัน · d = ความลึกตั้งต้น
+  stairs: [
+    { key: "straight", label: "บันไดตรง", short: "ตรง", w: 1.2, sill: 0, h: 0, d: 3 },
+    { key: "landing", label: "บันไดหักกลาง (มีชานพัก)", short: "หักกลาง", w: 2.6, sill: 0, h: 0, d: 3 },
+    { key: "ramp", label: "ทางลาด", short: "ทางลาด", w: 1.5, sill: 0, h: 0, d: 6 },
+    { key: "lift", label: "ลิฟต์ขนของ", short: "ลิฟต์", w: 2, sill: 0, h: 0, d: 2 },
   ],
 } as const;
 export type StyledKind = keyof typeof PART_STYLES;
-export const hasStyles = (k: WhPartKind): k is StyledKind => k === "window" || k === "door" || k === "wall";
+export const hasStyles = (k: WhPartKind): k is StyledKind => k === "window" || k === "door" || k === "wall" || k === "stairs";
 /** แบบที่ใช้จริง (ค่าว่าง/ไม่รู้จัก = แบบแรก) · ชนิดที่ไม่มีแบบ = null */
 export function partStyle(p: Pick<WhFloorPart, "kind" | "style">): string | null {
   if (!hasStyles(p.kind)) return null;
@@ -78,7 +94,7 @@ export function partStyle(p: Pick<WhFloorPart, "kind" | "style">): string | null
   return list.find((x) => x.key === p.style)?.key ?? list[0].key;
 }
 export function styleDef(kind: StyledKind, key: string | null | undefined) {
-  const list = PART_STYLES[kind] as readonly { key: string; label: string; w: number; sill: number; h: number }[];
+  const list = PART_STYLES[kind] as readonly { key: string; label: string; w: number; sill: number; h: number; d?: number }[];
   return list.find((x) => x.key === key) ?? list[0];
 }
 /** ชั้นถัดขึ้นไป (dir 1) / ลงมา (dir -1) ในตึกเดียวกัน เรียงตามลำดับชั้น · ไม่มี = null */
@@ -107,11 +123,11 @@ export function upperStairClash(tree: Pick<WhLayoutTree, "floors" | "parts" | "r
   return zn ? (zn.label || ZONE_KIND_LABEL.pack) : null;
 }
 /** ประตูที่ไม่มีบานกวาด (ม้วน/เลื่อน) — ยังเว้นหน้าประตูไว้ แต่ไม่วาดบาน */
-export const isSlidingDoor = (p: Pick<WhFloorPart, "kind" | "style">) => p.kind === "door" && (p.style === "roller" || p.style === "steel_sliding");
+export const isSlidingDoor = (p: Pick<WhFloorPart, "kind" | "style">) => p.kind === "door" && (p.style === "roller" || p.style === "steel_sliding" || p.style === "sliding" || p.style === "open");
 /** ผนังกระจก: ขอบล่างทึบสูงเท่าไหร่ (กระจกเต็ม = 0 · ครึ่งบน = 1.0 ม.) · ทึบ = null */
 export function wallGlassFrom(p: Pick<WhFloorPart, "kind" | "style">): number | null {
   const s = partStyle(p);
-  return p.kind !== "wall" || s === "solid" ? null : s === "glass" ? 0 : 1.0;
+  return p.kind !== "wall" || s === "solid" || s === "half" || s === "fence" ? null : s === "glass" ? 0 : s === "smart" ? 1.2 : 1.0;
 }
 /** ความสูงหน้าต่าง/ประตูเริ่มต้น (ม.) */
 export const OPENING_DEFAULT = { window: { sill: 0.8, h: 1.2 }, door: { sill: 0, h: 2.1 } } as const;
@@ -717,6 +733,7 @@ export type WhItemKind =
   | "lamp_tube" | "lamp_panel" | "lamp_highbay"
   // หมวดไฟ (รอบ ③ · 2026-12-10): LED ยาว/รางไฟ · โคมห้อย · ดาวน์ไลท์ · สปอตไลท์
   | "lamp_strip" | "lamp_pendant" | "lamp_downlight" | "lamp_spot"
+  | "lamp_wall" | "lamp_under" | "lamp_task" | "lamp_emergency" | "lamp_exit" | "lamp_pole" | "lamp_flood" | "lamp_bollard"
   // คลังกลางร่วมกับแอปจัดร้าน (2026-12-10): ของร้าน (ref = รหัสคลังแอปจัดร้าน) · โมเดล .glb ที่อัปโหลด (ref = id คลังโมเดล)
   | "shop" | "model"
   // คลังเฟอร์นิเจอร์ของคลัง (lib/warehouse-catalog · ref = key) แยกตามการติดตั้ง — ใช้กติกาชน/ดูดผนัง/วางบนโต๊ะของชนิดนั้น
@@ -811,6 +828,15 @@ export const ITEM_DEF: Record<WhItemKind, ItemDef> = {
   lamp_pendant: { label: "โคมห้อย", icon: "bulb", w: 0.4, d: 0.4, h: 0.6, color: "#444441", light: { watts: 30, elev: 2.2, eff: 90, angle: 1.1 } },
   lamp_downlight: { label: "ดาวน์ไลท์ (โคมเพดาน)", icon: "bulb", w: 0.2, d: 0.2, h: 0.06, color: "#F1EFE8", light: { watts: 12, elev: 2.8, eff: 90, angle: 0.9 } },
   lamp_spot: { label: "สปอตไลท์", icon: "bulb", w: 0.15, d: 0.15, h: 0.2, color: "#2C2C2A", light: { watts: 10, elev: 2.6, eff: 80, angle: 0.45 } },
+  // รอบ 4 (2026-12-10): ไฟผนัง/เฉพาะจุด · ฉุกเฉิน · นอกอาคาร — ที่มี wall = ดูดติดผนังเอง
+  lamp_wall: { label: "โคมติดผนัง", icon: "bulb", w: 0.3, d: 0.15, h: 0.2, color: "#F1EFE8", light: { watts: 15, elev: 2.2, eff: 90, angle: 1.0 }, wall: { elev: 2.2 } },
+  lamp_under: { label: "ไฟใต้ชั้น/ใต้ตู้", icon: "bulb", w: 1.0, d: 0.06, h: 0.03, color: "#E8E6E0", light: { watts: 10, elev: 1.6, eff: 100, angle: 1.0 } },
+  lamp_task: { label: "โคมโต๊ะ QC/งานละเอียด", icon: "bulb", w: 1.2, d: 0.2, h: 0.05, color: "#F1EFE8", light: { watts: 30, elev: 1.5, eff: 110, angle: 0.8 } },
+  lamp_emergency: { label: "ไฟฉุกเฉิน", icon: "alert-triangle", w: 0.35, d: 0.12, h: 0.12, color: "#F5F5F4", light: { watts: 6, elev: 2.4, eff: 80 }, wall: { elev: 2.4 } },
+  lamp_exit: { label: "ป้ายทางออกฉุกเฉิน (มีไฟ)", icon: "alert-triangle", w: 0.36, d: 0.05, h: 0.18, color: "#15803D", light: { watts: 3, elev: 2.3, eff: 40 }, wall: { elev: 2.3 } },
+  lamp_pole: { label: "เสาไฟลาน", icon: "bulb", w: 0.5, d: 0.5, h: 0.3, color: "#444441", light: { watts: 100, elev: 6, eff: 120 } },
+  lamp_flood: { label: "ฟลัดไลท์", icon: "bulb", w: 0.35, d: 0.14, h: 0.28, color: "#2C2C2A", light: { watts: 100, elev: 3, eff: 110, angle: 0.8 }, wall: { elev: 3 } },
+  lamp_bollard: { label: "ไฟทางเดิน (เสาเตี้ย)", icon: "bulb", w: 0.15, d: 0.15, h: 0.15, color: "#444441", light: { watts: 8, elev: 1, eff: 70 } },
   shop: { label: "ของตกแต่งร้าน", icon: "building-store", w: 1, d: 0.5, h: 1, color: "#C8B8A2", catalog: true },
   model: { label: "โมเดล 3D", icon: "box", w: 1, d: 0.5, h: 1, color: "#E7E5E4", catalog: true },
   obj: { label: "วัตถุ", icon: "box", w: 1, d: 0.5, h: 1, color: "#D6D3D1", ref: true },

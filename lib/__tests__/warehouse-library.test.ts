@@ -22,7 +22,7 @@ describe("คลังวัตถุ 3 โหมด (2026-12-10)", () => {
     expect(all.some((e) => e.id === "part:stairs")).toBe(true);
   });
   it("หมวดที่ยังไม่มีของซ่อน", () => {
-    expect(libraryCats("light", all).map((c) => c.key)).toEqual(["ceiling"]);
+    expect(libraryCats("light", all).map((c) => c.key)).toEqual(["ceiling", "wallspot", "emergency", "outdoor"]);   // รอบ 4 เติมครบทุกหมวดไฟ
   });
   it("ค้นได้ทั้งไทยและอังกฤษ ทุกคำต้องเจอ", () => {
     expect(searchLibrary(all, "locker").map((e) => e.id)).toContain("item:locker");
