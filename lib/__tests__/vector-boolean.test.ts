@@ -65,4 +65,15 @@ describe("pathfinder แบบคงสี + ลบด้วยชิ้นล�
   it("แปลงเส้นขอบ: ปลายเหลี่ยมยื่นออกครึ่งความหนา", () => {
     expect(areaOf(outlineStrokeD(sc, "M0 0H10", { width: 2, cap: "square" }))).toBeCloseTo(24, 1);
   });
+  it("แปลงเส้นขอบ: วงกลมคงเป็นเส้นโค้ง (จุดน้อย) และพื้นที่วงแหวนถูก", () => {
+    const d = outlineStrokeD(sc, "M50 0A50 50 0 1 1 -50 0A50 50 0 1 1 50 0Z", { width: 10 });
+    expect(areaOf(d) / (Math.PI * (55 * 55 - 45 * 45))).toBeGreaterThan(0.99);
+    expect(areaOf(d) / (Math.PI * (55 * 55 - 45 * 45))).toBeLessThan(1.01);
+    expect((d.match(/[MLC]/gi) ?? []).length).toBeLessThan(40);
+    expect(d).toMatch(/c/i);
+  });
+  it("แปลงเส้นขอบ: มุมสี่เหลี่ยมยังคม (จุดยอดมุมนอกอยู่ครบ)", () => {
+    const d = outlineStrokeD(sc, "M0 0H10V10H0Z", { width: 2, join: "miter" });
+    expect(d).not.toMatch(/c/i);
+  });
 });

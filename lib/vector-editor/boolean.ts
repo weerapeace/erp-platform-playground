@@ -161,7 +161,7 @@ export function outlineStrokeD(sc: PScope, d: string, spec: StrokeSpec): string 
   const join = spec.join ?? "miter", cap = spec.cap ?? "butt", limit = spec.miterLimit ?? 4;
   for (const k0 of kids) {
     const k = k0.clone({ insert: false });
-    k.flatten(Math.max(h / 10, 1e-4));
+    k.flatten(Math.max(h / 50, 1e-4));
     const raw: [number, number][] = k.segments.map((sg: PItem) => [sg.point.x, sg.point.y]);
     const pts = raw.filter((p, i) => i === 0 || Math.hypot(p[0] - raw[i - 1][0], p[1] - raw[i - 1][1]) > 1e-9);
     const closed = !!k0.closed;
@@ -180,7 +180,8 @@ export function outlineStrokeD(sc: PScope, d: string, spec: StrokeSpec): string 
       const p = pts[i], [ux, uy] = dir((i - 1 + n) % n), [vx, vy] = dir(i);
       const cross = ux * vy - uy * vx;
       if (Math.abs(cross) < 1e-9 && ux * vx + uy * vy > 0) return;
-      if (join === "round") { circle(p[0], p[1]); return; }
+      // มุมมน: เลี้ยวเกิน ~20° ค่อยใส่วงกลม (โค้งที่แตกเป็นเส้นถี่ ๆ ใช้สามเหลี่ยมเล็ก ๆ แทน — ผลต่างเล็กมาก แต่เร็วกว่ามาก)
+      if (join === "round" && ux * vx + uy * vy < 0.94) { circle(p[0], p[1]); return; }
       const s = cross > 0 ? -1 : 1;
       const A: [number, number] = [p[0] + s * -uy * h, p[1] + s * ux * h], B: [number, number] = [p[0] + s * -vy * h, p[1] + s * vx * h];
       const mx = -uy + -vy, my = ux + vx, dot = 1 + (ux * vx + uy * vy);
@@ -201,5 +202,58 @@ export function outlineStrokeD(sc: PScope, d: string, spec: StrokeSpec): string 
     for (let i = 0; i < level.length; i += 2) next.push(i + 1 < level.length ? level[i].unite(level[i + 1], { insert: false }) : level[i]);
     level = next;
   }
-  return area(level[0]) > MIN_AREA ? dOf(level[0]) : "";
+  if (!(area(level[0]) > MIN_AREA)) return "";
+  return dOf(smoothOutline(sc, level[0], Math.max(h / 25, 1e-4)));
+}
+
+/**
+ * คืนเส้นโค้งให้ผลแปลงเส้นขอบ: ตอนคำนวณต้องแตกโค้งเป็นเส้นตรงถี่ ๆ → ตรงนี้ฟิตเบซิเยร์กลับ (Paper simplify)
+ *   ตัดเป็นช่วงที่มุมหัก > 25° (มุมแหลม/ปลายตัด/มุมสี่เหลี่ยม คงคม) แล้วฟิตทีละช่วง · ช่วงที่มีแค่ 2-3 จุด = เส้นตรงเดิม
+ */
+function smoothOutline(sc: PScope, item: PItem, tol: number): PItem {
+  const kids: PItem[] = item.className === "CompoundPath" ? [...item.children] : [item];
+  const out = kids.map((p) => smoothLoop(sc, p, tol));
+  if (out.length === 1) return out[0];
+  return new sc.CompoundPath({ children: out, fillRule: item.fillRule ?? "nonzero", insert: false });
+}
+function smoothLoop(sc: PScope, p: PItem, tol: number): PItem {
+  const pts: [number, number][] = p.segments.map((s: PItem) => [s.point.x, s.point.y]);
+  const n = pts.length;
+  if (n < 8 || !p.closed) return p;
+  const COS = Math.cos((25 * Math.PI) / 180);
+  const corner = (i: number) => {
+    const a = pts[(i - 1 + n) % n], b = pts[i], c = pts[(i + 1) % n];
+    const ux = b[0] - a[0], uy = b[1] - a[1], vx = c[0] - b[0], vy = c[1] - b[1];
+    const lu = Math.hypot(ux, uy), lv = Math.hypot(vx, vy);
+    if (lu < 1e-12 || lv < 1e-12) return false;
+    return (ux * vx + uy * vy) / (lu * lv) < COS;
+  };
+  const cs: number[] = [];
+  for (let i = 0; i < n; i++) if (corner(i)) cs.push(i);
+  const fit = (run: [number, number][], closed: boolean): PItem[] => {
+    const t = new sc.Path({ segments: run, closed, insert: false });
+    if (run.length >= 4) t.simplify(tol);
+    return [...t.segments];
+  };
+  if (!cs.length) {
+    const segs = fit(pts, true);
+    return new sc.Path({ segments: segs.map((s: PItem) => new sc.Segment(s.point, s.handleIn, s.handleOut)), closed: true, insert: false });
+  }
+  const segs: PItem[] = [];
+  for (let k = 0; k < cs.length; k++) {
+    const a = cs[k], b = cs[(k + 1) % cs.length];
+    const run: [number, number][] = [];
+    for (let i = a; ; i = (i + 1) % n) { run.push(pts[i]); if (i === b && run.length > 1) break; if (run.length > n + 1) break; }
+    const fs = fit(run, false);
+    fs.forEach((s: PItem, j: number) => {
+      if (j === fs.length - 1) return; // จุดท้าย = จุดแรกของช่วงถัดไป
+      if (j === 0 && segs.length) { segs[segs.length - 1].handleOut = s.handleOut; return; }
+      segs.push(new sc.Segment(s.point, s.handleIn, s.handleOut));
+    });
+    // ช่วงสุดท้ายวนกลับจุดแรก: ส่ง handleIn ของจุดท้ายให้จุดแรก
+    const last = fs[fs.length - 1];
+    if (k === cs.length - 1 && segs.length) segs[0].handleIn = last.handleIn;
+    else segs.push(new sc.Segment(last.point, last.handleIn, null));
+  }
+  return new sc.Path({ segments: segs, closed: true, insert: false });
 }
