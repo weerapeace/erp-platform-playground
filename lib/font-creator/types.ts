@@ -19,5 +19,5 @@ export type GlyphWrite = { ch: string; status: GlyphStatus; path: string | null;
 /** เหตุผลที่บันทึก (โชว์ในปุ่มย้อนกลับ/ประวัติ) */
 export const WHY_LABEL: Record<string, string> = {
   sheet: "ลงจากแผ่น ChatGPT", upload: "อัปรูปเอง", ai: "เลือกแบบจาก AI", adjust: "จัดตำแหน่ง", approve: "อนุมัติ",
-  unapprove: "ยกเลิกอนุมัติ", clear: "ล้างตัวนี้", undo: "ย้อนกลับ",
+  unapprove: "ยกเลิกอนุมัติ", clear: "ล้างตัวนี้", undo: "ย้อนกลับ", editor: "แก้เส้นใน Editor",
 };

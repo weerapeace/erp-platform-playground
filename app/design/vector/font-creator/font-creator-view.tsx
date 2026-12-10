@@ -17,9 +17,11 @@ import { useFileDrop, FileDropHint } from "@/components/file-drop";
 import { VectorPageLayout } from "@/components/vector-editor/vector-nav";
 import { FONT_STEPS, fontStep, GLYPH_SETS, STATUS_DOT, STATUS_LABEL, STYLE_TAGS, glyphsOfSets, setOf, uniCode, weightLabel, weightName, type SetKey } from "@/lib/font-creator/glyphs";
 import {
-  addFontToLibrary, promptPending, readPromptMemo, createFontProject, deleteFontProject, getFontProject, listFontProjects, restoreFontProject, updateFontProject,
+  addFontToLibrary, promptPending, readPromptMemo, createFontProject, deleteFontProject, getFontProject, listFontProjects, restoreFontProject, undoGlyphs, updateFontProject, writeGlyphs,
 } from "@/lib/font-creator/client";
 import type { FontGlyph, FontProject } from "@/lib/font-creator/types";
+import { svgToGlyph } from "@/lib/font-creator/handoff";
+import { onHandoffResult, type HandoffResult } from "@/lib/vector-editor/handoff";
 import { GlyphMini, TestLine } from "./glyph-svg";
 import { GlyphPanel } from "./glyph-panel";
 import { PromptModal } from "./prompt-modal";
@@ -165,6 +167,28 @@ function FontEditor({ id, canEdit }: { id: string; canEdit: boolean }) {
   const items = useMemo(() => glyphsOfSets(project?.sets ?? []), [project?.sets]);
   const cur = sel && items.some((x) => x.ch === sel) ? sel : items[0]?.ch ?? null;
   const onSaved = useCallback((rows: FontGlyph[]) => setGlyphs((m) => { const n = new Map(m); rows.forEach((g) => n.set(g.ch, g)); return n; }), []);
+
+  /* รับเส้นกลับจากตัวแก้ไข Vector (C5) — ทุกครั้งที่กดบันทึกในตัวแก้ไข (แท็บอื่น) · สถานะ = แปลงเป็นเส้นแล้ว (ต้องอนุมัติใหม่) · ย้อนกลับได้ */
+  const glyphsRef = useRef(glyphs);
+  glyphsRef.current = glyphs;
+  const receiveFromEditor = useCallback(async (r: HandoffResult) => {
+    const ch = String(r.meta.ch ?? "");
+    if (!ch || !canEdit) return;
+    const g = svgToGlyph(r.svg);
+    if (!g.path) { toast.warning(`ตัว ${ch}: งานที่บันทึกในตัวแก้ไขไม่มีรูปทรงที่มีสีพื้น${g.skippedStroke ? " (มีแต่เส้นขอบ — ฟอนต์ใช้ได้เฉพาะพื้น)" : ""} — ไม่ได้เปลี่ยนตัวนี้`); return; }
+    const cur = glyphsRef.current.get(ch);
+    if (cur?.path === g.path) return;
+    const metaAdv = Number(r.meta.advance);
+    const advance = cur?.advance ?? (Number.isFinite(metaAdv) && r.meta.advance != null ? metaAdv : Math.round((g.box?.maxX ?? 500) + 40));
+    try {
+      const rows = await writeGlyphs(id, [{ ch, status: 2, path: g.path, advance, source: "editor" }], "editor");
+      onSaved(rows); setSel(ch);
+      toast.undo(`รับเส้นตัว ${ch} จากตัวแก้ไขแล้ว (${g.count} ชิ้น · สถานะ แปลงเป็นเส้นแล้ว — ตรวจแล้วกดอนุมัติ)${g.skippedStroke ? ` · ข้ามเส้นขอบล้วน ${g.skippedStroke} ชิ้น` : ""}`, async () => {
+        try { onSaved(await undoGlyphs(id, [ch])); toast.info("ย้อนกลับแล้ว"); } catch (e) { toast.error((e as Error).message); }
+      }, { ms: 12000 });
+    } catch (e) { toast.error((e as Error).message); }
+  }, [id, canEdit, onSaved, toast]);
+  useEffect(() => onHandoffResult("font-glyph", (r) => void receiveFromEditor(r), (r) => r.meta.projectId === id), [id, receiveFromEditor]);
 
   if (err) return <VectorPageLayout active="font-creator"><div className="p-6"><ErrorState hint={err} onRetry={() => void load()} /></div></VectorPageLayout>;
   if (!project) return <LoadingState />;

@@ -199,6 +199,11 @@
 ## R-E สร้างฟอนต์เอง — เสร็จแล้ว · 2026-12-09
 - หน้า `/design/vector/font-creator` · คู่มือ `docs/font-creator.md` · ตาราง `erp_font_creator_*` · ตัวแปลงเส้นกลาง `lib/vector-editor/trace.ts` (vtracer · ทะเบียน `image-tracer`)
 
+## รอบเจ้าของเลือก (vec-font-creator) · 2026-12-10
+- ฟอนต์: C1 แถบ 4 ขั้น · C2 วางรูปแผ่นบนตาราง · C3 ตัวกรองสถานะ · C6 เมนู ⋮ มือถือ · C5 แก้เส้นใน Editor · C4 ตำแหน่งเครื่องหมายไทย
+- **ตัวแก้ไข (แตะเล็กน้อย):** `editor-view.tsx` อ่าน `readVectorHandoff(file.id)` → แถบ "ส่งมาจาก …" + ลิงก์กลับ · บันทึก SVG สำเร็จ → `publishHandoffResult` — API กลาง `lib/vector-editor/handoff.ts` · คู่มือ `docs/vector-handoff.md`
+- Trace: T1 เลือกจากคลังรูป + `?asset=<id>` · T3 แปลงใน Web Worker + ยกเลิก (`lib/vector-editor/trace-run.ts`) · `traceRaster` ลายเซ็นคงที่ (T2 ใช้ตรง) · หน้าตาหน้า Trace ยังไม่เปลี่ยน (รอแบบจาก Claude Design)
+
 ## เซสชัน 8 — เสร็จแล้ว (แปลง PNG เป็นเวกเตอร์) · 2026-12-09
 - หน้า `/design/vector/trace` (เมนูซ้าย "แปลงรูปเป็นเส้น") · คู่มือ `docs/vector-trace.md` · ตรรกะ `lib/vector-editor/trace-color.ts` · เทสต์ `lib/__tests__/vector-trace.test.ts`
 - พรีเซ็ต 5 แบบ · สีเดียว/หลายสี (k-means + ซ้อนชั้น) · เตรียมภาพไม่ใช้ AI · เทียบแยกครึ่ง/ซ้อนทับ · เตือนคุณภาพ · ดาวน์โหลด SVG · เปิดต่อในตัวแก้ไข (บันทึกเป็นงานใหม่ในคลัง + ชั้นรูปอ้างอิงจาง)

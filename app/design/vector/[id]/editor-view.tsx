@@ -32,6 +32,7 @@ import { HistoryPanel } from "@/components/vector-editor/history-panel";
 import { usePathActions } from "@/components/vector-editor/use-path-actions";
 import { clearDraft, draftKey, loadDraft, saveDraft, type VectorDraft } from "@/lib/vector-editor/draft-store";
 import { sceneToSvgText, versionFileName } from "@/lib/vector-editor/save";
+import { publishHandoffResult, readVectorHandoff } from "@/lib/vector-editor/handoff";
 import { pagesToPdf } from "@/lib/vector-editor/save-pdf";
 import { downloadVectorVersion } from "@/lib/vector-editor/open";
 import { SaveButton } from "@/components/save-button";
@@ -334,6 +335,8 @@ export function VectorEditorView({ id }: { id: string }) {
   // ── บันทึก · สำเนาในเครื่อง · กู้คืน (เซสชัน 5) ──
   const [saving, setSaving] = useState(false);
   const [draft, setDraft] = useState<VectorDraft | null>(null);
+  // งานที่หน้าอื่นส่งมาแก้ (lib/vector-editor/handoff เช่น สร้างฟอนต์เอง) → แถบบอก + บันทึกแล้วส่งกลับ
+  const handoff = useMemo(() => readVectorHandoff(file?.id), [file?.id]);
   const dKey = file && scene ? draftKey(file.id, current?.id ?? null, pageIdx) : null;
   // เปิดหน้า: มีสำเนาที่ยังไม่บันทึกไหม
   useEffect(() => {
@@ -364,6 +367,7 @@ export function VectorEditorView({ id }: { id: string }) {
         && !window.confirm(`มีเวอร์ชันใหม่กว่า (${versionTag(latest)} โดย ${latest.created_by_name ?? "คนอื่น"}) บันทึกหลังจากคุณเปิด — ยังจะบันทึกงานของคุณเป็นเวอร์ชันใหม่อีกอันไหม? (ของเขาไม่หาย)`)) return;
       const multi = doc.pages.length > 1;
       let f: File;
+      let handoffSvg: string | null = null;
       if (multi) {
         // หลายหน้า → PDF ไฟล์เดียว · หน้าที่ไม่ได้แก้ก๊อปจากต้นฉบับ (E3)
         const pageSvgs = doc.pages.map((p, i) => (i === pageIdx ? svgText ?? scene.serialize() : p.svg));
@@ -374,6 +378,7 @@ export function VectorEditorView({ id }: { id: string }) {
       } else {
         const text = svgText ?? await sceneToSvgText(scene, (iid) => urls?.get(iid));
         f = new File([text], versionFileName(file.name, pageIdx, doc.pages.length), { type: "image/svg+xml" });
+        handoffSvg = text;
       }
       await uploadVectorBlob(f, { kind: "version", fileId: file.id, note: (note ?? "").trim() || (multi ? `แก้ในตัวแก้ไข · หน้า ${pageIdx + 1} (ไฟล์ ${doc.pages.length} หน้า)` : "แก้ในตัวแก้ไข") });
       if (dKey) await clearDraft(dKey);
@@ -391,11 +396,12 @@ export function VectorEditorView({ id }: { id: string }) {
         if (top != null && !svgText) marks.set(top, label);
         return { h: history, id: svgText ? (prev?.h === history ? prev.id : null) : top, marks };
       });
-      toast.info(multi ? `บันทึกเวอร์ชันใหม่แล้ว — PDF ${doc.pages.length} หน้า (แก้หน้า ${pageIdx + 1})` : "บันทึกเวอร์ชันใหม่แล้ว");
+      const sentBack = !!handoffSvg && publishHandoffResult(file.id, handoffSvg);
+      toast.info(multi ? `บันทึกเวอร์ชันใหม่แล้ว — PDF ${doc.pages.length} หน้า (แก้หน้า ${pageIdx + 1})` : sentBack ? `บันทึกแล้ว — ส่งกลับไป "${handoff?.label ?? "หน้าเดิม"}" แล้ว` : "บันทึกเวอร์ชันใหม่แล้ว");
     } catch (e) {
       toast.error(`บันทึกไม่สำเร็จ: ${(e as Error).message}`);
     } finally { setSaving(false); }
-  }, [file, scene, doc, saving, canEdit, current, urls, pageIdx, dKey, toast, kind, history]);
+  }, [file, scene, doc, saving, canEdit, current, urls, pageIdx, dKey, toast, kind, history, handoff]);
   const discardDraft = useCallback(async () => { if (dKey) await clearDraft(dKey); setDraft(null); }, [dKey]);
 
   /** คัดลอกชิ้นที่เลือกเป็น PNG พื้นใส (เมนูส่งออก + Ctrl+Shift+C · F6) */
@@ -658,6 +664,15 @@ export function VectorEditorView({ id }: { id: string }) {
             <span>มีงานที่ยังไม่ได้บันทึกจาก {new Date(draft.at).toLocaleString("th-TH", { dateStyle: "short", timeStyle: "short" })} ({draft.steps} ก้าว{draft.label ? ` · ล่าสุด: ${draft.label}` : ""})</span>
             <button type="button" disabled={saving} onClick={() => void saveVersion("กู้คืนงานที่ยังไม่ได้บันทึก", draft.svg)} className="h-7 rounded-md bg-[#1C1C1B] px-2.5 font-medium text-white hover:bg-black disabled:opacity-50">{saving ? "กำลังกู้…" : "กู้คืนเป็นเวอร์ชันใหม่"}</button>
             <button type="button" onClick={() => { if (window.confirm("ทิ้งงานที่ยังไม่ได้บันทึกนี้? (ย้อนไม่ได้)")) void discardDraft(); }} className="h-7 rounded-md px-2 text-[#8A5A00] hover:bg-[#FCEFD2]">ทิ้ง</button>
+          </div>
+        </div>
+      )}
+      {handoff && canEdit && (
+        <div className={`absolute inset-x-0 z-20 flex justify-center px-3 ${draft && !dirty ? "top-[5.5rem]" : "top-12"}`}>
+          <div className="flex max-w-full flex-wrap items-center gap-2 rounded-xl border border-[#C9D5F5] bg-[#F3F6FE] px-3 py-1.5 text-[12px] text-[#1D3E9A] shadow-sm">
+            <Icon name="link" />
+            <span>ส่งมาจาก “{handoff.label}” — แก้เสร็จกดบันทึก (Ctrl+S) เส้นจะกลับไปหน้าเดิมเอง</span>
+            <a href={handoff.returnHref} target="_blank" rel="noreferrer" className="font-medium text-[#2B55C8] hover:underline">กลับไปหน้าเดิม ↗</a>
           </div>
         </div>
       )}

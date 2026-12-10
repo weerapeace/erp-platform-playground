@@ -2,7 +2,7 @@
 /**
  * แผงตัวที่เลือก (PC = แผงขวา · มือถือ = แผ่นเลื่อนจากล่าง)
  *   กล่องใหญ่ + เส้นอ้างอิง · ขยับ/ย่อขยาย/ระยะซ้ายขวา · ให้ AI ร่าง 4 แบบ · คัดลอก prompt ตัวเดียว · อัปรูปเอง
- *   แก้เส้นใน Editor (เปิดอย่างเดียว) · อนุมัติ / ยกเลิกอนุมัติ · ล้างตัวนี้ (มีปุ่มย้อนกลับ)
+ *   แก้เส้นใน Editor (ส่งเส้นเป็นงานชั่วคราวในคลัง Vector · บันทึกในตัวแก้ไข = เส้นกลับมาที่ฟอนต์เอง — lib/vector-editor/handoff) · อนุมัติ / ยกเลิกอนุมัติ · ล้างตัวนี้ (มีปุ่มย้อนกลับ)
  */
 import { useEffect, useMemo, useState } from "react";
 import { useToast } from "@/components/toast";
@@ -14,6 +14,9 @@ import { adjustGlyph, bearings } from "@/lib/font-creator/place";
 import { FONT_AI_N } from "@/lib/font-creator/ai";
 import { fontAiDraft, fontAiStatus, loadRawImage, traceSingle, undoGlyphs, writeGlyphs, type AiAllowance } from "@/lib/font-creator/client";
 import type { FontGlyph, FontProject } from "@/lib/font-creator/types";
+import { glyphToSvg } from "@/lib/font-creator/handoff";
+import { findHandoffFile, startVectorHandoff } from "@/lib/vector-editor/handoff";
+import { uploadVectorBlob } from "@/lib/vector-editor/client";
 import { GlyphBox } from "./glyph-svg";
 
 const btn = "h-9 rounded-lg border border-[#DCDBD6] bg-white px-2.5 text-xs text-[#1C1C1B] disabled:opacity-40";
@@ -47,6 +50,29 @@ export function GlyphPanel({ project, ch, glyph, base, onSaved, onPrev, onNext, 
         try { onSaved(await undoGlyphs(project.id, rows.map((r) => r.ch))); toast.info("ย้อนกลับแล้ว"); } catch (e) { toast.error((e as Error).message); }
       });
     } catch (e) { toast.error((e as Error).message); }
+    finally { setBusy(null); }
+  };
+
+  /* แก้เส้นใน Editor (C5): ส่งเส้นตัวนี้เข้าคลัง Vector เป็นงานชั่วคราว (ตัวเดิมของฟอนต์เดิม = งานเดิม · เวอร์ชันใหม่) แล้วเปิดตัวแก้ไขแท็บใหม่ */
+  const openInEditor = async () => {
+    // เปิดแท็บก่อน (กันเบราว์เซอร์บล็อกป๊อปอัปเพราะรออัปโหลด) แล้วค่อยพาไปหน้าตัวแก้ไข
+    const tab = window.open("about:blank", "_blank");
+    setBusy("กำลังส่งเส้นเข้าตัวแก้ไข…");
+    try {
+      const svg = glyphToSvg({ ch, path: glyph?.path ?? null, advance: glyph?.advance ?? null, base: mark && base ? { path: base.path, advance: base.advance } : null, fontName: project.name });
+      const file = new File([svg], `ฟอนต์-${project.name}-${uniCode(ch)}.svg`.replace(/[/:*?"<>|]+/g, "-"), { type: "image/svg+xml" });
+      const key = `font-glyph:${project.id}:${(ch.codePointAt(0) ?? 0).toString(16)}`;
+      const label = `สร้างฟอนต์ · ${project.name} · ตัว ${ch}`;
+      const returnHref = `/design/vector/font-creator?id=${project.id}`;
+      let fileId = await findHandoffFile(key);
+      if (fileId) await uploadVectorBlob(file, { kind: "version", fileId, note: "ส่งเส้นล่าสุดจากหน้าสร้างฟอนต์" });
+      else fileId = (await uploadVectorBlob(file, { kind: "original", tags: ["ฟอนต์"], source: { key, label, href: returnHref } })).id;
+      startVectorHandoff({ fileId, app: "font-glyph", label, returnHref, meta: { projectId: project.id, ch, advance: glyph?.advance ?? null } });
+      const url = `/design/vector/${fileId}`;
+      if (tab && !tab.closed) tab.location.href = url;
+      else toast.info(`เปิดตัวแก้ไขไม่ได้ (เบราว์เซอร์บล็อกหน้าต่างใหม่) — ไปที่ ${location.origin}${url}`);
+      toast.success(`เปิดตัว ${ch} ในตัวแก้ไขแล้ว — แก้เสร็จกดบันทึก (Ctrl+S) เส้นจะกลับมาที่หน้านี้เอง`);
+    } catch (e) { tab?.close(); toast.error((e as Error).message); }
     finally { setBusy(null); }
   };
 
@@ -153,8 +179,9 @@ export function GlyphPanel({ project, ch, glyph, base, onSaved, onPrev, onNext, 
             อัปรูปเอง
             <input type="file" accept="image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void fromImage(f, "upload"); }} />
           </label>
-          <a href="/design/vector" target="_blank" rel="noreferrer" title="เปิด Vector Editor (เครื่องมือแก้เส้นตัวอักษรจะตามมาในรอบถัดไป)"
-            className="flex h-9 flex-1 items-center justify-center rounded-lg border border-[#DCDBD6] bg-white text-xs text-[#1C1C1B]">แก้เส้นใน Editor</a>
+          <button type="button" disabled={!canEdit || !!busy} onClick={() => void openInEditor()}
+            title={glyph?.path ? "เปิดเส้นตัวนี้ในตัวแก้ไข Vector (แท็บใหม่) — มีปากกา/แก้จุด · บันทึกแล้วเส้นกลับมาที่นี่" : "ยังไม่มีเส้น — วาดเองในตัวแก้ไขได้ (มีเส้นอ้างอิงให้)"}
+            className="flex h-9 flex-1 items-center justify-center rounded-lg border border-[#DCDBD6] bg-white text-xs text-[#1C1C1B] disabled:opacity-40">แก้เส้นใน Editor</button>
         </div>
         <div className="flex gap-2">
           {status === 3 ? (
