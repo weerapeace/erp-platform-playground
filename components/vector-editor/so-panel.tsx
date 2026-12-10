@@ -23,6 +23,7 @@ import { VECTOR_JOB_STATUS_INFO, readVectorJobStatus, type VectorJobStatus } fro
 import { SO_VECTOR_STATUS, countSoVectorStatus, filterSoVectorFiles, soVectorReadiness, soVectorStatus, soVectorWhen, type SoVectorFilter } from "@/lib/vector-editor/so-status";
 import { VectorImage, thumbSrcs } from "@/components/vector-editor/vector-image";
 import { VectorUploadBox } from "./upload-box";
+import { withVectorFrom } from "@/lib/vector-editor/back-target";
 
 const FILTERS: { key: SoVectorFilter; label: string }[] = [
   { key: "all", label: "ทั้งหมด" },
@@ -246,12 +247,12 @@ function FileCard({ r, canEdit, onRemove, onJob }: { r: VectorFileRow; canEdit: 
   ];
   return (
     <li className="flex gap-3 rounded-lg border border-slate-200 p-2 md:p-2.5">
-      <a href={`/design/vector/${r.id}`} className="flex h-[54px] w-[72px] shrink-0 items-center justify-center overflow-hidden rounded-md border border-slate-100 bg-slate-50 md:h-[72px] md:w-24">
+      <a href={withVectorFrom(`/design/vector/${r.id}`)} className="flex h-[54px] w-[72px] shrink-0 items-center justify-center overflow-hidden rounded-md border border-slate-100 bg-slate-50 md:h-[72px] md:w-24">
         <VectorImage srcs={thumbSrcs(r, 240)} className="max-h-full max-w-full object-contain" fallback={<span className="text-[10px] text-slate-400">{VECTOR_KIND_LABEL[r.file_kind]}</span>} />
       </a>
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <a href={`/design/vector/${r.id}`} className="min-w-0 max-w-full truncate text-[13px] font-medium text-slate-800 hover:underline" title={r.name}>{r.name}</a>
+          <a href={withVectorFrom(`/design/vector/${r.id}`)} className="min-w-0 max-w-full truncate text-[13px] font-medium text-slate-800 hover:underline" title={r.name}>{r.name}</a>
           <ToneChip tone={info.tone} size="xs">{info.label}</ToneChip>
         </div>
         <div className="mt-0.5 text-[11px] text-slate-500">
@@ -266,7 +267,7 @@ function FileCard({ r, canEdit, onRemove, onJob }: { r: VectorFileRow; canEdit: 
           <div className="mt-0.5 text-[11px] text-amber-700">ฟอนต์ {liveFonts.slice(0, 2).join(", ")}{liveFonts.length > 2 ? ` และอีก ${liveFonts.length - 2}` : ""} ยังไม่ได้แปลงเป็นเส้น</div>
         )}
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-          <a href={`/design/vector/${r.id}`} className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2.5 py-1 text-[12px] font-medium text-indigo-800 hover:bg-indigo-100">
+          <a href={withVectorFrom(`/design/vector/${r.id}`)} className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2.5 py-1 text-[12px] font-medium text-indigo-800 hover:bg-indigo-100">
             <Icon value="i:vector-bezier" /> <span className="md:hidden">เปิด</span><span className="hidden md:inline">เปิดใน Vector Editor</span>
           </a>
           {/* มือถือซ่อน (อยู่ในเมนู ⋯) · ไฟล์ใหญ่เกิน 4MB ระบบพาไปหน้าไฟล์ใน Drive แทน */}

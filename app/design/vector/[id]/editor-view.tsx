@@ -11,7 +11,7 @@
  *   ตั้งค่าที่จำต่อผู้ใช้: ลำดับ/เปิด/โชว์แผง · พื้นหลังผ้าใบ · ลูกกลิ้งเมาส์ (useUserPref)
  *   ฟอนต์หาย → เลือกฟอนต์แทน (font_map) · DXF → หน่วย + วงจุดเส้นไม่เชื่อม · แปลงไม่ได้ → ภาพตัวอย่างจาก Drive · เปิดหน้า = audit "vector.open"
  */
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { useAuth } from "@/components/auth";
 import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
@@ -48,6 +48,7 @@ import { downloadVectorVersion } from "@/lib/vector-editor/open";
 import { SaveButton } from "@/components/save-button";
 import { missingFonts } from "@/lib/vector-editor/import";
 import { importMetaChanged, importMetaOf } from "@/lib/vector-editor/import-meta";
+import { goVectorBack, vectorBackHref } from "@/lib/vector-editor/back-target";
 import type { VTreeNode } from "@/lib/vector-editor/import-svg";
 import { VectorScene, type SceneNode } from "@/lib/vector-editor/scene";
 import { CommandHistory } from "@/lib/vector-editor/command-history";
@@ -701,7 +702,10 @@ export function VectorEditorView({ id }: { id: string }) {
   if (err) return <div className="p-6"><ErrorState title="เปิดไฟล์ไม่สำเร็จ" hint={err} onRetry={() => void load()} /></div>;
   if (!file) return <LoadingState label="กำลังเปิดไฟล์…" />;
 
-  const backHref = file.so_order_id ? `/design/vector?so=${file.so_order_id}` : "/design/vector";
+  // ← กลับหน้าที่มา (lib/vector-editor/back-target): ?from= → ประวัติเบราว์เซอร์ → หน้าต้นทางที่จำไว้ → คลัง
+  const backIn = { from: typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("from") : null, sourceHref: file.source_href, soOrderId: file.so_order_id, inFrame: typeof window !== "undefined" && window.self !== window.top };
+  const backHref = vectorBackHref(backIn);
+  const onBack = (e: MouseEvent<HTMLAnchorElement>) => goVectorBack(e, backIn);
   const trash = async () => {
     try {
       await deleteVectorFile(file.id);
@@ -746,9 +750,22 @@ export function VectorEditorView({ id }: { id: string }) {
       </div>
     ) : null;
 
+  // PDF ที่เป็นรูปภาพ → แปลงรูปเป็นเส้น: เลือกรูปที่ใหญ่สุดในหน้านี้แล้วเปิดแผง Trace
+  const rasterIssue = doc?.issues.find((i) => i.code === "pdf-raster" || i.code === "pdf-images") ?? null;
+  const traceBiggest = () => {
+    if (!scene || !page) return;
+    const ids: string[] = [];
+    const walk = (n: typeof page.tree) => { if (n.type === "image") ids.push(n.vid); for (const k of n.children ?? []) walk(k); };
+    walk(page.tree);
+    let best: string | null = null, area = -1;
+    for (const v of ids) { const b = scene.boxOfMany([v]); const a = b && Number.isFinite(b[0]) && Number.isFinite(b[2]) ? (b[2] - b[0]) * (b[3] - b[1]) : 0; if (a > area) { area = a; best = v; } }
+    if (best) { setSelection([best]); void trace.openFor(best, null); } else toast.info("หน้านี้ไม่มีรูปให้แปลง — ลองเปลี่ยนหน้า");
+  };
+  const canTrace = canEdit && !file?.deleted_at && !!rasterIssue;
+
   const issuesPanel = doc ? (
     <ImportIssues doc={doc} missingFontCount={unresolved.size} resolvedFontCount={notInLibrary.length - unresolved.size}
-      actions={{ onFixFonts: notInLibrary.length ? () => setFontModal({ focus: null }) : undefined, onDxfSettings: doc.dxf ? () => setDxfModal(true) : undefined, showGaps, onToggleGaps: () => setShowGaps((v) => !v) }} />
+      actions={{ onFixFonts: notInLibrary.length ? () => setFontModal({ focus: null }) : undefined, onDxfSettings: doc.dxf ? () => setDxfModal(true) : undefined, showGaps, onToggleGaps: () => setShowGaps((v) => !v), onTraceImage: canTrace ? traceBiggest : undefined }} />
   ) : null;
 
   const warningPill = (() => {
@@ -756,11 +773,12 @@ export function VectorEditorView({ id }: { id: string }) {
       <Pill tone="danger" text="ไฟล์นี้อยู่ในถังขยะ" action={canEdit ? { label: "กู้คืน", onClick: restore } : undefined} />
     );
     if (!issueCount || !doc) return null;
-    const first = unresolved.size ? `ฟอนต์หาย ${unresolved.size} ตัว — ข้อความอาจไม่ตรงต้นฉบับ` : issueList[0]?.title ?? "";
+    const rasterFirst = !!rasterIssue && (rasterIssue.code === "pdf-raster" || !unresolved.size);
+    const first = rasterFirst ? rasterIssue!.title : unresolved.size ? `ฟอนต์หาย ${unresolved.size} ตัว — ข้อความอาจไม่ตรงต้นฉบับ` : issueList[0]?.title ?? "";
     return (
       <Popover align="left" panelClassName="w-[340px] p-3" trigger={(toggle) => (
         <Pill tone="warn" text={issueCount > 1 ? `${first} · อีก ${issueCount - 1} เรื่อง` : first} onClick={toggle}
-          action={unresolved.size ? { label: "แก้ไข", onClick: () => setFontModal({ focus: null }) } : { label: "ดู", onClick: toggle }} />
+          action={rasterFirst && canTrace ? { label: "แปลงรูปเป็นเส้น", onClick: traceBiggest } : unresolved.size ? { label: "แก้ไข", onClick: () => setFontModal({ focus: null }) } : { label: "ดู", onClick: toggle }} />
       )}>
         {() => <div className="text-[13px]"><div className={`mb-1.5 ${H3}`}>แจ้งเตือนในไฟล์</div>{issuesPanel}</div>}
       </Popover>
@@ -994,7 +1012,7 @@ export function VectorEditorView({ id }: { id: string }) {
     return (
       <div className="fixed inset-0 z-40 flex flex-col overflow-hidden overscroll-none bg-[#F6F6F4]">
         <header className="flex h-14 shrink-0 items-center gap-2 border-b border-[#E6E5E1] bg-white px-2">
-          <a href={backHref} className="flex h-10 w-10 items-center justify-center rounded-full text-[18px] text-[#1C1C1B] hover:bg-[#F6F6F4]" aria-label="กลับคลังไฟล์"><Icon name="arrow-left" /></a>
+          <a href={backHref} onClick={onBack} className="flex h-10 w-10 items-center justify-center rounded-full text-[18px] text-[#1C1C1B] hover:bg-[#F6F6F4]" aria-label="ย้อนกลับ"><Icon name="arrow-left" /></a>
           <div className="min-w-0 flex-1">
             <div className="truncate text-[15px] font-semibold text-[#1C1C1B]">{file.name}</div>
             <div className="truncate text-[11px] text-[#8A8984]">{[lockedOriginal ? "ต้นฉบับล็อก" : null, current ? versionTag(current) : null, dirty ? "ยังไม่บันทึก" : null].filter(Boolean).join(" · ")}</div>
@@ -1057,7 +1075,7 @@ export function VectorEditorView({ id }: { id: string }) {
     <div className="fixed inset-0 z-40 flex flex-col overflow-hidden overscroll-none bg-[#F6F6F4] text-[#1C1C1B]">
       {/* หัว */}
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-[#E6E5E1] bg-white px-3">
-        <a href={backHref} className="flex h-8 w-8 items-center justify-center rounded-md text-[16px] hover:bg-[#F6F6F4]" title="กลับคลังไฟล์" aria-label="กลับคลังไฟล์"><Icon name="arrow-left" /></a>
+        <a href={backHref} onClick={onBack} className="flex h-8 w-8 items-center justify-center rounded-md text-[16px] hover:bg-[#F6F6F4]" title="ย้อนกลับ" aria-label="ย้อนกลับ"><Icon name="arrow-left" /></a>
         <div className="min-w-0 max-w-[34vw] truncate text-[14px] font-semibold" title={file.name}>{file.name}</div>
         {lockedOriginal && <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#F1F0EC] px-2 py-0.5 text-[11px] text-[#4A4A46]" title="ต้นฉบับล็อกใน Drive — แก้ทับไม่ได้ ทุกการแก้จะเป็นเวอร์ชันใหม่"><Icon name="lock" /> ต้นฉบับล็อก</span>}
         {file.deleted_at && <span className="shrink-0 rounded-full bg-red-50 px-2 py-0.5 text-[11px] text-red-700">อยู่ในถังขยะ</span>}

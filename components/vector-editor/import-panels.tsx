@@ -28,6 +28,8 @@ export type IssueActions = {
   onDxfSettings?: () => void;
   showGaps?: boolean;
   onToggleGaps?: () => void;
+  /** PDF ที่เป็นรูปภาพ → เปิดแผงแปลงรูปเป็นเส้น (รูปใหญ่สุดบนหน้า) */
+  onTraceImage?: () => void;
 };
 
 export function ImportIssues({ doc, missingFontCount, resolvedFontCount, actions }: { doc: VectorImportDoc; missingFontCount: number; resolvedFontCount: number; actions: IssueActions }) {
@@ -57,6 +59,7 @@ export function ImportIssues({ doc, missingFontCount, resolvedFontCount, actions
                 <div className="mt-1 flex flex-wrap gap-1.5">
                   {it.code === "font-missing" && missingFontCount > 0 && actions.onFixFonts && <ActionBtn onClick={actions.onFixFonts} icon="typography">จัดการฟอนต์</ActionBtn>}
                   {it.code === "font-missing" && missingFontCount === 0 && actions.onFixFonts && <ActionBtn onClick={actions.onFixFonts} icon="pencil">แก้การแทนฟอนต์</ActionBtn>}
+                  {(it.code === "pdf-raster" || it.code === "pdf-images") && actions.onTraceImage && <ActionBtn onClick={actions.onTraceImage} icon="wand">แปลงรูปเป็นเส้น</ActionBtn>}
                   {it.code === "dxf-unit" && actions.onDxfSettings && <ActionBtn onClick={actions.onDxfSettings} icon="ruler">เลือกหน่วย</ActionBtn>}
                   {it.code === "dxf-gaps" && actions.onToggleGaps && <ActionBtn onClick={actions.onToggleGaps} icon={actions.showGaps ? "eye-off" : "eye"}>{actions.showGaps ? "ซ่อนจุด" : "ไฮไลต์จุด"}</ActionBtn>}
                   {it.code === "dxf-gaps" && actions.onDxfSettings && <ActionBtn onClick={actions.onDxfSettings} icon="ruler-measure">ปรับระยะ</ActionBtn>}

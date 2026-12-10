@@ -14,6 +14,7 @@
  */
 import { useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { withVectorFrom } from "@/lib/vector-editor/back-target";
 import { useAuthOptional } from "@/components/auth";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
@@ -61,7 +62,7 @@ export function OpenWithButtons({ file, source, origin, variant = "link", classN
       if (ac.signal.aborted) return;
       if (r.warning) { setRun((cur) => cur && { ...cur, warning: r.warning, doneId: r.id, pct: 100, step: t("เก็บเข้าคลังแล้ว", "Saved to library") }); return; }
       setRun(null);
-      router.push(`/design/vector/${r.id}`);
+      router.push(withVectorFrom(`/design/vector/${r.id}`));
     } catch (e) {
       if ((e as Error).name === "AbortError") return;
       setRun((cur) => cur && { ...cur, error: (e as Error).message || t("เปิดไม่สำเร็จ", "Could not open") });
@@ -92,7 +93,7 @@ export function OpenWithButtons({ file, source, origin, variant = "link", classN
           footer={
             <div className="flex justify-end gap-2 w-full">
               {run.doneId && (
-                <button type="button" onClick={() => { const id = run.doneId!; setRun(null); router.push(`/design/vector/${id}`); }}
+                <button type="button" onClick={() => { const id = run.doneId!; setRun(null); router.push(withVectorFrom(`/design/vector/${id}`)); }}
                   className="h-9 px-3 text-sm rounded-lg bg-indigo-600 text-white hover:bg-indigo-700">{t("เปิดเลย", "Open now")}</button>
               )}
               <button type="button" onClick={cancel} className="h-9 px-3 text-sm border border-slate-200 rounded-lg hover:bg-slate-50">

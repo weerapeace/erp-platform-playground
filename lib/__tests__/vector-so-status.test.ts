@@ -38,3 +38,15 @@ describe("soVectorStatus + สถานะงานต่อไฟล์", () =>
     expect(soVectorStatus({ kind_counts: { original: 1, version: 0, export: 0 }, version_count: 1, job_status: null })).toBe("original");
   });
 });
+
+describe("vectorBackHref", () => {
+  it("from → source_href → คลัง · ตัด embed นอกกรอบ", async () => {
+    const { vectorBackHref, withVectorFrom } = await import("@/lib/vector-editor/back-target");
+    expect(vectorBackHref({ from: "/sales/orders?id=1", sourceHref: "/x" })).toBe("/sales/orders?id=1");
+    expect(vectorBackHref({ sourceHref: "/master/design-dashboard?embed=1&open=5" })).toBe("/master/design-dashboard?open=5");
+    expect(vectorBackHref({ sourceHref: "/master/design-dashboard?embed=1&open=5", inFrame: true })).toBe("/master/design-dashboard?embed=1&open=5");
+    expect(vectorBackHref({ from: "https://evil.com", soOrderId: "s1" })).toBe("/design/vector?so=s1");
+    expect(vectorBackHref({ from: "/design/vector/abc" })).toBe("/design/vector");
+    expect(withVectorFrom("/design/vector/a", "/sales/orders?id=1")).toBe("/design/vector/a?from=%2Fsales%2Forders%3Fid%3D1");
+  });
+});

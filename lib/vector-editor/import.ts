@@ -22,7 +22,7 @@ import { sniffVectorKind, type VectorKind } from "./shared";
 export type VIssueCode =
   | "ai-regrouped" | "font-missing" | "link-missing" | "script-removed" | "external-removed"
   | "dxf-unit" | "dxf-gaps" | "dxf-duplicates" | "dxf-skipped" | "page-limit" | "spot-colors" | "reference-image"
-  | "psd-raster" | "psd-unsupported" | "plt-info" | "plt-unknown";
+  | "psd-raster" | "psd-unsupported" | "plt-info" | "plt-unknown" | "pdf-raster" | "pdf-images";
 export type VIssue = { code: VIssueCode; level: "info" | "warn" | "error"; title: string; detail?: string; items?: string[] };
 
 export type VPage = {
@@ -189,6 +189,15 @@ export async function importVectorBytes(bytes: Uint8Array, kind: VectorKind, opt
     missing.push(...p.missingLinks);
     scripts += p.removed.scripts; external += p.removed.external;
   });
+  // PDF/AI/EPS ที่ภาพหลักเป็นรูปภาพ (สแกน · export แบบรูป · วางรูปถ่าย) → บอกชัด ๆ ตั้งแต่เปิด + ปุ่มแปลงรูปเป็นเส้น (editor-view) — ขึ้นเป็นเรื่องแรก
+  if (kind === "pdf" || kind === "ai" || kind === "eps") {
+    const c = { img: 0, vec: 0 };
+    const walk = (n: VTreeNode) => { if (n.type === "image") c.img++; else if (n.type === "path" || n.type === "shape") c.vec++; for (const k of n.children ?? []) walk(k); };
+    for (const p of pages) walk(p.tree);
+    const label = kind === "pdf" ? "PDF" : kind.toUpperCase();
+    if (c.img && !c.vec) issues.unshift({ code: "pdf-raster", level: "warn", title: `ไฟล์ ${label} นี้เป็นรูปภาพ (ไม่มีเส้นเวกเตอร์ข้างใน) — แก้เป็นเส้นไม่ได้ ใช้ "แปลงรูปเป็นเส้น" ได้`, detail: "มักเป็นไฟล์สแกน หรือส่งออกจากโปรแกรมแบบรูปภาพ — ขอไฟล์ต้นฉบับ (AI/PDF แบบเวกเตอร์ หรือ SVG) จากลูกค้าจะได้เส้นที่คมกว่า" });
+    else if (c.img) issues.unshift({ code: "pdf-images", level: "warn", title: `ไฟล์ ${label} นี้มีรูปภาพฝังอยู่ ${c.img} รูป — ส่วนที่เป็นรูปแก้เป็นเส้นไม่ได้ ใช้ "แปลงรูปเป็นเส้น" ได้`, detail: `ส่วนที่เป็นเส้นเวกเตอร์ (${c.vec} ชิ้น) แก้ได้ตามปกติ · รูปภาพ (เช่น รูปถ่าย/ลายที่ส่งออกเป็นรูป) ต้องแปลงเป็นเส้นก่อน หรือขอไฟล์ต้นฉบับแบบเวกเตอร์จากลูกค้า` });
+  }
   const spots = mergeUses(spotLists);
   const missingLinks = [...new Set(missing)];
   if (missingLinks.length) issues.push({ code: "link-missing", level: "warn", title: `รูปลิงก์หาย ${missingLinks.length} รูป`, detail: "ไฟล์อ้างถึงรูปที่อยู่ในเครื่องลูกค้า ไม่ได้ฝังมาด้วย — ขอรูปจากลูกค้า หรือให้ฝังรูปแล้วส่งใหม่", items: missingLinks });
