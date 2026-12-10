@@ -13,6 +13,7 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { useAuth } from "@/components/auth";
 import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
+import { Popover } from "@/components/popover";
 import { DataTable } from "@/components/data-table";
 import { ERPModal } from "@/components/modal";
 import { BrandSelect } from "@/components/brand-select";
@@ -345,6 +346,23 @@ export function VectorLibraryView() {
                 className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-slate-900 px-4 text-sm font-medium text-white hover:bg-slate-800">
                 <Icon value="i:upload" /> <span className="md:hidden">อัปไฟล์</span><span className="hidden md:inline">อัปไฟล์งานลูกค้า</span>
               </button>
+              {/* มือถือ: ไฟล์เปล่าอยู่ในเมนู ⋯ ข้างปุ่มอัป (จอแคบ ปุ่มเรียงไม่พอ) */}
+              <span className="md:hidden">
+                <Popover align="right" panelClassName="w-48 py-1"
+                  trigger={(toggle, open) => (
+                    <button type="button" onClick={toggle} aria-label="ตัวเลือกเพิ่ม" aria-expanded={open}
+                      className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700">
+                      <Icon value="i:dots-vertical" />
+                    </button>
+                  )}>
+                  {(close) => (
+                    <button type="button" disabled={blankBusy} onClick={() => { close(); void makeBlank(); }}
+                      className="flex w-full items-center gap-2 px-3 py-2.5 text-left text-sm text-slate-800 hover:bg-slate-50 disabled:opacity-50">
+                      <Icon value="i:file-plus" /> {blankBusy ? "กำลังสร้าง…" : "ไฟล์เปล่า"}
+                    </button>
+                  )}
+                </Popover>
+              </span>
             </>
           )}
         </div>
