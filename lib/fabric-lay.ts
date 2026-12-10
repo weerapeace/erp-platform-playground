@@ -438,6 +438,92 @@ export function polysOverlap(A: Pt[], B: Pt[]): boolean {
   const inner = (P: Pt[]) => { const b = polyBoxOf(P); return [b.x + b.w / 2, b.y + b.h / 2] as Pt; };
   return pointInPoly(A[0], B) || pointInPoly(B[0], A) || pointInPoly(inner(A), B) || pointInPoly(inner(B), A);
 }
+
+// ─── ชิ้นซ้อนกันตอนนำเข้าไฟล์ (เจ้าของขอ 2026-12-10) ──────────────────────────
+/** สองรูปเกือบเหมือนกันเป๊ะ (ชิ้นซ้ำวางทับกัน) — พื้นที่ต่างไม่เกิน 3% และกรอบเหลื่อมไม่เกิน ~2% ของด้านยาว (อย่างน้อย 0.3 ซม.) */
+export function sameOutline(a: { box: { x: number; y: number; w: number; h: number }; area: number }, b: { box: { x: number; y: number; w: number; h: number }; area: number }): boolean {
+  const big = Math.max(a.area, b.area);
+  if (big <= 0 || Math.abs(a.area - b.area) / big > 0.03) return false;
+  const tol = Math.max(0.3, Math.max(a.box.w, a.box.h, b.box.w, b.box.h) * 0.02);
+  return Math.abs(a.box.x - b.box.x) <= tol && Math.abs(a.box.y - b.box.y) <= tol && Math.abs(a.box.w - b.box.w) <= tol && Math.abs(a.box.h - b.box.h) <= tol;
+}
+const sArea = (P: Pt[]) => { let a = 0; for (let i = 0; i < P.length; i++) { const [x1, y1] = P[i], [x2, y2] = P[(i + 1) % P.length]; a += x1 * y2 - x2 * y1; } return a / 2; };
+function segHit(p: Pt, p2: Pt, q: Pt, q2: Pt): { t: number; u: number; at: Pt } | null {
+  const rx = p2[0] - p[0], ry = p2[1] - p[1], sx = q2[0] - q[0], sy = q2[1] - q[1];
+  const den = rx * sy - ry * sx;
+  if (Math.abs(den) < 1e-12) return null;              // ขนาน/ทับแนวเดียวกัน — ไม่ตัด
+  const qx = q[0] - p[0], qy = q[1] - p[1];
+  const t = (qx * sy - qy * sx) / den, u = (qx * ry - qy * rx) / den;
+  const e = 1e-9;
+  if (t < -e || t > 1 + e || u < -e || u > 1 + e) return null;
+  return { t: Math.min(1, Math.max(0, t)), u: Math.min(1, Math.max(0, u)), at: [p[0] + t * rx, p[1] + t * ry] };
+}
+function distToEdges(m: Pt, P: Pt[]): number {
+  let best = Infinity;
+  for (let i = 0; i < P.length; i++) {
+    const a = P[i], b = P[(i + 1) % P.length], dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy;
+    const t = L ? Math.max(0, Math.min(1, ((m[0] - a[0]) * dx + (m[1] - a[1]) * dy) / L)) : 0;
+    best = Math.min(best, Math.hypot(m[0] - a[0] - t * dx, m[1] - a[1] - t * dy));
+  }
+  return best;
+}
+/**
+ * รวมสองรูปที่ทับกันเป็นรูปเดียว (เส้นนอกรวม) — ตัดขอบตรงจุดตัด แล้วเก็บเฉพาะขอบที่อยู่นอกอีกรูป ต่อเป็นวง
+ * วงใหญ่สุด = เส้นนอก · วงทวนทิศที่อยู่ข้างใน = รูที่เกิดจากการรวม · ไม่ทับกันเลย = null · รูปหนึ่งอยู่ในอีกรูป = รูปใหญ่
+ */
+export function unionPolys(A0: Pt[], B0: Pt[]): { outer: Pt[]; holes: Pt[][] } | null {
+  if (A0.length < 3 || B0.length < 3 || !polysOverlap(A0, B0)) return null;
+  const ccw = (P: Pt[]) => (sArea(P) < 0 ? [...P].reverse() : P);
+  const A = ccw(A0), B = ccw(B0);
+  const cutsA: { t: number; at: Pt }[][] = A.map(() => []), cutsB: { t: number; at: Pt }[][] = B.map(() => []);
+  let crossings = 0;
+  for (let i = 0; i < A.length; i++) for (let j = 0; j < B.length; j++) {
+    const h = segHit(A[i], A[(i + 1) % A.length], B[j], B[(j + 1) % B.length]);
+    if (!h) continue;
+    crossings++;
+    cutsA[i].push({ t: h.t, at: h.at }); cutsB[j].push({ t: h.u, at: h.at });   // จุดเดียวกันทั้งสองฝั่ง → ต่อวงได้ตรง
+  }
+  if (!crossings) return polyArea(A) >= polyArea(B) ? { outer: A, holes: [] } : { outer: B, holes: [] };
+  type Seg = { a: Pt; b: Pt };
+  const split = (P: Pt[], cuts: { t: number; at: Pt }[][], other: Pt[], keepOnEdge: boolean): Seg[] => {
+    const out: Seg[] = [];
+    for (let i = 0; i < P.length; i++) {
+      const pts: Pt[] = [P[i], ...cuts[i].sort((x, y) => x.t - y.t).map((c) => c.at), P[(i + 1) % P.length]];
+      for (let k = 0; k + 1 < pts.length; k++) {
+        const a = pts[k], b = pts[k + 1];
+        if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 1e-7) continue;
+        const m: Pt = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+        const onEdge = distToEdges(m, other) < 1e-6;
+        if (onEdge ? keepOnEdge : !pointInPoly(m, other)) out.push({ a, b });
+      }
+    }
+    return out;
+  };
+  const segs = [...split(A, cutsA, B, true), ...split(B, cutsB, A, false)];
+  const key = (p: Pt) => `${Math.round(p[0] * 1e4)},${Math.round(p[1] * 1e4)}`;
+  const starts = new Map<string, number[]>();
+  segs.forEach((s, i) => { const k = key(s.a); (starts.get(k) ?? starts.set(k, []).get(k)!).push(i); });
+  const used = new Set<number>(), loops: Pt[][] = [];
+  for (let s0 = 0; s0 < segs.length; s0++) {
+    if (used.has(s0)) continue;
+    const loop: Pt[] = [segs[s0].a]; used.add(s0);
+    let cur = segs[s0], ok = false;
+    for (let guard = 0; guard <= segs.length; guard++) {
+      const k = key(cur.b);
+      if (k === key(segs[s0].a)) { ok = true; break; }
+      const nx = (starts.get(k) ?? []).find((i) => !used.has(i));
+      if (nx === undefined) break;
+      loop.push(cur.b); used.add(nx); cur = segs[nx];
+    }
+    if (ok && loop.length >= 3) loops.push(loop);
+  }
+  if (!loops.length) return null;
+  const outer = loops.reduce((m, l) => (sArea(l) > sArea(m) ? l : m), loops[0]);
+  if (sArea(outer) <= 0) return null;
+  const holes = loops.filter((l) => l !== outer && sArea(l) < 0 && pointInPoly(l[0], outer));
+  return { outer, holes };
+}
+
 export const outsideFabric = (P: Pt[], W: number, H: number, tol = 0.05) => P.some(([x, y]) => x < -tol || y < -tol || x > W + tol || y > H + tol);
 
 export type LayIssues = { outside: string[]; overlaps: [string, string][]; onCut: string[] };

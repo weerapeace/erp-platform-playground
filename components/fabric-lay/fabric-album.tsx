@@ -76,7 +76,7 @@ export function FabricAlbum({ onPick }: { onPick?: (f: FabricRow) => void }) {
       <div className="flex flex-wrap items-center gap-2">
         <label className="relative w-full sm:w-52">
           <Icon name="search" size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นชื่อ / รหัสผ้า" className="h-10 w-full rounded-lg border border-slate-300 bg-white pl-8 pr-3 text-sm" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นชื่อ / รหัส / โน้ตผ้า" className="h-10 w-full rounded-lg border border-slate-300 bg-white pl-8 pr-3 text-sm" />
         </label>
         <span className="flex-1" />
         {!onPick && <button type="button" onClick={() => setTrash((t) => !t)} className={`inline-flex h-10 items-center gap-1.5 rounded-lg border px-3 text-sm ${trash ? "border-red-200 bg-red-50 text-red-700" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}><Icon name="trash" /> {trash ? "กลับไปอัลบั้ม" : "ถังขยะ"}</button>}
@@ -119,6 +119,7 @@ export function FabricAlbum({ onPick }: { onPick?: (f: FabricRow) => void }) {
                         {!ready ? "ยังไม่ตั้งสเกล" : left != null && left < 100 ? `เหลือ ~${left}%` : "ผ้าเต็มผืน"}
                       </span>
                     </div>
+                    {r.note && <div className="line-clamp-2 text-[11px] leading-snug text-amber-700" title={r.note}><Icon value="i:notes" size={11} className="mr-0.5 inline" />{r.note}</div>}
                     {trash && <div className="text-[11px] text-slate-400">ลบเมื่อ {thaiDate(r.deleted_at)}</div>}
                     {!onPick && canEdit && (
                       <div className="flex gap-1.5 pt-1">

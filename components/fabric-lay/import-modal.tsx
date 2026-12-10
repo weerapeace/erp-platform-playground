@@ -6,6 +6,8 @@
  *     .ai/.pdf → lib/pdf-to-svg (MuPDF · โหลดตอนใช้) → lib/pattern-shape parseSvgShapes (ได้รูปปิด + เส้นเปิด) · .dxf → lib/pattern-dxf-import
  *   ภาพไฟล์ทั้งแผ่น: กดที่ชิ้นเพื่อเลือก/เอาออก · ลากกรอบ (เมาส์) = เลือก/เอาออกหลายชิ้น · Ctrl+ลูกกลิ้ง/ถ่างนิ้ว/ปุ่ม = ซูม (useCanvasZoom)
  *   รูปที่อยู่ในชิ้นที่เลือก (ช่องสอดหู · รูหมุด) = รูเจาะของชิ้นนั้นให้เอง · เส้นเปิดในชิ้น (เส้นพับ/เส้นกลาง) = เส้นใน (piece.inner)
+ *   ชิ้นซ้อนกัน (เจ้าของขอ 2026-12-10): ป้าย "ซ้อน" บนภาพ · กดตรงที่ซ้อน = ป๊อปเลือก รวมเป็นชิ้นเดียว (เส้นนอกรวม · unionPolys) / ชิ้นเหมือนกัน → 1 ชิ้น ×จำนวน (sameOutline)
+ *     / เลือกทีละชิ้น · "ย้อนการรวม" กู้กลับได้ · ชิ้นเล็กในชิ้นใหญ่ (กดที่รู) เลือกได้ว่าเป็น รูเจาะ / เส้นใน / ชิ้นแยก
  *   ขนาดอ่านจากไฟล์ (1:1) · ปรับ % ทั้งไฟล์ · "วัดเส้นจริง 1 ชิ้น" · แก้ทีละชิ้น · ชื่อชิ้นเลือก/พิมพ์ · ส่วนของกระเป๋าเดาจากชื่อแล้วจากรูปทรง
  * ใช้ที่: components/fabric-lay/pattern-editor (ปุ่ม "โยนไฟล์") · components/pattern-studio/import-file-modal (ปุ่ม "นำเข้าไฟล์" ในเครื่องมือวาดชิ้น)
  */
@@ -15,7 +17,7 @@ import { ErrorState, LoadingState } from "@/components/state-views";
 import { Icon } from "@/components/icon";
 import { useCanvasZoom } from "@/components/block-print/use-zoom";
 import {
-  LAY_PARTS, MAX_COUNT, PIECE_NAMES, guessPartFromName, newId, partFromShapeType, partLabel, pointInPoly, scalePctFromMeasure, scalePiece,
+  LAY_PARTS, MAX_COUNT, PIECE_NAMES, guessPartFromName, newId, partFromShapeType, partLabel, pointInPoly, polyArea, polyBoxOf, polysOverlap, sameOutline, scalePctFromMeasure, scalePiece, unionPolys,
   type LayPart, type LayPiece,
 } from "@/lib/fabric-lay";
 import { flattenShape, moveShape, normalizeShape, parseSvgShapes, polyD, shapeArea, shapeBox, shapeInside, type Pt, type Shape } from "@/lib/pattern-shape";
@@ -98,7 +100,7 @@ function buildData(pages: RawPage[], file: File, takenBodies: number, dxf: Data[
   // พ่อ = รูปที่เล็กที่สุดที่ล้อมรูปนี้ไว้ (หน้าเดียวกัน)
   const bySize = [...items].sort((a, b) => a.area - b.area);
   for (const it of items) {
-    const host = bySize.find((o) => o !== it && o.page === it.page && o.area > it.area && shapeInside(it.shape, o.shape));
+    const host = bySize.find((o) => o !== it && o.page === it.page && o.area > it.area && !sameOutline(it, o) && shapeInside(it.shape, o.shape));   // ชิ้นซ้ำวางทับเป๊ะ ≠ รูเจาะ
     it.parent = host?.id ?? null;
   }
   // กรอบหน้า = ล้อมรูปขนาดปกติไว้ตั้งแต่ 2 รูป
@@ -128,12 +130,13 @@ const isTop = (it: Item, items: Item[]) => {
   return !p || p.frame;
 };
 /** ชิ้นที่เลือก → รูเจาะ (รูปข้างในที่ไม่ได้เลือก) + เส้นใน (เส้นเปิดที่อยู่ในชิ้น · ให้ชิ้นเล็กสุดที่ล้อมไว้) */
-function piecesOf(data: Data, sel: Set<string>) {
+function piecesOf(data: Data, sel: Set<string>, asInner: Set<string> = new Set()) {
   const chosen = data.items.filter((it) => sel.has(it.id));
   const holes = new Map<string, Shape[]>(), inner = new Map<string, Pt[][]>();
   for (const it of data.items) {
     if (sel.has(it.id) || it.frame || !it.parent || !sel.has(it.parent)) continue;
-    (holes.get(it.parent) ?? holes.set(it.parent, []).get(it.parent)!).push(it.shape);
+    if (asInner.has(it.id)) (inner.get(it.parent) ?? inner.set(it.parent, []).get(it.parent)!).push([...it.poly, it.poly[0]]);   // ชิ้นเล็กข้างใน = เส้นใน (วงปิด)
+    else (holes.get(it.parent) ?? holes.set(it.parent, []).get(it.parent)!).push(it.shape);
   }
   const small = [...chosen].sort((a, b) => a.area - b.area);
   for (const L of data.lines) {
@@ -148,6 +151,21 @@ function piecesOf(data: Data, sel: Set<string>) {
   const order = [...chosen].sort((a, b) => (Math.abs(a.box.y - b.box.y) > Math.min(a.box.h, b.box.h) / 2 ? a.box.y - b.box.y : a.box.x - b.box.x));
   return order.map((it) => ({ it, holes: [...it.holes, ...(holes.get(it.id) ?? [])], inner: inner.get(it.id) ?? [] }));
 }
+/** คู่ชิ้นที่ทับกัน (ไม่นับรูในชิ้น/กรอบหน้า) — ไว้โชว์ป้าย "ซ้อน" */
+function overlapPairs(items: Item[]) {
+  const c = items.filter((it) => !it.frame && !it.small);
+  const out: { a: Item; b: Item; same: boolean; at: Pt }[] = [];
+  for (let i = 0; i < c.length; i++) for (let j = i + 1; j < c.length; j++) {
+    const a = c[i], b = c[j];
+    if (a.page !== b.page || a.parent === b.id || b.parent === a.id) continue;
+    if (!polysOverlap(a.poly, b.poly)) continue;
+    const x0 = Math.max(a.box.x, b.box.x), y0 = Math.max(a.box.y, b.box.y), x1 = Math.min(a.box.x + a.box.w, b.box.x + b.box.w), y1 = Math.min(a.box.y + a.box.h, b.box.y + b.box.h);
+    out.push({ a, b, same: sameOutline(a, b), at: [(x0 + x1) / 2, Math.max(y0, (y0 + y1) / 2 - Math.min(a.box.h, b.box.h) * 0.3)] });
+  }
+  return out;
+}
+type Snap = { data: Data; sel: Set<string>; meta: Record<string, Meta> };
+type Pop = { kind: "stack"; ids: string[]; x: number; y: number } | { kind: "hole"; id: string; x: number; y: number };
 
 export function PatternImportModal({ file, sizeLabel, takenBodies, room, onClose, onImport, into }: {
   file: File | null; sizeLabel: string; takenBodies: number;
@@ -167,8 +185,13 @@ export function PatternImportModal({ file, sizeLabel, takenBodies, room, onClose
   const boxRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const { zoom, zoomTo, step } = useCanvasZoom(boxRef, 1, !!data);
-  const drag = useRef<{ x: number; y: number; sx: number; sy: number; id: string | null } | null>(null);
+  const drag = useRef<{ x: number; y: number; sx: number; sy: number; id: string | null; hole: string | null } | null>(null);
   const [rect, setRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [asInner, setAsInner] = useState<Set<string>>(new Set());   // ชิ้นเล็กข้างในที่ให้เป็น "เส้นใน" แทนรูเจาะ
+  const [hist, setHist] = useState<Snap[]>([]);                      // ย้อนการรวมชิ้น
+  const [pop, setPop] = useState<Pop | null>(null);
+  const [popErr, setPopErr] = useState<string | null>(null);
 
   const load = async (f: File, unit: DxfUnit | null) => {
     setData(null); setErr(null);
@@ -176,7 +199,7 @@ export function PatternImportModal({ file, sizeLabel, takenBodies, room, onClose
       const r = await readPages(f, unit);
       if (!r.pages.some((p) => p.pieces.length)) throw new Error("ไม่พบรูปปิดในไฟล์นี้ — ชิ้นต้องเป็นเส้นปิด (ไม่ใช่รูปภาพ หรือเส้นที่ต่อไม่ครบวง)");
       const d = buildData(r.pages, f, takenBodies, r.dxf);
-      setData(d);
+      setData(d); setHist([]); setAsInner(new Set()); setPop(null);
       setSel(new Set(d.items.filter((it) => isTop(it, d.items)).map((it) => it.id)));
       setMeta(Object.fromEntries(d.items.map((it) => [it.id, { name: it.name, part: it.part, count: it.count, k: null }])));
     } catch (e) { setErr(e instanceof Error ? e.message : "เปิดไฟล์ไม่สำเร็จ"); }
@@ -188,7 +211,8 @@ export function PatternImportModal({ file, sizeLabel, takenBodies, room, onClose
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [file]);
 
-  const rows = useMemo(() => (data ? piecesOf(data, sel) : []), [data, sel]);
+  const rows = useMemo(() => (data ? piecesOf(data, sel, asInner) : []), [data, sel, asInner]);
+  const pairs = useMemo(() => (data ? overlapPairs(data.items) : []), [data]);
   useEffect(() => { if (rows.length && !rows.some((r) => r.it.id === refRow)) setRefRow(rows[0].it.id); }, [rows, refRow]);
   const k = Math.max(0.01, (Number(pct) || 100) / 100);
   const isDxf = !!data?.dxf;
@@ -206,9 +230,11 @@ export function PatternImportModal({ file, sizeLabel, takenBodies, room, onClose
   };
   const onDown = (e: RPointerEvent<SVGSVGElement>) => {
     if (e.button !== 0) return;
-    const id = (e.target as Element).closest("[data-id]")?.getAttribute("data-id") ?? null;
+    const t = e.target as Element;
+    const id = t.closest("[data-id]")?.getAttribute("data-id") ?? null;
+    const hole = t.closest("[data-hole]")?.getAttribute("data-hole") ?? null;
     const [x, y] = toWorld(e.clientX, e.clientY);
-    drag.current = { x, y, sx: e.clientX, sy: e.clientY, id };
+    drag.current = { x, y, sx: e.clientX, sy: e.clientY, id, hole };
     if (e.pointerType === "mouse") (e.currentTarget as Element).setPointerCapture(e.pointerId);
   };
   const onMove = (e: RPointerEvent<SVGSVGElement>) => {
@@ -227,7 +253,60 @@ export function PatternImportModal({ file, sizeLabel, takenBodies, room, onClose
       const tops = inside.filter((it) => !inside.some((o) => o.id === it.parent));
       if (tops.length) setSel((s) => { const n = new Set(s); const allOn = tops.every((t) => n.has(t.id)); for (const t of tops) { if (allOn) n.delete(t.id); else n.add(t.id); } return n; });
       setRect(null);
-    } else if (d.id) toggle(d.id);
+    } else if (d.hole || d.id) {
+      const wr = wrapRef.current?.getBoundingClientRect();
+      const px = wr ? d.sx - wr.left : 0, py = wr ? d.sy - wr.top : 0;
+      setPopErr(null);
+      if (d.hole) { setPop({ kind: "hole", id: d.hole, x: px, y: py }); return; }
+      // ชิ้นที่ซ้อนกันตรงจุดที่กด (ไม่นับรู/ชิ้นที่ซ้อนแบบอยู่ในกัน) ≥ 2 ชิ้น → ป๊อปให้เลือก
+      const under = data.items.filter((it) => !it.frame && !holeIds.has(it.id) && pointInPoly([d.x, d.y], it.poly));
+      const stack = under.filter((it) => !under.some((o) => o.id === it.parent && !sameOutline(it, o))).sort((a, b) => a.area - b.area);
+      if (stack.length >= 2) setPop({ kind: "stack", ids: stack.map((s) => s.id), x: px, y: py });
+      else toggle(d.id!);
+    }
+  };
+
+  // ── รวมชิ้นที่ซ้อนกัน (ย้อนได้ด้วย "ย้อนการรวม") ──
+  const snapshot = () => { if (data) setHist((h) => [...h.slice(-19), { data, sel, meta }]); };
+  const undoMerge = () => setHist((h) => {
+    const last = h[h.length - 1]; if (!last) return h;
+    setData(last.data); setSel(last.sel); setMeta(last.meta); setPop(null);
+    return h.slice(0, -1);
+  });
+  const replaceItems = (drop: string[], put: Item | null, keepId: string) => {
+    if (!data) return;
+    const gone = new Set(drop);
+    const items = data.items.filter((it) => !gone.has(it.id)).map((it) => (it.parent && gone.has(it.parent) ? { ...it, parent: keepId } : it));
+    if (put) items.push(put);
+    setData({ ...data, items });
+    setSel((s) => { const n = new Set([...s].filter((x) => !gone.has(x))); n.add(keepId); return n; });
+  };
+  const mergeOutline = (ids: string[]) => {
+    if (!data) return;
+    const its = ids.map((id) => data.items.find((x) => x.id === id)).filter((x): x is Item => !!x);
+    let acc: Pt[] = its[0].poly, extraHoles: Pt[][] = [];
+    for (const it of its.slice(1)) {
+      const u = unionPolys(acc, it.poly);
+      if (!u) { setPopErr("รวมเส้นนอกไม่ได้ — ลองเลือกทีละชิ้นแทน"); return; }
+      acc = u.outer; extraHoles = [...extraHoles.filter((h) => pointInPoly(h[0], acc)), ...u.holes];
+    }
+    snapshot();
+    const base = its[0], id = `m${its.map((x) => x.id).join("+")}`;
+    const shape: Shape = { k: "path", nodes: acc.map(([x, y]) => ({ x, y })) };
+    const box = polyBoxOf(acc);
+    const merged: Item = { ...base, id, src: base.src, shape, poly: acc, box, area: polyArea(acc), small: false, frame: false,
+      holes: [...its.flatMap((x) => x.holes), ...extraHoles.map((h) => ({ k: "path", nodes: h.map(([x, y]) => ({ x, y })) }) as Shape)] };
+    setMeta((m) => ({ ...m, [id]: { ...m[base.id], k: null } }));
+    replaceItems(ids, merged, id);
+    setPop(null);
+  };
+  const mergeSame = (ids: string[]) => {
+    if (!data) return;
+    snapshot();
+    const keep = ids[0], total = Math.min(MAX_COUNT, ids.reduce((s, id) => s + (meta[id]?.count ?? 1), 0));
+    setMeta((m) => ({ ...m, [keep]: { ...m[keep], count: total } }));
+    replaceItems(ids.slice(1), null, keep);
+    setPop(null);
   };
 
   const measure = () => {
@@ -301,7 +380,7 @@ export function PatternImportModal({ file, sizeLabel, takenBodies, room, onClose
 
           <div className="grid gap-3 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
             {/* ภาพไฟล์ */}
-            <div className="relative">
+            <div className="relative" ref={wrapRef}>
               <div ref={boxRef} className="h-[44vh] overflow-auto rounded-lg border border-slate-200 bg-slate-50 lg:h-[58vh]">
                 <svg ref={svgRef} viewBox={`${-1} ${-1} ${data.W + 2} ${data.H + 2}`} style={{ width: `${zoom * 100}%`, height: zoom === 1 ? "100%" : "auto", touchAction: "pan-x pan-y pinch-zoom" }}
                   className="block select-none" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { drag.current = null; setRect(null); }} role="img" aria-label="ภาพแพทเทิร์นในไฟล์">
@@ -309,10 +388,10 @@ export function PatternImportModal({ file, sizeLabel, takenBodies, room, onClose
                     const on = sel.has(it.id), hole = holeIds.has(it.id), hv = hover === it.id;
                     if (it.frame) return <path key={it.id} d={polyD(it.poly)} fill="none" stroke="#cbd5e1" strokeWidth={sw} strokeDasharray={`${sw * 4} ${sw * 3}`} pointerEvents="none" />;
                     return (
-                      <path key={it.id} data-id={hole ? undefined : it.id} d={polyD(it.poly) + it.holes.map((h) => polyD(flattenShape(h, 12))).join("")} fillRule="evenodd"
-                        fill={hole ? "#ffffff" : on ? (hv ? "#c7d2fe" : "#e0e7ff") : hv ? "#f1f5f9" : "#ffffff"}
-                        stroke={on || hole ? "#4f46e5" : "#64748b"} strokeWidth={sw * (on ? 2 : 1)} strokeDasharray={hole ? `${sw * 2} ${sw * 1.5}` : undefined}
-                        pointerEvents={hole ? "none" : "visiblePainted"} className={hole ? "" : "cursor-pointer"}
+                      <path key={it.id} data-id={hole ? undefined : it.id} data-hole={hole ? it.id : undefined} d={polyD(it.poly) + it.holes.map((h) => polyD(flattenShape(h, 12))).join("")} fillRule="evenodd"
+                        fill={hole ? (asInner.has(it.id) ? "none" : "#ffffff") : on ? (hv ? "#c7d2fe" : "#e0e7ff") : hv ? "#f1f5f9" : "#ffffff"}
+                        stroke={hole && asInner.has(it.id) ? "#dc2626" : on || hole ? "#4f46e5" : "#64748b"} strokeWidth={sw * (on ? 2 : 1)} strokeDasharray={hole ? `${sw * 2} ${sw * 1.5}` : undefined}
+                        pointerEvents={hole ? "visible" : "visiblePainted"} className="cursor-pointer"
                         onPointerEnter={() => setHover(it.id)} onPointerLeave={() => setHover((h) => (h === it.id ? null : h))} />
                     );
                   })}
@@ -321,17 +400,61 @@ export function PatternImportModal({ file, sizeLabel, takenBodies, room, onClose
                     const fs = Math.max(sw * 9, Math.min(r.it.box.w, r.it.box.h) * 0.35, 1);
                     return <text key={r.it.id} x={r.it.box.x + r.it.box.w / 2} y={r.it.box.y + r.it.box.h / 2} fontSize={Math.min(fs, Math.max(data.W, data.H) / 18)} textAnchor="middle" dominantBaseline="central" fill="#3730a3" fontWeight={600} pointerEvents="none">{i + 1}</text>;
                   })}
+                  {pairs.map((p) => {
+                    const fs = Math.max(sw * 8, Math.max(data.W, data.H) / 45);
+                    return <text key={`${p.a.id}~${p.b.id}`} x={p.at[0]} y={p.at[1]} fontSize={fs} textAnchor="middle" dominantBaseline="central" fill="#b45309" stroke="#fffbeb" strokeWidth={fs * 0.25} paintOrder="stroke" fontWeight={600} pointerEvents="none">{p.same ? "ซ้อนเหมือนกัน" : "ซ้อน 2"}</text>;
+                  })}
                   {rect && <rect x={rect.x} y={rect.y} width={rect.w} height={rect.h} fill="#6366f122" stroke="#6366f1" strokeWidth={sw} strokeDasharray={`${sw * 3} ${sw * 2}`} pointerEvents="none" />}
                 </svg>
               </div>
+              {pop && (() => {
+                const cls = "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-slate-50";
+                const left = Math.max(4, Math.min(pop.x, (wrapRef.current?.clientWidth ?? 300) - 244));
+                if (pop.kind === "hole") {
+                  const it = data.items.find((x) => x.id === pop.id);
+                  const mode = sel.has(pop.id) ? "piece" : asInner.has(pop.id) ? "inner" : "hole";
+                  const setMode = (m: "hole" | "inner" | "piece") => {
+                    setAsInner((s) => { const n = new Set(s); if (m === "inner") n.add(pop.id); else n.delete(pop.id); return n; });
+                    setSel((s) => { const n = new Set(s); if (m === "piece") n.add(pop.id); else n.delete(pop.id); return n; });
+                    setPop(null);
+                  };
+                  return (
+                    <div className="absolute z-20 w-60 rounded-lg border border-slate-200 bg-white p-1.5 shadow-lg" style={{ left, top: pop.y + 8 }}>
+                      <div className="flex items-center justify-between px-2 pb-1 text-xs font-medium text-slate-700">ชิ้นเล็กข้างในชิ้น{it ? ` (${r1(it.box.w)}×${r1(it.box.h)} ซม.)` : ""}<button type="button" onClick={() => setPop(null)} aria-label="ปิด" className="text-slate-400 hover:text-slate-600"><Icon name="x" /></button></div>
+                      {([["hole", "เป็นรูเจาะ (ตัดทะลุ)", "i:circle-dashed"], ["inner", "เป็นเส้นใน (เส้นเย็บ/วาง ไม่ตัด)", "i:line-dashed"], ["piece", "เป็นชิ้นแยกอีกชิ้น", "i:squares"]] as const).map(([k, th, ic]) => (
+                        <button key={k} type="button" onClick={() => setMode(k)} className={`${cls} ${mode === k ? "bg-indigo-50 font-medium text-indigo-700" : "text-slate-700"}`}><Icon value={ic} size={14} /> {th}</button>
+                      ))}
+                    </div>
+                  );
+                }
+                const its = pop.ids.map((id) => data.items.find((x) => x.id === id)).filter((x): x is Item => !!x);
+                const same = its.length >= 2 && its.every((x) => sameOutline(x, its[0]));
+                return (
+                  <div className="absolute z-20 w-60 rounded-lg border border-slate-200 bg-white p-1.5 shadow-lg" style={{ left, top: pop.y + 8 }}>
+                    <div className="flex items-center justify-between px-2 pb-1 text-xs font-medium text-slate-700">ตรงนี้มี {its.length} ชิ้นซ้อนกัน<button type="button" onClick={() => setPop(null)} aria-label="ปิด" className="text-slate-400 hover:text-slate-600"><Icon name="x" /></button></div>
+                    {same && <button type="button" onClick={() => mergeSame(pop.ids)} className={`${cls} text-slate-700`}><Icon value="i:copy" size={14} /> เหมือนกัน → 1 ชิ้น จำนวน ×{its.reduce((s, x) => s + (meta[x.id]?.count ?? 1), 0)}</button>}
+                    <button type="button" onClick={() => mergeOutline(pop.ids)} className={`${cls} text-slate-700`}><Icon value="i:arrows-join" size={14} /> รวมเป็นชิ้นเดียว (เส้นนอกรวม)</button>
+                    <button type="button" onClick={() => { setSel((s) => { const n = new Set(s); its.forEach((x) => n.add(x.id)); return n; }); setPop(null); }} className={`${cls} text-slate-700`}><Icon value="i:squares" size={14} /> เลือกทั้ง {its.length} ชิ้นแยกกัน</button>
+                    <div className="mt-1 border-t border-slate-100 px-2 pt-1 text-[11px] text-slate-400">หรือเลือกทีละชิ้น (บน → ล่าง)</div>
+                    {its.map((x) => (
+                      <label key={x.id} className={`${cls} cursor-pointer text-slate-700`} onPointerEnter={() => setHover(x.id)} onPointerLeave={() => setHover(null)}>
+                        <input type="checkbox" checked={sel.has(x.id)} onChange={() => toggle(x.id)} />
+                        <span className="min-w-0 flex-1 truncate">{meta[x.id]?.name || x.name}</span><span className="shrink-0 text-slate-400">{r1(x.box.w)}×{r1(x.box.h)}</span>
+                      </label>
+                    ))}
+                    {popErr && <p className="px-2 pt-1 text-[11px] text-rose-600">{popErr}</p>}
+                  </div>
+                );
+              })()}
               <div className="absolute right-2 top-2 flex flex-col gap-1">
                 <button type="button" onClick={() => step(1)} aria-label="ซูมเข้า" className="h-8 w-8 rounded-lg border border-slate-200 bg-white text-slate-600 shadow-sm hover:bg-slate-50"><Icon name="plus" /></button>
                 <button type="button" onClick={() => step(-1)} aria-label="ซูมออก" className="h-8 w-8 rounded-lg border border-slate-200 bg-white text-slate-600 shadow-sm hover:bg-slate-50"><Icon name="minus" /></button>
                 <button type="button" onClick={() => zoomTo(1)} title="พอดีกรอบ" aria-label="พอดีกรอบ" className="h-8 w-8 rounded-lg border border-slate-200 bg-white text-[10px] text-slate-600 shadow-sm hover:bg-slate-50">{Math.round(zoom * 100)}%</button>
               </div>
               <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-                <span>กดที่ชิ้น = เลือก/เอาออก · ลากกรอบ = หลายชิ้น · Ctrl+ลูกกลิ้ง / ถ่างนิ้ว = ซูม</span>
+                <span>กดที่ชิ้น = เลือก/เอาออก · ลากกรอบ = หลายชิ้น · ตรงที่ "ซ้อน" กด = เลือก/รวมชิ้น · กดที่รู = รูเจาะ/เส้นใน/ชิ้นแยก · Ctrl+ลูกกลิ้ง / ถ่างนิ้ว = ซูม</span>
                 <span className="flex gap-2">
+                  {hist.length > 0 && <button type="button" onClick={undoMerge} className="inline-flex items-center gap-1 text-amber-700 hover:underline"><Icon name="history" size={12} /> ย้อนการรวม ({hist.length})</button>}
                   <button type="button" onClick={() => setSel(new Set(data.items.filter((it) => isTop(it, data.items)).map((it) => it.id)))} className="text-indigo-700 hover:underline">เลือกชิ้นหลักทั้งหมด</button>
                   <button type="button" onClick={() => setSel(new Set())} className="hover:underline">ล้าง</button>
                 </span>

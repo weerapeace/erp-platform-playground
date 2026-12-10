@@ -29,6 +29,7 @@ import { FillCapsules, GroupManager, HardwareEditor } from "./fill-editor";
 import { Popover } from "@/components/popover";
 import { ToggleSwitch } from "@/components/toggle-switch";
 import { RecordFilesField, uploadRecordFile } from "@/components/record-files";
+import { useUserPref } from "@/lib/use-user-pref";
 import { API, HOME, api, shrinkToJpeg, studioThumbUrl, uploadImage, useLeaveGuard, type Pattern } from "./shared";
 
 type Doc = { name: string; note: string; bag_views: BagView[]; pieces: LayPiece[]; sizes: LaySize[]; hardware: LayHardware | null; groups: LayGroup[] };
@@ -56,6 +57,8 @@ export function PatternEditor({ id }: { id: string }) {
   const [filesTick, setFilesTick] = useState(0);   // เก็บไฟล์ต้นฉบับแล้ว → โหลดกล่องไฟล์ใหม่
   const [noteOpen, setNoteOpen] = useState(false); // "+ เพิ่มโน้ต" ของแบบตัด (มีโน้ตอยู่แล้ว = เปิดไว้)
   const [, force] = useState(0);
+  // ตาราง | ภาพรวม (การ์ดรูปชิ้น กดสลับ วาง/ไม่วาง) — จำต่อคน (เจ้าของขอ 2026-12-10)
+  const [pieceView, setPieceView] = useUserPref<"table" | "overview">("fabric_lay_piece_view", "table", (v) => (v === "table" || v === "overview" ? v : null));
 
   const load = useCallback(async () => {
     setErr(null);
@@ -334,6 +337,25 @@ export function PatternEditor({ id }: { id: string }) {
             </>}
           </div>
 
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5" role="group" aria-label="มุมมองชิ้น">
+              {([["table", "ตาราง", "i:table"], ["overview", "ภาพรวม", "i:layout-grid"]] as const).map(([k, th, ic]) => (
+                <button key={k} type="button" aria-pressed={pieceView === k} onClick={() => setPieceView(k)}
+                  className={`inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs ${pieceView === k ? "bg-indigo-50 font-medium text-indigo-700" : "text-slate-600 hover:bg-slate-50"}`}><Icon value={ic} size={14} /> {th}</button>
+              ))}
+            </div>
+            {pieceView === "overview" && <span className="text-xs text-slate-500">กดที่ชิ้น = สลับ วาง / ไม่วาง · วาง {shown.filter((p) => !(p.fill?.kind === "plain" || p.fill?.kind === "group") && !p.skip).length} / {shown.length} ชิ้น{!ro ? " · พลาด = กดย้อนกลับ" : ""}</span>}
+          </div>
+
+          {pieceView === "overview" ? (
+            <div className="rounded-xl border border-slate-200 bg-white p-3">
+              {!shown.length ? <div className="p-6 text-center text-sm text-slate-500">ไซส์ {curLabel} ยังไม่มีชิ้นแบบ</div> : (
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
+                  {shown.map((p, i) => <PieceCard key={p.id} p={p} code={codes.get(p.id) ?? ""} letter={letterOf(i)} ro={ro} onToggle={(lay) => setPiece(p.id, { skip: lay ? undefined : true })} />)}
+                </div>
+              )}
+            </div>
+          ) : (
           <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
             <table className="w-full min-w-[1180px] border-collapse">
               <thead><tr>
@@ -347,6 +369,7 @@ export function PatternEditor({ id }: { id: string }) {
             </table>
             {!shown.length && <div className="p-6 text-center text-sm text-slate-500">ไซส์ {curLabel} ยังไม่มีชิ้นแบบ — เพิ่มชิ้นสี่เหลี่ยม · โยนไฟล์{tabs.length > 1 ? " · คัดลอกจากไซส์อื่น" : ""} · หรือดึงจากสตูดิโอแพทเทิร์น</div>}
           </div>
+          )}
           <p className="text-xs text-slate-500">ขนาดสำเร็จ = ขนาดหลังเย็บ · เส้นตัดจริง = บวกเผื่อเย็บรอบชิ้น · คู่ซ้าย-ขวา = ชิ้นที่ 2, 4… ถูกพลิกกระจกให้อัตโนมัติตอนวางบนผ้า</p>
         </div>
       </div>
@@ -359,6 +382,28 @@ export function PatternEditor({ id }: { id: string }) {
         onClose={() => setCopyOpen(false)} onCopy={(src, pct) => { setCopyOpen(false); copyFrom(src, pct); }} />
       <StudioImport open={studio} onClose={() => setStudio(false)} onImport={(ps) => { setStudio(false); addPieces(ps); }} />
     </div>
+  );
+}
+
+/** การ์ดชิ้นในโหมดภาพรวม — รูปชิ้น + รหัส + ส่วน + ขนาด · กด = สลับ วาง/ไม่วาง (ชิ้นสีพื้น/กลุ่มวัสดุ ไม่ต้องวางเสมอ) */
+function PieceCard({ p, code, letter, ro, onToggle }: { p: LayPiece; code: string; letter: string; ro: boolean; onToggle: (lay: boolean) => void }) {
+  const b = shapeBox(p.shape);
+  const forced = p.fill?.kind === "plain" || p.fill?.kind === "group", lay = !forced && !p.skip;
+  const off = !lay;
+  return (
+    <button type="button" disabled={ro || forced} onClick={() => onToggle(!lay)} aria-pressed={lay}
+      title={forced ? "ชิ้นสีพื้น (กลุ่มวัสดุ) ไม่ต้องวางบนผ้า" : lay ? "กดเพื่อตั้งเป็น ไม่วาง" : "กดเพื่อตั้งเป็น วาง"}
+      className={`flex flex-col items-center gap-1 rounded-xl border p-2 text-center transition ${off ? "border-dashed border-slate-300 bg-slate-50 opacity-60" : "border-indigo-200 bg-white hover:border-indigo-400"} ${ro || forced ? "cursor-default" : "cursor-pointer"}`}>
+      <PieceThumb piece={p} size={96} centerLine color={off ? "#94a3b8" : "#4f46e5"} />
+      <div className="flex items-center gap-1">
+        <span className={`inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-bold text-white ${off ? "bg-slate-400" : "bg-indigo-600"}`}>{letter}</span>
+        <span className="font-mono text-[11px] font-bold text-slate-500">{code}</span>
+      </div>
+      <div className="w-full truncate text-xs font-medium text-slate-800">{p.name || partLabel(p.part)}</div>
+      <div className="text-[11px] text-slate-500">{r1(b.w)}×{r1(b.h)} ซม.{p.count > 1 ? ` · ×${p.count}` : ""}{p.mirror ? " · คู่" : ""}</div>
+      <span className={`rounded-full px-2 py-px text-[11px] ${forced ? "bg-slate-100 text-slate-500" : lay ? "bg-indigo-50 text-indigo-700" : "bg-slate-200 text-slate-500"}`}>{forced ? "สีพื้น · ไม่ต้องวาง" : lay ? "วาง" : "ไม่วาง"}</span>
+      {p.note && <div className="line-clamp-2 w-full text-[11px] text-amber-700">{p.note}</div>}
+    </button>
   );
 }
 
