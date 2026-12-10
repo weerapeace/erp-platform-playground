@@ -1,6 +1,6 @@
 /**
  * ใบสั่งขาย — ตัวช่วยหน้า "ดูใบ" (จัดกลุ่มตามรุ่น / ชุดหลัก) · ไม่แตะ DB
- * ใช้: app/sales/orders/order-read-view.tsx · เทสต์ lib/__tests__/so-order-view.test.ts
+ * ใช้: components/so-order-read-view/index.tsx · เทสต์ lib/__tests__/so-order-view.test.ts
  */
 
 /** รหัสรุ่น = ส่วนหน้าของ SKU ก่อน "-" ตัวแรก (CTL008S-01-1 → CTL008S · CTL055-B-02 → CTL055) · ไม่มีรหัส = "" */

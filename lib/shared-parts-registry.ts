@@ -653,6 +653,21 @@ export const SHARED_PARTS: SharedPart[] = [
   },
 
   {
+    key: "so-order-read-view", label: "หน้าสถานะใบสั่งขาย (อ่านอย่างเดียว)", code: "SoOrderReadView · soOrderStatusChip", category: "feature",
+    source: { path: "components/so-order-read-view" },
+    what: "หัวใบเป็นตัวหนังสือ + แถบความคืบหน้า 5 ขั้น (กดกรอง) + ตารางรายการมีรูป/ส่งแล้ว/นัดส่ง/สถานะใบผลิต + จัดกลุ่มตามรุ่น + เตือนยังไม่ผูก/จำนวนไม่ตรง + ปุ่มต่อรายการ (ผูกใบที่มี/เปิดใบใหม่/เลิกผูก) ตามที่หน้าแม่ส่ง · hidePrices = ซ่อนราคา/ยอดเงินทั้งหมด · 2 ภาษา",
+    when: "ทุกที่ที่โชว์ใบสั่งขาย (so_orders) แบบอ่าน — ป๊อปในหน้า /sales/orders · ลิ้นชักใบสั่งขาย (so-order-drawer)",
+    notWhen: "ฟอร์มแก้ใบ → SOLineEditor ในหน้า /sales/orders · ใบขาย/บิล (erp_playground_sales_orders) เป็นคนละระบบ · ห้ามซ่อนราคาเองฝั่งหน้าจอ — คนไม่มีสิทธิ์ API ตัดให้แล้ว (lib/so-price-access)",
+  },
+  {
+    key: "so-order-drawer", label: "ลิ้นชักดูใบสั่งขาย", code: "SoOrderDrawer", category: "popup",
+    source: { path: "components/so-order-drawer" },
+    what: "ส่ง orderId → ลิ้นชักขวา (มือถือ = แผ่นเต็มจอ ปัดลงปิด) โชว์ SoOrderReadView จาก GET /api/so-orders/[id] · ปุ่มเปิดหน้าเต็ม (/sales/orders?open=) · พิมพ์ใบเช็กสถานะ · ผูกใบสั่งผลิตที่มี (ย้อนกลับได้) / เปิดใบใหม่ต่อรายการ (สิทธิ์ so.create · audit ฝั่ง API) · ไม่มีสิทธิ์ดูราคา = ซ่อนราคา",
+    when: "หน้าอื่นที่มีเลขใบสั่งขายแล้วอยากให้กดดูสถานะใบโดยไม่ออกจากหน้า — แดชบอร์ดผลิต /master/production-home",
+    notWhen: "ในหน้า /sales/orders เอง (มีป๊อปเต็มของหน้า) · ห้ามสร้างหน้าดู/ลิ้นชักใบสั่งขายตัวที่ 2",
+  },
+
+  {
     key: "produce-now", label: "ปุ่มสั่งผลิตด่วน (จำนวนแนะนำ)", code: "ProduceNowButton · ProduceNowModal", category: "feature",
     source: { path: "components/produce-now" },
     what: "ปุ่ม \"สั่งผลิต\" ข้างสินค้าใกล้หมด (เฉพาะแอดมิน · เฉพาะตัวที่ผลิตเอง) → ป๊อปบอกยอดบนร้าน/ขาย 30 วัน + จำนวนแนะนำ (สูตรเดียวกับหน้าแนะนำสั่ง lib/reorder · เร่งยอด 14 วัน · ตัวคูณเทศกาล) → สร้างใบสั่งผลิตจริงทันที (POST /api/reorder/produce → /api/mo · audit) · มีใบผลิตค้าง = โชว์ \"ผลิตอยู่ MO-…\" แทนปุ่ม + เตือนซ้ำ · แจ้งผลมีปุ่ม \"ยกเลิกใบ\" 15 วิ (ยกเลิกแบบเก็บไว้)",

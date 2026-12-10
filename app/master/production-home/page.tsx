@@ -9,6 +9,7 @@
  * ของกลาง: StatFilterCards (การ์ดกดกรอง) · DataTable (ตาราง↔การ์ด · ติ๊กหลายแถว · แถบทำหลายรายการ) · ERPModal · ConfirmDialog
  *          · MoSoLinkSection (เลือกใบสั่งขายเดิม/สร้างใหม่ — ตัวเดียวกับป๊อปสร้างใบสั่งผลิต) · MoStatusModal · MissingBrandModal
  *          · toast.undo (ย้อนกลับ) · useT (2 ภาษา) · useViewportLayout (มือถือ = การ์ด)
+ *          · SoOrderDrawer (กดเลขใบสั่งขาย = ลิ้นชักดูสถานะใบ · มือถือเต็มจอ) · การ์ด "ใบสั่งขายค้าง" (GET /api/so-orders?status=confirmed · เรียงวันส่ง)
  * แดชบอร์ดเก่า /master/production-dashboard ยังอยู่ (ซ่อนจากเมนู — กู้คืนได้)
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -24,6 +25,7 @@ import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { useViewportLayout } from "@/components/device-view";
 import { ShortcutBar } from "@/components/shortcut-bar";
+import { SoOrderDrawer } from "@/components/so-order-drawer";
 import type { ShortcutItem } from "@/lib/shortcut-bar";
 import { apiFetch } from "@/lib/api";
 import { soLinkError } from "@/lib/mo-so-rule";
@@ -52,7 +54,16 @@ const SHORTCUT_DEFAULTS: ShortcutItem[] = [
   { href: "/master/piecework-dispatch", label: "เหมารายชิ้น", label_en: "Piecework", icon: "i:needle-thread#65a30d" },
   { href: "/master/work-submissions", label: "ส่งงานคืน", label_en: "Returned work", icon: "i:package-import#0284c7" },
   { href: "/master/fabric-plan", label: "ตัดผ้า", label_en: "Fabric cutting", icon: "i:scissors#dc2626" },
+  { href: "/sales/orders", label: "ใบสั่งขาย", label_en: "Sales orders", icon: "i:receipt#0891b2" },
 ];
+/** ใบสั่งขายค้าง (ยืนยันแล้ว ยังไม่ส่งครบ) — จาก GET /api/so-orders?status=confirmed */
+type PendingSo = {
+  id: string; order_no: string | null; customer_name: string | null; due_date: string | null; order_date: string;
+  line_count: number; merged_into_id: string | null; ship: { done: number; ordered: number; shipped: number } | null;
+  due_text: string; ship_text: string;
+};
+const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+const isLate = (due: string | null) => !!due && due.slice(0, 10) < todayStr();
 const fmt = (v: number | null | undefined) => v == null ? "—" : (Math.round(v * 100) / 100).toLocaleString("th-TH");
 const IGNORE_REASONS = (t: (a: string, b: string) => string) => [
   t("ส่งครบแล้ว ไม่สร้างย้อนหลัง", "Already delivered, no backfill"),
@@ -83,6 +94,28 @@ export default function ProductionHomePage() {
   const [statusMoId, setStatusMoId] = useState<string | null>(null);
   const [brandOpen, setBrandOpen] = useState(false);
   const [badges, setBadges] = useState<Record<string, number>>({});
+  // ลิ้นชักใบสั่งขาย + การ์ดใบสั่งขายค้าง
+  const [soId, setSoId] = useState<string | null>(null);
+  const [pendingRaw, setPendingRaw] = useState<PendingSo[] | null>(null);
+  const [pendingErr, setPendingErr] = useState<string | null>(null);
+  const [showPending, setShowPending] = useState(false);
+  const loadPending = useCallback(async () => {
+    setPendingErr(null);
+    try {
+      const r = await apiFetch("/api/so-orders?status=confirmed&limit=500");
+      const j = await r.json();
+      if (!r.ok || j.error) throw new Error(j.error || "load");
+      // ยังไม่ส่งครบ = ยืนยันแล้ว · ไม่ถูกรวมเข้าใบอื่น · รายการยังส่งไม่ครบทุกบรรทัด
+      setPendingRaw(((j.data ?? []) as PendingSo[]).filter((o) => !o.merged_into_id && !(o.line_count > 0 && o.ship && o.ship.done >= o.line_count)));
+    } catch { setPendingErr(t("โหลดใบสั่งขายค้างไม่สำเร็จ", "Couldn't load pending sales orders")); }
+  }, [t]);
+  useEffect(() => { const id = setTimeout(() => void loadPending(), 500); return () => clearTimeout(id); }, [loadPending]);
+  const pending = useMemo(() => (pendingRaw ?? []).map((o) => ({
+    ...o,
+    due_text: o.due_date ? `${o.due_date.slice(0, 10)}${isLate(o.due_date) ? ` · ${t("เลยกำหนด", "overdue")}` : ""}` : t("ยังไม่ระบุ", "Not set"),
+    ship_text: o.ship ? t(`ส่งแล้ว ${o.ship.done}/${o.line_count} รายการ`, `Shipped ${o.ship.done}/${o.line_count} lines`) : t(`${o.line_count} รายการ`, `${o.line_count} lines`),
+  })).sort((a, b) => (a.due_date ? 0 : 1) - (b.due_date ? 0 : 1) || String(a.due_date ?? "").localeCompare(String(b.due_date ?? "")) || a.order_date.localeCompare(b.order_date)), [pendingRaw, t]);
+  const lateCount = pending.filter((o) => isLate(o.due_date)).length;
   // ตัวเลขบนเมนูลัด — โหลดหลังข้อมูลหลัก ไม่ถ่วงหน้า
   useEffect(() => {
     const id = setTimeout(() => { apiFetch("/api/mo/shortcut-counts").then((r) => r.json()).then((j) => setBadges(j?.counts ?? {})).catch(() => undefined); }, 800);
@@ -102,7 +135,7 @@ export default function ProductionHomePage() {
     } finally { setLoading(false); }
   }, [t]);
   useEffect(() => { void load(); }, [load]);
-  const reload = useCallback(() => { setResetKey((k) => k + 1); void load(true); }, [load]);
+  const reload = useCallback(() => { setResetKey((k) => k + 1); void load(true); void loadPending(); }, [load, loadPending]);
 
   const rows: ViewRow[] = useMemo(() => (data?.rows ?? []).map((r) => {
     const so = r.so_order_no ? `${r.so_order_no}` : "";
@@ -215,12 +248,20 @@ export default function ProductionHomePage() {
     } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
   }, [post, toast, t, reload]);
 
-  const openSo = (r: ViewRow) => { if (r.so_order_id) window.open(`/sales/orders?open=${r.so_order_id}`, "_blank"); };
+  const openSo = (r: ViewRow) => { if (r.so_order_id) setSoId(r.so_order_id); };
 
   // ── ตาราง ─────────────────────────────────────────────
   const columns: ColumnDef<ViewRow>[] = useMemo(() => [
     { accessorKey: "doc", header: t("เลขใบ", "Document"), size: 190,
-      cell: ({ row }) => <span className="font-mono text-xs">{row.original.doc}</span> },
+      cell: ({ row }) => {
+        const r = row.original;
+        // เลขใบสั่งขาย = ปุ่มเปิดลิ้นชักดูสถานะใบ
+        if (!r.so_order_no || !r.so_order_id) return <span className="font-mono text-xs">{r.doc}</span>;
+        const so = <button type="button" onClick={(e) => { e.stopPropagation(); setSoId(r.so_order_id); }} title={t("ดูใบสั่งขาย", "View sales order")}
+          className="font-mono text-xs text-blue-700 underline decoration-dotted underline-offset-2 hover:text-blue-900">{r.so_order_no}</button>;
+        const mo = r.kind === "mo" ? r.mo_no : r.mo_nos.join(", ");
+        return <span className="font-mono text-xs">{r.kind === "mo" ? <>{mo} → {so}</> : <>{so}{mo ? <> → {mo}</> : null}</>}</span>;
+      } },
     { accessorKey: "product", header: t("สินค้า", "Product"), size: 280,
       cell: ({ row }) => <div className="min-w-0"><div className="font-mono text-xs text-slate-500">{row.original.sku ?? "—"}</div><div className="truncate">{row.original.product_name ?? ""}</div></div> },
     { accessorKey: "who", header: t("ลูกค้า · แบรนด์", "Customer · Brand"), size: 180 },
@@ -248,7 +289,7 @@ export default function ProductionHomePage() {
     { id: "link", label: t("ผูกใบสั่งขาย", "Link sales order"), show: (r) => canAct && r.pile === "noso", onClick: (r) => { setLinkVal(emptySoLink()); setLinkRows([r]); }, defaultPlacement: "inline", showLabel: true },
     { id: "open_mo", label: t("เปิดใบสั่งผลิต", "Open production order"), show: (r) => canAct && r.pile === "nomo", onClick: (r) => setOpenMoRows([r]), defaultPlacement: "inline", showLabel: true },
     { id: "brand", label: t("ใส่แบรนด์", "Set brand"), show: (r) => r.pile === "nobrand", onClick: () => setBrandOpen(true), defaultPlacement: "inline", showLabel: true },
-    { id: "so", label: t("เปิดใบสั่งขาย", "Open sales order"), show: (r) => !!r.so_order_id, onClick: openSo, defaultPlacement: "menu" },
+    { id: "so", label: t("ดูใบสั่งขาย", "View sales order"), show: (r) => !!r.so_order_id, onClick: openSo, defaultPlacement: "menu" },
     { id: "mo", label: t("ดูใบสั่งผลิต", "View production order"), show: (r) => !!r.mo_id, onClick: (r) => setStatusMoId(r.mo_id), defaultPlacement: "menu" },
     { id: "ignore", label: t("ไม่ต้องตรวจ", "Ignore"), show: (r) => canAct && r.pile !== "ok" && r.pile !== "ignored", onClick: (r) => { setReason(""); setReasonErr(false); setIgnoreRows([r]); }, defaultPlacement: "menu" },
     { id: "unignore", label: t("กลับมาตรวจ", "Restore"), show: (r) => canAct && r.pile === "ignored", onClick: (r) => void unignore([r]), defaultPlacement: "inline", showLabel: true },
@@ -273,6 +314,15 @@ export default function ProductionHomePage() {
   }, [canAct, pile, t, toast, unignore]);
 
   const isPhone = layout === "phone";
+  const pendingColumns: ColumnDef<PendingSo>[] = [
+    { accessorKey: "order_no", header: t("เลขใบสั่งขาย", "Sales order"), size: 130,
+      cell: ({ row }) => <button type="button" onClick={(e) => { e.stopPropagation(); setSoId(row.original.id); }} className="font-mono text-xs text-blue-700 underline decoration-dotted underline-offset-2 hover:text-blue-900">{row.original.order_no ?? "—"}</button> },
+    { accessorKey: "customer_name", header: t("ลูกค้า", "Customer"), size: 220 },
+    { accessorKey: "due_text", header: t("วันส่งลูกค้า", "Customer due date"), size: 170,
+      cell: ({ row }) => { const o = row.original;
+        return <span className={`text-xs ${isLate(o.due_date) ? "font-medium text-rose-600" : o.due_date ? "text-slate-700" : "text-amber-600"}`}>{o.due_text}</span>; } },
+    { accessorKey: "ship_text", header: t("ส่งของ", "Shipping"), size: 160 },
+  ];
   const firstLink = linkRows?.[0];
   const linkSkus = new Set((linkRows ?? []).map((r) => r.sku));
 
@@ -289,6 +339,38 @@ export default function ProductionHomePage() {
       </div>
 
       <ShortcutBar scope="production" appKey="production" defaults={SHORTCUT_DEFAULTS} badges={badges} />
+
+      {/* ใบสั่งขายค้าง — กดแล้วโชว์รายการ เรียงวันส่งลูกค้า ใกล้กำหนดก่อน ไม่มีกำหนดไว้ท้าย · กดเลข = ลิ้นชักใบสั่งขาย */}
+      <button type="button" onClick={() => setShowPending((v) => !v)} aria-expanded={showPending}
+        className={`w-full sm:w-auto flex items-center gap-3 rounded-lg border px-3 py-2 text-left transition ${showPending ? "border-cyan-400 ring-1 ring-cyan-400 bg-cyan-50/50" : "border-slate-200 bg-white hover:border-slate-300"}`}>
+        <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-cyan-50 text-cyan-700"><Icon name="receipt" /></span>
+        <span className="min-w-0">
+          <span className="block text-xs text-slate-500">{t("ใบสั่งขายค้าง (ยังไม่ส่งครบ)", "Pending sales orders (not fully shipped)")}</span>
+          <span className="block text-lg font-semibold tabular-nums text-slate-900">{pendingRaw ? pending.length : pendingErr ? "!" : "…"}
+            {lateCount > 0 && <span className="ml-2 text-xs font-medium text-rose-600">{t(`เลยกำหนด ${lateCount}`, `${lateCount} overdue`)}</span>}
+          </span>
+        </span>
+        <span className="ml-auto pl-2 text-xs text-slate-400">{showPending ? t("ซ่อน", "Hide") : t("ดูรายการ", "Show")}</span>
+      </button>
+      {showPending && (
+        <DataTable<PendingSo>
+          tableId="production-home-pending-so"
+          data={pending}
+          columns={pendingColumns}
+          loading={!pendingRaw && !pendingErr}
+          error={pendingErr ?? undefined}
+          onRetry={() => void loadPending()}
+          emptyMessage={t("ไม่มีใบสั่งขายค้าง", "No pending sales orders")}
+          searchPlaceholder={t("ค้นเลขใบ / ลูกค้า", "Search order / customer")}
+          searchableKeys={["order_no", "customer_name"]}
+          onRowClick={(o) => setSoId(o.id)}
+          enableCards
+          defaultViewMode={isPhone ? "cards" : "table"}
+          cardConfig={{ primary: "order_no", subtitle: "customer_name", lines: ["due_text", "ship_text"], layout: "compact", columns: isPhone ? "1" : "auto" }}
+          exportFilename="pending-sales-orders"
+          pageSize={20}
+        />
+      )}
 
       <StatFilterCards cards={cards} value={pile} onChange={(k) => { setPile(k); setResetKey((x) => x + 1); }} compact={isPhone} />
 
@@ -381,6 +463,7 @@ export default function ProductionHomePage() {
         </div>
       </ERPModal>
 
+      <SoOrderDrawer orderId={soId} onClose={() => setSoId(null)} onChanged={reload} />
       {statusMoId && <MoStatusModal moId={statusMoId} onClose={() => setStatusMoId(null)} onChanged={reload} />}
       <MissingBrandModal open={brandOpen} onClose={() => setBrandOpen(false)} onChanged={reload} scope="mo" />
     </div>

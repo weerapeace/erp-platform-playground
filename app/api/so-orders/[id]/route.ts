@@ -14,12 +14,14 @@
  *      reopen   → กลับเป็น "ยืนยันแล้ว"
  *   DELETE → ลบใบ (เฉพาะใบที่ยังไม่เปิดใบสั่งผลิต/ยังไม่ออกใบขาย)
  *   ใบเสนอราคาที่บรรทัดอ้าง (quote_id): บันทึก = ตรวจว่าดึงได้ + "แปลงแล้ว" · ยกเลิก/ลบ/ลบบรรทัดออกหมด = กลับ "ตอบรับแล้ว" (lib/quote-convert)
+ * ราคา/ยอดเงิน: ต้องมี so.price.view — ไม่มี = GET ตัดตัวเลขเงิน (null) + price_hidden:true · save = 403 (lib/so-price-access)
  * สิทธิ์: ดู so.view · แก้ so.create · ยืนยันส่ง so.ship · ยกเลิก so.cancel
  */
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
-import { guardApi } from "@/lib/api-auth";
+import { apiCan, guardApi } from "@/lib/api-auth";
+import { SO_PRICE_PERM, SO_LINE_MONEY_COLS, SO_ORDER_MONEY_COLS, SO_PRICE_SAVE_DENIED, stripMoney } from "@/lib/so-price-access";
 import { docLockError } from "@/lib/doc-print-lock-server";
 import { soOrderActionError } from "@/lib/so-order-status";
 import { remapRoundLines, syncOrderDueFromRounds } from "@/lib/so-delivery-rounds-server";
@@ -86,7 +88,11 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     return { ...l, progress: p, stage, image_url: imgOf.get(String(l.sku ?? "").trim()) ?? null };
   });
   const print = wantPrint ? await printDetail(admin, moRows, linkRows, disp, ls) : undefined;
-  return NextResponse.json({ data: { ...order, lines: outLines, orphan_mos: prog.orphans, ...(print ? { print } : {}) }, error: null });
+  // ไม่มีสิทธิ์ดูราคา → ตัดตัวเลขเงินฝั่งเซิร์ฟเวอร์ (ไม่ใช่แค่ซ่อนหน้าจอ)
+  const canPrice = await apiCan(request, SO_PRICE_PERM);
+  const head = canPrice ? order : stripMoney(order as Record<string, unknown>, SO_ORDER_MONEY_COLS);
+  const linesOut = canPrice ? outLines : outLines.map((l) => stripMoney(l, SO_LINE_MONEY_COLS));
+  return NextResponse.json({ data: { ...head, lines: linesOut, orphan_mos: prog.orphans, ...(canPrice ? {} : { price_hidden: true }), ...(print ? { print } : {}) }, error: null });
 }
 
 /**
@@ -171,6 +177,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
 
   // ── แก้ไขใบ ─────────────────────────────────────────────
   if (action === "save") {
+    if (!(await apiCan(request, SO_PRICE_PERM))) return NextResponse.json({ error: SO_PRICE_SAVE_DENIED }, { status: 403 });
     const stErr = soOrderActionError(order.status as string, "save");   // กติกาสถานะกลาง lib/so-order-status
     if (stErr) return NextResponse.json({ error: stErr }, { status: 400 });
     const locked = await docLockError(admin, "so_doc", id);   // พิมพ์ใบสั่งขายแล้ว = ล็อก (lib/doc-print-lock)

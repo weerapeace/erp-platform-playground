@@ -41,7 +41,7 @@ import { MoMultiPickerModal, type MoPickRow } from "@/components/mo-picker";
 import { MoGroupPicker, useMoGroups, rememberMoGroup, type MoGroupPick } from "@/components/mo-group-picker";
 import { OrderBatchEntryModal } from "@/components/order-batch-entry";
 import { SoBatchView } from "./batch-view";
-import { SoOrderReadView } from "./order-read-view";
+import { SoOrderReadView } from "@/components/so-order-read-view";
 import { CustomerFilesPanel } from "@/components/customer-files/so-panel";   // 📥 ไฟล์จากลูกค้า (กลุ่มแชต LINE)
 import { VectorFilesSoPanel } from "@/components/vector-editor/so-panel";   // ไฟล์งาน Vector Editor ของใบนี้
 import { SoBillMatchModal } from "./bill-match-modal";
@@ -159,6 +159,9 @@ export default function SoOrdersPage() {
   const [shipResult, setShipResult] = useState<ShipResult | null>(null);
   const [askUnmerge, setAskUnmerge] = useState(false);
   const [mergedLines, setMergedLines] = useState(0);
+  // ไม่มีสิทธิ์ดูราคา (so.price.view) — API ตัดยอดเงินมาแล้ว · ซ่อนราคา + ปิดปุ่มแก้รายการ/สร้างใบ/พิมพ์ใบให้ลูกค้า (lib/so-price-access)
+  const [priceHidden, setPriceHidden] = useState(false);
+  const canEditLines = canEdit && !priceHidden;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -166,6 +169,7 @@ export default function SoOrdersPage() {
       const r = await apiFetch("/api/so-orders?limit=400");
       const j = await r.json();
       setRows((j.data ?? []) as Row[]);
+      setPriceHidden(!!j.price_hidden);
       apiFetch("/api/so-orders/tidy").then((x) => x.json()).then((t) => setMergeHints((t.data ?? []) as MergeHint[])).catch(() => { /* ไม่มีคำแนะนำก็ได้ */ });
     } catch { /* toast ด้านล่างพอ */ }
     finally { setLoading(false); setReloadKey((k) => k + 1); }
@@ -308,6 +312,7 @@ export default function SoOrdersPage() {
       }
       setMeta(m);
       setMergedLines((d.lines ?? []).filter((l) => !!l.merged_from_order_id).length);
+      if (d.price_hidden) setPriceHidden(true);
       setOrphanMos(((d as { orphan_mos?: SoLineMo[] }).orphan_mos) ?? []);
       setEditing(false);
       setForm({
@@ -551,7 +556,7 @@ export default function SoOrdersPage() {
     { key: "lines", header: "รายการ", width: "5rem", align: "right", sortValue: (r) => r.line_count, sortLabel: "จำนวนรายการ",
       cell: (r) => <span className="tabular-nums text-slate-600">{r.line_count}</span> },
     { key: "total", header: "ยอดรวม", width: "8rem", align: "right", sortValue: (r) => r.grand_total, sortLabel: "ยอดรวม",
-      cell: (r) => r.grand_total > 0 || r.status === "cancelled"
+      cell: (r) => priceHidden ? <span className="text-[10px] text-slate-300" title="ไม่มีสิทธิ์ดูราคา">—</span> : r.grand_total > 0 || r.status === "cancelled"
         ? <span className="tabular-nums text-slate-700">{money(r.grand_total)}</span>
         : <span className="text-[11px] text-amber-700" title="รายการยังไม่ใส่ราคา — เปิดใบแล้วกด “เติมจากราคาที่เคยขาย”">ยังไม่ใส่ราคา</span> },
     { key: "ship", header: "ส่งแล้ว", width: "7.5rem", align: "center", sortValue: (r) => (r.ship && r.line_count ? r.ship.done / r.line_count : 0), sortLabel: "ส่งแล้ว",
@@ -606,9 +611,9 @@ export default function SoOrdersPage() {
             <button onClick={() => setView("calendar")} className={`px-3 py-1.5 rounded-md text-sm font-medium ${view === "calendar" ? "bg-white text-slate-800 shadow-sm" : "text-slate-500"}`}>📅 ปฏิทิน</button>
           </div>
           <button onClick={() => void load()} className="h-9 px-3 text-sm border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50">⟳</button>
-          {canEdit && <button onClick={() => setBatchOpen(true)} title="ลงออเดอร์ทีละหลายรายการ + จับชุด (วางจาก Excel / เลือกหลายตัว / ทั้งรุ่น / ใบเสนอราคา / ใบสั่งผลิต)"
+          {canEditLines && <button onClick={() => setBatchOpen(true)} title="ลงออเดอร์ทีละหลายรายการ + จับชุด (วางจาก Excel / เลือกหลายตัว / ทั้งรุ่น / ใบเสนอราคา / ใบสั่งผลิต)"
             className="h-9 px-4 inline-flex items-center gap-1.5 text-sm font-medium bg-blue-600 text-white rounded-lg hover:bg-blue-700"><Icon name="list" /> เพิ่มหลายรายการ</button>}
-          {canEdit && <button onClick={openNew} className="h-9 px-3 text-sm border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50">＋ สร้างทีละใบ</button>}
+          {canEditLines && <button onClick={openNew} className="h-9 px-3 text-sm border border-slate-200 rounded-lg text-slate-700 hover:bg-slate-50">＋ สร้างทีละใบ</button>}
         </div>
       </div>
 
@@ -699,7 +704,7 @@ export default function SoOrdersPage() {
             <button onClick={() => setBillMatch({ id: form.id!, no: form.order_no ?? null })} title="ผูกใบขาย (บิล) เข้ารายการ — อัปเดตใบสั่งขายและใบสั่งผลิตพร้อมกัน"
               className="h-9 px-3 inline-flex items-center gap-1.5 text-sm border border-violet-200 text-violet-700 rounded-lg hover:bg-violet-50"><Icon name="refresh" /> อัปเดตสถานะ</button>
           )}
-          {form.id && !editing && form.status !== "cancelled" && (
+          {form.id && !editing && form.status !== "cancelled" && !priceHidden && (
             <a href={`/print/so-order/${form.id}`} target="_blank" rel="noopener noreferrer" title="ใบสั่งขายฉบับให้ลูกค้า — พิมพ์/บันทึก PDF แล้วใบนี้จะล็อกไม่ให้แก้"
               className="h-9 px-3 inline-flex items-center gap-1.5 text-sm border border-blue-200 text-blue-700 rounded-lg hover:bg-blue-50"><Icon name="print" /> พิมพ์ใบสั่งขาย</a>
           )}
@@ -712,7 +717,7 @@ export default function SoOrdersPage() {
             <button onClick={() => void openRow({ id: form.id! })} disabled={saving} className="h-9 px-3 text-sm border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50">ยกเลิกการแก้</button>
           )}
           <button onClick={() => setForm(null)} disabled={saving} className="h-9 px-4 text-sm border border-slate-200 rounded-lg">ปิด</button>
-          {canEdit && form.status !== "cancelled" && !(form.id && !editing && locked) && (form.id && !editing ? (
+          {canEditLines && form.status !== "cancelled" && !(form.id && !editing && locked) && (form.id && !editing ? (
             <button onClick={() => setEditing(true)} className="h-9 px-4 inline-flex items-center gap-1.5 text-sm bg-blue-600 text-white rounded-lg hover:bg-blue-700">
               <Icon name="edit" /> แก้ไขรายการ
             </button>
@@ -742,7 +747,8 @@ export default function SoOrdersPage() {
             onOpenLineMo={canEdit && form.status !== "cancelled" ? (l) => void lineAct({ action: "open_mo", line_id: l.tempId }, `เปิดใบสั่งผลิตให้ ${l.sku ?? l.product_name} แล้ว`) : undefined}
             onUnlinkMo={canEdit && form.status === "confirmed" ? (mo) => setUnlinkMo(mo) : undefined}
             onBill={canShip && form.status !== "cancelled" ? () => setBillFor([form.id!]) : undefined}
-            onFillPrices={canEdit && form.status !== "cancelled" ? () => void tidy({ action: "fill_prices", id: form.id }).then((j) => {
+            hidePrices={priceHidden}
+            onFillPrices={canEditLines && form.status !== "cancelled" ? () => void tidy({ action: "fill_prices", id: form.id }).then((j) => {
               toast.success(`เติมราคา ${j.filled} รายการ${j.missing ? ` · อีก ${j.missing} รายการไม่เคยมีราคา ต้องพิมพ์เอง` : ""}`);
               void openRow({ id: form.id! }); void load();
             }).catch((e) => toast.error(e instanceof Error ? e.message : "เติมราคาไม่สำเร็จ")) : undefined}

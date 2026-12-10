@@ -9,7 +9,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
-import { guardApi } from "@/lib/api-auth";
+import { apiCan, guardApi } from "@/lib/api-auth";
+import { SO_PRICE_PERM, SO_ORDER_MONEY_COLS, SO_PRICE_SAVE_DENIED, stripMoney } from "@/lib/so-price-access";
 import { writeAudit } from "@/lib/audit";
 import { checkQuotePull, syncQuoteConversions } from "@/lib/quote-convert";
 import { checkLineSkus, computeTotals, lineQuoteIds, lineRow, nextOrderNo, writeBackQuoteLineSkus, resolveLineGroups, type SoOrderHeaderInput, type SoOrderLineInput, type SoOrderRow } from "./shared";
@@ -73,6 +74,10 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       groups: [...(groupIds.get(id) ?? [])].filter((g) => groupName.has(g)).map((g) => ({ id: g, name: groupName.get(g)! })),
     };
   });
+  // ไม่มีสิทธิ์ดูราคา → ตัดยอดเงินฝั่งเซิร์ฟเวอร์ (lib/so-price-access)
+  if (!(await apiCan(request, SO_PRICE_PERM))) {
+    return NextResponse.json({ data: rows.map((r) => stripMoney(r as unknown as Record<string, unknown>, SO_ORDER_MONEY_COLS)), price_hidden: true, error: null });
+  }
   return NextResponse.json({ data: rows, error: null });
 }
 
@@ -80,6 +85,7 @@ type CreateBody = { header?: SoOrderHeaderInput; lines?: SoOrderLineInput[]; ope
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "so.create"); if (denied) return denied;
+  if (!(await apiCan(request, SO_PRICE_PERM))) return NextResponse.json({ error: SO_PRICE_SAVE_DENIED }, { status: 403 });
   const { data: { user } } = await supabaseFromRequest(request).auth.getUser();
   let b: CreateBody;
   try { b = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }

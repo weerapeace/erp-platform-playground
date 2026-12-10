@@ -10,11 +10,11 @@
  * "ส่งแล้วกี่ชิ้น" ของรายการ = ผลรวมใบขายที่ผูกกับใบสั่งผลิต (mo_sales_links — ผูกที่บอร์ดจ่ายงาน › อัปเดตเป็นชุด) → soShipState
  */
 export const SO_LINE_STAGES = [
-  { key: 0, label: "รอเปิดผลิต",   short: "รอเปิดผลิต" },
-  { key: 1, label: "เปิดผลิตแล้ว", short: "เปิดผลิต" },
-  { key: 2, label: "กำลังผลิต",    short: "กำลังผลิต" },
-  { key: 3, label: "ทำเสร็จ รอส่ง", short: "ทำเสร็จ" },
-  { key: 4, label: "ส่งลูกค้าแล้ว", short: "ส่งแล้ว" },
+  { key: 0, label: "รอเปิดผลิต",   short: "รอเปิดผลิต", label_en: "Waiting to open", short_en: "To open" },
+  { key: 1, label: "เปิดผลิตแล้ว", short: "เปิดผลิต", label_en: "Production opened", short_en: "Opened" },
+  { key: 2, label: "กำลังผลิต",    short: "กำลังผลิต", label_en: "In production", short_en: "Producing" },
+  { key: 3, label: "ทำเสร็จ รอส่ง", short: "ทำเสร็จ", label_en: "Done, to ship", short_en: "Done" },
+  { key: 4, label: "ส่งลูกค้าแล้ว", short: "ส่งแล้ว", label_en: "Delivered", short_en: "Delivered" },
 ] as const;
 export type SoLineStage = 0 | 1 | 2 | 3 | 4;
 

@@ -22,4 +22,4 @@
 - ⚠️ แก้ไขใบ (บันทึกฟอร์ม) เขียนรายการใหม่ทั้งชุด → ฟอร์มส่ง `due_date` ของรายการกลับไปด้วยแล้ว (เดิมไม่ส่ง = วันรายการจะหาย)
 
 ## โค้ด
-`app/api/so-orders/due/route.ts` · `lib/so-due.ts` (+ เทสต์) · `app/sales/orders/due-editor.tsx` (ป๊อป + useSaveSoDue) · `order-read-view.tsx` (หัวใบ + ติ๊กรายการ + คอลัมน์นัดส่ง) · `page.tsx` (ช่องในตาราง · แถบเลือกหลายใบ · ปุ่มกรอง)
+`app/api/so-orders/due/route.ts` · `lib/so-due.ts` (+ เทสต์) · `app/sales/orders/due-editor.tsx` (ป๊อป + useSaveSoDue) · `components/so-order-read-view`  (หัวใบ + ติ๊กรายการ + คอลัมน์นัดส่ง) · `page.tsx` (ช่องในตาราง · แถบเลือกหลายใบ · ปุ่มกรอง)

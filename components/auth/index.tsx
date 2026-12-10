@@ -44,7 +44,7 @@ export type Permission =
   | "admin.email_reports"
   | "tv.manage"   // ทีวีโรงงาน: จัดจอ · ลิงก์ทีวี · ค่าตั้ง (/admin/tv)
   | "admin.paid_services"   // ศูนย์ AI / API ที่เสียเงิน (/admin/paid-services · lib/paid-services)
-  | "so.view" | "so.create" | "so.edit" | "so.confirm" | "so.ship" | "so.complete" | "so.cancel" | "so.delete"
+  | "so.view" | "so.price.view" | "so.create" | "so.edit" | "so.confirm" | "so.ship" | "so.complete" | "so.cancel" | "so.delete"
   | "qt.view" | "qt.create" | "qt.edit" | "qt.send" | "qt.accept" | "qt.reject" | "qt.cancel" | "qt.edit_sent" | "sales.unlock_printed"
   | "cn.view" | "cn.create" | "cn.cancel"
   | "dealers.manage" | "pos.sell"   // ตัวแทนจำหน่าย /sales/dealers · POS /sales/pos (docs/dealer-portal-pos.md)
@@ -134,7 +134,7 @@ const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     "roles.view", "admin.roles",
     "comments.view", "comments.create", "comments.edit",
     "notification_rules.view", "admin.notification_rules", "admin.email_reports", "tv.manage",
-    "so.view", "so.create", "so.edit", "so.confirm", "so.ship", "so.complete", "so.cancel", "so.delete",
+    "so.view", "so.price.view", "so.create", "so.edit", "so.confirm", "so.ship", "so.complete", "so.cancel", "so.delete",
     "qt.view", "qt.create", "qt.edit", "qt.send", "qt.accept", "qt.reject", "qt.cancel", "qt.edit_sent", "sales.unlock_printed",   // ปลดล็อกใบที่พิมพ์แล้ว (migration 202701240100)
     "cn.view", "cn.create", "cn.cancel",
     "stock.view", "stock.create", "stock.adjust", "stock.layout_edit",
