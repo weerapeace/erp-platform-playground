@@ -33,6 +33,7 @@ import { deleteVectorFile, getVectorFile, restoreVectorFile, saveVectorImportMet
 import { HistoryPanel } from "@/components/vector-editor/history-panel";
 import { useCanvasTools } from "@/components/vector-editor/use-canvas-tools";
 import { useImageTrace } from "@/components/vector-editor/use-image-trace";
+import { DEFAULT_DRAW_LOOK, type DrawLook } from "@/lib/vector-editor/draw-look";
 import { ImageTracePanel } from "@/components/vector-editor/image-trace-panel";
 import { useContextMenu } from "@/components/context-menu";
 import { usePathActions } from "@/components/vector-editor/use-path-actions";
@@ -270,7 +271,8 @@ export function VectorEditorView({ id }: { id: string }) {
   }, [scene, history, refresh]);
 
   // ── แก้ชิ้นงาน (เซสชัน 3a) ──
-  const edit = useEditActions({ scene, history, refresh, selection, setSelection, isolate, toast });
+  const [drawLook, setDrawLook] = useState<DrawLook>(DEFAULT_DRAW_LOOK);
+  const edit = useEditActions({ scene, history, refresh, selection, setSelection, isolate, toast, drawLook });
   // ลบ/ย้อนแล้วชิ้นที่เลือกอาจหลุดจากฉาก → เอาออกจากที่เลือก
   useEffect(() => {
     if (!scene) return;
@@ -278,7 +280,7 @@ export function VectorEditorView({ id }: { id: string }) {
     setHover((h) => (h && !isAttached(scene, h) ? null : h));
   }, [rev, scene]);
   // ── สี/ลักษณะ/ข้อความ (เซสชัน 3b) ──
-  const style = useStyleActions({ scene, history, refresh, selection, setSelection, isolate, toast });
+  const style = useStyleActions({ scene, history, refresh, selection, setSelection, isolate, toast, drawLook, setDrawLook });
   const [textModal, setTextModal] = useState<{ at: { x: number; y: number } | null; vid: string | null; initial: TextSpec | null } | null>(null);
   const [findOpen, setFindOpen] = useState(false);
   const onTextAt = (at: { x: number; y: number }, vid: string | null) => setTextModal({ at, vid, initial: vid ? style.readText(vid) : null });
@@ -323,7 +325,7 @@ export function VectorEditorView({ id }: { id: string }) {
     return () => fs.removeEventListener("loadingdone", h);
   }, [scene]);
   // ── แก้เส้น/จุดโหนด (เซสชัน 6a) ──
-  const paths = usePathActions({ scene, history, refresh, selection, setSelection, isolate, toast });
+  const paths = usePathActions({ scene, history, refresh, selection, setSelection, isolate, toast, drawLook });
   const tools = useCanvasTools({ scene, history, refresh, selection, setSelection, toast, rev });
   const imageUrlOf = useCallback((href: string) => urls?.get(href.slice("vector-img:".length)), [urls]);
   const trace = useImageTrace({ scene, history, refresh, setSelection, toast, imageUrl: imageUrlOf });
@@ -679,7 +681,7 @@ export function VectorEditorView({ id }: { id: string }) {
           onHover={setHover}
           onMoveCommit={canEdit ? (vids, dx, dy) => translate(vids, dx, dy) : undefined}
           onDraw={canEdit ? (shape, a, b) => edit.drawShape(shape, a, b) : undefined}
-          onEyedrop={canEdit ? (i) => style.eyedrop(i) : undefined}
+          onEyedrop={canEdit ? (i, o) => style.eyedrop(i, o) : undefined}
           pathEdit={pathEdit} nodeSel={nodeSel} onNodeSel={onNodeSel}
           onPathDrag={(vid, subs, what) => paths.commitDrag(vid, subs, what)}
           onAnchorClick={(vid, at, key, alt) => { if (key && alt) paths.toggleNodeSmooth(vid, [key]); else if (key) { if (paths.deleteNodes(vid, [key])) setNodeSel([]); } else { const k = paths.addNodeAt(vid, at.x, at.y); if (k) setNodeSel([k]); } }}
@@ -776,7 +778,7 @@ export function VectorEditorView({ id }: { id: string }) {
 
   const propsPanel = <PropSections scene={scene} selection={selection} missingFonts={unresolved} rev={rev} edit={canEdit && !file?.deleted_at ? edit : null}
     style={canEdit && !file?.deleted_at ? style : null}
-    paths={canEdit && !file?.deleted_at ? paths : null} pathEdit={pathEdit} nodeSel={nodeSel} onNodeSel={setNodeSel} onEditText={(vid) => setTextModal({ at: null, vid, initial: style.readText(vid) })} onFindReplace={() => setFindOpen(true)} onOutline={canEdit && !file?.deleted_at ? outlineSel : undefined} onTraceImage={tools.selImage ? () => { void trace.openFor(tools.selImage!, null); } : undefined} tools={canEdit && !file?.deleted_at ? tools : null} />;
+    paths={canEdit && !file?.deleted_at ? paths : null} pathEdit={pathEdit} nodeSel={nodeSel} onNodeSel={setNodeSel} onEditText={(vid) => setTextModal({ at: null, vid, initial: style.readText(vid) })} onFindReplace={() => setFindOpen(true)} onOutline={canEdit && !file?.deleted_at ? outlineSel : undefined} drawLook={drawLook} onDrawLook={setDrawLook} onTraceImage={tools.selImage ? () => { void trace.openFor(tools.selImage!, null); } : undefined} tools={canEdit && !file?.deleted_at ? tools : null} />;
 
   const pagesPanel = (
     <div className="space-y-0.5 px-1.5">

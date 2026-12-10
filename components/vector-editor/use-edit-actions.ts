@@ -10,6 +10,8 @@ import { useCallback, useRef } from "react";
 import type { CommandHistory } from "@/lib/vector-editor/command-history";
 import { boxEmpty, inv, isIdent, matToString, mul, parseTransform, type Box, type Mat } from "@/lib/vector-editor/geometry";
 import type { SceneNode, VectorScene } from "@/lib/vector-editor/scene";
+import type { DrawLook } from "@/lib/vector-editor/draw-look";
+import { bakeTransform, hasScale, restoreSnap, snapTree, type AttrSnap } from "@/lib/vector-editor/bake";
 import {
   alignOffsets, applyDocMatrix, attach, cloneNode, detach, distributeOffsets, insertTarget, makeGroup, makeShape, paintOrder,
   rotateAt, scaleAt, setTransformAttr, translateM, type AlignMode, type Pos,
@@ -24,6 +26,8 @@ type Args = {
   setSelection: (v: string[]) => void;
   isolate: string | null;
   toast: Toast;
+  /** สีสำหรับชิ้นที่จะวาดต่อ (หลอดดูดสีตอนไม่เลือกอะไร) */
+  drawLook?: DrawLook;
 };
 
 const SHAPE_TH = { rect: "สี่เหลี่ยม", ellipse: "วงรี", line: "เส้นตรง" } as const;
@@ -34,7 +38,7 @@ function cloneOrphan(scene: VectorScene, src: SceneNode): SceneNode | null {
   return cloneNode(scene, src.vid);
 }
 
-export function useEditActions({ scene, history, refresh, selection, setSelection, isolate, toast }: Args) {
+export function useEditActions({ scene, history, refresh, selection, setSelection, isolate, toast, drawLook }: Args) {
   /** คลิปบอร์ดในตัวแก้ไข: ชิ้นต้นทาง + เมทริกซ์ของแม่ตอนคัดลอก (ตัดแล้วแม่หายก็ยังวางตำแหน่งเดิมได้) */
   const clip = useRef<{ node: SceneNode; parentCtm: Mat }[]>([]);
   const pasteCount = useRef(0);
@@ -51,21 +55,25 @@ export function useEditActions({ scene, history, refresh, selection, setSelectio
     const list = editable(vids);
     if (!list.length) { if (vids.length) toast.info("ชิ้นที่เลือกถูกล็อกอยู่"); return; }
     const els: Element[] = [], before: (string | null)[] = [];
+    // ย่อ/ขยาย/พลิก → อบลงรูปทรง (เส้นขอบหนาเท่าเดิมทุกด้านแบบ Illustrator) · ต้องจดทุก attribute ไว้ย้อน
+    const baked: { b: AttrSnap; a: AttrSnap }[] = [];
     for (const v of list) {
       const m = perVid(v);
       const el = scene.node(v)!.el!;
       if (!m) continue;
+      const snapB = hasScale(m) ? snapTree(el) : null;
       const prev = applyDocMatrix(scene, v, m);
       if (prev === undefined) continue;
+      if (snapB && bakeTransform(el)) { baked.push({ b: snapB, a: snapTree(el) }); continue; }
       els.push(el); before.push(prev);
     }
-    if (!els.length) return;
+    if (!els.length && !baked.length) return;
     const after = els.map((e) => e.getAttribute("transform"));
     refresh();
     history.record({
       label, mergeKey,
-      do: () => { els.forEach((e, i) => setTransformAttr(e, after[i])); refresh(); },
-      undo: () => { els.forEach((e, i) => setTransformAttr(e, before[i])); refresh(); },
+      do: () => { els.forEach((e, i) => setTransformAttr(e, after[i])); baked.forEach((x) => restoreSnap(x.a)); refresh(); },
+      undo: () => { els.forEach((e, i) => setTransformAttr(e, before[i])); baked.forEach((x) => restoreSnap(x.b)); refresh(); },
     });
   }, [scene, history, refresh, editable, toast]);
 
@@ -327,9 +335,9 @@ export function useEditActions({ scene, history, refresh, selection, setSelectio
     if (!scene) return;
     const parent = insertTarget(scene, selection, isolate);
     if (parent.effLocked || parent.effHidden) { toast.info(`"${parent.name}" ${parent.effLocked ? "ล็อก" : "ซ่อน"}อยู่ — เลือกเลเยอร์อื่นก่อนวาด`); return; }
-    const node = makeShape(scene, parent, shape, a, b, scene.uniqueName(SHAPE_TH[shape]));
+    const node = makeShape(scene, parent, shape, a, b, scene.uniqueName(SHAPE_TH[shape]), drawLook);
     insertNodes([{ node, parent, ref: null }], `วาด${SHAPE_TH[shape]}`);
-  }, [scene, selection, isolate, insertNodes, toast]);
+  }, [scene, selection, isolate, insertNodes, toast, drawLook]);
 
   // ── เลือกชิ้นที่เหมือนกัน (สเปก 3) ──
   const selectSame = useCallback((kind: "fill" | "stroke" | "strokeWidth" | "size") => {

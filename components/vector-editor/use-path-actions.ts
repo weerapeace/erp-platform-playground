@@ -7,6 +7,7 @@
  */
 import { useCallback } from "react";
 import type { CommandHistory } from "@/lib/vector-editor/command-history";
+import { applyDrawLook, DEFAULT_DRAW_LOOK, type DrawLook } from "@/lib/vector-editor/draw-look";
 import { apply, inv, isIdent, matScale, matToString, mul, shapeToPath, type Mat } from "@/lib/vector-editor/geometry";
 import type { SceneNode, VectorScene } from "@/lib/vector-editor/scene";
 import { attach, cloneNode, detach, insertTarget, makeGroup, newVid, paintOrder, topmost, type Pos } from "@/lib/vector-editor/scene-edit";
@@ -18,7 +19,7 @@ import { BOOL_LABEL, booleanShapes, knifeShape, loadPaper, type BoolOp } from "@
 
 const SVGNS = "http://www.w3.org/2000/svg";
 type Toast = { info: (m: string) => void; error: (m: string) => void; success?: (m: string) => void };
-type Args = { scene: VectorScene | null; history: CommandHistory; refresh: () => void; selection: string[]; setSelection: (v: string[]) => void; isolate: string | null; toast: Toast };
+type Args = { scene: VectorScene | null; history: CommandHistory; refresh: () => void; selection: string[]; setSelection: (v: string[]) => void; isolate: string | null; toast: Toast; drawLook?: DrawLook };
 
 export type NodeKey = string;
 export const nodeKey = (si: number, ni: number): NodeKey => `${si}:${ni}`;
@@ -32,7 +33,7 @@ export function shapeToD(el: Element): string | null {
 }
 const GEOM_ATTRS = ["x", "y", "width", "height", "rx", "ry", "cx", "cy", "r", "x1", "y1", "x2", "y2", "points"];
 
-export function usePathActions({ scene, history, refresh, selection, setSelection, isolate, toast }: Args) {
+export function usePathActions({ scene, history, refresh, selection, setSelection, isolate, toast, drawLook = DEFAULT_DRAW_LOOK }: Args) {
   const nodeOf = useCallback((vid: string | null | undefined) => {
     const n = scene?.node(vid);
     return n?.el && n.el !== scene!.svg && !n.effLocked ? n : null;
@@ -150,8 +151,8 @@ export function usePathActions({ scene, history, refresh, selection, setSelectio
     el.setAttribute("d", serializePath(transformSubs(subsDoc, local)));
     if (styleFrom) { for (const a of ["fill", "stroke", "stroke-width", "style", "class"]) { const v = styleFrom.getAttribute(a); if (v != null) el.setAttribute(a, v); } }
     else {
-      const sw = 0.3 / scene.mmPerUnit / Math.max(matScale(local), 1e-9);
-      el.setAttribute("fill", "none"); el.setAttribute("stroke", "#1C1C1B"); el.setAttribute("stroke-width", String(Math.round(sw * 1000) / 1000));
+      // ปากกา: ไม่มีสีเส้นเลย = เห็นไม่ได้ → ใช้เส้นดำ
+      applyDrawLook(el, drawLook.stroke || drawLook.fill ? drawLook : { ...drawLook, stroke: "#1C1C1B" }, 1 / scene.mmPerUnit / Math.max(matScale(local), 1e-9));
     }
     const vid = newVid();
     el.setAttribute("data-vid", vid); el.setAttribute("data-name", name);
@@ -164,7 +165,7 @@ export function usePathActions({ scene, history, refresh, selection, setSelectio
     });
     setSelection([vid]);
     return vid;
-  }, [scene, selection, isolate, history, refresh, setSelection]);
+  }, [scene, selection, isolate, history, refresh, setSelection, drawLook]);
 
   /** ปากกา: วาดเสร็จ (พิกัดเอกสาร) · cont = วาดต่อจากเส้นเปิดเดิม (แทนท่อนนั้นด้วยเส้นที่ยาวขึ้น) */
   const penCommit = useCallback((nodes: PNode[], closed: boolean, cont: { vid: string; si: number } | null = null) => {

@@ -13,10 +13,15 @@ import { inv, isIdent, matScale, matToString } from "@/lib/vector-editor/geometr
 import type { SceneNode, VectorScene } from "@/lib/vector-editor/scene";
 import { attach, detach, insertTarget, newVid } from "@/lib/vector-editor/scene-edit";
 import { outlineSvgTexts, type FontResolver } from "@/lib/vector-editor/text-outline";
+import { DEFAULT_DRAW_LOOK, type DrawLook } from "@/lib/vector-editor/draw-look";
 import { drawLeaves, readLook, replaceColor as replaceColorIn, restoreStyle, setStyleProps, strokeUnits, type Look } from "@/lib/vector-editor/scene-style";
 
 type Toast = { info: (m: string) => void; error: (m: string) => void };
-type Args = { scene: VectorScene | null; history: CommandHistory; refresh: () => void; selection: string[]; setSelection: (v: string[]) => void; isolate: string | null; toast: Toast };
+type Args = { scene: VectorScene | null; history: CommandHistory; refresh: () => void; selection: string[]; setSelection: (v: string[]) => void; isolate: string | null; toast: Toast;
+  /** สีสำหรับชิ้นที่จะวาดต่อ — หลอดดูดสีตอนไม่ได้เลือกอะไร = ตั้งค่านี้ */
+  drawLook?: DrawLook; setDrawLook?: (l: DrawLook) => void };
+const TEXT_PROPS = ["font-family", "font-size", "font-weight", "font-style", "letter-spacing", "text-decoration"] as const;
+const PAINT_PROPS = ["fill", "stroke", "stroke-width", "stroke-dasharray", "fill-opacity", "stroke-opacity", "stroke-linecap", "stroke-linejoin"] as const;
 
 export type TextSpec = {
   text: string;
@@ -69,7 +74,7 @@ function writeText(el: Element, spec: TextSpec, sizeU: number, x: number, y: num
   });
 }
 
-export function useStyleActions({ scene, history, refresh, selection, setSelection, isolate, toast }: Args) {
+export function useStyleActions({ scene, history, refresh, selection, setSelection, isolate, toast, drawLook = DEFAULT_DRAW_LOOK, setDrawLook }: Args) {
   const editable = useCallback((vids: string[]) => (scene ? vids.filter((v) => { const n = scene.node(v); return n?.el && !n.effLocked && n !== scene.root; }) : []), [scene]);
 
   /** ทำกับหลาย element แล้วจดเป็น 1 ก้าว (เก็บ style เดิม/ใหม่) */
@@ -123,22 +128,53 @@ export function useStyleActions({ scene, history, refresh, selection, setSelecti
     }, p.fill !== undefined ? "เปลี่ยนสีพื้น" : p.stroke !== undefined ? "เปลี่ยนสีเส้น" : p.strokeMm != null ? "เปลี่ยนความหนาเส้น" : p.dashed != null ? "เส้นประ" : p.fillOpacity != null ? "ความทึบสีพื้น" : p.strokeOpacity != null ? "ความทึบสีเส้น" : "ปลายเส้น", key);
   }, [scene, selection, editable, styleCmd, toast]);
 
-  /** ดูดลักษณะจากชิ้นที่คลิก (index ใน scene.items) ใส่ให้ชิ้นที่เลือก */
-  const eyedrop = useCallback((itemIndex: number) => {
+  /**
+   * หลอดดูดสี (แบบ Illustrator) — คลิกชิ้นต้นแบบ (index ใน scene.items)
+   *   มีชิ้นที่เลือก: ใส่ สีพื้น+สีเส้น+ความหนา+เส้นประ+ความทึบ+ปลายเส้น ให้ชิ้นที่เลือก · ข้อความ→ข้อความ = ฟอนต์/ขนาด/น้ำหนัก/ระยะตัวอักษรด้วย
+   *   shift = ดูดสีเดียว (สีพื้นของต้นแบบ ถ้าไม่มีใช้สีเส้น) ใส่เป็นสีพื้น
+   *   ไม่ได้เลือกอะไร: เก็บเป็นสีสำหรับชิ้นที่จะวาดต่อ (โชว์ในช่องสีของแผง)
+   */
+  const eyedrop = useCallback((itemIndex: number, opts: { shift?: boolean } = {}) => {
     if (!scene) return;
     const it = scene.items[itemIndex];
     const el = scene.node(it?.vid)?.el;
     if (!it || !el) return;
     const look = readLook(scene, el);
+    const st = scene.resolvedStyle(el);
     const list = editable(selection).filter((v) => v !== it.vid);
-    if (!list.length) { toast.info(`สีพื้น ${look.fill ?? "ไม่มี"} · สีเส้น ${look.stroke ?? "ไม่มี"} — เลือกชิ้นก่อน แล้วค่อยดูดสีใส่`); return; }
+    const one = look.fill && look.fill !== "ไล่สี" ? look.fill : look.stroke && look.stroke !== "ไล่สี" ? look.stroke : null;
+    if (!list.length) {
+      if (!setDrawLook) { toast.info(`สีพื้น ${look.fill ?? "ไม่มี"} · สีเส้น ${look.stroke ?? "ไม่มี"}`); return; }
+      const next: DrawLook = opts.shift ? { ...drawLook, fill: one } : { fill: look.fill === "ไล่สี" ? null : look.fill, stroke: look.stroke === "ไล่สี" ? null : look.stroke, strokeMm: look.stroke ? look.strokeMm : drawLook.strokeMm };
+      setDrawLook(next);
+      toast.info(`เก็บสีไว้วาดชิ้นถัดไป · พื้น ${next.fill ?? "ไม่มี"} · เส้น ${next.stroke ?? "ไม่มี"}`);
+      return;
+    }
     const leaves = drawLeaves(scene, list);
-    styleCmd(leaves, (e) => setStyleProps(e, {
-      fill: look.fill && look.fill !== "ไล่สี" ? look.fill : look.fill ? null : "none",
-      stroke: look.stroke && look.stroke !== "ไล่สี" ? look.stroke : look.stroke ? null : "none",
-      "stroke-width": look.stroke ? String(Math.round(strokeUnits(scene, e, look.strokeMm) * 10000) / 10000) : null,
-    }), "ดูดสีใส่ชิ้นที่เลือก");
-  }, [scene, selection, editable, styleCmd, toast]);
+    if (opts.shift) {
+      if (!one) { toast.info("ชิ้นนี้ไม่มีสีให้ดูด"); return; }
+      styleCmd(leaves, (e) => setStyleProps(e, { fill: one }), `ดูดสี ${one}`);
+      return;
+    }
+    // หาข้อความต้นแบบ (ถ้าคลิกที่ข้อความ)
+    let srcText: Element | null = null;
+    for (let n = scene.node(it.vid); n; n = n.parent) if (n.type === "text") { srcText = n.el ?? null; break; }
+    const srcTextSt = srcText ? scene.resolvedStyle(srcText) : null;
+    const targetTexts = srcTextSt ? list.map((v) => scene.node(v)).filter((n) => n?.type === "text" && n.el).map((n) => n!.el!) : [];
+    styleCmd([...new Set([...leaves, ...targetTexts])], (e) => {
+      const props: Record<string, string | null> = {};
+      for (const k of PAINT_PROPS) props[k] = st[k] && st[k] !== "" ? st[k] : null;
+      props.fill = st.fill || "none";
+      props.stroke = st.stroke || "none";
+      if (look.stroke) props["stroke-width"] = String(Math.round(strokeUnits(scene, e, look.strokeMm) * 10000) / 10000);
+      if (look.dashed && st["stroke-dasharray"]) {
+        const k = strokeUnits(scene, e, 1) / Math.max(strokeUnits(scene, el, 1), 1e-9);
+        props["stroke-dasharray"] = st["stroke-dasharray"].split(/[s,]+/).map((x) => String(Math.round(parseFloat(x) * k * 1000) / 1000)).join(" ");
+      }
+      if (srcTextSt && targetTexts.includes(e)) for (const k of TEXT_PROPS) props[k] = srcTextSt[k] || null;
+      setStyleProps(e, props);
+    }, srcTextSt && targetTexts.length ? "ดูดลักษณะข้อความ" : "ดูดสีใส่ชิ้นที่เลือก");
+  }, [scene, selection, editable, styleCmd, toast, drawLook, setDrawLook]);
 
   /** แทนสี (ทั้งไฟล์ หรือเฉพาะในชิ้นที่เลือก) */
   const replaceColor = useCallback((from: string, to: string | null, onlySelection = false, mergeKey?: string) => {

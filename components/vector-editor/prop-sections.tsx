@@ -7,6 +7,7 @@
  * ใช้ที่: app/design/vector/[id]/editor-view.tsx (แผงคุณสมบัติ PC · แท็บข้อมูลบนมือถือ)
  */
 import { useEffect, useState, type ReactNode } from "react";
+import type { DrawLook } from "@/lib/vector-editor/draw-look";
 import { StepInput } from "@/components/step-input";
 import { docMatrixOf, rotationOf, type AlignMode } from "@/lib/vector-editor/scene-edit";
 import type { useEditActions } from "./use-edit-actions";
@@ -43,6 +44,9 @@ type Props = {
   onOutline?: () => void;
   /** เปิดแผงแปลงรูปเป็นเส้น (รูปที่เลือก) */
   onTraceImage?: () => void;
+  /** สีสำหรับชิ้นที่จะวาดต่อ (โชว์/แก้ในหมวดสีตอนไม่ได้เลือกอะไร) */
+  drawLook?: DrawLook;
+  onDrawLook?: (l: DrawLook) => void;
   pathEdit?: PathEdit | null;
   nodeSel?: string[];
   onNodeSel?: (keys: string[]) => void;
@@ -53,7 +57,7 @@ export const focusPropField = (field: "rotate" | "w") => window.dispatchEvent(ne
 
 const colorOf = (p: SceneItem["fill"]) => (p && p.kind === "color" ? p.v : p ? "ไล่สี" : null);
 
-export function PropSections({ scene, selection, missingFonts, rev, edit, style, onEditText, onFindReplace, paths, pathEdit, nodeSel = [], onNodeSel, onOutline, onTraceImage, tools }: Props) {
+export function PropSections({ scene, selection, missingFonts, rev, edit, style, onEditText, onFindReplace, paths, pathEdit, nodeSel = [], onNodeSel, onOutline, onTraceImage, drawLook, onDrawLook, tools }: Props) {
   const brandSwatches = useBrandSwatches(!!style);
   const [pick, setPick] = useState<string | null>(null);
   const [replTo, setReplTo] = useState("#1C1C1B");
@@ -195,7 +199,20 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
         </More>
       </div>
     ),
-    appearance: style && hasSel ? (() => {
+    appearance: !hasSel ? (drawLook && onDrawLook ? (
+      <div className="space-y-1.5">
+        <p className="text-[11px] text-[#8A8984]">ไม่ได้เลือกชิ้น — สีนี้ใช้กับชิ้นที่จะวาดต่อไป (หลอดดูดสีคลิกชิ้นไหน = เก็บสีชิ้นนั้นมาไว้ตรงนี้)</p>
+        {(["fill", "stroke"] as const).map((k) => (
+          <div key={k} className="flex items-center gap-1.5">
+            <span className="w-9 shrink-0 text-[11px] text-[#8A8984]">{k === "fill" ? "พื้น" : "เส้น"}</span>
+            <div className="min-w-0 flex-1"><ColorInput value={drawLook[k] ?? ""} swatches={brandSwatches} onChange={(v) => v && onDrawLook({ ...drawLook, [k]: v })} /></div>
+            <button type="button" onClick={() => onDrawLook({ ...drawLook, [k]: null })} title={k === "fill" ? "ไม่มีพื้น" : "ไม่มีเส้น"} aria-label={k === "fill" ? "ไม่มีพื้น" : "ไม่มีเส้น"}
+              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md border text-[13px] ${drawLook[k] ? "border-[#E6E5E1] text-[#8A8984] hover:bg-[#F6F6F4]" : "border-[#1C1C1B] text-[#1C1C1B]"}`}><Icon name="ban" /></button>
+          </div>
+        ))}
+        <label className="flex items-center gap-1"><span className="w-9 shrink-0 text-[11px] text-[#8A8984]">หนา</span><StepInput value={drawLook.strokeMm} step={0.1} min={0} unit="มม." className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="ความหนาเส้นชิ้นถัดไป มม." onChange={(n) => n != null && n >= 0 && onDrawLook({ ...drawLook, strokeMm: n })} /></label>
+      </div>
+    ) : null) : style ? (() => {
       const look = style.currentLook();
       if (!look) return <p className="text-[#8A8984]">ชิ้นนี้ไม่มีเส้นหรือพื้นให้แก้</p>;
       const colorRow = (k: "fill" | "stroke", label: string) => (

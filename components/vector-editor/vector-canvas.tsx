@@ -90,7 +90,8 @@ type Props = {
   /** ลากจุดจับย่อ/ขยาย/หมุนเสร็จ — เมทริกซ์ในพิกัดเอกสาร (ไม่ส่ง = ไม่โชว์จุดจับให้ลาก) */
   onTransformCommit?: (vids: string[], m: Mat, kind: "scale" | "rotate") => void;
   /** เครื่องมือดูดสี: คลิกชิ้น (index ใน scene.items) */
-  onEyedrop?: (itemIndex: number) => void;
+  /** หลอดดูดสี: คลิกชิ้นต้นแบบ (index ใน scene.items) · shift = ดูดสีเดียว */
+  onEyedrop?: (itemIndex: number, opts: { shift: boolean }) => void;
   /** เครื่องมือข้อความ: คลิกที่ว่าง = พิมพ์ใหม่ · คลิกข้อความเดิม = แก้ (vid) */
   onTextAt?: (at: { x: number; y: number }, textVid: string | null) => void;
   /** เซสชัน 6a — เส้นที่แก้จุดอยู่ (ไม่ส่ง = ไม่โชว์จุดโหนด) */
@@ -765,7 +766,16 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     if (e.button !== 0) return;
     if (tool === "zoom") { drag.current = { kind: "marquee", x: pt.x, y: pt.y, cx: pt.x, cy: pt.y, add: false, zoom: true }; return; }
     if (tool === "measure") { drag.current = { kind: "measure", x: pt.x, y: pt.y, cx: pt.x, cy: pt.y }; return; }
-    if (tool === "eyedropper") { const i = hitAt(pt.x, pt.y, { includeLocked: true }); if (i >= 0) props.current.onEyedrop?.(i); return; }
+    if (tool === "eyedropper") {
+      let i = hitAt(pt.x, pt.y, { includeLocked: true });
+      if (i < 0) {
+        // คลิกในรูปทรงที่ไม่มีสีพื้น (เช่น สี่เหลี่ยมที่เพิ่งวาด) = นับเป็นชิ้นนั้น — ชิ้นบนสุดที่กรอบครอบจุดที่คลิก
+        const v = view.current, dx = (pt.x - v.tx) / v.s, dy = (pt.y - v.ty) / v.s;
+        for (let k = sc.items.length - 1; k >= 0; k--) { const it = sc.items[k]; if (!it.hidden && it.kind !== "image" && dx >= it.bb[0] && dx <= it.bb[2] && dy >= it.bb[1] && dy <= it.bb[3]) { i = k; break; } }
+      }
+      if (i >= 0) props.current.onEyedrop?.(i, { shift: e.shiftKey });
+      return;
+    }
     if (tool === "text") {
       const i = hitAt(pt.x, pt.y);
       let tv: string | null = null;
