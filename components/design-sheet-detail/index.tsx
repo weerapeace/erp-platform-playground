@@ -419,8 +419,8 @@ export type DesignSheetPrefill = {
   lineInboxId?: string | null; images?: string[]; sourceLabel?: string | null;
   libraryAssetIds?: string[]; imagesLabel?: string | null;
 };
-export function DesignSheetsDetail({ detailOnly = false, openId = null, createMode = false, defaultBrandId = null, hideSendToBoard = false, prefill = null, onDetailClose, onCreated, onOpenPresentation }:
-  { detailOnly?: boolean; openId?: string | null; createMode?: boolean; defaultBrandId?: string | null; hideSendToBoard?: boolean; prefill?: DesignSheetPrefill | null; onDetailClose?: () => void; onCreated?: (sheet: { id: string; code: string }) => void;
+export function DesignSheetsDetail({ detailOnly = false, openId = null, createMode = false, defaultBrandId = null, hideSendToBoard = false, prefill = null, openAction = null, onDetailClose, onCreated, onOpenPresentation }:
+  { detailOnly?: boolean; openId?: string | null; /** โหมด popup-เดี่ยว: เปิดใบแล้วทำต่อ — "sku" = เด้งตัวสร้าง SKU (เหมือน ?action=sku · เมนูคลิกขวาการ์ด Design Dashboard) */ openAction?: "sku" | null; createMode?: boolean; defaultBrandId?: string | null; hideSendToBoard?: boolean; prefill?: DesignSheetPrefill | null; onDetailClose?: () => void; onCreated?: (sheet: { id: string; code: string }) => void;
     /** เปิดแผง "📄 ใบนำเสนอ A4" ที่หน้าแม่ (เช่น Dashboard — แผงอยู่ต่อได้แม้ปิดป๊อปอัป) · ไม่ส่ง = ป๊อปอัปเปิดแผงเอง */
     onOpenPresentation?: (sheetId: string) => void } = {}) {
   const t = useT();
@@ -1588,6 +1588,7 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
   useEffect(() => {
     if (!detailOnly || !openId || openIdRef.current === openId) return;
     openIdRef.current = openId;
+    pendingSkuRef.current = openAction === "sku";
     void openEdit({ id: openId } as DesignSheetListItem);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detailOnly, openId]);

@@ -31,7 +31,9 @@ import { Icon } from "@/components/icon";
 import { FloatingDropdown } from "@/components/floating-dropdown";
 import { useT } from "@/components/i18n";
 
-type Base = { key: string; label: ReactNode; icon?: string; hint?: ReactNode; disabled?: boolean; title?: string };
+type Base = { key: string; label: ReactNode; icon?: string; hint?: ReactNode; disabled?: boolean; title?: string;
+  /** ปุ่มลัด (ตัวอักษรเดียว / "Enter") โชว์ท้ายรายการ — เมนูคลิกขวากลาง (components/context-menu): กดปุ่มนี้ตอนเมนูเปิด = เลือกรายการ */
+  shortcut?: string };
 export type MenuItem =
   | (Base & { type?: "item"; onSelect?: () => void; keepOpen?: boolean; /** ตัวอักษรแดง (คำสั่งลบ) */ danger?: boolean })
   | (Base & { type: "radio"; checked: boolean; onSelect: () => void; keepOpen?: boolean })
@@ -96,7 +98,12 @@ function Panel({ items, width, close, nested = false, up = false }: { items: Men
         return (
           <div key={item.key} className="relative"
             onMouseEnter={() => { if (!canHover()) return; if (subTimer.current) clearTimeout(subTimer.current); setSub(isSub ? item.key : null); }}
-            onMouseLeave={() => { if (!canHover() || !isSub) return; subTimer.current = setTimeout(() => setSub((s) => (s === item.key ? null : s)), HOVER_CLOSE_MS); }}>
+            onMouseLeave={(e) => {
+              if (!canHover() || !isSub) return;
+              const rowEl = e.currentTarget;
+              // แผงย่อยที่มีช่องกรอก (render) กำลังพิมพ์อยู่ = ไม่หุบตอนเมาส์ออก (กันข้อความที่พิมพ์หาย)
+              subTimer.current = setTimeout(() => { if ("render" in item && item.render && rowEl.contains(document.activeElement)) return; setSub((s) => (s === item.key ? null : s)); }, HOVER_CLOSE_MS);
+            }}>
             <button type="button" role={item.type === "radio" ? "menuitemradio" : item.type === "check" || item.type === "toggle" ? "menuitemcheckbox" : "menuitem"}
               aria-checked={item.type === "radio" || item.type === "check" ? item.checked : item.type === "toggle" ? item.on : undefined}
               aria-haspopup={isSub ? "menu" : undefined} aria-expanded={isSub ? subOpen : undefined}
@@ -106,6 +113,7 @@ function Panel({ items, width, close, nested = false, up = false }: { items: Men
               {item.icon && <Icon value={iconValue(item.icon)} className={`shrink-0 text-[15px] ${isDanger(item) ? "text-rose-500" : "text-slate-400"}`} />}
               <span className="min-w-0 flex-1 truncate">{item.label}</span>
               {item.hint != null && item.hint !== "" && <span className="shrink-0 text-[11px] tabular-nums text-slate-400">{item.hint}</span>}
+              {item.shortcut && (item.hint == null || item.hint === "") && <kbd className="shrink-0 rounded border border-slate-200 bg-slate-50 px-1 font-sans text-[10px] leading-4 text-slate-500">{item.shortcut}</kbd>}
               {item.type === "toggle" && (
                 <span className={`relative h-4 w-7 shrink-0 rounded-full transition ${item.on ? "bg-blue-600" : "bg-slate-300"}`} aria-hidden>
                   <span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white transition-all ${item.on ? "left-3.5" : "left-0.5"}`} />
@@ -120,6 +128,9 @@ function Panel({ items, width, close, nested = false, up = false }: { items: Men
     </div>
   );
 }
+
+/** แผงรายการเมนู (ตัวเดียวกับใน MenuBar) — เมนูคลิกขวากลาง (components/context-menu) ใช้วาดรายการชุดเดียวกัน */
+export { Panel as MenuPanel };
 
 /** แผงเมนูย่อย — วางขวาของรายการ · ชิดขอบจอแล้วพลิกไปซ้าย */
 function SubPanel({ item, close, up }: { item: Extract<MenuItem, { type: "submenu" }>; close: () => void; up?: boolean }) {

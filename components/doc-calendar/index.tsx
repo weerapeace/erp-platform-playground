@@ -23,7 +23,7 @@
  *
  * ห้ามเขียนตารางปฏิทินเองในหน้าโมดูล — ใช้ตัวนี้
  */
-import { useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type ReactNode, type TouchEvent } from "react";
+import { useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type TouchEvent } from "react";
 import { useAuthOptional, type Permission } from "@/components/auth";
 import dynamic from "next/dynamic";
 import { CAL_DEFAULTS, lookOf, saveTeamLook, useCalHolidays, useCalSettings, type CalColorBy, type CalExtra, type CalView } from "./settings";
@@ -64,7 +64,7 @@ const money = (n: number) => "฿" + (Math.round(n) || 0).toLocaleString("th-TH"
 const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 export function DocCalendar({
-  docs, cursor, onCursor, onPick, hint, unit = "ใบ", onPickDay, selectedDay, disablePast = false, compact = false, onDropDay, title, actions, focusWeeks, listRows, wrapItem, settingsKey, settingsExtras,
+  docs, cursor, onCursor, onPick, hint, unit = "ใบ", onPickDay, selectedDay, disablePast = false, compact = false, onDropDay, onDayMenu, title, actions, focusWeeks, listRows, wrapItem, settingsKey, settingsExtras,
 }: {
   /** เปิดปุ่ม ⚙️ ตั้งค่าปฏิทิน (จำต่อคน · key ไม่ซ้ำกันต่อปฏิทิน เช่น "tasks-wip") — ไม่ใส่ = ปฏิทินแบบเดิม */
   settingsKey?: string;
@@ -86,6 +86,8 @@ export function DocCalendar({
   compact?: boolean;
   /** ลากของมาวางบนช่องวัน (หน้าแม่อ่าน dataTransfer เอง) */
   onDropDay?: (day: string, e: DragEvent<HTMLDivElement>) => void;
+  /** คลิกขวาที่ช่องวัน = เมนูคำสั่งของวันนั้น (หน้าแม่เปิดเมนูคลิกขวากลาง components/context-menu) · Shift+คลิกขวา = เมนูเบราว์เซอร์ */
+  onDayMenu?: (day: string, e: ReactMouseEvent<HTMLDivElement>) => void;
   /** หัวข้อซ้ายของแถบเดือน (compact) */
   title?: string;
   /** ปุ่มเสริมท้ายแถบเดือน (compact) */
@@ -171,11 +173,14 @@ export function DocCalendar({
   const monthDocs = monthCells.filter((d) => d.getMonth() === cursor.getMonth()).flatMap((d) => byDay.get(ymd(d)) ?? []);
   const monthTotal = monthDocs.reduce((n, o) => n + (Number(o.amount) || 0), 0);
 
-  const dropProps = (k: string) => (onDropDay ? {
-    onDragOver: (e: DragEvent<HTMLDivElement>) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; if (dragDay !== k) setDragDay(k); },
-    onDragLeave: (e: DragEvent<HTMLDivElement>) => { const n = e.relatedTarget; if (n instanceof Node && e.currentTarget.contains(n)) return; setDragDay((d) => (d === k ? null : d)); },
-    onDrop: (e: DragEvent<HTMLDivElement>) => { e.preventDefault(); setDragDay(null); onDropDay(k, e); },
-  } : {});
+  const dropProps = (k: string) => ({
+    ...(onDropDay ? {
+      onDragOver: (e: DragEvent<HTMLDivElement>) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; if (dragDay !== k) setDragDay(k); },
+      onDragLeave: (e: DragEvent<HTMLDivElement>) => { const n = e.relatedTarget; if (n instanceof Node && e.currentTarget.contains(n)) return; setDragDay((d) => (d === k ? null : d)); },
+      onDrop: (e: DragEvent<HTMLDivElement>) => { e.preventDefault(); setDragDay(null); onDropDay(k, e); },
+    } : {}),
+    ...(onDayMenu ? { onContextMenu: (e: ReactMouseEvent<HTMLDivElement>) => { if (e.shiftKey) return; e.preventDefault(); onDayMenu(k, e); } } : {}),
+  });
   // เลื่อนไปก่อน/ถัดไป: มุมมองสัปดาห์ = ทีละสัปดาห์ · อื่น ๆ = ทีละเดือน (ปุ่ม ‹ › และปัดซ้าย-ขวาบนมือถือ)
   const step = (dir: -1 | 1) => {
     if (view === "week") {

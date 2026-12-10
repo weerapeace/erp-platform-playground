@@ -1,7 +1,7 @@
 "use client";
 // Design Dashboard: แถบแบรนด์ด้านซ้าย (จอคอม) — ปกติพับ เห็นแค่โลโก้ · เอาเมาส์วาง = ขยายลอยทับ (ไม่ดันบอร์ด) · ปุ่มหมุด = เปิดค้าง (จำต่อคน)
 // เจ้าของสั่ง 2026-11-22 (แทนแถวการ์ดแบรนด์ด้านบน · ที่ว่างด้านบนเป็นปฏิทินกำหนดส่ง) · มือถือ/แท็บเล็ตยังใช้ BrandBar เดิม
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import { BRAND_GROUPS, GROUP_KEY, GROUP_LABEL, MINE_KEY, type BrandGroup, type BrandGroupView, type BrandSummary } from "./dashboard-helpers";
@@ -9,7 +9,7 @@ import { BRAND_GROUPS, GROUP_KEY, GROUP_LABEL, MINE_KEY, type BrandGroup, type B
 const W_CLOSED = 56;
 const W_OPEN = 248;
 
-export function BrandRail({ groups, selectedBrandKey, setSelectedBrandKey, brandMark, setBrandSettingsOpen, onAddJob, favKeys = [], favBrands = [], onToggleFav, pinned, onTogglePin, stickyTop = 0 }: {
+export function BrandRail({ groups, selectedBrandKey, setSelectedBrandKey, brandMark, setBrandSettingsOpen, onAddJob, favKeys = [], favBrands = [], onToggleFav, onBrandMenu, pinned, onTogglePin, stickyTop = 0 }: {
   groups: Record<BrandGroup, BrandGroupView>;
   selectedBrandKey: string;
   setSelectedBrandKey: (key: string) => void;
@@ -19,6 +19,8 @@ export function BrandRail({ groups, selectedBrandKey, setSelectedBrandKey, brand
   favKeys?: string[];
   favBrands?: BrandSummary[];
   onToggleFav?: (key: string) => void;
+  /** คลิกขวาที่แบรนด์ = เมนูคำสั่ง (ของกลาง components/context-menu) */
+  onBrandMenu?: (key: string, name: string, e: ReactMouseEvent) => void;
   pinned: boolean;
   onTogglePin: () => void;
   /** ระยะจากบนจอที่แถบติด (ใต้หัวหน้าที่ sticky) */
@@ -37,6 +39,7 @@ export function BrandRail({ groups, selectedBrandKey, setSelectedBrandKey, brand
     return (
       <div key={key} className="group/row relative">
         <button type="button" onClick={opts.onClick} title={open ? undefined : label} aria-pressed={on}
+          onContextMenu={opts.star && onBrandMenu ? (e) => { if (e.shiftKey) return; e.preventDefault(); onBrandMenu(opts.star!.key, opts.star!.name, e); } : undefined}
           className={`flex w-full items-center gap-2 rounded-lg p-1.5 text-left transition ${on ? opts.tone ?? "bg-slate-900 text-white" : "text-slate-700 hover:bg-slate-100"}`}>
           {mark}
           <span className={`min-w-0 flex-1 ${open ? "" : "sr-only"}`}>

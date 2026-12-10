@@ -5,13 +5,20 @@ import type { DesignSheetListItem } from "@/app/api/design-sheets/route";
 import { SEND_TO_BOARD_MAX } from "@/components/campaign-board-send";
 import { SUMMARY_MAX } from "./dashboard-helpers";
 import { useT } from "@/components/i18n";
+import type { MouseEvent as ReactMouseEvent } from "react";
+
+export type PickPurpose = "board" | "summary" | "order" | "select";
 
 /** ลงออเดอร์ได้ครั้งละไม่เกินกี่ใบงาน (กางสีแล้วรายการเยอะ) */
 export const ORDER_PICK_MAX = 30;
+/** โหมด "เลือกหลายใบ" (เมนูคลิกขวา → ทำทั้งชุด) เลือกได้ไม่เกินกี่ใบ */
+export const BATCH_PICK_MAX = 100;
 
-export function PickActionBar({ pickMode, pickPurpose, pickedIds, filteredSheets, canPick, setPickedIds, exitPickMode, openSummary, setCampaignPickOpen, onOrder, orderLoading }: {
+export function PickActionBar({ pickMode, pickPurpose, pickedIds, filteredSheets, canPick, setPickedIds, exitPickMode, openSummary, setCampaignPickOpen, onOrder, orderLoading, onBatchMenu }: {
   pickMode: boolean;
-  pickPurpose: "board" | "summary" | "order";
+  pickPurpose: PickPurpose;
+  /** โหมด "เลือกหลายใบ" — ปุ่มเปิดเมนูคำสั่งทั้งชุด (เมนูคลิกขวากลาง) */
+  onBatchMenu?: (e: ReactMouseEvent<HTMLButtonElement>) => void;
   /** โหมด "ลงออเดอร์" — กดแล้วเปิดป๊อปลงออเดอร์กลาง */
   onOrder?: () => void;
   orderLoading?: boolean;
@@ -28,17 +35,19 @@ export function PickActionBar({ pickMode, pickPurpose, pickedIds, filteredSheets
     <>{pickMode && createPortal(
             <div className="fixed inset-x-0 bottom-0 z-[80] border-t border-indigo-200 bg-white/95 px-4 py-3 shadow-[0_-6px_20px_rgba(15,23,42,0.10)] backdrop-blur">
               <div className="mx-auto flex max-w-screen-2xl flex-wrap items-center gap-3">
-                <span className="text-sm font-semibold text-slate-800">{pickPurpose === "summary" ? "📋" : pickPurpose === "order" ? "" : "🎨"} {t(`เลือกไว้ ${pickedIds.size.toLocaleString("th-TH")} ใบ`, `${pickedIds.size.toLocaleString("th-TH")} selected`)}</span>
+                <span className="text-sm font-semibold text-slate-800">{pickPurpose === "summary" ? "📋" : pickPurpose === "order" || pickPurpose === "select" ? "" : "🎨"} {t(`เลือกไว้ ${pickedIds.size.toLocaleString("th-TH")} ใบ`, `${pickedIds.size.toLocaleString("th-TH")} selected`)}</span>
                 <span className="text-xs text-slate-400">
                   {pickPurpose === "summary"
                     ? t(`กดการ์ดเพื่อเลือก · เฉพาะใบที่ยังไม่ปิดงาน · ไม่เกิน ${SUMMARY_MAX} ใบ`, `Click cards to select · open sheets only · up to ${SUMMARY_MAX}`)
+                    : pickPurpose === "select"
+                    ? t(`กดการ์ดเพื่อเลือก · คลิกขวาที่การ์ดที่เลือก หรือกด "คำสั่ง" = ทำทั้งชุด (สถานะ · กำหนดส่ง · ถังขยะ) · ไม่เกิน ${BATCH_PICK_MAX} ใบ`, `Click cards to select · right-click a selected card or press "Commands" to apply to all · up to ${BATCH_PICK_MAX}`)
                     : pickPurpose === "order"
                     ? t(`กดการ์ดเพื่อเลือก · ใบที่มี SKU กางทุกสีให้ · ยังไม่มี SKU ลงชื่อไว้ก่อน · ไม่เกิน ${ORDER_PICK_MAX} ใบ`, `Click cards to select · up to ${ORDER_PICK_MAX}`)
                     : t(`กดการ์ดเพื่อเลือก · ส่งได้ครั้งละไม่เกิน ${SEND_TO_BOARD_MAX} ใบ`, `Click cards to select · up to ${SEND_TO_BOARD_MAX} per send`)}
                 </span>
                 <div className="ml-auto flex flex-wrap items-center gap-2">
                   {(() => {
-                    const max = pickPurpose === "summary" ? SUMMARY_MAX : pickPurpose === "order" ? ORDER_PICK_MAX : SEND_TO_BOARD_MAX;
+                    const max = pickPurpose === "summary" ? SUMMARY_MAX : pickPurpose === "order" ? ORDER_PICK_MAX : pickPurpose === "select" ? BATCH_PICK_MAX : SEND_TO_BOARD_MAX;
                     const pickable = filteredSheets.filter(canPick);
                     return (
                       <button onClick={() => setPickedIds(new Set(pickable.map((s) => s.id).slice(0, max)))}
@@ -55,7 +64,12 @@ export function PickActionBar({ pickMode, pickPurpose, pickedIds, filteredSheets
                   <button onClick={exitPickMode} className="h-9 rounded-md border border-slate-200 bg-white px-3 text-xs font-medium text-slate-600 hover:bg-slate-50">
                     {t("ออกจากโหมด", "Exit mode")}
                   </button>
-                  {pickPurpose === "order" ? (
+                  {pickPurpose === "select" ? (
+                    <button onClick={(e) => onBatchMenu?.(e)} disabled={pickedIds.size === 0}
+                      className="h-9 rounded-md bg-slate-900 px-4 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-40">
+                      {t("คำสั่ง", "Commands")} ▾
+                    </button>
+                  ) : pickPurpose === "order" ? (
                     <button onClick={() => onOrder?.()} disabled={pickedIds.size === 0 || pickedIds.size > ORDER_PICK_MAX || orderLoading}
                       className="h-9 rounded-md bg-orange-600 px-4 text-sm font-medium text-white hover:bg-orange-700 disabled:opacity-40">
                       {orderLoading ? t("กำลังเตรียมรายการ…", "Preparing…") : <>{t("ลงออเดอร์", "Add orders")} →</>}

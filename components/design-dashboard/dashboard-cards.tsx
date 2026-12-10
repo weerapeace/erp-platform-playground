@@ -1,6 +1,6 @@
 "use client";
 // Design Dashboard: การ์ดใบงาน — แกลเลอรี (รูปเต็มใบ) / บอร์ด (ลากเปลี่ยนสถานะ · การ์ดเล็ก หรือ แถวย่อ) — แยกจาก index.tsx (Y1)
-import type { DragEvent, ReactNode } from "react";
+import type { DragEvent, MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import type { DesignSheetListItem } from "@/app/api/design-sheets/route";
 import type { StatusMeta } from "@/lib/design-sheets-meta";
 import type { BrandTheme } from "@/lib/brand-theme";
@@ -44,6 +44,8 @@ export type SheetCardProps = {
   brandStrip: boolean;
   /** มือถือ: กดค้างที่การ์ด = เปลี่ยนสถานะเร็ว (ไม่ส่ง = ปิด · ไม่มีสิทธิ์แก้ / จอคอม / โหมดเลือก) */
   onLongPress?: (sheet: DesignSheetListItem) => void;
+  /** จอคอม: คลิกขวาที่การ์ด = เมนูคำสั่ง (ของกลาง components/context-menu) · Shift+คลิกขวา = เมนูเบราว์เซอร์ */
+  onCardMenu?: (sheet: DesignSheetListItem, e: ReactMouseEvent) => void;
 };
 export type BoardCardProps = SheetCardProps & {
   draggingSheetId: string | null;
@@ -84,7 +86,7 @@ const INLINE_FIELDS = new Set(["brand_dot", "code", "brand_name", "library", "no
 export const CARD_IMG_MIN_W: Record<CardImgSize, number> = { s: 110, m: 130, l: 170 };
 
 // การ์ดแบบแกลเลอรี (รูปเต็มใบ) — ใช้ทั้งมุมมองแกลเลอรี และบอร์ดมือถือ (แท็บสถานะ)
-export function GalleryCard({ sheet, statusInfo, statusMeta, pickedIds, pickMode, canPick, togglePicked, openDetail, hoverPref, hoverOn, brandTheme, canEditWaiting, onWaitingChange, brandStrip, onLongPress }: SheetCardProps) {
+export function GalleryCard({ sheet, statusInfo, statusMeta, pickedIds, pickMode, canPick, togglePicked, openDetail, hoverPref, hoverOn, brandTheme, canEditWaiting, onWaitingChange, brandStrip, onLongPress, onCardMenu }: SheetCardProps) {
   const t = useT();
   const brandColor = safeColor(sheet.brand_color);
   const coverUrl = sheetCoverUrl(sheet);
@@ -102,6 +104,7 @@ export function GalleryCard({ sheet, statusInfo, statusMeta, pickedIds, pickMode
       onClick={activate}
       onPointerEnter={warm}
       {...lp.handlers} style={lp.style}
+      onContextMenu={onCardMenu ? (e) => { if (e.shiftKey) return; e.preventDefault(); e.stopPropagation(); onCardMenu(sheet, e); } : undefined}
       onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); activate(); } }}
       data-gg-task-card
       title={pickMode ? t("กดเพื่อเลือก/ยกเลิกเลือก", "Click to select/deselect") : hoverOn ? undefined : `${sheet.code} • ${sheet.name}`}
@@ -179,7 +182,7 @@ function QtOpenTag({ sheet }: { sheet: DesignSheetListItem }) {
 // การ์ดบนบอร์ด (ลากเปลี่ยนสถานะได้บนจอคอม) — 2 ขนาดตาม cardSize:
 //   compact = รูปจัตุรัส + ชื่อ + เลขที่/กำหนดส่ง (ไม่มีกล่องโน้ตสูงคงที่แบบเดิม — โน้ตเป็น 📝 ชี้ดูได้)
 //   row     = รูปจิ๋ว 40px ซ้าย + ชื่อ/เลขที่/กำหนดส่ง ขวา (เห็นงานเยอะสุดต่อจอ · ชี้รูปแล้วขยายได้)
-export function BoardCard({ sheet, statusInfo, statusMeta, pickedIds, pickMode, canPick, togglePicked, openDetail, hoverPref, hoverOn, brandTheme, canEditWaiting, onWaitingChange, brandStrip, onLongPress, draggingSheetId, movingSheetId, cardSize, isDesktop, handleCardDragStart, setDraggingSheetId, setDropTargetStatus, cardFields, imgSize = "m" }: BoardCardProps) {
+export function BoardCard({ sheet, statusInfo, statusMeta, pickedIds, pickMode, canPick, togglePicked, openDetail, hoverPref, hoverOn, brandTheme, canEditWaiting, onWaitingChange, brandStrip, onLongPress, onCardMenu, draggingSheetId, movingSheetId, cardSize, isDesktop, handleCardDragStart, setDraggingSheetId, setDropTargetStatus, cardFields, imgSize = "m" }: BoardCardProps) {
   const t = useT();
   const brandColor = safeColor(sheet.brand_color);
   const coverUrl = sheetCoverUrl(sheet);
@@ -260,13 +263,14 @@ export function BoardCard({ sheet, statusInfo, statusMeta, pickedIds, pickMode, 
       onClick={activate}
       onPointerEnter={warm}
       {...lp.handlers} style={lp.style}
+      onContextMenu={onCardMenu ? (e) => { if (e.shiftKey) return; e.preventDefault(); e.stopPropagation(); onCardMenu(sheet, e); } : undefined}
       onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); activate(); } }}
       data-gg-task-card
       draggable={isDesktop && !movingSheetId && !pickMode}   /* ทัชลากไม่ได้ → เปลี่ยนสถานะผ่านป๊อปอัปรายละเอียดแทน */
       onDragStart={(event) => handleCardDragStart(event, sheet)}
       onDragEnd={() => { setDraggingSheetId(null); setDropTargetStatus(null); }}
       aria-busy={isMoving}
-      title={pickMode ? t("กดเพื่อเลือก/ยกเลิกเลือก", "Click to select/deselect") : hoverOn && isDesktop ? undefined : isDesktop ? `${sheet.code} • ${sheet.name} — ${t("ลากเพื่อเปลี่ยนสถานะ หรือกดเพื่อเปิด", "drag to change status or click to open")}` : onLongPress ? t("แตะเพื่อเปิด · กดค้างเพื่อเปลี่ยนสถานะ", "Tap to open · press and hold to change status") : t("แตะเพื่อเปิด (เปลี่ยนสถานะได้ในป๊อปอัป)", "Tap to open (change status in the popup)")}
+      title={pickMode ? t("กดเพื่อเลือก/ยกเลิกเลือก", "Click to select/deselect") : hoverOn && isDesktop ? undefined : isDesktop ? `${sheet.code} • ${sheet.name} — ${t("ลากเพื่อเปลี่ยนสถานะ หรือกดเพื่อเปิด", "drag to change status or click to open")}` : onLongPress ? t("แตะเพื่อเปิด · กดค้างเพื่อดูคำสั่ง", "Tap to open · press and hold for commands") : t("แตะเพื่อเปิด (เปลี่ยนสถานะได้ในป๊อปอัป)", "Tap to open (change status in the popup)")}
       className={`relative overflow-hidden rounded-lg border bg-white shadow-[2px_2px_0_rgba(15,23,42,0.06)] transition hover:-translate-y-0.5 ${row ? "flex items-center gap-2 p-1.5" : "block p-1.5"} ${brandStrip ? "pl-2.5" : ""} ${picked ? "border-indigo-500 ring-2 ring-indigo-300" : "border-slate-200 hover:border-amber-300"} ${isDragging ? "opacity-45" : ""} ${isMoving ? "pointer-events-none opacity-60" : pickMode || !isDesktop ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"}`}
     >
       {pickMode && (canPick(sheet) ? <PickBadge checked={picked} /> : <NoPickVeil />)}

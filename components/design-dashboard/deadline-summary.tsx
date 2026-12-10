@@ -78,11 +78,13 @@ export function buildDeadlineSummaryHtml(opts: {
   return { html, count: inRange.length, overdue: overdue.length };
 }
 
-export function DeadlineSummaryModal({ open, onClose, sheets, statusMeta, scopeLabel }: {
+export function DeadlineSummaryModal({ open, onClose, sheets, statusMeta, scopeLabel, initialRange }: {
   open: boolean; onClose: () => void; sheets: DesignSheetListItem[]; statusMeta: StatusMeta; scopeLabel: string;
+  /** ช่วงวันตั้งต้น (เช่น คลิกขวาที่วันในปฏิทิน → วันนั้นวันเดียว) · ไม่ส่ง = สัปดาห์นี้ · เปลี่ยนค่า = หน้าแม่ใส่ key ใหม่ */
+  initialRange?: { from: string; to: string } | null;
 }) {
   const toast = useToast();
-  const [range, setRange] = useState(weekRange);
+  const [range, setRange] = useState(() => initialRange ?? weekRange());
   const [copying, setCopying] = useState(false);
   const [frameH, setFrameH] = useState(600);
   const today = todayBangkok();

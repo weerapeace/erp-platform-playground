@@ -46,6 +46,9 @@ import { LineInboxButton, LineInboxDrawer, useLineInboxCount } from "./line-inbo
 import type { LineInboxItem, MergeSheetOption } from "@/lib/design-line-inbox-shared";
 import type { DesignSheetPrefill } from "@/components/design-sheet-detail";
 import { usePageOwnsBottomBar } from "@/lib/app-shell-bar";
+import { useContextMenu, type ContextMenuItem } from "@/components/context-menu";
+import { useSheetCardMenu } from "./card-menu";
+import type { PickPurpose } from "./pick-action-bar";
 
 const WorkflowStatusManager = dynamic(
   () => import("@/components/workflow-status-manager").then((mod) => mod.WorkflowStatusManager),
@@ -73,6 +76,7 @@ export function DesignDashboard() {
   const t = useT();
   const canEdit = usePermission("products.edit");
   const canOrder = usePermission("so.create");
+  const canCreateSku = usePermission("products.create");   // สร้าง SKU (เหมือนปุ่มในป๊อปใบงาน)
   const canTasks = useCanSendToBoard();   // มีสิทธิ์เข้าแอปงาน (ที่กระดานแคมเปญอยู่) ไหม — ไม่มี = ไม่โชว์ปุ่ม
   const [sheets, setSheets] = useState<DesignSheetListItem[]>([]);
   const [statusRows, setStatusRows] = useState<WfStatusRow[]>([]);
@@ -169,6 +173,8 @@ export function DesignDashboard() {
   const sticky = useStickyHeader({ watch: layout });
   const [phoneStatus, setPhoneStatus] = useState<string | null>(null); // มือถือ: บอร์ดเป็น "แท็บสถานะ" ทีละสถานะ (ไม่ใช่คอลัมน์เรียงข้าง)
   const [phoneView, setPhoneView] = useState<"board" | "today">("board");   // มือถือ: แถบล่าง บอร์ด / วันนี้
+  const [boardIds, setBoardIds] = useState<string[] | null>(null);   // เมนูคลิกขวา "ส่งขึ้นกระดาน" (ใบเดียว/ทั้งชุด) — ไม่ยุ่งกับโหมดเลือก
+  const [openAction, setOpenAction] = useState<"sku" | null>(null);   // เมนูคลิกขวา "สร้าง SKU" → เปิดใบแล้วเด้งตัวสร้าง SKU
   const [quickStatusFor, setQuickStatusFor] = useState<DesignSheetListItem | null>(null);   // มือถือ: กดค้างที่การ์ด → แผ่นเปลี่ยนสถานะ
   const galleryStyle = useMemo(() => (
     // แกลเลอรีบนมือถือ = 2 ต่อแถว · แท็บเล็ต = ไม่เกิน 4 (การ์ดไม่จิ๋วเกินอ่าน) · จอคอม = ตามที่ผู้ใช้เลือก
@@ -311,6 +317,7 @@ export function DesignDashboard() {
     void apiFetch("/api/user-prefs", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: "design_dashboard_cal_pinned", value: next }) }).catch(() => {});
   };
   const [summaryOpen, setSummaryOpen] = useState(false);
+  const [summaryRange, setSummaryRange] = useState<{ from: string; to: string } | null>(null);   // คลิกขวาวันในปฏิทิน → สรุปวันนั้น
   // แถบสีแบรนด์ซ้ายการ์ด (ของกลาง components/brand-strip · เจ้าของเลือกแบบแถบซ้าย 2026-11-07) — ค่าเริ่มต้นเปิด · ปิดได้ต่อคน
   const [brandStrip, setBrandStrip] = useState(true);
   useEffect(() => {
@@ -380,7 +387,7 @@ export function DesignDashboard() {
 
   // ── โหมดติ๊กเลือกใบงาน — ใช้ 2 งาน: 🎨 ส่งขึ้นกระดานแคมเปญ (ของกลาง campaign-board-send) / 📋 สรุปงาน (ของกลาง design-sheet-summary) ──
   const [pickMode, setPickMode] = useState(false);
-  const [pickPurpose, setPickPurpose] = useState<"board" | "summary" | "order">("board");
+  const [pickPurpose, setPickPurpose] = useState<PickPurpose>("board");
   // 📦 ลงออเดอร์: ใบงานที่ติ๊ก → รายการตั้งต้น (กางสี/แบบจาก Parent SKU · ยังไม่มี SKU = ลงชื่อไว้) → ป๊อปลงออเดอร์กลาง
   const [orderSeed, setOrderSeed] = useState<{ seeds: import("@/components/order-batch-entry").BatchSeedLine[]; brand: { id: string; name: string | null } | null } | null>(null);
   const [orderLoading, setOrderLoading] = useState(false);
@@ -394,7 +401,7 @@ export function DesignDashboard() {
     setPickedIds((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   };
   const exitPickMode = () => { setPickMode(false); setPickedIds(new Set()); setCampaignPickOpen(false); };
-  const startPick = (purpose: "board" | "summary" | "order") => { setPickPurpose(purpose); setPickedIds(new Set()); setPickMode(true); };
+  const startPick = (purpose: PickPurpose) => { setPickPurpose(purpose); setPickedIds(new Set()); setPickMode(true); };
   const openOrderFromPicked = async () => {
     const picked = sheets.filter((s) => pickedIds.has(s.id));
     if (picked.length === 0) return;
@@ -648,8 +655,8 @@ export function DesignDashboard() {
   }
 
   // ปุ่ม "ย้อนกลับ" เรียกทีหลัง 0-5 วิ → ต้องใช้ฟังก์ชันของรอบ render ล่าสุด (ไม่งั้นอ่าน sheets เก่า แล้วคิดว่าสถานะตรงอยู่แล้ว ไม่ยอมย้าย)
-  const latest = useRef({ moveSheetToStatus, moveSheetDeadline });
-  latest.current = { moveSheetToStatus, moveSheetDeadline };
+  const latest = useRef({ moveSheetToStatus, moveSheetDeadline, toggleHiddenBrand, toggleFavBrand });
+  latest.current = { moveSheetToStatus, moveSheetDeadline, toggleHiddenBrand, toggleFavBrand };
 
   async function moveSheetToStatus(sheetId: string, nextStatus: string, isUndo = false) {
     const sheet = sheets.find((item) => item.id === sheetId);
@@ -858,8 +865,50 @@ export function DesignDashboard() {
   // ⏳ ติ๊ก "รออะไรอยู่" บนการ์ด → อัปเดตสรุปของใบนั้นในรายการทันที (ไม่ต้องโหลดทั้งหน้า)
   const onWaitingChange = (id: string, s: ChecklistSummary) => setSheets((items) => items.map((it) => (it.id === id ? { ...it, waiting_items: s } : it)));
   // มือถือ/แท็บเล็ต + มีสิทธิ์แก้: กดค้างที่การ์ด = เปลี่ยนสถานะเร็ว (จอคอมใช้ลากการ์ดเหมือนเดิม)
-  const onCardLongPress = !isDesktop && canEdit && !pickMode ? (s: DesignSheetListItem) => setQuickStatusFor(s) : undefined;
-  const cardProps = { statusInfo, statusMeta, pickedIds, pickMode, canPick, togglePicked, openDetail, hoverPref, hoverOn, brandTheme, canEditWaiting: canEdit, onWaitingChange, brandStrip, onLongPress: onCardLongPress };
+  // 🖱️ เมนูคลิกขวา (ของกลาง components/context-menu · คำสั่งอยู่ ./card-menu) — คอม = คลิกขวาการ์ด · มือถือ = กดค้างการ์ด (แผ่นล่าง)
+  //    โหมดเลือกหลายใบ: คลิกขวาการ์ดที่เลือกไว้ = ทำทั้งชุด
+  const ctx = useContextMenu();
+  const cardMenu = useSheetCardMenu({
+    t, sheets, setSheets, statusMeta, canEdit, canTasks, canCreate: canCreateSku, isDesktop, say,
+    moveStatus: (id, st) => void latest.current.moveSheetToStatus(id, st),
+    moveDeadline: (id, day) => void latest.current.moveSheetDeadline(id, day),
+    openDetail: (id) => openDetail(id),
+    openSku: (id) => { if (isDesktop) { setOpenAction("sku"); openDetail(id); } else router.push(`/master/design-sheets?open=${encodeURIComponent(id)}&action=sku`); },
+    openQuickStatus: (s) => setQuickStatusFor(s),
+    sendToBoard: (ids) => setBoardIds(ids),
+    startSelect: (id) => { setPickPurpose("select"); setPickedIds(new Set([id])); setPickMode(true); },
+    silentRefresh,
+  });
+  const sheetMenuTitle = (s: DesignSheetListItem) => `${s.code} · ${s.name}`;
+  const openBatchMenu = (at: { clientX: number; clientY: number } | null) => {
+    const ids = Array.from(pickedIds);
+    ctx.open(at, cardMenu.itemsForBatch(ids), { title: t(`เลือกไว้ ${ids.length} ใบ`, `${ids.length} selected`) });
+  };
+  const onCardMenu = isDesktop ? (s: DesignSheetListItem, e: { clientX: number; clientY: number }) => {
+    if (pickMode && pickedIds.size > 0 && pickedIds.has(s.id)) { openBatchMenu(e); return; }
+    ctx.open(e, cardMenu.itemsForSheet(s), { title: sheetMenuTitle(s) });
+  } : undefined;
+  const onCardLongPress = !isDesktop && !pickMode ? (s: DesignSheetListItem) => ctx.open(null, cardMenu.itemsForSheet(s), { title: sheetMenuTitle(s), sheet: true }) : undefined;
+  // คลิกขวาวันในปฏิทิน: เพิ่มงานส่งวันนั้น · สรุปวันนั้นเป็นรูป · ดูงานวันนั้น
+  const dayMenuItems = (day: string): ContextMenuItem[] => [
+    { key: "add", icon: "plus", label: t("เพิ่มงาน กำหนดส่งวันนี้", "Add a job due this day"), shortcut: "A", onSelect: () => { setCreatePrefill({ deadline: day }); setCreateOpen(true); } },
+    { key: "summary", icon: "photo", label: t("สรุปงานส่งวันนี้เป็นรูป", "Summarize this day as an image"), shortcut: "R", onSelect: () => { setSummaryRange({ from: day, to: day }); setSummaryOpen(true); } },
+    { key: "filter", icon: "filter", label: calDay === day ? t("เลิกกรองวันนี้", "Clear day filter") : t("ดูเฉพาะงานวันนี้", "Show only this day"), shortcut: "F", onSelect: () => setCalDay((cur) => (cur === day ? null : day)) },
+  ];
+  // คลิกขวาแบรนด์ (แถบซ้าย): เพิ่มงาน · ติดดาว · ซ่อน (ย้อนกลับได้)
+  const brandMenuItems = (key: string, name: string): ContextMenuItem[] => {
+    const fav = brandPrefs.fav.includes(key);
+    return [
+      { key: "view", icon: "eye", label: t("ดูงานแบรนด์นี้", "Show this brand"), shortcut: "Enter", onSelect: () => pickBrand(key) },
+      { key: "add", icon: "plus", label: t("เพิ่มงานให้แบรนด์นี้", "Add a job for this brand"), shortcut: "A", onSelect: () => { pickBrand(key); openAddJob(); } },
+      { key: "star", icon: "star", label: fav ? t("เอาออกจากแบรนด์ของฉัน", "Unstar") : t("ติดดาว (แบรนด์ของฉัน)", "Star (my brands)"), shortcut: "S", onSelect: () => toggleFavBrand(key) },
+      { key: "hide", icon: "eye-off", label: t("ซ่อนแบรนด์นี้", "Hide this brand"), shortcut: "H", onSelect: () => {
+        toggleHiddenBrand(key);
+        say("success", t(`ซ่อน ${name} แล้ว (โชว์คืนได้ที่ตั้งค่าแบรนด์)`, `Hid ${name} (show again in brand settings)`), () => latest.current.toggleHiddenBrand(key));
+      } },
+    ];
+  };
+  const cardProps = { statusInfo, statusMeta, pickedIds, pickMode, canPick, togglePicked, openDetail, hoverPref, hoverOn, brandTheme, canEditWaiting: canEdit, onWaitingChange, brandStrip, onLongPress: onCardLongPress, onCardMenu };
   const renderGalleryCard = (sheet: DesignSheetListItem) => <GalleryCard key={sheet.id} sheet={sheet} {...cardProps} />;
   // หน้า "วันนี้" (มือถือ) ใช้การ์ดแถวย่อเสมอ — ตัวเดียวกับบอร์ด
   const renderRowCard = (sheet: DesignSheetListItem) => (
@@ -974,7 +1023,8 @@ export function DesignDashboard() {
         <div className={isDesktop ? "flex items-start gap-3" : ""}>
         {isDesktop && (
           <BrandRail groups={groups} selectedBrandKey={selectedBrandKey} setSelectedBrandKey={pickBrand} brandMark={brandMark} setBrandSettingsOpen={setBrandSettingsOpen}
-            onAddJob={openAddJob} favKeys={brandPrefs.fav} favBrands={favBrands} onToggleFav={toggleFavBrand} pinned={railPinned} onTogglePin={toggleRailPin} stickyTop={sticky.below ?? 0} />
+            onAddJob={openAddJob} favKeys={brandPrefs.fav} favBrands={favBrands} onToggleFav={toggleFavBrand} pinned={railPinned} onTogglePin={toggleRailPin} stickyTop={sticky.below ?? 0}
+            onBrandMenu={(key, name, e) => ctx.open(e, brandMenuItems(key, name), { title: name })} />
         )}
         {/* บอร์ด — แถวการ์ดสถิติ 4 ใบเอาออกแล้ว (เจ้าของขอ 2026-11-07 · จำนวนต่อแบบดูได้ในเมนูตัวกรอง) */}
         <div className="min-w-0 flex-1 space-y-4">
@@ -1010,6 +1060,7 @@ export function DesignDashboard() {
                 )}
               </>}
               selectedDay={calDay} onPickDay={(d) => setCalDay((cur) => (cur === d ? null : d))}
+              onDayMenu={(day, e) => ctx.open(e, dayMenuItems(day), { title: new Date(`${day}T00:00:00`).toLocaleDateString("th-TH", { weekday: "short", day: "numeric", month: "short" }) })}
               onDropDay={canEdit && isDesktop ? (day, e) => { const id = e.dataTransfer.getData("text/plain"); if (id) void moveSheetDeadline(id, day); } : undefined}
               hint={<span className="inline-flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
                 {([["#e11d48", t("ออกแบบ / ทำตัวอย่าง", "Design / sample")], ["#eab308", t("รอส่งลูกค้า", "Ready to send")], ["#16a34a", t("ส่งลูกค้าดูแล้ว", "Sent to customer")], ["#94a3b8", t("อื่น ๆ", "Other")]] as const).map(([c, l]) => (
@@ -1237,13 +1288,15 @@ export function DesignDashboard() {
 
       {/* แถบล่าง "เลือกไว้ N ใบ" (Bulk action bar) — โผล่เฉพาะโหมดเลือก */}
       <PickActionBar pickMode={pickMode} pickPurpose={pickPurpose} pickedIds={pickedIds} filteredSheets={filteredSheets} canPick={canPick} setPickedIds={setPickedIds} exitPickMode={exitPickMode} openSummary={openSummary} setCampaignPickOpen={setCampaignPickOpen}
-        onOrder={() => void openOrderFromPicked()} orderLoading={orderLoading} />
+        onOrder={() => void openOrderFromPicked()} orderLoading={orderLoading}
+        onBatchMenu={(e) => { const r = e.currentTarget.getBoundingClientRect(); openBatchMenu(isDesktop ? { clientX: r.left, clientY: r.top - 8 } : null); }} />
 
       {/* 📦 ลงออเดอร์จากใบงานที่ติ๊ก (ของกลาง) */}
       {orderSeed && <OrderBatchEntryModal open seedLines={orderSeed.seeds} brand={orderSeed.brand} title={t("ลงออเดอร์จากใบงานออกแบบ", "Create order from design sheets")} onClose={() => setOrderSeed(null)} />}
 
       {/* เลือกแคมเปญปลายทาง (ของกลาง) */}
-      <CampaignBoardPicker open={campaignPickOpen} onClose={() => setCampaignPickOpen(false)} sheetIds={Array.from(pickedIds)} />
+      <CampaignBoardPicker open={campaignPickOpen || !!boardIds} onClose={() => { setCampaignPickOpen(false); setBoardIds(null); }} sheetIds={boardIds ?? Array.from(pickedIds)} />
+      {ctx.element}
 
       {/* 📋 ดรอปดาวน์สรุปงาน (สรุปใหม่ + สรุปที่บันทึกไว้) — มือถือยึดปุ่ม ⋯ · จอคอมอยู่ในเมนู "ทำงาน → สรุปงาน" */}
       <FloatingDropdown anchorRef={moreAnchorRef} open={summaryMenuOpen} onClose={() => setSummaryMenuOpen(false)} minWidth={300} maxWidth={380}>
@@ -1282,7 +1335,8 @@ export function DesignDashboard() {
           onClose={() => setCardLayoutOpen(false)} onSaved={() => { setCardLayoutOpen(false); void cardLayout.reload(); }} />
       )}
       {/* 🖼 สรุปกำหนดส่ง → รูป JPG (ขอบเขตเดียวกับบอร์ด) */}
-      <DeadlineSummaryModal open={summaryOpen} onClose={() => setSummaryOpen(false)} sheets={scopedSheets} statusMeta={statusMeta} scopeLabel={scopeLabel} />
+      <DeadlineSummaryModal key={summaryRange ? `${summaryRange.from}_${summaryRange.to}` : "week"} initialRange={summaryRange}
+        open={summaryOpen} onClose={() => { setSummaryOpen(false); setSummaryRange(null); }} sheets={scopedSheets} statusMeta={statusMeta} scopeLabel={scopeLabel} />
 
       {statusMgr && (
         <WorkflowStatusManager
@@ -1297,7 +1351,7 @@ export function DesignDashboard() {
 
       {/* popup รายละเอียดงาน "ในตัวบอร์ด" (reuse popup ของ Design Sheets) — ปิดแล้วรีเฟรชบอร์ดให้เห็นการเปลี่ยน */}
       {openSheetId && (
-        <DesignSheetDetail detailOnly openId={openSheetId} onDetailClose={() => { openDetail(null); silentRefresh(); }} onOpenPresentation={(id) => setPresentId(id)} />
+        <DesignSheetDetail detailOnly openId={openSheetId} openAction={openAction} onDetailClose={() => { openDetail(null); setOpenAction(null); silentRefresh(); }} onOpenPresentation={(id) => setPresentId(id)} />
       )}
 
       {presentId && <DesignSheetPresentPanel sheetId={presentId} open={!!presentId} onClose={() => setPresentId(null)} />}
@@ -1308,7 +1362,8 @@ export function DesignDashboard() {
           onDetailClose={() => {
             setCreateOpen(false); silentRefresh();
             // เปิดจากกล่องงานจากไลน์ → กลับไปที่กล่อง (ทำงานถัดไปต่อได้เลย) + โหลดป้ายจำนวนใหม่
-            if (createPrefill) { setCreatePrefill(null); setInboxKey((k) => k + 1); setInboxOpen(true); }
+            if (createPrefill?.lineInboxId) { setInboxKey((k) => k + 1); setInboxOpen(true); }
+            setCreatePrefill(null);
           }} />
       )}
 
