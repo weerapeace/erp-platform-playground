@@ -99,6 +99,8 @@ type Props = {
   guides?: Guides;
   onGuides?: (g: Guides) => void;
   darkBg?: boolean;
+  /** สีอาร์ตบอร์ด (ดูอย่างเดียว · ไม่ใส่ = ขาว) — ตาม "สีพื้นหลังผ้าใบ" ตอนเปิด "อาร์ตบอร์ดใช้สีเดียวกัน" */
+  pageFill?: string;
   outline?: boolean;
   phone?: boolean;
   pageLabel?: string;
@@ -285,7 +287,7 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
         const pg = sc.page;
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.shadowColor = "rgba(0,0,0,.18)"; ctx.shadowBlur = 4; ctx.shadowOffsetY = 1;
-        ctx.fillStyle = "#fff";
+        ctx.fillStyle = props.current.pageFill ?? "#fff";
         ctx.fillRect(pg[0] * v.s + v.tx, pg[1] * v.s + v.ty, (pg[2] - pg[0]) * v.s, (pg[3] - pg[1]) * v.s);
         ctx.shadowColor = "transparent"; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
       }
@@ -388,7 +390,7 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     if (fitted.current !== sc && size.current.w) { fitted.current = sc; fit(); }
     fullRender(true);
     requestUi();
-  }, [p.scene, p.rev, p.isolate, p.outline, fit, fullRender, requestUi]);
+  }, [p.scene, p.rev, p.isolate, p.outline, p.pageFill, fit, fullRender, requestUi]);
   useEffect(() => { requestUi(); }, [p.selection, p.hover, p.darkBg, p.pageLabel, p.markers, requestUi]);
 
   // ── วาดชั้นบน: กรอบเลือก · ชิ้นที่ชี้ · กรอบลาก · เส้นวัด ──

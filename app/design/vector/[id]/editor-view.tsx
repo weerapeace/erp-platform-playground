@@ -35,7 +35,8 @@ import { useCanvasTools } from "@/components/vector-editor/use-canvas-tools";
 import { useImageTrace } from "@/components/vector-editor/use-image-trace";
 import { DEFAULT_DRAW_LOOK, type DrawLook } from "@/lib/vector-editor/draw-look";
 import { ImageTracePanel } from "@/components/vector-editor/image-trace-panel";
-import { useContextMenu } from "@/components/context-menu";
+import { useContextMenu, type ContextMenuItem } from "@/components/context-menu";
+import { ColorInput } from "@/components/color-picker";
 import { usePathActions } from "@/components/vector-editor/use-path-actions";
 import { clearAllDrafts } from "@/lib/vector-editor/draft-store";
 import { useReportUnsaved } from "@/components/save-bar";
@@ -83,22 +84,27 @@ import { FileActivityModal } from "@/components/vector-editor/file-activity-moda
 import { useBrandFonts } from "@/app/tasks/studio/use-type";
 
 const KIND_TH: Record<VectorVersionRow["kind"], string> = { original: "ต้นฉบับ", version: "เวอร์ชัน", export: "ส่งออก" };
-type Bg = "light" | "white" | "mid" | "dark" | "checker";
-const BG_LIST: { key: Bg; label: string; swatch: string }[] = [
+type Bg = "light" | "white" | "mid" | "dark" | "checker" | "custom";
+const BG_LIST: { key: Exclude<Bg, "custom">; label: string; swatch: string }[] = [
   { key: "light", label: "เทาอ่อน (จุด)", swatch: "#E9E8E4" },
   { key: "white", label: "ขาว", swatch: "#FFFFFF" },
   { key: "mid", label: "เทากลาง", swatch: "#A9A8A3" },
   { key: "dark", label: "เข้ม", swatch: "#2F2F2E" },
   { key: "checker", label: "ตาราง (ดูส่วนโปร่งใส)", swatch: "repeating-conic-gradient(#ddd 0 25%, #fff 0 50%) 0 0 / 8px 8px" },
 ];
-const BG_STYLE: Record<Bg, React.CSSProperties> = {
+/** สีพื้นหลังแบบสีเดียว (ใช้ตอน "อาร์ตบอร์ดใช้สีเดียวกัน") · ตาราง = อาร์ตบอร์ดขาวเหมือนเดิม */
+const BG_SOLID: Record<Exclude<Bg, "custom">, string | null> = { light: "#E9E8E4", white: "#FFFFFF", mid: "#A9A8A3", dark: "#2F2F2E", checker: null };
+const isDarkHex = (hex: string) => { const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim()); if (!m) return false; const n = parseInt(m[1], 16); return ((n >> 16) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000 < 140; };
+const parseHex = (v: unknown): string | null => (typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v) ? v : null);
+const parseBool = (v: unknown): boolean | null => (typeof v === "boolean" ? v : null);
+const BG_STYLE: Record<Exclude<Bg, "custom">, React.CSSProperties> = {
   light: { background: "radial-gradient(#D3D2CC 1px, transparent 1px) 0 0 / 18px 18px, #E9E8E4" },
   white: { background: "#FFFFFF" },
   mid: { background: "#A9A8A3" },
   dark: { background: "radial-gradient(#3E3E3C 1px, transparent 1px) 0 0 / 18px 18px, #2F2F2E" },
   checker: { background: "repeating-conic-gradient(#E4E4E1 0 25%, #FFFFFF 0 50%) 0 0 / 16px 16px" },
 };
-const parseBg = (v: unknown): Bg | null => (BG_LIST.some((b) => b.key === v) ? (v as Bg) : null);
+const parseBg = (v: unknown): Bg | null => (v === "custom" || BG_LIST.some((b) => b.key === v) ? (v as Bg) : null);
 const parseWheel = (v: unknown): WheelMode | null => (v === "zoom" || v === "pan" ? v : null);
 const CANVAS_TOOLS: CanvasTool[] = ["artboard", "select", "direct", "hand", "zoom", "measure", "rect", "ellipse", "line", "polygon", "eyedropper", "text", "pen", "anchor", "scissors", "knife", "shapeBuilder"];
 const isCanvasTool = (t: string): t is CanvasTool => (CANVAS_TOOLS as string[]).includes(t);
@@ -150,6 +156,22 @@ export function VectorEditorView({ id }: { id: string }) {
   // ตั้งค่าที่จำต่อผู้ใช้
   const [layout, setLayout] = useUserPref<DockLayout>("vector_editor_layout", DEFAULT_DOCK, (r) => parseDockLayout(r));
   const [bg, setBg] = useUserPref<Bg>("vector_editor_bg", "light", parseBg);
+  // สีพื้นหลังผ้าใบที่เลือกเอง + ให้อาร์ตบอร์ดใช้สีเดียวกัน — ดูอย่างเดียว ไม่บันทึกลงไฟล์ ไม่ติดไปตอนส่งออก (จำต่อผู้ใช้)
+  const [bgCustom, setBgCustom] = useUserPref<string>("vector_editor_bg_custom", "#3A4A5C", parseHex);
+  const [pageFollow, setPageFollow] = useUserPref<boolean>("vector_editor_page_follow", false, parseBool);
+  const bgStyle: React.CSSProperties = bg === "custom" ? { background: bgCustom } : BG_STYLE[bg];
+  const bgSolid = bg === "custom" ? bgCustom : BG_SOLID[bg];
+  const bgDark = bg === "dark" || bg === "mid" || (bg === "custom" && isDarkHex(bgCustom));
+  /** รายการ "สีพื้นหลังผ้าใบ" (คลิกขวาที่ว่างบนผ้าใบ) */
+  const canvasBgItems = (): ContextMenuItem[] => [
+    { type: "section", key: "bg-h", label: "สีพื้นหลังผ้าใบ (ดูอย่างเดียว)" },
+    ...BG_LIST.map((b): ContextMenuItem => ({ type: "radio", key: `bg-${b.key}`, label: b.label, checked: bg === b.key, onSelect: () => setBg(b.key) })),
+    { type: "radio", key: "bg-custom", label: "สีที่เลือกเอง", checked: bg === "custom", onSelect: () => setBg("custom") },
+    { type: "submenu", key: "bg-pick", label: "เลือกสีเอง…", icon: "palette", width: 260, render: () => (
+      <div className="p-2"><ColorInput value={bgCustom} onChange={(v) => { if (v && parseHex(v)) { setBgCustom(v); setBg("custom"); } }} /></div>
+    ) },
+    { type: "toggle", key: "bg-page", label: "อาร์ตบอร์ดใช้สีเดียวกัน (ดูบนพื้นเข้ม)", on: pageFollow, onSelect: () => setPageFollow(!pageFollow) },
+  ];
   const [wheelMode, setWheelMode] = useUserPref<WheelMode>("vector_editor_wheel", "zoom", parseWheel);
   // วาดเสร็จแล้วกลับไปเครื่องมือเลือก (V) แบบ Illustrator · ตั้ง "คงเครื่องมือไว้หลังวาด" ได้ · Shift+คลิก/ดับเบิลคลิกปุ่มเครื่องมือ = ล็อกเฉพาะครั้งนี้
   const [keepTool, setKeepTool] = useUserPref<boolean>("vector_editor_keep_tool", false, (r) => r === true);
@@ -786,7 +808,7 @@ export function VectorEditorView({ id }: { id: string }) {
   })();
 
   const canvasEl = (
-    <div className="relative min-h-0 flex-1 overflow-hidden overscroll-none" style={BG_STYLE[bg]} {...(canEdit && !file?.deleted_at ? placeDrop.zone("canvas") : {})}
+    <div className="relative min-h-0 flex-1 overflow-hidden overscroll-none" style={bgStyle} {...(canEdit && !file?.deleted_at ? placeDrop.zone("canvas") : {})}
       onPointerDownCapture={(e) => {
         // กำลังพิมพ์ข้อความ + คลิกนอกกล่อง = จบการพิมพ์ (คลิกนั้นไม่ทำอย่างอื่น)
         if (textEditRef.current && !(e.target as HTMLElement).closest("textarea")) { e.stopPropagation(); e.preventDefault(); finishText(); afterDraw(); }
@@ -799,7 +821,7 @@ export function VectorEditorView({ id }: { id: string }) {
       )}
       {scene ? (
         <VectorCanvas ref={canvasApi} scene={scene} rev={rev} selection={selection} hover={hover} tool={tool} isolate={isolate} wheelMode={wheelMode} snap={snapOn} rulers={rulersOn} onArtboard={canEdit && !file?.deleted_at ? (b) => edit.resizeArtboard(b) : undefined} onCorner={canEdit && !file?.deleted_at ? (vid, r, key) => { const el = scene?.node(vid)?.el; if (!scene || !el) return; edit.setCornerMm([vid], Math.round(r * scene.mmPerUnit * matScale(scene.ctm(el)) * 100) / 100, key); } : undefined} guides={guides} onGuides={setGuides}
-          darkBg={bg === "dark" || bg === "mid"} phone={phone} pageLabel={page?.name || `อาร์ตบอร์ด ${pageIdx + 1}`} markers={markers}
+          darkBg={bgDark} pageFill={pageFollow && bgSolid ? bgSolid : undefined} phone={phone} pageLabel={page?.name || `อาร์ตบอร์ด ${pageIdx + 1}`} markers={markers}
           onSelect={(vids, mode) => setSelection((s) => mode === "set" ? vids : mode === "add" ? [...new Set([...s, ...vids])] : vids.reduce((acc, v) => (acc.includes(v) ? acc.filter((x) => x !== v) : [...acc, v]), s))}
           onHover={setHover}
           onMoveCommit={canEdit ? (vids, dx, dy) => translate(vids, dx, dy) : undefined}
@@ -813,12 +835,14 @@ export function VectorEditorView({ id }: { id: string }) {
           overlay={canEdit ? (trace.overlay ?? (tool === "shapeBuilder" && sbState ? sbState.pieces.map((d) => ({ color: "#2B55C8", d })) : tools.preview)) : null}
           onShapeBuild={canEdit ? onShapeBuild : undefined}
           onImageOpen={canEdit && !file?.deleted_at ? (vid, at) => { void trace.openFor(vid, at); } : undefined}
-          onItemContext={canEdit && !file?.deleted_at ? (vid, at) => {
-            const n = vid ? scene?.node(vid) : null;
+          onItemContext={(vid, at) => {
+            if (!vid) { ctxMenu.open(at, canvasBgItems(), { title: "ผ้าใบ" }); return; }
+            if (!canEdit || file?.deleted_at) return;
+            const n = scene?.node(vid);
             if (!n || n.type !== "image") return;
             setSelection([n.vid]);
             ctxMenu.open(at, [{ key: "trace", label: "แปลงเป็นเส้น…", icon: "wand", onSelect: () => { void trace.openFor(n.vid, { x: at.clientX, y: at.clientY }); } }], { title: n.name });
-          } : undefined}
+          }}
           onPen={(nodes, closed, cont) => { paths.penCommit(nodes, closed, cont); afterDraw(); }}
           onTextAt={canEdit && !file?.deleted_at ? onTextAt : undefined}
           onTransformCommit={canEdit && !file?.deleted_at ? (vids, m, kind) => edit.transformBy(vids, m, kind) : undefined}
@@ -875,6 +899,8 @@ export function VectorEditorView({ id }: { id: string }) {
             <button key={b.key} type="button" title={b.label} aria-label={`พื้นหลัง${b.label}`} aria-pressed={bg === b.key} onClick={() => setBg(b.key)}
               className={`h-5 w-5 rounded-full border ${bg === b.key ? "ring-2 ring-[#2B55C8] ring-offset-1" : "border-[#CFCEC8]"}`} style={{ background: b.swatch }} />
           ))}
+          <button type="button" title="สีที่เลือกเอง (คลิกขวาที่ว่างบนผ้าใบ = เปลี่ยนสี)" aria-label="พื้นหลังสีที่เลือกเอง" aria-pressed={bg === "custom"} onClick={() => setBg("custom")}
+            className={`h-5 w-5 rounded-full border ${bg === "custom" ? "ring-2 ring-[#2B55C8] ring-offset-1" : "border-[#CFCEC8]"}`} style={{ background: bgCustom }} />
         </div>
       )}
       {scene && phone && (
@@ -1028,6 +1054,8 @@ export function VectorEditorView({ id }: { id: string }) {
                 {doc && doc.pages.length > 1 && doc.pages.map((pg, i) => <MenuRow key={i} checked={i === pageIdx} onClick={() => { pickPage(i); close(); }}>{pg.name || `อาร์ตบอร์ด ${i + 1}`}</MenuRow>)}
                 <div className="my-1 border-t border-[#EEEDE9]" />
                 {BG_LIST.map((b) => <MenuRow key={b.key} checked={bg === b.key} onClick={() => setBg(b.key)}>พื้นหลัง{b.label}</MenuRow>)}
+                <MenuRow checked={bg === "custom"} onClick={() => setBg("custom")}>พื้นหลังสีที่เลือกเอง</MenuRow>
+                <MenuRow checked={pageFollow} onClick={() => setPageFollow(!pageFollow)}>อาร์ตบอร์ดใช้สีพื้นหลัง</MenuRow>
                 {canEdit && !file.deleted_at && <><div className="my-1 border-t border-[#EEEDE9]" /><MenuRow danger onClick={() => { void trash(); close(); }}>ย้ายไปถังขยะ</MenuRow></>}
               </div>
             )}
