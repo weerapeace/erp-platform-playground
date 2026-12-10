@@ -310,6 +310,13 @@ export interface DataTableProps<T extends Record<string, unknown>> {
   emptyMessage?: string;
   searchPlaceholder?: string;
   searchableKeys?: (keyof T)[];
+  /**
+   * คำค้นจากช่องค้นของหน้า (ไม่ใส่ = ตารางใช้ช่องค้นของตัวเองเหมือนเดิม)
+   * ใส่ = ตารางกรองตามค่านี้ + ซ่อนช่องค้นของตาราง (หน้ามีช่องค้นช่องเดียว เช่น คลังไฟล์ Vector ใช้ช่องเดียวทั้งโหมดการ์ด/รายการ)
+   * คู่กับ onSearchChange เพื่อรับคำค้นที่ตารางเปลี่ยนเอง (เลือกมุมมองที่บันทึกไว้ · ผู้ช่วยเสียง "ค้นในหน้านี้")
+   */
+  search?: string;
+  onSearchChange?: (q: string) => void;
   views?: DataTableView[];
   rowActions?: RowAction<T>[];
   /** ชื่อบนปุ่มเมนูท้ายแถว เช่น "อื่น ๆ" (ไม่ใส่ = ไอคอน ⋮ อย่างเดียวเหมือนเดิม) — ใช้คู่กับปุ่ม showLabel ให้ทั้งแถวอ่านออก */
@@ -516,6 +523,8 @@ export function DataTable<T extends Record<string, unknown>>({
   emptyMessage = "ไม่พบข้อมูล",
   searchPlaceholder = "ค้นหา...",
   searchableKeys = [],
+  search: searchProp,
+  onSearchChange,
   views = [],
   rowActions = [],
   rowMenuLabel,
@@ -780,7 +789,16 @@ export function DataTable<T extends Record<string, unknown>>({
     if (totalsKey) { try { localStorage.setItem(totalsKey, JSON.stringify({ on, modes })); } catch { /* ignore */ } }
   };
   const [colDrag,          setColDrag]           = useState<string | null>(null);    // header drag
-  const [globalSearch,     setGlobalSearch]     = useState("");
+  // คำค้น: หน้าคุมเอง (prop search) หรือตารางเก็บเอง (ค่าเดิม) — setGlobalSearch แจ้งหน้าด้วยเสมอ
+  const [innerSearch,      setInnerSearch]      = useState("");
+  const searchControlled = searchProp !== undefined;
+  const globalSearch = searchControlled ? searchProp : innerSearch;
+  const onSearchChangeRef = useRef(onSearchChange);
+  onSearchChangeRef.current = onSearchChange;
+  const setGlobalSearch = useCallback((q: string) => {
+    if (!searchControlled) setInnerSearch(q);
+    onSearchChangeRef.current?.(q);
+  }, [searchControlled]);
   // 🎙️ ผู้ช่วยเสียง "ค้นในหน้านี้" — ตารางกลางรับคำค้นจากเสียงได้ทุกหน้า (ชั้น 2 · components/voice-assistant/page-handlers)
   useVoiceHandler("search_here", (q) => setGlobalSearch(q));
   const [activeView,       setActiveView]       = useState(views[0]?.id ?? "all");
@@ -1738,7 +1756,7 @@ export function DataTable<T extends Record<string, unknown>>({
           top = ความสูงของหัวหน้า (ส่งผ่าน --dt-sticky-top) เพื่อเรียงใต้แถบหัวหน้า ไม่ทับกัน */}
       <div ref={dtToolbarRef} className="sticky z-30 flex items-center gap-3 px-4 py-3 bg-white border-b border-slate-200 flex-wrap"
         style={{ top: "var(--dt-sticky-top, 0px)" }}>
-        <div className="relative flex-1 min-w-[200px] max-w-xs">
+        {!searchControlled && <div className="relative flex-1 min-w-[200px] max-w-xs">
           <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"><IconSearch /></span>
           <input type="text" placeholder={searchPlaceholder} value={globalSearch}
             onChange={e => setGlobalSearch(e.target.value)}
@@ -1746,7 +1764,7 @@ export function DataTable<T extends Record<string, unknown>>({
           {globalSearch && (
             <button onClick={() => setGlobalSearch("")} className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"><IconX /></button>
           )}
-        </div>
+        </div>}
         <div className="flex-1" />
 
         {/* Filter — F30: โผล่แม้ยังไม่มี field กรอง ถ้ามีปุ่มเลือก field (onSetFilterable) */}

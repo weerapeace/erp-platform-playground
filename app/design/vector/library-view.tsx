@@ -176,8 +176,8 @@ export function VectorLibraryView() {
     return { list: Array.from(m.values()).sort((a, b) => a.name.localeCompare(b.name, "th")), none };
   }, [rows, brandColor]);
 
-  // คำค้นของการ์ดใช้เฉพาะโหมดการ์ด (โหมดรายการมีช่องค้นของตารางเอง — กันกรองค้างแบบมองไม่เห็น)
-  const cardQ = layout === "cards" ? q : "";
+  // ช่องค้นช่องเดียวทั้งโหมดการ์ด/รายการ — หน้ากรองเอง (ค้นทีละคำ) · ตารางซ่อนช่องค้นของตัวเอง (search="")
+  const cardQ = q;
   const filtered = useMemo(() => {
     const words = cardQ.trim().toLowerCase().split(/\s+/).filter(Boolean);
     return scoped.filter((r) => {
@@ -367,12 +367,12 @@ export function VectorLibraryView() {
           )}
         </div>
 
-        {/* ค้นหา + ชิป + สลับมุมมอง (โหมดรายการใช้ช่องค้นของตาราง) */}
+        {/* ค้นหา (ช่องเดียวทั้งการ์ด/รายการ) + ชิป + สลับมุมมอง */}
         <div className="flex flex-wrap items-center gap-2.5">
-          {layout === "cards" && (
+          {(
             <label className="flex h-10 min-w-0 flex-[1_1_280px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-slate-500">
               <Icon value="i:search" size={16} />
-              <input value={q} onChange={(e) => setQ(e.target.value)} aria-label="ค้นหา" placeholder="ค้นชื่อไฟล์ · เลขออเดอร์ · ลูกค้า · แท็ก"
+              <input value={q} onChange={(e) => setQ(e.target.value)} aria-label="ค้นหา" placeholder="ค้นชื่อไฟล์ · เลขออเดอร์ · ลูกค้า · แท็ก · แบรนด์"
                 className="min-w-0 flex-1 bg-transparent text-sm text-slate-900 outline-none" />
               {q && <button type="button" onClick={() => setQ("")} aria-label="ล้างคำค้น" className="text-slate-400 hover:text-slate-700"><Icon value="i:x" size={14} /></button>}
             </label>
@@ -393,7 +393,7 @@ export function VectorLibraryView() {
           <span className="text-slate-600">ใบสั่งขาย:</span>
           <div className="w-72 max-w-full"><SoOrderPicker value={soFilter} onChange={setSo} disableCreate placeholder="ทุกใบ" /></div>
           {soFilter && <button type="button" onClick={() => setSo(null)} className="text-xs text-slate-500 hover:text-slate-800">ล้างตัวกรอง</button>}
-          {!loading && layout === "cards" && <span className="ml-auto text-xs text-slate-500">{filtered.length.toLocaleString()} ไฟล์</span>}
+          {!loading && <span className="ml-auto text-xs text-slate-500">{filtered.length.toLocaleString()} ไฟล์</span>}
         </div>
 
         {drop && (
@@ -452,8 +452,8 @@ export function VectorLibraryView() {
             loading={loading}
             error={err ?? undefined}
             onRetry={() => void load()}
-            searchPlaceholder="ค้นชื่อไฟล์ · เลขออเดอร์ · ลูกค้า · แท็ก · แบรนด์"
-            searchableKeys={["name", "order_no", "customer_name", "tags_text", "brand_name"]}
+            search=""
+            onSearchChange={setQ}
             emptyMessage={anyFilter ? "ไม่พบไฟล์ตามตัวกรอง — ลองกด ทั้งหมด" : emptyText}
             onRowClick={(r) => openFile(r)}
             exportFilename="vector-files"
