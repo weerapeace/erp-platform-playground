@@ -213,7 +213,72 @@ export function AppBar(props: Common) {
       el.scrollLeft += e.deltaY;
     };
     el.addEventListener("wheel", onWheel, { passive: false });
-    return () => { ro.disconnect(); el.removeEventListener("wheel", onWheel); };
+
+    // ปุ่มกลางเมาส์ (เจ้าของขอ 2026-12-10):
+    //   กดค้างแล้วลากซ้าย-ขวา = เลื่อนแถบตามมือ
+    //   คลิกปุ่มกลางเฉย ๆ บนที่ว่าง = โหมดเลื่อนอัตโนมัติ (ขยับเมาส์ห่างจุดที่คลิก = เลื่อนไปทางนั้น เร็วตามระยะ) · คลิก/กดปุ่มใด ๆ = หยุด
+    //   คลิกปุ่มกลางบนแท็บโดยไม่ลาก = เปิดแอปในแท็บใหม่เหมือนเดิม
+    let auto: { x: number; mouseX: number; raf: number } | null = null;
+    const setCursor = (c: string) => { document.body.style.cursor = c; };
+    const onAutoMove = (e: MouseEvent) => { if (auto) auto.mouseX = e.clientX; };
+    const stopAuto = () => {
+      if (!auto) return;
+      cancelAnimationFrame(auto.raf);
+      auto = null;
+      setCursor("");
+      window.removeEventListener("mousemove", onAutoMove);
+      window.removeEventListener("mousedown", onAutoStop, true);
+      window.removeEventListener("keydown", onAutoStop, true);
+      window.removeEventListener("blur", stopAuto);
+    };
+    function onAutoStop(e: Event) { e.preventDefault(); e.stopPropagation(); stopAuto(); }
+    const tick = () => {
+      if (!auto) return;
+      const d = auto.mouseX - auto.x;
+      if (Math.abs(d) > 8) el.scrollLeft += (d - Math.sign(d) * 8) / 6;
+      measure();
+      auto.raf = requestAnimationFrame(tick);
+    };
+    const startAuto = (x: number) => {
+      auto = { x, mouseX: x, raf: requestAnimationFrame(tick) };
+      setCursor("ew-resize");
+      window.addEventListener("mousemove", onAutoMove);
+      // ฟังจากรอบถัดไป (ไม่งั้นจับคลิกรอบนี้เอง)
+      setTimeout(() => {
+        if (!auto) return;
+        window.addEventListener("mousedown", onAutoStop, true);
+        window.addEventListener("keydown", onAutoStop, true);
+        window.addEventListener("blur", stopAuto);
+      }, 0);
+    };
+    const onMouseDown = (e: MouseEvent) => {
+      if (e.button !== 1 || el.scrollWidth <= el.clientWidth) return;
+      e.preventDefault();   // กันโหมดเลื่อนของเบราว์เซอร์เอง (ใช้กับแถบที่ซ่อนแถบเลื่อนไม่ได้)
+      const startX = e.clientX, startScroll = el.scrollLeft;
+      const onLink = !!(e.target as HTMLElement | null)?.closest?.("a[href]");
+      let moved = false;
+      const onMove = (m: MouseEvent) => {
+        const dx = m.clientX - startX;
+        if (!moved && Math.abs(dx) > 4) { moved = true; setCursor("grabbing"); }
+        if (moved) { el.scrollLeft = startScroll - dx; measure(); }
+      };
+      const onUp = (u: MouseEvent) => {
+        if (u.button !== 1) return;
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+        if (moved) {
+          setCursor("");
+          // ลากแล้ว → ไม่ให้ปุ่มกลางเปิดแท็บใหม่ตามมา
+          const block = (a: MouseEvent) => { if (a.button === 1) { a.preventDefault(); a.stopPropagation(); } };
+          window.addEventListener("auxclick", block, { capture: true, once: true });
+          setTimeout(() => window.removeEventListener("auxclick", block, { capture: true }), 300);
+        } else if (!onLink) startAuto(startX);
+      };
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+    };
+    el.addEventListener("mousedown", onMouseDown);
+    return () => { ro.disconnect(); el.removeEventListener("wheel", onWheel); el.removeEventListener("mousedown", onMouseDown); stopAuto(); };
   }, [measure]);
 
   // แอปที่เปิดอยู่ต้องมองเห็นเสมอ
