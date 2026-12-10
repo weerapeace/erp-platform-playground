@@ -91,6 +91,13 @@
 - พนักงานเห็นป้าย "ตอนนี้ ChatGPT: อ่าน + ร่าง (ผู้ดูแลตั้ง)" ในแท็บวิธีเพิ่มแอป + ในรายการการเชื่อมต่อ
 - ตั้งเป็น "ปิด" → ประตูตอบ 403 ทันที (ไม่ต้องเพิกถอนรหัส) · บันทึกการตั้งค่ามีปุ่มย้อนกลับ 8 วิ · ลง audit `ai_connect.settings` (`client:<แอป>`)
 
+## ปิดเครื่องมือรายตัว (2026-12-10 · แท็บ "เครื่องมือ" ในหน้า /admin/mcp)
+- คอมโพเนนต์ `AiConnectToolsPanel` (`components/ai-connect/tools-panel.tsx` · ไม่รับ props) + API `GET|PATCH /api/ai-connect/tools` (สิทธิ์ `ai_connect.manage`)
+- รายการอ่านจาก `ALL_TOOLS` ในโค้ดทุกครั้ง + คำอธิบายไทยจาก `CLAUDE_TOOL_INFO` + กลุ่มจาก `toolAccess` · ค้นหา · กรอง อ่าน/ร่าง/เขียนจริง/ปิดอยู่ (ScrollTabs) · ป้ายบอกแอปที่ระดับตอนนี้ใช้ไม่ได้อยู่แล้ว
+- เก็บที่ `ai_connect_settings.disabledTools` (ค่าเริ่ม = ว่าง) · `NEVER_DISABLE_TOOLS` = whoami ปิดไม่ได้ · PUT ของ `/api/ai-connect/settings` ไม่แตะช่องนี้ (กันหน้าที่เปิดค้างเขียนทับ)
+- บังคับที่ประตู: `runTool` ปฏิเสธ `error: "blocked_by_admin"` (ชนะระดับแอป · audit `blocked: "admin"`) · `tools/list` ซ่อนตัวที่ปิด (`visibleTools`) — แอปที่จำรายการเดิมต้องกด Refresh ถึงจะหายจากรายการ แต่เรียกไม่ได้ทันที
+- ปิด/เปิดลง audit `ai_connect.tools` (`changes` = `tool:<ชื่อ>` เปิด→ปิด) · หน้าจอมี toast ย้อนกลับ + ปุ่ม "เปิดกลับทั้งหมด" (ถามยืนยัน) · เทสต์ `mcp-admin-disabled-tools.test.ts`
+
 ## ประวัติการเรียก (2026-12-10 · แท็บในหน้า /admin/mcp)
 
 - คอมโพเนนต์ `AiConnectCallLogPanel` (`components/ai-connect/call-log-panel.tsx` · ไม่รับ props) + API `GET /api/ai-connect/calls` (สิทธิ์ `ai_connect.manage`)

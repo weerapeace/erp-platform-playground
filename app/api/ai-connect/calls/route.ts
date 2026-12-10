@@ -69,7 +69,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   if (AI_CONNECT_CLIENTS.some((c) => c.key === client)) q = q.eq("metadata->>via", viaLabel(client as AiConnectClient));
   if (UUID.test(user)) q = q.eq("actor_user_id", user);
   if (TOOL.test(tool)) q = q.eq("metadata->>tool", tool);
-  if (result === "blocked") q = q.eq("metadata->>blocked", "client_policy");
+  if (result === "blocked") q = q.in("metadata->>blocked", ["client_policy", "admin"]);   // admin = แอดมินปิดเครื่องมือรายตัว (แท็บเครื่องมือ)
   else if (result === "ok") q = q.eq("metadata->>ok", "true");
   else if (result === "error") q = q.eq("metadata->>ok", "false").is("metadata->>blocked", null);
 
