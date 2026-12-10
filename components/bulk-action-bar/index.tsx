@@ -20,6 +20,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "@/components/i18n";
+import { Icon } from "@/components/icon";
 
 const ANIM = `@keyframes bulkbar-in{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}`;
 
@@ -56,7 +57,7 @@ export function BulkActionBar({ count, unit: unitProp, onClear, extra, children,
       <div className="ml-auto flex flex-wrap items-center gap-2">
         {children}
         <button type="button" onClick={onClear} title={t("ล้างที่เลือก", "Clear selection")} aria-label={t("ล้างที่เลือก", "Clear selection")}
-          className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-300 hover:bg-white/10 hover:text-white">✕</button>
+          className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-300 hover:bg-white/10 hover:text-white"><Icon value="i:x" /></button>
       </div>
     </div>
   );

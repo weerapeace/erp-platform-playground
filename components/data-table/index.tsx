@@ -16,6 +16,7 @@ import { RelationPicker, type RelationConfig } from "@/components/relation-picke
 import { readRelationLabel } from "@/lib/relation";
 import { formatDate } from "@/lib/date";
 import { tr } from "@/lib/lang";
+import { Icon } from "@/components/icon";   // ไอคอนเส้นกลาง (เจ้าของ 2026-12-10: ไอคอนในตารางกลางเป็นเส้นทั้งหมด)
 import { formatAmount } from "@/lib/money";
 import { getStatusStyle, isUrgentStatus } from "@/lib/status-config";
 import type { TableLayoutSettings, RowColorRule } from "@/app/api/table-layouts/route";
@@ -484,7 +485,7 @@ function buildRegistryCell(uiType: string, fieldKey?: string) {
       </span>;
     }
     if (uiType === "boolean") {
-      return <span className={`text-xs font-medium ${val ? "text-emerald-600" : "text-slate-400"}`}>{val ? "✓" : "—"}</span>;
+      return <span className={`text-xs font-medium ${val ? "text-emerald-600" : "text-slate-400"}`}>{val ? <Icon value="i:check" /> : "—"}</span>;
     }
     if (uiType === "date") {
       return <span className="text-xs text-slate-500">{formatDate(val)}</span>;
@@ -1687,8 +1688,8 @@ export function DataTable<T extends Record<string, unknown>>({
 
           {/* User saved views — สูง h-10 เท่ากับ system views, ดาวกดได้ */}
           {userViews.map(view => {
-            const visIcon = view.visibility === "system" ? "⭐"
-                          : view.visibility === "team"   ? "👥" : "";
+            const visIcon = view.visibility === "system" ? "star"
+                          : view.visibility === "team"   ? "users" : "";
             const visTitle = view.visibility === "system" ? "System view"
                           : view.visibility === "team"   ? `Team view${view.owner_name ? " · " + view.owner_name : ""}`
                           : "View ของฉัน";
@@ -1701,7 +1702,7 @@ export function DataTable<T extends Record<string, unknown>>({
                       ? "border-blue-600 text-blue-600"
                       : "border-transparent text-slate-500 hover:text-slate-700"
                   }`}>
-                  {visIcon && <span className="text-xs">{visIcon}</span>}
+                  {visIcon && <span className="text-xs inline-flex"><Icon value={`i:${visIcon}`} /></span>}
                   <span>{view.label}</span>
                 </button>
                 {/* ดาว — กดสลับ default */}
@@ -1711,7 +1712,7 @@ export function DataTable<T extends Record<string, unknown>>({
                   className={`h-10 w-6 inline-flex items-center justify-center transition-colors ${
                     view.is_default ? "text-amber-500 hover:text-amber-600" : "text-slate-300 hover:text-amber-500"
                   }`}
-                >{view.is_default ? "★" : "☆"}</button>
+                ><Icon value="i:star" strokeWidth={view.is_default ? 2.25 : 1.75} /></button>
                 {/* X delete — โผล่ตอน hover */}
                 <button onClick={() => deleteUserView(view.id)}
                   title="ลบ view"
@@ -1739,13 +1740,13 @@ export function DataTable<T extends Record<string, unknown>>({
                   <select value={saveViewVis} onChange={e => setSaveViewVis(e.target.value as "personal" | "team")}
                     title="การมองเห็น"
                     className="h-7 px-1 text-xs border border-blue-300 rounded-md bg-white">
-                    <option value="personal">👤 ส่วนตัว</option>
-                    <option value="team">👥 ทีม</option>
+                    <option value="personal">ส่วนตัว</option>
+                    <option value="team">ทีม</option>
                   </select>
                 )}
                 <label className="flex items-center gap-1 text-xs text-slate-600 whitespace-nowrap" title="เปิดหน้านี้ครั้งหน้าจะใช้มุมมองนี้อัตโนมัติ">
                   <input type="checkbox" checked={saveViewDefault} onChange={e => setSaveViewDefault(e.target.checked)} className="rounded border-slate-300" />
-                  ⭐ค่าเริ่มต้น
+                  <Icon value="i:star" />ค่าเริ่มต้น
                 </label>
                 <button onClick={saveView} className="h-7 px-2 text-xs text-white bg-blue-600 rounded-md hover:bg-blue-700">บันทึก</button>
                 <button onClick={() => { setSavingView(false); setSaveViewName(""); setSaveViewDefault(false); }} className="h-7 px-2 text-xs text-slate-500 hover:text-slate-700">ยกเลิก</button>
@@ -1808,9 +1809,9 @@ export function DataTable<T extends Record<string, unknown>>({
                   const sel = table.getVisibleLeafColumns().some((c) => c.id === "__select__") ? ["__select__"] : [];
                   setColumnPinning({ left: [...sel, firstData.id], right: columnPinning.right ?? [] });
                 }}
-                title={pinnedNow ? "เลิกตรึงคอลัมน์" : `ตรึงคอลัมน์ "${typeof firstData?.columnDef.header === "string" ? firstData.columnDef.header : firstData?.id ?? ""}" ไว้ซ้ายตอนเลื่อนขวา (ตรึงคอลัมน์อื่นได้ที่ Columns → 📌)`}
+                title={pinnedNow ? "เลิกตรึงคอลัมน์" : `ตรึงคอลัมน์ "${typeof firstData?.columnDef.header === "string" ? firstData.columnDef.header : firstData?.id ?? ""}" ไว้ซ้ายตอนเลื่อนขวา (ตรึงคอลัมน์อื่นได้ที่ Columns → ปุ่มหมุด)`}
                 className={`flex items-center gap-1 h-8 px-2.5 text-sm border rounded-md transition-colors ${pinnedNow ? "border-blue-300 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
-                📌<span className="hidden md:inline">{pinnedNow ? "ตรึงอยู่" : "ตรึง"}</span>
+                <Icon value="i:pin" /><span className="hidden md:inline">{pinnedNow ? "ตรึงอยู่" : "ตรึง"}</span>
               </button>
               <button type="button" onClick={() => saveTotals(!showTotals, totalModes)}
                 title={showTotals ? "ซ่อนแถวรวมยอด" : "แถวรวมยอดท้ายตาราง (คอลัมน์ตัวเลข · กดช่องรวมเพื่อสลับ รวม/เฉลี่ย)"}
@@ -1845,7 +1846,7 @@ export function DataTable<T extends Record<string, unknown>>({
                 <button onClick={() => table.getAllColumns().filter(c => c.getCanHide()).forEach(c => c.toggleVisibility(true))}
                   className="text-xs text-blue-600 hover:underline">Reset</button>
               </div>
-              <div className="px-3 pb-2 text-[10px] text-slate-400">👤 ปรับเฉพาะของคุณ · ไม่กระทบคนอื่น (ตั้ง default ทั้งระบบที่ &ldquo;ออกแบบหน้า&rdquo;)</div>
+              <div className="px-3 pb-2 text-[10px] text-slate-400"><Icon value="i:user" /> ปรับเฉพาะของคุณ · ไม่กระทบคนอื่น (ตั้ง default ทั้งระบบที่ &ldquo;ออกแบบหน้า&rdquo;)</div>
 
               {Array.from(groupedHidableColumns.entries()).map(([groupName, cols]) => (
                 <div key={groupName}>
@@ -1870,21 +1871,21 @@ export function DataTable<T extends Record<string, unknown>>({
                           {/* ชื่อ field จริงในฐานข้อมูล (เอาไว้บอกตอนดึงข้อมูล) */}
                           <code className="text-[10px] text-slate-400 truncate font-mono">{col.id}</code>
                         </span>
-                        {col.columnDef.meta?.filterable && <span className="text-xs text-slate-400 shrink-0" title="filterable">⚙</span>}
+                        {col.columnDef.meta?.filterable && <span className="text-xs text-slate-400 shrink-0" title="filterable"><Icon value="i:filter" /></span>}
                       </label>
                       {/* ปุ่มคัดลอกชื่อ field จริง */}
                       <button
                         onClick={() => { try { navigator.clipboard?.writeText(col.id); setCopiedField(col.id); setTimeout(() => setCopiedField(null), 1200); } catch { /* ignore */ } }}
                         title={`คัดลอกชื่อ field: ${col.id}`}
                         className={`text-xs shrink-0 ${copiedField === col.id ? "text-emerald-600" : "text-slate-300 hover:text-slate-600"}`}>
-                        {copiedField === col.id ? "✓" : "⧉"}
+                        {copiedField === col.id ? <Icon value="i:check" /> : <Icon value="i:copy" />}
                       </button>
                       {/* ปุ่มตรึงคอลัมน์ (pin ซ้าย) */}
                       <button
                         onClick={() => col.pin(col.getIsPinned() === "left" ? false : "left")}
                         title={col.getIsPinned() === "left" ? "ยกเลิกตรึง" : "ตรึงคอลัมน์ (ติดซ้าย)"}
                         className={`text-xs shrink-0 ${col.getIsPinned() === "left" ? "text-blue-600" : "text-slate-300 hover:text-slate-500"}`}>
-                        📌
+                        <Icon value="i:pin" />
                       </button>
                     </div>
                   ))}
@@ -1917,7 +1918,7 @@ export function DataTable<T extends Record<string, unknown>>({
                   <button onClick={resetToAdminDefault}
                     title="รีเซ็ตกลับเป็น layout default ของระบบ"
                     className="text-xs text-amber-700 hover:text-amber-900 hover:bg-amber-50 px-2 py-0.5 rounded">
-                    🔄 รีเซ็ต default
+                    <Icon value="i:refresh" /> รีเซ็ต default
                   </button>
                 )}
               </div>
@@ -1931,7 +1932,7 @@ export function DataTable<T extends Record<string, unknown>>({
           <a href={`/admin/module/${tableId.replace(/^master-/, "")}`}
             title="ตั้งค่าฟิลด์ของตารางนี้ (Field Registry)"
             className="flex items-center gap-1.5 h-8 px-3 text-sm text-slate-600 border border-slate-200 rounded-md bg-white hover:bg-slate-50 transition-colors">
-            <span>⚙</span><span className="hidden sm:inline">ตั้งค่าฟิลด์</span>
+            <Icon value="i:settings" /><span className="hidden sm:inline">ตั้งค่าฟิลด์</span>
           </a>
         )}
 
@@ -1939,12 +1940,12 @@ export function DataTable<T extends Record<string, unknown>>({
         {showMoreTools && showCardToggle && (
           <div className="flex items-center h-8 border border-slate-200 rounded-md overflow-hidden">
             <button onClick={() => setViewMode("table")} title="แสดงแบบตาราง"
-              className={`h-full px-2.5 text-sm transition-colors ${viewMode === "table" ? "bg-blue-50 text-blue-700" : "bg-white text-slate-600 hover:bg-slate-50"}`}>📋</button>
+              className={`h-full px-2.5 text-sm transition-colors ${viewMode === "table" ? "bg-blue-50 text-blue-700" : "bg-white text-slate-600 hover:bg-slate-50"}`}><Icon value="i:table" /></button>
             <button onClick={() => setViewMode("cards")} title="แสดงแบบการ์ด"
-              className={`h-full px-2.5 text-sm transition-colors border-l border-slate-200 ${viewMode === "cards" ? "bg-blue-50 text-blue-700" : "bg-white text-slate-600 hover:bg-slate-50"}`}>🗂</button>
+              className={`h-full px-2.5 text-sm transition-colors border-l border-slate-200 ${viewMode === "cards" ? "bg-blue-50 text-blue-700" : "bg-white text-slate-600 hover:bg-slate-50"}`}><Icon value="i:layout-cards" /></button>
             {viewMode === "cards" && (
               <button onClick={() => setShowCardCfg(true)} title="ตั้งค่าการ์ด"
-                className="h-full px-2.5 text-sm bg-white text-slate-500 hover:bg-slate-50 border-l border-slate-200">⚙</button>
+                className="h-full px-2.5 text-sm bg-white text-slate-500 hover:bg-slate-50 border-l border-slate-200"><Icon value="i:settings" /></button>
             )}
           </div>
         )}
@@ -1956,7 +1957,7 @@ export function DataTable<T extends Record<string, unknown>>({
             onClick={() => setDensity(d => d === "normal" ? "compact" : "normal")}
             title={density === "normal" ? "แสดงแบบแน่น (เห็นข้อมูลมากขึ้น)" : "แสดงแบบปกติ"}
             className="flex items-center gap-1.5 h-8 px-2.5 text-sm text-slate-600 border border-slate-200 rounded-md bg-white hover:bg-slate-50 transition-colors">
-            {density === "normal" ? "≣" : "≡"}
+            {density === "normal" ? <Icon value="i:list" /> : <Icon value="i:menu-2" />}
           </button>
         )}
 
@@ -1971,9 +1972,9 @@ export function DataTable<T extends Record<string, unknown>>({
             <div className="relative">
               <button onClick={() => setHeightMenuOpen(o => !o)} title="ความสูงกรอบตาราง (ลากขอบล่างตารางเพื่อปรับเองก็ได้)"
                 className={`flex items-center gap-1.5 h-8 px-2.5 text-sm border rounded-md transition-colors ${userHeight ? "bg-blue-50 text-blue-700 border-blue-200" : "text-slate-600 border-slate-200 bg-white hover:bg-slate-50"}`}>
-                <span>↕</span>
+                <Icon value="i:dimensions" />
                 <span className="hidden sm:inline">{tableHeightLabel(effH)}</span>
-                <span className="text-slate-400">▾</span>
+                <span className="text-slate-400 inline-flex"><Icon value="i:chevron-down" /></span>
               </button>
               {heightMenuOpen && (
                 <>
@@ -1997,7 +1998,7 @@ export function DataTable<T extends Record<string, unknown>>({
                     <div className="px-3 py-2 text-[11px] text-slate-400 border-t border-slate-100">หรือลากแถบขีดใต้ตารางเพื่อปรับเอง</div>
                     {userHeight && (
                       <button onClick={() => pick(null)} className="w-full px-3 py-2 text-left text-sm text-slate-600 hover:bg-slate-50 border-t border-slate-100">
-                        ↺ คืนค่าเดิม{adminH ? ` (${tableHeightLabel(adminH)} ตามที่ผู้ดูแลตั้ง)` : " (พอดีจอ)"}
+                        <Icon value="i:arrow-back-up" /> คืนค่าเดิม{adminH ? ` (${tableHeightLabel(adminH)} ตามที่ผู้ดูแลตั้ง)` : " (พอดีจอ)"}
                       </button>
                     )}
                   </div>
@@ -2012,9 +2013,9 @@ export function DataTable<T extends Record<string, unknown>>({
           <div className="relative">
             <button onClick={() => setGroupMenuOpen(o => !o)} title="จัดกลุ่มตาราง"
               className={`flex items-center gap-1.5 h-8 px-2.5 text-sm border rounded-md transition-colors ${groupBy ? "bg-blue-50 text-blue-700 border-blue-200" : "text-slate-600 border-slate-200 bg-white hover:bg-slate-50"}`}>
-              <span>⊞</span>
+              <Icon value="i:layout-list" />
               <span className="hidden sm:inline">{groupBy ? "จัดกลุ่มแล้ว" : "จัดกลุ่ม"}</span>
-              <span className="text-slate-400">▾</span>
+              <span className="text-slate-400 inline-flex"><Icon value="i:chevron-down" /></span>
             </button>
             {groupMenuOpen && (
               <>
@@ -2054,7 +2055,7 @@ export function DataTable<T extends Record<string, unknown>>({
           <button type="button" onClick={() => setToolbarMoreOpen((o) => !o)} aria-expanded={toolbarMoreOpen}
             title={toolbarMoreOpen ? tr("ซ่อนเครื่องมือเพิ่มเติม", "Hide more tools") : tr("เครื่องมือเพิ่มเติม (ตรึง · รวม · ตั้งค่าฟิลด์ · ความหนาแน่น · ความสูง · Export)", "More tools (pin · totals · fields · density · height · export)")}
             className={`flex items-center h-8 px-2.5 text-sm border rounded-md transition-colors ${toolbarMoreOpen ? "border-blue-300 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" /></svg>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></svg>
           </button>
         )}
 
@@ -2067,7 +2068,7 @@ export function DataTable<T extends Record<string, unknown>>({
             className="flex items-center gap-1.5 h-8 px-3 text-sm text-slate-600 border border-slate-200 rounded-md bg-white hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
             <IconDownload />
             <span className="hidden sm:inline">{exporting ? "กำลังดึง…" : "Export"}</span>
-            <span className="text-slate-400">▾</span>
+            <span className="text-slate-400 inline-flex"><Icon value="i:chevron-down" /></span>
           </button>
           {exportOpen && (
             <>
@@ -2078,19 +2079,19 @@ export function DataTable<T extends Record<string, unknown>>({
                 </div>
                 <button onClick={() => handleExportMode("excel", "visible")}
                   className="w-full px-3 py-2 text-left text-sm hover:bg-slate-50 flex items-center justify-between">
-                  <span>📊 ที่แสดง (filter + คอลัมน์)</span>
+                  <span className="inline-flex items-center gap-1.5"><Icon value="i:table" /> ที่แสดง (filter + คอลัมน์)</span>
                   <span className="text-xs text-slate-400">{filteredData.length}</span>
                 </button>
                 {selectedCount > 0 && (
                   <button onClick={() => handleExportMode("excel", "selected")}
                     className="w-full px-3 py-2 text-left text-sm hover:bg-slate-50 flex items-center justify-between">
-                    <span>✓ ที่เลือก</span>
+                    <span className="inline-flex items-center gap-1.5"><Icon value="i:square-check" /> ที่เลือก</span>
                     <span className="text-xs text-slate-400">{selectedCount}</span>
                   </button>
                 )}
                 <button onClick={() => handleExportMode("excel", "filtered_all")}
                   className="w-full px-3 py-2 text-left text-sm hover:bg-slate-50 flex items-center justify-between">
-                  <span>📋 ทุกคอลัมน์ (ตามฟิลเตอร์)</span>
+                  <span className="inline-flex items-center gap-1.5"><Icon value="i:columns" /> ทุกคอลัมน์ (ตามฟิลเตอร์)</span>
                   <span className="text-xs text-slate-400">{filteredData.length}</span>
                 </button>
                 <div className="px-3 py-2 text-[10px] uppercase tracking-wider text-slate-400 bg-slate-50 border-y border-slate-100">
@@ -2098,7 +2099,7 @@ export function DataTable<T extends Record<string, unknown>>({
                 </div>
                 <button onClick={() => handleExportMode("csv", "visible")}
                   className="w-full px-3 py-2 text-left text-sm hover:bg-slate-50 flex items-center justify-between">
-                  <span>📄 ที่แสดง (CSV)</span>
+                  <span className="inline-flex items-center gap-1.5"><Icon value="i:file-text" /> ที่แสดง (CSV)</span>
                   <span className="text-xs text-slate-400">{filteredData.length}</span>
                 </button>
               </div>
@@ -2187,13 +2188,13 @@ export function DataTable<T extends Record<string, unknown>>({
             {bulkEditFields.length > 0 && onBulkEdit && (
               <button onClick={() => guardBig("แก้รายการที่เลือก", () => setBulkEditOpen(true))}
                 className="h-7 px-3 text-xs font-medium rounded-md border bg-white border-blue-200 text-blue-700 hover:bg-blue-100 transition-colors">
-                ✏️ แก้รายการที่เลือก
+                <Icon value="i:pencil" /> แก้รายการที่เลือก
               </button>
             )}
             {isServer && onBulkEditAllMatching && bulkEditFields.length > 0 && srvTotal > selectedCount && (
               <button onClick={() => setBulkAllOpen(true)}
                 className="h-7 px-3 text-xs font-medium rounded-md border bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100 transition-colors">
-                ✏️ แก้ทั้งหมดที่ตรงตัวกรอง ({srvTotal.toLocaleString()})
+                <Icon value="i:pencil" /> แก้ทั้งหมดที่ตรงตัวกรอง ({srvTotal.toLocaleString()})
               </button>
             )}
             {bulkActions.map((action, i) => (
@@ -2217,7 +2218,7 @@ export function DataTable<T extends Record<string, unknown>>({
         {/* เฟส 4: เตือนเมื่อจัดกลุ่มจากตัวอย่าง (ข้อมูลเกิน cap) */}
         {isGrouped && srvGroupCapped && !srvGroupLoading && (
           <div className="mb-2 px-3 py-2 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-700">
-            ⚠ จัดกลุ่มจาก {srvGroupRows.length.toLocaleString()} แถวแรก (ข้อมูลมีมากกว่านี้) — กรองให้แคบลงเพื่อยอดที่ครบถ้วน
+            <Icon value="i:alert-triangle" /> จัดกลุ่มจาก {srvGroupRows.length.toLocaleString()} แถวแรก (ข้อมูลมีมากกว่านี้) — กรองให้แคบลงเพื่อยอดที่ครบถ้วน
           </div>
         )}
         {showSkeleton ? (
@@ -2369,7 +2370,7 @@ export function DataTable<T extends Record<string, unknown>>({
                           // ข้อ 1: ชื่อกลุ่ม (caret + field + ค่า + จำนวน) ที่คอลัมน์แรก
                           content = (
                             <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
-                              <span className="text-slate-400 text-xs">{collapsed ? "▶" : "▼"}</span>
+                              <span className="text-slate-400 text-xs inline-flex">{collapsed ? <Icon value="i:chevron-right" /> : <Icon value="i:chevron-down" />}</span>
                               {gFieldLabel && <span className="text-slate-400 font-normal">{gFieldLabel}:</span>}
                               {key === "" ? <span className="text-slate-400 font-normal">ไม่ระบุ</span> : (headerCell ? flexRender(headerCell.column.columnDef.cell, headerCell.getContext()) : key)}
                               <span className="text-xs font-normal text-slate-500">({grp.length})</span>
@@ -2685,7 +2686,7 @@ export function DataTable<T extends Record<string, unknown>>({
           ) : undefined}>
           {bulkEditFields.length > 0 && onBulkEdit && (
             <button type="button" onClick={() => guardBig("แก้รายการที่เลือก", () => setBulkEditOpen(true))}
-              className="h-8 px-3 text-sm font-medium rounded-lg bg-white/10 text-white hover:bg-white/20">✏️ แก้รายการที่เลือก</button>
+              className="h-8 px-3 text-sm font-medium rounded-lg bg-white/10 text-white hover:bg-white/20"><Icon value="i:pencil" /> แก้รายการที่เลือก</button>
           )}
           {bulkActions.map((action, i) => (
             <button key={i} type="button" onClick={() => guardBig(action.label, () => { action.onClick(selectedRows); if (!action.keepSelection) setRowSelection({}); })}
@@ -2855,7 +2856,7 @@ function ColumnFilterPanel({
                 className={`flex items-center gap-1 text-xs px-2 py-1 rounded-md border transition-colors ${
                   pickerOpen ? "bg-blue-100 border-blue-300 text-blue-700" : "bg-white border-slate-200 text-slate-600 hover:bg-slate-50"
                 }`}>
-                <span className="text-sm leading-none">+</span> เลือก field กรอง
+                <span className="text-sm leading-none inline-flex"><Icon value="i:plus" /></span> เลือก field กรอง
               </button>
               {pickerOpen && (
                 <>
@@ -2875,7 +2876,7 @@ function ColumnFilterPanel({
                           className="w-full flex items-center gap-2 px-3 py-1.5 text-left hover:bg-slate-50 disabled:opacity-50">
                           <span className={`flex items-center justify-center w-4 h-4 rounded border ${
                             opt.isFilterable ? "bg-blue-600 border-blue-600 text-white" : "border-slate-300 bg-white"
-                          }`}>{opt.isFilterable && <span className="text-[10px] leading-none">✓</span>}</span>
+                          }`}>{opt.isFilterable && <span className="text-[10px] leading-none inline-flex"><Icon value="i:check" /></span>}</span>
                           <span className="text-xs text-slate-700 flex-1 truncate">{opt.label}</span>
                           {savingId === opt.fieldId && <span className="text-[10px] text-slate-400">กำลังบันทึก…</span>}
                           <span className="text-[10px] text-slate-300 font-mono">{opt.key}</span>
@@ -2951,8 +2952,8 @@ function ColumnFilterPanel({
                 <div className="flex gap-1">
                   {([
                     { v: "", label: "ทั้งหมด" },
-                    { v: "true", label: "✓ ใช่" },
-                    { v: "false", label: "✗ ไม่ใช่" },
+                    { v: "true", label: <span className="inline-flex items-center gap-1"><Icon value="i:check" /> ใช่</span> },
+                    { v: "false", label: <span className="inline-flex items-center gap-1"><Icon value="i:x" /> ไม่ใช่</span> },
                   ] as const).map(opt => (
                     <button key={opt.v} type="button" onClick={() => choose(opt.v)}
                       className={`flex-1 h-7 px-2 text-xs rounded-md border transition-colors ${
@@ -3089,13 +3090,13 @@ export function BulkEditAllModal({
         </>
       )}>
       {result != null ? (
-        <div className="py-6 text-center text-sm text-emerald-700">✅ แก้สำเร็จ {result.toLocaleString()} รายการ</div>
+        <div className="py-6 text-center text-sm text-emerald-700"><Icon value="i:circle-check" /> แก้สำเร็จ {result.toLocaleString()} รายการ</div>
       ) : (
         <div className="space-y-3">
           <div className="px-3 py-2 bg-amber-50 border border-amber-200 rounded text-xs text-amber-800">
-            {note ?? <>⚠ จะแก้ <b>ทุกแถวที่ตรงตัวกรอง/ค้นหาปัจจุบัน</b> ({count.toLocaleString()} รายการ) ไม่ใช่แค่ที่เลือกในหน้านี้</>}
+            {note ?? <><Icon value="i:alert-triangle" /> จะแก้ <b>ทุกแถวที่ตรงตัวกรอง/ค้นหาปัจจุบัน</b> ({count.toLocaleString()} รายการ) ไม่ใช่แค่ที่เลือกในหน้านี้</>}
           </div>
-          {err && <div className="px-3 py-2 bg-red-50 border border-red-200 rounded text-xs text-red-700">⚠ {err}</div>}
+          {err && <div className="px-3 py-2 bg-red-50 border border-red-200 rounded text-xs text-red-700"><Icon value="i:alert-triangle" /> {err}</div>}
           <p className="text-xs font-medium text-slate-600">เลือกข้อมูลที่จะแก้ + ใส่ค่าใหม่:</p>
           <div className="space-y-2 max-h-[40vh] overflow-auto">
             {fields.map((f) => (
@@ -3216,7 +3217,7 @@ function BulkEditGrid<T extends Record<string, unknown>>({
         <>
           {needsTyped && selCols.length > 0 && (
             <div className="flex items-center gap-2 mr-auto">
-              <span className="text-xs text-red-700">⚠️ {count} รายการ — พิมพ์ <b className="font-mono">CONFIRM</b>:</span>
+              <span className="text-xs text-red-700"><Icon value="i:alert-triangle" /> {count} รายการ — พิมพ์ <b className="font-mono">CONFIRM</b>:</span>
               <input value={typed} onChange={e => setTyped(e.target.value)} placeholder="CONFIRM" autoFocus
                 className="h-9 w-28 px-2 text-sm font-mono border border-red-300 rounded focus:outline-none focus:ring-1 focus:ring-red-500" />
             </div>
@@ -3252,7 +3253,7 @@ function BulkEditGrid<T extends Record<string, unknown>>({
                 <span className={selected.size > 0 ? "text-slate-700" : "text-slate-400"}>
                   {selected.size > 0 ? `เลือกแล้ว ${selected.size} ช่อง` : "เลือกข้อมูลที่จะแก้..."}
                 </span>
-                <span className="text-slate-400">▾</span>
+                <span className="text-slate-400 inline-flex"><Icon value="i:chevron-down" /></span>
               </button>
               {pickOpen && (
                 <>
@@ -3280,7 +3281,7 @@ function BulkEditGrid<T extends Record<string, unknown>>({
               <div className="flex flex-wrap gap-1.5 mt-2">
                 {fields.filter((f) => selected.has(f.key)).map((f) => (
                   <span key={f.key} className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
-                    {f.label}<button type="button" onClick={() => toggle(f.key)} className="hover:text-blue-900">✕</button>
+                    {f.label}<button type="button" onClick={() => toggle(f.key)} className="hover:text-blue-900 inline-flex"><Icon value="i:x" /></button>
                   </span>
                 ))}
               </div>
@@ -3309,12 +3310,12 @@ function BulkEditGrid<T extends Record<string, unknown>>({
                         ) : f.type === "select" ? (
                           <select value="" onChange={e => { if (e.target.value) fillColumn(f.key, e.target.value); }}
                             className="w-full h-6 px-1 text-xs border border-slate-200 rounded font-normal">
-                            <option value="">⚡ เติมทั้งหมด...</option>
+                            <option value="">เติมทั้งหมด...</option>
                             {f.options?.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
                           </select>
                         ) : f.type === "relation" && f.relationConfig ? (
                           <div className="font-normal"><RelationPicker value={null} config={f.relationConfig}
-                            placeholder="⚡ เติมทั้งหมด..." onChange={(id) => fillColumn(f.key, id ?? "")} /></div>
+                            placeholder="เติมทั้งหมด..." onChange={(id) => fillColumn(f.key, id ?? "")} /></div>
                         ) : (
                           <div className="flex gap-1">
                             <input value={fillVals[f.key] ?? ""} onChange={e => setFillVals(v => ({ ...v, [f.key]: e.target.value }))}
@@ -3322,7 +3323,7 @@ function BulkEditGrid<T extends Record<string, unknown>>({
                               placeholder="เติมทุกแถว" type={f.type === "number" ? "number" : "text"}
                               className="w-full h-6 px-1.5 text-xs border border-slate-200 rounded font-normal" />
                             <button onClick={() => fillColumn(f.key, fillVals[f.key] ?? "")} title="เติมลงทุกแถว"
-                              className="text-xs px-1.5 bg-blue-50 text-blue-600 border border-blue-200 rounded hover:bg-blue-100">⚡</button>
+                              className="text-xs px-1.5 bg-blue-50 text-blue-600 border border-blue-200 rounded hover:bg-blue-100 inline-flex items-center"><Icon value="i:bolt" /></button>
                           </div>
                         )}
                       </th>
@@ -3387,7 +3388,7 @@ function getColMeta<T>(columns: ColumnDef<T>[]): ColMeta[] {
 function fmtValue(v: unknown, type?: string): React.ReactNode {
   if (v == null || v === "") return <span className="text-slate-300">—</span>;
   if (type === "image") return null; // handled separately
-  if (typeof v === "boolean") return v ? "✓" : "—";
+  if (typeof v === "boolean") return v ? <Icon value="i:check" /> : "—";
   if (typeof v === "number") return v.toLocaleString("th-TH");
   const s = String(v);
   if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
@@ -3515,11 +3516,11 @@ function CardsView<T extends Record<string, unknown>>({
         const imgBox = showImg && image ? (
           isHorizontal ? (
             <div className={`shrink-0 w-24 ${imgAsp || "aspect-square"} bg-slate-50 flex items-center justify-center overflow-hidden`}>
-              {url ? <img src={String(url)} alt="" className={`w-full h-full ${imgFit}`} /> : <span className="text-slate-300 text-2xl">📷</span>}
+              {url ? <img src={String(url)} alt="" className={`w-full h-full ${imgFit}`} /> : <span className="text-slate-300 text-2xl inline-flex"><Icon value="i:photo" /></span>}
             </div>
           ) : (
             <div className={`bg-slate-50 ${imgAsp || imgH} flex items-center justify-center overflow-hidden`}>
-              {url ? <img src={String(url)} alt="" className={`w-full h-full ${imgFit}`} /> : <span className="text-slate-300 text-4xl">📷</span>}
+              {url ? <img src={String(url)} alt="" className={`w-full h-full ${imgFit}`} /> : <span className="text-slate-300 text-4xl inline-flex"><Icon value="i:photo" /></span>}
             </div>
           )
         ) : null;
@@ -3577,10 +3578,10 @@ function CardConfigDialog<T>({
   );
 
   const presets: { key: string; label: string; icon: string; cfg: Partial<CardConfig> }[] = [
-    { key: "vertical",   label: "แนวตั้ง",  icon: "🗂",  cfg: { layout: "vertical",   imageHeight: "md", imageAspect: "auto",   imageFit: "cover", columns: "auto", primarySize: "md" } },
-    { key: "horizontal", label: "แนวนอน",  icon: "📃",  cfg: { layout: "horizontal", imageAspect: "square", imageFit: "cover", columns: "2",   primarySize: "md" } },
-    { key: "compact",    label: "แน่น",     icon: "≣",   cfg: { layout: "compact",    columns: "auto", primarySize: "sm" } },
-    { key: "detailed",   label: "ละเอียด",  icon: "📰", cfg: { layout: "vertical",   imageHeight: "lg", imageAspect: "wide",   imageFit: "cover", columns: "2",   primarySize: "lg" } },
+    { key: "vertical",   label: "แนวตั้ง",  icon: "i:layout-cards", cfg: { layout: "vertical",   imageHeight: "md", imageAspect: "auto",   imageFit: "cover", columns: "auto", primarySize: "md" } },
+    { key: "horizontal", label: "แนวนอน",  icon: "i:layout-list", cfg: { layout: "horizontal", imageAspect: "square", imageFit: "cover", columns: "2",   primarySize: "md" } },
+    { key: "compact",    label: "แน่น",     icon: "i:list", cfg: { layout: "compact",    columns: "auto", primarySize: "sm" } },
+    { key: "detailed",   label: "ละเอียด",  icon: "i:layout-grid", cfg: { layout: "vertical",   imageHeight: "lg", imageAspect: "wide",   imageFit: "cover", columns: "2",   primarySize: "lg" } },
   ];
 
   return (
@@ -3605,7 +3606,7 @@ function CardConfigDialog<T>({
                   className={`h-16 flex flex-col items-center justify-center rounded-lg border text-xs font-medium transition-colors ${
                     active ? "border-blue-400 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
                   }`}>
-                  <span className="text-xl mb-0.5">{p.icon}</span>{p.label}
+                  <span className="text-xl mb-0.5 inline-flex"><Icon value={p.icon} /></span>{p.label}
                 </button>
               );
             })}
