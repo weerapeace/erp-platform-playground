@@ -50,7 +50,10 @@ let loader: Promise<BgModule> | null = null;
 function loadTracer(): Promise<BgModule> {
   const g = globalThis as { __VTRACER_URL__?: string; __VTRACER_WASM__?: Uint8Array };
   loader ??= (async () => {
-    const bg = (await import(/* webpackIgnore: true */ /* turbopackIgnore: true */ (g.__VTRACER_URL__ ?? VTRACER_JS) as string)) as BgModule;
+    // ⚠️ ส่งตัวแปรเปล่าเข้า import() เท่านั้น — ถ้าใส่นิพจน์ (เช่น a ?? b) ตัวแปลงโค้ดจะเขียนใหม่แล้วคอมเมนต์ webpackIgnore หลุด
+    //    → webpack ยึด import ไปเอง → บนเว็บจริงพัง "Cannot find module" (เจอ 2026-12-10) · เทสต์ vendor-dynamic-import คอยจับ
+    const url: string = g.__VTRACER_URL__ || VTRACER_JS;
+    const bg = (await import(/* webpackIgnore: true */ /* turbopackIgnore: true */ url)) as BgModule;
     const bytes = g.__VTRACER_WASM__ ?? new Uint8Array(await (await fetch(VTRACER_WASM)).arrayBuffer());
     const mod = await WebAssembly.compile(bytes as BufferSource);
     const instance = await WebAssembly.instantiate(mod, { "./vectortracer_bg.js": bg as unknown as WebAssembly.ModuleImports });
