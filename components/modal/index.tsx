@@ -249,6 +249,8 @@ export interface DrawerProps {
   badges?: React.ReactNode;
   /** แท็บใต้หัว (มีตัวเลขได้) — ต้องส่ง activeTab + onTabChange · เนื้อหาแต่ละแท็บหน้าที่เรียกสลับเอง */
   tabs?: DrawerTabDef[];
+  /** แท็บกว้างเท่ากัน ไอคอนบนชื่อ ไม่มีแถบเลื่อน (เหมาะกับแท็บ ≤ 5) */
+  tabsFill?: boolean;
   activeTab?: string;
   onTabChange?: (key: string) => void;
   /** [กว้างปกติ, กว้างตอนกดขยาย] px เช่น [540, 860] · ไม่ส่ง = ขยาย 80% ของจอ (แบบเดิม) */
@@ -964,6 +966,7 @@ export function Drawer({
   subtitle,
   badges,
   tabs,
+  tabsFill = false,
   activeTab,
   onTabChange,
   expandWidths,
@@ -1116,7 +1119,7 @@ export function Drawer({
 
         {tabs && tabs.length > 0 && onTabChange && (
           <div className="px-1 sm:px-3 border-b border-slate-100">
-            <DrawerTabs tabs={tabs} active={activeTab ?? tabs[0].key} onChange={onTabChange} />
+            <DrawerTabs tabs={tabs} active={activeTab ?? tabs[0].key} onChange={onTabChange} fill={tabsFill} />
           </div>
         )}
 

@@ -1,246 +1,184 @@
 "use client";
 
 /**
- * จัดการแบรนด์ (สำหรับโกดัง QC / บอร์ดจ่ายงาน / คลัง Artwork) — แบบตารางคอลัมน์ (เจ้าของเลือกแบบ A 2026-11-06 "ให้ดู minimal")
- * - ต่อแบรนด์: โลโก้ · สีประจำแบรนด์ (สีการ์ด) · ธง "งานลูกค้า" (→ badge งานลูกค้า) · OEM (ไม่มีราคาขาย) · ซ่อนใน Artwork
- *   งานลูกค้า → ตั้ง "ลูกค้าประจำแบรนด์" ใต้ชื่อ — หลายสาขาได้ (เจ้าของขอ 2026-11-07) · กติกา lib/brand-customers.ts
- *   ใช้ที่ป๊อปสร้างใบสั่งผลิต/ลงออเดอร์: รายเดียว = เติมให้ · หลายราย = มีปุ่มให้กดเลือกสาขา (lib/mo-so-rule.ts)
- * - ช่างเหมา: ย้ายไปติ๊กที่หน้าพนักงาน (/payroll/employees/<id> ปุ่ม "ช่างเหมา" · employees.is_subcontract) — เดิมเป็นแท็บในหน้านี้
- *   ลูกค้าเยอะ (เช่น 30 สาขา) → โชว์ 3 รายแรก + "+N ดูทั้งหมด" · กางแล้วจัดกลุ่มตามบริษัท (เจ้าของขอ 2026-11-11)
- * - 🛒 ซ่อนในช่องทางขาย (2026-11-13): ไม่โชว์ในตัวเลือกแบรนด์ของแอปช่องทางขาย (/api/platform-accounts · /api/platform-dashboard) — ข้อมูลร้าน/ออเดอร์ไม่หาย
- *   เปิด "งานลูกค้า" = เปิดสวิตช์นี้ให้ด้วย (พฤติกรรมเดิม · ปิดเองได้) · แบรนด์ที่มีร้านผูกอยู่ = ถามก่อนซ่อน
- * - 🏷️ ชื่อบนร้าน (2026-12-04 · ⋯ ท้ายแถว): ชื่อแบรนด์ที่ส่งขึ้น Lazada / Shopee / TikTok — ./shop-names-modal · lib/shop-brand-names
- * ของกลาง: ToggleSwitch · ImageInput · CustomerPicker · FloatingDropdown · askConfirm · useToast · Icon · ChipOverflow · lib/company-branch
+ * แบรนด์ — กริดการ์ด + ลิ้นชักศูนย์รวมแบรนด์ (เจ้าของเลือก 2026-12-10 แทนตารางยาวแบบ A เดิม)
+ * - การ์ด: โลโก้ใหญ่ · ชื่อ (ไทย/อังกฤษตามภาษา) · จุดสี · ป้ายสั้น (แบรนด์เรา / งานลูกค้า·OEM · N ร้าน · N สาขา)
+ * - ตัวกรอง ทั้งหมด / แบรนด์เรา / งานลูกค้า·OEM + ค้นหา · กดค้างที่การ์ดแล้วลาก = เรียงลำดับ (ย้อนกลับได้) — ลากได้เฉพาะตอนดู "ทั้งหมด" ไม่ค้นหา
+ * - กดการ์ด = ลิ้นชัก ./brand-drawer (แท็บตามชนิดแบรนด์ · ทุกอย่างที่ผูกกับแบรนด์อยู่ในนั้น)
+ * - ลบ = ลบแบบเก็บไว้ (is_active=false) + ปุ่มย้อนกลับ · ถังขยะ ./brand-trash-modal กู้คืนได้
+ * - ช่างเหมา: ตั้งที่หน้าพนักงาน (/payroll/employees · employees.is_subcontract)
+ * ของกลาง: CardGrid/CardViewBar/useGalleryColumns · useDragReorder · Drawer (tabsFill) · useToast.undo · askConfirm · EmptyState · useT
  */
-import { LoadingState } from "@/components/state-views";
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useMemo } from "react";
 import Link from "next/link";
 import { useToast } from "@/components/toast";
 import { usePermission, AccessDenied } from "@/components/auth";
 import { apiFetch } from "@/lib/api";
-import { ImageInput } from "@/components/image-input";
-import { CustomerPicker, type CustomerPickerValue } from "@/components/pickers";
-import { ToggleSwitch } from "@/components/toggle-switch";
-import { FloatingDropdown } from "@/components/floating-dropdown";
-import { askConfirm } from "@/components/modal/ask-dialog";
 import { Icon } from "@/components/icon";
+import { useT } from "@/components/i18n";
+import { EmptyState } from "@/components/state-views";
+import { CardGrid, CardViewBar } from "@/components/gallery-columns/card-grid";
+import { useGalleryColumns, GALLERY_LABEL } from "@/components/gallery-columns";
+import { useDragReorder, moveItem } from "@/components/sortable-list";
+import { r2ImageUrl } from "@/lib/r2-image";
 import type { Brand } from "@/app/api/brands/route";
-import { BRAND_CUSTOMER_MAX, type BrandCustomer } from "@/lib/brand-customers";
-import { ChipOverflow } from "@/components/chip-overflow";
-import { groupByCompany } from "@/lib/company-branch";
-import { ShopBrandNamesModal } from "./shop-names-modal";
+import { BrandDrawer, isCustomerBrand, brandInitials } from "./brand-drawer";
+import { BrandTrashModal } from "./brand-trash-modal";
 
-// คอลัมน์ตาราง: แบรนด์ | งานลูกค้า | OEM | ซ่อนใน Artwork | ซ่อนในช่องทางขาย | ⋯
-const GRID = "grid grid-cols-[minmax(0,1fr)_76px_64px_88px_96px_36px] items-center gap-2";
+type Filter = "all" | "own" | "customer";
 
 export default function BrandsPage() {
+  const t = useT();
   const canView = usePermission("products.view");
-  const canSeeShops = usePermission("products.platforms.view");
-  const canEditShops = usePermission("products.platforms.edit");
-  const [shopNamesFor, setShopNamesFor] = useState<{ id: string; name: string } | null>(null);   // ป๊อป "ชื่อบนร้าน"
   const toast = useToast();
+  const gallery = useGalleryColumns("master-brands", 6);
   const [brands, setBrands] = useState<Brand[]>([]);
   const [loaded, setLoaded] = useState(false);
-  const [newBrand, setNewBrand] = useState("");
-  const [editingId, setEditingId] = useState<string | null>(null);   // กำลังแก้ชื่อแบรนด์ไหน
-  const [editName, setEditName] = useState("");
+  const [loadErr, setLoadErr] = useState<string | null>(null);
+  const [filter, setFilter] = useState<Filter>("all");
+  const [q, setQ] = useState("");
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [trashOpen, setTrashOpen] = useState(false);
+  const [newBrand, setNewBrand] = useState<string | null>(null);   // null = ช่องเพิ่มปิดอยู่
 
   const loadBrands = useCallback(async () => {
-    try { const r = await apiFetch("/api/brands"); const j = await r.json(); setBrands(j.data ?? []); } catch { /* ignore */ }
+    try {
+      const r = await apiFetch("/api/brands?usage=parents"); const j = await r.json();
+      if (j.error) throw new Error(j.error);
+      setBrands(j.data ?? []); setLoadErr(null);
+    } catch (e) { setLoadErr(e instanceof Error ? e.message : t("โหลดแบรนด์ไม่สำเร็จ", "Couldn't load brands")); }
     finally { setLoaded(true); }
-  }, []);
+  }, [t]);
   useEffect(() => { void loadBrands(); }, [loadBrands]);
 
-  const patchBrand = async (id: string, p: Partial<Brand>) => {
-    setBrands((bs) => bs.map((b) => b.id === id ? { ...b, ...p } : b));
-    const { default_customer: _dc, default_customers: _dcs, ...send } = p; void _dc; void _dcs;   // ชื่อลูกค้าไว้โชว์อย่างเดียว ไม่ส่งไปบันทึก
-    try { const r = await apiFetch("/api/brands", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, ...send }) }); const j = await r.json(); if (j.error) throw new Error(j.error); }
-    catch (e) { toast.error(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ"); void loadBrands(); }
-  };
+  const nameOf = useCallback((b: Brand) => t(b.name, b.name_en || b.name), [t]);
+  const counts = useMemo(() => ({ all: brands.length, own: brands.filter((b) => !isCustomerBrand(b)).length, customer: brands.filter(isCustomerBrand).length }), [brands]);
+  const shown = useMemo(() => {
+    const s = q.trim().toLowerCase();
+    return brands.filter((b) => (filter === "all" || (filter === "customer") === isCustomerBrand(b))
+      && (!s || b.name.toLowerCase().includes(s) || (b.name_en ?? "").toLowerCase().includes(s)));
+  }, [brands, filter, q]);
+  const canDrag = filter === "all" && !q.trim();
+
+  /** บันทึกลำดับทั้งชุด — คืน true ถ้าผ่าน */
+  const saveOrder = useCallback(async (list: Brand[]) => {
+    try {
+      const r = await apiFetch("/api/brands", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ order: list.map((b) => b.id) }) });
+      const j = await r.json(); if (j.error) throw new Error(j.error); return true;
+    } catch (e) { toast.error(e instanceof Error ? e.message : t("บันทึกลำดับไม่สำเร็จ", "Couldn't save the order")); void loadBrands(); return false; }
+  }, [toast, t, loadBrands]);
+  const drag = useDragReorder((from, to) => {
+    const before = brands;
+    const next = moveItem(brands, from, to);
+    if (next === brands) return;
+    setBrands(next);
+    void saveOrder(next).then((ok) => {
+      if (ok) toast.undo(t("ย้ายลำดับแล้ว", "Order changed"), async () => { setBrands(before); await saveOrder(before); });
+    });
+  });
+
   const addBrand = async () => {
-    const name = newBrand.trim(); if (!name) return;
-    try { const r = await apiFetch("/api/brands", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) }); const j = await r.json(); if (j.error) throw new Error(j.error); setNewBrand(""); toast.success("เพิ่มแบรนด์แล้ว"); await loadBrands(); }
-    catch (e) { toast.error(e instanceof Error ? e.message : "เพิ่มไม่สำเร็จ"); }
+    const name = (newBrand ?? "").trim(); if (!name) return;
+    try {
+      const r = await apiFetch("/api/brands", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
+      const j = await r.json(); if (j.error) throw new Error(j.error);
+      setNewBrand(null); toast.success(t("เพิ่มแบรนด์แล้ว", "Brand added")); await loadBrands();
+      if (j.data?.id) setOpenId(j.data.id);   // เปิดลิ้นชักให้ตั้งโลโก้/สีต่อเลย
+    } catch (e) { toast.error(e instanceof Error ? e.message : t("เพิ่มไม่สำเร็จ", "Couldn't add the brand")); }
   };
-  const saveRename = async (id: string) => {
-    const name = editName.trim();
-    setEditingId(null);
-    const cur = brands.find((b) => b.id === id);
-    if (!name || !cur || name === cur.name) return;   // ไม่เปลี่ยน → ไม่ต้องบันทึก
-    await patchBrand(id, { name });
-  };
-  /** ตั้งรายการลูกค้าประจำแบรนด์ทั้งรายการ (เพิ่ม/เอาออก) */
-  const setCustomers = (id: string, list: BrandCustomer[]) =>
-    patchBrand(id, { default_customer_ids: list.map((c) => c.id), default_customers: list, default_customer: list[0] ?? null });
-  const deleteBrand = async (id: string, name: string) => {
-    const ok = await askConfirm({ title: `ลบแบรนด์ “${name}”?`, message: "ซ่อนจากรายการ — ข้อมูลเดิมที่อ้างถึงแบรนด์นี้ยังอยู่", confirmText: "ลบแบรนด์", variant: "danger" });
-    if (!ok) return;
-    setBrands((bs) => bs.filter((b) => b.id !== id));
-    try { const r = await apiFetch(`/api/brands?id=${encodeURIComponent(id)}`, { method: "DELETE" }); const j = await r.json(); if (j.error) throw new Error(j.error); toast.success("ลบแบรนด์แล้ว"); }
-    catch (e) { toast.error(e instanceof Error ? e.message : "ลบไม่สำเร็จ"); void loadBrands(); }
-  };
+
+  const patchLocal = useCallback((id: string, p: Partial<Brand>) => setBrands((bs) => bs.map((b) => (b.id === id ? { ...b, ...p } : b))), []);
+  const removeLocal = useCallback((id: string) => { setBrands((bs) => bs.filter((b) => b.id !== id)); setOpenId(null); }, []);
 
   if (!canView) return <AccessDenied />;
 
+  const openBrand = brands.find((b) => b.id === openId) ?? null;
+  const FILTERS: { key: Filter; label: string }[] = [
+    { key: "all", label: t("ทั้งหมด", "All") },
+    { key: "own", label: t("แบรนด์เรา", "Our brands") },
+    { key: "customer", label: t("งานลูกค้า·OEM", "Customer jobs·OEM") },
+  ];
+
   return (
-    <div className="max-w-[860px] mx-auto px-5 py-5">
+    <div className="max-w-[1100px] mx-auto px-4 sm:px-5 py-5">
       <div className="mb-4">
-        <h1 className="flex items-center gap-2 text-2xl font-semibold text-slate-800"><Icon value="🎨" /> แบรนด์</h1>
+        <h1 className="flex items-center gap-2 text-2xl font-semibold text-slate-800"><Icon value="🎨" /> {t("แบรนด์", "Brands")}</h1>
         <p className="text-sm text-slate-500 mt-0.5">
-          สีประจำแบรนด์ · งานลูกค้า · OEM · ซ่อนใน Artwork · ซ่อนในช่องทางขาย — ใช้แสดงสี/ป้ายบนโกดัง QC และบอร์ดจ่ายงาน
-          <span className="text-slate-400"> · ช่างเหมาตั้งที่ </span>
-          <Link href="/payroll/employees" className="text-indigo-600 hover:underline">หน้าพนักงาน</Link>
+          {t("กดการ์ดเพื่อจัดการทุกอย่างของแบรนด์ — โลโก้ สี ลูกค้า ร้าน คอนเทนต์ และ AI", "Click a card to manage everything about a brand — logo, colour, customers, shops, content and AI")}
+          <span className="text-slate-400"> · {t("ช่างเหมาตั้งที่", "Subcontractors are set on the")} </span>
+          <Link href="/payroll/employees" className="text-indigo-600 hover:underline">{t("หน้าพนักงาน", "employees page")}</Link>
         </p>
       </div>
 
-      <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-        <div className="flex items-center gap-2 p-3 border-b border-slate-100">
-          <input value={newBrand} onChange={(e) => setNewBrand(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addBrand()} placeholder="เพิ่มแบรนด์ใหม่…" className="flex-1 h-9 px-3 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500" />
-          <button onClick={addBrand} className="h-9 px-3 text-sm bg-indigo-600 text-white rounded-lg hover:bg-indigo-700">+ เพิ่ม</button>
+      {/* แถบบน: ค้นหา · ตัวกรอง · เพิ่ม · ถังขยะ */}
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <div className="relative min-w-[160px] flex-1">
+          <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400"><Icon name="search" /></span>
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ค้นหาแบรนด์…", "Search brands…")}
+            className="h-9 w-full rounded-lg border border-slate-200 pl-8 pr-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
         </div>
-        {/* หัวคอลัมน์บอกครั้งเดียว — ทุกแถวเป็นสวิตช์ตรงกัน */}
-        <div className={`${GRID} px-3 py-2 bg-slate-50 text-[11px] font-medium text-slate-500`}>
-          <span>แบรนด์</span>
-          <span className="text-center" title="งานรับทำให้ลูกค้า → ป้าย “งานลูกค้า” บนโกดัง QC/บอร์ด · ตั้งลูกค้าประจำได้">งานลูกค้า</span>
-          <span className="text-center" title="รับจ้างผลิต ราคาคิดต่อออเดอร์ — หน้าแผนผู้บริหารไม่เตือนว่า “ยังไม่ตั้งราคาขาย”">OEM</span>
-          <span className="text-center" title="ไม่โชว์แบรนด์นี้ในตัวเลือกของคลัง Artwork">ซ่อนใน Artwork</span>
-          <span className="text-center" title="ไม่โชว์แบรนด์นี้ในตัวเลือกแบรนด์ของแอปช่องทางขาย (แดชบอร์ดแพลตฟอร์ม · ลงสินค้า · สินค้าบนแพลตฟอร์ม · ออเดอร์ ฯลฯ) — ข้อมูลร้าน/ออเดอร์เดิมไม่หาย">ซ่อนในช่องทางขาย</span>
-          <span />
-        </div>
-        <div className="divide-y divide-slate-100">
-          {brands.map((b) => (
-            <div key={b.id} className={`${GRID} px-3 py-2`}>
-              <div className="flex items-center gap-2.5 min-w-0">
-                {/* โลโก้แบรนด์ (ของกลาง ImageInput — อัป/ลากวาง/วาง/เลือกจากคลัง, เก็บ R2 key ใน logo_url) */}
-                <div className="shrink-0" title="โลโก้แบรนด์">
-                  <ImageInput compact value={b.logo_url ?? null} onChange={(key) => patchBrand(b.id, { logo_url: key })} folder="brands" />
-                </div>
-                {/* สีแบรนด์ — กดจุดสีเพื่อเปลี่ยน */}
-                <label className="relative h-4 w-4 shrink-0 cursor-pointer rounded-full border border-slate-300" style={{ background: b.color ?? "transparent" }} title="กดเพื่อเปลี่ยนสีแบรนด์">
-                  <input type="color" value={b.color ?? "#94a3b8"} onChange={(e) => patchBrand(b.id, { color: e.target.value })} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" aria-label={`สีแบรนด์ ${b.name}`} />
-                </label>
-                <div className="min-w-0 flex-1">
-                  {editingId === b.id ? (
-                    <input
-                      autoFocus value={editName}
-                      onChange={(e) => setEditName(e.target.value)}
-                      onKeyDown={(e) => { if (e.key === "Enter") void saveRename(b.id); if (e.key === "Escape") setEditingId(null); }}
-                      onBlur={() => void saveRename(b.id)}
-                      className="w-full h-7 px-2 text-sm border border-indigo-300 rounded focus:outline-none focus:ring-2 focus:ring-indigo-400"
-                    />
-                  ) : (
-                    <div className="truncate text-sm text-slate-800" title="ดับเบิลคลิกเพื่อแก้ชื่อ" onDoubleClick={() => { setEditingId(b.id); setEditName(b.name); }}>{b.name}</div>
-                  )}
-                  {/* ลูกค้าประจำแบรนด์ — เฉพาะงานลูกค้า · อยู่ใต้ชื่อ · หลายสาขาได้ */}
-                  {b.is_customer_job && (
-                    <BrandCustomersCell list={b.default_customers ?? []} onChange={(list) => void setCustomers(b.id, list)} />
-                  )}
-                </div>
-              </div>
-              <div className="flex justify-center"><ToggleSwitch size="sm" on={!!b.is_customer_job} onChange={(v) => {
-                // เปิดงานลูกค้า = ซ่อนในช่องทางขายให้ด้วย (พฤติกรรมเดิม) · ปิดเองได้ที่สวิตช์ข้าง ๆ
-                if (v && !b.hide_in_sales_channels) { void patchBrand(b.id, { is_customer_job: true, hide_in_sales_channels: true }); toast.info(`ซ่อน ${b.name} ในช่องทางขายให้ด้วย — ถ้าขายออนไลน์ ปิดสวิตช์ "ซ่อนในช่องทางขาย" ได้`); }
-                else void patchBrand(b.id, { is_customer_job: v });
-              }} title={`${b.name}: งานลูกค้า`} /></div>
-              <div className="flex justify-center"><ToggleSwitch size="sm" on={b.pricing_mode === "oem"} onChange={(v) => patchBrand(b.id, { pricing_mode: v ? "oem" : "own" })} title={`${b.name}: OEM (ไม่มีราคาขาย)`} /></div>
-              <div className="flex justify-center"><ToggleSwitch size="sm" on={!!b.hide_in_artwork} onChange={(v) => patchBrand(b.id, { hide_in_artwork: v })} title={`${b.name}: ซ่อนใน Artwork`} /></div>
-              <div className="flex flex-col items-center">
-                <ToggleSwitch size="sm" on={!!b.hide_in_sales_channels} title={`${b.name}: ซ่อนในช่องทางขาย${b.shop_count ? ` (มีร้านผูกอยู่ ${b.shop_count} ร้าน)` : ""}`}
-                  onChange={async (v) => {
-                    if (v && (b.shop_count ?? 0) > 0) {
-                      const ok = await askConfirm({ title: `ซ่อน ${b.name} ในช่องทางขาย?`, confirmText: "ซ่อน",
-                        message: `แบรนด์นี้มีร้าน/บัญชีแพลตฟอร์มผูกอยู่ ${b.shop_count} ร้าน — ซ่อนแล้วจะไม่เห็นในตัวเลือกแบรนด์ของหน้าแพลตฟอร์ม (ลงสินค้า · จับคู่ · ออเดอร์) แต่ร้าน ออเดอร์ และสินค้าเดิมยังอยู่ครบ · ตั้งค่าร้านยังทำได้ที่หน้า "ร้าน/บัญชีแพลตฟอร์ม"` });
-                      if (!ok) return;
-                    }
-                    void patchBrand(b.id, { hide_in_sales_channels: v });
-                  }} />
-                {(b.shop_count ?? 0) > 0 && <span className="mt-0.5 text-[10px] text-slate-400">{b.shop_count} ร้าน</span>}
-              </div>
-              <RowMenu onRename={() => { setEditingId(b.id); setEditName(b.name); }} onDelete={() => void deleteBrand(b.id, b.name)} onShopNames={canSeeShops ? () => setShopNamesFor({ id: b.id, name: b.name }) : undefined} />
-            </div>
-          ))}
-          {loaded && brands.length === 0 && <div className="text-center text-sm text-slate-400 py-12">ยังไม่มีแบรนด์ — พิมพ์ชื่อด้านบนแล้วกด + เพิ่ม</div>}
-          {!loaded && <LoadingState />}
-        </div>
-      </div>
-      <ShopBrandNamesModal brand={shopNamesFor} canEdit={canEditShops} onClose={() => setShopNamesFor(null)} />
-    </div>
-  );
-}
-
-/** ลูกค้าประจำแบรนด์ (หลายสาขา): ชิปชื่อ + × เอาออก · ช่องเลือกลูกค้ากลางโหมดติ๊กหลายรายการ (ตัวที่เลือกแล้วไม่โชว์ในรายการ) */
-function BrandCustomersCell({ list, onChange }: { list: BrandCustomer[]; onChange: (list: BrandCustomer[]) => void }) {
-  const toast = useToast();
-  const full = list.length >= BRAND_CUSTOMER_MAX;
-  const addMany = (vs: CustomerPickerValue[]) => {
-    const fresh = vs.filter((c) => !list.some((x) => x.id === c.id)).map((c) => ({ id: c.id, code: c.code, name: c.name }));
-    const room = BRAND_CUSTOMER_MAX - list.length;
-    if (fresh.length > room) toast.error(`ตั้งลูกค้าประจำแบรนด์ได้สูงสุด ${BRAND_CUSTOMER_MAX} ราย — เพิ่มให้ ${room} รายแรก`);
-    if (fresh.length && room > 0) onChange([...list, ...fresh.slice(0, room)]);
-  };
-  // กางดูทั้งหมด → จัดกลุ่มตามบริษัท ชิปโชว์แค่ชื่อสาขา · สาขาชื่อซ้ำในบริษัทเดียวกัน = น่าจะเป็นคู่ค้าซ้ำในทะเบียน → ติดป้าย "ซ้ำ?"
-  const groups = groupByCompany(list, (c) => c.name);
-  const branchOf = new Map<string, string>();
-  const dupIds = new Set<string>();
-  for (const g of groups) {
-    const seen = new Map<string, string>();
-    for (const { item, branch } of g.items) {
-      branchOf.set(item.id, branch);
-      const k = branch.toLowerCase();
-      const first = seen.get(k);
-      if (branch && first) { dupIds.add(item.id); dupIds.add(first); }
-      else seen.set(k, item.id);
-    }
-  }
-  return (
-    <div className="mt-1 space-y-1">
-      <ChipOverflow
-        items={list} getKey={(c) => c.id} max={3}
-        groupItems={() => groups.map((g) => ({ label: g.company, items: g.items.map((x) => x.item) }))}
-        renderChip={(c, { grouped }) => (
-          <span title={c.code ? `${c.code} · ${c.name}` : c.name}
-            className="inline-flex max-w-full items-center gap-1 rounded-md bg-slate-100 py-0.5 pl-2 pr-1 text-[11px] leading-snug text-slate-700">
-            {/* ชื่อเต็ม (ไม่ตัด) — สาขามักต่างกันแค่ท้ายชื่อ เช่น "…สำนักงานใหญ่" / "…สาขาเซ็นทรัลเวิลด์" · ตอนจัดกลุ่มโชว์แค่สาขา (ชี้ดูชื่อเต็ม) */}
-            <span className="min-w-0 break-words">{grouped ? branchOf.get(c.id) || c.name : c.name}</span>
-            {grouped && dupIds.has(c.id) && (
-              <span className="rounded bg-amber-100 px-1 text-[10px] text-amber-700" title="สาขาชื่อนี้มี 2 รายในทะเบียนคู่ค้า — อาจเป็นรายเดียวกันที่ลงซ้ำ (ชี้ที่ชิปเพื่อดูชื่อเต็ม)">ซ้ำ?</span>
-            )}
-            <button type="button" onClick={() => onChange(list.filter((x) => x.id !== c.id))} aria-label={`เอา ${c.name} ออก`} title="เอาออกจากลูกค้าประจำแบรนด์"
-              className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-xs leading-none text-slate-400 hover:bg-slate-200 hover:text-slate-700">
-              ×
+        <div className="flex gap-1 overflow-hidden" role="group" aria-label={t("ตัวกรองแบรนด์", "Brand filter")}>
+          {FILTERS.map((f) => (
+            <button key={f.key} type="button" onClick={() => setFilter(f.key)} aria-pressed={filter === f.key}
+              className={`h-9 whitespace-nowrap rounded-lg border px-2.5 text-sm ${filter === f.key ? "border-indigo-300 bg-indigo-50 text-indigo-700 font-medium" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
+              {f.label} <span className="text-xs opacity-70">{counts[f.key]}</span>
             </button>
-          </span>
-        )}
-      />
-      {full && (
-        <div className="text-[11px] text-slate-400">ใส่ครบ {BRAND_CUSTOMER_MAX} รายแล้ว (สูงสุด) — เอาออกก่อนถึงจะเพิ่มได้</div>
-      )}
-      {!full && (
-        <div className="max-w-[240px]" title="ลูกค้าประจำแบรนด์ — ติ๊กได้หลายสาขาพร้อมกัน · ตอนสร้างใบสั่งขายจะมีปุ่มให้กดเลือกสาขา">
-          <CustomerPicker placeholder={list.length ? "+ เพิ่มลูกค้า / สาขา…" : "ลูกค้าประจำแบรนด์…"} value={null} onChange={() => {}}
-            exclude={list.map((c) => c.id)} onPickMany={addMany} />
+          ))}
+        </div>
+        <button type="button" onClick={() => setNewBrand((v) => (v === null ? "" : null))}
+          className="h-9 inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 text-sm text-white hover:bg-indigo-700"><Icon name="plus" /> {t("เพิ่มแบรนด์", "Add brand")}</button>
+        <button type="button" onClick={() => setTrashOpen(true)} title={t("ถังขยะ — แบรนด์ที่ลบแล้ว กู้คืนได้", "Trash — restore deleted brands")} aria-label={t("ถังขยะ", "Trash")}
+          className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-50"><Icon name="trash" /></button>
+      </div>
+      {newBrand !== null && (
+        <div className="mb-3 flex items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50/50 p-2">
+          <input autoFocus value={newBrand} onChange={(e) => setNewBrand(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void addBrand(); if (e.key === "Escape") setNewBrand(null); }}
+            placeholder={t("ชื่อแบรนด์ใหม่", "New brand name")} className="h-9 min-w-0 flex-1 rounded-lg border border-slate-200 bg-white px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          <button type="button" onClick={() => void addBrand()} className="h-9 rounded-lg bg-indigo-600 px-3 text-sm text-white hover:bg-indigo-700">{t("เพิ่ม", "Add")}</button>
+          <button type="button" onClick={() => setNewBrand(null)} className="h-9 rounded-lg px-2 text-sm text-slate-500 hover:bg-slate-100">{t("ยกเลิก", "Cancel")}</button>
         </div>
       )}
-    </div>
-  );
-}
 
-/** ปุ่ม ⋯ ท้ายแถว: แก้ชื่อ · ชื่อบนร้าน · ลบ (dropdown กลาง) */
-function RowMenu({ onRename, onDelete, onShopNames }: { onRename: () => void; onDelete: () => void; onShopNames?: () => void }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLSpanElement>(null);
-  const close = useCallback(() => setOpen(false), []);
-  return (
-    <span ref={ref} className="flex justify-center">
-      <button type="button" onClick={() => setOpen((o) => !o)} aria-label="ตัวเลือกเพิ่มเติม" title="แก้ชื่อ / ชื่อบนร้าน / ลบ"
-        className="h-7 w-7 flex items-center justify-center rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100">⋯</button>
-      <FloatingDropdown anchorRef={ref} open={open} onClose={close} minWidth={140}>
-        <div className="rounded-lg border border-slate-200 bg-white py-1 shadow-lg text-sm">
-          <button type="button" onClick={() => { close(); onRename(); }} className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-slate-700 hover:bg-slate-50"><Icon name="edit" /> แก้ชื่อ</button>
-          {onShopNames && <button type="button" onClick={() => { close(); onShopNames(); }} className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-slate-700 hover:bg-slate-50"><Icon name="store" /> ชื่อบนร้าน</button>}
-          <button type="button" onClick={() => { close(); onDelete(); }} className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-red-600 hover:bg-red-50"><Icon name="delete" /> ลบแบรนด์</button>
-        </div>
-      </FloatingDropdown>
-    </span>
+      <CardViewBar gallery={gallery} count={t(`${shown.length} แบรนด์`, `${shown.length} brands`)}>
+        {canDrag && shown.length > 1 && <span className="hidden sm:inline text-xs text-slate-400">{t("กดค้างที่การ์ดแล้วลากเพื่อเรียงลำดับ", "Press and hold a card, then drag to reorder")}</span>}
+      </CardViewBar>
+      <CardGrid gallery={gallery} loading={!loaded} error={loadErr} onRetry={() => void loadBrands()} isEmpty={loaded && shown.length === 0}
+        empty={<EmptyState title={brands.length ? t("ไม่พบแบรนด์", "No brands found") : t("ยังไม่มีแบรนด์", "No brands yet")}
+          hint={brands.length ? t("ลองเปลี่ยนคำค้นหรือตัวกรอง", "Try another search or filter") : t("กด + เพิ่มแบรนด์ ด้านบน", "Press + Add brand above")} />}>
+        {shown.map((b, i) => {
+          const cust = isCustomerBrand(b);
+          const logo = r2ImageUrl(b.logo_url ?? null, 320);
+          const nCust = b.default_customers?.length ?? 0;
+          return (
+            <div key={b.id} {...(canDrag ? { ...drag.rowProps(i), ...drag.holdProps(i) } : {})}
+              className={`cursor-pointer overflow-hidden rounded-xl border bg-white text-left transition hover:border-slate-300 hover:shadow-sm ${openId === b.id ? "border-indigo-400 ring-2 ring-indigo-200" : "border-slate-200"} ${canDrag ? drag.rowCls(i) : ""}`}
+              role="button" tabIndex={0} title={nameOf(b)} aria-label={nameOf(b)}
+              onClick={() => setOpenId(b.id)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpenId(b.id); } }}>
+              <div className="flex aspect-[5/4] items-center justify-center bg-slate-50">
+                {logo
+                  // eslint-disable-next-line @next/next/no-img-element
+                  ? <img src={logo} alt="" draggable={false} loading="lazy" className="pointer-events-none h-full w-full object-contain p-3" />
+                  : <span className="flex h-14 w-14 items-center justify-center rounded-full text-lg font-semibold text-white" style={{ background: b.color || "#94a3b8" }}>{brandInitials(b.name)}</span>}
+              </div>
+              <div className="px-2.5 pb-2.5 pt-2">
+                <div className={`flex items-center gap-1.5 ${GALLERY_LABEL}`}>
+                  <span className="h-2.5 w-2.5 shrink-0 rounded-full border border-black/10" style={{ background: b.color || "transparent" }} />
+                  <span className="min-w-0 truncate text-sm font-medium text-slate-800">{nameOf(b)}</span>
+                </div>
+                <div className={`mt-1 flex flex-wrap gap-1 ${GALLERY_LABEL}`}>
+                  <span className={`rounded px-1.5 py-0.5 text-[11px] ${cust ? "bg-amber-50 text-amber-700" : "bg-emerald-50 text-emerald-700"}`}>{cust ? t("งานลูกค้า·OEM", "Customer job·OEM") : t("แบรนด์เรา", "Our brand")}</span>
+                  {!cust && (b.shop_count ?? 0) > 0 && <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-600">{t(`${b.shop_count} ร้าน`, `${b.shop_count} shops`)}</span>}
+                  {cust && nCust > 0 && <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-600">{t(`${nCust} สาขา`, `${nCust} branches`)}</span>}
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </CardGrid>
+
+      <BrandDrawer brand={openBrand} navIds={shown.map((b) => b.id)} onClose={() => setOpenId(null)} onNavigate={setOpenId}
+        onPatched={patchLocal} onDeleted={removeLocal} onRestored={() => void loadBrands()} />
+      <BrandTrashModal open={trashOpen} onClose={() => setTrashOpen(false)} onRestored={() => void loadBrands()} />
+    </div>
   );
 }

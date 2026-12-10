@@ -74,10 +74,12 @@ export function DrawerRow({ label, value, hint, strong, tone }: {
 export type DrawerTabDef = { key: string; label: string; count?: number | string | null; icon?: string | null; hidden?: boolean };
 
 /** แถวแท็บใต้หัว drawer (เลื่อนแนวนอนได้ · มือถือปัดได้ด้วย ScrollTabs กลาง) */
-export function DrawerTabs({ tabs, active, onChange }: { tabs: DrawerTabDef[]; active: string; onChange: (key: string) => void }) {
+export function DrawerTabs({ tabs, active, onChange, fill }: { tabs: DrawerTabDef[]; active: string; onChange: (key: string) => void;
+  /** แท็บกว้างเท่ากัน ไอคอนบนชื่อ ไม่เลื่อน (ScrollTabs fill) — แท็บน้อย */
+  fill?: boolean }) {
   const items = tabs.filter((t) => !t.hidden).map((t) => ({ key: t.key, label: t.label, icon: t.icon ?? null, count: t.count ?? null }));
   if (items.length === 0) return null;
-  return <ScrollTabs items={items} activeKey={active} onChange={onChange} ariaLabel={tr("แท็บข้อมูล", "Record tabs")} />;
+  return <ScrollTabs items={items} activeKey={active} onChange={onChange} fill={fill} ariaLabel={tr("แท็บข้อมูล", "Record tabs")} />;
 }
 
 const BTN = "inline-flex items-center gap-1.5 rounded-lg border text-sm disabled:opacity-40";

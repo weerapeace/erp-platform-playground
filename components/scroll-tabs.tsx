@@ -58,6 +58,8 @@ type ItemsProps = BaseProps & {
   ariaLabel?: string;
   /** "color" = แท็บสีประจำตัว (ใส่ color ทุกแท็บ · ไม่ตามธีม · มือถือเลื่อนข้างแทนการยุบเป็นเมนู) — เริ่มที่หน้าคลังสินค้า 2026-12-08 */
   variant?: "theme" | "color";
+  /** แท็บแบ่งความกว้างเท่ากันเต็มแถว · ไอคอนอยู่บนชื่อ · ไม่เลื่อน ไม่ยุบเป็นเมนูบนมือถือ — ใช้เมื่อแท็บน้อย (≤ 5) เช่น ลิ้นชักแบรนด์ (2026-12-10) */
+  fill?: boolean;
   children?: undefined;
 };
 
@@ -140,11 +142,11 @@ const useMobile = () => useSyncExternalStore(subscribeMobile, () => !!window.mat
 
 const DOT: CSSProperties = { width: 7, height: 7, borderRadius: 999, background: "#f59e0b", flexShrink: 0 };
 
-function TabInner({ t, k, active }: { t: TabItem; k: TabKit; active: boolean }) {
+function TabInner({ t, k, active, forceIcon }: { t: TabItem; k: TabKit; active: boolean; forceIcon?: boolean }) {
   return (
     <>
       {k.numbers && t.step != null && t.step !== "" && <span style={tabStepStyle(k, active)}>{t.step}</span>}
-      {k.icons && t.icon && <Icon {...(t.icon.includes(":") ? { value: t.icon } : { name: t.icon })} />}
+      {(k.icons || forceIcon) && t.icon && <Icon {...(t.icon.includes(":") ? { value: t.icon } : { name: t.icon })} />}
       <span>{t.label}</span>
       {k.counts && t.count != null && t.count !== "" && <span style={tabCountStyle(k)}>{t.count}</span>}
       {t.dirty && <span title="ยังไม่ได้บันทึก" aria-label="ยังไม่ได้บันทึก" style={DOT} />}
@@ -194,7 +196,7 @@ function TabStrip(props: ItemsProps) {
   return <ThemeTabStrip {...props} />;
 }
 
-function ThemeTabStrip({ items, activeKey, onChange, kit, forceKit, forceMobile, ariaLabel, className = "" }: ItemsProps) {
+function ThemeTabStrip({ items, activeKey, onChange, kit, forceKit, forceMobile, ariaLabel, className = "", fill = false }: ItemsProps) {
   const themeKit = useThemeTabKit();
   const k = forceKit ?? resolveTabKit(themeKit, kit);
   const screenMobile = useMobile();
@@ -215,6 +217,26 @@ function ThemeTabStrip({ items, activeKey, onChange, kit, forceKit, forceMobile,
     const row = e.currentTarget.closest("[role=tablist]");
     requestAnimationFrame(() => (row?.querySelector(`[data-tab-key="${CSS.escape(next.key)}"]`) as HTMLElement | null)?.focus());
   };
+
+  if (fill) {
+    // แบ่งเท่ากัน ไม่มีแถบเลื่อน · ชื่อยาวตัดด้วย … (ชี้ดูชื่อเต็มได้จาก title)
+    return (
+      <div role="tablist" aria-label={ariaLabel} className={`flex min-w-0 items-stretch gap-1 ${className}`} style={tabListStyle(k)}>
+        {shown.map((t) => {
+          const on = t.key === active?.key;
+          return (
+            <button key={t.key} type="button" role="tab" aria-selected={on} data-tab-key={t.key} tabIndex={on ? 0 : -1} disabled={t.disabled}
+              title={t.title ?? (typeof t.label === "string" ? t.label : undefined)}
+              onClick={() => pick(t.key)} onKeyDown={(e) => onKey(e, t.key)}
+              className="min-w-0 transition-colors hover:brightness-95 disabled:opacity-40 [&>span]:max-w-full [&>span]:truncate"
+              style={{ ...tabButtonStyle(k, on), flex: "1 1 0", minWidth: 0, flexDirection: "column", justifyContent: "center", gap: 2, paddingLeft: 4, paddingRight: 4, whiteSpace: "nowrap" }}>
+              <TabInner t={t} k={k} active={on} forceIcon />
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
 
   if (mobile && k.mobile === "menu" && active) {
     const otherDirty = shown.some((t) => t.dirty && t.key !== active.key);

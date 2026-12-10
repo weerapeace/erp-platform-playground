@@ -7,6 +7,9 @@
  *                                { id, default_customer_ids: [...] }  ตั้งทั้งรายการ (หน้าแบรนด์)
  *                                { id, add_default_customer_id }      เพิ่ม 1 ราย (ป๊อปสร้างใบสั่งผลิต "จำลูกค้านี้")
  *                                { id, default_customer_id }          แบบเดิม = ตั้งเหลือรายเดียว (null = ล้าง)
+ *                              { id, name_en } ชื่ออังกฤษ (ว่าง = ใช้ชื่อไทย) · { id, restore: true } กู้คืนจากถังขยะ
+ *                              { order: [id, …] } เรียงลำดับการ์ดใหม่ (หน้าแบรนด์ลากเรียง)
+ * GET ?trash=1               → แบรนด์ที่ลบแล้ว (ถังขยะ — ลบแบบเก็บไว้ is_active=false)
  * อ่าน/เขียนผ่าน supabaseAdmin + ตรวจ login
  * กติกากลางลูกค้าหลายราย: lib/brand-customers.ts
  */
@@ -21,7 +24,7 @@ export const revalidate = 0;
 
 // หมายเหตุ: logo_url เก็บ "R2 key" ของรูปโลโก้ (แสดงผ่าน /api/r2-image?key=...) ไม่ใช่ URL เต็ม
 // pricing_mode: own = แบรนด์เราเอง มีราคาขายในระบบ · oem = รับจ้างผลิต ราคาคิดต่อออเดอร์ (ใช้ในหน้าแผนผู้บริหาร)
-export type Brand = { id: string; name: string; color: string | null; is_customer_job?: boolean; logo_url?: string | null; hide_in_artwork?: boolean; pricing_mode?: "own" | "oem";
+export type Brand = { id: string; name: string; name_en?: string | null; sort_order?: number | null; color: string | null; is_customer_job?: boolean; logo_url?: string | null; hide_in_artwork?: boolean; pricing_mode?: "own" | "oem";
   /** 🛒 ซ่อนในแอปช่องทางขาย (ตัวเลือกแบรนด์ของหน้าแพลตฟอร์ม) · shop_count = จำนวนร้าน/บัญชีแพลตฟอร์มที่ผูกแบรนด์นี้ (เตือนก่อนซ่อน) */
   hide_in_sales_channels?: boolean; shop_count?: number;
   /** ลูกค้าประจำแบรนด์ (งานลูกค้า · หลายสาขาได้ เรียงตามที่ตั้ง) — ป๊อปสร้างใบสั่งผลิต/ลงออเดอร์ ใช้กรองและให้เลือก */
@@ -33,7 +36,13 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const { data: { user } } = await supabaseFromRequest(request).auth.getUser();
   if (!user) return NextResponse.json({ data: [], error: "ต้อง login" }, { status: 401 });
   const admin = supabaseAdmin();
-  const { data, error } = await admin.from("brands").select("id, name, color, is_customer_job, logo_url, hide_in_artwork, hide_in_sales_channels, pricing_mode, default_customer_id, default_customer_ids").eq("is_active", true).order("name", { ascending: true });
+  if (new URL(request.url).searchParams.get("trash") === "1") {
+    const { data: t, error: te } = await admin.from("brands").select("id, name, name_en, color, logo_url, updated_at").eq("is_active", false).order("updated_at", { ascending: false });
+    if (te) return NextResponse.json({ data: [], error: te.message }, { status: 500 });
+    return NextResponse.json({ data: t ?? [], error: null });
+  }
+  const { data, error } = await admin.from("brands").select("id, name, name_en, sort_order, color, is_customer_job, logo_url, hide_in_artwork, hide_in_sales_channels, pricing_mode, default_customer_id, default_customer_ids").eq("is_active", true)
+    .order("sort_order", { ascending: true, nullsFirst: false }).order("name", { ascending: true });
   if (error) return NextResponse.json({ data: [], error: error.message }, { status: 500 });
   const rows = (data ?? []) as Brand[];
   // จำนวนร้าน/บัญชีแพลตฟอร์มต่อแบรนด์ (ตารางเล็ก ดึงทั้งหมดครั้งเดียว) — หน้าแบรนด์ใช้เตือนก่อน "ซ่อนในช่องทางขาย"
@@ -81,9 +90,11 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   // slug จากชื่อ — ถ้าชนของเดิม เติมท้ายด้วยรหัสสั้น
   const baseSlug = name.toLowerCase().replace(/\s+/g, "-");
-  let result = await admin.from("brands").insert({ name, slug: baseSlug, color, is_active: true }).select("id, name, color").single();
+  const { data: last } = await admin.from("brands").select("sort_order").order("sort_order", { ascending: false, nullsFirst: false }).limit(1);
+  const sort_order = (((last ?? [])[0] as { sort_order: number | null } | undefined)?.sort_order ?? 0) + 10;   // แบรนด์ใหม่ต่อท้ายการ์ด
+  let result = await admin.from("brands").insert({ name, slug: baseSlug, color, is_active: true, sort_order }).select("id, name, color").single();
   if (result.error && /duplicate|unique/i.test(result.error.message)) {
-    result = await admin.from("brands").insert({ name, slug: `${baseSlug}-${Math.random().toString(36).slice(2, 6)}`, color, is_active: true }).select("id, name, color").single();
+    result = await admin.from("brands").insert({ name, slug: `${baseSlug}-${Math.random().toString(36).slice(2, 6)}`, color, is_active: true, sort_order }).select("id, name, color").single();
   }
   if (result.error) return NextResponse.json({ error: result.error.message }, { status: 400 });
 
@@ -95,11 +106,34 @@ export async function PATCH(request: NextRequest): Promise<NextResponse> {
   const { data: { user } } = await supabaseFromRequest(request).auth.getUser();
   if (!user) return NextResponse.json({ error: "ต้อง login" }, { status: 401 });
   let body: { id?: string; name?: string; color?: string | null; is_customer_job?: boolean; logo_url?: string | null; hide_in_artwork?: boolean; hide_in_sales_channels?: boolean; pricing_mode?: string;
-    default_customer_id?: string | null; default_customer_ids?: unknown; add_default_customer_id?: string | null };
+    default_customer_id?: string | null; default_customer_ids?: unknown; add_default_customer_id?: string | null;
+    name_en?: string | null; restore?: boolean; order?: unknown };
   try { body = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
+  const admin = supabaseAdmin();
+
+  // เรียงลำดับการ์ดใหม่ทั้งชุด { order: [id…] } — จดประวัติก้อนเดียว (ลำดับเดิม → ใหม่) · ย้อนกลับ = ส่งลำดับเดิมกลับมา
+  if (Array.isArray(body.order)) {
+    const ids = body.order.filter((x): x is string => typeof x === "string" && /^[0-9a-f-]{36}$/i.test(x));
+    if (!ids.length) return NextResponse.json({ error: "ไม่มีลำดับให้บันทึก" }, { status: 400 });
+    const { data: cur } = await admin.from("brands").select("id").eq("is_active", true).order("sort_order", { ascending: true, nullsFirst: false }).order("name", { ascending: true });
+    const before = ((cur ?? []) as { id: string }[]).map((b) => b.id);
+    const results = await Promise.all(ids.map((id, i) => admin.from("brands").update({ sort_order: (i + 1) * 10 }).eq("id", id)));
+    const bad = results.find((r) => r.error);
+    if (bad?.error) return NextResponse.json({ error: bad.error.message }, { status: 400 });
+    await writeAudit(admin, { action: "update", entityType: "brand", entityId: "order", actorId: user.id, actorName: user.email ?? null,
+      metadata: { name: "ลำดับแบรนด์", changes: { sort_order: { from: before, to: ids } } } });
+    return NextResponse.json({ ok: true, error: null });
+  }
   if (!body.id) return NextResponse.json({ error: "ไม่พบแบรนด์" }, { status: 400 });
 
-  const admin = supabaseAdmin();
+  // กู้คืนจากถังขยะ
+  if (body.restore) {
+    const { data: row, error } = await admin.from("brands").update({ is_active: true }).eq("id", body.id).select("id, name").maybeSingle();
+    if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+    await writeAudit(admin, { action: "restore", entityType: "brand", entityId: body.id, actorId: user.id, actorName: user.email ?? null,
+      metadata: { name: (row as { name?: string } | null)?.name ?? null, changes: { is_active: { from: false, to: true } } } });
+    return NextResponse.json({ id: body.id, error: null });
+  }
   const patch: Record<string, unknown> = {};
   if ("color" in body) patch.color = body.color && /^#[0-9a-fA-F]{6}$/.test(body.color) ? body.color : null;
   if ("is_customer_job" in body) patch.is_customer_job = !!body.is_customer_job;
@@ -107,7 +141,8 @@ export async function PATCH(request: NextRequest): Promise<NextResponse> {
   if ("hide_in_sales_channels" in body) patch.hide_in_sales_channels = !!body.hide_in_sales_channels;
   // แบรนด์เราเอง (มีราคาขาย) หรือ OEM (ราคาคิดต่อออเดอร์) — ค่าอื่นถือว่า own
   if ("pricing_mode" in body) patch.pricing_mode = body.pricing_mode === "oem" ? "oem" : "own";
-  if ("logo_url" in body) patch.logo_url = body.logo_url || null;   // R2 key ของโลโก้ (หรือ null = เอาออก)
+  if ("logo_url" in body) patch.logo_url = body.logo_url || null;
+  if ("name_en" in body) patch.name_en = (body.name_en ?? "").trim() || null;   // ว่าง = ใช้ชื่อไทยแทน   // R2 key ของโลโก้ (หรือ null = เอาออก)
   // ลูกค้าประจำแบรนด์ — เขียน 2 ช่องให้ตรงกันเสมอ (รายการ + รายแรก)
   let custIds: string[] | null = null;
   if ("default_customer_ids" in body) custIds = cleanCustomerIds(body.default_customer_ids);
@@ -150,8 +185,9 @@ export async function DELETE(request: NextRequest): Promise<NextResponse> {
 
   // soft delete — ซ่อนจากรายการ (is_active=false) แต่ข้อมูลเดิมที่อ้างถึงแบรนด์นี้ยังอยู่ ไม่พัง
   const admin = supabaseAdmin();
-  const { error } = await admin.from("brands").update({ is_active: false }).eq("id", id);
+  const { data: row, error } = await admin.from("brands").update({ is_active: false }).eq("id", id).select("name").maybeSingle();
   if (error) return NextResponse.json({ error: error.message }, { status: 400 });
-  await writeAudit(admin, { action: "delete", entityType: "brand", entityId: id, actorId: user.id, actorName: user.email ?? null, metadata: { soft: true } });
+  await writeAudit(admin, { action: "delete", entityType: "brand", entityId: id, actorId: user.id, actorName: user.email ?? null,
+    metadata: { soft: true, name: (row as { name?: string } | null)?.name ?? null, changes: { is_active: { from: true, to: false } } } });
   return NextResponse.json({ ok: true, error: null });
 }
