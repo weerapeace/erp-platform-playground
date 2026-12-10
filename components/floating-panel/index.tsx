@@ -16,7 +16,7 @@ import { createPortal } from "react-dom";
 
 type Pos = { x: number; y: number };
 
-export function FloatingPanel({ open, onClose, title, icon, children, width = 440, height, footer, storageKey, autoSize = false, headerExtra }: {
+export function FloatingPanel({ open, onClose, title, icon, children, width = 440, height, footer, storageKey, autoSize = false, headerExtra, initialPos }: {
   open: boolean;
   onClose: () => void;
   title: string;
@@ -33,6 +33,8 @@ export function FloatingPanel({ open, onClose, title, icon, children, width = 44
   autoSize?: boolean;
   /** ปุ่มเพิ่มบนหัว (ก่อนปุ่มย่อ) */
   headerExtra?: ReactNode;
+  /** ตำแหน่งเริ่ม (px จากมุมซ้ายบนจอ) เมื่อไม่มีค่าที่จำไว้ — เช่น ลอยข้างรูปที่กด · ไม่ส่ง = ชิดขวา กลางจอ */
+  initialPos?: Pos | null;
 }) {
   const [mounted, setMounted] = useState(false);
   const [pos, setPos] = useState<Pos | null>(null);
@@ -59,10 +61,10 @@ export function FloatingPanel({ open, onClose, title, icon, children, width = 44
     const w = Math.min(saved?.size?.w ?? width, window.innerWidth - 16);
     const h = Math.min(saved?.size?.h ?? height ?? Math.round(window.innerHeight * 0.8), window.innerHeight - 16);
     setSize({ w, h });
-    const p = saved?.pos ?? { x: window.innerWidth - w - 16, y: Math.max(8, Math.round((window.innerHeight - h) / 2)) };
+    const p = saved?.pos ?? initialPos ?? { x: window.innerWidth - w - 16, y: Math.max(8, Math.round((window.innerHeight - h) / 2)) };
     setPos({ x: Math.max(0, Math.min(p.x, window.innerWidth - 80)), y: Math.max(0, Math.min(p.y, window.innerHeight - 60)) });
     setMinimized(false); setMaximized(false);
-  }, [open, width, height, storageKey]);
+  }, [open, width, height, storageKey, initialPos?.x, initialPos?.y]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const persist = useCallback((p: Pos | null, s: { w: number; h: number } | null) => {
     if (!storageKey || !p || !s) return;

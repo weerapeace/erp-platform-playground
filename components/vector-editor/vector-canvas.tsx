@@ -103,8 +103,12 @@ type Props = {
   onAnchorClick?: (vid: string, at: { x: number; y: number }, key: string | null, alt: boolean) => void;
   /** กรรไกร: คลิกบนเส้น (index ใน scene.items + พิกัดเอกสาร) */
   onScissors?: (itemIndex: number, at: { x: number; y: number }) => void;
-  /** พรีวิวจาง ๆ (พิกัดเอกสาร) เช่น เครื่องมือโรงงานก่อนกดใช้ */
-  overlay?: { color: string; d: string }[] | null;
+  /** พรีวิวบนผ้าใบ (พิกัดเอกสาร) — เส้นจาง ๆ เช่น เครื่องมือโรงงานก่อนกดใช้ · fill = ระบายทึบ (พรีวิวแปลงรูป) · m = เมทริกซ์ของ d → เอกสาร */
+  overlay?: { color: string; d: string; fill?: boolean; m?: [number, number, number, number, number, number] }[] | null;
+  /** ดับเบิลคลิกรูป (เครื่องมือเลือก) — เช่น เปิดแผงแปลงรูปเป็นเส้น · at = จุดบนจอ */
+  onImageOpen?: (vid: string, at: { x: number; y: number }) => void;
+  /** คลิกขวาบนผ้าใบ — vid ของชิ้นใต้เมาส์ (null = ที่ว่าง) · at = จุดบนจอ */
+  onItemContext?: (vid: string | null, at: { clientX: number; clientY: number }) => void;
   /** มีด: ลากผ่ารูปทรงเสร็จ (จุดตามรอยมีด พิกัดเอกสาร) */
   onKnife?: (pts: { x: number; y: number }[]) => void;
   /** ปากกาวาดเสร็จ (พิกัดเอกสาร) */
@@ -369,8 +373,17 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     const toS = (b: Box): Box => [b[0] * v.s + v.tx, b[1] * v.s + v.ty, b[2] * v.s + v.tx, b[3] * v.s + v.ty];
     if (overlayRef.current.length) {
       ctx.save(); ctx.transform(v.s, 0, 0, v.s, v.tx, v.ty);
+      for (const o of overlayRef.current) {
+        if (!o.fill) continue;
+        ctx.save(); if (o.m) ctx.transform(...o.m);
+        ctx.globalAlpha = 1; ctx.fillStyle = o.color; ctx.fill(o.path, "evenodd"); ctx.restore();
+      }
       ctx.globalAlpha = 0.6; ctx.lineWidth = 1.2 / v.s; ctx.setLineDash([]);
-      for (const o of overlayRef.current) { ctx.strokeStyle = o.color; ctx.stroke(o.path); }
+      for (const o of overlayRef.current) {
+        if (o.fill) continue;
+        ctx.strokeStyle = o.color;
+        if (o.m) { ctx.save(); ctx.transform(...o.m); ctx.stroke(o.path); ctx.restore(); } else ctx.stroke(o.path);
+      }
       ctx.restore();
     }
     // ป้ายหน้า
@@ -659,7 +672,7 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
   // เปลี่ยนเครื่องมือกลางคัน = จบเส้นปากกาที่วาดค้าง
   useEffect(() => { if (p.tool !== "pen" && pen.current.length) { finishPen(false); requestUi(); } }, [p.tool, finishPen, requestUi]);
   useEffect(() => { requestUi(); }, [p.pathEdit, p.nodeSel, p.overlay, requestUi]);
-  const overlayPaths = useMemo(() => (p.overlay ?? []).map((o) => ({ color: o.color, path: new Path2D(o.d) })), [p.overlay]);
+  const overlayPaths = useMemo(() => (p.overlay ?? []).map((o) => ({ color: o.color, path: new Path2D(o.d), fill: !!o.fill, m: o.m })), [p.overlay]);
   const overlayRef = useRef(overlayPaths);
   overlayRef.current = overlayPaths;
 
@@ -1013,9 +1026,19 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     const pt = local(e);
     const i = hitAt(pt.x, pt.y);
     if (i < 0) { if (props.current.isolate) props.current.onIsolate?.(null); return; }
+    const hitNode = sc.node(sc.items[i].vid);
+    if (hitNode?.type === "image" && props.current.onImageOpen) { props.current.onImageOpen(hitNode.vid, { x: e.clientX, y: e.clientY }); return; }
     const target = sc.pickTarget(sc.items[i].vid, "group", props.current.isolate);
     const n = sc.node(target);
     if (n && n.children.length) props.current.onIsolate?.(n.vid);
+  };
+  const onContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const sc = props.current.scene, cb = props.current.onItemContext;
+    if (!sc || !cb) return;
+    const pt = local(e);
+    const i = hitAt(pt.x, pt.y);
+    cb(i < 0 ? null : sc.items[i].vid, { clientX: e.clientX, clientY: e.clientY });
   };
 
   useEffect(() => () => {
@@ -1028,7 +1051,7 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     <div ref={wrap} className={`absolute inset-0 select-none overflow-hidden ${p.className ?? ""}`} style={{ touchAction: "none", overscrollBehavior: "contain" }}
       onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
       onPointerLeave={() => { if (!drag.current && lastHover.current) { lastHover.current = null; props.current.onHover?.(null); } }}
-      onDoubleClick={onDoubleClick} onContextMenu={(e) => e.preventDefault()}
+      onDoubleClick={onDoubleClick} onContextMenu={onContextMenu}
       role="application" aria-label="ผ้าใบ Vector Editor">
       <canvas ref={front} className="pointer-events-none absolute left-0 top-0" style={{ transformOrigin: "0 0", willChange: "transform" }} />
       <canvas ref={dragCv} className="pointer-events-none absolute left-0 top-0" style={{ transformOrigin: "0 0", display: "none", willChange: "transform" }} />

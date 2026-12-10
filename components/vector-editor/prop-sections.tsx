@@ -14,7 +14,6 @@ import type { useStyleActions } from "./use-style-actions";
 import type { usePathActions } from "./use-path-actions";
 import type { useCanvasTools } from "./use-canvas-tools";
 import { FACTORY_TOOL_ACTIONS } from "@/lib/vector-editor/leather";
-import { TRACE_PRESETS } from "@/lib/vector-editor/trace-color";
 import type { PathEdit } from "./vector-canvas";
 import { apply } from "@/lib/vector-editor/geometry";
 import { measureScene, type MeasureResult } from "@/lib/vector-editor/measure";
@@ -42,6 +41,8 @@ type Props = {
   tools?: ReturnType<typeof useCanvasTools> | null;
   /** แปลงข้อความที่เลือกเป็นเส้น */
   onOutline?: () => void;
+  /** เปิดแผงแปลงรูปเป็นเส้น (รูปที่เลือก) */
+  onTraceImage?: () => void;
   pathEdit?: PathEdit | null;
   nodeSel?: string[];
   onNodeSel?: (keys: string[]) => void;
@@ -52,8 +53,7 @@ export const focusPropField = (field: "rotate" | "w") => window.dispatchEvent(ne
 
 const colorOf = (p: SceneItem["fill"]) => (p && p.kind === "color" ? p.v : p ? "ไล่สี" : null);
 
-export function PropSections({ scene, selection, missingFonts, rev, edit, style, onEditText, onFindReplace, paths, pathEdit, nodeSel = [], onNodeSel, onOutline, tools }: Props) {
-  const [tracePreset, setTracePreset] = useState(TRACE_PRESETS[0].key);
+export function PropSections({ scene, selection, missingFonts, rev, edit, style, onEditText, onFindReplace, paths, pathEdit, nodeSel = [], onNodeSel, onOutline, onTraceImage, tools }: Props) {
   const brandSwatches = useBrandSwatches(!!style);
   const [pick, setPick] = useState<string | null>(null);
   const [replTo, setReplTo] = useState("#1C1C1B");
@@ -306,10 +306,8 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
       <div className="space-y-2">
         {tools.selImage && (
           <div className="space-y-1.5 rounded-md bg-[#FAFAF8] p-2">
-            <div className="text-[11px] font-medium text-[#4A4A46]">แปลงรูปนี้เป็นเส้น (วางทับตรงที่เดิม · รูปเดิมซ่อนไว้)</div>
-            <div className="flex flex-wrap gap-1">{TRACE_PRESETS.map((p) => <button key={p.key} type="button" title={p.hint} onClick={() => setTracePreset(p.key)} className={`h-6 rounded-full border px-2 text-[11px] ${tracePreset === p.key ? "border-[#2B55C8] bg-[#EEF3FF] text-[#2B55C8]" : "border-[#E6E5E1] text-[#6B6B66]"}`}>{p.th}</button>)}</div>
-            {tools.tracing ? <div className="text-[11px] text-[#2B55C8]">กำลังแปลง… {tools.tracing}</div>
-              : <Act icon="wand" label="แปลงเป็นเส้นตรงนี้" onClick={() => void tools.traceSelected(tracePreset)} />}
+            <div className="text-[11px] font-medium text-[#4A4A46]">แปลงรูปนี้เป็นเส้น (ดูผลบนผ้าใบก่อนกดใช้ · รูปเดิมซ่อนไว้)</div>
+            {onTraceImage && <Act icon="wand" label="เปิดแผงแปลงรูป…" onClick={onTraceImage} />}
           </div>
         )}
         <div className="flex flex-wrap gap-1">

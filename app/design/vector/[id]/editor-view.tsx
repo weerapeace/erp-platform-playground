@@ -32,6 +32,9 @@ import { ToneChip } from "@/components/tone-chip";
 import { deleteVectorFile, getVectorFile, restoreVectorFile, saveVectorImportMeta, setVectorJobStatus, updateVectorFile, uploadVectorBlob, vectorThumbUrl } from "@/lib/vector-editor/client";
 import { HistoryPanel } from "@/components/vector-editor/history-panel";
 import { useCanvasTools } from "@/components/vector-editor/use-canvas-tools";
+import { useImageTrace } from "@/components/vector-editor/use-image-trace";
+import { ImageTracePanel } from "@/components/vector-editor/image-trace-panel";
+import { useContextMenu } from "@/components/context-menu";
 import { usePathActions } from "@/components/vector-editor/use-path-actions";
 import { clearDraft, draftKey, loadDraft, saveDraft, type VectorDraft } from "@/lib/vector-editor/draft-store";
 import { sceneToSvgText, versionFileName } from "@/lib/vector-editor/save";
@@ -319,7 +322,10 @@ export function VectorEditorView({ id }: { id: string }) {
   }, [scene]);
   // ── แก้เส้น/จุดโหนด (เซสชัน 6a) ──
   const paths = usePathActions({ scene, history, refresh, selection, setSelection, isolate, toast });
-  const tools = useCanvasTools({ scene, history, refresh, selection, setSelection, toast, rev, imageUrl: (href) => urls?.get(href.slice("vector-img:".length)) });
+  const tools = useCanvasTools({ scene, history, refresh, selection, setSelection, toast, rev });
+  const imageUrlOf = useCallback((href: string) => urls?.get(href.slice("vector-img:".length)), [urls]);
+  const trace = useImageTrace({ scene, history, refresh, setSelection, toast, imageUrl: imageUrlOf });
+  const ctxMenu = useContextMenu();
   const [nodeSel, setNodeSel] = useState<string[]>([]);
   const nodeTool = tool === "direct" || tool === "anchor" || tool === "scissors" || tool === "pen";
   const pathEdit = useMemo(() => (canEdit && !file?.deleted_at && nodeTool && selection.length === 1 ? paths.pathOf(selection[0]) : null),
@@ -452,6 +458,7 @@ export function VectorEditorView({ id }: { id: string }) {
     if (t === "group") edit.group();
     else if (t === "clone") edit.duplicate();
     else if (t === "align") { showProps(); if (!selection.length) toast.info("เลือกชิ้นก่อน แล้วกดปุ่มจัดชิดในแผงคุณสมบัติ"); }
+    else if (t === "trace") { const v = tools.selImage; if (v) void trace.openFor(v, null); else toast.info("เลือกรูปบนผ้าใบก่อน แล้วกดไม้กายสิทธิ์ (หรือดับเบิลคลิกที่รูป)"); }
     else if (t === "stitch" || t === "notch" || t === "punch") { showProps(); tools.setFactory(t); if (!selection.length) toast.info("เลือกเส้นขอบชิ้นงานบนผ้าใบ แล้วปรับค่าในแผงคุณสมบัติ"); }
     else if (t === "rotate" || t === "scale") { showProps(); if (selection.length) focusPropField(t === "rotate" ? "rotate" : "w"); else toast.info("เลือกชิ้นก่อน"); }
   };
@@ -676,7 +683,14 @@ export function VectorEditorView({ id }: { id: string }) {
           onAnchorClick={(vid, at, key, alt) => { if (key && alt) paths.toggleNodeSmooth(vid, [key]); else if (key) { if (paths.deleteNodes(vid, [key])) setNodeSel([]); } else { const k = paths.addNodeAt(vid, at.x, at.y); if (k) setNodeSel([k]); } }}
           onScissors={canEdit ? (i, at) => { const v = scene?.items[i]?.vid; if (v) paths.scissorsAt(v, at.x, at.y); } : undefined}
           onKnife={canEdit ? (pts) => { void paths.knife(pts); } : undefined}
-          overlay={canEdit ? tools.preview : null}
+          overlay={canEdit ? (trace.overlay ?? tools.preview) : null}
+          onImageOpen={canEdit && !file?.deleted_at ? (vid, at) => { void trace.openFor(vid, at); } : undefined}
+          onItemContext={canEdit && !file?.deleted_at ? (vid, at) => {
+            const n = vid ? scene?.node(vid) : null;
+            if (!n || n.type !== "image") return;
+            setSelection([n.vid]);
+            ctxMenu.open(at, [{ key: "trace", label: "แปลงเป็นเส้น…", icon: "wand", onSelect: () => { void trace.openFor(n.vid, { x: at.clientX, y: at.clientY }); } }], { title: n.name });
+          } : undefined}
           onPen={(nodes, closed, cont) => { paths.penCommit(nodes, closed, cont); }}
           onTextAt={canEdit && !file?.deleted_at ? onTextAt : undefined}
           onTransformCommit={canEdit && !file?.deleted_at ? (vids, m, kind) => edit.transformBy(vids, m, kind) : undefined}
@@ -760,7 +774,7 @@ export function VectorEditorView({ id }: { id: string }) {
 
   const propsPanel = <PropSections scene={scene} selection={selection} missingFonts={unresolved} rev={rev} edit={canEdit && !file?.deleted_at ? edit : null}
     style={canEdit && !file?.deleted_at ? style : null}
-    paths={canEdit && !file?.deleted_at ? paths : null} pathEdit={pathEdit} nodeSel={nodeSel} onNodeSel={setNodeSel} onEditText={(vid) => setTextModal({ at: null, vid, initial: style.readText(vid) })} onFindReplace={() => setFindOpen(true)} onOutline={canEdit && !file?.deleted_at ? outlineSel : undefined} tools={canEdit && !file?.deleted_at ? tools : null} />;
+    paths={canEdit && !file?.deleted_at ? paths : null} pathEdit={pathEdit} nodeSel={nodeSel} onNodeSel={setNodeSel} onEditText={(vid) => setTextModal({ at: null, vid, initial: style.readText(vid) })} onFindReplace={() => setFindOpen(true)} onOutline={canEdit && !file?.deleted_at ? outlineSel : undefined} onTraceImage={tools.selImage ? () => { void trace.openFor(tools.selImage!, null); } : undefined} tools={canEdit && !file?.deleted_at ? tools : null} />;
 
   const pagesPanel = (
     <div className="space-y-0.5 px-1.5">
@@ -1005,6 +1019,8 @@ export function VectorEditorView({ id }: { id: string }) {
     return (
       <>
         {fontCss && <style>{fontCss}</style>}
+        <ImageTracePanel t={trace} phone={phone} />
+        {ctxMenu.element}
         {file && <FileActivityModal open={activityOpen} phone={phone} onClose={() => setActivityOpen(false)} fileId={file.id} fileName={file.name} />}
         {file && <ApprovalModal open={approvalOpen} phone={phone} onClose={() => setApprovalOpen(false)} fileId={file.id} fileName={file.name} versionId={current?.id ?? null} canEdit={canEdit && !file.deleted_at} makeMockup={makeMockup}
           onChanged={() => { void getVectorFile(file.id).then(setFile).catch(() => {}); }} />}
