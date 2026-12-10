@@ -388,7 +388,11 @@ export async function runTaskTool(ctx: AiConnectCtx, name: TaskToolName, args: R
     const miss = new Set(items.filter((i) => !i.ok).map((i) => i.key));
     const products = ((pRows ?? []) as Record<string, unknown>[]).map((p) => {
       const id = String(p.id);
-      const mine = skus.filter((s) => s.parent_sku_id === id);
+      // งานเพิ่มสี/แก้ไขสี: SKU ของงานเท่านั้น (ตัวเดียวกับที่ตัวเช็กใช้ · lib/task-readiness-server scope)
+      const scope = fr.parents.find((x) => x.id === id)?.scope;
+      const tg = new Set(scope && scope.mode !== "new" ? scope.targets : []);
+      const mineAll = skus.filter((s) => s.parent_sku_id === id);
+      const mine = tg.size ? mineAll.filter((s) => tg.has(String(s.code).toUpperCase().replace(/\s+/g, ""))) : mineAll;
       const plan: Record<string, unknown>[] = [];
       if (miss.has("desc")) plan.push({ item: "รายละเอียดสินค้า / Description", action: "write_text", how: "get_product + get_product_images → preview → save_product_text" });
       if (miss.has("color")) {
@@ -426,6 +430,9 @@ export async function runTaskTool(ctx: AiConnectCtx, name: TaskToolName, args: R
       if (miss.has("img")) plan.push({ item: "รูปสินค้า / Photos", action: "cannot", why: "needs real photos — upload in the ERP", erp_link: productUrl(id) });
       if (miss.has("price")) plan.push({ item: "ราคา / Prices", action: "cannot", why: "prices are set by staff in the ERP", erp_link: productUrl(id) });
       if (miss.has("sku")) plan.push({ item: "SKU", action: "cannot", why: "create SKUs in the ERP", erp_link: productUrl(id) });
+      if (miss.has("upd_parent_img") || miss.has("upd_sku_img")) plan.push({ item: "รูปที่แก้ / Edited photos", action: "cannot", why: "edit-colour task: replace the photos in the ERP (old ones stay in version history)", erp_link: productUrl(id) });
+      if (miss.has("upd_desc")) plan.push({ item: "รายละเอียดที่แก้ / Updated description", action: "write_text", how: "edit-colour task: update the description to match the change — get_product → preview → save_product_text" });
+      if (scope && scope.mode === "add_color" && !tg.size) plan.push({ item: "SKU สีใหม่ / New colour SKUs", action: "cannot", why: "add-colour task has no new-colour SKU yet — tick the SKUs on the task or put the colour code in the task title", erp_link: taskUrl(task.id) });
       return {
         parent_id: id, code: p.code, name: p.name_th, erp_link: productUrl(id),
         current: {
