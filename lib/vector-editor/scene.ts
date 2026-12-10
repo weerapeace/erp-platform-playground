@@ -14,6 +14,7 @@
  * ใช้ที่: components/vector-editor/vector-canvas.tsx · app/design/vector/[id]/editor-view.tsx · หน้าวัดความลื่น /design/vector/bench
  */
 import type { VNodeType, VTreeNode } from "./import-svg";
+import { parsePath, type SubPath } from "./path-model";
 import { apply, boxEmpty, EMPTY_BOX, IDENT, inv, isIdent, matScale, matToString, mul, parseTransform, pathBounds, shapeToPath, unionBox, xfBox, type Box, type Mat } from "./geometry";
 
 export type ClipChain = { paths: { p: Path2D; m: Mat; rule: CanvasFillRule }[]; parent: ClipChain | null; id: number };
@@ -391,6 +392,22 @@ export class VectorScene {
   }
 
   // ───────────── อ่านข้อมูล ─────────────
+  /** จุดยึดของชิ้น (พิกัดเอกสาร · x,y สลับกัน) — ใช้ดูดติดจุด · รูป/ข้อความ = มุม 4 + กลาง */
+  anchorsOf(it: SceneItem, out: number[], max = Infinity): void {
+    const el = this.node(it.vid)?.el, tag = el ? localName(el) : "";
+    const d = !el || it.kind !== "path" ? null : tag === "path" ? el.getAttribute("d") : shapeToPath(tag, (k) => el.getAttribute(k));
+    if (d) {
+      let subs: SubPath[] = [];
+      try { subs = parsePath(d); } catch { subs = []; }
+      for (const sp of subs) for (const n of sp.nodes) { if (out.length >= max) return; const [x, y] = apply(it.m, n.x, n.y); out.push(x, y); }
+      if (tag === "ellipse" || tag === "circle") { const b = it.bb; out.push((b[0] + b[2]) / 2, (b[1] + b[3]) / 2); }
+      return;
+    }
+    const b = it.bb;
+    if (boxEmpty(b)) return;
+    out.push(b[0], b[1], b[2], b[1], b[2], b[3], b[0], b[3], (b[0] + b[2]) / 2, (b[1] + b[3]) / 2);
+  }
+
   node(vid: string | null | undefined): SceneNode | null { return vid ? this.nodes.get(vid) ?? null : null; }
   /** กรอบของชิ้น (พิกัดเอกสาร · รวมระยะลากชั่วคราว) — ไม่นับลูกที่ซ่อน */
   boxOf(vid: string, includeHidden = false): Box {

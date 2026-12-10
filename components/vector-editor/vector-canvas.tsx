@@ -16,7 +16,7 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRe
 import { wheelAction, isTypingTarget } from "@/lib/board-kit";
 import { apply, boxEmpty, inv, mul, type Box, type Mat } from "@/lib/vector-editor/geometry";
 import { polygonPoints, rotateAt, scaleAt } from "@/lib/vector-editor/scene-edit";
-import { rulerStep, snapMove, snapTargets, type SnapGuide, type SnapTargets } from "@/lib/vector-editor/snap";
+import { pointGrid, rulerStep, snapMove, snapPoints, snapTargets, type PointGrid, type SnapGuide, type SnapTargets } from "@/lib/vector-editor/snap";
 import { hitTest, marqueeHits, renderItems, type View, type VectorScene } from "@/lib/vector-editor/scene";
 import { cloneSubs, node as pnode, reverseSub, transformSubs, type PNode, type SubPath } from "@/lib/vector-editor/path-model";
 
@@ -41,6 +41,13 @@ export function constrainDraw(shape: DrawShape, x: number, y: number, cx: number
 }
 export type WheelMode = "zoom" | "pan";
 export type Guides = { x: number[]; y: number[] };
+/** จุดยึดของทุกชิ้นที่มองเห็น (ไม่เกิน 60,000 จุด) + มุม/กลางหน้า — เป้าดูดติดจุด */
+function anchorTargets(sc: VectorScene, keep: (it: VectorScene["items"][number]) => boolean): number[] {
+  const out: number[] = [], pg = sc.page;
+  out.push(pg[0], pg[1], pg[2], pg[1], pg[2], pg[3], pg[0], pg[3], (pg[0] + pg[2]) / 2, (pg[1] + pg[3]) / 2);
+  for (const it of sc.items) { if (out.length >= 120000) break; if (!it.hidden && keep(it)) sc.anchorsOf(it, out, 120000); }
+  return out;
+}
 const RULER = 18;
 export const ZOOM_MIN_PCT = 1;
 export const ZOOM_MAX_PCT = 6400;
@@ -135,13 +142,13 @@ type Props = {
 
 type Drag =
   | { kind: "pan"; x: number; y: number; tx: number; ty: number }
-  | { kind: "move"; x: number; y: number; vids: string[]; started: boolean; dx: number; dy: number; shift: boolean; /** ดูดติด: กรอบเดิม + เป้า + เส้นนำ */ box0?: Box; snapT?: SnapTargets; guides?: SnapGuide[] }
+  | { kind: "move"; x: number; y: number; vids: string[]; started: boolean; dx: number; dy: number; shift: boolean; /** ดูดติด: กรอบเดิม + เป้า + เส้นนำ */ box0?: Box; snapT?: SnapTargets; guides?: SnapGuide[]; ptG?: PointGrid; refs?: number[]; ptHit?: [number, number] | null }
   | { kind: "marquee"; x: number; y: number; cx: number; cy: number; add: boolean; zoom: boolean; /** เครื่องมือข้อความ (vid ข้อความที่คลิกโดน หรือ "") */ text?: string }
   | { kind: "measure"; x: number; y: number; cx: number; cy: number }
   | { kind: "draw"; shape: DrawShape; x: number; y: number; cx: number; cy: number; shift: boolean; alt: boolean }
   | { kind: "xf"; mode: "scale" | "rotate"; handle: Handle; x: number; y: number; vids: string[]; box: Box; started: boolean; m: Mat; info: string }
   | { kind: "pinch"; d: number; mx: number; my: number; s: number; tx: number; ty: number }
-  | { kind: "node"; x: number; y: number; vid: string; keys: string[]; handle: { si: number; ni: number; side: "i" | "o" } | null; base: SubPath[]; preview: SubPath[] | null; alt: boolean }
+  | { kind: "node"; x: number; y: number; vid: string; keys: string[]; handle: { si: number; ni: number; side: "i" | "o" } | null; base: SubPath[]; preview: SubPath[] | null; alt: boolean; ptG?: PointGrid | null; ptHit?: [number, number] | null }
   | { kind: "pen"; idx: number }
   | { kind: "guide"; axis: "x" | "y"; at: number; idx: number | null; over: boolean }
   | { kind: "knife"; pts: [number, number][]; /** Shape Builder (ไม่ใช่มีด) */ sb?: boolean; alt?: boolean };
@@ -486,6 +493,13 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
       const ux = (d.cx - d.x) / v.s * sc.mmPerUnit, uy = (d.cy - d.y) / v.s * sc.mmPerUnit;
       const dist = Math.hypot(ux, uy), ang = (Math.atan2(-uy, ux) * 180) / Math.PI;
       pill(ctx, `${fmtMm(dist)} มม. · ${Math.round(ang)}° · กว้าง ${fmtMm(Math.abs(ux))} สูง ${fmtMm(Math.abs(uy))}`, (d.x + d.cx) / 2, (d.y + d.cy) / 2 + 12, "#8A5A00");
+    }
+    if ((d?.kind === "move" || d?.kind === "node") && d.ptHit) {
+      const v = view.current, x = d.ptHit[0] * v.s + v.tx, y = d.ptHit[1] * v.s + v.ty;
+      ctx.save(); ctx.strokeStyle = "#E0338A"; ctx.fillStyle = "#fff"; ctx.lineWidth = 1.5; ctx.setLineDash([]);
+      ctx.fillRect(x - 4, y - 4, 8, 8); ctx.strokeRect(x - 4, y - 4, 8, 8);
+      ctx.font = "11px system-ui, sans-serif"; ctx.fillStyle = "#E0338A"; ctx.fillText("จุด", x + 7, y - 6);
+      ctx.restore();
     }
     if (d?.kind === "move" && d.started && d.guides?.length) {
       const v = view.current, { w, h } = size.current;
@@ -966,6 +980,18 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
       const v = view.current, im = inv(pe.m);
       let ddx = (pt.x - d.x) / v.s, ddy = (pt.y - d.y) / v.s;
       if (e.shiftKey && !d.handle) { const a = Math.round(Math.atan2(ddy, ddx) / (Math.PI / 4)) * (Math.PI / 4), len = Math.hypot(ddx, ddy) * Math.cos(Math.atan2(ddy, ddx) - a); ddx = Math.cos(a) * len; ddy = Math.sin(a) * len; }
+      // ดูดติดจุด: จุดที่ลากดูดเข้าหาจุดยึดของชิ้นอื่น/จุดอื่นในเส้นเดียวกัน (Ctrl ค้าง = ปิด)
+      d.ptHit = null;
+      const sc0 = props.current.scene;
+      if (!d.handle && d.keys.length && sc0 && props.current.snap !== false && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        if (d.ptG === undefined) {
+          const pts = anchorTargets(sc0, (it) => it.vid !== d.vid), sel = new Set(d.keys);
+          d.base.forEach((sp, si) => sp.nodes.forEach((n, ni) => { if (!sel.has(`${si}:${ni}`)) { const [x, y] = apply(pe.m, n.x, n.y); pts.push(x, y); } }));
+          d.ptG = pointGrid(pts, 12 / v.s);
+        }
+        const [si, ni] = d.keys[0].split(":").map(Number), n0 = d.base[si]?.nodes[ni];
+        if (n0 && d.ptG) { const r = snapPoints(apply(pe.m, n0.x, n0.y), ddx, ddy, d.ptG, 6 / v.s); if (r.hit) { ddx = r.dx; ddy = r.dy; d.ptHit = r.hit; } }
+      }
       const lx = im[0] * ddx + im[2] * ddy, ly = im[1] * ddx + im[3] * ddy;
       const subs = cloneSubs(d.base);
       if (d.handle) {
@@ -1039,6 +1065,12 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
           d.vids.forEach(add);
           d.box0 = sc.boxOfMany(d.vids);
           d.snapT = snapTargets([sc.page, ...sc.items.filter((it) => !it.hidden && !moving.has(it.vid)).map((it) => it.bb)], 30000, props.current.guides);
+          // ดูดติดจุด: จุดยึดของชิ้นที่ลาก → จุดยึดของชิ้นอื่น (จำกัด 60,000 จุดกันช้า)
+          d.ptG = pointGrid(anchorTargets(sc, (it) => !moving.has(it.vid)), 12 / view.current.s);
+          const refs: number[] = [], b0 = d.box0;
+          for (const it of sc.items) if (moving.has(it.vid) && !it.hidden) sc.anchorsOf(it, refs, 4000);
+          refs.push(b0[0], b0[1], b0[2], b0[1], b0[2], b0[3], b0[0], b0[3], (b0[0] + b0[2]) / 2, (b0[1] + b0[3]) / 2);
+          d.refs = refs;
         }
       }
       if (e.shiftKey) { // ล็อกแนว 0 / 45 / 90°
@@ -1047,11 +1079,12 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
         dxp = Math.round(Math.cos(ang) * len); dyp = Math.round(Math.sin(ang) * len);
       }
       d.dx = dxp / view.current.s; d.dy = dyp / view.current.s;
-      d.guides = undefined;
+      d.guides = undefined; d.ptHit = null;
       if (d.box0 && d.snapT && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
-        // ดูดติด (กด Ctrl ค้าง = ปิดชั่วคราว)
-        const r = snapMove(d.box0, d.dx, d.dy, d.snapT, 6 / view.current.s);
-        d.dx = r.dx; d.dy = r.dy; d.guides = r.guides;
+        // ดูดติด (กด Ctrl ค้าง = ปิดชั่วคราว) — จุดชนจุดก่อน แล้วค่อยขอบ/กลางกรอบ
+        const pr = d.ptG && d.refs ? snapPoints(d.refs, d.dx, d.dy, d.ptG, 6 / view.current.s) : null;
+        if (pr?.hit) { d.dx = pr.dx; d.dy = pr.dy; d.ptHit = pr.hit; }
+        else { const r = snapMove(d.box0, d.dx, d.dy, d.snapT, 6 / view.current.s); d.dx = r.dx; d.dy = r.dy; d.guides = r.guides; }
         dxp = d.dx * view.current.s; dyp = d.dy * view.current.s;
       }
       const dc = dragCv.current;

@@ -47,3 +47,33 @@ export function snapMove(box0: Box, dx: number, dy: number, t: SnapTargets, tol:
   if (by) { dy += by.d; guides.push({ axis: "y", at: by.at }); }
   return { dx, dy, guides };
 }
+
+/**
+ * ดูดติดจุด (Snap to Point แบบ Illustrator): จุดยึดของชิ้นที่ลาก ดูดเข้าหาจุดยึด/มุม/กลางของชิ้นอื่น
+ *   เก็บจุดเป้าเป็นตาราง (grid) ขนาดช่อง = cell → ค้นแค่ 9 ช่องรอบจุด เร็วแม้มีหลายหมื่นจุด
+ */
+export type PointGrid = { cell: number; map: Map<string, number[]> };
+export function pointGrid(pts: ArrayLike<number>, cell: number): PointGrid {
+  const map = new Map<string, number[]>(), c = Math.max(cell, 1e-9);
+  for (let i = 0; i + 1 < pts.length; i += 2) {
+    const k = `${Math.floor(pts[i] / c)},${Math.floor(pts[i + 1] / c)}`;
+    const b = map.get(k); if (b) b.push(pts[i], pts[i + 1]); else map.set(k, [pts[i], pts[i + 1]]);
+  }
+  return { cell: c, map };
+}
+/** จุดอ้างอิง refs (x,y สลับกัน) + ระยะลาก → ระยะหลังดูด + จุดที่ดูดติด (null = ไม่มีจุดในระยะ tol) */
+export function snapPoints(refs: ArrayLike<number>, dx: number, dy: number, g: PointGrid, tol: number): { dx: number; dy: number; hit: [number, number] | null } {
+  let bd = tol, hit: [number, number] | null = null, bdx = 0, bdy = 0;
+  for (let i = 0; i + 1 < refs.length; i += 2) {
+    const x = refs[i] + dx, y = refs[i + 1] + dy, cx = Math.floor(x / g.cell), cy = Math.floor(y / g.cell);
+    for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) {
+      const b = g.map.get(`${cx + ox},${cy + oy}`);
+      if (!b) continue;
+      for (let j = 0; j < b.length; j += 2) {
+        const dd = Math.hypot(b[j] - x, b[j + 1] - y);
+        if (dd <= bd) { bd = dd; hit = [b[j], b[j + 1]]; bdx = b[j] - x; bdy = b[j + 1] - y; }
+      }
+    }
+  }
+  return hit ? { dx: dx + bdx, dy: dy + bdy, hit } : { dx, dy, hit: null };
+}

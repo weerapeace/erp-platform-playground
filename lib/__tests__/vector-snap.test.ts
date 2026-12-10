@@ -40,3 +40,21 @@ describe("ไม้บรรทัด", () => {
     expect(rulerStep(200)).toBe(0.5);
   });
 });
+
+import { pointGrid, snapPoints } from "@/lib/vector-editor/snap";
+describe("ดูดติดจุด", () => {
+  const g = pointGrid([0, 0, 100, 50, 300, 300], 12);
+  it("จุดในระยะ = ดูดเข้าจุดที่ใกล้สุด", () => {
+    const r = snapPoints([10, 10], 88, 37, g, 6);
+    expect(r.hit).toEqual([100, 50]);
+    expect(r.dx).toBeCloseTo(90); expect(r.dy).toBeCloseTo(40);
+  });
+  it("ไกลเกิน tol = ไม่ดูด", () => {
+    const r = snapPoints([10, 10], 50, 50, g, 6);
+    expect(r.hit).toBeNull(); expect(r.dx).toBe(50);
+  });
+  it("หลายจุดอ้างอิง เลือกคู่ที่ใกล้สุด", () => {
+    const r = snapPoints([0, 0, 200, 200], 98, 98, g, 6);
+    expect(r.hit).toEqual([300, 300]);
+  });
+});
