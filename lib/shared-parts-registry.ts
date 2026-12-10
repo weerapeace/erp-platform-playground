@@ -1822,6 +1822,15 @@ export const SHARED_PARTS: SharedPart[] = [
     what: "แผงเลือกสีแบบลากได้ + ช่องรหัสสี ใช้ง่ายกว่าช่องสีของเบราว์เซอร์ · สีที่ใช้ล่าสุด 8 สี (จำในเครื่อง) · 💧 ดูดสีจากจอ (Chrome/Edge)",
   },
   {
+    key: "color-family-picker", label: "เลือกสีแบบแม่สี → เฉดย่อย", code: "ColorFamilyPicker · useColorFamilies · lib/color-families", category: "input",
+    source: { path: "components/color-picker/family-picker", names: ["ColorFamilyPicker"] },
+    what: "กดแม่สี (ทอง · เงิน · น้ำตาล · แดง …) แล้วกางเฉดย่อยให้เลือก · เปิดโทนของสีปัจจุบันให้เอง · ปุ่ม \"เลือกเอง\" = จานสีเดิม ส่งค่าตอนปล่อยเมาส์ (ไม่รัวระหว่างลาก) · ชุดสี hardware (โทนโลหะ) / edge (เพ้นท์ขอบ) / general · แอดมินแก้ชุดสีได้ที่ /admin/color-families (china_app_settings color_families · audit)",
+    when: "เลือกสีจากชุดสีที่ตั้งไว้ เช่น สีอะไหล่ · สีเพ้นท์ขอบ · สีพื้นของชิ้น (แผนวางผ้า ผ่าน HardwareEditor) · ชุดใหม่ = เพิ่มใน COLOR_FAMILY_SETS",
+    notWhen: "เลือกชื่อสีจากพจนานุกรมสีสินค้า (สีของ SKU) ใช้ OptionPicker kind สี · จานสีอิสระล้วน ใช้ ColorInput",
+    doc: "color-families.md",
+    note: "อ่านชุดสี: products.view หรือ fabric_lay.view · แก้ชุดสี: app.settings",
+  },
+  {
     key: "text-style-control", label: "ตั้งค่าตัวอักษร", code: "TextStyleControl · lib/text-style", category: "input",
     source: { path: "components/text-style-control" },
     what: "แถบไอคอนแถวเดียว กดแล้วมีเมนูให้เลือก: ฟอนต์ · ขนาด 6-25 px · หนา/เอียง/ขีดเส้นใต้/ขีดฆ่า · สีตัวอักษรทุกสี · ไฮไลต์ทุกสี · จัดซ้าย/กลาง/ขวา · bullets/เลข · ปุ่มค่าเริ่มต้น (สีใช้ตัวเลือกสีกลาง มีสีล่าสุด+ดูดสี)",

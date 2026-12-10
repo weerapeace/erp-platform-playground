@@ -119,7 +119,7 @@ export function FabricAlbum({ onPick }: { onPick?: (f: FabricRow) => void }) {
                         {!ready ? "ยังไม่ตั้งสเกล" : left != null && left < 100 ? `เหลือ ~${left}%` : "ผ้าเต็มผืน"}
                       </span>
                     </div>
-                    {r.note && <div className="line-clamp-2 text-[11px] leading-snug text-amber-700" title={r.note}><Icon value="i:notes" size={11} className="mr-0.5 inline" />{r.note}</div>}
+                    {r.note && <div className="line-clamp-2 rounded-md bg-amber-50 px-1.5 py-0.5 text-xs leading-snug text-amber-800" title={r.note}><Icon value="i:notes" size={12} className="mr-0.5 inline" />{r.note}</div>}
                     {trash && <div className="text-[11px] text-slate-400">ลบเมื่อ {thaiDate(r.deleted_at)}</div>}
                     {!onPick && canEdit && (
                       <div className="flex gap-1.5 pt-1">

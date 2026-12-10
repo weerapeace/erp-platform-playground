@@ -9,7 +9,7 @@ import { useRef } from "react";
 import { ERPModal } from "@/components/modal";
 import { Icon } from "@/components/icon";
 import { useFileDrop } from "@/components/file-drop";
-import { EDGE_PRESETS, MAX_RESULTS, fillOf, hardwareOf, newId, type LayBag, type LayFill, type LayGroup, type LayHardware, type LayPiece, type LayResult } from "@/lib/fabric-lay";
+import { MAX_RESULTS, fillOf, hardwareOf, newId, type LayBag, type LayFill, type LayGroup, type LayHardware, type LayPiece, type LayResult } from "@/lib/fabric-lay";
 import { ColorInput } from "@/components/color-picker";
 import { FillEditor, HardwareEditor, useColorNames } from "./fill-editor";
 import { imgUrl } from "./shared";
@@ -72,7 +72,7 @@ export function BagStyleModal({ bag, pieces, defaults, groups, open, ro, onClose
           <HardwareEditor value={hw} ro={ro} inherited={!bag.hardware} onChange={(h) => onChange({ hardware: h ?? undefined })} />
           {bag.hardware && !ro && <button type="button" onClick={() => onChange({ hardware: undefined })} className="mt-1 text-[11px] text-indigo-600 hover:underline">กลับไปตามแบบตัด</button>}
           <div className="mb-1 mt-3 text-xs font-medium text-slate-600">สีเพ้นท์ขอบ (ทาขอบหนัง / ขอบชิ้น)</div>
-          <HardwareEditor value={bag.edge ?? null} ro={ro} presets={EDGE_PRESETS} fallbackEn="edge paint" onChange={(h) => onChange({ edge: h ?? undefined })} />
+          <HardwareEditor value={bag.edge ?? null} ro={ro} set="edge" fallbackEn="edge paint" onChange={(h) => onChange({ edge: h ?? undefined })} />
         </div>
       </div>
     </ERPModal>

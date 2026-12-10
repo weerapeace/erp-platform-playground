@@ -20,7 +20,7 @@ import { ErrorState, LoadingState } from "@/components/state-views";
 import { FullscreenStage, useFullscreenStage } from "@/components/fullscreen-stage";
 import { useCanvasZoom, zoomLabel } from "@/components/block-print/use-zoom";
 import {
-  BAG_COLORS, DEFAULT_AI_STYLE, EDGE_PRESETS, aiPrompt, withAutoNames, materialSummary, fillOf, hardwareOf, plainLetterMap, type LayFill, bagLetters, bagPieces, resolvePins, viewsOf, bagStatus, sizeName, sizeTabs, findFreeSpot, layIssues, newId, newItem, normRot, partLabel, pieceLocal, placeAll, polyBoxOf, sizeLabel,
+  BAG_COLORS, DEFAULT_AI_STYLE, aiPrompt, withAutoNames, materialSummary, fillOf, hardwareOf, plainLetterMap, type LayFill, bagLetters, bagPieces, resolvePins, viewsOf, bagStatus, sizeName, sizeTabs, findFreeSpot, layIssues, newId, newItem, normRot, partLabel, pieceLocal, placeAll, polyBoxOf, sizeLabel,
   type LayBag, type LayItem, type LayPiece, type LaySettings,
 } from "@/lib/fabric-lay";
 import { polyD, type Pt } from "@/lib/pattern-shape";
@@ -625,7 +625,7 @@ export function PlanEditor({ id }: { id: string }) {
                 <div className="flex flex-wrap items-center gap-2"><span className="w-24 shrink-0 text-xs text-slate-600">อะไหล่</span>
                   <HardwareEditor value={hardwareOf(b, patterns[b.pattern_id]?.defaults)} inherited={!b.hardware} onChange={(h) => aiColor(b, { hardware: h ?? undefined }, `สีอะไหล่ ${h?.th ?? "ตามแบบตัด"}`)} /></div>
                 <div className="flex flex-wrap items-center gap-2"><span className="w-24 shrink-0 text-xs text-slate-600">สีเพ้นท์ขอบ</span>
-                  <HardwareEditor value={b.edge ?? null} presets={EDGE_PRESETS} fallbackEn="edge paint" onChange={(h) => aiColor(b, { edge: h ?? undefined }, h ? `สีเพ้นท์ขอบ ${h.th}` : "ไม่ระบุสีเพ้นท์ขอบ")} /></div>
+                  <HardwareEditor value={b.edge ?? null} set="edge" fallbackEn="edge paint" onChange={(h) => aiColor(b, { edge: h ?? undefined }, h ? `สีเพ้นท์ขอบ ${h.th}` : "ไม่ระบุสีเพ้นท์ขอบ")} /></div>
                 <p className="text-[11px] text-slate-400">แก้สี = บันทึกลงแผนให้เอง · รูปและคำสั่งสร้างใหม่ตามสี · พลาดกด “ย้อนกลับ”</p>
               </div>
             )}

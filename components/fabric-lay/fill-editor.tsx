@@ -5,13 +5,14 @@
  *   วัตถุดิบ: ComponentPicker ของกลาง (components/material-picker) · เลือกแล้วเติมสีจากรูปวัตถุดิบให้เอง (ค่าเฉลี่ยกลางรูป)
  *   ใช้ที่: หน้าแบบตัด (ค่าเริ่มต้นของชิ้น) · การ์ดกระเป๋าในหน้าวางบนผ้า (เปลี่ยนเฉพาะใบ)
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { ColorInput, type ColorSwatch } from "@/components/color-picker";
+import { ColorFamilyPicker } from "@/components/color-picker/family-picker";
 import { ComponentPicker } from "@/components/material-picker";
 import { loadImageEl } from "@/components/image-crop-picker";
 import { apiFetch } from "@/lib/api";
 import { colorNamePalette, nearestColorName, rowToSwatchEntry } from "@/lib/color-swatch";
-import { HARDWARE_PRESETS, MAX_GROUPS, newId, type LayFill, type LayGroup, type LayHardware } from "@/lib/fabric-lay";
+import { MAX_GROUPS, newId, type LayFill, type LayGroup, type LayHardware } from "@/lib/fabric-lay";
 import { imgUrl } from "./shared";
 import { Icon } from "@/components/icon";
 import { Popover } from "@/components/popover";
@@ -120,43 +121,13 @@ export function FillEditor({ value, onChange, ro, compact, inherited, onEyedrop,
   );
 }
 
-/** สีอะไหล่ (หรือสีเพ้นท์ขอบ — presets={EDGE_PRESETS}): ปุ่มสีลัด + เลือกสีเอง · inherited = ค่าจากแบบตัด */
-export function HardwareEditor({ value, onChange, ro, inherited, presets = HARDWARE_PRESETS, fallbackEn = "metal" }: { value: LayHardware | null; onChange: (h: LayHardware | null) => void; ro?: boolean; inherited?: boolean; presets?: LayHardware[]; fallbackEn?: string }) {
+/** สีอะไหล่ (set="hardware") หรือสีเพ้นท์ขอบ (set="edge") — ใช้ตัวเลือกกลาง แม่สี → เฉดย่อย (ColorFamilyPicker) · inherited = ค่าจากแบบตัด */
+export function HardwareEditor({ value, onChange, ro, inherited, set = "hardware", fallbackEn = "metal" }: { value: LayHardware | null; onChange: (h: LayHardware | null) => void; ro?: boolean; inherited?: boolean; set?: "hardware" | "edge"; fallbackEn?: string }) {
   const { name } = useColorNames();
-  // เลือกสีเอง: ระหว่างลากในจานสียังไม่ส่งค่า — ปล่อยเมาส์ (หรือพิมพ์รหัสสีแล้วหยุด 0.5 วิ) ค่อยส่งครั้งเดียว (เจ้าของขอ 2026-12-10 · กันแจ้งผลเด้งรัว)
-  const [draft, setDraft] = useState<string | null>(null);
-  const pend = useRef<string | null>(null), down = useRef(false), timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const commit = useRef<(v: string) => void>(() => {});
-  commit.current = (v) => { const n = name(v); onChange({ color: v.toLowerCase(), th: n.th || "อื่น ๆ", en: n.en || fallbackEn }); };
-  const flush = useRef(() => {});
-  flush.current = () => { if (timer.current) clearTimeout(timer.current); const v = pend.current; pend.current = null; setDraft(null); if (v) commit.current(v); };
-  useEffect(() => {
-    const d = () => { down.current = true; };
-    const u = () => { down.current = false; if (pend.current) flush.current(); };
-    window.addEventListener("pointerdown", d, true); window.addEventListener("pointerup", u, true); window.addEventListener("pointercancel", u, true);
-    return () => { window.removeEventListener("pointerdown", d, true); window.removeEventListener("pointerup", u, true); window.removeEventListener("pointercancel", u, true); if (timer.current) clearTimeout(timer.current); };
-  }, []);
-  const pick = (v: string) => {
-    if (!/^#[0-9a-f]{6}$/i.test(v)) return;
-    setDraft(v); pend.current = v;
-    if (timer.current) clearTimeout(timer.current);
-    if (!down.current) timer.current = setTimeout(() => flush.current(), 500);
-  };
-  const shown = draft ? { color: draft, th: name(draft).th || "อื่น ๆ", en: "" } : value;
-  const custom = shown && !presets.some((p) => p.color === shown.color);
   return (
-    <div className="flex flex-wrap items-center gap-1 text-[11px]">
-      {presets.map((h) => (
-        <button key={h.color} type="button" disabled={ro} onClick={() => onChange(value?.color === h.color ? null : h)}
-          className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 ${value?.color === h.color ? "border-indigo-300 bg-indigo-50 text-indigo-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
-          <span className="h-3 w-3 rounded-full border border-slate-300" style={{ background: h.color }} />{h.th}
-        </button>
-      ))}
-      <span className={`inline-flex items-center gap-1 rounded-md border px-1 py-0.5 ${custom ? "border-indigo-300 bg-indigo-50" : "border-slate-200"} ${ro ? "pointer-events-none" : ""}`} title="เลือกสีเอง">
-        <ColorInput value={custom ? shown!.color : "#999999"} onChange={pick} allowText={false} />
-        <span className="text-slate-500">{custom ? shown!.th : "อื่น ๆ"}</span>
-      </span>
-      {inherited && value && <span className="text-slate-400">ตามแบบตัด</span>}
+    <div className="space-y-0.5">
+      <ColorFamilyPicker set={set} value={value} ro={ro} onChange={onChange} nameOf={(hex) => { const n = name(hex); return { th: n.th || "อื่น ๆ", en: n.en || fallbackEn }; }} />
+      {inherited && value && <div className="text-[11px] text-slate-400">ตามแบบตัด</div>}
     </div>
   );
 }

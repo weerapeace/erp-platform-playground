@@ -154,3 +154,8 @@
 
 - `LayBag.edge` = สีเพ้นท์ขอบต่อใบ (`EDGE_PRESETS` · เลือกสีเอง) → คำสั่ง AI (`aiPrompt` edge) · คำอธิบายใน JPEG ให้ AI · ใบตัดผ้า (บรรทัดวัสดุ) · ป๊อปตั้งสีกระเป๋า (BagStyleModal) · BagColorSummary
 - ป๊อปให้ AI: แก้สีอะไหล่ + สีเพ้นท์ขอบ (HardwareEditor มี `presets`) → `updateBag` + บันทึกแผนเองหลัง 0.8 วิ · แจ้งผลมีย้อนกลับ · รูป/คำสั่งสร้างใหม่ตาม `sigOf`
+
+## 2026-12-10 — สีแบบแม่สี → เฉดย่อย + โน้ตผ้าเด่นขึ้น
+
+- สีอะไหล่/สีเพ้นท์ขอบ ใช้ของกลาง `ColorFamilyPicker` (docs/color-families.md) ผ่าน `HardwareEditor set="hardware"|"edge"` · แอดมินแก้ชุดสีที่ /admin/color-families
+- การ์ดผ้าในอัลบั้ม (รวมป๊อปสร้างแผนใหม่) โน้ตเป็นแถบเหลืองเด่นขึ้น
