@@ -18,10 +18,11 @@ import { VectorPageLayout } from "@/components/vector-editor/vector-nav";
 import { loadRawImage, rawToDataUrl } from "@/lib/font-creator/client";
 import type { RawImage } from "@/lib/vector-editor/trace";
 import {
-  DEFAULT_PRESET, TRACE_PRESETS, buildTraceSvg, hasTransparency, qualityWarnings, traceRaster, resizeRaw,
+  DEFAULT_PRESET, TRACE_PRESETS, buildTraceSvg, hasTransparency, qualityWarnings, resizeRaw,
   type TraceResult, type TraceSettings,
 } from "@/lib/vector-editor/trace-color";
 import { uploadVectorBlob } from "@/lib/vector-editor/client";
+import { isTraceCancelled, traceInBackground, type TraceJob } from "@/lib/vector-editor/trace-run";
 import { CompareView, COMPARE_MODES, type CompareMode } from "./compare-view";
 
 const BORDER = "#E6E5E1";
@@ -51,6 +52,8 @@ function TraceInner({ canSave }: { canSave: boolean }) {
   const [withRef, setWithRef] = useState(true);
   const [saving, setSaving] = useState(false);
   const runId = useRef(0);
+  const jobRef = useRef<TraceJob | null>(null);
+  const [tracing, setTracing] = useState(false);
   const lastPush = useRef(0);
   const fileRef = useRef<HTMLInputElement>(null);
   const [history, setHistory] = useState<TraceSettings[]>([]);
@@ -76,20 +79,29 @@ function TraceInner({ canSave }: { canSave: boolean }) {
     return () => window.removeEventListener("paste", onPaste);
   }, [takeFile]);
 
-  /* แปลง (หน่วง 350ms หลังปรับค่า · งานเก่าที่ยังไม่จบ = ทิ้งผล) */
+  /* แปลงเบื้องหลัง (Web Worker · หน่วง 350ms หลังปรับค่า) · ปรับค่าใหม่ระหว่างแปลง = ยกเลิกงานเก่าทันที · กด "ยกเลิก" ได้ */
   useEffect(() => {
     if (!src) return;
     const id = ++runId.current;
-    const t = setTimeout(async () => {
-      setBusy("กำลังแปลง…"); setErr(null);
-      try {
-        const r = await traceRaster(src.img, s, (msg, pct) => { if (id === runId.current) setBusy(`${msg} ${pct}%`); });
-        if (id === runId.current) setRes(r);
-      } catch (e) { if (id === runId.current) setErr((e as Error).message); }
-      finally { if (id === runId.current) setBusy(null); }
+    jobRef.current?.cancel(); jobRef.current = null;
+    const t = setTimeout(() => {
+      setBusy("กำลังแปลง…"); setErr(null); setTracing(true);
+      const job = traceInBackground(src.img, s, (msg, pct) => { if (id === runId.current) setBusy(`${msg} ${pct}%`); });
+      jobRef.current = job;
+      job.promise
+        .then((r) => { if (id === runId.current) setRes(r); })
+        .catch((e) => { if (id === runId.current && !isTraceCancelled(e)) setErr((e as Error).message); })
+        .finally(() => { if (id === runId.current) { setBusy(null); setTracing(false); jobRef.current = null; } });
     }, 350);
     return () => clearTimeout(t);
   }, [src, s]);
+  useEffect(() => () => jobRef.current?.cancel(), []);
+  const cancelTrace = () => {
+    runId.current++;
+    jobRef.current?.cancel(); jobRef.current = null;
+    setBusy(null); setTracing(false);
+    toast.info(res ? "ยกเลิกแล้ว — ยังเห็นผลรอบก่อน · ปรับค่าเมื่อไรจะแปลงใหม่" : "ยกเลิกแล้ว — ปรับค่า (เช่น ลดจำนวนสี) แล้วจะแปลงใหม่");
+  };
 
   const svgUrl = useMemo(() => (res ? URL.createObjectURL(new Blob([res.svg], { type: "image/svg+xml" })) : null), [res]);
   useEffect(() => () => { if (svgUrl) URL.revokeObjectURL(svgUrl); }, [svgUrl]);
@@ -258,6 +270,7 @@ function TraceInner({ canSave }: { canSave: boolean }) {
     <div {...drop.zone("trace")} className="relative min-h-0 flex-1 bg-[#F4F4F2]">
       <CompareView srcUrl={src.url} svgUrl={svgUrl} width={src.img.width} height={src.img.height} mode={mode} zoom={phone ? "fit" : zoom} checker={checker} busy={busy} />
       {err && <div className="absolute left-3 top-3 rounded-lg bg-[#FDECEC] px-3 py-2 text-xs text-[#A32626]">{err}</div>}
+      {tracing && <button type="button" onClick={cancelTrace} className="absolute bottom-3 left-1/2 z-20 h-9 -translate-x-1/2 rounded-full border border-[#DCDBD6] bg-white px-4 text-[13px] text-[#1C1C1B] shadow-sm">ยกเลิกการแปลง</button>}
       <FileDropHint show={!!drop.over} label="วางเพื่อเปลี่ยนรูป" />
     </div>
   ) : empty;

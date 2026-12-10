@@ -75,3 +75,17 @@ describe("traceRaster", () => {
     expect(w.some((x) => x.text.includes("รูปเล็กมาก"))).toBe(true);
   }, 30000);
 });
+
+describe("แปลงเบื้องหลัง (trace-run)", () => {
+  it("ไม่มี Worker (Node) → แปลงในหน้าแทน ได้ผลเหมือน traceRaster", async () => {
+    const { traceInBackground } = await import("@/lib/vector-editor/trace-run");
+    const r = await traceInBackground(logo(), { ...DEFAULT_PRESET.s, mode: "mono" }).promise;
+    expect(r.stats.paths).toBeGreaterThan(0);
+  });
+  it("ยกเลิก → ปฏิเสธด้วย TraceCancelled", async () => {
+    const { traceInBackground, isTraceCancelled } = await import("@/lib/vector-editor/trace-run");
+    const job = traceInBackground(logo(), { ...DEFAULT_PRESET.s, mode: "color", colors: 4 });
+    job.cancel();
+    await expect(job.promise).rejects.toSatisfy(isTraceCancelled);
+  });
+});
