@@ -60,6 +60,7 @@ import { BulkActionBar } from "@/components/bulk-action-bar";
 import { Popover } from "@/components/popover";
 import { AssetActionList, AssetContextMenu, type AssetActionItem, type AssetActionKey } from "./bulk-actions";
 import { useSplitDriveRetry, splitBulkItem, canSplitAsset } from "./split-actions";
+import { AutoAlbumSections, AutoAlbumMobileBar, AutoSubChips, SectionHead, applyAutoParams, useAutoGroups, useAutoSubs, useGroupPref, type AutoSel } from "./auto-albums";
 
 // 🗂 Contents — อัลบั้มรูป/วิดีโอจากการถ่าย (ไฟล์ตัวจริงอยู่ Drive) → แตกเป็นโพสต์ในปฏิทิน · โหลดเมื่อเปิดแถบนี้
 const SupabaseSource = nextDynamic(() => import("./supabase-source").then((m) => m.SupabaseSource), { ssr: false });   // ที่มา Supabase (แอดมิน)
@@ -95,7 +96,12 @@ export function AssetLibrary() {
   const [type, setType] = useState("");
   const [sizeFilter, setSizeFilter] = useState<SizeFilter>(NO_SIZE_FILTER);   // ใหญ่สุดก่อน / ใหญ่กว่า X MB (resize-tools)
   const [resizeOpen, setResizeOpen] = useState(false);
-  const [collectionId, setCollectionId] = useState<string | null>(null); // null=ทั้งหมด, "none"=ไม่อยู่อัลบั้ม
+  const [collectionId, setCollectionIdRaw] = useState<string | null>(null); // null=ทั้งหมด, "none"=ไม่อยู่อัลบั้ม
+  // 🗂 อัลบั้มอัตโนมัติ (ที่มาตอนอัป / หน้าที่ใช้) — เลือกได้ทีละอย่างกับอัลบั้มที่สร้างเอง (./auto-albums)
+  const [autoSel, setAutoSelRaw] = useState<AutoSel | null>(null);
+  const setCollectionId = useCallback((id: string | null) => { setCollectionIdRaw(id); if (id) setAutoSelRaw(null); }, []);
+  const setAutoSel = useCallback((s: AutoSel | null) => { setAutoSelRaw(s); if (s) setCollectionIdRaw(null); }, []);
+  const autoKey = autoSel ? `${autoSel.id}|${autoSel.sub ?? ""}` : "";
   const [bulkNewAlbumOpen, setBulkNewAlbumOpen] = useState(false);
   // 📁 มุมมองโฟลเดอร์ (อัลบั้มย่อยเป็นการ์ดบนสุด) — จำรายคน · เจ้าของเลือก 2026-11-27
   const [folderMode, setFolderMode] = useUserPref<FolderMode>("assets_folder_mode", "folder", (r) => (r === "folder" || r === "files" ? r : null));   // ใส่ไฟล์ที่ติ๊กเข้าอัลบั้มย่อยใหม่
@@ -173,6 +179,12 @@ export function AssetLibrary() {
   const [cfLink, setCfLink] = useState<{ album: string | null; setup: boolean }>({ album: null, setup: false });
   const contentsView = source === "contents" || source === "supabase" || customerFilesView;   // supabase/ไฟล์จากลูกค้า = หน้าของมันเอง เหมือน Contents
   const [openAlbumId, setOpenAlbumId] = useState<string | null>(null);
+  // 🗂 อัลบั้มอัตโนมัติ: นับต่อ "ที่มา" ที่เลือก (ฐานข้อมูลนับให้) · ไม่โชว์ในถังขยะ / มุมมองแบรนด์ / Contents
+  const [autoReload, setAutoReload] = useState(0);
+  const autoOn = !trash && !byBrand && !contentsView;
+  const autoGroups = useAutoGroups(source, autoOn, autoReload);
+  const autoSubs = useAutoSubs(source, autoOn ? autoSel : null);
+  const groupPref = useGroupPref();
   // ลิงก์ตรง ?source=contents&album=<id> (เช่น ป้าย "จากอัลบั้ม" ในป๊อปโพสต์)
   useEffect(() => {
     const sp = new URLSearchParams(window.location.search);
@@ -227,7 +239,8 @@ export function AssetLibrary() {
       const p = new URLSearchParams();
       if (isSearch) p.set("search", search.trim());
       if (type) p.set("type", type);
-      if (!isSearch && collectionId) p.set("collection_id", collectionId);
+      if (!isSearch && autoSel && !trash) applyAutoParams(p, autoSel);
+      else if (!isSearch && collectionId) p.set("collection_id", collectionId);
       if (!isSearch && tagIds.length) { p.set("tags", tagIds.join(",")); if (tagMode === "all" && tagIds.length > 1) p.set("tag_mode", "all"); }
       p.set("status", trash ? "trashed" : "active");
       // ค้นหา = หาทั้งหมดทุกที่มา (อัปเอง/Artwork/รูปสินค้า) ไม่ต้องเลือกเมนูซ้าย · ไม่ค้นหา = ตามที่มาที่เลือก
@@ -244,11 +257,14 @@ export function AssetLibrary() {
       setTotal(j.total ?? 0);
     } catch (e) { toast.error(e instanceof Error ? e.message : t("โหลดคลังไม่สำเร็จ", "Failed to load the library")); }
     finally { setLoading(false); }
-  }, [search, type, collectionId, tag, trash, source, artworkType, printType, folderFilter, page, toast, sizeFilter, searchKind, searchFilters]);
+  }, [search, type, collectionId, autoKey, tag, trash, source, artworkType, printType, folderFilter, page, toast, sizeFilter, searchKind, searchFilters]);
   loadRef.current = load;
   useEffect(() => { setPage(0); }, [sizeFilter]);
 
+  const metaOnce = useRef(false);
   const loadMeta = useCallback(async () => {
+    if (metaOnce.current) setAutoReload((n) => n + 1);   // หลังแก้ไฟล์ = จำนวนในอัลบั้มอัตโนมัตินับใหม่ด้วย (ครั้งแรกตัวนับโหลดเองแล้ว)
+    metaOnce.current = true;
     try {
       const [c, t, a] = await Promise.all([
         apiFetch("/api/assets/collections"), apiFetch("/api/assets/tags"), apiFetch(`/api/lookups?type=artwork_type&_=${Date.now()}`),
@@ -266,16 +282,17 @@ export function AssetLibrary() {
   useEffect(() => { const t = setTimeout(() => { void load(); }, 250); return () => clearTimeout(t); }, [load]);   // debounce กันยิงทุกคีย์
   useEffect(() => { void loadMeta(); }, [loadMeta]);
   useRefresh(() => { void load(); void loadMeta(); });   // งานเบื้องหลัง (เพิ่ม Artwork หลายรูป) เสร็จ → รีเฟรชลิสต์
-  useEffect(() => { setSelected(new Set()); }, [type, collectionId, tag, trash, source]);
+  useEffect(() => { setSelected(new Set()); }, [type, collectionId, autoKey, tag, trash, source]);
+  useEffect(() => { setAutoSelRaw(null); }, [source]);   // เปลี่ยนที่มา = กลุ่มอัตโนมัตินับใหม่ → ออกจากกลุ่มเดิม
   useEffect(() => { setArtworkType(""); setPrintType(""); }, [source]);   // เปลี่ยนหมวด → ล้างฟิลเตอร์ชนิด
-  useEffect(() => { setPage(0); }, [search, type, collectionId, tag, trash, source, artworkType, printType, folderFilter, searchKind, searchFilters]);
+  useEffect(() => { setPage(0); }, [search, type, collectionId, autoKey, tag, trash, source, artworkType, printType, folderFilter, searchKind, searchFilters]);
   useEffect(() => { if (!search.trim()) { setSearchKind(""); setSearchCounts({}); setSearchHits([]); } }, [search]);
   const openSearchHit = useOpenSearchHit({
     onAsset: (id) => setDetailId(id),
     onAlbum: (id) => { setSearch(""); setSource("all"); setCollectionId(id); },
     onContentAlbum: (id) => { setSearch(""); setSource("contents"); setOpenAlbumId(id); },
   });   // เปลี่ยนฟิลเตอร์/ค้นหา → กลับหน้าแรก
-  useEffect(() => { setFolderFilter(null); }, [search, type, collectionId, tag, trash, source, artworkType, printType]);   // ยุ่งกับฟิลเตอร์อื่น = ออกจากโหมดดูโฟลเดอร์
+  useEffect(() => { setFolderFilter(null); }, [search, type, collectionId, autoKey, tag, trash, source, artworkType, printType]);   // ยุ่งกับฟิลเตอร์อื่น = ออกจากโหมดดูโฟลเดอร์
   const goPage = (p: number) => { setPage(p); if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" }); };
   // อยู่หน้าที่เกินช่วง (เช่นลบจนเหลือน้อย) → เด้งกลับหน้าสุดท้ายที่มีจริง
   useEffect(() => { if (!loading && page > 0 && rows.length === 0 && total > 0) setPage(Math.max(0, Math.ceil(total / PAGE_SIZE) - 1)); }, [loading, page, rows.length, total]);
@@ -322,16 +339,23 @@ export function AssetLibrary() {
   const bulkTrash = async () => {
     setBulkTrashOpen(false);
     let ok = 0, blocked = 0;
+    const done: string[] = [];
     for (const id of selected) {
       try {
         const res = await apiFetch(`/api/assets/${id}`, { method: "DELETE" });
-        if (res.ok) ok++; else blocked++;
+        if (res.ok) { ok++; done.push(id); } else blocked++;
       } catch { blocked++; }
     }
     clearSel();
     await load(); await loadMeta();
     if (blocked) toast.error(`${t("ลบ", "Deleted")} ${ok} ${t("ไฟล์ · ข้าม", "files · skipped")} ${blocked} ${t("ไฟล์ (ยังถูกใช้อยู่)", "files (still in use)")}`);
-    else toast.success(`${t("ย้าย", "Moved")} ${ok} ${t("ไฟล์ลงถังขยะแล้ว", "files to trash")}`);
+    else if (done.length) {
+      // ย้อนกลับ = กู้คืนจากถังขยะ (ของกลาง toast.undo)
+      toast.undo(`${t("ย้าย", "Moved")} ${ok} ${t("ไฟล์ลงถังขยะแล้ว", "files to trash")}`, async () => {
+        for (const id of done) { try { await apiFetch(`/api/assets/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ restore: true }) }); } catch { /* ข้ามตัวที่กู้ไม่ได้ */ } }
+        await load(); await loadMeta();
+      }, { ms: 10000 });
+    }
   };
 
   // ── ติดแท็ก / ย้ายอัลบั้ม หลายไฟล์พร้อมกัน ──
@@ -637,6 +661,12 @@ export function AssetLibrary() {
           </button>
         )}
       </div>
+      {/* มือถือ: อัลบั้ม 3 หมวด (ที่มาตอนอัป · หน้าที่ใช้ · อัลบั้มของฉัน) เป็นชิปเลื่อนข้าง */}
+      {autoOn && (
+        <AutoAlbumMobileBar groups={autoGroups} active={autoSel} onSelect={setAutoSel} prefApi={groupPref}
+          albums={collections.map((c) => ({ id: c.id, name: c.name, count: c.count }))} albumId={collectionId} onAlbum={setCollectionId}
+          onNewAlbum={() => setNewColOpen(true)} />
+      )}
       <BottomSheet open={tagSheet} onClose={() => setTagSheet(false)} title={t("แท็ก", "Tags")} backKey="asset-tags"
         footer={<button onClick={() => setTagSheet(false)} className="w-full h-10 rounded-lg bg-indigo-600 text-white text-sm font-medium">{t("ดูผล", "Show")} {total.toLocaleString("th-TH")} {t("ไฟล์", "files")}</button>}>
         <AssetTagBar tags={tags} groups={tagGroups} selected={tagIds} onChange={setTagIds} mode={tagMode} onMode={setTagMode}
@@ -691,7 +721,7 @@ export function AssetLibrary() {
 
       <div className="flex gap-4 items-start">
         {/* sidebar */}
-        <aside className="w-44 shrink-0 hidden md:block">
+        <aside className="w-52 shrink-0 hidden md:block">
           <p className="text-[11px] font-medium text-slate-400 mb-1.5">{t("มุมมอง", "View")}</p>
           <div className="flex flex-col gap-0.5 mb-4">
             <SideItem active={source === "by-brand"} onClick={() => setSource("by-brand")} label={t("ดูตามแบรนด์", "By brand")} icon="🏷️" />
@@ -706,15 +736,17 @@ export function AssetLibrary() {
             <SideItem active={source === "odoo_product"} onClick={() => setSource("odoo_product")} label={t("รูปสินค้า (Odoo)", "Product images (Odoo)")} icon="🛍️" />
             {can("assets.manage") && <SideItem active={source === "supabase"} onClick={() => setSource("supabase")} label="Supabase" icon="i:database" />}
           </div>
-          <div className="flex items-center justify-between mb-1.5">
-            <p className="text-[11px] font-medium text-slate-400">{t("อัลบั้ม", "Albums")}</p>
-            <span className="flex items-center gap-2">
-              {can("assets.manage") && collections.length > 0 && <button onClick={() => setMetaMgr("albums")} title={t("เปลี่ยนชื่อ / ลบ อัลบั้ม", "Rename / delete albums")} className="text-[11px] text-slate-400 hover:text-indigo-600 hover:underline">⚙️ {t("จัดการ", "Manage")}</button>}
-              <button onClick={() => setNewColOpen(true)} className="text-[11px] text-indigo-600 hover:underline">{t("＋ ใหม่", "＋ New")}</button>
-            </span>
+          {/* แบบ A: ทั้งหมด → จัดให้อัตโนมัติ (ที่มาตอนอัป · หน้าที่ใช้) → อัลบั้มของฉัน (สร้างเอง) */}
+          <div className="flex flex-col gap-0.5 mb-3">
+            <SideItem active={collectionId === null && !autoSel} onClick={() => { setCollectionId(null); setAutoSel(null); }} label={t("ทั้งหมด", "All")} icon="i:layout-grid#4f46e5" />
           </div>
-          <div className="flex flex-col gap-0.5 mb-4">
-            <SideItem active={collectionId === null} onClick={() => setCollectionId(null)} label={t("ทั้งหมด", "All")} />
+          {autoOn && <AutoAlbumSections groups={autoGroups} active={autoSel} onSelect={setAutoSel} subs={autoSubs} prefApi={groupPref} canManage={can("assets.manage")} />}
+          <SectionHead label={t("อัลบั้มของฉัน (สร้างเอง)", "My albums (manual)")} collapsed={!!groupPref.pref.collapsed.mine} onToggle={() => groupPref.toggleCollapsed("mine")}
+            extra={<span className="flex items-center gap-2">
+              {can("assets.manage") && collections.length > 0 && <button onClick={() => setMetaMgr("albums")} title={t("เปลี่ยนชื่อ / ลบ อัลบั้ม", "Rename / delete albums")} className="text-[11px] text-slate-400 hover:text-indigo-600 inline-flex items-center gap-0.5"><Icon value="i:settings" /> {t("จัดการ", "Manage")}</button>}
+              <button onClick={() => setNewColOpen(true)} className="text-[11px] text-indigo-600 hover:underline inline-flex items-center gap-0.5"><Icon value="i:plus" />{t("ใหม่", "New")}</button>
+            </span>} />
+          <div className={`flex flex-col gap-0.5 mb-4 ${groupPref.pref.collapsed.mine ? "hidden" : ""}`}>
             <SideItem active={collectionId === "none"} onClick={() => setCollectionId("none")} label={t("ไม่อยู่อัลบั้ม", "No album")}
               dropTitle={openAlbum ? `${t("วางที่นี่ = เอาออกจาก", "Drop here = remove from")} “${openAlbum.name}”` : undefined}
               onDropIds={openAlbum && can("assets.edit") ? (ids) => void removeFromAlbum(ids, openAlbum) : undefined} />
@@ -780,7 +812,10 @@ export function AssetLibrary() {
               </div>
             </div>
           )}
-          {!showBrandView && !trash && !searching && !folderFilter && collectionId !== "none" && (<>
+          {autoSel && autoOn && !searching && !folderFilter && (
+            <AutoSubChips sel={autoSel} subs={autoSubs} total={total} onSub={(sub) => setAutoSel({ ...autoSel, sub })} onClear={() => setAutoSel(null)} />
+          )}
+          {!showBrandView && !trash && !searching && !folderFilter && !autoSel && collectionId !== "none" && (<>
             <FolderPath collections={collections} currentId={collectionId} onOpen={setCollectionId} mode={folderMode} onMode={setFolderMode} />
             {folderMode === "folder" && (
               <FolderStrip collections={collections} currentId={collectionId} onOpen={setCollectionId}

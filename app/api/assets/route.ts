@@ -63,6 +63,39 @@ export async function GET(request: NextRequest) {
 
   const admin = supabaseAdmin();
 
+  // 🗂 อัลบั้มอัตโนมัติ (ที่มาตอนอัป / หน้าที่ใช้ / ยังไม่ถูกใช้) — กรองในฐานข้อมูลด้วย erp_asset_auto_list (ทะเบียน lib/asset-auto-groups)
+  const autoKind = sp.get("auto_kind");
+  if ((autoKind === "folder" || autoKind === "usage" || autoKind === "unused") && status === "active" && !search) {
+    const listOf = (v: string | null) => (v ?? "").split(",").map((s) => s.trim()).filter((s) => /^[a-zA-Z0-9_:-]{1,80}$/.test(s)).slice(0, 60);
+    const folders = listOf(sp.get("auto_folders"));
+    const modules = listOf(sp.get("auto_modules"));
+    const sub = (sp.get("auto_sub") ?? "").trim().slice(0, 200) || null;
+    const args = {
+      p_source: source, p_hide_customer: !(await apiCan(request, "customer_files.view")),
+      p_kind: autoKind, p_folders: folders.length ? folders : null, p_modules: modules.length ? modules : null, p_sub: sub,
+      p_type: type || null, p_min_bytes: minMb > 0 ? Math.round(minMb * 1024 * 1024) : null, p_size_desc: sizeDesc,
+      p_tag_ids: tagList.length ? tagList : null, p_limit: limit, p_offset: offset,
+    };
+    const first = await admin.rpc("erp_asset_auto_list", args);
+    if (first.error) return NextResponse.json({ data: [], total: 0, error: first.error.message } satisfies AssetListResponse, { status: 500 });
+    const hit = (first.data ?? []) as { id: string; total: number }[];
+    let total = Number(hit[0]?.total ?? 0);
+    // เลยหน้าสุดท้าย (เช่นเพิ่งลบ) → ถามจำนวนรวมอีกครั้ง ให้หน้าจอเด้งกลับหน้าที่มีจริง
+    if (!hit.length && offset > 0) {
+      const again = await admin.rpc("erp_asset_auto_list", { ...args, p_limit: 1, p_offset: 0 });
+      total = Number(((again.data ?? []) as { total: number }[])[0]?.total ?? 0);
+    }
+    const ids = hit.map((r) => r.id);
+    if (!ids.length) return NextResponse.json({ data: [], total, error: null } satisfies AssetListResponse);
+    const { data: rowsRaw, error: rowsErr } = await admin.from("assets").select("*").in("id", ids);
+    if (rowsErr) return NextResponse.json({ data: [], total: 0, error: rowsErr.message } satisfies AssetListResponse, { status: 500 });
+    const order = new Map(ids.map((id, i) => [id, i]));
+    const rowsA = ((rowsRaw ?? []) as unknown as Parameters<typeof buildRow>[0][]).sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+    const tagsA = await loadTags(admin, ids);
+    const usageA = await loadUsageCounts(admin, ids);
+    return NextResponse.json({ data: rowsA.map((r) => buildRow(r, tagsA.get(r.id) ?? [], usageA.get(r.id) ?? 0)), total, error: null } satisfies AssetListResponse);
+  }
+
   // ฟิลเตอร์ตามแท็ก → กรองในฐานข้อมูล (join asset_tag_map) — ไม่ดึงรายการ id มาก่อน (แท็กใหญ่ >1,000 ไฟล์เคยได้ไม่ครบ)
   let tagIds: string[] = tagList;
   if (!tagIds.length && tag) {

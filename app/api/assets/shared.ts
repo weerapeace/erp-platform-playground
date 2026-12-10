@@ -12,19 +12,8 @@ import type { AssetType } from "@/lib/assets";
 export type Db = ReturnType<typeof supabaseAdmin>;
 
 /** 🏷 แท็กในคลังกลางตาม "ที่มา" (folder ของไฟล์ที่อัป) — ไม่อยู่ในรายการ = ใช้ชื่อ folder ตรง ๆ · ใช้ร่วม /api/admin/upload + /api/assets/register */
-export const LIBRARY_FOLDER_LABEL: Record<string, string> = {
-  "parent-skus": "สินค้า (Parent)", "skus": "สินค้า (SKU)",
-  "app-icons": "ไอคอนแอป", "erp-icons": "ไอคอนระบบ", "section-icons": "ไอคอนหมวด", "overview-theme": "ธีมภาพรวม",
-  "design-sheets": "งานออกแบบ", "uploads": "อัปทั่วไป", "tv-urgent": "ประกาศด่วนทีวี",
-  "storefront-hero": "รูปเปิดหน้าสินค้า (เว็บ)", "storefront-products": "รูปสินค้า (เว็บ)",
-  "storefront-videos": "วิดีโอเว็บ", "storefront-images": "รูปเว็บ", "storefront-drops": "ปกชุดมาใหม่ (เว็บ)",
-  "color-swatches": "จุดสี (ทะเบียนสี)",
-  "belt-parts": "ชิ้นส่วนเข็มขัด (Belt Builder)",
-  "pattern-icons": "ไอคอนตั๋วงาน Pattern",
-  "configurator-parts": "ชิ้นส่วนตัวประกอบสินค้า",
-  "product-originals": "รูปสินค้าตัวเต็ม (ไม่ลดขนาด)",
-  "app-logos": "โลโก้แอป/บริการ",
-};
+// ทะเบียนชื่อโฟลเดอร์ (แท็กที่มา) ย้ายไปของกลาง lib/asset-auto-groups.ts — ไฟล์เดียวกับชื่อ/ไอคอนอัลบั้มอัตโนมัติ
+export { LIBRARY_FOLDER_LABEL } from "@/lib/asset-auto-groups";
 
 // ไซส์ artwork: กว้าง×ยาว + ชื่อกำกับ + หน่วย (เลือกได้ต่อไซส์)
 export type AssetSizeUnit = "cm" | "mm" | "in" | "px";
