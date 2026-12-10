@@ -47,6 +47,7 @@ import { bottomBarItems, menuPlace, moreLabelOf, type AppMenuOverride } from "@/
 import { appHomeHref, appPickState, choosePageApp, visibleAppMenus } from "@/lib/app-orbit";
 import { clearAppPick, initialActiveApp, isFullWidthApp, pendingAppPick, pickActiveApp, rememberLastApp, setTabActiveApp } from "@/lib/active-app";
 import { Icon } from "@/components/icon";
+import { AppBar, AppGridButton } from "@/components/app-bar";
 import { isLegacyIconValue, splitIconColor } from "@/lib/icon-registry";
 import { erpIconDef } from "@/lib/erp-icons";
 import { AnimatedIcon, isLottieKey } from "@/components/animated-icon";
@@ -237,20 +238,11 @@ export type MenuRow = {
 };
 
 // โมดูลใหญ่ (App) — tabs บนสุด
-export type AppGroup = { id?: string; key: string; label: string; icon: string | null; icon_url?: string | null; sort_order: number; permission_key: string | null; is_active: boolean; default_href?: string | null; menu_more_label?: string | null };
+export type AppGroup = { id?: string; key: string; label: string; label_en?: string | null; icon: string | null; icon_url?: string | null; sort_order: number; permission_key: string | null; is_active: boolean; default_href?: string | null; menu_more_label?: string | null };
 
 // หมวดเมนู (ไอคอน/ลำดับ ต่อแอป) — จาก /api/menu/sections
 export type MenuSectionRow = { app_key: string; name: string; icon: string | null; icon_url: string | null; sort_order: number };
 type SectionMeta = { icon: string | null; iconUrl: string | null; order: number };
-
-// ไอคอนแอป (รูปอัปโหลด icon_url ก่อน → ไม่งั้น emoji) — ใช้ในแถบแท็บแอปด้านบน
-function AppTabIcon({ icon, iconUrl }: { icon: string | null; iconUrl?: string | null }) {
-  if (iconUrl) {
-    // eslint-disable-next-line @next/next/no-img-element
-    return <img src={`/api/r2-image?key=${encodeURIComponent(iconUrl)}&w=40`} alt="" className="w-[18px] h-[18px] rounded object-contain shrink-0" />;
-  }
-  return <span><Icon value={icon ?? "📦"} /></span>;
-}
 
 // map section (default nav) → app key — สำหรับ "นำเข้าเมนูเริ่มต้น"
 function sectionToApp(label: string): string {
@@ -550,6 +542,14 @@ function PlaygroundShellFrame({ children }: { children: React.ReactNode }) {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) { rememberLastApp(key); return; }
     pickActiveApp(key, pathname, href);
     setActiveAppState(key);
+  };
+  // ข้อมูลของแถบแอป/ตารางแอป (components/app-bar) — แอปที่เข้าได้ตามลำดับแอดมิน
+  const appBarProps = {
+    apps: appGroups.filter((a) => !a.permission_key || can(a.permission_key as Parameters<typeof can>[0])),
+    activeKey: activeApp,
+    hrefOf: firstHrefForApp,
+    onAppClick: onAppTabClick,
+    onAppPick: (key: string, href: string) => { pickActiveApp(key, pathname, href); setActiveAppState(key); },
   };
 
   // ซิงก์ App ที่เลือก (หัวบน + sidebar) ให้ตรงกับ "หน้าที่เปิดอยู่" อัตโนมัติ
@@ -880,6 +880,10 @@ function PlaygroundShellFrame({ children }: { children: React.ReactNode }) {
 
         {/* Global search + Help buttons */}
         <div className="px-3 pt-3 space-y-1.5">
+          {/* มือถือ/แท็บเล็ต: เลือกแอป (ตารางแอปตัวเดียวกับแถบบนจอคอม) */}
+          {!focus && appGroups.length > 0 && menuRows && menuRows.length > 0 && (
+            <div className="xl:hidden"><AppGridButton {...appBarProps} variant="row" /></div>
+          )}
           <button onClick={() => setSearchOpen(true)} title="ค้นหา (⌘K)"
             className={`w-full flex items-center gap-2 h-8 text-xs text-slate-500 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors ${navExpanded ? "px-2.5" : "justify-center px-0"}`}>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="shrink-0">
@@ -965,27 +969,9 @@ function PlaygroundShellFrame({ children }: { children: React.ReactNode }) {
         <ThemeBanner appKey={activeApp} />
         {/* โมดูลใหญ่ (App) tabs — ข้างบนสุด (โชว์เมื่อมีทะเบียนเมนูแล้ว · ซ่อนตอน focus mode) */}
         {!focus && appGroups.length > 0 && menuRows && menuRows.length > 0 && (
-          <div data-shell-topbar className="sticky top-0 z-20 bg-white/90 backdrop-blur border-b border-slate-200 px-3 hidden xl:flex items-center gap-1 overflow-x-auto">
-            {appGroups
-              .filter((a) => !a.permission_key || can(a.permission_key as Parameters<typeof can>[0]))
-              .map((a) => {
-                const href = firstHrefForApp(a.key);   // หน้าแรกของหมวด — เป็นลิงก์จริง คลิกขวา open new tab ได้
-                const cls = `flex items-center gap-1.5 px-3 py-2.5 text-sm whitespace-nowrap border-b-2 transition-colors ${
-                  activeApp === a.key
-                    ? "border-blue-600 text-blue-700 font-medium"
-                    : "border-transparent text-slate-500 hover:text-slate-800"
-                }`;
-                return href ? (
-                  <Link key={a.key} href={href} onClick={(e) => onAppTabClick(e, a.key, href)} className={cls}>
-                    <AppTabIcon icon={a.icon} iconUrl={a.icon_url} /><span>{a.label}</span>
-                  </Link>
-                ) : (
-                  <button key={a.key} onClick={(e) => onAppTabClick(e, a.key, null)} className={cls}>
-                    <AppTabIcon icon={a.icon} iconUrl={a.icon_url} /><span>{a.label}</span>
-                  </button>
-                );
-              })}
-            <a href="/apps" className="ml-auto px-3 py-2.5 text-xs text-slate-400 hover:text-slate-700 whitespace-nowrap">⊞ ทุก App</a>
+          <div data-shell-topbar className="sticky top-0 z-20 bg-white/90 backdrop-blur border-b border-slate-200 px-2 hidden xl:flex items-center">
+            {/* แถบแอป (ของกลาง components/app-bar · กฎ lib/app-bar) — ปักหมุดต่อคน · เลื่อนได้ไม่มีแถบเลื่อน · ปุ่มตารางแอป Alt+A */}
+            <AppBar {...appBarProps} />
           </div>
         )}
         <div className="relative flex-1" data-tm-page="" {...wideAttr}>

@@ -20,6 +20,7 @@ const SECTIONS: Section[] = [
       { keys: ["⌘", "K"],      label: "เปิด Global Search" },
       { keys: ["Ctrl", "K"],   label: "เปิด Global Search (Win/Linux)" },
       { keys: ["/"],            label: "เปิด Global Search (เมื่อไม่อยู่ใน input)" },
+      { keys: ["Alt", "A"],     label: "เปิดตารางแอป (ค้นหา/สลับแอป · จอคอม)" },
       { keys: ["?"],            label: "เปิดหน้านี้ (Cheatsheet)" },
       { keys: ["Esc"],          label: "ปิด modal / dropdown / dialog" },
     ],
