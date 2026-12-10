@@ -43,7 +43,49 @@ export type WhZoneKind = "lift" | "door" | "pack" | "aisle" | "nogo" | "other" |
 export type WhPartKind = "wall" | "column" | "door" | "window" | "stairs" | "gap";
 export type WhFloorPart = { id: string; floor_id: string; kind: WhPartKind; label: string; pos_x: number; pos_y: number; width: number; depth: number;
   /** หน้าต่าง: ขอบล่างสูงจากพื้น (ม.) · ไม่ใส่ = 0.8 */ sill_h?: number | null;
-  /** หน้าต่าง/ประตู: ความสูงช่อง (ม.) · ไม่ใส่ = หน้าต่าง 1.2 / ประตู 2.1 */ height?: number | null };
+  /** หน้าต่าง/ประตู: ความสูงช่อง (ม.) · ไม่ใส่ = หน้าต่าง 1.2 / ประตู 2.1 */ height?: number | null;
+  /** แบบ (2026-12-10): หน้าต่าง/ประตู/ผนัง — ดู PART_STYLES · ไม่ใส่ = แบบแรกของชนิดนั้น */ style?: string | null };
+/** แบบของหน้าต่าง/ประตู/ผนัง (เจ้าของเลือก 2026-12-10) · ค่าเริ่ม = ตัวแรก · w/sill/h = ขนาดตั้งต้นเมื่อเลือกแบบนี้ */
+export const PART_STYLES = {
+  window: [
+    { key: "sliding", label: "บานเลื่อน", w: 1.2, sill: 0.8, h: 1.2 },
+    { key: "awning", label: "บานกระทุ้ง", w: 0.8, sill: 1.0, h: 0.8 },
+    { key: "strip", label: "ช่องแสงยาว", w: 3, sill: 2.0, h: 0.5 },
+    { key: "louver", label: "บานเกล็ด", w: 0.8, sill: 1.0, h: 1.0 },
+    { key: "picture", label: "กระจกบานใหญ่", w: 2.4, sill: 0.2, h: 2.2 },
+  ],
+  door: [
+    { key: "hinged", label: "บานเปิด", w: 1, sill: 0, h: 2.1 },
+    { key: "roller", label: "ประตูม้วนเหล็ก", w: 3, sill: 0, h: 2.8 },
+    { key: "glass", label: "ประตูกระจก", w: 1.6, sill: 0, h: 2.1 },
+    { key: "steel_hinged", label: "เหล็กบานพับ", w: 1, sill: 0, h: 2.1 },
+    { key: "steel_sliding", label: "เหล็กบานเลื่อน", w: 2.4, sill: 0, h: 2.4 },
+  ],
+  wall: [
+    { key: "solid", label: "ทึบ", w: 3, sill: 0, h: 0 },
+    { key: "glass", label: "กระจกเต็ม", w: 3, sill: 0, h: 0 },
+    { key: "half_glass", label: "กระจกครึ่งบน", w: 3, sill: 0, h: 0 },
+  ],
+} as const;
+export type StyledKind = keyof typeof PART_STYLES;
+export const hasStyles = (k: WhPartKind): k is StyledKind => k === "window" || k === "door" || k === "wall";
+/** แบบที่ใช้จริง (ค่าว่าง/ไม่รู้จัก = แบบแรก) · ชนิดที่ไม่มีแบบ = null */
+export function partStyle(p: Pick<WhFloorPart, "kind" | "style">): string | null {
+  if (!hasStyles(p.kind)) return null;
+  const list = PART_STYLES[p.kind] as readonly { key: string }[];
+  return list.find((x) => x.key === p.style)?.key ?? list[0].key;
+}
+export function styleDef(kind: StyledKind, key: string | null | undefined) {
+  const list = PART_STYLES[kind] as readonly { key: string; label: string; w: number; sill: number; h: number }[];
+  return list.find((x) => x.key === key) ?? list[0];
+}
+/** ประตูที่ไม่มีบานกวาด (ม้วน/เลื่อน) — ยังเว้นหน้าประตูไว้ แต่ไม่วาดบาน */
+export const isSlidingDoor = (p: Pick<WhFloorPart, "kind" | "style">) => p.kind === "door" && (p.style === "roller" || p.style === "steel_sliding");
+/** ผนังกระจก: ขอบล่างทึบสูงเท่าไหร่ (กระจกเต็ม = 0 · ครึ่งบน = 1.0 ม.) · ทึบ = null */
+export function wallGlassFrom(p: Pick<WhFloorPart, "kind" | "style">): number | null {
+  const s = partStyle(p);
+  return p.kind !== "wall" || s === "solid" ? null : s === "glass" ? 0 : 1.0;
+}
 /** ความสูงหน้าต่าง/ประตูเริ่มต้น (ม.) */
 export const OPENING_DEFAULT = { window: { sill: 0.8, h: 1.2 }, door: { sill: 0, h: 2.1 } } as const;
 /** ช่วงแนวตั้งของช่องเปิด: ขอบล่าง → บนสุด (ม.) */
@@ -541,6 +583,7 @@ export function cleanPart(v: Partial<WhFloorPart>): Omit<WhFloorPart, "id" | "fl
     pos_x: r3(Math.max(-1, num(v.pos_x, 0))), pos_y: r3(Math.max(-1, num(v.pos_y, 0))),
     width: r3(clamp(num(v.width, PART_DEFAULT[kind].w), 0.1, 60)), depth: r3(clamp(num(v.depth, PART_DEFAULT[kind].d), 0.1, 60)),
     ...cleanOpeningHeights(kind, v),
+    style: hasStyles(kind) && v.style && (PART_STYLES[kind] as readonly { key: string }[]).some((x) => x.key === v.style) ? String(v.style) : null,
   };
 }
 /** ความสูงช่องเปิด: หน้าต่าง ขอบล่าง 0-2.6 · สูง 0.2 ถึง (2.8 - ขอบล่าง) · ประตู สูง 1.5-2.8 · อย่างอื่น = ไม่มี */
@@ -599,7 +642,7 @@ export function floorSnapshot(tree: Pick<WhLayoutTree, "racks" | "zones" | "part
 const RACK_KEYS = ["code", "pos_x", "pos_y", "width", "depth", "levels", "bins", "warehouse_id", "color", "level_heights", "parked"] as const;
 const ZONE_KEYS = ["label", "kind", "pos_x", "pos_y", "width", "depth", "style", "color", "warehouse_id"] as const;
 const ITEM_KEYS = ["kind", "label", "pos_x", "pos_y", "width", "depth", "height", "elev", "rot", "color", "levels", "bins", "parked", "watts", "light_zone"] as const;
-const PART_KEYS = ["kind", "label", "pos_x", "pos_y", "width", "depth"] as const;
+const PART_KEYS = ["kind", "label", "pos_x", "pos_y", "width", "depth", "sill_h", "height", "style"] as const;
 // parked: เวอร์ชันเก่าไม่มีช่องนี้ = ไม่ได้พัก (false) — กันนับว่า "เปลี่ยน" ทุกตัว
 const pickKeys = (o: Record<string, unknown>, keys: readonly string[]) => keys.map((k) => { const v = o[k]; return k === "parked" ? !!v : typeof v === "number" ? Math.round(v * 1000) / 1000 : Array.isArray(v) ? v.map(Number) : v ?? null; });
 /** ลายนิ้วมือของผังชั้น — เท่ากัน = ผังเหมือนเดิม (ไม่จดเวอร์ชันซ้ำ) */

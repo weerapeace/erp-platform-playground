@@ -886,7 +886,8 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     const d = drag;
     if (d?.kind === "pinch") { drag = null; return; }   // ยกนิ้วจากการซูม = ไม่นับเป็นการกด
     drag = null; el.style.cursor = tool === "hand" ? "grab" : tool === "measure" || tool === "wall" || tool === "rail" || tool === "erase" || tool === "paint" || placing() ? "crosshair" : "";
-    if (!d) return;
+    // ลากจากแผงคลังวัตถุมาปล่อยในภาพ (กดนอกภาพ ปล่อยในภาพ · เมาส์ · 2026-12-10) = วางตรงนั้นเหมือนคลิก
+    if (!d) { if (placing() && e.pointerType === "mouse" && e.button === 0) { const f = floorAt(e.clientX, e.clientY); if (f) cb.onPlace?.(f.x, f.y, { shift: e.shiftKey }); } return; }
     if (spinTimer) { clearTimeout(spinTimer); spinTimer = 0; }
     if (d.kind === "rotate") { if (!d.moved || Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 12) cb.onRotate?.(d.id); return; }
     if (d.kind === "marquee") {

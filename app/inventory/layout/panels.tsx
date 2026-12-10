@@ -29,7 +29,7 @@ import {
   binCode, LIMITS, ZONE_KIND_LABEL, ZONE_KINDS, rackBinCount, stockZoneColor, rackLevelHeights, resizeLevelHeights, aisleWarnings,
   COLOR_SWATCHES, SNAP_STEPS, DEFAULT_LEVEL_H, LEVEL_H_LIMIT, NO_ZONE_TONE,
   glassLevelsOf, ITEM_PRESETS,
-  PART_KIND_LABEL, isOpening, openingLen, openingVert, OPENING_DEFAULT, WINDOW_PRESETS, OPENING_MAX_TOP, templateSummary, floorSnapshot, diffSnapshot,
+  PART_KIND_LABEL, PART_STYLES, hasStyles, partStyle, isOpening, openingLen, openingVert, OPENING_DEFAULT, WINDOW_PRESETS, OPENING_MAX_TOP, templateSummary, floorSnapshot, diffSnapshot,
   paintZoneColor, samePaintZone, PAINT_SWATCHES,
   ITEM_DEF, ITEM_KINDS, ZONE_STYLES, itemColor, isStorageItem, mobileUnits, mobileUnitCode, lightZones, nextZoneName, lampLumen,
   boxColor, boxSummary, boxSizeText, boxesOfStack, boxesInBin, searchBoxes, searchBinItems, stackHeight, BOX_CM, holderOf, holderIdOf, holderBinCode,
@@ -45,11 +45,11 @@ export type Sel = { kind: "building" | "rack" | "zone" | "part" | "item" | "box"
 export type BoxPlace = { stack_id?: string | null; rack_id?: string | null; level?: number | null; bin?: number | null };
 
 /** ถือของติดเมาส์ไปวาง (เจ้าของเลือก 2026-12-03 แบบ The Sims) — กดในแผง = ถือ · คลิกพื้น = วาง */
-export type HoldSpec = { kind: "part"; key: WhPartKind } | { kind: "item"; key: WhItemKind } | { kind: "rack" } | { kind: "tpl"; tpl: WhRackTemplate }
+export type HoldSpec = { kind: "part"; key: WhPartKind; style?: string } | { kind: "item"; key: WhItemKind } | { kind: "rack" } | { kind: "tpl"; tpl: WhRackTemplate }
   | { kind: "box"; box: WhBox } | { kind: "stack"; stack: WhFloorItem }
   /** เอาชั้นวาง/ตู้จากที่พักกลับลงพื้น (แถบที่พัก · มือถือแตะพื้นวาง) */
   | { kind: "unpark"; id: string };
-export const holdKey = (h: HoldSpec) => (h.kind === "part" ? `part:${h.key}` : h.kind === "item" ? `item:${h.key}` : h.kind === "tpl" ? `tpl:${h.tpl.id}` : h.kind === "box" ? `box:${h.box.id}` : h.kind === "stack" ? `stack:${h.stack.id}` : h.kind === "unpark" ? `unpark:${h.id}` : "rack");
+export const holdKey = (h: HoldSpec) => (h.kind === "part" ? `part:${h.key}${h.style ? `:${h.style}` : ""}` : h.kind === "item" ? `item:${h.key}` : h.kind === "tpl" ? `tpl:${h.tpl.id}` : h.kind === "box" ? `box:${h.box.id}` : h.kind === "stack" ? `stack:${h.stack.id}` : h.kind === "unpark" ? `unpark:${h.id}` : "rack");
 /** ตำแหน่งที่จะวาง (เมตร · หมุนแล้ว) */
 export type PlaceSpot = { pos_x: number; pos_y: number; width: number; depth: number; rot?: number; elev?: number };
 
@@ -58,6 +58,8 @@ export type EditApi = {
   hold: (h: HoldSpec | null) => void;
   /** ของที่ถืออยู่ (holdKey) — ไว้ไฮไลต์ปุ่มในแผง */
   held: string | null;
+  /** แบบผนังที่เครื่องมือ "วาดผนัง" (W) จะใช้ (ทึบ/กระจกเต็ม/กระจกครึ่งบน) */
+  wallStyle: string; setWallStyle: (s: string) => void;
   addSite: () => void; updateSite: (patch: Partial<WhSite>) => void; deleteSite: () => void;
   addBuilding: () => void; updateBuilding: (id: string, patch: Partial<WhBuilding>) => void; deleteBuilding: (id: string) => void;
   /** ของตกแต่งรอบตึก (หน้าสาขา · ข้อเสนอ 5) */
@@ -80,7 +82,7 @@ export type EditApi = {
   restore: (t: WhTrashItem) => void;
   enterBuilding: (id: string) => void;
   // รอบ 2 — โครงอาคาร
-  addPart: (kind: WhPartKind, at?: PlaceSpot) => void;
+  addPart: (kind: WhPartKind, at?: PlaceSpot, style?: string) => void;
   updatePart: (id: string, patch: Partial<WhFloorPart>, label?: string) => void;
   /** ใช้ความสูงนี้กับหน้าต่างทุกบานในชั้น (ข้อเสนอ 4) */
   setAllWindowHeights: (sill: number, h: number) => void;
@@ -903,6 +905,10 @@ function TemplatesCard({ templates, api, rack }: { templates: WhRackTemplate[]; 
   );
 }
 
+/** ลากปุ่มออกจากแผง (กดค้างแล้วลากเมาส์ออก) = หยิบของไปปล่อยในภาพ · คลิกเฉย ๆ ยังเป็นหยิบ/วางแบบเดิม (2026-12-10) */
+export const dragHold = (api: EditApi, h: HoldSpec) => ({
+  onPointerLeave: (e: { pointerType: string; buttons: number }) => { if (e.pointerType === "mouse" && e.buttons === 1 && api.held !== holdKey(h)) api.hold(h); },
+});
 const PART_ICON: Record<WhPartKind, string> = { wall: "wall", column: "square", door: "door", window: "columns", stairs: "stack-3", gap: "dots" };
 
 /** โครงอาคาร: เพิ่มผนังภายใน/เสา/ประตู/หน้าต่าง/บันได (ผนังรอบตึกขึ้นให้เอง) */
@@ -910,13 +916,32 @@ function StructureCard({ api, count }: { api: EditApi; count: number }) {
   return (
     <div className={card}>
       <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-800"><Icon name="wall" />โครงอาคาร</div>
-      <p className="mb-2 text-xs text-slate-500">กดแล้วของติดเมาส์ → คลิกพื้นเพื่อวาง · ผนังรอบตึกขึ้นให้เอง · ประตู/หน้าต่างเกาะผนังเอง · ชั้นวางวางทับผนัง/เสา/บันได/ที่เปิดประตูไม่ได้{count ? ` · มีแล้ว ${count} ชิ้น` : ""}</p>
+      <p className="mb-2 text-xs text-slate-500">กดแล้วของติดเมาส์ (หรือกดค้างลากออกมา) → เลื่อนไปที่ผนัง ประตู/หน้าต่างดูดติดผนังเอง → คลิกวาง · R หมุน · Shift วางต่อ · ชั้นวางวางทับผนัง/เสา/บันได/ที่เปิดประตูไม่ได้{count ? ` · มีแล้ว ${count} ชิ้น` : ""}</p>
       <div className="grid grid-cols-3 gap-2">
-        {(["wall", "column", "door", "window", "stairs"] as WhPartKind[]).map((k) => (
-          <button key={k} type="button" className={`${btn} px-1 ${api.held === `part:${k}` ? heldCls : ""}`} onClick={() => api.hold({ kind: "part", key: k })} aria-pressed={api.held === `part:${k}`}><Icon name={PART_ICON[k]} />{PART_KIND_LABEL[k]}</button>
+        {(["wall", "column", "stairs"] as WhPartKind[]).map((k) => (
+          <button key={k} type="button" className={`${btn} select-none px-1 ${api.held === `part:${k}` ? heldCls : ""}`} onClick={() => api.hold({ kind: "part", key: k })} {...dragHold(api, { kind: "part", key: k })} aria-pressed={api.held === `part:${k}`}><Icon name={PART_ICON[k]} />{PART_KIND_LABEL[k]}</button>
         ))}
       </div>
-      <p className="mt-2 text-xs text-slate-500">วาดผนังเอง: เลือกเครื่องมือ &quot;วาดผนัง&quot; (W) ในกล่องเครื่องมือ แล้วลากบนพื้น</p>
+      {(["door", "window"] as const).map((k) => (
+        <div key={k} className="mt-2">
+          <div className="mb-1 flex items-center gap-1 text-xs font-medium text-slate-600"><Icon name={PART_ICON[k]} size={14} />{PART_KIND_LABEL[k]}</div>
+          <div className="grid grid-cols-3 gap-1.5">
+            {PART_STYLES[k].map((st) => {
+              const h: HoldSpec = { kind: "part", key: k, style: st.key }, on = api.held === holdKey(h);
+              return <button key={st.key} type="button" className={`${btn} h-auto min-h-8 select-none px-1 py-1 text-[11px] leading-tight ${on ? heldCls : ""}`} onClick={() => api.hold(h)} {...dragHold(api, h)} aria-pressed={on} title={`หยิบ${st.label}ไปวางบนผนัง (กว้าง ${st.w} ม.)`}>{st.label}</button>;
+            })}
+          </div>
+        </div>
+      ))}
+      <div className="mt-2">
+        <div className="mb-1 text-xs font-medium text-slate-600">ผนังที่วาดด้วยเครื่องมือ &quot;วาดผนัง&quot; (W)</div>
+        <div className="grid grid-cols-3 gap-1.5">
+          {PART_STYLES.wall.map((st) => (
+            <button key={st.key} type="button" className={`${btn} h-8 px-1 text-[11px] ${api.wallStyle === st.key ? "border-blue-400 bg-blue-50 text-blue-700" : ""}`} onClick={() => api.setWallStyle(st.key)} aria-pressed={api.wallStyle === st.key}>{st.label}</button>
+          ))}
+        </div>
+        <p className="mt-1 text-[11px] text-slate-400">ผนังรอบตึกเป็นผนังทึบเสมอ · ทำห้องกระจก = วาดผนังกระจกครึ่งบน 4 ด้าน แล้ววางประตูกระจก · เปลี่ยนแบบทีหลังได้ที่แผงแก้ผนัง</p>
+      </div>
     </div>
   );
 }
@@ -931,6 +956,21 @@ function PartCard({ part, api, head, snap, fullWalls, onFullWalls, windowCount =
     <div className={card}>
       {head(`แก้${PART_KIND_LABEL[part.kind]}`)}
       <TextField label="ชื่อ/ป้าย (ไม่ใส่ก็ได้)" value={part.label || ""} maxLength={40} onCommit={(v) => api.updatePart(part.id, { label: v })} />
+      {hasStyles(part.kind) && (() => {
+        const kind = part.kind, cur = partStyle(part);
+        return (
+          <div className="mt-1">
+            <div className="mb-1 text-xs font-medium text-slate-600">แบบ{PART_KIND_LABEL[kind]}</div>
+            <div className="flex flex-wrap gap-1">
+              {PART_STYLES[kind].map((st) => (
+                <button key={st.key} type="button" className={`${btn} h-7 px-2 text-xs ${cur === st.key ? "border-blue-400 bg-blue-50 text-blue-700" : ""}`} aria-pressed={cur === st.key}
+                  onClick={() => cur !== st.key && api.updatePart(part.id, kind === "window" ? { style: st.key, sill_h: st.sill, height: st.h } : kind === "door" ? { style: st.key, height: st.h } : { style: st.key }, `เปลี่ยนเป็น${st.label}`)}>{st.label}</button>
+              ))}
+            </div>
+            {kind !== "wall" && <p className="mt-0.5 text-[11px] text-slate-400">เปลี่ยนแบบ = ความสูงเปลี่ยนเป็นค่าตั้งต้นของแบบนั้น (ความกว้างเท่าเดิม · ย้อนได้ Ctrl+Z)</p>}
+          </div>
+        );
+      })()}
       <SizeHead />
       {opening || part.kind === "wall" ? (
         <LenField label={opening ? "กว้างช่อง" : "ยาว"} value={opening ? openingLen(part) : horiz ? part.width : part.depth} stepM={Math.min(snap, 0.1)} min={0.5} max={60}
@@ -1065,8 +1105,8 @@ function LibraryCard({ api, count }: { api: EditApi; count: number }) {
           <p className="mb-2 text-xs text-slate-500">แตะแล้วของติดเมาส์ → คลิกพื้นตรงที่จะวาง (R หมุน · Shift+คลิก วางต่อ · Esc ยกเลิก) · ย้าย/ปรับขนาด/หมุน/เปลี่ยนสี/ลบ ได้เหมือนชั้นวาง · เครื่องชั่ง/เครื่องพิมพ์ฉลาก วางบนโต๊ะได้</p>
           <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4 lg:grid-cols-3">
             {ITEM_KINDS.map((k) => (
-              <button key={k} type="button" onClick={() => api.hold({ kind: "item", key: k })} title={`หยิบ${ITEM_DEF[k].label}ไปวาง (คลิกพื้น)`} aria-pressed={api.held === `item:${k}`}
-                className={`flex flex-col items-center gap-1 rounded-lg border border-slate-200 bg-white px-1 py-2 text-[11px] leading-tight text-slate-700 hover:border-blue-300 hover:bg-blue-50 ${api.held === `item:${k}` ? heldCls : ""}`}>
+              <button key={k} type="button" onClick={() => api.hold({ kind: "item", key: k })} {...dragHold(api, { kind: "item", key: k })} title={`หยิบ${ITEM_DEF[k].label}ไปวาง (คลิกพื้น)`} aria-pressed={api.held === `item:${k}`}
+                className={`flex select-none flex-col items-center gap-1 rounded-lg border border-slate-200 bg-white px-1 py-2 text-[11px] leading-tight text-slate-700 hover:border-blue-300 hover:bg-blue-50 ${api.held === `item:${k}` ? heldCls : ""}`}>
                 <span className="flex h-7 w-7 items-center justify-center rounded-md" style={{ background: ITEM_DEF[k].color + "33", color: ITEM_DEF[k].color === "#2C2C2A" ? "#2C2C2A" : undefined }}><Icon name={ITEM_DEF[k].icon} size={17} /></span>
                 <span className="text-center">{ITEM_DEF[k].label}</span>
               </button>

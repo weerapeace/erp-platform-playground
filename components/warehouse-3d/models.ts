@@ -10,7 +10,7 @@
 import type { StageBox, StageLabel, StageModel, StagePlate, StageDraggable, StageHandles, StagePrism } from "./engine";
 import { drawBuildingExterior, drawDecor, type ExtOut } from "./exterior";
 import {
-  rackColor, stockZoneColor, rackLevelHeights, shade, aisleWarnings, wallSegments, openingSeg, doorClearance, isOpening, WALL_T, openingVert, OPENING_MAX_TOP, rackTotalHeight, rackTotalLimit,
+  rackColor, stockZoneColor, rackLevelHeights, shade, aisleWarnings, wallSegments, openingSeg, doorClearance, isOpening, WALL_T, openingVert, OPENING_MAX_TOP, partStyle, wallGlassFrom, rackTotalHeight, rackTotalLimit,
   parkArea, toStage, lampZone, lampWatts, type ParkArea, paintZoneColor, paintLegend,
   itemColor, itemBaseSize, mobileUnits, MOBILE_UNIT_D, MOBILE_GAP, PACK_TABLE_H, boxColor, boxesOfStack, boxesInBin, binCounts, holderIdOf, glassLevelsOf, type WhBox, type WhBinItem,
   type WhLayoutTree, type WhStockZone, type WhRack, type WhZoneKind, type WhFloorPart, type WallSeg, type WhFloorZone, type WhFloorItem,
@@ -297,6 +297,7 @@ const WALL_LOW = 1.2, WALL_FULL = 2.8;   // ผนังตัดเตี้ย
 let WALL_H = WALL_LOW;            // ตั้งตาม opts.fullWalls ตอนวาดผังชั้น
 const COL_H = 2.6;
 const WALL_C = "#B4B2A9", WALL_TOP = "#3F3E3B", COL_C = "#5F5E5A", GLASS = "#85B7EB", DOOR_C = "#BA7517", STAIR_C = "#D3D1C7";
+const FRAME_C = "#444441", STEEL_C = "#9A9890", STEEL_D = "#6E6D68", GLASS_TOP = "#378ADD";
 
 /** ความสูงที่เห็นของช่องเปิด/ผนัง: หน้าต่างโผล่พ้นผนังเตี้ยได้ (กระจกเต็มขนาด) */
 const openingH = (p: WhFloorPart) => (p.kind === "window" ? Math.max(WALL_H, openingVert(p).top) : WALL_H);
@@ -315,10 +316,24 @@ function drawWall(seg: WallSeg, openings: WhFloorPart[], o: Opts, out: StageBox[
     out.push(seg.horiz ? { x: a, y: seg.y, z, w: b - a, d: seg.d, h, color, edges: false, pick: wallPick, dragId: wallDrag, fade, ...extra }
       : { x: seg.x, y: a, z, w: seg.w, d: b - a, h, color, edges: false, pick: wallPick, dragId: wallDrag, fade, ...extra });
   };
-  // ผนังเต็มสูง + แถบสีเข้มด้านบน (มองแปลน 2D เห็นแนวผนังชัด)
+  // ผนังกระจก (ผนังภายใน · 2026-12-10): กระจกโชว์เต็มสูงเสมอแม้โหมดผนังเตี้ย (โปร่ง ไม่บังของ) · ครึ่งบน = ล่างทึบ 1 ม.
+  const own = seg.side ? undefined : parts.find((x) => x.id === seg.id);
+  const glassFrom = own ? wallGlassFrom(own) : null;
+  const topH = glassFrom == null ? WALL_H : Math.max(WALL_H, WALL_FULL);
+  /** ชิ้นผนังช่วง a→b สูง z→z+h ตามแบบผนัง (ทึบ/กระจก/ครึ่งบน) */
+  const piece = (a: number, b: number, z: number, h: number, extra: Partial<StageBox> = {}) => {
+    if (h < 0.005) return;
+    if (glassFrom == null) { box(a, b, z, h, WALL_C, extra); return; }
+    const cut = Math.min(Math.max(glassFrom, z), z + h);
+    if (cut > z + 0.005) box(a, b, z, cut - z, WALL_C, extra);
+    if (z + h > cut + 0.005) box(a, b, cut, z + h - cut, GLASS, { opacity: 0.32, edges: true, ...extra, fade: undefined });
+  };
+  // ผนังเต็มสูง + แถบสีเข้มด้านบน (มองแปลน 2D เห็นแนวผนังชัด · ผนังกระจก = แถบฟ้า)
   const full = (a: number, b: number) => {
-    box(a, b, 0, WALL_H, WALL_C);
-    if (b - a >= 0.005) plates.push(seg.horiz ? { x: a, y: seg.y, z: WALL_H + 0.002, w: b - a, d: seg.d, color: WALL_TOP, pick: wallPick, dragId: wallDrag, fade } : { x: seg.x, y: a, z: WALL_H + 0.002, w: seg.w, d: b - a, color: WALL_TOP, pick: wallPick, dragId: wallDrag, fade });
+    piece(a, b, 0, topH);
+    if (glassFrom != null && b - a > 0.6) for (let k = a + 1.2; k < b - 0.3; k += 1.2) box(k - 0.025, k + 0.025, glassFrom, topH - glassFrom, FRAME_C);   // เสากรอบกระจกทุก 1.2 ม.
+    const tc = glassFrom == null ? WALL_TOP : GLASS_TOP;
+    if (b - a >= 0.005) plates.push(seg.horiz ? { x: a, y: seg.y, z: topH + 0.002, w: b - a, d: seg.d, color: tc, pick: wallPick, dragId: wallDrag, fade } : { x: seg.x, y: a, z: topH + 0.002, w: seg.w, d: b - a, color: tc, pick: wallPick, dragId: wallDrag, fade });
   };
   let cur = along;
   for (const m of mine) {
@@ -329,35 +344,62 @@ function drawWall(seg: WallSeg, openings: WhFloorPart[], o: Opts, out: StageBox[
     if (m.op.kind === "window") {
       // ความสูงหน้าต่างตั้งได้ (ขอบล่าง/บนสุด) · ผนังตัดเตี้ยแบบเกมจัดบ้าน = ตัดแค่ผนัง กระจกยังเต็มขนาดจริง (เจ้าของสั่ง 2026-12-09)
       const ov = openingVert(m.op);
-      const sill = Math.min(ov.sill, WALL_H), gt = Math.min(WALL_H, ov.top);
-      box(m.a, m.b, 0, sill, WALL_C, { pick, dragId });
-      if (ov.top > ov.sill + 0.01) box(m.a, m.b, ov.sill, ov.top - ov.sill, GLASS, { opacity: 0.45, edges: true, pick, dragId, fade: undefined });
-      if (WALL_H > gt + 0.01) box(m.a, m.b, gt, WALL_H - gt, WALL_C, { pick, dragId });   // ผนังเหนือหน้าต่าง (ผนังเต็ม)
+      const sill = Math.min(ov.sill, topH), gt = Math.min(topH, ov.top);
+      piece(m.a, m.b, 0, sill, { pick, dragId });
+      if (ov.top > ov.sill + 0.01) {
+        box(m.a, m.b, ov.sill, ov.top - ov.sill, GLASS, { opacity: 0.45, edges: true, pick, dragId, fade: undefined });
+        windowFrame(partStyle(m.op), m.a, m.b, ov.sill, ov.top, (a, b, z, h) => box(a, b, z, h, FRAME_C, { pick, dragId, fade: undefined }));
+      }
+      if (topH > gt + 0.01) piece(m.a, m.b, gt, topH - gt, { pick, dragId });   // ผนังเหนือหน้าต่าง (ผนังเต็ม)
     } else if (m.op.kind === "gap") {
       // ช่องโล่ง (ยางลบเจาะผนังรอบตึก) = ไม่มีผนังช่วงนี้ · มีแค่กล่องกดได้ด้านล่าง
       plates.push({ x: m.op.pos_x, y: m.op.pos_y, z: 0.01, w: m.op.width, d: m.op.depth, color: WALL_TOP, opacity: 0.25 });
     } else {
-      // บานประตูเปิดตั้งฉาก (ฝั่งในตึก) + พื้นที่เปิดประตู (ห้ามวางของ)
+      // บานประตูเปิดตั้งฉาก (ฝั่งในตึก) + พื้นที่เปิดประตู (ห้ามวางของ) · แบบม้วน/เลื่อน = บานปิดอยู่ในแนวผนัง (2026-12-10)
       const L = m.b - m.a;
       const inward = seg.side === "s" || seg.side === "e" ? -1 : 1;
-      if (seg.horiz) {
+      const ds = partStyle(m.op), dTop = Math.min(openingVert(m.op).top, Math.max(topH, WALL_H));
+      const leafC = ds === "glass" ? GLASS : ds === "steel_hinged" ? STEEL_D : DOOR_C;
+      const leafX: Partial<StageBox> = ds === "glass" ? { opacity: 0.5, edges: true } : {};
+      if (ds === "roller") {
+        // ประตูม้วนเหล็ก: แผ่นลอนปิดในแนวผนัง + กล่องม้วนด้านบน
+        box(m.a, m.b, 0, dTop - 0.25, STEEL_C, { pick, dragId, edges: true });
+        for (let z = 0.3; z < dTop - 0.3; z += 0.3) box(m.a, m.b, z, 0.02, STEEL_D, { pick, dragId });
+        box(m.a - 0.05, m.b + 0.05, dTop - 0.25, 0.25, STEEL_D, { pick, dragId, edges: true });
+      } else if (ds === "steel_sliding") {
+        // เหล็กบานเลื่อน: บานในแนวผนัง + รางเลื่อนด้านบน + เส้นกลางบาน
+        box(m.a, m.b, 0, dTop - 0.08, STEEL_D, { pick, dragId, edges: true });
+        box(m.a + L / 2 - 0.015, m.a + L / 2 + 0.015, 0.1, dTop - 0.3, FRAME_C, { pick, dragId });
+        box(m.a - 0.1, m.b + 0.1, dTop - 0.08, 0.08, FRAME_C, { pick, dragId });
+      } else if (seg.horiz) {
         const y0 = inward > 0 ? seg.y + seg.d : seg.y - L;
-        out.push({ x: m.a, y: y0, z: 0, w: 0.05, d: L, h: Math.min(openingVert(m.op).top - 0.05, WALL_H * 0.9), color: DOOR_C, edges: false, pick, dragId });
+        out.push({ x: m.a, y: y0, z: 0, w: 0.05, d: L, h: Math.min(openingVert(m.op).top - 0.05, WALL_H * 0.9), color: leafC, edges: false, pick, dragId, ...leafX });
       } else {
         const x0 = inward > 0 ? seg.x + seg.w : seg.x - L;
-        out.push({ x: x0, y: m.a, z: 0, w: L, d: 0.05, h: Math.min(openingVert(m.op).top - 0.05, WALL_H * 0.9), color: DOOR_C, edges: false, pick, dragId });
+        out.push({ x: x0, y: m.a, z: 0, w: L, d: 0.05, h: Math.min(openingVert(m.op).top - 0.05, WALL_H * 0.9), color: leafC, edges: false, pick, dragId, ...leafX });
       }
       const dt = openingVert(m.op).top;
-      if (WALL_H > dt + 0.05) box(m.a, m.b, dt, WALL_H - dt, WALL_C, { pick, dragId });   // ทับหลังประตู (ผนังเต็ม)
+      if (topH > dt + 0.05) piece(m.a, m.b, dt, topH - dt, { pick, dragId });   // ทับหลังประตู (ผนังเต็ม)
       const c = doorClearance(m.op, wallSegments(parts.filter((x) => x.id !== m.op.id), W, D), W, D);
       if (c) plates.push({ x: c.pos_x, y: c.pos_y, z: 0.012, w: c.width, d: c.depth, color: GLASS, opacity: 0.18 });
     }
     // กล่องกดได้คลุมช่องเปิด (ไม่เห็น) + กรอบเลือก (หน้าต่างสูงกว่าผนังเตี้ย = คลุมถึงขอบบนกระจก)
-    out.push({ x: m.op.pos_x, y: m.op.pos_y, z: 0, w: m.op.width, d: m.op.depth, h: openingH(m.op), color: "#000000", opacity: 0, edges: false, pick, dragId,
+    out.push({ x: m.op.pos_x, y: m.op.pos_y, z: 0, w: m.op.width, d: m.op.depth, h: Math.max(openingH(m.op), topH), color: "#000000", opacity: 0, edges: false, pick, dragId,
       outline: sel ? "sel" : hit ? "hit" : null });
     cur = m.b;
   }
   full(cur, along + len);
+}
+
+/** กรอบหน้าต่างตามแบบ: บานเลื่อน = เส้นกลาง · กระทุ้ง = คานบน · ช่องแสงยาว = เส้นแบ่งทุก 1 ม. · บานเกล็ด = ระแนงแนวนอน · กระจกบานใหญ่ = กรอบรอบ */
+function windowFrame(style: string | null, a: number, b: number, sill: number, top: number, bar: (a: number, b: number, z: number, h: number) => void) {
+  const t = 0.04, h = top - sill, L = b - a;
+  if (style === "louver") { for (let z = sill + 0.08; z < top - 0.04; z += 0.1) bar(a, b, z, 0.015); return; }
+  bar(a, b, top - t, t); bar(a, b, sill, t);
+  if (style === "sliding") bar(a + L / 2 - t / 2, a + L / 2 + t / 2, sill, h);
+  else if (style === "awning") bar(a, b, top - h * 0.3, t);
+  else if (style === "strip") for (let k = a + 1; k < b - 0.2; k += 1) bar(k - t / 2, k + t / 2, sill, h);
+  else if (style === "picture") { bar(a, a + t, sill, h); bar(b - t, b, sill, h); }
 }
 
 /** โครงอาคารทั้งชั้น: ผนังรอบตึก (+ มุม) · ผนังภายใน · เสา · บันได · ประตู/หน้าต่าง */

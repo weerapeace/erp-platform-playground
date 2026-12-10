@@ -36,7 +36,7 @@ import {
   parkArea, parkedOfFloor, parkSpot, inPark, canParkItem, withFloorSnapshot, compareDraft, draftSummary, draftApplyCheck, toStage, goodsCount, draftHasChanges, type WhFloorSnapshot,
   lightScene, floorLux, darkBins, luxColor, lightZones, isLamp, lampWatts, holderBinCode, DEFAULT_LUX_MIN, shrinkBlock, levelHeightsForTotal, isLenUnit, type LenUnit, findBinByCode, floorBinIndex,
   lampZone, DECOR_DEF, type WhDecor, stockZoneColor,
-  planWallErase, planWallRestore, clampIntoFloor, rectsOverlap, isRaisedWallItem, roomRectsAt, paintLegend, paintZoneColor, samePaintZone, PAINT_SWATCHES, WALL_T, type WallErasePlan,
+  planWallErase, planWallRestore, clampIntoFloor, PART_STYLES, styleDef, hasStyles, rectsOverlap, isRaisedWallItem, roomRectsAt, paintLegend, paintZoneColor, samePaintZone, PAINT_SWATCHES, WALL_T, type WallErasePlan,
 } from "@/lib/warehouse-layout";
 import { LightingCard, hhmm, monthName, type LightPrefs } from "./lighting-panel";
 import type { StageQuality } from "@/components/warehouse-3d";
@@ -539,6 +539,8 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
 
   // ── ถือของติดเมาส์ไปวาง (เจ้าของเลือก 2026-12-03 ข้อเสนอ 1-5: R หมุน · เงาเขียว/แดง · Shift วางต่อ · เทมเพลตชั้นวางด้วย) ──
   const [held, setHeld] = useState<(HoldSpec & { rot: number }) | null>(null);
+  /** แบบผนังที่เครื่องมือวาดผนังใช้ (2026-12-10) */
+  const [wallStyle, setWallStyle] = useState<string>("solid");
   const heldRef = useRef(held); heldRef.current = held;
   /** จุดล่าสุดที่เงาอยู่ (มือถือ: แตะพื้นย้ายเงา แล้วกด "วางตรงนี้") */
   const placeAtRef = useRef<{ x: number; y: number } | null>(null);
@@ -546,14 +548,14 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   const heldBase = (h: HoldSpec) => {
     if (h.kind === "box") { const b = liveBox(h.box.id) ?? h.box; return { w: b.w_cm / 100, d: b.d_cm / 100, h: b.h_cm / 100 }; }
     if (h.kind === "stack") return { w: h.stack.width, d: h.stack.depth, h: Math.max(0.15, stackHeight(boxesOfStack(dataRef.current?.boxes ?? [], h.stack.id)) + 0.05) };
-    if (h.kind === "part") { const d = PART_DEFAULT[h.key]; return { w: d.w, d: d.d, h: h.key === "stairs" ? 1.6 : h.key === "window" ? 1.4 : h.key === "door" ? 2.1 : 2.4 }; }
+    if (h.kind === "part") { const d = PART_DEFAULT[h.key], sd = hasStyles(h.key) && h.style ? styleDef(h.key, h.style) : null; return { w: sd && h.key !== "wall" ? sd.w : d.w, d: d.d, h: h.key === "stairs" ? 1.6 : h.key === "window" ? (sd ? sd.sill + sd.h : 1.4) : h.key === "door" ? (sd?.h ?? 2.1) : 2.4 }; }
     if (h.kind === "item") { const d = ITEM_DEF[h.key]; return { w: Math.min(d.w, area.w), d: Math.min(d.d, area.d), h: d.h }; }
     if (h.kind === "tpl") return { w: Math.min(h.tpl.width, area.w), d: Math.min(h.tpl.depth, area.d), h: 2 };
     if (h.kind === "unpark") { const p = parkedHere.find((x) => x.id === h.id); return p ? { w: p.width, d: p.depth, h: p._k === "item" ? p.height : 2 } : { w: 1, d: 1, h: 1 }; }
     return { w: Math.min(3, area.w), d: Math.min(1, area.d), h: 2 };
   };
   const pieceLabel = (p: { _k: "rack" | "item" } & (WhRack | WhFloorItem)) => ("code" in p ? `ชั้นวาง ${p.code}` : `${ITEM_DEF[p.kind]?.label ?? "วัตถุ"}${p.label ? ` ${p.label}` : ""}`);
-  const heldLabel = (h: HoldSpec) => (h.kind === "box" ? `กล่อง ${h.box.code}` : h.kind === "stack" ? `ทั้งกอง ${h.stack.label || ""} (${boxesOfStack(dataRef.current?.boxes ?? [], h.stack.id).length} ใบ)` : h.kind === "part" ? PART_KIND_LABEL[h.key] : h.kind === "item" ? ITEM_DEF[h.key].label : h.kind === "tpl" ? h.tpl.name : h.kind === "unpark" ? (() => { const p = parkedHere.find((x) => x.id === h.id); return p ? `${pieceLabel(p)} (จากที่พัก)` : "จากที่พัก"; })() : "ชั้นวาง");
+  const heldLabel = (h: HoldSpec) => (h.kind === "box" ? `กล่อง ${h.box.code}` : h.kind === "stack" ? `ทั้งกอง ${h.stack.label || ""} (${boxesOfStack(dataRef.current?.boxes ?? [], h.stack.id).length} ใบ)` : h.kind === "part" ? (hasStyles(h.key) && h.style ? styleDef(h.key, h.style).label : PART_KIND_LABEL[h.key]) : h.kind === "item" ? ITEM_DEF[h.key].label : h.kind === "tpl" ? h.tpl.name : h.kind === "unpark" ? (() => { const p = parkedHere.find((x) => x.id === h.id); return p ? `${pieceLabel(p)} (จากที่พัก)` : "จากที่พัก"; })() : "ชั้นวาง");
   /** ของที่ถือ + จุดกลาง (cx, cy) → ที่จะวางจริง (ปัดตามระยะปัด · ประตู/ของติดผนังเกาะผนังใกล้สุด) + วางได้ไหม */
   const heldSpot = (h: HoldSpec & { rot: number }, cx: number, cy: number): { spot: PlaceSpot; ok: boolean; z: number; h: number; hint?: { text: string; ok: boolean } } | null => {
     if (!floor) return null;
@@ -591,7 +593,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       return { spot, ok, z: 0, h: b.h, hint: { text: ok ? `ย้ายกอง ${src.label || ""} มาตรงนี้` : "วางไม่ได้ (ชนของอื่น)", ok } };
     }
     if (h.kind === "part") {
-      const part = (sp: PlaceSpot): WhFloorPart => ({ id: "new", floor_id: floor.id, kind: h.key, label: "", pos_x: sp.pos_x, pos_y: sp.pos_y, width: sp.width, depth: sp.depth });
+      const part = (sp: PlaceSpot): WhFloorPart => ({ id: "new", floor_id: floor.id, kind: h.key, label: "", pos_x: sp.pos_x, pos_y: sp.pos_y, width: sp.width, depth: sp.depth, style: h.style ?? null });
       if (isOpening(h.key)) {
         const sp = snapOpening(b.w, cx, cy, wallSegments(floorParts, area.w, area.d), 0.1);
         if (!sp) return { spot: box(), ok: false, z: 0, h: b.h };
@@ -654,7 +656,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       return;
     }
     if (h.kind === "unpark") { unparkAt(h.id, r.spot); setHeld(null); return; }
-    if (h.kind === "part") api.addPart(h.key, r.spot);
+    if (h.kind === "part") api.addPart(h.key, r.spot, h.style);
     else if (h.kind === "item") api.addItem(h.key, r.spot);
     else if (h.kind === "tpl") api.addFromTemplate(h.tpl, r.spot);
     else api.addRack(r.spot);
@@ -1130,6 +1132,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       if (typeof window !== "undefined" && window.innerWidth < 1024) document.querySelector("[data-wh3d-stage]")?.scrollIntoView({ behavior: "smooth", block: "center" });
     },
     held: heldKeyStr,
+    wallStyle, setWallStyle: (s) => { setWallStyle(s); setTool("wall"); },
     addSite: () => {
       const id = newId();
       const s: WhSite = { id, name: `สาขา ${(tree?.sites.length ?? 0) + 1}`, sort: (tree?.sites.length ?? 0), grid_w: 40, grid_d: 28 };
@@ -1449,9 +1452,10 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       toast.undo(`ย้ายโซนสี "${z.label}" (${ids.size} ชิ้น) ไปถังขยะแล้ว`, undo);
     },
     // ── โครงอาคาร ──
-    addPart: (kind: WhPartKind, at?: PlaceSpot) => {
+    addPart: (kind: WhPartKind, at?: PlaceSpot, style?: string) => {
       if (!floor) return;
-      const def = PART_DEFAULT[kind];
+      const sd = hasStyles(kind) && style ? styleDef(kind, style) : null;
+      const def = sd && kind !== "wall" ? { w: sd.w, d: PART_DEFAULT[kind].d } : PART_DEFAULT[kind];
       let rect: { pos_x: number; pos_y: number; width: number; depth: number } | null = at ? { pos_x: at.pos_x, pos_y: at.pos_y, width: at.width, depth: at.depth } : null;
       if (rect) { /* วางจากของที่ถือ (ตรวจแล้วตอนวาง) */ }
       else if (isOpening(kind)) {
@@ -1474,8 +1478,10 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
         if (sp) rect = { pos_x: sp.x, pos_y: sp.y, width: def.w, depth: def.d };
       }
       if (!rect) { warn(isOpening(kind) ? "ไม่มีผนังที่ว่างพอ — ย้ายประตู/หน้าต่างเดิมหรือชั้นวางที่ขวางออกก่อน" : "พื้นชั้นนี้ไม่มีที่ว่างพอ"); return; }
-      const np: WhFloorPart = { id: newId(), floor_id: floor.id, kind, label: "", pos_x: rect.pos_x, pos_y: rect.pos_y, width: rect.width, depth: rect.depth };
-      commit((t) => ({ ...t, parts: [...t.parts, np] }), [{ kind: "floor", id: floor.id }], `เพิ่ม${PART_KIND_LABEL[kind]}`);
+      // แบบ (2026-12-10): ใส่ความสูงตั้งต้นของแบบ (หน้าต่าง = ขอบล่าง+สูง · ประตู = สูง) เฉพาะแบบที่ไม่ใช่ค่าเริ่ม
+      const heights = !sd || sd.key === (PART_STYLES as Record<string, readonly { key: string }[]>)[kind][0].key ? {} : kind === "window" ? { sill_h: sd.sill, height: sd.h } : kind === "door" ? { height: sd.h } : {};
+      const np: WhFloorPart = { id: newId(), floor_id: floor.id, kind, label: "", pos_x: rect.pos_x, pos_y: rect.pos_y, width: rect.width, depth: rect.depth, style: sd ? sd.key : null, ...heights };
+      commit((t) => ({ ...t, parts: [...t.parts, np] }), [{ kind: "floor", id: floor.id }], `เพิ่ม${sd ? sd.label : PART_KIND_LABEL[kind]}`);
       setMulti([]); setSel({ kind: "part", id: np.id });
     },
     setAllWindowHeights: (sill, h) => {
@@ -2092,14 +2098,14 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     if (edge.some((e) => Math.abs(at - e) <= 0.15)) { warn("ตรงนี้มีผนังรอบตึกอยู่แล้ว — ใช้ยางลบ (E) เจาะ หรือวาดเข้ามาในพื้น"); return; }
     const fit = clampIntoFloor(rr, area.w, area.d);
     if (!fit) { warn("ผนังเลยขอบพื้น — ลากให้อยู่ในตึก"); return; }
-    const np: WhFloorPart = { id: newId(), floor_id: floor.id, kind: "wall", label: "", ...fit };
+    const np: WhFloorPart = { id: newId(), floor_id: floor.id, kind: "wall", label: "", ...fit, style: wallStyle === "solid" ? null : wallStyle };
     if (!partFits(np, floorParts, solidForParts, area.w, area.d)) {
       // บอกชัดว่าชนอะไร (ผนังกับผนัง/เสา/โซนสี/ทางเดินบนพื้น ไม่นับว่าชน)
       const rk = floorRacks.find((v) => rectsOverlap(v, np)), it = rk ? null : floorItems.find((v) => !isRaisedWallItem(v) && rectsOverlap(v, np));
       warn(rk ? `ผนังทับชั้นวาง ${rk.code} — ลากเลี่ยง หรือย้ายชั้นวางก่อน` : it ? `ผนังทับ${ITEM_DEF[it.kind]?.label ?? "วัตถุ"}${it.label ? ` ${it.label}` : ""} — ลากเลี่ยง หรือย้ายของก่อน` : "ผนังเลยขอบพื้น — ลากให้อยู่ในตึก");
       return;
     }
-    commit((t) => ({ ...t, parts: [...t.parts, np] }), [{ kind: "floor", id: floor.id }], "วาดผนัง");
+    commit((t) => ({ ...t, parts: [...t.parts, np] }), [{ kind: "floor", id: floor.id }], wallStyle === "solid" ? "วาดผนัง" : `วาดผนัง${styleDef("wall", wallStyle).label}`);
     setMulti([]); setSel({ kind: "part", id: np.id });
   };
   // ── ยางลบผนัง + ถังสี (เจ้าของเลือก 2026-12-09: แตะ = ทั้งเส้น · ลาก = เป็นช่วง · ถังสี แตะ = ทั้งห้อง · ลาก = สี่เหลี่ยม) ──
