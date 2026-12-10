@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   buildState, appTree, dropMenus, removeFromApp, trashMenus, restoreMenus, reorderApps, renameSection, addSection,
   setMenuApps, setParent, looseMenus, trashedMenus, matchesFilter, nobodySees, planSave, type MBApp,
+  createApp, trashApp, restoreApp, nudgeApp, suggestAppKey, updateApp,
 } from "@/lib/menu-builder";
 import { mergeAppOverride, applyAppOverrides } from "@/lib/app-menu-layout";
 
@@ -146,5 +147,54 @@ describe("แตะให้น้อยที่สุด", () => {
     const d = dropMenus(o, ["t2"], "tasks", { app: "tasks", section: "หลัก", beforeId: "t1" }, "move").state;
     expect(ids(d, "tasks")).toEqual(["หลัก:t2,t1", "ตั้งค่า:t3"]);
     expect(planSave(o, d).map((s) => (s as { id: string }).id)).toEqual(["t2"]);
+  });
+});
+
+describe("จัดการแอปในแผงเดียว (2026-12-10)", () => {
+  it("เพิ่มแอปในร่าง → แผนบันทึกสร้างแอปก่อน แล้วค่อยเพิ่มเมนูเข้า · ก๊อปเมนูจากแอปอื่นได้", () => {
+    const o = base();
+    const r = createApp(o, { key: "acct", label: "บัญชี", label_en: "Accounting" }, "buy");
+    expect(r.error).toBeUndefined();
+    expect(ids(r.state, "acct")).toEqual(ids(o, "buy"));
+    expect(r.state.menus.po.app_keys).toEqual(["buy", "acct"]);
+    const plan = planSave(o, r.state);
+    expect(plan[0]).toMatchObject({ kind: "app-create", key: "acct", item: { label: "บัญชี", label_en: "Accounting" } });
+    expect([...new Set(plan.filter((s) => s.kind === "menu").map((s) => (s as { id: string }).id))].sort()).toEqual(["po", "sku"]);
+  });
+
+  it("รหัสแอปซ้ำ/ผิดรูป = ไม่ให้สร้าง · รหัสแนะนำไม่ชนของเดิม", () => {
+    expect(createApp(base(), { key: "tasks", label: "x" }).error).toBeTruthy();
+    expect(createApp(base(), { key: "9bad", label: "x" }).error).toBeTruthy();
+    expect(suggestAppKey(base(), "จัดการงาน", "Tasks")).toBe("tasks1");
+    expect(suggestAppKey(base(), "บัญชี", "")).toBe("app1");
+  });
+
+  it("ลบแอป = ถังขยะ (deleted_at + ซ่อน) · กู้คืนได้ · แอปใหม่ในร่างที่ลบ = หายไปเลย ไม่มีคำสั่งบันทึก", () => {
+    const o = base();
+    const t = trashApp(o, "master", "2026-12-10T00:00:00.000Z");
+    expect(t.apps.map((a) => a.key)).toEqual(["tasks", "buy"]);
+    expect(planSave(o, t)).toContainEqual({ kind: "app", id: "A2", label: "Master", patch: { is_active: false, deleted_at: "2026-12-10T00:00:00.000Z" } });
+    const back = restoreApp(t, "master");
+    expect(back.apps.find((a) => a.key === "master")?.is_active).toBe(true);
+    const n = createApp(o, { key: "acct", label: "บัญชี" }, "buy").state;
+    const gone = trashApp(n, "acct");
+    expect(planSave(o, gone)).toEqual([]);
+    expect(gone.menus.po.app_keys).toEqual(["buy"]);
+  });
+
+  it("ย้อนการบันทึกที่สร้างแอป = ทิ้งแอปนั้นลงถังขยะ", () => {
+    const before = base();
+    const after = { ...before, apps: [...before.apps, { id: "A9", key: "acct", label: "บัญชี", icon: null, sort_order: 40 }] };
+    const undo = planSave(after, before);
+    expect(undo).toHaveLength(1);
+    expect(undo[0]).toMatchObject({ kind: "app", id: "A9", patch: { is_active: false } });
+  });
+
+  it("แก้ชื่ออังกฤษ/หน้าแรก/ซ่อน + ขยับลำดับ = แก้เฉพาะช่องที่เปลี่ยน", () => {
+    const o = base();
+    const d = nudgeApp(updateApp(o, "buy", { label_en: "Purchasing", default_href: "/po", is_active: false }), "buy", -1);
+    expect(d.apps.map((a) => a.key)).toEqual(["tasks", "buy", "master"]);
+    const buy = planSave(o, d).find((s) => s.kind === "app" && s.id === "A3");
+    expect(buy).toMatchObject({ patch: { label_en: "Purchasing", default_href: "/po", is_active: false, sort_order: 20 } });
   });
 });

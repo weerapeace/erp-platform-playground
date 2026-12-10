@@ -16,21 +16,27 @@
  */
 import { appOverride, effectiveSort, menuPlace, type AppMenuOverrideSet, type AppMenuPlace, type AppOverrides } from "@/lib/app-menu-layout";
 import { cleanAudience } from "@/lib/menu-audience";
+import { tr } from "@/lib/lang";
 
 export type MBApp = {
   id: string; key: string; label: string; icon: string | null; icon_url?: string | null;
   sort_order: number; is_active?: boolean | null; kind?: string | null; deleted_at?: string | null;
   default_href?: string | null; menu_more_label?: string | null; theme_color?: string | null;
+  label_en?: string | null; permission_key?: string | null; status?: string | null;
 };
 export type MBMenu = {
-  id: string; label: string; href: string; icon: string | null; icon_url?: string | null;
+  id: string; label: string; label_en?: string | null; href: string; icon: string | null; icon_url?: string | null;
   section: string; section_order?: number | null; sort_order: number;
   app_keys: string[]; parent_id: string | null; audience: unknown;
   is_active: boolean; show_in_sidebar: boolean; permission_key: string | null;
   app_overrides: AppOverrides;
 };
 /** dbSecs = หมวดที่มีในทะเบียนหมวดอยู่แล้ว (หมวดว่างจากฐานข้อมูลไม่โชว์ · หมวดว่างที่เพิ่งสร้างในร่างโชว์เป็นที่วาง) */
-export type MBState = { apps: MBApp[]; menus: Record<string, MBMenu>; secOrder: Record<string, string[]>; dbSecs?: Record<string, string[]> };
+export type MBState = { apps: MBApp[]; menus: Record<string, MBMenu>; secOrder: Record<string, string[]>; dbSecs?: Record<string, string[]>;
+  /** แอปในถังขยะ (deleted_at · กู้คืนได้) — แยกจาก apps เพื่อให้ต้นไม้/ลากวางเดิมไม่ต้องกรอง */
+  trashApps?: MBApp[] };
+/** แอปที่สร้างในร่าง (ยังไม่มีในฐานข้อมูล) ใช้ id ขึ้นต้นด้วยนี้ */
+export const NEW_APP = "new:";
 
 export const DEFAULT_SECTION = "ทั่วไป";
 /** ที่เก็บพิเศษในต้นไม้ (ไม่ใช่แอป) */
@@ -39,6 +45,7 @@ export const LOOSE = "__loose__";
 const uniq = (a: string[]) => [...new Set(a.filter(Boolean))];
 const clone = (s: MBState): MBState => ({
   apps: s.apps.map((a) => ({ ...a })),
+  trashApps: (s.trashApps ?? []).map((a) => ({ ...a })),
   menus: Object.fromEntries(Object.entries(s.menus).map(([k, m]) => [k, { ...m, app_keys: [...m.app_keys], app_overrides: JSON.parse(JSON.stringify(m.app_overrides ?? {})) }])),
   secOrder: Object.fromEntries(Object.entries(s.secOrder).map(([k, v]) => [k, [...v]])),
   dbSecs: s.dbSecs,
@@ -52,7 +59,7 @@ export function buildState(apps: MBApp[], menus: RawMenu[], sections: RawSection
   for (const m of menus) {
     const ov = m.app_overrides && typeof m.app_overrides === "object" && !Array.isArray(m.app_overrides) ? m.app_overrides : {};
     ms[m.id] = {
-      id: m.id, label: m.label, href: m.href, icon: m.icon ?? null, icon_url: m.icon_url ?? null,
+      id: m.id, label: m.label, label_en: m.label_en ?? null, href: m.href, icon: m.icon ?? null, icon_url: m.icon_url ?? null,
       section: (m.section ?? "").trim() || DEFAULT_SECTION, section_order: m.section_order ?? 999, sort_order: m.sort_order ?? 999,
       app_keys: uniq(m.app_keys ?? []), parent_id: m.parent_id ?? null, audience: m.audience ?? null,
       is_active: m.is_active !== false, show_in_sidebar: m.show_in_sidebar !== false, permission_key: m.permission_key ?? null,
@@ -62,7 +69,9 @@ export function buildState(apps: MBApp[], menus: RawMenu[], sections: RawSection
   const secOrder: Record<string, string[]> = {};
   for (const s of [...sections].sort((a, b) => a.sort_order - b.sort_order)) (secOrder[s.app_key] ??= []).push(s.name);
   const live = apps.filter((a) => !a.deleted_at).sort((a, b) => a.sort_order - b.sort_order).map((a) => ({ ...a }));
-  return { apps: live, menus: ms, secOrder, dbSecs: Object.fromEntries(Object.entries(secOrder).map(([k, v]) => [k, [...v]])) };
+  // ถังขยะ: เฉพาะแอปหลัก (แอปพนักงานมีถังขยะของตัวเองที่ จัดการแอป)
+  const trashApps = apps.filter((a) => a.deleted_at && (a.kind ?? "module") !== "staff").map((a) => ({ ...a }));
+  return { apps: live, trashApps, menus: ms, secOrder, dbSecs: Object.fromEntries(Object.entries(secOrder).map(([k, v]) => [k, [...v]])) };
 }
 
 // ── อ่านค่า ──
@@ -244,7 +253,7 @@ export function restoreMenus(s: MBState, ids: string[]): MBState {
   for (const id of ids) if (n.menus[id]) n.menus[id].is_active = true;
   return n;
 }
-export type MenuFieldPatch = Partial<Pick<MBMenu, "label" | "icon" | "audience" | "permission_key">>;
+export type MenuFieldPatch = Partial<Pick<MBMenu, "label" | "label_en" | "icon" | "audience" | "permission_key">>;
 export function setMenuFields(s: MBState, id: string, patch: MenuFieldPatch): MBState {
   if (!s.menus[id]) return s;
   const n = clone(s);
@@ -303,7 +312,8 @@ export function renameSection(s: MBState, app: string, from: string, to: string)
   n.secOrder[app] = uniq(cur.map((x) => (x === from ? nm : x)));
   return n;
 }
-export function updateApp(s: MBState, key: string, patch: Partial<Pick<MBApp, "label" | "icon">>): MBState {
+export type AppFieldPatch = Partial<Pick<MBApp, "label" | "label_en" | "icon" | "default_href" | "is_active" | "permission_key">>;
+export function updateApp(s: MBState, key: string, patch: AppFieldPatch): MBState {
   const n = clone(s);
   const a = n.apps.find((x) => x.key === key);
   if (!a) return s;
@@ -311,26 +321,110 @@ export function updateApp(s: MBState, key: string, patch: Partial<Pick<MBApp, "l
   return n;
 }
 
+/** ขยับแอปขึ้น/ลง 1 ช่องบนแถบ (ปุ่มลูกศรในแผง — ทางเลือกของการลาก) */
+export function nudgeApp(s: MBState, key: string, dir: -1 | 1): MBState {
+  const i = s.apps.findIndex((a) => a.key === key);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= s.apps.length) return s;
+  return reorderApps(s, key, s.apps[j].key);
+}
+
+/** รหัสแอปจากชื่อ (ใช้ในลิงก์ /app/<key>) — อังกฤษก่อน ไม่มีก็ app1, app2… · ไม่ซ้ำของที่มี */
+export function suggestAppKey(s: MBState, label: string, labelEn?: string | null): string {
+  const base = (labelEn || label).toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24);
+  const taken = new Set([...s.apps, ...(s.trashApps ?? [])].map((a) => a.key));
+  const root = /^[a-z]/.test(base) ? base : "app";
+  if (!taken.has(root) && root !== "app") return root;
+  for (let i = 1; i < 999; i++) if (!taken.has(`${root}${i}`)) return `${root}${i}`;
+  return `${root}-${Date.now() % 10000}`;
+}
+export const validAppKey = (k: string) => /^[a-z][a-z0-9_-]{0,30}$/.test(k);
+
+/** สร้างแอปใหม่ในร่าง (ท้ายแถบ) · copyFrom = ก๊อปเมนู+หมวด+ลำดับจากแอปนั้นมาด้วย (เมนูเดิมอยู่ทั้งสองแอป) */
+export function createApp(s: MBState, app: { key: string; label: string; label_en?: string | null; icon?: string | null }, copyFrom?: string | null): { state: MBState; error?: string } {
+  const key = app.key.trim();
+  if (!validAppKey(key)) return { state: s, error: "รหัสแอปใช้ได้แค่ a-z 0-9 _ - และขึ้นต้นด้วยตัวอักษร" };
+  if ([...s.apps, ...(s.trashApps ?? [])].some((a) => a.key === key)) return { state: s, error: `มีแอปรหัส “${key}” อยู่แล้ว` };
+  if (!app.label.trim()) return { state: s, error: "ใส่ชื่อแอปก่อน" };
+  const n = clone(s);
+  const last = Math.max(0, ...n.apps.map((a) => a.sort_order));
+  n.apps.push({ id: `${NEW_APP}${key}`, key, label: app.label.trim(), label_en: app.label_en?.trim() || null, icon: app.icon || "i:apps", sort_order: last + 10, is_active: true, kind: "module", default_href: null });
+  if (copyFrom) {
+    for (const m of Object.values(n.menus)) {
+      if (!inApp(m, copyFrom)) continue;
+      m.app_keys = uniq([...m.app_keys, key]);
+      const ov = appOverride(m, copyFrom);
+      setOv(m, key, { sort: ov?.sort ?? null, section: ov?.section ?? null, place: ov?.place });
+    }
+    const order = s.secOrder[copyFrom] ?? appTree(s, copyFrom).map((x) => x.name);
+    if (order.length) n.secOrder[key] = [...order];
+  }
+  return { state: n };
+}
+
+/** ทิ้งแอปลงถังขยะ (ซ่อนจากทุกคน · เมนูไม่ถูกลบ) · แอปที่เพิ่งสร้างในร่าง = เอาออกจากร่างเลย */
+export function trashApp(s: MBState, key: string, now = new Date().toISOString()): MBState {
+  const n = clone(s);
+  const i = n.apps.findIndex((a) => a.key === key);
+  if (i < 0) return s;
+  const [a] = n.apps.splice(i, 1);
+  if (a.id.startsWith(NEW_APP)) {
+    for (const m of Object.values(n.menus)) if (m.app_keys.includes(key)) { m.app_keys = m.app_keys.filter((k) => k !== key); if (m.app_overrides) delete m.app_overrides[key]; }
+    delete n.secOrder[key];
+    return n;
+  }
+  n.trashApps = [...(n.trashApps ?? []), { ...a, deleted_at: now, is_active: false }];
+  return n;
+}
+/** กู้แอปจากถังขยะ (กลับมาท้ายแถบ · เปิดใช้) */
+export function restoreApp(s: MBState, key: string): MBState {
+  const n = clone(s);
+  const i = (n.trashApps ?? []).findIndex((a) => a.key === key);
+  if (i < 0) return s;
+  const [a] = n.trashApps!.splice(i, 1);
+  const last = Math.max(0, ...n.apps.map((x) => x.sort_order));
+  n.apps.push({ ...a, deleted_at: null, is_active: true, sort_order: last + 10 });
+  return n;
+}
+
+/** เมนูที่เพิ่งสร้างจริงในฐานข้อมูล (ยังไม่อยู่แอปไหน) → ใส่ทั้งของเดิมและร่าง แล้วค่อยเพิ่มเข้าแอปในร่าง */
+export function withMenu(s: MBState, raw: { id: string; label: string; href: string; icon?: string | null }): MBState {
+  if (s.menus[raw.id]) return s;
+  const n = clone(s);
+  n.menus[raw.id] = buildState([], [{ ...raw, app_keys: [], is_active: true }], []).menus[raw.id];
+  return n;
+}
+
 // ── แผนบันทึก ──
 export type SaveStep =
   | { kind: "app"; id: string; label: string; patch: Record<string, unknown> }
+  | { kind: "app-create"; key: string; label: string; item: Record<string, unknown> }
   | { kind: "menu"; id: string; label: string; patch?: Record<string, unknown>; app_override?: { app_key: string; set: AppMenuOverrideSet } }
   | { kind: "sections"; app_key: string; order: string[] };
 
+const APP_FIELDS = ["sort_order", "label", "label_en", "icon", "default_href", "is_active", "deleted_at"] as const;
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-const MENU_FIELDS = ["label", "icon", "parent_id", "is_active", "show_in_sidebar", "permission_key"] as const;
+const MENU_FIELDS = ["label", "label_en", "icon", "parent_id", "is_active", "show_in_sidebar", "permission_key"] as const;
 
 /** เทียบของเดิมกับร่าง → คำสั่งที่ต้องยิง (เฉพาะที่เปลี่ยน) · คำสั่งเมนูหลายแอป = แยกยิงทีละแอป (ช่องเมนูไปกับคำสั่งแรก) */
 export function planSave(orig: MBState, draft: MBState): SaveStep[] {
   const out: SaveStep[] = [];
-  const oApps = new Map(orig.apps.map((a) => [a.key, a]));
-  for (const a of draft.apps) {
-    const o = oApps.get(a.key);
-    if (!o) continue;
+  // แอป: สร้างใหม่ก่อน (เมนูอ้างรหัสแอปได้) · ที่มีอยู่ = แก้เฉพาะช่องที่เปลี่ยน · หายจากร่าง = ทิ้งลงถังขยะ (ย้อนการสร้าง)
+  const allApps = (st: MBState) => [...st.apps, ...(st.trashApps ?? [])];
+  const oApps = new Map(allApps(orig).map((a) => [a.id, a]));
+  const dIds = new Set(allApps(draft).map((a) => a.id));
+  for (const a of allApps(draft)) {
+    const o = oApps.get(a.id);
+    if (!o) {
+      if (a.id.startsWith(NEW_APP)) out.push({ kind: "app-create", key: a.key, label: a.label, item: { key: a.key, label: a.label, label_en: a.label_en || null, icon: a.icon, sort_order: a.sort_order, permission_key: null, is_active: a.is_active !== false, default_href: a.default_href || null } });
+      continue;
+    }
     const patch: Record<string, unknown> = {};
-    for (const k of ["sort_order", "label", "icon"] as const) if (!same(o[k], a[k])) patch[k] = a[k];
+    for (const k of APP_FIELDS) if (!same(o[k], a[k])) patch[k] = a[k] ?? null;
     if (Object.keys(patch).length) out.push({ kind: "app", id: a.id, label: a.label, patch });
   }
+  for (const o of allApps(orig)) if (!dIds.has(o.id) && !o.id.startsWith(NEW_APP) && !o.deleted_at) out.push({ kind: "app", id: o.id, label: o.label, patch: { deleted_at: new Date().toISOString(), is_active: false } });
+  out.sort((x, y) => (x.kind === "app-create" ? 0 : 1) - (y.kind === "app-create" ? 0 : 1));
   for (const m of Object.values(draft.menus)) {
     const o = orig.menus[m.id];
     if (!o) continue;
@@ -365,8 +459,8 @@ export function planSave(orig: MBState, draft: MBState): SaveStep[] {
 
 /** สรุปภาษาคน — "ย้าย 3 เมนู · เรียงแอปใหม่ · …" */
 export function describePlan(steps: SaveStep[]): string {
-  const apps = new Set(steps.filter((s) => s.kind === "app").map((s) => s.id)).size;
+  const apps = new Set(steps.filter((s) => s.kind === "app" || s.kind === "app-create").map((s) => (s.kind === "app" ? s.id : s.key))).size;
   const menus = new Set(steps.filter((s) => s.kind === "menu").map((s) => (s as { id: string }).id)).size;
   const secs = steps.filter((s) => s.kind === "sections").length;
-  return [apps && `แอป ${apps}`, menus && `เมนู ${menus}`, secs && `ลำดับหมวด ${secs} แอป`].filter(Boolean).join(" · ") || "ไม่มีอะไรเปลี่ยน";
+  return [apps && tr(`แอป ${apps}`, `${apps} apps`), menus && tr(`เมนู ${menus}`, `${menus} menus`), secs && tr(`ลำดับหมวด ${secs} แอป`, `section order in ${secs} apps`)].filter(Boolean).join(" · ") || tr("ไม่มีอะไรเปลี่ยน", "No changes");
 }

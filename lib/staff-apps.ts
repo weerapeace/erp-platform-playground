@@ -227,9 +227,11 @@ export function appVisibleTo(app: AppRowLike, user: { id?: string | null; role?:
 }
 
 /** ชื่อเมนูในแอปนี้ตามภาษา — EN ไม่ได้ตั้ง = ใช้ชื่อไทย */
-export function appMenuLabel(item: { label: string; app_overrides?: unknown }, appKey: string, lang: "th" | "en"): string {
+export function appMenuLabel(item: { label: string; label_en?: string | null; app_overrides?: unknown }, appKey: string, lang: "th" | "en"): string {
   const ov = appOverride(item, appKey);
   if (lang === "en" && ov?.label_en) return ov.label_en;
+  // ชื่ออังกฤษกลางของเมนู (erp_menu_items.label_en · ตั้งที่หน้าจัดการเมนู) — ใช้เมื่อแอปนี้ไม่ได้ตั้งชื่อ EN เฉพาะ
+  if (lang === "en" && !ov?.label && item.label_en) return item.label_en;
   return ov?.label ?? item.label;
 }
 

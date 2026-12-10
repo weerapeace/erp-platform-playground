@@ -12,7 +12,7 @@ import { appVisibleTo } from "@/lib/staff-apps";
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-type AppGroup = { id?: string; key: string; label: string; icon: string | null; sort_order: number; permission_key: string | null; is_active: boolean };
+type AppGroup = { id?: string; key: string; label: string; label_en?: string | null; icon: string | null; sort_order: number; permission_key: string | null; is_active: boolean; default_href?: string | null; deleted_at?: string | null };
 
 async function requireAdmin(request: NextRequest): Promise<string | null> {
   const { data, error } = await supabaseFromRequest(request).rpc("erp_can", { p_permission: "admin.users" });
@@ -47,7 +47,14 @@ export async function POST(request: NextRequest) {
   if (!body.item?.key || !body.item?.label) return NextResponse.json({ error: "ต้องมี key + label" }, { status: 400 });
   if (!/^[a-z][a-z0-9_-]{0,30}$/.test(body.item.key)) return NextResponse.json({ error: "key: a-z, 0-9, _ - เริ่มด้วยตัวอักษร" }, { status: 400 });
   const { data, error } = await supabaseAdmin().from("erp_app_groups").insert(body.item).select("*").single();
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error) return NextResponse.json({ error: /duplicate|unique/i.test(error.message) ? `มีแอปรหัส “${body.item.key}” อยู่แล้ว` : error.message }, { status: error.code === "23505" ? 409 : 500 });
+  // ประวัติ: สร้างแอป (หน้าจัดการเมนู + เพิ่มแอป)
+  const { data: { user } } = await supabaseFromRequest(request).auth.getUser();
+  const row = (data ?? {}) as { id?: string; key?: string; label?: string };
+  await writeAudit(supabaseAdmin(), {
+    action: "menu_app.create", entityType: "erp_app_groups", entityId: row.id ?? null, actorId: user?.id ?? null, actorName: user?.email ?? null,
+    metadata: { key: row.key ?? null, label: row.label ?? null, item: body.item },
+  });
   return NextResponse.json({ data, error: null });
 }
 
