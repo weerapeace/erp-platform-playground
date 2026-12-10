@@ -6,7 +6,7 @@
  * ร่างมาจากกลุ่มไลน์ "ส่งงานออกแบบ" (บอทรับ + AI เดาชื่อ/แบรนด์/วันส่ง · server: lib/design-line-inbox)
  *   รอเปิดใบงาน → กด "เปิดใบงาน" = ฟอร์มสร้างใบงานเดิม กรอกให้แล้ว (หน้าแม่เปิด DesignSheetsDetail createMode + prefill)
  *   ไม่ใช่งาน   → กู้คืนได้ · เปิดใบงานแล้ว → กดเปิดดูใบงาน
- * มี "วางเอง" (ข้อความ + รูป) เป็นทางสำรองตอนไลน์มีปัญหา · แอดมินเลือกกลุ่มไลน์ได้ในลิ้นชักเลย (ของกลาง LineGroupSetup)
+ * มี "วางเอง" (ข้อความ + รูป) เป็นทางสำรองตอนไลน์มีปัญหา · แอดมินเลือกกลุ่มไลน์ที่ Design Dashboard › ตั้งค่า › กลุ่มไลน์ส่งงาน (LineInboxGroupSettings · ของกลาง LineGroupSetup)
  * "รวมกับงาน…" = รูปที่ส่งช้าเกิน 5 นาที / คนอื่นส่งช่วย → ย้ายไปร่างอื่น หรือแนบเข้าใบงานที่มีแล้ว (ใบงานจากรายการบนบอร์ด)
  * ไฟล์งาน (AI/PDF/PSD…) ที่ส่งเป็น "ไฟล์" ในกลุ่ม = ชิปไฟล์ในแถว (ไอคอนชนิดไฟล์/พรีวิว · ชื่อ · ขนาด) + เมนู ⋯ ต่อไฟล์
  *   ไฟล์ใหญ่เกินที่ไลน์ส่ง → ลากวางในกล่องท้ายลิ้นชัก (ของกลาง DriveUploadBox) = ร่างใหม่ · หรือ "แนบไฟล์งาน…" เข้าร่างเดิม
@@ -71,8 +71,10 @@ export function LineInboxButton({ count, onClick, className = "" }: { count: num
   );
 }
 
-export function LineInboxDrawer({ open, onClose, canEdit, isAdmin, sheets, onConvert, onOpenSheet, onChanged }: {
-  open: boolean; onClose: () => void; canEdit: boolean; isAdmin: boolean;
+export function LineInboxDrawer({ open, onClose, canEdit, sheets, onConvert, onOpenSheet, onChanged }: {
+  open: boolean; onClose: () => void; canEdit: boolean;
+  /** ไม่ใช้แล้ว (ตั้งค่ากลุ่มไลน์ย้ายไปเมนูตั้งค่า) — คงไว้ไม่ให้หน้าแม่พัง */
+  isAdmin?: boolean;
   /** ใบงานบนบอร์ด (ใหม่สุดก่อน) — ให้เลือกตอน "รวมกับงาน…" แนบรูปเข้าใบที่มีแล้ว */
   sheets: MergeSheetOption[];
   /** กด "เปิดใบงาน" — หน้าแม่เปิดฟอร์มสร้างใบงาน (กรอกจากร่าง) */
@@ -90,8 +92,6 @@ export function LineInboxDrawer({ open, onClose, canEdit, isAdmin, sheets, onCon
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-  const [setupKey, setSetupKey] = useState(0);
-  const [consoleOpen, setConsoleOpen] = useState(false);
   const [mergeFrom, setMergeFrom] = useState<LineInboxItem | null>(null);
   const [attachTo, setAttachTo] = useState<LineInboxItem | null>(null);
   /** ไฟล์ที่กำลังส่งเข้าใบงาน / ตั๋วงานช่าง */
@@ -254,17 +254,6 @@ export function LineInboxDrawer({ open, onClose, canEdit, isAdmin, sheets, onCon
             className="h-8 w-8 inline-flex items-center justify-center rounded-md text-slate-500 hover:bg-slate-100"><Icon name="refresh" /></button>
         )}>
         <div className="space-y-3">
-          {isAdmin && (
-            <LineGroupSetup slot="design_intake" setupUrl={`${API}?setup=1`} reloadKey={setupKey}
-              onOpenConsole={() => setConsoleOpen(true)} onChanged={onChanged}
-              text={{
-                purpose: t("ส่งงานออกแบบ", "Send design jobs"),
-                readyNote: t("ส่งข้อความ + รูปกี่รูปก็ได้ในกลุ่มนี้ ของคนเดิมภายใน 5 นาทีรวมเป็นงานเดียว บอทตอบครั้งเดียวหลังรูปครบ (ไม่เสียโควตา) · ส่งงานถัดไปทันที พิมพ์ \"งานใหม่\" นำหน้า · ข้อความคุยเล่นบอทเงียบและย้ายไป \"ไม่ใช่งาน\" ให้เอง",
-                  "Send text + any number of images in this group. Messages from the same person within 5 minutes become one job; the bot replies once when all images are in (no quota used) · To start the next job right away, type \"งานใหม่\" first · Chit-chat gets no reply and is moved to \"Not a job\" automatically"),
-                pickHint: t("แนะนำกลุ่มที่ใช้ส่งงานออกแบบอย่างเดียว — ทุกข้อความและรูปในกลุ่มที่เลือกจะเข้ากล่องนี้", "Use a group only for sending design jobs — every message and image in the chosen group goes to this inbox"),
-                busyWarn: t("กลุ่มนี้ใช้กับระบบอื่นอยู่ — ข้อความ/รูปเรื่องอื่นจะเข้ากล่องงานออกแบบด้วย", "This group is used by another system — unrelated messages/images will also land in the design inbox"),
-              }} />
-          )}
 
           <div className="flex gap-1.5">
             {TABS.map((k) => (
@@ -329,7 +318,6 @@ export function LineInboxDrawer({ open, onClose, canEdit, isAdmin, sheets, onCon
           onSend={async (ticketId) => { const { it, f } = sendTicket; const link = await sendFile(it, f, "ticket", ticketId); sentToast(it, f, link); void load(); }} />
       )}
       {ctx.element}
-      {isAdmin && consoleOpen && <LineConsole open={consoleOpen} onClose={() => { setConsoleOpen(false); setSetupKey((k) => k + 1); }} />}
     </>
   );
 }
@@ -962,5 +950,33 @@ function TicketSendDialog({ it, f, onClose, onSend }: {
           )}
       </div>
     </ERPModal>
+  );
+}
+
+/**
+ * ⚙️ ตั้งค่ากลุ่มไลน์ส่งงานออกแบบ (แอดมิน) — เปิดจาก Design Dashboard › ตั้งค่า (ย้ายออกจากลิ้นชัก 2026-12-10)
+ * ของกลาง LineGroupSetup + LineConsole (ดูกลุ่มทั้งหมดของบอท)
+ */
+export function LineInboxGroupSettings({ open, onClose, onChanged }: { open: boolean; onClose: () => void; onChanged?: () => void }) {
+  const t = useT();
+  const [setupKey, setSetupKey] = useState(0);
+  const [consoleOpen, setConsoleOpen] = useState(false);
+  return (
+    <>
+      <ERPModal open={open} onClose={onClose} size="md" storageKey="design-line-inbox-setup"
+        title={t("กลุ่มไลน์ส่งงานออกแบบ", "Design jobs LINE group")}
+        description={t("เลือกกลุ่มที่บอทรับงาน — ข้อความ รูป และไฟล์ในกลุ่มนี้เข้า \"งานจากไลน์\"", "Pick the group the bot reads — its messages, images and files land in \"Jobs from LINE\"")}>
+        <LineGroupSetup slot="design_intake" setupUrl={`${API}?setup=1`} reloadKey={setupKey}
+          onOpenConsole={() => setConsoleOpen(true)} onChanged={onChanged}
+          text={{
+            purpose: t("ส่งงานออกแบบ", "Send design jobs"),
+            readyNote: t("ส่งข้อความ + รูป + ไฟล์งาน (AI/PDF/PSD…) กี่ชิ้นก็ได้ในกลุ่มนี้ ของคนเดิมภายใน 5 นาทีรวมเป็นงานเดียว บอทตอบครั้งเดียวหลังรูปครบ (ไม่เสียโควตา) · ส่งงานถัดไปทันที พิมพ์ \"งานใหม่\" นำหน้า · ข้อความคุยเล่นบอทเงียบและย้ายไป \"ไม่ใช่งาน\" ให้เอง",
+              "Send text, images and work files (AI/PDF/PSD…) in this group. Messages from the same person within 5 minutes become one job; the bot replies once when all images are in (no quota used) · To start the next job right away, type \"งานใหม่\" first · Chit-chat gets no reply and is moved to \"Not a job\" automatically"),
+            pickHint: t("แนะนำกลุ่มที่ใช้ส่งงานออกแบบอย่างเดียว — ทุกข้อความและรูปในกลุ่มที่เลือกจะเข้ากล่องนี้", "Use a group only for sending design jobs — every message and image in the chosen group goes to this inbox"),
+            busyWarn: t("กลุ่มนี้ใช้กับระบบอื่นอยู่ — ข้อความ/รูปเรื่องอื่นจะเข้ากล่องงานออกแบบด้วย", "This group is used by another system — unrelated messages/images will also land in the design inbox"),
+          }} />
+      </ERPModal>
+      {consoleOpen && <LineConsole open={consoleOpen} onClose={() => { setConsoleOpen(false); setSetupKey((k) => k + 1); }} />}
+    </>
   );
 }

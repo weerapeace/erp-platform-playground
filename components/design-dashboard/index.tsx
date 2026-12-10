@@ -45,7 +45,7 @@ import { PhoneTodayView } from "./phone-today";
 import { BottomSheet } from "@/components/modal";
 import { DesignStatusSheet } from "@/components/design-sheet-mobile/status-sheet";
 import { PickActionBar } from "./pick-action-bar";
-import { LineInboxButton, LineInboxDrawer, useLineInboxCount } from "./line-inbox";
+import { LineInboxButton, LineInboxDrawer, LineInboxGroupSettings, useLineInboxCount } from "./line-inbox";
 import type { LineInboxItem, MergeSheetOption } from "@/lib/design-line-inbox-shared";
 import type { DesignSheetPrefill } from "@/components/design-sheet-detail";
 import { usePageOwnsBottomBar } from "@/lib/app-shell-bar";
@@ -141,6 +141,7 @@ export function DesignDashboard() {
   const isAdmin = usePermission("admin.users");
   const [inboxOpen, setInboxOpen] = useState(false);
   const [inboxKey, setInboxKey] = useState(0);
+  const [lineSetupOpen, setLineSetupOpen] = useState(false);   // ⚙️ ตั้งค่า › กลุ่มไลน์ส่งงาน (แอดมิน)
   const [createPrefill, setCreatePrefill] = useState<DesignSheetPrefill | null>(null);
   const inboxCount = useLineInboxCount(inboxKey);
   const convertFromInbox = (it: LineInboxItem) => {
@@ -907,6 +908,7 @@ export function DesignDashboard() {
         ...(canEdit ? [{ key: "checklist", icon: "list-check", label: t("Checklist งานใหม่", "New job checklist"), onSelect: () => setChecklistCfg(true),
           title: t("ข้อ ⏳ รออะไรอยู่ ที่ใส่ให้ทุกงานใหม่ (ตอนสร้างงานยังติ๊กออก/เพิ่มเฉพาะงานได้)", "Checklist items added to every new job") }] : []),
         { key: "brands", icon: "tag", label: t("ตั้งค่าแบรนด์", "Brand settings"), onSelect: () => setBrandSettingsOpen(true) },
+        ...(isAdmin ? [{ key: "line-group", icon: "chat", label: t("กลุ่มไลน์ส่งงาน", "LINE jobs group"), onSelect: () => setLineSetupOpen(true) }] : []),
       ] as MenuItem[],
     },
   ] as MenuDef[]).filter((m) => m.items.some((i) => i.type !== "divider" && i.type !== "section"));
@@ -1336,6 +1338,7 @@ export function DesignDashboard() {
             {canOrder && !pickMode && <button type="button" className={menuItem} onClick={() => { startPick("order"); setMoreOpen(false); }}><Icon name="cart" /> {t("ลงออเดอร์ (เลือกใบงาน)", "Add orders (pick sheets)")}</button>}
             {canEdit && <button type="button" className={menuItem} onClick={() => { setMoreOpen(false); setSummaryMenuOpen(true); }}>📂 {t("สรุปที่บันทึกไว้", "Saved summaries")}</button>}
             <button type="button" className={menuItem} onClick={() => { setBrandSettingsOpen(true); setMoreOpen(false); }}>⚙️ {t("ตั้งค่าแบรนด์", "Brand settings")}</button>
+            {isAdmin && <button type="button" className={menuItem} onClick={() => { setLineSetupOpen(true); setMoreOpen(false); }}><Icon name="chat" /> {t("ตั้งค่ากลุ่มไลน์ส่งงาน", "LINE jobs group")}</button>}
             </div>
           </BottomSheet>
         )}
@@ -1445,6 +1448,9 @@ export function DesignDashboard() {
           onOpenSheet={(id) => { setInboxOpen(false); openDetail(id); }}
           onChanged={() => setInboxKey((k) => k + 1)} />
       )}
+
+      {/* ⚙️ ตั้งค่า › กลุ่มไลน์ส่งงาน (แอดมิน · ย้ายออกจากลิ้นชักงานจากไลน์) */}
+      {isAdmin && lineSetupOpen && <LineInboxGroupSettings open onClose={() => setLineSetupOpen(false)} onChanged={() => setInboxKey((k) => k + 1)} />}
 
       {/* Brand Theme Builder — ปรับธีมของแบรนด์ที่เลือก · เผยแพร่แล้วโหลดธีมใหม่ */}
       {themeBuilderOpen && selectedBrandId && (
