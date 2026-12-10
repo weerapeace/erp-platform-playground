@@ -40,6 +40,7 @@ import { usePathActions } from "@/components/vector-editor/use-path-actions";
 import { clearAllDrafts } from "@/lib/vector-editor/draft-store";
 import { useReportUnsaved } from "@/components/save-bar";
 import { useLeaveConfirm } from "@/components/vector-editor/use-leave-confirm";
+import { useFileDrop } from "@/components/file-drop";
 import { sceneToSvgText, versionFileName } from "@/lib/vector-editor/save";
 import { publishHandoffResult, readVectorHandoff } from "@/lib/vector-editor/handoff";
 import { pagesToPdf } from "@/lib/vector-editor/save-pdf";
@@ -57,7 +58,7 @@ import { VectorEditModal } from "@/components/vector-editor/edit-modal";
 import { VectorImage } from "@/components/vector-editor/vector-image";
 import { useVectorOpen } from "@/components/vector-editor/use-vector-open";
 import { StructureTree } from "@/components/vector-editor/structure-tree";
-import { VectorCanvas, fmtMm, type CanvasApi, type CanvasTool, type WheelMode } from "@/components/vector-editor/vector-canvas";
+import { VectorCanvas, fmtMm, type CanvasApi, type CanvasTool, type WheelMode, type Guides } from "@/components/vector-editor/vector-canvas";
 import { ToolRail } from "@/components/vector-editor/tool-rail";
 import { PropSections, focusPropField } from "@/components/vector-editor/prop-sections";
 import { useEditActions } from "@/components/vector-editor/use-edit-actions";
@@ -153,6 +154,9 @@ export function VectorEditorView({ id }: { id: string }) {
   const [keepTool, setKeepTool] = useUserPref<boolean>("vector_editor_keep_tool", false, (r) => r === true);
   const [toolLock, setToolLock] = useState<string | null>(null);
   const [snapOn, setSnapOn] = useUserPref<boolean>("vector_editor_snap", true, (r) => r !== false);
+  const [rulersOn, setRulersOn] = useUserPref<boolean>("vector_editor_rulers", false, (r) => r === true);
+  // เส้นไกด์: จำต่อไฟล์+หน้า ในเครื่องนี้ (ไม่ฝังในไฟล์งาน → ไม่ติดไปตอนส่งออก/ตัด)
+  const [guides, setGuidesState] = useState<Guides>({ x: [], y: [] });
   // มือถือ
   const [mTab, setMTab] = useState<"layers" | "info" | "versions">("layers");
   const [sheetTall, setSheetTall] = useState(false);
@@ -330,6 +334,17 @@ export function VectorEditorView({ id }: { id: string }) {
     sbBusy.current = true;
     void paths.shapeBuild(st, hit, alt).finally(() => { sbBusy.current = false; });
   };
+  // วางรูปลงงาน (File > Place): ปุ่มในเมนูไฟล์ · ลากรูปมาวางบนผ้าใบ · Ctrl+V รูปที่คัดลอกไว้ (ของกลาง useFileDrop)
+  const placeInput = useRef<HTMLInputElement>(null);
+  const placeFiles = (files: File[]) => { if (!canEdit || file?.deleted_at) return; void (async () => { for (const f of files.slice(0, 10)) { if (!(await edit.placeImage(f))) break; } setTool("select"); })(); };
+  const placeDrop = useFileDrop((files) => placeFiles(files), { accept: "image/", folders: false, onReject: () => toast.info("ลากมาวางได้เฉพาะรูป (PNG/JPG/WebP)") });
+  const guideKey = file ? `vector-guides:${file.id}:${pageIdx}` : null;
+  useEffect(() => {
+    if (!guideKey) return;
+    try { const g = JSON.parse(localStorage.getItem(guideKey) ?? "null"); setGuidesState(g && Array.isArray(g.x) && Array.isArray(g.y) ? { x: g.x.filter(Number.isFinite), y: g.y.filter(Number.isFinite) } : { x: [], y: [] }); } catch { setGuidesState({ x: [], y: [] }); }
+  }, [guideKey]);
+  const setGuides = (g: Guides) => { setGuidesState(g); if (guideKey) { try { if (g.x.length || g.y.length) localStorage.setItem(guideKey, JSON.stringify(g)); else localStorage.removeItem(guideKey); } catch { /* เต็ม */ } } };
+  const clearGuides = () => { const prev = guides; setGuides({ x: [], y: [] }); toast.undo("ลบเส้นไกด์ทั้งหมดแล้ว", () => setGuides(prev)); };
   const finishText = () => {
     const t = textEditRef.current;
     if (!t) return;
@@ -520,6 +535,7 @@ export function VectorEditorView({ id }: { id: string }) {
     if (t === "group") edit.group();
     else if (t === "clone") edit.duplicate();
     else if (t === "align") { showProps(); if (!selection.length) toast.info("เลือกชิ้นก่อน แล้วกดปุ่มจัดชิดในแผงคุณสมบัติ"); }
+    else if (t === "ruler") { setRulersOn(!rulersOn); if (!rulersOn) toast.info("ลากจากไม้บรรทัดบน/ซ้ายเพื่อสร้างเส้นไกด์ · ลากกลับเข้าไม้บรรทัด = ลบ"); }
     else if (t === "trace") { const v = tools.selImage; if (v) void trace.openFor(v, null); else toast.info("เลือกรูปบนผ้าใบก่อน แล้วกดไม้กายสิทธิ์ (หรือดับเบิลคลิกที่รูป)"); }
     else if (t === "stitch" || t === "notch" || t === "punch") { showProps(); tools.setFactory(t); if (!selection.length) toast.info("เลือกเส้นขอบชิ้นงานบนผ้าใบ แล้วปรับค่าในแผงคุณสมบัติ"); }
     else if (t === "rotate" || t === "scale") { showProps(); if (selection.length) focusPropField(t === "rotate" ? "rotate" : "w"); else toast.info("เลือกชิ้นก่อน"); }
@@ -633,6 +649,7 @@ export function VectorEditorView({ id }: { id: string }) {
         case "view.actual": canvasApi.current?.actual(); break;
         case "view.zoomIn": canvasApi.current?.zoomBy(1.25); break;
         case "view.zoomOut": canvasApi.current?.zoomBy(1 / 1.25); break;
+        case "view.rulers": setRulersOn(!rulersOn); break;
         case "view.snap": setSnapOn(!snapOn); toast.info(snapOn ? "ปิดดูดติด" : "เปิดดูดติด (Smart Guides)"); break;
         case "view.fitSelection": if (sc && sel.length) { const b = sc.boxOfMany(sel); if (!boxEmpty(b)) canvasApi.current?.fitBox(b); } break;
         case "help.shortcuts": setHelpOpen((o) => !o); break;
@@ -640,7 +657,7 @@ export function VectorEditorView({ id }: { id: string }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [undo, redo, selectAll, setFlags, allWith, translate, togglePanel, canEdit, snapOn, setSnapOn]);
+  }, [undo, redo, selectAll, setFlags, allWith, translate, togglePanel, canEdit, snapOn, setSnapOn, rulersOn, setRulersOn]);
 
   // ── ค่าที่คำนวณ ──
   const selBox = scene && selection.length ? scene.boxOfMany(selection) : null;
@@ -733,17 +750,19 @@ export function VectorEditorView({ id }: { id: string }) {
   })();
 
   const canvasEl = (
-    <div className="relative min-h-0 flex-1 overflow-hidden overscroll-none" style={BG_STYLE[bg]}
+    <div className="relative min-h-0 flex-1 overflow-hidden overscroll-none" style={BG_STYLE[bg]} {...(canEdit && !file?.deleted_at ? placeDrop.zone("canvas") : {})}
       onPointerDownCapture={(e) => {
         // กำลังพิมพ์ข้อความ + คลิกนอกกล่อง = จบการพิมพ์ (คลิกนั้นไม่ทำอย่างอื่น)
         if (textEditRef.current && !(e.target as HTMLElement).closest("textarea")) { e.stopPropagation(); e.preventDefault(); finishText(); afterDraw(); }
       }}>
+      <input ref={placeInput} type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden onChange={(e) => { const fs = Array.from(e.target.files ?? []); e.target.value = ""; placeFiles(fs); }} />
+      {placeDrop.over === "canvas" && <div className="pointer-events-none absolute inset-2 z-20 rounded-xl border-2 border-dashed border-[#2B55C8] bg-[#2B55C8]/5" />}
       {textEdit && scene && textView && (
         <CanvasTextEditor edit={textEdit} view={textView} mmPerUnit={scene.mmPerUnit} famCss={fontOpts.famCss}
           onText={(text) => setTextEdit((t) => (t ? { ...t, spec: { ...t.spec, text } } : t))} onDone={() => { finishText(); afterDraw(); }} />
       )}
       {scene ? (
-        <VectorCanvas ref={canvasApi} scene={scene} rev={rev} selection={selection} hover={hover} tool={tool} isolate={isolate} wheelMode={wheelMode} snap={snapOn}
+        <VectorCanvas ref={canvasApi} scene={scene} rev={rev} selection={selection} hover={hover} tool={tool} isolate={isolate} wheelMode={wheelMode} snap={snapOn} rulers={rulersOn} guides={guides} onGuides={setGuides}
           darkBg={bg === "dark" || bg === "mid"} phone={phone} pageLabel={page?.name || `อาร์ตบอร์ด ${pageIdx + 1}`} markers={markers}
           onSelect={(vids, mode) => setSelection((s) => mode === "set" ? vids : mode === "add" ? [...new Set([...s, ...vids])] : vids.reduce((acc, v) => (acc.includes(v) ? acc.filter((x) => x !== v) : [...acc, v]), s))}
           onHover={setHover}
@@ -807,6 +826,8 @@ export function VectorEditorView({ id }: { id: string }) {
                 <div className={`px-3 py-1 ${H3}`}>หลังวาดเสร็จ</div>
                 <MenuRow checked={keepTool} onClick={() => setKeepTool(!keepTool)}>คงเครื่องมือไว้หลังวาด</MenuRow>
                 <MenuRow checked={snapOn} onClick={() => setSnapOn(!snapOn)} hint={shortcutLabel("view.snap")}>ดูดติด (Smart Guides)</MenuRow>
+                <MenuRow checked={rulersOn} onClick={() => setRulersOn(!rulersOn)} hint={shortcutLabel("view.rulers")}>ไม้บรรทัด + เส้นไกด์</MenuRow>
+                {(guides.x.length > 0 || guides.y.length > 0) && <MenuRow onClick={() => { clearGuides(); close(); }}>ลบเส้นไกด์ทั้งหมด ({guides.x.length + guides.y.length})</MenuRow>}
               </div>
             )}
           </Popover>
@@ -939,6 +960,7 @@ export function VectorEditorView({ id }: { id: string }) {
       {doc && doc.images.length > 0 && <MenuRow onClick={() => { if (phone) setMTab("info"); else setLayout(openPanel(layout, "images")); close(); }}>รูปที่ฝังในไฟล์ ({doc.images.length})</MenuRow>}
       <div className="my-1 border-t border-[#EEEDE9]" />
       {page && selection.length > 0 && <MenuRow hint={shortcutLabel("edit.copyPng")} onClick={() => { close(); copySelPng(); }}>คัดลอก PNG ชิ้นที่เลือก (พื้นใส)</MenuRow>}
+      {canEdit && !file?.deleted_at && scene && <MenuRow onClick={() => { close(); placeInput.current?.click(); }}>วางรูปลงงาน… (หรือลากรูป/Ctrl+V บนผ้าใบ)</MenuRow>}
       {page && <MenuRow onClick={() => { close(); setExportOpen(true); }}>ส่งออกไฟล์… (PNG · SVG · PDF)</MenuRow>}
       {page && <MenuRow onClick={() => { close(); setApprovalOpen(true); }}>ส่งให้ลูกค้าตรวจ / อนุมัติ…</MenuRow>}
       <MenuRow onClick={() => { close(); setActivityOpen(true); }}>คอมเมนต์ · ประวัติไฟล์…</MenuRow>

@@ -31,3 +31,12 @@ describe("รูปหลายเหลี่ยม", () => {
   });
   it("น้อยกว่า 3 = ปัดเป็น 3", () => { expect(polygonPoints(0, 0, 1, 1).length).toBe(3); });
 });
+
+import { rulerStep } from "@/lib/vector-editor/snap";
+describe("ไม้บรรทัด", () => {
+  it("ซูมใกล้ = ขีดถี่ · ซูมไกล = ขีดห่าง", () => {
+    expect(rulerStep(10)).toBe(10);   // 10 px/มม. → ทุก 10 มม. (100 px)
+    expect(rulerStep(1)).toBe(100);
+    expect(rulerStep(200)).toBe(0.5);
+  });
+});

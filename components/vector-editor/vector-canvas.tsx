@@ -16,7 +16,7 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRe
 import { wheelAction, isTypingTarget } from "@/lib/board-kit";
 import { apply, boxEmpty, inv, mul, type Box, type Mat } from "@/lib/vector-editor/geometry";
 import { polygonPoints, rotateAt, scaleAt } from "@/lib/vector-editor/scene-edit";
-import { snapMove, snapTargets, type SnapGuide, type SnapTargets } from "@/lib/vector-editor/snap";
+import { rulerStep, snapMove, snapTargets, type SnapGuide, type SnapTargets } from "@/lib/vector-editor/snap";
 import { hitTest, marqueeHits, renderItems, type View, type VectorScene } from "@/lib/vector-editor/scene";
 import { cloneSubs, node as pnode, reverseSub, transformSubs, type PNode, type SubPath } from "@/lib/vector-editor/path-model";
 
@@ -40,6 +40,8 @@ export function constrainDraw(shape: DrawShape, x: number, y: number, cx: number
   return alt ? { a: { x: x - dx, y: y - dy }, b: { x: x + dx, y: y + dy } } : { a: { x, y }, b: { x: x + dx, y: y + dy } };
 }
 export type WheelMode = "zoom" | "pan";
+export type Guides = { x: number[]; y: number[] };
+const RULER = 18;
 export const ZOOM_MIN_PCT = 1;
 export const ZOOM_MAX_PCT = 6400;
 const SETTLE_MS = 120;
@@ -79,6 +81,10 @@ type Props = {
   snap?: boolean;
   /** จำนวนเหลี่ยมของเครื่องมือรูปหลายเหลี่ยม */
   polySides?: number;
+  /** ไม้บรรทัด (Ctrl+R) + เส้นไกด์ (ลากออกจากไม้บรรทัด · ลากกลับเข้าไม้บรรทัด = ลบ) — พิกัดเอกสาร */
+  rulers?: boolean;
+  guides?: Guides;
+  onGuides?: (g: Guides) => void;
   darkBg?: boolean;
   outline?: boolean;
   phone?: boolean;
@@ -137,6 +143,7 @@ type Drag =
   | { kind: "pinch"; d: number; mx: number; my: number; s: number; tx: number; ty: number }
   | { kind: "node"; x: number; y: number; vid: string; keys: string[]; handle: { si: number; ni: number; side: "i" | "o" } | null; base: SubPath[]; preview: SubPath[] | null; alt: boolean }
   | { kind: "pen"; idx: number }
+  | { kind: "guide"; axis: "x" | "y"; at: number; idx: number | null; over: boolean }
   | { kind: "knife"; pts: [number, number][]; /** Shape Builder (ไม่ใช่มีด) */ sb?: boolean; alt?: boolean };
 
 type Handle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w" | "rot";
@@ -496,6 +503,50 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     }
     drawNodes(ctx, d);
     drawPen(ctx);
+    drawGuidesRulers(ctx, d);
+  }
+
+  /** เส้นไกด์ (ฟ้า) + ไม้บรรทัดบน/ซ้าย หน่วย มม. นับจากมุมซ้ายบนของหน้า */
+  function drawGuidesRulers(ctx: CanvasRenderingContext2D, d: Drag | null) {
+    const sc = props.current.scene;
+    if (!sc || !props.current.rulers) return;
+    const v = view.current, { w, h } = size.current, g = props.current.guides ?? { x: [], y: [] };
+    ctx.save();
+    ctx.strokeStyle = "rgba(0,170,220,.9)"; ctx.lineWidth = 1; ctx.setLineDash([]);
+    ctx.beginPath();
+    g.x.forEach((gx, i) => { if (d?.kind === "guide" && d.axis === "x" && d.idx === i) return; const x = Math.round(gx * v.s + v.tx) + 0.5; ctx.moveTo(x, 0); ctx.lineTo(x, h); });
+    g.y.forEach((gy, i) => { if (d?.kind === "guide" && d.axis === "y" && d.idx === i) return; const y = Math.round(gy * v.s + v.ty) + 0.5; ctx.moveTo(0, y); ctx.lineTo(w, y); });
+    ctx.stroke();
+    if (d?.kind === "guide") {
+      ctx.strokeStyle = d.over ? "rgba(201,42,42,.8)" : "rgba(0,170,220,1)"; ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      if (d.axis === "x") { const x = Math.round(d.at * v.s + v.tx) + 0.5; ctx.moveTo(x, 0); ctx.lineTo(x, h); } else { const y = Math.round(d.at * v.s + v.ty) + 0.5; ctx.moveTo(0, y); ctx.lineTo(w, y); }
+      ctx.stroke(); ctx.setLineDash([]);
+      const mmv = ((d.at - (d.axis === "x" ? sc.page[0] : sc.page[1])) * sc.mmPerUnit);
+      if (!d.over) pill(ctx, `${fmtMm(mmv)} มม.`, d.axis === "x" ? d.at * v.s + v.tx : RULER + 40, d.axis === "x" ? RULER + 14 : d.at * v.s + v.ty - 8);
+    }
+    // ไม้บรรทัด
+    const pxPerMm = v.s / sc.mmPerUnit, step = rulerStep(pxPerMm), minor = step / 5;
+    ctx.fillStyle = "rgba(250,250,248,.96)"; ctx.fillRect(0, 0, w, RULER); ctx.fillRect(0, 0, RULER, h);
+    ctx.strokeStyle = "#CFCEC8"; ctx.beginPath(); ctx.moveTo(0, RULER + 0.5); ctx.lineTo(w, RULER + 0.5); ctx.moveTo(RULER + 0.5, 0); ctx.lineTo(RULER + 0.5, h); ctx.stroke();
+    ctx.fillStyle = "#6B6B66"; ctx.font = "9px system-ui, sans-serif"; ctx.textBaseline = "top";
+    const ox = sc.page[0] * v.s + v.tx, oy = sc.page[1] * v.s + v.ty;
+    ctx.beginPath();
+    for (let m = Math.floor((RULER - ox) / pxPerMm / minor) * minor; ox + m * pxPerMm < w; m += minor) {
+      const x = Math.round(ox + m * pxPerMm) + 0.5; if (x < RULER) continue;
+      const major = Math.abs(m / step - Math.round(m / step)) < 1e-6;
+      ctx.moveTo(x, major ? 4 : RULER - 5); ctx.lineTo(x, RULER);
+      if (major) ctx.fillText(String(Math.round(m * 10) / 10), x + 2, 2);
+    }
+    for (let m = Math.floor((RULER - oy) / pxPerMm / minor) * minor; oy + m * pxPerMm < h; m += minor) {
+      const y = Math.round(oy + m * pxPerMm) + 0.5; if (y < RULER) continue;
+      const major = Math.abs(m / step - Math.round(m / step)) < 1e-6;
+      ctx.moveTo(major ? 4 : RULER - 5, y); ctx.lineTo(RULER, y);
+      if (major) { ctx.save(); ctx.translate(2, y + 2); ctx.rotate(Math.PI / 2); ctx.fillText(String(Math.round(m * 10) / 10), 0, -9); ctx.restore(); }
+    }
+    ctx.strokeStyle = "#8A8984"; ctx.stroke();
+    ctx.fillStyle = "#EFEFEC"; ctx.fillRect(0, 0, RULER, RULER);
+    ctx.restore();
   }
 
   /** จุดโหนด + มือจับของเส้นที่แก้อยู่ */
@@ -784,6 +835,16 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     const panNow = e.button === 1 || space.current || tool === "hand";
     if (panNow) { e.preventDefault(); drag.current = { kind: "pan", x: pt.x, y: pt.y, tx: view.current.tx, ty: view.current.ty }; setCursor(); return; }
     if (e.button !== 0) return;
+    // ไม้บรรทัด/เส้นไกด์: กดที่ไม้บรรทัด = ลากเส้นไกด์ใหม่ · กดใกล้เส้นไกด์ (เครื่องมือเลือก) = ลากย้าย/ลากกลับไม้บรรทัดเพื่อลบ
+    if (props.current.rulers && props.current.onGuides) {
+      const v = view.current, g = props.current.guides ?? { x: [], y: [] };
+      if (pt.y < RULER && pt.x > RULER) { drag.current = { kind: "guide", axis: "y", at: (pt.y - v.ty) / v.s, idx: null, over: true }; requestUi(); return; }
+      if (pt.x < RULER && pt.y > RULER) { drag.current = { kind: "guide", axis: "x", at: (pt.x - v.tx) / v.s, idx: null, over: true }; requestUi(); return; }
+      if (tool === "select" || tool === "direct") {
+        const ix = g.x.findIndex((gx) => Math.abs(gx * v.s + v.tx - pt.x) <= 4), iy = ix < 0 ? g.y.findIndex((gy) => Math.abs(gy * v.s + v.ty - pt.y) <= 4) : -1;
+        if ((ix >= 0 || iy >= 0) && hitAt(pt.x, pt.y) < 0) { drag.current = ix >= 0 ? { kind: "guide", axis: "x", at: g.x[ix], idx: ix, over: false } : { kind: "guide", axis: "y", at: g.y[iy], idx: iy, over: false }; requestUi(); return; }
+      }
+    }
     if (tool === "zoom") { drag.current = { kind: "marquee", x: pt.x, y: pt.y, cx: pt.x, cy: pt.y, add: false, zoom: true }; return; }
     if (tool === "measure") { drag.current = { kind: "measure", x: pt.x, y: pt.y, cx: pt.x, cy: pt.y }; return; }
     if (tool === "eyedropper") {
@@ -947,6 +1008,7 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     }
     if (d.kind === "pan") { setView({ ...view.current, tx: d.tx + pt.x - d.x, ty: d.ty + pt.y - d.y }); return; }
     if (d.kind === "marquee" || d.kind === "measure") { d.cx = pt.x; d.cy = pt.y; requestUi(); return; }
+    if (d.kind === "guide") { const v = view.current; d.at = d.axis === "x" ? (pt.x - v.tx) / v.s : (pt.y - v.ty) / v.s; d.over = d.axis === "x" ? pt.x < RULER : pt.y < RULER; requestUi(); return; }
     if (d.kind === "knife") { const l = d.pts[d.pts.length - 1]; if (Math.hypot(pt.x - l[0], pt.y - l[1]) >= 3) { d.pts.push([pt.x, pt.y]); requestUi(); } return; }
     if (d.kind === "xf") {
       if (!d.started) { if (Math.hypot(pt.x - d.x, pt.y - d.y) < 3) return; d.started = true; beginMoveSnapshot(d.vids); }
@@ -976,7 +1038,7 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
           const add = (v: string) => { const n = sc.node(v); if (!n || moving.has(v)) return; moving.add(v); n.children.forEach((c) => add(c.vid)); };
           d.vids.forEach(add);
           d.box0 = sc.boxOfMany(d.vids);
-          d.snapT = snapTargets([sc.page, ...sc.items.filter((it) => !it.hidden && !moving.has(it.vid)).map((it) => it.bb)]);
+          d.snapT = snapTargets([sc.page, ...sc.items.filter((it) => !it.hidden && !moving.has(it.vid)).map((it) => it.bb)], 30000, props.current.guides);
         }
       }
       if (e.shiftKey) { // ล็อกแนว 0 / 45 / 90°
@@ -1020,6 +1082,15 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     }
     if (d.kind === "xf") { if (d.started) endXf(true); else { drag.current = null; requestUi(); } return; }
     if (d.kind === "measure") { drag.current = null; requestUi(); return; }
+    if (d.kind === "guide") {
+      drag.current = null; requestUi();
+      const g = props.current.guides ?? { x: [], y: [] };
+      const list = [...g[d.axis]];
+      if (d.idx != null) list.splice(d.idx, 1);
+      if (!d.over) list.push(Math.round(d.at * 1000) / 1000);
+      if (d.idx != null || !d.over) props.current.onGuides?.({ ...g, [d.axis]: list });
+      return;
+    }
     if (d.kind === "knife") {
       drag.current = null; requestUi();
       const v = view.current;

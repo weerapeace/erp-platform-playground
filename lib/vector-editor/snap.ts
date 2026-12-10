@@ -9,9 +9,12 @@ export type SnapTargets = { xs: Float64Array; ys: Float64Array };
 export type SnapGuide = { axis: "x" | "y"; at: number };
 
 /** เก็บขอบ/กลางของกรอบทั้งหมด (ทำครั้งเดียวตอนเริ่มลาก) */
-export function snapTargets(boxes: Box[], max = 30000): SnapTargets {
+export function snapTargets(boxes: Box[], max = 30000, extra?: { x: number[]; y: number[] }): SnapTargets {
   const list = boxes.length > max ? boxes.slice(0, max) : boxes;
-  const xs = new Float64Array(list.length * 3), ys = new Float64Array(list.length * 3);
+  const ex = extra?.x ?? [], ey = extra?.y ?? [];
+  const xs = new Float64Array(list.length * 3 + ex.length), ys = new Float64Array(list.length * 3 + ey.length);
+  ex.forEach((v, i) => { xs[list.length * 3 + i] = v; });
+  ey.forEach((v, i) => { ys[list.length * 3 + i] = v; });
   list.forEach((b, i) => {
     xs[i * 3] = b[0]; xs[i * 3 + 1] = (b[0] + b[2]) / 2; xs[i * 3 + 2] = b[2];
     ys[i * 3] = b[1]; ys[i * 3 + 1] = (b[1] + b[3]) / 2; ys[i * 3 + 2] = b[3];
@@ -26,6 +29,12 @@ function best(vals: number[], targets: Float64Array, tol: number): { d: number; 
     if (a <= bd) { bd = a; out = { d: diff, at: targets[i] }; }
   }
   return out;
+}
+
+/** ไม้บรรทัด: ระยะขีด (มม.) ที่ทำให้ตัวเลขห่างกันอย่างน้อย minPx */
+export function rulerStep(pxPerMm: number, minPx = 56): number {
+  for (const s of [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000]) if (s * pxPerMm >= minPx) return s;
+  return 10000;
 }
 
 /** กรอบเดิม box0 + ระยะลาก (dx,dy) → ระยะหลังดูด + เส้นนำ */

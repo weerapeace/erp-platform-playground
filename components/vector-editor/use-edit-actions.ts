@@ -13,7 +13,7 @@ import type { SceneNode, VectorScene } from "@/lib/vector-editor/scene";
 import type { DrawLook } from "@/lib/vector-editor/draw-look";
 import { bakeTransform, hasScale, restoreSnap, snapTree, type AttrSnap } from "@/lib/vector-editor/bake";
 import {
-  alignOffsets, applyDocMatrix, attach, cloneNode, detach, distributeOffsets, insertTarget, makeGroup, makeShape, paintOrder,
+  alignOffsets, applyDocMatrix, attach, cloneNode, detach, distributeOffsets, insertTarget, makeGroup, makeShape, newVid, paintOrder,
   rotateAt, scaleAt, setTransformAttr, translateM, type AlignMode, type Pos,
 } from "@/lib/vector-editor/scene-edit";
 
@@ -394,6 +394,43 @@ export function useEditActions({ scene, history, refresh, selection, setSelectio
     history.run({ label: `มุมมน ${mm} มม.`, mergeKey, do: () => put(after), undo: () => put(before) });
   }, [scene, history, refresh]);
 
-  return { cornerMm, setCornerMm, transformBy, setBoxMm, rotate, scalePct, flip, align, distribute, remove, duplicate, copy, paste, group, ungroup, arrange, drawShape, selectSame, hasClip: () => clip.current.length > 0 };
+  /**
+   * วางรูปลงงาน (File > Place แบบ Illustrator) — ฝังเป็นรูปในไฟล์ · กลางหน้า กว้างไม่เกิน 60% ของหน้า
+   *   รูปใหญ่เกิน 2400 px ย่อก่อน (ไฟล์ไม่บวม) · PNG คงพื้นใส · ที่เหลือเป็น JPEG
+   */
+  const placeImage = useCallback(async (file: File): Promise<string | null> => {
+    if (!scene) return null;
+    if (!file.type.startsWith("image/") || file.type === "image/svg+xml") { toast.info("วางได้เฉพาะรูป (PNG/JPG/WebP) — ไฟล์เวกเตอร์ใช้เมนูนำเข้า"); return null; }
+    const parent = insertTarget(scene, selection, isolate);
+    if (parent.effLocked || parent.effHidden) { toast.info(`"${parent.name}" ${parent.effLocked ? "ล็อก" : "ซ่อน"}อยู่ — เลือกเลเยอร์อื่นก่อน`); return null; }
+    let bmp: ImageBitmap;
+    try { bmp = await createImageBitmap(file); } catch { toast.error("เปิดรูปนี้ไม่ได้"); return null; }
+    const MAX = 2400, k = Math.min(1, MAX / Math.max(bmp.width, bmp.height));
+    const w = Math.max(1, Math.round(bmp.width * k)), h = Math.max(1, Math.round(bmp.height * k));
+    const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+    cv.getContext("2d")!.drawImage(bmp, 0, 0, w, h);
+    bmp.close?.();
+    const png = file.type === "image/png" || file.type === "image/gif" || file.type === "image/webp";
+    const href = cv.toDataURL(png ? "image/png" : "image/jpeg", 0.9);
+    const pg = scene.page, pw = pg[2] - pg[0], ph = pg[3] - pg[1];
+    const s = Math.min((pw * 0.6) / w, (ph * 0.6) / h);
+    const dw = w * s, dh = h * s, x = pg[0] + (pw - dw) / 2, y = pg[1] + (ph - dh) / 2;
+    const el = scene.doc.createElementNS("http://www.w3.org/2000/svg", "image");
+    const P = scene.ctm(parent.el === scene.svg ? null : parent.el), local = inv(P);
+    if (!isIdent(local)) el.setAttribute("transform", matToString(local));
+    const r = (v: number) => String(Math.round(v * 1000) / 1000);
+    el.setAttribute("x", r(x)); el.setAttribute("y", r(y)); el.setAttribute("width", r(dw)); el.setAttribute("height", r(dh));
+    el.setAttribute("preserveAspectRatio", "none");
+    el.setAttribute("href", href);
+    const vid = newVid(), name = scene.uniqueName((file.name || "รูป").replace(/.[a-z0-9]+$/i, "").slice(0, 30) || "รูป");
+    el.setAttribute("data-vid", vid); el.setAttribute("data-name", name);
+    const node: SceneNode = { vid, type: "image", name, named: true, parent: null, children: [], depth: parent.depth + 1, el, start: 0, end: 0, hidden: false, locked: false, effHidden: false, effLocked: false };
+    insertNodes([{ node, parent, ref: null }], `วางรูป "${name}"`);
+    setSelection([vid]);
+    toast.info("วางรูปแล้ว — ดับเบิลคลิกรูป = แปลงเป็นเส้น · Ctrl+Z ย้อนได้");
+    return vid;
+  }, [scene, selection, isolate, insertNodes, setSelection, toast]);
+
+  return { placeImage, cornerMm, setCornerMm, transformBy, setBoxMm, rotate, scalePct, flip, align, distribute, remove, duplicate, copy, paste, group, ungroup, arrange, drawShape, selectSame, hasClip: () => clip.current.length > 0 };
 }
 

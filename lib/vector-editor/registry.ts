@@ -57,7 +57,7 @@ export const EDITOR_TOOLS: EditorTool[] = [
   { id: "align", label: "จัดชิด / กระจาย", icon: "align-center", session: "3a", enabled: true, group: "arrange" },
   { id: "group", label: "จัดกลุ่ม", icon: "folders", key: "Ctrl+G", session: "3a", enabled: true, group: "arrange" },
   { id: "clone", label: "โคลน / ทำซ้ำเป็นแถว / กลับด้าน", icon: "copy", key: "Ctrl+D", session: "3a", enabled: true, group: "arrange" },
-  { id: "ruler", label: "ไม้บรรทัด", icon: "ruler", key: "Ctrl+R", session: "7", enabled: false, group: "guide" },
+  { id: "ruler", label: "ไม้บรรทัด + เส้นไกด์", icon: "ruler", key: "Ctrl+R", session: "7", enabled: true, hint: "ลากจากไม้บรรทัดบน/ซ้าย = เส้นไกด์ · ลากไกด์กลับเข้าไม้บรรทัด = ลบ · ชิ้นที่ลากย้ายดูดติดไกด์", group: "guide" },
   { id: "guides", label: "เส้นไกด์ + ดูดติด", icon: "line-dashed", key: "Ctrl+;", session: "7", enabled: false, group: "guide" },
   { id: "dimension", label: "เส้นบอกขนาด (Dimension)", icon: "ruler-measure", session: "7", enabled: false, group: "guide" },
   { id: "trace", label: "แปลงรูปเป็นเส้น (Trace)", icon: "wand", session: "8", enabled: true, group: "trace", hint: "เลือกรูปบนผ้าใบแล้วกด — แผงแปลงลอยข้างรูป (ดับเบิลคลิก/คลิกขวารูปก็ได้)" },

@@ -16,7 +16,7 @@ export type EditorShortcutId =
   | "obj.group" | "obj.ungroup" | "arrange.front" | "arrange.forward" | "arrange.backward" | "arrange.back"
   | "edit.undo" | "edit.redo" | "edit.selectAll" | "edit.deselect"
   | "obj.lock" | "obj.unlockAll" | "obj.hide" | "obj.showAll"
-  | "view.fit" | "view.actual" | "view.zoomIn" | "view.zoomOut" | "view.fitSelection" | "view.pan" | "view.snap"
+  | "view.fit" | "view.actual" | "view.zoomIn" | "view.zoomOut" | "view.fitSelection" | "view.pan" | "view.snap" | "view.rulers"
   | "help.shortcuts";
 
 export type ShortcutCombo = { key: string; ctrl?: boolean; shift?: boolean; alt?: boolean };
@@ -80,6 +80,7 @@ export const EDITOR_SHORTCUTS: EditorShortcut[] = [
   { id: "view.zoomIn", label: "ซูมเข้า", group: "view", combos: [{ key: "=", ctrl: true }, { key: "+", ctrl: true }] },
   { id: "view.zoomOut", label: "ซูมออก", group: "view", combos: [{ key: "-", ctrl: true }] },
   { id: "view.fitSelection", label: "ซูมไปที่ชิ้นที่เลือก", group: "view", combos: [{ key: "0", ctrl: true, alt: true }] },
+  { id: "view.rulers", label: "เปิด/ปิด ไม้บรรทัด + เส้นไกด์ (ลากจากไม้บรรทัด = ไกด์ใหม่ · ลากกลับ = ลบ)", group: "view", combos: [{ key: "r", ctrl: true }] },
   { id: "view.snap", label: "เปิด/ปิด ดูดติด (Smart Guides) · ลากอยู่กด Ctrl ค้าง = ปิดชั่วคราว", group: "view", combos: [{ key: "u", ctrl: true }] },
   { id: "help.shortcuts", label: "เปิดหน้ารวมปุ่มลัด", group: "view", combos: [{ key: "?" }, { key: "/", shift: true }], display: "?" },
 ];
