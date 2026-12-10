@@ -10,6 +10,7 @@
  * ใช้ที่: app/design/vector/[id]/editor-view.tsx
  */
 import { useRef, useState, type ReactNode } from "react";
+import { SplitHandle, type SplitWidth } from "@/components/split-handle";
 import { Icon } from "@/components/icon";
 import { Popover } from "@/components/popover";
 import { EDITOR_PANELS, soonLabel, type EditorPanel, type EditorPanelId } from "@/lib/vector-editor/registry";
@@ -56,9 +57,12 @@ type Props = {
   setLayout: (next: DockLayout) => void;
   /** เนื้อหาของแผงที่ใช้ได้แล้ว (แผงที่ไม่มีเนื้อหา = ไม่โชว์) */
   panels: Partial<Record<PanelId, DockPanel>>;
+  /** ลากขอบซ้ายปรับความกว้าง 240–480 px (จำต่อคน) — หน้าเป็นคนถือ useSplitWidth (containerRef = แถวผ้าใบ+แผง) */
+  split?: SplitWidth;
 };
+export const DOCK_W = { def: 280, min: 240, max: 480 } as const;
 
-export function EditorDock({ layout, setLayout, panels }: Props) {
+export function EditorDock({ layout, setLayout, panels, split }: Props) {
   const addMenu = (btn: (toggle: () => void) => ReactNode) => (
     <Popover align="right" panelClassName="w-60 py-1" trigger={(toggle) => btn(toggle)}>
       {(close) => <WindowMenuItems layout={layout} setLayout={setLayout} close={close} />}
@@ -99,7 +103,10 @@ export function EditorDock({ layout, setLayout, panels }: Props) {
   }
 
   return (
-    <aside className="flex w-[280px] shrink-0 flex-col border-l border-[#E6E5E1] bg-white" aria-label="แผงขวา">
+    <>
+    {split && <SplitHandle split={split} label="ปรับความกว้างแผงขวา" className="relative z-20 -ml-[14px] hidden w-[14px] shrink-0 lg:flex" />}
+    <aside className="flex shrink-0 flex-col border-l border-[#E6E5E1] bg-white" aria-label="แผงขวา"
+      style={{ width: Math.min(DOCK_W.max, Math.max(DOCK_W.min, split?.width ?? DOCK_W.def)) }}>
       <div className="flex h-8 shrink-0 items-center justify-end gap-1 border-b border-[#EEEDE9] px-2">
         {addMenu((toggle) => <button type="button" onClick={toggle} className="mr-auto flex h-6 items-center gap-1 rounded px-1.5 text-[11px] text-[#6B6B66] hover:bg-[#F6F6F4]" title="เปิดแผงอื่น (ติดขวา ซ้อนต่อท้าย)"><Icon name="plus" />แผง</button>)}
         <button type="button" className="flex h-6 w-6 items-center justify-center rounded text-[13px] text-[#6B6B66] hover:bg-[#F6F6F4]" title="ย่อเป็นแถบไอคอน" aria-label="ย่อเป็นแถบไอคอน"
@@ -145,6 +152,7 @@ export function EditorDock({ layout, setLayout, panels }: Props) {
         })}
       </div>
     </aside>
+    </>
   );
 }
 

@@ -36,6 +36,7 @@ import { useImageTrace } from "@/components/vector-editor/use-image-trace";
 import { DEFAULT_DRAW_LOOK, type DrawLook } from "@/lib/vector-editor/draw-look";
 import { ImageTracePanel } from "@/components/vector-editor/image-trace-panel";
 import { useContextMenu, type ContextMenuItem } from "@/components/context-menu";
+import { useSplitWidth } from "@/components/split-handle";
 import { ColorInput } from "@/components/color-picker";
 import { usePathActions } from "@/components/vector-editor/use-path-actions";
 import { clearAllDrafts } from "@/lib/vector-editor/draft-store";
@@ -72,7 +73,7 @@ import { CanvasTextEditor, type TextEditState } from "@/components/vector-editor
 import { CharacterControls, useFontOptions } from "@/components/vector-editor/character-controls";
 import { googleFontsPreviewHref, useFontLink } from "@/components/font-select";
 import { GOOGLE_THAI_FONTS } from "@/lib/brand-fonts-catalog";
-import { EditorDock, openPanel, parseDockLayout, DEFAULT_DOCK, WindowMenuItems, type DockLayout, type PanelId } from "@/components/vector-editor/editor-dock";
+import { EditorDock, openPanel, parseDockLayout, DEFAULT_DOCK, WindowMenuItems, type DockLayout, type PanelId, DOCK_W } from "@/components/vector-editor/editor-dock";
 import { EmbeddedImages, FileSummary, ImportIssues } from "@/components/vector-editor/import-panels";
 import { MissingFontModal } from "@/components/vector-editor/missing-font-modal";
 import { DxfUnitModal } from "@/components/vector-editor/dxf-unit-modal";
@@ -648,6 +649,8 @@ export function VectorEditorView({ id }: { id: string }) {
   const keyCtx = useRef({ selection, scene, isolate, tool });
   /** ตัวสั่งงานกลาง (ตั้งใน effect ปุ่มลัด) — เมนูคลิกขวาเรียกผ่านตัวนี้ */
   const cmdRef = useRef<(id: EditorShortcutId) => void>(() => {});
+  // แผงขวา: ลากขอบซ้ายปรับกว้าง 240–480 px · จำต่อคน (ตามไปทุกเครื่อง) · ดับเบิลคลิกเส้น = 280 เดิม
+  const dockSplit = useSplitWidth("vector_editor_dock_w", { min: DOCK_W.min, max: DOCK_W.max, reserve: 420 });
   keyCtx.current = { selection, scene, isolate, tool };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1199,13 +1202,13 @@ export function VectorEditorView({ id }: { id: string }) {
         {canEdit && !file.deleted_at && <button type="button" onClick={() => setUploadOpen(true)} className="h-8 rounded-md bg-[#1C1C1B] px-3 text-[13px] font-medium text-white hover:bg-black">อัปเวอร์ชันใหม่</button>}
       </header>
 
-      <div className="flex min-h-0 flex-1">
+      <div ref={dockSplit.containerRef} className="flex min-h-0 flex-1">
         {/* แถบเครื่องมือ (ทะเบียนกลาง lib/vector-editor/registry) */}
         <ToolRail tool={tool} onHelp={() => setHelpOpen(true)} onTool={onToolPick} locked={toolLock} onLock={(id) => { setToolLock((l) => (l === id ? null : id)); toast.info(toolLock === id ? "ปลดล็อกเครื่องมือ" : "ล็อกเครื่องมือค้างไว้ — วาดเสร็จไม่กลับไปเครื่องมือเลือก (ดับเบิลคลิกอีกครั้ง = ปลด)"); }} />
 
         {canvasEl}
 
-        <EditorDock layout={layout} setLayout={setLayout} panels={{
+        <EditorDock layout={layout} setLayout={setLayout} split={dockSplit} panels={{
           layers: { content: layersPanel, grow: true, badge: page ? page.objects.toLocaleString() : undefined },
           props: { content: propsPanel, badge: selection.length > 1 ? selection.length.toLocaleString() : undefined },
           info: { content: infoPanel },
