@@ -57,6 +57,27 @@ const readView = (): LibView => {
   return v === "recent" || v === "pinned" ? v : "library";
 };
 
+/** ป้ายผลตรวจไฟล์ (จากตัวนำเข้าตอนเปิดล่าสุด): มีเส้นตัด · ฟอนต์ขาด N — ยังไม่เคยเปิดตรวจ = empty */
+function CheckBadges({ r, empty = null }: { r: VectorFileRow; empty?: ReactNode }) {
+  const miss = r.missing_fonts ?? [];
+  if (r.has_cut_line == null && r.missing_fonts == null) return <>{empty}</>;
+  if (!r.has_cut_line && !miss.length) return <>{empty && <span className="text-xs text-slate-400">ปกติ</span>}</>;
+  return (
+    <>
+      {r.has_cut_line && (
+        <span title="ไฟล์มีเส้นตัด" className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-1.5 py-0.5 text-[11px] font-medium text-emerald-800 ring-1 ring-emerald-200">
+          <Icon value="i:scissors" size={12} /> เส้นตัด
+        </span>
+      )}
+      {miss.length > 0 && (
+        <span title={`ฟอนต์ที่เครื่องไม่มี: ${miss.join(", ")}`} className="inline-flex items-center gap-1 rounded-md bg-red-50 px-1.5 py-0.5 text-[11px] font-medium text-red-800 ring-1 ring-red-200">
+          <Icon value="i:alert-triangle" size={12} /> ฟอนต์ขาด{miss.length > 1 ? ` ${miss.length}` : ""}
+        </span>
+      )}
+    </>
+  );
+}
+
 function Chip({ on, onClick, children, dot }: { on: boolean; onClick: () => void; children: ReactNode; dot?: string | null }) {
   return (
     <button type="button" onClick={onClick} aria-pressed={on}
@@ -86,6 +107,9 @@ export function VectorLibraryView() {
   const [q, setQ] = useState("");
   const [kind, setKind] = useState<VectorKind | "">("");
   const [noOrder, setNoOrder] = useState(false);
+  // ตรวจจากตัวนำเข้าตอนเปิดไฟล์ล่าสุด (has_cut_line / missing_fonts) · null = ยังไม่เคยเปิดตรวจ → ไม่นับ
+  const [cutOnly, setCutOnly] = useState(false);
+  const [fontMissOnly, setFontMissOnly] = useState(false);
   const [brandF, setBrandF] = useState<string>(""); // "" = ทุกแบรนด์ · "none" = ไม่ระบุแบรนด์
   const [drop, setDrop] = useState<{ name: string; size: number; pct: number | null; i: number; n: number } | null>(null);
   const [layout, setLayout] = useUserPref<MiniLayout>("vector_library_layout", "cards", parseLayout);
@@ -183,14 +207,18 @@ export function VectorLibraryView() {
     return scoped.filter((r) => {
       if (kind && r.file_kind !== kind) return false;
       if (noOrder && r.so_order_id) return false;
+      if (cutOnly && r.has_cut_line !== true) return false;
+      if (fontMissOnly && !(r.missing_fonts?.length)) return false;
       if (brandF === "none" ? !!r.brand_id : brandF && r.brand_id !== brandF) return false;
       if (!words.length) return true;
       const hay = [r.name, r.order_no, r.customer_name, r.brand_name, ...(r.tags ?? [])].filter(Boolean).join(" ").toLowerCase();
       return words.every((w) => hay.includes(w));
     });
-  }, [scoped, cardQ, kind, noOrder, brandF]);
-  const anyFilter = !!(cardQ || kind || noOrder || brandF);
-  const clearFilters = () => { setQ(""); setKind(""); setNoOrder(false); setBrandF(""); };
+  }, [scoped, cardQ, kind, noOrder, cutOnly, fontMissOnly, brandF]);
+  const anyFilter = !!(cardQ || kind || noOrder || cutOnly || fontMissOnly || brandF);
+  const clearFilters = () => { setQ(""); setKind(""); setNoOrder(false); setCutOnly(false); setFontMissOnly(false); setBrandF(""); };
+  const checkFilter = cutOnly || fontMissOnly;
+  const uncheckedN = useMemo(() => scoped.filter((r) => r.has_cut_line == null).length, [scoped]);
 
   const data: Row[] = useMemo(() => filtered.map((r) => ({ ...r, tags_text: (r.tags ?? []).join(" ") }) as Row), [filtered]);
 
@@ -274,6 +302,8 @@ export function VectorLibraryView() {
           {(row.original.tags ?? []).map((t) => <span key={t} className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-700">{t}</span>)}
         </div>
       ) },
+    { id: "check", header: "ตรวจไฟล์", enableSorting: false,
+      cell: ({ row }) => <CheckBadges r={row.original} empty={<span className="text-xs text-slate-400">ยังไม่เปิดตรวจ</span>} /> },
     { accessorKey: "version_count", header: "เวอร์ชัน", cell: ({ getValue }) => <span className="tabular-nums">v{getValue() as number}</span> },
     { accessorKey: "size_bytes", header: "ขนาด", cell: ({ getValue }) => <span className="tabular-nums text-slate-600">{fmtBytes(getValue() as number)}</span> },
     { accessorKey: "updated_at", header: "แก้ล่าสุด", cell: ({ row }) => <span className="text-slate-600">{formatDate(row.original.updated_at)}{row.original.updated_by_name ? ` · ${row.original.updated_by_name}` : ""}</span> },
@@ -318,6 +348,10 @@ export function VectorLibraryView() {
     : view === "recent" ? "ยังไม่มีไฟล์ที่คุณเปิดหรือแก้ล่าสุด"
     : soFilter ? "ใบสั่งขายนี้ยังไม่มีไฟล์ — กด อัปไฟล์ เพื่อเพิ่ม"
     : "ยังไม่มีไฟล์ในคลัง — กด อัปไฟล์ หรือ ไฟล์เปล่า เพื่อเริ่ม";
+  // ชิปตรวจไฟล์ดูจากผลตอนเปิดไฟล์ → ไฟล์ที่ยังไม่เคยเปิดจะไม่ถูกนับ บอกให้รู้
+  const filterEmptyHint = checkFilter && uncheckedN > 0
+    ? `ลองเปลี่ยนคำค้นหรือกด ทั้งหมด · มี ${uncheckedN.toLocaleString()} ไฟล์ที่ยังไม่เคยเปิด ระบบจะรู้ว่ามีเส้นตัด/ฟอนต์ขาดหลังเปิดไฟล์นั้นครั้งแรก`
+    : "ลองเปลี่ยนคำค้นหรือกด ทั้งหมด";
 
   const iconBtn = "inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-800";
   const pinCount = rows.filter((r) => pinSet.has(r.id)).length;
@@ -381,6 +415,8 @@ export function VectorLibraryView() {
             <Chip on={!anyFilter} onClick={clearFilters}>ทั้งหมด</Chip>
             {kinds.map((k) => <Chip key={k} on={kind === k} onClick={() => setKind(kind === k ? "" : k)}>{KIND_SHORT[k]}</Chip>)}
             <Chip on={noOrder} onClick={() => setNoOrder(!noOrder)}>ไม่ผูกออเดอร์</Chip>
+            <Chip on={cutOnly} onClick={() => setCutOnly(!cutOnly)}>มีเส้นตัด</Chip>
+            <Chip on={fontMissOnly} onClick={() => setFontMissOnly(!fontMissOnly)}>ฟอนต์ขาด</Chip>
             {/* มือถือไม่มีเมนูแบรนด์ด้านซ้าย → ชิปแบรนด์แทน */}
             <span className="contents md:hidden">
               {brandList.list.map((b) => <Chip key={b.id} dot={b.color} on={brandF === b.id} onClick={() => setBrandF(brandF === b.id ? "" : b.id)}>{b.name}</Chip>)}
@@ -404,7 +440,7 @@ export function VectorLibraryView() {
 
         {layout === "cards" ? (
           <CardGrid gallery={gallery} loading={loading} error={err} onRetry={() => void load()} isEmpty={filtered.length === 0}
-            empty={<EmptyState title={anyFilter ? "ไม่พบไฟล์ตามตัวกรอง" : "ไม่มีไฟล์"} hint={anyFilter ? "ลองเปลี่ยนคำค้นหรือกด ทั้งหมด" : emptyText} />}>
+            empty={<EmptyState title={anyFilter ? "ไม่พบไฟล์ตามตัวกรอง" : "ไม่มีไฟล์"} hint={anyFilter ? filterEmptyHint : emptyText} />}>
             {filtered.map((r) => {
               const pinned = pinSet.has(r.id);
               const meta = [r.customer_name, r.order_no || "ไม่ผูกออเดอร์", formatDate(r.updated_at)].filter(Boolean).join(" · ");
@@ -417,6 +453,7 @@ export function VectorLibraryView() {
                     <VectorImage srcs={thumbSrcs(r, gallery.thumbW(400))} className="max-h-full max-w-full object-contain"
                       fallback={<span className="font-serif text-3xl tracking-widest text-slate-400">{KIND_SHORT[r.file_kind]}</span>} />
                     <span className="absolute left-2.5 top-2.5 rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700">{KIND_SHORT[r.file_kind]}</span>
+                    <div className="absolute bottom-2 left-2.5 right-2.5 flex flex-wrap gap-1"><CheckBadges r={r} /></div>
                     <div className="absolute right-2.5 top-2.5 flex gap-1">
                       <button type="button" onClick={(e) => { e.stopPropagation(); togglePin(r); }} aria-pressed={pinned}
                         title={pinned ? "เอาหมุดออก" : "ปักหมุด"} aria-label={pinned ? "เอาหมุดออก" : "ปักหมุด"}
@@ -454,7 +491,7 @@ export function VectorLibraryView() {
             onRetry={() => void load()}
             search=""
             onSearchChange={setQ}
-            emptyMessage={anyFilter ? "ไม่พบไฟล์ตามตัวกรอง — ลองกด ทั้งหมด" : emptyText}
+            emptyMessage={anyFilter ? `ไม่พบไฟล์ตามตัวกรอง — ${filterEmptyHint}` : emptyText}
             onRowClick={(r) => openFile(r)}
             exportFilename="vector-files"
             rowActions={[
