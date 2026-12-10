@@ -586,6 +586,14 @@ async function _GET(
     const raw = searchParams.get("filters");
     if (raw) colFilters = JSON.parse(raw) as Record<string, ColFilter>;
   } catch { /* ignore malformed */ }
+  // SKU กรองตามแบรนด์ (?filters={"brand_id":{type:"text",value:<uuid>}}) — skus_v2 ไม่มีคอลัมน์แบรนด์ → กรองผ่านรุ่นแม่ (inner join)
+  //   ใช้จากลิ้นชักแบรนด์ "สรุป SKU" · ไม่ส่ง id รุ่นยาว ๆ ใน URL (Louis ~1,000 รุ่น)
+  let skuBrandId: string | null = null;
+  if (colFilters.brand_id) {
+    const bf = colFilters.brand_id;
+    delete colFilters.brand_id;
+    if (bf.type === "text" && typeof bf.value === "string" && /^[0-9a-f-]{36}$/i.test(bf.value)) skuBrandId = bf.value;
+  }
 
   // ── กรองแถวตามแท็กใน junction (ของกลาง) ───────────────────────────────
   // excl_junction/excl_tgt_ids = "ซ่อน" แถวที่ผูกแท็กพวกนี้ (เช่นกฎ "ห้ามขอซื้อ")
@@ -632,7 +640,8 @@ async function _GET(
   // F10a: ใช้ listColumns ถ้ามี (เล็กกว่า, กัน JSON truncate)
   // F12b: Supabase PostgREST hard-caps ที่ db.max_rows (default 1000)
   //       → loop fetch batch ละ 1000 จน reach limit หรือหมด
-  const selectCols = cfg.listColumns ?? cfg.selectColumns;
+  const skuBrandFilter = !!skuBrandId && cfg.table === "skus_v2";
+  const selectCols = (cfg.listColumns ?? cfg.selectColumns) + (skuBrandFilter ? ", brand_f:parent_skus_v2!inner ( brand_id )" : "");
   // ตารางที่มีความลับ (เช่น โทเคน LINE) → อ่านฝั่ง server แล้วปิดค่าก่อนส่ง (ไม่พึ่งสิทธิ์อ่านตรงของผู้ใช้ใน DB)
   const supabase = hasSecretFields(cfg.table) ? supabaseAdmin() : supabaseFromRequest(request);
 
@@ -774,6 +783,8 @@ async function _GET(
     if (excludeIds.length) q = q.not("id", "in", `(${excludeIds.join(",")})`);
     if (includeIds) q = q.in("id", includeIds);
 
+    if (skuBrandFilter) q = q.eq("brand_f.brand_id", skuBrandId);
+
     const { data, error, count } = await q;
     // ตารางนี้ไม่มีคอลัมน์ที่ขอเรียง (เช่น รายการลูก "ใบขอซื้อ" ใต้ SKU ขอเรียงตาม name_th) → เรียงตามค่าเริ่มต้นแทน ไม่ให้รายการว่าง
     if (error && !sortRetried && sortBy && error.code === "42703" && error.message.includes(orderCol)) {
@@ -794,6 +805,7 @@ async function _GET(
     if (cursor >= stopAt) break;
   }
 
+  if (skuBrandFilter) for (const r of allRows) delete r.brand_f;
   const processed = cfg.postProcess ? allRows.map(cfg.postProcess) : allRows;
   const rows = await resolveRelationLabels(supabase, cfg, processed);
   // สิทธิ์ระดับฟิลด์ (ของกลาง) — ตัดคอลัมน์ที่ role นี้ไม่มีสิทธิ์เห็นออกจาก response (รันขนานไว้แล้ว)

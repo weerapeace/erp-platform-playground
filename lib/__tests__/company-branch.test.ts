@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { splitCompanyBranch, cleanBranch, compareBranch, groupByCompany } from "../company-branch";
+import { splitCompanyBranch, cleanBranch, compareBranch, groupByCompany, branchNoOf } from "../company-branch";
 
 describe("splitCompanyBranch — แยกบริษัท/สาขาจากชื่อคู่ค้า (รูปแบบจริงในทะเบียน)", () => {
   it("วงเล็บมีช่องว่าง + เลขสาขาซ้ำท้าย", () => {
@@ -44,4 +44,15 @@ describe("compareBranch / groupByCompany", () => {
     expect(g[0].items.map((x) => x.branch)).toEqual(["สำนักงานใหญ่", "สาขา 2", "สาขา 10"]);
     expect(g[0].items[0].item).toBe("บริษัท เอ จำกัด สำนักงานใหญ่");
   });
+});
+
+describe("branchNoOf — เลขสาขาไว้โชว์", () => {
+  it("ช่องเลขสาขาจริงมาก่อน", () => expect(branchNoOf("บริษัท เอ จำกัด สาขา 9", "00005")).toBe("00005"));
+  it("ช่องเป็น 00000 แต่ชื่อมีสาขาที่ → ใช้จากชื่อ", () => expect(branchNoOf("บริษัท ฟินดิจ จำกัด ( สาขา 15 ) สาขาที่ 00015", "00000")).toBe("00015"));
+  it("ชื่อมีแค่ (สาขา 24) → เติม 0", () => expect(branchNoOf("บริษัท อุดมเอก จำกัด (สาขา 24)", "00000")).toBe("00024"));
+  it("สำนักงานใหญ่ / 00000 ไม่มีเลขในชื่อ → HQ", () => {
+    expect(branchNoOf("บริษัท ฟินดิจ จำกัด สำนักงานใหญ่", null)).toBe("HQ");
+    expect(branchNoOf(null, "00000")).toBe("HQ");
+  });
+  it("ไม่รู้ = ว่าง", () => expect(branchNoOf("ร้านเอ", "")).toBe(""));
 });

@@ -34,11 +34,13 @@ export function EmbedFrame({ url, title, height = "80vh", minHeight = 560, class
   );
 }
 
-export function EmbedModal({ url, title, onClose, storageKey = "erp_embed_popup_size" }: {
+export function EmbedModal({ url, title, onClose, storageKey = "erp_embed_popup_size", zClass, portal }: {
   url: string; title: string; onClose: () => void; storageKey?: string;
+  /** เปิดทับลิ้นชัก (z-[200]) → zClass "z-[260]" + portal (ส่งต่อให้ ResizableModal) */
+  zClass?: string; portal?: boolean;
 }) {
   return (
-    <ResizableModal onClose={onClose} storageKey={storageKey}
+    <ResizableModal onClose={onClose} storageKey={storageKey} zClass={zClass} portal={portal}
       title={<span className="text-base font-semibold text-slate-800 truncate">{title}</span>}
       headerActions={<a href={url} target="_blank" rel="noopener" className="text-xs text-blue-600 hover:underline mr-1 shrink-0">เปิดเต็มจอ ↗</a>}>
       <iframe src={embedUrl(url)} title={title} className="w-full h-full border-0 bg-slate-50" />

@@ -10,25 +10,26 @@
  * ตัวแก้ในแท็บคอนเทนต์ = ป๊อปเดิมของแต่ละระบบ (บัตรแบรนด์ AI · แฮชแท็ก · แม่แบบแคปชัน · ธีมแบรนด์) — ส่วนที่แก้ทุกแบรนด์รวมกันเป็นลิงก์ไปหน้าเดิม
  * ลบ = เก็บไว้ในถังขยะ (is_active=false) + ปุ่มย้อนกลับ · ทุกการแก้ลงประวัติที่ /api/brands
  */
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { Drawer, DrawerSection, DrawerRow, DrawerFooterBar, type DrawerTabDef } from "@/components/modal";
 import { askConfirm } from "@/components/modal/ask-dialog";
 import { useToast, type ToastVariant } from "@/components/toast";
 import { usePermission } from "@/components/auth";
-import { useT } from "@/components/i18n";
+import { useT, useLang } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { ImageInput } from "@/components/image-input";
 import { ToggleSwitch } from "@/components/toggle-switch";
 import { CustomerPicker, type CustomerPickerValue } from "@/components/pickers";
-import { ChipOverflow } from "@/components/chip-overflow";
 import { LoadingState } from "@/components/state-views";
 import { RecordHistoryInline } from "@/components/activity-feed/record-history-drawer";
 import { apiFetch } from "@/lib/api";
 import { groupByCompany } from "@/lib/company-branch";
+import { formatCreditTerm } from "@/lib/credit-term";
+import type { BrandSummary, BrandSummaryCustomer } from "@/app/api/brands/summary/route";
 import { BRAND_CUSTOMER_MAX, type BrandCustomer } from "@/lib/brand-customers";
-import { HUB_CONN_LABEL, parentSkusOfBrandHref, type HubDetail } from "@/lib/brand-hub";
+import { HUB_CONN_LABEL, type HubDetail } from "@/lib/brand-hub";
 import { channelHref } from "@/components/brand-hub/sections";
 import type { Brand } from "@/app/api/brands/route";
 import { ShopBrandNamesModal } from "./shop-names-modal";
@@ -38,10 +39,14 @@ import { isCustomerBrand } from "./brand-utils";
 const BrandProfileModal = dynamic(() => import("@/app/tasks/content/brand-profile-modal").then((m) => m.BrandProfileModal), { ssr: false });
 const HashtagLibraryModal = dynamic(() => import("@/app/tasks/content/content-settings-modals").then((m) => m.HashtagLibraryModal), { ssr: false });
 const CaptionTemplateSettings = dynamic(() => import("@/app/tasks/content/content-settings-modals").then((m) => m.CaptionTemplateSettings), { ssr: false });
+const EmbedModal = dynamic(() => import("@/components/embed-modal").then((m) => m.EmbedModal), { ssr: false });
 const BrandThemeBuilder = dynamic(() => import("@/components/brand-theme-builder").then((m) => m.BrandThemeBuilder), { ssr: false });
 
 type TabKey = "overview" | "customers" | "shops" | "content" | "history";
 type Popup = null | "shop_names" | "profile" | "hashtags" | "captions" | "theme";
+/** หน้าเดิมฝังในป๊อป (รายการ Parent SKU / SKU กรองแบรนด์ · ข้อมูลคู่ค้า) */
+type Embed = { url: string; title: string } | null;
+const brandFilterQs = (brandId: string) => encodeURIComponent(JSON.stringify({ brand_id: { type: "text", value: brandId } }));
 
 export function BrandDrawer({ brand, navIds, onClose, onNavigate, onPatched, onDeleted, onRestored }: {
   brand: Brand | null;
@@ -60,6 +65,9 @@ export function BrandDrawer({ brand, navIds, onClose, onNavigate, onPatched, onD
   const [tab, setTab] = useState<TabKey>("overview");
   const [popup, setPopup] = useState<Popup>(null);
   const [hub, setHub] = useState<Record<string, HubDetail | "error">>({});
+  const [embed, setEmbed] = useState<Embed>(null);
+  // ตัวเลขสรุป + ลูกค้าละเอียด (/api/brands/summary) — โหลดใหม่เมื่อเปลี่ยนแบรนด์/รายการลูกค้า
+  const [summary, setSummary] = useState<{ key: string; data: BrandSummary | "error" } | null>(null);
   const cust = brand ? isCustomerBrand(brand) : false;
   const id = brand?.id ?? null;
 
@@ -76,6 +84,20 @@ export function BrandDrawer({ brand, navIds, onClose, onNavigate, onPatched, onD
       { key: "history", label: t("ประวัติ", "History"), icon: "history" },
     ];
   const activeTab: TabKey = tabs.some((x) => x.key === tab) ? tab : "overview";
+
+  const sumKey = id ? `${id}|${(brand?.default_customer_ids ?? []).join(",")}` : "";
+  useEffect(() => {
+    if (!id) return;
+    let alive = true;
+    apiFetch(`/api/brands/summary?id=${encodeURIComponent(id)}`).then((r) => r.json())
+      .then((j) => { if (alive) setSummary({ key: sumKey, data: j.error ? "error" : (j as BrandSummary) }); })
+      .catch(() => { if (alive) setSummary({ key: sumKey, data: "error" }); });
+    return () => { alive = false; };
+  }, [id, sumKey]);
+  const sum = summary && summary.key.split("|")[0] === id ? summary.data : undefined;   // ข้อมูลแบรนด์อื่น = ยังไม่โหลด
+  const openParents = () => brand && setEmbed({ url: `/master/parent-skus?flt=${brandFilterQs(brand.id)}`, title: `Parent SKU · ${t(brand.name, brand.name_en || brand.name)}` });
+  const openSkus = () => brand && setEmbed({ url: `/master/skus?flt=${brandFilterQs(brand.id)}`, title: `SKU · ${t(brand.name, brand.name_en || brand.name)}` });
+  const openPartner = (c: { id: string; name: string }) => setEmbed({ url: `/master/partners?open=${encodeURIComponent(c.id)}`, title: c.name });
 
   // ตัวเลขจากหน้าศูนย์แบรนด์ — เฉพาะแบรนด์เรา + มีสิทธิ์ดูร้าน · โหลดครั้งเดียวต่อแบรนด์
   const hubData = id ? hub[id] : undefined;
@@ -136,12 +158,13 @@ export function BrandDrawer({ brand, navIds, onClose, onNavigate, onPatched, onD
             nav={navIndex >= 0 ? { index: navIndex, total: navIds.length, onPrev: () => navIndex > 0 && onNavigate(navIds[navIndex - 1]), onNext: () => navIndex < navIds.length - 1 && onNavigate(navIds[navIndex + 1]) } : undefined} />
         ) : undefined}>
         {brand && activeTab === "overview" && (
-          <OverviewTab key={brand.id} brand={brand} cust={cust} hub={hubData} canSeeShops={canSeeShops} patch={patchBrand} />
+          <OverviewTab key={brand.id} brand={brand} cust={cust} hub={hubData} canSeeShops={canSeeShops} patch={patchBrand}
+            sum={sum} onOpenParents={openParents} onOpenSkus={openSkus} />
         )}
         {brand && activeTab === "customers" && (
           <DrawerSection title={t("ลูกค้าประจำแบรนด์", "Default customers")}>
             <p className="mb-2 text-xs text-slate-500">{t("ตอนสร้างใบสั่งผลิต/ลงออเดอร์ รายเดียว = เติมให้เอง · หลายราย = มีปุ่มให้เลือกสาขา", "When creating a work order or sales order: one customer is filled in for you, several give you buttons to pick the branch")}</p>
-            <BrandCustomers list={brand.default_customers ?? []}
+            <BrandCustomers list={brand.default_customers ?? []} detail={sum} onOpen={openPartner}
               onChange={(list) => void patchBrand({ default_customer_ids: list.map((c) => c.id), default_customers: list, default_customer: list[0] ?? null })} />
           </DrawerSection>
         )}
@@ -159,14 +182,16 @@ export function BrandDrawer({ brand, navIds, onClose, onNavigate, onPatched, onD
       {popup === "profile" && brand && <BrandProfileModal brandId={brand.id} brandName={brand.name} onClose={() => setPopup(null)} onSaved={() => toast.success(t("บันทึกบัตรแบรนด์แล้ว", "Brand card saved"))} />}
       {popup === "hashtags" && brand && <HashtagLibraryModal brandId={brand.id} onClose={() => setPopup(null)} pushToast={pushToast} />}
       {popup === "captions" && brand && <CaptionTemplateSettings brandId={brand.id} brandLabel={brand.name} onClose={() => setPopup(null)} onSaved={() => {}} pushToast={pushToast} />}
+      {embed && <EmbedModal url={embed.url} title={embed.title} onClose={() => setEmbed(null)} storageKey="brand_drawer_embed" zClass="z-[260]" portal />}
       {popup === "theme" && brand && <BrandThemeBuilder brandId={brand.id} brandName={brand.name} open onClose={() => setPopup(null)} />}
     </>
   );
 }
 
 /* ───────── แท็บภาพรวม ───────── */
-function OverviewTab({ brand, cust, hub, canSeeShops, patch }: {
+function OverviewTab({ brand, cust, hub, canSeeShops, patch, sum, onOpenParents, onOpenSkus }: {
   brand: Brand; cust: boolean; hub: HubDetail | "error" | undefined; canSeeShops: boolean; patch: (p: Partial<Brand>) => Promise<void>;
+  sum: BrandSummary | "error" | undefined; onOpenParents: () => void; onOpenSkus: () => void;
 }) {
   const t = useT();
   const toast = useToast();
@@ -180,6 +205,8 @@ function OverviewTab({ brand, cust, hub, canSeeShops, patch }: {
   };
   const saveNameEn = () => { const v = nameEn.trim(); if (v !== (brand.name_en ?? "")) void patch({ name_en: v || null }); };
   const parents = (brand as Brand & { parent_count?: number }).parent_count;
+  const s = sum && sum !== "error" ? sum : null;
+  const loadingTxt = sum === "error" ? "–" : "…";
   const todos = hub && hub !== "error" ? hub.todos.reduce((s, x) => s + x.count, 0) : null;
   const input = "h-9 w-full rounded-lg border border-slate-200 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500";
 
@@ -232,8 +259,13 @@ function OverviewTab({ brand, cust, hub, canSeeShops, patch }: {
       </DrawerSection>
 
       <DrawerSection title={t("สรุป", "Summary")}>
-        <div className="grid grid-cols-3 gap-2">
-          <Stat label="Parent SKU" value={parents ?? "–"} href={parentSkusOfBrandHref(brand.id)} />
+        <div className="grid grid-cols-2 gap-2">
+          <Stat label="Parent SKU" value={s ? s.parents.all : parents ?? loadingTxt} onClick={onOpenParents} big
+            sub={s ? t(`เปิดใช้ ${s.parents.active.toLocaleString()} · ปิด ${(s.parents.all - s.parents.active).toLocaleString()}`, `${s.parents.active.toLocaleString()} active · ${(s.parents.all - s.parents.active).toLocaleString()} off`) : undefined}
+            title={t("กดเพื่อเปิดรายการ Parent SKU ของแบรนด์นี้", "Open this brand’s Parent SKU list")} />
+          <Stat label={t("SKU (ตัวลูก)", "SKU (variants)")} value={s ? s.skus.all : loadingTxt} onClick={onOpenSkus} big
+            sub={s ? t(`เปิดใช้ ${s.skus.active.toLocaleString()} · ปิด ${(s.skus.all - s.skus.active).toLocaleString()}`, `${s.skus.active.toLocaleString()} active · ${(s.skus.all - s.skus.active).toLocaleString()} off`) : undefined}
+            title={t("กดเพื่อเปิดรายการ SKU ของแบรนด์นี้", "Open this brand’s SKU list")} />
           {cust
             ? <Stat label={t("ลูกค้า/สาขา", "Customers")} value={brand.default_customers?.length ?? 0} />
             : <Stat label={t("ร้าน", "Shops")} value={brand.shop_count ?? 0} />}
@@ -267,15 +299,19 @@ function SwitchRow({ label, hint, on, onChange }: { label: string; hint: string;
   );
 }
 
-function Stat({ label, value, href, tone }: { label: string; value: ReactNode; href?: string; tone?: "warn" }) {
+function Stat({ label, value, href, tone, onClick, sub, big, title }: {
+  label: string; value: ReactNode; href?: string; tone?: "warn"; onClick?: () => void; sub?: ReactNode; big?: boolean; title?: string;
+}) {
   const body = (
     <>
-      <div className="text-[11px] text-slate-500">{label}</div>
-      <div className={`text-lg font-semibold ${tone === "warn" ? "text-amber-700" : "text-slate-800"}`}>{typeof value === "number" ? value.toLocaleString() : value}</div>
+      <div className="flex items-center justify-center gap-1 text-[11px] text-slate-500">{label}{(onClick || href) && <Icon name="external-link" className="text-slate-400" />}</div>
+      <div className={`${big ? "text-xl" : "text-lg"} font-semibold ${tone === "warn" ? "text-amber-700" : "text-slate-800"}`}>{typeof value === "number" ? value.toLocaleString() : value}</div>
+      {sub && <div className="truncate text-[11px] text-slate-500">{sub}</div>}
     </>
   );
-  const cls = "block rounded-lg bg-slate-50 px-2 py-1.5 text-center";
-  return href ? <Link href={href} className={`${cls} hover:bg-slate-100`}>{body}</Link> : <div className={cls}>{body}</div>;
+  const cls = "block w-full rounded-lg bg-slate-50 px-2 py-1.5 text-center";
+  if (onClick) return <button type="button" onClick={onClick} title={title} className={`${cls} border border-transparent hover:border-indigo-200 hover:bg-indigo-50/40`}>{body}</button>;
+  return href ? <Link href={href} title={title} className={`${cls} hover:bg-slate-100`}>{body}</Link> : <div className={cls}>{body}</div>;
 }
 
 /* ───────── แท็บร้าน/ช่องทางขาย ───────── */
@@ -344,11 +380,23 @@ function LinkRow({ icon, label, hint, href, onClick }: { icon: string; label: st
   return href ? <Link href={href} className={cls}>{inner}</Link> : <button type="button" onClick={onClick} className={cls}>{inner}</button>;
 }
 
-/* ───────── ลูกค้าประจำแบรนด์ (ย้ายมาจากตารางเดิม) ───────── */
-function BrandCustomers({ list, onChange }: { list: BrandCustomer[]; onChange: (list: BrandCustomer[]) => void }) {
+/* ───────── ลูกค้าประจำแบรนด์ — รายละเอียดต่อสาขา (เจ้าของขอ 2026-12-10 รอบ 3) ─────────
+ * รายการ (ลำดับ/สมาชิก) = brand.default_customers · รายละเอียด = /api/brands/summary (ทะเบียนคู่ค้า + ยอดสั่งจาก SO)
+ * แถบสรุป · ค้น/เรียง · กดแถว = เปิดข้อมูลคู่ค้าในป๊อป (แก้เบอร์/ที่อยู่ได้) · × เอาออก + ย้อนกลับ */
+type CustSort = "branch" | "last" | "amount";
+function BrandCustomers({ list, detail, onChange, onOpen }: {
+  list: BrandCustomer[]; detail: BrandSummary | "error" | undefined;
+  onChange: (list: BrandCustomer[]) => void; onOpen: (c: { id: string; name: string }) => void;
+}) {
   const t = useT();
+  const { lang } = useLang();
   const toast = useToast();
+  const [q, setQ] = useState("");
+  const [sort, setSort] = useState<CustSort>("branch");
   const full = list.length >= BRAND_CUSTOMER_MAX;
+  const info = useMemo(() => new Map((detail && detail !== "error" ? detail.customers : []).map((c) => [c.id, c])), [detail]);
+  const canSales = !!(detail && detail !== "error" && detail.can_see_sales);
+
   const addMany = (vs: CustomerPickerValue[]) => {
     const fresh = vs.filter((c) => !list.some((x) => x.id === c.id)).map((c) => ({ id: c.id, code: c.code, name: c.name }));
     const room = BRAND_CUSTOMER_MAX - list.length;
@@ -360,37 +408,126 @@ function BrandCustomers({ list, onChange }: { list: BrandCustomer[]; onChange: (
     onChange(list.filter((x) => x.id !== c.id));
     toast.undo(t(`เอา ${c.name} ออกแล้ว`, `Removed ${c.name}`), () => onChange(before));
   };
-  // จัดกลุ่มตามบริษัท ชิปโชว์แค่ชื่อสาขา · สาขาชื่อซ้ำในบริษัทเดียวกัน = น่าจะลงซ้ำในทะเบียน → ป้าย "ซ้ำ?"
+
+  // จัดกลุ่มตามบริษัท · สาขาชื่อซ้ำในบริษัทเดียวกัน = น่าจะลงซ้ำในทะเบียน → ป้าย "ซ้ำ?"
   const groups = groupByCompany(list, (c) => c.name);
   const branchOf = new Map<string, string>();
+  const companyOf = new Map<string, string>();
   const dupIds = new Set<string>();
   for (const g of groups) {
     const seen = new Map<string, string>();
     for (const { item, branch } of g.items) {
-      branchOf.set(item.id, branch);
+      branchOf.set(item.id, branch); companyOf.set(item.id, g.company);
       const k = branch.toLowerCase();
       const first = seen.get(k);
       if (branch && first) { dupIds.add(item.id); dupIds.add(first); } else seen.set(k, item.id);
     }
   }
+
+  const needle = q.trim().toLowerCase();
+  const match = (c: BrandCustomer) => {
+    if (!needle) return true;
+    const d = info.get(c.id);
+    return [c.name, c.code, d?.branch_no, d?.province, d?.phone, d?.display_name].some((v) => String(v ?? "").toLowerCase().includes(needle));
+  };
+  const totals = useMemo(() => {
+    let n = 0, amt = 0;
+    for (const c of info.values()) { n += c.orders_12m ?? 0; amt += c.amount_12m ?? 0; }
+    return { n, amt };
+  }, [info]);
+
+  const fmtDate = (d: string | null) => d ? new Date(`${d}T00:00:00`).toLocaleDateString(lang === "en" ? "en-GB" : "th-TH", { day: "numeric", month: "short", year: "2-digit" }) : "–";
+  const fmtMoney = (n: number) => n >= 1_000_000 ? t(`${(n / 1_000_000).toFixed(1)} ล.`, `${(n / 1_000_000).toFixed(1)}M`) : Math.round(n).toLocaleString();
+  const creditTxt = (term: string | null) => {
+    if (!term) return null;
+    const m = /^days:(\d+)$/.exec(term);
+    return t(`เครดิต ${formatCreditTerm(term)}`, m ? `Credit ${m[1]} days` : `Credit ${formatCreditTerm(term)}`);
+  };
+  const branchLabel = (no: string) => no === "HQ" ? t("สำนักงานใหญ่", "Head office") : no ? t(`สาขา ${no}`, `Branch ${no}`) : null;
+
+  const renderRow = (c: BrandCustomer, showCompany: boolean) => {
+    const d: BrandSummaryCustomer | undefined = info.get(c.id);
+    const bl = d ? branchLabel(d.branch_no) : null;
+    const title = branchOf.get(c.id) || c.name;
+    const line2 = [d?.province, d?.phone, d?.contact, creditTxt(d?.credit_term ?? null)].filter(Boolean) as string[];
+    return (
+      <div key={c.id} className="group flex items-start gap-2 border-t border-slate-100 py-2 first:border-t-0">
+        <button type="button" onClick={() => onOpen({ id: c.id, name: c.name })} title={t("เปิดข้อมูลคู่ค้า (แก้เบอร์/ที่อยู่ได้)", "Open partner record (edit phone/address)")}
+          className="min-w-0 flex-1 rounded-md px-1 py-0.5 text-left hover:bg-slate-50">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {bl && <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">{bl}</span>}
+            <span className="min-w-0 break-words text-sm text-slate-800">{title}</span>
+            {dupIds.has(c.id) && <span className="rounded bg-amber-100 px-1 text-[10px] text-amber-700" title={t("สาขาชื่อนี้มี 2 รายในทะเบียนคู่ค้า — อาจลงซ้ำ", "Two partners share this branch name — may be a duplicate")}>{t("ซ้ำ?", "Dup?")}</span>}
+            <Icon name="external-link" className="text-slate-300 group-hover:text-slate-500" />
+          </div>
+          {showCompany && <div className="truncate text-[11px] text-slate-400">{companyOf.get(c.id)}</div>}
+          {d && (
+            <div className="mt-0.5 text-[11px] text-slate-500">
+              {line2.length ? line2.join(" · ") : <span className="text-slate-400">{t("ยังไม่มีจังหวัด/เบอร์ในทะเบียนคู่ค้า", "No province/phone in the partner record yet")}</span>}
+            </div>
+          )}
+          {d && canSales && (
+            <div className="text-[11px] text-slate-600">
+              {d.last_order
+                ? t(`ซื้อล่าสุด ${fmtDate(d.last_order)} · ${d.orders_12m ?? 0} ใบ/12 เดือน · ยอด ${fmtMoney(d.amount_12m ?? 0)}`, `Last order ${fmtDate(d.last_order)} · ${d.orders_12m ?? 0} in 12 months · ${fmtMoney(d.amount_12m ?? 0)}`)
+                : <span className="text-slate-400">{t("ยังไม่มีใบสั่งขาย", "No sales orders yet")}</span>}
+            </div>
+          )}
+        </button>
+        <button type="button" onClick={() => remove(c)} aria-label={t(`เอา ${c.name} ออก`, `Remove ${c.name}`)} title={t("เอาออกจากแบรนด์นี้", "Remove from this brand")}
+          className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-sm text-slate-400 hover:bg-slate-100 hover:text-slate-700">×</button>
+      </div>
+    );
+  };
+
+  const flat = sort !== "branch" ? list.filter(match).sort((a, b) => {
+    const da = info.get(a.id), db = info.get(b.id);
+    if (sort === "last") return String(db?.last_order ?? "").localeCompare(String(da?.last_order ?? ""));
+    return (db?.amount_12m ?? 0) - (da?.amount_12m ?? 0);
+  }) : null;
+  const shown = flat ? flat.length : list.filter(match).length;
+
   return (
     <div className="space-y-2">
+      {list.length > 0 && (
+        <div className={`grid gap-2 ${canSales ? "grid-cols-3" : "grid-cols-1"}`}>
+          <Stat label={t("สาขา", "Branches")} value={list.length} />
+          {canSales && <Stat label={t("ออเดอร์ 12 เดือน", "Orders, 12 months")} value={t(`${totals.n} ใบ`, `${totals.n}`)} />}
+          {canSales && <Stat label={t("ยอดสั่ง 12 เดือน", "Order value, 12 months")} value={fmtMoney(totals.amt)} />}
+        </div>
+      )}
+      {list.length > 3 && (
+        <div className="flex gap-2">
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ค้นสาขา / เลขสาขา / จังหวัด / เบอร์", "Search branch / number / province / phone")}
+            className="h-8 min-w-0 flex-1 rounded-lg border border-slate-200 px-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          <select value={sort} onChange={(e) => setSort(e.target.value as CustSort)} aria-label={t("เรียง", "Sort")}
+            className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-700">
+            <option value="branch">{t("ตามบริษัท/สาขา", "By company/branch")}</option>
+            {canSales && <option value="last">{t("ซื้อล่าสุดก่อน", "Latest order first")}</option>}
+            {canSales && <option value="amount">{t("ยอดสั่งมากก่อน", "Highest value first")}</option>}
+          </select>
+        </div>
+      )}
+      {detail === undefined && list.length > 0 && <p className="text-[11px] text-slate-400">{t("กำลังโหลดรายละเอียด…", "Loading details…")}</p>}
+      {detail === "error" && <p className="text-[11px] text-rose-600">{t("โหลดรายละเอียดลูกค้าไม่สำเร็จ — รายชื่อยังแก้ได้ตามปกติ", "Couldn't load customer details — you can still edit the list")}</p>}
       {list.length === 0 && <p className="text-sm text-slate-400">{t("ยังไม่ได้ตั้งลูกค้าประจำแบรนด์", "No default customers yet")}</p>}
-      <ChipOverflow
-        items={list} getKey={(c) => c.id} max={8}
-        groupItems={() => groups.map((g) => ({ label: g.company, items: g.items.map((x) => x.item) }))}
-        renderChip={(c, { grouped }) => (
-          <span title={c.code ? `${c.code} · ${c.name}` : c.name}
-            className="inline-flex max-w-full items-center gap-1 rounded-md bg-slate-100 py-0.5 pl-2 pr-1 text-[11px] leading-snug text-slate-700">
-            <span className="min-w-0 break-words">{grouped ? branchOf.get(c.id) || c.name : c.name}</span>
-            {grouped && dupIds.has(c.id) && (
-              <span className="rounded bg-amber-100 px-1 text-[10px] text-amber-700" title={t("สาขาชื่อนี้มี 2 รายในทะเบียนคู่ค้า — อาจลงซ้ำ", "Two partners share this branch name — may be a duplicate")}>{t("ซ้ำ?", "Dup?")}</span>
-            )}
-            <button type="button" onClick={() => remove(c)} aria-label={t(`เอา ${c.name} ออก`, `Remove ${c.name}`)} title={t("เอาออก", "Remove")}
-              className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-xs leading-none text-slate-400 hover:bg-slate-200 hover:text-slate-700">×</button>
-          </span>
-        )}
-      />
+      {needle && shown === 0 && <p className="text-sm text-slate-400">{t("ไม่พบสาขาที่ค้น", "No branch matches")}</p>}
+
+      {flat
+        ? <div>{flat.map((c) => renderRow(c, true))}</div>
+        : groups.map((g) => {
+          const items = g.items.map((x) => x.item).filter(match);
+          if (!items.length) return null;
+          return (
+            <div key={g.company} className="rounded-lg border border-slate-100 px-2 py-1">
+              <div className="flex items-center justify-between py-1 text-[11px] font-medium text-slate-500">
+                <span className="min-w-0 truncate">{g.company}</span><span className="shrink-0 text-slate-400">{t(`${g.items.length} สาขา`, `${g.items.length} branches`)}</span>
+              </div>
+              {items.map((c) => renderRow(c, false))}
+            </div>
+          );
+        })}
+
       <div className="text-[11px] text-slate-400">{t(`${list.length} / ${BRAND_CUSTOMER_MAX} ราย`, `${list.length} / ${BRAND_CUSTOMER_MAX} customers`)}</div>
       {!full && (
         <CustomerPicker placeholder={list.length ? t("+ เพิ่มลูกค้า / สาขา…", "+ Add customer / branch…") : t("เลือกลูกค้าประจำแบรนด์…", "Pick default customers…")} value={null} onChange={() => {}}

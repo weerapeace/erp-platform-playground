@@ -65,3 +65,19 @@ export function groupByCompany<T>(items: T[], nameOf: (t: T) => string | null | 
   for (const g of out) g.items.sort((x, y) => compareBranch(x.branch, y.branch));
   return out;
 }
+
+/**
+ * เลขสาขาไว้โชว์ (5 หลัก) — ทะเบียนจริงหลายรายช่องเลขสาขาเป็น "00000" ทั้งที่ชื่อเขียน "สาขาที่ 00015" (สำรวจ 2026-12-10: Findig 30 สาขา)
+ *   1) ช่องเลขสาขา ที่ไม่ใช่ 00000   2) "สาขาที่ 00015" ในชื่อ   3) "สาขา 15" ในชื่อ (เติม 0 ให้ครบ 5 หลัก)
+ *   4) ชื่อมี "สำนักงานใหญ่" หรือช่องเลขสาขา = 00000 → "HQ"   · ไม่รู้ = ""
+ * ใช้ที่: ลิ้นชักแบรนด์ แท็บลูกค้า/สาขา
+ */
+export function branchNoOf(name: string | null | undefined, taxBranch: string | null | undefined): string {
+  const tb = String(taxBranch ?? "").trim();
+  if (/^\d{1,5}$/.test(tb) && Number(tb) > 0) return tb.padStart(5, "0");
+  const s = String(name ?? "");
+  const m = /สาขาที่\s*(\d{1,5})/u.exec(s) ?? /สาขา\s*(\d{1,5})/u.exec(s);
+  if (m && Number(m[1]) > 0) return m[1].padStart(5, "0");
+  if (/สำนักงานใหญ่/u.test(s) || /^0+$/.test(tb)) return "HQ";
+  return "";
+}
