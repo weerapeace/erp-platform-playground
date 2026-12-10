@@ -349,6 +349,7 @@
    ],
    "enums": {
     "field": [
+     "brand",
      "category",
      "collection",
      "engrave_mode",

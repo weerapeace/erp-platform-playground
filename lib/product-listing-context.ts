@@ -56,7 +56,7 @@ export type ListingContext = {
 
 const PARENT_COLS = "id, code, name_th, name_en, name_platform, introduction, description, platform_description, english_description, cover_image_r2_key, category_id, platform_category_id, brand_id, weight_g, parcel_size_id, hide_size_image, size_descriptions(image_r2_key)";
 const SKU_COLS = "id, parent_sku_id, code, name_th, color, color_th, list_price, fake_price, cover_image_r2_key, is_active, sale_ok, attribute_values";
-const DRAFT_COLS = "platform_id, title, description, category_path, status, image_keys, description_image_keys, extra, platform_product_id, review_link, last_sync_status, last_synced_at, last_error, validation";
+const DRAFT_COLS = "platform_id, title, description, category_path, status, image_keys, description_image_keys, extra, platform_product_id, review_link, last_sync_status, last_synced_at, last_error, validation, brand_changed";
 
 // ---------- ตรรกะกลาง (pure) ----------
 

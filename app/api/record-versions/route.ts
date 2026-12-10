@@ -15,7 +15,7 @@ import { guardApi } from "@/lib/api-auth";
 import { writeAudit } from "@/lib/audit";
 import { getFieldAccess } from "@/lib/field-permissions";
 import { restoreVersionRound } from "@/lib/record-version-round-server";
-import { COVER_COLUMN, editContextFromRequest, isVersionCurrent, listTaskVersions, listVersions, loadCurrentState, restoreVersion, VERSIONED_TABLES } from "@/lib/record-versions";
+import { COVER_COLUMN, OPTION_LABEL_TABLES, editContextFromRequest, isVersionCurrent, listTaskVersions, listVersions, loadCurrentState, optionLabels, restoreVersion, VERSIONED_TABLES } from "@/lib/record-versions";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -59,7 +59,13 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     const versions = list
       .filter((v) => !(v.kind === "field" && hidden.has(v.field_key)) && !(v.field_key === "cover" && hidden.has(COVER_COLUMN)))
       .map((v) => ({ ...v, is_current: isVersionCurrent(v, cur) }));
-    const current = Object.fromEntries(Object.entries(cur.text).filter(([k]) => !hidden.has(k)));
+    const current: Record<string, string | null> = Object.fromEntries(Object.entries(cur.text).filter(([k]) => !hidden.has(k)));
+    // ช่องรายการ (แบรนด์) → โชว์ชื่อ ไม่ใช่รหัส (การเทียบ "ตรงกับตอนนี้" ใช้ is_current ที่คำนวณจากรหัสไปแล้ว)
+    for (const k of Object.keys(OPTION_LABEL_TABLES)) {
+      if (!current[k]) continue;
+      const names = await optionLabels(admin, k, [current[k]]);
+      current[k] = names[current[k] as string] ?? current[k];
+    }
     return NextResponse.json({ versions, current, error: null });
   } catch (e) {
     return NextResponse.json({ error: "โหลดประวัติเวอร์ชันไม่สำเร็จ กรุณาลองใหม่", detail: e instanceof Error ? e.message : null }, { status: 500 });

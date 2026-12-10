@@ -47,6 +47,25 @@ export async function PATCH(request: NextRequest): Promise<NextResponse> {
   try { body = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
   const platform_id = String(body.platform_id ?? "").trim();
 
+  // "รับทราบ" ป้ายแบรนด์เปลี่ยนของร่างร้านนี้ (ป้ายติดโดย DB trigger parent_brand_changed) — ล้างป้าย + ลงประวัติ · ไม่แตะร่าง/ไม่ส่งร้าน
+  //   restore_brand_changed = ปุ่ม "ย้อนกลับ" ในแจ้งผล (ใส่ป้ายเดิมคืน)
+  if (body.clear_brand_changed || body.restore_brand_changed) {
+    const parentId = String(body.parent_sku_id ?? "").trim();
+    if (!parentId || !platform_id) return NextResponse.json({ error: "ต้องมี parent_sku_id + platform_id" }, { status: 400 });
+    const restore = body.restore_brand_changed && typeof body.restore_brand_changed === "object" ? body.restore_brand_changed as Record<string, unknown> : null;
+    const adminB = supabaseAdmin();
+    const { data: cur } = await adminB.from("platform_listing_drafts").select("id, brand_changed").eq("parent_sku_id", parentId).eq("platform_id", platform_id).maybeSingle();
+    const row = cur as { id: string; brand_changed: unknown } | null;
+    if (!row) return NextResponse.json({ error: "ไม่พบร่างของร้านนี้" }, { status: 404 });
+    if (!restore && !row.brand_changed) return NextResponse.json({ ok: true, already: true, error: null });
+    const next = restore ? { from: restore.from ?? null, from_id: restore.from_id ?? null, to: restore.to ?? null, to_id: restore.to_id ?? null, at: restore.at ?? null, on_shop: restore.on_shop === true } : null;
+    const { error } = await adminB.from("platform_listing_drafts").update({ brand_changed: next }).eq("id", row.id);
+    if (error) return NextResponse.json({ error: "บันทึกไม่สำเร็จ กรุณาลองใหม่" }, { status: 400 });
+    await writeAudit(adminB, { action: "update", entityType: "platform_listing_draft", entityId: row.id, actorId: user?.id ?? null, actorName: user?.email ?? null,
+      metadata: { parent_sku_id: parentId, platform_id, [restore ? "restored" : "acknowledged"]: "brand_changed", ...auditChangeMeta({ brand_changed: row.brand_changed }, { brand_changed: next }) } });
+    return NextResponse.json({ ok: true, previous: row.brand_changed, error: null });
+  }
+
   // บันทึกหมวดหมู่กลาง→แพลตฟอร์ม เป็น "ค่ามาตรฐาน" (ใช้ซ้ำทุกสินค้าในหมวดเดียวกัน)
   if (body.save_mapping) {
     const central = String(body.central_category_id ?? "").trim();

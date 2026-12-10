@@ -204,11 +204,16 @@ export const AI_PARENT_EXTRA_FIELDS = [
   // สเปก MCP เต็ม A5 (2026-12-03): ช่องที่เหลือของหน้าสินค้า (ช่องคำนวณ/ต้นทุน/JSON ไม่รวม)
   { key: "collection_id", th: "คอลเลกชัน", en: "Collection", kind: "option", max: 0 },
   { key: "size_not_needed", th: "ไม่ต้องใส่ไซส์", en: "Size not needed", kind: "bool", max: 0 },
+  // ตั้ง/เปลี่ยนแบรนด์สินค้าที่มีอยู่แล้ว (เจ้าของสั่ง 2026-12-10) · แอดมินเท่านั้น (ADMIN_ONLY_FIELDS + erp_module_fields.edit_roles) · MCP ส่งเป็นชื่อได้ (brand_name)
+  { key: "brand_id", th: "แบรนด์", en: "Brand", kind: "option", max: 0 },
 ] as const;
 /** ช่องตัวเลือกที่เก็บเป็นรหัส (uuid) → ตารางรายการจริง (ไว้ตรวจค่า + ทำป้ายชื่อในประวัติ/กล่องตรวจร่าง) */
 export const OPTION_ID_TABLES: Record<string, string> = {
   category_id: "product_categories", platform_category_id: "platform_central_categories", parcel_size_id: "parcel_sizes", size_description_id: "size_descriptions", special_description_id: "special_descriptions", collection_id: "collections",
+  brand_id: "brands",
 };
+/** ช่องที่ตั้งได้เฉพาะแอดมิน — แบรนด์กระทบการลงร้านทุกแพลตฟอร์ม (คีย์ร้านผูกกับแบรนด์) */
+export const ADMIN_ONLY_FIELDS: ReadonlySet<string> = new Set(["brand_id"]);
 /** ค่าที่ใช้ได้ของ "สินค้าสลักชื่อ" (none = ไม่สลัก · เก็บเป็นค่าว่าง) */
 export const ENGRAVE_OPTIONS = [
   { value: "none", th: "ไม่สลัก", en: "No engraving" },

@@ -187,6 +187,13 @@ async function notListedOfBrand(ctx: AiConnectCtx, brandQ: string, platformId: s
   return { brand: brand.name, total: rest.length, list: rest.slice(0, max).map((p) => ({ id: p.id, code: p.code, name: p.name_th ?? p.code, brand_id: p.brand_id })) };
 }
 
+/** ป้าย "แบรนด์เปลี่ยน" ของร่าง (jsonb brand_changed) → ข้อความเตือนสั้น · ไม่มีป้าย = undefined */
+function brandChangedText(v: unknown): string | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const b = v as { from?: string | null; to?: string | null };
+  return `แบรนด์เปลี่ยน ${b.from ?? "?"} → ${b.to ?? "ไม่มีแบรนด์"} หลังทำร่าง — ตรวจร่างร้านนี้ก่อนส่ง`;
+}
+
 /* ─────────── listing_status ─────────── */
 async function statusTool(ctx: AiConnectCtx, args: Record<string, unknown>): Promise<Result> {
   const p = await findProduct(ctx, str(args.product, 80));
@@ -194,9 +201,10 @@ async function statusTool(ctx: AiConnectCtx, args: Record<string, unknown>): Pro
   const asked = (Array.isArray(args.shops) ? args.shops : []).map(shopCode).filter((x): x is string => !!x);
   const [checks, { data: drafts }] = await Promise.all([
     checkCreateReadiness(ctx.admin, p.id, asked, ctx.user.id),
-    ctx.admin.from("platform_listing_drafts").select("platform_id, updated_at, platform_product_id, erp_platforms!inner(code)").eq("parent_sku_id", p.id),
+    ctx.admin.from("platform_listing_drafts").select("platform_id, updated_at, platform_product_id, brand_changed, erp_platforms!inner(code)").eq("parent_sku_id", p.id),
   ]);
-  const draftBy = new Map(((drafts ?? []) as unknown as { erp_platforms: { code: string }; updated_at: string; platform_product_id: string | null }[]).map((d) => [d.erp_platforms.code, d]));
+  type BrandFlag = { from?: string | null; to?: string | null; at?: string } | null;
+  const draftBy = new Map(((drafts ?? []) as unknown as { erp_platforms: { code: string }; updated_at: string; platform_product_id: string | null; brand_changed: BrandFlag }[]).map((d) => [d.erp_platforms.code, d]));
   const shops = checks.map((c) => {
     const cr = creatorOf(c.code);
     const d = draftBy.get(c.code);
@@ -206,6 +214,8 @@ async function statusTool(ctx: AiConnectCtx, args: Record<string, unknown>): Pro
       draft: d ? `prepared ${d.updated_at.slice(0, 10)}` : "no draft yet",
       missing: c.missing.length ? c.missing : undefined, check_error: c.error ?? undefined,
       can_send: cr?.live ? (cr.mode === "draft" ? "draft in Seller Center only" : "hide or onsale") : "not open yet",
+      // แบรนด์สินค้าเปลี่ยนหลังทำร่าง/ลงร้าน (DB trigger parent_brand_changed) — ต้องให้คนตรวจก่อนส่ง · ระบบไม่ส่งเอง
+      brand_changed: d?.brand_changed ? { from: d.brand_changed.from ?? null, to: d.brand_changed.to ?? null, at: d.brand_changed.at?.slice(0, 10), note: "Brand changed after this draft was made — tell the user to check this shop's draft (shop account follows the brand) before sending. Clear it in the ERP Platforms tab (รับทราบ)." } : undefined,
     };
   });
   const sayTh = shops.map((s) => `${s.shop} ${s.state === "on_shop" ? "ลงแล้ว" : s.state === "ready" ? "พร้อมลง" : s.state === "missing" ? `ขาด ${s.missing?.length} ข้อ` : "ตรวจไม่สำเร็จ"}`).join(" · ");
@@ -338,6 +348,8 @@ type Card = {
   options: { code: string; label: string; price: number | null }[]; stock: string; send_as: string;
   ready: boolean; missing?: string[]; on_shop?: string; check_error?: string; erp_link: string;
   stock_by_option?: Record<string, number>; add_stock_link?: string;
+  /** แบรนด์สินค้าเปลี่ยนหลังทำร่าง (DB trigger parent_brand_changed) — เตือนให้ตรวจก่อนส่ง */
+  brand_changed?: string;
 };
 /** สต๊อกตอนลงแบบปิดขาย/ร่าง (เปิดขาย = ยอดพร้อมขายจากสต๊อกรวม ต่อตัวเลือก — lib/listing-open-stock) */
 const STOCK_NOTE: Record<string, string> = { shopee: "0 (ปิดขาย · เปิดขาย = ยอดจากสต๊อกรวม)", tiktok: "1 ในร่าง (TikTok บังคับ) — แก้ก่อนเผยแพร่", line_shopping: "ตามที่ตั้งใน LINE (ปิดขาย · เปิดขาย = ยอดจากสต๊อกรวม)", lazada: "0 (ปิดขาย · เปิดขาย = ยอดจากสต๊อกรวม)" };
@@ -384,6 +396,7 @@ async function publishTool(ctx: AiConnectCtx, args: Record<string, unknown>): Pr
       ready: !!rd && !rd.on_shop && !rd.error && rd.missing.length === 0,
       missing: rd?.missing.length ? rd.missing : undefined, on_shop: rd?.on_shop ?? undefined, check_error: rd?.error ?? undefined,
       erp_link: link(`/master/parent-skus?open=${p.id}`),
+      brand_changed: brandChangedText(it?.draft?.brand_changed),
     });
   }
   // เปิดขาย (ข้อ 6): สต๊อก = ยอดพร้อมขายจากสต๊อกรวมต่อตัวเลือก ทุกร้าน (ตัวเดียวกับปุ่มในเว็บ — lib/listing-open-stock)
@@ -432,7 +445,8 @@ async function publishTool(ctx: AiConnectCtx, args: Record<string, unknown>): Pr
       cards, not_ready: blocked.length ? blocked.map((c) => c.product) : undefined, not_found: notFound.length ? notFound : undefined,
       rule: wantOnSale ? "Open sale needs confirm_phrase='ยืนยันเปิดขาย' from the user and only ready products are sent." : "confirm=true after a clear yes.",
       stock_needed: stockNote,
-      next: "Show every card (title, images, options + price, stock, how it is sent, missing). Offer to fix the draft first if the user wants changes (prepare_listing texts / ERP link).",
+      next: "Show every card (title, images, options + price, stock, how it is sent, missing). Offer to fix the draft first if the user wants changes (prepare_listing texts / ERP link)."
+        + (cards.some((c) => c.brand_changed) ? " Some cards say brand_changed: read that warning to the user first — the product's brand changed after the draft was made." : ""),
     });
   }
   if (!readyCards.length) return err("None of these products is ready to send — fix the missing items first.");

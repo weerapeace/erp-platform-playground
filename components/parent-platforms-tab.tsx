@@ -61,7 +61,9 @@ const ListingDrawer = dynamic(() => import("@/components/platform-catalog/listin
 const MatchSystemDialog = dynamic(() => import("@/components/platform-catalog/match-system-dialog").then((m) => m.MatchSystemDialog), { ssr: false });
 
 type Platform = { id: string; code: string; name_th: string; icon_key: string | null };
-type Draft = { title?: string | null; category_path?: string | null; image_keys?: string[]; status?: string | null; platform_product_id?: string | null; last_sync_status?: string | null };
+/** ป้าย "แบรนด์เปลี่ยน" ของร่าง (DB trigger parent_brand_changed · supabase/migrations/202701260500) */
+type BrandChanged = { from?: string | null; from_id?: string | null; to?: string | null; to_id?: string | null; at?: string | null; on_shop?: boolean } | null;
+type Draft = { title?: string | null; category_path?: string | null; image_keys?: string[]; status?: string | null; platform_product_id?: string | null; last_sync_status?: string | null; brand_changed?: BrandChanged };
 type Account = { label: string | null; is_active: boolean; external_shop_id?: string | null };
 type Parent = { code?: string; name_platform?: string; name_th?: string; platform_category_id?: string | null; platform_category_name?: string | null; brand_id?: string | null; brand_name?: string | null };
 type Matched = Record<string, MatchedListing>;
@@ -196,6 +198,21 @@ export function ParentPlatformsTab({ parentId }: { parentId: string | null }) {
       await load();
     } finally { setSavingCat(false); }
   }, [parentId, load]);
+
+  // "รับทราบ" ป้ายแบรนด์เปลี่ยน (ติดโดย DB trigger เมื่อแบรนด์สินค้าเปลี่ยน) — ล้างป้าย · ย้อนกลับได้ในแจ้งผล · ไม่ส่งอะไรขึ้นร้าน
+  const ackBrandChanged = useCallback(async (p: Platform, prev: BrandChanged) => {
+    const send = (body: Record<string, unknown>) => apiFetch("/api/product-platforms", { method: "PATCH", body: JSON.stringify({ parent_sku_id: parentId, platform_id: p.id, ...body }) }).then((r) => r.json());
+    try {
+      const j = await send({ clear_brand_changed: true });
+      if (j.error) { toast.error(`บันทึกไม่สำเร็จ: ${j.error}`); return; }
+      setDrafts((m) => ({ ...m, [p.id]: { ...(m[p.id] ?? {}), brand_changed: null } }));
+      toast.undo(`รับทราบแล้ว — ${p.name_th}`, async () => {
+        const k = await send({ restore_brand_changed: prev });
+        if (k.error) { toast.error(`ย้อนกลับไม่สำเร็จ: ${k.error}`); return; }
+        setDrafts((m) => ({ ...m, [p.id]: { ...(m[p.id] ?? {}), brand_changed: prev } }));
+      });
+    } catch (e) { toast.error(`บันทึกไม่สำเร็จ: ${(e as Error).message}`); }
+  }, [parentId, toast]);
 
   // ซ่อน/เลิกซ่อนร้านนี้ทั้งแบรนด์
   const setBrandHidden = useCallback(async (p: Platform, hidden: boolean) => {
@@ -340,6 +357,15 @@ export function ParentPlatformsTab({ parentId }: { parentId: string | null }) {
               <span className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-800"><PlatformIcon code={p.code} iconKey={p.icon_key} size={18} /> {p.name_th}</span>
               <span className={`text-[11px] px-2 py-0.5 rounded-full border ${status.c}`}>{status.t}</span>
               {isBrandHidden && <span className="text-[11px] px-2 py-0.5 rounded-full border border-slate-200 bg-white text-slate-500">ซ่อนอยู่ (ทั้งแบรนด์)</span>}
+              {/* แบรนด์สินค้าเปลี่ยนหลังทำร่าง/ลงร้าน — ตรวจก่อนส่ง (ระบบไม่ส่งเอง) · รับทราบ = ล้างป้าย */}
+              {d.brand_changed && (
+                <span className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] text-amber-800"
+                  title={`แบรนด์สินค้าเปลี่ยนจาก ${d.brand_changed.from ?? "?"} เป็น ${d.brand_changed.to ?? "ไม่มีแบรนด์"}${d.brand_changed.at ? ` (${new Date(d.brand_changed.at).toLocaleString("th-TH")})` : ""}\nบัญชีร้านผูกกับแบรนด์ — ตรวจร่าง${onSale ? "/สินค้าบนร้าน" : ""}ก่อนส่ง ระบบไม่ส่งขึ้นร้านเอง`}>
+                  <Icon name="warning" />
+                  <span className="truncate max-w-[14rem]">แบรนด์เปลี่ยน · ตรวจก่อนส่ง</span>
+                  {canAdd && <button type="button" onClick={() => void ackBrandChanged(p, d.brand_changed ?? null)} className="ml-0.5 rounded px-1 underline hover:bg-amber-100">รับทราบ</button>}
+                </span>
+              )}
               {/* ความพร้อมลง (ตัวประกอบข้อมูลตัวเดียวกับตัวช่วย) — กด = เปิดหน้าแก้ของร้านนี้ */}
               {badge ? (
                 <button type="button" onClick={() => openEditor(p)} title={rd && rd.missing.length ? `ยังขาด:\n• ${rd.missing.join("\n• ")}\n\nกดเพื่อเปิดหน้าแก้` : "กดเพื่อดู/แก้ข้อมูลที่จะส่งขึ้นร้าน"}

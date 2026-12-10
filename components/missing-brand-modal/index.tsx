@@ -8,6 +8,7 @@
  * ระบบจัดการต้นทางให้เอง (สร้าง Parent / ผูก SKU / ลงทะเบียน SKU) ผ่าน /api/mo/missing-brand
  *
  * ใช้: <MissingBrandModal open onClose={...} onChanged={reload} />
+ *   - scope="all" (หน้า Parent SKU): รายงานสินค้าที่ยังไม่มีแบรนด์ "ทุกตัว" → ติ๊กหลายตัว → ตั้งแบรนด์ทีเดียว (แอดมินเท่านั้น · ย้อนกลับได้)
  *   - onChanged: เรียกตอนปิด ถ้ามีการบันทึกอย่างน้อย 1 แถว (ให้หน้าที่เปิดโหลดข้อมูลใหม่)
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -16,7 +17,7 @@ import { HoverImage } from "@/components/hover-image";
 import { useToast } from "@/components/toast";
 import { useAuth } from "@/components/auth";
 import { apiFetch } from "@/lib/api";
-import type { MissingBrandItem, MissingBrandOption, MissingBrandResponse, MissingBrandCause } from "@/app/api/mo/missing-brand/route";
+import type { MissingBrandItem, MissingBrandOption, MissingBrandResponse, MissingBrandCause, NoBrandRow } from "@/app/api/mo/missing-brand/route";
 
 const MAX_CHIPS = 8;
 
@@ -38,7 +39,12 @@ function explain(it: MissingBrandItem): { why: string; will: string } {
   return { why: why[it.cause], will: steps.join(" → ") };
 }
 
-export function MissingBrandModal({ open, onClose, onChanged }: { open: boolean; onClose: () => void; onChanged?: () => void }) {
+export function MissingBrandModal({ open, onClose, onChanged, scope = "mo" }: { open: boolean; onClose: () => void; onChanged?: () => void; scope?: "mo" | "all" }) {
+  if (scope === "all") return <AllNoBrandModal open={open} onClose={onClose} onChanged={onChanged} />;
+  return <MoMissingBrandModal open={open} onClose={onClose} onChanged={onChanged} />;
+}
+
+function MoMissingBrandModal({ open, onClose, onChanged }: { open: boolean; onClose: () => void; onChanged?: () => void }) {
   const toast = useToast();
   const { can } = useAuth();
   const canEdit = can("products.edit" as Parameters<typeof can>[0]);
@@ -203,6 +209,141 @@ export function MissingBrandModal({ open, onClose, onChanged }: { open: boolean;
               </div>
             );
           })}
+        </div>
+      )}
+    </ERPModal>
+  );
+}
+
+/** รายงานสินค้าไม่มีแบรนด์ "ทุกตัว" (หน้า Parent SKU) — ติ๊กหลายตัว → เลือกแบรนด์ → ตั้งทีเดียว · แอดมินเท่านั้น · ย้อนกลับได้ในแจ้งผล */
+function AllNoBrandModal({ open, onClose, onChanged }: { open: boolean; onClose: () => void; onChanged?: () => void }) {
+  const toast = useToast();
+  const [rows, setRows] = useState<NoBrandRow[]>([]);
+  const [brands, setBrands] = useState<MissingBrandOption[]>([]);
+  const [canSet, setCanSet] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [q, setQ] = useState("");
+  const [sel, setSel] = useState<Set<string>>(new Set());
+  const [brandId, setBrandId] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [changed, setChanged] = useState(false);
+
+  const load = useCallback(() => {
+    setLoading(true); setError(null);
+    apiFetch("/api/mo/missing-brand?scope=all").then((r) => r.json())
+      .then((j: MissingBrandResponse) => {
+        if (j.error) { setError(j.error); return; }
+        setRows(j.all ?? []); setBrands(j.brands ?? []); setCanSet(!!j.can_set);
+      })
+      .catch(() => setError("โหลดรายการไม่ได้ กรุณาลองใหม่"))
+      .finally(() => setLoading(false));
+  }, []);
+  useEffect(() => { if (open) { setSel(new Set()); setBrandId(""); setQ(""); setChanged(false); load(); } }, [open, load]);
+
+  const shown = useMemo(() => {
+    const k = q.trim().toLowerCase();
+    return k ? rows.filter((r) => r.code.toLowerCase().includes(k) || (r.name ?? "").toLowerCase().includes(k)) : rows;
+  }, [rows, q]);
+  const allShownPicked = shown.length > 0 && shown.every((r) => sel.has(r.id));
+  const toggle = (id: string) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const toggleShown = () => setSel((s) => { const n = new Set(s); if (allShownPicked) shown.forEach((r) => n.delete(r.id)); else shown.forEach((r) => n.add(r.id)); return n; });
+
+  const post = (body: Record<string, unknown>) => apiFetch("/api/mo/missing-brand", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scope: "all", ...body }) }).then(async (r) => ({ ok: r.ok, j: await r.json() }));
+
+  const apply = async () => {
+    const ids = [...sel]; const b = brandId;
+    if (!ids.length || !b) return;
+    setSaving(true);
+    try {
+      const { ok, j } = await post({ ids, brand_id: b });
+      if (!ok || j.error) { toast.error(j.error ?? "บันทึกไม่สำเร็จ"); return; }
+      const done: string[] = j.changed ?? [];
+      const backup = rows.filter((r) => done.includes(r.id));
+      setRows((list) => list.filter((r) => !done.includes(r.id)));
+      setSel(new Set()); setChanged(true);
+      const name = brands.find((x) => x.id === b)?.name ?? "แบรนด์";
+      toast.undo(`ตั้งแบรนด์ ${name} ให้ ${done.length} สินค้าแล้ว${j.skipped ? ` (ข้าม ${j.skipped} ตัวที่มีแบรนด์แล้ว)` : ""}`, async () => {
+        const u = await post({ undo: { ids: done, brand_id: b } });
+        if (!u.ok || u.j.error) { toast.error(`ย้อนกลับไม่สำเร็จ: ${u.j.error ?? ""}`); return; }
+        setRows((list) => [...list, ...backup].sort((x, y) => x.code.localeCompare(y.code)));
+        toast.success("ย้อนกลับแล้ว");
+      }, { ms: 10000 });
+    } catch { toast.error("เชื่อมต่อไม่ได้ กรุณาลองใหม่"); }
+    finally { setSaving(false); }
+  };
+
+  const close = () => { if (changed) onChanged?.(); onClose(); };
+  const listedCount = rows.filter((r) => r.listed_shops > 0).length;
+
+  return (
+    <ERPModal open={open} onClose={close} size="xl" storageKey="no-brand-all-modal"
+      title="สินค้าที่ยังไม่มีแบรนด์"
+      description="สินค้าไม่มีแบรนด์ลงร้าน Shopee / Lazada / TikTok / LINE ไม่ได้ (บัญชีร้านผูกกับแบรนด์) — ติ๊กหลายตัวแล้วตั้งแบรนด์ทีเดียว"
+      footer={
+        <div className="flex flex-wrap items-center gap-2 w-full">
+          <span className="text-xs text-slate-400 mr-auto">ตั้งแล้วย้อนรายตัวได้ที่ "ประวัติเวอร์ชัน" ของสินค้า · ไม่ส่งอะไรขึ้นร้าน</span>
+          <button type="button" onClick={close} className="h-9 px-4 text-sm rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50">ปิด</button>
+          {canSet && rows.length > 0 && (
+            <>
+              <select value={brandId} onChange={(e) => setBrandId(e.target.value)} disabled={saving}
+                className={`h-9 w-full sm:w-48 px-2 text-sm border rounded-lg bg-white ${brandId ? "border-slate-300 text-slate-800" : "border-amber-300 text-slate-400"}`}>
+                <option value="">เลือกแบรนด์…</option>
+                {brands.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+              </select>
+              <button type="button" onClick={apply} disabled={saving || !brandId || sel.size === 0}
+                className="h-9 px-4 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-40">
+                {saving ? "กำลังบันทึก…" : `ตั้งแบรนด์ให้ที่ติ๊ก (${sel.size})`}
+              </button>
+            </>
+          )}
+        </div>
+      }>
+      {loading ? (
+        <div className="space-y-2">{Array.from({ length: 5 }).map((_, i) => <div key={i} className="h-14 rounded-xl bg-slate-100 animate-pulse" />)}</div>
+      ) : error ? (
+        <div className="bg-red-50 border border-red-200 rounded-xl p-4 text-center">
+          <p className="text-sm text-red-700">{error}</p>
+          <button type="button" onClick={load} className="mt-2 text-xs text-red-600 underline">ลองใหม่</button>
+        </div>
+      ) : rows.length === 0 ? (
+        <div className="py-14 text-center">
+          <div className="text-3xl mb-2">🎉</div>
+          <p className="text-sm font-medium text-slate-700">ครบแล้ว — สินค้าที่ใช้งานอยู่ทุกตัวมีแบรนด์</p>
+        </div>
+      ) : (
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+            <span>ยังไม่มีแบรนด์ <b className="text-slate-700">{rows.length}</b> สินค้า{listedCount ? <> · มีร่างลงร้านค้างอยู่ <b className="text-amber-700">{listedCount}</b></> : null}</span>
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นรหัส / ชื่อ…"
+              className="ml-auto h-8 w-full sm:w-56 px-2 text-xs border border-slate-200 rounded-lg" />
+          </div>
+          {!canSet && (
+            <div className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+              ตั้งแบรนด์ได้เฉพาะแอดมิน — คุณดูรายการได้ แจ้งแอดมินให้ตั้งให้
+            </div>
+          )}
+          {canSet && shown.length > 0 && (
+            <label className="flex items-center gap-2 text-xs text-slate-600 px-1">
+              <input type="checkbox" checked={allShownPicked} onChange={toggleShown} className="h-4 w-4" />
+              เลือกทั้งหมดที่เห็น ({shown.length})
+            </label>
+          )}
+          {shown.slice(0, 300).map((r) => (
+            <label key={r.id} className={`flex items-center gap-3 rounded-xl border p-2 ${sel.has(r.id) ? "border-blue-300 bg-blue-50/40" : "border-slate-200 bg-white"} ${canSet ? "cursor-pointer" : ""}`}>
+              {canSet && <input type="checkbox" checked={sel.has(r.id)} onChange={() => toggle(r.id)} className="h-4 w-4 shrink-0" />}
+              <HoverImage url={r.image_url} size={40} previewSize={240} />
+              <div className="min-w-0 flex-1">
+                <div className="font-mono text-sm font-semibold text-slate-800">{r.code}</div>
+                {r.name && <div className="text-xs text-slate-500 truncate" title={r.name}>{r.name}</div>}
+              </div>
+              <div className="text-[11px] text-slate-400 shrink-0 text-right">
+                <div>{r.skus} สี/ไซซ์</div>
+                {r.listed_shops > 0 && <div className="text-amber-700">ร่างลงร้าน {r.listed_shops}</div>}
+              </div>
+            </label>
+          ))}
+          {shown.length > 300 && <p className="text-center text-xs text-slate-400">แสดง 300 จาก {shown.length} — พิมพ์ค้นเพื่อหาตัวที่ต้องการ</p>}
         </div>
       )}
     </ERPModal>

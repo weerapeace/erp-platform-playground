@@ -25,9 +25,21 @@ export const VERSIONED_TEXT_FIELDS: Record<string, readonly string[]> = {
     "name_th", "name_en", "name_platform", "name_platform_en",
     "introduction", "introduction_en",
     "description", "platform_description", "platform_description_en", "english_description",
+    // แบรนด์ (รหัส) — แก้ได้หลังสร้างสินค้า (แอดมินเท่านั้น · 2026-12-10) → จดทุกทาง (หน้าเว็บ/AI/รายงานไม่มีแบรนด์) + ย้อนกลับได้ · ป้ายชื่อดู OPTION_LABEL_TABLES
+    "brand_id",
   ],
   skus_v2: ["name_th", "name_en", "description"],
 };
+/** ช่องที่เก็บเป็นรหัสรายการ → ตารางชื่อ (จดป้ายชื่อ old_label/new_label ในประวัติ ไม่ใช่โชว์รหัส) */
+export const OPTION_LABEL_TABLES: Record<string, string> = { brand_id: "brands" };
+/** รหัส → ชื่อ ของช่องรายการ (ไว้โชว์ในประวัติ / ค่าปัจจุบัน) */
+export async function optionLabels(admin: Admin, field: string, ids: (string | null | undefined)[]): Promise<Record<string, string>> {
+  const table = OPTION_LABEL_TABLES[field];
+  const list = [...new Set(ids.filter((x): x is string => !!x && UUID_RE.test(x)))];
+  if (!table || !list.length) return {};
+  const { data } = await admin.from(table).select("id, name").in("id", list);
+  return Object.fromEntries(((data ?? []) as { id: string; name: string }[]).map((r) => [r.id, r.name]));
+}
 /** รูปปก — จดเป็น kind=image field_key=cover */
 export const COVER_COLUMN = "cover_image_r2_key";
 /**
@@ -103,7 +115,13 @@ export async function captureFieldVersions(
   args: { table: string; id: string; changes: FieldChange[]; source?: VersionSource; meta?: Record<string, unknown> } & VersionActor,
 ): Promise<number> {
   if (!args.changes.length) return 0;
-  const rows = args.changes.map((c) => ({
+  // ช่องรายการ (แบรนด์) ที่ผู้เรียกไม่ได้ส่งป้ายชื่อมา → หาชื่อให้ (ประวัติโชว์ชื่อ ไม่ใช่รหัส)
+  const changes: FieldChange[] = await Promise.all(args.changes.map(async (c) => {
+    if (c.kind !== "field" || !(c.field_key in OPTION_LABEL_TABLES) || c.old_label || c.new_label) return c;
+    const names = await optionLabels(admin, c.field_key, [c.old_value, c.new_value]).catch(() => ({} as Record<string, string>));
+    return { ...c, old_label: c.old_value ? names[c.old_value] ?? null : null, new_label: c.new_value ? names[c.new_value] ?? null : null };
+  }));
+  const rows = changes.map((c) => ({
     entity_type: args.table, entity_id: args.id, field_key: c.field_key, kind: c.kind,
     old_value: c.kind === "field" ? c.old_value : { r2_key: c.old_key },
     new_value: c.kind === "field" ? c.new_value : { r2_key: c.new_key },

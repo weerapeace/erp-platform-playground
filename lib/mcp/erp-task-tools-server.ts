@@ -14,6 +14,7 @@ import { loadReadinessParents, loadReadinessRules, saveTaskReadiness } from "@/l
 import { readinessKeysFor, readinessSummary, taskReadiness } from "@/lib/task-readiness";
 import { checkOptionValues, saveProductFields, warrantyOptions } from "@/lib/product-text-save-server";
 import { createDraft } from "@/lib/ai-drafts-server";
+import { brandChangeImpact, currentBrandOf, listBrandOptions, resolveBrand } from "@/lib/product-brand-server";
 import { createCreativeTask } from "@/lib/creative-task-create-server";
 import { updateCreativeTask } from "@/lib/creative-task-update-server";
 import { checkNewParent, cleanNewParent, createNewParentDirect, createNewParentDraft, NEW_PARENT_ENTITY } from "@/lib/ai-new-product-drafts-server";
@@ -74,10 +75,10 @@ export const TASK_TOOLS = [
   {
     name: "get_field_options",
     title: "Dropdown options",
-    description: "Real pick-list values from the ERP. field='category' → product categories (id + name, filter with query); 'warranty' → warranty choices; 'parcel_size' → parcel sizes (id + name + box size); 'size_description' / 'special_description' → id + name + text; 'engrave_mode' → none / optional / required; 'platform_category' → central listing categories (หมวดกลางสำหรับลงขาย · used for listings + photo checklist — different from 'category'). Save only values from these lists.",
+    description: "Real pick-list values from the ERP. field='category' → product categories (id + name, filter with query); 'warranty' → warranty choices; 'parcel_size' → parcel sizes (id + name + box size); 'size_description' / 'special_description' → id + name + text; 'engrave_mode' → none / optional / required; 'platform_category' → central listing categories (หมวดกลางสำหรับลงขาย · used for listings + photo checklist — different from 'category'); 'brand' → product brands (id + name + how many products use it). Save only values from these lists.",
     inputSchema: {
       type: "object",
-      properties: { field: { type: "string", enum: ["category", "platform_category", "warranty", "parcel_size", "size_description", "special_description", "engrave_mode", "collection"] }, query: { type: "string" } },
+      properties: { field: { type: "string", enum: ["category", "platform_category", "warranty", "parcel_size", "size_description", "special_description", "engrave_mode", "collection", "brand"] }, query: { type: "string" } },
       required: ["field"],
       additionalProperties: false,
     },
@@ -86,7 +87,7 @@ export const TASK_TOOLS = [
   {
     name: "save_product_fields",
     title: "Save product fields (category, warranty, size, weight, SKU colours and prices)",
-    description: "Save non-text product fields after the user saw a preview and agreed. fields: category_id (from get_field_options) or category_name, warranty (exact option), size_length_cm, size_height_cm, size_thickness_cm, weight_g, handle_drop_cm, strap_drop_cm, strap_drop_max_cm (numbers > 0, read from spec photos or asked — never guessed), custom_size (free text), show_weight (true/false), engrave_mode (none/optional/required), parcel_size_id, size_description_id, special_description_id , platform_category_id (central listing category) (ids from get_field_options). skus: [{sku: code, color_th?, color?, list_price?, fake_price?}] — color = English colour name; list_price = selling price, fake_price = full/strikethrough price (baht). Prices below 30 or above 260,000 (TikTok limits), 1-baht test prices and full price ≤ selling price come back as price_warnings and are NOT saved unless accept_price_warnings=true after the user agreed. Pass task to refresh the task's readiness score. The ERP decides direct save vs draft.",
+    description: "Save non-text product fields after the user saw a preview and agreed. fields: category_id (from get_field_options) or category_name, warranty (exact option), size_length_cm, size_height_cm, size_thickness_cm, weight_g, handle_drop_cm, strap_drop_cm, strap_drop_max_cm (numbers > 0, read from spec photos or asked — never guessed), custom_size (free text), show_weight (true/false), engrave_mode (none/optional/required), parcel_size_id, size_description_id, special_description_id , platform_category_id (central listing category) (ids from get_field_options), brand_name or brand_id (the product's brand — admins only; it decides which shop accounts the product lists on: call first WITHOUT user_confirmed to get the old → new brand preview and the shop drafts it affects, show it, then call again with user_confirmed=true after a yes; nothing is ever sent to a shop). skus: [{sku: code, color_th?, color?, list_price?, fake_price?}] — color = English colour name; list_price = selling price, fake_price = full/strikethrough price (baht). Prices below 30 or above 260,000 (TikTok limits), 1-baht test prices and full price ≤ selling price come back as price_warnings and are NOT saved unless accept_price_warnings=true after the user agreed. Pass task to refresh the task's readiness score. The ERP decides direct save vs draft.",
     inputSchema: {
       type: "object",
       properties: {
@@ -106,6 +107,8 @@ export const TASK_TOOLS = [
             platform_category_id: { type: "string", description: "Central listing category id (get_field_options field=platform_category)" },
             parcel_size_id: { type: "string" }, size_description_id: { type: "string" }, special_description_id: { type: "string" },
             collection_id: { type: "string", description: "get_field_options field=collection" }, size_not_needed: { type: "boolean", description: "Product needs no size (e.g. keychain)" },
+            brand_name: { type: "string", description: "Brand name, e.g. 'Louis Montini' (matched against the ERP brand list — admins only)" },
+            brand_id: { type: "string", description: "Brand id from get_field_options field=brand (admins only)" },
           },
           additionalProperties: false,
         },
@@ -450,6 +453,11 @@ export async function runTaskTool(ctx: AiConnectCtx, name: TaskToolName, args: R
       return json({ field: "category", note: "Names are mostly Thai (e.g. เข็มขัด = belt, กระเป๋า = bag). Sorted by how many products use each.", options: list.slice(0, 120).map(catOut) });
     }
     if (args.field === "engrave_mode") return json({ field: "engrave_mode", options: ENGRAVE_OPTIONS.map((o) => ({ value: o.value, label: readsThai(ctx.lang) ? o.th : o.en })) });
+    if (args.field === "brand") {
+      const list = await listBrandOptions(ctx.admin, typeof args.query === "string" ? args.query : "").catch(() => null);
+      if (!list) return err("Could not load the options, try again.");
+      return json({ field: "brand", note: "Setting a product's brand is for admins only (save_product_fields fields.brand_name).", can_set: ctx.user.role === "admin", options: list });
+    }
     const LOOKUP: Record<string, { table: string; cols: string; out: (r: Record<string, unknown>) => Record<string, unknown> }> = {
       platform_category: { table: "platform_central_categories", cols: "id, name", out: (r) => ({ id: r.id, name: r.name }) },
       parcel_size: { table: "parcel_sizes", cols: "id, name, size_text, width_cm, length_cm, height_cm",
@@ -467,15 +475,38 @@ export async function runTaskTool(ctx: AiConnectCtx, name: TaskToolName, args: R
       if (error) return err("Could not load the options, try again.");
       return json({ field: args.field, options: ((data ?? []) as unknown as Record<string, unknown>[]).map(lk.out) });
     }
-    return err("field must be one of: category, platform_category, warranty, parcel_size, size_description, special_description, engrave_mode.");
+    return err("field must be one of: category, platform_category, warranty, parcel_size, size_description, special_description, engrave_mode, collection, brand.");
   }
 
   // save_product_fields
-  if (args.user_confirmed !== true) return err("Show the preview to the user first and save only after they agree (user_confirmed=true).");
+  const f = { ...((args.fields && typeof args.fields === "object" ? args.fields : {}) as Record<string, unknown>) };
+  // แบรนด์ (แอดมินเท่านั้น) — รับชื่อแล้วค้นจากตารางแบรนด์ · ยังไม่ยืนยัน = คืนตัวอย่าง เก่า → ใหม่ + ร่างลงร้านที่กระทบ
+  const brandAsked = (typeof f.brand_name === "string" && f.brand_name.trim()) || (typeof f.brand_id === "string" && f.brand_id.trim());
+  let brandPreview: Record<string, unknown> | null = null;
+  if (brandAsked) {
+    if (ctx.user.role !== "admin") return err("Only admins can set or change a product's brand (it decides which shop accounts the product lists on). Ask an admin, or use the ERP product page.");
+    const rb = await resolveBrand(ctx.admin, { id: f.brand_id, name: f.brand_name });
+    if (!rb.ok) return json({ result: "brand_not_matched", error: rb.error, options: rb.options, next: "Ask the user which brand (from options), then call again with brand_name set to it." });
+    f.brand_id = rb.brand.id;
+    const pid = typeof args.id === "string" && UUID.test(args.id.trim()) ? args.id.trim() : "";
+    const [cur, impact] = pid ? await Promise.all([currentBrandOf(ctx.admin, pid), brandChangeImpact(ctx.admin, pid)]) : [null, []];
+    brandPreview = {
+      product: cur?.code ?? undefined, old: cur?.name ?? (readsThai(ctx.lang) ? "ไม่มีแบรนด์" : "no brand"), new: rb.brand.name,
+      unchanged: cur?.id === rb.brand.id || undefined,
+      shop_drafts: impact.length ? impact : undefined,
+      note: impact.length
+        ? "Shop drafts of this product get a 'brand changed — check before sending' flag. Nothing is sent to any shop automatically."
+        : "No shop drafts yet — after this the product can be prepared for the brand's shops.",
+    };
+  }
+  delete f.brand_name;
+  if (args.user_confirmed !== true) {
+    if (brandPreview) return json({ result: "preview", brand: brandPreview, next: "Show old → new brand (and the shop drafts) to the user. Save only after a clear yes: call again with user_confirmed=true." });
+    return err("Show the preview to the user first and save only after they agree (user_confirmed=true).");
+  }
   if (ctx.mode === "read") return err("This account/token is read-only. Ask an admin to change the mode in the ERP (Connect AI page, /account/ai-connect).");
   const parentId = typeof args.id === "string" && UUID.test(args.id.trim()) ? args.id.trim() : "";
   if (!parentId) return err("id must be the Parent SKU id (from get_task_readiness).");
-  const f = { ...((args.fields && typeof args.fields === "object" ? args.fields : {}) as Record<string, unknown>) };
   if (typeof f.category_name === "string" && f.category_name.trim() && !f.category_id) {
     const { data: c } = await ctx.admin.from("product_categories").select("id").ilike("name", f.category_name.trim().replace(/[%_]/g, "")).limit(1);
     const cid = ((c ?? []) as { id: string }[])[0]?.id;
@@ -533,6 +564,7 @@ export async function runTaskTool(ctx: AiConnectCtx, name: TaskToolName, args: R
     if (fr.ok) result.readiness = `${b?.readiness_total ? `${b.readiness_done}/${b.readiness_total}` : "?"} → ${fr.sum.done}/${fr.sum.total}${ctx.mode === "draft" ? " (draft not applied yet)" : ""}`;
   }
   if (rejected.length) result.not_accepted = rejected;
+  if (brandPreview) result.brand = { old: brandPreview.old, new: brandPreview.new, shop_drafts: brandPreview.shop_drafts, undo: "Product page → version history (ประวัติเวอร์ชัน) → restore แบรนด์" };
   if (ctx.mode !== "draft" && result.result === "saved") result.shops_after = await shopReadinessBrief(ctx, parentId);
   return json(result);
 }

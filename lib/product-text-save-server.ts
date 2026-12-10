@@ -15,7 +15,7 @@ import { getFieldAccessForRole, stripReadonly } from "@/lib/field-permissions";
 import { captureFieldVersions, type FieldChange, type VersionSource } from "@/lib/record-versions";
 import { syncComputedAfterSave } from "@/lib/parent-computed-sync-server";
 import { autoReviewAfterProductSave } from "@/lib/task-auto-review-server";
-import { AI_SKU_COLS, AI_PARENT_EXTRA_FIELDS, AI_TEXT_KEYS, ENGRAVE_OPTIONS, OPTION_ID_TABLES, WARRANTY_FALLBACK, isParentKey, parseSkuKey, type AiTextField } from "@/lib/ai-connect";
+import { ADMIN_ONLY_FIELDS, AI_SKU_COLS, AI_PARENT_EXTRA_FIELDS, AI_TEXT_KEYS, ENGRAVE_OPTIONS, OPTION_ID_TABLES, WARRANTY_FALLBACK, isParentKey, parseSkuKey, type AiTextField } from "@/lib/ai-connect";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 const TABLE = "parent_skus_v2";
@@ -53,8 +53,9 @@ export async function checkOptionValues(admin: Admin, patch: Record<string, stri
   for (const [k, table] of Object.entries(OPTION_ID_TABLES)) {
     if (!(k in patch)) continue;
     const id = String(patch[k]);
-    const { data } = /^[0-9a-f-]{36}$/i.test(id) ? await admin.from(table).select("id").eq("id", id).maybeSingle() : { data: null };
+    const { data } = /^[0-9a-f-]{36}$/i.test(id) ? await admin.from(table).select(k === "brand_id" ? "id, is_active" : "id").eq("id", id).maybeSingle() : { data: null };
     if (!data) return `ค่า ${k} ไม่มีในระบบ — เลือกจากรายการ (get_field_options)`;
+    if (k === "brand_id" && (data as { is_active?: boolean | null }).is_active === false) return "แบรนด์นี้ปิดใช้งานแล้ว — เลือกแบรนด์อื่น (get_field_options field=brand)";
   }
   if ("engrave_mode" in patch && !ENGRAVE_OPTIONS.some((o) => o.value === patch.engrave_mode))
     return "สินค้าสลักชื่อต้องเป็น none / optional / required";
@@ -80,6 +81,9 @@ export async function saveProductFields(
     else { const s = parseSkuKey(k); if (s) skuIn.set(s.skuId, { ...(skuIn.get(s.skuId) ?? {}), [s.col]: v }); }
   }
   if (!Object.keys(parentIn).length && !skuIn.size) return { ok: false, status: 400, error: "ไม่มีช่องที่บันทึกได้" };
+  // ช่องเฉพาะแอดมิน (แบรนด์ — กระทบการลงร้านทุกแพลตฟอร์ม) · ซ้ำกับ edit_roles ในทะเบียน field เผื่อทะเบียนถูกแก้
+  if (Object.keys(parentIn).some((k) => ADMIN_ONLY_FIELDS.has(k)) && args.actor.role !== "admin")
+    return { ok: false, status: 403, error: "เปลี่ยนแบรนด์ได้เฉพาะแอดมิน" };
 
   // ค่าที่ต้องอยู่ในรายการ (dropdown จริง)
   const bad = await checkOptionValues(admin, args.patch);

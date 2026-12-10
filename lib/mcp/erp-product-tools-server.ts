@@ -11,7 +11,8 @@
 import { appBaseUrl } from "@/lib/app-url";
 import { writeAudit } from "@/lib/audit";
 import { viaLabel, type AiConnectCtx } from "@/lib/ai-connect-server";
-import { AI_PARENT_EXTRA_FIELDS, AI_SKU_FIELDS, AI_TEXT_FIELDS, priceWarnings } from "@/lib/ai-connect";
+import { ADMIN_ONLY_FIELDS, AI_PARENT_EXTRA_FIELDS, AI_SKU_FIELDS, AI_TEXT_FIELDS, priceWarnings } from "@/lib/ai-connect";
+import { currentBrandOf } from "@/lib/product-brand-server";
 import { getFieldAccessForRole } from "@/lib/field-permissions";
 import { searchParentSkus } from "@/lib/parent-sku-search-server";
 import { looksSpoken, spokenToCode } from "@/lib/voice-code";
@@ -308,11 +309,12 @@ const HOW: Record<string, string> = {
   ...Object.fromEntries(AI_TEXT_FIELDS.map((f) => [f.key, "save_product_text"])),
   ...Object.fromEntries(AI_PARENT_EXTRA_FIELDS.map((f) => [f.key, "save_product_fields"])),
   category_id: "save_product_fields", cover_image_r2_key: "product images (get_product_images · image tools)", png_image_r2_key: "product images",
+  brand_id: "save_product_fields fields.brand_name (admins only · get_field_options field=brand)",
 };
 const NOT: Record<string, string> = {
   name_platform: "computed by the ERP from the name", name_platform_en: "computed by the ERP", platform_description: "computed by the ERP", platform_description_en: "computed by the ERP",
   size_summary: "computed by the ERP from the sizes", fits: "structured editor in the ERP", compartments: "structured editor in the ERP",
-  code: "fixed — new products via create_product_draft", brand_id: "set when the product is created", id: "system",
+  code: "fixed — new products via create_product_draft", id: "system",
   is_active: "archive/restore in the ERP", created_at: "system", updated_at: "system", file_location: "internal file path (ERP)",
   shopee_url: "filled by shop sync", lazada_url: "filled by shop sync", tiktok_url: "filled by shop sync",
 };
@@ -341,15 +343,18 @@ async function describeFields(ctx: AiConnectCtx, args: Record<string, unknown>):
     cur = (pr ?? null) as unknown as Record<string, unknown> | null; skuRows = (sr ?? []) as unknown as Record<string, unknown>[];
   }
   const empty = (v: unknown) => v == null || String(v).trim() === "" || (Array.isArray(v) && !v.length) || (typeof v === "object" && v !== null && !Array.isArray(v) && !Object.keys(v).length);
+  const brandName = p && cur && !empty(cur.brand_id) ? (await currentBrandOf(ctx.admin, p.id))?.name ?? undefined : undefined;   // แบรนด์โชว์เป็นชื่อ ไม่ใช่รหัส
   const out = (table: "parent_skus_v2" | "skus_v2") => rows.filter((f) => modBy.get(f.module_id) === table).map((f) => {
     const k = f.column_name!;
     const hidden = (table === "parent_skus_v2" ? pAcc : sAcc).hiddenCols.includes(k);
     const cost = table === "parent_skus_v2" ? COST_RE.test(k) && k !== "fake_price" : /standard_price/.test(k);
-    const how = table === "parent_skus_v2" ? HOW[k] : SKU_HOW[k];
-    const why = hidden ? "no permission to see" : cost ? "cost data — edit in the ERP (cost permission)" : (table === "parent_skus_v2" ? NOT[k] : undefined) ?? (how ? undefined : "not available to the assistant yet — edit in the ERP");
+    const adminOnly = table === "parent_skus_v2" && ADMIN_ONLY_FIELDS.has(k) && ctx.user.role !== "admin";
+    const how = adminOnly ? undefined : table === "parent_skus_v2" ? HOW[k] : SKU_HOW[k];
+    const why = hidden ? "no permission to see" : cost ? "cost data — edit in the ERP (cost permission)" : adminOnly ? "admins only (the brand decides which shop accounts the product lists on)" : (table === "parent_skus_v2" ? NOT[k] : undefined) ?? (how ? undefined : "not available to the assistant yet — edit in the ERP");
     const row: Record<string, unknown> = { key: k, label: f.field_label ?? k, can_fill: !!how && !hidden && !cost, how: how && !hidden && !cost ? how : undefined, why_not: !how || hidden || cost ? why : undefined, required: f.is_required || undefined };
     if (p && !hidden && !cost) {
       if (table === "parent_skus_v2" && cur && k in cur) row.empty = empty(cur[k]);
+      if (table === "parent_skus_v2" && k === "brand_id" && brandName) row.value = brandName;
       if (table === "skus_v2" && skuRows.length && k in skuRows[0]) { const e = skuRows.filter((r) => empty(r[k])).map((r) => String(r.code)); row.empty_in = e.length ? e : undefined; }
     }
     return row;

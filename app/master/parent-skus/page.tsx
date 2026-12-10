@@ -18,6 +18,7 @@ import { useMemo, useState } from "react";
 import type { MasterCRUDConfig } from "@/components/master-crud";
 import { parentSkuExtraTabs, parentSkuPngSlots, parentSkuToolbarExtra } from "@/components/master-crud/parent-sku-extra-tabs";
 import { useAuth } from "@/components/auth";
+import { Icon } from "@/components/icon";
 import { AddToPlanModal, type PlanSource } from "@/components/team-plan/add-to-plan";
 import { apiFetch } from "@/lib/api";
 import { CREATOR_CODES } from "@/lib/platform-create-registry";
@@ -61,6 +62,8 @@ const ParentDescriptionImages = dynamic(
   { ssr: false },
 );
 // 📂 จัดรูปหลายโฟลเดอร์ (หลายรุ่นทีเดียว — หารุ่นจากชื่อโฟลเดอร์)
+// 🏷️ รายงานสินค้าที่ยังไม่มีแบรนด์ (ทุกตัว) + ตั้งแบรนด์หลายตัว — แอดมินตั้งได้ (2026-12-10)
+const MissingBrandModal = dynamic(() => import("@/components/missing-brand-modal").then((m) => m.MissingBrandModal), { ssr: false });
 const ProductImageRouter = dynamic(
   () => import("@/components/product-image-router").then((m) => m.ProductImageRouter),
   { ssr: false },
@@ -171,6 +174,7 @@ export default function ParentSKUsV2Page() {
   const canAddPf = can("products.platforms.edit");
   // null = ยังไม่เคยเปิด · เปิดแล้วคงไว้ (อัปเบื้องหลังต่อได้ + กลับมาดูผล/ย้อนทั้งชุดได้)
   const [routerOpen, setRouterOpen] = useState<boolean | null>(null);
+  const [noBrandOpen, setNoBrandOpen] = useState(false);
   // 📝 ใส่แผนงาน (ของกลาง) — ปุ่มรายแถว → ป๊อปตั้งงาน + ลิงก์กลับรุ่นนี้
   const [planFor, setPlanFor] = useState<{ title: string; source: PlanSource } | null>(null);
   const canPlan = can("tasks.create");
@@ -190,6 +194,9 @@ export default function ParentSKUsV2Page() {
         <button type="button" onClick={() => router.push(SPEC_EXPORT_PATH)}
           title="รวมรายละเอียดหลายรุ่น (ไทย/อังกฤษ) เป็นไฟล์ Excel ส่งลูกค้า/ตัวแทน — ติ๊กหลายแถวแล้วกด &quot;ส่งออกรายละเอียด&quot; ได้ด้วย"
           className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50">ส่งออกรายละเอียด</button>
+        <button type="button" onClick={() => setNoBrandOpen(true)}
+          title="สินค้าที่ยังไม่มีแบรนด์ลงร้านไม่ได้ — ดูรายการทั้งหมด แล้วติ๊กหลายตัวตั้งแบรนด์ทีเดียว (แอดมิน)"
+          className="h-9 rounded-lg border border-amber-200 bg-white px-3 text-sm font-medium text-amber-700 hover:bg-amber-50"><span className="inline-flex items-center gap-1.5"><Icon name="tag" />สินค้าไม่มีแบรนด์</span></button>
         {canRoute && (
           <button type="button" onClick={() => setRouterOpen(true)}
             title="ลากหลายโฟลเดอร์ (ชื่อโฟลเดอร์ = รหัส SKU ลูก / รหัสรุ่น) หลายรุ่นทีเดียว แล้วเลือกว่ารูปไหนลงช่องไหน"
@@ -258,6 +265,7 @@ export default function ParentSKUsV2Page() {
   return (
     <>
       <MasterCRUDPage config={config} />
+      {noBrandOpen && <MissingBrandModal scope="all" open onClose={() => setNoBrandOpen(false)} />}
       {routerOpen !== null && <ProductImageRouter open={routerOpen} onClose={() => setRouterOpen(false)} />}
       {planFor && <AddToPlanModal open defaultTitle={planFor.title} source={planFor.source} onClose={() => setPlanFor(null)} />}
       {addRows && <AddToPlatformWizard open parents={addRows.parents} brandId={addRows.brandId} initialPlatformCodes={CREATOR_CODES} onClose={() => setAddRows(null)} />}
