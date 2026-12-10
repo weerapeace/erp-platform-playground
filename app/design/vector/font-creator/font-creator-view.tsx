@@ -145,6 +145,7 @@ function FontEditor({ id, canEdit }: { id: string; canEdit: boolean }) {
   const stepFileRef = useRef<HTMLInputElement>(null);
   // กรองตารางตามสถานะ (C3) — null = ทั้งหมด
   const [filter, setFilter] = useState<number | null>(null);
+  const [menu, setMenu] = useState(false);   // มือถือ: เมนู ⋯ มีข้อความกำกับ (C6)
   const sheetDrop = useFileDrop((files) => { setSheetFile(files[0]); setModal("prompt"); }, {
     accept: "image/", disabled: !canEdit || modal !== null, folders: false,
     onReject: () => toast.error("วางได้เฉพาะรูปแผ่นตัวอักษรจาก ChatGPT"),
@@ -362,9 +363,22 @@ function FontEditor({ id, canEdit }: { id: string; canEdit: boolean }) {
             <div className="truncate text-[15px] font-semibold">{project.name} <span className="text-xs font-normal text-[#8A8A84]">· {weightName(project.weight)}</span></div>
             <div className="flex items-center gap-2 text-[11px] text-[#6B6B66]"><div className="h-1 w-20 overflow-hidden rounded-full bg-[#ECEBE7]"><div className="h-full bg-[#2E7D4F]" style={{ width: `${pct}%` }} /></div>{approvedAll}/{items.length}</div>
           </div>
-          <button type="button" aria-label="ตั้งค่าฟอนต์" onClick={() => setModal("settings")} className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#DCDBD6] bg-white"><Icon value="i:settings" size={16} /></button>
-          <button type="button" aria-label="ส่งออก" onClick={() => setModal("export")} className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#DCDBD6] bg-white"><Icon value="i:download" size={16} /></button>
+          <button type="button" aria-label="เมนูฟอนต์" aria-haspopup="dialog" onClick={() => setMenu(true)} className="flex h-9 items-center gap-1 rounded-lg border border-[#DCDBD6] bg-white px-2.5 text-xs text-[#1C1C1B]"><Icon value="i:dots-vertical" size={16} />เมนู</button>
         </header>
+        <BottomSheet open={menu} onClose={() => setMenu(false)} title={project.name} subtitle="เมนูฟอนต์" backKey="font-menu">
+          <div className="flex flex-col pb-2">
+            {[
+              { icon: "i:settings", label: "ตั้งค่าฟอนต์", hint: "ชื่อ · สไตล์ · น้ำหนัก · ตัวต้นแบบ · ลบฟอนต์", run: () => setModal("settings") },
+              { icon: "i:download", label: "ส่งออก TTF / OTF", hint: "ดาวน์โหลดไฟล์ฟอนต์ไปติดตั้ง", run: () => setModal("export") },
+              { icon: "i:list-check", label: stepsHidden ? "แสดงแถบขั้นตอน" : "ซ่อนแถบขั้นตอน", hint: "แถบ 1 prompt → 2 วางรูป → 3 ตรวจ → 4 ส่งออก", run: () => hideSteps(!stepsHidden) },
+            ].map((it) => (
+              <button key={it.label} type="button" onClick={() => { setMenu(false); it.run(); }} className="flex min-h-[52px] items-center gap-3 rounded-lg px-2 py-2 text-left active:bg-[#F4F4F2]">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#F4F4F2]"><Icon value={it.icon} size={18} /></span>
+                <span className="min-w-0"><span className="block text-sm text-[#1C1C1B]">{it.label}</span><span className="block text-xs text-[#8A8A84]">{it.hint}</span></span>
+              </button>
+            ))}
+          </div>
+        </BottomSheet>
         {stepBar}
         <div className="flex gap-1.5 overflow-x-auto border-b bg-white px-3 py-2" style={{ borderColor: BORDER }}>
           <button type="button" disabled={!canEdit} onClick={pickAll} className="h-8 shrink-0 rounded-full bg-[#F0EFEB] px-3 text-xs disabled:opacity-40">{allOn ? "ล้าง" : "ทั้งหมด"}</button>
