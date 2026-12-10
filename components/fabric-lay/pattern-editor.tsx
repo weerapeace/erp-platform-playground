@@ -17,7 +17,7 @@ import { Icon } from "@/components/icon";
 import { ERPModal } from "@/components/modal";
 import { ErrorState, LoadingState } from "@/components/state-views";
 import {
-  HARDWARE_PRESETS, LAY_PARTS, MAX_COUNT, MAX_GROUPS, guessPartFromName, letterOf, partLabel, pieceCodes, withAutoNames, viewsOf, type BagView, type LayGroup, type LayHardware, MAX_PIECES, MAX_SIZES, newId, piecesOfSize, rectShape, scalePiece, sizeTabs,
+  HARDWARE_PRESETS, LAY_PARTS, MAX_COUNT, MAX_GROUPS, guessPartFromName, resizePieceTo, letterOf, partLabel, pieceCodes, withAutoNames, viewsOf, type BagView, type LayGroup, type LayHardware, MAX_PIECES, MAX_SIZES, newId, piecesOfSize, rectShape, scalePiece, sizeTabs,
   type LayPart, type LayPiece, type LaySize,
 } from "@/lib/fabric-lay";
 import { cleanShape, fitShape, normalizeShape, shapeBox, type Shape } from "@/lib/pattern-shape";
@@ -32,6 +32,7 @@ import { RecordFilesField, uploadRecordFile } from "@/components/record-files";
 import { useUserPref } from "@/lib/use-user-pref";
 import { API, HOME, api, shrinkToJpeg, uploadImage, useLeaveGuard, type Pattern } from "./shared";
 import dynamic from "next/dynamic";
+import { PieceScaleView } from "./piece-scale-view";
 import type { ProjectPiece } from "@/lib/pattern-project";
 
 // ป๊อป "นำเข้าไฟล์" ตัวกลาง (ไฟล์ในเครื่อง · ตั๋วงานช่าง Pattern/Drive · สตูดิโอแพทเทิร์น) — โหลดเมื่อกด
@@ -64,7 +65,7 @@ export function PatternEditor({ id }: { id: string }) {
   const [noteOpen, setNoteOpen] = useState(false); // "+ เพิ่มโน้ต" ของแบบตัด (มีโน้ตอยู่แล้ว = เปิดไว้)
   const [, force] = useState(0);
   // ตาราง | ภาพรวม (การ์ดรูปชิ้น กดสลับ วาง/ไม่วาง) — จำต่อคน (เจ้าของขอ 2026-12-10)
-  const [pieceView, setPieceView] = useUserPref<"table" | "overview">("fabric_lay_piece_view", "table", (v) => (v === "table" || v === "overview" ? v : null));
+  const [pieceView, setPieceView] = useUserPref<"table" | "overview" | "scale">("fabric_lay_piece_view", "table", (v) => (v === "table" || v === "overview" || v === "scale" ? v : null));
 
   const load = useCallback(async () => {
     setErr(null);
@@ -345,7 +346,7 @@ export function PatternEditor({ id }: { id: string }) {
 
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5" role="group" aria-label="มุมมองชิ้น">
-              {([["table", "ตาราง", "i:table"], ["overview", "ภาพรวม", "i:layout-grid"]] as const).map(([k, th, ic]) => (
+              {([["table", "ตาราง", "i:table"], ["overview", "ภาพรวม", "i:layout-grid"], ["scale", "ขนาดจริง", "i:ruler-measure"]] as const).map(([k, th, ic]) => (
                 <button key={k} type="button" aria-pressed={pieceView === k} onClick={() => setPieceView(k)}
                   className={`inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs ${pieceView === k ? "bg-indigo-50 font-medium text-indigo-700" : "text-slate-600 hover:bg-slate-50"}`}><Icon value={ic} size={14} /> {th}</button>
               ))}
@@ -353,7 +354,10 @@ export function PatternEditor({ id }: { id: string }) {
             {pieceView === "overview" && <span className="text-xs text-slate-500">กดที่ชิ้น = สลับ วาง / ไม่วาง · วาง {shown.filter((p) => !(p.fill?.kind === "plain" || p.fill?.kind === "group") && !p.skip).length} / {shown.length} ชิ้น{!ro ? " · พลาด = กดย้อนกลับ" : ""}</span>}
           </div>
 
-          {pieceView === "overview" ? (
+          {pieceView === "scale" ? (
+            !shown.length ? <div className="rounded-xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500">ไซส์ {curLabel} ยังไม่มีชิ้นแบบ</div>
+              : <PieceScaleView pieces={shown} codes={codes} letters={new Map(shown.map((p, i) => [p.id, letterOf(i)]))} ro={ro} onPatch={setPiece} />
+          ) : pieceView === "overview" ? (
             <div className="rounded-xl border border-slate-200 bg-white p-3">
               {!shown.length ? <div className="p-6 text-center text-sm text-slate-500">ไซส์ {curLabel} ยังไม่มีชิ้นแบบ</div> : (
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
@@ -453,10 +457,8 @@ function PieceRow({ p, code, letter, ro, groups, onChange, onRemove, onDup, onNe
   const commitSize = () => {
     const nw = Number(w), nh = Number(h);
     if (!(nw > 0 && nh > 0 && nw <= 500 && nh <= 500)) { setW(String(r1(b.w))); setH(String(r1(b.h))); return; }
-    if (Math.abs(nw - b.w) < 0.01 && Math.abs(nh - b.h) < 0.01) return;
-    const sx = nw / b.w, sy = nh / b.h;
-    onChange({ shape: fitShape(p.shape, 0, 0, nw, nh), holes: p.holes?.map((hs) => { const hb = shapeBox(hs); return fitShape(hs, (hb.x - b.x) * sx, (hb.y - b.y) * sy, hb.w * sx, hb.h * sy); }),
-      ...(p.inner?.length ? { inner: p.inner.map((L) => L.map(([x, y]) => [(x - b.x) * sx, (y - b.y) * sy] as [number, number])) } : {}) });
+    const r = resizePieceTo(p, nw, nh);
+    if (r) onChange(r);
   };
   const inp = "h-9 rounded-md border border-slate-300 bg-white px-2 text-sm disabled:bg-slate-50";
   const td = "border-b border-slate-100 px-3 py-3 align-middle";

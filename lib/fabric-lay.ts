@@ -118,6 +118,8 @@ export type LayPiece = {
   fill?: LayFill;
   /** ไม่ต้องวางบนผ้า (เช่น หูหิ้วหนังสำเร็จ · ชิ้นที่ตัดจากผ้าอื่น) — ไม่นับว่าขาดในแผนวาง (เจ้าของขอ 2026-11-30) */
   skip?: boolean;
+  /** มุมซ้ายบนของเส้นเย็บในไฟล์ต้นฉบับ (ซม.) — มุมมอง "ขนาดจริง" วางชิ้นตามไฟล์ (เจ้าของขอ 2026-12-10) · ไม่มี = เรียงอัตโนมัติ */
+  at?: Pt;
 };
 /** ชิ้นนี้ทำจากอะไร: ผ้าลาย (ตัดจากผ้าบนกระดาน) · สีพื้น (สี + วัตถุดิบ ไม่ต้องวางบนผ้า) */
 export type LayMaterial = { id: string; code: string; name: string; image?: string | null };
@@ -199,6 +201,10 @@ export function cleanLayPieces(raw: unknown, sizes?: LaySize[]): Clean<LayPiece[
     const inner = cleanInnerPolylines(o.inner); if (inner.length) p.inner = inner;
     const fill = cleanFill(o.fill); if (fill && fill.kind !== "fabric") p.fill = fill;
     if (o.skip === true) p.skip = true;
+    if (Array.isArray(o.at) && o.at.length === 2) {
+      const ax = fin(o.at[0]), ay = fin(o.at[1]);
+      if (ax != null && ay != null && Math.abs(ax) <= 5000 && Math.abs(ay) <= 5000) p.at = [Math.round(ax * 100) / 100, Math.round(ay * 100) / 100];
+    }
     const size = String(o.size ?? "");
     if (size) {
       if (!ID.test(size) || (sizes && !sizeTabs(sizes).some((s) => s.key === size))) return { ok: false, error: `ชิ้นที่ ${i + 1} อ้างไซส์ที่ไม่มีในแบบตัด` };
@@ -437,6 +443,20 @@ export function polysOverlap(A: Pt[], B: Pt[]): boolean {
   for (let i = 0; i < A.length; i++) for (let j = 0; j < B.length; j++) if (segX(A[i], A[(i + 1) % A.length], B[j], B[(j + 1) % B.length])) return true;
   const inner = (P: Pt[]) => { const b = polyBoxOf(P); return [b.x + b.w / 2, b.y + b.h / 2] as Pt; };
   return pointInPoly(A[0], B) || pointInPoly(B[0], A) || pointInPoly(inner(A), B) || pointInPoly(inner(B), A);
+}
+
+/** ยืดชิ้นเป็นขนาดสำเร็จใหม่ (กว้าง×ยาว ซม.) — รูเจาะ + เส้นใน ยืดตามสัดส่วน · ขนาดไม่ถูกต้อง/เท่าเดิม = null */
+export function resizePieceTo(p: Pick<LayPiece, "shape" | "holes" | "inner">, nw: number, nh: number): Pick<LayPiece, "shape" | "holes" | "inner"> | null {
+  const b = shapeBox(p.shape);
+  if (!(nw > 0 && nh > 0 && nw <= 500 && nh <= 500) || !(b.w > 0 && b.h > 0)) return null;
+  if (Math.abs(nw - b.w) < 0.01 && Math.abs(nh - b.h) < 0.01) return null;
+  const sx = nw / b.w, sy = nh / b.h;
+  const out: Pick<LayPiece, "shape" | "holes" | "inner"> = {
+    shape: fitShape(p.shape, 0, 0, nw, nh),
+    holes: p.holes?.map((hs) => { const hb = shapeBox(hs); return fitShape(hs, (hb.x - b.x) * sx, (hb.y - b.y) * sy, hb.w * sx, hb.h * sy); }),
+  };
+  if (p.inner?.length) out.inner = p.inner.map((L) => L.map(([x, y]) => [(x - b.x) * sx, (y - b.y) * sy] as Pt));
+  return out;
 }
 
 // ─── ชิ้นซ้อนกันตอนนำเข้าไฟล์ (เจ้าของขอ 2026-12-10) ──────────────────────────
@@ -816,3 +836,38 @@ export function withAutoNames(pieces: LayPiece[]): LayPiece[] {
   const codes = pieceCodes(pieces);
   return pieces.map((p) => (p.name.trim() ? p : { ...p, name: codes.get(p.id) ?? partLabel(p.part) }));
 }
+
+// ─── มุมมอง "ขนาดจริง" ของแบบตัด (components/fabric-lay/piece-scale-view)
+const SCALE_GAP = 4;   // ซม. ระหว่างชิ้นที่เรียงอัตโนมัติ
+
+export type ScaleLaid = { p: LayPiece; ox: number; oy: number; L: ReturnType<typeof pieceLocal>; sew: { x: number; y: number; w: number; h: number } };
+
+/** ตำแหน่งชิ้นบนแผ่น: มี at (และไม่ซ้ำกับชิ้นก่อนหน้า) = ตามไฟล์ · นอกนั้นเรียงเป็นแถวใต้ชิ้นที่วางตามไฟล์ */
+export function layoutPieces(pieces: LayPiece[]): { laid: ScaleLaid[]; W: number; H: number } {
+  const laid: ScaleLaid[] = [], rest: { p: LayPiece; L: ScaleLaid["L"]; sew: ScaleLaid["sew"] }[] = [];
+  const used = new Set<string>();
+  for (const p of pieces) {
+    const L = pieceLocal(p, true), sew = polyBoxOf(L.sew);
+    const k = p.at ? `${p.at[0]},${p.at[1]}` : "";
+    if (p.at && !used.has(k)) { used.add(k); laid.push({ p, L, sew, ox: p.at[0] - sew.x, oy: p.at[1] - sew.y }); }
+    else rest.push({ p, L, sew });
+  }
+  // ชิ้นตามไฟล์: เลื่อนให้มุมบนซ้ายสุดอยู่ที่ 0,0
+  if (laid.length) {
+    const mx = Math.min(...laid.map((l) => l.ox)), my = Math.min(...laid.map((l) => l.oy));
+    for (const l of laid) { l.ox -= mx; l.oy -= my; }
+  }
+  const fileW = laid.length ? Math.max(...laid.map((l) => l.ox + l.L.w)) : 0;
+  const fileH = laid.length ? Math.max(...laid.map((l) => l.oy + l.L.h)) : 0;
+  const rowW = Math.max(100, fileW, ...rest.map((r) => r.L.w));
+  let x = 0, y = laid.length ? fileH + SCALE_GAP * 2 : 0, rowH = 0;
+  for (const r of rest) {
+    if (x > 0 && x + r.L.w > rowW) { x = 0; y += rowH + SCALE_GAP * 1.5; rowH = 0; }
+    laid.push({ ...r, ox: x, oy: y });
+    x += r.L.w + SCALE_GAP; rowH = Math.max(rowH, r.L.h);
+  }
+  const W = Math.max(fileW, ...laid.map((l) => l.ox + l.L.w), 10);
+  const H = Math.max(fileH, ...laid.map((l) => l.oy + l.L.h), 10);
+  return { laid, W, H };
+}
+

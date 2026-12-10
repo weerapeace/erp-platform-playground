@@ -328,6 +328,7 @@ export function PatternImportModal({ file, sizeLabel, takenBodies, room, onClose
       };
       if (sc.holes?.length) p.holes = sc.holes;
       if (sc.inner?.length) p.inner = sc.inner;
+      p.at = [r1(b.x * f), r1(b.y * f)];   // ตำแหน่งในไฟล์ → มุมมองขนาดจริงวางตามไฟล์
       return p;
     }));
   };
