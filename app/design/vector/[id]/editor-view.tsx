@@ -345,6 +345,12 @@ export function VectorEditorView({ id }: { id: string }) {
   }, [guideKey]);
   const setGuides = (g: Guides) => { setGuidesState(g); if (guideKey) { try { if (g.x.length || g.y.length) localStorage.setItem(guideKey, JSON.stringify(g)); else localStorage.removeItem(guideKey); } catch { /* เต็ม */ } } };
   const clearGuides = () => { const prev = guides; setGuides({ x: [], y: [] }); toast.undo("ลบเส้นไกด์ทั้งหมดแล้ว", () => setGuides(prev)); };
+  // กดเลเยอร์ = โชว์แผงคุณสมบัติให้เลย (ถ้าเปิดแผงคุณสมบัติไว้): กางแผงที่พับ · ออกจากแถบไอคอน · เลื่อนให้เห็น
+  const revealProps = () => {
+    if (phone || !layout.shown.props) return;
+    if (layout.icons || !layout.open.props) setLayout({ ...layout, icons: false, open: { ...layout.open, props: true } });
+    requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector('[data-dock-panel="props"]')?.scrollIntoView({ block: "nearest", behavior: "smooth" })));
+  };
   const finishText = () => {
     const t = textEditRef.current;
     if (!t) return;
@@ -854,7 +860,7 @@ export function VectorEditorView({ id }: { id: string }) {
   const layersPanel = scene ? (
     <StructureTree scene={scene} rev={rev} selection={selection} hover={hover} phone={phone} missingFonts={unresolved} readOnly={!canEdit}
       onFixFont={(f) => setFontModal({ focus: f })}
-      onSelect={(vids, mode) => setSelection((s) => (mode === "set" ? vids : vids.reduce((acc, v) => (acc.includes(v) ? acc.filter((x) => x !== v) : [...acc, v]), s)))}
+      onSelect={(vids, mode) => { setSelection((s) => (mode === "set" ? vids : vids.reduce((acc, v) => (acc.includes(v) ? acc.filter((x) => x !== v) : [...acc, v]), s))); if (vids.length) revealProps(); }}
       onHover={setHover}
       onSetFlag={(vids, flag, on) => setFlags(vids, flag, on)}
       onSolo={solo} onRename={rename} onMove={reorder} />

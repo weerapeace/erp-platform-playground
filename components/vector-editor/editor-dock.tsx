@@ -115,7 +115,7 @@ export function EditorDock({ layout, setLayout, panels }: Props) {
         {visible.map((id) => {
           const meta = PANEL_META[id], pn = panels[id]!, open = layout.open[id];
           return (
-            <section key={id} className={`flex flex-col border-b border-[#EEEDE9] ${open && pn.grow ? "min-h-[240px] flex-1" : "shrink-0"}`}
+            <section key={id} data-dock-panel={id} className={`flex flex-col border-b border-[#EEEDE9] ${open && pn.grow ? "min-h-[240px] flex-1" : "shrink-0"}`}
               onDragOver={(e) => {
                 if (!dragId.current || dragId.current === id) return;
                 e.preventDefault();
