@@ -303,3 +303,5 @@ npx vitest run lib/__tests__/vector-editor-core.test.ts lib/__tests__/vector-imp
 13. `/design/vector/bench` → เลือก 1 แสนจุด → เริ่มวัด → ทุกช่อง "ผ่าน"
 
 ไฟล์ทดสอบใน repo = เฉพาะไฟล์ที่สร้างเอง (`docs/vector-editor/test-files/`) · **ไฟล์จริงของลูกค้าห้าม commit**
+
+- **F3 (2026-12-10):** ปุ่ม "นำเข้าฟอนต์ที่ทีมใช้บ่อย" (แอดมิน studio.manage) — ชุด `TEAM_FONT_SET` ใน lib/brand-fonts-catalog · ใช้ตัวนำเข้าเดิม POST /api/studio/fonts/google `preset:"team"` · ทุกน้ำหนัก · OFL · ประเภท/ใช้กับ ใส่ให้ · ข้ามตัวที่มีแล้ว · audit ทีละไฟล์ · ย้อนกลับ = ย้ายลงถังขยะ

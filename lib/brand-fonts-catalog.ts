@@ -49,7 +49,37 @@ export const GOOGLE_THAI_FONTS: GoogleFont[] = [
 export const GOOGLE_FONT_LICENSE_NOTE = "Google Fonts · OFL (ใช้ขายได้)";
 const RAW = "https://raw.githubusercontent.com/google/fonts/main/ofl";
 
-export const findGoogleFont = (dir: string) => GOOGLE_THAI_FONTS.find((f) => f.dir === dir) ?? null;
+/** ฟอนต์อังกฤษที่ทีมใช้บ่อย (ไม่โชว์ในรายการฟอนต์ไทยของ Creative Studio · ใช้ในชุด "ฟอนต์ที่ทีมใช้บ่อย") */
+export const GOOGLE_EXTRA_FONTS: GoogleFont[] = [
+  { dir: "playfairdisplay", family: "Playfair Display", th: "เพลย์แฟร์", group: "formal", variable: "PlayfairDisplay[wght].ttf", weights: ["Regular"] },
+];
+
+export const findGoogleFont = (dir: string) => GOOGLE_THAI_FONTS.find((f) => f.dir === dir) ?? GOOGLE_EXTRA_FONTS.find((f) => f.dir === dir) ?? null;
+
+/**
+ * ชุด "นำเข้าฟอนต์ที่ทีมใช้บ่อย" (คลังฟอนต์ Vector Editor · แอดมิน) — ทุกน้ำหนักที่มี · ใบอนุญาต OFL ใส่ให้เอง
+ *   type = ประเภทในคลัง (lib/font-family) · uses = ใช้กับ สลัก/ปัก/พิมพ์ (แก้ทีหลังได้ในคลัง)
+ */
+export const TEAM_FONT_SET: { dir: string; type: "head" | "modern" | "hand" | "script" | "serif" | "display"; uses: ("engrave" | "embroider" | "print")[] }[] = [
+  { dir: "sarabun", type: "modern", uses: ["print", "engrave"] },
+  { dir: "kanit", type: "head", uses: ["print", "embroider", "engrave"] },
+  { dir: "prompt", type: "modern", uses: ["print", "embroider", "engrave"] },
+  { dir: "notosansthai", type: "modern", uses: ["print"] },
+  { dir: "notoserifthai", type: "serif", uses: ["print"] },
+  { dir: "chakrapetch", type: "display", uses: ["print", "engrave"] },
+  { dir: "charm", type: "script", uses: ["print", "embroider", "engrave"] },
+  { dir: "mitr", type: "head", uses: ["print", "embroider"] },
+  { dir: "baijamjuree", type: "modern", uses: ["print", "engrave"] },
+  { dir: "playfairdisplay", type: "serif", uses: ["print", "engrave"] },
+];
+/** น้ำหนักชื่อ Google → ตัวเลข (Regular = 400) */
+export const GOOGLE_WEIGHT_NUM: Record<string, number> = { Thin: 100, ExtraLight: 200, Light: 300, Regular: 400, Medium: 500, SemiBold: 600, Bold: 700, ExtraBold: 800, Black: 900 };
+/** ทุกไฟล์ในชุดทีม (ทุกน้ำหนัก) */
+export function teamFontPicks(): GooglePick[] {
+  const out: GooglePick[] = [];
+  for (const t of TEAM_FONT_SET) { const f = findGoogleFont(t.dir); if (f) for (const w of f.weights) out.push({ dir: f.dir, weight: w }); }
+  return out;
+}
 /** ชื่อในทะเบียน เช่น "Kanit Bold" (Regular = ชื่อ family เฉย ๆ) */
 export const googleFontName = (f: GoogleFont, weight: string) => (weight === "Regular" ? f.family : `${f.family} ${weight}`);
 /** ชื่อ Photoshop (PostScript) เช่น "Kanit-Bold" */

@@ -26,6 +26,9 @@ import { uploadFontFamily } from "@/lib/gift-card-design";
 import { FONT_USES, licenseInfo, type BrandFont, type FontType, type FontUse } from "@/lib/creative-studio-type";
 import { FONT_GLYPH_SET, FONT_SAMPLES, FONT_TYPE_LIST, fontTypeLabel, styleLabel, type FontFamily } from "@/lib/font-family";
 import { useFontLibrary, type FontLibraryApi } from "./use-font-library";
+import { askConfirm } from "@/components/modal/ask-dialog";
+import { importTeamFonts } from "@/lib/font-library-client";
+import { TEAM_FONT_SET, findGoogleFont, teamFontPicks } from "@/lib/brand-fonts-catalog";
 import { FontUploadModal } from "./font-upload-modal";
 import { FontEditModal } from "./font-edit-modal";
 import { VectorNav } from "@/components/vector-editor/vector-nav";
@@ -67,6 +70,7 @@ export function FontLibraryView() {
   const [open, setOpen] = useState<string | null>(null);
   const [sheet, setSheet] = useState(false);
   const [upload, setUpload] = useState<{ addTo: FontFamily | null } | null>(null);
+  const [teamJob, setTeamJob] = useState<{ done: number; total: number } | null>(null);   // นำเข้าชุดฟอนต์ทีม
   const [edit, setEdit] = useState<FontFamily | null>(null);
 
   const shown = text.trim() || (FONT_SAMPLES.find((p) => p.key === preset)?.text ?? FONT_SAMPLES[0].text);
@@ -125,6 +129,35 @@ export function FontLibraryView() {
       onEdit={() => setEdit(cur)} onTrash={() => void trash(cur)} />
   );
 
+  // ── นำเข้าฟอนต์ที่ทีมใช้บ่อย (แอดมิน) ──
+  const importTeam = async () => {
+    const names = TEAM_FONT_SET.map((t) => findGoogleFont(t.dir)?.family).filter(Boolean).join(" · ");
+    const ok = await askConfirm({
+      title: "นำเข้าฟอนต์ที่ทีมใช้บ่อย",
+      message: `ฟอนต์ฟรี (Google Fonts · OFL ใช้ขายได้) ${TEAM_FONT_SET.length} ตระกูล รวม ${teamFontPicks().length} ไฟล์ ทุกน้ำหนัก:
+${names}
+
+ตัวที่มีในคลังแล้วจะข้าม · ใช้เวลาประมาณ 1 นาที · นำเข้าแล้วกด "ย้อนกลับ" ได้`,
+      confirmText: "นำเข้า",
+    });
+    if (!ok) return;
+    setTeamJob({ done: 0, total: teamFontPicks().length });
+    try {
+      const r = await importTeamFonts((done, total) => setTeamJob({ done, total }));
+      if (r.added.length) api.addFonts(r.added);
+      const ids = r.added.map((f) => f.id);
+      const msg = `นำเข้า ${r.added.length} ไฟล์${r.skipped.length ? ` · มีอยู่แล้ว ${r.skipped.length}` : ""}${r.failed.length ? ` · ไม่สำเร็จ ${r.failed.length} (ลองกดอีกครั้ง)` : ""}`;
+      if (ids.length) toast.undo(msg, async () => { await api.trashIds(ids); toast.success("ย้ายฟอนต์ที่นำเข้าไปถังขยะแล้ว"); }, { ms: 15000 });
+      else if (r.failed.length) toast.error(msg); else toast.success("มีฟอนต์ชุดนี้ครบในคลังแล้ว");
+    } catch (e) { toast.error((e as Error).message); } finally { setTeamJob(null); }
+  };
+  const teamBtn = api.can.manage && (
+    <button type="button" disabled={!!teamJob} onClick={() => void importTeam()} title="ฟอนต์ฟรีที่ทีมใช้บ่อย ทุกน้ำหนัก (แอดมิน)"
+      className={`inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg border border-[#DCDBD6] bg-white px-3 text-sm text-[#1C1C1B] hover:bg-slate-50 disabled:opacity-60`}>
+      <Icon name={teamJob ? "refresh" : "download"} className={teamJob ? "animate-spin" : ""} />
+      {teamJob ? `กำลังนำเข้า ${teamJob.done}/${teamJob.total}` : phone ? "ชุดทีม" : "นำเข้าฟอนต์ที่ทีมใช้บ่อย"}
+    </button>
+  );
   const rows = (
     <div className="flex flex-col gap-2">
       {api.loading && <LoadingState />}
@@ -132,6 +165,7 @@ export function FontLibraryView() {
       {!api.loading && !api.error && !list.length && (
         <div className="rounded-xl border border-dashed border-[#DCDBD6] bg-white p-8 text-center text-sm text-[#6B6B66]">
           {fams.length ? "ไม่มีฟอนต์ตรงกับตัวกรองนี้ — ลองเลือก “ทุกประเภท” หรือ “ทั้งหมด”" : "ยังไม่มีฟอนต์ในคลัง — กด “อัปฟอนต์” เพื่อเพิ่มตัวแรก (อัปทั้งตระกูลเป็น .zip ได้)"}
+          {!fams.length && api.can.manage && <div className="mt-3 flex justify-center">{teamBtn}</div>}
         </div>
       )}
       {list.map((f) => {
@@ -207,6 +241,7 @@ export function FontLibraryView() {
         <div className="sticky top-0 z-10 space-y-2.5 bg-[#F4F4F2] px-3 pb-2 pt-3">
           <div className="flex items-center gap-2">
             <h1 className="flex-1 text-xl font-semibold">คลังฟอนต์ <span className="text-sm font-normal text-[#6B6B66]">{fams.length}</span></h1>
+            {teamBtn}
             {uploadBtn}
           </div>
           {sampleBar}
@@ -237,6 +272,7 @@ export function FontLibraryView() {
           <div className="flex items-center gap-3">
             <div className="min-w-0 flex-1"><h1 className="m-0 text-2xl font-semibold">คลังฟอนต์</h1><div className="mt-0.5 text-[13px]" style={{ color: MUTED }}>ฟอนต์บริษัทสำหรับงานสลัก ปัก พิมพ์ · ใช้ร่วมกับ Creative Studio และการ์ดของขวัญ</div></div>
             <Link href="/design/vector/font-creator" className="inline-flex h-10 items-center rounded-lg border border-[#DCDBD6] bg-white px-3.5 text-sm text-[#1C1C1B] hover:bg-slate-50">สร้างฟอนต์เอง</Link>
+            {teamBtn}
             {uploadBtn}
           </div>
           {sampleBar}

@@ -4,13 +4,17 @@
  *   → ดึงไฟล์จาก github.com/google/fonts (ที่อยู่สร้างจากคลังในโค้ดเท่านั้น) · สิทธิ์ = ใช้ขายได้ (OFL) · ชื่อ Photoshop ตั้งให้เอง
  *   → ชื่อที่มีในทะเบียนแล้วข้าม (ไม่เพิ่มซ้ำ) · คืน { added, skipped, failed }
  * สิทธิ์ studio.edit · audit ทีละตัว
+ *
+ * preset:"team" (คลังฟอนต์ Vector Editor · ปุ่ม "นำเข้าฟอนต์ที่ทีมใช้บ่อย") — แอดมินเท่านั้น (studio.manage) · เฉพาะชุด TEAM_FONT_SET
+ *   ใส่ตระกูล/น้ำหนัก/ประเภท/ใช้กับ ให้ครบ (จัดกลุ่มในคลังใหม่ถูก) · ใบอนุญาต OFL · หน้าจอส่งทีละ ≤ 12 ไฟล์
  */
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { writeAuditFor } from "@/lib/audit";
 import { BRAND_FONTS_TABLE, type BrandFont } from "@/lib/creative-studio-type";
 import { guardFontAccess, loadBrandFonts, saveBrandFontBytes } from "@/lib/brand-fonts-server";
-import { cleanGooglePicks, findGoogleFont, GOOGLE_FONT_LICENSE_NOTE, googleFontName, googleFontUrl, googlePsName } from "@/lib/brand-fonts-catalog";
+import { cleanGooglePicks, findGoogleFont, GOOGLE_FONT_LICENSE_NOTE, GOOGLE_WEIGHT_NUM, googleFontName, googleFontUrl, googlePsName, TEAM_FONT_SET } from "@/lib/brand-fonts-catalog";
+import { apiCan } from "@/lib/api-auth";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 
 export const dynamic = "force-dynamic";
@@ -30,7 +34,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const denied = await guardFontAccess(request, "edit"); if (denied) return denied;
   let body: Record<string, unknown>;
   try { body = await request.json(); } catch { return bad("ข้อมูลไม่ถูกต้อง"); }
-  const picks = cleanGooglePicks(body.items);
+  const team = body.preset === "team";
+  if (team && !(await apiCan(request, "studio.manage"))) return bad("นำเข้าชุดฟอนต์ทีมได้เฉพาะแอดมิน", 403);
+  const teamOf = (dir: string) => TEAM_FONT_SET.find((t) => t.dir === dir) ?? null;
+  const picks = cleanGooglePicks(body.items).filter((p) => !team || !!teamOf(p.dir));
   if (!picks.length) return bad("ยังไม่ได้เลือกฟอนต์");
   const admin = supabaseAdmin();
   let byName: string | null = null;
@@ -55,10 +62,14 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       if (existing.has(name.toLowerCase())) { skipped.push(name); return; }
       const buf = await fetchFont(googleFontUrl(f, p.weight)!);
       if (!buf) { failed.push(name); return; }
-      const r = await saveBrandFontBytes(admin, buf, name, byName, { license: "commercial", license_note: GOOGLE_FONT_LICENSE_NOTE, ps_name: googlePsName(f, p.weight) });
+      const t = team ? teamOf(f.dir) : null;
+      const r = await saveBrandFontBytes(admin, buf, name, byName, {
+        license: "commercial", license_note: GOOGLE_FONT_LICENSE_NOTE, ps_name: googlePsName(f, p.weight),
+        ...(t ? { family: f.family, weight: GOOGLE_WEIGHT_NUM[p.weight] ?? 400, italic: false, font_type: t.type, uses: t.uses } : {}),
+      });
       if (!r.ok) { failed.push(name); return; }
       existing.add(name.toLowerCase()); added.push(r.font);
-      await writeAuditFor(request, admin, { action: "create", entityType: BRAND_FONTS_TABLE, entityId: r.font.id, metadata: { name, from: "google_fonts", dir: f.dir, weight: p.weight } });
+      await writeAuditFor(request, admin, { action: "create", entityType: BRAND_FONTS_TABLE, entityId: r.font.id, metadata: { name, from: team ? "team_preset" : "google_fonts", dir: f.dir, weight: p.weight } });
     }));
   }
   return NextResponse.json({ data: { added, skipped, failed }, error: added.length || skipped.length ? null : "ดึงฟอนต์ไม่สำเร็จ ลองใหม่อีกครั้ง" }, { status: added.length || skipped.length ? 200 : 502 });

@@ -73,3 +73,27 @@ export async function expandFontFiles(files: File[]): Promise<File[]> {
   }
   return out;
 }
+
+/**
+ * นำเข้าชุด "ฟอนต์ที่ทีมใช้บ่อย" (Google Fonts · OFL · ทุกน้ำหนัก) — แอดมินเท่านั้น
+ *   ส่งทีละ 12 ไฟล์ (เซิร์ฟเวอร์ดึงไฟล์เอง) · ตัวที่มีในคลังแล้วข้าม · คืนรวม { added, skipped, failed }
+ *   ชุดฟอนต์ = TEAM_FONT_SET ใน lib/brand-fonts-catalog
+ */
+export async function importTeamFonts(onProgress?: (done: number, total: number) => void, signal?: AbortSignal): Promise<{ added: BrandFont[]; skipped: string[]; failed: string[] }> {
+  const { teamFontPicks, GOOGLE_PICK_MAX } = await import("@/lib/brand-fonts-catalog");
+  const picks = teamFontPicks();
+  const out = { added: [] as BrandFont[], skipped: [] as string[], failed: [] as string[] };
+  onProgress?.(0, picks.length);
+  for (let i = 0; i < picks.length; i += GOOGLE_PICK_MAX) {
+    if (signal?.aborted) break;
+    const chunk = picks.slice(i, i + GOOGLE_PICK_MAX);
+    const res = await apiFetch("/api/studio/fonts/google", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ items: chunk, preset: "team" }) });
+    const j = await res.json().catch(() => ({}));
+    if (res.status === 403 || res.status === 401) throw new Error(j.error || "นำเข้าชุดฟอนต์ทีมได้เฉพาะแอดมิน");
+    const d = j.data as { added?: BrandFont[]; skipped?: string[]; failed?: string[] } | null;
+    if (d) { out.added.push(...(d.added ?? [])); out.skipped.push(...(d.skipped ?? [])); out.failed.push(...(d.failed ?? [])); }
+    else out.failed.push(...chunk.map((c) => `${c.dir} ${c.weight}`));
+    onProgress?.(Math.min(i + chunk.length, picks.length), picks.length);
+  }
+  return out;
+}
