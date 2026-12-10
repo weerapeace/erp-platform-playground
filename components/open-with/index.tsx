@@ -37,7 +37,8 @@ export function OpenWithButtons({ file, source, origin, variant = "link", classN
   /** ที่อยู่ไฟล์ต้นทาง · null = ยังไม่รู้ (เช่น กำลังเก็บ) → ไม่วาด */
   source: OpenWithSource | null;
   origin?: OpenWithOrigin;
-  variant?: "link" | "button";
+  /** link = ข้อความเล็ก "Vector" · button = ปุ่มเต็ม · icon = ไอคอนเล็กอย่างเดียว + ชื่อตอนชี้ (รายการแบบแน่น · ข้อเสนอ O1) */
+  variant?: "link" | "button" | "icon";
   className?: string;
 }) {
   const t = useT();
@@ -70,6 +71,8 @@ export function OpenWithButtons({ file, source, origin, variant = "link", classN
 
   const cls = variant === "button"
     ? "h-9 px-3 text-sm border border-slate-200 rounded-lg hover:bg-slate-50 flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
+    : variant === "icon"
+    ? "inline-flex h-6 w-6 items-center justify-center rounded text-[13px] text-indigo-600 hover:bg-indigo-50 disabled:opacity-40 disabled:cursor-not-allowed"
     : "inline-flex items-center gap-1 text-[11px] text-indigo-600 hover:underline disabled:opacity-40 disabled:no-underline disabled:cursor-not-allowed";
 
   return (
@@ -78,9 +81,10 @@ export function OpenWithButtons({ file, source, origin, variant = "link", classN
         <button key={app.key} type="button" disabled={!!disabledReason || !!run}
           onClick={(e) => { e.stopPropagation(); void start(app); }}
           title={disabledReason ?? t(`${app.label} (ทำสำเนาเข้าคลัง ไฟล์ต้นทางไม่ถูกแก้)`, `${app.labelEn} (copies into the library — source file untouched)`)}
+          aria-label={t(app.label, app.labelEn)}
           className={`shrink-0 ${cls} ${className}`}>
           <Icon value={app.icon} />
-          {variant === "button" ? t(app.label, app.labelEn) : t("Vector", "Vector")}
+          {variant === "icon" ? null : variant === "button" ? t(app.label, app.labelEn) : t("Vector", "Vector")}
         </button>
       ))}
       {run && (

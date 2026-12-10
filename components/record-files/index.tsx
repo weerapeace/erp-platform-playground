@@ -172,7 +172,7 @@ export function RecordFilesField({ entityType, entityId, actor, readonly, title,
                     <span className="block text-[12px] text-slate-700 truncate">{f.file_name}</span>
                     <span className="block text-[10px] text-slate-400">{fmtBytes(f.size_bytes)}</span>
                   </span>
-                  {f.url && showOpenWith && <OpenWithButtons file={{ name: f.file_name, size: f.size_bytes }} source={{ type: "url", url: f.url, key: `record-file:${f.id}` }} />}
+                  {f.url && showOpenWith && <OpenWithButtons variant="icon" file={{ name: f.file_name, size: f.size_bytes }} source={{ type: "url", url: f.url, key: `record-file:${f.id}` }} />}
                   {f.url && <a href={f.url} target="_blank" rel="noreferrer" className="text-[11px] text-indigo-600 hover:underline shrink-0" title="เปิด/ดาวน์โหลด">↗ เปิด</a>}
                   {!readonly && (
                     <button type="button" onClick={() => setDelTarget(f)} disabled={busy}

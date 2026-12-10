@@ -145,7 +145,7 @@ export function DriveFolderFiles({ folder, title = "ไฟล์ในโฟล�
                   {badge?.(f)}
                 </div>
               </div>
-              {openWith && <OpenWithButtons file={{ name: f.name, size: f.size }} source={{ type: "drive", driveFileId: f.shortcutTargetId || f.id }} origin={openOrigin} />}
+              {openWith && <OpenWithButtons variant="icon" file={{ name: f.name, size: f.size }} source={{ type: "drive", driveFileId: f.shortcutTargetId || f.id }} origin={openOrigin} />}
               {f.webViewLink && (
                 <a href={f.webViewLink} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}
                   className="shrink-0 text-[11px] text-emerald-600 hover:underline" title="เปิดไฟล์นี้ใน Google Drive">เปิด ↗</a>
@@ -165,7 +165,7 @@ export function DriveFolderFiles({ folder, title = "ไฟล์ในโฟล�
               <span className="text-sm shrink-0">{iconOf(f)}</span>
               <span className="flex-1 min-w-0 text-[11px] text-slate-700 truncate" title={f.name}>{f.name}</span>
               <span className="text-[10px] text-slate-400 shrink-0">{fmtDriveBytes(f.size)}</span>
-              {openWith && <OpenWithButtons file={{ name: f.name, size: f.size }} source={{ type: "drive", driveFileId: f.shortcutTargetId || f.id }} origin={openOrigin} />}
+              {openWith && <OpenWithButtons variant="icon" file={{ name: f.name, size: f.size }} source={{ type: "drive", driveFileId: f.shortcutTargetId || f.id }} origin={openOrigin} />}
               {f.webViewLink && (
                 <a href={f.webViewLink} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}
                   className="text-[10px] text-emerald-600 hover:underline shrink-0" title="เปิดไฟล์นี้ใน Google Drive">↗ เปิด</a>
