@@ -27,7 +27,6 @@ import {
 } from "@/lib/ai-connect";
 
 const JobsPanel = dynamic(() => import("./jobs-panel").then((m) => m.AiConnectJobsPanel), { ssr: false, loading: () => <LoadingState rows={6} /> });
-const AdminPanel = dynamic(() => import("./admin-panel").then((m) => m.AiConnectAdminPanel), { ssr: false });
 
 type Token = {
   id: string; name: string; client: AiConnectClient; scope: "read" | "write"; token_hint: string;
@@ -336,7 +335,16 @@ export function AiConnectPage() {
         )}
       </section>
 
-      {st.canManage && <AdminPanel />}
+      {/* ตั้งค่าแอดมินย้ายไปหน้า /admin/mcp (เจ้าของเลือก 2026-12-10) — ที่นี่เหลือลิงก์ */}
+      {st.canManage && (
+        <Link href="/admin/mcp" className="flex items-center justify-between gap-3 rounded-xl border border-violet-200 bg-violet-50/40 p-4 hover:bg-violet-50">
+          <span>
+            <span className="flex items-center gap-1.5 text-sm font-semibold text-slate-800"><Icon value="i:settings" /> ตั้งค่าเชื่อมต่อ AI (แอดมิน)</span>
+            <span className="block text-[11px] text-slate-500">แต่ละแอป AI ทำอะไรได้ · สิทธิ์ตามตำแหน่ง/รายคน · การเชื่อมต่อของทุกคน — ย้ายไปอยู่หน้าแอดมินแล้ว</span>
+          </span>
+          <Icon value="i:chevron-right" />
+        </Link>
+      )}
       </>)}
 
       <ConfirmDialog

@@ -112,7 +112,14 @@ function ClientPolicyRow({ client, value, saved, stat, blocked, onChange }: {
   );
 }
 
-export function AiConnectAdminPanel() {
+/**
+ * section = แสดงเฉพาะส่วน (ใช้เป็นแท็บในหน้า /admin/mcp) · ไม่ส่ง = แสดงทุกส่วนต่อกัน (แบบเดิม)
+ *   overview = ตัวเลข 7 วัน + ระดับของแต่ละแอป (ดูอย่างเดียว) · apps = ตั้งระดับต่อแอป AI · who = ตามตำแหน่ง + ยกเว้นรายคน · tokens = รหัส/การเชื่อมต่อของทุกคน
+ */
+export type AiConnectAdminSection = "overview" | "apps" | "who" | "tokens";
+
+export function AiConnectAdminPanel({ section, onGoto }: { section?: AiConnectAdminSection; onGoto?: (s: AiConnectAdminSection) => void } = {}) {
+  const show = (s: AiConnectAdminSection) => !section || section === s;
   const toast = useToast();
   const [data, setData] = useState<Data | null>(null);
   const [draft, setDraft] = useState<AiConnectSettings | null>(null);
@@ -180,13 +187,61 @@ export function AiConnectAdminPanel() {
   // การเชื่อมต่อแบบล็อกอินที่ไม่ได้ใช้ 90 วัน = หลุดแล้ว ไม่นับ
   const activeTokens = data.tokens.filter((t) => !t.revoked_at && !(t.refresh_expires_at && Date.parse(t.refresh_expires_at) < Date.now()));
 
-  return (
-    <section className="space-y-4 rounded-xl border border-violet-200 bg-violet-50/30 p-4">
-      <div>
-        <h2 className="text-sm font-semibold text-slate-800">ตั้งค่าแอดมิน · แต่ละแอป AI ทำอะไรใน ERP ได้</h2>
-        <p className="text-[11px] text-slate-500">ERP ตัดสินเองทุกครั้งที่ AI เรียก · AI เปลี่ยนเองไม่ได้ · ระดับจริง = ต่ำสุดของ &quot;แอป&quot; กับ &quot;สิทธิ์ของคน&quot;</p>
-      </div>
+  const totals = CLIENT_ORDER.reduce((a, k) => {
+    const s = data.clientStats?.[k];
+    return { calls: a.calls + (s?.calls_7d ?? 0), blocked: a.blocked + (s?.blocked_7d ?? 0) };
+  }, { calls: 0, blocked: 0 });
+  const policyLabel = (p: AiConnectClientPolicy) => AI_CONNECT_CLIENT_POLICIES.find((x) => x.key === p)?.th ?? p;
 
+  return (
+    <section className={section ? "space-y-4" : "space-y-4 rounded-xl border border-violet-200 bg-violet-50/30 p-4"}>
+      {!section && (
+        <div>
+          <h2 className="text-sm font-semibold text-slate-800">ตั้งค่าแอดมิน · แต่ละแอป AI ทำอะไรใน ERP ได้</h2>
+          <p className="text-[11px] text-slate-500">ERP ตัดสินเองทุกครั้งที่ AI เรียก · AI เปลี่ยนเองไม่ได้ · ระดับจริง = ต่ำสุดของ &quot;แอป&quot; กับ &quot;สิทธิ์ของคน&quot;</p>
+        </div>
+      )}
+
+      {section === "overview" && (
+        <>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {([
+              ["เรียกใช้ 7 วัน", totals.calls.toLocaleString(), ""],
+              ["ถูกปฏิเสธ 7 วัน", totals.blocked.toLocaleString(), totals.blocked > 0 ? "text-amber-600" : ""],
+              ["การเชื่อมต่อที่ใช้งานอยู่", activeTokens.length.toLocaleString(), ""],
+              ["คนที่ตั้งยกเว้น", Object.keys(data.settings.users).length.toLocaleString(), ""],
+            ] as const).map(([l, n, c]) => (
+              <div key={l} className="rounded-lg bg-slate-50 px-3 py-2.5">
+                <div className="text-[11px] text-slate-500">{l}</div>
+                <div className={`text-xl font-semibold text-slate-800 ${c}`}>{n}</div>
+              </div>
+            ))}
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-white">
+            {CLIENT_ORDER.map((k) => {
+              const s = data.clientStats?.[k];
+              return (
+                <div key={k} className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-3 py-2 text-sm last:border-0">
+                  <span className="flex items-center gap-2">
+                    <ToneChip tone={CLIENT_TONE[k] ?? "neutral"} size="xs">{AI_CONNECT_CLIENTS.find((c) => c.key === k)?.label ?? k}</ToneChip>
+                    <span className="text-[11px] text-slate-500">เรียก {(s?.calls_7d ?? 0).toLocaleString()} · ปฏิเสธ {(s?.blocked_7d ?? 0).toLocaleString()}</span>
+                  </span>
+                  <span className={`rounded-md px-2 py-0.5 text-[11px] ${POLICY_ACTIVE[data.settings.clients[k]]}`}>{policyLabel(data.settings.clients[k])}</span>
+                </div>
+              );
+            })}
+          </div>
+          {onGoto && (
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={() => onGoto("apps")} className="h-8 rounded-md border border-slate-200 bg-white px-3 text-xs text-slate-700 hover:bg-slate-50">ตั้งระดับแต่ละแอป</button>
+              <button type="button" onClick={() => onGoto("who")} className="h-8 rounded-md border border-slate-200 bg-white px-3 text-xs text-slate-700 hover:bg-slate-50">ตั้งตามตำแหน่ง / รายคน</button>
+              <button type="button" onClick={() => onGoto("tokens")} className="h-8 rounded-md border border-slate-200 bg-white px-3 text-xs text-slate-700 hover:bg-slate-50">ดูการเชื่อมต่อของทุกคน</button>
+            </div>
+          )}
+        </>
+      )}
+
+      {show("apps") && section !== "overview" && <>
       {draft.clients.chatgpt !== "full" && (data.clientStats?.chatgpt.blocked_7d ?? 0) > 0 && (
         <p className={`rounded-md border px-2.5 py-1.5 text-[11px] ${toneClass("warning", "card")}`}>
           ChatGPT ถูกปฏิเสธ {data.clientStats?.chatgpt.blocked_7d} ครั้งใน 7 วัน — งานที่แก้ข้อมูลจริง (เช่น ส่งขึ้นร้าน) ทำไม่ได้จากแชต จนกว่าจะสลับ ChatGPT เป็น &quot;เต็ม&quot;
@@ -199,7 +254,9 @@ export function AiConnectAdminPanel() {
             stat={data.clientStats?.[k] ?? null} blocked={data.blocked} onChange={(p) => setClient(k, p)} />
         ))}
       </div>
+      </>}
 
+      {show("who") && <>
       <h3 className="text-xs font-semibold text-slate-700">ใครบันทึกได้แค่ไหน (ตามตำแหน่ง)</h3>
       <div className="rounded-lg border border-slate-200 bg-white">
         {data.roles.map((r) => (
@@ -236,14 +293,18 @@ export function AiConnectAdminPanel() {
           </ul>
         )}
       </div>
+      </>}
 
-      <div className="flex flex-wrap justify-end gap-2">
+      {(!section || section === "apps" || section === "who") && (
+      <div className={`flex flex-wrap justify-end gap-2 ${section ? "sticky bottom-0 -mx-1 bg-white/95 px-1 py-2" : ""}`}>
         {dirty && <button type="button" onClick={() => setDraft(data.settings)} className="h-9 rounded-md border border-slate-200 bg-white px-3 text-sm">ยกเลิกที่แก้</button>}
         <button type="button" disabled={!dirty || saving} onClick={() => void save()} className="h-9 rounded-md bg-violet-600 px-4 text-sm font-medium text-white disabled:opacity-50">
           {saving ? "กำลังบันทึก…" : "บันทึกการตั้งค่า"}
         </button>
       </div>
+      )}
 
+      {show("tokens") && (
       <div>
         <h3 className="mb-1.5 text-xs font-semibold text-slate-700">รหัสและการเชื่อมต่อแอป AI ของทุกคน ({activeTokens.length} ใช้งานอยู่)</h3>
         {activeTokens.length === 0 ? <p className="text-[11px] text-slate-500">ยังไม่มีใครสร้างรหัสหรือเชื่อมต่อ</p> : (
@@ -260,6 +321,7 @@ export function AiConnectAdminPanel() {
           </ul>
         )}
       </div>
+      )}
 
       <ConfirmDialog
         open={!!revoke}

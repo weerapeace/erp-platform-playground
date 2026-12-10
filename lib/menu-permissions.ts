@@ -34,6 +34,7 @@ export const MENU_PERMISSION_RULES: MenuPermRule[] = [
   //   หน้านี้ไม่มีสิทธิ์ย่อย (เข้าได้ = app.settings · แต่ละการ์ดกรองตามสิทธิ์ของเมนูนั้นเอง)
   { href: "/admin/paid-services", keys: ["admin.paid_services"] },   // ศูนย์ AI / API ที่เสียเงิน
   { href: "/admin/voice-assistant", sameAs: "/admin/paid-services" },   // ตั้งค่าผู้ช่วยเสียง (คำสั่งไหนเปิด · ทำได้แค่ไหน · ตัวอย่างคำพูด)
+  { href: "/admin/mcp", keys: ["ai_connect.manage"] },   // ตั้งค่าเชื่อมต่อ AI (MCP) — แอป AI ทำอะไรได้ · ตามตำแหน่ง/รายคน · งานที่ AI ทำ · การเชื่อมต่อ
   { href: "/admin/deploy", keys: ["admin.users"] },
   { href: "/admin/cut-machines", keys: ["vector.manage"] },   // โปรไฟล์เครื่องตัด/เลเซอร์ (สี/ชื่อเลเยอร์ต่อประเภทงาน · เลือกตอนส่งออกไฟล์เครื่องตัด)   // ขึ้นเว็บ (คิวรอขึ้นเว็บ + ปุ่มขึ้นทันที)
   { href: "/admin/app-changes", keys: ["report.manage"] },   // ศูนย์งานแก้แอป (งานแก้ผูกหน้า/ของกลาง/แผนผัง · docs/app-changes.md)
