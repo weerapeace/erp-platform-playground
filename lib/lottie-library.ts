@@ -23,6 +23,7 @@ export const LOTTIE_LIBRARY: LottieLibraryItem[] = [
   { key: "tag", th: "ป้าย / แท็ก", en: "Label / tag" },
   { key: "palette", th: "สี / พาเลต", en: "Colour / palette" },
   { key: "layers", th: "ชั้นงาน", en: "Layers" },
+  { key: "code", th: "เขียนโค้ด / แอป", en: "Code / app" },
 ];
 
 const KEYS = new Set(LOTTIE_LIBRARY.map((x) => x.key));

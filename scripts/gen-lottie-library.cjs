@@ -188,6 +188,17 @@ const strokeD = (c, w, d, g) => ({ ...stroke(c, w), d: [{ n: "d", nm: "d", v: S(
   const layerShape = (y, d) => group([poly([[0, -14], [34, 0], [0, 14], [-34, 0]], true), stroke(c, 5)], { p: A([[d, [50, y]], [d + 8, [50, y - 8]], [d + 16, [50, y]]]) });
   icons.layers = anim("layers", [layer([layerShape(66, 12), layerShape(50, 6), layerShape(34, 0)])]);
 }
+// เขียนโค้ด / แอป — วงเล็บ < > ถ่างออกแล้วกลับ · ขีด / วาดใหม่ (เพิ่ม 2026-12-10 · ประเภท "เขียนแอป")
+{
+  const c = C.blue;
+  const bracket = (pts, dx) => group([poly(pts), stroke(c, 7)], { p: A([[0, [0, 0]], [8, [dx, 0]], [18, [0, 0]], [24, [dx / 3, 0]], [30, [0, 0]]]) });
+  icons.code = anim("code", [layer([
+    bracket([[36, 30], [16, 50], [36, 70]], -6),
+    bracket([[64, 30], [84, 50], [64, 70]], 6),
+    group([poly([[57, 24], [43, 76]]), stroke(c, 7), trim(S(0), AH([[0, 100, true], [1, 0], [16, 100]]))]),
+  ])]);
+}
+
 for (const [k, v] of Object.entries(icons)) fs.writeFileSync(path.join(OUT, `${k}.json`), JSON.stringify(v));
 
 console.log(Object.keys(icons).map((k) => `${k}:${fs.statSync(path.join(OUT, `${k}.json`)).size}B`).join(" "));
