@@ -14,7 +14,7 @@ export type EditorToolId =
   | "select" | "direct" | "hand" | "zoom" | "measure"
   | "rect" | "ellipse" | "line" | "polygon" | "rotate" | "scale" | "align" | "group" | "clone"
   | "text" | "eyedropper"
-  | "pen" | "anchor" | "scissors" | "knife"
+  | "pen" | "anchor" | "scissors" | "knife" | "artboard"
   | "shapeBuilder" | "gradient"
   | "ruler" | "guides" | "dimension"
   | "trace"
@@ -49,6 +49,7 @@ export const EDITOR_TOOLS: EditorTool[] = [
   { id: "knife", label: "มีด (ลากผ่ารูปทรงให้ขาด)", icon: "arrows-split-2", session: "6b", enabled: true, group: "pen" },
   { id: "text", label: "ข้อความไทย", icon: "typography", key: "T", session: "3b", enabled: true, group: "text" },
   { id: "eyedropper", label: "ดูดสี / ดูดลักษณะ", icon: "color-picker", key: "I", session: "3b", enabled: true, group: "paint" },
+  { id: "artboard", label: "อาร์ตบอร์ด (ลากขอบหน้าเพื่อปรับขนาด)", icon: "crop", key: "Shift+O", session: "7", enabled: true, group: "paint", hint: "ลากจุดที่ขอบ/มุมหน้า · Shift = คงสัดส่วน · ตั้งเลขขนาดได้ที่แผงคุณสมบัติ" },
   { id: "measure", label: "วัดระยะ", icon: "ruler-measure", key: "Shift+I", session: "2", enabled: true, group: "paint" },
   { id: "shapeBuilder", label: "Shape Builder (ลากผ่านส่วนทับ = รวม · Alt+ลาก = ลบ)", icon: "shape", key: "Shift+M", session: "6b", enabled: true, group: "build", hint: "เลือกรูปทรงปิดตั้งแต่ 2 ชิ้นก่อน — เส้นประฟ้า = ส่วนที่แบ่งได้" },
   { id: "gradient", label: "ไล่สี", icon: "paint", key: "G", session: "6b", enabled: false, group: "build" },
@@ -106,9 +107,10 @@ export const EDITOR_PANELS: EditorPanel[] = [
 ];
 
 // ───────────── หมวดในแผงคุณสมบัติ (เรียงแบบ Illustrator) ─────────────
-export type PropSectionId = "transform" | "align" | "path" | "appearance" | "character" | "pathfinder" | "swatches" | "measure" | "factory";
+export type PropSectionId = "artboard" | "transform" | "align" | "path" | "appearance" | "character" | "pathfinder" | "swatches" | "measure" | "factory";
 export type PropSection = { id: PropSectionId; title: string; session: EditorSession; enabled: boolean; /** ตอนนี้ดูได้อย่างเดียว */ readOnly?: boolean; note?: string };
 export const PROP_SECTIONS: PropSection[] = [
+  { id: "artboard", title: "อาร์ตบอร์ด (ขนาดหน้า)", session: "7", enabled: true, note: "ตอนไม่ได้เลือกชิ้น หรือใช้เครื่องมืออาร์ตบอร์ด (Shift+O)" },
   { id: "transform", title: "ตำแหน่งและขนาด", session: "3a", enabled: true, note: "พิมพ์ค่าแล้วกด Enter · ย่อขยายนับจากมุมซ้ายบน" },
   { id: "align", title: "จัดชิด · กระจาย · จัดเรียง", session: "3a", enabled: true },
   { id: "path", title: "แก้เส้น · จุดโหนด", session: "6a", enabled: true },

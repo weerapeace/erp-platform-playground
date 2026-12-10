@@ -49,6 +49,8 @@ type Props = {
   onDrawLook?: (l: DrawLook) => void;
   /** เนื้อหมวดตัวอักษร (ฟอนต์/ขนาด/ระยะ — editor-view ประกอบให้ เพราะต้องรู้ว่ากำลังพิมพ์อยู่ไหม) */
   characterBody?: React.ReactNode;
+  /** อาร์ตบอร์ด (ไม่ได้เลือกชิ้น / เครื่องมืออาร์ตบอร์ด): ขนาดหน้า มม. + พอดีกับงาน/ที่เลือก */
+  artboard?: { wMm: number; hMm: number; onSize: (wMm: number, hMm: number) => void; onFitArt: () => void; onFitSel?: () => void } | null;
   pathEdit?: PathEdit | null;
   nodeSel?: string[];
   onNodeSel?: (keys: string[]) => void;
@@ -59,7 +61,7 @@ export const focusPropField = (field: "rotate" | "w") => window.dispatchEvent(ne
 
 const colorOf = (p: SceneItem["fill"]) => (p && p.kind === "color" ? p.v : p ? "ไล่สี" : null);
 
-export function PropSections({ scene, selection, missingFonts, rev, edit, style, onEditText, onFindReplace, paths, pathEdit, nodeSel = [], onNodeSel, onOutline, onTraceImage, drawLook, onDrawLook, characterBody, tools }: Props) {
+export function PropSections({ scene, selection, missingFonts, rev, edit, style, onEditText, onFindReplace, paths, pathEdit, nodeSel = [], onNodeSel, onOutline, onTraceImage, drawLook, onDrawLook, characterBody, tools, artboard }: Props) {
   const brandSwatches = useBrandSwatches(!!style);
   const [pick, setPick] = useState<string | null>(null);
   const [replTo, setReplTo] = useState("#1C1C1B");
@@ -112,6 +114,19 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
   })();
 
   const body: Record<PropSectionId, ReactNode> = {
+    artboard: !artboard ? null : (
+      <div className="space-y-1.5">
+        <div className="flex items-center gap-1.5">
+          <label className="flex min-w-0 flex-1 items-center gap-1"><span className="w-4 shrink-0 text-[11px] text-[#8A8984]">ก</span><StepInput value={Math.round(artboard.wMm * 100) / 100} step={1} min={1} unit="มม." className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="ความกว้างอาร์ตบอร์ด มม." onChange={(n) => n != null && n > 0 && artboard.onSize(n, artboard.hMm)} /></label>
+          <label className="flex min-w-0 flex-1 items-center gap-1"><span className="w-4 shrink-0 text-[11px] text-[#8A8984]">ส</span><StepInput value={Math.round(artboard.hMm * 100) / 100} step={1} min={1} unit="มม." className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="ความสูงอาร์ตบอร์ด มม." onChange={(n) => n != null && n > 0 && artboard.onSize(artboard.wMm, n)} /></label>
+        </div>
+        <div className="flex flex-wrap gap-1">
+          <Act icon="maximize" label="พอดีกับงานทั้งหมด" onClick={artboard.onFitArt} />
+          {artboard.onFitSel && <Act icon="crop" label="พอดีกับที่เลือก" onClick={artboard.onFitSel} />}
+        </div>
+        <p className="text-[10px] text-[#A8A7A1]">เปลี่ยนขนาดจากจุดกลาง · ชิ้นงานไม่ขยับ · ลากขอบหน้าได้ด้วยเครื่องมืออาร์ตบอร์ด (Shift+O) · Ctrl+Z ย้อนได้</p>
+      </div>
+    ),
     transform: !hasSel ? <Empty /> : (
       <>
         <div className="mb-2 flex items-center gap-2">
@@ -474,6 +489,7 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
   return (
     <div className="text-[12px]">
       {PROP_SECTIONS.map((s) => {
+        if (s.id === "artboard" && !artboard) return null;
         const isOpen = open[s.id] && s.enabled;
         return (
           <section key={s.id} className="border-t border-[#F1F0EC] first:border-t-0">

@@ -20,7 +20,7 @@ import { pointGrid, rulerStep, snapMove, snapPoints, snapTargets, type PointGrid
 import { hitTest, marqueeHits, renderItems, type View, type VectorScene } from "@/lib/vector-editor/scene";
 import { cloneSubs, node as pnode, reverseSub, transformSubs, type PNode, type SubPath } from "@/lib/vector-editor/path-model";
 
-export type CanvasTool = "select" | "direct" | "hand" | "zoom" | "measure" | DrawShape | "eyedropper" | "text" | "pen" | "anchor" | "scissors" | "knife" | "shapeBuilder";
+export type CanvasTool = "select" | "direct" | "hand" | "zoom" | "measure" | DrawShape | "eyedropper" | "text" | "pen" | "anchor" | "scissors" | "knife" | "shapeBuilder" | "artboard";
 /** เส้นที่กำลังแก้จุด (เซสชัน 6a): พิกัดในชิ้น + เมทริกซ์ ชิ้น → เอกสาร */
 export type PathEdit = { vid: string; subs: SubPath[]; m: Mat };
 const NODE_TOOLS = new Set<CanvasTool>(["direct", "anchor", "scissors", "pen"]);
@@ -49,6 +49,8 @@ function anchorTargets(sc: VectorScene, keep: (it: VectorScene["items"][number])
   return out;
 }
 const RULER = 18;
+/** จุดจับอาร์ตบอร์ด: (0=ซ้าย/บน · 1=กลาง · 2=ขวา/ล่าง) */
+const AB_HANDLES: [number, number][] = [[0, 0], [1, 0], [2, 0], [2, 1], [2, 2], [1, 2], [0, 2], [0, 1]];
 export const ZOOM_MIN_PCT = 1;
 export const ZOOM_MAX_PCT = 6400;
 const SETTLE_MS = 120;
@@ -92,6 +94,8 @@ type Props = {
   rulers?: boolean;
   /** Live Corners: ลากจุดมุมของสี่เหลี่ยมที่เลือก → รัศมีมุม (หน่วยของสี่เหลี่ยมเอง) · key = รวม undo ทั้งการลาก */
   onCorner?: (vid: string, r: number, key: string) => void;
+  /** เครื่องมืออาร์ตบอร์ด: ลากขอบหน้าเสร็จ → กรอบหน้าใหม่ (พิกัดเอกสาร) */
+  onArtboard?: (box: Box) => void;
   guides?: Guides;
   onGuides?: (g: Guides) => void;
   darkBg?: boolean;
@@ -152,6 +156,7 @@ type Drag =
   | { kind: "pinch"; d: number; mx: number; my: number; s: number; tx: number; ty: number }
   | { kind: "node"; x: number; y: number; vid: string; keys: string[]; handle: { si: number; ni: number; side: "i" | "o" } | null; base: SubPath[]; preview: SubPath[] | null; alt: boolean; ptG?: PointGrid | null; ptHit?: [number, number] | null }
   | { kind: "pen"; idx: number }
+  | { kind: "artboard"; h: number; x: number; y: number; box0: Box; box: Box; started: boolean }
   | { kind: "corner"; vid: string; iS: Mat; cx: number; cy: number; sx: number; sy: number; max: number; r: number; key: string; started: boolean; x: number; y: number; mm: number }
   | { kind: "guide"; axis: "x" | "y"; at: number; idx: number | null; over: boolean }
   | { kind: "knife"; pts: [number, number][]; /** Shape Builder (ไม่ใช่มีด) */ sb?: boolean; alt?: boolean };
@@ -521,7 +526,21 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     drawNodes(ctx, d);
     drawPen(ctx);
     drawCorners(ctx, d);
+    drawArtboard(ctx, d);
     drawGuidesRulers(ctx, d);
+  }
+
+  /** เครื่องมืออาร์ตบอร์ด: กรอบหน้า + จุดจับ 8 จุด + ป้ายขนาด มม. */
+  function drawArtboard(ctx: CanvasRenderingContext2D, d: Drag | null) {
+    const sc = props.current.scene;
+    if (!sc || props.current.tool !== "artboard") return;
+    const v = view.current, b = d?.kind === "artboard" ? d.box : sc.page;
+    const s = [b[0] * v.s + v.tx, b[1] * v.s + v.ty, b[2] * v.s + v.tx, b[3] * v.s + v.ty];
+    ctx.save(); ctx.setLineDash(d?.kind === "artboard" ? [5, 4] : []); ctx.strokeStyle = SEL; ctx.lineWidth = 1.5;
+    ctx.strokeRect(s[0], s[1], s[2] - s[0], s[3] - s[1]); ctx.setLineDash([]);
+    for (const [x, y] of artboardHandles(b)) { ctx.fillStyle = "#fff"; ctx.fillRect(x - 4, y - 4, 8, 8); ctx.strokeStyle = SEL; ctx.lineWidth = 1; ctx.strokeRect(x - 4, y - 4, 8, 8); }
+    pill(ctx, `อาร์ตบอร์ด ${fmtMm((b[2] - b[0]) * sc.mmPerUnit)} × ${fmtMm((b[3] - b[1]) * sc.mmPerUnit)} มม.`, (s[0] + s[2]) / 2, s[1] - 26);
+    ctx.restore();
   }
 
   /** Live Corners: จุดวงกลมในมุมสี่เหลี่ยม (แบบ Illustrator) + ป้ายรัศมีตอนลาก */
@@ -663,6 +682,12 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     ctx.restore();
   }
   const screenM = (m: Mat): Mat => { const v = view.current; return mul([v.s, 0, 0, v.s, v.tx, v.ty], m); };
+  /** จุดจับ 8 จุดของกรอบหน้า (จอ) — ลำดับตาม AB_HANDLES */
+  const artboardHandles = (b0?: Box): [number, number][] => {
+    const sc = props.current.scene; if (!sc) return [];
+    const v = view.current, b = b0 ?? sc.page;
+    return AB_HANDLES.map(([mx, my]) => [(b[0] + ((b[2] - b[0]) * mx) / 2) * v.s + v.tx, (b[1] + ((b[3] - b[1]) * my) / 2) * v.s + v.ty]);
+  };
   /** Live Corners: สี่เหลี่ยม (rect) ที่เลือกอยู่ชิ้นเดียว + ใหญ่พอบนจอ → ตำแหน่งจุดมุม 4 จุด (จอ) */
   const cornerInfo = () => {
     const p = props.current, sc = p.scene;
@@ -894,6 +919,11 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
         if ((ix >= 0 || iy >= 0) && hitAt(pt.x, pt.y) < 0) { drag.current = ix >= 0 ? { kind: "guide", axis: "x", at: g.x[ix], idx: ix, over: false } : { kind: "guide", axis: "y", at: g.y[iy], idx: iy, over: false }; requestUi(); return; }
       }
     }
+    if (tool === "artboard") {
+      const k = artboardHandles().findIndex(([x, y]) => Math.hypot(x - pt.x, y - pt.y) <= (touch ? 14 : 8));
+      if (k >= 0 && props.current.onArtboard) { drag.current = { kind: "artboard", h: k, x: pt.x, y: pt.y, box0: [...sc.page] as Box, box: [...sc.page] as Box, started: false }; requestUi(); }
+      return;
+    }
     if (tool === "zoom") { drag.current = { kind: "marquee", x: pt.x, y: pt.y, cx: pt.x, cy: pt.y, add: false, zoom: true }; return; }
     if (tool === "measure") { drag.current = { kind: "measure", x: pt.x, y: pt.y, cx: pt.x, cy: pt.y }; return; }
     if (tool === "eyedropper") {
@@ -1081,6 +1111,20 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     }
     if (d.kind === "pan") { setView({ ...view.current, tx: d.tx + pt.x - d.x, ty: d.ty + pt.y - d.y }); return; }
     if (d.kind === "marquee" || d.kind === "measure") { d.cx = pt.x; d.cy = pt.y; requestUi(); return; }
+    if (d.kind === "artboard") {
+      if (!d.started && Math.hypot(pt.x - d.x, pt.y - d.y) < 2) return;
+      d.started = true;
+      const v = view.current, dx = (pt.x - d.x) / v.s, dy = (pt.y - d.y) / v.s, b = [...d.box0] as Box;
+      const [mx, my] = AB_HANDLES[d.h];
+      if (mx === 0) b[0] = Math.min(b[0] + dx, b[2] - 1e-3); else if (mx === 2) b[2] = Math.max(b[2] + dx, b[0] + 1e-3);
+      if (my === 0) b[1] = Math.min(b[1] + dy, b[3] - 1e-3); else if (my === 2) b[3] = Math.max(b[3] + dy, b[1] + 1e-3);
+      if (e.shiftKey && mx !== 1 && my !== 1) { // มุม + Shift = คงสัดส่วน
+        const r = (d.box0[2] - d.box0[0]) / (d.box0[3] - d.box0[1]), w = b[2] - b[0], h = b[3] - b[1];
+        if (w / h > r) { const nh = w / r; if (my === 0) b[1] = b[3] - nh; else b[3] = b[1] + nh; } else { const nw = h * r; if (mx === 0) b[0] = b[2] - nw; else b[2] = b[0] + nw; }
+      }
+      d.box = b; requestUi();
+      return;
+    }
     if (d.kind === "corner") {
       if (!d.started && Math.hypot(pt.x - d.x, pt.y - d.y) < 2) return;
       d.started = true;
@@ -1172,6 +1216,7 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     if (d.kind === "xf") { if (d.started) endXf(true); else { drag.current = null; requestUi(); } return; }
     if (d.kind === "measure") { drag.current = null; requestUi(); return; }
     if (d.kind === "corner") { drag.current = null; requestUi(); return; }
+    if (d.kind === "artboard") { drag.current = null; requestUi(); if (d.started) props.current.onArtboard?.(d.box); return; }
     if (d.kind === "guide") {
       drag.current = null; requestUi();
       const g = props.current.guides ?? { x: [], y: [] };

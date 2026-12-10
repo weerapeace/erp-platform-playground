@@ -88,8 +88,8 @@ export class VectorScene {
   readonly doc: Document;
   readonly svg: SVGSVGElement;
   readonly width: number; readonly height: number; readonly mmPerUnit: number;
-  /** กรอบหน้า (viewBox) ในพิกัดเอกสาร */
-  readonly page: Box;
+  /** กรอบหน้า (viewBox) ในพิกัดเอกสาร — เปลี่ยนได้ด้วย setPage (ปรับขนาดอาร์ตบอร์ด) */
+  page: Box;
   root: SceneNode;
   items: SceneItem[] = [];
   nodes = new Map<string, SceneNode>();
@@ -392,6 +392,24 @@ export class VectorScene {
   }
 
   // ───────────── อ่านข้อมูล ─────────────
+  /** ปรับขนาดอาร์ตบอร์ด: เขียน viewBox + width/height (มม.) ใหม่ — ชิ้นงานอยู่ที่เดิม · คืนค่าเดิมไว้ทำ undo */
+  setPage(b: Box): { viewBox: string | null; width: string | null; height: string | null } {
+    const prev = { viewBox: this.svg.getAttribute("viewBox"), width: this.svg.getAttribute("width"), height: this.svg.getAttribute("height") };
+    const r = (v: number) => String(Math.round(v * 1000) / 1000);
+    const w = Math.max(b[2] - b[0], 1e-3), h = Math.max(b[3] - b[1], 1e-3);
+    this.svg.setAttribute("viewBox", `${r(b[0])} ${r(b[1])} ${r(w)} ${r(h)}`);
+    this.svg.setAttribute("width", `${r(w * this.mmPerUnit)}mm`);
+    this.svg.setAttribute("height", `${r(h * this.mmPerUnit)}mm`);
+    this.page = [b[0], b[1], b[0] + w, b[1] + h];
+    return prev;
+  }
+  /** คืนค่าหน้าเดิม (undo ของ setPage) */
+  restorePage(prev: { viewBox: string | null; width: string | null; height: string | null }): void {
+    for (const k of ["viewBox", "width", "height"] as const) { const v = prev[k]; if (v == null) this.svg.removeAttribute(k); else this.svg.setAttribute(k, v); }
+    const vb = (prev.viewBox ?? "").split(/[s,]+/).map(Number);
+    if (vb.length === 4 && vb.every(Number.isFinite)) this.page = [vb[0], vb[1], vb[0] + vb[2], vb[1] + vb[3]];
+  }
+
   /** จุดยึดของชิ้น (พิกัดเอกสาร · x,y สลับกัน) — ใช้ดูดติดจุด · รูป/ข้อความ = มุม 4 + กลาง */
   anchorsOf(it: SceneItem, out: number[], max = Infinity): void {
     const el = this.node(it.vid)?.el, tag = el ? localName(el) : "";

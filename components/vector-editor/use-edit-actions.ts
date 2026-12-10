@@ -431,6 +431,14 @@ export function useEditActions({ scene, history, refresh, selection, setSelectio
     return vid;
   }, [scene, selection, isolate, insertNodes, setSelection, toast]);
 
-  return { placeImage, cornerMm, setCornerMm, transformBy, setBoxMm, rotate, scalePct, flip, align, distribute, remove, duplicate, copy, paste, group, ungroup, arrange, drawShape, selectSame, hasClip: () => clip.current.length > 0 };
+  /** ปรับขนาดอาร์ตบอร์ด (กรอบหน้า) — ย้อนกลับได้ · ชิ้นงานไม่ขยับ */
+  const resizeArtboard = useCallback((b: Box, label = "ปรับขนาดอาร์ตบอร์ด") => {
+    if (!scene) return;
+    if (!(b[2] - b[0] > 0) || !(b[3] - b[1] > 0)) return;
+    let prev: ReturnType<VectorScene["setPage"]> | null = null;
+    history.run({ label, do: () => { prev = scene.setPage(b); refresh(); }, undo: () => { if (prev) scene.restorePage(prev); refresh(); } });
+  }, [scene, history, refresh]);
+
+  return { resizeArtboard, placeImage, cornerMm, setCornerMm, transformBy, setBoxMm, rotate, scalePct, flip, align, distribute, remove, duplicate, copy, paste, group, ungroup, arrange, drawShape, selectSame, hasClip: () => clip.current.length > 0 };
 }
 

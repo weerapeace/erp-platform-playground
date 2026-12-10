@@ -52,7 +52,7 @@ import type { VTreeNode } from "@/lib/vector-editor/import-svg";
 import { VectorScene, type SceneNode } from "@/lib/vector-editor/scene";
 import { CommandHistory } from "@/lib/vector-editor/command-history";
 import { EDITOR_SHORTCUTS, matchShortcut, shortcutLabel } from "@/lib/vector-editor/shortcuts";
-import { boxEmpty, matScale } from "@/lib/vector-editor/geometry";
+import { boxEmpty, matScale, type Box } from "@/lib/vector-editor/geometry";
 import { VectorUploadBox } from "@/components/vector-editor/upload-box";
 import { VectorEditModal } from "@/components/vector-editor/edit-modal";
 import { VectorImage } from "@/components/vector-editor/vector-image";
@@ -99,7 +99,7 @@ const BG_STYLE: Record<Bg, React.CSSProperties> = {
 };
 const parseBg = (v: unknown): Bg | null => (BG_LIST.some((b) => b.key === v) ? (v as Bg) : null);
 const parseWheel = (v: unknown): WheelMode | null => (v === "zoom" || v === "pan" ? v : null);
-const CANVAS_TOOLS: CanvasTool[] = ["select", "direct", "hand", "zoom", "measure", "rect", "ellipse", "line", "polygon", "eyedropper", "text", "pen", "anchor", "scissors", "knife", "shapeBuilder"];
+const CANVAS_TOOLS: CanvasTool[] = ["artboard", "select", "direct", "hand", "zoom", "measure", "rect", "ellipse", "line", "polygon", "eyedropper", "text", "pen", "anchor", "scissors", "knife", "shapeBuilder"];
 const isCanvasTool = (t: string): t is CanvasTool => (CANVAS_TOOLS as string[]).includes(t);
 const ZOOM_PRESETS = [25, 50, 100, 200, 400, 800];
 const H3 = "text-[11px] font-semibold uppercase tracking-wide text-[#8A8984]";
@@ -351,6 +351,17 @@ export function VectorEditorView({ id }: { id: string }) {
     if (layout.icons || !layout.open.props) setLayout({ ...layout, icons: false, open: { ...layout.open, props: true } });
     requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector('[data-dock-panel="props"]')?.scrollIntoView({ block: "nearest", behavior: "smooth" })));
   };
+  // อาร์ตบอร์ด: ขนาดหน้า (มม.) · พอดีกับงานทั้งหมด / ที่เลือก (Illustrator: Fit to Artwork Bounds / Selected Art)
+  const artboardCtl = scene && canEdit && !file?.deleted_at && (!selection.length || tool === "artboard") ? (() => {
+    const pg = scene.page, mm = scene.mmPerUnit;
+    const fitTo = (b: Box, label: string) => { if (boxEmpty(b)) { toast.info("ไม่มีชิ้นงานให้พอดี"); return; } edit.resizeArtboard(b, label); };
+    return {
+      wMm: (pg[2] - pg[0]) * mm, hMm: (pg[3] - pg[1]) * mm,
+      onSize: (wMm: number, hMm: number) => { const cx = (pg[0] + pg[2]) / 2, cy = (pg[1] + pg[3]) / 2, w = wMm / mm, h = hMm / mm; edit.resizeArtboard([cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2], `อาร์ตบอร์ด ${Math.round(wMm * 10) / 10}×${Math.round(hMm * 10) / 10} มม.`); },
+      onFitArt: () => fitTo(scene.boxOfMany(scene.root.children.filter((n) => !n.effHidden).map((n) => n.vid)), "อาร์ตบอร์ดพอดีกับงาน"),
+      onFitSel: selection.length ? () => fitTo(scene.boxOfMany(selection), "อาร์ตบอร์ดพอดีกับที่เลือก") : undefined,
+    };
+  })() : null;
   const finishText = () => {
     const t = textEditRef.current;
     if (!t) return;
@@ -631,6 +642,7 @@ export function VectorEditorView({ id }: { id: string }) {
         case "tool.anchor": if (canEdit) setTool("anchor"); break;
         case "tool.scissors": if (canEdit) setTool("scissors"); break;
         case "tool.shapeBuilder": if (canEdit) setTool("shapeBuilder"); break;
+        case "tool.artboard": if (canEdit) setTool("artboard"); break;
         case "text.outline": if (canEdit) outlineRef.current(); break;
         case "path.join": if (canEdit) pathsRef.current.join(); break;
         case "path.compound": if (canEdit) pathsRef.current.makeCompound(); break;
@@ -768,7 +780,7 @@ export function VectorEditorView({ id }: { id: string }) {
           onText={(text) => setTextEdit((t) => (t ? { ...t, spec: { ...t.spec, text } } : t))} onDone={() => { finishText(); afterDraw(); }} />
       )}
       {scene ? (
-        <VectorCanvas ref={canvasApi} scene={scene} rev={rev} selection={selection} hover={hover} tool={tool} isolate={isolate} wheelMode={wheelMode} snap={snapOn} rulers={rulersOn} onCorner={canEdit && !file?.deleted_at ? (vid, r, key) => { const el = scene?.node(vid)?.el; if (!scene || !el) return; edit.setCornerMm([vid], Math.round(r * scene.mmPerUnit * matScale(scene.ctm(el)) * 100) / 100, key); } : undefined} guides={guides} onGuides={setGuides}
+        <VectorCanvas ref={canvasApi} scene={scene} rev={rev} selection={selection} hover={hover} tool={tool} isolate={isolate} wheelMode={wheelMode} snap={snapOn} rulers={rulersOn} onArtboard={canEdit && !file?.deleted_at ? (b) => edit.resizeArtboard(b) : undefined} onCorner={canEdit && !file?.deleted_at ? (vid, r, key) => { const el = scene?.node(vid)?.el; if (!scene || !el) return; edit.setCornerMm([vid], Math.round(r * scene.mmPerUnit * matScale(scene.ctm(el)) * 100) / 100, key); } : undefined} guides={guides} onGuides={setGuides}
           darkBg={bg === "dark" || bg === "mid"} phone={phone} pageLabel={page?.name || `อาร์ตบอร์ด ${pageIdx + 1}`} markers={markers}
           onSelect={(vids, mode) => setSelection((s) => mode === "set" ? vids : mode === "add" ? [...new Set([...s, ...vids])] : vids.reduce((acc, v) => (acc.includes(v) ? acc.filter((x) => x !== v) : [...acc, v]), s))}
           onHover={setHover}
@@ -880,7 +892,7 @@ export function VectorEditorView({ id }: { id: string }) {
         }} />
     </div>
   ) : null;
-  const propsPanel = <PropSections scene={scene} selection={selection} missingFonts={unresolved} rev={rev} edit={canEdit && !file?.deleted_at ? edit : null}
+  const propsPanel = <PropSections artboard={artboardCtl} scene={scene} selection={selection} missingFonts={unresolved} rev={rev} edit={canEdit && !file?.deleted_at ? edit : null}
     style={canEdit && !file?.deleted_at ? style : null}
     paths={canEdit && !file?.deleted_at ? paths : null} pathEdit={pathEdit} nodeSel={nodeSel} onNodeSel={setNodeSel} onEditText={(vid) => { const b = scene?.boxOfMany([vid]); if (b) onTextAt({ x: b[0], y: b[3] }, vid); }} characterBody={characterBody} onFindReplace={() => setFindOpen(true)} onOutline={canEdit && !file?.deleted_at ? outlineSel : undefined} drawLook={drawLook} onDrawLook={setDrawLook} onTraceImage={tools.selImage ? () => { void trace.openFor(tools.selImage!, null); } : undefined} tools={canEdit && !file?.deleted_at ? tools : null} />;
 
