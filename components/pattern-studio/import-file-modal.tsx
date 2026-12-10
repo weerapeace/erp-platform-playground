@@ -4,9 +4,10 @@
  *   แท็บ 1 ไฟล์ในเครื่อง: .ai · .eps · .pdf · .svg · .dxf (เลือก / ลากมาวาง)
  *   แท็บ 2 ตั๋วงานช่าง Pattern: ตั๋วของ SKU เดียวกันขึ้นก่อน → ไฟล์เวกเตอร์ในโฟลเดอร์ Drive ของตั๋ว → ดึงทีละท่อน 4MB (/api/pattern-tickets/[id]/files)
  *   แท็บ 3 สตูดิโอแพทเทิร์น: โปรเจกต์ที่บันทึกไว้ → ติ๊กชิ้นที่เอา (พร้อมตะเข็บระหว่างชิ้นที่เลือก)
+ *     ปุ่ม "ค้นไฟล์ทุกตั๋ว" = ค้นชื่อไฟล์ข้ามตั๋ว (/api/pattern-tickets/files-search · เจ้าของขอ 2026-12-10)
  *   ได้ไฟล์แล้ว → onFile (หน้าแม่ส่ง .dxf ไป DxfModal · ที่เหลือไป fabric-lay PatternImportModal ให้เลือกชิ้นบนภาพ)
  *   ไม่บันทึกอะไรเอง — ชิ้นลงกระดานแล้วย้อนกลับได้ด้วยปุ่มย้อนของกระดาน (Ctrl+Z)
- * ใช้ที่: components/pattern-studio (ปุ่ม "นำเข้าไฟล์")
+ * ใช้ที่: components/pattern-studio (ปุ่ม "นำเข้าไฟล์") · components/fabric-lay/pattern-editor (ปุ่ม "ดึงจากตั๋วช่าง / Drive / สตูดิโอ" · dest="แบบตัด")
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ERPModal } from "@/components/modal";
@@ -54,15 +55,18 @@ async function downloadTicketFile(ticketId: string, f: TFile, onPct: (p: number)
   return new File(parts as BlobPart[], f.name);
 }
 
-export function ImportFileModal({ open, skuCode, onClose, onFile, onProject }: {
+export function ImportFileModal({ open, skuCode, onClose, onFile, onProject, initialTab = "local", dest }: {
   open: boolean;
+  /** แท็บที่เปิดก่อน (ค่าเริ่มต้น = ไฟล์ในเครื่อง) */ initialTab?: "local" | "ticket" | "studio";
+  /** ปลายทางที่ชิ้นจะไปลง (ไม่ส่ง = "กระดาน") เช่น "แบบตัด" */ dest?: string;
   /** SKU ของงานนี้ (ถ้ามี) — ใช้เรียงตั๋ว/โปรเจกต์ของ SKU เดียวกันขึ้นก่อน */ skuCode?: string | null;
   onClose: () => void;
   /** ได้ไฟล์แล้ว (from = ข้อความบอกแหล่ง เช่น "ตั๋ว PT-0012") */ onFile: (file: File, from: string) => void;
   /** เลือกชิ้นจากโปรเจกต์สตูดิโอแล้ว */ onProject: (pick: ProjectPick) => void;
 }) {
   const t = useT();
-  const [tab, setTab] = useState<"local" | "ticket" | "studio">("local");
+  const [tab, setTab] = useState<"local" | "ticket" | "studio">(initialTab);
+  const destTh = dest ?? "กระดาน";
   const [err, setErr] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
@@ -81,6 +85,33 @@ export function ImportFileModal({ open, skuCode, onClose, onFile, onProject }: {
   const [files, setFiles] = useState<TFile[] | null>(null);
   const [fErr, setFErr] = useState<string | null>(null);
   const [dl, setDl] = useState<{ id: string; pct: number } | null>(null);
+  // ค้นไฟล์ทุกตั๋ว (ข้ามตั๋ว)
+  const [allMode, setAllMode] = useState(false);
+  const [hits, setHits] = useState<{ ticket: Pick<Ticket, "id" | "ticket_no" | "title" | "sku_code">; file: TFile }[] | null>(null);
+  const [hErr, setHErr] = useState<string | null>(null);
+  useEffect(() => {
+    if (!open || tab !== "ticket" || !allMode) return;
+    let live = true;
+    const h = setTimeout(async () => {
+      setHErr(null); setHits(null);
+      const res = await apiFetch(`/api/pattern-tickets/files-search${tq.trim() ? `?q=${encodeURIComponent(tq.trim())}` : ""}`).catch(() => null);
+      const j = res ? await res.json().catch(() => ({})) : {};
+      if (!live) return;
+      if (!res?.ok) { setHErr(res?.status === 403 ? t("คุณไม่มีสิทธิ์ดูตั๋วงานช่าง Pattern", "You can't view pattern tickets") : j.error || t("ค้นไฟล์ไม่สำเร็จ", "Search failed")); setHits([]); return; }
+      setHits((j.data ?? []) as NonNullable<typeof hits>);
+    }, tq ? 400 : 0);
+    return () => { live = false; clearTimeout(h); };
+  }, [open, tab, tq, allMode, t]);
+  const hitRows = useMemo(() => [...(hits ?? [])].sort((a, b) => rankSku(b.ticket.sku_code, skuCode ?? null) - rankSku(a.ticket.sku_code, skuCode ?? null)), [hits, skuCode]);
+  const pickHit = async (h: { ticket: Pick<Ticket, "id" | "ticket_no" | "title" | "sku_code">; file: TFile }) => {
+    if (dl) return;
+    setDl({ id: h.file.id, pct: 0 }); setHErr(null);
+    try {
+      const file = await downloadTicketFile(h.ticket.id, h.file, (pct) => setDl({ id: h.file.id, pct }));
+      onFile(file, t(`ตั๋ว ${h.ticket.ticket_no ?? h.ticket.title}`, `Ticket ${h.ticket.ticket_no ?? h.ticket.title}`));
+    } catch (e) { setHErr(e instanceof Error ? e.message : t("ดึงไฟล์ไม่สำเร็จ", "Download failed")); }
+    finally { setDl(null); }
+  };
   useEffect(() => {
     if (!open || tab !== "ticket" || ticket) return;
     let live = true;
@@ -158,12 +189,12 @@ export function ImportFileModal({ open, skuCode, onClose, onFile, onProject }: {
 
   return (
     <ERPModal open={open} onClose={onClose} size="lg" title={t("นำเข้าไฟล์แพทเทิร์น", "Import a pattern file")}
-      description={t("เลือกแหล่งไฟล์ แล้วเลือกชิ้นที่จะเอาเข้ากระดาน — ยังไม่วางอะไรจนกว่าจะกดยืนยัน", "Pick a source, then choose which pieces to bring in — nothing is placed until you confirm")}
+      description={t(`เลือกแหล่งไฟล์ แล้วเลือกชิ้นที่จะเอาเข้า${destTh} — ยังไม่วางอะไรจนกว่าจะกดยืนยัน`, "Pick a source, then choose which pieces to bring in — nothing is placed until you confirm")}
       footer={tab === "studio" && proj ? (
         <div className="flex w-full items-center justify-between gap-2">
           <span className="text-xs text-slate-500">{t(`เลือก ${pickPids.size} จาก ${proj.pieces.length} ชิ้น`, `${pickPids.size} of ${proj.pieces.length} pieces`)}</span>
           <button type="button" disabled={!pickPids.size} onClick={confirmProject} className="h-9 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-40" data-import-project-confirm>
-            {t(`เพิ่ม ${pickPids.size} ชิ้นเข้ากระดาน`, `Add ${pickPids.size} pieces`)}
+            {t(`เพิ่ม ${pickPids.size} ชิ้นเข้า${destTh}`, `Add ${pickPids.size} pieces`)}
           </button>
         </div>
       ) : undefined}>
@@ -188,8 +219,28 @@ export function ImportFileModal({ open, skuCode, onClose, onFile, onProject }: {
 
         {tab === "ticket" && !ticket && (
           <div className="space-y-2" data-import-tickets>
-            {search(tq, setTq, t("ค้นเลขตั๋ว · ชื่องาน · SKU · ช่าง", "Search ticket no. · title · SKU · assignee"))}
-            {tErr ? <ErrorState title={tErr} /> : !tickets ? <LoadingState /> : !ticketRows.length ? <EmptyState title={t("ไม่พบตั๋วงาน", "No tickets found")} /> : (
+            <div className="flex gap-2">
+              <div className="min-w-0 flex-1">{search(tq, setTq, allMode ? t("ค้นชื่อไฟล์ · เลขตั๋ว · SKU", "Search file name · ticket no. · SKU") : t("ค้นเลขตั๋ว · ชื่องาน · SKU · ช่าง", "Search ticket no. · title · SKU · assignee"))}</div>
+              <div className="inline-flex shrink-0 rounded-lg border border-slate-200 p-0.5 text-xs" role="group">
+                <button type="button" aria-pressed={!allMode} onClick={() => setAllMode(false)} className={`h-8 rounded-md px-2.5 ${!allMode ? "bg-blue-50 font-medium text-blue-700" : "text-slate-600 hover:bg-slate-50"}`}>{t("ทีละตั๋ว", "By ticket")}</button>
+                <button type="button" aria-pressed={allMode} onClick={() => setAllMode(true)} className={`h-8 rounded-md px-2.5 ${allMode ? "bg-blue-50 font-medium text-blue-700" : "text-slate-600 hover:bg-slate-50"}`}>{t("ค้นไฟล์ทุกตั๋ว", "All files")}</button>
+              </div>
+            </div>
+            {allMode ? (hErr ? <ErrorState title={hErr} /> : !hits ? <LoadingState label={t("กำลังค้นในโฟลเดอร์ Drive ของทุกตั๋ว…", "Searching every ticket folder…")} /> : !hitRows.length ? <EmptyState title={t("ไม่พบไฟล์ AI · EPS · PDF · SVG · DXF", "No AI · EPS · PDF · SVG · DXF files found")} /> : (
+              <div className="max-h-[50vh] space-y-1.5 overflow-y-auto pr-1">
+                {hitRows.map((h) => (
+                  <button key={`${h.ticket.id}:${h.file.id}`} type="button" onClick={() => void pickHit(h)} disabled={!!dl} className={row}>
+                    <FileTypeIcon ext={h.file.ext} size={22} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-slate-800">{h.file.name}</span>
+                      <span className="block truncate text-xs text-slate-500">{[h.ticket.ticket_no, h.ticket.title, h.ticket.sku_code].filter(Boolean).join(" · ")}</span>
+                    </span>
+                    {rankSku(h.ticket.sku_code, skuCode ?? null) > 0 && <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">{t("SKU เดียวกัน", "Same SKU")}</span>}
+                    <span className="shrink-0 text-xs text-slate-500">{dl?.id === h.file.id ? t(`กำลังดึง ${dl.pct}%`, `Downloading ${dl.pct}%`) : fmtSize(h.file.size)}</span>
+                  </button>
+                ))}
+              </div>
+            )) : tErr ? <ErrorState title={tErr} /> : !tickets ? <LoadingState /> : !ticketRows.length ? <EmptyState title={t("ไม่พบตั๋วงาน", "No tickets found")} /> : (
               <div className="max-h-[50vh] space-y-1.5 overflow-y-auto pr-1">
                 {ticketRows.map((tk) => {
                   const same = rankSku(tk.sku_code, skuCode ?? null) > 0;

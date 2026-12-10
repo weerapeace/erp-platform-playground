@@ -30,7 +30,12 @@ import { Popover } from "@/components/popover";
 import { ToggleSwitch } from "@/components/toggle-switch";
 import { RecordFilesField, uploadRecordFile } from "@/components/record-files";
 import { useUserPref } from "@/lib/use-user-pref";
-import { API, HOME, api, shrinkToJpeg, studioThumbUrl, uploadImage, useLeaveGuard, type Pattern } from "./shared";
+import { API, HOME, api, shrinkToJpeg, uploadImage, useLeaveGuard, type Pattern } from "./shared";
+import dynamic from "next/dynamic";
+import type { ProjectPiece } from "@/lib/pattern-project";
+
+// ป๊อป "นำเข้าไฟล์" ตัวกลาง (ไฟล์ในเครื่อง · ตั๋วงานช่าง Pattern/Drive · สตูดิโอแพทเทิร์น) — โหลดเมื่อกด
+const ImportFileModal = dynamic(() => import("@/components/pattern-studio/import-file-modal").then((m) => m.ImportFileModal), { ssr: false });
 
 type Doc = { name: string; note: string; bag_views: BagView[]; pieces: LayPiece[]; sizes: LaySize[]; hardware: LayHardware | null; groups: LayGroup[] };
 const r1 = (n: number) => Math.round(n * 10) / 10;
@@ -48,7 +53,8 @@ export function PatternEditor({ id }: { id: string }) {
   const [busy, setBusy] = useState<string | null>(null);
   const past = useRef<Doc[]>([]), future = useRef<Doc[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
-  const [studio, setStudio] = useState(false);
+  const [srcOpen, setSrcOpen] = useState(false);      // ป๊อปดึงจากตั๋วช่าง / Drive / สตูดิโอ
+  const [importFrom, setImportFrom] = useState<string | null>(null);   // แหล่งของไฟล์ที่กำลังเลือกชิ้น (จดลงโน้ตชิ้น)
   const [importFile, setImportFile] = useState<File | null>(null);
   const [copyOpen, setCopyOpen] = useState(false);
   const [cur, setCur] = useState("");          // ไซส์ที่เปิดอยู่ (key)
@@ -299,7 +305,7 @@ export function PatternEditor({ id }: { id: string }) {
             <div className="flex flex-wrap gap-2">
               <button type="button" onClick={() => void addRect()} className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-sm hover:bg-slate-50"><Icon value="i:square" /> ชิ้นสี่เหลี่ยม</button>
               <button type="button" onClick={() => fileRef.current?.click()} className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-sm hover:bg-slate-50"><Icon name="upload" /> โยนไฟล์ (AI · PDF · DXF/CLO3D · SVG · PNG)</button>
-              <button type="button" onClick={() => setStudio(true)} className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 text-sm font-medium text-indigo-700 hover:bg-indigo-100"><Icon value="i:layout-grid" /> ดึงจากสตูดิโอแพทเทิร์น</button>
+              <button type="button" onClick={() => setSrcOpen(true)} className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3 text-sm font-medium text-indigo-700 hover:bg-indigo-100"><Icon value="i:folder-down" /> ดึงจากตั๋วช่าง / Drive / สตูดิโอ</button>
               <input ref={fileRef} type="file" accept=".ai,.pdf,.dxf,.svg,image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void openFile(f); }} />
             </div>
           )}
@@ -377,10 +383,13 @@ export function PatternEditor({ id }: { id: string }) {
       {askNode}
       <PatternImportModal file={importFile} sizeLabel={curLabel} room={MAX_PIECES - doc.pieces.length}
         takenBodies={shown.filter((p) => p.part === "front" || p.part === "back").length}
-        onClose={() => setImportFile(null)} onImport={(ps) => { setImportFile(null); addPieces(ps); }} />
+        onClose={() => { setImportFile(null); setImportFrom(null); }}
+        onImport={(ps) => { setImportFile(null); addPieces(importFrom ? ps.map((p) => ({ ...p, note: p.note ? p.note : importFrom.slice(0, 300) })) : ps); setImportFrom(null); }} />
       <CopySizeModal open={copyOpen} sizes={tabs.filter((s) => s.key !== cur)} counts={Object.fromEntries(tabs.map((s) => [s.key, piecesOfSize(doc.pieces, s.key).length]))} target={curLabel}
         onClose={() => setCopyOpen(false)} onCopy={(src, pct) => { setCopyOpen(false); copyFrom(src, pct); }} />
-      <StudioImport open={studio} onClose={() => setStudio(false)} onImport={(ps) => { setStudio(false); addPieces(ps); }} />
+      {srcOpen && <ImportFileModal open initialTab="ticket" dest="แบบตัด" skuCode={row.parent_code ?? null} onClose={() => setSrcOpen(false)}
+        onFile={(file, from) => { setSrcOpen(false); setImportFrom(from.startsWith("ตั๋ว") ? `จาก${from}` : null); void openFile(file); }}
+        onProject={(pick) => { setSrcOpen(false); const ps = studioToLay(pick.pieces, `จากแพทเทิร์น ${pick.name}`); if (ps.length) addPieces(ps); else toast.warning("ไม่มีชิ้นที่อ่านได้"); }} />}
     </div>
   );
 }
@@ -514,91 +523,16 @@ function PieceRow({ p, code, letter, ro, groups, onChange, onRemove, onDup, onNe
   );
 }
 
-type StudioRow = { id: string; pattern_no: string; name: string; sku_code: string | null; piece_count: number; thumb: string | null };
-type StudioPiece = { pid: string; name: string; count: number; allow: number; shape: unknown; holes?: unknown[] };
-
-/** ดึงชิ้นจากแพทเทิร์นในสตูดิโอแพทเทิร์น — เลือกแพทเทิร์น → ติ๊กชิ้น → เพิ่ม (ส่วนของกระเป๋าเดาจากชื่อชิ้น) */
-function StudioImport({ open, onClose, onImport }: { open: boolean; onClose: () => void; onImport: (ps: LayPiece[]) => void }) {
-  const toast = useToast();
-  const [rows, setRows] = useState<StudioRow[] | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const [q, setQ] = useState("");
-  const [pick, setPick] = useState<{ row: StudioRow; pieces: StudioPiece[] } | null>(null);
-  const [sel, setSel] = useState<Set<string>>(new Set());
-
-  useEffect(() => {
-    if (!open) return;
-    setPick(null); setErr(null); setRows(null);
-    fetchJson<StudioRow[]>("/api/pattern-projects?status=all").then(setRows).catch((e) => setErr(e instanceof Error ? e.message : "โหลดไม่สำเร็จ"));
-  }, [open]);
-
-  const openRow = async (r: StudioRow) => {
-    try {
-      const d = await fetchJson<{ pieces: StudioPiece[] }>(`/api/pattern-projects/${r.id}`);
-      setPick({ row: r, pieces: d.pieces ?? [] }); setSel(new Set((d.pieces ?? []).map((p) => p.pid)));
-    } catch (e) { toast.error(e instanceof Error ? e.message : "เปิดแพทเทิร์นไม่สำเร็จ"); }
-  };
-  const doImport = () => {
-    if (!pick) return;
-    const out: LayPiece[] = [];
-    for (const p of pick.pieces) {
-      if (!sel.has(p.pid)) continue;
-      const shape = cleanShape(p.shape); if (!shape) continue;
-      const b = shapeBox(shape);
-      const holes = (p.holes ?? []).map(cleanShape).filter((h): h is Shape => !!h).map((h) => { const hb = shapeBox(h); return fitShape(h, hb.x - b.x, hb.y - b.y, hb.w, hb.h); });
-      out.push({ id: newId("p"), part: guessPartFromName(p.name) ?? "other", name: p.name.slice(0, 80) || "ชิ้น", shape: normalizeShape(shape), ...(holes.length ? { holes } : {}), count: Math.max(1, Math.min(MAX_COUNT, p.count || 1)), mirror: false, allow: Math.min(5, Math.max(0, p.allow || 0)), src: "pattern", note: `จากแพทเทิร์น ${pick.row.pattern_no}` });
-    }
-    if (!out.length) { toast.warning("ติ๊กชิ้นที่จะเอามาก่อน"); return; }
-    onImport(out);
-  };
-
-  const shown = (rows ?? []).filter((r) => !q || `${r.pattern_no} ${r.name} ${r.sku_code ?? ""}`.toLowerCase().includes(q.toLowerCase()));
-  return (
-    <ERPModal open={open} onClose={onClose} title={pick ? `เลือกชิ้นจาก ${pick.row.pattern_no}` : "ดึงชิ้นจากสตูดิโอแพทเทิร์น"} size="lg"
-      footer={pick ? <div className="flex w-full justify-between gap-2">
-        <button type="button" onClick={() => setPick(null)} className="h-9 rounded-lg px-3 text-sm text-slate-600 hover:bg-slate-100">← เลือกแพทเทิร์นอื่น</button>
-        <button type="button" onClick={doImport} className="h-9 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700">เพิ่ม {sel.size} ชิ้น</button>
-      </div> : undefined}>
-      {err ? <ErrorState title={err} /> : rows === null ? <LoadingState /> : pick ? (
-        <div className="space-y-1">
-          {!pick.pieces.length && <p className="text-sm text-slate-500">แพทเทิร์นนี้ยังไม่มีชิ้น</p>}
-          {pick.pieces.map((p) => {
-            const shape = cleanShape(p.shape); const b = shape ? shapeBox(shape) : null;
-            return (
-              <label key={p.pid} className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-slate-50">
-                <input type="checkbox" checked={sel.has(p.pid)} onChange={(e) => setSel((s) => { const n = new Set(s); if (e.target.checked) n.add(p.pid); else n.delete(p.pid); return n; })} />
-                {shape && <PieceThumb piece={{ id: p.pid, part: "other", name: p.name, shape, count: 1, mirror: false, allow: p.allow || 0, src: "pattern" }} size={40} />}
-                <span className="flex-1">{p.name}</span>
-                <span className="text-xs text-slate-500">{b ? `${r1(b.w)}×${r1(b.h)} ซม.` : "รูปทรงใช้ไม่ได้"} · ×{p.count || 1}</span>
-              </label>
-            );
-          })}
-        </div>
-      ) : (
-        <div className="space-y-2">
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นเลข / ชื่อแพทเทิร์น / SKU" className="h-9 w-full rounded-lg border border-slate-200 px-3 text-sm" />
-          {!shown.length && <p className="text-sm text-slate-500">ไม่พบแพทเทิร์น</p>}
-          <div className="grid gap-2 sm:grid-cols-2">
-            {shown.slice(0, 120).map((r) => (
-              <button key={r.id} type="button" onClick={() => void openRow(r)} className="flex items-center gap-2 rounded-lg border border-slate-200 p-2 text-left text-sm hover:bg-slate-50">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                {studioThumbUrl(r.thumb) ? <img src={studioThumbUrl(r.thumb) ?? ""} alt="" className="h-10 w-10 rounded bg-slate-50 object-contain" /> : <span className="h-10 w-10 rounded bg-slate-100" />}
-                <span className="min-w-0 flex-1"><span className="block truncate font-medium">{r.name}</span><span className="text-xs text-slate-500">{r.pattern_no}{r.sku_code ? ` · ${r.sku_code}` : ""} · {r.piece_count} ชิ้น</span></span>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-    </ERPModal>
-  );
-}
-
-async function fetchJson<T>(url: string): Promise<T> {
-  const { apiFetch } = await import("@/lib/api");
-  const res = await apiFetch(url);
-  const j = await res.json().catch(() => ({}));
-  if (!res.ok || j.error) throw new Error(j.error || (res.status === 403 ? "คุณไม่มีสิทธิ์เปิดสตูดิโอแพทเทิร์น" : "โหลดไม่สำเร็จ"));
-  return j.data as T;
+/** ชิ้นจากสตูดิโอแพทเทิร์น (ป๊อปนำเข้าไฟล์ › แท็บสตูดิโอ) → ชิ้นแบบตัด · ส่วนของกระเป๋าเดาจากชื่อชิ้น · โน้ตบอกแหล่ง */
+function studioToLay(pieces: ProjectPiece[], from: string): LayPiece[] {
+  const out: LayPiece[] = [];
+  for (const p of pieces) {
+    const shape = cleanShape(p.shape); if (!shape) continue;
+    const b = shapeBox(shape);
+    const holes = (p.holes ?? []).map(cleanShape).filter((h): h is Shape => !!h).map((h) => { const hb = shapeBox(h); return fitShape(h, hb.x - b.x, hb.y - b.y, hb.w, hb.h); });
+    out.push({ id: newId("p"), part: guessPartFromName(p.name) ?? "other", name: p.name.slice(0, 80) || "ชิ้น", shape: normalizeShape(shape), ...(holes.length ? { holes } : {}), count: Math.max(1, Math.min(MAX_COUNT, p.count || 1)), mirror: false, allow: Math.min(5, Math.max(0, p.allow || 0)), src: "pattern", note: from.slice(0, 300) });
+  }
+  return out;
 }
 
 /** คัดลอกชิ้นจากไซส์อื่น + ย่อ/ขยาย % (ขนาดเป็นค่าประมาณ — มีไฟล์จริงของไซส์นั้นแม่นกว่า) */
