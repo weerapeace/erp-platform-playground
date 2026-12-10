@@ -10,6 +10,7 @@
  *   badge(f)   = ป้ายท้ายชื่อไฟล์ (เช่น "ลิงก์จากโฟลเดอร์กลาง")
  *   onPreview  = กดภาพตัวอย่างแล้วทำอะไร (เช่น เปิดรูปใหญ่)
  *   onRemove   = มีปุ่มเอาออกต่อไฟล์ (ผู้เรียกถามยืนยัน + ลบเอง)
+ *   shortcuts  = รวมทางลัดในโฟลเดอร์ด้วย (ภาพตัวอย่าง/ขนาด/ลิงก์ของไฟล์จริง) · columns = จำนวนคอลัมน์ตอนโชว์ภาพ (1 = ที่แคบ เช่น คอลัมน์ซ้ายใบงาน)
  *   openWith   = ปุ่ม "เปิดใน Vector Editor" ตามชนิดไฟล์ (ทะเบียน lib/open-with · ค่าเริ่ม เปิด) · openOrigin = "มาจากไหน" (ไม่ส่ง = หน้าปัจจุบัน)
  * ส่งออกเพิ่ม: DriveThumb (ภาพตัวอย่าง 1 ไฟล์) · driveThumbUrl(id, w) — ใช้ในหน้าต่างเลือกไฟล์ DriveFilePicker
  */
@@ -69,12 +70,12 @@ export function DriveThumb({ file, size = 44, fill = false, onClick }: { file: D
       className={`shrink-0 block overflow-hidden rounded-md border border-slate-200 bg-slate-50 ${onClick ? "cursor-zoom-in hover:border-indigo-300" : ""}`}
       title={onClick ? "ดูรูปใหญ่" : undefined}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={driveThumbUrl(file.id, fill ? 320 : size * 3)} alt="" loading="lazy" className="h-full w-full object-contain" onError={() => setFailed(true)} />
+      <img src={driveThumbUrl(file.shortcutTargetId || file.id, fill ? 320 : size * 3)} alt="" loading="lazy" className="h-full w-full object-contain" onError={() => setFailed(true)} />
     </span>
   );
 }
 
-export function DriveFolderFiles({ folder, title = "ไฟล์ในโฟลเดอร์", reloadKey, files: given, loading: givenLoading, thumbs = false, badge, onPreview, onRemove, emptyText, openWith = true, openOrigin }: {
+export function DriveFolderFiles({ folder, title = "ไฟล์ในโฟลเดอร์", reloadKey, files: given, loading: givenLoading, thumbs = false, shortcuts = false, columns = 2, badge, onPreview, onRemove, emptyText, openWith = true, openOrigin }: {
   /** ลิงก์โฟลเดอร์ Drive หรือ folder id — ว่าง = ไม่โชว์อะไร (ยกเว้นส่ง files มาเอง) */
   folder?: string | null;
   title?: string;
@@ -83,6 +84,10 @@ export function DriveFolderFiles({ folder, title = "ไฟล์ในโฟล�
   files?: DriveFile[];
   loading?: boolean;
   thumbs?: boolean;
+  /** รวมทางลัดในโฟลเดอร์ (ไฟล์จริงอยู่ที่อื่น) */
+  shortcuts?: boolean;
+  /** คอลัมน์ตอน thumbs (ค่าเริ่ม 2 บนจอกว้าง) */
+  columns?: 1 | 2;
   badge?: (f: DriveFile) => ReactNode;
   onPreview?: (f: DriveFile) => void;
   onRemove?: (f: DriveFile) => void;
@@ -102,12 +107,12 @@ export function DriveFolderFiles({ folder, title = "ไฟล์ในโฟล�
     if (!f) { setLoaded([]); return; }
     setLoading(true); setErr(null);
     try {
-      const j = await apiFetch(`/api/drive/folder-files?folder=${encodeURIComponent(f)}`).then((r) => r.json());
+      const j = await apiFetch(`/api/drive/folder-files?folder=${encodeURIComponent(f)}${shortcuts ? "&shortcuts=1" : ""}`).then((r) => r.json());
       if (j.error) setErr(String(j.error));
       setLoaded((j.files ?? []) as DriveFile[]);
     } catch { setErr("อ่านรายการไฟล์ไม่สำเร็จ"); }
     finally { setLoading(false); }
-  }, [folder, external]);
+  }, [folder, external, shortcuts]);
 
   useEffect(() => { void load(); }, [load, reloadKey]);
 
@@ -134,7 +139,7 @@ export function DriveFolderFiles({ folder, title = "ไฟล์ในโฟล�
       ) : files.length === 0 ? (
         <p className="text-[11px] text-slate-400 py-1.5">{emptyText ?? "โฟลเดอร์นี้ยังไม่มีไฟล์"}</p>
       ) : thumbs ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+        <div className={`grid grid-cols-1 gap-1.5 ${columns === 2 ? "sm:grid-cols-2" : ""}`}>
           {files.map((f) => (
             <div key={f.id} className="flex items-center gap-2 min-w-0 rounded-lg border border-slate-200 bg-white px-2 py-1.5">
               <DriveThumb file={f} onClick={onPreview ? () => onPreview(f) : undefined} />

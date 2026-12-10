@@ -2156,7 +2156,7 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
     /* 📁 โยนไฟล์งาน AI / PSD / PDF ขึ้นโฟลเดอร์ Drive ของใบ (ของกลาง DriveUploadBox · ไฟล์ใหญ่ได้ถึง 5GB) — ใบที่บันทึกแล้วเท่านั้น
        อัปไฟล์แรก = ระบบสร้างโฟลเดอร์ + เติมลิงก์ช่องบนให้ (ถ้าช่องยังว่าง) → อัปเดตฟอร์มด้วย กันกด "บันทึก" ทีหลังแล้วลิงก์หาย */
     driveFiles: form.id ? (
-      <DriveUploadBox key={form.id} folderUrl={driveFolderUrl} canUpload={canEdit}
+      <DriveUploadBox key={form.id} folderUrl={driveFolderUrl} canUpload={canEdit} thumbs shortcuts columns={1}
         title={t("ไฟล์งานใน Drive", "Work files in Drive")}
         hint={t("หรือลากมาวาง · AI PSD PDF ฯลฯ ได้ถึง 5GB", "or drag here · AI PSD PDF etc. up to 5GB")}
         startUpload={(file) => startSheetDriveUpload(form.id!, file)}
@@ -2493,6 +2493,8 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
                 {form.id && <SampleLinkButton s={samples} />}
               </div>
               <div className="mt-1">{imageSection}</div>
+              {/* 📁 ไฟล์งาน AI / PDF / PSD ในโฟลเดอร์ Drive ของใบ (รวมไฟล์จากกลุ่มไลน์ที่เป็นทางลัด) — ภาพตัวอย่าง + เปิด/ดาวน์โหลด · อยู่ใต้รูป (เจ้าของขอ 2026-12-10) */}
+              {fld?.driveFiles && <div className="mt-3">{fld.driveFiles}</div>}
               {samples.modals}
             </div>
             {/* ขวา: ข้อมูลงาน + แท็บ (สลับแท็บได้) */}
@@ -2522,7 +2524,6 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
                       <div className="grid grid-cols-2 gap-2">{fld.code}{fld.status}</div>
                       {fld.name}
                       <div className={`grid gap-2 ${narrow ? "grid-cols-1" : "grid-cols-2"}`}>{fld.brand}{fld.drive}</div>
-                      {fld.driveFiles}
                       {/* 📅 วันสำคัญ — การ์ดกลาง DateCards (กดการ์ดเลือกวัน · ป้ายอีก/เลยกี่วัน · เส้นเวลา) · งานปิดแล้วไม่เตือนสี */}
                       <div>
                         <div className="mb-1 flex items-center gap-1.5 text-[11px] text-slate-500"><Icon name="calendar" className="text-slate-400" /> {t("วันสำคัญ", "Key dates")}</div>

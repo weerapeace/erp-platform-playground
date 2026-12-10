@@ -22,7 +22,7 @@ import { uploadFileToDrive } from "@/lib/drive-chunk-upload";
 
 export type DriveUploadStart = { upload_url: string; folder_url: string };
 
-export function DriveUploadBox({ folderUrl, startUpload, onUploaded, canUpload = true, title, hint, emptyText, list, actions, accept, prepareFiles, onFileUploaded, multiple = true }: {
+export function DriveUploadBox({ folderUrl, startUpload, onUploaded, canUpload = true, title, hint, emptyText, list, actions, accept, prepareFiles, onFileUploaded, multiple = true, thumbs, shortcuts, columns }: {
   /** ลิงก์โฟลเดอร์ที่รู้อยู่แล้ว (โชว์รายการไฟล์) · ว่าง = ยังไม่มี (สร้างตอนอัปไฟล์แรก) */
   folderUrl?: string | null;
   /** เริ่มอัป 1 ไฟล์: หา/สร้างโฟลเดอร์ + เปิด session ที่ API ของโมดูล · โยน Error = แจ้งข้อความนั้น */
@@ -47,6 +47,8 @@ export function DriveUploadBox({ folderUrl, startUpload, onUploaded, canUpload =
   onFileUploaded?: (info: { file: File; driveFileId: string }) => Promise<void> | void;
   /** false = เลือกได้ทีละไฟล์ */
   multiple?: boolean;
+  /** ส่งต่อให้รายการไฟล์พื้นฐาน (DriveFolderFiles): ภาพตัวอย่าง · รวมทางลัด · จำนวนคอลัมน์ */
+  thumbs?: boolean; shortcuts?: boolean; columns?: 1 | 2;
 }) {
   const t = useT();
   const toast = useToast();
@@ -93,7 +95,7 @@ export function DriveUploadBox({ folderUrl, startUpload, onUploaded, canUpload =
   return (
     <div className="flex flex-col gap-2">
       {list !== undefined ? list : folder /* list = รายการแบบของโมดูลเอง */
-        ? <DriveFolderFiles folder={folder} title={title ?? t("ไฟล์ในโฟลเดอร์", "Files in the folder")} reloadKey={reloadKey} />
+        ? <DriveFolderFiles folder={folder} title={title ?? t("ไฟล์ในโฟลเดอร์", "Files in the folder")} reloadKey={reloadKey} thumbs={thumbs} shortcuts={shortcuts} columns={columns} />
         : <p className="text-[11px] text-slate-400">{emptyText ?? t("ยังไม่มีไฟล์ — แนบไฟล์แรกแล้วระบบสร้างโฟลเดอร์ใน Drive ให้", "No files yet — the Drive folder is created with the first upload")}</p>}
       {canUpload && (
         <div {...drop.zone("files")} className="relative rounded-lg border border-dashed border-slate-300 p-3">
