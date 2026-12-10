@@ -37,7 +37,9 @@ import { DEFAULT_DRAW_LOOK, type DrawLook } from "@/lib/vector-editor/draw-look"
 import { ImageTracePanel } from "@/components/vector-editor/image-trace-panel";
 import { useContextMenu } from "@/components/context-menu";
 import { usePathActions } from "@/components/vector-editor/use-path-actions";
-import { clearDraft, draftKey, loadDraft, saveDraft, type VectorDraft } from "@/lib/vector-editor/draft-store";
+import { clearAllDrafts } from "@/lib/vector-editor/draft-store";
+import { useReportUnsaved } from "@/components/save-bar";
+import { useLeaveConfirm } from "@/components/vector-editor/use-leave-confirm";
 import { sceneToSvgText, versionFileName } from "@/lib/vector-editor/save";
 import { publishHandoffResult, readVectorHandoff } from "@/lib/vector-editor/handoff";
 import { pagesToPdf } from "@/lib/vector-editor/save-pdf";
@@ -200,13 +202,11 @@ export function VectorEditorView({ id }: { id: string }) {
   const savedOf = saved?.h === history ? saved : null;
   const dirty = history.topId !== (savedOf?.id ?? null);
 
-  // เตือนก่อนปิดหน้า ถ้ามีการแก้ที่ยังไม่บันทึก
-  useEffect(() => {
-    if (!dirty) return;
-    const h = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
-    window.addEventListener("beforeunload", h);
-    return () => window.removeEventListener("beforeunload", h);
-  }, [dirty]);
+  // ยังไม่บันทึก: ถามก่อนปิด/รีโหลดแท็บ (ของกลาง useReportUnsaved) + ถามก่อนกดลิงก์ออกจากหน้า
+  // ไม่เก็บสำเนาอัตโนมัติแล้ว (เจ้าของสั่ง 2026-12-10) — บันทึกเฉพาะปุ่มบันทึก/Ctrl+S · สำเนาเก่าในเครื่องลบเงียบ ๆ
+  useReportUnsaved(dirty);
+  useLeaveConfirm(dirty, "ยังไม่ได้บันทึก ออกเลยไหม?");
+  useEffect(() => { void clearAllDrafts(); }, []);
 
   const refresh = useCallback(() => { scene?.rebuild(); bump(); }, [scene]);
   const flagLabel = (flag: "hidden" | "locked", on: boolean, n: number) => `${flag === "hidden" ? (on ? "ซ่อน" : "แสดง") : on ? "ล็อก" : "ปลดล็อก"}${n > 1 ? ` ${n.toLocaleString()} ชิ้น` : ""}`;
@@ -398,26 +398,10 @@ export function VectorEditorView({ id }: { id: string }) {
   const nodeCtx = useRef({ pathEdit, nodeSel });
   nodeCtx.current = { pathEdit, nodeSel };
 
-  // ── บันทึก · สำเนาในเครื่อง · กู้คืน (เซสชัน 5) ──
+  // ── บันทึก (เฉพาะกดปุ่ม/Ctrl+S · ไม่มีสำเนาอัตโนมัติตั้งแต่ 2026-12-10) ──
   const [saving, setSaving] = useState(false);
-  const [draft, setDraft] = useState<VectorDraft | null>(null);
   // งานที่หน้าอื่นส่งมาแก้ (lib/vector-editor/handoff เช่น สร้างฟอนต์เอง) → แถบบอก + บันทึกแล้วส่งกลับ
   const handoff = useMemo(() => readVectorHandoff(file?.id), [file?.id]);
-  const dKey = file && scene ? draftKey(file.id, current?.id ?? null, pageIdx) : null;
-  // เปิดหน้า: มีสำเนาที่ยังไม่บันทึกไหม
-  useEffect(() => {
-    setDraft(null);
-    if (!dKey) return;
-    let alive = true;
-    void loadDraft(dKey).then((d) => { if (alive && d && d.steps > 0) setDraft(d); });
-    return () => { alive = false; };
-  }, [dKey]);
-  // แก้แล้ว → เก็บสำเนาในเครื่องทุก ~2.5 วิ (ไม่ส่งขึ้นเซิร์ฟเวอร์)
-  useEffect(() => {
-    if (!dirty || !scene || !dKey || !urls) return;
-    const t = setTimeout(() => { void sceneToSvgText(scene, (iid) => urls.get(iid)).then((svg) => saveDraft({ key: dKey, svg, at: Date.now(), label: history.undoLabel, steps: history.depth })); }, 2500);
-    return () => clearTimeout(t);
-  }, [rev, dirty, scene, dKey, urls, history]);
 
   /** บันทึกเป็นเวอร์ชันใหม่ใน Drive (ต้นฉบับไม่ถูกแตะ) · svgText ไม่ส่ง = ฉากปัจจุบัน (ส่ง = กู้คืนจากสำเนา) */
   /** สถานะงานของไฟล์นี้ (ของกลาง lib/vector-editor/job-status · audit ที่ API) — ย้อนได้ในแจ้งผล */
@@ -468,8 +452,6 @@ export function VectorEditorView({ id }: { id: string }) {
         handoffSvg = text;
       }
       await uploadVectorBlob(f, { kind: "version", fileId: file.id, note: (note ?? "").trim() || (multi ? `แก้ในตัวแก้ไข · หน้า ${pageIdx + 1} (ไฟล์ ${doc.pages.length} หน้า)` : "แก้ในตัวแก้ไข") });
-      if (dKey) await clearDraft(dKey);
-      setDraft(null);
       // ยังแก้ต่อบนฉากเดิม (ไม่เปิดใหม่) → ประวัติ Undo อยู่ครบ + เส้นคั่นในแผงประวัติ (E4)
       if (current) setSelId(current.id);
       const d = await getVectorFile(file.id).catch(() => null);
@@ -488,8 +470,7 @@ export function VectorEditorView({ id }: { id: string }) {
     } catch (e) {
       toast.error(`บันทึกไม่สำเร็จ: ${(e as Error).message}`);
     } finally { setSaving(false); }
-  }, [file, scene, doc, saving, canEdit, current, urls, pageIdx, dKey, toast, kind, history, handoff]);
-  const discardDraft = useCallback(async () => { if (dKey) await clearDraft(dKey); setDraft(null); }, [dKey]);
+  }, [file, scene, doc, saving, canEdit, current, urls, pageIdx, toast, kind, history, handoff]);
 
   /** คัดลอกชิ้นที่เลือกเป็น PNG พื้นใส (เมนูส่งออก + Ctrl+Shift+C · F6) */
   const copySelPng = () => {
@@ -764,18 +745,8 @@ export function VectorEditorView({ id }: { id: string }) {
           />
       ) : <div className="absolute inset-0 flex items-center justify-center">{loadingView}</div>}
       {warningPill && <div className="pointer-events-none absolute inset-x-0 top-3 z-10 flex justify-center px-3"><div className="pointer-events-auto max-w-full">{warningPill}</div></div>}
-      {draft && !dirty && canEdit && (
-        <div className="absolute inset-x-0 top-12 z-20 flex justify-center px-3">
-          <div className="flex max-w-full flex-wrap items-center gap-2 rounded-xl border border-[#F0D9A8] bg-[#FFF8EA] px-3 py-2 text-[12px] text-[#5C4100] shadow-sm">
-            <Icon name="alert-triangle" />
-            <span>มีงานที่ยังไม่ได้บันทึกจาก {new Date(draft.at).toLocaleString("th-TH", { dateStyle: "short", timeStyle: "short" })} ({draft.steps} ก้าว{draft.label ? ` · ล่าสุด: ${draft.label}` : ""})</span>
-            <button type="button" disabled={saving} onClick={() => void saveVersion("กู้คืนงานที่ยังไม่ได้บันทึก", draft.svg)} className="h-7 rounded-md bg-[#1C1C1B] px-2.5 font-medium text-white hover:bg-black disabled:opacity-50">{saving ? "กำลังกู้…" : "กู้คืนเป็นเวอร์ชันใหม่"}</button>
-            <button type="button" onClick={() => { if (window.confirm("ทิ้งงานที่ยังไม่ได้บันทึกนี้? (ย้อนไม่ได้)")) void discardDraft(); }} className="h-7 rounded-md px-2 text-[#8A5A00] hover:bg-[#FCEFD2]">ทิ้ง</button>
-          </div>
-        </div>
-      )}
       {handoff && canEdit && (
-        <div className={`absolute inset-x-0 z-20 flex justify-center px-3 ${draft && !dirty ? "top-[5.5rem]" : "top-12"}`}>
+        <div className={`absolute inset-x-0 z-20 flex justify-center px-3 top-12`}>
           <div className="flex max-w-full flex-wrap items-center gap-2 rounded-xl border border-[#C9D5F5] bg-[#F3F6FE] px-3 py-1.5 text-[12px] text-[#1D3E9A] shadow-sm">
             <Icon name="link" />
             <span>ส่งมาจาก “{handoff.label}” — แก้เสร็จกดบันทึก (Ctrl+S) เส้นจะกลับไปหน้าเดิมเอง</span>
@@ -947,7 +918,7 @@ export function VectorEditorView({ id }: { id: string }) {
   );
 
   const statusText = dirty ? "แก้แล้ว · ยังไม่บันทึก" : "ล่าสุดแล้ว";
-  const statusTitle = dirty ? `มีสำเนาในเครื่องนี้แล้ว (ปิดแท็บไม่หาย) · กด "บันทึก" หรือ Ctrl+S เพื่อเก็บเป็นเวอร์ชันใหม่ใน Drive · ล่าสุด: ${history.undoLabel ?? ""}` : "ยังไม่ได้แก้อะไร";
+  const statusTitle = dirty ? `ยังไม่ได้บันทึก (ไม่มีบันทึกอัตโนมัติ) · กด "บันทึก" หรือ Ctrl+S เพื่อเก็บเป็นเวอร์ชันใหม่ใน Drive · ล่าสุด: ${history.undoLabel ?? ""}` : "ยังไม่ได้แก้อะไร";
 
   // ══════════ มือถือ ══════════
   if (phone) {
