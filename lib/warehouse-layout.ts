@@ -718,7 +718,9 @@ export type WhItemKind =
   // หมวดไฟ (รอบ ③ · 2026-12-10): LED ยาว/รางไฟ · โคมห้อย · ดาวน์ไลท์ · สปอตไลท์
   | "lamp_strip" | "lamp_pendant" | "lamp_downlight" | "lamp_spot"
   // คลังกลางร่วมกับแอปจัดร้าน (2026-12-10): ของร้าน (ref = รหัสคลังแอปจัดร้าน) · โมเดล .glb ที่อัปโหลด (ref = id คลังโมเดล)
-  | "shop" | "model";
+  | "shop" | "model"
+  // คลังเฟอร์นิเจอร์ของคลัง (lib/warehouse-catalog · ref = key) แยกตามการติดตั้ง — ใช้กติกาชน/ดูดผนัง/วางบนโต๊ะของชนิดนั้น
+  | "obj" | "obj_table" | "obj_desk" | "obj_wall" | "obj_ceil";
 export type WhFloorItem = {
   id: string; floor_id: string; kind: WhItemKind; label: string;
   pos_x: number; pos_y: number; width: number; depth: number;
@@ -770,6 +772,10 @@ type ItemDef = {
   light?: { watts: number; elev: number; eff: number; /** มุมกระจายแสง (เรเดียน · ครึ่งกรวย) · ไม่ใส่ = 1.45 */ angle?: number };
   /** ชนิดที่หยิบผ่านรายการในคลังเท่านั้น (ต้องมี ref) — ไม่โชว์เป็นช่องของตัวเอง */
   catalog?: boolean;
+  /** เก็บ ref ไปที่คลังเฟอร์นิเจอร์ของคลัง (หยิบผ่านรายการในคลังเท่านั้น) */
+  ref?: boolean;
+  /** ติดเพดาน: ลอยใต้เพดาน ไม่กันพื้น (ไม่ใช่โคมไฟ — ไม่มีวัตต์) */
+  ceil?: boolean;
 };
 export const ITEM_DEF: Record<WhItemKind, ItemDef> = {
   cabinet: { label: "ตู้บานเปิด", icon: "archive", w: 1, d: 0.5, h: 1.8, color: "#C9C7BE", storage: { levels: 4, bins: 2, prefix: "C" } },
@@ -807,6 +813,11 @@ export const ITEM_DEF: Record<WhItemKind, ItemDef> = {
   lamp_spot: { label: "สปอตไลท์", icon: "bulb", w: 0.15, d: 0.15, h: 0.2, color: "#2C2C2A", light: { watts: 10, elev: 2.6, eff: 80, angle: 0.45 } },
   shop: { label: "ของตกแต่งร้าน", icon: "building-store", w: 1, d: 0.5, h: 1, color: "#C8B8A2", catalog: true },
   model: { label: "โมเดล 3D", icon: "box", w: 1, d: 0.5, h: 1, color: "#E7E5E4", catalog: true },
+  obj: { label: "วัตถุ", icon: "box", w: 1, d: 0.5, h: 1, color: "#D6D3D1", ref: true },
+  obj_table: { label: "โต๊ะ/ตู้เตี้ย", icon: "table", w: 1.2, d: 0.6, h: 0.75, color: "#D6D3D1", ref: true, surface: true },
+  obj_desk: { label: "ของบนโต๊ะ", icon: "device-desktop", w: 0.3, d: 0.3, h: 0.3, color: "#D6D3D1", ref: true, small: true },
+  obj_wall: { label: "ของติดผนัง", icon: "layout-list", w: 0.6, d: 0.1, h: 0.5, color: "#D6D3D1", ref: true, wall: { elev: 1.2 } },
+  obj_ceil: { label: "ของติดเพดาน", icon: "circle", w: 0.3, d: 0.3, h: 0.1, color: "#F5F5F4", ref: true, ceil: true },
 };
 /** ของที่ความสูงจากพื้นมาจากคลัง (ป้าย/ราวติดผนัง/ของบนเคาน์เตอร์) — คิดใหม่ตอนย้าย/หมุน = คงเดิม */
 export const keepsElev = (k: WhItemKind) => !!ITEM_DEF[k]?.catalog;
@@ -871,6 +882,7 @@ export function fixLampElev<T extends { kind: WhItemKind; elev: number }>(x: T):
 export function itemElevation(x: Rect & { kind: WhItemKind; id?: string; elev?: number | null }, items: WhFloorItem[], zones: Pick<WhFloorZone, "kind" | "pos_x" | "pos_y" | "width" | "depth">[]): number {
   if (ITEM_DEF[x.kind]?.light) return lampElev(x);   // โคมไฟ: คงความสูงติดตั้งเดิม (หมุน/ย้าย/สำเนา/วางจากที่พัก ไม่ตกพื้น)
   if (keepsElev(x.kind)) return Math.max(0, Number(x.elev) || 0);   // ของร้าน/โมเดล: ความสูงตามคลัง
+  if (ITEM_DEF[x.kind]?.ceil) return Math.max(1, Number(x.elev) || 2.5);   // ของติดเพดาน: คงความสูงติดตั้ง (หมุน/ย้าย ไม่ตกพื้น)
   if (!ITEM_DEF[x.kind]?.small) return 0;
   const cx = x.pos_x + x.width / 2, cy = x.pos_y + x.depth / 2;
   const inside = (r: Rect) => cx > r.pos_x + EPS && cx < r.pos_x + r.width - EPS && cy > r.pos_y + EPS && cy < r.pos_y + r.depth - EPS;
@@ -881,7 +893,7 @@ export function itemElevation(x: Rect & { kind: WhItemKind; id?: string; elev?: 
 /** ที่ชั้นวางวางทับไม่ได้: วัตถุทุกชิ้น (ข้อเสนอ 2) */
 /** ของติดผนังที่ยกสูง (ไม่กันพื้น — ของเตี้ย/ชั้นวางวางใต้ได้ · ข้อเสนอ 2) */
 export const WALL_FREE_UNDER = 0.5;
-export const isRaisedWallItem = (x: Pick<WhFloorItem, "kind" | "elev">) => (!!ITEM_DEF[x.kind]?.wall && x.elev >= WALL_FREE_UNDER) || !!ITEM_DEF[x.kind]?.light;
+export const isRaisedWallItem = (x: Pick<WhFloorItem, "kind" | "elev">) => (!!ITEM_DEF[x.kind]?.wall && x.elev >= WALL_FREE_UNDER) || !!ITEM_DEF[x.kind]?.light || !!ITEM_DEF[x.kind]?.ceil;
 export const itemBlockers = (items: WhFloorItem[]) => items.filter((x) => !isRaisedWallItem(x)).map((x) => ({ id: x.id, pos_x: x.pos_x, pos_y: x.pos_y, width: x.width, depth: x.depth }));
 /** วางวัตถุนี้ได้ไหม: อยู่ในพื้น · ไม่ทับชั้นวาง/ผนัง/เสา/บันได/ที่เปิดประตู · ไม่ทับวัตถุอื่น (ยกเว้นของชิ้นเล็กวางบนโต๊ะ) */
 export function itemFits(x: WhFloorItem, items: WhFloorItem[], racks: Rect[], parts: WhFloorPart[], W: number, D: number): boolean {
@@ -917,7 +929,7 @@ export function cleanItem(v: Partial<WhFloorItem>): Omit<WhFloorItem, "id" | "fl
     watts: def.light ? Math.round(clamp(num(v.watts, def.light.watts), 1, 2000)) : null,
     light_zone: def.light && typeof v.light_zone === "string" && v.light_zone.trim() ? v.light_zone.trim().slice(0, 30) : null,
     kelvin: def.light && v.kelvin != null ? Math.round(clamp(num(v.kelvin, 4000), 2700, 6500)) : null,
-    ref: def.catalog && typeof v.ref === "string" && v.ref.trim() ? v.ref.trim().slice(0, 120) : null,
+    ref: (def.catalog || def.ref) && typeof v.ref === "string" && v.ref.trim() ? v.ref.trim().slice(0, 120) : null,
     grp: typeof v.grp === "string" && v.grp.trim() ? v.grp.trim().slice(0, 60) : null,
     grp_label: typeof v.grp === "string" && v.grp.trim() && typeof v.grp_label === "string" ? v.grp_label.trim().slice(0, 80) || null : null,
     grp_src: typeof v.grp === "string" && v.grp.trim() && typeof v.grp_src === "string" ? v.grp_src.trim().slice(0, 120) || null : null,

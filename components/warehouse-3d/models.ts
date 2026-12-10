@@ -9,6 +9,8 @@
  */
 import type { StageBox, StageLabel, StageModel, StagePlate, StageDraggable, StageHandles, StagePrism, StageMesh } from "./engine";
 import { drawShopShape, shopShape } from "./models-extra";
+import { drawCatShape } from "./models-catalog";
+import { WH_CAT_BY_KEY } from "@/lib/warehouse-catalog";
 import { drawBuildingExterior, drawDecor, type ExtOut } from "./exterior";
 import {
   rackColor, stockZoneColor, rackLevelHeights, shade, aisleWarnings, wallSegments, openingSeg, doorClearance, isOpening, WALL_T, openingVert, OPENING_MAX_TOP, partStyle, wallGlassFrom, floorNeighbor, stairHoles, stairTopEdge, kelvinHex, lampKelvin, lampElev, rackTotalHeight, rackTotalLimit,
@@ -703,6 +705,12 @@ function drawItem(it: WhFloorItem, o: Opts, out: StageBox[], labels: StageLabel[
     case "shop":
       drawShopShape(shopShape(it.ref), W0, D0, H, c, add);
       break;
+    case "obj": case "obj_table": case "obj_desk": case "obj_wall": case "obj_ceil": {
+      // คลังเฟอร์นิเจอร์ของคลัง: วาดตามรูปทรง · สีที่ตั้งเอง > สีในคลัง · จำนวนชั้น/ลิ้นชัก = levels
+      const cat = it.ref ? WH_CAT_BY_KEY[it.ref] : undefined;
+      drawCatShape(cat?.shape ?? "box", W0, D0, H, it.color ?? cat?.color ?? c, Math.max(1, it.levels || cat?.lv?.[2] || 1), add);
+      break;
+    }
     case "model": {
       const url = it.ref ? o.modelUrls?.[it.ref] : null;
       if (url && meshes) {

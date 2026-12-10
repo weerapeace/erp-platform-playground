@@ -6,6 +6,7 @@
  * เพิ่มชนิดวัตถุใหม่ใน ITEM_DEF แล้วต้องใส่ ITEM_CAT + ITEM_EN ด้วย (TS บังคับ — ไม่งั้นของหายจากแผง)
  */
 import { ITEM_DEF, ITEM_KINDS, PART_KIND_LABEL, PART_STYLES, groupBBox, type GroupPiece, type GroupSpec, type ItemOver, type WhItemKind, type WhPartKind } from "@/lib/warehouse-layout";
+import { WH_CATALOG, WH_CAT_BY_KEY, MOUNT_KIND, CEIL_H, type WhCatItem } from "@/lib/warehouse-catalog";
 import { SHOP_CATALOG, CATALOG_BY_KEY, type CatalogItem, type LibModel, type PlanData } from "@/lib/shop-planner";
 
 export type LibMode = "obj" | "open" | "light";
@@ -21,7 +22,8 @@ export type LibAct =
   | { t: "plan"; id: string };
 /** id = เหมือน holdKey ของแผง (item:<kind> · part:<kind>[:<style>]) → เทียบ "กำลังถืออยู่" ได้ตรง ๆ · แบบผนัง = wstyle:<style> */
 export type LibEntry = { id: string; mode: LibMode; cat: string; th: string; en: string; act: LibAct; icon?: string; glyph?: string; color?: string;
-  /** ราคาประมาณต่อชิ้น (บาท · จากคลังแอปจัดร้าน) — โชว์เฉพาะคนที่มีสิทธิ์แอปจัดร้าน */ price?: number };
+  /** ราคาประมาณต่อชิ้น (บาท · จากคลังแอปจัดร้าน) — โชว์เฉพาะคนที่มีสิทธิ์แอปจัดร้าน */ price?: number;
+  /** คำค้นเพิ่ม */ kw?: string };
 export type LibCat = { key: string; mode: LibMode; th: string; en: string; icon: string };
 
 export const LIB_CATS: LibCat[] = [
@@ -63,6 +65,7 @@ export const ITEM_CAT: Record<WhItemKind, string> = {
   cart: "whgear", pallet: "whgear", box_stack: "whgear", scale: "whgear", trash_bin: "whgear", railing: "whgear", stanchion: "whgear",
   lamp_tube: "ceiling", lamp_panel: "ceiling", lamp_highbay: "ceiling", lamp_strip: "ceiling", lamp_pendant: "ceiling", lamp_downlight: "ceiling", lamp_spot: "ceiling",
   shop: "shop", model: "mymodel",
+  obj: "", obj_table: "", obj_desk: "", obj_wall: "", obj_ceil: "",   // หมวดตามรายการในคลังเฟอร์นิเจอร์
 };
 
 /** ชื่ออังกฤษของวัตถุ (ชื่อไทยอยู่ ITEM_DEF.label) */
@@ -76,6 +79,7 @@ export const ITEM_EN: Record<WhItemKind, string> = {
   lamp_tube: "LED tube light", lamp_panel: "LED panel", lamp_highbay: "High-bay lamp", lamp_strip: "LED strip / track light",
   lamp_pendant: "Pendant lamp", lamp_downlight: "Downlight", lamp_spot: "Spotlight",
   shop: "Shop fixture", model: "3D model",
+  obj: "Object", obj_table: "Table / low unit", obj_desk: "Desk item", obj_wall: "Wall item", obj_ceil: "Ceiling item",
 };
 
 /* ── คลังกลางร่วมกับแอปจัดร้าน (ข้อเสนอ 8 · 2026-12-10) ──
@@ -118,7 +122,16 @@ export const PART_KIND_EN: Record<WhPartKind, string> = { wall: "Wall", column: 
 export const itemName = (kind: WhItemKind, t: (th: string, en: string) => string) => t(ITEM_DEF[kind]?.label ?? kind, ITEM_EN[kind] ?? ITEM_DEF[kind]?.label ?? kind);
 
 /** ชื่อชิ้นที่วางแล้ว (หัวแผงแก้) — ของร้าน = ชื่อในคลังแอปจัดร้าน · โมเดล = ชื่อที่ตั้งตอนอัปโหลด */
+/** ของในคลังเฟอร์นิเจอร์ → ช่องในคลัง (ขนาด/สี/ความสูงติดตั้ง/จำนวนชั้นเริ่ม ไปกับของที่ถือ) */
+export function catOver(c: WhCatItem): ItemOver {
+  return { ref: c.key, w: c.w, d: c.d, h: c.h, color: c.color.toUpperCase(),
+    elev: c.mount === "wall" ? c.elev ?? 1.2 : c.mount === "ceiling" ? Math.max(1, Math.round((CEIL_H - c.h) * 1000) / 1000) : undefined,
+    levels: c.lv ? c.lv[2] : undefined };
+}
+export const catEntry = (c: WhCatItem): LibEntry => ({ id: `item:${MOUNT_KIND[c.mount]}:${c.key}`, mode: "obj", cat: c.cat, th: c.th, en: c.en, kw: c.kw,
+  act: { t: "item", kind: MOUNT_KIND[c.mount], over: catOver(c) }, icon: LIB_CATS.find((x) => x.key === c.cat)?.icon ?? ITEM_DEF[MOUNT_KIND[c.mount]].icon, color: c.color });
 export function itemDisplayName(it: { kind: WhItemKind; ref?: string | null; label?: string }, t: (th: string, en: string) => string): string {
+  if (ITEM_DEF[it.kind]?.ref) { const c = it.ref ? WH_CAT_BY_KEY[it.ref] : null; return c ? t(c.th, c.en) : itemName(it.kind, t); }
   if (it.kind === "shop") { const c = it.ref ? CATALOG_BY_KEY[it.ref] : null; return c ? t(c.name, SHOP_EN[c.key] ?? c.name) : itemName("shop", t); }
   if (it.kind === "model") return it.label || itemName("model", t);
   return itemName(it.kind, t);
@@ -163,9 +176,10 @@ export function libraryEntries(extra: LibEntry[] = []): LibEntry[] {
   const out: LibEntry[] = [];
   for (const k of ITEM_KINDS) {
     const d = ITEM_DEF[k];
-    if (d.catalog) continue;   // ของร้าน/โมเดล = ทีละรายการข้างล่าง
+    if (d.catalog || d.ref) continue;   // ของร้าน/โมเดล/คลังเฟอร์นิเจอร์ = ทีละรายการข้างล่าง
     out.push({ id: `item:${k}`, mode: d.light ? "light" : "obj", cat: ITEM_CAT[k], th: d.label, en: ITEM_EN[k], act: { t: "item", kind: k }, icon: d.icon, color: d.color });
   }
+  for (const c of WH_CATALOG) out.push(catEntry(c));
   for (const c of SHOP_CATALOG) {
     if (!shopInLibrary(c)) continue;
     out.push({ id: `item:shop:${c.key}`, mode: "obj", cat: "shop", th: c.name, en: SHOP_EN[c.key] ?? c.name, act: { t: "item", kind: "shop", over: shopOver(c) }, icon: "building-store", color: c.color, price: c.price });
@@ -200,7 +214,7 @@ export function searchLibrary(entries: LibEntry[], q: string): LibEntry[] {
   if (!words.length) return entries;
   const catName = new Map(LIB_CATS.map((c) => [c.key, `${c.th} ${c.en}`]));
   return entries.filter((e) => {
-    const hay = norm(`${e.th} ${e.en} ${catName.get(e.cat) ?? ""}`);
+    const hay = norm(`${e.th} ${e.en} ${e.kw ?? ""} ${catName.get(e.cat) ?? ""}`);
     return words.every((w) => hay.includes(w));
   });
 }

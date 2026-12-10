@@ -9,6 +9,7 @@ import { Icon } from "@/components/icon";
 import { GlyphTile } from "./part-style-glyph";
 import { LibraryPanel, useLibMode } from "./library-panel";
 import { itemDisplayName, shopPlanIdOf, type LibMode } from "@/lib/warehouse-library";
+import { WH_CAT_BY_KEY } from "@/lib/warehouse-catalog";
 import { tr } from "@/lib/lang";
 import { useT } from "@/components/i18n";
 import { SkuPicker } from "@/components/pickers";
@@ -1124,11 +1125,17 @@ function ItemCard({ item, api, head, snap, stockZones = [], zones = [] }: { item
       {head(`แก้${itemDisplayName(item, tr)}`)}
       <TextField label={storage ? "รหัส (ใช้ในรหัสช่อง)" : "ชื่อ/ป้าย (ไม่ใส่ก็ได้)"} value={item.label || ""} maxLength={storage ? 16 : 40} onCommit={(v) => api.updateItem(item.id, { label: v })} />
       <div className="pt-1 text-sm text-slate-500">สี</div>
-      <Swatches value={item.color ?? null} onPick={(c) => api.updateItem(item.id, { color: c })} auto={{ label: "สีเริ่ม", color: def.color }} />
+      <Swatches value={item.color ?? null} onPick={(c) => api.updateItem(item.id, { color: c })} auto={{ label: "สีเริ่ม", color: (item.ref && WH_CAT_BY_KEY[item.ref]?.color) || def.color }} />
       <SizeHead />
       <LenField label="กว้าง" value={item.width} stepM={st} min={0.1} max={30} onCommit={(v) => api.updateItem(item.id, { width: v })} />
       <LenField label="ลึก" value={item.depth} stepM={st} min={0.1} max={30} onCommit={(v) => api.updateItem(item.id, { depth: v })} />
       <LenField label="สูง" value={item.height} stepM={0.05} min={0.05} max={6} onCommit={(v) => api.updateItem(item.id, { height: v })} />
+      {(() => {
+        // ชิ้นเดียวปรับได้ (ข้อเสนอ 2): จำนวนชั้น/ลิ้นชัก/ระดับ ของเฟอร์นิเจอร์ในคลัง
+        const lv = def.ref && item.ref ? WH_CAT_BY_KEY[item.ref]?.lv : undefined;
+        return lv ? <NumField label={tr("จำนวนชั้น / ลิ้นชัก", "Shelves / drawers")} value={Math.min(lv[1], Math.max(lv[0], item.levels || lv[2]))} min={lv[0]} max={lv[1]} onCommit={(v) => api.updateItem(item.id, { levels: v })} /> : null;
+      })()}
+      {def.ceil && <LenField label={tr("สูงจากพื้น (ติดเพดาน)", "Height from floor (ceiling)")} value={item.elev} stepM={0.05} min={1} max={3} onCommit={(v) => api.updateItem(item.id, { elev: v })} />}
       {storage && (
         <>
           <NumField label="ระดับ" value={item.levels} min={LIMITS.levels[0]} max={LIMITS.levels[1]} onCommit={(v) => api.updateItem(item.id, { levels: v })} />
@@ -1186,8 +1193,8 @@ function ItemCard({ item, api, head, snap, stockZones = [], zones = [] }: { item
           <p className="text-xs text-slate-500">ประมาณ {Math.round(lampLumen(item)).toLocaleString("th-TH")} ลูเมน · เปิดโหมดแสงในแผง "แสง" เพื่อดูแสงจริง/แผนที่ความสว่าง · ตั้งชื่อ/ลบสวิตช์ได้ที่แผงแสง</p>
         </>
       )}
-      {!def.wall && !def.light && item.elev > 0 && <p className="text-xs text-slate-500">วางอยู่บนโต๊ะ (สูงจากพื้น {fmt(item.elev)} ม.)</p>}
-      <p className="text-xs text-slate-500">{def.light ? "ลากในภาพเพื่อย้าย (ลอยอยู่ที่เพดาน ไม่กันพื้น) · Ctrl+D ทำสำเนาไว้เรียงเป็นแถว" : def.wall ? "ลากในภาพแล้วเลื่อนไปตามผนัง (ไปผนังอื่นก็ได้) · หันหน้าออกจากผนังเอง · ยกสูงตั้งแต่ 0.5 ม. วางของเตี้ย/ชั้นวางข้างใต้ได้" : "ลากในภาพเพื่อย้าย · เครื่องมือ \"ปรับขนาด\" (S) เพื่อยืด/หด · หมุน = หันหน้าทีละ 90°"}</p>
+      {!def.wall && !def.light && !def.ceil && !def.catalog && item.elev > 0 && <p className="text-xs text-slate-500">วางอยู่บนโต๊ะ (สูงจากพื้น {fmt(item.elev)} ม.)</p>}
+      <p className="text-xs text-slate-500">{def.light || def.ceil ? tr("ลากในภาพเพื่อย้าย (ลอยอยู่ที่เพดาน ไม่กันพื้น) · Ctrl+D ทำสำเนาไว้เรียงเป็นแถว", "Drag to move (hangs from the ceiling, doesn't block the floor) · Ctrl+D to duplicate") : def.wall ? "ลากในภาพแล้วเลื่อนไปตามผนัง (ไปผนังอื่นก็ได้) · หันหน้าออกจากผนังเอง · ยกสูงตั้งแต่ 0.5 ม. วางของเตี้ย/ชั้นวางข้างใต้ได้" : "ลากในภาพเพื่อย้าย · เครื่องมือ \"ปรับขนาด\" (S) เพื่อยืด/หด · หมุน = หันหน้าทีละ 90°"}</p>
       <div className={`mt-2 grid gap-2 ${def.wall ? "grid-cols-2" : "grid-cols-3"}`}>
         {!def.wall && <button type="button" className={btn} onClick={() => api.rotateItem(item.id)} title="หมุน 90° (R)"><Icon name="refresh" />หมุน</button>}
         <button type="button" className={btn} onClick={() => api.duplicateItem(item.id)} title="ทำสำเนา (Ctrl+D)"><Icon name="copy" />สำเนา</button>

@@ -6,6 +6,7 @@ const all = libraryEntries();
 describe("คลังวัตถุ 3 โหมด (2026-12-10)", () => {
   it("ทุกชนิดวัตถุอยู่ในหมวดที่มีจริง และโหมดตรงกัน (ไฟ = โหมดไฟ)", () => {
     for (const k of ITEM_KINDS) {
+      if (ITEM_DEF[k].ref) continue;   // คลังเฟอร์นิเจอร์: หมวดตามแต่ละรายการ (เทสต์ warehouse-catalog)
       const c = LIB_CATS.find((x) => x.key === ITEM_CAT[k]);
       expect(c, k).toBeTruthy();
       expect(c!.mode).toBe(ITEM_DEF[k].light ? "light" : "obj");

@@ -646,10 +646,12 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       const def = ITEM_DEF[h.key], ov = h.over, hh = ov?.h ?? def.h;
       const draft = (sp: PlaceSpot): WhFloorItem => ({ id: "new", floor_id: floor.id, kind: h.key, label: "", pos_x: sp.pos_x, pos_y: sp.pos_y, width: sp.width, depth: sp.depth, height: hh, elev: sp.elev ?? ov?.elev ?? 0, rot: sp.rot ?? 0, color: ov?.color ?? null, levels: ov?.levels ?? def.storage?.levels ?? 1, bins: ov?.bins ?? def.storage?.bins ?? 1, ref: ov?.ref ?? null });
       if (def.wall) {
-        const sp = snapWallItem({ w: def.w, d: def.d }, cx, cy, wallSegments(floorParts, area.w, area.d), 0.1);
-        if (!sp) return { spot: box(), ok: false, z: def.wall.elev, h: def.h };
-        const spot: PlaceSpot = { ...sp, elev: def.wall.elev };
-        return { spot, ok: itemFits(draft(spot), floorItems, floorRacks, fitParts, area.w, area.d), z: def.wall.elev, h: def.h };
+        // ของติดผนัง: ขนาด/ความสูงติดตั้งจากคลัง (ทีวี 1.4 ม. · แอร์ 2.3 ม. · ป้าย 2.1 ม. ...) · ไม่มี = ค่าเริ่มของชนิด
+        const we = ov?.elev ?? def.wall.elev;
+        const sp = snapWallItem({ w: b.w, d: b.d }, cx, cy, wallSegments(floorParts, area.w, area.d), 0.1);
+        if (!sp) return { spot: box(), ok: false, z: we, h: hh };
+        const spot: PlaceSpot = { ...sp, elev: we };
+        return { spot, ok: itemFits(draft(spot), floorItems, floorRacks, fitParts, area.w, area.d), z: we, h: hh };
       }
       const spot: PlaceSpot = { ...box(), rot: h.rot % 4 };
       const it = draft(spot);
@@ -1647,10 +1649,10 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       if (at) {
         // วางจากของที่ถือ (ตรวจแล้วตอนวาง) · ของติดผนัง = ไม่ตั้งรหัส (เหมือนเพิ่มแบบเดิม)
         const used = [...floorRacksAll.map((r) => r.code), ...floorItemsAll.map((x) => x.label).filter(Boolean)];
-        const ni: WhFloorItem = { id: newId(), floor_id: floor.id, kind, label: def.catalog ? (over?.label ?? "").slice(0, 40) : def.wall || def.light ? "" : kind === "box_stack" ? nextRackCode(used, "K") : nextItemCode(kind, used),
+        const ni: WhFloorItem = { id: newId(), floor_id: floor.id, kind, label: def.catalog ? (over?.label ?? "").slice(0, 40) : def.ref || def.wall || def.light ? "" : kind === "box_stack" ? nextRackCode(used, "K") : nextItemCode(kind, used),
           pos_x: at.pos_x, pos_y: at.pos_y, width: at.width, depth: at.depth, height: over?.h ?? def.h, elev: at.elev ?? over?.elev ?? 0, rot: at.rot ?? 0, color: over?.color ?? null,
-          levels: over?.levels ?? def.storage?.levels ?? 1, bins: over?.bins ?? def.storage?.bins ?? 1, ref: def.catalog ? over?.ref ?? null : null };
-        commit((t) => ({ ...t, items: [...t.items, ni] }), [{ kind: "floor", id: floor.id }], `เพิ่ม${over?.label || def.label}`);
+          levels: over?.levels ?? def.storage?.levels ?? 1, bins: over?.bins ?? def.storage?.bins ?? 1, ref: def.catalog || def.ref ? over?.ref ?? null : null };
+        commit((t) => ({ ...t, items: [...t.items, ni] }), [{ kind: "floor", id: floor.id }], `เพิ่ม${over?.label || itemDisplayName(ni, tr)}`);
         setMulti([]); setSel({ kind: "item", id: ni.id });
         return;
       }
