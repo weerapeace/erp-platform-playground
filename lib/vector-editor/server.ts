@@ -15,7 +15,7 @@ import {
 type Admin = ReturnType<typeof supabaseAdmin>;
 
 export const VECTOR_FILE_SELECT =
-  "id, name, file_kind, tags, note, brand_id, so_order_id, customer_id, design_sheet_id, sku_id, drive_folder_id, drive_folder_url, version_count, size_bytes, font_map, source_key, source_label, source_href, " +
+  "id, name, file_kind, tags, note, brand_id, so_order_id, customer_id, design_sheet_id, sku_id, drive_folder_id, drive_folder_url, version_count, size_bytes, font_map, has_cut_line, missing_fonts, live_text_count, source_key, source_label, source_href, " +
   "created_by_name, updated_by_name, created_at, updated_at, deleted_at, deleted_by_name, " +
   "brands(name), so_orders(order_no, customer_name), partners_v2(display_name, name_th), design_sheets(code, name), skus_v2(code), " +
   "erp_vector_file_versions(kind, sha256)";
@@ -46,6 +46,9 @@ export function toVectorFileRow(r: Record<string, unknown>): VectorFileRow {
     font_map: cleanFontMap(r.font_map),
     original_sha256: vers.find((v) => v.kind === "original")?.sha256 ?? null,
     kind_counts: { original: vers.filter((v) => v.kind === "original").length, version: vers.filter((v) => v.kind === "version").length, export: vers.filter((v) => v.kind === "export").length },
+    has_cut_line: typeof r.has_cut_line === "boolean" ? r.has_cut_line : null,
+    missing_fonts: Array.isArray(r.missing_fonts) ? (r.missing_fonts as string[]) : null,
+    live_text_count: r.live_text_count == null ? null : Number(r.live_text_count),
     source_key: (r.source_key as string | null) ?? null, source_label: (r.source_label as string | null) ?? null, source_href: (r.source_href as string | null) ?? null,
     created_by_name: (r.created_by_name as string | null) ?? null, updated_by_name: (r.updated_by_name as string | null) ?? null,
     created_at: String(r.created_at), updated_at: String(r.updated_at),

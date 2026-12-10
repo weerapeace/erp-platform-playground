@@ -27,13 +27,14 @@ import { useUserPref } from "@/lib/use-user-pref";
 import { usePageWantsFullFrame } from "@/lib/app-shell-bar";
 import { formatDateTime } from "@/lib/date";
 import { fmtBytes, VECTOR_KIND_LABEL, vectorKindOf, type VectorFileDetail, type VectorFontMap, type VectorVersionRow } from "@/lib/vector-editor/shared";
-import { deleteVectorFile, getVectorFile, restoreVectorFile, updateVectorFile, uploadVectorBlob, vectorThumbUrl } from "@/lib/vector-editor/client";
+import { deleteVectorFile, getVectorFile, restoreVectorFile, saveVectorImportMeta, updateVectorFile, uploadVectorBlob, vectorThumbUrl } from "@/lib/vector-editor/client";
 import { HistoryPanel } from "@/components/vector-editor/history-panel";
 import { usePathActions } from "@/components/vector-editor/use-path-actions";
 import { clearDraft, draftKey, loadDraft, saveDraft, type VectorDraft } from "@/lib/vector-editor/draft-store";
 import { sceneToSvgText, versionFileName } from "@/lib/vector-editor/save";
 import { SaveButton } from "@/components/save-button";
 import { missingFonts } from "@/lib/vector-editor/import";
+import { importMetaChanged, importMetaOf } from "@/lib/vector-editor/import-meta";
 import type { VTreeNode } from "@/lib/vector-editor/import-svg";
 import { VectorScene, type SceneNode } from "@/lib/vector-editor/scene";
 import { CommandHistory } from "@/lib/vector-editor/command-history";
@@ -156,6 +157,14 @@ export function VectorEditorView({ id }: { id: string }) {
   const fontMap: VectorFontMap = useMemo(() => file?.font_map ?? {}, [file?.font_map]);
   const notInLibrary = useMemo(() => (doc ? missingFonts(doc.fonts, fontsApi.fonts.filter((f) => !f.deleted_at)) : []), [doc, fontsApi.fonts]);
   const unresolved = useMemo(() => new Set(notInLibrary.filter((f) => !fontMap[f.name]).map((f) => f.name)), [notInLibrary, fontMap]);
+  // เก็บข้อมูลจากตัวนำเข้ากับแถวไฟล์ (มีเส้นตัด/ฟอนต์ขาด/ข้อความยังไม่แปลงเป็นเส้น · lib/vector-editor/import-meta) — เฉพาะเวอร์ชันล่าสุดที่ไม่ใช่ไฟล์ส่งออก · ค่าเปลี่ยนเท่านั้น · ล้มเงียบ
+  const metaFor = doc && file && !fontsApi.loading && current && current.kind !== "export" && current.id === versions.find((v) => v.kind !== "export")?.id ? importMetaOf(doc, unresolved) : null;
+  const metaKey = metaFor && file && importMetaChanged(file, metaFor) ? JSON.stringify(metaFor) : "";
+  useEffect(() => {
+    if (!metaKey || !fileId) return;
+    const m = JSON.parse(metaKey);
+    saveVectorImportMeta(fileId, m).then(() => setFile((f) => (f && f.id === fileId ? { ...f, ...m } : f))).catch(() => {});
+  }, [metaKey, fileId]);
 
   // ── ฉาก + ประวัติ Undo (ต่อหน้า) ──
   const scene = useMemo(() => {

@@ -15,6 +15,7 @@ import { requestActor } from "@/lib/request-actor";
 import { auditDiff, writeAudit } from "@/lib/audit";
 import { safeDriveName } from "@/lib/content-drive";
 import { cleanTags, vectorKindOf, cleanFontMap } from "@/lib/vector-editor/shared";
+import { cleanImportMeta } from "@/lib/vector-editor/import-meta";
 import { VECTOR_FILE_SELECT, VECTOR_VERSION_SELECT, isUuid, loadOrder, purgeVectorFile, toVectorFileRow, toVersionRow } from "@/lib/vector-editor/server";
 
 export const dynamic = "force-dynamic";
@@ -124,6 +125,16 @@ export async function POST(request: NextRequest, { params }: Params): Promise<Ne
     if (error) return err("กู้คืนไม่สำเร็จ กรุณาลองใหม่", 500);
     await writeAudit(admin, { action: "vector.restore", entityType: "erp_vector_files", entityId: id, actorId: actor.id, actorName: actor.name,
       metadata: { name: (before as { name: string }).name, changes: [{ field: "deleted_at", old: was, new: null }] } });
+    return NextResponse.json({ data: { id }, error: null });
+  }
+
+  // ข้อมูลจากตัวนำเข้า (เบราว์เซอร์คำนวณตอนเปิดไฟล์) — คนดูอย่างเดียวก็เปิดแล้วเก็บได้ · ไม่ใช่การแก้งาน จึงไม่ลง audit / ไม่เปลี่ยน updated_by
+  if (b.action === "import-meta") {
+    const denied = await guardApi(request, "vector.view"); if (denied) return denied;
+    const meta = cleanImportMeta(b.meta);
+    if (!meta) return err("ข้อมูลไม่ถูกต้อง");
+    const { error } = await admin.from("erp_vector_files").update({ ...meta, import_checked_at: new Date().toISOString() }).eq("id", id);
+    if (error) return err("บันทึกไม่สำเร็จ", 500);
     return NextResponse.json({ data: { id }, error: null });
   }
 

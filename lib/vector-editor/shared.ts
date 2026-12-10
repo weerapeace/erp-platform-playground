@@ -119,6 +119,8 @@ export type VectorFileRow = {
   source_key: string | null; source_label: string | null; source_href: string | null;
   /** นับเวอร์ชันแยกชนิด (ต้นฉบับ / เวอร์ชันแก้ / ไฟล์ส่งออก) — ใช้บอกสถานะในกล่องใบสั่งขาย · ไม่มี = ไม่รู้ */
   kind_counts?: { original: number; version: number; export: number };
+  /** จากตัวนำเข้า ตอนเปิดล่าสุด (lib/vector-editor/import-meta) · null = ยังไม่เคยเปิดตรวจ */
+  has_cut_line: boolean | null; missing_fonts: string[] | null; live_text_count: number | null;
   created_by_name: string | null; updated_by_name: string | null; created_at: string; updated_at: string;
   deleted_at: string | null; deleted_by_name: string | null;
 };

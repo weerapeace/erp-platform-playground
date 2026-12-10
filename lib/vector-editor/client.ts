@@ -5,6 +5,7 @@
  * ใช้ที่: app/design/vector/* · components/vector-editor/*
  */
 import { apiFetch } from "@/lib/api";
+import type { VectorImportMeta } from "./import-meta";
 import { runBgJob } from "@/lib/bg-jobs";
 import { askConfirm } from "@/components/modal/ask-dialog";
 import { tr } from "@/lib/lang";
@@ -28,6 +29,8 @@ export const listVectorFiles = (opts: { soOrderId?: string; trash?: boolean } = 
   return call<VectorFileRow[]>(`/api/vector-files${p.size ? `?${p}` : ""}`);
 };
 export const getVectorFile = (id: string, open = false) => call<VectorFileDetail>(`/api/vector-files/${id}${open ? "?open=1" : ""}`);
+/** บันทึกข้อมูลจากตัวนำเข้า (มีเส้นตัด/ฟอนต์ขาด/ข้อความยังไม่แปลงเป็นเส้น) — ไม่ลงประวัติ ไม่เปลี่ยนผู้แก้ล่าสุด */
+export const saveVectorImportMeta = (id: string, meta: VectorImportMeta) => call<{ id: string }>(`/api/vector-files/${id}`, json("POST", { action: "import-meta", meta }));
 export const updateVectorFile = (id: string, patch: Record<string, unknown>) => call<VectorFileDetail>(`/api/vector-files/${id}`, json("PATCH", patch));
 export const deleteVectorFile = (id: string) => call<{ id: string }>(`/api/vector-files/${id}`, { method: "DELETE" });
 export const restoreVectorFile = (id: string) => call<{ id: string }>(`/api/vector-files/${id}`, json("POST", { action: "restore" }));
