@@ -3,7 +3,7 @@
 import { shortcutKey } from "@/lib/shortcut-key";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState, useEffect, createContext, useContext } from "react";
+import { useState, useEffect, useMemo, createContext, useContext } from "react";
 import { useRouter } from "next/navigation";
 
 /**
@@ -14,6 +14,20 @@ import { useRouter } from "next/navigation";
  */
 export const ShellPresentContext = createContext(false);
 export const useShellPresent = () => useContext(ShellPresentContext);
+
+/**
+ * usePhoneBottomBarOverride — หน้าที่มีแถบล่างของตัวเองบนมือถือ (เช่น Vector Editor) เรียกตัวนี้
+ *   → ซ่อนแถบเมนูล่างของแอปเฉพาะจอ < 768px ระหว่างที่หน้านั้นเปิดอยู่ (ออกจากหน้า = กลับมาเอง)
+ *   → คืน openAppMenu() ไว้ใส่ปุ่ม "เมนูแอป" ในแถบของหน้า (ต้องมีทางกลับเมนูแอปเสมอ)
+ *   ไม่เรียก = ทุกหน้าเหมือนเดิม · นอกเปลือก (ไม่มี shell) = ไม่ทำอะไร คืน null
+ */
+type ShellChromeControl = { claimPhoneBottomBar: () => () => void; openAppMenu: () => void };
+const ShellChromeControlContext = createContext<ShellChromeControl | null>(null);
+export function usePhoneBottomBarOverride(): { openAppMenu: (() => void) | null } {
+  const ctl = useContext(ShellChromeControlContext);
+  useEffect(() => (ctl ? ctl.claimPhoneBottomBar() : undefined), [ctl]);
+  return { openAppMenu: ctl ? ctl.openAppMenu : null };
+}
 import { useAuth, AccessDenied } from "@/components/auth";
 import { NotificationBell } from "@/components/notification-bell";
 import { LangSync } from "@/components/lang-sync";
@@ -434,6 +448,12 @@ function PlaygroundShellFrame({ children }: { children: React.ReactNode }) {
   const hasPageChrome = !isXl && pageHasChrome;
   const [helpOpen, setHelpOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  // หน้าที่มีแถบล่างของตัวเองบนมือถือ (usePhoneBottomBarOverride) → ซ่อนแถบล่างของแอปเฉพาะจอ < md
+  const [phoneBarClaims, setPhoneBarClaims] = useState(0);
+  const chromeControl = useMemo<ShellChromeControl>(() => ({
+    claimPhoneBottomBar: () => { setPhoneBarClaims((n) => n + 1); return () => setPhoneBarClaims((n) => Math.max(0, n - 1)); },
+    openAppMenu: () => setMobileNavOpen(true),
+  }), []);
   // พับเมนูซ้าย (desktop) — เหลือไอคอน เอาเมาส์วางแล้วกาง · จำค่าใน localStorage · จอเล็ก default พับ
   const [navCollapsed, setNavCollapsed] = useState(false);
   const [navHover, setNavHover] = useState(false);
@@ -768,6 +788,7 @@ function PlaygroundShellFrame({ children }: { children: React.ReactNode }) {
         <ThemeApplier appKey={activeApp} />
         <ThemeBanner appKey={activeApp} />
         <div className="relative" data-tm-page="">
+          {/* embed ไม่มีแถบล่าง/เมนูของเปลือกนี้ → ไม่ส่งตัวคุม (หน้าเว้นที่แถบของตัวเองเอง) */}
           <ShellPresentContext.Provider value={true}>
             {blockedAppLabel
               ? <AccessDenied message={`คุณไม่มีสิทธิ์เข้าถึงแอป "${blockedAppLabel}" — ติดต่อผู้ดูแลระบบหากต้องการสิทธิ์`} />
@@ -968,17 +989,17 @@ function PlaygroundShellFrame({ children }: { children: React.ReactNode }) {
           </div>
         )}
         <div className="relative flex-1" data-tm-page="" {...wideAttr}>
-          <ShellPresentContext.Provider value={true}>
+          <ShellChromeControlContext.Provider value={chromeControl}><ShellPresentContext.Provider value={true}>
             {blockedAppLabel
               ? <AccessDenied message={`คุณไม่มีสิทธิ์เข้าถึงแอป "${blockedAppLabel}" — ติดต่อผู้ดูแลระบบหากต้องการสิทธิ์`} />
               : children}
-          </ShellPresentContext.Provider>
+          </ShellPresentContext.Provider></ShellChromeControlContext.Provider>
         </div>
       </main>
 
       {/* แถบเมนูล่าง (< xl: มือถือ/แท็บเล็ต) — เมนูของแอปปัจจุบันเป็นแท็บล่าง แทน side rail (เลือกหน้าได้ง่าย) */}
       {!focus && bottomItems.length > 0 && (
-        <nav data-shell-chrome="" className="xl:hidden fixed bottom-0 left-0 right-0 z-30 bg-white border-t border-slate-200 flex" style={{ paddingBottom: "env(safe-area-inset-bottom)" }} aria-label="เมนูล่าง">
+        <nav data-shell-chrome="" className={`${phoneBarClaims > 0 ? "max-md:hidden " : ""}xl:hidden fixed bottom-0 left-0 right-0 z-30 bg-white border-t border-slate-200 flex`} style={{ paddingBottom: "env(safe-area-inset-bottom)" }} aria-label="เมนูล่าง">
           {bottomItems.map((it) => {
             const on = pathname === it.href || pathname.startsWith(it.href + "/");
             return (

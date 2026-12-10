@@ -808,7 +808,7 @@ export const SHARED_PARTS: SharedPart[] = [
   {
     key: "vector-nav", label: "เมนูซ้ายของ Vector Editor (คลังไฟล์ · ล่าสุด · ปักหมุด · ฟอนต์ · สร้างฟอนต์ · ถังขยะ)", code: "VectorNav · VectorPageLayout", category: "layout",
     source: { path: "components/vector-editor/vector-nav" },
-    what: "เมนูเดียวของทุกหน้า Vector Editor · prop active = หน้าที่เปิดอยู่ · counts = ตัวเลขท้ายเมนู · extra = ของเพิ่มใต้เมนู (PC) · onSelect คืน true = หน้าจัดการเอง · PC = แผงซ้าย · มือถือ = แถบแท็บเลื่อนข้าง (ScrollTabs) · VectorPageLayout = เมนู + พื้นที่เนื้อหาพร้อมใช้",
+    what: "เมนูเดียวของทุกหน้า Vector Editor · prop active = หน้าที่เปิดอยู่ · counts = ตัวเลขท้ายเมนู · extra = ของเพิ่มใต้เมนู (PC) · onSelect คืน true = หน้าจัดการเอง · PC = แผงซ้าย · มือถือ = แถบล่างของ Vector (คลังไฟล์ · ล่าสุด · ฟอนต์ · ถังขยะ · เพิ่มเติม→ที่เหลือ + เมนูแอป ERP) ซ่อนเมนูล่างของแอปเฉพาะหน้า Vector ผ่าน usePhoneBottomBarOverride · VectorPageLayout = เมนู + พื้นที่เนื้อหาพร้อมใช้",
     when: "ทุกหน้าใต้ /design/vector (คลังไฟล์ · คลังฟอนต์ · สร้างฟอนต์ · ถังขยะ)",
     notWhen: "ตัวแก้ไขไฟล์ /design/vector/[id] (มีแถบเครื่องมือของตัวเอง) · หน้าอื่นนอก Vector Editor",
     doc: "vector-editor.md",
@@ -1485,7 +1485,7 @@ export const SHARED_PARTS: SharedPart[] = [
   {
     key: "playground-shell", label: "เปลือกหน้าหลัก (เมนูข้าง + แถบบน)", code: "PlaygroundShell", category: "layout",
     source: { path: "components/playground-shell" },
-    what: "ครอบทุกหน้าในระบบ: เมนูข้าง แถบบน ค้นหารวม เมนูบัญชี ล็อกแอปตามสิทธิ์",
+    what: "ครอบทุกหน้าในระบบ: เมนูข้าง แถบบน ค้นหารวม เมนูบัญชี ล็อกแอปตามสิทธิ์ · usePhoneBottomBarOverride() = หน้าที่มีแถบล่างของตัวเองบนมือถือ ซ่อนเมนูล่างของแอปเฉพาะจอ < 768px ขณะเปิดหน้านั้น + คืน openAppMenu() ไว้ทำปุ่มกลับเมนูแอป (ไม่เรียก = เหมือนเดิม)",
     when: "หน้าใหม่ทั่วไปในระบบ ERP",
     notWhen: "แอปที่อยากเปิดแยกเต็มจอไม่มีเมนูข้าง ให้ใช้ StandaloneShell",
   },
