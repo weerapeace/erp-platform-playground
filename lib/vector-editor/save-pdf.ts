@@ -25,19 +25,29 @@ type PdfLibLike = { PDFDocument: { create(): Promise<PdfDocLike>; load(b: Uint8A
  * ต้นฉบับไม่ใช่ PDF / จำนวนหน้าไม่ตรง → วาดทุกหน้าใหม่จาก SVG (เวกเตอร์)
  */
 export async function pagesToPdf(o: {
-  pageSvgs: string[]; mmPerUnit: number[]; editedIdx: number; origPdf: Uint8Array | null; images: VImage[]; title: string;
+  pageSvgs: string[]; mmPerUnit: number[];
+  /** หน้าที่แก้ (ต้องวาดใหม่) — ตัวเลขเดียวหรือหลายหน้า */
+  editedIdx: number | number[];
+  /** หน้าในต้นฉบับของแต่ละหน้า (หลายอาร์ตบอร์ด: เรียงใหม่/เพิ่มใหม่ = null) · ไม่ส่ง = หน้าเดียวกัน */
+  srcIdx?: (number | null)[];
+  origPdf: Uint8Array | null; images: VImage[]; title: string;
 }): Promise<Uint8Array> {
   const L = (await loadPdfLib()) as unknown as PdfLibLike;
   const vec = (i: number): PdfVectorPage => { const { ops, page } = collectDrawOps(o.pageSvgs[i]); return { ops, box: page, mmPerUnit: o.mmPerUnit[i] ?? o.mmPerUnit[0] }; };
+  const edited = new Set(Array.isArray(o.editedIdx) ? o.editedIdx : [o.editedIdx]);
+  const src = o.srcIdx ?? o.pageSvgs.map((_, i) => i);
   if (o.origPdf) {
     try {
-      const src = await L.PDFDocument.load(o.origPdf, { ignoreEncryption: true });
-      if (src.getPageCount() === o.pageSvgs.length) {
-        const ed = await L.PDFDocument.load(await buildMultiPagePdf(L, [vec(o.editedIdx)], o.images, o.title));
+      const orig = await L.PDFDocument.load(o.origPdf, { ignoreEncryption: true });
+      const n = orig.getPageCount();
+      const reuse = (i: number) => !edited.has(i) && src[i] != null && src[i]! < n && (o.srcIdx != null || n === o.pageSvgs.length);
+      if (o.pageSvgs.some((_, i) => reuse(i))) {
+        const redo = o.pageSvgs.map((_, i) => i).filter((i) => !reuse(i));
+        const ed = redo.length ? await L.PDFDocument.load(await buildMultiPagePdf(L, redo.map(vec), o.images, o.title)) : null;
         const out = await L.PDFDocument.create();
         out.setTitle(o.title); out.setCreator("ERP Vector Editor");
         for (let i = 0; i < o.pageSvgs.length; i++) {
-          const [p] = i === o.editedIdx ? await out.copyPages(ed, [0]) : await out.copyPages(src, [i]);
+          const [p] = reuse(i) ? await out.copyPages(orig, [src[i]!]) : await out.copyPages(ed!, [redo.indexOf(i)]);
           out.addPage(p);
         }
         return out.save();

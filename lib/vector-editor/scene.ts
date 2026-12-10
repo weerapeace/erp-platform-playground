@@ -15,6 +15,7 @@
  */
 import type { VNodeType, VTreeNode } from "./import-svg";
 import { parsePath, type SubPath } from "./path-model";
+import { ARTBOARDS_ATTR, parseArtboards, serializeArtboards, unionBoards, type Artboard } from "./artboards";
 import { apply, boxEmpty, EMPTY_BOX, IDENT, inv, isIdent, matScale, matToString, mul, parseTransform, pathBounds, shapeToPath, unionBox, xfBox, type Box, type Mat } from "./geometry";
 
 export type ClipChain = { paths: { p: Path2D; m: Mat; rule: CanvasFillRule }[]; parent: ClipChain | null; id: number };
@@ -90,6 +91,10 @@ export class VectorScene {
   readonly width: number; readonly height: number; readonly mmPerUnit: number;
   /** กรอบหน้า (viewBox) ในพิกัดเอกสาร — เปลี่ยนได้ด้วย setPage (ปรับขนาดอาร์ตบอร์ด) */
   page: Box;
+  /** อาร์ตบอร์ดทั้งหมด (ไฟล์หน้าเดียว = 1 อันเท่ากับ page) · lib/vector-editor/artboards */
+  artboards: Artboard[] = [];
+  /** อาร์ตบอร์ดที่ใช้งานอยู่ (page = กรอบของอันนี้) */
+  active = 0;
   root: SceneNode;
   items: SceneItem[] = [];
   nodes = new Map<string, SceneNode>();
@@ -114,6 +119,7 @@ export class VectorScene {
     this.width = opts.width; this.height = opts.height; this.mmPerUnit = opts.mmPerUnit;
     const vb = (svg.getAttribute("viewBox") ?? "").split(/[\s,]+/).map(Number);
     this.page = vb.length === 4 && vb.every(Number.isFinite) ? [vb[0], vb[1], vb[0] + vb[2], vb[1] + vb[3]] : [0, 0, opts.width, opts.height];
+    this.loadArtboards();
     // รูปฝัง vector-img:<id> → blob URL
     if (opts.resolveImage) {
       for (const im of Array.from(this.doc.getElementsByTagNameNS(SVGNS, "image")).concat(Array.from(this.doc.getElementsByTagName("image")))) {
@@ -395,21 +401,61 @@ export class VectorScene {
 
   // ───────────── อ่านข้อมูล ─────────────
   /** ปรับขนาดอาร์ตบอร์ด: เขียน viewBox + width/height (มม.) ใหม่ — ชิ้นงานอยู่ที่เดิม · คืนค่าเดิมไว้ทำ undo */
-  setPage(b: Box): { viewBox: string | null; width: string | null; height: string | null } {
-    const prev = { viewBox: this.svg.getAttribute("viewBox"), width: this.svg.getAttribute("width"), height: this.svg.getAttribute("height") };
+  /** อ่านรายการอาร์ตบอร์ดจาก data-ve-artboards (ไม่มี = อันเดียวเท่าหน้า) */
+  private loadArtboards(): void {
+    const list = parseArtboards(this.svg.getAttribute(ARTBOARDS_ATTR));
+    this.artboards = list ?? [{ name: "", box: [...this.page] as Box, src: 0 }];
+    this.active = Math.max(0, Math.min(this.active, this.artboards.length - 1));
+    if (list) this.page = [...this.artboards[this.active].box] as Box;
+  }
+  /** หลายอาร์ตบอร์ดไหม */
+  get multiArtboard(): boolean { return this.artboards.length > 1; }
+  /** เลือกอาร์ตบอร์ดที่ใช้งาน (ไม่ลงประวัติ — แค่มุมมอง) */
+  setActiveArtboard(i: number): void {
+    if (!this.artboards[i]) return;
+    this.active = i;
+    this.page = [...this.artboards[i].box] as Box;
+  }
+  /** ตั้งรายการอาร์ตบอร์ดใหม่ทั้งชุด (เพิ่ม/ลบ/เรียง/เปลี่ยนชื่อ/ย้าย) · คืนค่าเดิมไว้ย้อน (restorePage) */
+  setArtboards(list: Artboard[], active = this.active): PageState {
+    const prev = this.pageState();
+    const r = (v: number) => String(Math.round(v * 1000) / 1000);
+    this.svg.setAttribute(ARTBOARDS_ATTR, serializeArtboards(list));
+    const u = unionBoards(list.map((a) => a.box));
+    this.svg.setAttribute("viewBox", `${r(u[0])} ${r(u[1])} ${r(u[2] - u[0])} ${r(u[3] - u[1])}`);
+    this.svg.setAttribute("width", `${r((u[2] - u[0]) * this.mmPerUnit)}mm`);
+    this.svg.setAttribute("height", `${r((u[3] - u[1]) * this.mmPerUnit)}mm`);
+    this.artboards = list.map((a) => ({ ...a, box: [...a.box] as Box }));
+    this.active = Math.max(0, Math.min(active, list.length - 1));
+    this.page = [...this.artboards[this.active].box] as Box;
+    return prev;
+  }
+  private pageState(): PageState {
+    return { viewBox: this.svg.getAttribute("viewBox"), width: this.svg.getAttribute("width"), height: this.svg.getAttribute("height"), ab: this.svg.getAttribute(ARTBOARDS_ATTR), active: this.active };
+  }
+  setPage(b: Box): PageState {
+    if (this.svg.hasAttribute(ARTBOARDS_ATTR)) {
+      const list = this.artboards.map((a, i) => (i === this.active ? { ...a, box: [b[0], b[1], b[0] + Math.max(b[2] - b[0], 1e-3), b[1] + Math.max(b[3] - b[1], 1e-3)] as Box } : a));
+      return this.setArtboards(list);
+    }
+    const prev = this.pageState();
     const r = (v: number) => String(Math.round(v * 1000) / 1000);
     const w = Math.max(b[2] - b[0], 1e-3), h = Math.max(b[3] - b[1], 1e-3);
     this.svg.setAttribute("viewBox", `${r(b[0])} ${r(b[1])} ${r(w)} ${r(h)}`);
     this.svg.setAttribute("width", `${r(w * this.mmPerUnit)}mm`);
     this.svg.setAttribute("height", `${r(h * this.mmPerUnit)}mm`);
     this.page = [b[0], b[1], b[0] + w, b[1] + h];
+    if (this.artboards.length === 1) this.artboards = [{ ...this.artboards[0], box: [...this.page] as Box }];
     return prev;
   }
-  /** คืนค่าหน้าเดิม (undo ของ setPage) */
-  restorePage(prev: { viewBox: string | null; width: string | null; height: string | null }): void {
+  /** คืนค่าหน้าเดิม (undo ของ setPage / setArtboards) */
+  restorePage(prev: PageState): void {
     for (const k of ["viewBox", "width", "height"] as const) { const v = prev[k]; if (v == null) this.svg.removeAttribute(k); else this.svg.setAttribute(k, v); }
+    if (prev.ab == null) this.svg.removeAttribute(ARTBOARDS_ATTR); else this.svg.setAttribute(ARTBOARDS_ATTR, prev.ab);
     const vb = (prev.viewBox ?? "").split(/[\s,]+/).map(Number);
     if (vb.length === 4 && vb.every(Number.isFinite)) this.page = [vb[0], vb[1], vb[0] + vb[2], vb[1] + vb[3]];
+    if (prev.active != null) this.active = prev.active;
+    this.loadArtboards();
   }
 
   /** จุดยึดของชิ้น (พิกัดเอกสาร · x,y สลับกัน) — ใช้ดูดติดจุด · รูป/ข้อความ = มุม 4 + กลาง */
@@ -595,6 +641,9 @@ export class VectorScene {
 }
 
 function normColorLoose(c: string): string | null { const t = c.trim().toLowerCase(); return /^#[0-9a-f]{6}$/.test(t) ? t : /^#[0-9a-f]{3}$/.test(t) ? "#" + t.slice(1).split("").map((x) => x + x).join("") : t || null; }
+/** สถานะหน้า/อาร์ตบอร์ดไว้ย้อนกลับ */
+export type PageState = { viewBox: string | null; width: string | null; height: string | null; ab?: string | null; active?: number };
+
 function withAlpha(col: string, a: number): string {
   const h = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(col.trim());
   if (!h) return col;

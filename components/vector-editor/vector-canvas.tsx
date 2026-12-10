@@ -18,6 +18,7 @@ import { apply, boxEmpty, inv, matScale, mul, type Box, type Mat } from "@/lib/v
 import { polygonPoints, rotateAt, scaleAt } from "@/lib/vector-editor/scene-edit";
 import { pointGrid, rulerStep, snapMove, snapPoints, snapTargets, type PointGrid, type SnapGuide, type SnapTargets } from "@/lib/vector-editor/snap";
 import { imagePixelAt, pixelHex } from "@/lib/vector-editor/eyedrop";
+import { artboardLabel, unionBoards } from "@/lib/vector-editor/artboards";
 import { hitTest, marqueeHits, renderItems, type View, type VectorScene } from "@/lib/vector-editor/scene";
 import { cloneSubs, node as pnode, reverseSub, transformSubs, type PNode, type SubPath } from "@/lib/vector-editor/path-model";
 
@@ -105,6 +106,10 @@ type Props = {
   outline?: boolean;
   phone?: boolean;
   pageLabel?: string;
+  /** หลายอาร์ตบอร์ด: เลือกอาร์ตบอร์ด (คลิกป้าย / เครื่องมืออาร์ตบอร์ดคลิกในกรอบ) · ฉากตั้ง active ให้แล้ว */
+  onArtboardPick?: (i: number) => void;
+  /** เครื่องมืออาร์ตบอร์ด: ลากในกรอบ = ย้ายอาร์ตบอร์ด (ชิ้นงานในกรอบย้ายตาม แบบ Illustrator) */
+  onArtboardMove?: (i: number, dx: number, dy: number) => void;
   /** จุดเตือนบนผ้าใบ (หน่วยเอกสาร) เช่น ปลายเส้น DXF ที่ไม่เชื่อม */
   markers?: { x: number; y: number }[] | null;
   onSelect?: (vids: string[], mode: "set" | "toggle" | "add") => void;
@@ -204,6 +209,8 @@ export function handleMatrix(mode: "scale" | "rotate", h: Handle, box: Box, star
 export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p, ref) {
   const wrap = useRef<HTMLDivElement>(null);
   const front = useRef<HTMLCanvasElement>(null);
+  /** ป้ายชื่ออาร์ตบอร์ดบนจอ (คลิก = เลือก · ดับเบิลคลิก = ซูมพอดีอันนั้น) */
+  const labelRects = useRef<{ i: number; r: Box }[]>([]);
   /** หลอดดูดสี: แว่นขยายสีตามเมาส์ · ผ้าใบ 1×1 ไว้อ่านพิกเซลรูป */
   const loupe = useRef<{ x: number; y: number; hex: string | null } | null>(null);
   const sampleCtx = useRef<CanvasRenderingContext2D | null>(null);
@@ -291,11 +298,10 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
       const t0 = performance.now();
       if (sc) {
         // หน้า (อาร์ตบอร์ด) สีขาว
-        const pg = sc.page;
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.shadowColor = "rgba(0,0,0,.18)"; ctx.shadowBlur = 4; ctx.shadowOffsetY = 1;
         ctx.fillStyle = props.current.pageFill ?? "#fff";
-        ctx.fillRect(pg[0] * v.s + v.tx, pg[1] * v.s + v.ty, (pg[2] - pg[0]) * v.s, (pg[3] - pg[1]) * v.s);
+        for (const ab of sc.multiArtboard ? sc.artboards.map((a) => a.box) : [sc.page]) ctx.fillRect(ab[0] * v.s + v.tx, ab[1] * v.s + v.ty, (ab[2] - ab[0]) * v.s, (ab[3] - ab[1]) * v.s);
         ctx.shadowColor = "transparent"; ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
       }
       const iso = props.current.isolate && sc ? sc.node(props.current.isolate) : null;
@@ -365,7 +371,8 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     const s = Math.min((w - pad * 2) / bw, (h - pad * 2) / bh);
     setView({ s, tx: w / 2 - ((b[0] + b[2]) / 2) * s, ty: h / 2 - ((b[1] + b[3]) / 2) * s });
   }, [setView]);
-  const fit = useCallback(() => { const sc = props.current.scene; if (sc) fitBox(sc.page); }, [fitBox]);
+  // พอดีจอ = เห็นทุกอาร์ตบอร์ด (แบบ Illustrator "Fit All")
+  const fit = useCallback(() => { const sc = props.current.scene; if (sc) fitBox(sc.multiArtboard ? unionBoards(sc.artboards.map((a) => a.box)) : sc.page); }, [fitBox]);
 
   // ── ขนาดจอ ──
   useEffect(() => {
@@ -428,11 +435,24 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
       ctx.restore();
     }
     // ป้ายหน้า
-    const pg = toS(sc.page);
     ctx.font = "12px 'IBM Plex Sans Thai', system-ui, sans-serif";
-    ctx.fillStyle = props.current.darkBg ? "#C9C8C2" : "#6B6B66";
     ctx.textBaseline = "bottom";
-    ctx.fillText(props.current.pageLabel ?? "อาร์ตบอร์ด 1", pg[0], pg[1] - 6);
+    labelRects.current = [];
+    if (sc.multiArtboard) {
+      sc.artboards.forEach((ab, i) => {
+        const q = toS(ab.box), on = i === sc.active, txt = artboardLabel(i, ab.name);
+        ctx.font = `${on ? "600 " : ""}12px 'IBM Plex Sans Thai', system-ui, sans-serif`;
+        ctx.fillStyle = on ? (props.current.darkBg ? "#9DB5F5" : "#2B55C8") : props.current.darkBg ? "#C9C8C2" : "#6B6B66";
+        ctx.fillText(txt, q[0], q[1] - 6);
+        const tw = ctx.measureText(txt).width;
+        labelRects.current.push({ i, r: [q[0] - 2, q[1] - 22, q[0] + tw + 4, q[1] - 2] });
+        if (on) { ctx.strokeStyle = props.current.darkBg ? "#9DB5F5" : "#2B55C8"; ctx.lineWidth = 1; ctx.setLineDash([]); ctx.strokeRect(q[0] - 0.5, q[1] - 0.5, q[2] - q[0] + 1, q[3] - q[1] + 1); }
+      });
+    } else {
+      const pg = toS(sc.page);
+      ctx.fillStyle = props.current.darkBg ? "#C9C8C2" : "#6B6B66";
+      ctx.fillText(props.current.pageLabel ?? "อาร์ตบอร์ด 1", pg[0], pg[1] - 6);
+    }
     const mk = props.current.markers;
     if (mk?.length) {
       ctx.strokeStyle = "#D6336C"; ctx.lineWidth = 1.5; ctx.setLineDash([]);
@@ -986,6 +1006,11 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     const panNow = e.button === 1 || space.current || tool === "hand";
     if (panNow) { e.preventDefault(); drag.current = { kind: "pan", x: pt.x, y: pt.y, tx: view.current.tx, ty: view.current.ty }; setCursor(); return; }
     if (e.button !== 0) return;
+    // ป้ายชื่ออาร์ตบอร์ด: คลิก = เลือกอันนั้น (ดับเบิลคลิก = ซูมพอดี · onDoubleClick)
+    if (sc.multiArtboard) {
+      const lh = labelRects.current.find((l) => pt.x >= l.r[0] && pt.x <= l.r[2] && pt.y >= l.r[1] && pt.y <= l.r[3]);
+      if (lh) { if (lh.i !== sc.active) { sc.setActiveArtboard(lh.i); props.current.onArtboardPick?.(lh.i); } requestUi(); return; }
+    }
     if (touch && props.current.onItemContext && (tool === "select" || tool === "direct") && pointers.current.size === 1) {
       cancelLongPress();
       const sx = pt.x, sy = pt.y, cx = e.clientX, cy = e.clientY;
@@ -1011,7 +1036,18 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     }
     if (tool === "artboard") {
       const k = artboardHandles().findIndex(([x, y]) => Math.hypot(x - pt.x, y - pt.y) <= (touch ? 14 : 8));
-      if (k >= 0 && props.current.onArtboard) { drag.current = { kind: "artboard", h: k, x: pt.x, y: pt.y, box0: [...sc.page] as Box, box: [...sc.page] as Box, started: false }; requestUi(); }
+      if (k >= 0 && props.current.onArtboard) { drag.current = { kind: "artboard", h: k, x: pt.x, y: pt.y, box0: [...sc.page] as Box, box: [...sc.page] as Box, started: false }; requestUi(); return; }
+      // คลิกในกรอบอาร์ตบอร์ด = เลือกอันนั้น · ลาก = ย้าย (ชิ้นงานในกรอบย้ายตาม)
+      if (sc.multiArtboard) {
+        const v = view.current, qx = (pt.x - v.tx) / v.s, qy = (pt.y - v.ty) / v.s;
+        let ai = -1;
+        for (let j = sc.artboards.length - 1; j >= 0; j--) { const b = sc.artboards[j].box; if (qx >= b[0] && qx <= b[2] && qy >= b[1] && qy <= b[3]) { ai = j; break; } }
+        if (ai >= 0) {
+          if (ai !== sc.active) { sc.setActiveArtboard(ai); props.current.onArtboardPick?.(ai); }
+          if (props.current.onArtboardMove) drag.current = { kind: "artboard", h: -1, x: pt.x, y: pt.y, box0: [...sc.page] as Box, box: [...sc.page] as Box, started: false };
+          requestUi();
+        }
+      }
       return;
     }
     if (tool === "zoom") { drag.current = { kind: "marquee", x: pt.x, y: pt.y, cx: pt.x, cy: pt.y, add: false, zoom: true }; return; }
@@ -1202,6 +1238,7 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
       if (!d.started && Math.hypot(pt.x - d.x, pt.y - d.y) < 2) return;
       d.started = true;
       const v = view.current, dx = (pt.x - d.x) / v.s, dy = (pt.y - d.y) / v.s, b = [...d.box0] as Box;
+      if (d.h < 0) { d.box = [d.box0[0] + dx, d.box0[1] + dy, d.box0[2] + dx, d.box0[3] + dy]; requestUi(); return; }
       const [mx, my] = AB_HANDLES[d.h];
       if (mx === 0) b[0] = Math.min(b[0] + dx, b[2] - 1e-3); else if (mx === 2) b[2] = Math.max(b[2] + dx, b[0] + 1e-3);
       if (my === 0) b[1] = Math.min(b[1] + dy, b[3] - 1e-3); else if (my === 2) b[3] = Math.max(b[3] + dy, b[1] + 1e-3);
@@ -1251,7 +1288,7 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
           const add = (v: string) => { const n = sc.node(v); if (!n || moving.has(v)) return; moving.add(v); n.children.forEach((c) => add(c.vid)); };
           d.vids.forEach(add);
           d.box0 = sc.boxOfMany(d.vids);
-          d.snapT = snapTargets([sc.page, ...sc.items.filter((it) => !it.hidden && !moving.has(it.vid)).map((it) => it.bb)], 30000, props.current.guides);
+          d.snapT = snapTargets([...(sc.multiArtboard ? sc.artboards.map((a) => a.box) : [sc.page]), ...sc.items.filter((it) => !it.hidden && !moving.has(it.vid)).map((it) => it.bb)], 30000, props.current.guides);
           // ดูดติดจุด: จุดยึดของชิ้นที่ลาก → จุดยึดของชิ้นอื่น (จำกัด 60,000 จุดกันช้า)
           d.ptG = pointGrid(anchorTargets(sc, (it) => !moving.has(it.vid)), 12 / view.current.s);
           const refs: number[] = [], b0 = d.box0;
@@ -1304,7 +1341,13 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     if (d.kind === "xf") { if (d.started) endXf(true); else { drag.current = null; requestUi(); } return; }
     if (d.kind === "measure") { drag.current = null; requestUi(); return; }
     if (d.kind === "corner") { drag.current = null; requestUi(); return; }
-    if (d.kind === "artboard") { drag.current = null; requestUi(); if (d.started) props.current.onArtboard?.(d.box); return; }
+    if (d.kind === "artboard") {
+      drag.current = null; requestUi();
+      if (!d.started) return;
+      if (d.h < 0) props.current.onArtboardMove?.(props.current.scene?.active ?? 0, d.box[0] - d.box0[0], d.box[1] - d.box0[1]);
+      else props.current.onArtboard?.(d.box);
+      return;
+    }
     if (d.kind === "guide") {
       drag.current = null; requestUi();
       const g = props.current.guides ?? { x: [], y: [] };
@@ -1370,6 +1413,7 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     const sc = props.current.scene;
     const t = props.current.tool;
     if (!sc) return;
+    { const lp = local(e), lh = labelRects.current.find((l) => lp.x >= l.r[0] && lp.x <= l.r[2] && lp.y >= l.r[1] && lp.y <= l.r[3]); if (lh && sc.artboards[lh.i]) { fitBox(sc.artboards[lh.i].box); return; } }
     if (t === "hand") { fit(); return; }
     if (t === "pen") { if (pen.current.length > 2) pen.current.pop(); finishPen(false); requestUi(); return; }
     if (t === "zoom") { const { w, h } = size.current; zoomAt(s100() / view.current.s, w / 2, h / 2); return; }

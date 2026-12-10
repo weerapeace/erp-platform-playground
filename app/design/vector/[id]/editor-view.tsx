@@ -46,6 +46,8 @@ import { useFileDrop } from "@/components/file-drop";
 import { sceneToSvgText, versionFileName } from "@/lib/vector-editor/save";
 import { publishHandoffResult, readVectorHandoff } from "@/lib/vector-editor/handoff";
 import { pagesToPdf } from "@/lib/vector-editor/save-pdf";
+import { artboardLabel, combinePages, cropToArtboard, splitArtboards } from "@/lib/vector-editor/artboards";
+import { useArtboardActions } from "@/components/vector-editor/use-artboard-actions";
 import { downloadVectorVersion } from "@/lib/vector-editor/open";
 import { SaveButton } from "@/components/save-button";
 import { missingFonts } from "@/lib/vector-editor/import";
@@ -205,7 +207,16 @@ export function VectorEditorView({ id }: { id: string }) {
 
   const doc = state.phase === "ready" ? state.doc : null;
   const urls = state.phase === "ready" ? state.urls : null;
-  const page = doc?.pages[Math.min(pageIdx, doc.pages.length - 1)] ?? null;
+  // หลายอาร์ตบอร์ด/หลายหน้า → รวมเป็นเอกสารเดียว เห็นทุกอาร์ตบอร์ดบนผ้าใบ (แบบ Illustrator · lib/vector-editor/artboards)
+  const page = useMemo(() => {
+    if (!doc?.pages.length) return null;
+    if (doc.pages.length === 1) return doc.pages[0];
+    try {
+      const c = combinePages(doc.pages);
+      return { ...doc.pages[0], name: "ทุกอาร์ตบอร์ด", svg: c.svg, tree: c.tree, width: c.width, height: c.height, mmPerUnit: c.mmPerUnit,
+        objects: doc.pages.reduce((s, p) => s + p.objects, 0), nodes: doc.pages.reduce((s, p) => s + p.nodes, 0) };
+    } catch (e) { console.error("vector artboards", e); return doc.pages[0]; }
+  }, [doc]);
   const fontMap: VectorFontMap = useMemo(() => file?.font_map ?? {}, [file?.font_map]);
   const notInLibrary = useMemo(() => (doc ? missingFonts(doc.fonts, fontsApi.fonts.filter((f) => !f.deleted_at)) : []), [doc, fontsApi.fonts]);
   const unresolved = useMemo(() => new Set(notInLibrary.filter((f) => !fontMap[f.name]).map((f) => f.name)), [notInLibrary, fontMap]);
@@ -309,6 +320,16 @@ export function VectorEditorView({ id }: { id: string }) {
   // ── แก้ชิ้นงาน (เซสชัน 3a) ──
   const [drawLook, setDrawLook] = useState<DrawLook>(DEFAULT_DRAW_LOOK);
   const edit = useEditActions({ scene, history, refresh, selection, setSelection, isolate, toast, drawLook });
+  // หลายอาร์ตบอร์ด: คำสั่งแผงอาร์ตบอร์ด + ตัวเทียบ "หน้าไหนแก้แล้ว" ตอนบันทึก (หน้าที่ไม่แก้ก๊อปจากต้นฉบับ คมเท่าเดิม)
+  const abActions = useArtboardActions({ scene, history, refresh, toast, fitBox: (b) => canvasApi.current?.fitBox(b), onActive: setPageIdx, translate, duplicate: (dx, dy, n, vids) => edit.duplicate(dx, dy, n, vids) });
+  const [abRename, setAbRename] = useState<number | null>(null);
+  const baseSplit = useRef<{ scene: VectorScene; svgs: string[] } | null>(null);
+  useEffect(() => {
+    baseSplit.current = null;
+    if (!scene?.multiArtboard) return;
+    try { baseSplit.current = { scene, svgs: splitScene(scene) }; } catch { /* ไม่ได้ = ถือว่าแก้ทุกหน้าตอนบันทึก */ }
+    setPageIdx(scene.active);
+  }, [scene]);
   // ลบ/ย้อนแล้วชิ้นที่เลือกอาจหลุดจากฉาก → เอาออกจากที่เลือก
   useEffect(() => {
     if (!scene) return;
@@ -364,7 +385,7 @@ export function VectorEditorView({ id }: { id: string }) {
   const placeInput = useRef<HTMLInputElement>(null);
   const placeFiles = (files: File[]) => { if (!canEdit || file?.deleted_at) return; void (async () => { for (const f of files.slice(0, 10)) { if (!(await edit.placeImage(f))) break; } setTool("select"); })(); };
   const placeDrop = useFileDrop((files) => placeFiles(files), { accept: "image/", folders: false, onReject: () => toast.info("ลากมาวางได้เฉพาะรูป (PNG/JPG/WebP)") });
-  const guideKey = file ? `vector-guides:${file.id}:${pageIdx}` : null;
+  const guideKey = file ? `vector-guides:${file.id}:${(doc?.pages.length ?? 1) > 1 ? "ab" : pageIdx}` : null;
   useEffect(() => {
     if (!guideKey) return;
     try { const g = JSON.parse(localStorage.getItem(guideKey) ?? "null"); setGuidesState(g && Array.isArray(g.x) && Array.isArray(g.y) ? { x: g.x.filter(Number.isFinite), y: g.y.filter(Number.isFinite) } : { x: [], y: [] }); } catch { setGuidesState({ x: [], y: [] }); }
@@ -531,7 +552,7 @@ export function VectorEditorView({ id }: { id: string }) {
   /** รูปตัวอย่างให้ลูกค้า: หน้าที่เปิดอยู่ (รวมที่แก้ยังไม่บันทึก) PNG 150 dpi พื้นขาว → โฟลเดอร์ส่งออก (เซสชัน 11) */
   const makeMockup = useCallback(async () => {
     if (!file || !page) throw new Error("ยังเปิดไฟล์ไม่เสร็จ");
-    const r = await makeExport({ svg: scene?.serialize() ?? page.svg, mmPerUnit: page.mmPerUnit, images: doc?.images ?? [], format: "png", scope: "page", dpi: 150, background: "white", baseName: file.name, page: pageIdx + 1, pages: doc?.pages.length });
+    const r = await makeExport({ svg: scene ? abSvg(scene, scene.active) : page.svg, mmPerUnit: page.mmPerUnit, images: doc?.images ?? [], format: "png", scope: "page", dpi: 150, background: "white", baseName: file.name, page: pageIdx + 1, pages: scene?.artboards.length ?? 1 });
     const name = `mockup-${new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14)}.png`;
     await uploadVectorBlob(new File([r.blob], name, { type: "image/png" }), { kind: "export", fileId: file.id });
     return name;
@@ -547,22 +568,27 @@ export function VectorEditorView({ id }: { id: string }) {
       const latest = fresh?.versions.filter((v) => v.kind !== "export").sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0];
       if (latest && current && latest.id !== current.id && latest.created_at > current.created_at && !mySaves.current.has(latest.id)
         && !window.confirm(`มีเวอร์ชันใหม่กว่า (${versionTag(latest)} โดย ${latest.created_by_name ?? "คนอื่น"}) บันทึกหลังจากคุณเปิด — ยังจะบันทึกงานของคุณเป็นเวอร์ชันใหม่อีกอันไหม? (ของเขาไม่หาย)`)) return;
-      const multi = doc.pages.length > 1;
+      const multi = scene.multiArtboard;
+      const abN = scene.artboards.length;
       let f: File;
       let handoffSvg: string | null = null;
       if (multi) {
         // หลายหน้า → PDF ไฟล์เดียว · หน้าที่ไม่ได้แก้ก๊อปจากต้นฉบับ (E3)
-        const pageSvgs = doc.pages.map((p, i) => (i === pageIdx ? svgText ?? scene.serialize() : p.svg));
+        // แยกกลับเป็นหน้า (ชิ้นไปหน้าที่จุดกลางอยู่) · หน้าที่ไม่ได้แก้ = ก๊อปจากต้นฉบับ
+        const pageSvgs = splitScene(scene);
+        const base = baseSplit.current?.scene === scene ? baseSplit.current.svgs : null;
+        const srcIdx = scene.artboards.map((a) => a.src);
+        const edited = pageSvgs.map((s, i) => (srcIdx[i] == null || !base || base[srcIdx[i]!] !== s ? i : -1)).filter((i) => i >= 0);
         const isPdf = kind === "pdf" || kind === "ai";
         const origPdf = isPdf && current ? await downloadVectorVersion(file.id, current.id, current.size_bytes).catch(() => null) : null;
-        const bytes = await pagesToPdf({ pageSvgs, mmPerUnit: doc.pages.map((p) => p.mmPerUnit), editedIdx: pageIdx, origPdf, images: doc.images, title: file.name });
+        const bytes = await pagesToPdf({ pageSvgs, mmPerUnit: pageSvgs.map(() => scene.mmPerUnit), editedIdx: edited, srcIdx, origPdf, images: doc.images, title: file.name });
         f = new File([bytes as BlobPart], versionFileName(file.name, 0, 1).replace(/.svg$/, ".pdf"), { type: "application/pdf" });
       } else {
         const text = svgText ?? await sceneToSvgText(scene, (iid) => urls?.get(iid));
         f = new File([text], versionFileName(file.name, pageIdx, doc.pages.length), { type: "image/svg+xml" });
         handoffSvg = text;
       }
-      await uploadVectorBlob(f, { kind: "version", fileId: file.id, note: (note ?? "").trim() || (multi ? `แก้ในตัวแก้ไข · หน้า ${pageIdx + 1} (ไฟล์ ${doc.pages.length} หน้า)` : "แก้ในตัวแก้ไข") });
+      await uploadVectorBlob(f, { kind: "version", fileId: file.id, note: (note ?? "").trim() || (multi ? `แก้ในตัวแก้ไข · ${abN} อาร์ตบอร์ด` : "แก้ในตัวแก้ไข") });
       // ยังแก้ต่อบนฉากเดิม (ไม่เปิดใหม่) → ประวัติ Undo อยู่ครบ + เส้นคั่นในแผงประวัติ (E4)
       if (current) setSelId(current.id);
       const d = await getVectorFile(file.id).catch(() => null);
@@ -577,7 +603,7 @@ export function VectorEditorView({ id }: { id: string }) {
         return { h: history, id: svgText ? (prev?.h === history ? prev.id : null) : top, marks };
       });
       const sentBack = !!handoffSvg && publishHandoffResult(file.id, handoffSvg);
-      toast.info(multi ? `บันทึกเวอร์ชันใหม่แล้ว — PDF ${doc.pages.length} หน้า (แก้หน้า ${pageIdx + 1})` : sentBack ? `บันทึกแล้ว — ส่งกลับไป "${handoff?.label ?? "หน้าเดิม"}" แล้ว` : "บันทึกเวอร์ชันใหม่แล้ว");
+      toast.info(multi ? `บันทึกเวอร์ชันใหม่แล้ว — PDF ${abN} หน้า (อาร์ตบอร์ดละหน้า)` : sentBack ? `บันทึกแล้ว — ส่งกลับไป "${handoff?.label ?? "หน้าเดิม"}" แล้ว` : "บันทึกเวอร์ชันใหม่แล้ว");
     } catch (e) {
       toast.error(`บันทึกไม่สำเร็จ: ${(e as Error).message}`);
     } finally { setSaving(false); }
@@ -785,6 +811,7 @@ export function VectorEditorView({ id }: { id: string }) {
     setSelId(vid);
   };
   const pickPage = (i: number) => {
+    if (scene?.multiArtboard) { abActions.pick(i); return; }
     if (i === pageIdx) return;
     if (dirty && !window.confirm("มีการแก้ที่ยังไม่บันทึกในหน้านี้ — เปลี่ยนหน้าแล้วการแก้จะหาย ต้องการเปลี่ยนไหม?")) return;
     setPageIdx(i);
@@ -850,14 +877,18 @@ export function VectorEditorView({ id }: { id: string }) {
   })();
 
   // ไฟล์หลายอาร์ตบอร์ด/หลายหน้า → แถบสลับเหนือผ้าใบ (เดิมซ่อนอยู่ในแท็บ "หน้า" + เมนูมุมมอง จนเจ้าของนึกว่าเปิดมาหน้าเดียว · 2026-12-10)
-  const artboardBar = doc && doc.pages.length > 1 ? (
+  const abList = scene?.artboards ?? [];
+  const abN = abList.length;
+  const abCur = Math.min(pageIdx, Math.max(abN - 1, 0));
+  const artboardBar = abN > 1 ? (
     <div className="flex shrink-0 items-center gap-1 border-b border-[#E6E5E1] bg-white px-2 py-1" aria-label="อาร์ตบอร์ด">
-      <button type="button" disabled={pageIdx <= 0} onClick={() => pickPage(pageIdx - 1)} className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#1C1C1B] hover:bg-[#F6F6F4] disabled:opacity-30" aria-label="อาร์ตบอร์ดก่อนหน้า"><span className="inline-flex rotate-180"><Icon name="chevron-right" /></span></button>
+      <button type="button" disabled={abCur <= 0} onClick={() => pickPage(abCur - 1)} className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#1C1C1B] hover:bg-[#F6F6F4] disabled:opacity-30" aria-label="อาร์ตบอร์ดก่อนหน้า"><span className="inline-flex rotate-180"><Icon name="chevron-right" /></span></button>
       <div className="min-w-0 flex-1">
-        <ScrollTabs items={doc.pages.map((pg, i) => ({ key: String(i), label: pg.name || `อาร์ตบอร์ด ${i + 1}`, title: `${fmtMm(pg.width * pg.mmPerUnit)} × ${fmtMm(pg.height * pg.mmPerUnit)} มม.` }))} activeKey={String(Math.min(pageIdx, doc.pages.length - 1))} onChange={(k) => pickPage(Number(k))} />
+        <ScrollTabs items={abList.map((a, i) => ({ key: String(i), label: artboardLabel(i, a.name), title: `${fmtMm((a.box[2] - a.box[0]) * scene!.mmPerUnit)} × ${fmtMm((a.box[3] - a.box[1]) * scene!.mmPerUnit)} มม. · ดับเบิลคลิกป้ายบนผ้าใบ = ซูมพอดี` }))} activeKey={String(abCur)} onChange={(k) => pickPage(Number(k))} />
       </div>
-      <span className="shrink-0 text-[11px] tabular-nums text-[#8A8984]">{pageIdx + 1}/{doc.pages.length}</span>
-      <button type="button" disabled={pageIdx >= doc.pages.length - 1} onClick={() => pickPage(pageIdx + 1)} className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#1C1C1B] hover:bg-[#F6F6F4] disabled:opacity-30" aria-label="อาร์ตบอร์ดถัดไป"><Icon name="chevron-right" /></button>
+      <button type="button" onClick={() => canvasApi.current?.fit()} className="shrink-0 rounded-md px-1.5 text-[11px] text-[#2B55C8] hover:bg-[#F6F6F4]" title="ซูมให้เห็นทุกอาร์ตบอร์ด">ดูทั้งหมด</button>
+      <span className="shrink-0 text-[11px] tabular-nums text-[#8A8984]">{abCur + 1}/{abN}</span>
+      <button type="button" disabled={abCur >= abN - 1} onClick={() => pickPage(abCur + 1)} className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#1C1C1B] hover:bg-[#F6F6F4] disabled:opacity-30" aria-label="อาร์ตบอร์ดถัดไป"><Icon name="chevron-right" /></button>
     </div>
   ) : null;
   const canvasEl = (
@@ -876,7 +907,7 @@ export function VectorEditorView({ id }: { id: string }) {
       )}
       {scene ? (
         <VectorCanvas ref={canvasApi} scene={scene} rev={rev} selection={selection} hover={hover} tool={tool} isolate={isolate} wheelMode={wheelMode} snap={snapOn} rulers={rulersOn} onArtboard={canEdit && !file?.deleted_at ? (b) => edit.resizeArtboard(b) : undefined} onCorner={canEdit && !file?.deleted_at ? (vid, r, key) => { const el = scene?.node(vid)?.el; if (!scene || !el) return; edit.setCornerMm([vid], Math.round(r * scene.mmPerUnit * matScale(scene.ctm(el)) * 100) / 100, key); } : undefined} guides={guides} onGuides={setGuides}
-          darkBg={bgDark} pageFill={pageFollow && bgSolid ? bgSolid : undefined} phone={phone} pageLabel={page?.name || `อาร์ตบอร์ด ${pageIdx + 1}`} markers={markers}
+          darkBg={bgDark} pageFill={pageFollow && bgSolid ? bgSolid : undefined} phone={phone} pageLabel={doc && doc.pages.length === 1 ? doc.pages[0].name || "อาร์ตบอร์ด 1" : undefined} onArtboardPick={setPageIdx} onArtboardMove={canEdit && !file?.deleted_at ? abActions.moveBy : undefined} markers={markers}
           onSelect={(vids, mode) => setSelection((s) => mode === "set" ? vids : mode === "add" ? [...new Set([...s, ...vids])] : vids.reduce((acc, v) => (acc.includes(v) ? acc.filter((x) => x !== v) : [...acc, v]), s))}
           onHover={setHover}
           onMoveCommit={canEdit ? (vids, dx, dy) => translate(vids, dx, dy) : undefined}
@@ -1006,16 +1037,36 @@ export function VectorEditorView({ id }: { id: string }) {
     style={canEdit && !file?.deleted_at ? style : null}
     paths={canEdit && !file?.deleted_at ? paths : null} pathEdit={pathEdit} nodeSel={nodeSel} onNodeSel={setNodeSel} onEditText={(vid) => { const b = scene?.boxOfMany([vid]); if (b) onTextAt({ x: b[0], y: b[3] }, vid); }} characterBody={characterBody} onFindReplace={() => setFindOpen(true)} onOutline={canEdit && !file?.deleted_at ? outlineSel : undefined} drawLook={drawLook} onDrawLook={setDrawLook} onTraceImage={tools.selImage ? () => { void trace.openFor(tools.selImage!, null); } : undefined} tools={canEdit && !file?.deleted_at ? tools : null} />;
 
+  // แผงอาร์ตบอร์ด: คลิก = ไปที่อาร์ตบอร์ด (ซูมพอดี) · ดับเบิลคลิกชื่อ = เปลี่ยนชื่อ · ↑↓ เรียง · ทำสำเนา · ลบ (ชิ้นงานอยู่ครบ + ย้อนกลับ) · + เพิ่ม
+  const abEditable = canEdit && !file?.deleted_at && !!scene;
   const pagesPanel = (
     <div className="space-y-0.5 px-1.5">
-      {(doc?.pages ?? []).map((pg, i) => (
-        <button key={i} type="button" onClick={() => pickPage(i)}
-          className={`flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[13px] ${i === pageIdx ? "bg-[#EEF2FD] text-[#1D3E9A]" : "hover:bg-[#F6F6F4]"}`}>
-          <span className="w-5 text-[11px] tabular-nums text-[#8A8984]">{i + 1}</span>
-          <span className="min-w-0 flex-1 truncate">{pg.name || `อาร์ตบอร์ด ${i + 1}`}</span>
-          <span className="text-[11px] tabular-nums text-[#A8A7A1]">{fmtMm(pg.width * pg.mmPerUnit)}×{fmtMm(pg.height * pg.mmPerUnit)}</span>
-        </button>
+      {abList.map((a, i) => (
+        <div key={i} role="button" tabIndex={0} onClick={() => pickPage(i)} onKeyDown={(e) => { if (e.key === "Enter" && !abRename) pickPage(i); }}
+          className={`group flex h-8 w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-[13px] ${i === abCur ? "bg-[#EEF2FD] text-[#1D3E9A]" : "hover:bg-[#F6F6F4]"}`}>
+          <span className="w-5 shrink-0 text-[11px] tabular-nums text-[#8A8984]">{i + 1}</span>
+          {abRename === i ? (
+            <input autoFocus defaultValue={a.name || artboardLabel(i, "")} aria-label="ชื่ออาร์ตบอร์ด" onClick={(e) => e.stopPropagation()}
+              onBlur={(e) => { abActions.rename(i, e.currentTarget.value); setAbRename(null); }}
+              onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") setAbRename(null); }}
+              className="h-6 min-w-0 flex-1 rounded border border-[#2B55C8] px-1 text-[12px] text-[#1C1C1B] outline-none" />
+          ) : (
+            <span className="min-w-0 flex-1 truncate" onDoubleClick={(e) => { if (!abEditable) return; e.stopPropagation(); setAbRename(i); }} title={abEditable ? "ดับเบิลคลิก = เปลี่ยนชื่อ" : undefined}>{artboardLabel(i, a.name)}</span>
+          )}
+          <span className="shrink-0 text-[11px] tabular-nums text-[#A8A7A1] group-hover:hidden">{fmtMm((a.box[2] - a.box[0]) * scene!.mmPerUnit)}×{fmtMm((a.box[3] - a.box[1]) * scene!.mmPerUnit)}</span>
+          {abEditable && (
+            <span className="hidden shrink-0 items-center group-hover:flex" onClick={(e) => e.stopPropagation()}>
+              {abN > 1 && <button type="button" disabled={i === 0} onClick={() => abActions.reorder(i, -1)} className="flex h-6 w-6 items-center justify-center rounded text-[#6B6B66] hover:bg-white disabled:opacity-30" title="เลื่อนขึ้น (ลำดับหน้า)" aria-label="เลื่อนขึ้น"><Icon name="chevron-up" /></button>}
+              {abN > 1 && <button type="button" disabled={i === abN - 1} onClick={() => abActions.reorder(i, 1)} className="flex h-6 w-6 items-center justify-center rounded text-[#6B6B66] hover:bg-white disabled:opacity-30" title="เลื่อนลง (ลำดับหน้า)" aria-label="เลื่อนลง"><Icon name="chevron-down" /></button>}
+              <button type="button" onClick={() => setAbRename(i)} className="flex h-6 w-6 items-center justify-center rounded text-[#6B6B66] hover:bg-white" title="เปลี่ยนชื่อ" aria-label="เปลี่ยนชื่อ"><Icon name="edit" /></button>
+              <button type="button" onClick={() => abActions.duplicate(i)} className="flex h-6 w-6 items-center justify-center rounded text-[#6B6B66] hover:bg-white" title="ทำสำเนา (พร้อมชิ้นงานในกรอบ)" aria-label="ทำสำเนาอาร์ตบอร์ด"><Icon name="copy" /></button>
+              {abN > 1 && <button type="button" onClick={() => abActions.remove(i)} className="flex h-6 w-6 items-center justify-center rounded text-[#6B6B66] hover:bg-white hover:text-[#C92A2A]" title="ลบอาร์ตบอร์ด (ชิ้นงานยังอยู่ · ย้อนกลับได้)" aria-label="ลบอาร์ตบอร์ด"><Icon name="trash" /></button>}
+            </span>
+          )}
+        </div>
       ))}
+      {abEditable && <button type="button" onClick={abActions.add} className="flex h-8 w-full items-center gap-1.5 rounded-md px-2 text-left text-[12px] text-[#2B55C8] hover:bg-[#F6F6F4]"><Icon name="plus" />เพิ่มอาร์ตบอร์ด</button>}
+      {abN > 1 && <p className="px-2 pt-1 text-[11px] leading-snug text-[#8A8984]">Shift+O ลากในกรอบ = ย้าย (ชิ้นงานย้ายตาม) · ลากจุดขอบ = ปรับขนาด · บันทึกเป็น PDF อาร์ตบอร์ดละหน้า</p>}
       {!doc && <p className="px-2 py-1 text-[12px] text-[#8A8984]">รอเปิดไฟล์…</p>}
     </div>
   );
@@ -1025,6 +1076,7 @@ export function VectorEditorView({ id }: { id: string }) {
       <EmbeddedImages images={doc.images} urls={urls} fileId={file.id} fileName={file.name} canSave={canEdit && !file.deleted_at}
         selectedImageId={selNode?.imageId ?? null}
         onSelect={(imgId) => {
+          if (scene?.multiArtboard && page) { const v = findByImage(page.tree, imgId); if (v) setSelection([v]); return; }
           const pi = doc.pages.findIndex((p) => findByImage(p.tree, imgId));
           if (pi < 0) return;
           const vid = findByImage(doc.pages[pi].tree, imgId);
@@ -1117,7 +1169,7 @@ export function VectorEditorView({ id }: { id: string }) {
               <div className="text-[14px]">
                 <MenuRow disabled={!history.canRedo} onClick={() => { redo(); close(); }}>ทำซ้ำ</MenuRow>
                 {canEdit && !file.deleted_at && <MenuRow onClick={() => { setEditOpen(true); close(); }}>แก้ข้อมูลงาน</MenuRow>}
-                {doc && doc.pages.length > 1 && doc.pages.map((pg, i) => <MenuRow key={i} checked={i === pageIdx} onClick={() => { pickPage(i); close(); }}>{pg.name || `อาร์ตบอร์ด ${i + 1}`}</MenuRow>)}
+                {abN > 1 && abList.map((a, i) => <MenuRow key={i} checked={i === abCur} onClick={() => { pickPage(i); close(); }}>{artboardLabel(i, a.name)}</MenuRow>)}
                 <div className="my-1 border-t border-[#EEEDE9]" />
                 {BG_LIST.map((b) => <MenuRow key={b.key} checked={bg === b.key} onClick={() => setBg(b.key)}>พื้นหลัง{b.label}</MenuRow>)}
                 <MenuRow checked={bg === "custom"} onClick={() => setBg("custom")}>พื้นหลังสีที่เลือกเอง</MenuRow>
@@ -1229,7 +1281,7 @@ export function VectorEditorView({ id }: { id: string }) {
           info: { content: infoPanel },
           versions: { content: versionsPanel, badge: versions.length },
           history: { content: <HistoryPanel history={history} marks={savedOf?.marks} canSave={canEdit && !file.deleted_at} saving={saving} onSaveVersion={(n) => void saveVersion(n)} />, badge: history.depth || undefined },
-          pages: { content: pagesPanel, badge: doc ? doc.pages.length : undefined },
+          pages: { content: pagesPanel, badge: abN || undefined },
           images: { content: imagesPanel, badge: doc?.images.length || undefined },
         }} />
       </div>
@@ -1238,7 +1290,7 @@ export function VectorEditorView({ id }: { id: string }) {
       <footer className="flex h-[30px] shrink-0 items-center gap-4 border-t border-[#E6E5E1] bg-white px-3 text-[11px] text-[#6B6B66]">
         {pageMm && <span className="tabular-nums">{fmtMm(pageMm.w)} × {fmtMm(pageMm.h)} มม.</span>}
         {page && <span className="tabular-nums">{page.objects.toLocaleString()} ชิ้น · {page.nodes.toLocaleString()} จุด</span>}
-        {doc && doc.pages.length > 1 && <span>หน้า {pageIdx + 1}/{doc.pages.length}</span>}
+        {abN > 1 && <span>อาร์ตบอร์ด {abCur + 1}/{abN}</span>}
         {doc && <span>เปิดใน {(doc.ms / 1000).toFixed(1)} วิ</span>}
         {selection.length > 0 && <span className="text-[#2B55C8]">เลือก {selection.length.toLocaleString()} ชิ้น</span>}
         <span className="flex-1" />
@@ -1262,12 +1314,12 @@ export function VectorEditorView({ id }: { id: string }) {
             library={fontsApi.fonts} canUpload={fontsApi.can.edit} onFontAdded={fontsApi.upsert} onSave={saveFontMap} focusFont={fontModal?.focus ?? null} />
         )}
         {page && exportOpen && (
-          <VectorExportDialog open onClose={() => setExportOpen(false)} fileId={file!.id} fileName={file!.name} svg={scene?.serialize() ?? page.svg} mmPerUnit={page.mmPerUnit}
-            images={doc?.images ?? []} selectedVids={selection} page={pageIdx + 1} pages={doc?.pages.length} canSave={canEdit && !file!.deleted_at} onSaved={() => void load()}
+          <VectorExportDialog open onClose={() => setExportOpen(false)} fileId={file!.id} fileName={file!.name} svg={scene ? abSvg(scene, scene.active) : page.svg} mmPerUnit={page.mmPerUnit}
+            images={doc?.images ?? []} selectedVids={selection} page={abCur + 1} pages={abN || 1} canSave={canEdit && !file!.deleted_at} onSaved={() => void load()}
             fontFor={(f) => fontBytesFor(f)}
             nameOf={(v) => scene?.node(v)?.name ?? "ชิ้น"}
             libraryTags={[file!.order_no ?? "", file!.customer_name ?? ""]}
-            allPages={doc && doc.pages.length > 1 ? () => doc.pages.map((pg, i) => ({ svg: i === pageIdx ? (scene?.serialize() ?? pg.svg) : pg.svg, mmPerUnit: pg.mmPerUnit })) : undefined} />
+            allPages={scene && abN > 1 ? () => scene.artboards.map((_, i) => ({ svg: abSvg(scene, i), mmPerUnit: scene.mmPerUnit })) : undefined} />
         )}
         {doc?.dxf && <DxfUnitModal open={dxfModal} onClose={() => setDxfModal(false)} phone={phone} info={doc.dxf} onApply={applyDxf} />}
         <VectorEditModal row={file!} open={editOpen} onClose={() => setEditOpen(false)} onSaved={() => void load()} />
@@ -1306,4 +1358,19 @@ function MenuRow({ children, onClick, hint, checked, disabled, danger, href }: {
   const inner = (<><span className="w-4 text-[#2B55C8]">{checked ? "✓" : ""}</span><span className="flex-1">{children}</span>{hint && <span className="text-[11px] text-[#A8A7A1]">{hint}</span>}</>);
   if (href) return <a href={href} target="_blank" rel="noreferrer" className={cls} onClick={onClick}>{inner}</a>;
   return <button type="button" className={cls} onClick={onClick} disabled={disabled}>{inner}</button>;
+}
+
+/** svg ของอาร์ตบอร์ด i — หลายอาร์ตบอร์ด = เอกสารรวมครอปที่กรอบ (ส่งออก/พิมพ์หน้าเดียว) · หน้าเดียว = ทั้งเอกสาร */
+function abSvg(scene: VectorScene, i: number): string {
+  const s = scene.serialize();
+  return scene.multiArtboard && scene.artboards[i] ? cropToArtboard(s, scene.artboards[i].box, scene.mmPerUnit) : s;
+}
+/** แยกเอกสารรวมกลับเป็นหน้า (ตอนบันทึก) — ชิ้นไปหน้าที่จุดกลางอยู่ · lib/vector-editor/artboards */
+function splitScene(scene: VectorScene): string[] {
+  return splitArtboards(scene.serialize(), scene.artboards, scene.mmPerUnit, (el) => {
+    const v = el.getAttribute("data-vid");
+    if (!v || !scene.node(v)) return null;
+    const b = scene.boxOf(v);
+    return boxEmpty(b) ? null : b;
+  });
 }
