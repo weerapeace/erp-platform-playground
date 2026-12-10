@@ -4,11 +4,14 @@
  *   แกนกลาง = ขนาดจริงที่จะออก (มม.) + dpi → พิกเซล = มม. ÷ 25.4 × dpi · แก้ dpi = มม. คงเดิม พิกเซลเปลี่ยนตาม
  *   ฟังก์ชันล้วน (ไม่แตะ DOM) — ใช้ที่ components/vector-editor/export-dialog.tsx · เทสต์ lib/__tests__/vector-export-size.test.ts
  */
+import { MM_PER } from "./units";
+
 export type SizeUnit = "px" | "mm" | "cm" | "in";
 export const SIZE_UNITS: { key: SizeUnit; label: string }[] = [
   { key: "px", label: "px" }, { key: "mm", label: "มม." }, { key: "cm", label: "ซม." }, { key: "in", label: "นิ้ว" },
 ];
-const MM_OF: Record<Exclude<SizeUnit, "px">, number> = { mm: 1, cm: 10, in: 25.4 };
+// มม./ซม./นิ้ว ใช้ตัวแปลงหน่วยตัวเดียวของตัวแก้ไข (lib/vector-editor/units) · px ที่นี่ = พิกเซลของไฟล์ที่ออก (ตาม dpi) ไม่ใช่ px บนจอ
+const MM_OF: Record<Exclude<SizeUnit, "px">, number> = { mm: MM_PER.mm, cm: MM_PER.cm, in: MM_PER.in };
 
 /** ปุ่มด่วนตามด้านยาว (px) */
 export const LONG_SIDE_PRESETS = [500, 1000, 2000] as const;

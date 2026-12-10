@@ -24,6 +24,8 @@ import { BoardShortcuts } from "@/components/board-kit";
 import { isTypingTarget } from "@/lib/board-kit";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { useUserPref } from "@/lib/use-user-pref";
+import { tr } from "@/lib/lang";
+import { DEFAULT_UNIT_PREF, UNIT_ATTR, isDocUnit, lenShort, unitLabel, unitOf, type DocUnit } from "@/lib/vector-editor/units";
 import { usePageWantsFullFrame } from "@/lib/app-shell-bar";
 import { formatDateTime } from "@/lib/date";
 import { fmtBytes, VECTOR_KIND_LABEL, vectorKindOf, type VectorFileDetail, type VectorFontMap, type VectorVersionRow } from "@/lib/vector-editor/shared";
@@ -65,7 +67,7 @@ import { VectorEditModal } from "@/components/vector-editor/edit-modal";
 import { VectorImage } from "@/components/vector-editor/vector-image";
 import { useVectorOpen } from "@/components/vector-editor/use-vector-open";
 import { StructureTree } from "@/components/vector-editor/structure-tree";
-import { VectorCanvas, fmtMm, type CanvasApi, type CanvasTool, type WheelMode, type Guides } from "@/components/vector-editor/vector-canvas";
+import { VectorCanvas, type CanvasApi, type CanvasTool, type WheelMode, type Guides } from "@/components/vector-editor/vector-canvas";
 import { ToolRail } from "@/components/vector-editor/tool-rail";
 import { PropSections, focusPropField } from "@/components/vector-editor/prop-sections";
 import { useEditActions } from "@/components/vector-editor/use-edit-actions";
@@ -237,6 +239,23 @@ export function VectorEditorView({ id }: { id: string }) {
     catch (e) { console.error("vector scene", e); return null; }
   }, [page, urls]);
   const history = useMemo(() => new CommandHistory(), [scene]); // eslint-disable-line react-hooks/exhaustive-deps
+  // ── หน่วยตำแหน่ง/ขนาดของไฟล์ (lib/vector-editor/units) — จำกับไฟล์ (data-ve-unit · ติดไปตอนบันทึก) + เครื่องนี้จำต่อไฟล์ทันที · ไม่มีค่า = มม.
+  //    เปลี่ยนหน่วยไม่ใช่การแก้งาน → ไม่ลง Ctrl+Z
+  const [defaultUnit, setDefaultUnit] = useUserPref<DocUnit>(DEFAULT_UNIT_PREF, "mm", (r) => (isDocUnit(r) ? r : null));
+  const [unit, setUnitState] = useState<DocUnit>("mm");
+  useEffect(() => {
+    if (!scene) return;
+    let local: string | null = null;
+    try { local = fileId ? localStorage.getItem(`ve-unit:${fileId}`) : null; } catch { /* โหมดส่วนตัว */ }
+    const u = isDocUnit(local) ? local : unitOf(scene.svg.getAttribute(UNIT_ATTR));
+    setUnitState(u);
+    if (u !== "mm" || scene.svg.hasAttribute(UNIT_ATTR)) scene.svg.setAttribute(UNIT_ATTR, u);
+  }, [scene, fileId]);
+  const setUnit = useCallback((u: DocUnit) => {
+    setUnitState(u);
+    scene?.svg.setAttribute(UNIT_ATTR, u);
+    try { if (fileId) localStorage.setItem(`ve-unit:${fileId}`, u); } catch { /* โหมดส่วนตัว */ }
+  }, [scene, fileId]);
   const [, histTick] = useReducer((x: number) => x + 1, 0);
   useEffect(() => history.subscribe(histTick), [history]);
   useEffect(() => { if (scene) scene.onImageLoad = bump; setSelection([]); setIsolate(null); setHover(null); }, [scene]);
@@ -498,7 +517,7 @@ export function VectorEditorView({ id }: { id: string }) {
       canAgain: edit.canAgain(), hasClipboard: edit.hasClip(),
       // คำสั่งเรียกผ่าน ref (ตัวล่าสุด) — เปิดเมนูแล้วเพิ่งเลือกชิ้น ตัวเก่ายังเห็นการเลือกว่าง
       align: (m) => editRef.current.align(m), rotate: (d) => editRef.current.rotate(d), flip: (a) => editRef.current.flip(a), scalePct: (p) => editRef.current.scalePct(p),
-      focusField: (f) => { revealProps(); setTimeout(() => { const el = document.querySelector<HTMLInputElement>(`[aria-label="${f === "rotate" ? "หมุน องศา" : "กว้าง มม."}"]`); el?.focus(); el?.select(); }, 120); },
+      focusField: (f) => { revealProps(); setTimeout(() => { const el = document.querySelector<HTMLInputElement>(`[data-ve-field="${f === "rotate" ? "rotate" : "w"}"] input`); el?.focus(); el?.select(); }, 120); },
       again: () => editRef.current.again(), pathfinder: (op) => { void pathsRef.current.pathfinder(op); }, outlineStroke: () => { void pathsRef.current.outlineStroke(); },
       bgItems: canvasBgItems,
     };
@@ -887,7 +906,7 @@ export function VectorEditorView({ id }: { id: string }) {
     <div className="flex shrink-0 items-center gap-1 border-b border-[#E6E5E1] bg-white px-2 py-1" aria-label="อาร์ตบอร์ด">
       <button type="button" disabled={abCur <= 0} onClick={() => pickPage(abCur - 1)} className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#1C1C1B] hover:bg-[#F6F6F4] disabled:opacity-30" aria-label="อาร์ตบอร์ดก่อนหน้า"><span className="inline-flex rotate-180"><Icon name="chevron-right" /></span></button>
       <div className="min-w-0 flex-1">
-        <ScrollTabs items={abList.map((a, i) => ({ key: String(i), label: artboardLabel(i, a.name), title: `${fmtMm((a.box[2] - a.box[0]) * scene!.mmPerUnit)} × ${fmtMm((a.box[3] - a.box[1]) * scene!.mmPerUnit)} มม. · ดับเบิลคลิกป้ายบนผ้าใบ = ซูมพอดี` }))} activeKey={String(abCur)} onChange={(k) => pickPage(Number(k))} />
+        <ScrollTabs items={abList.map((a, i) => ({ key: String(i), label: artboardLabel(i, a.name), title: `${lenShort((a.box[2] - a.box[0]) * scene!.mmPerUnit, unit)} × ${lenShort((a.box[3] - a.box[1]) * scene!.mmPerUnit, unit)} ${unitLabel(unit)} · ดับเบิลคลิกป้ายบนผ้าใบ = ซูมพอดี` }))} activeKey={String(abCur)} onChange={(k) => pickPage(Number(k))} />
       </div>
       <button type="button" onClick={() => canvasApi.current?.fit()} className="shrink-0 rounded-md px-1.5 text-[11px] text-[#2B55C8] hover:bg-[#F6F6F4]" title="ซูมให้เห็นทุกอาร์ตบอร์ด">ดูทั้งหมด</button>
       <span className="shrink-0 text-[11px] tabular-nums text-[#8A8984]">{abCur + 1}/{abN}</span>
@@ -909,7 +928,7 @@ export function VectorEditorView({ id }: { id: string }) {
           onText={(text) => setTextEdit((t) => (t ? { ...t, spec: { ...t.spec, text } } : t))} onDone={() => { finishText(); afterDraw(); }} />
       )}
       {scene ? (
-        <VectorCanvas ref={canvasApi} scene={scene} rev={rev} selection={selection} hover={hover} tool={tool} isolate={isolate} wheelMode={wheelMode} snap={snapOn} rulers={rulersOn} onArtboard={canEdit && !file?.deleted_at ? (b) => edit.resizeArtboard(b) : undefined} onCorner={canEdit && !file?.deleted_at ? (vid, r, key) => { const el = scene?.node(vid)?.el; if (!scene || !el) return; edit.setCornerMm([vid], Math.round(r * scene.mmPerUnit * matScale(scene.ctm(el)) * 100) / 100, key); } : undefined} guides={guides} onGuides={setGuides}
+        <VectorCanvas ref={canvasApi} scene={scene} rev={rev} selection={selection} hover={hover} tool={tool} isolate={isolate} wheelMode={wheelMode} snap={snapOn} rulers={rulersOn} unit={unit} onArtboard={canEdit && !file?.deleted_at ? (b) => edit.resizeArtboard(b) : undefined} onCorner={canEdit && !file?.deleted_at ? (vid, r, key) => { const el = scene?.node(vid)?.el; if (!scene || !el) return; edit.setCornerMm([vid], Math.round(r * scene.mmPerUnit * matScale(scene.ctm(el)) * 100) / 100, key); } : undefined} guides={guides} onGuides={setGuides}
           darkBg={bgDark} pageFill={pageFollow && bgSolid ? bgSolid : undefined} phone={phone} pageLabel={doc && doc.pages.length === 1 ? doc.pages[0].name || "อาร์ตบอร์ด 1" : undefined} onArtboardPick={setPageIdx} onArtboardMove={canEdit && !file?.deleted_at ? abActions.moveBy : undefined} markers={markers}
           onSelect={(vids, mode) => setSelection((s) => mode === "set" ? vids : mode === "add" ? [...new Set([...s, ...vids])] : vids.reduce((acc, v) => (acc.includes(v) ? acc.filter((x) => x !== v) : [...acc, v]), s))}
           onHover={setHover}
@@ -1038,7 +1057,8 @@ export function VectorEditorView({ id }: { id: string }) {
   const characterHint = textEdit ? "กำลังพิมพ์ — ปรับแล้วเห็นทันที · Esc = เสร็จ" : selTexts.length ? `ใช้กับข้อความที่เลือก (${selTexts.length}) · ดับเบิลคลิกบนผ้าใบ = พิมพ์แก้` : "ค่าสำหรับข้อความใหม่ · กด T แล้วคลิก (ข้อความจุด) หรือลาก (กล่องข้อความ) บนผ้าใบ";
   const propsPanel = <PropSections artboard={artboardCtl} characterHint={characterHint} textActive={!!textEdit || tool === "text"} onDirect={canEdit && !file?.deleted_at ? () => setTool("direct") : undefined} scene={scene} selection={selection} missingFonts={unresolved} rev={rev} edit={canEdit && !file?.deleted_at ? edit : null}
     style={canEdit && !file?.deleted_at ? style : null}
-    paths={canEdit && !file?.deleted_at ? paths : null} pathEdit={pathEdit} nodeSel={nodeSel} onNodeSel={setNodeSel} onEditText={(vid) => { const b = scene?.boxOfMany([vid]); if (b) onTextAt({ x: b[0], y: b[3] }, vid); }} characterBody={characterBody} onFindReplace={() => setFindOpen(true)} onOutline={canEdit && !file?.deleted_at ? outlineSel : undefined} drawLook={drawLook} onDrawLook={setDrawLook} onTraceImage={tools.selImage ? () => { void trace.openFor(tools.selImage!, null); } : undefined} tools={canEdit && !file?.deleted_at ? tools : null} />;
+    paths={canEdit && !file?.deleted_at ? paths : null} pathEdit={pathEdit} nodeSel={nodeSel} onNodeSel={setNodeSel} onEditText={(vid) => { const b = scene?.boxOfMany([vid]); if (b) onTextAt({ x: b[0], y: b[3] }, vid); }} characterBody={characterBody} onFindReplace={() => setFindOpen(true)} onOutline={canEdit && !file?.deleted_at ? outlineSel : undefined} drawLook={drawLook} onDrawLook={setDrawLook} onTraceImage={tools.selImage ? () => { void trace.openFor(tools.selImage!, null); } : undefined} tools={canEdit && !file?.deleted_at ? tools : null}
+    unit={unit} onUnit={setUnit} defaultUnit={defaultUnit} onDefaultUnit={setDefaultUnit} />;
 
   // แผงอาร์ตบอร์ด: คลิก = ไปที่อาร์ตบอร์ด (ซูมพอดี) · ดับเบิลคลิกชื่อ = เปลี่ยนชื่อ · ↑↓ เรียง · ทำสำเนา · ลบ (ชิ้นงานอยู่ครบ + ย้อนกลับ) · + เพิ่ม
   const abEditable = canEdit && !file?.deleted_at && !!scene;
@@ -1056,7 +1076,7 @@ export function VectorEditorView({ id }: { id: string }) {
           ) : (
             <span className="min-w-0 flex-1 truncate" onDoubleClick={(e) => { if (!abEditable) return; e.stopPropagation(); setAbRename(i); }} title={abEditable ? "ดับเบิลคลิก = เปลี่ยนชื่อ" : undefined}>{artboardLabel(i, a.name)}</span>
           )}
-          <span className="shrink-0 text-[11px] tabular-nums text-[#A8A7A1] group-hover:hidden">{fmtMm((a.box[2] - a.box[0]) * scene!.mmPerUnit)}×{fmtMm((a.box[3] - a.box[1]) * scene!.mmPerUnit)}</span>
+          <span className="shrink-0 text-[11px] tabular-nums text-[#A8A7A1] group-hover:hidden">{lenShort((a.box[2] - a.box[0]) * scene!.mmPerUnit, unit)}×{lenShort((a.box[3] - a.box[1]) * scene!.mmPerUnit, unit)}</span>
           {abEditable && (
             <span className="hidden shrink-0 items-center group-hover:flex" onClick={(e) => e.stopPropagation()}>
               {abN > 1 && <button type="button" disabled={i === 0} onClick={() => abActions.reorder(i, -1)} className="flex h-6 w-6 items-center justify-center rounded text-[#6B6B66] hover:bg-white disabled:opacity-30" title="เลื่อนขึ้น (ลำดับหน้า)" aria-label="เลื่อนขึ้น"><Icon name="chevron-up" /></button>}
@@ -1291,13 +1311,13 @@ export function VectorEditorView({ id }: { id: string }) {
 
       {/* แถบล่าง */}
       <footer className="flex h-[30px] shrink-0 items-center gap-4 border-t border-[#E6E5E1] bg-white px-3 text-[11px] text-[#6B6B66]">
-        {pageMm && <span className="tabular-nums">{fmtMm(pageMm.w)} × {fmtMm(pageMm.h)} มม.</span>}
+        {pageMm && <span className="tabular-nums">{lenShort(pageMm.w, unit)} × {lenShort(pageMm.h, unit)} {unitLabel(unit)}</span>}
         {page && <span className="tabular-nums">{page.objects.toLocaleString()} ชิ้น · {page.nodes.toLocaleString()} จุด</span>}
         {abN > 1 && <span>อาร์ตบอร์ด {abCur + 1}/{abN}</span>}
         {doc && <span>เปิดใน {(doc.ms / 1000).toFixed(1)} วิ</span>}
         {selection.length > 0 && <span className="text-[#2B55C8]">เลือก {selection.length.toLocaleString()} ชิ้น</span>}
         <span className="flex-1" />
-        <span>หน่วย: มม.</span>
+        <span>{tr("หน่วย", "Unit")}: {unitLabel(unit)}</span>
       </footer>
       {modals()}
     </div>

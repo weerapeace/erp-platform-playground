@@ -16,6 +16,7 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRe
 import { wheelAction, isTypingTarget } from "@/lib/board-kit";
 import { apply, boxEmpty, inv, matScale, mul, type Box, type Mat } from "@/lib/vector-editor/geometry";
 import { polygonPoints, rotateAt, scaleAt } from "@/lib/vector-editor/scene-edit";
+import { MM_PER, lenShort, unitLabel, type DocUnit } from "@/lib/vector-editor/units";
 import { pointGrid, rulerStep, snapMove, snapPoints, snapTargets, type PointGrid, type SnapGuide, type SnapTargets } from "@/lib/vector-editor/snap";
 import { imagePixelAt, pixelHex } from "@/lib/vector-editor/eyedrop";
 import { artboardLabel, unionBoards } from "@/lib/vector-editor/artboards";
@@ -94,6 +95,8 @@ type Props = {
   polySides?: number;
   /** ไม้บรรทัด (Ctrl+R) + เส้นไกด์ (ลากออกจากไม้บรรทัด · ลากกลับเข้าไม้บรรทัด = ลบ) — พิกัดเอกสาร */
   rulers?: boolean;
+  /** หน่วยของไฟล์ (ไม้บรรทัด + ป้ายขนาดบนผ้าใบ) · lib/vector-editor/units · ไม่ส่ง = มม. */
+  unit?: DocUnit;
   /** Live Corners: ลากจุดมุมของสี่เหลี่ยมที่เลือก → รัศมีมุม (หน่วยของสี่เหลี่ยมเอง) · key = รวม undo ทั้งการลาก */
   onCorner?: (vid: string, r: number, key: string) => void;
   /** เครื่องมืออาร์ตบอร์ด: ลากขอบหน้าเสร็จ → กรอบหน้าใหม่ (พิกัดเอกสาร) */
@@ -220,6 +223,9 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
   const hitCtx = useRef<CanvasRenderingContext2D | null>(null);
   const props = useRef(p);
   props.current = p;
+  /** ป้ายระยะบนผ้าใบตามหน่วยของไฟล์ (lib/vector-editor/units) */
+  const fu = (mmV: number) => lenShort(mmV, props.current.unit ?? "mm");
+  const ul = () => unitLabel(props.current.unit ?? "mm");
   const size = useRef({ w: 0, h: 0, dpr: 1 });
   const view = useRef<View>({ s: 1, tx: 0, ty: 0 });
   const rendered = useRef<View>({ s: 1, tx: 0, ty: 0 });
@@ -252,7 +258,7 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
   }, []);
   const zoomCb = useRef(0);
 
-  const s100 = () => (96 / 25.4) * (props.current.scene?.mmPerUnit ?? 25.4 / 96);
+  const s100 = () => (1 / MM_PER.px) * (props.current.scene?.mmPerUnit ?? MM_PER.px);
   const pct = () => (view.current.s / s100()) * 100;
 
   // ── ภาพถ่ายระหว่างซูม/เลื่อน: CSS transform จากมุมมองที่วาดไว้ → มุมมองปัจจุบัน ──
@@ -498,8 +504,8 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
         // ป้ายขนาด มม. (ลากอยู่ = ระยะที่ขยับ)
         const mm = sc.mmPerUnit;
         const label = moving
-          ? `ย้าย ${fmtMm(moving.dx * mm)}, ${fmtMm(moving.dy * mm)} มม.`
-          : `${fmtMm((b[2] - b[0]) * mm)} × ${fmtMm((b[3] - b[1]) * mm)} มม.`;
+          ? `ย้าย ${fu(moving.dx * mm)}, ${fu(moving.dy * mm)} ${ul()}`
+          : `${fu((b[2] - b[0]) * mm)} × ${fu((b[3] - b[1]) * mm)} ${ul()}`;
         pill(ctx, label, (s[0] + s[2]) / 2, s[3] + 10);
       }
     }
@@ -521,7 +527,7 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
       else ctx.ellipse((a.x + b.x) / 2, (a.y + b.y) / 2, Math.abs(b.x - a.x) / 2, Math.abs(b.y - a.y) / 2, 0, 0, Math.PI * 2);
       ctx.stroke();
       const mm = sc.mmPerUnit / v.s;
-      pill(ctx, d.shape === "polygon" ? `รัศมี ${fmtMm(Math.hypot(b.x - a.x, b.y - a.y) * mm)} มม. · ${props.current.polySides ?? 6} เหลี่ยม` : d.shape === "line" ? `${fmtMm(Math.hypot(b.x - a.x, b.y - a.y) * mm)} มม.` : `${fmtMm(Math.abs(b.x - a.x) * mm)} × ${fmtMm(Math.abs(b.y - a.y) * mm)} มม.`, (a.x + b.x) / 2, Math.max(a.y, b.y) + 12);
+      pill(ctx, d.shape === "polygon" ? `รัศมี ${fu(Math.hypot(b.x - a.x, b.y - a.y) * mm)} ${ul()} · ${props.current.polySides ?? 6} เหลี่ยม` : d.shape === "line" ? `${fu(Math.hypot(b.x - a.x, b.y - a.y) * mm)} ${ul()}` : `${fu(Math.abs(b.x - a.x) * mm)} × ${fu(Math.abs(b.y - a.y) * mm)} ${ul()}`, (a.x + b.x) / 2, Math.max(a.y, b.y) + 12);
     }
     if (d?.kind === "measure") {
       ctx.strokeStyle = "#D68A00"; ctx.lineWidth = 1.5; ctx.setLineDash([]);
@@ -529,7 +535,7 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
       for (const [x, y] of [[d.x, d.y], [d.cx, d.cy]]) { ctx.beginPath(); ctx.arc(x, y, 3, 0, Math.PI * 2); ctx.fillStyle = "#D68A00"; ctx.fill(); }
       const ux = (d.cx - d.x) / v.s * sc.mmPerUnit, uy = (d.cy - d.y) / v.s * sc.mmPerUnit;
       const dist = Math.hypot(ux, uy), ang = (Math.atan2(-uy, ux) * 180) / Math.PI;
-      pill(ctx, `${fmtMm(dist)} มม. · ${Math.round(ang)}° · กว้าง ${fmtMm(Math.abs(ux))} สูง ${fmtMm(Math.abs(uy))}`, (d.x + d.cx) / 2, (d.y + d.cy) / 2 + 12, "#8A5A00");
+      pill(ctx, `${fu(dist)} ${ul()} · ${Math.round(ang)}° · กว้าง ${fu(Math.abs(ux))} สูง ${fu(Math.abs(uy))}`, (d.x + d.cx) / 2, (d.y + d.cy) / 2 + 12, "#8A5A00");
     }
     if ((d?.kind === "move" || d?.kind === "node") && d.ptHit) {
       const v = view.current, x = d.ptHit[0] * v.s + v.tx, y = d.ptHit[1] * v.s + v.ty;
@@ -569,7 +575,7 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     ctx.save(); ctx.setLineDash(d?.kind === "artboard" ? [5, 4] : []); ctx.strokeStyle = SEL; ctx.lineWidth = 1.5;
     ctx.strokeRect(s[0], s[1], s[2] - s[0], s[3] - s[1]); ctx.setLineDash([]);
     for (const [x, y] of artboardHandles(b)) { ctx.fillStyle = "#fff"; ctx.fillRect(x - 4, y - 4, 8, 8); ctx.strokeStyle = SEL; ctx.lineWidth = 1; ctx.strokeRect(x - 4, y - 4, 8, 8); }
-    pill(ctx, `อาร์ตบอร์ด ${fmtMm((b[2] - b[0]) * sc.mmPerUnit)} × ${fmtMm((b[3] - b[1]) * sc.mmPerUnit)} มม.`, (s[0] + s[2]) / 2, s[1] - 26);
+    pill(ctx, `อาร์ตบอร์ด ${fu((b[2] - b[0]) * sc.mmPerUnit)} × ${fu((b[3] - b[1]) * sc.mmPerUnit)} ${ul()}`, (s[0] + s[2]) / 2, s[1] - 26);
     ctx.restore();
   }
 
@@ -583,7 +589,7 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
       ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fillStyle = "#fff"; ctx.fill(); ctx.strokeStyle = SEL; ctx.stroke();
       ctx.beginPath(); ctx.arc(x, y, 1.5, 0, Math.PI * 2); ctx.fillStyle = SEL; ctx.fill();
     }
-    if (d?.kind === "corner" && d.started) { const [x, y] = ci.pts[0]; pill(ctx, `มุมมน ${fmtMm(d.r * d.mm)} มม.`, x, y - 26); }
+    if (d?.kind === "corner" && d.started) { const [x, y] = ci.pts[0]; pill(ctx, `มุมมน ${fu(d.r * d.mm)} ${ul()}`, x, y - 26); }
     ctx.restore();
   }
 
@@ -604,10 +610,11 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
       if (d.axis === "x") { const x = Math.round(d.at * v.s + v.tx) + 0.5; ctx.moveTo(x, 0); ctx.lineTo(x, h); } else { const y = Math.round(d.at * v.s + v.ty) + 0.5; ctx.moveTo(0, y); ctx.lineTo(w, y); }
       ctx.stroke(); ctx.setLineDash([]);
       const mmv = ((d.at - (d.axis === "x" ? sc.page[0] : sc.page[1])) * sc.mmPerUnit);
-      if (!d.over) pill(ctx, `${fmtMm(mmv)} มม.`, d.axis === "x" ? d.at * v.s + v.tx : RULER + 40, d.axis === "x" ? RULER + 14 : d.at * v.s + v.ty - 8);
+      if (!d.over) pill(ctx, `${fu(mmv)} ${ul()}`, d.axis === "x" ? d.at * v.s + v.tx : RULER + 40, d.axis === "x" ? RULER + 14 : d.at * v.s + v.ty - 8);
     }
     // ไม้บรรทัด
-    const pxPerMm = v.s / sc.mmPerUnit, step = rulerStep(pxPerMm), minor = step / 5;
+    // หน่วยของไฟล์: นับเป็นหน่วยนั้น (pxPerMm = px ต่อ 1 หน่วยที่เลือก)
+    const pxPerMm = (v.s / sc.mmPerUnit) * MM_PER[props.current.unit ?? "mm"], step = rulerStep(pxPerMm), minor = step / 5;
     ctx.fillStyle = "rgba(250,250,248,.96)"; ctx.fillRect(0, 0, w, RULER); ctx.fillRect(0, 0, RULER, h);
     ctx.strokeStyle = "#CFCEC8"; ctx.beginPath(); ctx.moveTo(0, RULER + 0.5); ctx.lineTo(w, RULER + 0.5); ctx.moveTo(RULER + 0.5, 0); ctx.lineTo(RULER + 0.5, h); ctx.stroke();
     ctx.fillStyle = "#6B6B66"; ctx.font = "9px system-ui, sans-serif"; ctx.textBaseline = "top";
@@ -676,7 +683,7 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     // ตำแหน่งจุดที่เลือก (มม.)
     if (sel.size === 1 && props.current.scene) {
       const [si, ni] = [...sel][0].split(":").map(Number), n = subs[si]?.nodes[ni];
-      if (n) { const [dx, dy] = apply(pe.m, n.x, n.y), [x, y] = apply(S, n.x, n.y), mm = props.current.scene.mmPerUnit; pill(ctx, `X ${fmtMm(dx * mm)} · Y ${fmtMm(dy * mm)} มม.`, x, y + 12); }
+      if (n) { const [dx, dy] = apply(pe.m, n.x, n.y), [x, y] = apply(S, n.x, n.y), mm = props.current.scene.mmPerUnit; pill(ctx, `X ${fu(dx * mm)} · Y ${fu(dy * mm)} ${ul()}`, x, y + 12); }
     }
     ctx.restore();
   }
@@ -775,7 +782,7 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
       const [x, y] = apply(S, l.x, l.y);
       for (const [hx0, hy0] of [[l.ix, l.iy], [l.ox, l.oy]]) { const [hx, hy] = apply(S, hx0, hy0); ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(hx, hy); ctx.lineWidth = 1; ctx.stroke(); ctx.beginPath(); ctx.arc(hx, hy, hs / 2, 0, Math.PI * 2); ctx.fillStyle = SEL; ctx.fill(); }
     }
-    if (h) { const mm = (props.current.scene?.mmPerUnit ?? 1) / v.s, [lx, ly] = apply(S, l.x, l.y); pill(ctx, `${fmtMm(Math.hypot(h.x - lx, h.y - ly) * mm)} มม. · Enter = จบ · คลิกจุดแรก = ปิดเส้น`, h.x, h.y + 16); }
+    if (h) { const mm = (props.current.scene?.mmPerUnit ?? 1) / v.s, [lx, ly] = apply(S, l.x, l.y); pill(ctx, `${fu(Math.hypot(h.x - lx, h.y - ly) * mm)} ${ul()} · Enter = จบ · คลิกจุดแรก = ปิดเส้น`, h.x, h.y + 16); }
     ctx.restore();
   }
   const screenM = (m: Mat): Mat => { const v = view.current; return mul([v.s, 0, 0, v.s, v.tx, v.ty], m); };
@@ -1266,7 +1273,7 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
       const r = handleMatrix(d.mode, d.handle, d.box, doc(d.x, d.y), doc(pt.x, pt.y), e.shiftKey, e.altKey);
       d.m = r.m;
       const mm = props.current.scene?.mmPerUnit ?? 1;
-      d.info = d.mode === "rotate" ? `หมุน ${Math.round(r.deg * 10) / 10}°` : `${fmtMm(Math.abs((d.box[2] - d.box[0]) * r.sx) * mm)} × ${fmtMm(Math.abs((d.box[3] - d.box[1]) * r.sy) * mm)} มม.`;
+      d.info = d.mode === "rotate" ? `หมุน ${Math.round(r.deg * 10) / 10}°` : `${fu(Math.abs((d.box[2] - d.box[0]) * r.sx) * mm)} × ${fu(Math.abs((d.box[3] - d.box[1]) * r.sy) * mm)} ${ul()}`;
       const V: Mat = [v.s, 0, 0, v.s, v.tx, v.ty];
       const sm = mul(mul(V, r.m), inv(V));
       const dc = dragCv.current;

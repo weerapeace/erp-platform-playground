@@ -10,6 +10,7 @@ import type { VectorJobStatus } from "./job-status";
 import { runBgJob } from "@/lib/bg-jobs";
 import { askConfirm } from "@/components/modal/ask-dialog";
 import { tr } from "@/lib/lang";
+import { DEFAULT_UNIT_PREF, UNIT_ATTR, isDocUnit, type DocUnit } from "./units";
 import {
   VECTOR_MAX_FILES, isDuplicateOf, sniffProblem, vectorFileProblem,
   type SniffKind, type VectorFileDetail, type VectorFileRow,
@@ -133,11 +134,15 @@ export async function prepareVectorFiles(files: File[], opts: { existing?: Vecto
 }
 
 /** สร้าง "ไฟล์เปล่า" (SVG ขนาด A4 แนวตั้ง 210×297 มม.) เป็นต้นฉบับของงานใหม่ แล้วคืนแถวที่ลงรายการ */
+/** หน่วยเริ่มต้นของผู้ใช้สำหรับไฟล์ใหม่ (ตั้งที่ปุ่มหน่วยในแผงคุณสมบัติ · useUserPref เก็บ cache ใน localStorage) */
+function blankUnit(): DocUnit {
+  try { const raw: unknown = JSON.parse(localStorage.getItem(`userpref:${DEFAULT_UNIT_PREF}`) ?? "null"); return isDocUnit(raw) ? raw : "mm"; } catch { return "mm"; }
+}
 export async function createBlankVectorFile(target: Extract<VectorUploadTarget, { kind: "original" }>, name?: string): Promise<VectorFileRow> {
   const { uploadFileToDrive } = await import("@/lib/drive-chunk-upload");
   const d = new Date();
   const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}-${String(d.getHours()).padStart(2, "0")}${String(d.getMinutes()).padStart(2, "0")}`;
-  const svg = `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="210mm" height="297mm" viewBox="0 0 210 297">\n  <title>${(name ?? "ไฟล์เปล่า").replace(/[<&>]/g, "")}</title>\n</svg>\n`;
+  const svg = `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="210mm" height="297mm" viewBox="0 0 210 297" ${UNIT_ATTR}="${blankUnit()}">\n  <title>${(name ?? "ไฟล์เปล่า").replace(/[<&>]/g, "")}</title>\n</svg>\n`;
   const fname = `${(name ?? "ไฟล์เปล่า").replace(/\.svg$/i, "").replace(/[\/:*?"<>|]+/g, " ").trim() || "ไฟล์เปล่า"}-${stamp}.svg`;
   const file = new File([svg], fname, { type: "image/svg+xml" });
   const s = await startVectorUpload(file, target);

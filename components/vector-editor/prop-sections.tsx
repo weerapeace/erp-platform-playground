@@ -33,7 +33,8 @@ import { boxEmpty, type Box } from "@/lib/vector-editor/geometry";
 import { PROP_SECTIONS, soonLabel, type PropSectionId } from "@/lib/vector-editor/registry";
 import type { SceneItem, SceneNode, VectorScene } from "@/lib/vector-editor/scene";
 import { NODE_TYPE_TH, SpotChip } from "./structure-tree";
-import { fmtMm } from "./vector-canvas";
+import { useT } from "@/components/i18n";
+import { DOC_UNITS, UNIT_STEP, fromUnit, parseUnitInput, toUnit, unitInputError, unitLabel, unitName, type DocUnit } from "@/lib/vector-editor/units";
 
 type Edit = ReturnType<typeof useEditActions>;
 type Sty = ReturnType<typeof useStyleActions>;
@@ -67,6 +68,13 @@ type Props = {
   pathEdit?: PathEdit | null;
   nodeSel?: string[];
   onNodeSel?: (keys: string[]) => void;
+  /** หน่วยตำแหน่ง/ขนาดของไฟล์ (lib/vector-editor/units) · ไม่ส่ง = มม. */
+  unit?: DocUnit;
+  /** เปลี่ยนหน่วย (ไม่ลง Ctrl+Z — ไม่ใช่การแก้งาน) */
+  onUnit?: (u: DocUnit) => void;
+  /** หน่วยเริ่มต้นของไฟล์ใหม่ (ค่าตั้งต่อคน) */
+  defaultUnit?: DocUnit;
+  onDefaultUnit?: (u: DocUnit) => void;
 };
 
 /** ปุ่ม R / S บนแถบเครื่องมือ → โฟกัสช่องหมุน / ช่องกว้าง ในแผงนี้ */
@@ -74,7 +82,21 @@ export const focusPropField = (field: "rotate" | "w") => window.dispatchEvent(ne
 
 const colorOf = (p: SceneItem["fill"]) => (p && p.kind === "color" ? p.v : p ? "ไล่สี" : null);
 
-export function PropSections({ scene, selection, missingFonts, rev, edit, style, onEditText, onFindReplace, paths, pathEdit, nodeSel = [], onNodeSel, onOutline, onTraceImage, drawLook, onDrawLook, characterBody, tools, artboard, characterHint, textActive, onDirect }: Props) {
+export function PropSections({ scene, selection, missingFonts, rev, edit, style, onEditText, onFindReplace, paths, pathEdit, nodeSel = [], onNodeSel, onOutline, onTraceImage, drawLook, onDrawLook, characterBody, tools, artboard, characterHint, textActive, onDirect, unit = "mm", onUnit, defaultUnit, onDefaultUnit }: Props) {
+  const t = useT();
+  const U = unit, UL = unitLabel(U);
+  /** ช่องระยะตามหน่วยของไฟล์ — พิมพ์หน่วย ("3cm" "10มม.") / คิดเลข ("30+5") ได้ · ค่าที่ส่งออก = มม. */
+  const lenInput = (mmV: number, onMm: (mm: number) => void, o: { label: string; cls?: string; min?: number; unitText?: string }) => (
+    <StepInput compact value={toUnit(mmV, U)} step={UNIT_STEP[U]} unit={o.unitText ?? UL} className={o.cls ?? "h-7 min-w-0 flex-1 text-[12px]"} ariaLabel={`${o.label} (${UL})`}
+      parse={(txt) => parseUnitInput(txt, U)} parseError={unitInputError()}
+      onChange={(n) => { if (n == null) return; const mmN = fromUnit(n, U); if (o.min != null && mmN < o.min) return; onMm(mmN); }} />
+  );
+  /** ความหนาเส้น = pt เสมอ (แบบ Illustrator) · เก็บเป็นมม.เหมือนเดิม */
+  const strokeInput = (mmV: number, onMm: (mm: number) => void, label: string) => (
+    <StepInput compact value={toUnit(mmV, "pt")} step={0.25} min={0} unit="pt" className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel={`${label} (pt)`}
+      parse={(txt) => parseUnitInput(txt, "pt")} parseError={unitInputError()}
+      onChange={(n) => n != null && n >= 0 && onMm(fromUnit(n, "pt"))} />
+  );
   const brandSwatches = useBrandSwatches(!!style);
   const [pick, setPick] = useState<string | null>(null);
   const [replTo, setReplTo] = useState("#1C1C1B");
@@ -146,8 +168,8 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
     artboard: !artboard ? null : (
       <div className="space-y-1.5">
         <div className="flex items-center gap-1.5">
-          <label className="flex min-w-0 flex-1 items-center gap-1"><span className="w-4 shrink-0 text-[11px] text-[#8A8984]">ก</span><StepInput compact value={Math.round(artboard.wMm * 100) / 100} step={1} min={1} unit="มม." className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="ความกว้างอาร์ตบอร์ด มม." onChange={(n) => n != null && n > 0 && artboard.onSize(n, artboard.hMm)} /></label>
-          <label className="flex min-w-0 flex-1 items-center gap-1"><span className="w-4 shrink-0 text-[11px] text-[#8A8984]">ส</span><StepInput compact value={Math.round(artboard.hMm * 100) / 100} step={1} min={1} unit="มม." className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="ความสูงอาร์ตบอร์ด มม." onChange={(n) => n != null && n > 0 && artboard.onSize(artboard.wMm, n)} /></label>
+          <label className="flex min-w-0 flex-1 items-center gap-1"><span className="w-4 shrink-0 text-[11px] text-[#8A8984]">ก</span>{lenInput(artboard.wMm, (v) => v > 0 && artboard.onSize(v, artboard.hMm), { label: t("ความกว้างอาร์ตบอร์ด", "Artboard width"), min: 0.1 })}</label>
+          <label className="flex min-w-0 flex-1 items-center gap-1"><span className="w-4 shrink-0 text-[11px] text-[#8A8984]">ส</span>{lenInput(artboard.hMm, (v) => v > 0 && artboard.onSize(artboard.wMm, v), { label: t("ความสูงอาร์ตบอร์ด", "Artboard height"), min: 0.1 })}</label>
         </div>
         <div className="flex flex-wrap gap-1">
           <Act icon="maximize" label="พอดีกับงานทั้งหมด" onClick={artboard.onFitArt} />
@@ -163,20 +185,19 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
         </div>
         {edit ? (() => {
           const fld = (f: "x" | "y" | "w" | "h", k: string, name: string, v: number) => (
-            <label key={f} className="flex min-w-0 items-center gap-1" data-ve-field={f} title={`${name} (มม.)`}>
+            <label key={f} className="flex min-w-0 items-center gap-1" data-ve-field={f} title={`${name} (${UL}) · ${t("พิมพ์หน่วยหรือคิดเลขได้ เช่น 3cm, 30+5", "type a unit or a sum, e.g. 3cm, 30+5")}`}>
               <span className="w-3.5 shrink-0 text-[11px] text-[#8A8984]">{k}</span>
-              <StepInput compact value={Math.round(v * 100) / 100} step={1} className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel={`${name} มม.`}
-                onChange={(n) => n != null && edit.setBoxMm(f, n, lock, `box:${f}:${selKey}`)} />
+              {lenInput(v, (mmN) => edit.setBoxMm(f, mmN, lock, `box:${f}:${selKey}`), { label: name })}
             </label>
           );
           return (
             <div className="space-y-1.5">
               <div className="grid grid-cols-[1fr_1fr_28px] items-center gap-1.5">
-                {fld("x", "X", "ตำแหน่ง X", (box![0] - scene.page[0]) * mm)}
-                {fld("y", "Y", "ตำแหน่ง Y", (box![1] - scene.page[1]) * mm)}
+                {fld("x", "X", t("ตำแหน่ง X", "Position X"), (box![0] - scene.page[0]) * mm)}
+                {fld("y", "Y", t("ตำแหน่ง Y", "Position Y"), (box![1] - scene.page[1]) * mm)}
                 <span />
-                {fld("w", "ก", "กว้าง", (box![2] - box![0]) * mm)}
-                {fld("h", "ส", "สูง", (box![3] - box![1]) * mm)}
+                {fld("w", t("ก", "W"), t("กว้าง", "Width"), (box![2] - box![0]) * mm)}
+                {fld("h", t("ส", "H"), t("สูง", "Height"), (box![3] - box![1]) * mm)}
                 <button type="button" onClick={() => setLock((l) => !l)} aria-pressed={lock} title={lock ? "คงสัดส่วน (เปิดอยู่)" : "ไม่คงสัดส่วน"} aria-label="คงสัดส่วน กว้าง-สูง"
                   className={`flex h-7 w-7 items-center justify-center rounded-md border text-[14px] ${lock ? "border-[#1C1C1B] bg-[#1C1C1B] text-white" : "border-[#E6E5E1] text-[#8A8984] hover:bg-[#F6F6F4]"}`}><Icon name="link" /></button>
               </div>
@@ -204,7 +225,7 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
         })() : (
           <div className="grid grid-cols-2 gap-1.5">
             {([["X", (box![0] - scene.page[0]) * mm], ["Y", (box![1] - scene.page[1]) * mm], ["W", (box![2] - box![0]) * mm], ["H", (box![3] - box![1]) * mm]] as const).map(([k, v]) => (
-              <Field key={k} k={k} v={fmtMm(v)} unit="มม." />
+              <Field key={k} k={k} v={String(toUnit(v, U))} unit={UL} />
             ))}
           </div>
         )}
@@ -229,8 +250,8 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
             <div className="mb-1.5 text-[11px] font-medium text-[#6B6B66]">ทำซ้ำเป็นแถว (Array)</div>
             <div className="grid grid-cols-3 gap-1">
               <StepInput compact value={arr.n} step={1} min={1} max={500} integer unit="ชุด" className="h-7 text-[12px]" ariaLabel="จำนวนชุด" onChange={(n) => setArr((a) => ({ ...a, n: n ?? 1 }))} />
-              <StepInput compact value={arr.dx} step={1} unit="→มม." className="h-7 text-[12px]" ariaLabel="ระยะแนวนอน มม." onChange={(n) => setArr((a) => ({ ...a, dx: n ?? 0 }))} />
-              <StepInput compact value={arr.dy} step={1} unit="↓มม." className="h-7 text-[12px]" ariaLabel="ระยะแนวตั้ง มม." onChange={(n) => setArr((a) => ({ ...a, dy: n ?? 0 }))} />
+              {lenInput(arr.dx, (v) => setArr((a) => ({ ...a, dx: v })), { label: t("ระยะแนวนอน", "Horizontal spacing"), cls: "h-7 text-[12px]", unitText: `→${UL}` })}
+              {lenInput(arr.dy, (v) => setArr((a) => ({ ...a, dy: v })), { label: t("ระยะแนวตั้ง", "Vertical spacing"), cls: "h-7 text-[12px]", unitText: `↓${UL}` })}
             </div>
             <button type="button" onClick={() => edit.duplicate(arr.dx, arr.dy, arr.n)} className="mt-1.5 h-7 w-full rounded-md bg-[#1C1C1B] text-[12px] font-medium text-white hover:bg-black">ทำซ้ำ {arr.n} ชุด</button>
           </div>
@@ -257,7 +278,7 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
           </div>
         ))}
         <label className="flex items-center gap-1"><span className="w-9 shrink-0 text-[11px] text-[#8A8984]">เหลี่ยม</span><StepInput compact value={drawLook.sides ?? 6} step={1} min={3} max={100} className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="จำนวนเหลี่ยม (เครื่องมือรูปหลายเหลี่ยม)" onChange={(n) => n != null && n >= 3 && onDrawLook({ ...drawLook, sides: Math.min(100, Math.round(n)) })} /></label>
-        <label className="flex items-center gap-1"><span className="w-9 shrink-0 text-[11px] text-[#8A8984]">หนา</span><StepInput compact value={drawLook.strokeMm} step={0.1} min={0} unit="มม." className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="ความหนาเส้นชิ้นถัดไป มม." onChange={(n) => n != null && n >= 0 && onDrawLook({ ...drawLook, strokeMm: n })} /></label>
+        <label className="flex items-center gap-1"><span className="w-9 shrink-0 text-[11px] text-[#8A8984]">หนา</span>{strokeInput(drawLook.strokeMm, (v) => onDrawLook({ ...drawLook, strokeMm: v }), t("ความหนาเส้นชิ้นถัดไป", "Next stroke weight"))}</label>
       </div>
     ) : null) : style ? (() => {
       const look = style.currentLook();
@@ -277,7 +298,7 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
           {colorRow("fill", "พื้น")}
           {colorRow("stroke", "เส้น")}
           <div className="grid grid-cols-2 gap-1.5">
-            <label className="flex items-center gap-1"><span className="w-9 shrink-0 text-[11px] text-[#8A8984]">หนา</span><StepInput compact value={Math.round(look.strokeMm * 100) / 100} step={0.1} min={0} unit="มม." className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="ความหนาเส้น มม." onChange={(n) => n != null && n >= 0 && style.setLook({ strokeMm: n })} /></label>
+            <label className="flex items-center gap-1"><span className="w-9 shrink-0 text-[11px] text-[#8A8984]">หนา</span>{strokeInput(look.strokeMm, (v) => style.setLook({ strokeMm: v }), t("ความหนาเส้น", "Stroke weight"))}</label>
             <label className="flex items-center gap-1"><span className="w-9 shrink-0 text-[11px] text-[#8A8984]" title="ความทึบทั้งชิ้น">ทั้งชิ้น</span><StepInput compact value={Math.round(look.opacity * 100)} step={5} min={0} max={100} unit="%" className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="ความทึบ %" onChange={(n) => n != null && style.setLook({ opacity: Math.min(100, Math.max(0, n)) / 100 })} /></label>
           </div>
           <div className="flex flex-wrap gap-1">
@@ -321,8 +342,7 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
             return cm == null || !edit ? null : (
               <label className="flex items-center gap-1" data-ve-field="corner" title="มุมมน (ลากจุดกลมในกรอบบนผ้าใบได้ด้วย)">
                 <span className="w-9 shrink-0 text-[11px] text-[#8A8984]">มุมมน</span>
-                <StepInput compact value={cm} step={0.5} min={0} unit="มม." className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="มุมมน มม."
-                  onChange={(n) => n != null && n >= 0 && edit.setCornerMm(selection, n, `corner:${selKey}`)} />
+                {lenInput(cm, (v) => edit.setCornerMm(selection, v, `corner:${selKey}`), { label: t("มุมมน", "Corner radius"), min: 0 })}
               </label>
             );
           })()}
@@ -340,7 +360,7 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
               <span className="text-[#8A8984]">{k}</span><span className="ml-auto truncate text-[11px]">{c ?? "ไม่มี"}</span>
             </div>
           ))}
-          {it && it.sw > 0 && stroke && <Field k="หนา" v={fmtMm(it.sw * mm)} unit="มม." />}
+          {it && it.sw > 0 && stroke && <Field k="หนา" v={String(toUnit(it.sw * mm, "pt"))} unit="pt" />}
           {it && <Field k="ทึบ" v={`${Math.round(it.alpha * 100)}`} unit="%" />}
           {node.font && <div className="col-span-2 text-[#6B6B66]">ฟอนต์ {node.font}{missingFonts.has(node.font) ? " (หาย)" : ""}</div>}
         </div>
@@ -357,8 +377,8 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
               <div className="text-[11px] text-[#6B6B66]">{nodesTotal.toLocaleString()} จุด · {pathEdit.subs.length} ท่อน{pathEdit.subs.some((p) => !p.closed) ? " · มีเส้นเปิด" : ""} · เลือกแล้ว {nodeSel.length} จุด</div>
               {one && pathEdit && (
                 <div className="grid grid-cols-2 gap-1.5">
-                  <label className="flex items-center gap-1"><span className="w-4 text-[11px] text-[#8A8984]">X</span><StepInput compact value={Math.round(one[0] * mm * 100) / 100} step={0.1} unit="มม." className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="ตำแหน่งจุด X มม." onChange={(n) => n != null && paths.setNodeDoc(pathEdit.vid, nodeSel[0], n / mm, one[1])} /></label>
-                  <label className="flex items-center gap-1"><span className="w-4 text-[11px] text-[#8A8984]">Y</span><StepInput compact value={Math.round(one[1] * mm * 100) / 100} step={0.1} unit="มม." className="h-7 min-w-0 flex-1 text-[12px]" ariaLabel="ตำแหน่งจุด Y มม." onChange={(n) => n != null && paths.setNodeDoc(pathEdit.vid, nodeSel[0], one[0], n / mm)} /></label>
+                  <label className="flex items-center gap-1"><span className="w-4 text-[11px] text-[#8A8984]">X</span>{lenInput(one[0] * mm, (v) => paths.setNodeDoc(pathEdit.vid, nodeSel[0], v / mm, one[1]), { label: t("ตำแหน่งจุด X", "Point X") })}</label>
+                  <label className="flex items-center gap-1"><span className="w-4 text-[11px] text-[#8A8984]">Y</span>{lenInput(one[1] * mm, (v) => paths.setNodeDoc(pathEdit.vid, nodeSel[0], one[0], v / mm), { label: t("ตำแหน่งจุด Y", "Point Y") })}</label>
                 </div>
               )}
               <div className="flex flex-wrap gap-1">
@@ -420,7 +440,8 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
                   ) : typeof p.default === "string" ? (
                     <input value={String(v ?? "")} onChange={(e) => tools.setValue(p.key, e.target.value)} className="h-7 w-28 rounded-md border border-[#E6E5E1] px-1.5 text-[12px]" />
                   ) : (
-                    <StepInput compact value={typeof v === "number" ? v : Number(p.default)} step={p.step ?? 1} min={p.min} max={p.max} unit={p.unit === "mm" ? "มม." : undefined} className="h-7 w-[92px] text-[12px]" ariaLabel={p.label}
+                    p.unit === "mm" ? lenInput(typeof v === "number" ? v : Number(p.default), (mmN) => { if ((p.min != null && mmN < p.min) || (p.max != null && mmN > p.max)) return; tools.setValue(p.key, mmN); }, { label: p.label, cls: "h-7 w-[92px] text-[12px]" })
+                    : <StepInput compact value={typeof v === "number" ? v : Number(p.default)} step={p.step ?? 1} min={p.min} max={p.max} className="h-7 w-[92px] text-[12px]" ariaLabel={p.label}
                       onChange={(n) => n != null && tools.setValue(p.key, n)} />
                   )}
                 </label>
@@ -567,6 +588,7 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
                 <span className="truncate font-medium">{titleOf(s)}</span>
               </button>
               {hint && <InfoHint side="right" label={`วิธีใช้ ${titleOf(s)}`}>{hint}</InfoHint>}
+              {onUnit && (s.id === "transform" || (s.id === "artboard" && !visible.transform)) && s.enabled && <UnitMenu unit={U} onUnit={onUnit} defaultUnit={defaultUnit} onDefaultUnit={onDefaultUnit} />}
               {!s.enabled ? <span className="rounded bg-[#F1F0EC] px-1.5 py-0.5 text-[10px] text-[#8A8984]">{soonLabel(s.session)}</span>
                 : s.readOnly ? <span className="text-[10px] text-[#A8A7A1]">ดูอย่างเดียว</span> : null}
             </div>
@@ -578,6 +600,34 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
   );
 }
 
+/** ปุ่มหน่วยที่หัวหมวด (แบบ A) — มม. · ซม. · นิ้ว · pt · px · ตั้งเป็นค่าเริ่มต้นของไฟล์ใหม่ */
+function UnitMenu({ unit, onUnit, defaultUnit, onDefaultUnit }: { unit: DocUnit; onUnit: (u: DocUnit) => void; defaultUnit?: DocUnit; onDefaultUnit?: (u: DocUnit) => void }) {
+  const t = useT();
+  return (
+    <Popover align="right" panelClassName="w-52 py-1" trigger={(toggle, isOpen) => (
+      <button type="button" onClick={toggle} aria-expanded={isOpen} aria-haspopup="menu" title={t("หน่วยตำแหน่ง/ขนาดของไฟล์นี้", "Position/size unit for this file")}
+        className="inline-flex h-6 shrink-0 items-center gap-0.5 rounded-md border border-[#E6E5E1] px-1.5 text-[11px] text-[#4A4A46] hover:bg-[#F6F6F4]">{unitLabel(unit)}<span className="text-[9px] text-[#8A8984]"><Icon name="chevron-down" /></span></button>
+    )}>
+      {(close) => (
+        <div role="menu" aria-label={t("หน่วย", "Units")} className="text-[12px]">
+          {DOC_UNITS.map((u) => (
+            <button key={u} type="button" role="menuitemradio" aria-checked={u === unit} onClick={() => { onUnit(u); close(); }}
+              className="flex min-h-8 w-full items-center gap-2 px-3 py-1 text-left hover:bg-[#F6F6F4]">
+              <span className="w-3 text-[#2B55C8]">{u === unit ? "✓" : ""}</span><span className="flex-1">{unitName(u)}</span><span className="text-[11px] text-[#A8A7A1]">{unitLabel(u)}</span>
+            </button>
+          ))}
+          {onDefaultUnit && (
+            <button type="button" role="menuitem" disabled={defaultUnit === unit} onClick={() => { onDefaultUnit(unit); close(); }}
+              className="mt-1 flex min-h-8 w-full items-center gap-2 border-t border-[#F1F0EC] px-3 py-1 text-left text-[11px] text-[#4A4A46] hover:bg-[#F6F6F4] disabled:text-[#A8A7A1]">
+              {defaultUnit === unit ? t(`${unitLabel(unit)} = ค่าเริ่มต้นของไฟล์ใหม่`, `${unitLabel(unit)} is the default for new files`) : t(`ใช้ ${unitLabel(unit)} กับไฟล์ใหม่ของฉัน`, `Use ${unitLabel(unit)} for my new files`)}
+            </button>
+          )}
+          <p className="px-3 pb-1 pt-0.5 text-[10px] leading-snug text-[#8A8984]">{t("ความหนาเส้นใช้ pt เสมอ · พิมพ์หน่วยในช่องได้ เช่น 3cm", "Stroke weight is always pt · you can type a unit, e.g. 3cm")}</p>
+        </div>
+      )}
+    </Popover>
+  );
+}
 function IconBtn({ icon, title, onClick }: { icon: string; title: string; onClick: () => void }) {
   return <button type="button" onClick={onClick} title={title} aria-label={title} className="flex h-7 w-7 items-center justify-center rounded-md border border-[#E6E5E1] text-[15px] text-[#4A4A46] hover:bg-[#F6F6F4]"><Icon name={icon} /></button>;
 }
