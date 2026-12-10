@@ -34,6 +34,7 @@ import { type ListResponse, type StatusResponse, type BrandSummary, type StatusC
 import { BoardCard, GalleryCard, BOARD_CARD_FIELDS, BOARD_CARD_SCOPE, CARD_IMG_MIN_W, type CardImgSize } from "./dashboard-cards";
 import { useCardLayout, CardLayoutEditor } from "@/components/card-layout";
 import { DeadlineSummaryModal } from "./deadline-summary";
+import { sortByDueFrame } from "@/lib/design-due-frame";
 import { BrandBar } from "./brand-bar";
 import { BrandRail } from "./brand-rail";
 import { MoveTicker, type TickerMsg } from "./move-ticker";
@@ -670,7 +671,8 @@ export function DesignDashboard() {
 
   const allBoardColumns = statusColumns.map((column) => ({
     ...column,
-    sheets: filteredSheets.filter((sheet) => sheet.status === column.key),
+    // ใบที่เลยวันนัดขึ้นก่อน (เลยนานสุดก่อน) ตามด้วยใบที่ยังไม่นัดวัน — lib/design-due-frame
+    sheets: sortByDueFrame(filteredSheets.filter((sheet) => sheet.status === column.key), sheetDueFrame),
   }))
     // แบรนด์เรา: ตัดสถานะ "เฉพาะงานลูกค้า" (ตั้งที่ปุ่มจัดการสถานะ) — ถ้ามีงานค้างอยู่ในสถานะนั้น โชว์ต่อพร้อมเตือน งานไม่หาย
     .filter((column) => !ownView || !statusMeta.customerOnly.has(column.key) || column.sheets.length > 0)

@@ -17,3 +17,12 @@ export function dueFrame(sheet: { status: string; deadline: string | null }, own
   const days = Math.round((Date.UTC(+today.slice(0, 4), +today.slice(5, 7) - 1, +today.slice(8, 10)) - Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10))) / 86400000);
   return { kind: "overdue", days };
 }
+
+/** เรียงการ์ดในคอลัมน์ (ข้อ 3 · 2026-12-10): เลยวัน (เลยนานสุดก่อน) → ยังไม่นัดวัน → ที่เหลือ (ลำดับเดิม · sort เสถียร) */
+export function sortByDueFrame<T>(items: T[], frameOf: (item: T) => DueFrame): T[] {
+  const rank = (f: DueFrame) => (!f ? 2 : f.kind === "overdue" ? 0 : 1);
+  return items
+    .map((item, i) => ({ item, i, f: frameOf(item) }))
+    .sort((a, b) => rank(a.f) - rank(b.f) || (a.f?.kind === "overdue" && b.f?.kind === "overdue" ? b.f.days - a.f.days : 0) || a.i - b.i)
+    .map((x) => x.item);
+}

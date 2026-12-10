@@ -8,7 +8,7 @@ import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
 import { BrandSlot } from "@/components/brand-theme/slots";
 import { SheetHoverWrap, type SheetHoverPref } from "./sheet-hover";
-import { CardDeadline, CoverPreview, DueFrameRing, DueFrameTag, NoPickVeil, PickBadge, deadlineLabel, deadlineTone, safeColor, sheetCoverUrl, sheetDueFrame, sheetIsOwn } from "./dashboard-helpers";
+import { CardDue, CoverPreview, NoPickVeil, PickBadge, deadlineLabel, deadlineTone, safeColor, sheetCoverUrl, sheetIsOwn } from "./dashboard-helpers";
 import { RecordChecklistChip } from "@/components/record-tasks";
 import { DESIGN_WAITING } from "@/lib/design-sheet-waiting";
 import { prefetchDesignSheet } from "@/components/design-sheet-detail/prefetch";
@@ -94,7 +94,7 @@ export function GalleryCard({ sheet, statusInfo, statusMeta, pickedIds, pickMode
   const coverUrl = sheetCoverUrl(sheet);
   const st = statusInfo.get(sheet.status);
   const picked = pickedIds.has(sheet.id);
-  const frame = sheetDueFrame(sheet);
+  const setDue = onSetDeadline && !pickMode ? (d: string) => onSetDeadline(sheet, d) : undefined;
   const lp = useLongPress(() => onLongPress?.(sheet), { disabled: !onLongPress || pickMode });
   const activate = () => { if (lp.consumed()) return; if (pickMode) togglePicked(sheet.id); else openDetail(sheet.id); };
   const warm = () => { if (!pickMode) prefetchDesignSheet(sheet.id); };   // ⚡ ชี้การ์ด = โหลดใบงานไว้ก่อน
@@ -113,7 +113,6 @@ export function GalleryCard({ sheet, statusInfo, statusMeta, pickedIds, pickMode
       title={pickMode ? t("กดเพื่อเลือก/ยกเลิกเลือก", "Click to select/deselect") : hoverOn ? undefined : `${sheet.code} • ${sheet.name}`}
       className={`group relative flex h-full cursor-pointer flex-col overflow-hidden rounded-lg border bg-white shadow-[3px_3px_0_rgba(15,23,42,0.08)] transition hover:-translate-y-0.5 ${picked ? "border-indigo-500 ring-2 ring-indigo-300" : "border-slate-200 hover:border-amber-300"}`}
     >
-      {!picked && <DueFrameRing frame={frame} />}
       {pickMode && (canPick(sheet) ? <PickBadge checked={picked} /> : <NoPickVeil />)}
       {brandStrip && <BrandStrip color={brandColor} title={sheet.brand_name ?? undefined} />}
       <BrandSlot theme={brandTheme} id="task_corner" />
@@ -148,11 +147,10 @@ export function GalleryCard({ sheet, statusInfo, statusMeta, pickedIds, pickMode
             {st.label}
           </span>
         )}
-        <DueFrameTag frame={frame} onSetDate={onSetDeadline && !pickMode ? (d) => onSetDeadline(sheet, d) : undefined} />
         {!pickMode && <WaitingChip sheet={sheet} canEdit={canEditWaiting} onWaitingChange={onWaitingChange} />}
         <div className="mt-auto flex items-center justify-between gap-1.5 pt-0.5">
           <span className="truncate text-[10px] text-slate-400">{sheet.brand_name ?? t("ไม่ระบุ", "None")}</span>
-          <CardDeadline tone={deadlineTone(sheet, statusMeta)} label={deadlineLabel(sheet, statusMeta)} />
+          <CardDue sheet={sheet} statusMeta={statusMeta} onSetDate={setDue} />
         </div>
         {(sheet.has_cost || sheet.has_quote || sheet.parent_count > 0 || sheet.qt_open) && (
           <div className="flex flex-wrap gap-1 text-[9px] text-slate-400">
@@ -195,8 +193,7 @@ export function BoardCard({ sheet, statusInfo, statusMeta, pickedIds, pickMode, 
   const isMoving = movingSheetId === sheet.id;
   const picked = pickedIds.has(sheet.id);
   const row = cardSize === "row";
-  const frame = sheetDueFrame(sheet);
-  const frameTag = <DueFrameTag frame={frame} onSetDate={onSetDeadline && !pickMode && !isMoving ? (d) => onSetDeadline(sheet, d) : undefined} />;
+  const due = <CardDue sheet={sheet} statusMeta={statusMeta} onSetDate={onSetDeadline && !pickMode && !isMoving ? (d) => onSetDeadline(sheet, d) : undefined} />;
   const lp = useLongPress(() => onLongPress?.(sheet), { disabled: !onLongPress || pickMode || isDesktop });
   const activate = () => { if (lp.consumed() || isMoving) return; if (pickMode) togglePicked(sheet.id); else openDetail(sheet.id); };
   const warm = () => { if (!pickMode && !isMoving) prefetchDesignSheet(sheet.id); };   // ⚡ ชี้การ์ด = โหลดใบงานไว้ก่อน
@@ -234,7 +231,7 @@ export function BoardCard({ sheet, statusInfo, statusMeta, pickedIds, pickMode, 
       case "brand_name": return sheet.brand_name ? <span key={k} className="min-w-0 truncate text-[10px] text-slate-500">{sheet.brand_name}</span> : null;
       case "library": return sheet.in_library ? <span key={k} title={t("จัดการที่ Design Library", "Managed in Design Library")} className="shrink-0 rounded bg-indigo-50 px-1 text-[9px] font-semibold text-indigo-600">Library</span> : null;
       case "note": return sheet.note ? <span key={k} className="shrink-0 cursor-help text-[11px]" title={`📝 ${sheet.note}`}>📝</span> : null;
-      case "deadline": return <span key={k} className="ml-auto shrink-0"><CardDeadline tone={deadlineTone(sheet, statusMeta)} label={deadlineLabel(sheet, statusMeta)} /></span>;
+      case "deadline": return <span key={k} className="ml-auto shrink-0">{due}</span>;
       case "order_date": return sheet.order_date ? <span key={k} className="shrink-0 text-[10px] text-slate-400" title={t("วันที่สั่ง", "Order date")}>{t("สั่ง", "Ord")} {new Date(`${String(sheet.order_date).slice(0, 10)}T00:00:00`).toLocaleDateString("th-TH", { day: "numeric", month: "short" })}</span> : null;
       case "status": { const st = statusInfo.get(sheet.status); return <span key={k} className="shrink-0 rounded px-1 text-[9px] font-semibold" style={{ color: safeColor(st?.color), backgroundColor: `${safeColor(st?.color)}18` }}>{st?.label ?? sheet.status}</span>; }
       default: return null;
@@ -259,7 +256,6 @@ export function BoardCard({ sheet, statusInfo, statusMeta, pickedIds, pickMode, 
       else if (k === "excerpt" && sheet.detail_excerpt) out.push(<div key={k} className="mt-1 line-clamp-2 text-[10px] leading-snug text-slate-500">{sheet.detail_excerpt}</div>);
     }
     flush();
-    if (frame) out.push(<div key="due-frame">{frameTag}</div>);
     return out;
   };
   return (
@@ -281,7 +277,6 @@ export function BoardCard({ sheet, statusInfo, statusMeta, pickedIds, pickMode, 
       title={pickMode ? t("กดเพื่อเลือก/ยกเลิกเลือก", "Click to select/deselect") : hoverOn && isDesktop ? undefined : isDesktop ? `${sheet.code} • ${sheet.name} — ${t("ลากเพื่อเปลี่ยนสถานะ หรือกดเพื่อเปิด", "drag to change status or click to open")}` : onLongPress ? t("แตะเพื่อเปิด · กดค้างเพื่อดูคำสั่ง", "Tap to open · press and hold for commands") : t("แตะเพื่อเปิด (เปลี่ยนสถานะได้ในป๊อปอัป)", "Tap to open (change status in the popup)")}
       className={`relative overflow-hidden rounded-lg border bg-white shadow-[2px_2px_0_rgba(15,23,42,0.06)] transition hover:-translate-y-0.5 ${row ? "flex items-center gap-2 p-1.5" : "block p-1.5"} ${brandStrip ? "pl-2.5" : ""} ${picked ? "border-indigo-500 ring-2 ring-indigo-300" : "border-slate-200 hover:border-amber-300"} ${isDragging ? "opacity-45" : ""} ${isMoving ? "pointer-events-none opacity-60" : pickMode || !isDesktop ? "cursor-pointer" : "cursor-grab active:cursor-grabbing"}`}
     >
-      {!picked && <DueFrameRing frame={frame} />}
       {pickMode && (canPick(sheet) ? <PickBadge checked={picked} /> : <NoPickVeil />)}
       {brandStrip && <BrandStrip color={brandColor} title={sheet.brand_name ?? undefined} />}
       <BrandSlot theme={brandTheme} id="task_corner" />
@@ -295,9 +290,8 @@ export function BoardCard({ sheet, statusInfo, statusMeta, pickedIds, pickMode, 
             <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: brandColor }} />
             <span className="truncate font-mono text-[10px] text-slate-400">{sheet.code}</span>
             {sheet.in_library && <span title={t("จัดการที่ Design Library", "Managed in Design Library")} className="shrink-0 rounded bg-indigo-50 px-1 text-[9px] font-semibold text-indigo-600">Library</span>}
-            <span className="ml-auto flex shrink-0 items-center gap-1">{noteIcon}<CardDeadline tone={deadlineTone(sheet, statusMeta)} label={deadlineLabel(sheet, statusMeta)} /></span>
+            <span className="ml-auto flex shrink-0 items-center gap-1">{noteIcon}{due}</span>
           </div>
-          {frameTag}
           {!pickMode && <WaitingChip sheet={sheet} canEdit={canEditWaiting} onWaitingChange={onWaitingChange} />}
           {!isDesktop && tags}
         </div>
@@ -308,9 +302,8 @@ export function BoardCard({ sheet, statusInfo, statusMeta, pickedIds, pickMode, 
             <span className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: brandColor }} />
             <span className="min-w-0 truncate font-mono text-[10px] text-slate-400">{sheet.code}</span>
             {sheet.in_library && <span title={t("จัดการที่ Design Library", "Managed in Design Library")} className="shrink-0 rounded bg-indigo-50 px-1 text-[9px] font-semibold text-indigo-600">Library</span>}
-            <span className="ml-auto flex shrink-0 items-center gap-1">{noteIcon}<CardDeadline tone={deadlineTone(sheet, statusMeta)} label={deadlineLabel(sheet, statusMeta)} /></span>
+            <span className="ml-auto flex shrink-0 items-center gap-1">{noteIcon}{due}</span>
           </div>
-          {frameTag}
           {!pickMode && <WaitingChip sheet={sheet} canEdit={canEditWaiting} onWaitingChange={onWaitingChange} />}
           {tags}
         </>

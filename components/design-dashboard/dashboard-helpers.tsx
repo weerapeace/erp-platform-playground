@@ -94,22 +94,18 @@ export function sheetIsOwn(sheet: DesignSheetListItem): boolean {
 export function sheetDueFrame(sheet: DesignSheetListItem): DueFrame {
   return dueFrame(sheet, sheetIsOwn(sheet), todayBangkok());
 }
-/** กรอบการ์ด = ชั้นซ้อนในการ์ด (ไม่ใช้สีเส้นขอบการ์ดตรง ๆ เพราะธีมแบรนด์ .brand-themed [data-gg-task-card] บังคับ border-color !important)
- *  การ์ดต้องเป็น relative · ไม่มีกรอบ = null */
-export function DueFrameRing({ frame }: { frame: DueFrame }) {
-  if (!frame) return null;
-  return <span aria-hidden="true" className={`pointer-events-none absolute inset-0 z-[3] rounded-[inherit] border-[3px] ${frame.kind === "nodate" ? "border-amber-400" : "border-rose-500"}`} />;
-}
-/** ป้ายบนการ์ด "ยังไม่นัดวัน" / "เลยวันนัด n วัน" · ส่ง onSetDate = กดป้ายแล้วเลือกวันส่งได้เลย (ไม่เปิดใบงาน) */
-export function DueFrameTag({ frame, onSetDate }: { frame: DueFrame; onSetDate?: (day: string) => void }) {
+/** ป้ายวันส่งบนการ์ด (แบบ B · เจ้าของเลือก 2026-12-10 แทนกรอบ): ใบที่เข้ากฎกรอบวันนัด = ป้ายส้ม "ยังไม่นัดวัน ›" / แดง "เลย n วัน ›"
+ *  แทนที่คำกำหนดส่งเดิม (ไม่เพิ่มแถว) · ใบอื่น = CardDeadline เดิม · ส่ง onSetDate = กดป้ายแล้วเลือกวันส่งได้เลย */
+export function CardDue({ sheet, statusMeta, onSetDate }: { sheet: DesignSheetListItem; statusMeta: StatusMeta; onSetDate?: (day: string) => void }) {
   const t = useT();
-  if (!frame) return null;
+  const frame = sheetDueFrame(sheet);
+  if (!frame) return <CardDeadline tone={deadlineTone(sheet, statusMeta)} label={deadlineLabel(sheet, statusMeta)} />;
   const nodate = frame.kind === "nodate";
-  const label = nodate ? t("ยังไม่นัดวัน", "No due date") : t(`เลยวันนัด ${frame.days} วัน`, `${frame.days}d past due`);
-  const cls = `relative mt-1 inline-flex w-fit items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium ${nodate ? "bg-amber-50 text-amber-700" : "bg-rose-50 text-rose-700"}`;
+  const label = nodate ? t("ยังไม่นัดวัน", "No due date") : t(`เลย ${frame.days} วัน`, `${frame.days}d late`);
+  const cls = `relative inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-full px-1.5 py-px text-[10px] font-semibold ${nodate ? "bg-amber-100 text-amber-800" : "bg-rose-100 text-rose-700"}`;
   if (!onSetDate) return <span className={cls}>{label}</span>;
   return (
-    <label className={`${cls} cursor-pointer hover:ring-1 ${nodate ? "hover:ring-amber-300" : "hover:ring-rose-300"}`}
+    <label className={`${cls} cursor-pointer hover:ring-1 ${nodate ? "hover:ring-amber-400" : "hover:ring-rose-400"}`}
       title={t("กดเพื่อตั้งวันส่งงาน / วันนัด", "Click to set the due / appointment date")}
       onClick={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
       {label} <span aria-hidden="true">›</span>

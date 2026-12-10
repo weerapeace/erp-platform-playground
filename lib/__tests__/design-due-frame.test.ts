@@ -19,3 +19,18 @@ describe("dueFrame — กรอบวันนัดบนการ์ดใบ
     expect(dueFrame({ status: "revising", deadline: "2026-12-01" }, true, T)).toBeNull();
   });
 });
+
+describe("sortByDueFrame — เลยวันก่อน แล้วยังไม่นัด", () => {
+  it("เลยนานสุดก่อน → ยังไม่นัด → ที่เหลือคงลำดับเดิม", async () => {
+    const { sortByDueFrame } = await import("@/lib/design-due-frame");
+    const rows = [
+      { id: "ok1", status: "design", deadline: "2026-12-20" },
+      { id: "nd1", status: "design", deadline: null },
+      { id: "late2", status: "revising", deadline: "2026-12-08" },
+      { id: "ok2", status: "sent_customer", deadline: null },
+      { id: "late9", status: "revising", deadline: "2026-12-01" },
+      { id: "nd2", status: "quoted", deadline: null },
+    ];
+    expect(sortByDueFrame(rows, (r) => dueFrame(r, false, T)).map((r) => r.id)).toEqual(["late9", "late2", "nd1", "nd2", "ok1", "ok2"]);
+  });
+});
