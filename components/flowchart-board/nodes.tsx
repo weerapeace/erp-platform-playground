@@ -8,7 +8,7 @@ import { BaseEdge, EdgeLabelRenderer, Handle, NodeResizer, NodeToolbar, Position
 import { flowEdgePath } from "./edge-path";
 import { Icon } from "@/components/icon";
 import { FileTypeIcon } from "@/components/file-type-icon";
-import { FLOW_COLORS, FLOW_EDGE_SHAPES, FLOW_EDGE_SHAPE_META, FLOW_KIND_META, FLOW_PALETTE, ICON_SCALE_MAX, ICON_SCALE_MIN, edgeShapeOf, flowIconSizes, iconBoxBaseSize, nodeColor, splitFlowLabel, todoProgress, toggleTodo, newFlowId, TODO_MAX, TODO_MAX_LV, bulletMarks, visibleTodos, todoHasKids, indentTodo, iconMotionOf, setIconMotion, type FlowTodo, type FlowColor, type FlowEdgeShape, type FlowKind, type FlowNodeData } from "@/lib/flowchart";
+import { FLOW_COLORS, FLOW_EDGE_SHAPES, FLOW_EDGE_SHAPE_META, FLOW_KIND_META, FLOW_PALETTE, ICON_SCALE_MAX, ICON_SCALE_MIN, edgeShapeOf, flowIconSizes, iconBoxBaseSize, iconRoomOf, nodeColor, splitFlowLabel, todoProgress, toggleTodo, newFlowId, TODO_MAX, TODO_MAX_LV, bulletMarks, visibleTodos, todoHasKids, indentTodo, iconMotionOf, setIconMotion, type FlowTodo, type FlowColor, type FlowEdgeShape, type FlowKind, type FlowNodeData } from "@/lib/flowchart";
 import { storagePlaceOf, storagePlaceSvg } from "@/lib/storage-places";
 import { plainToRich, richToPlain, sanitizeRich } from "@/lib/flowchart-rich";
 import { BoxFormatBar, RichEditor, RichText, type BoxFormatOp } from "./rich-text";
@@ -788,7 +788,7 @@ function AutoCard({ id, data, color, width, height, editingTitle, onTitleDone }:
 function IconBox({ kind, data, width, height, color, textColor }: { kind: "icon" | "appicon"; data: FlowNodeData; width: number; height: number; color: string; textColor: string }) {
   const { t } = useBoard();
   const label = splitFlowLabel(data.label).title;
-  const room = Math.max(24, Math.min(width - 8, height - (label ? 26 : 8)));
+  const room = iconRoomOf(width, height, !!label);
   const { value: iconVal, color: iconHex } = splitIconColor(data.icon ?? "");
   const tint = iconHex ?? color;
   const face = kind === "appicon" ? "tile" : data.face ?? "plain";
@@ -1005,6 +1005,7 @@ export function FlowNodeView({ id, type, data, selected, width, height }: NodePr
   return (
     <>
       {!readOnly && <NodeResizer isVisible={selected && !editing}
+        keepAspectRatio={kind === "icon" || kind === "appicon"}   // กล่องไอคอน: ลากมุม = ไอคอนโตตามสัดส่วน กรอบพอดีไอคอนเสมอ
         minWidth={iconBase ? Math.round(iconBase.w * ICON_SCALE_MIN) : kind === "question" ? 120 : 80}
         minHeight={iconBase ? Math.round(iconBase.h * ICON_SCALE_MIN) : kind === "question" ? 70 : 40}
         lineClassName="fc-resize-line" handleClassName="fc-resize-handle" />}

@@ -249,7 +249,8 @@ export function parseFlowScene(raw: unknown): FlowScene | null {
     if (isFlowAlign(d.align)) data.align = d.align;
     if (isHexColor(d.fill)) data.fill = d.fill;
     if (isHexColor(d.stroke)) data.stroke = d.stroke;
-    nodes.push({ id, type: o.type, position: { x: num(pos.x, 0), y: num(pos.y, 0) }, width: Math.max(40, num(o.width, meta.w)), height: Math.max(30, num(o.height, meta.h)), data });
+    const node: FlowSceneNode = { id, type: o.type, position: { x: num(pos.x, 0), y: num(pos.y, 0) }, width: Math.max(40, num(o.width, meta.w)), height: Math.max(30, num(o.height, meta.h)), data };
+    nodes.push(o.type === "icon" || o.type === "appicon" ? hugIconNode(node) : node);
     ids.add(id);
   }
   const edges: FlowSceneEdge[] = [];
@@ -473,6 +474,26 @@ export function flowIconSizes(n: IconBoxSized): { file: number; place: number; e
   const s = flowIconScale(n);
   const exts = n.data.exts?.length ?? 0;
   return { file: Math.round((exts > 4 ? 30 : 36) * s), place: Math.round(46 * s), ext: Math.round((isPlaceKey(n.data.place) ? 20 : 18) * s) };
+}
+
+// ── กล่อง "ไอคอน" / "ไอคอนแอป": กรอบพอดีไอคอนเสมอ (เจ้าของเลือก 2026-12-10 แบบ B) ──
+//   ไอคอนเป็นสี่เหลี่ยมจัตุรัส = ด้านที่แคบกว่าของกล่อง · ชื่อใต้ไอคอนกินสูง 26px · ขอบรอบไอคอน 4px
+const ICON_EDGE = 8, ICON_LABEL_H = 26;
+/** ขนาดไอคอน (px) ในกล่องไอคอน — ใช้ทั้งตอนวาดบนกระดานและตอนจัดกรอบให้พอดี */
+export function iconRoomOf(width: number, height: number, hasLabel: boolean): number {
+  return Math.max(24, Math.min(width - ICON_EDGE, height - (hasLabel ? ICON_LABEL_H : ICON_EDGE)));
+}
+/** ขนาดกล่องที่พอดีไอคอน (ไม่มีที่ว่างเกินซ้ายขวา/บนล่าง) */
+export function iconHugSize(width: number, height: number, hasLabel: boolean): { w: number; h: number } {
+  const room = iconRoomOf(width, height, hasLabel);
+  return { w: room + ICON_EDGE, h: room + (hasLabel ? ICON_LABEL_H : ICON_EDGE) };
+}
+/** กล่องไอคอนเก่าที่กว้าง/สูงเกินไอคอน → หดให้พอดี โดยจุดกลางไอคอนอยู่ที่เดิม · พอดีอยู่แล้ว = คืนตัวเดิม */
+export function hugIconNode<T extends Pick<FlowSceneNode, "position" | "width" | "height" | "data">>(n: T): T {
+  const fit = iconHugSize(n.width, n.height, !!splitFlowLabel(n.data.label).title);
+  if (n.width - fit.w <= 1 && n.height - fit.h <= 1) return n;
+  return { ...n, width: fit.w, height: fit.h,
+    position: { x: Math.round(n.position.x + (n.width - fit.w) / 2), y: Math.round(n.position.y + (n.height - fit.h) / 2) } };
 }
 
 /** ขั้นถัดไปของปุ่ม − / + (50% · 75% · 100% · 125% · 150% · 200% ... 400%) */

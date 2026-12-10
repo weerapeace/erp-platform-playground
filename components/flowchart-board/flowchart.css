@@ -1,23 +1,34 @@
 /* กระดาน flowchart กลาง — จุดต่อเส้น / กรอบย่อขยาย (ใช้คู่กับ @xyflow/react/dist/style.css) */
+/* กรอบเลือกกระชับ (เจ้าของเลือก 2026-12-10 แบบ B): เส้นเดียว · มุมจับเล็ก · จุดต่อเส้นวาดเลยขอบออกไปนิด ไม่ทับไอคอน/ข้อความ
+   ตัวจุดต่อจริง (ที่เส้นเกาะ) ยังอยู่บนขอบกล่อง — วงกลมที่เห็นคือ ::after ที่เลื่อนออกนอกกรอบ เส้นเดิมจึงไม่ขยับ */
 .fc-board .react-flow__handle.fc-h {
-  width: 11px; height: 11px; background: #fff; border: 1.5px solid #64748b; border-radius: 999px;
+  width: 12px; height: 12px; background: transparent; border: 0; border-radius: 999px;
   opacity: 0; transition: opacity .12s ease;
 }
+.fc-board .react-flow__handle.fc-h::after {
+  content: ""; position: absolute; left: 2px; top: 2px; width: 8px; height: 8px; box-sizing: border-box;
+  background: #fff; border: 1.5px solid #64748b; border-radius: 999px;
+}
+.fc-board .react-flow__handle-top.fc-h::after { top: -4px; }
+.fc-board .react-flow__handle-bottom.fc-h::after { top: 8px; }
+.fc-board .react-flow__handle-left.fc-h::after { left: -4px; }
+.fc-board .react-flow__handle-right.fc-h::after { left: 8px; }
 .fc-board .react-flow__node:hover .fc-h,
 .fc-board .react-flow__node.selected .fc-h,
 .fc-board .react-flow__handle.connectingto,
 .fc-board .react-flow__handle.connectingfrom { opacity: 1; }
-.fc-board .react-flow__handle.fc-h:hover,
-.fc-board .react-flow__handle.connectingto { background: #7c3aed; border-color: #7c3aed; }
+.fc-board .react-flow__handle.fc-h:hover::after,
+.fc-board .react-flow__handle.fc-h.connectingto::after { background: #7c3aed; border-color: #7c3aed; }
 .fc-board.fc-readonly .react-flow__handle.fc-h { opacity: 0 !important; pointer-events: none; }
-.fc-board .react-flow__node.selected .fc-node { outline: 2px solid rgba(124, 58, 237, .35); outline-offset: 3px; }
+.fc-board .react-flow__node.selected .fc-node { outline: 1.5px solid #7c3aed; outline-offset: 0; }
 .fc-board .react-flow__node { cursor: grab; }
 .fc-board.fc-readonly .react-flow__node { cursor: default; }
-.fc-board .fc-resize-line { border-color: rgba(124, 58, 237, .5) !important; }
-.fc-board .fc-resize-handle { width: 8px !important; height: 8px !important; background: #7c3aed !important; border: 1px solid #fff !important; border-radius: 2px; }
+.fc-board .fc-resize-line { border-color: transparent !important; }   /* เส้นย่อขยายยังจับลากได้ แต่ไม่วาดซ้อน — เส้นที่เห็นมีเส้นเดียว (outline ด้านบน) */
+.fc-board .fc-resize-handle { width: 6px !important; height: 6px !important; background: #7c3aed !important; border: 1px solid #fff !important; border-radius: 1.5px; }
+@media (pointer: coarse) { .fc-board .fc-resize-handle { width: 10px !important; height: 10px !important; border-radius: 2px; } }   /* มือถือ/แท็บเล็ต: ใหญ่พอให้นิ้วแตะ */
 /* กล่องไม่มีกรอบ (ไฟล์ · ที่เก็บแบบมีไอคอน): ชี้แล้วเห็นเส้นประจาง ๆ ว่าเป็นกล่อง */
 .fc-board .react-flow__node:hover .fc-node.fc-frameless { outline: 1px dashed #cbd5e1; outline-offset: 2px; border-radius: 10px; }
-.fc-board .react-flow__node.selected .fc-node.fc-frameless { border-radius: 10px; }
+.fc-board .react-flow__node.selected .fc-node.fc-frameless { border-radius: 12px; }
 /* กรอบโซน: ตัวกรอบกดทะลุไปที่กระดาน (เลือก/ลากคลุมกล่องข้างในได้) · จับได้เฉพาะหัวกรอบ + มุมย่อขยาย */
 .fc-board .react-flow__node.react-flow__node-zone { pointer-events: none !important; cursor: default; }   /* React Flow ใส่ pointer-events ในบรรทัด → ต้อง !important */
 .fc-board .react-flow__node-zone .fc-zone-handle,
