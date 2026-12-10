@@ -221,6 +221,9 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
   const exclude = useRef<{ ranges: [number, number][] } | null>(null);
   const drag = useRef<Drag | null>(null);
   const pointers = useRef(new Map<number, { x: number; y: number; type: string }>());
+  /** แตะค้าง (นิ้ว) = เมนูคลิกขวา (แผ่นล่าง) */
+  const longPress = useRef<{ x: number; y: number; t: ReturnType<typeof setTimeout> } | null>(null);
+  const cancelLongPress = () => { if (longPress.current) { clearTimeout(longPress.current.t); longPress.current = null; } };
   const space = useRef(false);
   const uiRaf = useRef(0);
   const hoverRaf = useRef(0);
@@ -911,6 +914,19 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     const panNow = e.button === 1 || space.current || tool === "hand";
     if (panNow) { e.preventDefault(); drag.current = { kind: "pan", x: pt.x, y: pt.y, tx: view.current.tx, ty: view.current.ty }; setCursor(); return; }
     if (e.button !== 0) return;
+    if (touch && props.current.onItemContext && (tool === "select" || tool === "direct") && pointers.current.size === 1) {
+      cancelLongPress();
+      const sx = pt.x, sy = pt.y, cx = e.clientX, cy = e.clientY;
+      longPress.current = { x: sx, y: sy, t: setTimeout(() => {
+        longPress.current = null;
+        const sc2 = props.current.scene;
+        if (pointers.current.size !== 1 || !sc2) return;
+        drag.current = null;
+        const i = hitAt(sx, sy);
+        props.current.onItemContext?.(i < 0 ? null : sc2.items[i].vid, { clientX: cx, clientY: cy });
+        requestUi();
+      }, 500) };
+    }
     // ไม้บรรทัด/เส้นไกด์: กดที่ไม้บรรทัด = ลากเส้นไกด์ใหม่ · กดใกล้เส้นไกด์ (เครื่องมือเลือก) = ลากย้าย/ลากกลับไม้บรรทัดเพื่อลบ
     if (props.current.rulers && props.current.onGuides) {
       const v = view.current, g = props.current.guides ?? { x: [], y: [] };
@@ -1038,6 +1054,7 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
 
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const pt = local(e);
+    if (longPress.current && (Math.hypot(pt.x - longPress.current.x, pt.y - longPress.current.y) > 8 || pointers.current.size > 1)) cancelLongPress();
     if (pointers.current.has(e.pointerId)) pointers.current.set(e.pointerId, { ...pt, type: e.pointerType });
     const d = drag.current;
     if (!d && props.current.tool === "pen" && pen.current.length) { penHover.current = pt; requestUi(); return; }
@@ -1196,6 +1213,7 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
   };
 
   const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    cancelLongPress();
     pointers.current.delete(e.pointerId);
     const d = drag.current;
     if (!d) return;

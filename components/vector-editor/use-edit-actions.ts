@@ -42,6 +42,8 @@ export function useEditActions({ scene, history, refresh, selection, setSelectio
   /** คลิปบอร์ดในตัวแก้ไข: ชิ้นต้นทาง + เมทริกซ์ของแม่ตอนคัดลอก (ตัดแล้วแม่หายก็ยังวางตำแหน่งเดิมได้) */
   const clip = useRef<{ node: SceneNode; parentCtm: Mat }[]>([]);
   const pasteCount = useRef(0);
+  /** การแปลงล่าสุด (หมุน/ย่อขยาย/พลิก/แปลงด้วยมือ) — "แปลงซ้ำ" (Transform Again) ทำกับชิ้นที่เลือกตอนนี้ */
+  const lastXf = useRef<((vids: string[]) => void) | null>(null);
 
   /** ชิ้นที่แก้ได้ (ไม่ล็อก · ไม่ใช่ราก/อาร์ตบอร์ด) */
   const editable = useCallback((vids: string[]) => {
@@ -109,6 +111,7 @@ export function useEditActions({ scene, history, refresh, selection, setSelectio
     if (!b || !deg) return;
     const M = rotateAt(deg, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2);
     xf(selection, () => M, `หมุน ${nameOf(selection)}`, mergeKey);
+    lastXf.current = (vids) => { const bb = scene?.boxOfMany(vids); if (bb && !boxEmpty(bb)) xf(vids, () => rotateAt(deg, (bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2), `หมุนซ้ำ ${nameOf(vids)}`); };
   }, [selection, selBox, xf]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** ย่อขยายเป็น % รอบกลางกรอบ */
@@ -117,6 +120,7 @@ export function useEditActions({ scene, history, refresh, selection, setSelectio
     if (!b || sx <= 0 || sy <= 0) return;
     const M = scaleAt(sx / 100, sy / 100, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2);
     xf(selection, () => M, `ย่อ/ขยาย ${nameOf(selection)}`, mergeKey);
+    lastXf.current = (vids) => { const bb = scene?.boxOfMany(vids); if (bb && !boxEmpty(bb)) xf(vids, () => scaleAt(sx / 100, sy / 100, (bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2), `ย่อ/ขยายซ้ำ ${nameOf(vids)}`); };
   }, [selection, selBox, xf]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const flip = useCallback((axis: "h" | "v") => {
@@ -125,6 +129,7 @@ export function useEditActions({ scene, history, refresh, selection, setSelectio
     const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
     const M = axis === "h" ? scaleAt(-1, 1, cx, cy) : scaleAt(1, -1, cx, cy);
     xf(selection, () => M, `${axis === "h" ? "พลิกซ้ายขวา" : "พลิกบนล่าง"} ${nameOf(selection)}`);
+    lastXf.current = (vids) => { const bb = scene?.boxOfMany(vids); if (!bb || boxEmpty(bb)) return; const x = (bb[0] + bb[2]) / 2, y = (bb[1] + bb[3]) / 2; xf(vids, () => (axis === "h" ? scaleAt(-1, 1, x, y) : scaleAt(1, -1, x, y)), `พลิกซ้ำ ${nameOf(vids)}`); };
   }, [selection, selBox, xf]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── จัดชิด / กระจาย ──
@@ -370,6 +375,7 @@ export function useEditActions({ scene, history, refresh, selection, setSelectio
   /** ลากจุดจับบนผ้าใบเสร็จ → ใส่เมทริกซ์ (พิกัดเอกสาร) ให้ทุกชิ้นที่ลาก */
   const transformBy = useCallback((vids: string[], M: Mat, kind: "scale" | "rotate") => {
     xf(vids, () => M, `${kind === "rotate" ? "หมุน" : "ย่อ/ขยาย"} ${nameOf(vids)}`);
+    lastXf.current = (vs) => xf(vs, () => M, `${kind === "rotate" ? "หมุน" : "ย่อ/ขยาย"}ซ้ำ ${nameOf(vs)}`);
   }, [xf]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** มุมมนของสี่เหลี่ยม (มม.) — rect เท่านั้น · จำกัดไม่เกินครึ่งด้านสั้น */
@@ -439,6 +445,8 @@ export function useEditActions({ scene, history, refresh, selection, setSelectio
     history.run({ label, do: () => { prev = scene.setPage(b); refresh(); }, undo: () => { if (prev) scene.restorePage(prev); refresh(); } });
   }, [scene, history, refresh]);
 
-  return { resizeArtboard, placeImage, cornerMm, setCornerMm, transformBy, setBoxMm, rotate, scalePct, flip, align, distribute, remove, duplicate, copy, paste, group, ungroup, arrange, drawShape, selectSame, hasClip: () => clip.current.length > 0 };
+  /** แปลงซ้ำ (Transform Again) — ทำการแปลงล่าสุดกับชิ้นที่เลือกตอนนี้ */
+  const again = useCallback(() => { if (lastXf.current && selection.length) lastXf.current(selection); else toast.info("ยังไม่มีการแปลงให้ทำซ้ำ — หมุน/ย่อขยาย/พลิกก่อน"); }, [selection, toast]);
+  return { again, canAgain: () => !!lastXf.current, resizeArtboard, placeImage, cornerMm, setCornerMm, transformBy, setBoxMm, rotate, scalePct, flip, align, distribute, remove, duplicate, copy, paste, group, ungroup, arrange, drawShape, selectSame, hasClip: () => clip.current.length > 0 };
 }
 

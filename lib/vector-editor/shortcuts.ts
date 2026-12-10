@@ -11,7 +11,7 @@ import { shortcutKey } from "@/lib/shortcut-key";
 export type EditorShortcutId =
   | "tool.select" | "tool.direct" | "tool.hand" | "tool.zoom" | "tool.measure"
   | "tool.rect" | "tool.ellipse" | "tool.line" | "tool.text" | "tool.eyedropper" | "tool.pen" | "tool.anchor" | "tool.scissors" | "tool.shapeBuilder" | "tool.artboard"
-  | "edit.copyPng" | "text.outline" | "path.join" | "path.compound" | "path.releaseCompound" | "path.clip" | "path.releaseClip"
+  | "edit.copyPng" | "edit.exportSel" | "text.outline" | "path.join" | "path.compound" | "path.releaseCompound" | "path.clip" | "path.releaseClip"
   | "edit.copy" | "edit.cut" | "edit.paste" | "edit.pasteInPlace" | "edit.duplicate" | "edit.delete"
   | "obj.group" | "obj.ungroup" | "arrange.front" | "arrange.forward" | "arrange.backward" | "arrange.back"
   | "edit.undo" | "edit.redo" | "edit.selectAll" | "edit.deselect"
@@ -61,6 +61,7 @@ export const EDITOR_SHORTCUTS: EditorShortcut[] = [
   { id: "edit.copy", label: "คัดลอกชิ้น (ในตัวแก้ไข)", group: "edit", combos: [{ key: "c", ctrl: true }] },
   { id: "text.outline", label: "แปลงข้อความเป็นเส้น (ฟอนต์ต้องอยู่ในคลังฟอนต์บริษัท)", group: "edit", combos: [{ key: "o", ctrl: true, shift: true }] },
   { id: "edit.copyPng", label: "คัดลอกชิ้นที่เลือกเป็นรูป PNG (วางใน Photoshop/แชตได้)", group: "edit", combos: [{ key: "c", ctrl: true, shift: true }] },
+  { id: "edit.exportSel", label: "ส่งออกชิ้นที่เลือก (PNG · JPG · SVG · PDF)", group: "edit", combos: [{ key: "e", ctrl: true, alt: true }] },
   { id: "edit.cut", label: "ตัด", group: "edit", combos: [{ key: "x", ctrl: true }] },
   { id: "edit.paste", label: "วาง (เลื่อนจากที่เดิม 5 มม.)", group: "edit", combos: [{ key: "v", ctrl: true }] },
   { id: "edit.pasteInPlace", label: "วางที่ตำแหน่งเดิม", group: "edit", combos: [{ key: "v", ctrl: true, shift: true }] },

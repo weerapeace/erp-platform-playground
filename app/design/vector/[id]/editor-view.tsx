@@ -53,7 +53,8 @@ import { goVectorBack, vectorBackHref } from "@/lib/vector-editor/back-target";
 import type { VTreeNode } from "@/lib/vector-editor/import-svg";
 import { VectorScene, type SceneNode } from "@/lib/vector-editor/scene";
 import { CommandHistory } from "@/lib/vector-editor/command-history";
-import { EDITOR_SHORTCUTS, matchShortcut, shortcutLabel } from "@/lib/vector-editor/shortcuts";
+import { EDITOR_SHORTCUTS, matchShortcut, shortcutLabel, type EditorShortcutId } from "@/lib/vector-editor/shortcuts";
+import { emptyMenuItems, objectMenuItems, type CanvasMenuCtx } from "@/components/vector-editor/canvas-menu";
 import { boxEmpty, matScale, type Box } from "@/lib/vector-editor/geometry";
 import { VectorUploadBox } from "@/components/vector-editor/upload-box";
 import { VectorEditModal } from "@/components/vector-editor/edit-modal";
@@ -459,6 +460,34 @@ export function VectorEditorView({ id }: { id: string }) {
   const tools = useCanvasTools({ scene, history, refresh, selection, setSelection, toast, rev });
   const imageUrlOf = useCallback((href: string) => urls?.get(href.slice("vector-img:".length)), [urls]);
   const trace = useImageTrace({ scene, history, refresh, setSelection, toast, imageUrl: imageUrlOf });
+  // ── เมนูคลิกขวาแบบ Illustrator (ผ้าใบ · ที่ว่าง · แผงเลเยอร์) — รายการประกอบใน canvas-menu.tsx ──
+  const menuCtx = (sel: string[]): CanvasMenuCtx => {
+    const ps = scene ? sel.map((v) => paths.pathOf(v)).filter((p): p is NonNullable<typeof p> => !!p) : [];
+    const editOk = canEdit && !file?.deleted_at;
+    return {
+      canEdit: editOk, run: (id) => cmdRef.current(id), key: (id) => shortcutLabel(id),
+      selCount: sel.length,
+      hasGroup: sel.some((v) => (scene?.node(v)?.children.length ?? 0) > 0),
+      canReleaseCompound: sel.length === 1 && ps.length === 1 && ps[0].subs.length > 1,
+      canReleaseClip: sel.some((v) => { const el = scene?.node(v)?.el; return !!el && (el.hasAttribute("clip-path") || /clip-path/.test(el.getAttribute("style") ?? "")); }),
+      allText: !!scene && sel.length > 0 && sel.every((v) => scene.node(v)?.type === "text"),
+      canAgain: edit.canAgain(), hasClipboard: edit.hasClip(),
+      // คำสั่งเรียกผ่าน ref (ตัวล่าสุด) — เปิดเมนูแล้วเพิ่งเลือกชิ้น ตัวเก่ายังเห็นการเลือกว่าง
+      align: (m) => editRef.current.align(m), rotate: (d) => editRef.current.rotate(d), flip: (a) => editRef.current.flip(a), scalePct: (p) => editRef.current.scalePct(p),
+      focusField: (f) => { revealProps(); setTimeout(() => { const el = document.querySelector<HTMLInputElement>(`[aria-label="${f === "rotate" ? "หมุน องศา" : "กว้าง มม."}"]`); el?.focus(); el?.select(); }, 120); },
+      again: () => editRef.current.again(), pathfinder: (op) => { void pathsRef.current.pathfinder(op); }, outlineStroke: () => { void pathsRef.current.outlineStroke(); },
+      bgItems: canvasBgItems,
+    };
+  };
+  /** เปิดเมนูของชิ้น — ชิ้นที่คลิกยังไม่ถูกเลือก = เลือกชิ้นนั้นก่อน (แบบ Illustrator) */
+  const openObjectMenu = (target: string, at: { clientX: number; clientY: number }, extra: ContextMenuItem[] = []) => {
+    const sel = selection.includes(target) ? selection : [target];
+    if (sel !== selection) setSelection(sel);
+    const n = scene?.node(target);
+    const imgExtra: ContextMenuItem[] = canEdit && !file?.deleted_at && sel.length === 1 && n?.type === "image"
+      ? [{ key: "trace", label: "แปลงรูปเป็นเส้น…", icon: "wand", onSelect: () => { void trace.openFor(n.vid, { x: at.clientX, y: at.clientY }); } }] : [];
+    ctxMenu.open(at, objectMenuItems(menuCtx(sel), [...imgExtra, ...extra]), { title: sel.length > 1 ? `${sel.length} ชิ้น` : n?.name });
+  };
   const ctxMenu = useContextMenu();
   const [nodeSel, setNodeSel] = useState<string[]>([]);
   const nodeTool = tool === "direct" || tool === "anchor" || tool === "scissors" || tool === "pen";
@@ -617,6 +646,8 @@ export function VectorEditorView({ id }: { id: string }) {
 
   // ── ปุ่มลัด (ทะเบียนกลาง lib/vector-editor/shortcuts · แป้นไทยใช้ได้) ──
   const keyCtx = useRef({ selection, scene, isolate, tool });
+  /** ตัวสั่งงานกลาง (ตั้งใน effect ปุ่มลัด) — เมนูคลิกขวาเรียกผ่านตัวนี้ */
+  const cmdRef = useRef<(id: EditorShortcutId) => void>(() => {});
   keyCtx.current = { selection, scene, isolate, tool };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -643,7 +674,13 @@ export function VectorEditorView({ id }: { id: string }) {
       const id = matchShortcut(e);
       if (!id) return;
       e.preventDefault();
+      exec(id);
+    };
+    /** ตัวสั่งงานกลาง — ปุ่มลัด + เมนูคลิกขวา ใช้ตัวเดียวกัน */
+    const exec = (id: EditorShortcutId) => {
+      const { selection: sel, scene: sc, isolate: iso } = keyCtx.current;
       switch (id) {
+        case "edit.exportSel": setExportOpen(true); break;
         case "tool.select": setTool("select"); break;
         case "tool.direct": setTool("direct"); break;
         case "tool.hand": setTool("hand"); break;
@@ -696,6 +733,7 @@ export function VectorEditorView({ id }: { id: string }) {
         case "help.shortcuts": setHelpOpen((o) => !o); break;
       }
     };
+    cmdRef.current = exec;
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [undo, redo, selectAll, setFlags, allWith, translate, togglePanel, canEdit, snapOn, setSnapOn, rulersOn, setRulersOn]);
@@ -836,10 +874,11 @@ export function VectorEditorView({ id }: { id: string }) {
           onShapeBuild={canEdit ? onShapeBuild : undefined}
           onImageOpen={canEdit && !file?.deleted_at ? (vid, at) => { void trace.openFor(vid, at); } : undefined}
           onItemContext={(vid, at) => {
-            if (!vid) { ctxMenu.open(at, canvasBgItems(), { title: "ผ้าใบ" }); return; }
-            if (!canEdit || file?.deleted_at) return;
-            const n = scene?.node(vid);
-            if (!n || n.type !== "image") return;
+            if (!vid || !scene) { ctxMenu.open(at, emptyMenuItems(menuCtx(selection)), { title: "ผ้าใบ" }); return; }
+            const target = scene.pickTarget(vid, tool === "direct" ? "direct" : "group", isolate);
+            if (target) { openObjectMenu(target, at); return; }
+            const n = scene.node(vid);
+            if (!n || n.type !== "image" || !canEdit || file?.deleted_at) return;
             setSelection([n.vid]);
             ctxMenu.open(at, [{ key: "trace", label: "แปลงเป็นเส้น…", icon: "wand", onSelect: () => { void trace.openFor(n.vid, { x: at.clientX, y: at.clientY }); } }], { title: n.name });
           }}
@@ -919,7 +958,16 @@ export function VectorEditorView({ id }: { id: string }) {
       onSelect={(vids, mode) => { setSelection((s) => (mode === "set" ? vids : vids.reduce((acc, v) => (acc.includes(v) ? acc.filter((x) => x !== v) : [...acc, v]), s))); if (vids.length) revealProps(); }}
       onHover={setHover}
       onSetFlag={(vids, flag, on) => setFlags(vids, flag, on)}
-      onSolo={solo} onRename={rename} onMove={reorder} />
+      onSolo={solo} onRename={rename} onMove={reorder}
+      onContext={(vid, at, startRename) => {
+        const top = (() => { let n = scene?.node(vid) ?? null; while (n?.parent && n.parent !== scene?.root && n.parent.type !== "artboard") n = n.parent; return n; })();
+        const extra: ContextMenuItem[] = [
+          { type: "divider", key: "ly-d" },
+          ...(top && top.children.length ? [{ key: "selLayer", label: `เลือกทั้งเลเยอร์ "${top.name}"`, icon: "checks", onSelect: () => setSelection(top.children.filter((c) => !c.effLocked && !c.effHidden).map((c) => c.vid)) }] : []),
+          ...(canEdit && !file?.deleted_at ? [{ key: "rename", label: "เปลี่ยนชื่อ", icon: "pencil", onSelect: startRename }] : []),
+        ];
+        openObjectMenu(vid, at, extra);
+      }} />
   ) : <p className="px-3 py-4 text-[12px] text-[#8A8984]">{state.phase === "error" ? "ไม่มีโครงสร้าง (เปิดได้แค่ภาพตัวอย่าง)" : "กำลังอ่านโครงสร้าง…"}</p>;
 
   // หมวดตัวอักษร (แผงขวา): กำลังพิมพ์ → ใส่ให้ข้อความที่พิมพ์ · เลือกข้อความ → ใส่ให้ที่เลือก · ไม่เลือก → ค่าข้อความใหม่

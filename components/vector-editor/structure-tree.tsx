@@ -82,6 +82,8 @@ type Props = {
   onRename: (vid: string, name: string) => void;
   onMove: (vid: string, target: string, where: "before" | "after" | "inside") => void;
   readOnly?: boolean;
+  /** คลิกขวาแถว = เมนูของชิ้น (startRename = เปิดช่องเปลี่ยนชื่อในแถว) */
+  onContext?: (vid: string, at: { clientX: number; clientY: number }, startRename: () => void) => void;
 };
 
 export function StructureTree(p: Props) {
@@ -213,6 +215,7 @@ export function StructureTree(p: Props) {
                 onClick={(e) => p.onSelect([r.n.vid], e.ctrlKey || e.metaKey || e.shiftKey ? "toggle" : "set")}
                 onHover={(on) => p.onHover?.(on ? r.n.vid : null)}
                 onStartRename={() => setEditing(r.n.vid)}
+                onContext={p.onContext ? (at) => p.onContext!(r.n.vid, at, () => setEditing(r.n.vid)) : undefined}
                 onRename={(name) => { setEditing(null); const t = name.trim(); if (t && t !== r.n.name) p.onRename(r.n.vid, t); }}
                 onFlagDown={(flag, alt) => {
                   if (alt) { p.onSolo(r.n.vid, flag); return; }
@@ -260,6 +263,7 @@ type RowProps = {
   drop: "before" | "after" | "inside" | null;
   onToggleOpen: () => void; onClick: (e: React.MouseEvent) => void; onHover: (on: boolean) => void;
   onStartRename: () => void; onRename: (name: string) => void;
+  onContext?: (at: { clientX: number; clientY: number }) => void;
   onFlagDown: (flag: "hidden" | "locked", alt: boolean) => void; onFlagEnter: (flag: "hidden" | "locked") => void;
   onFixFont?: (font: string) => void;
   onDragStart: () => void; onDragOver: (e: React.DragEvent) => void; onDrop: (e: React.DragEvent) => void; onDragEnd: () => void;
@@ -293,6 +297,7 @@ const TreeRow = memo(function TreeRow(r: RowProps) {
       onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", n.vid); r.onDragStart(); }}
       onDragOver={r.onDragOver} onDrop={r.onDrop} onDragEnd={r.onDragEnd}
       onClick={r.onClick} onPointerEnter={() => r.onHover(true)}
+      onContextMenu={r.onContext && !r.editing ? (e) => { if (e.shiftKey) return; e.preventDefault(); r.onContext!({ clientX: e.clientX, clientY: e.clientY }); } : undefined}
       className={`group absolute left-0 right-0 flex cursor-pointer items-center gap-1.5 rounded-md pr-1 text-[13px] ${r.selected ? "bg-[#EEF2FD]" : r.hovered ? "bg-[#F6F6F4]" : "hover:bg-[#F6F6F4]"} ${r.drop === "inside" ? "ring-2 ring-inset ring-[#2B55C8]" : ""}`}
       style={{ top: r.top, height: r.h, paddingLeft: 4 + depth * 12, boxShadow: r.drop === "before" ? "inset 0 2px 0 #2B55C8" : r.drop === "after" ? "inset 0 -2px 0 #2B55C8" : undefined }}>
       {hasKids ? (
