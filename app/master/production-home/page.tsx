@@ -26,6 +26,7 @@ import { Icon } from "@/components/icon";
 import { useViewportLayout } from "@/components/device-view";
 import { ShortcutBar } from "@/components/shortcut-bar";
 import { SoOrderDrawer } from "@/components/so-order-drawer";
+import { IssuesButton, IssuesPanel, useMoIssues } from "./issues-panel";
 import type { ShortcutItem } from "@/lib/shortcut-bar";
 import { apiFetch } from "@/lib/api";
 import { soLinkError } from "@/lib/mo-so-rule";
@@ -135,7 +136,9 @@ export default function ProductionHomePage() {
     } finally { setLoading(false); }
   }, [t]);
   useEffect(() => { void load(); }, [load]);
-  const reload = useCallback(() => { setResetKey((k) => k + 1); void load(true); void loadPending(); }, [load, loadPending]);
+  const issues = useMoIssues();
+  const [issuesOpen, setIssuesOpen] = useState(false);
+  const reload = useCallback(() => { setResetKey((k) => k + 1); void load(true); void issues.reload(); void loadPending(); }, [load, issues.reload, loadPending]);
 
   const rows: ViewRow[] = useMemo(() => (data?.rows ?? []).map((r) => {
     const so = r.so_order_no ? `${r.so_order_no}` : "";
@@ -333,9 +336,12 @@ export default function ProductionHomePage() {
           <h1 className="text-lg font-semibold text-slate-900">{t("แดชบอร์ดผลิต", "Production dashboard")}</h1>
           <p className="text-sm text-slate-500">{t("ใบสั่งผลิต ↔ ใบสั่งขาย (งานแบรนด์ลูกค้า) — ต้องตรงกันเป๊ะ", "Production orders ↔ sales orders (customer brands) — must match exactly")}</p>
         </div>
-        <button type="button" onClick={() => void load()} className="ml-auto inline-flex items-center gap-1 px-3 py-1.5 text-sm border rounded-md hover:bg-slate-50">
+        <div className="ml-auto flex items-center gap-2">
+        <IssuesButton count={issues.total == null ? null : issues.total + TODO.reduce((s, p) => s + (data?.counts?.[p] ?? 0), 0)} onClick={() => setIssuesOpen(true)} />
+        <button type="button" onClick={() => { void load(); void issues.reload(); }} className="inline-flex items-center gap-1 px-3 py-1.5 text-sm border rounded-md hover:bg-slate-50">
           <Icon name="refresh" />{t("โหลดใหม่", "Refresh")}
         </button>
+        </div>
       </div>
 
       <ShortcutBar scope="production" appKey="production" defaults={SHORTCUT_DEFAULTS} badges={badges} />
@@ -464,6 +470,8 @@ export default function ProductionHomePage() {
       </ERPModal>
 
       <SoOrderDrawer orderId={soId} onClose={() => setSoId(null)} onChanged={reload} />
+      <IssuesPanel open={issuesOpen} onClose={() => setIssuesOpen(false)} data={issues.data} reload={issues.reload} soCounts={data?.counts ?? null}
+        onPickSoPile={(p) => { setPile(p); setResetKey((x) => x + 1); }} onOpenMo={(id) => setStatusMoId(id)} onSetBrand={() => setBrandOpen(true)} />
       {statusMoId && <MoStatusModal moId={statusMoId} onClose={() => setStatusMoId(null)} onChanged={reload} />}
       <MissingBrandModal open={brandOpen} onClose={() => setBrandOpen(false)} onChanged={reload} scope="mo" />
     </div>
