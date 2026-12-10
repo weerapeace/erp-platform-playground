@@ -31,7 +31,7 @@ export function FabricLayPrintSheet({ id, onBack }: { id: string; onBack: () => 
     const pt = pats[b.pattern_id], ai = printAiResult(b);
     const cv = await renderBagSummary({
       fabricUrl: imgUrl(f.image_key) ?? "", W: Number(f.width_cm), H: Number(f.height_cm), fabricName: f.name, planName: p.name, placed,
-      bag: { key: b.key, label: b.label, color: b.color, name: pt?.name ?? "", image: bagImgUrl(pt?.bag_image, 900), note: pt?.note ?? null, pieces: bagPieces(b, pats), materials: materialSummary(b, bagPieces(b, pats), pt?.defaults?.groups),
+      bag: { key: b.key, label: b.label, color: b.color, name: pt?.name ?? "", image: bagImgUrl(pt?.bag_image, 900), note: pt?.note ?? null, pieces: bagPieces(b, pats), materials: [...materialSummary(b, bagPieces(b, pats), pt?.defaults?.groups), ...(b.edge ? [`สีเพ้นท์ขอบ: ${b.edge.th} (${b.edge.color})`] : [])],
         aiImage: ai ? imgUrl(ai.image, 1200) : null,
         views: viewsOf(pt).slice(0, 1).map((v) => ({ label: v.label, image: bagImgUrl(v.image, 900), pins: resolvePins(v.pins, bagPieces(b, pats)) })) },
       mode: "full",

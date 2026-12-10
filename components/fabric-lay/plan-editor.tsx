@@ -20,7 +20,7 @@ import { ErrorState, LoadingState } from "@/components/state-views";
 import { FullscreenStage, useFullscreenStage } from "@/components/fullscreen-stage";
 import { useCanvasZoom, zoomLabel } from "@/components/block-print/use-zoom";
 import {
-  BAG_COLORS, DEFAULT_AI_STYLE, aiPrompt, withAutoNames, materialSummary, fillOf, hardwareOf, plainLetterMap, type LayFill, bagLetters, bagPieces, resolvePins, viewsOf, bagStatus, sizeName, sizeTabs, findFreeSpot, layIssues, newId, newItem, normRot, partLabel, pieceLocal, placeAll, polyBoxOf, sizeLabel,
+  BAG_COLORS, DEFAULT_AI_STYLE, EDGE_PRESETS, aiPrompt, withAutoNames, materialSummary, fillOf, hardwareOf, plainLetterMap, type LayFill, bagLetters, bagPieces, resolvePins, viewsOf, bagStatus, sizeName, sizeTabs, findFreeSpot, layIssues, newId, newItem, normRot, partLabel, pieceLocal, placeAll, polyBoxOf, sizeLabel,
   type LayBag, type LayItem, type LayPiece, type LaySettings,
 } from "@/lib/fabric-lay";
 import { polyD, type Pt } from "@/lib/pattern-shape";
@@ -29,6 +29,7 @@ import { canvasToJpeg, downloadBlob, renderAiPages, renderBagSummary, stackCanva
 import { useAsk } from "./ask-modal";
 import { useUserPref } from "@/lib/use-user-pref";
 import { BagColorSummary, BagStyleModal, GptResults } from "./bag-extras";
+import { HardwareEditor } from "./fill-editor";
 import { AiCopyModal } from "./ai-copy-modal";
 import { avgImageColor, useColorNames } from "./fill-editor";
 import { loadImageEl } from "@/components/image-crop-picker";
@@ -268,12 +269,19 @@ export function PlanEditor({ id }: { id: string }) {
       const sb = polyBoxOf(pieceLocal(pc).sew);
       return [{ letters: pl.get(pc.id) ?? "", part: pc.part, name: pc.name, size: sizeLabel(sb.w, sb.h), plain: { th: f.th, en: f.en, hex: f.color, material: f.material?.name, group: f.group } }];
     });
-    return aiPrompt({ bagName: info.name, fabricName: fabric?.name ?? "", views: info.views.map((v) => v.label), lines: [...lines, ...plainLines], style: aiStyle, hardware: hardwareOf(b, patterns[b.pattern_id]?.defaults) });
+    return aiPrompt({ bagName: info.name, fabricName: fabric?.name ?? "", views: info.views.map((v) => v.label), lines: [...lines, ...plainLines], style: aiStyle, hardware: hardwareOf(b, patterns[b.pattern_id]?.defaults), edge: b.edge ?? null });
   };
   const editAiStyle = async () => {
     const r = await ask({ title: "ตั้งคำสั่งตั้งต้นให้ AI", description: "ต่อท้ายคำสั่งทุกครั้ง — เช่น พื้นหลัง แสง มุมกล้อง (ภาษาอังกฤษได้ผลดีกว่า) · จำไว้ใช้ทุกแผน", okLabel: "บันทึก",
       fields: [{ key: "style", label: "คำสั่งตั้งต้น", type: "textarea", value: aiStyle }] });
     if (r) { setAiStyle(r.style.slice(0, 600)); toast.success("บันทึกคำสั่งตั้งต้นแล้ว"); }
+  };
+  /** แก้สีจากป๊อปให้ AI → แก้กระเป๋าใบนี้ + บันทึกแผนให้เอง (รอ 0.8 วิ รวมการกดหลายครั้ง) */
+  const aiSaveT = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const aiColor = (b: LayBag, patch: Partial<LayBag>, label: string) => {
+    updateBag(b.key, patch, `${b.label}: ${label} (ย้อนกลับได้)`);
+    if (aiSaveT.current) clearTimeout(aiSaveT.current);
+    aiSaveT.current = setTimeout(() => { void keyRef.current.save(); }, 800);
   };
   /** ตัวอักษรของชิ้นสีพื้นของใบนี้ (ต่อจากชิ้นที่วางบนผ้า) */
   const plainLettersOf = (b: LayBag) => plainLetterMap(b, bagPieces(b, patterns), placed.filter((x) => x.bag.key === b.key && fillOf(b, x.piece, gOf(b)).kind !== "plain").length, gOf(b));
@@ -284,7 +292,7 @@ export function PlanEditor({ id }: { id: string }) {
     const viewPins = info.views.map((v) => ({ label: v.label, image: v.image, pins: v.pins.map((p) => ({ id: p.id, piece: p.piece.id, x: p.x, y: p.y, px: p.px, py: p.py, label: p.label })) }));
     const pl = plainLettersOf(b);
     const plain = info.pieces.flatMap((pc) => { const f = fillOf(b, pc, gOf(b)); return f.kind === "plain" ? [{ piece: pc, letters: pl.get(pc.id) ?? "", color: f.color, th: f.th, en: f.en, material: f.material?.name, texture: f.material?.image ? imgUrl(f.material.image, 600) : null }] : []; });
-    const pages = await renderAiPages({ fabricUrl: fabricFull, W, H, fabricName: fabric.name, planName: doc?.name ?? plan.name, bag: info, placed: placed.filter((x) => !(x.bag.key === b.key && fillOf(b, x.piece, gOf(b)).kind === "plain")), mode: "ai", prompt: promptOf(b), viewPins, plain, hardware: hardwareOf(b, patterns[b.pattern_id]?.defaults) });
+    const pages = await renderAiPages({ fabricUrl: fabricFull, W, H, fabricName: fabric.name, planName: doc?.name ?? plan.name, bag: info, placed: placed.filter((x) => !(x.bag.key === b.key && fillOf(b, x.piece, gOf(b)).kind === "plain")), mode: "ai", prompt: promptOf(b), viewPins, plain, hardware: hardwareOf(b, patterns[b.pattern_id]?.defaults), edge: b.edge ?? null });
     const withPins = viewPins.filter((v) => v.pins.length);
     return pages.map((cv, i) => ({ label: pages.length > 1 ? withPins[i]?.label ?? `รูป ${i + 1}` : "ทุกด้าน", canvas: cv }));
   };
@@ -608,7 +616,21 @@ export function PlanEditor({ id }: { id: string }) {
       {askNode}
       <AiCopyModal open={!!aiPop} bags={doc.bags} start={aiPop?.start ?? 0} onClose={() => setAiPop(null)}
         build={aiPagesOf} promptOf={promptOf} onDownload={(bs) => void makeJpeg(bs, "ai")}
-        colors={(b) => <BagColorSummary bag={b} pieces={bagPieces(b, patterns)} defaults={patterns[b.pattern_id]?.defaults} groups={gOf(b)} letters={plainLettersOf(b)} />} />
+        sigOf={(b) => JSON.stringify([b.fills ?? null, b.groups ?? null, hardwareOf(b, patterns[b.pattern_id]?.defaults), b.edge ?? null, aiStyle])}
+        colors={(b) => (
+          <div className="space-y-2">
+            <BagColorSummary bag={b} pieces={bagPieces(b, patterns)} defaults={patterns[b.pattern_id]?.defaults} groups={gOf(b)} letters={plainLettersOf(b)} />
+            {editable && (
+              <div className="space-y-1.5 border-t border-slate-200 pt-2">
+                <div className="flex flex-wrap items-center gap-2"><span className="w-24 shrink-0 text-xs text-slate-600">อะไหล่</span>
+                  <HardwareEditor value={hardwareOf(b, patterns[b.pattern_id]?.defaults)} inherited={!b.hardware} onChange={(h) => aiColor(b, { hardware: h ?? undefined }, `สีอะไหล่ ${h?.th ?? "ตามแบบตัด"}`)} /></div>
+                <div className="flex flex-wrap items-center gap-2"><span className="w-24 shrink-0 text-xs text-slate-600">สีเพ้นท์ขอบ</span>
+                  <HardwareEditor value={b.edge ?? null} presets={EDGE_PRESETS} fallbackEn="edge paint" onChange={(h) => aiColor(b, { edge: h ?? undefined }, h ? `สีเพ้นท์ขอบ ${h.th}` : "ไม่ระบุสีเพ้นท์ขอบ")} /></div>
+                <p className="text-[11px] text-slate-400">แก้สี = บันทึกลงแผนให้เอง · รูปและคำสั่งสร้างใหม่ตามสี · พลาดกด “ย้อนกลับ”</p>
+              </div>
+            )}
+          </div>
+        )} />
       <BagStyleModal bag={styleBag} open={!!styleKey && !eyedrop} ro={!editable}
         pieces={styleBag ? bagPieces(styleBag, patterns) : []} defaults={styleBag ? patterns[styleBag.pattern_id]?.defaults : null} groups={styleBag ? gOf(styleBag) : []}
         onClose={() => setStyleKey(null)} onChange={(patch) => styleKey && updateBag(styleKey, patch)}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanLayPieces as cleanPieces, layoutPieces, printAiResult, resizePieceTo, turnPiece, type LayPiece } from "@/lib/fabric-lay";
+import { cleanLayPieces as cleanPieces, aiPrompt, cleanBags, layoutPieces, printAiResult, resizePieceTo, turnPiece, type LayPiece } from "@/lib/fabric-lay";
 
 const rect = (w: number, h: number) => ({ k: "rect" as const, x: 0, y: 0, w, h });
 const piece = (id: string, w: number, h: number, extra: Partial<LayPiece> = {}): LayPiece => ({ id, part: "other", name: id, shape: rect(w, h), count: 1, mirror: false, allow: 0, src: "rect", ...extra });
@@ -65,5 +65,17 @@ describe("printAiResult (รูป AI ในใบตัด)", () => {
     expect(printAiResult({ results, print_ai: "r1" })?.key).toBe("r1");
     expect(printAiResult({ results, print_ai: "none" })).toBeNull();
     expect(printAiResult({ results: [] })).toBeNull();
+  });
+});
+
+describe("สีเพ้นท์ขอบ (bag.edge)", () => {
+  it("เก็บสีที่ถูกต้อง · ทิ้งสีผิด · คำสั่ง AI มีสีเพ้นท์", () => {
+    const pid = "11111111-1111-4111-8111-111111111111";
+    const ok = cleanBags([{ key: "b1", pattern_id: pid, label: "ใบ 1", color: "#4f46e5", edge: { color: "#3B2314", th: "น้ำตาลเข้ม", en: "dark brown" } }, { key: "b2", pattern_id: pid, label: "ใบ 2", color: "#4f46e5", edge: { color: "red" } }]);
+    expect(ok.ok).toBe(true);
+    if (ok.ok) { expect(ok.value[0].edge).toEqual({ color: "#3b2314", th: "น้ำตาลเข้ม", en: "dark brown" }); expect(ok.value[1].edge).toBeUndefined(); }
+    const pr = aiPrompt({ bagName: "Birkin", fabricName: "ผ้า", views: ["ด้านหน้า"], lines: [], edge: { color: "#3b2314", th: "น้ำตาลเข้ม", en: "dark brown" } });
+    expect(pr.en).toContain("edge-painted dark brown");
+    expect(pr.th).toContain("เพ้นท์ขอบสีน้ำตาลเข้ม");
   });
 });

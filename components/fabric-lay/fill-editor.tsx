@@ -120,20 +120,20 @@ export function FillEditor({ value, onChange, ro, compact, inherited, onEyedrop,
   );
 }
 
-/** สีอะไหล่: ปุ่มสีลัด + เลือกสีเอง · inherited = ค่าจากแบบตัด */
-export function HardwareEditor({ value, onChange, ro, inherited }: { value: LayHardware | null; onChange: (h: LayHardware | null) => void; ro?: boolean; inherited?: boolean }) {
+/** สีอะไหล่ (หรือสีเพ้นท์ขอบ — presets={EDGE_PRESETS}): ปุ่มสีลัด + เลือกสีเอง · inherited = ค่าจากแบบตัด */
+export function HardwareEditor({ value, onChange, ro, inherited, presets = HARDWARE_PRESETS, fallbackEn = "metal" }: { value: LayHardware | null; onChange: (h: LayHardware | null) => void; ro?: boolean; inherited?: boolean; presets?: LayHardware[]; fallbackEn?: string }) {
   const { name } = useColorNames();
-  const custom = value && !HARDWARE_PRESETS.some((p) => p.color === value.color);
+  const custom = value && !presets.some((p) => p.color === value.color);
   return (
     <div className="flex flex-wrap items-center gap-1 text-[11px]">
-      {HARDWARE_PRESETS.map((h) => (
+      {presets.map((h) => (
         <button key={h.color} type="button" disabled={ro} onClick={() => onChange(value?.color === h.color ? null : h)}
           className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 ${value?.color === h.color ? "border-indigo-300 bg-indigo-50 text-indigo-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
           <span className="h-3 w-3 rounded-full border border-slate-300" style={{ background: h.color }} />{h.th}
         </button>
       ))}
-      <span className={`inline-flex items-center gap-1 rounded-md border px-1 py-0.5 ${custom ? "border-indigo-300 bg-indigo-50" : "border-slate-200"} ${ro ? "pointer-events-none" : ""}`} title="เลือกสีอะไหล่เอง">
-        <ColorInput value={custom ? value!.color : "#999999"} onChange={(v) => { if (/^#[0-9a-f]{6}$/i.test(v)) { const n = name(v); onChange({ color: v.toLowerCase(), th: n.th || "อื่น ๆ", en: n.en || "metal" }); } }} allowText={false} />
+      <span className={`inline-flex items-center gap-1 rounded-md border px-1 py-0.5 ${custom ? "border-indigo-300 bg-indigo-50" : "border-slate-200"} ${ro ? "pointer-events-none" : ""}`} title="เลือกสีเอง">
+        <ColorInput value={custom ? value!.color : "#999999"} onChange={(v) => { if (/^#[0-9a-f]{6}$/i.test(v)) { const n = name(v); onChange({ color: v.toLowerCase(), th: n.th || "อื่น ๆ", en: n.en || fallbackEn }); } }} allowText={false} />
         <span className="text-slate-500">{custom ? value!.th : "อื่น ๆ"}</span>
       </span>
       {inherited && value && <span className="text-slate-400">ตามแบบตัด</span>}

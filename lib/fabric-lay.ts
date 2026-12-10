@@ -137,6 +137,15 @@ export const HARDWARE_PRESETS: LayHardware[] = [
   { color: "#8a6d3b", th: "ทองเหลืองรมดำ", en: "antique brass" },
   { color: "#d8a39d", th: "โรสโกลด์", en: "rose gold" },
 ];
+/** สีเพ้นท์ขอบ (ทาขอบหนัง/ขอบชิ้น) — ตั้งต่อกระเป๋า 1 ใบ (เจ้าของขอ 2026-12-10) */
+export const EDGE_PRESETS: LayHardware[] = [
+  { color: "#3b2314", th: "น้ำตาลเข้ม", en: "dark brown" },
+  { color: "#1f1f1f", th: "ดำ", en: "black" },
+  { color: "#8b5a2b", th: "คาราเมล", en: "caramel" },
+  { color: "#6d1a1f", th: "แดงเลือดหมู", en: "burgundy" },
+  { color: "#1f2a44", th: "กรมท่า", en: "navy" },
+  { color: "#f1efe8", th: "ขาวครีม", en: "cream" },
+];
 /** รูปที่ AI สร้างแล้วเอามาเก็บ (ต่อกระเป๋า 1 ใบ) · star = รูปหลัก */
 export type LayResult = { key: string; image: string; star?: boolean; at?: string };
 export const MAX_RESULTS = 12;
@@ -147,6 +156,8 @@ export type LayBag = {
   fills?: Record<string, LayFill>;
   /** สีอะไหล่ของใบนี้ · ไม่มี = ตามแบบตัด */
   hardware?: LayHardware;
+  /** สีเพ้นท์ขอบของใบนี้ · ไม่มี = ไม่ระบุ */
+  edge?: LayHardware;
   /** รูปที่ GPT สร้าง */
   results?: LayResult[];
   /** รูป AI ที่โชว์ในใบตัดผ้า: key ของ results · "none" = ไม่ใส่ · ไม่มี = รูปดาว (เจ้าของขอ 2026-12-10) */
@@ -307,6 +318,7 @@ export function cleanBags(raw: unknown): Clean<LayBag[]> {
       if (Object.keys(fills).length) bag.fills = fills;
     }
     const hw = cleanHardware(o.hardware); if (hw) bag.hardware = hw;
+    const ed = cleanHardware(o.edge); if (ed) bag.edge = { ...ed, th: ed.th === "อะไหล่" ? "สีเพ้นท์" : ed.th, en: ed.en === "metal" ? "edge paint" : ed.en };
     const gov = cleanGroupOverrides(o.groups); if (gov) bag.groups = gov;
     if (Array.isArray(o.results)) {
       const res: LayResult[] = [];
@@ -805,7 +817,7 @@ function groupPlain(lines: AiLine[]): { letters: string; parts: string[]; plain:
 /** ข้อความสีพื้น (อังกฤษ) เช่น "plain black (#1f2937) cowhide leather" */
 const plainEn = (p: NonNullable<AiLine["plain"]>) => `plain ${p.en || "solid-colour"} (${p.hex})${p.material ? ` ${p.material}` : " material"}`;
 const plainTh = (p: NonNullable<AiLine["plain"]>) => `สีพื้น${p.th ?? ""} (${p.hex})${p.material ? ` ${p.material}` : ""}`;
-export function aiPrompt(o: { bagName: string; fabricName: string; views: string[]; lines: AiLine[]; style?: string; hardware?: LayHardware | null }): { en: string; th: string } {
+export function aiPrompt(o: { bagName: string; fabricName: string; views: string[]; lines: AiLine[]; style?: string; hardware?: LayHardware | null; edge?: LayHardware | null }): { en: string; th: string } {
   const gp = groupPlain(o.lines);
   const pieces = [...o.lines.filter((l) => !l.plain).map((l) => `${l.letters} = ${partLabelEn(l.part)}`), ...gp.map((g) => `${g.letters} = ${plainEn(g.plain)} (${g.parts.map(partLabelEn).join(", ")})`)].join(", ");
   const hasPlain = o.lines.some((l) => l.plain), hasFabric = o.lines.some((l) => !l.plain);
@@ -816,10 +828,11 @@ export function aiPrompt(o: { bagName: string; fabricName: string; views: string
     `Make it ONLY from the pieces shown in the attached image${o.views.length > 1 ? "s" : ""}: ${pieces}. The arrows/letters show where each piece goes on the bag.`,
     ...(hasPlain && hasFabric ? [`Pieces marked "plain" are solid-colour material (no print) in exactly that colour; all other pieces use the printed fabric cut-outs.`] : []),
     ...(o.hardware ? [`All metal hardware (zip pulls, rings, buckles, lock) is ${o.hardware.en} (${o.hardware.color}).`] : []),
+    ...(o.edge ? [`All raw edges are edge-painted ${o.edge.en} (${o.edge.color}).`] : []),
     `It must be the SAME bag in every photo: each piece stays in the same place with the same motif, position, scale and direction — only the camera angle changes. Do not invent or repeat patterns.`,
     o.style?.trim() || DEFAULT_AI_STYLE,
   ].join(" ");
-  const th = `สร้างรูปกระเป๋าใบเดียวกัน ${angles.length} มุม (${angles.map((a) => a.th).join(" · ")}) เหมือนจริง ทรง/อะไหล่ตามรูปตัวอย่าง ใช้ชิ้นในภาพเท่านั้น (${[...o.lines.filter((l) => !l.plain).map((l) => `${l.letters} = ${partLabel(l.part)}`), ...gp.map((g) => `${g.letters} = ${plainTh(g.plain)} (${g.parts.map(partLabel).join(", ")})`)].join(" · ")})${o.hardware ? ` · อะไหล่สี${o.hardware.th}` : ""} · ลูกศร/ตัวอักษรบอกว่าชิ้นไหนอยู่ตรงไหน · ทุกมุมต้องเป็นใบเดียวกัน ลายอยู่ตำแหน่งเดิม ห้ามแต่งลายใหม่`;
+  const th = `สร้างรูปกระเป๋าใบเดียวกัน ${angles.length} มุม (${angles.map((a) => a.th).join(" · ")}) เหมือนจริง ทรง/อะไหล่ตามรูปตัวอย่าง ใช้ชิ้นในภาพเท่านั้น (${[...o.lines.filter((l) => !l.plain).map((l) => `${l.letters} = ${partLabel(l.part)}`), ...gp.map((g) => `${g.letters} = ${plainTh(g.plain)} (${g.parts.map(partLabel).join(", ")})`)].join(" · ")})${o.hardware ? ` · อะไหล่สี${o.hardware.th}` : ""}${o.edge ? ` · เพ้นท์ขอบสี${o.edge.th}` : ""} · ลูกศร/ตัวอักษรบอกว่าชิ้นไหนอยู่ตรงไหน · ทุกมุมต้องเป็นใบเดียวกัน ลายอยู่ตำแหน่งเดิม ห้ามแต่งลายใหม่`;
   return { en, th };
 }
 

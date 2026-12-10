@@ -9,7 +9,7 @@ import { useRef } from "react";
 import { ERPModal } from "@/components/modal";
 import { Icon } from "@/components/icon";
 import { useFileDrop } from "@/components/file-drop";
-import { MAX_RESULTS, fillOf, hardwareOf, newId, type LayBag, type LayFill, type LayGroup, type LayHardware, type LayPiece, type LayResult } from "@/lib/fabric-lay";
+import { EDGE_PRESETS, MAX_RESULTS, fillOf, hardwareOf, newId, type LayBag, type LayFill, type LayGroup, type LayHardware, type LayPiece, type LayResult } from "@/lib/fabric-lay";
 import { ColorInput } from "@/components/color-picker";
 import { FillEditor, HardwareEditor, useColorNames } from "./fill-editor";
 import { imgUrl } from "./shared";
@@ -71,6 +71,8 @@ export function BagStyleModal({ bag, pieces, defaults, groups, open, ro, onClose
           <div className="mb-1 text-xs font-medium text-slate-600">สีอะไหล่ (หัวซิป · ห่วง · ตัวล็อก)</div>
           <HardwareEditor value={hw} ro={ro} inherited={!bag.hardware} onChange={(h) => onChange({ hardware: h ?? undefined })} />
           {bag.hardware && !ro && <button type="button" onClick={() => onChange({ hardware: undefined })} className="mt-1 text-[11px] text-indigo-600 hover:underline">กลับไปตามแบบตัด</button>}
+          <div className="mb-1 mt-3 text-xs font-medium text-slate-600">สีเพ้นท์ขอบ (ทาขอบหนัง / ขอบชิ้น)</div>
+          <HardwareEditor value={bag.edge ?? null} ro={ro} presets={EDGE_PRESETS} fallbackEn="edge paint" onChange={(h) => onChange({ edge: h ?? undefined })} />
         </div>
       </div>
     </ERPModal>
@@ -88,7 +90,8 @@ export function BagColorSummary({ bag, pieces, defaults, groups, letters }: { ba
     if (hit) { hit.names.push(x.p.name); hit.letters.push(letters.get(x.p.id) ?? ""); } else plain.push({ ...x, names: [x.p.name], letters: [letters.get(x.p.id) ?? ""] });
   }
   const hw = hardwareOf(bag, defaults);
-  if (!plain.length && !hw) return null;
+  const edge = bag.edge ?? null;
+  if (!plain.length && !hw && !edge) return null;
   return (
     <div className="space-y-0.5 pl-4 text-[11px] text-slate-600">
       {plain.map(({ p, f, names, letters: ls }) => (
@@ -101,6 +104,12 @@ export function BagColorSummary({ bag, pieces, defaults, groups, letters }: { ba
         <div className="flex items-center gap-1.5">
           <span className="h-3 w-3 shrink-0 rounded-full border border-slate-300" style={{ background: hw.color }} />
           <b>อะไหล่</b> {hw.th} <span className="text-slate-400">({hw.en})</span>
+        </div>
+      )}
+      {edge && (
+        <div className="flex items-center gap-1.5">
+          <span className="h-3 w-3 shrink-0 rounded-full border border-slate-300" style={{ background: edge.color }} />
+          <b>สีเพ้นท์ขอบ</b> {edge.th} <span className="text-slate-400">({edge.en} {edge.color})</span>
         </div>
       )}
     </div>

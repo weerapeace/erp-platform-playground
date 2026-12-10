@@ -264,7 +264,7 @@ export function downloadBlob(blob: Blob, name: string) {
  * ไม่มีจุดเลยสักด้าน = ใช้ภาพแบบเดิม (renderBagSummary mode ai) 1 หน้า
  */
 export type AiPlain = { piece: LayPiece; letters: string; color: string; th?: string; en?: string; material?: string; texture?: string | null };
-export async function renderAiPages(inp: SummaryInput & { viewPins: { label: string; image: string | null; pins: CalloutPin[] }[]; plain?: AiPlain[]; hardware?: { color: string; th: string; en: string } | null }): Promise<HTMLCanvasElement[]> {
+export async function renderAiPages(inp: SummaryInput & { viewPins: { label: string; image: string | null; pins: CalloutPin[] }[]; plain?: AiPlain[]; hardware?: { color: string; th: string; en: string } | null; edge?: { color: string; th: string; en: string } | null }): Promise<HTMLCanvasElement[]> {
   const pinned = inp.viewPins.filter((v) => v.pins.length);
   if (!pinned.length) return [await renderBagSummary({ ...inp, mode: "ai" })];
   const plain = inp.plain ?? [];
@@ -317,7 +317,8 @@ export async function renderAiPages(inp: SummaryInput & { viewPins: { label: str
     const t = [`${letters.get(p.item.id) ?? ""} = ${partLabel(p.piece.part)} (${partLabelEn(p.piece.part)})`, p.piece.name, `ขนาดสำเร็จ ${sizeLabel(s.w, s.h)}`, p.piece.note, p.item.note].filter(Boolean).join(" · ");
     return wrap(meas, t, OUT_W - PAD * 2 - 20);
   });
-  const desc = [...desc0, ...plainDesc, ...hwDesc];
+  const edgeDesc = inp.edge ? [`เพ้นท์ขอบทุกชิ้น = ${inp.edge.th} (${inp.edge.en} ${inp.edge.color})`] : [];
+  const desc = [...desc0, ...plainDesc, ...hwDesc, ...edgeDesc];
   const pinNotes = pinned.flatMap((v) => { const tt = pinTitles(v.pins, cps); return v.pins.filter((p) => p.label).map((p) => `${v.label}: ${tt.get(p.id)}`); });
   const calloutH = 1150;
   return pinned.map((v, i) => {

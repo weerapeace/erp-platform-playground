@@ -14,8 +14,9 @@ import type { LayBag } from "@/lib/fabric-lay";
 
 type Page = { label: string; url: string; png: Blob };
 
-export function AiCopyModal({ open, bags, start, build, promptOf, colors, onDownload, onClose }: {
+export function AiCopyModal({ open, bags, start, build, promptOf, colors, sigOf, onDownload, onClose }: {
   open: boolean; bags: LayBag[]; start: number;
+  /** ค่าที่ทำให้รูปเปลี่ยน (สี/อะไหล่/เพ้นท์) — เปลี่ยน = สร้างรูปใหม่ */ sigOf: (b: LayBag) => string;
   /** รูปให้ AI ของใบนี้ (1 รูปต่อ 1 ด้าน) */ build: (b: LayBag) => Promise<{ label: string; canvas: HTMLCanvasElement }[]>;
   promptOf: (b: LayBag) => { en: string; th: string };
   /** แถบสีที่ส่งให้ AI ของใบนี้ */ colors: (b: LayBag) => ReactNode;
@@ -38,13 +39,14 @@ export function AiCopyModal({ open, bags, start, build, promptOf, colors, onDown
   const buildRef = useRef(build); buildRef.current = build;   // หน้าแม่วาดใหม่บ่อย — ไม่ให้เริ่มสร้างรูปซ้ำ
 
   const bag = bags[idx] ?? null;
-  const cur = bag ? pages[bag.key] : undefined;
-  const bagKey = bag?.key ?? null;
+  const pk = bag ? `${bag.key}|${sigOf(bag)}` : null;   // แก้สี = คีย์ใหม่ = สร้างรูปใหม่
+  const cur = pk ? pages[pk] : undefined;
   useEffect(() => {
-    const b = bags.find((x) => x.key === bagKey);
-    if (!open || !b || started.current.has(b.key)) return;
-    started.current.add(b.key);
-    (async () => {
+    const b = bags.find((x) => pk?.startsWith(`${x.key}|`));
+    if (!open || !b || !pk || started.current.has(pk)) return;
+    const k = pk;
+    const t = setTimeout(() => { started.current.add(k); void run(); }, pages[k] === undefined && started.current.size ? 400 : 0);
+    const run = async () => {
       try {
         const ps = await buildRef.current(b);
         const out: Page[] = [];
@@ -53,11 +55,12 @@ export function AiCopyModal({ open, bags, start, build, promptOf, colors, onDown
           const url = URL.createObjectURL(png); urls.current.push(url);
           out.push({ label: p.label, url, png });
         }
-        if (started.current.has(b.key)) setPages((m) => ({ ...m, [b.key]: out }));
-      } catch (e) { if (started.current.has(b.key)) setPages((m) => ({ ...m, [b.key]: e instanceof Error ? e.message : "สร้างรูปไม่สำเร็จ" })); }
-    })();
+        if (started.current.has(k)) setPages((m) => ({ ...m, [k]: out }));
+      } catch (e) { if (started.current.has(k)) setPages((m) => ({ ...m, [k]: e instanceof Error ? e.message : "สร้างรูปไม่สำเร็จ" })); }
+    };
+    return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, bagKey]);
+  }, [open, pk]);
   useEffect(() => setNext(0), [idx]);
 
   const flash = (k: string) => { setCopied(k); setTimeout(() => setCopied((c) => (c === k ? null : c)), 1500); };
