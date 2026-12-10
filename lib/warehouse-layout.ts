@@ -13,6 +13,8 @@
  */
 
 export type WhSite = { id: string; name: string; sort: number; grid_w: number; grid_d: number;
+  /** ทิศเหนือของผังสาขา (องศาตามเข็มนาฬิกาจากด้านบน · รอบ ④ 2026-12-10) — แดด/เงาภาพรวมสาขา */
+  north_deg?: number;
   /** ของตกแต่งรอบตึก (ต้นไม้/รถ/ที่จอด/ถนน · 2026-12-09) · null = ไม่มี */
   decor?: WhDecor[] | null };
 export type WhBuilding = { id: string; site_id: string; code: string; name: string; pos_x: number; pos_y: number; width: number; depth: number; sort: number;
@@ -356,6 +358,7 @@ export function cleanSite(v: Partial<WhSite>): Omit<WhSite, "id"> {
     grid_w: clamp(num(v.grid_w, 40), LIMITS.siteSize[0], LIMITS.siteSize[1]),
     grid_d: clamp(num(v.grid_d, 28), LIMITS.siteSize[0], LIMITS.siteSize[1]),
     decor: cleanDecor(v.decor),
+    north_deg: ((Math.round(num(v.north_deg, 0)) % 360) + 360) % 360,
   };
 }
 export function cleanBuilding(v: Partial<WhBuilding>): Omit<WhBuilding, "id" | "site_id"> {
@@ -1348,7 +1351,7 @@ const LAT_TH = 13.75;       // กรุงเทพฯ
 /** ตำแหน่งดวงอาทิตย์ (ค่าประมาณ): มุมเงย el · ทิศ az (เรเดียน · วัดจากทิศเหนือตามเข็มนาฬิกา) */
 export function sunPosition(hour: number, month: number, latDeg = LAT_TH): { el: number; az: number } {
   const rad = Math.PI / 180;
-  const doy = Math.round((Math.min(12, Math.max(1, month)) - 1) * 30.4 + 15);
+  const doy = Math.round((Math.min(12.99, Math.max(0.5, month)) - 1) * 30.4 + 15);   // เดือนมีเศษได้ (วันที่ในเดือน → monthWithDay)
   const dec = 23.44 * rad * Math.sin(((2 * Math.PI) / 365) * (doy - 81));
   const ha = (hour - 12) * 15 * rad, lat = latDeg * rad;
   const sinEl = Math.sin(lat) * Math.sin(dec) + Math.cos(lat) * Math.cos(dec) * Math.cos(ha);
@@ -1357,6 +1360,15 @@ export function sunPosition(hour: number, month: number, latDeg = LAT_TH): { el:
   let az = Math.acos(Math.max(-1, Math.min(1, cosAz)));
   if (ha > 0) az = 2 * Math.PI - az;
   return { el, az };
+}
+/** เดือน + วันที่ → "เดือนมีเศษ" ให้ sunPosition คิดรายวัน (รอบ ④) */
+export const monthWithDay = (month: number, day?: number | null) => month + ((day ?? 15) - 15) / 30.4;
+/** ทิศเหนือบนผัง (เวกเตอร์ x ขวา · y ลง) — ใช้วางป้าย "ทิศเหนือ" */
+export const northVec = (northDeg: number) => ({ x: Math.sin((northDeg * Math.PI) / 180), y: -Math.cos((northDeg * Math.PI) / 180) });
+/** แดดภายนอก (ภาพรวมสาขา/ตึก): ทิศไปหาดวงอาทิตย์ · null = กลางคืน */
+export function outdoorSun(hour: number, month: number, day: number | null | undefined, northDeg: number): { dir: Vec3 | null; el: number } {
+  const sp = sunPosition(hour, monthWithDay(month, day));
+  return { dir: sunPlanDir(sp, northDeg), el: sp.el };
 }
 /** ทิศไปหาดวงอาทิตย์ในพิกัดผัง (northDeg = ทิศเหนืออยู่ตรงไหนของผัง ตามเข็มนาฬิกาจากด้านบน) · ใต้ขอบฟ้า = null */
 export function sunPlanDir(sun: { el: number; az: number }, northDeg: number): Vec3 | null {

@@ -34,11 +34,11 @@ import {
   type WhLayoutResponse, type WhLayoutTree, type WhBuilding, type WhFloor, type WhRack, type WhFloorZone, type WhSite, type WhTrashItem, type WhZoneKind, type AlignMode,
   type WhFloorPart, type WhPartKind, type WhRackTemplate, type WhFloorVersion,
   parkArea, parkedOfFloor, parkSpot, inPark, canParkItem, withFloorSnapshot, compareDraft, draftSummary, draftApplyCheck, toStage, goodsCount, draftHasChanges, type WhFloorSnapshot,
-  lightScene, floorLux, darkBins, luxColor, lightZones, isLamp, lampWatts, holderBinCode, DEFAULT_LUX_MIN, shrinkBlock, levelHeightsForTotal, isLenUnit, type LenUnit, findBinByCode, floorBinIndex,
+  lightScene, monthWithDay, outdoorSun, northVec, floorLux, darkBins, luxColor, lightZones, isLamp, lampWatts, holderBinCode, DEFAULT_LUX_MIN, shrinkBlock, levelHeightsForTotal, isLenUnit, type LenUnit, findBinByCode, floorBinIndex,
   lampZone, DECOR_DEF, type WhDecor, stockZoneColor,
   planWallErase, planWallRestore, clampIntoFloor, stairHoles, upperStairClash, floorNeighbor, PART_STYLES, styleDef, hasStyles, rectsOverlap, isRaisedWallItem, roomRectsAt, paintLegend, paintZoneColor, samePaintZone, PAINT_SWATCHES, WALL_T, type WallErasePlan,
 } from "@/lib/warehouse-layout";
-import { LightingCard, hhmm, monthName, type LightPrefs } from "./lighting-panel";
+import { LightingCard, SunCard, hhmm, monthName, type LightPrefs } from "./lighting-panel";
 import type { StageQuality } from "@/components/warehouse-3d";
 import { DraftBar, DraftEntry, ParkStrip } from "./draft-park";
 import { ViewPanel, EditPanel, BoxSearch, holdKey, LenUnitCtx, type BoxPlace, type EditApi, type HoldSpec, type PlaceSpot, type Sel } from "./panels";
@@ -378,7 +378,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   // ── ระบบแสง (2026-12-05): ค่าดูของแต่ละคน (เปิดโหมด · เวลา · เดือน · คุณภาพ · แผนที่ · เกณฑ์ · สวิตช์ที่ปิด ต่อชั้น) ──
   const [lightOn, setLightOn] = useUserPref<boolean>("warehouse3d_light_on", false, (v) => (typeof v === "boolean" ? v : null));
   const [lightP, setLightP] = useUserPref<Omit<LightPrefs, "quality">>("warehouse3d_light", { hour: 19, month: new Date().getMonth() + 1, heat: true, luxMin: DEFAULT_LUX_MIN },
-    (v) => { const o = v as Partial<LightPrefs> | null; return o && typeof o === "object" && typeof o.hour === "number" ? { hour: Math.min(23.5, Math.max(0, o.hour)), month: Math.min(12, Math.max(1, Number(o.month) || 1)), heat: o.heat !== false, luxMin: Math.min(500, Math.max(100, Number(o.luxMin) || DEFAULT_LUX_MIN)) } : null; });
+    (v) => { const o = v as Partial<LightPrefs> | null; return o && typeof o === "object" && typeof o.hour === "number" ? { hour: Math.min(23.5, Math.max(0, o.hour)), month: Math.min(12, Math.max(1, Number(o.month) || 1)), day: Math.min(31, Math.max(1, Number(o.day) || 15)), heat: o.heat !== false, luxMin: Math.min(500, Math.max(100, Number(o.luxMin) || DEFAULT_LUX_MIN)) } : null; });
   // หน่วยความยาวในแผงจัดผัง (มม./ซม./ม.) จำต่อคน · ในระบบเก็บเป็นเมตรเสมอ (เจ้าของเลือก 2026-12-07)
   const [lenUnit, setLenUnit] = useUserPref<LenUnit>("warehouse3d_len_unit", "m", (v) => (isLenUnit(v) ? v : null));
   const lenCtx = useMemo(() => ({ unit: lenUnit, setUnit: setLenUnit }), [lenUnit, setLenUnit]);
@@ -388,6 +388,8 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   useEffect(() => { setCoarse(typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches); }, []);
   const quality: StageQuality = qualityPref ?? (coarse ? "low" : "mid");   // ข้อเสนอ 1: มือถือเริ่มที่ "ต่ำ"
   const lightActive = lightOn && nav.level === "floor" && !!floor && !!building && !preview;
+  // แดด/เงาภาพนอกตึก (รอบ ④): ใช้เวลา/วันที่เดียวกับโหมดแสง · ทิศเหนือของสาขา
+  const [sunOn, setSunOn] = useUserPref<boolean>("warehouse3d_sun_on", false, (v) => (typeof v === "boolean" ? v : null));
   /** กลางคืนหน้าสาขา: ชั้นที่มีโคมเปิดอยู่ (ตามสวิตช์ในภาพจำลองของคนนี้) → หน้าต่างเรืองแสง (ข้อเสนอ 4) */
   const litFloors = useMemo(() => {
     if (!siteNight || !data) return [] as string[];
@@ -440,7 +442,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     const racks = data.racks.filter((r) => r.floor_id === floor.id && !r.parked), items = (data.items ?? []).filter((x) => x.floor_id === floor.id && !x.parked);
     const parts = (data.parts ?? []).filter((x) => x.floor_id === floor.id);
     const W = building.width, D = building.depth;
-    const sc = lightScene({ racks, items, parts, W, D, hour: lightP.hour, month: lightP.month, northDeg: building.north_deg ?? 0, offZones });
+    const sc = lightScene({ racks, items, parts, W, D, hour: lightP.hour, month: monthWithDay(lightP.month, lightP.day), northDeg: building.north_deg ?? 0, offZones });
     let heat = null as null | { x: number; y: number; w: number; d: number; cols: number; rows: number; rgba: Uint8ClampedArray };
     let darkPct: number | null = null;
     if (lightP.heat) {
@@ -716,8 +718,17 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   const shownModel = useMemo(() => {
     const m = stageModel ?? model;
     if (!m) return m;
-    return { ...m, quality, lighting: lightCalc?.sc ?? null, heat: lightCalc?.heat ?? null };
-  }, [stageModel, model, quality, lightCalc]);
+    // แดดจริง + ป้ายทิศเหนือ (ภาพรวมสาขา/ตึก · รอบ ④)
+    const outdoor = nav.level !== "floor" && !!site;
+    const nDeg = site?.north_deg ?? 0;
+    const os = outdoor && sunOn ? { dir: outdoorSun(lightP.hour, lightP.month, lightP.day, nDeg).dir } : undefined;
+    let labels = m.labels;
+    if (outdoor && (sunOn || nDeg)) {
+      const v = northVec(nDeg), r = Math.max(m.area.w, m.area.d) / 2 + 1.5;
+      labels = [...labels, { text: "▲ ทิศเหนือ", x: m.area.w / 2 + v.x * r, y: m.area.d / 2 + v.y * r, z: 0.4, size: 0.7, color: "#A32D2D" }];
+    }
+    return { ...m, labels, quality, lighting: lightCalc?.sc ?? null, heat: lightCalc?.heat ?? null, outdoorSun: os };
+  }, [stageModel, model, quality, lightCalc, nav.level, site, sunOn, lightP.hour, lightP.month, lightP.day]);
   const LAMP_LIMIT: Record<StageQuality, number> = { low: 10, mid: 20, high: 32 };
 
   // แผงขวา: ลากเส้นแบ่งปรับกว้าง (ของกลาง SplitHandle · จำต่อคน) + พับเก็บได้ · มือถือ: ลากขีดใต้ภาพปรับสูงภาพ
@@ -2609,6 +2620,11 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                   <div className="mb-2 hidden justify-end lg:flex">
                     <button type="button" onClick={() => setPanelFolded(true)} title="พับแผงเก็บข้าง (ภาพกว้างขึ้น)" className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-600 hover:bg-slate-50"><Icon name="layout-sidebar-right" />พับแผง</button>
                   </div>
+                  {nav.level !== "floor" && site && (
+                    <SunCard on={sunOn} onToggle={setSunOn} hour={lightP.hour} month={lightP.month} day={lightP.day}
+                      onPrefs={(p) => setLightP({ ...lightP, ...p })} northDeg={site.north_deg ?? 0} editable={editable && !preview}
+                      onNorth={(deg) => api.updateSite({ north_deg: deg })} daylight={!!outdoorSun(lightP.hour, lightP.month, lightP.day, site.north_deg ?? 0).dir} />
+                  )}
                   {nav.level === "floor" && floor && building && !preview && (() => {
                     const h = tree && sel && (sel.kind === "rack" || sel.kind === "item") ? holderOf(tree, sel.id) : null;
                     return <>

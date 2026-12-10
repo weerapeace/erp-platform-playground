@@ -12,13 +12,71 @@ import { Icon } from "@/components/icon";
 import { ITEM_DEF, type WhItemKind } from "@/lib/warehouse-layout";
 import type { StageQuality } from "@/components/warehouse-3d";
 
-export type LightPrefs = { hour: number; month: number; quality: StageQuality; heat: boolean; luxMin: number };
+export type LightPrefs = { hour: number; month: number; /** วันที่ในเดือน (รอบ ④) · ไม่ใส่ = 15 */ day?: number; quality: StageQuality; heat: boolean; luxMin: number };
 export type ZoneRow = { name: string; count: number; watts: number };
 export type DarkRow = { key: string; label: string; lux: number; onGo: () => void };
 
 const MONTHS = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
 const NORTH = [{ v: 0, l: "บน" }, { v: 45, l: "ขวาบน" }, { v: 90, l: "ขวา" }, { v: 135, l: "ขวาล่าง" }, { v: 180, l: "ล่าง" }, { v: 225, l: "ซ้ายล่าง" }, { v: 270, l: "ซ้าย" }, { v: 315, l: "ซ้ายบน" }];
-const LAMPS: WhItemKind[] = ["lamp_tube", "lamp_panel", "lamp_highbay"];
+const LAMPS: WhItemKind[] = ["lamp_tube", "lamp_panel", "lamp_highbay", "lamp_strip", "lamp_pendant", "lamp_downlight", "lamp_spot"];
+const DAYS = Array.from({ length: 31 }, (_, i) => i + 1);
+/** วันที่ + เดือน (มุมแดดรายวัน) */
+function DateSelect({ month, day, onChange }: { month: number; day?: number; onChange: (p: { month?: number; day?: number }) => void }) {
+  const cls = "h-7 rounded-md border border-slate-200 bg-white px-1 text-xs";
+  return (
+    <span className="inline-flex gap-1">
+      <select value={day ?? 15} onChange={(e) => onChange({ day: Number(e.target.value) })} className={cls} aria-label="วันที่ (มุมแดด)">{DAYS.map((d) => <option key={d} value={d}>{d}</option>)}</select>
+      <select value={month} onChange={(e) => onChange({ month: Number(e.target.value) })} className={cls} aria-label="เดือน (มุมแดด)">{MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}</select>
+    </span>
+  );
+}
+/** ทิศเหนือ: เลือก 8 ทิศ หรือพิมพ์องศา */
+function NorthSelect({ value, onChange, editable }: { value: number; onChange: (deg: number) => void; editable: boolean }) {
+  if (!editable) return <span className="font-medium text-slate-700">{NORTH.find((n) => n.v === value)?.l ?? `${value}°`}ของผัง</span>;
+  return (
+    <span className="inline-flex items-center gap-1">
+      <select value={NORTH.some((n) => n.v === value) ? value : "x"} onChange={(e) => { if (e.target.value !== "x") onChange(Number(e.target.value)); }} className="h-7 rounded-md border border-slate-200 bg-white px-1 text-xs" aria-label="ทิศเหนือ">
+        {NORTH.map((n) => <option key={n.v} value={n.v}>{n.l}ของผัง</option>)}
+        {!NORTH.some((n) => n.v === value) && <option value="x">{value}°</option>}
+      </select>
+      <input type="number" min={0} max={359} step={5} defaultValue={value} key={value} aria-label="ทิศเหนือ (องศา)"
+        onBlur={(e) => { const v = Math.round(Number(e.target.value)); if (Number.isFinite(v) && v !== value) onChange(((v % 360) + 360) % 360); }}
+        onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+        className="h-7 w-14 rounded-md border border-slate-200 bg-white px-1 text-xs" />°
+    </span>
+  );
+}
+
+/** แดด/เงาภาพรวมสาขา-ตึก (รอบ ④ · 2026-12-10): เวลา · วันที่ · ทิศเหนือของสาขา */
+export function SunCard({ on, onToggle, hour, month, day, onPrefs, northDeg, onNorth, editable, daylight }: {
+  on: boolean; onToggle: (v: boolean) => void;
+  hour: number; month: number; day?: number; onPrefs: (p: { hour?: number; month?: number; day?: number }) => void;
+  northDeg: number; onNorth: (deg: number) => void; editable: boolean; daylight: boolean;
+}) {
+  return (
+    <div className="mb-3 rounded-xl border border-slate-200 bg-white p-3 text-sm">
+      <div className="flex items-center justify-between gap-2">
+        <span className="flex items-center gap-1.5 font-semibold text-slate-800"><Icon name="sun" />แดดและทิศ</span>
+        <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-600">
+          <input type="checkbox" className="h-4 w-4" checked={on} onChange={(e) => onToggle(e.target.checked)} />แดด/เงาจริง
+        </label>
+      </div>
+      {on ? (
+        <div className="mt-2 space-y-2">
+          <div className="flex items-center justify-between text-xs text-slate-600">
+            <span className="inline-flex items-center gap-1"><Icon name={daylight ? "sun" : "moon"} size={14} />เวลา {hhmm(hour)} {daylight ? "(กลางวัน)" : "(กลางคืน)"}</span>
+            <DateSelect month={month} day={day} onChange={onPrefs} />
+          </div>
+          <input type="range" min={0} max={23.5} step={0.5} value={hour} onChange={(e) => onPrefs({ hour: Number(e.target.value) })} className="w-full" aria-label="เวลา" />
+        </div>
+      ) : <p className="mt-1 text-xs text-slate-500">เปิดเพื่อดูแดดส่อง/เงาตึกตามเวลาและวันที่จริง (ประเทศไทย) · ป้าย "ทิศเหนือ" บอกทิศในภาพ</p>}
+      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
+        <Icon name="compass" size={14} />ทิศเหนือของสาขาอยู่ <NorthSelect value={northDeg} onChange={onNorth} editable={editable} />
+      </div>
+      {!editable && <p className="mt-1 text-[11px] text-slate-400">ตั้งทิศเหนือได้ในโหมดจัดผัง</p>}
+    </div>
+  );
+}
 const btn = "inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-40";
 export const hhmm = (h: number) => `${String(Math.floor(h)).padStart(2, "0")}:${h % 1 ? "30" : "00"}`;
 export const monthName = (m: number) => MONTHS[(m - 1 + 12) % 12];
@@ -56,19 +114,12 @@ export function LightingCard({ on, onToggle, prefs, onPrefs, zones, off, onZoneT
           <div>
             <div className="flex items-center justify-between text-xs text-slate-600">
               <span className="inline-flex items-center gap-1"><Icon name={stats.daylight ? "sun" : "moon"} size={14} />เวลา {hhmm(prefs.hour)} {stats.daylight ? "(กลางวัน)" : "(กลางคืน)"}</span>
-              <select value={prefs.month} onChange={(e) => onPrefs({ month: Number(e.target.value) })} className="h-7 rounded-md border border-slate-200 bg-white px-1 text-xs" aria-label="เดือน (มุมแดด)">
-                {MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}
-              </select>
+              <DateSelect month={prefs.month} day={prefs.day} onChange={onPrefs} />
             </div>
             <input type="range" min={0} max={23.5} step={0.5} value={prefs.hour} onChange={(e) => onPrefs({ hour: Number(e.target.value) })} className="mt-1 w-full" aria-label="เวลา" />
             <div className="flex items-center gap-1.5 text-xs text-slate-500">
               <Icon name="compass" size={14} />ทิศเหนืออยู่
-              {editable ? (
-                <select value={northDeg} onChange={(e) => onNorth(Number(e.target.value))} className="h-7 rounded-md border border-slate-200 bg-white px-1 text-xs" aria-label="ทิศเหนือของตึก">
-                  {NORTH.map((n) => <option key={n.v} value={n.v}>{n.l}ของผัง</option>)}
-                  {!NORTH.some((n) => n.v === northDeg) && <option value={northDeg}>{northDeg}°</option>}
-                </select>
-              ) : <span className="font-medium text-slate-700">{NORTH.find((n) => n.v === northDeg)?.l ?? `${northDeg}°`}ของผัง</span>}
+              <NorthSelect value={northDeg} onChange={onNorth} editable={editable} />
               <span>· หน้าต่าง {stats.windows} บาน</span>
             </div>
           </div>

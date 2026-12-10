@@ -73,6 +73,8 @@ export type StageModel = {
   heat?: StageHeat | null;
   /** คุณภาพภาพ (ข้อเสนอ 1) · ค่าเริ่ม mid */
   quality?: StageQuality;
+  /** แดดจริงภาพนอกตึก (รอบ ④): dir = ทิศไปหาดวงอาทิตย์ (พิกัดผัง) · null = กลางคืน · ไม่ใส่ = แสงเริ่มต้น */
+  outdoorSun?: { dir: { x: number; y: number; z: number } | null };
 };
 export type StageQuality = "low" | "mid" | "high";
 export type StageLighting = {
@@ -547,7 +549,26 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     renderer.physicallyCorrectLights = lit;
     renderer.toneMapping = lit ? THREE.ACESFilmicToneMapping : THREE.NoToneMapping;
     renderer.toneMappingExposure = lit ? (Math.PI * 1.5) / REF_LUX : 1;
-    if (!L) { hemi.intensity = 0.75; hemi.color.set(0xffffff); hemi.groundColor.set(0xd9d6cc); sun.intensity = 0.65; scene.background = null; return; }
+    if (!L) {
+      hemi.intensity = 0.75; hemi.color.set(0xffffff); hemi.groundColor.set(0xd9d6cc); sun.intensity = 0.65; scene.background = null;
+      const os = m.outdoorSun;
+      if (os) {
+        // แดดตามเวลา/วัน/ทิศเหนือ: ตำแหน่งดวงอาทิตย์ = ทิศจริง → เงายาว/สั้นตามมุม · กลางคืน = ฟ้ามืด แสงสลัว
+        const span = Math.max(m.area.w, m.area.d, 10), d = span * 2;
+        if (os.dir) {
+          const el = Math.max(0, os.dir.z);
+          sun.position.copy(W(ox + os.dir.x * d, oy + os.dir.y * d, os.dir.z * d)); sun.target.position.set(0, 0, 0);
+          sun.intensity = 0.2 + 0.8 * Math.min(1, el * 1.6);
+          sun.color.set(el < 0.2 ? 0xffd2a0 : 0xffffff);
+          hemi.intensity = 0.45 + 0.3 * Math.min(1, el * 2);
+          scene.background = new THREE.Color(el < 0.15 ? 0xf2d4b8 : 0xdfe9f2);
+        } else {
+          sun.intensity = 0; hemi.intensity = 0.32; hemi.color.set(0xa9b6d6); hemi.groundColor.set(0x3a3f4c);
+          scene.background = new THREE.Color(0x1d2230);
+        }
+      } else sun.color.set(0xffffff);
+      return;
+    }
     const q = Q[quality];
     // ไม่มีหลังคา → ปิดแดดส่องทั้งภาพ เหลือแสงรวมทั้งห้อง (lux) + แดดลอดหน้าต่าง + โคมไฟ
     sun.intensity = 0;
