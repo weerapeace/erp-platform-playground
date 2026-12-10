@@ -27,7 +27,8 @@ import { UploadProgress } from "@/components/upload-progress";
 import { canCopyImage, downloadBlob } from "@/lib/image-clipboard";
 import { uploadVectorBlob } from "@/lib/vector-editor/client";
 import type { VImage } from "@/lib/vector-editor/import-svg";
-import { EXPORT_SCALE_PRESETS, EXPORT_DEFAULT_DPI, buildExportSvg, exportFileName, exportItemFileName, exportPixelSize, type ExportFormat, type ExportScope } from "@/lib/vector-editor/export";
+import { LONG_SIDE_PRESETS, SIZE_PREF_DEFAULT, SIZE_UNITS, effectiveDpi, estimateBytes, formatBytes, fromUnit, lockedPair, longSideSize, outputPx, parseSizePref, sizeWarning, toUnit, type SizePref, type SizeUnit } from "@/lib/vector-editor/export-size";
+import { EXPORT_SCALE_PRESETS, EXPORT_DEFAULT_DPI, buildExportSvg, exportFileName, exportItemFileName, type ExportFormat, type ExportScope } from "@/lib/vector-editor/export";
 import { canvasLooksEmpty, copyPng, copySvg, imageHrefResolver, inspectExport, logExport, makeAllPagesPdf, makeExport, type ExportResult, type PdfMode } from "@/lib/vector-editor/export-run";
 import type { FontResolver } from "@/lib/vector-editor/text-outline";
 
@@ -51,8 +52,8 @@ export type VectorExportDialogProps = {
 };
 type UiScope = ExportScope | "all";
 type Dest = "download" | "library" | "both";
-type LastExport = { format: ExportFormat; dpi: number; bg: "transparent" | "white"; margin: number; split: boolean; dest: Dest; albumId: string; outlineText: boolean };
-const LAST_DEFAULT: LastExport = { format: "png", dpi: EXPORT_DEFAULT_DPI, bg: "transparent", margin: 0, split: false, dest: "download", albumId: "", outlineText: true };
+type LastExport = { format: ExportFormat; dpi: number; bg: "transparent" | "white"; margin: number; split: boolean; dest: Dest; albumId: string; outlineText: boolean; size: SizePref };
+const LAST_DEFAULT: LastExport = { format: "png", dpi: EXPORT_DEFAULT_DPI, bg: "transparent", margin: 0, split: false, dest: "download", albumId: "", outlineText: true, size: SIZE_PREF_DEFAULT };
 const parseLast = (v: unknown): LastExport | null => {
   if (!v || typeof v !== "object") return null;
   const o = v as Partial<LastExport>;
@@ -63,6 +64,7 @@ const parseLast = (v: unknown): LastExport | null => {
     margin: typeof o.margin === "number" && o.margin >= 0 && o.margin <= 50 ? o.margin : 0,
     split: o.split === true, dest: o.dest === "library" || o.dest === "both" ? o.dest : "download",
     albumId: typeof o.albumId === "string" ? o.albumId : "", outlineText: o.outlineText !== false,
+    size: parseSizePref(o.size),
   };
 };
 
@@ -85,6 +87,21 @@ function Seg<T extends string | number>({ value, options, onChange, disabled }: 
         </button>
       ))}
     </div>
+  );
+}
+
+/** ช่องตัวเลข (พิมพ์แล้วสรุปเปลี่ยนทันที · ระหว่างพิมพ์ไม่ถูกเขียนทับ) */
+function NumBox({ value, onCommit, label, min = 0.01, max = 100000, className = "" }: { value: number; onCommit: (v: number) => void; label: string; min?: number; max?: number; className?: string }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const ref = useRef<HTMLInputElement>(null);
+  // ข้อความที่กำลังพิมพ์โชว์เฉพาะตอนช่องนี้โฟกัสอยู่ (กดปุ่มด่วน/เปลี่ยนหน่วย = เห็นค่าใหม่ทันที)
+  const typing = draft !== null && typeof document !== "undefined" && ref.current === document.activeElement;
+  return (
+    <input ref={ref} type="text" inputMode="decimal" aria-label={label} value={typing ? draft : String(value)}
+      onFocus={(e) => { setDraft(null); e.currentTarget.select(); }}
+      onChange={(e) => { const s = e.currentTarget.value; setDraft(s); const v = Number(s.replace(/,/g, "")); if (Number.isFinite(v) && v >= min && v <= max) onCommit(v); }}
+      onBlur={() => setDraft(null)} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+      className={`h-9 min-w-0 rounded-lg border border-slate-300 px-2 text-right text-[13px] tabular-nums outline-none focus:border-slate-900 ${className}`} />
   );
 }
 
@@ -113,12 +130,18 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
   const [destPick, setDest] = useState<Dest>(last.dest);
   const [albumId, setAlbumId] = useState<string>(last.albumId);
   const [outlineText, setOutlineText] = useState<boolean>(last.outlineText);
+  // ขนาดภาพแบบ Photoshop: หน่วย · ล็อกสัดส่วน · ปุ่มด่วนที่เลือก (null = กำหนดเอง) · ขนาดที่พิมพ์เอง (มม.)
+  const [unit, setUnit] = useState<SizeUnit>(last.size.unit);
+  const [lock, setLock] = useState<boolean>(last.size.lock);
+  const [preset, setPreset] = useState<string | null>(last.size.preset);
+  const [custom, setCustom] = useState<{ wMm: number; hMm: number } | null>(null);
   // ค่าที่จำไว้โหลดมาช้ากว่าเปิดป๊อป (ครั้งแรก) → ตั้งตามทีเดียว ถ้ายังไม่ได้แตะ
   const touched = useRef(false);
   const touch = <T,>(f: (v: T) => void) => (v: T) => { touched.current = true; f(v); };
   useEffect(() => {
     if (touched.current) return;
     setFormat(last.format); setDpi(last.dpi); setBg(last.bg); setMargin(last.margin); setSplit(last.split); setDest(last.dest); setAlbumId(last.albumId); setOutlineText(last.outlineText);
+    setUnit(last.size.unit); setLock(last.size.lock); setPreset(last.size.preset); setCustom(null);
   }, [last]);
   const split = splitPick && scope === "selection" && p.selectedVids.length > 1 && !isAll;
   const libOk = isRaster(format) && !isAll;   // คลังรูปกลางรับเฉพาะภาพ
@@ -156,7 +179,38 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
     const m = scope === "selection" ? margin / (p.mmPerUnit || 1) : 0;
     return { x: info.box.x - m, y: info.box.y - m, w: info.box.w + 2 * m, h: info.box.h + 2 * m };
   }, [info, margin, scope, p.mmPerUnit]);
-  const px = box ? exportPixelSize(box, p.mmPerUnit, dpi) : null;
+  // ขนาดที่จะออก: ขนาดจริง (มม.) × dpi · ปุ่มด้านยาว = ปรับมม.ให้ด้านยาวได้พิกเซลพอดี · พิมพ์เอง = custom
+  const realW = box ? box.w * p.mmPerUnit : 0, realH = box ? box.h * p.mmPerUnit : 0;
+  const longPreset = preset?.startsWith("long:") ? Number(preset.slice(5)) : null;
+  const out = !box ? null : longPreset ? longSideSize(realW, realH, dpi, longPreset) : custom ?? { wMm: realW, hMm: realH };
+  const outPx = out ? outputPx(out.wMm, out.hMm, dpi) : null;
+  const effDpi = outPx ? effectiveDpi(outPx.w, realW) : dpi;
+  const sizeWarn = outPx ? sizeWarning(outPx.w, outPx.h) : null;
+  const px = outPx ? { w: outPx.w, h: outPx.h, dpi: effDpi, scaled: false } : null;
+  const estimate = outPx && isRaster(format) ? formatBytes(estimateBytes(outPx.w, outPx.h, format as "png" | "jpg")) : null;
+  const pickDpi = (d: number) => { touched.current = true; setDpi(d); setCustom(null); setPreset(`dpi:${d}`); };
+  const pickLong = (L: number) => { touched.current = true; setCustom(null); setPreset(`long:${L}`); };
+  const typeSide = (side: "w" | "h", v: number) => {
+    if (!out) return;
+    touched.current = true;
+    const mmV = fromUnit(v, unit, dpi);
+    setCustom(lock ? lockedPair(side, mmV, realW / (realH || 1)) : side === "w" ? { wMm: mmV, hMm: out.hMm } : { wMm: out.wMm, hMm: mmV });
+    setPreset(null);
+  };
+  const typeDpi = (v: number) => {
+    touched.current = true;
+    const d = Math.round(v);
+    if (out && longPreset) setCustom(out);   // แก้ dpi = ขนาดจริง (มม.) คงเดิม พิกเซลเปลี่ยนตาม
+    setDpi(d);
+    setPreset(!custom && !longPreset && EXPORT_SCALE_PRESETS.some((x) => x.dpi === d) ? `dpi:${d}` : null);
+  };
+  const toggleLock = () => {
+    touched.current = true;
+    const next = !lock;
+    setLock(next);
+    if (next && out && custom) setCustom(lockedPair("w", out.wMm, realW / (realH || 1)));
+  };
+  const resetSize = () => { touched.current = true; setDpi(EXPORT_DEFAULT_DPI); setCustom(null); setPreset(`dpi:${EXPORT_DEFAULT_DPI}`); setUnit("px"); setLock(true); };
   const autoName = isAll
     ? exportFileName(p.fileName, "pdf", { scope: "page" }).replace(/\.pdf$/, "-ทุกหน้า.pdf")
     : exportFileName(p.fileName, format, { scope: exportScope, page: p.page, pages: p.pages, dpi: isRaster(format) ? px?.dpi ?? dpi : undefined });
@@ -183,8 +237,10 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
 
   const req = (fmt: ExportFormat) => ({
     svg: p.svg, mmPerUnit: p.mmPerUnit, images: p.images, format: fmt, scope: exportScope, vids: p.selectedVids,
-    dpi, background: bg, marginMm: margin, pdfMode: mode, baseName: p.fileName, page: p.page, pages: p.pages, fontFor: p.fontFor,
+    dpi: split ? effDpi : dpi, background: bg, marginMm: margin, pdfMode: mode, baseName: p.fileName, page: p.page, pages: p.pages, fontFor: p.fontFor,
     outlineText: fmt === "svg" && outlineText,
+    // ขนาดที่พิมพ์ใช้กับทุกปลายทาง (ดาวน์โหลด · คลังรูปกลาง · Drive · คัดลอก PNG) · แยกทีละชิ้น = ใช้ dpi เทียบเท่า (แต่ละชิ้นขนาดต่างกัน)
+    pixelSize: !split && outPx && (fmt === "png" || fmt === "jpg" || (fmt === "pdf" && mode === "raster")) ? outPx : undefined,
   });
   /** ไฟล์ที่จะดาวน์โหลด/บันทึก — ทุกหน้า = PDF ไฟล์เดียว */
   const produce = () => (isAll && p.allPages
@@ -208,7 +264,7 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
     if (!out.length) throw new Error("ชิ้นที่เลือกไม่มีขนาด (อาจเป็นข้อความหรือชิ้นที่ซ่อนอยู่)");
     return out;
   };
-  const remember = () => { touched.current = true; setLast({ format: pickedFormat, dpi, bg, margin, split: splitPick, dest: destPick, albumId, outlineText }); };
+  const remember = () => { touched.current = true; setLast({ format: pickedFormat, dpi, bg, margin, split: splitPick, dest: destPick, albumId, outlineText, size: { unit, lock, preset } }); };
   const fail = (e: unknown) => toast.error((e as Error).message || "ส่งออกไม่สำเร็จ ลองใหม่อีกครั้ง");
   const empty = scope === "selection" && (!hasSel || info?.empty);
 
@@ -288,7 +344,7 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
   if (w && w.text && format !== "pdf") warnLines.push("ข้อความที่ใช้ฟอนต์บริษัท อาจแสดงเป็นฟอนต์อื่นในไฟล์ที่ส่งออก — แปลงข้อความเป็นเส้นก่อนถ้าต้องตรงเป๊ะ");
 
   const btn = "inline-flex min-h-10 items-center justify-center gap-1.5 rounded-lg border px-3 text-[13px] font-medium disabled:cursor-not-allowed disabled:opacity-50";
-  const locked = !!busy || !!empty;
+  const locked = !!busy || !!empty || (sizeWarn?.level === "block" && (isRaster(format) || (format === "pdf" && mode === "raster")) && !isAll);
 
   return (
     <ERPModal open={p.open} onClose={p.onClose} title="ส่งออก" size="lg" defaultExpanded={false} storageKey="vector-export" loading={busy === "save"}
@@ -339,7 +395,44 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
           </Row>
           {(isRaster(format) || (format === "pdf" && mode === "raster")) && (
             <Row label="ขนาดภาพ">
-              <Seg value={dpi} onChange={touch(setDpi)} options={EXPORT_SCALE_PRESETS.map((d) => ({ key: d.dpi, label: d.label }))} />
+              {isAll || !out || !outPx ? (
+                <Seg value={dpi} onChange={pickDpi} options={EXPORT_SCALE_PRESETS.map((d) => ({ key: d.dpi, label: d.label }))} />
+              ) : (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-1.5">
+                    <NumBox label="กว้าง" value={toUnit(out.wMm, unit, dpi)} onCommit={(v) => typeSide("w", v)} className="w-0 flex-1" />
+                    <span className="text-[12px] text-slate-400">×</span>
+                    <NumBox label="สูง" value={toUnit(out.hMm, unit, dpi)} onCommit={(v) => typeSide("h", v)} className="w-0 flex-1" />
+                    <select aria-label="หน่วย" value={unit} onChange={(e) => { touched.current = true; setUnit(e.currentTarget.value as SizeUnit); }}
+                      className="h-9 shrink-0 rounded-lg border border-slate-300 bg-white px-1.5 text-[13px]">
+                      {SIZE_UNITS.map((u) => <option key={u.key} value={u.key}>{u.label}</option>)}
+                    </select>
+                    <button type="button" onClick={toggleLock} aria-pressed={lock} title={lock ? "ล็อกสัดส่วนอยู่ — แก้กว้าง สูงเปลี่ยนตาม (กดเพื่อปลด)" : "ไม่ล็อกสัดส่วน — ภาพจะยืด/บีบตามที่พิมพ์ (กดเพื่อล็อก)"}
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border ${lock ? "border-slate-900 bg-slate-900 text-white" : "border-slate-300 bg-white text-slate-500"}`}>
+                      <Icon name={lock ? "lock" : "lock-open"} />
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-1.5 whitespace-nowrap text-[12.5px] text-slate-600">
+                    ความละเอียด <NumBox label="ความละเอียด dpi" value={dpi} min={1} max={2400} onCommit={typeDpi} className="w-20" /> dpi
+                    <button type="button" onClick={resetSize} className="ml-auto shrink-0 whitespace-nowrap rounded-md px-1.5 text-[12px] text-slate-500 underline-offset-2 hover:underline" title="กลับเป็น 300 dpi ขนาดจริง">ค่าเริ่มต้น</button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11.5px] text-slate-400">ด่วน</span>
+                    {EXPORT_SCALE_PRESETS.map((d) => (
+                      <button key={d.dpi} type="button" onClick={() => pickDpi(d.dpi)}
+                        className={`min-h-8 rounded-lg border px-2.5 text-[12.5px] ${preset === `dpi:${d.dpi}` ? "border-slate-900 bg-slate-900 text-white" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"}`}>{d.label}</button>
+                    ))}
+                    {LONG_SIDE_PRESETS.map((L) => (
+                      <button key={L} type="button" onClick={() => pickLong(L)} title={`ด้านยาว ${L.toLocaleString()} px อีกด้านตามสัดส่วน`}
+                        className={`min-h-8 rounded-lg border px-2.5 text-[12.5px] ${preset === `long:${L}` ? "border-slate-900 bg-slate-900 text-white" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"}`}>ยาว {L.toLocaleString()}</button>
+                    ))}
+                  </div>
+                  <div className="text-[12px] text-slate-500">
+                    <b className="text-slate-800">{outPx.w.toLocaleString()} × {outPx.h.toLocaleString()} px</b> · เทียบเท่า {effDpi.toLocaleString()} dpi ที่ขนาดจริง {mm(box!.w)} × {mm(box!.h)} มม.{estimate ? ` · ไฟล์ประมาณ ${estimate}` : ""}
+                  </div>
+                  {sizeWarn && <div className={`rounded-md px-2 py-1 text-[12px] ${sizeWarn.level === "small" ? "bg-amber-50 text-amber-800" : "bg-red-50 text-red-700"}`}>{sizeWarn.text}</div>}
+                </div>
+              )}
             </Row>
           )}
           {format === "png" && (
@@ -399,13 +492,16 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
           {savePct != null && <UploadProgress label="กำลังบันทึกลง Drive" name={finalName} pct={savePct} />}
         </div>
 
-        <div className="space-y-2">
-          <div className="flex aspect-square items-center justify-center overflow-hidden rounded-xl border border-slate-200 p-3"
+        <div className="order-first space-y-2 md:order-none">
+          <div className="relative flex aspect-square items-center justify-center overflow-hidden rounded-xl border border-slate-200 p-3"
             style={{ backgroundColor: "#fff", backgroundImage: format === "png" && bg === "transparent" ? "linear-gradient(45deg,#eef2f6 25%,transparent 25%,transparent 75%,#eef2f6 75%),linear-gradient(45deg,#eef2f6 25%,transparent 25%,transparent 75%,#eef2f6 75%)" : undefined, backgroundSize: "16px 16px", backgroundPosition: "0 0,8px 8px" }}>
             {empty ? <div className="px-4 text-center text-[12.5px] text-slate-500">ชิ้นที่เลือกไม่มีขนาด<br />(อาจเป็นข้อความหรือชิ้นที่ซ่อนอยู่)</div>
               : previewErr ? <div className="px-4 text-center text-[12.5px] text-red-600">{previewErr}</div>
               : preview ? <PreviewImg src={preview} />
               : <div className="text-[12px] text-slate-400">กำลังเตรียมภาพ…</div>}
+            {!empty && !isAll && px && (isRaster(format) || (format === "pdf" && mode === "raster")) && (
+              <span className="absolute bottom-1.5 right-1.5 rounded bg-slate-900/75 px-1.5 py-0.5 text-[11px] tabular-nums text-white">{px.w.toLocaleString()} × {px.h.toLocaleString()} px</span>
+            )}
           </div>
           {isAll && allInfo && (
             <div className="rounded-lg bg-slate-50 px-3 py-2 text-[12px] leading-5 text-slate-600">
@@ -415,8 +511,8 @@ export function VectorExportDialog(p: VectorExportDialogProps) {
           {box && !empty && !isAll && (
             <div className="rounded-lg bg-slate-50 px-3 py-2 text-[12px] leading-5 text-slate-600">
               <div>ขนาดจริง <b className="text-slate-800">{mm(box.w)} × {mm(box.h)} มม.</b></div>
-              {(format === "png" || (format === "pdf" && mode === "raster")) && px && (
-                <div>{px.w.toLocaleString()} × {px.h.toLocaleString()} px{px.scaled ? <span className="text-amber-700"> · ใหญ่เกิน ลดเหลือ {px.dpi} dpi</span> : null}</div>
+              {(isRaster(format) || (format === "pdf" && mode === "raster")) && px && (
+                <div>{px.w.toLocaleString()} × {px.h.toLocaleString()} px{estimate ? <> · ไฟล์ {estimate}</> : null}</div>
               )}
             </div>
           )}

@@ -17,6 +17,7 @@ import {
   buildExportSvg, collectDrawOps, exportFileName, exportPixelSize, opsBox,
   type Box, type DrawOp, type ExportFormat, type ExportScope, type ExportWarnings, type Seg,
 } from "./export";
+import { effectiveDpi, sizeWarning } from "./export-size";
 
 export type PdfMode = "vector" | "raster";
 export type ExportRequest = {
@@ -28,6 +29,8 @@ export type ExportRequest = {
   fontFor?: FontResolver;
   /** SVG: แปลงข้อความเป็นเส้นก่อน (ต้องมี fontFor · หาฟอนต์ไม่เจอ = คงเป็นข้อความ + บอกใน fellBack) */
   outlineText?: boolean;
+  /** PNG/JPG/PDF แบบภาพ: ขนาดพิกเซลที่ผู้ใช้กำหนดเอง (ช่องกว้าง×สูง) · ไม่ส่ง = คิดจาก dpi · สัดส่วนต่างจากชิ้นงาน = ยืด/บีบตามนั้น */
+  pixelSize?: { w: number; h: number };
 };
 export type ExportResult = {
   blob: Blob; name: string; mime: string; px?: { w: number; h: number; dpi: number; scaled: boolean }; box: Box;
@@ -266,7 +269,15 @@ export async function makeExport(r: ExportRequest): Promise<ExportResult> {
     return { blob: new Blob([built.svg], { type: "image/svg+xml" }), name, mime: "image/svg+xml", box: built.box };
   }
   const dpi = r.dpi ?? 300;
-  const px = exportPixelSize(built.box, r.mmPerUnit, dpi);
+  let px = exportPixelSize(built.box, r.mmPerUnit, dpi);
+  if (r.pixelSize) {
+    const { w, h } = r.pixelSize;
+    const warn = sizeWarning(w, h);
+    if (warn?.level === "block") throw new Error(warn.text);
+    px = { w, h, dpi: effectiveDpi(w, built.box.w * r.mmPerUnit), scaled: false };
+    // ขนาดตามที่พิมพ์ (ปลดล็อกสัดส่วน = ยืด/บีบจริง) — ตั้งขนาดตั้งต้นของ SVG ให้ตรงพิกเซล
+    built.svg = built.svg.replace(/<svg([^>]*)>/, (_m, a: string) => `<svg${a.replace(/s(width|height|preserveAspectRatio)="[^"]*"/g, "")} width="${w}px" height="${h}px" preserveAspectRatio="none">`);
+  }
   if (r.format === "png") {
     const blob = await svgToPng(built.svg, px.w, px.h, r.background);
     return { blob, name: exportFileName(r.baseName, "png", { scope: r.scope, page: r.page, pages: r.pages, dpi: px.dpi }), mime: "image/png", px, box: built.box };
