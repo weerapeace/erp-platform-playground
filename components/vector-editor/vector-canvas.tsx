@@ -93,7 +93,8 @@ type Props = {
   /** หลอดดูดสี: คลิกชิ้นต้นแบบ (index ใน scene.items) · shift = ดูดสีเดียว */
   onEyedrop?: (itemIndex: number, opts: { shift: boolean }) => void;
   /** เครื่องมือข้อความ: คลิกที่ว่าง = พิมพ์ใหม่ · คลิกข้อความเดิม = แก้ (vid) */
-  onTextAt?: (at: { x: number; y: number }, textVid: string | null) => void;
+  /** เครื่องมือข้อความ: คลิก = พิมพ์ตรงจุดนั้น (textVid = คลิกโดนข้อความเดิม → แก้) · ลาก = กล่องข้อความ (box พิกัดเอกสาร) */
+  onTextAt?: (at: { x: number; y: number }, textVid: string | null, box?: Box) => void;
   /** เซสชัน 6a — เส้นที่แก้จุดอยู่ (ไม่ส่ง = ไม่โชว์จุดโหนด) */
   pathEdit?: PathEdit | null;
   nodeSel?: string[];
@@ -121,7 +122,7 @@ type Props = {
 type Drag =
   | { kind: "pan"; x: number; y: number; tx: number; ty: number }
   | { kind: "move"; x: number; y: number; vids: string[]; started: boolean; dx: number; dy: number; shift: boolean }
-  | { kind: "marquee"; x: number; y: number; cx: number; cy: number; add: boolean; zoom: boolean }
+  | { kind: "marquee"; x: number; y: number; cx: number; cy: number; add: boolean; zoom: boolean; /** เครื่องมือข้อความ (vid ข้อความที่คลิกโดน หรือ "") */ text?: string }
   | { kind: "measure"; x: number; y: number; cx: number; cy: number }
   | { kind: "draw"; shape: DrawShape; x: number; y: number; cx: number; cy: number; shift: boolean; alt: boolean }
   | { kind: "xf"; mode: "scale" | "rotate"; handle: Handle; x: number; y: number; vids: string[]; box: Box; started: boolean; m: Mat; info: string }
@@ -780,8 +781,7 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
       const i = hitAt(pt.x, pt.y);
       let tv: string | null = null;
       for (let n = i >= 0 ? sc.node(sc.items[i].vid) : null; n; n = n.parent) if (n.type === "text") { tv = n.vid; break; }
-      const v = view.current;
-      props.current.onTextAt?.({ x: (pt.x - v.tx) / v.s, y: (pt.y - v.ty) / v.s }, tv);
+      drag.current = { kind: "marquee", x: pt.x, y: pt.y, cx: pt.x, cy: pt.y, add: false, zoom: false, text: tv ?? "" };
       return;
     }
     const docPt = { x: (pt.x - view.current.tx) / view.current.s, y: (pt.y - view.current.ty) / view.current.s };
@@ -1003,6 +1003,16 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
       drag.current = null;
       const w = Math.abs(d.cx - d.x), h = Math.abs(d.cy - d.y);
       const v = view.current;
+      if (d.text !== undefined) {
+        // คลิก = ข้อความจุด (หรือแก้ข้อความเดิม) · ลาก = กล่องข้อความ
+        if (w < 6 && h < 6) props.current.onTextAt?.({ x: (d.x - v.tx) / v.s, y: (d.y - v.ty) / v.s }, d.text || null);
+        else {
+          const box: Box = [(Math.min(d.x, d.cx) - v.tx) / v.s, (Math.min(d.y, d.cy) - v.ty) / v.s, (Math.max(d.x, d.cx) - v.tx) / v.s, (Math.max(d.y, d.cy) - v.ty) / v.s];
+          props.current.onTextAt?.({ x: box[0], y: box[1] }, null, box);
+        }
+        requestUi();
+        return;
+      }
       if (d.zoom) {
         if (w < 5 && h < 5) zoomAt(e.altKey ? 0.5 : 2, d.x, d.y);
         else fitBox([(Math.min(d.x, d.cx) - v.tx) / v.s, (Math.min(d.y, d.cy) - v.ty) / v.s, (Math.max(d.x, d.cx) - v.tx) / v.s, (Math.max(d.y, d.cy) - v.ty) / v.s]);
@@ -1037,6 +1047,8 @@ export const VectorCanvas = forwardRef<CanvasApi, Props>(function VectorCanvas(p
     const i = hitAt(pt.x, pt.y);
     if (i < 0) { if (props.current.isolate) props.current.onIsolate?.(null); return; }
     const hitNode = sc.node(sc.items[i].vid);
+    // ดับเบิลคลิกข้อความ = พิมพ์แก้ตรงบนผ้าใบ (แบบ Illustrator)
+    for (let n = hitNode; n && props.current.onTextAt; n = n.parent) if (n.type === "text" && !n.effLocked) { const v = view.current; props.current.onTextAt({ x: (pt.x - v.tx) / v.s, y: (pt.y - v.ty) / v.s }, n.vid); return; }
     if (hitNode?.type === "image" && props.current.onImageOpen) { props.current.onImageOpen(hitNode.vid, { x: e.clientX, y: e.clientY }); return; }
     const target = sc.pickTarget(sc.items[i].vid, "group", props.current.isolate);
     const n = sc.node(target);

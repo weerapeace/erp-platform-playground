@@ -13,6 +13,7 @@ import { inv, isIdent, matScale, matToString } from "@/lib/vector-editor/geometr
 import type { SceneNode, VectorScene } from "@/lib/vector-editor/scene";
 import { attach, detach, insertTarget, newVid } from "@/lib/vector-editor/scene-edit";
 import { outlineSvgTexts, type FontResolver } from "@/lib/vector-editor/text-outline";
+import { wrapText } from "@/lib/vector-editor/text-wrap";
 import { DEFAULT_DRAW_LOOK, type DrawLook } from "@/lib/vector-editor/draw-look";
 import { drawLeaves, readLook, replaceColor as replaceColorIn, restoreStyle, setStyleProps, strokeUnits, type Look } from "@/lib/vector-editor/scene-style";
 
@@ -72,6 +73,28 @@ function writeText(el: Element, spec: TextSpec, sizeU: number, x: number, y: num
     t.textContent = ln || " ";
     el.appendChild(t);
   });
+}
+
+/** วัดความกว้างข้อความ (หน่วยของ element) — ใช้ตัดบรรทัดกล่องข้อความ */
+let measureCtx: CanvasRenderingContext2D | null = null;
+function measureFor(spec: TextSpec, sizeU: number): (s: string) => number {
+  if (!measureCtx && typeof document !== "undefined") measureCtx = document.createElement("canvas").getContext("2d");
+  const ctx = measureCtx;
+  const track = (spec.tracking / 1000) * sizeU;
+  if (!ctx) return (s) => s.length * sizeU * 0.55 + s.length * track;
+  ctx.font = `${spec.italic ? "italic " : ""}${spec.bold ? 700 : 400} 100px ${fam(spec.family)}, sans-serif`;
+  return (s) => (ctx.measureText(s).width / 100) * sizeU + s.length * track;
+}
+/** เขียนข้อความ · กล่องข้อความ (data-area-w) = ตัดบรรทัดตามความกว้าง + เก็บข้อความดิบไว้ใน data-raw */
+function writeTextArea(el: Element, spec: TextSpec, sizeU: number, x: number, y: number, areaW: number | null) {
+  if (areaW && areaW > 0) {
+    writeText(el, { ...spec, text: wrapText(spec.text, areaW, measureFor(spec, sizeU)) }, sizeU, x, y);
+    el.setAttribute("data-area-w", String(Math.round(areaW * 1000) / 1000));
+    el.setAttribute("data-raw", spec.text);
+  } else {
+    writeText(el, spec, sizeU, x, y);
+    el.removeAttribute("data-area-w"); el.removeAttribute("data-raw");
+  }
 }
 
 export function useStyleActions({ scene, history, refresh, selection, setSelection, isolate, toast, drawLook = DEFAULT_DRAW_LOOK, setDrawLook }: Args) {
@@ -205,7 +228,7 @@ export function useStyleActions({ scene, history, refresh, selection, setSelecti
     const dy = parseFloat(n.el.querySelectorAll("tspan")[1]?.getAttribute("dy") ?? "");
     const ls = st["letter-spacing"] ?? "";
     return {
-      text: textOf(n.el),
+      text: n.el.getAttribute("data-raw") ?? textOf(n.el),
       family: (st["font-family"] ?? "Sarabun").split(",")[0].replace(/['"]/g, "").trim(),
       sizeMm: Math.round(sizeMm * 100) / 100,
       tracking: ls.endsWith("em") ? Math.round(parseFloat(ls) * 1000) : 0,
@@ -217,7 +240,8 @@ export function useStyleActions({ scene, history, refresh, selection, setSelecti
   }, [scene]);
 
   /** สร้างข้อความใหม่ที่จุด (พิกัดเอกสาร) */
-  const createText = useCallback((at: { x: number; y: number }, spec: TextSpec) => {
+  /** areaWDoc = ความกว้างกล่องข้อความ (พิกัดเอกสาร) → ตัดบรรทัดอัตโนมัติ */
+  const createText = useCallback((at: { x: number; y: number }, spec: TextSpec, areaWDoc?: number) => {
     if (!scene || !spec.text.trim()) return;
     const parent = insertTarget(scene, selection, isolate);
     if (parent.effLocked || parent.effHidden) { toast.info(`"${parent.name}" ${parent.effLocked ? "ล็อก" : "ซ่อน"}อยู่`); return; }
@@ -226,7 +250,7 @@ export function useStyleActions({ scene, history, refresh, selection, setSelecti
     const local = inv(P);
     if (!isIdent(local)) el.setAttribute("transform", matToString(local));
     const sizeU = spec.sizeMm / scene.mmPerUnit / Math.max(matScale(local), 1e-9);
-    writeText(el, spec, sizeU, Math.round(at.x * 1000) / 1000, Math.round(at.y * 1000) / 1000);
+    writeTextArea(el, spec, sizeU, Math.round(at.x * 1000) / 1000, Math.round(at.y * 1000) / 1000, areaWDoc ? areaWDoc * matScale(local) : null);
     const vid = newVid();
     const name = scene.uniqueName(spec.text.split("\n")[0].slice(0, 24) || "ข้อความ");
     el.setAttribute("data-vid", vid); el.setAttribute("data-name", name);
@@ -235,10 +259,11 @@ export function useStyleActions({ scene, history, refresh, selection, setSelecti
     doIns();
     history.record({ label: `พิมพ์ข้อความ "${name}"`, do: doIns, undo: () => { detach(scene, vid); refresh(); } });
     setSelection([vid]);
+    return vid;
   }, [scene, selection, isolate, history, refresh, setSelection, toast]);
 
   /** แก้ข้อความ/ฟอนต์/ขนาด ของ <text> ที่มีอยู่ */
-  const updateText = useCallback((vid: string, spec: TextSpec) => {
+  const updateText = useCallback((vid: string, spec: TextSpec, mergeKey?: string) => {
     if (!scene) return;
     const n = scene.node(vid);
     if (!n?.el || n.type !== "text") return;
@@ -249,12 +274,13 @@ export function useStyleActions({ scene, history, refresh, selection, setSelecti
     const x = parseFloat(span?.getAttribute("x") ?? el.getAttribute("x") ?? "0") || 0;
     const y = parseFloat(span?.getAttribute("y") ?? el.getAttribute("y") ?? "0") || 0;
     const sizeU = spec.sizeMm / scene.mmPerUnit / Math.max(matScale(scene.ctm(el)), 1e-9);
-    writeText(el, spec, sizeU, x, y);
+    const aw = parseFloat(el.getAttribute("data-area-w") ?? "");
+    writeTextArea(el, spec, sizeU, x, y, Number.isFinite(aw) ? aw : null);
     n.text = spec.text; n.font = spec.family;
     const after = snap(el);
     refresh();
     history.record({
-      label: `แก้ข้อความ "${n.name}"`,
+      label: `แก้ข้อความ "${n.name}"`, mergeKey,
       do: () => { restoreSnap(el, after); n.text = spec.text; n.font = spec.family; refresh(); },
       undo: () => { restoreSnap(el, before); n.text = prevText; n.font = prevFont; refresh(); },
     });
@@ -331,5 +357,16 @@ export function useStyleActions({ scene, history, refresh, selection, setSelecti
     toast.info(`แปลงเป็นเส้นแล้ว ${made.length} ชิ้น${missing.size ? ` · ข้าม (ไม่มีไฟล์ฟอนต์): ${[...missing].join(", ")}` : ""} — Ctrl+Z ย้อนได้`);
   }, [scene, selection, editable, history, refresh, setSelection, toast]);
 
-  return { currentLook, setLook, eyedrop, replaceColor, readText, createText, updateText, findReplace, outlineTexts };
+  /** เปลี่ยนฟอนต์/ขนาด/ระยะ ฯลฯ ของข้อความหลายชิ้นพร้อมกัน (แผงตัวอักษร) = 1 ก้าวย้อน */
+  const setTextProps = useCallback((vids: string[], patch: Partial<TextSpec>, mergeKey?: string) => {
+    if (!scene) return;
+    const list = vids.filter((v) => scene.node(v)?.type === "text" && !scene.node(v)?.effLocked);
+    if (!list.length) return;
+    const mk = mergeKey ? `${mergeKey}:${list.join(",")}` : undefined;
+    history.batch(list.length > 1 ? `แก้ตัวอักษร ${list.length} ข้อความ` : "แก้ตัวอักษร", () => {
+      for (const v of list) { const cur = readText(v); if (cur) updateText(v, { ...cur, ...patch }); }
+    }, mk);
+  }, [scene, history, readText, updateText]);
+
+  return { currentLook, setLook, eyedrop, replaceColor, readText, createText, updateText, setTextProps, findReplace, outlineTexts };
 }

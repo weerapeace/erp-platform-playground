@@ -47,6 +47,8 @@ type Props = {
   /** สีสำหรับชิ้นที่จะวาดต่อ (โชว์/แก้ในหมวดสีตอนไม่ได้เลือกอะไร) */
   drawLook?: DrawLook;
   onDrawLook?: (l: DrawLook) => void;
+  /** เนื้อหมวดตัวอักษร (ฟอนต์/ขนาด/ระยะ — editor-view ประกอบให้ เพราะต้องรู้ว่ากำลังพิมพ์อยู่ไหม) */
+  characterBody?: React.ReactNode;
   pathEdit?: PathEdit | null;
   nodeSel?: string[];
   onNodeSel?: (keys: string[]) => void;
@@ -57,7 +59,7 @@ export const focusPropField = (field: "rotate" | "w") => window.dispatchEvent(ne
 
 const colorOf = (p: SceneItem["fill"]) => (p && p.kind === "color" ? p.v : p ? "ไล่สี" : null);
 
-export function PropSections({ scene, selection, missingFonts, rev, edit, style, onEditText, onFindReplace, paths, pathEdit, nodeSel = [], onNodeSel, onOutline, onTraceImage, drawLook, onDrawLook, tools }: Props) {
+export function PropSections({ scene, selection, missingFonts, rev, edit, style, onEditText, onFindReplace, paths, pathEdit, nodeSel = [], onNodeSel, onOutline, onTraceImage, drawLook, onDrawLook, characterBody, tools }: Props) {
   const brandSwatches = useBrandSwatches(!!style);
   const [pick, setPick] = useState<string | null>(null);
   const [replTo, setReplTo] = useState("#1C1C1B");
@@ -362,14 +364,14 @@ export function PropSections({ scene, selection, missingFonts, rev, edit, style,
     ),
     character: !style ? null : (
       <div className="space-y-2">
-        {node?.type === "text" ? (
+        {characterBody}
+        {node?.type === "text" && (
           <>
-            <div className="rounded-md bg-[#FAFAF8] px-2 py-1.5 text-[13px]" style={{ fontFamily: node.font ? `'${node.font}', sans-serif` : undefined }}>{(node.text ?? "").slice(0, 80) || "—"}</div>
-            <div className="text-[11px] text-[#8A8984]">ฟอนต์ {node.font ?? "—"}{node.font && missingFonts.has(node.font) ? " (ไม่มีในคลัง)" : ""}</div>
-            <Act icon="pencil" label="แก้ข้อความ / ฟอนต์ / ขนาด" onClick={() => onEditText?.(node.vid)} />
+            {node.font && missingFonts.has(node.font) && <div className="text-[11px] text-[#B26B00]">ฟอนต์ {node.font} ไม่มีในคลัง</div>}
+            <Act icon="pencil" label="พิมพ์แก้ข้อความบนผ้าใบ (ดับเบิลคลิก)" onClick={() => onEditText?.(node.vid)} />
             {onOutline && <More><Act icon="vector-bezier" label="แปลงเป็นเส้น (Ctrl+Shift+O)" onClick={onOutline} /></More>}
           </>
-        ) : <p className="text-[#8A8984]">เลือกข้อความเพื่อแก้ · กด T แล้วคลิกบนผ้าใบเพื่อพิมพ์ใหม่</p>}
+        )}
         <Act icon="search" label="ค้นหา-แทนที่ข้อความทั้งไฟล์" onClick={() => onFindReplace?.()} />
       </div>
     ),

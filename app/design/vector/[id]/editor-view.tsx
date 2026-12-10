@@ -60,8 +60,10 @@ import { ToolRail } from "@/components/vector-editor/tool-rail";
 import { PropSections, focusPropField } from "@/components/vector-editor/prop-sections";
 import { useEditActions } from "@/components/vector-editor/use-edit-actions";
 import { isAttached } from "@/lib/vector-editor/scene-edit";
-import { useStyleActions, type TextSpec } from "@/components/vector-editor/use-style-actions";
-import { FindReplaceModal, TextModal } from "@/components/vector-editor/text-modal";
+import { DEFAULT_TEXT, useStyleActions, type TextSpec } from "@/components/vector-editor/use-style-actions";
+import { FindReplaceModal } from "@/components/vector-editor/text-modal";
+import { CanvasTextEditor, type TextEditState } from "@/components/vector-editor/canvas-text-editor";
+import { CharacterControls, useFontOptions } from "@/components/vector-editor/character-controls";
 import { googleFontsPreviewHref, useFontLink } from "@/components/font-select";
 import { GOOGLE_THAI_FONTS } from "@/lib/brand-fonts-catalog";
 import { EditorDock, parseDockLayout, DEFAULT_DOCK, WindowMenuItems, type DockLayout, type PanelId } from "@/components/vector-editor/editor-dock";
@@ -281,9 +283,54 @@ export function VectorEditorView({ id }: { id: string }) {
   }, [rev, scene]);
   // ── สี/ลักษณะ/ข้อความ (เซสชัน 3b) ──
   const style = useStyleActions({ scene, history, refresh, selection, setSelection, isolate, toast, drawLook, setDrawLook });
-  const [textModal, setTextModal] = useState<{ at: { x: number; y: number } | null; vid: string | null; initial: TextSpec | null } | null>(null);
+  // พิมพ์ข้อความตรงบนผ้าใบ (แทนหน้าต่างพิมพ์ข้อความ · 2026-12-10)
+  const [textEdit, setTextEdit] = useState<TextEditState | null>(null);
+  const textEditRef = useRef<TextEditState | null>(null);
+  textEditRef.current = textEdit;
+  /** ค่าตัวอักษรสำหรับข้อความใหม่ (จำค่าที่ใช้ล่าสุด) */
+  const [nextText, setNextText] = useState<TextSpec>(DEFAULT_TEXT);
+  const [textView, setTextView] = useState<{ s: number; tx: number; ty: number } | null>(null);
+  const fontOpts = useFontOptions(fontsApi.fonts);
   const [findOpen, setFindOpen] = useState(false);
-  const onTextAt = (at: { x: number; y: number }, vid: string | null) => setTextModal({ at, vid, initial: vid ? style.readText(vid) : null });
+  // เปลี่ยนเครื่องมือระหว่างพิมพ์ = จบการพิมพ์ · ซูม/เลื่อนระหว่างพิมพ์ = กล่องพิมพ์ตามไป
+  useEffect(() => { if (textEditRef.current) finishText(); }, [tool]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!textEdit) return;
+    const id = window.setInterval(() => {
+      const v = canvasApi.current?.getView();
+      if (v) setTextView((o) => (o && o.s === v.s && o.tx === v.tx && o.ty === v.ty ? o : v));
+    }, 120);
+    return () => window.clearInterval(id);
+  }, [!!textEdit]); // eslint-disable-line react-hooks/exhaustive-deps
+  const finishText = () => {
+    const t = textEditRef.current;
+    if (!t) return;
+    textEditRef.current = null;
+    setTextEdit(null);
+    const spec = t.spec;
+    if (t.vid) { if (spec.text.trim() && JSON.stringify(spec) !== t.start) style.updateText(t.vid, spec); return; }
+    setNextText({ ...spec, text: "" });
+    if (!spec.text.trim()) return;
+    if (t.area && t.box) {
+      const fontDoc = spec.sizeMm / (scene?.mmPerUnit || 1);
+      const x = spec.anchor === "middle" ? (t.box[0] + t.box[2]) / 2 : spec.anchor === "end" ? t.box[2] : t.box[0];
+      style.createText({ x, y: t.box[1] + fontDoc * 0.9 }, spec, t.box[2] - t.box[0]);
+    } else style.createText(t.at, spec);
+  };
+  const onTextAt = (at: { x: number; y: number }, vid: string | null, box?: [number, number, number, number]) => {
+    if (textEditRef.current) { finishText(); return; }
+    if (!scene) return;
+    setTextView(canvasApi.current?.getView() ?? null);
+    if (vid) {
+      const spec = style.readText(vid);
+      if (!spec) return;
+      setSelection([vid]);
+      setTextEdit({ vid, at, box: scene.boxOfMany([vid]), area: !!scene.node(vid)?.el?.getAttribute("data-area-w"), spec, start: JSON.stringify(spec) });
+      return;
+    }
+    setSelection([]);
+    setTextEdit({ vid: null, at, box: box ?? null, area: !!box, spec: { ...nextText, text: "" }, start: "" });
+  };
   // ฟอนต์บนผ้าใบ: คลังบริษัท (ชื่อในคลัง = family) + ฟอนต์ไฟล์ที่จับคู่แทนไว้ + Google Fonts ไทยที่ไฟล์ใช้
   //   ดึงไฟล์พร้อมบัตรผ่านแล้วลงทะเบียนด้วยชื่อในไฟล์ (@font-face url ตรง ๆ ได้ 401 → ฟอนต์สำรอง · บั๊ก 2026-12-10)
   const brandFaces = useMemo(() => {
@@ -673,7 +720,15 @@ export function VectorEditorView({ id }: { id: string }) {
   })();
 
   const canvasEl = (
-    <div className="relative min-h-0 flex-1 overflow-hidden overscroll-none" style={BG_STYLE[bg]}>
+    <div className="relative min-h-0 flex-1 overflow-hidden overscroll-none" style={BG_STYLE[bg]}
+      onPointerDownCapture={(e) => {
+        // กำลังพิมพ์ข้อความ + คลิกนอกกล่อง = จบการพิมพ์ (คลิกนั้นไม่ทำอย่างอื่น)
+        if (textEditRef.current && !(e.target as HTMLElement).closest("textarea")) { e.stopPropagation(); e.preventDefault(); finishText(); }
+      }}>
+      {textEdit && scene && textView && (
+        <CanvasTextEditor edit={textEdit} view={textView} mmPerUnit={scene.mmPerUnit} famCss={fontOpts.famCss}
+          onText={(text) => setTextEdit((t) => (t ? { ...t, spec: { ...t.spec, text } } : t))} onDone={finishText} />
+      )}
       {scene ? (
         <VectorCanvas ref={canvasApi} scene={scene} rev={rev} selection={selection} hover={hover} tool={tool} isolate={isolate} wheelMode={wheelMode}
           darkBg={bg === "dark" || bg === "mid"} phone={phone} pageLabel={page?.name || `อาร์ตบอร์ด ${pageIdx + 1}`} markers={markers}
@@ -776,9 +831,23 @@ export function VectorEditorView({ id }: { id: string }) {
       onSolo={solo} onRename={rename} onMove={reorder} />
   ) : <p className="px-3 py-4 text-[12px] text-[#8A8984]">{state.phase === "error" ? "ไม่มีโครงสร้าง (เปิดได้แค่ภาพตัวอย่าง)" : "กำลังอ่านโครงสร้าง…"}</p>;
 
+  // หมวดตัวอักษร (แผงขวา): กำลังพิมพ์ → ใส่ให้ข้อความที่พิมพ์ · เลือกข้อความ → ใส่ให้ที่เลือก · ไม่เลือก → ค่าข้อความใหม่
+  const selTexts = scene ? selection.filter((v) => scene.node(v)?.type === "text") : [];
+  const charSpec: TextSpec = textEdit ? textEdit.spec : (selTexts.length ? style.readText(selTexts[0]) : null) ?? nextText;
+  const characterBody = canEdit && !file?.deleted_at ? (
+    <div className="space-y-1.5">
+      <p className="text-[11px] text-[#8A8984]">{textEdit ? "กำลังพิมพ์ — ปรับแล้วเห็นทันที · Esc = เสร็จ" : selTexts.length ? `ใช้กับข้อความที่เลือก (${selTexts.length})` : "ค่าสำหรับข้อความใหม่ · กด T แล้วคลิก (ข้อความจุด) หรือลาก (กล่องข้อความ) บนผ้าใบ"}</p>
+      <CharacterControls spec={charSpec} library={fontsApi.fonts} sample={charSpec.text}
+        onChange={(p, mk) => {
+          if (textEditRef.current) setTextEdit((t) => (t ? { ...t, spec: { ...t.spec, ...p } } : t));
+          else if (selTexts.length) style.setTextProps(selTexts, p, mk);
+          else setNextText((s) => ({ ...s, ...p }));
+        }} />
+    </div>
+  ) : null;
   const propsPanel = <PropSections scene={scene} selection={selection} missingFonts={unresolved} rev={rev} edit={canEdit && !file?.deleted_at ? edit : null}
     style={canEdit && !file?.deleted_at ? style : null}
-    paths={canEdit && !file?.deleted_at ? paths : null} pathEdit={pathEdit} nodeSel={nodeSel} onNodeSel={setNodeSel} onEditText={(vid) => setTextModal({ at: null, vid, initial: style.readText(vid) })} onFindReplace={() => setFindOpen(true)} onOutline={canEdit && !file?.deleted_at ? outlineSel : undefined} drawLook={drawLook} onDrawLook={setDrawLook} onTraceImage={tools.selImage ? () => { void trace.openFor(tools.selImage!, null); } : undefined} tools={canEdit && !file?.deleted_at ? tools : null} />;
+    paths={canEdit && !file?.deleted_at ? paths : null} pathEdit={pathEdit} nodeSel={nodeSel} onNodeSel={setNodeSel} onEditText={(vid) => { const b = scene?.boxOfMany([vid]); if (b) onTextAt({ x: b[0], y: b[3] }, vid); }} characterBody={characterBody} onFindReplace={() => setFindOpen(true)} onOutline={canEdit && !file?.deleted_at ? outlineSel : undefined} drawLook={drawLook} onDrawLook={setDrawLook} onTraceImage={tools.selImage ? () => { void trace.openFor(tools.selImage!, null); } : undefined} tools={canEdit && !file?.deleted_at ? tools : null} />;
 
   const pagesPanel = (
     <div className="space-y-0.5 px-1.5">
@@ -1027,8 +1096,6 @@ export function VectorEditorView({ id }: { id: string }) {
         {file && <FileActivityModal open={activityOpen} phone={phone} onClose={() => setActivityOpen(false)} fileId={file.id} fileName={file.name} />}
         {file && <ApprovalModal open={approvalOpen} phone={phone} onClose={() => setApprovalOpen(false)} fileId={file.id} fileName={file.name} versionId={current?.id ?? null} canEdit={canEdit && !file.deleted_at} makeMockup={makeMockup}
           onChanged={() => { void getVectorFile(file.id).then(setFile).catch(() => {}); }} />}
-        <TextModal open={!!textModal} phone={phone} onClose={() => setTextModal(null)} initial={textModal?.initial ?? null} library={fontsApi.fonts}
-          onSave={(spec) => { if (!textModal) return; if (textModal.vid) style.updateText(textModal.vid, spec); else if (textModal.at) style.createText(textModal.at, spec); }} />
         <FindReplaceModal open={findOpen} phone={phone} onClose={() => setFindOpen(false)} onRun={style.findReplace} />
         {doc && notInLibrary.length > 0 && (
           <MissingFontModal open={!!fontModal} onClose={() => setFontModal(null)} phone={phone} missing={notInLibrary} fontMap={fontMap}

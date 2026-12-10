@@ -55,14 +55,14 @@ export class CommandHistory {
     this.emit();
   }
   /** หลายคำสั่งใน fn รวมเป็นก้าวเดียว (ย้อนกลับเรียงจากหลังไปหน้า) */
-  batch(label: string, fn: () => void): void {
+  batch(label: string, fn: () => void, mergeKey?: string): void {
     if (this.batching) { fn(); return; }
     const list: Command[] = [];
     this.batching = list;
     try { fn(); } finally { this.batching = null; }
     if (!list.length) return;
-    if (list.length === 1) { this.record({ ...list[0], label }); return; }
-    this.record({ label, do: () => list.forEach((c) => c.do()), undo: () => [...list].reverse().forEach((c) => c.undo()) });
+    if (list.length === 1) { this.record({ ...list[0], label, mergeKey: mergeKey ?? list[0].mergeKey }); return; }
+    this.record({ label, mergeKey, do: () => list.forEach((c) => c.do()), undo: () => [...list].reverse().forEach((c) => c.undo()) });
   }
   undo(): Command | null {
     const e = this.done.pop();
