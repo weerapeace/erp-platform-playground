@@ -6,6 +6,7 @@
  */
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
+import { GlyphTile } from "./part-style-glyph";
 import { SkuPicker } from "@/components/pickers";
 import { RackContents, type BinOps, type StockInfo } from "./rack-contents";
 import { SectionJumpNav, useSectionSpy, type JumpSection } from "@/components/section-jump-nav";
@@ -16,6 +17,7 @@ const HOME_SECS: JumpSection[] = [
   { id: "whs-tpl", label: "เทมเพลต", tone: "blue" },
   { id: "whs-lib", label: "คลังวัตถุ", tone: "violet" },
   { id: "whs-light", label: "ไฟ", tone: "amber" },
+  { id: "whs-open", label: "ประตู·หน้าต่าง", tone: "rose" },
   { id: "whs-struct", label: "โครงอาคาร", tone: "slate" },
   { id: "whs-add", label: "ชั้นวาง/โซน", tone: "teal" },
   { id: "whs-row", label: "เพิ่มเป็นแถว", tone: "indigo" },
@@ -669,7 +671,8 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
         {(rack || (!zone && multi.length < 2)) && <div id="whs-tpl" className="scroll-mt-14"><TemplatesCard templates={templates} api={api} rack={rack ?? null} /></div>}
         {!rack && !zone && multi.length < 2 && <div id="whs-lib" className="scroll-mt-14"><LibraryCard api={api} count={tree.items.filter((x) => x.floor_id === floor.id && !ITEM_DEF[x.kind]?.light).length} /></div>}
         {!rack && !zone && multi.length < 2 && <div id="whs-light" className="scroll-mt-14"><LibraryCard api={api} lights count={tree.items.filter((x) => x.floor_id === floor.id && !!ITEM_DEF[x.kind]?.light).length} /></div>}
-        {!rack && !zone && multi.length < 2 && <div id="whs-struct" className="scroll-mt-14"><StructureCard api={api} count={tree.parts.filter((x) => x.floor_id === floor.id).length} /></div>}
+        {!rack && !zone && multi.length < 2 && <div id="whs-open" className="scroll-mt-14"><OpeningsCard api={api} count={tree.parts.filter((x) => x.floor_id === floor.id && (x.kind === "door" || x.kind === "window")).length} /></div>}
+        {!rack && !zone && multi.length < 2 && <div id="whs-struct" className="scroll-mt-14"><StructureCard api={api} count={tree.parts.filter((x) => x.floor_id === floor.id && x.kind !== "gap").length} /></div>}
         {zone && zone.kind === "paint" && (() => {
           const group = samePaintZone(zone, tree.zones, stockZones, zoneColors);
           const area = Math.round(group.reduce((s, z) => s + z.width * z.depth, 0) * 10) / 10;
@@ -920,32 +923,53 @@ function StructureCard({ api, count }: { api: EditApi; count: number }) {
   return (
     <div className={card}>
       <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-800"><Icon name="wall" />โครงอาคาร</div>
-      <p className="mb-2 text-xs text-slate-500">กดแล้วของติดเมาส์ (หรือกดค้างลากออกมา) → เลื่อนไปที่ผนัง ประตู/หน้าต่างดูดติดผนังเอง → คลิกวาง · R หมุน · Shift วางต่อ · ชั้นวางวางทับผนัง/เสา/บันได/ที่เปิดประตูไม่ได้{count ? ` · มีแล้ว ${count} ชิ้น` : ""}</p>
-      <div className="grid grid-cols-3 gap-2">
-        {(["wall", "column", "stairs"] as WhPartKind[]).map((k) => (
-          <button key={k} type="button" className={`${btn} select-none px-1 ${api.held === `part:${k}` ? heldCls : ""}`} onClick={() => api.hold({ kind: "part", key: k })} {...dragHold(api, { kind: "part", key: k })} aria-pressed={api.held === `part:${k}`}><Icon name={PART_ICON[k]} />{PART_KIND_LABEL[k]}</button>
-        ))}
+      <p className="mb-2 text-xs text-slate-500">แตะ (หรือกดค้างลากออกมา) → คลิกวาง · R หมุน · Shift วางต่อ · ชั้นวางวางทับผนัง/เสา/บันไดไม่ได้{count ? ` · มีแล้ว ${count} ชิ้น` : ""}</p>
+      <div className={TILE_GRID}>
+        {(["wall", "column", "stairs"] as WhPartKind[]).map((k) => {
+          const h: HoldSpec = { kind: "part", key: k };
+          return <GlyphTile key={k} glyph={k} label={PART_KIND_LABEL[k]} on={api.held === holdKey(h)} onClick={() => api.hold(h)} extra={dragHold(api, h)} title={`หยิบ${PART_KIND_LABEL[k]}ไปวาง`} />;
+        })}
       </div>
-      {(["door", "window"] as const).map((k) => (
-        <div key={k} className="mt-2">
-          <div className="mb-1 flex items-center gap-1 text-xs font-medium text-slate-600"><Icon name={PART_ICON[k]} size={14} />{PART_KIND_LABEL[k]}</div>
-          <div className="grid grid-cols-3 gap-1.5">
-            {PART_STYLES[k].map((st) => {
-              const h: HoldSpec = { kind: "part", key: k, style: st.key }, on = api.held === holdKey(h);
-              return <button key={st.key} type="button" className={`${btn} h-auto min-h-8 select-none px-1 py-1 text-[11px] leading-tight ${on ? heldCls : ""}`} onClick={() => api.hold(h)} {...dragHold(api, h)} aria-pressed={on} title={`หยิบ${st.label}ไปวางบนผนัง (กว้าง ${st.w} ม.)`}>{st.label}</button>;
-            })}
-          </div>
-        </div>
-      ))}
-      <div className="mt-2">
-        <div className="mb-1 text-xs font-medium text-slate-600">ผนังที่วาดด้วยเครื่องมือ &quot;วาดผนัง&quot; (W)</div>
-        <div className="grid grid-cols-3 gap-1.5">
-          {PART_STYLES.wall.map((st) => (
-            <button key={st.key} type="button" className={`${btn} h-8 px-1 text-[11px] ${api.wallStyle === st.key ? "border-blue-400 bg-blue-50 text-blue-700" : ""}`} onClick={() => api.setWallStyle(st.key)} aria-pressed={api.wallStyle === st.key}>{st.label}</button>
+      <p className="mt-1.5 text-[11px] text-slate-400">ประตู · หน้าต่าง · แบบผนังกระจก อยู่การ์ด &quot;ประตู·หน้าต่าง&quot;</p>
+    </div>
+  );
+}
+
+const TILE_GRID = "grid grid-cols-3 gap-1.5 sm:grid-cols-4 lg:grid-cols-3";
+/** ประตู · หน้าต่าง · แบบผนังที่วาด (แยกจากโครงอาคาร แบบการ์ด "ไฟ" · เจ้าของเลือก 2026-12-10) */
+function OpeningsCard({ api, count }: { api: EditApi; count: number }) {
+  const [open, setOpen] = useState(true);
+  return (
+    <div className={card}>
+      <button type="button" className="flex w-full items-center justify-between text-left" onClick={() => setOpen(!open)}>
+        <span className="flex items-center gap-1.5 text-sm font-semibold text-slate-800"><Icon name="door" />ประตู · หน้าต่าง{count ? <span className="text-xs font-normal text-slate-500"> · ในชั้นนี้ {count} ชิ้น</span> : null}</span>
+        <Icon name={open ? "chevron-up" : "chevron-down"} />
+      </button>
+      {open && (
+        <>
+          <p className="mb-1 text-xs text-slate-500">แตะ (หรือกดค้างลากออกมา) → เลื่อนไปที่ผนัง ดูดติดเอง → คลิกวาง · Shift วางต่อ</p>
+          {(["door", "window"] as const).map((k) => (
+            <div key={k} className="mt-2">
+              <div className="mb-1 flex items-center gap-1 text-xs font-medium text-slate-600"><Icon name={PART_ICON[k]} size={14} />{PART_KIND_LABEL[k]}</div>
+              <div className={TILE_GRID}>
+                {PART_STYLES[k].map((st) => {
+                  const h: HoldSpec = { kind: "part", key: k, style: st.key };
+                  return <GlyphTile key={st.key} glyph={`${k}:${st.key}`} label={st.short} on={api.held === holdKey(h)} onClick={() => api.hold(h)} extra={dragHold(api, h)} title={`หยิบ${st.label}ไปวางบนผนัง (กว้าง ${st.w} ม.)`} />;
+                })}
+              </div>
+            </div>
           ))}
-        </div>
-        <p className="mt-1 text-[11px] text-slate-400">ผนังรอบตึกเป็นผนังทึบเสมอ · ทำห้องกระจก = วาดผนังกระจกครึ่งบน 4 ด้าน แล้ววางประตูกระจก · เปลี่ยนแบบทีหลังได้ที่แผงแก้ผนัง</p>
-      </div>
+          <div className="mt-2">
+            <div className="mb-1 flex items-center gap-1 text-xs font-medium text-slate-600"><Icon name="wall" size={14} />แบบผนังที่วาด (W)</div>
+            <div className={TILE_GRID}>
+              {PART_STYLES.wall.map((st) => (
+                <GlyphTile key={st.key} glyph={`wall:${st.key}`} label={st.short} on={api.wallStyle === st.key} onClick={() => api.setWallStyle(st.key)} title={`วาดผนัง${st.label}`} />
+              ))}
+            </div>
+            <p className="mt-1 text-[11px] text-slate-400">ผนังรอบตึกทึบเสมอ · ห้องกระจก = วาดผนังกระจกครึ่งบน แล้ววางประตูกระจก</p>
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -965,10 +989,10 @@ function PartCard({ part, api, head, snap, fullWalls, onFullWalls, windowCount =
         return (
           <div className="mt-1">
             <div className="mb-1 text-xs font-medium text-slate-600">แบบ{PART_KIND_LABEL[kind]}</div>
-            <div className="flex flex-wrap gap-1">
+            <div className={TILE_GRID}>
               {PART_STYLES[kind].map((st) => (
-                <button key={st.key} type="button" className={`${btn} h-7 px-2 text-xs ${cur === st.key ? "border-blue-400 bg-blue-50 text-blue-700" : ""}`} aria-pressed={cur === st.key}
-                  onClick={() => cur !== st.key && api.updatePart(part.id, kind === "window" ? { style: st.key, sill_h: st.sill, height: st.h } : kind === "door" ? { style: st.key, height: st.h } : { style: st.key }, `เปลี่ยนเป็น${st.label}`)}>{st.label}</button>
+                <GlyphTile key={st.key} glyph={`${kind}:${st.key}`} label={st.short} on={cur === st.key} title={st.label}
+                  onClick={() => cur !== st.key && api.updatePart(part.id, kind === "window" ? { style: st.key, sill_h: st.sill, height: st.h } : kind === "door" ? { style: st.key, height: st.h } : { style: st.key }, `เปลี่ยนเป็น${st.label}`)} />
               ))}
             </div>
             {kind !== "wall" && <p className="mt-0.5 text-[11px] text-slate-400">เปลี่ยนแบบ = ความสูงเปลี่ยนเป็นค่าตั้งต้นของแบบนั้น (ความกว้างเท่าเดิม · ย้อนได้ Ctrl+Z)</p>}

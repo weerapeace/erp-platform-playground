@@ -50,23 +50,23 @@ export type WhFloorPart = { id: string; floor_id: string; kind: WhPartKind; labe
 /** แบบของหน้าต่าง/ประตู/ผนัง (เจ้าของเลือก 2026-12-10) · ค่าเริ่ม = ตัวแรก · w/sill/h = ขนาดตั้งต้นเมื่อเลือกแบบนี้ */
 export const PART_STYLES = {
   window: [
-    { key: "sliding", label: "บานเลื่อน", w: 1.2, sill: 0.8, h: 1.2 },
-    { key: "awning", label: "บานกระทุ้ง", w: 0.8, sill: 1.0, h: 0.8 },
-    { key: "strip", label: "ช่องแสงยาว", w: 3, sill: 2.0, h: 0.5 },
-    { key: "louver", label: "บานเกล็ด", w: 0.8, sill: 1.0, h: 1.0 },
-    { key: "picture", label: "กระจกบานใหญ่", w: 2.4, sill: 0.2, h: 2.2 },
+    { key: "sliding", label: "บานเลื่อน", short: "บานเลื่อน", w: 1.2, sill: 0.8, h: 1.2 },
+    { key: "awning", label: "บานกระทุ้ง", short: "บานกระทุ้ง", w: 0.8, sill: 1.0, h: 0.8 },
+    { key: "strip", label: "ช่องแสงยาว", short: "ช่องแสงยาว", w: 3, sill: 2.0, h: 0.5 },
+    { key: "louver", label: "บานเกล็ด", short: "บานเกล็ด", w: 0.8, sill: 1.0, h: 1.0 },
+    { key: "picture", label: "กระจกบานใหญ่", short: "กระจกใหญ่", w: 2.4, sill: 0.2, h: 2.2 },
   ],
   door: [
-    { key: "hinged", label: "บานเปิด", w: 1, sill: 0, h: 2.1 },
-    { key: "roller", label: "ประตูม้วนเหล็ก", w: 3, sill: 0, h: 2.8 },
-    { key: "glass", label: "ประตูกระจก", w: 1.6, sill: 0, h: 2.1 },
-    { key: "steel_hinged", label: "เหล็กบานพับ", w: 1, sill: 0, h: 2.1 },
-    { key: "steel_sliding", label: "เหล็กบานเลื่อน", w: 2.4, sill: 0, h: 2.4 },
+    { key: "hinged", label: "บานเปิด", short: "บานเปิด", w: 1, sill: 0, h: 2.1 },
+    { key: "roller", label: "ประตูม้วนเหล็ก", short: "ม้วนเหล็ก", w: 3, sill: 0, h: 2.8 },
+    { key: "glass", label: "ประตูกระจก", short: "กระจก", w: 1.6, sill: 0, h: 2.1 },
+    { key: "steel_hinged", label: "เหล็กบานพับ", short: "เหล็กบานพับ", w: 1, sill: 0, h: 2.1 },
+    { key: "steel_sliding", label: "เหล็กบานเลื่อน", short: "เหล็กเลื่อน", w: 2.4, sill: 0, h: 2.4 },
   ],
   wall: [
-    { key: "solid", label: "ทึบ", w: 3, sill: 0, h: 0 },
-    { key: "glass", label: "กระจกเต็ม", w: 3, sill: 0, h: 0 },
-    { key: "half_glass", label: "กระจกครึ่งบน", w: 3, sill: 0, h: 0 },
+    { key: "solid", label: "ทึบ", short: "ทึบ", w: 3, sill: 0, h: 0 },
+    { key: "glass", label: "กระจกเต็ม", short: "กระจกเต็ม", w: 3, sill: 0, h: 0 },
+    { key: "half_glass", label: "กระจกครึ่งบน", short: "กระจกครึ่งบน", w: 3, sill: 0, h: 0 },
   ],
 } as const;
 export type StyledKind = keyof typeof PART_STYLES;
