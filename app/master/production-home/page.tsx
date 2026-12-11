@@ -3,7 +3,8 @@
 /**
  * แดชบอร์ดผลิต (ตัวใหม่ · หน้าแรกแอปผลิต) — เจ้าของเลือกจาก widget 2026-12-10
  *   ส่วนแรก: เทียบใบสั่งผลิต ↔ ใบสั่งขาย เฉพาะงานแบรนด์ลูกค้า (ต้องตรงกันเป๊ะ) + จัดการได้ในหน้านี้
- *   ส่วนต่อไป (งานเลยกำหนด / กำลังผลิต / รอส่ง) = การ์ดว่างไว้ทำรอบหน้า
+ *   รอบ 4 (2026-12-11): ลำดับ ชื่อหน้า → แถบวันนี้ → เมนูลัด → ปฏิทิน → การ์ด 2 หมวด (ต้องจัดการ / ไม่ต้องจัดการ · lib/prod-home-piles) → ตาราง
+ *     การ์ดรวมกองจากตัวคิดเทียบใบ (so:*) + กองไม่เรียบร้อย (iss:*) · ลูกศรเทียบวันก่อน (/api/mo/pile-daily) · คนรับผิดชอบกอง (แอดมินตั้ง ui_config admin_prod_pile_owners)
  *
  * ข้อมูล: GET/POST /api/mo/so-match (กติกา lib/mo-so-match.ts)
  * ของกลาง: StatFilterCards (การ์ดกดกรอง) · DataTable (ตาราง↔การ์ด · ติ๊กหลายแถว · แถบทำหลายรายการ) · ERPModal · ConfirmDialog
@@ -12,7 +13,7 @@
  *          · SoOrderDrawer (กดเลขใบสั่งขาย = ลิ้นชักดูสถานะใบ · มือถือเต็มจอ) · การ์ด "ใบสั่งขายค้าง" (GET /api/so-orders?status=confirmed · เรียงวันส่ง)
  * แดชบอร์ดเก่า /master/production-dashboard ยังอยู่ (ซ่อนจากเมนู — กู้คืนได้)
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { DataTable, type BulkAction, type RowAction } from "@/components/data-table";
 import { StatFilterCards, type StatFilterCard } from "@/components/stat-filter-cards";
@@ -27,7 +28,12 @@ import { useViewportLayout } from "@/components/device-view";
 import { ShortcutBar } from "@/components/shortcut-bar";
 import { SoOrderDrawer } from "@/components/so-order-drawer";
 import { IssuesButton, IssuesPanel, useMoIssues } from "./issues-panel";
-import { ProdCalendar } from "./prod-calendar";
+import { ProdCalendar, TodayBar, useProdCal, type ProdCalendarHandle } from "./prod-calendar";
+import { PileOwnersModal } from "./pile-owners";
+import { HoverImage } from "@/components/hover-image";
+import { useAuth } from "@/components/auth";
+import type { IssueItem, IssuePile } from "@/lib/mo-issues";
+import { buildPileCards, mergePileCounts, parsePileOwners, pileDelta, prodPileLabel, type PileCard, type PileCounts, type PileKey, type PileOwners } from "@/lib/prod-home-piles";
 import type { ShortcutItem } from "@/lib/shortcut-bar";
 import { PRODUCTION_SHORTCUTS } from "@/lib/shortcut-scopes";
 import { apiFetch } from "@/lib/api";
@@ -72,7 +78,11 @@ export default function ProductionHomePage() {
   const [data, setData] = useState<Resp | null>(null);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
-  const [pile, setPile] = useState<string>("todo");
+  /** การ์ดที่เลือก: "todo" = ทุกกองเทียบใบที่ต้องจัดการ · so:* = ตารางเทียบใบ · iss:* = ตารางกองไม่เรียบร้อย · ignored */
+  const [pileKey, setPileKey] = useState<PileKey | "todo">("todo");
+  const pile: string = pileKey === "todo" ? "todo" : pileKey === "ignored" ? "ignored" : pileKey.startsWith("so:") ? pileKey.slice(3) : "__iss";
+  const issPile: IssuePile | null = pileKey.startsWith("iss:") ? (pileKey.slice(4) as IssuePile) : null;
+  const setPile = (p: string) => setPileKey(p === "todo" ? "todo" : p === "ignored" ? "ignored" : (`so:${p}` as PileKey));
   const [resetKey, setResetKey] = useState(0);
   const [busy, setBusy] = useState(false);
   // ป๊อป
@@ -130,7 +140,9 @@ export default function ProductionHomePage() {
   useEffect(() => { void load(); }, [load]);
   const issues = useMoIssues();
   const [issuesOpen, setIssuesOpen] = useState(false);
-  const reload = useCallback(() => { setResetKey((k) => k + 1); void load(true); void issues.reload(); void loadPending(); }, [load, issues.reload, loadPending]);
+  const cal = useProdCal();
+  const calRef = useRef<ProdCalendarHandle>(null);
+  const reload = useCallback(() => { setResetKey((k) => k + 1); void load(true); void issues.reload(); void loadPending(); void cal.load(); }, [load, issues.reload, loadPending, cal.load]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const rows: ViewRow[] = useMemo(() => (data?.rows ?? []).map((r) => {
     const so = r.so_order_no ? `${r.so_order_no}` : "";
@@ -148,13 +160,50 @@ export default function ProductionHomePage() {
   }), [data, t]);
 
   const shown = useMemo(() => pile === "todo" ? rows.filter((r) => TODO.includes(r.pile)) : rows.filter((r) => r.pile === pile), [rows, pile]);
-  const counts = data?.counts;
-  const cards: StatFilterCard[] = useMemo(() => [
-    { key: "todo", label: t("ต้องแก้ทั้งหมด", "Needs action"), value: counts ? TODO.reduce((s, p) => s + counts[p], 0) : null, tone: "danger", keep: true, icon: <Icon name="warning" /> },
-    ...(["noso", "nomo", "qty", "nobrand", "broken", "shipped", "ok", "ignored"] as MatchPile[]).map((p) => ({
-      key: p, label: pileLabel(p, t), value: counts?.[p] ?? null, tone: TONE[p], keep: p === "ok" || p === "broken",
-    })),
-  ], [counts, t]);
+  // ── การ์ด 2 หมวด (รอบ 4) ─────────────────────────────
+  const { user, can: canPerm, permsReady } = useAuth();
+  const isAdmin = permsReady && canPerm("admin.users" as Parameters<typeof canPerm>[0]);
+  const pileCounts: PileCounts | null = useMemo(() => mergePileCounts(data?.counts, issues.data?.counts, issues.data?.ignored_counts), [data, issues.data]);
+  const [daily, setDaily] = useState<{ prev: { day: string; counts: PileCounts } | null; owners: PileOwners } | null>(null);
+  const loadDaily = useCallback(async () => {
+    try { const r = await apiFetch("/api/mo/pile-daily"); const j = await r.json(); setDaily({ prev: j.prev ?? null, owners: parsePileOwners(j.owners) }); } catch { /* ลูกศร/ชื่อคนไม่ขึ้น ไม่เป็นไร */ }
+  }, []);
+  useEffect(() => { const id = setTimeout(() => void loadDaily(), 900); return () => clearTimeout(id); }, [loadDaily]);
+  // จดยอดของวันนี้ (ค่าล่าสุด) — ครั้งเดียวต่อการเปิดหน้า หลังตัวเลขครบ
+  const recorded = useRef(false);
+  useEffect(() => {
+    if (!pileCounts || recorded.current) return;
+    recorded.current = true;
+    void apiFetch("/api/mo/pile-daily", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ counts: pileCounts }) }).catch(() => undefined);
+  }, [pileCounts]);
+  const [mineOnly, setMineOnly] = useState(false);
+  const [showCalm, setShowCalm] = useState(false);
+  const [ownersOpen, setOwnersOpen] = useState(false);
+  const owners = daily?.owners ?? {};
+  const hasMine = !!user && Object.values(owners).some((o) => o?.id === user.id);
+  const groups = useMemo(() => buildPileCards(pileCounts, { owners, mineId: mineOnly && user ? user.id : null }), [pileCounts, owners, mineOnly, user]);
+  const months = issues.data?.settings?.months ?? 4;
+  const toCard = useCallback((c: PileCard, calm: boolean): StatFilterCard => {
+    const d = pileDelta(c.count, daily?.prev?.counts?.[c.key]);
+    const owner = owners[c.key]?.name;
+    const arrow = d == null || d === 0 ? null : <span className={(calm ? d < 0 : d > 0) ? "text-rose-600" : "text-emerald-600"}>{d > 0 ? "▲" : "▼"}{Math.abs(d)}</span>;
+    const label = c.key === "iss:stale_none" ? t(`ค้างเกิน ${months} เดือน ยังไม่ส่ง`, `Over ${months} months, nothing delivered`) : prodPileLabel(c.key, t);
+    return {
+      key: c.key, label, value: pileCounts ? c.count : null, tone: c.tone, keep: true,
+      hint: (arrow || owner) ? <span className="inline-flex flex-wrap items-center gap-x-1.5">{arrow}{arrow && daily?.prev ? <span className="text-slate-400">{t("จากเมื่อวาน", "vs yesterday")}</span> : null}{owner ? <span className="text-slate-500 inline-flex items-center gap-0.5"><Icon value="i:user" />{owner}</span> : null}</span> : undefined,
+    };
+  }, [daily, owners, pileCounts, months, t]);
+  const actionCards = useMemo(() => groups.action.map((c) => toCard(c, false)), [groups, toCard]);
+  const calmCards = useMemo(() => groups.calm.map((c) => toCard(c, true)), [groups, toCard]);
+  const pickCard = (k: string) => { setPileKey((cur) => (cur === k ? "todo" : (k as PileKey))); setResetKey((x) => x + 1); };
+  // ตารางกองไม่เรียบร้อย (กดการ์ด iss:*)
+  type IssRow = IssueItem & { id: string; product: string; qty_text: string; age_text: string };
+  const issRows: IssRow[] = useMemo(() => (issPile ? (issues.data?.items ?? []).filter((i) => i.pile === issPile && !i.ignored) : []).map((i) => ({
+    ...i, id: i.key, product: [i.sku, i.name].filter(Boolean).join(" · "),
+    qty_text: `${t("ผลิต", "Made")} ${fmt(i.qty)} · ${t("ขาย/ส่ง", "Sold")} ${fmt(i.sold)}`,
+    age_text: t(`${i.age_days} วัน`, `${i.age_days} days`),
+  })), [issPile, issues.data, t]);
+  const [issFocus, setIssFocus] = useState<IssuePile | null>(null);
 
   const canAct = !!data?.can_act;
 
@@ -336,7 +385,13 @@ export default function ProductionHomePage() {
         </div>
       </div>
 
+      {/* แถบวันนี้ 1 บรรทัด → กดแล้วไปปฏิทินวันนั้น */}
+      <TodayBar data={cal.data} onGo={(target) => calRef.current?.focus(target)} />
+
       <ShortcutBar scope="production" appKey="production" defaults={SHORTCUT_DEFAULTS} badges={badges} />
+
+      {/* ปฏิทินงานผลิต — ส่งลูกค้า · ใบผลิตต้องเสร็จ · ช่างส่งคืน · เลยกำหนด · พับได้ · หน้าต่างลอย "ยังไม่มีวัน" */}
+      <ProdCalendar ref={calRef} data={cal.data} load={cal.load} onOpenMo={(id) => setStatusMoId(id)} onOpenSo={(id) => setSoId(id)} />
 
       {/* ใบสั่งขายค้าง — กดแล้วโชว์รายการ เรียงวันส่งลูกค้า ใกล้กำหนดก่อน ไม่มีกำหนดไว้ท้าย · กดเลข = ลิ้นชักใบสั่งขาย */}
       <button type="button" onClick={() => setShowPending((v) => !v)} aria-expanded={showPending}
@@ -370,8 +425,61 @@ export default function ProductionHomePage() {
         />
       )}
 
-      <StatFilterCards cards={cards} value={pile} onChange={(k) => { setPile(k); setResetKey((x) => x + 1); }} compact={isPhone} />
+      {/* การ์ด 2 หมวด — ต้องจัดการ (เรียงความด่วน · ซ่อนกอง 0) / ไม่ต้องจัดการ (พับไว้) · กดการ์ด = ตารางกองนั้น · กดซ้ำ = กลับทั้งหมด */}
+      <section className="space-y-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="text-sm font-semibold text-slate-800 inline-flex items-center gap-1"><Icon name="warning" />{t("ต้องจัดการ", "Needs action")}</h2>
+          {pileKey !== "todo" && <button type="button" onClick={() => pickCard(pileKey)} className="text-xs text-blue-700 underline">{t("ดูทั้งหมด", "Show all")}</button>}
+          <div className="ml-auto flex items-center gap-2">
+            {hasMine && (
+              <label className="inline-flex items-center gap-1 text-xs text-slate-600"><input type="checkbox" checked={mineOnly} onChange={(e) => setMineOnly(e.target.checked)} />{t("กองของฉัน", "My piles")}</label>
+            )}
+            {isAdmin && (
+              <button type="button" onClick={() => setOwnersOpen(true)} className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs hover:bg-slate-50"><Icon value="i:user" />{t("ตั้งคนรับผิดชอบ", "Set owners")}</button>
+            )}
+          </div>
+        </div>
+        {pileCounts && !actionCards.length
+          ? <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{mineOnly ? t("กองของคุณเรียบร้อยหมดแล้ว", "Your piles are all clear") : t("เยี่ยม — ไม่มีอะไรต้องจัดการ", "All clear — nothing needs action")}</div>
+          : <StatFilterCards cards={actionCards} value={pileKey} onChange={pickCard} compact={isPhone} showZero />}
+        <button type="button" onClick={() => setShowCalm((v) => !v)} aria-expanded={showCalm} className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-700">
+          <Icon name={showCalm ? "chevron-down" : "chevron-right"} />{t("ไม่ต้องจัดการ", "No action needed")}
+          {pileCounts && <span className="text-slate-400">· {groups.calm.reduce((a, c) => a + c.count, 0).toLocaleString("th-TH")}</span>}
+        </button>
+        {showCalm && <StatFilterCards cards={calmCards} value={pileKey} onChange={pickCard} compact={isPhone} showZero />}
+      </section>
 
+      {issPile ? (
+        <div className="space-y-2">
+        <div className="flex justify-end"><button type="button" onClick={() => { setIssFocus(issPile); setIssuesOpen(true); }} className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-3 py-1.5 text-xs text-white hover:bg-slate-700">{t("จัดการกองนี้ (ปิด/ยกเลิก/เลื่อนวัน/ปิดเตือน)", "Manage this pile (close / cancel / move date / mute)")}</button></div>
+        <DataTable<IssRow>
+          tableId="production-home-issue-pile"
+          data={issRows}
+          columns={[
+            { accessorKey: "mo_no", header: t("ใบสั่งผลิต", "Production order"), size: 150,
+              cell: ({ row }) => <button type="button" onClick={(e) => { e.stopPropagation(); setStatusMoId(row.original.mo_id); }} className="font-mono text-xs text-blue-700 underline decoration-dotted underline-offset-2">{row.original.mo_no}</button> },
+            { accessorKey: "product", header: t("สินค้า", "Product"), size: 300,
+              cell: ({ row }) => <div className="flex items-center gap-2 min-w-0"><HoverImage url={row.original.image_url ?? null} size={32} previewSize={240} caption={row.original.product} fallback={<Icon value="i:photo" className="text-slate-300" />} /><div className="min-w-0"><div className="font-mono text-xs text-slate-500">{row.original.sku}</div><div className="truncate">{row.original.name}</div></div></div> },
+            { accessorKey: "qty_text", header: t("จำนวน", "Quantity"), size: 180 },
+            { accessorKey: "due_date", header: t("กำหนดส่ง", "Due"), size: 110, cell: ({ row }) => row.original.due_date ?? "—" },
+            { accessorKey: "age_text", header: t("อายุใบ", "Age"), size: 90 },
+            ...(issPile === "dup" ? [{ accessorKey: "dup_with", header: t("ซ้ำกับ", "Duplicate of"), size: 200, cell: ({ row }: { row: { original: IssRow } }) => (row.original.dup_with ?? []).join(", ") || "—" }] as ColumnDef<IssRow>[] : []),
+          ]}
+          loading={!issues.data}
+          error={issues.data?.error ?? undefined}
+          onRetry={() => void issues.reload()}
+          emptyMessage={t("ไม่มีรายการในกองนี้", "Nothing in this pile")}
+          searchPlaceholder={t("ค้นเลขใบ / รหัส", "Search order / code")}
+          searchableKeys={["mo_no", "product"]}
+          onRowClick={(r) => setStatusMoId(r.mo_id)}
+          enableCards
+          defaultViewMode={isPhone ? "cards" : "table"}
+          cardConfig={{ primary: "mo_no", subtitle: "product", lines: ["qty_text", "due_date", "age_text"], layout: "compact", columns: isPhone ? "1" : "auto" }}
+          exportFilename={`production-issues-${issPile}`}
+          pageSize={50}
+        />
+        </div>
+      ) : (
       <DataTable<ViewRow>
         tableId="production-home-mo-so"
         data={shown}
@@ -394,15 +502,8 @@ export default function ProductionHomePage() {
         exportFilename="mo-so-match"
         pageSize={50}
       />
+      )}
 
-      {/* ปฏิทินงานผลิต (รอบ 3) — ส่งลูกค้า · ใบผลิตต้องเสร็จ · ช่างส่งคืน · เลยกำหนด */}
-      <ProdCalendar onOpenMo={(id) => setStatusMoId(id)} onOpenSo={(id) => setSoId(id)} />
-
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-        {[t("งานเลยกำหนด", "Overdue jobs"), t("กำลังผลิต", "In production"), t("รอส่ง", "Waiting to ship")].map((x) => (
-          <div key={x} className="border border-dashed border-slate-300 rounded-lg p-3 text-xs text-slate-400">{x} · {t("ทำรอบหน้า", "Coming next")}</div>
-        ))}
-      </div>
 
       {/* ผูกใบสั่งขาย (1 ใบ หรือหลายใบเข้าใบเดียวกัน) */}
       <ERPModal open={!!linkRows} onClose={() => setLinkRows(null)} title={t("ผูกใบสั่งขาย", "Link sales order")} size="lg" loading={busy}
@@ -465,8 +566,9 @@ export default function ProductionHomePage() {
       </ERPModal>
 
       <SoOrderDrawer orderId={soId} onClose={() => setSoId(null)} onChanged={reload} />
-      <IssuesPanel open={issuesOpen} onClose={() => setIssuesOpen(false)} data={issues.data} reload={issues.reload} soCounts={data?.counts ?? null}
-        onPickSoPile={(p) => { setPile(p); setResetKey((x) => x + 1); }} onOpenMo={(id) => setStatusMoId(id)} onSetBrand={() => setBrandOpen(true)} />
+      <IssuesPanel open={issuesOpen} onClose={() => { setIssuesOpen(false); setIssFocus(null); }} data={issues.data} reload={issues.reload} soCounts={data?.counts ?? null}
+        onPickSoPile={(p) => { setPile(p); setResetKey((x) => x + 1); }} onOpenMo={(id) => setStatusMoId(id)} onSetBrand={() => setBrandOpen(true)} focusPile={issFocus} />
+      <PileOwnersModal open={ownersOpen} onClose={() => setOwnersOpen(false)} owners={owners} onSaved={() => void loadDaily()} />
       {statusMoId && <MoStatusModal moId={statusMoId} onClose={() => setStatusMoId(null)} onChanged={reload} />}
       <MissingBrandModal open={brandOpen} onClose={() => setBrandOpen(false)} onChanged={reload} scope="mo" />
     </div>

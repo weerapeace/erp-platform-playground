@@ -10,13 +10,29 @@
  * - มือถือ (<640px): เปิดเต็มจอ (ลากไม่ได้)
  * - ไม่มี backdrop → คลิกข้างนอกไม่ปิด (ตั้งใจ) · กด Esc ปิด
  * - z-index 70 (อยู่เหนือ ERPModal z-50 · ใต้ FloatingDropdown 1000)
+ * - userPrefKey = จำตำแหน่ง/ขนาด "รายคน" (user_ui_prefs ตามคนข้ามเครื่อง) แทน storageKey (ต่อเครื่อง) · เพิ่ม 2026-12-11
+ * - minimizedBadge = ย่อแล้วเหลือปุ่มกลมมุมขวาล่างบอกตัวเลข กดขยายกลับ (ไม่ส่ง = ป้ายชื่อเดิม)
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { useUserPref } from "@/lib/use-user-pref";
 
 type Pos = { x: number; y: number };
+type Layout = { pos?: Pos; size?: { w: number; h: number } };
+const parseLayout = (v: unknown): Layout | null => (v && typeof v === "object" ? (v as Layout) : null);
+type Props = Parameters<typeof FloatingPanelBase>[0];
 
-export function FloatingPanel({ open, onClose, title, icon, children, width = 440, height, footer, storageKey, autoSize = false, headerExtra, initialPos }: {
+/** แผงลอย — ใส่ userPrefKey = จำตำแหน่ง/ขนาดรายคน (ข้ามเครื่อง) */
+export function FloatingPanel(props: Omit<Props, "layout" | "onLayout"> & { userPrefKey?: string }) {
+  const { userPrefKey, ...rest } = props;
+  return userPrefKey ? <WithUserPref prefKey={userPrefKey} {...rest} /> : <FloatingPanelBase {...rest} />;
+}
+function WithUserPref({ prefKey, ...rest }: Omit<Props, "layout" | "onLayout"> & { prefKey: string }) {
+  const [layout, setLayout] = useUserPref<Layout | null>(`floating_panel:${prefKey}`, null, parseLayout);
+  return <FloatingPanelBase {...rest} layout={layout} onLayout={setLayout} />;
+}
+
+function FloatingPanelBase({ open, onClose, title, icon, children, width = 440, height, footer, storageKey, autoSize = false, headerExtra, initialPos, minimizedBadge, layout, onLayout }: {
   open: boolean;
   onClose: () => void;
   title: string;
@@ -35,6 +51,11 @@ export function FloatingPanel({ open, onClose, title, icon, children, width = 44
   headerExtra?: ReactNode;
   /** ตำแหน่งเริ่ม (px จากมุมซ้ายบนจอ) เมื่อไม่มีค่าที่จำไว้ — เช่น ลอยข้างรูปที่กด · ไม่ส่ง = ชิดขวา กลางจอ */
   initialPos?: Pos | null;
+  /** ย่อแล้วเป็นปุ่มกลมบอกตัวเลขนี้ (เช่น จำนวนรายการค้าง) */
+  minimizedBadge?: ReactNode;
+  /** ตำแหน่ง/ขนาดที่จำไว้รายคน (ผ่าน userPrefKey) */
+  layout?: Layout | null;
+  onLayout?: (v: Layout) => void;
 }) {
   const [mounted, setMounted] = useState(false);
   const [pos, setPos] = useState<Pos | null>(null);
@@ -44,6 +65,8 @@ export function FloatingPanel({ open, onClose, title, icon, children, width = 44
   const [phone, setPhone] = useState(false);
   const dragRef = useRef<{ dx: number; dy: number } | null>(null);
   const resizeRef = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
 
   useEffect(() => { setMounted(true); }, []);
   useEffect(() => {
@@ -56,8 +79,8 @@ export function FloatingPanel({ open, onClose, title, icon, children, width = 44
   // ตำแหน่ง/ขนาดเริ่มต้น: ชิดขวา กลางจอ (หรือค่าที่จำไว้)
   useEffect(() => {
     if (!open || typeof window === "undefined") return;
-    let saved: { pos?: Pos; size?: { w: number; h: number } } | null = null;
-    if (storageKey) { try { saved = JSON.parse(localStorage.getItem(`floating-panel:${storageKey}`) ?? "null"); } catch { saved = null; } }
+    let saved: Layout | null = layoutRef.current ?? null;
+    if (!saved && storageKey) { try { saved = JSON.parse(localStorage.getItem(`floating-panel:${storageKey}`) ?? "null"); } catch { saved = null; } }
     const w = Math.min(saved?.size?.w ?? width, window.innerWidth - 16);
     const h = Math.min(saved?.size?.h ?? height ?? Math.round(window.innerHeight * 0.8), window.innerHeight - 16);
     setSize({ w, h });
@@ -67,9 +90,11 @@ export function FloatingPanel({ open, onClose, title, icon, children, width = 44
   }, [open, width, height, storageKey, initialPos?.x, initialPos?.y]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const persist = useCallback((p: Pos | null, s: { w: number; h: number } | null) => {
-    if (!storageKey || !p || !s) return;
+    if (!p || !s) return;
+    onLayout?.({ pos: p, size: s });
+    if (!storageKey) return;
     try { localStorage.setItem(`floating-panel:${storageKey}`, JSON.stringify({ pos: p, size: s })); } catch { /* ไม่มี storage */ }
-  }, [storageKey]);
+  }, [storageKey, onLayout]);
 
   // Esc = ปิด
   useEffect(() => {
@@ -114,6 +139,17 @@ export function FloatingPanel({ open, onClose, title, icon, children, width = 44
       ? { right: 16, bottom: 16, width: "auto" }
       : autoSize ? { left: pos.x, top: pos.y, maxWidth: `calc(100vw - ${Math.max(0, pos.x)}px)`, maxHeight: `calc(100dvh - ${pos.y}px)` }
       : { left: pos.x, top: pos.y, width: size.w, height: size.h };
+
+  if (minimized && minimizedBadge != null && !full) {
+    return createPortal(
+      <button type="button" onClick={() => setMinimized(false)} title={title} aria-label={title}
+        className="fixed bottom-5 right-5 z-[70] flex h-14 w-14 flex-col items-center justify-center rounded-full bg-slate-900 text-white shadow-2xl hover:bg-slate-700">
+        <span className="text-base font-bold leading-none tabular-nums">{minimizedBadge}</span>
+        <span className="mt-0.5 max-w-[48px] truncate text-[9px] leading-none opacity-80">{title}</span>
+      </button>,
+      document.body,
+    );
+  }
 
   return createPortal(
     <div className={`fixed z-[70] flex flex-col overflow-hidden border border-slate-200 bg-white shadow-2xl ${full ? "" : "rounded-xl"}`} style={style} role="dialog" aria-label={title}>

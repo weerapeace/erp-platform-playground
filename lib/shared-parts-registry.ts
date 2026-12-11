@@ -236,6 +236,13 @@ export const SHARED_PARTS: SharedPart[] = [
     notWhen: "เนื้อหายาวหรือมีฟอร์ม ให้ใช้ป๊อปอัปกลาง",
   },
   {
+    key: "floating-panel", label: "หน้าต่างลอย ลากย้าย/ปรับขนาดได้", code: "FloatingPanel", category: "popup",
+    source: { path: "components/floating-panel" },
+    what: "กล่องลอยเหนือหน้า ไม่บังทั้งจอ ลากหัวย้าย · ลากมุมขวาล่างปรับขนาด · ย่อ/ขยายเต็มจอ · Esc ปิด · มือถือเปิดเต็มจอ · storageKey = จำตำแหน่งต่อเครื่อง · userPrefKey = จำรายคน (ข้ามเครื่อง) · minimizedBadge = ย่อเป็นปุ่มกลมบอกตัวเลข",
+    when: "ทำงานในกล่อง \"พร้อมกับ\" ดูหน้าหลัก เช่น ลากใบจากหน้าต่างลอย \"ยังไม่มีวัน\" ลงปฏิทินแดชบอร์ดผลิต · จัดใบนำเสนอขณะดูบอร์ด",
+    notWhen: "ฟอร์มที่ต้องกรอกให้จบก่อน → ERPModal · รายละเอียดข้างจอ → Drawer · หน้าต่างลอยทับทุกโปรแกรม (นอกเบราว์เซอร์) → usePipWindow",
+  },
+  {
     key: "floating-dropdown", label: "ตัวช่วยให้ dropdown ลอยทับ", code: "FloatingDropdown", category: "popup",
     source: { path: "components/floating-dropdown" },
     what: "ทำให้รายการ dropdown ลอยทับเนื้อหา ไม่โดนตารางหรือป๊อปอัปตัดขอบ",

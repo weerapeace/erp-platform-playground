@@ -47,13 +47,15 @@ export function IssuesButton({ count, onClick }: { count: number | null; onClick
 
 const PREVIEW = 5;
 
-export function IssuesPanel({ open, onClose, data, reload, soCounts, onPickSoPile, onOpenMo, onSetBrand }: {
+export function IssuesPanel({ open, onClose, data, reload, soCounts, onPickSoPile, onOpenMo, onSetBrand, focusPile }: {
   open: boolean; onClose: () => void; data: Resp | null; reload: () => Promise<void>;
   soCounts: Partial<Record<MatchPile, number>> | null;
   /** กด "จัดการ" ที่กองเทียบใบสั่งขาย → หน้ากรองตารางหลัก */
   onPickSoPile: (p: MatchPile) => void;
   onOpenMo: (moId: string) => void;
   onSetBrand: () => void;
+  /** เปิดจากการ์ดกองบนแดชบอร์ด → กางเฉพาะกองนั้น (กองอื่นพับ) */
+  focusPile?: IssuePile | null;
 }) {
   const t = useT();
   const toast = useToast();
@@ -61,6 +63,11 @@ export function IssuesPanel({ open, onClose, data, reload, soCounts, onPickSoPil
   const isAdmin = permsReady && can("admin.users" as Parameters<typeof can>[0]);
   const [showIgnored, setShowIgnored] = useState(false);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  useEffect(() => {
+    if (!open) return;
+    setCollapsed(focusPile ? Object.fromEntries(ISSUE_PILES.map((p) => [p, p !== focusPile])) : {});
+    if (focusPile) setExpanded((cur) => ({ ...cur, [focusPile]: true }));
+  }, [open, focusPile]);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
