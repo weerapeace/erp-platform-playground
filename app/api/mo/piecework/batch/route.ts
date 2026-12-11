@@ -15,6 +15,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
 import { writeAudit } from "@/lib/audit";
+import { SKU_COVER_SELECT, coverUrl, resolveSkuCover } from "@/lib/sku-cover";
 import { pwDonePlan, pwDupLines, pwJobKey, pwValidate, type PwDoneItem, type PwLine } from "@/lib/piecework-dispatch";
 
 export const dynamic = "force-dynamic";
@@ -53,16 +54,17 @@ const toRow = (r: Row): PwRow => ({
   batch_id: (r.batch_id as string) ?? null, created_at: String(r.created_at ?? ""),
 });
 
-/** รูปสินค้า: ปก SKU → ปกสินค้าแม่ */
+/** รูปสินค้า: ปก SKU → ปกสินค้าแม่ (ของกลาง lib/sku-cover) · เดิมเลือกคอลัมน์ sku_name ที่ไม่มีจริง → คำขอพัง รูปไม่ขึ้นทุกใบ (แก้ 2026-12-11) */
 async function skuInfo(admin: Admin, codes: string[]): Promise<Map<string, { image_url: string | null; name: string | null }>> {
   const out = new Map<string, { image_url: string | null; name: string | null }>();
   const list = [...new Set(codes.filter(Boolean))];
   for (let i = 0; i < list.length; i += 300) {
-    const { data } = await admin.from("skus_v2").select("code, sku_name, cover_image_r2_key, parent:parent_skus_v2!parent_sku_id ( cover_image_r2_key )").in("code", list.slice(i, i + 300));
+    const { data, error } = await admin.from("skus_v2").select(`code, name_th, ${SKU_COVER_SELECT}`).in("code", list.slice(i, i + 300));
+    if (error) console.error("[piecework/batch] skuInfo", error.message);
     for (const s of (data ?? []) as Row[]) {
-      const parent = (Array.isArray(s.parent) ? s.parent[0] : s.parent) as { cover_image_r2_key?: string | null } | null;
-      const key = (s.cover_image_r2_key as string | null) || parent?.cover_image_r2_key || null;
-      out.set(String(s.code), { image_url: key ? `/api/r2-image?key=${encodeURIComponent(key)}` : null, name: (s.sku_name as string) ?? null });
+      const prev = out.get(String(s.code));
+      const url = coverUrl(resolveSkuCover(s).key);
+      if (!prev || (!prev.image_url && url)) out.set(String(s.code), { image_url: url, name: (s.name_th as string) ?? null });
     }
   }
   return out;

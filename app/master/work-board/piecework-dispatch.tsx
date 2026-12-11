@@ -317,7 +317,7 @@ export function PieceworkDispatch({ open, onClose, moNos, craftsmen, departments
             <div className="rounded-xl border border-violet-200 bg-violet-50/40 p-2.5">
               <div className="flex flex-wrap items-start gap-2">
                 <div className="min-w-[16rem] flex-1">
-                  <ScanInput onScan={onScanMo} placeholder={t("ยิง/สแกนใบสั่งผลิต หรือพิมพ์เลข MO แล้วกด Enter", "Scan a production order or type the MO number, then Enter")} paused={pickOpen || !!jobFor || !!personFor} />
+                  <ScanInput compact onScan={onScanMo} placeholder={t("ยิง/สแกนใบสั่งผลิต หรือพิมพ์เลข MO แล้วกด Enter", "Scan a production order or type the MO number, then Enter")} paused={pickOpen || !!jobFor || !!personFor} />
                 </div>
                 <button type="button" onClick={() => setPickOpen(true)} className={`${btn} border-violet-300 bg-white text-violet-700 hover:bg-violet-50`}><Icon value="i:list-check" size={15} /> {t("เลือกจากรายการ", "Pick from list")}</button>
               </div>
@@ -373,7 +373,7 @@ export function PieceworkDispatch({ open, onClose, moNos, craftsmen, departments
                             const person = l.assignee_id ? craftsmen.find((p) => p.id === l.assignee_id) : undefined;
                             return (
                               <div key={l.key} className={`py-1.5 ${dup ? "bg-rose-50/60" : ""}`}>
-                                <div className="grid grid-cols-2 gap-2 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1.3fr)_9.5rem_7.5rem_5.5rem_2rem] md:items-center">
+                                <div className="grid grid-cols-2 gap-2 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1.2fr)_auto_7.5rem_5.5rem_2rem] md:items-center">
                                   <button type="button" onClick={() => setJobFor({ moNo, key: l.key })} className="flex min-h-10 min-w-0 items-center gap-2 rounded-lg border border-slate-200 px-2 text-left hover:border-violet-400">
                                     <Icon value={job?.icon || PW_FALLBACK_ICON} size={24} animate="hoverloop" />
                                     <span className="truncate text-sm font-medium text-slate-800">{job ? t(job.name, job.name_en || job.name) : l.job_name || t("เลือกงาน", "Pick job")}</span>
@@ -382,8 +382,8 @@ export function PieceworkDispatch({ open, onClose, moNos, craftsmen, departments
                                     {person ? <PersonAvatar p={person} size={26} /> : <Icon value="i:user" size={18} />}
                                     <span className={`truncate text-sm ${l.assignee_name ? "font-medium text-slate-800" : "text-slate-400"}`}>{l.assignee_name || t("เลือกคน", "Pick person")}</span>
                                   </button>
-                                  <div className="col-span-2 flex items-center gap-2 md:contents">
-                                    <QtyStepper value={l.qty} onChange={(v) => patch(l.key, { qty: v })} factor={l.factor ?? 1} onFactor={(f) => patch(l.key, { factor: f })} invalid={bad && !(l.qty > 0)} ariaLabel={t("จำนวนชิ้น", "Pieces")} />
+                                  <div className="col-span-2 flex flex-wrap items-center gap-2 md:contents">
+                                    <QtyStepper quick value={l.qty} onChange={(v) => patch(l.key, { qty: v })} factor={l.factor ?? 1} onFactor={(f) => patch(l.key, { factor: f })} invalid={bad && !(l.qty > 0)} ariaLabel={t("จำนวนชิ้น", "Pieces")} />
                                     <RateCell line={l} job={job} onChange={(v) => patch(l.key, { rate: v })} />
                                     <span className="ml-auto text-right text-sm font-semibold tabular-nums text-slate-700 md:ml-0">฿{fmt(l.qty * l.rate)}</span>
                                     <button type="button" onClick={() => removeLine(l.key)} aria-label={t("ลบแถว", "Delete row")} className="h-8 w-8 shrink-0 rounded text-slate-300 hover:bg-rose-50 hover:text-rose-600"><Icon name="delete" /></button>

@@ -5,6 +5,7 @@
  *   ตัวเลขเดียว + ปุ่ม − + · ป้ายเล็ก "×2" เมื่อคูณอยู่ · กดตัวเลข = ป๊อปเล็ก: พิมพ์เอง / ปุ่ม ×k ÷k / กลับเท่าเดิม
  *   ชุดปุ่มคูณของทีม (ui_config qty_multipliers) แก้ได้ในป๊อป (⚙) — ใช้ร่วมทุกหน้าที่ใช้ช่องนี้
  *   factor = ตัวคูณสะสม (หน้าคุมเอง · เริ่มจากค่าเริ่มต้นของงานได้) · ไม่ส่ง onFactor = ไม่มีปุ่มคูณ
+ *   quick = ปุ่ม ×k (ทุกตัวในชุด) + ÷ ตัวแรก โชว์ติดช่องเลย กดได้ทันที + ⚙ ตั้งชุดปุ่ม (2026-12-11 เจ้าของขอ)
  *   ใช้เมื่อ: ช่องจำนวนชิ้นในตาราง/การ์ดที่อยากให้ดูเรียบ · ห้ามใช้เมื่อ: ช่องเงิน (MoneyInput) · ช่องจำนวนในฟอร์มยาวที่พิมพ์อย่างเดียว
  */
 import { useEffect, useState } from "react";
@@ -32,7 +33,9 @@ function useMults(): [number[], (v: number[]) => Promise<void>] {
 
 const fmt = (n: number) => (Math.round(n * 100) / 100).toLocaleString("th-TH", { maximumFractionDigits: 2 });
 
-export function QtyStepper({ value, onChange, factor = 1, onFactor, step = 1, min = 0, invalid = false, disabled = false, className = "", ariaLabel }: {
+export function QtyStepper({ value, onChange, factor = 1, onFactor, step = 1, min = 0, invalid = false, disabled = false, className = "", ariaLabel, quick = false }: {
+  /** ปุ่มคูณ/หารติดช่อง (ไม่ต้องเปิดป๊อป) */
+  quick?: boolean;
   value: number;
   onChange: (v: number) => void;
   /** ตัวคูณสะสม (ป้าย ×2) */
@@ -54,14 +57,27 @@ export function QtyStepper({ value, onChange, factor = 1, onFactor, step = 1, mi
   const tag = multLabel(factor);
   const set = (v: number) => onChange(Math.max(min, Math.round(v * 10000) / 10000));
   const mult = (k: number) => { const r = applyMult(value, factor, k); set(r.value); onFactor?.(r.factor); };
-  const saveSet = async () => {
+  const saveSet = async (): Promise<void> => {
     const before = mults, next = parseMults(editSet ?? "");
     try { await saveMults(next); setEditSet(null); toast.undo(t("บันทึกชุดปุ่มคูณแล้ว", "Multiplier buttons saved"), () => saveMults(before)); }
     catch { toast.error(t("บันทึกชุดปุ่มคูณไม่สำเร็จ", "Couldn't save multiplier buttons")); }
   };
   const btn = "flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 disabled:opacity-40";
+  const setEditor = (close?: () => void) => (
+    <div className="space-y-1.5">
+      <label className="block text-xs text-slate-500">{t("ปุ่มคูณ (คั่นด้วยจุลภาค · ใช้ทั้งทีม)", "Multiplier buttons (comma separated · team-wide)")}
+        <input autoFocus value={editSet ?? ""} onChange={(e) => setEditSet(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-slate-200 px-2 text-sm" placeholder="2, 4" />
+      </label>
+      <div className="flex justify-end gap-1.5">
+        <button type="button" onClick={() => { setEditSet(null); close?.(); }} className="h-8 rounded-md border px-2 text-xs">{t("ยกเลิก", "Cancel")}</button>
+        <button type="button" onClick={() => void saveSet().then(() => close?.())} className="h-8 rounded-md bg-slate-900 px-3 text-xs text-white">{t("บันทึก", "Save")}</button>
+      </div>
+    </div>
+  );
+  const chip = "h-7 rounded-md px-1.5 text-xs font-medium tabular-nums disabled:opacity-40";
   return (
-    <div className={`inline-flex h-9 items-center rounded-lg border bg-white ${invalid ? "border-rose-400" : "border-slate-200"} ${className}`}>
+    <div className={`inline-flex items-center gap-1 ${className}`}>
+    <div className={`inline-flex h-9 items-center rounded-lg border bg-white ${invalid ? "border-rose-400" : "border-slate-200"}`}>
       <button type="button" className={btn} disabled={disabled || value <= min} onClick={() => set(value - step)} aria-label={t("ลด", "Decrease")}><Icon value="i:minus" size={14} /></button>
       <Popover align="left" panelClassName="w-60 rounded-xl border bg-white p-2 shadow-lg"
         trigger={(toggle) => (
@@ -89,21 +105,22 @@ export function QtyStepper({ value, onChange, factor = 1, onFactor, step = 1, mi
                   <button type="button" onClick={() => setEditSet(mults.join(", "))} className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-slate-500 hover:bg-slate-100" title={t("ตั้งชุดปุ่มคูณ (ใช้ทั้งทีม)", "Set multiplier buttons (team-wide)")}><Icon value="i:settings" size={13} />{t("ตั้งค่า", "Settings")}</button>
                 </div>
               </>
-            ) : (
-              <div className="space-y-1.5">
-                <label className="block text-xs text-slate-500">{t("ปุ่มคูณ (คั่นด้วยจุลภาค · ใช้ทั้งทีม)", "Multiplier buttons (comma separated · team-wide)")}
-                  <input value={editSet} onChange={(e) => setEditSet(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-slate-200 px-2 text-sm" placeholder="2, 3, 4" />
-                </label>
-                <div className="flex justify-end gap-1.5">
-                  <button type="button" onClick={() => setEditSet(null)} className="h-8 rounded-md border px-2 text-xs">{t("ยกเลิก", "Cancel")}</button>
-                  <button type="button" onClick={() => void saveSet()} className="h-8 rounded-md bg-slate-900 px-3 text-xs text-white">{t("บันทึก", "Save")}</button>
-                </div>
-              </div>
-            ))}
+            ) : setEditor())}
           </div>
         )}
       </Popover>
       <button type="button" className={btn} disabled={disabled} onClick={() => set(value + step)} aria-label={t("เพิ่ม", "Increase")}><Icon value="i:plus" size={14} /></button>
+    </div>
+    {quick && onFactor && (
+      <div className="inline-flex items-center gap-0.5">
+        {mults.map((k) => <button key={`q${k}`} type="button" disabled={disabled} onClick={() => mult(k)} className={`${chip} text-violet-700 hover:bg-violet-50`}>×{fmt(k)}</button>)}
+        {mults[0] && <button type="button" disabled={disabled || value <= min} onClick={() => mult(1 / mults[0])} className={`${chip} text-slate-500 hover:bg-slate-100`}>÷{fmt(mults[0])}</button>}
+        <Popover align="right" panelClassName="w-60 rounded-xl border bg-white p-2 shadow-lg"
+          trigger={(toggle) => <button type="button" onClick={() => { setEditSet(mults.join(", ")); toggle(); }} title={t("ตั้งชุดปุ่มคูณ (ใช้ทั้งทีม)", "Set multiplier buttons (team-wide)")} aria-label={t("ตั้งชุดปุ่มคูณ", "Set multiplier buttons")} className="flex h-7 w-6 items-center justify-center rounded-md text-slate-300 hover:bg-slate-100 hover:text-slate-600"><Icon value="i:settings" size={12} /></button>}>
+          {(close) => setEditor(close)}
+        </Popover>
+      </div>
+    )}
     </div>
   );
 }

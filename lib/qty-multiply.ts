@@ -3,7 +3,7 @@
  *   ชุดปุ่มคูณของทีมเก็บที่ ui_config qty_multipliers (เช่น [2, 3, 4]) · ปุ่มหาร = ÷ ตัวเดียวกัน
  */
 export const QTY_MULT_KEY = "qty_multipliers";
-export const DEFAULT_MULTS = [2, 3, 4];
+export const DEFAULT_MULTS = [2, 4];
 const r4 = (n: number) => Math.round(n * 10000) / 10000;
 
 export function cleanMults(v: unknown): number[] {
