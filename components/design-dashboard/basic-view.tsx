@@ -8,6 +8,7 @@
  */
 import { useMemo, useState } from "react";
 import { Icon } from "@/components/icon";
+import { VillageButton } from "@/components/flow-map/village/popup";
 import { useT } from "@/components/i18n";
 import type { DesignSheetListItem } from "@/app/api/design-sheets/route";
 import type { StatusMeta } from "@/lib/design-sheets-meta";
@@ -77,6 +78,7 @@ export function BasicDashboard({ sheets, statusMeta, loading, error, isPhone, on
           <p className="truncate text-xs text-slate-500">{counts.active} {t("งานเดินอยู่", "active")}{counts.soon + counts.overdue > 0 ? <> · <span className="text-rose-600">{counts.soon + counts.overdue} {t("ต้องรีบ", "need attention")}</span></> : null}</p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
+          <VillageButton compact={isPhone} />
           <BasicModeToggle basic={basic} onChange={onModeChange} compact={isPhone} />
           {!isPhone && (
             <button type="button" onClick={onAdd} className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-slate-900 px-4 text-sm font-semibold text-white shadow-sm hover:bg-slate-800">
