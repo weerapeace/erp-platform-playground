@@ -36,3 +36,14 @@ describe("โหมดลูกค้า วางผ้า", () => {
     expect(aiLeft({ quota: 0, used: 0, todayAll: 0, dailyCap: 60 }).reason).toBe("off");
   });
 });
+
+describe("bangkokDayStartIso (เพดานรูป AI รายวัน · เวลาไทย)", () => {
+  it("ก่อนเที่ยงคืนไทย = วันเดิม", async () => {
+    const { bangkokDayStartIso } = await import("@/lib/fabric-lay-customer");
+    expect(bangkokDayStartIso(Date.parse("2026-12-11T16:59:00Z"))).toBe("2026-12-10T17:00:00.000Z");
+  });
+  it("หลังเที่ยงคืนไทย = วันใหม่", async () => {
+    const { bangkokDayStartIso } = await import("@/lib/fabric-lay-customer");
+    expect(bangkokDayStartIso(Date.parse("2026-12-11T17:01:00Z"))).toBe("2026-12-11T17:00:00.000Z");
+  });
+});

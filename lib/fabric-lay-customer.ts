@@ -12,6 +12,15 @@ export const LOCK_MINUTES = 15;
 export const MAX_AI_QUOTA = 200;
 /** เพดานรูป AI รวมทุกลิงก์ต่อวัน (กันเงินบานถ้าหลายร้านใช้พร้อมกัน · ข้อ 14) */
 export const AI_DAILY_CAP_DEFAULT = 60;
+/** บริการในศูนย์ AI (เปิด/ปิด · งบ) + ค่าใช้จ่ายประมาณต่อรูป · รูปต้นแบบสูงสุดต่อครั้ง */
+export const LAY_AI_KEY = "ai.fabric_lay_customer" as const;
+export const LAY_AI_THB = 3;
+export const LAY_AI_MAX_REFS = 6;
+/** เวลาเริ่มวันนี้ (เวลาไทย) เป็น ISO — นับเพดานรายวัน */
+export function bangkokDayStartIso(now = Date.now()): string {
+  const th = new Date(now + 7 * 3600_000);
+  return new Date(Date.UTC(th.getUTCFullYear(), th.getUTCMonth(), th.getUTCDate()) - 7 * 3600_000).toISOString();
+}
 export const LAY_COOKIE = "lay_cs";
 export const LAY_PATH = "/lay";
 export const MAX_EXPIRE_DAYS = 90;

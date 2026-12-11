@@ -122,6 +122,7 @@ export function BagColorSummary({ bag, pieces, defaults, groups, letters }: { ba
 /** รูปที่ GPT สร้าง: วาง/ลาก/เลือกไฟล์ · ดาว = รูปหลัก · × ลบ */
 export function GptResults({ bag, editable, upload, onChange, compact }: { bag: LayBag; editable: boolean; upload: (f: File) => Promise<string | null>; onChange: (r: LayResult[] | undefined, msg?: string) => void;
   /** แบบแถวเดียวในแถบล่างของกระดานวาง (ช่อง + · "วาง Ctrl+V") */ compact?: boolean }) {
+  const t = useT();
   const list = bag.results ?? [];
   const fileRef = useRef<HTMLInputElement>(null);
   const add = async (files: File[]) => {
@@ -129,34 +130,34 @@ export function GptResults({ bag, editable, upload, onChange, compact }: { bag: 
     if (!imgs.length) return;
     const next = [...list];
     for (const f of imgs) { const k = await upload(f); if (k) next.push({ key: newId("r"), image: k, at: new Date().toISOString(), ...(next.length ? {} : { star: true }) }); }
-    onChange(next, `เพิ่มรูปจาก GPT ${next.length - list.length} รูปแล้ว (กดบันทึกแผน)`);
+    onChange(next, t(`เพิ่มรูปจาก GPT ${next.length - list.length} รูปแล้ว (กดบันทึกแผน)`, `Added ${next.length - list.length} GPT image(s) — save the plan`));
   };
   const drop = useFileDrop((fs) => void add(fs), { accept: "image/", disabled: !editable || list.length >= MAX_RESULTS, folders: false });
   return (
     <div {...drop.zone(`gpt-${bag.key}`)} className={compact ? `flex min-w-0 flex-1 items-center gap-2 rounded-md ${drop.over === `gpt-${bag.key}` ? "bg-indigo-50 ring-2 ring-indigo-300" : ""}` : `ml-4 rounded-lg border border-dashed p-1.5 ${drop.over === `gpt-${bag.key}` ? "border-indigo-400 bg-indigo-50" : "border-slate-200"}`}>
-      {!compact && <div className="mb-1 flex items-center justify-between text-[11px] text-slate-500"><span>รูปที่ GPT สร้าง {list.length ? `(${list.length})` : ""}</span>{editable && <span>วาง Ctrl+V · ลากมาวาง</span>}</div>}
+      {!compact && <div className="mb-1 flex items-center justify-between text-[11px] text-slate-500"><span>{t("รูปที่ GPT สร้าง", "GPT images")} {list.length ? `(${list.length})` : ""}</span>{editable && <span>{t("วาง Ctrl+V · ลากมาวาง", "Paste Ctrl+V · drag & drop")}</span>}</div>}
       <div className={compact ? "flex items-center gap-1.5 overflow-x-auto" : "flex flex-wrap gap-1.5"}>
         {list.map((r) => (
           <div key={r.key} className={`group relative ${compact ? "h-11 w-14 shrink-0" : "h-14 w-14"} overflow-hidden rounded-md border border-slate-200 bg-slate-50`}>
-            <a href={imgUrl(r.image) ?? "#"} target="_blank" rel="noreferrer" title="ดูรูปใหญ่">
+            <a href={imgUrl(r.image) ?? "#"} target="_blank" rel="noreferrer" title={t("ดูรูปใหญ่", "View large")}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={imgUrl(r.image, 160) ?? ""} alt="รูปจาก GPT" className="h-full w-full object-cover" />
+              <img src={imgUrl(r.image, 160) ?? ""} alt={t("รูปจาก GPT", "GPT image")} className="h-full w-full object-cover" />
             </a>
             {editable && <>
-              <button type="button" onClick={() => onChange(list.map((x) => ({ ...x, star: x.key === r.key ? true : undefined })))} title="ตั้งเป็นรูปหลัก"
+              <button type="button" onClick={() => onChange(list.map((x) => ({ ...x, star: x.key === r.key ? true : undefined })))} title={t("ตั้งเป็นรูปที่ชอบ (รูปหลัก)", "Mark as favourite (main image)")}
                 className={`absolute left-0.5 top-0.5 h-5 w-5 rounded bg-white/90 text-[11px] ${r.star ? "text-amber-500" : "text-slate-400 opacity-0 group-hover:opacity-100"}`}><Icon name="star" /></button>
-              <button type="button" onClick={() => onChange(list.filter((x) => x.key !== r.key).length ? list.filter((x) => x.key !== r.key) : undefined, "ลบรูปแล้ว")} aria-label="ลบรูปนี้"
+              <button type="button" onClick={() => onChange(list.filter((x) => x.key !== r.key).length ? list.filter((x) => x.key !== r.key) : undefined, t("ลบรูปแล้ว", "Image removed"))} aria-label={t("ลบรูปนี้", "Delete this image")}
                 className="absolute right-0.5 top-0.5 h-5 w-5 rounded bg-white/90 text-[11px] text-rose-500 opacity-0 group-hover:opacity-100">×</button>
             </>}
             {!editable && r.star && <span className="absolute left-0.5 top-0.5 text-[11px] text-amber-500"><Icon name="star" /></span>}
           </div>
         ))}
         {editable && list.length < MAX_RESULTS && (
-          <button type="button" onClick={() => fileRef.current?.click()} className={`flex ${compact ? "h-11 w-14 shrink-0" : "h-14 w-14"} items-center justify-center rounded-md border border-dashed border-slate-300 text-slate-400 hover:bg-slate-50`} aria-label="เพิ่มรูปจาก GPT"><Icon name="plus" /></button>
+          <button type="button" onClick={() => fileRef.current?.click()} className={`flex ${compact ? "h-11 w-14 shrink-0" : "h-14 w-14"} items-center justify-center rounded-md border border-dashed border-slate-300 text-slate-400 hover:bg-slate-50`} aria-label={t("เพิ่มรูปจาก GPT", "Add GPT image")}><Icon name="plus" /></button>
         )}
         <input ref={fileRef} type="file" accept="image/*" multiple className="hidden" onChange={(e) => { const fs = [...(e.target.files ?? [])]; e.target.value = ""; void add(fs); }} />
       </div>
-      {compact && editable && <span className="flex-1 whitespace-nowrap text-[11px] text-slate-400">วาง Ctrl+V</span>}
+      {compact && editable && <span className="flex-1 whitespace-nowrap text-[11px] text-slate-400">{t("วาง Ctrl+V", "Paste Ctrl+V")}</span>}
     </div>
   );
 }

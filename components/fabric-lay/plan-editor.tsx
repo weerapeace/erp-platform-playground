@@ -20,7 +20,7 @@ import { ErrorState, LoadingState } from "@/components/state-views";
 import { FullscreenStage, useFullscreenStage } from "@/components/fullscreen-stage";
 import { useCanvasZoom, zoomLabel } from "@/components/block-print/use-zoom";
 import {
-  BAG_COLORS, DEFAULT_AI_STYLE, aiPrompt, withAutoNames, materialSummary, fillOf, hardwareOf, plainLetterMap, type LayFill, bagLetters, bagPieces, resolvePins, viewsOf, bagStatus, sizeName, sizeTabs, findFreeSpot, layIssues, newId, newItem, normRot, partLabel, pieceLocal, placeAll, polyBoxOf, sizeLabel,
+  BAG_COLORS, MAX_RESULTS, type LayResult, DEFAULT_AI_STYLE, aiPrompt, withAutoNames, materialSummary, fillOf, hardwareOf, plainLetterMap, type LayFill, bagLetters, bagPieces, resolvePins, viewsOf, bagStatus, sizeName, sizeTabs, findFreeSpot, layIssues, newId, newItem, normRot, partLabel, pieceLocal, placeAll, polyBoxOf, sizeLabel,
   type LayBag, type LayItem, type LayPiece, type LaySettings,
 } from "@/lib/fabric-lay";
 import { polyD, type Pt } from "@/lib/pattern-shape";
@@ -64,6 +64,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
   const [sel, setSel] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [aiPop, setAiPop] = useState<{ start: number } | null>(null);   // ป๊อปให้ AI (เริ่มที่ใบไหน)
+  const [aiq, setAiq] = useState<{ left: number; reason: string } | null>(null);   // โหมดลูกค้า: รูป AI ในเว็บเหลือกี่รูป
   const [addBag, setAddBag] = useState(false);
   const [cutAsk, setCutAsk] = useState<"do" | "undo" | null>(null);
   const [live, setLive] = useState<{ id: string; x: number; y: number } | null>(null);
@@ -251,6 +252,30 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
   /** กลุ่มวัสดุของแบบตัดของใบนี้ */
   const gOf = (b: LayBag) => patterns[b.pattern_id]?.defaults?.groups ?? [];
   const isPlainOf = (b: LayBag, name: string) => bagPieces(b, patterns).some((pc) => pc.name === name && fillOf(b, pc, gOf(b)).kind === "plain");
+  // โหมดลูกค้า รอบ 3: AI สร้างรูปในเว็บ (โควตาต่อลิงก์ · เพดานรวมต่อวัน) — รูปต่อท้าย "รูปที่ GPT สร้าง" ของใบนั้น
+  useEffect(() => {
+    if (!customer || !aiPop) return;
+    void api<{ left: number; reason: string }>(`${base}/plans/${id}/ai`).then(setAiq, () => setAiq(null));
+  }, [customer, aiPop, base, id]);
+  const genAi = async (b: LayBag, pngs: Blob[], prompt: string): Promise<string | null> => {
+    if (dirty && !(await keyRef.current.save())) return null;   // ใบนี้ต้องอยู่ในแผนที่บันทึกแล้ว
+    const fd = new FormData();
+    fd.append("bag_key", b.key); fd.append("prompt", prompt);
+    for (const [i, p] of pngs.slice(0, 6).entries()) { const s = await shrinkToJpeg(p, 1536, 0.86); fd.append("images", s.blob, `view-${i + 1}.jpg`); }
+    const r = await fetch(`${base}/plans/${id}/ai`, { method: "POST", body: fd, credentials: "same-origin" }).catch(() => null);
+    const j = r ? await r.json().catch(() => null) as { data?: { result: LayResult; left: number; reason: string } | null; error?: string; reason?: string } | null : null;
+    if (!r?.ok || !j?.data) {
+      toast.error(j?.error ?? t("สร้างรูปไม่สำเร็จ กรุณาลองใหม่", "Couldn't create the image — please try again"));
+      if (j?.reason) setAiq({ left: 0, reason: j.reason });
+      return null;
+    }
+    const res = j.data.result;
+    setAiq({ left: j.data.left, reason: j.data.reason });
+    apply((d) => ({ ...d, bags: d.bags.map((x) => (x.key === b.key ? { ...x, results: [...(x.results ?? []).filter((y) => y.key !== res.key), res].slice(0, MAX_RESULTS) } : x)) }));
+    setTimeout(() => { void keyRef.current.save(); }, 300);
+    toast.success(t("ได้รูปแล้ว — อยู่ในช่อง “รูปที่ GPT สร้าง” ของใบนี้", "Done — the image is in this bag's “GPT images”"));
+    return res.image;
+  };
   const updateBag = (key: string, patch: Partial<LayBag>, msg?: string) => {
     apply((d) => ({ ...d, bags: d.bags.map((x) => {
       if (x.key !== key) return x;
@@ -648,7 +673,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
       </div>
 
       {askNode}
-      <AiCopyModal guide={!!customer} open={!!aiPop} bags={doc.bags} start={aiPop?.start ?? 0} onClose={() => setAiPop(null)}
+      <AiCopyModal guide={!!customer} gen={customer ? { left: aiq?.left ?? null, reason: aiq?.reason ?? null, run: genAi } : undefined} open={!!aiPop} bags={doc.bags} start={aiPop?.start ?? 0} onClose={() => setAiPop(null)}
         build={aiPagesOf} promptOf={promptOf} onDownload={(bs) => void makeJpeg(bs, "ai")}
         sigOf={(b) => JSON.stringify([b.fills ?? null, b.groups ?? null, hardwareOf(b, patterns[b.pattern_id]?.defaults), b.edge ?? null, aiStyle])}
         colors={(b) => (

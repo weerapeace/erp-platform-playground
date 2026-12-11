@@ -12,13 +12,16 @@ import { useToast } from "@/components/toast";
 import { canCopyImage, copyBlobToClipboard } from "@/lib/image-clipboard";
 import type { LayBag } from "@/lib/fabric-lay";
 import { useT } from "@/components/i18n";
+import { imgUrl } from "./shared";
 
 const CHATGPT_URL = "https://chatgpt.com/";
 
 type Page = { label: string; url: string; png: Blob };
 
-export function AiCopyModal({ open, bags, start, build, promptOf, colors, sigOf, onDownload, onClose, guide }: {
+export function AiCopyModal({ open, bags, start, build, promptOf, colors, sigOf, onDownload, onClose, guide, gen }: {
   /** โหมดลูกค้า: เช็กลิสต์ทีละขั้นไป ChatGPT (ติ๊กให้เองเมื่อคัดลอกแล้ว) */ guide?: boolean;
+  /** โหมดลูกค้า รอบ 3: สร้างรูปในเว็บ · left null = กำลังเช็ก · run คืน key รูปที่ได้ (null = ไม่สำเร็จ) */
+  gen?: { left: number | null; reason: string | null; run: (b: LayBag, pngs: Blob[], prompt: string) => Promise<string | null> };
   open: boolean; bags: LayBag[]; start: number;
   /** ค่าที่ทำให้รูปเปลี่ยน (สี/อะไหล่/เพ้นท์) — เปลี่ยน = สร้างรูปใหม่ */ sigOf: (b: LayBag) => string;
   /** รูปให้ AI ของใบนี้ (1 รูปต่อ 1 ด้าน) */ build: (b: LayBag) => Promise<{ label: string; canvas: HTMLCanvasElement }[]>;
@@ -32,6 +35,8 @@ export function AiCopyModal({ open, bags, start, build, promptOf, colors, sigOf,
   const [done, setDone] = useState<Record<string, { imgs: number[]; prompt?: boolean; gpt?: boolean }>>({});   // เช็กลิสต์ต่อใบ
   const mark = (k: string, p: { img?: number; prompt?: boolean; gpt?: boolean }) => setDone((m) => { const c = m[k] ?? { imgs: [] }; return { ...m, [k]: { imgs: p.img === undefined || c.imgs.includes(p.img) ? c.imgs : [...c.imgs, p.img], prompt: c.prompt || p.prompt, gpt: c.gpt || p.gpt } }; });
   const [idx, setIdx] = useState(start);
+  const [genBusy, setGenBusy] = useState(false);
+  const [genImg, setGenImg] = useState<Record<string, string>>({});   // รูปล่าสุดที่สร้างในเว็บ ต่อใบ
   const [pages, setPages] = useState<Record<string, Page[] | string>>({});   // string = ข้อความผิดพลาด
   const [copied, setCopied] = useState<string | null>(null);
   const [next, setNext] = useState(0);   // รูปถัดไปที่จะคัดลอก
@@ -105,6 +110,42 @@ export function AiCopyModal({ open, bags, start, build, promptOf, colors, sigOf,
             </div>
           )}
 
+          {gen && (() => {
+            const ready = Array.isArray(cur) && cur.length > 0 && !!pr;
+            const why = gen.reason === "daily" ? t("วันนี้ครบเพดานแล้ว ลองพรุ่งนี้", "Daily limit reached — try tomorrow")
+              : gen.reason === "link" ? t("ใช้ครบโควตาแล้ว ทักพนักงานเพื่อขอเพิ่ม", "Quota used up — ask our staff for more")
+              : gen.reason === "off" ? t("ตอนนี้ปิดอยู่ — ใช้ ChatGPT ตามขั้นตอนด้านล่าง", "Not available now — use ChatGPT below") : null;
+            const run = async () => {
+              if (!ready || !Array.isArray(cur) || !pr || genBusy) return;
+              setGenBusy(true);
+              try { const k = await gen.run(bag, cur.map((p) => p.png), pr.en); if (k) setGenImg((m) => ({ ...m, [bag.key]: k })); }
+              finally { setGenBusy(false); }
+            };
+            const shown = genImg[bag.key];
+            return (
+              <div className="rounded-lg border border-indigo-200 bg-indigo-50/60 p-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Icon value="i:sparkles" size={18} className="text-indigo-600" />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-semibold text-indigo-900">{t("สร้างรูปกระเป๋าในเว็บเลย", "Create the bag image right here")}</div>
+                    <div className="text-[11px] text-indigo-800/80">{gen.left === null ? t("กำลังเช็กโควตา…", "Checking quota…") : gen.left > 0 ? t(`เหลือ ${gen.left} รูป · ใช้เวลาประมาณ 1 นาที`, `${gen.left} left · takes about a minute`) : why}</div>
+                  </div>
+                  <button type="button" onClick={() => void run()} disabled={!ready || genBusy || !gen.left}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-indigo-600 px-3 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-40">
+                    <Icon value={genBusy ? "i:loader-2" : "i:sparkles"} size={16} className={genBusy ? "animate-spin" : ""} /> {genBusy ? t("กำลังสร้าง…", "Creating…") : t("สร้างรูป", "Create image")}
+                  </button>
+                </div>
+                {shown && (
+                  <a href={imgUrl(shown) ?? "#"} target="_blank" rel="noreferrer" className="mt-2 block">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={imgUrl(shown, 600) ?? ""} alt={t("รูปที่ AI สร้าง", "AI image")} className="mx-auto max-h-64 rounded-lg bg-white object-contain" />
+                  </a>
+                )}
+                {!!gen.left && <p className="mt-1 text-[11px] text-slate-500">{t("ไม่ถูกใจ? ปรับสี/ตำแหน่งแล้วสร้างใหม่ได้ · กดดาวที่รูปเพื่อเลือกรูปที่ชอบ", "Not right? Adjust colours or layout and create again · star the one you like")}</p>}
+              </div>
+            );
+          })()}
+
           {guide && (() => {
             const d = done[bag.key] ?? { imgs: [] };
             const imgOk = list.length > 0 && d.imgs.length >= list.length;
@@ -117,7 +158,7 @@ export function AiCopyModal({ open, bags, start, build, promptOf, colors, sigOf,
             ];
             return (
               <div className="rounded-lg border border-emerald-200 bg-emerald-50/60 p-2">
-                <div className="mb-1 text-xs font-semibold text-emerald-800">{t("ทำตามนี้ทีละข้อ", "Follow these steps")}</div>
+                <div className="mb-1 text-xs font-semibold text-emerald-800">{gen ? t("หรือใช้ ChatGPT ของคุณเอง (ไม่เสียโควตา) — ทำตามนี้ทีละข้อ", "Or use your own ChatGPT (no quota) — follow these steps") : t("ทำตามนี้ทีละข้อ", "Follow these steps")}</div>
                 <ol className="space-y-1">
                   {steps.map((st, i) => (
                     <li key={i} className="flex items-center gap-2 text-xs">
