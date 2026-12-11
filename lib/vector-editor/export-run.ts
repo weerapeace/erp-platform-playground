@@ -19,6 +19,7 @@ import {
 } from "./export";
 import { effectiveDpi, sizeWarning } from "./export-size";
 import { outlineStrokesInSvg } from "./outline-strokes";
+import { blobWithDpi } from "./image-dpi";
 
 export type PdfMode = "vector" | "raster";
 export type ExportRequest = {
@@ -283,11 +284,12 @@ export async function makeExport(r0: ExportRequest): Promise<ExportResult> {
     built.svg = built.svg.replace(/<svg([^>]*)>/, (_m, a: string) => `<svg${a.replace(/s(width|height|preserveAspectRatio)="[^"]*"/g, "")} width="${w}px" height="${h}px" preserveAspectRatio="none">`);
   }
   if (r.format === "png") {
-    const blob = await svgToPng(built.svg, px.w, px.h, r.background);
+    // ใส่ DPI ลงไฟล์ → Photoshop/โปรแกรมพิมพ์เปิดได้ขนาดจริง (ไม่ใช่ 72 ppi) · lib/vector-editor/image-dpi
+    const blob = await blobWithDpi(await svgToPng(built.svg, px.w, px.h, r.background), px.dpi);
     return { blob, name: exportFileName(r.baseName, "png", { scope: r.scope, page: r.page, pages: r.pages, dpi: px.dpi }), mime: "image/png", px, box: built.box };
   }
   if (r.format === "jpg") {
-    const blob = await svgToPng(built.svg, px.w, px.h, "white", "image/jpeg");
+    const blob = await blobWithDpi(await svgToPng(built.svg, px.w, px.h, "white", "image/jpeg"), px.dpi);
     return { blob, name: exportFileName(r.baseName, "jpg", { scope: r.scope, page: r.page, pages: r.pages, dpi: px.dpi }), mime: "image/jpeg", px, box: built.box };
   }
   const title = name.replace(/\.pdf$/, "");

@@ -21,7 +21,8 @@ function crcTable(): Uint32Array {
   CRC_TABLE = t;
   return t;
 }
-function crc32(buf: Uint8Array): number {
+/** CRC-32 (มาตรฐาน ZIP/PNG) — ใช้ซ้ำได้ เช่น ใส่ DPI ใน PNG (lib/vector-editor/image-dpi) */
+export function crc32(buf: Uint8Array): number {
   const t = crcTable();
   let c = 0xffffffff;
   for (let i = 0; i < buf.length; i++) c = t[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
