@@ -49,4 +49,4 @@ const itemsFor = (row): ContextMenuItem[] => [
 
 ## ที่ใช้แล้ว
 - Design Dashboard: การ์ดงาน (เลือกหลายใบแล้วคลิกขวา = ทำทั้งชุด) · ช่องวันในปฏิทิน · แบรนด์ในแถบซ้าย
-- ImageManager `itemMenu` (รูปแต่ละใบ: คลิกขวา · กดค้าง · ปุ่ม ⋯) + `itemBadge` (ป้ายมุมรูป) — ใบงานออกแบบ: สลับรูปงาน ⇄ รูปใน Comment ลูกค้า (`components/design-sheet-detail/image-swap.tsx` · API `/api/design-sheets/[id]/images/move`)
+- ImageManager `itemMenu` (รูปแต่ละใบ: คลิกขวา · กดค้าง · ปุ่มในหน้าดูรูปใหญ่ — ไม่มี ⋯ บนรูปย่อ) + `itemBadge` (ป้ายมุมรูป) — ใบงานออกแบบ: สลับรูปงาน ⇄ รูปใน Comment ลูกค้า (`components/design-sheet-detail/image-swap.tsx` · API `/api/design-sheets/[id]/images/move`)

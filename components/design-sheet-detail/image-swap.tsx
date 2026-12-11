@@ -2,7 +2,7 @@
 /**
  * สลับรูปในใบงานออกแบบ "รูปงานออกแบบ" ⇄ "รูปใน Comment ลูกค้า" — ใช้ทั้งใบงาน PC (design-sheet-detail) และมือถือ (design-sheet-mobile)
  *
- * วิธีเปิด: คลิกขวารูป / กดค้างบนมือถือ / ปุ่ม ⋯ (ของกลาง ImageManager itemMenu + components/context-menu)
+ * วิธีเปิด: คลิกขวารูป / กดค้างบนมือถือ / ปุ่มในหน้าดูรูปใหญ่ (ของกลาง ImageManager itemMenu + components/context-menu)
  *   → ถามก่อนสลับ (ConfirmDialog กลาง) · ไปคอมเมนต์เลือกได้ว่า "สร้างคอมเมนต์ใหม่" หรือ "ใส่ในคอมเมนต์ที่มีอยู่"
  *   → สลับแล้ว toast "ย้อนกลับ" (ของกลาง useToast().undo) · ประวัติลง audit ฝั่ง server
  * ป้าย "จากคอมเมนต์" บนรูปที่สลับมาจากคอมเมนต์ (badge)

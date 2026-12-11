@@ -103,7 +103,7 @@ export function ImageManager({
    */
   extraTiles?: { key: string; r2Key: string; label: string; hint?: string; muted?: boolean; actionLabel?: string; onAction?: () => void }[];
   /**
-   * คำสั่งเพิ่มของรูปแต่ละใบ (หน้าเจ้าของเป็นคนทำงานจริง) — มีแล้วรูปได้: คลิกขวา · กดค้างบนมือถือ · ปุ่ม ⋯ มุมขวาบน
+   * คำสั่งเพิ่มของรูปแต่ละใบ (หน้าเจ้าของเป็นคนทำงานจริง) — มีแล้วรูปได้: คลิกขวา · กดค้างบนมือถือ · ปุ่มในหน้าดูรูปใหญ่ (ไม่มีปุ่มบนรูปย่อ — รก)
    * (ของกลาง components/context-menu) · คืน [] = ไม่มีเมนูสำหรับรูปนั้น · reload = โหลดรายการใหม่หลังทำเสร็จ
    */
   itemMenu?: (a: Attachment, ctx: { reload: () => void }) => ContextMenuItem[];
@@ -322,12 +322,6 @@ export function ImageManager({
       {itemBadge?.(a) && (
         <span className="absolute bottom-1 left-1 z-[1] max-w-[90%] truncate text-[10px] bg-amber-100 text-amber-800 px-1.5 rounded">{itemBadge(a)}</span>
       )}
-      {itemMenu && (
-        // ปุ่ม ⋯ = ทางกดปกติของเมนูเดียวกับคลิกขวา (คนไม่รู้ว่ามีคลิกขวาก็กดได้ · มือถือกดได้เลย)
-        <button type="button" aria-label="เมนูรูปนี้" title="เมนูรูปนี้ (หรือคลิกขวา)"
-          onClick={(e) => { e.stopPropagation(); const items = menuFor(a); if (items.length) ctxMenu.open({ clientX: e.clientX, clientY: e.clientY }, items, { title: a.file_name }); }}
-          className="absolute top-1 right-1 z-[2] h-6 w-6 flex items-center justify-center rounded-md bg-white/90 border border-slate-200 text-slate-600 text-sm leading-none hover:bg-white shadow-sm">⋯</button>
-      )}
       {!readonly && (
         // overlay กดทะลุได้ (pointer-events-none) → กดรูปเปิดดูใหญ่ · ปุ่มเท่านั้นที่กดได้ (pointer-events-auto) + กันเปิดรูปใหญ่
         <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-1.5 pointer-events-none">
@@ -510,6 +504,11 @@ export function ImageManager({
         <div className="fixed inset-0 z-[10000] bg-black/90 flex items-center justify-center select-none"
           onClick={() => setLightboxId(null)}>
           <div className="absolute top-3 right-3 flex items-center gap-1.5 z-10" onClick={(e) => e.stopPropagation()}>
+            {/* คำสั่งของหน้าเจ้าของ (itemMenu) — ทางกดปกติแทนปุ่ม ⋯ บนรูปย่อ (เจ้าของว่ารก 2026-12-11) · มือถือ/แท็บเล็ตเข้าทางนี้หรือกดค้างรูปย่อ */}
+            {itemMenu && menuFor(lbImage).map((m) => (m.type === undefined || m.type === "item") && m.onSelect ? (
+              <button key={m.key} type="button" onClick={() => { setLightboxId(null); m.onSelect?.(); }}
+                className="h-10 px-3 flex items-center justify-center gap-1 rounded-full bg-white/10 hover:bg-white/25 text-white text-sm whitespace-nowrap">{m.label}</button>
+            ) : null)}
             <CopyImgBtn url={lbImage.public_url} className="h-10 px-3 flex items-center justify-center gap-1 rounded-full bg-white/10 hover:bg-white/25 text-white text-sm whitespace-nowrap" />
             <DownloadJpgBtn url={lbImage.public_url} filename={lbImage.file_name} className="h-10 px-3 flex items-center justify-center gap-1 rounded-full bg-white/10 hover:bg-white/25 text-white text-sm whitespace-nowrap disabled:opacity-50" />
             <button onClick={() => printImageWindow(withImageWidth(lbImage.public_url, 2000) ?? lbImage.public_url)} title="พิมพ์เฉพาะรูปนี้"
