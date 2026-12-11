@@ -26,6 +26,7 @@ import {
 } from "@/lib/table-height";
 import { useVoiceHandler } from "@/components/voice-assistant/page-handlers";
 import { usePageStickyTable, topChromeBottom } from "./page-sticky";
+import { type ToolbarPinKey, TOOLBAR_PIN_KEYS, toolbarPinLabel, readToolbarPins, writeToolbarPins, onToolbarPinsChange } from "@/lib/table-toolbar-pins";
 import {
   getRowActionStorageKey,
   loadRowActionSettings,
@@ -598,7 +599,11 @@ export function DataTable<T extends Record<string, unknown>>({
   const [density, setDensity] = useState<"normal" | "compact">("compact");
   // toolbarMore: ปุ่มรองซ่อนจนกด ⋯ (ค่าเริ่ม = โชว์ครบ)
   const [toolbarMoreOpen, setToolbarMoreOpen] = useState(false);
-  const showMoreTools = !toolbarMore || toolbarMoreOpen;
+  // ปุ่มที่โชว์ตอนพับ = แต่ละคนเลือกเอง (ปุ่มหมุดข้าง ⋯ · ใช้กับทุกตาราง) — lib/table-toolbar-pins · เจ้าของเลือก 2026-12-11
+  const [toolbarPins, setToolbarPins] = useState<ToolbarPinKey[]>(() => readToolbarPins());
+  const [pinMenuOpen, setPinMenuOpen] = useState(false);
+  useEffect(() => (toolbarMore ? onToolbarPinsChange(() => setToolbarPins(readToolbarPins())) : undefined), [toolbarMore]);
+  const toolShown = (k: ToolbarPinKey) => !toolbarMore || toolbarMoreOpen || toolbarPins.includes(k);
   const cellPad = density === "compact" ? "px-3 py-1" : "px-4 py-3";
 
   // ---- Group by (จัดกลุ่ม) — ของกลาง (client mode เท่านั้น) ----
@@ -1866,12 +1871,12 @@ export function DataTable<T extends Record<string, unknown>>({
         )}
 
         {/* 📌 ตรึงคอลัมน์แรก (ชื่อ/รหัส) ไว้ซ้ายตอนเลื่อนขวา · Σ แถวรวมยอด */}
-        {showMoreTools && (() => {
+        {(toolShown("pin") || toolShown("sum")) && (() => {
           const pinnedNow = (columnPinning.left?.length ?? 0) > 0;
           const firstData = table.getVisibleLeafColumns().find((c) => !isInternalCol(c.id));
           return (
             <>
-              <button type="button"
+              {toolShown("pin") && <button type="button"
                 onClick={() => {
                   pinTouchedRef.current = true;
                   if (pinnedNow) { setColumnPinning({ left: [], right: columnPinning.right ?? [] }); return; }
@@ -1882,18 +1887,18 @@ export function DataTable<T extends Record<string, unknown>>({
                 title={pinnedNow ? "เลิกตรึงคอลัมน์" : `ตรึงคอลัมน์ "${typeof firstData?.columnDef.header === "string" ? firstData.columnDef.header : firstData?.id ?? ""}" ไว้ซ้ายตอนเลื่อนขวา (ตรึงคอลัมน์อื่นได้ที่ Columns → ปุ่มหมุด)`}
                 className={`flex items-center gap-1 h-8 px-2.5 text-sm border rounded-md transition-colors ${pinnedNow ? "border-blue-300 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
                 <Icon value="i:pin" /><span className="hidden md:inline">{pinnedNow ? "ตรึงอยู่" : "ตรึง"}</span>
-              </button>
-              <button type="button" onClick={() => saveTotals(!showTotals, totalModes)}
+              </button>}
+              {toolShown("sum") && <button type="button" onClick={() => saveTotals(!showTotals, totalModes)}
                 title={showTotals ? "ซ่อนแถวรวมยอด" : "แถวรวมยอดท้ายตาราง (คอลัมน์ตัวเลข · กดช่องรวมเพื่อสลับ รวม/เฉลี่ย)"}
                 className={`flex items-center gap-1 h-8 px-2.5 text-sm border rounded-md transition-colors ${showTotals ? "border-emerald-300 bg-emerald-50 text-emerald-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
                 Σ<span className="hidden md:inline">รวม</span>
-              </button>
+              </button>}
             </>
           );
         })()}
 
         {/* Column Manager */}
-        <div className="relative">
+        {toolShown("cols") && <div className="relative">
           <button onClick={() => setShowColumnMgr(!showColumnMgr)}
             className="flex items-center gap-1.5 h-8 px-3 text-sm text-slate-600 border border-slate-200 rounded-md bg-white hover:bg-slate-50 transition-colors">
             <IconColumns />
@@ -1995,10 +2000,10 @@ export function DataTable<T extends Record<string, unknown>>({
             </div>
             </>
           )}
-        </div>
+        </div>}
 
         {/* F2: ปุ่มเข้าหน้าตั้งค่าฟิลด์ (Field Registry) ของโมดูลนี้ */}
-        {showMoreTools && tableId && (
+        {toolShown("fields") && tableId && (
           <a href={`/admin/module/${tableId.replace(/^master-/, "")}`}
             title="ตั้งค่าฟิลด์ของตารางนี้ (Field Registry)"
             className="flex items-center gap-1.5 h-8 px-3 text-sm text-slate-600 border border-slate-200 rounded-md bg-white hover:bg-slate-50 transition-colors">
@@ -2007,7 +2012,7 @@ export function DataTable<T extends Record<string, unknown>>({
         )}
 
         {/* View Switcher (Table / Cards) */}
-        {showMoreTools && showCardToggle && (
+        {toolShown("view") && showCardToggle && (
           <div className="flex items-center h-8 border border-slate-200 rounded-md overflow-hidden">
             <button onClick={() => setViewMode("table")} title="แสดงแบบตาราง"
               className={`h-full px-2.5 text-sm transition-colors ${viewMode === "table" ? "bg-blue-50 text-blue-700" : "bg-white text-slate-600 hover:bg-slate-50"}`}><Icon value="i:table" /></button>
@@ -2022,7 +2027,7 @@ export function DataTable<T extends Record<string, unknown>>({
 
 
         {/* Density toggle (เฉพาะ table) */}
-        {showMoreTools && viewMode === "table" && (
+        {toolShown("density") && viewMode === "table" && (
           <button
             onClick={() => setDensity(d => d === "normal" ? "compact" : "normal")}
             title={density === "normal" ? "แสดงแบบแน่น (เห็นข้อมูลมากขึ้น)" : "แสดงแบบปกติ"}
@@ -2032,7 +2037,7 @@ export function DataTable<T extends Record<string, unknown>>({
         )}
 
         {/* ความสูงกรอบตาราง (lib/table-height) — เลือกแบบ / คืนค่าเดิม · ลากขอบล่างตารางก็ได้ */}
-        {showMoreTools && viewMode === "table" && !pageSticky && (() => {
+        {toolShown("height") && viewMode === "table" && !pageSticky && (() => {
           const adminH = normalizeTableHeight(layoutSettings?.table_height);
           const effH = userHeight ?? adminH;
           const isMode = (m: string, v?: number) => (effH?.mode ?? "fit") === m && (v == null || effH?.value === v);
@@ -2079,7 +2084,7 @@ export function DataTable<T extends Record<string, unknown>>({
         })()}
 
         {/* Group by (จัดกลุ่ม) — เฉพาะ table (client + server แบบ A) */}
-        {viewMode === "table" && (
+        {toolShown("group") && viewMode === "table" && (
           <div className="relative">
             <button onClick={() => setGroupMenuOpen(o => !o)} title="จัดกลุ่มตาราง"
               className={`flex items-center gap-1.5 h-8 px-2.5 text-sm border rounded-md transition-colors ${groupBy ? "bg-blue-50 text-blue-700 border-blue-200" : "text-slate-600 border-slate-200 bg-white hover:bg-slate-50"}`}>
@@ -2121,16 +2126,55 @@ export function DataTable<T extends Record<string, unknown>>({
         )}
 
         {/* ⋯ ปุ่มรอง (toolbarMore) — กดแล้วปุ่ม ตรึง/รวม/ตั้งค่าฟิลด์/แน่น/ความสูง/Export โผล่ในแถวนี้ */}
+        {/* 📌 เลือกปุ่มที่โชว์ตอนพับ (แต่ละคน · ทุกตาราง) — แยกจาก ⋯ · lib/table-toolbar-pins */}
         {toolbarMore && (
-          <button type="button" onClick={() => setToolbarMoreOpen((o) => !o)} aria-expanded={toolbarMoreOpen}
-            title={toolbarMoreOpen ? tr("ซ่อนเครื่องมือเพิ่มเติม", "Hide more tools") : tr("เครื่องมือเพิ่มเติม (ตรึง · รวม · ตั้งค่าฟิลด์ · ความหนาแน่น · ความสูง · Export)", "More tools (pin · totals · fields · density · height · export)")}
-            className={`flex items-center h-8 px-2.5 text-sm border rounded-md transition-colors ${toolbarMoreOpen ? "border-blue-300 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></svg>
-          </button>
+          <div className="relative">
+            <button type="button" onClick={() => setPinMenuOpen((o) => !o)} aria-expanded={pinMenuOpen}
+              title={tr("เลือกปุ่มที่โชว์ตอนพับแถบเครื่องมือ", "Choose which tools show when collapsed")}
+              aria-label={tr("เลือกปุ่มที่โชว์ตอนพับ", "Choose collapsed tools")}
+              className={`flex items-center h-8 px-2.5 text-sm border rounded-md transition-colors ${pinMenuOpen ? "border-blue-300 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
+              <Icon value="i:pin" />
+            </button>
+            {pinMenuOpen && (
+              <>
+                <div className="fixed inset-0 z-10" onClick={() => setPinMenuOpen(false)} />
+                <div className="absolute right-0 top-full mt-1 z-20 w-60 bg-white border border-slate-200 rounded-lg shadow-xl overflow-hidden">
+                  <div className="px-3 py-2 text-[11px] text-slate-400 bg-slate-50 border-b border-slate-100">{tr("ติ๊ก = โชว์ตอนพับ · ใช้กับทุกตาราง", "Ticked = shown when collapsed · all tables")}</div>
+                  {TOOLBAR_PIN_KEYS.map((k) => (
+                    <label key={k} className="flex items-center gap-2 px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50 cursor-pointer">
+                      <input type="checkbox" checked={toolbarPins.includes(k)}
+                        onChange={() => setToolbarPins(writeToolbarPins(toolbarPins.includes(k) ? toolbarPins.filter((x) => x !== k) : [...toolbarPins, k]))} />
+                      {toolbarPinLabel(k)}
+                    </label>
+                  ))}
+                  <button type="button" onClick={() => setToolbarPins(writeToolbarPins(null))}
+                    className="w-full flex items-center gap-1.5 px-3 py-2 text-left text-sm text-slate-500 hover:bg-slate-50 border-t border-slate-100">
+                    <Icon value="i:arrow-back-up" /> {tr("คืนค่าเริ่มต้น (ตาราง/การ์ด + จัดกลุ่ม)", "Reset (table/cards + group)")}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
         )}
+        {toolbarMore && (() => {
+          // จุดเตือนบน ⋯: มีค่าที่ตั้งไว้อยู่ในปุ่มที่ซ่อน (ตรึงคอลัมน์ · แถวรวม · ความสูง · ความหนาแน่นไม่ใช่ค่าเริ่ม)
+          const hiddenActive = !toolbarMoreOpen && (
+            (!toolShown("pin") && (columnPinning.left?.length ?? 0) > 0)
+            || (!toolShown("sum") && showTotals)
+            || (!toolShown("height") && !!userHeight)
+            || (!toolShown("density") && density !== "compact"));
+          return (
+            <button type="button" onClick={() => setToolbarMoreOpen((o) => !o)} aria-expanded={toolbarMoreOpen}
+              title={toolbarMoreOpen ? tr("ซ่อนเครื่องมือเพิ่มเติม", "Hide more tools") : hiddenActive ? tr("เครื่องมือเพิ่มเติม — มีค่าที่ตั้งไว้ข้างใน", "More tools — some settings are active") : tr("เครื่องมือเพิ่มเติม (ตรึง · รวม · Columns · ตั้งค่าฟิลด์ · ความหนาแน่น · ความสูง · Export)", "More tools (pin · totals · columns · fields · density · height · export)")}
+              className={`relative flex items-center h-8 px-2.5 text-sm border rounded-md transition-colors ${toolbarMoreOpen ? "border-blue-300 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></svg>
+              {hiddenActive && <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-amber-500 ring-2 ring-white" aria-hidden="true" />}
+            </button>
+          );
+        })()}
 
         {/* Export — dropdown */}
-        {showMoreTools && <div className="relative">
+        {toolShown("export") && <div className="relative">
           <button
             onClick={() => setExportOpen(o => !o)}
             disabled={filteredData.length === 0 || exporting}
