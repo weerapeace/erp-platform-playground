@@ -71,11 +71,14 @@ export const DOC_COLUMNS: Record<string, DocColumn[]> = {
 /**
  * ตัวเลือกเฉพาะเอกสาร (นอกจากคอลัมน์) — แผงตั้งค่า (DocPrintPanel) วาดให้เอง · เก็บใน prefs.options ค่ากลางเดียวกับคอลัมน์
  *   bool = ติ๊ก · choice = ปุ่มเลือก 1 อย่าง · parent = โชว์เมื่อตัวเลือกแม่เปิดอยู่ (เช่น "โชว์รายละเอียด" ใต้ "ค่าแรง")
+ *     (แม่เป็น choice → ซ่อนลูกเมื่อแม่เลือก "none")
+ *   label_en / hint_en = ป้ายภาษาอังกฤษ (ว่าง = ใช้ไทย) · group = หัวข้อย่อยในแผง (ขึ้นเมื่อเริ่มกลุ่มใหม่)
  *   หน้าพิมพ์อ่านค่าด้วย docOption() · เพิ่มเอกสารใหม่ = เพิ่ม key ตรงนี้ที่เดียว
  */
+type DocOptionBase = { key: string; label: string; label_en?: string; hint?: string; hint_en?: string; group?: string; group_en?: string };
 export type DocOption =
-  | { key: string; label: string; kind: "bool"; def: boolean; parent?: string; hint?: string }
-  | { key: string; label: string; kind: "choice"; def: string; choices: { value: string; label: string }[]; hint?: string };
+  | (DocOptionBase & { kind: "bool"; def: boolean; parent?: string })
+  | (DocOptionBase & { kind: "choice"; def: string; choices: { value: string; label: string; label_en?: string }[] });
 export const DOC_OPTIONS: Record<string, DocOption[]> = {
   // ใบสั่งปัก /print/embroidery/<id> (เจ้าของขอ 2026-12-04: เลือกได้ทุกส่วน · รูปขนาดจริง + เส้นกว้าง×สูง · ช่องสีใหญ่)
   emb_sheet: [
@@ -101,6 +104,27 @@ export const DOC_OPTIONS: Record<string, DocOption[]> = {
     { key: "show_note", label: "หมายเหตุ", kind: "bool", def: true },
     { key: "show_warn", label: "คำเตือนส่วนที่อาจปักไม่ชัด", kind: "bool", def: true },
     { key: "show_foot", label: "ข้อความท้ายกระดาษ (วิธีแปลงไฟล์)", kind: "bool", def: true },
+  ],
+  // ใบสั่งตัวอย่าง /print/design-sheet/<id> (เจ้าของขอ 2026-12-11: เลือกได้ว่าโชว์อะไร · ใช้ทั้ง 3 รูปแบบใบ) — อ่านค่าด้วย dsPrintShow() ใน lib/design-sheet-print
+  design_sheet: [
+    { key: "head", label: "หัวกระดาษ", label_en: "Page header", kind: "choice", def: "full", group: "หัวกระดาษ", group_en: "Header", choices: [
+      { value: "full", label: "ชื่อบริษัท + ที่อยู่", label_en: "Company + address" },
+      { value: "min", label: "แค่ชื่อใบ + เลขที่", label_en: "Title + number only" },
+    ] },
+    { key: "show_order_date", label: "วันที่สั่ง", label_en: "Order date", kind: "bool", def: true, group: "ข้อมูลงาน", group_en: "Job info" },
+    { key: "show_deadline", label: "กำหนดเสร็จ", label_en: "Due date", kind: "bool", def: true },
+    { key: "show_status", label: "สถานะ", label_en: "Status", kind: "bool", def: true },
+    { key: "show_note", label: "Note", label_en: "Note", kind: "bool", def: true },
+    { key: "show_detail", label: "รายละเอียดงาน (+ ภาพกระดานวาด)", label_en: "Job details (+ sketch)", kind: "bool", def: true,
+      hint: "แบบ 📐 รายละเอียดงาน ไม่ใช้ช่องนี้", hint_en: "The 📐 job spec layout ignores this" },
+    { key: "show_images", label: "รูปงานออกแบบ", label_en: "Design images", kind: "bool", def: true },
+    { key: "comments", label: "Comment ลูกค้า", label_en: "Customer comments", kind: "choice", def: "all", group: "Comment ลูกค้า", group_en: "Customer comments", choices: [
+      { value: "all", label: "ทุกครั้ง", label_en: "All" },
+      { value: "last", label: "เฉพาะล่าสุด", label_en: "Latest only" },
+      { value: "none", label: "ไม่พิมพ์", label_en: "Don't print" },
+    ] },
+    { key: "comment_images", label: "รูปแนบใน comment", label_en: "Comment images", kind: "bool", def: true, parent: "comments" },
+    { key: "show_sign", label: "ช่องเซ็น ผู้สั่งงาน / ผู้รับงาน", label_en: "Signature lines (ordered by / received by)", kind: "bool", def: true, group: "ท้ายใบ", group_en: "Footer" },
   ],
   design_sheet_cost: [
     { key: "list_mode", label: "รายการวัตถุดิบ", kind: "choice", def: "lines", choices: [

@@ -23,9 +23,13 @@ import { useViewPref } from "@/lib/use-view-pref";
 import { buildStatusMeta, type StatusMeta, type WfStatusRow } from "@/lib/design-sheets-meta";
 import {
   DS_PRINT_MODES, DS_COMMENT_COLS, DS_COMMENT_FOCUS_BODY, DS_COMMENT_FOCUS_TEMPLATE_KEY,
+  DS_MIN_HEADER, DS_PRINT_ENTITY, DS_STANDARD_BODY, buildDsInfoHtml, commentSkipForShow, dsBodyIsLegacy, dsPrintShow,
   buildCommentCardsHtml, buildMainThumbsHtml, commentImageKey, selectCommentsForPrint,
-  type DsPrintMode, type DsCommentCols,
+  type DsPrintMode, type DsCommentCols, type DsPrintShow,
 } from "@/lib/design-sheet-print";
+import { DocPrintPanel, useDocPrintPrefs } from "@/components/doc-print-settings";
+import { docOption } from "@/lib/doc-print-prefs";
+import { useT } from "@/components/i18n";
 import type { ReportTemplateRow, ReportTemplatesResponse } from "@/app/api/admin/report-templates/route";
 import type { DesignSheetComment } from "@/app/api/design-sheets/[id]/comments/route";
 import type { Attachment } from "@/app/api/attachments/route";
@@ -45,37 +49,46 @@ type Sheet = Record<string, unknown> & { brand?: { name?: string } | Array<{ nam
 type PickedComment = ReturnType<typeof selectCommentsForPrint<DesignSheetComment>>[number];
 type CommentFocus = { picked: PickedComment[]; cols: DsCommentCols };
 
-function buildData(sheet: Sheet, comments: DesignSheetComment[], images: Attachment[], origin: string, statusMeta: StatusMeta, canvasUrl: string | null, focus: CommentFocus | null): Record<string, unknown> {
+function buildData(sheet: Sheet, comments: DesignSheetComment[], images: Attachment[], origin: string, statusMeta: StatusMeta, canvasUrl: string | null, focus: CommentFocus | null, show: DsPrintShow): Record<string, unknown> {
   const brand = (Array.isArray(sheet.brand) ? sheet.brand[0] : sheet.brand) as { name?: string } | null;
-  const detail = sanitizeRichHtml(String(sheet.detail ?? "").trim());   // HTML จากผู้ใช้ → ล้างสคริปต์ก่อนใส่ใบพิมพ์ (ใบพิมพ์รันในหน้าเว็บเรา)
+  const detail = show.detail ? sanitizeRichHtml(String(sheet.detail ?? "").trim()) : "";   // HTML จากผู้ใช้ → ล้างสคริปต์ก่อนใส่ใบพิมพ์ (ใบพิมพ์รันในหน้าเว็บเรา)
   // ภาพถ่ายกระดานวาด (CanvasSketch) — แปะไว้ในบล็อก "รายละเอียดงาน" (โหมดเน้น comment ย่อให้เตี้ยลง)
-  const canvasImg = canvasUrl
+  const canvasImg = canvasUrl && show.detail
     ? `<img src="${esc(absUrl(canvasUrl, origin))}" style="max-width:100%;max-height:${focus ? 180 : 320}px;object-fit:contain;border:1px solid #e2e8f0;border-radius:6px;display:block;margin-bottom:6px;" />`
     : "";
-  const imageItems = images
+  const imageItems = (show.images ? images : [])
     .filter((a) => (a.content_type ?? "").startsWith("image/"))
     .map((a) => ({
       src: absUrl(a.public_url, origin),
       alt: String(a.file_name ?? sheet.name ?? "design image"),
     }));
-  return {
-    code:          sheet.code ?? "",
+  const info = {
     name:          sheet.name ?? "",
     brand_name:    brand?.name ?? "—",
     status_label:  statusMeta.map[String(sheet.status ?? "")]?.label ?? String(sheet.status ?? "—"),
     order_date_th: thaiDate(sheet.order_date as string | null),
     deadline_th:   thaiDate(sheet.deadline as string | null),
     note:          sheet.note ?? "",
+  };
+  // comment ที่พิมพ์ในแบบปกติ (เลขลำดับคงตามในระบบ)
+  const skip = commentSkipForShow(comments, show.comments);
+  const shownComments = comments.flatMap((c, i) => (skip.has(c.id) ? [] : [{ c, idx: i + 1 }]));
+  return {
+    code:          sheet.code ?? "",
+    ...info,
+    info_html:     buildDsInfoHtml(info, show),
+    hide_comments: show.comments === "none",
+    hide_comment_images: !show.comment_images,
     detail_html:   canvasImg || detail ? `${canvasImg}${detail}` : "",   // detail = HTML จาก RichTextEditor → ใส่ดิบ
     images_html:   buildReportImageGridHtml(imageItems, { columns: 2, maxHeightMm: 58 }),
-    comments: comments.map((c, i) => ({
-      idx: i + 1,
+    comments: shownComments.map(({ c, idx }) => ({
+      idx,
       date_th: thaiDate(c.comment_date),
       body: c.body,
-      images_html: c.images.map((u) =>
+      images_html: (show.comment_images ? c.images : []).map((u) =>
         `<img src="${esc(absUrl(u, origin))}" style="height:44px;max-width:64px;object-fit:contain;border:1px solid #e2e8f0;border-radius:3px;margin:0 2px 2px 0;" />`).join(""),
     })),
-    no_comments: comments.length === 0,
+    no_comments: shownComments.length === 0,
     // โหมดเน้น Comment ลูกค้า
     ...(focus ? {
       main_thumbs_html: buildMainThumbsHtml(imageItems),
@@ -135,6 +148,7 @@ function ImagePicker({ images, selected, onToggle, max, small }: {
   max: number;
   small?: boolean;   // โหมดเน้น comment → รูปหลักพิมพ์เป็นรูปเล็ก
 }) {
+  const t = useT();
   const count = selected.size;
   // ลำดับที่จะเรียงในใบพิมพ์ = ตามลำดับรูปในคลังเฉพาะตัวที่ถูกเลือก
   const orderOf = (id: string) => {
@@ -146,9 +160,9 @@ function ImagePicker({ images, selected, onToggle, max, small }: {
     <div className="no-print mx-auto mb-4 max-w-[840px] rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
       <div className="flex items-center justify-between mb-2.5">
         <div className="text-sm font-medium text-slate-700">
-          🖼 {small ? "รูปหลัก (โหมดนี้พิมพ์เป็นรูปเล็กข้างรายละเอียดงาน)" : "เลือกรูปที่จะพิมพ์ในใบสั่งตัวอย่าง"}
+          🖼 {small ? t("รูปหลัก (โหมดนี้พิมพ์เป็นรูปเล็กข้างรายละเอียดงาน)", "Main images (printed small beside the job details in this layout)") : t("เลือกรูปที่จะพิมพ์ในใบสั่งตัวอย่าง", "Pick images to print on the sample order")}
         </div>
-        <div className={`text-xs ${count >= max ? "text-amber-600" : "text-slate-500"}`}>เลือกแล้ว {count}/{max} รูป</div>
+        <div className={`text-xs ${count >= max ? "text-amber-600" : "text-slate-500"}`}>{t(`เลือกแล้ว ${count}/${max} รูป`, `${count}/${max} selected`)}</div>
       </div>
       <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 gap-2">
         {images.map((a) => {
@@ -163,13 +177,13 @@ function ImagePicker({ images, selected, onToggle, max, small }: {
               disabled={disabled}
               order={sel ? orderOf(a.id) : undefined}
               cover={a.is_primary}
-              title={disabled ? `เลือกได้สูงสุด ${max} รูป — เอารูปอื่นออกก่อน` : sel ? "เอารูปนี้ออก" : "เลือกพิมพ์รูปนี้"}
+              title={disabled ? t(`เลือกได้สูงสุด ${max} รูป — เอารูปอื่นออกก่อน`, `Up to ${max} images — remove one first`) : sel ? t("เอารูปนี้ออก", "Remove this image") : t("เลือกพิมพ์รูปนี้", "Print this image")}
               onClick={() => onToggle(a.id)}
             />
           );
         })}
       </div>
-      <p className="text-[11px] text-slate-400 mt-2">ตัวเลขบนรูป = ลำดับที่จะเรียงในใบพิมพ์ · ถ้าไม่เลือกรูปไหนเลย ใบจะไม่มีรูป</p>
+      <p className="text-[11px] text-slate-400 mt-2">{t("ตัวเลขบนรูป = ลำดับที่จะเรียงในใบพิมพ์ · ถ้าไม่เลือกรูปไหนเลย ใบจะไม่มีรูป", "Numbers = print order · pick none and the sheet has no images")}</p>
     </div>
   );
 }
@@ -177,9 +191,10 @@ function ImagePicker({ images, selected, onToggle, max, small }: {
 // ปุ่มเลือกแบบแบ่งช่อง (ใช้ในแถบรูปแบบใบ)
 function Seg<T extends string>({ value, options, onChange }: {
   value: T;
-  options: ReadonlyArray<{ v: T; label: string }>;
+  options: ReadonlyArray<{ v: T; label: string; en: string }>;
   onChange: (v: T) => void;
 }) {
+  const t = useT();
   return (
     <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
       {options.map((o) => (
@@ -189,7 +204,7 @@ function Seg<T extends string>({ value, options, onChange }: {
           onClick={() => onChange(o.v)}
           className={`h-7 px-3 text-xs rounded-md transition ${value === o.v ? "bg-white text-slate-900 font-medium shadow-sm" : "text-slate-500 hover:text-slate-800"}`}
         >
-          {o.label}
+          {t(o.label, o.en)}
         </button>
       ))}
     </div>
@@ -197,44 +212,50 @@ function Seg<T extends string>({ value, options, onChange }: {
 }
 
 const MODE_OPTIONS = [
-  { v: "standard", label: "📄 แบบปกติ" },
-  { v: "comments", label: "💬 เน้น Comment ลูกค้า" },
-  { v: "spec", label: "📐 รายละเอียดงาน" },
+  { v: "standard", label: "📄 แบบปกติ", en: "📄 Standard" },
+  { v: "comments", label: "💬 เน้น Comment ลูกค้า", en: "💬 Customer comments focus" },
+  { v: "spec", label: "📐 รายละเอียดงาน", en: "📐 Job spec" },
 ] as const;
 // 📐 รายละเอียดงาน: กี่รูปต่อแถว (จำต่อคน · เจ้าของขอ 2026-11-12)
 const SPEC_COLS_OPTIONS = [
-  { v: "1", label: "1 รูป/แถว" },
-  { v: "2", label: "2 รูป/แถว" },
-  { v: "3", label: "3 รูป/แถว" },
+  { v: "1", label: "1 รูป/แถว", en: "1 per row" },
+  { v: "2", label: "2 รูป/แถว", en: "2 per row" },
+  { v: "3", label: "3 รูป/แถว", en: "3 per row" },
 ] as const;
 const COLS_OPTIONS = [
-  { v: "1", label: "ใหญ่ (1 รูป/แถว)" },
-  { v: "2", label: "กลาง (2 รูป/แถว)" },
-  { v: "3", label: "เล็ก (3 รูป/แถว)" },
+  { v: "1", label: "ใหญ่ (1 รูป/แถว)", en: "Large (1 per row)" },
+  { v: "2", label: "กลาง (2 รูป/แถว)", en: "Medium (2 per row)" },
+  { v: "3", label: "เล็ก (3 รูป/แถว)", en: "Small (3 per row)" },
 ] as const;
 
 // แผงเลือก comment + รูปแนบที่จะพิมพ์ (screen-only)
-function CommentPicker({ comments, skipComments, skipImages, onToggleComment, onToggleImage, onSetCommentImages }: {
+function CommentPicker({ comments, skipComments, skipImages, onToggleComment, onToggleImage, onSetCommentImages, showImages, onlyLatest }: {
   comments: DesignSheetComment[];
+  /** ตัวเลือก "รูปแนบใน comment" ในแผงตั้งค่า — ปิด = ไม่ให้เลือกรูป */
+  showImages: boolean;
+  /** ตัวเลือก "เฉพาะล่าสุด" — โชว์ให้เลือกเฉพาะ comment อันท้าย */
+  onlyLatest: boolean;
   skipComments: Set<string>;
   skipImages: Set<string>;
   onToggleComment: (id: string) => void;
   onToggleImage: (key: string) => void;
   onSetCommentImages: (c: DesignSheetComment, on: boolean) => void;
 }) {
+  const t = useT();
   const included = comments.filter((c) => !skipComments.has(c.id));
-  const imgTotal = included.reduce((n, c) => n + c.images.filter((u) => !skipImages.has(commentImageKey(c.id, u))).length, 0);
+  const imgTotal = showImages ? included.reduce((n, c) => n + c.images.filter((u) => !skipImages.has(commentImageKey(c.id, u))).length, 0) : 0;
+  const rows = comments.map((c, i) => ({ c, i })).filter((r) => !onlyLatest || r.i === comments.length - 1);
   return (
     <div className="no-print mx-auto mb-4 max-w-[840px] rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
       <div className="flex items-center justify-between mb-2.5">
-        <div className="text-sm font-medium text-slate-700">💬 เลือก Comment และรูปแนบที่จะพิมพ์</div>
-        <div className="text-xs text-slate-500">พิมพ์ {included.length}/{comments.length} comment · รูปแนบ {imgTotal} รูป</div>
+        <div className="text-sm font-medium text-slate-700">💬 {onlyLatest ? t("Comment ล่าสุดที่จะพิมพ์", "Latest comment to print") : t("เลือก Comment และรูปแนบที่จะพิมพ์", "Pick comments and images to print")}</div>
+        <div className="text-xs text-slate-500">{t(`พิมพ์ ${included.length}/${comments.length} comment · รูปแนบ ${imgTotal} รูป`, `Printing ${included.length}/${comments.length} comments · ${imgTotal} images`)}</div>
       </div>
       {comments.length === 0 ? (
-        <p className="text-xs text-slate-400 py-2">ใบงานนี้ยังไม่มี comment ลูกค้า — เพิ่มได้ในป๊อปใบงาน แท็บ Comment</p>
+        <p className="text-xs text-slate-400 py-2">{t("ใบงานนี้ยังไม่มี comment ลูกค้า — เพิ่มได้ในป๊อปใบงาน แท็บ Comment", "No customer comments yet — add them in the sheet's Comment tab")}</p>
       ) : (
         <div className="space-y-2">
-          {comments.map((c, i) => {
+          {rows.map(({ c, i }) => {
             const on = !skipComments.has(c.id);
             const selCount = c.images.filter((u) => !skipImages.has(commentImageKey(c.id, u))).length;
             return (
@@ -244,18 +265,18 @@ function CommentPicker({ comments, skipComments, skipImages, onToggleComment, on
                     <input type="checkbox" checked={on} onChange={() => onToggleComment(c.id)} className="mt-0.5 accent-emerald-600" />
                     <span className={`text-xs min-w-0 ${on ? "text-slate-700" : "text-slate-400 line-through"}`}>
                       <b>#{i + 1}</b> · {thaiDate(c.comment_date)}
-                      <span className="block line-clamp-2 whitespace-pre-line">{c.body || "(ไม่มีข้อความ)"}</span>
+                      <span className="block line-clamp-2 whitespace-pre-line">{c.body || t("(ไม่มีข้อความ)", "(no text)")}</span>
                     </span>
                   </label>
-                  {on && c.images.length > 0 && (
+                  {on && showImages && c.images.length > 0 && (
                     <div className="shrink-0 flex items-center gap-1.5 text-[11px]">
-                      <span className="text-slate-400">รูป {selCount}/{c.images.length}</span>
-                      <button type="button" onClick={() => onSetCommentImages(c, true)} className="px-1.5 py-0.5 rounded border border-slate-200 text-slate-600 hover:bg-slate-50">ทุกรูป</button>
-                      <button type="button" onClick={() => onSetCommentImages(c, false)} className="px-1.5 py-0.5 rounded border border-slate-200 text-slate-600 hover:bg-slate-50">ไม่เอารูป</button>
+                      <span className="text-slate-400">{t("รูป", "Images")} {selCount}/{c.images.length}</span>
+                      <button type="button" onClick={() => onSetCommentImages(c, true)} className="px-1.5 py-0.5 rounded border border-slate-200 text-slate-600 hover:bg-slate-50">{t("ทุกรูป", "All")}</button>
+                      <button type="button" onClick={() => onSetCommentImages(c, false)} className="px-1.5 py-0.5 rounded border border-slate-200 text-slate-600 hover:bg-slate-50">{t("ไม่เอารูป", "None")}</button>
                     </div>
                   )}
                 </div>
-                {on && c.images.length > 0 && (
+                {on && showImages && c.images.length > 0 && (
                   <div className="mt-2 grid grid-cols-5 sm:grid-cols-8 md:grid-cols-10 gap-1.5">
                     {c.images.map((u, j) => {
                       const key = commentImageKey(c.id, u);
@@ -264,9 +285,9 @@ function CommentPicker({ comments, skipComments, skipImages, onToggleComment, on
                         <PickTile
                           key={key}
                           src={u}
-                          alt={`รูปแนบ comment ${i + 1} รูปที่ ${j + 1}`}
+                          alt={t(`รูปแนบ comment ${i + 1} รูปที่ ${j + 1}`, `Comment ${i + 1} image ${j + 1}`)}
                           selected={sel}
-                          title={sel ? "เอารูปนี้ออกจากใบพิมพ์" : "พิมพ์รูปนี้"}
+                          title={sel ? t("เอารูปนี้ออกจากใบพิมพ์", "Remove from print") : t("พิมพ์รูปนี้", "Print this image")}
                           onClick={() => onToggleImage(key)}
                         />
                       );
@@ -278,12 +299,13 @@ function CommentPicker({ comments, skipComments, skipImages, onToggleComment, on
           })}
         </div>
       )}
-      <p className="text-[11px] text-slate-400 mt-2">ติ๊กออก = ไม่พิมพ์ comment นั้น · กดที่รูป = เลือก/เอาออกทีละรูป (รูปที่มี ✓ จะพิมพ์ขนาดใหญ่ใต้ข้อความ)</p>
+      <p className="text-[11px] text-slate-400 mt-2">{t("ติ๊กออก = ไม่พิมพ์ comment นั้น · กดที่รูป = เลือก/เอาออกทีละรูป (รูปที่มี ✓ จะพิมพ์ขนาดใหญ่ใต้ข้อความ)", "Untick = skip that comment · tap an image to add/remove it (✓ images print large under the text)")}</p>
     </div>
   );
 }
 
 export default function PrintDesignSheetPage() {
+  const t = useT();
   const params = useParams();
   const router = useRouter();
   const id = params.id as string;
@@ -313,6 +335,11 @@ export default function PrintDesignSheetPage() {
   const specColsPref = useViewPref<DsCommentCols>("ds_print_spec_cols", DS_COMMENT_COLS, "1");
   const specCols = specColsPref.view;
   const changeSpecCols = (v: DsCommentCols) => { specColsPref.setView(v); void specColsPref.saveDefault(v); };
+
+  // เลือกว่าโชว์อะไรบนใบ — แผงกลาง DocPrintPanel (DOC_OPTIONS.design_sheet)
+  //   จำแบบที่ใช้ล่าสุดต่อคน (ในเครื่อง) · คนที่มีสิทธิ์บันทึกเป็นค่าเริ่มต้นของทุกคนได้ · คืนค่า/ค่าตั้งต้นได้ในแผง
+  const { prefs: printPrefs, setPrefs: setPrintPrefs, saved: printSaved, setSaved: setPrintSaved } = useDocPrintPrefs(DS_PRINT_ENTITY);
+  const show = useMemo(() => dsPrintShow((k) => docOption(DS_PRINT_ENTITY, printPrefs, k)), [printPrefs]);
 
   // เฉพาะไฟล์รูป (เอาไปให้เลือกพิมพ์)
   const imageAtts = useMemo(
@@ -400,10 +427,14 @@ export default function PrintDesignSheetPage() {
       .finally(() => setLoading(false));
   }, [id]);
 
-  const focus = useMemo<CommentFocus | null>(
-    () => (mode === "comments" ? { picked: selectCommentsForPrint(comments, skipComments, skipCommentImages), cols } : null),
-    [mode, comments, skipComments, skipCommentImages, cols],
-  );
+  const focus = useMemo<CommentFocus | null>(() => {
+    if (mode !== "comments") return null;
+    // ตัวเลือกในแผง (เฉพาะล่าสุด / ไม่พิมพ์ / ไม่เอารูปแนบ) + ที่ติ๊กออกเองทีละอัน
+    const skipC = new Set([...skipComments, ...commentSkipForShow(comments, show.comments)]);
+    const picked = selectCommentsForPrint(comments, skipC, skipCommentImages)
+      .map((p) => (show.comment_images ? p : { ...p, images: [] }));
+    return { picked, cols };
+  }, [mode, comments, skipComments, skipCommentImages, cols, show]);
 
   // เปิดจากแท็บรายละเอียดงาน (?mode=spec) → สลับเป็นโหมดนั้นครั้งนี้ (ไม่เปลี่ยนค่าที่จำไว้)
   useEffect(() => {
@@ -413,25 +444,31 @@ export default function PrintDesignSheetPage() {
   const html = useMemo(() => {
     if (!sheet || !template) return "";
     const origin = typeof window !== "undefined" ? window.location.origin : "";
+    // หัวกระดาษ/ช่องเซ็น ตามตัวเลือกในแผง (ใช้ทุกรูปแบบใบ)
+    const header = (h: string | null | undefined): string => (show.head === "min" ? DS_MIN_HEADER : h ?? "");
+    const footer = (f: string | null | undefined): string => (show.sign ? f ?? "" : "");
     if (mode === "spec") {
       const abs = (u: string) => absUrl(u, origin);
       const specHtml = spec ? buildSpecPrintHtml(spec, abs, (key, w) => abs(r2ImageUrl(key, w) ?? ""), { cols: Number(specCols) }) : "";
       return buildReportHtml(
         { paper_size: template.paper_size, orientation: template.orientation,
-          header_html: template.header_html, body_html: DS_SPEC_BODY,
-          footer_html: template.footer_html, custom_css: template.custom_css },
-        { ...buildData(sheet, comments, [], origin, statusMeta, null, null), spec_html: specHtml },
+          header_html: header(template.header_html), body_html: DS_SPEC_BODY,
+          footer_html: footer(template.footer_html), custom_css: template.custom_css },
+        { ...buildData(sheet, comments, [], origin, statusMeta, null, null, show), spec_html: specHtml },
       );
     }
     // โหมดเน้น comment: ใช้เทมเพลต comment_focus ใน DB ถ้ามี ไม่งั้นยืมหัว/ท้ายใบ + CSS ของตัวหลัก แล้วเปลี่ยนแค่เนื้อกลาง
-    const tpl = focus ? (focusTemplate ?? { ...template, body_html: DS_COMMENT_FOCUS_BODY }) : template;
+    // แบบปกติ: แม่แบบ DB รุ่นเก่า (ตารางข้อมูลงานเขียนตายตัว ซ่อนช่องไม่ได้) → ใช้เนื้อกลางในโค้ดแทน
+    const tpl = focus
+      ? (focusTemplate ?? { ...template, body_html: DS_COMMENT_FOCUS_BODY })
+      : dsBodyIsLegacy(template.body_html) ? { ...template, body_html: DS_STANDARD_BODY } : template;
     return buildReportHtml(
       { paper_size: tpl.paper_size, orientation: tpl.orientation,
-        header_html: tpl.header_html, body_html: tpl.body_html,
-        footer_html: tpl.footer_html, custom_css: tpl.custom_css },
-      buildData(sheet, comments, selectedImages, origin, statusMeta, canvasUrl, focus),
+        header_html: header(tpl.header_html), body_html: tpl.body_html,
+        footer_html: footer(tpl.footer_html), custom_css: tpl.custom_css },
+      buildData(sheet, comments, selectedImages, origin, statusMeta, canvasUrl, focus, show),
     );
-  }, [sheet, comments, selectedImages, template, focusTemplate, statusMeta, canvasUrl, focus, mode, spec, specCols]);
+  }, [sheet, comments, selectedImages, template, focusTemplate, statusMeta, canvasUrl, focus, mode, spec, specCols, show]);
 
   const fileName = docFileName("ใบสั่งตัวอย่าง", sheet ? String(sheet.code ?? "") : null);
 
@@ -442,37 +479,40 @@ export default function PrintDesignSheetPage() {
         {loading ? (
           <LoadingState />
         ) : error || !sheet ? (
-          <div className="text-center py-20 text-red-500">⚠️ {error ?? "ไม่พบใบงาน"}</div>
+          <div className="text-center py-20 text-red-500">⚠️ {error ?? t("ไม่พบใบงาน", "Sheet not found")}</div>
         ) : !template ? (
           <div className="text-center py-20 text-amber-600">
-            ⚠️ ยังไม่มี template ใบสั่งตัวอย่าง — สร้างที่ <a href="/admin/report-templates" className="underline">Admin · Report Templates</a>
+            ⚠️ {t("ยังไม่มี template ใบสั่งตัวอย่าง — สร้างที่", "No sample order template yet — create one at")} <a href="/admin/report-templates" className="underline">Admin · Report Templates</a>
           </div>
         ) : (
-          <>
+          <div className="flex flex-col items-start gap-4 lg:flex-row lg:justify-center">
+          <div className="w-full min-w-0 lg:max-w-[840px] lg:flex-1">
             <div className="no-print mx-auto mb-4 max-w-[840px] flex flex-wrap items-center gap-x-5 gap-y-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5 shadow-sm">
               <div className="flex items-center gap-2">
-                <span className="text-xs text-slate-500">รูปแบบใบ</span>
+                <span className="text-xs text-slate-500">{t("รูปแบบใบ", "Layout")}</span>
                 <Seg value={mode} options={MODE_OPTIONS} onChange={changeMode} />
               </div>
               {mode === "spec" && (
                 <div className="flex items-center gap-2">
-                  <span className="text-xs text-slate-500">รูปต่อแถว</span>
+                  <span className="text-xs text-slate-500">{t("รูปต่อแถว", "Images per row")}</span>
                   <Seg value={specCols} options={SPEC_COLS_OPTIONS} onChange={changeSpecCols} />
                 </div>
               )}
               {mode === "comments" && (
                 <div className="flex items-center gap-2">
-                  <span className="text-xs text-slate-500">ขนาดรูปใน Comment</span>
+                  <span className="text-xs text-slate-500">{t("ขนาดรูปใน Comment", "Comment image size")}</span>
                   <Seg value={cols} options={COLS_OPTIONS} onChange={changeCols} />
                 </div>
               )}
             </div>
-            {imageAtts.length > 0 && mode !== "spec" && (
+            {imageAtts.length > 0 && mode !== "spec" && show.images && (
               <ImagePicker images={imageAtts} selected={selImageIds ?? new Set()} onToggle={toggleImage} max={MAX_PRINT_IMAGES} small={mode === "comments"} />
             )}
-            {mode === "comments" && (
+            {mode === "comments" && show.comments !== "none" && (
               <CommentPicker
                 comments={comments}
+                showImages={show.comment_images}
+                onlyLatest={show.comments === "last"}
                 skipComments={skipComments}
                 skipImages={skipCommentImages}
                 onToggleComment={toggleComment}
@@ -481,7 +521,14 @@ export default function PrintDesignSheetPage() {
               />
             )}
             <PrintFrame html={html} fileName={fileName} />
-          </>
+          </div>
+          {printPrefs && (
+            <aside className="no-print order-first w-full lg:order-none lg:sticky lg:top-16 lg:max-h-[calc(100vh-5rem)] lg:w-72 lg:shrink-0 lg:overflow-y-auto">
+              <DocPrintPanel entityType={DS_PRINT_ENTITY} templates={[]} prefs={printPrefs} saved={printSaved}
+                onChange={setPrintPrefs} onSaved={setPrintSaved} optionsOnly />
+            </aside>
+          )}
+          </div>
         )}
       </div>
     </div>

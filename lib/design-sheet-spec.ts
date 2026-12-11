@@ -168,9 +168,7 @@ ${rows.map((r) => `<tr><td style="${TD}font-weight:600;">${esc(r.name || "—")}
 }
 
 /** เนื้อกลางใบพิมพ์โหมดรายละเอียดงาน (หัว/ท้ายใบ + CSS ยืมเทมเพลตหลัก เหมือนโหมดเน้น comment) */
-export const DS_SPEC_BODY = `<table style="width:100%;font-size:12px;margin:10px 0;border-collapse:collapse;">
-  <tr><td style="width:14%;color:#64748b;padding:3px 0;">ชื่องาน</td><td style="font-weight:600;">{{name}}</td><td style="width:14%;color:#64748b;">แบรนด์</td><td style="width:22%;">{{brand_name}}</td></tr>
-  <tr><td style="color:#64748b;padding:3px 0;">วันที่สั่ง</td><td>{{order_date_th}}</td><td style="color:#64748b;">กำหนดเสร็จ</td><td>{{deadline_th}}</td></tr>
-</table>
+// ตารางข้อมูลงาน = {{{info_html}}} (lib/design-sheet-print buildDsInfoHtml · ช่องตามที่เลือกในแผงตั้งค่าการพิมพ์)
+export const DS_SPEC_BODY = `{{{info_html}}}
 <div style="font-size:13px;font-weight:700;margin:2px 0 6px;">รายละเอียดงาน</div>
 {{{spec_html}}}`;

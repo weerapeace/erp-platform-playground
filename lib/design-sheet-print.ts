@@ -74,16 +74,85 @@ export function buildMainThumbsHtml(items: Array<{ src: string; alt?: string }>)
     `</div>`;
 }
 
-/** เนื้อกลางของโหมดเน้น Comment (Mustache แบบเดียวกับเทมเพลตใน DB) */
-export const DS_COMMENT_FOCUS_BODY = `<table style="width:100%;font-size:12px;margin:10px 0;border-collapse:collapse;">
-  <tr><td style="width:14%;color:#64748b;padding:3px 0;">ชื่องาน</td><td style="font-weight:600;">{{name}}</td><td style="width:14%;color:#64748b;">แบรนด์</td><td style="width:22%;">{{brand_name}}</td></tr>
-  <tr><td style="color:#64748b;padding:3px 0;">วันที่สั่ง</td><td>{{order_date_th}}</td><td style="color:#64748b;">กำหนดเสร็จ</td><td>{{deadline_th}}</td></tr>
-  <tr><td style="color:#64748b;padding:3px 0;">สถานะ</td><td>{{status_label}}</td><td style="color:#64748b;">Note</td><td>{{note}}</td></tr>
+// ============================================================
+// เลือกว่าโชว์อะไรบนใบ (เจ้าของขอ 2026-12-11) — ค่ามาจากแผงกลาง DOC_OPTIONS.design_sheet (lib/doc-print-prefs)
+// ใช้ทั้ง 3 รูปแบบใบ (ปกติ · เน้น Comment · 📐 รายละเอียดงาน)
+// ============================================================
+
+export const DS_PRINT_ENTITY = "design_sheet";
+
+export type DsPrintShow = {
+  head: "full" | "min";
+  order_date: boolean; deadline: boolean; status: boolean; note: boolean;
+  detail: boolean; images: boolean;
+  comments: "all" | "last" | "none"; comment_images: boolean;
+  sign: boolean;
+};
+
+/** อ่านตัวเลือกจาก prefs.options (ไม่ได้ตั้ง = ค่าเริ่มต้น = โชว์ครบเหมือนเดิม) */
+export function dsPrintShow(get: (key: string) => string | boolean | undefined): DsPrintShow {
+  const b = (k: string) => get(k) !== false;
+  const head = get("head") === "min" ? "min" : "full";
+  const c = get("comments");
+  return {
+    head,
+    order_date: b("show_order_date"), deadline: b("show_deadline"), status: b("show_status"), note: b("show_note"),
+    detail: b("show_detail"), images: b("show_images"),
+    comments: c === "last" || c === "none" ? c : "all", comment_images: b("comment_images"),
+    sign: b("show_sign"),
+  };
+}
+
+/** comment ที่ "ไม่พิมพ์" ตามตัวเลือก (เฉพาะล่าสุด = ตัดทุกอันยกเว้นอันท้าย · รายการเรียงเก่า→ใหม่) — เลขลำดับของที่เหลือคงเดิม */
+export function commentSkipForShow<T extends { id: string }>(comments: T[], mode: DsPrintShow["comments"]): Set<string> {
+  if (mode === "none") return new Set(comments.map((c) => c.id));
+  if (mode === "last") return new Set(comments.slice(0, -1).map((c) => c.id));
+  return new Set();
+}
+
+/** ตารางข้อมูลงาน (ชื่องาน + แบรนด์ เสมอ · ที่เหลือตามที่ติ๊ก) — 2 คู่ต่อแถว */
+export function buildDsInfoHtml(d: { name: unknown; brand_name: unknown; order_date_th: string; deadline_th: string; status_label: unknown; note: unknown }, show: DsPrintShow): string {
+  const pairs: Array<[string, string, boolean?]> = [["ชื่องาน", escText(d.name), true], ["แบรนด์", escText(d.brand_name)]];
+  if (show.order_date) pairs.push(["วันที่สั่ง", escText(d.order_date_th)]);
+  if (show.deadline) pairs.push(["กำหนดเสร็จ", escText(d.deadline_th)]);
+  if (show.status) pairs.push(["สถานะ", escText(d.status_label)]);
+  if (show.note) pairs.push(["Note", escText(d.note)]);
+  const rows: string[] = [];
+  for (let i = 0; i < pairs.length; i += 2) {
+    const cell = (p: [string, string, boolean?] | undefined, w: string) => p
+      ? `<td style="width:14%;color:#64748b;padding:3px 0;">${p[0]}</td><td style="${p[2] ? "font-weight:600;" : ""}${w}">${p[1]}</td>`
+      : `<td></td><td></td>`;
+    rows.push(`<tr>${cell(pairs[i], "")}${cell(pairs[i + 1], "width:22%;")}</tr>`);
+  }
+  return `<table style="width:100%;font-size:12px;margin:10px 0;border-collapse:collapse;">${rows.join("")}</table>`;
+}
+
+/** หัวกระดาษแบบสั้น (แค่ชื่อใบ + เลขที่) — แทน header_html ของแม่แบบเมื่อเลือก head = min */
+export const DS_MIN_HEADER = `<div style="display:flex;justify-content:space-between;align-items:baseline;border-bottom:2px solid #0f172a;padding-bottom:6px;">
+  <div style="font-size:18px;font-weight:700;">ใบสั่งตัวอย่าง</div>
+  <div style="font-size:12px;color:#475569;">เลขที่ {{code}}</div>
+</div>`;
+
+/** เนื้อกลางแบบปกติ (ตรงกับแม่แบบ default ใน DB หลังอัปเดต 2026-12-11) — ใช้ {{{info_html}}} + {{^hide_comments}} */
+export const DS_STANDARD_BODY = `{{{info_html}}}
+{{#detail_html}}<div style="font-size:12px;border:1px solid #e2e8f0;border-radius:6px;padding:8px;margin-bottom:10px;"><div style="color:#64748b;font-size:11px;margin-bottom:4px;">รายละเอียดงาน</div>{{{detail_html}}}</div>{{/detail_html}}
+{{#images_html}}<div style="margin-bottom:10px;"><div style="color:#64748b;font-size:11px;margin-bottom:4px;">รูปงานออกแบบ</div>{{{images_html}}}</div>{{/images_html}}
+{{^hide_comments}}<div style="color:#64748b;font-size:11px;margin-bottom:4px;">Comment ลูกค้า</div>
+<table style="width:100%;font-size:12px;border-collapse:collapse;">
+  <thead><tr style="background:#f1f5f9;"><th style="border:1px solid #cbd5e1;padding:4px 6px;width:28px;">#</th><th style="border:1px solid #cbd5e1;padding:4px 6px;width:88px;">วันที่</th><th style="border:1px solid #cbd5e1;padding:4px 6px;text-align:left;">รายการ</th>{{^hide_comment_images}}<th style="border:1px solid #cbd5e1;padding:4px 6px;width:150px;">รูปประกอบ</th>{{/hide_comment_images}}</tr></thead>
+  <tbody>{{#comments}}<tr><td style="border:1px solid #cbd5e1;padding:4px 6px;text-align:center;">{{idx}}</td><td style="border:1px solid #cbd5e1;padding:4px 6px;text-align:center;">{{date_th}}</td><td style="border:1px solid #cbd5e1;padding:4px 6px;">{{body}}</td>{{^hide_comment_images}}<td style="border:1px solid #cbd5e1;padding:4px 6px;">{{{images_html}}}</td>{{/hide_comment_images}}</tr>{{/comments}}</tbody>
 </table>
+{{#no_comments}}<div style="font-size:12px;color:#94a3b8;padding:6px;">— ยังไม่มี comment —</div>{{/no_comments}}{{/hide_comments}}`;
+
+/** แม่แบบใน DB ยังเป็นแบบเก่า (ตารางข้อมูลงานเขียนตายตัว) — หน้าพิมพ์ใช้เนื้อกลางในโค้ดแทน เพื่อให้ตัวเลือกซ่อนช่องได้ */
+export const dsBodyIsLegacy = (body: string | null | undefined) => !String(body ?? "").includes("info_html");
+
+/** เนื้อกลางของโหมดเน้น Comment (Mustache แบบเดียวกับเทมเพลตใน DB) */
+export const DS_COMMENT_FOCUS_BODY = `{{{info_html}}}
 <div style="display:flex;gap:10px;align-items:flex-start;margin-bottom:10px;">
 {{#detail_html}}<div style="flex:1;min-width:0;font-size:12px;border:1px solid #e2e8f0;border-radius:6px;padding:8px;"><div style="color:#64748b;font-size:11px;margin-bottom:4px;">รายละเอียดงาน</div>{{{detail_html}}}</div>{{/detail_html}}
 {{#main_thumbs_html}}<div style="flex:0 0 auto;"><div style="color:#64748b;font-size:11px;margin-bottom:4px;">รูปงานออกแบบ</div>{{{main_thumbs_html}}}</div>{{/main_thumbs_html}}
 </div>
-<div style="font-size:13px;font-weight:700;margin:2px 0 6px;">Comment ลูกค้า</div>
+{{^hide_comments}}<div style="font-size:13px;font-weight:700;margin:2px 0 6px;">Comment ลูกค้า</div>
 {{{comment_cards_html}}}
-{{^comment_cards_html}}<div style="font-size:12px;color:#94a3b8;padding:6px;">— ไม่มี comment ที่เลือกพิมพ์ —</div>{{/comment_cards_html}}`;
+{{^comment_cards_html}}<div style="font-size:12px;color:#94a3b8;padding:6px;">— ไม่มี comment ที่เลือกพิมพ์ —</div>{{/comment_cards_html}}{{/hide_comments}}`;

@@ -24,6 +24,7 @@ import {
 } from "@/lib/doc-print-prefs";
 import type { ReportTemplateRow } from "@/app/api/admin/report-templates/route";
 import { readLastPrint, rememberLastPrint } from "@/lib/print-last-used";
+import { useT } from "@/components/i18n";
 
 /** โหลด/เก็บค่าตั้งค่าการพิมพ์ของเอกสารชนิดหนึ่ง · saved = ค่าที่บันทึกไว้ล่าสุด (ใช้ปุ่ม "คืนค่าที่บันทึกไว้")
  *  2026-11-17: จำ "ตัวเลือกที่ใช้ล่าสุด" ต่อคน ต่อชนิดเอกสาร (ในเครื่อง · lib/print-last-used) — เปิดใหม่ได้แบบที่ปรับไว้ครั้งก่อน
@@ -266,6 +267,7 @@ function StyleRange({ label, unit, value, min, max, step, fallback, onChange }: 
  * เก็บใน prefs.options (ค่ากลางเดียวกับคอลัมน์ · กดบันทึกพร้อมกัน)
  */
 function DocOptionsSection({ entityType, prefs, onChange }: { entityType: string; prefs: DocPrintPrefs; onChange: (next: DocPrintPrefs) => void }) {
+  const t = useT();
   const defs = DOC_OPTIONS[entityType] ?? [];
   if (!defs.length) return null;
   const set = (key: string, v: string | boolean) => {
@@ -276,28 +278,40 @@ function DocOptionsSection({ entityType, prefs, onChange }: { entityType: string
   };
   return (
     <section className="space-y-2">
-      <span className="text-xs font-medium text-slate-600">ตัวเลือกของใบนี้</span>
+      <span className="text-xs font-medium text-slate-600">{t("ตัวเลือกของใบนี้", "Options for this document")}</span>
       {defs.map((o) => {
+        const label = t(o.label, o.label_en || o.label);
+        const hint = o.hint ? t(o.hint, o.hint_en || o.hint) : undefined;
+        // หัวข้อกลุ่ม (ขึ้นเมื่อตัวเลือกนี้เริ่มกลุ่มใหม่)
+        const groupHead = o.group
+          ? <div className="pt-1 text-[11px] font-medium uppercase tracking-wide text-slate-400">{t(o.group, o.group_en || o.group)}</div>
+          : null;
         if (o.kind === "choice") {
           const v = String(docOption(entityType, prefs, o.key));
           return (
-            <div key={o.key}>
-              <div className="text-[11px] text-slate-500">{o.label}</div>
+            <div key={o.key} title={hint}>
+              {groupHead}
+              {o.group !== o.label && <div className="text-[11px] text-slate-500">{label}</div>}
               <div className="mt-1 flex flex-wrap gap-1">
                 {o.choices.map((c) => (
                   <button key={c.value} type="button" onClick={() => set(o.key, c.value)} aria-pressed={v === c.value}
-                    className={`h-7 rounded-full border px-2.5 text-xs ${v === c.value ? "border-blue-600 bg-blue-600 font-medium text-white" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>{c.label}</button>
+                    className={`h-7 rounded-full border px-2.5 text-xs ${v === c.value ? "border-blue-600 bg-blue-600 font-medium text-white" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>{t(c.label, c.label_en || c.label)}</button>
                 ))}
               </div>
             </div>
           );
         }
-        if (o.parent && docOption(entityType, prefs, o.parent) === false) return null;
+        // ลูกซ่อนเมื่อแม่ปิด (ติ๊ก) หรือแม่เลือก "none" (ปุ่มเลือก)
+        const pv = o.parent ? docOption(entityType, prefs, o.parent) : undefined;
+        if (o.parent && (pv === false || pv === "none")) return null;
         return (
-          <label key={o.key} className={`flex cursor-pointer items-start gap-2 text-xs text-slate-700 ${o.parent ? "pl-5 text-slate-500" : ""}`} title={o.hint}>
-            <input type="checkbox" checked={docOption(entityType, prefs, o.key) === true} onChange={(e) => set(o.key, e.target.checked)} className="mt-0.5 rounded border-slate-300" />
-            <span>{o.label}</span>
-          </label>
+          <div key={o.key}>
+            {groupHead}
+            <label className={`flex cursor-pointer items-start gap-2 text-xs text-slate-700 ${o.parent ? "pl-5 text-slate-500" : ""}`} title={hint}>
+              <input type="checkbox" checked={docOption(entityType, prefs, o.key) === true} onChange={(e) => set(o.key, e.target.checked)} className="mt-0.5 rounded border-slate-300" />
+              <span>{label}</span>
+            </label>
+          </div>
         );
       })}
     </section>
@@ -324,6 +338,7 @@ export function DocPrintPanel({
   tableSupported?: boolean;
 }) {
   const toast = useToast();
+  const t = useT();
   const setup = DOC_TABLE_SETUP[entityType];
   const canEdit = usePermission((setup?.edit ?? "products.edit") as Permission);
   const [saving, setSaving] = useState(false);
@@ -362,11 +377,11 @@ export function DocPrintPanel({
         body: JSON.stringify({ key: prefsKey(entityType), value: prefs }),
       });
       const j = (await r.json()) as { error?: string };
-      if (!r.ok) { setMsg({ tone: "err", text: j.error ?? "บันทึกไม่สำเร็จ" }); return; }
+      if (!r.ok) { setMsg({ tone: "err", text: j.error ?? t("บันทึกไม่สำเร็จ", "Could not save") }); return; }
       onSaved(prefs);
-      setMsg({ tone: "ok", text: "บันทึกเป็นค่าเริ่มต้นแล้ว — ทุกคนพิมพ์ได้หน้าตานี้" });
-      toast.success("บันทึกค่าเริ่มต้นการพิมพ์แล้ว");
-    } catch { setMsg({ tone: "err", text: "บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง" }); }
+      setMsg({ tone: "ok", text: t("บันทึกเป็นค่าเริ่มต้นแล้ว — ทุกคนพิมพ์ได้หน้าตานี้", "Saved as default — everyone prints this layout") });
+      toast.success(t("บันทึกค่าเริ่มต้นการพิมพ์แล้ว", "Print defaults saved"));
+    } catch { setMsg({ tone: "err", text: t("บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง", "Could not save. Try again.") }); }
     finally { setSaving(false); }
   };
 
@@ -376,8 +391,8 @@ export function DocPrintPanel({
   return (
     <div className="no-print space-y-4 rounded-xl border border-slate-200 bg-white p-4 text-sm shadow-sm">
       <div>
-        <h3 className="font-semibold text-slate-800">ตั้งค่าการพิมพ์</h3>
-        <p className="mt-0.5 text-[11px] text-slate-500">{optionsOnly ? "ติ๊กแล้วเห็นผลทันที" : "ปรับแล้วเห็นผลทันที · ลากขอบหัวคอลัมน์บนกระดาษได้ (ดับเบิลคลิก = อัตโนมัติ)"}</p>
+        <h3 className="font-semibold text-slate-800">{t("ตั้งค่าการพิมพ์", "Print settings")}</h3>
+        <p className="mt-0.5 text-[11px] text-slate-500">{optionsOnly ? t("ติ๊กแล้วเห็นผลทันที · ระบบจำแบบที่คุณใช้ล่าสุดไว้ให้", "Changes show right away · your last choice is remembered") : t("ปรับแล้วเห็นผลทันที · ลากขอบหัวคอลัมน์บนกระดาษได้ (ดับเบิลคลิก = อัตโนมัติ)", "Changes show right away · drag column edges on the paper (double-click = auto)")}</p>
       </div>
 
       {optionsOnly ? <DocOptionsSection entityType={entityType} prefs={prefs} onChange={change} /> : <>
@@ -471,23 +486,23 @@ export function DocPrintPanel({
       </>}
 
       <section className="space-y-2 border-t border-slate-100 pt-3">
-        {dirty && <p className="text-[11px] text-amber-700">มีการปรับที่ยังไม่บันทึก — พิมพ์ใบนี้ได้เลย หรือบันทึกเป็นค่าเริ่มต้น</p>}
+        {dirty && <p className="text-[11px] text-amber-700">{t("มีการปรับที่ยังไม่บันทึก — พิมพ์ใบนี้ได้เลย หรือบันทึกเป็นค่าเริ่มต้น", "Unsaved changes — print now, or save as the default")}</p>}
         {msg && <p className={`text-[11px] ${msg.tone === "ok" ? "text-emerald-700" : "text-red-600"}`}>{msg.text}</p>}
         <div className="flex flex-wrap gap-2">
           {saved && dirty && (
             <button type="button" onClick={() => change(saved)}
-              className="h-8 rounded-md border border-slate-200 px-3 text-xs text-slate-600 hover:bg-slate-50">คืนค่าที่บันทึกไว้</button>
+              className="h-8 rounded-md border border-slate-200 px-3 text-xs text-slate-600 hover:bg-slate-50">{t("คืนค่าที่บันทึกไว้", "Back to saved")}</button>
           )}
           <button type="button" onClick={() => change({ ...defaultPrefs(entityType), template_id: prefs.template_id })}
-            className="h-8 rounded-md border border-slate-200 px-3 text-xs text-slate-600 hover:bg-slate-50">ค่าตั้งต้นของระบบ</button>
+            className="h-8 rounded-md border border-slate-200 px-3 text-xs text-slate-600 hover:bg-slate-50">{t("ค่าตั้งต้นของระบบ", "System default")}</button>
         </div>
         {canEdit ? (
           <button type="button" onClick={() => void save()} disabled={saving || !dirty}
             className="h-9 w-full rounded-md bg-blue-600 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">
-            {saving ? "กำลังบันทึก…" : "บันทึกเป็นค่าเริ่มต้น (ทุกคน)"}
+            {saving ? t("กำลังบันทึก…", "Saving…") : t("บันทึกเป็นค่าเริ่มต้น (ทุกคน)", "Save as default (everyone)")}
           </button>
         ) : (
-          <p className="text-[11px] text-slate-500">ปรับใช้กับใบนี้ได้ · บันทึกเป็นค่าเริ่มต้นได้เฉพาะคนที่มีสิทธิ์แก้ใบขาย</p>
+          <p className="text-[11px] text-slate-500">{t("ปรับใช้กับใบนี้ได้ · บันทึกเป็นค่าเริ่มต้นได้เฉพาะคนที่มีสิทธิ์แก้เอกสารชนิดนี้", "You can adjust this print · only people who can edit this document type can save the default")}</p>
         )}
       </section>
     </div>

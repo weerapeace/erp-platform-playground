@@ -53,3 +53,51 @@ describe("design-sheet-print (โหมดเน้น Comment ลูกค้�
     expect(empty).not.toContain("รูปงานออกแบบ");
   });
 });
+
+describe("design-sheet-print — เลือกโชว์อะไรบนใบ (แผงกลาง DOC_OPTIONS.design_sheet)", async () => {
+  const { dsPrintShow, commentSkipForShow, buildDsInfoHtml, DS_STANDARD_BODY, dsBodyIsLegacy } = await import("@/lib/design-sheet-print");
+  const { DOC_OPTIONS, docOption } = await import("@/lib/doc-print-prefs");
+  const INFO = { name: "กระเป๋า {{x}}", brand_name: "Good Goods", order_date_th: "9 ก.ย. 2569", deadline_th: "17 ธ.ค. 2569", status_label: "กำลังทำ", note: "ด่วน" };
+
+  it("defaults show everything (same as before)", () => {
+    const show = dsPrintShow((k) => docOption("design_sheet", null, k));
+    expect(show).toEqual({ head: "full", order_date: true, deadline: true, status: true, note: true, detail: true, images: true, comments: "all", comment_images: true, sign: true });
+    expect(DOC_OPTIONS.design_sheet.every((o) => o.label_en)).toBe(true);
+  });
+
+  it("reads saved options", () => {
+    const show = dsPrintShow((k) => docOption("design_sheet", { options: { head: "min", show_note: false, comments: "last", show_sign: false } }, k));
+    expect(show.head).toBe("min");
+    expect(show.note).toBe(false);
+    expect(show.comments).toBe("last");
+    expect(show.sign).toBe(false);
+    expect(show.status).toBe(true);
+  });
+
+  it("comment skip: latest only keeps the last; none drops all", () => {
+    expect([...commentSkipForShow(COMMENTS, "last")]).toEqual(["c1", "c2"]);
+    expect(commentSkipForShow(COMMENTS, "none").size).toBe(3);
+    expect(commentSkipForShow(COMMENTS, "all").size).toBe(0);
+    // เลขลำดับเดิมยังอยู่
+    expect(selectCommentsForPrint(COMMENTS, commentSkipForShow(COMMENTS, "last"), new Set()).map((p) => p.idx)).toEqual([3]);
+  });
+
+  it("info table hides unticked fields and escapes text", () => {
+    const all = buildDsInfoHtml(INFO, dsPrintShow(() => undefined));
+    expect(all).toContain("กำหนดเสร็จ");
+    expect(all).toContain("&#123;&#123;x&#125;&#125;");
+    const some = buildDsInfoHtml(INFO, { ...dsPrintShow(() => undefined), status: false, note: false, deadline: false });
+    expect(some).not.toContain("สถานะ");
+    expect(some).not.toContain("Note");
+    expect(some).not.toContain("กำหนดเสร็จ");
+    expect(some).toContain("วันที่สั่ง");
+  });
+
+  it("standard body hides the comment section when comments = none", () => {
+    const html = buildReportHtml({ paper_size: "A4", orientation: "portrait", header_html: "", body_html: DS_STANDARD_BODY, footer_html: "", custom_css: "" }, { info_html: "<i>info</i>", hide_comments: true, comments: [], no_comments: true });
+    expect(html).toContain("<i>info</i>");
+    expect(html).not.toContain("Comment ลูกค้า");
+    expect(dsBodyIsLegacy("<table>{{order_date_th}}</table>")).toBe(true);
+    expect(dsBodyIsLegacy(DS_STANDARD_BODY)).toBe(false);
+  });
+});
