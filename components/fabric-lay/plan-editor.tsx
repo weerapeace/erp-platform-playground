@@ -34,6 +34,7 @@ import { HardwareEditor } from "./fill-editor";
 import { AiCopyModal } from "./ai-copy-modal";
 import { MockupModal, type MockPage } from "./mockup-modal";
 import { pieceTexture, renderMockup, type MockFill } from "./mockup";
+import { loadMockExtra } from "./mockup-layers";
 import { avgImageColor, useColorNames } from "./fill-editor";
 import { loadImageEl } from "@/components/image-crop-picker";
 import { API, HOME, api, bagImgUrl, imgUrl, shrinkToJpeg, uploadImage, patternHref, printHref, sizeText, thaiDate, useLeaveGuard, type Pattern, type PatternRow, type PlanFull } from "./shared";
@@ -302,7 +303,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
         let tx = tex.get(pl.item.id); if (!tx) { tx = pieceTexture(fab, W, H, pl); tex.set(pl.item.id, tx); }
         return [r.id, { texture: tx }];
       }));
-      out.push({ label: v.label, canvas: renderMockup(photo, rs, (id) => fills.get(id) ?? null), missing: [...missing] });
+      out.push({ label: v.label, canvas: renderMockup(photo, rs, (id) => fills.get(id) ?? null, 1400, await loadMockExtra(v)), missing: [...missing] });
     }
     return out;
   };
@@ -380,7 +381,11 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
     const plain = info.pieces.flatMap((pc) => { const f = fillOf(b, pc, gOf(b)); return f.kind === "plain" ? [{ piece: pc, letters: pl.get(pc.id) ?? "", color: f.color, th: f.th, en: f.en, material: f.material?.name, texture: f.material?.image ? imgUrl(f.material.image, 600) : null }] : []; });
     const pages = await renderAiPages({ fabricUrl: fabricFull, W, H, fabricName: fabric.name, planName: doc?.name ?? plan.name, bag: info, placed: placed.filter((x) => !(x.bag.key === b.key && fillOf(b, x.piece, gOf(b)).kind === "plain")), mode: "ai", prompt: promptOf(b), viewPins, plain, hardware: hardwareOf(b, patterns[b.pattern_id]?.defaults), edge: b.edge ?? null });
     const withPins = viewPins.filter((v) => v.pins.length);
-    return pages.map((cv, i) => ({ label: pages.length > 1 ? withPins[i]?.label ?? t(`รูป ${i + 1}`, `Image ${i + 1}`) : t("ทุกด้าน", "All sides"), canvas: cv }));
+    const out = pages.map((cv, i) => ({ label: pages.length > 1 ? withPins[i]?.label ?? t(`รูป ${i + 1}`, `Image ${i + 1}`) : t("ทุกด้าน", "All sides"), canvas: cv }));
+    // ภาพจำลอง (ถ้าตั้งไว้) แนบเป็นรูปตั้งต้นให้ AI ด้วย — ลายตรงตำแหน่งจริงมากขึ้น · รวมไม่เกิน 6 รูป
+    const mocks = await mockupsOf(b).catch(() => [] as MockPage[]);
+    for (const m of mocks) if (out.length < 6) out.push({ label: `${t("ภาพจำลอง", "Mockup")} · ${m.label}`, canvas: m.canvas });
+    return out;
   };
   const makeJpeg = async (bags: LayBag[], mode: "ai" | "full" = "ai") => {
     if (!plan || !fabric || !bags.length) return;

@@ -738,10 +738,22 @@ export type BagPin = {
  * ผ้าของชิ้นนี้ (ตามที่วางจริง) ถูกดัดให้ลงพอดี 4 มุม แล้วคูณเงาจากรูปจริง (shade 0–1) · rot = หมุนผ้า 0/90/180/270°
  * เก็บชื่อ+ส่วนไว้ด้วย ไซส์อื่นที่ชื่อเดียวกันใช้พื้นที่ร่วมได้ (เหมือนหมุด)
  */
-export type MockRegion = { id: string; piece: string; name: string; part: LayPart; quad: [number, number, number, number, number, number, number, number]; shade: number; rot?: 0 | 1 | 2 | 3 };
+/** mask = รูปทรงที่ตัดจาก Photoshop (PNG พื้นใส ขนาดเท่ารูปด้านนั้น) → ผ้าลงเฉพาะในรูปทรง · ไม่มี = ตัดตามกรอบ 4 มุม */
+export type MockRegion = { id: string; piece: string; name: string; part: LayPart; quad: [number, number, number, number, number, number, number, number]; shade: number; rot?: 0 | 1 | 2 | 3; mask?: string };
+/** เลเยอร์ของรูปด้านนี้ (PNG ขนาดเท่ารูป) — shadow คูณทำมืด · light เพิ่มสว่าง · top วางทับบนสุด (หูหิ้ว/ป้าย) · k = ความเข้มเงา 0–1 */
+export type MockLayers = { shadow?: string; light?: string; top?: string; k?: number };
 export const MAX_REGIONS = 30;
 export const DEFAULT_SHADE = 0.75;
-export type BagView = { key: string; label: string; image: string; pins: BagPin[]; regions?: MockRegion[] };
+export type BagView = { key: string; label: string; image: string; pins: BagPin[]; regions?: MockRegion[]; layers?: MockLayers };
+const LAYER_KEY = /^[A-Za-z0-9._/:%?=&-]{1,600}$/;
+function cleanLayers(raw: unknown): MockLayers | null {
+  const o = (raw ?? {}) as Record<string, unknown>;
+  const out: MockLayers = {};
+  for (const k of ["shadow", "light", "top"] as const) { const v = String(o[k] ?? "").trim(); if (v && LAYER_KEY.test(v)) out[k] = v; }
+  const kk = fin(o.k);
+  if (kk != null && kk >= 0 && kk <= 1 && kk !== 1) out.k = Math.round(kk * 100) / 100;
+  return out.shadow || out.light || out.top ? out : null;
+}
 function cleanRegions(raw: unknown): MockRegion[] {
   const out: MockRegion[] = [];
   for (const r of Array.isArray(raw) ? raw.slice(0, MAX_REGIONS) : []) {
@@ -756,6 +768,7 @@ function cleanRegions(raw: unknown): MockRegion[] {
       quad: quad.map((v) => Math.round((v as number) * 10000) / 10000) as MockRegion["quad"],
       shade: sh == null ? DEFAULT_SHADE : Math.max(0, Math.min(1, Math.round(sh * 100) / 100)),
       ...(rot === 1 || rot === 2 || rot === 3 ? { rot } : {}),
+      ...(typeof q.mask === "string" && LAYER_KEY.test(q.mask) ? { mask: q.mask } : {}),
     });
   }
   return out;
@@ -795,7 +808,8 @@ export function cleanBagViews(raw: unknown): Clean<BagView[]> {
       pins.push(pin);
     }
     const regions = cleanRegions(o.regions);
-    out.push({ key, label: str(o.label, 30) || "ด้านหน้า", image, pins, ...(regions.length ? { regions } : {}) });
+    const layers = cleanLayers(o.layers);
+    out.push({ key, label: str(o.label, 30) || "ด้านหน้า", image, pins, ...(regions.length ? { regions } : {}), ...(layers ? { layers } : {}) });
   }
   return { ok: true, value: out };
 }
@@ -953,3 +967,28 @@ export function layoutPieces(pieces: LayPiece[]): { laid: ScaleLaid[]; W: number
   return { laid, W, H };
 }
 
+
+// ── ภาพจำลองแบบเลเยอร์จาก Photoshop (เจ้าของเลือก 2026-12-11) — ตั้งชื่อเลเยอร์แล้วระบบจับคู่ให้ ──
+export type PsdRole = "photo" | "shadow" | "light" | "top" | "piece" | "skip";
+/** ชื่อเลเยอร์ → หน้าที่ · piece-หน้า / ชิ้น-A / piece A → piece (+ ชื่อหลังขีด) */
+export function psdRoleOf(name: string): { role: PsdRole; rest: string } {
+  const n = name.trim().toLowerCase();
+  const m = /^(?:piece|ชิ้น)\s*[-_:\s]\s*(.+)$/i.exec(name.trim());
+  if (m) return { role: "piece", rest: m[1].trim() };
+  if (/^(photo|base|bg|background|พื้น|รูปพื้น)(?=$|[\s\-_.0-9])/.test(n)) return { role: "photo", rest: "" };
+  if (/^(shadow|shade|เงา)/.test(n)) return { role: "shadow", rest: "" };
+  if (/^(light|highlight|แสง)/.test(n)) return { role: "light", rest: "" };
+  if (/^(top|over|ทับ|บนสุด)/.test(n)) return { role: "top", rest: "" };
+  return { role: "skip", rest: "" };
+}
+/** ชื่อหลัง piece- → ชิ้นของแบบตัด: ตัวอักษร (A, B…) · ชื่อตรง · ชื่อมีคำนี้ */
+export function matchPsdPiece(rest: string, pieces: Pick<LayPiece, "id" | "name">[]): string | null {
+  const r = rest.trim().toLowerCase();
+  if (!r) return null;
+  const byLetter = pieces.findIndex((_, i) => letterOf(i).toLowerCase() === r);
+  if (byLetter >= 0) return pieces[byLetter].id;
+  const eq = pieces.find((p) => p.name.trim().toLowerCase() === r);
+  if (eq) return eq.id;
+  const inc = pieces.find((p) => p.name.toLowerCase().includes(r) || r.includes(p.name.trim().toLowerCase()));
+  return inc?.id ?? null;
+}

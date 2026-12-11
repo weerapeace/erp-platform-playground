@@ -22,6 +22,7 @@ export function MockupModal({ open, bags, start, sigOf, build, customer, onClose
 }) {
   const t = useT();
   const [idx, setIdx] = useState(start);
+  const [angle, setAngle] = useState<string | null>(null);   // null = ทุกด้าน · มีหลายมุม = กดสลับดูทีละมุม (ใหญ่)
   const [pages, setPages] = useState<{ sig: string; list: { label: string; url: string; missing: string[] }[] } | "err" | null>(null);
   const buildRef = useRef(build); buildRef.current = build;
   useEffect(() => { if (open) setIdx(Math.max(0, Math.min(start, bags.length - 1))); }, [open, start, bags.length]);
@@ -59,8 +60,17 @@ export function MockupModal({ open, bags, start, sigOf, build, customer, onClose
       {pages === "err" ? <EmptyState title={t("วาดภาพจำลองไม่สำเร็จ", "Couldn't draw the mockup")} hint={t("ลองปิดแล้วเปิดใหม่", "Close and try again")} />
         : pages === null ? <LoadingState />
         : pages.list.length === 0 ? <EmptyState title={t("แบบกระเป๋านี้ยังไม่ได้ตั้งภาพจำลอง", "This bag style has no mockup yet")} hint={customer ? t("ทักพนักงานทาง LINE ให้ตั้งให้ · ระหว่างนี้ใช้ “ให้ AI” ได้", "Ask our staff on LINE · meanwhile use “AI helper”") : t("ตั้งได้ที่หน้าแบบตัด → รูปกระเป๋า → ปุ่ม “ภาพจำลอง”", "Set it up on the pattern page → bag photo → “Mockup” button")} />
-        : <div className="grid gap-3 sm:grid-cols-2">
-            {pages.list.map((p) => (
+        : <>
+          {pages.list.length > 1 && (
+            <div className="mb-2 flex gap-1 overflow-x-auto">
+              {[null, ...pages.list.map((p) => p.label)].map((a) => (
+                <button key={a ?? "all"} type="button" onClick={() => setAngle(a)} aria-pressed={angle === a}
+                  className={`h-8 shrink-0 rounded-lg border px-3 text-xs ${angle === a ? "border-indigo-300 bg-indigo-50 font-medium text-indigo-700" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>{a ?? t("ทุกด้าน", "All sides")}</button>
+              ))}
+            </div>
+          )}
+          <div className={`grid gap-3 ${angle ? "" : "sm:grid-cols-2"}`}>
+            {pages.list.filter((p) => !angle || p.label === angle).map((p) => (
               <figure key={p.label} className="rounded-xl border border-slate-200 p-2">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={p.url} alt={p.label} className="w-full rounded-lg bg-slate-50 object-contain" />
@@ -71,7 +81,8 @@ export function MockupModal({ open, bags, start, sigOf, build, customer, onClose
                 {p.missing.length > 0 && <p className="mt-1 text-[11px] text-amber-700">{t(`ยังไม่ได้วางบนผ้า: ${p.missing.join(", ")}`, `Not placed yet: ${p.missing.join(", ")}`)}</p>}
               </figure>
             ))}
-          </div>}
+          </div>
+        </>}
     </ERPModal>
   );
 }

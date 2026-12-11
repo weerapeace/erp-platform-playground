@@ -91,12 +91,14 @@ export function warpQuad(ctx: CanvasRenderingContext2D, src: HTMLCanvasElement, 
 }
 
 export type MockFill = { texture: HTMLCanvasElement } | { color: string } | null;
+/** เลเยอร์จาก Photoshop ที่โหลดแล้ว (ขนาดเท่ารูปด้านนั้น · วาดยืดเต็มรูป) — masks: id พื้นที่ → รูปทรง */
+export type MockExtra = { masks?: Map<string, CanvasImageSource>; shadow?: CanvasImageSource | null; light?: CanvasImageSource | null; top?: CanvasImageSource | null; k?: number };
 
 /**
  * รูปจำลอง: photo + พื้นที่ทั้งหมด · fillOf(region) = ผ้า/สีพื้นของชิ้นนั้น (null = ข้าม)
  * เงา: ความสว่างของรูปจริงในพื้นที่ (เทียบจุดสว่างสุด 95%) คูณทับ — shade = ความเข้มของเงา
  */
-export function renderMockup(photo: HTMLImageElement, regions: Pick<MockRegion, "id" | "quad" | "rot" | "shade">[], fillOf: (id: string) => MockFill, maxSide = 1400): HTMLCanvasElement {
+export function renderMockup(photo: HTMLImageElement, regions: Pick<MockRegion, "id" | "quad" | "rot" | "shade">[], fillOf: (id: string) => MockFill, maxSide = 1400, extra: MockExtra = {}): HTMLCanvasElement {
   const k = Math.min(1, maxSide / Math.max(photo.naturalWidth, photo.naturalHeight));
   const w = Math.max(1, Math.round(photo.naturalWidth * k)), h = Math.max(1, Math.round(photo.naturalHeight * k));
   const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
@@ -104,19 +106,25 @@ export function renderMockup(photo: HTMLImageElement, regions: Pick<MockRegion, 
   ctx.drawImage(photo, 0, 0, w, h);
   let px: Uint8ClampedArray | null = null;
   try { px = ctx.getImageData(0, 0, w, h).data; } catch { px = null; }   // รูปไม่อนุญาตอ่าน = ไม่มีเงา
+  const layered = !!extra.shadow;   // มีเลเยอร์เงาจาก Photoshop = ไม่เดาเงาจากรูป
   for (const r of regions) {
     const fill = fillOf(r.id);
     if (!fill) continue;
+    const mask = extra.masks?.get(r.id) ?? null;
+    // มีรูปทรง: วาดลงแผ่นแยก แล้วตัดตามรูปทรง (ไม่ตัดตามกรอบ 4 มุม) ก่อนวางลงรูปหลัก
+    const off = mask ? document.createElement("canvas") : null;
+    if (off) { off.width = w; off.height = h; }
+    const ctx2 = off ? off.getContext("2d")! : ctx;
     const P = quadPx(r, w, h);
     const box = polyBoxOf(P);
     const bx = Math.max(0, Math.floor(box.x)), by = Math.max(0, Math.floor(box.y));
     const bw = Math.min(w - bx, Math.ceil(box.w) + 2), bh = Math.min(h - by, Math.ceil(box.h) + 2);
     if (bw <= 0 || bh <= 0) continue;
-    ctx.save();
-    ctx.beginPath(); P.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath(); ctx.clip();
-    if ("texture" in fill) warpQuad(ctx, fill.texture, P);
-    else { ctx.fillStyle = fill.color; ctx.fillRect(bx, by, bw, bh); }
-    if (px && r.shade > 0) {
+    ctx2.save();
+    if (!mask) { ctx2.beginPath(); P.forEach(([x, y], i) => (i ? ctx2.lineTo(x, y) : ctx2.moveTo(x, y))); ctx2.closePath(); ctx2.clip(); }
+    if ("texture" in fill) warpQuad(ctx2, fill.texture, P);
+    else { ctx2.fillStyle = fill.color; if (mask) ctx2.fillRect(0, 0, w, h); else ctx2.fillRect(bx, by, bw, bh); }
+    if (px && r.shade > 0 && !layered) {
       const L = new Float32Array(bw * bh);
       const hist: number[] = [];
       for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) {
@@ -134,11 +142,21 @@ export function renderMockup(photo: HTMLImageElement, regions: Pick<MockRegion, 
         im.data[i * 4] = im.data[i * 4 + 1] = im.data[i * 4 + 2] = v; im.data[i * 4 + 3] = 255;
       }
       sx.putImageData(im, 0, 0);
-      ctx.globalCompositeOperation = "multiply";
-      ctx.drawImage(sc, bx, by);
-      ctx.globalCompositeOperation = "source-over";
+      ctx2.globalCompositeOperation = "multiply";
+      ctx2.drawImage(sc, bx, by);
+      ctx2.globalCompositeOperation = "source-over";
     }
-    ctx.restore();
+    ctx2.restore();
+    if (off && mask) {
+      ctx2.globalCompositeOperation = "destination-in";
+      ctx2.drawImage(mask, 0, 0, w, h);
+      ctx2.globalCompositeOperation = "source-over";
+      ctx.drawImage(off, 0, 0);
+    }
   }
+  if (extra.shadow) { ctx.globalAlpha = extra.k ?? 1; ctx.globalCompositeOperation = "multiply"; ctx.drawImage(extra.shadow, 0, 0, w, h); }
+  if (extra.light) { ctx.globalAlpha = 1; ctx.globalCompositeOperation = "screen"; ctx.drawImage(extra.light, 0, 0, w, h); }
+  ctx.globalAlpha = 1; ctx.globalCompositeOperation = "source-over";
+  if (extra.top) ctx.drawImage(extra.top, 0, 0, w, h);
   return cv;
 }

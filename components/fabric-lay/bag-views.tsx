@@ -224,7 +224,7 @@ export function BagViewsEditor({ views, pieces, ro, cur, setCur, onChange, uploa
       <AssetPicker open={!!lib} onClose={() => setLib(null)} typeFilter="image" title="เลือกรูปกระเป๋าจากคลังรูป" favoriteKey="fabric_lay_bag" rememberAlbum
         markedKeys={views.map((v) => v.image)}
         onSelect={(as) => { const k = as[0]?.r2_key; const mode = lib; setLib(null); if (!k) return; if (mode === "swap") setView({ image: k }); else void addViewImage(k); }} />
-      <MockupEditorModal open={mock} view={view} pieces={pieces} ro={ro} onClose={() => setMock(false)} onChange={(regions, msg) => setView({ regions: regions.length ? regions : undefined }, msg)} />
+      <MockupEditorModal open={mock} view={view} pieces={pieces} ro={ro} onClose={() => setMock(false)} upload={upload} onChange={(patch, msg) => setView(patch, msg)} />
       <ERPModal open={arrows} onClose={() => setArrows(false)} title={`ดูลูกศร · ${view?.label ?? ""}`} description="ตัวอักษรจริงใน JPEG ตามชิ้นที่วางบนผ้า" size="lg">
         <CalloutPreview view={view} pieces={pieces} bare />
       </ERPModal>

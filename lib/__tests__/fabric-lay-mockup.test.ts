@@ -36,3 +36,35 @@ describe("ภาพจำลอง: ดัดผ้าลง 4 มุม", () =>
     expect(quadPx({ quad: [0, 0, 1, 0, 1, 1, 0, 1], rot: 1 }, 10, 10)[0]).toEqual([10, 0]);
   });
 });
+
+describe("ภาพจำลองแบบเลเยอร์ (ชื่อชั้น PSD)", () => {
+  it("แยกหน้าที่จากชื่อชั้น", async () => {
+    const { psdRoleOf } = await import("@/lib/fabric-lay");
+    expect(psdRoleOf("piece-หน้า")).toEqual({ role: "piece", rest: "หน้า" });
+    expect(psdRoleOf("ชิ้น A")).toEqual({ role: "piece", rest: "A" });
+    expect(psdRoleOf("Shadow copy").role).toBe("shadow");
+    expect(psdRoleOf("เงา").role).toBe("shadow");
+    expect(psdRoleOf("light").role).toBe("light");
+    expect(psdRoleOf("top").role).toBe("top");
+    expect(psdRoleOf("photo").role).toBe("photo");
+    expect(psdRoleOf("พื้น").role).toBe("photo");
+    expect(psdRoleOf("basket").role).toBe("skip");
+    expect(psdRoleOf("Layer 3").role).toBe("skip");
+  });
+  it("จับคู่ชิ้นด้วยตัวอักษร / ชื่อตรง / ชื่อมีคำนี้", async () => {
+    const { matchPsdPiece } = await import("@/lib/fabric-lay");
+    const ps = [{ id: "a", name: "ด้านหน้า" }, { id: "b", name: "ด้านข้าง" }];
+    expect(matchPsdPiece("B", ps)).toBe("b");
+    expect(matchPsdPiece("ด้านหน้า", ps)).toBe("a");
+    expect(matchPsdPiece("ข้าง", ps)).toBe("b");
+    expect(matchPsdPiece("หู", ps)).toBeNull();
+  });
+  it("cleanBagViews เก็บ mask + layers · ค่าเสียถูกทิ้ง", async () => {
+    const { cleanBagViews } = await import("@/lib/fabric-lay");
+    const r = cleanBagViews([{ key: "v1", label: "หน้า", image: "a.jpg", pins: [], regions: [{ id: "m1", piece: "p1", name: "x", part: "body", quad: [0, 0, 1, 0, 1, 1, 0, 1], shade: 0.5, mask: "fabric-lay/m.png" }], layers: { shadow: "s.png", top: "<bad>", k: 0.6 } }]);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.value[0].regions?.[0].mask).toBe("fabric-lay/m.png");
+    expect(r.value[0].layers).toEqual({ shadow: "s.png", k: 0.6 });
+  });
+});
