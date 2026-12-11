@@ -67,7 +67,7 @@ export const ITEM_CAT: Record<WhItemKind, string> = {
   label_printer: "print",
   whiteboard: "av",
   extinguisher: "safety", wall_extinguisher: "safety", nogo_sign: "safety",
-  cart: "whgear", pallet: "whgear", box_stack: "whgear", scale: "whgear", trash_bin: "whgear", railing: "whgear", stanchion: "whgear",
+  cart: "whgear", pallet: "whgear", box_stack: "whgear", parts_bin: "whgear", louver_panel: "whgear", wall_louver: "whgear", scale: "whgear", trash_bin: "whgear", railing: "whgear", stanchion: "whgear",
   lamp_tube: "ceiling", lamp_panel: "ceiling", lamp_highbay: "ceiling", lamp_strip: "ceiling", lamp_pendant: "ceiling", lamp_downlight: "ceiling", lamp_spot: "ceiling",
   lamp_wall: "wallspot", lamp_under: "wallspot", lamp_task: "wallspot", lamp_emergency: "emergency", lamp_exit: "emergency", lamp_pole: "outdoor", lamp_flood: "outdoor", lamp_bollard: "outdoor",
   shop: "shop", model: "mymodel",
@@ -87,6 +87,7 @@ export const ITEM_EN: Record<WhItemKind, string> = {
   lamp_wall: "Wall lamp", lamp_under: "Under-shelf light", lamp_task: "Task / QC lamp", lamp_emergency: "Emergency light", lamp_exit: "Lit exit sign", lamp_pole: "Yard pole light", lamp_flood: "Floodlight", lamp_bollard: "Path bollard light",
   shop: "Shop fixture", model: "3D model",
   obj: "Object", obj_table: "Table / low unit", obj_desk: "Desk item", obj_wall: "Wall item", obj_ceil: "Ceiling item",
+  parts_bin: "Stackable parts bins", louver_panel: "Louvered bin panel (floor stand)", wall_louver: "Wall louvered bin panel",
 };
 
 /* ── คลังกลางร่วมกับแอปจัดร้าน (ข้อเสนอ 8 · 2026-12-10) ──

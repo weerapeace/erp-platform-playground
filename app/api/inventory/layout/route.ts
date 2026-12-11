@@ -164,7 +164,7 @@ export async function GET(request: NextRequest) {
     admin.from(T.item).select("*").order("created_at"),
     admin.from(TEMPLATES).select("id, name, width, depth, levels, bins, level_heights, color, warehouse_id").is("deleted_at", null).order("created_at"),
     admin.from(BOXES).select(BOX_COLS + ", deleted_at").order("layer").limit(20000),
-    admin.from(BOX_SIZES).select("id, name, name_en, w_cm, d_cm, h_cm").is("deleted_at", null).order("created_at"),
+    admin.from(BOX_SIZES).select("id, name, name_en, w_cm, d_cm, h_cm, kind").is("deleted_at", null).order("created_at"),
     admin.from("erp_playground_warehouses").select("id, code, name, kind").eq("active", true).order("code"),
     admin.from(ZONE_COLORS).select("warehouse_id, color"),
     apiCan(request, "stock.layout_edit"),
@@ -1000,7 +1000,7 @@ export async function POST(request: NextRequest) {
         const v = (body.size ?? {}) as Row;
         if (!isUuid(v.id)) throw new Bad("รหัสขนาดไม่ถูกต้อง");
         const cm = (x: unknown) => Math.round(Math.min(BOX_CM[1], Math.max(BOX_CM[0], Number(x) || 0)) * 10) / 10;
-        const clean = { name: String(v.name ?? "").trim().slice(0, 30) || "ขนาดของเรา", name_en: String(v.name_en ?? "").trim().slice(0, 40) || null, w_cm: cm(v.w_cm), d_cm: cm(v.d_cm), h_cm: cm(v.h_cm) };
+        const clean = { name: String(v.name ?? "").trim().slice(0, 30) || "ขนาดของเรา", name_en: String(v.name_en ?? "").trim().slice(0, 40) || null, w_cm: cm(v.w_cm), d_cm: cm(v.d_cm), h_cm: cm(v.h_cm), kind: v.kind === "bin" ? "bin" : "box" };
         const { data: before } = await admin.from(BOX_SIZES).select("*").eq("id", v.id).maybeSingle();
         const { error } = await admin.from(BOX_SIZES).upsert({ id: v.id, ...clean, deleted_at: null, updated_at: new Date().toISOString() }, { onConflict: "id" });
         if (error) throw new Bad("บันทึกขนาดกล่องไม่ได้", 500);

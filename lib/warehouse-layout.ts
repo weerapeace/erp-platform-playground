@@ -788,7 +788,7 @@ export function floorSnapshot(tree: Pick<WhLayoutTree, "racks" | "zones" | "part
 }
 const RACK_KEYS = ["code", "pos_x", "pos_y", "width", "depth", "levels", "bins", "warehouse_id", "color", "level_heights", "parked"] as const;
 const ZONE_KEYS = ["label", "kind", "pos_x", "pos_y", "width", "depth", "style", "color", "warehouse_id"] as const;
-const ITEM_KEYS = ["kind", "label", "pos_x", "pos_y", "width", "depth", "height", "elev", "rot", "color", "levels", "bins", "parked", "watts", "light_zone", "kelvin", "ref", "grp", "grp_label", "grp_src"] as const;
+const ITEM_KEYS = ["kind", "label", "pos_x", "pos_y", "width", "depth", "height", "elev", "rot", "color", "levels", "bins", "parked", "watts", "light_zone", "kelvin", "ref", "grp", "grp_label", "grp_src", "bin_cfg"] as const;
 const PART_KEYS = ["kind", "label", "pos_x", "pos_y", "width", "depth", "sill_h", "height", "style", "paint", "stair"] as const;
 // parked: เวอร์ชันเก่าไม่มีช่องนี้ = ไม่ได้พัก (false) — กันนับว่า "เปลี่ยน" ทุกตัว
 const pickKeys = (o: Record<string, unknown>, keys: readonly string[]) => keys.map((k) => { const v = o[k]; return k === "parked" ? !!v : typeof v === "number" ? Math.round(v * 1000) / 1000 : Array.isArray(v) ? v.map(Number) : v ?? null; });
@@ -840,7 +840,9 @@ export type WhItemKind =
   // คลังกลางร่วมกับแอปจัดร้าน (2026-12-10): ของร้าน (ref = รหัสคลังแอปจัดร้าน) · โมเดล .glb ที่อัปโหลด (ref = id คลังโมเดล)
   | "shop" | "model"
   // คลังเฟอร์นิเจอร์ของคลัง (lib/warehouse-catalog · ref = key) แยกตามการติดตั้ง — ใช้กติกาชน/ดูดผนัง/วางบนโต๊ะของชนิดนั้น
-  | "obj" | "obj_table" | "obj_desk" | "obj_wall" | "obj_ceil";
+  | "obj" | "obj_table" | "obj_desk" | "obj_wall" | "obj_ceil"
+  // กล่องอะไหล่หน้าเปิด (2026-12-11): ตั้ง/ซ้อนเป็นตาราง · แผงแขวนกล่องตั้งพื้น · แผงแขวนกล่องติดผนัง — กล่อง 1 ใบ = 1 ช่องเก็บ
+  | "parts_bin" | "louver_panel" | "wall_louver";
 export type WhFloorItem = {
   id: string; floor_id: string; kind: WhItemKind; label: string;
   pos_x: number; pos_y: number; width: number; depth: number;
@@ -873,6 +875,8 @@ export type WhFloorItem = {
   grp_label?: string | null;
   /** ที่มาของกลุ่ม เช่น "shop_plan:<id>" (ปุ่มเปิดในแอปจัดร้าน) */
   grp_src?: string | null;
+  /** กล่องอะไหล่/แผงแขวนกล่อง: รูปทรงกล่อง · ป้ายหน้ากล่อง · ชื่อขนาด (ชิ้นอื่น = null) — ดู binCfgOf */
+  bin_cfg?: BinCfg | null;
 };
 /** ค่าที่ทับค่าตั้งต้นของชนิดตอนหยิบจากคลัง (ของร้าน/โมเดล/ชิ้นปรับได้) — ขนาดเป็นเมตร */
 export type ItemOver = { ref?: string; w?: number; d?: number; h?: number; elev?: number; color?: string | null; label?: string; levels?: number; bins?: number };
@@ -943,6 +947,10 @@ export const ITEM_DEF: Record<WhItemKind, ItemDef> = {
   shop: { label: "ของตกแต่งร้าน", icon: "building-store", w: 1, d: 0.5, h: 1, color: "#C8B8A2", catalog: true },
   model: { label: "โมเดล 3D", icon: "box", w: 1, d: 0.5, h: 1, color: "#E7E5E4", catalog: true },
   obj: { label: "วัตถุ", icon: "box", w: 1, d: 0.5, h: 1, color: "#D6D3D1", ref: true },
+  // ขนาดเริ่ม = binItemSize(ชนิด, ระดับ, ช่อง, ขนาดกล่องเริ่ม C3 / C1 / C1) — เทสต์ warehouse-parts-bin เช็กให้ตรงกัน
+  parts_bin: { label: "กล่องอะไหล่ (ตั้ง/ซ้อน)", icon: "box", w: 0.6, d: 0.47, h: 0.54, color: "#2563EB", storage: { levels: 3, bins: 2, prefix: "PB" }, small: true },
+  louver_panel: { label: "แผงแขวนกล่อง (ตั้งพื้น)", icon: "layout-grid", w: 0.77, d: 0.28, h: 1.03, color: "#2563EB", storage: { levels: 4, bins: 4, prefix: "LP" } },
+  wall_louver: { label: "แผงแขวนกล่องติดผนัง", icon: "layout-grid", w: 0.9, d: 0.27, h: 0.57, color: "#2563EB", storage: { levels: 3, bins: 5, prefix: "LW" }, wall: { elev: 0.9 } },
   obj_table: { label: "โต๊ะ/ตู้เตี้ย", icon: "table", w: 1.2, d: 0.6, h: 0.75, color: "#D6D3D1", ref: true, surface: true },
   obj_desk: { label: "ของบนโต๊ะ", icon: "device-desktop", w: 0.3, d: 0.3, h: 0.3, color: "#D6D3D1", ref: true, small: true },
   obj_wall: { label: "ของติดผนัง", icon: "layout-list", w: 0.6, d: 0.1, h: 0.5, color: "#D6D3D1", ref: true, wall: { elev: 1.2 } },
@@ -1062,6 +1070,7 @@ export function cleanItem(v: Partial<WhFloorItem>): Omit<WhFloorItem, "id" | "fl
     grp: typeof v.grp === "string" && v.grp.trim() ? v.grp.trim().slice(0, 60) : null,
     grp_label: typeof v.grp === "string" && v.grp.trim() && typeof v.grp_label === "string" ? v.grp_label.trim().slice(0, 80) || null : null,
     grp_src: typeof v.grp === "string" && v.grp.trim() && typeof v.grp_src === "string" ? v.grp_src.trim().slice(0, 120) || null : null,
+    bin_cfg: cleanBinCfg(kind, v.bin_cfg),
   };
 }
 
@@ -1076,7 +1085,8 @@ export type WhBox = {
   w_cm: number; d_cm: number; h_cm: number; size_name: string;
   color: string | null; contents: WhBoxLine[]; note: string;
 };
-export type WhBoxSize = { id: string; name: string; name_en?: string | null; w_cm: number; d_cm: number; h_cm: number; system?: boolean };
+/** kind: box = กล่องลัง (ค่าเริ่ม · ของเดิมทั้งหมด) · bin = กล่องอะไหล่ (กว้าง×ลึก×สูง ของกล่อง 1 ใบ) — ตารางเดียวกัน erp_wh_box_sizes */
+export type WhBoxSize = { id: string; name: string; name_en?: string | null; w_cm: number; d_cm: number; h_cm: number; system?: boolean; kind?: "box" | "bin" };
 /** ขนาดกล่องสำเร็จ (ซม.) — ของเราเพิ่มได้ในตาราง erp_wh_box_sizes */
 export const SYSTEM_BOX_SIZES: WhBoxSize[] = [
   { id: "sys:S", name: "S", w_cm: 30, d_cm: 20, h_cm: 20, system: true },
@@ -2153,3 +2163,79 @@ export function clampIntoFloor<R extends Rect>(r: R, W: number, D: number, slack
   if (y1 - y0 < 0.5 || Math.abs(x - r.pos_x) > slack) return null;
   return { ...r, pos_y: r3w(y0), depth: r3w(y1 - y0), pos_x: r3w(x) };
 }
+
+// ══ กล่องอะไหล่หน้าเปิด / แผงแขวนกล่อง (2026-12-11 · เจ้าของเลือก "กล่องอะไหล่ · ข้อเสนอ 1-6") ══
+// 1 วัตถุ = ตาราง ชั้น (levels · นับจากล่าง) × แถว (bins) · กล่อง 1 ใบ = 1 ช่องเก็บ (ใช้ระบบช่องของตู้เดิมทั้งหมด:
+// ของในช่อง · รหัสช่อง · นับสต๊อก · WarehouseBinPickerModal) — ไม่มีตารางใหม่
+// ขนาดกล่อง 1 ใบ คิดจากขนาดวัตถุเสมอ (binCellCm) → ลากมุมปรับขนาดในภาพ = กล่องทุกใบโตตาม · เปลี่ยนจำนวน = วัตถุโตตาม (binItemSize)
+export const BIN_KINDS = ["parts_bin", "louver_panel", "wall_louver"] as const;
+export type BinKind = (typeof BIN_KINDS)[number];
+export const isBinKind = (k: WhItemKind): k is BinKind => (BIN_KINDS as readonly string[]).includes(k);
+/** hopper = หน้าเปิดลาด (มีช่องป้าย) · crate = ลังทึบ · basket = ตะกร้าโปร่ง */
+export type BinShape = "hopper" | "crate" | "basket";
+/** ป้ายหน้ากล่อง: รหัสช่อง · รหัสสินค้าในกล่อง (ว่าง = รหัสช่อง) · ไม่แสดงตัวหนังสือ */
+export type BinLabel = "code" | "product" | "none";
+export type BinCfg = { shape?: BinShape; label?: BinLabel; /** ชื่อขนาดที่เลือก (C1…) — ไว้โชว์เท่านั้น */ size?: string };
+export const BIN_SHAPES: BinShape[] = ["hopper", "crate", "basket"];
+export const BIN_LABELS: BinLabel[] = ["code", "product", "none"];
+/** ล้างค่าตั้งกล่อง (API) — ค่าเริ่ม (หน้าเปิด · รหัสช่อง) ไม่เก็บ · ชนิดอื่น = null */
+export function cleanBinCfg(kind: WhItemKind, v: unknown): BinCfg | null {
+  if (!isBinKind(kind) || !v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>, out: BinCfg = {};
+  if (BIN_SHAPES.includes(o.shape as BinShape) && o.shape !== "hopper") out.shape = o.shape as BinShape;
+  if (BIN_LABELS.includes(o.label as BinLabel) && o.label !== "code") out.label = o.label as BinLabel;
+  if (typeof o.size === "string" && o.size.trim()) out.size = o.size.trim().slice(0, 30);
+  return Object.keys(out).length ? out : null;
+}
+export const binCfgOf = (it: Pick<WhFloorItem, "bin_cfg">): { shape: BinShape; label: BinLabel; size: string } =>
+  ({ shape: it.bin_cfg?.shape ?? "hopper", label: it.bin_cfg?.label ?? "code", size: it.bin_cfg?.size ?? "" });
+/** โครงรอบกล่อง (เมตร): เสา/ขอบข้าง · ฐานถึงกล่องแถวล่าง · ขอบบน · แผงหลัง · ช่องว่างระหว่างกล่อง แนวนอน/แนวตั้ง */
+const BIN_FRAME: Record<BinKind, { post: number; base: number; top: number; back: number; gx: number; gz: number }> = {
+  parts_bin: { post: 0, base: 0, top: 0, back: 0, gx: 0, gz: 0 },
+  louver_panel: { post: 0.04, base: 0.3, top: 0.05, back: 0.03, gx: 0.01, gz: 0.05 },
+  wall_louver: { post: 0.02, base: 0.03, top: 0.03, back: 0.02, gx: 0.01, gz: 0.05 },
+};
+export const binFrame = (k: BinKind) => BIN_FRAME[k];
+/** ขนาดกล่องสำเร็จ (ซม. · กว้าง×ลึก×สูง ด้านนอก) — ตั้งต้นใน erp_wh_box_sizes kind 'bin' (แก้/ลบได้) · ตารางยังไม่มีเลย = ใช้ชุดนี้ */
+export const SYSTEM_BIN_SIZES: WhBoxSize[] = [
+  { id: "sysbin:C1", name: "C1", w_cm: 16, d_cm: 25, h_cm: 12, system: true, kind: "bin" },
+  { id: "sysbin:C2", name: "C2", w_cm: 21, d_cm: 35, h_cm: 16, system: true, kind: "bin" },
+  { id: "sysbin:C3", name: "C3", w_cm: 30, d_cm: 47, h_cm: 18, system: true, kind: "bin" },
+  { id: "sysbin:C4", name: "C4", w_cm: 40, d_cm: 60, h_cm: 22, system: true, kind: "bin" },
+];
+/** สีกล่องอะไหล่ที่มีขายทั่วไป (ปุ่มเร็ว · สีอื่นเลือกจากตัวเลือกสีกลาง) */
+export const BIN_COLORS: { hex: string; th: string; en: string }[] = [
+  { hex: "#2563EB", th: "น้ำเงิน", en: "Blue" }, { hex: "#DC2626", th: "แดง", en: "Red" }, { hex: "#EAB308", th: "เหลือง", en: "Yellow" },
+  { hex: "#16A34A", th: "เขียว", en: "Green" }, { hex: "#9CA3AF", th: "เทา", en: "Grey" }, { hex: "#1F2937", th: "ดำ", en: "Black" },
+];
+/** สีกล่อง (ทุกชนิดเก็บที่ color · ไม่ตั้ง = น้ำเงิน) — โครงแผงแขวนเป็นเหล็กสีเทาเสมอ */
+export const binColorOf = (it: Pick<WhFloorItem, "color">) => it.color ?? "#2563EB";
+const r3b = (x: number) => Math.round(x * 1000) / 1000;
+/** ขนาดวัตถุจากขนาดกล่อง 1 ใบ (ซม.) × จำนวน */
+export function binItemSize(kind: BinKind, levels: number, bins: number, cm: { w_cm: number; d_cm: number; h_cm: number }): { width: number; depth: number; height: number } {
+  const f = BIN_FRAME[kind];
+  return { width: r3b(2 * f.post + f.gx + bins * (cm.w_cm / 100 + f.gx)), depth: r3b(f.back + cm.d_cm / 100), height: r3b(f.base + levels * (cm.h_cm / 100 + f.gz) + f.top) };
+}
+/** ขนาดกล่อง 1 ใบ (ซม. ทศนิยม 1) จากขนาดวัตถุ */
+export function binCellCm(it: Pick<WhFloorItem, "kind" | "width" | "depth" | "height" | "levels" | "bins">): { w_cm: number; d_cm: number; h_cm: number } {
+  const f = BIN_FRAME[isBinKind(it.kind) ? it.kind : "parts_bin"], r1 = (m: number) => Math.max(1, Math.round(m * 1000) / 10);
+  return { w_cm: r1((it.width - 2 * f.post - f.gx) / Math.max(1, it.bins) - f.gx), d_cm: r1(it.depth - f.back), h_cm: r1((it.height - f.base - f.top) / Math.max(1, it.levels) - f.gz) };
+}
+export type BinCell = { level: number; bin: number; x: number; y: number; z: number; w: number; d: number; h: number };
+/** ตำแหน่งกล่องทุกใบ (พิกัดในตัววัตถุก่อนหมุน · y = 0 ด้านหลัง/ผนัง · หน้ากล่องอยู่ y + d) · level 1 = ล่างสุด · bin 1 = ซ้ายสุด */
+export function binCells(it: Pick<WhFloorItem, "kind" | "width" | "depth" | "height" | "levels" | "bins">): BinCell[] {
+  if (!isBinKind(it.kind)) return [];
+  const f = BIN_FRAME[it.kind];
+  const w = Math.max(0.01, (it.width - 2 * f.post - f.gx) / Math.max(1, it.bins) - f.gx), d = Math.max(0.01, it.depth - f.back), h = Math.max(0.01, (it.height - f.base - f.top) / Math.max(1, it.levels) - f.gz);
+  const out: BinCell[] = [];
+  for (let l = 1; l <= it.levels; l++) for (let b = 1; b <= it.bins; b++)
+    out.push({ level: l, bin: b, x: f.post + f.gx + (b - 1) * (w + f.gx), y: f.back, z: f.base + (l - 1) * (h + f.gz), w, d, h });
+  return out;
+}
+/** ขนาดที่เลือกได้ของกล่องอะไหล่: ขนาดที่บันทึกไว้ (kind bin) · ยังไม่มีเลย = ชุดสำเร็จในโค้ด */
+export function binSizeList(sizes: WhBoxSize[]): WhBoxSize[] {
+  const own = sizes.filter((s) => s.kind === "bin");
+  return own.length ? own : SYSTEM_BIN_SIZES;
+}
+/** ขนาดกล่องลัง (ตัดขนาดกล่องอะไหล่ออก) */
+export const boxSizeList = (sizes: WhBoxSize[]) => sizes.filter((s) => s.kind !== "bin");

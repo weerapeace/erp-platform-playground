@@ -136,8 +136,9 @@ export function WarehouseBinPickerModal({ open, onClose, onPick, warehouseId, co
     if (!tree || !data || !fl) return null;
     const bins: Record<string, WhBinCountStatus> = {};
     if (counting) for (const s of floorAll) { const st = status.get(s.code.toUpperCase()); if (st) bins[`${s.holder.id}:${s.level}:${s.bin}`] = st; }
-    const hits = listed.filter((s) => s.floorId === fl.floor.id).map((s) => (s.holder.kind === "rack" ? `bin:${s.holder.id}:${s.level}:${s.bin}` : s.holder.id));
-    const selected = sel ? (holder?.kind === "rack" ? { kind: "rack", id: sel.holderId, level: sel.level, bin: sel.bin } : { kind: "item", id: sel.holderId }) : null;
+    // ตู้ = ไฮไลต์ทั้งตู้ · กล่องอะไหล่ = ไฮไลต์ทีละใบ (bin:…)
+    const hits = listed.filter((s) => s.floorId === fl.floor.id).flatMap((s) => (s.holder.kind === "rack" ? [`bin:${s.holder.id}:${s.level}:${s.bin}`] : [s.holder.id, `bin:${s.holder.id}:${s.level}:${s.bin}`]));
+    const selected = sel ? (holder?.kind === "rack" ? { kind: "rack", id: sel.holderId, level: sel.level, bin: sel.bin } : { kind: "item", id: sel.holderId, level: sel.level, bin: sel.bin }) : null;
     return floorModel(tree, fl.floor.id, {
       editable: false, stockZones: data.stockZones, zoneColors: data.zoneColors ?? {}, zoneFilter: zoneMatch ? warehouseId ?? null : null,
       selected, boxes, binItems, hits, countTint: counting ? { bins } : null,
@@ -148,7 +149,7 @@ export function WarehouseBinPickerModal({ open, onClose, onPick, warehouseId, co
     const pk = parsePick(p);
     if (!pk || !tree) return;
     if (pk.kind === "rack") setSel(pk.level && pk.bin ? { holderId: pk.id, level: pk.level, bin: pk.bin } : { holderId: pk.id });
-    else if (pk.kind === "item" && holderOf(tree, pk.id)) setSel({ holderId: pk.id });
+    else if (pk.kind === "item" && holderOf(tree, pk.id)) setSel(pk.level && pk.bin ? { holderId: pk.id, level: pk.level, bin: pk.bin } : { holderId: pk.id });
   };
   const goSpot = (s: BinSpot) => { setFloorId(s.floorId); setSel({ holderId: s.holder.id, level: s.level, bin: s.bin }); };
 

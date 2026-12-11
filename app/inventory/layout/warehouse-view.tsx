@@ -906,7 +906,8 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       }
       const g = groupIds(k.id);
       if (g) { setSel(null); setMulti(g); return; }   // แตะชิ้นในกลุ่ม = เลือกทั้งกลุ่ม
-      setMulti([]); setSel({ kind: "item", id: k.id });
+      // กล่องอะไหล่ (โหมดดูของ): แตะกล่อง = เลือกช่องนั้นเลย (เหมือนช่องบนชั้นวาง)
+      setMulti([]); setSel(!editable && k.level && k.bin ? { kind: "item", id: k.id, level: k.level, bin: k.bin } : { kind: "item", id: k.id });
       return;
     }
     if (nav.level === "floor" && k.kind === "part") {

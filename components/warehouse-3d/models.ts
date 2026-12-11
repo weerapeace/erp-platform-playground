@@ -10,13 +10,14 @@
 import type { StageBox, StageLabel, StageModel, StagePlate, StageDraggable, StageHandles, StagePrism, StageMesh } from "./engine";
 import { drawShopShape, shopShape } from "./models-extra";
 import { drawCatShape } from "./models-catalog";
+import { drawBinItem } from "./models-bins";
 import { WH_CAT_BY_KEY } from "@/lib/warehouse-catalog";
 import { PERIM_INNER, type FloorPaint, type PaintSpec } from "@/lib/warehouse-paint";
 import { drawBuildingExterior, drawDecor, type ExtOut } from "./exterior";
 import {
   rackColor, stockZoneColor, rackLevelHeights, shade, aisleWarnings, wallSegments, openingSeg, doorClearance, isOpening, WALL_T, openingVert, OPENING_MAX_TOP, partStyle, styleDef, wallGlassFrom, floorNeighbor, stairsBelow, stairGeom, stairFootprint, stairHoleRails, stairHoleSteps, kelvinHex, lampKelvin, lampElev, rackTotalHeight, rackTotalLimit,
   parkArea, toStage, lampZone, lampWatts, type ParkArea, paintZoneColor, paintLegend,
-  itemColor, itemBaseSize, mobileUnits, MOBILE_UNIT_D, MOBILE_GAP, PACK_TABLE_H, boxColor, boxesOfStack, boxesInBin, binCounts, holderIdOf, glassLevelsOf, type WhBox, type WhBinItem,
+  binCells, itemColor, itemBaseSize, mobileUnits, MOBILE_UNIT_D, MOBILE_GAP, PACK_TABLE_H, boxColor, boxesOfStack, boxesInBin, binCounts, holderIdOf, glassLevelsOf, type WhBox, type WhBinItem,
   type WhLayoutTree, type WhStockZone, type WhRack, type WhZoneKind, type WhFloorPart, type WallSeg, type WhFloorZone, type WhFloorItem,
   buildingStyle, DECOR_DEF,
 } from "@/lib/warehouse-layout";
@@ -34,7 +35,7 @@ export type Pick =
   | { kind: "building"; id: string } | { kind: "floor"; id: string }
   /** หน้าสาขา: ผนังชั้นของตึก (id = ชั้น) · ของตกแต่งรอบตึก */
   | { kind: "bfloor"; id: string } | { kind: "decor"; id: string }
-  | { kind: "rack"; id: string; level?: number; bin?: number } | { kind: "zone"; id: string } | { kind: "part"; id: string } | { kind: "item"; id: string; unit?: number } | { kind: "box"; id: string }
+  | { kind: "rack"; id: string; level?: number; bin?: number } | { kind: "zone"; id: string } | { kind: "part"; id: string } | { kind: "item"; id: string; unit?: number; level?: number; bin?: number } | { kind: "box"; id: string }
   /** ช่องบันไดจากชั้นล่าง: แตะ = ไปชั้นนั้น (id = ชั้นปลายทาง) */
   | { kind: "stairgo"; id: string }
   /** ด้านผนัง (เครื่องมือทาสีผนัง): id = "edge:n" หรือ id ผนัง · face a/b/i/o */
@@ -51,7 +52,8 @@ export function parsePick(p: string | null): Pick | null {
   if (k === "x") return { kind: "box", id };
   if (k === "sg") return { kind: "stairgo", id };
   if (k === "wf") { const rest = p.slice(3), face = rest.slice(-1) as "a" | "b" | "i" | "o"; return { kind: "wallface", id: rest.slice(0, -2), face }; }
-  if (k === "i") return l === "u" ? { kind: "item", id, unit: Number(b) } : { kind: "item", id };
+  // i:<id>:u:<ตู้> = ตู้ย่อยของชั้นเลื่อน · i:<id>:<ระดับ>:<ช่อง> = กล่องอะไหล่ 1 ใบ (ช่องเก็บ)
+  if (k === "i") return l === "u" ? { kind: "item", id, unit: Number(b) } : l != null && b != null ? { kind: "item", id, level: Number(l), bin: Number(b) } : { kind: "item", id };
   if (k === "r") return l != null ? { kind: "rack", id, level: Number(l), bin: Number(b) } : { kind: "rack", id };
   return null;
 }
@@ -810,6 +812,23 @@ function drawItem(it: WhFloorItem, o: Opts, out: StageBox[], labels: StageLabel[
     return { lvH, t };
   };
   switch (it.kind) {
+    case "parts_bin": case "louver_panel": case "wall_louver": {
+      // กล่องอะไหล่ / แผงแขวนกล่อง — กล่องทุกใบกดแยกเป็นช่องเก็บ (models-bins.ts)
+      const codeAt = new Map<string, string>();
+      for (const g of o.binItems ?? []) if (holderIdOf(g) === it.id && !codeAt.has(`${g.level}:${g.bin}`)) codeAt.set(`${g.level}:${g.bin}`, g.code || g.name || "•");
+      const pt = (lx: number, ly: number) => it.rot === 1 ? { x: D0 - ly, y: lx } : it.rot === 2 ? { x: W0 - lx, y: D0 - ly } : it.rot === 3 ? { x: ly, y: W0 - lx } : { x: lx, y: ly };
+      drawBinItem(it, W0, D0, H, {
+        add,
+        text: (lx, ly, lz, s, size) => { const q = pt(lx, ly); labels.push({ text: s, x: it.pos_x + q.x, y: it.pos_y + q.y, z: z0 + lz, size, color: "#1F2937", bg: "#F8FAFC" }); },
+        goods: (l, b) => codeAt.get(`${l}:${b}`) ?? null,
+        selBin: (l, b) => o.selected?.kind === "item" && o.selected.id === it.id && o.selected.level === l && o.selected.bin === b,
+        hitBin: (l, b) => !!o.hits?.includes(`bin:${it.id}:${l}:${b}`),
+        tint: (l, b) => countTintOf(o, it.id, l, b),
+        showText: sel || binCells(it).length <= 8,
+        pickOf: (l, b) => `i:${it.id}:${l}:${b}`,
+      });
+      break;
+    }
     case "shop":
       drawShopShape(shopShape(it.ref), W0, D0, H, c, add);
       break;

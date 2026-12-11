@@ -19,6 +19,7 @@ import { SkuPicker } from "@/components/pickers";
 import { RackContents, type BinOps, type StockInfo } from "./rack-contents";
 import { SectionJumpNav, useSectionSpy, type JumpSection } from "@/components/section-jump-nav";
 import { ColorInput } from "@/components/color-picker";
+import { ColorFamilyPicker } from "@/components/color-picker/family-picker";
 
 /** แถบหมวดบนสุดของแผงจัดผัง (ของกลาง SectionJumpNav · เจ้าของเลือก 2026-12-04) — กดแล้วเลื่อนไปหมวดนั้น
  *  คลังวัตถุ / ไฟ / ประตู·หน้าต่าง = แผงเดียวกัน (3 โหมด · 2026-12-10) → กดแล้วเลื่อนไปแผงนั้นและสลับโหมดให้ */
@@ -51,6 +52,7 @@ import {
   buildingStyle, cleanBuildingStyle, WALL_MATERIALS, ROOF_KINDS, FRAME_DEFAULT, DECOR_DEF,
   type WhBuildingStyle, type WhWallMaterial, type WhRoof, type WhDecor, type WhDecorKind,
   stairGeom, STAIR_LAND, STAIR_STEPS, type StairCfg,
+  isBinKind, binCfgOf, binCellCm, binItemSize, binSizeList, boxSizeList, BIN_COLORS, BIN_SHAPES, BIN_LABELS, type BinCfg, type BinShape, type BinLabel,
 } from "@/lib/warehouse-layout";
 
 export type Sel = { kind: "building" | "rack" | "zone" | "part" | "item" | "box" | "decor"; id: string; level?: number; bin?: number } | null;
@@ -570,6 +572,8 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
 }) {
   const homeSecs = HOME_SECS();
   const { can, permsReady } = useAuth();
+  // ขนาดกล่องลัง กับ ขนาดกล่องอะไหล่ อยู่ตารางเดียวกัน (kind) — แยกรายการให้แต่ละที่
+  const boxOnly = boxSizeList(boxSizes), binSizes = binSizeList(boxSizes);
   const shopEdit = permsReady && can("shop_planner.edit");
   const spy = useSectionSpy(homeSecs.map((x) => x.id), 70);
   const [libMode, setLibMode] = useLibMode();
@@ -665,11 +669,11 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
     if (part) return <div className="space-y-3"><PartCard part={part} api={api} head={head} snap={snap} fullWalls={fullWalls} onFullWalls={onFullWalls} windowCount={tree.parts.filter((x) => x.floor_id === part.floor_id && x.kind === "window").length} upFloor={floorNeighbor(tree, part.floor_id, 1)} /><TrashList trash={trash} onRestore={api.restore} /></div>;
     const item = sel?.kind === "item" ? tree.items.find((x) => x.id === sel.id) : undefined;
     const ebox = sel?.kind === "box" ? boxes.find((b) => b.id === sel.id) : undefined;
-    if (ebox) return <div className="space-y-3"><BoxCard bx={ebox} tree={tree} boxes={boxes} sizes={boxSizes} api={api} head={head} /><TrashList trash={trash} onRestore={api.restore} /></div>;
+    if (ebox) return <div className="space-y-3"><BoxCard bx={ebox} tree={tree} boxes={boxes} sizes={boxOnly} api={api} head={head} /><TrashList trash={trash} onRestore={api.restore} /></div>;
     if (item) return (
       <div className="space-y-3">
-        {item.kind === "box_stack" && <StackCard stack={item} boxes={boxes} sizes={boxSizes} api={api} />}
-        <ItemCard item={item} api={api} head={head} snap={snap} stockZones={stockZones} zones={lightZones(tree.items.filter((x) => x.floor_id === item.floor_id)).map((z) => z.name).filter(Boolean)} />
+        {item.kind === "box_stack" && <StackCard stack={item} boxes={boxes} sizes={boxOnly} api={api} />}
+        <ItemCard item={item} api={api} head={head} snap={snap} stockZones={stockZones} binSizes={binSizes} zones={lightZones(tree.items.filter((x) => x.floor_id === item.floor_id)).map((z) => z.name).filter(Boolean)} />
         {holderOf(tree, item.id) && building && (
           <RackContents holder={holderOf(tree, item.id)!} tree={tree} items={binItems} boxes={boxes} building={building} floor={floor} ops={binOps} stock={stock}
             selLevel={sel?.level} selBin={sel?.bin} onSelectBin={(l, b) => onSelectBin?.(item.id, l, b, "item")} onSelectBox={(id) => { const b = boxes.find((x) => x.id === id); if (b) api.findBox(b); }} />
@@ -740,7 +744,7 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
           <RackContents holder={holderOf(tree, rack.id)!} tree={tree} items={binItems} boxes={boxes} building={building} floor={floor} ops={binOps} stock={stock}
             selLevel={sel?.level} selBin={sel?.bin} onSelectBin={(l, b) => onSelectBin?.(rack.id, l, b, "rack")} onSelectBox={(id) => { const b = boxes.find((x) => x.id === id); if (b) api.findBox(b); }} />
         )}
-        {rack && <RackBoxesCard rack={rack} boxes={boxes} sizes={boxSizes} api={api} />}
+        {rack && <RackBoxesCard rack={rack} boxes={boxes} sizes={boxOnly} api={api} />}
         {(rack || (!zone && multi.length < 2)) && <div id="whs-tpl" className="scroll-mt-14"><TemplatesCard templates={templates} api={api} rack={rack ?? null} /></div>}
         {!rack && !zone && multi.length < 2 && <div id="whs-lib" className="scroll-mt-14"><LibraryPanel api={api} mode={libMode} onMode={setLibMode} counts={{
           obj: tree.items.filter((x) => x.floor_id === floor.id && !ITEM_DEF[x.kind]?.light).length,
@@ -1192,28 +1196,33 @@ function ItemPriceLine({ item }: { item: WhFloorItem }) {
   if (!p) return null;
   return <div className="-mt-1 mb-1 text-xs text-slate-500">{t("ราคาประมาณ", "Est. price")} <span className="font-medium tabular-nums text-slate-700">{baht(p)}</span> <span className="text-slate-400">· {t("ราคากลางโดยประมาณ", "rough estimate")}</span></div>;
 }
-function ItemCard({ item, api, head, snap, stockZones = [], zones = [] }: { item: WhFloorItem; api: EditApi; head: (t: string) => ReactNode; snap: number; stockZones?: WhStockZone[]; zones?: string[] }) {
+function ItemCard({ item, api, head, snap, stockZones = [], zones = [], binSizes = [] }: { item: WhFloorItem; api: EditApi; head: (t: string) => ReactNode; snap: number; stockZones?: WhStockZone[]; zones?: string[]; binSizes?: WhBoxSize[] }) {
   const def = ITEM_DEF[item.kind];
   const storage = isStorageItem(item);
+  const bin = isBinKind(item.kind);   // กล่องอะไหล่/แผงแขวน: ขนาด สี จำนวน อยู่ใน BinFields แทน
   const st = Math.min(snap, 0.1);
   return (
     <div className={card}>
       {head(`แก้${itemDisplayName(item, tr)}`)}
       <ItemPriceLine item={item} />
       <TextField label={storage ? "รหัส (ใช้ในรหัสช่อง)" : "ชื่อ/ป้าย (ไม่ใส่ก็ได้)"} value={item.label || ""} maxLength={storage ? 16 : 40} onCommit={(v) => api.updateItem(item.id, { label: v })} />
-      <div className="pt-1 text-sm text-slate-500">สี</div>
-      <Swatches value={item.color ?? null} onPick={(c) => api.updateItem(item.id, { color: c })} auto={{ label: "สีเริ่ม", color: (item.ref && WH_CAT_BY_KEY[item.ref]?.color) || def.color }} />
-      <SizeHead />
-      <LenField label="กว้าง" value={item.width} stepM={st} min={0.1} max={30} onCommit={(v) => api.updateItem(item.id, { width: v })} />
-      <LenField label="ลึก" value={item.depth} stepM={st} min={0.1} max={30} onCommit={(v) => api.updateItem(item.id, { depth: v })} />
-      <LenField label="สูง" value={item.height} stepM={0.05} min={0.05} max={6} onCommit={(v) => api.updateItem(item.id, { height: v })} />
+      {bin ? <BinFields key={item.id} item={item} sizes={binSizes} api={api} /> : (
+        <>
+          <div className="pt-1 text-sm text-slate-500">สี</div>
+          <Swatches value={item.color ?? null} onPick={(c) => api.updateItem(item.id, { color: c })} auto={{ label: "สีเริ่ม", color: (item.ref && WH_CAT_BY_KEY[item.ref]?.color) || def.color }} />
+          <SizeHead />
+          <LenField label="กว้าง" value={item.width} stepM={st} min={0.1} max={30} onCommit={(v) => api.updateItem(item.id, { width: v })} />
+          <LenField label="ลึก" value={item.depth} stepM={st} min={0.1} max={30} onCommit={(v) => api.updateItem(item.id, { depth: v })} />
+          <LenField label="สูง" value={item.height} stepM={0.05} min={0.05} max={6} onCommit={(v) => api.updateItem(item.id, { height: v })} />
+        </>
+      )}
       {(() => {
         // ชิ้นเดียวปรับได้ (ข้อเสนอ 2): จำนวนชั้น/ลิ้นชัก/ระดับ ของเฟอร์นิเจอร์ในคลัง
         const lv = def.ref && item.ref ? WH_CAT_BY_KEY[item.ref]?.lv : undefined;
         return lv ? <NumField label={tr("จำนวนชั้น / ลิ้นชัก", "Shelves / drawers")} value={Math.min(lv[1], Math.max(lv[0], item.levels || lv[2]))} min={lv[0]} max={lv[1]} onCommit={(v) => api.updateItem(item.id, { levels: v })} /> : null;
       })()}
       {def.ceil && <LenField label={tr("สูงจากพื้น (ติดเพดาน)", "Height from floor (ceiling)")} value={item.elev} stepM={0.05} min={1} max={3} onCommit={(v) => api.updateItem(item.id, { elev: v })} />}
-      {storage && (
+      {storage && !bin && (
         <>
           <NumField label="ระดับ" value={item.levels} min={LIMITS.levels[0]} max={LIMITS.levels[1]} onCommit={(v) => api.updateItem(item.id, { levels: v })} />
           <NumField label={item.kind === "mobile_shelf" ? "ช่องต่อระดับ (ต่อตู้)" : "ช่องต่อระดับ"} value={item.bins} min={LIMITS.bins[0]} max={LIMITS.bins[1]} onCommit={(v) => api.updateItem(item.id, { bins: v })} />
@@ -1428,7 +1437,7 @@ function SizeSelect({ value, sizes, onPick, onCustom }: { value: string; sizes: 
 }
 type SizePick = { w_cm: number; d_cm: number; h_cm: number; name: string };
 /** เลือกขนาดกล่องที่จะเพิ่ม: ขนาดสำเร็จ/ที่บันทึกไว้ หรือ "+ กำหนดเอง…" (กว้าง×ลึก×สูง) + บันทึกเป็นขนาดใหม่ (ชื่อไทย/อังกฤษ) — ใช้ร่วมทั้งระบบคลัง 3D */
-function BoxSizeChooser({ sizes, size, onSize, api }: { sizes: WhBoxSize[]; size: SizePick; onSize: (s: SizePick) => void; api: EditApi }) {
+function BoxSizeChooser({ sizes, size, onSize, api, kind }: { sizes: WhBoxSize[]; size: SizePick; onSize: (s: SizePick) => void; api: EditApi; /** bin = ขนาดกล่องอะไหล่ (บันทึกแยกรายการ) */ kind?: "box" | "bin" }) {
   const match = sizes.find((sz) => sz.w_cm === size.w_cm && sz.d_cm === size.d_cm && sz.h_cm === size.h_cm);
   const [custom, setCustom] = useState(!match);
   const [saveAs, setSaveAs] = useState(false);
@@ -1452,7 +1461,7 @@ function BoxSizeChooser({ sizes, size, onSize, api }: { sizes: WhBoxSize[]; size
             <div className="mt-1 grid grid-cols-2 gap-1">
               <input className={input} placeholder={tr("ชื่อ เช่น กล่องผ้าม้วน", "Thai name")} value={nm} maxLength={30} onChange={(e) => setNm(e.target.value)} aria-label={tr("ชื่อขนาด (ไทย)", "Size name (Thai)")} />
               <input className={input} placeholder={tr("ชื่ออังกฤษ (ไม่ใส่ก็ได้)", "English name (optional)")} value={nmEn} maxLength={40} onChange={(e) => setNmEn(e.target.value)} aria-label={tr("ชื่อขนาด (อังกฤษ)", "Size name (English)")} />
-              <button type="button" className={`${btn} col-span-2`} disabled={!nm.trim()} onClick={() => { api.saveBoxSize({ id: crypto.randomUUID(), name: nm.trim(), name_en: nmEn.trim() || null, w_cm: size.w_cm, d_cm: size.d_cm, h_cm: size.h_cm }); onSize({ ...size, name: nm.trim() }); setNm(""); setNmEn(""); setSaveAs(false); setCustom(false); }}>
+              <button type="button" className={`${btn} col-span-2`} disabled={!nm.trim()} onClick={() => { api.saveBoxSize({ id: crypto.randomUUID(), name: nm.trim(), name_en: nmEn.trim() || null, w_cm: size.w_cm, d_cm: size.d_cm, h_cm: size.h_cm, kind: kind ?? "box" }); onSize({ ...size, name: nm.trim() }); setNm(""); setNmEn(""); setSaveAs(false); setCustom(false); }}>
                 <Icon name="device-floppy" />{tr("บันทึกขนาดนี้", "Save this size")}
               </button>
             </div>
@@ -1460,6 +1469,54 @@ function BoxSizeChooser({ sizes, size, onSize, api }: { sizes: WhBoxSize[]; size
         </div>
       )}
       <BoxSizeManager sizes={sizes} api={api} />
+    </div>
+  );
+}
+const BIN_SHAPE_TXT: Record<BinShape, [string, string]> = { hopper: ["กล่องหน้าเปิด", "Open-front bin"], crate: ["ลังทึบ", "Solid crate"], basket: ["ตะกร้าโปร่ง", "Open basket"] };
+const BIN_LABEL_TXT: Record<BinLabel, [string, string]> = { code: ["รหัสช่อง", "Slot code"], product: ["รหัสสินค้า", "Product code"], none: ["ไม่แสดง", "None"] };
+/** กล่องอะไหล่ / แผงแขวนกล่อง (2026-12-11): รูปทรง · ขนาดกล่อง 1 ใบ (ระบบขนาดเดียวกับกล่องลัง · kind bin) · ซ้อนกี่ชั้น × กี่ใบ · สี · ป้ายหน้ากล่อง
+ *  ทุกปุ่มผ่าน api.updateItem → ย้อนกลับได้ (Ctrl+Z) · บันทึกผังลงประวัติ (auditDiff) · ลดจำนวนที่มีของอยู่ = ระบบกันไว้ (shrinkBlock) */
+function BinFields({ item, sizes, api }: { item: WhFloorItem; sizes: WhBoxSize[]; api: EditApi }) {
+  const t = useT();
+  if (!isBinKind(item.kind)) return null;
+  const kind = item.kind, cfg = binCfgOf(item), cell = binCellCm(item), cur = item.color ?? "#2563EB";
+  const seg = (on: boolean) => `h-8 flex-1 rounded-lg border px-1 text-xs ${on ? "border-blue-500 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`;
+  const withCfg = (patch: Partial<BinCfg>): BinCfg => ({ ...(item.bin_cfg ?? {}), ...patch });
+  const grid = (levels: number, bins: number, cm: { w_cm: number; d_cm: number; h_cm: number }, size: string, label: string) =>
+    api.updateItem(item.id, { levels, bins, ...binItemSize(kind, levels, bins, cm), bin_cfg: withCfg({ size }) }, label);
+  const n = item.levels * item.bins;
+  return (
+    <div className="space-y-1">
+      <div className="pt-1 text-sm text-slate-500">{t("รูปทรงกล่อง", "Bin shape")}</div>
+      <div className="flex gap-1">
+        {BIN_SHAPES.map((s) => <button key={s} type="button" aria-pressed={cfg.shape === s} className={seg(cfg.shape === s)} onClick={() => api.updateItem(item.id, { bin_cfg: withCfg({ shape: s }) }, t(`เปลี่ยนเป็น${BIN_SHAPE_TXT[s][0]}`, `Switch to ${BIN_SHAPE_TXT[s][1]}`))}>{t(...BIN_SHAPE_TXT[s])}</button>)}
+      </div>
+      <div className="pt-1 text-sm text-slate-500">{t("ขนาดกล่อง 1 ใบ (กว้าง × ลึก × สูง)", "One bin (W × D × H)")}</div>
+      <BoxSizeChooser kind="bin" sizes={sizes} size={{ ...cell, name: cfg.size }} api={api}
+        onSize={(s) => grid(item.levels, item.bins, s, s.name, t(`ขนาดกล่อง ${s.name || `${s.w_cm}×${s.d_cm}×${s.h_cm}`}`, `Bin size ${s.name || `${s.w_cm}×${s.d_cm}×${s.h_cm}`}`))} />
+      <div className="grid grid-cols-2 gap-2">
+        <NumField stacked label={kind === "parts_bin" ? t("ซ้อนกี่ชั้น", "Stack height") : t("กี่แถว (บน-ล่าง)", "Rows")} value={item.levels} min={1} max={LIMITS.levels[1]} onCommit={(v) => grid(v, item.bins, cell, cfg.size, t(`กล่อง ${v} ชั้น`, `${v} rows of bins`))} />
+        <NumField stacked label={t("กี่ใบต่อชั้น", "Bins per row")} value={item.bins} min={1} max={LIMITS.bins[1]} onCommit={(v) => grid(item.levels, v, cell, cfg.size, t(`กล่อง ${v} ใบต่อชั้น`, `${v} bins per row`))} />
+      </div>
+      <p className="text-xs text-slate-500">{t(`รวม ${n} ใบ = ${n} ช่องเก็บ · ขนาดรวม ${item.width.toFixed(2)}×${item.depth.toFixed(2)}×${item.height.toFixed(2)} ม.`, `${n} bins = ${n} storage slots · overall ${item.width.toFixed(2)}×${item.depth.toFixed(2)}×${item.height.toFixed(2)} m`)}</p>
+      <div className="pt-1 text-sm text-slate-500">{t("สีกล่อง", "Bin colour")}</div>
+      <div className="flex flex-wrap gap-1">
+        {BIN_COLORS.map((c) => (
+          <button key={c.hex} type="button" aria-pressed={cur.toUpperCase() === c.hex} title={t(c.th, c.en)} onClick={() => api.updateItem(item.id, { color: c.hex }, t(`กล่องสี${c.th}`, `${c.en} bins`))}
+            className={`flex h-7 items-center gap-1 rounded-lg border px-1.5 text-xs ${cur.toUpperCase() === c.hex ? "border-blue-500 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
+            <span className="h-3.5 w-3.5 rounded-sm border border-black/10" style={{ background: c.hex }} />{t(c.th, c.en)}
+          </button>
+        ))}
+      </div>
+      <details className="text-xs text-slate-600">
+        <summary className="cursor-pointer select-none text-slate-500 hover:text-slate-800">{t("สีอื่น ๆ", "More colours")}</summary>
+        <div className="mt-1"><ColorFamilyPicker set="general" value={{ color: cur, th: cur, en: cur }} allowClear={false} onChange={(v) => { if (v) api.updateItem(item.id, { color: v.color }, t("เปลี่ยนสีกล่อง", "Change bin colour")); }} /></div>
+      </details>
+      <div className="pt-1 text-sm text-slate-500">{t("ป้ายหน้ากล่อง", "Front label")}</div>
+      <div className="flex gap-1">
+        {BIN_LABELS.map((s) => <button key={s} type="button" aria-pressed={cfg.label === s} className={seg(cfg.label === s)} onClick={() => api.updateItem(item.id, { bin_cfg: withCfg({ label: s }) }, t("ตั้งป้ายหน้ากล่อง", "Set front label"))}>{t(...BIN_LABEL_TXT[s])}</button>)}
+      </div>
+      <p className="text-xs text-slate-500">{t("กล่อง 1 ใบ = 1 ช่องเก็บ (ใส่ของ · นับสต๊อก · เลือกช่อง ได้เหมือนช่องบนชั้นวาง) · ลากมุมในภาพ = กล่องทุกใบโตตาม · ป้ายมีตัวหนังสือเมื่อเลือกอยู่ หรือมีไม่เกิน 8 ใบ", "1 bin = 1 storage slot (put away · stock count · bin picker work like rack slots) · drag a corner = every bin resizes · label text shows when selected or ≤ 8 bins")}</p>
     </div>
   );
 }

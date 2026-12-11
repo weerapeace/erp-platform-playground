@@ -34,12 +34,18 @@ export const KIND_PRICE: Partial<Record<WhItemKind, number>> = {
   extinguisher: 1200, wall_extinguisher: 1200, nogo_sign: 300, cart: 2500, pallet: 450, box_stack: 0, scale: 3500, trash_bin: 600, railing: 1500, stanchion: 900,
   lamp_tube: 450, lamp_panel: 1200, lamp_highbay: 3500, lamp_strip: 800, lamp_pendant: 1500, lamp_downlight: 450, lamp_spot: 650,
   lamp_wall: 900, lamp_under: 450, lamp_task: 650, lamp_emergency: 1500, lamp_exit: 1200, lamp_pole: 8500, lamp_flood: 2500, lamp_bollard: 2500,
+  // กล่องอะไหล่ = ราคาต่อใบ (คูณจำนวนกล่อง) · แผงแขวน = ค่าแผงเปล่า (บวกกล่องอีกต่างหาก) — itemPrice
+  parts_bin: 120, louver_panel: 2500, wall_louver: 900,
 };
+/** กล่องอะไหล่ 1 ใบ (บาท · ประมาณ) */
+export const BIN_PRICE_EACH = 120;
+const BIN_KINDS_P = new Set<WhItemKind>(["parts_bin", "louver_panel", "wall_louver"]);   // = BIN_KINDS (ไม่ import ค่าจาก warehouse-layout ให้ไฟล์นี้เบา)
 /** ชั้นวางสินค้า: ราคาประมาณต่อช่อง (เหล็ก) */
 export const RACK_PRICE_PER_BIN = 450;
 
 /** ราคาประมาณต่อชิ้น (บาท) · modelPrice = ราคาโมเดลจากคลังโมเดลของแอปจัดร้าน (ref → ราคา) */
-export function itemPrice(it: Pick<WhFloorItem, "kind" | "ref">, modelPrice: Record<string, number> = {}): number {
+export function itemPrice(it: Pick<WhFloorItem, "kind" | "ref"> & Partial<Pick<WhFloorItem, "levels" | "bins">>, modelPrice: Record<string, number> = {}): number {
+  if (BIN_KINDS_P.has(it.kind)) return (it.kind === "parts_bin" ? 0 : KIND_PRICE[it.kind] ?? 0) + Math.max(1, it.levels ?? 1) * Math.max(1, it.bins ?? 1) * BIN_PRICE_EACH;
   if (it.kind === "shop") return it.ref ? CATALOG_BY_KEY[it.ref]?.price ?? 0 : 0;
   if (it.kind === "model") return it.ref ? modelPrice[it.ref] ?? 0 : 0;
   if (it.ref) { const c = WH_CAT_BY_KEY[it.ref]; if (c) return WH_PRICE[c.key] ?? CAT_PRICE[c.cat] ?? 0; }
