@@ -77,8 +77,8 @@ const Plaque = memo(function Plaque({ label, from, to, motion, unit }: { label: 
   );
 });
 
-export function VillageView({ health: initHealth, notesApi, basket, onOpenMap }: {
-  health: Health; notesApi: FlowNotesApi; basket: FlowBasket; onOpenMap: (id: string) => void;
+export function VillageView({ health: initHealth, notesApi, basket, onOpenMap, onPreviewPage }: {
+  health: Health; notesApi: FlowNotesApi; basket: FlowBasket; onOpenMap: (id: string) => void; onPreviewPage?: (id: string) => void;
 }) {
   const t = useT();
   const api = useVillage();
@@ -383,7 +383,8 @@ export function VillageView({ health: initHealth, notesApi, basket, onOpenMap }:
       </div>
 
       <VillageHouseModal id={openId} onClose={() => setOpenId(null)} api={api} health={health} notesApi={notesApi} basket={basket}
-        onOpenMap={(id) => { setOpenId(null); onOpenMap(id); }} onPickHouse={(id) => setOpenId(id)} />
+        onOpenMap={(id) => { setOpenId(null); onOpenMap(id); }}
+        onPreviewPage={onPreviewPage ? (id) => { setOpenId(null); onPreviewPage(id); } : undefined} onPickHouse={(id) => setOpenId(id)} />
       {api.canEdit && <VillageArtPanel open={artOpen} onClose={() => setArtOpen(false)} api={api} />}
     </div>
   );

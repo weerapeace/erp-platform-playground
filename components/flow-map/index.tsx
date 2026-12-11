@@ -579,7 +579,7 @@ export function FlowMap() {
 
       {isVillage ? (
       <div className="mt-3">
-        <VillageView health={health} notesApi={notesApi} basket={basket} onOpenMap={openNodeOnMap} />
+        <VillageView health={health} notesApi={notesApi} basket={basket} onOpenMap={openNodeOnMap} onPreviewPage={setPreviewNode} />
       </div>
       ) : (
       <div className="mt-3 grid gap-4 lg:grid-cols-[minmax(0,1fr)_380px] items-start">

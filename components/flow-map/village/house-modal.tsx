@@ -24,9 +24,9 @@ type Health = Partial<Record<FlowMetricKey, number | null>> | null;
 type Tab = "info" | "notes" | "auto";
 const fmt = (n: number) => n.toLocaleString("th-TH", { maximumFractionDigits: 0 });
 
-export function VillageHouseModal({ id, onClose, api, health, notesApi, basket, onOpenMap, onPickHouse }: {
+export function VillageHouseModal({ id, onClose, api, health, notesApi, basket, onOpenMap, onPreviewPage, onPickHouse }: {
   id: string | null; onClose: () => void; api: VillageApi; health: Health; notesApi: FlowNotesApi; basket: FlowBasket;
-  onOpenMap: (id: string) => void; onPickHouse: (id: string) => void;
+  onOpenMap: (id: string) => void; onPreviewPage?: (id: string) => void; onPickHouse: (id: string) => void;
 }) {
   const t = useT();
   const [tab, setTab] = useState<Tab>("info");
@@ -54,7 +54,7 @@ export function VillageHouseModal({ id, onClose, api, health, notesApi, basket, 
         {tabBtn("auto", t("อัตโนมัติ", "Automation"), rules.length)}
       </ScrollTabs>
       {tab === "info" ? (
-        node ? <NodeInfo id={id} health={health} onOpenMap={onOpenMap} onPickHouse={onPickHouse} />
+        node ? <NodeInfo id={id} health={health} onOpenMap={onOpenMap} onPreviewPage={onPreviewPage} onPickHouse={onPickHouse} />
           : <PlanForm plan={plan!} api={api} basket={basket} onDirty={setDirty} onDeleted={onClose} />
       ) : tab === "notes" ? (
         <div className="[&>div:first-child]:mt-0 [&>div:first-child]:border-t-0 [&>div:first-child]:pt-0">
@@ -67,7 +67,7 @@ export function VillageHouseModal({ id, onClose, api, health, notesApi, basket, 
   );
 }
 
-function NodeInfo({ id, health, onOpenMap, onPickHouse }: { id: string; health: Health; onOpenMap: (id: string) => void; onPickHouse: (id: string) => void }) {
+function NodeInfo({ id, health, onOpenMap, onPreviewPage, onPickHouse }: { id: string; health: Health; onOpenMap: (id: string) => void; onPreviewPage?: (id: string) => void; onPickHouse: (id: string) => void }) {
   const t = useT();
   const n = FLOW_NODES[id];
   const rel = Object.entries(FLOW_EDGES).filter(([, e]) => e.from === id || e.to === id);
@@ -120,8 +120,9 @@ function NodeInfo({ id, health, onOpenMap, onPickHouse }: { id: string; health: 
         </div>
       )}
       <div className="mt-4 flex flex-wrap gap-2">
+        {n.href && onPreviewPage && <button type="button" onClick={() => onPreviewPage(id)} className="h-9 px-3 inline-flex items-center gap-1.5 text-[12.5px] rounded-lg bg-violet-600 text-white hover:bg-violet-700"><Icon value="i:eye" size={14} />{t("ดูหน้าจริง", "Live page")}</button>}
         <button type="button" onClick={() => onOpenMap(id)} className="h-9 px-3 inline-flex items-center gap-1.5 text-[12.5px] rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50"><Icon value="i:map" size={14} />{t("ดูในผัง (รายละเอียดเต็ม)", "Show on the map")}</button>
-        {n.href && <Link href={n.href} className="h-9 px-3 inline-flex items-center gap-1 text-[12.5px] rounded-lg bg-violet-600 text-white hover:bg-violet-700">{t("เปิดหน้า", "Open page")} <span aria-hidden="true">↗</span></Link>}
+        {n.href && <Link href={n.href} className="h-9 px-3 inline-flex items-center gap-1 text-[12.5px] rounded-lg border border-violet-200 text-violet-700 hover:bg-violet-50">{t("เปิดหน้า", "Open page")} <span aria-hidden="true">↗</span></Link>}
       </div>
     </div>
   );
