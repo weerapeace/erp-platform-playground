@@ -20,7 +20,7 @@ import { ErrorState, LoadingState } from "@/components/state-views";
 import { FullscreenStage, useFullscreenStage } from "@/components/fullscreen-stage";
 import { useCanvasZoom, zoomLabel } from "@/components/block-print/use-zoom";
 import {
-  BAG_COLORS, MAX_RESULTS, type LayResult, DEFAULT_AI_STYLE, aiPrompt, withAutoNames, materialSummary, fillOf, hardwareOf, plainLetterMap, type LayFill, bagLetters, bagPieces, resolvePins, viewsOf, bagStatus, sizeName, sizeTabs, findFreeSpot, layIssues, newId, newItem, normRot, partLabel, pieceLocal, placeAll, polyBoxOf, sizeLabel,
+  BAG_COLORS, MAX_RESULTS, type LayResult, DEFAULT_AI_STYLE, aiPrompt, withAutoNames, materialSummary, fillOf, hardwareOf, plainLetterMap, type LayFill, bagLetters, bagPieces, resolvePins, resolveRegions, viewsOf, bagStatus, sizeName, sizeTabs, findFreeSpot, layIssues, newId, newItem, normRot, partLabel, pieceLocal, placeAll, polyBoxOf, sizeLabel,
   type LayBag, type LayItem, type LayPiece, type LaySettings,
 } from "@/lib/fabric-lay";
 import { polyD, type Pt } from "@/lib/pattern-shape";
@@ -32,6 +32,8 @@ import { useUserPref } from "@/lib/use-user-pref";
 import { BagColorSummary, BagStyleModal, GptResults } from "./bag-extras";
 import { HardwareEditor } from "./fill-editor";
 import { AiCopyModal } from "./ai-copy-modal";
+import { MockupModal, type MockPage } from "./mockup-modal";
+import { pieceTexture, renderMockup, type MockFill } from "./mockup";
 import { avgImageColor, useColorNames } from "./fill-editor";
 import { loadImageEl } from "@/components/image-crop-picker";
 import { API, HOME, api, bagImgUrl, imgUrl, shrinkToJpeg, uploadImage, patternHref, printHref, sizeText, thaiDate, useLeaveGuard, type Pattern, type PatternRow, type PlanFull } from "./shared";
@@ -64,6 +66,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
   const [sel, setSel] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [aiPop, setAiPop] = useState<{ start: number } | null>(null);   // ป๊อปให้ AI (เริ่มที่ใบไหน)
+  const [mockPop, setMockPop] = useState<{ start: number } | null>(null);   // ป๊อปภาพจำลอง (ผ้าจริงบนรูปกระเป๋า)
   const [aiq, setAiq] = useState<{ left: number; reason: string } | null>(null);   // โหมดลูกค้า: รูป AI ในเว็บเหลือกี่รูป
   const [addBag, setAddBag] = useState(false);
   const [cutAsk, setCutAsk] = useState<"do" | "undo" | null>(null);
@@ -275,6 +278,33 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
     setTimeout(() => { void keyRef.current.save(); }, 300);
     toast.success(t("ได้รูปแล้ว — อยู่ในช่อง “รูปที่ GPT สร้าง” ของใบนี้", "Done — the image is in this bag's “GPT images”"));
     return res.image;
+  };
+  /** ภาพจำลองของใบนี้: ทุกด้านที่ตั้งพื้นที่ผ้าไว้ · ผ้าของชิ้นที่วางจริง / สีพื้น · ชิ้นที่ยังไม่วาง = ข้าม (บอกในภาพ) */
+  const mockupsOf = async (b: LayBag): Promise<MockPage[]> => {
+    if (!fabric || !fabricFull) return [];
+    const pieces = bagPieces(b, patterns);
+    const views = viewsOf(patterns[b.pattern_id]).filter((v) => v.regions?.length);
+    if (!views.length) return [];
+    const fab = await loadImageEl(fabricFull);
+    const mine = placed.filter((x) => x.bag.key === b.key);
+    const tex = new Map<string, HTMLCanvasElement>();
+    const out: MockPage[] = [];
+    for (const v of views) {
+      const src = bagImgUrl(v.image, 1400); if (!src) continue;
+      const photo = await loadImageEl(src).catch(() => null); if (!photo) continue;
+      const rs = resolveRegions(v.regions, pieces);
+      const missing = new Set<string>();
+      const fills = new Map<string, MockFill>(rs.map((r) => {
+        const f = fillOf(b, r.hit, gOf(b));
+        if (f.kind === "plain") return [r.id, { color: f.color }];
+        const pl = mine.find((x) => x.piece.id === r.hit.id);
+        if (!pl) { missing.add(r.hit.name); return [r.id, null]; }
+        let tx = tex.get(pl.item.id); if (!tx) { tx = pieceTexture(fab, W, H, pl); tex.set(pl.item.id, tx); }
+        return [r.id, { texture: tx }];
+      }));
+      out.push({ label: v.label, canvas: renderMockup(photo, rs, (id) => fills.get(id) ?? null), missing: [...missing] });
+    }
+    return out;
   };
   const updateBag = (key: string, patch: Partial<LayBag>, msg?: string) => {
     apply((d) => ({ ...d, bags: d.bags.map((x) => {
@@ -664,6 +694,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
                     <b className="max-w-[7rem] shrink-0 truncate">{b.label}</b>
                     <GptResults compact bag={b} editable={editable} upload={uploadResult} onChange={(r, msg) => updateBag(b.key, { results: r }, msg)} />
                     <button type="button" onClick={() => setAiPop({ start: doc.bags.findIndex((x) => x.key === b.key) })} disabled={!!busy} title={t("ป๊อปให้ AI: คัดลอกรูปทีละด้าน + คัดลอกคำสั่ง + สีที่ส่ง", "AI helper: copy each side's image + prompt + colours")} className="shrink-0 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs hover:bg-slate-50 disabled:opacity-40">{t("ให้ AI", "AI helper")}</button>
+                    {viewsOf(patterns[b.pattern_id]).some((v) => v.regions?.length) && <button type="button" onClick={() => setMockPop({ start: doc.bags.findIndex((x) => x.key === b.key) })} title={t("ภาพจำลอง: ผ้าที่วางจริงบนรูปกระเป๋า (ฟรี)", "Mockup: your placed fabric on the bag photo (free)")} className="shrink-0 rounded-md border border-fuchsia-200 bg-fuchsia-50 px-2 py-1 text-xs text-fuchsia-700 hover:bg-fuchsia-100">{t("ภาพจำลอง", "Mockup")}</button>}
                   </div>
                 ))}
               </div>
@@ -673,6 +704,8 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
       </div>
 
       {askNode}
+      <MockupModal open={!!mockPop} bags={doc.bags} start={mockPop?.start ?? 0} customer={!!customer} onClose={() => setMockPop(null)} build={mockupsOf}
+        sigOf={(b) => JSON.stringify([placed.filter((x) => x.bag.key === b.key).map((x) => [x.item.id, x.m]), b.fills ?? null, b.groups ?? null])} />
       <AiCopyModal guide={!!customer} gen={customer ? { left: aiq?.left ?? null, reason: aiq?.reason ?? null, run: genAi } : undefined} open={!!aiPop} bags={doc.bags} start={aiPop?.start ?? 0} onClose={() => setAiPop(null)}
         build={aiPagesOf} promptOf={promptOf} onDownload={(bs) => void makeJpeg(bs, "ai")}
         sigOf={(b) => JSON.stringify([b.fills ?? null, b.groups ?? null, hardwareOf(b, patterns[b.pattern_id]?.defaults), b.edge ?? null, aiStyle])}

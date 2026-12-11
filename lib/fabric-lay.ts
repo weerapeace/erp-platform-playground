@@ -733,7 +733,42 @@ export type BagPin = {
   /** รหัสจุด (ชิ้นเดียวมีได้หลายจุด) · ชื่อจุด เช่น "ฝา" · px,py = จุดต้นลูกศรบนชิ้น (0–1 ในกรอบเส้นเย็บ · ไม่มี = กลางชิ้น) */
   id?: string; label?: string; px?: number; py?: number;
 };
-export type BagView = { key: string; label: string; image: string; pins: BagPin[] };
+/**
+ * พื้นที่ผ้าบนรูปกระเป๋า (ภาพจำลองสด · โหมดลูกค้ารอบ 4) — สี่เหลี่ยม 4 มุม (บนซ้าย→บนขวา→ล่างขวา→ล่างซ้าย · 0–1 ของรูป)
+ * ผ้าของชิ้นนี้ (ตามที่วางจริง) ถูกดัดให้ลงพอดี 4 มุม แล้วคูณเงาจากรูปจริง (shade 0–1) · rot = หมุนผ้า 0/90/180/270°
+ * เก็บชื่อ+ส่วนไว้ด้วย ไซส์อื่นที่ชื่อเดียวกันใช้พื้นที่ร่วมได้ (เหมือนหมุด)
+ */
+export type MockRegion = { id: string; piece: string; name: string; part: LayPart; quad: [number, number, number, number, number, number, number, number]; shade: number; rot?: 0 | 1 | 2 | 3 };
+export const MAX_REGIONS = 30;
+export const DEFAULT_SHADE = 0.75;
+export type BagView = { key: string; label: string; image: string; pins: BagPin[]; regions?: MockRegion[] };
+function cleanRegions(raw: unknown): MockRegion[] {
+  const out: MockRegion[] = [];
+  for (const r of Array.isArray(raw) ? raw.slice(0, MAX_REGIONS) : []) {
+    const q = (r ?? {}) as Record<string, unknown>;
+    const id = String(q.id ?? ""), piece = String(q.piece ?? "");
+    const quad = Array.isArray(q.quad) ? q.quad.map((v) => fin(v)) : [];
+    if (!ID.test(id) || !ID.test(piece) || quad.length !== 8 || quad.some((v) => v == null || v < -0.5 || v > 1.5)) continue;
+    const sh = fin(q.shade);
+    const rot = Number(q.rot);
+    out.push({
+      id, piece, name: str(q.name, 80), part: isPart(q.part) ? q.part : "other",
+      quad: quad.map((v) => Math.round((v as number) * 10000) / 10000) as MockRegion["quad"],
+      shade: sh == null ? DEFAULT_SHADE : Math.max(0, Math.min(1, Math.round(sh * 100) / 100)),
+      ...(rot === 1 || rot === 2 || rot === 3 ? { rot } : {}),
+    });
+  }
+  return out;
+}
+/** พื้นที่ผ้าของรูปด้านนี้ → ชิ้นของใบนี้ (ตรงรหัสก่อน ไม่ตรง = ส่วน+ชื่อเดียวกัน) */
+export function resolveRegions(regions: MockRegion[] | undefined, pieces: LayPiece[]): (MockRegion & { hit: LayPiece })[] {
+  const out: (MockRegion & { hit: LayPiece })[] = [];
+  for (const r of regions ?? []) {
+    const hit = pieces.find((p) => p.id === r.piece) ?? pieces.find((p) => p.part === r.part && p.name === r.name);
+    if (hit) out.push({ ...r, hit });
+  }
+  return out;
+}
 export const VIEW_LABELS = ["ด้านหน้า", "ด้านหลัง", "ด้านข้าง", "ด้านล่าง", "ด้านบน", "ด้านใน"];
 export const MAX_VIEWS = 6;
 const IMG_KEY = /^[A-Za-z0-9._/:%?=&-]{1,600}$/;
@@ -759,7 +794,8 @@ export function cleanBagViews(raw: unknown): Clean<BagView[]> {
       if (px != null && py != null && px >= 0 && px <= 1 && py >= 0 && py <= 1) { pin.px = Math.round(px * 10000) / 10000; pin.py = Math.round(py * 10000) / 10000; }
       pins.push(pin);
     }
-    out.push({ key, label: str(o.label, 30) || "ด้านหน้า", image, pins });
+    const regions = cleanRegions(o.regions);
+    out.push({ key, label: str(o.label, 30) || "ด้านหน้า", image, pins, ...(regions.length ? { regions } : {}) });
   }
   return { ok: true, value: out };
 }

@@ -145,7 +145,7 @@ function Inside({ base, info, onOut }: { base: string; info: InInfo; onOut: () =
     <div>
       <div className="flex flex-wrap items-center gap-2 border-b border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs text-emerald-900">
         <StepDots at={open.auto ? 3 : 4} />
-        <span>{t("ลากชิ้นปรับตำแหน่งได้ · ปุ่มจานสี = เปลี่ยนสีชิ้น/อะไหล่ · เสร็จแล้วกด “ให้ AI” ที่แถบล่าง เพื่อทำรูปกระเป๋าใน ChatGPT", "Drag pieces to adjust · palette button = piece/hardware colours · when done press “AI helper” below to make the bag image in ChatGPT")}</span>
+        <span>{t("ลากชิ้นปรับตำแหน่งได้ · ปุ่มจานสี = เปลี่ยนสีชิ้น/อะไหล่ · ปุ่ม “ภาพจำลอง” ที่แถบล่าง = ดูผ้าบนกระเป๋าทันที (ฟรี) · “ให้ AI” = ทำรูปสวย", "Drag pieces to adjust · palette button = piece/hardware colours · “Mockup” below = see your fabric on the bag instantly (free) · “AI helper” = polished image")}</span>
       </div>
       <PlanEditor id={open.id} customer={{ apiBase: base, uploadUrl: `${base}/upload`, autoPlace: open.auto, onBack: () => { setOpen(null); setTab("plans"); } }} />
     </div>

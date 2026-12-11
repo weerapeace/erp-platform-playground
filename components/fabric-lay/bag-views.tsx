@@ -19,6 +19,8 @@ import { drawCallout, pinTitles, type CalloutPiece } from "./callout";
 import { loadImageEl } from "@/components/image-crop-picker";
 import { bagImgUrl } from "./shared";
 import { AssetPicker } from "@/components/asset-picker";
+import { useT } from "@/components/i18n";
+import { MockupEditorModal } from "./mockup-editor";
 
 export function BagViewsEditor({ views, pieces, ro, cur, setCur, onChange, upload, ask, onToast }: {
   views: BagView[]; pieces: LayPiece[]; ro: boolean; cur: string; setCur: (k: string) => void;
@@ -33,6 +35,8 @@ export function BagViewsEditor({ views, pieces, ro, cur, setCur, onChange, uploa
   const [spotFor, setSpotFor] = useState<string | null>(null);   // จุดที่กำลังตั้งจุดต้นลูกศรบนชิ้น
   const [showRest, setShowRest] = useState(false);
   const [arrows, setArrows] = useState(false);
+  const [mock, setMock] = useState(false);   // ตั้งภาพจำลอง (พื้นที่ผ้าบนรูปจริง)
+  const t = useT();
   const [lib, setLib] = useState<"add" | "swap" | null>(null);   // เลือกรูปจากคลังรูป (เพิ่มด้าน / เปลี่ยนรูปด้านนี้)
   const addRef = useRef<HTMLInputElement>(null), swapRef = useRef<HTMLInputElement>(null);
   useEffect(() => { if (!views.some((v) => v.key === cur)) setCur(views[0]?.key ?? ""); }, [views, cur, setCur]);
@@ -173,6 +177,12 @@ export function BagViewsEditor({ views, pieces, ro, cur, setCur, onChange, uploa
             <Icon name="external-link" /> ดูลูกศร
           </button>
         )}
+        {view && (
+          <button type="button" onClick={(e) => { e.stopPropagation(); setMock(true); }} title={t("ตั้งพื้นที่ผ้าบนรูปจริง — ลูกค้าเห็นผ้าของตัวเองบนกระเป๋าทันที", "Mark fabric areas on the photo — customers see their fabric on the bag instantly")}
+            className="absolute right-2 top-10 z-[5] inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-fuchsia-700 shadow-sm hover:bg-fuchsia-50">
+            <Icon value="i:photo" size={14} /> {t("ภาพจำลอง", "Mockup")}{view.regions?.length ? ` (${view.regions.length})` : ""}
+          </button>
+        )}
         {view && !ro && <div className="pointer-events-none absolute bottom-2 left-2 rounded-md bg-slate-900/65 px-2 py-0.5 text-[11px] text-white">กดบนรูปเพื่อวางหมุด</div>}
       </div>
       {view && !ro && <p className="text-xs text-slate-500">เลือกชิ้นด้านล่าง แล้วกดบนรูปกระเป๋า — เลือกชิ้นถัดไปให้อัตโนมัติ</p>}
@@ -214,6 +224,7 @@ export function BagViewsEditor({ views, pieces, ro, cur, setCur, onChange, uploa
       <AssetPicker open={!!lib} onClose={() => setLib(null)} typeFilter="image" title="เลือกรูปกระเป๋าจากคลังรูป" favoriteKey="fabric_lay_bag" rememberAlbum
         markedKeys={views.map((v) => v.image)}
         onSelect={(as) => { const k = as[0]?.r2_key; const mode = lib; setLib(null); if (!k) return; if (mode === "swap") setView({ image: k }); else void addViewImage(k); }} />
+      <MockupEditorModal open={mock} view={view} pieces={pieces} ro={ro} onClose={() => setMock(false)} onChange={(regions, msg) => setView({ regions: regions.length ? regions : undefined }, msg)} />
       <ERPModal open={arrows} onClose={() => setArrows(false)} title={`ดูลูกศร · ${view?.label ?? ""}`} description="ตัวอักษรจริงใน JPEG ตามชิ้นที่วางบนผ้า" size="lg">
         <CalloutPreview view={view} pieces={pieces} bare />
       </ERPModal>

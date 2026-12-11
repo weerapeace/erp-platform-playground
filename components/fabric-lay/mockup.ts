@@ -1,0 +1,144 @@
+/**
+ * ✂️ ภาพจำลองสด (โหมดลูกค้ารอบ 4 · ฟรี ไม่ใช้ AI) — เอาผ้าที่วางจริงไปแปะบนรูปกระเป๋า แบบ Smart Object
+ *   pieceTexture: ตัดผ้าของชิ้นที่วาง (กรอบเส้นเย็บ · ตั้งตรง คงการพลิก) ออกมาเป็นรูป
+ *   warpQuad: ดัดรูปให้ลง 4 มุม (มุมมองเอียง · แบ่งตารางสามเหลี่ยม)
+ *   renderMockup: รูปกระเป๋า → แปะผ้า/สีพื้นในแต่ละพื้นที่ → คูณเงาจากรูปจริง (ร่อง/รอยพับ/แสงยังอยู่)
+ * ใช้ที่: mockup-modal (กระดานวาง พนักงาน+ลูกค้า) · mockup-editor (ตั้งพื้นที่ในหน้าแบบตัด · ดูตัวอย่างด้วยลายทดสอบ)
+ */
+import { invertM, polyBoxOf, type M6, type MockRegion, type Placed } from "@/lib/fabric-lay";
+
+type Pt = [number, number];
+const mul = (A: M6, B: M6): M6 => [A[0] * B[0] + A[2] * B[1], A[1] * B[0] + A[3] * B[1], A[0] * B[2] + A[2] * B[3], A[1] * B[2] + A[3] * B[3], A[0] * B[4] + A[2] * B[5] + A[4], A[1] * B[4] + A[3] * B[5] + A[5]];
+
+/** ผ้าของชิ้นที่วาง (เฉพาะส่วนที่เห็นบนกระเป๋า = กรอบเส้นเย็บ) · ด้านยาวสุดไม่เกิน maxPx */
+export function pieceTexture(fab: HTMLImageElement, W: number, H: number, p: Placed, maxPx = 900): HTMLCanvasElement {
+  const F: M6 = p.item.flip ? [-1, 0, 0, 1, p.local.w, 0] : [1, 0, 0, 1, 0, 0];
+  const M = mul(p.m, F);
+  const s = polyBoxOf(p.local.sew.length ? p.local.sew : p.local.cut);
+  const k = Math.min(maxPx / Math.max(s.w, s.h, 1), 40);
+  const cv = document.createElement("canvas");
+  cv.width = Math.max(2, Math.round(s.w * k)); cv.height = Math.max(2, Math.round(s.h * k));
+  const ctx = cv.getContext("2d")!;
+  const kx = W / fab.naturalWidth, ky = H / fab.naturalHeight;
+  const T = mul([k, 0, 0, k, -s.x * k, -s.y * k], mul(invertM(M), [kx, 0, 0, ky, 0, 0]));
+  ctx.setTransform(T[0], T[1], T[2], T[3], T[4], T[5]);
+  ctx.drawImage(fab, 0, 0);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  return cv;
+}
+
+/** ลายทดสอบ (หน้าแบบตัด: ดูว่าดัดถูกทิศ) — ตารางหมากรุก + ลูกศรชี้ขึ้น */
+export function testTexture(label = ""): HTMLCanvasElement {
+  const cv = document.createElement("canvas"); cv.width = 400; cv.height = 400;
+  const c = cv.getContext("2d")!;
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { c.fillStyle = (x + y) % 2 ? "#c7d2fe" : "#eef2ff"; c.fillRect(x * 50, y * 50, 50, 50); }
+  c.fillStyle = "#4f46e5"; c.beginPath(); c.moveTo(200, 40); c.lineTo(280, 150); c.lineTo(230, 150); c.lineTo(230, 300); c.lineTo(170, 300); c.lineTo(170, 150); c.lineTo(120, 150); c.closePath(); c.fill();
+  if (label) { c.font = "bold 44px sans-serif"; c.textAlign = "center"; c.fillStyle = "#1e1b4b"; c.fillText(label.slice(0, 10), 200, 370); }
+  return cv;
+}
+
+/** มุมของพื้นที่ (พิกเซลบนรูป) เรียงตามการหมุนผ้า */
+export function quadPx(r: Pick<MockRegion, "quad" | "rot">, w: number, h: number): Pt[] {
+  const q = r.quad;
+  const P: Pt[] = [[q[0] * w, q[1] * h], [q[2] * w, q[3] * h], [q[4] * w, q[5] * h], [q[6] * w, q[7] * h]];
+  const n = r.rot ?? 0;
+  return [...P.slice(n), ...P.slice(0, n)];
+}
+
+/** เมทริกซ์มุมมองจากสี่เหลี่ยมหน่วย (0,0)(1,0)(1,1)(0,1) → 4 มุม */
+function homography(P: Pt[]): (u: number, v: number) => Pt {
+  const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = P;
+  const dx1 = x1 - x2, dx2 = x3 - x2, dx3 = x0 - x1 + x2 - x3;
+  const dy1 = y1 - y2, dy2 = y3 - y2, dy3 = y0 - y1 + y2 - y3;
+  let g = 0, h = 0;
+  if (Math.abs(dx3) > 1e-9 || Math.abs(dy3) > 1e-9) {
+    const den = dx1 * dy2 - dx2 * dy1 || 1e-9;
+    g = (dx3 * dy2 - dx2 * dy3) / den; h = (dx1 * dy3 - dx3 * dy1) / den;
+  }
+  const a = x1 - x0 + g * x1, b = x3 - x0 + h * x3, c = x0;
+  const d = y1 - y0 + g * y1, e = y3 - y0 + h * y3, f = y0;
+  return (u, v) => { const z = g * u + h * v + 1; return [(a * u + b * v + c) / z, (d * u + e * v + f) / z]; };
+}
+
+/** วาดสามเหลี่ยม src → dst (affine) · ขยายกรอบตัดเล็กน้อยกันรอยต่อ */
+function tri(ctx: CanvasRenderingContext2D, img: CanvasImageSource, s: Pt[], d: Pt[]) {
+  const cx = (d[0][0] + d[1][0] + d[2][0]) / 3, cy = (d[0][1] + d[1][1] + d[2][1]) / 3;
+  const grow = (p: Pt): Pt => { const vx = p[0] - cx, vy = p[1] - cy, L = Math.hypot(vx, vy) || 1; return [p[0] + (vx / L) * 0.7, p[1] + (vy / L) * 0.7]; };
+  const D = d.map(grow);
+  ctx.save();
+  ctx.beginPath(); ctx.moveTo(D[0][0], D[0][1]); ctx.lineTo(D[1][0], D[1][1]); ctx.lineTo(D[2][0], D[2][1]); ctx.closePath(); ctx.clip();
+  const [[u0, v0], [u1, v1], [u2, v2]] = s, [[x0, y0], [x1, y1], [x2, y2]] = d;
+  const den = (u1 - u0) * (v2 - v0) - (u2 - u0) * (v1 - v0) || 1e-9;
+  const a = ((x1 - x0) * (v2 - v0) - (x2 - x0) * (v1 - v0)) / den;
+  const b = ((y1 - y0) * (v2 - v0) - (y2 - y0) * (v1 - v0)) / den;
+  const c = ((x2 - x0) * (u1 - u0) - (x1 - x0) * (u2 - u0)) / den;
+  const e = ((y2 - y0) * (u1 - u0) - (y1 - y0) * (u2 - u0)) / den;
+  ctx.setTransform(a, b, c, e, x0 - a * u0 - c * v0, y0 - b * u0 - e * v0);
+  ctx.drawImage(img, 0, 0);
+  ctx.restore();
+}
+
+/** ดัดรูป src ให้ลง 4 มุม P (บนซ้าย→บนขวา→ล่างขวา→ล่างซ้าย) */
+export function warpQuad(ctx: CanvasRenderingContext2D, src: HTMLCanvasElement, P: Pt[], n = 12) {
+  const Hm = homography(P), sw = src.width, sh = src.height;
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const u0 = i / n, u1 = (i + 1) / n, v0 = j / n, v1 = (j + 1) / n;
+    const s00: Pt = [u0 * sw, v0 * sh], s10: Pt = [u1 * sw, v0 * sh], s11: Pt = [u1 * sw, v1 * sh], s01: Pt = [u0 * sw, v1 * sh];
+    const d00 = Hm(u0, v0), d10 = Hm(u1, v0), d11 = Hm(u1, v1), d01 = Hm(u0, v1);
+    tri(ctx, src, [s00, s10, s11], [d00, d10, d11]);
+    tri(ctx, src, [s00, s11, s01], [d00, d11, d01]);
+  }
+}
+
+export type MockFill = { texture: HTMLCanvasElement } | { color: string } | null;
+
+/**
+ * รูปจำลอง: photo + พื้นที่ทั้งหมด · fillOf(region) = ผ้า/สีพื้นของชิ้นนั้น (null = ข้าม)
+ * เงา: ความสว่างของรูปจริงในพื้นที่ (เทียบจุดสว่างสุด 95%) คูณทับ — shade = ความเข้มของเงา
+ */
+export function renderMockup(photo: HTMLImageElement, regions: Pick<MockRegion, "id" | "quad" | "rot" | "shade">[], fillOf: (id: string) => MockFill, maxSide = 1400): HTMLCanvasElement {
+  const k = Math.min(1, maxSide / Math.max(photo.naturalWidth, photo.naturalHeight));
+  const w = Math.max(1, Math.round(photo.naturalWidth * k)), h = Math.max(1, Math.round(photo.naturalHeight * k));
+  const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+  const ctx = cv.getContext("2d")!;
+  ctx.drawImage(photo, 0, 0, w, h);
+  let px: Uint8ClampedArray | null = null;
+  try { px = ctx.getImageData(0, 0, w, h).data; } catch { px = null; }   // รูปไม่อนุญาตอ่าน = ไม่มีเงา
+  for (const r of regions) {
+    const fill = fillOf(r.id);
+    if (!fill) continue;
+    const P = quadPx(r, w, h);
+    const box = polyBoxOf(P);
+    const bx = Math.max(0, Math.floor(box.x)), by = Math.max(0, Math.floor(box.y));
+    const bw = Math.min(w - bx, Math.ceil(box.w) + 2), bh = Math.min(h - by, Math.ceil(box.h) + 2);
+    if (bw <= 0 || bh <= 0) continue;
+    ctx.save();
+    ctx.beginPath(); P.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath(); ctx.clip();
+    if ("texture" in fill) warpQuad(ctx, fill.texture, P);
+    else { ctx.fillStyle = fill.color; ctx.fillRect(bx, by, bw, bh); }
+    if (px && r.shade > 0) {
+      const L = new Float32Array(bw * bh);
+      const hist: number[] = [];
+      for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) {
+        const o = ((by + y) * w + bx + x) * 4;
+        const l = 0.299 * px[o] + 0.587 * px[o + 1] + 0.114 * px[o + 2];
+        L[y * bw + x] = l; if ((x + y) % 3 === 0) hist.push(l);
+      }
+      hist.sort((a, b) => a - b);
+      const ref = Math.max(30, hist[Math.floor(hist.length * 0.95)] ?? 255);
+      const sc = document.createElement("canvas"); sc.width = bw; sc.height = bh;
+      const sx = sc.getContext("2d")!, im = sx.createImageData(bw, bh);
+      for (let i = 0; i < L.length; i++) {
+        const g = Math.min(255, (L[i] / ref) * 255);
+        const v = 255 - r.shade * (255 - g);
+        im.data[i * 4] = im.data[i * 4 + 1] = im.data[i * 4 + 2] = v; im.data[i * 4 + 3] = 255;
+      }
+      sx.putImageData(im, 0, 0);
+      ctx.globalCompositeOperation = "multiply";
+      ctx.drawImage(sc, bx, by);
+      ctx.globalCompositeOperation = "source-over";
+    }
+    ctx.restore();
+  }
+  return cv;
+}
