@@ -236,9 +236,9 @@ export const SHARED_PARTS: SharedPart[] = [
     notWhen: "เนื้อหายาวหรือมีฟอร์ม ให้ใช้ป๊อปอัปกลาง",
   },
   {
-    key: "collapsible-sections", label: "หมวดพับได้ + ลากสลับลำดับ (แดชบอร์ด)", code: "CollapsibleSections · useSectionLayout", category: "layout",
+    key: "collapsible-sections", label: "หมวดพับได้ + จัดหน้า (แดชบอร์ด)", code: "CollapsibleSections · useSectionLayout", category: "layout",
     source: { path: "components/collapsible-sections" },
-    what: "หน้าแดชบอร์ดหลายหมวด: กดหัวหมวด (ลูกศร + ไอคอน + ชื่อ) พับ/กาง · พับแล้วโชว์ตัวเลขสรุปข้างชื่อ · ปุ่มพับทั้งหมด/กางทั้งหมด + คืนลำดับเดิม มุมขวาบน · ลากที่จับ ⋮⋮ สลับลำดับ (@dnd-kit · มือถือกดค้างที่จับ) · จำลำดับ+หมวดที่พับรายคน (user_ui_prefs sections:<key>) · หมวดที่พับแล้วยังมีเนื้อหาย่อได้ (keepWhenCollapsed + children เป็นฟังก์ชัน)",
+    what: "หน้าแดชบอร์ดหลายหมวด: กดหัวหมวด (ลูกศร + ไอคอน + ชื่อ) พับ/กาง · พับแล้วโชว์ตัวเลขสรุปข้างชื่อ · ปุ่มพับทั้งหมด/กางทั้งหมด + ปุ่ม จัดหน้า มุมขวาบน (ป๊อปเลื่อนขึ้น/ลง + ติ๊กซ่อน/แสดง + คืนค่าเดิม · หัวหมวดไม่มีที่จับลากแล้ว) · หมวดใหม่แทรกตามตำแหน่งตั้งต้น (lib/section-order) · จำลำดับ+หมวดที่พับ+ที่ซ่อนรายคน (user_ui_prefs sections:<key>) · หมวดที่พับแล้วยังมีเนื้อหาย่อได้ (keepWhenCollapsed + children เป็นฟังก์ชัน)",
     when: "แดชบอร์ด/หน้าแรกของแอปที่มีหลายหมวดและแต่ละคนอยากซ่อน/จัดลำดับเอง — ตอนนี้: แดชบอร์ดผลิต /master/production-home",
     notWhen: "ฟอร์ม/ป๊อปยาวหลายหัวข้อ → SectionJumpNav · กล่องค้นหา/ตัวกรอง → FilterPanel · แถบเมนูลัด → ShortcutBar",
   },

@@ -30,6 +30,8 @@ import { SoOrderDrawer } from "@/components/so-order-drawer";
 import { IssuesButton, IssuesPanel, useMoIssues } from "./issues-panel";
 import { ProdCalendar, TodayBar, calSummary, useProdCal, type ProdCalendarHandle } from "./prod-calendar";
 import { CollapsibleSections, useSectionLayout } from "@/components/collapsible-sections";
+import { ScrollTabs } from "@/components/scroll-tabs";
+import { useUserPref } from "@/lib/use-user-pref";
 import { PileOwnersModal } from "./pile-owners";
 import { HoverImage } from "@/components/hover-image";
 import { useAuth } from "@/components/auth";
@@ -63,8 +65,10 @@ type PendingSo = {
   line_count: number; merged_into_id: string | null; ship: { done: number; ordered: number; shipped: number } | null;
   due_text: string; ship_text: string;
 };
-const SECTION_IDS = ["shortcuts", "cal", "action", "calm", "table"];
-const SECTION_DEFAULTS = { collapsed: ["calm"] };
+const SECTION_IDS = ["shortcuts", "cal", "status", "table"];
+const SECTION_DEFAULTS = { collapsed: [] as string[] };
+type StatusTab = "action" | "calm";
+const parseStatusTab = (v: unknown): StatusTab | null => (v === "action" || v === "calm" ? v : null);
 const TONE_HEX: Record<string, string> = { danger: "#dc2626", warning: "#d97706", neutral: "#64748b", success: "#059669", info: "#0284c7" };
 const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 const isLate = (due: string | null) => !!due && due.slice(0, 10) < todayStr();
@@ -149,6 +153,9 @@ export default function ProductionHomePage() {
   const calRef = useRef<ProdCalendarHandle>(null);
   // หมวดพับได้ (ของกลาง) — ลำดับ + หมวดที่พับ จำรายคน · ไม่ต้องจัดการ พับไว้ตั้งต้น
   const secLayout = useSectionLayout("production_home", SECTION_IDS, SECTION_DEFAULTS);
+  // สถานะงาน = 2 แท็บ (ต้องจัดการ / ไม่ต้องจัดการ) · จำแท็บล่าสุดรายคน
+  const [statusTabPref, setStatusTabPref] = useUserPref<StatusTab>("production_home_status_tab", "action", parseStatusTab);
+  const [autoCalm, setAutoCalm] = useState(false);
   const calSum = useMemo(() => calSummary(cal.data), [cal.data]);
   const badgeTotal = useMemo(() => Object.values(badges).reduce((a, n) => a + (n || 0), 0), [badges]);
   const reload = useCallback(() => { setResetKey((k) => k + 1); void load(true); void issues.reload(); void loadPending(); void cal.load(); }, [load, issues.reload, loadPending, cal.load]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -206,6 +213,10 @@ export default function ProductionHomePage() {
   // ตัวเลขสรุปตอนพับหมวด (จากข้อมูลที่หน้ามีอยู่แล้ว ไม่โหลดเพิ่ม)
   const actionTotal = groups.action.reduce((a, c) => a + c.count, 0);
   const calmTotal = groups.calm.reduce((a, c) => a + c.count, 0);
+  // แท็บต้องจัดการว่าง (โหลดครั้งแรก) → เปิดแท็บไม่ต้องจัดการให้เอง (ไม่จำ · กดแท็บเอง = จำ)
+  const pileLoaded = !!pileCounts;
+  useEffect(() => { if (pileLoaded && actionCards.length === 0) setAutoCalm(true); }, [pileLoaded]); // eslint-disable-line react-hooks/exhaustive-deps
+  const statusTab: StatusTab = autoCalm ? "calm" : statusTabPref;
   const pickCard = (k: string) => { setPileKey((cur) => (cur === k ? "todo" : (k as PileKey))); setResetKey((x) => x + 1); };
   // ตารางกองไม่เรียบร้อย (กดการ์ด iss:*)
   type IssRow = IssueItem & { id: string; product: string; qty_text: string; age_text: string };
@@ -466,9 +477,16 @@ export default function ProductionHomePage() {
         { id: "cal", title: t("ปฏิทินงานผลิต", "Production calendar"), icon: "i:calendar", keepWhenCollapsed: true,
           summary: calSum ? t(`สัปดาห์นี้ ${calSum.week.toLocaleString("th-TH")} งาน · ยังไม่มีวัน ${calSum.undated.toLocaleString("th-TH")}`, `This week ${calSum.week} · no date ${calSum.undated}`) : null,
           children: (c: boolean) => <ProdCalendar ref={calRef} data={cal.data} load={cal.load} onOpenMo={(id) => setStatusMoId(id)} onOpenSo={(id) => setSoId(id)} collapsed={c} setCollapsed={(v) => secLayout.setCollapsed("cal", v)} /> },
-        { id: "action", title: t("ต้องจัดการ", "Needs action"), icon: "i:alert-triangle",
-          summary: pileCounts ? t(`${actionTotal.toLocaleString("th-TH")} รายการ · เลยกำหนด ${(pileCounts["iss:overdue"] ?? 0).toLocaleString("th-TH")}`, `${actionTotal} items · overdue ${pileCounts["iss:overdue"] ?? 0}`) : null,
+        { id: "status", title: t("สถานะงาน", "Job status"), icon: "i:list-check",
+          summary: pileCounts ? t(`ต้องจัดการ ${actionTotal.toLocaleString("th-TH")} · เลยกำหนด ${(pileCounts["iss:overdue"] ?? 0).toLocaleString("th-TH")} · ไม่ต้องจัดการ ${calmTotal.toLocaleString("th-TH")}`, `Needs action ${actionTotal} · overdue ${pileCounts["iss:overdue"] ?? 0} · no action ${calmTotal}`) : null,
           children: <div className="space-y-2">
+            <ScrollTabs activeKey={statusTab} onChange={(k) => { setAutoCalm(false); setStatusTabPref(k as StatusTab); }} ariaLabel={t("สถานะงาน", "Job status")}
+              items={[
+                { key: "action", label: t("ต้องจัดการ", "Needs action"), icon: "i:alert-triangle", count: pileCounts ? actionTotal.toLocaleString("th-TH") : null },
+                { key: "calm", label: t("ไม่ต้องจัดการ", "No action needed"), icon: "i:circle-check", count: pileCounts ? calmTotal.toLocaleString("th-TH") : null },
+              ]} />
+            {statusTab === "action"
+              ? <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
               {pileKey !== "todo" && <button type="button" onClick={() => pickCard(pileKey)} className="text-xs text-blue-700 underline">{t("ดูทั้งหมด", "Show all")}</button>}
               <div className="ml-auto flex items-center gap-2">
@@ -483,10 +501,9 @@ export default function ProductionHomePage() {
             {pileCounts && !actionCards.length
               ? <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{mineOnly ? t("กองของคุณเรียบร้อยหมดแล้ว", "Your piles are all clear") : t("เยี่ยม — ไม่มีอะไรต้องจัดการ", "All clear — nothing needs action")}</div>
               : <StatFilterCards cards={actionCards} value={pileKey} onChange={pickCard} compact={isPhone} showZero />}
+          </div>
+              : <StatFilterCards cards={calmCards} value={pileKey} onChange={pickCard} compact={isPhone} showZero />}
           </div> },
-        { id: "calm", title: t("ไม่ต้องจัดการ", "No action needed"), icon: "i:circle-check",
-          summary: pileCounts ? t(`${calmTotal.toLocaleString("th-TH")} รายการ`, `${calmTotal} items`) : null,
-          children: <StatFilterCards cards={calmCards} value={pileKey} onChange={pickCard} compact={isPhone} showZero /> },
         { id: "table", title: issPile ? prodPileLabel(`iss:${issPile}` as PileKey, t) : t("ตารางรายการ MO↔SO", "MO↔SO list"), icon: "i:list-details", bare: false,
           summary: issPile ? t(`${issRows.length.toLocaleString("th-TH")} รายการ`, `${issRows.length} items`) : t(`${shown.length.toLocaleString("th-TH")} รายการ`, `${shown.length} items`),
           children: <>
