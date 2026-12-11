@@ -44,7 +44,7 @@ import {
   PART_KIND_LABEL, PART_STYLES, hasStyles, partStyle, floorNeighbor, KELVIN_PRESETS, kelvinHex, lampKelvin, isOpening, openingLen, openingVert, OPENING_DEFAULT, WINDOW_PRESETS, OPENING_MAX_TOP, templateSummary, floorSnapshot, diffSnapshot,
   paintZoneColor, samePaintZone, PAINT_SWATCHES,
   ITEM_DEF, ITEM_KINDS, ZONE_STYLES, itemColor, isStorageItem, mobileUnits, mobileUnitCode, lightZones, nextZoneName, lampLumen,
-  boxColor, boxSummary, boxSizeText, boxesOfStack, boxesInBin, searchBoxes, searchBinItems, stackHeight, BOX_CM, holderOf, holderIdOf, holderBinCode,
+  boxColor, boxSummary, boxSizeText, boxesOfStack, boxesInBin, binSlotCm, boxOverSlot, searchBoxes, searchBinItems, stackHeight, BOX_CM, holderOf, holderIdOf, holderBinCode,
   type WhBox, type WhBoxLine, type WhBoxSize, type WhBinItem,
   type WhBuilding, type WhFloor, type WhFloorZone, type WhLayoutTree, type WhRack, type WhSite, type WhStockZone, type WhTrashItem, type WhZoneKind, type AlignMode,
   type WhFloorPart, type WhPartKind, type WhRackTemplate, type WhFloorVersion, type WhFloorItem, type WhItemKind, type ItemOver, type GroupSpec,
@@ -128,6 +128,8 @@ export type EditApi = {
   deleteBox: (bx: WhBox, quiet?: boolean) => void;
   saveBoxSize: (sz: WhBoxSize) => void;
   deleteBoxSize: (sz: WhBoxSize) => void;
+  /** เปลี่ยนขนาดกล่องหลายใบพร้อมกัน (ย้อนกลับได้จากแจ้งผล) */
+  resizeBoxes: (list: WhBox[], size: Pick<WhBoxSize, "w_cm" | "d_cm" | "h_cm" | "name">) => void;
   findBox: (bx: WhBox) => void;
   setSearchHits: (ids: string[]) => void;
   // เทมเพลตชั้นวาง
@@ -229,7 +231,8 @@ function LenField({ label, value, min, max, onCommit, stepM }: { label: string; 
   return <NumField label={label} unit={U.label} value={toLenUnit(value, unit)} step={step} precision={0.01 * U.f} min={toLenUnit(min, unit)} max={toLenUnit(max, unit)} onCommit={(v) => onCommit(fromLenUnit(v, unit))} />;
 }
 /** precision = ปัดค่าที่พิมพ์เอง/กดปุ่ม (ไม่ใส่ = เท่ากับ step) · ช่องความยาวใช้ LenField (ละเอียด 1 ซม. ไม่ล็อกทีละ 0.5) */
-function NumField({ label, value, step = 1, precision, min, max, onCommit, unit }: { label: string; value: number; step?: number; precision?: number; min: number; max: number; unit?: string; onCommit: (v: number) => void }) {
+/** stacked = ป้ายอยู่บนช่อง [−] ค่า [+] เต็มความกว้าง — ใช้ตอนวางหลายช่องเรียงกัน (เช่น กว้าง/ลึก/สูง 3 คอลัมน์) ไม่ล้นในแผงแคบ */
+function NumField({ label, value, step = 1, precision, min, max, onCommit, unit, stacked = false }: { label: string; value: number; step?: number; precision?: number; min: number; max: number; unit?: string; onCommit: (v: number) => void; stacked?: boolean }) {
   const [txt, setTxt] = useState(String(value));
   useEffect(() => setTxt(String(value)), [value]);
   const pr = precision ?? step;
@@ -254,6 +257,17 @@ function NumField({ label, value, step = 1, precision, min, max, onCommit, unit 
     return () => el.removeEventListener("wheel", h);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [min, max, step]);
+  if (stacked) return (
+    <label className="block min-w-0 py-0.5 text-xs">
+      <span className="block truncate text-slate-500">{label}{unit ? ` (${unit})` : ""}</span>
+      <span className="mt-0.5 flex min-w-0 items-center gap-0.5">
+        <button type="button" className="inline-flex h-8 w-6 shrink-0 items-center justify-center rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50" onClick={() => commit(value - step)} aria-label={tr(`ลด${label}`, `Decrease ${label}`)}><Icon name="minus" size={13} /></button>
+        <input ref={wheelRef} title={tr("หมุนลูกกลิ้งเพื่อเพิ่ม/ลด (Shift = ทีละ 10)", "Scroll to change (Shift = steps of 10)")} className="h-8 w-0 min-w-0 flex-1 rounded-md border border-slate-200 px-0.5 text-center text-sm" inputMode="decimal" value={txt}
+          onChange={(e) => setTxt(e.target.value)} onBlur={() => commit(Number(txt) || value)} onKeyDown={(e) => { if (e.key === "Enter") commit(Number(txt) || value); }} />
+        <button type="button" className="inline-flex h-8 w-6 shrink-0 items-center justify-center rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50" onClick={() => commit(value + step)} aria-label={tr(`เพิ่ม${label}`, `Increase ${label}`)}><Icon name="plus" size={13} /></button>
+      </span>
+    </label>
+  );
   return (
     <label className="flex items-center justify-between gap-2 py-1 text-sm">
       <span className="text-slate-500">{label}</span>
@@ -1363,26 +1377,113 @@ function StackList({ stack, boxes, onSelect, onClear }: { stack: WhFloorItem; bo
 }
 
 /** เลือกขนาดกล่อง: สำเร็จ / ของเรา / ตั้งเอง */
-function SizeSelect({ value, sizes, onPick }: { value: string; sizes: WhBoxSize[]; onPick: (sz: WhBoxSize) => void }) {
+/** ชื่อขนาดกล่อง (2 ภาษา) */
+const sizeName = (sz: Pick<WhBoxSize, "name" | "name_en" | "system">) => (sz.system ? tr(`กล่อง ${sz.name}`, `Box ${sz.name}`) : tr(sz.name, sz.name_en || sz.name));
+const CUSTOM_SIZE = "__custom";
+function SizeSelect({ value, sizes, onPick, onCustom }: { value: string; sizes: WhBoxSize[]; onPick: (sz: WhBoxSize) => void; onCustom?: () => void }) {
   return (
-    <select className={input} value={value} onChange={(e) => { const sz = sizes.find((x) => x.id === e.target.value); if (sz) onPick(sz); }}>
-      {sizes.map((sz) => <option key={sz.id} value={sz.id}>{sz.system ? `กล่อง ${sz.name}` : sz.name} · {sz.w_cm}×{sz.d_cm}×{sz.h_cm} ซม.</option>)}
+    <select className={input} value={value} aria-label={tr("ขนาดกล่อง", "Box size")} onChange={(e) => { if (e.target.value === CUSTOM_SIZE) { onCustom?.(); return; } const sz = sizes.find((x) => x.id === e.target.value); if (sz) onPick(sz); }}>
+      {sizes.map((sz) => <option key={sz.id} value={sz.id}>{sizeName(sz)} · {sz.w_cm}×{sz.d_cm}×{sz.h_cm} {tr("ซม.", "cm")}</option>)}
+      {onCustom && <option value={CUSTOM_SIZE}>{tr("+ กำหนดเอง…", "+ Custom…")}</option>}
     </select>
   );
+}
+type SizePick = { w_cm: number; d_cm: number; h_cm: number; name: string };
+/** เลือกขนาดกล่องที่จะเพิ่ม: ขนาดสำเร็จ/ที่บันทึกไว้ หรือ "+ กำหนดเอง…" (กว้าง×ลึก×สูง) + บันทึกเป็นขนาดใหม่ (ชื่อไทย/อังกฤษ) — ใช้ร่วมทั้งระบบคลัง 3D */
+function BoxSizeChooser({ sizes, size, onSize, api }: { sizes: WhBoxSize[]; size: SizePick; onSize: (s: SizePick) => void; api: EditApi }) {
+  const match = sizes.find((sz) => sz.w_cm === size.w_cm && sz.d_cm === size.d_cm && sz.h_cm === size.h_cm);
+  const [custom, setCustom] = useState(!match);
+  const [saveAs, setSaveAs] = useState(false);
+  const [nm, setNm] = useState(""), [nmEn, setNmEn] = useState("");
+  const cmv = (v: number) => Math.min(BOX_CM[1], Math.max(BOX_CM[0], v));
+  const showCustom = custom || !match;
+  return (
+    <div className="space-y-1">
+      <SizeSelect value={showCustom ? CUSTOM_SIZE : match!.id} sizes={sizes} onCustom={() => setCustom(true)} onPick={(sz) => { setCustom(false); onSize({ w_cm: sz.w_cm, d_cm: sz.d_cm, h_cm: sz.h_cm, name: sz.name }); }} />
+      {showCustom && (
+        <div className="rounded-lg border border-dashed border-slate-300 p-1.5">
+          <div className="grid grid-cols-3 gap-1">
+            <NumField stacked label={tr("กว้าง", "Width")} unit={tr("ซม.", "cm")} value={size.w_cm} step={1} min={BOX_CM[0]} max={BOX_CM[1]} onCommit={(v) => onSize({ ...size, w_cm: cmv(v), name: "" })} />
+            <NumField stacked label={tr("ลึก", "Depth")} unit={tr("ซม.", "cm")} value={size.d_cm} step={1} min={BOX_CM[0]} max={BOX_CM[1]} onCommit={(v) => onSize({ ...size, d_cm: cmv(v), name: "" })} />
+            <NumField stacked label={tr("สูง", "Height")} unit={tr("ซม.", "cm")} value={size.h_cm} step={1} min={BOX_CM[0]} max={BOX_CM[1]} onCommit={(v) => onSize({ ...size, h_cm: cmv(v), name: "" })} />
+          </div>
+          {!match && (
+            <label className="mt-1 flex items-center gap-1.5 text-xs text-slate-600"><input type="checkbox" checked={saveAs} onChange={(e) => setSaveAs(e.target.checked)} />{tr("บันทึกเป็นขนาดใหม่ (ใช้ได้ทุกชั้นวาง/กอง)", "Save as a new size (usable everywhere)")}</label>
+          )}
+          {!match && saveAs && (
+            <div className="mt-1 grid grid-cols-2 gap-1">
+              <input className={input} placeholder={tr("ชื่อ เช่น กล่องผ้าม้วน", "Thai name")} value={nm} maxLength={30} onChange={(e) => setNm(e.target.value)} aria-label={tr("ชื่อขนาด (ไทย)", "Size name (Thai)")} />
+              <input className={input} placeholder={tr("ชื่ออังกฤษ (ไม่ใส่ก็ได้)", "English name (optional)")} value={nmEn} maxLength={40} onChange={(e) => setNmEn(e.target.value)} aria-label={tr("ชื่อขนาด (อังกฤษ)", "Size name (English)")} />
+              <button type="button" className={`${btn} col-span-2`} disabled={!nm.trim()} onClick={() => { api.saveBoxSize({ id: crypto.randomUUID(), name: nm.trim(), name_en: nmEn.trim() || null, w_cm: size.w_cm, d_cm: size.d_cm, h_cm: size.h_cm }); onSize({ ...size, name: nm.trim() }); setNm(""); setNmEn(""); setSaveAs(false); setCustom(false); }}>
+                <Icon name="device-floppy" />{tr("บันทึกขนาดนี้", "Save this size")}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+      <BoxSizeManager sizes={sizes} api={api} />
+    </div>
+  );
+}
+/** จัดการขนาดที่บันทึกไว้: แก้ชื่อ (ไทย/อังกฤษ) · แก้ขนาด · ลบ (ย้อนกลับได้ · กล่องที่วางไว้แล้วไม่เปลี่ยน เพราะกล่องจำขนาดของตัวเอง) */
+function BoxSizeManager({ sizes, api }: { sizes: WhBoxSize[]; api: EditApi }) {
+  const own = sizes.filter((sz) => !sz.system);
+  const [edit, setEdit] = useState<WhBoxSize | null>(null);
+  if (!own.length) return null;
+  const n = (v: string) => Math.min(BOX_CM[1], Math.max(BOX_CM[0], Number(v) || BOX_CM[0]));
+  return (
+    <details className="text-xs text-slate-600">
+      <summary className="cursor-pointer select-none text-slate-500 hover:text-slate-800">{tr(`ขนาดที่บันทึกไว้ (${own.length}) — แก้/ลบ`, `Saved sizes (${own.length}) — edit/delete`)}</summary>
+      <div className="mt-1 space-y-1">
+        {own.map((sz) => edit?.id === sz.id ? (
+          <div key={sz.id} className="space-y-1 rounded-lg border border-blue-200 bg-blue-50/40 p-1.5">
+            <div className="grid grid-cols-2 gap-1">
+              <input className={input} value={edit.name} maxLength={30} onChange={(e) => setEdit({ ...edit, name: e.target.value })} aria-label={tr("ชื่อ (ไทย)", "Name (Thai)")} />
+              <input className={input} value={edit.name_en ?? ""} maxLength={40} placeholder={tr("ชื่ออังกฤษ", "English name")} onChange={(e) => setEdit({ ...edit, name_en: e.target.value })} aria-label={tr("ชื่ออังกฤษ", "English name")} />
+            </div>
+            <div className="grid grid-cols-3 gap-1">
+              {(["w_cm", "d_cm", "h_cm"] as const).map((k, i) => (
+                <label key={k} className="min-w-0"><span className="block text-[11px] text-slate-500">{[tr("กว้าง", "W"), tr("ลึก", "D"), tr("สูง", "H")][i]} ({tr("ซม.", "cm")})</span>
+                  <input className={`${input} w-full min-w-0 text-center`} inputMode="decimal" defaultValue={edit[k]} onBlur={(e) => setEdit({ ...edit, [k]: n(e.target.value) })} /></label>
+              ))}
+            </div>
+            <div className="flex gap-1">
+              <button type="button" className={`${btn} flex-1`} disabled={!edit.name.trim()} onClick={() => { api.saveBoxSize({ ...edit, name: edit.name.trim(), name_en: (edit.name_en ?? "").trim() || null }); setEdit(null); }}><Icon name="check" />{tr("บันทึก", "Save")}</button>
+              <button type="button" className={btn} onClick={() => setEdit(null)}>{tr("ยกเลิก", "Cancel")}</button>
+            </div>
+          </div>
+        ) : (
+          <div key={sz.id} className="flex items-center gap-1 rounded-md bg-slate-50 px-1.5 py-1">
+            <span className="min-w-0 flex-1 truncate">{sizeName(sz)} · {sz.w_cm}×{sz.d_cm}×{sz.h_cm}</span>
+            <button type="button" className="text-slate-500 hover:text-slate-800" onClick={() => setEdit({ ...sz })} aria-label={tr(`แก้ขนาด ${sz.name}`, `Edit size ${sz.name}`)}><Icon name="pencil" size={14} /></button>
+            <button type="button" className="text-red-600" onClick={() => api.deleteBoxSize(sz)} aria-label={tr(`ลบขนาด ${sz.name}`, `Delete size ${sz.name}`)}><Icon name="trash" size={14} /></button>
+          </div>
+        ))}
+      </div>
+    </details>
+  );
+}
+/** เตือนกล่องใหญ่เกินช่อง (ยังวางได้) */
+function SlotWarn({ over, slot }: { over: ("w" | "d" | "h")[]; slot: { w: number; d: number; h: number } }) {
+  if (!over.length) return null;
+  const nm = { w: tr("กว้าง", "wider"), d: tr("ลึก", "deeper"), h: tr("สูง", "taller") };
+  return <p className="mt-1 rounded-md bg-amber-50 px-2 py-1 text-[11px] text-amber-800"><Icon name="alert-triangle" size={12} /> {tr(`กล่อง${over.map((k) => nm[k]).join("/")}เกินช่อง (ช่อง ${slot.w}×${slot.d}×${slot.h} ซม.) — ยังวางได้ แต่ภาพจะย่อให้พอดีช่อง`, `Box is ${over.map((k) => nm[k]).join("/")} than the slot (${slot.w}×${slot.d}×${slot.h} cm) — you can still place it, the 3D view shrinks it to fit`)}</p>;
 }
 
 /** จัดผัง: กองกล่อง — ซ้อนกล่องเพิ่มบนสุด (เลือกขนาด) + รายการกล่อง */
 function StackCard({ stack, boxes, sizes, api }: { stack: WhFloorItem; boxes: WhBox[]; sizes: WhBoxSize[]; api: EditApi }) {
   const list = boxesOfStack(boxes, stack.id);
-  const [sizeId, setSizeId] = useState(sizes[1]?.id ?? sizes[0]?.id ?? "");
-  const size = sizes.find((x) => x.id === sizeId) ?? sizes[0];
+  const first = sizes[1] ?? sizes[0];
+  const [size, setSize] = useState<SizePick>(() => ({ w_cm: first?.w_cm ?? 40, d_cm: first?.d_cm ?? 30, h_cm: first?.h_cm ?? 25, name: first?.name ?? "" }));
+  const sameAll = list.length > 0 && list.every((b) => b.w_cm === size.w_cm && b.d_cm === size.d_cm && b.h_cm === size.h_cm);
   return (
     <div className={card}>
       <div className="text-sm font-semibold text-slate-800">กอง {stack.label} · ซ้อน {list.length} ชั้น <span className="text-xs font-normal text-slate-500">· สูง {fmt(stackHeight(list))} ม.</span></div>
       <p className="mb-2 text-xs text-slate-500">แตะกล่องเพื่อใส่ของ/แก้ขนาด · ลากกล่องในภาพไปกองอื่น/ชั้นวาง/ที่ว่างได้ · หยิบกล่องกลางกองออก กล่องบนยุบลงเอง</p>
-      <div className="flex gap-2">
-        <div className="min-w-0 flex-1"><SizeSelect value={size?.id ?? ""} sizes={sizes} onPick={(sz) => setSizeId(sz.id)} /></div>
-        <button type="button" className={`${btn} shrink-0`} onClick={() => api.addBox({ stack_id: stack.id }, size)}><Icon name="plus" />ซ้อนกล่อง</button>
+      <BoxSizeChooser sizes={sizes} size={size} onSize={setSize} api={api} />
+      <div className="mt-1.5 flex flex-wrap gap-1.5">
+        <button type="button" className={`${btn} flex-1`} onClick={() => api.addBox({ stack_id: stack.id }, { id: "", ...size })}><Icon name="plus" />{tr("ซ้อนกล่อง", "Stack a box")}</button>
+        {list.length > 1 && !sameAll && <button type="button" className={`${btn} flex-1`} onClick={() => api.resizeBoxes(list, size)} title={tr("เปลี่ยนทุกใบในกองเป็นขนาดที่เลือก", "Resize every box in this stack")}><Icon name="arrows-maximize" />{tr(`ทั้งกองเป็นขนาดนี้ (${list.length})`, `Whole stack to this size (${list.length})`)}</button>}
       </div>
       <div className="mt-2 space-y-1">
         {list.slice().reverse().map((b) => <div key={b.id} className="flex items-center gap-1.5"><span className="w-10 shrink-0 text-[11px] text-slate-500">ชั้น {b.layer}</span><BoxRow b={b} onClick={() => api.findBox(b)} /><HoldBoxBtn b={b} api={api} /></div>)}
@@ -1399,9 +1500,15 @@ function StackCard({ stack, boxes, sizes, api }: { stack: WhFloorItem; boxes: Wh
 /** จัดผัง: กล่องในชั้นวาง (ข้อเสนอ 5) — เลือกระดับ/ช่อง แล้วเพิ่มกล่อง */
 function RackBoxesCard({ rack, boxes, sizes, api }: { rack: WhRack; boxes: WhBox[]; sizes: WhBoxSize[]; api: EditApi }) {
   const [level, setLevel] = useState(1), [bin, setBin] = useState(1);
-  const [sizeId, setSizeId] = useState(sizes[0]?.id ?? "");
-  const size = sizes.find((x) => x.id === sizeId) ?? sizes[0];
+  const first = sizes[0];
+  const [size, setSize] = useState<SizePick>(() => ({ w_cm: first?.w_cm ?? 30, d_cm: first?.d_cm ?? 20, h_cm: first?.h_cm ?? 20, name: first?.name ?? "" }));
   const inRack = boxes.filter((b) => b.rack_id === rack.id).sort((a, b) => (a.level! - b.level!) || (a.bin! - b.bin!) || (a.layer - b.layer));
+  const L = Math.min(level, rack.levels), B = Math.min(bin, rack.bins);
+  const slot = binSlotCm(rack, L);
+  const used = inRack.filter((b) => b.level === L && b.bin === B).reduce((s, b) => s + b.h_cm, 0);
+  const over = boxOverSlot(size, slot, used);
+  const inLevel = inRack.filter((b) => b.level === L);
+  const differs = (l: WhBox[]) => l.some((b) => b.w_cm !== size.w_cm || b.d_cm !== size.d_cm || b.h_cm !== size.h_cm);
   return (
     <div className={card}>
       <div className="text-sm font-semibold text-slate-800">กล่องในชั้นวาง {rack.code} {inRack.length ? <span className="text-xs font-normal text-slate-500">· {inRack.length} ใบ</span> : null}</div>
@@ -1409,9 +1516,12 @@ function RackBoxesCard({ rack, boxes, sizes, api }: { rack: WhRack; boxes: WhBox
         <select className={input} value={level} onChange={(e) => setLevel(Number(e.target.value))}>{Array.from({ length: rack.levels }, (_, i) => i + 1).map((l) => <option key={l} value={l}>ระดับ {l}</option>)}</select>
         <select className={input} value={bin} onChange={(e) => setBin(Number(e.target.value))}>{Array.from({ length: rack.bins }, (_, i) => i + 1).map((b) => <option key={b} value={b}>ช่อง {b}</option>)}</select>
       </div>
-      <div className="mt-2 flex gap-2">
-        <div className="min-w-0 flex-1"><SizeSelect value={size?.id ?? ""} sizes={sizes} onPick={(sz) => setSizeId(sz.id)} /></div>
-        <button type="button" className={`${btn} shrink-0`} onClick={() => api.addBox({ rack_id: rack.id, level: Math.min(level, rack.levels), bin: Math.min(bin, rack.bins) }, size)}><Icon name="plus" />เพิ่มกล่อง</button>
+      <div className="mt-2"><BoxSizeChooser sizes={sizes} size={size} onSize={setSize} api={api} /></div>
+      <SlotWarn over={over} slot={slot} />
+      <div className="mt-1.5 flex flex-wrap gap-1.5">
+        <button type="button" className={`${btn} flex-1`} onClick={() => api.addBox({ rack_id: rack.id, level: L, bin: B }, { id: "", ...size })}><Icon name="plus" />{tr("เพิ่มกล่อง", "Add box")}</button>
+        {inLevel.length > 1 && differs(inLevel) && <button type="button" className={`${btn} flex-1`} onClick={() => api.resizeBoxes(inLevel, size)}><Icon name="arrows-maximize" />{tr(`ทั้งระดับ ${L} เป็นขนาดนี้ (${inLevel.length})`, `Level ${L} to this size (${inLevel.length})`)}</button>}
+        {inRack.length > 1 && inRack.length !== inLevel.length && differs(inRack) && <button type="button" className={`${btn} flex-1`} onClick={() => api.resizeBoxes(inRack, size)}><Icon name="arrows-maximize" />{tr(`ทั้งชั้นวางเป็นขนาดนี้ (${inRack.length})`, `Whole rack to this size (${inRack.length})`)}</button>}
       </div>
       {inRack.length > 0 && <div className="mt-2 space-y-1">{inRack.map((b) => <div key={b.id} className="flex items-center gap-1.5"><span className="w-14 shrink-0 text-[11px] text-slate-500">ร.{b.level} ช.{b.bin}</span><BoxRow b={b} onClick={() => api.findBox(b)} /><HoldBoxBtn b={b} api={api} /></div>)}</div>}
     </div>
@@ -1421,7 +1531,7 @@ function RackBoxesCard({ rack, boxes, sizes, api }: { rack: WhRack; boxes: WhBox
 /** จัดผัง: แก้กล่อง — ของในกล่อง (เลือกสินค้าจากระบบ + จำนวน) · ขนาด · สี · หมายเหตุ · ย้าย · ป้าย · ลบ (บันทึกทันทีทุกครั้งที่แก้) */
 function BoxCard({ bx, tree, boxes, sizes, api, head }: { bx: WhBox; tree: WhLayoutTree; boxes: WhBox[]; sizes: WhBoxSize[]; api: EditApi; head: (t: string) => ReactNode }) {
   void boxes;
-  const [newSize, setNewSize] = useState("");
+  const [newSize, setNewSize] = useState(""), [newSizeEn, setNewSizeEn] = useState("");
   const [moveTo, setMoveTo] = useState("");
   const [mvLevel, setMvLevel] = useState(1), [mvBin, setMvBin] = useState(1);
   const lines = bx.contents ?? [];
@@ -1429,6 +1539,7 @@ function BoxCard({ bx, tree, boxes, sizes, api, head }: { bx: WhBox; tree: WhLay
   const matchSize = sizes.find((sz) => sz.w_cm === bx.w_cm && sz.d_cm === bx.d_cm && sz.h_cm === bx.h_cm);
   const stacks = tree.items.filter((x) => x.floor_id === bx.floor_id && x.kind === "box_stack");
   const racks = tree.racks.filter((x) => x.floor_id === bx.floor_id);
+  const boxRack = bx.rack_id ? racks.find((r) => r.id === bx.rack_id) : undefined;
   const mvRack = moveTo.startsWith("r:") ? racks.find((r) => r.id === moveTo.slice(2)) : undefined;
   const doMove = () => {
     if (moveTo.startsWith("s:")) api.moveBox(bx, { stack_id: moveTo.slice(2) });
@@ -1456,24 +1567,22 @@ function BoxCard({ bx, tree, boxes, sizes, api, head }: { bx: WhBox; tree: WhLay
       </div>
       <TextField label="หมายเหตุ (ไม่ใส่ก็ได้)" value={bx.note || ""} maxLength={500} onCommit={(v) => api.saveBox(bx.id, { note: v })} />
       <div className="mt-2 text-sm font-medium text-slate-700">ขนาดกล่อง</div>
-      <SizeSelect value={matchSize?.id ?? ""} sizes={matchSize ? sizes : [{ id: "", name: "กำหนดเอง", w_cm: bx.w_cm, d_cm: bx.d_cm, h_cm: bx.h_cm }, ...sizes]}
-        onPick={(sz) => { if (sz.id) api.saveBox(bx.id, { w_cm: sz.w_cm, d_cm: sz.d_cm, h_cm: sz.h_cm, size_name: sz.name }); }} />
-      <div className="grid grid-cols-3 gap-1">
-        <NumField label="กว้าง" unit="ซม." value={bx.w_cm} step={1} min={BOX_CM[0]} max={BOX_CM[1]} onCommit={(v) => api.saveBox(bx.id, { w_cm: cm(v), size_name: "" })} />
-        <NumField label="ยาว" unit="ซม." value={bx.d_cm} step={1} min={BOX_CM[0]} max={BOX_CM[1]} onCommit={(v) => api.saveBox(bx.id, { d_cm: cm(v), size_name: "" })} />
-        <NumField label="สูง" unit="ซม." value={bx.h_cm} step={1} min={BOX_CM[0]} max={BOX_CM[1]} onCommit={(v) => api.saveBox(bx.id, { h_cm: cm(v), size_name: "" })} />
+      <SizeSelect value={matchSize?.id ?? CUSTOM_SIZE} sizes={sizes} onCustom={() => {}}
+        onPick={(sz) => { if (sz.id) api.resizeBoxes([bx], sz); }} />
+      <div className="mt-1 grid grid-cols-3 gap-1">
+        <NumField stacked label={tr("กว้าง", "Width")} unit={tr("ซม.", "cm")} value={bx.w_cm} step={1} min={BOX_CM[0]} max={BOX_CM[1]} onCommit={(v) => api.resizeBoxes([bx], { w_cm: cm(v), d_cm: bx.d_cm, h_cm: bx.h_cm, name: "" })} />
+        <NumField stacked label={tr("ลึก", "Depth")} unit={tr("ซม.", "cm")} value={bx.d_cm} step={1} min={BOX_CM[0]} max={BOX_CM[1]} onCommit={(v) => api.resizeBoxes([bx], { w_cm: bx.w_cm, d_cm: cm(v), h_cm: bx.h_cm, name: "" })} />
+        <NumField stacked label={tr("สูง", "Height")} unit={tr("ซม.", "cm")} value={bx.h_cm} step={1} min={BOX_CM[0]} max={BOX_CM[1]} onCommit={(v) => api.resizeBoxes([bx], { w_cm: bx.w_cm, d_cm: bx.d_cm, h_cm: cm(v), name: "" })} />
       </div>
+      {boxRack && <SlotWarn over={boxOverSlot(bx, binSlotCm(boxRack, bx.level ?? 1), boxes.filter((b) => b.id !== bx.id && b.rack_id === bx.rack_id && b.level === bx.level && b.bin === bx.bin).reduce((s, b) => s + b.h_cm, 0))} slot={binSlotCm(boxRack, bx.level ?? 1)} />}
       {!matchSize && (
-        <div className="mt-1 flex gap-2">
-          <input className={input} placeholder="ตั้งชื่อขนาดนี้ เช่น กล่องผ้าม้วน" value={newSize} maxLength={30} onChange={(e) => setNewSize(e.target.value)} />
-          <button type="button" className={`${btn} shrink-0`} onClick={() => { api.saveBoxSize({ id: crypto.randomUUID(), name: newSize.trim() || "ขนาดของเรา", w_cm: bx.w_cm, d_cm: bx.d_cm, h_cm: bx.h_cm }); setNewSize(""); }}>บันทึกขนาด</button>
+        <div className="mt-1 grid grid-cols-2 gap-1">
+          <input className={input} placeholder={tr("ตั้งชื่อขนาดนี้ เช่น กล่องผ้าม้วน", "Name this size")} value={newSize} maxLength={30} onChange={(e) => setNewSize(e.target.value)} />
+          <input className={input} placeholder={tr("ชื่ออังกฤษ", "English name")} value={newSizeEn} maxLength={40} onChange={(e) => setNewSizeEn(e.target.value)} />
+          <button type="button" className={`${btn} col-span-2`} onClick={() => { api.saveBoxSize({ id: crypto.randomUUID(), name: newSize.trim() || "ขนาดของเรา", name_en: newSizeEn.trim() || null, w_cm: bx.w_cm, d_cm: bx.d_cm, h_cm: bx.h_cm }); setNewSize(""); setNewSizeEn(""); }}>{tr("บันทึกขนาด", "Save size")}</button>
         </div>
       )}
-      {sizes.some((sz) => !sz.system) && (
-        <div className="mt-1 flex flex-wrap gap-1 text-[11px] text-slate-500">ขนาดของเรา:
-          {sizes.filter((sz) => !sz.system).map((sz) => <span key={sz.id} className="inline-flex items-center gap-0.5 rounded bg-slate-100 px-1.5">{sz.name}<button type="button" onClick={() => api.deleteBoxSize(sz)} aria-label={`ลบขนาด ${sz.name}`} className="text-red-600"><Icon name="x" /></button></span>)}
-        </div>
-      )}
+      <BoxSizeManager sizes={sizes} api={api} />
       <div className="pt-2 text-sm text-slate-500">สีกล่อง</div>
       <Swatches value={bx.color ?? null} onPick={(c) => api.saveBox(bx.id, { color: c })} auto={{ label: "ตามสินค้า", color: boxColor({ ...bx, color: null }) }} />
       <button type="button" onClick={() => api.hold({ kind: "box", box: bx })} aria-pressed={api.held === `box:${bx.id}`}

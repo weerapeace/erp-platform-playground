@@ -32,7 +32,7 @@ import {
   structureBlockers, partFits, snapOpening, wallSegments, openingsOnWall, openingSeg, isOpening, openingLen, PART_DEFAULT, PART_KIND_LABEL,
   SYSTEM_RACK_TEMPLATES, templateFromRack, floorSnapshot, diffSnapshot,
   ITEM_DEF, itemBlockers, itemFits, itemElevation, nextItemCode, rotatePieces, groupBBox, type WhFloorItem, type WhItemKind, type ItemOver, type GroupSpec,
-  snapWallItem, stairRailings, nogoHits, itemBaseSize, SYSTEM_BOX_SIZES, boxesOfStack, stackHeight, sameProduct, holderOf, holderIdOf, locatedQty, stockKey, type WhBox, type WhBoxSize, type WhBinItem, type WhFloorContentRow, type WhStockRow,
+  snapWallItem, stairRailings, nogoHits, itemBaseSize, SYSTEM_BOX_SIZES, BOX_CM, boxesOfStack, stackHeight, sameProduct, holderOf, holderIdOf, locatedQty, stockKey, type WhBox, type WhBoxSize, type WhBinItem, type WhFloorContentRow, type WhStockRow,
   type WhLayoutResponse, type WhLayoutTree, type WhBuilding, type WhFloor, type WhRack, type WhFloorZone, type WhSite, type WhTrashItem, type WhZoneKind, type AlignMode,
   type WhFloorPart, type WhPartKind, type WhRackTemplate, type WhFloorVersion,
   parkArea, parkedOfFloor, parkSpot, inPark, canParkItem, withFloorSnapshot, compareDraft, draftSummary, draftApplyCheck, toStage, goodsCount, draftHasChanges, type WhFloorSnapshot,
@@ -1185,6 +1185,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   };
   const resizeCheck = (id: string, r: StageRect) => {
     if (!tree) return false;
+    if (id.startsWith("box:")) return r.w * 100 >= BOX_CM[0] && r.d * 100 >= BOX_CM[0] && r.w * 100 <= BOX_CM[1] && r.d * 100 <= BOX_CM[1];   // กล่อง: แค่อยู่ในช่วงขนาดที่รับ (เกินช่องชั้น = เตือนในแผง ไม่ห้าม)
     const next = { id, pos_x: r.x, pos_y: r.y, width: r.w, depth: r.d };
     if (nav.level === "site" && site) {
       const dc = (site.decor ?? []).find((v) => v.id === id);
@@ -1212,6 +1213,8 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     return true;
   };
   const onResize = (id: string, r: StageRect) => {
+    // กล่อง (ลากจุดจับในภาพ 3D · ข้อเสนอ 4): ปรับกว้าง/ลึก · ที่วางเดิม
+    if (id.startsWith("box:")) { const bx = (data?.boxes ?? []).find((b) => b.id === id.slice(4)); if (bx) api.resizeBoxes([bx], { w_cm: Math.round(r.w * 100), d_cm: Math.round(r.d * 100), h_cm: bx.h_cm, name: "" }); return; }
     const patch = { pos_x: r.x, pos_y: r.y, width: r.w, depth: r.d };
     if (nav.level === "site" && (site?.decor ?? []).some((v) => v.id === id)) api.updateDecor(id, { x: r.x, y: r.y, w: r.w, d: r.d });
     else if (nav.level === "site") api.updateBuilding(id, { width: r.w, depth: r.d });
@@ -1963,8 +1966,31 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
         if (!quiet) toast.undo(`ย้ายกล่อง ${bx.code} ไปถังขยะแล้ว (กล่องข้างบนยุบลงมา)`, async () => { try { await post({ action: "restore", kind: "box", id: bx.id }); await load(true); } catch (e) { toast.error(e instanceof Error ? e.message : "คืนไม่ได้"); } });
       } catch (e) { toast.error(e instanceof Error ? e.message : "ลบกล่องไม่ได้"); }
     },
+    resizeBoxes: async (list, size) => {
+      const d0 = dataRef.current; if (!d0 || !list.length) return;
+      const cur = list.map((b) => (d0.boxes ?? []).find((x) => x.id === b.id) ?? b);
+      type Rs = { id: string; w_cm: number; d_cm: number; h_cm: number; size_name: string };
+      const prev: Rs[] = cur.map((b) => ({ id: b.id, w_cm: b.w_cm, d_cm: b.d_cm, h_cm: b.h_cm, size_name: b.size_name ?? "" }));
+      const next: Rs[] = cur.map((b) => ({ id: b.id, w_cm: size.w_cm, d_cm: size.d_cm, h_cm: size.h_cm, size_name: size.name ?? "" }));
+      const apply = async (rows: Rs[]) => {
+        setBoxes((l) => l.map((b) => { const r = rows.find((x) => x.id === b.id); return r ? { ...b, ...r } : b; }));
+        const json = await post({ action: "resize_boxes", boxes: rows });
+        const got = (json.boxes ?? []) as WhBox[];
+        setBoxes((l) => l.map((b) => got.find((x) => x.id === b.id) ?? b));
+      };
+      try {
+        await flushNow(); await gate.current;
+        await apply(next);
+        const label = cur.length === 1 ? tr(`กล่อง ${cur[0].code} เป็น ${size.w_cm}×${size.d_cm}×${size.h_cm} ซม.`, `Box ${cur[0].code} is now ${size.w_cm}×${size.d_cm}×${size.h_cm} cm`)
+          : tr(`เปลี่ยนขนาดกล่อง ${cur.length} ใบเป็น ${size.w_cm}×${size.d_cm}×${size.h_cm} ซม.`, `Resized ${cur.length} boxes to ${size.w_cm}×${size.d_cm}×${size.h_cm} cm`);
+        toast.undo(label, async () => { try { await apply(prev); } catch { toast.error(tr("คืนขนาดเดิมไม่ได้", "Could not undo")); } });
+      } catch (e) {
+        setBoxes((l) => l.map((b) => { const r = prev.find((x) => x.id === b.id); return r ? { ...b, ...r } : b; }));
+        toast.error(e instanceof Error ? e.message : tr("เปลี่ยนขนาดกล่องไม่ได้", "Could not resize boxes"));
+      }
+    },
     saveBoxSize: async (sz) => {
-      try { await post({ action: "save_box_size", size: sz }); await load(true); toast.success(`บันทึกขนาด "${sz.name}" แล้ว`); }
+      try { await post({ action: "save_box_size", size: sz }); await load(true); toast.success(tr(`บันทึกขนาด "${sz.name}" แล้ว`, `Saved size "${sz.name_en || sz.name}"`)); }
       catch (e) { toast.error(e instanceof Error ? e.message : "บันทึกขนาดไม่ได้"); }
     },
     deleteBoxSize: async (sz) => {
@@ -2707,7 +2733,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                 style={{ ...panelSplit.style("340px"), ...(stageH && !fs.on ? { ["--wh-h" as string]: `${stageH}px` } : {}) }}>
                 <Warehouse3D model={shownModel ?? stageModel ?? model} onPick={preview ? () => {} : onPick} canPlace={placeCheck} constrainDrag={constrainDrag} onDragEnd={onDragEnd} onDragMove={onDragMove}
                   canResize={resizeCheck} onResize={onResize} onRotate={onRotate} canSpin={canSpin} spinFits={spinFits} onSpin={onSpin} onBoxSelect={onBoxSelect}
-                  onOpeningHeight={(id, sill, top) => { const rk = floorRacks.find((v) => v.id === id); if (rk) { api.updateRack(id, { level_heights: levelHeightsForTotal(rk, top) }); return; } const pt = floorParts.find((v) => v.id === id); if (!pt) return; api.updatePart(id, pt.kind === "window" ? { sill_h: sill, height: Math.round((top - sill) * 100) / 100 } : { height: top }, `ปรับความสูง${PART_KIND_LABEL[pt.kind]}`); }} onDrawWall={drawWall} tool={tool}
+                  onOpeningHeight={(id, sill, top) => { if (id.startsWith("box:")) { const bx = (data?.boxes ?? []).find((b) => b.id === id.slice(4)); if (bx) api.resizeBoxes([bx], { w_cm: bx.w_cm, d_cm: bx.d_cm, h_cm: Math.round((top - sill) * 100), name: "" }); return; } const rk = floorRacks.find((v) => v.id === id); if (rk) { api.updateRack(id, { level_heights: levelHeightsForTotal(rk, top) }); return; } const pt = floorParts.find((v) => v.id === id); if (!pt) return; api.updatePart(id, pt.kind === "window" ? { sill_h: sill, height: Math.round((top - sill) * 100) / 100 } : { height: top }, `ปรับความสูง${PART_KIND_LABEL[pt.kind]}`); }} onDrawWall={drawWall} tool={tool}
                   placeAt={placeAt} onPlace={(x, y, m) => { placeAtRef.current = { x, y }; placeHeld(x, y, m.shift); }} onPlaceMove={onHeldMove} onPlaceCancel={() => setHeld(null)}
                   onFloorTool={onFloorTool}
                   bottomBar={editable && tool === "wallpaint" && nav.level === "floor" && floor && !held ? (

@@ -26,7 +26,7 @@ import {
  *   ของในช่อง: save_bin_item {item} (ใหม่ = ใส่ในช่อง · สินค้าเดิมในช่องเดิม = บวกจำนวน · มี id เดิม = แก้จำนวน/หมายเหตุ)
  *            move_bin_item {id, qty?, rack_id+level+bin | box_id} (ย้ายบางส่วนได้ · เข้ากล่อง = เพิ่มเป็นของในกล่อง) · delete_bin_item {id} (ถังขยะ)
  *            restore_bin_state {items, remove} (ปุ่มย้อนของการใส่/ย้าย: คืนแถวเดิมทุกช่อง + เอาแถวที่การกระทำนั้นสร้างออก)
- *            delete_box {id} (ถังขยะ · กองยุบ) · restore {kind:"box", id} (คืนไปบนสุดของที่เดิม) · save_box_size {size} · delete_box_size {id}
+ *            delete_box {id} (ถังขยะ · กองยุบ) · restore {kind:"box", id} (คืนไปบนสุดของที่เดิม) · save_box_size {size, name_en?} · delete_box_size {id} · resize_boxes {boxes:[{id,w_cm,d_cm,h_cm,size_name}]} (เปลี่ยนหลายใบ · ย้อนกลับ = ส่งขนาดเดิมกลับ)
  *   รอบ 2.5: save_floor รับ items? (วัตถุ: ตู้/โต๊ะ/ชั้นเลื่อน/พาเลท ฯลฯ · ไม่ส่ง = ไม่แตะ) · โซนพื้นมี style (บันไดขึ้น/ลง/ลิฟต์ · ทางเดินทิศ)
  *           restore {kind, id}  (คัดลอกชั้น = หน้าเว็บสร้างชั้นใหม่ + ชั้นวางชุดเดียวกัน แล้วส่ง save_building + save_floor)
  *   โหมดทดลอง (2026-12-04): ร่าง = แถว VERSIONS kind 'draft' · GET ?drafts=<floor_id> (ร่างที่ยังไม่ใช้) · GET ?draft=<id> (ร่างเดียว ไว้พิมพ์)
@@ -164,7 +164,7 @@ export async function GET(request: NextRequest) {
     admin.from(T.item).select("*").order("created_at"),
     admin.from(TEMPLATES).select("id, name, width, depth, levels, bins, level_heights, color, warehouse_id").is("deleted_at", null).order("created_at"),
     admin.from(BOXES).select(BOX_COLS + ", deleted_at").order("layer").limit(20000),
-    admin.from(BOX_SIZES).select("id, name, w_cm, d_cm, h_cm").is("deleted_at", null).order("created_at"),
+    admin.from(BOX_SIZES).select("id, name, name_en, w_cm, d_cm, h_cm").is("deleted_at", null).order("created_at"),
     admin.from("erp_playground_warehouses").select("id, code, name, kind").eq("active", true).order("code"),
     admin.from(ZONE_COLORS).select("warehouse_id, color"),
     apiCan(request, "stock.layout_edit"),
@@ -1000,14 +1000,36 @@ export async function POST(request: NextRequest) {
         const v = (body.size ?? {}) as Row;
         if (!isUuid(v.id)) throw new Bad("รหัสขนาดไม่ถูกต้อง");
         const cm = (x: unknown) => Math.round(Math.min(BOX_CM[1], Math.max(BOX_CM[0], Number(x) || 0)) * 10) / 10;
-        const clean = { name: String(v.name ?? "").trim().slice(0, 30) || "ขนาดของเรา", w_cm: cm(v.w_cm), d_cm: cm(v.d_cm), h_cm: cm(v.h_cm) };
+        const clean = { name: String(v.name ?? "").trim().slice(0, 30) || "ขนาดของเรา", name_en: String(v.name_en ?? "").trim().slice(0, 40) || null, w_cm: cm(v.w_cm), d_cm: cm(v.d_cm), h_cm: cm(v.h_cm) };
         const { data: before } = await admin.from(BOX_SIZES).select("*").eq("id", v.id).maybeSingle();
         const { error } = await admin.from(BOX_SIZES).upsert({ id: v.id, ...clean, deleted_at: null, updated_at: new Date().toISOString() }, { onConflict: "id" });
         if (error) throw new Bad("บันทึกขนาดกล่องไม่ได้", 500);
         audits.push(before
-          ? { action: before.deleted_at ? "restore" : "update", entityType: "wh_box_size", entityId: String(v.id), actorId: who.id, actorName: who.name, metadata: { label: clean.name, changes: auditDiff({ name: before.name, w_cm: Number(before.w_cm), d_cm: Number(before.d_cm), h_cm: Number(before.h_cm) }, clean) } }
+          ? { action: before.deleted_at ? "restore" : "update", entityType: "wh_box_size", entityId: String(v.id), actorId: who.id, actorName: who.name, metadata: { label: clean.name, changes: auditDiff({ name: before.name, name_en: before.name_en ?? null, w_cm: Number(before.w_cm), d_cm: Number(before.d_cm), h_cm: Number(before.h_cm) }, clean) } }
           : { action: "create", entityType: "wh_box_size", entityId: String(v.id), actorId: who.id, actorName: who.name, metadata: { label: clean.name } });
         break;
+      }
+      // เปลี่ยนขนาดกล่องหลายใบพร้อมกัน (ทั้งกอง/ทั้งชั้นวาง/ทั้งระดับ · ย้อนกลับ = ส่งขนาดเดิมแต่ละใบกลับมา)
+      case "resize_boxes": {
+        const list = (Array.isArray(body.boxes) ? body.boxes : []) as Row[];
+        if (!list.length || list.length > 300) throw new Bad("เลือกกล่อง 1–300 ใบ");
+        const cm = (x: unknown) => Math.round(Math.min(BOX_CM[1], Math.max(BOX_CM[0], Number(x) || 0)) * 10) / 10;
+        const ids = list.map((x) => x.id).filter(isUuid) as string[];
+        const { data: befores } = await admin.from(BOXES).select("id, code, w_cm, d_cm, h_cm, size_name, deleted_at").in("id", ids);
+        const now = new Date().toISOString();
+        for (const x of list) {
+          const before = (befores ?? []).find((b) => b.id === x.id);
+          if (!before || before.deleted_at) continue;
+          const next = { w_cm: cm(x.w_cm), d_cm: cm(x.d_cm), h_cm: cm(x.h_cm), size_name: String(x.size_name ?? "").slice(0, 40) };
+          const changes = auditDiff({ w_cm: Number(before.w_cm), d_cm: Number(before.d_cm), h_cm: Number(before.h_cm), size_name: before.size_name ?? "" }, next);
+          if (!changes.length) continue;
+          const { error } = await admin.from(BOXES).update({ ...next, updated_at: now }).eq("id", before.id);
+          if (error) throw new Bad("เปลี่ยนขนาดกล่องไม่ได้ ลองใหม่อีกครั้ง", 500);
+          audits.push({ action: "update", entityType: "wh_box", entityId: String(before.id), actorId: who.id, actorName: who.name, metadata: { label: `กล่อง ${before.code}`, bulk: true, changes } });
+        }
+        const { data: rows } = await admin.from(BOXES).select(BOX_COLS).in("id", ids);
+        await writeAuditMany(admin, audits);
+        return NextResponse.json({ error: null, boxes: (rows ?? []).map((b) => boxNum(b as Row)) });
       }
       case "delete_box_size": {
         if (!isUuid(body.id)) throw new Bad("ไม่พบขนาด");

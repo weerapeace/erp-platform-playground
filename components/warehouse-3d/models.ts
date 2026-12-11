@@ -591,6 +591,7 @@ export function floorModel(tree0: WhLayoutTree, floorId: string, o: Opts): Stage
   const plates: StagePlate[] = [{ x: 0, y: 0, z: 0, w: area.w, d: area.d, color: "#FFFFFF", grid: true }];
   const boxes: StageBox[] = [], labels: StageLabel[] = [], draggables: StageDraggable[] = [];
   let handles: StageHandles | null = null;
+  selBoxRect = null;
   const single = !o.multi || o.multi.length <= 1;
   const parts = (tree.parts ?? []).filter((x) => x.floor_id === floorId);
   const upF = floorNeighbor(tree0, floorId, 1), downF = floorNeighbor(tree0, floorId, -1);
@@ -652,6 +653,11 @@ export function floorModel(tree0: WhLayoutTree, floorId: string, o: Opts): Stage
         // จุดจับบนสุด: ลากขึ้นลงปรับความสูงรวม (เจ้าของเลือกข้อเสนอ 1 · 2026-12-07) — ใช้ตัวลากเดียวกับหน้าต่าง/ประตู
         vert: { cx: r.pos_x + r.width / 2, cy: r.pos_y + r.depth / 2, sill: 0, top: H, canSill: false, minH: rackTotalLimit(r.levels)[0], maxTop: rackTotalLimit(r.levels)[1] } };
   }
+  // กล่องที่เลือก: จุดจับขอบ = กว้าง/ลึก · จุดจับบน = สูง (กลไกเดียวกับชั้นวาง) · ที่วางเดิม
+  const sb = selBoxRect as { id: string; x: number; y: number; z: number; w: number; d: number; h: number } | null;
+  if (!handles && sb && o.editable && single && !o.noHandles)
+    handles = { id: `box:${sb.id}`, x: sb.x, y: sb.y, w: sb.w, d: sb.d, z: sb.z, h: sb.h, edges: ["e", "s"], rotate: false, min: 0.05,
+      vert: { cx: sb.x + sb.w / 2, cy: sb.y + sb.d / 2, sill: sb.z, top: sb.z + sb.h, canSill: false, minH: 0.05, maxTop: sb.z + 3 } };
   // พรีวิวเวอร์ชัน: ตัวที่จะเปลี่ยน/ได้คืน = กรอบส้ม · ตัวที่จะหายไป = แผ่นแดงจาง
   for (const r of racks) if (o.hits?.includes(r.id)) boxes.push({ x: r.pos_x - 0.06, y: r.pos_y - 0.06, z: 0.01, w: r.width + 0.12, d: r.depth + 0.12, h: rackHeight(r) + 0.06, color: "#000000", opacity: 0, outline: "hit" });
   for (const g of o.ghosts ?? []) plates.push({ x: g.pos_x, y: g.pos_y, z: 0.03, w: g.width, d: g.depth, color: WARN, opacity: 0.35, outline: "hit" });
@@ -1083,8 +1089,11 @@ const STACK_BASE = 0.05;
 /** ความสูงแท่นพาเลทของกองว่าง (เมตร) */
 const EMPTY_STACK_H = 0.15;
 /** กล่อง 1 ใบ: สีตามสินค้า (ข้อเสนอ 6) · เลือก = กรอบน้ำเงิน · เจอจากค้นหา = กรอบส้ม */
+/** กล่องที่เลือกอยู่ (ตำแหน่งในภาพ) — ใช้วางจุดจับปรับขนาด (ข้อเสนอ 4) */
+let selBoxRect: { id: string; x: number; y: number; z: number; w: number; d: number; h: number } | null = null;
 function boxMesh(b: WhBox, r: { x: number; y: number; z: number; w: number; d: number; h: number }, o: Opts): StageBox {
   const sel = o.selected?.kind === "box" && o.selected.id === b.id, hit = o.hits?.includes(b.id);
+  if (sel) selBoxRect = { id: b.id, ...r };
   return { ...r, color: boxColor(b), edges: true, outline: sel ? "sel" : hit ? "hit" : null, pick: `x:${b.id}`, dragId: o.editable ? `box:${b.id}` : undefined };
 }
 /** วาดกล่องในกอง ซ้อนจากล่างขึ้นบน (กลางฐาน) · คืนความสูงรวม */

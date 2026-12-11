@@ -977,7 +977,7 @@ export type WhBox = {
   w_cm: number; d_cm: number; h_cm: number; size_name: string;
   color: string | null; contents: WhBoxLine[]; note: string;
 };
-export type WhBoxSize = { id: string; name: string; w_cm: number; d_cm: number; h_cm: number; system?: boolean };
+export type WhBoxSize = { id: string; name: string; name_en?: string | null; w_cm: number; d_cm: number; h_cm: number; system?: boolean };
 /** ขนาดกล่องสำเร็จ (ซม.) — ของเราเพิ่มได้ในตาราง erp_wh_box_sizes */
 export const SYSTEM_BOX_SIZES: WhBoxSize[] = [
   { id: "sys:S", name: "S", w_cm: 30, d_cm: 20, h_cm: 20, system: true },
@@ -986,6 +986,21 @@ export const SYSTEM_BOX_SIZES: WhBoxSize[] = [
   { id: "sys:XL", name: "XL", w_cm: 80, d_cm: 60, h_cm: 50, system: true },
 ];
 export const BOX_CM = [5, 300] as const;
+/** ขนาดช่องชั้นวาง 1 ช่อง (ซม. โดยประมาณ) — กว้างตามแนวยาวชั้น / จำนวนช่อง · ลึก = ด้านสั้น · สูง = ความสูงระดับนั้นหักแผ่นชั้น */
+export function binSlotCm(r: Pick<WhRack, "width" | "depth" | "bins" | "levels" | "level_heights">, level: number): { w: number; d: number; h: number } {
+  const along = r.width >= r.depth;
+  const len = along ? r.width : r.depth, short = along ? r.depth : r.width;
+  const lh = rackLevelHeights(r)[Math.max(0, Math.min(r.levels, level) - 1)] ?? 0;
+  return { w: Math.round((len / Math.max(1, r.bins)) * 100), d: Math.round(short * 100), h: Math.round(Math.max(0, lh - 0.03) * 100) };
+}
+/** กล่องใหญ่เกินช่องไหม (ข้อเสนอ 3 · เตือนแต่ยังวางได้) · used = ความสูงที่กล่องอื่นในช่องใช้ไปแล้ว (ซม.) — คืนรายการด้านที่เกิน */
+export function boxOverSlot(sz: { w_cm: number; d_cm: number; h_cm: number }, slot: { w: number; d: number; h: number }, used = 0): ("w" | "d" | "h")[] {
+  const out: ("w" | "d" | "h")[] = [];
+  if (sz.w_cm > slot.w) out.push("w");
+  if (sz.d_cm > slot.d) out.push("d");
+  if (sz.h_cm + used > slot.h) out.push("h");
+  return out;
+}
 export const CARDBOARD = "#D9B27C";
 const BOX_PALETTE = ["#85B7EB", "#5DCAA5", "#FAC775", "#F0997B", "#AFA9EC", "#ED93B1", "#97C459", "#F09595", "#9FE1CB", "#B5D4F4"];
 /** สีกล่อง (ข้อเสนอ 6): สีที่ตั้งเอง → สีตามสินค้าแรก (รุ่นเดียวกันสีเดียวกัน) → สีกระดาษกล่องเปล่า */
