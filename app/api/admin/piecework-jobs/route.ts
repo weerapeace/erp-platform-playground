@@ -16,6 +16,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
 import { writeAudit, auditDiff } from "@/lib/audit";
+import { pwNextCode } from "@/lib/piecework-scan";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -86,8 +87,11 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const { data: maxRow } = await admin.from("piecework_jobs").select("sort_order").order("sort_order", { ascending: false }).limit(1).maybeSingle();
   const nextOrder = (numOr((maxRow as { sort_order?: number } | null)?.sort_order) || 0) + 1;
   const rate = numOr(b.default_rate);
+  // รหัสบาร์โค้ดงาน (PJ-xxx) — ไม่กรอก = ต่อเลขให้อัตโนมัติ (พิมพ์แปะผนังให้จุดสแกนจ่ายงาน)
+  const { data: codeRows } = await admin.from("piecework_jobs").select("code").not("code", "is", null);
+  const autoCode = pwNextCode(((codeRows ?? []) as { code: string | null }[]).map((r) => r.code), "PJ");
   const { data, error } = await admin.from("piecework_jobs").insert({
-    name, name_en: (b.name_en ?? "").trim() || null, icon: (b.icon ?? "").trim() || null, default_multiplier: Math.max(0.01, numOr(b.default_multiplier, 1) || 1), code: (b.code ?? "").trim() || null, default_rate: rate, is_detail: !!b.is_detail, note: (b.note ?? "").trim() || null, sort_order: nextOrder,
+    name, name_en: (b.name_en ?? "").trim() || null, icon: (b.icon ?? "").trim() || null, default_multiplier: Math.max(0.01, numOr(b.default_multiplier, 1) || 1), code: (b.code ?? "").trim().toUpperCase() || autoCode, default_rate: rate, is_detail: !!b.is_detail, note: (b.note ?? "").trim() || null, sort_order: nextOrder,
   }).select("id").single();
   if (error) return NextResponse.json({ error: error.message }, { status: 400 });
   const id = (data as { id: string }).id;
@@ -109,7 +113,7 @@ export async function PATCH(request: NextRequest): Promise<NextResponse> {
 
   const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
   if (typeof b.name === "string") patch.name = b.name.trim();
-  if (typeof b.code === "string") patch.code = b.code.trim() || null;
+  if (typeof b.code === "string") patch.code = b.code.trim().toUpperCase() || null;
   if (typeof b.name_en === "string") patch.name_en = b.name_en.trim() || null;
   if (typeof b.icon === "string") patch.icon = b.icon.trim() || null;
   if (b.default_multiplier !== undefined) patch.default_multiplier = Math.max(0.01, numOr(b.default_multiplier, 1) || 1);

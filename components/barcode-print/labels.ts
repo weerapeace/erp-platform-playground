@@ -122,7 +122,8 @@ export type PrintOpts = {
   sizes?: ElemSizes;       // ปรับขนาด QR/บาร์โค้ด/ตัวอักษรเอง (ไม่ตั้ง = อัตโนมัติ)
 };
 
-export type PrintItem = { code: string; barcode: string; name: string; price: number | null; qty: number; brandLogo?: string | null };
+/** image = รูปบนดวง (บัตรพนักงาน) · icon = ไอคอนกลาง (บาร์โค้ดงานเหมา แปะผนัง) · sub = บรรทัดรอง (ชื่อเต็ม/ขั้นในชุด) — ไม่ใส่ = ป้ายสินค้าแบบเดิม */
+export type PrintItem = { code: string; barcode: string; name: string; price: number | null; qty: number; brandLogo?: string | null; image?: string | null; icon?: string | null; sub?: string | null };
 /** src = ลิงก์ที่สร้าง payload นี้ (?skus=…) — refresh หน้าแล้วยังจำจำนวนที่แก้ไว้ ไม่ดึงใหม่ทับ */
 export type PrintPayload = { items: PrintItem[]; opts: PrintOpts; src?: string };
 

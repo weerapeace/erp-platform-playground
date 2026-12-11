@@ -17,6 +17,7 @@ import {
 import { TemplateMenu } from "@/components/barcode-print/template-menu";
 import { scanUrl } from "@/lib/scan-code";
 import { apiFetch } from "@/lib/api";
+import { Icon } from "@/components/icon";
 
 const loadImg = (src: string): Promise<HTMLImageElement> =>
   new Promise((res, rej) => { const im = new Image(); im.crossOrigin = "anonymous"; /* โลโก้จาก /api/r2-image ถูกส่งต่อไป erp-img (คนละโดเมน) — ไม่ใส่ = โลโก้กลาง QR หาย */ im.onload = () => res(im); im.onerror = rej; im.src = src; });
@@ -96,6 +97,26 @@ function Label({ it, opts, codeH, font, qr }: { it: PrintItem; opts: PrintOpts; 
         {opts.showPrice && it.price != null && it.price > 0 && (
           <div style={{ fontSize: `${sz.fontPrice}pt`, fontWeight: 700 }}>{Number(it.price).toLocaleString("th-TH")} บาท</div>
         )}
+      </div>
+    );
+  }
+
+  // ดวงที่มีรูป/ไอคอน (บัตรพนักงาน · บาร์โค้ดงานเหมา) — รูปซ้าย ชื่อใหญ่ + บาร์โค้ดขวา
+  if (it.image || it.icon) {
+    return (
+      <div style={{ border: opts.showBorder ? "0.4px dashed #dcdcdc" : "none", display: "flex", alignItems: "center", gap: "2.5mm", overflow: "hidden", padding: "2mm", boxSizing: "border-box" }}>
+        <div style={{ flex: "0 0 auto", width: "24mm", height: "24mm", display: "flex", alignItems: "center", justifyContent: "center", borderRadius: "3mm", overflow: "hidden", background: "#f1f5f9" }}>
+          {it.image ? <img src={it.image} alt="" crossOrigin="anonymous" style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : <Icon value={it.icon ?? "i:list-check"} size={72} />}
+        </div>
+        <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: "0.8mm" }}>
+          {opts.showName && <div style={{ fontSize: `${Math.max(12, sz.fontName * 2)}pt`, fontWeight: 800, lineHeight: 1.1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{it.name}</div>}
+          {it.sub && <div style={{ fontSize: `${Math.max(7, sz.fontName)}pt`, color: "#475569", lineHeight: 1.15, overflow: "hidden", maxHeight: "2.4em" }}>{it.sub}</div>}
+          <div style={{ display: "flex", alignItems: "center", gap: "1.5mm" }}>
+            {opts.showBarcode && <Barcode value={it.barcode || it.code} heightMm={sz.barcodeH} color={opts.codeColor} format={fmt} />}
+            {opts.showQR && qr && <img src={qr} alt="" style={{ height: `${sz.qr}mm`, width: `${sz.qr}mm` }} />}
+          </div>
+          {opts.showCode && <div style={{ fontFamily: "monospace", fontWeight: 700, fontSize: `${sz.fontCode}pt` }}>{it.barcode || it.code}</div>}
+        </div>
       </div>
     );
   }

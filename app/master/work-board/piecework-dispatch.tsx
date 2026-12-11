@@ -30,13 +30,14 @@ import { SeatPersonPicker, PersonAvatar } from "@/components/seat-map";
 import { parseScanned } from "@/lib/scan-code";
 import { PwJobPicker, PW_FALLBACK_ICON, type PwBomJob } from "./pw-job-picker";
 import { ScrollTabs } from "@/components/scroll-tabs";
+import { PwRateBadge } from "./pw-ui";
 import { PwColorSplit } from "./pw-color-split";
-import { PwDeskBoard } from "./pw-desk-board";
 import { PwConfirmQueue, PwRateQueue } from "./pw-review-queues";
 import { apiFetch } from "@/lib/api";
 import { bkkDate } from "@/lib/mo-sales-match";
 import { pwDupLines, pwJobKey, pwJobStates, pwPersonTotals, pwRestLine, pwValidate, type PwLine } from "@/lib/piecework-dispatch";
-import type { PwJob, PwMoInfo, PwRateHit, PwRow } from "@/app/api/mo/piecework/batch/route";
+import { pwClassifyScan } from "@/lib/piecework-scan";
+import type { PwJob, PwJobSet, PwMoInfo, PwRateHit, PwRow } from "@/app/api/mo/piecework/batch/route";
 
 type Person = { id: string; name: string; nickname?: string | null; code?: string | null; department_id?: string | null; photo?: string | null };
 /** factor = ตัวคูณที่โชว์บนช่องจำนวน (ป้าย ×2) — ใช้บนจอเท่านั้น ไม่ส่งไปบันทึก */
@@ -71,15 +72,24 @@ export function PieceworkDispatch({ open, onClose, moNos, craftsmen, departments
   const [personFor, setPersonFor] = useState<{ moNo: string; key: string | null } | null>(null);
   const [busyCounts, setBusyCounts] = useState<Record<string, number>>({});
   const [flash, setFlash] = useState<string | null>(null);
-  const [tab, setTab] = useState<PwTab>(startTab);
+  // รอบ 4: "ตารางการ์ด" + "แจกตามสี" รวมเป็นแท็บเดียว "จ่ายงาน" (สลับ ทีละใบ / ตามสี) · "รายโต๊ะ" เอาออก (โค้ด pw-desk-board เก็บไว้)
+  const normTab = (k: PwTab): PwTab => (k === "color" || k === "desk" ? "send" : k);
+  const [tab, setTab] = useState<PwTab>(normTab(startTab));
+  const [sendMode, setSendModeState] = useState<"one" | "color">(() => {
+    if (startTab === "color") return "color";
+    try { return localStorage.getItem("erp-pw-send-mode") === "color" ? "color" : "one"; } catch { return "one"; }
+  });
+  const setSendMode = (m: "one" | "color") => { setSendModeState(m); try { localStorage.setItem("erp-pw-send-mode", m); } catch { /* ignore */ } };
   const [qCounts, setQCounts] = useState<{ confirm: number; rate: number }>({ confirm: 0, rate: 0 });
-  const [deskKey, setDeskKey] = useState(0);
   const loadCounts = useCallback(() => { apiFetch("/api/mo/piecework/batch?queue_counts=1").then((r) => r.json()).then((j) => { if (j?.data) setQCounts(j.data); }).catch(() => {}); }, []);
   useEffect(() => { if (open) loadCounts(); }, [open, tab, loadCounts]);
   // ── แท็บจ่าย
   const [picked, setPicked] = useState<string[]>([]);
   const [info, setInfo] = useState<Record<string, PwMoInfo>>({});
   const [jobs, setJobs] = useState<PwJob[]>([]);
+  const [jobSets, setJobSets] = useState<PwJobSet[]>([]);
+  const [lastMo, setLastMo] = useState<string | null>(null);   // ใบล่าสุดที่สแกน — ยิงบาร์โค้ดงาน/บัตรพนักงานต่อ = ลงใบนี้
+  const [pendingKeys, setPendingKeys] = useState<string[]>([]); // แถวที่ยิงงานแล้ว รอยิงบัตรพนักงาน
   const [lines, setLines] = useState<Line[]>([]);
   const [date, setDate] = useState(today());
   const [saveBom, setSaveBom] = useState(true);
@@ -100,7 +110,7 @@ export function PieceworkDispatch({ open, onClose, moNos, craftsmen, departments
   // เปิดใหม่ = เริ่มชุดใหม่จากใบที่ติ๊กมา
   useEffect(() => {
     if (!open) return;
-    setTab(startTab); setPicked([...new Set(moNos)]); setLines([]); setInfo({}); setResult(null); setShowErr(false);
+    setTab(normTab(startTab)); if (startTab === "color") setSendModeState("color"); setPicked([...new Set(moNos)]); setLines([]); setInfo({}); setResult(null); setShowErr(false);
     setDate(today()); setBatchId(newId()); setOpenRows(null); setRecvSel(new Set()); setRecvQty({});
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -113,7 +123,7 @@ export function PieceworkDispatch({ open, onClose, moNos, craftsmen, departments
     apiFetch("/api/mo/piecework/batch?open_counts=1").then((r) => r.json()).then((j) => { if (j?.data) setBusyCounts(j.data); }).catch(() => {});
   }, [personFor]);
   const reloadJobs = useCallback(() => {
-    apiFetch("/api/mo/piecework/batch?mo_nos=").then((r) => r.json()).then((j) => { if (Array.isArray(j?.jobs)) setJobs(j.jobs); }).catch(() => {});
+    apiFetch("/api/mo/piecework/batch?mo_nos=").then((r) => r.json()).then((j) => { if (Array.isArray(j?.jobs)) setJobs(j.jobs); if (Array.isArray(j?.sets)) setJobSets(j.sets); }).catch(() => {});
   }, []);
   useEffect(() => { if (open && !jobs.length) reloadJobs(); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   // ยิง/สแกนใบสั่งผลิต → เพิ่มการ์ด · ซ้ำ = เลื่อนไปการ์ดเดิม
@@ -122,6 +132,7 @@ export function PieceworkDispatch({ open, onClose, moNos, craftsmen, departments
     const code = p.kind === "mo" && !p.byId ? p.code.toUpperCase() : /^MO-/i.test(raw.trim()) ? raw.trim().toUpperCase() : null;
     if (!code) { toast.error(p.kind !== "unknown" && p.kind !== "mo" ? t("รหัสนี้ไม่ใช่ใบสั่งผลิต", "That code isn't a production order") : p.byId ? t("ใบรุ่นเก่า — ใช้ \"เลือกจากรายการ\" แทน", "Old-style code — use \"Pick from list\" instead") : t("อ่านเลขใบสั่งผลิตไม่ออก", "Couldn't read a production order number")); return; }
     setPicked((ps) => (ps.includes(code) ? ps : [...ps, code]));
+    setLastMo(code); setPendingKeys([]);
     setFlash(code);
     setTimeout(() => document.getElementById(`pw-card-${code}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 120);
     setTimeout(() => setFlash((f) => (f === code ? null : f)), 1800);
@@ -169,7 +180,7 @@ export function PieceworkDispatch({ open, onClose, moNos, craftsmen, departments
     const jk = pwJobKey(j.id.startsWith("new:") ? null : j.id, j.name);
     const others = all.filter((x) => x.key !== l.key && x.mo_no === l.mo_no && pwJobKey(x.job_id, x.job_name) === jk).reduce((a, x) => a + x.qty, 0);
     const before = m ? pwJobStates(m.qty, [], m.existing).find((s) => s.key === jk)?.before ?? 0 : 0;
-    return { job_id: j.id.startsWith("new:") ? null : j.id, job_name: j.name, rate: t?.rate ?? j.default_rate, qty_per: qtyPer, factor: qtyPer, qty: Math.max(0, (m?.qty ?? 0) * qtyPer - before - others) };
+    return { job_id: j.id.startsWith("new:") ? null : j.id, job_name: j.name, rate: t && t.rate > 0 ? t.rate : 0, from_bom: !!(t && t.rate > 0), qty_per: qtyPer, factor: qtyPer, qty: Math.max(0, (m?.qty ?? 0) * qtyPer - before - others) };
   };
   const setJob = (l: Line, jobId: string) => { const p = jobFields(l, jobId, lines); if (p) patch(l.key, p); };
   const addTmpJob = (nm: string) => setJobs((js) => (js.some((x) => x.name === nm) ? js : [...js, { id: `new:${nm}`, name: nm, default_rate: 0, is_detail: false }]));
@@ -186,6 +197,32 @@ export function PieceworkDispatch({ open, onClose, moNos, craftsmen, departments
   };
   const draftPerson = (moNo: string, id: string) => { const p = craftsmen.find((x) => x.id === id); if (p) setLines((ls) => [...ls, { ...draftBase(moNo), assignee_id: p.id, assignee_name: personLabel(p) }]); };
   const setPerson = (l: Line, id: string) => { const p = craftsmen.find((x) => x.id === id); if (p) patch(l.key, { assignee_id: p.id, assignee_name: personLabel(p) }); };
+  // ช่องสแกนเดียว (รอบ 4): ใบสั่งผลิต · บาร์โค้ดงาน PJ- · ชุดงาน PJS- · บัตรพนักงาน — ยิงงานแล้วยิงบัตร = เติมคนให้แถวนั้น
+  const onScan = (raw: string) => {
+    const hit = pwClassifyScan(raw, { jobs, sets: jobSets, people: craftsmen });
+    if (hit.kind === "mo" || hit.kind === "unknown") { onScanMo(raw); return; }
+    const moNo = lastMo && picked.includes(lastMo) ? lastMo : picked[picked.length - 1];
+    if (!moNo || !info[moNo]) { toast.error(t("สแกนใบสั่งผลิตก่อน แล้วค่อยยิงงาน/บัตรพนักงาน", "Scan a production order first, then the job or staff card")); return; }
+    if (hit.kind === "job" || hit.kind === "set") {
+      const ids = hit.kind === "job" ? [hit.id] : (jobSets.find((x) => x.id === hit.id)?.job_ids ?? []).filter((id) => jobs.some((j) => j.id === id));
+      const keys: string[] = []; let next = [...lines];
+      for (const id of ids) {
+        const j = jobs.find((x) => x.id === id)!;
+        const free = next.find((l) => l.mo_no === moNo && !l.assignee_name && pwJobKey(l.job_id, l.job_name) === pwJobKey(j.id, j.name) && !keys.includes(l.key));
+        if (free) { keys.push(free.key); continue; }
+        const b = draftBase(moNo), p = jobFields(b, id, next); if (!p) continue;
+        const nl = { ...b, ...p }; next = [...next, nl]; keys.push(nl.key);
+      }
+      setLines(next); setPendingKeys(keys); setFlash(moNo); setTimeout(() => setFlash((x) => (x === moNo ? null : x)), 1200);
+      toast.success(t(`เพิ่มงาน ${ids.length} ขั้น — ยิงบัตรพนักงานต่อ`, `Added ${ids.length} step(s) — now scan the staff card`));
+      return;
+    }
+    const p = craftsmen.find((x) => x.id === hit.id); if (!p) return;
+    const targets = pendingKeys.filter((k) => lines.some((l) => l.key === k));
+    if (targets.length) { setLines((ls) => ls.map((l) => (targets.includes(l.key) ? { ...l, assignee_id: p.id, assignee_name: personLabel(p) } : l))); setPendingKeys([]); }
+    else draftPerson(moNo, p.id);
+    toast.success(t(`ใส่ชื่อ ${personLabel(p)} แล้ว`, `Set ${personLabel(p)}`));
+  };
   const setQtyPer = (moNo: string, jobKey: string, v: number) => setLines((ls) => ls.map((l) => (l.mo_no === moNo && pwJobKey(l.job_id, l.job_name) === jobKey ? { ...l, qty_per: v } : l)));
   const split = (l: Line) => setLines((ls) => [...ls, { ...pwRestLine(l, jobLeft(l.mo_no, l.job_id, l.job_name), newId()), wo_id: l.wo_id }]);
   // ใส่ทุกใบตามใบแรก: งาน + คน + ชิ้นต่อใบ ของใบแรก → ใบอื่นที่ยังว่าง (ต่องาน = ชิ้นต่อใบ × จำนวนสั่งของใบนั้น · แบ่งคนตามสัดส่วนเดิม)
@@ -229,7 +266,7 @@ export function PieceworkDispatch({ open, onClose, moNos, craftsmen, departments
     setBusy(true);
     try {
       const body = { batch_id: batchId, date, save_bom: saveBom, bom_scope: family ? "parent" : "sku",
-        lines };
+        lines: lines.map((l) => ({ ...l, needs_rate: !(Number(l.rate) > 0) })) };
       const r = await apiFetch("/api/mo/piecework/batch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const j = await r.json();
       if (!r.ok || j.error) throw new Error(j.error || "จ่ายงานเหมาไม่สำเร็จ");
@@ -277,7 +314,7 @@ export function PieceworkDispatch({ open, onClose, moNos, craftsmen, departments
     finally { setBusy(false); }
   };
 
-  const footer = tab === "color" || tab === "desk" || tab === "confirm" || tab === "rate" ? undefined : tab === "send" ? (result ? undefined : (
+  const footer = (tab === "send" && sendMode === "color") || tab === "confirm" || tab === "rate" ? undefined : tab === "send" ? (result ? undefined : (
     <div className="flex flex-wrap items-center gap-2">
       {lines.some((l) => !l.assignee_name) && <span className="rounded-full bg-amber-50 px-2.5 py-1 text-[12px] font-medium text-amber-700">ยังไม่เลือกคน {lines.filter((l) => !l.assignee_name).length} แถว</span>}
       <div className="flex-1" />
@@ -304,30 +341,32 @@ export function PieceworkDispatch({ open, onClose, moNos, craftsmen, departments
     </div>
   );
 
-  const description = tab === "color" ? t("เลือกงาน 1 อย่าง + ใบสั่งผลิตหลายสีของรุ่นเดียวกัน แล้วแจกจำนวนให้แต่ละคน (คละสีได้)", "Pick one job and the model's orders (one per colour), then split quantities per person")
-    : tab === "desk" ? t("ดูงานค้างตามโต๊ะ · เพิ่มงานให้โต๊ะทีละตัว · ลากงานไปวางที่คนอื่น = ย้ายคน", "Open jobs by table · add jobs one at a time · drag a job onto someone else to move it")
+  const description = tab === "send" && sendMode === "color" ? t("เลือกงาน 1 อย่าง + ใบสั่งผลิตหลายสีของรุ่นเดียวกัน แล้วแจกจำนวนให้แต่ละคน (คละสีได้)", "Pick one job and the model's orders (one per colour), then split quantities per person")
     : tab === "confirm" ? t("งานที่พนักงานจ่ายเองจากจุดจ่ายงาน/ใบจดงาน — ยืนยัน แก้ หรือปัดตก", "Jobs staff dispatched themselves — confirm, edit or reject")
     : tab === "rate" ? t("งานที่ยังไม่มีราคา — ใส่ราคาแล้วถึงนับค่าแรง", "Jobs without a rate — wages count once a rate is set")
     : tab === "send" ? "เลือกใบงานก่อน แล้วใส่งานเหมา + คนรับ — 1 แถว = งาน 1 อย่าง × คน 1 คน (งานเดียวแบ่งหลายคนได้)" : "งานเหมาที่ยังไม่รับคืน แยกตามคน — ใส่ชิ้นที่รับคืนแล้วกดเสร็จ (เข้าสรุปค่าแรงรายเดือน)";
   const body = (
       <div className="space-y-3">
         <ScrollTabs activeKey={tab} onChange={(k) => setTab(k as PwTab)} ariaLabel={t("แบบจ่ายงานเหมา", "Dispatch modes")} items={[
-          { key: "send", label: t("ตารางการ์ด", "Card table") },
-          { key: "color", label: t("แจกตามสี", "Split by colour") },
-          { key: "desk", label: t("รายโต๊ะ", "By table") },
+          { key: "send", label: t("จ่ายงาน", "Dispatch") },
           { key: "recv", label: t("รับงานคืน", "Receive back"), count: openRows?.length },
           { key: "confirm", label: t("รอยืนยัน", "To confirm"), count: qCounts.confirm || undefined },
           { key: "rate", label: t("รอใส่ราคา", "Awaiting rate"), count: qCounts.rate || undefined },
         ]} />
+        {tab === "send" && !result && (
+          <ScrollTabs activeKey={sendMode} onChange={(k) => setSendMode(k === "color" ? "color" : "one")} ariaLabel={t("วิธีจ่าย", "How to dispatch")} items={[
+            { key: "one", label: t("ทีละใบ", "One order at a time"), icon: "i:layout-list" },
+            { key: "color", label: t("ตามสี", "Split by colour"), icon: "i:palette" },
+          ]} />
+        )}
 
-        {tab === "color" ? <PwColorSplit craftsmen={craftsmen} departments={departments} jobs={jobs} canEdit={canEdit} canSetupJobs={canSetupJobs} onJobsChanged={reloadJobs} onDone={() => { onDone?.(); loadCounts(); }} />
-        : tab === "desk" ? <PwDeskBoard craftsmen={craftsmen} departments={departments} jobs={jobs} canEdit={canEdit} canSetupJobs={canSetupJobs} onJobsChanged={reloadJobs} refreshKey={deskKey} />
-        : tab === "confirm" ? <PwConfirmQueue craftsmen={craftsmen} departments={departments} canEdit={canEdit} canSetup={canSetupJobs} onChanged={() => { loadCounts(); setDeskKey((k) => k + 1); setOpenRows(null); onDone?.(); }} />
+        {tab === "send" && sendMode === "color" ? <PwColorSplit craftsmen={craftsmen} departments={departments} jobs={jobs} canEdit={canEdit} canSetupJobs={canSetupJobs} onJobsChanged={reloadJobs} onDone={() => { onDone?.(); loadCounts(); }} />
+        : tab === "confirm" ? <PwConfirmQueue craftsmen={craftsmen} departments={departments} canEdit={canEdit} canSetup={canSetupJobs} onChanged={() => { loadCounts(); setOpenRows(null); onDone?.(); }} />
         : tab === "rate" ? <PwRateQueue canEdit={canEdit} onChanged={loadCounts} />
         : tab === "send" ? (result ? (
           <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-6 text-center">
             <div className="text-lg font-semibold text-emerald-800">จ่ายงานเหมาแล้ว {result.count} รายการ</div>
-            <div className="mt-1 text-sm text-emerald-700">{result.bom_updated ? `บันทึกเข้า BOM ${result.bom_updated} สูตร · ` : ""}ดูได้ในแท็บ "งานเหมา" ของใบงาน และแท็บ "รับงานคืน"</div>
+            <div className="mt-1 text-sm text-emerald-700">{result.bom_updated ? `บันทึกเข้า BOM ${result.bom_updated} สูตร · ` : ""}ดูได้ในแท็บ &ldquo;งานเหมา&rdquo; ของใบงาน และแท็บ &ldquo;รับงานคืน&rdquo;</div>
             <div className="mt-4 flex flex-wrap justify-center gap-2">
               <a href={`/print/piecework?batch=${encodeURIComponent(result.batch_id)}`} target="_blank" rel="noreferrer" className={`${btn} border-blue-600 bg-blue-600 font-medium text-white no-underline hover:bg-blue-700`}><Icon name="print" /> พิมพ์ใบจ่ายงานเหมา</a>
               <button type="button" onClick={resetBatch} className={`${btn} border-slate-200 bg-white text-slate-700 hover:bg-slate-50`}><Icon name="add" /> จ่ายชุดใหม่</button>
@@ -340,7 +379,7 @@ export function PieceworkDispatch({ open, onClose, moNos, craftsmen, departments
             <div className="rounded-xl border border-violet-200 bg-violet-50/40 p-2.5">
               <div className="flex flex-wrap items-start gap-2">
                 <div className="min-w-[16rem] flex-1">
-                  <ScanInput compact onScan={onScanMo} placeholder={t("ยิง/สแกนใบสั่งผลิต หรือพิมพ์เลข MO แล้วกด Enter", "Scan a production order or type the MO number, then Enter")} paused={pickOpen || !!jobFor || !!personFor} />
+                  <ScanInput compact onScan={onScan} placeholder={t("ยิงใบสั่งผลิต → บาร์โค้ดงาน → บัตรพนักงาน (หรือพิมพ์เลข MO แล้ว Enter)", "Scan the order → job barcode → staff card (or type the MO number, then Enter)")} paused={pickOpen || !!jobFor || !!personFor} />
                 </div>
                 <button type="button" onClick={() => setPickOpen(true)} className={`${btn} border-violet-300 bg-white text-violet-700 hover:bg-violet-50`}><Icon value="i:list-check" size={15} /> {t("เลือกจากรายการ", "Pick from list")}</button>
               </div>
@@ -407,7 +446,10 @@ export function PieceworkDispatch({ open, onClose, moNos, craftsmen, departments
                                   </button>
                                   <div className="col-span-2 flex flex-wrap items-center gap-2 md:contents">
                                     <QtyStepper quick value={l.qty} onChange={(v) => patch(l.key, { qty: v })} factor={l.factor ?? 1} onFactor={(f) => patch(l.key, { factor: f })} invalid={bad && !(l.qty > 0)} ariaLabel={t("จำนวนชิ้น", "Pieces")} />
-                                    <RateCell line={l} job={job} onChange={(v) => patch(l.key, { rate: v })} />
+                                    <div className="flex flex-col items-start gap-0.5">
+                                      <RateCell line={l} job={job} onChange={(v) => patch(l.key, { rate: v })} />
+                                      <PwRateBadge rate={l.rate} fromBom={l.from_bom} />
+                                    </div>
                                     <span className="ml-auto text-right text-sm font-semibold tabular-nums text-slate-700 md:ml-0">฿{fmt(l.qty * l.rate)}</span>
                                     <button type="button" onClick={() => removeLine(l.key)} aria-label={t("ลบแถว", "Delete row")} className="h-8 w-8 shrink-0 rounded text-slate-300 hover:bg-rose-50 hover:text-rose-600"><Icon name="delete" /></button>
                                   </div>

@@ -65,10 +65,10 @@ export const WORKFLOWS: WorkflowDef[] = [
   {
     key: "piecework",
     label: "จ่ายงานเหมา / ค่าแรงชิ้นงาน",
-    flow: "จ่ายงานเหมา (ตารางการ์ด/แจกตามสี/รายโต๊ะ · หรือพนักงานจ่ายเองที่จุดจ่ายงาน → รอหัวหน้ายืนยัน) → รับคืนชิ้นงาน → มีราคาแล้ว → คิดค่าเหมา",
-    ruleFiles: ["lib/piecework-dispatch.ts"],
+    flow: "จ่ายงานเหมา (แท็บจ่ายงาน ทีละใบ/ตามสี · หรือพนักงานสแกนเองที่จุดจ่ายงาน ใบงาน→บาร์โค้ดงาน→บัตร→จำนวน → รอหัวหน้ายืนยัน · ราคาจาก BOM เท่านั้น ไม่มี = รอใส่ราคา) → รับคืนชิ้นงาน → มีราคาแล้ว → คิดค่าเหมา",
+    ruleFiles: ["lib/piecework-dispatch.ts", "lib/piecework-scan.ts"],
     gates: ["app/api/mo/piecework/route.ts", "app/api/mo/piecework/batch/route.ts", "app/api/station/route.ts", "app/api/mo/labor-summary/route.ts"],
-    tables: ["mo_piecework", "bom_piecework_lines", "erp_dispatch_stations"],
+    tables: ["mo_piecework", "bom_piecework_lines", "erp_dispatch_stations", "piecework_job_sets"],
     signals: ["done_qty", "status:awaiting_confirm", "needs_rate"],
     logicIds: ["LOG-LABOR-0001"],
   },

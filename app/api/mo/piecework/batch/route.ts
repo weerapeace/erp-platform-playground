@@ -21,6 +21,7 @@ import { guardApi } from "@/lib/api-auth";
 import { writeAudit } from "@/lib/audit";
 import { SKU_COVER_SELECT, coverUrl, resolveSkuCover } from "@/lib/sku-cover";
 import { pwDonePlan, pwDupLines, pwJobKey, pwOverIds, pwValidate, type PwDoneItem, type PwLine } from "@/lib/piecework-dispatch";
+import { pwNextCode } from "@/lib/piecework-scan";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -49,7 +50,9 @@ export type PwRow = {
   done_at: string | null; batch_id: string | null; created_at: string; needs_rate?: boolean; source?: string;
   product_sku?: string | null; product_name?: string | null; image_url?: string | null; mo_qty?: number;
 };
-export type PwJob = { id: string; name: string; default_rate: number; is_detail: boolean; name_en?: string | null; icon?: string | null; default_multiplier?: number };
+export type PwJob = { id: string; name: string; default_rate: number; is_detail: boolean; name_en?: string | null; icon?: string | null; default_multiplier?: number; code?: string | null };
+/** ชุดงาน (หลายขั้น สแกนบาร์โค้ดเดียว PJS-xxx) */
+export type PwJobSet = { id: string; code: string; name: string; name_en: string | null; job_ids: string[] };
 export type PwRateHit = { id: string; rate: number; mo_no: string; product_sku: string | null; assignee_name: string | null; date: string };
 
 const toRow = (r: Row): PwRow => ({
@@ -177,10 +180,14 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
   // ── ข้อมูลตั้งต้นต่อใบสั่งผลิต
   const moNos = [...new Set((sp.get("mo_nos") ?? "").split(",").map((s) => s.trim()).filter(Boolean))].slice(0, 200);
-  const { data: jobsRaw } = await admin.from("piecework_jobs").select("id, name, name_en, icon, default_multiplier, default_rate, is_detail").eq("is_active", true).order("sort_order").order("name");
+  const { data: jobsRaw } = await admin.from("piecework_jobs").select("id, name, name_en, icon, default_multiplier, default_rate, is_detail, code").eq("is_active", true).order("sort_order").order("name");
   const jobs: PwJob[] = ((jobsRaw ?? []) as Row[]).map((j) => ({ id: String(j.id), name: String(j.name ?? ""), default_rate: num(j.default_rate), is_detail: !!j.is_detail,
-    name_en: (j.name_en as string) ?? null, icon: (j.icon as string) ?? null, default_multiplier: num(j.default_multiplier, 1) || 1 }));
-  if (!moNos.length) return NextResponse.json({ data: [], jobs, error: null });
+    name_en: (j.name_en as string) ?? null, icon: (j.icon as string) ?? null, default_multiplier: num(j.default_multiplier, 1) || 1, code: (j.code as string) ?? null }));
+  if (!moNos.length) {
+    const { data: setsRaw } = await admin.from("piecework_job_sets").select("id, code, name, name_en, job_ids").eq("is_active", true).order("sort_order").order("code");
+    const sets: PwJobSet[] = ((setsRaw ?? []) as Row[]).map((s) => ({ id: String(s.id), code: String(s.code), name: String(s.name ?? ""), name_en: (s.name_en as string) ?? null, job_ids: ((s.job_ids as string[]) ?? []).map(String) }));
+    return NextResponse.json({ data: [], jobs, sets, error: null });
+  }
 
   const { data: mosRaw } = await admin.from("manufacturing_orders").select("id, mo_no, qty, status, product_sku, product_name, bom_code").in("mo_no", moNos);
   const mos = (mosRaw ?? []) as Row[];
@@ -268,7 +275,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     if (isUuid(l.job_id)) { jobIdOf.set(k, l.job_id); continue; }
     const { data: found } = await admin.from("piecework_jobs").select("id").ilike("name", l.job_name).eq("is_active", true).limit(1).maybeSingle();
     if (found?.id) { jobIdOf.set(k, String(found.id)); continue; }
-    const { data: ins, error } = await admin.from("piecework_jobs").insert({ name: l.job_name, default_rate: l.rate, is_active: true, sort_order: 999 }).select("id").single();
+    const { data: codeRows } = await admin.from("piecework_jobs").select("code").not("code", "is", null);
+    const { data: ins, error } = await admin.from("piecework_jobs").insert({ name: l.job_name, code: pwNextCode(((codeRows ?? []) as Row[]).map((r) => (r.code as string) ?? null), "PJ"), default_rate: l.rate, is_active: true, sort_order: 999 }).select("id").single();
     if (error) return NextResponse.json({ error: `เพิ่มงานเหมา "${l.job_name}" ไม่สำเร็จ` }, { status: 400 });
     jobIdOf.set(k, String(ins.id));
     await writeAudit(admin, { action: "create", entityType: "piecework_jobs", entityId: String(ins.id), ...actor, metadata: { name: l.job_name, default_rate: l.rate, via: "piecework_dispatch" } });

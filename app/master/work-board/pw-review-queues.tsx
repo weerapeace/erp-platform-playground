@@ -18,6 +18,7 @@ import { SaveButton } from "@/components/save-button";
 import { useSelectMode, SelectModeBar } from "@/components/select-mode";
 import { SeatPersonPicker } from "@/components/seat-map";
 import { apiFetch } from "@/lib/api";
+import { openPieceworkLabels } from "@/lib/piecework-labels";
 import type { PwRow } from "@/app/api/mo/piecework/batch/route";
 import { pwBtn as btn, pwFmt as fmt, pwPersonLabel, type PwPerson } from "./pw-ui";
 
@@ -37,7 +38,7 @@ export function PwConfirmQueue({ craftsmen, departments, canEdit, canSetup, onCh
   const [edits, setEdits] = useState<Record<string, Edit>>({});
   const [personFor, setPersonFor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [stations, setStations] = useState(false);
+  const [stations, setStations] = useState(false); const [cards, setCards] = useState(false);
   const load = useCallback(async () => {
     try { const j = await apiFetch("/api/mo/piecework/batch?queue=confirm").then((r) => r.json()); setRows((j.data ?? []) as PwRow[]); setOver(new Set(j.over ?? [])); setSel(new Set()); setEdits({}); }
     catch { setRows([]); toast.error(t("โหลดคิวไม่สำเร็จ", "Couldn't load the queue")); }
@@ -68,6 +69,8 @@ export function PwConfirmQueue({ craftsmen, departments, canEdit, canSetup, onCh
         <span className="text-sm text-slate-600">{t("งานที่พนักงานจ่ายเอง — ยืนยันแล้วถึงเป็นงานจ่ายจริง (ยังไม่นับค่าแรงจนยืนยัน)", "Self-dispatched jobs — they become real dispatches once confirmed (no wages until then)")}</span>
         <div className="flex-1" />
         <a href="/print/piecework-slip" target="_blank" rel="noreferrer" className={`${btn} h-8 border-slate-200 bg-white text-slate-600 no-underline`}><Icon value="i:printer" size={14} /> {t("พิมพ์ใบจดงาน", "Print job slips")}</a>
+        <button type="button" onClick={() => setCards(true)} className={`${btn} h-8 border-slate-200 bg-white text-slate-600`}><Icon value="i:id-badge-2" size={14} /> {t("พิมพ์บัตรพนักงาน", "Print staff cards")}</button>
+        <a href="/master/piecework-jobs" className={`${btn} h-8 border-slate-200 bg-white text-slate-600 no-underline`}><Icon value="i:barcode" size={14} /> {t("บาร์โค้ดงาน / ชุดงาน", "Job / set barcodes")}</a>
         {canSetup && <button type="button" onClick={() => setStations(true)} className={`${btn} h-8 border-slate-200 bg-white text-slate-600`}><Icon value="i:device-tablet" size={14} /> {t("เครื่องจุดจ่ายงาน", "Dispatch stations")}</button>}
         <button type="button" onClick={() => void load()} className={`${btn} h-8 border-slate-200 bg-white text-slate-600`}><Icon name="refresh" /> {t("โหลดใหม่", "Reload")}</button>
       </div>
@@ -100,6 +103,7 @@ export function PwConfirmQueue({ craftsmen, departments, canEdit, canSetup, onCh
       <SeatPersonPicker open={!!personFor} onClose={() => setPersonFor(null)} people={craftsmen} departments={departments} canArrange={canSetup} title={t("เปลี่ยนคนรับงาน", "Change person")}
         onPick={(p) => { if (personFor) setEdit(personFor, { assignee_id: p.id, assignee_name: p.name }); }} />
       {stations && <StationManager onClose={() => setStations(false)} />}
+      {cards && <StaffCardPrint people={craftsmen} departments={departments} onClose={() => setCards(false)} />}
     </div>
   );
 }
@@ -161,6 +165,40 @@ export function PwRateQueue({ canEdit, onChanged }: { canEdit: boolean; onChange
 }
 
 type Station = { id: string; name: string; token_hint: string | null; last_seen_at: string | null; revoked_at: string | null };
+/** พิมพ์บัตรพนักงานมีบาร์โค้ด (รหัสพนักงานเดิม) — รูป + ชื่อเล่น/ชื่อ · ไม่มีข้อมูลส่วนตัว (เงินเดือน/เลขบัตร) · ใช้หน้าพิมพ์ป้ายกลาง */
+function StaffCardPrint({ people, departments, onClose }: { people: PwPerson[]; departments: { id: string; name: string }[]; onClose: () => void }) {
+  const t = useT();
+  const toast = useToast();
+  const [dept, setDept] = useState("");
+  const withCode = useMemo(() => people.filter((p) => p.code), [people]);
+  const list = useMemo(() => withCode.filter((p) => !dept || p.department_id === dept), [withCode, dept]);
+  const [sel, setSel] = useState<Set<string>>(() => new Set(withCode.map((p) => p.id)));
+  const allOn = list.length > 0 && list.every((p) => sel.has(p.id));
+  const toggleAll = () => setSel((s) => { const n = new Set(s); for (const p of list) { if (allOn) n.delete(p.id); else n.add(p.id); } return n; });
+  const print = () => {
+    const ok = openPieceworkLabels(list.filter((p) => sel.has(p.id)).map((p) => ({ code: p.code!, name: pwPersonLabel(p), sub: p.nickname ? p.name : null, image: p.photo ?? null, icon: "i:user" })));
+    if (!ok) toast.error(t("ยังไม่ได้เลือกใคร", "Nobody selected")); else onClose();
+  };
+  return (
+    <ERPModal open onClose={onClose} size="md" title={t("พิมพ์บัตรพนักงาน", "Print staff cards")}
+      description={t("บัตรมีรูป ชื่อ และบาร์โค้ดรหัสพนักงาน — ยิงที่จุดจ่ายงานแทนการแตะหน้า (ไม่มีข้อมูลส่วนตัวบนบัตร)", "Cards show photo, name and the staff-code barcode — scan at the station instead of tapping a face (no personal data)")}
+      footer={<div className="flex w-full items-center gap-2"><span className="text-sm text-slate-500">{t(`เลือก ${list.filter((p) => sel.has(p.id)).length} คน`, `${list.filter((p) => sel.has(p.id)).length} selected`)}</span><div className="flex-1" />
+        <button type="button" onClick={print} className={`${btn} border-violet-600 bg-violet-600 font-medium text-white hover:bg-violet-700`}><Icon name="print" /> {t("พิมพ์", "Print")}</button></div>}>
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <select value={dept} onChange={(e) => setDept(e.target.value)} className="h-9 rounded-lg border border-slate-200 px-2 text-sm"><option value="">{t("ทุกแผนก", "All departments")}</option>{departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}</select>
+        <label className="inline-flex items-center gap-1.5 text-sm text-slate-600"><input type="checkbox" checked={allOn} onChange={toggleAll} /> {t("เลือกทั้งหมดที่เห็น", "Select all shown")}</label>
+      </div>
+      <div className="grid max-h-[55vh] grid-cols-2 gap-1.5 overflow-auto sm:grid-cols-3">{list.map((p) => (
+        <label key={p.id} className={`flex cursor-pointer items-center gap-2 rounded-lg border px-2 py-1.5 text-sm ${sel.has(p.id) ? "border-violet-300 bg-violet-50" : "border-slate-200"}`}>
+          <input type="checkbox" checked={sel.has(p.id)} onChange={() => setSel((s) => { const n = new Set(s); if (n.has(p.id)) n.delete(p.id); else n.add(p.id); return n; })} />
+          <span className="min-w-0"><span className="block truncate font-medium text-slate-800">{pwPersonLabel(p)}</span><span className="block font-mono text-[11px] text-slate-400">{p.code}</span></span>
+        </label>))}
+        {!list.length && <div className="col-span-full py-6 text-center text-sm text-slate-400">{t("ไม่มีพนักงานที่มีรหัส", "No staff with a code")}</div>}
+      </div>
+    </ERPModal>
+  );
+}
+
 /** ผูกเครื่องจุดจ่ายงาน: สร้าง → ได้ลิงก์ครั้งเดียว (เปิดบนแท็บเล็ต/คอมกลางแล้วเครื่องจำเอง) · ยกเลิก/ออกลิงก์ใหม่/ลบ */
 function StationManager({ onClose }: { onClose: () => void }) {
   const t = useT(); const toast = useToast();

@@ -161,7 +161,7 @@ function AddJobModal({ people, jobs, canSetupJobs, onJobsChanged, onClose, onSav
     const tp = mo.tmpl.find((x) => pwJobKey(x.job_id, x.job_name) === pwJobKey(j.id, j.name));
     const per = tp?.qty_per ?? (j.default_multiplier || 1);
     const before = states.find((s) => s.key === pwJobKey(j.id, j.name))?.before ?? 0;
-    setQty(Math.max(0, mo.qty * per - before)); setFactor(per); setRate(tp?.rate ?? (j.default_rate > 0 ? j.default_rate : ""));
+    setQty(Math.max(0, mo.qty * per - before)); setFactor(per); setRate(tp && tp.rate > 0 ? tp.rate : "");
   };
   const person = people.find((p) => p.id === pid);
   const save = async () => {

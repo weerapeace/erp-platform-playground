@@ -21,7 +21,7 @@ import { apiFetch } from "@/lib/api";
 import { pwColorCopy, pwColorLeft, pwColorLines, pwColorPaste, pwColorSplitEven, pwJobKey, type PwColorCol, type PwColorGrid, type PwColorPattern } from "@/lib/piecework-dispatch";
 import type { PwJob, PwMoInfo } from "@/app/api/mo/piecework/batch/route";
 import { PwJobPicker, PW_FALLBACK_ICON } from "./pw-job-picker";
-import { pwBtn as btn, pwFmt as fmt, pwNewId as newId, pwPersonLabel, pwToday, type PwPerson } from "./pw-ui";
+import { pwBtn as btn, pwFmt as fmt, pwNewId as newId, pwPersonLabel, pwToday, type PwPerson, PwRateBadge } from "./pw-ui";
 
 const PATTERN_KEY = "erp-pw-color-pattern";
 
@@ -67,6 +67,15 @@ export function PwColorSplit({ craftsmen, departments, jobs, canEdit, canSetupJo
   }), [moNos, info, job, qtyPerOf]);
   const colorOf = useMemo(() => Object.fromEntries(moNos.map((n) => [n, info[n]?.color || info[n]?.product_sku || n])), [moNos, info]);
   const left = useMemo(() => pwColorLeft(cols, grid), [cols, grid]);
+  // ราคามาจาก BOM ของสินค้าเท่านั้น (รอบ 4) — ใบแรกที่มีงานนี้ในสูตรผลิตพร้อมราคา · ไม่มี = ว่าง → คิวรอใส่ราคา
+  const bomRate = useMemo(() => {
+    if (!job) return null;
+    const k = pwJobKey(job.id, job.name);
+    for (const n of moNos) { const tp = info[n]?.tmpl.find((x) => pwJobKey(x.job_id, x.job_name) === k && x.rate > 0); if (tp) return tp.rate; }
+    return null;
+  }, [job, moNos, info]);
+  const [rateTouched, setRateTouched] = useState(false);
+  useEffect(() => { if (!rateTouched) setRate(bomRate ?? ""); }, [bomRate, rateTouched]);
   const personOf = (id: string) => craftsmen.find((p) => p.id === id);
   const total = Object.values(grid).reduce((a, r) => a + Object.values(r).reduce((x, q) => x + (Number(q) || 0), 0), 0);
 
@@ -116,7 +125,7 @@ export function PwColorSplit({ craftsmen, departments, jobs, canEdit, canSetupJo
     finally { setBusy(false); }
   };
   /** แจกงานต่อ: เก็บใบ + คนไว้ เลือกงานใหม่ (แล้วกดวางการแจกได้) */
-  const nextJob = () => { setResult(null); setGrid({}); setJob(null); setRate(""); setBatchId(newId()); setInfo({}); const keep = moNos; setMoNos([]); setTimeout(() => setMoNos(keep), 0); };
+  const nextJob = () => { setResult(null); setGrid({}); setJob(null); setRate(""); setRateTouched(false); setBatchId(newId()); setInfo({}); const keep = moNos; setMoNos([]); setTimeout(() => setMoNos(keep), 0); };
 
   if (result) return (
     <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-6 text-center">
@@ -135,17 +144,18 @@ export function PwColorSplit({ craftsmen, departments, jobs, canEdit, canSetupJo
       <span className="font-semibold text-slate-800">{job ? t(job.name, job.name_en || job.name) : t("เลือกงานที่จะแจก", "Pick the job to split")}</span>
     </button>
   );
-  const offStd = job && rate !== "" && Math.abs(Number(rate) - job.default_rate) > 0.0001;
+  const offStd = bomRate != null && rate !== "" && Math.abs(Number(rate) - bomRate) > 0.0001;
   return (
     <div className="space-y-3">
       <div className="rounded-xl border border-violet-200 bg-violet-50/40 p-2.5">
         <div className="flex flex-wrap items-center gap-2">
           {jobBtn}
           <label className={`flex h-11 items-center gap-1 rounded-xl border px-2 text-sm ${offStd ? "border-amber-400 bg-amber-50" : "border-slate-200 bg-white"}`}>
-            ฿<input type="number" min={0} step="any" value={rate} placeholder={t("ราคา/ชิ้น", "Rate")} onChange={(e) => setRate(e.target.value === "" ? "" : Math.max(0, Number(e.target.value) || 0))} className="w-20 bg-transparent text-right tabular-nums focus:outline-none" />
+            ฿<input type="number" min={0} step="any" value={rate} placeholder={t("ราคา/ชิ้น", "Rate")} onChange={(e) => { setRateTouched(true); setRate(e.target.value === "" ? "" : Math.max(0, Number(e.target.value) || 0)); }} className="w-20 bg-transparent text-right tabular-nums focus:outline-none" />
             <span className="text-[11px] text-slate-400">{t("/ชิ้น", "/pc")}</span>
           </label>
-          {rate === "" && job && <span className="text-[12px] text-amber-700">{t("ไม่ใส่ราคา = เข้าคิวรอใส่ราคา", "No rate = goes to the awaiting-rate queue")}</span>}
+          {job && <PwRateBadge rate={Number(rate) || 0} fromBom={bomRate != null && !offStd} />}
+          {rate === "" && job && <span className="text-[12px] text-amber-700">{t("งานนี้ไม่อยู่ใน BOM — เข้าคิวรอใส่ราคา", "Not in the BOM — goes to the awaiting-rate queue")}</span>}
           <label className="inline-flex items-center gap-1.5 text-sm text-slate-600">{t("วันที่", "Date")} <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="h-9 rounded-md border border-slate-200 px-2 text-sm" /></label>
         </div>
         <div className="mt-2 flex flex-wrap items-start gap-2">
@@ -223,7 +233,7 @@ export function PwColorSplit({ craftsmen, departments, jobs, canEdit, canSetupJo
         </>
       )}
       <PwJobPicker open={jobOpen} onClose={() => setJobOpen(false)} jobs={jobs} bomJobs={[]} canSetup={canSetupJobs} onJobsChanged={onJobsChanged}
-        onPick={(id) => { const j = jobs.find((x) => x.id === id) ?? null; setJob(j); if (j && rate === "") setRate(j.default_rate > 0 ? j.default_rate : ""); }} />
+        onPick={(id) => { const j = jobs.find((x) => x.id === id) ?? null; setJob(j); setRateTouched(false); }} />
       <SeatPersonPicker open={personOpen} onClose={() => setPersonOpen(false)} people={craftsmen} departments={departments} canArrange={canSetupJobs} title={t("เพิ่มคนเข้าตาราง", "Add a person")}
         onPick={(p) => setPeople((cur) => (cur.includes(p.id) ? cur : [...cur, p.id]))} />
     </div>

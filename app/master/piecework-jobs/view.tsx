@@ -20,13 +20,16 @@ import { useToast } from "@/components/toast";
 import { AccessDenied } from "@/components/auth";
 import { apiFetch } from "@/lib/api";
 import type { PieceworkJobManage, PieceworkRate, PieceworkUsage } from "@/app/api/admin/piecework-jobs/route";
+import { useT } from "@/components/i18n";
+import { openPieceworkLabels } from "@/lib/piecework-labels";
+import { PieceworkJobSetsModal } from "./job-sets";
 
 const fmt = (n: number) => (Math.round(n * 100) / 100).toLocaleString("th-TH", { maximumFractionDigits: 2 });
 const thDate = (s: string | null) => { if (!s) return "—"; const d = new Date(s.length === 10 ? `${s}T00:00:00` : s); return isNaN(d.getTime()) ? "—" : d.toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "2-digit" }); };
 const btn = "inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-sm disabled:opacity-50";
 const input = "h-9 w-full rounded-lg border border-slate-200 px-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-violet-400";
-type Form = { id: string | null; name: string; default_rate: string; is_detail: boolean; note: string; bom_rate: boolean };
-const EMPTY: Form = { id: null, name: "", default_rate: "", is_detail: false, note: "", bom_rate: false };
+type Form = { id: string | null; name: string; code: string; default_rate: string; is_detail: boolean; note: string; bom_rate: boolean };
+const EMPTY: Form = { id: null, name: "", code: "", default_rate: "", is_detail: false, note: "", bom_rate: false };
 
 async function call<T = Record<string, unknown>>(url: string, method: "POST" | "PATCH" | "DELETE" = "POST", body?: unknown): Promise<T> {
   const r = await apiFetch(url, method === "DELETE" ? { method } : { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) });
@@ -38,6 +41,8 @@ async function call<T = Record<string, unknown>>(url: string, method: "POST" | "
 /** เนื้อหาหน้า (page.tsx ครอบ + ส่งสิทธิ์) */
 export function PieceworkJobsView({ canView, canEdit }: { canView: boolean; canEdit: boolean }) {
   const toast = useToast();
+  const t = useT();
+  const [setsOpen, setSetsOpen] = useState(false);
   const [rows, setRows] = useState<PieceworkJobManage[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [form, setForm] = useState<Form | null>(null);
@@ -61,7 +66,7 @@ export function PieceworkJobsView({ canView, canEdit }: { canView: boolean; canE
 
   const cur = form?.id ? rows?.find((r) => r.id === form.id) ?? null : null;
   const open = (r: PieceworkJobManage | null) => {
-    setForm(r ? { id: r.id, name: r.name, default_rate: String(r.default_rate), is_detail: r.is_detail, note: r.note ?? "", bom_rate: false } : { ...EMPTY });
+    setForm(r ? { id: r.id, name: r.name, code: r.code ?? "", default_rate: String(r.default_rate), is_detail: r.is_detail, note: r.note ?? "", bom_rate: false } : { ...EMPTY });
     setTab("hist"); setHist(null); setUsage(null); setMergeTo("");
     if (r) {
       apiFetch(`/api/admin/piecework-jobs?history=${r.id}`).then((x) => x.json()).then((j) => setHist((j.data ?? []) as PieceworkRate[])).catch(() => setHist([]));
@@ -69,7 +74,7 @@ export function PieceworkJobsView({ canView, canEdit }: { canView: boolean; canE
     }
   };
   const rateChanged = !!cur && form != null && form.default_rate.trim() !== "" && Math.abs(Number(form.default_rate) - cur.default_rate) > 0.0001;
-  const dirty = !!form && (!cur ? !!form.name.trim() : form.name !== cur.name || rateChanged || form.is_detail !== cur.is_detail || (form.note || "") !== (cur.note ?? ""));
+  const dirty = !!form && (!cur ? !!form.name.trim() : form.name !== cur.name || form.code.trim().toUpperCase() !== (cur.code ?? "") || rateChanged || form.is_detail !== cur.is_detail || (form.note || "") !== (cur.note ?? ""));
 
   const save = async () => {
     if (!form) return;
@@ -77,15 +82,18 @@ export function PieceworkJobsView({ canView, canEdit }: { canView: boolean; canE
     if (!name) { toast.error("ใส่ชื่องานก่อน"); return; }
     const rate = Number(form.default_rate) || 0;
     if (rate < 0) { toast.error("ราคาติดลบไม่ได้"); return; }
+    const code = form.code.trim().toUpperCase();
+    if (code && !/^PJ-d+$/.test(code)) { toast.error(t("รหัสบาร์โค้ดต้องเป็นแบบ PJ-001", "The barcode code must look like PJ-001")); return; }
+    if (code && rows?.some((r) => r.id !== form.id && (r.code ?? "").toUpperCase() === code)) { toast.error(t(`รหัส ${code} ใช้กับงานอื่นแล้ว`, `${code} is already used by another job`)); return; }
     const dupe = rows?.find((r) => r.id !== form.id && r.is_active && r.name.trim().toLowerCase() === name.toLowerCase());
     if (dupe) { toast.error(`มีงาน "${dupe.name}" อยู่แล้ว — ถ้าเป็นงานเดียวกันใช้ "รวมกับงานอื่น"`); return; }
     setBusy(true);
     try {
       if (form.id) {
-        const j = await call<{ bom_updated?: number }>("/api/admin/piecework-jobs", "PATCH", { id: form.id, name, default_rate: rate, is_detail: form.is_detail, note: form.note, bom_rate: rateChanged && form.bom_rate });
+        const j = await call<{ bom_updated?: number }>("/api/admin/piecework-jobs", "PATCH", { id: form.id, name, code, default_rate: rate, is_detail: form.is_detail, note: form.note, bom_rate: rateChanged && form.bom_rate });
         toast.success(`บันทึก "${name}" แล้ว${j.bom_updated ? ` · เปลี่ยนราคาใน BOM ${j.bom_updated} สูตร` : ""}`);
       } else {
-        await call("/api/admin/piecework-jobs", "POST", { name, default_rate: rate, is_detail: form.is_detail, note: form.note });
+        await call("/api/admin/piecework-jobs", "POST", { name, code, default_rate: rate, is_detail: form.is_detail, note: form.note });
         toast.success(`เพิ่มงานเหมา "${name}" แล้ว`);
       }
       setForm(null); await load();
@@ -143,11 +151,13 @@ export function PieceworkJobsView({ canView, canEdit }: { canView: boolean; canE
         {row.original.note && <div className="truncate text-[11px] text-slate-400">{row.original.note}</div>}
       </div>
     ) },
+    { accessorKey: "code", header: t("รหัสบาร์โค้ด", "Barcode code"), size: 110, cell: ({ getValue }) => <span className="font-mono text-xs text-slate-600">{(getValue() as string | null) ?? "—"}</span> },
     { accessorKey: "default_rate", header: "ราคาตั้งต้น/ชิ้น", size: 120, cell: ({ getValue }) => <span className="font-semibold tabular-nums text-violet-700">฿{fmt(getValue() as number)}</span> },
     { accessorKey: "bom_count", header: "ใช้ใน BOM", size: 100, cell: ({ getValue }) => { const n = getValue() as number; return <span className={`tabular-nums ${n ? "text-slate-700" : "text-slate-300"}`}>{n ? `${fmt(n)} สูตร` : "—"}</span>; } },
     { accessorKey: "dispatch_count", header: "จ่ายไปแล้ว", size: 100, cell: ({ getValue }) => { const n = getValue() as number; return <span className={`tabular-nums ${n ? "text-slate-700" : "text-slate-300"}`}>{n ? `${fmt(n)} ครั้ง` : "—"}</span>; } },
     { accessorKey: "last_rate_at", header: "แก้ราคาล่าสุด", size: 120, cell: ({ getValue }) => <span className="text-xs text-slate-500">{thDate(getValue() as string | null)}</span> },
-  ], []);
+  ], [t]);
+  const printJobs = (list: PieceworkJobManage[]) => { if (!openPieceworkLabels(list.filter((r) => r.is_active && r.code).map((r) => ({ code: r.code!, name: t(r.name, r.name_en || r.name), icon: r.icon })))) toast.error(t("ยังไม่มีงานที่มีรหัสบาร์โค้ด", "No jobs with a barcode code yet")); };
 
   if (!canView) return <AccessDenied />;
   return (
@@ -159,6 +169,8 @@ export function PieceworkJobsView({ canView, canEdit }: { canView: boolean; canE
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <a href="/master/piecework-dispatch" className={`${btn} border-slate-200 bg-white text-slate-600 no-underline hover:bg-slate-50`}><Icon name="truck" /> ไปจ่ายงานเหมา</a>
+          <button type="button" onClick={() => printJobs(rows ?? [])} disabled={!active} className={`${btn} border-slate-200 bg-white text-slate-600 hover:bg-slate-50`}><Icon name="print" /> {t("พิมพ์บาร์โค้ดงาน", "Print job barcodes")}</button>
+          <button type="button" onClick={() => setSetsOpen(true)} className={`${btn} border-slate-200 bg-white text-slate-600 hover:bg-slate-50`}><Icon value="i:stack-2" size={15} /> {t("ชุดงาน", "Job sets")}</button>
           {canEdit && <button type="button" onClick={openOrder} disabled={!active} className={`${btn} border-slate-200 bg-white text-slate-600 hover:bg-slate-50`}><Icon name="sliders" /> จัดลำดับ</button>}
           {canEdit && <button type="button" onClick={() => open(null)} className={`${btn} border-violet-600 bg-violet-600 font-medium text-white hover:bg-violet-700`}><Icon name="add" /> เพิ่มงานเหมา</button>}
         </div>
@@ -188,9 +200,10 @@ export function PieceworkJobsView({ canView, canEdit }: { canView: boolean; canE
         )}>
         {form && (
           <div className="space-y-4">
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-3 sm:grid-cols-4">
               <label className="text-sm text-slate-600 sm:col-span-1">ชื่องาน<input value={form.name} disabled={!canEdit} onChange={(e) => setForm({ ...form, name: e.target.value })} className={input} placeholder="เช่น ยัดนุ่น" autoFocus /></label>
               <label className="text-sm text-slate-600">ราคาตั้งต้น/ชิ้น (บาท)<input type="number" min={0} step="any" value={form.default_rate} disabled={!canEdit} onChange={(e) => setForm({ ...form, default_rate: e.target.value })} className={`${input} text-right`} placeholder="0.25" /></label>
+              <label className="text-sm text-slate-600">{t("รหัสบาร์โค้ด", "Barcode code")}<input value={form.code} disabled={!canEdit} onChange={(e) => setForm({ ...form, code: e.target.value })} className={`${input} font-mono uppercase`} placeholder={t("ว่าง = ตั้งให้อัตโนมัติ (PJ-007)", "Blank = automatic (PJ-007)")} /></label>
               <label className="text-sm text-slate-600">หมายเหตุ<input value={form.note} disabled={!canEdit} onChange={(e) => setForm({ ...form, note: e.target.value })} className={input} placeholder="ไม่บังคับ" /></label>
             </div>
             <label className="inline-flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={form.is_detail} disabled={!canEdit} onChange={(e) => setForm({ ...form, is_detail: e.target.checked })} /> งานละเอียด <span className="text-[12px] text-slate-400">(ป้ายเตือนให้ช่างระวัง)</span></label>
@@ -250,6 +263,7 @@ export function PieceworkJobsView({ canView, canEdit }: { canView: boolean; canE
           ))}
         </div>
       </ERPModal>
+      <PieceworkJobSetsModal open={setsOpen} onClose={() => setSetsOpen(false)} jobs={(rows ?? []).filter((r) => r.is_active)} canEdit={canEdit} />
     </div>
   );
 }
