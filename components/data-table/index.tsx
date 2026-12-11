@@ -25,7 +25,7 @@ import {
   readStoredTableHeight, writeStoredTableHeight, TABLE_HEIGHT_ROW_CHOICES,
 } from "@/lib/table-height";
 import { useVoiceHandler } from "@/components/voice-assistant/page-handlers";
-import { usePageStickyTable } from "./page-sticky";
+import { usePageStickyTable, topChromeBottom } from "./page-sticky";
 import {
   getRowActionStorageKey,
   loadRowActionSettings,
@@ -1516,7 +1516,62 @@ export function DataTable<T extends Record<string, unknown>>({
 
   // ---- stickyMode="page": หัว/แถวรวมค้างตามการเลื่อนทั้งหน้า (page-sticky.ts) + ล็อกคอลัมน์แรกให้เองเมื่อตารางกว้างกว่าจอ ----
   // ทำงานทั้งมุมตารางและมุมการ์ด (มือถือ) — การ์ดไม่มีหัว/แถวรวม แต่แถบเครื่องมือต้องติดใต้แถบเมนูบนสุด ไม่จมหลังแถบเมนู
-  usePageStickyTable(pageSticky, tableScrollRef, dtRootRef, dtToolbarRef);
+  // ---- ความสูง "สูงตามจำนวนแถว" (เลื่อนทั้งหน้า) · เจ้าของเลือกแบบ ก 2026-12-11 ----
+  //   หัวคอลัมน์ค้างใต้แถบแอปบนสุด (ใช้ page-sticky ตัวเดิม) · เลื่อนจนแถบเครื่องมือพ้นจอ → แถบบางที่มีปุ่มเลื่อนหน้า + "ขึ้นบนสุด" โผล่ (fixed)
+  //   แถบนี้วาง/ซ่อนด้วยโค้ดตรง ๆ ต่อเฟรม (ไม่ re-render ทั้งตาราง) · ประกาศก่อน usePageStickyTable → คำนวณก่อน หัวคอลัมน์จึงต่อใต้แถบได้ในเฟรมเดียวกัน
+  const heightAll = !pageSticky && (userHeight ?? normalizeTableHeight(layoutSettings?.table_height))?.mode === "all";
+  const stuckBarRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!heightAll) return;
+    let raf = 0;
+    const apply = () => {
+      raf = 0;
+      const bar = stuckBarRef.current, tb = dtToolbarRef.current, box = tableScrollRef.current;
+      if (!bar || !tb || !box) return;
+      const topC = topChromeBottom();
+      const b = box.getBoundingClientRect();
+      const show = tb.getBoundingClientRect().bottom <= topC + 1 && b.bottom > topC + 120 && b.width > 0;
+      const disp = show ? "flex" : "none";
+      if (bar.style.display !== disp) bar.style.display = disp;
+      if (show) {
+        const t = `${Math.round(topC)}px`, l = `${Math.round(Math.max(0, b.left))}px`, w = `${Math.round(Math.min(b.width, window.innerWidth))}px`;
+        if (bar.style.top !== t) bar.style.top = t;
+        if (bar.style.left !== l) bar.style.left = l;
+        if (bar.style.width !== w) bar.style.width = w;
+      }
+    };
+    const schedule = () => { if (!raf) raf = requestAnimationFrame(apply); };
+    schedule();
+    window.addEventListener("scroll", schedule, { passive: true, capture: true });
+    window.addEventListener("resize", schedule);
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(schedule) : null;
+    if (tableScrollRef.current) ro?.observe(tableScrollRef.current);
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      window.removeEventListener("scroll", schedule, { capture: true });
+      window.removeEventListener("resize", schedule);
+      ro?.disconnect();
+      if (stuckBarRef.current) stuckBarRef.current.style.display = "none";
+    };
+  }, [heightAll, viewMode, loading]);
+  /** เปลี่ยนหน้าแล้ว ถ้าเลื่อนเลยหัวตารางไปแล้ว → พากลับไปหัวตาราง (ใต้แถบเลื่อนหน้าที่ล็อก) */
+  const jumpToTableHead = () => {
+    const el = tableScrollRef.current;
+    if (!heightAll || !el) return;
+    const topC = topChromeBottom();
+    if (el.getBoundingClientRect().top >= topC) return;
+    el.style.scrollMarginTop = `${Math.round(topC + (stuckBarRef.current?.offsetHeight || 40))}px`;
+    el.scrollIntoView({ block: "start" });
+  };
+  /** ขึ้นบนสุด = กลับไปเห็นแท็บมุมมอง + แถบเครื่องมือเต็ม */
+  const jumpToTableTop = () => {
+    const el = dtRootRef.current;
+    if (!el) return;
+    el.style.scrollMarginTop = `${Math.round(topChromeBottom())}px`;
+    el.scrollIntoView({ block: "start", behavior: "smooth" });
+  };
+
+  usePageStickyTable(pageSticky || heightAll, tableScrollRef, dtRootRef, heightAll ? stuckBarRef : dtToolbarRef, { foot: !heightAll });
   useEffect(() => {
     if (!pageSticky || viewMode !== "table" || pinTouchedRef.current || (columnPinning.left?.length ?? 0) > 0) return;
     const el = tableScrollRef.current;
@@ -1656,6 +1711,21 @@ export function DataTable<T extends Record<string, unknown>>({
     }
   };
 
+  // ---- ข้อมูลแบ่งหน้า (client + server) — ใช้ร่วมกัน: แถบเลื่อนหน้าใต้ตาราง + แถบที่ล็อกบนจอ (โหมดสูงตามจำนวนแถว) ----
+  const pagerState = () => {
+    const pageIndex = isServer ? srvPage : table.getState().pagination.pageIndex;
+    const pageSize  = isServer ? srvPageSize : table.getState().pagination.pageSize;
+    const pageCount = isServer ? Math.max(1, Math.ceil(srvTotal / srvPageSize)) : table.getPageCount();
+    const totalRows = isServer ? srvTotal : filteredData.length;
+    const goPage = (p: number) => { if (isServer) setSrvPage(p); else table.setPageIndex(p); jumpToTableHead(); };
+    const setSize = (s: number) => { if (isServer) { setSrvPageSize(s); setSrvPage(0); } else table.setPageSize(s); };
+    const canPrev = pageIndex > 0;
+    const canNext = pageIndex < pageCount - 1;
+    const rangeStart = totalRows === 0 ? 0 : pageIndex * pageSize + 1;
+    const rangeEnd   = Math.min(totalRows, (pageIndex + 1) * pageSize);
+    return { pageIndex, pageSize, pageCount, totalRows, goPage, setSize, canPrev, canNext, rangeStart, rangeEnd };
+  };
+
   // ---- Render ----
   return (
     <div ref={dtRootRef} className="flex flex-col h-full">
@@ -1764,7 +1834,7 @@ export function DataTable<T extends Record<string, unknown>>({
 
       {/* Toolbar — ติดหนึบขอบบน (sticky) ให้ปุ่ม Filter/Columns/Export เห็นตลอด
           top = ความสูงของหัวหน้า (ส่งผ่าน --dt-sticky-top) เพื่อเรียงใต้แถบหัวหน้า ไม่ทับกัน */}
-      <div ref={dtToolbarRef} className="sticky z-30 flex items-center gap-3 px-4 py-3 bg-white border-b border-slate-200 flex-wrap"
+      <div ref={dtToolbarRef} className={`${heightAll ? "relative" : "sticky"} z-30 flex items-center gap-3 px-4 py-3 bg-white border-b border-slate-200 flex-wrap`}
         style={{ top: "var(--dt-sticky-top, 0px)" }}>
         {!searchControlled && <div className="relative flex-1 min-w-[200px] max-w-xs">
           <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"><IconSearch /></span>
@@ -2212,6 +2282,42 @@ export function DataTable<T extends Record<string, unknown>>({
         </div>
       )}
 
+      {/* แถบเลื่อนหน้าที่ล็อกบนจอ — โหมด "สูงตามจำนวนแถว" · โผล่เมื่อเลื่อนจนแถบเครื่องมือพ้นจอ (วาง/ซ่อนโดย effect heightAll) */}
+      {heightAll && (() => {
+        const { pageIndex, pageCount, totalRows, goPage, canPrev, canNext, rangeStart, rangeEnd } = pagerState();
+        const pages = Array.from({ length: Math.min(pageCount, 5) }, (_, i) =>
+          pageCount <= 5 || pageIndex < 3 ? i : pageIndex > pageCount - 3 ? pageCount - 5 + i : pageIndex - 2 + i);
+        const navBtn = "h-7 w-7 flex items-center justify-center rounded text-slate-500 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed";
+        return (
+          <div ref={stuckBarRef} style={{ display: "none", position: "fixed", zIndex: 30 }}
+            className="items-center justify-between gap-2 px-3 py-1.5 bg-white/95 backdrop-blur border-b border-slate-200 shadow-[0_3px_6px_-3px_rgba(15,23,42,0.2)]">
+            <span className="text-xs text-slate-500 truncate">
+              {isGrouped || loading || error ? null
+                : isServer ? <>{rangeStart.toLocaleString()}–{rangeEnd.toLocaleString()} {tr("จาก", "of")} <b className="text-slate-700">{totalRows.toLocaleString()}</b></>
+                : <>{totalRows.toLocaleString()} {tr("รายการ", "items")}</>}
+            </span>
+            <div className="flex items-center gap-1 shrink-0">
+              {!isGrouped && !loading && !error && pageCount > 1 && <>
+                <button type="button" onClick={() => goPage(pageIndex - 1)} disabled={!canPrev} className={navBtn}
+                  title={tr("หน้าก่อน", "Previous page")} aria-label={tr("หน้าก่อน", "Previous page")}><IconChevronLeft /></button>
+                <span className="sm:hidden text-xs text-slate-600 tabular-nums px-1">{pageIndex + 1}/{pageCount}</span>
+                {pages.map((p) => (
+                  <button key={p} type="button" onClick={() => goPage(p)}
+                    className={`hidden sm:flex h-7 min-w-7 px-1 items-center justify-center rounded text-sm ${pageIndex === p ? "bg-blue-600 text-white font-medium" : "text-slate-500 hover:bg-slate-100"}`}>{p + 1}</button>
+                ))}
+                <button type="button" onClick={() => goPage(pageIndex + 1)} disabled={!canNext} className={navBtn}
+                  title={tr("หน้าถัดไป", "Next page")} aria-label={tr("หน้าถัดไป", "Next page")}><IconChevronRight /></button>
+              </>}
+              <button type="button" onClick={jumpToTableTop}
+                className="ml-1 h-7 px-2 flex items-center gap-1 rounded-md border border-slate-200 text-xs text-slate-600 hover:bg-slate-50"
+                title={tr("ขึ้นบนสุด (เห็นแถบเครื่องมือ)", "Back to top (show toolbar)")} aria-label={tr("ขึ้นบนสุด", "Back to top")}>
+                <Icon value="i:chevron-up" /><span className="hidden sm:inline">{tr("ขึ้นบนสุด", "Top")}</span>
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Table / Cards — scroll ในตัว (สูงพอดีจอ) เพื่อให้ header (thead sticky) ค้างเวลาเลื่อน */}
       <div ref={tableScrollRef} className={pageSticky ? "overflow-x-auto" : "flex-1 overflow-auto"}
         style={pageSticky ? undefined : dragH != null ? { maxHeight: dragH, height: dragH } : tableMaxH ? { maxHeight: tableMaxH } : undefined}>
@@ -2598,16 +2704,7 @@ export function DataTable<T extends Record<string, unknown>>({
 
       {/* Pagination (รองรับทั้ง client + server mode) — ซ่อนตอนจัดกลุ่ม (โชว์ทุกแถว) */}
       {!loading && !error && !isGrouped && (() => {
-        const pageIndex = isServer ? srvPage : table.getState().pagination.pageIndex;
-        const pageSize  = isServer ? srvPageSize : table.getState().pagination.pageSize;
-        const pageCount = isServer ? Math.max(1, Math.ceil(srvTotal / srvPageSize)) : table.getPageCount();
-        const totalRows = isServer ? srvTotal : filteredData.length;
-        const goPage = (p: number) => isServer ? setSrvPage(p) : table.setPageIndex(p);
-        const setSize = (s: number) => { if (isServer) { setSrvPageSize(s); setSrvPage(0); } else table.setPageSize(s); };
-        const canPrev = pageIndex > 0;
-        const canNext = pageIndex < pageCount - 1;
-        const rangeStart = totalRows === 0 ? 0 : pageIndex * pageSize + 1;
-        const rangeEnd   = Math.min(totalRows, (pageIndex + 1) * pageSize);
+        const { pageIndex, pageSize, pageCount, totalRows, goPage, setSize, canPrev, canNext, rangeStart, rangeEnd } = pagerState();
         return (
         <div className="flex items-center justify-between px-4 py-3 bg-white border-t border-slate-200 flex-wrap gap-2">
           <div className="flex items-center gap-3">

@@ -14,8 +14,8 @@ import { useEffect, type RefObject } from "react";
 
 const STUCK_CLASS = "dt-head-stuck";
 
-/** ขอบล่างของแถบเมนูบนสุดที่ค้างอยู่บนจอตอนนี้ (px จากบนจอ) */
-function topChromeBottom(): number {
+/** ขอบล่างของแถบเมนูบนสุดที่ค้างอยู่บนจอตอนนี้ (px จากบนจอ) — ใช้ร่วมกับแถบเลื่อนหน้าที่ล็อกของ DataTable (โหมดสูงตามจำนวนแถว) */
+export function topChromeBottom(): number {
   let b = 0;
   document.querySelectorAll<HTMLElement>("[data-shell-topbar]").forEach((el) => {
     const cs = getComputedStyle(el);
@@ -41,7 +41,12 @@ function bottomChromeHeight(): number {
  * เปิดใช้ = ตารางใน scrollRef (กรอบ overflow-x) ได้หัวค้าง + แถวรวมค้างตามการเลื่อนทั้งหน้า
  * rootRef = กล่องนอกสุดของตาราง (ตั้ง --dt-sticky-top ให้แถบเครื่องมือ ถ้าหน้าไม่ได้ตั้งเอง)
  */
-export function usePageStickyTable(enabled: boolean, scrollRef: RefObject<HTMLElement | null>, rootRef: RefObject<HTMLElement | null>, toolbarRef: RefObject<HTMLElement | null>) {
+export function usePageStickyTable(
+  enabled: boolean, scrollRef: RefObject<HTMLElement | null>, rootRef: RefObject<HTMLElement | null>, toolbarRef: RefObject<HTMLElement | null>,
+  /** foot=false → แถวรวมไม่ติดขอบล่างจอ (โหมด "สูงตามจำนวนแถว" ของ DataTable — เจ้าของไม่เลือกข้อนี้ 2026-12-11) */
+  opts?: { foot?: boolean },
+) {
+  const foot = opts?.foot !== false;
   useEffect(() => {
     if (!enabled) return;
     const box = scrollRef.current;
@@ -74,7 +79,7 @@ export function usePageStickyTable(enabled: boolean, scrollRef: RefObject<HTMLEl
         thead.querySelectorAll<HTMLElement>("th").forEach((th) => { if (th.style.transform !== v) th.style.transform = v; });
         thead.classList.toggle(STUCK_CLASS, off > 0.5);
       }
-      if (tfoot) {
+      if (tfoot && foot) {
         const viewBottom = window.innerHeight - bottomChromeHeight();
         const off = Math.max(-room, Math.min(0, viewBottom - r.bottom));
         const v = off < -0.5 ? `translateY(${off}px)` : "";
@@ -98,7 +103,7 @@ export function usePageStickyTable(enabled: boolean, scrollRef: RefObject<HTMLEl
       box.querySelectorAll<HTMLElement>("thead th, tfoot td").forEach((c) => { c.style.transform = ""; });
       if (ownTopVar) rootRef.current?.style.removeProperty("--dt-sticky-top");
     };
-  }, [enabled, scrollRef, rootRef, toolbarRef]);
+  }, [enabled, scrollRef, rootRef, toolbarRef, foot]);
 }
 
 /**
