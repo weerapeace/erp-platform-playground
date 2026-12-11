@@ -163,3 +163,29 @@ describe("ห้องใต้บันได: ผนังกระจก · �
     expect(m.boxes.some((b) => b.dragId === "sdoor:s2" && b.color === "#BA7517")).toBe(true);
   });
 });
+
+describe("เสาต่อหลายชั้น (2026-12-11)", () => {
+  it("ทุกชั้น / ช่วงชั้น / ชั้นเดียว · ตึกอื่นไม่โผล่ · ค่าแปลกถูกตัด", async () => {
+    const { partsOnFloor, spanFloorIds, cleanPartSpan, cleanPart } = await import("@/lib/warehouse-layout");
+    const floors = [{ id: "f1", building_id: "b", name: "1F", sort: 0 }, { id: "f2", building_id: "b", name: "2F", sort: 1 }, { id: "f3", building_id: "b", name: "3F", sort: 2 }, { id: "g1", building_id: "c", name: "1F", sort: 0 }];
+    const col = (id: string, span: unknown) => ({ id, floor_id: "f1", kind: "column" as const, label: "", pos_x: 1, pos_y: 1, width: 0.4, depth: 0.4, span: span as never });
+    const parts = [col("a", "all"), col("r", { from: "f1", to: "f2" }), col("o", null)];
+    const tree = { floors, parts };
+    expect(partsOnFloor(tree, "f3").map((p) => p.id)).toEqual(["a"]);
+    expect(partsOnFloor(tree, "f2").map((p) => p.id).sort()).toEqual(["a", "r"]);
+    expect(partsOnFloor(tree, "f1").map((p) => p.id).sort()).toEqual(["a", "o", "r"]);
+    expect(partsOnFloor(tree, "g1")).toEqual([]);
+    expect(spanFloorIds(tree, parts[1])).toEqual(["f1", "f2"]);
+    expect(cleanPartSpan("x")).toBeNull();
+    expect(cleanPart({ kind: "wall", span: "all" }).span).toBeNull();
+    expect(cleanPart({ kind: "column", span: "all" }).span).toBe("all");
+  });
+  it("คัดลอกผังชั้น: เสาต่อทุกชั้นไม่ซ้ำ · เสาช่วงชั้นกลายเป็นชั้นเดียว", async () => {
+    const { copyFloorLayout } = await import("@/lib/warehouse-layout");
+    let n = 0;
+    const p = (id: string, span: unknown) => ({ id, floor_id: "f1", kind: "column" as const, label: "", pos_x: 1, pos_y: 1, width: 0.4, depth: 0.4, span: span as never });
+    const c = copyFloorLayout([], [], "fN", () => `n${n++}`, [p("a", "all"), p("r", { from: "f1", to: "f2" })], []);
+    expect(c.parts.length).toBe(1);
+    expect(c.parts[0].span).toBeNull();
+  });
+});

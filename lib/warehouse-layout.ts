@@ -53,7 +53,9 @@ export type WhFloorPart = { id: string; floor_id: string; kind: WhPartKind; labe
   /** ทาสีผนังภายใน/เสา แยกด้าน (รอบ 4b · lib/warehouse-paint) */ paint?: PartPaint | null;
   /** หน้าต่าง/ประตู: ความสูงช่อง (ม.) · ไม่ใส่ = หน้าต่าง 1.2 / ประตู 2.1 */ height?: number | null;
   /** แบบ (2026-12-10): หน้าต่าง/ประตู/ผนัง — ดู PART_STYLES · ไม่ใส่ = แบบแรกของชนิดนั้น */ style?: string | null;
-  /** บันไดหักกลาง (2026-12-11): ฝั่งที่หัก · ตัว U/L · ชานพัก · จำนวนขั้น — ดู stairGeom · ไม่ใส่ = แบบเดิม */ stair?: StairCfg | null };
+  /** บันไดหักกลาง (2026-12-11): ฝั่งที่หัก · ตัว U/L · ชานพัก · จำนวนขั้น — ดู stairGeom · ไม่ใส่ = แบบเดิม */ stair?: StairCfg | null;
+  /** เสาต่อหลายชั้น (2026-12-11): "all" = ทุกชั้นของตึก · {from,to} = ช่วงชั้น (floor id) · ไม่ใส่ = ชั้นนี้ชั้นเดียว — ดู partsOnFloor */ span?: PartSpan | null };
+export type PartSpan = "all" | { from: string; to: string };
 /** แบบของหน้าต่าง/ประตู/ผนัง (เจ้าของเลือก 2026-12-10) · ค่าเริ่ม = ตัวแรก · w/sill/h = ขนาดตั้งต้นเมื่อเลือกแบบนี้ */
 export const PART_STYLES = {
   window: [
@@ -655,7 +657,8 @@ export function copyFloorLayout(
   return {
     racks: racks.map((r) => ({ ...r, id: newId(), floor_id: newFloorId })),
     zones: zones.map((z) => ({ ...z, id: newId(), floor_id: newFloorId })),
-    parts: parts.map((p) => ({ ...p, id: newId(), floor_id: newFloorId })),
+    // เสาต่อทุกชั้นโผล่ที่ชั้นใหม่อยู่แล้ว (ไม่คัดลอกซ้ำ) · เสาช่วงชั้น → สำเนาเป็นเสาชั้นเดียว
+    parts: parts.filter((p) => p.span !== "all").map((p) => ({ ...p, id: newId(), floor_id: newFloorId, ...(p.span ? { span: null } : {}) })),
     items: items.map((x) => ({ ...x, id: newId(), floor_id: newFloorId })),
   };
 }
@@ -935,7 +938,39 @@ export function cleanPart(v: Partial<WhFloorPart>): Omit<WhFloorPart, "id" | "fl
     style: hasStyles(kind) && v.style && (PART_STYLES[kind] as readonly { key: string }[]).some((x) => x.key === v.style) ? String(v.style) : null,
     paint: kind === "wall" || kind === "column" ? cleanPartPaint(v.paint) : null,
     stair: cleanStair(kind, hasStyles(kind) && v.style ? String(v.style) : null, v.stair),
+    span: kind === "column" ? cleanPartSpan(v.span) : null,
   };
+}
+/** ช่วงชั้นของเสา: "all" · {from,to} (id ชั้น) · อย่างอื่น = null (ชั้นเดียว) */
+export function cleanPartSpan(v: unknown): PartSpan | null {
+  if (v === "all") return "all";
+  if (v && typeof v === "object") {
+    const o = v as Record<string, unknown>, ok = (x: unknown) => typeof x === "string" && x.length > 0 && x.length <= 64;
+    if (ok(o.from) && ok(o.to)) return { from: String(o.from), to: String(o.to) };
+  }
+  return null;
+}
+/** ชั้นของตึกเดียวกัน เรียงล่าง→บน */
+function buildingFloors(tree: Pick<WhLayoutTree, "floors">, floorId: string): WhFloor[] {
+  const f = tree.floors.find((x) => x.id === floorId); if (!f) return [];
+  return tree.floors.filter((x) => x.building_id === f.building_id).sort((a, b) => a.sort - b.sort);
+}
+/** ชั้นที่เสาต้นนี้โผล่ (id ชั้น · เรียงล่าง→บน · มีชั้นต้นทางเสมอ) */
+export function spanFloorIds(tree: Pick<WhLayoutTree, "floors">, p: Pick<WhFloorPart, "floor_id" | "kind" | "span">): string[] {
+  if (p.kind !== "column" || !p.span) return [p.floor_id];
+  const fl = buildingFloors(tree, p.floor_id); if (!fl.length) return [p.floor_id];
+  if (p.span === "all") return fl.map((x) => x.id);
+  const a = fl.findIndex((x) => x.id === (p.span as { from: string }).from), b = fl.findIndex((x) => x.id === (p.span as { to: string }).to), o = fl.findIndex((x) => x.id === p.floor_id);
+  if (a < 0 || b < 0) return [p.floor_id];
+  const lo = Math.min(a, b, o), hi = Math.max(a, b, o);
+  return fl.slice(lo, hi + 1).map((x) => x.id);
+}
+/** โครงอาคารที่โผล่บนชั้นนี้ = ของชั้นนี้ + เสาต่อชั้นจากชั้นอื่นในตึกเดียวกัน (ชิ้นเดียวกัน id เดียวกัน — แก้ที่ไหนก็เปลี่ยนทุกชั้น) */
+export function partsOnFloor(tree: Pick<WhLayoutTree, "floors" | "parts">, floorId: string): WhFloorPart[] {
+  const own = (tree.parts ?? []).filter((p) => p.floor_id === floorId);
+  const bf = new Set(buildingFloors(tree, floorId).map((x) => x.id));
+  const extra = (tree.parts ?? []).filter((p) => p.floor_id !== floorId && p.kind === "column" && p.span && bf.has(p.floor_id) && spanFloorIds(tree, p).includes(floorId));
+  return extra.length ? [...own, ...extra] : own;
 }
 /** ความสูงช่องเปิด: หน้าต่าง ขอบล่าง 0-2.6 · สูง 0.2 ถึง (2.8 - ขอบล่าง) · ประตู สูง 1.5-2.8 · อย่างอื่น = ไม่มี */
 export function cleanOpeningHeights(kind: WhPartKind, v: Partial<WhFloorPart>): { sill_h: number | null; height: number | null } {

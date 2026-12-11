@@ -36,7 +36,7 @@ import {
   type WhFloorPart, type WhPartKind, type WhRackTemplate, type WhFloorVersion, type WhFloorItem, type WhItemKind, type ItemOver, type GroupSpec,
   buildingStyle, cleanBuildingStyle, WALL_MATERIALS, ROOF_KINDS, FRAME_DEFAULT, DECOR_DEF,
   type WhBuildingStyle, type WhWallMaterial, type WhRoof, type WhDecor, type WhDecorKind,
-  stairGeom, STAIR_LAND, STAIR_STEPS, type StairCfg, stairBody, stairRail, underLandingClear, stairRoomRect, STOREY_H, HEADROOM, type StairBody, type StairRail, stairRoomDoor, type RoomDoorSide,
+  stairGeom, STAIR_LAND, STAIR_STEPS, type StairCfg, stairBody, stairRail, underLandingClear, stairRoomRect, STOREY_H, HEADROOM, type StairBody, type StairRail, stairRoomDoor, type RoomDoorSide, spanFloorIds,
   isBinKind, binCfgOf, binCellCm, binItemSize, binSizeList, boxSizeList, BIN_COLORS, BIN_SHAPES, BIN_LABELS, type BinCfg, type BinShape, type BinLabel,
   isWheeled, homeOf, atHome, type WheelCfg,
 } from "@/lib/warehouse-layout";
@@ -651,7 +651,7 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
     const rack = sel?.kind === "rack" ? tree.racks.find((r) => r.id === sel.id) : undefined;
     const zone = sel?.kind === "zone" ? tree.zones.find((z) => z.id === sel.id) : undefined;
     const part = sel?.kind === "part" ? tree.parts.find((x) => x.id === sel.id) : undefined;
-    const partEl = part ? <PartCard part={part} api={api} head={head} snap={snap} fullWalls={fullWalls} onFullWalls={onFullWalls} windowCount={tree.parts.filter((x) => x.floor_id === part.floor_id && x.kind === "window").length} upFloor={floorNeighbor(tree, part.floor_id, 1)} /> : null;
+    const partEl = part ? <PartCard part={part} api={api} head={head} snap={snap} fullWalls={fullWalls} onFullWalls={onFullWalls} windowCount={tree.parts.filter((x) => x.floor_id === part.floor_id && x.kind === "window").length} upFloor={floorNeighbor(tree, part.floor_id, 1)} floors={tree.floors.filter((f) => f.building_id === building.id).sort((a, b) => a.sort - b.sort)} /> : null;
     const item = sel?.kind === "item" ? tree.items.find((x) => x.id === sel.id) : undefined;
     const ebox = sel?.kind === "box" ? boxes.find((b) => b.id === sel.id) : undefined;
     const boxEl = ebox ? <BoxCard bx={ebox} tree={tree} boxes={boxes} sizes={boxOnly} api={api} head={head} /> : null;
@@ -860,7 +860,7 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
 </> },
       trash: { content: <TrashList trash={trash} onRestore={api.restore} />, badge: trash.length ? trash.length : undefined },
     };
-    return <SideDock frame="plain" defs={whDockDefs(t, "edit")} presets={whDockPresets(t)} layout={dock?.layout ?? WH_DOCK_DEFAULT} setLayout={dock?.setLayout ?? (() => {})} panels={panels} defaultLayout={WH_DOCK_DEFAULT} />;
+    return <SideDock frame="rail" defs={whDockDefs(t, "edit")} presets={whDockPresets(t)} layout={dock?.layout ?? WH_DOCK_DEFAULT} setLayout={dock?.setLayout ?? (() => {})} panels={panels} defaultLayout={WH_DOCK_DEFAULT} />;
   }
   return null;
 }
@@ -1095,7 +1095,44 @@ function StairRoomFields({ part, api }: { part: WhFloorPart; api: EditApi }) {
 }
 
 /** แก้โครงอาคารชิ้นที่เลือก: ชื่อ · ขนาด · หมุน/สำเนา/ลบ */
-function PartCard({ part, api, head, snap, fullWalls, onFullWalls, windowCount = 0, upFloor }: { part: WhFloorPart; api: EditApi; head: (t: string) => ReactNode; snap: number; fullWalls?: boolean; onFullWalls?: (on: boolean) => void; windowCount?: number; upFloor?: { id: string; name: string } | null }) {
+/** เสาต่อหลายชั้น (2026-12-11 ข้อเสนอ 4-5): ชั้นนี้ชั้นเดียว / ทุกชั้น / ช่วงชั้น — เสาต้นเดียว แก้ที่ชั้นไหนก็เปลี่ยนทุกชั้น */
+function ColumnSpanFields({ part, api, floors }: { part: WhFloorPart; api: EditApi; floors: WhFloor[] }) {
+  const t = useT();
+  if (floors.length < 2) return null;
+  const mode = !part.span ? "one" : part.span === "all" ? "all" : "range";
+  const ids = spanFloorIds({ floors }, part), name = (id: string) => floors.find((f) => f.id === id)?.name ?? "?";
+  const oi = floors.findIndex((f) => f.id === part.floor_id);
+  const seg = (on: boolean) => `h-8 flex-1 rounded-lg border px-1.5 text-xs ${on ? "border-blue-500 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`;
+  const range = part.span && part.span !== "all" ? part.span : null;
+  const setRange = (from: string, to: string) => api.updatePart(part.id, { span: { from, to } }, t("ปรับช่วงชั้นของเสา", "Change column floors"));
+  return (
+    <div className="mt-1.5 space-y-1.5 rounded-lg border border-slate-200 bg-slate-50 p-2">
+      <div className="text-xs font-medium text-slate-600">{t("ต่อชั้น", "Floors")}</div>
+      <div className="flex gap-1">
+        <button type="button" className={seg(mode === "one")} onClick={() => mode !== "one" && api.updatePart(part.id, { span: null }, t("เสาชั้นเดียว", "Single-floor column"))}>{t("ชั้นนี้ชั้นเดียว", "This floor")}</button>
+        <button type="button" className={seg(mode === "all")} onClick={() => mode !== "all" && api.updatePart(part.id, { span: "all" }, t("เสาต่อทุกชั้น", "Column on all floors"))}>{t("ทุกชั้น", "All floors")}</button>
+        <button type="button" className={seg(mode === "range")} onClick={() => mode !== "range" && setRange(floors[Math.max(0, oi)].id, floors[Math.min(floors.length - 1, Math.max(0, oi) + 1)].id)}>{t("เลือกช่วง", "Range")}</button>
+      </div>
+      {range && (
+        <div className="flex items-center gap-1 text-xs text-slate-600">
+          <select className="h-8 flex-1 rounded-lg border border-slate-200 bg-white px-1.5" value={range.from} onChange={(e) => setRange(e.target.value, range.to)} aria-label={t("จากชั้น", "From floor")}>
+            {floors.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+          </select>
+          <span>–</span>
+          <select className="h-8 flex-1 rounded-lg border border-slate-200 bg-white px-1.5" value={range.to} onChange={(e) => setRange(range.from, e.target.value)} aria-label={t("ถึงชั้น", "To floor")}>
+            {floors.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+          </select>
+        </div>
+      )}
+      <p className="text-[11px] text-slate-400">
+        {t(`โผล่ที่ชั้น ${ids.map(name).join(", ")}`, `Shows on ${ids.map(name).join(", ")}`)}
+        {ids.length > 1 ? t(" · เสาต้นเดียว ย้าย/ปรับขนาด/ลบที่ชั้นไหนก็เปลี่ยนทุกชั้น", " · one column: move/resize/delete on any floor changes all") : ""}
+      </p>
+    </div>
+  );
+}
+
+function PartCard({ part, api, head, snap, fullWalls, onFullWalls, windowCount = 0, upFloor, floors = [] }: { part: WhFloorPart; api: EditApi; head: (t: string) => ReactNode; snap: number; fullWalls?: boolean; onFullWalls?: (on: boolean) => void; windowCount?: number; upFloor?: { id: string; name: string } | null; floors?: WhFloor[] }) {
   const ov = openingVert(part);
   const opening = isOpening(part.kind);
   const horiz = part.width >= part.depth;
@@ -1121,6 +1158,7 @@ function PartCard({ part, api, head, snap, fullWalls, onFullWalls, windowCount =
       })()}
       {part.kind === "stairs" && partStyle(part) === "landing" && <StairTurnFields part={part} api={api} />}
       {part.kind === "stairs" && (partStyle(part) === "landing" || partStyle(part) === "straight") && <StairStyleFields part={part} api={api} />}
+      {part.kind === "column" && <ColumnSpanFields part={part} api={api} floors={floors} />}
       <SizeHead />
       {opening || part.kind === "wall" ? (
         <LenField label={opening ? "กว้างช่อง" : "ยาว"} value={opening ? openingLen(part) : horiz ? part.width : part.depth} stepM={Math.min(snap, 0.1)} min={0.5} max={60}

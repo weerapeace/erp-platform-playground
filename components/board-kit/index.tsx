@@ -53,7 +53,7 @@ function useIsPhone() {
  *   PC: ลอยมุมซ้ายบน · ลากที่หัวกล่องเพื่อย้าย · ปุ่ม "ย่อ" = เหลือไอคอน · จำตำแหน่ง/ย่อต่อคน (prefKey)
  *   มือถือ: แถบล่างของกระดาน (ไอคอน + ชื่อสั้น) · ปุ่ม ? = ปุ่มลัดทั้งหมด
  */
-export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = true, layout = "float", phone: phoneMode = "overlay" }: {
+export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = true, layout = "float", phone: phoneMode = "overlay", defaultFold = false }: {
   prefKey: string;
   groups: BoardToolGroup[];
   /** ปุ่มลัดเพิ่มในป๊อป ? (เช่น { keys: "Ctrl+S", label: "บันทึก" }) */
@@ -64,9 +64,11 @@ export function BoardToolbox({ prefKey, groups, extraShortcuts = [], hotkeys = t
   layout?: "float" | "rail" | "bar";
   /** มือถือ: overlay = แถบทับขอบล่างกระดาน (ค่าเดิม) · hide = ไม่แสดงในกระดาน (หน้าวางแถบ layout="bar" ไว้ใต้กระดานเอง) */
   phone?: "overlay" | "hide";
+  /** float: เริ่มแบบย่อเหลือไอคอน (ผู้ใช้ที่เคยกางเองยังจำค่าเดิม) */
+  defaultFold?: boolean;
 }) {
   const phone = useIsPhone();
-  const [pos, setPos] = useUserPref<ToolboxPos>(prefKey, DEFAULT_TOOLBOX_POS, parseToolboxPos);
+  const [pos, setPos] = useUserPref<ToolboxPos>(prefKey, defaultFold ? { ...DEFAULT_TOOLBOX_POS, fold: true } : DEFAULT_TOOLBOX_POS, parseToolboxPos);
   const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const boxRef = useRef<HTMLDivElement>(null);

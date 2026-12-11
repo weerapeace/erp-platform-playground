@@ -12,7 +12,7 @@
  * ใช้ที่: components/vector-editor/editor-dock.tsx (หน้าเวกเตอร์ frame="aside") · app/inventory/layout (จัดผังคลัง 3D frame="plain")
  * คู่มือ: docs/side-dock.md
  */
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { SplitHandle, type SplitWidth } from "@/components/split-handle";
 import { Icon } from "@/components/icon";
 import { Popover } from "@/components/popover";
@@ -24,7 +24,9 @@ export type SideDockDef<Id extends string = string> = {
   enabled?: boolean;
   defaultShown: boolean; defaultOpen: boolean;
 };
-export type SideDockLayout<Id extends string = string> = { order: Id[]; shown: Record<Id, boolean>; open: Record<Id, boolean>; icons: boolean };
+export type SideDockLayout<Id extends string = string> = { order: Id[]; shown: Record<Id, boolean>; open: Record<Id, boolean>; icons: boolean;
+  /** frame="rail": เมนูที่เปิดอยู่ (ทีละเมนู · จำเมนูล่าสุด) */ active?: Id | null;
+  /** frame="rail": true = เปิดเมนูแบบดันภาพแคบลง · ไม่ใส่ = ลอยทับภาพ */ push?: boolean };
 export type SideDockPanel = { content: ReactNode; badge?: ReactNode; grow?: boolean; actions?: ReactNode };
 /** ชุดแผงสำเร็จรูป: shown = แผงที่โชว์ (ที่เหลือซ่อน) · ลำดับตาม shown · open ไม่ใส่ = กางทุกแผงที่โชว์ */
 export type SideDockPreset<Id extends string = string> = { key: string; label: string; icon?: string; shown: Id[]; open?: Id[] };
@@ -48,7 +50,8 @@ export function parseSideDock<Id extends string>(defs: SideDockDef<Id>[], raw: u
     if (src && typeof src === "object") for (const id of ids) { const v = (src as Record<string, unknown>)[id]; if (typeof v === "boolean") o[id] = v; }
     return o;
   };
-  return { order: [...new Set(order)], shown: pick(r.shown, def.shown), open: pick(r.open, def.open), icons: r.icons === true };
+  return { order: [...new Set(order)], shown: pick(r.shown, def.shown), open: pick(r.open, def.open), icons: r.icons === true,
+    ...(r.active && ids.includes(r.active) ? { active: r.active } : {}), ...(r.push === true ? { push: true } : {}) };
 }
 
 /** เปิดแผง = ติดแถบ + กางออก · ถ้ายังไม่เปิดอยู่ ย้ายไปต่อท้ายแผงที่เปิดอยู่ (ซ้อนลงล่าง) · first = ย้ายขึ้นบนสุด */
@@ -92,8 +95,11 @@ type Props<Id extends string> = {
   setLayout: (next: SideDockLayout<Id>) => void;
   /** เนื้อหาแผงที่มีตอนนี้ (แผงที่ไม่มีเนื้อหา = ไม่โชว์ เช่น "แก้ชิ้นที่เลือก" ตอนยังไม่ได้เลือก) */
   panels: Partial<Record<Id, SideDockPanel>>;
-  /** aside = แถบขวาเต็มสูง ความกว้างคงที่ (หน้าเวกเตอร์) · plain = การ์ดเรียงในคอลัมน์ของหน้า + ชิปมือถือ */
-  frame?: "aside" | "plain";
+  /** aside = แถบขวาเต็มสูง ความกว้างคงที่ (หน้าเวกเตอร์) · plain = การ์ดเรียงในคอลัมน์ของหน้า + ชิปมือถือ
+   *  rail = แถบไอคอนแนวตั้ง กดแล้วเปิดทีละเมนู (ลอยทับภาพ หรือดันภาพ ตาม layout.push) · มือถือ = แถบไอคอนแนวนอน + แผ่นเลื่อนขึ้นจากล่าง */
+  frame?: "aside" | "plain" | "rail";
+  /** frame="rail": ความกว้างเมนูที่เปิด (px · ไม่ใส่ = 340) */
+  sheetWidth?: number;
   /** aside: ลากขอบซ้ายปรับความกว้าง (หน้าเป็นคนถือ useSplitWidth) */
   split?: SplitWidth;
   presets?: SideDockPreset<Id>[];
@@ -104,7 +110,7 @@ type Props<Id extends string> = {
 };
 export const SIDE_DOCK_W = { def: 280, min: 240, max: 480 } as const;
 
-export function SideDock<Id extends string>({ defs, layout, setLayout, panels, frame = "aside", split, presets = [], defaultLayout, emptyText }: Props<Id>) {
+export function SideDock<Id extends string>({ defs, layout, setLayout, panels, frame = "aside", split, presets = [], defaultLayout, emptyText, sheetWidth = 340 }: Props<Id>) {
   const t = useT();
   const meta = Object.fromEntries(defs.map((d) => [d.id, d])) as Record<Id, SideDockDef<Id>>;
   const enabled = new Set(defs.filter(isOn).map((p) => p.id));
@@ -127,6 +133,8 @@ export function SideDock<Id extends string>({ defs, layout, setLayout, panels, f
     setLayout({ ...layout, order: o });
   };
   const presetOn = presets.length ? activeDockPreset(layout, presets, defs) : null;
+
+  if (frame === "rail") return <DockRail defs={defs} layout={layout} setLayout={setLayout} panels={panels} presets={presets} defaultLayout={defaultLayout} sheetWidth={sheetWidth} />;
 
   if (layout.icons) {
     return (
@@ -244,8 +252,9 @@ export function SideDock<Id extends string>({ defs, layout, setLayout, panels, f
 }
 
 /** รายการในเมนู "แผง ▾" / "หน้าต่าง ▾" — ติ๊กแผงที่จะโชว์ + ชุดแผง + คืนค่าเริ่มต้น (วางใน Popover กลาง) */
-export function SideDockMenu<Id extends string>({ defs, layout, setLayout, close, presets = [], defaultLayout }: {
+export function SideDockMenu<Id extends string>({ defs, layout, setLayout, close, presets = [], defaultLayout, pushOption = false }: {
   defs: SideDockDef<Id>[]; layout: SideDockLayout<Id>; setLayout: (l: SideDockLayout<Id>) => void; close: () => void; presets?: SideDockPreset<Id>[]; defaultLayout?: SideDockLayout<Id>;
+  /** แถบไอคอน (rail): ตัวเลือก ลอยทับภาพ / ดันภาพ */ pushOption?: boolean;
 }) {
   const t = useT();
   const def = defaultLayout ?? dockDefaults(defs);
@@ -270,10 +279,93 @@ export function SideDockMenu<Id extends string>({ defs, layout, setLayout, close
           </button>
         ))}
       </>}
+      {pushOption && <>
+        <div className="my-1 border-t border-[#EEEDE9]" />
+        <div className="px-3 pb-0.5 pt-1 text-[11px] text-[#8A8984]">{t("เปิดเมนูแบบ", "Open menus as")}</div>
+        {([[false, t("ลอยทับภาพ (ภาพไม่กระตุก)", "Float over the view (no jump)")], [true, t("ดันภาพให้แคบลง", "Push the view narrower")]] as const).map(([v, label]) => (
+          <button key={String(v)} type="button" role="menuitemradio" aria-checked={!!layout.push === v} onClick={() => { setLayout({ ...layout, push: v || undefined }); close(); }}
+            className="flex h-8 w-full items-center gap-2 px-3 text-left text-[#4A4A46] hover:bg-[#F6F6F4]">
+            <span className="w-4 text-[#2B55C8]">{!!layout.push === v ? "●" : ""}</span>{label}
+          </button>
+        ))}
+      </>}
       <div className="my-1 border-t border-[#EEEDE9]" />
       <button type="button" onClick={() => { setLayout({ ...def, order: [...def.order] }); close(); }} className="flex h-8 w-full items-center gap-2 px-3 text-left text-[#4A4A46] hover:bg-[#F6F6F4]">
         <span className="w-4" /><Icon name="refresh" /> {t("คืนค่าแผงเริ่มต้น", "Reset panels")}
       </button>
+    </div>
+  );
+}
+
+/** แถบไอคอน + เมนูทีละอัน (frame="rail") — PC: แนวตั้งซ้าย เมนูลอยทับภาพ/ดันภาพ · มือถือ: แนวนอน + แผ่นเลื่อนขึ้นจากล่าง */
+function DockRail<Id extends string>({ defs, layout, setLayout, panels, presets, defaultLayout, sheetWidth }: {
+  defs: SideDockDef<Id>[]; layout: SideDockLayout<Id>; setLayout: (l: SideDockLayout<Id>) => void; panels: Partial<Record<Id, SideDockPanel>>;
+  presets: SideDockPreset<Id>[]; defaultLayout?: SideDockLayout<Id>; sheetWidth: number;
+}) {
+  const t = useT();
+  const meta = Object.fromEntries(defs.map((d) => [d.id, d])) as Record<Id, SideDockDef<Id>>;
+  const icons = layout.order.filter((id) => layout.shown[id] && meta[id] && isOn(meta[id]) && panels[id]);
+  const act = layout.active && panels[layout.active] && meta[layout.active] ? layout.active : null;
+  const pick = (id: Id) => setLayout({ ...layout, active: act === id ? null : id });
+  const close = () => setLayout({ ...layout, active: null });
+  // Esc = ปิดเมนู (ไม่ทำงานตอนพิมพ์ในช่อง/ในป๊อปอัป)
+  const closeRef = useRef(close); closeRef.current = close;
+  useEffect(() => {
+    if (!act) return;
+    const on = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const el = e.target as HTMLElement | null;
+      if (el && (el.closest("input, textarea, select, [contenteditable=true]") || el.closest("[role=dialog]"))) return;
+      closeRef.current();
+    };
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+  }, [act]);
+  const pn = act ? panels[act]! : null, m = act ? meta[act] : null;
+  const menu = (
+    <Popover align="left" panelClassName="w-64 py-1" trigger={(tg) => (
+      <button type="button" onClick={tg} title={t("เลือกเมนูที่โชว์ · ชุดเมนู · แบบเปิด", "Choose menus · sets · open style")} aria-label={t("ตั้งค่าเมนู", "Menu settings")}
+        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-dashed border-slate-300 text-slate-500 hover:bg-slate-50"><Icon name="plus" /></button>
+    )}>
+      {(c) => <SideDockMenu defs={defs} layout={layout} setLayout={setLayout} close={c} presets={presets} defaultLayout={defaultLayout} pushOption />}
+    </Popover>
+  );
+  return (
+    <div className="flex h-full min-h-0 flex-col gap-2 lg:flex-row" data-side-dock="rail">
+      <nav aria-label={t("เมนูแผง", "Panel menu")} className="flex shrink-0 items-center gap-1 overflow-x-auto rounded-xl border border-slate-200 bg-white p-1 [scrollbar-width:none] lg:w-11 lg:flex-col lg:overflow-visible lg:py-1.5 [&::-webkit-scrollbar]:hidden">
+        {icons.map((id) => {
+          const d = meta[id], on = act === id, p = panels[id]!;
+          return (
+            <button key={id} type="button" onClick={() => pick(id)} aria-pressed={on} aria-label={d.title} data-dock-icon={id}
+              className={`group relative flex h-9 shrink-0 items-center justify-center gap-1 rounded-lg px-2 text-[17px] lg:w-9 lg:px-0 ${on ? "bg-blue-50 text-blue-700 ring-1 ring-blue-300" : "text-slate-600 hover:bg-slate-100"}`}>
+              <Icon name={d.icon} />
+              <span className="text-xs lg:hidden">{d.title}</span>
+              {p.badge != null && <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-[#2B55C8]" />}
+              <span role="tooltip" className="pointer-events-none absolute left-full top-1/2 z-50 ml-2 hidden -translate-y-1/2 whitespace-nowrap rounded-md bg-slate-800 px-2 py-1 text-xs text-white opacity-0 shadow transition-opacity group-hover:opacity-100 lg:block">
+                {d.title}{p.badge != null ? <span className="ml-1 text-slate-300">{p.badge}</span> : null}
+              </span>
+            </button>
+          );
+        })}
+        <div className="lg:mt-1">{menu}</div>
+      </nav>
+      {pn && m && (
+        <section data-dock-sheet={act} aria-label={m.title}
+          className={`flex min-h-0 flex-col overflow-hidden border border-slate-200 bg-white shadow-xl
+            max-lg:fixed max-lg:inset-x-0 max-lg:bottom-0 max-lg:z-40 max-lg:max-h-[62vh] max-lg:rounded-t-2xl
+            lg:rounded-xl ${layout.push ? "lg:relative lg:shadow-none" : "lg:absolute lg:bottom-0 lg:left-[52px] lg:top-0 lg:z-30"}`}
+          style={{ ["--dock-w" as string]: `${sheetWidth}px` }}>
+          <div className="mx-auto mt-1.5 h-1 w-10 shrink-0 rounded-full bg-slate-300 lg:hidden" />
+          <div className="flex h-10 shrink-0 items-center gap-1.5 border-b border-slate-100 px-2.5">
+            <span className="text-slate-500"><Icon name={m.icon} /></span>
+            <span className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-800">{m.title}{pn.badge != null && <span className="ml-1 font-normal text-slate-400">{pn.badge}</span>}</span>
+            {pn.actions}
+            <button type="button" onClick={close} title={t("ปิด (Esc)", "Close (Esc)")} aria-label={t("ปิดเมนู", "Close menu")}
+              className="flex h-7 w-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100"><Icon name="x" /></button>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2 lg:w-[var(--dock-w)] [&>*+*]:mt-2 [&_.rounded-xl]:border-slate-100">{pn.content}</div>
+        </section>
+      )}
     </div>
   );
 }

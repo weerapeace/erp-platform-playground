@@ -15,7 +15,7 @@ import { WH_CAT_BY_KEY } from "@/lib/warehouse-catalog";
 import { PERIM_INNER, type FloorPaint, type PaintSpec } from "@/lib/warehouse-paint";
 import { drawBuildingExterior, drawDecor, type ExtOut } from "./exterior";
 import {
-  rackColor, stockZoneColor, rackLevelHeights, shade, aisleWarnings, wallSegments, openingSeg, doorClearance, isOpening, WALL_T, openingVert, OPENING_MAX_TOP, partStyle, styleDef, wallGlassFrom, floorNeighbor, stairsBelow, stairVertical, stairFootprint, stairHoleRails, stairHoleSteps, stairHoleRects, stairFlights, flightSteps, stairBody, stairRail, landingPosts, stairRoomDoor, ROOM_DOOR, LANDING_SLAB, STAIR_UNDER, type StairFlight, kelvinHex, lampKelvin, lampElev, rackTotalHeight, rackTotalLimit,
+  rackColor, stockZoneColor, rackLevelHeights, shade, aisleWarnings, wallSegments, openingSeg, doorClearance, isOpening, WALL_T, openingVert, OPENING_MAX_TOP, partStyle, styleDef, wallGlassFrom, floorNeighbor, stairsBelow, stairVertical, stairFootprint, stairHoleRails, stairHoleSteps, stairHoleRects, stairFlights, flightSteps, stairBody, stairRail, landingPosts, stairRoomDoor, ROOM_DOOR, partsOnFloor, LANDING_SLAB, STAIR_UNDER, type StairFlight, kelvinHex, lampKelvin, lampElev, rackTotalHeight, rackTotalLimit,
   parkArea, toStage, lampZone, lampWatts, type ParkArea, paintZoneColor, paintLegend,
   binCells, itemColor, itemBaseSize, mobileUnits, MOBILE_UNIT_D, MOBILE_GAP, PACK_TABLE_H, boxColor, boxesOfStack, boxesInBin, binCounts, holderIdOf, glassLevelsOf, type WhBox, type WhBinItem,
   type WhLayoutTree, type WhStockZone, type WhRack, type WhZoneKind, type WhFloorPart, type WallSeg, type WhFloorZone, type WhFloorItem,
@@ -209,7 +209,7 @@ function floorInterior(tree: WhLayoutTree, floorId: string, o: Opts, dx: number,
   const lo: Opts = { editable: false, stockZones: o.stockZones, zoneColors: o.zoneColors, zoneFilter: o.zoneFilter, fullWalls: full, noHandles: true, lit: null };
   const B: StageBox[] = [], P: StagePlate[] = [], L: StageLabel[] = [];
   P.push({ x: 0, y: 0, z: 0, w: W, d: D, color: "#FFFFFF", opacity: 0.85, grid: true, outline });
-  drawStructure((tree.parts ?? []).filter((p) => p.floor_id === floorId), lo, W, D, B, P, L, { holes: stairsBelow(tree, floorId), stairH, wallPaint: tree.floors.find((f) => f.id === floorId)?.wall_paint });
+  drawStructure(partsOnFloor(tree, floorId), lo, W, D, B, P, L, { holes: stairsBelow(tree, floorId), stairH, wallPaint: tree.floors.find((f) => f.id === floorId)?.wall_paint });
   const zm = zoneById(o);
   for (const zn of tree.zones.filter((x) => x.floor_id === floorId)) {
     P.push({ x: zn.pos_x, y: zn.pos_y, z: zn.kind === "paint" ? 0.008 : 0.015, w: zn.width, d: zn.depth, color: zn.kind === "paint" ? paintZoneColor(zn, o.stockZones, o.zoneColors) : ZONE_COLOR[zn.kind] ?? ZONE_COLOR.other, opacity: 0.4 });
@@ -701,7 +701,7 @@ export function floorModel(tree0: WhLayoutTree, floorId: string, o: Opts): Stage
   let handles: StageHandles | null = null;
   selBoxRect = null;
   const single = !o.multi || o.multi.length <= 1;
-  const parts = (tree.parts ?? []).filter((x) => x.floor_id === floorId);
+  const parts = partsOnFloor(tree, floorId);   // + เสาต่อชั้นจากชั้นอื่น
   const upF = floorNeighbor(tree0, floorId, 1), downF = floorNeighbor(tree0, floorId, -1);
   drawStructure(parts, o, area.w, area.d, boxes, plates, labels, { upName: upF?.name, downName: downF?.name, downId: downF?.id, holes: stairsBelow(tree0, floorId), wallPaint: tree.floors.find((f) => f.id === floorId)?.wall_paint });
   area.h = WALL_H;
