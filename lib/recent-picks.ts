@@ -36,6 +36,7 @@ export const RECENT_KEYS = {
   designBrands: "erp-recent-design-brands",   // แบรนด์ที่ใช้สร้างใบงานออกแบบล่าสุด (ปุ่มลัดในฟอร์มสร้างใหม่)
   webProducts: "erp-recent-web-products",     // จัดการ Website › ตัวเลือกสินค้า (รหัสรุ่น) — เรียง "เลือกล่าสุดก่อน"
   webSkus:     "erp-recent-web-skus",         // จัดการ Website › ตัวเลือก SKU ("CODE:sku-xxx")
+  seatPeople:  "erp-recent-seat-people",     // ตัวเลือกคนแบบห้องแผนก (components/seat-map) — id = พนักงาน
   mos:         "erp-recent-mos",              // ตัวเลือกใบงาน (components/mo-picker) — id = เลขใบสั่งผลิต
   moGroups:    "erp-recent-mo-groups",        // ตัวเลือกชุด / กลุ่มใบสั่งงาน (components/mo-group-picker)
   designSheets: "erp-recent-design-sheets",   // ตัวเลือกใบงานออกแบบ (components/design-sheet-picker)

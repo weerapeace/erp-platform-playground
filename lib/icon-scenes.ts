@@ -59,6 +59,32 @@ export const SCENE_ICONS: Record<string, SceneIcon> = {
     { d: "M8 8v-4h8v4" }, { d: "M5 8h14a1 1 0 0 1 1 1v5a1 1 0 0 1 -1 1h-14a1 1 0 0 1 -1 -1v-5a1 1 0 0 1 1 -1z" }, { d: "M7 15h10" },
     { d: "M8 15v6l1.3 -.8l1.3 .8l1.4 -.8l1.4 .8l1.3 -.8l1.3 .8v-6", c: "paper" },
   ] },
+  // ── งานเหมา (จ่ายงานเหมา · 2026-12-11)
+  // ผ้าพับ — ชั้นบนพับลงมาทับ
+  "sc-fold": { label: "พับผ้า", label_en: "Fold", parts: [
+    { d: "M4 15h16v4h-16z" }, { d: "M4 11h16v4" },
+    { d: "M4 11l16 0l0 -4l-16 0z", c: "fold", o: "12 11" },
+  ] },
+  // ค้อนตอกหมุดลงบนแผ่น
+  "sc-rivet": { label: "ค้อนตอก", label_en: "Rivet hammer", parts: [
+    { d: "M3 20h18" }, { d: circle(12, 18.2, 1.2) },
+    { d: "M13 13l6 -6", c: "hammer", o: "19 7" }, { d: "M15.5 4.5l4 4l-2 2l-4 -4z", c: "hammer", o: "19 7" },
+  ] },
+  // วงตะเข็บรอบใบ หมุน
+  "sc-seam": { label: "เย็บรอบใบ", label_en: "Edge seam", parts: [
+    { d: "M4 4h16v16h-16z" },
+    { d: "M7 7h2M11 7h2M15 7h2M17 9v2M17 13v2M15 17h2M11 17h2M7 17h2M7 13v2M7 9v2", c: "seam", o: "12 12" },
+  ] },
+  // ดาวระยิบ + ประกายเล็ก
+  "sc-star": { label: "ติดดาว", label_en: "Star stud", parts: [
+    { d: "M12 4l2.3 4.7l5.2 .8l-3.8 3.6l.9 5.2l-4.6 -2.4l-4.6 2.4l.9 -5.2l-3.8 -3.6l5.2 -.8z", c: "twinkle", o: "12 12" },
+    { d: "M20 3v2M19 4h2", c: "spark1", o: "20 4" }, { d: "M4 18v2M3 19h2", c: "spark2", o: "4 19" },
+  ] },
+  // ก้อนนุ่นพองยุบ
+  "sc-stuff": { label: "ยัดนุ่น", label_en: "Stuffing", parts: [
+    { d: "M7 18a4 4 0 0 1 -.5 -8a5 5 0 0 1 9.5 -1.5a4 4 0 0 1 1.5 7.8z", c: "puff", o: "12 16" },
+    { d: "M10 21h4" },
+  ] },
 };
 
 export const isSceneKey = (k: string) => k.startsWith("sc-") && !!SCENE_ICONS[k];

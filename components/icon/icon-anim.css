@@ -162,6 +162,18 @@
 @keyframes ia-sc-bladeA { 0%, 50%, 100% { transform: rotate(0); } 25%, 75% { transform: rotate(-12deg); } }
 @keyframes ia-sc-bladeB { 0%, 50%, 100% { transform: rotate(0); } 25%, 75% { transform: rotate(12deg); } }
 @keyframes ia-sc-paper { 0% { transform: translateY(-5px); opacity: 0; } 25% { opacity: 1; } 70%, 100% { transform: translateY(0); opacity: 1; } }
+.ia-go .ia-sc-fold, .ia-loop .ia-sc-fold { animation-name: ia-sc-fold; animation-timing-function: ease-in-out; }
+.ia-go .ia-sc-hammer, .ia-loop .ia-sc-hammer { animation-name: ia-sc-hammer; animation-timing-function: ease-in; }
+.ia-go .ia-sc-seam, .ia-loop .ia-sc-seam { animation-name: ia-sc-seam; animation-timing-function: linear; }
+.ia-go .ia-sc-twinkle, .ia-loop .ia-sc-twinkle { animation-name: ia-sc-twinkle; }
+.ia-go .ia-sc-spark1, .ia-loop .ia-sc-spark1 { animation-name: ia-sc-dot; }
+.ia-go .ia-sc-spark2, .ia-loop .ia-sc-spark2 { animation-name: ia-sc-dot; animation-delay: .35s; }
+.ia-go .ia-sc-puff, .ia-loop .ia-sc-puff { animation-name: ia-sc-puff; animation-timing-function: ease-in-out; }
+@keyframes ia-sc-fold { 0%, 100% { transform: scaleY(1); } 40%, 60% { transform: scaleY(-1); } }
+@keyframes ia-sc-hammer { 0%, 100% { transform: rotate(0); } 30% { transform: rotate(-25deg); } 50% { transform: rotate(12deg); } 60% { transform: rotate(8deg); } }
+@keyframes ia-sc-seam { 0% { transform: rotate(0); } 100% { transform: rotate(90deg); } }
+@keyframes ia-sc-twinkle { 0%, 100% { transform: scale(1) rotate(0); } 35% { transform: scale(1.18) rotate(-8deg); } 65% { transform: scale(.92) rotate(6deg); } }
+@keyframes ia-sc-puff { 0%, 100% { transform: scale(1); } 40% { transform: scale(1.15, 1.2); } 70% { transform: scale(.95); } }
 
 @media (prefers-reduced-motion: reduce) {
   .ia *, .ia { animation: none !important; }

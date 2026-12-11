@@ -7,7 +7,7 @@
  * POST { action:"reorder", ids } → เรียงลำดับ (= ลำดับในช่อง "งานเหมา" ทุกที่)
  * POST { action:"merge", from, into } → รวมงานซ้ำ: BOM + งานที่จ่าย ย้ายไปงาน into แล้วเก็บงาน from
  * POST           → { name, code?, default_rate?, is_detail?, note? } (+ บันทึกประวัติราคาตั้งต้น)
- * PATCH          → { id, name?, code?, default_rate?, is_detail?, note?, sort_order?, is_active?, bom_rate? } (ถ้าราคาเปลี่ยน → บันทึกประวัติ · bom_rate = เปลี่ยนราคาใน BOM ที่ใช้งานนี้ด้วย)
+ * PATCH          → { id, name?, name_en?, icon?, default_multiplier?, code?, default_rate?, is_detail?, note?, sort_order?, is_active?, bom_rate? } (ถ้าราคาเปลี่ยน → บันทึกประวัติ · bom_rate = เปลี่ยนราคาใน BOM ที่ใช้งานนี้ด้วย)
  * DELETE ?id=    → เก็บ (soft: is_active=false — ไม่ขึ้นให้เลือกอีก ข้อมูลเดิมไม่หาย)
  * ของกลาง: guardApi (GET=products.view, เขียน=production.piecework) + supabaseAdmin + audit
  */
@@ -15,7 +15,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
-import { writeAudit } from "@/lib/audit";
+import { writeAudit, auditDiff } from "@/lib/audit";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -23,6 +23,8 @@ export const revalidate = 0;
 export type PieceworkJob = {
   id: string; name: string; code: string | null; default_rate: number;
   is_detail: boolean; note: string | null; sort_order: number;
+  /** ชื่ออังกฤษ (ว่าง = ใช้ไทย) · ไอคอนกลาง ("a:sc-fold" / "i:key#hex") · ตัวคูณจำนวนเริ่มต้น (จ่ายงานเหมา) */
+  name_en?: string | null; icon?: string | null; default_multiplier?: number;
 };
 /** แถวในหน้าจัดการงานเหมา */
 export type PieceworkJobManage = PieceworkJob & { is_active: boolean; bom_count: number; dispatch_count: number; last_rate_at: string | null };
@@ -59,12 +61,13 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   }
 
   const { data, error } = await admin.from("piecework_jobs")
-    .select("id, name, code, default_rate, is_detail, note, sort_order").eq("is_active", true)
+    .select("id, name, name_en, icon, default_multiplier, code, default_rate, is_detail, note, sort_order").eq("is_active", true)
     .order("sort_order", { ascending: true }).order("name", { ascending: true });
   if (error) return NextResponse.json({ data: [], error: error.message }, { status: 500 });
   const out: PieceworkJob[] = (data ?? []).map((r: Record<string, unknown>) => ({
     id: String(r.id), name: String(r.name ?? ""), code: (r.code as string) ?? null,
     default_rate: numOr(r.default_rate), is_detail: !!r.is_detail, note: (r.note as string) ?? null, sort_order: numOr(r.sort_order),
+    name_en: (r.name_en as string) ?? null, icon: (r.icon as string) ?? null, default_multiplier: numOr(r.default_multiplier, 1) || 1,
   }));
   return NextResponse.json({ data: out, error: null });
 }
@@ -72,7 +75,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 export async function POST(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "production.piecework"); if (denied) return denied;
   const { data: { user } } = await supabaseFromRequest(request).auth.getUser();
-  let b: { name?: string; code?: string; default_rate?: unknown; is_detail?: boolean; note?: string; action?: string; ids?: string[]; from?: string; into?: string };
+  let b: { name?: string; name_en?: string; icon?: string; default_multiplier?: unknown; code?: string; default_rate?: unknown; is_detail?: boolean; note?: string; action?: string; ids?: string[]; from?: string; into?: string };
   try { b = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
   if (b.action === "reorder") return reorder(b.ids ?? [], user?.id ?? null, user?.email ?? null);
   if (b.action === "merge") return merge(String(b.from ?? ""), String(b.into ?? ""), user?.id ?? null, user?.email ?? null);
@@ -84,7 +87,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const nextOrder = (numOr((maxRow as { sort_order?: number } | null)?.sort_order) || 0) + 1;
   const rate = numOr(b.default_rate);
   const { data, error } = await admin.from("piecework_jobs").insert({
-    name, code: (b.code ?? "").trim() || null, default_rate: rate, is_detail: !!b.is_detail, note: (b.note ?? "").trim() || null, sort_order: nextOrder,
+    name, name_en: (b.name_en ?? "").trim() || null, icon: (b.icon ?? "").trim() || null, default_multiplier: Math.max(0.01, numOr(b.default_multiplier, 1) || 1), code: (b.code ?? "").trim() || null, default_rate: rate, is_detail: !!b.is_detail, note: (b.note ?? "").trim() || null, sort_order: nextOrder,
   }).select("id").single();
   if (error) return NextResponse.json({ error: error.message }, { status: 400 });
   const id = (data as { id: string }).id;
@@ -96,17 +99,20 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 export async function PATCH(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "production.piecework"); if (denied) return denied;
   const { data: { user } } = await supabaseFromRequest(request).auth.getUser();
-  let b: { id?: string; name?: string; code?: string; default_rate?: unknown; is_detail?: boolean; note?: string; sort_order?: number; rate_note?: string; is_active?: boolean; bom_rate?: boolean };
+  let b: { id?: string; name?: string; name_en?: string; icon?: string; default_multiplier?: unknown; code?: string; default_rate?: unknown; is_detail?: boolean; note?: string; sort_order?: number; rate_note?: string; is_active?: boolean; bom_rate?: boolean };
   try { b = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
   if (!b.id) return NextResponse.json({ error: "ต้องระบุ id" }, { status: 400 });
 
   const admin = supabaseAdmin();
-  const { data: cur } = await admin.from("piecework_jobs").select("default_rate, name").eq("id", b.id).maybeSingle();
+  const { data: cur } = await admin.from("piecework_jobs").select("default_rate, name, name_en, icon, default_multiplier, code, is_detail, note, sort_order, is_active").eq("id", b.id).maybeSingle();
   if (!cur) return NextResponse.json({ error: "ไม่พบงานเหมานี้" }, { status: 404 });
 
   const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
   if (typeof b.name === "string") patch.name = b.name.trim();
   if (typeof b.code === "string") patch.code = b.code.trim() || null;
+  if (typeof b.name_en === "string") patch.name_en = b.name_en.trim() || null;
+  if (typeof b.icon === "string") patch.icon = b.icon.trim() || null;
+  if (b.default_multiplier !== undefined) patch.default_multiplier = Math.max(0.01, numOr(b.default_multiplier, 1) || 1);
   if (b.default_rate !== undefined) patch.default_rate = numOr(b.default_rate);
   if (typeof b.is_detail === "boolean") patch.is_detail = b.is_detail;
   if (typeof b.note === "string") patch.note = b.note.trim() || null;
@@ -132,7 +138,7 @@ export async function PATCH(request: NextRequest): Promise<NextResponse> {
     const { data: upd } = await admin.from("bom_piecework_lines").update({ rate: Number(patch.default_rate), updated_at: new Date().toISOString() }).eq("job_id", b.id).eq("is_active", true).select("id");
     bomUpdated = (upd ?? []).length;
   }
-  await writeAudit(admin, { action: "update", entityType: "piecework_job", entityId: b.id, actorId: user?.id ?? null, actorName: user?.email ?? null, metadata: { ...patch, ...(b.bom_rate ? { bom_rate: true, bom_updated: bomUpdated } : {}) } });
+  await writeAudit(admin, { action: "update", entityType: "piecework_job", entityId: b.id, actorId: user?.id ?? null, actorName: user?.email ?? null, metadata: { ...patch, changes: auditDiff(cur as Record<string, unknown>, patch), ...(b.bom_rate ? { bom_rate: true, bom_updated: bomUpdated } : {}) } });
   return NextResponse.json({ id: b.id, bom_updated: bomUpdated, error: null });
 }
 
@@ -153,7 +159,7 @@ type Row = Record<string, unknown>;
 
 async function manageList(admin: Admin): Promise<NextResponse> {
   const [{ data: jobs, error }, { data: boms }, { data: mos }, { data: hist }] = await Promise.all([
-    admin.from("piecework_jobs").select("id, name, code, default_rate, is_detail, note, sort_order, is_active").order("sort_order", { ascending: true }).order("name", { ascending: true }),
+    admin.from("piecework_jobs").select("id, name, name_en, icon, default_multiplier, code, default_rate, is_detail, note, sort_order, is_active").order("sort_order", { ascending: true }).order("name", { ascending: true }),
     admin.from("bom_piecework_lines").select("job_id, bom_code").eq("is_active", true).not("job_id", "is", null).limit(20000),
     admin.from("mo_piecework").select("job_id").eq("is_active", true).not("job_id", "is", null).limit(50000),
     admin.from("piecework_rate_history").select("job_id, created_at").order("created_at", { ascending: false }).limit(20000),
@@ -168,6 +174,7 @@ async function manageList(admin: Admin): Promise<NextResponse> {
   const out: PieceworkJobManage[] = ((jobs ?? []) as Row[]).map((r) => ({
     id: String(r.id), name: String(r.name ?? ""), code: (r.code as string) ?? null, default_rate: numOr(r.default_rate), is_detail: !!r.is_detail,
     note: (r.note as string) ?? null, sort_order: numOr(r.sort_order), is_active: r.is_active !== false,
+    name_en: (r.name_en as string) ?? null, icon: (r.icon as string) ?? null, default_multiplier: numOr(r.default_multiplier, 1) || 1,
     bom_count: bomSet.get(String(r.id))?.size ?? 0, dispatch_count: disp.get(String(r.id)) ?? 0, last_rate_at: lastRate.get(String(r.id)) ?? null,
   }));
   return NextResponse.json({ data: out, error: null });

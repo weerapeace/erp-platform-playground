@@ -236,6 +236,20 @@ export const SHARED_PARTS: SharedPart[] = [
     notWhen: "เนื้อหายาวหรือมีฟอร์ม ให้ใช้ป๊อปอัปกลาง",
   },
   {
+    key: "seat-map", label: "เลือกคนแบบห้องแผนก + จัดที่นั่ง", code: "SeatPersonPicker · PersonAvatar · useSeatLayout · lib/seat-layout", category: "pick",
+    source: { path: "components/seat-map" },
+    what: "ป๊อปเลือกคน: แถวล่าสุด · ค้นชื่อ/ชื่อเล่น/รหัส · แผนก = ห้อง มีโต๊ะ คนนั่งพร้อมรูปหน้า (ไม่มีรูป = วงกลมตัวอักษร) · จุดเขียวว่าง / ส้ม \"ค้าง N งาน\" · ปุ่มจัดที่นั่ง: ลากคนข้ามโต๊ะ/ห้อง (มือถือแตะคนแล้วแตะโต๊ะ) · เพิ่ม/เปลี่ยนชื่อ (ไทย/อังกฤษ)/ลบโต๊ะ · บันทึกทันที + ย้อนกลับ · ผังเก็บ ui_config seat_layout:<scope> (/api/seat-layout · audit) ไม่แตะแผนกจริงของพนักงาน",
+    when: "เลือกคนรับงานที่อยากเห็นเป็นห้อง/โต๊ะ — ตอนนี้: จ่ายงานเหมา (/master/piecework-dispatch + ป๊อปบนบอร์ด) · หน้าแผนกพนักงานใช้ผังเดียวกันได้",
+    notWhen: "เลือกพนักงานในฟอร์ม HR → RealEmployeePicker · เลือกหลายคนพร้อมกัน → CrewPick · ย้ายแผนกจริง → แผงคนในโต๊ะ (desk-staff-panel)",
+  },
+  {
+    key: "qty-stepper", label: "ช่องจำนวนแบบเรียบ (− + · ×/÷)", code: "QtyStepper · lib/qty-multiply", category: "input",
+    source: { path: "components/qty-stepper" },
+    what: "ตัวเลขเดียว + ปุ่ม − + · ป้าย ×2 เมื่อคูณอยู่ · กดตัวเลข = ป๊อปเล็กพิมพ์เอง / ×k ÷k / กลับเท่าเดิม · ชุดปุ่มคูณของทีม (ui_config qty_multipliers) ตั้งได้ในป๊อป + ย้อนกลับ",
+    when: "ช่องจำนวนชิ้นในการ์ด/ตารางที่อยากดูเรียบ — ตอนนี้: จ่ายงานเหมา",
+    notWhen: "ช่องเงิน → MoneyInput · ฟอร์มยาวที่พิมพ์อย่างเดียว → input ธรรมดา",
+  },
+  {
     key: "collapsible-sections", label: "หมวดพับได้ + จัดหน้า (แดชบอร์ด)", code: "CollapsibleSections · useSectionLayout", category: "layout",
     source: { path: "components/collapsible-sections" },
     what: "หน้าแดชบอร์ดหลายหมวด: กดหัวหมวด (ลูกศร + ไอคอน + ชื่อ) พับ/กาง · พับแล้วโชว์ตัวเลขสรุปข้างชื่อ · ปุ่มพับทั้งหมด/กางทั้งหมด + ปุ่ม จัดหน้า มุมขวาบน (ป๊อปลากสลับ (SortableList) + ติ๊กซ่อน/แสดง + คืนค่าเดิม · หัวหมวดไม่มีที่จับลากแล้ว) · หมวดใหม่แทรกตามตำแหน่งตั้งต้น (lib/section-order) · จำลำดับ+หมวดที่พับ+ที่ซ่อนรายคน (user_ui_prefs sections:<key>) · หมวดที่พับแล้วยังมีเนื้อหาย่อได้ (keepWhenCollapsed + children เป็นฟังก์ชัน)",

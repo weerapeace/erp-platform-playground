@@ -3,6 +3,8 @@
  *   GET ?mo_nos=a,b     → ข้อมูลตั้งต้นต่อใบ: จำนวนสั่ง · งานเหมาใน BOM · ที่จ่ายไปแล้ว · ใบจ่ายงานที่ยังไม่เข้า QC + รายชื่องานเหมา
  *   GET ?open=1         → งานเหมาที่ยังไม่รับคืน (แท็บ "รับงานคืน")
  *   GET ?batch= / ?ids= → แถวสำหรับพิมพ์ใบจ่ายงานเหมา
+ *   GET ?rates=<job_id> → ราคาที่จ่ายจริง 10 ครั้งล่าสุดของงานนี้ (ปุ่มประวัติราคา)
+ *   GET ?open_counts=1  → งานเหมาที่ยังค้างต่อคน { [assignee_id]: จำนวนแถว } (จุดสีในห้องแผนก)
  *   POST { batch_id, date, lines, save_bom, bom_scope }   → จ่ายงานเหมา (1 แถว = งาน × คน) + บันทึกเข้า BOM
  *        batch_id ซ้ำ = ไม่บันทึกซ้ำ (กดซ้ำ/เน็ตช้า) · ใบที่ส่งเข้า QC ครบแล้ว / ปิด / ยกเลิก = ไม่รับ
  *   POST { action: "done", items: [{ id, qty, rest }] }  → รับงานคืน/เสร็จ (รับไม่ครบ: keep = ที่เหลือแยกแถวใหม่ให้คนเดิม · drop = ไม่ทำแล้ว)
@@ -40,7 +42,8 @@ export type PwRow = {
   done_at: string | null; batch_id: string | null; created_at: string;
   product_sku?: string | null; product_name?: string | null; image_url?: string | null; mo_qty?: number;
 };
-export type PwJob = { id: string; name: string; default_rate: number; is_detail: boolean };
+export type PwJob = { id: string; name: string; default_rate: number; is_detail: boolean; name_en?: string | null; icon?: string | null; default_multiplier?: number };
+export type PwRateHit = { id: string; rate: number; mo_no: string; product_sku: string | null; assignee_name: string | null; date: string };
 
 const toRow = (r: Row): PwRow => ({
   id: String(r.id), mo_no: String(r.mo_no ?? ""), job_id: (r.job_id as string) ?? null, job_name: String(r.job_name ?? ""),
@@ -82,6 +85,27 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const sp = new URL(request.url).searchParams;
   const admin = supabaseAdmin();
 
+  // ── ประวัติราคาจริงของงาน (10 ครั้งล่าสุด)
+  const ratesJob = sp.get("rates");
+  if (ratesJob) {
+    if (!isUuid(ratesJob)) return NextResponse.json({ data: [], error: null });
+    const { data, error } = await admin.from("mo_piecework").select("id, rate, mo_no, assignee_name, dispatched_at, created_at")
+      .eq("job_id", ratesJob).eq("is_active", true).order("created_at", { ascending: false }).limit(10);
+    if (error) return NextResponse.json({ data: [], error: "โหลดประวัติราคาไม่สำเร็จ" }, { status: 500 });
+    const rows = (data ?? []) as Row[];
+    const { data: mos } = rows.length ? await admin.from("manufacturing_orders").select("mo_no, product_sku").in("mo_no", [...new Set(rows.map((r) => String(r.mo_no)))]) : { data: [] as Row[] };
+    const skuOf = new Map(((mos ?? []) as Row[]).map((m) => [String(m.mo_no), (m.product_sku as string) ?? null]));
+    const out: PwRateHit[] = rows.map((r) => ({ id: String(r.id), rate: num(r.rate), mo_no: String(r.mo_no ?? ""), product_sku: skuOf.get(String(r.mo_no)) ?? null,
+      assignee_name: (r.assignee_name as string) ?? null, date: String(r.dispatched_at ?? String(r.created_at ?? "").slice(0, 10)) }));
+    return NextResponse.json({ data: out, error: null });
+  }
+  if (sp.get("open_counts") === "1") {
+    const { data } = await admin.from("mo_piecework").select("assignee_id").eq("is_active", true).neq("status", "done").not("assignee_id", "is", null).limit(20000);
+    const counts: Record<string, number> = {};
+    for (const r of (data ?? []) as Row[]) { const k = String(r.assignee_id); counts[k] = (counts[k] ?? 0) + 1; }
+    return NextResponse.json({ data: counts, error: null });
+  }
+
   // ── แถวสำหรับพิมพ์ / แท็บรับงานคืน
   const batch = (sp.get("batch") ?? "").trim();
   const ids = (sp.get("ids") ?? "").split(",").map((s) => s.trim()).filter(isUuid);
@@ -97,8 +121,9 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 
   // ── ข้อมูลตั้งต้นต่อใบสั่งผลิต
   const moNos = [...new Set((sp.get("mo_nos") ?? "").split(",").map((s) => s.trim()).filter(Boolean))].slice(0, 200);
-  const { data: jobsRaw } = await admin.from("piecework_jobs").select("id, name, default_rate, is_detail").eq("is_active", true).order("sort_order").order("name");
-  const jobs: PwJob[] = ((jobsRaw ?? []) as Row[]).map((j) => ({ id: String(j.id), name: String(j.name ?? ""), default_rate: num(j.default_rate), is_detail: !!j.is_detail }));
+  const { data: jobsRaw } = await admin.from("piecework_jobs").select("id, name, name_en, icon, default_multiplier, default_rate, is_detail").eq("is_active", true).order("sort_order").order("name");
+  const jobs: PwJob[] = ((jobsRaw ?? []) as Row[]).map((j) => ({ id: String(j.id), name: String(j.name ?? ""), default_rate: num(j.default_rate), is_detail: !!j.is_detail,
+    name_en: (j.name_en as string) ?? null, icon: (j.icon as string) ?? null, default_multiplier: num(j.default_multiplier, 1) || 1 }));
   if (!moNos.length) return NextResponse.json({ data: [], jobs, error: null });
 
   const { data: mosRaw } = await admin.from("manufacturing_orders").select("id, mo_no, qty, status, product_sku, product_name, bom_code").in("mo_no", moNos);

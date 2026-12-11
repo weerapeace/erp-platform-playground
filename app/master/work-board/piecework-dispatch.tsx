@@ -8,6 +8,9 @@
  *   แท็บรับงานคืน: งานเหมาที่ยังค้างแยกตามคน → ใส่ชิ้นที่รับคืน → เสร็จ (เข้าสรุปค่าแรงรายเดือน) · รับไม่ครบ = ที่เหลือให้คนเดิมทำต่อ / ไม่ทำแล้ว
  *   พิมพ์ใบจ่ายงานเหมา = /print/piecework (1 คน = 1 แผ่น)
  *   asPage = แสดงเป็นหน้าเต็ม (เมนู ผลิต → จ่ายงานเหมา · /master/piecework-dispatch) แทนป๊อป — ตัวเดียวกัน
+ * รอบ 3 (2026-12-11 เจ้าของเลือกจาก widget · ห้ามทำเป็นทีละขั้น): ช่องสแกนบนสุด (ScanInput กลาง เคอร์เซอร์รอ) → การ์ดต่อใบ
+ *   ช่องงาน = ป๊อปไอคอนใหญ่ขยับได้ (pw-job-picker) + ตั้งค่างาน · ช่องคน = ห้องแผนก/โต๊ะ (components/seat-map)
+ *   ช่องจำนวนแบบเรียบ (components/qty-stepper ×/÷) · ราคา: มาตรฐาน + ประวัติ 10 ครั้ง (ไม่ตรงมาตรฐาน = ส้ม) · ปุ่มบันทึกทั้งหมด (SaveButton · Ctrl+S)
  * กติกา: lib/piecework-dispatch.ts · API: /api/mo/piecework/batch
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -15,16 +18,25 @@ import { ERPModal } from "@/components/modal";
 import { askConfirm } from "@/components/modal/ask-dialog";
 import { HoverImage } from "@/components/hover-image";
 import { Icon } from "@/components/icon";
-import { SearchableSelect, type SelectOption } from "@/components/searchable-select";
 import { MoMultiPickerModal } from "@/components/mo-picker";
 import { useToast } from "@/components/toast";
+import { useT } from "@/components/i18n";
+import { usePermission } from "@/components/auth";
+import { ScanInput } from "@/components/scan-input";
+import { QtyStepper } from "@/components/qty-stepper";
+import { SaveButton } from "@/components/save-button";
+import { Popover } from "@/components/popover";
+import { SeatPersonPicker, PersonAvatar } from "@/components/seat-map";
+import { parseScanned } from "@/lib/scan-code";
+import { PwJobPicker, PW_FALLBACK_ICON, type PwBomJob } from "./pw-job-picker";
 import { apiFetch } from "@/lib/api";
 import { bkkDate } from "@/lib/mo-sales-match";
 import { pwDupLines, pwJobKey, pwJobStates, pwPersonTotals, pwRestLine, pwValidate, type PwLine } from "@/lib/piecework-dispatch";
-import type { PwJob, PwMoInfo, PwRow } from "@/app/api/mo/piecework/batch/route";
+import type { PwJob, PwMoInfo, PwRateHit, PwRow } from "@/app/api/mo/piecework/batch/route";
 
-type Person = { id: string; name: string; nickname?: string | null; code?: string | null; department_id?: string | null };
-type Line = PwLine & { wo_id: string | null };
+type Person = { id: string; name: string; nickname?: string | null; code?: string | null; department_id?: string | null; photo?: string | null };
+/** factor = ตัวคูณที่โชว์บนช่องจำนวน (ป้าย ×2) — ใช้บนจอเท่านั้น ไม่ส่งไปบันทึก */
+type Line = PwLine & { wo_id: string | null; factor?: number };
 
 const fmt = (n: number) => (Math.round(n * 100) / 100).toLocaleString("th-TH", { maximumFractionDigits: 2 });
 const today = () => bkkDate(new Date().toISOString());
@@ -47,6 +59,12 @@ export function PieceworkDispatch({ open, onClose, moNos, craftsmen, departments
   asPage?: boolean;
 }) {
   const toast = useToast();
+  const t = useT();
+  const canSetupJobs = usePermission("production.piecework");
+  const [jobFor, setJobFor] = useState<{ moNo: string; key: string | null } | null>(null);
+  const [personFor, setPersonFor] = useState<{ moNo: string; key: string | null } | null>(null);
+  const [busyCounts, setBusyCounts] = useState<Record<string, number>>({});
+  const [flash, setFlash] = useState<string | null>(null);
   const [tab, setTab] = useState<"send" | "recv">(startTab);
   // ── แท็บจ่าย
   const [picked, setPicked] = useState<string[]>([]);
@@ -78,13 +96,25 @@ export function PieceworkDispatch({ open, onClose, moNos, craftsmen, departments
 
   const deskName = useCallback((id?: string | null) => (id ? departments.find((d) => d.id === id)?.name ?? null : null), [departments]);
   const personLabel = (p: Person) => p.nickname?.trim() || p.name;
-  const peopleOpts: SelectOption[] = useMemo(() => craftsmen.map((p) => ({ value: p.id, label: personLabel(p), sub: [p.nickname?.trim() && p.nickname !== p.name ? p.name : null, deskName(p.department_id)].filter(Boolean).join(" · ") || undefined, searchText: `${p.code ?? ""} ${p.name}` })), [craftsmen, deskName]);
-  // งานที่ยังไม่มีในรายชื่อกลาง (พิมพ์ใหม่ / BOM เก่าที่ไม่ผูกรหัสงาน) → ใส่เป็นตัวเลือก "new:<ชื่อ>" ให้ช่องโชว์ชื่อได้
-  const jobOpts: SelectOption[] = useMemo(() => {
-    const out: SelectOption[] = jobs.map((j) => ({ value: j.id, label: j.name, badge: j.id.startsWith("new:") ? "ใหม่" : `฿${fmt(j.default_rate)}` }));
-    for (const l of lines) if (!l.job_id && l.job_name && !out.some((o) => o.value === `new:${l.job_name}`)) out.push({ value: `new:${l.job_name}`, label: l.job_name, badge: "ใหม่" });
-    return out;
-  }, [jobs, lines]);
+  void deskName;
+  // งานค้างต่อคน (จุดสีในห้องแผนก) — โหลดตอนเปิดป๊อปเลือกคน
+  useEffect(() => {
+    if (!personFor) return;
+    apiFetch("/api/mo/piecework/batch?open_counts=1").then((r) => r.json()).then((j) => { if (j?.data) setBusyCounts(j.data); }).catch(() => {});
+  }, [personFor]);
+  const reloadJobs = useCallback(() => {
+    apiFetch("/api/mo/piecework/batch?mo_nos=").then((r) => r.json()).then((j) => { if (Array.isArray(j?.jobs)) setJobs(j.jobs); }).catch(() => {});
+  }, []);
+  // ยิง/สแกนใบสั่งผลิต → เพิ่มการ์ด · ซ้ำ = เลื่อนไปการ์ดเดิม
+  const onScanMo = useCallback((raw: string) => {
+    const p = parseScanned(raw);
+    const code = p.kind === "mo" && !p.byId ? p.code.toUpperCase() : /^MO-/i.test(raw.trim()) ? raw.trim().toUpperCase() : null;
+    if (!code) { toast.error(p.kind !== "unknown" && p.kind !== "mo" ? t("รหัสนี้ไม่ใช่ใบสั่งผลิต", "That code isn't a production order") : p.byId ? t("ใบรุ่นเก่า — ใช้ \"เลือกจากรายการ\" แทน", "Old-style code — use \"Pick from list\" instead") : t("อ่านเลขใบสั่งผลิตไม่ออก", "Couldn't read a production order number")); return; }
+    setPicked((ps) => (ps.includes(code) ? ps : [...ps, code]));
+    setFlash(code);
+    setTimeout(() => document.getElementById(`pw-card-${code}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 120);
+    setTimeout(() => setFlash((f) => (f === code ? null : f)), 1800);
+  }, [toast, t]);
 
   // โหลดข้อมูลใบที่เพิ่งเลือก → ตั้งต้นแถวจากงานเหมาใน BOM (เฉพาะที่ยังจ่ายไม่ครบ)
   useEffect(() => {
@@ -104,7 +134,7 @@ export function PieceworkDispatch({ open, onClose, moNos, craftsmen, departments
         const wo = m.wos.length === 1 ? m.wos[0].id : null;
         for (const t of m.tmpl) {
           const st = pwJobStates(m.qty, [{ key: "x", mo_no: m.mo_no, job_id: t.job_id, job_name: t.job_name, rate: t.rate, qty_per: t.qty_per, qty: 0, assignee_id: null, assignee_name: "" }], m.existing)[0];
-          if (st && st.left > 0) seed.push({ key: newId(), mo_no: m.mo_no, job_id: t.job_id, job_name: t.job_name, rate: t.rate, qty_per: t.qty_per, qty: st.left, assignee_id: null, assignee_name: "", from_bom: true, wo_id: wo });
+          if (st && st.left > 0) seed.push({ key: newId(), mo_no: m.mo_no, job_id: t.job_id, job_name: t.job_name, rate: t.rate, qty_per: t.qty_per, qty: st.left, assignee_id: null, assignee_name: "", from_bom: true, wo_id: wo, factor: t.qty_per || 1 });
         }
       }
       if (seed.length) setLines((ls) => [...ls, ...seed]);
@@ -119,16 +149,16 @@ export function PieceworkDispatch({ open, onClose, moNos, craftsmen, departments
     const m = info[moNo]; if (!m) return 0;
     return pwJobStates(m.qty, lines.filter((l) => l.mo_no === moNo), m.existing).find((s) => s.key === pwJobKey(jobId, name))?.left ?? 0;
   };
-  // ค่าของแถวเมื่อเลือกงาน: ราคา/ชิ้นต่อใบจาก BOM (ไม่มี = ราคาตั้งต้นของงาน) · จำนวน = ส่วนที่ยังไม่จ่าย
+  // ค่าของแถวเมื่อเลือกงาน: ราคา/ชิ้นต่อใบจาก BOM (ไม่มี = ราคาตั้งต้น + ตัวคูณเริ่มต้นของงาน) · จำนวน = ส่วนที่ยังไม่จ่าย
   const jobFields = (l: Line, jobId: string, all: Line[]): Partial<Line> | null => {
     const j = jobs.find((x) => x.id === jobId) ?? (jobId.startsWith("new:") ? { id: jobId, name: jobId.slice(4), default_rate: l.rate, is_detail: false } : null); if (!j) return null;
     const t = info[l.mo_no]?.tmpl.find((x) => x.job_id === j.id || x.job_name === j.name);
-    const qtyPer = t?.qty_per ?? 1;
+    const qtyPer = t?.qty_per ?? (j.default_multiplier || 1);
     const m = info[l.mo_no];
     const jk = pwJobKey(j.id.startsWith("new:") ? null : j.id, j.name);
     const others = all.filter((x) => x.key !== l.key && x.mo_no === l.mo_no && pwJobKey(x.job_id, x.job_name) === jk).reduce((a, x) => a + x.qty, 0);
     const before = m ? pwJobStates(m.qty, [], m.existing).find((s) => s.key === jk)?.before ?? 0 : 0;
-    return { job_id: j.id.startsWith("new:") ? null : j.id, job_name: j.name, rate: t?.rate ?? j.default_rate, qty_per: qtyPer, qty: Math.max(0, (m?.qty ?? 0) * qtyPer - before - others) };
+    return { job_id: j.id.startsWith("new:") ? null : j.id, job_name: j.name, rate: t?.rate ?? j.default_rate, qty_per: qtyPer, factor: qtyPer, qty: Math.max(0, (m?.qty ?? 0) * qtyPer - before - others) };
   };
   const setJob = (l: Line, jobId: string) => { const p = jobFields(l, jobId, lines); if (p) patch(l.key, p); };
   const addTmpJob = (nm: string) => setJobs((js) => (js.some((x) => x.name === nm) ? js : [...js, { id: `new:${nm}`, name: nm, default_rate: 0, is_detail: false }]));
@@ -242,10 +272,8 @@ export function PieceworkDispatch({ open, onClose, moNos, craftsmen, departments
       <div className="flex-1" />
       <span className="text-sm text-slate-500">{totals.length} คน · {lines.length} รายการ · รวม</span>
       <span className="bg-gradient-to-r from-violet-600 to-fuchsia-500 bg-clip-text text-2xl font-extrabold tabular-nums text-transparent">฿{fmt(money)}</span>
-      <button type="button" disabled={busy || !canEdit || !lines.length} onClick={() => void save()} title={!canEdit ? "ไม่มีสิทธิ์จ่ายงาน" : ""}
-        className={`${btn} border-violet-600 bg-violet-600 font-medium text-white hover:bg-violet-700`}>
-        <Icon name="thread" /> {busy ? "กำลังจ่าย…" : "จ่ายงานเหมา"}
-      </button>
+      <SaveButton onSave={save} saving={busy} disabled={!canEdit || !lines.length} label={t("บันทึกทั้งหมด", "Save all")} savingLabel={t("กำลังจ่าย…", "Dispatching…")}
+        title={!canEdit ? t("ไม่มีสิทธิ์จ่ายงาน", "No permission to dispatch") : ""} showKeys />
     </div>
   )) : (
     <div className="flex flex-wrap items-center gap-2">
@@ -285,98 +313,124 @@ export function PieceworkDispatch({ open, onClose, moNos, craftsmen, departments
           </div>
         ) : (
           <>
-            {/* ① ใบงานที่เลือก */}
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-sm font-medium text-slate-700">① ใบงาน</span>
-              <button type="button" onClick={() => setPickOpen(true)} className={`${btn} h-8 border-violet-300 bg-white text-violet-700 hover:bg-violet-50`}><Icon name="add" /> เลือกใบงาน</button>
-              <span className="text-[12px] text-slate-400">เฉพาะใบที่ยังไม่เข้า QC · ติ๊กจากบอร์ดมาได้</span>
+            {/* ① สแกน / เลือกใบงาน — เคอร์เซอร์รอในช่องยิง (ScanInput กลาง) */}
+            <div className="rounded-xl border border-violet-200 bg-violet-50/40 p-2.5">
+              <div className="flex flex-wrap items-start gap-2">
+                <div className="min-w-[16rem] flex-1">
+                  <ScanInput onScan={onScanMo} placeholder={t("ยิง/สแกนใบสั่งผลิต หรือพิมพ์เลข MO แล้วกด Enter", "Scan a production order or type the MO number, then Enter")} paused={pickOpen || !!jobFor || !!personFor} />
+                </div>
+                <button type="button" onClick={() => setPickOpen(true)} className={`${btn} border-violet-300 bg-white text-violet-700 hover:bg-violet-50`}><Icon value="i:list-check" size={15} /> {t("เลือกจากรายการ", "Pick from list")}</button>
+              </div>
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+                <label className="inline-flex items-center gap-1.5 text-slate-600">{t("วันที่จ่าย", "Date")} <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="h-8 rounded-md border border-slate-200 px-2 text-sm" /></label>
+                <button type="button" onClick={copyFirst} disabled={picked.length < 2} className={`${btn} h-8 border-slate-200 bg-white text-slate-600 hover:bg-slate-50`}><Icon name="list" /> {t("ใส่ทุกใบตามใบแรก", "Copy first order to all")}</button>
+                <span className="text-[12px] text-slate-400">{t("เฉพาะใบที่ยังไม่เข้า QC · ติ๊กจากบอร์ดมาได้", "Only orders not yet in QC · or tick them on the board")}</span>
+              </div>
               <MoMultiPickerModal open={pickOpen} onClose={() => setPickOpen(false)} exclude={picked}
                 onConfirm={(rs) => setPicked((ps) => [...ps, ...rs.map((r) => r.mo_no).filter((n) => !ps.includes(n))])} />
-              <div className="flex-1" />
-              <label className="inline-flex items-center gap-1.5 text-sm text-slate-600">วันที่จ่าย <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="h-8 rounded-md border border-slate-200 px-2 text-sm" /></label>
-              <button type="button" onClick={copyFirst} disabled={picked.length < 2} className={`${btn} h-8 border-slate-200 bg-white text-slate-600 hover:bg-slate-50`}><Icon name="list" /> ใส่ทุกใบตามใบแรก</button>
             </div>
 
             {!picked.length ? (
               <div className="rounded-xl border border-dashed border-slate-200 py-10 text-center text-sm text-slate-400">
-                <div>เลือกใบงานก่อน — ติ๊กบนบอร์ดแล้วกด &ldquo;จ่ายงานเหมา&rdquo; หรือ</div>
-                <button type="button" onClick={() => setPickOpen(true)} className={`${btn} mt-2 border-violet-600 bg-violet-600 font-medium text-white hover:bg-violet-700`}><Icon name="add" /> เลือกใบงาน</button>
+                {t("ยิงใบสั่งผลิตที่ช่องด้านบน หรือกด \"เลือกจากรายการ\"", "Scan a production order above, or press \"Pick from list\"")}
               </div>
             ) : (
-              <div className="overflow-x-auto rounded-xl border border-slate-200">
-                <table className="w-full min-w-[860px] border-collapse text-sm">
-                  <thead><tr className="bg-slate-50 text-left text-[12px] text-slate-500">
-                    <th className="px-2 py-2 font-medium" style={{ width: 190 }}>② งานเหมา <a href="/master/piecework-jobs" target="_blank" rel="noreferrer" title="จัดการงานเหมา (เพิ่ม / แก้ราคา / เรียงลำดับ) — เปิดแท็บใหม่" className="ml-1 inline-flex align-middle text-slate-400 hover:text-violet-600"><Icon name="settings" /></a></th><th className="px-2 py-2 font-medium" style={{ width: 190 }}>คนรับ</th>
-                    <th className="px-2 py-2 text-right font-medium" style={{ width: 80 }}>ชิ้น</th><th className="px-2 py-2 text-right font-medium" style={{ width: 80 }}>฿/ชิ้น</th>
-                    <th className="px-2 py-2 text-right font-medium" style={{ width: 84 }}>เงิน</th><th className="px-2 py-2 font-medium">สถานะงานนี้</th><th style={{ width: 32 }} />
-                  </tr></thead>
-                  <tbody>
-                    {picked.map((moNo) => {
-                      const m = info[moNo];
-                      const ls = lines.filter((l) => l.mo_no === moNo);
-                      const states = m ? pwJobStates(m.qty, ls, m.existing) : [];
-                      const firstOfJob = new Set<string>(); const seen = new Set<string>();
-                      for (const l of ls) { const k = pwJobKey(l.job_id, l.job_name); if (!seen.has(k)) { seen.add(k); firstOfJob.add(l.key); } }
-                      const where = m ? (m.wos.length ? m.wos.map((w) => [w.department_name, w.assignee_name].filter(Boolean).join(" · ")).join(", ") : m.in_qc ? "เข้า QC ครบแล้ว" : "รอจ่าย") : "";
-                      const doneBefore = (m?.existing ?? []).filter((e) => !ls.some((l) => pwJobKey(l.job_id, l.job_name) === pwJobKey(e.job_id, e.job_name)));
-                      return [
-                        <tr key={`h-${moNo}`} className="border-t border-slate-200 bg-slate-50/70">
-                          <td colSpan={7} className="px-2 py-2">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <HoverImage url={m?.image_url ?? null} size={36} />
-                              <span className="font-mono text-[13px] font-semibold text-slate-800">{m?.product_sku ?? moNo}</span>
-                              <span className="text-[12px] text-slate-500">{moNo}{m ? ` · สั่ง ${fmt(m.qty)} · ${where}` : ""}</span>
-                              {m?.in_qc && <span className="rounded bg-rose-50 px-1.5 text-[11px] text-rose-600">ส่งเข้า QC ครบแล้ว — จ่ายไม่ได้</span>}
-                              {doneBefore.map((e) => <span key={e.id} className="rounded bg-white px-1.5 text-[11px] text-slate-500 ring-1 ring-slate-200">จ่ายแล้ว {e.job_name} {fmt(e.total_qty)} · {e.assignee_name ?? "-"}{e.status === "done" ? " · เสร็จ" : ""}</span>)}
-                              <div className="flex-1" />
-                              <button type="button" onClick={() => removeMo(moNo)} title="เอาใบนี้ออก" className="h-7 w-7 rounded-md text-slate-400 hover:bg-white hover:text-rose-600"><Icon name="cancel" /></button>
-                            </div>
-                          </td>
-                        </tr>,
-                        !m ? <tr key={`l-${moNo}`}><td colSpan={7} className="px-3 py-2 text-[12px] text-slate-400">{loading ? "กำลังโหลด…" : "โหลดใบนี้ไม่ได้"}</td></tr> : null,
-                        ...ls.map((l) => {
-                          const k = pwJobKey(l.job_id, l.job_name), st = states.find((s) => s.key === k);
-                          const bad = showErr && issues.some((i) => i.key === l.key), dup = dups.has(l.key);
-                          return (
-                            <tr key={l.key} className={`border-t border-slate-100 ${dup ? "bg-rose-50/60" : ""}`}>
-                              <td className="px-2 py-1.5"><SearchableSelect value={l.job_id ?? (l.job_name ? `new:${l.job_name}` : "")} options={jobOpts} onChange={(v) => setJob(l, v)} onCreate={(q) => createJob(l, q)} createLabel="เพิ่มงานเหมาใหม่" placeholder="เลือกงาน" /></td>
-                              <td className={`px-2 py-1.5 ${bad && !l.assignee_name ? "rounded ring-2 ring-rose-300" : ""}`}><SearchableSelect value={l.assignee_id ?? ""} options={peopleOpts} onChange={(v) => setPerson(l, v)} placeholder="— เลือกคน —" /></td>
-                              <td className="px-2 py-1.5"><input type="number" min={0} step="any" value={l.qty} onChange={(e) => patch(l.key, { qty: Math.max(0, Number(e.target.value) || 0) })} className={`${num} ${bad && !(l.qty > 0) ? "border-rose-400" : ""}`} /></td>
-                              <td className="px-2 py-1.5"><input type="number" min={0} step="any" value={l.rate} onChange={(e) => patch(l.key, { rate: Math.max(0, Number(e.target.value) || 0) })} className={num} /></td>
-                              <td className="px-2 py-1.5 text-right font-semibold tabular-nums text-slate-700">฿{fmt(l.qty * l.rate)}</td>
-                              <td className="px-2 py-1.5 text-[12px]">
-                                {firstOfJob.has(l.key) && st ? (
-                                  <div className="flex flex-wrap items-center gap-1.5">
-                                    {st.left === 0 ? <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-emerald-700">ครบ {fmt(st.before + st.now)}/{fmt(st.need)}</span>
-                                      : st.left > 0 ? <><span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-700">จ่าย {fmt(st.before + st.now)}/{fmt(st.need)} · เหลือ {fmt(st.left)}</span>
-                                        <button type="button" onClick={() => split(l)} className="rounded border border-slate-200 px-1.5 py-0.5 text-slate-600 hover:bg-slate-50">+ คนอื่น</button></>
-                                      : <span className="rounded bg-rose-50 px-1.5 py-0.5 text-rose-600">เกิน {fmt(-st.left)}</span>}
-                                    {st.before > 0 && <span className="text-slate-400" title={st.beforeWho.map((w) => `${w.name} ${fmt(w.qty)}`).join(", ")}>(จ่ายก่อนหน้า {fmt(st.before)})</span>}
-                                    <label className="inline-flex items-center gap-1 text-slate-500" title="ชิ้นต่อสินค้า 1 ใบ — ใช้คิดว่าต้องจ่ายทั้งหมดกี่ชิ้น และบันทึกเข้า BOM">
-                                      ×<input type="number" min={0} step="any" value={l.qty_per} onChange={(e) => setQtyPer(moNo, k, Math.max(0, Number(e.target.value) || 0))} className="h-6 w-12 rounded border border-slate-200 px-1 text-right" />/ใบ
-                                    </label>
-                                    {l.from_bom && <span className="rounded px-1 text-slate-400 ring-1 ring-slate-200">จาก BOM</span>}
+              <div className="space-y-3">
+                {picked.map((moNo) => {
+                  const m = info[moNo];
+                  const ls = lines.filter((l) => l.mo_no === moNo);
+                  const states = m ? pwJobStates(m.qty, ls, m.existing) : [];
+                  const firstOfJob = new Set<string>(); const seen = new Set<string>();
+                  for (const l of ls) { const k = pwJobKey(l.job_id, l.job_name); if (!seen.has(k)) { seen.add(k); firstOfJob.add(l.key); } }
+                  const where = m ? (m.wos.length ? m.wos.map((w) => [w.department_name, w.assignee_name].filter(Boolean).join(" · ")).join(", ") : m.in_qc ? t("เข้า QC ครบแล้ว", "All in QC") : t("รอจ่าย", "Waiting")) : "";
+                  const doneBefore = (m?.existing ?? []).filter((e) => !ls.some((l) => pwJobKey(l.job_id, l.job_name) === pwJobKey(e.job_id, e.job_name)));
+                  const cardMoney = ls.reduce((a, l) => a + l.qty * l.rate, 0);
+                  return (
+                    <section key={moNo} id={`pw-card-${moNo}`} className={`rounded-2xl border bg-white transition-shadow ${flash === moNo ? "border-violet-500 shadow-[0_0_0_3px_rgba(139,92,246,.25)]" : "border-slate-200"}`}>
+                      <header className="flex flex-wrap items-center gap-2.5 border-b border-slate-100 px-3 py-2">
+                        <HoverImage url={m?.image_url ?? null} size={44} />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-baseline gap-x-2">
+                            <span className="font-mono text-sm font-semibold text-slate-800">{m?.product_sku ?? moNo}</span>
+                            {m?.product_name && <span className="truncate text-sm text-slate-600">{m.product_name}</span>}
+                          </div>
+                          <div className="text-[12px] text-slate-500">{moNo}{m ? ` · ${t(`สั่ง ${fmt(m.qty)} ชิ้น`, `${fmt(m.qty)} ordered`)} · ${where}` : ""}</div>
+                        </div>
+                        {m?.in_qc && <span className="rounded bg-rose-50 px-1.5 text-[11px] text-rose-600">{t("ส่งเข้า QC ครบแล้ว — จ่ายไม่ได้", "All in QC — can't dispatch")}</span>}
+                        <span className="text-lg font-bold tabular-nums text-violet-700">฿{fmt(cardMoney)}</span>
+                        <button type="button" onClick={() => removeMo(moNo)} title={t("เอาใบนี้ออก", "Remove this order")} className="h-8 w-8 rounded-md text-slate-400 hover:bg-rose-50 hover:text-rose-600"><Icon name="cancel" /></button>
+                      </header>
+                      {doneBefore.length > 0 && <div className="flex flex-wrap gap-1 px-3 pt-2">{doneBefore.map((e) => <span key={e.id} className="rounded bg-slate-50 px-1.5 text-[11px] text-slate-500 ring-1 ring-slate-200">{t("จ่ายแล้ว", "Paid")} {e.job_name} {fmt(e.total_qty)} · {e.assignee_name ?? "-"}{e.status === "done" ? ` · ${t("เสร็จ", "done")}` : ""}</span>)}</div>}
+                      {!m ? <div className="px-3 py-3 text-[12px] text-slate-400">{loading ? t("กำลังโหลด…", "Loading…") : t("ไม่พบใบนี้ — ตรวจเลขใบอีกครั้ง หรือเอาออก", "Order not found — check the number or remove it")}</div> : (
+                        <div className="divide-y divide-slate-100 px-2 py-1">
+                          <div className="hidden grid-cols-[minmax(0,1.3fr)_minmax(0,1.3fr)_9.5rem_7.5rem_5.5rem_2rem] gap-2 px-1 py-1 text-[11px] text-slate-400 md:grid">
+                            <span>{t("งาน", "Job")}</span><span>{t("คนรับ", "Person")}</span><span>{t("ชิ้น", "Pieces")}</span><span>{t("฿/ชิ้น", "฿/piece")}</span><span className="text-right">{t("เงิน", "Amount")}</span><span />
+                          </div>
+                          {ls.map((l) => {
+                            const k = pwJobKey(l.job_id, l.job_name), st = states.find((s) => s.key === k);
+                            const bad = showErr && issues.some((i) => i.key === l.key), dup = dups.has(l.key);
+                            const job = l.job_id ? jobs.find((j) => j.id === l.job_id) : undefined;
+                            const person = l.assignee_id ? craftsmen.find((p) => p.id === l.assignee_id) : undefined;
+                            return (
+                              <div key={l.key} className={`py-1.5 ${dup ? "bg-rose-50/60" : ""}`}>
+                                <div className="grid grid-cols-2 gap-2 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1.3fr)_9.5rem_7.5rem_5.5rem_2rem] md:items-center">
+                                  <button type="button" onClick={() => setJobFor({ moNo, key: l.key })} className="flex min-h-10 min-w-0 items-center gap-2 rounded-lg border border-slate-200 px-2 text-left hover:border-violet-400">
+                                    <Icon value={job?.icon || PW_FALLBACK_ICON} size={24} animate="hoverloop" />
+                                    <span className="truncate text-sm font-medium text-slate-800">{job ? t(job.name, job.name_en || job.name) : l.job_name || t("เลือกงาน", "Pick job")}</span>
+                                  </button>
+                                  <button type="button" onClick={() => setPersonFor({ moNo, key: l.key })} className={`flex min-h-10 min-w-0 items-center gap-2 rounded-lg border px-2 text-left hover:border-violet-400 ${bad && !l.assignee_name ? "border-rose-400" : "border-slate-200"}`}>
+                                    {person ? <PersonAvatar p={person} size={26} /> : <Icon value="i:user" size={18} />}
+                                    <span className={`truncate text-sm ${l.assignee_name ? "font-medium text-slate-800" : "text-slate-400"}`}>{l.assignee_name || t("เลือกคน", "Pick person")}</span>
+                                  </button>
+                                  <div className="col-span-2 flex items-center gap-2 md:contents">
+                                    <QtyStepper value={l.qty} onChange={(v) => patch(l.key, { qty: v })} factor={l.factor ?? 1} onFactor={(f) => patch(l.key, { factor: f })} invalid={bad && !(l.qty > 0)} ariaLabel={t("จำนวนชิ้น", "Pieces")} />
+                                    <RateCell line={l} job={job} onChange={(v) => patch(l.key, { rate: v })} />
+                                    <span className="ml-auto text-right text-sm font-semibold tabular-nums text-slate-700 md:ml-0">฿{fmt(l.qty * l.rate)}</span>
+                                    <button type="button" onClick={() => removeLine(l.key)} aria-label={t("ลบแถว", "Delete row")} className="h-8 w-8 shrink-0 rounded text-slate-300 hover:bg-rose-50 hover:text-rose-600"><Icon name="delete" /></button>
                                   </div>
-                                ) : <span className="text-slate-400">{dup ? "ซ้ำกับแถวบน — รวมเป็นแถวเดียว" : "↑ งานเดียวกัน"}</span>}
-                              </td>
-                              <td className="px-1 py-1.5 text-center"><button type="button" onClick={() => removeLine(l.key)} aria-label="ลบแถว" className="h-7 w-7 rounded text-slate-300 hover:bg-rose-50 hover:text-rose-600"><Icon name="delete" /></button></td>
-                            </tr>
-                          );
-                        }),
-                        m && !m.in_qc ? (
-                          <tr key={`d-${moNo}`} className="border-t border-dashed border-slate-200 bg-slate-50/40">
-                            <td className="px-2 py-1.5"><SearchableSelect value="" options={jobOpts} onChange={(v) => v && draftJob(moNo, v)} onCreate={(q) => draftCreate(moNo, q)} createLabel="เพิ่มงานเหมาใหม่" placeholder="+ เลือกงานเหมา" /></td>
-                            <td className="px-2 py-1.5 opacity-70"><SearchableSelect value="" options={peopleOpts} onChange={(v) => v && draftPerson(moNo, v)} placeholder="— เลือกคน —" /></td>
-                            <td colSpan={4} className="px-2 py-1.5 text-[12px] text-slate-400">{ls.length ? "แถวร่าง — เลือกงานเพื่อเพิ่มอีกแถว (แบ่งคน = เลือกงานเดิมซ้ำ)" : "แถวร่าง — เลือกงานแล้วจำนวนที่เหลือจะใส่ให้เอง"}</td>
-                            <td />
-                          </tr>
-                        ) : null,
-                      ];
-                    })}
-                  </tbody>
-                </table>
+                                </div>
+                                {(firstOfJob.has(l.key) && st) ? (
+                                  <div className="mt-1 flex flex-wrap items-center gap-1.5 px-1 text-[12px]">
+                                    {st.left === 0 ? <span className="rounded bg-emerald-50 px-1.5 py-0.5 text-emerald-700">{t(`ครบ ${fmt(st.before + st.now)}/${fmt(st.need)}`, `Complete ${fmt(st.before + st.now)}/${fmt(st.need)}`)}</span>
+                                      : st.left > 0 ? <><span className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-700">{t(`จ่าย ${fmt(st.before + st.now)}/${fmt(st.need)} · เหลือ ${fmt(st.left)}`, `Paid ${fmt(st.before + st.now)}/${fmt(st.need)} · ${fmt(st.left)} left`)}</span>
+                                        <button type="button" onClick={() => split(l)} className="rounded border border-slate-200 px-1.5 py-0.5 text-slate-600 hover:bg-slate-50">{t("+ คนอื่น", "+ Another person")}</button></>
+                                      : <span className="rounded bg-rose-50 px-1.5 py-0.5 text-rose-600">{t(`เกิน ${fmt(-st.left)}`, `${fmt(-st.left)} over`)}</span>}
+                                    {st.before > 0 && <span className="text-slate-400" title={st.beforeWho.map((w) => `${w.name} ${fmt(w.qty)}`).join(", ")}>{t(`(จ่ายก่อนหน้า ${fmt(st.before)})`, `(paid before ${fmt(st.before)})`)}</span>}
+                                    <label className="inline-flex items-center gap-1 text-slate-500" title={t("ชิ้นต่อสินค้า 1 ใบ — ใช้คิดว่าต้องจ่ายทั้งหมดกี่ชิ้น และบันทึกเข้า BOM", "Pieces per product — used for the total and saved to the BOM")}>
+                                      ×<input type="number" min={0} step="any" value={l.qty_per} onChange={(e) => setQtyPer(moNo, k, Math.max(0, Number(e.target.value) || 0))} className="h-6 w-12 rounded border border-slate-200 px-1 text-right" />{t("/ใบ", "/pc")}
+                                    </label>
+                                    {l.from_bom && <span className="rounded px-1 text-slate-400 ring-1 ring-slate-200">{t("จาก BOM", "From BOM")}</span>}
+                                  </div>
+                                ) : dup ? <div className="mt-1 px-1 text-[12px] text-rose-600">{t("ซ้ำกับแถวบน — รวมเป็นแถวเดียว", "Same as a row above — merge them")}</div> : null}
+                              </div>
+                            );
+                          })}
+                          {!m.in_qc && (
+                            <div className="grid grid-cols-2 gap-2 py-1.5 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1.3fr)_1fr] md:items-center">
+                              <button type="button" onClick={() => setJobFor({ moNo, key: null })} className="flex min-h-10 items-center gap-2 rounded-lg border border-dashed border-violet-300 px-2 text-sm text-violet-700 hover:bg-violet-50"><Icon value="i:plus" size={16} />{t("เลือกงานเหมา", "Pick a job")}</button>
+                              <button type="button" onClick={() => setPersonFor({ moNo, key: null })} className="flex min-h-10 items-center gap-2 rounded-lg border border-dashed border-slate-300 px-2 text-sm text-slate-500 hover:bg-slate-50"><Icon value="i:user" size={16} />{t("เลือกคน", "Pick person")}</button>
+                              <span className="col-span-2 text-[12px] text-slate-400 md:col-span-1">{ls.length ? t("แถวร่าง — เลือกงานเพื่อเพิ่มอีกแถว (แบ่งคน = เลือกงานเดิมซ้ำ)", "Draft row — pick a job to add a row (split = pick the same job again)") : t("แถวร่าง — เลือกงานแล้วจำนวนที่เหลือจะใส่ให้เอง", "Draft row — pick a job and the remaining quantity fills in")}</span>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </section>
+                  );
+                })}
               </div>
             )}
+            {jobFor && (() => {
+              const m = info[jobFor.moNo];
+              const ls = lines.filter((l) => l.mo_no === jobFor.moNo);
+              const states = m ? pwJobStates(m.qty, ls, m.existing) : [];
+              const bomJobs: PwBomJob[] = (m?.tmpl ?? []).map((tp) => { const st = states.find((s) => s.key === pwJobKey(tp.job_id, tp.job_name)); return { job_id: tp.job_id, job_name: tp.job_name, need: tp.qty_per * (m?.qty ?? 0), paid: (st?.before ?? 0) + (st?.now ?? 0) }; });
+              return <PwJobPicker open onClose={() => setJobFor(null)} jobs={jobs} bomJobs={bomJobs} canSetup={canSetupJobs} onJobsChanged={reloadJobs}
+                onCreate={(nm) => { if (jobFor.key) { const l = lines.find((x) => x.key === jobFor.key); if (l) createJob(l, nm); } else draftCreate(jobFor.moNo, nm); }}
+                onPick={(id) => { if (jobFor.key) { const l = lines.find((x) => x.key === jobFor.key); if (l) setJob(l, id); } else draftJob(jobFor.moNo, id); }} />;
+            })()}
+            <SeatPersonPicker open={!!personFor} onClose={() => setPersonFor(null)} people={craftsmen} departments={departments} busyCounts={busyCounts}
+              canArrange={canSetupJobs} title={t("เลือกคนรับงาน", "Pick who gets the job")}
+              onPick={(p) => { if (!personFor) return; if (personFor.key) { const l = lines.find((x) => x.key === personFor.key); if (l) setPerson(l, p.id); } else draftPerson(personFor.moNo, p.id); }} />
 
             {picked.length > 0 && (
               <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-sm text-slate-600">
@@ -520,6 +574,47 @@ function PwSummary({ lines, skuOf }: { lines: PwLine[]; skuOf: (moNo: string) =>
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+/** ช่องราคา: พิมพ์เอง · ปุ่มประวัติ = มาตรฐาน + 10 ครั้งล่าสุดของงานนี้ (กดใช้ได้) · ไม่ตรงมาตรฐาน = สีส้ม */
+function RateCell({ line, job, onChange }: { line: Line; job?: PwJob; onChange: (v: number) => void }) {
+  const t = useT();
+  const [hits, setHits] = useState<PwRateHit[] | null>(null);
+  const std = job?.default_rate;
+  const off = std != null && Math.abs((Number(line.rate) || 0) - std) > 0.0001;
+  const load = () => {
+    if (!job || job.id.startsWith("new:")) { setHits([]); return; }
+    setHits(null);
+    apiFetch(`/api/mo/piecework/batch?rates=${job.id}`).then((r) => r.json()).then((j) => setHits((j?.data ?? []) as PwRateHit[])).catch(() => setHits([]));
+  };
+  return (
+    <div className={`flex h-9 w-[7.5rem] shrink-0 items-center rounded-lg border ${off ? "border-amber-400 bg-amber-50" : "border-slate-200 bg-white"}`} title={off ? t(`ไม่ตรงราคามาตรฐาน (฿${fmt(std ?? 0)})`, `Differs from the standard rate (฿${fmt(std ?? 0)})`) : undefined}>
+      <span className="pl-2 text-xs text-slate-400">฿</span>
+      <input type="number" min={0} step="any" value={line.rate} onChange={(e) => onChange(Math.max(0, Number(e.target.value) || 0))} aria-label={t("ราคาต่อชิ้น", "Rate per piece")}
+        className={`h-full min-w-0 flex-1 bg-transparent px-1 text-right text-sm tabular-nums focus:outline-none ${off ? "font-semibold text-amber-700" : ""}`} />
+      <Popover align="right" panelClassName="w-72 rounded-xl border bg-white p-2 shadow-lg"
+        trigger={(toggle) => <button type="button" onClick={() => { load(); toggle(); }} aria-label={t("ประวัติราคา", "Rate history")} className="flex h-full w-7 items-center justify-center rounded-r-lg text-slate-400 hover:bg-slate-100 hover:text-violet-700"><Icon value="i:history" size={14} /></button>}>
+        {(close) => (
+          <div className="space-y-1 text-sm">
+            {std != null && (
+              <button type="button" onClick={() => { onChange(std); close(); }} className="flex w-full items-center justify-between rounded-lg bg-violet-50 px-2 py-1.5 text-left hover:bg-violet-100">
+                <span className="font-medium text-violet-800">{t("ราคามาตรฐาน", "Standard rate")}</span><span className="font-semibold tabular-nums text-violet-800">฿{fmt(std)}</span>
+              </button>
+            )}
+            <div className="px-1 pt-1 text-[11px] text-slate-400">{t("จ่ายจริง 10 ครั้งล่าสุด", "Last 10 dispatches")}</div>
+            {hits === null ? <div className="px-2 py-3 text-xs text-slate-400">{t("กำลังโหลด…", "Loading…")}</div>
+              : !hits.length ? <div className="px-2 py-3 text-xs text-slate-400">{t("ยังไม่เคยจ่ายงานนี้ — ใช้ราคามาตรฐานไปก่อน", "Never dispatched yet — use the standard rate for now")}</div>
+              : hits.map((h) => (
+                <button key={h.id} type="button" onClick={() => { onChange(h.rate); close(); }} className="flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left hover:bg-slate-50">
+                  <span className="min-w-0 flex-1"><span className="block truncate font-mono text-xs text-slate-700">{h.product_sku ?? h.mo_no}</span><span className="block truncate text-[11px] text-slate-400">{h.assignee_name ?? "-"} · {h.date}</span></span>
+                  <span className={`font-semibold tabular-nums ${std != null && Math.abs(h.rate - std) > 0.0001 ? "text-amber-700" : "text-slate-700"}`}>฿{fmt(h.rate)}</span>
+                </button>
+              ))}
+          </div>
+        )}
+      </Popover>
     </div>
   );
 }
