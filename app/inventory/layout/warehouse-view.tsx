@@ -111,6 +111,10 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   const [multi, setMulti] = useState<string[]>([]);
   /** ผนังเต็มความสูง (ด้านที่หันเข้ากล้องโปร่งเอง · เจ้าของเลือก 2026-12-04 แบบ A) */
   const [fullWalls, setFullWalls] = useState(false);
+  // ซ่อนชื่อชั้น/ป้าย (ปุ่ม "ชื่อชั้น" · ปุ่มลัด L) — จำต่อเครื่อง · ชิ้นที่เลือก/ค้นเจอยังโชว์ชื่อ
+  const [hideLabels, setHideLabels] = useState(false);
+  useEffect(() => { try { setHideLabels(window.localStorage.getItem("wh3d.hideLabels") === "1"); } catch { /* ไม่เป็นไร */ } }, []);
+  const toggleLabels = () => setHideLabels((v) => { try { window.localStorage.setItem("wh3d.hideLabels", v ? "0" : "1"); } catch { /* ไม่เป็นไร */ } return !v; });
   // ถังสี: สี/ชื่อ/โซนสต๊อกที่กำลังปู · โซนสีที่ซ่อน/ไฮไลต์ในคำอธิบายสี (key = "ชื่อ|สี")
   const [brush, setBrush] = useState<PaintBrush>({ label: "โซน A", color: PAINT_SWATCHES[0], warehouse_id: null });
   const [hidePaint, setHidePaint] = useState<string[]>([]);
@@ -485,7 +489,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   const model = useMemo(() => {
     if (!data || !site) return null;
     const t = pickTree(data);
-    const o = { modelUrls, windRefs, camCones, paintWalls: editable && tool === "wallpaint" && nav.level === "floor", editable, stockZones: data.stockZones, zoneColors: data.zoneColors ?? {}, zoneFilter, selected: sel, multi, snap: snapStep, minAisle: MIN_AISLE, mobileGap, boxes: data.boxes ?? [], binItems: data.binItems ?? [], hits: [...searchHits, ...(paintFocus && floor ? data.zones.filter((z) => z.floor_id === floor.id && z.kind === "paint" && `${z.label}|${paintZoneColor(z, data.stockZones, data.zoneColors ?? {})}` === paintFocus).map((z) => z.id) : [])], fullWalls, erasing: editable && tool === "erase", hidePaint, wheelMove: wheelOn, homeLabel: tr("จุดจอด", "Home"), lit: lightActive ? { off: offZones } : null, countTint: nav.level === "floor" && countTint ? { bins: countTint.bins, pendingOnly: countTint.pendingOnly } : null };
+    const o = { modelUrls, windRefs, camCones, paintWalls: editable && tool === "wallpaint" && nav.level === "floor", editable, stockZones: data.stockZones, zoneColors: data.zoneColors ?? {}, zoneFilter, selected: sel, multi, snap: snapStep, minAisle: MIN_AISLE, mobileGap, boxes: data.boxes ?? [], binItems: data.binItems ?? [], hits: [...searchHits, ...(paintFocus && floor ? data.zones.filter((z) => z.floor_id === floor.id && z.kind === "paint" && `${z.label}|${paintZoneColor(z, data.stockZones, data.zoneColors ?? {})}` === paintFocus).map((z) => z.id) : [])], fullWalls, hideLabels, erasing: editable && tool === "erase", hidePaint, wheelMove: wheelOn, homeLabel: tr("จุดจอด", "Home"), lit: lightActive ? { off: offZones } : null, countTint: nav.level === "floor" && countTint ? { bins: countTint.bins, pendingOnly: countTint.pendingOnly } : null };
     if (nav.level === "floor" && floor && preview && preview.floor_id === floor.id) {
       // พรีวิวเวอร์ชัน: วาดผังในเวอร์ชันนั้น · กรอบส้ม = จะเปลี่ยน/ได้คืน · แผ่นแดง = จะหายไป (ข้อเสนอ 2)
       const cur = floorSnapshot(t, floor.id), ver = preview.snapshot;
@@ -506,7 +510,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     if (nav.level === "floor" && floor) return floorModel(t, floor.id, { ...o, park: editable });
     if (nav.level === "building" && building) return buildingModel(t, building.id, o);
     return siteModel(t, site.id, { ...o, night: siteNight ? { lit: litFloors } : null, peekFloor: editable ? null : peek });
-  }, [data, site, building, floor, nav.level, editable, zoneFilter, sel, multi, snapStep, preview, mobileGap, searchHits, draft, compareOn, realView, fullWalls, lightActive, offZones, countTint, siteNight, litFloors, peek, tool, hidePaint, paintFocus, modelUrlsKey, camCones, wheelOn]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [data, site, building, floor, nav.level, editable, zoneFilter, sel, multi, snapStep, preview, mobileGap, searchHits, draft, compareOn, realView, fullWalls, lightActive, offZones, countTint, siteNight, litFloors, peek, tool, hidePaint, paintFocus, modelUrlsKey, camCones, wheelOn, hideLabels]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ฉากแสง + แผนที่ความสว่าง + ช่องมืด (คิดจากผังชั้นที่เห็นอยู่ · ร่างก็ได้)
   const lightCalc = useMemo(() => {
@@ -2302,6 +2306,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     const mod = e.ctrlKey || e.metaKey;
     if (mod && (k === "y" || (k === "z" && e.shiftKey))) { e.preventDefault(); redo(); return; }
     if (mod && k === "z") { e.preventDefault(); undo(); return; }
+    if (!mod && !e.altKey && k === "l" && nav.level === "floor") { e.preventDefault(); toggleLabels(); return; }
     if (!editable || nav.level !== "floor") return;
     if (mod && k === "d") { e.preventDefault(); if (sel?.kind === "part") api.duplicatePart(sel.id); else if (sel?.kind === "item") api.duplicateItem(sel.id); else if (selectedIds.length) api.duplicate(); return; }
     if (mod || e.altKey) return;
@@ -2841,6 +2846,13 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                       <button type="button" onClick={() => setSiteNight(!siteNight)} aria-pressed={siteNight} aria-label={siteNight ? "กลางคืน" : "กลางวัน"} title={siteNight ? "กลับเป็นกลางวัน" : "กลางคืน — หน้าต่างชั้นที่เปิดไฟอยู่จะเรืองแสง"}
                         className={`flex h-8 items-center gap-1 rounded-lg border px-2 text-xs shadow-sm ${siteNight ? "border-slate-700 bg-slate-800 text-amber-100" : "border-slate-200 bg-white/95 text-slate-700 hover:bg-slate-50"}`}>
                         <Icon name={siteNight ? "moon" : "sun"} /><span className="hidden md:inline">{siteNight ? "กลางคืน" : "กลางวัน"}</span>
+                      </button>
+                    )}
+                    {nav.level === "floor" && (
+                      <button type="button" onClick={toggleLabels} aria-pressed={hideLabels} aria-label={hideLabels ? tr("โชว์ชื่อชั้น", "Show names") : tr("ซ่อนชื่อชั้น", "Hide names")}
+                        title={hideLabels ? tr("โชว์ชื่อชั้นวาง/ป้ายทั้งหมด (L)", "Show rack and item names (L)") : tr("ซ่อนชื่อชั้นวาง/ป้าย — ชิ้นที่เลือกหรือค้นเจอยังโชว์ (L)", "Hide rack and item names — selected or found ones stay (L)")}
+                        className={`flex h-8 items-center gap-1 rounded-lg border px-2 text-xs shadow-sm ${hideLabels ? "border-blue-300 bg-blue-50 text-blue-700" : "border-slate-200 bg-white/95 text-slate-700 hover:bg-slate-50"}`}>
+                        <Icon value={hideLabels ? "i:eye-off" : "i:tag"} /><span className="hidden md:inline">{hideLabels ? tr("ซ่อนชื่อแล้ว", "Names hidden") : tr("ชื่อชั้น", "Names")}</span>
                       </button>
                     )}
                     {nav.level === "floor" && (

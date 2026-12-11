@@ -36,7 +36,7 @@ export type StagePlate = { x: number; y: number; z: number; w: number; d: number
 /** แท่งสามเหลี่ยม (หลังคาจั่ว/ฟันเลื่อย · 2026-12-09) — กรอบ x,y,z,w,d,h · สันหลังคาวิ่งตามแกน axis
  *  peak = ตำแหน่งยอดตามด้านขวาง (0-1): 0.5 = จั่วกลาง · 0 หรือ 1 = ด้านหนึ่งตั้งตรง (ฟันเลื่อย) */
 export type StagePrism = { x: number; y: number; z: number; w: number; d: number; h: number; axis: "x" | "y"; peak: number; color: string; opacity?: number; pick?: string; dragId?: string };
-export type StageLabel = { text: string; x: number; y: number; z: number; size?: number; color?: string; bg?: string };
+export type StageLabel = { /** id ชิ้นเจ้าของป้าย (ใช้ซ่อนชื่อ) — ตัววาดไม่ใช้ */ own?: string; text: string; x: number; y: number; z: number; size?: number; color?: string; bg?: string };
 export type StageDraggable = { id: string; x: number; y: number; w: number; d: number; z: number;
   /** ชิ้นอื่นที่ต้องลากตามไปด้วย (เช่น กล่องที่ซ้อนอยู่ข้างบน · ชั้นหนังสือ 3D) — ไม่ใส่ = ลากชิ้นเดียว */
   carry?: string[];

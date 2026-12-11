@@ -67,6 +67,8 @@ type Opts = {
   selected?: { kind: string; id: string; level?: number; bin?: number } | null;
   /** เลือกหลายตัว (Shift+คลิก) — ลากไปพร้อมกัน */
   multi?: string[];
+  /** ซ่อนชื่อชั้นวาง/ของ/โซน (ปุ่ม "ชื่อชั้น") — ชิ้นที่เลือก/ค้นเจอยังโชว์ */
+  hideLabels?: boolean;
   /** ระยะปัด (เมตร) */
   snap?: number;
   /** เตือนทางเดินแคบกว่ากี่เมตร (โหมดจัดผัง) */
@@ -546,7 +548,7 @@ function drawStructure(parts: WhFloorPart[], o: Opts, W: number, D: number, out:
         }
       }
       if (outline) for (const r of stairFootprint(p)) out.push({ x: r.pos_x - 0.04, y: r.pos_y - 0.04, z: 0, w: r.width + 0.08, d: r.depth + 0.08, h: topZ + 0.04, color: "#000000", opacity: 0, outline, dragId });
-      labels.push({ text: `${p.label || styleDef("stairs", partStyle(p))?.label || "บันได"}${ctx.upName ? ` · ขึ้น ${ctx.upName}` : ""}`, x: p.pos_x + p.width / 2, y: p.pos_y + p.depth / 2, z: Math.max(COL_H, topZ) + 0.3, size: 0.45, color: "#5F5E5A" });
+      labels.push({ own: p.id, text: `${p.label || styleDef("stairs", partStyle(p))?.label || "บันได"}${ctx.upName ? ` · ขึ้น ${ctx.upName}` : ""}`, x: p.pos_x + p.width / 2, y: p.pos_y + p.depth / 2, z: Math.max(COL_H, topZ) + 0.3, size: 0.45, color: "#5F5E5A" });
     } else if (p.kind === "stairs") {
       // ขั้นบันไดไล่สูงขึ้นตามด้านยาว (ทางลาด = ขั้นถี่ ๆ ไม่มีลูกตั้งให้เห็น)
       const ramp = partStyle(p) === "ramp";
@@ -567,9 +569,9 @@ function drawStructure(parts: WhFloorPart[], o: Opts, W: number, D: number, out:
           : { x: p.pos_x + i * step, y: p.pos_y, z: 0, w: step, d: p.depth, h, color: shade(STAIR_C, i % 2 ? -0.05 : 0), edges: false, pick, dragId });
       }
       if (outline) out.push({ x: p.pos_x - 0.04, y: p.pos_y - 0.04, z: 0, w: p.width + 0.08, d: p.depth + 0.08, h: topZ + 0.04, color: "#000000", opacity: 0, outline, dragId });
-      labels.push({ text: `${p.label || (ramp ? "ทางลาด" : "บันได")}${ctx.upName ? ` · ขึ้น ${ctx.upName}` : ""}`, x: p.pos_x + p.width / 2, y: p.pos_y + p.depth / 2, z: Math.max(COL_H, topZ) + 0.3, size: 0.45, color: "#5F5E5A" });
+      labels.push({ own: p.id, text: `${p.label || (ramp ? "ทางลาด" : "บันได")}${ctx.upName ? ` · ขึ้น ${ctx.upName}` : ""}`, x: p.pos_x + p.width / 2, y: p.pos_y + p.depth / 2, z: Math.max(COL_H, topZ) + 0.3, size: 0.45, color: "#5F5E5A" });
     }
-    if (p.label && (p.kind === "door" || p.kind === "window" || p.kind === "column")) labels.push({ text: p.label, x: p.pos_x + p.width / 2, y: p.pos_y + p.depth / 2, z: (p.kind === "column" ? COL_H : openingH(p)) + 0.3, size: 0.4, color: "#5F5E5A" });
+    if (p.label && (p.kind === "door" || p.kind === "window" || p.kind === "column")) labels.push({ own: p.id, text: p.label, x: p.pos_x + p.width / 2, y: p.pos_y + p.depth / 2, z: (p.kind === "column" ? COL_H : openingH(p)) + 0.3, size: 0.4, color: "#5F5E5A" });
   }
   // ช่องบันไดจากชั้นล่าง (รอบ ②): พื้นเป็นช่องมืด + ขั้นบันไดลง + ราวกันตก 3 ด้าน (เว้นด้านที่ขึ้นมาถึง) · แตะ = ไปชั้นล่าง
   // ctx.holes = บันไดของชั้นล่าง (รูปทรงเต็ม) → ช่องพื้น + ราว + เส้นขั้น ตามรูปทรงจริง (ตัว L = 2 ชิ้น)
@@ -583,7 +585,7 @@ function drawStructure(parts: WhFloorPart[], o: Opts, W: number, D: number, out:
     for (const r of stairHoleSteps(src)) plates.push({ x: r.pos_x, y: r.pos_y, z: 0.008, w: r.width, d: r.depth, color: "#888780", opacity: 0.9 });
     for (const [a, b, c, d] of stairHoleRails(src)) railLine(a, b, c, d, 0, out, pick);
     const lr = fp[fp.length - 1];
-    labels.push({ text: `ช่องบันได${ctx.downName ? ` · ลง ${ctx.downName}` : ""}`, x: lr.pos_x + lr.width / 2, y: lr.pos_y + lr.depth / 2, z: 1.3, size: 0.45, color: "#5F5E5A" });
+    labels.push({ own: "stair-hole", text: `ช่องบันได${ctx.downName ? ` · ลง ${ctx.downName}` : ""}`, x: lr.pos_x + lr.width / 2, y: lr.pos_y + lr.depth / 2, z: 1.3, size: 0.45, color: "#5F5E5A" });
   }
 }
 
@@ -630,7 +632,7 @@ export function floorModel(tree0: WhLayoutTree, floorId: string, o: Opts): Stage
   for (const r of legend) {
     if (hidden.has(r.ids[0])) continue;
     const big = floorZones.filter((z) => r.ids.includes(z.id)).sort((a, b) => b.width * b.depth - a.width * a.depth)[0];
-    if (big) labels.push({ text: r.label, x: big.pos_x + big.width / 2, y: big.pos_y + big.depth / 2, z: 0.15, size: 0.55, color: shade(r.color, -0.45), bg: "none" });
+    if (big) labels.push({ own: big.id, text: r.label, x: big.pos_x + big.width / 2, y: big.pos_y + big.depth / 2, z: 0.15, size: 0.55, color: shade(r.color, -0.45), bg: "none" });
   }
   floorZones.forEach((zn, i) => {
     if (zn.kind !== "paint" || hidden.has(zn.id)) return;
@@ -647,7 +649,7 @@ export function floorModel(tree0: WhLayoutTree, floorId: string, o: Opts): Stage
     plates.push({ x: zn.pos_x, y: zn.pos_y, z: 0.015, w: zn.width, d: zn.depth, color: ZONE_COLOR[zn.kind] ?? ZONE_COLOR.other, opacity: zn.kind === "aisle" ? 0.6 : 0.4, outline: sel ? "sel" : o.hits?.includes(zn.id) ? "hit" : null,
       pick: o.editable ? `z:${zn.id}` : undefined, dragId: o.editable ? zn.id : undefined });
     if (zn.kind === "pack" || zn.kind === "lift" || zn.kind === "door" || zn.kind === "aisle" || zn.kind === "nogo") zoneModel(zn, o, area.w, area.d, boxes, plates, labels);
-    if (zn.kind === "other" || zn.kind === "pack" || zn.kind === "aisle") labels.push({ text: zn.label, x: zn.pos_x + zn.width / 2, y: zn.pos_y + zn.depth / 2, z: zn.kind === "pack" ? PACK_TABLE_H + 0.35 : 0.2, size: 0.5, color: "#5F5E5A", bg: zn.kind === "pack" ? undefined : "none" });
+    if (zn.kind === "other" || zn.kind === "pack" || zn.kind === "aisle") labels.push({ own: zn.id, text: zn.label, x: zn.pos_x + zn.width / 2, y: zn.pos_y + zn.depth / 2, z: zn.kind === "pack" ? PACK_TABLE_H + 0.35 : 0.2, size: 0.5, color: "#5F5E5A", bg: zn.kind === "pack" ? undefined : "none" });
     if (o.editable) draggables.push({ id: zn.id, x: zn.pos_x, y: zn.pos_y, w: zn.width, d: zn.depth, z: 0 });
     if (o.editable && single && !o.noHandles && o.selected?.kind === "zone" && o.selected.id === zn.id)
       handles = { id: zn.id, x: zn.pos_x, y: zn.pos_y, w: zn.width, d: zn.depth, z: 0, h: 0.05, edges: ["n", "s", "e", "w"], rotate: true, min: 0.5 };
@@ -668,7 +670,7 @@ export function floorModel(tree0: WhLayoutTree, floorId: string, o: Opts): Stage
     openShelf(r, rackColor(r, z, o.zoneColors), o, boxes, draggables, labels);
     const H = rackHeight(r);
     area.h = Math.max(area.h, H);
-    labels.push({ text: z ? `${r.code} · ${z.code.replace(/^WH-/, "")}` : r.code, x: r.pos_x + r.width / 2, y: r.pos_y + r.depth / 2, z: H + 0.45, size: 0.55 });
+    labels.push({ own: r.id, text: z ? `${r.code} · ${z.code.replace(/^WH-/, "")}` : r.code, x: r.pos_x + r.width / 2, y: r.pos_y + r.depth / 2, z: H + 0.45, size: 0.55 });
     if (o.editable || isWheeled(r)) draggables.push({ id: r.id, x: r.pos_x, y: r.pos_y, w: r.width, d: r.depth, z: 0, ...wheelDrag(r, o) });
     if (o.editable && single && !o.noHandles && !r.parked && o.selected?.kind === "rack" && o.selected.id === r.id)
       handles = { id: r.id, x: r.pos_x, y: r.pos_y, w: r.width, d: r.depth, z: 0, h: H, edges: ["n", "s", "e", "w"], rotate: true, min: 0.5,
@@ -688,7 +690,7 @@ export function floorModel(tree0: WhLayoutTree, floorId: string, o: Opts): Stage
     if (!h || p.parked || atHome(p)) continue;
     const hb = wheelBox({ pos_x: h.x, pos_y: h.y, width: h.w, depth: h.d, wheels: { ang: h.ang } });
     plates.push({ x: hb.pos_x, y: hb.pos_y, z: 0.022, w: hb.width, d: hb.depth, color: "#64748B", opacity: 0.22 });
-    labels.push({ text: `${o.homeLabel ?? "จุดจอด"} ${"code" in p ? p.code : p.label}`, x: hb.pos_x + hb.width / 2, y: hb.pos_y + hb.depth / 2, z: 0.25, size: 0.38, color: "#475569" });
+    labels.push({ own: p.id, text: `${o.homeLabel ?? "จุดจอด"} ${"code" in p ? p.code : p.label}`, x: hb.pos_x + hb.width / 2, y: hb.pos_y + hb.depth / 2, z: 0.25, size: 0.38, color: "#475569" });
   }
   for (const g of o.ghosts ?? []) plates.push({ x: g.pos_x, y: g.pos_y, z: 0.03, w: g.width, d: g.depth, color: WARN, opacity: 0.35, outline: "hit" });
   if (o.editable) {
@@ -700,6 +702,11 @@ export function floorModel(tree0: WhLayoutTree, floorId: string, o: Opts): Stage
   if (pk) {
     drawPark(pk, parkedHere.length, boxes, plates, labels);
     area.w = pk.x + pk.w + 0.3; area.d = Math.max(area.d, pk.y + pk.d);
+  }
+  // ซ่อนชื่อชั้น/ป้าย (ปุ่ม "ชื่อชั้น" · 2026-12-11): ป้ายที่มี own = ชื่อของชิ้นนั้น → ซ่อน ยกเว้นชิ้นที่เลือก/ค้นเจอ · ป้ายเตือน/ตัวเลขในช่อง ไม่มี own = โชว์เสมอ
+  if (o.hideLabels) {
+    const keep = new Set([o.selected?.id, ...(o.multi ?? []), ...(o.hits ?? [])].filter(Boolean) as string[]);
+    for (let i = labels.length - 1; i >= 0; i--) { const ow = labels[i].own; if (ow && !keep.has(ow)) labels.splice(i, 1); }
   }
   return { viewKey: `floor:${floorId}:${area.w}x${area.d}`, area, boxes, plates, labels, draggables, editable: o.editable, snap: o.snap ?? 0.5, handles, group: o.multi, boxSelect: o.editable, meshes, spinStep: o.editable ? undefined : 15 };
 }
@@ -742,7 +749,7 @@ function zoneModel(zn: WhFloorZone, o: Opts, W: number, D: number, boxes: StageB
       b(0.05, 0.05, 0, zn.width - 0.1, zn.depth - 0.1, 2.6, "#CECBF6", { opacity: 0.55 });
       const faceS = zn.pos_y + zn.depth / 2 < D / 2;
       b(zn.width * 0.25, faceS ? zn.depth - 0.08 : 0.03, 0, zn.width * 0.5, 0.05, 2.1, "#7F77DD");
-      labels.push({ text: "ลิฟต์", x: zn.pos_x + zn.width / 2, y: zn.pos_y + zn.depth / 2, z: 2.9, size: 0.5, color: "#3C3489" });
+      labels.push({ own: zn.id, text: "ลิฟต์", x: zn.pos_x + zn.width / 2, y: zn.pos_y + zn.depth / 2, z: 2.9, size: 0.5, color: "#3C3489" });
       return;
     }
     // บันได: ขั้นไล่สูง (ขึ้น = สูงขึ้นไปทางปลาย · ลง = ต่ำลงไปทางปลาย) + ลูกศร
@@ -753,7 +760,7 @@ function zoneModel(zn: WhFloorZone, o: Opts, W: number, D: number, boxes: StageB
       along ? b(i * step, 0, 0, step, zn.depth, h, shade(STAIR_C, i % 2 ? -0.06 : 0)) : b(0, i * step, 0, zn.width, step, h, shade(STAIR_C, i % 2 ? -0.06 : 0));
     }
     const arrow = st === "down" ? "↓ ลง" : "↑ ขึ้น";
-    labels.push({ text: `${zn.label || "บันได"} ${arrow}`, x: zn.pos_x + zn.width / 2, y: zn.pos_y + zn.depth / 2, z: 2.1, size: 0.5, color: "#185FA5" });
+    labels.push({ own: zn.id, text: `${zn.label || "บันได"} ${arrow}`, x: zn.pos_x + zn.width / 2, y: zn.pos_y + zn.depth / 2, z: 2.1, size: 0.5, color: "#185FA5" });
     return;
   }
   if (zn.kind === "door") {
@@ -766,7 +773,7 @@ function zoneModel(zn: WhFloorZone, o: Opts, W: number, D: number, boxes: StageB
     const C = "#185FA5";
     if (horiz) { b(0, at, 0, post, post, H, C); b(L - post, at, 0, post, post, H, C); b(0, at, H, L, post, 0.18, C); b(post, at, H - 0.35, L - post * 2, post * 0.8, 0.35, "#B5D4F4"); }
     else { b(at, 0, 0, post, post, H, C); b(at, L - post, 0, post, post, H, C); b(at, 0, H, post, L, 0.18, C); b(at, post, H - 0.35, post * 0.8, L - post * 2, 0.35, "#B5D4F4"); }
-    labels.push({ text: zn.label || "ประตูรับ-ส่งของ", x: zn.pos_x + zn.width / 2, y: zn.pos_y + zn.depth / 2, z: 0.25, size: 0.5, color: "#0C447C", bg: "none" });
+    labels.push({ own: zn.id, text: zn.label || "ประตูรับ-ส่งของ", x: zn.pos_x + zn.width / 2, y: zn.pos_y + zn.depth / 2, z: 0.25, size: 0.5, color: "#0C447C", bg: "none" });
     return;
   }
   if (zn.kind === "nogo") {
@@ -833,7 +840,7 @@ function drawItem(it: WhFloorItem, o: Opts, out: StageBox[], labels: StageLabel[
       const pt = (lx: number, ly: number) => it.rot === 1 ? { x: D0 - ly, y: lx } : it.rot === 2 ? { x: W0 - lx, y: D0 - ly } : it.rot === 3 ? { x: ly, y: W0 - lx } : { x: lx, y: ly };
       drawBinItem(it, W0, D0, H, {
         add,
-        text: (lx, ly, lz, s, size) => { const q = pt(lx, ly); labels.push({ text: s, x: it.pos_x + q.x, y: it.pos_y + q.y, z: z0 + lz, size, color: "#1F2937", bg: "#F8FAFC" }); },
+        text: (lx, ly, lz, s, size) => { const q = pt(lx, ly); labels.push({ own: it.id, text: s, x: it.pos_x + q.x, y: it.pos_y + q.y, z: z0 + lz, size, color: "#1F2937", bg: "#F8FAFC" }); },
         goods: (l, b) => codeAt.get(`${l}:${b}`) ?? null,
         selBin: (l, b) => o.selected?.kind === "item" && o.selected.id === it.id && o.selected.level === l && o.selected.bin === b,
         hitBin: (l, b) => !!o.hits?.includes(`bin:${it.id}:${l}:${b}`),
@@ -1127,8 +1134,8 @@ function drawItem(it: WhFloorItem, o: Opts, out: StageBox[], labels: StageLabel[
   const HH = stackEmpty ? EMPTY_STACK_H : H;
   if (sel || hit) out.push({ x: it.pos_x - k, y: it.pos_y - k, z: z0, w: it.width + k * 2, d: it.depth + k * 2, h: HH + k + (it.kind === "pc_desk" ? 0.4 : it.kind === "scale" ? H : 0), color: "#000000", opacity: 0, outline: sel ? "sel" : "hit", dragId });
   // กองที่มีกล่อง: ป้าย "ชื่อ · N ชั้น" วาดใน stackBoxes() · กองว่าง: "ชื่อ · ว่าง"
-  if (stackEmpty) labels.push({ text: `${it.label || "กอง"} · ว่าง`, x: it.pos_x + it.width / 2, y: it.pos_y + it.depth / 2, z: z0 + HH + 0.35, size: 0.45 });
-  else if (it.label && !stack) labels.push({ text: it.label, x: it.pos_x + it.width / 2, y: it.pos_y + it.depth / 2, z: z0 + H + 0.35, size: 0.45 });
+  if (stackEmpty) labels.push({ own: it.id, text: `${it.label || "กอง"} · ว่าง`, x: it.pos_x + it.width / 2, y: it.pos_y + it.depth / 2, z: z0 + HH + 0.35, size: 0.45 });
+  else if (it.label && !stack) labels.push({ own: it.id, text: it.label, x: it.pos_x + it.width / 2, y: it.pos_y + it.depth / 2, z: z0 + H + 0.35, size: 0.45 });
 }
 
 // ── กองกล่อง ────────────────────────────────────────────────────────────────────
@@ -1156,7 +1163,7 @@ function stackBoxes(it: WhFloorItem, o: Opts, out: StageBox[], labels: StageLabe
     if (o.editable && !join) drags.push({ id: `box:${b.id}`, x: rect.x, y: rect.y, w, d, z });
     z += h;
   }
-  labels.push({ text: `${it.label || "กอง"} · ${list.length} ชั้น`, x: it.pos_x + it.width / 2, y: it.pos_y + it.depth / 2, z: z + 0.35, size: 0.5 });
+  labels.push({ own: it.id, text: `${it.label || "กอง"} · ${list.length} ชั้น`, x: it.pos_x + it.width / 2, y: it.pos_y + it.depth / 2, z: z + 0.35, size: 0.5 });
   return z;
 }
 
