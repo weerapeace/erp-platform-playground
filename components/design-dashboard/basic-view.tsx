@@ -1,0 +1,153 @@
+"use client";
+/**
+ * 🧩 โหมดง่าย ของหน้าดีไซน์แดชบอร์ด (เจ้าของเลือก 2026-12-11) — สำหรับพนักงาน
+ *   รายการการ์ดงาน (รูป · ชื่อ · แบรนด์ · สถานะ · วันส่ง) + ค้นหา + เลือกแบรนด์ + ตัวกรอง 4 ปุ่ม + ปุ่ม "+ งานใหม่" ใหญ่
+ *   ซ่อน: แคนวาส/ไอเดีย/ปฏิทิน · ตั้งค่าแบรนด์/คอลัมน์/สถานะ/การ์ด · ตัวกรองเยอะ · โหมดเลือกหลายใบ · ธีม
+ *   กดการ์ด = เปิดใบงาน (ป๊อปเดิม · ในโหมดง่ายเป็นขั้น ๆ) · ข้อมูลชุดเดียวกับโหมดเต็ม
+ *   ของกลาง: Icon · useT · dashboard-helpers (CardDue · sheetCoverUrl · daysUntil · isUrgent)
+ */
+import { useMemo, useState } from "react";
+import { Icon } from "@/components/icon";
+import { useT } from "@/components/i18n";
+import type { DesignSheetListItem } from "@/app/api/design-sheets/route";
+import type { StatusMeta } from "@/lib/design-sheets-meta";
+import { CardDue, LoadingCard, brandKeyOf, brandNameOf, daysUntil, isUrgent, sheetCoverUrl } from "./dashboard-helpers";
+
+/** ปุ่มสลับ "โหมดง่าย / โหมดเต็ม" — ใช้ทั้งหัวแดชบอร์ด (ทั้ง 2 โหมด) และหัวใบงาน */
+export function BasicModeToggle({ basic, onChange, compact = false }: { basic: boolean; onChange: (v: boolean) => void; compact?: boolean }) {
+  const t = useT();
+  return (
+    <div role="group" aria-label={t("โหมดหน้าจอ", "Screen mode")} className="inline-flex h-9 shrink-0 items-center rounded-md border border-slate-200 bg-white p-0.5 text-xs shadow-sm">
+      {([[true, t("โหมดง่าย", "Basic")], [false, t("โหมดเต็ม", "Full")]] as const).map(([v, label]) => (
+        <button key={String(v)} type="button" aria-pressed={basic === v} onClick={() => { if (basic !== v) onChange(v); }}
+          title={v ? t("หน้าจอแบบง่าย: เฉพาะปุ่มที่ใช้บ่อย", "Simple screen: only the common actions") : t("หน้าจอเต็ม: ทุกเครื่องมือ", "Full screen: every tool")}
+          className={`h-full rounded px-2.5 font-medium ${basic === v ? "bg-slate-900 text-white" : "text-slate-500 hover:bg-slate-50"} ${compact ? "px-2" : ""}`}>{label}</button>
+      ))}
+    </div>
+  );
+}
+
+type Filter = "active" | "soon" | "overdue" | "closed";
+
+export function BasicDashboard({ sheets, statusMeta, loading, error, isPhone, onOpen, onAdd, basic, onModeChange, onRefresh }: {
+  sheets: DesignSheetListItem[]; statusMeta: StatusMeta; loading: boolean; error: string | null; isPhone: boolean;
+  onOpen: (id: string) => void; onAdd: () => void; basic: boolean; onModeChange: (v: boolean) => void; onRefresh: () => void;
+}) {
+  const t = useT();
+  const [q, setQ] = useState("");
+  const [brand, setBrand] = useState("");
+  const [filter, setFilter] = useState<Filter>("active");
+
+  const brands = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const s of sheets) m.set(brandKeyOf(s), brandNameOf(s));
+    return [...m.entries()].sort((a, b) => a[1].localeCompare(b[1], "th"));
+  }, [sheets]);
+
+  const scoped = useMemo(() => {
+    const k = q.trim().toLowerCase();
+    return sheets.filter((s) => (!brand || brandKeyOf(s) === brand) && (!k || `${s.code} ${s.name} ${s.brand_name ?? ""}`.toLowerCase().includes(k)));
+  }, [sheets, q, brand]);
+
+  const pass = (s: DesignSheetListItem, f: Filter) => {
+    const done = statusMeta.finished.has(s.status);
+    if (f === "closed") return done;
+    if (done) return false;
+    if (f === "soon") return isUrgent(s, statusMeta) && (daysUntil(s.deadline) ?? -1) >= 0;
+    if (f === "overdue") return (daysUntil(s.deadline) ?? 0) < 0;
+    return true;
+  };
+  const counts = useMemo(() => ({
+    active: scoped.filter((s) => pass(s, "active")).length, soon: scoped.filter((s) => pass(s, "soon")).length,
+    overdue: scoped.filter((s) => pass(s, "overdue")).length, closed: scoped.filter((s) => pass(s, "closed")).length,
+  }), [scoped, statusMeta]); // eslint-disable-line react-hooks/exhaustive-deps
+  const list = useMemo(() => scoped.filter((s) => pass(s, filter))
+    .sort((a, b) => (a.deadline ?? "9999").localeCompare(b.deadline ?? "9999") || b.updated_at.localeCompare(a.updated_at)),
+  [scoped, filter, statusMeta]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const chips: [Filter, string][] = [
+    ["active", t("กำลังทำ", "In progress")], ["soon", t("ใกล้ครบ", "Due soon")], ["overdue", t("เลยกำหนด", "Overdue")], ["closed", t("เสร็จแล้ว", "Done")],
+  ];
+
+  return (
+    <div className={`mx-auto w-full max-w-5xl ${isPhone ? "px-3 py-3 pb-24" : "px-6 py-5"}`}>
+      <div className="flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <h1 className="truncate text-lg font-semibold text-slate-900">{t("งานออกแบบ", "Design jobs")}</h1>
+          <p className="truncate text-xs text-slate-500">{counts.active} {t("งานเดินอยู่", "active")}{counts.soon + counts.overdue > 0 ? <> · <span className="text-rose-600">{counts.soon + counts.overdue} {t("ต้องรีบ", "need attention")}</span></> : null}</p>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <BasicModeToggle basic={basic} onChange={onModeChange} compact={isPhone} />
+          {!isPhone && (
+            <button type="button" onClick={onAdd} className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-slate-900 px-4 text-sm font-semibold text-white shadow-sm hover:bg-slate-800">
+              <Icon name="plus" /> {t("งานใหม่", "New job")}
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="mt-3 flex items-center gap-2">
+        <div className="relative min-w-0 flex-1">
+          <Icon name="search" className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ค้นชื่องาน / รหัส / แบรนด์", "Search job name / code / brand")}
+            className="h-10 w-full rounded-lg border border-slate-200 bg-white pl-8 pr-3 text-sm outline-none focus:border-blue-400" />
+        </div>
+        <select value={brand} onChange={(e) => setBrand(e.target.value)} aria-label={t("แบรนด์", "Brand")}
+          className={`h-10 rounded-lg border border-slate-200 bg-white px-2 text-sm ${isPhone ? "max-w-[38%]" : "w-48"}`}>
+          <option value="">{t("ทุกแบรนด์", "All brands")}</option>
+          {brands.map(([k, n]) => <option key={k} value={k}>{n}</option>)}
+        </select>
+        <button type="button" onClick={onRefresh} title={t("รีเฟรช", "Refresh")} aria-label={t("รีเฟรช", "Refresh")}
+          className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-50"><Icon value="i:refresh" /></button>
+      </div>
+
+      <div className="mt-2 flex gap-1.5 overflow-x-auto pb-1">
+        {chips.map(([k, label]) => (
+          <button key={k} type="button" onClick={() => setFilter(k)} aria-pressed={filter === k}
+            className={`h-8 shrink-0 rounded-full border px-3 text-[13px] ${filter === k ? "border-blue-300 bg-blue-50 font-semibold text-blue-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}
+              ${k === "overdue" && counts.overdue > 0 && filter !== k ? "text-rose-600" : ""}`}>
+            {label} <span className="tabular-nums opacity-70">{counts[k]}</span>
+          </button>
+        ))}
+      </div>
+
+      {error && <div className="mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">{t("โหลดข้อมูลไม่สำเร็จ", "Couldn't load data")}: {error}</div>}
+
+      <div className={`mt-3 grid gap-2 ${isPhone ? "grid-cols-1" : "grid-cols-2"}`}>
+        {loading && sheets.length === 0 ? Array.from({ length: 4 }).map((_, i) => <LoadingCard key={i} />)
+          : list.length === 0 ? (
+            <div className="col-span-full rounded-xl border border-dashed border-slate-200 bg-white py-10 text-center text-sm text-slate-500">
+              {q || brand ? t("ไม่พบงาน ลองเปลี่ยนคำค้นหรือแบรนด์", "No jobs found. Try another search or brand.") : t("ยังไม่มีงานในกลุ่มนี้", "No jobs in this group yet")}
+              <div className="mt-3"><button type="button" onClick={onAdd} className="h-9 rounded-lg bg-slate-900 px-4 text-sm font-medium text-white">+ {t("งานใหม่", "New job")}</button></div>
+            </div>
+          ) : list.map((s) => {
+            const cover = sheetCoverUrl(s);
+            const st = statusMeta.map[s.status];
+            return (
+              <button key={s.id} type="button" onClick={() => onOpen(s.id)}
+                className="flex w-full items-center gap-3 rounded-xl border border-slate-200 bg-white p-2.5 text-left shadow-sm hover:border-blue-300 hover:shadow">
+                <div className={`flex shrink-0 items-center justify-center overflow-hidden rounded-lg bg-slate-100 text-slate-300 ${isPhone ? "h-14 w-14" : "h-16 w-16"}`}>
+                  {cover ? <img src={cover} alt="" loading="lazy" className="h-full w-full object-cover" /> : <Icon name="photo" size={22} />}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-sm font-semibold text-slate-800">{s.name}</div>
+                  <div className="truncate text-[11px] text-slate-500">{brandNameOf(s)} · {s.code}</div>
+                  <div className="mt-1 flex flex-wrap items-center gap-1">
+                    <span className={`rounded-full px-1.5 py-px text-[10px] font-medium ${st?.cls ?? "bg-slate-100 text-slate-600"}`}>{st?.label ?? s.status}</span>
+                    <CardDue sheet={s} statusMeta={statusMeta} />
+                  </div>
+                </div>
+                <Icon name="chevron-right" className="shrink-0 text-slate-300" />
+              </button>
+            );
+          })}
+      </div>
+
+      {isPhone && (
+        <button type="button" onClick={onAdd} className="fixed bottom-5 left-4 right-4 z-[60] flex h-12 items-center justify-center gap-1.5 rounded-xl bg-slate-900 text-base font-semibold text-white shadow-lg shadow-slate-900/30 active:scale-[0.99]">
+          <Icon name="plus" /> {t("งานใหม่", "New job")}
+        </button>
+      )}
+    </div>
+  );
+}

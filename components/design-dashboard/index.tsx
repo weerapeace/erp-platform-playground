@@ -53,6 +53,8 @@ import { usePageOwnsBottomBar } from "@/lib/app-shell-bar";
 import { useContextMenu, type ContextMenuItem } from "@/components/context-menu";
 import { useSheetCardMenu } from "./card-menu";
 import type { PickPurpose } from "./pick-action-bar";
+import { BasicDashboard, BasicModeToggle } from "./basic-view";
+import { useDesignBasicMode } from "@/lib/design-basic-mode";
 
 const WorkflowStatusManager = dynamic(
   () => import("@/components/workflow-status-manager").then((mod) => mod.WorkflowStatusManager),
@@ -80,6 +82,7 @@ const BRAND_VIEWS_KEY = "design_dashboard_brand_views";
 export function DesignDashboard() {
   const t = useT();
   const canEdit = usePermission("products.edit");
+  const { basic, setBasic } = useDesignBasicMode();   // 🧩 โหมดง่าย (พนักงาน) — สลับเองได้ · จำรายคน · staff เริ่มที่โหมดง่าย
   const canOrder = usePermission("so.create");
   const canCreateSku = usePermission("products.create");   // สร้าง SKU (เหมือนปุ่มในป๊อปใบงาน)
   const canTasks = useCanSendToBoard();   // มีสิทธิ์เข้าแอปงาน (ที่กระดานแคมเปญอยู่) ไหม — ไม่มี = ไม่โชว์ปุ่ม
@@ -1062,6 +1065,7 @@ export function DesignDashboard() {
             <a data-gg-action href="/master/design-sheets" title={t("กลับหน้า Design Sheets", "Back to Design Sheets")} className="inline-flex h-9 items-center rounded-md border border-slate-200 bg-white/85 px-3 text-sm font-medium text-slate-600 shadow-sm hover:bg-white">
               Design Sheets
             </a>
+            <BasicModeToggle basic={basic} onChange={setBasic} />
             <button data-gg-action onClick={refreshDashboard} title={t("รีเฟรชข้อมูล", "Refresh data")} aria-label={t("รีเฟรชข้อมูล", "Refresh data")}
               className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-slate-200 bg-white/85 text-slate-600 shadow-sm hover:bg-white">
               <Icon value="i:refresh" />
@@ -1332,6 +1336,7 @@ export function DesignDashboard() {
           <BottomSheet open={moreOpen} onClose={() => setMoreOpen(false)} title={t("เมนู", "Menu")} backKey="dd-menu">
             <div className="space-y-0.5 pb-1">
             <div className="px-1 py-0.5"><RecordTasksButton moduleKey="design_sheets" canEdit={canEdit} /></div>
+            <button type="button" className={menuItem} onClick={() => { setBasic(true); setMoreOpen(false); }}><Icon name="list" /> {t("สลับเป็นโหมดง่าย", "Switch to Basic mode")}</button>
             <button type="button" className={menuItem} onClick={() => { setInboxOpen(true); setMoreOpen(false); }}>
               <Icon name="chat" /> {t("งานจากไลน์", "Jobs from LINE")}{inboxCount.pending > 0 ? ` (${inboxCount.pending})` : ""}
             </button>
@@ -1365,7 +1370,13 @@ export function DesignDashboard() {
 
   return (
     <BrandThemedShell theme={brandTheme}>
-      <DevicePreviewFrame layout={layout} viewport={viewport} onExitPreview={() => setDeviceMode("auto")}>{body}</DevicePreviewFrame>
+      {basic ? (
+        <BasicDashboard sheets={sheets} statusMeta={statusMeta} loading={loading} error={error} isPhone={isPhone}
+          onOpen={(id) => openDetail(id)} onAdd={() => { setCreatePrefill(null); setCreateOpen(true); }}
+          basic={basic} onModeChange={setBasic} onRefresh={refreshDashboard} />
+      ) : (
+        <DevicePreviewFrame layout={layout} viewport={viewport} onExitPreview={() => setDeviceMode("auto")}>{body}</DevicePreviewFrame>
+      )}
 
       {/* แถบล่าง "เลือกไว้ N ใบ" (Bulk action bar) — โผล่เฉพาะโหมดเลือก */}
       <PickActionBar pickMode={pickMode} pickPurpose={pickPurpose} pickedIds={pickedIds} filteredSheets={filteredSheets} canPick={canPick} setPickedIds={setPickedIds} exitPickMode={exitPickMode} openSummary={openSummary} setCampaignPickOpen={setCampaignPickOpen}

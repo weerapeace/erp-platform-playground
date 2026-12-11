@@ -16,6 +16,9 @@ import { askConfirm } from "@/components/modal/ask-dialog";
 import { CampaignBoardPicker, useCanSendToBoard } from "@/components/campaign-board-send";
 import { useToast } from "@/components/toast";
 import { SheetLinkedAlbums } from "./linked-albums";
+import { useDesignBasicMode } from "@/lib/design-basic-mode";
+import { BasicModeToggle } from "@/components/design-dashboard/basic-view";
+import { BasicStepBar, basicSteps, type BasicStepKey } from "./basic-steps";
 import { SampleLinkButton, SampleSyncBox, useSheetSamples } from "./sample-sync-box";
 import { useAuth, usePermission, AccessDenied } from "@/components/auth";
 import { apiFetch } from "@/lib/api";
@@ -111,6 +114,7 @@ const BrandCanvasRefs = dynamic(() => import("./brand-canvas-refs").then((m) => 
 const PartsCartModal = dynamic(() => import("@/components/parts-cart-modal").then((m) => m.PartsCartModal), { ssr: false });   // ⚡ ตะกร้าอะไหล่ โหลดตอนกดเปิด (ตรวจความเร็ว 2026-12-07)
 // 🧩 จัดการอะไหล่ (ตีราคา): ร่าง → ผูกของจริง · ./parts-manager
 const PartsManagerModal = dynamic(() => import("./parts-manager").then((m) => m.PartsManagerModal), { ssr: false });
+const BasicQuotes = dynamic(() => import("./basic-quotes").then((m) => m.BasicQuotes), { ssr: false });   // 🧩 โหมดง่าย: เสนอราคาแบบตาราง
 const PatternTicketLinks = dynamic(() => import("@/components/pattern-ticket-links").then((m) => m.PatternTicketLinks), { ssr: false });
 
 type Brand = { id: string; name: string; color: string | null; is_customer_job?: boolean | null };
@@ -436,6 +440,9 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
   const canCreate = usePermission("products.create");
   const canEdit = usePermission("products.edit");
   const canSeeCost = usePermission("products.cost.view");   // เห็นตัวเลขต้นทุน/กำไรของ Section สั่งจากร้าน (ผู้บริหาร/จัดซื้อ)
+  // 🧩 โหมดง่าย (พนักงาน · เจ้าของเลือก 2026-12-11) — แท็บเป็นขั้น 1-7 + แถบความคืบหน้า · ตีราคา/เสนอราคาแบบง่าย · ข้อมูลชุดเดิม
+  const { basic, setBasic } = useDesignBasicMode();
+  const [ptCount, setPtCount] = useState<number | null>(null);   // ตั๋วงาน Pattern ที่แนบใบนี้ (นับให้แถบความคืบหน้า)
   const canOrder = usePermission("so.create");               // ปุ่ม "ลงออเดอร์" (ใบสั่งขาย)
   const [orderSeed, setOrderSeed] = useState<import("@/components/order-batch-entry").BatchSeedLine[] | null>(null);
   const [orderLoading, setOrderLoading] = useState(false);
@@ -476,7 +483,7 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
   const [closeSaving, setCloseSaving] = useState(false);
 
   // ---- เฟส 3: แท็บในป๊อปอัพ + comment ลูกค้า + รอบเสนอราคา ----
-  const [modalTab, setModalTab] = useState<"info" | "spec" | "comments" | "cost" | "quotes" | "notice">("info");
+  const [modalTab, setModalTab] = useState<"info" | "spec" | "pattern" | "comments" | "cost" | "quotes" | "notice">("info");
   // แท็บรายละเอียดงาน: เปิดครั้งแรกแล้วคงไว้ (สลับแท็บไม่ทิ้งที่แก้ค้าง) · มีแก้ค้าง = เตือนก่อนปิด
   const [specMounted, setSpecMounted] = useState(false);
   const [specDirty, setSpecDirty] = useState(false);
@@ -550,7 +557,7 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
     const ro = new ResizeObserver(() => setCostBoxW(el.clientWidth));
     ro.observe(el); costRoRef.current = ro; setCostBoxW(el.clientWidth);
   }, []);
-  const costSide = costBoxW >= 1250;
+  const costSide = !basic && costBoxW >= 1250;   // โหมดง่าย = เรียงบน-ล่างเสมอ (ไม่มีการ์ดสรุปติดขวา)
   const [costSaving, setCostSaving] = useState(false);
   const [costParent, setCostParent] = useState<string>("");
   const [verOpen, setVerOpen] = useState(false);          // ป๊อป "เพิ่มเวอร์ชันตีราคา"
@@ -1516,7 +1523,7 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
 
   const openCreate = () => { setEditing(true); setCreateMore(false); setRecentBrandIds(loadRecent<{ id: string }>(RECENT_KEYS.designBrands).map((b) => b.id)); setParentRefs({}); setLinkedSkus([]); setForm(empty()); setFormErr(null); setModalTab("info"); setNewCmDate(todayStr()); setEditCid(null); setOpenImgCid(null); clearPend(); setSeedChecklist(null); setCostParent(""); setCostExtraMap({ "": defaultCostExtra() }); };
 
-  const openEdit = async (row: DesignSheetListItem, tab: "info" | "spec" | "comments" | "cost" | "quotes" | "notice" = "info") => {
+  const openEdit = async (row: DesignSheetListItem, tab: "info" | "spec" | "pattern" | "comments" | "cost" | "quotes" | "notice" = "info") => {
     setLoadingForm(true); setFormErr(null); setForm(empty()); setEditing(false); setParentRefs({}); setLinkedSkus([]);
     setSpecMounted(tab === "spec"); setSpecDirty(false);
     setNoticeMounted(tab === "notice"); setNoticeDirty(false); setNoticeCount(null);
@@ -1979,6 +1986,9 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
     { key: "note", header: t("หมายเหตุ", "Note"), minWidth: cw(120, 80), getValue: (r) => r.note,
       render: (r, u) => textCell(r.note, (v) => u({ note: v }), "—") },
   ], [priceItems, priceGroups, canEdit, fullEdit, createPriceItemInline, groupSwapNode, variantOptions, t]);
+  // 🧩 โหมดง่าย: ตัดคอลัมน์ขั้นสูง (ชนิด/สูตร · เผื่อเสีย · หน้ากว้าง) · ราคา/รวม เฉพาะคนที่มีสิทธิ์ดูต้นทุน
+  const basicCostCols = useMemo(() => costCols.filter((c) => !["group", "waste_percent", "face_width_cm"].includes(String(c.key))
+    && (canSeeCost || !["unit_price", "amount"].includes(String(c.key)))), [costCols, canSeeCost]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // 📷 เชื่อม SAMPLE Images แบบผูกตรง (ปุ่มหัวส่วนรูป + กล่องฝั่งซ้าย · เจ้าของเลือก 2026-12-10) — ซิงค์รูปเข้าไฟล์แนบ → รีเฟรชแกลเลอรี
   const [imgRev, setImgRev] = useState(0);
@@ -2520,6 +2530,8 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
                   { key: "print", icon: "printer", label: t("พิมพ์", "Print"), width: 230, items: print },
                   { key: "more", icon: "dots-vertical", label: t("อื่น ๆ", "More"), iconOnly: true, width: 200, items: more },
                 ];
+                // 🧩 โหมดง่าย: เหลือ ส่งต่อ + พิมพ์ (ใบสั่งตัวอย่าง/ใบเสนอราคา) + อื่น ๆ
+                if (basic) return menus.filter((m) => m.key !== "create").map((m) => (m.key === "print" ? { ...m, items: m.items.filter((i) => i.key === "sample" || i.key === "quote") } : m)).filter((m) => m.items.length > 0);
                 return menus.filter((m) => m.items.length > 0);
               })()} />
             </div>
@@ -2557,13 +2569,24 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
             {formErr && <div className="px-3 py-1.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700">⚠ {formErr}</div>}
 
             {/* แท็บ (โผล่เมื่อบันทึกแล้ว) */}
-            {form.id && (
+            {form.id && basic && (
+              <BasicStepBar active={modalTab} onPick={(k: BasicStepKey) => setModalTab(k)} loading={cqLoading}
+                toggle={<BasicModeToggle basic={basic} onChange={setBasic} compact />}
+                steps={basicSteps({
+                  info: !!form.name?.trim() && !!form.brand_id && !!form.deadline,
+                  spec: !!form.detail?.replace(/<[^>]*>/g, "").trim(),
+                  pattern: ptCount != null && ptCount > 0, comments: comments.length > 0, cost: costLines.length > 0,
+                  quotes: quotes.length > 0, notice: noticeCount != null && noticeCount > 0,
+                }, { comments: comments.length, cost: costLines.length, quotes: quotes.length, notice: noticeCount ?? 0, pattern: ptCount ?? 0 })} />
+            )}
+            {form.id && !basic && (
               <div className="flex items-center gap-1 border-b border-slate-200 pb-2">
                 {([["info", t("📋 ข้อมูลงาน", "📋 Job info")], ["spec", t("📐 รายละเอียดงาน", "📐 Job details")], ["comments", t(`💬 Comment ลูกค้า (${comments.length})`, `💬 Customer comments (${comments.length})`)], ["cost", t(`🧮 ตีราคา (${costLines.length})`, `🧮 Costing (${costLines.length})`)], ["quotes", t(`💰 เสนอราคา (${quotes.length})`, `💰 Quotes (${quotes.length})`)], ["notice", t(`📣 แจ้งลูกค้า${noticeCount ? ` (${noticeCount})` : ""}`, `📣 Notify customer${noticeCount ? ` (${noticeCount})` : ""}`)]] as const).map(([k, l]) => (
                   <button key={k} onClick={() => setModalTab(k)}
                     className={`h-8 px-3 text-sm rounded-lg ${modalTab === k ? "bg-blue-600 text-white" : "text-slate-500 hover:bg-slate-50"}`}>{l}</button>
                 ))}
                 {cqLoading && <span className="text-[11px] text-slate-300 ml-1">{t("กำลังโหลด...", "Loading...")}</span>}
+                <span className="ml-auto"><BasicModeToggle basic={basic} onChange={setBasic} compact /></span>
               </div>
             )}
 
@@ -2599,11 +2622,19 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
                     {fld.detail}
                     {fld.note}
                     {/* 🎫 ตั๋วงาน Pattern ที่แนบใบนี้ (ของกลาง · ไม่มีสิทธิ์ดูตั๋ว = ไม่โชว์) */}
-                    {form.id && <PatternTicketLinks sheetId={form.id} />}
+                    {form.id && !basic && <PatternTicketLinks sheetId={form.id} onCount={setPtCount} />}
                     {/* 🖌 รูป/ลิงก์/ข้อความที่ลากเส้นผูกกับใบนี้บนกระดานแคนวาสของแบรนด์ (ไม่มี = ไม่โชว์) */}
-                    {form.id && <BrandCanvasRefs sheetId={form.id} brandId={form.brand_id} />}
+                    {form.id && !basic && <BrandCanvasRefs sheetId={form.id} brandId={form.brand_id} />}
                   </div>
                 ) }} />
+            )}
+
+            {/* 🧩 โหมดง่าย ขั้น "แพทเทิร์น": สั่งตั๋วงาน Pattern + ดูตั๋วที่สั่งแล้ว (ของกลาง PatternTicketLinks · โหลดไว้ตั้งแต่เปิดใบเพื่อนับความคืบหน้า) */}
+            {form.id && basic && (
+              <div className={modalTab === "pattern" ? "space-y-2" : "hidden"}>
+                <p className="text-xs text-slate-500">{t("สั่งให้ช่างทำแพทเทิร์น — ระบบเปิดตั๋วงานที่แนบใบนี้ไว้ให้ ช่างเห็นในบอร์ดของช่าง", "Ask the pattern maker for a pattern — the ticket is linked to this sheet and shows on their board")}</p>
+                <PatternTicketLinks sheetId={form.id} prominent onCount={setPtCount} />
+              </div>
             )}
 
             {/* แท็บ Comment ลูกค้า (เฟส 3) */}
@@ -2733,7 +2764,7 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
                     );
                   })()}
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
+                {!basic && (<div className="flex flex-wrap items-center gap-2">
                 {/* ✏️ ดูได้ 2 แบบ: ตาราง ↔ แบบวาด (เจ้าของขอ 2026-11-09 "เชื่อมกันระหว่างรายการตีราคากับแบบวาด") */}
                 <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5" role="group" aria-label={t("มุมมองตีราคา", "Costing view")}>
                   <button type="button" onClick={() => { setCostView("table"); setBoard(null); }} className={`inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs ${costView === "table" ? "bg-slate-800 text-white" : "text-slate-600 hover:bg-slate-50"}`}><Icon value="i:table" className="text-[13px]" />{t("ตาราง", "Table")}</button>
@@ -2799,8 +2830,11 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
                   ];
                   return menus.filter((m) => m.items.length > 0);
                 })()} />
-                </div>
+                </div>)}
               </div>
+              {basic && <p className="text-[11px] text-slate-500">{canSeeCost
+                ? t("เลือกวัสดุ แล้วใส่ขนาดหรือปริมาณที่ใช้ต่อใบ — ราคารวมคิดให้เอง · เครื่องมือขั้นสูงอยู่ในโหมดเต็ม", "Pick a material, then enter the size or amount per piece — totals are worked out for you · advanced tools are in Full mode")
+                : t("เลือกวัสดุ แล้วใส่ขนาดหรือปริมาณที่ใช้ต่อใบ — ตัวเลขราคาจะเห็นเฉพาะคนที่มีสิทธิ์ดูต้นทุน", "Pick a material, then enter the size or amount per piece — prices are only shown to people allowed to see costs")}</p>}
               {priceItems.length === 0 && (
                 <div className="px-3 py-2 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg">
                   {t('ยังไม่มีวัสดุตีราคาในระบบ — กดปุ่ม "🧮 จัดการวัสดุตีราคา" ด้านบน เพิ่มได้เลยไม่ต้องออกจากหน้านี้', 'No costing materials yet — press "🧮 Manage costing materials" above to add them without leaving this page')}
@@ -2809,8 +2843,8 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
 
               <div ref={costBoxRef} className={costSide ? "grid items-start gap-3" : "space-y-2"} style={costSide ? { gridTemplateColumns: "minmax(0, 1fr) 240px" } : undefined}>
               <div className="min-w-0 space-y-2">
-              {/* แถบสรุป A+B (กดขยายดูรายบรรทัด): ⚠ ราคาวัสดุปรับ · 🔁 เปลี่ยนวัสดุ — ปุ่ม เปลี่ยน/ไม่เปลี่ยน/กลับของเดิม/รับทราบ กดได้เลยไม่ต้องเข้าโหมดแก้ไข (โหมดดู = บันทึกทันที) */}
-              {(() => {
+              {/* แถบสรุป A+B — ซ่อนในโหมดง่าย · (กดขยายดูรายบรรทัด): ⚠ ราคาวัสดุปรับ · 🔁 เปลี่ยนวัสดุ — ปุ่ม เปลี่ยน/ไม่เปลี่ยน/กลับของเดิม/รับทราบ กดได้เลยไม่ต้องเข้าโหมดแก้ไข (โหมดดู = บันทึกทันที) */}
+              {!basic && (() => {
                 const drifted = curLines.flatMap((r) => {
                   const g = !r.item_id && r.group_code ? priceGroups.find((x) => x.code === r.group_code) ?? null : null;
                   const item = r.item_id ? priceItems.find((x) => x.id === r.item_id) ?? null : null;
@@ -2923,11 +2957,11 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
               })()}
 
               {/* จำนวนที่สั่ง — ใส่ครั้งเดียว ใช้ทุกที่ของแท็บนี้ (หารจำนวนสั่ง · ค่าตัดทั้งล็อต · ต้นทุนทั้งล็อต) */}
-              <OrderQtyBar qty={orderQty} fromQuote={orderQtyFromQuote} quoteQtys={quoteQtyChips} readOnly={!canEdit}
+              {!basic && <OrderQtyBar qty={orderQty} fromQuote={orderQtyFromQuote} quoteQtys={quoteQtyChips} readOnly={!canEdit}
                 perUnit={grandTotal} splitPerUnit={costExtra.reduce((s, c) => s + (c.mode === "split" ? Number(c.amount) || 0 : 0), 0)}
-                cutPiecesPerUnit={cutLaborSummary(cutRows).pieces} onChange={setOrderQty} />
+                cutPiecesPerUnit={cutLaborSummary(cutRows).pieces} onChange={setOrderQty} />}
 
-              {costView === "draw" && board ? (
+              {costView === "draw" && board && !basic ? (
                 <PatternStudio key={`board-${costParent}-${board.nonce}`} readonly={!canEdit} skuCode={costParent || null}
                   initial={board.initial} initialRefs={board.refs} initialBasis={board.basis} initialSel={board.sel}
                   materials={priceItems.map((p) => ({ id: p.id, name: p.name, sub: p.group_name }))}
@@ -2939,7 +2973,7 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
                 variant="lines"
                 stickyTop={0}   // หัวตารางค้างบนสุดของป๊อปอัปจนเลื่อนพ้นตาราง (เจ้าของขอ 2026-11-11)
                 rows={curLines}
-                columns={costCols}
+                columns={basic ? basicCostCols : costCols}
                 onChange={(rows) => {
                   // เก็บบรรทัดของ Parent อื่นไว้ + แทนที่เฉพาะของ Parent ที่กำลังดู
                   const others = costLines.filter((r) => pkey(r.parent_code) !== costParent);
@@ -2999,7 +3033,7 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
                 onAdd={newCostRow}
                 addLabel={t("＋ เพิ่มวัตถุดิบ", "＋ Add material")}
                 // ปุ่ม "＋ เพิ่มวัตถุดิบ ▾" เป็นเมนู (เจ้าของขอ 2026-11-17): เพิ่มปกติ / อะไหล่ / วาดชิ้น / อ่านโน้ต
-                addMenu={costAddMenu}
+                addMenu={basic ? undefined : costAddMenu}
                 // หัวกลุ่ม "+ เพิ่มรายการ" = แถวใหม่วัสดุเดียวกับกลุ่ม (กลุ่มที่มีวัสดุหลายตัว ใช้ของแถวสุดท้าย) ขนาดว่าง (เจ้าของขอ 2026-11-18)
                 groupAdd={(gRows) => { const last = gRows[gRows.length - 1]; return last && (last.item_id || last.item_sku_id) ? repeatCostRow(last) : null; }}
                 groupAddFocusCol="width_cm"
@@ -3023,7 +3057,7 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
                   </div>
                 ) : null}
                 onDuplicate={(r) => recomputeRow({ ...r, key: `d${Date.now()}_${Math.round(Math.random() * 1e6)}`, shape: r.shape ? { ...r.shape, pid: undefined } : r.shape })}
-                selectable={fullEdit}
+                selectable={fullEdit && !basic}
                 bulkBar={(sel, clear) => {
                   const keys = new Set(sel.map((r) => r.key));
                   // ตั้งวัสดุให้ทุกแถวที่เลือก — คงขนาด/จำนวนเดิม คำนวณ ชนิด/ปริมาณ/ราคา ใหม่ (คงการเลือกไว้ให้เห็นผล)
@@ -3065,7 +3099,7 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
 
 
               {/* ค่าใช้จ่ายเพิ่ม (ค่าแรง/โสหุ้ย/อื่นๆ) — เพิ่ม/ลบ/ตั้งชื่อเองได้ */}
-              <div className="border border-slate-200 rounded-lg p-2.5 space-y-1.5">
+              {!basic && (<div className="border border-slate-200 rounded-lg p-2.5 space-y-1.5">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span className="text-sm font-medium text-slate-600">{t("💼 ค่าใช้จ่ายเพิ่ม (นอกจากวัสดุ)", "💼 Additional costs (besides materials)")}</span>
                   {/* จำนวนที่สั่ง — โผล่เมื่อมีรายการแบบ "หารจำนวนสั่ง" (ค่าบล็อก/แม่พิมพ์) */}
@@ -3270,16 +3304,16 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
                   </div>
                   );
                 })}
-              </div>
+              </div>)}
 
               </div>
               {/* การ์ดสรุปต้นทุน — จอกว้าง: ติดขวา (เลื่อนตารางแล้วยังเห็น) · จอแคบ: ใต้ตาราง */}
               {costSide && <aside className="sticky top-0 self-start">{costSummaryCard}</aside>}
               </div>
-              {!costSide && costSummaryCard}
+              {!costSide && (!basic || canSeeCost) && costSummaryCard}
 
               {/* 🛒 Section: คำนวณจากซัพพลายเออร์ (สินค้าสั่งจากร้าน — ราคา+ค่าส่งตามคิว → กำไร → แบ่งกำไร) */}
-              {form?.id && (
+              {form?.id && !basic && (
                 <SupplierQuoteSection sheetId={form.id} parentCode={costParent} parentTabs={costParentTabs} reloadKey={supplierReload}
                   canEdit={fullEdit} canSeeCost={canSeeCost}
                   pushToast={(type, m) => (type === "error" ? toast.error(m) : type === "info" ? toast.info(m) : toast.success(m))}
@@ -3295,7 +3329,7 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
               {/* แถบยอดรวม + ปุ่ม ติดล่าง — เฉพาะจอแคบ (จอกว้างมีการ์ดสรุปติดขวาที่มีปุ่มแล้ว) */}
               {!costSide && (
               <div className="sticky bottom-0 z-10 -mx-1 px-1 py-2 bg-white/95 backdrop-blur-sm border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
-                <div className="text-sm text-slate-600">{t("ต้นทุนสินค้า:", "Product cost:")} <b className="text-base text-emerald-700">{fmtBaht(grandTotal)}</b> {t("บาท", "THB")}
+                <div className="text-sm text-slate-600">{(!basic || canSeeCost) && <>{t("ต้นทุนสินค้า:", "Product cost:")} <b className="text-base text-emerald-700">{fmtBaht(grandTotal)}</b> {t("บาท", "THB")}</>}
                   {costDirty && <span className="ml-2 text-[11px] text-amber-600">{t("● มีแก้ไขที่ยังไม่บันทึก", "● Unsaved changes")}</span>}
                   {costZeroCount > 0 && (
                     <span className="ml-2 inline-flex items-center gap-1 text-[11px] font-medium text-rose-600"><Icon value="i:alert-triangle" className="text-[12px]" />{t(`${costZeroCount} บรรทัดยังไม่มียอด (รวม = 0)`, `${costZeroCount} lines have no amount (total = 0)`)}</span>
@@ -3308,7 +3342,10 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
             </div>}
 
             {/* แท็บรอบเสนอราคา (เฟส 3) */}
-            {modalTab === "quotes" && form.id && (
+            {modalTab === "quotes" && form.id && basic && (
+              <BasicQuotes sheetId={form.id} quotes={quotes} sizes={costParentTabs.map((tb) => ({ key: tb.key, label: tb.label }))} canEdit={canEdit} onReload={() => loadCq(form.id!)} />
+            )}
+            {modalTab === "quotes" && form.id && !basic && (
               <>
               {/* ใบเสนอราคาของงานนี้ (ระบบขาย) ทุกเวอร์ชัน + ไม่ผ่าน/เปิดใบใหม่แทน — components/design-sheet-detail/sheet-quotations.tsx */}
               <SheetQuotations sheetId={form.id} canEdit={canEdit} refreshKey={cartRefresh} cartId={cartId} linkedSkus={linkedSkus}

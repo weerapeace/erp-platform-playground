@@ -44,6 +44,9 @@ import { tr, getLang } from "@/lib/lang";
 import { usePageOwnsBottomBar } from "@/lib/app-shell-bar";
 import { useContextMenu, type ContextMenuItem } from "@/components/context-menu";
 import { useSheetImageSwap } from "@/components/design-sheet-detail/image-swap";
+import { useDesignBasicMode } from "@/lib/design-basic-mode";
+import { BasicQuotes } from "@/components/design-sheet-detail/basic-quotes";
+const PatternTicketLinks = dynamic(() => import("@/components/pattern-ticket-links").then((m) => m.PatternTicketLinks), { ssr: false });
 
 // ป๊อปอัปเต็ม (ของกลางเดิม) โหลดเฉพาะตอนกด "แก้ไขเต็ม"
 const DesignSheetDetail = dynamic(() => import("@/components/design-sheet-detail").then((m) => m.DesignSheetsDetail), { ssr: false });
@@ -80,7 +83,7 @@ type Sheet = {
   cost_general_label?: string | null;   // ชื่อแท็บตีราคา "ทั่วไป" ที่ตั้งเอง
   cost_restricted?: boolean;   // API บอก: คนนี้ไม่มีสิทธิ์เห็นต้นทุน → ไม่มีแท็บตีราคา
 };
-type SheetTab = "overview" | "cost" | "quote" | "chat" | "files";
+type SheetTab = "overview" | "cost" | "quote" | "chat" | "files" | "pattern";
 
 /** 🧱 กล่องในแท็บภาพรวม (ลำดับ = ค่าเริ่มต้น) — ทีม/แต่ละคนจัดลำดับ · เปิด/ปิด · เต็ม/ครึ่ง เองได้ (ของกลาง components/block-layout · เจ้าของสั่ง 2026-11-11)
  *  ครึ่ง 2 กล่องติดกัน = วางคู่ในแถวเดียว · เพิ่มกล่องใหม่ = เพิ่มที่นี่ + ใน renderBlock (คนที่จัดไว้แล้วจะเห็นกล่องใหม่ต่อท้าย) */
@@ -143,6 +146,9 @@ export function DesignSheetMobileView({ id }: { id: string }) {
   const [comments, setComments] = useState<DesignSheetComment[]>([]);
   const [costLines, setCostLines] = useState<CostLine[]>([]);
   const [quotes, setQuotes] = useState<DesignSheetQuote[]>([]);
+  // 🧩 โหมดง่าย (พนักงาน · 2026-12-11): แท็บ "แพทเทิร์น" (สั่งตั๋วงาน) + เสนอราคาแบบตาราง · แถบความคืบหน้า
+  const { basic } = useDesignBasicMode();
+  const [ptCount, setPtCount] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -423,7 +429,14 @@ export function DesignSheetMobileView({ id }: { id: string }) {
     { key: "quote", label: t("เสนอราคา", "Quote") },
     { key: "chat", label: comments.length ? t(`คุยลูกค้า ${comments.length}`, `Customer ${comments.length}`) : t("คุยลูกค้า", "Customer") },
     { key: "files", label: t("ไฟล์", "Files") },
+    ...(basic ? [{ key: "pattern" as const, label: t("แพทเทิร์น", "Pattern") }] : []),
   ];
+  // 🧩 โหมดง่าย: กรอกครบกี่ขั้น (ข้อมูลงาน · รายละเอียด · แพทเทิร์น · comment · ตีราคา · เสนอราคา)
+  const basicDone = sheet ? [
+    !!sheet.name?.trim() && !!sheet.brand_id && !!sheet.deadline, !!sheet.detail?.replace(/<[^>]*>/g, "").trim(), (ptCount ?? 0) > 0,
+    comments.length > 0, costLines.length > 0, quotes.length > 0,
+  ] : [];
+  const basicN = basicDone.filter(Boolean).length;
   // แถบแท็บติดใต้หัวทุกจอ (2026-11-11 ย้ายขึ้นมาจากใต้การ์ดชื่อ) — ของกลาง ScrollTabs: เลื่อนได้ · กดแล้วเลื่อนให้อยู่กลาง · ปุ่ม ‹ › เมื่อเลยขอบ
   const tabBar = (
     <div role="tablist" className="sticky top-12 z-10 border-b border-slate-200 bg-white px-2 py-1.5">
@@ -587,7 +600,16 @@ export function DesignSheetMobileView({ id }: { id: string }) {
         </div>
       )}
 
-      {tab === "quote" && quoteSection}
+      {tab === "quote" && (basic && sheet
+        ? <div className="p-3"><BasicQuotes sheetId={sheet.id} quotes={quotes} canEdit={canEdit} onReload={reloadQuotes}
+            sizes={costParents.map((k) => ({ key: k, label: costTabLabel(k, generalLabelOf(sheet?.cost_general_label)) }))} /></div>
+        : quoteSection)}
+      {basic && sheet && (
+        <div className={tab === "pattern" ? "space-y-2 p-3" : "hidden"}>
+          <p className="text-xs text-slate-500">{t("สั่งให้ช่างทำแพทเทิร์น — ระบบเปิดตั๋วงานที่แนบใบนี้ไว้ให้", "Ask the pattern maker for a pattern — the ticket is linked to this sheet")}</p>
+          <PatternTicketLinks sheetId={sheet.id} prominent onCount={setPtCount} />
+        </div>
+      )}
 
       {tab === "chat" && (<>
       {/* Comment ลูกค้า — ไทม์ไลน์ + พิมพ์เพิ่ม */}
@@ -648,6 +670,14 @@ export function DesignSheetMobileView({ id }: { id: string }) {
         )}
       </div>
       {sheet && !loading && !error && tabBar}
+      {basic && sheet && !loading && !error && (
+        <div className="flex items-center gap-2 border-b border-slate-100 bg-white px-3 py-1.5">
+          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-valuemin={0} aria-valuemax={basicDone.length} aria-valuenow={basicN} aria-label={t("ความคืบหน้าของใบงาน", "Job sheet progress")}>
+            <div className="h-full rounded-full bg-emerald-500" style={{ width: `${(basicN / basicDone.length) * 100}%` }} />
+          </div>
+          <span className="text-[11px] text-slate-500">{t(`กรอกครบ ${basicN}/${basicDone.length}`, `${basicN}/${basicDone.length} done`)}</span>
+        </div>
+      )}
 
       {loading ? (
         <div className="space-y-3 p-3">

@@ -7,6 +7,7 @@
  *   ไม่มีสิทธิ์ดูตั๋ว (pattern.view) = ไม่โชว์ส่วนนี้เลย · ข้อมูลผ่าน GET /api/pattern-tickets?view=all&design_sheet_id=
  *
  *   <PatternTicketLinks sheetId={form.id} />
+ *   prominent = ปุ่ม "สั่งตั๋วงานแพทเทิร์น" ใหญ่ชัด (โหมดง่ายของใบงาน) · onCount = แจ้งจำนวนตั๋วกลับ (แถบความคืบหน้า)
  */
 import { useEffect, useState } from "react";
 import { useAuth } from "@/components/auth";
@@ -18,7 +19,7 @@ import { fmtDate, isOverdue, patternStatus, ticketTitle, todayBangkok, typeColor
 type Row = { id: string; ticket_no: string | null; type_key: string; title: string; title_en?: string | null; status: string; priority: string; due_date: string | null; assignee_name: string | null };
 type TypeLite = { key: string; label_th: string; label_en: string; icon: string; color: string };
 
-export function PatternTicketLinks({ sheetId }: { sheetId: string }) {
+export function PatternTicketLinks({ sheetId, prominent = false, onCount }: { sheetId: string; prominent?: boolean; onCount?: (n: number) => void }) {
   const t = useT();
   const isEn = useLang().lang === "en";
   const { can, permsReady } = useAuth();
@@ -36,10 +37,10 @@ export function PatternTicketLinks({ sheetId }: { sheetId: string }) {
       const j = await res.json().catch(() => ({}));
       if (!alive) return;
       if (!res.ok || j.error) { setErr(true); setRows([]); return; }
-      setRows((j.data ?? []) as Row[]); setTypes((j.types ?? []) as TypeLite[]); setCanCreate(!!j.me?.can_create);
+      setRows((j.data ?? []) as Row[]); onCount?.((j.data ?? []).length); setTypes((j.types ?? []) as TypeLite[]); setCanCreate(!!j.me?.can_create);
     }).catch(() => { if (alive) { setErr(true); setRows([]); } });
     return () => { alive = false; };
-  }, [allowed, sheetId]);
+  }, [allowed, sheetId]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!allowed) return null;
   const today = todayBangkok();
@@ -48,13 +49,20 @@ export function PatternTicketLinks({ sheetId }: { sheetId: string }) {
     <section className="rounded-lg border border-slate-200 bg-white p-3">
       <div className="mb-2 flex items-center gap-2">
         <h4 className="flex-1 text-sm font-medium text-slate-700">{t("ตั๋วงาน Pattern", "Pattern tickets")}{rows ? ` (${rows.length})` : ""}</h4>
-        {canCreate && (
+        {canCreate && !prominent && (
           <a href={`/design/pattern-tickets?ds=${encodeURIComponent(sheetId)}`} target="_blank" rel="noopener noreferrer"
             className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-1 text-xs text-slate-600 hover:bg-slate-50">
             <Icon name="add" /> {t("เปิดตั๋วจากใบนี้", "New ticket from this sheet")}
           </a>
         )}
       </div>
+      {canCreate && prominent && (
+        <a href={`/design/pattern-tickets?ds=${encodeURIComponent(sheetId)}`} target="_blank" rel="noopener noreferrer"
+          className="mb-3 inline-flex h-10 items-center gap-1.5 rounded-lg bg-slate-900 px-4 text-sm font-semibold text-white hover:bg-slate-800">
+          <Icon name="add" /> {t("สั่งตั๋วงานแพทเทิร์น", "Order a pattern ticket")}
+        </a>
+      )}
+      {prominent && !canCreate && rows !== null && <p className="mb-2 text-xs text-amber-700">{t("คุณยังไม่มีสิทธิ์เปิดตั๋วงาน Pattern — ขอหัวหน้าเปิดให้", "You can't open pattern tickets yet — ask your lead")}</p>}
       {rows === null ? <p className="text-xs text-slate-400">{t("กำลังโหลด…", "Loading…")}</p>
         : err ? <p className="text-xs text-red-600">{t("โหลดตั๋วงานไม่สำเร็จ ลองเปิดใหม่อีกครั้ง", "Couldn't load tickets — try reopening")}</p>
         : !rows.length ? <p className="text-xs text-slate-400">{t("ยังไม่มีตั๋วงานที่แนบใบนี้", "No tickets attached to this sheet yet")}</p>
