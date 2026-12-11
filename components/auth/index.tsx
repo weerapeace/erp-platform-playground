@@ -78,6 +78,7 @@ export type Permission =
   | "studio.view" | "studio.edit" | "studio.approve" | "studio.manage"   // 🎨 Creative Studio (/tasks/studio · แอปจัดการงาน)
   | "learn.view" | "learn.manage"   // 🎓 ศูนย์เรียนรู้ (/misc/learn · แอปงานอื่นๆ)
   | "shop_planner.view" | "shop_planner.edit"   // 🛋️ จัดร้าน ผัง 2D/3D (/misc/shop-planner · แอปงานอื่นๆ)
+  | "models3d.view" | "models3d.upload" | "models3d.manage"   // คลังโมเดล 3D กลาง (คลังไฟล์กลาง → โมเดล 3D · 2026-12-11)
   | "short_links.create" | "short_links.manage"   // ลิงก์สั้น louismontini.co.th/go/ (lib/short-links)
   | "tasks.view" | "tasks.create" | "tasks.edit" | "tasks.delete"   // แอปจัดการงาน (แผนงานทีม / Creative) — สิทธิ์จริงอ่านจาก DB
   // ↓ คืนจาก commit 6895c54d (ไฟล์นี้เคยถูกทับด้วยฉบับเก่า 2026-07-01) — ใช้จริงในหลายหน้า · สิทธิ์จริงอ่านจาก DB (erp_my_permissions)

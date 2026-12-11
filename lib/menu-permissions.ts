@@ -27,7 +27,7 @@ export const MENU_PERMISSION_RULES: MenuPermRule[] = [
   { href: "/master/parent-skus", sameAs: "/master/skus" },
   { href: "/master/parts-images", keys: ["products.view", "products.edit", "attachments.upload", "admin.paid_services"] },   // รูปอะไหล่สำหรับค้นด้วยรูป (ดู · ใส่รูป · เก็บเข้าระบบค้น)
   { href: "/parts-scan", keys: ["products.view"] },   // สแกนอะไหล่ด้วยรูป (มือถือหน้าโกดัง)
-  { href: "/master/assets", prefixes: ["assets."] },
+  { href: "/master/assets", prefixes: ["assets.", "models3d."] },   // + คลังโมเดล 3D (แท็บ "โมเดล 3D")
   { href: "/master/storage-rules", sameAs: "/master/assets" },
   { href: "/master/storage-plan", sameAs: "/master/assets" },   // แผนผังการเก็บไฟล์ (กระดานวาดเอง)
   // หน้าแรกแอดมิน /admin (lib/admin-hub) — ตั้งใจไม่ใส่กฎ: กฎจับแบบขึ้นต้น ใส่ "/admin" จะไปทับทุกหน้า /admin/* ที่ไม่มีกฎ

@@ -27,6 +27,7 @@ export const SB_SUB_LABEL: Record<string, [string, string]> = {
   supplier_bills: ["บิลซัพพลายเออร์/ใบรับของ", "Supplier bills / receipts"],
   china_pay: ["แอปโอนเงินจีน", "China pay"],
   shop_models: ["โมเดล 3D จัดร้าน", "Shop 3D models"],
+  models3d: ["คลังโมเดล 3D", "3D model library"],
   shop_textures: ["ลายพื้น/ผนังจัดร้าน", "Shop textures"],
   work_logs: ["ใบจดผลงาน", "Work log sheets"],
   return_evidence: ["หลักฐานรับของคืน", "Return evidence"],
@@ -37,7 +38,7 @@ export const SB_SUB_LABEL: Record<string, [string, string]> = {
 /** โฟลเดอร์ (bucket/โฟลเดอร์ชั้นแรก) ที่ระบบรู้ครบว่าเอกสารไหนชี้ถึง → บอก "ไม่มีใครใช้" ได้ + ให้ย้ายลงถังได้
  *  bucket ทั้งก้อน = ใส่ "*" · โฟลเดอร์ใหม่ที่ไม่อยู่ในนี้ = "ไม่ทราบ" (ไม่ให้ลบ กันลบไฟล์ที่ยังใช้อยู่) */
 export const SB_KNOWN_REFS: Record<string, string[]> = {
-  "erp-files": ["supplier_bills", "china_pay", "shop_models", "shop_textures", "work_logs", "return_evidence"],
+  "erp-files": ["supplier_bills", "china_pay", "shop_models", "models3d", "shop_textures", "work_logs", "return_evidence"],
   "record-files": ["*"],
   invoices: ["*"],
   "payment-slips": ["*"],

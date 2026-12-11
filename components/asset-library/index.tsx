@@ -63,6 +63,7 @@ import { useSplitDriveRetry, splitBulkItem, canSplitAsset } from "./split-action
 import { AutoAlbumSections, AutoAlbumMobileBar, AutoSubChips, SectionHead, applyAutoParams, useAutoGroups, useAutoSubs, useGroupPref, type AutoSel } from "./auto-albums";
 
 // 🗂 Contents — อัลบั้มรูป/วิดีโอจากการถ่าย (ไฟล์ตัวจริงอยู่ Drive) → แตกเป็นโพสต์ในปฏิทิน · โหลดเมื่อเปิดแถบนี้
+const ModelLibraryView = nextDynamic(() => import("@/components/model-library").then((m) => m.ModelLibraryView), { ssr: false });   // คลังโมเดล 3D กลาง (รอบ 1 · 2026-12-11)
 const SupabaseSource = nextDynamic(() => import("./supabase-source").then((m) => m.SupabaseSource), { ssr: false });   // ที่มา Supabase (แอดมิน)
 const ContentAlbumsBoard = nextDynamic(() => import("./contents").then((m) => m.ContentAlbumsBoard), { ssr: false });
 const CustomerFilesBoard = nextDynamic(() => import("@/components/customer-files/board").then((m) => m.CustomerFilesBoard), { ssr: false });   // 📥 ไฟล์จากลูกค้า (กลุ่มแชต LINE)
@@ -177,7 +178,8 @@ export function AssetLibrary() {
   const showBrandView = byBrand && !searching && !folderFilter;   // ค้นหา/ดูโฟลเดอร์ = ใช้กริดปกติ
   const customerFilesView = source === "customer_files";   // 📥 ไฟล์จากลูกค้า = กระดานอัลบั้มของมันเอง
   const [cfLink, setCfLink] = useState<{ album: string | null; setup: boolean }>({ album: null, setup: false });
-  const contentsView = source === "contents" || source === "supabase" || customerFilesView;   // supabase/ไฟล์จากลูกค้า = หน้าของมันเอง เหมือน Contents
+  const models3dView = source === "models3d";   // คลังโมเดล 3D = หน้าของมันเอง (components/model-library)
+  const contentsView = source === "contents" || source === "supabase" || customerFilesView || models3dView;   // supabase/ไฟล์จากลูกค้า = หน้าของมันเอง เหมือน Contents
   const [openAlbumId, setOpenAlbumId] = useState<string | null>(null);
   // 🗂 อัลบั้มอัตโนมัติ: นับต่อ "ที่มา" ที่เลือก (ฐานข้อมูลนับให้) · ไม่โชว์ในถังขยะ / มุมมองแบรนด์ / Contents
   const [autoReload, setAutoReload] = useState(0);
@@ -189,6 +191,7 @@ export function AssetLibrary() {
   useEffect(() => {
     const sp = new URLSearchParams(window.location.search);
     if (sp.get("source") === "contents" || sp.get("album")) { setSource("contents"); setOpenAlbumId(sp.get("album")); }
+    if (sp.get("source") === "models3d") setSource("models3d");
     if (sp.get("source") === "customer_files") { setSource("customer_files"); setCfLink({ album: sp.get("cfalbum"), setup: sp.get("setup") === "1" }); }
     // ลิงก์ตรงเปิดการ์ด ?source=artwork&asset=<id> (เช่น ปุ่ม "เปิดการ์ดในคลัง" ของตัวแยกไฟล์ ERP)
     const assetId = sp.get("asset");
@@ -219,7 +222,7 @@ export function AssetLibrary() {
     const isSearch = search.trim().length > 0;
     // มุมมองแบรนด์: ถ้าไม่ได้ค้นหา ปล่อยให้ BrandAlbumBrowser จัดการ (API แยก)
     if (source === "by-brand" && !isSearch) { setRows([]); setTotal(0); setLoading(false); return; }
-    if (source === "contents" || source === "supabase" || source === "customer_files") { setRows([]); setTotal(0); setLoading(false); return; }   // อัลบั้ม Contents โหลดเอง (/api/content-albums)
+    if (source === "contents" || source === "supabase" || source === "customer_files" || source === "models3d") { setRows([]); setTotal(0); setLoading(false); return; }   // อัลบั้ม Contents โหลดเอง (/api/content-albums)
     // ค้นหาทุกแหล่ง: "ทั้งหมด" = SearchGroups โหลดเอง · เลือกกลุ่ม = ดึงจากดัชนีแล้วใช้กริดเดิม (เลือกหลายไฟล์/zip ได้)
     if (isSearch && !trash) {
       if (!searchKind) { setRows([]); setTotal(0); setSearchHits([]); setLoading(false); return; }
@@ -632,14 +635,14 @@ export function AssetLibrary() {
               className="h-9 px-3 text-sm font-medium border border-pink-300 text-pink-700 rounded-lg hover:bg-pink-50 whitespace-nowrap"
             >{t("✂️ แยกชิ้นจากไฟล์ออกแบบ", "✂️ Split design file")}</button>
           )}
-          <button
+          {!models3dView && <button
             onClick={() => {
               if (source === "artwork") setArtworkAddOpen(true);
               else if (source === "print") setPrintAddOpen(true);
               else { setPendingFiles(null); setUploadOpen(true); }
             }}
             className="h-9 px-4 text-sm font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 whitespace-nowrap"
-          >{source === "artwork" ? t("🎨 เพิ่ม Artwork", "🎨 Add Artwork") : source === "print" ? t("🖨 เพิ่มงานพิมพ์", "🖨 Add print job") : t("⬆ อัปโหลด", "⬆ Upload")}</button>
+          >{source === "artwork" ? t("🎨 เพิ่ม Artwork", "🎨 Add Artwork") : source === "print" ? t("🖨 เพิ่มงานพิมพ์", "🖨 Add print job") : t("⬆ อัปโหลด", "⬆ Upload")}</button>}
           </div>
         </div>
       </div>
@@ -653,6 +656,7 @@ export function AssetLibrary() {
             <Icon value={ic} />{label}
           </button>
         ))}
+        {can("models3d.view") && <button onClick={() => setSource("models3d")} className={`shrink-0 inline-flex items-center gap-1.5 h-8 px-3 rounded-full border text-[13px] ${models3dView ? "bg-indigo-50 border-indigo-300 text-indigo-700 font-medium" : "bg-white border-slate-200 text-slate-600"}`}><Icon value="i:cube" />{t("โมเดล 3D", "3D models")}</button>}
         {can("assets.manage") && <button onClick={() => setSource("supabase")} className={`shrink-0 inline-flex items-center gap-1.5 h-8 px-3 rounded-full border text-[13px] ${source === "supabase" ? "bg-indigo-50 border-indigo-300 text-indigo-700 font-medium" : "bg-white border-slate-200 text-slate-600"}`}><Icon name="database" />Supabase</button>}
         {tags.length > 0 && !contentsView && (
           <button onClick={() => setTagSheet(true)}
@@ -734,6 +738,7 @@ export function AssetLibrary() {
             <SideItem active={source === "artwork"} onClick={() => setSource("artwork")} label="Artwork" icon="🎨" />
             <SideItem active={source === "print"} onClick={() => setSource("print")} label={t("งานพิมพ์", "Print jobs")} icon="🖨" />
             <SideItem active={source === "odoo_product"} onClick={() => setSource("odoo_product")} label={t("รูปสินค้า (Odoo)", "Product images (Odoo)")} icon="🛍️" />
+            {can("models3d.view") && <SideItem active={models3dView} onClick={() => setSource("models3d")} label={t("โมเดล 3D", "3D models")} icon="i:cube#4f46e5" />}
             {can("assets.manage") && <SideItem active={source === "supabase"} onClick={() => setSource("supabase")} label="Supabase" icon="i:database" />}
           </div>
           {/* แบบ A: ทั้งหมด → จัดให้อัตโนมัติ (ที่มาตอนอัป · หน้าที่ใช้) → อัลบั้มของฉัน (สร้างเอง) */}
@@ -763,7 +768,7 @@ export function AssetLibrary() {
 
         {/* grid */}
         <main className="flex-1 min-w-0">
-          {customerFilesView ? <CustomerFilesBoard openAlbumId={cfLink.album} openSetup={cfLink.setup} onOpenAsset={setDetailId} reloadKey={brandReload} /> : contentsView ? (source === "supabase" ? <SupabaseSource /> : <ContentAlbumsBoard openAlbumId={openAlbumId} />) : (<>
+          {customerFilesView ? <CustomerFilesBoard openAlbumId={cfLink.album} openSetup={cfLink.setup} onOpenAsset={setDetailId} reloadKey={brandReload} /> : contentsView ? (source === "supabase" ? <SupabaseSource /> : models3dView ? <ModelLibraryView /> : <ContentAlbumsBoard openAlbumId={openAlbumId} />) : (<>
           {folderFilter && (
             <div className="flex items-center justify-between gap-2 mb-2 flex-wrap rounded-lg bg-indigo-50 border border-indigo-200 px-3 py-2">
               <p className="text-[12px] text-indigo-700">{t("📁 รูปในโฟลเดอร์เดียวกับ", "📁 Images in the same folder as")} “<b>{folderFilter.label}</b>” · {total.toLocaleString("th-TH")} {t("รูป", "images")}</p>

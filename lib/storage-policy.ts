@@ -91,6 +91,7 @@ export const STORAGE_WIRING: Record<string, StorageProvider | "rule"> = {
   record_files: "drive",         // ไฟล์แนบสินค้า Parent/SKU → Google Drive โฟลเดอร์สินค้า (ProductDriveFiles · /api/product-drive) · ไฟล์เดิม + ใบเสนอราคา/SO/พนักงาน ยังอยู่ bucket record-files (/api/record-files)
   supplier_bills: "rule",        // FileInput category="supplier_bills" → ตัวอัปกลาง lib/file-upload (เฟส 2)
   finance_private: "supabase",   // bucket invoices + payment-slips
+  models3d: "rule",              // คลังโมเดล 3D กลาง (คลังไฟล์กลาง → โมเดล 3D) → ตัวอัปกลาง lib/file-upload
   shop_models: "rule",           // แอปจัดร้าน: ช่องโมเดล .glb → ตัวอัปกลาง lib/file-upload
   shop_textures: "rule",         // แอปจัดร้าน รอบ 4: รูปลายพื้น/ผนัง + โลโก้ป้าย → ตัวอัปกลาง lib/file-upload
   customer_print_uploads: "supabase", // bucket print-uploads
@@ -115,7 +116,10 @@ export const STORAGE_CATEGORY_PERMISSIONS: Record<string, { upload: string; view
   // หน้ารับของคืน (งานหลังขาย /order-ops/returns) · รูปกล่องเห็นชื่อ/ที่อยู่ลูกค้า
   return_evidence: { upload: "order_ops.edit", view: "order_ops.view" },
   // แอปจัดร้าน (/misc/shop-planner) · โมเดล 3D .glb ของเฟอร์นิเจอร์
-  shop_models: { upload: "shop_planner.edit", view: "shop_planner.view" },
+  // ไฟล์โมเดลเดิมของแอปจัดร้าน = อยู่ในคลังโมเดล 3D กลางแล้ว → คนที่ดูคลังโมเดลเปิดได้ด้วย
+  shop_models: { upload: "shop_planner.edit", view: ["shop_planner.view", "models3d.view"] },
+  // คลังโมเดล 3D กลาง (รอบ 1 · 2026-12-11) · ไฟล์ .glb + รูปตัวอย่าง
+  models3d: { upload: "models3d.upload", view: ["models3d.view", "shop_planner.view"] },
   shop_textures: { upload: "shop_planner.edit", view: "shop_planner.view" },
 };
 
