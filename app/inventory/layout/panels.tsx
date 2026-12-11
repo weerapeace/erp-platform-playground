@@ -50,6 +50,7 @@ import {
   type WhFloorPart, type WhPartKind, type WhRackTemplate, type WhFloorVersion, type WhFloorItem, type WhItemKind, type ItemOver, type GroupSpec,
   buildingStyle, cleanBuildingStyle, WALL_MATERIALS, ROOF_KINDS, FRAME_DEFAULT, DECOR_DEF,
   type WhBuildingStyle, type WhWallMaterial, type WhRoof, type WhDecor, type WhDecorKind,
+  stairGeom, STAIR_LAND, STAIR_STEPS, type StairCfg,
 } from "@/lib/warehouse-layout";
 
 export type Sel = { kind: "building" | "rack" | "zone" | "part" | "item" | "box" | "decor"; id: string; level?: number; bin?: number } | null;
@@ -992,6 +993,42 @@ export const dragHold = (api: EditApi, h: HoldSpec) => ({
 });
 
 const TILE_GRID = "grid grid-cols-4 gap-1.5 lg:grid-cols-3";
+/** บันไดหักกลาง (เจ้าของเลือก 2026-12-11 ข้อ 1, 2, 4): ฝั่งที่หัก · ตัว U / ตัว L · ชานพัก · จำนวนขั้นช่วงล่าง/บน
+ *  ค่าที่ยังไม่ตั้ง = ค่าอัตโนมัติ (บันไดเดิมหน้าตาไม่เปลี่ยน) · ทุกปุ่มย้อนได้ Ctrl+Z / แจ้งผลมุมจอ */
+function StairTurnFields({ part, api }: { part: WhFloorPart; api: EditApi }) {
+  const t = useT();
+  const g = stairGeom(part), cfg: StairCfg = part.stair ?? {};
+  const set = (patch: StairCfg, label: string) => api.updatePart(part.id, { stair: { ...cfg, ...patch } }, label);
+  const seg = (on: boolean) => `h-8 flex-1 rounded-lg border px-2 text-xs ${on ? "border-blue-500 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`;   // แบบเดียวกับปุ่มสลับด้านบนในไฟล์นี้
+  const landMax = Math.round((g.shape === "u" ? g.len - 0.6 : Math.min(g.len, g.wid) - 0.6) * 100) / 100;
+  return (
+    <div className="mt-1 space-y-1.5">
+      <div>
+        <div className="mb-1 text-xs font-medium text-slate-600">{t("หักไปทาง", "Turns to the")}</div>
+        <div className="flex gap-1">
+          <button type="button" className={seg(g.turn === "l")} onClick={() => g.turn !== "l" && set({ turn: "l" }, t("บันไดหักไปทางซ้าย", "Stairs turn left"))}>{t("← ซ้าย", "← Left")}</button>
+          <button type="button" className={seg(g.turn === "r")} onClick={() => g.turn !== "r" && set({ turn: "r" }, t("บันไดหักไปทางขวา", "Stairs turn right"))}>{t("ขวา →", "Right →")}</button>
+        </div>
+      </div>
+      <div>
+        <div className="mb-1 text-xs font-medium text-slate-600">{t("รูปแบบ", "Shape")}</div>
+        <div className="flex gap-1">
+          <button type="button" className={seg(g.shape === "u")} onClick={() => g.shape !== "u" && set({ shape: "u", land: undefined, n1: undefined, n2: undefined }, t("บันไดตัว U", "U-shaped stairs"))}>{t("ตัว U (กลับ 180°)", "U (180° turn)")}</button>
+          <button type="button" className={seg(g.shape === "l")} onClick={() => g.shape !== "l" && set({ shape: "l", land: undefined, n1: undefined, n2: undefined }, t("บันไดตัว L", "L-shaped stairs"))}>{t("ตัว L (เลี้ยว 90°)", "L (90° turn)")}</button>
+        </div>
+      </div>
+      <LenField label={g.shape === "u" ? t("ชานพัก (ยาวตามแนวบันได)", "Landing (along the stairs)") : t("ชานพัก / ความกว้างทางเดิน", "Landing / flight width")} value={Math.round(g.land * 100) / 100} stepM={0.05}
+        min={STAIR_LAND.min} max={Math.max(STAIR_LAND.min, Math.min(STAIR_LAND.max, landMax))} onCommit={(v) => set({ land: v }, t("ปรับชานพัก", "Resize landing"))} />
+      <div className="grid grid-cols-2 gap-1.5">
+        <NumField stacked label={t("ขั้นช่วงล่าง", "Lower steps")} value={g.n1} min={STAIR_STEPS.min} max={STAIR_STEPS.max} onCommit={(v) => set({ n1: v, n2: g.n2 }, t("ปรับจำนวนขั้น", "Change step count"))} />
+        <NumField stacked label={t("ขั้นช่วงบน", "Upper steps")} value={g.n2} min={STAIR_STEPS.min} max={STAIR_STEPS.max} onCommit={(v) => set({ n1: g.n1, n2: v }, t("ปรับจำนวนขั้น", "Change step count"))} />
+      </div>
+      {part.stair && <button type="button" className={`${btn} h-7 w-full text-xs`} onClick={() => api.updatePart(part.id, { stair: null }, t("บันไดกลับเป็นค่าเริ่มต้น", "Stairs back to default"))}><Icon name="refresh" />{t("กลับค่าเริ่มต้น (ตัว U แบ่งครึ่ง)", "Reset to default (U, even split)")}</button>}
+      <p className="text-[11px] text-slate-400">{t("ซ้าย/ขวา = มองจากคนเดินขึ้น · ช่องพื้นชั้นบนเปลี่ยนตามเอง · ย้อนได้ Ctrl+Z", "Left/right as seen walking up · the hole upstairs follows · undo with Ctrl+Z")}</p>
+    </div>
+  );
+}
+
 /** แก้โครงอาคารชิ้นที่เลือก: ชื่อ · ขนาด · หมุน/สำเนา/ลบ */
 function PartCard({ part, api, head, snap, fullWalls, onFullWalls, windowCount = 0, upFloor }: { part: WhFloorPart; api: EditApi; head: (t: string) => ReactNode; snap: number; fullWalls?: boolean; onFullWalls?: (on: boolean) => void; windowCount?: number; upFloor?: { id: string; name: string } | null }) {
   const ov = openingVert(part);
@@ -1017,6 +1054,7 @@ function PartCard({ part, api, head, snap, fullWalls, onFullWalls, windowCount =
           </div>
         );
       })()}
+      {part.kind === "stairs" && partStyle(part) === "landing" && <StairTurnFields part={part} api={api} />}
       <SizeHead />
       {opening || part.kind === "wall" ? (
         <LenField label={opening ? "กว้างช่อง" : "ยาว"} value={opening ? openingLen(part) : horiz ? part.width : part.depth} stepM={Math.min(snap, 0.1)} min={0.5} max={60}

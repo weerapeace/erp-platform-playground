@@ -49,7 +49,8 @@ export type WhFloorPart = { id: string; floor_id: string; kind: WhPartKind; labe
   /** หน้าต่าง: ขอบล่างสูงจากพื้น (ม.) · ไม่ใส่ = 0.8 */ sill_h?: number | null;
   /** ทาสีผนังภายใน/เสา แยกด้าน (รอบ 4b · lib/warehouse-paint) */ paint?: PartPaint | null;
   /** หน้าต่าง/ประตู: ความสูงช่อง (ม.) · ไม่ใส่ = หน้าต่าง 1.2 / ประตู 2.1 */ height?: number | null;
-  /** แบบ (2026-12-10): หน้าต่าง/ประตู/ผนัง — ดู PART_STYLES · ไม่ใส่ = แบบแรกของชนิดนั้น */ style?: string | null };
+  /** แบบ (2026-12-10): หน้าต่าง/ประตู/ผนัง — ดู PART_STYLES · ไม่ใส่ = แบบแรกของชนิดนั้น */ style?: string | null;
+  /** บันไดหักกลาง (2026-12-11): ฝั่งที่หัก · ตัว U/L · ชานพัก · จำนวนขั้น — ดู stairGeom · ไม่ใส่ = แบบเดิม */ stair?: StairCfg | null };
 /** แบบของหน้าต่าง/ประตู/ผนัง (เจ้าของเลือก 2026-12-10) · ค่าเริ่ม = ตัวแรก · w/sill/h = ขนาดตั้งต้นเมื่อเลือกแบบนี้ */
 export const PART_STYLES = {
   window: [
@@ -109,20 +110,115 @@ export function floorNeighbor(tree: Pick<WhLayoutTree, "floors">, floorId: strin
 /** บันไดเชื่อมชั้น (รอบ ② · 2026-12-10): บันไดชั้นล่าง = ช่องพื้นชั้นนี้ (ชิ้นเสมือน id "hole:<id>" · ไม่บันทึก · ห้ามวางของทับ) */
 export function stairHoles(tree: Pick<WhLayoutTree, "floors" | "parts">, floorId: string): WhFloorPart[] {
   const below = floorNeighbor(tree, floorId, -1); if (!below) return [];
-  return (tree.parts ?? []).filter((p) => p.floor_id === below.id && p.kind === "stairs").map((p) => ({ ...p, id: `hole:${p.id}`, floor_id: floorId, label: "" }));
+  // บันไดหักกลางตัว L = ช่อง 2 สี่เหลี่ยม (มุมที่ว่างยังวางของได้) · แบบอื่น = กรอบเดียว
+  return (tree.parts ?? []).filter((p) => p.floor_id === below.id && p.kind === "stairs")
+    .flatMap((p) => stairFootprint(p).map((r, i) => ({ ...p, ...r, id: i ? `hole:${p.id}:${i}` : `hole:${p.id}`, floor_id: floorId, label: "" })));
+}
+
+/** บันไดของชั้นที่อยู่ใต้ชั้นนี้ (รูปทรงเต็ม) — ใช้วาดช่องบันไดชั้นบน */
+export function stairsBelow(tree: Pick<WhLayoutTree, "floors" | "parts">, floorId: string): WhFloorPart[] {
+  const below = floorNeighbor(tree, floorId, -1); if (!below) return [];
+  return (tree.parts ?? []).filter((p) => p.floor_id === below.id && p.kind === "stairs");
+}
+// ── บันไดหักกลาง: เลือกฝั่งที่หัก · ตัว U / ตัว L · ชานพัก · จำนวนขั้น (เจ้าของเลือก 2026-12-11 ข้อ 1, 2, 4) ──
+/** ค่าตั้งของบันไดหักกลาง · ไม่ใส่ = แบบเดิม (ตัว U · หักฝั่งเดิม · ชานพัก/ขั้นอัตโนมัติ) */
+export type StairCfg = { turn?: "l" | "r"; shape?: "u" | "l"; land?: number; n1?: number; n2?: number };
+export const STAIR_LAND = { min: 0.6, max: 3 } as const;
+export const STAIR_STEPS = { min: 2, max: 20 } as const;
+export function cleanStair(kind: WhPartKind, style: string | null, v: unknown): StairCfg | null {
+  if (kind !== "stairs" || style !== "landing" || !v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>, out: StairCfg = {};
+  if (o.turn === "l" || o.turn === "r") out.turn = o.turn;
+  if (o.shape === "u" || o.shape === "l") out.shape = o.shape;
+  const land = Number(o.land); if (o.land != null && Number.isFinite(land)) out.land = Math.round(clamp(land, STAIR_LAND.min, STAIR_LAND.max) * 100) / 100;
+  for (const k of ["n1", "n2"] as const) { const n = Number(o[k]); if (o[k] != null && Number.isFinite(n)) out[k] = Math.round(clamp(n, STAIR_STEPS.min, STAIR_STEPS.max)); }
+  return Object.keys(out).length ? out : null;
+}
+/** รูปทรงบันไดหักกลาง (แกนของตัวเอง: al = ตามแนวยาวจากทางขึ้น · ac = ตามแนวกว้าง) → ใช้ร่วมกันทั้งตัววาด 3D · ช่องชั้นบน · การชน */
+export function stairGeom(p: Pick<WhFloorPart, "pos_x" | "pos_y" | "width" | "depth" | "stair">) {
+  const vertical = p.depth >= p.width, len = vertical ? p.depth : p.width, wid = vertical ? p.width : p.depth;
+  const c = p.stair ?? {};
+  // ซ้าย/ขวา = มองจากคนเดินขึ้น (มองผังจากด้านบน) · ไม่ตั้ง = ฝั่งเดิมก่อนมีตัวเลือกนี้
+  const turn: "l" | "r" = c.turn ?? (vertical ? "l" : "r");
+  const hi = vertical ? turn === "l" : turn === "r";   // หักไปทาง ac มาก
+  const shape: "u" | "l" = c.shape ?? "u";
+  const half = wid / 2;
+  const autoSteps = (run: number, max: number) => Math.max(3, Math.min(max, Math.round(run / 0.28)));
+  let land: number, run1: number, run2: number;
+  if (shape === "u") {
+    land = clamp(c.land ?? Math.min(1.2, len * 0.35), Math.min(STAIR_LAND.min, len * 0.5), Math.max(len - 0.6, len * 0.5));
+    run1 = run2 = len - land;
+  } else {
+    // ตัว L: ชานพัก = สี่เหลี่ยมจัตุรัสกว้างเท่าทางเดิน · ช่วงล่างไปตามแนวยาว · ช่วงบนเลี้ยว 90° ไปทางฝั่งที่หัก
+    land = clamp(c.land ?? Math.min(1.2, Math.min(len, wid) * 0.5), Math.min(STAIR_LAND.min, Math.min(len, wid) * 0.5), Math.max(Math.min(len, wid) - 0.6, Math.min(len, wid) * 0.5));
+    run1 = len - land; run2 = wid - land;
+  }
+  const n1 = c.n1 ?? autoSteps(run1, 10), n2 = c.n2 ?? (shape === "u" && c.n1 == null ? n1 : autoSteps(run2, 10));
+  /** สี่เหลี่ยมในแกนตัวเอง → พิกัดผัง (กลับฝั่งให้แล้ว) */
+  const rect = (al: number, ac: number, alLen: number, acLen: number): Rect => {
+    const a = hi ? ac : wid - ac - acLen;
+    return vertical ? { pos_x: p.pos_x + a, pos_y: p.pos_y + al, width: acLen, depth: alLen } : { pos_x: p.pos_x + al, pos_y: p.pos_y + a, width: alLen, depth: acLen };
+  };
+  const pt = (al: number, ac: number): [number, number] => { const a = hi ? ac : wid - ac; return vertical ? [p.pos_x + a, p.pos_y + al] : [p.pos_x + al, p.pos_y + a]; };
+  return { vertical, len, wid, half, turn, hi, shape, land, run1, run2, n1, n2, rect, pt };
+}
+export const isLandingStair = (p: Pick<WhFloorPart, "kind" | "style">) => p.kind === "stairs" && partStyle(p) === "landing";
+/** พื้นที่ที่บันไดกินจริง — ตัว L = 2 สี่เหลี่ยม (มุมว่างวางของได้) · แบบอื่น = กรอบเดียว */
+export function stairFootprint(p: Pick<WhFloorPart, "kind" | "style" | "pos_x" | "pos_y" | "width" | "depth" | "stair">): Rect[] {
+  const box = { pos_x: p.pos_x, pos_y: p.pos_y, width: p.width, depth: p.depth };
+  if (!isLandingStair(p)) return [box];
+  const g = stairGeom(p);
+  if (g.shape === "u") return [box];
+  return [g.rect(0, 0, g.run1, g.land), g.rect(g.run1, 0, g.land, g.wid)];
+}
+/** ช่องบันไดชั้นบน: ราวกันตกรอบช่อง (เว้นช่วงที่บันไดโผล่ขึ้นมาถึง) — เส้น [x1,y1,x2,y2] */
+export function stairHoleRails(p: Pick<WhFloorPart, "kind" | "style" | "pos_x" | "pos_y" | "width" | "depth" | "stair">): [number, number, number, number][] {
+  const x0 = p.pos_x, y0 = p.pos_y, x1 = p.pos_x + p.width, y1 = p.pos_y + p.depth;
+  if (!isLandingStair(p)) {
+    const top = stairTopEdge(p);
+    const all: Record<"n" | "s" | "e" | "w", [number, number, number, number]> = { w: [x0, y0, x0, y1], e: [x1, y0, x1, y1], n: [x0, y0, x1, y0], s: [x0, y1, x1, y1] };
+    return (Object.keys(all) as ("n" | "s" | "e" | "w")[]).filter((k) => k !== top).map((k) => all[k]);
+  }
+  const g = stairGeom(p), L = (a: [number, number], b: [number, number]): [number, number, number, number] => [a[0], a[1], b[0], b[1]];
+  if (g.shape === "u") {
+    // ตัว U โผล่ที่ด้านทางขึ้น (al = 0) ฝั่งช่วงบน → ราว 3 ด้าน + ครึ่งด้านทางขึ้นฝั่งช่วงล่าง
+    return [L(g.pt(0, 0), g.pt(g.len, 0)), L(g.pt(g.len, 0), g.pt(g.len, g.wid)), L(g.pt(g.len, g.wid), g.pt(0, g.wid)), L(g.pt(0, 0), g.pt(0, g.half))];
+  }
+  // ตัว L โผล่ที่ปลายช่วงบน (ac = wid) → ราวรอบรูปตัว L เว้นด้านนั้น
+  return [L(g.pt(0, 0), g.pt(g.len, 0)), L(g.pt(g.len, 0), g.pt(g.len, g.wid)), L(g.pt(g.run1, g.wid), g.pt(g.run1, g.land)), L(g.pt(g.run1, g.land), g.pt(0, g.land)), L(g.pt(0, g.land), g.pt(0, 0))];
+}
+/** เส้นขั้นบันไดที่มองเห็นในช่องชั้นบน (แผ่นบาง) */
+export function stairHoleSteps(p: Pick<WhFloorPart, "kind" | "style" | "pos_x" | "pos_y" | "width" | "depth" | "stair">): Rect[] {
+  const out: Rect[] = [];
+  if (!isLandingStair(p)) {
+    const vertical = p.depth >= p.width, len = vertical ? p.depth : p.width, n = Math.max(3, Math.min(16, Math.round(len / 0.28)));
+    for (let i = 1; i < n; i++) { const a = (len / n) * i; out.push(vertical ? { pos_x: p.pos_x, pos_y: p.pos_y + a, width: p.width, depth: 0.03 } : { pos_x: p.pos_x + a, pos_y: p.pos_y, width: 0.03, depth: p.depth }); }
+    return out;
+  }
+  const g = stairGeom(p);
+  if (g.shape === "u") {
+    for (let i = 1; i < g.n1; i++) out.push(g.rect((g.run1 / g.n1) * i, 0, 0.03, g.half));
+    for (let i = 1; i < g.n2; i++) out.push(g.rect((g.run2 / g.n2) * i, g.half, 0.03, g.half));
+  } else {
+    for (let i = 1; i < g.n1; i++) out.push(g.rect((g.run1 / g.n1) * i, 0, 0.03, g.land));
+    for (let i = 1; i < g.n2; i++) out.push(g.rect(g.run1, g.land + (g.run2 / g.n2) * i, g.land, 0.03));
+  }
+  return out;
 }
 /** ด้านที่ขึ้นมาถึงชั้นบน (ปลายสูงของบันได) — บันไดสูงขึ้นตามด้านยาว จาก pos ไปปลาย */
 export const stairTopEdge = (p: Pick<WhFloorPart, "width" | "depth">): "s" | "e" => (p.depth >= p.width ? "s" : "e");
 /** ของชั้นบนที่ทับช่องบันได (ชั้นวาง · วัตถุบนพื้น · เสา/ผนัง) → ชื่อ · ไม่มี = null */
-export function upperStairClash(tree: Pick<WhLayoutTree, "floors" | "parts" | "racks" | "items"> & { zones?: WhFloorZone[] }, floorId: string, r: Rect): string | null {
+export function upperStairClash(tree: Pick<WhLayoutTree, "floors" | "parts" | "racks" | "items"> & { zones?: WhFloorZone[] }, floorId: string, stair: Rect & Partial<Pick<WhFloorPart, "kind" | "style" | "stair">>): string | null {
   const up = floorNeighbor(tree, floorId, 1); if (!up) return null;
-  const rk = tree.racks.find((x) => x.floor_id === up.id && !x.parked && rectsOverlap(x, r));
+  const fp = stair.kind === "stairs" ? stairFootprint(stair as WhFloorPart) : [stair];   // ตัว L = เช็กเฉพาะรูปตัว L
+  const hit = (x: Rect) => fp.some((f) => rectsOverlap(x, f));
+  const rk = tree.racks.find((x) => x.floor_id === up.id && !x.parked && hit(x));
   if (rk) return `ชั้นวาง ${rk.code}`;
-  const it = (tree.items ?? []).find((x) => x.floor_id === up.id && !x.parked && !isRaisedWallItem(x) && !ITEM_DEF[x.kind]?.light && rectsOverlap(x, r));
+  const it = (tree.items ?? []).find((x) => x.floor_id === up.id && !x.parked && !isRaisedWallItem(x) && !ITEM_DEF[x.kind]?.light && hit(x));
   if (it) return `${ITEM_DEF[it.kind]?.label ?? "วัตถุ"}${it.label ? ` ${it.label}` : ""}`;
-  const pt = (tree.parts ?? []).find((x) => x.floor_id === up.id && (x.kind === "column" || x.kind === "wall") && rectsOverlap(x, r));
+  const pt = (tree.parts ?? []).find((x) => x.floor_id === up.id && (x.kind === "column" || x.kind === "wall") && hit(x));
   if (pt) return PART_KIND_LABEL[pt.kind];
-  const zn = (tree.zones ?? []).find((x) => x.floor_id === up.id && x.kind === "pack" && rectsOverlap(x, r));
+  const zn = (tree.zones ?? []).find((x) => x.floor_id === up.id && x.kind === "pack" && hit(x));
   return zn ? (zn.label || ZONE_KIND_LABEL.pack) : null;
 }
 /** ประตูที่ไม่มีบานกวาด (ม้วน/เลื่อน) — ยังเว้นหน้าประตูไว้ แต่ไม่วาดบาน */
@@ -601,6 +697,7 @@ export function structureBlockers(parts: WhFloorPart[], W: number, D: number): (
   for (const p of parts) {
     if (p.kind === "window" || p.kind === "gap") continue;
     if (p.kind === "door") { const c = doorClearance(p, segs, W, D); if (c) out.push({ ...c, id: `swing:${p.id}` }); continue; }
+    if (p.kind === "stairs" && !p.id.startsWith("hole:")) { for (const r of stairFootprint(p)) out.push({ ...r, id: p.id }); continue; }   // ตัว L = มุมว่างวางของได้
     out.push({ id: p.id, pos_x: p.pos_x, pos_y: p.pos_y, width: p.width, depth: p.depth });
   }
   return out;
@@ -614,6 +711,7 @@ export function partFits(p: WhFloorPart, parts: WhFloorPart[], racks: Rect[], W:
     if (p.kind === "door") { const c = doorClearance(p, segs, W, D); if (c && racks.some((r) => rectsOverlap(c, r))) return false; }
     return !others.some((o) => isOpening(o.kind) && rectsOverlap(o, p));
   }
+  if (p.kind === "stairs") return canPlace(p, [], W, D) && stairFootprint(p).every((r) => canPlace(r, racks, W, D));   // ตัว L: มุมว่างมีของได้
   return canPlace(p, racks, W, D);
 }
 /** ช่องเปิดที่อยู่บนผนังภายในตัวนี้ (ย้าย/ลบผนัง = ประตู/หน้าต่างไปด้วย) */
@@ -632,6 +730,7 @@ export function cleanPart(v: Partial<WhFloorPart>): Omit<WhFloorPart, "id" | "fl
     ...cleanOpeningHeights(kind, v),
     style: hasStyles(kind) && v.style && (PART_STYLES[kind] as readonly { key: string }[]).some((x) => x.key === v.style) ? String(v.style) : null,
     paint: kind === "wall" || kind === "column" ? cleanPartPaint(v.paint) : null,
+    stair: cleanStair(kind, hasStyles(kind) && v.style ? String(v.style) : null, v.stair),
   };
 }
 /** ความสูงช่องเปิด: หน้าต่าง ขอบล่าง 0-2.6 · สูง 0.2 ถึง (2.8 - ขอบล่าง) · ประตู สูง 1.5-2.8 · อย่างอื่น = ไม่มี */
@@ -690,7 +789,7 @@ export function floorSnapshot(tree: Pick<WhLayoutTree, "racks" | "zones" | "part
 const RACK_KEYS = ["code", "pos_x", "pos_y", "width", "depth", "levels", "bins", "warehouse_id", "color", "level_heights", "parked"] as const;
 const ZONE_KEYS = ["label", "kind", "pos_x", "pos_y", "width", "depth", "style", "color", "warehouse_id"] as const;
 const ITEM_KEYS = ["kind", "label", "pos_x", "pos_y", "width", "depth", "height", "elev", "rot", "color", "levels", "bins", "parked", "watts", "light_zone", "kelvin", "ref", "grp", "grp_label", "grp_src"] as const;
-const PART_KEYS = ["kind", "label", "pos_x", "pos_y", "width", "depth", "sill_h", "height", "style", "paint"] as const;
+const PART_KEYS = ["kind", "label", "pos_x", "pos_y", "width", "depth", "sill_h", "height", "style", "paint", "stair"] as const;
 // parked: เวอร์ชันเก่าไม่มีช่องนี้ = ไม่ได้พัก (false) — กันนับว่า "เปลี่ยน" ทุกตัว
 const pickKeys = (o: Record<string, unknown>, keys: readonly string[]) => keys.map((k) => { const v = o[k]; return k === "parked" ? !!v : typeof v === "number" ? Math.round(v * 1000) / 1000 : Array.isArray(v) ? v.map(Number) : v ?? null; });
 /** ลายนิ้วมือของผังชั้น — เท่ากัน = ผังเหมือนเดิม (ไม่จดเวอร์ชันซ้ำ) */

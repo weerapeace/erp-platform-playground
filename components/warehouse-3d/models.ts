@@ -14,7 +14,7 @@ import { WH_CAT_BY_KEY } from "@/lib/warehouse-catalog";
 import { PERIM_INNER, type FloorPaint, type PaintSpec } from "@/lib/warehouse-paint";
 import { drawBuildingExterior, drawDecor, type ExtOut } from "./exterior";
 import {
-  rackColor, stockZoneColor, rackLevelHeights, shade, aisleWarnings, wallSegments, openingSeg, doorClearance, isOpening, WALL_T, openingVert, OPENING_MAX_TOP, partStyle, styleDef, wallGlassFrom, floorNeighbor, stairHoles, stairTopEdge, kelvinHex, lampKelvin, lampElev, rackTotalHeight, rackTotalLimit,
+  rackColor, stockZoneColor, rackLevelHeights, shade, aisleWarnings, wallSegments, openingSeg, doorClearance, isOpening, WALL_T, openingVert, OPENING_MAX_TOP, partStyle, styleDef, wallGlassFrom, floorNeighbor, stairsBelow, stairGeom, stairFootprint, stairHoleRails, stairHoleSteps, kelvinHex, lampKelvin, lampElev, rackTotalHeight, rackTotalLimit,
   parkArea, toStage, lampZone, lampWatts, type ParkArea, paintZoneColor, paintLegend,
   itemColor, itemBaseSize, mobileUnits, MOBILE_UNIT_D, MOBILE_GAP, PACK_TABLE_H, boxColor, boxesOfStack, boxesInBin, binCounts, holderIdOf, glassLevelsOf, type WhBox, type WhBinItem,
   type WhLayoutTree, type WhStockZone, type WhRack, type WhZoneKind, type WhFloorPart, type WallSeg, type WhFloorZone, type WhFloorItem,
@@ -201,7 +201,7 @@ function floorInterior(tree: WhLayoutTree, floorId: string, o: Opts, dx: number,
   const lo: Opts = { editable: false, stockZones: o.stockZones, zoneColors: o.zoneColors, zoneFilter: o.zoneFilter, fullWalls: full, noHandles: true, lit: null };
   const B: StageBox[] = [], P: StagePlate[] = [], L: StageLabel[] = [];
   P.push({ x: 0, y: 0, z: 0, w: W, d: D, color: "#FFFFFF", opacity: 0.85, grid: true, outline });
-  drawStructure((tree.parts ?? []).filter((p) => p.floor_id === floorId), lo, W, D, B, P, L, { holes: stairHoles(tree, floorId), stairH, wallPaint: tree.floors.find((f) => f.id === floorId)?.wall_paint });
+  drawStructure((tree.parts ?? []).filter((p) => p.floor_id === floorId), lo, W, D, B, P, L, { holes: stairsBelow(tree, floorId), stairH, wallPaint: tree.floors.find((f) => f.id === floorId)?.wall_paint });
   const zm = zoneById(o);
   for (const zn of tree.zones.filter((x) => x.floor_id === floorId)) {
     P.push({ x: zn.pos_x, y: zn.pos_y, z: zn.kind === "paint" ? 0.008 : 0.015, w: zn.width, d: zn.depth, color: zn.kind === "paint" ? paintZoneColor(zn, o.stockZones, o.zoneColors) : ZONE_COLOR[zn.kind] ?? ZONE_COLOR.other, opacity: 0.4 });
@@ -517,15 +517,27 @@ function drawStructure(parts: WhFloorPart[], o: Opts, W: number, D: number, out:
         sb(0.08, 0.08, len - 0.16, wid - 0.16, 0, 0.12, STEEL_C, { edges: true });   // พื้นลิฟต์
         sb(len - 0.06, wid * 0.2, 0.04, wid * 0.6, 0, 2.1, STEEL_D, { edges: true });   // ประตูลิฟต์ (ด้านปลาย)
       } else {
-        const land = Math.min(1.2, len * 0.35), run = len - land, half = wid / 2, n = Math.max(3, Math.min(10, Math.round(run / 0.28))), st = run / n;
-        for (let i = 0; i < n; i++) {
-          sb(i * st, 0, st, half - 0.02, 0, ((i + 1) / n) * topZ / 2, shade(STAIR_C, i % 2 ? -0.05 : 0));                       // ช่วงแรก ขึ้นไปทางปลาย
-          sb(run - (i + 1) * st, half + 0.02, st, half - 0.02, 0, topZ / 2 + ((i + 1) / n) * topZ / 2, shade(STAIR_C, i % 2 ? 0 : -0.05));   // ช่วงสอง ย้อนกลับ
+        // บันไดหักกลาง (2026-12-11): ฝั่งที่หัก · ตัว U / ตัว L · ชานพัก · จำนวนขั้น — รูปทรงจาก stairGeom (ตัวเดียวกับช่องชั้นบน/การชน)
+        const g = stairGeom(p), zl = topZ * g.n1 / (g.n1 + g.n2);
+        const gb = (al: number, ac: number, alLen: number, acLen: number, z: number, h: number, color: string, x: Partial<StageBox> = {}) => {
+          const r = g.rect(al, ac, alLen, acLen);
+          out.push({ x: r.pos_x, y: r.pos_y, z, w: r.width, d: r.depth, h, color, edges: false, pick, dragId, ...x });
+        };
+        const st1 = g.run1 / g.n1, st2 = g.run2 / g.n2;
+        if (g.shape === "u") {
+          for (let i = 0; i < g.n1; i++) gb(i * st1, 0, st1, g.half - 0.02, 0, ((i + 1) / g.n1) * zl, shade(STAIR_C, i % 2 ? -0.05 : 0));                                   // ช่วงล่าง ขึ้นไปทางปลาย
+          for (let i = 0; i < g.n2; i++) gb(g.run2 - (i + 1) * st2, g.half + 0.02, st2, g.half - 0.02, 0, zl + ((i + 1) / g.n2) * (topZ - zl), shade(STAIR_C, i % 2 ? 0 : -0.05));   // ช่วงบน ย้อนกลับ
+          gb(g.run1, 0, g.land, g.wid, 0, zl, shade(STAIR_C, -0.08), { edges: true });   // ชานพัก
+          gb(g.run1 + g.land - 0.04, 0, 0.04, g.wid, zl, 0.9, RAIL_C);                   // ราวกันตกชานพัก
+        } else {
+          for (let i = 0; i < g.n1; i++) gb(i * st1, 0, st1, g.land, 0, ((i + 1) / g.n1) * zl, shade(STAIR_C, i % 2 ? -0.05 : 0));                          // ช่วงล่าง ตามแนวยาว
+          gb(g.run1, 0, g.land, g.land, 0, zl, shade(STAIR_C, -0.08), { edges: true });                                                                 // ชานพักมุม
+          for (let i = 0; i < g.n2; i++) gb(g.run1, g.land + i * st2, g.land, st2, 0, zl + ((i + 1) / g.n2) * (topZ - zl), shade(STAIR_C, i % 2 ? 0 : -0.05));   // ช่วงบน เลี้ยว 90°
+          gb(g.run1 + g.land - 0.04, 0, 0.04, g.land, zl, 0.9, RAIL_C);   // ราวกันตกชานพัก 2 ด้านนอก
+          gb(g.run1, 0, g.land, 0.04, zl, 0.9, RAIL_C);
         }
-        sb(run, 0, land, wid, 0, topZ / 2, shade(STAIR_C, -0.08), { edges: true });   // ชานพัก
-        sb(run + land - 0.04, 0, 0.04, wid, topZ / 2, 0.9, RAIL_C);                   // ราวกันตกชานพัก
       }
-      if (outline) out.push({ x: p.pos_x - 0.04, y: p.pos_y - 0.04, z: 0, w: p.width + 0.08, d: p.depth + 0.08, h: topZ + 0.04, color: "#000000", opacity: 0, outline, dragId });
+      if (outline) for (const r of stairFootprint(p)) out.push({ x: r.pos_x - 0.04, y: r.pos_y - 0.04, z: 0, w: r.width + 0.08, d: r.depth + 0.08, h: topZ + 0.04, color: "#000000", opacity: 0, outline, dragId });
       labels.push({ text: `${p.label || styleDef("stairs", partStyle(p))?.label || "บันได"}${ctx.upName ? ` · ขึ้น ${ctx.upName}` : ""}`, x: p.pos_x + p.width / 2, y: p.pos_y + p.depth / 2, z: Math.max(COL_H, topZ) + 0.3, size: 0.45, color: "#5F5E5A" });
     } else if (p.kind === "stairs") {
       // ขั้นบันไดไล่สูงขึ้นตามด้านยาว (ทางลาด = ขั้นถี่ ๆ ไม่มีลูกตั้งให้เห็น)
@@ -552,16 +564,18 @@ function drawStructure(parts: WhFloorPart[], o: Opts, W: number, D: number, out:
     if (p.label && (p.kind === "door" || p.kind === "window" || p.kind === "column")) labels.push({ text: p.label, x: p.pos_x + p.width / 2, y: p.pos_y + p.depth / 2, z: (p.kind === "column" ? COL_H : openingH(p)) + 0.3, size: 0.4, color: "#5F5E5A" });
   }
   // ช่องบันไดจากชั้นล่าง (รอบ ②): พื้นเป็นช่องมืด + ขั้นบันไดลง + ราวกันตก 3 ด้าน (เว้นด้านที่ขึ้นมาถึง) · แตะ = ไปชั้นล่าง
-  for (const h of ctx.holes ?? []) {
+  // ctx.holes = บันไดของชั้นล่าง (รูปทรงเต็ม) → ช่องพื้น + ราว + เส้นขั้น ตามรูปทรงจริง (ตัว L = 2 ชิ้น)
+  for (const src of ctx.holes ?? []) {
     const pick = ctx.downId ? `sg:${ctx.downId}` : undefined;
-    plates.push({ x: h.pos_x, y: h.pos_y, z: 0.006, w: h.width, d: h.depth, color: HOLE_C, opacity: 0.6 });
-    const vertical = h.depth >= h.width, len = vertical ? h.depth : h.width, n = Math.max(3, Math.min(16, Math.round(len / 0.28)));
-    for (let i = 1; i < n; i++) { const a = (len / n) * i; plates.push(vertical ? { x: h.pos_x, y: h.pos_y + a, z: 0.008, w: h.width, d: 0.03, color: "#888780", opacity: 0.9 } : { x: h.pos_x + a, y: h.pos_y, z: 0.008, w: 0.03, d: h.depth, color: "#888780", opacity: 0.9 }); }
-    const x0 = h.pos_x, y0 = h.pos_y, x1 = h.pos_x + h.width, y1 = h.pos_y + h.depth, top = stairTopEdge(h);
-    const edges: Record<"n" | "s" | "e" | "w", [number, number, number, number]> = { w: [x0, y0, x0, y1], e: [x1, y0, x1, y1], n: [x0, y0, x1, y0], s: [x0, y1, x1, y1] };
-    for (const [k, [a, b, c, d]] of Object.entries(edges)) if (k !== top) railLine(a, b, c, d, 0, out, pick);
-    out.push({ x: x0, y: y0, z: 0, w: h.width, d: h.depth, h: 1.0, color: "#000000", opacity: 0, edges: false, pick });
-    labels.push({ text: `ช่องบันได${ctx.downName ? ` · ลง ${ctx.downName}` : ""}`, x: x0 + h.width / 2, y: y0 + h.depth / 2, z: 1.3, size: 0.45, color: "#5F5E5A" });
+    const fp = stairFootprint(src);
+    for (const r of fp) {
+      plates.push({ x: r.pos_x, y: r.pos_y, z: 0.006, w: r.width, d: r.depth, color: HOLE_C, opacity: 0.6 });
+      out.push({ x: r.pos_x, y: r.pos_y, z: 0, w: r.width, d: r.depth, h: 1.0, color: "#000000", opacity: 0, edges: false, pick });
+    }
+    for (const r of stairHoleSteps(src)) plates.push({ x: r.pos_x, y: r.pos_y, z: 0.008, w: r.width, d: r.depth, color: "#888780", opacity: 0.9 });
+    for (const [a, b, c, d] of stairHoleRails(src)) railLine(a, b, c, d, 0, out, pick);
+    const lr = fp[fp.length - 1];
+    labels.push({ text: `ช่องบันได${ctx.downName ? ` · ลง ${ctx.downName}` : ""}`, x: lr.pos_x + lr.width / 2, y: lr.pos_y + lr.depth / 2, z: 1.3, size: 0.45, color: "#5F5E5A" });
   }
 }
 
@@ -595,7 +609,7 @@ export function floorModel(tree0: WhLayoutTree, floorId: string, o: Opts): Stage
   const single = !o.multi || o.multi.length <= 1;
   const parts = (tree.parts ?? []).filter((x) => x.floor_id === floorId);
   const upF = floorNeighbor(tree0, floorId, 1), downF = floorNeighbor(tree0, floorId, -1);
-  drawStructure(parts, o, area.w, area.d, boxes, plates, labels, { upName: upF?.name, downName: downF?.name, downId: downF?.id, holes: stairHoles(tree0, floorId), wallPaint: tree.floors.find((f) => f.id === floorId)?.wall_paint });
+  drawStructure(parts, o, area.w, area.d, boxes, plates, labels, { upName: upF?.name, downName: downF?.name, downId: downF?.id, holes: stairsBelow(tree0, floorId), wallPaint: tree.floors.find((f) => f.id === floorId)?.wall_paint });
   area.h = WALL_H;
   for (const p of parts) {
     if (o.editable) draggables.push({ id: p.id, x: p.pos_x, y: p.pos_y, w: p.width, d: p.depth, z: 0 });
