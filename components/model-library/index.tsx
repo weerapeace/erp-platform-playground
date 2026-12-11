@@ -11,7 +11,8 @@ import { useT } from "@/components/i18n";
 import { useAuth } from "@/components/auth";
 import { EmptyState } from "@/components/state-views";
 import { M3D_CATEGORIES, M3D_UPLOAD, M3D_VIEW, type M3dCategory, type Model3d } from "@/lib/models3d";
-import { m3dCall, useSignedRefs } from "./shared";
+import { invalidateModels3d, m3dCall, useSignedRefs } from "./shared";
+import { ModelCard } from "./card";
 
 const ModelUploadModal = nextDynamic(() => import("./upload-flow").then((m) => m.ModelUploadModal), { ssr: false });
 const ModelDetailModal = nextDynamic(() => import("./detail-modal").then((m) => m.ModelDetailModal), { ssr: false });
@@ -96,30 +97,15 @@ export function ModelLibraryView() {
             onClearFilters={q || cat ? () => { setQ(""); setCat(""); } : undefined} />
         : (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-            {shown.map((m) => {
-              const c = M3D_CATEGORIES.find((x) => x.key === m.category);
-              const n = m.uses?.length ?? 0;
-              return (
-                <button key={m.id} type="button" onClick={() => setOpenId(m.id)} className="group overflow-hidden rounded-xl border border-slate-200 bg-white text-left hover:border-indigo-300 hover:shadow-sm">
-                  <div className="relative grid aspect-square place-items-center bg-gradient-to-b from-slate-50 to-slate-100">
-                    {m.thumb_ref && thumbs[m.thumb_ref] ? <img src={thumbs[m.thumb_ref]!} alt="" loading="lazy" className="h-full w-full object-contain p-1" /> : <span className="text-3xl text-slate-300"><Icon name="cube" /></span>}
-                    <span className={`absolute right-1.5 top-1.5 rounded-full px-1.5 py-0.5 text-[10px] font-medium ${n ? "bg-emerald-100 text-emerald-700" : "bg-white/80 text-slate-500"}`}>{t(`ใช้ ${n} ที่`, `Used ${n}`)}</span>
-                  </div>
-                  <div className="p-2">
-                    <div className="truncate text-sm font-medium">{t(m.name, m.name_en || m.name)}</div>
-                    <div className="mt-0.5 flex items-center gap-1 truncate text-[11px] text-slate-500">{c && <Icon name={c.icon} />}{c ? t(c.th, c.en) : ""} · {Number(m.w)}×{Number(m.d)}×{Number(m.h)} {t("ซม.", "cm")}</div>
-                    {m.set_label && <div className="truncate text-[11px] text-slate-400">{t("ชุด", "Set")}: {m.set_label}</div>}
-                  </div>
-                </button>
-              );
-            })}
+            {shown.map((m) => <ModelCard key={m.id} m={m} thumb={m.thumb_ref ? thumbs[m.thumb_ref] : null} onClick={() => setOpenId(m.id)} />)}
           </div>
         )}
 
       {drag && <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center rounded-xl border-2 border-dashed border-indigo-400 bg-indigo-50/80 text-base font-medium text-indigo-700"><span className="inline-flex items-center gap-2"><Icon name="upload" />{t("วางไฟล์โมเดลที่นี่", "Drop model files here")}</span></div>}
-      {files && <ModelUploadModal files={files} onClose={() => setFiles(null)} onSaved={(saved) => { setFiles(null); setRows((l) => [...saved, ...(l ?? [])]); }} />}
+      {files && <ModelUploadModal files={files} onClose={() => setFiles(null)} onSaved={(saved) => { invalidateModels3d(); setFiles(null); setRows((l) => [...saved, ...(l ?? [])]); }} />}
       {open && <ModelDetailModal model={open} canPrice={canPrice} onClose={() => setOpenId(null)}
         onChanged={(m, o) => {
+          invalidateModels3d();
           if (o?.removed) { setRows((l) => (l ?? []).filter((r) => r.id !== openId)); setOpenId(null); return; }
           if (o?.restored && m) { setRows((l) => trash ? (l ?? []).filter((r) => r.id !== m.id) : [m, ...(l ?? []).filter((r) => r.id !== m.id)]); if (trash) setOpenId(null); return; }
           if (m) setRows((l) => (l ?? []).map((r) => (r.id === m.id ? m : r)));

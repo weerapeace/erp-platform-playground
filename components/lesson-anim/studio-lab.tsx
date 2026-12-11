@@ -18,6 +18,9 @@ import { buildStudioPrintBody } from "./studio-print";
 import { StudioSetupsMenu } from "./studio-setups";
 import { soloResult, svgToCanvas, useCameraTools } from "./studio-tools";
 import { Studio3D, webglAvailable } from "./studio-3d";
+import nextDynamic from "next/dynamic";
+// ป๊อปอัปเลือกโมเดลกลาง (คลังโมเดล 3D กลาง · รอบ 2) — โหลดเมื่อกด
+const ModelPicker = nextDynamic(() => import("@/components/model-library/picker").then((m) => m.ModelPicker), { ssr: false });
 import { BackdropDefs, BackdropPicker, LightGlyph, ModPicker, TypePicker, backdropFill } from "./studio-glyphs";
 import {
   BACKDROPS, BAG_COLORS, BAG_MATERIALS, BAG_SHAPES, CONTROLS, F_LIST, ISO_LIST, LIGHT_TYPES, MAX_ITEMS, POSES, RECIPES, SHUTTER_LIST, SKIES, SKIN, SUBJECTS, sunElevation,
@@ -823,6 +826,7 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
             <select className={sel} value={s.bag.material} onChange={(e) => set("bag", { ...s.bag, material: e.target.value as BagMaterial })} aria-label={tr("วัสดุ", "Material")}>{Object.entries(BAG_MATERIALS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select>
           </div>
           <div className="flex items-center gap-1.5"><span className="text-[12px] text-slate-500">{tr("สี", "Color")}</span>{BAG_COLORS.map((c) => <button key={c} type="button" onClick={() => set("bag", { ...s.bag, color: c })} aria-label={tr(`สี ${c}`, `Color ${c}`)} className={`h-6 w-6 rounded-full border-2 ${s.bag.color === c ? "border-indigo-500" : "border-white ring-1 ring-slate-200"}`} style={{ background: c }} />)}</div>
+          <LibModelRow model={s.bag.model ?? null} onChange={(m) => set("bag", { ...s.bag, model: m })} />
         </>
       ) : (
         <div className="flex items-center gap-1.5"><span className="text-[12px] text-slate-500">{tr("สีผิว", "Skin")}</span>{(["light", "tan", "deep"] as const).map((k) => <button key={k} type="button" onClick={() => set("skin", k)} aria-label={tr(`สีผิว ${k}`, `Skin ${k}`)} className={`h-6 w-6 rounded-full border-2 ${s.skin === k ? "border-indigo-500" : "border-white ring-1 ring-slate-200"}`} style={{ background: css(SKIN[k]) }} />)}</div>
@@ -1090,6 +1094,20 @@ function StudioLabInner({ initial, variant = "page" }: { initial?: StudioSetup; 
         {!panelOpen && <div className="space-y-2 lg:hidden">{itemsBox}{shotBox}{subjectBox}{cameraBox}</div>}
       </div>
       {printStage}
+    </div>
+  );
+}
+
+/** สินค้าเป็นโมเดลจากคลังโมเดล 3D กลาง (จอ 3D ใช้โมเดลจริง ขนาดจริง · จอ 2D ยังวาดเป็นกระเป๋า) */
+function LibModelRow({ model, onChange }: { model: { ref: string; name: string; h: number } | null; onChange: (m: { ref: string; name: string; h: number } | null) => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
+      <Icon value="i:cube" />
+      {model ? <span className="min-w-0 flex-1 truncate text-slate-700" title={model.name}>{model.name} · {tr(`สูง ${model.h} ซม.`, `${model.h} cm tall`)}</span> : <span className="flex-1 text-slate-500">{tr("ใช้โมเดลสินค้าจริงจากคลัง (จอ 3D)", "Use a real product model (3D view)")}</span>}
+      <button type="button" onClick={() => setOpen(true)} className="rounded border border-indigo-200 px-1.5 py-0.5 text-indigo-700 hover:bg-indigo-50">{model ? tr("เปลี่ยน", "Change") : tr("เลือกจากคลัง", "From library")}</button>
+      {model && <button type="button" onClick={() => onChange(null)} className="rounded border border-slate-200 px-1.5 py-0.5 text-slate-600 hover:bg-slate-50">{tr("ใช้กระเป๋าที่วาด", "Use drawn bag")}</button>}
+      {open && <ModelPicker open onClose={() => setOpen(false)} placeLabel={tr("ใช้เป็นสินค้า", "Use as product")} onPick={(m) => onChange({ ref: m.model_ref, name: tr(m.name, m.name_en || m.name), h: Number(m.h) })} />}
     </div>
   );
 }

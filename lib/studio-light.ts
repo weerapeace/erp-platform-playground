@@ -45,7 +45,8 @@ export type StudioItem = StudioLight | StudioControl;
 
 export type StudioSetup = {
   subject: SubjectKind;
-  bag: { shape: BagShape; material: BagMaterial; color: string };
+  /** model = โมเดลจากคลังโมเดล 3D กลางแทนกระเป๋าที่วาด (ref ไฟล์ · ชื่อ · สูงจริง ซม.) — จอ 3D ใช้โมเดลจริง · จอ 2D ยังวาดเป็นกระเป๋า */
+  bag: { shape: BagShape; material: BagMaterial; color: string; model?: { ref: string; name: string; h: number } | null };
   skin: "light" | "tan" | "deep";
   backdrop: Backdrop;
   bgDist: number;        // ระยะตัวแบบ → ฉากหลัง (ม.)
@@ -249,7 +250,7 @@ export function cleanSetup(v: unknown): StudioSetup {
   });
   return {
     subject: pick(o.subject, Object.keys(SUBJECTS) as SubjectKind[], d.subject),
-    bag: { shape: pick(bag.shape, Object.keys(BAG_SHAPES) as BagShape[], d.bag.shape), material: pick(bag.material, Object.keys(BAG_MATERIALS) as BagMaterial[], d.bag.material), color: typeof bag.color === "string" && /^#[0-9a-f]{6}$/i.test(bag.color) ? bag.color : d.bag.color },
+    bag: { shape: pick(bag.shape, Object.keys(BAG_SHAPES) as BagShape[], d.bag.shape), material: pick(bag.material, Object.keys(BAG_MATERIALS) as BagMaterial[], d.bag.material), color: typeof bag.color === "string" && /^#[0-9a-f]{6}$/i.test(bag.color) ? bag.color : d.bag.color, model: cleanBagModel(bag.model) },
     skin: pick(o.skin, ["light", "tan", "deep"] as const, d.skin),
     backdrop: pick(o.backdrop, Object.keys(BACKDROPS) as Backdrop[], d.backdrop),   // อิฐ/ไม้/ปูน (เลิกแล้ว) → เทา
     bgColor: typeof o.bgColor === "string" && HEX.test(o.bgColor) ? o.bgColor.toLowerCase() : d.bgColor,
@@ -477,9 +478,21 @@ export function computeStudio(s: StudioSetup): StudioResult {
 
 // ───────── กล้อง: รูรับแสง / ชัตเตอร์ / ISO ─────────
 
+/** โมเดลจากคลังที่เก็บในชุดตั้งค่า — ref ไฟล์ Supabase/R2 เท่านั้น */
+function cleanBagModel(v: unknown): { ref: string; name: string; h: number } | null {
+  const m = (v ?? null) as Record<string, unknown> | null;
+  if (!m || typeof m.ref !== "string" || !/^(sb|r2):[A-Za-z0-9._/-]{3,300}$/.test(m.ref) || m.ref.includes("..")) return null;
+  const h = Number(m.h);
+  return { ref: m.ref, name: typeof m.name === "string" ? m.name.slice(0, 120) : "", h: Number.isFinite(h) ? Math.min(300, Math.max(3, h)) : 30 };
+}
+/** ความสูงสินค้า (ม.) — โมเดลจากคลัง = ขนาดจริงที่ตั้งในคลัง · ไม่งั้นตามทรงกระเป๋า */
+export function bagHeight(s: Pick<StudioSetup, "bag">): number {
+  if (s.bag.model) return Math.min(3, Math.max(0.03, s.bag.model.h / 100));
+  return s.bag.shape === "tote" ? 0.3 : s.bag.shape === "cross" ? 0.2 : 0.26;
+}
 /** กรอบภาพสูงกี่เมตร (เท่ากับจอ 3D) */
 export function frameHeight(s: StudioSetup): number {
-  if (s.subject === "bag") return (s.bag.shape === "tote" ? 0.3 : s.bag.shape === "cross" ? 0.2 : 0.26) * 2.3;
+  if (s.subject === "bag") return bagHeight(s) * 2.3;
   return s.subject === "face" ? 0.42 : s.subject === "half" ? 0.95 : 2.05;
 }
 /** ระยะกล้อง→ตัวแบบ (ม.) — เลนส์ยาวต้องถอยไกลเพื่อให้ตัวแบบเต็มกรอบเท่าเดิม (เซนเซอร์ฟูลเฟรม สูง 24 มม.) */

@@ -15,7 +15,11 @@ import { useT } from "@/components/i18n";
 import { useUserPref } from "@/lib/use-user-pref";
 import { PartGlyph } from "./part-style-glyph";
 import type { EditApi, HoldSpec } from "./panels";
-import type { LibModel, PlanData } from "@/lib/shop-planner";
+import type { PlanData } from "@/lib/shop-planner";
+import nextDynamic from "next/dynamic";
+import { loadModels3d } from "@/components/model-library/shared";
+import type { Model3d } from "@/lib/models3d";
+const ModelPicker = nextDynamic(() => import("@/components/model-library/picker").then((m) => m.ModelPicker), { ssr: false });
 import { useToast } from "@/components/toast";
 import {
   libraryEntries, libraryCats, searchLibrary, pushLibRecent, toggleLibFav, parseIdList, isLibMode, LIB_CATS, modelEntry, planEntry, planToGroup,
@@ -52,14 +56,14 @@ function useShopPlans(on: boolean): LibEntry[] {
 }
 
 /** คลังโมเดลของแอปจัดร้าน (หมวด "โมเดลของฉัน") — โหลดเฉพาะคนที่มีสิทธิ์แอปจัดร้าน และเปิดโหมดคลังวัตถุ */
-/** คลังโมเดลของแอปจัดร้าน (เฉพาะคนมีสิทธิ์) — ใช้ในคลังวัตถุ + ราคาโมเดลในการ์ดงบ */
+/** คลังโมเดล 3D กลาง (/api/models3d · สิทธิ์ models3d.view) — หมวด "โมเดลของฉัน" + ราคาโมเดลในการ์ดงบ (ราคามาเฉพาะคนมีสิทธิ์) */
 export function useShopModels(on: boolean): LibEntry[] {
   const [list, setList] = useState<LibEntry[]>([]);
   useEffect(() => {
     if (!on) return;
     let alive = true;
-    apiFetch("/api/shop-planner/models").then((r) => (r.ok ? r.json() : null)).then((j: { data?: LibModel[] } | null) => {
-      if (alive && Array.isArray(j?.data)) setList(j!.data.filter((m) => m.model_ref && m.name).map(modelEntry));
+    void loadModels3d().then((rows) => {
+      if (alive && rows) setList(rows.filter((m) => m.model_ref && m.name).map((m) => modelEntry(m)));
     }).catch(() => { /* ไม่มีสิทธิ์/เน็ตหลุด = ไม่มีหมวดนี้ */ });
     return () => { alive = false; };
   }, [on]);
@@ -70,7 +74,10 @@ export function LibraryPanel({ api, mode, onMode, counts }: { api: EditApi; mode
   const t = useT();
   const { can, permsReady } = useAuth();
   const shopOk = permsReady && can("shop_planner.view");
-  const models = useShopModels(shopOk && mode === "obj");
+  const m3dOk = permsReady && (can("models3d.view") || shopOk);
+  const models = useShopModels(m3dOk && mode === "obj");
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const placeModel = (m: Model3d) => { const e = modelEntry(m); setRecent(pushLibRecent(recent, e.id)); const h = toHold(e, t(m.name, m.name_en || m.name)); if (h) api.hold(h); };
   const plans = useShopPlans(shopOk && mode === "obj");
   const all = useMemo(() => libraryEntries([...models, ...plans]), [models, plans]);
   const toast = useToast();
@@ -158,9 +165,16 @@ export function LibraryPanel({ api, mode, onMode, counts }: { api: EditApi; mode
           "Lamps mount on the ceiling and don't block the floor · set watts / colour / switch after placing · open the Light panel to preview")}
       </p>
 
-      {!searching && shopOk && (curCat === "shop" || curCat === "mymodel" || curCat === "shopplan") && (
+      {!searching && m3dOk && curCat === "mymodel" && (
+        <div className="mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+          <button type="button" onClick={() => setPickerOpen(true)} className="inline-flex items-center gap-1 rounded-md border border-indigo-200 px-2 py-1 text-[11px] font-medium text-indigo-700 hover:bg-indigo-50"><Icon name="cube" size={12} />{t("เปิดคลังโมเดล 3D", "Open 3D model library")}</button>
+          <a href="/master/assets?source=models3d" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[11px] text-blue-700 hover:underline"><Icon name="external-link" size={12} />{t("อัปโหลด/แก้โมเดลในคลังไฟล์กลาง", "Upload / edit in the file library")}</a>
+        </div>
+      )}
+      <ModelPicker open={pickerOpen} onClose={() => setPickerOpen(false)} onPick={placeModel} />
+      {!searching && shopOk && (curCat === "shop" || curCat === "shopplan") && (
         <a href="/misc/shop-planner" target="_blank" rel="noreferrer" className="mb-1.5 inline-flex items-center gap-1 text-[11px] text-blue-700 hover:underline">
-          <Icon name="external-link" size={12} />{curCat === "mymodel" ? t("อัปโหลด/แก้โมเดลในแอปจัดร้าน", "Upload / edit models in Shop planner") : curCat === "shopplan" ? t("วางทั้งผังเป็นกลุ่มเดียว — จัด/แก้ผังในแอปจัดร้าน", "Place a whole plan as one group — edit plans in Shop planner") : t("ของชุดเดียวกับแอปจัดร้าน — เปิดแอป", "Same catalogue as Shop planner — open app")}
+          <Icon name="external-link" size={12} />{curCat === "shopplan" ? t("วางทั้งผังเป็นกลุ่มเดียว — จัด/แก้ผังในแอปจัดร้าน", "Place a whole plan as one group — edit plans in Shop planner") : t("ของชุดเดียวกับแอปจัดร้าน — เปิดแอป", "Same catalogue as Shop planner — open app")}
         </a>
       )}
       {searching && <div className="mb-1 text-[11px] text-slate-500">{t(`พบ ${shown.length} ชิ้น`, `${shown.length} found`)}</div>}

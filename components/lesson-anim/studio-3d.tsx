@@ -14,7 +14,8 @@
 import { useEffect, useRef } from "react";
 import { loadGltfLoader, loadThree, type Three } from "@/lib/three-loader";
 import { tr } from "@/lib/lang";
-import { CONTROLS, SKIN, SUN_ID, backdropOf, fitMod, kelvinRgb, modSpec, type StudioLight, type StudioResult, type StudioSetup } from "@/lib/studio-light";
+import { signRefs } from "@/components/model-library/shared";
+import { CONTROLS, SKIN, SUN_ID, backdropOf, bagHeight, fitMod, kelvinRgb, modSpec, type StudioLight, type StudioResult, type StudioSetup } from "@/lib/studio-light";
 
 type RGB = readonly number[];
 const rad = (d: number) => (d * Math.PI) / 180;
@@ -27,7 +28,7 @@ const WOMAN_SRC = "/models/studio-woman.glb";
 /** จุดเล็งไฟ + กรอบภาพตามชนิดตัวแบบ (เมตร) */
 function framing(s: StudioSetup): { target: [number, number, number]; aim: [number, number, number]; frameH: number } {
   if (s.subject === "bag") {
-    const h = s.bag.shape === "tote" ? 0.3 : s.bag.shape === "cross" ? 0.2 : 0.26;
+    const h = bagHeight(s);
     return { target: [0, h / 2, 0], aim: [0, h / 2, 0], frameH: h * 2.3 };
   }
   const head: [number, number, number] = [0, 1.62, 0];
@@ -354,6 +355,30 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
       if (last) update(last[0], last[1], blurFrac);
     }, undefined, () => { womanState = "failed"; })).catch(() => { womanState = "failed"; });
   }
+  // โมเดลสินค้าจากคลังโมเดล 3D กลาง (แทนกระเป๋าที่วาด) — โหลดครั้งเดียวต่อไฟล์ · ขนาด = สูงจริงที่ตั้งในคลัง
+  const prodModels = new Map<string, { state: "loading" | "ready" | "failed"; obj: any }>();
+  function loadProdModel(ref: string) {
+    if (prodModels.has(ref)) return;
+    prodModels.set(ref, { state: "loading", obj: null });
+    void signRefs([ref]).then((m) => {
+      const url = m[ref]; if (!url) throw new Error("no url");
+      return loadGltfLoader().then((TT) => new Promise<any>((res, rej) => new TT.GLTFLoader().load(url, res, undefined, rej)));
+    }).then((gltf: any) => {
+      if (disposed) return;
+      gltf.scene.traverse((o: any) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; if (o.material && "envMap" in o.material) { o.material.envMap = cubeRT.texture; o.material.envMapIntensity = 0.4; } } });
+      prodModels.set(ref, { state: "ready", obj: gltf.scene });
+      if (last) update(last[0], last[1], blurFrac);
+    }).catch(() => { prodModels.set(ref, { state: "failed", obj: null }); });
+  }
+  function buildProdModel(s: StudioSetup, src: any) {
+    const g = new T.Group(), inner = src.clone(true);
+    g.add(inner); inner.updateMatrixWorld(true);
+    const box = new T.Box3().setFromObject(inner), size = box.getSize(new T.Vector3()), c = box.getCenter(new T.Vector3());
+    const k = bagHeight(s) / Math.max(1e-4, size.y);
+    inner.position.set(-c.x, -box.min.y, -c.z); g.scale.setScalar(k);
+    g.userData.shared = true;   // วัสดุ/รูปทรงใช้ร่วมกับตัวที่โหลดไว้ — ห้าม dispose ตอนเปลี่ยนตัวแบบ
+    return g;
+  }
   /** สีผิว: คูณสีจากภาพผิวต้นฉบับ (ผิวขาว) ด้วยอัตราส่วนเทียบผิวขาว */
   function tintSkin(skin: StudioSetup["skin"]) {
     if (!skinMat?.userData.base) return;
@@ -458,10 +483,13 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
     const person = s.subject !== "bag";
     if (person) loadWoman();
     const useWoman = person && womanState === "ready";
-    const sk = useWoman ? "woman" : JSON.stringify([person || s.bag, s.skin]);
+    const pm = !person && s.bag.model ? s.bag.model : null;
+    if (pm) loadProdModel(pm.ref);
+    const prod = pm && prodModels.get(pm.ref)?.state === "ready" ? prodModels.get(pm.ref)!.obj : null;
+    const sk = useWoman ? "woman" : prod ? JSON.stringify(["model", pm!.ref, pm!.h]) : JSON.stringify([person || { ...s.bag, model: null }, s.skin]);
     if (sk !== subjectKey) {
-      if (subject) { scene.remove(subject); if (subject !== woman) disposeTree(subject); }
-      subject = useWoman ? woman : person ? buildPerson(s) : buildBag(s);
+      if (subject) { scene.remove(subject); if (subject !== woman && !subject.userData.shared) disposeTree(subject); }
+      subject = useWoman ? woman : prod ? buildProdModel(s, prod) : person ? buildPerson(s) : buildBag(s);
       subject.traverse((o: any) => o.layers.set(SUBJ_L));
       scene.add(subject); subjectKey = sk; headKey = "";
     }
@@ -623,6 +651,7 @@ function createStage(T: Three, canvas: HTMLCanvasElement, box: HTMLDivElement, o
     canvas.removeEventListener("webglcontextlost", onCtxLost);
     for (const rg of rigs.values()) { rg.spot.shadow.map?.dispose?.(); rg.panel.geometry.dispose(); }
     panelMatCache.forEach((m) => m.dispose());
+    prodModels.forEach((p) => { if (p.obj) disposeTree(p.obj); });
     disposeTree(scene);
     texCache.forEach((t) => t.dispose());
     cubeRT.dispose();

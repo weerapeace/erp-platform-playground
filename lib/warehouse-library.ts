@@ -147,9 +147,10 @@ export function itemDisplayName(it: { kind: WhItemKind; ref?: string | null; lab
   return itemName(it.kind, t);
 }
 /** โมเดลในคลังโมเดลของแอปจัดร้าน → ช่องในหมวด "โมเดลของฉัน" (ref = ไฟล์โมเดล · วางแล้วไม่ผูกกับแถวในคลัง ลบจากคลังภายหลังก็ไม่พัง) */
-export function modelEntry(m: Pick<LibModel, "name" | "model_ref" | "w" | "d" | "h" | "color" | "price">): LibEntry {
+/** โมเดลในคลังโมเดล 3D กลาง (/api/models3d) → ช่องในหมวด "โมเดลของฉัน" · ราคา = เฉพาะคนมีสิทธิ์ (API ตัดให้แล้ว) */
+export function modelEntry(m: Pick<LibModel, "name" | "model_ref" | "w" | "d" | "h"> & { color?: string | null; price?: number; name_en?: string | null }): LibEntry {
   const over: ItemOver = { ref: m.model_ref, w: Math.max(0.05, Number(m.w) / 100), d: Math.max(0.02, Number(m.d) / 100), h: Math.max(0.05, Math.min(6, Number(m.h) / 100)), color: m.color ? m.color.toUpperCase() : null, label: m.name.slice(0, 40) };
-  return { id: `item:model:${m.model_ref}`, mode: "obj", cat: "mymodel", th: m.name, en: m.name, act: { t: "item", kind: "model", over }, icon: "box", color: m.color ?? "#E7E5E4", price: Number(m.price) || 0 };
+  return { id: `item:model:${m.model_ref}`, mode: "obj", cat: "mymodel", th: m.name, en: m.name_en || m.name, act: { t: "item", kind: "model", over }, icon: "box", color: m.color ?? "#E7E5E4", price: Number(m.price) || 0 };
 }
 
 /** ผังร้าน 1 ผัง (รายการ) → ช่องในหมวด "แผนร้านทั้งชุด" */

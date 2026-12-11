@@ -43,6 +43,7 @@ export const RECENT_KEYS = {
   adminPages:  "erp-recent-admin-pages",      // หน้าแรกแอดมิน /admin — หน้าที่เพิ่งเปิด + ปักหมุด (id = href)
   vectorFonts: "erp-recent-vector-fonts",    // ตัวแก้ไข Vector › ฟอนต์ที่ใช้พิมพ์ข้อความล่าสุด (id = ชื่อฟอนต์) — ชุดเทียบฟอนต์เริ่มต้น
   assets:      "erp-recent-assets",           // ตัวเลือกรูปจากคลัง (components/asset-picker) — แท็บ "⏱ ใช้ล่าสุด" (เก็บ 30)
+  models3d:    "erp-recent-models3d",         // ตัวเลือกโมเดล 3D กลาง (components/model-library/picker) — "ใช้ล่าสุด" บนสุด
 } as const;
 
 type WithId = { id: string };

@@ -723,6 +723,14 @@ export const SHARED_PARTS: SharedPart[] = [
     when: "ทุกช่องรูปที่น่าจะมีรูปในคลังอยู่แล้ว",
   },
   {
+    key: "model-picker", label: "เลือกโมเดล 3D จากคลังโมเดลกลาง", code: "ModelPicker", category: "file",
+    source: { path: "components/model-library/picker" },
+    what: "ป๊อปอัปเลือกโมเดล 3D ตัวเดียวใช้ทุกหน้า 3D · ค้นหา ใช้ล่าสุด หมวด อัปโหลดใหม่ (แยกชิ้น+ย่อรูปพื้นผิวให้) · ได้ไฟล์ .glb + ขนาดจริง (ซม.) ที่ตั้งในคลัง · มือถือเป็นแผ่นเลื่อนขึ้น",
+    when: "ทุกหน้าที่ให้ผู้ใช้หยิบโมเดล 3D มาวาง (คลัง 3D · แอปจัดร้าน · สตูดิโอแอนิเมชัน)",
+    notWhen: "เลือกรูป/วิดีโอ → AssetPicker · จัดการคลัง (แก้/ลบ) → หน้าคลังไฟล์กลาง → โมเดล 3D (components/model-library)",
+    doc: "models3d-library.md",
+  },
+  {
     key: "vector-splitter", label: "แยกชิ้นจากไฟล์ออกแบบเป็น PNG (.ai/.eps/.pdf/.svg → เลือกชิ้น → อัลบั้ม)", code: "VectorSplitterModal · lib/vector-split · lib/eps-convert", category: "file",
     source: { path: "components/vector-splitter" },
     what: "โยนไฟล์เวกเตอร์ที่มีหลายชิ้นในแผ่นเดียว → หาชิ้นอัตโนมัติจากช่องว่าง (ลบพื้นขาวได้) → ติ๊ก/รวม/แยก/ลากกรอบเอง/ย้อน Ctrl+Z → ตั้งชื่อ heart_01… → PNG พื้นใส 512/1024/2048/เท่าจริง 300 DPI + ขอบใส → เข้าอัลบั้ม · ไฟล์ต้นฉบับเก็บในคลังและผูกทุกชิ้น (assets.source_asset_id) หน้ารายละเอียดโชว์ \"แยกมาจากไฟล์ + ชิ้นพี่น้อง\" (SplitFamily)",

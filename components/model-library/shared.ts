@@ -40,3 +40,15 @@ export async function m3dCall<T>(url: string, method = "GET", body?: unknown): P
     return { data: (j?.data ?? null) as T | null, error: r.ok ? null : (j?.error as string) || "ทำรายการไม่สำเร็จ", status: r.status };
   } catch { return { data: null, error: "เชื่อมต่อไม่ได้ ลองใหม่อีกครั้ง", status: 0 }; }
 }
+
+let memo: { at: number; rows: Model3d[] } | null = null;   // เปิดซ้ำภายใน 1 นาที ไม่โหลดใหม่
+export async function loadModels3d(force = false): Promise<Model3d[] | null> {
+  if (!force && memo && Date.now() - memo.at < 60_000) return memo.rows;
+  const r = await m3dCall<Model3d[]>("/api/models3d");
+  if (r.error || !r.data) return null;
+  memo = { at: Date.now(), rows: r.data };
+  return r.data;
+}
+/** หลังอัป/แก้/ลบ — ให้ตัวเลือกโมเดลโหลดใหม่ครั้งหน้า */
+export function invalidateModels3d() { memo = null; }
+
