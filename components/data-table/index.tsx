@@ -393,7 +393,7 @@ export interface DataTableProps<T extends Record<string, unknown>> {
   /** แจ้งแถวที่แสดงอยู่ (ตามลำดับ) ออกไป — ใช้ทำปุ่มเลื่อนรายการก่อนหน้า/ถัดไปในป๊อปอัป */
   onVisibleRowsChange?: (rows: T[]) => void;
   /** ยุบปุ่มรองในแถบเครื่องมือ (ตรึง/รวม · ตั้งค่าฟิลด์ · ตาราง/การ์ด · แน่น/ปกติ · ความสูง · Export) ไว้หลังปุ่ม ⋯
-   *  กดแล้วโผล่ในแถวเดิม · เปิดใช้เฉพาะหน้าที่อยากให้แถบโล่ง (หน้า Partners 2026-12-10) · ค่าเริ่ม = โชว์ครบเหมือนเดิม */
+   *  กดแล้วโผล่ในแถวเดิม · ค่าเริ่ม = เปิด (เจ้าของเลือก 2026-12-11 ให้ทุกตารางพับได้) · ส่ง false = โชว์ครบแบบเก่า */
   toolbarMore?: boolean;
   /** เปิด Card view (toggle table/cards) — ถ้าระบุจะมีปุ่มสลับ */
   enableCards?: boolean;
@@ -562,7 +562,7 @@ export function DataTable<T extends Record<string, unknown>>({
   serverFetch,
   serverRefreshKey = 0,
   onVisibleRowsChange,
-  toolbarMore = false,
+  toolbarMore = true,
   enableCards,
   cardConfig,
   defaultViewMode = "table",
@@ -1744,7 +1744,8 @@ export function DataTable<T extends Record<string, unknown>>({
       )}
 
       {/* ---- View Tabs + Saved Views ---- (server mode: tabs ส่ง filter ให้ server) */}
-      {(views.length > 0 || userViews.length > 0 || tableId) && (
+      {/* แถบพับ (toolbarMore): ปุ่ม + ย้ายไปอยู่ในแถบเครื่องมือ (⋯ / หมุด) → ไม่มีแท็บ = ไม่มีแถวนี้ (โผล่เฉพาะตอนกำลังตั้งชื่อมุมมอง) */}
+      {(views.length > 0 || userViews.length > 0 || (tableId && (!toolbarMore || savingView))) && (
         <div className="flex items-center border-b border-slate-200 bg-white px-4 overflow-x-auto gap-0">
           {/* System views (from props) — สไตล์ tab เดียวกับ saved view */}
           {views.map(view => {
@@ -1826,7 +1827,7 @@ export function DataTable<T extends Record<string, unknown>>({
                 <button onClick={saveView} className="h-7 px-2 text-xs text-white bg-blue-600 rounded-md hover:bg-blue-700">บันทึก</button>
                 <button onClick={() => { setSavingView(false); setSaveViewName(""); setSaveViewDefault(false); }} className="h-7 px-2 text-xs text-slate-500 hover:text-slate-700">ยกเลิก</button>
               </div>
-            ) : (
+            ) : !toolbarMore && (
               <button onClick={() => setSavingView(true)}
                 title="บันทึก View ปัจจุบัน"
                 className="ml-2 h-7 w-7 flex-shrink-0 flex items-center justify-center rounded-md text-slate-400 hover:text-blue-600 hover:bg-blue-50 transition-colors">
@@ -2126,6 +2127,14 @@ export function DataTable<T extends Record<string, unknown>>({
         )}
 
         {/* ⋯ ปุ่มรอง (toolbarMore) — กดแล้วปุ่ม ตรึง/รวม/ตั้งค่าฟิลด์/แน่น/ความสูง/Export โผล่ในแถวนี้ */}
+        {/* + บันทึกมุมมอง — แถบพับ: ย้ายมาจากท้ายแถวแท็บ (อยู่ใน ⋯ หรือปักหมุดให้โชว์ตอนพับ) */}
+        {toolbarMore && tableId && !savingView && toolShown("saveView") && (
+          <button type="button" onClick={() => setSavingView(true)}
+            title={tr("บันทึกมุมมองปัจจุบัน (คอลัมน์ · ตัวกรอง · การเรียง)", "Save current view (columns · filters · sort)")}
+            className="flex items-center gap-1 h-8 px-2.5 text-sm text-blue-600 border border-slate-200 rounded-md bg-white hover:bg-blue-50 transition-colors">
+            <IconPlus /><span className="hidden sm:inline">{tr("บันทึกมุมมอง", "Save view")}</span>
+          </button>
+        )}
         {/* 📌 เลือกปุ่มที่โชว์ตอนพับ (แต่ละคน · ทุกตาราง) — แยกจาก ⋯ · lib/table-toolbar-pins */}
         {toolbarMore && (
           <div className="relative">

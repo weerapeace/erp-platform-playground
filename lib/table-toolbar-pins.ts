@@ -8,9 +8,9 @@
  */
 import { tr } from "@/lib/lang";
 
-export type ToolbarPinKey = "pin" | "sum" | "cols" | "fields" | "view" | "density" | "height" | "group" | "export";
+export type ToolbarPinKey = "pin" | "sum" | "cols" | "fields" | "view" | "density" | "height" | "group" | "export" | "saveView";
 
-export const TOOLBAR_PIN_KEYS: ToolbarPinKey[] = ["view", "group", "cols", "pin", "sum", "fields", "density", "height", "export"];
+export const TOOLBAR_PIN_KEYS: ToolbarPinKey[] = ["view", "group", "cols", "pin", "sum", "fields", "density", "height", "export", "saveView"];
 export const DEFAULT_TOOLBAR_PINS: ToolbarPinKey[] = ["view", "group"];
 
 /** ป้ายในรายการติ๊ก — เรียกตอน render (สลับภาษาได้) */
@@ -25,6 +25,7 @@ export function toolbarPinLabel(k: ToolbarPinKey): string {
     case "density": return tr("ความหนาแน่น", "Density");
     case "height": return tr("ความสูงตาราง", "Table height");
     case "export": return "Export";
+    case "saveView": return tr("บันทึกมุมมอง (+)", "Save view (+)");
   }
 }
 
