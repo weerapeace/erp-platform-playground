@@ -15,14 +15,12 @@ import { useToast } from "@/components/toast";
 import { useT } from "@/components/i18n";
 import { HelpTabsButton } from "@/components/help-tabs";
 import { StorageCard } from "./storage-card";
-import { HelpGuideInline } from "@/components/help-guides";
 import { useAuth } from "@/components/auth";
 import { ConfirmDialog } from "@/components/modal";
 import { supabaseBrowser } from "@/lib/supabase-browser";
 import { downloadImagesAsZip } from "@/lib/zip";
 import { type AssetRow } from "@/app/api/assets/shared";
 import { BrandAlbumBrowser } from "./brand-album";
-import { AssetPicker } from "@/components/asset-picker";
 import { Pager } from "@/components/pager";
 import { useGalleryColumns, CardGrid, CardViewBar } from "@/components/gallery-columns";   // มุมมองการ์ดกลาง (ซูม Ctrl+ลูกกลิ้ง)
 import { EmptyState } from "@/components/state-views";
@@ -32,18 +30,8 @@ import type { PrintType } from "@/app/api/print-types/route";
 import type { AssetCollection } from "@/app/api/assets/collections/route";
 import type { AssetTag, AssetTagGroup } from "@/app/api/assets/tags/route";
 import { AssetTagBar } from "./tag-bar";
-import { TagManagerModal } from "./tag-manager";
 import { BottomSheet } from "@/components/modal/bottom-sheet";
 import { type LookupItem, isImage, driveFolderNameOf, commonNameSeed } from "./asset-shared";
-import { ManageMetaModal, NewCollectionModal, ManagePrintTypesModal, ManageTypesModal } from "./manage-modals";
-import { BulkTagModal, BulkMoveModal, BulkEditModal, BulkFolderModal } from "./bulk-modals";
-import { ArtworkAddModal, MassArtworkModal } from "./artwork-modals";
-import { PrintJobAddModal, MassPrintModal } from "./print-modals";
-import { DriveScanModal } from "./drive-scan-modal";
-import { FileSortSettingsModal } from "./file-sort-settings";
-import { UploadModal } from "./upload-modal";
-import { DetailModal } from "./detail-modal";
-import { ResizeModal } from "./resize-modal";
 import { BigFileFilter, applySizeFilter, NO_SIZE_FILTER, type SizeFilter } from "./resize-tools";
 import { AssetCard } from "./asset-card";
 import { Icon } from "@/components/icon";
@@ -63,6 +51,27 @@ import { useSplitDriveRetry, splitBulkItem, canSplitAsset } from "./split-action
 import { AutoAlbumSections, AutoAlbumMobileBar, AutoSubChips, SectionHead, applyAutoParams, useAutoGroups, useAutoSubs, useGroupPref, type AutoSel } from "./auto-albums";
 
 // 🗂 Contents — อัลบั้มรูป/วิดีโอจากการถ่าย (ไฟล์ตัวจริงอยู่ Drive) → แตกเป็นโพสต์ในปฏิทิน · โหลดเมื่อเปิดแถบนี้
+// ป๊อปอัปทั้งหมดโหลดตอนเปิดครั้งแรกเท่านั้น (ทุกตัววาดเฉพาะตอนเปิด) — หน้าคลังเปิดเร็วขึ้น (ลดขนาดหน้า 2026-12-11)
+const TagManagerModal = nextDynamic(() => import("./tag-manager").then((m) => m.TagManagerModal), { ssr: false });
+const ManageMetaModal = nextDynamic(() => import("./manage-modals").then((m) => m.ManageMetaModal), { ssr: false });
+const NewCollectionModal = nextDynamic(() => import("./manage-modals").then((m) => m.NewCollectionModal), { ssr: false });
+const ManagePrintTypesModal = nextDynamic(() => import("./manage-modals").then((m) => m.ManagePrintTypesModal), { ssr: false });
+const ManageTypesModal = nextDynamic(() => import("./manage-modals").then((m) => m.ManageTypesModal), { ssr: false });
+const BulkTagModal = nextDynamic(() => import("./bulk-modals").then((m) => m.BulkTagModal), { ssr: false });
+const BulkMoveModal = nextDynamic(() => import("./bulk-modals").then((m) => m.BulkMoveModal), { ssr: false });
+const BulkEditModal = nextDynamic(() => import("./bulk-modals").then((m) => m.BulkEditModal), { ssr: false });
+const BulkFolderModal = nextDynamic(() => import("./bulk-modals").then((m) => m.BulkFolderModal), { ssr: false });
+const ArtworkAddModal = nextDynamic(() => import("./artwork-modals").then((m) => m.ArtworkAddModal), { ssr: false });
+const MassArtworkModal = nextDynamic(() => import("./artwork-modals").then((m) => m.MassArtworkModal), { ssr: false });
+const PrintJobAddModal = nextDynamic(() => import("./print-modals").then((m) => m.PrintJobAddModal), { ssr: false });
+const MassPrintModal = nextDynamic(() => import("./print-modals").then((m) => m.MassPrintModal), { ssr: false });
+const DriveScanModal = nextDynamic(() => import("./drive-scan-modal").then((m) => m.DriveScanModal), { ssr: false });
+const FileSortSettingsModal = nextDynamic(() => import("./file-sort-settings").then((m) => m.FileSortSettingsModal), { ssr: false });
+const UploadModal = nextDynamic(() => import("./upload-modal").then((m) => m.UploadModal), { ssr: false });
+const DetailModal = nextDynamic(() => import("./detail-modal").then((m) => m.DetailModal), { ssr: false });
+const ResizeModal = nextDynamic(() => import("./resize-modal").then((m) => m.ResizeModal), { ssr: false });
+const HelpGuideInline = nextDynamic(() => import("@/components/help-guides").then((m) => m.HelpGuideInline), { ssr: false });   // อยู่ในป๊อปคู่มือเท่านั้น
+const AssetPicker = nextDynamic(() => import("@/components/asset-picker").then((m) => m.AssetPicker), { ssr: false });
 const ModelLibraryView = nextDynamic(() => import("@/components/model-library").then((m) => m.ModelLibraryView), { ssr: false });   // คลังโมเดล 3D กลาง (รอบ 1 · 2026-12-11)
 const SupabaseSource = nextDynamic(() => import("./supabase-source").then((m) => m.SupabaseSource), { ssr: false });   // ที่มา Supabase (แอดมิน)
 const ContentAlbumsBoard = nextDynamic(() => import("./contents").then((m) => m.ContentAlbumsBoard), { ssr: false });
@@ -155,7 +164,8 @@ export function AssetLibrary() {
   const [bulkMoveOpen, setBulkMoveOpen] = useState<false | "add" | "move">(false);   // add = ใส่อัลบั้มเพิ่ม · move = ย้ายออกจากอัลบั้มที่เปิดไปอัลบั้มอื่น
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; title: string } | null>(null);   // เมนูคลิกขวาที่รูป
   const [bulkEditOpen, setBulkEditOpen] = useState(false);
-  const [bulkLinkOpen, setBulkLinkOpen] = useState(false);   // เลือกรูปต้นทางเพื่อผูกโฟลเดอร์เดียวกัน (bulk)
+  const [bulkLinkOpen, setBulkLinkOpen] = useState(false);
+  const bulkLinkSeen = useRef(false); if (bulkLinkOpen) bulkLinkSeen.current = true;   // ตัวเลือกรูปโหลดตอนเปิดครั้งแรก แล้ววาดค้างไว้ (ค่าที่เลือกไม่หาย)   // เลือกรูปต้นทางเพื่อผูกโฟลเดอร์เดียวกัน (bulk)
   const [bulkLinkBusy, setBulkLinkBusy] = useState(false);
   const [linkSource, setLinkSource] = useState<AssetRow | null>(null);   // รูปต้นทางที่เลือก (รอ confirm)
   const [linkConfirmOpen, setLinkConfirmOpen] = useState(false);
@@ -1019,10 +1029,10 @@ export function AssetLibrary() {
         onDone={async () => { setBulkFolderOpen(false); clearSel(); await load(); await loadMeta(); }} />}
       {bulkLinkBusy && <LoadingOverlay message={t("กำลังผูกโฟลเดอร์ + ก็อปรูป… อาจใช้เวลาสักครู่", "Linking folder + copying images… this may take a moment")} />}
       {/* bulk: เลือกรูปต้นทาง (ที่มีโฟลเดอร์ Drive) → ผูกทุกรูปที่เลือกเข้าโฟลเดอร์เดียวกัน */}
-      <AssetPicker open={bulkLinkOpen} onClose={() => setBulkLinkOpen(false)} typeFilter="image" defaultSource="artwork" requireDriveFolder
+      {bulkLinkSeen.current && <AssetPicker open={bulkLinkOpen} onClose={() => setBulkLinkOpen(false)} typeFilter="image" defaultSource="artwork" requireDriveFolder
         defaultSearch={commonNameSeed(rows.filter((r) => selected.has(r.id)).map((r) => r.title))}
         title={t("เลือกรูปต้นทางที่มีโฟลเดอร์ Drive แล้ว", "Select a source image that already has a Drive folder")} contextLabel={`${t("ผูก", "Link")} ${selCount} ${t("รูปที่เลือกเข้าโฟลเดอร์เดียวกัน", "selected images into the same folder")}`}
-        onSelect={(assets) => { const s = assets[0]; if (s) { setBulkLinkOpen(false); setLinkSource(s); setLinkConfirmOpen(true); } }} />
+        onSelect={(assets) => { const s = assets[0]; if (s) { setBulkLinkOpen(false); setLinkSource(s); setLinkConfirmOpen(true); } }} />}
       {/* ยืนยันก่อนผูก — โชว์ชื่อโฟลเดอร์ปลายทาง */}
       <ConfirmDialog open={linkConfirmOpen} onClose={() => setLinkConfirmOpen(false)}
         onConfirm={() => { setLinkConfirmOpen(false); if (linkSource) void bulkLinkFolder(linkSource); }}

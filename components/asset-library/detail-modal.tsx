@@ -14,7 +14,7 @@ import { PrintFileSlot } from "./print-file-slot";
 import { Spinner, LoadingOverlay } from "@/components/spinner";
 import { DriveFolderFiles } from "@/components/drive-folder-files";
 import { HelpButton } from "@/components/help-guides";
-import { StorageProviderBadge } from "@/components/storage-rules";
+import { StorageProviderBadge } from "@/components/storage-rules/badge";
 import type { AssetCollection } from "@/app/api/assets/collections/route";
 import { type LookupItem, isImage, TYPE_ICON, driveFolderNameOf, commonNameSeed, uploadArtworkToDrive, useArtworkPathRule, pathMatchesRule, useDriveFolderMaps, brandFolderPath } from "./asset-shared";
 import { useSaveShortcut } from "@/components/save-bar/use-save-shortcut";

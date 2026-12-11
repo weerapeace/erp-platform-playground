@@ -12,10 +12,12 @@ import { formatBytes } from "@/lib/assets";
 import { useT } from "@/components/i18n";
 import { runBackgroundTask } from "@/lib/background-tasks";
 import { Icon } from "@/components/icon";
-import { StorageProviderBadge } from "@/components/storage-rules";
+import { StorageProviderBadge } from "@/components/storage-rules/badge";
 import type { OtherStorageUsage } from "@/lib/storage-policy";
-import { CanvasCleanupModal } from "./canvas-cleanup-modal";
-import { BoardUsagePanel } from "./board-usage-panel";
+import nextDynamic from "next/dynamic";
+// เปิดเฉพาะตอนกด → โหลดตอนนั้น (ลดขนาดหน้าคลัง 2026-12-11)
+const CanvasCleanupModal = nextDynamic(() => import("./canvas-cleanup-modal").then((m) => m.CanvasCleanupModal), { ssr: false });
+const BoardUsagePanel = nextDynamic(() => import("./board-usage-panel").then((m) => m.BoardUsagePanel), { ssr: false });
 
 type Usage = {
   bucket: string;

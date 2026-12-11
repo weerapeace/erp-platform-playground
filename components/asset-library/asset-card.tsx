@@ -8,7 +8,7 @@ import { GALLERY_LABEL } from "@/components/gallery-columns";
 import { type AssetRow } from "@/app/api/assets/shared";
 import { HoverPreview } from "@/components/hover-image";
 import { VideoThumb } from "@/components/video-thumb";
-import { StorageProviderBadge } from "@/components/storage-rules";
+import { StorageProviderBadge } from "@/components/storage-rules/badge";
 import { isImage, TYPE_ICON, driveFolderNameOf } from "./asset-shared";
 import { ASSET_DRAG_TYPE } from "./album-tree-actions";
 import { SplitBadge } from "./split-actions";

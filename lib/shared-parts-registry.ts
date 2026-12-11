@@ -1669,6 +1669,14 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "scroll-tabs.md",
   },
   {
+    key: "storage-provider-badge", label: "ป้ายบอกที่เก็บไฟล์ (R2 / Supabase / Drive)", code: "StorageProviderBadge", category: "file",
+    source: { path: "components/storage-rules/badge" },
+    what: "ป้ายเล็กสีประจำที่เก็บ บอกว่าไฟล์อยู่ R2 / Supabase / Google Drive · ใส่ href = กดเปิดไฟล์ปลายทาง · small = ขนาดเล็กในการ์ด",
+    when: "การ์ด/หน้ารายละเอียดไฟล์ที่ต้องบอกว่าไฟล์เก็บที่ไหน (คลังไฟล์กลาง · การ์ดพื้นที่ · กฎที่เก็บไฟล์ · กระดาน flow) · import จาก components/storage-rules/badge (เบา ไม่ดึงหน้ากฎทั้งหน้า)",
+    notWhen: "เลือกที่เก็บ (ฟอร์ม) ใช้หน้ากฎ /master/storage-rules · ห้ามทำป้ายสีที่เก็บเองในหน้าใหม่",
+    doc: "storage-policy.md",
+  },
+  {
     key: "app-bar", label: "แถบเลือกแอปด้านบน + ตารางแอป", code: "AppBar · AppGridButton · lib/app-bar", category: "layout",
     source: { path: "components/app-bar" },
     what: "แถบแอปบนสุดของเชลล์หลัก: โชว์แอปที่ปักหมุด (ต่อคน) ไอคอนเส้นมีสีจากระบบกลาง · ล้นจอเลื่อนได้แต่ไม่มีแถบเลื่อน (ขอบจาง + ลูกศรกลม + ลูกกลิ้งเมาส์) · ปุ่มตารางแอป (Alt+A) ค้นหา/ปัก/ลากเรียง/คืนค่าเริ่มต้น มีปุ่มย้อนกลับ · แอปที่เปิดอยู่แต่ไม่ได้ปักโผล่ชั่วคราว",

@@ -24,13 +24,8 @@ import {
 } from "@/lib/storage-policy";
 
 // ── ป้ายที่เก็บ (ของกลาง) ──
-export function StorageProviderBadge({ provider, href, title, small }: { provider: StorageProvider; href?: string | null; title?: string; small?: boolean }) {
-  const p = STORAGE_PROVIDERS[provider];
-  const cls = `inline-flex items-center gap-1 rounded border font-medium whitespace-nowrap ${p.badge} ${small ? "px-1 py-0 text-[10px]" : "px-1.5 py-0.5 text-[11px]"}`;
-  const body = <><Icon value={`i:${p.icon}`} />{p.label}</>;
-  if (href) return <a href={href} target="_blank" rel="noreferrer" title={title} onClick={(e) => e.stopPropagation()} className={`${cls} hover:underline`}>{body}</a>;
-  return <span title={title} className={cls}>{body}</span>;
-}
+import { StorageProviderBadge } from "./badge";
+export { StorageProviderBadge };   // แยกไฟล์ให้หน้าอื่นหยิบได้เบา (2026-12-11)
 
 type R2Usage = { total_bytes: number; total_objects: number; computed_at: string } | null;
 
