@@ -614,7 +614,7 @@ function PartnerDrawer({ partner, mode, canEdit, others, onMode, onClose, onSave
             onEditAll={() => onMode("edit")} onDeactivate={() => setConfirmOff(true)} />
         )}
         {editing && (
-          <div className="px-[22px] py-4.5 overflow-y-auto flex-1">
+          <div className="px-[22px] py-4.5 overflow-y-auto scrollbar-hide flex-1">
             <div className="max-w-[760px]"><EditForm form={form} set={set} isSup={isSup} showChina={showChina} cur={cur} others={others} /></div>
           </div>
         )}

@@ -1,6 +1,7 @@
 /**
  * GET /api/partners/[id]/related — รายการที่เชื่อมกับ partner (ตาม FK จริง) · หน้ารายละเอียดคู่ค้า (แบบ B 2026-11-23)
- *   ผู้ขาย: สินค้าที่รับซื้อ (supplier_items + รูป + ซื้อล่าสุด) · ใบสั่งซื้อ (สถานะรับของ/จ่ายเงิน) · บิลจีน · ประวัติราคา
+ *   ผู้ขาย: สินค้าที่รับซื้อ = รวม 3 แหล่ง (2026-12-11 เจ้าของสั่ง): supplier_items · SKU ที่เลือกร้านนี้ (skus_v2.seller_partner_id) · สินค้าในใบสั่งซื้อของร้านนี้
+ *     แต่ละแถวมี sources[] บอกว่ามาจากไหน ("item" | "sku" | "po") · ใบสั่งซื้อ (สถานะรับของ/จ่ายเงิน) · บิลจีน · ประวัติราคา
  *   ลูกค้า: ใบเสนอราคา (offer_sheets)
  *   → { is_supplier, is_customer, materials[], purchase_orders[], china_bills[], offer_sheets[], price_history[], kpi, counts }
  *
@@ -33,7 +34,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const { data: p } = await admin.from("partners_v2").select("id, is_customer, is_supplier").eq("id", id).maybeSingle();
   if (!p) return NextResponse.json({ error: "ไม่พบ partner" }, { status: 404 });
 
-  const [mats, pos, bills, offers] = await Promise.all([
+  const [mats, pos, bills, offers, skuLinked] = await Promise.all([
     p.is_supplier
       ? admin.from("supplier_items")
           .select("id, item_sku_id, item_sku, supplier_sku, price, currency, moq, lead_time_days, is_default, sku:skus_v2!item_sku_id(id, code, name_th, cover_image_r2_key)", { count: "exact" })
@@ -52,6 +53,10 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       ? admin.from("offer_sheets").select("id, title, status, created_at", { count: "exact" })
           .eq("customer_id", id).order("created_at", { ascending: false }).limit(DOC_CAP)
       : Promise.resolve({ data: [], count: 0 }),
+    p.is_supplier
+      ? admin.from("skus_v2").select("id, code, name_th, cover_image_r2_key, supplier_sku_code, is_active")
+          .eq("seller_partner_id", id).limit(MAT_CAP)
+      : Promise.resolve({ data: [] }),
   ]);
 
   const poRows = ((pos.data ?? []) as unknown as PoRow[]).filter((r) => r.is_active !== false);
@@ -68,11 +73,12 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const hist = priceHistoryBySku(lines, poRows);
 
   const matRows = (mats.data ?? []) as unknown as MatRow[];
+  type Src = "item" | "sku" | "po";
   const materials = matRows.map((r) => {
     const skuId = r.sku?.id ?? r.item_sku_id ?? null;
     const last = skuId ? hist.get(skuId)?.[0] ?? null : null;
     return {
-      id: r.id, sku_id: skuId,
+      id: r.id, sku_id: skuId, sources: ["item"] as Src[],
       sku_code: r.sku?.code ?? r.item_sku ?? "—", sku_name: r.sku?.name_th ?? "",
       img: r.sku?.cover_image_r2_key ?? null,
       supplier_sku: r.supplier_sku ?? "",
@@ -94,6 +100,23 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
     return { sku_id: skuId, sku_code: s?.code ?? "—", sku_name: s?.name_th ?? "", img: s?.cover_image_r2_key ?? null,
       points, change_pct: priceChangePct(points) };
   }).sort((a, b) => (b.points[0]?.date ?? "").localeCompare(a.points[0]?.date ?? ""));
+
+  // รวม SKU ที่เลือกร้านนี้ + สินค้าที่เคยสั่งในใบสั่งซื้อ (ไม่ซ้ำกับ supplier_items)
+  const bySku = new Map(materials.filter((m) => m.sku_id).map((m) => [m.sku_id as string, m]));
+  const addExtra = (skuId: string, src: Src, sk: { code?: string | null; name_th?: string | null; cover_image_r2_key?: string | null; supplier_sku_code?: string | null } | undefined) => {
+    const cur = bySku.get(skuId);
+    if (cur) { if (!cur.sources.includes(src)) cur.sources.push(src); return; }
+    const last = hist.get(skuId)?.[0] ?? null;
+    const row = { id: `${src}:${skuId}`, sku_id: skuId, sources: [src] as Src[],
+      sku_code: sk?.code ?? "—", sku_name: sk?.name_th ?? "", img: sk?.cover_image_r2_key ?? null,
+      supplier_sku: sk?.supplier_sku_code ?? "", price: last?.price ?? null, currency: last?.currency ?? "THB",
+      moq: null, lead_time_days: null, is_default: false,
+      last_buy: last ? { date: last.date, price: last.price, currency: last.currency } : null };
+    materials.push(row); bySku.set(skuId, row);
+  };
+  type SkuLinked = { id: string; code: string | null; name_th: string | null; cover_image_r2_key: string | null; supplier_sku_code: string | null; is_active: boolean | null };
+  for (const k of ((skuLinked.data ?? []) as SkuLinked[]).filter((k) => k.is_active !== false)) addExtra(k.id, "sku", k);
+  for (const skuId of hist.keys()) addExtra(skuId, "po", known.get(skuId) ?? undefined);
 
   const purchase_orders = poRows.map((r) => {
     const ls = linesByPo.get(r.id) ?? [];
@@ -117,7 +140,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
       last_po: poRows.find((r) => r.status !== "cancelled")?.order_date ?? null,
     },
     counts: {
-      materials: mats.count ?? materials.length,
+      materials: materials.length + Math.max(0, (mats.count ?? 0) - matRows.length),
       purchase_orders: purchase_orders.length,
       china_bills: activeBills.length,
       offer_sheets: offers.count ?? (offers.data ?? []).length,

@@ -58,7 +58,19 @@ const lineUrl = (id: string) => `https://line.me/R/ti/p/${id.startsWith("@") ? i
 const CURRENCIES = ["THB", "CNY", "RMB", "USD"];
 
 type Material = { id: string; sku_id: string | null; sku_code: string; sku_name: string; img: string | null; supplier_sku: string; price: number | null; currency: string;
-  moq: number | null; lead_time_days: number | null; is_default: boolean; last_buy: { date: string | null; price: number; currency: string } | null };
+  moq: number | null; lead_time_days: number | null; is_default: boolean; last_buy: { date: string | null; price: number; currency: string } | null;
+  /** มาจากไหน: item = รายการสินค้าของร้าน · sku = SKU เลือกร้านนี้ · po = เคยสั่งในใบสั่งซื้อ */
+  sources?: ("item" | "sku" | "po")[] };
+
+/** ป้ายบอกที่มาของสินค้า (ไม่โชว์ถ้ามาจากรายการสินค้าของร้านอย่างเดียว) */
+function SourceChips({ r }: { r: Material }) {
+  const t = useT();
+  const src = r.sources ?? [];
+  return <>
+    {src.includes("sku") && <span title={t("SKU นี้เลือกร้านนี้เป็นร้านที่ซื้อ", "This SKU has this shop as its seller")}><Chip tone="indigo" icon="link">{t("ผูกใน SKU", "Set on SKU")}</Chip></span>}
+    {src.includes("po") && <span title={t("เคยสั่งจากร้านนี้ในใบสั่งซื้อ", "Ordered from this shop in a PO")}><Chip tone="blue" icon="shopping-cart">{t("เคยสั่ง", "Ordered")}</Chip></span>}
+  </>;
+}
 type PoItem = { id: string; po_no: string | null; order_date: string | null; grand_total: number | null; status: string | null; currency: string | null;
   payment_status: string | null; paid_date: string | null; payment_due_date: string | null; china_bill_id: string | null; line_count: number; recv: "none" | "partial" | "full" | null };
 type Bill = { id: string; status: string | null; bill_date: string | null; transfer_date: string | null; amount_rmb: number | null; paid_rmb: number | null; created_at: string | null };
@@ -365,10 +377,10 @@ export function PartnerDetail({ partner, canEdit, summary, avatar, badges, topSl
   })();
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-y-auto md:overflow-hidden">
-      <aside className="md:w-[290px] md:flex-none md:border-r border-slate-100 md:overflow-y-auto bg-white">{left}</aside>
+    <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-y-auto md:overflow-hidden scrollbar-hide">
+      <aside className="md:w-[290px] md:flex-none md:border-r border-slate-100 md:overflow-y-auto scrollbar-hide bg-white">{left}</aside>
       <section className="flex-1 min-w-0 flex flex-col md:min-h-0">
-        <div className="sticky top-0 z-10 bg-white flex gap-0.5 px-3 border-b border-slate-100 overflow-x-auto md:pr-12">
+        <div className="sticky top-0 z-10 bg-white flex gap-0.5 px-3 border-b border-slate-100 overflow-x-auto scrollbar-hide md:pr-12">
           {tabs.map((tb) => (
             <button key={tb.k} onClick={() => setTab(tb.k)}
               className={`text-[13px] font-semibold px-2.5 py-2.5 border-b-2 -mb-px whitespace-nowrap ${activeTab === tb.k ? "text-indigo-700 border-indigo-500" : "text-slate-400 border-transparent hover:text-slate-600"}`}>
@@ -376,7 +388,7 @@ export function PartnerDetail({ partner, canEdit, summary, avatar, badges, topSl
             </button>
           ))}
         </div>
-        <div className="flex-1 md:overflow-y-auto px-4 md:px-5 py-4">
+        <div className="flex-1 md:overflow-y-auto scrollbar-hide px-4 md:px-5 py-4">
           {topSlot}
           {body}
         </div>
@@ -430,7 +442,7 @@ function OverviewTab({ partner, rel, isSup, isCus, showMoney, field, onOpenSku, 
         <section>
           <SecLab right={rel.materials.length > 0 && <button onClick={() => onTab("pr")} className="text-[12px] text-indigo-600 hover:underline">{t("ดูทั้งหมด", "View all")} {rel.counts.materials} →</button>} icon="package" color="#059669">{t("สินค้าที่ซื้อบ่อย", "Frequently bought")}</SecLab>
           {frequent.length === 0 ? <div className="text-[12.5px] text-slate-400">{t("ยังไม่มีสินค้าผูกกับร้านนี้", "No products linked to this shop yet")}</div> : (
-            <div className="flex gap-2 overflow-x-auto pb-1">
+            <div className="flex gap-2 overflow-x-auto scrollbar-hide pb-1">
               {frequent.map((m) => (
                 <button key={m.id} onClick={() => m.sku_id && onOpenSku(m.sku_id)} title={`${m.sku_code} ${m.sku_name}`} className="flex-none w-[84px] text-left">
                   <Thumb img={m.img} size={84} className="hover:ring-2 hover:ring-indigo-300" />
@@ -504,6 +516,7 @@ function ContactTab({ field, china }: { field: FieldFn; china: boolean }) {
 
 function ProductsTab({ rows, total, onOpen }: { rows: Material[]; total: number; onOpen: (id: string) => void }) {
   const [q, setQ] = useState("");
+  const t = useT();
   const [onlyMain, setOnlyMain] = useState(false);
   const [view, setViewState] = useState<"list" | "grid">(() => (lsGet(VIEW_LS) === "grid" ? "grid" : "list"));
   const setView = (v: "list" | "grid") => { setViewState(v); lsSet(VIEW_LS, v); };
@@ -514,23 +527,23 @@ function ProductsTab({ rows, total, onOpen }: { rows: Material[]; total: number;
   }, [rows, q, onlyMain]);
   const shown = filtered.slice(0, limit);
   const price = (r: Material) => fmtMoney(r.price, r.currency) || "—";
-  const meta = (r: Material) => [r.moq ? `ขั้นต่ำ ${r.moq.toLocaleString("th-TH")}` : "", r.lead_time_days ? `ส่ง ${r.lead_time_days} วัน` : "", r.supplier_sku ? `รหัสร้าน ${r.supplier_sku}` : ""].filter(Boolean).join(" · ");
-  const last = (r: Material) => r.last_buy ? `ซื้อล่าสุด ${fmtMoney(r.last_buy.price, r.last_buy.currency)} · ${fmtD(r.last_buy.date)}` : "";
+  const meta = (r: Material) => [r.moq ? t(`ขั้นต่ำ ${r.moq.toLocaleString("th-TH")}`, `MOQ ${r.moq.toLocaleString("en-US")}`) : "", r.lead_time_days ? t(`ส่ง ${r.lead_time_days} วัน`, `${r.lead_time_days}-day lead`) : "", r.supplier_sku ? t(`รหัสร้าน ${r.supplier_sku}`, `Shop code ${r.supplier_sku}`) : ""].filter(Boolean).join(" · ");
+  const last = (r: Material) => r.last_buy ? `${t("ซื้อล่าสุด", "Last bought")} ${fmtMoney(r.last_buy.price, r.last_buy.currency)} · ${fmtD(r.last_buy.date)}` : "";
 
-  if (rows.length === 0) return <div className="py-10 text-center text-slate-400 text-[13px]">ยังไม่มีสินค้าผูกกับร้านนี้</div>;
+  if (rows.length === 0) return <div className="py-10 text-center text-slate-400 text-[13px]">{t("ยังไม่มีสินค้าผูกกับร้านนี้ (ไม่มีในรายการสินค้าของร้าน · SKU · ใบสั่งซื้อ)", "No products linked to this shop (none in shop list, SKUs or POs)")}</div>;
   return (
     <div>
       <div className="flex gap-2 items-center mb-3 flex-wrap">
-        <input value={q} onChange={(e) => { setQ(e.target.value); setLimit(60); }} placeholder="ค้นหารหัส / ชื่อ / รหัสร้าน…"
+        <input value={q} onChange={(e) => { setQ(e.target.value); setLimit(60); }} placeholder={t("ค้นหารหัส / ชื่อ / รหัสร้าน…", "Search code / name / shop code…")}
           className="h-8 flex-1 min-w-[160px] border border-slate-200 rounded-lg px-2.5 text-[12.5px] focus:outline-2 focus:outline-indigo-500" />
         <button onClick={() => setOnlyMain((v) => !v)} aria-pressed={onlyMain}
-          className={`h-8 px-2.5 text-[12px] font-semibold rounded-lg border ${onlyMain ? "border-emerald-300 bg-emerald-50 text-emerald-700" : "border-slate-200 text-slate-500"}`}>เฉพาะร้านหลัก</button>
+          className={`h-8 px-2.5 text-[12px] font-semibold rounded-lg border ${onlyMain ? "border-emerald-300 bg-emerald-50 text-emerald-700" : "border-slate-200 text-slate-500"}`}>{t("เฉพาะร้านหลัก", "Main shop only")}</button>
         <div className="flex border border-slate-200 rounded-lg overflow-hidden">
-          <button onClick={() => setView("list")} aria-label="ดูแบบรายการ" className={`h-8 w-8 inline-flex items-center justify-center ${view === "list" ? "bg-indigo-50 text-indigo-700" : "text-slate-400"}`}><Icon name="table-view" /></button>
-          <button onClick={() => setView("grid")} aria-label="ดูแบบการ์ดรูป" className={`h-8 w-8 inline-flex items-center justify-center ${view === "grid" ? "bg-indigo-50 text-indigo-700" : "text-slate-400"}`}><Icon name="grid-view" /></button>
+          <button onClick={() => setView("list")} aria-label={t("ดูแบบรายการ", "List view")} className={`h-8 w-8 inline-flex items-center justify-center ${view === "list" ? "bg-indigo-50 text-indigo-700" : "text-slate-400"}`}><Icon name="table-view" /></button>
+          <button onClick={() => setView("grid")} aria-label={t("ดูแบบการ์ดรูป", "Card view")} className={`h-8 w-8 inline-flex items-center justify-center ${view === "grid" ? "bg-indigo-50 text-indigo-700" : "text-slate-400"}`}><Icon name="grid-view" /></button>
         </div>
       </div>
-      {filtered.length === 0 ? <div className="py-8 text-center text-slate-400 text-[13px]">ไม่พบสินค้าที่ตรงคำค้น</div>
+      {filtered.length === 0 ? <div className="py-8 text-center text-slate-400 text-[13px]">{t("ไม่พบสินค้าที่ตรงคำค้น", "No matching products")}</div>
         : view === "grid" ? (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
             {shown.map((r) => (
@@ -538,7 +551,7 @@ function ProductsTab({ rows, total, onOpen }: { rows: Material[]; total: number;
                 <div className="aspect-square bg-slate-100 relative">
                   {r.img ? (/* eslint-disable-next-line @next/next/no-img-element */<img src={r2ImageUrl(r.img, 320) ?? ""} alt="" loading="lazy" className="w-full h-full object-cover" />)
                     : <div className="w-full h-full flex items-center justify-center text-slate-300"><Icon name="package" size={34} /></div>}
-                  {r.is_default && <span className="absolute top-1.5 left-1.5"><Chip tone="green">หลัก</Chip></span>}
+                  <span className="absolute top-1.5 left-1.5 flex flex-col items-start gap-1">{r.is_default && <Chip tone="green">{t("หลัก", "Main")}</Chip>}<SourceChips r={r} /></span>
                 </div>
                 <div className="p-2">
                   <div className="text-[12px] font-semibold truncate">{r.sku_code}</div>
@@ -555,7 +568,7 @@ function ProductsTab({ rows, total, onOpen }: { rows: Material[]; total: number;
               <button key={r.id} onClick={() => r.sku_id && onOpen(r.sku_id)} className="w-full text-left flex items-center gap-3 px-3 py-2 hover:bg-slate-50">
                 <Thumb img={r.img} size={44} />
                 <div className="min-w-0 flex-1">
-                  <div className="text-[13px] font-semibold truncate flex items-center gap-1.5">{r.sku_code}{r.is_default && <Chip tone="green">หลัก</Chip>}</div>
+                  <div className="text-[13px] font-semibold truncate flex items-center gap-1.5">{r.sku_code}{r.is_default && <Chip tone="green">{t("หลัก", "Main")}</Chip>}<SourceChips r={r} /></div>
                   <div className="text-[11.5px] text-slate-500 truncate">{r.sku_name || "—"}</div>
                   {(meta(r) || last(r)) && <div className="text-[10.5px] text-slate-400 truncate">{[meta(r), last(r)].filter(Boolean).join(" · ")}</div>}
                 </div>
@@ -565,8 +578,8 @@ function ProductsTab({ rows, total, onOpen }: { rows: Material[]; total: number;
             ))}
           </div>
         )}
-      {filtered.length > shown.length && <div className="text-center mt-3"><button onClick={() => setLimit((n) => n + 60)} className="h-8 px-4 text-[12.5px] font-semibold rounded-lg border border-slate-200 text-slate-600">แสดงเพิ่ม ({filtered.length - shown.length})</button></div>}
-      <p className="text-[11px] text-slate-400 mt-2">กดสินค้าเพื่อดูรายละเอียด{total > rows.length ? ` · โหลดมา ${rows.length} จาก ${total}` : ""}</p>
+      {filtered.length > shown.length && <div className="text-center mt-3"><button onClick={() => setLimit((n) => n + 60)} className="h-8 px-4 text-[12.5px] font-semibold rounded-lg border border-slate-200 text-slate-600">{t("แสดงเพิ่ม", "Show more")} ({filtered.length - shown.length})</button></div>}
+      <p className="text-[11px] text-slate-400 mt-2">{t("กดสินค้าเพื่อดูรายละเอียด · รวมจากรายการสินค้าของร้าน + SKU ที่เลือกร้านนี้ + ใบสั่งซื้อ", "Click a product for details · merged from shop list + SKUs set to this shop + POs")}{total > rows.length ? t(` · โหลดมา ${rows.length} จาก ${total}`, ` · loaded ${rows.length} of ${total}`) : ""}</p>
     </div>
   );
 }
