@@ -6,7 +6,7 @@
  *   <CollapsibleSections layout={layout} sections={[{ id, title, icon, summary, actions, children }]} />
  *   - กดหัวหมวด (ลูกศร + ไอคอน + ชื่อ) = พับ/กาง · พับแล้วโชว์ summary (ตัวเลขสรุปที่หน้ามีอยู่แล้ว)
  *   - จำว่าพับหมวดไหน + ลำดับ + หมวดที่ซ่อน แยกรายคน (useUserPref `sections:<key>` → user_ui_prefs)
- *   - มุมขวาบน: พับทั้งหมด / กางทั้งหมด · ปุ่ม "จัดหน้า" = ป๊อปเลื่อนขึ้น/ลง + ติ๊กแสดง/ซ่อน + คืนค่าเดิม
+ *   - มุมขวาบน: พับทั้งหมด / กางทั้งหมด · ปุ่ม "จัดหน้า" = ป๊อปลากสลับ (ของกลาง SortableList: ลากหูจับ ⠿ · แตะหูจับ = เมนูขึ้น/ลง) + ติ๊กแสดง/ซ่อน + คืนค่าเดิม
  *     (เจ้าของ 2026-12-11: ที่จับลากบนหัวหมวดดูไม่สวย → ย้ายการจัดลำดับเข้าปุ่มตั้งค่า)
  *   - หมวดใหม่ที่หน้าเพิ่มทีหลัง → แทรกตามตำแหน่งตั้งต้น (ไม่ไปต่อท้ายลำดับที่คนจัดไว้)
  *   - หมวดที่พับแล้วยังมีเนื้อหาย่อ (เช่น ปฏิทินพับ = แถบสัปดาห์) → keepWhenCollapsed + children เป็นฟังก์ชัน (collapsed) => …
@@ -18,6 +18,7 @@ import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { ERPModal } from "@/components/modal";
 import { mergeSectionOrder } from "@/lib/section-order";
+import { useDragReorder, DragHandle, moveItem } from "@/components/sortable-list";
 export { mergeSectionOrder };
 
 type Pref = { order: string[]; collapsed: string[] | null; hidden: string[] };
@@ -27,8 +28,6 @@ const parsePref = (v: unknown): Pref | null => {
   const arr = (x: unknown) => (Array.isArray(x) ? x.filter((s): s is string => typeof s === "string") : null);
   return { order: arr(o.order) ?? [], collapsed: arr(o.collapsed), hidden: arr(o.hidden) ?? [] };
 };
-
-const swap = (a: string[], i: number, j: number) => { const n = [...a]; [n[i], n[j]] = [n[j], n[i]]; return n; };
 
 export type SectionLayout = ReturnType<typeof useSectionLayout>;
 
@@ -52,8 +51,8 @@ export function useSectionLayout(prefKey: string, ids: string[], defaults?: { co
     toggle: (id: string) => setCollapsed(id, !collapsed.has(id)),
     collapseAll: () => save({ collapsed: [...ids] }),
     expandAll: () => save({ collapsed: [] }),
-    /** เลื่อนขึ้น (-1) / ลง (+1) หนึ่งช่อง */
-    step: (id: string, dir: -1 | 1) => { const i = order.indexOf(id), j = i + dir; if (i >= 0 && j >= 0 && j < order.length) save({ order: swap(order, i, j) }); },
+    /** ย้ายตำแหน่ง from → to (ลำดับใน order) */
+    moveIndex: (from: number, to: number) => { const n = moveItem(order, from, to); if (n !== order) save({ order: n }); },
     setHidden: (id: string, v: boolean) => { const n = new Set(hidden); if (v) n.add(id); else n.delete(id); save({ hidden: [...n] }); },
     customized: (pref.order.length > 0 && order.join(",") !== idsKey) || hidden.size > 0,
     /** คืนลำดับเดิม + แสดงทุกหมวด */
@@ -82,6 +81,7 @@ const BTN = "inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs 
 export function CollapsibleSections({ layout, sections, className = "" }: { layout: SectionLayout; sections: CollapsibleSection[]; className?: string }) {
   const t = useT();
   const [setupOpen, setSetupOpen] = useState(false);
+  const drag = useDragReorder((from, to) => layout.moveIndex(from, to));
   const byId = new Map(sections.map((s) => [s.id, s]));
   const all = layout.order.map((id) => byId.get(id)).filter((s): s is CollapsibleSection => !!s);
   const list = all.filter((s) => !layout.isHidden(s.id));
@@ -99,7 +99,7 @@ export function CollapsibleSections({ layout, sections, className = "" }: { layo
       </div>
       {list.map((s) => <SectionItem key={s.id} s={s} collapsed={layout.isCollapsed(s.id)} onToggle={() => layout.toggle(s.id)} />)}
       <ERPModal open={setupOpen} onClose={() => setSetupOpen(false)} title={t("จัดหน้า", "Arrange page")} size="sm"
-        description={t("เลื่อนขึ้น/ลงเพื่อจัดลำดับ · เอาติ๊กออกเพื่อซ่อนหมวด (จำแยกรายคน)", "Move up/down to reorder · untick to hide a section (saved per person)")}
+        description={t("ลากหูจับ ⠿ เพื่อสลับลำดับ (แตะหูจับ = เลื่อนขึ้น/ลง) · เอาติ๊กออกเพื่อซ่อนหมวด · จำแยกรายคน", "Drag the ⠿ handle to reorder (tap it for up/down) · untick to hide a section · saved per person")}
         footer={<div className="flex w-full items-center justify-between gap-2">
           <button type="button" onClick={layout.resetLayout} disabled={!layout.customized} className={`${BTN} disabled:opacity-40`}><Icon value="i:refresh" />{t("คืนค่าเดิม", "Reset")}</button>
           <button type="button" onClick={() => setSetupOpen(false)} className="rounded-md bg-slate-900 px-3 py-1.5 text-sm text-white hover:bg-slate-700">{t("เสร็จ", "Done")}</button>
@@ -108,16 +108,13 @@ export function CollapsibleSections({ layout, sections, className = "" }: { layo
           {all.map((s, i) => {
             const off = layout.isHidden(s.id);
             return (
-              <li key={s.id} className={`flex items-center gap-2 rounded-lg border px-2 py-1.5 ${off ? "bg-slate-50 text-slate-400" : "bg-white"}`}>
+              <li key={s.id} {...drag.rowProps(i)} className={`flex items-center gap-2 rounded-lg border px-2 py-1.5 ${off ? "bg-slate-50 text-slate-400" : "bg-white"} ${drag.rowCls(i)}`}>
+                <DragHandle {...drag.handleProps(i)} title={t("ลากจัดลำดับ", "Drag to reorder")} />
                 <label className="flex min-h-9 min-w-0 flex-1 cursor-pointer items-center gap-2 text-sm">
                   <input type="checkbox" checked={!off} onChange={(e) => layout.setHidden(s.id, !e.target.checked)} aria-label={t(`แสดง ${s.title}`, `Show ${s.title}`)} />
                   {s.icon && <Icon value={s.icon} />}
                   <span className="truncate">{s.title}</span>
                 </label>
-                <button type="button" onClick={() => layout.step(s.id, -1)} disabled={i === 0} aria-label={t(`เลื่อน ${s.title} ขึ้น`, `Move ${s.title} up`)}
-                  className="flex h-9 w-9 items-center justify-center rounded-md border text-slate-600 hover:bg-slate-50 disabled:opacity-30"><Icon value="i:arrow-up" /></button>
-                <button type="button" onClick={() => layout.step(s.id, 1)} disabled={i === all.length - 1} aria-label={t(`เลื่อน ${s.title} ลง`, `Move ${s.title} down`)}
-                  className="flex h-9 w-9 items-center justify-center rounded-md border text-slate-600 hover:bg-slate-50 disabled:opacity-30"><Icon value="i:arrow-down" /></button>
               </li>
             );
           })}
