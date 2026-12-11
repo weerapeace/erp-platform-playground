@@ -8,6 +8,7 @@
  *   • ปุ่ม: เปิดหน้าเต็ม (/sales/orders?open=<id>) · พิมพ์ใบเช็กสถานะ (/print/so-order-status — ไม่มีราคา)
  *   • ต่อรายการที่ยังไม่มีใบผลิต: "ผูกใบที่มี" (MoMultiPickerModal โหมดใบเดียว → PATCH link_mo · ย้อนกลับได้ในแจ้งผล = unlink_mo)
  *     · "เปิดใบใหม่" (ยืนยันก่อน → PATCH open_mo line_id · ย้อนในนี้ไม่ได้ ยกเลิกที่หน้าใบสั่งผลิต) — สิทธิ์ so.create · audit ฝั่ง API
+ *   • แผงเส้นทางเอกสาร (components/so-doc-path · 2026-12-11): เปิดใบสั่งผลิตทั้งใบ (ยืนยันก่อน → PATCH open_mo) · ส่งของ/ใบขาย → หน้าเต็ม
  *   • PC = Drawer ด้านขวา · มือถือ = แผ่นเต็มจอ (BottomSheet) ปัดหัวลงปิด
  *   ใช้ที่: แดชบอร์ดผลิต /master/production-home
  */
@@ -15,6 +16,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Drawer, ConfirmDialog } from "@/components/modal";
 import { BottomSheet } from "@/components/modal/bottom-sheet";
 import { SoOrderReadView, soOrderStatusChip, type SoReadMeta } from "@/components/so-order-read-view";
+import { SoDocPathPanel } from "@/components/so-doc-path";   // เส้นทางเอกสาร 6 ขั้น (ของกลาง ตัวเดียวกับหน้า /sales/orders)
 import { calculateEditorTotals, type EditorLine } from "@/components/sales-line-items";
 import { MoMultiPickerModal, type MoPickRow } from "@/components/mo-picker";
 import { useViewportLayout } from "@/components/device-view";
@@ -72,6 +74,8 @@ export function SoOrderDrawer({ orderId, onClose, onChanged }: { orderId: string
   const [linkFor, setLinkFor] = useState<EditorLine | null>(null);
   const [openFor, setOpenFor] = useState<EditorLine | null>(null);
   const [busy, setBusy] = useState(false);
+  const [openAll, setOpenAll] = useState(false);   // เปิดใบสั่งผลิตทั้งใบ (จากแผงเส้นทาง)
+  const [pathTick, setPathTick] = useState(0);
 
   const load = useCallback(async (id: string, quiet = false) => {
     if (!quiet) setLoading(true);
@@ -105,7 +109,13 @@ export function SoOrderDrawer({ orderId, onClose, onChanged }: { orderId: string
     if (!res.ok || j?.error) throw new Error(j?.error || t("ทำรายการไม่สำเร็จ", "Something went wrong"));
     return j;
   }, [orderId, t]);
-  const refresh = useCallback(() => { if (orderId) void load(orderId, true); onChanged?.(); }, [orderId, load, onChanged]);
+  const refresh = useCallback(() => { if (orderId) void load(orderId, true); setPathTick((n) => n + 1); onChanged?.(); }, [orderId, load, onChanged]);
+  const confirmOpenAll = async () => {
+    setBusy(true);
+    try { await patch({ action: "open_mo" }); toast.success(t("เปิด/ผูกใบสั่งผลิตให้แล้ว", "Production orders opened/linked")); setOpenAll(false); refresh(); }
+    catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
+  };
 
   const onLinkPicked = async (row: MoPickRow | undefined) => {
     const l = linkFor; if (!row || !l || !data) return;
@@ -160,6 +170,12 @@ export function SoOrderDrawer({ orderId, onClose, onChanged }: { orderId: string
           {err} <button type="button" onClick={() => orderId && void load(orderId)} className="ml-2 underline">{t("ลองใหม่", "Retry")}</button>
         </div>
       )}
+      {!loading && !err && data && orderId && (
+        <SoDocPathPanel orderId={orderId} reloadKey={pathTick} actions={{
+          mo: canAct && live ? { label: "เปิดใบสั่งผลิต", label_en: "Open production", onClick: () => setOpenAll(true) } : null,
+          ship: live ? { label: "เปิดใบขาย/ส่งของ", label_en: "Invoice & ship", href: `/sales/orders?open=${orderId}` } : null,
+        }} />
+      )}
       {!loading && !err && data && (
         <SoOrderReadView
           header={{
@@ -202,6 +218,10 @@ export function SoOrderDrawer({ orderId, onClose, onChanged }: { orderId: string
         message={openFor ? t(
           `เปิดใบสั่งผลิตให้ ${openFor.sku ?? openFor.product_name} จำนวน ${openFor.qty} ${openFor.unit} (กางสูตรให้) — ย้อนกลับในนี้ไม่ได้ ถ้าเปิดผิดให้ยกเลิกใบที่หน้าใบสั่งผลิต`,
           `Open a production order for ${openFor.sku ?? openFor.product_name}, qty ${openFor.qty} ${openFor.unit} (BOM exploded) — can't be undone here; cancel it on the production order page if needed`) : ""} />
+      <ConfirmDialog open={openAll} onClose={() => !busy && setOpenAll(false)} onConfirm={() => void confirmOpenAll()} loading={busy}
+        title={t("เปิดใบสั่งผลิตทั้งใบ", "Open production for this order")} confirmText={t("เปิดใบ", "Open")}
+        message={t("เปิด/ผูกใบสั่งผลิตให้ทุกรายการที่ยังไม่มี (กางสูตรให้) — ย้อนกลับในนี้ไม่ได้ ถ้าเปิดผิดให้ยกเลิกใบที่หน้าใบสั่งผลิต",
+          "Open or link production orders for every line that has none (BOM exploded) — can't be undone here; cancel on the production order page if needed")} />
     </>
   );
 }

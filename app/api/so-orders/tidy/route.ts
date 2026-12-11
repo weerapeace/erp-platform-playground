@@ -1,22 +1,24 @@
 /**
  * จัดระเบียบใบสั่งขาย (เจ้าของสั่ง 2026-11-21) — /api/so-orders/tidy
- *   GET                         → กลุ่มที่ "ควรรวม" (ลูกค้า+บริษัทเดียวกัน · วันที่สั่งเดียวกัน · ใบละ 1 รายการ · ยังไม่ส่ง) — แบนเนอร์หน้ารายการ
+ *   GET                         → "ใบที่น่ารวม" (เจ้าของเลือก 2026-12-11 · กติกา lib/so-merge-hints): ลูกค้า+สาขา+บริษัทเดียวกัน · ยังไม่ส่งเลย · เปิดห่างกันไม่เกิน 30 วัน
  *   POST { action, … }
- *     preview   { ids, fill_prices? } → ดูก่อนรวม: ใบหลัก · รายการ · ราคาที่จะเติม · ยอดก่อน/หลัง · เลขที่จะเลื่อนขึ้นมาแทนช่องว่าง (ไม่เขียนอะไร)
- *     merge     { ids, fill_prices? } → รวมเข้าใบเลขน้อยสุด · ใบอื่น = ยกเลิก (เก็บเลขเดิม · แยกคืนได้) · ใบสั่งผลิตย้ายมาผูกใบหลัก
+ *     preview   { ids, fill_prices? } → ดูก่อนรวม: ใบหลัก · รายการ · ราคาที่จะเติม · ยอดก่อน/หลัง (ไม่เขียนอะไร · ไม่มีสิทธิ์ราคา = ตัดยอดเงิน)
+ *     merge     { ids, fill_prices? } → เลขแบบ ก: รวมเข้าใบเลขน้อยสุด · ใบอื่น = ยกเลิก เก็บเลขเดิมต่อท้าย ·รวม (ค้นเลขเก่าเจอ · แยกคืนได้)
+ *                                    · ใบสั่งผลิตย้ายมาผูกใบหลัก · ไม่เลื่อนเลขใบถัดไปมาอุดช่องว่างแล้ว (เลิก 2026-12-11 · ถอด action renumber)
  *     unmerge   { id }                → แยกคืนทุกใบที่เคยรวมเข้าใบนี้ (เลขเดิมยังว่าง = ได้เลขเดิม · ไม่ว่าง = เลขใหม่)
- *     renumber  { id }                → ย้ายเลขใบนี้ลงช่องว่างที่เล็กที่สุดในเดือนเดียวกัน (ใบสั่งผลิตที่ผูกเปลี่ยนเลขตาม)
  *     fill_prices { id }              → เติมราคารายการที่ราคา 0 ด้วยราคาที่เคยขายล่าสุด (shared.lastPrices)
  * กติกา: ใบที่ส่งแล้ว/ยกเลิก/มีของส่งไปแล้ว รวมไม่ได้ · ต้องลูกค้า+บริษัทเดียวกัน · ทุก action = audit (changes: auditDiff)
- * สิทธิ์: ดู so.view · จัดระเบียบ so.create
+ * สิทธิ์: ดู so.view · จัดระเบียบ so.create · รวม/เติมราคา ต้องมี so.price.view ด้วย (lib/so-price-access)
  */
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
-import { guardApi } from "@/lib/api-auth";
+import { apiCan, guardApi } from "@/lib/api-auth";
+import { SO_PRICE_PERM, SO_PRICE_SAVE_DENIED } from "@/lib/so-price-access";
+import { mergeHintGroups } from "@/lib/so-merge-hints";
 import { writeAudit, auditDiff } from "@/lib/audit";
 import { lastPrices, nextOrderNo } from "../shared";
 import { actorOf, loadLineShipState } from "../ship-lines";
-import { doMerge, doRenumber, planMerge, recompute } from "./plan";
+import { doMerge, planMerge, recompute } from "./plan";
 
 export const dynamic = "force-dynamic";
 type Row = Record<string, unknown>;
@@ -30,24 +32,19 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const orders = (os ?? []) as Row[];
   if (!orders.length) return NextResponse.json({ data: [] });
   const ids = orders.map((o) => String(o.id));
-  const count = new Map<string, number>();
-  for (let i = 0; i < ids.length; i += 200) {
-    const { data: ls } = await admin.from("so_order_lines").select("order_id").in("order_id", ids.slice(i, i + 200));
-    for (const l of (ls ?? []) as Row[]) count.set(String(l.order_id), (count.get(String(l.order_id)) ?? 0) + 1);
-  }
-  const state = await loadLineShipState(admin, ids.filter((id) => count.get(id) === 1));
+  // ใบที่มีของส่งไปแล้ว (แม้บางส่วน) รวมไม่ได้ — กติกาเดียวกับ planMerge
+  const state = await loadLineShipState(admin, ids);
   const shippedOrders = new Set([...state.values()].filter((s) => s.shipped > 0).map((s) => s.order_id));
-  const groups = new Map<string, Row[]>();
-  for (const o of orders) {
-    if (count.get(String(o.id)) !== 1 || shippedOrders.has(String(o.id))) continue;
-    const k = `${o.customer_id ?? o.customer_name}|${o.company_id ?? o.company_code ?? ""}|${o.order_date}`;
-    (groups.get(k) ?? groups.set(k, []).get(k)!).push(o);
-  }
-  const data = [...groups.values()].filter((g) => g.length >= 2).map((g) => {
-    const s = g.sort((a, b) => String(a.order_no).localeCompare(String(b.order_no)));
-    return { ids: s.map((o) => String(o.id)), order_nos: s.map((o) => String(o.order_no)), customer_name: s[0].customer_name, order_date: s[0].order_date,
-      zero_price: s.filter((o) => !(n(o.grand_total) > 0)).length };
-  }).sort((a, b) => b.ids.length - a.ids.length);
+  const lineCount = new Map<string, number>();
+  for (const s of state.values()) lineCount.set(s.order_id, (lineCount.get(s.order_id) ?? 0) + 1);
+  const canPrice = await apiCan(request, SO_PRICE_PERM);
+  const data = mergeHintGroups(orders.filter((o) => !shippedOrders.has(String(o.id)))).map((s) => {
+    const dates = s.map((o) => String(o.order_date ?? "")).filter(Boolean).sort();
+    return { ids: s.map((o) => String(o.id)), order_nos: s.map((o) => String(o.order_no)), customer_name: s[0].customer_name,
+      order_date: dates[0] ?? null, last_date: dates[dates.length - 1] ?? null,
+      lines: s.reduce((a, o) => a + (lineCount.get(String(o.id)) ?? 0), 0),
+      zero_price: canPrice ? s.filter((o) => !(n(o.grand_total) > 0)).length : 0 };
+  });
   return NextResponse.json({ data });
 }
 
@@ -57,11 +54,16 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const action = String(b?.action ?? "");
   const admin = supabaseAdmin();
 
+  const canPrice = await apiCan(request, SO_PRICE_PERM);
   if (action === "preview") {
-    const p = await planMerge(admin, b?.ids ?? [], b?.fill_prices !== false);
+    const p = await planMerge(admin, b?.ids ?? [], b?.fill_prices !== false && canPrice);
     if (typeof p === "string") return bad(p);
-    return NextResponse.json({ data: { target_no: p.target.order_no, others: p.others.map((o) => o.order_no), lines: p.lines, before_total: p.before_total, after_total: p.after_total, problems: p.problems, renumber: p.renumber.map(({ from, to }) => ({ from, to })) } });
+    // ไม่มีสิทธิ์ดูราคา → ตัดยอดเงินฝั่งเซิร์ฟเวอร์ + ปุ่มรวมกดไม่ได้ (price_hidden)
+    const lines = canPrice ? p.lines : p.lines.map((l) => ({ ...l, price: null, new_price: null, price_from: null }));
+    return NextResponse.json({ data: { target_no: p.target.order_no, others: p.others.map((o) => o.order_no), lines,
+      before_total: canPrice ? p.before_total : null, after_total: canPrice ? p.after_total : null, problems: p.problems, price_hidden: !canPrice } });
   }
+  if ((action === "merge" || action === "fill_prices") && !canPrice) return bad(SO_PRICE_SAVE_DENIED, 403);
 
   const me = await actorOf(request, admin);
   const now = new Date().toISOString();
@@ -109,11 +111,6 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     await writeAudit(admin, { action: "so_order.unmerge_from", entityType: "so_order", entityId: tid, actorId: me.id, actorName: me.name,
       metadata: { order_no: target.order_no, restored, changes: auditDiff({ grand_total: n(target.grand_total) }, { grand_total: totals?.grand_total ?? null }) } });
     return NextResponse.json({ ok: true, restored });
-  }
-
-  if (action === "renumber") {
-    const r = await doRenumber(admin, String(b?.id ?? ""), me);
-    return NextResponse.json({ ok: true, renumbered: r });
   }
 
   if (action === "fill_prices") {

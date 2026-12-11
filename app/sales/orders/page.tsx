@@ -48,6 +48,9 @@ import { VectorFilesSoPanel } from "@/components/vector-editor/so-panel";   // �
 import { SoBillMatchModal } from "./bill-match-modal";
 import { SoBillModal, ShipResultPanel, type ShipResult } from "./bill-modal";
 import { SoMergeModal } from "./merge-modal";
+import { SoDocPathStrip, SoDocPathPanel, useSoDocPaths } from "@/components/so-doc-path";   // เส้นทางเอกสาร 6 ขั้น (2026-12-11)
+import { DOC_STUCK_FILTERS } from "@/lib/so-doc-path";
+import { useViewportLayout } from "@/components/device-view";
 import { SoRoundsPanel } from "./rounds-panel";   // 🚚 รอบส่ง + โหมดเก็บเงิน (รอบ 3)
 import { SoDueEditor, useSaveSoDue, type SoDueItem } from "./due-editor";
 import { useViewPref } from "@/lib/use-view-pref";
@@ -69,7 +72,7 @@ type Row = {
   merged_into_id?: string | null; merged_from_no?: string | null;
   ship?: { done: number; partial: number; ordered: number; shipped: number; merged_in: number } | null;
 };
-type MergeHint = { ids: string[]; order_nos: string[]; customer_name: string | null; order_date: string; zero_price: number };
+type MergeHint = { ids: string[]; order_nos: string[]; customer_name: string | null; order_date: string | null; last_date: string | null; lines: number; zero_price: number };
 /** ข้อมูลประจำบรรทัดที่ SOLineEditor ไม่มีช่อง (ผูกใบสั่งผลิต · ใบเสนอราคาต้นทาง · ชุด) — key = tempId */
 type LineMeta = { mo_id: string | null; mo_no: string | null; quote_id?: string | null; quote_no?: string | null; group: MoGroupPick | null;
   /** ผูก SKU (2026-11-19 · lib/so-sku-link): บรรทัดใบเสนอราคาต้นทาง · ระบบเดาให้ · ติ๊กไม่ใช่สินค้า (ไม่ตั้ง = เดาจากชื่อ "ค่า…") */
@@ -157,6 +160,9 @@ export default function SoOrdersPage() {
   useEffect(() => { if (new URLSearchParams(window.location.search).get("nodue") === "1") setNoDue(true); }, []);
   const [mergeIds, setMergeIds] = useState<string[] | null>(null);
   const [mergeHints, setMergeHints] = useState<MergeHint[]>([]);
+  const [hintsOpen, setHintsOpen] = useState(false);   // แผง "ใบที่น่ารวม" (ลูกค้า+สาขา+บริษัทเดียวกัน · ยังไม่ส่ง · ห่าง ≤ 30 วัน)
+  const [stuck, setStuck] = useState("");               // ตัวกรอง "ค้างอยู่ขั้นไหน" (lib/so-doc-path)
+  const isPhone = useViewportLayout() === "phone";
   const [billFor, setBillFor] = useState<string[] | null>(null);
   const [shipResult, setShipResult] = useState<ShipResult | null>(null);
   const [askUnmerge, setAskUnmerge] = useState(false);
@@ -189,6 +195,9 @@ export default function SoOrdersPage() {
     })();
   }, [canView]);
 
+  // เส้นทางเอกสาร: โหลดเป็นชุดหลังตารางขึ้นแล้ว (GET /api/so-orders/path) · reloadKey เปลี่ยนทุกครั้งที่โหลดรายการใหม่
+  const pathIds = useMemo(() => rows.filter((r) => !r.merged_into_id && r.status !== "cancelled").map((r) => r.id), [rows]);
+  const { paths, error: pathErr } = useSoDocPaths(pathIds, reloadKey);
   const shown = useMemo(() => {
     const q = search.trim().toLowerCase();
     return rows
@@ -197,8 +206,9 @@ export default function SoOrdersPage() {
       .filter((r) => !groupFilter || (r.groups ?? []).some((g) => g.id === groupFilter))
       .filter((r) => !noDue || needsDue(r))
       .filter((r) => !unprinted || (r.status !== "cancelled" && !r.merged_into_id && !lockStates.get(r.id)?.printed))
+      .filter((r) => !stuck || paths[r.id]?.stuck === stuck)
       .filter((r) => !q || `${r.order_no ?? ""} ${r.customer_name ?? ""} ${r.customer_po_no ?? ""}`.toLowerCase().includes(q));
-  }, [rows, status, search, groupFilter, noDue, unprinted, lockStates]);
+  }, [rows, status, search, groupFilter, noDue, unprinted, lockStates, stuck, paths]);
   // ชุดที่มีใบสั่งขายอยู่ (ไว้ทำปุ่มกรอง)
   const groupChips = useMemo(() => {
     const m = new Map<string, { id: string; name: string; n: number }>();
@@ -570,16 +580,14 @@ export default function SoOrdersPage() {
           <div className="mt-0.5 h-1 overflow-hidden rounded-full bg-slate-100"><div className="h-full bg-emerald-500" style={{ width: `${pct}%` }} /></div>
         </div>;
       } },
-    { key: "flow", header: "ผลิต / ใบขาย", width: "9rem", align: "center",
-      cell: (r) => <div className="flex items-center justify-center gap-1">
-        <span className={`text-[10px] px-1.5 py-0.5 rounded ${r.mo_opened_at ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-400"}`}>{r.mo_opened_at ? "🏭 เปิดผลิตแล้ว" : "ยังไม่เปิดผลิต"}</span>
-        {r.invoice_so_id && <a href={openLink("/sales-orders", r.invoice_so_id)} onClick={(e) => e.stopPropagation()} className="text-[10px] px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 hover:underline">🧾 ใบขาย</a>}
-      </div> },
+    { key: "path", header: t("เส้นทางเอกสาร", "Document path"), width: "9rem", align: "center",
+      sortValue: (r) => DOC_STUCK_FILTERS.findIndex((x) => x.key === paths[r.id]?.stuck), sortLabel: t("ค้างอยู่ขั้น", "Stuck at"),
+      cell: (r) => (r.merged_into_id || r.status === "cancelled" ? <span className="text-[10px] text-slate-300">—</span> : <SoDocPathStrip path={paths[r.id]} />) },
     { key: "print", header: "พิมพ์", width: "6.5rem", align: "center",
       cell: (r) => (r.status === "cancelled" || r.merged_into_id ? <span className="text-[10px] text-slate-300">—</span> : <DocPrintChip state={lockStates.get(r.id)} />) },
     { key: "status", header: "สถานะ", width: "7rem", align: "center", sortValue: (r) => ST[r.status]?.label ?? r.status, sortLabel: "สถานะ",
       cell: (r) => {
-        if (r.merged_into_id) return <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 whitespace-nowrap">รวมเข้าใบอื่น</span>;
+        if (r.merged_into_id) return <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 whitespace-nowrap">{t("รวมเข้า", "Merged into")} {rows.find((x) => x.id === r.merged_into_id)?.order_no ?? t("ใบอื่น", "another order")}</span>;
         const part = r.status === "confirmed" && r.ship && (r.ship.done > 0 || r.ship.partial > 0);
         return <span className={`text-[10px] px-2 py-0.5 rounded-full whitespace-nowrap ${part ? "bg-amber-100 text-amber-800" : "text-white"}`} style={part ? undefined : { backgroundColor: ST[r.status]?.color ?? "#94a3b8" }}>
           {part ? "ส่งบางส่วน" : ST[r.status]?.label ?? r.status}</span>;
@@ -617,6 +625,12 @@ export default function SoOrdersPage() {
               className={`px-3 py-1.5 rounded-md text-sm font-medium inline-flex items-center gap-1 ${view === "batch" ? "bg-white text-slate-800 shadow-sm" : "text-slate-500"}`}><Icon name="folders" /> ตามชุด</button>
             <button onClick={() => setView("calendar")} className={`px-3 py-1.5 rounded-md text-sm font-medium ${view === "calendar" ? "bg-white text-slate-800 shadow-sm" : "text-slate-500"}`}>📅 ปฏิทิน</button>
           </div>
+          {canEdit && view === "table" && (
+            <button onClick={() => setHintsOpen((v) => !v)} title={t("รวมใบที่เปิดแยกกันให้เป็นใบเดียว — ดูใบที่น่ารวม หรือติ๊กเลือกในตารางแล้วกด “รวมเป็นใบเดียว”", "Merge separate orders into one — see suggestions, or tick rows and press “Merge into one”")}
+              className={`h-9 px-3 inline-flex items-center gap-1.5 text-sm rounded-lg border ${hintsOpen ? "bg-sky-600 text-white border-sky-600" : mergeHints.length ? "border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-100" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
+              <Icon name="documents" /> {t("รวมใบ", "Merge")}{mergeHints.length > 0 && <span className={`rounded-full px-1.5 text-[11px] font-semibold ${hintsOpen ? "bg-white/25" : "bg-sky-600 text-white"}`}>{mergeHints.length}</span>}
+            </button>
+          )}
           <button onClick={() => void load()} className="h-9 px-3 text-sm border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50">⟳</button>
           {canEditLines && <button onClick={() => setBatchOpen(true)} title="ลงออเดอร์ทีละหลายรายการ + จับชุด (วางจาก Excel / เลือกหลายตัว / ทั้งรุ่น / ใบเสนอราคา / ใบสั่งผลิต)"
             className="h-9 px-4 inline-flex items-center gap-1.5 text-sm font-medium bg-blue-600 text-white rounded-lg hover:bg-blue-700"><Icon name="list" /> เพิ่มหลายรายการ</button>}
@@ -639,6 +653,14 @@ export default function SoOrdersPage() {
         <button onClick={() => setUnprinted(!unprinted)} title="ใบสั่งขายที่ยังไม่ได้พิมพ์ให้ลูกค้า (พิมพ์แล้วจะล็อกไม่ให้แก้)"
           className={`h-8 px-3 inline-flex items-center gap-1 text-sm rounded-lg border ${unprinted ? "bg-slate-700 text-white border-slate-700" : "bg-white text-slate-600 border-slate-200"}`}>
           <Icon name="print" /> ยังไม่พิมพ์ ({rows.filter((r) => r.status !== "cancelled" && !r.merged_into_id && !lockStates.get(r.id)?.printed).length})</button>
+        {Object.keys(paths).length > 0 && <span className="ml-2 inline-flex items-center gap-1 text-[11px] text-slate-400"><Icon name="route" /> {t("ค้างอยู่ขั้น", "Stuck at")}:</span>}
+        {DOC_STUCK_FILTERS.map((f) => {
+          const n = pathIds.filter((id) => paths[id]?.stuck === f.key).length;
+          return (n > 0 || stuck === f.key) && (
+            <button key={f.key} onClick={() => setStuck(stuck === f.key ? "" : f.key)}
+              className={`h-8 px-3 text-sm rounded-lg border ${stuck === f.key ? "bg-slate-800 text-white border-slate-800" : "bg-white text-slate-600 border-slate-200"}`}>{t(f.label, f.label_en)} ({n})</button>);
+        })}
+        {pathErr && <span className="text-[11px] text-rose-600">{t("โหลดเส้นทางเอกสารไม่สำเร็จ", "Couldn't load document paths")}</span>}
         {groupChips.length > 0 && <span className="ml-2 text-[11px] text-slate-400">ชุด:</span>}
         {groupChips.map((g) => (
           <button key={g.id} onClick={() => setGroupFilter(groupFilter === g.id ? "" : g.id)}
@@ -647,14 +669,27 @@ export default function SoOrdersPage() {
         ))}
       </div>
 
-      {/* ใบที่ควรรวม (ลูกค้า+บริษัทเดียวกัน · วันเดียวกัน · ใบละ 1 รายการ) — ดูตัวอย่างก่อนรวมทุกครั้ง */}
-      {canEdit && view === "table" && mergeHints.map((h) => (
-        <div key={h.ids.join(",")} className="flex flex-wrap items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-900">
-          <Icon name="documents" />
-          <span>รวมได้ {h.ids.length} ใบ: <span className="font-mono text-[12px]">{h.order_nos[0]} – {h.order_nos[h.order_nos.length - 1]}</span> · {h.customer_name ?? "—"} · {dayText(h.order_date)} · ใบละ 1 รายการ{h.zero_price ? ` · ${h.zero_price} ใบยังไม่ใส่ราคา` : ""}</span>
-          <button onClick={() => setMergeIds(h.ids)} className="ml-auto h-8 rounded-lg bg-sky-600 px-3 text-xs font-medium text-white hover:bg-sky-700">ดูตัวอย่างก่อนรวม</button>
+      {/* ใบที่น่ารวม (เจ้าของเลือก 2026-12-11): ลูกค้า+สาขา+บริษัทเดียวกัน · ยังไม่ส่ง · ห่างกันไม่เกิน 30 วัน — ดูตัวอย่างก่อนรวมทุกครั้ง */}
+      {canEdit && view === "table" && hintsOpen && (
+        <div className="rounded-xl border border-sky-200 bg-sky-50/60 p-3 space-y-2">
+          <div className="flex flex-wrap items-center gap-2 text-sm text-sky-900">
+            <Icon name="documents" /><b className="font-medium">{t("ใบที่น่ารวม", "Suggested merges")}</b>
+            <span className="text-[12px] text-sky-700">{t("ลูกค้า สาขา และบริษัทเดียวกัน · ยังไม่ส่งของ · เปิดห่างกันไม่เกิน 30 วัน · ใบหลัก = เลขน้อยสุด ใบอื่นเก็บเลขเดิม", "Same customer, branch and company · nothing shipped · opened within 30 days · main = lowest number, others keep theirs")}</span>
+            <button onClick={() => setHintsOpen(false)} className="ml-auto h-7 rounded-md px-2 text-xs text-sky-700 hover:bg-sky-100">{t("ปิด", "Close")}</button>
+          </div>
+          {mergeHints.length === 0 ? <div className="rounded-lg bg-white px-3 py-3 text-sm text-slate-500">{t("ตอนนี้ไม่มีใบที่น่ารวม — ติ๊กเลือกใบในตาราง (2 ใบขึ้นไป) แล้วกด “รวมเป็นใบเดียว” ได้เสมอ", "No suggestions right now — you can always tick 2+ rows and press “Merge into one”")}</div>
+            : mergeHints.map((h) => (
+            <div key={h.ids.join(",")} className="flex flex-wrap items-center gap-2 rounded-lg border border-sky-100 bg-white px-3 py-2 text-sm">
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-slate-800">{h.customer_name ?? "—"}</div>
+                <div className="mt-0.5 flex flex-wrap gap-1">{h.order_nos.map((no, i) => <span key={no} className={`rounded px-1.5 py-0.5 font-mono text-[11px] ${i === 0 ? "bg-sky-100 text-sky-800" : "bg-slate-100 text-slate-600"}`}>{no}</span>)}</div>
+                <div className="mt-0.5 text-[11px] text-slate-500">{h.ids.length} {t("ใบ", "orders")} · {h.lines} {t("รายการ", "lines")} · {h.order_date ? dayText(h.order_date) : "—"}{h.last_date && h.last_date !== h.order_date ? ` – ${dayText(h.last_date)}` : ""}{h.zero_price ? ` · ${h.zero_price} ${t("ใบยังไม่ใส่ราคา", "without prices")}` : ""}</div>
+              </div>
+              <button onClick={() => setMergeIds(h.ids)} className="h-8 shrink-0 rounded-lg bg-sky-600 px-3 text-xs font-medium text-white hover:bg-sky-700">{t("ดูตัวอย่างก่อนรวม", "Preview merge")}</button>
+            </div>
+          ))}
         </div>
-      ))}
+      )}
       {view === "table" && selected.size > 0 && (
         <div className="sticky top-2 z-10 flex flex-wrap items-center gap-2 rounded-xl border border-blue-200 bg-white px-3 py-2 text-sm shadow-sm">
           <span className="font-medium text-slate-700">เลือก {selected.size} ใบ</span>
@@ -673,6 +708,17 @@ export default function SoOrdersPage() {
         <MiniTable rows={shown} rowKey={(r) => r.id} columns={cols}
           selectable={canEdit || canShip} selected={selected} onSelectedChange={setSelected}
           title="🧾 ใบสั่งขาย" countUnit="ใบ" onRowClick={(r) => void openRow(r)}
+          layout={isPhone ? "cards" : "table"}
+          renderCard={(r) => (
+            <div className="space-y-1.5 p-3">
+              <div className="flex items-center gap-2"><span className="font-mono text-[12px] font-semibold text-slate-700">{r.order_no ?? "—"}</span>
+                <span className="ml-auto text-[11px] text-slate-500">{r.due_date ? `${t("ส่ง", "Due")} ${dayText(r.due_date)}` : dayText(r.order_date)}</span></div>
+              <div className="truncate text-sm text-slate-700">{r.customer_name ?? "—"}</div>
+              {r.merged_into_id || r.status === "cancelled"
+                ? <div className="text-[11px] text-slate-400">{r.merged_into_id ? `${t("รวมเข้า", "Merged into")} ${rows.find((x) => x.id === r.merged_into_id)?.order_no ?? ""}` : t("ยกเลิกแล้ว", "Cancelled")}</div>
+                : <SoDocPathStrip path={paths[r.id]} full />}
+            </div>
+          )}
           searchText={(r) => `${r.order_no ?? ""} ${r.customer_name ?? ""} ${r.customer_po_no ?? ""}`}
           searchPlaceholder="ค้นหา เลขที่ / ลูกค้า / PO ลูกค้า"
           searchValue={search} onSearchChange={setSearch}
@@ -737,6 +783,12 @@ export default function SoOrdersPage() {
         {form && form.id && !editing && form.status !== "cancelled" && (
           <div className="mb-3"><DocLockBanner lock={formLock} docNo={form.order_no} onDuplicate={canEdit ? duplicateForm : undefined}
             onChanged={() => setLockReload((n) => n + 1)} /></div>
+        )}
+        {form && form.id && !editing && (
+          <SoDocPathPanel className="mb-3" orderId={form.id} reloadKey={reloadKey} actions={{
+            mo: canEdit && form.status !== "cancelled" ? { label: "เปิดใบสั่งผลิต", label_en: "Open production", onClick: () => void act(form.id!, { action: "open_mo" }, "เปิด/ผูกใบสั่งผลิตให้แล้ว") } : null,
+            ship: canShip && form.status === "confirmed" ? { label: "เปิดใบขาย/ส่งของ", label_en: "Invoice & ship", onClick: () => setBillFor([form.id!]) } : null,
+          }} />
         )}
         {form && form.id && !editing && (
           <SoOrderReadView

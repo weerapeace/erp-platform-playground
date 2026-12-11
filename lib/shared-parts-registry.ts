@@ -682,6 +682,15 @@ export const SHARED_PARTS: SharedPart[] = [
   },
 
   {
+    key: "so-doc-path", label: "เส้นทางเอกสารใบสั่งขาย (แถบ 6 ช่อง + แผง)", code: "SoDocPathStrip · SoDocPathPanel · useSoDocPaths", category: "feature",
+    source: { path: "components/so-doc-path" },
+    what: "เสนอราคา → สั่งขาย → สั่งผลิต → ซื้อวัตถุดิบ → ส่งของ → วางบิล/ใบขาย · สี เสร็จ/กำลังทำ/ติดปัญหา/ยังไม่ถึง · คิดที่ lib/so-doc-path (+ lib/so-doc-path-server รวบรวมเป็นชุด) ผ่าน GET /api/so-orders/path?ids= · แผงมีเลขเอกสารกดเปิด + ปุ่มทำขั้นต่อไป (ผู้เรียกส่งฟังก์ชันเดิมของโมดูลมาทาง actions) · ไม่มียอดเงิน",
+    when: "ที่ไหนก็ตามที่อยากรู้ว่าใบสั่งขายค้างอยู่ขั้นไหน — ตาราง /sales/orders (แถบ + ตัวกรองค้างขั้น) · ป๊อปใบ · ลิ้นชัก SoOrderDrawer (แดชบอร์ดผลิต)",
+    notWhen: "ขั้นของรายการ/ชุดในใบ (รอเปิดผลิต → ส่งแล้ว) ใช้ lib/so-order-stage · ห้ามคิดสีขั้นเองในหน้า",
+    doc: "so-doc-path.md",
+  },
+
+  {
     key: "produce-now", label: "ปุ่มสั่งผลิตด่วน (จำนวนแนะนำ)", code: "ProduceNowButton · ProduceNowModal", category: "feature",
     source: { path: "components/produce-now" },
     what: "ปุ่ม \"สั่งผลิต\" ข้างสินค้าใกล้หมด (เฉพาะแอดมิน · เฉพาะตัวที่ผลิตเอง) → ป๊อปบอกยอดบนร้าน/ขาย 30 วัน + จำนวนแนะนำ (สูตรเดียวกับหน้าแนะนำสั่ง lib/reorder · เร่งยอด 14 วัน · ตัวคูณเทศกาล) → สร้างใบสั่งผลิตจริงทันที (POST /api/reorder/produce → /api/mo · audit) · มีใบผลิตค้าง = โชว์ \"ผลิตอยู่ MO-…\" แทนปุ่ม + เตือนซ้ำ · แจ้งผลมีปุ่ม \"ยกเลิกใบ\" 15 วิ (ยกเลิกแบบเก็บไว้)",

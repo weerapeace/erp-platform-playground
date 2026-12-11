@@ -1,5 +1,7 @@
 /**
- * จัดระเบียบใบสั่งขาย — ตัวคิดของ /api/so-orders/tidy (รวมใบ · เลื่อนเลข · คิดยอดใหม่) แยกไฟล์ให้เทสต์ได้
+ * จัดระเบียบใบสั่งขาย — ตัวคิดของ /api/so-orders/tidy (รวมใบ · คิดยอดใหม่) แยกไฟล์ให้เทสต์ได้
+ * เลขตอนรวม = แบบ ก (เจ้าของเลือก 2026-12-11): ใบหลัก = เลขน้อยสุด · ใบอื่นเก็บเลขเดิม (ต่อท้าย ·รวม ค้นเลขเก่าเจอ)
+ *   ไม่เลื่อนเลขใบถัดไปมาอุดช่องว่างแล้ว (เลิกทั้งตอนดูตัวอย่างและตอนรวม) · ใบที่เคยเลื่อนไปแล้วไม่ย้อน
  */
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { writeAudit, auditDiff } from "@/lib/audit";
@@ -14,19 +16,6 @@ const n = (v: unknown) => Number(v) || 0;
 export function splitNo(no: string | null): { prefix: string; num: number; pad: number } | null {
   const m = /^(.*?)(\d+)$/.exec(String(no ?? ""));
   return m ? { prefix: m[1], num: Number(m[2]), pad: m[2].length } : null;
-}
-
-/** เลขว่างที่เล็กที่สุดในชุดเดียวกัน (ไม่นับใบยกเลิก · ใบที่ถูกรวมเปลี่ยนเลขเป็น "…·รวม" แล้ว) */
-export async function smallestFree(admin: Admin, prefix: string, exceptId?: string): Promise<number> {
-  const { data } = await admin.from("so_orders").select("id, order_no, status").like("order_no", `${prefix}%`);
-  const used = new Set<number>();
-  for (const r of (data ?? []) as Row[]) {
-    if (r.status === "cancelled" || r.id === exceptId) continue;
-    const s = splitNo(r.order_no as string);
-    if (s && s.prefix === prefix && /^\d+$/.test(String(r.order_no).slice(prefix.length))) used.add(s.num);
-  }
-  let i = 1; while (used.has(i)) i++;
-  return i;
 }
 
 export async function recompute(admin: Admin, orderId: string) {
@@ -46,7 +35,6 @@ export type Plan = {
   target: Row; others: Row[];
   lines: { id: string; order_no: string; sku: string | null; name: string; qty: number; price: number; new_price: number | null; price_from: string | null; mo_no: string | null }[];
   before_total: number; after_total: number; problems: string[];
-  renumber: { id: string; from: string; to: string }[];
 };
 
 export async function planMerge(admin: Admin, ids: string[], fill: boolean): Promise<Plan | string> {
@@ -74,44 +62,8 @@ export async function planMerge(admin: Admin, ids: string[], fill: boolean): Pro
   });
   const before = orders.reduce((a, o) => a + n(o.grand_total), 0);
   const after = computeTotals(target as SoOrderHeaderInput, lines.map((l) => ({ sku: l.sku, product_name: l.name, qty: l.qty, unit_price: l.new_price ?? l.price }))).grand_total;
-  // เลขที่จะเลื่อนขึ้นมาแทนช่องว่าง: ใบเดือนเดียวกันที่เลขมากกว่าใบที่ถูกรวม (ไล่จากน้อยไปมาก)
-  const renumber: Plan["renumber"] = [];
-  const t = splitNo(target.order_no as string);
-  if (t) {
-    const { data: same } = await admin.from("so_orders").select("id, order_no, status").like("order_no", `${t.prefix}%`).neq("status", "cancelled");
-    const freed = new Set(others.map((o) => splitNo(o.order_no as string)?.num).filter((x): x is number => x != null));
-    const used = new Set<number>();
-    const live = ((same ?? []) as Row[]).filter((r) => !uniq.includes(String(r.id)) || r.id === target.id)
-      .map((r) => ({ id: String(r.id), no: String(r.order_no), s: splitNo(r.order_no as string) }))
-      .filter((r) => r.s && r.s.prefix === t.prefix && /^\d+$/.test(r.no.slice(t.prefix.length)));
-    for (const r of live) used.add(r.s!.num);
-    if (freed.size) {
-      for (const r of live.filter((x) => x.s!.num > Math.min(...freed)).sort((a, b) => a.s!.num - b.s!.num)) {
-        let i = 1; while (used.has(i)) i++;
-        if (i < r.s!.num) { used.delete(r.s!.num); used.add(i); renumber.push({ id: r.id, from: r.no, to: `${t.prefix}${String(i).padStart(r.s!.pad, "0")}` }); }
-      }
-    }
-  }
-  return { target, others, lines, before_total: before, after_total: after, problems: [...new Set(problems)], renumber };
+  return { target, others, lines, before_total: before, after_total: after, problems: [...new Set(problems)] };
 }
-
-export async function doRenumber(admin: Admin, id: string, me: { id: string | null; name: string | null }): Promise<{ from: string; to: string } | null> {
-  const { data: o } = await admin.from("so_orders").select("id, order_no, status").eq("id", id).maybeSingle();
-  const ord = o as Row | null;
-  if (!ord || ord.status === "cancelled") return null;
-  const s = splitNo(ord.order_no as string);
-  if (!s) return null;
-  const free = await smallestFree(admin, s.prefix, id);
-  if (free >= s.num) return null;
-  const to = `${s.prefix}${String(free).padStart(s.pad, "0")}`;
-  const { error } = await admin.from("so_orders").update({ order_no: to, updated_at: new Date().toISOString() }).eq("id", id);
-  if (error) return null;
-  await admin.from("manufacturing_orders").update({ so_order_no: to }).eq("so_order_id", id);
-  await writeAudit(admin, { action: "so_order.renumber", entityType: "so_order", entityId: id, actorId: me.id, actorName: me.name,
-    metadata: { order_no: to, changes: auditDiff({ order_no: ord.order_no }, { order_no: to }) } });
-  return { from: String(ord.order_no), to };
-}
-
 
 /** รวมใบ (ใช้ทั้ง API และการรวมที่เจ้าของสั่งในแชต) → ผลลัพธ์ หรือข้อความผิดพลาด */
 export async function doMerge(admin: Admin, ids: string[], fill: boolean, me: { id: string | null; name: string | null }) {
@@ -148,8 +100,5 @@ export async function doMerge(admin: Admin, ids: string[], fill: boolean, me: { 
     metadata: { order_no: tno, merged: p.others.map((o) => o.order_no), lines: p.lines.length,
       prices_filled: filled.map((l) => ({ sku: l.sku, price: l.new_price, from: l.price_from })),
       changes: auditDiff({ grand_total: n(p.target.grand_total) }, { grand_total: totals?.grand_total ?? null }) } });
-  // เลื่อนเลขใบถัดไปขึ้นมาแทนช่องว่าง (เจ้าของสั่ง "ปรับเลขที่ใบสั่งขายให้หน่อย")
-  const renumbered: { from: string; to: string }[] = [];
-  for (const r of p.renumber) { const x = await doRenumber(admin, r.id, me); if (x) renumbered.push(x); }
-  return { ok: true, order_no: tno, id: tid, merged: p.others.length, prices_filled: filled.length, grand_total: totals?.grand_total ?? null, renumbered };
+  return { ok: true, order_no: tno, id: tid, merged: p.others.length, prices_filled: filled.length, grand_total: totals?.grand_total ?? null };
 }
