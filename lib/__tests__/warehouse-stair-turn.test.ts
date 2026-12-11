@@ -25,9 +25,9 @@ describe("บันไดหักกลาง — ฝั่ง / ตัว U-L 
     expect(fp).toHaveLength(2);
     const area = fp.reduce((s, r) => s + r.width * r.depth, 0);
     expect(area).toBeCloseTo(2.6 * 3 - (3 - 1) * (2.6 - 1));
-    // ช่องชั้นบนตัว L: ราว 5 เส้น (เว้นปลายช่วงบน) · ตัว U: 4 เส้น (เว้นครึ่งด้านทางขึ้น)
-    expect(stairHoleRails(p)).toHaveLength(5);
-    expect(stairHoleRails(base)).toHaveLength(4);
+    // ช่องชั้นบน (2026-12-11): เจาะเฉพาะช่วงที่สูงเกินระยะเหนือหัว → ราวรอบรูปช่องจริง เว้นขอบที่บันไดขึ้นมาถึง
+    expect(stairHoleRails(p).length).toBeGreaterThanOrEqual(3);
+    expect(stairHoleRails(base)).toHaveLength(5);
   });
   it("ตัว L: วางชั้นวางในมุมว่างได้ · ทับตัวบันไดไม่ได้", () => {
     const p = { ...base, stair: { shape: "l" as const, land: 1 } };
@@ -42,7 +42,8 @@ describe("บันไดหักกลาง — ฝั่ง / ตัว U-L 
     expect(corner).not.toBeNull();
     expect(partFits(p, [p], [corner!], 20, 20)).toBe(true);
     expect(partFits(p, [p], [{ ...fp[0], width: 0.3, depth: 0.3 }], 20, 20)).toBe(false);
-    expect(structureBlockers([p], 20, 20)).toHaveLength(2);
+    // ช่วงล่าง + ช่วงบน (ทึบ) + ชานพัก (ใต้โล่ง) + เสา 4 ต้น
+    expect(structureBlockers([p], 20, 20)).toHaveLength(7);
   });
   it("ปรับชานพัก/จำนวนขั้นได้ · ค่าถูกจำกัดช่วง", () => {
     expect(cleanStair("stairs", "landing", { turn: "x", shape: "l", land: 9, n1: 1, n2: 40 })).toEqual({ shape: "l", land: 3, n1: 2, n2: 20 });

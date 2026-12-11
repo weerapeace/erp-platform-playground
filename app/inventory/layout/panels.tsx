@@ -51,7 +51,7 @@ import {
   type WhFloorPart, type WhPartKind, type WhRackTemplate, type WhFloorVersion, type WhFloorItem, type WhItemKind, type ItemOver, type GroupSpec,
   buildingStyle, cleanBuildingStyle, WALL_MATERIALS, ROOF_KINDS, FRAME_DEFAULT, DECOR_DEF,
   type WhBuildingStyle, type WhWallMaterial, type WhRoof, type WhDecor, type WhDecorKind,
-  stairGeom, STAIR_LAND, STAIR_STEPS, type StairCfg,
+  stairGeom, STAIR_LAND, STAIR_STEPS, type StairCfg, stairBody, stairRail, underLandingClear, stairRoomRect, STOREY_H, HEADROOM, type StairBody, type StairRail,
   isBinKind, binCfgOf, binCellCm, binItemSize, binSizeList, boxSizeList, BIN_COLORS, BIN_SHAPES, BIN_LABELS, type BinCfg, type BinShape, type BinLabel,
   isWheeled, homeOf, atHome, type WheelCfg,
 } from "@/lib/warehouse-layout";
@@ -85,7 +85,7 @@ export type EditApi = {
   addFloor: (buildingId: string) => void; updateFloor: (id: string, patch: Partial<WhFloor>) => void; moveFloor: (id: string, dir: 1 | -1) => void;
   copyFloor: (id: string) => void; deleteFloor: (id: string) => void;
   addRack: (at?: PlaceSpot) => void; updateRack: (id: string, patch: Partial<WhRack>) => void; rotateRack: (id: string, n?: number) => void; deleteRack: (id: string) => void;
-  addZone: (kind: WhZoneKind) => void; updateZone: (id: string, patch: Partial<WhFloorZone>) => void; rotateZone: (id: string, n?: number) => void; deleteZone: (id: string) => void;
+  addZone: (kind: WhZoneKind, at?: { pos_x: number; pos_y: number; width: number; depth: number; label?: string }) => void; updateZone: (id: string, patch: Partial<WhFloorZone>) => void; rotateZone: (id: string, n?: number) => void; deleteZone: (id: string) => void;
   /** โซนสี: แก้ชื่อ/สี/โซนสต๊อก ทุกชิ้นของโซนเดียวกัน (ชื่อ+สีเดียวกัน) · ลบทั้งโซน */
   updatePaintZone: (id: string, patch: Pick<Partial<WhFloorZone>, "label" | "color" | "warehouse_id">) => void; deletePaintZone: (id: string) => void;
   /** ทำสำเนาตัวที่เลือก (Ctrl+D) · เพิ่มเป็นแถว · จัดแนวหลายตัว · ขยับ · แก้/ลบหลายตัว */
@@ -1035,6 +1035,36 @@ function StairTurnFields({ part, api }: { part: WhFloorPart; api: EditApi }) {
   );
 }
 
+/** ตัวบันได + ราวจับ (2026-12-11 ข้อเสนอ 1-4): ทึบ / โปร่ง / ห้องใต้บันได · ราวเหล็ก / กระจก / ไม่มี
+ *  ไม่ตั้ง = ทึบ + ราวเหล็ก (บันไดเดิมหน้าตาเหมือนเดิม) · ชานพักเป็นแผ่นบนเสาเสมอ (ใต้ชานพักวางของเตี้ยได้) · ย้อนได้ Ctrl+Z */
+function StairStyleFields({ part, api }: { part: WhFloorPart; api: EditApi }) {
+  const t = useT();
+  const cfg: StairCfg = part.stair ?? {}, body = stairBody(part), rail = stairRail(part);
+  const set = (patch: StairCfg, label: string) => api.updatePart(part.id, { stair: { ...cfg, ...patch } }, label);
+  const seg = (on: boolean) => `h-8 flex-1 rounded-lg border px-1.5 text-xs ${on ? "border-blue-500 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`;
+  const bodies: { k: StairBody; th: string; en: string }[] = [{ k: "solid", th: "ทึบ", en: "Solid" }, { k: "open", th: "โปร่ง", en: "Open" }, { k: "room", th: "มีห้องใต้บันได", en: "Room under" }];
+  const rails: { k: StairRail; th: string; en: string }[] = [{ k: "steel", th: "เหล็ก", en: "Steel" }, { k: "glass", th: "กระจก", en: "Glass" }, { k: "none", th: "ไม่มี", en: "None" }];
+  const clear = underLandingClear(part), room = stairRoomRect(part);
+  return (
+    <div className="mt-1 space-y-1.5">
+      <div>
+        <div className="mb-1 text-xs font-medium text-slate-600">{t("ตัวบันได", "Stair body")}</div>
+        <div className="flex gap-1">{bodies.map((b) => <button key={b.k} type="button" className={seg(body === b.k)} onClick={() => body !== b.k && set({ body: b.k === "solid" ? undefined : b.k }, t(`บันได${b.th}`, `${b.en} stairs`))}>{t(b.th, b.en)}</button>)}</div>
+        <p className="mt-0.5 text-[11px] text-slate-400">{body === "solid" ? t("ใต้บันไดทึบถึงพื้น วางของไม่ได้", "Filled to the floor — nothing fits under")
+          : body === "open" ? t("ลูกขั้นลอย + แม่บันได · ใต้บันไดวางของที่เตี้ยกว่าท้องบันไดได้", "Floating treads — low items fit underneath")
+          : t("ผนังรอบใต้บันได + ประตูด้านปลายสูง · ข้างในวางของเตี้ยได้", "Walled in with a door at the tall end — low items fit inside")}</p>
+        {room && <button type="button" className={`${btn} mt-1 h-7 w-full text-xs`} onClick={() => api.addZone("other", { ...room, label: t("ห้องใต้บันได", "Under-stair room") })}><Icon name="plus" />{t("สร้างโซนห้องเก็บของใต้บันได", "Add an under-stair storage zone")}</button>}
+      </div>
+      <div>
+        <div className="mb-1 text-xs font-medium text-slate-600">{t("ราวจับ", "Handrail")}</div>
+        <div className="flex gap-1">{rails.map((r) => <button key={r.k} type="button" className={seg(rail === r.k)} onClick={() => rail !== r.k && set({ rail: r.k === "steel" ? undefined : r.k }, t(`ราวบันได${r.th}`, `${r.en} handrail`))}>{t(r.th, r.en)}</button>)}</div>
+      </div>
+      {clear != null && <p className="text-[11px] text-slate-500">{t(`ใต้ชานพักโล่ง สูงได้ไม่เกิน ${Math.round(clear * 100)} ซม. (ของที่สูงกว่าจะชน)`, `Clear under the landing: up to ${Math.round(clear * 100)} cm (taller items collide)`)}</p>}
+      <p className="text-[11px] text-slate-400">{t(`ชั้นบนเจาะพื้นเฉพาะช่วงที่บันไดสูงเกิน ${Math.round((STOREY_H - HEADROOM) * 100)} ซม. (เว้นที่เหนือหัว ${Math.round(HEADROOM * 100)} ซม.) ที่เหลือวางของได้`, `Upstairs, the floor is cut only where the stairs rise above ${Math.round((STOREY_H - HEADROOM) * 100)} cm (${Math.round(HEADROOM * 100)} cm headroom); the rest stays usable`)}</p>
+    </div>
+  );
+}
+
 /** แก้โครงอาคารชิ้นที่เลือก: ชื่อ · ขนาด · หมุน/สำเนา/ลบ */
 function PartCard({ part, api, head, snap, fullWalls, onFullWalls, windowCount = 0, upFloor }: { part: WhFloorPart; api: EditApi; head: (t: string) => ReactNode; snap: number; fullWalls?: boolean; onFullWalls?: (on: boolean) => void; windowCount?: number; upFloor?: { id: string; name: string } | null }) {
   const ov = openingVert(part);
@@ -1061,6 +1091,7 @@ function PartCard({ part, api, head, snap, fullWalls, onFullWalls, windowCount =
         );
       })()}
       {part.kind === "stairs" && partStyle(part) === "landing" && <StairTurnFields part={part} api={api} />}
+      {part.kind === "stairs" && (partStyle(part) === "landing" || partStyle(part) === "straight") && <StairStyleFields part={part} api={api} />}
       <SizeHead />
       {opening || part.kind === "wall" ? (
         <LenField label={opening ? "กว้างช่อง" : "ยาว"} value={opening ? openingLen(part) : horiz ? part.width : part.depth} stepM={Math.min(snap, 0.1)} min={0.5} max={60}

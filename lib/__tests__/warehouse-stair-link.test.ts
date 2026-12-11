@@ -20,7 +20,10 @@ describe("บันไดเชื่อม 2 ชั้น (รอบ ② · 202
   it("ชั้นบนมีช่องบันไดเสมือนตรงตำแหน่งบันไดชั้นล่าง", () => {
     const h = stairHoles(tree, "f2");
     expect(h).toHaveLength(1);
-    expect(h[0]).toMatchObject({ id: "hole:st", floor_id: "f2", pos_x: 10, depth: 3 });
+    // เจาะเฉพาะช่วงที่บันไดสูงเกิน 3 − 2.1 = 0.9 ม. (11 ขั้น → ตั้งแต่ขั้นที่ 4) ปลายสูงถึงขอบบันได
+    expect(h[0]).toMatchObject({ id: "hole:st", floor_id: "f2", pos_x: 10, width: 1.2 });
+    expect(h[0].pos_y).toBeCloseTo(0.5 + 3 * 3 / 11);
+    expect(h[0].pos_y + h[0].depth).toBeCloseTo(3.5);
     expect(stairHoles(tree, "f1")).toHaveLength(0);
     expect(stairTopEdge(h[0])).toBe("s");
   });

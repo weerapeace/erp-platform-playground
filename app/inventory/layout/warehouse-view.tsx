@@ -1620,13 +1620,13 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       setSel(null);
       toast.undo(`ย้ายชั้นวาง ${r.code} ไปถังขยะแล้ว`, undo);
     },
-    addZone: (kind: WhZoneKind) => {
+    addZone: (kind: WhZoneKind, at) => {
       if (!tree || !floor) return;
       const zones = solidZones;
-      const w = Math.min(kind === "aisle" ? 6 : 3, area.w), d = Math.min(kind === "aisle" ? 1.5 : 2, area.d);
-      const spot = findFreeSpot(w, d, zones, area.w, area.d);
-      if (!spot) { warn("พื้นชั้นนี้เต็มแล้ว"); return; }
-      const z: WhFloorZone = { id: newId(), floor_id: floor.id, label: ZONE_KIND_LABEL[kind], kind, pos_x: spot.x, pos_y: spot.y, width: w, depth: d };
+      const w = at ? at.width : Math.min(kind === "aisle" ? 6 : 3, area.w), d = at ? at.depth : Math.min(kind === "aisle" ? 1.5 : 2, area.d);
+      const spot = at ? { x: at.pos_x, y: at.pos_y } : findFreeSpot(w, d, zones, area.w, area.d);   // at = ตำแหน่งที่กำหนด (เช่น ห้องใต้บันได)
+      if (!spot) { warn(tr("พื้นชั้นนี้เต็มแล้ว", "This floor is full")); return; }
+      const z: WhFloorZone = { id: newId(), floor_id: floor.id, label: at?.label || ZONE_KIND_LABEL[kind], kind, pos_x: spot.x, pos_y: spot.y, width: w, depth: d };
       commit((t) => ({ ...t, zones: [...t.zones, z] }), [{ kind: "floor", id: floor.id }], `เพิ่ม${z.label}`);
       setSel({ kind: "zone", id: z.id });
     },

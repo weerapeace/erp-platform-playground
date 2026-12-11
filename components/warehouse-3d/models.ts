@@ -15,7 +15,7 @@ import { WH_CAT_BY_KEY } from "@/lib/warehouse-catalog";
 import { PERIM_INNER, type FloorPaint, type PaintSpec } from "@/lib/warehouse-paint";
 import { drawBuildingExterior, drawDecor, type ExtOut } from "./exterior";
 import {
-  rackColor, stockZoneColor, rackLevelHeights, shade, aisleWarnings, wallSegments, openingSeg, doorClearance, isOpening, WALL_T, openingVert, OPENING_MAX_TOP, partStyle, styleDef, wallGlassFrom, floorNeighbor, stairsBelow, stairGeom, stairFootprint, stairHoleRails, stairHoleSteps, kelvinHex, lampKelvin, lampElev, rackTotalHeight, rackTotalLimit,
+  rackColor, stockZoneColor, rackLevelHeights, shade, aisleWarnings, wallSegments, openingSeg, doorClearance, isOpening, WALL_T, openingVert, OPENING_MAX_TOP, partStyle, styleDef, wallGlassFrom, floorNeighbor, stairsBelow, stairFootprint, stairHoleRails, stairHoleSteps, stairHoleRects, stairFlights, flightSteps, stairBody, stairRail, landingPosts, LANDING_SLAB, STAIR_UNDER, type StairFlight, kelvinHex, lampKelvin, lampElev, rackTotalHeight, rackTotalLimit,
   parkArea, toStage, lampZone, lampWatts, type ParkArea, paintZoneColor, paintLegend,
   binCells, itemColor, itemBaseSize, mobileUnits, MOBILE_UNIT_D, MOBILE_GAP, PACK_TABLE_H, boxColor, boxesOfStack, boxesInBin, binCounts, holderIdOf, glassLevelsOf, type WhBox, type WhBinItem,
   type WhLayoutTree, type WhStockZone, type WhRack, type WhZoneKind, type WhFloorPart, type WallSeg, type WhFloorZone, type WhFloorItem,
@@ -490,6 +490,76 @@ function railLine(x0: number, y0: number, x1: number, y1: number, z: number, out
   out.push(horiz ? { x: x0, y: y0 - t / 2, z: z + h - t, w: L, d: t, h: t, color: RAIL_C, edges: false, pick } : { x: x0 - t / 2, y: y0, z: z + h - t, w: t, d: L, h: t, color: RAIL_C, edges: false, pick });
 }
 
+type R4 = { pos_x: number; pos_y: number; width: number; depth: number };
+/** บันไดตรง/หักกลาง (2026-12-11 ความหมาย AB + ข้อเสนอ 1-4): ตัวบันได ทึบ/โปร่ง/ห้องใต้บันได · ชานพักเป็นแผ่นบนเสา (ใต้วางของได้) · ราวเหล็ก/กระจก/ไม่มี
+ *  รูปทรงจาก stairFlights — ตัวเดียวกับช่องพื้นชั้นบนและการชน */
+function drawStairBody(p: WhFloorPart, topZ: number, out: StageBox[], pick: string, dragId?: string) {
+  const { flights, landings } = stairFlights(p, topZ), body = stairBody(p), rail = stairRail(p);
+  const bx = (r: R4, z: number, h: number, color: string, x: Partial<StageBox> = {}) => { if (h > 0.001 && r.width > 0.001 && r.depth > 0.001) out.push({ x: r.pos_x, y: r.pos_y, z, w: r.width, d: r.depth, h, color, edges: false, pick, dragId, ...x }); };
+  const TREAD = 0.05, STR = 0.05, PANEL = 0.04, PANEL_C = "#C9C6BA", RH = 0.9;
+  const under = (f: StairFlight, i: number) => Math.max(0, f.z0 + (i / f.n) * (f.z1 - f.z0) - STAIR_UNDER);   // ท้องแม่บันไดใต้ขั้นที่ i
+  /** แถบบาง ๆ ตามขอบด้านยาวของขั้น (side 0 = ขอบต่ำของแกนขวาง · 1 = ขอบสูง) */
+  const sideStrip = (r: R4, alongX: boolean, side: 0 | 1, t: number): R4 => alongX
+    ? { pos_x: r.pos_x, pos_y: side ? r.pos_y + r.depth - t : r.pos_y, width: r.width, depth: t }
+    : { pos_x: side ? r.pos_x + r.width - t : r.pos_x, pos_y: r.pos_y, width: t, depth: r.depth };
+  const railDone = new Set<string>();
+  flights.forEach((f, fi) => {
+    const steps = flightSteps(f), alongX = f.dir[0] === "x";
+    steps.forEach((s, i) => {
+      const c = shade(STAIR_C, (i + fi) % 2 ? -0.05 : 0);
+      if (body === "solid") { bx(s.r, 0, s.top, c); return; }
+      bx(s.r, s.top - TREAD, TREAD, c, { edges: true });                                   // ลูกขั้นลอย
+      for (const sd of [0, 1] as const) { const z0 = under(f, i); bx(sideStrip(s.r, alongX, sd, STR), z0, s.top - TREAD - z0, STEEL_D); }   // แม่บันได 2 ข้าง
+    });
+    // ราวจับ 2 ข้างของช่วง (ขอบที่ซ้ำกับช่วงอื่น เช่น กลางตัว U = วาดครั้งเดียว)
+    if (rail !== "none") for (const sd of [0, 1] as const) {
+      const e = sideStrip(f.r, alongX, sd, 0), key = alongX ? `h${e.pos_y.toFixed(3)}:${e.pos_x.toFixed(3)}` : `v${e.pos_x.toFixed(3)}:${e.pos_y.toFixed(3)}`;
+      if (railDone.has(key)) continue; railDone.add(key);
+      steps.forEach((s, i) => {
+        const strip = sideStrip(s.r, alongX, sd, 0.04);
+        if (rail === "glass") bx(strip, s.top, RH - 0.04, GLASS, { opacity: 0.25, edges: true });
+        else if (i % 2 === 0) bx(alongX ? { ...strip, pos_x: strip.pos_x + strip.width / 2 - 0.02, width: 0.04 } : { ...strip, pos_y: strip.pos_y + strip.depth / 2 - 0.02, depth: 0.04 }, s.top, RH, RAIL_C);
+        bx(strip, s.top + RH - 0.04, 0.04, RAIL_C);
+      });
+    }
+  });
+  // ห้องใต้บันได (ข้อเสนอ 3): ผนังบางรอบใต้ช่วงสุดท้าย + ประตูที่ด้านปลายสูง — ข้างในวางของ/วาดโซนเก็บของทับได้
+  const last = flights[flights.length - 1];
+  if (body === "room" && last) {
+    const steps = flightSteps(last), alongX = last.dir[0] === "x";
+    steps.forEach((s, i) => { for (const sd of [0, 1] as const) bx(sideStrip(s.r, alongX, sd, PANEL), 0, under(last, i), PANEL_C, { edges: true }); });
+    const top = steps[steps.length - 1], hEnd = under(last, steps.length - 1), r = last.r;
+    const face: R4 = last.dir === "x+" ? { pos_x: r.pos_x + r.width - PANEL, pos_y: r.pos_y, width: PANEL, depth: r.depth } : last.dir === "x-" ? { pos_x: r.pos_x, pos_y: r.pos_y, width: PANEL, depth: r.depth }
+      : last.dir === "y+" ? { pos_x: r.pos_x, pos_y: r.pos_y + r.depth - PANEL, width: r.width, depth: PANEL } : { pos_x: r.pos_x, pos_y: r.pos_y, width: r.width, depth: PANEL };
+    const across = alongX ? face.depth : face.width, dw = Math.min(0.8, across - 0.2), dh = Math.min(2.0, hEnd - 0.05);
+    if (top && dw > 0.3 && dh > 1.2) {
+      const a0 = (across - dw) / 2, cut = (o: number, l: number): R4 => alongX ? { ...face, pos_y: face.pos_y + o, depth: l } : { ...face, pos_x: face.pos_x + o, width: l };
+      bx(cut(0, a0), 0, hEnd, PANEL_C, { edges: true }); bx(cut(a0 + dw, across - a0 - dw), 0, hEnd, PANEL_C, { edges: true });
+      bx(cut(a0, dw), dh, hEnd - dh, PANEL_C, { edges: true });
+      bx(cut(a0, dw), 0, dh, DOOR_C, { edges: true });   // บานประตู
+    } else bx(face, 0, hEnd, PANEL_C, { edges: true });
+  }
+  // ชานพัก = แผ่นบนเสา 4 ต้น (ใต้ชานพักโล่ง วางของเตี้ยกว่าแผ่นได้) + ราวขอบที่ไม่มีบันไดต่อ
+  for (const l of landings) {
+    bx(l.r, l.z - LANDING_SLAB, LANDING_SLAB, shade(STAIR_C, -0.08), { edges: true });
+    for (const q of landingPosts(l.r)) bx(q, 0, l.z - LANDING_SLAB, STEEL_D);
+    if (rail === "none") continue;
+    const r = l.r, edges: [number, number, number, number][] = [[r.pos_x, r.pos_y, r.pos_x + r.width, r.pos_y], [r.pos_x, r.pos_y + r.depth, r.pos_x + r.width, r.pos_y + r.depth], [r.pos_x, r.pos_y, r.pos_x, r.pos_y + r.depth], [r.pos_x + r.width, r.pos_y, r.pos_x + r.width, r.pos_y + r.depth]];
+    const touches = (e: [number, number, number, number]) => flights.some((f) => {
+      const q = f.r, E = 1e-4;
+      if (e[1] === e[3]) return (Math.abs(q.pos_y - e[1]) < E || Math.abs(q.pos_y + q.depth - e[1]) < E) && q.pos_x < e[2] - E && q.pos_x + q.width > e[0] + E;
+      return (Math.abs(q.pos_x - e[0]) < E || Math.abs(q.pos_x + q.width - e[0]) < E) && q.pos_y < e[3] - E && q.pos_y + q.depth > e[1] + E;
+    });
+    for (const e of edges) {
+      if (touches(e)) continue;
+      const horiz = e[1] === e[3], strip: R4 = horiz ? { pos_x: e[0], pos_y: e[1] - (e[1] > r.pos_y ? 0.04 : 0), width: e[2] - e[0], depth: 0.04 } : { pos_x: e[0] - (e[0] > r.pos_x ? 0.04 : 0), pos_y: e[1], width: 0.04, depth: e[3] - e[1] };
+      if (rail === "glass") bx(strip, l.z, RH - 0.04, GLASS, { opacity: 0.25, edges: true });
+      else { const L = horiz ? strip.width : strip.depth, n = Math.max(1, Math.round(L / 0.8)); for (let i = 0; i <= n; i++) { const a = (L - 0.04) * (i / n); bx(horiz ? { ...strip, pos_x: strip.pos_x + a, width: 0.04 } : { ...strip, pos_y: strip.pos_y + a, depth: 0.04 }, l.z, RH, RAIL_C); } }
+      bx(strip, l.z + RH - 0.04, 0.04, RAIL_C);
+    }
+  }
+}
+
 function drawStructure(parts: WhFloorPart[], o: Opts, W: number, D: number, out: StageBox[], plates: StagePlate[], labels: StageLabel[], ctx: StairCtx = {}) {
   const segs = wallSegments(parts, W, D);
   const openings = parts.filter((p) => isOpening(p.kind));
@@ -513,42 +583,22 @@ function drawStructure(parts: WhFloorPart[], o: Opts, W: number, D: number, out:
         out.push({ x: p.pos_x, y: p.pos_y, z: sp.sh, w: p.width, d: p.depth, h: COL_H - sp.sh, color: sp.c, outline: null, pick, dragId, ...(sp.f ? { tex: sp.f } : {}) });
         if (outline) out.push({ x: p.pos_x - 0.02, y: p.pos_y - 0.02, z: 0, w: p.width + 0.04, d: p.depth + 0.04, h: COL_H + 0.02, color: "#000000", opacity: 0, outline, dragId });
       } else out.push({ x: p.pos_x, y: p.pos_y, z: 0, w: p.width, d: p.depth, h: COL_H, color: sp?.c ?? COL_C, outline, pick, dragId, ...(sp?.f ? { tex: sp.f } : {}) });
-    } else if (p.kind === "stairs" && partStyle(p) !== "straight" && partStyle(p) !== "ramp") {
-      // รอบ 4: บันไดหักกลาง (2 ช่วง + ชานพัก) · ลิฟต์ขนของ (ปล่องกระจก + พื้นยก) — เชื่อมชั้นบนเหมือนบันไดตรง
-      const vertical = p.depth >= p.width, len = vertical ? p.depth : p.width, wid = vertical ? p.width : p.depth;
+    } else if (p.kind === "stairs" && partStyle(p) !== "ramp") {
+      // บันไดตรง/หักกลาง (ทึบ/โปร่ง/ห้องใต้บันได · ชานพักบนเสา · ราว) · ลิฟต์ขนของ (ปล่องกระจก + พื้นยก) — เชื่อมชั้นบนเหมือนกัน
       const topZ = ctx.stairH ?? COL_H * 0.9;
-      const sb = (al: number, ac: number, alLen: number, acLen: number, z: number, h: number, color: string, x: Partial<StageBox> = {}) => out.push(vertical
-        ? { x: p.pos_x + ac, y: p.pos_y + al, z, w: acLen, d: alLen, h, color, edges: false, pick, dragId, ...x }
-        : { x: p.pos_x + al, y: p.pos_y + ac, z, w: alLen, d: acLen, h, color, edges: false, pick, dragId, ...x });
       if (partStyle(p) === "lift") {
+        const vertical = p.depth >= p.width, len = vertical ? p.depth : p.width, wid = vertical ? p.width : p.depth;
+        const sb = (al: number, ac: number, alLen: number, acLen: number, z: number, h: number, color: string, x: Partial<StageBox> = {}) => out.push(vertical
+          ? { x: p.pos_x + ac, y: p.pos_y + al, z, w: acLen, d: alLen, h, color, edges: false, pick, dragId, ...x }
+          : { x: p.pos_x + al, y: p.pos_y + ac, z, w: alLen, d: acLen, h, color, edges: false, pick, dragId, ...x });
         const H2 = Math.max(COL_H, topZ) + 0.2;
         for (const [al, ac] of [[0, 0], [len - 0.08, 0], [0, wid - 0.08], [len - 0.08, wid - 0.08]]) sb(al, ac, 0.08, 0.08, 0, H2, STEEL_D);
         sb(0.04, 0.04, len - 0.08, wid - 0.08, 0, H2, GLASS, { opacity: 0.18, edges: true });
         sb(0.08, 0.08, len - 0.16, wid - 0.16, 0, 0.12, STEEL_C, { edges: true });   // พื้นลิฟต์
         sb(len - 0.06, wid * 0.2, 0.04, wid * 0.6, 0, 2.1, STEEL_D, { edges: true });   // ประตูลิฟต์ (ด้านปลาย)
-      } else {
-        // บันไดหักกลาง (2026-12-11): ฝั่งที่หัก · ตัว U / ตัว L · ชานพัก · จำนวนขั้น — รูปทรงจาก stairGeom (ตัวเดียวกับช่องชั้นบน/การชน)
-        const g = stairGeom(p), zl = topZ * g.n1 / (g.n1 + g.n2);
-        const gb = (al: number, ac: number, alLen: number, acLen: number, z: number, h: number, color: string, x: Partial<StageBox> = {}) => {
-          const r = g.rect(al, ac, alLen, acLen);
-          out.push({ x: r.pos_x, y: r.pos_y, z, w: r.width, d: r.depth, h, color, edges: false, pick, dragId, ...x });
-        };
-        const st1 = g.run1 / g.n1, st2 = g.run2 / g.n2;
-        if (g.shape === "u") {
-          for (let i = 0; i < g.n1; i++) gb(i * st1, 0, st1, g.half - 0.02, 0, ((i + 1) / g.n1) * zl, shade(STAIR_C, i % 2 ? -0.05 : 0));                                   // ช่วงล่าง ขึ้นไปทางปลาย
-          for (let i = 0; i < g.n2; i++) gb(g.run2 - (i + 1) * st2, g.half + 0.02, st2, g.half - 0.02, 0, zl + ((i + 1) / g.n2) * (topZ - zl), shade(STAIR_C, i % 2 ? 0 : -0.05));   // ช่วงบน ย้อนกลับ
-          gb(g.run1, 0, g.land, g.wid, 0, zl, shade(STAIR_C, -0.08), { edges: true });   // ชานพัก
-          gb(g.run1 + g.land - 0.04, 0, 0.04, g.wid, zl, 0.9, RAIL_C);                   // ราวกันตกชานพัก
-        } else {
-          for (let i = 0; i < g.n1; i++) gb(i * st1, 0, st1, g.land, 0, ((i + 1) / g.n1) * zl, shade(STAIR_C, i % 2 ? -0.05 : 0));                          // ช่วงล่าง ตามแนวยาว
-          gb(g.run1, 0, g.land, g.land, 0, zl, shade(STAIR_C, -0.08), { edges: true });                                                                 // ชานพักมุม
-          for (let i = 0; i < g.n2; i++) gb(g.run1, g.land + i * st2, g.land, st2, 0, zl + ((i + 1) / g.n2) * (topZ - zl), shade(STAIR_C, i % 2 ? 0 : -0.05));   // ช่วงบน เลี้ยว 90°
-          gb(g.run1 + g.land - 0.04, 0, 0.04, g.land, zl, 0.9, RAIL_C);   // ราวกันตกชานพัก 2 ด้านนอก
-          gb(g.run1, 0, g.land, 0.04, zl, 0.9, RAIL_C);
-        }
-      }
+      } else drawStairBody(p, topZ, out, pick, dragId);
       if (outline) for (const r of stairFootprint(p)) out.push({ x: r.pos_x - 0.04, y: r.pos_y - 0.04, z: 0, w: r.width + 0.08, d: r.depth + 0.08, h: topZ + 0.04, color: "#000000", opacity: 0, outline, dragId });
-      labels.push({ own: p.id, text: `${p.label || styleDef("stairs", partStyle(p))?.label || "บันได"}${ctx.upName ? ` · ขึ้น ${ctx.upName}` : ""}`, x: p.pos_x + p.width / 2, y: p.pos_y + p.depth / 2, z: Math.max(COL_H, topZ) + 0.3, size: 0.45, color: "#5F5E5A" });
+      labels.push({ own: p.id, text: `${p.label || (partStyle(p) === "straight" ? "บันได" : styleDef("stairs", partStyle(p))?.label) || "บันได"}${ctx.upName ? ` · ขึ้น ${ctx.upName}` : ""}`, x: p.pos_x + p.width / 2, y: p.pos_y + p.depth / 2, z: Math.max(COL_H, topZ) + 0.3, size: 0.45, color: "#5F5E5A" });
     } else if (p.kind === "stairs") {
       // ขั้นบันไดไล่สูงขึ้นตามด้านยาว (ทางลาด = ขั้นถี่ ๆ ไม่มีลูกตั้งให้เห็น)
       const ramp = partStyle(p) === "ramp";
@@ -577,7 +627,7 @@ function drawStructure(parts: WhFloorPart[], o: Opts, W: number, D: number, out:
   // ctx.holes = บันไดของชั้นล่าง (รูปทรงเต็ม) → ช่องพื้น + ราว + เส้นขั้น ตามรูปทรงจริง (ตัว L = 2 ชิ้น)
   for (const src of ctx.holes ?? []) {
     const pick = ctx.downId ? `sg:${ctx.downId}` : undefined;
-    const fp = stairFootprint(src);
+    const fp = stairHoleRects(src);   // เจาะเฉพาะตรงที่บันไดโผล่ขึ้นมา (ส่วนที่เหลือเป็นพื้นชั้นนี้ วางของได้)
     for (const r of fp) {
       plates.push({ x: r.pos_x, y: r.pos_y, z: 0.006, w: r.width, d: r.depth, color: HOLE_C, opacity: 0.6 });
       out.push({ x: r.pos_x, y: r.pos_y, z: 0, w: r.width, d: r.depth, h: 1.0, color: "#000000", opacity: 0, edges: false, pick });

@@ -1,0 +1,95 @@
+import { describe, expect, it } from "vitest";
+import {
+  stairHoleRects, stairFlights, stairBlockers, structureBlockers, itemFits, canPlace, cleanStair, cleanPart, stairRoomRect, underLandingClear, stairBody, stairRail,
+  upperStairClash, STOREY_H, HEADROOM, LANDING_SLAB, type WhFloorPart, type WhFloorItem, type WhLayoutTree,
+} from "@/lib/warehouse-layout";
+import { floorModel } from "@/components/warehouse-3d/models";
+
+const u: WhFloorPart = { id: "s1", floor_id: "f1", kind: "stairs", label: "", pos_x: 2, pos_y: 3, width: 2.6, depth: 3, style: "landing" };
+const straight: WhFloorPart = { id: "s2", floor_id: "f1", kind: "stairs", label: "", pos_x: 0, pos_y: 0, width: 1.2, depth: 3, style: "straight" };
+const inside = (a: { pos_x: number; pos_y: number; width: number; depth: number }, b: typeof a) => a.pos_x < b.pos_x + b.width - 1e-6 && a.pos_x + a.width > b.pos_x + 1e-6 && a.pos_y < b.pos_y + b.depth - 1e-6 && a.pos_y + a.depth > b.pos_y + 1e-6;
+const item = (x: number, y: number, h: number): WhFloorItem => ({ id: "i", floor_id: "f1", kind: "box_stack", label: "", pos_x: x, pos_y: y, width: 0.3, depth: 0.3, height: h, elev: 0, rot: 0 } as never);
+
+describe("ช่องพื้นชั้นบน = เฉพาะตรงที่ต้องเปิด (ความหมาย ข)", () => {
+  it("บันไดตรง: ช่วงต้นที่ยังเตี้ยกว่า ความสูงชั้น − ระยะเหนือหัว ไม่ต้องเจาะ", () => {
+    const h = stairHoleRects(straight);
+    expect(h).toHaveLength(1);
+    expect(h[0].pos_y).toBeGreaterThan(0.5);
+    expect(h[0].pos_y + h[0].depth).toBeCloseTo(3);
+    expect(STOREY_H - HEADROOM).toBeCloseTo(0.9);
+  });
+  it("ตัว U: ช่วงล่างต้นบันไดไม่เจาะ · ช่วงบนกับชานพักเจาะ", () => {
+    const { flights, landings } = stairFlights(u);
+    const holes = stairHoleRects(u);
+    const lowStart = { ...flights[0].r, depth: 0.3 };   // ขั้นแรกของช่วงล่าง
+    expect(holes.some((r) => inside(lowStart, r))).toBe(false);
+    expect(holes.some((r) => inside(landings[0].r, r))).toBe(true);
+    expect(holes.some((r) => inside(flights[1].r, r))).toBe(true);
+  });
+  it("ตัว L หักซ้าย/ขวา: ช่องอยู่ในกรอบบันไดเสมอ และเล็กกว่ากรอบ", () => {
+    for (const turn of ["l", "r"] as const) {
+      const p = { ...u, stair: { shape: "l" as const, turn, land: 1 } };
+      const hs = stairHoleRects(p), area = hs.reduce((s, r) => s + r.width * r.depth, 0);
+      expect(area).toBeLessThan(p.width * p.depth);
+      for (const r of hs) { expect(r.pos_x).toBeGreaterThanOrEqual(p.pos_x - 1e-6); expect(r.pos_y + r.depth).toBeLessThanOrEqual(p.pos_y + p.depth + 1e-6); }
+    }
+  });
+  it("ห้ามวางของทับช่องชั้นบน ใช้ช่องใหม่ (ของเหนือต้นบันไดไม่เตือนแล้ว)", () => {
+    const tree: WhLayoutTree = {
+      sites: [], buildings: [], zones: [], items: [],
+      floors: [{ id: "f1", building_id: "b", name: "1F", sort: 0 }, { id: "f2", building_id: "b", name: "2F", sort: 1 }],
+      racks: [{ id: "r", floor_id: "f2", code: "R-01", pos_x: 0, pos_y: 0, width: 1.2, depth: 0.5, levels: 3, bins: 2 } as never],
+      parts: [straight],
+    };
+    expect(upperStairClash(tree, "f1", straight)).toBeNull();
+    expect(upperStairClash(tree, "f1", { ...straight, pos_y: -2 })).toBe("ชั้นวาง R-01");
+  });
+});
+
+describe("ชานพักบนเสา + ที่ว่างใต้บันได (ความหมาย ก · ข้อเสนอ 2)", () => {
+  it("ใต้ชานพักวางของเตี้ยได้ · ของสูงกว่าชาน = ชน · ทับเสา = ชน", () => {
+    const land = stairFlights(u).landings[0];
+    const clear = underLandingClear(u)!;
+    expect(clear).toBeCloseTo(land.z - LANDING_SLAB);
+    const cx = land.r.pos_x + land.r.width / 2 - 0.15, cy = land.r.pos_y + land.r.depth / 2 - 0.15;
+    expect(itemFits(item(cx, cy, clear - 0.1), [], [], [u], 20, 20)).toBe(true);
+    expect(itemFits(item(cx, cy, clear + 0.2), [], [], [u], 20, 20)).toBe(false);
+    expect(itemFits(item(land.r.pos_x, land.r.pos_y, 0.3), [], [], [u], 20, 20)).toBe(false);   // มุมชาน = เสา
+  });
+  it("บันไดทึบ (ค่าเริ่มต้น) ใต้ช่วงบันไดวางไม่ได้ · โปร่ง = ของเตี้ยลอดใต้ขั้นสูงได้", () => {
+    const top = { pos_x: straight.pos_x + 0.4, pos_y: 2.4, width: 0.3, depth: 0.3, h: 1 };
+    expect(canPlace(top, structureBlockers([straight], 20, 20), 20, 20)).toBe(false);
+    const open = { ...straight, stair: { body: "open" as const } };
+    expect(canPlace(top, structureBlockers([open], 20, 20), 20, 20)).toBe(true);
+    expect(canPlace({ ...top, pos_y: 0.1 }, structureBlockers([open], 20, 20), 20, 20)).toBe(false);   // ต้นบันไดเตี้ยเกิน
+    expect(canPlace({ ...top, h: undefined }, structureBlockers([open], 20, 20), 20, 20)).toBe(false);   // ไม่รู้ความสูง = ชน
+  });
+  it("ชั้นวางเตี้ยใต้ชานพักได้ (คิดความสูงชั้นวางเอง)", () => {
+    const land = stairFlights(u).landings[0];
+    const rack = { id: "r", pos_x: land.r.pos_x + 0.3, pos_y: land.r.pos_y + 0.3, width: 0.6, depth: 0.4, levels: 1, level_heights: [0.5] };
+    expect(canPlace(rack, stairBlockers(u), 20, 20)).toBe(true);
+    expect(canPlace({ ...rack, levels: 6, level_heights: null }, stairBlockers(u), 20, 20)).toBe(false);
+  });
+});
+
+describe("ตัวบันได / ห้องใต้บันได / ราว (ข้อเสนอ 1, 3, 4)", () => {
+  it("ค่าเริ่มต้น = ทึบ + ราวเหล็ก · ค่าแปลก ๆ ถูกตัดทิ้ง · ใช้ได้ทั้งบันไดตรงและหักกลาง", () => {
+    expect(stairBody(u)).toBe("solid");
+    expect(stairRail(u)).toBe("steel");
+    expect(cleanStair("stairs", "straight", { body: "open", rail: "glass", shape: "l" })).toEqual({ body: "open", rail: "glass" });
+    expect(cleanStair("stairs", "landing", { body: "x", rail: "none" })).toEqual({ rail: "none" });
+    expect(cleanStair("stairs", "ramp", { body: "open" })).toBeNull();
+    expect(cleanPart({ ...straight, stair: { body: "room" } }).stair).toEqual({ body: "room" });
+  });
+  it("ห้องใต้บันได = ใต้ช่วงสุดท้าย · มีประตูในภาพ 3D", () => {
+    expect(stairRoomRect(u)).toBeNull();
+    const room = { ...u, stair: { body: "room" as const } };
+    expect(stairRoomRect(room)).toEqual(stairFlights(room).flights[1].r);
+    const tree: WhLayoutTree = { sites: [{ id: "s", name: "S", sort: 0, grid_w: 40, grid_d: 28 }], buildings: [{ id: "b", site_id: "s", code: "A", name: "A", pos_x: 0, pos_y: 0, width: 12, depth: 8, sort: 0 } as never],
+      floors: [{ id: "f1", building_id: "b", name: "1F", sort: 0 }], racks: [], zones: [], items: [], parts: [{ ...straight, stair: { body: "room" } }] };
+    const m = floorModel(tree, "f1", { editable: false, stockZones: [], zoneFilter: null });
+    expect(m.boxes.some((b) => b.color === "#BA7517")).toBe(true);
+    const glass = floorModel({ ...tree, parts: [{ ...straight, stair: { rail: "glass" } }] }, "f1", { editable: false, stockZones: [], zoneFilter: null });
+    expect(glass.boxes.some((b) => b.opacity === 0.25)).toBe(true);
+  });
+});
