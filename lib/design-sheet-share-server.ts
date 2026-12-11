@@ -9,7 +9,7 @@ import { randomBytes } from "crypto";
 import { assertCustomerSafe, PortalUserError } from "@/lib/customer-portal";
 import { writeAudit, auditDiff } from "@/lib/audit";
 import { absoluteUrl } from "@/lib/app-url";
-import { loadSampleDetail, portalQuoteHtml, quotesOf, SHEET_COLS, type SheetRow } from "@/lib/customer-portal/samples-server";
+import { loadSampleDetail, portalQuoteHtml, quotesOf, SHEET_COLS, type SheetRow } from "@/lib/customer-portal/samples-detail-server";
 import { SHARE_LINK_DAYS, SHARE_TOKEN_RE, shareLinkPath, shareLinkState, type PortalSampleDetail } from "@/lib/customer-portal/samples-shared";
 import type { PortalAdmin } from "@/lib/customer-portal/types";
 
