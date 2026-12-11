@@ -76,6 +76,12 @@ export async function runDesignSheetPatch(id: string, body: PatchBody, user: { i
   if (body.status !== undefined) patch.status = body.status;   // ตรวจกับ workflow ด้านล่าง (หลังมี admin)
   const admin = supabaseAdmin();
 
+  // 🔀 ใบที่ถูกรวมเข้าใบอื่นแล้ว: ห้ามกู้จากถังขยะตรง ๆ (ของย้ายไปใบหลักแล้ว) → ใช้ "ย้อนการรวม" (lib/design-sheet-merge-server)
+  if (patch.is_active === true) {
+    const { data: mr } = await admin.from("design_sheets").select("merged_into_id").eq("id", id).maybeSingle();
+    if (mr?.merged_into_id) return J({ error: "ใบนี้ถูกรวมเข้าใบอื่นแล้ว — เปิดใบนี้แล้วกด \"ย้อนการรวม\" แทนการกู้คืน" }, { status: 409 });
+  }
+
   // สถานะต้องอยู่ในรายการของระบบ Workflow กลาง (เพิ่ม/ลบสถานะได้ที่ /admin/workflows)
   if (patch.status !== undefined && !(await isValidDsStatus(admin, String(patch.status)))) {
     return J({ error: "สถานะไม่ถูกต้อง — เช็ครายการสถานะที่ Admin · Workflows" }, { status: 400 });

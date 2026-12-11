@@ -44,6 +44,8 @@ export type CardMenuDeps = {
   sendToBoard: (ids: string[]) => void;
   startSelect: (id: string) => void;
   silentRefresh: () => void;
+  /** 🔀 รวมใบงานซ้ำ (components/design-sheet-merge) — 1 id = เลือกอีกใบ · 2 id = เทียบเลย */
+  openMerge?: (ids: string[]) => void;
 };
 
 export const sheetLink = (id: string) => absoluteUrl(`/master/design-dashboard?open=${encodeURIComponent(id)}`) ?? `/master/design-dashboard?open=${encodeURIComponent(id)}`;
@@ -142,6 +144,7 @@ export function useSheetCardMenu(d: CardMenuDeps) {
       items.push({ type: "submenu", key: "note", icon: "note", label: s.note ? t("แก้โน้ต", "Edit note") : t("เพิ่มโน้ต", "Add note"), shortcut: "N", width: 300,
         render: (close) => <NoteEdit initial={s.note ?? ""} t={t} onCancel={close} onSave={(v) => { close(); void setFieldMany("note", new Map([[s.id, v.trim() || null]]), () => t(`บันทึกโน้ต ${s.code} แล้ว`, `Saved note on ${s.code}`)); }} /> });
       items.push({ key: "select", icon: "square-check", label: t("เลือกหลายใบ…", "Select multiple…"), shortcut: "M", onSelect: () => d.startSelect(s.id) });
+      if (d.openMerge) items.push({ key: "merge", icon: "stack", label: t("รวมกับใบอื่น…", "Merge with another…"), onSelect: () => d.openMerge?.([s.id]) });
       items.push({ key: "trash", icon: "trash", label: t("ย้ายไปถังขยะ", "Move to trash"), danger: true, onSelect: () => void trashMany([s.id]) });
     }
     return items;
@@ -162,6 +165,7 @@ export function useSheetCardMenu(d: CardMenuDeps) {
         items: deadlineChoices((day) => void setFieldMany("deadline", new Map(picked.map((s) => [s.id, day])), (c) => t(`เลื่อนกำหนดส่ง ${c} ใบเป็น ${dayLabel(day, t)} แล้ว`, `${c} now due ${dayLabel(day, t)}`)), null) });
     }
     if (d.canTasks) items.push({ key: "board", icon: "presentation", label: t("ส่งขึ้นกระดาน", "Send to board"), shortcut: "B", onSelect: () => d.sendToBoard(picked.map((s) => s.id)) });
+    if (d.canEdit && d.openMerge && n === 2) items.push({ key: "merge", icon: "stack", label: t("รวม 2 ใบนี้เป็นใบเดียว…", "Merge these 2 into one…"), onSelect: () => d.openMerge?.(picked.map((s) => s.id)) });
     if (d.canEdit) items.push({ key: "trash", icon: "trash", label: t(`ย้าย ${n} ใบไปถังขยะ`, `Move ${n} to trash`), danger: true, onSelect: () => void trashMany(picked.map((s) => s.id)) });
     return items;
   }

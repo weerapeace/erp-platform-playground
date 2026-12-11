@@ -59,6 +59,7 @@ const WorkflowStatusManager = dynamic(
   { ssr: false }
 );
 // popup รายละเอียดงาน = ของกลาง design-sheet-detail โหมด "เฉพาะ popup" (โหลดเฉพาะตอนเปิดการ์ด ไม่ถ่วงบอร์ด)
+const DesignSheetMergeModal = dynamic(() => import("@/components/design-sheet-merge").then((m) => m.DesignSheetMergeModal), { ssr: false });
 const DesignSheetDetail = dynamic(() => import("@/components/design-sheet-detail").then((m) => m.DesignSheetsDetail), { ssr: false });
 // 💡 หน้าไอเดีย (Drafted) — โหลดเมื่อเปิดมุมมองนี้เท่านั้น (./ideas-view · เจ้าของขอ 2026-11-12)
 const IdeasView = dynamic(() => import("./ideas-view").then((m) => m.IdeasView), { ssr: false });
@@ -178,6 +179,7 @@ export function DesignDashboard() {
   const sticky = useStickyHeader({ watch: layout });
   const [phoneStatus, setPhoneStatus] = useState<string | null>(null); // มือถือ: บอร์ดเป็น "แท็บสถานะ" ทีละสถานะ (ไม่ใช่คอลัมน์เรียงข้าง)
   const [phoneView, setPhoneView] = useState<"board" | "today">("board");   // มือถือ: แถบล่าง บอร์ด / วันนี้
+  const [mergeIds, setMergeIds] = useState<string[] | null>(null);   // 🔀 รวมใบงานซ้ำ (เมนูการ์ด / ติ๊ก 2 ใบ)
   const [boardIds, setBoardIds] = useState<string[] | null>(null);   // เมนูคลิกขวา "ส่งขึ้นกระดาน" (ใบเดียว/ทั้งชุด) — ไม่ยุ่งกับโหมดเลือก
   const [openAction, setOpenAction] = useState<"sku" | null>(null);   // เมนูคลิกขวา "สร้าง SKU" → เปิดใบแล้วเด้งตัวสร้าง SKU
   const [quickStatusFor, setQuickStatusFor] = useState<DesignSheetListItem | null>(null);   // มือถือ: กดค้างที่การ์ด → แผ่นเปลี่ยนสถานะ
@@ -937,6 +939,7 @@ export function DesignDashboard() {
     sendToBoard: (ids) => setBoardIds(ids),
     startSelect: (id) => { setPickPurpose("select"); setPickedIds(new Set([id])); setPickMode(true); },
     silentRefresh,
+    openMerge: (ids) => setMergeIds(ids),
   });
   const sheetMenuTitle = (s: DesignSheetListItem) => `${s.code} · ${s.name}`;
   const openBatchMenu = (at: { clientX: number; clientY: number } | null) => {
@@ -1375,6 +1378,8 @@ export function DesignDashboard() {
       {/* เลือกแคมเปญปลายทาง (ของกลาง) */}
       <CampaignBoardPicker open={campaignPickOpen || !!boardIds} onClose={() => { setCampaignPickOpen(false); setBoardIds(null); }} sheetIds={boardIds ?? Array.from(pickedIds)} />
       {ctx.element}
+      {mergeIds && <DesignSheetMergeModal ids={mergeIds} statusMeta={statusMeta} onClose={() => setMergeIds(null)}
+        onDone={() => { if (pickMode) exitPickMode(); silentRefresh(); }} />}
 
       {/* 📋 ดรอปดาวน์สรุปงาน (สรุปใหม่ + สรุปที่บันทึกไว้) — มือถือยึดปุ่ม ⋯ · จอคอมอยู่ในเมนู "ทำงาน → สรุปงาน" */}
       <FloatingDropdown anchorRef={moreAnchorRef} open={summaryMenuOpen} onClose={() => setSummaryMenuOpen(false)} minWidth={300} maxWidth={380}>

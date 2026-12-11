@@ -80,6 +80,8 @@ const DesignSheetPresentPanel = dynamic(() => import("@/components/design-sheet-
 // ลงออเดอร์จากใบงานนี้ (ของกลาง ป๊อปเดียวกับหน้าใบสั่งขาย) — โหลดเฉพาะตอนกด
 const OrderBatchEntryModal = dynamic(() => import("@/components/order-batch-entry").then((m) => m.OrderBatchEntryModal), { ssr: false });
 // แท็บ "รายละเอียดงาน" (วาดบนรูป + หมุดวัตถุดิบ) — โหลดเฉพาะตอนเปิดแท็บ
+const DuplicateSheetWarning = dynamic(() => import("@/components/design-sheet-merge/duplicate-warning").then((m) => m.DuplicateSheetWarning), { ssr: false });
+const SheetMergeBanner = dynamic(() => import("@/components/design-sheet-merge/merged-banner").then((m) => m.SheetMergeBanner), { ssr: false });
 const DesignSheetSpecTab = dynamic(() => import("./spec-tab").then((m) => m.DesignSheetSpecTab), { ssr: false });
 const DesignSheetNoticeTab = dynamic(() => import("./notice-tab").then((m) => m.DesignSheetNoticeTab), { ssr: false });
 // ⚡ ส่วนในป๊อปใบงาน/ป๊อปย่อย (ตัวแก้ข้อความ tiptap ~300KB ฯลฯ) → โหลดโค้ดตอนเปิดใช้ (จุดวางเดิม พฤติกรรมเดิม — npm run perf-check 2026-11-07 หน้า /master/design-sheets 729KB)
@@ -2258,6 +2260,8 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
       </div>
       {fld.name}
       {fld.brand}
+      {/* ⚠️ เตือนใบซ้ำ (ชื่อเหมือน/คล้ายในแบรนด์ · Parent SKU ซ้ำ) — ไม่บล็อกการบันทึก */}
+      <DuplicateSheetWarning name={form.name} brandId={form.brand_id || null} codes={form.parent_sku_codes} />
       {fld.deadline}
       {fld.detail}
       {fld.waiting}
@@ -2548,6 +2552,8 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
             </div>
             {/* ขวา: ข้อมูลงาน + แท็บ (สลับแท็บได้) */}
             <div className="flex-1 min-w-0 space-y-2">
+            {/* 🔀 ใบที่ถูกรวม/เพิ่งรวม — ป้าย + เปิดใบหลัก + ย้อนการรวม (components/design-sheet-merge) */}
+            {form.id && <SheetMergeBanner sheetId={form.id} canEdit={canEdit} onOpenSheet={(sid) => void openEdit({ id: sid } as DesignSheetListItem)} onChanged={() => { if (form.id) void openEdit({ id: form.id } as DesignSheetListItem); }} />}
             {formErr && <div className="px-3 py-1.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700">⚠ {formErr}</div>}
 
             {/* แท็บ (โผล่เมื่อบันทึกแล้ว) */}
