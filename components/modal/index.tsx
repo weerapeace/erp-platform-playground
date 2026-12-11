@@ -190,6 +190,10 @@ export interface ERPModalProps {
    * ไม่ส่ง = ระบบตั้งชื่อเองจากหน้า + หัวป๊อป (ตัดชื่อรายการหลัง " — " ทิ้ง) · ป๊อป sm ไม่จำ เว้นแต่ส่ง key นี้
    */
   storageKey?: string;
+  /** ➖ สั่งย่อ/คืนป๊อปจากข้างนอก (เช่น พับป๊อปสรุปไปติ๊กการ์ดบนแดชบอร์ด) — ไม่ส่ง = ผู้ใช้กดย่อเองตามปกติ · ป๊อปยังเปิดค้าง ข้อมูลไม่หาย */
+  minimized?: boolean;
+  /** แจ้งเมื่อผู้ใช้กดย่อ/คืนเอง (คู่กับ minimized) */
+  onMinimizedChange?: (minimized: boolean) => void;
   /** โหมดฝังในกรอบอื่น (เช่น iframe) — เต็มกรอบ ไม่มี backdrop/กล่องลอย/หัวปุ่ม (ตัวครอบภายนอกคุมหัว+ปิด) กัน popup ซ้อน popup */
   embedded?: boolean;
   /** ค่าเริ่มต้นของป๊อปนี้ (ก่อนผู้ใช้ปรับเอง) — ไม่ส่ง = เต็มจอ · false = เปิดขนาดปกติ · ผู้ใช้กดขยาย/ย่อเมื่อไหร่ ระบบจำค่าของคนนั้นแทน */
@@ -344,6 +348,8 @@ export function ERPModal({
   closeOnBackdrop = true,
   resizable = true,
   storageKey,
+  minimized: minimizedProp,
+  onMinimizedChange,
   embedded = false,
   defaultExpanded,
   zIndex,
@@ -384,6 +390,8 @@ export function ERPModal({
   // ➖ ย่อเป็นแถบเล็กมุมจอ (2026-11-17) — ดูหน้าข้างหลังได้ แล้วกดกลับมาทำต่อ ข้อมูลในป๊อปไม่หาย (ป๊อปยังเปิดค้างแค่ซ่อนไว้)
   const [minimized, setMinimized] = useState(false);
   useEffect(() => { if (!open) setMinimized(false); }, [open]);
+  useEffect(() => { if (minimizedProp !== undefined) setMinimized(minimizedProp); }, [minimizedProp]);
+  const userSetMinimized = (v: boolean) => { setMinimized(v); onMinimizedChange?.(v); };
   const minSlot = useMinimizedSlot(open && minimized && !embedded);
   const canMinimize = size !== "sm" && !embedded;
 
@@ -647,8 +655,8 @@ export function ERPModal({
 
   const bar = minimized ? (
     <MinimizedModalBar slot={minSlot} title={title} unsaved={hasUnsavedChanges}
-      onRestore={() => setMinimized(false)}
-      onClose={() => { setMinimized(false); handleClose(); }} />
+      onRestore={() => userSetMinimized(false)}
+      onClose={() => { userSetMinimized(false); handleClose(); }} />
   ) : null;
 
   return createPortal(
@@ -723,7 +731,7 @@ export function ERPModal({
             )}
             {canMinimize && (
               <button
-                onClick={() => setMinimized(true)}
+                onClick={() => userSetMinimized(true)}
                 title={tr("ย่อเป็นแถบเล็กมุมจอ — ดูหน้าข้างหลังได้ แล้วกดกลับมาทำต่อ (ข้อมูลไม่หาย)", "Minimize to a small bar — look at the page behind, then come back (nothing is lost)")}
                 aria-label={tr("ย่อเก็บ", "Minimize")}
                 className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition-colors"

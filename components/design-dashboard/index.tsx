@@ -441,15 +441,22 @@ export function DesignDashboard() {
   const [orderLoading, setOrderLoading] = useState(false);
   const [pickedIds, setPickedIds] = useState<Set<string>>(new Set());
   const [campaignPickOpen, setCampaignPickOpen] = useState(false);
-  // สรุปงาน: เลือกได้เฉพาะใบที่ยังไม่ปิดงาน (เจ้าของขอ)
-  const canPick = (sheet: DesignSheetListItem) => pickPurpose !== "summary" || !statusMeta.finished.has(sheet.status);
+  // ▦ เลือกเพิ่มเข้าสรุปจากบอร์ด (ป๊อปสรุปพับอยู่) — ใบที่อยู่ในสรุปแล้ว + ชื่อสรุป · ใบที่ติ๊กส่งกลับไปป๊อป (nonce = รอบ)
+  const [summaryAddCtx, setSummaryAddCtx] = useState<{ existing: Set<string>; title: string } | null>(null);
+  const [summaryBoardAdd, setSummaryBoardAdd] = useState<{ ids: string[]; nonce: number } | null>(null);
+  // สรุปงาน: เลือกได้เฉพาะใบที่ยังไม่ปิดงาน (เจ้าของขอ) · เลือกเพิ่มเข้าสรุป: ใบที่อยู่ในสรุปแล้วเลือกซ้ำไม่ได้
+  const canPick = (sheet: DesignSheetListItem) => {
+    if (pickPurpose === "summary-add") return !statusMeta.finished.has(sheet.status) && !summaryAddCtx?.existing.has(sheet.id);
+    return pickPurpose !== "summary" || !statusMeta.finished.has(sheet.status);
+  };
+  const noPickLabel = (sheet: DesignSheetListItem) => (pickPurpose === "summary-add" && summaryAddCtx?.existing.has(sheet.id) ? t("อยู่ในสรุปแล้ว", "Already in summary") : undefined);
   const togglePicked = (id: string) => {
     const sheet = sheets.find((s) => s.id === id);
     if (sheet && !canPick(sheet)) return;
     setPickedIds((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   };
-  const exitPickMode = () => { setPickMode(false); setPickedIds(new Set()); setCampaignPickOpen(false); };
-  const startPick = (purpose: PickPurpose) => { setPickPurpose(purpose); setPickedIds(new Set()); setPickMode(true); };
+  const exitPickMode = () => { setPickMode(false); setPickedIds(new Set()); setCampaignPickOpen(false); setSummaryAddCtx(null); };
+  const startPick = (purpose: PickPurpose) => { if (purpose !== "summary-add") setSummaryAddCtx(null); setPickPurpose(purpose); setPickedIds(new Set()); setPickMode(true); };
   const openOrderFromPicked = async () => {
     const picked = sheets.filter((s) => pickedIds.has(s.id));
     if (picked.length === 0) return;
@@ -479,7 +486,7 @@ export function DesignDashboard() {
     addMenuAnchorRef.current = anchor ?? addAnchorRef.current;
     setAddMenuOpen(true);
   };
-  const openSummary = (id: string | null, sheetIds: string[] = []) => { setSummaryMenuOpen(false); setMoreOpen(false); setSummaryBuilder({ id, sheetIds }); };
+  const openSummary = (id: string | null, sheetIds: string[] = []) => { setSummaryBoardAdd(null); setSummaryMenuOpen(false); setMoreOpen(false); setSummaryBuilder({ id, sheetIds }); };
 
   useEffect(() => {
     let alive = true;
@@ -973,7 +980,7 @@ export function DesignDashboard() {
       } },
     ];
   };
-  const cardProps = { statusInfo, statusMeta, pickedIds, pickMode, canPick, togglePicked, openDetail, hoverPref, hoverOn, brandTheme, canEditWaiting: canEdit, onWaitingChange, brandStrip, onLongPress: onCardLongPress, onCardMenu,
+  const cardProps = { statusInfo, statusMeta, pickedIds, pickMode, canPick, noPickLabel, togglePicked, openDetail, hoverPref, hoverOn, brandTheme, canEditWaiting: canEdit, onWaitingChange, brandStrip, onLongPress: onCardLongPress, onCardMenu,
     onSetDeadline: canEdit ? (s: DesignSheetListItem, day: string) => void moveSheetDeadline(s.id, day) : undefined };
   // ป้าย "SAMPLE +n" = รูปใหม่จากอัลบั้ม SAMPLE ที่ยังไม่ได้เปิดดู (เปิดใบงานแล้วหาย) — บอร์ดจอคอม + การ์ดมือถือ
   const withSampleBadge = (sheet: DesignSheetListItem, card: ReactNode) => {
@@ -1266,7 +1273,7 @@ export function DesignDashboard() {
                 {pickMode && (
                   <button type="button" onClick={exitPickMode}
                     className="inline-flex h-8 items-center gap-1.5 rounded-full bg-slate-900 px-3 text-xs font-medium text-white hover:bg-slate-700">
-                    {pickPurpose === "board" ? t("กำลังเลือก: ส่งขึ้นกระดาน", "Selecting: send to board") : pickPurpose === "order" ? t("กำลังเลือก: ลงออเดอร์", "Selecting: add orders") : t("กำลังเลือก: สรุปงาน", "Selecting: summary")}
+                    {pickPurpose === "board" ? t("กำลังเลือก: ส่งขึ้นกระดาน", "Selecting: send to board") : pickPurpose === "order" ? t("กำลังเลือก: ลงออเดอร์", "Selecting: add orders") : pickPurpose === "summary-add" ? t("กำลังเลือก: เพิ่มเข้าสรุป", "Selecting: add to summary") : t("กำลังเลือก: สรุปงาน", "Selecting: summary")}
                     <Icon value="i:x" className="text-[13px]" />
                   </button>
                 )}
@@ -1381,6 +1388,11 @@ export function DesignDashboard() {
       {/* แถบล่าง "เลือกไว้ N ใบ" (Bulk action bar) — โผล่เฉพาะโหมดเลือก */}
       <PickActionBar pickMode={pickMode} pickPurpose={pickPurpose} pickedIds={pickedIds} filteredSheets={filteredSheets} canPick={canPick} setPickedIds={setPickedIds} exitPickMode={exitPickMode} openSummary={openSummary} setCampaignPickOpen={setCampaignPickOpen}
         onOrder={() => void openOrderFromPicked()} orderLoading={orderLoading}
+        summaryAdd={summaryAddCtx ? {
+          title: summaryAddCtx.title, existing: summaryAddCtx.existing.size,
+          onAdd: (ids) => { setSummaryBoardAdd({ ids, nonce: Date.now() }); exitPickMode(); },
+          onCancel: exitPickMode,
+        } : null}
         onBatchMenu={(e) => { const r = e.currentTarget.getBoundingClientRect(); openBatchMenu(isDesktop ? { clientX: r.left, clientY: r.top - 8 } : null); }} />
 
       {/* 📦 ลงออเดอร์จากใบงานที่ติ๊ก (ของกลาง) */}
@@ -1418,7 +1430,9 @@ export function DesignDashboard() {
       )}
       {summaryBuilder && (
         <DesignSheetSummaryBuilder open summaryId={summaryBuilder.id} initialSheetIds={summaryBuilder.sheetIds}
-          onClose={() => setSummaryBuilder(null)} onChanged={() => setSummaryReload((k) => k + 1)} />
+          onClose={() => { setSummaryBuilder(null); setSummaryBoardAdd(null); if (summaryAddCtx) exitPickMode(); }} onChanged={() => setSummaryReload((k) => k + 1)}
+          onPickOnBoard={(existing, title) => { setSummaryAddCtx({ existing: new Set(existing), title }); startPick("summary-add"); }}
+          boardPicking={!!summaryAddCtx && pickMode} boardAdd={summaryBoardAdd} onBoardPickCancel={exitPickMode} />
       )}
 
       {/* ⚙️ ตั้งค่า → Checklist งานใหม่ = ค่าใช้บ่อยของ ⏳ รออะไรอยู่ (ตัวเดียวกับ ⚙️ ในใบงาน) · สวิตช์ "ใบใหม่" = ใส่ให้ทุกงานใหม่ */}

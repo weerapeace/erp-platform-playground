@@ -226,11 +226,12 @@ export function PickBadge({ checked }: { checked: boolean }) {
 }
 
 // ทับการ์ดที่เลือกไม่ได้ในโหมดสรุปงาน (ปิดงานแล้ว) — จางลง + บอกเหตุผล
-export function NoPickVeil() {
+/** การ์ดที่เลือกไม่ได้ในโหมดติ๊ก · label ไม่ส่ง = "ปิดงานแล้ว" (เช่น "อยู่ในสรุปแล้ว" ตอนเลือกเพิ่มเข้าสรุป) */
+export function NoPickVeil({ label }: { label?: string } = {}) {
   const t = useT();
   return (
     <span className="pointer-events-none absolute inset-0 z-10 flex items-start justify-end bg-white/60 p-1">
-      <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] text-slate-600">{t("ปิดงานแล้ว", "Closed")}</span>
+      <span className="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] text-slate-600">{label ?? t("ปิดงานแล้ว", "Closed")}</span>
     </span>
   );
 }

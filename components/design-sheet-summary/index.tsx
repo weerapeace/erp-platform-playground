@@ -8,6 +8,8 @@
 // 🧾 รายการที่เสนอ: ดึงรอบเสนอราคา /api/design-sheets/[id]/quotes · เลือกครั้งที่ + แก้/ซ่อนบรรทัด เฉพาะในสรุปนี้
 //    ราคาเสนอโชว์เฉพาะคนมีสิทธิ์ qt.view · ฉบับลูกค้าต้องติ๊กแยกเอง (มีแถบเตือน) · ต้นทุนไม่เคยโชว์
 // ใช้: <DesignSheetSummaryBuilder open summaryId={id|null} initialSheetIds={[...]} onClose onChanged />
+// ▦ เลือกที่หน้าแดชบอร์ด (2026-12-11): onPickOnBoard → หน้าแม่พับป๊อป (boardPicking) + เข้าโหมดติ๊กการ์ด
+//    → ส่ง boardAdd {ids, nonce} กลับมา = เพิ่มเข้าสรุป (มีย้อนกลับ) · ผู้ใช้กดคืนป๊อปเอง = onBoardPickCancel
 // ============================================================
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -38,11 +40,13 @@ const todayLabel = () => new Date().toLocaleDateString("th-TH", { day: "numeric"
 const emptyItem = (sheet_id: string): SummaryItem => ({ sheet_id, images: [], split: false, labels: [], notes: [] });
 
 /** แผงเลือกเพิ่มใบงานลงสรุป — มีรูป · ค้นหา · ติ๊กได้หลายใบ · เฉพาะใบที่ยังไม่ปิดและยังไม่อยู่ในสรุป */
-function AddSheetsPanel({ meta, existing, onAdd, onClose }: {
+function AddSheetsPanel({ meta, existing, onAdd, onClose, onPickOnBoard }: {
   meta: StatusMeta;
   existing: Set<string>;
   onAdd: (ids: string[]) => void;
   onClose: () => void;
+  /** มี = โชว์ปุ่ม "เลือกที่หน้าแดชบอร์ด" (พับป๊อปไปติ๊กการ์ดบนบอร์ด) */
+  onPickOnBoard?: () => void;
 }) {
   const t = useT();
   const [list, setList] = useState<DesignSheetListItem[] | null>(null);
@@ -66,8 +70,16 @@ function AddSheetsPanel({ meta, existing, onAdd, onClose }: {
 
   return (
     <div ref={boxRef} className="mb-2 rounded-lg border border-teal-200 bg-teal-50/40 p-2">
-      <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("🔍 ค้นหาเลขที่ / ชื่องาน / แบรนด์...", "🔍 Search no. / job name / brand...")}
-        className="mb-2 h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-400" />
+      <div className="mb-2 flex flex-wrap gap-1.5">
+        <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("🔍 ค้นหาเลขที่ / ชื่องาน / แบรนด์...", "🔍 Search no. / job name / brand...")}
+          className="h-8 min-w-[160px] flex-1 rounded-md border border-slate-200 bg-white px-2 text-sm focus:outline-none focus:ring-2 focus:ring-teal-400" />
+        {onPickOnBoard && (
+          <button type="button" onClick={onPickOnBoard} title={t("พับป๊อปนี้ไว้ แล้วไปติ๊กการ์ดบนหน้าแดชบอร์ด (เหมือนตอนสร้างสรุปครั้งแรก)", "Fold this popup and tick cards on the dashboard (like when creating a summary)")}
+            className="h-8 shrink-0 rounded-md border border-teal-400 bg-white px-2.5 text-xs font-medium text-teal-800 hover:bg-teal-50">
+            ▦ {t("เลือกที่หน้าแดชบอร์ด", "Pick on dashboard")}
+          </button>
+        )}
+      </div>
       <div className="max-h-72 space-y-1 overflow-auto">
         {error ? (
           <div className="py-4 text-center text-xs text-rose-600">⚠ {error}</div>
@@ -281,7 +293,7 @@ function toInfo(s: DesignSheetListItem, meta: StatusMeta): SummarySheetInfo {
   };
 }
 
-export function DesignSheetSummaryBuilder({ open, summaryId, initialSheetIds = [], onClose, onChanged }: {
+export function DesignSheetSummaryBuilder({ open, summaryId, initialSheetIds = [], onClose, onChanged, onPickOnBoard, boardPicking = false, boardAdd, onBoardPickCancel }: {
   open: boolean;
   /** เปิดสรุปที่บันทึกไว้ (null = สรุปใหม่จาก initialSheetIds) */
   summaryId: string | null;
@@ -289,6 +301,14 @@ export function DesignSheetSummaryBuilder({ open, summaryId, initialSheetIds = [
   onClose: () => void;
   /** หลังบันทึก/ลบ — ให้หน้าแม่โหลดรายการใหม่ */
   onChanged?: () => void;
+  /** ▦ เลือกที่หน้าแดชบอร์ด — ส่งใบที่อยู่ในสรุปแล้ว (บอร์ดขึ้นป้าย "อยู่ในสรุปแล้ว") + ชื่อสรุป */
+  onPickOnBoard?: (existingIds: string[], title: string) => void;
+  /** true = หน้าแม่กำลังให้ติ๊กการ์ด → ป๊อปพับเป็นแถบเล็ก (ข้อมูลไม่หาย) */
+  boardPicking?: boolean;
+  /** ใบที่ติ๊กจากบอร์ด (nonce เปลี่ยน = เพิ่มรอบใหม่) */
+  boardAdd?: { ids: string[]; nonce: number } | null;
+  /** ผู้ใช้กดคืนป๊อปเองระหว่างติ๊ก = ยกเลิกโหมดเลือกบนบอร์ด */
+  onBoardPickCancel?: () => void;
 }) {
   const t = useT();
   const canEdit = usePermission("products.edit");
@@ -455,15 +475,24 @@ export function DesignSheetSummaryBuilder({ open, summaryId, initialSheetIds = [
   const pickQuoteBatch = (sheetId: string, batch: number | undefined) => setQuotePick(sheetId, () => (batch === undefined ? {} : { batch }));
   const toggleColumn = (key: string) => edit((d) => ({ ...d, columns: d.columns.includes(key) ? d.columns.filter((c) => c !== key) : [...d.columns, key] }));
 
-  // ＋ เพิ่มใบงาน (ลืมใส่ตอนติ๊กบนบอร์ด) — เลือกได้หลายใบ เฉพาะที่ยังไม่ปิด
+  // ＋ เพิ่มใบงาน (ลืมใส่ตอนติ๊กบนบอร์ด) — เลือกได้หลายใบ เฉพาะที่ยังไม่ปิด · แจ้งมุมจอ + ย้อนกลับได้
   const addSheets = (ids: string[]) => {
     const fresh = ids.filter((id) => !doc.items.some((it) => it.sheet_id === id));
     if (fresh.length === 0) return;
     edit((d) => ({ ...d, items: [...d.items, ...fresh.map(emptyItem)] }));
     loadSheets(fresh).catch((e) => toast.error(e instanceof Error ? e.message : t("โหลดข้อมูลใบงานไม่สำเร็จ", "Couldn't load sheet data")));
-    toast.success(t(`เพิ่ม ${fresh.length} ใบงานลงสรุปแล้ว`, `Added ${fresh.length} sheets to the summary`));
+    toast.undo(t(`เพิ่ม ${fresh.length} ใบงานลงสรุปแล้ว`, `Added ${fresh.length} sheets to the summary`),
+      () => edit((d) => ({ ...d, items: d.items.filter((it) => !fresh.includes(it.sheet_id)) })), { ms: 10000, label: t("ย้อนกลับ", "Undo") });
     setAddOpen(false);
   };
+  // ใบที่ติ๊กจากหน้าแดชบอร์ดกลับมา → เพิ่มเข้าสรุป (ครั้งเดียวต่อ nonce)
+  const lastAddNonce = useRef<number | null>(null);
+  useEffect(() => {
+    if (!boardAdd || lastAddNonce.current === boardAdd.nonce) return;
+    lastAddNonce.current = boardAdd.nonce;
+    addSheets(boardAdd.ids);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [boardAdd]);
 
   const save = async () => {
     if (saving || !canEdit) return;
@@ -529,6 +558,8 @@ export function DesignSheetSummaryBuilder({ open, summaryId, initialSheetIds = [
 
   return (
     <ERPModal open={open} onClose={onClose} size="xl" storageKey="ds-summary-builder" hasUnsavedChanges={touched}
+      minimized={onPickOnBoard ? boardPicking : undefined}
+      onMinimizedChange={(m) => { if (!m && boardPicking) onBoardPickCancel?.(); }}
       title={isNew ? t("📋 สรุปงาน (ใหม่)", "📋 Job summary (new)") : `📋 ${t("สรุปงาน", "Job summary")} — ${doc.title || t("ไม่มีชื่อ", "Untitled")}`}
       description={t("เลือกข้อมูลและรูปที่จะโชว์ · ใบที่มีหลายชิ้นแยกเป็นหลายแถวได้ · ด้านขวาคือหน้าตาจริงตอนพิมพ์/ทำรูป", "Choose the info and images to show · sheets with several pieces can be split into rows · the right side is the real print/image preview")}
       footer={
@@ -618,7 +649,8 @@ export function DesignSheetSummaryBuilder({ open, summaryId, initialSheetIds = [
                 )}
               </div>
               {addOpen && canEdit && (
-                <AddSheetsPanel meta={meta} existing={new Set(doc.items.map((it) => it.sheet_id))} onAdd={addSheets} onClose={() => setAddOpen(false)} />
+                <AddSheetsPanel meta={meta} existing={new Set(doc.items.map((it) => it.sheet_id))} onAdd={addSheets} onClose={() => setAddOpen(false)}
+                  onPickOnBoard={onPickOnBoard ? () => onPickOnBoard(doc.items.map((it) => it.sheet_id), doc.title) : undefined} />
               )}
               {loading && doc.items.length === 0 ? (
                 <div className="space-y-2">{[0, 1].map((i) => <div key={i} className="h-24 animate-pulse rounded-lg bg-slate-100" />)}</div>
