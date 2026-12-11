@@ -9,6 +9,7 @@
 import "./icon-anim.css";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { FULL_ANIMS, effectiveMove, type AnimDeco, type IconMove, type IconPlay } from "@/lib/icon-anim";
+import { SCENE_ICONS } from "@/lib/icon-scenes";
 
 const DECO: Record<AnimDeco, { d: string; c: string; o?: string }[]> = {
   rings: [{ d: "M4 5a9 9 0 0 0 -1.5 4", c: "ring", o: "12 8" }, { d: "M20 5a9 9 0 0 1 1.5 4", c: "ring", o: "12 8" }, { d: "M2 3a12 12 0 0 0 -1.6 5", c: "ring2", o: "12 8" }, { d: "M22 3a12 12 0 0 1 1.6 5", c: "ring2", o: "12 8" }],
@@ -27,8 +28,10 @@ const DECO: Record<AnimDeco, { d: string; c: string; o?: string }[]> = {
 const originStyle = (o?: string): CSSProperties =>
   o ? { transformOrigin: `${o.split(" ")[0]}px ${o.split(" ")[1]}px`, transformBox: "view-box" } : { transformOrigin: "center", transformBox: "fill-box" };
 
-export function AnimatedLineIcon({ iconKey, d, move, play = "hover", size, strokeWidth = 1.75, className, style, title }: {
+export function AnimatedLineIcon({ iconKey, d, move, play = "hover", intro = false, size, strokeWidth = 1.75, className, style, title }: {
   iconKey: string; d: string[]; move: IconMove | null; play?: IconPlay;
+  /** เล่น 1 รอบตอนโผล่ครั้งแรก (แล้วกลับไปตาม play) — แถบเมนูลัดใช้ตอนเปิดหน้า */
+  intro?: boolean;
   size?: number | string; strokeWidth?: number; className?: string; style?: CSSProperties; title?: string;
 }) {
   const ref = useRef<HTMLSpanElement | null>(null);   // กรอบนิ่ง (svg ข้างในเปลี่ยนตัวทุกครั้งที่เล่นใหม่)
@@ -36,6 +39,19 @@ export function AnimatedLineIcon({ iconKey, d, move, play = "hover", size, strok
   const eff = effectiveMove(iconKey, move);
   const full = eff === "full" ? FULL_ANIMS[iconKey] : null;
   const restart = useCallback(() => setRun((n) => n + 1), []);
+  const scene = SCENE_ICONS[iconKey] ?? null;   // ไอคอนฉาก a:sc-* (วาดเส้นชุดใหม่ ขยับชิ้นย่อย)
+  const [hovering, setHovering] = useState(false);
+  // วนตลอดที่ชี้ค้าง (hoverloop) — เอาเมาส์ออก = หยุด
+  useEffect(() => {
+    if (play !== "hoverloop") return;
+    const el = ref.current; if (!el) return;
+    const host = (el.closest("button, a, [role=button], [data-anim-hover]") as HTMLElement | null) ?? el;
+    const on = () => setHovering(true), off = () => { setHovering(false); setRun(0); };
+    host.addEventListener("pointerenter", on); host.addEventListener("pointerleave", off);
+    host.addEventListener("focus", on, true); host.addEventListener("blur", off, true);
+    return () => { host.removeEventListener("pointerenter", on); host.removeEventListener("pointerleave", off); host.removeEventListener("focus", on, true); host.removeEventListener("blur", off, true); };
+  }, [play]);
+  useEffect(() => { if (intro) restart(); }, [intro, restart]);
 
   // ชี้/แตะ/โฟกัส ที่ไอคอน หรือปุ่ม/ลิงก์ที่ครอบอยู่ = เล่น 1 รอบ
   useEffect(() => {
@@ -48,10 +64,12 @@ export function AnimatedLineIcon({ iconKey, d, move, play = "hover", size, strok
   }, [play, restart]);
   useEffect(() => { if (play === "once") restart(); }, [play, iconKey, move, restart]);
 
-  const stateCls = play === "loop" ? "ia-loop" : run > 0 ? "ia-go" : "";
+  const stateCls = play === "loop" || hovering ? "ia-loop" : run > 0 ? "ia-go" : "";
   const a11y = title ? { role: "img" as const, "aria-label": title } : { "aria-hidden": true as const };
   const draw = eff === "draw";
-  const body = full
+  const body = scene
+    ? scene.parts.map((p, i) => <path key={i} d={p.d} className={p.c ? `ia-anim ia-sc-${p.c}` : undefined} style={p.c ? originStyle(p.o) : undefined} />)
+    : full
     ? d.map((p, i) => {
         const part = full.parts[i];
         const isDraw = part?.c === "draw" || part?.c === "draw2";
@@ -63,11 +81,11 @@ export function AnimatedLineIcon({ iconKey, d, move, play = "hover", size, strok
     // key = run → svg ใหม่ทุกครั้งที่สั่งเล่น (CSS animation เริ่มใหม่แน่นอน)
     <span ref={ref} className="inline-flex shrink-0" style={{ width: size, height: size, verticalAlign: "-0.125em" }}>
     <svg key={run} data-icon="" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round"
-      className={`ia ${stateCls} ${className ?? ""}`} style={{ width: "100%", height: "100%", display: "block", overflow: "visible", ...style }} {...a11y}>
+      className={`ia ${stateCls} ${className ?? ""}`} style={{ width: "100%", height: "100%", display: "block", overflow: "visible", ...(scene ? { ["--ia-dur" as string]: "1.6s" } : null), ...style }} {...a11y}>
       {title && <title>{title}</title>}
-      {deco === "pulse" && d.map((p, i) => <path key={`p${i}`} d={p} className="ia-d ia-d-pulse" style={originStyle("12 12")} />)}
-      {deco && DECO[deco].map((x, i) => <path key={`d${i}`} d={x.d} className={`ia-d ia-d-${x.c}`} style={originStyle(x.o)} {...(x.c === "under" ? { pathLength: 100, strokeDasharray: 100 } : {})} />)}
-      {full || draw ? body : <g className={`ia-anim ia-m-${eff}`} style={originStyle(eff === "shake" ? "12 4" : "12 12")}>{body}</g>}
+      {!scene && deco === "pulse" && d.map((p, i) => <path key={`p${i}`} d={p} className="ia-d ia-d-pulse" style={originStyle("12 12")} />)}
+      {!scene && deco && DECO[deco].map((x, i) => <path key={`d${i}`} d={x.d} className={`ia-d ia-d-${x.c}`} style={originStyle(x.o)} {...(x.c === "under" ? { pathLength: 100, strokeDasharray: 100 } : {})} />)}
+      {scene || full || draw ? body : <g className={`ia-anim ia-m-${eff}`} style={originStyle(eff === "shake" ? "12 4" : "12 12")}>{body}</g>}
     </svg>
     </span>
   );

@@ -1,0 +1,11 @@
+/* แถบเมนูลัด (components/shortcut-bar) — ท่าเด้งของไอคอนที่ตั้งเอง · ป้ายตัวเลขเต้นเบา ๆ · เล่นพร้อมกันครั้งเดียวตอนเปิดหน้า
+   ไอคอนฉาก (a:sc-*) ขยับเองจากระบบไอคอนกลาง (components/icon/icon-anim.css) */
+.sb-bounce { display: inline-block; }
+.sb-live:hover .sb-bounce, .sb-live:focus-visible .sb-bounce { animation: sb-bounce 1s cubic-bezier(.28, .84, .42, 1) infinite; }
+.sb-intro { animation: sb-bounce 1s cubic-bezier(.28, .84, .42, 1) 1; }
+@keyframes sb-bounce { 0%, 100% { transform: translateY(0); } 30% { transform: translateY(-6px); } 50% { transform: translateY(0); } 62% { transform: translateY(-2px); } 74% { transform: translateY(0); } }
+.sb-badge { animation: sb-badge 2.4s ease-in-out infinite; transform-origin: center; }
+@keyframes sb-badge { 0%, 82%, 100% { transform: scale(1); } 88% { transform: scale(1.22); } 94% { transform: scale(.95); } }
+@media (prefers-reduced-motion: reduce) {
+  .sb-bounce, .sb-intro, .sb-badge, .sb-live:hover .sb-bounce { animation: none !important; }
+}

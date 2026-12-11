@@ -21,6 +21,13 @@ export const PRODUCTION_SHORTCUTS: ShortcutItem[] = [
   { href: "/sales/orders", label: "ใบสั่งขาย", label_en: "Sales orders", icon: "i:receipt#0891b2" },
 ];
 
+/** ไอคอนฉากขยับตามความหมาย (lib/icon-scenes) ผูกกับ href เมนู — ใช้เมื่อผู้ใช้ไม่ได้ตั้งไอคอนเอง (ตั้งเอง = ไอคอนเขา + ท่าเด้ง) */
+export const SHORTCUT_SCENES: Record<string, string> = {
+  "/master/work-board": "sc-board", "/master/manufacturing-orders": "sc-factory", "/master/bom-headers": "sc-tree",
+  "/master/material-readiness": "sc-box", "/master/design-sheets": "sc-palette", "/master/piecework-dispatch": "sc-needle",
+  "/master/work-submissions": "sc-return", "/master/fabric-plan": "sc-scissors", "/sales/orders": "sc-receipt",
+};
+
 export const SHORTCUT_SCOPES: ShortcutScope[] = [
   { scope: "production", home: "/master/production-home", label: "แดชบอร์ดผลิต", label_en: "Production dashboard", defaults: PRODUCTION_SHORTCUTS },
 ];

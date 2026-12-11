@@ -28,7 +28,19 @@ import {
   canOpenShortcut, moveShortcut, parseShortcutSet, pickShortcutSet, resolveShortcuts, shortcutPrefKey, shortcutTeamKey, SHORTCUT_MAX,
   type ResolvedShortcut, type ShortcutItem, type ShortcutMenu, type ShortcutSet,
 } from "@/lib/shortcut-bar";
-import { shortcutTeamCacheKey } from "@/lib/shortcut-scopes";
+import { shortcutTeamCacheKey, SHORTCUT_SCENES } from "@/lib/shortcut-scopes";
+import "./shortcut-bar.css";
+
+// ไอคอนขยับพร้อมกัน 1 ครั้งต่อการโหลดหน้า (ไม่ใช่ทุก re-render / ไม่ใช่ทุกครั้งที่สลับหน้าในแอป)
+let introPlayed = false;
+/** ไอคอนฉากของเมนู (ผู้ใช้ไม่ได้ตั้งไอคอนเอง + มีฉากของ href นี้) — สีตามไอคอนเดิมของเมนู */
+function sceneIcon(item: ResolvedShortcut): string | null {
+  if (item.icon || item.iconUrl) return null;
+  const sc = SHORTCUT_SCENES[item.href.split(/[?#]/)[0].replace(/\/+$/, "")];
+  if (!sc) return null;
+  const hex = (item.iconValue ?? "").match(/#[0-9a-f]{6}$/i)?.[0] ?? "";
+  return `a:${sc}${hex.toLowerCase()}`;
+}
 
 type AppRow = { key: string; label: string; label_en?: string | null };
 type Perm = Parameters<ReturnType<typeof useAuth>["can"]>[0];
@@ -54,6 +66,7 @@ export function ShortcutBar({ scope, appKey, defaults, badges, className = "" }:
   const [menus, setMenus] = useState<ShortcutMenu[]>([]);
   const [apps, setApps] = useState<AppRow[]>([]);
   const [editing, setEditing] = useState(false);
+  const [intro] = useState(() => { const v = !introPlayed; introPlayed = true; return v; });
   const [adding, setAdding] = useState(false);
   const [editIdx, setEditIdx] = useState<number | null>(null);
 
@@ -133,9 +146,9 @@ export function ShortcutBar({ scope, appKey, defaults, badges, className = "" }:
 
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
         <SortableContext items={shown.map((s) => s.href)} strategy={rectSortingStrategy}>
-          <div className="grid grid-cols-4 sm:flex sm:flex-wrap gap-2">
+          <div className="grid grid-cols-4 sm:flex sm:flex-wrap sm:justify-center gap-2">
             {shown.map((s, i) => (
-              <Tile key={s.href} item={s} name={t(s.name, s.name_en)} badge={badges?.[s.href]} editing={editing}
+              <Tile key={s.href} item={s} name={t(s.name, s.name_en)} badge={badges?.[s.href]} editing={editing} intro={intro}
                 onRemove={() => removeAt(i)} onEdit={() => setEditIdx(i)} removeLabel={t("เอาออก", "Remove")} />
             ))}
             {editing && shown.length < SHORTCUT_MAX && (
@@ -163,23 +176,26 @@ export function ShortcutBar({ scope, appKey, defaults, badges, className = "" }:
   );
 }
 
-function Tile({ item, name, badge, editing, onRemove, onEdit, removeLabel }: {
-  item: ResolvedShortcut; name: string; badge?: number; editing: boolean; onRemove: () => void; onEdit: () => void; removeLabel: string;
+function Tile({ item, name, badge, editing, intro, onRemove, onEdit, removeLabel }: {
+  item: ResolvedShortcut; name: string; badge?: number; editing: boolean; intro: boolean; onRemove: () => void; onEdit: () => void; removeLabel: string;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: item.href, disabled: !editing });
   const style = { transform: CSS.Transform.toString(transform), transition, zIndex: isDragging ? 10 : undefined };
+  const scene = sceneIcon(item);
   const body = (
     <>
       <span className="relative text-[26px] leading-none">
-        {item.iconUrl ? <img src={item.iconUrl} alt="" className="w-7 h-7 object-contain" /> : <Icon value={item.iconValue ?? "i:category"} />}
+        {/* ไอคอนฉากขยับตามความหมาย (วนตอนชี้ค้าง) · ไอคอนที่ตั้งเอง/เมนูอื่น = ท่าเด้ง */}
+        {scene ? <Icon value={scene} animate={editing ? "hover" : "hoverloop"} intro={intro} />
+          : <span className={`sb-bounce ${intro ? "sb-intro" : ""}`}>{item.iconUrl ? <img src={item.iconUrl} alt="" className="w-7 h-7 object-contain" /> : <Icon value={item.iconValue ?? "i:category"} />}</span>}
         {!!badge && badge > 0 && (
-          <span className="absolute -top-2 -right-3 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-semibold flex items-center justify-center">{badge > 99 ? "99+" : badge}</span>
+          <span className="sb-badge absolute -top-2 -right-3 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-semibold flex items-center justify-center">{badge > 99 ? "99+" : badge}</span>
         )}
       </span>
       <span className="text-[11px] leading-tight text-slate-700 text-center line-clamp-2 px-1">{name}</span>
     </>
   );
-  const cls = `relative sm:w-[88px] h-[84px] rounded-xl border border-slate-200 bg-white flex flex-col items-center justify-center gap-1.5 ${editing ? "cursor-grab ring-1 ring-dashed ring-slate-300" : "hover:border-slate-300 hover:bg-slate-50"} ${isDragging ? "shadow-lg" : ""}`;
+  const cls = `sb-tile ${editing ? "" : "sb-live"} relative sm:w-[88px] h-[84px] rounded-xl border border-slate-200 bg-white flex flex-col items-center justify-center gap-1.5 ${editing ? "cursor-grab ring-1 ring-dashed ring-slate-300" : "hover:border-slate-300 hover:bg-slate-50"} ${isDragging ? "shadow-lg" : ""}`;
   return (
     <div ref={setNodeRef} style={style} {...attributes} {...listeners} className="relative">
       {editing ? (

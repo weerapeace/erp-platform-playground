@@ -16,6 +16,7 @@
 import { erpIconDef } from "@/lib/erp-icons";
 import { siteIconDef } from "@/lib/website-icons";
 import { parseAnimValue, type IconMove } from "@/lib/icon-anim-value";
+import { sceneDef } from "@/lib/icon-scenes";
 
 export type IconMode = "emoji" | "line" | "color";
 export type IconTone = "neutral" | "accent" | "success" | "warning" | "danger" | "violet";
@@ -363,7 +364,7 @@ function resolveIconValue(raw: string, s: IconSettings, fallbackColor: string | 
     const a = parseAnimValue(v);
     if (!a) return null;
     if (a.lottie) return { kind: "img", src: `/lottie/oss/${a.key.slice(3)}.json`, tint: false, color };   // ชุด Lottie ลิขสิทธิ์เปิด (หมวด "ขยับพิเศษ")
-    const def = erpIconDef(a.key) ?? siteIconDef(a.key);
+    const def = (a.key.startsWith("sc-") ? sceneDef(a.key) : null) ?? erpIconDef(a.key) ?? siteIconDef(a.key);   // sc-* = ไอคอนฉาก (lib/icon-scenes)
     return def ? { kind: "anim", key: a.key, move: a.move, d: def.d, color } : null;
   }
   if (v.startsWith("c:")) {

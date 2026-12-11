@@ -525,7 +525,7 @@ export const SHARED_PARTS: SharedPart[] = [
     when: "หน้าแรก/แดชบอร์ดของแอปที่อยากมีทางลัดไปหน้าที่ใช้บ่อย ให้แต่ละคนจัดเองได้ — ตอนนี้: แดชบอร์ดผลิต /master/production-home (scope production)",
     notWhen: "เลือกหน้าเดียวไปเก็บเป็นค่า (กล่องหน้าใน ERP) → MenuPagePickerModal · จัดเมนูของแอปทั้งระบบ → ⚙️ ตั้งค่าแอป แท็บ เมนูและคนเห็น · หน้าแรกรวมแอป → /apps",
     doc: "shortcut-bar.md",
-    note: "ปุ่ม ← กลับแดชบอร์ด (components/shortcut-bar/back-link · ทะเบียนแอป lib/shortcut-scopes) ขึ้นเองในแถบหัวกลางของเชลล์ทุกหน้าที่อยู่ในชุดของคนนั้น — ห้ามใส่ปุ่มกลับทีละหน้า · แอปใหม่ = เพิ่ม scope ใน SHORTCUT_SCOPES · เทสต์ lib/__tests__/shortcut-bar.test.ts · ไม่ซ้ำ MenuPagePickerModal เพราะต้องกรองตามสิทธิ์ (permission_key ของเมนู + ใครเห็นเมนู + กฎ lib/menu-permissions) และจัดลำดับ/แต่งไอคอนได้",
+    note: "ปุ่ม ← กลับแดชบอร์ด (components/shortcut-bar/back-link · ทะเบียนแอป lib/shortcut-scopes) ขึ้นเองในแถบหัวกลางของเชลล์ทุกหน้าที่อยู่ในชุดของคนนั้น — ห้ามใส่ปุ่มกลับทีละหน้า · แอปใหม่ = เพิ่ม scope ใน SHORTCUT_SCOPES · เทสต์ lib/__tests__/shortcut-bar.test.ts · ไอคอน (2026-12-11): แถวกึ่งกลาง · เมนูหลักที่ผู้ใช้ไม่ได้ตั้งไอคอนเอง = ไอคอนฉากขยับตามความหมาย (ค่า a:sc-* ในระบบไอคอนกลาง lib/icon-scenes · ผูกกับ href ใน SHORTCUT_SCENES) วนตอนชี้ค้าง · ไอคอนที่ตั้งเอง/เมนูอื่น = ท่าเด้ง · ป้ายตัวเลขเต้นเบา ๆ · ขยับพร้อมกันครั้งเดียวต่อการโหลดหน้า · ปิดทุกท่าเมื่อเครื่องตั้งลดการเคลื่อนไหว · ไม่ซ้ำ MenuPagePickerModal เพราะต้องกรองตามสิทธิ์ (permission_key ของเมนู + ใครเห็นเมนู + กฎ lib/menu-permissions) และจัดลำดับ/แต่งไอคอนได้",
   },
   {
     key: "file-preview-maker", label: "ทำรูปพรีวิว JPEG ของไฟล์งาน (PDF/AI/EPS/PSD)", code: "makeFilePreview", category: "file",

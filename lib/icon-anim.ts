@@ -18,7 +18,7 @@ export const ICON_MOVE_META: Record<IconMove, { th: string; en: string }> = {
 };
 
 /** วิธีเล่น: ชี้แล้วขยับ (ค่าเริ่ม) · ขยับตลอด · ขยับครั้งเดียวตอนโผล่ */
-export type IconPlay = "hover" | "loop" | "once";
+export type IconPlay = "hover" | "loop" | "once" | "hoverloop";   // hoverloop = วนตลอดที่ชี้ค้าง หยุดเมื่อเอาเมาส์ออก
 
 /** ชิ้นส่วน 1 เส้น: ท่า (คลาส CSS ia-<c>) + จุดหมุน "x y" ในกรอบ 24×24 (ไม่ใส่ = กลางชิ้น) */
 export type AnimPart = { c: string; o?: string };
