@@ -16,7 +16,7 @@ import { useT } from "@/components/i18n";
 import { useAuth } from "@/components/auth";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { RECENT_KEYS, useRecentPicks } from "@/lib/recent-picks";
-import { M3D_CATEGORIES, M3D_UPLOAD, type M3dCategory, type Model3d } from "@/lib/models3d";
+import { M3D_ACCEPT, M3D_CATEGORIES, M3D_UPLOAD, type M3dCategory, type Model3d } from "@/lib/models3d";
 import { invalidateModels3d, loadModels3d, useSignedRefs } from "./shared";
 import { ModelCard } from "./card";
 
@@ -64,7 +64,7 @@ export function ModelPicker({ open, onClose, onPick, title, defaultCategory = ""
           <input value={q} onChange={(e) => setQ(e.target.value)} autoFocus={!mobile} placeholder={t("ค้นชื่อโมเดล", "Search models")} className="h-9 w-full rounded-lg border border-slate-200 pl-8 pr-2 text-sm" />
         </div>
         {can(M3D_UPLOAD) && <button type="button" onClick={() => input.current?.click()} className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg border border-indigo-200 px-3 text-sm text-indigo-700 hover:bg-indigo-50"><Icon name="upload" />{t("อัปโหลดใหม่", "Upload new")}</button>}
-        <input ref={input} type="file" multiple accept=".glb,model/gltf-binary" className="hidden" onChange={(e) => { const f = [...(e.target.files ?? [])]; if (f.length) setFiles(f); e.target.value = ""; }} />
+        <input ref={input} type="file" multiple accept={M3D_ACCEPT} className="hidden" onChange={(e) => { const f = [...(e.target.files ?? [])]; if (f.length) setFiles(f); e.target.value = ""; }} />
       </div>
       <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1">
         {[{ key: "" as const, th: "ทั้งหมด", en: "All", icon: "cube" }, ...M3D_CATEGORIES].map((c) => (

@@ -13,7 +13,7 @@ import { SaveButton } from "@/components/save-button";
 import { UploadProgress, type UploadProgressState } from "@/components/upload-progress";
 import { uploadFileByRule } from "@/lib/file-upload";
 import { M3D_CATEGORIES, M3D_MAX_MB, M3D_SOURCE_MAX_MB, M3D_STORAGE, M3D_TEX_MAX, fmtBytes, guessCategory, prettyName, sizeToCm, type M3dCategory, type Model3d } from "@/lib/models3d";
-import { makeThumbnailer, pieceToGlb, readModelFile, type ModelFileInfo } from "@/lib/model3d-split";
+import { isModelFile, isSideFile, makeThumbnailer, pieceToGlb, readModelFile, type ModelFileInfo } from "@/lib/model3d-split";
 import { m3dCall } from "./shared";
 import { ModelViewer } from "./model-viewer";
 import type { Three } from "@/lib/three-loader";
@@ -22,8 +22,6 @@ type Out = { bytes: Uint8Array; tris: number; thumb: Blob | null; thumbUrl: stri
 type Row = { key: string; name: string; name_en: string; category: M3dCategory; include: boolean; cm: { w: number; d: number; h: number }; object: Three; out?: Out; err?: string };
 type Entry = { id: string; file: File; status: "reading" | "ready" | "error"; error?: string; info?: ModelFileInfo; rows: Row[]; merge: boolean; merged?: Row; open: boolean };
 
-const ACCEPT = ".glb,model/gltf-binary";
-const okType = (f: File) => /\.glb$/i.test(f.name);
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9ก-๙]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "model";
 
 export function ModelUploadModal({ files, onClose, onSaved }: { files: File[]; onClose: () => void; onSaved: (m: Model3d[]) => void }) {
@@ -38,16 +36,18 @@ export function ModelUploadModal({ files, onClose, onSaved }: { files: File[]; o
 
   // อ่านไฟล์ทีละไฟล์ (ไม่อ่านพร้อมกัน กันเครื่องอืด)
   useEffect(() => {
-    const list: Entry[] = files.map((file, i) => ({ id: `f${i}-${file.name}`, file, status: "reading", rows: [], merge: false, open: true }));
+    // ไฟล์ประกอบ (.bin .mtl รูป) ไม่ใช่โมเดล — ส่งให้ทุกไฟล์โมเดลใช้หาของที่อ้างถึง
+    const side = files.filter((f) => !isModelFile(f) && isSideFile(f));
+    const list: Entry[] = files.filter((f) => isModelFile(f) || !isSideFile(f)).map((file, i) => ({ id: `f${i}-${file.name}`, file, status: "reading", rows: [], merge: false, open: true }));
     setEntries(list);
     let alive = true;
     void (async () => {
       for (const e of list) {
         if (!alive) return;
-        if (!okType(e.file)) { patch(e.id, (x) => ({ ...x, status: "error", error: t("รับเฉพาะไฟล์ .glb ตอนนี้ — ไฟล์ .obj / .fbx / .gltf จะแปลงให้ในรอบถัดไป (ระหว่างนี้ export เป็น .glb ก่อน)", "Only .glb for now — .obj / .fbx / .gltf conversion comes next round (export as .glb meanwhile)") })); continue; }
+        if (!isModelFile(e.file)) { patch(e.id, (x) => ({ ...x, status: "error", error: /.fbx$/i.test(e.file.name) ? t("ไฟล์ .fbx ยังไม่รับ — export เป็น .glb / .obj ก่อน", "FBX is not supported yet — export to .glb / .obj first") : t("รับไฟล์ .glb / .gltf / .obj", "Accepted: .glb / .gltf / .obj") })); continue; }
         if (e.file.size > M3D_SOURCE_MAX_MB * 1024 * 1024) { patch(e.id, (x) => ({ ...x, status: "error", error: t(`ไฟล์ใหญ่เกิน ${M3D_SOURCE_MAX_MB} MB`, `File is over ${M3D_SOURCE_MAX_MB} MB`) })); continue; }
         try {
-          const info = await readModelFile(e.file);
+          const info = await readModelFile(e.file, side);
           thumbRef.current ??= makeThumbnailer(info.T);
           const rows: Row[] = [];
           for (const p of info.pieces) {
@@ -58,7 +58,7 @@ export function ModelUploadModal({ files, onClose, onSaved }: { files: File[]; o
           }
           if (!alive) return;
           patch(e.id, (x) => ({ ...x, status: "ready", info, rows }));
-        } catch { patch(e.id, (x) => ({ ...x, status: "error", error: t("อ่านไฟล์นี้ไม่ได้ — ไฟล์อาจเสียหรือไม่ใช่ .glb", "Could not read this file — it may be damaged or not a .glb") })); }
+        } catch { patch(e.id, (x) => ({ ...x, status: "error", error: t("อ่านไฟล์นี้ไม่ได้ — ไฟล์อาจเสีย หรือไฟล์ประกอบ (.bin) ไม่ได้ลากมาด้วย", "Could not read this file — it may be damaged, or its .bin was not dropped with it") })); }
       }
     })();
     return () => { alive = false; };
@@ -108,7 +108,7 @@ export function ModelUploadModal({ files, onClose, onSaved }: { files: File[]; o
           thumb_ref = await uploadFileByRule({ category: M3D_STORAGE, r2Folder: M3D_STORAGE, file: new File([r.out!.thumb], `${base}.${ext}`, { type: r.out!.thumb.type }) }).catch(() => null);
         }
         rows.push({
-          name, name_en: r.name_en.trim() || null, category: r.category, model_ref, thumb_ref, model_name: base, ...r.cm,
+          name, name_en: r.name_en.trim() || null, category: r.category, wind: r.category === "plant", model_ref, thumb_ref, model_name: base, ...r.cm,
           size_bytes: r.out!.bytes.byteLength, tris: r.out!.tris, source_file: e.file.name,
           ...(sets.has(e.id) ? { set_id: sets.get(e.id), set_label: prettyName(e.file.name, "set") } : {}),
         });
@@ -170,6 +170,7 @@ function EntryCard({ e, onToggleOpen, onMerge, onRow, onPeek }: { e: Entry; onTo
           <div className="mt-0.5 text-xs leading-relaxed text-slate-600">
             {n > 1 && !e.merge ? t(`พบ ${n} ชิ้น → แยกเป็น ${n} โมเดล`, `Found ${n} pieces → ${n} models`) : e.merge ? t(`รวม ${n} ชิ้นเป็นชุดเดียว`, `${n} pieces combined into one`) : t("1 โมเดล", "1 model")}
             {e.info && e.info.bigTextures > 0 && <> · {t(`ย่อรูปพื้นผิว ${e.info.bigTextures} รูป ${e.info.maxTexture}→${M3D_TEX_MAX}`, `shrunk ${e.info.bigTextures} texture(s) ${e.info.maxTexture}→${M3D_TEX_MAX}`)}</>}
+            {e.info && e.info.missing.length > 0 && <div className="text-amber-700">{t(`ไม่พบไฟล์ประกอบ: ${e.info.missing.slice(0, 4).join(", ")} — ลากมาพร้อมไฟล์โมเดล (ไม่งั้นบางส่วนจะไม่มีสี/ลาย)`, `Missing files: ${e.info.missing.slice(0, 4).join(", ")} — drop them together with the model (otherwise some colours/textures are lost)`)}</div>}
             {total > 0 && <> · {t(`เหลือ ${fmtBytes(total)}`, `now ${fmtBytes(total)}`)}</>}
             {!e.merge && <> · {t("หมวดที่เดา", "guessed")}: {[...cats].map(([k, c]) => { const d = M3D_CATEGORIES.find((x) => x.key === k)!; return `${t(d.th, d.en)} ${c}`; }).join(", ")}</>}
           </div>
@@ -204,4 +205,3 @@ function EntryCard({ e, onToggleOpen, onMerge, onRow, onPeek }: { e: Entry; onTo
   );
 }
 
-export const MODEL_ACCEPT = ACCEPT;

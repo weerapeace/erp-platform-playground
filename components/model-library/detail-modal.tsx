@@ -17,8 +17,8 @@ import type { Three } from "@/lib/three-loader";
 import { ModelViewer } from "./model-viewer";
 import { m3dCall, useSignedRefs } from "./shared";
 
-type Form = { name: string; name_en: string; category: M3dCategory; w: number; d: number; h: number; price: number };
-const formOf = (m: Model3d): Form => ({ name: m.name, name_en: m.name_en ?? "", category: m.category, w: Number(m.w), d: Number(m.d), h: Number(m.h), price: Number(m.price ?? 0) });
+type Form = { name: string; name_en: string; category: M3dCategory; w: number; d: number; h: number; price: number; wind: boolean };
+const formOf = (m: Model3d): Form => ({ name: m.name, name_en: m.name_en ?? "", category: m.category, w: Number(m.w), d: Number(m.d), h: Number(m.h), price: Number(m.price ?? 0), wind: !!m.wind });
 
 export function ModelDetailModal({ model, canPrice, onClose, onChanged }: { model: Model3d; canPrice: boolean; onClose: () => void; onChanged: (m: Model3d | null, opts?: { removed?: boolean; restored?: boolean }) => void }) {
   const t = useT();
@@ -49,14 +49,14 @@ export function ModelDetailModal({ model, canPrice, onClose, onChanged }: { mode
 
   const save = async () => {
     if (!f.name.trim()) { toast.error(t("ตั้งชื่อโมเดลก่อน", "Name the model first")); return; }
-    const body: Record<string, unknown> = { name: f.name, name_en: f.name_en, category: f.category, w: f.w, d: f.d, h: f.h };
+    const body: Record<string, unknown> = { name: f.name, name_en: f.name_en, category: f.category, w: f.w, d: f.d, h: f.h, wind: f.wind };
     if (priceEdit) body.price = f.price;
     const before = model;
     const r = await m3dCall<Model3d>(`/api/models3d/${model.id}`, "PATCH", body);
     if (r.error || !r.data) { toast.error(r.error ?? t("บันทึกไม่ได้", "Could not save")); return; }
     onChanged({ ...model, ...r.data, uses });
     toast.undo(t("บันทึกแล้ว", "Saved"), async () => {
-      const back = await m3dCall<Model3d>(`/api/models3d/${model.id}`, "PATCH", { name: before.name, name_en: before.name_en ?? "", category: before.category, w: before.w, d: before.d, h: before.h, ...(priceEdit ? { price: before.price ?? 0 } : {}) });
+      const back = await m3dCall<Model3d>(`/api/models3d/${model.id}`, "PATCH", { name: before.name, name_en: before.name_en ?? "", category: before.category, w: before.w, d: before.d, h: before.h, wind: !!before.wind, ...(priceEdit ? { price: before.price ?? 0 } : {}) });
       if (back.data) onChanged({ ...before, ...back.data, uses });
     });
   };
@@ -95,7 +95,7 @@ export function ModelDetailModal({ model, canPrice, onClose, onChanged }: { mode
       }>
       <div className="grid gap-4 md:grid-cols-[1.2fr_1fr]">
         <div>
-          <ModelViewer url={urls[model.model_ref]} height={320} onLoaded={(o, T) => void onLoaded(o, T)} />
+          <ModelViewer url={urls[model.model_ref]} height={320} wind={f.wind} onLoaded={(o, T) => void onLoaded(o, T)} />
           <div className="mt-1 text-[11px] text-slate-500">{t("ลากเพื่อหมุน · ลูกกลิ้ง/บีบเพื่อซูม", "Drag to rotate · scroll/pinch to zoom")}</div>
           <div className="mt-3 rounded-lg border border-slate-200 p-2.5">
             <div className="text-sm font-semibold">{t(`ใช้อยู่ ${uses.length} ที่`, `Used in ${uses.length} place(s)`)}</div>
@@ -114,6 +114,10 @@ export function ModelDetailModal({ model, canPrice, onClose, onChanged }: { mode
           ))}</div>
           <div className="pt-1 text-xs font-medium text-slate-600">{t("ขนาดจริง (ตั้งครั้งเดียว ใช้ได้ทุกหน้า 3D)", "Real size (set once, used on every 3D page)")}</div>
           <div className="grid grid-cols-3 gap-2">{num("w", t("กว้าง", "Width"), t("ซม.", "cm"))}{num("d", t("ลึก", "Depth"), t("ซม.", "cm"))}{num("h", t("สูง", "Height"), t("ซม.", "cm"))}</div>
+          <label className="flex items-start gap-2 rounded-lg border border-slate-200 p-2 text-xs text-slate-600">
+            <input type="checkbox" className="mt-0.5" checked={f.wind} disabled={!canEdit || trashed} onChange={(e) => setF((p) => ({ ...p, wind: e.target.checked }))} />
+            <span><span className="font-medium text-slate-700">{t("ลมพัด (ยอดไหวเบา ๆ)", "Wind sway (top moves gently)")}</span><br />{t("เหมาะกับต้นไม้/พืช · ใช้ทุกหน้า 3D · ปิดเองบนมือถือและเมื่อซ่อนหน้า", "For trees/plants · used on every 3D page · off on phones and when the page is hidden")}</span>
+          </label>
           {canPrice && <div className="grid grid-cols-2 gap-2">{priceEdit ? num("price", t("ราคาประมาณ", "Est. price"), "฿") : <div className="text-xs text-slate-500">{t("ราคาประมาณ", "Est. price")} <b className="text-slate-800">฿{Number(model.price ?? 0).toLocaleString()}</b></div>}</div>}
           <dl className="grid grid-cols-2 gap-x-3 gap-y-1 rounded-lg bg-slate-50 p-2.5 text-xs">
             <dt className="text-slate-500">{t("ขนาดไฟล์", "File size")}</dt><dd>{fmtBytes(model.size_bytes) || "—"}</dd>

@@ -6,9 +6,12 @@
 import { useEffect, useRef, useState } from "react";
 import { loadGltfLoader, type Three } from "@/lib/three-loader";
 import { useT } from "@/components/i18n";
+import { applyWind, setWindClock } from "@/lib/model-wind";
 
-export function ModelViewer({ object, url, height = 260, onLoaded, className = "" }: {
+export function ModelViewer({ object, url, height = 260, onLoaded, className = "", wind = false }: {
   object?: Three; url?: string | null; height?: number; className?: string;
+  /** ดูตัวอย่างลมพัด (ต้นไม้/พืช) — ปิดเองบนมือถือ/โหมดลดการเคลื่อนไหว */
+  wind?: boolean;
   /** โหลดเสร็จ (ส่งชิ้นที่อ่านได้ + three) — ใช้สร้างรูปตัวอย่างให้โมเดลเก่าที่ยังไม่มีรูป */
   onLoaded?: (obj: Three, T: Three) => void;
 }) {
@@ -37,6 +40,7 @@ export function ModelViewer({ object, url, height = 260, onLoaded, className = "
         const sun = new T.DirectionalLight(0xffffff, 0.85); sun.position.set(3, 5, 4); scene.add(sun);
         obj.updateMatrixWorld(true);
         const clone = obj.clone(); clone.matrixAutoUpdate = false; clone.matrix.copy(obj.matrixWorld);
+        const windOn = wind && applyWind(clone);
         const spin = new T.Group(), inner = new T.Group(); inner.add(clone); spin.add(inner); scene.add(spin);
         inner.updateMatrixWorld(true);
         const box = new T.Box3().setFromObject(inner), c = new T.Vector3(); box.getCenter(c);
@@ -62,6 +66,7 @@ export function ModelViewer({ object, url, height = 260, onLoaded, className = "
           raf = requestAnimationFrame(loop);
           if (!visible || document.hidden) return;
           if (auto) yaw += 0.004;
+          if (windOn) setWindClock(performance.now() / 1000);
           place(); renderer.render(scene, cam);
         };
         loop();
@@ -71,7 +76,7 @@ export function ModelViewer({ object, url, height = 260, onLoaded, className = "
       } catch { if (alive) setState("error"); }
     })();
     return () => { alive = false; cleanup(); };
-  }, [object, url, height]);
+  }, [object, url, height, wind]);
   return (
     <div ref={host} className={`relative overflow-hidden rounded-lg bg-gradient-to-b from-slate-50 to-slate-100 ${className}`} style={{ height }}>
       {state !== "ok" && <div className="absolute inset-0 grid place-items-center text-xs text-slate-400">{state === "loading" ? t("กำลังโหลดโมเดล…", "Loading model…") : t("เปิดโมเดลไม่ได้", "Could not open the model")}</div>}

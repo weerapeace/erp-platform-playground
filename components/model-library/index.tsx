@@ -10,7 +10,7 @@ import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import { useAuth } from "@/components/auth";
 import { EmptyState } from "@/components/state-views";
-import { M3D_CATEGORIES, M3D_UPLOAD, M3D_VIEW, type M3dCategory, type Model3d } from "@/lib/models3d";
+import { M3D_ACCEPT, M3D_CATEGORIES, M3D_UPLOAD, M3D_VIEW, type M3dCategory, type Model3d } from "@/lib/models3d";
 import { invalidateModels3d, m3dCall, useSignedRefs } from "./shared";
 import { ModelCard } from "./card";
 
@@ -69,7 +69,7 @@ export function ModelLibraryView() {
         </div>
         <button type="button" onClick={() => { setTrash((v) => !v); setOpenId(null); }} aria-pressed={trash} className={`inline-flex h-9 items-center gap-1 rounded-lg border px-3 text-sm ${trash ? "border-rose-200 bg-rose-50 text-rose-700" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}><Icon name="trash" />{trash ? t("ออกจากถังขยะ", "Leave trash") : t("ถังขยะ", "Trash")}</button>
         {canUp && !trash && <button type="button" onClick={() => input.current?.click()} className="inline-flex h-9 items-center gap-1 rounded-lg bg-indigo-600 px-3 text-sm font-medium text-white hover:bg-indigo-700"><Icon name="upload" />{t("อัปโหลดโมเดล", "Upload models")}</button>}
-        <input ref={input} type="file" multiple accept=".glb,model/gltf-binary" className="hidden" onChange={(e) => takeFiles(e.target.files)} />
+        <input ref={input} type="file" multiple accept={M3D_ACCEPT} className="hidden" onChange={(e) => takeFiles(e.target.files)} />
       </div>
 
       <div className="-mx-1 mb-3 flex gap-1.5 overflow-x-auto px-1 pb-1">
@@ -86,14 +86,14 @@ export function ModelLibraryView() {
 
       {canUp && !trash && (
         <button type="button" onClick={() => input.current?.click()} className="mb-3 flex w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50/60 px-3 py-4 text-sm text-slate-600 hover:border-indigo-300 hover:bg-indigo-50/40">
-          <Icon name="upload" />{t("ลากไฟล์ .glb มาวางที่นี่ (หลายไฟล์ได้) — ไฟล์ชุดหลายชิ้นแยกเป็นทีละโมเดลให้ + ย่อรูปพื้นผิวเหลือ 1k", "Drop .glb files here (many at once) — multi-piece files are split into separate models, textures shrunk to 1k")}
+          <Icon name="upload" />{t("ลากไฟล์ .glb / .gltf / .obj มาวางที่นี่ (หลายไฟล์ได้ · ไฟล์ประกอบ .bin .mtl รูป ลากมาพร้อมกัน) — ไฟล์ชุดหลายชิ้นแยกเป็นทีละโมเดลให้ + ย่อรูปพื้นผิวเหลือ 1k", "Drop .glb / .gltf / .obj files here (many at once, with their .bin / .mtl / images) — multi-piece files are split into separate models, textures shrunk to 1k")}
         </button>
       )}
 
       {err ? <EmptyState icon={<Icon name="alert-triangle" />} tone="danger" title={t("โหลดคลังโมเดลไม่ได้", "Could not load the library")} hint={err} action={{ label: t("ลองใหม่", "Retry"), onClick: () => void load() }} />
         : rows === null ? <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">{Array.from({ length: 10 }, (_, i) => <div key={i} className="h-48 animate-pulse rounded-xl bg-slate-100" />)}</div>
         : !shown.length ? <EmptyState icon={<Icon name="cube" />} title={trash ? t("ถังขยะว่าง", "Trash is empty") : rows.length ? t("ไม่พบโมเดลที่ตรงกับคำค้น/หมวดนี้", "No models match") : t("ยังไม่มีโมเดลในคลัง", "No models yet")}
-            hint={!trash && !rows.length && canUp ? t("กด \"อัปโหลดโมเดล\" หรือลากไฟล์ .glb มาวาง", "Press \"Upload models\" or drop .glb files") : undefined}
+            hint={!trash && !rows.length && canUp ? t("กด \"อัปโหลดโมเดล\" หรือลากไฟล์ .glb / .gltf / .obj มาวาง", "Press \"Upload models\" or drop .glb / .gltf / .obj files") : undefined}
             onClearFilters={q || cat ? () => { setQ(""); setCat(""); } : undefined} />
         : (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">

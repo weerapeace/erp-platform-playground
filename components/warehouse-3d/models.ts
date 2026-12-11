@@ -98,6 +98,8 @@ type Opts = {
   peekFloor?: string | null;
   /** โมเดล .glb ที่วางในผัง: ไฟล์ (ref) → ลิงก์ที่เซ็นแล้ว · ไม่มี/ยังไม่ได้ = กล่องตัวแทน (ไม่มีสิทธิ์แอปจัดร้าน = เห็นแค่กล่อง) */
   modelUrls?: Record<string, string | null | undefined>;
+  /** โมเดลที่ติ๊ก "ลมพัด" ในคลังโมเดลกลาง (ref → true) */
+  windRefs?: Record<string, boolean>;
   /** โชว์มุมมองกล้องวงจรปิดบนพื้น (ข้อเสนอ 6 · รอบ 4) — กล้องที่เลือกอยู่โชว์เสมอ */
   camCones?: boolean;
   /** เครื่องมือทาสีผนัง: ทุกด้านผนังกดได้ (wf:…) */
@@ -812,7 +814,7 @@ function drawItem(it: WhFloorItem, o: Opts, out: StageBox[], labels: StageLabel[
     case "model": {
       const url = it.ref ? o.modelUrls?.[it.ref] : null;
       if (url && meshes) {
-        meshes.push({ url, x: it.pos_x, y: it.pos_y, z: z0, w: it.width, d: it.depth, h: H, rot: it.rot, dragId });
+        meshes.push({ url, x: it.pos_x, y: it.pos_y, z: z0, w: it.width, d: it.depth, h: H, rot: it.rot, dragId, wind: !!(it.ref && o.windRefs?.[it.ref]) });
         add(0, 0, 0, W0, D0, H, c, { opacity: 0 });   // ตัวกดโดน (มองไม่เห็น)
       } else {
         add(0, 0, 0, W0, D0, H, c, { opacity: 0.35, edges: true });   // ตัวแทนระหว่างโหลด / ไม่มีสิทธิ์ดูไฟล์

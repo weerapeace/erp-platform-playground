@@ -14,6 +14,7 @@
  *   resize = จุดจับยืด/หด (ลากตัวชิ้นไม่ขยับ) · measure = ลากวัดระยะบนพื้น · wall = ลากวาดผนังภายใน (onDrawWall)
  */
 import { loadGltfLoader, type Three } from "@/lib/three-loader";
+import { applyWind, windTicker } from "@/lib/model-wind";
 
 export type StageBox = {
   x: number; y: number; z: number; w: number; d: number; h: number;
@@ -82,7 +83,7 @@ export type StageModel = {
 };
 export type StageQuality = "low" | "mid" | "high";
 /** โมเดล .glb (คลังโมเดลของแอปจัดร้าน · 2026-12-10) — ยืดให้พอดีกรอบ x,y,z,w,d,h แล้วหมุนตาม rot · โหลดเฉพาะตอนมีชิ้นนี้ในภาพ (ไฟล์ละครั้ง) */
-export type StageMesh = { url: string; x: number; y: number; z: number; w: number; d: number; h: number; rot: number; dragId?: string };
+export type StageMesh = { url: string; x: number; y: number; z: number; w: number; d: number; h: number; rot: number; dragId?: string; /** ลมพัด (ต้นไม้/พืชในคลังโมเดลกลาง) */ wind?: boolean };
 export type StageLighting = {
   lamps: { x: number; y: number; z: number; lumen: number; color?: string; angle?: number }[];
   windows: { x: number; y: number; z0: number; z1: number; w: number; nx: number; ny: number }[];
@@ -271,11 +272,14 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
       holder.rotation.y = -m.rot * Math.PI / 2;
       holder.position.copy(W(m.x + m.w / 2, m.y + m.d / 2, m.z));
       groupFor(m.dragId).add(holder);
+      // ลมพัด: แก้วัสดุของโมเดลนี้ (ใช้ร่วมกับทุกตัวที่โคลนจากไฟล์เดียวกัน) + เริ่มตัวจับเวลาของฉากนี้
+      if (m.wind && applyWind(inner) && !stopWind) stopWind = windTicker(render, { el: host });
       render();
     });
   }
+  let stopWind: (() => void) | null = null;
   function clearGroup(g: Three) { for (const c of [...g.children]) { g.remove(c); disposeObj(c); } }
-  function clear() { clearGroup(root); groups.clear(); pickables.length = 0; labelSprites.length = 0; fades.length = 0; clearOverlay(); clearMeasure(); }
+  function clear() { stopWind?.(); stopWind = null; clearGroup(root); groups.clear(); pickables.length = 0; labelSprites.length = 0; fades.length = 0; clearOverlay(); clearMeasure(); }
   function updateFades() {
     if (!fades.length) return;
     const c = persp.position;

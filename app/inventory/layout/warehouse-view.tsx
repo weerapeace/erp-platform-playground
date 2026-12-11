@@ -464,11 +464,24 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   // โมเดล .glb ที่วางในผัง (คลังโมเดลของแอปจัดร้าน) → ลิงก์ไฟล์ · ไม่มีสิทธิ์ไฟล์หมวดนี้ = null (เห็นกล่องตัวแทน)
   const modelRefs = useMemo(() => (data?.items ?? []).filter((x) => x.kind === "model" && x.ref && (!floor || x.floor_id === floor.id)).map((x) => x.ref as string), [data?.items, floor]);
   const modelUrls = useFileRefUrls(modelRefs);
-  const modelUrlsKey = JSON.stringify(modelUrls);
+  // ลมพัด: ดูจากคลังโมเดลกลางว่าโมเดลไหนติ๊ก "ลมพัด" (โหลดรายการเฉพาะชั้นที่มีโมเดล · จำ 1 นาที)
+  const [windRefs, setWindRefs] = useState<Record<string, boolean>>({});
+  const hasModels = modelRefs.length > 0;
+  useEffect(() => {
+    if (!hasModels) return;
+    let alive = true;
+    void import("@/components/model-library/shared").then((m) => m.loadModels3d()).then((rows) => {
+      if (!alive || !rows) return;
+      const w: Record<string, boolean> = {}; for (const r of rows) if (r.wind) w[r.model_ref] = true;
+      setWindRefs((p) => (JSON.stringify(p) === JSON.stringify(w) ? p : w));
+    });
+    return () => { alive = false; };
+  }, [hasModels]);
+  const modelUrlsKey = JSON.stringify(modelUrls) + JSON.stringify(windRefs);
   const model = useMemo(() => {
     if (!data || !site) return null;
     const t = pickTree(data);
-    const o = { modelUrls, camCones, paintWalls: editable && tool === "wallpaint" && nav.level === "floor", editable, stockZones: data.stockZones, zoneColors: data.zoneColors ?? {}, zoneFilter, selected: sel, multi, snap: snapStep, minAisle: MIN_AISLE, mobileGap, boxes: data.boxes ?? [], binItems: data.binItems ?? [], hits: [...searchHits, ...(paintFocus && floor ? data.zones.filter((z) => z.floor_id === floor.id && z.kind === "paint" && `${z.label}|${paintZoneColor(z, data.stockZones, data.zoneColors ?? {})}` === paintFocus).map((z) => z.id) : [])], fullWalls, erasing: editable && tool === "erase", hidePaint, lit: lightActive ? { off: offZones } : null, countTint: nav.level === "floor" && countTint ? { bins: countTint.bins, pendingOnly: countTint.pendingOnly } : null };
+    const o = { modelUrls, windRefs, camCones, paintWalls: editable && tool === "wallpaint" && nav.level === "floor", editable, stockZones: data.stockZones, zoneColors: data.zoneColors ?? {}, zoneFilter, selected: sel, multi, snap: snapStep, minAisle: MIN_AISLE, mobileGap, boxes: data.boxes ?? [], binItems: data.binItems ?? [], hits: [...searchHits, ...(paintFocus && floor ? data.zones.filter((z) => z.floor_id === floor.id && z.kind === "paint" && `${z.label}|${paintZoneColor(z, data.stockZones, data.zoneColors ?? {})}` === paintFocus).map((z) => z.id) : [])], fullWalls, erasing: editable && tool === "erase", hidePaint, lit: lightActive ? { off: offZones } : null, countTint: nav.level === "floor" && countTint ? { bins: countTint.bins, pendingOnly: countTint.pendingOnly } : null };
     if (nav.level === "floor" && floor && preview && preview.floor_id === floor.id) {
       // พรีวิวเวอร์ชัน: วาดผังในเวอร์ชันนั้น · กรอบส้ม = จะเปลี่ยน/ได้คืน · แผ่นแดง = จะหายไป (ข้อเสนอ 2)
       const cur = floorSnapshot(t, floor.id), ver = preview.snapshot;

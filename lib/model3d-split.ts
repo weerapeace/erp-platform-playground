@@ -8,9 +8,10 @@
 import { loadGltfLoader, type Three } from "@/lib/three-loader";
 import { writeGlb, type GlbImage, type GlbMaterial, type GlbMesh } from "@/lib/glb-writer";
 import { M3D_TEX_MAX } from "@/lib/models3d";
+import { baseName, parseMtl, parseObj, type ObjMaterial } from "@/lib/obj-reader";
 
 export type ModelPiece = { key: string; rawName: string; object: Three; size: { x: number; y: number; z: number }; tris: number };
-export type ModelFileInfo = { T: Three; pieces: ModelPiece[]; root: Three; bigTextures: number; maxTexture: number; textures: number };
+export type ModelFileInfo = { T: Three; pieces: ModelPiece[]; root: Three; bigTextures: number; maxTexture: number; textures: number; /** ไฟล์ประกอบที่ไฟล์อ้างถึงแต่ไม่ได้ลากมาด้วย (.bin / .mtl / รูป) */ missing: string[] };
 
 const hasMesh = (o: Three) => { let f = false; o.traverse((c: Three) => { if (c.isMesh) f = true; }); return f; };
 function trisOf(o: Three) {
@@ -28,11 +29,94 @@ export function splitTargets(scene: Three): Three[] {
 }
 
 /** อ่านไฟล์ .glb จากเครื่อง → รายการชิ้น */
-export async function readModelFile(file: File): Promise<ModelFileInfo> {
+/** ไฟล์โมเดลที่อ่านได้ (ไฟล์อื่นที่ลากมาพร้อมกัน เช่น .bin / .mtl / รูป = ไฟล์ประกอบ) */
+export const MODEL_EXT_RE = /.(glb|gltf|obj)$/i;
+export const isModelFile = (f: File) => MODEL_EXT_RE.test(f.name);
+/** ไฟล์ประกอบที่รับ (คู่กับ .gltf / .obj) */
+export const isSideFile = (f: File) => /.(bin|mtl|png|jpe?g|webp|bmp|tga|ktx2?)$/i.test(f.name);
+
+/** ลิงก์ชั่วคราวของไฟล์ประกอบตามชื่อไฟล์ (ตัวพิมพ์เล็ก) — คืนฟังก์ชันปิดลิงก์ */
+function sideUrls(extra: File[]) {
+  const map = new Map<string, string>();
+  for (const f of extra) map.set(f.name.toLowerCase(), URL.createObjectURL(f));
+  return { get: (p: string) => map.get(baseName(p)) ?? null, done: () => map.forEach((u) => URL.revokeObjectURL(u)) };
+}
+
+async function readScene(T: Three, file: File, extra: File[]): Promise<{ scene: Three; missing: string[] }> {
+  const missing: string[] = [];
+  if (/.glb$/i.test(file.name)) {
+    const buf = await file.arrayBuffer();
+    const gltf = await new Promise<Three>((res, rej) => new T.GLTFLoader().parse(buf, "", res, rej));
+    return { scene: gltf.scene, missing };
+  }
+  const side = sideUrls(extra);
+  try {
+    if (/.gltf$/i.test(file.name)) {
+      const manager = new T.LoadingManager();
+      manager.setURLModifier((u: string) => {
+        if (/^(data|blob):/.test(u)) return u;
+        const hit = side.get(u); if (!hit) missing.push(baseName(u));
+        return hit ?? u;
+      });
+      const text = await file.text();
+      const gltf = await new Promise<Three>((res, rej) => new T.GLTFLoader(manager).parse(text, "", res, rej));
+      return { scene: gltf.scene, missing };
+    }
+    // .obj (+ .mtl + รูป)
+    const { objects, mtllibs } = parseObj(await file.text());
+    let mats: Record<string, ObjMaterial> = {};
+    for (const lib of mtllibs) {
+      const f = extra.find((x) => x.name.toLowerCase() === baseName(lib));
+      if (f) mats = { ...mats, ...parseMtl(await f.text()) }; else missing.push(baseName(lib));
+    }
+    const texLoader = new T.TextureLoader();
+    const texCache = new Map<string, Three>();
+    const tex = async (p: string | null, color: boolean) => {
+      if (!p) return null;
+      const u = side.get(p); if (!u) { missing.push(baseName(p)); return null; }
+      if (!texCache.has(u)) texCache.set(u, await new Promise<Three>((res) => texLoader.load(u, res, undefined, () => res(null))));
+      const t = texCache.get(u); if (t && color) t.encoding = T.sRGBEncoding;
+      return t;
+    };
+    const matCache = new Map<string, Three>();
+    const material = async (name: string) => {
+      if (matCache.has(name)) return matCache.get(name);
+      const m = mats[name];
+      const mm = new T.MeshStandardMaterial({ color: new T.Color().setRGB(...(m?.color ?? [0.8, 0.8, 0.8])), roughness: 0.8, metalness: 0 });
+      mm.name = name || "default";
+      if (m && m.opacity < 1) { mm.transparent = true; mm.opacity = m.opacity; }
+      const map = await tex(m?.map ?? null, true); if (map) { mm.map = map; mm.color.setRGB(1, 1, 1); }
+      const nm = await tex(m?.normalMap ?? null, false); if (nm) mm.normalMap = nm;
+      matCache.set(name, mm); return mm;
+    };
+    const scene = new T.Group();
+    for (const o of objects) {
+      const g = new T.BufferGeometry();
+      const cat = (arr: (Float32Array | null)[]) => { const o2 = new Float32Array(arr.reduce((n, x) => n + (x?.length ?? 0), 0)); let at = 0; for (const x of arr) if (x) { o2.set(x, at); at += x.length; } return o2; };
+      const allN = o.groups.every((x) => x.normals), allU = o.groups.every((x) => x.uvs);
+      const list: Three[] = [];
+      let start = 0;
+      for (let i = 0; i < o.groups.length; i++) {
+        const x = o.groups[i];
+        const n = x.positions.length / 3; g.addGroup(start, n, i); start += n;
+        list.push(await material(x.material));
+      }
+      g.setAttribute("position", new T.BufferAttribute(cat(o.groups.map((x) => x.positions)), 3));
+      if (allN) g.setAttribute("normal", new T.BufferAttribute(cat(o.groups.map((x) => x.normals)), 3)); else g.computeVertexNormals();
+      if (allU) g.setAttribute("uv", new T.BufferAttribute(cat(o.groups.map((x) => x.uvs)), 2));
+      const mesh = new T.Mesh(g, list.length === 1 ? list[0] : list);
+      mesh.name = o.name; scene.add(mesh);
+    }
+    return { scene, missing };
+  } finally {
+    // รอให้รูปโหลดเสร็จก่อนปิดลิงก์ (TextureLoader รอแล้วข้างบน · .gltf อ่านจบใน parse)
+    side.done();
+  }
+}
+
+export async function readModelFile(file: File, extra: File[] = []): Promise<ModelFileInfo> {
   const T = await loadGltfLoader();
-  const buf = await file.arrayBuffer();
-  const gltf = await new Promise<Three>((res, rej) => new T.GLTFLoader().parse(buf, "", res, rej));
-  const scene = gltf.scene;
+  const { scene, missing } = await readScene(T, file, extra);
   scene.updateMatrixWorld(true);
   const targets = splitTargets(scene);
   const texSeen = new Set<unknown>();
@@ -49,7 +133,7 @@ export async function readModelFile(file: File): Promise<ModelFileInfo> {
     const s = new T.Vector3(); new T.Box3().setFromObject(o).getSize(s);
     return { key: `p${i}`, rawName: o.name || `${file.name.replace(/\.[a-z0-9]+$/i, "")} ${i + 1}`, object: o, size: { x: s.x, y: s.y, z: s.z }, tris: trisOf(o) };
   });
-  return { T, pieces, root: targets.length > 1 ? targets[0].parent ?? scene : scene, bigTextures: big, maxTexture: maxT, textures: texSeen.size };
+  return { T, pieces, root: targets.length > 1 ? targets[0].parent ?? scene : scene, bigTextures: big, maxTexture: maxT, textures: texSeen.size, missing: [...new Set(missing)] };
 }
 
 function floats(attr: Three, size: number): Float32Array {
