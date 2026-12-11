@@ -6,6 +6,7 @@
  */
 import type { ReportEntityDef, ReportFieldDef, ReportTableColumnDef } from "@/lib/report-designer";
 import { defaultPrefs, renderDocTable } from "@/lib/doc-print-prefs";
+import { buildDsInfoHtml, dsPrintShow } from "@/lib/design-sheet-print";
 
 type F = [key: string, label: string, sample: string];
 
@@ -157,10 +158,11 @@ export const EXTRA_REPORT_ENTITY_DEFS: Record<string, ReportEntityDef> = {
     },
   },
   design_sheet: {
-    key: "design_sheet", label: "ใบสั่งตัวอย่าง (ใบงานออกแบบ)", fields: [...ds.fields, { key: "detail_html", label: "รายละเอียด (HTML)", group: "ใบงาน", sample: "" }, { key: "images_html", label: "รูปงานออกแบบ (HTML)", group: "ใบงาน", sample: "" }],
+    key: "design_sheet", label: "ใบสั่งตัวอย่าง (ใบงานออกแบบ)", fields: [...ds.fields, { key: "info_html", label: "ตารางข้อมูลงาน (HTML · ช่องตามที่ติ๊กในแผงพิมพ์)", group: "ใบงาน", sample: "" }, { key: "detail_html", label: "รายละเอียด (HTML)", group: "ใบงาน", sample: "" }, { key: "images_html", label: "รูปงานออกแบบ (HTML)", group: "ใบงาน", sample: "" }],
     tables: [{ key: "comments", label: "ความเห็น", itemLabel: "ความเห็น", columns: [col("idx", "ลำดับ", "1", "center", 8), col("date_th", "วันที่", "5 พ.ย. 2569", "center", 18), col("body", "ข้อความ", "ขอปรับสายให้ยาวขึ้น 5 ซม.", "left", 74)] }],
     sampleData: {
       ...ds.data, detail_html: "<p>ผ้าแคนวาส 12oz สีครีม · ซับในผ้าดิบ · สายยาว 60 ซม.</p>", images_html: "",
+      info_html: buildDsInfoHtml({ name: "กระเป๋าผ้าแคนวาส", brand_name: "Good Goods", order_date_th: "9 ก.ย. 2569", deadline_th: "17 ธ.ค. 2569", status_label: "กำลังทำตัวอย่าง", note: "" }, dsPrintShow(() => undefined)),
       comments: [{ idx: 1, date_th: "5 พ.ย. 2569", body: "ขอปรับสายให้ยาวขึ้น 5 ซม." }, { idx: 2, date_th: "6 พ.ย. 2569", body: "เปลี่ยนสีด้ายเป็นสีน้ำตาล" }], no_comments: false,
     },
   },
