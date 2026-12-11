@@ -95,8 +95,14 @@ export function BrandDrawer({ brand, navIds, onClose, onNavigate, onPatched, onD
     return () => { alive = false; };
   }, [id, sumKey]);
   const sum = summary && summary.key.split("|")[0] === id ? summary.data : undefined;   // ข้อมูลแบรนด์อื่น = ยังไม่โหลด
-  const openParents = () => brand && setEmbed({ url: `/master/parent-skus?flt=${brandFilterQs(brand.id)}`, title: `Parent SKU · ${t(brand.name, brand.name_en || brand.name)}` });
-  const openSkus = () => brand && setEmbed({ url: `/master/skus?flt=${brandFilterQs(brand.id)}`, title: `SKU · ${t(brand.name, brand.name_en || brand.name)}` });
+  // มีแท็กแบรนด์ = เปิด "เลือกดูตามแท็ก" ที่แท็กนั้นเลย (เจ้าของขอ 2026-12-11) · ยังไม่มีแท็ก = ตารางกรองตามแบรนด์
+  const tagId = sum && sum !== "error" ? sum.tag_id : null;
+  const openParents = () => brand && setEmbed({
+    url: tagId ? `/master/skus?tag=${encodeURIComponent(tagId)}&en=parent-skus` : `/master/parent-skus?flt=${brandFilterQs(brand.id)}`,
+    title: `Parent SKU · ${t(brand.name, brand.name_en || brand.name)}` });
+  const openSkus = () => brand && setEmbed({
+    url: tagId ? `/master/skus?tag=${encodeURIComponent(tagId)}&en=skus` : `/master/skus?flt=${brandFilterQs(brand.id)}`,
+    title: `SKU · ${t(brand.name, brand.name_en || brand.name)}` });
   const openPartner = (c: { id: string; name: string }) => setEmbed({ url: `/master/partners?open=${encodeURIComponent(c.id)}`, title: c.name });
 
   // ตัวเลขจากหน้าศูนย์แบรนด์ — เฉพาะแบรนด์เรา + มีสิทธิ์ดูร้าน · โหลดครั้งเดียวต่อแบรนด์

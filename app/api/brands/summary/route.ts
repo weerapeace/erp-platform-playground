@@ -31,6 +31,8 @@ export type BrandSummary = {
   skus: { all: number; active: number };
   customers: BrandSummaryCustomer[];
   can_see_sales: boolean;
+  /** แท็กชื่อเดียวกับแบรนด์ (product_families กลุ่ม Brands) — ลิ้นชักใช้เปิด "เลือกดูตามแท็ก" · null = ยังไม่มีแท็ก */
+  tag_id: string | null;
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -42,7 +44,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const admin = supabaseAdmin();
   const canSeeSales = await apiCan(request, "so.view");
 
-  const { data: brand, error: be } = await admin.from("brands").select("id, default_customer_id, default_customer_ids, sales_credit_term").eq("id", id).maybeSingle();
+  const { data: brand, error: be } = await admin.from("brands").select("id, name, default_customer_id, default_customer_ids, sales_credit_term").eq("id", id).maybeSingle();
   if (be) return NextResponse.json({ error: be.message }, { status: 500 });
   if (!brand) return NextResponse.json({ error: "ไม่พบแบรนด์" }, { status: 404 });
 
@@ -93,7 +95,18 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     });
   };
 
-  const [pa, pv, sa, sv, customers] = await Promise.all([countParents(false), countParents(true), countSkus(false), countSkus(true), loadCustomers()]);
-  const out: BrandSummary = { parents: { all: pa, active: pv }, skus: { all: sa, active: sv }, customers, can_see_sales: canSeeSales };
+  // แท็กแบรนด์ = แท็กชื่อตรงกับแบรนด์ (ไม่สนตัวพิมพ์) · เจอหลายตัว = เอาตัวที่อยู่กลุ่ม Brands ก่อน
+  const findTag = async (): Promise<string | null> => {
+    const nm = String((brand as { name?: string | null }).name ?? "").trim().toLowerCase();
+    if (!nm) return null;
+    const { data: fams } = await admin.from("product_families").select("id, name, group_id").eq("is_active", true);
+    const list = ((fams ?? []) as { id: string; name: string | null; group_id: string | null }[]).filter((f) => (f.name ?? "").trim().toLowerCase() === nm);
+    if (list.length <= 1) return list[0]?.id ?? null;
+    const { data: gs } = await admin.from("product_family_groups").select("id, name").in("id", list.map((f) => f.group_id).filter(Boolean) as string[]);
+    const brandGroups = new Set(((gs ?? []) as { id: string; name: string | null }[]).filter((g) => /brand|แบรนด์/i.test(g.name ?? "")).map((g) => g.id));
+    return (list.find((f) => f.group_id && brandGroups.has(f.group_id)) ?? list[0]).id;
+  };
+  const [pa, pv, sa, sv, customers, tagId] = await Promise.all([countParents(false), countParents(true), countSkus(false), countSkus(true), loadCustomers(), findTag()]);
+  const out: BrandSummary = { parents: { all: pa, active: pv }, skus: { all: sa, active: sv }, customers, can_see_sales: canSeeSales, tag_id: tagId };
   return NextResponse.json(out);
 }

@@ -124,6 +124,14 @@ type Crumb = { id: string; name: string; /** ชื่ออังกฤษ (ป
 const NAV_KEY = "sku-nav";
 type SkuNav = { gp: Crumb[]; tf: TagFilterValue; sp?: "all" | "recent" | "trash" | null; page?: number; en?: "skus" | "parent-skus" };
 function savedNav(): SkuNav | null { return readStep<SkuNav>(NAV_KEY); }
+/** ลิงก์ตรงเข้าแท็ก: ?tag=<id แท็ก>&en=skus|parent-skus (เช่น ลิ้นชักแบรนด์ กดสรุป Parent SKU / SKU) → เปิดที่แท็กนั้นเลย ทับสถานะที่จำไว้ */
+function urlTagNav(): SkuNav | null {
+  if (typeof window === "undefined") return null;
+  const sp = new URLSearchParams(window.location.search);
+  const tag = sp.get("tag");
+  if (!tag || !/^[0-9a-f-]{36}$/i.test(tag)) return null;
+  return { gp: [], tf: { tagIds: [tag], none: false }, sp: null, page: 0, en: sp.get("en") === "parent-skus" ? "parent-skus" : "skus" };
+}
 // อัปเดตสถานะในรายการประวัติปัจจุบัน (ไม่เพิ่มรายการใหม่) — ใช้ตอนเปลี่ยนหน้า/สลับชนิด
 function patchNav(p: Partial<SkuNav>): void { patchStep<SkuNav>(NAV_KEY, p, { gp: [], tf: EMPTY_FILTER }); }
 
@@ -211,7 +219,7 @@ export function SkuTagBrowser({ mode = "manage", onPickSku, onPick, entity: enti
   const t = useT();
   const toast = useToast();
   // สถานะการเดิน (กลุ่ม/แท็ก/หน้า/ชนิด) เก็บใน history.state → refresh แล้วอยู่ที่เดิม + ปุ่ม Back ย้อนได้
-  const nav0 = savedNav();
+  const nav0 = urlTagNav() ?? savedNav();
   // entityProp = บังคับชนิดจากผู้เรียก (เช่น ป๊อปเลือก Parent SKU) · ไม่ส่ง = ใช้ค่าที่เคยเลือกไว้
   const [entity, setEntity] = useState<"skus" | "parent-skus">(entityProp ?? nav0?.en ?? "skus");   // ดูตาม SKU หรือ Parent SKU (ของกลางตัวเดียว)
   useEffect(() => { if (entityProp && entityProp !== entity) setEntity(entityProp); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [entityProp]);
