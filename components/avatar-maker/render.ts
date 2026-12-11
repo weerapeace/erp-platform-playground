@@ -3,7 +3,7 @@
  * ลำดับชั้น: ตัวเปล่า(สีผิว+เสื้อใน) → ตา → คิ้ว → ปาก → ของบนหน้า → ชุด → ผม → ของบนหัว
  */
 import {
-  AVATAR_H, AVATAR_HAT_CLIP, AVATAR_W, avatarBrowColor, avatarHatColor, avatarLayerSrc, type AvatarConfig,
+  AVATAR_H, AVATAR_W, avatarBrowColor, avatarHatClips, avatarHatColor, avatarLayerSrc, type AvatarConfig, type AvatarExtraPart,
 } from "@/lib/avatar-parts";
 import { clipHairUnderHat, tintCloth, tintFlat, tintHair, tintSkin } from "@/lib/avatar-tint";
 
@@ -13,6 +13,7 @@ export function loadAvatarImage(src: string): Promise<HTMLImageElement> {
   if (!p) {
     p = new Promise((res, rej) => {
       const im = new Image();
+      im.crossOrigin = "anonymous";   // ชิ้นจากคลังอยู่ R2 (ส่งต่อไปโดเมนรูป) — ต้องอ่านกลับจาก canvas ได้
       im.onload = () => res(im);
       im.onerror = () => { cache.delete(src); rej(new Error(`load ${src}`)); };
       im.src = src;
@@ -37,8 +38,8 @@ function tinted(im: HTMLImageElement, fn: ((d: Uint8ClampedArray) => void) | nul
 }
 
 /** วาดตัวละครลง canvas ขนาด 362×620 (พื้นหลังโปร่งใส) */
-export async function drawAvatar(target: HTMLCanvasElement, c: AvatarConfig): Promise<void> {
-  const s = avatarLayerSrc(c);
+export async function drawAvatar(target: HTMLCanvasElement, c: AvatarConfig, extra: AvatarExtraPart[] = []): Promise<void> {
+  const s = avatarLayerSrc(c, extra);
   const ld = (v: string | null) => (v ? loadAvatarImage(v) : Promise.resolve(null));
   const [b, ey, bw, mo, fa, ou, ha, ht] = await Promise.all([
     ld(s.base), ld(s.eyes), ld(s.brows), ld(s.mouth), ld(s.facc), ld(s.outfit), ld(s.hair), ld(s.hat),
@@ -52,8 +53,9 @@ export async function drawAvatar(target: HTMLCanvasElement, c: AvatarConfig): Pr
   if (fa) out.x.drawImage(fa, 0, 0);
   if (ou) put(tinted(ou, (d) => tintCloth(d, c.oc)));
   let hd: ImageData | null = ha ? tinted(ha, (d) => tintHair(d, c.hc)) : null;
-  const td = ht ? tinted(ht, (d) => tintCloth(d, avatarHatColor(c))) : null;
-  if (hd && td && AVATAR_HAT_CLIP[c.hat]) clipHairUnderHat(hd.data, td.data);
+  const hatColor = avatarHatColor(c);
+  const td = ht ? tinted(ht, hatColor ? (d) => tintCloth(d, hatColor) : null) : null;
+  if (hd && td && avatarHatClips(c, extra)) clipHairUnderHat(hd.data, td.data);
   if (hd) put(hd);
   if (td) put(td);
   hd = null;
@@ -80,9 +82,9 @@ export async function tintedPartUrl(src: string, mode: "cloth" | "flat" | "hair"
 }
 
 /** รูปโปรไฟล์: ครอปครึ่งตัวสี่เหลี่ยมจัตุรัส พื้นสีพื้นหลัง → PNG Blob */
-export async function avatarProfileBlob(c: AvatarConfig, size = 512): Promise<Blob> {
+export async function avatarProfileBlob(c: AvatarConfig, size = 512, extra: AvatarExtraPart[] = []): Promise<Blob> {
   const full = document.createElement("canvas");
-  await drawAvatar(full, c);
+  await drawAvatar(full, c, extra);
   const sq = document.createElement("canvas"); sq.width = size; sq.height = size;
   const x = sq.getContext("2d")!;
   x.fillStyle = c.bg; x.fillRect(0, 0, size, size);

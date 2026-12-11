@@ -10,7 +10,9 @@ import { useT } from "@/components/i18n";
 import { apiFetch } from "@/lib/api";
 import { supabaseBrowser } from "@/lib/supabase-browser";
 import { AVATAR_DEFAULT, normalizeAvatar, type AvatarConfig } from "@/lib/avatar-parts";
+import Link from "next/link";
 import { AvatarMaker, AvatarView, avatarProfileBlob, avatarStageStyle } from "./index";
+import { useAvatarParts } from "./use-parts";
 
 type Stored = AvatarConfig & { use_as_photo?: boolean; prev_photo?: string | null };
 
@@ -31,17 +33,20 @@ export function AvatarProfileCard({ userId, displayName, currentPhoto, onPhotoCh
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const { extra, loading: partsLoading } = useAvatarParts();
 
   useEffect(() => {
+    if (partsLoading) return;
     let live = true;
     void supabaseBrowser.from("user_profiles").select("avatar_config").eq("id", userId).maybeSingle().then(({ data }) => {
       if (!live) return;
       const raw = (data as { avatar_config?: Stored | null } | null)?.avatar_config ?? null;
-      if (raw) { setSaved(raw); setCfg(normalizeAvatar(raw)); setAsPhoto(raw.use_as_photo !== false); }
+      if (raw) { setSaved(raw); setCfg(normalizeAvatar(raw, extra)); setAsPhoto(raw.use_as_photo !== false); }
       setLoaded(true);
     });
     return () => { live = false; };
-  }, [userId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId, partsLoading]);
 
   const patch = async (body: Record<string, unknown>) => {
     const res = await apiFetch("/api/admin/users", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ user_id: userId, ...body }) });
@@ -57,7 +62,7 @@ export function AvatarProfileCard({ userId, displayName, currentPhoto, onPhotoCh
       const prev = usingChibi ? saved?.prev_photo ?? null : currentPhoto;
       let photo: string | null = null;
       if (asPhoto) {
-        const blob = await avatarProfileBlob(cfg);
+        const blob = await avatarProfileBlob(cfg, 512, extra);
         const fd = new FormData();
         fd.append("file", new File([blob], "avatar-chibi.png", { type: "image/png" }));
         fd.append("folder", "avatars");
@@ -96,13 +101,14 @@ export function AvatarProfileCard({ userId, displayName, currentPhoto, onPhotoCh
     <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
       <div className="flex items-center gap-3">
         <div className="text-sm font-semibold text-slate-800 flex-1">{t("ตัวละครของฉัน", "My character")}</div>
+        <Link href="/profile/avatar-parts" className="text-xs text-blue-600 hover:underline">{t("คลังชิ้นส่วน", "Parts library")}</Link>
         {!open && <button type="button" className={btn} onClick={() => { setOpen(true); setMsg(null); }}>{saved ? t("แต่งตัวละคร", "Edit character") : t("สร้างตัวละคร", "Create character")}</button>}
       </div>
       {err && <div className="px-3 py-2 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">{err}</div>}
       {msg && <div className="px-3 py-2 bg-emerald-50 border border-emerald-200 rounded-lg text-sm text-emerald-700">{msg}</div>}
       {!open && saved && (
         <div className="flex items-center gap-4">
-          <div className="rounded-2xl p-1" style={avatarStageStyle(cfg.bg)}><AvatarView config={cfg} className="w-20" title={t("ตัวละครของฉัน", "My character")} /></div>
+          <div className="rounded-2xl p-1" style={avatarStageStyle(cfg.bg)}><AvatarView config={cfg} extra={extra} className="w-20" title={t("ตัวละครของฉัน", "My character")} /></div>
           <div className="text-xs text-slate-500 space-y-1.5">
             <div>{saved.use_as_photo ? t("ใช้เป็นรูปโปรไฟล์อยู่", "Used as your profile picture") : t("ยังไม่ได้ใช้เป็นรูปโปรไฟล์", "Not used as your profile picture")}</div>
             {saved.use_as_photo && <button type="button" onClick={restorePhoto} disabled={busy} className="text-blue-600 hover:underline disabled:opacity-50">{t("กลับไปใช้รูปเดิม", "Use my previous picture")}</button>}
@@ -112,12 +118,12 @@ export function AvatarProfileCard({ userId, displayName, currentPhoto, onPhotoCh
       {!open && !saved && <p className="text-xs text-slate-500">{t("แต่งตัวละครจิบิของคุณเอง แล้วใช้เป็นรูปโปรไฟล์ได้", "Dress up your own chibi character and use it as your profile picture")}</p>}
       {open && (
         <>
-          <AvatarMaker value={cfg} onChange={setCfg} initial={saved ? normalizeAvatar(saved) : AVATAR_DEFAULT} />
+          <AvatarMaker value={cfg} onChange={setCfg} extra={extra} initial={saved ? normalizeAvatar(saved, extra) : AVATAR_DEFAULT} />
           <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3">
             <label className="flex flex-1 items-center gap-2 text-sm text-slate-700">
               <input type="checkbox" checked={asPhoto} onChange={(e) => setAsPhoto(e.target.checked)} /> {t("ใช้เป็นรูปโปรไฟล์", "Use as profile picture")}
             </label>
-            <button type="button" className={btn} onClick={() => { setOpen(false); setCfg(saved ? normalizeAvatar(saved) : AVATAR_DEFAULT); }} disabled={busy}>{t("ยกเลิก", "Cancel")}</button>
+            <button type="button" className={btn} onClick={() => { setOpen(false); setCfg(saved ? normalizeAvatar(saved, extra) : AVATAR_DEFAULT); }} disabled={busy}>{t("ยกเลิก", "Cancel")}</button>
             <button type="button" onClick={save} disabled={busy}
               className="h-9 px-4 text-sm font-semibold bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50">
               {busy ? t("กำลังบันทึก...", "Saving…") : t("บันทึกตัวละคร", "Save character")}

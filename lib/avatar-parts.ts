@@ -1,8 +1,9 @@
 /**
  * avatar-parts — ทะเบียนชิ้นส่วนตัวละครจิบิ (ของกลาง components/avatar-maker)
  * ทุกชิ้นเป็นรูปโปร่งใส 362×620 ซ้อนบนตัวเปล่าตำแหน่งเดียวกัน · ไฟล์อยู่ public/avatar/
- * เพิ่มแบบใหม่ = เพิ่มไฟล์ + เพิ่มบรรทัดในลิสต์ข้างล่าง (รอบถัดไป: อ่านเพิ่มจากตารางชิ้นส่วนที่แอดมินอนุมัติ)
+ * เพิ่มแบบใหม่ = เพิ่มไฟล์ + เพิ่มบรรทัดในลิสต์ข้างล่าง · หรือส่งผ่านคลังชิ้นส่วน (ตาราง avatar_parts · /profile/avatar-parts) ให้แอดมินอนุมัติ
  */
+import { avatarSrc } from "@/lib/r2-image";
 export type AvatarGender = "f" | "m";
 export type AvatarConfig = {
   g: AvatarGender;
@@ -16,7 +17,9 @@ export type AvatarConfig = {
   skin: string; bg: string;
 };
 export type AvatarCategory = "hair" | "eyes" | "brows" | "mouth" | "hat" | "facc" | "outfit";
-export type AvatarOption = { id: string; th: string; en: string };
+export type AvatarOption = { id: string; th: string; en: string; /** ชิ้นจากคลัง (อนุมัติแล้ว) */ src?: string; clipHair?: boolean };
+/** ชิ้นส่วนจากคลัง (ตาราง avatar_parts ที่อนุมัติแล้ว) — id ขึ้นต้น "u-" · g null = ใช้ได้ทั้งสองเพศ */
+export type AvatarExtraPart = { id: string; cat: AvatarCategory; g: AvatarGender | null; th: string; en: string; src: string; clipHair?: boolean };
 
 export const AVATAR_W = 362, AVATAR_H = 620;
 export const AVATAR_DIR = "/avatar";
@@ -79,6 +82,17 @@ export const AVATAR_HAT_COLOR: Record<string, string> = {
 };
 /** หมวกทรงครอบ → ซ่อนผมที่โผล่เหนือหมวก */
 export const AVATAR_HAT_CLIP: Record<string, boolean> = { beanie: true, cap: true, hairnet: true, helmet: true };
+/** หมวดที่แยกเพศ (ชิ้นจากคลังต้องระบุเพศ) */
+export const AVATAR_GENDERED: Record<AvatarCategory, boolean> = { hair: true, outfit: true, eyes: true, brows: false, mouth: false, hat: false, facc: false };
+
+/** ตัวเลือกทั้งหมดของหมวด = ของเดิมในโค้ด + ชิ้นจากคลังที่ตรงเพศ */
+export function avatarOptions(cat: AvatarCategory, g: AvatarGender, extra: AvatarExtraPart[] = []): AvatarOption[] {
+  const builtIn = cat === "hair" ? AVATAR_HAIR[g] : cat === "outfit" ? AVATAR_OUTFIT[g] : cat === "eyes" ? AVATAR_EYES
+    : cat === "brows" ? AVATAR_BROWS : cat === "mouth" ? AVATAR_MOUTH : cat === "hat" ? AVATAR_HATS : AVATAR_FACC;
+  const mine = extra.filter((e) => e.cat === cat && (!e.g || e.g === g)).map((e) => ({ id: e.id, th: e.th, en: e.en, src: e.src, clipHair: e.clipHair }));
+  return mine.length ? [...builtIn, ...mine] : builtIn;
+}
+const findExtra = (extra: AvatarExtraPart[] | undefined, cat: AvatarCategory, id: string) => extra?.find((e) => e.cat === cat && e.id === id);
 
 export const AVATAR_SWATCHES = {
   hc: ["#d6a868", "#b07a45", "#2b2326", "#5a3a2c", "#efd58e", "#d9665b", "#f2a7c3", "#8fb3e8", "#c9c6d6"],
@@ -97,71 +111,109 @@ export const AVATAR_DEFAULT: AvatarConfig = {
 export const AVATAR_DEFAULT_M: Partial<AvatarConfig> = { g: "m", hair: "center", hc: "#2b2326", outfit: "denim" };
 
 const HEX = /^#[0-9a-f]{6}$/i;
-const pickId = (list: AvatarOption[], v: unknown, fb: string) => (typeof v === "string" && list.some((o) => o.id === v) ? v : fb);
+const pickId = (list: AvatarOption[], v: unknown, fb: string): string => (typeof v === "string" && list.some((o) => o.id === v) ? v : fb);
 const pickHex = (v: unknown, fb: string, allowEmpty = false) =>
   typeof v === "string" && (HEX.test(v) || (allowEmpty && v === "")) ? v : fb;
 
 /** ทำให้ค่าที่อ่านจากฐานข้อมูล/ส่งมาจากหน้าเว็บ ปลอดภัยเสมอ (ชิ้นที่ไม่มีจริง → ค่าเริ่มต้น) */
-export function normalizeAvatar(raw: unknown): AvatarConfig {
+export function normalizeAvatar(raw: unknown, extra: AvatarExtraPart[] = []): AvatarConfig {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const g: AvatarGender = r.g === "m" ? "m" : "f";
   const d = g === "m" ? { ...AVATAR_DEFAULT, ...AVATAR_DEFAULT_M } : AVATAR_DEFAULT;
   return {
     g,
-    hair: pickId(AVATAR_HAIR[g], r.hair, d.hair), hc: pickHex(r.hc, d.hc),
-    eyes: pickId(AVATAR_EYES, r.eyes, d.eyes), ec: pickHex(r.ec, d.ec),
-    brows: pickId(AVATAR_BROWS, r.brows, d.brows), bc: pickHex(r.bc, "", true),
-    mouth: pickId(AVATAR_MOUTH, r.mouth, d.mouth),
-    hat: pickId(AVATAR_HATS, r.hat, ""), tc: pickHex(r.tc, "", true),
-    facc: pickId(AVATAR_FACC, r.facc, ""),
-    outfit: pickId(AVATAR_OUTFIT[g], r.outfit, d.outfit), oc: pickHex(r.oc, d.oc),
+    hair: pickId(avatarOptions("hair", g, extra), r.hair, d.hair), hc: pickHex(r.hc, d.hc),
+    eyes: pickId(avatarOptions("eyes", g, extra), r.eyes, d.eyes), ec: pickHex(r.ec, d.ec),
+    brows: pickId(avatarOptions("brows", g, extra), r.brows, d.brows), bc: pickHex(r.bc, "", true),
+    mouth: pickId(avatarOptions("mouth", g, extra), r.mouth, d.mouth),
+    hat: pickId(avatarOptions("hat", g, extra), r.hat, ""), tc: pickHex(r.tc, "", true),
+    facc: pickId(avatarOptions("facc", g, extra), r.facc, ""),
+    outfit: pickId(avatarOptions("outfit", g, extra), r.outfit, d.outfit), oc: pickHex(r.oc, d.oc),
     skin: pickHex(r.skin, d.skin), bg: pickHex(r.bg, d.bg),
   };
 }
 
 /** เปลี่ยนค่า 1 ช่อง พร้อมกติกาตาม (เปลี่ยนเพศ → ผม/ชุด/สีผม ตั้งใหม่ · เปลี่ยนหมวก → สีหมวกกลับเป็นสีเดิม) */
-export function setAvatarField(c: AvatarConfig, key: keyof AvatarConfig, value: string): AvatarConfig {
+export function setAvatarField(c: AvatarConfig, key: keyof AvatarConfig, value: string, extra: AvatarExtraPart[] = []): AvatarConfig {
   const n = { ...c, [key]: value } as AvatarConfig;
   if (key === "hat") n.tc = "";
   if (key === "g" && value !== c.g) {
     const g = value as AvatarGender;
     n.hair = AVATAR_HAIR[g][0].id; n.outfit = AVATAR_OUTFIT[g][0].id; n.hc = g === "m" ? "#2b2326" : "#d6a868";
   }
-  return normalizeAvatar(n);
+  return normalizeAvatar(n, extra);
 }
 
-export function randomAvatar(rand: () => number = Math.random): AvatarConfig {
+export function randomAvatar(rand: () => number = Math.random, extra: AvatarExtraPart[] = []): AvatarConfig {
   const pk = <T,>(a: readonly T[]) => a[Math.floor(rand() * a.length)];
   const g: AvatarGender = rand() < 0.5 ? "f" : "m";
   return normalizeAvatar({
-    g, hair: pk(AVATAR_HAIR[g]).id, hc: pk(AVATAR_SWATCHES.hc), eyes: pk(AVATAR_EYES).id, ec: pk(AVATAR_SWATCHES.ec),
-    brows: pk(AVATAR_BROWS).id, bc: "", mouth: pk(AVATAR_MOUTH).id, hat: rand() < 0.5 ? "" : pk(AVATAR_HATS).id, tc: "",
-    facc: rand() < 0.6 ? "" : pk(AVATAR_FACC).id, outfit: pk(AVATAR_OUTFIT[g]).id, oc: pk(AVATAR_SWATCHES.oc),
+    g, hair: pk(avatarOptions("hair", g, extra)).id, hc: pk(AVATAR_SWATCHES.hc), eyes: pk(avatarOptions("eyes", g, extra)).id, ec: pk(AVATAR_SWATCHES.ec),
+    brows: pk(avatarOptions("brows", g, extra)).id, bc: "", mouth: pk(avatarOptions("mouth", g, extra)).id,
+    hat: rand() < 0.5 ? "" : pk(avatarOptions("hat", g, extra)).id, tc: "",
+    facc: rand() < 0.6 ? "" : pk(avatarOptions("facc", g, extra)).id, outfit: pk(avatarOptions("outfit", g, extra)).id, oc: pk(AVATAR_SWATCHES.oc),
     skin: pk(AVATAR_SWATCHES.skin), bg: pk(AVATAR_SWATCHES.bg),
-  });
+  }, extra);
 }
 
 export const avatarBrowColor = (c: AvatarConfig) => c.bc || c.hc;
-export const avatarHatColor = (c: AvatarConfig) => c.tc || AVATAR_HAT_COLOR[c.hat] || "#9aa1ab";
+/** สีหมวด · "" = ไม่ระบายสี (ชิ้นจากคลังที่ยังไม่เลือกสี = สีเดิมของรูป) */
+export const avatarHatColor = (c: AvatarConfig) => c.tc || AVATAR_HAT_COLOR[c.hat] || (c.hat.startsWith("u-") ? "" : "#9aa1ab");
+/** หมวกนี้ต้องซ่อนผมที่โผล่เหนือหมวกไหม */
+export const avatarHatClips = (c: AvatarConfig, extra: AvatarExtraPart[] = []) => !!(AVATAR_HAT_CLIP[c.hat] || findExtra(extra, "hat", c.hat)?.clipHair);
 
 /** path รูปของแต่ละชั้น (null = ไม่มีชั้นนี้) */
-export function avatarLayerSrc(c: AvatarConfig) {
-  const p = (f: string) => `${AVATAR_DIR}/${f}.png`;
+export function avatarLayerSrc(c: AvatarConfig, extra: AvatarExtraPart[] = []) {
+  const o = (cat: AvatarCategory, id: string) => avatarOptionSrc(cat, c.g, id, extra);
   return {
-    base: p(`base_${c.g}`),
-    eyes: p(`eyes_${c.g}_${c.eyes}`),
-    brows: p(`brows_${c.g}_${c.brows}`),
-    mouth: p(`mouth_${c.g}_${c.mouth}`),
-    facc: c.facc ? p(`face_${c.facc}`) : null,
-    outfit: c.outfit ? p(`outfit_${c.g}_${c.outfit}`) : null,
-    hair: p(`hair_${c.g}_${c.hair}`),
-    hat: c.hat ? p(`hat_${c.hat}`) : null,
+    base: `${AVATAR_DIR}/base_${c.g}.png`,
+    eyes: o("eyes", c.eyes),
+    brows: o("brows", c.brows),
+    mouth: o("mouth", c.mouth),
+    facc: o("facc", c.facc),
+    outfit: o("outfit", c.outfit),
+    hair: o("hair", c.hair),
+    hat: o("hat", c.hat),
   };
 }
 
 /** path รูปชิ้นเดียวสำหรับปุ่มตัวเลือก */
-export function avatarOptionSrc(cat: AvatarCategory, g: AvatarGender, id: string): string | null {
+export function avatarOptionSrc(cat: AvatarCategory, g: AvatarGender, id: string, extra: AvatarExtraPart[] = []): string | null {
   if (!id) return null;
+  if (id.startsWith("u-")) return findExtra(extra, cat, id)?.src ?? null;
   const f = cat === "hat" ? `hat_${id}` : cat === "facc" ? `face_${id}` : `${cat}_${g}_${id}`;
   return `${AVATAR_DIR}/${f}.png`;
 }
+
+/** prompt ให้ ChatGPT วาดชิ้นใหม่ทับตัวเปล่า (แนบรูปตัวเปล่าไปด้วย) · ข้อความ [ ] ให้คนแก้เป็นสิ่งที่อยากได้ */
+const BASE_PROMPT = "Use the attached chibi as the exact base. Keep the body, pose, head shape and size, face position, ears, outline thickness, colors and canvas size exactly the same, in the exact same position and size in the frame (do not move, zoom or resize the character). Plain pure white background, same soft clean anime chibi line art style, same dark brown outline.";
+export const AVATAR_PROMPTS: Record<AvatarCategory, string> = {
+  hair: BASE_PROMPT + " Only ADD a [describe the hairstyle, e.g. short wolf cut / long wavy hair with side part] hairstyle. Draw the hair in plain light grey tones only (no color) so it can be recolored later. Do not change the face or eyes.",
+  eyes: BASE_PROMPT + " Remove the existing eyes completely first (blank skin where the eyes were), then draw new [describe the eyes, e.g. big sparkly round eyes / sleepy half-closed eyes] eyes in the same place and size. Draw the iris in neutral grey (no color) so the eye color can be changed later. Keep eyebrows, mouth and blush unchanged. Do not add hair.",
+  brows: BASE_PROMPT + " Remove the existing eyebrows (blank skin), then draw new [describe the eyebrows, e.g. thick straight / thin raised surprised] eyebrows in the same place, solid dark brown. Keep the eyes, mouth and blush unchanged. Do not add hair.",
+  mouth: BASE_PROMPT + " Replace only the mouth with a [describe the mouth, e.g. big laughing open mouth / small shy smile] in the same place and size. Keep eyes, eyebrows and blush unchanged. Do not add hair.",
+  hat: BASE_PROMPT + " Only ADD a [describe the headwear, e.g. chef hat / straw hat / hair clip with a star] on the head. Draw it in plain light grey tones (no color) so it can be recolored later; dark outlines stay dark brown. Keep the head bald, do not add hair, do not change the face.",
+  facc: BASE_PROMPT + " Only ADD [describe the face accessory, e.g. heart-shaped glasses / a cute face mask / a small bandage on the cheek] on the face. Keep the eyes, eyebrows and mouth unchanged and in place. Do not add hair.",
+  outfit: BASE_PROMPT + " Dress the character in [describe the outfit, e.g. a chef uniform with apron / a winter coat and jeans]. The clothes must fully cover the tank top and shorts. Draw the main fabric in plain light grey/white tones (no strong color) so it can be recolored later; small details like buttons or logos may keep their color. Keep the head bald, do not add hair, do not change the face.",
+};
+
+/** แถวในตาราง avatar_parts (คลังชิ้นส่วน) */
+export type AvatarPartRow = {
+  id: string; part_key: string; category: AvatarCategory; gender: AvatarGender | null;
+  name_th: string; name_en: string | null; image_key: string; source_key: string | null;
+  meta: { clip_hair?: boolean } | null; status: "pending" | "approved" | "rejected" | "trash";
+  status_before_trash: string | null; reject_reason: string | null; sort_order: number;
+  submitted_by: string | null; submitted_by_name: string | null;
+  reviewed_by: string | null; reviewed_by_name: string | null; reviewed_at: string | null;
+  created_at: string; updated_at: string;
+};
+
+export const AVATAR_PART_COLS = "id,part_key,category,gender,name_th,name_en,image_key,source_key,meta,status,status_before_trash,reject_reason,sort_order,submitted_by,submitted_by_name,reviewed_by,reviewed_by_name,reviewed_at,created_at,updated_at";
+
+export function rowToExtra(r: Pick<AvatarPartRow, "part_key" | "category" | "gender" | "name_th" | "name_en" | "image_key" | "meta">): AvatarExtraPart {
+  return {
+    id: r.part_key, cat: r.category, g: r.gender, th: r.name_th, en: r.name_en || r.name_th,
+    src: avatarSrc(r.image_key) ?? "", clipHair: !!r.meta?.clip_hair,
+  };
+}
+

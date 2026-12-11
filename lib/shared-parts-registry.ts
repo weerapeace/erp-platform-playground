@@ -243,11 +243,11 @@ export const SHARED_PARTS: SharedPart[] = [
     notWhen: "เลือกพนักงานในฟอร์ม HR → RealEmployeePicker · เลือกหลายคนพร้อมกัน → CrewPick · ย้ายแผนกจริง → แผงคนในโต๊ะ (desk-staff-panel)",
   },
   {
-    key: "avatar-maker", label: "ตัวละครจิบิ (แต่งตัว + โชว์)", code: "AvatarMaker · AvatarView · avatarProfileBlob · lib/avatar-parts · lib/avatar-tint", category: "feature",
+    key: "avatar-maker", label: "ตัวละครจิบิ (แต่งตัว + โชว์)", code: "AvatarMaker · AvatarView · AvatarPartThumb · AvatarPartsLibrary · CutEditor · useAvatarParts · lib/avatar-parts · lib/avatar-tint · lib/avatar-cut", category: "feature",
     source: { path: "components/avatar-maker" },
-    what: "แต่งตัวละครจิบิจากชิ้นส่วนที่ AI วาด: เพศ · ผม · ตา · คิ้ว · ปาก · ของบนหัว · ของบนหน้า · ชุด · ผิว · พื้นหลัง (เปลี่ยนสีได้) · ปุ่มเลือกมีรูปทุกปุ่ม · ย้อนกลับ/สุ่ม/เริ่มใหม่ · ส่งออกครึ่งตัวเป็นรูปโปรไฟล์ · ค่าที่เก็บ = AvatarConfig (user_profiles.avatar_config)",
-    when: "ให้คนแต่งตัวละคร หรือโชว์ตัวละครของใครเต็มตัว — ตอนนี้: การ์ด 'ตัวละครของฉัน' ในโปรไฟล์ (ProfileEditor)",
-    notWhen: "รูปโปรไฟล์วงกลมเล็กทั่วไป → ใช้ avatar_url ตามเดิม (ตัวละครที่ตั้งเป็นรูปโปรไฟล์ก็อยู่ใน avatar_url แล้ว) · รูปคนในผังที่นั่ง → PersonAvatar",
+    what: "แต่งตัวละครจิบิจากชิ้นส่วนที่ AI วาด: เพศ · ผม · ตา · คิ้ว · ปาก · ของบนหัว · ของบนหน้า · ชุด · ผิว · พื้นหลัง (เปลี่ยนสีได้) · ปุ่มเลือกมีรูปทุกปุ่ม · ย้อนกลับ/สุ่ม/เริ่มใหม่ · ส่งออกครึ่งตัวเป็นรูปโปรไฟล์ · ค่าที่เก็บ = AvatarConfig (user_profiles.avatar_config) · คลังชิ้นส่วน (ตาราง avatar_parts): ทุกคนส่งรูปจาก ChatGPT → ตัดพื้นอัตโนมัติ (lib/avatar-cut) → พู่กันเก็บขอบ (CutEditor) → ลองใส่ → แอดมินอนุมัติ (avatar.parts.manage) · ลบ = ถังขยะ · ลากเรียงลำดับ",
+    when: "ให้คนแต่งตัวละคร หรือโชว์ตัวละครของใครเต็มตัว — ตอนนี้: การ์ด 'ตัวละครของฉัน' ในโปรไฟล์ (ProfileEditor) · หน้าคลังชิ้นส่วน /profile/avatar-parts",
+    notWhen: "รูปโปรไฟล์วงกลมเล็กทั่วไป → ใช้ avatar_url ตามเดิม (ตัวละครที่ตั้งเป็นรูปโปรไฟล์ก็อยู่ใน avatar_url แล้ว) · รูปคนในผังที่นั่ง → PersonAvatar · ลบส่วนเกินในรูปถ่าย/รูปสินค้า (เติมจากรอบข้าง) → ImageEditModal (CutEditor แก้ความโปร่งใสของชิ้นส่วนตัวละครเท่านั้น)",
   },
   {
     key: "qty-stepper", label: "ช่องจำนวนแบบเรียบ (− + · ×/÷)", code: "QtyStepper · lib/qty-multiply", category: "input",

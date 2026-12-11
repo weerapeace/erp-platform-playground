@@ -12,13 +12,13 @@ import { useT } from "@/components/i18n";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { Icon } from "@/components/icon";
 import {
-  AVATAR_BROWS, AVATAR_DEFAULT, AVATAR_EYES, AVATAR_FACC, AVATAR_HAIR, AVATAR_HAT_COLOR, AVATAR_HATS, AVATAR_MOUTH,
-  AVATAR_OUTFIT, AVATAR_SWATCHES, avatarBrowColor, avatarOptionSrc, normalizeAvatar, randomAvatar, setAvatarField,
-  type AvatarCategory, type AvatarConfig, type AvatarOption,
+  AVATAR_DEFAULT, AVATAR_HAT_COLOR, AVATAR_SWATCHES, avatarBrowColor, avatarOptions, avatarOptionSrc, normalizeAvatar,
+  randomAvatar, setAvatarField, type AvatarCategory, type AvatarConfig, type AvatarExtraPart,
 } from "@/lib/avatar-parts";
 import { drawAvatar, tintedPartUrl } from "./render";
 
 export { avatarProfileBlob } from "./render";
+export { useAvatarParts } from "./use-parts";
 
 const hexDim = (h: string) => {
   const n = [1, 3, 5].map((i) => Math.round(parseInt(h.slice(i, i + 2), 16) * 0.93));
@@ -29,13 +29,13 @@ export const avatarStageStyle = (bg: string) => ({
 });
 
 /** โชว์ตัวละคร (canvas วาดใหม่เมื่อค่าเปลี่ยน) */
-export function AvatarView({ config, className = "", title }: { config: AvatarConfig; className?: string; title?: string }) {
+export function AvatarView({ config, className = "", title, extra, style }: { config: AvatarConfig; className?: string; title?: string; /** ชิ้นจากคลัง */ extra?: AvatarExtraPart[]; style?: React.CSSProperties }) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const key = JSON.stringify(config);
+  const key = JSON.stringify(config) + (extra ? extra.map((e) => e.id + e.src).join() : "");
   useEffect(() => {
     let live = true;
     const off = document.createElement("canvas");
-    void drawAvatar(off, config).then(() => {
+    void drawAvatar(off, config, extra).then(() => {
       const c = ref.current; if (!live || !c) return;
       c.width = off.width; c.height = off.height;
       c.getContext("2d")!.drawImage(off, 0, 0);
@@ -43,7 +43,18 @@ export function AvatarView({ config, className = "", title }: { config: AvatarCo
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
-  return <canvas ref={ref} width={362} height={620} className={`block h-auto ${className}`} aria-label={title} role="img" />;
+  return <canvas ref={ref} width={362} height={620} className={`block h-auto ${className}`} style={style} aria-label={title} role="img" />;
+}
+
+/** รูปวงกลมซูมดูชิ้นส่วนบนตัวละคร (ใช้ในลิสต์/ตารางลองใส่) */
+export function AvatarPartThumb({ config, cat, extra, size = 64, className = "" }: { config: AvatarConfig; cat: AvatarCategory; extra?: AvatarExtraPart[]; size?: number; className?: string }) {
+  const zk = cat === "eyes" || cat === "brows" || cat === "facc" ? "eyes" : cat === "mouth" ? "mouth" : cat === "outfit" ? "body" : "head";
+  const z = ZOOM[zk], k = size / 64;
+  return (
+    <span className={`relative block shrink-0 overflow-hidden rounded-full ring-1 ring-slate-200 ${className}`} style={{ width: size, height: size, ...avatarStageStyle(config.bg) }}>
+      <AvatarView config={config} extra={extra} className="absolute max-w-none" style={{ width: z.w * k, left: z.l * k, top: z.t * k }} />
+    </span>
+  );
 }
 
 type Cat = AvatarCategory | "skin" | "bg";
@@ -86,35 +97,33 @@ function useTinted(list: { key: string; src: string | null; mode: "cloth" | "fla
   return map;
 }
 
-export function AvatarMaker({ value, onChange, initial }: {
+export function AvatarMaker({ value, onChange, initial, extra = [] }: {
   value: AvatarConfig;
   onChange: (c: AvatarConfig) => void;
   /** ค่าตอนเปิด (ปุ่ม "เริ่มใหม่" กลับไปค่านี้) */
   initial?: AvatarConfig;
+  /** ชิ้นจากคลังที่อนุมัติแล้ว (useAvatarParts().extra) */
+  extra?: AvatarExtraPart[];
 }) {
   const t = useT();
   const [cat, setCat] = useState<Cat>("hair");
   const hist = useRef<AvatarConfig[]>([]);
   const c = value;
   const push = (n: AvatarConfig) => { hist.current.push(c); if (hist.current.length > 60) hist.current.shift(); onChange(n); };
-  const set = (k: keyof AvatarConfig, v: string) => push(setAvatarField(c, k, v));
+  const set = (k: keyof AvatarConfig, v: string) => push(setAvatarField(c, k, v, extra));
   const undo = () => { const p = hist.current.pop(); if (p) onChange(p); };
   const base = `/avatar/base_${c.g}.png`;
 
-  const optList: Record<AvatarCategory, AvatarOption[]> = {
-    hair: AVATAR_HAIR[c.g], eyes: AVATAR_EYES, brows: AVATAR_BROWS, mouth: AVATAR_MOUTH,
-    hat: AVATAR_HATS, facc: AVATAR_FACC, outfit: AVATAR_OUTFIT[c.g],
-  };
   const isPart = cat !== "skin" && cat !== "bg";
-  const opts = isPart ? optList[cat as AvatarCategory] : [];
+  const opts = isPart ? avatarOptions(cat as AvatarCategory, c.g, extra) : [];
   const mode = (k: AvatarCategory) => (k === "hair" ? "hair" : k === "brows" ? "flat" : k === "mouth" || k === "facc" ? "none" : "cloth");
   const colorOf = (k: AvatarCategory, id: string) =>
     k === "hair" ? c.hc : k === "eyes" ? c.ec : k === "brows" ? avatarBrowColor(c) : k === "outfit" ? c.oc
-      : k === "hat" ? (id === c.hat && c.tc ? c.tc : AVATAR_HAT_COLOR[id] ?? "#9aa1ab") : "";
+      : k === "hat" ? (id === c.hat && c.tc ? c.tc : AVATAR_HAT_COLOR[id] ?? (id.startsWith("u-") ? "" : "#9aa1ab")) : "";
   const tinted = useTinted(isPart ? opts.map((o) => ({
-    key: o.id, src: avatarOptionSrc(cat as AvatarCategory, c.g, o.id), mode: mode(cat as AvatarCategory), color: colorOf(cat as AvatarCategory, o.id),
+    key: o.id, src: avatarOptionSrc(cat as AvatarCategory, c.g, o.id, extra), mode: colorOf(cat as AvatarCategory, o.id) || mode(cat as AvatarCategory) === "none" ? mode(cat as AvatarCategory) : "none", color: colorOf(cat as AvatarCategory, o.id),
   })) : []);
-  const eyesNow = useTinted([{ key: "e", src: `/avatar/eyes_${c.g}_${c.eyes}.png`, mode: "cloth", color: c.ec }]).e ?? null;
+  const eyesNow = useTinted([{ key: "e", src: avatarOptionSrc("eyes", c.g, c.eyes, extra), mode: "cloth", color: c.ec }]).e ?? null;
   const zoom = (k: AvatarCategory): keyof typeof ZOOM => (k === "eyes" || k === "brows" || k === "facc" ? "eyes" : k === "mouth" ? "mouth" : k === "outfit" ? "body" : "head");
 
   const colorKey: Partial<Record<Cat, ColorKey>> = { hair: "hc", eyes: "ec", brows: "bc", hat: "tc", outfit: "oc", skin: "skin", bg: "bg" };
@@ -133,12 +142,12 @@ export function AvatarMaker({ value, onChange, initial }: {
     <div className="grid gap-4 sm:grid-cols-[150px_minmax(0,1fr)]">
       <div className="flex flex-col items-center gap-2">
         <div className="flex w-full max-w-[200px] justify-center rounded-3xl p-2 sm:sticky sm:top-2" style={avatarStageStyle(c.bg)}>
-          <AvatarView config={c} className="w-full max-w-[150px]" title={t("ตัวละครของฉัน", "My character")} />
+          <AvatarView config={c} extra={extra} className="w-full max-w-[150px]" title={t("ตัวละครของฉัน", "My character")} />
         </div>
         <div className="flex flex-wrap justify-center gap-1.5">
           <button type="button" className={tool} onClick={undo} disabled={!hist.current.length}><Icon name="arrow-back-up" /> {t("ย้อนกลับ", "Undo")}</button>
-          <button type="button" className={tool} onClick={() => push(randomAvatar())}><Icon name="shuffle" /> {t("สุ่ม", "Random")}</button>
-          <button type="button" className={tool} onClick={() => push(normalizeAvatar(initial ?? AVATAR_DEFAULT))}><Icon name="refresh" /> {t("เริ่มใหม่", "Reset")}</button>
+          <button type="button" className={tool} onClick={() => push(randomAvatar(Math.random, extra))}><Icon name="shuffle" /> {t("สุ่ม", "Random")}</button>
+          <button type="button" className={tool} onClick={() => push(normalizeAvatar(initial ?? AVATAR_DEFAULT, extra))}><Icon name="refresh" /> {t("เริ่มใหม่", "Reset")}</button>
         </div>
       </div>
       <div className="min-w-0 space-y-3">

@@ -4,6 +4,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { requireSignedIn, rpcAccessDenied } from "@/lib/api-auth";
 import { auditDiff, writeAuditFor } from "@/lib/audit";
 import { normalizeAvatar } from "@/lib/avatar-parts";
+import { loadApprovedAvatarParts } from "@/lib/avatar-parts-server";
 
 // ---- Types ----
 
@@ -210,8 +211,8 @@ export async function PATCH(request: NextRequest) {
     }
     const raw = body.avatar_config;
     const prevPhoto = raw && typeof raw.prev_photo === "string" ? raw.prev_photo.slice(0, 500) : null;
-    const next = raw === null ? null : { ...normalizeAvatar(raw), use_as_photo: raw.use_as_photo === true, prev_photo: prevPhoto };
     const admin = supabaseAdmin();
+    const next = raw === null ? null : { ...normalizeAvatar(raw, await loadApprovedAvatarParts(admin)), use_as_photo: raw.use_as_photo === true, prev_photo: prevPhoto };
     const { data: before } = await admin.from("user_profiles").select("avatar_config").eq("id", body.user_id).maybeSingle();
     const { error } = await admin.from("user_profiles").update({ avatar_config: next }).eq("id", body.user_id);
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });

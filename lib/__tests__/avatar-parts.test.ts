@@ -66,3 +66,46 @@ describe("avatar-tint", () => {
     expect(hair[(0 * w + 1) * 4 + 3]).toBe(0);   // ผมเหนือหมวกหาย
   });
 });
+
+describe("avatar-parts: ชิ้นจากคลัง", () => {
+  const extra = [
+    { id: "u-hat1", cat: "hat" as const, g: null, th: "หมวกใหม่", en: "New hat", src: "/x/hat.png", clipHair: true },
+    { id: "u-hairm", cat: "hair" as const, g: "m" as const, th: "ผมชาย", en: "Male hair", src: "/x/h.png" },
+  ];
+  it("ค่าที่ใช้ชิ้นจากคลังยังอยู่ ถ้าส่งคลังมาด้วย · ไม่ส่ง = กลับเป็นค่าเริ่มต้น", () => {
+    expect(normalizeAvatar({ ...AVATAR_DEFAULT, hat: "u-hat1" }, extra).hat).toBe("u-hat1");
+    expect(normalizeAvatar({ ...AVATAR_DEFAULT, hat: "u-hat1" }).hat).toBe("");
+    // ผมชายใช้กับตัวผู้หญิงไม่ได้
+    expect(normalizeAvatar({ ...AVATAR_DEFAULT, hair: "u-hairm" }, extra).hair).toBe(AVATAR_DEFAULT.hair);
+    expect(normalizeAvatar({ ...AVATAR_DEFAULT, g: "m", hair: "u-hairm" }, extra).hair).toBe("u-hairm");
+  });
+  it("path รูป + กติกาหมวก (ไม่ระบายสีเมื่อยังไม่เลือกสี · ซ่อนผมตามที่ตั้ง)", async () => {
+    const { avatarHatColor, avatarHatClips } = await import("@/lib/avatar-parts");
+    const c = normalizeAvatar({ ...AVATAR_DEFAULT, hat: "u-hat1" }, extra);
+    expect(avatarLayerSrc(c, extra).hat).toBe("/x/hat.png");
+    expect(avatarHatColor(c)).toBe("");
+    expect(avatarHatClips(c, extra)).toBe(true);
+  });
+});
+
+describe("avatar-cut", () => {
+  it("วางตรง: รูปตัวเปล่าที่เลื่อน/ย่อ → หาค่ากลับได้ · ตัดหมวก = เอาเฉพาะส่วนที่เพิ่ม", async () => {
+    const sharp = (await import("sharp")).default;
+    const { alignToBase, warpImage, cutPart, cropToAvatar, CUT_W, CUT_H, CUT_CROP } = await import("@/lib/avatar-cut");
+    const base = new Uint8ClampedArray(await sharp(pub("/avatar/src/base_f.png")).ensureAlpha().raw().toBuffer());
+    expect(base.length).toBe(CUT_W * CUT_H * 4);
+    // รูป AI จำลอง = ตัวเปล่าที่ขยับ (เลื่อน 24,16 และย่อ 0.96) → warp ด้วยค่าที่หาได้ต้องกลับมาเกือบตรง
+    const moved = warpImage(base, { s: 1 / 0.96, tx: -24, ty: -16 });
+    const a = alignToBase(base, moved);
+    const back = warpImage(moved, a);
+    let same = 0, cnt = 0;
+    for (let i = 0; i < base.length; i += 4 * 97) { cnt++; if (Math.abs(back[i] - base[i]) < 40) same++; }
+    expect(same / cnt).toBeGreaterThan(0.95);
+    const img = new Uint8ClampedArray(base);
+    for (let y = 250; y < 420; y++) for (let x = 380; x < 650; x++) img.set([150, 150, 150, 255], (y * CUT_W + x) * 4);   // หมวกเทา
+    const layer = cutPart("hat", img, base, base);
+    expect(layer[(330 * CUT_W + 500) * 4 + 3]).toBe(255);   // ในหมวก
+    expect(layer[(650 * CUT_W + 500) * 4 + 3]).toBe(0);     // หน้า (ไม่ใช่หมวก)
+    expect(cropToAvatar(layer).length).toBe(CUT_CROP.width * CUT_CROP.height * 4);
+  }, 60000);
+});
