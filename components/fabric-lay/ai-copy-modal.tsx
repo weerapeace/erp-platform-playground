@@ -91,7 +91,7 @@ export function AiCopyModal({ open, bags, start, build, promptOf, colors, sigOf,
   const btn = "inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-sm";
 
   return (
-    <ERPModal open={open} onClose={onClose} size="lg" title={bag ? `${t("ให้ AI", "AI helper")} · ${bag.label}` : t("ให้ AI", "AI helper")}
+    <ERPModal open={open} onClose={onClose} size="lg" defaultExpanded={guide ? false : undefined} title={bag ? `${t("ให้ AI", "AI helper")} · ${bag.label}` : t("ให้ AI", "AI helper")}
       description={t("คัดลอกรูป → วางใน ChatGPT (Ctrl+V) → คัดลอกคำสั่ง → วาง → ส่ง · ได้รูปแล้ววางกลับในช่อง “รูปที่ GPT สร้าง”", "Copy images → paste in ChatGPT (Ctrl+V) → copy the prompt → paste → send · then bring the result back to “GPT images”")}>
       {!bag ? <p className="py-6 text-center text-sm text-slate-500">{t("ยังไม่มีกระเป๋าในแผน", "No bags in this plan yet")}</p> : (
         <div className="space-y-3 text-sm">

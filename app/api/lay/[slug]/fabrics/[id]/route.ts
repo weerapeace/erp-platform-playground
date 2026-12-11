@@ -23,8 +23,14 @@ async function own(link: LinkRow, id: string) {
 export async function GET(request: NextRequest, ctx: Ctx): Promise<NextResponse> {
   const { slug, id } = await ctx.params;
   const link = await requireLink(request, slug); if (!link) return needLogin();
-  const row = await own(link, id); if (!row) return layBad("ไม่พบผ้านี้", 404);
-  return NextResponse.json({ data: row, error: null });
+  const row = await own(link, id);
+  if (row) return NextResponse.json({ data: row, error: null });
+  // ผ้าของร้านที่แชร์ให้ (ดูอย่างเดียว)
+  if (UUID.test(id) && link.fabric_ids?.includes(id)) {
+    const { data } = await supabaseAdmin().from(FABRICS.table).select("*").eq("id", id).eq("is_active", true).maybeSingle();
+    if (data) return NextResponse.json({ data: { ...data, note: null, shared: true }, error: null });
+  }
+  return layBad("ไม่พบผ้านี้", 404);
 }
 
 export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextResponse> {

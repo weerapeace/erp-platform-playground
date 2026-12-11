@@ -94,3 +94,33 @@ export function aiLeft(o: { quota: number; used: number; todayAll: number; daily
   if (daily === 0) return { left: 0, reason: "daily" };
   return { left: Math.min(link, daily), reason: "ok" };
 }
+
+// ── หน้า "วิธีใช้" ของลูกค้า (แก้ข้อความ + รูปได้ที่แท็บลิงก์ลูกค้า → รูปวิธีใช้ · ใช้ทุกลิงก์) ──
+export const TOUR_KEY = "customer_tour";
+export const MAX_TOUR_PAGES = 10;
+export type TourPage = { id: string; th: string; en: string; bth: string; ben: string; need: string; image?: string | null };
+export const DEFAULT_TOUR: TourPage[] = [
+  { id: "t1", th: "1. เพิ่มผ้าของคุณ", en: "1. Add your fabric", bth: "ถ่ายรูปผ้าจากด้านบนให้เห็นครบ 4 มุม · วัดกว้าง×ยาวจริง · ลากจุด 4 มุมให้ตรงขอบผ้า ระบบดัดรูปให้ตรงและขนาดเท่าของจริง", ben: "Photograph the fabric from above with all 4 corners · measure width × length · drag the 4 points onto the corners — the photo is straightened to real size", need: "ถ่ายผ้าจากด้านบน เห็นครบ 4 มุม" },
+  { id: "t2", th: "2. สร้างแผน เลือกกระเป๋า", en: "2. Create a plan, pick bags", bth: "แท็บ “แผนวาง” → สร้างแผนใหม่ → เลือกผ้า → เลือกแบบกระเป๋าและจำนวนใบ", ben: "“Layout plans” tab → New plan → choose a fabric → choose bag styles and how many", need: "จอขั้นเลือกกระเป๋า + จำนวนใบ" },
+  { id: "t3", th: "3. ระบบจัดวางชิ้นให้", en: "3. Pieces are placed for you", bth: "ชิ้นกระเป๋าถูกวางบนผ้าให้อัตโนมัติ · ลากปรับตำแหน่ง หมุน พลิกได้ · เส้นแดง = ล้นขอบหรือทับกัน", ben: "Bag pieces are placed on the fabric automatically · drag, rotate or flip them · red outline = past the edge or overlapping", need: "กระดานวางที่มีชิ้นบนผ้า + ลูกศรลาก" },
+  { id: "t4", th: "4. ดูภาพจำลอง", en: "4. See the mockup", bth: "ปุ่ม “ภาพจำลอง” ที่แถบล่าง = เห็นผ้าของคุณบนรูปกระเป๋าทันที (ฟรี)", ben: "The “Mockup” button below shows your fabric on the bag photo instantly (free)", need: "ภาพจำลองกระเป๋าที่แปะผ้าแล้ว" },
+  { id: "t5", th: "5. ทำรูปกระเป๋าด้วย AI", en: "5. Make the bag image with AI", bth: "กด “ให้ AI” → “สร้างรูป” ได้ในเว็บเลย (มีโควตา) · หรือทำตามเช็กลิสต์ไป ChatGPT ของคุณเอง แล้วอัปรูปกลับ · กดดาวที่รูปที่ชอบ", ben: "Press “AI helper” → “Create image” right here (limited quota) · or follow the checklist with your own ChatGPT and upload the result · star the one you like", need: "ป๊อปให้ AI + รูปกระเป๋าที่ได้" },
+];
+const tx = (v: unknown, max: number) => String(v ?? "").trim().slice(0, max);
+/** ตรวจหน้าวิธีใช้ที่ส่งมา (ว่าง/เสีย = ใช้ค่าเริ่ม) */
+export function cleanTour(raw: unknown): TourPage[] {
+  if (!Array.isArray(raw)) return DEFAULT_TOUR;
+  const out: TourPage[] = [], ids = new Set<string>();
+  for (const r of raw.slice(0, MAX_TOUR_PAGES)) {
+    const o = (r ?? {}) as Record<string, unknown>;
+    let id = tx(o.id, 40).replace(/[^A-Za-z0-9_-]/g, "");
+    if (!id || ids.has(id)) id = `t${out.length + 1}_${ids.size}`;
+    ids.add(id);
+    const th = tx(o.th, 80);
+    if (!th) continue;
+    const image = tx(o.image, 600);
+    out.push({ id, th, en: tx(o.en, 80), bth: tx(o.bth, 600), ben: tx(o.ben, 600), need: tx(o.need, 200), image: /^[A-Za-z0-9._/:%?=&-]{1,600}$/.test(image) ? image : null });
+  }
+  return out.length ? out : DEFAULT_TOUR;
+}
+export const MAX_SHARED_FABRICS = 100;

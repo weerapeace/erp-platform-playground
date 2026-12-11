@@ -44,7 +44,7 @@ export function MockupModal({ open, bags, start, sigOf, build, customer, onClose
   };
 
   return (
-    <ERPModal open={open} onClose={onClose} size="xl" title={`${t("ภาพจำลอง", "Mockup")}${bag ? ` · ${bag.label}` : ""}`}
+    <ERPModal open={open} onClose={onClose} size="xl" defaultExpanded={customer ? false : undefined} title={`${t("ภาพจำลอง", "Mockup")}${bag ? ` · ${bag.label}` : ""}`}
       description={t("ผ้าที่วางจริงแปะบนรูปกระเป๋า (ภาพคร่าว ๆ ไม่ใช้ AI) — ขยับชิ้นบนผ้าแล้วเปิดดูใหม่ได้", "Your placed fabric on the real bag photo (quick preview, no AI) — move pieces on the fabric and reopen to update")}>
       {bags.length > 1 && (
         <div className="mb-3 flex gap-1 overflow-x-auto">

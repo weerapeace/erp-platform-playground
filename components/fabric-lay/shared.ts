@@ -18,7 +18,7 @@ export type FabricRow = {
   image_key: string | null; photo_key: string | null; img_w: number | null; img_h: number | null;
   width_cm: number | null; height_cm: number | null; used_area_cm2: number;
   is_active: boolean; created_at: string; updated_at: string; deleted_at: string | null;
-  /** ผ้าที่ลูกค้าเพิ่มเอง (โหมดลูกค้า) */ customer_link_id?: string | null;
+  /** ผ้าที่ลูกค้าเพิ่มเอง (โหมดลูกค้า) */ customer_link_id?: string | null; /** ผ้าของร้านที่แชร์ให้ลูกค้า (ดูในโหมดลูกค้า · แก้ไม่ได้) */ shared?: boolean;
 };
 export type Fabric = FabricRow & { quad: [number, number][] | null; checks: LayCheck[] };
 

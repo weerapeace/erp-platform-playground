@@ -16,7 +16,8 @@ import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import { absoluteUrl } from "@/lib/app-url";
 import { EXPIRE_PRESETS, LINK_STATUS_LABEL, MAX_AI_QUOTA, linkStatus, shareText, type ExpirePreset } from "@/lib/fabric-lay-customer";
-import { API, api, thaiDate, type PatternRow } from "./shared";
+import { API, api, thaiDate, type FabricRow, type PatternRow } from "./shared";
+import { CustomerWorkModal, SharedFabricPicker, TourEditorModal } from "./customer-work";
 
 const BASE = `${API}/customer-links`;
 
@@ -35,7 +36,7 @@ export function FromCustomerBadge({ linkId, className = "" }: { linkId: string |
   return <span title={name ? t(name.th, name.en) : undefined} className={`inline-flex max-w-[12rem] items-center gap-1 truncate rounded-full bg-fuchsia-50 px-1.5 py-0.5 text-[11px] font-medium text-fuchsia-700 ${className}`}><Icon value="i:link" size={11} />{t("จากลูกค้า", "From customer")}{name ? ` · ${t(name.th, name.en)}` : ""}</span>;
 }
 type Link = {
-  id: string; slug: string; label: string; label_en: string | null; note: string | null; expires_at: string; pattern_ids: string[];
+  id: string; slug: string; label: string; label_en: string | null; note: string | null; expires_at: string; pattern_ids: string[]; fabric_ids: string[];
   ai_quota: number; ai_used: number; code_custom: boolean; code_issued_at: string | null; code_used_at: string | null;
   renew_requested_at: string | null; last_seen_at: string | null; is_active: boolean; deleted_at: string | null; updated_at: string;
   counts: { fabrics: number; plans: number };
@@ -59,6 +60,9 @@ export function CustomerLinks() {
   const [edit, setEdit] = useState<Link | "new" | null>(null);
   const [newCode, setNewCode] = useState<Link | null>(null);
   const [reveal, setReveal] = useState<{ link: Link; code: string } | null>(null);
+  const [fabrics, setFabrics] = useState<FabricRow[]>([]);
+  const [work, setWork] = useState<string | null>(null);
+  const [tourEdit, setTourEdit] = useState(false);
 
   const load = useCallback(async () => {
     setErr(null); setRows(null);
@@ -67,6 +71,11 @@ export function CustomerLinks() {
   }, [trash, t]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { void api<PatternRow[]>(`${API}/patterns`).then(setPatterns, () => setPatterns([])); }, []);
+  const loadFabrics = useCallback(() => { void api<FabricRow[]>(`${API}/fabrics`).then(setFabrics, () => setFabrics([])); }, []);
+  useEffect(() => { loadFabrics(); }, [loadFabrics]);
+  // เปิดจากกระดิ่ง (?work=<id>) → ดูงานของลูกค้า
+  const workId = sp.get("work");
+  useEffect(() => { if (workId) setWork(workId); }, [workId]);
   // เปิดจากกระดิ่ง (?open=<id>) → ป๊อปออกรหัสใหม่
   const openId = sp.get("open");
   useEffect(() => { if (openId && rows && canEdit) { const r = rows.find((x) => x.id === openId); if (r) setNewCode(r); } }, [openId, rows, canEdit]);
@@ -98,14 +107,15 @@ export function CustomerLinks() {
     } },
     { accessorKey: "expires_at", header: t("ใช้ได้ถึง", "Valid until"), size: 130, cell: ({ row }) => <span className="text-xs text-slate-700">{thaiDate(row.original.expires_at)}</span> },
     { id: "patterns", header: t("แบบกระเป๋า", "Bag patterns"), size: 90, accessorFn: (r) => r.pattern_ids.length, cell: ({ row }) => <span className="text-xs text-slate-700">{row.original.pattern_ids.length ? t(`${row.original.pattern_ids.length} แบบ`, `${row.original.pattern_ids.length}`) : <span className="text-amber-700">{t("ยังไม่เลือก", "None")}</span>}</span> },
-    { id: "work", header: t("งานของลูกค้า", "Customer work"), size: 110, accessorFn: (r) => r.counts.fabrics + r.counts.plans, cell: ({ row }) => <span className="text-xs text-slate-700">{t(`ผ้า ${row.original.counts.fabrics} · แผน ${row.original.counts.plans}`, `${row.original.counts.fabrics} fabrics · ${row.original.counts.plans} plans`)}</span> },
+    { id: "work", header: t("งานของลูกค้า", "Customer work"), size: 130, accessorFn: (r) => r.counts.fabrics + r.counts.plans, cell: ({ row }) => <button type="button" onClick={(e) => { e.stopPropagation(); setWork(row.original.id); }} className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-indigo-700 hover:bg-indigo-50"><Icon value="i:eye" size={12} />{t(`แผน ${row.original.counts.plans} · ผ้า ${row.original.counts.fabrics}`, `${row.original.counts.plans} plans · ${row.original.counts.fabrics} fabrics`)}{row.original.fabric_ids?.length ? t(` · แชร์ ${row.original.fabric_ids.length}`, ` · ${row.original.fabric_ids.length} shared`) : ""}</button> },
     { id: "ai", header: t("รูป AI", "AI images"), size: 80, accessorFn: (r) => r.ai_used, cell: ({ row }) => <span className="text-xs text-slate-700">{row.original.ai_used}/{row.original.ai_quota}</span> },
     { accessorKey: "last_seen_at", header: t("เข้าล่าสุด", "Last seen"), size: 120, cell: ({ row }) => <span className="text-xs text-slate-500">{row.original.last_seen_at ? thaiDate(row.original.last_seen_at) : "—"}</span> },
   ], [t]);
 
-  const rowActions = !canEdit ? [] : trash
-    ? [{ id: "restore", label: t("เปิดลิงก์อีกครั้ง", "Reopen"), onClick: (r: Link) => void restore(r), variant: "success" as const, defaultPlacement: "inline" as const, showLabel: true }]
-    : [
+  const viewWork = { id: "work", label: t("ดูงานลูกค้า", "View work"), icon: <Icon value="i:eye" />, onClick: (r: Link) => setWork(r.id), defaultPlacement: "inline" as const };
+  const rowActions = !canEdit ? [viewWork] : trash
+    ? [viewWork, { id: "restore", label: t("เปิดลิงก์อีกครั้ง", "Reopen"), onClick: (r: Link) => void restore(r), variant: "success" as const, defaultPlacement: "inline" as const, showLabel: true }]
+    : [viewWork,
         { id: "code", label: t("รหัสใหม่", "New code"), icon: <Icon value="i:key" />, onClick: (r: Link) => setNewCode(r), defaultPlacement: "inline" as const, showLabel: true },
         { id: "copy", label: t("คัดลอกลิงก์", "Copy link"), icon: <Icon value="i:copy" />, onClick: (r: Link) => void copyLink(r), defaultPlacement: "inline" as const },
         { id: "edit", label: t("แก้ไข", "Edit"), icon: <Icon name="edit" />, onClick: (r: Link) => setEdit(r), defaultPlacement: "inline" as const },
@@ -119,6 +129,7 @@ export function CustomerLinks() {
           "Send the link + code to a customer → they add their own fabrics and plan bags (only these 2 pages, nothing else in the system) · the code works once; the device stays signed in until expiry")}
       </div>
       <div className="flex flex-wrap items-center justify-end gap-2">
+        <button type="button" onClick={() => setTourEdit(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50"><Icon value="i:photo" /> {t("รูปวิธีใช้", "How-to pictures")}</button>
         <button type="button" onClick={() => setTrash((x) => !x)} className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-sm ${trash ? "border-red-200 bg-red-50 text-red-700" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}><Icon name="trash" /> {trash ? t("กลับไปลิงก์ที่เปิดอยู่", "Back to open links") : t("ลิงก์ที่ปิดแล้ว", "Closed links")}</button>
         {canEdit && !trash && <button type="button" onClick={() => setEdit("new")} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700"><Icon name="add" /> {t("สร้างลิงก์ลูกค้า", "New customer link")}</button>}
       </div>
@@ -127,11 +138,13 @@ export function CustomerLinks() {
         data={rows ?? []} columns={columns} loading={rows === null && !err} error={err ?? undefined} onRetry={() => void load()}
         emptyMessage={trash ? t("ยังไม่มีลิงก์ที่ปิด", "No closed links") : t("ยังไม่มีลิงก์ลูกค้า — กด \"สร้างลิงก์ลูกค้า\"", "No customer links yet")}
         searchPlaceholder={t("ค้นชื่อร้าน / โน้ต", "Search shop / note")} searchableKeys={["label", "label_en", "note"]}
-        rowActions={rowActions} onRowClick={canEdit && !trash ? (r) => setEdit(r) : undefined} pageSize={20} />
-      <LinkModal open={edit !== null} link={edit === "new" ? null : edit} patterns={patterns} onClose={() => setEdit(null)}
+        rowActions={rowActions} onRowClick={canEdit && !trash ? (r) => setEdit(r) : (r) => setWork(r.id)} pageSize={20} />
+      <LinkModal open={edit !== null} link={edit === "new" ? null : edit} patterns={patterns} fabrics={fabrics} onClose={() => setEdit(null)}
         onSaved={(l, code) => { setEdit(null); void load(); if (code) setReveal({ link: l, code }); }} />
       <NewCodeModal link={newCode} onClose={() => setNewCode(null)} onDone={(l, code) => { setNewCode(null); void load(); setReveal({ link: l, code }); }} />
       <RevealModal data={reveal} onClose={() => setReveal(null)} />
+      <CustomerWorkModal linkId={work} shopFabrics={fabrics} canEdit={canEdit} onClose={() => setWork(null)} onChanged={() => { void load(); loadFabrics(); }} />
+      <TourEditorModal open={tourEdit} onClose={() => setTourEdit(false)} />
     </div>
   );
 }
@@ -165,7 +178,7 @@ function CodeInput({ custom, code, onCustom, onCode }: { custom: boolean; code: 
   );
 }
 
-function LinkModal({ open, link, patterns, onClose, onSaved }: { open: boolean; link: Link | null; patterns: PatternRow[]; onClose: () => void; onSaved: (l: Link, code: string | null) => void }) {
+function LinkModal({ open, link, patterns, fabrics, onClose, onSaved }: { open: boolean; link: Link | null; patterns: PatternRow[]; fabrics: FabricRow[]; onClose: () => void; onSaved: (l: Link, code: string | null) => void }) {
   const t = useT();
   const toast = useToast();
   const [label, setLabel] = useState("");
@@ -175,6 +188,7 @@ function LinkModal({ open, link, patterns, onClose, onSaved }: { open: boolean; 
   const [custom, setCustom] = useState(false);
   const [code, setCode] = useState("");
   const [picked, setPicked] = useState<string[]>([]);
+  const [fabIds, setFabIds] = useState<string[]>([]);
   const [quota, setQuota] = useState("10");
   const [q, setQ] = useState("");
   const [dirty, setDirty] = useState(false);
@@ -182,7 +196,7 @@ function LinkModal({ open, link, patterns, onClose, onSaved }: { open: boolean; 
   useEffect(() => {
     if (!open) return;
     setLabel(link?.label ?? ""); setLabelEn(link?.label_en ?? ""); setNote(link?.note ?? ""); setExpires(link ? link.expires_at : "7d");
-    setCustom(false); setCode(""); setPicked(link?.pattern_ids ?? []); setQuota(String(link?.ai_quota ?? 10)); setQ(""); setDirty(false);
+    setCustom(false); setCode(""); setPicked(link?.pattern_ids ?? []); setFabIds(link?.fabric_ids ?? []); setQuota(String(link?.ai_quota ?? 10)); setQ(""); setDirty(false);
   }, [open, link]);
   const d = <T,>(fn: (v: T) => void) => (v: T) => { fn(v); setDirty(true); };
   const shown = patterns.filter((p) => !q.trim() || `${p.code} ${p.name}`.toLowerCase().includes(q.trim().toLowerCase()));
@@ -192,7 +206,7 @@ function LinkModal({ open, link, patterns, onClose, onSaved }: { open: boolean; 
     if (!link && custom && !/^[A-Z0-9]{4,12}$/.test(code)) { toast.warning(t("รหัสต้อง 4–12 ตัว", "Code must be 4–12 characters")); return; }
     setBusy(true);
     try {
-      const body: Record<string, unknown> = { label, label_en: labelEn, note, pattern_ids: picked, ai_quota: Number(quota) || 0 };
+      const body: Record<string, unknown> = { label, label_en: labelEn, note, pattern_ids: picked, fabric_ids: fabIds, ai_quota: Number(quota) || 0 };
       if (!link || expires !== link.expires_at) body.expires = expires;
       if (link) { onSaved(await api<Link>(`${BASE}/${link.id}`, { method: "PATCH", json: body }), null); toast.success(t("บันทึกแล้ว", "Saved")); }
       else {
@@ -234,6 +248,7 @@ function LinkModal({ open, link, patterns, onClose, onSaved }: { open: boolean; 
             ))}
           </div>
         </div>
+        <div className="md:col-span-2"><SharedFabricPicker fabrics={fabrics} picked={fabIds} onChange={d(setFabIds)} /></div>
         <label className="block"><span className="text-xs text-slate-500">{t("โควตารูป AI (รูป)", "AI image quota")}</span>
           <input inputMode="numeric" value={quota} onChange={(e) => d(setQuota)(e.target.value.replace(/\D/g, "").slice(0, 3))} className="mt-1 h-9 w-full rounded-lg border border-slate-200 px-2 text-right" />
           <span className="text-[11px] text-slate-500">{t(`0 = ปิด · สูงสุด ${MAX_AI_QUOTA} · ประมาณ 2 บาท/รูป${link ? ` · ใช้ไปแล้ว ${link.ai_used}` : ""}`, `0 = off · max ${MAX_AI_QUOTA} · about 2 THB/image${link ? ` · used ${link.ai_used}` : ""}`)}</span></label>

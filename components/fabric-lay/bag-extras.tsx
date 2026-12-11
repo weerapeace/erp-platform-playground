@@ -36,7 +36,7 @@ export function BagStyleModal({ bag, pieces, defaults, groups, open, ro, onClose
   };
   const hw = hardwareOf(bag, defaults);
   return (
-    <ERPModal open={open} onClose={onClose} title={`${t("ผ้า · สี · อะไหล่", "Fabric · colour · hardware")} — ${bag.label}`} size="lg"
+    <ERPModal open={open} onClose={onClose} title={`${t("ผ้า · สี · อะไหล่", "Fabric · colour · hardware")} — ${bag.label}`} size="lg" defaultExpanded={noMaterial ? false : undefined}
       description={t("ค่าเริ่มมาจากแบบตัด · เปลี่ยนที่นี่ = เฉพาะใบนี้ · ชิ้นสีพื้นไม่ต้องวางบนผ้า", "Defaults come from the pattern · changes here apply to this bag only · plain-colour pieces aren't placed on the fabric")}
       footer={<div className="flex w-full justify-end"><button type="button" onClick={onClose} className="h-9 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700">{t("เสร็จ", "Done")}</button></div>}>
       <div className="space-y-3 text-sm">

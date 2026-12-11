@@ -6,7 +6,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { writeAudit } from "@/lib/audit";
 import { friendlyDbError } from "@/app/api/master-v2/[entity]/route";
-import { customerActor } from "@/lib/fabric-lay-customer-server";
+import { PLAN_EVENT, customerActor, notifyStaff } from "@/lib/fabric-lay-customer-server";
 import { FABRICS, PLANS, auditSummary, knownDbError } from "@/app/api/fabric-lay/_shared";
 import { layBad, needLogin, requireLink, type LayCtx } from "../_ctx";
 import { patternsAllowed, pickCustomerPlan } from "./_own";
@@ -34,7 +34,10 @@ export async function POST(request: NextRequest, ctx: LayCtx): Promise<NextRespo
   const input = pickCustomerPlan(body, true);
   if (!patternsAllowed(link, input.bags)) return layBad("มีแบบกระเป๋าที่ไม่ได้เปิดให้เลือก");
   const admin = supabaseAdmin();
-  const { data: fab } = await admin.from(FABRICS.table).select("id, image_key, width_cm").eq("id", String(input.fabric_id ?? "")).eq("customer_link_id", link.id).eq("is_active", true).maybeSingle();
+  // ผ้าของลิงก์นี้ หรือผ้าของร้านที่แชร์ให้
+  const fid = String(input.fabric_id ?? "");
+  const { data: fabRow } = await admin.from(FABRICS.table).select("id, image_key, width_cm, customer_link_id").eq("id", fid).eq("is_active", true).maybeSingle();
+  const fab = fabRow && (fabRow.customer_link_id === link.id || link.fabric_ids?.includes(fid)) ? fabRow : null;
   if (!fab) return layBad("เลือกผ้าจากอัลบั้มของคุณก่อน");
   if (!fab.image_key || !fab.width_cm) return layBad("ผ้านี้ยังไม่มีรูป/ขนาด — แก้ผ้าก่อน");
   const v = PLANS.clean(input, false, null);
@@ -42,5 +45,6 @@ export async function POST(request: NextRequest, ctx: LayCtx): Promise<NextRespo
   const { data, error } = await admin.from(PLANS.table).insert({ ...v.patch, customer_link_id: link.id, is_active: true }).select("*").single();
   if (error) return layBad(knownDbError(error.message) ?? friendlyDbError(error.message));
   await writeAudit(admin, { action: "create", entityType: PLANS.entity, entityId: data.id, ...customerActor(link), metadata: { code: data.code, name: data.name, customer_link: link.id, ...auditSummary(PLANS, data) } });
+  await notifyStaff(admin, link, PLAN_EVENT, "ลูกค้าสร้างแผนวางผ้าใหม่", `${data.name} · กระเป๋า ${Array.isArray(data.bags) ? data.bags.length : 0} ใบ`);
   return NextResponse.json({ data, error: null });
 }

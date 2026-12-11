@@ -11,7 +11,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { writeAudit } from "@/lib/audit";
 import { r2PutObject } from "@/lib/r2";
 import { aiImage, aiAvailable, AccessDeniedError, BudgetExceededError, ServiceOffError } from "@/lib/paid-services-server";
-import { customerActor, type LinkRow } from "@/lib/fabric-lay-customer-server";
+import { AI_EVENT, customerActor, notifyStaff, type LinkRow } from "@/lib/fabric-lay-customer-server";
 import { AI_DAILY_CAP_DEFAULT, LAY_AI_KEY as AI_KEY_LIB, LAY_AI_MAX_REFS, LAY_AI_THB, aiLeft, bangkokDayStartIso } from "@/lib/fabric-lay-customer";
 import { MAX_RESULTS, newId, type LayBag } from "@/lib/fabric-lay";
 import { PLANS, UUID } from "@/app/api/fabric-lay/_shared";
@@ -124,6 +124,7 @@ export async function POST(request: NextRequest, ctx: Ctx): Promise<NextResponse
     action: "ai_generate", entityType: PLANS.table, entityId: id, actorId: actor.actorId, actorName: actor.actorName,
     metadata: { customer_link_id: link.id, bag_key: bagKey, image_key: key, refs: files.length, model: gen.model, est_thb: gen.costThb },
   });
+  await notifyStaff(admin, link, AI_EVENT, "ลูกค้าได้รูป AI", `แผน ${plan.name} · ใช้ไป ${link.ai_used + 1}/${link.ai_quota} รูป`);
   const after = await status({ ...link, ai_used: link.ai_used + 1 });
   return NextResponse.json({ data: { result, left: after.left, reason: after.reason }, error: null });
 }

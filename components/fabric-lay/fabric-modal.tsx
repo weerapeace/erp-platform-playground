@@ -128,7 +128,7 @@ export function FabricModal({ open, fabric, onClose, onSaved, endpoint = `${API}
   const results = checkResults(checks);
 
   return (
-    <ERPModal open={open} onClose={onClose} title={fabric ? t(`แก้ผ้า ${fabric.code}`, `Edit fabric ${fabric.code}`) : t("เพิ่มผ้าเข้าอัลบั้ม", "Add fabric")} size="xl" hasUnsavedChanges={dirty} loading={!!busy}
+    <ERPModal open={open} onClose={onClose} title={fabric ? t(`แก้ผ้า ${fabric.code}`, `Edit fabric ${fabric.code}`) : t("เพิ่มผ้าเข้าอัลบั้ม", "Add fabric")} size="xl" defaultExpanded={simple ? false : undefined} hasUnsavedChanges={dirty} loading={!!busy}
       description={t("ถ่ายรูปผ้าจากด้านบน ใส่ขนาดจริง แล้วจิ้ม 4 มุมผ้า — ระบบดัดรูปให้ตรงและขนาดเป๊ะ", "Photograph the fabric from above, enter its real size, then mark the 4 corners — the photo is straightened to exact size")}
       footer={<div className="flex w-full items-center justify-between gap-2">
         <span className="text-xs text-slate-500">{busy}</span>

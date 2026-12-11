@@ -11,14 +11,14 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { auditDiff, writeAudit } from "@/lib/audit";
 import { ruleRecipients } from "@/lib/notify-recipients";
 import {
-  CODE_LEN, MAX_AI_QUOTA, afterFailed, isCodeShape, isCustomCodeShape, isExpired, isLocked, normalizeCode, resolveExpiry,
+  CODE_LEN, MAX_AI_QUOTA, MAX_SHARED_FABRICS, TOUR_KEY, afterFailed, cleanTour, isCodeShape, isCustomCodeShape, isExpired, isLocked, normalizeCode, resolveExpiry, type TourPage,
 } from "@/lib/fabric-lay-customer";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 export type LinkRow = {
   id: string; slug: string; label: string; label_en: string | null; partner_id: string | null;
   code_hash: string | null; code_salt: string | null; code_custom: boolean; code_issued_at: string | null; code_used_at: string | null;
-  expires_at: string; pattern_ids: string[]; ai_quota: number; ai_used: number; session_ver: number;
+  expires_at: string; pattern_ids: string[]; fabric_ids: string[]; ai_quota: number; ai_used: number; session_ver: number;
   failed_count: number; locked_until: string | null; renew_requested_at: string | null; last_seen_at: string | null;
   note: string | null; is_active: boolean; deleted_at: string | null; created_by: string | null; created_at: string; updated_at: string;
 };
@@ -60,6 +60,9 @@ function codeFor(input: { code?: unknown }): { code: string; custom: boolean } {
 function cleanPatterns(v: unknown): string[] {
   return Array.isArray(v) ? [...new Set(v.map(String).filter((x) => UUID.test(x)))].slice(0, 50) : [];
 }
+function cleanFabricIds(v: unknown): string[] {
+  return Array.isArray(v) ? [...new Set(v.map(String).filter((x) => UUID.test(x)))].slice(0, MAX_SHARED_FABRICS) : [];
+}
 function cleanQuota(v: unknown, fallback: number): number {
   const n = Math.round(Number(v));
   return Number.isFinite(n) ? Math.max(0, Math.min(MAX_AI_QUOTA, n)) : fallback;
@@ -78,7 +81,7 @@ export async function createLink(admin: Admin, input: Record<string, unknown>, a
     const { data, error } = await admin.from("fabric_lay_customer_links").insert({
       slug: newSlug(), label, label_en: txt(input.label_en, 120), partner_id: UUID.test(String(input.partner_id ?? "")) ? input.partner_id : null,
       code_hash: hash(code, salt), code_salt: salt, code_custom: custom, code_issued_at: now, expires_at: expires,
-      pattern_ids: cleanPatterns(input.pattern_ids), ai_quota: cleanQuota(input.ai_quota, 10), note: txt(input.note, 1000), created_by: actor.id,
+      pattern_ids: cleanPatterns(input.pattern_ids), fabric_ids: cleanFabricIds(input.fabric_ids), ai_quota: cleanQuota(input.ai_quota, 10), note: txt(input.note, 1000), created_by: actor.id,
     }).select("*").single();
     if (!error) row = data as LinkRow;
     else if (!/duplicate|unique/i.test(error.message)) throw new Error("สร้างลิงก์ไม่สำเร็จ กรุณาลองใหม่");
@@ -115,6 +118,7 @@ export async function updateLink(admin: Admin, id: string, input: Record<string,
   if ("note" in input) patch.note = txt(input.note, 1000);
   if ("expires" in input) { const e = resolveExpiry(input.expires); if (!e) throw new LayUserError("อายุรหัสต้องอยู่ระหว่าง 1 ชม.–90 วัน"); patch.expires_at = e; }
   if ("pattern_ids" in input) patch.pattern_ids = cleanPatterns(input.pattern_ids);
+  if ("fabric_ids" in input) patch.fabric_ids = cleanFabricIds(input.fabric_ids);
   if ("ai_quota" in input) patch.ai_quota = cleanQuota(input.ai_quota, b.ai_quota);
   if ("is_active" in input) {
     const on = input.is_active === true;
@@ -209,6 +213,26 @@ export async function requestRenew(admin: Admin, slug: string): Promise<void> {
       link_url: `/master/fabric-lay?tab=customers&open=${r.id}`, entity_type: "fabric_lay_customer_links", entity_id: r.id, priority: "normal",
     })));
   } catch { /* เงียบ */ }
+}
+
+/** แจ้งพนักงานทางกระดิ่ง (ตั้งคนรับได้ที่กฎแจ้งเตือน · ไม่ตั้ง = แอดมิน) — ลูกค้าสร้างแผน / ได้รูป AI */
+export const PLAN_EVENT = "fabric_lay.customer_plan";
+export const AI_EVENT = "fabric_lay.customer_ai";
+export async function notifyStaff(admin: Admin, link: LinkRow, event: string, title: string, body: string): Promise<void> {
+  try {
+    const rc = await ruleRecipients(admin, event);
+    if (rc.source === "off" || !rc.ids.length) return;
+    await admin.from("erp_notifications").insert(rc.ids.map((uid) => ({
+      user_id: uid, event_type: event, title: `${title} · ${link.label}`, body,
+      link_url: `/master/fabric-lay?tab=customers&work=${link.id}`, entity_type: "fabric_lay_customer_links", entity_id: link.id, priority: "normal",
+    })));
+  } catch { /* เงียบ */ }
+}
+
+/** หน้าวิธีใช้ (แก้ได้ที่แท็บลิงก์ลูกค้า) · ยังไม่ตั้ง = ค่าเริ่ม */
+export async function loadTour(admin: Admin): Promise<TourPage[]> {
+  const { data } = await admin.from("fabric_lay_settings").select("value").eq("key", TOUR_KEY).maybeSingle();
+  return cleanTour((data?.value as { pages?: unknown } | null)?.pages);
 }
 
 /** ลงประวัติการกระทำของลูกค้า */

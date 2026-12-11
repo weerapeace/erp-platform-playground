@@ -824,7 +824,7 @@ function AddBagModal({ base, customer, open, onClose, onPick }: { base: string; 
   const lines = shown.flatMap((r) => sizeTabs(r.sizes).map((s) => ({ row: r, size: s.key, k: `${r.id}|${s.key}`, label: (r.sizes?.length ?? 0) > 1 ? s.label : null })));
   const confirm = () => onPick(lines.flatMap((l) => Array.from({ length: qty[l.k] ?? 0 }, () => ({ row: l.row, size: l.size }))));
   return (
-    <ERPModal open={open} onClose={onClose} title={t("เพิ่มกระเป๋าเข้าแผน", "Add bags to the plan")} size="lg"
+    <ERPModal open={open} onClose={onClose} title={t("เพิ่มกระเป๋าเข้าแผน", "Add bags to the plan")} size="lg" defaultExpanded={base.startsWith("/api/lay/") ? false : undefined}
       footer={<div className="flex w-full items-center justify-between gap-2">
         {customer ? <span className="text-xs text-slate-500">{t("ไม่เจอแบบที่ต้องการ? ทักพนักงานทาง LINE", "Can't find a bag? Message our staff on LINE")}</span>
           : <Link href={`${HOME}?tab=patterns`} className="text-xs text-indigo-700 hover:underline">{t("ไม่เจอ? ไปสร้างแบบตัดใหม่", "Not here? Create a new pattern")}</Link>}

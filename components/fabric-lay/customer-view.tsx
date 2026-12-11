@@ -16,10 +16,11 @@ import { BAG_COLORS, MAX_BAGS, newId, sizeTabs, type LayBag, type LayHardware, t
 import { FabricModal } from "./fabric-modal";
 import { PlanEditor } from "./plan-editor";
 import { HardwareEditor } from "./fill-editor";
+import type { TourPage } from "@/lib/fabric-lay-customer";
 import { api, bagImgUrl, imgUrl, sizeText, thaiDate, type Fabric, type FabricRow, type PlanRow } from "./shared";
 
 type OutInfo = { state: "off" | "expired" | "login"; label: string; renew_requested: boolean; locked_until: string | null };
-type InInfo = { state: "in"; label: string; label_en: string | null; expires_at: string; ai_quota: number; ai_used: number; pattern_count: number };
+type InInfo = { state: "in"; label: string; label_en: string | null; expires_at: string; ai_quota: number; ai_used: number; pattern_count: number; tour?: TourPage[] };
 type Info = OutInfo | InInfo;
 
 export function CustomerLayPage({ slug }: { slug: string }) {
@@ -174,7 +175,7 @@ function Inside({ base, info, onOut }: { base: string; info: InInfo; onOut: () =
           <button key={x.key} type="button" onClick={() => setTab(x.key)} className={`flex flex-col items-center gap-0.5 py-2 text-xs ${tab === x.key ? "font-semibold text-indigo-700" : "text-slate-500"}`}><Icon value={x.icon} size={20} /> {t(x.th, x.en)}</button>
         ))}
       </nav>
-      <TourModal open={tour} onClose={closeTour} />
+      <TourModal open={tour} onClose={closeTour} pages={info.tour ?? []} />
     </div>
   );
 }
@@ -196,31 +197,37 @@ function StepDots({ at }: { at: number }) {
   );
 }
 
-/** ป๊อปสอนใช้ครั้งแรก (จำในเครื่อง · เปิดใหม่ได้จากปุ่ม "วิธีใช้") */
-function TourModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+/** ป๊อปสอนใช้ครั้งแรก (จำในเครื่อง · เปิดใหม่ได้จากปุ่ม "วิธีใช้") — ขนาดปกติ ไม่เต็มจอ
+ *  หน้า/ข้อความ/รูป ตั้งที่แท็บลิงก์ลูกค้า → รูปวิธีใช้ (ยังไม่อัปรูป = กรอบบอกว่าต้องใช้รูปอะไร) */
+export function TourModal({ open, onClose, pages }: { open: boolean; onClose: () => void; pages: TourPage[] }) {
   const t = useT();
   const [i, setI] = useState(0);
   useEffect(() => { if (open) setI(0); }, [open]);
-  const pages = [
-    { icon: "i:camera", th: "1. เพิ่มผ้าของคุณ", en: "1. Add your fabric", bth: "ถ่ายรูปผ้าจากด้านบนให้เห็นครบ 4 มุม · วัดกว้าง×ยาวจริง · ลากจุด 4 มุมให้ตรงขอบผ้า ระบบดัดรูปให้ตรงและขนาดเท่าของจริง", ben: "Photograph the fabric from above with all 4 corners · measure width × length · drag the 4 points onto the corners — the photo is straightened to real size" },
-    { icon: "i:bag", th: "2. สร้างแผน เลือกกระเป๋า", en: "2. Create a plan, pick bags", bth: "แท็บ “แผนวาง” → สร้างแผนใหม่ → เลือกผ้า → เลือกแบบกระเป๋าและจำนวนใบ", ben: "“Layout plans” tab → New plan → choose a fabric → choose bag styles and how many" },
-    { icon: "i:layout-board", th: "3. ระบบจัดวางชิ้นให้", en: "3. Pieces are placed for you", bth: "ชิ้นกระเป๋าถูกวางบนผ้าให้อัตโนมัติ · ลากปรับตำแหน่ง หมุน พลิกได้ · เส้นแดง = ล้นขอบหรือทับกัน", ben: "Bag pieces are placed on the fabric automatically · drag, rotate or flip them · red outline = past the edge or overlapping" },
-    { icon: "i:sparkles", th: "4. ทำรูปกระเป๋าด้วย AI", en: "4. Make the bag image with AI", bth: "กด “ให้ AI” → “สร้างรูป” ได้ในเว็บเลย (มีโควตา) · หรือทำตามเช็กลิสต์ไป ChatGPT ของคุณเอง แล้วอัปรูปกลับ · กดดาวที่รูปที่ชอบ", ben: "Press “AI helper” → “Create image” right here (limited quota) · or follow the checklist with your own ChatGPT and upload the result · star the one you like" },
-  ];
-  const p = pages[i];
+  if (!pages.length) return null;
+  const p = pages[Math.min(i, pages.length - 1)];
+  const src = imgUrl(p.image, 1200);
   return (
-    <ERPModal open={open} onClose={onClose} size="md" title={t("วิธีใช้งาน", "How it works")}
+    <ERPModal open={open} onClose={onClose} size="md" defaultExpanded={false} title={t("วิธีใช้งาน", "How it works")}
       footer={<div className="flex w-full items-center justify-between gap-2">
-        <span className="flex gap-1">{pages.map((_, k) => <span key={k} className={`h-1.5 w-5 rounded-full ${k === i ? "bg-indigo-600" : "bg-slate-200"}`} />)}</span>
-        <span className="flex gap-2">
+        <span className="flex gap-1">{pages.map((_, k) => <button key={k} type="button" aria-label={String(k + 1)} onClick={() => setI(k)} className={`h-1.5 w-5 rounded-full ${k === i ? "bg-indigo-600" : "bg-slate-200"}`} />)}</span>
+        <span className="flex items-center gap-2">
+          <span className="text-xs text-slate-400">{i + 1}/{pages.length}</span>
           {i > 0 && <button type="button" onClick={() => setI(i - 1)} className="h-9 rounded-lg px-3 text-sm text-slate-600 hover:bg-slate-100">{t("ย้อน", "Back")}</button>}
           <button type="button" onClick={() => (i < pages.length - 1 ? setI(i + 1) : onClose())} className="h-9 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700">{i < pages.length - 1 ? t("ถัดไป", "Next") : t("เริ่มใช้งาน", "Get started")}</button>
         </span>
       </div>}>
-      <div className="py-2 text-center">
-        <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-indigo-50 text-indigo-600"><Icon value={p.icon} size={28} /></div>
-        <h3 className="text-base font-semibold text-slate-900">{t(p.th, p.en)}</h3>
-        <p className="mx-auto mt-2 max-w-sm text-sm leading-relaxed text-slate-600">{t(p.bth, p.ben)}</p>
+      <div className="space-y-3 py-1">
+        {src
+          // eslint-disable-next-line @next/next/no-img-element
+          ? <img src={src} alt="" className="aspect-[16/10] w-full rounded-xl bg-slate-100 object-contain" />
+          : <div className="flex aspect-[16/10] w-full flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 px-4 text-center text-slate-500">
+              <Icon value="i:photo" size={28} />
+              <span className="text-sm">{t("รูปประกอบกำลังมา", "Picture coming soon")}</span>
+            </div>}
+        <div>
+          <h3 className="text-base font-semibold text-slate-900">{t(p.th, p.en || p.th)}</h3>
+          <p className="mt-1 text-sm leading-relaxed text-slate-600">{t(p.bth, p.ben || p.bth)}</p>
+        </div>
       </div>
     </ERPModal>
   );
@@ -262,7 +269,7 @@ function CustomerAlbum({ base, onExpired }: { base: string; onExpired: () => voi
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="flex-1 text-base font-semibold text-slate-900">{trash ? t("ผ้าที่ลบไว้", "Deleted fabrics") : t("ผ้าของฉัน", "My fabrics")}</h2>
+        <h2 className="flex-1 text-base font-semibold text-slate-900">{trash ? t("ผ้าที่ลบไว้", "Deleted fabrics") : t("อัลบั้มผ้า", "My fabrics")}</h2>
         <button type="button" onClick={() => setTrash((x) => !x)} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50"><Icon name="trash" /> {trash ? t("กลับ", "Back") : t("ที่ลบไว้", "Deleted")}</button>
         {!trash && <button type="button" onClick={() => setEdit("new")} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700"><Icon value="i:camera" /> {t("เพิ่มผ้า", "Add fabric")}</button>}
       </div>
@@ -272,7 +279,7 @@ function CustomerAlbum({ base, onExpired }: { base: string; onExpired: () => voi
         : <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
             {rows.map((r) => (
               <div key={r.id} className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-                <button type="button" onClick={() => (trash ? undefined : void openEdit(r))} className="block aspect-square w-full bg-slate-100">
+                <button type="button" onClick={() => (trash || r.shared ? undefined : void openEdit(r))} className="block aspect-square w-full bg-slate-100">
                   {r.image_key
                     // eslint-disable-next-line @next/next/no-img-element
                     ? <img src={imgUrl(r.image_key, 600) ?? ""} alt="" className="h-full w-full object-cover" loading="lazy" />
@@ -281,9 +288,11 @@ function CustomerAlbum({ base, onExpired }: { base: string; onExpired: () => voi
                 <div className="space-y-1 p-2">
                   <div className="truncate text-sm font-medium text-slate-900">{r.name}</div>
                   <div className="text-xs text-slate-500">{sizeText(r.width_cm, r.height_cm)}</div>
+                  {r.shared && <span className="inline-block rounded-full bg-violet-50 px-2 py-0.5 text-[11px] font-medium text-violet-700">{t("ร้านถ่ายให้", "From the shop")}</span>}
                   {r.note && <div className="line-clamp-2 rounded-md bg-amber-50 px-1.5 py-0.5 text-xs text-amber-800">{r.note}</div>}
                   <div className="flex gap-1 pt-1">
-                    {trash
+                    {r.shared ? <span className="text-[11px] text-slate-400">{t("ใช้วางแผนได้ · แก้/ลบไม่ได้", "Use in plans · can't edit")}</span>
+                      : trash
                       ? <button type="button" onClick={() => void restore(r)} className="h-8 flex-1 rounded-lg bg-emerald-50 text-xs font-medium text-emerald-700 hover:bg-emerald-100">{t("กู้คืน", "Restore")}</button>
                       : <>
                           <button type="button" onClick={() => void openEdit(r)} className="h-8 flex-1 rounded-lg border border-slate-200 text-xs hover:bg-slate-50"><Icon name="edit" /> {t("แก้", "Edit")}</button>
@@ -414,7 +423,7 @@ function PlanWizard({ open, base, onClose, onCreated, onAddFabric }: { open: boo
   };
 
   return (
-    <ERPModal open={open} onClose={onClose} size="lg" loading={busy} hasUnsavedChanges={!!fabric || total > 0} title={t("สร้างแผนใหม่", "New plan")}
+    <ERPModal open={open} onClose={onClose} size="lg" defaultExpanded={false} loading={busy} hasUnsavedChanges={!!fabric || total > 0} title={t("สร้างแผนใหม่", "New plan")}
       footer={<div className="flex w-full items-center justify-between gap-2">
         <StepDots at={step} />
         <span className="flex gap-2">

@@ -33,7 +33,7 @@ export async function GET(request: NextRequest, ctx: Ctx): Promise<NextResponse>
   const bagsOf = (rows: { bags?: unknown }[]) => rows.flatMap((r) => ((r.bags ?? []) as { pattern_id: string }[]).map((b) => b.pattern_id));
   const pids = [...new Set([...bagsOf([plan]), ...bagsOf(others.data ?? [])])].filter((x) => UUID.test(x));
   const pats = pids.length ? (await admin.from("fabric_lay_patterns").select("id, code, name, bag_image, bag_views, defaults, pieces, sizes, is_active").in("id", pids)).data ?? [] : [];
-  return NextResponse.json({ data: { ...plan, fabric: fab.data ?? null, patterns: pats.map((p) => ({ ...p, note: null, parent_code: null, design_sheet_code: null })), cut_plans: others.data ?? [] }, error: null });
+  return NextResponse.json({ data: { ...plan, fabric: fab.data ?? null, patterns: pats.map((p) => ({ ...p, note: null, parent_code: null, design_sheet_code: null })), cut_plans: (others.data ?? []).map((o) => ({ ...o, code: "", name: "" })) }, error: null });
 }
 
 export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextResponse> {

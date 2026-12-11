@@ -47,3 +47,16 @@ describe("bangkokDayStartIso (เพดานรูป AI รายวัน · 
     expect(bangkokDayStartIso(Date.parse("2026-12-11T17:01:00Z"))).toBe("2026-12-11T17:00:00.000Z");
   });
 });
+
+describe("หน้าวิธีใช้ลูกค้า (cleanTour)", () => {
+  it("ว่าง/ผิดรูป = ค่าเริ่ม 5 หน้า · หน้าไม่มีหัวข้อถูกทิ้ง · รูปเสียถูกล้าง", async () => {
+    const { cleanTour, DEFAULT_TOUR } = await import("@/lib/fabric-lay-customer");
+    expect(cleanTour(null)).toBe(DEFAULT_TOUR);
+    expect(cleanTour([])).toBe(DEFAULT_TOUR);
+    const r = cleanTour([{ id: "a", th: "หน้า 1", image: "fabric-lay/tour/a.jpg" }, { id: "b", th: "" }, { id: "a", th: "หน้า 2", image: "<bad>" }]);
+    expect(r.map((p) => p.th)).toEqual(["หน้า 1", "หน้า 2"]);
+    expect(r[0].image).toBe("fabric-lay/tour/a.jpg");
+    expect(r[1].image).toBeNull();
+    expect(r[1].id).not.toBe("a");
+  });
+});

@@ -7,7 +7,7 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
-import { LayUserError, layCookieName, loginLink, sessionLink } from "@/lib/fabric-lay-customer-server";
+import { LayUserError, layCookieName, loadTour, loginLink, sessionLink } from "@/lib/fabric-lay-customer-server";
 import { layBad, type LayCtx } from "./_ctx";
 
 export const dynamic = "force-dynamic";
@@ -19,7 +19,8 @@ export async function GET(request: NextRequest, ctx: LayCtx): Promise<NextRespon
   if (s.state === "none") return layBad("ไม่พบลิงก์นี้ — ตรวจลิงก์ที่ได้รับอีกครั้ง", 404);
   if (s.state !== "in") return NextResponse.json({ data: { state: s.state, label: s.label, renew_requested: s.renewRequested, locked_until: s.locked ?? null }, error: null });
   const l = s.link;
-  return NextResponse.json({ data: { state: "in", label: l.label, label_en: l.label_en, expires_at: l.expires_at, ai_quota: l.ai_quota, ai_used: l.ai_used, pattern_count: l.pattern_ids.length }, error: null });
+  const tour = await loadTour(supabaseAdmin());
+  return NextResponse.json({ data: { state: "in", label: l.label, label_en: l.label_en, expires_at: l.expires_at, ai_quota: l.ai_quota, ai_used: l.ai_used, pattern_count: l.pattern_ids.length, tour }, error: null });
 }
 
 export async function POST(request: NextRequest, ctx: LayCtx): Promise<NextResponse> {
