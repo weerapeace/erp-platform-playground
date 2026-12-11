@@ -13,7 +13,7 @@
 import { lazy, Suspense, useSyncExternalStore, type CSSProperties } from "react";
 import { apiFetch } from "@/lib/api";
 import { DEFAULT_ICON_SETTINGS, cleanIconSettings, resolveIcon, type IconMode, type IconSettings } from "@/lib/icon-registry";
-import { AnimatedIcon, isLottieKey, type AnimPlay } from "@/components/animated-icon";
+import { AnimatedIcon, animatedFileUrl, isLottieKey, type AnimPlay } from "@/components/animated-icon";
 // ตัววาดไอคอนขยับ + ท่า CSS โหลดเฉพาะหน้าที่มีไอคอน "a:" จริง (หน้าไม่มีไอคอนขยับ ไม่ต้องโหลด)
 const AnimatedLineIcon = lazy(() => import("@/components/icon/animated-line").then((m) => ({ default: m.AnimatedLineIcon })));
 
@@ -32,6 +32,20 @@ function remember(s: IconSettings) {
   try { localStorage.setItem(LS_KEY, JSON.stringify(s)); } catch { /* โหมดส่วนตัว/บล็อกที่เก็บ — ไม่เป็นไร */ }
 }
 
+function fetchSettings(fresh = false) {
+  return apiFetch(fresh ? `${ICON_SETTINGS_API}?t=${Date.now()}` : ICON_SETTINGS_API)
+    .then((r) => (r.ok ? r.json() : null))
+    .then((j: { data?: unknown } | null) => {
+      if (!j?.data) return;
+      saved = cleanIconSettings(j.data);
+      remember(saved);
+      if (!previewing) current = saved;
+      else current = { ...current, anim: saved.anim };   // กำลังลองดูค่าใหม่ในหน้าแอดมิน — อัปเดตแค่คลังไอคอนขยับ
+      emit();
+    })
+    .catch(() => { /* โหลดไม่ได้ = ใช้ค่าที่จำไว้/ค่าเริ่มต้น (อีโมจิแบบเดิม) */ });
+}
+
 function start() {
   if (started || typeof window === "undefined") return;
   started = true;
@@ -39,15 +53,13 @@ function start() {
     const raw = localStorage.getItem(LS_KEY);
     if (raw) current = saved = cleanIconSettings(JSON.parse(raw));
   } catch { /* ค่าในเครื่องเสีย — ใช้ค่าเริ่มต้น */ }
-  apiFetch(ICON_SETTINGS_API)
-    .then((r) => (r.ok ? r.json() : null))
-    .then((j: { data?: unknown } | null) => {
-      if (!j?.data) return;
-      saved = cleanIconSettings(j.data);
-      remember(saved);
-      if (!previewing) { current = saved; emit(); }
-    })
-    .catch(() => { /* โหลดไม่ได้ = ใช้ค่าที่จำไว้/ค่าเริ่มต้น (อีโมจิแบบเดิม) */ });
+  void fetchSettings();
+}
+
+/** โหลดค่าไอคอนใหม่ทันที (ข้ามแคช) — เรียกหลังเพิ่ม/แก้/ลบไอคอนในคลังไอคอนขยับ */
+export function reloadIconSettings(): Promise<void> {
+  started = true;
+  return fetchSettings(true);
 }
 
 function subscribe(f: () => void) {
@@ -66,15 +78,15 @@ export const savedIconSettings = (): IconSettings => saved;
 /** ลองดูค่าใหม่ทั้งระบบก่อนบันทึก (เมนูข้างเปลี่ยนตามทันที) · null = กลับไปค่าที่บันทึกไว้ */
 export function previewIconSettings(s: IconSettings | null) {
   previewing = !!s;
-  current = s ?? saved;
+  current = s ? { ...s, anim: saved.anim } : saved;   // คลังไอคอนขยับใช้ของล่าสุดจากเซิร์ฟเวอร์เสมอ (ไม่ใช่ของในร่างหน้าแอดมิน)
   emit();
 }
 
 /** บันทึกสำเร็จแล้ว → ใช้ค่าใหม่ทั้งระบบ + จำในเครื่อง */
 export function commitIconSettings(s: IconSettings) {
-  saved = current = s;
+  saved = current = { ...s, anim: s.anim.length ? s.anim : saved.anim };
   previewing = false;
-  remember(s);
+  remember(saved);
   emit();
 }
 
@@ -140,7 +152,13 @@ export function Icon({
       </svg>
     );
   // รูปอัปโหลดเป็น Lottie (.json) → ไอคอนเคลื่อนไหวกลาง (GIF/WebP ขยับ เล่นผ่าน <img> ด้านล่างได้เอง)
-  if (isLottieKey(r.src)) return <AnimatedIcon src={r.src} size={size} play={animate === "hoverloop" ? "hover" : animate ?? "hover"} className={cls} title={title} style={r.color ? { color: r.color } : undefined} tint={r.src.startsWith("/lottie/oss/")} />;
+  // tint: ชุดลิขสิทธิ์เปิดเสมอ · ที่อัปโหลดเอง (คลังไอคอนขยับ) ตามที่ติ๊ก "เปลี่ยนสีตามตัวหนังสือ"
+  if (isLottieKey(r.src)) return <AnimatedIcon src={r.src} size={size} play={animate === "hoverloop" ? "hover" : animate ?? "hover"} className={cls} title={title} style={r.color ? { color: r.color } : undefined} tint={r.tint || r.src.startsWith("/lottie/oss/")} />;
+  // ไฟล์ขยับ (GIF/WebP/APNG/SVG ขยับ) ต้องได้ไฟล์ตัวเต็ม — ย่อแล้วกลายเป็นภาพนิ่ง · SVG มาเป็น data: (วาดผ่าน <img> = สคริปต์ไม่ทำงาน)
+  if (r.raw) {
+    // eslint-disable-next-line @next/next/no-img-element
+    return <img src={r.src.startsWith("data:") ? r.src : animatedFileUrl(r.src)} alt={title ?? ""} className={cls} style={{ ...style, objectFit: "contain" }} draggable={false} />;
+  }
   const url = iconImageUrl(r.src);
   if (r.tint) {
     const mask = `url("${url}") center / contain no-repeat`;

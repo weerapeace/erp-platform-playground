@@ -10,8 +10,8 @@ const css = readFileSync(join(process.cwd(), "components/icon/icon-anim.css"), "
 
 describe("ไอคอนขยับกลาง (lib/icon-anim · เจ้าของเลือก 2026-12-04)", () => {
   it("ค่า a: แยก/สร้างกลับได้ · ท่าผิด/ชื่อแปลก = null", () => {
-    expect(parseAnimValue("a:bell")).toEqual({ key: "bell", move: null, color: null, lottie: false });
-    expect(parseAnimValue("a:truck~slide#2563EB")).toEqual({ key: "truck", move: "slide", color: "#2563eb", lottie: false });
+    expect(parseAnimValue("a:bell")).toEqual({ key: "bell", move: null, color: null, lottie: false, upload: false });
+    expect(parseAnimValue("a:truck~slide#2563EB")).toEqual({ key: "truck", move: "slide", color: "#2563eb", lottie: false, upload: false });
     expect(parseAnimValue("a:lt-confetti")).toMatchObject({ key: "lt-confetti", lottie: true });
     expect(parseAnimValue("a:bell~dance")).toBeNull();
     expect(parseAnimValue("i:bell")).toBeNull();

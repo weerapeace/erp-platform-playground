@@ -1851,7 +1851,15 @@ export const SHARED_PARTS: SharedPart[] = [
     key: "animated-icon", label: "ไอคอนเคลื่อนไหว", code: "AnimatedIcon", category: "layout",
     source: { path: "components/animated-icon" },
     what: "ไอคอนขยับจากไฟล์ Lottie / GIF ที่เก็บใน R2",
-    notWhen: "เรียกผ่าน Icon กลาง (ค่า img:*.json) ไม่ต้องเรียกตรง",
+    notWhen: "เรียกผ่าน Icon กลาง (ค่า img:*.json / a:u-*) ไม่ต้องเรียกตรง",
+  },
+  {
+    key: "anim-icon-library", label: "คลังไอคอนขยับ (อัปโหลดเอง)", code: "AnimIconLibrary · prepareAnimFile · saveAnimIcon", category: "layout",
+    source: { path: "components/icon/anim-library" },
+    doc: "icon-system.md",
+    what: "คลังไอคอนขยับกลาง — อัปโหลด Lottie (.json/.lottie) · SVG ขยับ (กรองสคริปต์) · WebP/GIF/APNG · แก้ชื่อ 2 ภาษา/หมวด · เปลี่ยนสีตามตัวหนังสือ (Lottie) · ถังขยะ + กู้คืน · ค่าที่เก็บ a:u-<code> (ตาราง erp_anim_icons · API /api/admin/anim-icons) · หน้าจัดการ /admin/icons แท็บคลังไอคอนขยับ",
+    when: "อยากได้ไอคอนขยับที่ชุดในระบบไม่มี — อัปที่ตัวเลือกไอคอนกลาง แท็บขยับ › อัปโหลดเอง หรือหน้า /admin/icons",
+    notWhen: "ห้ามอัปไฟล์ขยับเก็บเองรายหน้า (ใช้คลังนี้แล้วเก็บค่า a:u-) · ไอคอนนิ่งใช้ไอคอนของฉัน (c:)",
   },
   {
     key: "result-burst", label: "แอนิเมชันบอกผล สำเร็จ/ไม่สำเร็จ", code: "ResultBurst", category: "layout",
@@ -2047,8 +2055,8 @@ export const SHARED_PARTS: SharedPart[] = [
   {
     key: "icon-picker-modal", label: "ป๊อปเลือกไอคอน (ทั้งหมด)", code: "IconPickerModal", category: "pick",
     source: { path: "components/icon/icon-picker-modal" },
-    what: "ป๊อปใหญ่เลือกไอคอนเส้นทั้งชุดแบ่งหมวด + อัปโหลดไอคอนของฉัน + แถบสี — ปุ่ม \"ดูทั้งหมด\" ของ IconField เปิดตัวนี้",
-    when: "หน้าตั้งค่าไอคอนทั้งระบบ (/admin/icons) หรือที่ต้องอัปโหลดไอคอนของฉันด้วย",
+    what: "ป๊อปใหญ่เลือกไอคอนเส้นทั้งชุดแบ่งหมวด + แท็บขยับ (ชิ้นส่วนขยับ · ฉาก · งานผลิต · อัปโหลดเอง · ขยับพิเศษ) + อัปโหลดไอคอนของฉัน + แถบสี — ปุ่ม \"ดูทั้งหมด\" ของ IconField เปิดตัวนี้",
+    when: "หน้าตั้งค่าไอคอนทั้งระบบ (/admin/icons) · ตัวเลือกไอคอนประเภทงาน · ที่ต้องอัปโหลดไอคอนของฉันด้วย",
     notWhen: "ช่องไอคอนทั่วไปในฟอร์ม ให้ใช้ IconField (มีป๊อปนี้ให้อยู่แล้ว)",
     doc: "icon-system.md",
     sameJob: "icon-pick",

@@ -13,7 +13,7 @@
 /** แท็กตามที่มา (ค่าเดิมจาก app/api/assets/shared.ts — ย้ายมาไว้ทะเบียนเดียว) */
 export const LIBRARY_FOLDER_LABEL: Record<string, string> = {
   "parent-skus": "สินค้า (Parent)", "skus": "สินค้า (SKU)",
-  "app-icons": "ไอคอนแอป", "erp-icons": "ไอคอนระบบ", "section-icons": "ไอคอนหมวด", "overview-theme": "ธีมภาพรวม",
+  "app-icons": "ไอคอนแอป", "erp-icons": "ไอคอนระบบ", "anim-icons": "ไอคอนขยับ", "section-icons": "ไอคอนหมวด", "overview-theme": "ธีมภาพรวม",
   "design-sheets": "งานออกแบบ", "uploads": "อัปทั่วไป", "tv-urgent": "ประกาศด่วนทีวี",
   "storefront-hero": "รูปเปิดหน้าสินค้า (เว็บ)", "storefront-products": "รูปสินค้า (เว็บ)",
   "storefront-videos": "วิดีโอเว็บ", "storefront-images": "รูปเว็บ", "storefront-drops": "ปกชุดมาใหม่ (เว็บ)",
@@ -53,7 +53,7 @@ export const FOLDER_GROUPS: FolderGroupDef[] = [
   { key: "theme", th: "ธีมและพื้นหลัง", en: "Themes & backgrounds", icon: "i:palette#a855f7",
     folders: ["overview-theme", "themes", "brand-theme", "subcard-bg", "launcher-bg", "login-bg", "tv-themes"] },
   { key: "icons", th: "ไอคอนและโลโก้", en: "Icons & logos", icon: "i:apps#0891b2",
-    folders: ["app-icons", "app-icon", "app-headers", "platform-icons", "menu-icons", "misc-app-icons", "app-logos", "erp-icons", "section-icons", "company-logos", "partner-logos", "brands"] },
+    folders: ["app-icons", "app-icon", "app-headers", "platform-icons", "menu-icons", "misc-app-icons", "app-logos", "erp-icons", "anim-icons", "section-icons", "company-logos", "partner-logos", "brands"] },
   { key: "product-aids", th: "สีและตัวช่วยหน้าสินค้า", en: "Swatches & product aids", icon: "i:color-swatch#f59e0b",
     folders: ["color-swatches", "swatches", "fit-items", "image-slots"] },
   { key: "documents", th: "เอกสารและบิล", en: "Documents & bills", icon: "i:receipt#16a34a",

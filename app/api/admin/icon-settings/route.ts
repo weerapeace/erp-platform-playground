@@ -11,18 +11,23 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { writeAudit } from "@/lib/audit";
 import { cleanIconSettings } from "@/lib/icon-registry";
+import { loadAnimRefs } from "@/lib/anim-icons-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 export async function GET(): Promise<NextResponse> {
   const admin = supabaseAdmin();
-  const { data, error } = await admin.from("app_settings").select("icon_settings").eq("id", 1).maybeSingle();
+  // คลังไอคอนขยับที่อัปโหลดเอง (ตาราง erp_anim_icons) ส่งมาพร้อมกัน — ทุกหน้าวาด "a:u-…" ได้โดยไม่ต้องยิงเพิ่ม
+  const [{ data, error }, anim] = await Promise.all([
+    admin.from("app_settings").select("icon_settings").eq("id", 1).maybeSingle(),
+    loadAnimRefs(admin),
+  ]);
   // ยังไม่ได้ลง migration (ไม่มีคอลัมน์) → ใช้ค่าเริ่มต้น (อีโมจิแบบเดิม) ไม่ให้หน้าไหนพัง · หน้าตั้งค่าเตือนว่ายังบันทึกไม่ได้
   if (error?.code === "42703" || /icon_settings.*does not exist/.test(error?.message ?? ""))
-    return NextResponse.json({ data: cleanIconSettings(null), error: null, setup_needed: true });
+    return NextResponse.json({ data: { ...cleanIconSettings(null), anim }, error: null, setup_needed: true });
   if (error) return NextResponse.json({ data: null, error: error.message }, { status: 500 });
-  return NextResponse.json({ data: cleanIconSettings(data?.icon_settings), error: null }, { headers: { "Cache-Control": "private, max-age=60" } });
+  return NextResponse.json({ data: { ...cleanIconSettings(data?.icon_settings), anim }, error: null }, { headers: { "Cache-Control": "private, max-age=60" } });
 }
 
 export async function PATCH(request: NextRequest): Promise<NextResponse> {
@@ -32,7 +37,8 @@ export async function PATCH(request: NextRequest): Promise<NextResponse> {
 
   let b: { settings?: unknown; actor?: string };
   try { b = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
-  const next = cleanIconSettings(b.settings);
+  // คลังไอคอนขยับอยู่ตารางของตัวเอง (/api/admin/anim-icons) — ไม่เก็บซ้ำใน app_settings
+  const next = { ...cleanIconSettings(b.settings), anim: [] };
 
   const admin = supabaseAdmin();
   const { data: prevRow } = await admin.from("app_settings").select("icon_settings").eq("id", 1).maybeSingle();
@@ -56,5 +62,5 @@ export async function PATCH(request: NextRequest): Promise<NextResponse> {
       custom_count: { old: prev.custom.length, new: next.custom.length },
     },
   });
-  return NextResponse.json({ ok: true, data: next });
+  return NextResponse.json({ ok: true, data: { ...next, anim: await loadAnimRefs(admin) } });
 }

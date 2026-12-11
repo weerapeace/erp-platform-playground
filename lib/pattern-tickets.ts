@@ -238,7 +238,8 @@ export const defaultTypeIcon = (key: string) => DEFAULT_TYPE_ICONS[key] ?? lotti
 export const typeIconOf = (x: { key: string; icon?: string | null }) => x.icon || defaultTypeIcon(x.key);
 /** ชนิดไอคอน: library = Lottie มาตรฐาน (วางบนพื้นสี) · uploaded = รูปที่อัปเอง (พื้นเทาอ่อน ขยายเต็มกรอบ) · line = ไอคอนเส้น */
 export type TypeIconKind = "library" | "uploaded" | "line";
-export const typeIconKind = (v: string | null | undefined): TypeIconKind => (lottieLibraryKey(v) ? "library" : v?.startsWith("img:") ? "uploaded" : "line");
+export const typeIconKind = (v: string | null | undefined): TypeIconKind =>
+  (lottieLibraryKey(v) || /^a:(?:u|lt|sc)-/.test(v ?? "") ? "library" : v?.startsWith("img:") ? "uploaded" : "line");
 export const isUploadedTypeIcon = (v: string | null | undefined) => typeIconKind(v) === "uploaded";
 /** ขนาดไอคอนในกรอบ box px ตามชนิด */
 export const typeIconSize = (v: string | null | undefined, box: number): number | string => {
@@ -251,6 +252,7 @@ export function cleanTypeIcon(v: unknown, typeKey: string): string | null {
   const s = typeof v === "string" ? v.trim() : "";
   if (!s) return defaultTypeIcon(typeKey);
   if (/^i:[a-z0-9-]{1,40}$/.test(s)) return s;
+  if (/^a:[a-z0-9-]{1,40}(?:~[a-z]{2,10})?(?:#[0-9a-f]{6})?$/.test(s)) return s;   // ไอคอนขยับจากตัวเลือกกลาง (ชิ้นส่วนขยับ · ฉาก · ขยับพิเศษ · คลังอัปโหลด a:u-)
   if (lottieLibraryKey(s)) return s;
   if (s.startsWith(`img:${PATTERN_ICON_FOLDER}/`) && /^img:[\w\-./]{1,200}$/.test(s) && !s.includes("..")) return s;
   return null;

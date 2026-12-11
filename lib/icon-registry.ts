@@ -17,6 +17,7 @@ import { erpIconDef } from "@/lib/erp-icons";
 import { siteIconDef } from "@/lib/website-icons";
 import { parseAnimValue, type IconMove } from "@/lib/icon-anim-value";
 import { sceneDef } from "@/lib/icon-scenes";
+import { cleanAnimRefs, svgDataUrl, type AnimIconRef } from "@/lib/anim-icons";
 
 export type IconMode = "emoji" | "line" | "color";
 export type IconTone = "neutral" | "accent" | "success" | "warning" | "danger" | "violet";
@@ -231,8 +232,10 @@ export interface IconSettings {
   custom: CustomIcon[];
   /** ความหมาย → สีที่แอดมินตั้งเอง ("#rrggbb") · ตั้งแล้วโชว์ทั้งโหมดไอคอนเส้นและไอคอนเส้น+สี */
   colors: Record<string, string>;
+  /** คลังไอคอนขยับที่อัปโหลดเอง (ตาราง erp_anim_icons · lib/anim-icons) — GET ส่งมาให้วาด · ไม่เก็บใน app_settings (PATCH ทิ้งเสมอ) */
+  anim: AnimIconRef[];
 }
-export const DEFAULT_ICON_SETTINGS: IconSettings = { mode: "emoji", overrides: {}, emojiMap: {}, custom: [], colors: {} };
+export const DEFAULT_ICON_SETTINGS: IconSettings = { mode: "emoji", overrides: {}, emojiMap: {}, custom: [], colors: {}, anim: [] };
 
 // ── สี ──
 /** สีอัตโนมัติของแต่ละโทน (โหมด "ไอคอนเส้น + สี") · neutral = ตามตัวหนังสือ */
@@ -296,7 +299,7 @@ export function cleanIconSettings(raw: unknown): IconSettings {
       const hex = typeof v === "string" ? v.trim().toLowerCase() : "";
       if (MEANING_BY_KEY.has(k) && HEX_RE.test(hex)) colors[k] = hex;
     }
-  return { mode, overrides, emojiMap, custom, colors };
+  return { mode, overrides, emojiMap, custom, colors, anim: cleanAnimRefs(o.anim) };
 }
 
 /** อีโมจินี้หมายถึงอะไร (ค่าที่แอดมินจับคู่เอง ชนะตารางพื้นฐาน) */
@@ -347,7 +350,8 @@ export type ResolvedIcon =
   | { kind: "line"; d: string[]; color: string | null }
   /** ไอคอนขยับ ("a:key[~ท่า]") — วาดด้วย AnimatedLineIcon (lib/icon-anim) */
   | { kind: "anim"; key: string; move: IconMove | null; d: string[]; color: string | null }
-  | { kind: "img"; src: string; tint: boolean; color: string | null }
+  /** raw = เล่นไฟล์ตัวเต็ม ไม่ย่อ (GIF/WebP/APNG ขยับ · src "data:" = SVG ขยับ) */
+  | { kind: "img"; src: string; tint: boolean; color: string | null; raw?: boolean }
   | { kind: "text"; text: string }
   | null;
 
@@ -364,6 +368,12 @@ function resolveIconValue(raw: string, s: IconSettings, fallbackColor: string | 
     const a = parseAnimValue(v);
     if (!a) return null;
     if (a.lottie) return { kind: "img", src: `/lottie/oss/${a.key.slice(3)}.json`, tint: false, color };   // ชุด Lottie ลิขสิทธิ์เปิด (หมวด "ขยับพิเศษ")
+    if (a.upload) {   // คลังไอคอนขยับที่อัปโหลดเอง (lib/anim-icons) — อยู่ในถังขยะก็ยังวาด (ที่ที่ใช้อยู่ไม่พัง)
+      const u = s.anim.find((x) => x.code === a.key.slice(2));
+      if (!u) return null;
+      if (u.kind === "svg") return u.svg ? { kind: "img", src: svgDataUrl(u.svg), tint: false, color, raw: true } : null;
+      return u.src ? { kind: "img", src: u.src, tint: u.tint, color, raw: u.kind !== "lottie" } : null;
+    }
     const def = (a.key.startsWith("sc-") ? sceneDef(a.key) : null) ?? erpIconDef(a.key) ?? siteIconDef(a.key);   // sc-* = ไอคอนฉาก (lib/icon-scenes)
     return def ? { kind: "anim", key: a.key, move: a.move, d: def.d, color } : null;
   }
