@@ -22,6 +22,8 @@ import { formatDateTime } from "@/lib/date";
 import { woRatePerPiece, roundWage, laborBomTarget } from "@/lib/wo-labor";
 import { RecvWageHint } from "./recv-wage-hint";
 import { MoProgressCell } from "@/components/mo-material-progress";
+import { daysLeftText, daysLeftClass, dueDateText } from "@/lib/mo-due-text";
+import { MoDueText, MoAgeCell, MoRemainCell, BuyText } from "@/components/mo-job-row";
 import { MyNoteCell, useMyNotes } from "@/components/my-note";
 import { useUpdateNotes, UpdateNoteCell, UpdateNoteEditor } from "./update-note-cell";
 import { unLast, UN_ORDER } from "./update-note";
@@ -259,29 +261,6 @@ function urgencyByDate(due: string | null, done: boolean): Urg {
   return "green";
 }
 const URG_DOT: Record<Urg, string> = { green: "bg-emerald-500", orange: "bg-amber-500", red: "bg-rose-500" };
-const daysLeftText = (due: string | null) => {
-  if (!due) return "—";
-  const today = new Date(); today.setHours(0, 0, 0, 0);
-  const d = new Date(due + "T00:00:00");
-  const days = Math.floor((d.getTime() - today.getTime()) / 86400000);
-  if (days < 0) return `เลย ${-days} วัน`;
-  if (days === 0) return "วันนี้";
-  return `เหลือ ${days} วัน`;
-};
-const daysUntil = (due: string | null): number | null => {
-  if (!due) return null;
-  const today = new Date(); today.setHours(0, 0, 0, 0);
-  return Math.floor((new Date(due + "T00:00:00").getTime() - today.getTime()) / 86400000);
-};
-// สีตามจำนวนวัน: <7 แดง · <15 เหลือง · อื่นๆ เทา
-const daysLeftClass = (due: string | null): string => {
-  const d = daysUntil(due);
-  if (d == null) return "text-slate-400";
-  if (d < 7) return "text-rose-600 font-semibold";
-  if (d < 15) return "text-amber-600 font-semibold";
-  return "text-slate-400";
-};
-const dueDateText = (due: string | null): string => (due ? new Date(due + "T00:00:00").toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "2-digit" }) : "—");
 const stageOfDept = (name: string) => (name.includes("ตัด") || name.includes("เตรียม") ? "cut" : "assemble");
 
 type Zone = { key: string; label: string; kind: "pending" | "dept"; dept?: Dept; accent: string; moCards: PendingMO[]; woCards: WorkOrder[] };
@@ -3505,16 +3484,6 @@ function StageText({ m, p, late, pill }: { m: PendingMO; p: MoProgress | undefin
     </div>
   );
 }
-/** ช่อง "ซื้อของ" แบบคำพูด */
-function BuyText({ p, loading }: { p: MoProgress | undefined; loading: boolean }) {
-  if (loading) return <span className="text-[11px] text-slate-300">กำลังโหลด…</span>;
-  if (!p || p.total === 0) return <span className="text-[12px] text-slate-400">— ยังไม่มีสูตร —</span>;
-  if (p.skipped) return <span className="text-slate-500 font-medium whitespace-nowrap" title="แอดมินข้ามขั้นซื้อของแล้ว">⏭ ข้ามซื้อของ</span>;
-  if (p.buy > 0) return <span className="text-rose-600 font-medium whitespace-nowrap">ต้องซื้อ {p.buy} อย่าง</span>;
-  if (p.requested > 0) return <span className="text-amber-600 font-medium whitespace-nowrap">รออนุมัติ {p.requested} อย่าง</span>;
-  if (p.ordered > 0) return <span className="text-blue-600 font-medium whitespace-nowrap">รอของ {p.ordered} อย่าง</span>;
-  return <span className="text-emerald-700 font-medium whitespace-nowrap">✓ ของครบ</span>;
-}
 /** คอลัมน์ที่โชว์ตั้งต้น — จอคอม (ซ่อน 4 ตัวใหม่ไว้ก่อน) / iPad (เท่าที่จำเป็น) · ผู้ใช้เปลี่ยนเองได้ที่ปุ่ม ▥ คอลัมน์ */
 const PEND_HIDDEN_PC = new Set(["eta", "brand", "prio", "issues"]);
 const PEND_SHOWN_IPAD = new Set(["img", "prod", "qty", "buy", "stage", "due", "value"]);
@@ -4233,9 +4202,7 @@ function BoardTable({ pending, workOrders, departments, craftsmen, canEdit, canS
 
   const imgPx = dc.img === "l" ? 72 : dc.img === "m" ? 52 : touch ? 56 : imgBig ? 64 : 36;   // รูป: ชุดหน้าตา (กลาง/ใหญ่) หรือเล็กตามโหมดเครื่อง/ปุ่ม 🖼
   const prioIcon = (m: PendingMO) => ((m.priority ?? 0) >= 2 ? "🔥 " : (m.priority ?? 0) === 1 ? "⭐ " : "");
-  const dueText = (d: string | null | undefined) => d
-    ? <><span className="tabular-nums">{dueDateText(d.slice(0, 10))}</span> <span className={daysLeftClass(d)}>{daysLeftText(d)}</span></>
-    : <span className="text-slate-300">— ยังไม่กำหนด —</span>;
+  const dueText = (d: string | null | undefined) => <MoDueText d={d} />;   // ของกลาง components/mo-job-row
   const priceWarn = (m: PendingMO) => (priceOf(m) <= 0 ? "ยังไม่ตั้งราคา" : `ราคา ฿${fmt(priceOf(m))} ผิดปกติ?`);
   const valueCell = (m: PendingMO) => {
     if (!priceByMo) return <span className="text-[11px] text-slate-300">กำลังโหลด…</span>;
@@ -4288,15 +4255,9 @@ function BoardTable({ pending, workOrders, departments, craftsmen, canEdit, canS
         </div>
       ) },
     { key: "created", header: "สร้างเมื่อ", group: "พื้นฐาน", defaultHidden: hid("created"), width: "6rem", sortValue: (m) => m.created_at ?? "", sortLabel: "วันที่สร้างใบ",
-      cell: (m) => { if (!m.created_at) return <span className="text-slate-300">—</span>;
-        const d = Math.max(0, Math.floor((Date.now() - new Date(m.created_at).getTime()) / 86400000));
-        return <div className="leading-tight"><div className="text-[12px] text-slate-600 tabular-nums">{formatDateTime(m.created_at).slice(0, 10)}</div>
-          <div className={`text-[10px] ${d > 60 ? "text-rose-500" : "text-slate-400"}`}>{d === 0 ? "วันนี้" : `${fmt(d)} วันที่แล้ว`} <span className="text-slate-400" title="กดดูประวัติ">🕘</span></div></div>; } },
+      cell: (m) => <MoAgeCell createdAt={m.created_at} /> },
     { key: "qty", header: "เหลือ / ทั้งหมด", group: "พื้นฐาน", defaultHidden: hid("qty"), width: "6rem", align: "right", sortValue: (m) => m.remaining, sortLabel: "จำนวนเหลือ",
-      cell: (m) => <div className="leading-tight">
-        <div className="tabular-nums whitespace-nowrap"><b className={`text-rose-600 ${touch ? "text-base" : ""}`}>{fmt(m.remaining)}</b><span className="text-[11px] text-slate-400"> / {fmt(m.qty)}</span></div>
-        <div className="text-[10px] text-slate-400 whitespace-nowrap">{m.dispatched > 0 ? `จ่ายแล้ว ${fmt(m.dispatched)}` : "ยังไม่จ่าย"}</div>
-      </div> },
+      cell: (m) => <MoRemainCell remaining={m.remaining} qty={m.qty} dispatched={m.dispatched} big={touch} /> },
     { key: "prep", header: "เตรียม / ตัด", group: "ผลิต", defaultHidden: hid("prep"), width: "7.5rem", sortValue: (m) => (m.prep_total > 0 ? m.prep_ready / m.prep_total : -1), sortLabel: "ความคืบหน้าเตรียม",
       cell: (m) => m.has_bom
         ? <div className="space-y-1"><PrepBar label={m.skipped_stages?.prep ? "⏭ เตรียม" : "เตรียม"} a={m.prep_ready} b={m.prep_total} /><PrepBar label={m.skipped_stages?.cut ? "⏭ ตัด" : "ตัด"} a={m.cut_ready} b={m.cut_total} /></div>

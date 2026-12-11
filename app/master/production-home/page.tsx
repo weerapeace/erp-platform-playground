@@ -33,7 +33,8 @@ import { PileOwnersModal } from "./pile-owners";
 import { HoverImage } from "@/components/hover-image";
 import { useAuth } from "@/components/auth";
 import type { IssueItem, IssuePile } from "@/lib/mo-issues";
-import { buildPileCards, mergePileCounts, parsePileOwners, pileDelta, prodPileLabel, type PileCard, type PileCounts, type PileKey, type PileOwners } from "@/lib/prod-home-piles";
+import { JobList, type JobInput } from "./job-list";
+import { ACTION_PILES, CALM_PILES, buildPileCards, mergePileCounts, parsePileOwners, pileDelta, prodPileLabel, type PileCard, type PileCounts, type PileKey, type PileOwners } from "@/lib/prod-home-piles";
 import type { ShortcutItem } from "@/lib/shortcut-bar";
 import { PRODUCTION_SHORTCUTS } from "@/lib/shortcut-scopes";
 import { apiFetch } from "@/lib/api";
@@ -61,6 +62,7 @@ type PendingSo = {
   line_count: number; merged_into_id: string | null; ship: { done: number; ordered: number; shipped: number } | null;
   due_text: string; ship_text: string;
 };
+const TONE_HEX: Record<string, string> = { danger: "#dc2626", warning: "#d97706", neutral: "#64748b", success: "#059669", info: "#0284c7" };
 const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 const isLate = (due: string | null) => !!due && due.slice(0, 10) < todayStr();
 const fmt = (v: number | null | undefined) => v == null ? "—" : (Math.round(v * 100) / 100).toLocaleString("th-TH");
@@ -204,6 +206,31 @@ export default function ProductionHomePage() {
     age_text: t(`${i.age_days} วัน`, `${i.age_days} days`),
   })), [issPile, issues.data, t]);
   const [issFocus, setIssFocus] = useState<IssuePile | null>(null);
+  // แถวแบบบอร์ดจ่ายงาน (รอบ 5) — กดแถว = ป๊อปสถานะ/เช็กลิสต์ตัวเดียวกับบอร์ด · ติ๊กหลายใบเลื่อนกำหนดส่งพร้อมกัน
+  const issTone = issPile ? (ACTION_PILES.find((x) => x.key === `iss:${issPile}`) ?? CALM_PILES.find((x) => x.key === `iss:${issPile}`))?.tone : undefined;
+  const issJobs: JobInput[] = useMemo(() => issRows.map((i) => ({
+    row: { key: i.key, kind: "mo" as const, tag: { label: prodPileLabel(`iss:${i.pile}` as PileKey, t), color: TONE_HEX[issTone ?? "neutral"] }, sku: i.sku, name: i.name, no: i.mo_no, mo_no: i.mo_no,
+      image_url: i.image_url ?? null, qty: i.qty, date: i.due_date, overdue: !!i.due_date && i.due_date < todayStr() },
+    moId: i.mo_id, canSet: !!issues.data?.can?.due, onOpen: () => setStatusMoId(i.mo_id),
+  })), [issRows, issues.data, issTone, t]);
+  const moveIssueDates = useCallback(async (keys: string[], date: string | null) => {
+    const list = issRows.filter((i) => keys.includes(i.key));
+    const send = async (ids: string[], d: string | null) => {
+      const r = await apiFetch("/api/mo/bulk-due-date", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids, due_date: d }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j?.error) throw new Error(j?.error || t("เลื่อนกำหนดไม่สำเร็จ", "Couldn't move due dates"));
+    };
+    try {
+      await send([...new Set(list.map((i) => i.mo_id))], date);
+      const groups = new Map<string, string[]>();
+      for (const i of list) groups.set(i.due_date ?? "", [...(groups.get(i.due_date ?? "") ?? []), i.mo_id]);
+      toast.undo(date ? t(`เลื่อนกำหนด ${list.length} ใบเป็น ${date}`, `Moved ${list.length} to ${date}`) : t(`ล้างกำหนด ${list.length} ใบ`, `Cleared ${list.length}`), async () => {
+        try { for (const [d, ids] of groups) await send([...new Set(ids)], d || null); } catch (e) { toast.error((e as Error).message); }
+        await issues.reload(); void cal.load();
+      }, { ms: 10000 });
+      await issues.reload(); void cal.load();
+    } catch (e) { toast.error((e as Error).message); }
+  }, [issRows, t, toast, issues, cal]);
 
   const canAct = !!data?.can_act;
 
@@ -452,32 +479,11 @@ export default function ProductionHomePage() {
       {issPile ? (
         <div className="space-y-2">
         <div className="flex justify-end"><button type="button" onClick={() => { setIssFocus(issPile); setIssuesOpen(true); }} className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-3 py-1.5 text-xs text-white hover:bg-slate-700">{t("จัดการกองนี้ (ปิด/ยกเลิก/เลื่อนวัน/ปิดเตือน)", "Manage this pile (close / cancel / move date / mute)")}</button></div>
-        <DataTable<IssRow>
-          tableId="production-home-issue-pile"
-          data={issRows}
-          columns={[
-            { accessorKey: "mo_no", header: t("ใบสั่งผลิต", "Production order"), size: 150,
-              cell: ({ row }) => <button type="button" onClick={(e) => { e.stopPropagation(); setStatusMoId(row.original.mo_id); }} className="font-mono text-xs text-blue-700 underline decoration-dotted underline-offset-2">{row.original.mo_no}</button> },
-            { accessorKey: "product", header: t("สินค้า", "Product"), size: 300,
-              cell: ({ row }) => <div className="flex items-center gap-2 min-w-0"><HoverImage url={row.original.image_url ?? null} size={32} previewSize={240} caption={row.original.product} fallback={<Icon value="i:photo" className="text-slate-300" />} /><div className="min-w-0"><div className="font-mono text-xs text-slate-500">{row.original.sku}</div><div className="truncate">{row.original.name}</div></div></div> },
-            { accessorKey: "qty_text", header: t("จำนวน", "Quantity"), size: 180 },
-            { accessorKey: "due_date", header: t("กำหนดส่ง", "Due"), size: 110, cell: ({ row }) => row.original.due_date ?? "—" },
-            { accessorKey: "age_text", header: t("อายุใบ", "Age"), size: 90 },
-            ...(issPile === "dup" ? [{ accessorKey: "dup_with", header: t("ซ้ำกับ", "Duplicate of"), size: 200, cell: ({ row }: { row: { original: IssRow } }) => (row.original.dup_with ?? []).join(", ") || "—" }] as ColumnDef<IssRow>[] : []),
-          ]}
-          loading={!issues.data}
-          error={issues.data?.error ?? undefined}
-          onRetry={() => void issues.reload()}
-          emptyMessage={t("ไม่มีรายการในกองนี้", "Nothing in this pile")}
-          searchPlaceholder={t("ค้นเลขใบ / รหัส", "Search order / code")}
-          searchableKeys={["mo_no", "product"]}
-          onRowClick={(r) => setStatusMoId(r.mo_id)}
-          enableCards
-          defaultViewMode={isPhone ? "cards" : "table"}
-          cardConfig={{ primary: "mo_no", subtitle: "product", lines: ["qty_text", "due_date", "age_text"], layout: "compact", columns: isPhone ? "1" : "auto" }}
-          exportFilename={`production-issues-${issPile}`}
-          pageSize={50}
-        />
+        <div className="rounded-xl border bg-white">
+          {!issues.data ? <div className="m-3 h-24 rounded-lg bg-slate-50 animate-pulse" />
+            : issues.data.error ? <div className="px-3 py-3 text-sm text-rose-600">{issues.data.error} <button type="button" className="underline" onClick={() => void issues.reload()}>{t("ลองใหม่", "Retry")}</button></div>
+            : <JobList phone={isPhone} items={issJobs} onMoveDates={moveIssueDates} emptyText={t("ไม่มีรายการในกองนี้", "Nothing in this pile")} />}
+        </div>
         </div>
       ) : (
       <DataTable<ViewRow>

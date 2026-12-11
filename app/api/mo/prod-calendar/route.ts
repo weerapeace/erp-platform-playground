@@ -25,7 +25,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       fetchAllPages<Row>((f, t) => admin.from("so_orders").select("id, order_no, status, customer_name, due_date").eq("status", "confirmed").order("id").range(f, t), { strict: true }),
       fetchAllPages<Row>((f, t) => admin.from("manufacturing_orders").select("id, mo_no, product_sku, product_name, qty, status, is_active, due_date, internal_due_date")
         .not("is_active", "is", false).not("status", "in", "(done,cancelled)").order("id").range(f, t), { strict: true }),
-      fetchAllPages<Row>((f, t) => admin.from("mo_work_orders").select("id, wo_no, mo_no, product_sku, product_name, qty, status, is_active, due_date, assignee_name, department_name")
+      fetchAllPages<Row>((f, t) => admin.from("mo_work_orders").select("id, wo_no, mo_no, product_sku, product_name, qty, received_qty, status, is_active, due_date, assignee_name, department_name")
         .eq("is_active", true).eq("status", "dispatched").order("id").range(f, t), { strict: true }),
       apiCan(request, "products.edit"), apiCan(request, "work_board.dispatch"), apiCan(request, "so.create"),
     ]);

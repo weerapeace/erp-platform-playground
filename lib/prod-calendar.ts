@@ -36,6 +36,8 @@ export type ProdEvent = {
   /** ค่าวันในช่องที่ตั้งได้จริง (so = วันของบรรทัด · mo = internal_due_date · wo = due_date) — ไว้ย้อนกลับ */
   own_date: string | null;
   overdue: boolean;
+  /** so = ส่งแล้ว · wo = ส่งคืนแล้ว · mo = null */
+  done?: number | null;
   /** เลขใบสั่งผลิต (wo/mo) */
   mo_no?: string | null;
   mo_id?: string | null;
@@ -65,7 +67,7 @@ export function buildProdEvents(input: {
     const date = effectiveLineDue(ymd(l.due_date), ymd(o.due_date));
     out.push({
       key: `so:${s(l.id)}`, base: "so", ref_id: s(o.id), line_id: s(l.id), no: s(o.order_no), sku: s(l.sku), name: s(l.product_name),
-      qty, who: s(o.customer_name), status: s(o.status), date, own_date: ymd(l.due_date), overdue: !!date && date < today, mo_no: (l.mo_no as string) ?? null, mo_id: (l.mo_id as string) ?? null,
+      qty, who: s(o.customer_name), status: s(o.status), date, own_date: ymd(l.due_date), done: input.shippedByLine?.get(s(l.id)) ?? 0, overdue: !!date && date < today, mo_no: (l.mo_no as string) ?? null, mo_id: (l.mo_id as string) ?? null,
     });
   }
   for (const m of input.mos) {
@@ -81,7 +83,7 @@ export function buildProdEvents(input: {
     const date = ymd(w.due_date);
     out.push({
       key: `wo:${s(w.id)}`, base: "wo", ref_id: s(w.id), no: s(w.wo_no) || s(w.mo_no), sku: s(w.product_sku), name: s(w.product_name), qty: n(w.qty),
-      who: s(w.assignee_name) || s(w.department_name), status: s(w.status), date, own_date: date, overdue: !!date && date < today, mo_no: s(w.mo_no), mo_id: null,
+      who: s(w.assignee_name) || s(w.department_name), status: s(w.status), date, own_date: date, done: n(w.received_qty), overdue: !!date && date < today, mo_no: s(w.mo_no), mo_id: null,
     });
   }
   return out;

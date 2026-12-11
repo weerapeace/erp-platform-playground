@@ -24,6 +24,7 @@ import { apiFetch } from "@/lib/api";
 import { useUserPref } from "@/lib/use-user-pref";
 import { CAL_KINDS, CAL_KIND_COLOR, PROD_CAL_DRAG, calKindLabel, eventKind, type CalKind, type ProdEvent } from "@/lib/prod-calendar";
 import { buildProdCalendarImage } from "@/lib/prod-calendar-print";
+import { JobList, type JobInput } from "./job-list";
 
 export type ProdCalResp = { events: ProdEvent[]; today: string; can?: { mo: boolean; wo: boolean; so: boolean }; error: string | null };
 const CAL_KEY = "production-home-cal";
@@ -263,8 +264,12 @@ export const ProdCalendar = forwardRef<ProdCalendarHandle, {
                 {day === OVERDUE ? t("งานเลยกำหนดทั้งหมด", "All overdue jobs") : new Date(`${day}T00:00:00`).toLocaleDateString("th-TH", { weekday: "long", day: "numeric", month: "long" })} · {dayList.length} {t("งาน", "jobs")}
                 <button type="button" className="ml-auto text-xs text-slate-500 underline" onClick={() => setDay(null)}>{t("ปิด", "Close")}</button>
               </div>
-              {!dayList.length && <div className="px-3 py-3 text-sm text-slate-400">{t("ไม่มีงานวันนี้", "No jobs on this day")}</div>}
-              <div className="divide-y max-h-[480px] overflow-auto">{dayList.map((e) => <EventRow key={e.key} e={e} t={t} canSet={canSet(e)} onSet={setDate} onOpenMo={onOpenMo} onOpenSo={onOpenSo} showDate={day === OVERDUE} />)}</div>
+              {/* แถวแบบบอร์ดจ่ายงาน (ของกลาง MoJobRow) · กดแถว = รายละเอียด · ติ๊กหลายแถว = เลื่อนวันพร้อมกัน */}
+              <div className="max-h-[560px] overflow-auto">
+                <JobList phone={isPhone} items={dayList.map((e) => toJobInput(e, t, canSet(e), { onOpenMo, onOpenSo, onSet: setDate }))}
+                  onMoveDates={(keys, d) => setDates(keys.map((k) => byKey.get(k)).filter((x): x is ProdEvent => !!x), d)}
+                  emptyText={t("ไม่มีงานวันนี้", "No jobs on this day")} />
+              </div>
             </div>
           )}
         </div>
@@ -277,36 +282,30 @@ export const ProdCalendar = forwardRef<ProdCalendarHandle, {
   );
 });
 
-function EventRow({ e, t, canSet, onSet, onOpenMo, onOpenSo, showDate = false }: {
-  e: ProdEvent; t: T; canSet: boolean; onSet: (e: ProdEvent, d: string | null) => Promise<void>; onOpenMo: (id: string) => void; onOpenSo: (id: string) => void; showDate?: boolean;
-}) {
-  const [picking, setPicking] = useState(false);
+/** งานในปฏิทิน → แถวแบบบอร์ด (ของกลาง MoJobRow ผ่าน JobList) */
+export function toJobInput(e: ProdEvent, t: T, canSet: boolean, h: { onOpenMo: (id: string) => void; onOpenSo: (id: string) => void; onSet: (e: ProdEvent, d: string | null) => Promise<void> }): JobInput {
   const k = eventKind(e);
-  return (
-    <div className="flex items-start gap-2 px-3 py-2 text-sm">
-      <HoverImage url={e.image_url ?? null} size={36} previewSize={240} caption={`${e.sku} · ${e.name}`} fallback={<Icon value="i:photo" className="text-slate-300" />} />
-      <div className="flex-1 min-w-0">
-        <div className="flex flex-wrap items-center gap-x-2">
-          <span className="inline-flex items-center gap-1 text-xs px-1.5 rounded border" style={{ color: CAL_KIND_COLOR[k], borderColor: CAL_KIND_COLOR[k] }}>{calKindLabel(k, t)}</span>
-          <span className="font-mono text-slate-800">{e.no}</span>
-          {e.mo_no && e.mo_no !== e.no && <span className="font-mono text-xs text-slate-500">{e.mo_no}</span>}
-          {showDate && e.date && <span className="text-xs text-rose-600">{e.date}</span>}
-        </div>
-        <div className="text-xs text-slate-600 truncate">{e.sku} · {e.name} × {e.qty.toLocaleString("th-TH")}</div>
-        {e.who && <div className="text-xs text-slate-400 truncate">{e.who}</div>}
-        <div className="flex flex-wrap gap-1.5 mt-1">
-          {e.base === "so" && <button type="button" className="px-2 py-0.5 rounded border text-xs hover:bg-slate-50" onClick={() => onOpenSo(e.ref_id)}>{t("เปิดใบสั่งขาย", "Open sales order")}</button>}
-          {e.base === "mo" && <button type="button" className="px-2 py-0.5 rounded border text-xs hover:bg-slate-50" onClick={() => onOpenMo(e.ref_id)}>{t("ดูใบสั่งผลิต", "View production order")}</button>}
-          {e.base === "wo" && <a href={`/master/work-board?q=${encodeURIComponent(e.mo_no ?? e.no)}`} target="_blank" rel="noopener" className="px-2 py-0.5 rounded border text-xs hover:bg-slate-50">{t("ดูบอร์ด ↗", "Work board ↗")}</a>}
-          {canSet && (picking
-            ? <input type="date" autoFocus defaultValue={e.own_date ?? ""} className="border rounded px-1 text-xs"
-                onChange={(ev) => { const v = ev.target.value; setPicking(false); if (v) void onSet(e, v); }} onBlur={() => setPicking(false)} />
-            : <button type="button" className="px-2 py-0.5 rounded border text-xs hover:bg-slate-50" onClick={() => setPicking(true)}>{e.date ? t("เลื่อนวัน", "Move date") : t("ตั้งวัน", "Set date")}</button>)}
-          {canSet && e.own_date && <button type="button" className="px-2 py-0.5 rounded border text-xs text-slate-500 hover:bg-slate-50" onClick={() => void onSet(e, null)}>{t("ล้างวัน", "Clear date")}</button>}
-        </div>
-      </div>
-    </div>
-  );
+  return {
+    row: { key: e.key, kind: e.base, tag: { label: calKindLabel(k, t), color: CAL_KIND_COLOR[k] }, sku: e.sku, name: e.name, no: e.no, mo_no: e.mo_no ?? null,
+      image_url: e.image_url ?? null, qty: e.qty, who: e.who || null, done: e.done ?? null, date: e.date, overdue: e.overdue },
+    moId: e.base === "mo" ? e.ref_id : null,
+    canSet,
+    onOpen: e.base === "mo" ? () => h.onOpenMo(e.ref_id) : e.base === "so" ? () => h.onOpenSo(e.ref_id)
+      : () => window.open(`/master/work-board?q=${encodeURIComponent(e.mo_no ?? e.no)}`, "_blank", "noopener"),
+    actions: canSet ? <RowDate e={e} t={t} onSet={h.onSet} /> : undefined,
+  };
+}
+
+/** ปุ่มเลื่อนวัน/ล้างวัน ท้ายแถว */
+function RowDate({ e, t, onSet }: { e: ProdEvent; t: T; onSet: (e: ProdEvent, d: string | null) => Promise<void> }) {
+  const [picking, setPicking] = useState(false);
+  return picking
+    ? <input type="date" autoFocus defaultValue={e.own_date ?? ""} className="border rounded px-1 text-xs"
+        onChange={(ev) => { const v = ev.target.value; setPicking(false); if (v) void onSet(e, v); }} onBlur={() => setPicking(false)} />
+    : <span className="inline-flex gap-1">
+        <button type="button" className="px-2 py-0.5 rounded border text-xs hover:bg-slate-50 whitespace-nowrap" onClick={() => setPicking(true)}>{e.date ? t("เลื่อนวัน", "Move date") : t("ตั้งวัน", "Set date")}</button>
+        {e.own_date && <button type="button" title={t("ล้างวัน", "Clear date")} aria-label={t("ล้างวัน", "Clear date")} className="px-1.5 py-0.5 rounded border text-xs text-slate-500 hover:bg-slate-50" onClick={() => void onSet(e, null)}>×</button>}
+      </span>;
 }
 
 const TAB_LABEL = (b: Base, t: T) => (b === "mo" ? t("ใบผลิต", "Production") : b === "wo" ? t("งานที่ช่าง", "With workers") : t("ส่งลูกค้า", "Customer delivery"));
