@@ -53,7 +53,9 @@ describe("ขนาดภาพ", () => {
     expect(formatBytes(estimateBytes(588, 575, "png"))).toMatch(/KB$/);
     expect(estimateBytes(1000, 1000, "jpg")).toBeLessThan(estimateBytes(1000, 1000, "png"));
     expect(formatBytes(5 * 1024 * 1024)).toBe("~5.0 MB");
-    expect(parseSizePref({ unit: "xx", lock: false, preset: "long:1000" })).toEqual({ unit: "px", lock: false, preset: "long:1000" });
-    expect(parseSizePref(undefined)).toEqual({ unit: "px", lock: true, preset: "dpi:300" });
+    expect(parseSizePref({ unit: "xx", lock: false, preset: "long:1000" })).toEqual({ unit: "cm", lock: false, preset: "long:1000" });
+    expect(parseSizePref(undefined)).toEqual({ unit: "cm", lock: true, preset: "dpi:300" });
+    // คนที่เคยเลือก px ไว้ ยังได้ px (ค่าเริ่มเปลี่ยนเป็น ซม. เฉพาะคนที่ยังไม่เคยเลือก)
+    expect(parseSizePref({ unit: "px", lock: true, preset: "dpi:300" }).unit).toBe("px");
   });
 });

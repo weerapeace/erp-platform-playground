@@ -35,6 +35,10 @@ export type ExportRequest = {
   pixelSize?: { w: number; h: number };
   /** SVG/PDF: แปลงเส้นขอบเป็นรูปทรงก่อน (งานเลเซอร์/โรงงาน · เคารพตำแหน่งเส้น ใน/กลาง/นอก) */
   outlineStrokes?: boolean;
+  /** PPI ที่ฝังในไฟล์ PNG/JPG (ขนาดจริงที่ตั้งในหน้าต่าง = พิกเซล ÷ ค่านี้) · ไม่ส่ง = dpi เทียบเท่าที่ขนาดชิ้นงาน */
+  fileDpi?: number;
+  /** คุณภาพ JPG 0.6–1 (ไม่ส่ง = 0.92) */
+  jpgQuality?: number;
 };
 export type ExportResult = {
   blob: Blob; name: string; mime: string; px?: { w: number; h: number; dpi: number; scaled: boolean }; box: Box;
@@ -108,7 +112,7 @@ export function canvasLooksEmpty(src: CanvasImageSource, w: number, h: number): 
     return true;
   } catch { return false; } finally { c.width = c.height = 0; }
 }
-export async function svgToPng(svg: string, w: number, h: number, background: "transparent" | "white" = "transparent", mime: "image/png" | "image/jpeg" = "image/png"): Promise<Blob> {
+export async function svgToPng(svg: string, w: number, h: number, background: "transparent" | "white" = "transparent", mime: "image/png" | "image/jpeg" = "image/png", quality = 0.92): Promise<Blob> {
   const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
   try {
     const im = await loadImg(url);
@@ -117,12 +121,13 @@ export async function svgToPng(svg: string, w: number, h: number, background: "t
     const ctx = c.getContext("2d");
     if (!ctx) throw new Error("เบราว์เซอร์นี้วาดภาพขนาดนี้ไม่ได้ — ลองลด dpi");
     if (background === "white" || mime === "image/jpeg") { ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, w, h); }
+    ctx.imageSmoothingQuality = "high";   // รูปฝังที่ถูกย่อ/ขยาย ใช้การเกลี่ยแบบดีสุด
     ctx.drawImage(im, 0, 0, w, h);
     if (background === "transparent" && mime === "image/png" && canvasLooksEmpty(c, w, h)) {
       c.width = c.height = 0;
       throw new Error("ภาพที่ได้ว่างเปล่า — ชิ้นที่เลือกอาจอยู่นอกกรอบตัดขอบ หรือเป็นรูปที่เบราว์เซอร์อ่านไม่ได้ ลองส่งออกเป็น SVG/PDF แทน");
     }
-    const blob = await new Promise<Blob | null>((r) => c.toBlob(r, mime, mime === "image/jpeg" ? 0.92 : undefined));
+    const blob = await new Promise<Blob | null>((r) => c.toBlob(r, mime, mime === "image/jpeg" ? Math.min(1, Math.max(0.6, quality)) : undefined));
     c.width = c.height = 0;
     if (!blob) throw new Error(`สร้างไฟล์ ${mime === "image/jpeg" ? "JPG" : "PNG"} ไม่สำเร็จ — ลองลด dpi`);
     return blob;
@@ -283,13 +288,14 @@ export async function makeExport(r0: ExportRequest): Promise<ExportResult> {
     // ขนาดตามที่พิมพ์ (ปลดล็อกสัดส่วน = ยืด/บีบจริง) — ตั้งขนาดตั้งต้นของ SVG ให้ตรงพิกเซล
     built.svg = built.svg.replace(/<svg([^>]*)>/, (_m, a: string) => `<svg${a.replace(/s(width|height|preserveAspectRatio)="[^"]*"/g, "")} width="${w}px" height="${h}px" preserveAspectRatio="none">`);
   }
+  if (r.fileDpi && r.fileDpi > 0) px = { ...px, dpi: Math.round(r.fileDpi) };
   if (r.format === "png") {
     // ใส่ DPI ลงไฟล์ → Photoshop/โปรแกรมพิมพ์เปิดได้ขนาดจริง (ไม่ใช่ 72 ppi) · lib/vector-editor/image-dpi
     const blob = await blobWithDpi(await svgToPng(built.svg, px.w, px.h, r.background), px.dpi);
     return { blob, name: exportFileName(r.baseName, "png", { scope: r.scope, page: r.page, pages: r.pages, dpi: px.dpi }), mime: "image/png", px, box: built.box };
   }
   if (r.format === "jpg") {
-    const blob = await blobWithDpi(await svgToPng(built.svg, px.w, px.h, "white", "image/jpeg"), px.dpi);
+    const blob = await blobWithDpi(await svgToPng(built.svg, px.w, px.h, "white", "image/jpeg", r.jpgQuality), px.dpi);
     return { blob, name: exportFileName(r.baseName, "jpg", { scope: r.scope, page: r.page, pages: r.pages, dpi: px.dpi }), mime: "image/jpeg", px, box: built.box };
   }
   const title = name.replace(/\.pdf$/, "");

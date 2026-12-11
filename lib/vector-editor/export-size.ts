@@ -82,11 +82,11 @@ export function sizeWarning(w: number, h: number): SizeWarn {
 
 /** ค่าที่จำต่อผู้ใช้ (useUserPref vector_export_last.size) */
 export type SizePref = { unit: SizeUnit; lock: boolean; preset: string | null };
-export const SIZE_PREF_DEFAULT: SizePref = { unit: "px", lock: true, preset: "dpi:300" };
+export const SIZE_PREF_DEFAULT: SizePref = { unit: "cm", lock: true, preset: "dpi:300" };
 export function parseSizePref(v: unknown): SizePref {
   const o = (v && typeof v === "object" ? v : {}) as Partial<SizePref>;
   return {
-    unit: SIZE_UNITS.some((u) => u.key === o.unit) ? (o.unit as SizeUnit) : "px",
+    unit: SIZE_UNITS.some((u) => u.key === o.unit) ? (o.unit as SizeUnit) : "cm",   // ค่าเริ่ม = ซม. (2026-12-11) · คนที่เคยเลือก px ไว้ยังได้ px
     lock: o.lock !== false,
     preset: typeof o.preset === "string" && /^(dpi|long):\d+$/.test(o.preset) ? o.preset : o.preset === null ? null : "dpi:300",
   };

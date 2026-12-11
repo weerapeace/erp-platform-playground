@@ -1342,6 +1342,7 @@ export function VectorEditorView({ id }: { id: string }) {
             fontFor={(f) => fontBytesFor(f)}
             nameOf={(v) => scene?.node(v)?.name ?? "ชิ้น"}
             libraryTags={[file!.order_no ?? "", file!.customer_name ?? ""]}
+            onTraceImage={canEdit && !file!.deleted_at ? (vid) => { setSelection([vid]); void trace.openFor(vid, null); } : undefined}
             allPages={scene && abN > 1 ? () => scene.artboards.map((_, i) => ({ svg: abSvg(scene, i), mmPerUnit: scene.mmPerUnit })) : undefined} />
         )}
         {doc?.dxf && <DxfUnitModal open={dxfModal} onClose={() => setDxfModal(false)} phone={phone} info={doc.dxf} onApply={applyDxf} />}
