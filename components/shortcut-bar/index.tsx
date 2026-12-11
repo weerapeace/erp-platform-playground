@@ -25,7 +25,7 @@ import { IconField } from "@/components/icon/icon-field";
 import { ERPModal } from "@/components/modal";
 import { menuVisibleTo } from "@/lib/menu-audience";
 import {
-  canOpenShortcut, moveShortcut, parseShortcutSet, pickShortcutSet, resolveShortcuts, shortcutPrefKey, shortcutTeamKey, SHORTCUT_MAX,
+  canOpenShortcut, moveShortcut, parseShortcutSet, pickShortcutSet, resolveShortcuts, shortcutSceneIcon, shortcutPrefKey, shortcutTeamKey, SHORTCUT_MAX,
   type ResolvedShortcut, type ShortcutItem, type ShortcutMenu, type ShortcutSet,
 } from "@/lib/shortcut-bar";
 import { shortcutTeamCacheKey, SHORTCUT_SCENES } from "@/lib/shortcut-scopes";
@@ -33,14 +33,7 @@ import "./shortcut-bar.css";
 
 // ไอคอนขยับพร้อมกัน 1 ครั้งต่อการโหลดหน้า (ไม่ใช่ทุก re-render / ไม่ใช่ทุกครั้งที่สลับหน้าในแอป)
 let introPlayed = false;
-/** ไอคอนฉากของเมนู (ผู้ใช้ไม่ได้ตั้งไอคอนเอง + มีฉากของ href นี้) — สีตามไอคอนเดิมของเมนู */
-function sceneIcon(item: ResolvedShortcut): string | null {
-  if (item.icon || item.iconUrl) return null;
-  const sc = SHORTCUT_SCENES[item.href.split(/[?#]/)[0].replace(/\/+$/, "")];
-  if (!sc) return null;
-  const hex = (item.iconValue ?? "").match(/#[0-9a-f]{6}$/i)?.[0] ?? "";
-  return `a:${sc}${hex.toLowerCase()}`;
-}
+const sceneIcon = (item: ResolvedShortcut) => shortcutSceneIcon(item, SHORTCUT_SCENES);
 
 type AppRow = { key: string; label: string; label_en?: string | null };
 type Perm = Parameters<ReturnType<typeof useAuth>["can"]>[0];

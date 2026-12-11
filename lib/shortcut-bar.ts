@@ -24,7 +24,9 @@ export function canOpenShortcut(href: string, menu: Pick<ShortcutMenu, "permissi
   return true;
 }
 
-export type ResolvedShortcut = ShortcutItem & { name: string; name_en: string; iconValue: string | null; iconUrl: string | null; inMenu: boolean };
+export type ResolvedShortcut = ShortcutItem & { name: string; name_en: string; iconValue: string | null; iconUrl: string | null; inMenu: boolean;
+  /** ผู้ใช้/แอดมินตั้งไอคอนเองในชุดที่บันทึก (ต่างจากค่าเริ่มต้นในโค้ด) — ไอคอนของเมนู/ค่าเริ่มต้น ไม่นับ */
+  customIcon: boolean };
 
 /** ผูกปุ่มกับเมนูจริง → ชื่อ/ไอคอนที่โชว์ · ตัดปุ่มที่ไม่มีสิทธิ์ออก · fallback = ชื่อ/ไอคอนในค่าเริ่มต้น (หน้าที่ไม่อยู่ในเมนูก็ยังกดได้) */
 export function resolveShortcuts(items: ShortcutItem[], menus: ShortcutMenu[], fallback: ShortcutItem[], can: (perm: string) => boolean): ResolvedShortcut[] {
@@ -39,9 +41,19 @@ export function resolveShortcuts(items: ShortcutItem[], menus: ShortcutMenu[], f
     out.push({
       ...it, name, name_en: it.label_en || (it.label ? it.label : f?.label_en) || name,
       iconValue: it.icon || m?.icon || f?.icon || null, iconUrl: it.icon ? null : m?.icon_url ?? null, inMenu: !!m,
+      customIcon: !!it.icon && it.icon !== (f?.icon ?? null),
     });
   }
   return out;
+}
+
+/** ไอคอนฉากขยับตามความหมาย (a:sc-*) ของปุ่มนี้ — มีฉากของ href + ผู้ใช้ไม่ได้ตั้งไอคอนเอง · รูปไอคอนของเมนู (icon_url) ไม่ทับ · สีตามไอคอนเดิม */
+export function shortcutSceneIcon(item: ResolvedShortcut, scenes: Record<string, string>): string | null {
+  if (item.customIcon) return null;
+  const sc = scenes[item.href.split(/[?#]/)[0].replace(/\/+$/, "")];
+  if (!sc) return null;
+  const hex = (item.iconValue ?? "").match(/#[0-9a-f]{6}$/i)?.[0] ?? "";
+  return `a:${sc}${hex.toLowerCase()}`;
 }
 
 /** ย้ายปุ่ม (ลากสลับ) */

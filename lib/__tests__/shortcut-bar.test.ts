@@ -37,3 +37,32 @@ describe("shortcut-bar", () => {
     expect(moveShortcut(items, 5, 0)).toBe(items);
   });
 });
+
+// ไอคอนฉากขยับ (a:sc-*) — ค่าเริ่มต้นในโค้ด/ไอคอนของเมนู ไม่นับว่าผู้ใช้ตั้งเอง (บั๊ก 2026-12-11: ทั้ง 9 ปุ่มได้แค่ท่าเด้ง)
+import { PRODUCTION_SHORTCUTS, SHORTCUT_SCENES } from "@/lib/shortcut-scopes";
+import { shortcutSceneIcon } from "@/lib/shortcut-bar";
+describe("shortcut scene icons", () => {
+  const all = () => true;
+  it("default set → every production shortcut gets its scene in its own colour", () => {
+    const r = resolveShortcuts(PRODUCTION_SHORTCUTS, [], PRODUCTION_SHORTCUTS, all);
+    expect(r).toHaveLength(9);
+    expect(r.map((x) => shortcutSceneIcon(x, SHORTCUT_SCENES))).toEqual(r.map((x) => `a:${SHORTCUT_SCENES[x.href]}${x.iconValue!.slice(x.iconValue!.indexOf("#"))}`));
+    expect(shortcutSceneIcon(r[0], SHORTCUT_SCENES)).toBe("a:sc-board#2563eb");
+  });
+  it("menu icon_url / menu icon does not block the scene", () => {
+    const menus: ShortcutMenu[] = [{ href: "/master/work-board", label: "บอร์ด", icon: "i:clipboard", icon_url: "https://x/y.png" } as ShortcutMenu];
+    const r = resolveShortcuts([{ href: "/master/work-board" }], menus, PRODUCTION_SHORTCUTS, all);
+    expect(shortcutSceneIcon(r[0], SHORTCUT_SCENES)?.startsWith("a:sc-board")).toBe(true);
+  });
+  it("saved set with same icon as default = still scene · different icon = user's own (bounce)", () => {
+    const same = resolveShortcuts([{ href: "/sales/orders", icon: "i:receipt#0891b2" }], [], PRODUCTION_SHORTCUTS, all);
+    expect(shortcutSceneIcon(same[0], SHORTCUT_SCENES)).toBe("a:sc-receipt#0891b2");
+    const own = resolveShortcuts([{ href: "/sales/orders", icon: "i:star#ff0000" }], [], PRODUCTION_SHORTCUTS, all);
+    expect(own[0].customIcon).toBe(true);
+    expect(shortcutSceneIcon(own[0], SHORTCUT_SCENES)).toBeNull();
+  });
+  it("menu without a scene → null", () => {
+    const r = resolveShortcuts([{ href: "/somewhere", label: "x" }], [], [], all);
+    expect(shortcutSceneIcon(r[0], SHORTCUT_SCENES)).toBeNull();
+  });
+});
