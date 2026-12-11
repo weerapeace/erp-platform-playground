@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { requireSignedIn, rpcAccessDenied } from "@/lib/api-auth";
+import { auditDiff, writeAuditFor } from "@/lib/audit";
+import { normalizeAvatar } from "@/lib/avatar-parts";
 
 // ---- Types ----
 
@@ -133,6 +135,8 @@ type UpdateBody = {
   display_name?: string;
   avatar_url?:   string | null;
   color?:        string | null;
+  /** ตัวละครจิบิ (components/avatar-maker) · null = ลบตัวละคร */
+  avatar_config?: Record<string, unknown> | null;
   actor?:        string;
 };
 
@@ -194,6 +198,28 @@ export async function PATCH(request: NextRequest) {
     const { error } = await supabaseAdmin().from("user_profiles").update({ color: body.color || null }).eq("id", body.user_id);
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     updated = { ...(updated as object ?? {}), color: body.color || null };
+  }
+  // ⑦ ตัวละครจิบิ — แก้ของตัวเองได้เสมอ · แก้ให้คนอื่นต้องมีสิทธิ์ admin.users · ลงประวัติ
+  if (body.avatar_config !== undefined) {
+    const { data: { user: authU } } = await client.auth.getUser();
+    const isSelf = !!authU?.id && authU.id === body.user_id;
+    if (!isSelf) {
+      const { data: can, error: canErr } = await client.rpc("erp_can", { p_permission: "admin.users" });
+      if (canErr) return NextResponse.json({ error: canErr.message }, { status: 500 });
+      if (can !== true) return NextResponse.json({ error: "ไม่มีสิทธิ์แก้ตัวละครของผู้ใช้อื่น (admin.users)" }, { status: 403 });
+    }
+    const raw = body.avatar_config;
+    const prevPhoto = raw && typeof raw.prev_photo === "string" ? raw.prev_photo.slice(0, 500) : null;
+    const next = raw === null ? null : { ...normalizeAvatar(raw), use_as_photo: raw.use_as_photo === true, prev_photo: prevPhoto };
+    const admin = supabaseAdmin();
+    const { data: before } = await admin.from("user_profiles").select("avatar_config").eq("id", body.user_id).maybeSingle();
+    const { error } = await admin.from("user_profiles").update({ avatar_config: next }).eq("id", body.user_id);
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    await writeAuditFor(request, admin, {
+      action: "update", entityType: "user_profiles", entityId: body.user_id,
+      metadata: { what: "avatar_config", changes: auditDiff({ avatar_config: (before as { avatar_config?: unknown } | null)?.avatar_config ?? null }, { avatar_config: next }) },
+    });
+    updated = { ...(updated as object ?? {}), avatar_config: next };
   }
   return NextResponse.json({ data: updated, error: null });
 }

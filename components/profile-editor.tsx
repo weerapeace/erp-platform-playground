@@ -12,6 +12,7 @@ import { supabaseBrowser } from "@/lib/supabase-browser";
 import { ColorInput } from "@/components/color-picker";
 import { usePhotoCapture } from "@/components/photo-capture";
 import { Icon } from "@/components/icon";
+import { AvatarProfileCard } from "@/components/avatar-maker/profile-card";
 
 function avatarSrc(v: string | null): string | null {
   if (!v) return null;
@@ -170,6 +171,10 @@ export function ProfileEditor() {
           {busy ? "กำลังบันทึก..." : "💾 บันทึก"}
         </button>
       </div>
+
+      {/* ตัวละครจิบิ (ของกลาง avatar-maker) — ตั้งเป็นรูปโปรไฟล์ได้ */}
+      <AvatarProfileCard userId={user.id} displayName={name.trim() || (user.name ?? "")} currentPhoto={avatar}
+        onPhotoChanged={(v) => { setAvatar(v); void refreshProfile(); }} />
 
       {/* เปลี่ยนรหัสผ่าน / PIN */}
       <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">

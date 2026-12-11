@@ -1,0 +1,68 @@
+import { describe, it, expect } from "vitest";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import {
+  AVATAR_BROWS, AVATAR_DEFAULT, AVATAR_EYES, AVATAR_FACC, AVATAR_HAIR, AVATAR_HATS, AVATAR_MOUTH, AVATAR_OUTFIT,
+  avatarLayerSrc, avatarOptionSrc, normalizeAvatar, randomAvatar, setAvatarField, type AvatarGender,
+} from "@/lib/avatar-parts";
+import { clipHairUnderHat, tintCloth, tintFlat, tintHair } from "@/lib/avatar-tint";
+
+const pub = (src: string) => path.join(process.cwd(), "public", src);
+
+describe("avatar-parts", () => {
+  it("ค่าแปลก ๆ จากฐานข้อมูล → กลับเป็นค่าที่ใช้ได้", () => {
+    const c = normalizeAvatar({ g: "x", hair: "nope", hc: "red", bc: "", hat: "beanie", facc: "zzz" });
+    expect(c.g).toBe("f");
+    expect(c.hair).toBe(AVATAR_DEFAULT.hair);
+    expect(c.hc).toBe(AVATAR_DEFAULT.hc);
+    expect(c.hat).toBe("beanie");
+    expect(c.facc).toBe("");
+    expect(normalizeAvatar(null)).toEqual(AVATAR_DEFAULT);
+  });
+  it("เปลี่ยนเพศ → ผม/ชุดเปลี่ยนเป็นของเพศนั้น · เปลี่ยนหมวก → สีหมวกกลับเป็นสีเดิม", () => {
+    const m = setAvatarField(AVATAR_DEFAULT, "g", "m");
+    expect(AVATAR_HAIR.m.some((o) => o.id === m.hair)).toBe(true);
+    expect(AVATAR_OUTFIT.m.some((o) => o.id === m.outfit)).toBe(true);
+    const h = setAvatarField({ ...AVATAR_DEFAULT, hat: "cap", tc: "#111111" }, "hat", "beanie");
+    expect(h.tc).toBe("");
+  });
+  it("สุ่มแล้วได้ค่าที่ถูกต้องเสมอ", () => {
+    for (let i = 0; i < 50; i++) { const r = randomAvatar(); expect(normalizeAvatar(r)).toEqual(r); }
+  });
+  it("ไฟล์รูปทุกชิ้นมีอยู่จริงใน public/avatar", () => {
+    const missing: string[] = [];
+    for (const g of ["f", "m"] as AvatarGender[]) {
+      const lists = { hair: AVATAR_HAIR[g], outfit: AVATAR_OUTFIT[g], eyes: AVATAR_EYES, brows: AVATAR_BROWS, mouth: AVATAR_MOUTH, hat: AVATAR_HATS, facc: AVATAR_FACC } as const;
+      for (const [cat, list] of Object.entries(lists)) for (const o of list) {
+        const s = avatarOptionSrc(cat as keyof typeof lists, g, o.id);
+        if (s && !existsSync(pub(s))) missing.push(s);
+      }
+      const base = avatarLayerSrc({ ...AVATAR_DEFAULT, g }).base;
+      if (!existsSync(pub(base))) missing.push(base);
+    }
+    expect(missing).toEqual([]);
+  });
+});
+
+describe("avatar-tint", () => {
+  it("ผมเทา → สีที่เลือก · เส้นขอบเข้มคงเดิม", () => {
+    const p = new Uint8ClampedArray([200, 200, 200, 255, 40, 30, 30, 255]);
+    tintHair(p, "#d6a868");
+    expect(p[0]).toBeGreaterThan(p[2]);     // โทนน้ำตาลทอง (แดง > น้ำเงิน)
+    expect([p[4], p[5], p[6]]).toEqual([40, 30, 30]);
+  });
+  it("ชุด: ส่วนสีจัดคงเดิม · ส่วนเทาเปลี่ยน", () => {
+    const p = new Uint8ClampedArray([230, 40, 40, 255, 180, 180, 180, 255]);
+    tintCloth(p, "#3f5a86", 2);
+    expect([p[0], p[1], p[2]]).toEqual([230, 40, 40]);
+    expect(p[6]).toBeGreaterThan(p[4]);     // โทนน้ำเงิน
+  });
+  it("คิ้วสีเรียบ + ผมใต้หมวกถูกซ่อน", () => {
+    const b = new Uint8ClampedArray([1, 2, 3, 255]); tintFlat(b, "#ffffff");
+    expect(b[0]).toBe(230);
+    const w = 3, h = 3, hair = new Uint8ClampedArray(w * h * 4).fill(255), hat = new Uint8ClampedArray(w * h * 4);
+    hat[(1 * w + 1) * 4 + 3] = 255;         // หมวกที่ (1,1)
+    clipHairUnderHat(hair, hat, w, h);
+    expect(hair[(0 * w + 1) * 4 + 3]).toBe(0);   // ผมเหนือหมวกหาย
+  });
+});

@@ -1,0 +1,130 @@
+"use client";
+
+/**
+ * การ์ด "ตัวละครของฉัน" ในหน้าโปรไฟล์ (ใช้ AvatarMaker กลาง)
+ * บันทึกลง user_profiles.avatar_config · ติ๊ก "ใช้เป็นรูปโปรไฟล์" = เรนเดอร์ครึ่งตัวเป็น PNG อัปโหลด แล้วตั้งเป็น avatar_url
+ * จำรูปเดิมไว้ (prev_photo) → กด "กลับไปใช้รูปเดิม" ได้
+ */
+import { useEffect, useState } from "react";
+import { useT } from "@/components/i18n";
+import { apiFetch } from "@/lib/api";
+import { supabaseBrowser } from "@/lib/supabase-browser";
+import { AVATAR_DEFAULT, normalizeAvatar, type AvatarConfig } from "@/lib/avatar-parts";
+import { AvatarMaker, AvatarView, avatarProfileBlob, avatarStageStyle } from "./index";
+
+type Stored = AvatarConfig & { use_as_photo?: boolean; prev_photo?: string | null };
+
+export function AvatarProfileCard({ userId, displayName, currentPhoto, onPhotoChanged }: {
+  userId: string;
+  displayName: string;
+  /** avatar_url ตอนนี้ (r2 key หรือ http) */
+  currentPhoto: string | null;
+  /** หลังตั้ง/คืนรูปโปรไฟล์ (ให้หน้าโปรไฟล์อัปเดตรูปวงกลม) */
+  onPhotoChanged: (v: string | null) => void;
+}) {
+  const t = useT();
+  const [loaded, setLoaded] = useState(false);
+  const [saved, setSaved] = useState<Stored | null>(null);
+  const [cfg, setCfg] = useState<AvatarConfig>(AVATAR_DEFAULT);
+  const [open, setOpen] = useState(false);
+  const [asPhoto, setAsPhoto] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    void supabaseBrowser.from("user_profiles").select("avatar_config").eq("id", userId).maybeSingle().then(({ data }) => {
+      if (!live) return;
+      const raw = (data as { avatar_config?: Stored | null } | null)?.avatar_config ?? null;
+      if (raw) { setSaved(raw); setCfg(normalizeAvatar(raw)); setAsPhoto(raw.use_as_photo !== false); }
+      setLoaded(true);
+    });
+    return () => { live = false; };
+  }, [userId]);
+
+  const patch = async (body: Record<string, unknown>) => {
+    const res = await apiFetch("/api/admin/users", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ user_id: userId, ...body }) });
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok || j.error) throw new Error(j.error || t("บันทึกไม่สำเร็จ", "Couldn't save"));
+  };
+
+  const save = async () => {
+    setBusy(true); setErr(null); setMsg(null);
+    try {
+      const usingChibi = !!saved?.use_as_photo;
+      // รูปเดิมที่ไม่ใช่ตัวละคร → จำไว้คืนได้
+      const prev = usingChibi ? saved?.prev_photo ?? null : currentPhoto;
+      let photo: string | null = null;
+      if (asPhoto) {
+        const blob = await avatarProfileBlob(cfg);
+        const fd = new FormData();
+        fd.append("file", new File([blob], "avatar-chibi.png", { type: "image/png" }));
+        fd.append("folder", "avatars");
+        const up = await apiFetch("/api/admin/upload", { method: "POST", body: fd });
+        const uj = await up.json();
+        if (uj.error || !uj.r2_key) throw new Error(uj.error || t("อัปโหลดรูปไม่สำเร็จ", "Upload failed"));
+        photo = uj.r2_key as string;
+      }
+      const next: Stored = { ...cfg, use_as_photo: asPhoto, prev_photo: prev };
+      await patch({ avatar_config: next });
+      if (photo) { await patch({ display_name: displayName, avatar_url: photo }); onPhotoChanged(photo); }
+      else if (usingChibi && !asPhoto) { await patch({ display_name: displayName, avatar_url: prev ?? "" }); onPhotoChanged(prev); }
+      setSaved(next); setOpen(false);
+      setMsg(asPhoto ? t("บันทึกแล้ว · ตั้งเป็นรูปโปรไฟล์แล้ว", "Saved and set as your profile picture") : t("บันทึกตัวละครแล้ว", "Character saved"));
+    } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
+  };
+
+  const restorePhoto = async () => {
+    if (!saved) return;
+    setBusy(true); setErr(null); setMsg(null);
+    try {
+      const prev = saved.prev_photo ?? null;
+      const next: Stored = { ...saved, use_as_photo: false };
+      await patch({ avatar_config: next });
+      await patch({ display_name: displayName, avatar_url: prev ?? "" });
+      onPhotoChanged(prev); setSaved(next); setAsPhoto(false);
+      setMsg(t("กลับไปใช้รูปเดิมแล้ว", "Back to your previous picture"));
+    } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
+  };
+
+  if (!loaded) return null;
+  const btn = "h-9 px-4 text-sm font-medium border border-slate-300 rounded-lg text-slate-700 hover:bg-slate-50 disabled:opacity-50";
+  return (
+    <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
+      <div className="flex items-center gap-3">
+        <div className="text-sm font-semibold text-slate-800 flex-1">{t("ตัวละครของฉัน", "My character")}</div>
+        {!open && <button type="button" className={btn} onClick={() => { setOpen(true); setMsg(null); }}>{saved ? t("แต่งตัวละคร", "Edit character") : t("สร้างตัวละคร", "Create character")}</button>}
+      </div>
+      {err && <div className="px-3 py-2 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">{err}</div>}
+      {msg && <div className="px-3 py-2 bg-emerald-50 border border-emerald-200 rounded-lg text-sm text-emerald-700">{msg}</div>}
+      {!open && saved && (
+        <div className="flex items-center gap-4">
+          <div className="rounded-2xl p-1" style={avatarStageStyle(cfg.bg)}><AvatarView config={cfg} className="w-20" title={t("ตัวละครของฉัน", "My character")} /></div>
+          <div className="text-xs text-slate-500 space-y-1.5">
+            <div>{saved.use_as_photo ? t("ใช้เป็นรูปโปรไฟล์อยู่", "Used as your profile picture") : t("ยังไม่ได้ใช้เป็นรูปโปรไฟล์", "Not used as your profile picture")}</div>
+            {saved.use_as_photo && <button type="button" onClick={restorePhoto} disabled={busy} className="text-blue-600 hover:underline disabled:opacity-50">{t("กลับไปใช้รูปเดิม", "Use my previous picture")}</button>}
+          </div>
+        </div>
+      )}
+      {!open && !saved && <p className="text-xs text-slate-500">{t("แต่งตัวละครจิบิของคุณเอง แล้วใช้เป็นรูปโปรไฟล์ได้", "Dress up your own chibi character and use it as your profile picture")}</p>}
+      {open && (
+        <>
+          <AvatarMaker value={cfg} onChange={setCfg} initial={saved ? normalizeAvatar(saved) : AVATAR_DEFAULT} />
+          <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3">
+            <label className="flex flex-1 items-center gap-2 text-sm text-slate-700">
+              <input type="checkbox" checked={asPhoto} onChange={(e) => setAsPhoto(e.target.checked)} /> {t("ใช้เป็นรูปโปรไฟล์", "Use as profile picture")}
+            </label>
+            <button type="button" className={btn} onClick={() => { setOpen(false); setCfg(saved ? normalizeAvatar(saved) : AVATAR_DEFAULT); }} disabled={busy}>{t("ยกเลิก", "Cancel")}</button>
+            <button type="button" onClick={save} disabled={busy}
+              className="h-9 px-4 text-sm font-semibold bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50">
+              {busy ? t("กำลังบันทึก...", "Saving…") : t("บันทึกตัวละคร", "Save character")}
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

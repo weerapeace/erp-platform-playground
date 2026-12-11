@@ -1,0 +1,92 @@
+/**
+ * วาดตัวละครจิบิลง canvas (ของกลาง avatar-maker) — ใช้ในเบราว์เซอร์เท่านั้น
+ * ลำดับชั้น: ตัวเปล่า(สีผิว+เสื้อใน) → ตา → คิ้ว → ปาก → ของบนหน้า → ชุด → ผม → ของบนหัว
+ */
+import {
+  AVATAR_H, AVATAR_HAT_CLIP, AVATAR_W, avatarBrowColor, avatarHatColor, avatarLayerSrc, type AvatarConfig,
+} from "@/lib/avatar-parts";
+import { clipHairUnderHat, tintCloth, tintFlat, tintHair, tintSkin } from "@/lib/avatar-tint";
+
+const cache = new Map<string, Promise<HTMLImageElement>>();
+export function loadAvatarImage(src: string): Promise<HTMLImageElement> {
+  let p = cache.get(src);
+  if (!p) {
+    p = new Promise((res, rej) => {
+      const im = new Image();
+      im.onload = () => res(im);
+      im.onerror = () => { cache.delete(src); rej(new Error(`load ${src}`)); };
+      im.src = src;
+    });
+    cache.set(src, p);
+  }
+  return p;
+}
+
+function scratch() {
+  const c = document.createElement("canvas"); c.width = AVATAR_W; c.height = AVATAR_H;
+  return { c, x: c.getContext("2d", { willReadFrequently: true })! };
+}
+
+/** ระบายสีรูปชิ้นเดียวแล้วคืน ImageData */
+function tinted(im: HTMLImageElement, fn: ((d: Uint8ClampedArray) => void) | null) {
+  const { x } = scratch();
+  x.drawImage(im, 0, 0);
+  const d = x.getImageData(0, 0, AVATAR_W, AVATAR_H);
+  if (fn) fn(d.data);
+  return d;
+}
+
+/** วาดตัวละครลง canvas ขนาด 362×620 (พื้นหลังโปร่งใส) */
+export async function drawAvatar(target: HTMLCanvasElement, c: AvatarConfig): Promise<void> {
+  const s = avatarLayerSrc(c);
+  const ld = (v: string | null) => (v ? loadAvatarImage(v) : Promise.resolve(null));
+  const [b, ey, bw, mo, fa, ou, ha, ht] = await Promise.all([
+    ld(s.base), ld(s.eyes), ld(s.brows), ld(s.mouth), ld(s.facc), ld(s.outfit), ld(s.hair), ld(s.hat),
+  ]);
+  const out = scratch();
+  const put = (d: ImageData) => { const t = scratch(); t.x.putImageData(d, 0, 0); out.x.drawImage(t.c, 0, 0); };
+  if (b) out.x.putImageData(tinted(b, (d) => { tintSkin(d, c.skin); tintCloth(d, "#f3efe9"); }), 0, 0);
+  if (ey) put(tinted(ey, (d) => tintCloth(d, c.ec)));
+  if (bw) put(tinted(bw, (d) => tintFlat(d, avatarBrowColor(c))));
+  if (mo) out.x.drawImage(mo, 0, 0);
+  if (fa) out.x.drawImage(fa, 0, 0);
+  if (ou) put(tinted(ou, (d) => tintCloth(d, c.oc)));
+  let hd: ImageData | null = ha ? tinted(ha, (d) => tintHair(d, c.hc)) : null;
+  const td = ht ? tinted(ht, (d) => tintCloth(d, avatarHatColor(c))) : null;
+  if (hd && td && AVATAR_HAT_CLIP[c.hat]) clipHairUnderHat(hd.data, td.data);
+  if (hd) put(hd);
+  if (td) put(td);
+  hd = null;
+  const tx = target.getContext("2d")!;
+  target.width = AVATAR_W; target.height = AVATAR_H;
+  tx.clearRect(0, 0, AVATAR_W, AVATAR_H);
+  tx.drawImage(out.c, 0, 0);
+}
+
+/** ปุ่มตัวเลือก: รูปชิ้นเดียวระบายสี → data URL (จำไว้ไม่ทำซ้ำ) */
+const thumbCache = new Map<string, string>();
+export async function tintedPartUrl(src: string, mode: "cloth" | "flat" | "hair" | "none", color: string): Promise<string> {
+  const key = `${src}|${mode}|${color}`;
+  const hit = thumbCache.get(key); if (hit) return hit;
+  const im = await loadAvatarImage(src);
+  const fn = mode === "cloth" ? (d: Uint8ClampedArray) => tintCloth(d, color)
+    : mode === "flat" ? (d: Uint8ClampedArray) => tintFlat(d, color)
+    : mode === "hair" ? (d: Uint8ClampedArray) => tintHair(d, color) : null;
+  const d = tinted(im, fn);
+  const t = scratch(); t.x.putImageData(d, 0, 0);
+  const url = t.c.toDataURL();
+  thumbCache.set(key, url);
+  return url;
+}
+
+/** รูปโปรไฟล์: ครอปครึ่งตัวสี่เหลี่ยมจัตุรัส พื้นสีพื้นหลัง → PNG Blob */
+export async function avatarProfileBlob(c: AvatarConfig, size = 512): Promise<Blob> {
+  const full = document.createElement("canvas");
+  await drawAvatar(full, c);
+  const sq = document.createElement("canvas"); sq.width = size; sq.height = size;
+  const x = sq.getContext("2d")!;
+  x.fillStyle = c.bg; x.fillRect(0, 0, size, size);
+  // ส่วนหัว+ไหล่ (ช่อง 300×300 กลางภาพ เริ่มเหนือหมวกเล็กน้อย)
+  x.drawImage(full, 31, 60, 300, 300, 0, 0, size, size);
+  return await new Promise<Blob>((res, rej) => sq.toBlob((b) => (b ? res(b) : rej(new Error("toBlob"))), "image/png"));
+}
