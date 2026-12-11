@@ -23,6 +23,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { writeAudit } from "@/lib/audit";
 import { guardApi } from "@/lib/api-auth";
 import { pushLineText } from "@/lib/board-notify";
+import { fireFlowRules } from "@/lib/flow-village-server";
 import { bracketCode, skuIdsByBracketCode } from "@/lib/pr-line-code";
 import { isRefForCategory } from "@/lib/file-ref";
 
@@ -234,6 +235,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       await pushLineText(admin, ["goods_receipt", "purchase_request"], lineText, "goods_received");
     }
   } catch (e) { console.warn("[receive] LINE notify failed:", e); }
+
+  // กฎแจ้งเตือนจากแผนผังการทำงาน (หมู่บ้าน · lib/flow-village) — รับย้อนหลังไม่แจ้ง · ล้มเงียบ
+  if (!backfill) await fireFlowRules(admin, "goods_received", { title: `รับของเข้า ${grNo}`, body: `PO ${po.po_no ?? ""} · ${po.seller_name ?? ""} · ${grLines.length} รายการ`, link: "/purchasing/receive" });
 
   return NextResponse.json({ ok: true, gr_no: grNo, po_status: poStatus, line_count: grLines.length, stocked_lines: stockedLines, stock_warnings: stockWarnings, receipt_batch_no: batchNo, error: null });
 }

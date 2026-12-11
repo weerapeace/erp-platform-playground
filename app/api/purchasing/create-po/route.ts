@@ -16,6 +16,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { writeAudit } from "@/lib/audit";
 import { guardApi } from "@/lib/api-auth";
 import { pushLineText } from "@/lib/board-notify";
+import { fireFlowRules } from "@/lib/flow-village-server";
 import { buildPartnerMatcher } from "@/lib/partner-match";
 import { PO_NEW_STATUS } from "@/lib/po-status";
 
@@ -191,6 +192,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const lineText = `🧾 สั่งซื้อแล้ว ${n} ใบ\nโดย: ${actor}\n${poLines.join("\n")}\n→ เปิดแอปจัดซื้อเพื่อติดตามของเข้า`;
     await pushLineText(admin, ["purchase_order", "purchase_request"], lineText, "po_created");
   } catch (e) { console.warn("[create-po] LINE notify failed:", e); }
+
+  // กฎแจ้งเตือนจากแผนผังการทำงาน (หมู่บ้าน · lib/flow-village) — ล้มเงียบ ไม่กระทบ PO
+  if (created.length) await fireFlowRules(admin, "po_created", { title: `ออกใบสั่งซื้อ ${created.length} ใบ`, body: created.slice(0, 5).map((c) => `${c.po_no} · ${c.seller_name}`).join(", "), link: "/purchasing" });
 
   return NextResponse.json({ ok: true, created, error: null });
 }

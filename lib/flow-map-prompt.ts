@@ -1,11 +1,11 @@
 /**
  * สร้าง prompt บอก AI (Claude / Codex) จากรายการที่อยากแก้ในหน้าแผนผังการทำงาน — ไม่มี React ใช้ได้ทั้งหน้าจอและเทสต์
- * รายการอยากแก้ผูกกับกล่อง (kind "n") หรือเส้น (kind "e") → แนบข้อมูลของส่วนนั้นจาก lib/flow-map.ts ให้ AI เริ่มงานถูกที่
+ * รายการอยากแก้ผูกกับกล่อง (kind "n") หรือเส้น (kind "e") หรือบ้านในแผนของหมู่บ้าน (kind "p" · ระบบที่ยังไม่มี — label = ชื่อบ้าน) → แนบข้อมูลของส่วนนั้นจาก lib/flow-map.ts ให้ AI เริ่มงานถูกที่
  */
 import { FLOW_NODES, FLOW_EDGES, FLOW_EDGE_TYPES, FLOW_METRICS, FLOW_AREA_LABEL, type FlowMetricKey } from "@/lib/flow-map";
 import { FLOW_ADVICE, FLOW_ADVICE_VERDICTS } from "@/lib/flow-map-advice";
 
-export type FlowRequestItem = { kind: "n" | "e"; ref: string; text: string };
+export type FlowRequestItem = { kind: "n" | "e" | "p"; ref: string; text: string; label?: string };
 /** โน้ตแปะที่ติดส่วนนั้น (แนบไปกับ prompt เป็นบริบทจากทีม) */
 export type FlowPromptNote = { attach: { kind: "n" | "e"; id: string } | null; text: string; author: string | null };
 export type FlowPromptOpts = { links: boolean; numbers: boolean; planFirst: boolean };
@@ -13,7 +13,8 @@ export const FLOW_PROMPT_DEFAULTS: FlowPromptOpts = { links: true, numbers: true
 type Health = Partial<Record<FlowMetricKey, number | null>> | null;
 
 /** ชื่อส่วน: กล่อง = ชื่อกล่อง · เส้น = "ต้น → ปลาย" */
-export function flowSourceLabel(kind: "n" | "e", ref: string): string {
+export function flowSourceLabel(kind: "n" | "e" | "p", ref: string, label?: string): string {
+  if (kind === "p") return `บ้านในแผน: ${label ?? ref}`;
   if (kind === "n") return FLOW_NODES[ref]?.label ?? ref;
   const e = FLOW_EDGES[ref];
   return e ? `${FLOW_NODES[e.from]?.label ?? e.from} → ${FLOW_NODES[e.to]?.label ?? e.to}` : ref;
@@ -28,16 +29,17 @@ const edgeLine = (id: string) => {
 };
 
 /** workflow key ที่เกี่ยวกับส่วนนี้ (สำหรับ npm run where-used) */
-function workflowsOf(kind: "n" | "e", ref: string): string[] {
+function workflowsOf(kind: "n" | "e" | "p", ref: string): string[] {
+  if (kind === "p") return [];
   const ids = kind === "e" ? [ref] : Object.keys(FLOW_EDGES).filter((id) => FLOW_EDGES[id].from === ref || FLOW_EDGES[id].to === ref);
   return ids.map((id) => FLOW_EDGES[id]?.workflow).filter((w): w is string => !!w);
 }
 
 export function buildFlowPrompt(items: FlowRequestItem[], health: Health, opts: FlowPromptOpts = FLOW_PROMPT_DEFAULTS, notes: FlowPromptNote[] = []): string {
-  const groups = new Map<string, { kind: "n" | "e"; ref: string; texts: string[] }>();
+  const groups = new Map<string, { kind: "n" | "e" | "p"; ref: string; label?: string; texts: string[] }>();
   for (const it of items) {
     const k = `${it.kind}:${it.ref}`;
-    const g = groups.get(k) ?? { kind: it.kind, ref: it.ref, texts: [] };
+    const g = groups.get(k) ?? { kind: it.kind, ref: it.ref, label: it.label, texts: [] };
     if (it.text.trim() && !g.texts.includes(it.text.trim())) g.texts.push(it.text.trim());
     groups.set(k, g);
   }
@@ -49,7 +51,10 @@ export function buildFlowPrompt(items: FlowRequestItem[], health: Health, opts: 
   for (const g of groups.values()) {
     n += 1;
     L.push("");
-    if (g.kind === "n") {
+    if (g.kind === "p") {
+      L.push(`## ${n}. ระบบใหม่ที่อยากได้ — บ้านในแผน “${g.label ?? g.ref}” (โหมดวางแผนของหมู่บ้าน /master/flow-map)`);
+      L.push("- ยังไม่มีในระบบ: ออกแบบหน้า/ตาราง/เส้นส่งต่อใหม่ แล้วเพิ่มกล่อง+เส้นใน lib/flow-map.ts และบ้านใน lib/flow-village.ts");
+    } else if (g.kind === "n") {
       const node = FLOW_NODES[g.ref];
       L.push(`## ${n}. ${node.label} (ส่วน${FLOW_AREA_LABEL[node.area]})`);
       L.push(`- หน้า: ${node.pages}`);
