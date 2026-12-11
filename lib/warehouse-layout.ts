@@ -33,6 +33,8 @@ export type WhRack = {
   level_heights?: number[] | null;
   /** อยู่ที่พักข้างตึก (ไม่ลบ · ของในช่องยังผูกอยู่) — pos_x/pos_y นับจากมุมที่พัก · ไม่นับชน/ทางเดิน/ใบพิมพ์ */
   parked?: boolean;
+  /** ติดล้อ (2026-12-11) — ลาก/หมุนได้ในหน้าดูผังปกติ · null = ไม่ติดล้อ */
+  wheels?: WheelCfg | null;
 };
 export type WhFloorZone = { id: string; floor_id: string; label: string; kind: WhZoneKind; pos_x: number; pos_y: number; width: number; depth: number;
   /** แบบย่อย (รอบ 2.5): ลิฟต์/บันได up | down | elevator · ทางเดิน both | fwd | back · ไม่ใส่ = ค่าเริ่ม */
@@ -564,6 +566,7 @@ export function cleanRack(v: Partial<WhRack>): Omit<WhRack, "id" | "floor_id"> {
     color: isHexColor(v.color) ? v.color.toUpperCase() : null,
     level_heights: lh && lh.some((x) => Math.abs(x - DEFAULT_LEVEL_H) > 1e-6) ? lh : null,
     parked: v.parked === true,
+    wheels: cleanWheels(v.wheels),
   };
 }
 export function cleanZone(v: Partial<WhFloorZone>): Omit<WhFloorZone, "id" | "floor_id"> {
@@ -786,9 +789,9 @@ export type WhFloorVersion = {
 export function floorSnapshot(tree: Pick<WhLayoutTree, "racks" | "zones" | "parts"> & { items?: WhFloorItem[] }, floorId: string): WhFloorSnapshot {
   return { racks: tree.racks.filter((r) => r.floor_id === floorId), zones: tree.zones.filter((z) => z.floor_id === floorId), parts: (tree.parts ?? []).filter((p) => p.floor_id === floorId), items: (tree.items ?? []).filter((x) => x.floor_id === floorId) };
 }
-const RACK_KEYS = ["code", "pos_x", "pos_y", "width", "depth", "levels", "bins", "warehouse_id", "color", "level_heights", "parked"] as const;
+const RACK_KEYS = ["code", "pos_x", "pos_y", "width", "depth", "levels", "bins", "warehouse_id", "color", "level_heights", "parked", "wheels"] as const;
 const ZONE_KEYS = ["label", "kind", "pos_x", "pos_y", "width", "depth", "style", "color", "warehouse_id"] as const;
-const ITEM_KEYS = ["kind", "label", "pos_x", "pos_y", "width", "depth", "height", "elev", "rot", "color", "levels", "bins", "parked", "watts", "light_zone", "kelvin", "ref", "grp", "grp_label", "grp_src", "bin_cfg"] as const;
+const ITEM_KEYS = ["kind", "label", "pos_x", "pos_y", "width", "depth", "height", "elev", "rot", "color", "levels", "bins", "parked", "watts", "light_zone", "kelvin", "ref", "grp", "grp_label", "grp_src", "bin_cfg", "wheels"] as const;
 const PART_KEYS = ["kind", "label", "pos_x", "pos_y", "width", "depth", "sill_h", "height", "style", "paint", "stair"] as const;
 // parked: เวอร์ชันเก่าไม่มีช่องนี้ = ไม่ได้พัก (false) — กันนับว่า "เปลี่ยน" ทุกตัว
 const pickKeys = (o: Record<string, unknown>, keys: readonly string[]) => keys.map((k) => { const v = o[k]; return k === "parked" ? !!v : typeof v === "number" ? Math.round(v * 1000) / 1000 : Array.isArray(v) ? v.map(Number) : v ?? null; });
@@ -877,6 +880,8 @@ export type WhFloorItem = {
   grp_src?: string | null;
   /** กล่องอะไหล่/แผงแขวนกล่อง: รูปทรงกล่อง · ป้ายหน้ากล่อง · ชื่อขนาด (ชิ้นอื่น = null) — ดู binCfgOf */
   bin_cfg?: BinCfg | null;
+  /** ติดล้อ (2026-12-11) — ลาก/หมุนได้ในหน้าดูผังปกติ · null = ไม่ติดล้อ */
+  wheels?: WheelCfg | null;
 };
 /** ค่าที่ทับค่าตั้งต้นของชนิดตอนหยิบจากคลัง (ของร้าน/โมเดล/ชิ้นปรับได้) — ขนาดเป็นเมตร */
 export type ItemOver = { ref?: string; w?: number; d?: number; h?: number; elev?: number; color?: string | null; label?: string; levels?: number; bins?: number };
@@ -1071,6 +1076,7 @@ export function cleanItem(v: Partial<WhFloorItem>): Omit<WhFloorItem, "id" | "fl
     grp_label: typeof v.grp === "string" && v.grp.trim() && typeof v.grp_label === "string" ? v.grp_label.trim().slice(0, 80) || null : null,
     grp_src: typeof v.grp === "string" && v.grp.trim() && typeof v.grp_src === "string" ? v.grp_src.trim().slice(0, 120) || null : null,
     bin_cfg: cleanBinCfg(kind, v.bin_cfg),
+    wheels: cleanWheels(v.wheels),
   };
 }
 
@@ -2239,3 +2245,91 @@ export function binSizeList(sizes: WhBoxSize[]): WhBoxSize[] {
 }
 /** ขนาดกล่องลัง (ตัดขนาดกล่องอะไหล่ออก) */
 export const boxSizeList = (sizes: WhBoxSize[]) => sizes.filter((s) => s.kind !== "bin");
+
+// ── ชั้นวาง/ของติดล้อ (2026-12-11 · เจ้าของเลือก "ชั้นติดล้อ · ข้อเสนอ 1-5") ─────────────
+// ติ๊ก "ติดล้อ" ในโหมดจัดผัง → หน้าดูผังปกติลาก/หมุนชิ้นนั้นได้ (ชิ้นอื่นยังขยับไม่ได้)
+// หมุนทีละ 15° (Shift = อิสระ) · ทุก 90° = สลับกว้าง/ลึกแบบเดิม ที่เหลือเก็บเป็น ang (0–89°) วาดเอียงรอบจุดกลาง
+// กันชนใช้กรอบตั้งฉากที่ครอบชิ้นเอียง (wheelBox) · จุดจอดประจำ = home (ตำแหน่ง+ขนาด+ทิศ ตอนกดตั้ง)
+export type WheelHome = { x: number; y: number; w: number; d: number; rot?: number; ang?: number };
+export type WheelCfg = { ang?: number; home?: WheelHome | null };
+type WheelRect = { pos_x: number; pos_y: number; width: number; depth: number; wheels?: WheelCfg | null; rot?: number };
+const r3wh = (v: unknown) => Math.round(Number(v) * 1000) / 1000;
+/** มุมเอียงให้อยู่ 0–89.9° (ปัด 0.1°) · ไม่ใช่ตัวเลข = 0 */
+export function normAng(a: number): number {
+  if (!Number.isFinite(a)) return 0;
+  const v = Math.round(a * 10) / 10;
+  return Math.round((((v % 90) + 90) % 90) * 10) / 10;
+}
+export function cleanWheels(v: unknown): WheelCfg | null {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>, out: WheelCfg = {};
+  const a = normAng(Number(o.ang)); if (a) out.ang = a;
+  const h = o.home as Record<string, unknown> | null | undefined;
+  if (h && typeof h === "object" && [h.x, h.y, h.w, h.d].every((n) => Number.isFinite(Number(n))) && Number(h.w) > 0 && Number(h.d) > 0) {
+    const home: WheelHome = { x: r3wh(h.x), y: r3wh(h.y), w: r3wh(h.w), d: r3wh(h.d) };
+    const rot = Math.round(Number(h.rot)); if (Number.isFinite(rot) && rot % 4) home.rot = ((rot % 4) + 4) % 4;
+    const ha = normAng(Number(h.ang)); if (ha) home.ang = ha;
+    out.home = home;
+  }
+  return out;
+}
+export const isWheeled = (p: { wheels?: WheelCfg | null }) => !!p.wheels;
+export const wheelAng = (p: { wheels?: WheelCfg | null }) => p.wheels?.ang ?? 0;
+/** กรอบตั้งฉากที่ครอบชิ้นเอียง (ใช้กันชน/เกินพื้น) — ไม่เอียง = กรอบเดิม */
+export function wheelBox<R extends WheelRect>(r: R): R {
+  const a = wheelAng(r); if (!a) return r;
+  const t = a * Math.PI / 180, c = Math.abs(Math.cos(t)), s = Math.abs(Math.sin(t));
+  const w = r.width * c + r.depth * s, d = r.width * s + r.depth * c;
+  return { ...r, pos_x: r.pos_x + r.width / 2 - w / 2, pos_y: r.pos_y + r.depth / 2 - d / 2, width: w, depth: d };
+}
+/** หมุนชิ้นติดล้อ deg องศา (+ = ตามเข็ม) รอบจุดกลาง → ค่าที่ต้องแก้ (ครบ 90° = สลับกว้าง/ลึก + หันหน้าของ rot) */
+export function turnWheeled(r: WheelRect, deg: number): { pos_x: number; pos_y: number; width: number; depth: number; wheels: WheelCfg; rot?: number } {
+  const total = Math.round((wheelAng(r) + deg) * 10) / 10;
+  const k = Math.floor(total / 90);
+  const ang = normAng(total - k * 90);
+  const odd = ((k % 2) + 2) % 2 === 1;
+  const width = odd ? r.depth : r.width, depth = odd ? r.width : r.depth;
+  const cx = r.pos_x + r.width / 2, cy = r.pos_y + r.depth / 2;
+  const wheels: WheelCfg = { ...(r.wheels ?? {}) };
+  if (ang) wheels.ang = ang; else delete wheels.ang;
+  const out: { pos_x: number; pos_y: number; width: number; depth: number; wheels: WheelCfg; rot?: number } = { pos_x: r3wh(cx - width / 2), pos_y: r3wh(cy - depth / 2), width, depth, wheels };
+  if (typeof r.rot === "number") out.rot = (((r.rot + k) % 4) + 4) % 4;
+  return out;
+}
+/** ท่าปัจจุบันเป็นจุดจอด */
+export function homeOf(r: WheelRect): WheelHome {
+  const h: WheelHome = { x: r3wh(r.pos_x), y: r3wh(r.pos_y), w: r3wh(r.width), d: r3wh(r.depth) };
+  if (typeof r.rot === "number" && r.rot % 4) h.rot = r.rot % 4;
+  const a = wheelAng(r); if (a) h.ang = a;
+  return h;
+}
+/** อยู่ที่จุดจอดไหม (ไม่ได้ตั้งจุดจอด = ถือว่าอยู่) */
+export function atHome(r: WheelRect): boolean {
+  const h = r.wheels?.home; if (!h) return true;
+  const near = (a: number, b: number) => Math.abs(a - b) < 0.005;
+  return near(r.pos_x, h.x) && near(r.pos_y, h.y) && near(r.width, h.w) && near(r.depth, h.d)
+    && (typeof r.rot === "number" ? r.rot % 4 : 0) === (h.rot ?? 0) && Math.abs(wheelAng(r) - (h.ang ?? 0)) < 0.05;
+}
+/** มุมที่หันออกจากจุดจอด (องศา · บวก = หมุนขวา · ลบ = หมุนซ้าย) สำหรับป้ายบนแถบเครื่องมือ
+ *  ชั้นวาง (ไม่มี rot) หน้า-หลังเหมือนกัน → นับในช่วง ±90 · ของมี rot → ±180 · ไม่มีจุดจอด = เทียบกับท่าตรง */
+export function wheelTilt(r: WheelRect): number {
+  const h = r.wheels?.home, a = wheelAng(r);
+  let t: number;
+  if (typeof r.rot === "number") t = (r.rot % 4) * 90 + a - ((h?.rot ?? 0) * 90 + (h?.ang ?? 0));
+  else {
+    const swapped = !!h && Math.abs(r.width - r.depth) > 0.001 && Math.abs(r.width - h.d) < 0.005 && Math.abs(r.depth - h.w) < 0.005;
+    t = (swapped ? 90 : 0) + a - (h?.ang ?? 0);
+  }
+  t = ((((t + 180) % 360) + 360) % 360) - 180;
+  if (typeof r.rot !== "number") { if (t > 90) t -= 180; else if (t <= -90) t += 180; }
+  return Math.round(t * 10) / 10;
+}
+/** ค่าที่ต้องแก้เพื่อกลับจุดจอด · ไม่มีจุดจอด = null */
+export function homePatch(r: WheelRect): { pos_x: number; pos_y: number; width: number; depth: number; wheels: WheelCfg; rot?: number } | null {
+  const h = r.wheels?.home; if (!h) return null;
+  const wheels: WheelCfg = { ...(r.wheels ?? {}) };
+  if (h.ang) wheels.ang = h.ang; else delete wheels.ang;
+  const out: { pos_x: number; pos_y: number; width: number; depth: number; wheels: WheelCfg; rot?: number } = { pos_x: h.x, pos_y: h.y, width: h.w, depth: h.d, wheels };
+  if (typeof r.rot === "number") out.rot = h.rot ?? 0;
+  return out;
+}

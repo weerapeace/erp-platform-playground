@@ -53,6 +53,7 @@ import {
   type WhBuildingStyle, type WhWallMaterial, type WhRoof, type WhDecor, type WhDecorKind,
   stairGeom, STAIR_LAND, STAIR_STEPS, type StairCfg,
   isBinKind, binCfgOf, binCellCm, binItemSize, binSizeList, boxSizeList, BIN_COLORS, BIN_SHAPES, BIN_LABELS, type BinCfg, type BinShape, type BinLabel,
+  isWheeled, homeOf, atHome, type WheelCfg,
 } from "@/lib/warehouse-layout";
 
 export type Sel = { kind: "building" | "rack" | "zone" | "part" | "item" | "box" | "decor"; id: string; level?: number; bin?: number } | null;
@@ -919,6 +920,7 @@ function RackCard({ rack, stockZones, zoneColors, zone, api, head }: {
       <LenField label="ยาว" value={rack.width} stepM={0.1} min={LIMITS.rackSize[0]} max={LIMITS.rackSize[1]} onCommit={(v) => api.updateRack(rack.id, { width: v })} />
       <LenField label="ลึก" value={rack.depth} stepM={0.1} min={LIMITS.rackSize[0]} max={LIMITS.rackSize[1]} onCommit={(v) => api.updateRack(rack.id, { depth: v })} />
       <p className="text-xs text-slate-500">ลากสี่เหลี่ยมที่ขอบในภาพเพื่อยืด/หด · จุดบนสุด (เครื่องมือปรับขนาด S) ลากขึ้นลง = ปรับความสูง · สูงรวมเปลี่ยน = แบ่งให้แต่ละระดับตามสัดส่วนเดิม</p>
+      {!rack.parked && <WheelField p={rack} onChange={(w) => api.updateRack(rack.id, { wheels: w })} />}
       <div className="mt-2 grid grid-cols-3 gap-2">
         <button type="button" className={btn} onClick={() => api.rotateRack(rack.id)} title="หมุน 90° (R)"><Icon name="refresh" />หมุน</button>
         <button type="button" className={btn} onClick={api.duplicate} title="ทำสำเนา (Ctrl+D)"><Icon name="copy" />สำเนา</button>
@@ -1206,6 +1208,7 @@ function ItemCard({ item, api, head, snap, stockZones = [], zones = [], binSizes
       {head(`แก้${itemDisplayName(item, tr)}`)}
       <ItemPriceLine item={item} />
       <TextField label={storage ? "รหัส (ใช้ในรหัสช่อง)" : "ชื่อ/ป้าย (ไม่ใส่ก็ได้)"} value={item.label || ""} maxLength={storage ? 16 : 40} onCommit={(v) => api.updateItem(item.id, { label: v })} />
+      {!def.wall && !item.parked && <WheelField p={item} onChange={(w, l) => api.updateItem(item.id, { wheels: w }, l)} />}
       {bin ? <BinFields key={item.id} item={item} sizes={binSizes} api={api} /> : (
         <>
           <div className="pt-1 text-sm text-slate-500">สี</div>
@@ -1765,6 +1768,32 @@ export function BoxSearch({ tree, boxes, onPick, onClear, binItems = [], onPickB
           {res.length > 30 && <div className="p-2 text-xs text-slate-500">และอีก {res.length - 30} กล่อง — พิมพ์ให้เจาะจงขึ้น</div>}
         </div>
       )}
+    </div>
+  );
+}
+
+/** ติดล้อ (2026-12-11): ติ๊กแล้วหน้าดูผังปกติลาก/หมุนชิ้นนี้ได้ · ติ๊กครั้งแรก = จำที่ตอนนี้เป็นจุดจอด */
+function WheelField({ p, onChange }: { p: { pos_x: number; pos_y: number; width: number; depth: number; rot?: number; wheels?: WheelCfg | null }; onChange: (w: WheelCfg | null, label: string) => void }) {
+  const t = useT();
+  const on = isWheeled(p), h = p.wheels?.home;
+  return (
+    <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50/60 p-2">
+      <label className="flex cursor-pointer items-center gap-2 text-sm text-slate-700">
+        <input type="checkbox" checked={on} onChange={(e) => onChange(e.target.checked ? { home: homeOf(p) } : null, e.target.checked ? t("ใส่ล้อ", "Add wheels") : t("ถอดล้อ", "Remove wheels"))} />
+        {t("ติดล้อ — ลาก/หมุนได้ในหน้าดูผังปกติ", "On wheels — move/turn it in normal view")}
+      </label>
+      {on && (
+        <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs">
+          <span className={h && !atHome(p) ? "font-medium text-amber-700" : "text-slate-600"}>
+            {!h ? t("ยังไม่ตั้งจุดจอด", "No home spot yet") : atHome(p) ? t("อยู่ที่จุดจอด", "At its home spot") : t("อยู่นอกจุดจอด", "Away from its home spot")}
+          </span>
+          <button type="button" className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-slate-700 hover:bg-slate-50" disabled={!!h && atHome(p)}
+            onClick={() => onChange({ ...(p.wheels ?? {}), home: homeOf(p) }, t("ตั้งจุดจอด", "Set home spot"))}>
+            {t("ตั้งตรงนี้เป็นจุดจอด", "Set this spot as home")}
+          </button>
+        </div>
+      )}
+      <p className="mt-1 text-xs text-slate-500">{t("คนที่มีสิทธิ์แก้ผังลากเลื่อน/หมุนทีละ 15° ได้เลยในหน้าดูผัง · ของในช่องย้ายตาม รหัสช่องไม่เปลี่ยน · ถอดล้อ = กลับตั้งตรง", "Anyone allowed to edit the layout can drag it or turn it 15° at a time in normal view · contents move with it, slot codes stay · removing wheels straightens it")}</p>
     </div>
   );
 }

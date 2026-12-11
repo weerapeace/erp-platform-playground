@@ -39,7 +39,11 @@ export type StagePrism = { x: number; y: number; z: number; w: number; d: number
 export type StageLabel = { text: string; x: number; y: number; z: number; size?: number; color?: string; bg?: string };
 export type StageDraggable = { id: string; x: number; y: number; w: number; d: number; z: number;
   /** ชิ้นอื่นที่ต้องลากตามไปด้วย (เช่น กล่องที่ซ้อนอยู่ข้างบน · ชั้นหนังสือ 3D) — ไม่ใส่ = ลากชิ้นเดียว */
-  carry?: string[] };
+  carry?: string[];
+  /** ลากได้แม้ไม่ได้อยู่โหมดจัดผัง (ชั้นวาง/ของติดล้อ · 2026-12-11) */
+  free?: boolean;
+  /** มุมเอียงเพิ่ม (องศา 0–89 · ติดล้อหมุนทีละ 15°) — วาดหมุนรอบจุดกลาง */
+  ang?: number };
 export type HandleEdge = "n" | "s" | "e" | "w";
 export type StageHandles = {
   id: string; x: number; y: number; w: number; d: number; z: number; h: number;
@@ -80,6 +84,8 @@ export type StageModel = {
   outdoorSun?: { dir: { x: number; y: number; z: number } | null };
   /** โมเดล .glb ที่อัปโหลด (ระหว่างโหลด/โหลดไม่ได้ = เห็นกล่องตัวแทนที่ models.ts วาดไว้) */
   meshes?: StageMesh[];
+  /** กดค้างลากวน = หมุนทีละกี่องศา (ค่าเริ่ม 90 · ติดล้อ = 15 · กด Shift ระหว่างหมุน = อิสระทีละ 1°) */
+  spinStep?: number;
 };
 export type StageQuality = "low" | "mid" | "high";
 /** โมเดล .glb (คลังโมเดลของแอปจัดร้าน · 2026-12-10) — ยืดให้พอดีกรอบ x,y,z,w,d,h แล้วหมุนตาม rot · โหลดเฉพาะตอนมีชิ้นนี้ในภาพ (ไฟล์ละครั้ง) */
@@ -114,7 +120,7 @@ export type StageCallbacks = {
   onRotate?: (id: string) => void;
   /** กดค้างที่ตัวชิ้นแล้วลากวน = หมุน (แบบ The Sims · เจ้าของเลือก 2026-12-04) · ชิ้นนี้หมุนได้ไหม */
   canSpin?: (id: string) => boolean;
-  /** หมุน turns ครั้ง (ทีละ 90°) แล้ววางที่เดิมได้ไหม — ไม่ได้ = วงแดง (ปล่อยแล้วระบบเลื่อนหาที่ว่างให้) */
+  /** หมุน turns ครั้ง (ทีละ 90° · ติดล้อ = เศษได้ เช่น 15° = 1/6) แล้ววางที่เดิมได้ไหม — ไม่ได้ = วงแดง (ปล่อยแล้วระบบเลื่อนหาที่ว่างให้) */
   spinFits?: (id: string, turns: number) => boolean;
   /** ปล่อยหลังลากวน: หมุน turns ครั้ง (1-3) */
   onSpin?: (id: string, turns: number) => void;
@@ -535,17 +541,17 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
   let spinTimer: ReturnType<typeof setTimeout> | 0 = 0;
   let spinLabel: Three | null = null;
   function spinGroups(d: Extract<Drag, { kind: "spin" }> | null) {
-    const th = d ? -d.turns * Math.PI / 2 : 0;
     const c = d ? W(d.cx, d.cy, 0) : new THREE.Vector3();
-    const cos = Math.cos(th), sin = Math.sin(th);
     for (const id of d?.ids ?? []) {
       const g = groups.get(id); if (!g) continue;
+      const th = (d ? -d.turns * Math.PI / 2 : 0) + ((g.userData.rest?.th as number | undefined) ?? 0);
+      const cos = Math.cos(th), sin = Math.sin(th);
       g.rotation.y = th;
       g.position.set(c.x - (c.x * cos + c.z * sin), 0, c.z - (-c.x * sin + c.z * cos));
     }
   }
   function clearSpin(d?: Extract<Drag, { kind: "spin" }>) {
-    for (const id of d?.ids ?? []) { const g = groups.get(id); if (g) { g.rotation.y = 0; g.position.set(0, 0, 0); } }
+    for (const id of d?.ids ?? []) { const g = groups.get(id); if (g) restGroup(g); }
     if (spinLabel) { const i = labelSprites.indexOf(spinLabel); if (i >= 0) labelSprites.splice(i, 1); spinLabel = null; }
     clearGroup(spinG);
   }
@@ -556,7 +562,7 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     const ring = new THREE.Mesh(new THREE.RingGeometry(d.r - 0.07, d.r, 64), new THREE.MeshBasicMaterial({ color: col, depthTest: false, transparent: true, opacity: 0.9, side: THREE.DoubleSide }));
     ring.rotation.x = -Math.PI / 2; ring.position.copy(W(d.cx, d.cy, 0.03)); ring.renderOrder = 18;
     spinG.add(ring);
-    spinLabel = textSprite(d.turns ? `↻ ${d.turns * 90}°${d.ok ? "" : " · ชน — ปล่อยแล้วเลื่อนหาที่ว่าง"}` : "ลากวนรอบชิ้นเพื่อหมุน · ปล่อย = วาง", { color: col });
+    spinLabel = textSprite(d.turns ? `↻ ${Math.round(d.turns * 90)}°${d.ok ? "" : " · ชน — ปล่อยแล้วเลื่อนหาที่ว่าง"}` : "ลากวนรอบชิ้นเพื่อหมุน · ปล่อย = วาง", { color: col });
     spinLabel.position.copy(W(d.cx, d.cy - d.r - 0.2, 0.6)); spinLabel.userData.size = 0.5;
     spinG.add(spinLabel); labelSprites.push(spinLabel);
     applyCamera();
@@ -690,6 +696,13 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     clear();
     m.plates.forEach(addPlate); m.boxes.forEach(addBox); (m.prisms ?? []).forEach(addPrism); m.labels.forEach(addLabel);
     for (const ms of m.meshes ?? []) addMesh(ms, modelSeq);
+    for (const dg of m.draggables) {
+      if (!dg.ang) continue;
+      const g = groupFor(dg.id), th = -dg.ang * Math.PI / 180, c = W(dg.x + dg.w / 2, dg.y + dg.d / 2, 0);
+      const cos = Math.cos(th), sin = Math.sin(th);
+      g.userData.rest = { th, px: c.x - (c.x * cos + c.z * sin), pz: c.z - (-c.x * sin + c.z * cos) };
+      restGroup(g);
+    }
     const span = Math.max(m.area.w, m.area.d, 10);
     sun.position.set(span * 0.6, span * 1.2 + m.area.h, span * 0.4); sun.target.position.set(0, 0, 0);
     const sc = sun.shadow.camera; sc.left = -span; sc.right = span; sc.top = span; sc.bottom = -span; sc.near = 0.5; sc.far = span * 4 + m.area.h * 2; sc.updateProjectionMatrix();
@@ -744,7 +757,13 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     const [a, b] = [...pointers.values()];
     return { dist: Math.hypot(a.x - b.x, a.y - b.y), mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } };
   };
-  const moveGroups = (ids: string[], dx: number, dy: number) => { for (const id of ids) groups.get(id)?.position.set(dx, 0, dy); };
+  /** ชิ้นที่วาดเอียง (ติดล้อ · ang) = หมุนรอบจุดกลางค้างไว้ · ลาก/ยกเลิกหมุน = กลับท่านี้ */
+  function restGroup(g: Three, dx = 0, dy = 0) {
+    const r = g.userData.rest as { th: number; px: number; pz: number } | undefined;
+    g.rotation.y = r?.th ?? 0;
+    g.position.set((r?.px ?? 0) + dx, 0, (r?.pz ?? 0) + dy);
+  }
+  const moveGroups = (ids: string[], dx: number, dy: number) => { for (const id of ids) { const g = groups.get(id); if (g) restGroup(g, dx, dy); } };
 
   function onDown(e: PointerEvent) {
     el.setPointerCapture(e.pointerId);
@@ -811,7 +830,8 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
     const hit = hitAt(e.clientX, e.clientY);
     const pick = (hit?.userData.pick as string | undefined) ?? null;
     const dragId = hit?.userData.dragId as string | undefined;
-    const base = dragId && model?.editable ? model.draggables.find((d) => d.id === dragId) : undefined;
+    const base0 = dragId ? model?.draggables.find((d) => d.id === dragId) : undefined;
+    const base = base0 && (model?.editable || base0.free) ? base0 : undefined;
     if (base && e.button === 0 && tool === "select") {
       const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -base.z);
       const start = onPlane(e.clientX, e.clientY, plane);
@@ -872,8 +892,9 @@ export function createStage(host: HTMLElement, THREE: Three, cb: StageCallbacks)
       const lx = p.x + ox, ly = p.z + oy;
       if (drag.a0 == null) { if (Math.hypot(lx - drag.cx, ly - drag.cy) < 0.2) return; drag.a0 = Math.atan2(ly - drag.cy, lx - drag.cx); return; }
       const deg = (Math.atan2(ly - drag.cy, lx - drag.cx) - drag.a0) * 180 / Math.PI;
-      const t = ((Math.round(deg / 90) % 4) + 4) % 4;
-      if (t !== drag.turns) { drag.turns = t; drag.moved = true; drag.ok = t % 2 === 0 || (cb.spinFits?.(drag.id, t) ?? true); drawSpin(drag); }
+      const st = e.shiftKey && (model?.spinStep ?? 90) < 90 ? 1 : (model?.spinStep ?? 90);   // ติดล้อ: Shift = หมุนอิสระทีละ 1°
+      const t = ((((Math.round(deg / st) * st) % 360) + 360) % 360) / 90;
+      if (Math.abs(t - drag.turns) > 1e-9) { drag.turns = t; drag.moved = true; drag.ok = (st === 90 && t % 2 === 0) || (cb.spinFits?.(drag.id, t) ?? true); drawSpin(drag); }
       return;
     }
     const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;

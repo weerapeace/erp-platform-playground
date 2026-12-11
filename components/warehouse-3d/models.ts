@@ -19,7 +19,7 @@ import {
   parkArea, toStage, lampZone, lampWatts, type ParkArea, paintZoneColor, paintLegend,
   binCells, itemColor, itemBaseSize, mobileUnits, MOBILE_UNIT_D, MOBILE_GAP, PACK_TABLE_H, boxColor, boxesOfStack, boxesInBin, binCounts, holderIdOf, glassLevelsOf, type WhBox, type WhBinItem,
   type WhLayoutTree, type WhStockZone, type WhRack, type WhZoneKind, type WhFloorPart, type WallSeg, type WhFloorZone, type WhFloorItem,
-  buildingStyle, DECOR_DEF,
+  buildingStyle, DECOR_DEF, isWheeled, wheelAng, atHome, wheelBox,
 } from "@/lib/warehouse-layout";
 
 export const FLOOR_H = 3;        // ความสูงชั้นอาคาร (ภาพรวมสาขา)
@@ -98,6 +98,10 @@ type Opts = {
   night?: { lit: string[] } | null;
   /** หน้าสาขา ข้อเสนอ 6: เปิดดูข้างในชั้นนี้ (ชั้นบนยกออก) · null = ไม่เปิด */
   peekFloor?: string | null;
+  /** หน้าดูผังปกติ: ชิ้นติดล้อลาก/หมุนได้ (มีสิทธิ์แก้ผัง · 2026-12-11) */
+  wheelMove?: boolean;
+  /** ป้ายจุดจอด (ภาษาตามผู้ใช้) · ไม่ใส่ = "จุดจอด" */
+  homeLabel?: string;
   /** โมเดล .glb ที่วางในผัง: ไฟล์ (ref) → ลิงก์ที่เซ็นแล้ว · ไม่มี/ยังไม่ได้ = กล่องตัวแทน (ไม่มีสิทธิ์แอปจัดร้าน = เห็นแค่กล่อง) */
   modelUrls?: Record<string, string | null | undefined>;
   /** โมเดลที่ติ๊ก "ลมพัด" ในคลังโมเดลกลาง (ref → true) */
@@ -244,7 +248,9 @@ function rackLite(r: WhRack, color: string, op: number, out: StageBox[]) {
 function openShelf(r: WhRack, color: string, o: Opts, out: StageBox[], drags: StageDraggable[] = [], labels: StageLabel[] = []) {
   const isSel = isPicked(o, "rack", r.id);
   const op = dimmed(o, r) ? 0.18 : 1;
-  const drag = o.editable ? r.id : undefined;
+  const drag = o.editable || isWheeled(r) ? r.id : undefined;
+  // ชั้นติดล้อที่ลากในโหมดดู/วาดเอียง: กล่องในช่องต้องอยู่กลุ่มเดียวกับชั้น (ย้าย/หมุนไปด้วย)
+  const boxJoin = isWheeled(r) && (!o.editable || wheelAng(r) > 0);
   const pick = `r:${r.id}`;
   const heights = rackLevelHeights(r);
   const H = rackHeight(r);
@@ -291,8 +297,8 @@ function openShelf(r: WhRack, color: string, o: Opts, out: StageBox[], drags: St
         const bw = Math.min(b.w_cm / 100, w - 0.02), bd = Math.min(b.d_cm / 100, d - 0.02), bh = Math.min(b.h_cm / 100, Math.max(0.03, base + lh - PLATE - 0.02 - bz));
         if (bh <= 0.02) break;
         const rect = { x: x + (w - bw) / 2, y: y + (d - bd) / 2, z: bz, w: bw, d: bd, h: bh };
-        out.push(boxMesh(b, rect, o));
-        if (o.editable) drags.push({ id: `box:${b.id}`, x: rect.x, y: rect.y, w: rect.w, d: rect.d, z: rect.z });
+        out.push(boxJoin ? { ...boxMesh(b, rect, o), dragId: drag } : boxMesh(b, rect, o));
+        if (o.editable && !boxJoin) drags.push({ id: `box:${b.id}`, x: rect.x, y: rect.y, w: rect.w, d: rect.d, z: rect.z });
         bz += bh;
       }
       // ของที่วางตรงในช่อง = ก้อนสีเขียวเตี้ย ๆ (บนกล่องถ้ามี) · กดแล้วเลือกช่องนั้น
@@ -652,7 +658,7 @@ export function floorModel(tree0: WhLayoutTree, floorId: string, o: Opts): Stage
     drawItem(it, o, boxes, labels, meshes, area);
     if (it.kind === "box_stack") area.h = Math.max(area.h, stackBoxes(it, o, boxes, labels, draggables));
     area.h = Math.max(area.h, it.elev + it.height);
-    if (o.editable) draggables.push({ id: it.id, x: it.pos_x, y: it.pos_y, w: it.width, d: it.depth, z: it.elev });
+    if (o.editable || isWheeled(it)) draggables.push({ id: it.id, x: it.pos_x, y: it.pos_y, w: it.width, d: it.depth, z: it.elev, ...wheelDrag(it, o) });
     if (o.editable && single && !o.noHandles && !it.parked && o.selected?.kind === "item" && o.selected.id === it.id)
       handles = { id: it.id, x: it.pos_x, y: it.pos_y, w: it.width, d: it.depth, z: it.elev, h: it.height, edges: ["n", "s", "e", "w"], rotate: true, min: 0.1 };
   }
@@ -663,7 +669,7 @@ export function floorModel(tree0: WhLayoutTree, floorId: string, o: Opts): Stage
     const H = rackHeight(r);
     area.h = Math.max(area.h, H);
     labels.push({ text: z ? `${r.code} · ${z.code.replace(/^WH-/, "")}` : r.code, x: r.pos_x + r.width / 2, y: r.pos_y + r.depth / 2, z: H + 0.45, size: 0.55 });
-    if (o.editable) draggables.push({ id: r.id, x: r.pos_x, y: r.pos_y, w: r.width, d: r.depth, z: 0 });
+    if (o.editable || isWheeled(r)) draggables.push({ id: r.id, x: r.pos_x, y: r.pos_y, w: r.width, d: r.depth, z: 0, ...wheelDrag(r, o) });
     if (o.editable && single && !o.noHandles && !r.parked && o.selected?.kind === "rack" && o.selected.id === r.id)
       handles = { id: r.id, x: r.pos_x, y: r.pos_y, w: r.width, d: r.depth, z: 0, h: H, edges: ["n", "s", "e", "w"], rotate: true, min: 0.5,
         // จุดจับบนสุด: ลากขึ้นลงปรับความสูงรวม (เจ้าของเลือกข้อเสนอ 1 · 2026-12-07) — ใช้ตัวลากเดียวกับหน้าต่าง/ประตู
@@ -676,6 +682,14 @@ export function floorModel(tree0: WhLayoutTree, floorId: string, o: Opts): Stage
       vert: { cx: sb.x + sb.w / 2, cy: sb.y + sb.d / 2, sill: sb.z, top: sb.z + sb.h, canSill: false, minH: 0.05, maxTop: sb.z + 3 } };
   // พรีวิวเวอร์ชัน: ตัวที่จะเปลี่ยน/ได้คืน = กรอบส้ม · ตัวที่จะหายไป = แผ่นแดงจาง
   for (const r of racks) if (o.hits?.includes(r.id)) boxes.push({ x: r.pos_x - 0.06, y: r.pos_y - 0.06, z: 0.01, w: r.width + 0.12, d: r.depth + 0.12, h: rackHeight(r) + 0.06, color: "#000000", opacity: 0, outline: "hit" });
+  // ติดล้อ: อยู่นอกจุดจอด = แผ่นจาง ๆ + ป้ายที่จุดจอด (ข้อเสนอ 5)
+  for (const p of [...racks, ...(tree.items ?? []).filter((x) => x.floor_id === floorId)] as (WhRack | WhFloorItem)[]) {
+    const h = p.wheels?.home;
+    if (!h || p.parked || atHome(p)) continue;
+    const hb = wheelBox({ pos_x: h.x, pos_y: h.y, width: h.w, depth: h.d, wheels: { ang: h.ang } });
+    plates.push({ x: hb.pos_x, y: hb.pos_y, z: 0.022, w: hb.width, d: hb.depth, color: "#64748B", opacity: 0.22 });
+    labels.push({ text: `${o.homeLabel ?? "จุดจอด"} ${"code" in p ? p.code : p.label}`, x: hb.pos_x + hb.width / 2, y: hb.pos_y + hb.depth / 2, z: 0.25, size: 0.38, color: "#475569" });
+  }
   for (const g of o.ghosts ?? []) plates.push({ x: g.pos_x, y: g.pos_y, z: 0.03, w: g.width, d: g.depth, color: WARN, opacity: 0.35, outline: "hit" });
   if (o.editable) {
     for (const w of aisleWarnings(racks.filter((r) => !r.parked), o.minAisle ?? 1)) {
@@ -687,7 +701,7 @@ export function floorModel(tree0: WhLayoutTree, floorId: string, o: Opts): Stage
     drawPark(pk, parkedHere.length, boxes, plates, labels);
     area.w = pk.x + pk.w + 0.3; area.d = Math.max(area.d, pk.y + pk.d);
   }
-  return { viewKey: `floor:${floorId}:${area.w}x${area.d}`, area, boxes, plates, labels, draggables, editable: o.editable, snap: o.snap ?? 0.5, handles, group: o.multi, boxSelect: o.editable, meshes };
+  return { viewKey: `floor:${floorId}:${area.w}x${area.d}`, area, boxes, plates, labels, draggables, editable: o.editable, snap: o.snap ?? 0.5, handles, group: o.multi, boxSelect: o.editable, meshes, spinStep: o.editable ? undefined : 15 };
 }
 
 /** ที่พักชั้นวาง: พื้นจาง + ขอบเส้นประ + ป้าย (ลากชั้นวาง/ตู้/กองกล่องออกมาพัก แล้วลากกลับ) */
@@ -783,7 +797,7 @@ function zoneModel(zn: WhFloorZone, o: Opts, W: number, D: number, boxes: StageB
 /** วาดวัตถุ 1 ชิ้น — ออกแบบในกรอบของตัวเอง (หน้า = ฝั่ง +y) แล้วหมุนตาม rot */
 function drawItem(it: WhFloorItem, o: Opts, out: StageBox[], labels: StageLabel[], meshes?: StageMesh[], clip?: { w: number; d: number }) {
   const sel = isPicked(o, "item", it.id), hit = o.hits?.includes(it.id);
-  const pick = `i:${it.id}`, dragId = o.editable ? it.id : undefined;
+  const pick = `i:${it.id}`, dragId = o.editable || isWheeled(it) ? it.id : undefined;
   const c = itemColor(it), H = it.height, z0 = lampElev(it);   // โคม = ความสูงติดตั้ง (ซ่อมค่าเสียให้ด้วย) · ชิ้นอื่น = elev เดิม
   const { w: W0, d: D0 } = itemBaseSize(it);
   const op = 1;
@@ -1137,10 +1151,18 @@ function stackBoxes(it: WhFloorItem, o: Opts, out: StageBox[], labels: StageLabe
   for (const b of list) {
     const w = b.w_cm / 100, d = b.d_cm / 100, h = b.h_cm / 100;
     const rect = { x: it.pos_x + (it.width - w) / 2, y: it.pos_y + (it.depth - d) / 2, z, w, d, h };
-    out.push(boxMesh(b, rect, o));
-    if (o.editable) drags.push({ id: `box:${b.id}`, x: rect.x, y: rect.y, w, d, z });
+    const join = isWheeled(it) && (!o.editable || wheelAng(it) > 0);
+    out.push(join ? { ...boxMesh(b, rect, o), dragId: it.id } : boxMesh(b, rect, o));
+    if (o.editable && !join) drags.push({ id: `box:${b.id}`, x: rect.x, y: rect.y, w, d, z });
     z += h;
   }
   labels.push({ text: `${it.label || "กอง"} · ${list.length} ชั้น`, x: it.pos_x + it.width / 2, y: it.pos_y + it.depth / 2, z: z + 0.35, size: 0.5 });
   return z;
+}
+
+/** ชิ้นติดล้อ: หน้าดูผังลากได้ (free) · มุมเอียง (ang) ให้ตัววาดหมุนกลุ่มรอบจุดกลาง */
+function wheelDrag(p: WhRack | WhFloorItem, o: Opts): { free?: boolean; ang?: number } {
+  if (!isWheeled(p) || p.parked) return {};
+  const a = wheelAng(p);
+  return { ...(!o.editable && o.wheelMove ? { free: true } : {}), ...(a ? { ang: a } : {}) };
 }

@@ -38,6 +38,7 @@ import {
   parkArea, parkedOfFloor, parkSpot, inPark, canParkItem, withFloorSnapshot, compareDraft, draftSummary, draftApplyCheck, toStage, goodsCount, draftHasChanges, type WhFloorSnapshot,
   lightScene, monthWithDay, outdoorSun, northVec, floorLux, darkBins, luxColor, lightZones, isLamp, lampWatts, holderBinCode, DEFAULT_LUX_MIN, shrinkBlock, levelHeightsForTotal, isLenUnit, type LenUnit, findBinByCode, floorBinIndex,
   lampZone, DECOR_DEF, type WhDecor, stockZoneColor,
+  isWheeled, wheelTilt, wheelBox, turnWheeled, homeOf, homePatch, atHome,
   planWallErase, planWallRestore, clampIntoFloor, stairHoles, upperStairClash, floorNeighbor, PART_STYLES, styleDef, hasStyles, rectsOverlap, isRaisedWallItem, roomRectsAt, paintLegend, paintZoneColor, samePaintZone, PAINT_SWATCHES, WALL_T, type WallErasePlan,
 } from "@/lib/warehouse-layout";
 import { LightingCard, SunCard, hhmm, monthName, type LightPrefs } from "./lighting-panel";
@@ -53,6 +54,7 @@ import { tr } from "@/lib/lang";
 import { FloorContentsModal, type BinOps, type StockInfo } from "./rack-contents";
 import { ConfirmDialog } from "@/components/modal";
 import { CountCard, useCountOverlay } from "./count-panel";
+import { WheelBar } from "./wheel-bar";
 
 const SNAP_KEY = "wh3d.snap";
 const MIN_AISLE = 1;   // ทางเดินแคบกว่านี้ (เมตร) = เตือน (รถเข็นผ่านไม่ได้)
@@ -420,6 +422,8 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   const floor = tree?.floors.find((f) => f.id === nav.floorId) ?? null;
   const floorsOfBuilding = useMemo(() => (tree && building ? tree.floors.filter((f) => f.building_id === building.id).sort((a, b) => a.sort - b.sort) : []), [tree, building]);
   const editable = mode === "edit" && !!data?.canEdit;
+  /** หน้าดูผังปกติ: ชั้นวาง/ของติดล้อลาก/หมุนได้ (ใช้สิทธิ์แก้ผังเดิม · 2026-12-11) */
+  const wheelOn = !editable && !!data?.canEdit && nav.level === "floor" && !!floor && !preview;
 
   // ── ระบบแสง (2026-12-05): ค่าดูของแต่ละคน (เปิดโหมด · เวลา · เดือน · คุณภาพ · แผนที่ · เกณฑ์ · สวิตช์ที่ปิด ต่อชั้น) ──
   const [lightOn, setLightOn] = useUserPref<boolean>("warehouse3d_light_on", false, (v) => (typeof v === "boolean" ? v : null));
@@ -481,7 +485,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   const model = useMemo(() => {
     if (!data || !site) return null;
     const t = pickTree(data);
-    const o = { modelUrls, windRefs, camCones, paintWalls: editable && tool === "wallpaint" && nav.level === "floor", editable, stockZones: data.stockZones, zoneColors: data.zoneColors ?? {}, zoneFilter, selected: sel, multi, snap: snapStep, minAisle: MIN_AISLE, mobileGap, boxes: data.boxes ?? [], binItems: data.binItems ?? [], hits: [...searchHits, ...(paintFocus && floor ? data.zones.filter((z) => z.floor_id === floor.id && z.kind === "paint" && `${z.label}|${paintZoneColor(z, data.stockZones, data.zoneColors ?? {})}` === paintFocus).map((z) => z.id) : [])], fullWalls, erasing: editable && tool === "erase", hidePaint, lit: lightActive ? { off: offZones } : null, countTint: nav.level === "floor" && countTint ? { bins: countTint.bins, pendingOnly: countTint.pendingOnly } : null };
+    const o = { modelUrls, windRefs, camCones, paintWalls: editable && tool === "wallpaint" && nav.level === "floor", editable, stockZones: data.stockZones, zoneColors: data.zoneColors ?? {}, zoneFilter, selected: sel, multi, snap: snapStep, minAisle: MIN_AISLE, mobileGap, boxes: data.boxes ?? [], binItems: data.binItems ?? [], hits: [...searchHits, ...(paintFocus && floor ? data.zones.filter((z) => z.floor_id === floor.id && z.kind === "paint" && `${z.label}|${paintZoneColor(z, data.stockZones, data.zoneColors ?? {})}` === paintFocus).map((z) => z.id) : [])], fullWalls, erasing: editable && tool === "erase", hidePaint, wheelMove: wheelOn, homeLabel: tr("จุดจอด", "Home"), lit: lightActive ? { off: offZones } : null, countTint: nav.level === "floor" && countTint ? { bins: countTint.bins, pendingOnly: countTint.pendingOnly } : null };
     if (nav.level === "floor" && floor && preview && preview.floor_id === floor.id) {
       // พรีวิวเวอร์ชัน: วาดผังในเวอร์ชันนั้น · กรอบส้ม = จะเปลี่ยน/ได้คืน · แผ่นแดง = จะหายไป (ข้อเสนอ 2)
       const cur = floorSnapshot(t, floor.id), ver = preview.snapshot;
@@ -502,7 +506,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     if (nav.level === "floor" && floor) return floorModel(t, floor.id, { ...o, park: editable });
     if (nav.level === "building" && building) return buildingModel(t, building.id, o);
     return siteModel(t, site.id, { ...o, night: siteNight ? { lit: litFloors } : null, peekFloor: editable ? null : peek });
-  }, [data, site, building, floor, nav.level, editable, zoneFilter, sel, multi, snapStep, preview, mobileGap, searchHits, draft, compareOn, realView, fullWalls, lightActive, offZones, countTint, siteNight, litFloors, peek, tool, hidePaint, paintFocus, modelUrlsKey, camCones]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [data, site, building, floor, nav.level, editable, zoneFilter, sel, multi, snapStep, preview, mobileGap, searchHits, draft, compareOn, realView, fullWalls, lightActive, offZones, countTint, siteNight, litFloors, peek, tool, hidePaint, paintFocus, modelUrlsKey, camCones, wheelOn]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ฉากแสง + แผนที่ความสว่าง + ช่องมืด (คิดจากผังชั้นที่เห็นอยู่ · ร่างก็ได้)
   const lightCalc = useMemo(() => {
@@ -604,6 +608,55 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   const pk = floor ? parkArea(area.w, area.d, parkedHere) : null;
   /** ที่ชั้นวางวางทับไม่ได้: ผนังภายใน · เสา · บันได · ที่เปิดประตู (รอบ 2 ข้อเสนอ 1) · วัตถุทุกชิ้น (รอบ 2.5 ข้อเสนอ 2) */
   const blockers = floor ? [...structureBlockers(fitParts, area.w, area.d), ...itemBlockers(floorItems)] : [];
+  // ── ชั้นวาง/ของติดล้อ (2026-12-11 · ข้อเสนอ 1-5): หน้าดูผังปกติลาก/หมุนได้เฉพาะชิ้นที่ติดล้อ ──
+  // บันทึกทันทีที่ปล่อย ผ่าน commit เดิม (ย้อนได้ · API ลงประวัติ changes: auditDiff) · ของในช่อง/รหัสช่องไม่เปลี่ยน แค่ย้ายตำแหน่ง
+  type WheelPiece = { k: "rack"; p: WhRack } | { k: "item"; p: WhFloorItem };
+  const wheelPiece = (id: string): WheelPiece | null => {
+    if (!wheelOn) return null;
+    const r = floorRacks.find((v) => v.id === id && isWheeled(v)); if (r) return { k: "rack", p: r };
+    const it = floorItems.find((v) => v.id === id && isWheeled(v) && !ITEM_DEF[v.kind].wall);
+    return it ? { k: "item", p: it } : null;
+  };
+  /** ชิ้นติดล้อวางท่านี้ได้ไหม — ชิ้นเอียงใช้กรอบที่ครอบตัวเอียง (กันชนแบบเผื่อ) */
+  // homeOnly = กลับจุดจอด: เช็กแค่ชั้นวาง/ของที่เลื่อนมาขวาง (ผนัง/เสาอยู่กับที่ — จุดจอดยอมรับไว้แล้วตอนตั้ง)
+  const wheelFits = (w: WheelPiece, np: WhRack | WhFloorItem, homeOnly = false) => {
+    const racksW = floorRacks.filter((v) => v.id !== np.id).map(wheelBox);
+    const itemsW = floorItems.filter((v) => v.id !== np.id).map(wheelBox);
+    if (homeOnly) { const bb = wheelBox(np); return ![...racksW, ...itemBlockers(itemsW)].some((o) => rectsOverlap(bb, o)); }
+    if (w.k === "rack") return canPlace(wheelBox(np), [...racksW, ...structureBlockers(fitParts, area.w, area.d), ...itemBlockers(itemsW)], area.w, area.d);
+    return itemFits(wheelBox(np as WhFloorItem), itemsW, racksW, fitParts, area.w, area.d);
+  };
+  const wheelName = (w: WheelPiece) => (w.k === "rack" ? w.p.code : w.p.label || ITEM_DEF[w.p.kind].label);
+  const wheelSet = (w: WheelPiece, patch: Partial<WhRack> & Partial<WhFloorItem>, label: string) => {
+    if (!floor) return;
+    if (w.k === "rack") commit((t) => ({ ...t, racks: t.racks.map((v) => (v.id === w.p.id ? ({ ...v, ...patch } as WhRack) : v)) }), [{ kind: "floor", id: floor.id }], label);
+    else commit((t) => ({ ...t, items: t.items.map((v) => (v.id === w.p.id ? ({ ...v, ...patch } as WhFloorItem) : v)) }), [{ kind: "floor", id: floor.id }], label);
+    setSel({ kind: w.k, id: w.p.id });
+  };
+  const wheelMove = (id: string, x: number, y: number) => {
+    const w = wheelPiece(id); if (!w) return;
+    const np = { ...w.p, pos_x: snapTo(x, 0.001), pos_y: snapTo(y, 0.001) };
+    if (!wheelFits(w, np)) { warn(tr("วางตรงนั้นไม่ได้ — ชนผนัง/ชั้นวาง/ของอื่น", "Can't park there — it hits a wall, rack or other piece")); return; }
+    wheelSet(w, { pos_x: np.pos_x, pos_y: np.pos_y }, tr(`เลื่อน ${wheelName(w)} (ติดล้อ)`, `Move ${wheelName(w)} (wheels)`));
+  };
+  const wheelTurn = (id: string, deg: number) => {
+    const w = wheelPiece(id); if (!w || !deg) return;
+    const patch = turnWheeled(w.p, deg);
+    if (!wheelFits(w, { ...w.p, ...patch } as WhRack & WhFloorItem)) { warn(tr("หมุนไม่ได้ — ชนผนัง/ของอื่น ลากออกมาที่โล่งก่อน", "Can't turn here — it would hit something. Move it to open space first")); return; }
+    wheelSet(w, patch, tr(`หมุน ${wheelName(w)} ${deg > 0 ? "+" : ""}${deg}°`, `Turn ${wheelName(w)} ${deg > 0 ? "+" : ""}${deg}°`));
+  };
+  const wheelGoHome = (id: string) => {
+    const w = wheelPiece(id); if (!w) return;
+    const hp = homePatch(w.p); if (!hp) return;
+    if (!wheelFits(w, { ...w.p, ...hp } as WhRack & WhFloorItem, true)) { warn(tr("จุดจอดมีของอื่นขวางอยู่ — ย้ายของนั้นออกก่อน", "Something is blocking the home spot — move it away first")); return; }
+    wheelSet(w, hp, tr(`${wheelName(w)} กลับจุดจอด`, `${wheelName(w)} back home`));
+  };
+  const wheelSetHome = (id: string) => {
+    const w = wheelPiece(id); if (!w) return;
+    wheelSet(w, { wheels: { ...(w.p.wheels ?? {}), home: homeOf(w.p) } }, tr(`ตั้งจุดจอด ${wheelName(w)}`, `Set home for ${wheelName(w)}`));
+    toast.success(tr("จำจุดจอดแล้ว — ย้ายไปไหนก็กด \"กลับจุดจอด\" ได้", "Home spot saved — press \"Back home\" any time"));
+  };
+  const wheelSel = sel && (sel.kind === "rack" || sel.kind === "item") ? wheelPiece(sel.id) : null;
   /** ของที่โครงอาคารทับไม่ได้ = ชั้นวาง + วัตถุ */
   const solidForParts = [...floorRacks, ...itemBlockers(floorItems), ...holeParts];
   /** บันได: ชั้นบนต้องว่างตรงช่องบันได (ชั้นวาง/วัตถุ/เสา/ผนัง) → ชื่อของที่ทับ */
@@ -1027,6 +1080,12 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       return canPlace({ ...b, pos_x: x, pos_y: y }, tree.buildings.filter((v) => v.site_id === site.id), site.grid_w, site.grid_d);
     }
     if (nav.level === "floor" && floor) {
+      if (!editable) {
+        const w = wheelPiece(id); if (!w) return false;
+        const ok = wheelFits(w, { ...w.p, pos_x: x, pos_y: y });
+        if (!ok) warn(tr("ชนผนัง/ของอื่น — เลื่อนต่อไม่ได้", "Blocked by a wall or another piece"));
+        return ok;
+      }
       const pd = parkDropAt(id, x, y);
       if (pd) return pd.ok;
       const part = floorParts.find((v) => v.id === id);
@@ -1143,6 +1202,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       commit((t) => ({ ...t, buildings: t.buildings.map((v) => (v.id === id ? { ...v, pos_x: x, pos_y: y } : v)) }), [{ kind: "site", id: site.id }], `ย้าย ${b?.name ?? "ตึก"}`);
       setSel({ kind: "building", id });
     } else if (nav.level === "floor" && floor) {
+      if (!editable) { wheelMove(id, x, y); return; }
       const pd = parkDropAt(id, x, y);
       if (pd) {
         const p = parkable(id);
@@ -1225,10 +1285,11 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     else api.updateZone(id, patch);
   };
   // ── กดค้างที่ตัวชิ้นแล้วลากวน = หมุน (แบบ The Sims · เจ้าของเลือก 2026-12-04) ──
-  const canSpin = (id: string) => editable && tool === "select" && !preview
+  const canSpin = (id: string) => (!editable && tool === "select" && !!wheelPiece(id)) || editable && tool === "select" && !preview
     && (floorRacks.some((v) => v.id === id) || floorZones.some((v) => v.id === id) || floorItems.some((v) => v.id === id && !ITEM_DEF[v.kind].wall));
   /** หมุนแล้ววางตรงกลางเดิมได้ไหม (ไม่ได้ = วงแดง ปล่อยแล้วระบบเลื่อนหาที่ว่างให้) */
   const spinFits = (id: string, turns: number) => {
+    if (!editable) { const w = wheelPiece(id); return !!w && wheelFits(w, { ...w.p, ...turnWheeled(w.p, Math.round(turns * 90 * 10) / 10) } as WhRack & WhFloorItem); }
     if (turns % 2 === 0) return true;
     const sw = <R extends { pos_x: number; pos_y: number; width: number; depth: number }>(r: R) => ({ ...r, pos_x: snapTo(r.pos_x + r.width / 2 - r.depth / 2, 0.01), pos_y: snapTo(r.pos_y + r.depth / 2 - r.width / 2, 0.01), width: r.depth, depth: r.width });
     const r = floorRacks.find((v) => v.id === id);
@@ -1240,6 +1301,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     return true;
   };
   const onSpin = (id: string, turns: number) => {
+    if (!editable) { const deg = Math.round(turns * 90 * 10) / 10; wheelTurn(id, deg > 180 ? deg - 360 : deg); return; }
     if (floorItems.some((v) => v.id === id)) { api.rotateItem(id, turns); setSel({ kind: "item", id }); }
     else if (floorRacks.some((v) => v.id === id)) { api.rotateRack(id, turns); setSel({ kind: "rack", id }); }
     else if (floorZones.some((v) => v.id === id)) { api.rotateZone(id, turns); setSel({ kind: "zone", id }); }
@@ -1421,7 +1483,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       const nr = { ...r, ...patch };
       const geo = ["pos_x", "pos_y", "width", "depth"].some((k) => k in patch);
       if (r.parked && geo) { warn(`ชั้นวาง ${r.code} อยู่ที่พัก — วางกลับลงพื้นก่อน แล้วค่อยปรับขนาด/ตำแหน่ง`); return; }
-      if (!r.parked && !canPlace(nr, [...floorRacks, ...blockers], area.w, area.d)) { warn("ขนาดใหม่ชนชั้นวางอื่น ผนัง/เสา หรือเกินพื้น — ลากไปที่ว่างก่อน"); return; }
+      if (!r.parked && geo && !canPlace(nr, [...floorRacks, ...blockers], area.w, area.d)) { warn("ขนาดใหม่ชนชั้นวางอื่น ผนัง/เสา หรือเกินพื้น — ลากไปที่ว่างก่อน"); return; }
       if (patch.code && tree.racks.some((v) => v.floor_id === floor.id && v.id !== id && v.code === patch.code)) { warn(`รหัส ${patch.code} มีชั้นวางอื่นใช้แล้วในชั้นนี้`); return; }
       { const why = shrinkWhy(id, { ...tree, racks: tree.racks.map((v) => (v.id === id ? nr : v)) }); if (why) { warn(why); return; } }
       commit((t) => ({ ...t, racks: t.racks.map((v) => (v.id === id ? nr : v)) }), [{ kind: "floor", id: floor.id }], `แก้ชั้นวาง ${r.code}`);
@@ -1456,7 +1518,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
         const list = r ? racks : z?.kind === "paint" ? [] : zones;
         const spot = findNearestFreeSpot(it.width, it.depth, r ? [...list, ...zones] : list, area.w, area.d, it.pos_x + it.width * 1.5 + 0.5, it.pos_y + it.depth / 2, snapStep);
         if (!spot) { warn("พื้นชั้นนี้ไม่มีที่ว่างพอสำหรับสำเนา"); break; }
-        if (r) { const n: WhRack = { ...r, id: newId(), code: nextRackCode(codes), pos_x: spot.x, pos_y: spot.y }; codes.push(n.code); racks.push(n); newRacks.push(n); }
+        if (r) { const n: WhRack = { ...r, id: newId(), code: nextRackCode(codes), pos_x: spot.x, pos_y: spot.y, wheels: r.wheels ? { ...r.wheels, home: null } : r.wheels /* สำเนาไม่เอาจุดจอดของตัวเดิม */ }; codes.push(n.code); racks.push(n); newRacks.push(n); }
         else if (z) { const n: WhFloorZone = { ...z, id: newId(), pos_x: spot.x, pos_y: spot.y }; zones.push(n); newZones.push(n); }
       }
       const n = newRacks.length + newZones.length;
@@ -1863,7 +1925,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       }
       if (!spot) { warn("ไม่มีที่ว่างพอสำหรับสำเนา"); return; }
       const used = [...floorRacksAll.map((r) => r.code), ...floorItemsAll.map((x) => x.label).filter(Boolean)];
-      const ni: WhFloorItem = { ...it, id: newId(), pos_x: spot.x, pos_y: spot.y, label: ITEM_DEF[it.kind].storage ? nextItemCode(it.kind, used) : it.label };
+      const ni: WhFloorItem = { ...it, id: newId(), pos_x: spot.x, pos_y: spot.y, label: ITEM_DEF[it.kind].storage ? nextItemCode(it.kind, used) : it.label, wheels: it.wheels ? { ...it.wheels, home: null } : it.wheels };
       ni.elev = itemElevation(ni, floorItems, floorZones);
       commit((t) => ({ ...t, items: [...t.items, ni] }), [{ kind: "floor", id: floor.id }], `ทำสำเนา${ITEM_DEF[it.kind].label}`);
       setSel({ kind: "item", id: ni.id });
@@ -2753,6 +2815,9 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                       <button type="button" onClick={rotateHeld} title="หมุน 90° (R)" aria-label="หมุน 90°" className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white hover:bg-slate-50"><Icon name="refresh" /></button>
                       <button type="button" onClick={() => setHeld(null)} title="ยกเลิก (Esc)" aria-label="ยกเลิกการวาง" className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white hover:bg-slate-50"><Icon name="x" /></button>
                     </div>
+                  ) : wheelSel ? (
+                    <WheelBar label={wheelName(wheelSel)} ang={wheelTilt(wheelSel.p)} hasHome={!!wheelSel.p.wheels?.home} home={atHome(wheelSel.p)} canUndo={!!undoCount}
+                      onTurn={(d) => wheelTurn(wheelSel.p.id, d)} onUndo={undo} onHome={() => wheelGoHome(wheelSel.p.id)} onSetHome={() => wheelSetHome(wheelSel.p.id)} onClose={() => setSel(null)} />
                   ) : nav.level === "site" && !editable && peek && tree ? (() => {
                     const pf = tree.floors.find((f) => f.id === peek), pb = pf ? tree.buildings.find((b) => b.id === pf.building_id) : undefined;
                     if (!pf || !pb) return undefined;
