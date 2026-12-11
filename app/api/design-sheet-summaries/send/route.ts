@@ -9,7 +9,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
-import { guardApi } from "@/lib/api-auth";
+import { apiCan, guardApi } from "@/lib/api-auth";
 import { writeAudit } from "@/lib/audit";
 import { requestActor } from "@/lib/request-actor";
 import { absoluteUrl } from "@/lib/app-url";
@@ -55,7 +55,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   if (!emailConfigured() && !emailDevEcho()) return NextResponse.json({ ok: false, error: emailErrorText("email-not-configured") }, { status: 503 });
 
   const actor = await requestActor(supabaseFromRequest(request));
-  const sheets = await loadSummarySheets(admin, doc.items.map((i) => i.sheet_id));
+  // ราคาเสนอ: เฉพาะคนมีสิทธิ์ดูใบเสนอราคา (qt.view) · ต้นทุนไม่เคยดึงมา
+  const sheets = await loadSummarySheets(admin, doc.items.map((i) => i.sheet_id), { withPrice: await apiCan(request, "qt.view") });
   const subject = String(body.subject ?? "").replace(/\s+/g, " ").trim().slice(0, 150) || doc.title;
   const message = typeof body.message === "string" ? body.message : "";
   const { html, text } = renderSummaryEmail(doc, sheets, { message, senderName: actor.name, absUrl: (u) => absoluteUrl(u) ?? u });

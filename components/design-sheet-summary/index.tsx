@@ -5,6 +5,8 @@
 // ซ้าย: ชื่อ · ฉบับลูกค้า/ภายใน · ข้อมูลที่โชว์ · ต่อใบงาน: เลือกรูป + "แยกเป็นรายการตามรูป" + ชื่อ/หมายเหตุต่อแถว
 // ขวา: ตัวอย่างจริง (หน้าตาเดียวกับพิมพ์/รูป) + 🖨 พิมพ์/PDF · 🖼 คัดลอกเป็นรูป · ⬇ ดาวน์โหลดรูป
 // บันทึก/แก้/ลบ ผ่าน /api/design-sheet-summaries (audit) · ข้อมูลใบงานดึงสดจาก /api/design-sheets?ids=
+// 🧾 รายการที่เสนอ: ดึงรอบเสนอราคา /api/design-sheets/[id]/quotes · เลือกครั้งที่ + แก้/ซ่อนบรรทัด เฉพาะในสรุปนี้
+//    ราคาเสนอโชว์เฉพาะคนมีสิทธิ์ qt.view · ฉบับลูกค้าต้องติ๊กแยกเอง (มีแถบเตือน) · ต้นทุนไม่เคยโชว์
 // ใช้: <DesignSheetSummaryBuilder open summaryId={id|null} initialSheetIds={[...]} onClose onChanged />
 // ============================================================
 
@@ -13,7 +15,7 @@ import { ERPModal } from "@/components/modal";
 import { ERPInput } from "@/components/form";
 import { PrintDocLinkButton } from "@/components/report";
 import { useToast } from "@/components/toast";
-import { usePermission } from "@/components/auth";
+import { useAuth, usePermission } from "@/components/auth";
 import { apiFetch } from "@/lib/api";
 import { tr } from "@/lib/lang";
 import { useT } from "@/components/i18n";
@@ -24,8 +26,9 @@ import { canCopyImage, copyBlobToClipboard, downloadBlob } from "@/lib/image-cli
 import { UserPicker } from "@/components/pickers";
 import { EMAIL_RE } from "@/lib/email-report/shared";
 import {
-  AUDIENCE_LABEL, DEFAULT_SUMMARY_COLUMNS, SUMMARY_COLUMNS, normalizeSummaryDoc, renderSummaryBody, renderSummaryHtml,
-  type SavedSummary, type SummaryAudience, type SummaryDoc, type SummaryItem, type SummarySheetInfo,
+  AUDIENCE_LABEL, DEFAULT_SUMMARY_COLUMNS, SUMMARY_COLUMNS, buildQuoteBatches, normalizeSummaryDoc, renderSummaryBody, renderSummaryHtml,
+  resolveQuoteLines, summaryShowsPrice,
+  type RawSheetQuoteRow, type SavedSummary, type SummaryAudience, type SummaryDoc, type SummaryItem, type SummaryQuoteEdit, type SummarySheetInfo,
 } from "@/lib/design-sheet-summary";
 import type { DesignSheetListItem } from "@/app/api/design-sheets/route";
 import type { DesignSheetImage } from "@/app/api/design-sheets/[id]/images/route";
@@ -211,6 +214,65 @@ function NoteBox({ value, onChange }: { value: string; onChange: (v: string) => 
   );
 }
 
+const nf = (n: number) => n.toLocaleString("th-TH", { maximumFractionDigits: 2 });
+
+/** 🧾 รายการที่เสนอของ 1 ใบงาน — เลือกครั้งที่ · ติ๊กโชว์/ซ่อน · แก้ชื่อ/จำนวน เฉพาะในสรุปนี้ (ใบเสนอราคาจริงไม่เปลี่ยน) */
+function QuoteLinesEditor({ item, sheet, state, showPrice, onPickBatch, onEdit, onReset }: {
+  item: SummaryItem;
+  sheet: SummarySheetInfo | undefined;
+  state: "loading" | "error" | "ready" | undefined;
+  showPrice: boolean;
+  onPickBatch: (batch: number | undefined) => void;
+  onEdit: (key: string, patch: SummaryQuoteEdit | null) => void;
+  onReset: () => void;
+}) {
+  const t = useT();
+  const head = <div className="mb-1 text-[11px] text-slate-500">🧾 {t("รายการที่เสนอ", "Quoted items")}</div>;
+  if (state === "loading" || state === undefined) return <div className="mt-2">{head}<div className="h-7 animate-pulse rounded-md bg-slate-100" /></div>;
+  if (state === "error") return <div className="mt-2">{head}<div className="text-xs text-rose-600">{t("โหลดรายการที่เสนอไม่สำเร็จ", "Couldn't load quoted items")}</div></div>;
+  const batches = sheet?.quotes ?? [];
+  if (batches.length === 0) return <div className="mt-2">{head}<div className="text-xs text-slate-400">{t("ใบงานนี้ยังไม่มีรอบเสนอราคา", "This sheet has no quote rounds yet")}</div></div>;
+  const { batch, lines } = resolveQuoteLines(item, sheet, true);
+  const latest = batches[batches.length - 1].batch;
+  const hasEdits = !!item.quote?.edits && Object.keys(item.quote.edits).length > 0;
+  const edits = item.quote?.edits ?? {};
+  return (
+    <div className="mt-2 rounded-md border border-slate-100 bg-slate-50/60 p-2">
+      <div className="mb-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+        <span>🧾 {t("รายการที่เสนอ", "Quoted items")}</span>
+        {batches.length > 1 && (
+          <select value={batch?.batch ?? latest} onChange={(e) => { const b = Number(e.target.value); onPickBatch(b === latest ? undefined : b); }}
+            className="h-7 rounded-md border border-slate-200 bg-white px-1.5 text-xs" aria-label={t("เลือกครั้งที่เสนอ", "Pick quote round")}>
+            {batches.map((b) => <option key={b.batch} value={b.batch}>{t(`ครั้งที่ ${b.batch}`, `Round ${b.batch}`)}{b.batch === latest ? t(" (ล่าสุด)", " (latest)") : ""}</option>)}
+          </select>
+        )}
+        {hasEdits && <button type="button" onClick={onReset} className="ml-auto text-blue-600 hover:underline">↺ {t("ใช้ค่าเดิมทั้งหมด", "Reset all")}</button>}
+      </div>
+      <div className="space-y-1">
+        {lines.map((l) => {
+          const orig = batch?.lines.find((x) => x.key === l.key);
+          const e = edits[l.key] ?? {};
+          return (
+            <div key={l.key} className={`flex items-center gap-1.5 ${l.hidden ? "opacity-50" : ""}`}>
+              <input type="checkbox" checked={!l.hidden} onChange={(ev) => onEdit(l.key, { ...e, hidden: !ev.target.checked || undefined })}
+                className="h-4 w-4 shrink-0" title={t("โชว์บรรทัดนี้ในสรุป", "Show this line in the summary")} aria-label={t("โชว์บรรทัดนี้", "Show this line")} />
+              <input value={e.label ?? l.label} onChange={(ev) => onEdit(l.key, { ...e, label: ev.target.value })} placeholder={orig?.label}
+                className="h-7 min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-2 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500" />
+              <span className="text-[11px] text-slate-400">×</span>
+              <input inputMode="decimal" value={l.qty === null ? "" : String(l.qty)} placeholder={t("ไม่ระบุ", "None")}
+                onChange={(ev) => { const v = ev.target.value.replace(/[^\d.]/g, ""); onEdit(l.key, { ...e, qty: v === "" ? null : Number(v) }); }}
+                className="h-7 w-20 rounded-md border border-slate-200 bg-white px-2 text-right text-xs focus:outline-none focus:ring-2 focus:ring-blue-500" />
+              {showPrice && <span className="w-16 shrink-0 text-right text-[11px] text-slate-500">{l.price !== null ? `฿${nf(l.price)}` : "—"}</span>}
+              {l.edited && <button type="button" onClick={() => onEdit(l.key, e.hidden ? { hidden: true } : null)} title={t("ใช้ค่าเดิม", "Use original")} className="shrink-0 text-xs text-blue-600">↺</button>}
+            </div>
+          );
+        })}
+      </div>
+      <div className="mt-1 text-[10px] text-slate-400">{t("แก้/ซ่อนเฉพาะในสรุปนี้ · รอบเสนอราคาจริงไม่เปลี่ยน", "Edits/hides apply to this summary only · the real quote stays the same")}</div>
+    </div>
+  );
+}
+
 function toInfo(s: DesignSheetListItem, meta: StatusMeta): SummarySheetInfo {
   return {
     id: s.id, code: s.code, name: s.name, brand_name: s.brand_name, brand_color: s.brand_color,
@@ -230,6 +292,8 @@ export function DesignSheetSummaryBuilder({ open, summaryId, initialSheetIds = [
 }) {
   const t = useT();
   const canEdit = usePermission("products.edit");
+  const { can } = useAuth();
+  const canSeePrice = can("qt.view" as Parameters<typeof can>[0]);   // ราคาเสนอ — เท่าคนดูใบเสนอราคาได้
   const toast = useToast();
   const [savedId, setSavedId] = useState<string | null>(summaryId);
   const [doc, setDoc] = useState<SummaryDoc>({ title: "", audience: "internal", columns: DEFAULT_SUMMARY_COLUMNS.internal, items: [], note: "" });
@@ -239,6 +303,7 @@ export function DesignSheetSummaryBuilder({ open, summaryId, initialSheetIds = [
   const [meta, setMeta] = useState<StatusMeta>(() => buildStatusMeta(null));
   const [sheetRows, setSheetRows] = useState<Record<string, DesignSheetListItem>>({});
   const [images, setImages] = useState<Record<string, DesignSheetImage[] | "loading" | "error">>({});
+  const [quoteRows, setQuoteRows] = useState<Record<string, RawSheetQuoteRow[] | "loading" | "error">>({});
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -288,9 +353,10 @@ export function DesignSheetSummaryBuilder({ open, summaryId, initialSheetIds = [
       for (const s of (j.data ?? []) as DesignSheetListItem[]) add[s.id] = s;
       setSheetRows((m) => ({ ...m, ...add }));
     }
-    // รูปของแต่ละใบ (ทีละ 6 ใบ ไม่ยิงพร้อมกันหมด)
+    // รูป + รอบเสนอราคาของแต่ละใบ (ทีละ 6 ใบ ไม่ยิงพร้อมกันหมด)
     const queue = ids.filter((id) => !images[id]);
     setImages((m) => { const n = { ...m }; for (const id of queue) n[id] = "loading"; return n; });
+    setQuoteRows((m) => { const n = { ...m }; for (const id of queue) n[id] = "loading"; return n; });
     for (let i = 0; i < queue.length; i += 6) {
       await Promise.all(queue.slice(i, i + 6).map(async (id) => {
         try {
@@ -299,6 +365,17 @@ export function DesignSheetSummaryBuilder({ open, summaryId, initialSheetIds = [
           const j = await res.json();
           setImages((m) => ({ ...m, [id]: Array.isArray(j.data) ? (j.data as DesignSheetImage[]) : [] }));
         } catch { setImages((m) => ({ ...m, [id]: "error" })); }
+        try {
+          const res = await apiFetch(`/api/design-sheets/${id}/quotes`);
+          if (!res.ok) throw new Error(String(res.status));
+          const j = await res.json();
+          // เก็บเฉพาะช่องที่ใช้ (ไม่เก็บต้นทุน)
+          const rows = (Array.isArray(j.data) ? j.data : []).map((q: RawSheetQuoteRow) => ({
+            round: q.round, batch: q.batch ?? null, parent_code: q.parent_code ?? null, qty: q.qty ?? null,
+            offered_price: q.offered_price ?? null, status: q.status ?? null, quote_date: q.quote_date ?? null, colors: q.colors ?? null,
+          }));
+          setQuoteRows((m) => ({ ...m, [id]: rows }));
+        } catch { setQuoteRows((m) => ({ ...m, [id]: "error" })); }
       }));
     }
   }
@@ -321,9 +398,13 @@ export function DesignSheetSummaryBuilder({ open, summaryId, initialSheetIds = [
 
   const sheets = useMemo(() => {
     const m = new Map<string, SummarySheetInfo>();
-    for (const [id, s] of Object.entries(sheetRows)) m.set(id, toInfo(s, meta));
+    for (const [id, s] of Object.entries(sheetRows)) {
+      const info = toInfo(s, meta);
+      const q = quoteRows[id];
+      m.set(id, Array.isArray(q) ? { ...info, quotes: buildQuoteBatches(q, s.name, canSeePrice) } : info);
+    }
     return m;
-  }, [sheetRows, meta]);
+  }, [sheetRows, meta, quoteRows, canSeePrice]);
   const html = useMemo(() => renderSummaryHtml(doc, sheets), [doc, sheets]);
 
   const edit = (fn: (d: SummaryDoc) => SummaryDoc) => { setDoc((d) => fn(d)); setTouched(true); setError(null); };
@@ -358,6 +439,20 @@ export function DesignSheetSummaryBuilder({ open, summaryId, initialSheetIds = [
     const items = [...d.items]; [items[idx], items[j]] = [items[j], items[idx]]; return { ...d, items };
   });
   const removeItem = (sheetId: string) => edit((d) => ({ ...d, items: d.items.filter((it) => it.sheet_id !== sheetId) }));
+  const setQuotePick = (sheetId: string, fn: (q: NonNullable<SummaryItem["quote"]>) => NonNullable<SummaryItem["quote"]>) => editItem(sheetId, (it) => {
+    const q = fn({ ...(it.quote ?? {}) });
+    const clean = { ...(q.batch !== undefined ? { batch: q.batch } : {}), ...(q.edits && Object.keys(q.edits).length ? { edits: q.edits } : {}) };
+    const { quote: _q, ...rest } = it; void _q;
+    return Object.keys(clean).length ? { ...rest, quote: clean } : rest;
+  });
+  const editQuoteLine = (sheetId: string, key: string, patch: SummaryQuoteEdit | null) => setQuotePick(sheetId, (q) => {
+    const edits = { ...(q.edits ?? {}) };
+    const p = patch ? Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) as SummaryQuoteEdit : null;
+    if (!p || Object.keys(p).length === 0) delete edits[key]; else edits[key] = p;
+    return { ...q, edits };
+  });
+  // เปลี่ยนครั้งที่ = ล้างการแก้บรรทัด (บรรทัดคนละชุด)
+  const pickQuoteBatch = (sheetId: string, batch: number | undefined) => setQuotePick(sheetId, () => (batch === undefined ? {} : { batch }));
   const toggleColumn = (key: string) => edit((d) => ({ ...d, columns: d.columns.includes(key) ? d.columns.filter((c) => c !== key) : [...d.columns, key] }));
 
   // ＋ เพิ่มใบงาน (ลืมใส่ตอนติ๊กบนบอร์ด) — เลือกได้หลายใบ เฉพาะที่ยังไม่ปิด
@@ -388,7 +483,7 @@ export function DesignSheetSummaryBuilder({ open, summaryId, initialSheetIds = [
       const s = j.data as SavedSummary;
       setSavedId(s.id); setTouched(false);
       // จำ "ข้อมูลที่โชว์" ไว้ใช้กับสรุปใหม่ครั้งหน้า (รายคน)
-      void apiFetch("/api/user-prefs", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: PREF_KEY, value: s.columns }) }).catch(() => {});
+      void apiFetch("/api/user-prefs", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: PREF_KEY, value: s.columns.filter((c) => c !== "quote_price_customer") }) }).catch(() => {});
       toast.success(isNew ? t("บันทึกสรุปแล้ว — เปิดอีกครั้งได้จากปุ่ม 📋 สรุปงาน", "Summary saved — reopen it from the 📋 Summary button") : t("บันทึกการแก้ไขแล้ว", "Changes saved"));
       onChanged?.();
     } catch (e) { setError(e instanceof Error ? e.message : t("บันทึกไม่สำเร็จ กรุณาลองใหม่", "Couldn't save. Try again.")); }
@@ -428,6 +523,9 @@ export function DesignSheetSummaryBuilder({ open, summaryId, initialSheetIds = [
   const label = "block text-xs font-medium text-slate-600 mb-1";
   const actBtn = "inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50";
   const customer = doc.audience === "customer";
+  const showQuotes = doc.columns.includes("quote_items");
+  const showPrice = canSeePrice && summaryShowsPrice(doc);
+  const priceKey = customer ? "quote_price_customer" : "quote_price";
 
   return (
     <ERPModal open={open} onClose={onClose} size="xl" storageKey="ds-summary-builder" hasUnsavedChanges={touched}
@@ -477,7 +575,10 @@ export function DesignSheetSummaryBuilder({ open, summaryId, initialSheetIds = [
               </div>
             </div>
             {customer && (
-              <div className="rounded-lg bg-violet-50 px-3 py-2 text-xs text-violet-800">👤 {t("ฉบับลูกค้า: ระบบซ่อน \"ไม่ขยับกี่วัน\" · \"โน้ตภายใน\" · \"รายละเอียดงาน\" ให้เอง และไม่มีต้นทุน/ราคาในสรุปนี้เลย", "Customer version: \"days idle\", \"internal note\" and \"job details\" are hidden automatically, and no cost/price appears in this summary")}</div>
+              <div className="rounded-lg bg-violet-50 px-3 py-2 text-xs text-violet-800">👤 {t("ฉบับลูกค้า: ระบบซ่อน \"ไม่ขยับกี่วัน\" · \"โน้ตภายใน\" · \"รายละเอียดงาน\" ให้เอง ไม่มีต้นทุน และไม่มีราคา (เว้นแต่ติ๊ก \"ราคาเสนอ\" เอง)", "Customer version: \"days idle\", \"internal note\" and \"job details\" are hidden automatically. No cost, and no price unless you tick \"Quoted price\" yourself")}</div>
+            )}
+            {customer && showPrice && (
+              <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">⚠ {t("ลูกค้าจะเห็นราคาเสนอในสรุปนี้ (ต้นทุนยังไม่โชว์) — ถ้าไม่ตั้งใจ กดปุ่ม \"ราคาเสนอ\" ออก", "The customer will see quoted prices in this summary (cost is still hidden). If not intended, untick \"Quoted price\"")}</div>
             )}
 
             <div>
@@ -486,10 +587,17 @@ export function DesignSheetSummaryBuilder({ open, summaryId, initialSheetIds = [
                 {SUMMARY_COLUMNS.map((c) => {
                   const hidden = customer && c.internalOnly;
                   return (
-                    <button key={c.key} type="button" onClick={() => toggleColumn(c.key)} title={hidden ? t("ฉบับลูกค้าไม่โชว์ข้อมูลนี้", "Not shown in the customer version") : c.hint}
-                      className={`${chip(doc.columns.includes(c.key) && !hidden)} ${hidden ? "line-through opacity-50" : ""}`}>{c.label}</button>
+                    <button key={c.key} type="button" onClick={() => toggleColumn(c.key)} title={hidden ? t("ฉบับลูกค้าไม่โชว์ข้อมูลนี้", "Not shown in the customer version") : (c.hint ? t(c.hint, c.hint_en ?? c.hint) : undefined)}
+                      className={`${chip(doc.columns.includes(c.key) && !hidden)} ${hidden ? "line-through opacity-50" : ""}`}>{t(c.label, c.label_en)}</button>
                   );
                 })}
+                {/* ราคาเสนอ — คนมีสิทธิ์ดูใบเสนอราคาเท่านั้น · ฉบับลูกค้าเป็นสวิตช์แยก (ไม่พ่วงจากฉบับภายใน) · ต้นทุนไม่เคยโชว์ */}
+                {canSeePrice && showQuotes && (
+                  <button type="button" onClick={() => toggleColumn(priceKey)}
+                    title={customer ? t("ติ๊กแล้วลูกค้าจะเห็นราคาเสนอ/ชิ้น", "When on, the customer sees the quoted unit price") : t("ราคาเสนอ/ชิ้น + รวม ต่อบรรทัด (ไม่ใช่ต้นทุน)", "Quoted unit price + total per line (not cost)")}
+                    className={`${chip(doc.columns.includes(priceKey))} ${customer && doc.columns.includes(priceKey) ? "!border-amber-500 !bg-amber-500" : ""}`}>
+                    {customer ? "⚠ " : ""}{t("ราคาเสนอ", "Quoted price")}</button>
+                )}
               </div>
             </div>
 
@@ -576,6 +684,14 @@ export function DesignSheetSummaryBuilder({ open, summaryId, initialSheetIds = [
                           <input value={titleValue(it, s)} onChange={(e) => setTitle(it.sheet_id, e.target.value)} placeholder={s?.name ?? t("ชื่อสินค้า", "Product name")}
                             className="h-8 w-full rounded-md border border-slate-200 px-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
                         </div>
+
+                        {showQuotes && (
+                          <QuoteLinesEditor item={it} sheet={s} showPrice={showPrice}
+                            state={Array.isArray(quoteRows[it.sheet_id]) ? "ready" : (quoteRows[it.sheet_id] as "loading" | "error" | undefined)}
+                            onPickBatch={(b) => pickQuoteBatch(it.sheet_id, b)}
+                            onEdit={(key, patch) => editQuoteLine(it.sheet_id, key, patch)}
+                            onReset={() => setQuotePick(it.sheet_id, (q) => ({ ...(q.batch !== undefined ? { batch: q.batch } : {}) }))} />
+                        )}
 
                         <label className={`mt-2 flex items-center gap-2 text-xs ${canSplit ? "cursor-pointer text-slate-700" : "text-slate-400"}`} title={canSplit ? "" : t("เลือกรูปอย่างน้อย 2 รูปก่อน", "Select at least 2 images first")}>
                           <input type="checkbox" checked={it.split} disabled={!canSplit} onChange={(e) => setSplit(it.sheet_id, e.target.checked)} className="h-4 w-4" />
