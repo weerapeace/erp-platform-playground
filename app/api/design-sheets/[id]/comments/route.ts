@@ -21,6 +21,8 @@ export const revalidate = 0;
 export type DesignSheetComment = {
   id: string; sheet_id: string; comment_date: string; body: string;
   created_at: string; images: string[];   // url รูปประกอบ (เรียงตาม sort)
+  /** staff = พนักงานบันทึก · customer = ลูกค้าพิมพ์จากพอร์ทัล (ชื่อผู้ติดต่อ + อนุมัติ/ขอแก้) — 2026-12-11 */
+  source?: string; portal_author?: string | null; portal_kind?: string | null;
 };
 
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }): Promise<NextResponse> {
@@ -47,6 +49,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const items: DesignSheetComment[] = rows.map((r) => ({
     id: String(r.id), sheet_id: String(r.sheet_id), comment_date: String(r.comment_date),
     body: String(r.body), created_at: String(r.created_at), images: imageMap.get(String(r.id)) ?? [],
+    source: String(r.source ?? "staff"), portal_author: (r.portal_author as string) ?? null, portal_kind: (r.portal_kind as string) ?? null,
   }));
   return NextResponse.json({ data: items, error: null });
 }

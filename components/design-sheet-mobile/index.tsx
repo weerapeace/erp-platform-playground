@@ -16,6 +16,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { copyText } from "@/components/copy-button";
 import type { DesignSheetImage } from "@/app/api/design-sheets/[id]/images/route";
 import type { DesignSheetComment } from "@/app/api/design-sheets/[id]/comments/route";
+import { PortalCommentBadge } from "@/components/design-sheet-detail/portal-comment-badge";
 import type { DesignSheetQuote } from "@/app/api/design-sheets/[id]/quotes/route";
 import type { CostLine } from "@/app/api/design-sheets/[id]/cost-lines/route";
 import { apiFetch } from "@/lib/api";
@@ -619,7 +620,7 @@ export function DesignSheetMobileView({ id }: { id: string }) {
           <div className="space-y-2">
             {comments.map((c) => (
               <div key={c.id} className="rounded-lg bg-slate-50 px-2.5 py-2">
-                <div className="text-[10px] text-slate-400">{fmtDate(c.comment_date)}</div>
+                <div className="flex flex-wrap items-center gap-1 text-[10px] text-slate-400">{fmtDate(c.comment_date)} <PortalCommentBadge source={c.source} author={c.portal_author} kind={c.portal_kind} /></div>
                 <div className="whitespace-pre-wrap text-sm text-slate-700">{c.body}</div>
                 {c.images.length > 0 && (
                   <div className="mt-1.5 flex gap-1.5 overflow-x-auto">

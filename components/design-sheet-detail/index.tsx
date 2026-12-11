@@ -64,6 +64,8 @@ import { ComponentPicker } from "@/components/material-picker";
 import type { BomComponent } from "@/app/api/bom/components/route";
 import type { DesignSheetListItem } from "@/app/api/design-sheets/route";
 import type { DesignSheetComment } from "@/app/api/design-sheets/[id]/comments/route";
+import { PortalCommentBadge } from "./portal-comment-badge";
+import { SampleShareLinks } from "./sample-share-links";
 import type { DesignSheetQuote } from "@/app/api/design-sheets/[id]/quotes/route";
 import type { CostLine, PrevItem } from "@/app/api/design-sheets/[id]/cost-lines/route";
 import { normalizeSnapLine, cleanExtra, extraAmountAt, extraKindOf, type SnapExtra, type SnapLine } from "@/lib/design-sheet-cost-snapshot";
@@ -2657,6 +2659,7 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
             )}
 
             {modalTab === "comments" && form.id && <div className="space-y-2">
+              <SampleShareLinks sheetId={form.id} canEdit={canEdit} />
               {canEdit && (
                 <div className="flex gap-1.5 items-start p-2 bg-slate-50 border border-slate-200 rounded-lg">
                   <input type="date" value={newCmDate} onChange={(e) => setNewCmDate(e.target.value)} className="h-8 px-2 text-sm border border-slate-200 rounded-lg w-36 shrink-0" />
@@ -2679,7 +2682,7 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
                     <div className="flex items-start gap-2">
                       <span className="text-[11px] text-slate-400 w-8 shrink-0 pt-0.5">#{i + 1}</span>
                       <div className="flex-1 min-w-0">
-                        <p className="text-xs text-slate-400">{formatDate(c.comment_date)}</p>
+                        <p className="text-xs text-slate-400 flex flex-wrap items-center gap-1">{formatDate(c.comment_date)} <PortalCommentBadge source={c.source} author={c.portal_author} kind={c.portal_kind} /></p>
                         <p className="text-sm text-slate-700 whitespace-pre-wrap">{c.body}</p>
                         {c.images.length > 0 && (
                           <div className="flex gap-1 mt-1.5 flex-wrap">
