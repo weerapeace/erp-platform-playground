@@ -1,10 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { FLOW_JOURNEY, FLOW_NODES } from "@/lib/flow-map";
+import { FLOW_EDGES, FLOW_NODES } from "@/lib/flow-map";
 import { AUTO_TRIGGERS, AUTO_ACTIONS } from "@/lib/flow-automation";
 import {
-  VILLAGE_HOUSES, VILLAGE_HOUSE_IDS, VILLAGE_W, VILLAGE_H, LIVE_TRIGGERS, LIVE_ACTIONS, villageRoads, villageSteps, villageTimeOf,
+  VILLAGE_HOUSES, VILLAGE_HOUSE_IDS, VILLAGE_JOURNEY, VILLAGE_W, VILLAGE_H, LIVE_TRIGGERS, LIVE_ACTIONS, villageRoads, villageSteps, villageTimeOf,
   birdsFor, cleanVillage, artFor, ruleProblems, ART_STYLES, VILLAGE_TIMES,
 } from "@/lib/flow-village";
 import { villageArtPrompt, villageRelightPrompt, ART_FORBIDDEN } from "@/lib/flow-village-art";
@@ -12,8 +12,10 @@ import { villageArtPrompt, villageRelightPrompt, ART_FORBIDDEN } from "@/lib/flo
 const read = (p: string) => readFileSync(resolve(process.cwd(), p), "utf8");
 
 describe("หมู่บ้าน — ทะเบียนบ้าน", () => {
-  it("ทุกขั้นใน FLOW_JOURNEY มีบ้าน และอยู่ในฉาก", () => {
-    for (const s of FLOW_JOURNEY) {
+  it("ทุกขั้นใน FLOW_JOURNEY มีบ้าน และอยู่ในฉาก · ทางเข้าเริ่มที่ใบงานออกแบบ", () => {
+    expect(VILLAGE_JOURNEY[0].node).toBe("ds"); expect(VILLAGE_HOUSE_IDS.slice(0, 3)).toEqual(["ds", "qt", "so"]);
+    for (const s of VILLAGE_JOURNEY) for (const e of s.edges) expect(FLOW_EDGES[e], e).toBeTruthy();
+    for (const s of VILLAGE_JOURNEY) {
       const h = VILLAGE_HOUSES[s.node];
       expect(h, s.node).toBeTruthy();
       expect(h.x).toBeGreaterThan(0); expect(h.x).toBeLessThan(VILLAGE_W);
@@ -23,7 +25,8 @@ describe("หมู่บ้าน — ทะเบียนบ้าน", () =>
   });
   it("ทางเดินต่อบ้านที่มีจริง · เล่นทีละขั้นครบทุกบ้าน", () => {
     for (const r of villageRoads()) { expect(VILLAGE_HOUSES[r.a]).toBeTruthy(); expect(VILLAGE_HOUSES[r.b]).toBeTruthy(); expect(r.d.startsWith("M")).toBe(true); }
-    expect(villageSteps().length).toBe(FLOW_JOURNEY.length);
+    expect(villageSteps().length).toBe(VILLAGE_JOURNEY.length);
+    expect(villageSteps()[0].node).toBe("ds");
   });
   it("ช่วงเวลา + นก", () => {
     expect(villageTimeOf(10)).toBe("day"); expect(villageTimeOf(18)).toBe("dusk"); expect(villageTimeOf(23)).toBe("night"); expect(villageTimeOf(3)).toBe("night");

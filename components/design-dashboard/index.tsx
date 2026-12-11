@@ -1,6 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import { VillageButton } from "@/components/flow-map/village/popup";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent, ReactNode } from "react";
@@ -1038,7 +1039,7 @@ export function DesignDashboard() {
               </div>
             </div>
             {/* ตัวสลับจอย้ายไปเมนูโปรไฟล์แล้ว (เจ้าของสั่ง 2026-11-16) — div นี้เหลือไว้เป็นจุดยึดดรอปดาวน์ "สรุปที่บันทึกไว้" */}
-            <div className="flex shrink-0 items-center gap-1.5" ref={moreAnchorRef} />
+            <div className="flex shrink-0 items-center gap-1.5" ref={moreAnchorRef}><VillageButton compact /></div>
           </div>
         ) : (
         /* หัวแบบกะทัดรัดแถวเดียว (เจ้าของสั่ง 2026-11-22): ชื่อ + สรุป + ข้อความแจ้งผลเลื่อน (ย้ายสถานะ/เลื่อนกำหนดส่ง + ย้อนกลับ) · ขวา = ปุ่ม
@@ -1056,6 +1057,7 @@ export function DesignDashboard() {
             <BrandSlot theme={brandTheme} id="header_right" className="shrink-0" />
             {/* ตัวสลับ จอคอม/แท็บเล็ต/มือถือ ย้ายไปเมนูโปรไฟล์แล้ว (เจ้าของสั่ง 2026-11-16) */}
             <RecordTasksButton moduleKey="design_sheets" canEdit={canEdit} />
+            <VillageButton />
             {canLibrary && (
               <a data-gg-action href={LIB_HREF} title={t("เปิด Design Library — คลังแม่แบบกระเป๋า", "Open Design Library — bag template library")}
                 className="inline-flex h-9 items-center gap-1.5 rounded-md border border-indigo-200 bg-indigo-50/90 px-3 text-sm font-medium text-indigo-700 shadow-sm hover:bg-indigo-100">

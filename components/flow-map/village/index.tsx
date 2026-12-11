@@ -2,7 +2,7 @@
 
 /**
  * 🏡 มุมมอง "หมู่บ้าน" ของแผนผังการทำงาน (เจ้าของเลือก 2026-12-11 รอบ 4 · ธีมหมู่บ้านแฟนตาซีโทนอุ่น · ภาพแบบ ข · ข้อเสนอ 1–11)
- *   บ้าน = ขั้นใน FLOW_JOURNEY · ทางดินโค้งนุ่มตาม FLOW_EDGES · นกส่งจดหมายบินถี่ตามงานจริง (/api/flow-map/health)
+ *   บ้าน = ขั้นใน VILLAGE_JOURNEY (ทางเข้า ใบงานออกแบบ → ใบเสนอราคา + FLOW_JOURNEY) · ทางดินโค้งนุ่มตาม FLOW_EDGES · นกส่งจดหมายบินถี่ตามงานจริง (/api/flow-map/health)
  *   บ้านเด้ง + ตัวเลขนับขึ้นเมื่อมีงานเข้า (เทียบกับครั้งก่อนที่เปิดในเครื่องนี้) · แมวนั่งหน้าบ้านที่เพิ่งมีงานเข้า
  *   โคมไฟ = บ้านที่มีกฎอัตโนมัติ "ใช้งานอยู่" · เล่นทีละขั้น + คำบรรยาย · กลางวัน/แดดเย็น/กลางคืน ตามเวลาไทย (กดเปลี่ยนเองได้)
  *   เสียงบรรยากาศ (ค่าเริ่มปิด) · โหมดวางแผน (แอดมิน): กดที่ว่าง = บ้านในแผน · ลากย้าย · ลากปุ่ม + ไปบ้านอื่น = ต่อทาง
@@ -16,7 +16,7 @@ import { LoadingState, ErrorState } from "@/components/state-views";
 import { apiFetch } from "@/lib/api";
 import { FLOW_NODES, FLOW_METRICS, FLOW_EDGE_TYPES, type FlowMetricKey } from "@/lib/flow-map";
 import {
-  VILLAGE_W, VILLAGE_H, VILLAGE_HOUSES, VILLAGE_HOUSE_IDS, VILLAGE_TIMES, VILLAGE_TIME_META, PLAN_STATUS_META,
+  VILLAGE_W, VILLAGE_H, VILLAGE_HOUSES, VILLAGE_HOUSE_IDS, VILLAGE_ENTRANCE_ID, VILLAGE_TIMES, VILLAGE_TIME_META, PLAN_STATUS_META,
   villageRoads, villageTimeOf, bangkokHour, birdsFor, villageSteps, softCurve, artFor, doorOf,
   type VillageTime, type VillagePlan,
 } from "@/lib/flow-village";
@@ -332,6 +332,13 @@ export function VillageView({ health: initHealth, notesApi, basket, onOpenMap, o
                       <HouseArt style={h.style} roof={h.roof} lit={lit} smoke={motion && id === "mo" && (c ?? 0) > 0} label={n.label} />
                     </g>
                     {liveHouses.has(id) && <Lantern x={-70} y={4} night={night} />}
+                    {id === VILLAGE_ENTRANCE_ID && (
+                      <g pointerEvents="none" transform="translate(96 8)" aria-hidden="true">
+                        <rect x={-3} y={-44} width={6} height={50} rx={2} fill="#7a4a24" />
+                        <rect x={-44} y={-70} width={88} height={30} rx={6} fill="#f6e2b8" stroke="#7a4a24" strokeWidth={2.5} />
+                        <text x={0} y={-49} textAnchor="middle" fontSize={16} fontWeight={600} fill="#5b3412">{t("ทางเข้า", "Start")}</text>
+                      </g>
+                    )}
                     <Plaque label={n.label} from={prev[id] ?? null} to={c} motion={motion} unit={k ? `${FLOW_METRICS[k].label}` : undefined} />
                   </g>
                 );

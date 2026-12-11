@@ -6,7 +6,7 @@
  *   กฎ = กล่องอัตโนมัติเดิม (lib/flow-automation · เมื่อ/ถ้า/ให้ + สถานะ) + คนรับ — ทำงานจริงเฉพาะ "แจ้ง" (LIVE_ACTIONS) กับเหตุการณ์ที่ต่อแล้ว (LIVE_TRIGGERS)
  * pure ไม่มี React · เทสต์: lib/__tests__/flow-village.test.ts · คู่มือ docs/flow-map.md หัวข้อ "หมู่บ้าน"
  */
-import { FLOW_NODES, FLOW_EDGES, FLOW_JOURNEY, type FlowEdgeType } from "./flow-map";
+import { FLOW_NODES, FLOW_EDGES, FLOW_JOURNEY, type FlowEdgeType, type FlowJourneyStep } from "./flow-map";
 import { cleanAuto, type FlowAuto, type AutoStatus } from "./flow-automation";
 
 /** ขนาดฉาก = ขนาดภาพพื้นหลัง AI (1536×1024 แนวนอน 3:2) — บ้าน/ทาง/นกวางด้วยพิกัดนี้ */
@@ -19,6 +19,8 @@ export const VILLAGE_ENTITY_ID = "village";
 export type HouseStyle = "shop" | "factory" | "cottage" | "barn" | "workshop" | "tower" | "office" | "shed" | "bank";
 /** ตำแหน่งบ้าน (จุดกลางฐานบ้าน) + แบบบ้าน + สีหลังคา — บ้านใหม่ใน FLOW_JOURNEY ต้องเพิ่มที่นี่ (เทสต์บังคับ) */
 export const VILLAGE_HOUSES: Record<string, { x: number; y: number; style: HouseStyle; roof: string }> = {
+  ds:   { x: 120,  y: 450, style: "tower",    roof: "#6d4fa0" },   // ทางเข้าหมู่บ้าน (ใบงานออกแบบ · ป้าย "ทางเข้า")
+  qt:   { x: 320,  y: 380, style: "office",   roof: "#a8553a" },
   so:   { x: 250,  y: 640, style: "shop",     roof: "#3f8f5a" },   // บ้านหน้าร้านสีเขียว (แมวชอบนั่ง)
   mo:   { x: 480,  y: 500, style: "factory",  roof: "#c4622d" },   // มีปล่องควัน
   pr:   { x: 730,  y: 455, style: "cottage",  roof: "#d0703a" },
@@ -31,8 +33,17 @@ export const VILLAGE_HOUSES: Record<string, { x: number; y: number; style: House
   dn:   { x: 390,  y: 900, style: "shed",     roof: "#b5482f" },
   bn:   { x: 140,  y: 830, style: "bank",     roof: "#a8553a" },
 };
-/** บ้านทั้งหมดตามลำดับที่โผล่ใน FLOW_JOURNEY (ไม่ซ้ำ) */
-export const VILLAGE_HOUSE_IDS: string[] = [...new Set(FLOW_JOURNEY.map((s) => s.node))];
+/** ทางเข้าหมู่บ้าน (เจ้าของเลือก 2026-12-11 แบบ A): ใบงานออกแบบ → ใบเสนอราคา แล้วต่อเส้นทางออเดอร์เดิม
+ *  เฉพาะหมู่บ้าน — ไม่แตะ FLOW_JOURNEY (แท็บ "ออเดอร์ 1 ใบ" ยังเหมือนเดิม) */
+export const VILLAGE_ENTRANCE_ID = "ds";
+export const VILLAGE_ENTRANCE: FlowJourneyStep[] = [
+  { node: "ds", title: "ใบงานออกแบบ (ทางเข้า)", edges: ["M12", "M3"] },
+  { node: "qt", title: "ใบเสนอราคา", edges: ["S2"] },
+];
+/** เส้นทางของหมู่บ้าน = ทางเข้า + FLOW_JOURNEY */
+export const VILLAGE_JOURNEY: FlowJourneyStep[] = [...VILLAGE_ENTRANCE, ...FLOW_JOURNEY];
+/** บ้านทั้งหมดตามลำดับที่โผล่ใน VILLAGE_JOURNEY (ไม่ซ้ำ) */
+export const VILLAGE_HOUSE_IDS: string[] = [...new Set(VILLAGE_JOURNEY.map((s) => s.node))];
 
 const TYPE_RANK: Record<FlowEdgeType, number> = { auto: 0, live: 1, manual: 2, missing: 3 };
 export type VillageRoad = { id: string; a: string; b: string; d: string; edges: string[]; type: FlowEdgeType; len: number };
@@ -61,7 +72,7 @@ export function villageRoads(): VillageRoad[] {
     for (const e of edges) { cur.edges.add(e); if (direct) cur.direct.add(e); }
     map.set(key, cur);
   };
-  FLOW_JOURNEY.forEach((s, i) => { if (i > 0) add(FLOW_JOURNEY[i - 1].node, s.node, s.edges.filter((e) => FLOW_EDGES[e]), false); });
+  VILLAGE_JOURNEY.forEach((s, i) => { if (i > 0) add(VILLAGE_JOURNEY[i - 1].node, s.node, s.edges.filter((e) => FLOW_EDGES[e]), false); });
   for (const [id, e] of Object.entries(FLOW_EDGES)) add(e.from, e.to, [id], true);
   let seed = 0;
   return [...map.entries()].map(([key, r]) => {
@@ -101,7 +112,7 @@ export function birdsFor(count: number | null | undefined, len: number): { n: nu
 // ── เล่นทีละขั้น: คำบรรยายจาก FLOW_JOURNEY + เส้นแรกของขั้น ──
 export type VillageStep = { node: string; title: string; text: string };
 export function villageSteps(): VillageStep[] {
-  return FLOW_JOURNEY.map((s) => {
+  return VILLAGE_JOURNEY.map((s) => {
     const e = s.edges.map((id) => FLOW_EDGES[id]).find(Boolean);
     return { node: s.node, title: s.title, text: e ? `${e.title} → ${e.detail}` : FLOW_NODES[s.node]?.sub ?? "" };
   });
