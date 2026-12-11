@@ -17,7 +17,8 @@ import { PartGlyph } from "./part-style-glyph";
 import type { EditApi, HoldSpec } from "./panels";
 import type { PlanData } from "@/lib/shop-planner";
 import nextDynamic from "next/dynamic";
-import { loadModels3d } from "@/components/model-library/shared";
+import { loadModels3d, useSignedRefs } from "@/components/model-library/shared";
+import { ModelThumb } from "@/components/model-library/card";
 import type { Model3d } from "@/lib/models3d";
 const ModelPicker = nextDynamic(() => import("@/components/model-library/picker").then((m) => m.ModelPicker), { ssr: false });
 import { useToast } from "@/components/toast";
@@ -108,6 +109,7 @@ export function LibraryPanel({ api, mode, onMode, counts }: { api: EditApi; mode
   const curCat = cat === "fav" && !favList.length ? "all" : cat === "recent" && !recentList.length ? "all" : cat !== "all" && cat !== "fav" && cat !== "recent" && !cats.some((c) => c.key === cat) ? "all" : cat;
   const searching = q.trim().length > 0;
   const shown = searching ? searchLibrary(inMode, q) : curCat === "fav" ? favList : curCat === "recent" ? recentList : curCat === "all" ? inMode : inMode.filter((e) => e.cat === curCat);
+  const mThumbs = useSignedRefs(shown.map((e) => e.model?.thumb_ref ?? "").filter(Boolean));   // รูปตัวอย่างโมเดลของฉัน (ขอลิงก์ทีเดียวทั้งหน้าจอ)
   const elsewhere = searching ? searchLibrary(all.filter((e) => e.mode !== mode), q) : [];
 
   const pick = (e: LibEntry) => {
@@ -181,7 +183,7 @@ export function LibraryPanel({ api, mode, onMode, counts }: { api: EditApi; mode
       {shown.length > 0 ? (
         <div className="grid grid-cols-4 gap-1.5 lg:grid-cols-3">
           {shown.map((e) => <Tile key={e.id} e={e} on={isOn(e)} fav={favs.includes(e.id)} label={t(e.th, e.en)} sub={searching || curCat === "fav" || curCat === "recent" ? catName(e.cat) : undefined}
-            onPick={() => pick(e)} onFav={() => setFavs(toggleLibFav(favs, e.id))} api={api} />)}
+            onPick={() => pick(e)} onFav={() => setFavs(toggleLibFav(favs, e.id))} api={api} thumb={e.model?.thumb_ref ? mThumbs[e.model.thumb_ref] : undefined} />)}
         </div>
       ) : (
         <div className="rounded-lg bg-slate-50 p-3 text-center text-xs text-slate-500">
@@ -202,7 +204,7 @@ export function LibraryPanel({ api, mode, onMode, counts }: { api: EditApi; mode
   );
 }
 
-function Tile({ e, on, fav, label, sub, onPick, onFav, api }: { e: LibEntry; on: boolean; fav: boolean; label: string; sub?: string; onPick: () => void; onFav: () => void; api: EditApi }) {
+function Tile({ e, on, fav, label, sub, onPick, onFav, api, thumb }: { e: LibEntry; on: boolean; fav: boolean; label: string; sub?: string; onPick: () => void; onFav: () => void; api: EditApi; thumb?: string | null }) {
   const t = useT();
   const h = toHold(e, label);
   return (
@@ -210,7 +212,9 @@ function Tile({ e, on, fav, label, sub, onPick, onFav, api }: { e: LibEntry; on:
       <button type="button" onClick={onPick} aria-pressed={on} title={label}
         onPointerLeave={(ev) => { if (h && ev.pointerType === "mouse" && ev.buttons === 1 && api.held !== e.id) api.hold(h); }}
         className={`flex w-full select-none flex-col items-center gap-1 rounded-lg border px-1 pb-1.5 pt-2 text-center text-[11px] leading-tight ${on ? "border-blue-400 bg-blue-50 text-blue-700 ring-2 ring-blue-200" : "border-slate-200 bg-white text-slate-700 hover:border-blue-300 hover:bg-blue-50"}`}>
-        {e.glyph ? (
+        {e.model ? (
+          <ModelThumb m={e.model} signed={e.model.thumb_ref ? thumb : undefined} compact className="h-9 w-9 overflow-hidden rounded-md bg-slate-100" />
+        ) : e.glyph ? (
           <span className="flex h-7 w-7 items-center justify-center rounded-md bg-slate-100"><PartGlyph k={e.glyph} size={20} /></span>
         ) : (
           <span className="flex h-7 w-7 items-center justify-center rounded-md" style={{ background: (e.color ?? "#B4B2A9") + "33", color: e.color === "#2C2C2A" ? "#2C2C2A" : undefined }}><Icon name={e.icon ?? "box"} size={17} /></span>

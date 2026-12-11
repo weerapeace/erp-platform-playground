@@ -26,7 +26,8 @@ export type LibAct =
 /** id = เหมือน holdKey ของแผง (item:<kind> · part:<kind>[:<style>]) → เทียบ "กำลังถืออยู่" ได้ตรง ๆ · แบบผนัง = wstyle:<style> */
 export type LibEntry = { id: string; mode: LibMode; cat: string; th: string; en: string; act: LibAct; icon?: string; glyph?: string; color?: string;
   /** ราคาประมาณต่อชิ้น (บาท · จากคลังแอปจัดร้าน) — โชว์เฉพาะคนที่มีสิทธิ์แอปจัดร้าน */ price?: number;
-  /** คำค้นเพิ่ม */ kw?: string };
+  /** คำค้นเพิ่ม */ kw?: string;
+  /** โมเดลจากคลังโมเดล 3D (หมวด "โมเดลของฉัน") — ใช้โชว์รูปตัวอย่างแทนไอคอน */ model?: { id: string; model_ref: string; thumb_ref: string | null } };
 export type LibCat = { key: string; mode: LibMode; th: string; en: string; icon: string };
 
 export const LIB_CATS: LibCat[] = [
@@ -148,9 +149,10 @@ export function itemDisplayName(it: { kind: WhItemKind; ref?: string | null; lab
 }
 /** โมเดลในคลังโมเดลของแอปจัดร้าน → ช่องในหมวด "โมเดลของฉัน" (ref = ไฟล์โมเดล · วางแล้วไม่ผูกกับแถวในคลัง ลบจากคลังภายหลังก็ไม่พัง) */
 /** โมเดลในคลังโมเดล 3D กลาง (/api/models3d) → ช่องในหมวด "โมเดลของฉัน" · ราคา = เฉพาะคนมีสิทธิ์ (API ตัดให้แล้ว) */
-export function modelEntry(m: Pick<LibModel, "name" | "model_ref" | "w" | "d" | "h"> & { color?: string | null; price?: number; name_en?: string | null }): LibEntry {
+export function modelEntry(m: Pick<LibModel, "name" | "model_ref" | "w" | "d" | "h"> & { color?: string | null; price?: number; name_en?: string | null; id?: string; thumb_ref?: string | null }): LibEntry {
   const over: ItemOver = { ref: m.model_ref, w: Math.max(0.05, Number(m.w) / 100), d: Math.max(0.02, Number(m.d) / 100), h: Math.max(0.05, Math.min(6, Number(m.h) / 100)), color: m.color ? m.color.toUpperCase() : null, label: m.name.slice(0, 40) };
-  return { id: `item:model:${m.model_ref}`, mode: "obj", cat: "mymodel", th: m.name, en: m.name_en || m.name, act: { t: "item", kind: "model", over }, icon: "box", color: m.color ?? "#E7E5E4", price: Number(m.price) || 0 };
+  return { id: `item:model:${m.model_ref}`, mode: "obj", cat: "mymodel", th: m.name, en: m.name_en || m.name, act: { t: "item", kind: "model", over }, icon: "box", color: m.color ?? "#E7E5E4", price: Number(m.price) || 0,
+    ...(m.id ? { model: { id: m.id, model_ref: m.model_ref, thumb_ref: m.thumb_ref ?? null } } : {}) };
 }
 
 /** ผังร้าน 1 ผัง (รายการ) → ช่องในหมวด "แผนร้านทั้งชุด" */

@@ -10,10 +10,8 @@ import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
 import { useAuth } from "@/components/auth";
 import { SaveButton } from "@/components/save-button";
-import { uploadFileByRule } from "@/lib/file-upload";
-import { M3D_CATEGORIES, M3D_MANAGE, M3D_STORAGE, M3D_UPLOAD, fmtBytes, type M3dCategory, type Model3d, type Model3dUse } from "@/lib/models3d";
-import { makeThumbnailer } from "@/lib/model3d-split";
-import type { Three } from "@/lib/three-loader";
+import { M3D_CATEGORIES, M3D_MANAGE, M3D_UPLOAD, fmtBytes, type M3dCategory, type Model3d, type Model3dUse } from "@/lib/models3d";
+import { ensureThumb } from "./auto-thumb";
 import { ModelViewer } from "./model-viewer";
 import { m3dCall, useSignedRefs } from "./shared";
 
@@ -34,17 +32,12 @@ export function ModelDetailModal({ model, canPrice, onClose, onChanged }: { mode
   useEffect(() => { setF(formOf(model)); setUses(model.uses ?? []); }, [model]);
   const dirty = JSON.stringify(f) !== JSON.stringify(formOf(model));
 
-  const onLoaded = async (obj: Three, T: Three) => {
-    if (model.thumb_ref || thumbDone.current || !canEdit || trashed) return;
+  // ยังไม่มีรูปตัวอย่าง → เข้าคิวกลาง (auto-thumb) ทีละตัว เหมือนการ์ด — ไม่วาดซ้ำถ้าการ์ดวาดไปแล้ว
+  const onLoaded = async () => {
+    if (model.thumb_ref || thumbDone.current || trashed) return;
     thumbDone.current = true;
-    const shooter = makeThumbnailer(T);
-    try {
-      const blob = await shooter.shot(obj); if (!blob) return;
-      const ext = blob.type === "image/webp" ? "webp" : "png";
-      const ref = await uploadFileByRule({ category: M3D_STORAGE, r2Folder: M3D_STORAGE, file: new File([blob], `thumb-${model.id.slice(0, 8)}.${ext}`, { type: blob.type }) });
-      const r = await m3dCall<Model3d>(`/api/models3d/${model.id}`, "PATCH", { thumb_ref: ref });
-      if (r.data) onChanged({ ...model, ...r.data, uses: model.uses });
-    } catch { /* ไม่มีรูปตัวอย่างก็ใช้งานได้ */ } finally { shooter.dispose(); }
+    const s = await ensureThumb(model, { save: canEdit });
+    if (s.saved) onChanged({ ...model, thumb_ref: s.saved, uses: model.uses });
   };
 
   const save = async () => {
@@ -95,7 +88,7 @@ export function ModelDetailModal({ model, canPrice, onClose, onChanged }: { mode
       }>
       <div className="grid gap-4 md:grid-cols-[1.2fr_1fr]">
         <div>
-          <ModelViewer url={urls[model.model_ref]} height={320} wind={f.wind} onLoaded={(o, T) => void onLoaded(o, T)} />
+          <ModelViewer url={urls[model.model_ref]} height={320} wind={f.wind} onLoaded={() => void onLoaded()} />
           <div className="mt-1 text-[11px] text-slate-500">{t("ลากเพื่อหมุน · ลูกกลิ้ง/บีบเพื่อซูม", "Drag to rotate · scroll/pinch to zoom")}</div>
           <div className="mt-3 rounded-lg border border-slate-200 p-2.5">
             <div className="text-sm font-semibold">{t(`ใช้อยู่ ${uses.length} ที่`, `Used in ${uses.length} place(s)`)}</div>

@@ -11,9 +11,11 @@ import { ScrollTabRow } from "@/components/scroll-tabs";
 import { useT } from "@/components/i18n";
 import { useAuth } from "@/components/auth";
 import { EmptyState } from "@/components/state-views";
-import { M3D_ACCEPT, M3D_CATEGORIES, M3D_UPLOAD, M3D_VIEW, type M3dCategory, type Model3d } from "@/lib/models3d";
+import { M3D_ACCEPT, M3D_CATEGORIES, M3D_MANAGE, M3D_UPLOAD, M3D_VIEW, type M3dCategory, type Model3d } from "@/lib/models3d";
 import { invalidateModels3d, m3dCall, useSignedRefs } from "./shared";
 import { ModelCard } from "./card";
+import { regenerateThumb, restoreThumb } from "./auto-thumb";
+import { useToast } from "@/components/toast";
 
 const ModelUploadModal = nextDynamic(() => import("./upload-flow").then((m) => m.ModelUploadModal), { ssr: false });
 const ModelDetailModal = nextDynamic(() => import("./detail-modal").then((m) => m.ModelDetailModal), { ssr: false });
@@ -21,7 +23,8 @@ const ModelDetailModal = nextDynamic(() => import("./detail-modal").then((m) => 
 export function ModelLibraryView() {
   const t = useT();
   const { can, permsReady } = useAuth();
-  const canView = can(M3D_VIEW), canUp = can(M3D_UPLOAD);
+  const canView = can(M3D_VIEW), canUp = can(M3D_UPLOAD), canFix = canUp || can(M3D_MANAGE);
+  const toast = useToast();
   const [rows, setRows] = useState<Model3d[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [canPrice, setCanPrice] = useState(false);
@@ -49,6 +52,17 @@ export function ModelLibraryView() {
   }, [rows, cat, q]);
   const thumbs = useSignedRefs(shown.slice(0, 200).map((r) => r.thumb_ref ?? ""));
   const open = rows?.find((r) => r.id === openId) ?? null;
+  /** ปุ่ม "สร้างรูปตัวอย่างใหม่" บนการ์ด — ย้อนกลับได้ (คืนรูปเดิม) */
+  const regen = async (m: Model3d) => {
+    const old = m.thumb_ref;
+    const r = await regenerateThumb(m);
+    if (!r.ref) { toast.error(r.reason ?? t("สร้างรูปตัวอย่างไม่ได้", "Couldn't make a preview")); return; }
+    setRows((l) => (l ?? []).map((x) => (x.id === m.id ? { ...x, thumb_ref: r.ref } : x)));
+    toast.undo(t(`สร้างรูปตัวอย่าง "${m.name}" ใหม่แล้ว`, `Remade the preview of "${m.name_en || m.name}"`), async () => {
+      if (await restoreThumb(m, old)) setRows((l) => (l ?? []).map((x) => (x.id === m.id ? { ...x, thumb_ref: old } : x)));
+      else toast.error(t("คืนรูปเดิมไม่ได้", "Couldn't restore the old preview"));
+    });
+  };
 
   const takeFiles = (list: FileList | File[] | null | undefined) => {
     const fs = [...(list ?? [])];
@@ -98,7 +112,7 @@ export function ModelLibraryView() {
             onClearFilters={q || cat ? () => { setQ(""); setCat(""); } : undefined} />
         : (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-            {shown.map((m) => <ModelCard key={m.id} m={m} thumb={m.thumb_ref ? thumbs[m.thumb_ref] : null} onClick={() => setOpenId(m.id)} />)}
+            {shown.map((m) => <ModelCard key={m.id} m={m} thumb={m.thumb_ref ? thumbs[m.thumb_ref] : null} onClick={() => setOpenId(m.id)} onRegen={canFix && !trash ? () => void regen(m) : undefined} />)}
           </div>
         )}
 

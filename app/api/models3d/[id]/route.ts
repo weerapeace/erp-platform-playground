@@ -32,7 +32,9 @@ export async function PATCH(request: NextRequest, ctx: Ctx): Promise<NextRespons
   try { body = await request.json(); } catch { return bad("ข้อมูลที่ส่งมาไม่ถูกต้อง"); }
   const { admin, row, can, actor } = await load(request, id);
   if (!row) return bad("ไม่พบโมเดล", 404);
-  if (!can) return bad("แก้ได้เฉพาะโมเดลที่คุณอัปเอง (หรือต้องมีสิทธิ์จัดการคลังโมเดล)", 403);
+  // เติมรูปตัวอย่างที่ยังไม่มี (วาดอัตโนมัติจากการ์ด · 2026-12-11) = ใครมีสิทธิ์อัปก็เติมได้ · เปลี่ยนรูปที่มีอยู่แล้ว = กติกาเดิม
+  const fillThumb = Object.keys(body).length === 1 && typeof body.thumb_ref === "string" && !!body.thumb_ref && !row.thumb_ref;
+  if (!can && !fillThumb) return bad("แก้ได้เฉพาะโมเดลที่คุณอัปเอง (หรือต้องมีสิทธิ์จัดการคลังโมเดล)", 403);
   const price = await priceAccess(request);
   if (body.restore === true) {
     const { data, error } = await admin.from(M3D_TABLE).update({ deleted_at: null, updated_by: actor.name, updated_at: new Date().toISOString() }).eq("id", id).select(M3D_COLS).single();
