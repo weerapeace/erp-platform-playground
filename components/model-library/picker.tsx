@@ -12,6 +12,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import nextDynamic from "next/dynamic";
 import { ERPModal, BottomSheet } from "@/components/modal";
 import { Icon } from "@/components/icon";
+import { ScrollTabRow } from "@/components/scroll-tabs";
 import { useT } from "@/components/i18n";
 import { useAuth } from "@/components/auth";
 import { useMediaQuery } from "@/lib/use-media-query";
@@ -66,12 +67,12 @@ export function ModelPicker({ open, onClose, onPick, title, defaultCategory = ""
         {can(M3D_UPLOAD) && <button type="button" onClick={() => input.current?.click()} className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg border border-indigo-200 px-3 text-sm text-indigo-700 hover:bg-indigo-50"><Icon name="upload" />{t("อัปโหลดใหม่", "Upload new")}</button>}
         <input ref={input} type="file" multiple accept={M3D_ACCEPT} className="hidden" onChange={(e) => { const f = [...(e.target.files ?? [])]; if (f.length) setFiles(f); e.target.value = ""; }} />
       </div>
-      <div className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1">
+      <ScrollTabRow activeKey={cat || "all"} className="-mx-1 gap-1.5 px-1 pb-1">
         {[{ key: "" as const, th: "ทั้งหมด", en: "All", icon: "cube" }, ...M3D_CATEGORIES].map((c) => (
-          <button key={c.key || "all"} type="button" onClick={() => setCat(c.key)} aria-pressed={cat === c.key}
+          <button key={c.key || "all"} type="button" data-tab-key={c.key || "all"} onClick={() => setCat(c.key)} aria-pressed={cat === c.key}
             className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-full border px-2.5 text-xs ${cat === c.key ? "border-indigo-300 bg-indigo-50 font-medium text-indigo-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}><Icon name={c.icon} />{t(c.th, c.en)}</button>
         ))}
-      </div>
+      </ScrollTabRow>
       {recentRows.length > 0 && (<div><div className="mb-1 text-xs font-medium text-slate-500">{t("ใช้ล่าสุด", "Recently used")}</div><div className={grid}>{recentRows.map(card)}</div></div>)}
       {rows === null ? <div className={grid}>{Array.from({ length: 10 }, (_, i) => <div key={i} className="aspect-[3/4] animate-pulse rounded-xl bg-slate-100" />)}</div>
         : err ? <div className="rounded-lg bg-rose-50 p-3 text-sm text-rose-700">{t("โหลดคลังโมเดลไม่ได้ (อาจยังไม่มีสิทธิ์ดูคลังโมเดล 3D)", "Could not load the model library (you may lack access)")}</div>

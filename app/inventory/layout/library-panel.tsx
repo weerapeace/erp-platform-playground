@@ -10,7 +10,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/components/auth";
 import { apiFetch } from "@/lib/api";
 import { Icon } from "@/components/icon";
-import { ScrollTabs } from "@/components/scroll-tabs";
+import { ScrollTabRow, ScrollTabs } from "@/components/scroll-tabs";
 import { useT } from "@/components/i18n";
 import { useUserPref } from "@/lib/use-user-pref";
 import { PartGlyph } from "./part-style-glyph";
@@ -146,14 +146,14 @@ export function LibraryPanel({ api, mode, onMode, counts }: { api: EditApi; mode
       </div>
 
       {!searching && (
-        <div className="mt-2 flex gap-1 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label={t("หมวด", "Categories")}>
+        <ScrollTabRow activeKey={curCat} className="mt-2 pb-1" role="tablist" ariaLabel={t("หมวด", "Categories")}>
           {chips.map((c) => (
-            <button key={c.key} type="button" role="tab" aria-selected={curCat === c.key} onClick={() => setCat(c.key)}
+            <button key={c.key} type="button" role="tab" data-tab-key={c.key} aria-selected={curCat === c.key} onClick={() => setCat(c.key)}
               className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-full border px-2.5 text-xs ${curCat === c.key ? "border-violet-500 bg-violet-600 text-white" : "border-slate-200 bg-white text-slate-600 hover:border-violet-300"}`}>
               {c.icon && <Icon name={c.icon} size={13} />}{c.label}
             </button>
           ))}
-        </div>
+        </ScrollTabRow>
       )}
 
       <p className="mb-1.5 mt-1 text-[11px] leading-snug text-slate-500">

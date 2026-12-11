@@ -16,6 +16,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
+import { ScrollTabRow } from "@/components/scroll-tabs";
 
 export type SectionTone = "slate" | "blue" | "violet" | "teal" | "amber" | "emerald" | "indigo" | "rose";
 export type JumpSection = {
@@ -154,11 +155,11 @@ export function SectionJumpNav({ sections, activeId, onJump, variant = "side", c
 }) {
   if (variant === "chips") {
     return (
-      <div className={`flex gap-1.5 overflow-x-auto scrollbar-hide ${className}`}>
+      <ScrollTabRow activeKey={activeId} className={`gap-1.5 ${className}`}>
         {sections.map((s) => {
           const on = s.id === activeId; const t = TONE[s.tone];
           return (
-            <button key={s.id} type="button" onClick={() => onJump(s.id)} title={s.title}
+            <button key={s.id} type="button" data-tab-key={s.id} onClick={() => onJump(s.id)} title={s.title}
               className={`shrink-0 inline-flex items-center gap-1 h-7 px-2.5 rounded-full border text-xs whitespace-nowrap ${on ? `${t.active} ${t.border} font-medium` : "bg-white border-slate-200 text-slate-600"}`}>
               <span className={`w-1.5 h-1.5 rounded-full ${t.dot}`} />
               {s.label}
@@ -168,7 +169,7 @@ export function SectionJumpNav({ sections, activeId, onJump, variant = "side", c
             </button>
           );
         })}
-      </div>
+      </ScrollTabRow>
     );
   }
   return (

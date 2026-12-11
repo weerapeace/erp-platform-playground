@@ -18,6 +18,9 @@
  *     - คีย์ ← → สลับแท็บ (ตอนโฟกัสอยู่ที่แท็บ)
  *     - variant="color" + color ต่อแท็บ = แท็บสีประจำตัว (เช่น หน้าคลัง: ภาพรวมเขียว ประวัติน้ำเงิน ยอดคงเหลือส้ม จุดสั่งซื้อแดง)
  *       ไม่ตามธีม · มือถือเลื่อนข้าง (ไม่ยุบเป็นเมนู) · ป้ายตัวเลข count ต่อท้ายชื่อในวงเล็บ
+ *  3) ScrollTabRow (2026-12-11) — แถวชิป/ปุ่มที่หน้าวาดเอง ไม่ใช่แถบแท็บ (เช่น ชิปหมวด · SectionJumpNav แบบชิป) ได้ปุ่ม ‹ › + ลูกกลิ้ง
+ *     แต่ไม่โดนธีมแท็บเปลี่ยนหน้าตา — ปุ่มที่ต้องการให้เลื่อนมาอยู่ในจอเมื่อเลือก ใส่ data-tab-key
+ *  ลูกกลิ้งเมาส์ (ทุกแบบ · 2026-12-11): หมุนขึ้น/ลงบนแถบที่ล้น = เลื่อนซ้าย/ขวา · แถบไม่ล้น/ชิดขอบแล้ว = ปล่อยให้หน้าเลื่อนตามปกติ
  *  2) ห่อปุ่มที่หน้าวาดเอง (แบบเดิม) — ปุ่มแท็บต้องมี data-tab-key = key เดียวกับ activeKey
  *     <ScrollTabs activeKey={active} className="border-b border-slate-200">{tabs.map((t) => <button key={t.key} data-tab-key={t.key} …>…</button>)}</ScrollTabs>
  */
@@ -68,6 +71,11 @@ export function ScrollTabs(props: ChildrenProps | ItemsProps) {
   return <ScrollRow activeKey={props.activeKey} className={props.className} tm>{props.children}</ScrollRow>;
 }
 
+/** แถวชิป/ปุ่มเลื่อนแนวนอน + ปุ่ม ‹ › + ลูกกลิ้ง — ไม่ใช่แถบแท็บ (ไม่โดนธีมแท็บ) */
+export function ScrollTabRow({ activeKey, className, role, ariaLabel, children }: { activeKey?: string | null; className?: string; role?: string; ariaLabel?: string; children: ReactNode }) {
+  return <ScrollRow activeKey={activeKey} className={className} role={role} ariaLabel={ariaLabel}>{children}</ScrollRow>;
+}
+
 /** แถวเลื่อนแนวนอน + ปุ่ม ‹ › (ใช้ทั้ง 2 แบบ) */
 function ScrollRow({ activeKey, className = "", style, tm, role, ariaLabel, children }: {
   activeKey?: string | null; className?: string; style?: CSSProperties; tm?: boolean; role?: string; ariaLabel?: string; children: ReactNode;
@@ -92,6 +100,24 @@ function ScrollRow({ activeKey, className = "", style, tm, role, ariaLabel, chil
     const ro = new ResizeObserver(update);
     ro.observe(el);
     return () => ro.disconnect();
+  }, [update]);
+
+  // ลูกกลิ้งแนวตั้งบนแถบที่ล้น → เลื่อนแนวนอน (ชิดขอบ/ไม่ล้น = ไม่กิน ให้หน้า/แผงเลื่อนต่อ) · Ctrl = ซูมของเบราว์เซอร์
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
+      const max = el.scrollWidth - el.clientWidth;
+      if (max <= 2) return;
+      const d = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? el.clientWidth : 1);
+      if ((d < 0 && el.scrollLeft <= 0) || (d > 0 && el.scrollLeft >= max - 1)) return;
+      e.preventDefault();
+      el.scrollLeft = Math.max(0, Math.min(max, el.scrollLeft + d));
+      update();
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
   }, [update]);
 
   // แท็บที่เลือก → เลื่อนมาไว้กลางแถบ

@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import nextDynamic from "next/dynamic";
 import { Icon } from "@/components/icon";
+import { ScrollTabRow } from "@/components/scroll-tabs";
 import { useT } from "@/components/i18n";
 import { useAuth } from "@/components/auth";
 import { EmptyState } from "@/components/state-views";
@@ -72,17 +73,17 @@ export function ModelLibraryView() {
         <input ref={input} type="file" multiple accept={M3D_ACCEPT} className="hidden" onChange={(e) => takeFiles(e.target.files)} />
       </div>
 
-      <div className="-mx-1 mb-3 flex gap-1.5 overflow-x-auto px-1 pb-1">
+      <ScrollTabRow activeKey={cat || "all"} className="-mx-1 mb-3 gap-1.5 px-1 pb-1">
         {[{ key: "" as const, th: "ทั้งหมด", en: "All", icon: "cube" }, ...M3D_CATEGORIES].map((c) => {
           const n = c.key ? counts.get(c.key) ?? 0 : rows?.length ?? 0;
           return (
-            <button key={c.key || "all"} type="button" onClick={() => setCat(c.key)} aria-pressed={cat === c.key}
+            <button key={c.key || "all"} type="button" data-tab-key={c.key || "all"} onClick={() => setCat(c.key)} aria-pressed={cat === c.key}
               className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[13px] ${cat === c.key ? "border-indigo-300 bg-indigo-50 font-medium text-indigo-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
               <Icon name={c.icon} />{t(c.th, c.en)}<span className="text-xs text-slate-400">{n}</span>
             </button>
           );
         })}
-      </div>
+      </ScrollTabRow>
 
       {canUp && !trash && (
         <button type="button" onClick={() => input.current?.click()} className="mb-3 flex w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50/60 px-3 py-4 text-sm text-slate-600 hover:border-indigo-300 hover:bg-indigo-50/40">
