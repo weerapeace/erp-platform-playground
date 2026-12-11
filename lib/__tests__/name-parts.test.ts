@@ -75,3 +75,23 @@ describe("ตัดคำ", () => {
     expect(tidyName(" () กระเป๋า  [ ]  สวย - ")).toBe("กระเป๋า สวย");
   });
 });
+
+// ไม่มี Collection → ใช้ชื่อรุ่นสินค้าแทน (เจ้าของสั่ง 2026-12-11) · ข้อมูลจริง CTL120
+describe("ชื่อรุ่นแทน Collection", () => {
+  const cfg = { parts: [{ key: "brand" }, { key: "collection", wrap: "paren" }, { key: "name" }, { key: "code" }], sep: " ", dedupe: true };
+  const CTL120 = { code: "CTL120", brand_label: "Good Goods", name_th: "กระเป๋า Tote The 1", model_name: "Tote The 1" };
+  it("ไม่มี Collection + มีชื่อรุ่น = ใช้ชื่อรุ่น (และไม่ใส่ซ้ำในชื่อ)", () => {
+    expect(buildNameFromParts(CTL120, cfg)).toBe("Good Goods (Tote The 1) กระเป๋า CTL120");
+  });
+  it("มี Collection = ใช้ Collection เหมือนเดิม", () => {
+    expect(buildNameFromParts({ ...CTL120, collection_label: "Canvas" }, cfg)).toBe("Good Goods (Canvas) กระเป๋า Tote The 1 CTL120");
+  });
+  it("ไม่มีทั้งคู่ = ข้ามชิ้นนี้ (เหมือนเดิม)", () => {
+    expect(buildNameFromParts({ ...CTL120, model_name: "" }, cfg)).toBe("Good Goods กระเป๋า Tote The 1 CTL120");
+  });
+  it("อังกฤษ: ชื่อรุ่นอังกฤษ > ชื่อรุ่นไทย", () => {
+    const en = { ...CTL120, name_en: "Tote bag", model_name_en: "The One Tote" };
+    expect(buildNameFromParts(en, cfg, "en")).toBe("Good Goods (The One Tote) Tote bag CTL120");
+    expect(buildNameFromParts({ ...en, model_name_en: "" }, cfg, "en")).toBe("Good Goods (Tote The 1) Tote bag CTL120");
+  });
+});

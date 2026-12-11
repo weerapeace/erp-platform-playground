@@ -20,7 +20,7 @@ export type NameLang = "th" | "en" | "ja";
 
 export const NAME_PART_DEFS: { key: NamePartKey; label: string; hint: string }[] = [
   { key: "brand", label: "แบรนด์", hint: "เช่น Louis Montini" },
-  { key: "collection", label: "คอลเลกชัน", hint: "ตามที่ตั้งในช่อง Collection" },
+  { key: "collection", label: "คอลเลกชัน", hint: "ตามที่ตั้งในช่อง Collection · ไม่มี Collection = ใช้ชื่อรุ่นสินค้าแทน" },
   { key: "name", label: "ชื่อสินค้า", hint: "ไทย = Name Th · อังกฤษ = Name En" },
   { key: "code", label: "รหัส (Code)", hint: "เช่น BSD14" },
   { key: "category", label: "หมวดสินค้า", hint: "ตามที่ตั้งในช่อง Category" },
@@ -91,7 +91,11 @@ export function cleanNameParts(raw: unknown): NamePartsConfig {
 export function namePartText(part: NamePart, row: Record<string, unknown>, lang: NameLang): string {
   switch (part.key) {
     case "brand": return str(row.brand_label) || str(row.brand_name);
-    case "collection": return str(row.collection_label) || str(row.collection_name);
+    case "collection":
+      // ไม่มี Collection → ใช้ "ชื่อรุ่นสินค้า" (model_name) แทนตรงตำแหน่งนี้ (เจ้าของสั่ง 2026-12-11)
+      // อังกฤษ/ญี่ปุ่น: ชื่อรุ่นอังกฤษ > ชื่อรุ่นไทย
+      return str(row.collection_label) || str(row.collection_name)
+        || (lang === "th" ? str(row.model_name) : str(row.model_name_en) || str(row.model_name));
     case "category": return str(row.category_label) || str(row.category_name);
     case "code": return str(row.code);
     case "text": return lang === "th" ? str(part.text) : str(part.text_en) || str(part.text);   // ญี่ปุ่นใช้ข้อความอังกฤษ (ไม่มีช่องญี่ปุ่นของชิ้นนี้)

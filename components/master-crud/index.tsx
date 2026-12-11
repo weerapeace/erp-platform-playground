@@ -255,7 +255,8 @@ function registryToFieldDef(
     options:     opts,
     optionLabels: optLabels,
     placeholder: rf.placeholder ?? undefined,
-    helpText:    rf.help_text ?? undefined,
+    // คำอธิบายช่อง 2 ภาษา (ทะเบียนฟิลด์ help_text_en · ว่าง = ใช้ไทย)
+    helpText:    rf.help_text ? tr(rf.help_text, rf.help_text_en || rf.help_text) : undefined,
     colSize:     rf.is_visible ? rf.width : undefined,
     isVisible:   rf.is_visible,          // F23: Studio column toggle
     width:       rf.width,

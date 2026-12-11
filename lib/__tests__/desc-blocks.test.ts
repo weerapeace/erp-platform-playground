@@ -80,5 +80,8 @@ describe("คำอธิบายเป็นบล็อก (Platform Descript
   it("ตัวแทน + บรรทัดขนาด", () => {
     expect(fillDescText("ผ่าน {แบรนด์} Official", { brand_name: "" }, "th")).toBe("ผ่าน Official");
     expect(sizeLineOf({ size_length_cm: 0, size_height_cm: 0, custom_size: "ฟรีไซส์" }, "th")).toBe("- ขนาดสินค้า: ฟรีไซส์");
+    // อังกฤษใช้ Custom Size อังกฤษ (ว่าง = ใช้ไทย)
+    expect(sizeLineOf({ size_length_cm: 0, size_height_cm: 0, custom_size: "ฟรีไซส์", custom_size_en: "Free size" }, "en")).toContain("Free size");
+    expect(sizeLineOf({ size_length_cm: 0, size_height_cm: 0, custom_size: "ฟรีไซส์", custom_size_en: "Free size" }, "th")).toContain("ฟรีไซส์");
   });
 });

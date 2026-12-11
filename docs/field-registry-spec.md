@@ -28,7 +28,7 @@ API: `/api/admin/schema-sync`, `/api/admin/field-registry-v2/*`
 | `is_filterable`, `is_sortable`, `is_pinned`, `is_searchable` | flags | DataTable behavior | S1, S11 |
 | `options`, `validation_rules`, `relation_config` | jsonb | structured config | S1, S5, S9 |
 | `is_sensitive`, `sensitive_permission` | flags | hide if no permission | **S8** |
-| `show_in_form`, `form_column_span`, `placeholder`, `help_text` | form | form UX | **S3, S9** |
+| `show_in_form`, `form_column_span`, `placeholder`, `help_text`, `help_text_en` (คำอธิบายอังกฤษ · ว่าง = ใช้ไทย · 2026-12-11) | form | form UX | **S3, S9** |
 | `default_value` (text), `default_expression` (text) | form | prefill on Create | **S12** |
 | `is_inline_editable` (boolean) | table | dbl-click cell แก้ใน list | **S12** |
 | `condition_rules` (jsonb) | form | conditional show/hide | **S13** |

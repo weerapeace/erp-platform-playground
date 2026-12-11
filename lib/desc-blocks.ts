@@ -167,7 +167,8 @@ function warrantyOf(row: Record<string, unknown>, lang: DescLang): string {
 /** บรรทัดขนาด/น้ำหนัก — ตรรกะเดียวกับสูตรเดิม */
 export function sizeLineOf(row: Record<string, unknown>, lang: DescLang): string {
   const width = Number(row.size_length_cm) || 0, height = Number(row.size_height_cm) || 0, thick = Number(row.size_thickness_cm) || 0;
-  const customSize = trim(row.custom_size);
+  // อังกฤษ: Custom Size อังกฤษ (ว่าง = ใช้ไทย)
+  const customSize = (lang === "en" ? trim(row.custom_size_en) : "") || trim(row.custom_size);
   const weightVal = Number(row.weight_g) || 0;
   const weightShow = !!row.show_weight && weightVal > 0;
   const en = lang === "en";

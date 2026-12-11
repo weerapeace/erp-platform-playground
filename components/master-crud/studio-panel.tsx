@@ -17,6 +17,7 @@
 import { useState, useMemo, useCallback, useRef, useEffect } from "react";
 import dynamic from "next/dynamic";
 import { apiFetch } from "@/lib/api";
+import { tr } from "@/lib/lang";
 import { useSaveShortcut } from "@/components/save-bar/use-save-shortcut";
 import { useFileUploadAccess } from "@/components/upload-permission";
 import { FieldCreatorModal } from "@/components/field-creator";
@@ -61,6 +62,7 @@ export type StudioField = {
   // ตั้งค่า field (เฟส Studio styling)
   formSpan?:     number;            // 1 = ครึ่งแถว, 2 = เต็มแถว
   helpText?:     string;
+  helpTextEn?:   string;   // ข้อความช่วยภาษาอังกฤษ (ว่าง = ใช้ไทย)
   placeholder?:  string;
   required?:     boolean;
   editable?:     boolean;           // false = อ่านอย่างเดียว
@@ -470,7 +472,7 @@ export function StudioPanel({
       fieldId: String(r.id), key: String(r.field_key), label: String(r.field_label ?? r.field_key), labelEn: (r.field_label_en as string) ?? "", groupKey: String(r.group_key ?? "other"),
       order: Number(r.display_order ?? 999), type: String(r.ui_field_type ?? "text"), isVisible: !!r.is_visible, showInForm: !!r.show_in_form,
       inlineEditable: !!r.is_inline_editable, bulkEditable: !!r.is_bulk_editable, formSpan: Number(r.form_column_span ?? 1),
-      helpText: (r.help_text as string) ?? "", placeholder: (r.placeholder as string) ?? "", required: !!r.is_required,
+      helpText: (r.help_text as string) ?? "", helpTextEn: (r.help_text_en as string) ?? "", placeholder: (r.placeholder as string) ?? "", required: !!r.is_required,
       editable: r.is_editable !== false, defaultValue: (r.default_value as string) ?? null, uiStyle: (r.ui_style as Record<string, unknown>) ?? {}, width: Number(r.width) || undefined,
       currency: ((r.options as Record<string, unknown>)?.currency as string) ?? "",
       currencyField: ((r.options as Record<string, unknown>)?.currency_field as string) ?? "",
@@ -579,6 +581,7 @@ export function StudioPanel({
           is_bulk_editable:   !!i.bulkEditable,
           form_column_span:   i.formSpan ?? 1,
           help_text:          i.helpText || null,
+          help_text_en:       i.helpTextEn || null,
           placeholder:        i.placeholder || null,
           is_required:        !!i.required,
           is_editable:        i.editable !== false,
@@ -1242,6 +1245,7 @@ function FieldSettings({ field, onPatch }: { field: StudioField; onPatch: (patch
 
       <FSGroup title="ข้อความช่วย">
         <input value={field.helpText ?? ""} onChange={(e)=>onPatch({helpText:e.target.value})} placeholder="ข้อความช่วย (help text)" className="w-full h-8 px-2 border border-slate-200 rounded" />
+        <input value={field.helpTextEn ?? ""} onChange={(e)=>onPatch({helpTextEn:e.target.value})} placeholder={tr("ข้อความช่วยภาษาอังกฤษ (ว่าง = ใช้ไทย)", "English help text (blank = uses Thai)")} className="w-full h-8 px-2 border border-slate-200 rounded text-slate-600" />
         <div className="grid grid-cols-2 gap-1.5">
           <input value={field.placeholder ?? ""} onChange={(e)=>onPatch({placeholder:e.target.value})} placeholder="placeholder" className="h-8 px-2 border border-slate-200 rounded" />
           <input value={String(field.defaultValue ?? "")} onChange={(e)=>onPatch({defaultValue:e.target.value})} placeholder="ค่าเริ่มต้น" className="h-8 px-2 border border-slate-200 rounded" />

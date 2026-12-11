@@ -139,7 +139,7 @@ TEXT_COMPUTES.platform_description_en = {
     if (cfg?.desc_blocks) return buildDescription(r, cfg.desc_blocks, "en");
     const intro  = String(r.introduction_en ?? "");
     const detail = String(r.english_description ?? "");
-    const customSize  = trim(r.custom_size);
+    const customSize  = trim(r.custom_size_en) || trim(r.custom_size);   // Custom Size อังกฤษ (ว่าง = ใช้ไทย)
     // ขนาดฉบับอังกฤษ (สูตรไทยมีวงเล็บ "กว้าง x สูง x หนา" ติดมา จึงประกอบเอง)
     const sw = g(r.size_length_cm), sh = g(r.size_height_cm), st = Number(r.size_thickness_cm) || 0;
     const productSize = st
@@ -205,7 +205,7 @@ TEXT_COMPUTES.platform_description_ja = {
     const intro  = trim(r.i18n_ja_introduction);
     const detail = trim(r.i18n_ja_description);
     if (!intro && !detail) return "";
-    const customSize = trim(r.custom_size);
+    const customSize = trim(r.custom_size_en) || trim(r.custom_size);   // Custom Size อังกฤษ (ว่าง = ใช้ไทย)
     const sw = g(r.size_length_cm), sh = g(r.size_height_cm), st = Number(r.size_thickness_cm) || 0;
     const productSize = st ? `${sw} x ${sh} x ${g(st)} cm（幅 x 高さ x 厚さ）` : `${sw} x ${sh} cm（幅 x 高さ）`;
     const warranty = trim(r.warranty)
