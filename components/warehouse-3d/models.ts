@@ -15,7 +15,7 @@ import { WH_CAT_BY_KEY } from "@/lib/warehouse-catalog";
 import { PERIM_INNER, type FloorPaint, type PaintSpec } from "@/lib/warehouse-paint";
 import { drawBuildingExterior, drawDecor, type ExtOut } from "./exterior";
 import {
-  rackColor, stockZoneColor, rackLevelHeights, shade, aisleWarnings, wallSegments, openingSeg, doorClearance, isOpening, WALL_T, openingVert, OPENING_MAX_TOP, partStyle, styleDef, wallGlassFrom, floorNeighbor, stairsBelow, stairFootprint, stairHoleRails, stairHoleSteps, stairHoleRects, stairFlights, flightSteps, stairBody, stairRail, landingPosts, LANDING_SLAB, STAIR_UNDER, type StairFlight, kelvinHex, lampKelvin, lampElev, rackTotalHeight, rackTotalLimit,
+  rackColor, stockZoneColor, rackLevelHeights, shade, aisleWarnings, wallSegments, openingSeg, doorClearance, isOpening, WALL_T, openingVert, OPENING_MAX_TOP, partStyle, styleDef, wallGlassFrom, floorNeighbor, stairsBelow, stairVertical, stairFootprint, stairHoleRails, stairHoleSteps, stairHoleRects, stairFlights, flightSteps, stairBody, stairRail, landingPosts, LANDING_SLAB, STAIR_UNDER, type StairFlight, kelvinHex, lampKelvin, lampElev, rackTotalHeight, rackTotalLimit,
   parkArea, toStage, lampZone, lampWatts, type ParkArea, paintZoneColor, paintLegend,
   binCells, itemColor, itemBaseSize, mobileUnits, MOBILE_UNIT_D, MOBILE_GAP, PACK_TABLE_H, boxColor, boxesOfStack, boxesInBin, binCounts, holderIdOf, glassLevelsOf, type WhBox, type WhBinItem,
   type WhLayoutTree, type WhStockZone, type WhRack, type WhZoneKind, type WhFloorPart, type WallSeg, type WhFloorZone, type WhFloorItem,
@@ -587,7 +587,7 @@ function drawStructure(parts: WhFloorPart[], o: Opts, W: number, D: number, out:
       // บันไดตรง/หักกลาง (ทึบ/โปร่ง/ห้องใต้บันได · ชานพักบนเสา · ราว) · ลิฟต์ขนของ (ปล่องกระจก + พื้นยก) — เชื่อมชั้นบนเหมือนกัน
       const topZ = ctx.stairH ?? COL_H * 0.9;
       if (partStyle(p) === "lift") {
-        const vertical = p.depth >= p.width, len = vertical ? p.depth : p.width, wid = vertical ? p.width : p.depth;
+        const vertical = stairVertical(p), len = vertical ? p.depth : p.width, wid = vertical ? p.width : p.depth;
         const sb = (al: number, ac: number, alLen: number, acLen: number, z: number, h: number, color: string, x: Partial<StageBox> = {}) => out.push(vertical
           ? { x: p.pos_x + ac, y: p.pos_y + al, z, w: acLen, d: alLen, h, color, edges: false, pick, dragId, ...x }
           : { x: p.pos_x + al, y: p.pos_y + ac, z, w: alLen, d: acLen, h, color, edges: false, pick, dragId, ...x });
@@ -602,7 +602,7 @@ function drawStructure(parts: WhFloorPart[], o: Opts, W: number, D: number, out:
     } else if (p.kind === "stairs") {
       // ขั้นบันไดไล่สูงขึ้นตามด้านยาว (ทางลาด = ขั้นถี่ ๆ ไม่มีลูกตั้งให้เห็น)
       const ramp = partStyle(p) === "ramp";
-      const vertical = p.depth >= p.width;
+      const vertical = stairVertical(p);
       const len = vertical ? p.depth : p.width;
       const n = ramp ? Math.max(8, Math.min(40, Math.round(len / 0.15))) : Math.max(3, Math.min(16, Math.round(len / 0.28)));
       const step = len / n, topZ = ctx.stairH ?? COL_H * 0.9;

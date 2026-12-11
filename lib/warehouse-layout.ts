@@ -12,6 +12,7 @@
  * คู่มือ: docs/warehouse-layout-3d.md
  */
 import { cleanPartPaint, type FloorPaint, type PartPaint } from "@/lib/warehouse-paint";
+import { WH_CAT_BY_KEY } from "@/lib/warehouse-catalog";
 
 export type WhSite = { id: string; name: string; sort: number; grid_w: number; grid_d: number;
   /** ทิศเหนือของผังสาขา (องศาตามเข็มนาฬิกาจากด้านบน · รอบ ④ 2026-12-10) — แดด/เงาภาพรวมสาขา */
@@ -126,7 +127,8 @@ export function stairsBelow(tree: Pick<WhLayoutTree, "floors" | "parts">, floorI
 /** ค่าตั้งของบันไดหักกลาง · ไม่ใส่ = แบบเดิม (ตัว U · หักฝั่งเดิม · ชานพัก/ขั้นอัตโนมัติ) */
 export type StairCfg = { turn?: "l" | "r"; shape?: "u" | "l"; land?: number; n1?: number; n2?: number;
   /** ตัวบันได (2026-12-11 ข้อเสนอ 1): ทึบ (ค่าเริ่มต้น) · โปร่ง = ลูกขั้นลอย + แม่บันได · ห้อง = ทึบ + ห้องใต้บันไดมีประตู */ body?: StairBody;
-  /** ราวจับ (ข้อเสนอ 4): เหล็ก (ค่าเริ่มต้น) · กระจก · ไม่มี */ rail?: StairRail };
+  /** ราวจับ (ข้อเสนอ 4): เหล็ก (ค่าเริ่มต้น) · กระจก · ไม่มี */ rail?: StairRail;
+  /** แนวขึ้น (y = ตามความลึก · x = ตามความกว้าง) — ตรึงไว้ตอนปรับขนาดจนด้านเท่ากัน/กลับด้าน ไม่ให้บันไดพลิกเอง · ไม่ใส่ = ตามด้านยาว */ axis?: "x" | "y" };
 export const STAIR_LAND = { min: 0.6, max: 3 } as const;
 export const STAIR_STEPS = { min: 2, max: 20 } as const;
 export function cleanStair(kind: WhPartKind, style: string | null, v: unknown): StairCfg | null {
@@ -134,6 +136,7 @@ export function cleanStair(kind: WhPartKind, style: string | null, v: unknown): 
   const o = v as Record<string, unknown>, out: StairCfg = {};
   if (o.body === "open" || o.body === "room") out.body = o.body;
   if (o.rail === "glass" || o.rail === "none") out.rail = o.rail;
+  if (o.axis === "x" || o.axis === "y") out.axis = o.axis;
   if (style !== "landing") return Object.keys(out).length ? out : null;
   if (o.turn === "l" || o.turn === "r") out.turn = o.turn;
   if (o.shape === "u" || o.shape === "l") out.shape = o.shape;
@@ -142,8 +145,21 @@ export function cleanStair(kind: WhPartKind, style: string | null, v: unknown): 
   return Object.keys(out).length ? out : null;
 }
 /** รูปทรงบันไดหักกลาง (แกนของตัวเอง: al = ตามแนวยาวจากทางขึ้น · ac = ตามแนวกว้าง) → ใช้ร่วมกันทั้งตัววาด 3D · ช่องชั้นบน · การชน */
+/** บันไดขึ้นตามความลึก (แนวตั้งบนผัง) ไหม — ตรึงด้วย stair.axis · ไม่ตั้ง = ตามด้านยาว */
+export const stairVertical = (p: Pick<WhFloorPart, "width" | "depth" | "stair">): boolean => (p.stair?.axis ? p.stair.axis === "y" : p.depth >= p.width);
+/** ปรับขนาดบันไดแล้วด้านยาวสลับ/เท่ากัน → ตรึงแนวเดิมไว้ (บันไดไม่พลิกเอง · 2026-12-11) · หมุน = สลับแนวตามไปด้วย */
+export function pinStairAxis<T extends Pick<WhFloorPart, "kind" | "style" | "width" | "depth" | "stair">>(old: T, next: T, rotated = false): T {
+  if (old.kind !== "stairs" || partStyle(old) === "ramp" || partStyle(old) === "lift") return next;
+  const was = stairVertical(old), want = rotated ? !was : was;
+  if (stairVertical({ ...next, stair: next.stair ? { ...next.stair, axis: undefined } : null }) === want && !(next.width === next.depth)) {
+    if (!next.stair?.axis) return next;
+    const { axis: _a, ...rest } = next.stair; void _a;   // แนวตรงกับด้านยาวแล้ว — ไม่ต้องตรึง
+    return { ...next, stair: Object.keys(rest).length ? rest : null };
+  }
+  return { ...next, stair: { ...(next.stair ?? {}), axis: want ? "y" : "x" } };
+}
 export function stairGeom(p: Pick<WhFloorPart, "pos_x" | "pos_y" | "width" | "depth" | "stair">) {
-  const vertical = p.depth >= p.width, len = vertical ? p.depth : p.width, wid = vertical ? p.width : p.depth;
+  const vertical = stairVertical(p), len = vertical ? p.depth : p.width, wid = vertical ? p.width : p.depth;
   const c = p.stair ?? {};
   // ซ้าย/ขวา = มองจากคนเดินขึ้น (มองผังจากด้านบน) · ไม่ตั้ง = ฝั่งเดิมก่อนมีตัวเลือกนี้
   const turn: "l" | "r" = c.turn ?? (vertical ? "l" : "r");
@@ -200,7 +216,7 @@ export function stairHoleSteps(p: StairP): Rect[] {
   return out;
 }
 /** ด้านที่ขึ้นมาถึงชั้นบน (ปลายสูงของบันได) — บันไดสูงขึ้นตามด้านยาว จาก pos ไปปลาย */
-export const stairTopEdge = (p: Pick<WhFloorPart, "width" | "depth">): "s" | "e" => (p.depth >= p.width ? "s" : "e");
+export const stairTopEdge = (p: Pick<WhFloorPart, "width" | "depth" | "stair">): "s" | "e" => (stairVertical(p) ? "s" : "e");
 // ── บันไดโปร่ง/ทึบ/ห้องใต้บันได · ชานพักบนเสา (ใต้วางของได้) · ช่องพื้นชั้นบนเฉพาะที่ต้องเปิด (2026-12-11 · ความหมาย AB + ข้อเสนอ 1-4) ──
 /** ความสูงชั้นถึงชั้น (ม.) — เท่ากับ FLOOR_H ของภาพ 3D · ระยะเหนือหัวขั้นต่ำ */
 export const STOREY_H = 3;
@@ -234,7 +250,7 @@ export function stairFlights(p: StairP, rise = STOREY_H): { flights: StairFlight
       landings: [{ r: g.rect(g.run1, 0, g.land, g.land), z: zl }],
     };
   }
-  const vertical = p.depth >= p.width, len = vertical ? p.depth : p.width;
+  const vertical = stairVertical(p), len = vertical ? p.depth : p.width;
   const n = st === "ramp" ? Math.max(8, Math.min(40, Math.round(len / 0.15))) : Math.max(3, Math.min(16, Math.round(len / 0.28)));
   return { flights: [{ r: box, dir: vertical ? "y+" : "x+", z0: 0, z1: rise, n }], landings: [] };
 }
@@ -1174,6 +1190,8 @@ export function itemFits(x: WhFloorItem, items: WhFloorItem[], racks: Rect[], pa
     return true;
   });
 }
+/** ช่วงจำนวนชั้น/ลิ้นชักของเฟอร์นิเจอร์จากคลัง [ต่ำสุด, สูงสุด, ค่าเริ่ม] · ไม่มี = null */
+const catLevels = (ref: unknown): [number, number, number] | null => (typeof ref === "string" ? WH_CAT_BY_KEY[ref]?.lv ?? null : null);
 export function cleanItem(v: Partial<WhFloorItem>): Omit<WhFloorItem, "id" | "floor_id"> {
   const kind = ITEM_KINDS.includes(v.kind as WhItemKind) ? (v.kind as WhItemKind) : "box_stack";
   const def = ITEM_DEF[kind];
@@ -1185,7 +1203,9 @@ export function cleanItem(v: Partial<WhFloorItem>): Omit<WhFloorItem, "id" | "fl
     height: r3(clamp(num(v.height, def.h), 0.05, 6)), elev: def.light ? r3(clamp(lampElev({ kind, elev: num(v.elev, def.light.elev) }), LAMP_MIN_ELEV, 15)) : r3(clamp(num(v.elev, 0), 0, 3)),
     rot: ((Math.round(num(v.rot, 0)) % 4) + 4) % 4,
     color: isHexColor(v.color) ? v.color.toUpperCase() : null,
-    levels: def.storage ? Math.round(clamp(num(v.levels, def.storage.levels), LIMITS.levels[0], LIMITS.levels[1])) : 1,
+    // เฟอร์นิเจอร์จากคลังที่ปรับจำนวนชั้น/ลิ้นชักได้ (lv) ต้องเก็บค่าไว้ด้วย — เดิมถูกบังคับเป็น 1 ตอนบันทึก → โหลดใหม่แล้วเด้งกลับ (แก้ 2026-12-11)
+    levels: def.storage ? Math.round(clamp(num(v.levels, def.storage.levels), LIMITS.levels[0], LIMITS.levels[1]))
+      : catLevels(def.ref ? v.ref : null) ? Math.round(clamp(num(v.levels, catLevels(v.ref)![2]), catLevels(v.ref)![0], catLevels(v.ref)![1])) : 1,
     glass_levels: kind === "glass_cabinet" && v.glass_levels != null ? Math.round(clamp(num(v.glass_levels, 0), 0, 12)) : null,
     bins: def.storage ? Math.round(clamp(num(v.bins, def.storage.bins), LIMITS.bins[0], LIMITS.bins[1])) : 1,
     warehouse_id: def.storage && isUuid(v.warehouse_id) ? v.warehouse_id : null,

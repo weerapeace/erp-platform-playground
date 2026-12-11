@@ -1029,7 +1029,7 @@ function StairTurnFields({ part, api }: { part: WhFloorPart; api: EditApi }) {
         <NumField stacked label={t("ขั้นช่วงล่าง", "Lower steps")} value={g.n1} min={STAIR_STEPS.min} max={STAIR_STEPS.max} onCommit={(v) => set({ n1: v, n2: g.n2 }, t("ปรับจำนวนขั้น", "Change step count"))} />
         <NumField stacked label={t("ขั้นช่วงบน", "Upper steps")} value={g.n2} min={STAIR_STEPS.min} max={STAIR_STEPS.max} onCommit={(v) => set({ n1: g.n1, n2: v }, t("ปรับจำนวนขั้น", "Change step count"))} />
       </div>
-      {part.stair && <button type="button" className={`${btn} h-7 w-full text-xs`} onClick={() => api.updatePart(part.id, { stair: null }, t("บันไดกลับเป็นค่าเริ่มต้น", "Stairs back to default"))}><Icon name="refresh" />{t("กลับค่าเริ่มต้น (ตัว U แบ่งครึ่ง)", "Reset to default (U, even split)")}</button>}
+      {(cfg.turn || cfg.shape || cfg.land != null || cfg.n1 != null || cfg.n2 != null) && <button type="button" className={`${btn} h-7 w-full text-xs`} onClick={() => { const keep: StairCfg = { body: cfg.body, rail: cfg.rail, axis: cfg.axis }; api.updatePart(part.id, { stair: Object.values(keep).some(Boolean) ? keep : null }, t("บันไดกลับเป็นค่าเริ่มต้น", "Stairs back to default")); }}><Icon name="refresh" />{t("กลับค่าเริ่มต้น (ตัว U แบ่งครึ่ง)", "Reset to default (U, even split)")}</button>}
       <p className="text-[11px] text-slate-400">{t("ซ้าย/ขวา = มองจากคนเดินขึ้น · ช่องพื้นชั้นบนเปลี่ยนตามเอง · ย้อนได้ Ctrl+Z", "Left/right as seen walking up · the hole upstairs follows · undo with Ctrl+Z")}</p>
     </div>
   );

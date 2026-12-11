@@ -39,7 +39,7 @@ import {
   lightScene, monthWithDay, outdoorSun, northVec, floorLux, darkBins, luxColor, lightZones, isLamp, lampWatts, holderBinCode, DEFAULT_LUX_MIN, shrinkBlock, levelHeightsForTotal, isLenUnit, type LenUnit, findBinByCode, floorBinIndex,
   lampZone, DECOR_DEF, type WhDecor, stockZoneColor,
   isWheeled, wheelTilt, wheelBox, turnWheeled, homeOf, homePatch, atHome,
-  planWallErase, planWallRestore, clampIntoFloor, stairHoles, upperStairClash, floorNeighbor, PART_STYLES, styleDef, hasStyles, rectsOverlap, isRaisedWallItem, roomRectsAt, paintLegend, paintZoneColor, samePaintZone, PAINT_SWATCHES, WALL_T, type WallErasePlan,
+  planWallErase, planWallRestore, clampIntoFloor, stairHoles, upperStairClash, pinStairAxis, floorNeighbor, PART_STYLES, styleDef, hasStyles, rectsOverlap, isRaisedWallItem, roomRectsAt, paintLegend, paintZoneColor, samePaintZone, PAINT_SWATCHES, WALL_T, type WallErasePlan,
 } from "@/lib/warehouse-layout";
 import { LightingCard, SunCard, hhmm, monthName, type LightPrefs } from "./lighting-panel";
 import type { StageQuality } from "@/components/warehouse-3d";
@@ -1702,8 +1702,8 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     updatePart: (id, patch, label) => {
       if (!floor) return;
       const part = floorParts.find((v) => v.id === id); if (!part) return;
-      const np = { ...part, ...patch };
       const geo = ["pos_x", "pos_y", "width", "depth"].some((k) => k in patch);
+      const np = geo ? pinStairAxis(part, { ...part, ...patch }) : { ...part, ...patch };   // บันไดไม่พลิกเองตอนปรับขนาดจนด้านเท่ากัน
       if (geo && !partPatchOk(part, patch)) {
         const sc = stairClash(np);
         warn(sc ? `ชั้นบนมี${sc}ตรงช่องบันได — ย้ายของชั้นบนก่อน` : isOpening(part.kind) ? `${PART_KIND_LABEL[part.kind]}ต้องอยู่บนแนวผนัง และที่เปิดประตูต้องไม่ทับชั้นวาง` : `${PART_KIND_LABEL[part.kind]}ชนชั้นวาง/ช่องบันไดหรือเกินพื้น`);
@@ -1723,7 +1723,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
       const nr = rotateRect(part, solid, area.w, area.d, snapStep);
       if (!nr) { warn("ไม่มีที่ว่างพอให้หมุน"); return; }
       const drop = part.kind === "wall" ? new Set(openingsOnWall(part, floorParts, area.w, area.d).map((o) => o.id)) : new Set<string>();
-      commit((t) => ({ ...t, parts: t.parts.filter((v) => !drop.has(v.id)).map((v) => (v.id === id ? { ...v, ...nr } : v)) }), [{ kind: "floor", id: floor.id }], `หมุน${PART_KIND_LABEL[part.kind]}`);
+      commit((t) => ({ ...t, parts: t.parts.filter((v) => !drop.has(v.id)).map((v) => (v.id === id ? pinStairAxis(v, { ...v, ...nr }, true) : v)) }), [{ kind: "floor", id: floor.id }], `หมุน${PART_KIND_LABEL[part.kind]}`);
       if (drop.size) toast.undo(`เอาประตู/หน้าต่าง ${drop.size} ชิ้นบนผนังนี้ออกด้วย (หมุนแล้วไม่อยู่บนผนัง)`, undo);
     },
     duplicatePart: (id) => {

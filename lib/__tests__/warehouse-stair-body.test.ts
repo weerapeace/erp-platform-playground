@@ -93,3 +93,32 @@ describe("ตัวบันได / ห้องใต้บันได / ร�
     expect(glass.boxes.some((b) => b.opacity === 0.25)).toBe(true);
   });
 });
+
+describe("บันไดไม่พลิกเองตอนปรับขนาด (แก้ 2026-12-11)", () => {
+  it("ตัว L แนวนอน ย่อจนกว้าง = ลึก → ยังแนวเดิม · หมุน = สลับแนว", async () => {
+    const { pinStairAxis, stairVertical, stairGeom } = await import("@/lib/warehouse-layout");
+    const wide: WhFloorPart = { ...u, width: 4, depth: 3, stair: { shape: "l" } };
+    expect(stairVertical(wide)).toBe(false);
+    const sq = pinStairAxis(wide, { ...wide, width: 3 });
+    expect(sq.stair?.axis).toBe("x");
+    expect(stairGeom(sq).vertical).toBe(false);
+    const tall = pinStairAxis(sq, { ...sq, width: 2.5 });   // ย่อต่อจนลึกกว่ากว้าง ก็ยังแนวเดิม
+    expect(stairVertical(tall)).toBe(false);
+    const back = pinStairAxis(tall, { ...tall, width: 4 });   // กลับมาด้านยาวตรงกับแนว = ไม่ต้องตรึงแล้ว
+    expect(back.stair).toEqual({ shape: "l" });
+    const rot = pinStairAxis(sq, { ...sq, width: sq.depth, depth: sq.width }, true);
+    expect(stairVertical(rot)).toBe(true);
+    expect(cleanStair("stairs", "landing", { axis: "y", shape: "l" })).toEqual({ shape: "l", axis: "y" });
+  });
+});
+
+describe("จำนวนชั้น/ลิ้นชักของเฟอร์นิเจอร์จากคลัง ไม่เด้งกลับ (แก้ 2026-12-11)", () => {
+  it("ชั้นเหล็กโล่ง 4 ชั้น บันทึกแล้วยังเป็น 4 · เกินช่วง = ตัดให้อยู่ในช่วง", async () => {
+    const { cleanItem, ITEM_DEF, ITEM_KINDS } = await import("@/lib/warehouse-layout");
+    const kind = ITEM_KINDS.find((k) => ITEM_DEF[k]?.ref && !ITEM_DEF[k]?.storage)!;
+    expect(cleanItem({ kind, ref: "shelf-steel", levels: 4 } as never).levels).toBe(4);
+    expect(cleanItem({ kind, ref: "shelf-steel", levels: 99 } as never).levels).toBe(8);
+    expect(cleanItem({ kind, ref: "shelf-steel" } as never).levels).toBe(5);
+    expect(cleanItem({ kind: "pallet" } as never).levels).toBe(1);
+  });
+});
