@@ -236,6 +236,13 @@ export const SHARED_PARTS: SharedPart[] = [
     notWhen: "เนื้อหายาวหรือมีฟอร์ม ให้ใช้ป๊อปอัปกลาง",
   },
   {
+    key: "collapsible-sections", label: "หมวดพับได้ + ลากสลับลำดับ (แดชบอร์ด)", code: "CollapsibleSections · useSectionLayout", category: "layout",
+    source: { path: "components/collapsible-sections" },
+    what: "หน้าแดชบอร์ดหลายหมวด: กดหัวหมวด (ลูกศร + ไอคอน + ชื่อ) พับ/กาง · พับแล้วโชว์ตัวเลขสรุปข้างชื่อ · ปุ่มพับทั้งหมด/กางทั้งหมด + คืนลำดับเดิม มุมขวาบน · ลากที่จับ ⋮⋮ สลับลำดับ (@dnd-kit · มือถือกดค้างที่จับ) · จำลำดับ+หมวดที่พับรายคน (user_ui_prefs sections:<key>) · หมวดที่พับแล้วยังมีเนื้อหาย่อได้ (keepWhenCollapsed + children เป็นฟังก์ชัน)",
+    when: "แดชบอร์ด/หน้าแรกของแอปที่มีหลายหมวดและแต่ละคนอยากซ่อน/จัดลำดับเอง — ตอนนี้: แดชบอร์ดผลิต /master/production-home",
+    notWhen: "ฟอร์ม/ป๊อปยาวหลายหัวข้อ → SectionJumpNav · กล่องค้นหา/ตัวกรอง → FilterPanel · แถบเมนูลัด → ShortcutBar",
+  },
+  {
     key: "mo-job-row", label: "แถวงานผลิตแบบบอร์ดจ่ายงาน", code: "MoJobRow · MoJobRowHeader · MoDueText · MoAgeCell · MoRemainCell · BuyText · lib/mo-due-text", category: "feature",
     source: { path: "components/mo-job-row" },
     what: "ช่องย่อยของแถว \"รอจ่าย\" ในบอร์ดจ่ายงาน (วันกำหนด+เหลือ/เลยกี่วัน · สร้างเมื่อ+กี่วันที่แล้ว · เหลือ/ทั้งหมด+ยังไม่จ่าย · ซื้อของแบบคำพูด) — บอร์ดใช้ตัวเดียวกันนี้ · แถวเต็ม MoJobRow: รูป · รหัส/ชื่อ/เลขใบ · ป้ายชนิดสี · จำนวน · อายุใบ · แถบวัตถุดิบ (MoProgressCell) · ช่าง/กำหนด · โน้ต · มือถือ 2 บรรทัด · ชนิด ส่งลูกค้า (ส่งแล้ว/สั่ง) และ งานที่ช่าง (ส่งคืน/รับไป) โครงเดียวกัน",

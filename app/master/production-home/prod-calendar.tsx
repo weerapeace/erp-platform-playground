@@ -21,7 +21,6 @@ import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { useViewportLayout } from "@/components/device-view";
 import { apiFetch } from "@/lib/api";
-import { useUserPref } from "@/lib/use-user-pref";
 import { CAL_KINDS, CAL_KIND_COLOR, PROD_CAL_DRAG, calKindLabel, eventKind, type CalKind, type ProdEvent } from "@/lib/prod-calendar";
 import { buildProdCalendarImage } from "@/lib/prod-calendar-print";
 import { JobList, type JobInput } from "./job-list";
@@ -34,7 +33,6 @@ const addDays = (s: string, n: number) => { const d = new Date(`${s}T00:00:00`);
 const weekOf = (s: string) => { const d = new Date(`${s}T00:00:00`); const mon = addDays(s, -((d.getDay() + 6) % 7)); return Array.from({ length: 7 }, (_, i) => addDays(mon, i)); };
 const PAGE = 40;
 const OVERDUE = "overdue";
-const parseBool = (v: unknown) => (typeof v === "boolean" ? v : null);
 type T = (th: string, en: string) => string;
 type Base = ProdEvent["base"];
 
@@ -81,7 +79,9 @@ export type ProdCalendarHandle = { focus: (target: { day: string; kinds?: CalKin
 
 export const ProdCalendar = forwardRef<ProdCalendarHandle, {
   data: ProdCalResp | null; load: () => Promise<void>; onOpenMo: (moId: string) => void; onOpenSo: (orderId: string) => void;
-}>(function ProdCalendar({ data, load, onOpenMo, onOpenSo }, ref) {
+  /** พับ/กาง = หมวดพับได้ของกลาง (components/collapsible-sections) ถือค่า — พับ = แถบสัปดาห์นี้ */
+  collapsed: boolean; setCollapsed: (v: boolean) => void;
+}>(function ProdCalendar({ data, load, onOpenMo, onOpenSo, collapsed, setCollapsed }, ref) {
   const t = useT();
   const toast = useToast();
   const isPhone = useViewportLayout() === "phone";
@@ -98,7 +98,6 @@ export const ProdCalendar = forwardRef<ProdCalendarHandle, {
   const toggleKind = (k: CalKind) => { const n = new Set(kinds); if (n.has(k)) n.delete(k); else n.add(k); setKinds(n); };
   const [cs, setCs] = useCalSettings(CAL_KEY);
   const setView = (view: "month" | "week") => setCs({ ...cs, view, custom: true });
-  const [collapsed, setCollapsed] = useUserPref<boolean>("production_home_cal_collapsed", false, parseBool);
   const [floatOpen, setFloatOpen] = useState(false);
   /** มือถือ: ใบที่แตะเลือกไว้ รอแตะวัน */
   const [picking, setPicking] = useState<ProdEvent[] | null>(null);
@@ -203,12 +202,8 @@ export const ProdCalendar = forwardRef<ProdCalendarHandle, {
   );
 
   return (
-    <section ref={rootRef} className="border rounded-xl bg-white scroll-mt-16">
-      <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b">
-        <button type="button" onClick={() => setCollapsed(!collapsed)} aria-expanded={!collapsed} title={collapsed ? t("กางปฏิทิน", "Expand calendar") : t("พับปฏิทิน", "Collapse calendar")}
-          className="text-sm font-semibold text-slate-800 inline-flex items-center gap-1">
-          <Icon name={collapsed ? "chevron-right" : "chevron-down"} /><Icon value="i:calendar" />{t("ปฏิทินงานผลิต", "Production calendar")}
-        </button>
+    <section ref={rootRef} className="scroll-mt-16">
+      <div className="flex flex-wrap items-center gap-2 pb-2 border-b">
         <button type="button" onClick={() => setFloatOpen(true)}
           className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-800 hover:bg-amber-100">
           <Icon value="i:calendar" />{t("ยังไม่มีวัน", "No date yet")} <b className="tabular-nums">{data ? undated.length.toLocaleString("th-TH") : "…"}</b>
@@ -250,7 +245,7 @@ export const ProdCalendar = forwardRef<ProdCalendarHandle, {
       {!data && <div className="m-3 h-24 rounded-lg bg-slate-50 animate-pulse" />}
 
       {data && (
-        <div className="p-3 space-y-3">
+        <div className="pt-3 space-y-3">
           {collapsed || isPhone || picking ? weekStrip : (
             <DocCalendar docs={docs} cursor={cursor} onCursor={setCursor} compact listRows={3} settingsKey={CAL_KEY}
               onPick={(id) => { const e = byKey.get(id); if (e?.date) setDay(e.date); }}
@@ -388,4 +383,17 @@ function UndatedFloat({ open, onClose, undated, t, canSet, isPhone, onPickForDay
       </div>
     </FloatingPanel>
   );
+}
+
+/** ตัวเลขสรุปตอนพับหมวดปฏิทิน — "สัปดาห์นี้ N งาน · ยังไม่มีวัน M" (จากข้อมูลที่โหลดอยู่แล้ว) */
+export function calSummary(data: ProdCalResp | null): { week: number; undated: number; overdue: number } | null {
+  if (!data) return null;
+  const wk = weekOf(data.today);
+  let week = 0, undated = 0, overdue = 0;
+  for (const e of data.events) {
+    if (!e.date) { undated++; continue; }
+    if (e.date >= wk[0] && e.date <= wk[6]) week++;
+    if (e.overdue) overdue++;
+  }
+  return { week, undated, overdue };
 }

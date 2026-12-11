@@ -28,7 +28,8 @@ import { useViewportLayout } from "@/components/device-view";
 import { ShortcutBar } from "@/components/shortcut-bar";
 import { SoOrderDrawer } from "@/components/so-order-drawer";
 import { IssuesButton, IssuesPanel, useMoIssues } from "./issues-panel";
-import { ProdCalendar, TodayBar, useProdCal, type ProdCalendarHandle } from "./prod-calendar";
+import { ProdCalendar, TodayBar, calSummary, useProdCal, type ProdCalendarHandle } from "./prod-calendar";
+import { CollapsibleSections, useSectionLayout } from "@/components/collapsible-sections";
 import { PileOwnersModal } from "./pile-owners";
 import { HoverImage } from "@/components/hover-image";
 import { useAuth } from "@/components/auth";
@@ -62,6 +63,8 @@ type PendingSo = {
   line_count: number; merged_into_id: string | null; ship: { done: number; ordered: number; shipped: number } | null;
   due_text: string; ship_text: string;
 };
+const SECTION_IDS = ["shortcuts", "cal", "action", "calm", "table"];
+const SECTION_DEFAULTS = { collapsed: ["calm"] };
 const TONE_HEX: Record<string, string> = { danger: "#dc2626", warning: "#d97706", neutral: "#64748b", success: "#059669", info: "#0284c7" };
 const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 const isLate = (due: string | null) => !!due && due.slice(0, 10) < todayStr();
@@ -144,6 +147,10 @@ export default function ProductionHomePage() {
   const [issuesOpen, setIssuesOpen] = useState(false);
   const cal = useProdCal();
   const calRef = useRef<ProdCalendarHandle>(null);
+  // หมวดพับได้ (ของกลาง) — ลำดับ + หมวดที่พับ จำรายคน · ไม่ต้องจัดการ พับไว้ตั้งต้น
+  const secLayout = useSectionLayout("production_home", SECTION_IDS, SECTION_DEFAULTS);
+  const calSum = useMemo(() => calSummary(cal.data), [cal.data]);
+  const badgeTotal = useMemo(() => Object.values(badges).reduce((a, n) => a + (n || 0), 0), [badges]);
   const reload = useCallback(() => { setResetKey((k) => k + 1); void load(true); void issues.reload(); void loadPending(); void cal.load(); }, [load, issues.reload, loadPending, cal.load]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const rows: ViewRow[] = useMemo(() => (data?.rows ?? []).map((r) => {
@@ -179,7 +186,6 @@ export default function ProductionHomePage() {
     void apiFetch("/api/mo/pile-daily", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ counts: pileCounts }) }).catch(() => undefined);
   }, [pileCounts]);
   const [mineOnly, setMineOnly] = useState(false);
-  const [showCalm, setShowCalm] = useState(false);
   const [ownersOpen, setOwnersOpen] = useState(false);
   const owners = daily?.owners ?? {};
   const hasMine = !!user && Object.values(owners).some((o) => o?.id === user.id);
@@ -197,6 +203,9 @@ export default function ProductionHomePage() {
   }, [daily, owners, pileCounts, months, t]);
   const actionCards = useMemo(() => groups.action.map((c) => toCard(c, false)), [groups, toCard]);
   const calmCards = useMemo(() => groups.calm.map((c) => toCard(c, true)), [groups, toCard]);
+  // ตัวเลขสรุปตอนพับหมวด (จากข้อมูลที่หน้ามีอยู่แล้ว ไม่โหลดเพิ่ม)
+  const actionTotal = groups.action.reduce((a, c) => a + c.count, 0);
+  const calmTotal = groups.calm.reduce((a, c) => a + c.count, 0);
   const pickCard = (k: string) => { setPileKey((cur) => (cur === k ? "todo" : (k as PileKey))); setResetKey((x) => x + 1); };
   // ตารางกองไม่เรียบร้อย (กดการ์ด iss:*)
   type IssRow = IssueItem & { id: string; product: string; qty_text: string; age_text: string };
@@ -415,11 +424,6 @@ export default function ProductionHomePage() {
       {/* แถบวันนี้ 1 บรรทัด → กดแล้วไปปฏิทินวันนั้น */}
       <TodayBar data={cal.data} onGo={(target) => calRef.current?.focus(target)} />
 
-      <ShortcutBar scope="production" appKey="production" defaults={SHORTCUT_DEFAULTS} badges={badges} />
-
-      {/* ปฏิทินงานผลิต — ส่งลูกค้า · ใบผลิตต้องเสร็จ · ช่างส่งคืน · เลยกำหนด · พับได้ · หน้าต่างลอย "ยังไม่มีวัน" */}
-      <ProdCalendar ref={calRef} data={cal.data} load={cal.load} onOpenMo={(id) => setStatusMoId(id)} onOpenSo={(id) => setSoId(id)} />
-
       {/* ใบสั่งขายค้าง — กดแล้วโชว์รายการ เรียงวันส่งลูกค้า ใกล้กำหนดก่อน ไม่มีกำหนดไว้ท้าย · กดเลข = ลิ้นชักใบสั่งขาย */}
       <button type="button" onClick={() => setShowPending((v) => !v)} aria-expanded={showPending}
         className={`w-full sm:w-auto flex items-center gap-3 rounded-lg border px-3 py-2 text-left transition ${showPending ? "border-cyan-400 ring-1 ring-cyan-400 bg-cyan-50/50" : "border-slate-200 bg-white hover:border-slate-300"}`}>
@@ -452,63 +456,75 @@ export default function ProductionHomePage() {
         />
       )}
 
-      {/* การ์ด 2 หมวด — ต้องจัดการ (เรียงความด่วน · ซ่อนกอง 0) / ไม่ต้องจัดการ (พับไว้) · กดการ์ด = ตารางกองนั้น · กดซ้ำ = กลับทั้งหมด */}
-      <section className="space-y-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <h2 className="text-sm font-semibold text-slate-800 inline-flex items-center gap-1"><Icon name="warning" />{t("ต้องจัดการ", "Needs action")}</h2>
-          {pileKey !== "todo" && <button type="button" onClick={() => pickCard(pileKey)} className="text-xs text-blue-700 underline">{t("ดูทั้งหมด", "Show all")}</button>}
-          <div className="ml-auto flex items-center gap-2">
-            {hasMine && (
-              <label className="inline-flex items-center gap-1 text-xs text-slate-600"><input type="checkbox" checked={mineOnly} onChange={(e) => setMineOnly(e.target.checked)} />{t("กองของฉัน", "My piles")}</label>
-            )}
-            {isAdmin && (
-              <button type="button" onClick={() => setOwnersOpen(true)} className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs hover:bg-slate-50"><Icon value="i:user" />{t("ตั้งคนรับผิดชอบ", "Set owners")}</button>
-            )}
-          </div>
-        </div>
-        {pileCounts && !actionCards.length
-          ? <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{mineOnly ? t("กองของคุณเรียบร้อยหมดแล้ว", "Your piles are all clear") : t("เยี่ยม — ไม่มีอะไรต้องจัดการ", "All clear — nothing needs action")}</div>
-          : <StatFilterCards cards={actionCards} value={pileKey} onChange={pickCard} compact={isPhone} showZero />}
-        <button type="button" onClick={() => setShowCalm((v) => !v)} aria-expanded={showCalm} className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-700">
-          <Icon name={showCalm ? "chevron-down" : "chevron-right"} />{t("ไม่ต้องจัดการ", "No action needed")}
-          {pileCounts && <span className="text-slate-400">· {groups.calm.reduce((a, c) => a + c.count, 0).toLocaleString("th-TH")}</span>}
-        </button>
-        {showCalm && <StatFilterCards cards={calmCards} value={pileKey} onChange={pickCard} compact={isPhone} showZero />}
-      </section>
 
-      {issPile ? (
-        <div className="space-y-2">
-        <div className="flex justify-end"><button type="button" onClick={() => { setIssFocus(issPile); setIssuesOpen(true); }} className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-3 py-1.5 text-xs text-white hover:bg-slate-700">{t("จัดการกองนี้ (ปิด/ยกเลิก/เลื่อนวัน/ปิดเตือน)", "Manage this pile (close / cancel / move date / mute)")}</button></div>
-        <div className="rounded-xl border bg-white">
-          {!issues.data ? <div className="m-3 h-24 rounded-lg bg-slate-50 animate-pulse" />
-            : issues.data.error ? <div className="px-3 py-3 text-sm text-rose-600">{issues.data.error} <button type="button" className="underline" onClick={() => void issues.reload()}>{t("ลองใหม่", "Retry")}</button></div>
-            : <JobList phone={isPhone} items={issJobs} onMoveDates={moveIssueDates} emptyText={t("ไม่มีรายการในกองนี้", "Nothing in this pile")} />}
-        </div>
-        </div>
-      ) : (
-      <DataTable<ViewRow>
-        tableId="production-home-mo-so"
-        data={shown}
-        columns={columns}
-        loading={loading}
-        error={err ?? undefined}
-        onRetry={() => void load()}
-        emptyMessage={pile === "todo" ? t("เยี่ยม — ไม่มีอะไรต้องแก้", "All good — nothing needs action") : t("ไม่มีรายการในกองนี้", "Nothing in this pile")}
-        searchPlaceholder={t("ค้นเลขใบ / รหัส / ลูกค้า", "Search document / code / customer")}
-        searchableKeys={["doc", "product", "who", "mo_no", "so_order_no", "sku"]}
-        selectable={canAct}
-        selectionResetKey={resetKey}
-        bulkActions={bulkActions}
-        bulkUnit={t("รายการ", "items")}
-        rowActions={rowActions}
-        rowMenuLabel={t("เพิ่มเติม", "More")}
-        enableCards
-        defaultViewMode={isPhone ? "cards" : "table"}
-        cardConfig={{ primary: "doc", subtitle: "product", lines: ["who", "qty_text", "status_text"], layout: "compact", columns: isPhone ? "1" : "auto" }}
-        exportFilename="mo-so-match"
-        pageSize={50}
-      />
-      )}
+      {/* หมวดพับได้ + ลากสลับลำดับ (ของกลาง components/collapsible-sections · จำรายคน) */}
+      <CollapsibleSections layout={secLayout} sections={[
+        { id: "shortcuts", title: t("เมนูลัด", "Shortcuts"), icon: "i:layout-grid", bare: false,
+          summary: badgeTotal > 0 ? t(`งานรอ ${badgeTotal.toLocaleString("th-TH")}`, `${badgeTotal.toLocaleString()} waiting`) : null,
+          children: <ShortcutBar scope="production" appKey="production" defaults={SHORTCUT_DEFAULTS} badges={badges} /> },
+        // ปฏิทินงานผลิต — พับ = แถบสัปดาห์นี้ (เดิมพับในตัวเอง รวมเข้าระบบเดียวแล้ว)
+        { id: "cal", title: t("ปฏิทินงานผลิต", "Production calendar"), icon: "i:calendar", keepWhenCollapsed: true,
+          summary: calSum ? t(`สัปดาห์นี้ ${calSum.week.toLocaleString("th-TH")} งาน · ยังไม่มีวัน ${calSum.undated.toLocaleString("th-TH")}`, `This week ${calSum.week} · no date ${calSum.undated}`) : null,
+          children: (c: boolean) => <ProdCalendar ref={calRef} data={cal.data} load={cal.load} onOpenMo={(id) => setStatusMoId(id)} onOpenSo={(id) => setSoId(id)} collapsed={c} setCollapsed={(v) => secLayout.setCollapsed("cal", v)} /> },
+        { id: "action", title: t("ต้องจัดการ", "Needs action"), icon: "i:alert-triangle",
+          summary: pileCounts ? t(`${actionTotal.toLocaleString("th-TH")} รายการ · เลยกำหนด ${(pileCounts["iss:overdue"] ?? 0).toLocaleString("th-TH")}`, `${actionTotal} items · overdue ${pileCounts["iss:overdue"] ?? 0}`) : null,
+          children: <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {pileKey !== "todo" && <button type="button" onClick={() => pickCard(pileKey)} className="text-xs text-blue-700 underline">{t("ดูทั้งหมด", "Show all")}</button>}
+              <div className="ml-auto flex items-center gap-2">
+                {hasMine && (
+                  <label className="inline-flex items-center gap-1 text-xs text-slate-600"><input type="checkbox" checked={mineOnly} onChange={(e) => setMineOnly(e.target.checked)} />{t("กองของฉัน", "My piles")}</label>
+                )}
+                {isAdmin && (
+                  <button type="button" onClick={() => setOwnersOpen(true)} className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs hover:bg-slate-50"><Icon value="i:user" />{t("ตั้งคนรับผิดชอบ", "Set owners")}</button>
+                )}
+              </div>
+            </div>
+            {pileCounts && !actionCards.length
+              ? <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">{mineOnly ? t("กองของคุณเรียบร้อยหมดแล้ว", "Your piles are all clear") : t("เยี่ยม — ไม่มีอะไรต้องจัดการ", "All clear — nothing needs action")}</div>
+              : <StatFilterCards cards={actionCards} value={pileKey} onChange={pickCard} compact={isPhone} showZero />}
+          </div> },
+        { id: "calm", title: t("ไม่ต้องจัดการ", "No action needed"), icon: "i:circle-check",
+          summary: pileCounts ? t(`${calmTotal.toLocaleString("th-TH")} รายการ`, `${calmTotal} items`) : null,
+          children: <StatFilterCards cards={calmCards} value={pileKey} onChange={pickCard} compact={isPhone} showZero /> },
+        { id: "table", title: issPile ? prodPileLabel(`iss:${issPile}` as PileKey, t) : t("ตารางรายการ MO↔SO", "MO↔SO list"), icon: "i:list-details", bare: false,
+          summary: issPile ? t(`${issRows.length.toLocaleString("th-TH")} รายการ`, `${issRows.length} items`) : t(`${shown.length.toLocaleString("th-TH")} รายการ`, `${shown.length} items`),
+          children: <>
+          {issPile ? (
+            <div className="space-y-2">
+            <div className="flex justify-end"><button type="button" onClick={() => { setIssFocus(issPile); setIssuesOpen(true); }} className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-3 py-1.5 text-xs text-white hover:bg-slate-700">{t("จัดการกองนี้ (ปิด/ยกเลิก/เลื่อนวัน/ปิดเตือน)", "Manage this pile (close / cancel / move date / mute)")}</button></div>
+            <div className="rounded-xl border bg-white">
+              {!issues.data ? <div className="m-3 h-24 rounded-lg bg-slate-50 animate-pulse" />
+                : issues.data.error ? <div className="px-3 py-3 text-sm text-rose-600">{issues.data.error} <button type="button" className="underline" onClick={() => void issues.reload()}>{t("ลองใหม่", "Retry")}</button></div>
+                : <JobList phone={isPhone} items={issJobs} onMoveDates={moveIssueDates} emptyText={t("ไม่มีรายการในกองนี้", "Nothing in this pile")} />}
+            </div>
+            </div>
+          ) : (
+          <DataTable<ViewRow>
+            tableId="production-home-mo-so"
+            data={shown}
+            columns={columns}
+            loading={loading}
+            error={err ?? undefined}
+            onRetry={() => void load()}
+            emptyMessage={pile === "todo" ? t("เยี่ยม — ไม่มีอะไรต้องแก้", "All good — nothing needs action") : t("ไม่มีรายการในกองนี้", "Nothing in this pile")}
+            searchPlaceholder={t("ค้นเลขใบ / รหัส / ลูกค้า", "Search document / code / customer")}
+            searchableKeys={["doc", "product", "who", "mo_no", "so_order_no", "sku"]}
+            selectable={canAct}
+            selectionResetKey={resetKey}
+            bulkActions={bulkActions}
+            bulkUnit={t("รายการ", "items")}
+            rowActions={rowActions}
+            rowMenuLabel={t("เพิ่มเติม", "More")}
+            enableCards
+            defaultViewMode={isPhone ? "cards" : "table"}
+            cardConfig={{ primary: "doc", subtitle: "product", lines: ["who", "qty_text", "status_text"], layout: "compact", columns: isPhone ? "1" : "auto" }}
+            exportFilename="mo-so-match"
+            pageSize={50}
+          />
+          )}
+          </> },
+      ]} />
 
 
       {/* ผูกใบสั่งขาย (1 ใบ หรือหลายใบเข้าใบเดียวกัน) */}
