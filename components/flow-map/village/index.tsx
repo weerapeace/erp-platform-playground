@@ -333,7 +333,7 @@ export function VillageView({ health: initHealth, notesApi, basket, onOpenMap, o
                     </g>
                     {liveHouses.has(id) && <Lantern x={-70} y={4} night={night} />}
                     {id === VILLAGE_ENTRANCE_ID && (
-                      <g pointerEvents="none" transform="translate(96 8)" aria-hidden="true">
+                      <g pointerEvents="none" transform="translate(-104 8)" aria-hidden="true">
                         <rect x={-3} y={-44} width={6} height={50} rx={2} fill="#7a4a24" />
                         <rect x={-44} y={-70} width={88} height={30} rx={6} fill="#f6e2b8" stroke="#7a4a24" strokeWidth={2.5} />
                         <text x={0} y={-49} textAnchor="middle" fontSize={16} fontWeight={600} fill="#5b3412">{t("ทางเข้า", "Start")}</text>

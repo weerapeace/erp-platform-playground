@@ -19,8 +19,8 @@ export const VILLAGE_ENTITY_ID = "village";
 export type HouseStyle = "shop" | "factory" | "cottage" | "barn" | "workshop" | "tower" | "office" | "shed" | "bank";
 /** ตำแหน่งบ้าน (จุดกลางฐานบ้าน) + แบบบ้าน + สีหลังคา — บ้านใหม่ใน FLOW_JOURNEY ต้องเพิ่มที่นี่ (เทสต์บังคับ) */
 export const VILLAGE_HOUSES: Record<string, { x: number; y: number; style: HouseStyle; roof: string }> = {
-  ds:   { x: 120,  y: 450, style: "tower",    roof: "#6d4fa0" },   // ทางเข้าหมู่บ้าน (ใบงานออกแบบ · ป้าย "ทางเข้า")
-  qt:   { x: 320,  y: 380, style: "office",   roof: "#a8553a" },
+  ds:   { x: 160,  y: 450, style: "tower",    roof: "#6d4fa0" },   // ทางเข้าหมู่บ้าน (ใบงานออกแบบ · ป้าย "ทางเข้า")
+  qt:   { x: 360,  y: 370, style: "office",   roof: "#a8553a" },
   so:   { x: 250,  y: 640, style: "shop",     roof: "#3f8f5a" },   // บ้านหน้าร้านสีเขียว (แมวชอบนั่ง)
   mo:   { x: 480,  y: 500, style: "factory",  roof: "#c4622d" },   // มีปล่องควัน
   pr:   { x: 730,  y: 455, style: "cottage",  roof: "#d0703a" },
