@@ -1018,9 +1018,9 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   const renameLightZone = (from: string, to: string) => {
     const name = to.trim().slice(0, 30);
     if (!floor || !editable || !name || name === from) return;
-    if (floorItems.some((x) => isLamp(x) && (x.light_zone ?? "") === name)) { warn(`มีสวิตช์ชื่อ "${name}" แล้ว`); return; }
+    if (floorItems.some((x) => isLamp(x) && (x.light_zone ?? "") === name)) { warn(tr(`มีสวิตช์ชื่อ "${name}" แล้ว`, `A switch named "${name}" already exists`)); return; }
     const fid = floor.id;
-    commit((t) => ({ ...t, items: t.items.map((v) => (v.floor_id === fid && isLamp(v) && (v.light_zone ?? "") === from ? { ...v, light_zone: name } : v)) }), [{ kind: "floor", id: fid }], `เปลี่ยนชื่อสวิตช์ ${from} เป็น ${name}`);
+    commit((t) => ({ ...t, items: t.items.map((v) => (v.floor_id === fid && isLamp(v) && (v.light_zone ?? "") === from ? { ...v, light_zone: name } : v)) }), [{ kind: "floor", id: fid }], tr(`เปลี่ยนชื่อสวิตช์ ${from} เป็น ${name}`, `Rename switch ${from} to ${name}`));
     const off = lightOffMap[fid] ?? [];
     if (off.includes(from)) setLightOffMap({ ...lightOffMap, [fid]: off.map((z) => (z === from ? name : z)) });
   };
@@ -1028,8 +1028,8 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     if (!floor || !editable || !zone) return;
     const fid = floor.id;
     const n = floorItems.filter((x) => isLamp(x) && (x.light_zone ?? "") === zone).length;
-    commit((t) => ({ ...t, items: t.items.map((v) => (v.floor_id === fid && isLamp(v) && (v.light_zone ?? "") === zone ? { ...v, light_zone: null } : v)) }), [{ kind: "floor", id: fid }], `ลบสวิตช์ ${zone}`);
-    toast.undo(`ลบสวิตช์ "${zone}" แล้ว — โคม ${n} ดวงยังอยู่ (ไม่มีสวิตช์ เปิดตลอด)`, undo);
+    commit((t) => ({ ...t, items: t.items.map((v) => (v.floor_id === fid && isLamp(v) && (v.light_zone ?? "") === zone ? { ...v, light_zone: null } : v)) }), [{ kind: "floor", id: fid }], tr(`ลบสวิตช์ ${zone}`, `Delete switch ${zone}`));
+    toast.undo(tr(`ลบสวิตช์ "${zone}" แล้ว — โคม ${n} ดวงยังอยู่ (ไม่มีสวิตช์ เปิดตลอด)`, `Deleted switch "${zone}" — ${n} lights stay (no switch, always on)`), undo);
   };
   /** เอาจากที่พักกลับลงพื้น ณ ที่ที่เลือก (ถือแล้วแตะพื้น / ลากในภาพ) */
   const unparkAt = (id: string, spot: { pos_x: number; pos_y: number; width?: number; depth?: number; rot?: number; elev?: number }) => {
@@ -2878,7 +2878,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                   {gaps && <GapBadge gaps={gaps} />}
                   {boxHint && !held && <span className={`rounded-md px-2 py-0.5 text-xs text-white ${boxHint.ok ? "bg-emerald-600" : "bg-red-600"}`}>{boxHint.text}</span>}
                   {editable && pickMany && <span className="rounded-md bg-blue-600 px-2 py-0.5 text-xs text-white">โหมดเลือกหลายตัว — แตะเพื่อเพิ่ม/เอาออก</span>}
-                  {lightActive && <span className="rounded-md bg-slate-900/85 px-2 py-0.5 text-xs text-amber-100">โหมดแสงจริง · {hhmm(lightP.hour)} · {monthName(lightP.month)}{(lightCalc?.sc.lamps.length ?? 0) > LAMP_LIMIT[quality] ? ` · แสดงแสง ${LAMP_LIMIT[quality]} จาก ${lightCalc?.sc.lamps.length} ดวง (ค่าในแผนที่คิดครบทุกดวง)` : ""}</span>}
+                  {lightActive && <span className="rounded-md bg-slate-900/85 px-2 py-0.5 text-xs text-amber-100">{tr("โหมดแสงจริง", "Real lighting")} · {hhmm(lightP.hour)} · {monthName(lightP.month)}{(lightCalc?.sc.lamps.length ?? 0) > LAMP_LIMIT[quality] ? tr(` · แสดงแสง ${LAMP_LIMIT[quality]} จาก ${lightCalc?.sc.lamps.length} ดวง (ค่าในแผนที่คิดครบทุกดวง)`, ` · showing ${LAMP_LIMIT[quality]} of ${lightCalc?.sc.lamps.length} lights (the map counts all)`) : ""}</span>}
                   {draft && <span className="rounded-md bg-amber-500 px-2 py-0.5 text-xs font-medium text-white">ร่าง: {draft.label || "ร่าง"} · ไม่กระทบผังจริง</span>}
                   {preview && <span className="rounded-md bg-amber-500 px-2 py-0.5 text-xs text-white">กำลังดูเวอร์ชัน {preview.label || fmtTime(preview.created_at)} — กรอบส้ม = จะเปลี่ยน · แดง = จะหายไป</span>}
                 </Warehouse3D>
@@ -2923,7 +2923,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                       editable={editable} onRenameZone={renameLightZone} onDeleteZone={deleteLightZone}
                       northDeg={building.north_deg ?? 0} onNorth={(deg) => api.updateBuilding(building.id, { north_deg: deg })}
                       onAddLamp={(kind) => api.hold({ kind: "item", key: kind })} heldKey={api.held}
-                      stats={{ lamps: lamps.length, watts: lamps.reduce((t, x) => t + lampWatts(x), 0), darkPct: lightCalc?.darkPct ?? null, windows: lightCalc?.sc.windows.length ?? 0, daylight: !!lightCalc?.sc.sun }}
+                      stats={{ lamps: lamps.length, watts: lamps.reduce((t, x) => t + lampWatts(x), 0), darkPct: lightCalc?.darkPct ?? null, windows: lightCalc?.sc.windows.length ?? 0, daylight: !!lightCalc?.sc.sun, holders: floorRacks.length + floorItems.filter((x) => ITEM_DEF[x.kind]?.storage).length }}
                       dark={dark} />;
                   })()}
                   {editable

@@ -1024,7 +1024,7 @@ export type WhFloorItem = {
 /** ค่าที่ทับค่าตั้งต้นของชนิดตอนหยิบจากคลัง (ของร้าน/โมเดล/ชิ้นปรับได้) — ขนาดเป็นเมตร */
 export type ItemOver = { ref?: string; w?: number; d?: number; h?: number; elev?: number; color?: string | null; label?: string; levels?: number; bins?: number };
 type ItemDef = {
-  label: string; icon: string; w: number; d: number; h: number; color: string;
+  label: string; /** ชื่ออังกฤษ (ว่าง = ใช้ไทย) */ label_en?: string; icon: string; w: number; d: number; h: number; color: string;
   /** มีช่องเก็บของ (รหัสช่อง · ข้อเสนอ 4) */
   storage?: { levels: number; bins: number; prefix: string };
   /** ชิ้นเล็กวางบนโต๊ะได้ (ข้อเสนอ 2) */
@@ -1071,22 +1071,22 @@ export const ITEM_DEF: Record<WhItemKind, ItemDef> = {
   whiteboard: { label: "ไวท์บอร์ด/บอร์ดประกาศ", icon: "layout-dashboard", w: 1.2, d: 0.05, h: 0.9, color: "#FFFFFF", wall: { elev: 1 } },
   wall_hanger: { label: "ราวแขวนติดผนัง", icon: "hanger", w: 1.2, d: 0.4, h: 0.9, color: "#888780", wall: { elev: 0.9 } },
   wall_extinguisher: { label: "ถังดับเพลิงติดผนัง", icon: "flame", w: 0.25, d: 0.2, h: 0.6, color: "#E24B4A", wall: { elev: 0.8 } },
-  lamp_tube: { label: "โคมหลอดยาว LED", icon: "bulb", w: 1.2, d: 0.12, h: 0.06, color: "#F1EFE8", light: { watts: 36, elev: 2.8, eff: 100 } },
-  lamp_panel: { label: "โคมพาเนล LED", icon: "bulb", w: 0.6, d: 0.6, h: 0.05, color: "#F1EFE8", light: { watts: 40, elev: 2.8, eff: 100 } },
-  lamp_highbay: { label: "โคมไฮเบย์ (เพดานสูง)", icon: "bulb", w: 0.45, d: 0.45, h: 0.25, color: "#B4B2A9", light: { watts: 100, elev: 4.5, eff: 130 } },
-  lamp_strip: { label: "LED ยาว / รางไฟ", icon: "bulb", w: 2.4, d: 0.06, h: 0.05, color: "#E8E6E0", light: { watts: 24, elev: 2.8, eff: 110 } },
-  lamp_pendant: { label: "โคมห้อย", icon: "bulb", w: 0.4, d: 0.4, h: 0.6, color: "#444441", light: { watts: 30, elev: 2.2, eff: 90, angle: 1.1 } },
-  lamp_downlight: { label: "ดาวน์ไลท์ (โคมเพดาน)", icon: "bulb", w: 0.2, d: 0.2, h: 0.06, color: "#F1EFE8", light: { watts: 12, elev: 2.8, eff: 90, angle: 0.9 } },
-  lamp_spot: { label: "สปอตไลท์", icon: "bulb", w: 0.15, d: 0.15, h: 0.2, color: "#2C2C2A", light: { watts: 10, elev: 2.6, eff: 80, angle: 0.45 } },
+  lamp_tube: { label: "โคมหลอดยาว LED", label_en: "LED tube light", icon: "bulb", w: 1.2, d: 0.12, h: 0.06, color: "#F1EFE8", light: { watts: 36, elev: 2.8, eff: 100 } },
+  lamp_panel: { label: "โคมพาเนล LED", label_en: "LED panel light", icon: "bulb", w: 0.6, d: 0.6, h: 0.05, color: "#F1EFE8", light: { watts: 40, elev: 2.8, eff: 100 } },
+  lamp_highbay: { label: "โคมไฮเบย์ (เพดานสูง)", label_en: "High-bay light", icon: "bulb", w: 0.45, d: 0.45, h: 0.25, color: "#B4B2A9", light: { watts: 100, elev: 4.5, eff: 130 } },
+  lamp_strip: { label: "LED ยาว / รางไฟ", label_en: "LED strip / track", icon: "bulb", w: 2.4, d: 0.06, h: 0.05, color: "#E8E6E0", light: { watts: 24, elev: 2.8, eff: 110 } },
+  lamp_pendant: { label: "โคมห้อย", label_en: "Pendant light", icon: "bulb", w: 0.4, d: 0.4, h: 0.6, color: "#444441", light: { watts: 30, elev: 2.2, eff: 90, angle: 1.1 } },
+  lamp_downlight: { label: "ดาวน์ไลท์ (โคมเพดาน)", label_en: "Downlight", icon: "bulb", w: 0.2, d: 0.2, h: 0.06, color: "#F1EFE8", light: { watts: 12, elev: 2.8, eff: 90, angle: 0.9 } },
+  lamp_spot: { label: "สปอตไลท์", label_en: "Spotlight", icon: "bulb", w: 0.15, d: 0.15, h: 0.2, color: "#2C2C2A", light: { watts: 10, elev: 2.6, eff: 80, angle: 0.45 } },
   // รอบ 4 (2026-12-10): ไฟผนัง/เฉพาะจุด · ฉุกเฉิน · นอกอาคาร — ที่มี wall = ดูดติดผนังเอง
-  lamp_wall: { label: "โคมติดผนัง", icon: "bulb", w: 0.3, d: 0.15, h: 0.2, color: "#F1EFE8", light: { watts: 15, elev: 2.2, eff: 90, angle: 1.0 }, wall: { elev: 2.2 } },
-  lamp_under: { label: "ไฟใต้ชั้น/ใต้ตู้", icon: "bulb", w: 1.0, d: 0.06, h: 0.03, color: "#E8E6E0", light: { watts: 10, elev: 1.6, eff: 100, angle: 1.0 } },
-  lamp_task: { label: "โคมโต๊ะ QC/งานละเอียด", icon: "bulb", w: 1.2, d: 0.2, h: 0.05, color: "#F1EFE8", light: { watts: 30, elev: 1.5, eff: 110, angle: 0.8 } },
-  lamp_emergency: { label: "ไฟฉุกเฉิน", icon: "alert-triangle", w: 0.35, d: 0.12, h: 0.12, color: "#F5F5F4", light: { watts: 6, elev: 2.4, eff: 80 }, wall: { elev: 2.4 } },
-  lamp_exit: { label: "ป้ายทางออกฉุกเฉิน (มีไฟ)", icon: "alert-triangle", w: 0.36, d: 0.05, h: 0.18, color: "#15803D", light: { watts: 3, elev: 2.3, eff: 40 }, wall: { elev: 2.3 } },
-  lamp_pole: { label: "เสาไฟลาน", icon: "bulb", w: 0.5, d: 0.5, h: 0.3, color: "#444441", light: { watts: 100, elev: 6, eff: 120 } },
-  lamp_flood: { label: "ฟลัดไลท์", icon: "bulb", w: 0.35, d: 0.14, h: 0.28, color: "#2C2C2A", light: { watts: 100, elev: 3, eff: 110, angle: 0.8 }, wall: { elev: 3 } },
-  lamp_bollard: { label: "ไฟทางเดิน (เสาเตี้ย)", icon: "bulb", w: 0.15, d: 0.15, h: 0.15, color: "#444441", light: { watts: 8, elev: 1, eff: 70 } },
+  lamp_wall: { label: "โคมติดผนัง", label_en: "Wall light", icon: "bulb", w: 0.3, d: 0.15, h: 0.2, color: "#F1EFE8", light: { watts: 15, elev: 2.2, eff: 90, angle: 1.0 }, wall: { elev: 2.2 } },
+  lamp_under: { label: "ไฟใต้ชั้น/ใต้ตู้", label_en: "Under-shelf light", icon: "bulb", w: 1.0, d: 0.06, h: 0.03, color: "#E8E6E0", light: { watts: 10, elev: 1.6, eff: 100, angle: 1.0 } },
+  lamp_task: { label: "โคมโต๊ะ QC/งานละเอียด", label_en: "QC task light", icon: "bulb", w: 1.2, d: 0.2, h: 0.05, color: "#F1EFE8", light: { watts: 30, elev: 1.5, eff: 110, angle: 0.8 } },
+  lamp_emergency: { label: "ไฟฉุกเฉิน", label_en: "Emergency light", icon: "alert-triangle", w: 0.35, d: 0.12, h: 0.12, color: "#F5F5F4", light: { watts: 6, elev: 2.4, eff: 80 }, wall: { elev: 2.4 } },
+  lamp_exit: { label: "ป้ายทางออกฉุกเฉิน (มีไฟ)", label_en: "Exit sign (lit)", icon: "alert-triangle", w: 0.36, d: 0.05, h: 0.18, color: "#15803D", light: { watts: 3, elev: 2.3, eff: 40 }, wall: { elev: 2.3 } },
+  lamp_pole: { label: "เสาไฟลาน", label_en: "Yard pole light", icon: "bulb", w: 0.5, d: 0.5, h: 0.3, color: "#444441", light: { watts: 100, elev: 6, eff: 120 } },
+  lamp_flood: { label: "ฟลัดไลท์", label_en: "Floodlight", icon: "bulb", w: 0.35, d: 0.14, h: 0.28, color: "#2C2C2A", light: { watts: 100, elev: 3, eff: 110, angle: 0.8 }, wall: { elev: 3 } },
+  lamp_bollard: { label: "ไฟทางเดิน (เสาเตี้ย)", label_en: "Bollard light", icon: "bulb", w: 0.15, d: 0.15, h: 0.15, color: "#444441", light: { watts: 8, elev: 1, eff: 70 } },
   shop: { label: "ของตกแต่งร้าน", icon: "building-store", w: 1, d: 0.5, h: 1, color: "#C8B8A2", catalog: true },
   model: { label: "โมเดล 3D", icon: "box", w: 1, d: 0.5, h: 1, color: "#E7E5E4", catalog: true },
   obj: { label: "วัตถุ", icon: "box", w: 1, d: 0.5, h: 1, color: "#D6D3D1", ref: true },
