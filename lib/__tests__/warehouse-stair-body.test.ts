@@ -122,3 +122,44 @@ describe("จำนวนชั้น/ลิ้นชักของเฟอร
     expect(cleanItem({ kind: "pallet" } as never).levels).toBe(1);
   });
 });
+
+describe("ห้องใต้บันได: ผนังกระจก · ด้านประตู · เลื่อน/ลากประตู (2026-12-11 ข้อ 5-7)", () => {
+  const room: WhFloorPart = { ...straight, width: 1.2, depth: 4, stair: { body: "room" } };
+  it("ค่าเริ่ม = ประตูด้านปลายสูง · ด้านข้างทำได้เมื่อบันไดยาวพอ · ค่าแปลกถูกตัด", async () => {
+    const { stairRoomDoor } = await import("@/lib/warehouse-layout");
+    const g = stairRoomDoor(room)!;
+    expect(g.side).toBe("end");
+    expect(g.sides).toEqual(["end", "l", "r"]);
+    expect(cleanStair("stairs", "straight", { body: "room", roomWall: "glass", doorSide: "l", doorPos: 3, doorType: "slide" }))
+      .toEqual({ body: "room", roomWall: "glass", doorSide: "l", doorPos: 1, doorType: "slide" });
+    expect(cleanStair("stairs", "straight", { roomWall: "x", doorSide: "up", doorType: "y" })).toBeNull();
+  });
+  it("ประตูข้าง อยู่เฉพาะช่วงที่สูงพอ · เลื่อน 0 → 1 = จากกลางไปปลายสูง", async () => {
+    const { stairRoomDoor } = await import("@/lib/warehouse-layout");
+    const a = stairRoomDoor({ ...room, stair: { body: "room", doorSide: "r", doorPos: 0 } })!;
+    const b = stairRoomDoor({ ...room, stair: { body: "room", doorSide: "r", doorPos: 1 } })!;
+    expect(a.door.pos_y).toBeLessThan(b.door.pos_y);   // ขึ้นไปทาง y+ = ปลายสูงอยู่ y มาก
+    expect(a.door.pos_y).toBeGreaterThan(room.pos_y + 1);   // ต้นบันไดเตี้ยเกิน ไม่มีประตู
+    expect(b.door.pos_y + b.door.depth).toBeLessThanOrEqual(room.pos_y + room.depth);
+    // ซ้าย/ขวา มองจากคนเดินขึ้น (ขึ้นไปทาง y+): ขวา = x น้อย
+    const l = stairRoomDoor({ ...room, stair: { body: "room", doorSide: "l" } })!;
+    expect(a.door.pos_x).toBeLessThan(l.door.pos_x);
+  });
+  it("ลากประตูไปใกล้ผนังไหน = ไปด้านนั้น ตำแหน่งตามจุดที่ปล่อย", async () => {
+    const { stairRoomDoor, stairRoomDoorAt } = await import("@/lib/warehouse-layout");
+    const g = stairRoomDoor({ ...room, stair: { body: "room", doorSide: "l", doorPos: 0.3 } })!;
+    const at = stairRoomDoorAt(room, g.door.pos_x + g.door.width / 2, g.door.pos_y + g.door.depth / 2)!;
+    expect(at.doorSide).toBe("l");
+    expect(at.doorPos).toBeCloseTo(0.3, 2);
+    const end = stairRoomDoorAt(room, room.pos_x + 0.6, room.pos_y + room.depth);
+    expect(end?.doorSide).toBe("end");
+  });
+  it("ภาพ 3D: ผนังกระจก + มีที่จับลากประตูในโหมดจัดผัง", () => {
+    const tree: WhLayoutTree = { sites: [{ id: "s", name: "S", sort: 0, grid_w: 40, grid_d: 28 }], buildings: [{ id: "b", site_id: "s", code: "A", name: "A", pos_x: 0, pos_y: 0, width: 12, depth: 8, sort: 0 } as never],
+      floors: [{ id: "f1", building_id: "b", name: "1F", sort: 0 }], racks: [], zones: [], items: [], parts: [{ ...room, stair: { body: "room", roomWall: "glass", doorType: "slide" } }] };
+    const m = floorModel(tree, "f1", { editable: true, stockZones: [], zoneFilter: null });
+    expect(m.boxes.some((b) => b.opacity === 0.3)).toBe(true);
+    expect(m.draggables.some((d) => d.id === "sdoor:s2")).toBe(true);
+    expect(m.boxes.some((b) => b.dragId === "sdoor:s2" && b.color === "#BA7517")).toBe(true);
+  });
+});

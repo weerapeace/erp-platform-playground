@@ -15,7 +15,7 @@ import { WH_CAT_BY_KEY } from "@/lib/warehouse-catalog";
 import { PERIM_INNER, type FloorPaint, type PaintSpec } from "@/lib/warehouse-paint";
 import { drawBuildingExterior, drawDecor, type ExtOut } from "./exterior";
 import {
-  rackColor, stockZoneColor, rackLevelHeights, shade, aisleWarnings, wallSegments, openingSeg, doorClearance, isOpening, WALL_T, openingVert, OPENING_MAX_TOP, partStyle, styleDef, wallGlassFrom, floorNeighbor, stairsBelow, stairVertical, stairFootprint, stairHoleRails, stairHoleSteps, stairHoleRects, stairFlights, flightSteps, stairBody, stairRail, landingPosts, LANDING_SLAB, STAIR_UNDER, type StairFlight, kelvinHex, lampKelvin, lampElev, rackTotalHeight, rackTotalLimit,
+  rackColor, stockZoneColor, rackLevelHeights, shade, aisleWarnings, wallSegments, openingSeg, doorClearance, isOpening, WALL_T, openingVert, OPENING_MAX_TOP, partStyle, styleDef, wallGlassFrom, floorNeighbor, stairsBelow, stairVertical, stairFootprint, stairHoleRails, stairHoleSteps, stairHoleRects, stairFlights, flightSteps, stairBody, stairRail, landingPosts, stairRoomDoor, ROOM_DOOR, LANDING_SLAB, STAIR_UNDER, type StairFlight, kelvinHex, lampKelvin, lampElev, rackTotalHeight, rackTotalLimit,
   parkArea, toStage, lampZone, lampWatts, type ParkArea, paintZoneColor, paintLegend,
   binCells, itemColor, itemBaseSize, mobileUnits, MOBILE_UNIT_D, MOBILE_GAP, PACK_TABLE_H, boxColor, boxesOfStack, boxesInBin, binCounts, holderIdOf, glassLevelsOf, type WhBox, type WhBinItem,
   type WhLayoutTree, type WhStockZone, type WhRack, type WhZoneKind, type WhFloorPart, type WallSeg, type WhFloorZone, type WhFloorItem,
@@ -523,21 +523,55 @@ function drawStairBody(p: WhFloorPart, topZ: number, out: StageBox[], pick: stri
       });
     }
   });
-  // ห้องใต้บันได (ข้อเสนอ 3): ผนังบางรอบใต้ช่วงสุดท้าย + ประตูที่ด้านปลายสูง — ข้างในวางของ/วาดโซนเก็บของทับได้
+  // ห้องใต้บันได (ข้อเสนอ 3 + 2026-12-11 ข้อ 5-7): ผนังใต้ช่วงสุดท้าย ทึบ/กระจก/ครึ่งกระจก · ประตูด้านปลายสูงหรือด้านข้าง เลื่อน/ลากได้ · บานเปิด/บานเลื่อน/ช่องโล่ง
   const last = flights[flights.length - 1];
   if (body === "room" && last) {
+    const cfg = p.stair ?? {}, wallKind = cfg.roomWall ?? "solid", g = stairRoomDoor(p);
     const steps = flightSteps(last), alongX = last.dir[0] === "x";
-    steps.forEach((s, i) => { for (const sd of [0, 1] as const) bx(sideStrip(s.r, alongX, sd, PANEL), 0, under(last, i), PANEL_C, { edges: true }); });
-    const top = steps[steps.length - 1], hEnd = under(last, steps.length - 1), r = last.r;
-    const face: R4 = last.dir === "x+" ? { pos_x: r.pos_x + r.width - PANEL, pos_y: r.pos_y, width: PANEL, depth: r.depth } : last.dir === "x-" ? { pos_x: r.pos_x, pos_y: r.pos_y, width: PANEL, depth: r.depth }
+    const doorDrag = dragId ? `sdoor:${p.id}` : undefined;
+    const wallBox = (r: R4, z0: number, z1: number) => {
+      if (z1 - z0 <= 0.01) return;
+      if (wallKind === "glass") { bx(r, z0, z1 - z0, GLASS, { opacity: 0.3, edges: true }); return; }
+      if (wallKind === "half") { const m = Math.min(z1, Math.max(z0, 1.0)); bx(r, z0, m - z0, PANEL_C, { edges: true }); bx(r, m, z1 - m, GLASS, { opacity: 0.3, edges: true }); return; }
+      bx(r, z0, z1 - z0, PANEL_C, { edges: true });
+    };
+    // แถบผนังที่ทับช่องประตู → แยกเป็นส่วนนอกช่อง (เต็มสูง) + เหนือประตู
+    const runX = (r: R4) => r.width >= r.depth;
+    const sameLine = (r: R4, d: R4) => (runX(r) ? Math.abs(r.pos_y - d.pos_y) < 1e-3 && runX(d) : Math.abs(r.pos_x - d.pos_x) < 1e-3 && !runX(d));
+    let doorTop = g ? g.h : 0;
+    const strips: { r: R4; h: number }[] = [];
+    steps.forEach((s0, i) => { for (const sd of [0, 1] as const) strips.push({ r: sideStrip(s0.r, alongX, sd, PANEL), h: under(last, i) }); });
+    const r = last.r, endFace: R4 = last.dir === "x+" ? { pos_x: r.pos_x + r.width - PANEL, pos_y: r.pos_y, width: PANEL, depth: r.depth } : last.dir === "x-" ? { pos_x: r.pos_x, pos_y: r.pos_y, width: PANEL, depth: r.depth }
       : last.dir === "y+" ? { pos_x: r.pos_x, pos_y: r.pos_y + r.depth - PANEL, width: r.width, depth: PANEL } : { pos_x: r.pos_x, pos_y: r.pos_y, width: r.width, depth: PANEL };
-    const across = alongX ? face.depth : face.width, dw = Math.min(0.8, across - 0.2), dh = Math.min(2.0, hEnd - 0.05);
-    if (top && dw > 0.3 && dh > 1.2) {
-      const a0 = (across - dw) / 2, cut = (o: number, l: number): R4 => alongX ? { ...face, pos_y: face.pos_y + o, depth: l } : { ...face, pos_x: face.pos_x + o, width: l };
-      bx(cut(0, a0), 0, hEnd, PANEL_C, { edges: true }); bx(cut(a0 + dw, across - a0 - dw), 0, hEnd, PANEL_C, { edges: true });
-      bx(cut(a0, dw), dh, hEnd - dh, PANEL_C, { edges: true });
-      bx(cut(a0, dw), 0, dh, DOOR_C, { edges: true });   // บานประตู
-    } else bx(face, 0, hEnd, PANEL_C, { edges: true });
+    strips.push({ r: endFace, h: under(last, steps.length - 1) });
+    if (g) for (const sp of strips) if (sameLine(sp.r, g.door)) {   // ประตูต้องไม่สูงเกินผนังตรงนั้น (ภาพนี้อาจเตี้ยกว่าความสูงจริง)
+      const [a0, a1] = runX(sp.r) ? [sp.r.pos_x, sp.r.pos_x + sp.r.width] : [sp.r.pos_y, sp.r.pos_y + sp.r.depth], [d0, d1] = runX(g.door) ? [g.door.pos_x, g.door.pos_x + g.door.width] : [g.door.pos_y, g.door.pos_y + g.door.depth];
+      if (Math.min(a1, d1) - Math.max(a0, d0) > 1e-3) doorTop = Math.min(doorTop, sp.h - 0.05);
+    }
+    for (const sp of strips) {
+      if (!g || !sameLine(sp.r, g.door)) { wallBox(sp.r, 0, sp.h); continue; }
+      const X = runX(sp.r), a0 = X ? sp.r.pos_x : sp.r.pos_y, a1 = a0 + (X ? sp.r.width : sp.r.depth), d0 = X ? g.door.pos_x : g.door.pos_y, d1 = d0 + (X ? g.door.width : g.door.depth);
+      const cut = (u0: number, u1: number): R4 => (X ? { ...sp.r, pos_x: u0, width: u1 - u0 } : { ...sp.r, pos_y: u0, depth: u1 - u0 });
+      if (d0 > a0) wallBox(cut(a0, Math.min(a1, d0)), 0, sp.h);
+      if (d1 < a1) wallBox(cut(Math.max(a0, d1), a1), 0, sp.h);
+      if (Math.min(a1, d1) > Math.max(a0, d0)) wallBox(cut(Math.max(a0, d0), Math.min(a1, d1)), doorTop, sp.h);
+    }
+    if (g && doorTop > 0.5) {
+      const dr = g.door, X = runX(dr), type = cfg.doorType ?? "hinged";
+      const dx: Partial<StageBox> = { edges: true, dragId: doorDrag };
+      if (type === "hinged") bx(dr, 0, doorTop, DOOR_C, dx);
+      else if (type === "slide") {   // บานเลื่อนเปิดค้างครึ่งบาน + รางด้านบน
+        const off = ROOM_DOOR.w * 0.45, leaf = X ? { ...dr, pos_x: dr.pos_x + off, pos_y: dr.pos_y + (dr.pos_y > last.r.pos_y ? PANEL : -PANEL) } : { ...dr, pos_y: dr.pos_y + off, pos_x: dr.pos_x + (dr.pos_x > last.r.pos_x ? PANEL : -PANEL) };
+        bx(leaf, 0, doorTop, DOOR_C, dx);
+        bx(X ? { ...leaf, pos_x: dr.pos_x, width: dr.width + off } : { ...leaf, pos_y: dr.pos_y, depth: dr.depth + off }, doorTop, 0.04, STEEL_D);
+      } else {   // ช่องโล่ง: วงกบเหล็ก
+        const t = 0.05;
+        bx(X ? { ...dr, width: t } : { ...dr, depth: t }, 0, doorTop, STEEL_D, dx);
+        bx(X ? { ...dr, pos_x: dr.pos_x + dr.width - t, width: t } : { ...dr, pos_y: dr.pos_y + dr.depth - t, depth: t }, 0, doorTop, STEEL_D, dx);
+        bx(dr, doorTop - t, t, STEEL_D, dx);
+      }
+      if (doorDrag) bx({ pos_x: dr.pos_x - 0.05, pos_y: dr.pos_y - 0.05, width: dr.width + 0.1, depth: dr.depth + 0.1 }, 0, doorTop, "#000000", { opacity: 0, dragId: doorDrag });   // ที่จับลากประตู
+    }
   }
   // ชานพัก = แผ่นบนเสา 4 ต้น (ใต้ชานพักโล่ง วางของเตี้ยกว่าแผ่นได้) + ราวขอบที่ไม่มีบันไดต่อ
   for (const l of landings) {
@@ -673,6 +707,9 @@ export function floorModel(tree0: WhLayoutTree, floorId: string, o: Opts): Stage
   area.h = WALL_H;
   for (const p of parts) {
     if (o.editable) draggables.push({ id: p.id, x: p.pos_x, y: p.pos_y, w: p.width, d: p.depth, z: 0 });
+    // ประตูห้องใต้บันได: ลากเลื่อนตามผนังได้ (2026-12-11 ข้อ 6) — จุดตั้ง = มุมที่จับลาก (ขอบประตู − 5 ซม.)
+    const rd = o.editable && p.kind === "stairs" ? stairRoomDoor(p) : null;
+    if (rd) draggables.push({ id: `sdoor:${p.id}`, x: rd.door.pos_x - 0.05, y: rd.door.pos_y - 0.05, w: rd.door.width + 0.1, d: rd.door.depth + 0.1, z: 0 });
     if (o.editable && single && !o.noHandles && o.selected?.kind === "part" && o.selected.id === p.id) handles = partHandles(p);
   }
   // โซนสี (ปูพื้น): ชื่อโซนบนชิ้นใหญ่สุดของแต่ละโซน · ซ่อนได้จากคำอธิบายสี · ลากย้ายได้เมื่อเลือกอยู่ (ไม่งั้นลากพื้นห้อง = ตีกรอบเลือกเหมือนเดิม)

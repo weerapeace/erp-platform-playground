@@ -128,7 +128,9 @@ export function stairsBelow(tree: Pick<WhLayoutTree, "floors" | "parts">, floorI
 export type StairCfg = { turn?: "l" | "r"; shape?: "u" | "l"; land?: number; n1?: number; n2?: number;
   /** ตัวบันได (2026-12-11 ข้อเสนอ 1): ทึบ (ค่าเริ่มต้น) · โปร่ง = ลูกขั้นลอย + แม่บันได · ห้อง = ทึบ + ห้องใต้บันไดมีประตู */ body?: StairBody;
   /** ราวจับ (ข้อเสนอ 4): เหล็ก (ค่าเริ่มต้น) · กระจก · ไม่มี */ rail?: StairRail;
-  /** แนวขึ้น (y = ตามความลึก · x = ตามความกว้าง) — ตรึงไว้ตอนปรับขนาดจนด้านเท่ากัน/กลับด้าน ไม่ให้บันไดพลิกเอง · ไม่ใส่ = ตามด้านยาว */ axis?: "x" | "y" };
+  /** แนวขึ้น (y = ตามความลึก · x = ตามความกว้าง) — ตรึงไว้ตอนปรับขนาดจนด้านเท่ากัน/กลับด้าน ไม่ให้บันไดพลิกเอง · ไม่ใส่ = ตามด้านยาว */ axis?: "x" | "y";
+  /** ห้องใต้บันได (2026-12-11 ข้อเสนอ 5-7): ผนัง ทึบ (ค่าเริ่ม) / กระจก / ครึ่งกระจก · ด้านประตู ปลายสูง (ค่าเริ่ม) / ข้างซ้าย / ข้างขวา (มองจากคนเดินขึ้น) · ตำแหน่ง 0-1 ในช่วงที่สูงพอ · แบบประตู บานเปิด (ค่าเริ่ม) / บานเลื่อน / ช่องโล่ง */
+  roomWall?: "glass" | "half"; doorSide?: "l" | "r" | "end"; doorPos?: number; doorType?: "slide" | "open" };
 export const STAIR_LAND = { min: 0.6, max: 3 } as const;
 export const STAIR_STEPS = { min: 2, max: 20 } as const;
 export function cleanStair(kind: WhPartKind, style: string | null, v: unknown): StairCfg | null {
@@ -137,6 +139,10 @@ export function cleanStair(kind: WhPartKind, style: string | null, v: unknown): 
   if (o.body === "open" || o.body === "room") out.body = o.body;
   if (o.rail === "glass" || o.rail === "none") out.rail = o.rail;
   if (o.axis === "x" || o.axis === "y") out.axis = o.axis;
+  if (o.roomWall === "glass" || o.roomWall === "half") out.roomWall = o.roomWall;
+  if (o.doorSide === "l" || o.doorSide === "r" || o.doorSide === "end") out.doorSide = o.doorSide;
+  const dp = Number(o.doorPos); if (o.doorPos != null && Number.isFinite(dp)) out.doorPos = Math.round(clamp(dp, 0, 1) * 1000) / 1000;
+  if (o.doorType === "slide" || o.doorType === "open") out.doorType = o.doorType;
   if (style !== "landing") return Object.keys(out).length ? out : null;
   if (o.turn === "l" || o.turn === "r") out.turn = o.turn;
   if (o.shape === "u" || o.shape === "l") out.shape = o.shape;
@@ -331,6 +337,63 @@ export function stairRoomRect(p: StairP): Rect | null {
   if (stairBody(p) !== "room") return null;
   const fl = stairFlights(p).flights, f = fl[fl.length - 1];
   return f ? { ...f.r } : null;
+}
+/** ประตูห้องใต้บันได: กว้าง · สูง (ไม่เกิน) · สูงต่ำสุดที่ยอมให้ทำประตูด้านข้าง */
+export const ROOM_DOOR = { w: 0.8, h: 2.0, minH: 1.7 } as const;
+export type RoomDoorSide = "l" | "r" | "end";
+/** ด้านข้างของช่วงบันได (0 = ขอบพิกัดน้อยของแกนขวาง · 1 = มาก) ที่เป็น "ซ้าย" เมื่อมองจากคนเดินขึ้น */
+const leftSideOf = (dir: StairDir): 0 | 1 => (dir === "x+" || dir === "y-" ? 0 : 1);
+/** ผนังห้องใต้บันได + ช่องประตู (พิกัดผัง) — ใช้ทั้งภาพ 3D และการลากประตู
+ *  face = แถบผนังด้านที่มีประตู · door = ช่องประตู (สี่เหลี่ยมบนผัง) · h = สูงประตู · sides ที่ทำประตูได้ (ข้างที่เตี้ยเกิน = ไม่มี) */
+export function stairRoomDoor(p: StairP, rise = STOREY_H): { side: RoomDoorSide; face: Rect; door: Rect; h: number; u0: number; u1: number; sides: RoomDoorSide[]; flight: StairFlight } | null {
+  if (stairBody(p) !== "room") return null;
+  const fl = stairFlights(p, rise).flights, f = fl[fl.length - 1]; if (!f) return null;
+  const T = 0.04, alongX = f.dir[0] === "x", len = alongX ? f.r.width : f.r.depth, across = alongX ? f.r.depth : f.r.width, st = len / f.n;
+  const under = (i: number) => f.z0 + (i / f.n) * (f.z1 - f.z0) - STAIR_UNDER;
+  const hEnd = under(f.n - 1);
+  // ข้าง: ประตูต้องอยู่ช่วงที่ท้องบันไดสูงพอ (u = ระยะจากปลายต่ำ)
+  // ประตูข้างสูงได้มากสุดเท่าที่ยังมีช่วงยาวพอ (2.00 → ลดทีละ 5 ซม. ถึง 1.70 ม.)
+  const firstAt = (h: number) => Array.from({ length: f.n }, (_, i) => i).find((i) => under(i) >= h - 1e-6) ?? f.n;
+  let dhSide = Math.min(ROOM_DOOR.h, hEnd - 0.05);
+  while (dhSide > ROOM_DOOR.minH + 1e-6 && len - firstAt(dhSide) * st < ROOM_DOOR.w + 0.1) dhSide = Math.round((dhSide - 0.05) * 100) / 100;
+  const first = firstAt(dhSide);
+  const sideOk = dhSide >= ROOM_DOOR.minH - 1e-6 && len - first * st >= ROOM_DOOR.w + 0.1;
+  const endOk = hEnd >= ROOM_DOOR.minH && across >= ROOM_DOOR.w + 0.2;
+  const sides: RoomDoorSide[] = [...(endOk ? ["end" as const] : []), ...(sideOk ? ["l" as const, "r" as const] : [])];
+  if (!sides.length) return null;
+  const want = p.stair?.doorSide ?? "end", side = sides.includes(want) ? want : sides[0], t = p.stair?.doorPos ?? 0.5;
+  const w = ROOM_DOOR.w, toPlan = (u: number) => (f.dir[1] === "+" ? u : len - u);   // u (จากปลายต่ำ) → ระยะจากขอบต้นของ rect
+  if (side === "end") {
+    const face = f.dir === "x+" ? { pos_x: f.r.pos_x + f.r.width - T, pos_y: f.r.pos_y, width: T, depth: f.r.depth } : f.dir === "x-" ? { pos_x: f.r.pos_x, pos_y: f.r.pos_y, width: T, depth: f.r.depth }
+      : f.dir === "y+" ? { pos_x: f.r.pos_x, pos_y: f.r.pos_y + f.r.depth - T, width: f.r.width, depth: T } : { pos_x: f.r.pos_x, pos_y: f.r.pos_y, width: f.r.width, depth: T };
+    const u0 = 0.1, u1 = across - w - 0.1, a = u0 + (u1 - u0) * t;
+    const door = alongX ? { ...face, pos_y: face.pos_y + a, depth: w } : { ...face, pos_x: face.pos_x + a, width: w };
+    return { side, face, door, h: Math.min(ROOM_DOOR.h, hEnd - 0.05), u0, u1, sides, flight: f };
+  }
+  const sd = side === "l" ? leftSideOf(f.dir) : (1 - leftSideOf(f.dir)) as 0 | 1;
+  const face = alongX ? { pos_x: f.r.pos_x, pos_y: sd ? f.r.pos_y + f.r.depth - T : f.r.pos_y, width: f.r.width, depth: T } : { pos_x: sd ? f.r.pos_x + f.r.width - T : f.r.pos_x, pos_y: f.r.pos_y, width: T, depth: f.r.depth };
+  const u0 = first * st, u1 = len - w - 0.05, u = u0 + (u1 - u0) * t;
+  const s = Math.min(toPlan(u), toPlan(u + w));
+  const door = alongX ? { ...face, pos_x: f.r.pos_x + s, width: w } : { ...face, pos_y: f.r.pos_y + s, depth: w };
+  return { side, face, door, h: dhSide, u0, u1, sides, flight: f };
+}
+/** ลากประตูห้องใต้บันได: จุดกลางที่ลากไปอยู่ (x, y) → ด้าน + ตำแหน่ง 0-1 ที่ใกล้ที่สุด · ทำไม่ได้ = null */
+export function stairRoomDoorAt(p: StairP, cx: number, cy: number): { doorSide: RoomDoorSide; doorPos: number } | null {
+  const base = stairRoomDoor(p); if (!base) return null;
+  let best: { doorSide: RoomDoorSide; doorPos: number; d: number } | null = null;
+  for (const side of base.sides) {
+    const g = stairRoomDoor({ ...p, stair: { ...(p.stair ?? {}), doorSide: side, doorPos: 0 } })!, f = g.flight, alongX = f.dir[0] === "x";
+    const fx = g.face.pos_x + g.face.width / 2, fy = g.face.pos_y + g.face.depth / 2;
+    // ตำแหน่งตามแนวผนัง (พิกัดผัง) ของจุดกลางประตู
+    const runsX = g.face.width >= g.face.depth;
+    const pos = runsX ? cx - g.face.pos_x : cy - g.face.pos_y, dist = runsX ? Math.abs(cy - fy) : Math.abs(cx - fx);
+    let t: number;
+    if (side === "end") t = (pos - ROOM_DOOR.w / 2 - g.u0) / Math.max(1e-6, g.u1 - g.u0);
+    else { const len = alongX ? f.r.width : f.r.depth, uc = f.dir[1] === "+" ? pos : len - pos; t = (uc - ROOM_DOOR.w / 2 - g.u0) / Math.max(1e-6, g.u1 - g.u0); }
+    const c = { doorSide: side, doorPos: Math.round(clamp(t, 0, 1) * 1000) / 1000, d: dist };
+    if (!best || c.d < best.d) best = c;
+  }
+  return best ? { doorSide: best.doorSide, doorPos: best.doorPos } : null;
 }
 /** ความสูงที่ว่างใต้ชานพัก (ม.) · ไม่มีชานพัก = null */
 export function underLandingClear(p: StairP): number | null {

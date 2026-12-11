@@ -17,26 +17,11 @@ import { BudgetCard } from "./budget-card";
 import { itemPrice, baht } from "@/lib/warehouse-prices";
 import { SkuPicker } from "@/components/pickers";
 import { RackContents, type BinOps, type StockInfo } from "./rack-contents";
-import { SectionJumpNav, useSectionSpy, type JumpSection } from "@/components/section-jump-nav";
+import { SideDock, type SideDockLayout, type SideDockPanel } from "@/components/side-dock";
+import { whDockDefs, whDockPresets, WH_DOCK_DEFAULT, type WhDockId } from "./panel-dock";
 import { ColorInput } from "@/components/color-picker";
 import { ColorFamilyPicker } from "@/components/color-picker/family-picker";
 
-/** แถบหมวดบนสุดของแผงจัดผัง (ของกลาง SectionJumpNav · เจ้าของเลือก 2026-12-04) — กดแล้วเลื่อนไปหมวดนั้น
- *  คลังวัตถุ / ไฟ / ประตู·หน้าต่าง = แผงเดียวกัน (3 โหมด · 2026-12-10) → กดแล้วเลื่อนไปแผงนั้นและสลับโหมดให้ */
-const HOME_SECS = (): JumpSection[] => [
-  { id: "whs-tpl", label: tr("เทมเพลต", "Templates"), tone: "blue" },
-  { id: "whs-lib", label: tr("คลังวัตถุ", "Objects"), tone: "violet" },
-  { id: "whs-light", label: tr("ไฟ", "Lights"), tone: "amber" },
-  { id: "whs-open", label: tr("ประตู·หน้าต่าง", "Doors · windows"), tone: "rose" },
-  { id: "whs-add", label: tr("ชั้นวาง/โซน", "Racks / zones"), tone: "teal" },
-  { id: "whs-row", label: tr("เพิ่มเป็นแถว", "Add a row"), tone: "indigo" },
-  { id: "whs-help", label: tr("ตัวช่วย", "Helpers"), tone: "amber" },
-  { id: "whs-ver", label: tr("ประวัติผัง", "History"), tone: "emerald" },
-  { id: "whs-color", label: tr("สีโซน", "Zone colours"), tone: "rose" },
-  { id: "whs-size", label: tr("ขนาดพื้น", "Floor size"), tone: "slate" },
-  { id: "whs-trash", label: tr("ถังขยะ", "Trash"), tone: "slate" },
-];
-const CHIP_MODE: Record<string, LibMode> = { "whs-lib": "obj", "whs-light": "light", "whs-open": "open" };
 import {
   rackTotalHeight, rackTotalLimit, levelHeightsForTotal, RACK_HEIGHT_PRESETS, LEN_UNITS, toLenUnit, fromLenUnit, type LenUnit,
   binCode, LIMITS, ZONE_KIND_LABEL, ZONE_KINDS, rackBinCount, stockZoneColor, rackLevelHeights, resizeLevelHeights, aisleWarnings,
@@ -51,7 +36,7 @@ import {
   type WhFloorPart, type WhPartKind, type WhRackTemplate, type WhFloorVersion, type WhFloorItem, type WhItemKind, type ItemOver, type GroupSpec,
   buildingStyle, cleanBuildingStyle, WALL_MATERIALS, ROOF_KINDS, FRAME_DEFAULT, DECOR_DEF,
   type WhBuildingStyle, type WhWallMaterial, type WhRoof, type WhDecor, type WhDecorKind,
-  stairGeom, STAIR_LAND, STAIR_STEPS, type StairCfg, stairBody, stairRail, underLandingClear, stairRoomRect, STOREY_H, HEADROOM, type StairBody, type StairRail,
+  stairGeom, STAIR_LAND, STAIR_STEPS, type StairCfg, stairBody, stairRail, underLandingClear, stairRoomRect, STOREY_H, HEADROOM, type StairBody, type StairRail, stairRoomDoor, type RoomDoorSide,
   isBinKind, binCfgOf, binCellCm, binItemSize, binSizeList, boxSizeList, BIN_COLORS, BIN_SHAPES, BIN_LABELS, type BinCfg, type BinShape, type BinLabel,
   isWheeled, homeOf, atHome, type WheelCfg,
 } from "@/lib/warehouse-layout";
@@ -560,7 +545,7 @@ function DecorCard({ dc, api, head }: { dc: WhDecor; api: EditApi; head: (t: str
 }
 
 export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, building, floor, sel, multi, pickMany, onPickMany, snap, onSnap, minAisle, api, onClear,
-  templates, versions, versionsErr, preview, onRetryVersions, boxes = [], boxSizes = [], binItems = [], binOps, onSelectBin, stock, fullWalls = false, onFullWalls }: {
+  templates, versions, versionsErr, preview, onRetryVersions, boxes = [], boxSizes = [], binItems = [], binOps, onSelectBin, stock, fullWalls = false, onFullWalls, dock }: {
   tree: WhLayoutTree; stockZones: WhStockZone[]; zoneColors: Record<string, string>; trash: WhTrashItem[]; level: "site" | "building" | "floor";
   site: WhSite; building: WhBuilding | null; floor: WhFloor | null; sel: Sel;
   multi: string[]; pickMany: boolean; onPickMany: (v: boolean) => void; snap: number; onSnap: (v: number) => void; minAisle: number;
@@ -570,15 +555,15 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
   binItems?: WhBinItem[]; binOps?: BinOps; onSelectBin?: (holderId: string, level: number, bin: number, kind?: "rack" | "item") => void; stock?: StockInfo;
   /** ผนังเต็มอยู่ไหม + สลับ (เตือนหน้าต่างสูงเกินผนังเตี้ย · ข้อเสนอ 3) */
   fullWalls?: boolean; onFullWalls?: (on: boolean) => void;
+  /** แผงข้างพับได้ (ชั้นนี้) — หน้าเป็นคนเก็บค่าจำต่อคน + แผงเสริม (นับสต็อก/แสง) */
+  dock?: { layout: SideDockLayout<WhDockId>; setLayout: (l: SideDockLayout<WhDockId>) => void; extra?: Partial<Record<WhDockId, SideDockPanel>> };
 }) {
-  const homeSecs = HOME_SECS();
+  const t = useT();
   const { can, permsReady } = useAuth();
   // ขนาดกล่องลัง กับ ขนาดกล่องอะไหล่ อยู่ตารางเดียวกัน (kind) — แยกรายการให้แต่ละที่
   const boxOnly = boxSizeList(boxSizes), binSizes = binSizeList(boxSizes);
   const shopEdit = permsReady && can("shop_planner.edit");
-  const spy = useSectionSpy(homeSecs.map((x) => x.id), 70);
   const [libMode, setLibMode] = useLibMode();
-  const jumpHome = (id: string) => { const m = CHIP_MODE[id]; if (m) { setLibMode(m); spy.jump("whs-lib"); } else spy.jump(id); };
   const head = (title: string) => (
     <div className="mb-1 flex items-center justify-between"><span className="text-sm font-semibold text-slate-800">{title}</span>
       <button type="button" className={`${btn} w-8 px-0`} onClick={onClear} aria-label="ปิด"><Icon name="x" /></button></div>
@@ -665,23 +650,21 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
   if (level === "floor" && floor && building) {
     const rack = sel?.kind === "rack" ? tree.racks.find((r) => r.id === sel.id) : undefined;
     const zone = sel?.kind === "zone" ? tree.zones.find((z) => z.id === sel.id) : undefined;
-    const home = !(sel?.kind === "rack") && !zone && multi.length < 2;
     const part = sel?.kind === "part" ? tree.parts.find((x) => x.id === sel.id) : undefined;
-    if (part) return <div className="space-y-3"><PartCard part={part} api={api} head={head} snap={snap} fullWalls={fullWalls} onFullWalls={onFullWalls} windowCount={tree.parts.filter((x) => x.floor_id === part.floor_id && x.kind === "window").length} upFloor={floorNeighbor(tree, part.floor_id, 1)} /><TrashList trash={trash} onRestore={api.restore} /></div>;
+    const partEl = part ? <PartCard part={part} api={api} head={head} snap={snap} fullWalls={fullWalls} onFullWalls={onFullWalls} windowCount={tree.parts.filter((x) => x.floor_id === part.floor_id && x.kind === "window").length} upFloor={floorNeighbor(tree, part.floor_id, 1)} /> : null;
     const item = sel?.kind === "item" ? tree.items.find((x) => x.id === sel.id) : undefined;
     const ebox = sel?.kind === "box" ? boxes.find((b) => b.id === sel.id) : undefined;
-    if (ebox) return <div className="space-y-3"><BoxCard bx={ebox} tree={tree} boxes={boxes} sizes={boxOnly} api={api} head={head} /><TrashList trash={trash} onRestore={api.restore} /></div>;
-    if (item) return (
-      <div className="space-y-3">
+    const boxEl = ebox ? <BoxCard bx={ebox} tree={tree} boxes={boxes} sizes={boxOnly} api={api} head={head} /> : null;
+    const itemEl = item ? (
+      <>
         {item.kind === "box_stack" && <StackCard stack={item} boxes={boxes} sizes={boxOnly} api={api} />}
         <ItemCard item={item} api={api} head={head} snap={snap} stockZones={stockZones} binSizes={binSizes} zones={lightZones(tree.items.filter((x) => x.floor_id === item.floor_id)).map((z) => z.name).filter(Boolean)} />
         {holderOf(tree, item.id) && building && (
           <RackContents holder={holderOf(tree, item.id)!} tree={tree} items={binItems} boxes={boxes} building={building} floor={floor} ops={binOps} stock={stock}
             selLevel={sel?.level} selBin={sel?.bin} onSelectBin={(l, b) => onSelectBin?.(item.id, l, b, "item")} onSelectBox={(id) => { const b = boxes.find((x) => x.id === id); if (b) api.findBox(b); }} />
         )}
-        <TrashList trash={trash} onRestore={api.restore} />
-      </div>
-    );
+      </>
+    ) : null;
     const zm = new Map(stockZones.map((z) => [z.id, z]));
     const floorRacks = tree.racks.filter((r) => r.floor_id === floor.id);
     const warns = aisleWarnings(floorRacks, minAisle);
@@ -690,13 +673,11 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
     const multiItems = (tree.items ?? []).filter((x) => x.floor_id === floor.id && !x.parked && multi.includes(x.id)), multiItemCount = multiItems.length;
     const g0 = multiItems[0]?.grp;
     const grpItems = g0 && multiItemCount === multi.length && multiItems.every((x) => x.grp === g0) && (tree.items ?? []).filter((x) => x.floor_id === floor.id && !x.parked && x.grp === g0).length === multiItemCount ? multiItems : null;
-    return (
-      <div className="space-y-3">
-        {home && (
-          <div className="sticky top-0 z-10 bg-white/95 py-1.5 backdrop-blur">
-            <SectionJumpNav variant="chips" sections={homeSecs} activeId={spy.activeId === "whs-lib" ? ({ obj: "whs-lib", light: "whs-light", open: "whs-open" } as const)[libMode] : spy.activeId} onJump={jumpHome} />
-          </div>
-        )}
+    const hasSel = !!(part || ebox || item || multi.length > 1 || rack || zone);
+    const panels: Partial<Record<WhDockId, SideDockPanel>> = {
+      ...(dock?.extra ?? {}),
+      ...(hasSel ? { sel: { content: <>
+{partEl}{boxEl}{itemEl}
         {multi.length > 1 && (
           <div className={card}>
             {head(grpItems ? (grpItems[0].grp_label || tr("กลุ่ม", "Group")) : `เลือกไว้ ${multi.length} ชิ้น`)}
@@ -746,12 +727,6 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
             selLevel={sel?.level} selBin={sel?.bin} onSelectBin={(l, b) => onSelectBin?.(rack.id, l, b, "rack")} onSelectBox={(id) => { const b = boxes.find((x) => x.id === id); if (b) api.findBox(b); }} />
         )}
         {rack && <RackBoxesCard rack={rack} boxes={boxes} sizes={boxOnly} api={api} />}
-        {(rack || (!zone && multi.length < 2)) && <div id="whs-tpl" className="scroll-mt-14"><TemplatesCard templates={templates} api={api} rack={rack ?? null} /></div>}
-        {!rack && !zone && multi.length < 2 && <div id="whs-lib" className="scroll-mt-14"><LibraryPanel api={api} mode={libMode} onMode={setLibMode} counts={{
-          obj: tree.items.filter((x) => x.floor_id === floor.id && !ITEM_DEF[x.kind]?.light).length,
-          light: tree.items.filter((x) => x.floor_id === floor.id && !!ITEM_DEF[x.kind]?.light).length,
-          open: tree.parts.filter((x) => x.floor_id === floor.id && x.kind !== "gap" && x.kind !== "wall").length,
-        }} /></div>}
         {zone && zone.kind === "paint" && (() => {
           const group = samePaintZone(zone, tree.zones, stockZones, zoneColors);
           const area = Math.round(group.reduce((s, z) => s + z.width * z.depth, 0) * 10) / 10;
@@ -815,8 +790,20 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
             </div>
           </div>
         )}
-        {!rack && !zone && multi.length < 2 && !sel && <BudgetCard tree={tree} floorId={floor.id} />}
-        {!rack && !zone && multi.length < 2 && (
+</> } } : {}),
+      lib: { content: <>
+        {<div id="whs-lib" className="scroll-mt-14"><LibraryPanel api={api} mode={libMode} onMode={setLibMode} counts={{
+          obj: tree.items.filter((x) => x.floor_id === floor.id && !ITEM_DEF[x.kind]?.light).length,
+          light: tree.items.filter((x) => x.floor_id === floor.id && !!ITEM_DEF[x.kind]?.light).length,
+          open: tree.parts.filter((x) => x.floor_id === floor.id && x.kind !== "gap" && x.kind !== "wall").length,
+        }} /></div>}
+</> },
+      tpl: { content: <>
+        {<div id="whs-tpl" className="scroll-mt-14"><TemplatesCard templates={templates} api={api} rack={rack ?? null} /></div>}
+</> },
+      add: { content: <>
+        {!sel && <BudgetCard tree={tree} floorId={floor.id} />}
+        {(
           <div id="whs-add" className={`${card} scroll-mt-14`}>
             <div className="text-sm font-semibold text-slate-800">จัดผังชั้น {floor.name}</div>
             <p className="mb-2 text-xs text-slate-500">ลากชิ้นในภาพเพื่อย้าย · ลากที่ว่าง = ตีกรอบเลือกหลายชิ้น (Shift เพิ่ม · Ctrl เอาออก) · คลิกขวาลาก = หมุนมุมมอง · กดลูกกลิ้งลาก = เลื่อน · กดค้างที่ชิ้นแล้วลากวน = หมุน</p>
@@ -828,8 +815,8 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
             </div>
           </div>
         )}
-        {!zone && multi.length < 2 && <div id="whs-row" className="scroll-mt-14"><RowCard api={api} fromRack={rack?.code ?? null} /></div>}
-        {!rack && !zone && multi.length < 2 && warns.length > 0 && (
+        {<div id="whs-row" className="scroll-mt-14"><RowCard api={api} fromRack={rack?.code ?? null} /></div>}
+        {warns.length > 0 && (
           <div className="rounded-xl border border-red-200 bg-red-50 p-3">
             <div className="flex items-center gap-1.5 text-sm font-semibold text-red-700"><Icon name="alert-triangle" />ทางเดินแคบ {warns.length} จุด</div>
             <p className="text-xs text-red-700/80">แคบกว่า {minAisle} ม. — รถเข็น/คนยกของเดินผ่านลำบาก (ขึ้นแถบแดงในภาพ)</p>
@@ -838,7 +825,9 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
             </div>
           </div>
         )}
-        {!rack && !zone && multi.length < 2 && (
+</>, badge: warns.length ? <span className="text-red-600">⚠ {warns.length}</span> : undefined },
+      help: { content: <>
+        {(
           <div id="whs-help" className={`${card} scroll-mt-14`}>
             <div className="text-sm font-semibold text-slate-800">ตัวช่วยจัดผัง</div>
             <label className="flex items-center justify-between gap-2 py-1 text-sm">
@@ -854,17 +843,24 @@ export function EditPanel({ tree, stockZones, zoneColors, trash, level, site, bu
             <p className="mt-2 text-xs leading-relaxed text-slate-500">คีย์ลัด: V เลือก/ย้าย · B ตีกรอบ · H มือ (หรือกด Space ค้าง) · O หมุนมุมมอง · S ปรับขนาด · M วัดระยะ · W วาดผนัง · R หมุน · ลูกศรขยับ (Shift = 1 ม.) · Ctrl+D ทำสำเนา · Delete ลบ · Esc ยกเลิกเลือก · Ctrl+Z ย้อน · Ctrl+Y ทำซ้ำ · F เต็มจอ</p>
           </div>
         )}
-        {!rack && !zone && multi.length < 2 && <div id="whs-ver" className="scroll-mt-14"><VersionsCard versions={versions} err={versionsErr} api={api} onRetry={onRetryVersions} /></div>}
-        {!rack && !zone && multi.length < 2 && <div id="whs-color" className="scroll-mt-14"><ZoneColorsCard stockZones={stockZones} zoneColors={zoneColors} api={api} /></div>}
-        {!rack && !zone && multi.length < 2 && (
+</> },
+      ver: { content: <>
+        {<div id="whs-ver" className="scroll-mt-14"><VersionsCard versions={versions} err={versionsErr} api={api} onRetry={onRetryVersions} /></div>}
+</> },
+      color: { content: <>
+        {<div id="whs-color" className="scroll-mt-14"><ZoneColorsCard stockZones={stockZones} zoneColors={zoneColors} api={api} /></div>}
+</> },
+      size: { content: <>
+        {(
           <div id="whs-size" className={`${card} scroll-mt-14`}>
             <div className="text-sm font-semibold text-slate-800">ขนาดพื้น (= ขนาดตึก {building.name})</div>
             <BuildingFields b={building} api={api} sizeOnly />
           </div>
         )}
-        <div id="whs-trash" className="scroll-mt-14"><TrashList trash={trash} onRestore={api.restore} /></div>
-      </div>
-    );
+</> },
+      trash: { content: <TrashList trash={trash} onRestore={api.restore} />, badge: trash.length ? trash.length : undefined },
+    };
+    return <SideDock frame="plain" defs={whDockDefs(t, "edit")} presets={whDockPresets(t)} layout={dock?.layout ?? WH_DOCK_DEFAULT} setLayout={dock?.setLayout ?? (() => {})} panels={panels} defaultLayout={WH_DOCK_DEFAULT} />;
   }
   return null;
 }
@@ -1052,7 +1048,8 @@ function StairStyleFields({ part, api }: { part: WhFloorPart; api: EditApi }) {
         <div className="flex gap-1">{bodies.map((b) => <button key={b.k} type="button" className={seg(body === b.k)} onClick={() => body !== b.k && set({ body: b.k === "solid" ? undefined : b.k }, t(`บันได${b.th}`, `${b.en} stairs`))}>{t(b.th, b.en)}</button>)}</div>
         <p className="mt-0.5 text-[11px] text-slate-400">{body === "solid" ? t("ใต้บันไดทึบถึงพื้น วางของไม่ได้", "Filled to the floor — nothing fits under")
           : body === "open" ? t("ลูกขั้นลอย + แม่บันได · ใต้บันไดวางของที่เตี้ยกว่าท้องบันไดได้", "Floating treads — low items fit underneath")
-          : t("ผนังรอบใต้บันได + ประตูด้านปลายสูง · ข้างในวางของเตี้ยได้", "Walled in with a door at the tall end — low items fit inside")}</p>
+          : t("ผนังรอบใต้บันได + ประตู (เลือกด้าน/เลื่อนได้ข้างล่าง) · ข้างในวางของเตี้ยได้", "Walled in with a door (pick side / slide below) — low items fit inside")}</p>
+        {room && <StairRoomFields part={part} api={api} />}
         {room && <button type="button" className={`${btn} mt-1 h-7 w-full text-xs`} onClick={() => api.addZone("other", { ...room, label: t("ห้องใต้บันได", "Under-stair room") })}><Icon name="plus" />{t("สร้างโซนห้องเก็บของใต้บันได", "Add an under-stair storage zone")}</button>}
       </div>
       <div>
@@ -1061,6 +1058,38 @@ function StairStyleFields({ part, api }: { part: WhFloorPart; api: EditApi }) {
       </div>
       {clear != null && <p className="text-[11px] text-slate-500">{t(`ใต้ชานพักโล่ง สูงได้ไม่เกิน ${Math.round(clear * 100)} ซม. (ของที่สูงกว่าจะชน)`, `Clear under the landing: up to ${Math.round(clear * 100)} cm (taller items collide)`)}</p>}
       <p className="text-[11px] text-slate-400">{t(`ชั้นบนเจาะพื้นเฉพาะช่วงที่บันไดสูงเกิน ${Math.round((STOREY_H - HEADROOM) * 100)} ซม. (เว้นที่เหนือหัว ${Math.round(HEADROOM * 100)} ซม.) ที่เหลือวางของได้`, `Upstairs, the floor is cut only where the stairs rise above ${Math.round((STOREY_H - HEADROOM) * 100)} cm (${Math.round(HEADROOM * 100)} cm headroom); the rest stays usable`)}</p>
+    </div>
+  );
+}
+
+/** ห้องใต้บันได (2026-12-11 ข้อ 5-7): ผนัง ทึบ/กระจก/ครึ่งกระจก · ด้านประตู · เลื่อนประตู · แบบประตู — ลากประตูในภาพ 3D ได้ด้วย · ย้อนได้ Ctrl+Z */
+function StairRoomFields({ part, api }: { part: WhFloorPart; api: EditApi }) {
+  const t = useT();
+  const cfg: StairCfg = part.stair ?? {}, g = stairRoomDoor(part);
+  const set = (patch: StairCfg, label: string) => api.updatePart(part.id, { stair: { ...cfg, ...patch } }, label);
+  const seg = (on: boolean) => `h-8 flex-1 rounded-lg border px-1.5 text-xs ${on ? "border-blue-500 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`;
+  const wall = cfg.roomWall ?? "solid", type = cfg.doorType ?? "hinged";
+  const [pos, setPos] = useState<number | null>(null);
+  const shown = Math.round((pos ?? cfg.doorPos ?? 0.5) * 100);
+  const commitPos = () => { if (pos != null && pos !== (cfg.doorPos ?? 0.5)) set({ doorPos: pos }, t("เลื่อนประตูห้องใต้บันได", "Move under-stair door")); setPos(null); };
+  const walls: { k: "solid" | "glass" | "half"; th: string; en: string }[] = [{ k: "solid", th: "ทึบ", en: "Solid" }, { k: "glass", th: "กระจก", en: "Glass" }, { k: "half", th: "ครึ่งกระจก", en: "Half glass" }];
+  const sideLb: Record<RoomDoorSide, [string, string]> = { end: ["ด้านปลายสูง", "Tall end"], l: ["ข้างซ้าย", "Left side"], r: ["ข้างขวา", "Right side"] };
+  const types: { k: "hinged" | "slide" | "open"; th: string; en: string }[] = [{ k: "hinged", th: "บานเปิด", en: "Hinged" }, { k: "slide", th: "บานเลื่อน", en: "Sliding" }, { k: "open", th: "ช่องโล่ง", en: "Open" }];
+  return (
+    <div className="mt-1.5 space-y-1.5 rounded-lg border border-slate-200 bg-slate-50 p-2">
+      <div className="text-xs font-medium text-slate-600">{t("ผนังห้อง", "Room walls")}</div>
+      <div className="flex gap-1">{walls.map((w) => <button key={w.k} type="button" className={seg(wall === w.k)} onClick={() => wall !== w.k && set({ roomWall: w.k === "solid" ? undefined : w.k }, t(`ผนังห้องใต้บันได${w.th}`, `${w.en} under-stair walls`))}>{t(w.th, w.en)}</button>)}</div>
+      {g ? <>
+        <div className="text-xs font-medium text-slate-600">{t("ด้านประตู", "Door side")}</div>
+        <div className="flex gap-1">{g.sides.map((s) => <button key={s} type="button" className={seg(g.side === s)} onClick={() => g.side !== s && set({ doorSide: s, doorPos: 0.5 }, t("ย้ายประตูห้องใต้บันได", "Move under-stair door"))}>{t(...sideLb[s])}</button>)}</div>
+        <label className="block text-xs text-slate-600">{t("เลื่อนประตู", "Door position")} <span className="tabular-nums text-slate-500">{shown}%</span>
+          <input type="range" min={0} max={100} step={1} value={shown} className="mt-0.5 w-full"
+            onChange={(e) => setPos(Number(e.target.value) / 100)} onPointerUp={commitPos} onKeyUp={commitPos} onBlur={commitPos} />
+        </label>
+        <div className="text-xs font-medium text-slate-600">{t("แบบประตู", "Door type")}</div>
+        <div className="flex gap-1">{types.map((d) => <button key={d.k} type="button" className={seg(type === d.k)} onClick={() => type !== d.k && set({ doorType: d.k === "hinged" ? undefined : d.k }, t(`ประตูห้องใต้บันได${d.th}`, `${d.en} under-stair door`))}>{t(d.th, d.en)}</button>)}</div>
+        <p className="text-[11px] text-slate-400">{t("ลากประตูในภาพ 3D เลื่อนไปตามผนังหรือย้ายด้านได้ · เลื่อนได้เฉพาะช่วงที่สูงพอคนเดินเข้า", "Drag the door in 3D along the wall or to another side · only where it's tall enough to walk in")}</p>
+      </> : <p className="text-[11px] text-amber-600">{t("บันไดเตี้ย/แคบเกินจะทำประตูได้ — ขยายบันไดหรือเปลี่ยนเป็นแบบโปร่ง", "Too low or narrow for a door — enlarge the stairs or use open stairs")}</p>}
     </div>
   );
 }

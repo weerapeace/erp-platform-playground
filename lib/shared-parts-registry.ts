@@ -1745,6 +1745,14 @@ export const SHARED_PARTS: SharedPart[] = [
     notWhen: "กดแล้วเปลี่ยนเนื้อหาทั้งก้อน ใช้ SettingsNavLayout · แท็บธรรมดา ใช้ ScrollTabs",
   },
   {
+    key: "side-dock", label: "แผงข้างแบบพับได้ (เลือกแผงที่โชว์ · จัดลำดับ · ชุดแผง)", code: "SideDock · SideDockMenu · parseSideDock · openDockPanel · applyDockPreset", category: "layout",
+    source: { path: "components/side-dock", names: ["SideDock", "SideDockMenu", "parseSideDock", "openDockPanel", "applyDockPreset", "dockDefaults"] },
+    what: "แผงข้างหลายเรื่องที่ผู้ใช้จัดเองได้: แต่ละแผงพับ/กาง · ลาก ⋮⋮ สลับลำดับ · × ซ่อน · เมนู \"แผง ▾\" ติ๊กเลือกแผงที่โชว์ · ย่อเป็นแถบไอคอน 44px · ชุดแผงสำเร็จรูป (presets) กดทีเดียวโชว์เฉพาะแผงของงานนั้น · มือถือ (frame plain) มีแถวชิปเปิด/ปิดแผง · ค่าที่จัดไว้จำต่อผู้ใช้ (หน้าเก็บด้วย useUserPref + parseSideDock)",
+    when: "หน้าที่มีแผงข้างหลายเรื่องและผู้ใช้แต่ละคนใช้ไม่เหมือนกัน (หน้าเวกเตอร์ = แถบขวาเต็มสูง frame aside · จัดผังคลัง 3D = การ์ดในคอลัมน์ frame plain + ชุดแผง จัดผัง/นับสต็อก/แสงไฟ)",
+    notWhen: "แผงเดียว ใช้การ์ดธรรมดา · สลับหน้าเนื้อหาทั้งก้อน ใช้ ScrollTabs · ฟอร์มยาวกระโดดไปหัวข้อ ใช้ SectionJumpNav",
+    note: "แผงที่ไม่มีเนื้อหาตอนนี้ (panels[id] ไม่ใส่) = ไม่โชว์ เช่น \"แก้ชิ้นที่เลือก\" ตอนยังไม่ได้เลือก · คู่มือ docs/side-dock.md",
+  },
+  {
     key: "choice-tile", label: "ปุ่มไอคอนใหญ่เลือกชนิด (มีอนิเมชัน)", code: "ChoiceTile", category: "input",
     source: { path: "components/choice-tile" },
     what: "ปุ่มไอคอนใหญ่สำหรับเลือกชนิดงาน กดแล้วเพิ่มกล่อง/การ์ดของชนิดนั้น · ชี้แล้วยกตัว + คลื่นน้ำตอนกด + ป้ายติ๊กเด้งเข้า + ปุ่ม x เอาออก · aria-pressed + คีย์บอร์ดครบ · ปิดอนิเมชันเองเมื่อเครื่องตั้งลดการเคลื่อนไหว",

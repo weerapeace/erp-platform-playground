@@ -39,7 +39,7 @@ import {
   lightScene, monthWithDay, outdoorSun, northVec, floorLux, darkBins, luxColor, lightZones, isLamp, lampWatts, holderBinCode, DEFAULT_LUX_MIN, shrinkBlock, levelHeightsForTotal, isLenUnit, type LenUnit, findBinByCode, floorBinIndex,
   lampZone, DECOR_DEF, type WhDecor, stockZoneColor,
   isWheeled, wheelTilt, wheelBox, turnWheeled, homeOf, homePatch, atHome,
-  planWallErase, planWallRestore, clampIntoFloor, stairHoles, upperStairClash, pinStairAxis, floorNeighbor, PART_STYLES, styleDef, hasStyles, rectsOverlap, isRaisedWallItem, roomRectsAt, paintLegend, paintZoneColor, samePaintZone, PAINT_SWATCHES, WALL_T, type WallErasePlan,
+  planWallErase, planWallRestore, clampIntoFloor, stairHoles, upperStairClash, pinStairAxis, stairRoomDoor, stairRoomDoorAt, floorNeighbor, PART_STYLES, styleDef, hasStyles, rectsOverlap, isRaisedWallItem, roomRectsAt, paintLegend, paintZoneColor, samePaintZone, PAINT_SWATCHES, WALL_T, type WallErasePlan,
 } from "@/lib/warehouse-layout";
 import { LightingCard, SunCard, hhmm, monthName, type LightPrefs } from "./lighting-panel";
 import type { StageQuality } from "@/components/warehouse-3d";
@@ -47,6 +47,8 @@ import { DraftBar, DraftEntry, ParkStrip } from "./draft-park";
 import { ViewPanel, EditPanel, BoxSearch, holdKey, LenUnitCtx, type BoxPlace, type EditApi, type HoldSpec, type PlaceSpot, type Sel } from "./panels";
 import { SplitHandle, useSplitWidth } from "@/components/split-handle";
 import { useUserPref } from "@/lib/use-user-pref";
+import { SideDock, openDockPanel, type SideDockLayout, type SideDockPanel } from "@/components/side-dock";
+import { whDockAll, whDockDefs, whDockPresets, parseWhDock, WH_DOCK_DEFAULT, type WhDockId } from "./panel-dock";
 import { useFileRefUrls } from "@/components/file-ref";
 import { itemDisplayName, itemsToShopPlan } from "@/lib/warehouse-library";
 import { itemPrice } from "@/lib/warehouse-prices";
@@ -893,6 +895,16 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   // แผงขวา: ลากเส้นแบ่งปรับกว้าง (ของกลาง SplitHandle · จำต่อคน) + พับเก็บได้ · มือถือ: ลากขีดใต้ภาพปรับสูงภาพ
   const panelSplit = useSplitWidth("warehouse3d_panel", { min: 260, reserve: 480 });
   const [panelFolded, setPanelFolded] = useUserPref<boolean>("warehouse3d_panel_folded", false, (v) => (typeof v === "boolean" ? v : null));
+  // แผงข้างพับได้แบบหน้าเวกเตอร์ (2026-12-11 · ของกลาง components/side-dock): ลำดับ/โชว์/กาง จำต่อคน · ย่อเป็นแถบไอคอน = ค่าพับแผงเดิม
+  const [dockPref, setDockPref] = useUserPref<SideDockLayout<WhDockId>>("warehouse3d_dock", WH_DOCK_DEFAULT, (r) => parseWhDock(r));
+  const dockLayout = useMemo(() => ({ ...dockPref, icons: panelFolded }), [dockPref, panelFolded]);
+  const setDockLayout = (l: SideDockLayout<WhDockId>) => { if (l.icons !== panelFolded) setPanelFolded(l.icons); setDockPref({ ...l, icons: false }); };
+  // เลือกชิ้นในภาพ = เปิดแผง "แก้ชิ้นที่เลือก" ให้เอง (ข้อเสนอ 3) · ซ่อนอยู่ = ขึ้นบนสุด · พับเป็นไอคอนอยู่ = ไม่กางให้ (เคารพที่ผู้ใช้ย่อไว้)
+  useEffect(() => {
+    if (!sel || !editable || panelFolded || (dockPref.shown.sel && dockPref.open.sel)) return;
+    setDockPref(dockPref.shown.sel ? { ...dockPref, open: { ...dockPref.open, sel: true } } : openDockPanel(whDockAll(tr), dockPref, "sel", true));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sel?.kind, sel?.id]);
   const [stageH, setStageH] = useState<number | null>(null);
   useEffect(() => { try { const v = Number(window.localStorage.getItem("wh3d.stageH")); if (v >= 200) setStageH(v); } catch { /* ไม่เป็นไร */ } }, []);
   const stageGrip = (e: { currentTarget: HTMLDivElement; clientY: number; pointerId: number }) => {
@@ -1077,6 +1089,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   };
   const placeCheck = (id: string, x: number, y: number) => {
     if (!tree) return false;
+    if (id.startsWith("sdoor:")) return true;   // ประตูห้องใต้บันได — constrainDrag ตรึงไว้บนผนังแล้ว
     if (nav.level === "site" && site) {
       const dc = (site.decor ?? []).find((v) => v.id === id);
       if (dc) return decorFits({ ...dc, x, y });
@@ -1112,7 +1125,18 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
     return false;
   };
   /** ระหว่างลาก: ประตู/หน้าต่างเลื่อนไปตามแนวผนังที่ใกล้สุด · อย่างอื่นปัดตามระยะปัด */
+  /** ลากประตูห้องใต้บันได → ด้าน + ตำแหน่งที่ใกล้สุด (จำไว้ใช้ตอนปล่อย) */
+  const doorSpot = useRef<{ id: string; doorSide: "l" | "r" | "end"; doorPos: number } | null>(null);
   const constrainDrag = (id: string, x: number, y: number) => {
+    if (id.startsWith("sdoor:")) {
+      const sp = floorParts.find((v) => v.id === id.slice(6)), cur = sp ? stairRoomDoor(sp) : null;
+      if (!sp || !cur) return null;
+      const at = stairRoomDoorAt(sp, x + 0.05 + cur.door.width / 2, y + 0.05 + cur.door.depth / 2);
+      const nd = at ? stairRoomDoor({ ...sp, stair: { ...(sp.stair ?? {}), ...at } }) : null;
+      if (!at || !nd) return null;
+      doorSpot.current = { id: sp.id, ...at };
+      return { x: nd.door.pos_x - 0.05, y: nd.door.pos_y - 0.05 };
+    }
     const part = nav.level === "floor" ? floorParts.find((v) => v.id === id) : undefined;
     if (part && isOpening(part.kind)) {
       const sp = snapOpening(openingLen(part), x + part.width / 2, y + part.depth / 2, wallSegments(floorParts.filter((v) => v.id !== id), area.w, area.d), Math.min(snapStep, 0.1));
@@ -1217,6 +1241,13 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
           if (!p.parked) toast.info(`${pieceLabel(p)} อยู่ที่พักแล้ว${n ? ` · ของข้างใน ${n} รายการยังอยู่ครบ` : ""} — ลากกลับลงพื้นได้ (Ctrl+Z ย้อน)`);
         } else unparkAt(id, { pos_x: x, pos_y: y });
         setMulti([]); setSel({ kind: p._k, id });
+        return;
+      }
+      if (id.startsWith("sdoor:")) {
+        const ds = doorSpot.current, sp = floorParts.find((v) => v.id === id.slice(6));
+        doorSpot.current = null;
+        if (ds && sp && ds.id === sp.id) api.updatePart(sp.id, { stair: { ...(sp.stair ?? {}), doorSide: ds.doorSide, doorPos: ds.doorPos } }, tr("เลื่อนประตูห้องใต้บันได", "Move under-stair door"));
+        setSel({ kind: "part", id: id.slice(6) });
         return;
       }
       const part = floorParts.find((v) => v.id === id);
@@ -2705,6 +2736,38 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
   };
 
   // ── วาดหน้า ───────────────────────────────────────────────────────────────
+  // แผงนับสต็อก + แสงไฟ (อยู่ในแผงข้างพับได้ตอนดูชั้น)
+  const countEl = nav.level === "floor" && floor && building && !preview && tree ? (() => {
+                    const h = tree && sel && (sel.kind === "rack" || sel.kind === "item") ? holderOf(tree, sel.id) : null;
+                    return <>
+                      {locMissing && <p className="mb-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">ไม่พบช่อง {locMissing} บนผัง (ช่องอาจถูกลบหรือย้าย)</p>}
+                      <CountCard overlay={countOv} prefix={`${building.code}-${floor.name}-`} totalBins={binIndex?.size ?? 0} countedBins={countTint?.counted ?? 0}
+                        holder={h} level={h ? sel?.level : undefined} bin={h ? sel?.bin : undefined} />
+                    </>;
+                  })() : null;
+  const lightEl = nav.level === "floor" && floor && building && !preview && tree ? (() => {
+                    const zones = lightZones(floorItems);
+                    const lamps = floorItems.filter(isLamp);
+                    const prefix = `${building.code}-${floor.name}-`;
+                    const dark = (lightCalc?.dark ?? []).map((b) => {
+                      const h = holderOf(tree, b.holderId);
+                      return { key: `${b.holderId}:${b.level}:${b.bin}`, label: h ? holderBinCode(prefix, h, b.level, b.bin) : "?", lux: b.lux, onGo: () => setSel({ kind: b.kind, id: b.holderId, level: b.level, bin: b.bin }) };
+                    });
+                    const setOff = (next: string[]) => setLightOffMap({ ...lightOffMap, [floor.id]: next });
+                    return <LightingCard on={lightOn} onToggle={setLightOn} prefs={{ ...lightP, quality }}
+                      onPrefs={(p) => { const { quality: q, ...rest } = p; if (q) setQualityPref(q); if (Object.keys(rest).length) setLightP({ ...lightP, ...rest }); }}
+                      zones={zones} off={offZones} onZoneToggle={(z) => setOff(offZones.includes(z) ? offZones.filter((x) => x !== z) : [...offZones, z])}
+                      onAllZones={(on) => setOff(on ? [] : zones.map((z) => z.name))}
+                      editable={editable} onRenameZone={renameLightZone} onDeleteZone={deleteLightZone}
+                      northDeg={building.north_deg ?? 0} onNorth={(deg) => api.updateBuilding(building.id, { north_deg: deg })}
+                      onAddLamp={(kind) => api.hold({ kind: "item", key: kind })} heldKey={api.held}
+                      stats={{ lamps: lamps.length, watts: lamps.reduce((t, x) => t + lampWatts(x), 0), darkPct: lightCalc?.darkPct ?? null, windows: lightCalc?.sc.windows.length ?? 0, daylight: !!lightCalc?.sc.sun, holders: floorRacks.length + floorItems.filter((x) => ITEM_DEF[x.kind]?.storage).length }}
+                      dark={dark} />;
+                  })() : null;
+  const dockMode = nav.level === "floor" && !!floor && !!building && !preview;
+  const dockExtra: Partial<Record<WhDockId, SideDockPanel>> = { ...(countEl ? { count: { content: countEl } } : {}), ...(lightEl ? { light: { content: lightEl } } : {}) };
+  const dockDefs = whDockDefs(tr, editable ? "edit" : "view");
+  const dockPresets = whDockPresets(tr).filter((p) => editable || p.key !== "layout");
   const crumbBtn = "rounded-md px-1.5 py-0.5 text-blue-700 hover:bg-blue-50";
   const seg = (on: boolean) => `inline-flex h-8 items-center gap-1.5 px-3 text-sm ${on ? "bg-blue-50 text-blue-700" : "bg-white text-slate-600 hover:bg-slate-50"}`;
 
@@ -2797,7 +2860,7 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                   onRename={(l) => void renameDraft(l)} onPrint={() => void printDraft()} onDiscard={() => void discardDraft()} onApply={() => void applyDraft()} onExit={() => void exitDraft()} />
               )}
               <FullscreenStage fs={fs} className="">
-              <div ref={panelSplit.containerRef} className={`flex flex-col gap-3 lg:grid lg:gap-0 ${panelFolded ? "lg:grid-cols-[minmax(0,1fr)_14px_40px]" : "lg:grid-cols-[minmax(0,1fr)_14px_var(--pv-w)]"} ${fs.on ? "min-h-0 flex-1" : ""}`}
+              <div ref={panelSplit.containerRef} className={`flex flex-col gap-3 lg:grid lg:gap-0 ${panelFolded ? "lg:grid-cols-[minmax(0,1fr)_14px_44px]" : "lg:grid-cols-[minmax(0,1fr)_14px_var(--pv-w)]"} ${fs.on ? "min-h-0 flex-1" : ""}`}
                 style={{ ...panelSplit.style("340px"), ...(stageH && !fs.on ? { ["--wh-h" as string]: `${stageH}px` } : {}) }}>
                 <Warehouse3D model={shownModel ?? stageModel ?? model} onPick={preview ? () => {} : onPick} canPlace={placeCheck} constrainDrag={constrainDrag} onDragEnd={onDragEnd} onDragMove={onDragMove}
                   canResize={resizeCheck} onResize={onResize} onRotate={onRotate} canSpin={canSpin} spinFits={spinFits} onSpin={onSpin} onBoxSelect={onBoxSelect}
@@ -2886,12 +2949,15 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                 {!fs.on && <div onPointerDown={stageGrip} role="separator" aria-orientation="horizontal" aria-label="ปรับความสูงภาพ" title="ลากเพื่อปรับความสูงภาพ"
                   className="-my-1.5 flex h-5 cursor-row-resize touch-none items-center justify-center lg:hidden"><span className="h-1 w-10 rounded-full bg-slate-300" /></div>}
                 {panelFolded ? <div className="hidden lg:block" /> : <SplitHandle split={panelSplit} label="ปรับความกว้างแผง" />}
-                {panelFolded ? (
+                {panelFolded && dockMode ? (
+                  <div className="hidden lg:block"><SideDock frame="plain" defs={dockDefs} layout={dockLayout} setLayout={setDockLayout}
+                    panels={Object.fromEntries(dockDefs.filter((d) => d.id !== "sel" || (editable && sel)).map((d) => [d.id, { content: null }]))} /></div>
+                ) : panelFolded ? (
                   <button type="button" onClick={() => setPanelFolded(false)} title="เปิดแผงจัดผัง" aria-label="เปิดแผง"
                     className="hidden flex-col items-center gap-2 rounded-xl border border-slate-200 bg-white pt-3 text-slate-500 hover:bg-blue-50 hover:text-blue-700 lg:flex"><Icon name="layout-sidebar-right" /><span className="text-xs [writing-mode:vertical-rl]">เปิดแผง</span></button>
                 ) : null}
                 <div className={`min-w-0 lg:overflow-y-auto ${panelFolded ? "lg:hidden" : ""} ${fs.on ? "max-h-[40vh] lg:max-h-none" : "lg:max-h-[calc(100vh-200px)]"}`}>
-                  <div className="mb-2 hidden justify-end lg:flex">
+                  <div className={`mb-2 hidden justify-end ${dockMode ? "" : "lg:flex"}`}>
                     <button type="button" onClick={() => setPanelFolded(true)} title="พับแผงเก็บข้าง (ภาพกว้างขึ้น)" className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-600 hover:bg-slate-50"><Icon name="layout-sidebar-right" />พับแผง</button>
                   </div>
                   {nav.level !== "floor" && site && (
@@ -2899,38 +2965,18 @@ export function WarehouseView({ embedded = false, zoneTotals, request }: {
                       onPrefs={(p) => setLightP({ ...lightP, ...p })} northDeg={site.north_deg ?? 0} editable={editable && !preview}
                       onNorth={(deg) => api.updateSite({ north_deg: deg })} daylight={!!outdoorSun(lightP.hour, lightP.month, lightP.day, site.north_deg ?? 0).dir} />
                   )}
-                  {nav.level === "floor" && floor && building && !preview && (() => {
-                    const h = tree && sel && (sel.kind === "rack" || sel.kind === "item") ? holderOf(tree, sel.id) : null;
-                    return <>
-                      {locMissing && <p className="mb-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">ไม่พบช่อง {locMissing} บนผัง (ช่องอาจถูกลบหรือย้าย)</p>}
-                      <CountCard overlay={countOv} prefix={`${building.code}-${floor.name}-`} totalBins={binIndex?.size ?? 0} countedBins={countTint?.counted ?? 0}
-                        holder={h} level={h ? sel?.level : undefined} bin={h ? sel?.bin : undefined} />
-                    </>;
-                  })()}
-                  {nav.level === "floor" && floor && building && !preview && (() => {
-                    const zones = lightZones(floorItems);
-                    const lamps = floorItems.filter(isLamp);
-                    const prefix = `${building.code}-${floor.name}-`;
-                    const dark = (lightCalc?.dark ?? []).map((b) => {
-                      const h = holderOf(tree, b.holderId);
-                      return { key: `${b.holderId}:${b.level}:${b.bin}`, label: h ? holderBinCode(prefix, h, b.level, b.bin) : "?", lux: b.lux, onGo: () => setSel({ kind: b.kind, id: b.holderId, level: b.level, bin: b.bin }) };
-                    });
-                    const setOff = (next: string[]) => setLightOffMap({ ...lightOffMap, [floor.id]: next });
-                    return <LightingCard on={lightOn} onToggle={setLightOn} prefs={{ ...lightP, quality }}
-                      onPrefs={(p) => { const { quality: q, ...rest } = p; if (q) setQualityPref(q); if (Object.keys(rest).length) setLightP({ ...lightP, ...rest }); }}
-                      zones={zones} off={offZones} onZoneToggle={(z) => setOff(offZones.includes(z) ? offZones.filter((x) => x !== z) : [...offZones, z])}
-                      onAllZones={(on) => setOff(on ? [] : zones.map((z) => z.name))}
-                      editable={editable} onRenameZone={renameLightZone} onDeleteZone={deleteLightZone}
-                      northDeg={building.north_deg ?? 0} onNorth={(deg) => api.updateBuilding(building.id, { north_deg: deg })}
-                      onAddLamp={(kind) => api.hold({ kind: "item", key: kind })} heldKey={api.held}
-                      stats={{ lamps: lamps.length, watts: lamps.reduce((t, x) => t + lampWatts(x), 0), darkPct: lightCalc?.darkPct ?? null, windows: lightCalc?.sc.windows.length ?? 0, daylight: !!lightCalc?.sc.sun, holders: floorRacks.length + floorItems.filter((x) => ITEM_DEF[x.kind]?.storage).length }}
-                      dark={dark} />;
-                  })()}
+                  {!dockMode && dockExtra.count?.content}
+                  {!dockMode && dockExtra.light?.content}
                   {editable
                     ? <LenUnitCtx.Provider value={lenCtx}><EditPanel tree={tree} stockZones={data.stockZones} zoneColors={data.zoneColors ?? {}} trash={data.trash} level={nav.level} site={site} building={building} floor={floor}
                         sel={sel} multi={multi} pickMany={pickMany} onPickMany={setPickMany} snap={snapStep} onSnap={changeSnap} minAisle={MIN_AISLE} api={api} onClear={clearSel}
                         binItems={data.binItems ?? []} binOps={binOps} stock={stockInfo} onSelectBin={(hid, level, bin, kind) => setSel({ kind: kind ?? "rack", id: hid, level, bin })} fullWalls={fullWalls} onFullWalls={setFullWalls}
-                        boxes={data.boxes ?? []} boxSizes={[...SYSTEM_BOX_SIZES, ...(data.boxSizes ?? [])]} templates={[...SYSTEM_RACK_TEMPLATES, ...(data.templates ?? [])]} versions={versions} versionsErr={versionsErr} preview={preview} onRetryVersions={() => floor && void loadVersions(floor.id)} /></LenUnitCtx.Provider>
+                        boxes={data.boxes ?? []} boxSizes={[...SYSTEM_BOX_SIZES, ...(data.boxSizes ?? [])]} templates={[...SYSTEM_RACK_TEMPLATES, ...(data.templates ?? [])]} versions={versions} versionsErr={versionsErr} preview={preview} onRetryVersions={() => floor && void loadVersions(floor.id)}
+                        dock={dockMode ? { layout: dockLayout, setLayout: setDockLayout, extra: dockExtra } : undefined} /></LenUnitCtx.Provider>
+                    : dockMode ? <SideDock frame="plain" defs={dockDefs} presets={dockPresets} layout={dockLayout} setLayout={setDockLayout} defaultLayout={WH_DOCK_DEFAULT} panels={{ ...dockExtra, info: { content: <ViewPanel tree={tree} stockZones={data.stockZones} zoneColors={data.zoneColors ?? {}} level={nav.level} siteId={site.id} building={building} floor={floor} sel={sel}
+                        onGoBuilding={goBuilding} onGoFloor={goFloor} boxes={data.boxes ?? []} onSelectBox={(id) => setSel({ kind: "box", id })}
+                        binItems={data.binItems ?? []} binOps={data.canEdit ? binOps : undefined} stock={stockInfo}
+                        onSelectBin={(rackId, level, bin, kind) => setSel({ kind: kind ?? "rack", id: rackId, level, bin })} onClear={clearSel} /> } }} />
                     : <ViewPanel tree={tree} stockZones={data.stockZones} zoneColors={data.zoneColors ?? {}} level={nav.level} siteId={site.id} building={building} floor={floor} sel={sel}
                         onGoBuilding={goBuilding} onGoFloor={goFloor} boxes={data.boxes ?? []} onSelectBox={(id) => setSel({ kind: "box", id })}
                         binItems={data.binItems ?? []} binOps={data.canEdit ? binOps : undefined} stock={stockInfo}
