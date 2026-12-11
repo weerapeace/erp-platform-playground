@@ -45,3 +45,31 @@ export function loadGltfLoader(): Promise<Three> {
   }).catch((e) => { gltfLoader = null; throw e; });
   return gltfLoader;
 }
+
+/** โหลดไฟล์สคริปต์ 1 ไฟล์ (ทีละไฟล์ตามลำดับ) */
+function addScript(src: string, ok: () => boolean): Promise<void> {
+  if (ok()) return Promise.resolve();
+  return new Promise<void>((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = src;
+    s.async = true;
+    s.onload = () => (ok() ? resolve() : reject(new Error(`${src} not ready`)));
+    s.onerror = () => reject(new Error(`load ${src} failed`));
+    document.head.appendChild(s);
+  });
+}
+
+let fbxLoader: Promise<Three> | null = null;
+/** ตัวอ่านไฟล์ .fbx (FBXLoader ของ three r128 + fflate + NURBS) — ใช้ตอนอัปโหลดเข้าคลังโมเดล 3D เท่านั้น (แปลงเป็น .glb ก่อนเก็บ)
+ *  ไฟล์ใน public/vendor (ดาวน์โหลด 2026-12-11 · ที่มา + sha256 ใน three-r128-fbxloader.LICENSE.md) */
+export function loadFbxLoader(): Promise<Three> {
+  fbxLoader ??= loadThree().then(async (T) => {
+    const w = window as unknown as { fflate?: unknown };
+    await addScript("/vendor/fflate-0.6.9.min.js", () => !!w.fflate);
+    await addScript("/vendor/three-r128-nurbs-utils.js", () => !!T.NURBSUtils);
+    await addScript("/vendor/three-r128-nurbs-curve.js", () => !!T.NURBSCurve);
+    await addScript("/vendor/three-r128-fbxloader.js", () => !!T.FBXLoader);
+    return T;
+  }).catch((e) => { fbxLoader = null; throw e; });
+  return fbxLoader;
+}

@@ -5,7 +5,7 @@
  *   ใช้ three r128 จาก public/vendor (lib/three-loader) · ตัวเขียนไฟล์ = lib/glb-writer (เขียนเอง)
  *   ใช้ในเบราว์เซอร์เท่านั้น
  */
-import { loadGltfLoader, type Three } from "@/lib/three-loader";
+import { loadFbxLoader, loadGltfLoader, type Three } from "@/lib/three-loader";
 import { writeGlb, type GlbImage, type GlbMaterial, type GlbMesh } from "@/lib/glb-writer";
 import { M3D_TEX_MAX } from "@/lib/models3d";
 import { baseName, parseMtl, parseObj, type ObjMaterial } from "@/lib/obj-reader";
@@ -30,10 +30,10 @@ export function splitTargets(scene: Three): Three[] {
 
 /** อ่านไฟล์ .glb จากเครื่อง → รายการชิ้น */
 /** ไฟล์โมเดลที่อ่านได้ (ไฟล์อื่นที่ลากมาพร้อมกัน เช่น .bin / .mtl / รูป = ไฟล์ประกอบ) */
-export const MODEL_EXT_RE = /.(glb|gltf|obj)$/i;
+export const MODEL_EXT_RE = /\.(glb|gltf|obj|fbx)$/i;
 export const isModelFile = (f: File) => MODEL_EXT_RE.test(f.name);
-/** ไฟล์ประกอบที่รับ (คู่กับ .gltf / .obj) */
-export const isSideFile = (f: File) => /.(bin|mtl|png|jpe?g|webp|bmp|tga|ktx2?)$/i.test(f.name);
+/** ไฟล์ประกอบที่รับ (คู่กับ .gltf / .obj / .fbx) */
+export const isSideFile = (f: File) => /\.(bin|mtl|png|jpe?g|webp|bmp|tga|ktx2?)$/i.test(f.name);
 
 /** ลิงก์ชั่วคราวของไฟล์ประกอบตามชื่อไฟล์ (ตัวพิมพ์เล็ก) — คืนฟังก์ชันปิดลิงก์ */
 function sideUrls(extra: File[]) {
@@ -44,14 +44,32 @@ function sideUrls(extra: File[]) {
 
 async function readScene(T: Three, file: File, extra: File[]): Promise<{ scene: Three; missing: string[] }> {
   const missing: string[] = [];
-  if (/.glb$/i.test(file.name)) {
+  if (/\.glb$/i.test(file.name)) {
     const buf = await file.arrayBuffer();
     const gltf = await new Promise<Three>((res, rej) => new T.GLTFLoader().parse(buf, "", res, rej));
     return { scene: gltf.scene, missing };
   }
   const side = sideUrls(extra);
   try {
-    if (/.gltf$/i.test(file.name)) {
+    if (/\.fbx$/i.test(file.name)) {
+      // .fbx (เจ้าของอนุญาตโหลดตัวอ่าน 2026-12-11) — รูปพื้นผิวฝังในไฟล์ = ใช้ได้เลย · อ้างไฟล์รูปข้างนอก = จับคู่จากไฟล์ที่ลากมาด้วย
+      const manager = new T.LoadingManager();
+      manager.setURLModifier((u: string) => {
+        if (/^(data|blob):/.test(u)) return u;
+        const hit = side.get(u); if (!hit) missing.push(baseName(u));
+        return hit ?? u;
+      });
+      let started = false;
+      const loaded = new Promise<void>((res) => { manager.onStart = () => { started = true; }; manager.onLoad = () => res(); });
+      const buf = await file.arrayBuffer();
+      let scene: Three;
+      try { scene = new T.FBXLoader(manager).parse(buf, ""); } catch { throw new Error("อ่านไฟล์ .fbx ไม่ได้ (ไฟล์เสีย หรือเป็น FBX แบบเก่ากว่า 7.0)"); }
+      if (started) await Promise.race([loaded, new Promise((r) => setTimeout(r, 15000))]);   // รอรูปพื้นผิวโหลดก่อนปิดลิงก์
+      // ไฟล์ที่ไม่มีทิศผิว (normal) → แสงไม่ตก ภาพดำ → คำนวณให้
+      scene.traverse((o: Three) => { if (o.isMesh && o.geometry?.attributes?.position && !o.geometry.attributes.normal) o.geometry.computeVertexNormals(); });
+      return { scene, missing };
+    }
+    if (/\.gltf$/i.test(file.name)) {
       const manager = new T.LoadingManager();
       manager.setURLModifier((u: string) => {
         if (/^(data|blob):/.test(u)) return u;
@@ -116,6 +134,7 @@ async function readScene(T: Three, file: File, extra: File[]): Promise<{ scene: 
 
 export async function readModelFile(file: File, extra: File[] = []): Promise<ModelFileInfo> {
   const T = await loadGltfLoader();
+  if (/\.fbx$/i.test(file.name)) await loadFbxLoader();
   const { scene, missing } = await readScene(T, file, extra);
   scene.updateMatrixWorld(true);
   const targets = splitTargets(scene);

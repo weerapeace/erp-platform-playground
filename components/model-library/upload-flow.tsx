@@ -44,7 +44,7 @@ export function ModelUploadModal({ files, onClose, onSaved }: { files: File[]; o
     void (async () => {
       for (const e of list) {
         if (!alive) return;
-        if (!isModelFile(e.file)) { patch(e.id, (x) => ({ ...x, status: "error", error: /.fbx$/i.test(e.file.name) ? t("ไฟล์ .fbx ยังไม่รับ — export เป็น .glb / .obj ก่อน", "FBX is not supported yet — export to .glb / .obj first") : t("รับไฟล์ .glb / .gltf / .obj", "Accepted: .glb / .gltf / .obj") })); continue; }
+        if (!isModelFile(e.file)) { patch(e.id, (x) => ({ ...x, status: "error", error: t("รับไฟล์ .glb / .gltf / .obj / .fbx", "Accepted: .glb / .gltf / .obj / .fbx") })); continue; }
         if (e.file.size > M3D_SOURCE_MAX_MB * 1024 * 1024) { patch(e.id, (x) => ({ ...x, status: "error", error: t(`ไฟล์ใหญ่เกิน ${M3D_SOURCE_MAX_MB} MB`, `File is over ${M3D_SOURCE_MAX_MB} MB`) })); continue; }
         try {
           const info = await readModelFile(e.file, side);
@@ -58,7 +58,7 @@ export function ModelUploadModal({ files, onClose, onSaved }: { files: File[]; o
           }
           if (!alive) return;
           patch(e.id, (x) => ({ ...x, status: "ready", info, rows }));
-        } catch { patch(e.id, (x) => ({ ...x, status: "error", error: t("อ่านไฟล์นี้ไม่ได้ — ไฟล์อาจเสีย หรือไฟล์ประกอบ (.bin) ไม่ได้ลากมาด้วย", "Could not read this file — it may be damaged, or its .bin was not dropped with it") })); }
+        } catch (err) { patch(e.id, (x) => ({ ...x, status: "error", error: err instanceof Error && /\.fbx/.test(err.message) ? t(err.message, "Could not read this .fbx (damaged, or older than FBX 7.0 — re-export from Blender/3ds Max)") : t("อ่านไฟล์นี้ไม่ได้ — ไฟล์อาจเสีย หรือไฟล์ประกอบ (.bin) ไม่ได้ลากมาด้วย", "Could not read this file — it may be damaged, or its .bin was not dropped with it") })); }
       }
     })();
     return () => { alive = false; };

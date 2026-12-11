@@ -11,7 +11,7 @@ export const M3D_MANAGE = "models3d.manage";
 export const M3D_STORAGE = "models3d";       // หมวดในกฎที่เก็บไฟล์กลาง (/master/storage-rules)
 export const M3D_TABLE = "shop_planner_models";
 /** ไฟล์ที่ช่องอัปโหลดรับ: โมเดล .glb/.gltf/.obj + ไฟล์ประกอบ (.bin .mtl รูป) ลากมาพร้อมกัน */
-export const M3D_ACCEPT = ".glb,.gltf,.obj,.bin,.mtl,.png,.jpg,.jpeg,.webp,model/gltf-binary,model/gltf+json";
+export const M3D_ACCEPT = ".glb,.gltf,.obj,.fbx,.bin,.mtl,.png,.jpg,.jpeg,.webp,.tga,model/gltf-binary,model/gltf+json";
 export const M3D_MAX_MB = 50;                 // ต่อโมเดล (หลังแยกชิ้น + ย่อรูปพื้นผิว)
 export const M3D_SOURCE_MAX_MB = 400;         // ไฟล์ต้นฉบับ (อ่านในเบราว์เซอร์ ไม่ได้อัปขึ้น)
 export const M3D_TEX_MAX = 1024;              // ย่อรูปพื้นผิวสูงสุดด้านยาว 1k (ข้อเสนอ 2)
