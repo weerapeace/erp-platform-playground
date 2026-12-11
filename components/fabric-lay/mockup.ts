@@ -46,7 +46,7 @@ export function quadPx(r: Pick<MockRegion, "quad" | "rot">, w: number, h: number
 }
 
 /** เมทริกซ์มุมมองจากสี่เหลี่ยมหน่วย (0,0)(1,0)(1,1)(0,1) → 4 มุม */
-function homography(P: Pt[]): (u: number, v: number) => Pt {
+export function homography(P: Pt[]): (u: number, v: number) => Pt {
   const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = P;
   const dx1 = x1 - x2, dx2 = x3 - x2, dx3 = x0 - x1 + x2 - x3;
   const dy1 = y1 - y2, dy2 = y3 - y2, dy3 = y0 - y1 + y2 - y3;

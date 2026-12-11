@@ -22,3 +22,17 @@ describe("ภาพจำลอง: พื้นที่ผ้าบนรู�
     expect(out.map((x) => [x.id, x.hit.id])).toEqual([["m_1", "p_x"]]);
   });
 });
+
+describe("ภาพจำลอง: ดัดผ้าลง 4 มุม", () => {
+  it("มุมทั้ง 4 + จุดกลาง (สี่เหลี่ยมเอียง) ตรงตำแหน่ง", async () => {
+    const { homography, quadPx } = await import("@/components/fabric-lay/mockup");
+    const P: [number, number][] = [[100, 30], [300, 60], [300, 270], [100, 240]];
+    const H = homography(P);
+    const near = (a: number[], b: number[]) => a.every((v, i) => Math.abs(v - b[i]) < 1e-6);
+    expect(near(H(0, 0), P[0]) && near(H(1, 0), P[1]) && near(H(1, 1), P[2]) && near(H(0, 1), P[3])).toBe(true);
+    // ขอบซ้าย-ขวาขนานแนวตั้ง → จุดกลางแนวนอนอยู่ x=200
+    expect(Math.abs(H(0.5, 0.5)[0] - 200)).toBeLessThan(1e-6);
+    // หมุนผ้า 1 ครั้ง = เริ่มที่มุมบนขวา
+    expect(quadPx({ quad: [0, 0, 1, 0, 1, 1, 0, 1], rot: 1 }, 10, 10)[0]).toEqual([10, 0]);
+  });
+});
