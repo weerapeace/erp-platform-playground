@@ -1,0 +1,142 @@
+/**
+ * ➡️ "เส้นทางงาน" แบบเรียบ ในแดชบอร์ดผลิต (/master/production-home · เจ้าของเลือก 2026-12-11 แบบ A + 1,2,3,6,7,8,9,10)
+ *   กล่องเรียงต่อกัน = ขั้นใน FLOW_STEP_JOURNEY (ทางเข้า ใบงานออกแบบ → ใบเสนอราคา + FLOW_JOURNEY ทะเบียนเดิม lib/flow-map.ts)
+ *   กดกล่อง = ป๊อป 3 แท็บ: อธิบาย · โน้ต (ระบบโน้ตเดิมของแผนผัง) · อัตโนมัติ (กฎ เมื่อ/ถ้า/ให้ — แจ้งเตือนทำงานจริง)
+ *   กฎเก็บก้อนเดียวในกระดานกลาง erp_canvas_sketches (entity flow_map_canvas / steps — ไม่มีตารางใหม่) ผ่าน /api/flow-map/steps
+ *   ทำงานจริงเฉพาะ "แจ้ง" (LIVE_ACTIONS) กับเหตุการณ์ที่ต่อแล้ว (LIVE_TRIGGERS) · ส่งจริง = lib/flow-steps-server (fireFlowRules)
+ *   (เดิมคือ "หมู่บ้าน" — เจ้าของให้เอาภาพวาดออก เหลือแบบเรียบ 2026-12-11)
+ * pure ไม่มี React · เทสต์: lib/__tests__/flow-steps.test.ts · คู่มือ docs/flow-map.md หัวข้อ "เส้นทางงาน"
+ */
+import { FLOW_NODES, FLOW_EDGES, FLOW_JOURNEY, type FlowJourneyStep } from "./flow-map";
+import { cleanAuto, type FlowAuto, type AutoStatus } from "./flow-automation";
+
+/** ที่เก็บในกระดานกลาง (erp_canvas_sketches) */
+export const STEPS_ENTITY_TYPE = "flow_map_canvas";
+export const STEPS_ENTITY_ID = "steps";
+
+/** ทางเข้า: ใบงานออกแบบ → ใบเสนอราคา แล้วต่อเส้นทางออเดอร์เดิม (ไม่แตะ FLOW_JOURNEY — แท็บ "ออเดอร์ 1 ใบ" เหมือนเดิม) */
+export const FLOW_STEP_ENTRANCE: FlowJourneyStep[] = [
+  { node: "ds", title: "ใบงานออกแบบ", edges: ["M12", "M3"] },
+  { node: "qt", title: "ใบเสนอราคา", edges: ["S2"] },
+];
+/** เส้นทางเต็ม (มีขั้นซ้ำ เช่น ใบสั่งขายโผล่ 2 รอบ) — ใช้กับ "เล่นทีละขั้น" */
+export const FLOW_STEP_JOURNEY: FlowJourneyStep[] = [...FLOW_STEP_ENTRANCE, ...FLOW_JOURNEY];
+/** กล่องบนแถบ = ขั้นตามลำดับที่โผล่ครั้งแรก (ไม่ซ้ำ) */
+export const FLOW_STEP_IDS: string[] = [...new Set(FLOW_STEP_JOURNEY.map((s) => s.node))];
+/** ชื่อสั้นบนกล่อง (ไทย/อังกฤษ) — ไม่มี = ใช้ชื่อกล่องในทะเบียน */
+export const FLOW_STEP_SHORT: Record<string, { th: string; en: string }> = {
+  ds: { th: "ใบงานออกแบบ", en: "Design sheet" }, qt: { th: "ใบเสนอราคา", en: "Quotation" }, so: { th: "ใบสั่งขาย", en: "Sales order" },
+  mo: { th: "ใบสั่งผลิต", en: "Production order" }, pr: { th: "ซื้อของ", en: "Purchasing" }, gr: { th: "รับของ", en: "Receiving" },
+  prep: { th: "เตรียม / ตัด", en: "Prep / cut" }, wo: { th: "จ่ายงาน", en: "Work orders" }, sub: { th: "ช่างส่งงาน", en: "Work returns" },
+  qc: { th: "QC", en: "QC" }, bill: { th: "ใบขาย", en: "Invoice" }, dn: { th: "ส่งของ", en: "Delivery" }, bn: { th: "วางบิล", en: "Billing" },
+};
+
+// ── เล่นทีละขั้น: คำบรรยายจากเส้นแรกของขั้น ──
+export type FlowStepPlay = { node: string; title: string; text: string };
+export function flowStepPlays(): FlowStepPlay[] {
+  return FLOW_STEP_JOURNEY.map((s) => {
+    const e = s.edges.map((id) => FLOW_EDGES[id]).find(Boolean);
+    return { node: s.node, title: s.title, text: e ? `${e.title} → ${e.detail}` : FLOW_NODES[s.node]?.sub ?? "" };
+  });
+}
+
+// ── กฎแจ้งเตือนที่ทำงานจริง ──
+/** เหตุการณ์ที่ต่อเข้าโค้ดจริงแล้ว (key ใน AUTO_TRIGGERS) → ไฟล์ที่เรียก fireFlowRules · เพิ่มทีละตัว (เทสต์เช็กว่าไฟล์เรียกจริง) */
+export const LIVE_TRIGGERS: Record<string, { files: string[]; step: string }> = {
+  pr_submitted:   { files: ["app/api/purchasing/create-pr/route.ts"], step: "pr" },
+  po_created:     { files: ["app/api/purchasing/create-po/route.ts"], step: "pr" },
+  goods_received: { files: ["app/api/purchasing/receive/route.ts"],   step: "gr" },
+};
+export type LiveTrigger = keyof typeof LIVE_TRIGGERS;
+export const isLiveTrigger = (k: unknown): k is LiveTrigger => typeof k === "string" && k in LIVE_TRIGGERS;
+/** การกระทำที่ทำได้จริงรอบนี้ (แจ้งเท่านั้น) — สร้าง/เปลี่ยนเอกสาร = "รอบถัดไป" */
+export const LIVE_ACTIONS = new Set(["notify_app", "notify_line", "send_email"]);
+
+export type FlowPerson = { id: string; name: string; email?: string | null };
+export type FlowRule = {
+  id: string;
+  step: string;               // ขั้น (id ใน FLOW_STEP_IDS)
+  title: string;
+  title_en?: string;
+  auto: FlowAuto;             // เมื่อ / ถ้า / ให้ / สถานะ — รูปแบบเดียวกับกล่องอัตโนมัติบนกระดานกลาง
+  to: { users: FlowPerson[]; line?: string; emails: string[] };
+  deleted_at?: string;        // ลบแบบเก็บไว้ก่อน (กู้คืนได้ 30 วัน)
+  updated_at?: string;
+};
+export type FlowStepsScene = { kind: "flow_steps"; v: 1; rules: FlowRule[] };
+export const emptyFlowSteps = (): FlowStepsScene => ({ kind: "flow_steps", v: 1, rules: [] });
+
+export const FLOW_STEP_LIMITS = { rules: 200, users: 20, emails: 10, trashDays: 30 };
+const ID = /^[A-Za-z0-9_-]{4,40}$/;
+const str = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : undefined);
+const iso = (v: unknown) => (typeof v === "string" && !Number.isNaN(Date.parse(v)) ? v : undefined);
+const person = (v: unknown): FlowPerson | null => {
+  const o = (v ?? {}) as Record<string, unknown>;
+  const id = str(o.id, 60), name = str(o.name, 80);
+  if (!id || !name) return null;
+  const email = str(o.email, 120);
+  return { id, name, ...(email ? { email } : {}) };
+};
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+export const isStepRef = (id: string) => FLOW_STEP_IDS.includes(id);
+
+/** ข้อมูลดิบ → ก้อนที่ปลอดภัย (ทิ้ง id/ค่าที่ไม่ถูก · ตัดความยาว · ถังขยะเกิน 30 วันทิ้ง) */
+export function cleanFlowSteps(raw: unknown, now = Date.now()): FlowStepsScene {
+  const o = (raw ?? {}) as Record<string, unknown>;
+  const fresh = (d?: string) => !d || now - Date.parse(d) < FLOW_STEP_LIMITS.trashDays * 86400_000;
+  const rules: FlowRule[] = (Array.isArray(o.rules) ? o.rules : []).map((x): FlowRule | null => {
+    const r = (x ?? {}) as Record<string, unknown>;
+    const id = typeof r.id === "string" && ID.test(r.id) ? r.id : null, step = str(r.step, 40);
+    if (!id || !step || !isStepRef(step)) return null;
+    const to = (r.to ?? {}) as Record<string, unknown>;
+    const users = (Array.isArray(to.users) ? to.users : []).map(person).filter((u): u is FlowPerson => !!u).slice(0, FLOW_STEP_LIMITS.users);
+    const emails = [...new Set((Array.isArray(to.emails) ? to.emails : []).filter((e): e is string => typeof e === "string" && EMAIL.test(e.trim())).map((e) => e.trim().toLowerCase()))].slice(0, FLOW_STEP_LIMITS.emails);
+    const line = typeof to.line === "string" && /^[a-z_]{2,30}$/.test(to.line) ? to.line : undefined;
+    const title_en = str(r.title_en, 120), deleted_at = iso(r.deleted_at), updated_at = iso(r.updated_at);
+    return {
+      id, step, title: str(r.title, 120) ?? "กฎใหม่", ...(title_en ? { title_en } : {}),
+      auto: cleanAuto(r.auto), to: { users, emails, ...(line ? { line } : {}) },
+      ...(deleted_at ? { deleted_at } : {}), ...(updated_at ? { updated_at } : {}),
+    };
+  }).filter((r): r is FlowRule => !!r && fresh(r.deleted_at)).slice(0, FLOW_STEP_LIMITS.rules);
+  return { kind: "flow_steps", v: 1, rules };
+}
+
+/** ขั้นที่มีกฎ "ใช้งานอยู่" (จุดเขียวบนกล่อง) */
+export const liveSteps = (scene: FlowStepsScene): Set<string> =>
+  new Set(scene.rules.filter((r) => !r.deleted_at && r.auto.status === "live").map((r) => r.step));
+
+/** กฎใช้งานจริงได้ไหม — คืนเหตุผลที่ยังไม่ทำงาน (ภาษาคน) · [] = พร้อม */
+export function ruleProblems(r: Pick<FlowRule, "auto" | "to">, t: (th: string, en: string) => string = (th) => th): string[] {
+  const out: string[] = [];
+  if (!r.auto.when?.key) out.push(t("ยังไม่ได้เลือก “เมื่อ”", "No trigger picked"));
+  else if (!isLiveTrigger(r.auto.when.key)) out.push(t("เหตุการณ์นี้ยังไม่ต่อเข้าระบบ (รอบถัดไป)", "This trigger is not connected yet (next round)"));
+  const live = r.auto.acts.filter((a) => a.key && LIVE_ACTIONS.has(a.key));
+  if (!live.length) out.push(t("ยังไม่มี “ให้แจ้ง” (สร้าง/เปลี่ยนเอกสาร ยังไม่เปิด — รอบถัดไป)", "No notify action (create/change docs — next round)"));
+  if (live.some((a) => a.key === "notify_app") && !r.to.users.length) out.push(t("แจ้งในระบบ: ยังไม่ได้เลือกคนรับ", "In-app: no recipients"));
+  if (live.some((a) => a.key === "notify_line") && !r.to.line) out.push(t("แจ้ง LINE: ยังไม่ได้เลือกกลุ่ม", "LINE: no group picked"));
+  if (live.some((a) => a.key === "send_email") && !r.to.emails.length && !r.to.users.some((u) => u.email)) out.push(t("ส่งอีเมล: ยังไม่มีอีเมลคนรับ", "Email: no address"));
+  return out;
+}
+
+/** ข้อความแจ้งของกฎ (ใช้ทั้งส่งจริงและ "ลองกฎ") */
+export function ruleMessage(r: Pick<FlowRule, "title">, ev: { title: string; body: string }): { title: string; body: string } {
+  return { title: `⚡ ${ev.title}`, body: `${ev.body}\n— กฎอัตโนมัติ: ${r.title}` };
+}
+
+/** สรุปความต่าง (ลง audit changes) */
+export function flowStepsDiff(before: FlowStepsScene, after: FlowStepsScene): Record<string, unknown> {
+  const sig = (x: unknown) => JSON.stringify(x);
+  const A = new Map(before.rules.map((x) => [x.id, x])), B = new Map(after.rules.map((x) => [x.id, x]));
+  return {
+    rules: {
+      added: [...B.keys()].filter((k) => !A.has(k)),
+      removed: [...A.keys()].filter((k) => !B.has(k)),
+      trashed: [...B.values()].filter((x) => x.deleted_at && !A.get(x.id)?.deleted_at).map((x) => x.id),
+      restored: [...B.values()].filter((x) => !x.deleted_at && A.get(x.id)?.deleted_at).map((x) => x.id),
+      changed: [...B.values()].filter((x) => A.has(x.id) && sig(A.get(x.id)) !== sig(x)).map((x) => x.id),
+    },
+  };
+}
+
+export type { AutoStatus };

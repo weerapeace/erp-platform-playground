@@ -13,6 +13,7 @@
  *          · SoOrderDrawer (กดเลขใบสั่งขาย = ลิ้นชักดูสถานะใบ · มือถือเต็มจอ) · การ์ด "ใบสั่งขายค้าง" (GET /api/so-orders?status=confirmed · เรียงวันส่ง)
  * แดชบอร์ดเก่า /master/production-dashboard ยังอยู่ (ซ่อนจากเมนู — กู้คืนได้)
  */
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { DataTable, type BulkAction, type RowAction } from "@/components/data-table";
@@ -65,7 +66,8 @@ type PendingSo = {
   line_count: number; merged_into_id: string | null; ship: { done: number; ordered: number; shipped: number } | null;
   due_text: string; ship_text: string;
 };
-const SECTION_IDS = ["shortcuts", "cal", "status", "table"];
+const FlowStepsStrip = dynamic(() => import("@/components/flow-map/steps").then((m) => m.FlowStepsStrip), { ssr: false });
+const SECTION_IDS = ["shortcuts", "flow", "cal", "status", "table"];
 const SECTION_DEFAULTS = { collapsed: [] as string[] };
 type StatusTab = "action" | "calm";
 const parseStatusTab = (v: unknown): StatusTab | null => (v === "action" || v === "calm" ? v : null);
@@ -473,6 +475,8 @@ export default function ProductionHomePage() {
         { id: "shortcuts", title: t("เมนูลัด", "Shortcuts"), icon: "i:layout-grid", bare: false,
           summary: badgeTotal > 0 ? t(`งานรอ ${badgeTotal.toLocaleString("th-TH")}`, `${badgeTotal.toLocaleString()} waiting`) : null,
           children: <ShortcutBar scope="production" appKey="production" defaults={SHORTCUT_DEFAULTS} badges={badges} /> },
+        // เส้นทางงาน — ใบงานออกแบบ → … → วางบิล · กดกล่อง = ป๊อป อธิบาย/โน้ต/กฎอัตโนมัติ (components/flow-map/steps)
+        { id: "flow", title: t("เส้นทางงาน", "Work flow"), icon: "i:route", children: <FlowStepsStrip /> },
         // ปฏิทินงานผลิต — พับ = แถบสัปดาห์นี้ (เดิมพับในตัวเอง รวมเข้าระบบเดียวแล้ว)
         { id: "cal", title: t("ปฏิทินงานผลิต", "Production calendar"), icon: "i:calendar", keepWhenCollapsed: true,
           summary: calSum ? t(`สัปดาห์นี้ ${calSum.week.toLocaleString("th-TH")} งาน · ยังไม่มีวัน ${calSum.undated.toLocaleString("th-TH")}`, `This week ${calSum.week} · no date ${calSum.undated}`) : null,
