@@ -67,3 +67,13 @@
 - ช่องคน = SeatPersonPicker (components/seat-map): ห้องแผนก/โต๊ะ · จุดว่าง/ค้าง (GET ?open_counts=1) · จัดที่นั่ง (ผังแยก ไม่แตะ department_id)
 - ช่องจำนวน = QtyStepper (×/÷ · ชุดปุ่มของทีม) · ราคา = มาตรฐาน · ปุ่มประวัติ (GET ?rates=<job_id> 10 ครั้งล่าสุด) · ไม่ตรงมาตรฐาน = ส้ม · ยังไม่เคยจ่าย = ข้อความว่าง
 - มือถือ: การ์ดเรียงลง · งาน/คน 2 ช่องคู่ · จำนวน/ราคา/เงินแถวล่าง
+
+## จ่ายงานเหมา 3 แบบ (2026-12-11) — แท็บในหน้าเดียว บันทึกที่ mo_piecework เหมือนกัน
+- แท็บ: ตารางการ์ด · แจกตามสี (`pw-color-split.tsx`) · รายโต๊ะ (`pw-desk-board.tsx`) · รับงานคืน · รอยืนยัน · รอใส่ราคา (`pw-review-queues.tsx`)
+- แจกตามสี: เลือกงาน + ยิงใบ 1 สี (สีอื่นของสินค้าแม่เดียวกันที่ยังเปิดเพิ่มให้เอง GET ?siblings=) → ตาราง คน × สี · แถวเหลือ (เกิน=แดง) · แบ่งเท่า ๆ · คัดลอก/วางการแจก (localStorage จับคู่ตามชื่อสี) · ย้อนกลับได้ · กติกา pwColor* ใน lib/piecework-dispatch
+- รายโต๊ะ: ผังเดียวกับตัวเลือกคน (seat_layout:production) · งานค้างต่อคน (GET ?open=1 = status pending) · เพิ่มงานทีละตัว · ลากงานไปคนอื่น = action reassign (ย้อนได้)
+- จุดจ่ายงาน `/station` (เครื่องกลาง ไม่ล็อกอิน): แอดมินผูกเครื่องที่แท็บรอยืนยัน → "เครื่องจุดจ่ายงาน" ได้ลิงก์ครั้งเดียว · โทเคน hash ในตาราง erp_dispatch_stations (คนละเกลือกับทีวี) · ทำได้แค่อ่านใบ/รายชื่อ + บันทึกแถว awaiting_confirm (ไม่เห็นราคา) · ยกเลิก/ออกลิงก์ใหม่/ลบได้ · จำกัดความถี่ต่อ IP
+- ใบจดงาน `/print/piecework-slip?mo=` ครึ่ง A4 · QR เลขใบ + ช่อง ชื่อ/งาน/จำนวน (ต่างจากใบจดผลงาน work-log ที่วัดผลงานรายบรรทัด) · AI อ่านลายมือ = รอบหลัง
+- สถานะใหม่: awaiting_confirm (รอหัวหน้ายืนยัน → ยืนยัน = pending) · rejected (+ is_active false) · ธง needs_rate (รอใส่ราคา) — migration 202702010200
+- ค่าแรง (/api/mo/labor-summary) นับเฉพาะ done + needs_rate=false (pwCountsForWage) · รับคืน/งานค้าง = status pending เท่านั้น
+- POST action: confirm / reject / set_rates / reassign / restore (ย้อนกลับ ส่ง before กลับ) · audit mo.piecework_<action> พร้อม before/after

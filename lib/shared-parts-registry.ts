@@ -246,7 +246,7 @@ export const SHARED_PARTS: SharedPart[] = [
     key: "qty-stepper", label: "ช่องจำนวนแบบเรียบ (− + · ×/÷)", code: "QtyStepper · lib/qty-multiply", category: "input",
     source: { path: "components/qty-stepper" },
     what: "ตัวเลขเดียว + ปุ่ม − + · ป้าย ×2 เมื่อคูณอยู่ · กดตัวเลข = ป๊อปเล็กพิมพ์เอง / ×k ÷k / กลับเท่าเดิม · ชุดปุ่มคูณของทีม (ui_config qty_multipliers) ตั้งได้ในป๊อป + ย้อนกลับ",
-    when: "ช่องจำนวนชิ้นในการ์ด/ตารางที่อยากดูเรียบ — ตอนนี้: จ่ายงานเหมา",
+    when: "ช่องจำนวนชิ้นในการ์ด/ตารางที่อยากดูเรียบ — ตอนนี้: จ่ายงานเหมา (ตารางการ์ด · เพิ่มงานรายโต๊ะ) · quick = ปุ่ม ×/÷ ติดช่อง",
     notWhen: "ช่องเงิน → MoneyInput · ฟอร์มยาวที่พิมพ์อย่างเดียว → input ธรรมดา",
   },
   {

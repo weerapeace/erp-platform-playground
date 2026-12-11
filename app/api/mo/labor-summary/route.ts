@@ -3,7 +3,7 @@
  *
  * รวม 2 ทาง:
  *   1) งานผลิต  = ใบส่งงาน (wo_submissions) ที่ส่งในเดือนนั้น → จำนวนชิ้น + ค่าแรง
- *   2) งานเหมา  = mo_piecework ที่กด "เสร็จ" ในเดือนนั้น → rate × ชิ้นที่รับคืน (done_qty · ว่าง = total_qty)
+ *   2) งานเหมา  = mo_piecework ที่กด "เสร็จ" ในเดือนนั้น (ไม่นับแถวรอใส่ราคา needs_rate · รอยืนยันไม่มีทางเป็น done) → rate × ชิ้นที่รับคืน (done_qty · ว่าง = total_qty)
  *
  * ตอบกลับ: รายคน (ชิ้น/เงิน/จำนวนใบ/รายการที่ยังไม่ใส่ค่าแรง) + ยอดรวมทั้งเดือน
  * ⚠️ ใบส่งงานที่ติ๊ก "รอลงวันที่/ค่าแรง" (info_pending) จะยังไม่มีเงิน — นับแยกให้เห็นว่าค้างกี่รายการ
@@ -49,7 +49,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       .gte("submitted_at", from).lt("submitted_at", nextM).limit(5000),
     admin.from("mo_piecework")
       .select("assignee_name, job_name, rate, total_qty, done_qty, done_at, mo_no, status")
-      .eq("is_active", true).eq("status", "done")
+      .eq("is_active", true).eq("status", "done").eq("needs_rate", false)   // รอใส่ราคา = ยังไม่นับ (pwCountsForWage)
       .gte("done_at", from).lt("done_at", nextM).limit(5000),
   ]);
 

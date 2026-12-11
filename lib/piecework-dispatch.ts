@@ -17,6 +17,8 @@ export type PwLine = {
   qty: number;
   assignee_id: string | null;
   assignee_name: string;
+  /** ยังไม่มีราคา → เข้าคิว "รอใส่ราคา" ไม่นับค่าแรงจนกว่าใส่ */
+  needs_rate?: boolean;
   /** แถวนี้มาจากงานเหมาใน BOM (ตั้งต้นให้) */
   from_bom?: boolean;
 };
@@ -116,4 +118,111 @@ export function pwDonePlan(row: { total_qty: number }, item: PwDoneItem): { done
   const total = Number(row.total_qty) || 0;
   const done = Math.max(0, Math.min(total, r2(Number(item.qty) || 0)));
   return { done_qty: done, rest_qty: item.rest === "keep" ? r2(total - done) : 0 };
+}
+
+// ── สถานะ (2026-12-11 · migration 202702010200) ─────────────────────────────
+/** pending = จ่ายแล้วกำลังทำ · done = รับคืนแล้ว · awaiting_confirm = พนักงานจ่ายเอง รอหัวหน้ายืนยัน · rejected = หัวหน้าปัดตก (is_active false) */
+export const PW_STATUS = { pending: "pending", done: "done", awaitingConfirm: "awaiting_confirm", rejected: "rejected" } as const;
+export const pwStatusLabel = (s: string, needsRate = false): { th: string; en: string } =>
+  s === "awaiting_confirm" ? { th: "รอหัวหน้ายืนยัน", en: "Awaiting confirmation" }
+    : s === "rejected" ? { th: "ปัดตก", en: "Rejected" }
+    : needsRate ? { th: "รอใส่ราคา", en: "Awaiting rate" }
+    : s === "done" ? { th: "รับคืนแล้ว", en: "Returned" } : { th: "กำลังทำ", en: "In progress" };
+
+/** นับเข้าค่าแรงได้ไหม — ต้องรับคืนแล้ว + มีราคาแล้ว + ยังไม่ถูกยกเลิก (รอยืนยัน/รอราคา = ยังไม่นับ) */
+export const pwCountsForWage = (r: { status: string; needs_rate?: boolean | null; is_active?: boolean | null }) =>
+  r.status === "done" && !r.needs_rate && r.is_active !== false;
+
+/** ยืนยันแล้ว/รับคืนได้ไหม — รอยืนยันยังรับคืนไม่ได้ */
+export const pwIsConfirmed = (status: string) => status === "pending" || status === "done";
+
+// ── แบบ 1 "แจกตามสี": ตาราง คน × ใบสั่งผลิต(สี) ─────────────────────────────
+/** grid[personId][moNo] = ชิ้น */
+export type PwColorGrid = Record<string, Record<string, number>>;
+export type PwColorCol = { mo_no: string; need: number; before: number };
+
+/** เหลือต่อคอลัมน์ (ติดลบ = เกิน) */
+export function pwColorLeft(cols: PwColorCol[], grid: PwColorGrid): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const c of cols) {
+    let used = 0;
+    for (const row of Object.values(grid)) used += Number(row[c.mo_no]) || 0;
+    out[c.mo_no] = r2(c.need - c.before - used);
+  }
+  return out;
+}
+
+/** แบ่งเท่า ๆ: ที่เหลือของแต่ละคอลัมน์ แบ่งให้คนในตาราง (เศษให้คนแรก ๆ) — ไม่ลดของที่ใส่ไว้แล้ว */
+export function pwColorSplitEven(cols: PwColorCol[], grid: PwColorGrid, people: string[]): PwColorGrid {
+  if (!people.length) return grid;
+  const left = pwColorLeft(cols, grid);
+  const next: PwColorGrid = Object.fromEntries(people.map((p) => [p, { ...(grid[p] ?? {}) }]));
+  for (const c of cols) {
+    const rest = Math.floor(Math.max(0, left[c.mo_no]));
+    if (!rest) continue;
+    const base = Math.floor(rest / people.length); let extra = rest - base * people.length;
+    for (const p of people) {
+      const add = base + (extra > 0 ? 1 : 0); if (extra > 0) extra--;
+      if (add) next[p][c.mo_no] = r2((Number(next[p][c.mo_no]) || 0) + add);
+    }
+  }
+  return next;
+}
+
+/** คัดลอกการแจก → แบบไม่ผูกใบ (คน × ชื่อสี) เพื่อวางใส่งาน/สินค้าอื่น */
+export type PwColorPattern = { people: string[]; byColor: Record<string, Record<string, number>> };
+export function pwColorCopy(grid: PwColorGrid, colorOf: Record<string, string>, people: string[]): PwColorPattern {
+  const byColor: Record<string, Record<string, number>> = {};
+  for (const p of people) {
+    for (const [mo, q] of Object.entries(grid[p] ?? {})) {
+      const c = (colorOf[mo] ?? mo).trim().toLowerCase(); if (!(Number(q) > 0)) continue;
+      (byColor[p] ??= {})[c] = r2(((byColor[p] ?? {})[c] ?? 0) + Number(q));
+    }
+  }
+  return { people: [...people], byColor };
+}
+/** วาง: จับคู่ตามชื่อสี (ไม่เจอสี = ข้าม) · ไม่มีชื่อสีตรงเลย = จับตามลำดับคอลัมน์ */
+export function pwColorPaste(p: PwColorPattern, cols: PwColorCol[], colorOf: Record<string, string>): { grid: PwColorGrid; matched: number } {
+  const grid: PwColorGrid = {}; let matched = 0;
+  const colorKeys = cols.map((c) => (colorOf[c.mo_no] ?? c.mo_no).trim().toLowerCase());
+  const srcColors = [...new Set(p.people.flatMap((x) => Object.keys(p.byColor[x] ?? {})))];
+  const anyMatch = srcColors.some((c) => colorKeys.includes(c));
+  for (const person of p.people) {
+    grid[person] = {};
+    for (const [c, q] of Object.entries(p.byColor[person] ?? {})) {
+      const idx = anyMatch ? colorKeys.indexOf(c) : srcColors.indexOf(c);
+      const col = idx >= 0 ? cols[idx] : undefined;
+      if (col) { grid[person][col.mo_no] = q; matched++; }
+    }
+  }
+  return { grid, matched };
+}
+
+/** ตาราง → แถวจ่ายงาน (1 แถว = ใบ × คน) */
+export function pwColorLines(grid: PwColorGrid, job: { job_id: string | null; job_name: string; rate: number },
+  qtyPerOf: Record<string, number>, nameOf: Record<string, string>, newKey: () => string): PwLine[] {
+  const out: PwLine[] = [];
+  for (const [person, row] of Object.entries(grid)) {
+    for (const [mo, q] of Object.entries(row)) {
+      if (!(Number(q) > 0)) continue;
+      out.push({ key: newKey(), mo_no: mo, job_id: job.job_id, job_name: job.job_name, rate: job.rate, qty_per: qtyPerOf[mo] ?? 1, qty: r2(Number(q)),
+        assignee_id: person, assignee_name: nameOf[person] ?? "" });
+    }
+  }
+  return out;
+}
+
+/** ตรวจเกินจำนวนสั่ง ของแถวรอยืนยัน: need = ชิ้นต่อใบ × สั่ง · used = แถวที่ยืนยันแล้ว + แถวรอยืนยันทั้งหมดของงานนั้น */
+export function pwOverIds(rows: { id: string; mo_no: string; job_id: string | null; job_name: string; total_qty: number; qty_per: number; status: string; done_qty?: number | null }[],
+  moQty: Record<string, number>): Set<string> {
+  const used = new Map<string, number>(), need = new Map<string, number>();
+  for (const r of rows) {
+    const k = `${r.mo_no}|${pwJobKey(r.job_id, r.job_name)}`;
+    const q = r.status === "done" && r.done_qty != null ? Number(r.done_qty) : Number(r.total_qty) || 0;
+    used.set(k, r2((used.get(k) ?? 0) + q));
+    need.set(k, Math.max(need.get(k) ?? 0, r2((Number(r.qty_per) || 1) * (moQty[r.mo_no] ?? 0))));
+  }
+  const out = new Set<string>();
+  for (const r of rows) { const k = `${r.mo_no}|${pwJobKey(r.job_id, r.job_name)}`; if (r.status === "awaiting_confirm" && (used.get(k) ?? 0) > (need.get(k) ?? 0)) out.add(r.id); }
+  return out;
 }

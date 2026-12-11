@@ -29,6 +29,10 @@ import { Popover } from "@/components/popover";
 import { SeatPersonPicker, PersonAvatar } from "@/components/seat-map";
 import { parseScanned } from "@/lib/scan-code";
 import { PwJobPicker, PW_FALLBACK_ICON, type PwBomJob } from "./pw-job-picker";
+import { ScrollTabs } from "@/components/scroll-tabs";
+import { PwColorSplit } from "./pw-color-split";
+import { PwDeskBoard } from "./pw-desk-board";
+import { PwConfirmQueue, PwRateQueue } from "./pw-review-queues";
 import { apiFetch } from "@/lib/api";
 import { bkkDate } from "@/lib/mo-sales-match";
 import { pwDupLines, pwJobKey, pwJobStates, pwPersonTotals, pwRestLine, pwValidate, type PwLine } from "@/lib/piecework-dispatch";
@@ -43,6 +47,8 @@ const today = () => bkkDate(new Date().toISOString());
 const newId = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
 const btn = "inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-sm disabled:opacity-50";
 const num = "h-8 w-full rounded-md border border-slate-200 px-2 text-right text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-violet-400";
+/** แท็บ: ตารางการ์ด · แจกตามสี · รายโต๊ะ · รับคืน · รอยืนยัน · รอราคา (2026-12-11 จ่ายงานเหมา 3 แบบ) */
+export type PwTab = "send" | "color" | "desk" | "recv" | "confirm" | "rate";
 const tabBtn = (on: boolean) => `inline-flex h-8 items-center gap-1 rounded-full border px-3 text-sm ${on ? "border-violet-600 bg-violet-600 text-white" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`;
 
 export function PieceworkDispatch({ open, onClose, moNos, craftsmen, departments, canEdit, onDone, startTab = "send", asPage = false }: {
@@ -54,7 +60,7 @@ export function PieceworkDispatch({ open, onClose, moNos, craftsmen, departments
   departments: { id: string; name: string }[];
   canEdit: boolean;
   onDone?: () => void;
-  startTab?: "send" | "recv";
+  startTab?: PwTab;
   /** แสดงเป็นหน้าเต็ม (ไม่ใช่ป๊อป) */
   asPage?: boolean;
 }) {
@@ -65,7 +71,11 @@ export function PieceworkDispatch({ open, onClose, moNos, craftsmen, departments
   const [personFor, setPersonFor] = useState<{ moNo: string; key: string | null } | null>(null);
   const [busyCounts, setBusyCounts] = useState<Record<string, number>>({});
   const [flash, setFlash] = useState<string | null>(null);
-  const [tab, setTab] = useState<"send" | "recv">(startTab);
+  const [tab, setTab] = useState<PwTab>(startTab);
+  const [qCounts, setQCounts] = useState<{ confirm: number; rate: number }>({ confirm: 0, rate: 0 });
+  const [deskKey, setDeskKey] = useState(0);
+  const loadCounts = useCallback(() => { apiFetch("/api/mo/piecework/batch?queue_counts=1").then((r) => r.json()).then((j) => { if (j?.data) setQCounts(j.data); }).catch(() => {}); }, []);
+  useEffect(() => { if (open) loadCounts(); }, [open, tab, loadCounts]);
   // ── แท็บจ่าย
   const [picked, setPicked] = useState<string[]>([]);
   const [info, setInfo] = useState<Record<string, PwMoInfo>>({});
@@ -105,6 +115,7 @@ export function PieceworkDispatch({ open, onClose, moNos, craftsmen, departments
   const reloadJobs = useCallback(() => {
     apiFetch("/api/mo/piecework/batch?mo_nos=").then((r) => r.json()).then((j) => { if (Array.isArray(j?.jobs)) setJobs(j.jobs); }).catch(() => {});
   }, []);
+  useEffect(() => { if (open && !jobs.length) reloadJobs(); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   // ยิง/สแกนใบสั่งผลิต → เพิ่มการ์ด · ซ้ำ = เลื่อนไปการ์ดเดิม
   const onScanMo = useCallback((raw: string) => {
     const p = parseScanned(raw);
@@ -266,7 +277,7 @@ export function PieceworkDispatch({ open, onClose, moNos, craftsmen, departments
     finally { setBusy(false); }
   };
 
-  const footer = tab === "send" ? (result ? undefined : (
+  const footer = tab === "color" || tab === "desk" || tab === "confirm" || tab === "rate" ? undefined : tab === "send" ? (result ? undefined : (
     <div className="flex flex-wrap items-center gap-2">
       {lines.some((l) => !l.assignee_name) && <span className="rounded-full bg-amber-50 px-2.5 py-1 text-[12px] font-medium text-amber-700">ยังไม่เลือกคน {lines.filter((l) => !l.assignee_name).length} แถว</span>}
       <div className="flex-1" />
@@ -293,15 +304,27 @@ export function PieceworkDispatch({ open, onClose, moNos, craftsmen, departments
     </div>
   );
 
-  const description = tab === "send" ? "เลือกใบงานก่อน แล้วใส่งานเหมา + คนรับ — 1 แถว = งาน 1 อย่าง × คน 1 คน (งานเดียวแบ่งหลายคนได้)" : "งานเหมาที่ยังไม่รับคืน แยกตามคน — ใส่ชิ้นที่รับคืนแล้วกดเสร็จ (เข้าสรุปค่าแรงรายเดือน)";
+  const description = tab === "color" ? t("เลือกงาน 1 อย่าง + ใบสั่งผลิตหลายสีของรุ่นเดียวกัน แล้วแจกจำนวนให้แต่ละคน (คละสีได้)", "Pick one job and the model's orders (one per colour), then split quantities per person")
+    : tab === "desk" ? t("ดูงานค้างตามโต๊ะ · เพิ่มงานให้โต๊ะทีละตัว · ลากงานไปวางที่คนอื่น = ย้ายคน", "Open jobs by table · add jobs one at a time · drag a job onto someone else to move it")
+    : tab === "confirm" ? t("งานที่พนักงานจ่ายเองจากจุดจ่ายงาน/ใบจดงาน — ยืนยัน แก้ หรือปัดตก", "Jobs staff dispatched themselves — confirm, edit or reject")
+    : tab === "rate" ? t("งานที่ยังไม่มีราคา — ใส่ราคาแล้วถึงนับค่าแรง", "Jobs without a rate — wages count once a rate is set")
+    : tab === "send" ? "เลือกใบงานก่อน แล้วใส่งานเหมา + คนรับ — 1 แถว = งาน 1 อย่าง × คน 1 คน (งานเดียวแบ่งหลายคนได้)" : "งานเหมาที่ยังไม่รับคืน แยกตามคน — ใส่ชิ้นที่รับคืนแล้วกดเสร็จ (เข้าสรุปค่าแรงรายเดือน)";
   const body = (
       <div className="space-y-3">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button type="button" onClick={() => setTab("send")} className={tabBtn(tab === "send")}><Icon name="thread" /> จ่ายงานเหมา</button>
-          <button type="button" onClick={() => setTab("recv")} className={tabBtn(tab === "recv")}><Icon name="done" /> รับงานคืน{openRows ? ` ${openRows.length}` : ""}</button>
-        </div>
+        <ScrollTabs activeKey={tab} onChange={(k) => setTab(k as PwTab)} ariaLabel={t("แบบจ่ายงานเหมา", "Dispatch modes")} items={[
+          { key: "send", label: t("ตารางการ์ด", "Card table") },
+          { key: "color", label: t("แจกตามสี", "Split by colour") },
+          { key: "desk", label: t("รายโต๊ะ", "By table") },
+          { key: "recv", label: t("รับงานคืน", "Receive back"), count: openRows?.length },
+          { key: "confirm", label: t("รอยืนยัน", "To confirm"), count: qCounts.confirm || undefined },
+          { key: "rate", label: t("รอใส่ราคา", "Awaiting rate"), count: qCounts.rate || undefined },
+        ]} />
 
-        {tab === "send" ? (result ? (
+        {tab === "color" ? <PwColorSplit craftsmen={craftsmen} departments={departments} jobs={jobs} canEdit={canEdit} canSetupJobs={canSetupJobs} onJobsChanged={reloadJobs} onDone={() => { onDone?.(); loadCounts(); }} />
+        : tab === "desk" ? <PwDeskBoard craftsmen={craftsmen} departments={departments} jobs={jobs} canEdit={canEdit} canSetupJobs={canSetupJobs} onJobsChanged={reloadJobs} refreshKey={deskKey} />
+        : tab === "confirm" ? <PwConfirmQueue craftsmen={craftsmen} departments={departments} canEdit={canEdit} canSetup={canSetupJobs} onChanged={() => { loadCounts(); setDeskKey((k) => k + 1); setOpenRows(null); onDone?.(); }} />
+        : tab === "rate" ? <PwRateQueue canEdit={canEdit} onChanged={loadCounts} />
+        : tab === "send" ? (result ? (
           <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-6 text-center">
             <div className="text-lg font-semibold text-emerald-800">จ่ายงานเหมาแล้ว {result.count} รายการ</div>
             <div className="mt-1 text-sm text-emerald-700">{result.bom_updated ? `บันทึกเข้า BOM ${result.bom_updated} สูตร · ` : ""}ดูได้ในแท็บ "งานเหมา" ของใบงาน และแท็บ "รับงานคืน"</div>

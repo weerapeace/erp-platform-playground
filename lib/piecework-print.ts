@@ -70,3 +70,30 @@ export function renderPieceworkSlipsHtml(rows: PwPrintRow[], opts: { title: stri
     .sign{display:flex;justify-content:space-between;gap:24px;margin-top:28px;font-size:12px;line-height:2}.sign span{font-size:11px;color:#64748b}
   </style></head><body>${pages || '<p style="padding:24px;color:#64748b">ไม่มีรายการงานเหมา</p>'}</body></html>`;
 }
+
+/** ใบจดงาน (สำรองของจุดจ่ายงาน · 2026-12-11) — 1 ใบสั่งผลิต = ครึ่ง A4 · QR เลขใบ + ช่องว่าง ชื่อ/งาน/จำนวน ให้พนักงานเขียน
+ *  แอดมินยิง QR ในหน้าจ่ายงานเหมา (ตารางการ์ด) แล้วกรอกตามที่เขียน · ไม่มีราคา/เงินบนใบ */
+export type PwSlipMo = { mo_no: string; product_sku: string | null; product_name: string | null; image_url: string | null; qty: number; jobs: string[]; qr: string };
+export function renderPieceworkJobSlipsHtml(mos: PwSlipMo[], opts: { title: string; rows?: number }): string {
+  const n = Math.max(4, Math.min(16, opts.rows ?? 8));
+  const slips = mos.map((m) => `<section class="sl">
+    <header>
+      <img class="qr" src="${esc(m.qr)}" alt="">
+      ${m.image_url ? `<img class="pi" src="${esc(m.image_url)}" alt="">` : ""}
+      <div class="hd"><div class="t">ใบจดงานเหมา</div><div class="sku">${esc(m.product_sku ?? "")}</div><div class="nm">${esc(m.product_name ?? "")}</div>
+        <div class="mo">${esc(m.mo_no)} · สั่ง ${fmt(m.qty)} ชิ้น</div>${m.jobs.length ? `<div class="jb">งานในสูตร: ${m.jobs.map(esc).join(" · ")}</div>` : ""}</div>
+    </header>
+    <table><thead><tr><th class="c">#</th><th>ชื่อ / ชื่อเล่น</th><th>งาน</th><th class="q">จำนวน</th><th class="d">วันที่</th><th class="s">หัวหน้า</th></tr></thead>
+    <tbody>${Array.from({ length: n }, (_, i) => `<tr><td class="c">${i + 1}</td><td></td><td></td><td></td><td></td><td></td></tr>`).join("")}</tbody></table>
+  </section>`).join("");
+  return `<!doctype html><html lang="th"><head><meta charset="utf-8"><title>${esc(opts.title)}</title><style>
+    @page{size:A4;margin:10mm}
+    body{font-family:"Sarabun","Noto Sans Thai",system-ui,sans-serif;color:#0f172a;margin:0;font-size:12px}
+    .sl{height:136mm;box-sizing:border-box;border:1px dashed #94a3b8;border-radius:6px;padding:4mm;margin-bottom:4mm;break-inside:avoid;page-break-inside:avoid}
+    header{display:flex;gap:3mm;align-items:flex-start;margin-bottom:2mm}
+    .qr{width:28mm;height:28mm}.pi{width:22mm;height:22mm;object-fit:cover;border-radius:4px}
+    .t{font-size:15px;font-weight:700}.sku{font-family:monospace;font-size:14px;font-weight:700}.nm{color:#334155}.mo{color:#475569}.jb{color:#64748b;font-size:11px;margin-top:1mm}
+    table{width:100%;border-collapse:collapse}th,td{border:1px solid #94a3b8;padding:0 2mm;height:8.5mm;text-align:left}th{background:#f1f5f9;font-size:11px;height:6mm}
+    .c{width:7mm;text-align:center}.q{width:20mm}.d{width:20mm}.s{width:22mm}
+  </style></head><body>${slips}</body></html>`;
+}
