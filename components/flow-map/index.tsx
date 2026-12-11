@@ -85,9 +85,6 @@ function AdviceBox({ id }: { id: string }) {
 type Health = Partial<Record<FlowMetricKey, number | null>>;
 const JOURNEY = "journey";
 const NOTIFY = "notify";
-const VILLAGE = "village";
-/** มุมมองหมู่บ้าน (./village) — โหลดเมื่อกดแท็บเท่านั้น */
-const VillageView = dynamic(() => import("./village"), { ssr: false, loading: () => <LoadingState className="h-[60vh] text-sm" /> });
 /** รูปกระดิ่งเล็กบนกล่อง (ราว 8×8 รอบจุด 0,0) */
 const BELL_D = "M0 -4.2c-1.7 0 -3 1.3 -3 3v2.2l-1 1.3h8l-1 -1.3v-2.2c0 -1.7 -1.3 -3 -3 -3zM-1 3.2a1 1 0 0 0 2 0";
 
@@ -187,7 +184,6 @@ export function FlowMap() {
 
   const isJourney = viewKey === JOURNEY;
   const isNotify = viewKey === NOTIFY;
-  const isVillage = viewKey === VILLAGE;
   const view = views.find((v) => v.key === viewKey) ?? views[0];
   const drawn = useMemo(() => layoutFlowView(view), [view]);
   const shown = drawn.filter((e) => !hide[e.type]);
@@ -549,8 +545,6 @@ export function FlowMap() {
           <button key={v.key} type="button" onClick={() => pickView(v.key)}
             className={`h-8 px-3 text-[13px] rounded-lg border ${v.key === viewKey ? "bg-indigo-600 text-white border-indigo-600" : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"}`}>{v.label}</button>
         ))}
-        <button type="button" onClick={() => pickView(VILLAGE)}
-          className={`h-8 px-3 inline-flex items-center gap-1.5 text-[13px] rounded-lg border ${isVillage ? "bg-indigo-600 text-white border-indigo-600" : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"}`}><Icon value="i:home" size={14} />{t("หมู่บ้าน", "Village")}</button>
         <button type="button" onClick={() => pickView(JOURNEY)}
           className={`h-8 px-3 text-[13px] rounded-lg border ${isJourney ? "bg-indigo-600 text-white border-indigo-600" : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"}`}>{t("ออเดอร์ 1 ใบ เดินทางยังไง", "One order's journey")}</button>
         <button type="button" onClick={() => openNotify(null)}
@@ -565,7 +559,7 @@ export function FlowMap() {
               className={`h-8 px-3 text-[13px] rounded-lg border ${v.key === viewKey ? "bg-indigo-600 text-white border-indigo-600" : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"}`}>{v.label}</button>
           ))}
         </>}
-        {!isJourney && !isNotify && !isVillage && <>
+        {!isJourney && !isNotify && <>
           <span className="mx-1 h-5 w-px bg-slate-200" aria-hidden="true" />
           {(Object.keys(FLOW_EDGE_TYPES) as FlowEdgeType[]).map((k) => (
             <button key={k} type="button" aria-pressed={!hide[k]} onClick={() => { setHide((h) => ({ ...h, [k]: !h[k] })); setSel(null); }}
@@ -577,11 +571,6 @@ export function FlowMap() {
         </>}
       </div>
 
-      {isVillage ? (
-      <div className="mt-3">
-        <VillageView health={health} notesApi={notesApi} basket={basket} onOpenMap={openNodeOnMap} onPreviewPage={setPreviewNode} />
-      </div>
-      ) : (
       <div className="mt-3 grid gap-4 lg:grid-cols-[minmax(0,1fr)_380px] items-start">
         {isNotify ? (
           <FlowNotifyBoard api={notify} selected={notifySel} onSelect={setNotifySel} canAdmin={canAdmin} onOpenLine={() => setLineOpen(true)} onEdit={setNotifyEditId} />
@@ -604,7 +593,6 @@ export function FlowMap() {
         )}
         <div>{panel}</div>
       </div>
-      )}
 
       <p className="mt-4 text-[11px] text-slate-400">
         {t("แผนผังนี้อ่านจากทะเบียนกลาง lib/flow-map.ts (ตรวจกับระบบจริง 2 พ.ย. 2569 · ผังการเงิน 3 พ.ย.) · แก้ระบบแล้วต้องแก้ทะเบียน มีเทสต์เตือนเมื่อไฟล์ที่อ้างหายไป", "Built from the central registry lib/flow-map.ts — update it when the system changes")}

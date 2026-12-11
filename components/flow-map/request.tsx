@@ -51,7 +51,7 @@ async function copyText(text: string): Promise<boolean> {
 /** ส่งเป็นคำขอแก้ไขเข้า "แจ้งปัญหาการใช้งาน" (/issue-report) — แอปปลายทางตามส่วนของรายการแรก */
 async function sendToIssueReport(items: FlowRequestItem[], description: string, reporterName: string | null): Promise<string> {
   const first = items[0];
-  const area = first.kind === "p" ? undefined : first.kind === "n" ? FLOW_NODES[first.ref]?.area : FLOW_NODES[FLOW_EDGES[first.ref]?.from]?.area;
+  const area = first.kind === "n" ? FLOW_NODES[first.ref]?.area : FLOW_NODES[FLOW_EDGES[first.ref]?.from]?.area;
   const appName = area ? FLOW_ISSUE_APP[area] : null;
   let appId: string | null = null;
   try {
@@ -203,8 +203,7 @@ export function FlowBasketPanel({ basket, health, notes, onClose, onPick }: { ba
             {basket.items.map((it, i) => (
               <div key={`${it.kind}${it.ref}${i}`} className="flex items-start gap-2 px-2 py-1.5 rounded-lg border border-slate-200">
                 <div className="flex-1 min-w-0">
-                  {it.kind === "p" ? <span className="text-[11px] text-amber-700">{flowSourceLabel("p", it.ref, it.label)}</span>
-                    : <button type="button" onClick={() => onPick(it.kind as "n" | "e", it.ref)} className="text-[11px] text-indigo-600 hover:underline">{flowSourceLabel(it.kind, it.ref)}</button>}
+                  <button type="button" onClick={() => onPick(it.kind, it.ref)} className="text-[11px] text-indigo-600 hover:underline">{flowSourceLabel(it.kind, it.ref)}</button>
                   <div className="text-[12px] text-slate-700">{it.text}</div>
                 </div>
                 <button type="button" aria-label={t("ลบรายการ", "Remove")} onClick={() => basket.remove(i)} className="text-slate-400 hover:text-red-600">✕</button>

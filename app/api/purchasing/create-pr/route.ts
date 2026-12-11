@@ -17,7 +17,6 @@ import { buildPartnerMatcher, type PartnerLike } from "@/lib/partner-match";
 import { shopDefaultCurrency, type ShopCurrencyInfo } from "@/lib/po-currency";
 import { loadLineConfig, linePush, lineText } from "@/lib/line-send";
 import { dropDisabledBells } from "@/lib/bell-switch";
-import { fireFlowRules } from "@/lib/flow-village-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -214,10 +213,6 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       await linePush(cfg, { to: target, slot: "purchase_request", messages: [lineText(msg)] });
     }
   } catch (e) { console.warn("[create-pr] notify failed:", e); }
-
-  // กฎแจ้งเตือนจากแผนผังการทำงาน (หมู่บ้าน · lib/flow-village) — ล้มเงียบ ไม่กระทบใบขอซื้อ
-  const prNos = (inserted ?? []).map((r) => r.pr_no).filter(Boolean);
-  if (prNos.length) await fireFlowRules(admin, "pr_submitted", { title: `ใบขอซื้อใหม่ ${prNos.length} ใบ`, body: `${prNos.slice(0, 5).join(", ")}${prNos.length > 5 ? " …" : ""}`, link: "/purchasing/orders" });
 
   return NextResponse.json({ ok: true, created: (inserted ?? []).length, pr_nos: (inserted ?? []).map((r) => r.pr_no), error: null });
 }
