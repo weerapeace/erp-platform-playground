@@ -66,8 +66,8 @@ type PendingSo = {
   line_count: number; merged_into_id: string | null; ship: { done: number; ordered: number; shipped: number } | null;
   due_text: string; ship_text: string;
 };
-const FlowStepsStrip = dynamic(() => import("@/components/flow-map/steps").then((m) => m.FlowStepsStrip), { ssr: false });
-const SECTION_IDS = ["shortcuts", "flow", "cal", "status", "table"];
+const FlowStepsPopup = dynamic(() => import("@/components/flow-map/steps").then((m) => m.FlowStepsPopup), { ssr: false });
+const SECTION_IDS = ["shortcuts", "cal", "status", "table"];
 const SECTION_DEFAULTS = { collapsed: [] as string[] };
 type StatusTab = "action" | "calm";
 const parseStatusTab = (v: unknown): StatusTab | null => (v === "action" || v === "calm" ? v : null);
@@ -108,6 +108,8 @@ export default function ProductionHomePage() {
   const [statusMoId, setStatusMoId] = useState<string | null>(null);
   const [brandOpen, setBrandOpen] = useState(false);
   const [badges, setBadges] = useState<Record<string, number>>({});
+  // ป๊อป "เส้นทางงาน" (ปุ่มในเมนูลัด · components/flow-map/steps)
+  const [flowOpen, setFlowOpen] = useState(false);
   // ลิ้นชักใบสั่งขาย + การ์ดใบสั่งขายค้าง
   const [soId, setSoId] = useState<string | null>(null);
   const [pendingRaw, setPendingRaw] = useState<PendingSo[] | null>(null);
@@ -474,9 +476,8 @@ export default function ProductionHomePage() {
       <CollapsibleSections layout={secLayout} sections={[
         { id: "shortcuts", title: t("เมนูลัด", "Shortcuts"), icon: "i:layout-grid", bare: false,
           summary: badgeTotal > 0 ? t(`งานรอ ${badgeTotal.toLocaleString("th-TH")}`, `${badgeTotal.toLocaleString()} waiting`) : null,
-          children: <ShortcutBar scope="production" appKey="production" defaults={SHORTCUT_DEFAULTS} badges={badges} /> },
-        // เส้นทางงาน — ใบงานออกแบบ → … → วางบิล · กดกล่อง = ป๊อป อธิบาย/โน้ต/กฎอัตโนมัติ (components/flow-map/steps)
-        { id: "flow", title: t("เส้นทางงาน", "Work flow"), icon: "i:route", children: <FlowStepsStrip /> },
+          children: <ShortcutBar scope="production" appKey="production" defaults={SHORTCUT_DEFAULTS} badges={badges}
+            extras={[{ key: "flow", label: "เส้นทางงาน", label_en: "Work flow", icon: "i:route", onClick: () => setFlowOpen(true) }]} /> },
         // ปฏิทินงานผลิต — พับ = แถบสัปดาห์นี้ (เดิมพับในตัวเอง รวมเข้าระบบเดียวแล้ว)
         { id: "cal", title: t("ปฏิทินงานผลิต", "Production calendar"), icon: "i:calendar", keepWhenCollapsed: true,
           summary: calSum ? t(`สัปดาห์นี้ ${calSum.week.toLocaleString("th-TH")} งาน · ยังไม่มีวัน ${calSum.undated.toLocaleString("th-TH")}`, `This week ${calSum.week} · no date ${calSum.undated}`) : null,
@@ -546,6 +547,7 @@ export default function ProductionHomePage() {
           )}
           </> },
       ]} />
+      {flowOpen && <FlowStepsPopup onClose={() => setFlowOpen(false)} />}
 
 
       {/* ผูกใบสั่งขาย (1 ใบ หรือหลายใบเข้าใบเดียวกัน) */}

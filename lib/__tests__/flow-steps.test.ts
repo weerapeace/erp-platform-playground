@@ -5,7 +5,7 @@ import { FLOW_EDGES, FLOW_NODES } from "@/lib/flow-map";
 import { AUTO_TRIGGERS, AUTO_ACTIONS } from "@/lib/flow-automation";
 import {
   FLOW_STEP_IDS, FLOW_STEP_JOURNEY, FLOW_STEP_SHORT, LIVE_TRIGGERS, LIVE_ACTIONS,
-  cleanFlowSteps, flowStepPlays, liveSteps, ruleProblems, flowStepsDiff, emptyFlowSteps,
+  cleanFlowSteps, flowStepPlays, liveSteps, ruleProblems, flowStepsDiff, emptyFlowSteps, condsPass, fillTaskTitle, FLOW_RULE_TEMPLATES,
 } from "@/lib/flow-steps";
 
 const read = (p: string) => readFileSync(resolve(process.cwd(), p), "utf8");
@@ -60,10 +60,39 @@ describe("เส้นทางงาน — cleanFlowSteps", () => {
   });
 });
 
+describe("เส้นทางงาน — ถ้า / สร้างงาน / กฎสำเร็จรูป", () => {
+  it("เงื่อนไข: และ/หรือ · ตัวเลขมีจุลภาค · ข้อความมีคำว่า · ไม่มีค่า = ไม่ผ่าน", () => {
+    const d = { count: 3, amount: 12500, supplier: "ร้านผ้าดี" };
+    expect(condsPass(undefined, undefined, d)).toBe(true);
+    expect(condsPass([{ field: "amount", op: "gt", value: "10,000" }], "and", d)).toBe(true);
+    expect(condsPass([{ field: "amount", op: "gt", value: "10000" }, { field: "count", op: "gt", value: "5" }], "and", d)).toBe(false);
+    expect(condsPass([{ field: "amount", op: "gt", value: "10000" }, { field: "count", op: "gt", value: "5" }], "or", d)).toBe(true);
+    expect(condsPass([{ field: "supplier", op: "contains", value: "ผ้า" }], "and", d)).toBe(true);
+    expect(condsPass([{ field: "doc_no", op: "eq", value: "x" }], "and", d)).toBe(false);
+  });
+  it("ชื่องานแทนค่า", () => {
+    expect(fillTaskTitle("ตรวจ {เลขใบ} ({ร้าน})", { title: "e", data: { doc_no: "GR-1", supplier: "A" } })).toBe("ตรวจ GR-1 (A)");
+    expect(fillTaskTitle("{เลขใบ}", { title: "เหตุการณ์" })).toBe("เหตุการณ์");
+  });
+  it("cleanFlowSteps เก็บเงื่อนไข/งานที่ถูก ทิ้งที่ผิด", () => {
+    const s = cleanFlowSteps({ rules: [{ id: "r_0009", step: "gr", title: "x", auto: {}, conds: [{ field: "amount", op: "contains", value: "1" }, { field: "count", op: "gt", value: "2" }, { field: "count", op: "gt", value: "" }], task: { title: "ตรวจ", due_days: 999 } }] });
+    expect(s.rules[0].conds).toEqual([{ field: "count", op: "gt", value: "2" }]);
+    expect(s.rules[0].task?.due_days).toBe(60);
+  });
+  it("กฎสำเร็จรูปผ่าน cleanFlowSteps ได้", () => {
+    for (const tp of FLOW_RULE_TEMPLATES) {
+      const r = cleanFlowSteps({ rules: [{ id: "r_tpl1", step: tp.step, to: { users: [], emails: [] }, ...tp.make() }] }).rules[0];
+      expect(r, tp.id).toBeTruthy();
+      expect(r.auto.when?.key, tp.id).toBeTruthy();
+    }
+  });
+});
+
 describe("เส้นทางงาน — อยู่ในแดชบอร์ดผลิต", () => {
-  it("หน้า production-home มีหมวด flow", () => {
+  it("เป็นปุ่มในเมนูลัด เปิดป๊อป (ไม่มีหมวดแยกแล้ว)", () => {
     const s = read("app/master/production-home/page.tsx");
-    expect(s).toContain("FlowStepsStrip");
-    expect(s).toMatch(/SECTION_IDS = \[[^\]]*"flow"/);
+    expect(s).toContain("FlowStepsPopup");
+    expect(s).toContain('extras={[{ key: "flow"');
+    expect(s).not.toMatch(/SECTION_IDS = \[[^\]]*"flow"/);
   });
 });

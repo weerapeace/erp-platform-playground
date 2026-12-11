@@ -3,9 +3,10 @@
 /**
  * ⚡ แท็บ "อัตโนมัติ" ในป๊อปขั้นงาน (เส้นทางงาน แดชบอร์ดผลิต) — กฎ เมื่อ/ถ้า/ให้ (รูปแบบเดียวกับกล่องอัตโนมัติบนกระดานกลาง lib/flow-automation) + คนรับ
  *   แอดมิน (admin.users): เพิ่ม · แก้ · ลบ (ถังขยะ กู้คืนได้ 30 วัน) · ย้อนกลับ (ปุ่มในแจ้งผลมุมจอ) · ลองกฎ (ไม่ส่งจริง)
- *   คนอื่นดูอย่างเดียว · ทำงานจริงเฉพาะการแจ้ง + เหตุการณ์ที่ต่อแล้ว (LIVE_TRIGGERS) — นอกนั้นขึ้น "รอบถัดไป"
+ *   คนอื่นดูอย่างเดียว · ทำงานจริง: แจ้ง (กระดิ่ง/LINE/อีเมล) + สร้างงาน · "ถ้า" เช็กจริง · กฎสำเร็จรูป · ประวัติ + ย้อนกลับ
+ *   กล่อง "อยากให้ทำอย่างอื่น" → ใส่ตะกร้าคำขอเดิม (useFlowBasket) ให้ส่ง Claude Code
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { useToast } from "@/components/toast";
@@ -13,22 +14,25 @@ import { apiFetch } from "@/lib/api";
 import { UserPicker, type UserPickerValue } from "@/components/pickers/master";
 import { AUTO_TRIGGERS, AUTO_ACTIONS, AUTO_STATUSES, AUTO_STATUS_META, autoTrigger, autoAction, type AutoStatus } from "@/lib/flow-automation";
 import { LINE_SLOTS } from "@/lib/line-registry";
-import { isLiveTrigger, LIVE_ACTIONS, ruleProblems, type FlowRule, type FlowStepsScene } from "@/lib/flow-steps";
+import { isLiveTrigger, LIVE_ACTIONS, ruleProblems, COND_FIELDS, COND_OPS, TRIGGER_FIELDS, FLOW_RULE_TEMPLATES, type FlowRule, type FlowStepsScene, type FlowCond, type CondField, type CondOp } from "@/lib/flow-steps";
 import type { FlowStepsApi } from "./use-flow-steps";
+import type { FlowBasket } from "../request";
 
 const newId = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`);
 const blank = (step: string, title: string): FlowRule => ({ id: newId(), step, title, auto: { acts: [{ key: "notify_app" }], status: "plan" }, to: { users: [], emails: [] } });
 const fmtDate = (d: string) => new Date(d).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
-type DryResult = { message: { title: string; body: string }; lines: { channel: string; to: string; ready: boolean; note?: string }[]; problems: string[] };
+type DryResult = { message: { title: string; body: string }; lines: { channel: string; to: string; ready: boolean; note?: string }[]; problems: string[]; pass?: boolean };
+type Run = { id: string; at: string; event: string; sent: Record<string, unknown>; created: { kind: string; id: string; no: string }[]; undone: boolean };
 
-export function FlowStepRules({ step, stepLabel, api }: { step: string; stepLabel: string; api: FlowStepsApi }) {
+export function FlowStepRules({ step, stepLabel, api, basket }: { step: string; stepLabel: string; api: FlowStepsApi; basket?: FlowBasket }) {
   const t = useT();
   const toast = useToast();
   const { scene, canEdit, runs } = api;
   const [edit, setEdit] = useState<FlowRule | null>(null);
   const [dry, setDry] = useState<{ id: string; r: DryResult } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [hist, setHist] = useState<string | null>(null);
   const list = scene.rules.filter((r) => r.step === step && !r.deleted_at);
   const trash = scene.rules.filter((r) => r.step === step && r.deleted_at);
   const nameOf = (r: FlowRule) => t(r.title, r.title_en || r.title);
@@ -60,8 +64,8 @@ export function FlowStepRules({ step, stepLabel, api }: { step: string; stepLabe
   return (
     <div className="space-y-2 text-[13px]">
       <div className="rounded-lg border border-violet-100 bg-violet-50/40 px-3 py-2 text-[12px] text-violet-800 leading-relaxed">
-        {t("กฎ = “เมื่อ…เกิดขึ้น ให้แจ้ง…” · ตอนนี้ทำงานจริงเฉพาะการแจ้ง (กระดิ่ง ERP · LINE กลุ่ม · อีเมล) กับเหตุการณ์ ส่งใบขอซื้อ · สร้างใบสั่งซื้อ · รับของเข้า — อย่างอื่นจดไว้ก่อน (รอบถัดไป)",
-          "Rule = “when… happens, notify…” · Live now: notifications (ERP bell · LINE group · email) on PR submitted · PO created · goods received — the rest is a plan for the next round")}
+        {t("กฎ = “เมื่อ…เกิดขึ้น ถ้า… ให้…” · ทำงานจริงตอนนี้: แจ้ง (กระดิ่ง ERP · LINE กลุ่ม · อีเมล) + สร้างงาน · เหตุการณ์ ส่งใบขอซื้อ · สร้างใบสั่งซื้อ · รับของเข้า — อย่างอื่นทยอยเปิดรอบถัดไป",
+          "Rule = “when… if… do…” · Live now: notify (ERP bell · LINE group · email) + create task · on PR submitted · PO created · goods received — more coming next rounds")}
       </div>
       {list.length === 0 && <div className="py-4 text-center text-slate-500">{t("ขั้นนี้ยังไม่มีกฎอัตโนมัติ", "No automation rules for this step yet")}</div>}
       {list.map((r) => {
@@ -73,12 +77,13 @@ export function FlowStepRules({ step, stepLabel, api }: { step: string; stepLabe
                 <div className="font-medium text-slate-800">{nameOf(r)}</div>
                 <div className="mt-0.5 text-[12px] text-slate-600">
                   <b>{t("เมื่อ", "When")}</b> {r.auto.when ? t(autoTrigger(r.auto.when.key)?.th ?? r.auto.when.text ?? "", autoTrigger(r.auto.when.key)?.en ?? r.auto.when.text ?? "") : "—"}
-                  {r.auto.cond && <> · <b>{t("ถ้า", "If")}</b> {r.auto.cond}</>}
+                  {r.conds?.length ? <> · <b>{t("ถ้า", "If")}</b> {r.conds.map((c) => `${t(COND_FIELDS[c.field].th, COND_FIELDS[c.field].en)} ${t(COND_OPS[c.op].th, COND_OPS[c.op].en)} ${c.value}`).join(r.join === "or" ? t(" หรือ ", " or ") : t(" และ ", " and "))}</>
+                    : r.auto.cond ? <> · <b>{t("ถ้า", "If")}</b> {r.auto.cond}</> : null}
                   {" · "}<b>{t("ให้", "Do")}</b> {r.auto.acts.map((a) => { const ref = autoAction(a.key); return ref ? t(ref.th, ref.en) : a.text; }).filter(Boolean).join(", ") || "—"}
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
                   <span className={`px-1.5 py-0.5 rounded border ${meta.cls}`}>{t(meta.th, meta.en)}</span>
-                  {run ? <span className="text-emerald-700">{t(`ทำงานแล้ว ${run.n} ครั้ง · ล่าสุด ${fmtDate(run.last)}`, `Ran ${run.n}× · last ${fmtDate(run.last)}`)}</span>
+                  {run ? <button type="button" onClick={() => setHist(hist === r.id ? null : r.id)} className="text-emerald-700 hover:underline">{t(`ทำงานแล้ว ${run.n} ครั้ง · ล่าสุด ${fmtDate(run.last)} · ดูประวัติ`, `Ran ${run.n}× · last ${fmtDate(run.last)} · history`)}</button>
                     : <span className="text-slate-400">{t("ยังไม่เคยทำงาน (90 วัน)", "Never ran (90 days)")}</span>}
                 </div>
                 {probs.length > 0 && <div className="mt-1 text-[11.5px] text-amber-700">{probs.join(" · ")}</div>}
@@ -107,6 +112,7 @@ export function FlowStepRules({ step, stepLabel, api }: { step: string; stepLabe
               </div>
             )}
             {dry?.id === r.id && <DryBox r={dry.r} onClose={() => setDry(null)} />}
+            {hist === r.id && <RunHistory ruleId={r.id} canEdit={canEdit} />}
           </div>
         );
       })}
@@ -114,6 +120,14 @@ export function FlowStepRules({ step, stepLabel, api }: { step: string; stepLabe
         <button type="button" onClick={() => { setDry(null); setEdit(blank(step, t(`แจ้งเมื่อมีงานที่ ${stepLabel}`, `Notify on ${stepLabel}`))); }}
           className="w-full h-10 inline-flex items-center justify-center gap-1.5 rounded-xl border border-dashed border-violet-300 text-violet-700 hover:bg-violet-50"><Icon value="i:plus" size={15} />{t("เพิ่มกฎ", "Add rule")}</button>
       ) : <div className="text-[11.5px] text-slate-400">{t("แก้กฎได้เฉพาะแอดมิน", "Only admins can edit rules")}</div>}
+      {canEdit && (
+        <select value="" onChange={(e) => { const tp = FLOW_RULE_TEMPLATES.find((x) => x.id === e.target.value); if (!tp) return; setDry(null); setEdit({ ...blank(step, ""), ...tp.make(), id: newId(), step, to: { users: [], emails: [] } }); }}
+          className="w-full h-9 px-2.5 rounded-lg border border-slate-200 text-[12.5px] text-slate-600">
+          <option value="">{t("เริ่มจากกฎสำเร็จรูป…", "Start from a ready-made rule…")}</option>
+          {[...FLOW_RULE_TEMPLATES].sort((a, b) => Number(b.step === step) - Number(a.step === step)).map((tp) => <option key={tp.id} value={tp.id}>{t(tp.th, tp.en)}</option>)}
+        </select>
+      )}
+      {basket && <AskClaude step={step} stepLabel={stepLabel} basket={basket} />}
       {canEdit && trash.length > 0 && (
         <details className="rounded-lg border border-slate-200 px-3 py-2">
           <summary className="cursor-pointer text-[12px] text-slate-500">{t(`ถังขยะ ${trash.length} กฎ (กู้คืนได้ 30 วัน)`, `Trash: ${trash.length} (restorable for 30 days)`)}</summary>
@@ -131,13 +145,14 @@ export function FlowStepRules({ step, stepLabel, api }: { step: string; stepLabe
 
 function DryBox({ r, onClose }: { r: DryResult; onClose: () => void }) {
   const t = useT();
-  const ch: Record<string, string> = { notify_app: t("กระดิ่ง ERP", "ERP bell"), notify_line: "LINE", send_email: t("อีเมล", "Email") };
+  const ch: Record<string, string> = { notify_app: t("กระดิ่ง ERP", "ERP bell"), notify_line: "LINE", send_email: t("อีเมล", "Email"), create_task: t("สร้างงาน", "Create task") };
   return (
     <div className="mt-2 rounded-lg border border-sky-200 bg-sky-50/50 p-2.5 text-[12px]">
       <div className="flex items-center gap-2">
         <span className="font-medium text-sky-800">{t("ผลลองกฎ (ไม่ได้ส่งจริง)", "Test result (nothing sent)")}</span>
         <button type="button" onClick={onClose} aria-label={t("ปิด", "Close")} className="ml-auto text-slate-400 hover:text-slate-700"><Icon value="i:x" size={13} /></button>
       </div>
+      {r.pass === false && <div className="mt-1 text-amber-700">{t("ค่าตัวอย่าง (3 รายการ · ยอด 12,500 · ร้านตัวอย่าง) ไม่ผ่าน “ถ้า” — ถ้าเกิดจริงแบบนี้ กฎจะไม่ทำ", "Sample values (3 items · 12,500 · sample shop) fail the conditions — the rule would skip")}</div>}
       <div className="mt-1 rounded-md bg-white border border-sky-100 px-2 py-1.5 whitespace-pre-line text-slate-700"><b>{r.message.title}</b>{"\n"}{r.message.body}</div>
       <div className="mt-1.5 space-y-0.5">
         {r.lines.map((l, i) => (
@@ -183,9 +198,7 @@ function RuleEditor({ initial, onCancel, onSave, saving, onTry, dry, busy }: {
           ))}
         </select>
       </label>
-      <label className="block"><span className={lbl}>{t("ถ้า (เงื่อนไข · จดไว้ก่อน ระบบยังไม่เช็กให้ — กฎจะทำทุกครั้ง)", "If (note only — not checked yet; the rule runs every time)")}</span>
-        <input className={inp} value={r.auto.cond ?? ""} maxLength={300} placeholder={t("เช่น ยอดเกิน 10,000", "e.g. total over 10,000")} onChange={(e) => setR({ ...r, auto: { ...r.auto, cond: e.target.value || undefined } })} />
-      </label>
+      <CondEditor r={r} setR={setR} />
       <div>
         <span className={lbl}>{t("ให้ (ทำอะไร)", "Do")}</span>
         <div className="grid gap-1.5 sm:grid-cols-3">
@@ -193,7 +206,7 @@ function RuleEditor({ initial, onCancel, onSave, saving, onTry, dry, busy }: {
             const live = LIVE_ACTIONS.has(a.key);
             return (
               <label key={a.key} className={`flex items-center gap-2 h-9 px-2 rounded-lg border ${acts.has(a.key) ? "border-violet-300 bg-violet-50" : "border-slate-200"} ${live ? "cursor-pointer" : "opacity-50 cursor-not-allowed"}`}
-                title={live ? undefined : t("รอบถัดไป — ตอนนี้ยังทำงานได้แค่การแจ้ง", "Next round — only notifications are live")}>
+                title={live ? undefined : t("รอบถัดไป", "Next round")}>
                 <input type="checkbox" disabled={!live} checked={acts.has(a.key)} onChange={() => toggleAct(a.key)} />
                 <Icon value={a.icon} size={14} /><span className="text-[12.5px] truncate">{t(a.th, a.en)}</span>
                 {!live && <span className="ml-auto text-[10px] text-slate-500">{t("รอบถัดไป", "next")}</span>}
@@ -202,6 +215,24 @@ function RuleEditor({ initial, onCancel, onSave, saving, onTry, dry, busy }: {
           })}
         </div>
       </div>
+      {acts.has("create_task") && (
+        <div className="rounded-lg border border-slate-200 p-2.5 space-y-2">
+          <div className="text-[12px] font-medium text-slate-700 flex items-center gap-1"><Icon value="i:checklist" size={14} />{t("ตั้งค่า “สร้างงาน”", "Task settings")}</div>
+          <label className="block"><span className={lbl}>{t("ชื่องาน — ใส่ {เลขใบ} {ร้าน} {จำนวน} แทนค่าจริงได้", "Task title — {เลขใบ} {ร้าน} {จำนวน} fill in real values")}</span>
+            <input className={inp} value={r.task?.title ?? ""} maxLength={200} placeholder={t("เช่น ตรวจของที่รับเข้า {เลขใบ}", "e.g. Inspect goods {เลขใบ}")} onChange={(e) => setR({ ...r, task: { due_days: r.task?.due_days ?? 1, ...(r.task?.assignee ? { assignee: r.task.assignee } : {}), title: e.target.value } })} />
+          </label>
+          <div className="grid gap-2 sm:grid-cols-[1fr_120px]">
+            <div><span className={lbl}>{t("มอบให้", "Assign to")}</span>
+              {r.task?.assignee ? (
+                <span className="inline-flex items-center gap-1 h-9 pl-2.5 pr-1 rounded-lg bg-slate-100 text-[12.5px]">{r.task.assignee.name}
+                  <button type="button" aria-label={t("เอาออก", "Remove")} onClick={() => setR({ ...r, task: { ...r.task!, assignee: undefined } })} className="h-6 w-6 inline-flex items-center justify-center rounded hover:bg-slate-200"><Icon value="i:x" size={11} /></button></span>
+              ) : <UserPicker value={null} placeholder={t("ไม่ระบุ (ใครก็รับได้)", "Unassigned")} onChange={(u: UserPickerValue | null) => { if (u?.id) setR({ ...r, task: { title: r.task?.title ?? "", due_days: r.task?.due_days ?? 1, assignee: { id: u.id, name: u.name } } }); }} />}
+            </div>
+            <label><span className={lbl}>{t("เสร็จภายใน (วัน)", "Due in (days)")}</span>
+              <input type="number" min={0} max={60} className={inp} value={r.task?.due_days ?? 1} onChange={(e) => setR({ ...r, task: { title: r.task?.title ?? "", ...(r.task?.assignee ? { assignee: r.task.assignee } : {}), due_days: Math.max(0, Math.min(60, Number(e.target.value) || 0)) } })} /></label>
+          </div>
+        </div>
+      )}
       {(acts.has("notify_app") || acts.has("send_email")) && (
         <div>
           <span className={lbl}>{t("คนรับ (กระดิ่ง ERP + อีเมลของคนนั้น)", "Recipients (ERP bell + their email)")}</span>
@@ -238,6 +269,97 @@ function RuleEditor({ initial, onCancel, onSave, saving, onTry, dry, busy }: {
         <button type="button" disabled={saving || !r.title.trim() || !dirty} onClick={() => { const x = withEmails(r); onSave(probs.length && x.auto.status === "live" ? { ...x, auto: { ...x.auto, status: "plan" } } : x); }}
           className="ml-auto h-9 px-4 rounded-lg bg-violet-600 text-white hover:bg-violet-700 disabled:opacity-50">{saving ? t("กำลังบันทึก…", "Saving…") : t("บันทึกกฎ", "Save rule")}</button>
       </div>
+    </div>
+  );
+}
+
+function CondEditor({ r, setR }: { r: FlowRule; setR: (x: FlowRule) => void }) {
+  const t = useT();
+  const fields = TRIGGER_FIELDS[r.auto.when?.key ?? ""] ?? [];
+  const conds = r.conds ?? [];
+  const put = (c: FlowCond[], join = r.join) => setR({ ...r, conds: c.length ? c : undefined, join: c.length ? (join ?? "and") : undefined });
+  const sel = "h-8 px-2 rounded-lg border border-slate-200 text-[12.5px]";
+  return (
+    <div>
+      <span className="block text-[11.5px] text-slate-500 mb-1">{t("ถ้า (ระบบเช็กจริง · ไม่ใส่ = ทำทุกครั้ง)", "If (checked for real · empty = always)")}</span>
+      {!fields.length ? <div className="text-[12px] text-slate-400">{t("เลือก “เมื่อ” ที่ใช้ได้จริงก่อน แล้วจะตั้งเงื่อนไขได้", "Pick a live trigger first")}</div> : (
+        <div className="space-y-1.5">
+          {conds.map((c, i) => {
+            const kind = COND_FIELDS[c.field].kind;
+            return (
+              <div key={i} className="flex flex-wrap items-center gap-1.5">
+                {i > 0 && <select className={sel} value={r.join ?? "and"} onChange={(e) => put(conds, e.target.value as "and" | "or")}><option value="and">{t("และ", "and")}</option><option value="or">{t("หรือ", "or")}</option></select>}
+                <select className={sel} value={c.field} onChange={(e) => { const f = e.target.value as CondField; const ok = COND_OPS[c.op].kinds.includes(COND_FIELDS[f].kind); put(conds.map((x, j) => (j === i ? { ...x, field: f, op: ok ? x.op : (COND_FIELDS[f].kind === "num" ? "gt" : "contains") } : x))); }}>
+                  {fields.map((f) => <option key={f} value={f}>{t(COND_FIELDS[f].th, COND_FIELDS[f].en)}</option>)}
+                </select>
+                <select className={sel} value={c.op} onChange={(e) => put(conds.map((x, j) => (j === i ? { ...x, op: e.target.value as CondOp } : x)))}>
+                  {(Object.keys(COND_OPS) as CondOp[]).filter((o) => COND_OPS[o].kinds.includes(kind)).map((o) => <option key={o} value={o}>{t(COND_OPS[o].th, COND_OPS[o].en)}</option>)}
+                </select>
+                <input className={`${sel} w-32`} value={c.value} inputMode={kind === "num" ? "decimal" : undefined} onChange={(e) => put(conds.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)))} placeholder={kind === "num" ? "10000" : t("ชื่อร้าน", "Shop name")} />
+                <button type="button" aria-label={t("ลบเงื่อนไข", "Remove condition")} onClick={() => put(conds.filter((_, j) => j !== i))} className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:text-red-600"><Icon value="i:trash" size={13} /></button>
+              </div>
+            );
+          })}
+          {conds.length < 5 && <button type="button" onClick={() => put([...conds, { field: fields[0], op: COND_FIELDS[fields[0]].kind === "num" ? "gt" : "contains", value: "" }])} className="text-[12px] text-violet-700 hover:underline">{t("+ เพิ่มเงื่อนไข", "+ Add condition")}</button>}
+          {conds.some((c) => !c.value.trim()) && <div className="text-[11.5px] text-amber-700">{t("เงื่อนไขที่ยังไม่ใส่ค่าจะถูกตัดทิ้งตอนบันทึก", "Conditions without a value are dropped on save")}</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function RunHistory({ ruleId, canEdit }: { ruleId: string; canEdit: boolean }) {
+  const t = useT();
+  const toast = useToast();
+  const [runs, setRuns] = useState<Run[] | null>(null);
+  const [err, setErr] = useState(false);
+  const load = () => apiFetch(`/api/flow-map/steps/runs?rule=${encodeURIComponent(ruleId)}`).then((r) => r.json()).then((j) => { if (j?.error) throw new Error(); setRuns(j.data ?? []); }).catch(() => setErr(true));
+  useEffect(() => { void load(); }, [ruleId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const undo = async (run: Run) => {
+    const r = await apiFetch("/api/flow-map/steps/runs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ audit_id: run.id }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j?.error) { toast.error(j?.error || t("ย้อนกลับไม่สำเร็จ", "Undo failed")); return; }
+    toast.success(t(`ย้อนกลับแล้ว · ปิดงาน ${j.closed} งาน`, `Undone · closed ${j.closed} task(s)`));
+    void load();
+  };
+  if (err) return <div className="mt-2 text-[12px] text-amber-700">{t("โหลดประวัติไม่สำเร็จ", "Couldn't load history")}</div>;
+  if (!runs) return <div className="mt-2 text-[12px] text-slate-400">{t("กำลังโหลด…", "Loading…")}</div>;
+  return (
+    <div className="mt-2 rounded-lg border border-slate-200 divide-y divide-slate-100 text-[12px]">
+      {!runs.length && <div className="px-2.5 py-2 text-slate-400">{t("ยังไม่มีประวัติ", "No history yet")}</div>}
+      {runs.map((run) => (
+        <div key={run.id} className="flex items-center gap-2 px-2.5 py-1.5">
+          <span className="text-slate-500 shrink-0">{fmtDate(run.at)}</span>
+          <span className="flex-1 min-w-0 truncate text-slate-700">{run.event}{run.created.length ? ` → ${run.created.map((c) => c.no).join(", ")}` : ""}</span>
+          {run.undone ? <span className="text-slate-400">{t("ย้อนแล้ว", "Undone")}</span>
+            : canEdit && run.created.length > 0 && <button type="button" onClick={() => void undo(run)} className="h-7 px-2 rounded-md border border-slate-200 hover:bg-slate-50">{t("ย้อนกลับ", "Undo")}</button>}
+        </div>
+      ))}
+      <div className="px-2.5 py-1.5 text-[11px] text-slate-400">{t("ย้อนกลับ = ปิดงานที่กฎสร้าง (กู้คืนได้ในหน้างาน) · การแจ้งที่ส่งไปแล้วดึงกลับไม่ได้", "Undo closes tasks the rule created (restorable) · sent notifications can't be recalled")}</div>
+    </div>
+  );
+}
+
+function AskClaude({ step, stepLabel, basket }: { step: string; stepLabel: string; basket: FlowBasket }) {
+  const t = useT();
+  const toast = useToast();
+  const [text, setText] = useState("");
+  const [err, setErr] = useState(false);
+  const add = () => {
+    const v = text.trim();
+    if (!v) { setErr(true); return; }
+    basket.add([{ kind: "n", ref: step, text: `[กฎอัตโนมัติ · ${stepLabel}] อยากให้ระบบทำ: ${v}` }]);
+    setText(""); setErr(false);
+    toast.success(t("ใส่ตะกร้าคำขอแล้ว — เปิดตะกร้าในหน้าแผนผังการทำงาน เพื่อสร้างคำสั่งส่ง Claude Code", "Added to the request basket — open it on the flow map to build a Claude Code prompt"));
+  };
+  return (
+    <div className="rounded-xl border border-dashed border-slate-300 p-3">
+      <div className="text-[12.5px] font-medium text-slate-700 flex items-center gap-1.5"><Icon value="i:message" size={14} />{t("อยากให้ทำอย่างอื่นที่ไม่มีในรายการ", "Want something not on the list?")}</div>
+      <textarea value={text} onChange={(e) => { setText(e.target.value); setErr(false); }} rows={2} maxLength={500}
+        placeholder={t("เช่น ถ้าลูกค้าตอบรับ ให้จองผ้าในคลังตามสูตร BOM ไว้ก่อน", "e.g. when the customer accepts, reserve fabric per BOM")}
+        className="mt-1.5 w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-[12.5px]" />
+      {err && <div className="text-[12px] text-red-600">{t("พิมพ์สิ่งที่อยากให้ทำก่อน", "Type what you want first")}</div>}
+      <button type="button" onClick={add} className="mt-1 h-8 px-3 text-[12px] rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50">{t("เขียนคำขอให้ Claude Code (ใส่ตะกร้า)", "Write a request for Claude Code")}</button>
     </div>
   );
 }

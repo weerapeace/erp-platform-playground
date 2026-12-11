@@ -50,7 +50,64 @@ export const LIVE_TRIGGERS: Record<string, { files: string[]; step: string }> = 
 export type LiveTrigger = keyof typeof LIVE_TRIGGERS;
 export const isLiveTrigger = (k: unknown): k is LiveTrigger => typeof k === "string" && k in LIVE_TRIGGERS;
 /** การกระทำที่ทำได้จริงรอบนี้ (แจ้งเท่านั้น) — สร้าง/เปลี่ยนเอกสาร = "รอบถัดไป" */
-export const LIVE_ACTIONS = new Set(["notify_app", "notify_line", "send_email"]);
+export const LIVE_ACTIONS = new Set(["notify_app", "notify_line", "send_email", "create_task"]);
+
+// ── ช่อง "ถ้า" ที่ระบบเช็กจริง (รอบ 1 · 2026-12-11) — ค่าจากเหตุการณ์ (ev.data) ──
+export type CondField = "count" | "amount" | "supplier" | "doc_no";
+export const COND_FIELDS: Record<CondField, { th: string; en: string; kind: "num" | "text" }> = {
+  count:    { th: "จำนวนรายการ/ใบ", en: "Count",       kind: "num" },
+  amount:   { th: "ยอดรวม",        en: "Total amount", kind: "num" },
+  supplier: { th: "ร้าน / ผู้ขาย",  en: "Supplier",     kind: "text" },
+  doc_no:   { th: "เลขเอกสาร",      en: "Document no.", kind: "text" },
+};
+/** เหตุการณ์ไหนมีค่าอะไรให้เช็ก */
+export const TRIGGER_FIELDS: Record<string, CondField[]> = {
+  pr_submitted: ["count", "doc_no"],
+  po_created: ["count", "amount", "supplier", "doc_no"],
+  goods_received: ["count", "supplier", "doc_no"],
+};
+export type CondOp = "gt" | "lt" | "eq" | "contains";
+export const COND_OPS: Record<CondOp, { th: string; en: string; kinds: ("num" | "text")[] }> = {
+  gt: { th: "มากกว่า", en: "greater than", kinds: ["num"] },
+  lt: { th: "น้อยกว่า", en: "less than", kinds: ["num"] },
+  eq: { th: "เท่ากับ", en: "equals", kinds: ["num", "text"] },
+  contains: { th: "มีคำว่า", en: "contains", kinds: ["text"] },
+};
+export type FlowCond = { field: CondField; op: CondOp; value: string };
+export type FlowEventData = Partial<{ count: number; amount: number; supplier: string; doc_no: string }>;
+
+/** เงื่อนไขผ่านไหม · ไม่มีเงื่อนไข = ผ่าน · ค่าที่เหตุการณ์ไม่มี = ไม่ผ่าน */
+export function condsPass(conds: FlowCond[] | undefined, join: "and" | "or" | undefined, data: FlowEventData | undefined): boolean {
+  if (!conds?.length) return true;
+  const one = (c: FlowCond): boolean => {
+    const v = data?.[c.field];
+    if (v == null || v === "") return false;
+    if (COND_FIELDS[c.field].kind === "num") {
+      const a = Number(v), b = Number(String(c.value).replace(/,/g, ""));
+      if (!Number.isFinite(a) || !Number.isFinite(b)) return false;
+      return c.op === "gt" ? a > b : c.op === "lt" ? a < b : a === b;
+    }
+    const a = String(v).toLowerCase(), b = String(c.value).trim().toLowerCase();
+    return c.op === "contains" ? a.includes(b) : a === b;
+  };
+  return join === "or" ? conds.some(one) : conds.every(one);
+}
+
+/** "สร้างงาน (Task)" — ชื่องานใช้ {เลขใบ} {ร้าน} {จำนวน} แทนค่าจากเหตุการณ์ได้ */
+export type FlowTaskSpec = { title: string; assignee?: FlowPerson; due_days: number };
+export function fillTaskTitle(tpl: string, ev: { title: string; data?: FlowEventData }): string {
+  const d = ev.data ?? {};
+  const out = tpl.replace(/\{เลขใบ\}/g, d.doc_no ?? "").replace(/\{ร้าน\}/g, d.supplier ?? "").replace(/\{จำนวน\}/g, d.count != null ? String(d.count) : "").replace(/\{เหตุการณ์\}/g, ev.title).replace(/\s+/g, " ").trim();
+  return (out || ev.title).slice(0, 200);
+}
+
+// ── กฎสำเร็จรูป (เริ่มจากตัวอย่าง แล้วแก้ต่อ) ──
+export type FlowRuleTemplate = { id: string; step: string; th: string; en: string; make: () => Pick<FlowRule, "title" | "auto" | "conds" | "join" | "task"> };
+export const FLOW_RULE_TEMPLATES: FlowRuleTemplate[] = [
+  { id: "pr_notify", step: "pr", th: "ส่งใบขอซื้อ → แจ้งในระบบ", en: "PR submitted → notify", make: () => ({ title: "มีใบขอซื้อใหม่ — แจ้งฝ่ายจัดซื้อ", auto: { when: { key: "pr_submitted" }, acts: [{ key: "notify_app" }], status: "plan" } }) },
+  { id: "po_big", step: "pr", th: "ใบสั่งซื้อยอดเกิน 10,000 → แจ้ง", en: "PO over 10,000 → notify", make: () => ({ title: "ใบสั่งซื้อยอดสูง — แจ้งหัวหน้า", auto: { when: { key: "po_created" }, acts: [{ key: "notify_app" }], status: "plan" }, conds: [{ field: "amount", op: "gt", value: "10000" }] }) },
+  { id: "gr_task", step: "gr", th: "รับของเข้า → สร้างงานตรวจของ", en: "Goods received → inspection task", make: () => ({ title: "รับของแล้ว — สร้างงานตรวจของ", auto: { when: { key: "goods_received" }, acts: [{ key: "create_task" }, { key: "notify_app" }], status: "plan" }, task: { title: "ตรวจของที่รับเข้า {เลขใบ} ({ร้าน})", due_days: 1 } }) },
+];
 
 export type FlowPerson = { id: string; name: string; email?: string | null };
 export type FlowRule = {
@@ -59,6 +116,9 @@ export type FlowRule = {
   title: string;
   title_en?: string;
   auto: FlowAuto;             // เมื่อ / ถ้า / ให้ / สถานะ — รูปแบบเดียวกับกล่องอัตโนมัติบนกระดานกลาง
+  conds?: FlowCond[];         // "ถ้า" ที่ระบบเช็กจริง (auto.cond = โน้ตข้อความเดิม)
+  join?: "and" | "or";
+  task?: FlowTaskSpec;        // ตั้งค่าของ "สร้างงาน"
   to: { users: FlowPerson[]; line?: string; emails: string[] };
   deleted_at?: string;        // ลบแบบเก็บไว้ก่อน (กู้คืนได้ 30 วัน)
   updated_at?: string;
@@ -93,9 +153,19 @@ export function cleanFlowSteps(raw: unknown, now = Date.now()): FlowStepsScene {
     const emails = [...new Set((Array.isArray(to.emails) ? to.emails : []).filter((e): e is string => typeof e === "string" && EMAIL.test(e.trim())).map((e) => e.trim().toLowerCase()))].slice(0, FLOW_STEP_LIMITS.emails);
     const line = typeof to.line === "string" && /^[a-z_]{2,30}$/.test(to.line) ? to.line : undefined;
     const title_en = str(r.title_en, 120), deleted_at = iso(r.deleted_at), updated_at = iso(r.updated_at);
+    const conds: FlowCond[] = (Array.isArray(r.conds) ? r.conds : []).map((c): FlowCond | null => {
+      const o2 = (c ?? {}) as Record<string, unknown>;
+      const field = o2.field as CondField, op = o2.op as CondOp, value = str(o2.value, 80);
+      if (!(field in COND_FIELDS) || !(op in COND_OPS) || !value || !COND_OPS[op].kinds.includes(COND_FIELDS[field].kind)) return null;
+      return { field, op, value };
+    }).filter((c): c is FlowCond => !!c).slice(0, 5);
+    const tk = (r.task ?? null) as Record<string, unknown> | null;
+    const tTitle = tk ? str(tk.title, 200) : undefined, tWho = tk ? person(tk.assignee) : null;
+    const task: FlowTaskSpec | undefined = tTitle ? { title: tTitle, due_days: Math.max(0, Math.min(60, Math.round(Number(tk!.due_days) || 0))), ...(tWho ? { assignee: tWho } : {}) } : undefined;
     return {
       id, step, title: str(r.title, 120) ?? "กฎใหม่", ...(title_en ? { title_en } : {}),
       auto: cleanAuto(r.auto), to: { users, emails, ...(line ? { line } : {}) },
+      ...(conds.length ? { conds, join: r.join === "or" ? "or" as const : "and" as const } : {}), ...(task ? { task } : {}),
       ...(deleted_at ? { deleted_at } : {}), ...(updated_at ? { updated_at } : {}),
     };
   }).filter((r): r is FlowRule => !!r && fresh(r.deleted_at)).slice(0, FLOW_STEP_LIMITS.rules);
@@ -107,14 +177,15 @@ export const liveSteps = (scene: FlowStepsScene): Set<string> =>
   new Set(scene.rules.filter((r) => !r.deleted_at && r.auto.status === "live").map((r) => r.step));
 
 /** กฎใช้งานจริงได้ไหม — คืนเหตุผลที่ยังไม่ทำงาน (ภาษาคน) · [] = พร้อม */
-export function ruleProblems(r: Pick<FlowRule, "auto" | "to">, t: (th: string, en: string) => string = (th) => th): string[] {
+export function ruleProblems(r: Pick<FlowRule, "auto" | "to"> & Partial<Pick<FlowRule, "task">>, t: (th: string, en: string) => string = (th) => th): string[] {
   const out: string[] = [];
   if (!r.auto.when?.key) out.push(t("ยังไม่ได้เลือก “เมื่อ”", "No trigger picked"));
   else if (!isLiveTrigger(r.auto.when.key)) out.push(t("เหตุการณ์นี้ยังไม่ต่อเข้าระบบ (รอบถัดไป)", "This trigger is not connected yet (next round)"));
   const live = r.auto.acts.filter((a) => a.key && LIVE_ACTIONS.has(a.key));
-  if (!live.length) out.push(t("ยังไม่มี “ให้แจ้ง” (สร้าง/เปลี่ยนเอกสาร ยังไม่เปิด — รอบถัดไป)", "No notify action (create/change docs — next round)"));
+  if (!live.length) out.push(t("ยังไม่มีการกระทำที่ทำงานได้", "No working action picked"));
   if (live.some((a) => a.key === "notify_app") && !r.to.users.length) out.push(t("แจ้งในระบบ: ยังไม่ได้เลือกคนรับ", "In-app: no recipients"));
   if (live.some((a) => a.key === "notify_line") && !r.to.line) out.push(t("แจ้ง LINE: ยังไม่ได้เลือกกลุ่ม", "LINE: no group picked"));
+  if (live.some((a) => a.key === "create_task") && !r.task?.title) out.push(t("สร้างงาน: ยังไม่ได้ตั้งชื่องาน", "Create task: no title"));
   if (live.some((a) => a.key === "send_email") && !r.to.emails.length && !r.to.users.some((u) => u.email)) out.push(t("ส่งอีเมล: ยังไม่มีอีเมลคนรับ", "Email: no address"));
   return out;
 }

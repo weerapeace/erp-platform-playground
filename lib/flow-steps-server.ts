@@ -13,13 +13,14 @@ import { LINE_SLOTS } from "@/lib/line-registry";
 import { sendEmail, emailConfigured } from "@/lib/email";
 import { absoluteUrl } from "@/lib/app-url";
 import {
-  STEPS_ENTITY_TYPE, STEPS_ENTITY_ID, LIVE_ACTIONS, cleanFlowSteps, ruleMessage, ruleProblems,
-  type LiveTrigger, type FlowRule, type FlowStepsScene,
+  STEPS_ENTITY_TYPE, STEPS_ENTITY_ID, LIVE_ACTIONS, cleanFlowSteps, ruleMessage, ruleProblems, condsPass, fillTaskTitle,
+  type LiveTrigger, type FlowRule, type FlowStepsScene, type FlowEventData,
 } from "@/lib/flow-steps";
+import { nextTaskNo } from "@/lib/creative-tasks-server";
 
 type Admin = SupabaseClient;
 const appUrl = (p: string) => absoluteUrl(p) ?? p;
-export type FlowRuleEvent = { title: string; body: string; link?: string };
+export type FlowRuleEvent = { title: string; body: string; link?: string; data?: FlowEventData };
 
 let cache: { at: number; scene: FlowStepsScene } | null = null;
 const CACHE_MS = 30_000;
@@ -57,7 +58,7 @@ export async function saveFlowSteps(admin: Admin, scene: FlowStepsScene, baseRev
   return { ok: false, conflict: true, rev: cur.rev, scene: cur.scene };
 }
 
-export type DryLine = { channel: "notify_app" | "notify_line" | "send_email"; to: string; ready: boolean; note?: string };
+export type DryLine = { channel: "notify_app" | "notify_line" | "send_email" | "create_task"; to: string; ready: boolean; note?: string };
 
 /** คนรับ/ช่องทางของกฎ (ใช้ทั้ง ลองกฎ และ ส่งจริง) */
 async function plan(admin: Admin, rule: FlowRule): Promise<{ lines: DryLine[]; lineTarget: { to: string; slot: string } | null; emails: string[]; userIds: string[] }> {
@@ -89,24 +90,44 @@ async function plan(admin: Admin, rule: FlowRule): Promise<{ lines: DryLine[]; l
     const ok = emailConfigured();
     for (const e of emails) lines.push({ channel: "send_email", to: e, ready: ok, note: ok ? undefined : "ระบบอีเมลยังไม่ได้ตั้งค่า" });
   }
+  if (acts.has("create_task")) {
+    const tk = rule.task;
+    lines.push({ channel: "create_task", to: tk ? `${tk.title}${tk.assignee ? " → " + tk.assignee.name : ""}` : "—", ready: !!tk?.title, note: tk?.title ? `กำหนดเสร็จ +${tk.due_days} วัน · ย้อนกลับได้` : "ยังไม่ได้ตั้งชื่องาน" });
+  }
   return { lines, lineTarget, emails, userIds };
 }
 
 /** ปุ่ม "ลองกฎ" — ไม่ส่งจริง */
-export async function dryRunRule(admin: Admin, rule: FlowRule, ev: FlowRuleEvent): Promise<{ message: { title: string; body: string }; lines: DryLine[]; problems: string[] }> {
+export async function dryRunRule(admin: Admin, rule: FlowRule, ev: FlowRuleEvent): Promise<{ message: { title: string; body: string }; lines: DryLine[]; problems: string[]; pass: boolean }> {
   const p = await plan(admin, rule);
-  return { message: ruleMessage(rule, ev), lines: p.lines, problems: ruleProblems(rule) };
+  return { message: ruleMessage(rule, ev), lines: p.lines, problems: ruleProblems(rule), pass: condsPass(rule.conds, rule.join, ev.data) };
 }
 
 const withTimeout = <T,>(p: Promise<T>, ms: number): Promise<T | null> =>
   Promise.race([p, new Promise<null>((r) => setTimeout(() => r(null), ms))]);
 
 async function runRule(admin: Admin, rule: FlowRule, ev: FlowRuleEvent, trigger: LiveTrigger): Promise<void> {
+  if (!condsPass(rule.conds, rule.join, ev.data)) return;   // "ถ้า" ไม่ผ่าน = ไม่ทำ (ไม่ลงประวัติ)
   const p = await plan(admin, rule);
   const msg = ruleMessage(rule, ev);
   const link = ev.link ?? "/master/production-home";
   const sent: Record<string, number | boolean> = {};
+  const created: { kind: "task"; id: string; no: string }[] = [];
   const acts = new Set(rule.auto.acts.map((a) => a.key));
+  if (acts.has("create_task") && rule.task?.title) {
+    try {
+      const due = new Date(Date.now() + 7 * 3600_000 + rule.task.due_days * 86400_000).toISOString().slice(0, 10);
+      const no = await nextTaskNo(admin);
+      const { data: t } = await admin.from("erp_creative_tasks").insert({
+        task_no: no, title: fillTaskTitle(rule.task.title, ev), description: `สร้างโดยกฎอัตโนมัติ “${rule.title}”
+${ev.title}
+${ev.body}`,
+        priority: "normal", status: "backlog", progress_percent: 0, assignee_id: rule.task.assignee?.id ?? null, due_date: due,
+      }).select("id, task_no").single();
+      if (t) created.push({ kind: "task", id: t.id as string, no: t.task_no as string });
+      sent.task = !!t;
+    } catch { sent.task = false; }
+  }
   if (acts.has("notify_app") && p.userIds.length) {
     const { error } = await admin.from("erp_notifications").insert(p.userIds.map((uid) => ({
       user_id: uid, event_type: "flow_rule.fire", title: msg.title, body: msg.body, link_url: link, priority: "normal",
@@ -131,7 +152,7 @@ async function runRule(admin: Admin, rule: FlowRule, ev: FlowRuleEvent, trigger:
   }
   await writeAudit(admin, {
     action: "flow_rule.fire", entityType: "flow_step_rule", entityId: rule.id, actorName: "ระบบ (กฎอัตโนมัติ)",
-    metadata: { rule_id: rule.id, rule: rule.title, step: rule.step, trigger, event: ev.title, sent },
+    metadata: { rule_id: rule.id, rule: rule.title, step: rule.step, trigger, event: ev.title, sent, created },
   });
 }
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c] as string));
@@ -164,4 +185,31 @@ export async function ruleRuns(admin: Admin): Promise<Record<string, { n: number
     if (cur) cur.n++; else out[r.entity_id] = { n: 1, last: r.created_at };
   }
   return out;
+}
+
+export type FlowRuleRun = { id: string; at: string; event: string; sent: Record<string, unknown>; created: { kind: "task"; id: string; no: string }[]; undone: boolean };
+/** ประวัติการทำงานของ 1 กฎ (ล่าสุด 20 ครั้ง · 90 วัน) */
+export async function ruleRunList(admin: Admin, ruleId: string): Promise<FlowRuleRun[]> {
+  const since = new Date(Date.now() - 90 * 86400_000).toISOString();
+  const { data } = await admin.from("audit_logs").select("id, created_at, metadata")
+    .eq("action", "flow_rule.fire").eq("entity_id", ruleId).gte("created_at", since).order("created_at", { ascending: false }).limit(20);
+  return ((data ?? []) as { id: string; created_at: string; metadata: Record<string, unknown> | null }[]).map((r) => ({
+    id: String(r.id), at: r.created_at, event: String(r.metadata?.event ?? ""), sent: (r.metadata?.sent ?? {}) as Record<string, unknown>,
+    created: (Array.isArray(r.metadata?.created) ? r.metadata!.created : []) as FlowRuleRun["created"], undone: !!r.metadata?.undone_at,
+  }));
+}
+/** ย้อนกลับ 1 ครั้งที่กฎทำงาน: งานที่กฎสร้าง → ปิด (is_active=false · กู้คืนได้ในหน้างาน) · การแจ้งที่ส่งไปแล้วดึงกลับไม่ได้ */
+export async function undoRuleRun(admin: Admin, auditId: string): Promise<{ ok: boolean; closed: number; error?: string }> {
+  const { data: row } = await admin.from("audit_logs").select("id, action, metadata").eq("id", auditId).maybeSingle();
+  if (!row || row.action !== "flow_rule.fire") return { ok: false, closed: 0, error: "ไม่พบประวัตินี้" };
+  const meta = (row.metadata ?? {}) as Record<string, unknown>;
+  if (meta.undone_at) return { ok: false, closed: 0, error: "ย้อนกลับไปแล้ว" };
+  const ids = (Array.isArray(meta.created) ? meta.created as { kind: string; id: string }[] : []).filter((c) => c.kind === "task").map((c) => c.id);
+  let closed = 0;
+  if (ids.length) {
+    const { data } = await admin.from("erp_creative_tasks").update({ is_active: false }).in("id", ids).select("id");
+    closed = (data ?? []).length;
+  }
+  await admin.from("audit_logs").update({ metadata: { ...meta, undone_at: new Date().toISOString() } }).eq("id", auditId);
+  return { ok: true, closed };
 }

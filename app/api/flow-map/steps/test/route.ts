@@ -1,6 +1,6 @@
 /**
  * 🧪 POST /api/flow-map/steps/test { rule } — ปุ่ม "ลองกฎ" ในป๊อปขั้นงาน (แท็บอัตโนมัติ · แดชบอร์ดผลิต)
- *   บอกว่าถ้าเหตุการณ์เกิดตอนนี้ กฎจะส่งข้อความอะไร ถึงใคร ทางไหน และทางไหนยังไม่พร้อม — **ไม่ส่งจริง** (ไม่กินโควตา LINE)
+ *   ใช้ค่าตัวอย่าง (3 รายการ · ยอด 12,500 · ร้านตัวอย่าง) เช็ก "ถ้า" ด้วย · บอกว่าถ้าเหตุการณ์เกิดตอนนี้ กฎจะส่งข้อความอะไร ถึงใคร ทางไหน และทางไหนยังไม่พร้อม — **ไม่ส่งจริง** (ไม่กินโควตา LINE)
  *   สิทธิ์ admin.users (คนแก้กฎ) · ไม่ลงประวัติ (ไม่ได้เปลี่ยนอะไร)
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -20,7 +20,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const rule = cleanFlowSteps({ rules: [body?.rule] }).rules[0];
   if (!rule) return NextResponse.json({ error: "กฎไม่ครบ — ตั้งชื่อกฎก่อน" }, { status: 400 });
   const trig = autoTrigger(rule.auto.when?.key);
-  const ev = { title: `[ตัวอย่าง] ${trig?.th ?? "เหตุการณ์"}`, body: `เอกสารตัวอย่างที่ขั้น “${FLOW_NODES[rule.step]?.label ?? rule.step}”`, link: "/master/production-home" };
+  const ev = { title: `[ตัวอย่าง] ${trig?.th ?? "เหตุการณ์"}`, body: `เอกสารตัวอย่างที่ขั้น “${FLOW_NODES[rule.step]?.label ?? rule.step}”`, link: "/master/production-home", data: { count: 3, amount: 12500, supplier: "ร้านตัวอย่าง", doc_no: "ตัวอย่าง-0001" } };
   try {
     return NextResponse.json({ data: await dryRunRule(supabaseAdmin(), rule, ev), error: null });
   } catch (e) {

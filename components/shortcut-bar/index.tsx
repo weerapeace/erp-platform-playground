@@ -8,6 +8,7 @@
  * - ทุกการแก้บันทึกทันทีเป็น "ของฉัน" + ปุ่มย้อนกลับในแจ้งผล · "คืนชุดกลาง" = ใช้ชุดที่แอดมินตั้ง
  * - แอดมิน (admin.users): "ตั้งเป็นชุดกลาง" / "ล้างชุดกลาง" → ui_config `admin_shortcut_bar_<scope>` (PATCH /api/ui-config ลง audit setting_change)
  * - ตัวเลขบนไอคอน (badges) ให้หน้าที่ใช้ส่งมา — โหลดทีหลังได้ ไม่ถ่วงหน้า
+ * - extras = ปุ่มพิเศษของหน้านั้น (กดแล้วเปิดป๊อป ไม่ใช่ลิงก์) ต่อท้ายแถว · ไม่ลากสลับ ไม่บันทึกลงชุด เช่น ปุ่ม "เส้นทางงาน" แดชบอร์ดผลิต
  * กติกา pure: lib/shortcut-bar.ts · ข้อมูลเมนู: /api/menu + /api/menu/apps · เก็บต่อคน: useUserPref
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -38,7 +39,9 @@ const sceneIcon = (item: ResolvedShortcut) => shortcutSceneIcon(item, SHORTCUT_S
 type AppRow = { key: string; label: string; label_en?: string | null };
 type Perm = Parameters<ReturnType<typeof useAuth>["can"]>[0];
 
-export function ShortcutBar({ scope, appKey, defaults, badges, className = "" }: {
+export type ShortcutExtra = { key: string; label: string; label_en?: string; icon: string; onClick: () => void; badge?: number };
+
+export function ShortcutBar({ scope, appKey, defaults, badges, extras, className = "" }: {
   /** ชื่อชุด (แต่ละหน้าแยกกัน) เช่น "production" */
   scope: string;
   /** แอปที่ใช้เป็นค่าเริ่มต้นตอนกด + เพิ่ม */
@@ -47,6 +50,8 @@ export function ShortcutBar({ scope, appKey, defaults, badges, className = "" }:
   defaults: ShortcutItem[];
   /** ตัวเลขแจ้งงานต่อ href */
   badges?: Record<string, number>;
+  /** ปุ่มพิเศษ (เปิดป๊อป) ต่อท้ายแถว — ไม่อยู่ในชุดที่บันทึก */
+  extras?: ShortcutExtra[];
   className?: string;
 }) {
   const t = useT();
@@ -143,6 +148,15 @@ export function ShortcutBar({ scope, appKey, defaults, badges, className = "" }:
             {shown.map((s, i) => (
               <Tile key={s.href} item={s} name={t(s.name, s.name_en)} badge={badges?.[s.href]} editing={editing} intro={intro}
                 onRemove={() => removeAt(i)} onEdit={() => setEditIdx(i)} removeLabel={t("เอาออก", "Remove")} />
+            ))}
+            {!editing && extras?.map((x) => (
+              <button key={x.key} type="button" onClick={x.onClick}
+                className="sb-tile sb-live relative sm:w-[88px] h-[84px] rounded-xl border border-slate-200 bg-white flex flex-col items-center justify-center gap-1.5 hover:border-slate-300 hover:bg-slate-50">
+                <span className="relative text-[26px] leading-none"><span className={`sb-bounce ${intro ? "sb-intro" : ""}`}><Icon value={x.icon} /></span>
+                  {!!x.badge && x.badge > 0 && <span className="sb-badge absolute -top-2 -right-3 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-semibold flex items-center justify-center">{x.badge > 99 ? "99+" : x.badge}</span>}
+                </span>
+                <span className="text-[11px] leading-tight text-slate-700 text-center line-clamp-2 px-1">{t(x.label, x.label_en ?? x.label)}</span>
+              </button>
             ))}
             {editing && shown.length < SHORTCUT_MAX && (
               <button type="button" onClick={() => setAdding(true)}

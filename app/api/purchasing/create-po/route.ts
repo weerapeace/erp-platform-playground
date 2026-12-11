@@ -194,7 +194,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   } catch (e) { console.warn("[create-po] LINE notify failed:", e); }
 
   // กฎแจ้งเตือนจากแผนผังการทำงาน (เส้นทางงาน แดชบอร์ดผลิต · lib/flow-steps) — ล้มเงียบ ไม่กระทบ PO
-  if (created.length) await fireFlowRules(admin, "po_created", { title: `ออกใบสั่งซื้อ ${created.length} ใบ`, body: created.slice(0, 5).map((c) => `${c.po_no} · ${c.seller_name}`).join(", "), link: "/purchasing" });
+  if (created.length) await fireFlowRules(admin, "po_created", { title: `ออกใบสั่งซื้อ ${created.length} ใบ`, body: created.slice(0, 5).map((c) => `${c.po_no} · ${c.seller_name}`).join(", "), link: "/purchasing", data: { count: created.length, amount: created.reduce((s, c) => s + (Number(c.grand_total) || 0), 0), supplier: [...new Set(created.map((c) => c.seller_name))].join(", "), doc_no: created.map((c) => c.po_no).join(", ") } });
 
   return NextResponse.json({ ok: true, created, error: null });
 }

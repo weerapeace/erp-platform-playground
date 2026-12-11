@@ -217,7 +217,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   // กฎแจ้งเตือนจากแผนผังการทำงาน (เส้นทางงาน แดชบอร์ดผลิต · lib/flow-steps) — ล้มเงียบ ไม่กระทบใบขอซื้อ
   const prNos = (inserted ?? []).map((r) => r.pr_no).filter(Boolean);
-  if (prNos.length) await fireFlowRules(admin, "pr_submitted", { title: `ใบขอซื้อใหม่ ${prNos.length} ใบ`, body: `${prNos.slice(0, 5).join(", ")}${prNos.length > 5 ? " …" : ""}`, link: "/purchasing/orders" });
+  if (prNos.length) await fireFlowRules(admin, "pr_submitted", { title: `ใบขอซื้อใหม่ ${prNos.length} ใบ`, body: `${prNos.slice(0, 5).join(", ")}${prNos.length > 5 ? " …" : ""}`, link: "/purchasing/orders", data: { count: prNos.length, doc_no: prNos.join(", ") } });
 
   return NextResponse.json({ ok: true, created: (inserted ?? []).length, pr_nos: (inserted ?? []).map((r) => r.pr_no), error: null });
 }

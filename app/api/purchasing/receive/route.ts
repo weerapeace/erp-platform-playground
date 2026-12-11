@@ -237,7 +237,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   } catch (e) { console.warn("[receive] LINE notify failed:", e); }
 
   // กฎแจ้งเตือนจากแผนผังการทำงาน (เส้นทางงาน แดชบอร์ดผลิต · lib/flow-steps) — รับย้อนหลังไม่แจ้ง · ล้มเงียบ
-  if (!backfill) await fireFlowRules(admin, "goods_received", { title: `รับของเข้า ${grNo}`, body: `PO ${po.po_no ?? ""} · ${po.seller_name ?? ""} · ${grLines.length} รายการ`, link: "/purchasing/receive" });
+  if (!backfill) await fireFlowRules(admin, "goods_received", { title: `รับของเข้า ${grNo}`, body: `PO ${po.po_no ?? ""} · ${po.seller_name ?? ""} · ${grLines.length} รายการ`, link: "/purchasing/receive", data: { count: grLines.length, supplier: po.seller_name ?? "", doc_no: [grNo, po.po_no].filter(Boolean).join(", ") } });
 
   return NextResponse.json({ ok: true, gr_no: grNo, po_status: poStatus, line_count: grLines.length, stocked_lines: stockedLines, stock_warnings: stockWarnings, receipt_batch_no: batchNo, error: null });
 }
