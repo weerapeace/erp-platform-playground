@@ -9,7 +9,8 @@ import { useEffect, useState } from "react";
 import { useT } from "@/components/i18n";
 import { apiFetch } from "@/lib/api";
 import { supabaseBrowser } from "@/lib/supabase-browser";
-import { AVATAR_DEFAULT, avatarForPerson, normalizeAvatar, type AvatarConfig } from "@/lib/avatar-parts";
+import { AVATAR_DEFAULT, applyAvatarMood, avatarForPerson, normalizeAvatar, readAvatarMood, type AvatarConfig, type AvatarMoodState } from "@/lib/avatar-parts";
+import { AvatarMoodPicker, ChibiMoodFrame } from "./mood";
 import Link from "next/link";
 import { AvatarMaker, AvatarView, avatarProfileBlob, avatarStageStyle } from "./index";
 import { useAvatarParts } from "./use-parts";
@@ -34,6 +35,8 @@ export function AvatarProfileCard({ userId, displayName, currentPhoto, onPhotoCh
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [mood, setMood] = useState<AvatarMoodState | null>(null);
+  const [moodOpen, setMoodOpen] = useState(false);
   const { extra, loading: partsLoading } = useAvatarParts();
   const { look: deptLook, gender: empGender, loading: deptLoading } = useMyDeptLook(extra, !partsLoading);
   // ยังไม่เคยแต่ง → ตัวละครแรก = หน้าสุ่มคงที่ตามคน + ชุดแผนก + เพศตามประวัติพนักงาน
@@ -42,9 +45,10 @@ export function AvatarProfileCard({ userId, displayName, currentPhoto, onPhotoCh
   useEffect(() => {
     if (partsLoading || deptLoading) return;
     let live = true;
-    void supabaseBrowser.from("user_profiles").select("avatar_config").eq("id", userId).maybeSingle().then(({ data }) => {
+    void supabaseBrowser.from("user_profiles").select("avatar_config, avatar_mood").eq("id", userId).maybeSingle().then(({ data }) => {
       if (!live) return;
       const raw = (data as { avatar_config?: Stored | null } | null)?.avatar_config ?? null;
+      setMood(readAvatarMood((data as { avatar_mood?: unknown } | null)?.avatar_mood));
       if (raw) { setSaved(raw); setCfg(normalizeAvatar(raw, extra)); setAsPhoto(raw.use_as_photo !== false); }
       else setCfg(starter);
       setLoaded(true);
@@ -106,20 +110,22 @@ export function AvatarProfileCard({ userId, displayName, currentPhoto, onPhotoCh
     <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
       <div className="flex items-center gap-3">
         <div className="text-sm font-semibold text-slate-800 flex-1">{t("ตัวละครของฉัน", "My character")}</div>
-        <Link href="/profile/avatar-parts" className="text-xs text-blue-600 hover:underline">{t("คลังชิ้นส่วน", "Parts library")}</Link>
+        <Link href="/profile/avatar-parts" className="text-xs text-blue-600 hover:underline">{t("คลังชิ้นส่วน (เพิ่มผม/ชุด/หมวก)", "Parts library (add hair/outfits/hats)")}</Link>
         {!open && <button type="button" className={btn} onClick={() => { setOpen(true); setMsg(null); }}>{saved ? t("แต่งตัวละคร", "Edit character") : t("สร้างตัวละคร", "Create character")}</button>}
       </div>
       {err && <div className="px-3 py-2 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">{err}</div>}
       {msg && <div className="px-3 py-2 bg-emerald-50 border border-emerald-200 rounded-lg text-sm text-emerald-700">{msg}</div>}
       {!open && saved && (
         <div className="flex items-center gap-4">
-          <div className="rounded-2xl p-1" style={avatarStageStyle(cfg.bg)}><AvatarView config={cfg} extra={extra} className="w-20" title={t("ตัวละครของฉัน", "My character")} /></div>
+          <div className="rounded-2xl p-1 pt-5" style={avatarStageStyle(cfg.bg)}><ChibiMoodFrame mood={mood?.mood} note={mood?.note}><AvatarView config={applyAvatarMood(cfg, mood?.mood)} extra={extra} className="w-20" title={t("ตัวละครของฉัน", "My character")} /></ChibiMoodFrame></div>
           <div className="text-xs text-slate-500 space-y-1.5">
             <div>{saved.use_as_photo ? t("ใช้เป็นรูปโปรไฟล์อยู่", "Used as your profile picture") : t("ยังไม่ได้ใช้เป็นรูปโปรไฟล์", "Not used as your profile picture")}</div>
+            <button type="button" onClick={() => setMoodOpen((v) => !v)} className="block text-blue-600 hover:underline">{mood ? t("เปลี่ยนอารมณ์วันนี้", "Change today's mood") : t("ตั้งอารมณ์วันนี้", "Set today's mood")}</button>
             {saved.use_as_photo && <button type="button" onClick={restorePhoto} disabled={busy} className="text-blue-600 hover:underline disabled:opacity-50">{t("กลับไปใช้รูปเดิม", "Use my previous picture")}</button>}
           </div>
         </div>
       )}
+      {!open && saved && moodOpen && <AvatarMoodPicker userId={userId} config={cfg} extra={extra} value={mood} onSaved={(v) => { setMood(v); if (!v) setMoodOpen(false); }} />}
       {!open && !saved && <p className="text-xs text-slate-500">{t("แต่งตัวละครจิบิของคุณเอง แล้วใช้เป็นรูปโปรไฟล์ได้", "Dress up your own chibi character and use it as your profile picture")}</p>}
       {open && (
         <>

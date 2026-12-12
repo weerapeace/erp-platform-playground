@@ -24,7 +24,8 @@ import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
 import { AvatarMaker, AvatarPartThumb, AvatarView, avatarStageStyle, useAvatarParts } from "@/components/avatar-maker";
 import { useDeptLooks } from "@/components/avatar-maker/dept-looks";
-import { avatarForPerson, genderFromEmployee, normalizeAvatar, type AvatarConfig, type AvatarExtraPart } from "@/lib/avatar-parts";
+import { applyAvatarMood, avatarForPerson, genderFromEmployee, normalizeAvatar, type AvatarConfig, type AvatarExtraPart, type AvatarMoodState } from "@/lib/avatar-parts";
+import { ChibiMoodFrame } from "@/components/avatar-maker/mood";
 
 type Card = {
   id: string; employee_code: string; nickname: string; full_name: string;
@@ -35,9 +36,11 @@ type Card = {
   supervisor_id: string | null; supervisor_name: string;
   recurring_count: number; warning_count: number; photo_key: string | null;
   avatar_config: Record<string, unknown> | null; gender: string | null;
+  /** อารมณ์วันนี้ (ตั้งเองที่หน้าโปรไฟล์) */
+  mood: AvatarMoodState | null;
 };
 /** ตัวละครจิบิของการ์ด (null = โหมดรูปถ่าย) */
-type Face = { cfg: AvatarConfig; extra: AvatarExtraPart[] } | null;
+type Face = { cfg: AvatarConfig; extra: AvatarExtraPart[]; mood: AvatarMoodState | null } | null;
 type Section = { department_id: string; department_name: string; manager_employee_id: string | null; manager_name: string; headcount: number; total_salary: number; employees: Card[] };
 type Zone = { key: string; name: string; muted: boolean; manager_employee_id: string | null };
 type BoardConfig = { color_by: string; colors: Record<string, string>; show_photo: boolean; card_face?: "chibi" | "photo" };
@@ -120,7 +123,7 @@ export default function PayrollBoardPage() {
   const headIds = useMemo(() => new Set(zones.map((z) => z.manager_employee_id).filter(Boolean) as string[]), [zones]);
   const faceOf = (c: Card): Face => (cfg.card_face === "photo" ? null : {
     cfg: avatarForPerson({ saved: c.avatar_config, look: deptLooks[c.department_id] ?? null, gender: genderFromEmployee(c.gender), seed: c.id, extra: avatarExtra, head: headIds.has(c.id) }),
-    extra: avatarExtra,
+    extra: avatarExtra, mood: c.mood ?? null,
   });
 
   // หมวดที่มีอยู่จริงบนบอร์ด (ไว้ทำคำอธิบายสี + หน้าตั้งค่า)
@@ -335,7 +338,11 @@ export default function PayrollBoardPage() {
 }
 
 function Avatar({ c, color, showPhoto, face = null, size = 36 }: { c: Card; color: string; showPhoto: boolean; face?: Face; size?: number }) {
-  if (face) return <AvatarPartThumb config={face.cfg} cat="hair" extra={face.extra} size={size} className="ring-2 ring-white" />;
+  if (face) return (
+    <ChibiMoodFrame mood={face.mood?.mood} note={size >= 48 ? face.mood?.note : null} emoteSize={Math.max(12, size * 0.4)} animate={size >= 48}>
+      <AvatarPartThumb config={applyAvatarMood(face.cfg, face.mood?.mood)} cat="hair" extra={face.extra} size={size} className="ring-2 ring-white" />
+    </ChibiMoodFrame>
+  );
   const src = showPhoto ? r2ImageUrl(c.photo_key, size * 2) : null;
   if (src) {
     return (

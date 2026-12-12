@@ -110,7 +110,7 @@ function useTinted(list: { key: string; src: string | null; mode: "cloth" | "fla
   return map;
 }
 
-export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = null }: {
+export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = null, libraryHref = "/profile/avatar-parts" }: {
   value: AvatarConfig;
   onChange: (c: AvatarConfig) => void;
   /** ค่าตอนเปิด (ปุ่ม "เริ่มใหม่" กลับไปค่านี้) */
@@ -119,6 +119,8 @@ export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = n
   extra?: AvatarExtraPart[];
   /** ชุดตั้งต้นของแผนก (มี = โชว์ปุ่ม "ใส่ชุดแผนก") */
   deptLook?: AvatarDeptLook | null;
+  /** ลิงก์ไปคลังชิ้นส่วน (เพิ่มผม/ชุด/หมวกใหม่) · null = ไม่โชว์ */
+  libraryHref?: string | null;
 }) {
   const t = useT();
   const [cat, setCat] = useState<Cat>("hair");
@@ -186,6 +188,13 @@ export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = n
               if (o.id) layers.push(tinted[o.id] || null);
               return <OptButton key={o.id || "none"} on={c[k] === o.id} label={t(o.th, o.en)} layers={layers} zoom={zoom(k)} onClick={() => set(k, o.id)} />;
             })}
+            {libraryHref && (
+              <a href={libraryHref} target="_blank" rel="noreferrer" title={t("เปิดคลังชิ้นส่วน: ส่งรูปจาก ChatGPT เพื่อเพิ่มแบบใหม่", "Open the parts library to add new styles from ChatGPT")}
+                className="flex w-[72px] flex-col items-center gap-1 text-[11px] leading-tight text-blue-600">
+                <span className="flex h-16 w-16 items-center justify-center rounded-full border-2 border-dashed border-blue-300 bg-blue-50"><Icon name="plus" size={22} /></span>
+                <span className="line-clamp-2 text-center">{t("เพิ่มแบบใหม่", "Add new style")}</span>
+              </a>
+            )}
           </div>
         )}
         {showColor && ck && (

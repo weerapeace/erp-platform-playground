@@ -437,3 +437,16 @@ html[data-tm-wmenu] aside[aria-label="เมนูหลัก"] :is(a, button),
    กันเมนูแว็บตอนเปลี่ยนหน้าในแอป (เชลล์สลับเป็นโหมด embed ทีหลังเอง) */
 html[data-erp-embed] :is([data-shell-chrome], [data-shell-topbar]) { display: none !important; }
 html[data-erp-embed] [data-shell-root] > main { padding-top: 0 !important; padding-bottom: 0 !important; }
+
+/* ตัวละครจิบิ: ท่าขยับตามอารมณ์ (components/avatar-maker/mood.tsx) — หยุดเมื่อผู้ใช้ตั้งลดการเคลื่อนไหว */
+@keyframes chibiJump { 0%, 100% { transform: translateY(0); } 35% { transform: translateY(-9%); } 55% { transform: translateY(0); } }
+@keyframes chibiSway { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-4deg); } 75% { transform: rotate(4deg); } }
+@keyframes chibiBreathe { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(0.97); } }
+@keyframes chibiShiver { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-1.5px); } 75% { transform: translateX(1.5px); } }
+@keyframes chibiFloat { 0%, 100% { transform: translateY(0); opacity: 1; } 50% { transform: translateY(-3px); opacity: .85; } }
+.chibi-anim-jump { animation: chibiJump 1.4s ease-in-out infinite; transform-origin: 50% 100%; }
+.chibi-anim-sway { animation: chibiSway 2.2s ease-in-out infinite; transform-origin: 50% 100%; }
+.chibi-anim-breathe { animation: chibiBreathe 2.8s ease-in-out infinite; transform-origin: 50% 100%; }
+.chibi-anim-shiver { animation: chibiShiver 0.3s linear infinite; }
+.chibi-emote { animation: chibiFloat 1.8s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { [class*="chibi-anim-"], .chibi-emote { animation: none !important; } }

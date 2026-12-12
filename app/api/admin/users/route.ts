@@ -3,7 +3,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { requireSignedIn, rpcAccessDenied } from "@/lib/api-auth";
 import { auditDiff, writeAuditFor } from "@/lib/audit";
-import { normalizeAvatar } from "@/lib/avatar-parts";
+import { normalizeAvatar, avatarMoodDef, AVATAR_NOTE_MAX, bangkokDay } from "@/lib/avatar-parts";
 import { loadApprovedAvatarParts } from "@/lib/avatar-parts-server";
 
 // ---- Types ----
@@ -138,6 +138,8 @@ type UpdateBody = {
   color?:        string | null;
   /** ตัวละครจิบิ (components/avatar-maker) · null = ลบตัวละคร */
   avatar_config?: Record<string, unknown> | null;
+  /** อารมณ์วันนี้ของตัวละคร { mood, note } · null = ล้าง — แก้ได้เฉพาะของตัวเอง */
+  avatar_mood?: { mood?: unknown; note?: unknown } | null;
   actor?:        string;
 };
 
@@ -228,6 +230,24 @@ export async function PATCH(request: NextRequest) {
       metadata: { what: "avatar_config", changes: auditDiff({ avatar_config: (before as { avatar_config?: unknown } | null)?.avatar_config ?? null }, { avatar_config: next }) },
     });
     updated = { ...(updated as object ?? {}), avatar_config: next };
+  }
+  // ⑧ อารมณ์วันนี้ (ตัวละครจิบิ) — ของตัวเองเท่านั้น · หมดอายุเที่ยงคืนเวลาไทย · ลงประวัติ
+  if (body.avatar_mood !== undefined) {
+    const { data: { user: authU } } = await client.auth.getUser();
+    if (!authU?.id || authU.id !== body.user_id) return NextResponse.json({ error: "ตั้งอารมณ์ได้เฉพาะของตัวเอง" }, { status: 403 });
+    const raw = body.avatar_mood;
+    const mood = raw ? (avatarMoodDef(raw.mood)?.key ?? null) : null;
+    const note = raw && typeof raw.note === "string" ? raw.note.trim().slice(0, AVATAR_NOTE_MAX) : "";
+    const next = mood || note ? { mood, note, day: bangkokDay() } : null;
+    const admin = supabaseAdmin();
+    const { data: before } = await admin.from("user_profiles").select("avatar_mood").eq("id", body.user_id).maybeSingle();
+    const { error } = await admin.from("user_profiles").update({ avatar_mood: next }).eq("id", body.user_id);
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    await writeAuditFor(request, admin, {
+      action: "update", entityType: "user_profiles", entityId: body.user_id,
+      metadata: { what: "avatar_mood", changes: auditDiff({ avatar_mood: (before as { avatar_mood?: unknown } | null)?.avatar_mood ?? null }, { avatar_mood: next }) },
+    });
+    updated = { ...(updated as object ?? {}), avatar_mood: next };
   }
   return NextResponse.json({ data: updated, error: null });
 }

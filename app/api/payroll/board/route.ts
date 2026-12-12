@@ -10,6 +10,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardPayroll } from "@/lib/payroll-auth";
 import { money } from "@/lib/payroll-calc";
+import { readAvatarMood, type AvatarMoodState } from "@/lib/avatar-parts";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -24,19 +25,23 @@ export async function GET(req: NextRequest) {
   const denied = await guardPayroll(req); if (denied) return denied;
   try {
     const a = supabaseAdmin();
-    const [empRes, conRes, deptRes, recRes, warnRes, posRes] = await Promise.all([
+    const [empRes, conRes, deptRes, recRes, warnRes, posRes, moodRes] = await Promise.all([
       a.from("employees").select("id, employee_code, first_name, last_name, nickname, department_id, position_id, supervisor_id, profile_photo_key, employment_status, gender, avatar_config").eq("employment_status", "active"),
       a.from("employee_contracts").select("employee_id, contract_type, base_salary, payroll_register_base_salary, status, end_date").eq("is_current", true),
       a.from("departments").select("id, name, display_order, status, manager_employee_id").neq("status", "inactive").order("display_order", { ascending: true }),
       a.from("employee_recurring_pay_items").select("employee_id").eq("status", "active"),
       a.from("employee_warnings").select("employee_id").eq("status", "active"),
       a.from("positions").select("id, name"),
+      // อารมณ์วันนี้ของตัวละคร (คนที่ผูกบัญชีผู้ใช้)
+      a.from("user_profiles").select("employee_id, avatar_mood").not("employee_id", "is", null).not("avatar_mood", "is", null),
     ]);
 
     const employees = (empRes.data ?? []) as Row[];
     const conBy = new Map<string, Row>(((conRes.data ?? []) as Row[]).map((c) => [String(c.employee_id), c]));
     const depts = (deptRes.data ?? []) as Row[];
     const deptName: Record<string, string> = {}; depts.forEach((d) => { deptName[String(d.id)] = String(d.name); });
+    const moods = new Map<string, AvatarMoodState>();
+    for (const r of (moodRes.data ?? []) as Row[]) { const m = readAvatarMood(r.avatar_mood); if (m && r.employee_id) moods.set(String(r.employee_id), m); }
     const posName: Record<string, string> = {}; ((posRes.data ?? []) as Row[]).forEach((p) => { posName[String(p.id)] = String(p.name); });
     // หัวหน้าประจำแผนก (⭐ ดาวใหญ่) — 1 คนต่อแผนก
     const deptHead = new Map<string, string>();   // employee_id → ชื่อแผนกที่เป็นหัวหน้า
@@ -82,6 +87,7 @@ export async function GET(req: NextRequest) {
         // ตัวละครจิบิ (null = ยังไม่แต่ง → หน้าจอสร้างให้อัตโนมัติ) + เพศจากประวัติ
         avatar_config: (e.avatar_config ?? null) as Record<string, unknown> | null,
         gender: e.gender ? String(e.gender) : null,
+        mood: moods.get(id) ?? null,
       };
     };
 

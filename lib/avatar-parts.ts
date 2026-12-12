@@ -293,14 +293,54 @@ export function avatarForPerson(p: { saved?: unknown; look?: AvatarDeptLook | nu
 }
 
 /** ตัวละครของคนหนึ่งคนแบบพร้อมวาด (ค่า + ชิ้นจากคลังเฉพาะที่ใช้) — API ส่งมากับรายชื่อคน หน้าจอไม่ต้องโหลดคลังเอง */
-export type PersonChibi = { cfg: AvatarConfig; extra: AvatarExtraPart[] };
-export function personChibi(cfg: AvatarConfig, extra: AvatarExtraPart[]): PersonChibi {
+export type PersonChibi = { cfg: AvatarConfig; extra: AvatarExtraPart[]; /** อารมณ์วันนี้ที่ตั้งเอง */ mood?: string | null; note?: string };
+export function personChibi(cfg: AvatarConfig, extra: AvatarExtraPart[], today?: { mood: string | null; note: string } | null): PersonChibi {
   const ids = new Set(Object.values(cfg).filter((v) => typeof v === "string" && v.startsWith("u-")));
-  return { cfg, extra: ids.size ? extra.filter((e) => ids.has(e.id)) : [] };
+  return { cfg, extra: ids.size ? extra.filter((e) => ids.has(e.id)) : [], ...(today ? { mood: today.mood, note: today.note } : {}) };
 }
 /** อารมณ์ตามงาน: ว่าง = ยิ้ม · ค้างเยอะ (≥3) = หน้าบึ้ง · นอกนั้นหน้าเดิม */
 export function chibiMood(cfg: AvatarConfig, busy: number): AvatarConfig {
   if (busy >= 3) return { ...cfg, mouth: "frown" };
   if (busy === 0 && cfg.mouth !== "open") return { ...cfg, mouth: "smile" };
   return cfg;
+}
+
+// ── อารมณ์วันนี้ (รอบ 5) — ใช้ ตา/คิ้ว/ปาก ที่มีอยู่แล้ว + สติ๊กเกอร์ + ท่าขยับ ─────────────
+export type AvatarMoodKey = "happy" | "good" | "sleepy" | "tired" | "angry" | "surprised" | "idea";
+export type AvatarEmote = "sparkle" | "heart" | "zzz" | "sweat" | "flame" | "bang" | "bulb";
+export type AvatarAnim = "jump" | "sway" | "breathe" | "shiver";
+export type AvatarMoodDef = { key: AvatarMoodKey; th: string; en: string; eyes?: string; brows?: string; mouth: string; emote: AvatarEmote; anim: AvatarAnim };
+export const AVATAR_MOODS: AvatarMoodDef[] = [
+  { key: "happy", th: "ดีใจ", en: "Happy", eyes: "happy", mouth: "open", emote: "sparkle", anim: "jump" },
+  { key: "good", th: "อารมณ์ดี", en: "Good mood", eyes: "gentle", brows: "soft", mouth: "smile", emote: "heart", anim: "sway" },
+  { key: "sleepy", th: "ง่วง", en: "Sleepy", eyes: "sleepy", mouth: "o", emote: "zzz", anim: "breathe" },
+  { key: "tired", th: "เหนื่อย", en: "Tired", eyes: "sleepy", brows: "worried", mouth: "pout", emote: "sweat", anim: "breathe" },
+  { key: "angry", th: "หัวร้อน", en: "Fired up", brows: "angry", mouth: "frown", emote: "flame", anim: "shiver" },
+  { key: "surprised", th: "ตกใจ", en: "Surprised", eyes: "round", brows: "soft", mouth: "o", emote: "bang", anim: "jump" },
+  { key: "idea", th: "ไอเดีย", en: "Got an idea", eyes: "round", mouth: "smile", emote: "bulb", anim: "sway" },
+];
+export const avatarMoodDef = (k: unknown) => AVATAR_MOODS.find((m) => m.key === k) ?? null;
+export const AVATAR_NOTE_MAX = 20;
+/** สถานะวันนี้ที่เก็บไว้ (user_profiles.avatar_mood) */
+export type AvatarMoodState = { mood: AvatarMoodKey | null; note: string };
+/** วันที่ตามเวลาไทย YYYY-MM-DD (อารมณ์หมดอายุเที่ยงคืน) */
+export const bangkokDay = (now = Date.now()) => new Date(now + 7 * 3600_000).toISOString().slice(0, 10);
+/** อ่านค่าที่เก็บไว้ — ไม่ใช่ของวันนี้ = null */
+export function readAvatarMood(raw: unknown, today = bangkokDay()): AvatarMoodState | null {
+  const r = (raw && typeof raw === "object" ? raw : null) as Record<string, unknown> | null;
+  if (!r || r.day !== today) return null;
+  const mood = avatarMoodDef(r.mood)?.key ?? null;
+  const note = typeof r.note === "string" ? r.note.trim().slice(0, AVATAR_NOTE_MAX) : "";
+  return mood || note ? { mood, note } : null;
+}
+/** เปลี่ยนหน้าตามอารมณ์ (ไม่แตะผม/ชุด) */
+export function applyAvatarMood(c: AvatarConfig, mood: AvatarMoodKey | null | undefined): AvatarConfig {
+  const d = avatarMoodDef(mood); if (!d) return c;
+  return { ...c, eyes: d.eyes ?? c.eyes, brows: d.brows ?? c.brows, mouth: d.mouth };
+}
+/** อารมณ์อัตโนมัติจากงานค้าง: ว่าง = อารมณ์ดี · ค้าง ≥3 = เหนื่อย · ตั้งเองไว้ = ใช้ที่ตั้งเอง */
+export function autoMood(own: AvatarMoodKey | null | undefined, busy?: number): AvatarMoodKey | null {
+  if (own) return own;
+  if (busy == null) return null;
+  return busy >= 3 ? "tired" : busy === 0 ? "good" : null;
 }

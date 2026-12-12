@@ -152,3 +152,21 @@ describe("avatar-parts: ผังที่นั่ง", () => {
     expect(chibiMood(c, 1).mouth).toBe(c.mouth);
   });
 });
+
+describe("avatar-parts: อารมณ์วันนี้", () => {
+  it("หมดอายุเมื่อข้ามวัน (เวลาไทย) · ข้อความตัดที่ 20 ตัว · อารมณ์แปลก ๆ ทิ้ง", async () => {
+    const { readAvatarMood, bangkokDay } = await import("@/lib/avatar-parts");
+    // 2026-12-12 17:30 UTC = 00:30 ของวันที่ 13 ตามเวลาไทย
+    expect(bangkokDay(Date.UTC(2026, 11, 12, 17, 30))).toBe("2026-12-13");
+    expect(readAvatarMood({ mood: "happy", note: "ลุย", day: "2026-12-13" }, "2026-12-13")).toEqual({ mood: "happy", note: "ลุย" });
+    expect(readAvatarMood({ mood: "happy", day: "2026-12-12" }, "2026-12-13")).toBeNull();
+    expect(readAvatarMood({ mood: "zzz", note: "x".repeat(30), day: "d" }, "d")).toEqual({ mood: null, note: "x".repeat(20) });
+  });
+  it("เปลี่ยนแค่ตา/คิ้ว/ปาก · ตั้งเอง > อัตโนมัติจากงานค้าง", async () => {
+    const { applyAvatarMood, autoMood } = await import("@/lib/avatar-parts");
+    const c = normalizeAvatar({ ...AVATAR_DEFAULT, hair: "bob" });
+    const a = applyAvatarMood(c, "angry");
+    expect(a.brows).toBe("angry"); expect(a.mouth).toBe("frown"); expect(a.eyes).toBe(c.eyes); expect(a.hair).toBe("bob");
+    expect(autoMood("idea", 9)).toBe("idea"); expect(autoMood(null, 5)).toBe("tired"); expect(autoMood(null, 0)).toBe("good"); expect(autoMood(null, 1)).toBeNull(); expect(autoMood(null)).toBeNull();
+  });
+});
