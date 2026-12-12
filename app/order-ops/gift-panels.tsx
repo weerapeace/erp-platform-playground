@@ -32,10 +32,11 @@ import { ENGRAVE_MODE_LABEL, ENGRAVE_SOURCE_LABEL, commandSummary, type CommandD
 import { INS_STAGE_INFO, INS_STAGES, stageText, type InsStage } from "@/lib/order-ops-stage";
 import { InstructionForm, type Ins, type InsPrefill } from "./instruction-form";
 import { EngravePrintPreview } from "./engrave-print-preview";
+import { EngraveLookHover } from "@/components/engrave-look";
 import { useOpsOptions } from "./shared";
 
 type CardMini = { id: string; message: string | null; printed_at: string | null; hand_written_at: string | null; updated_at: string };
-type InsMini = { id: string; status: string; engrave: boolean; engrave_text: string | null; engrave_type: string | null; engrave_position: string | null; commands: string[]; command_details?: Record<string, CommandDetail> | null; via_chat?: boolean; chat_note?: string | null; note?: string | null; sku?: string | null; done_at?: string | null };
+type InsMini = { id: string; status: string; engrave: boolean; engrave_text: string | null; engrave_type: string | null; engrave_position: string | null; engrave_font?: string | null; commands: string[]; command_details?: Record<string, CommandDetail> | null; via_chat?: boolean; chat_note?: string | null; note?: string | null; sku?: string | null; done_at?: string | null };
 type NoteRow = {
   id: string; order_no: string | null; customer_name: string | null; status: string | null; ordered_at: string | null; ship_by_at: string | null; packed_at: string | null;
   platform: string | null; platform_code: string | null; brand_id: string | null; brand_name: string | null; note: string | null;
@@ -195,7 +196,12 @@ function WorkCell({ r, compact = false }: { r: NoteRow; compact?: boolean }) {
         {r.kind.chat && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700">แจ้งทางแชท</span>}
         {!!r.special_wrap?.length && <span className="rounded-full bg-pink-100 px-2 py-0.5 text-[11px] font-medium text-pink-800" title={r.special_wrap.join(", ")}>ห่อพิเศษ {r.special_wrap[0]}</span>}
         {r.kind.card && !(r.special_wrap?.length && !r.note) && <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-700">การ์ด / ห่อ</span>}
-        {engIns.map((i) => <span key={i.id} className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">สลัก: {i.engrave_text}{i.engrave_type ? ` · ${i.engrave_type}` : ""}</span>)}
+        {/* ชี้ชื่อสลัก = เด้งรูปจริง (รุ่นที่ตั้งตำแหน่งแล้ว · ข้อเสนอ 6 · 2026-12-12) */}
+        {engIns.map((i) => (
+          <EngraveLookHover key={i.id} sku={i.sku} text={i.engrave_text ?? ""} type={i.engrave_type} position={i.engrave_position} font={i.engrave_font}>
+            <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">สลัก: {i.engrave_text}{i.engrave_type ? ` · ${i.engrave_type}` : ""}</span>
+          </EngraveLookHover>
+        ))}
         {r.instructions.flatMap((i) => i.commands.map((c) => <span key={`${i.id}${c}`} className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-700">{commandSummary(c, i.command_details?.[c])}</span>))}
       </div>
       {!engIns.length && its.slice(0, compact ? 2 : 3).map((it, i) => (
@@ -275,7 +281,7 @@ function NotesList({ tab, kind, openIns, onCounts }: { tab: GiftInboxTab; kind: 
   /** ช่องที่ต้องเลื่อนไปหลังเปิดลิ้นชัก (กดป้าย "ขาด…" ในตาราง · ข้อเสนอ 2) */
   const [focusField, setFocusField] = useState<string | null>(null);
   const visibleRef = useRef<NoteRow[]>([]);
-  const { options: opsOptions } = useOpsOptions();
+  const { options: opsOptions, reload: reloadOpsOptions } = useOpsOptions();
   const onCountsRef = useRef(onCounts); onCountsRef.current = onCounts;
 
   const load = useCallback(async () => {
@@ -515,7 +521,7 @@ function NotesList({ tab, kind, openIns, onCounts }: { tab: GiftInboxTab; kind: 
       {(insFor || insRow) && (
         // กดแถว = ลิ้นชัก (สเปก 7.3 · เจ้าของเลือก 2026-12-05) · key = ใบ → เปลี่ยนใบแล้วฟอร์มเริ่มใหม่
         <InstructionForm key={insRow?.id ?? `new:${openFor ?? ""}:${insFor?.sku ?? ""}`} mode="drawer"
-          row={insRow} prefill={insFor} options={opsOptions} readOnly={!canEdit} canDelete={canDeleteIns}
+          row={insRow} prefill={insFor} options={opsOptions} onOptionsChanged={reloadOpsOptions} readOnly={!canEdit} canDelete={canDeleteIns}
           pieces={openRowObj && openRowObj.instructions.length > 1 ? openRowObj.instructions.map((i, n) => ({ id: i.id, label: i.sku || `ชิ้นที่ ${n + 1}` })) : undefined}
           onPiece={(id) => void openExisting(id)}
           onAddPiece={openRowObj && canEdit && orderRow(openRowObj) && insRow ? () => openRow(openRowObj, null) : undefined}

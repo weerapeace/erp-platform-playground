@@ -14,6 +14,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { ERPModal } from "@/components/modal";
 import { EngraveSheet } from "@/components/engrave-sheet";
+import { EngraveLookImage, useAttachRealLook, useEngraveLooks } from "@/components/engrave-look";
+import { engraveLookReady } from "@/lib/engrave-look";
 import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
 import { apiFetch } from "@/lib/api";
@@ -193,6 +195,10 @@ export function EngravePrintPreview({ open, rows, canEdit, onClose, onSaved }: {
   };
 
   const line = lines[cur] ?? null;
+  // 👁 รูปจริงข้างใบ (ตามสวิตช์ "แนบรูปจริง" ของหน้าพิมพ์ · ข้อเสนอ 4 · 2026-12-12)
+  const [attach] = useAttachRealLook();
+  const { looks } = useEngraveLooks(open && attach && !narrow && line?.sku ? [line.sku] : []);
+  const lineLook = line?.sku ? looks[line.sku.trim()] : null;
   const field = "h-9 rounded-lg border border-slate-200 bg-white px-2 text-sm disabled:bg-slate-50";
   const missing = lines.length - ready.length;
 
@@ -252,7 +258,8 @@ export function EngravePrintPreview({ open, rows, canEdit, onClose, onSaved }: {
               <div className="sticky top-0 self-start">
                 <p className="mb-1 text-[12px] text-slate-500">ตัวอย่างที่จะพิมพ์ · {line.order_no}</p>
                 <div className={`overflow-hidden rounded-lg border border-slate-200 bg-white p-2 ${status(line).ok ? "" : "opacity-60"}`}>
-                  <div style={{ zoom: 0.62 }}><EngraveSheet r={{ order_no: line.order_no, engrave_text: line.text, engrave_type: line.type, engrave_position: line.position, engrave_font: line.font }} specials={specials} /></div>
+                  <div style={{ zoom: 0.62 }}><EngraveSheet r={{ order_no: line.order_no, engrave_text: line.text, engrave_type: line.type, engrave_position: line.position, engrave_font: line.font }} specials={specials}
+                    aside={lineLook && engraveLookReady(lineLook) ? <EngraveLookImage look={lineLook} text={line.text} type={line.type} position={line.position} font={line.font} className="w-full" bare /> : undefined} /></div>
                 </div>
                 {!status(line).ok && <p className="mt-1 text-[12px] text-rose-600">{status(line).msg}</p>}
               </div>

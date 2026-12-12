@@ -37,13 +37,19 @@ import { PlatformOrderPicker, type PickedOrder } from "@/components/platform-ord
 import { PrintHistoryBadge } from "@/components/print-history";
 import { CardBox, ChoiceBox, PhraseBox, SpecialWrapPanel, SwapBox, saveCards, useCardDrafts } from "./command-boxes";
 import {
-  DEFAULT_ENGRAVE_FONT, ENGRAVE_MAX_CHARS, ENGRAVE_POSITIONS, ENGRAVE_TYPES, INSTRUCTION_STATUS,
+  DEFAULT_ENGRAVE_FONT, ENGRAVE_MAX_CHARS, ENGRAVE_POSITIONS, ENGRAVE_POSITION_EN, ENGRAVE_TYPES, ENGRAVE_TYPE_EN, INSTRUCTION_STATUS,
+  type EngravePosition, type EngraveType,
   commandBoxOf, commandHint, commandIconOf, type CommandDetail,
   decodeEngraveSku, engraveSkuMaps, engraveSaveError, engraveTextError, guessEngraveFromNote, invalidEngraveChars, splitEngraveChars,
 } from "@/lib/order-ops";
 import { formatDateTime } from "@/lib/date";
 import { instructionMissing } from "@/lib/order-ops-stage";
 import { ChoiceTile } from "@/components/choice-tile";
+import { useT } from "@/components/i18n";
+import { usePermission } from "@/components/auth";
+import { EngraveLookModal, EngraveSetupModal, useEngraveLooks, type EngraveSetupTab } from "@/components/engrave-look";
+import { engraveLookReady, type EngraveLook } from "@/lib/engrave-look";
+import { tr } from "@/lib/lang";
 import { Field, HistoryList, OrderNoField, SkuField, inputCls, opsJson, type OptionRow, type OrderHit } from "./shared";
 
 export type Ins = {
@@ -84,20 +90,48 @@ export function EngravePreview({ text, specials, font }: { text: string; special
 
 /** ช่องชื่อสลัก + ปุ่มตัวพิเศษ + ข้อความเตือน */
 function EngraveNameInput({ value, onChange, specials, label, onManage }: { value: string; onChange: (v: string) => void; specials: string[]; label: string; onManage?: () => void }) {
+  const t = useT();
   const err = value.trim() ? engraveTextError(value, specials) : null;
   return (
     <div>
       <Field label={label}>
-        <input value={value} onChange={(e) => onChange(e.target.value)} placeholder="เช่น Pitchayapa" className={`${inputCls} ${err ? "border-rose-400 focus:border-rose-500" : ""}`} />
+        <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={t("เช่น Pitchayapa", "e.g. Pitchayapa")} className={`${inputCls} ${err ? "border-rose-400 focus:border-rose-500" : ""}`} />
       </Field>
-      {err ? <p className="mt-1 text-xs text-rose-600"><Icon name="alert-triangle" className="mr-1 inline h-3.5 w-3.5" />{err} — แก้ก่อนบันทึก</p>
-        : value.trim() ? <p className="mt-1 text-xs text-emerald-700"><Icon name="check" className="mr-1 inline h-3.5 w-3.5" />สลักได้ทุกตัว</p> : null}
+      {err ? <p className="mt-1 text-xs text-rose-600"><Icon name="alert-triangle" className="mr-1 inline h-3.5 w-3.5" />{err} — {t("แก้ก่อนบันทึก", "fix before saving")}</p>
+        : value.trim() ? <p className="mt-1 text-xs text-emerald-700"><Icon name="check" className="mr-1 inline h-3.5 w-3.5" />{t("สลักได้ทุกตัว", "All characters can be engraved")}</p> : null}
       <div className="mt-1.5 flex flex-wrap items-center gap-1">
-        <span className="text-xs text-slate-500">ตัวพิเศษ:</span>
+        <span className="text-xs text-slate-500">{t("ตัวพิเศษ:", "Special characters:")}</span>
         {specials.map((c) => <button key={c} type="button" onClick={() => onChange(value + c)} className="min-w-[30px] rounded-md border border-slate-200 px-1.5 py-0.5 text-sm hover:bg-slate-50">{c}</button>)}
-        {!specials.length && <span className="text-xs text-slate-400">ยังไม่ได้ตั้ง</span>}
-        {onManage && <button type="button" onClick={onManage} className="ml-1 inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-0.5 text-xs text-slate-600 hover:bg-slate-50"><Icon name="settings" className="h-3 w-3" /> จัดการ</button>}
+        {!specials.length && <span className="text-xs text-slate-400">{t("ยังไม่ได้ตั้ง", "None set")}</span>}
+        {onManage && <button type="button" onClick={onManage} className="ml-1 inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-0.5 text-xs text-slate-600 hover:bg-slate-50"><Icon name="settings" className="h-3 w-3" /> {t("จัดการ", "Manage")}</button>}
       </div>
+    </div>
+  );
+}
+
+/** ปุ่มที่กดได้แม้ฟอร์มล็อก (อยู่ใน fieldset disabled — คนดูอย่างเดียวก็ดูของจริง/ตั้งตำแหน่งได้) */
+const pressable = (fn: () => void) => ({
+  role: "button" as const, tabIndex: 0, onClick: fn,
+  onKeyDown: (e: React.KeyboardEvent) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fn(); } },
+});
+const typeLabel = (x: string) => tr(x, ENGRAVE_TYPE_EN[x as EngraveType] ?? x);
+const posLabel = (x: string) => tr(x, ENGRAVE_POSITION_EN[x as EngravePosition] ?? x);
+
+/** ใต้ตัวอย่างใบสลัก: ปุ่ม "ดูของจริง" + เตือนรุ่นที่ยังไม่ได้ตั้งตำแหน่งบนรูป (เจ้าของเลือก 2026-12-12 แบบ A) */
+function EngraveLookBar({ look, onView, onSetup }: { look: EngraveLook | null | undefined; onView: () => void; onSetup?: () => void }) {
+  const t = useT();
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <span {...pressable(onView)} className="inline-flex h-8 cursor-pointer select-none items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 text-xs font-medium text-sky-700 hover:bg-sky-100">
+        <Icon name="eye" className="h-4 w-4" />{t("ดูของจริง", "See real look")}
+      </span>
+      {look && !engraveLookReady(look) && (
+        <span className="inline-flex flex-wrap items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] text-amber-800">
+          <Icon name="alert-triangle" className="h-3.5 w-3.5" />
+          {t(`รุ่น ${look.parent.code} ยังไม่ได้ตั้งตำแหน่งสลักบนรูป`, `Model ${look.parent.code} has no engraving position yet`)}
+          {onSetup && <span {...pressable(onSetup)} className="cursor-pointer rounded bg-amber-600 px-1.5 py-0.5 font-medium text-white hover:bg-amber-700">{t("ตั้งตอนนี้", "Set it now")}</span>}
+        </span>
+      )}
     </div>
   );
 }
@@ -150,10 +184,12 @@ function undoPatchOf(r: Ins): Record<string, unknown> {
   };
 }
 
-export function InstructionForm({ row, prefill, options, readOnly, canDelete, onManageEngrave, onClose, onSaved, mode = "modal", pieces, onPiece, onAddPiece, nav, onOpenExisting, focusMissing, onSaveNext }: {
+export function InstructionForm({ row, prefill, options, readOnly, canDelete, onManageEngrave, onOptionsChanged, onClose, onSaved, mode = "modal", pieces, onPiece, onAddPiece, nav, onOpenExisting, focusMissing, onSaveNext }: {
   row: Ins | null; prefill?: InsPrefill | null; options: OptionRow[]; readOnly: boolean; canDelete: boolean;
   /** เปิดหน้าตั้งค่าตัวพิเศษ/ฟอนต์ (หัวหน้า/แอดมิน) — ไม่ส่ง = ไม่มีปุ่ม */
   onManageEngrave?: () => void;
+  /** ตัวเลือกเปลี่ยน (แท็บ "เครื่องสลัก" ในป๊อปตั้งค่าสลัก) → โหลดตัวเลือกใหม่ */
+  onOptionsChanged?: () => void;
   onClose: () => void; onSaved: () => void;
   /** drawer = ลิ้นชักจากการกดแถวในตาราง (ข้อมูลร้านล็อก · งานของเราแก้ได้) · modal = ป๊อปเดิม (สร้างจากปุ่ม) */
   mode?: "modal" | "drawer";
@@ -173,6 +209,12 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
 }) {
   const drawer = mode === "drawer";
   const toast = useToast();
+  const t = useT();
+  // 👁 ดูของจริง + ⚙ ตั้งค่าสลัก (เจ้าของเลือก 2026-12-12 แบบ A + ข้อเสนอ 1-6)
+  const canSetupPos = usePermission("products.edit");
+  const canManageOps = usePermission("order_ops.manage");
+  const [look, setLook] = useState<{ sku: string; text: string; type: string; position: string; lineKey: string | null } | null>(null);
+  const [setup, setSetup] = useState<{ tab: EngraveSetupTab; sku: string | null; text: string; type: string; position: string } | null>(null);
   const commands = options.filter((o) => o.kind === "instruction_command");
   const specials = options.filter((o) => o.kind === "engrave_special" && o.is_active).map((o) => o.label);
   const fontOpts = options.filter((o) => o.kind === "engrave_font" && (o.is_active || o.label === row?.engrave_font)).map((o) => o.label);
@@ -214,6 +256,12 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((p) => ({ ...p, [k]: v }));
   const font = f.engrave_font || fonts[0];
   const multi = !row && items.length > 1;
+  const { looks } = useEngraveLooks(f.engrave ? (multi ? lines.map((l) => l.sku) : [f.sku]) : []);
+  const lookOf = (sku: string | null | undefined) => ((sku ?? "").trim() ? looks[(sku ?? "").trim()] : null);
+  /** ⚙ ตั้งค่าสลัก — ไม่มีสิทธิ์แก้สินค้า = แท็บเครื่องสลักอย่างเดียว */
+  const openSetup = (tab: EngraveSetupTab, sku: string | null, text: string, type: string, position: string) =>
+    setSetup({ tab: canSetupPos && sku ? tab : "machine", sku: canSetupPos ? sku : null, text, type, position });
+  const canSetup = canSetupPos || canManageOps;
   const dirty = drawer ? JSON.stringify(f) !== JSON.stringify(base) || lines.length > 0 : prefilled || JSON.stringify(f) !== JSON.stringify(init) || lines.length > 0;
   /** ใบนี้พิมพ์ไปแล้ว (ใบสลัก/การ์ด) — แก้แล้วต้องพิมพ์ใหม่ */
   const printed = !!row && ((row.print_state?.engrave?.n ?? 0) > 0 || (row.print_state?.card?.printed ?? 0) > 0 || (row.print_count ?? 0) > 0);
@@ -449,43 +497,60 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
   const engraveBox = f.engrave && (
     <div data-cmd={ENGRAVE_KEY} className={cardCls(ENGRAVE_KEY)}>
       <div className="mb-2 flex items-center gap-1.5 text-sm font-medium text-slate-700">
-        <Icon name="signature" className="h-4 w-4" /> สลักชื่อ {missPill(ENGRAVE_KEY)}
-        {row && <span className="ml-auto font-normal"><PrintHistoryBadge docType="engrave_sheet" docId={row.id} label="ใบสลัก" /></span>}
-        {!readOnly && <button type="button" onClick={() => removeKind(ENGRAVE_KEY)} aria-label="เอาสลักชื่อออก" title="เอาออก" className={`${row ? "" : "ml-auto"} rounded p-0.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600`}><Icon name="x" className="h-4 w-4" /></button>}
+        <Icon name="signature" className="h-4 w-4" /> {t("สลักชื่อ", "Name engraving")} {missPill(ENGRAVE_KEY)}
+        {row && <span className="ml-auto font-normal"><PrintHistoryBadge docType="engrave_sheet" docId={row.id} label={t("ใบสลัก", "Engrave sheet")} /></span>}
+        {canSetup && (
+          <span {...pressable(() => openSetup("pos", multi ? lines[0]?.sku ?? null : f.sku || null, multi ? lines[0]?.text ?? "" : f.engrave_text, multi ? lines[0]?.type ?? f.engrave_type : f.engrave_type, multi ? lines[0]?.position ?? f.engrave_position : f.engrave_position))}
+            title={t("ตั้งค่าสลักชื่อ: ตำแหน่งบนรูป · ตัวพิเศษ · ฟอนต์ · รหัสท้าย SKU", "Engraving settings: position on photo · special characters · fonts · SKU codes")}
+            className={`${row ? "" : "ml-auto"} inline-flex cursor-pointer select-none items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-xs font-normal text-slate-600 hover:bg-slate-50`}>
+            <Icon name="settings" className="h-3.5 w-3.5" />{t("ตั้งค่าสลัก", "Engraving settings")}
+          </span>
+        )}
+        {!readOnly && <button type="button" onClick={() => removeKind(ENGRAVE_KEY)} aria-label={t("เอาสลักชื่อออก", "Remove engraving")} title={t("เอาออก", "Remove")} className={`${row || canSetup ? "" : "ml-auto"} rounded p-0.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600`}><Icon name="x" className="h-4 w-4" /></button>}
       </div>
       <div className="space-y-2">
-        {!multi && <EngraveNameInput value={f.engrave_text} onChange={(v) => set("engrave_text", v)} specials={specials} onManage={onManageEngrave} label={`ชื่อที่ต้องสลัก (อังกฤษ A-Z a-z ตัวเลข 0-9 และตัวพิเศษที่ตั้งไว้ · สูงสุด ${ENGRAVE_MAX_CHARS} ตัว)`} />}
-        {multi && !lines.length && <p className="text-xs text-amber-700">ติ๊กสินค้าที่ต้องสลักทางซ้ายก่อน (1 ชิ้น = 1 คำสั่ง)</p>}
+        {!multi && <EngraveNameInput value={f.engrave_text} onChange={(v) => set("engrave_text", v)} specials={specials} onManage={onManageEngrave} label={t(`ชื่อที่ต้องสลัก (อังกฤษ A-Z a-z ตัวเลข 0-9 และตัวพิเศษที่ตั้งไว้ · สูงสุด ${ENGRAVE_MAX_CHARS} ตัว)`, `Name to engrave (A-Z a-z 0-9 and the special characters set up · max ${ENGRAVE_MAX_CHARS})`)} />}
+        {multi && !lines.length && <p className="text-xs text-amber-700">{t("ติ๊กสินค้าที่ต้องสลักทางซ้ายก่อน (1 ชิ้น = 1 คำสั่ง)", "Tick the items to engrave on the left first (1 item = 1 job)")}</p>}
         {multi && lines.map((line) => (
           <div key={line.key} className="rounded-md border border-slate-100 bg-slate-50/60 p-2">
-            <EngraveNameInput value={line.text} onChange={(v) => setLines((ls) => ls.map((l) => l.key === line.key ? { ...l, text: v } : l))} specials={specials} label={`ชื่อที่ต้องสลักบน ${line.sku || "ชิ้นนี้"} (สูงสุด ${ENGRAVE_MAX_CHARS} ตัว)`} />
+            <EngraveNameInput value={line.text} onChange={(v) => setLines((ls) => ls.map((l) => l.key === line.key ? { ...l, text: v } : l))} specials={specials} label={t(`ชื่อที่ต้องสลักบน ${line.sku || "ชิ้นนี้"} (สูงสุด ${ENGRAVE_MAX_CHARS} ตัว)`, `Name to engrave on ${line.sku || "this item"} (max ${ENGRAVE_MAX_CHARS})`)} />
             <div className="mt-2 flex flex-wrap gap-1">
-              {ENGRAVE_TYPES.map((t) => <button key={t} type="button" onClick={() => setLines((ls) => ls.map((l) => l.key === line.key ? { ...l, type: t } : l))} className={`rounded-md border px-2 py-0.5 text-xs ${line.type === t ? "border-sky-400 bg-sky-50 text-sky-700" : "border-slate-200 bg-white text-slate-600"}`}>{t}</button>)}
+              {ENGRAVE_TYPES.map((x) => <button key={x} type="button" onClick={() => setLines((ls) => ls.map((l) => l.key === line.key ? { ...l, type: x } : l))} className={`rounded-md border px-2 py-0.5 text-xs ${line.type === x ? "border-sky-400 bg-sky-50 text-sky-700" : "border-slate-200 bg-white text-slate-600"}`}>{typeLabel(x)}</button>)}
               <span className="mx-1 w-px bg-slate-200" />
-              {ENGRAVE_POSITIONS.map((t) => <button key={t} type="button" onClick={() => setLines((ls) => ls.map((l) => l.key === line.key ? { ...l, position: t } : l))} className={`rounded-md border px-2 py-0.5 text-xs ${line.position === t ? "border-sky-400 bg-sky-50 text-sky-700" : "border-slate-200 bg-white text-slate-600"}`}>{t}</button>)}
+              {ENGRAVE_POSITIONS.map((x) => <button key={x} type="button" onClick={() => setLines((ls) => ls.map((l) => l.key === line.key ? { ...l, position: x } : l))} className={`rounded-md border px-2 py-0.5 text-xs ${line.position === x ? "border-sky-400 bg-sky-50 text-sky-700" : "border-slate-200 bg-white text-slate-600"}`}>{posLabel(x)}</button>)}
             </div>
-            {mismatch(line.sku, line.type, line.position) && <p className="mt-1 text-xs text-amber-700"><Icon name="alert-triangle" className="mr-1 inline h-3.5 w-3.5" />ไม่ตรงกับรหัสสินค้า {line.sku} ({decLabel(line.sku)}) — เช็กกับลูกค้าก่อน</p>}
+            {mismatch(line.sku, line.type, line.position) && <p className="mt-1 text-xs text-amber-700"><Icon name="alert-triangle" className="mr-1 inline h-3.5 w-3.5" />{t(`ไม่ตรงกับรหัสสินค้า ${line.sku} (${decLabel(line.sku)}) — เช็กกับลูกค้าก่อน`, `Doesn't match product code ${line.sku} (${decLabel(line.sku)}) — check with the customer`)}</p>}
             <div className="mt-2"><EngravePreview text={line.text} specials={specials} font={font} /></div>
+            <div className="mt-2">
+              <EngraveLookBar look={lookOf(line.sku)}
+                onView={() => setLook({ sku: line.sku, text: line.text, type: line.type, position: line.position, lineKey: line.key })}
+                onSetup={canSetupPos ? () => openSetup("pos", line.sku, line.text, line.type, line.position) : undefined} />
+            </div>
           </div>
         ))}
         <div className="flex flex-wrap gap-4">
-          <Field label="ฟอนต์">
+          <Field label={t("ฟอนต์", "Font")}>
             <select value={font} onChange={(e) => set("engrave_font", e.target.value)} className="rounded-lg border border-slate-300 px-2 py-1 text-sm">
               {fonts.map((x) => <option key={x} value={x}>{x}</option>)}
             </select>
           </Field>
-          {!multi && <Field label="รูปแบบ">
-            <div className="flex gap-1">{ENGRAVE_TYPES.map((t) => <button key={t} type="button" onClick={() => set("engrave_type", t)} className={`rounded-md border px-2.5 py-1 text-xs ${f.engrave_type === t ? "border-sky-400 bg-sky-50 text-sky-700" : "border-slate-200 text-slate-600"}`}>{t}</button>)}</div>
+          {!multi && <Field label={t("รูปแบบ", "Style")}>
+            <div className="flex gap-1">{ENGRAVE_TYPES.map((x) => <button key={x} type="button" onClick={() => set("engrave_type", x)} className={`rounded-md border px-2.5 py-1 text-xs ${f.engrave_type === x ? "border-sky-400 bg-sky-50 text-sky-700" : "border-slate-200 text-slate-600"}`}>{typeLabel(x)}</button>)}</div>
           </Field>}
-          {!multi && <Field label="ตำแหน่ง">
-            <div className="flex gap-1">{ENGRAVE_POSITIONS.map((t) => <button key={t} type="button" onClick={() => set("engrave_position", t)} className={`rounded-md border px-2.5 py-1 text-xs ${f.engrave_position === t ? "border-sky-400 bg-sky-50 text-sky-700" : "border-slate-200 text-slate-600"}`}>{t}</button>)}</div>
+          {!multi && <Field label={t("ตำแหน่ง", "Position")}>
+            <div className="flex gap-1">{ENGRAVE_POSITIONS.map((x) => <button key={x} type="button" onClick={() => set("engrave_position", x)} className={`rounded-md border px-2.5 py-1 text-xs ${f.engrave_position === x ? "border-sky-400 bg-sky-50 text-sky-700" : "border-slate-200 text-slate-600"}`}>{posLabel(x)}</button>)}</div>
           </Field>}
         </div>
         {!multi && skuDec && (mismatch(f.sku, f.engrave_type, f.engrave_position)
-          ? <p className="text-xs text-amber-700"><Icon name="alert-triangle" className="mr-1 inline h-3.5 w-3.5" />ไม่ตรงกับรหัสสินค้า {f.sku} ({decLabel(f.sku)}) — เช็กกับลูกค้าก่อน</p>
-          : <p className="text-xs text-emerald-700"><Icon name="check" className="mr-1 inline h-3.5 w-3.5" />รูปแบบ/ตำแหน่งตั้งจากรหัสสินค้า {f.sku}</p>)}
+          ? <p className="text-xs text-amber-700"><Icon name="alert-triangle" className="mr-1 inline h-3.5 w-3.5" />{t(`ไม่ตรงกับรหัสสินค้า ${f.sku} (${decLabel(f.sku)}) — เช็กกับลูกค้าก่อน`, `Doesn't match product code ${f.sku} (${decLabel(f.sku)}) — check with the customer`)}</p>
+          : <p className="text-xs text-emerald-700"><Icon name="check" className="mr-1 inline h-3.5 w-3.5" />{t(`รูปแบบ/ตำแหน่งตั้งจากรหัสสินค้า ${f.sku}`, `Style/position set from product code ${f.sku}`)}</p>)}
         {!multi && <EngravePreview text={f.engrave_text} specials={specials} font={font} />}
-        {!multi && f.engrave_text.trim() && <p className="text-[11px] text-slate-400">ตัวอย่างใช้ฟอนต์ {font} · ช่องแดง = สลักไม่ได้</p>}
+        {!multi && f.engrave_text.trim() && <p className="text-[11px] text-slate-400">{t(`ตัวอย่างใช้ฟอนต์ ${font} · ช่องแดง = สลักไม่ได้`, `Preview uses font ${font} · red box = can't be engraved`)}</p>}
+        {!multi && (
+          <EngraveLookBar look={lookOf(f.sku)}
+            onView={() => setLook({ sku: f.sku, text: f.engrave_text, type: f.engrave_type, position: f.engrave_position, lineKey: null })}
+            onSetup={canSetupPos ? () => openSetup("pos", f.sku || null, f.engrave_text, f.engrave_type, f.engrave_position) : undefined} />
+        )}
       </div>
     </div>
   );
@@ -609,6 +674,20 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
   const extras = (
     <>
       <PlatformOrderPicker open={pickerOpen} onClose={() => setPickerOpen(false)} onPick={onPick} itemBadge={decLabel} />
+      {look && (
+        <EngraveLookModal open onClose={() => setLook(null)} sku={look.sku} text={look.text} type={look.type} position={look.position} font={font}
+          onChange={readOnly ? undefined : (p) => {
+            const type = p.engrave_type ?? look.type, position = p.engrave_position ?? look.position;
+            setLook({ ...look, type, position });
+            if (look.lineKey) setLines((ls) => ls.map((l) => (l.key === look.lineKey ? { ...l, type, position } : l)));
+            else setF((x) => ({ ...x, engrave_type: type, engrave_position: position }));
+          }}
+          onSetup={canSetupPos && look.sku.trim() ? () => openSetup("pos", look.sku, look.text, look.type, look.position) : undefined} />
+      )}
+      {setup && (
+        <EngraveSetupModal open onClose={() => setSetup(null)} sku={setup.sku} initialTab={setup.tab} sample={setup.text} type={setup.type} position={setup.position}
+          machine={canManageOps ? <EngraveMachineSettings options={options} onChanged={() => onOptionsChanged?.()} /> : undefined} />
+      )}
       {orderOpen && f.platform_order_id && (
         <Drawer open onClose={() => setOrderOpen(false)} size="xl" storageKey="order-ops-order-detail" title={`ออเดอร์ ${f.order_no}`}
           headerActions={() => <a href={`/master/platform-orders/${f.platform_order_id}`} target="_blank" rel="noopener noreferrer" className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs text-slate-600 hover:bg-slate-50" title="เปิดเต็มหน้าในแท็บใหม่"><Icon name="external-link" />เต็มหน้า</a>}>
@@ -769,20 +848,29 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
 
 /** ป๊อปตั้งค่าเครื่องสลักชื่อ: ตัวที่สลักได้เสมอ (ล็อก) + ตัวพิเศษ + ฟอนต์ — เพิ่ม/แก้/เรียง/ซ่อน (ไม่ลบจริง) */
 export function EngraveSettings({ open, onClose, options, onChanged }: { open: boolean; onClose: () => void; options: OptionRow[]; onChanged: () => void }) {
+  const t = useT();
   return (
-    <ERPModal open={open} onClose={onClose} title="ตั้งค่าเครื่องสลักชื่อ" size="md" defaultExpanded={false} storageKey="order-ops-engrave-settings" zIndex={60}>
-      <div className="space-y-4">
-        <div>
-          <div className="mb-1 text-xs font-medium text-slate-600">ตัวที่สลักได้เสมอ</div>
-          <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm">A-Z · a-z · 0-9 · เว้นวรรค <span className="text-xs text-slate-400">(ล็อกไว้ แก้ไม่ได้)</span></div>
-        </div>
-        <OptionList kind="engrave_special" title="ตัวพิเศษที่สลักได้ (ปุ่มลัดในฟอร์ม)" placeholder="วางตัวพิเศษใหม่ 1 ตัว เช่น ♥" options={options} onChanged={onChanged} single />
-        <OptionList kind="engrave_font" title="ฟอนต์ที่เครื่องสลักมี (ตัวบนสุด = ค่าเริ่มต้น)" placeholder="ชื่อฟอนต์ใหม่ เช่น Arial" options={options} onChanged={onChanged} fontPreview />
-        <SkuCodeList kind="engrave_sku_type" title="รหัสท้าย SKU → รูปแบบ (ตัวอักษรก่อน / เช่น WK45-05G/2 → G)" choices={ENGRAVE_TYPES} options={options} onChanged={onChanged} />
-        <SkuCodeList kind="engrave_sku_pos" title="รหัสท้าย SKU → ตำแหน่ง (ตัวเลขหลัง / เช่น WK45-05G/2 → 2)" choices={ENGRAVE_POSITIONS} options={options} onChanged={onChanged} />
-        <p className="text-[11px] text-slate-400">ซ่อนแทนลบ — คำสั่งเก่าที่ใช้ตัวนั้นไม่พัง · ทุกการแก้ลงประวัติ</p>
-      </div>
+    <ERPModal open={open} onClose={onClose} title={t("ตั้งค่าเครื่องสลักชื่อ", "Engraving machine settings")} size="md" defaultExpanded={false} storageKey="order-ops-engrave-settings" zIndex={60}>
+      <EngraveMachineSettings options={options} onChanged={onChanged} />
     </ERPModal>
+  );
+}
+
+/** เนื้อหาตั้งค่าเครื่องสลัก (ตัวพิเศษ · ฟอนต์ · รหัสท้าย SKU) — ใช้ทั้งป๊อปเดิม และแท็บ "เครื่องสลัก" ในป๊อปตั้งค่าสลักชื่อ (components/engrave-look) */
+export function EngraveMachineSettings({ options, onChanged }: { options: OptionRow[]; onChanged: () => void }) {
+  const t = useT();
+  return (
+    <div className="space-y-4">
+      <div>
+        <div className="mb-1 text-xs font-medium text-slate-600">{t("ตัวที่สลักได้เสมอ", "Always engravable")}</div>
+        <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm">A-Z · a-z · 0-9 · {t("เว้นวรรค", "space")} <span className="text-xs text-slate-400">{t("(ล็อกไว้ แก้ไม่ได้)", "(locked)")}</span></div>
+      </div>
+      <OptionList kind="engrave_special" title={t("ตัวพิเศษที่สลักได้ (ปุ่มลัดในฟอร์ม)", "Special characters (shortcut buttons in the form)")} placeholder={t("วางตัวพิเศษใหม่ 1 ตัว เช่น ♥", "Paste 1 new special character, e.g. ♥")} options={options} onChanged={onChanged} single />
+      <OptionList kind="engrave_font" title={t("ฟอนต์ที่เครื่องสลักมี (ตัวบนสุด = ค่าเริ่มต้น)", "Fonts on the machine (top = default)")} placeholder={t("ชื่อฟอนต์ใหม่ เช่น Arial", "New font name, e.g. Arial")} options={options} onChanged={onChanged} fontPreview />
+      <SkuCodeList kind="engrave_sku_type" title={t("รหัสท้าย SKU → รูปแบบ (ตัวอักษรก่อน / เช่น WK45-05G/2 → G)", "SKU suffix → style (letter before /, e.g. WK45-05G/2 → G)")} choices={ENGRAVE_TYPES} options={options} onChanged={onChanged} />
+      <SkuCodeList kind="engrave_sku_pos" title={t("รหัสท้าย SKU → ตำแหน่ง (ตัวเลขหลัง / เช่น WK45-05G/2 → 2)", "SKU suffix → position (number after /, e.g. WK45-05G/2 → 2)")} choices={ENGRAVE_POSITIONS} options={options} onChanged={onChanged} />
+      <p className="text-[11px] text-slate-400">{t("ซ่อนแทนลบ — คำสั่งเก่าที่ใช้ตัวนั้นไม่พัง · ทุกการแก้ลงประวัติ", "Hide instead of delete — old jobs keep working · every change is logged")}</p>
+    </div>
   );
 }
 

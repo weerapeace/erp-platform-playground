@@ -3,8 +3,10 @@
 // ============================================================
 // 🖨 ใบสลักชื่อ 1 แถบ (ของกลาง) — หน้าพิมพ์ /print/engrave-sheets และตัวอย่างในหน้าต่าง "ตรวจก่อนพิมพ์ใบสลัก" ใช้ตัวเดียวกัน
 //   ตัวอย่างที่เห็นก่อนพิมพ์ = หน้าตาที่พิมพ์ออกจริง (เจ้าของเลือก 2026-12-08 แบบ B)
+//   aside = ช่องขวาสุด (รูปจริงของงาน — components/engrave-look · เจ้าของเลือก 2026-12-12 ข้อเสนอ 4) · ไม่ส่ง = หน้าตาเดิม
 // ============================================================
 
+import type { ReactNode } from "react";
 import { DEFAULT_ENGRAVE_FONT, ENGRAVE_POSITION_EN, ENGRAVE_TYPE_EN, invalidEngraveChars, splitEngraveChars, type EngravePosition, type EngraveType } from "@/lib/order-ops";
 
 export type EngraveSheetRow = { order_no: string; engrave_text: string | null; engrave_type: string | null; engrave_position: string | null; engrave_font?: string | null };
@@ -14,7 +16,7 @@ const TYPE_COLOR: Record<string, string> = { "พิมพ์จม": "#2563eb",
 const GUIDE_PX = 20;
 const LOWER_PX = 30;
 
-export function EngraveSheet({ r, first = true, specials }: { r: EngraveSheetRow; first?: boolean; specials: readonly string[] }) {
+export function EngraveSheet({ r, first = true, specials, aside }: { r: EngraveSheetRow; first?: boolean; specials: readonly string[]; aside?: ReactNode }) {
   const chars = splitEngraveChars(r.engrave_text ?? "");
   const font = r.engrave_font || DEFAULT_ENGRAVE_FONT;
   const bad = invalidEngraveChars(r.engrave_text ?? "", specials);
@@ -23,7 +25,8 @@ export function EngraveSheet({ r, first = true, specials }: { r: EngraveSheetRow
   const rowsOfChars = chars.length > 10 ? [chars.slice(0, 10), chars.slice(10, 20)] : [chars];
   const cell = "flex items-center justify-center border-r-[1.5px] border-black last:border-r-0";
   return (
-    <div className="sheet border-[2.5px] border-black font-[Arial,sans-serif]" style={first ? undefined : { borderTop: "none" }}>
+    <div className="sheet flex border-[2.5px] border-black font-[Arial,sans-serif]" style={first ? undefined : { borderTop: "none" }}>
+      <div className="min-w-0 flex-1">
       <div className="flex items-center gap-4 border-b-[1.5px] border-black px-3 py-1.5">
         <span className="text-lg font-extrabold">สลักชื่อ</span>
         <span className="text-lg font-extrabold leading-tight" style={{ color: TYPE_COLOR[type] ?? "#111" }}>{type}<small className="block text-[10px] uppercase tracking-wide">{ENGRAVE_TYPE_EN[type] ?? ""}</small></span>
@@ -61,6 +64,8 @@ export function EngraveSheet({ r, first = true, specials }: { r: EngraveSheetRow
           </div>
         </div>
       ))}
+      </div>
+      {aside && <div className="flex w-[170px] shrink-0 items-center border-l-[1.5px] border-black p-1 [print-color-adjust:exact]">{aside}</div>}
     </div>
   );
 }

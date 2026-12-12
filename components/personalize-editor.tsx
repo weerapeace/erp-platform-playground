@@ -121,6 +121,11 @@ export function PersonalizeEditor({
   imageOptions,
   fallbackImageKey,
   colors = [],
+  alwaysEdit = false,
+  enabledLabel,
+  initialSample,
+  initialStyle,
+  initialPosition,
 }: {
   value: PersonalizeConfig;
   onChange: (next: PersonalizeConfig) => void;
@@ -130,10 +135,18 @@ export function PersonalizeEditor({
   fallbackImageKey: string | null;
   /** 🎨 สีของรุ่น (SKU ลูก) — id = คีย์ค่าแยกตามสี · imageKey = รูปที่เว็บใช้ตอนเลือกสีนั้น · images = รูปทั้งหมดของสี (ฉากเพิ่มใช้รูปลำดับเดียวกัน) */
   colors?: { id: string; label: string; imageKey: string | null; images?: string[] }[];
+  /** ตั้งตำแหน่ง/เอฟเฟกต์ได้แม้ปิดปั๊มชื่อบนเว็บ (งานพิเศษสลักชื่อ › ตั้งค่าสลัก — ดูรูปจริงภายในโดยไม่เปิดให้ลูกค้าปั๊ม) */
+  alwaysEdit?: boolean;
+  /** ป้ายสวิตช์เปิด/ปิด (ค่าเริ่ม "ปั๊มชื่อได้ (Personalized)") */
+  enabledLabel?: string;
+  /** ข้อความตัวอย่างตอนเปิด (เช่น ชื่อที่ลูกค้าสั่ง) */
+  initialSample?: string;
+  initialStyle?: PersonalizeStyle;
+  initialPosition?: PersonalizePosition["key"];
 }) {
-  const [preview, setPreview] = useState<PersonalizeStyle>(value.styles[0] ?? "emboss");
-  const [active, setActive] = useState<PersonalizePosition["key"]>("center");
-  const [sample, setSample] = useState("YOUR NAME");
+  const [preview, setPreview] = useState<PersonalizeStyle>(initialStyle ?? value.styles[0] ?? "emboss");
+  const [active, setActive] = useState<PersonalizePosition["key"]>(initialPosition ?? "center");
+  const [sample, setSample] = useState(initialSample?.trim() || "YOUR NAME");
   const [symDraft, setSymDraft] = useState<string | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   // 🎚 พรีวิวพิมพ์จมเป็น SVG ต้องรู้ขนาดกรอบจริง (px) — วัดตอนกรอบโผล่ + รูปโหลด/จอเปลี่ยน
@@ -300,7 +313,7 @@ export function PersonalizeEditor({
           <button type="button" role="switch" aria-checked={value.enabled} onClick={() => set({ enabled: !value.enabled })} className={`relative w-10 h-6 rounded-full transition-colors ${value.enabled ? "bg-emerald-500" : "bg-slate-300"}`}>
             <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform ${value.enabled ? "translate-x-4" : ""}`} />
           </button>
-          ปั๊มชื่อได้ (Personalized)
+          {enabledLabel ?? "ปั๊มชื่อได้ (Personalized)"}
         </label>
         <label className="text-xs text-slate-600 flex items-center gap-1.5">
           สูงสุด
@@ -321,7 +334,7 @@ export function PersonalizeEditor({
       </div>
 
       {/* 🎨 แท็บ ค่าหลัก / รายสี */}
-      {value.enabled && colors.length > 1 && (
+      {(value.enabled || alwaysEdit) && colors.length > 1 && (
         <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-2 space-y-1.5">
           <div className="flex items-center gap-1.5 flex-wrap">
             <button type="button" onClick={() => setColorTab(null)} className={chip(!tabColor)}>
@@ -376,7 +389,7 @@ export function PersonalizeEditor({
         </div>
       )}
 
-      {value.enabled && (
+      {(value.enabled || alwaysEdit) && (
         <div className="grid lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] gap-3">
           {/* พรีวิว + ลากวางตำแหน่ง — 📌 จอคอมค้างที่ตอนเลื่อนแผงขวา */}
           <div className="lg:sticky lg:top-0 lg:self-start lg:z-10 lg:bg-white">

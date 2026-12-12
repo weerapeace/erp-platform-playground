@@ -38,7 +38,7 @@ const bad = (msg: string, status = 400) => NextResponse.json({ error: msg }, { s
 const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const str = (v: unknown): string | null => (v == null || v === "" ? null : String(v));
 const cleanQ = (q: string) => q.replace(/[%,()*"\\]/g, " ").trim().slice(0, 80);
-const INS_COLS = "id, platform_order_id, order_no, platform, customer_name, sku, commands, command_details, engrave, engrave_text, engrave_type, engrave_position, note, status, done_at, via_chat, chat_note, created_at";
+const INS_COLS = "id, platform_order_id, order_no, platform, customer_name, sku, commands, command_details, engrave, engrave_text, engrave_type, engrave_position, engrave_font, note, status, done_at, via_chat, chat_note, created_at";
 const CARD_COLS = "id, platform_order_id, order_no, platform, brand_id, customer_note, template_id, message, note, print_count, printed_at, printed_by_name, hand_written_at, hand_written_by_name, created_by_name, updated_by_name, created_at, updated_at, deleted_at";
 const ORDER_COLS = "id, order_no, external_order_id, customer_name, status, platform_status, ordered_at, ship_by_at, platform_id, brand_id, source, packed_at, shopee_note:raw->shopee->>message_to_seller, tt_note:raw->tiktok->>buyer_message, lz_note:raw->lazada->>remarks, lz_gift:raw->lazada->>gift_message, m_note:raw->>note, ls_note:raw->line_shopping->>remarkBuyer, ls_rcpt:raw->line_shopping->>remarkRecipient, ls_gift:raw->line_shopping->>isGift";
 

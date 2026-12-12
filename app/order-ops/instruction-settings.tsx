@@ -5,7 +5,7 @@
 // สเปก 6 ธ.ค. 1.10 (เจ้าของเลือก 2026-12-06): หน้าเดียวเลื่อนยาว + แถบหัวข้อติดบน (ของกลาง SectionJumpNav แบบชิป)
 //   กดแล้วเลื่อนนุ่มไปหัวข้อ · ไฮไลต์หัวข้อที่กำลังดู · ลิงก์ผูกหัวข้อ (#migrate #templates …) แชร์/รีเฟรชแล้วกลับมาที่เดิม
 //   มือถือ: แถบชิปเลื่อนซ้าย-ขวาได้ · หัวข้อมี scroll-mt ไม่โดนแถบบัง
-// หัวข้อ: ย้ายข้อมูล · แม่แบบการ์ด · ข้อความสำเร็จรูป · กฎคำสั่ง · ห่อพิเศษ · ฟอนต์ · ถังขยะ (แม่แบบ/การ์ด/คำสั่ง — ข้อเสนอ 3)
+// หัวข้อ: ย้ายข้อมูล · แม่แบบการ์ด · ข้อความสำเร็จรูป · กฎคำสั่ง · สลักชื่อรายรุ่น (2026-12-12) · ห่อพิเศษ · ฟอนต์ · ถังขยะ (แม่แบบ/การ์ด/คำสั่ง — ข้อเสนอ 3)
 // ============================================================
 
 import { useState } from "react";
@@ -16,17 +16,24 @@ import { LegacyImportPanel } from "./legacy-import";
 import { SpecialWrapSettings } from "./command-boxes";
 import { GiftTemplates } from "./gift-templates";
 import { GiftCardsList } from "./gift-panels";
+import { EngraveModelsPanel } from "./engrave-models";
+import { useT } from "@/components/i18n";
 
 const SECTIONS: JumpSection[] = [
   { id: "migrate", label: "ย้ายข้อมูลจากแอปเก่า", icon: "i:package-import", tone: "amber" },
   { id: "templates", label: "แม่แบบการ์ด", icon: "i:printer", tone: "violet" },
   { id: "phrases", label: "ข้อความสำเร็จรูป", icon: "i:edit", tone: "blue" },
   { id: "commands", label: "กฎคำสั่ง", icon: "i:settings", tone: "slate" },
+  { id: "engrave", label: "สลักชื่อรายรุ่น", icon: "i:signature", tone: "emerald" },
   { id: "wrap", label: "ห่อพิเศษ", icon: "i:package", tone: "teal" },
   { id: "fonts", label: "ฟอนต์", icon: "i:upload", tone: "indigo" },
   { id: "trash", label: "ถังขยะ", icon: "i:trash", tone: "rose" },
 ];
 const IDS = SECTIONS.map((s) => s.id);
+const SECTION_EN: Record<string, string> = {
+  migrate: "Move data from old app", templates: "Card templates", phrases: "Ready phrases", commands: "Command rules",
+  engrave: "Engraving by model", wrap: "Special wrap", fonts: "Fonts", trash: "Trash",
+};
 const btn = "inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50";
 
 export function InstructionSettings({ options, onOptionsChanged, onChanged, openCommands, openEngrave, openInsTrash }: {
@@ -38,13 +45,16 @@ export function InstructionSettings({ options, onOptionsChanged, onChanged, open
   openEngrave: () => void;
   openInsTrash: () => void;
 }) {
+  const t = useT();
   const { activeId, jump } = useSectionSpy(IDS, 130, { hash: true });
+  // ชื่อหัวข้อ 2 ภาษา (ชื่อเดิมเป็นไทย · อังกฤษตามตารางนี้)
+  const sections = SECTIONS.map((x) => ({ ...x, label: t(x.label, SECTION_EN[x.id] ?? x.label) }));
   const [tplKey, setTplKey] = useState(0);   // แม่แบบ ↔ ถังขยะแม่แบบ โหลดใหม่กันและกัน
   const bumpTpl = () => setTplKey((k) => k + 1);
   return (
     <div>
       <div className="sticky top-0 z-20 -mx-3 mb-3 border-b border-slate-100 bg-white/95 px-3 py-2 backdrop-blur sm:-mx-4 sm:px-4">
-        <SectionJumpNav variant="chips" sections={SECTIONS} activeId={activeId} onJump={jump} />
+        <SectionJumpNav variant="chips" sections={sections} activeId={activeId} onJump={jump} />
       </div>
       <div className="space-y-4">
         <SectionBlock id="migrate" tone="amber" icon="i:package-import" title="ย้ายข้อมูลจากแอปเก่า">
@@ -63,6 +73,9 @@ export function InstructionSettings({ options, onOptionsChanged, onChanged, open
             <button type="button" onClick={openCommands} className={btn}><Icon value="i:settings" /> จัดการคำสั่ง</button>
             <button type="button" onClick={openEngrave} className={btn}><Icon value="i:settings" /> ตั้งค่าเครื่องสลัก</button>
           </div>
+        </SectionBlock>
+        <SectionBlock id="engrave" tone="emerald" icon="i:signature" title={t("สลักชื่อรายรุ่น — ตำแหน่งชื่อบนรูปจริง", "Engraving by model — name position on the real photo")}>
+          <EngraveModelsPanel />
         </SectionBlock>
         <SectionBlock id="wrap" tone="teal" icon="i:package" title="ห่อพิเศษ">
           <SpecialWrapSettings hideTitle options={options} onChanged={onOptionsChanged} />

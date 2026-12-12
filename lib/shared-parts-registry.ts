@@ -2162,6 +2162,13 @@ export const SHARED_PARTS: SharedPart[] = [
     when: "รูปในตาราง/การ์ดทุกที่",
   },
   {
+    key: "engrave-look", label: "ดูของจริงงานสลักชื่อ", code: "EngraveLookModal · EngraveSetupModal · EngraveLookImage · EngraveLookHover · useEngraveLooks", category: "file",
+    source: { path: "components/engrave-look" },
+    what: "รูปสินค้าจริงของสีที่สั่ง + ชื่อที่สลัก (วาดด้วยตัวเดียวกับปั๊มชื่อบนเว็บร้าน · ฟอนต์ตามที่เลือก) · ป๊อปดูของจริง (สลับสี/รูปแบบ/ตำแหน่ง · บันทึก/คัดลอกรูป JPG) · ป๊อปตั้งค่าสลักชื่อ (ตำแหน่งบนรูป = store_listings.web_personalize + แท็บเครื่องสลัก) · ชี้ชื่อในตารางเด้งรูป",
+    when: "งานสลักชื่อ/ปั๊มชื่อที่อยากเห็นรูปจริงจาก SKU — งานพิเศษ · ใบสลัก · ตรวจก่อนพิมพ์ · ตาราง",
+    notWhen: "ภาพ ณ ตอนลูกค้าสั่งบนเว็บ (เก็บในออเดอร์แล้ว) — ใช้ PersonalizeOrderPreview · ตั้งค่าปั๊มชื่อในหน้าสินค้า — PersonalizeEditor",
+  },
+  {
     key: "hover-card", label: "ชี้การ์ดแล้วเห็นรายละเอียด", code: "HoverCardWrap", category: "file",
     source: { path: "components/hover-card" },
     what: "ชี้ที่การ์ดค้างแล้วเห็นรูปใหญ่ + รายละเอียดข้างการ์ด",

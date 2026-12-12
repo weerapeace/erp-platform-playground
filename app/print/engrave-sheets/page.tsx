@@ -18,8 +18,11 @@ import { usePrintLog } from "@/components/report/use-print-log";
 import { LoadingState } from "@/components/state-views";
 import { Icon } from "@/components/icon";
 import { EngraveSheet } from "@/components/engrave-sheet";
+import { EngraveLookImage, useAttachRealLook, useEngraveLooks } from "@/components/engrave-look";
+import { useT } from "@/components/i18n";
+import { engraveLookReady } from "@/lib/engrave-look";
 
-type Row = { id: string; order_no: string; engrave_text: string | null; engrave_type: string | null; engrave_position: string | null; engrave_font: string | null };
+type Row = { id: string; order_no: string; sku: string | null; engrave_text: string | null; engrave_type: string | null; engrave_position: string | null; engrave_font: string | null };
 
 
 export default function EngraveSheetsPage() {
@@ -71,6 +74,16 @@ function Sheets() {
 
   // ประวัติพิมพ์กลาง (print_logs · doc_type engrave_sheet) — ป้าย "พิมพ์แล้ว" ในหน้าคำสั่งพิเศษ · จับทั้งปุ่มพิมพ์และ Ctrl+P
   usePrintLog("engrave_sheet", (rows ?? []).map((r) => ({ doc_id: r.id, doc_no: r.order_no })));
+  // 👁 แนบรูปจริงข้างใบสลัก (เจ้าของเลือก 2026-12-12 ข้อเสนอ 4) — รุ่นที่ยังไม่ได้ตั้งตำแหน่ง = ใบเดิม ไม่มีรูป
+  const t = useT();
+  const [attach, setAttach] = useAttachRealLook();
+  const { looks } = useEngraveLooks(attach ? (rows ?? []).map((r) => r.sku) : []);
+  const asideOf = (r: Row) => {
+    const look = attach && r.sku ? looks[r.sku.trim()] : null;
+    return look && engraveLookReady(look)
+      ? <EngraveLookImage look={look} text={r.engrave_text ?? ""} type={r.engrave_type} position={r.engrave_position} font={r.engrave_font} className="w-full" bare />
+      : undefined;
+  };
   const print = () => {
     void apiFetch("/api/order-ops", { method: "POST", body: JSON.stringify({ action: "print", ids: (rows ?? []).map((r) => r.id) }) }).catch(() => {});
     window.print();
@@ -86,12 +99,15 @@ function Sheets() {
       <style>{"@page{size:auto;margin:6mm} @media print{.no-print{display:none!important}.sheet{break-inside:avoid}}"}</style>
       <div className="no-print mx-auto mb-3 flex max-w-[270mm] items-center gap-3">
         <h1 className="flex-1 text-lg font-bold text-slate-800">ใบสลักชื่อ {rows.length} ใบ{cards.length ? ` + การ์ด ${cards.length} ใบ` : ""}</h1>
+        <label className="inline-flex items-center gap-1.5 text-sm text-slate-700" title={t("รูปสินค้าจริง + ชื่อที่สลัก ข้างใบ (รุ่นที่ตั้งตำแหน่งแล้ว)", "Real product photo + engraved name beside each strip (models with a position set)")}>
+          <input type="checkbox" checked={attach} onChange={(e) => setAttach(e.target.checked)} /> {t("แนบรูปจริง", "Attach real look")}
+        </label>
         {cards.length > 0 && <button onClick={printCards} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700"><Icon name="gift-card" /> พิมพ์การ์ด</button>}
         <button onClick={print} className={`inline-flex items-center gap-1 rounded-lg px-4 py-2 text-sm font-medium ${cards.length ? "border border-slate-300 bg-white text-slate-700" : "bg-slate-900 text-white"}`}><Icon name="printer" /> พิมพ์{cards.length ? "ใบสลัก" : ""}</button>
         {cards.length > 0 && <button onClick={printAll} className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white"><Icon name="printer" /> พิมพ์ทั้งหมด</button>}
       </div>
       <div className="mx-auto max-w-[270mm] bg-white p-3 print:max-w-none print:p-0">
-        {rows.map((r, idx) => <EngraveSheet key={r.id} r={r} first={idx === 0} specials={specials} />)}
+        {rows.map((r, idx) => <EngraveSheet key={r.id} r={r} first={idx === 0} specials={specials} aside={asideOf(r)} />)}
         {!rows.length && <p className="p-6 text-center text-sm text-slate-500">รายการที่เลือกไม่มีชื่อสลัก</p>}
       </div>
       {cardHtml && (

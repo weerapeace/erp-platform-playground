@@ -29,6 +29,7 @@ import {
 import { printSummaryOf } from "@/lib/print-log-server";
 import { opsStockInEnabled, opsTrialMode } from "@/lib/order-ops-legacy-server";
 import { loadSkuStock } from "@/lib/sku-stock";
+import { listEngraveModels, loadEngraveLooks } from "@/lib/engrave-look-server";
 import { bestGuess, shopCodeGuesses } from "@/lib/packing";
 import { findPlatformOrder, listPickerOrders, loadEngraveSpecials, OPS_ENTITY, OPS_TABLES, pickFields, str, whoAmI, type OpsTableKey } from "@/lib/order-ops-server";
 
@@ -124,6 +125,13 @@ export async function GET(request: Request) {
     const { data } = codes.length ? await admin.from("parent_skus_v2").select("id, code, name_th, cover_image_r2_key, pack_set_id, pack_note").in("code", codes) : { data: [] };
     return NextResponse.json({ parents: ((data ?? []) as Row[]).map((r) => ({ id: String(r.id), code: str(r.code), name: str(r.name_th), image_key: str(r.cover_image_r2_key), has_set: !!r.pack_set_id, has_note: !!str(r.pack_note) })) });
   }
+  // 👁 ดูของจริงงานสลัก: SKU ในคำสั่ง/รหัสรุ่น → รูป + ค่าตำแหน่งปั๊มชื่อชุดเดียวกับเว็บร้าน (lib/engrave-look-server)
+  if (sp.get("t") === "engrave_look") {
+    const refs = (sp.get("skus") ?? "").split(",").map((x) => x.trim()).filter(Boolean).slice(0, 100);
+    return NextResponse.json({ looks: refs.length ? await loadEngraveLooks(admin, refs) : {} });
+  }
+  // รุ่นที่ต้องตั้งตำแหน่งสลัก (หน้าตั้งค่า › สลักชื่อรายรุ่น)
+  if (sp.get("t") === "engrave_models") return NextResponse.json({ models: await listEngraveModels(admin) });
   if (sp.get("t") === "stock") {
     const ids = (sp.get("ids") ?? "").split(",").filter((x) => uuidRe.test(x)).slice(0, 100);
     const m = ids.length ? await loadSkuStock(admin, ids) : new Map();

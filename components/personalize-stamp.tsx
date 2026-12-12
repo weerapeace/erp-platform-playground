@@ -22,6 +22,11 @@ import {
   type PersonalizeStyle,
 } from "@/lib/website-personalize";
 
+/** ฟอนต์ปั๊มชื่อของเว็บร้าน (ตายตัว) */
+export const PZ_FONT = '"Times New Roman", Times, serif';
+/** ชื่อฟอนต์ (เช่น "Times New Roman") → ค่า font-family ที่มีตัวสำรอง */
+export const stampFontFamily = (name: string | null | undefined): string => (name && name.trim() ? `"${name.trim().replace(/"/g, "")}", Times, serif` : PZ_FONT);
+
 export function PersonalizeStampSvg({
   w,
   h,
@@ -30,6 +35,7 @@ export function PersonalizeStampSvg({
   letterSpacing,
   embossFx,
   foil,
+  fontFamily = PZ_FONT,
   className = "absolute left-0 top-0 pointer-events-none overflow-visible",
 }: {
   w: number;
@@ -40,6 +46,8 @@ export function PersonalizeStampSvg({
   embossFx?: PersonalizeEmbossFx;
   /** เงิน/ทอง — ไม่ส่ง = พิมพ์จม (embossFx) */
   foil?: PersonalizeFoilFx | null;
+  /** ฟอนต์ (ค่าเริ่ม Times New Roman ตามเว็บร้าน) — งานพิเศษสลักชื่อส่งฟอนต์ที่เลือกในฟอร์ม */
+  fontFamily?: string;
   className?: string;
 }) {
   const uid = `pzst-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
@@ -70,7 +78,7 @@ export function PersonalizeStampSvg({
               textAnchor={p.align === "left" ? "start" : p.align === "right" ? "end" : "middle"}
               dominantBaseline="central"
               transform={personalizeSvgTransform(p, x, y)}
-              fontFamily='"Times New Roman", Times, serif'
+              fontFamily={fontFamily}
               fontSize={fontPx}
               letterSpacing={`${letterSpacing}em`}
               fill={!foil ? "#000" : foil.mode === "solid" ? foil.solid : `url(#${uid}-g-${p.key})`}
@@ -115,7 +123,12 @@ export function PersonalizeOrderPreview({ pz }: { pz: OrderPersonalize }) {
 }
 
 /** 📸 รูป + รอยปั๊ม ณ ตอนสั่ง — วัดขนาดกรอบจริงแล้ววาด SVG ทับ (รูปยังไม่โหลด = ยังไม่วาด) */
-export function PersonalizePreviewImage({ snap, text, style, imageUrl, className }: { snap: PersonalizePreviewSnap; text: string; style: PersonalizeStyle; imageUrl: string; className?: string }) {
+export function PersonalizePreviewImage({ snap, text, style, imageUrl, className, fontFamily, onImageLoad }: {
+  snap: PersonalizePreviewSnap; text: string; style: PersonalizeStyle; imageUrl: string; className?: string;
+  /** ฟอนต์ (ไม่ส่ง = Times New Roman ตามเว็บร้าน) */
+  fontFamily?: string;
+  onImageLoad?: () => void;
+}) {
   const [size, setSize] = useState({ w: 0, h: 0 });
   const roRef = useRef<ResizeObserver | null>(null);
   const setBox = useCallback((el: HTMLDivElement | null) => {
@@ -131,9 +144,9 @@ export function PersonalizePreviewImage({ snap, text, style, imageUrl, className
   return (
     <div ref={setBox} className={`relative overflow-hidden rounded-lg bg-slate-100 ${className ?? ""}`}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src={imageUrl} alt="" className="block w-full h-auto" />
+      <img src={imageUrl} alt="" className="block w-full h-auto" onLoad={onImageLoad} />
       {size.w > 0 && size.h > 0 && (
-        <PersonalizeStampSvg w={size.w} h={size.h} positions={[snap.pos]} text={text} letterSpacing={snap.letterSpacing} embossFx={style === "emboss" ? snap.embossFx : undefined} foil={style === "emboss" ? null : snap.foilFx} />
+        <PersonalizeStampSvg w={size.w} h={size.h} positions={[snap.pos]} text={text} letterSpacing={snap.letterSpacing} embossFx={style === "emboss" ? snap.embossFx : undefined} foil={style === "emboss" ? null : snap.foilFx} fontFamily={fontFamily} />
       )}
     </div>
   );

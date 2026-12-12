@@ -122,7 +122,7 @@ function Body() {
         </div>
       </div>
       {chatNew && (
-        <InstructionForm row={null} prefill={{ via_chat: true }} options={hubOptions} readOnly={!canEditIns} canDelete={canDeleteIns}
+        <InstructionForm row={null} prefill={{ via_chat: true }} options={hubOptions} onOptionsChanged={reloadOptions} readOnly={!canEditIns} canDelete={canDeleteIns}
           onClose={() => setChatNew(false)} onSaved={() => { setChatNew(false); refresh(); go("inbox", { tab: "ins_todo", kind: "chat" }); }}
           onOpenExisting={(id) => { setChatNew(false); router.replace(`/order-ops/instructions?s=orders&open=${id}`); }} />
       )}
