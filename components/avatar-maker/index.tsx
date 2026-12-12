@@ -12,8 +12,8 @@ import { useT } from "@/components/i18n";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { Icon } from "@/components/icon";
 import {
-  AVATAR_DEFAULT, AVATAR_HAT_COLOR, AVATAR_SWATCHES, avatarBrowColor, avatarOptions, avatarOptionSrc, normalizeAvatar,
-  randomAvatar, setAvatarField, type AvatarCategory, type AvatarConfig, type AvatarExtraPart,
+  AVATAR_DEFAULT, AVATAR_HAT_COLOR, AVATAR_SWATCHES, applyDeptLook, avatarBrowColor, avatarOptions, avatarOptionSrc, normalizeAvatar,
+  randomAvatar, setAvatarField, type AvatarCategory, type AvatarConfig, type AvatarDeptLook, type AvatarExtraPart,
 } from "@/lib/avatar-parts";
 import { drawAvatar, tintedPartUrl } from "./render";
 
@@ -97,13 +97,15 @@ function useTinted(list: { key: string; src: string | null; mode: "cloth" | "fla
   return map;
 }
 
-export function AvatarMaker({ value, onChange, initial, extra = [] }: {
+export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = null }: {
   value: AvatarConfig;
   onChange: (c: AvatarConfig) => void;
   /** ค่าตอนเปิด (ปุ่ม "เริ่มใหม่" กลับไปค่านี้) */
   initial?: AvatarConfig;
   /** ชิ้นจากคลังที่อนุมัติแล้ว (useAvatarParts().extra) */
   extra?: AvatarExtraPart[];
+  /** ชุดตั้งต้นของแผนก (มี = โชว์ปุ่ม "ใส่ชุดแผนก") */
+  deptLook?: AvatarDeptLook | null;
 }) {
   const t = useT();
   const [cat, setCat] = useState<Cat>("hair");
@@ -148,6 +150,7 @@ export function AvatarMaker({ value, onChange, initial, extra = [] }: {
           <button type="button" className={tool} onClick={undo} disabled={!hist.current.length}><Icon name="arrow-back-up" /> {t("ย้อนกลับ", "Undo")}</button>
           <button type="button" className={tool} onClick={() => push(randomAvatar(Math.random, extra))}><Icon name="shuffle" /> {t("สุ่ม", "Random")}</button>
           <button type="button" className={tool} onClick={() => push(normalizeAvatar(initial ?? AVATAR_DEFAULT, extra))}><Icon name="refresh" /> {t("เริ่มใหม่", "Reset")}</button>
+          {deptLook && <button type="button" className={tool} onClick={() => push(applyDeptLook(c, deptLook, extra))} title={t("ใส่ชุด/หมวกตามแผนกของคุณ", "Put on your department's outfit")}><Icon name="shirt" /> {t("ใส่ชุดแผนก", "Department outfit")}</button>}
         </div>
       </div>
       <div className="min-w-0 space-y-3">

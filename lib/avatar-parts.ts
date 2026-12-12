@@ -217,3 +217,75 @@ export function rowToExtra(r: Pick<AvatarPartRow, "part_key" | "category" | "gen
   };
 }
 
+
+// ── ชุดตั้งต้นตามแผนก + หน้าตาสุ่มคงที่ตามคน ─────────────────────────────────
+/** ชุดของแผนก (ต่อเพศ) */
+export type AvatarLookPart = { outfit: string; oc: string; hat: string; tc: string };
+/** same = ชุดเดียวกันทั้งชาย/หญิง (ใช้ฝั่ง f) */
+export type AvatarDeptLook = { same: boolean; f: AvatarLookPart; m: AvatarLookPart };
+export const AVATAR_LOOK_EMPTY: AvatarLookPart = { outfit: "polo", oc: "#3b6ea8", hat: "", tc: "" };
+
+export function normalizeDeptLook(raw: unknown, extra: AvatarExtraPart[] = []): AvatarDeptLook {
+  const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const part = (v: unknown, g: AvatarGender): AvatarLookPart => {
+    const p = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+    return {
+      outfit: pickId(avatarOptions("outfit", g, extra), p.outfit, AVATAR_LOOK_EMPTY.outfit),
+      oc: pickHex(p.oc, AVATAR_LOOK_EMPTY.oc),
+      hat: pickId(avatarOptions("hat", g, extra), p.hat, ""),
+      tc: pickHex(p.tc, "", true),
+    };
+  };
+  const same = r.same !== false;
+  const f = part(r.f, "f");
+  // ชุดเดียวกันทั้งสองเพศ: ชุดผู้หญิงที่ผู้ชายไม่มี → ชุดผู้ชายที่ใกล้เคียง
+  const NEAR_M: Record<string, string> = { school: "shirt", dress: "tee" };
+  const fm = f.outfit.startsWith("u-") ? f.outfit : (NEAR_M[f.outfit] ?? f.outfit);
+  return { same, f, m: same ? part({ ...f, outfit: fm }, "m") : part(r.m, "m") };
+}
+
+/** ใส่ชุดแผนกให้ตัวละคร (เปลี่ยนแค่ ชุด/สีชุด/ของบนหัว/สีหมวก) · ชุดที่เพศนี้ไม่มี = ชุดแรกของเพศนี้ */
+export function applyDeptLook(c: AvatarConfig, look: AvatarDeptLook | null | undefined, extra: AvatarExtraPart[] = []): AvatarConfig {
+  if (!look) return c;
+  const p = look.same ? look.f : look[c.g];
+  return normalizeAvatar({ ...c, outfit: p.outfit, oc: p.oc, hat: p.hat, tc: p.tc }, extra);
+}
+
+/** ตัวเลขสุ่มคงที่จากข้อความ (คนเดิม = หน้าเดิมทุกครั้ง) */
+export function seededRandom(seed: string): () => number {
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) { h ^= seed.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return () => {
+    h += 0x6d2b79f5; let t = h;
+    t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+/** เพศจากประวัติพนักงาน (FEMALE/MALE/หญิง/ชาย) */
+export function genderFromEmployee(v: unknown): AvatarGender | null {
+  const s = String(v ?? "").trim().toLowerCase();
+  if (["female", "f", "หญิง", "woman"].includes(s)) return "f";
+  if (["male", "m", "ชาย", "man"].includes(s)) return "m";
+  return null;
+}
+
+/**
+ * ตัวละครของคนหนึ่งคน (ใช้ทุกที่ที่โชว์ตัวละครของคนอื่น เช่น ผังที่นั่ง)
+ *   แต่งไว้แล้ว → ใช้ของเขา · ยังไม่แต่ง → หน้าตาสุ่มคงที่ตาม seed (ผม/ตา/คิ้ว/ปาก/สีผิว ไม่ซ้ำกันทั้งแผนก) + ชุดแผนก
+ */
+export function avatarForPerson(p: { saved?: unknown; look?: AvatarDeptLook | null; gender?: AvatarGender | null; seed: string; extra?: AvatarExtraPart[] }): AvatarConfig {
+  const extra = p.extra ?? [];
+  if (p.saved && typeof p.saved === "object") return normalizeAvatar(p.saved, extra);
+  const rand = seededRandom(p.seed || "x");
+  const pk = <T,>(a: readonly T[]) => a[Math.floor(rand() * a.length)];
+  const g: AvatarGender = p.gender ?? (rand() < 0.5 ? "f" : "m");
+  const skin = AVATAR_SWATCHES.skin.slice(0, 5);   // ไม่สุ่มโทนเข้มสุดเกินจริง
+  const builtIn = (cat: AvatarCategory) => avatarOptions(cat, g).filter((o) => o.id);   // หน้าสุ่มใช้ของเดิมในโค้ด (ไม่ขึ้นกับคลัง)
+  const face = normalizeAvatar({
+    ...AVATAR_DEFAULT, g, hair: pk(builtIn("hair")).id, hc: pk(AVATAR_SWATCHES.hc.slice(0, 6)), eyes: pk(builtIn("eyes")).id,
+    ec: pk(AVATAR_SWATCHES.ec), brows: pk(builtIn("brows")).id, mouth: pk(builtIn("mouth").filter((o) => o.id !== "frown")).id,
+    skin: pk(skin), bg: pk(AVATAR_SWATCHES.bg), hat: "", facc: "",
+    outfit: g === "m" ? AVATAR_DEFAULT_M.outfit : AVATAR_DEFAULT.outfit,
+  }, extra);
+  return applyDeptLook(face, p.look ?? null, extra);
+}

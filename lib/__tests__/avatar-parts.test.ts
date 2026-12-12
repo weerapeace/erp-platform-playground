@@ -109,3 +109,23 @@ describe("avatar-cut", () => {
     expect(cropToAvatar(layer).length).toBe(CUT_CROP.width * CUT_CROP.height * 4);
   }, 60000);
 });
+
+describe("avatar-parts: ชุดตามแผนก + หน้าสุ่มคงที่", () => {
+  it("ชุดเดียวกันทั้งสองเพศ: เดรส → ผู้ชายได้เสื้อยืด · ค่าแปลก ๆ กลับเป็นค่าเริ่มต้น", async () => {
+    const { normalizeDeptLook } = await import("@/lib/avatar-parts");
+    const l = normalizeDeptLook({ same: true, f: { outfit: "dress", oc: "#c94f5a", hat: "hairnet", tc: "" } });
+    expect(l.f.outfit).toBe("dress"); expect(l.m.outfit).toBe("tee"); expect(l.m.hat).toBe("hairnet");
+    expect(normalizeDeptLook({ f: { outfit: "zzz", oc: "red" } }).f).toEqual({ outfit: "polo", oc: "#3b6ea8", hat: "", tc: "" });
+  });
+  it("ใส่ชุดแผนก เปลี่ยนแค่ชุด/หมวก · คนเดิมได้หน้าเดิมทุกครั้ง · แต่งเองแล้วใช้ของเขา", async () => {
+    const { normalizeDeptLook, applyDeptLook, avatarForPerson } = await import("@/lib/avatar-parts");
+    const look = normalizeDeptLook({ same: false, f: { outfit: "polo", oc: "#2f7d6d" }, m: { outfit: "factory", oc: "#2b2b30", hat: "helmet" } });
+    const c = applyDeptLook(normalizeAvatar({ ...AVATAR_DEFAULT, g: "m", hair: "center" }), look);
+    expect(c.outfit).toBe("factory"); expect(c.hat).toBe("helmet"); expect(c.hair).toBe("center");
+    const a = avatarForPerson({ seed: "user-1", look, gender: "f" }), b = avatarForPerson({ seed: "user-1", look, gender: "f" });
+    expect(a).toEqual(b); expect(a.outfit).toBe("polo"); expect(a.oc).toBe("#2f7d6d");
+    const faces = new Set(Array.from({ length: 12 }, (_, i) => { const x = avatarForPerson({ seed: "p" + i, gender: "f" }); return x.hair + x.eyes + x.skin + x.hc; }));
+    expect(faces.size).toBeGreaterThan(6);
+    expect(avatarForPerson({ seed: "x", saved: { ...AVATAR_DEFAULT, hair: "bob" }, look }).outfit).toBe(AVATAR_DEFAULT.outfit);
+  });
+});

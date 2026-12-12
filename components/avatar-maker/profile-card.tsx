@@ -9,10 +9,11 @@ import { useEffect, useState } from "react";
 import { useT } from "@/components/i18n";
 import { apiFetch } from "@/lib/api";
 import { supabaseBrowser } from "@/lib/supabase-browser";
-import { AVATAR_DEFAULT, normalizeAvatar, type AvatarConfig } from "@/lib/avatar-parts";
+import { AVATAR_DEFAULT, avatarForPerson, normalizeAvatar, type AvatarConfig } from "@/lib/avatar-parts";
 import Link from "next/link";
 import { AvatarMaker, AvatarView, avatarProfileBlob, avatarStageStyle } from "./index";
 import { useAvatarParts } from "./use-parts";
+import { useMyDeptLook } from "./dept-looks";
 
 type Stored = AvatarConfig & { use_as_photo?: boolean; prev_photo?: string | null };
 
@@ -34,19 +35,23 @@ export function AvatarProfileCard({ userId, displayName, currentPhoto, onPhotoCh
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const { extra, loading: partsLoading } = useAvatarParts();
+  const { look: deptLook, gender: empGender, loading: deptLoading } = useMyDeptLook(extra, !partsLoading);
+  // ยังไม่เคยแต่ง → ตัวละครแรก = หน้าสุ่มคงที่ตามคน + ชุดแผนก + เพศตามประวัติพนักงาน
+  const starter = avatarForPerson({ look: deptLook, gender: empGender, seed: userId, extra });
 
   useEffect(() => {
-    if (partsLoading) return;
+    if (partsLoading || deptLoading) return;
     let live = true;
     void supabaseBrowser.from("user_profiles").select("avatar_config").eq("id", userId).maybeSingle().then(({ data }) => {
       if (!live) return;
       const raw = (data as { avatar_config?: Stored | null } | null)?.avatar_config ?? null;
       if (raw) { setSaved(raw); setCfg(normalizeAvatar(raw, extra)); setAsPhoto(raw.use_as_photo !== false); }
+      else setCfg(starter);
       setLoaded(true);
     });
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userId, partsLoading]);
+  }, [userId, partsLoading, deptLoading]);
 
   const patch = async (body: Record<string, unknown>) => {
     const res = await apiFetch("/api/admin/users", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ user_id: userId, ...body }) });
@@ -118,12 +123,12 @@ export function AvatarProfileCard({ userId, displayName, currentPhoto, onPhotoCh
       {!open && !saved && <p className="text-xs text-slate-500">{t("แต่งตัวละครจิบิของคุณเอง แล้วใช้เป็นรูปโปรไฟล์ได้", "Dress up your own chibi character and use it as your profile picture")}</p>}
       {open && (
         <>
-          <AvatarMaker value={cfg} onChange={setCfg} extra={extra} initial={saved ? normalizeAvatar(saved, extra) : AVATAR_DEFAULT} />
+          <AvatarMaker value={cfg} onChange={setCfg} extra={extra} deptLook={deptLook} initial={saved ? normalizeAvatar(saved, extra) : starter} />
           <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 pt-3">
             <label className="flex flex-1 items-center gap-2 text-sm text-slate-700">
               <input type="checkbox" checked={asPhoto} onChange={(e) => setAsPhoto(e.target.checked)} /> {t("ใช้เป็นรูปโปรไฟล์", "Use as profile picture")}
             </label>
-            <button type="button" className={btn} onClick={() => { setOpen(false); setCfg(saved ? normalizeAvatar(saved, extra) : AVATAR_DEFAULT); }} disabled={busy}>{t("ยกเลิก", "Cancel")}</button>
+            <button type="button" className={btn} onClick={() => { setOpen(false); setCfg(saved ? normalizeAvatar(saved, extra) : starter); }} disabled={busy}>{t("ยกเลิก", "Cancel")}</button>
             <button type="button" onClick={save} disabled={busy}
               className="h-9 px-4 text-sm font-semibold bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50">
               {busy ? t("กำลังบันทึก...", "Saving…") : t("บันทึกตัวละคร", "Save character")}
