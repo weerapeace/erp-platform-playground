@@ -8,6 +8,9 @@
  * ข้อมูล 1 ผัง = NetScene: กรอบตึก · อุปกรณ์ · สาย · ชนิดอุปกรณ์ที่เพิ่มเอง · ของที่ต้องเตรียม · วิธีตั้งค่า
  * ลบ = เก็บไว้ก่อน (deleted_at) → ถังขยะ กู้คืนได้ · ลบถาวรเฉพาะของในถังขยะ
  * ⚠️ ห้ามเก็บรหัสไวไฟ/รหัสผ่านในผัง — looksLikeSecret() เตือนตอนพิมพ์หมายเหตุ
+ *
+ * รอบ 2 (เจ้าของเลือก 2026-12-12 ข้อเสนอ 1-7): แบ่งชั้นในตึกเป็นแถบ (building.floors บน→ล่าง · แถบล่างสุดกินที่เหลือ)
+ *   · สายไฟ/USB ของ UPS (ไม่นับช่องสวิตช์ · ไม่ใช่เส้นทางเน็ต) · อุปกรณ์รองรับไวไฟ (wifi) · ป้ายสายขึ้นชั้น
  */
 
 export const NET_ENTITY_TYPE = "network_map";
@@ -15,9 +18,11 @@ export const NET_ENTITY_ID = "main";
 export const NET_SCENE_KIND = "network_map";
 
 export type NetStatus = "active" | "broken" | "spare";
-export type NetLinkKind = "lan" | "wifi";
+export type NetLinkKind = "lan" | "wifi" | "power" | "usb";
 
-export type NetBuilding = { id: string; name: string; name_en?: string; x: number; y: number; w: number; h: number; deleted_at?: string | null };
+/** ชั้นในตึก (เรียงบน→ล่าง) · h = ความสูงแถบ (แถบล่างสุดใช้ที่เหลือของกรอบ) */
+export type NetFloor = { id: string; name: string; name_en?: string; h?: number };
+export type NetBuilding = { id: string; name: string; name_en?: string; x: number; y: number; w: number; h: number; floors?: NetFloor[]; deleted_at?: string | null };
 export type NetDevice = {
   id: string; name: string; name_en?: string;
   type: string;                 // key ของชนิด (NET_BUILTIN_TYPES หรือ scene.types)
@@ -28,11 +33,12 @@ export type NetDevice = {
   ports?: number;               // จำนวนช่องแลน (สวิตช์/เราเตอร์) · 0/ไม่ใส่ = ไม่นับ
   note?: string;                // เช่น IP คงที่ของ NAS
   small?: boolean;              // วาดเป็นกล่องเล็ก (ไอคอน + ชื่อใต้ไอคอน) — อุปกรณ์ปลายสาย
+  wifi?: boolean;               // รองรับไวไฟ (ไม่ใส่ = ตามชนิด)
   x: number; y: number;
   deleted_at?: string | null;
 };
 export type NetLink = { id: string; from: string; to: string; kind?: NetLinkKind; note?: string; deleted_at?: string | null };
-export type NetDeviceType = { key: string; label: string; label_en?: string; icon: string; ports?: number; deleted_at?: string | null };
+export type NetDeviceType = { key: string; label: string; label_en?: string; icon: string; ports?: number; wifi?: boolean; deleted_at?: string | null };
 export type NetCheckItem = { id: string; group: "device" | "tool" | "software" | "setup"; text: string; text_en?: string; detail?: string; detail_en?: string; done?: boolean; deleted_at?: string | null };
 export type NetMeshSet = { key: string; color: string; label?: string };
 
@@ -56,8 +62,8 @@ export const NET_BUILTIN_TYPES: NetDeviceType[] = [
   { key: "ap", label: "AP / เมช", label_en: "AP / Mesh", icon: "i:access-point" },
   { key: "nas", label: "NAS", label_en: "NAS", icon: "i:database" },
   { key: "pc", label: "คอมพิวเตอร์", label_en: "Computer", icon: "i:devices-pc" },
-  { key: "laptop", label: "โน้ตบุ๊ก", label_en: "Laptop", icon: "i:device-laptop" },
-  { key: "printer", label: "ปริ้นเตอร์", label_en: "Printer", icon: "i:printer" },
+  { key: "laptop", label: "โน้ตบุ๊ก", label_en: "Laptop", icon: "i:device-laptop", wifi: true },
+  { key: "printer", label: "ปริ้นเตอร์", label_en: "Printer", icon: "i:printer", wifi: true },
   { key: "camera", label: "กล้องวงจรปิด", label_en: "CCTV camera", icon: "i:camera" },
   { key: "tv", label: "ทีวี / จอ", label_en: "TV / Display", icon: "i:device-tv" },
   { key: "ups", label: "UPS / ปลั๊ก", label_en: "UPS / Power", icon: "i:plug" },
@@ -72,6 +78,15 @@ export const NET_STATUS_META: Record<NetStatus, { label: string; label_en: strin
 
 export const NET_LAN_COLOR = "#2f6f8f";
 export const NET_NAS_COLOR = "#b7791f";
+export const NET_POWER_COLOR = "#d97706";
+/** สายที่ไม่ใช่เครือข่าย (ไฟ/USB จาก UPS) */
+export const isPowerLink = (l: { kind?: NetLinkKind }): boolean => l.kind === "power" || l.kind === "usb";
+export const NET_LINK_KIND_META: Record<NetLinkKind, { label: string; label_en: string }> = {
+  lan: { label: "สายแลน (เส้นทึบ)", label_en: "LAN cable (solid)" },
+  wifi: { label: "ไร้สาย (เส้นประ + ไอคอนไวไฟ)", label_en: "Wireless (dashed + Wi-Fi icon)" },
+  power: { label: "สายไฟจาก UPS (จุดสีส้ม)", label_en: "Power from UPS (orange dots)" },
+  usb: { label: "USB (UPS สั่ง NAS ปิดเครื่อง)", label_en: "USB (UPS tells NAS to shut down)" },
+};
 
 const now0 = (): string => new Date().toISOString();
 export const newNetId = (prefix = "n"): string => `${prefix}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -81,30 +96,33 @@ export const isLive = <T extends { deleted_at?: string | null }>(x: T): boolean 
 export function seedNetworkMap(): NetScene {
   const D = (id: string, name: string, name_en: string, type: string, building: string, x: number, y: number, extra: Partial<NetDevice> = {}): NetDevice =>
     ({ id, name, name_en, type, building, x, y, status: "active", ...extra });
-  const pcs1 = [1, 2, 3, 4, 5, 6].map((i) => D(`b1-pc${i}`, `คอม ${i}`, `PC ${i}`, "pc", "b1", 14 + (i - 1) * 66, 560, { floor: i <= 5 ? "1" : "2" }));
+  // แถบชั้น: หัวตึก 34 · ชั้น 2 = y 34–214 · ชั้น 1 = y 214–720 · อินเทอร์เน็ตอยู่นอกตึก (เหนือตึก 1)
+  const pcs1 = [1, 2, 3, 4, 5].map((i) => D(`b1-pc${i}`, `คอม ${i}`, `PC ${i}`, "pc", "b1", 14 + (i - 1) * 70, 646, { floor: "1" }));
   const devices: NetDevice[] = [
-    D("inet", "อินเทอร์เน็ต", "Internet", "internet", "b1", 40, 50),
-    D("modem", "โมเด็ม", "Modem", "modem", "b1", 40, 130, { floor: "1" }),
-    D("router", "เราเตอร์", "Router", "router", "b1", 40, 210, { floor: "1", ports: 4, note: "แจก IP ตัวเดียว · DHCP .100–.199" }),
-    D("sw-main", "สวิตช์หลัก 8 ช่อง", "Main switch (8-port)", "switch", "b1", 40, 290, { floor: "1", ports: 8 }),
-    D("nas-main", "Synology NAS หลัก", "Main Synology NAS", "nas", "b1", 14, 390, { floor: "1", note: "IP คงที่: (ใส่เลข IP จริง เช่น 192.168.1.10)" }),
-    D("sw-2", "สวิตช์ 2", "Switch 2", "switch", "b1", 14, 470, { floor: "1", ports: 8 }),
-    D("b1-ap1", "AP ชั้น 1", "AP floor 1", "ap", "b1", 230, 390, { floor: "1", mesh: "A" }),
-    D("b1-ap2", "AP ชั้น 2", "AP floor 2", "ap", "b1", 230, 470, { floor: "2", mesh: "A" }),
-    D("b1-ap-spare", "เมชสำรอง", "Spare mesh", "ap", "b1", 250, 130, { mesh: "A", status: "spare", note: "สำรอง 1 ตัว (ชุด A)" }),
+    D("inet", "อินเทอร์เน็ต", "Internet", "internet", "b1", 40, -96),
+    D("modem", "โมเด็ม", "Modem", "modem", "b1", 40, 240, { floor: "1" }),
+    D("router", "เราเตอร์", "Router", "router", "b1", 40, 320, { floor: "1", ports: 4, note: "แจก IP ตัวเดียว · DHCP .100–.199" }),
+    D("sw-main", "สวิตช์หลัก 8 ช่อง", "Main switch (8-port)", "switch", "b1", 40, 400, { floor: "1", ports: 8 }),
+    D("ups", "UPS สำรองไฟ", "UPS (backup power)", "ups", "b1", 240, 320, { floor: "1", note: "เสียบไฟโมเด็ม เราเตอร์ สวิตช์หลัก NAS · สาย USB ไป NAS = ไฟดับนานแล้ว NAS ปิดเครื่องเอง" }),
+    D("nas-main", "Synology NAS หลัก", "Main Synology NAS", "nas", "b1", 14, 500, { floor: "1", note: "IP คงที่: (ใส่เลข IP จริง เช่น 192.168.1.10)" }),
+    D("sw-2", "สวิตช์ 2", "Switch 2", "switch", "b1", 14, 572, { floor: "1", ports: 8 }),
+    D("b1-ap1", "AP ชั้น 1", "AP floor 1", "ap", "b1", 240, 500, { floor: "1", mesh: "A" }),
+    D("b1-ap-spare", "เมชสำรอง", "Spare mesh", "ap", "b1", 240, 240, { floor: "1", mesh: "A", status: "spare", note: "สำรอง 1 ตัว (ชุด A)" }),
     ...pcs1,
-    D("b2-ap1", "AP ชั้น 1", "AP floor 1", "ap", "b2", 480, 390, { floor: "1", mesh: "B" }),
-    D("b2-ap2", "AP ชั้น 2", "AP floor 2", "ap", "b2", 480, 470, { floor: "2", mesh: "B" }),
-    D("b2-pc", "คอมพิวเตอร์", "Computer", "pc", "b2", 610, 560, { floor: "1", note: "ต่อช่องแลนของ AP ชั้น 1" }),
-    D("b3-ap1", "AP ชั้น 1", "AP floor 1", "ap", "b3", 770, 390, { floor: "1", mesh: "C" }),
-    D("b3-ap2", "AP ชั้น 2", "AP floor 2", "ap", "b3", 770, 470, { floor: "2", mesh: "C" }),
-    D("b3-sw", "สวิตช์เล็ก 5 ช่อง", "Small switch (5-port)", "switch", "b3", 930, 390, { floor: "1", ports: 5 }),
-    D("b3-pc", "คอมพิวเตอร์", "Computer", "pc", "b3", 900, 560, { floor: "1" }),
-    D("b3-nas", "NAS เล็ก", "Small NAS", "nas", "b3", 980, 560, { floor: "1", small: true, note: "ข้อมูลคนละชุดกับ NAS หลัก · IP คงที่: (ใส่เลข IP จริง)" }),
-    D("b4-ap1", "AP ชั้นล่าง", "AP ground floor", "ap", "b4", 1120, 390, { floor: "1", mesh: "B" }),
-    D("b4-sw", "สวิตช์เล็ก 5 ช่อง", "Small switch (5-port)", "switch", "b4", 1120, 470, { floor: "1", ports: 5 }),
-    D("b4-pc", "คอมพิวเตอร์", "Computer", "pc", "b4", 1110, 560, { floor: "1" }),
-    D("b4-nas", "NAS สำรอง", "Backup NAS", "nas", "b4", 1200, 560, { floor: "1", small: true, note: "สำรองจาก NAS หลักด้วย Hyper Backup · IP คงที่: (ใส่เลข IP จริง)" }),
+    D("b1-ap2", "AP ชั้น 2", "AP floor 2", "ap", "b1", 240, 80, { floor: "2", mesh: "A" }),
+    D("b1-pc6", "คอม 6", "PC 6", "pc", "b1", 40, 120, { floor: "2" }),
+    D("b2-ap2", "AP ชั้น 2", "AP floor 2", "ap", "b2", 480, 80, { floor: "2", mesh: "B" }),
+    D("b2-ap1", "AP ชั้น 1", "AP floor 1", "ap", "b2", 480, 500, { floor: "1", mesh: "B" }),
+    D("b2-pc", "คอมพิวเตอร์", "Computer", "pc", "b2", 610, 646, { floor: "1", note: "ต่อช่องแลนของ AP ชั้น 1" }),
+    D("b3-ap2", "AP ชั้น 2", "AP floor 2", "ap", "b3", 770, 80, { floor: "2", mesh: "C" }),
+    D("b3-ap1", "AP ชั้น 1", "AP floor 1", "ap", "b3", 770, 500, { floor: "1", mesh: "C" }),
+    D("b3-sw", "สวิตช์เล็ก 5 ช่อง", "Small switch (5-port)", "switch", "b3", 920, 572, { floor: "1", ports: 5 }),
+    D("b3-pc", "คอมพิวเตอร์", "Computer", "pc", "b3", 900, 646, { floor: "1" }),
+    D("b3-nas", "NAS เล็ก", "Small NAS", "nas", "b3", 980, 646, { floor: "1", small: true, note: "ข้อมูลคนละชุดกับ NAS หลัก · IP คงที่: (ใส่เลข IP จริง)" }),
+    D("b4-ap1", "AP ชั้นล่าง", "AP ground floor", "ap", "b4", 1120, 500, { floor: "1", mesh: "B" }),
+    D("b4-sw", "สวิตช์เล็ก 5 ช่อง", "Small switch (5-port)", "switch", "b4", 1120, 572, { floor: "1", ports: 5 }),
+    D("b4-pc", "คอมพิวเตอร์", "Computer", "pc", "b4", 1110, 646, { floor: "1" }),
+    D("b4-nas", "NAS สำรอง", "Backup NAS", "nas", "b4", 1200, 646, { floor: "1", small: true, note: "สำรองจาก NAS หลักด้วย Hyper Backup · IP คงที่: (ใส่เลข IP จริง)" }),
   ];
   const L = (from: string, to: string, note?: string): NetLink => ({ id: `l-${from}-${to}`, from, to, kind: "lan", ...(note ? { note } : {}) });
   const links: NetLink[] = [
@@ -115,7 +133,12 @@ export function seedNetworkMap(): NetScene {
     L("b2-ap1", "b2-ap2"), L("b2-ap1", "b2-pc"),
     L("b3-ap1", "b3-ap2"), L("b3-ap1", "b3-sw"), L("b3-sw", "b3-pc"), L("b3-sw", "b3-nas"),
     L("b4-ap1", "b4-sw"), L("b4-sw", "b4-pc"), L("b4-sw", "b4-nas"),
+    { id: "l-ups-modem", from: "ups", to: "modem", kind: "power" }, { id: "l-ups-router", from: "ups", to: "router", kind: "power" },
+    { id: "l-ups-sw-main", from: "ups", to: "sw-main", kind: "power" },
+    { id: "l-ups-nas-main", from: "ups", to: "nas-main", kind: "usb", note: "สายไฟ + USB (สั่ง NAS ปิดเครื่องเมื่อไฟดับนาน)" },
   ];
+  const floor1 = (): NetFloor => ({ id: "1", name: "ชั้น 1", name_en: "Floor 1" });
+  const two = (): NetFloor[] => [{ id: "2", name: "ชั้น 2", name_en: "Floor 2", h: 180 }, floor1()];
   const C = (id: string, group: NetCheckItem["group"], text: string, text_en: string, detail?: string, detail_en?: string): NetCheckItem =>
     ({ id, group, text, text_en, ...(detail ? { detail } : {}), ...(detail_en ? { detail_en } : {}), done: false });
   const checklist: NetCheckItem[] = [
@@ -158,10 +181,10 @@ export function seedNetworkMap(): NetScene {
   return {
     kind: NET_SCENE_KIND, v: 1,
     buildings: [
-      { id: "b1", name: "ตึก 1", name_en: "Building 1", x: 0, y: 0, w: 420, h: 640 },
-      { id: "b2", name: "ตึก 2", name_en: "Building 2", x: 450, y: 0, w: 260, h: 640 },
-      { id: "b3", name: "ตึก 3", name_en: "Building 3", x: 740, y: 0, w: 330, h: 640 },
-      { id: "b4", name: "ตึก 4 (ชั้นเดียว)", name_en: "Building 4 (single floor)", x: 1100, y: 0, w: 260, h: 640 },
+      { id: "b1", name: "ตึก 1", name_en: "Building 1", x: 0, y: 0, w: 420, h: 720, floors: two() },
+      { id: "b2", name: "ตึก 2", name_en: "Building 2", x: 450, y: 0, w: 260, h: 720, floors: two() },
+      { id: "b3", name: "ตึก 3", name_en: "Building 3", x: 740, y: 0, w: 330, h: 720, floors: two() },
+      { id: "b4", name: "ตึก 4 (ชั้นเดียว)", name_en: "Building 4 (single floor)", x: 1100, y: 0, w: 260, h: 720, floors: [floor1()] },
     ],
     devices, links, types: [],
     meshes: [
@@ -187,6 +210,14 @@ export function parseNetScene(raw: unknown): NetScene | null {
     meshes: arr<NetMeshSet>(raw.meshes).filter((m) => typeof m.key === "string"),
     checklist: arr<NetCheckItem>(raw.checklist).filter((c) => typeof c.id === "string"),
   };
+  // ผังที่บันทึกก่อนมีระบบชั้น → สร้างรายการชั้นจากค่า "ชั้น" ของอุปกรณ์ในตึก (ผิดแถบ = กด "จัดเข้าชั้น" ได้)
+  s.buildings = s.buildings.map((b) => {
+    if (Array.isArray(b.floors)) return { ...b, floors: b.floors.filter((f) => isObj(f) && typeof f.id === "string") };
+    const ids = [...new Set(s.devices.filter((d) => d.building === b.id && d.floor).map((d) => String(d.floor)))]
+      .sort((x, y) => (Number(y) || 0) - (Number(x) || 0) || y.localeCompare(x));
+    const list = ids.length ? ids : ["1"];
+    return { ...b, floors: list.map((id, i) => ({ id, name: `ชั้น ${id}`, name_en: `Floor ${id}`, ...(i < list.length - 1 ? { h: 180 } : {}) })) };
+  });
   return s;
 }
 
@@ -226,7 +257,7 @@ export function portAlerts(s: NetScene): PortAlert[] {
 
 /** เส้นทางจากอุปกรณ์ถึงอินเทอร์เน็ต (BFS · สั้นที่สุด) — ใช้ไฮไลต์ตอนกดอุปกรณ์ */
 export function pathToInternet(s: NetScene, id: string): { devices: string[]; links: string[] } | null {
-  const links = liveLinks(s);
+  const links = liveLinks(s).filter((l) => !isPowerLink(l));
   const targets = new Set(s.devices.filter((d) => isLive(d) && d.type === "internet").map((d) => d.id));
   if (!targets.size || !s.devices.some((d) => d.id === id && isLive(d))) return null;
   const prev = new Map<string, { node: string; link: string } | null>([[id, null]]);
@@ -267,6 +298,148 @@ export function buildingAt(s: NetScene, x: number, y: number): string | null {
   return b?.id ?? null;
 }
 
+// ─── ชั้นในตึก ─────────────────────────────────────────────────────────
+export const NET_FLOOR_TOP = 34;      // หัวกรอบตึก (ชื่อตึก) ก่อนแถบชั้นแรก
+export const NET_FLOOR_MIN = 70;      // แถบชั้นเตี้ยสุด
+export const liveFloors = (b?: NetBuilding | null): NetFloor[] => (b?.floors ?? []).filter((f) => f && typeof f.id === "string");
+/** แถบของแต่ละชั้น (พิกัดจริงบนผัง) — วาดแถบเมื่อมีตั้งแต่ 2 ชั้น · แถบล่างสุดกินที่เหลือ */
+export function floorBands(b: NetBuilding): { id: string; top: number; bottom: number; floor: NetFloor }[] {
+  const fs = liveFloors(b);
+  let y = b.y + NET_FLOOR_TOP;
+  return fs.map((f, i) => {
+    const last = i === fs.length - 1;
+    const top = y;
+    const bottom = last ? Math.max(b.y + b.h, top + 20) : top + Math.max(NET_FLOOR_MIN, f.h ?? 160);
+    y = bottom;
+    return { id: f.id, top: i === 0 ? b.y : top, bottom, floor: f };
+  });
+}
+/** ชั้นที่จุด y อยู่ (ในตึกนั้น) · ตึกไม่มีชั้น = null */
+export function floorAt(s: NetScene, buildingId: string, y: number): string | null {
+  const b = s.buildings.find((x) => x.id === buildingId);
+  if (!b) return null;
+  const bands = floorBands(b);
+  if (!bands.length) return null;
+  return (bands.find((x) => y >= x.top && y < x.bottom) ?? (y < bands[0].top ? bands[0] : bands[bands.length - 1])).id;
+}
+/** ชื่อชั้นของอุปกรณ์ (ไม่เจอในรายการชั้น = แสดงค่าที่เก็บไว้) */
+export function floorLabel(s: NetScene, d: NetDevice, t: (th: string, en: string) => string): string {
+  if (!d.floor) return "";
+  const f = liveFloors(s.buildings.find((b) => b.id === d.building)).find((x) => x.id === d.floor);
+  return f ? t(f.name, f.name_en || f.name) : t(`ชั้น ${d.floor}`, `Floor ${d.floor}`);
+}
+/** ตั้งรายการชั้นใหม่ของตึก — อุปกรณ์ในแต่ละชั้นเลื่อนตามแถบของชั้นตัวเอง · ใช้กับ เพิ่ม/ลบ/เรียง/ปรับความสูงชั้น */
+export function setBuildingFloors(s: NetScene, bid: string, floors: NetFloor[], h?: number): NetScene {
+  const b = s.buildings.find((x) => x.id === bid);
+  if (!b) return s;
+  const nb: NetBuilding = { ...b, floors, h: h ?? b.h };
+  const oldTop = new Map(floorBands(b).map((x) => [x.id, x.top]));
+  const newTop = new Map(floorBands(nb).map((x) => [x.id, x.top]));
+  return {
+    ...s,
+    buildings: s.buildings.map((x) => (x.id === bid ? nb : x)),
+    devices: s.devices.map((d) => {
+      if (d.building !== bid || !d.floor || !oldTop.has(d.floor) || !newTop.has(d.floor)) return d;
+      const dy = (newTop.get(d.floor) as number) - (oldTop.get(d.floor) as number);
+      return dy ? { ...d, y: d.y + dy } : d;
+    }),
+  };
+}
+/** ปรับความสูงชั้นที่ index (ลากเส้นแบ่ง) — กรอบตึกสูงขึ้น/ลดลงเท่ากัน ชั้นที่อยู่ล่างเลื่อนตาม */
+export function resizeFloor(s: NetScene, bid: string, index: number, newH: number): NetScene {
+  const b = s.buildings.find((x) => x.id === bid);
+  const fs = liveFloors(b);
+  if (!b || index < 0 || index >= fs.length - 1) return s;
+  const band = floorBands(b)[index];
+  const curH = band.bottom - (index === 0 ? b.y + NET_FLOOR_TOP : band.top);
+  const h = Math.max(NET_FLOOR_MIN, Math.round(newH));
+  const floors = fs.map((f, i) => (i === index ? { ...f, h } : f));
+  return setBuildingFloors(s, bid, floors, b.h + (h - curH));
+}
+/** ความสูงจริงของแต่ละแถบชั้น (แถบแรกไม่รวมหัวตึก) */
+export function floorHeights(b: NetBuilding): number[] {
+  return floorBands(b).map((x, i) => x.bottom - (i === 0 ? b.y + NET_FLOOR_TOP : x.top));
+}
+/** เลื่อนชั้นขึ้น/ลง — ความสูงติดไปกับชั้น · อุปกรณ์ย้ายตาม */
+export function moveFloor(s: NetScene, bid: string, index: number, dir: -1 | 1): NetScene {
+  const b = s.buildings.find((x) => x.id === bid);
+  const fs = liveFloors(b);
+  const j = index + dir;
+  if (!b || j < 0 || j >= fs.length) return s;
+  const hs = floorHeights(b);
+  const withH = fs.map((f, i) => ({ ...f, h: hs[i] }));
+  [withH[index], withH[j]] = [withH[j], withH[index]];
+  return setBuildingFloors(s, bid, withH.map((f, i) => (i === withH.length - 1 ? { ...f, h: undefined } : f)));
+}
+/** เพิ่มชั้นบนสุด (กรอบสูงขึ้น · ของเดิมเลื่อนลง) */
+export function addFloorTop(s: NetScene, bid: string, floor: NetFloor): NetScene {
+  const b = s.buildings.find((x) => x.id === bid);
+  if (!b) return s;
+  const fs = liveFloors(b);
+  if (!fs.length) return setBuildingFloors(s, bid, [floor]);
+  const h = floor.h ?? 160;
+  return setBuildingFloors(s, bid, [{ ...floor, h }, ...fs.map((f, i) => (i === fs.length - 1 ? f : { ...f, h: floorHeights(b)[i] }))], b.h + h);
+}
+/** ลบชั้น (ต้องไม่มีอุปกรณ์ · เหลืออย่างน้อย 1 ชั้น) — กรอบเตี้ยลง ของชั้นล่างเลื่อนขึ้น */
+export function removeFloor(s: NetScene, bid: string, floorId: string): NetScene {
+  const b = s.buildings.find((x) => x.id === bid);
+  const fs = liveFloors(b);
+  const i = fs.findIndex((f) => f.id === floorId);
+  if (!b || i < 0 || fs.length < 2 || s.devices.some((d) => isLive(d) && d.building === bid && d.floor === floorId)) return s;
+  const hs = floorHeights(b);
+  const rest = fs.map((f, k) => ({ ...f, h: hs[k] })).filter((_, k) => k !== i);
+  return setBuildingFloors(s, bid, rest.map((f, k) => (k === rest.length - 1 ? { ...f, h: undefined } : f)), Math.max(NET_FLOOR_TOP + NET_FLOOR_MIN, b.h - hs[i]));
+}
+/** อุปกรณ์ที่อยู่ผิดแถบชั้นของตัวเอง (ตึกที่มีตั้งแต่ 2 ชั้น) */
+export function misplacedInFloors(s: NetScene, bid: string): NetDevice[] {
+  const b = s.buildings.find((x) => x.id === bid);
+  if (!b || liveFloors(b).length < 2) return [];
+  const bands = new Map(floorBands(b).map((x) => [x.id, x]));
+  return s.devices.filter((d) => {
+    if (!isLive(d) || d.building !== bid || d.type === "internet") return false;
+    const cx = d.x + deviceSize(d).w / 2, cy0 = d.y + deviceSize(d).h / 2;
+    if (cx < b.x || cx > b.x + b.w || cy0 < b.y || cy0 > b.y + b.h + 40) return false;   // อยู่นอกกรอบตึก = ไม่นับ
+    const band = d.floor ? bands.get(d.floor) : undefined;
+    if (!band) return true;
+    const cy = d.y + deviceSize(d).h / 2;
+    return cy < band.top || cy >= band.bottom;
+  });
+}
+/** จัดอุปกรณ์เข้าแถบชั้นของตัวเอง — ไม่มีชั้น/ชั้นไม่อยู่ในรายการ = ใช้ชั้นตามตำแหน่ง · ที่ผิดแถบย้ายไปแถวว่างในแถบ */
+export function arrangeIntoFloors(s: NetScene, bid: string): NetScene {
+  const b = s.buildings.find((x) => x.id === bid);
+  if (!b || liveFloors(b).length < 2) return s;
+  const bands = new Map(floorBands(b).map((x) => [x.id, x]));
+  const out = s.devices.map((d) => {
+    if (!isLive(d) || d.building !== bid || (d.floor && bands.has(d.floor))) return { ...d };
+    return { ...d, floor: floorAt(s, bid, d.y + deviceSize(d).h / 2) ?? d.floor };
+  });
+  const placed = out.filter((d) => isLive(d) && d.building === bid);
+  const overlaps = (x: number, y: number, w: number, h: number, self: string) =>
+    placed.some((o) => o.id !== self && x < o.x + deviceSize(o).w + 8 && x + w + 8 > o.x && y < o.y + deviceSize(o).h + 8 && y + h + 8 > o.y);
+  const bad = new Set(misplacedInFloors({ ...s, devices: out }, bid).map((d) => d.id));
+  for (const d of placed) {
+    if (!bad.has(d.id)) continue;
+    const band = bands.get(d.floor as string);
+    if (!band) continue;
+    const { w, h } = deviceSize(d);
+    let spot: { x: number; y: number } | null = null;
+    for (let y = band.top + (band.top === b.y ? NET_FLOOR_TOP : 0) + 12; y + h <= band.bottom - 4 && !spot; y += 18)
+      for (let x = b.x + 14; x + w <= b.x + b.w - 8 && !spot; x += 18) if (!overlaps(x, y, w, h, d.id)) spot = { x, y };
+    const p = spot ?? { x: Math.min(Math.max(d.x, b.x + 14), b.x + b.w - w - 8), y: band.top + (band.top === b.y ? NET_FLOOR_TOP : 0) + 12 };
+    d.x = p.x; d.y = p.y;
+  }
+  return { ...s, devices: out };
+}
+/** สายที่ต่อข้ามชั้นในตึกเดียวกัน = ต้องเดินสายขึ้นชั้น */
+export function isRiser(s: NetScene, l: NetLink): boolean {
+  if (isPowerLink(l) || l.kind === "wifi") return false;
+  const a = s.devices.find((d) => d.id === l.from), b = s.devices.find((d) => d.id === l.to);
+  return !!a && !!b && a.building === b.building && !!a.floor && !!b.floor && a.floor !== b.floor;
+}
+/** อุปกรณ์รองรับไวไฟไหม (ติ๊กเอง > ตามชนิด) */
+export const supportsWifi = (s: NetScene, d: NetDevice): boolean => d.wifi ?? typeOf(s, d.type).wifi ?? false;
+
 export const NET_NODE_W = 150;
 export const NET_NODE_H = 46;
 export const NET_SMALL = 62;
@@ -286,7 +459,7 @@ export function netSceneChanges(before: NetScene | null, after: NetScene): NetCh
     if (!o) { out.push({ field: `device:${d.id}`, old: null, new: d.name, label: "เพิ่มอุปกรณ์" }); continue; }
     if (!o.deleted_at && d.deleted_at) { out.push({ field: `device:${d.id}`, old: d.name, new: null, label: "ลบอุปกรณ์ (ถังขยะ)" }); continue; }
     if (o.deleted_at && !d.deleted_at) { out.push({ field: `device:${d.id}`, old: null, new: d.name, label: "กู้คืนอุปกรณ์" }); continue; }
-    for (const k of ["name", "name_en", "type", "building", "floor", "mesh", "status", "ports", "note", "small"] as const) {
+    for (const k of ["name", "name_en", "type", "building", "floor", "mesh", "status", "ports", "note", "small", "wifi"] as const) {
       if ((o[k] ?? "") !== (d[k] ?? "")) out.push({ field: `device:${d.id}.${k}`, old: o[k] ?? null, new: d[k] ?? null, label: `${d.name} · ${k}` });
     }
   }
@@ -305,9 +478,13 @@ export function netSceneChanges(before: NetScene | null, after: NetScene): NetCh
     const o = bb.get(x.id);
     if (!o) out.push({ field: `building:${x.id}`, old: null, new: x.name, label: "เพิ่มตึก" });
     else if (o.name !== x.name || (o.name_en ?? "") !== (x.name_en ?? "") || !!o.deleted_at !== !!x.deleted_at) out.push({ field: `building:${x.id}`, old: `${o.name}${o.deleted_at ? " (ลบ)" : ""}`, new: `${x.name}${x.deleted_at ? " (ลบ)" : ""}`, label: "แก้ตึก" });
+    else {
+      const fl = (b: NetBuilding) => liveFloors(b).map((f) => f.name).join(" / ");
+      if (fl(o) !== fl(x)) out.push({ field: `building:${x.id}.floors`, old: fl(o), new: fl(x), label: `${x.name} · ชั้น` });
+    }
   }
   const bt = new Map(b.types.map((t) => [t.key, t]));
-  for (const t of after.types) { const o = bt.get(t.key); if (!o || o.label !== t.label || o.icon !== t.icon || !!o.deleted_at !== !!t.deleted_at) out.push({ field: `type:${t.key}`, old: o?.label ?? null, new: t.deleted_at ? null : t.label, label: "ชนิดอุปกรณ์" }); }
+  for (const t of after.types) { const o = bt.get(t.key); if (!o || o.label !== t.label || o.icon !== t.icon || !!o.wifi !== !!t.wifi || !!o.deleted_at !== !!t.deleted_at) out.push({ field: `type:${t.key}`, old: o?.label ?? null, new: t.deleted_at ? null : t.label, label: "ชนิดอุปกรณ์" }); }
   const bc = idx(b.checklist);
   for (const c of after.checklist) {
     const o = bc.get(c.id);
@@ -364,10 +541,10 @@ export function linkPath(a: { x: number; y: number; w: number; h: number }, b: {
  * วาดผังเป็น SVG (string) — ใช้ส่งออกรูป/พิมพ์ PDF · ไอคอนวาดจาก path ที่ส่งเข้ามา (iconPaths: key → d[])
  * opts.t = ตัวเลือกภาษา · opts.building = กรองตึกเดียว
  */
-export function networkMapSvg(s: NetScene, opts: { t: (th: string, en: string) => string; building?: string | null; iconPaths?: (icon: string) => string[] | null; dark?: boolean }): string {
+export function networkMapSvg(s: NetScene, opts: { t: (th: string, en: string) => string; building?: string | null; floor?: string | null; iconPaths?: (icon: string) => string[] | null; dark?: boolean }): string {
   const { t } = opts;
   const fg = opts.dark ? "#e6ecee" : "#1d2528", muted = opts.dark ? "#9aa9ad" : "#5d6a6e", panel = opts.dark ? "#1c2326" : "#ffffff", edge = opts.dark ? "#3a464a" : "#cfd8da", bg = opts.dark ? "#14191b" : "#f5f6f4";
-  const devs = s.devices.filter((d) => isLive(d) && (!opts.building || d.building === opts.building));
+  const devs = s.devices.filter((d) => isLive(d) && (!opts.building || d.building === opts.building) && (!opts.floor || d.floor === opts.floor));
   const ids = new Set(devs.map((d) => d.id));
   const blds = s.buildings.filter((b) => isLive(b) && (!opts.building || b.id === opts.building));
   const boxes = [...blds.map((b) => ({ x: b.x, y: b.y, w: b.w, h: b.h })), ...devs.map((d) => ({ x: d.x, y: d.y, ...deviceSize(d) }))];
@@ -380,14 +557,20 @@ export function networkMapSvg(s: NetScene, opts: { t: (th: string, en: string) =
   for (const b of blds) {
     parts.push(`<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="12" fill="none" stroke="${edge}" stroke-width="1.5" stroke-dasharray="6 4"/>`);
     parts.push(`<text x="${b.x + 14}" y="${b.y + 24}" font-size="15" font-weight="700" fill="${fg}">${esc(t(b.name, b.name_en || b.name))}</text>`);
+    const bands = floorBands(b);
+    if (bands.length > 1) bands.forEach((band, i) => {
+      if (i) parts.push(`<line x1="${b.x + 6}" y1="${band.top}" x2="${b.x + b.w - 6}" y2="${band.top}" stroke="${edge}" stroke-width="1.2" stroke-dasharray="4 4"/>`);
+      parts.push(`<text x="${b.x + b.w - 12}" y="${(i ? band.top : b.y + NET_FLOOR_TOP) + 16}" text-anchor="end" font-size="11" fill="${muted}">${esc(t(band.floor.name, band.floor.name_en || band.floor.name))}</text>`);
+    });
   }
   const byId = new Map(devs.map((d) => [d.id, d]));
   for (const l of liveLinks(s)) {
     if (!ids.has(l.from) || !ids.has(l.to)) continue;
     const a = byId.get(l.from) as NetDevice, b = byId.get(l.to) as NetDevice;
     const both = a.type === "ap" && b.type === "ap" && a.mesh && a.mesh === b.mesh;
-    const col = both ? meshColor(s, a.mesh) ?? NET_LAN_COLOR : NET_LAN_COLOR;
-    parts.push(`<path d="${linkPath({ x: a.x, y: a.y, ...deviceSize(a) }, { x: b.x, y: b.y, ...deviceSize(b) })}" fill="none" stroke="${col}" stroke-width="2.5"${l.kind === "wifi" ? ` stroke-dasharray="5 5"` : ""}/>`);
+    const pw = isPowerLink(l);
+    const col = pw ? NET_POWER_COLOR : both ? meshColor(s, a.mesh) ?? NET_LAN_COLOR : NET_LAN_COLOR;
+    parts.push(`<path d="${linkPath({ x: a.x, y: a.y, ...deviceSize(a) }, { x: b.x, y: b.y, ...deviceSize(b) })}" fill="none" stroke="${col}" stroke-width="${pw ? 2 : 2.5}"${l.kind === "wifi" ? ` stroke-dasharray="5 5"` : pw ? ` stroke-dasharray="2 4" stroke-linecap="round"` : ""}/>`);
   }
   for (const d of devs) {
     const { w, h } = deviceSize(d);
@@ -406,21 +589,22 @@ export function networkMapSvg(s: NetScene, opts: { t: (th: string, en: string) =
       const sub = [d.mesh ? t(`ชุด ${d.mesh}`, `Set ${d.mesh}`) : "", d.ports ? `${portsUsed(s, d.id)}/${d.ports} ${t("ช่อง", "ports")}` : ""].filter(Boolean).join(" · ");
       if (sub) parts.push(`<text x="${d.x + 40}" y="${d.y + 36}" font-size="11" fill="${muted}">${esc(sub)}</text>`);
     }
+    if (supportsWifi(s, d)) parts.push(`<text x="${d.x + w - 4}" y="${d.y - 3}" text-anchor="end" font-size="10" fill="${NET_LAN_COLOR}">Wi-Fi</text>`);
     if (d.status && d.status !== "active") parts.push(`<circle cx="${d.x + w - 7}" cy="${d.y + 7}" r="4" fill="${NET_STATUS_META[d.status].color}"/>`);
   }
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${minX} ${minY} ${W} ${H}" width="${W}" height="${H}" font-family="'Noto Sans Thai','Sarabun',system-ui,sans-serif">${parts.join("")}</svg>`;
 }
 
 /** เอกสารพิมพ์ (ภาพผัง + ตารางอุปกรณ์) — ใช้ทั้งบันทึกรูป และพิมพ์/บันทึก PDF */
-export function networkMapPrintHtml(s: NetScene, opts: { t: (th: string, en: string) => string; building?: string | null; iconPaths?: (icon: string) => string[] | null; title?: string }): string {
+export function networkMapPrintHtml(s: NetScene, opts: { t: (th: string, en: string) => string; building?: string | null; floor?: string | null; iconPaths?: (icon: string) => string[] | null; title?: string }): string {
   const { t } = opts;
-  const svg = networkMapSvg(s, { t, building: opts.building, iconPaths: opts.iconPaths });
+  const svg = networkMapSvg(s, { t, building: opts.building, floor: opts.floor, iconPaths: opts.iconPaths });
   const bName = (id: string) => { const b = s.buildings.find((x) => x.id === id); return b ? t(b.name, b.name_en || b.name) : id; };
   const dName = (id: string) => { const d = s.devices.find((x) => x.id === id); return d ? t(d.name, d.name_en || d.name) : id; };
-  const rows = s.devices.filter((d) => isLive(d) && (!opts.building || d.building === opts.building)).map((d) => {
-    const up = liveLinks(s).filter((l) => l.to === d.id).map((l) => dName(l.from)).join(", ");
+  const rows = s.devices.filter((d) => isLive(d) && (!opts.building || d.building === opts.building) && (!opts.floor || d.floor === opts.floor)).map((d) => {
+    const up = liveLinks(s).filter((l) => l.to === d.id && !isPowerLink(l)).map((l) => dName(l.from)).join(", ");
     const ty = typeOf(s, d.type);
-    return `<tr><td>${esc(t(d.name, d.name_en || d.name))}</td><td>${esc(t(ty.label, ty.label_en || ty.label))}</td><td>${esc(bName(d.building))}</td><td>${esc(d.floor ?? "")}</td><td>${esc(d.mesh ?? "")}</td><td>${esc(up)}</td><td>${d.ports ? `${portsUsed(s, d.id)}/${d.ports}` : ""}</td><td>${esc(t(NET_STATUS_META[d.status ?? "active"].label, NET_STATUS_META[d.status ?? "active"].label_en))}</td><td>${esc(d.note ?? "")}</td></tr>`;
+    return `<tr><td>${esc(t(d.name, d.name_en || d.name))}</td><td>${esc(t(ty.label, ty.label_en || ty.label))}</td><td>${esc(bName(d.building))}</td><td>${esc(floorLabel(s, d, t))}</td><td>${esc(d.mesh ?? "")}</td><td>${esc(up)}</td><td>${d.ports ? `${portsUsed(s, d.id)}/${d.ports}` : ""}</td><td>${esc(t(NET_STATUS_META[d.status ?? "active"].label, NET_STATUS_META[d.status ?? "active"].label_en))}</td><td>${esc(d.note ?? "")}</td></tr>`;
   }).join("");
   const title = esc(opts.title ?? t("ผังอินเทอร์เน็ต", "Network map"));
   return `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>

@@ -4,18 +4,19 @@
  *   กรอบตึก (ลากย้าย = อุปกรณ์ในตึกย้ายตาม · ย่อขยายได้) · กล่องอุปกรณ์ (ลากย้าย · ลากจุดล่างไปกล่องอื่น = ต่อสาย)
  *   แอนิเมชัน: จุดสัญญาณวิ่งตามสาย · ไฟสถานะกะพริบ · ป้ายช่องสวิตช์เต็มเต้นแดง · เส้นทางถึงอินเทอร์เน็ตสว่าง
  *   ลูกกลิ้ง = เลื่อนหน้าเว็บ · Ctrl + ลูกกลิ้ง / บีบนิ้ว = ซูม · ลากพื้นที่ว่าง = เลื่อนผัง (กติกา board-kit)
+ *   รอบ 2: แถบชั้นในกรอบตึก (ลากเส้นแบ่งปรับความสูง) · ป้ายไวไฟบนกล่อง · สายไฟ/USB ของ UPS · ป้ายสายขึ้นชั้น
  */
 import "@xyflow/react/dist/style.css";
 import "./network-map.css";
-import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent as ReactMouseEvent } from "react";
+import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import {
-  ReactFlow, ReactFlowProvider, Background, BackgroundVariant, Controls, MiniMap, Handle, Position, NodeResizer, BaseEdge,
+  ReactFlow, ReactFlowProvider, Background, BackgroundVariant, Controls, MiniMap, Handle, Position, NodeResizer, BaseEdge, EdgeLabelRenderer,
   applyNodeChanges, getSmoothStepPath, useReactFlow, ConnectionMode,
   type Node, type Edge, type NodeChange, type NodeProps, type EdgeProps, type Connection,
 } from "@xyflow/react";
 import { Icon } from "@/components/icon";
 import {
-  NET_LAN_COLOR, NET_NAS_COLOR, NET_STATUS_META, deviceSize, isLive, isSmallDevice, liveLinks, meshColor, portsUsed, typeOf,
+  NET_LAN_COLOR, NET_NAS_COLOR, NET_POWER_COLOR, NET_STATUS_META, NET_FLOOR_TOP, deviceSize, floorBands, floorHeights, floorLabel, isLive, isPowerLink, isRiser, isSmallDevice, liveLinks, meshColor, portsUsed, supportsWifi, typeOf,
   type NetDevice, type NetScene,
 } from "@/lib/network-map";
 
@@ -26,26 +27,29 @@ export type NmSelection = { kind: "device" | "link" | "building"; id: string } |
 type Actions = {
   editable: boolean;
   onResizeBuilding: (id: string, box: { x: number; y: number; w: number; h: number }) => void;
+  onResizeFloor: (buildingId: string, index: number, h: number) => void;
+  onGestureStart: () => void;
   t: (th: string, en: string) => string;
 };
-const ActionsCtx = createContext<Actions>({ editable: false, onResizeBuilding: () => {}, t: (th) => th });
+const ActionsCtx = createContext<Actions>({ editable: false, onResizeBuilding: () => {}, onResizeFloor: () => {}, onGestureStart: () => {}, t: (th) => th });
 
 type DeviceData = {
-  d: NetDevice; icon: string; typeLabel: string; border: string; used: number; total: number;
+  d: NetDevice; icon: string; typeLabel: string; border: string; used: number; total: number; floorName: string; wifi: boolean;
   dim: boolean; onPath: boolean; selected: boolean; anim: boolean; dark: boolean;
 };
-type BuildingData = { name: string; dim: boolean; selected: boolean; dark: boolean; count: number };
-type LinkData = { color: string; wifi: boolean; dim: boolean; onPath: boolean; selected: boolean; anim: boolean; speed: number };
+type BandView = { id: string; name: string; top: number; h: number; count: number; dim: boolean };
+type BuildingData = { name: string; dim: boolean; selected: boolean; dark: boolean; count: number; bands: BandView[] };
+type LinkData = { color: string; kind: "lan" | "wifi" | "power" | "usb"; riser: boolean; dim: boolean; onPath: boolean; selected: boolean; anim: boolean; speed: number };
 
 const DeviceNode = memo(function DeviceNode({ data }: NodeProps<Node<DeviceData>>) {
   const { t, editable } = useContext(ActionsCtx);
-  const { d, icon, border, used, total, dim, onPath, selected, anim, dark } = data;
+  const { d, icon, border, used, total, dim, onPath, selected, anim, dark, floorName, wifi } = data;
   const small = isSmallDevice(d);
   const status = d.status ?? "active";
   const full = total > 0 && used >= total;
   const near = total > 0 && used === total - 1;
   const name = t(d.name, d.name_en || d.name);
-  const sub = [d.mesh ? t(`ชุด ${d.mesh}`, `Set ${d.mesh}`) : "", d.floor ? t(`ชั้น ${d.floor}`, `Fl. ${d.floor}`) : ""].filter(Boolean).join(" · ");
+  const sub = [d.mesh ? t(`ชุด ${d.mesh}`, `Set ${d.mesh}`) : "", floorName].filter(Boolean).join(" · ");
   const { w, h } = deviceSize(d);
   return (
     <div
@@ -70,6 +74,11 @@ const DeviceNode = memo(function DeviceNode({ data }: NodeProps<Node<DeviceData>
           title={t(NET_STATUS_META[status].label, NET_STATUS_META[status].label_en)}
         />
       ) : null}
+      {wifi ? (
+        <span className="absolute -left-2 -top-2 flex h-4 w-4 items-center justify-center rounded-full bg-sky-100 text-sky-700 shadow-sm ring-1 ring-white" title={t("รองรับไวไฟ", "Wi-Fi capable")}>
+          <Icon value="i:wifi" size={11} />
+        </span>
+      ) : null}
       {total > 0 ? (
         <span
           className={`absolute -bottom-2.5 -right-2 rounded-full px-1.5 text-[10px] font-semibold leading-4 shadow-sm ${full ? "nm-port-full bg-red-600 text-white" : near ? "bg-amber-100 text-amber-800" : "bg-emerald-50 text-emerald-700"}`}
@@ -81,14 +90,49 @@ const DeviceNode = memo(function DeviceNode({ data }: NodeProps<Node<DeviceData>
   );
 });
 
-const BuildingNode = memo(function BuildingNode({ id, data }: NodeProps<Node<BuildingData>>) {
-  const { editable, onResizeBuilding, t } = useContext(ActionsCtx);
+/** เส้นแบ่งชั้น — ลากขึ้นลง = ปรับความสูงชั้นบน (กรอบตึกยืด/หดตาม) */
+function FloorDivider({ bid, index, top, h, dark }: { bid: string; index: number; top: number; h: number; dark: boolean }) {
+  const { editable, onResizeFloor, onGestureStart, t } = useContext(ActionsCtx);
+  const rf = useReactFlow();
+  const [dy, setDy] = useState(0);
+  const onDown = (e: ReactPointerEvent) => {
+    if (!editable || e.button !== 0) return;
+    e.stopPropagation(); e.preventDefault();
+    const y0 = e.clientY, zoom = rf.getZoom();
+    let cur = 0;
+    onGestureStart();
+    const move = (ev: PointerEvent) => { cur = Math.max(70 - h, (ev.clientY - y0) / zoom); setDy(cur); };
+    const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); setDy(0); if (Math.abs(cur) >= 2) onResizeFloor(bid, index, h + cur); };
+    window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
+  };
   return (
-    <div className={`h-full w-full rounded-xl border-2 border-dashed transition-opacity ${data.selected ? "border-blue-400" : data.dark ? "border-slate-600" : "border-slate-300"} ${data.dark ? "bg-white/[0.02]" : "bg-slate-50/60"}`} style={{ opacity: data.dim ? 0.25 : 1 }}>
+    <div className={`nodrag nopan absolute inset-x-1 z-[2] ${editable ? "cursor-ns-resize" : ""}`} style={{ top: top + dy - 5, height: 10 }} onPointerDown={onDown}
+      title={editable ? t("ลากขึ้นลงเพื่อปรับความสูงชั้น", "Drag up or down to resize the floor") : undefined}>
+      <div className={`mt-[4px] border-t-2 border-dashed ${dy ? "border-blue-500" : dark ? "border-slate-600" : "border-slate-300"} ${editable ? "hover:border-blue-400" : ""}`} />
+    </div>
+  );
+}
+
+const BuildingNode = memo(function BuildingNode({ id, data }: NodeProps<Node<BuildingData>>) {
+  const { editable, onResizeBuilding, onGestureStart, t } = useContext(ActionsCtx);
+  const bid = id.slice(2);   // node id = "b:<id ตึก>"
+  return (
+    <div className={`relative h-full w-full rounded-xl border-2 border-dashed transition-opacity ${data.selected ? "border-blue-400" : data.dark ? "border-slate-600" : "border-slate-300"} ${data.dark ? "bg-white/[0.02]" : "bg-slate-50/60"}`} style={{ opacity: data.dim ? 0.25 : 1 }}>
       {editable && data.selected ? (
-        <NodeResizer minWidth={160} minHeight={160} color="#3b82f6"
-          onResizeEnd={(_, p) => onResizeBuilding(id, { x: p.x, y: p.y, w: p.width, h: p.height })} />
+        <NodeResizer minWidth={160} minHeight={160} color="#3b82f6" handleStyle={{ width: 11, height: 11, borderRadius: 3 }}
+          onResizeStart={() => onGestureStart()}
+          onResizeEnd={(_, p) => onResizeBuilding(bid, { x: p.x, y: p.y, w: p.width, h: p.height })} />
       ) : null}
+      {data.bands.length > 1 ? data.bands.map((band, i) => (
+        <div key={band.id}>
+          {i > 0 ? <FloorDivider bid={bid} index={i - 1} top={band.top} h={data.bands[i - 1].h} dark={data.dark} /> : null}
+          <div className={`pointer-events-none absolute right-2 z-[1] rounded px-1.5 text-[11px] ${data.dark ? "bg-[#1c2326] text-slate-300" : "bg-white/80 text-slate-500"}`}
+            style={{ top: (i ? band.top : NET_FLOOR_TOP) + 4, opacity: band.dim ? 0.35 : 1 }}>
+            {band.name} · {t(`${band.count} ชิ้น`, `${band.count}`)}
+          </div>
+          {band.dim ? <div className={`pointer-events-none absolute inset-x-0 ${data.dark ? "bg-black/30" : "bg-white/55"}`} style={{ top: band.top, height: band.h + (i ? 0 : NET_FLOOR_TOP) }} /> : null}
+        </div>
+      )) : null}
       <div className={`flex items-center gap-1.5 px-3 pt-2 text-[14px] font-bold ${data.dark ? "text-slate-200" : "text-slate-700"}`}>
         <Icon value="i:building" size={16} /> {data.name}
         <span className={`text-[11px] font-normal ${data.dark ? "text-slate-400" : "text-slate-400"}`}>{t(`${data.count} อุปกรณ์`, `${data.count} devices`)}</span>
@@ -98,15 +142,31 @@ const BuildingNode = memo(function BuildingNode({ id, data }: NodeProps<Node<Bui
 });
 
 function LinkEdge({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data }: EdgeProps<Edge<LinkData>>) {
-  const [path] = getSmoothStepPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, borderRadius: 8, offset: 14 });
+  const { t } = useContext(ActionsCtx);
+  const [path, lx, ly] = getSmoothStepPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, borderRadius: 8, offset: 14 });
   const dt = data as LinkData;
-  const w = dt.onPath ? 4 : dt.selected ? 3.5 : 2.5;
+  const power = dt.kind === "power" || dt.kind === "usb";
+  const w = dt.onPath ? 4 : dt.selected ? 3.5 : power ? 2.2 : 2.5;
   const dur = dt.onPath ? 1.1 : dt.speed;
+  const badge = dt.kind === "wifi" ? "i:wifi" : dt.kind === "power" ? "i:bolt" : dt.kind === "usb" ? "i:usb" : null;
   return (
     <g style={{ opacity: dt.dim ? 0.12 : 1 }}>
       <BaseEdge id={id} path={path} interactionWidth={18}
-        style={{ stroke: dt.selected ? "#2563eb" : dt.color, strokeWidth: w, strokeDasharray: dt.wifi ? "6 5" : undefined }} />
-      {dt.anim && !dt.dim ? (
+        style={{ stroke: dt.selected ? "#2563eb" : dt.color, strokeWidth: w, strokeDasharray: dt.kind === "wifi" ? "6 5" : power ? "1 5" : undefined, strokeLinecap: power ? "round" : undefined }} />
+      {(badge || dt.riser) && !dt.dim ? (
+        <EdgeLabelRenderer>
+          <div className="nodrag nopan pointer-events-none absolute flex items-center gap-1" style={{ transform: `translate(-50%, -50%) translate(${lx}px, ${ly}px)` }}>
+            {badge ? (
+              <span className="flex h-[18px] w-[18px] items-center justify-center rounded-full bg-white shadow-sm ring-1" style={{ color: dt.color, boxShadow: `0 0 0 1px ${dt.color}55` }}
+                title={dt.kind === "wifi" ? t("ไร้สาย", "Wireless") : dt.kind === "power" ? t("สายไฟ", "Power") : "USB"}>
+                <Icon value={badge} size={12} />
+              </span>
+            ) : null}
+            {dt.riser ? <span className="rounded bg-violet-50 px-1 text-[10px] font-medium leading-4 text-violet-700 ring-1 ring-violet-200">{t("↕ ขึ้นชั้น", "↕ riser")}</span> : null}
+          </div>
+        </EdgeLabelRenderer>
+      ) : null}
+      {dt.anim && !dt.dim && !power ? (
         <>
           <circle className="nm-dot" r={dt.onPath ? 4.2 : 3.2} fill={dt.onPath ? "#f59e0b" : dt.color}>
             <animateMotion dur={`${dur}s`} repeatCount="indefinite" path={path} />
@@ -130,6 +190,7 @@ export type MapCanvasProps = {
   anim: boolean;
   editable: boolean;
   building: string | null;            // กรองตึก (null = ทุกตึก)
+  floor: string | null;               // กรองชั้น (ในตึกที่กรอง)
   selected: NmSelection;
   path: { devices: string[]; links: string[] } | null;
   height: number | string;
@@ -138,6 +199,7 @@ export type MapCanvasProps = {
   onMoveDevices: (moves: { id: string; x: number; y: number }[]) => void;
   onMoveBuilding: (id: string, x: number, y: number, deviceMoves: { id: string; x: number; y: number }[]) => void;
   onResizeBuilding: (id: string, box: { x: number; y: number; w: number; h: number }) => void;
+  onResizeFloor: (buildingId: string, index: number, h: number) => void;
   onConnect: (from: string, to: string) => void;
   onDropType: (typeKey: string, x: number, y: number) => void;
   focusKey: number;                   // เปลี่ยนค่า = ซูมให้พอดี (ตึกที่กรอง/ทั้งผัง)
@@ -153,6 +215,13 @@ function MapInner(p: MapCanvasProps) {
     const out: Node[] = [];
     for (const b of p.scene.buildings) {
       if (!isLive(b)) continue;
+      const hs = floorHeights(b);
+      const bands: BandView[] = floorBands(b).map((band, i) => ({
+        id: band.id, name: p.t(band.floor.name, band.floor.name_en || band.floor.name),
+        top: i === 0 ? 0 : band.top - b.y, h: hs[i],
+        count: p.scene.devices.filter((d) => isLive(d) && d.building === b.id && d.floor === band.id).length,
+        dim: p.building === b.id && !!p.floor && p.floor !== band.id,
+      }));
       out.push({
         id: `b:${b.id}`, type: "nmBuilding", position: { x: b.x, y: b.y }, zIndex: -1,
         style: { width: b.w, height: b.h }, width: b.w, height: b.h,
@@ -160,7 +229,7 @@ function MapInner(p: MapCanvasProps) {
         data: {
           name: p.t(b.name, b.name_en || b.name), dim: !!p.building && p.building !== b.id,
           selected: p.selected?.kind === "building" && p.selected.id === b.id, dark: p.dark,
-          count: p.scene.devices.filter((d) => isLive(d) && d.building === b.id).length,
+          count: p.scene.devices.filter((d) => isLive(d) && d.building === b.id).length, bands,
         } satisfies BuildingData,
       });
     }
@@ -169,37 +238,39 @@ function MapInner(p: MapCanvasProps) {
       const ty = typeOf(p.scene, d.type);
       const { w, h } = deviceSize(d);
       const border = d.type === "nas" ? NET_NAS_COLOR : meshColor(p.scene, d.mesh) ?? (p.dark ? "#5f6f74" : "#9aa7ab");
-      const dim = (!!p.building && p.building !== d.building) || (hasPath && !onPathDev.has(d.id));
+      const dim = (!!p.building && p.building !== d.building) || (!!p.building && !!p.floor && d.floor !== p.floor) || (hasPath && !onPathDev.has(d.id));
       out.push({
         id: d.id, type: "nmDevice", position: { x: d.x, y: d.y }, width: w, height: h, zIndex: 1,
         draggable: p.editable, connectable: p.editable,
         data: {
           d, icon: ty.icon, typeLabel: p.t(ty.label, ty.label_en || ty.label), border,
           used: d.ports ? portsUsed(p.scene, d.id) : 0, total: d.ports ?? 0,
+          floorName: floorLabel(p.scene, d, p.t), wifi: supportsWifi(p.scene, d),
           dim, onPath: hasPath && onPathDev.has(d.id), selected: p.selected?.kind === "device" && p.selected.id === d.id,
           anim: p.anim, dark: p.dark,
         } satisfies DeviceData,
       });
     }
     return out;
-  }, [p.scene, p.building, p.selected, p.dark, p.anim, p.editable, p.t, hasPath, onPathDev]);
+  }, [p.scene, p.building, p.floor, p.selected, p.dark, p.anim, p.editable, p.t, hasPath, onPathDev]);
 
   const edges = useMemo<Edge[]>(() => {
     const byId = new Map(p.scene.devices.map((d) => [d.id, d]));
     return liveLinks(p.scene).map((l, i) => {
       const a = byId.get(l.from) as NetDevice, b = byId.get(l.to) as NetDevice;
       const sameMesh = a.type === "ap" && b.type === "ap" && a.mesh && a.mesh === b.mesh;
-      const color = sameMesh ? meshColor(p.scene, a.mesh) ?? NET_LAN_COLOR : NET_LAN_COLOR;
-      const dim = (!!p.building && a.building !== p.building && b.building !== p.building) || (hasPath && !onPathLink.has(l.id));
+      const color = isPowerLink(l) ? NET_POWER_COLOR : sameMesh ? meshColor(p.scene, a.mesh) ?? NET_LAN_COLOR : NET_LAN_COLOR;
+      const offFloor = !!p.building && !!p.floor && a.floor !== p.floor && b.floor !== p.floor;
+      const dim = (!!p.building && a.building !== p.building && b.building !== p.building) || offFloor || (hasPath && !onPathLink.has(l.id));
       return {
         id: l.id, source: l.from, target: l.to, type: "nmLink", zIndex: 0,
         data: {
-          color, wifi: l.kind === "wifi", dim, onPath: hasPath && onPathLink.has(l.id),
+          color, kind: l.kind ?? "lan", riser: isRiser(p.scene, l), dim, onPath: hasPath && onPathLink.has(l.id),
           selected: p.selected?.kind === "link" && p.selected.id === l.id, anim: p.anim, speed: 1.6 + (i % 5) * 0.35,
         } satisfies LinkData,
       };
     });
-  }, [p.scene, p.building, p.selected, p.anim, hasPath, onPathLink]);
+  }, [p.scene, p.building, p.floor, p.selected, p.anim, hasPath, onPathLink]);
 
   // เก็บขนาดที่ React Flow วัดไว้ ไม่ให้หายตอนข้อมูลเปลี่ยน
   const [nodes, setNodes] = useState<Node[]>(derived);
@@ -244,7 +315,9 @@ function MapInner(p: MapCanvasProps) {
   useEffect(() => {
     if (!p.focusKey) return;
     const b = p.building ? p.scene.buildings.find((x) => x.id === p.building) : null;
-    if (b) void rf.fitBounds({ x: b.x, y: b.y, width: b.w, height: b.h }, { padding: 0.08, duration: 400 });
+    const band = b && p.floor ? floorBands(b).find((x) => x.id === p.floor) : null;
+    if (b && band) void rf.fitBounds({ x: b.x, y: band.top, width: b.w, height: band.bottom - band.top }, { padding: 0.1, duration: 400 });
+    else if (b) void rf.fitBounds({ x: b.x, y: b.y, width: b.w, height: b.h }, { padding: 0.08, duration: 400 });
     else void rf.fitView({ padding: 0.06, duration: 400 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p.focusKey]);
@@ -302,7 +375,8 @@ function MapInner(p: MapCanvasProps) {
 }
 
 export function MapCanvas(props: MapCanvasProps) {
-  const ctx = useMemo<Actions>(() => ({ editable: props.editable, onResizeBuilding: props.onResizeBuilding, t: props.t }), [props.editable, props.onResizeBuilding, props.t]);
+  const ctx = useMemo<Actions>(() => ({ editable: props.editable, onResizeBuilding: props.onResizeBuilding, onResizeFloor: props.onResizeFloor, onGestureStart: props.onGestureStart, t: props.t }),
+    [props.editable, props.onResizeBuilding, props.onResizeFloor, props.onGestureStart, props.t]);
   return (
     <ActionsCtx.Provider value={ctx}>
       <ReactFlowProvider>

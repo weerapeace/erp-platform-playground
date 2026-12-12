@@ -9,8 +9,8 @@ import { ERPModal } from "@/components/modal";
 import { SaveButton } from "@/components/save-button";
 import { MiniTable, type MiniColumn } from "@/components/mini-table";
 import {
-  NET_BUILTIN_TYPES, NET_STATUS_META, allTypes, isLive, liveLinks, looksLikeSecret, meshSummary, portAlerts, portsUsed, typeOf,
-  type NetBuilding, type NetCheckItem, type NetDevice, type NetDeviceType, type NetLink, type NetScene, type NetStatus,
+  NET_BUILTIN_TYPES, NET_LINK_KIND_META, NET_STATUS_META, allTypes, floorLabel, isLive, isPowerLink, isRiser, liveFloors, liveLinks, looksLikeSecret, meshSummary, misplacedInFloors, portAlerts, portsUsed, supportsWifi, typeOf,
+  type NetBuilding, type NetFloor, type NetLinkKind, type NetCheckItem, type NetDevice, type NetDeviceType, type NetLink, type NetScene, type NetStatus,
 } from "@/lib/network-map";
 import { NM_TYPE_MIME, type NmSelection } from "./map-canvas";
 
@@ -76,6 +76,12 @@ export type InspectorActions = {
   deleteSelected: () => void;
   connect: (from: string, to: string) => void;
   select: (s: NmSelection) => void;
+  setDeviceFloor: (id: string, floorId: string) => void;
+  addFloor: (bid: string) => void;
+  patchFloor: (bid: string, fid: string, patch: Partial<NetFloor>, key?: string) => void;
+  moveFloor: (bid: string, index: number, dir: -1 | 1) => void;
+  removeFloor: (bid: string, fid: string) => void;
+  arrangeFloors: (bid: string) => void;
 };
 
 export function Inspector({ scene, t, editable, selected, path, a }: {
@@ -92,6 +98,7 @@ export function Inspector({ scene, t, editable, selected, path, a }: {
     const links = liveLinks(scene).filter((l) => l.from === dev.id || l.to === dev.id);
     const others = scene.devices.filter((d) => isLive(d) && d.id !== dev.id && !links.some((l) => l.from === d.id || l.to === d.id));
     const secret = looksLikeSecret(dev.note);
+    const devFloors = liveFloors(scene.buildings.find((b) => b.id === dev.building));
     const used = dev.ports ? portsUsed(scene, dev.id) : 0;
     return (
       <Panel title={t("อุปกรณ์", "Device")} icon={typeOf(scene, dev.type).icon} onDelete={editable ? a.deleteSelected : undefined} t={t}>
@@ -114,7 +121,14 @@ export function Inspector({ scene, t, editable, selected, path, a }: {
           </div>
           <div>
             <label className={labelCls}>{t("ชั้น", "Floor")}</label>
-            <input className={inputCls} disabled={dis} value={dev.floor ?? ""} onChange={(e) => a.patchDevice(dev.id, { floor: e.target.value }, `floor:${dev.id}`)} />
+            {devFloors.length ? (
+              <select className={inputCls} disabled={dis} value={dev.floor ?? ""} onChange={(e) => a.setDeviceFloor(dev.id, e.target.value)}>
+                {!dev.floor || !devFloors.some((f) => f.id === dev.floor) ? <option value="">{dev.floor ? floorLabel(scene, dev, t) : t("— เลือก —", "— choose —")}</option> : null}
+                {devFloors.map((f) => <option key={f.id} value={f.id}>{t(f.name, f.name_en || f.name)}</option>)}
+              </select>
+            ) : (
+              <input className={inputCls} disabled={dis} value={dev.floor ?? ""} onChange={(e) => a.patchDevice(dev.id, { floor: e.target.value }, `floor:${dev.id}`)} />
+            )}
           </div>
           <div>
             <label className={labelCls}>{t("ชุดเมช", "Mesh set")}</label>
@@ -146,6 +160,10 @@ export function Inspector({ scene, t, editable, selected, path, a }: {
           <input type="checkbox" disabled={dis} checked={!!dev.small} onChange={(e) => a.patchDevice(dev.id, { small: e.target.checked })} />
           {t("กล่องเล็ก (อุปกรณ์ปลายสาย)", "Small box (end device)")}
         </label>
+        <label className="mt-1 flex items-center gap-2 text-[12px] text-slate-600">
+          <input type="checkbox" disabled={dis} checked={supportsWifi(scene, dev)} onChange={(e) => a.patchDevice(dev.id, { wifi: e.target.checked })} />
+          <Icon value="i:wifi" size={13} /> {t("รองรับไวไฟ (มีป้ายไวไฟที่มุมกล่อง)", "Wi-Fi capable (badge on the box)")}
+        </label>
         <label className={labelCls}>{t("หมายเหตุ / IP คงที่", "Note / static IP")}</label>
         <textarea rows={2} className={inputCls} disabled={dis} value={dev.note ?? ""} placeholder={t("เช่น IP คงที่ 192.168.1.10", "e.g. static IP 192.168.1.10")}
           onChange={(e) => a.patchDevice(dev.id, { note: e.target.value }, `note:${dev.id}`)} />
@@ -163,7 +181,7 @@ export function Inspector({ scene, t, editable, selected, path, a }: {
             return (
               <li key={l.id} className="flex items-center gap-1 text-[12px]">
                 <button type="button" className="flex-1 truncate text-left text-blue-700 hover:underline" onClick={() => a.select({ kind: "link", id: l.id })}>
-                  {l.from === dev.id ? "↓" : "↑"} {devName(t, other)} {l.kind === "wifi" ? t("(ไร้สาย)", "(wireless)") : ""}
+                  {l.from === dev.id ? "↓" : "↑"} {devName(t, other)} {l.kind === "wifi" ? t("(ไร้สาย)", "(wireless)") : l.kind === "power" ? t("(สายไฟ)", "(power)") : l.kind === "usb" ? "(USB)" : ""}{isRiser(scene, l) ? t(" · ขึ้นชั้น", " · riser") : ""}
                 </button>
               </li>
             );
@@ -205,10 +223,11 @@ export function Inspector({ scene, t, editable, selected, path, a }: {
           <button type="button" className="text-blue-700 hover:underline" onClick={() => to && a.select({ kind: "device", id: to.id })}>{devName(t, to)}</button>
         </div>
         <label className={labelCls}>{t("ชนิดสาย", "Cable type")}</label>
-        <select className={inputCls} disabled={dis} value={link.kind ?? "lan"} onChange={(e) => a.patchLink(link.id, { kind: e.target.value as NetLink["kind"] })}>
-          <option value="lan">{t("สายแลน (เส้นทึบ)", "LAN cable (solid)")}</option>
-          <option value="wifi">{t("ไร้สาย (เส้นประ)", "Wireless (dashed)")}</option>
+        <select className={inputCls} disabled={dis} value={link.kind ?? "lan"} onChange={(e) => a.patchLink(link.id, { kind: e.target.value as NetLinkKind })}>
+          {(Object.keys(NET_LINK_KIND_META) as NetLinkKind[]).map((k) => <option key={k} value={k}>{t(NET_LINK_KIND_META[k].label, NET_LINK_KIND_META[k].label_en)}</option>)}
         </select>
+        {isPowerLink(link) ? <p className="mt-1 text-[11.5px] text-amber-700">{t("สายไฟ/USB ไม่นับช่องสวิตช์ และไม่ใช่เส้นทางอินเทอร์เน็ต", "Power/USB doesn't use a switch port and isn't an internet path")}</p> : null}
+        {isRiser(scene, link) ? <p className="mt-1 text-[11.5px] text-violet-700">{t("สายนี้ต้องเดินขึ้นชั้น", "This cable runs between floors")}</p> : null}
         <label className={labelCls}>{t("หมายเหตุ (ความยาว · เส้นทาง)", "Note (length · route)")}</label>
         <textarea rows={2} className={inputCls} disabled={dis} value={link.note ?? ""} onChange={(e) => a.patchLink(link.id, { note: e.target.value }, `lnote:${link.id}`)} />
         {editable ? (
@@ -222,6 +241,8 @@ export function Inspector({ scene, t, editable, selected, path, a }: {
 
   if (bld) {
     const count = scene.devices.filter((d) => isLive(d) && d.building === bld.id).length;
+    const floors = liveFloors(bld);
+    const misplaced = misplacedInFloors(scene, bld.id);
     return (
       <Panel title={t("ตึก", "Building")} icon="i:building" onDelete={editable ? a.deleteSelected : undefined} t={t}>
         <label className={labelCls}>{t("ชื่อ (ไทย)", "Name (Thai)")}</label>
@@ -234,7 +255,44 @@ export function Inspector({ scene, t, editable, selected, path, a }: {
           <div><label className={labelCls}>{t("สูง", "Height")}</label>
             <input type="number" min={160} className={inputCls} disabled={dis} value={bld.h} onChange={(e) => a.patchBuilding(bld.id, { h: Math.max(160, Number(e.target.value) || 160) }, `bh:${bld.id}`)} /></div>
         </div>
-        <div className="mt-2 text-[12px] text-slate-500">{t(`มีอุปกรณ์ ${count} ชิ้น · กดกรอบแล้วลากมุมเพื่อย่อขยาย`, `${count} devices · select the frame and drag a corner to resize`)}</div>
+        <div className="mt-2 text-[12px] text-slate-500">{t(`มีอุปกรณ์ ${count} ชิ้น · กดกรอบแล้วลากมุม/ขอบเพื่อย่อขยาย`, `${count} devices · select the frame and drag a corner or edge to resize`)}</div>
+
+        <div className="mt-3 flex items-center text-[11px] font-medium text-slate-500">
+          <span className="flex-1">{t("ชั้น (บนสุด → ล่างสุด)", "Floors (top → bottom)")}</span>
+        </div>
+        <ul className="mt-1 space-y-1.5">
+          {floors.map((f, i) => {
+            const n = scene.devices.filter((d) => isLive(d) && d.building === bld.id && d.floor === f.id).length;
+            return (
+              <li key={f.id} className="rounded-md border border-slate-200 p-1.5">
+                <div className="flex items-center gap-1">
+                  <input className={inputCls} disabled={dis} value={f.name} aria-label={t("ชื่อชั้น", "Floor name")} onChange={(e) => a.patchFloor(bld.id, f.id, { name: e.target.value }, `fname:${bld.id}:${f.id}`)} />
+                  {editable ? (
+                    <>
+                      <button type="button" className="rounded p-0.5 text-slate-400 hover:bg-slate-100 disabled:opacity-30" disabled={i === 0} onClick={() => a.moveFloor(bld.id, i, -1)} title={t("ขึ้น", "Up")}><Icon value="i:chevron-up" size={14} /></button>
+                      <button type="button" className="rounded p-0.5 text-slate-400 hover:bg-slate-100 disabled:opacity-30" disabled={i === floors.length - 1} onClick={() => a.moveFloor(bld.id, i, 1)} title={t("ลง", "Down")}><Icon value="i:chevron-down" size={14} /></button>
+                      <button type="button" className="rounded p-0.5 text-slate-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-30" disabled={n > 0 || floors.length < 2} onClick={() => a.removeFloor(bld.id, f.id)}
+                        title={n > 0 ? t(`มีอุปกรณ์ ${n} ชิ้น — ย้ายออกก่อนลบชั้น`, `${n} devices — move them before deleting`) : floors.length < 2 ? t("ต้องมีอย่างน้อย 1 ชั้น", "Keep at least 1 floor") : t("ลบชั้น", "Delete floor")}><Icon value="i:trash" size={14} /></button>
+                    </>
+                  ) : null}
+                </div>
+                <div className="mt-1 flex items-center gap-1">
+                  <input className={`${inputCls} text-[12px]`} disabled={dis} value={f.name_en ?? ""} placeholder={t("ชื่ออังกฤษ", "English name")} onChange={(e) => a.patchFloor(bld.id, f.id, { name_en: e.target.value }, `fname_en:${bld.id}:${f.id}`)} />
+                  <span className="shrink-0 text-[11px] text-slate-400">{t(`${n} ชิ้น`, `${n}`)}</span>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+        {editable ? (
+          <button type="button" className={`${btn} mt-2`} onClick={() => a.addFloor(bld.id)}><Icon value="i:plus" size={13} /> {t("เพิ่มชั้นบนสุด", "Add a top floor")}</button>
+        ) : null}
+        {editable && misplaced.length ? (
+          <button type="button" className={`${btn} mt-2 w-full justify-center border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100`} onClick={() => a.arrangeFloors(bld.id)}>
+            <Icon value="i:stack-2" size={14} /> {t(`จัดอุปกรณ์เข้าชั้น (${misplaced.length} ชิ้นอยู่ผิดชั้น)`, `Arrange into floors (${misplaced.length} misplaced)`)}
+          </button>
+        ) : null}
+        <p className="mt-2 text-[11.5px] text-slate-500">{t("ลากเส้นประแบ่งชั้นบนผังเพื่อปรับความสูงชั้น · ลากอุปกรณ์ข้ามแถบ = เปลี่ยนชั้นให้เอง", "Drag the dashed floor line on the map to resize · drag a device across a band to change its floor")}</p>
       </Panel>
     );
   }
@@ -264,6 +322,7 @@ function Overview({ scene, t, onPick }: { scene: NetScene; t: T; onPick: (id: st
   const live = scene.devices.filter(isLive);
   const byId = new Map(scene.devices.map((d) => [d.id, d]));
   const broken = live.filter((d) => d.status === "broken");
+  const risers = liveLinks(scene).filter((l) => isRiser(scene, l));
   return (
     <div className="space-y-3 p-3 text-[12.5px]">
       <div className="grid grid-cols-2 gap-2">
@@ -298,6 +357,14 @@ function Overview({ scene, t, onPick }: { scene: NetScene; t: T; onPick: (id: st
           </ul>
         ) : <div className="mt-1 text-slate-500">{t("ไม่มีสวิตช์ที่เต็ม", "No full switches")}</div>}
       </div>
+      {risers.length ? (
+        <div>
+          <div className="text-[11px] font-medium text-slate-500">{t(`สายขึ้นชั้น ${risers.length} เส้น (ไว้คิดสายที่ต้องซื้อ)`, `${risers.length} floor-to-floor cables (for buying cable)`)}</div>
+          <ul className="mt-1 space-y-0.5">
+            {risers.map((l) => <li key={l.id} className="truncate text-[12px] text-violet-700">↕ {devName(t, byId.get(l.from))} → {devName(t, byId.get(l.to))}</li>)}
+          </ul>
+        </div>
+      ) : null}
       {broken.length ? (
         <div>
           <div className="text-[11px] font-medium text-slate-500">{t("อุปกรณ์เสีย", "Broken devices")}</div>
@@ -324,11 +391,12 @@ export function TypeModal({ open, initial, t, onClose, onSave, onDelete }: {
   const [labelEn, setLabelEn] = useState(initial?.label_en ?? "");
   const [icon, setIcon] = useState(initial?.icon ?? "i:box");
   const [ports, setPorts] = useState(initial?.ports ?? 0);
+  const [wifi, setWifi] = useState(!!initial?.wifi);
   const [err, setErr] = useState("");
-  const dirty = label !== (initial?.label ?? "") || labelEn !== (initial?.label_en ?? "") || icon !== (initial?.icon ?? "i:box") || ports !== (initial?.ports ?? 0);
+  const dirty = label !== (initial?.label ?? "") || labelEn !== (initial?.label_en ?? "") || icon !== (initial?.icon ?? "i:box") || ports !== (initial?.ports ?? 0) || wifi !== !!initial?.wifi;
   const save = () => {
     if (!label.trim()) { setErr(t("ใส่ชื่อชนิดก่อน", "Enter a type name")); return; }
-    onSave({ key: initial?.key ?? `c-${Date.now().toString(36)}`, label: label.trim(), label_en: labelEn.trim() || undefined, icon: icon || "i:box", ...(ports > 0 ? { ports } : {}) });
+    onSave({ key: initial?.key ?? `c-${Date.now().toString(36)}`, label: label.trim(), label_en: labelEn.trim() || undefined, icon: icon || "i:box", ...(ports > 0 ? { ports } : {}), ...(wifi ? { wifi: true } : {}) });
   };
   return (
     <ERPModal open={open} onClose={onClose} title={initial ? t("แก้ชนิดอุปกรณ์", "Edit device type") : t("ชนิดอุปกรณ์ใหม่", "New device type")} size="sm" hasUnsavedChanges={dirty}
@@ -349,6 +417,9 @@ export function TypeModal({ open, initial, t, onClose, onSave, onDelete }: {
         <input className={inputCls} value={labelEn} onChange={(e) => setLabelEn(e.target.value)} />
         <label className={labelCls}>{t("จำนวนช่องแลนตั้งต้น (0 = ไม่นับ)", "Default LAN ports (0 = don't count)")}</label>
         <input type="number" min={0} max={96} className={inputCls} value={ports} onChange={(e) => setPorts(Math.max(0, Math.min(96, Number(e.target.value) || 0)))} />
+        <label className="mt-2 flex items-center gap-2 text-[13px] text-slate-700">
+          <input type="checkbox" checked={wifi} onChange={(e) => setWifi(e.target.checked)} /> <Icon value="i:wifi" size={14} /> {t("รองรับไวไฟ (ตั้งต้นของชนิดนี้)", "Wi-Fi capable (default for this type)")}
+        </label>
       </div>
     </ERPModal>
   );
@@ -398,16 +469,17 @@ export type BottomActions = {
   purge: (kind: "device" | "link" | "building" | "type" | "check", id: string) => void;
 };
 
-export function DeviceTable({ scene, t, building, selected, onPick }: { scene: NetScene; t: T; building: string | null; selected: NmSelection; onPick: (id: string) => void }) {
+export function DeviceTable({ scene, t, building, floor, selected, onPick }: { scene: NetScene; t: T; building: string | null; floor: string | null; selected: NmSelection; onPick: (id: string) => void }) {
   const byId = new Map(scene.devices.map((d) => [d.id, d]));
-  const rows = scene.devices.filter((d) => isLive(d) && (!building || d.building === building));
-  const links = liveLinks(scene);
+  const rows = scene.devices.filter((d) => isLive(d) && (!building || d.building === building) && (!building || !floor || d.floor === floor));
+  const links = liveLinks(scene).filter((l) => !isPowerLink(l));
   const bOf = (id: string) => scene.buildings.find((b) => b.id === id);
   const cols: MiniColumn<NetDevice>[] = [
     { key: "name", header: t("อุปกรณ์", "Device"), width: "1.6fr", cell: (d) => <span className="inline-flex items-center gap-1.5"><Icon value={typeOf(scene, d.type).icon} size={15} />{devName(t, d)}</span>, sortValue: (d) => devName(t, d), exportValue: (d) => devName(t, d) },
     { key: "type", header: t("ชนิด", "Type"), width: "1fr", cell: (d) => { const ty = typeOf(scene, d.type); return t(ty.label, ty.label_en || ty.label); }, sortValue: (d) => typeOf(scene, d.type).label },
     { key: "building", header: t("ตึก", "Building"), width: "1fr", cell: (d) => bName(t, bOf(d.building)), sortValue: (d) => bOf(d.building)?.name ?? "" },
-    { key: "floor", header: t("ชั้น", "Floor"), width: "4rem", cell: (d) => d.floor ?? "", sortValue: (d) => d.floor ?? "" },
+    { key: "floor", header: t("ชั้น", "Floor"), width: "5rem", cell: (d) => floorLabel(scene, d, t), sortValue: (d) => d.floor ?? "", exportValue: (d) => floorLabel(scene, d, t) },
+    { key: "wifi", header: t("ไวไฟ", "Wi-Fi"), width: "3.5rem", align: "center", cell: (d) => (supportsWifi(scene, d) ? <Icon value="i:wifi" size={14} /> : ""), sortValue: (d) => (supportsWifi(scene, d) ? 1 : 0), exportValue: (d) => (supportsWifi(scene, d) ? t("ได้", "Yes") : "") },
     { key: "mesh", header: t("เมช", "Mesh"), width: "4rem", cell: (d) => d.mesh ?? "", sortValue: (d) => d.mesh ?? "" },
     { key: "up", header: t("ต่อกับ", "Connected to"), width: "1.4fr", cell: (d) => links.filter((l) => l.to === d.id).map((l) => devName(t, byId.get(l.from))).join(", "), exportValue: (d) => links.filter((l) => l.to === d.id).map((l) => devName(t, byId.get(l.from))).join(", ") },
     { key: "ports", header: t("ช่อง", "Ports"), width: "4.5rem", align: "center", cell: (d) => (d.ports ? <span className={portsUsed(scene, d.id) >= d.ports ? "font-semibold text-red-600" : ""}>{portsUsed(scene, d.id)}/{d.ports}</span> : ""), sortValue: (d) => (d.ports ? portsUsed(scene, d.id) / d.ports : -1), exportValue: (d) => (d.ports ? `${portsUsed(scene, d.id)}/${d.ports}` : "") },
@@ -417,7 +489,7 @@ export function DeviceTable({ scene, t, building, selected, onPick }: { scene: N
   return (
     <MiniTable rows={rows} columns={cols} rowKey={(d) => d.id} dense resizable
       searchText={(d) => `${d.name} ${d.name_en ?? ""} ${d.note ?? ""} ${d.type}`}
-      groupBy={(d) => bName(t, bOf(d.building))} defaultGrouped={false}
+      groupBy={(d) => `${bName(t, bOf(d.building))}${floorLabel(scene, d, t) ? ` · ${floorLabel(scene, d, t)}` : ""}`} defaultGrouped
       onRowClick={(d) => onPick(d.id)} activeRow={(d) => selected?.kind === "device" && selected.id === d.id}
       exportOpts={{ filename: t("ผังอินเทอร์เน็ต-อุปกรณ์", "network-map-devices"), entityType: "network_map" }}
       maxHeightClass="max-h-[360px]" emptyText={t("ยังไม่มีอุปกรณ์", "No devices yet")} />

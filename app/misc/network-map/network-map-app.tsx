@@ -20,7 +20,7 @@ import { shortcutKey } from "@/lib/shortcut-key";
 import { isTypingTarget } from "@/lib/board-kit";
 import { ERP_ICONS } from "@/lib/erp-icons";
 import {
-  NET_ENTITY_ID, NET_ENTITY_TYPE, buildingAt, hasLink, isLive, meshSummary, netSceneChanges, networkMapPrintHtml, newNetId,
+  NET_ENTITY_ID, NET_ENTITY_TYPE, addFloorTop, arrangeIntoFloors, buildingAt, deviceSize, floorAt, hasLink, isLive, liveFloors, misplacedInFloors, moveFloor, removeFloor, resizeFloor, meshSummary, netSceneChanges, networkMapPrintHtml, newNetId,
   parseNetScene, pathToInternet, portAlerts, purgeDevice, restoreDevice, seedNetworkMap, trashDevice, typeOf, looksLikeSecret,
   type NetBuilding, type NetCheckItem, type NetDevice, type NetDeviceType, type NetLink, type NetScene,
 } from "@/lib/network-map";
@@ -54,6 +54,7 @@ export function NetworkMapApp() {
   const [histTick, setHistTick] = useState(0);
   const [selected, setSelected] = useState<NmSelection>(null);
   const [building, setBuilding] = useState<string | null>(null);
+  const [floor, setFloor] = useState<string | null>(null);
   const [focusKey, setFocusKey] = useState(0);
   const [tab, setTab] = useState<Tab>("table");
   const [anim, setAnim] = useUserPref<boolean>("network_map_anim", true, parseBool);
@@ -171,8 +172,9 @@ export function NetworkMapApp() {
     const pos = at ?? (b ? { x: b.x + 24 + Math.round(Math.random() * 40), y: b.y + 50 + Math.round(Math.random() * 40) } : { x: 40, y: 40 });
     const id = newNetId("d");
     const bid = buildingAt(s, pos.x + 10, pos.y + 10) ?? b?.id ?? "";
+    const fl = floorAt(s, bid, pos.y + 20);
     const d: NetDevice = {
-      id, name: ty.label, name_en: ty.label_en, type: ty.key, building: bid, x: pos.x, y: pos.y, status: "active",
+      id, name: ty.label, name_en: ty.label_en, type: ty.key, building: bid, x: pos.x, y: pos.y, status: "active", ...(fl ? { floor: fl } : {}),
       ...(ty.ports ? { ports: ty.ports } : {}), ...(["pc", "laptop", "printer", "camera", "tv"].includes(ty.key) ? { small: true } : {}),
     };
     update((sc) => ({ ...sc, devices: [...sc.devices, d] }));
@@ -211,6 +213,31 @@ export function NetworkMapApp() {
     patchLink: (id, patch, key) => update((sc) => ({ ...sc, links: sc.links.map((l) => (l.id === id ? { ...l, ...patch } : l)) }), key),
     patchBuilding: (id, patch, key) => update((sc) => ({ ...sc, buildings: sc.buildings.map((b) => (b.id === id ? { ...b, ...patch } : b)) }), key),
     deleteSelected, connect, select: setSelected,
+    setDeviceFloor: (id, fid) => update((sc) => {
+      const next = { ...sc, devices: sc.devices.map((d) => (d.id === id ? { ...d, floor: fid } : d)) };
+      const d = next.devices.find((x) => x.id === id);
+      if (!d || !misplacedInFloors(next, d.building).some((x) => x.id === id)) return next;
+      // ย้ายกล่องเข้าแถบชั้นใหม่ — เฉพาะตัวนี้ ตัวอื่นอยู่ที่เดิม
+      const moved = arrangeIntoFloors(next, d.building).devices.find((x) => x.id === id);
+      return moved ? { ...next, devices: next.devices.map((x) => (x.id === id ? { ...x, x: moved.x, y: moved.y } : x)) } : next;
+    }),
+    addFloor: (bid) => {
+      const b = sceneRef.current?.buildings.find((x) => x.id === bid);
+      const n = liveFloors(b).length + 1;
+      update((sc) => addFloorTop(sc, bid, { id: newNetId("f"), name: `ชั้น ${n}`, name_en: `Floor ${n}`, h: 160 }));
+    },
+    patchFloor: (bid, fid, patch, key) => update((sc) => ({ ...sc, buildings: sc.buildings.map((b) => (b.id === bid ? { ...b, floors: liveFloors(b).map((f) => (f.id === fid ? { ...f, ...patch } : f)) } : b)) }), key),
+    moveFloor: (bid, i, dir) => update((sc) => moveFloor(sc, bid, i, dir)),
+    removeFloor: (bid, fid) => {
+      update((sc) => removeFloor(sc, bid, fid));
+      toast.undo(t("ลบชั้นแล้ว", "Floor deleted"), undo);
+      if (floor === fid) setFloor(null);
+    },
+    arrangeFloors: (bid) => {
+      const n = sceneRef.current ? misplacedInFloors(sceneRef.current, bid).length : 0;
+      update((sc) => arrangeIntoFloors(sc, bid));
+      toast.undo(t(`จัดอุปกรณ์ ${n} ชิ้นเข้าชั้นแล้ว`, `Moved ${n} devices into their floors`), undo);
+    },
   };
 
   const setChecks = (fn: (c: NetCheckItem[]) => NetCheckItem[], key?: string) => update((sc) => ({ ...sc, checklist: fn(sc.checklist) }), key);
@@ -257,7 +284,7 @@ export function NetworkMapApp() {
     const live = s.buildings.filter(isLive);
     const right = live.reduce((m, b) => Math.max(m, b.x + b.w), 0);
     const id = newNetId("b"); const n = live.length + 1;
-    const b: NetBuilding = { id, name: `ตึก ${n}`, name_en: `Building ${n}`, x: right + 30, y: 0, w: 280, h: 640 };
+    const b: NetBuilding = { id, name: `ตึก ${n}`, name_en: `Building ${n}`, x: right + 30, y: 0, w: 280, h: 640, floors: [{ id: "1", name: "ชั้น 1", name_en: "Floor 1" }] };
     update((sc) => ({ ...sc, buildings: [...sc.buildings, b] }));
     setSelected({ kind: "building", id }); setFocusKey((k) => k + 1);
   };
@@ -277,7 +304,7 @@ export function NetworkMapApp() {
   }, [deleteSelected, editable, redo, selected, undo]);
 
   const path = useMemo(() => (scene && selected?.kind === "device" ? pathToInternet(scene, selected.id) : null), [scene, selected]);
-  const printHtml = useMemo(() => (scene ? networkMapPrintHtml(scene, { t, building, iconPaths }) : null), [scene, t, building]);
+  const printHtml = useMemo(() => (scene ? networkMapPrintHtml(scene, { t, building, floor: building ? floor : null, iconPaths }) : null), [scene, t, building, floor]);
   const openPrint = () => {
     if (!printHtml) return;
     const w = window.open("", "_blank");
@@ -291,6 +318,7 @@ export function NetworkMapApp() {
   const alerts = portAlerts(scene).filter((a) => a.level !== "near");
   const byId = new Map(scene.devices.map((d) => [d.id, d]));
   const live = scene.buildings.filter(isLive);
+  const selFloors = building ? liveFloors(scene.buildings.find((b) => b.id === building)) : [];
   const chip = (on: boolean) => `shrink-0 rounded-full border px-3 py-1 text-[12.5px] ${on ? "border-blue-300 bg-blue-50 text-blue-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`;
   const iconBtn = "inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-[12.5px] text-slate-700 hover:bg-slate-50 disabled:opacity-40";
 
@@ -337,10 +365,19 @@ export function NetworkMapApp() {
 
       {/* กรองตึก */}
       <div className="flex gap-1.5 overflow-x-auto pb-1">
-        <button type="button" className={chip(!building)} onClick={() => { setBuilding(null); setFocusKey((k) => k + 1); }}>{t("ทุกตึก", "All buildings")}</button>
+        <button type="button" className={chip(!building)} onClick={() => { setBuilding(null); setFloor(null); setFocusKey((k) => k + 1); }}>{t("ทุกตึก", "All buildings")}</button>
         {live.map((b) => (
-          <button key={b.id} type="button" className={chip(building === b.id)} onClick={() => { setBuilding(b.id); setFocusKey((k) => k + 1); }}>{t(b.name, b.name_en || b.name)}</button>
+          <button key={b.id} type="button" className={chip(building === b.id)} onClick={() => { setBuilding(b.id); setFloor(null); setFocusKey((k) => k + 1); }}>{t(b.name, b.name_en || b.name)}</button>
         ))}
+        {selFloors.length > 1 ? (
+          <>
+            <span className="mx-1 w-px shrink-0 self-stretch bg-slate-200" />
+            <button type="button" className={chip(!floor)} onClick={() => { setFloor(null); setFocusKey((k) => k + 1); }}>{t("ทุกชั้น", "All floors")}</button>
+            {selFloors.map((f) => (
+              <button key={f.id} type="button" className={chip(floor === f.id)} onClick={() => { setFloor(f.id); setFocusKey((k) => k + 1); }}>{t(f.name, f.name_en || f.name)}</button>
+            ))}
+          </>
+        ) : null}
       </div>
 
       <FullscreenStage fs={fs} className="">
@@ -357,18 +394,25 @@ export function NetworkMapApp() {
             {/* กลาง: ผัง */}
             <div className="relative order-1 lg:order-2">
               <MapCanvas
-                scene={scene} t={t} dark={dark} anim={anim} editable={editable} building={building} selected={selected} path={path}
+                scene={scene} t={t} dark={dark} anim={anim} editable={editable} building={building} floor={building ? floor : null} selected={selected} path={path}
                 height={fs.on ? "calc(100vh - 24px)" : "min(680px, 70vh)"} focusKey={focusKey}
                 onSelect={setSelected} onGestureStart={onGestureStart}
                 onMoveDevices={(moves) => commitGesture((sc) => {
                   const m = new Map(moves.map((x) => [x.id, x]));
-                  return { ...sc, devices: sc.devices.map((d) => { const mv = m.get(d.id); if (!mv) return d; const b = buildingAt(sc, mv.x + 10, mv.y + 10); return { ...d, x: mv.x, y: mv.y, ...(b ? { building: b } : {}) }; }) };
+                  return { ...sc, devices: sc.devices.map((d) => {
+                    const mv = m.get(d.id); if (!mv) return d;
+                    const { w, h } = deviceSize(d);
+                    const b = buildingAt(sc, mv.x + w / 2, mv.y + h / 2);
+                    const fl = b ? floorAt(sc, b, mv.y + h / 2) : null;   // ลากข้ามแถบชั้น = เปลี่ยนชั้นให้เอง
+                    return { ...d, x: mv.x, y: mv.y, ...(b ? { building: b } : {}), ...(fl ? { floor: fl } : {}) };
+                  }) };
                 })}
                 onMoveBuilding={(id, x, y, moves) => commitGesture((sc) => {
                   const m = new Map(moves.map((v) => [v.id, v]));
                   return { ...sc, buildings: sc.buildings.map((b) => (b.id === id ? { ...b, x, y } : b)), devices: sc.devices.map((d) => { const mv = m.get(d.id); return mv ? { ...d, x: mv.x, y: mv.y } : d; }) };
                 })}
                 onResizeBuilding={(id, box) => commitGesture((sc) => ({ ...sc, buildings: sc.buildings.map((b) => (b.id === id ? { ...b, x: Math.round(box.x), y: Math.round(box.y), w: Math.round(box.w), h: Math.round(box.h) } : b)) }))}
+                onResizeFloor={(bid, i, h) => commitGesture((sc) => resizeFloor(sc, bid, i, h))}
                 onConnect={connect}
                 onDropType={(k, x, y) => addDevice(k, { x, y })}
               />
@@ -398,7 +442,7 @@ export function NetworkMapApp() {
           ))}
         </div>
         <div className="p-3">
-          {tab === "table" ? <DeviceTable scene={scene} t={t} building={building} selected={selected} onPick={(id) => { setSelected({ kind: "device", id }); }} />
+          {tab === "table" ? <DeviceTable scene={scene} t={t} building={building} floor={building ? floor : null} selected={selected} onPick={(id) => { setSelected({ kind: "device", id }); }} />
             : tab === "kit" ? <Checklist scene={scene} t={t} editable={editable} a={ba} groups={[{ key: "device", title: t("อุปกรณ์", "Equipment") }, { key: "tool", title: t("เครื่องมือช่าง", "Tools") }, { key: "software", title: t("โปรแกรม", "Software") }]} />
               : tab === "setup" ? (
                 <div className="space-y-2">
