@@ -10,6 +10,7 @@ import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { auditChangeMeta, auditLinesDiff, writeAudit, type AuditChangeRecord } from "@/lib/audit";
 import type { QuoteLine } from "./route";
 import { docLockError } from "@/lib/doc-print-lock-server";
+import { fireFlowRules } from "@/lib/flow-steps-server";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 type RunResult = { status: number; body: Record<string, unknown> };
@@ -50,6 +51,12 @@ export async function runQuoteUpdate(rpc: QuoteRpc, admin: Admin, id: string, bo
     metadata: { actor: body.actor ?? null, quote_number: after?.header.quote_number ?? null, status: before?.header.status ?? null,
       ...(before && before.header.status !== "draft" ? { edited_after_send: true } : {}), ...meta },
   });
+  // กฎเส้นทางงาน: ลูกค้าตอบรับ (สถานะเปลี่ยนเป็น accepted) — ล้มเงียบ ไม่กระทบการบันทึก
+  if (after?.header.status === "accepted" && before?.header.status !== "accepted") {
+    const qn = String(after.header.quote_number ?? ""), cust = String(after.header.customer_name ?? "");
+    await fireFlowRules(admin, "quote_accepted", { title: `ลูกค้าตอบรับใบเสนอราคา ${qn}`, body: cust, link: `/quotations?open=${id}`,
+      data: { amount: Number(after.header.grand_total) || 0, customer: cust, doc_no: qn, source: { kind: "quote", id, no: qn } } });
+  }
   return J({ id: data, error: null });
 }
 

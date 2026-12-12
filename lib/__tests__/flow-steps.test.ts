@@ -6,6 +6,7 @@ import { AUTO_TRIGGERS, AUTO_ACTIONS } from "@/lib/flow-automation";
 import {
   FLOW_STEP_IDS, FLOW_STEP_JOURNEY, FLOW_STEP_SHORT, LIVE_TRIGGERS, LIVE_ACTIONS,
   cleanFlowSteps, flowStepPlays, liveSteps, ruleProblems, flowStepsDiff, emptyFlowSteps, condsPass, fillTaskTitle, FLOW_RULE_TEMPLATES,
+  FLOW_DOC_TYPES, docTypesFor, docCreateLink, cleanInbox, type FlowRule, type FlowCard,
 } from "@/lib/flow-steps";
 
 const read = (p: string) => readFileSync(resolve(process.cwd(), p), "utf8");
@@ -94,5 +95,52 @@ describe("เส้นทางงาน — อยู่ในแดชบอ�
     expect(s).toContain("FlowStepsPopup");
     expect(s).toContain('extras={[{ key: "flow"');
     expect(s).not.toMatch(/SECTION_IDS = \[[^\]]*"flow"/);
+  });
+});
+
+describe("รอบ 2 · สร้างเอกสาร (รอยืนยัน)", () => {
+  const base = { auto: { when: { key: "quote_accepted" }, acts: [{ key: "create_doc" }], status: "on" as const }, to: { users: [], emails: [] } };
+  it("ประเภทเอกสารผูกกับเหตุการณ์ที่มีใบต้นทาง", () => {
+    expect(docTypesFor("quote_accepted")).toEqual(["so"]);
+    expect(docTypesFor("so_created")).toEqual(["mo"]);
+    expect(docTypesFor("dn_shipped")).toEqual(["bn"]);
+    expect(docTypesFor("pr_submitted")).toEqual([]);
+    for (const k of Object.keys(FLOW_DOC_TYPES) as (keyof typeof FLOW_DOC_TYPES)[]) expect(LIVE_TRIGGERS).toHaveProperty(FLOW_DOC_TYPES[k].from);
+  });
+  it("ลิงก์สร้างจริงไปหน้าสร้างปกติที่หน้านั้นอ่านค่าได้", () => {
+    expect(docCreateLink("so", { kind: "quote", id: "q1", no: "QT-1" })).toBe("/sales/orders?new=1&from_quote=QT-1");
+    expect(docCreateLink("mo", { kind: "so", id: "s1", no: "SO-1" })).toBe("/sales/orders?open=s1");
+    expect(docCreateLink("bn", { kind: "dn", id: "d1", no: "DN-1", ids: ["a", "b"] })).toBe("/billing-notes?new=1&so=a%2Cb");
+    expect(read("app/sales/orders/page.tsx")).toContain('get("from_quote")');
+    expect(read("app/billing-notes/page.tsx")).toContain('get("so")');
+  });
+  it("ruleProblems: ต้องเลือกประเภท และต้องตรงกับเหตุการณ์", () => {
+    expect(ruleProblems(base).join()).toContain("ยังไม่ได้เลือกประเภท");
+    expect(ruleProblems({ ...base, doc: { type: "so" } })).toEqual([]);
+    expect(ruleProblems({ ...base, doc: { type: "bn" } }).length).toBe(1);
+  });
+  it("cleanFlowSteps เก็บ doc · ทิ้งประเภทแปลก", () => {
+    const r = (doc: unknown) => cleanFlowSteps({ rules: [{ id: "r_doc1", step: "qt", title: "x", ...base, doc }] }).rules[0] as FlowRule;
+    expect(r({ type: "so", assignee: { id: "u1", name: "เอ" } }).doc).toEqual({ type: "so", assignee: { id: "u1", name: "เอ" } });
+    expect(r({ type: "zzz" }).doc).toBeUndefined();
+  });
+  it("cleanInbox: ทิ้งการ์ดเสีย/ลิงก์นอกระบบ · การ์ดปิดเก่าเกิน 30 วันหาย · การ์ดเปิดอยู่ต่อ", () => {
+    const now = Date.parse("2026-12-12T00:00:00Z");
+    const card = (o: Partial<FlowCard>): FlowCard => ({ id: "c", rule_id: "r", rule: "x", step: "qt", type: "so", source: { kind: "quote", id: "q", no: "QT-1" }, title: "t", link: "/sales/orders", created_at: "2026-10-01T00:00:00Z", state: "open", ...o });
+    const out = cleanInbox({ cards: [card({ id: "a" }), card({ id: "b", link: "https://evil" }), card({ id: "c", state: "done", state_at: "2026-10-02T00:00:00Z" }), card({ id: "d", state: "dismissed", state_at: "2026-12-10T00:00:00Z" }), { junk: 1 }] }, now);
+    expect(out.cards.map((c) => c.id).sort()).toEqual(["a", "d"]);
+  });
+  it("แม่แบบกฎ 3 คู่ใหม่ผ่านตัวตรวจ", () => {
+    for (const id of ["qt_to_so", "so_to_mo", "dn_to_bn"]) {
+      const tp = FLOW_RULE_TEMPLATES.find((x) => x.id === id)!;
+      expect(ruleProblems({ ...tp.make(), to: { users: [], emails: [] } }), id).toEqual([]);
+    }
+  });
+  it("API การ์ด: มีด่านสิทธิ์ + audit · ป๊อปมีแท็บรอสร้าง · แดชบอร์ดใช้ตัวนับไฟล์เล็ก", () => {
+    const api = read("app/api/flow-map/steps/inbox/route.ts");
+    expect(api).toContain('guardApi(request, "products.view")');
+    expect(api).toContain("writeAuditFor");
+    expect(read("components/flow-map/steps/index.tsx")).toContain("<FlowInbox");
+    expect(read("app/master/production-home/page.tsx")).toContain("flow-map/steps/inbox-count");
   });
 });

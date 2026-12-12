@@ -14,7 +14,7 @@ import { apiFetch } from "@/lib/api";
 import { UserPicker, type UserPickerValue } from "@/components/pickers/master";
 import { AUTO_TRIGGERS, AUTO_ACTIONS, AUTO_STATUSES, AUTO_STATUS_META, autoTrigger, autoAction, type AutoStatus } from "@/lib/flow-automation";
 import { LINE_SLOTS } from "@/lib/line-registry";
-import { isLiveTrigger, LIVE_ACTIONS, ruleProblems, COND_FIELDS, COND_OPS, TRIGGER_FIELDS, FLOW_RULE_TEMPLATES, type FlowRule, type FlowStepsScene, type FlowCond, type CondField, type CondOp } from "@/lib/flow-steps";
+import { isLiveTrigger, LIVE_ACTIONS, ruleProblems, COND_FIELDS, COND_OPS, TRIGGER_FIELDS, FLOW_RULE_TEMPLATES, FLOW_DOC_TYPES, docTypesFor, type FlowRule, type FlowStepsScene, type FlowCond, type CondField, type CondOp } from "@/lib/flow-steps";
 import type { FlowStepsApi } from "./use-flow-steps";
 import type { FlowBasket } from "../request";
 
@@ -64,8 +64,8 @@ export function FlowStepRules({ step, stepLabel, api, basket }: { step: string; 
   return (
     <div className="space-y-2 text-[13px]">
       <div className="rounded-lg border border-violet-100 bg-violet-50/40 px-3 py-2 text-[12px] text-violet-800 leading-relaxed">
-        {t("กฎ = “เมื่อ…เกิดขึ้น ถ้า… ให้…” · ทำงานจริงตอนนี้: แจ้ง (กระดิ่ง ERP · LINE กลุ่ม · อีเมล) + สร้างงาน · เหตุการณ์ ส่งใบขอซื้อ · สร้างใบสั่งซื้อ · รับของเข้า — อย่างอื่นทยอยเปิดรอบถัดไป",
-          "Rule = “when… if… do…” · Live now: notify (ERP bell · LINE group · email) + create task · on PR submitted · PO created · goods received — more coming next rounds")}
+        {t("กฎ = “เมื่อ…เกิดขึ้น ถ้า… ให้…” · ทำงานจริงตอนนี้: แจ้ง (กระดิ่ง ERP · LINE กลุ่ม · อีเมล) · สร้างงาน · สร้างเอกสาร (รอยืนยัน) · เหตุการณ์ ส่งใบขอซื้อ · สร้างใบสั่งซื้อ · รับของเข้า · ลูกค้าตอบรับ · ใบสั่งขายใหม่ · เปิดใบสั่งผลิต · ออกใบส่งของ — อย่างอื่นทยอยเปิดรอบถัดไป",
+          "Rule = “when… if… do…” · Live now: notify (ERP bell · LINE group · email) · create task · create document (to confirm) · on PR submitted · PO created · goods received · quote accepted · new sales order · production order opened · delivery note issued — more coming next rounds")}
       </div>
       {list.length === 0 && <div className="py-4 text-center text-slate-500">{t("ขั้นนี้ยังไม่มีกฎอัตโนมัติ", "No automation rules for this step yet")}</div>}
       {list.map((r) => {
@@ -145,7 +145,7 @@ export function FlowStepRules({ step, stepLabel, api, basket }: { step: string; 
 
 function DryBox({ r, onClose }: { r: DryResult; onClose: () => void }) {
   const t = useT();
-  const ch: Record<string, string> = { notify_app: t("กระดิ่ง ERP", "ERP bell"), notify_line: "LINE", send_email: t("อีเมล", "Email"), create_task: t("สร้างงาน", "Create task") };
+  const ch: Record<string, string> = { notify_app: t("กระดิ่ง ERP", "ERP bell"), notify_line: "LINE", send_email: t("อีเมล", "Email"), create_task: t("สร้างงาน", "Create task"), create_doc: t("สร้างเอกสาร (รอยืนยัน)", "Create document (to confirm)") };
   return (
     <div className="mt-2 rounded-lg border border-sky-200 bg-sky-50/50 p-2.5 text-[12px]">
       <div className="flex items-center gap-2">
@@ -233,6 +233,30 @@ function RuleEditor({ initial, onCancel, onSave, saving, onTry, dry, busy }: {
           </div>
         </div>
       )}
+      {acts.has("create_doc") && (() => {
+        const types = docTypesFor(r.auto.when?.key);
+        return (
+          <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-2.5 space-y-2">
+            <div className="text-[12px] font-medium text-slate-700 flex items-center gap-1"><Icon value="i:file-plus" size={14} />{t("ตั้งค่า “สร้างเอกสาร (รอยืนยัน)”", "Create document settings")}</div>
+            {types.length === 0 ? (
+              <div className="text-[12px] text-amber-800">{t("เลือก “เมื่อ” เป็น ลูกค้าตอบรับ · ได้ใบสั่งขายใหม่ · หรือ ออกใบส่งของ ก่อน — เอกสารต้องมีใบต้นทางให้ดึงค่า", "Pick a trigger first: quote accepted · new sales order · or delivery note — the document needs a source to copy from")}</div>
+            ) : (<>
+              <label className="block"><span className={lbl}>{t("ประเภทเอกสาร", "Document type")}</span>
+                <select className={inp} value={r.doc?.type && types.includes(r.doc.type) ? r.doc.type : ""} onChange={(e) => { const v = e.target.value as keyof typeof FLOW_DOC_TYPES; setR({ ...r, doc: v ? { type: v, ...(r.doc?.assignee ? { assignee: r.doc.assignee } : {}) } : undefined }); }}>
+                  <option value="">{t("— เลือก —", "— pick —")}</option>
+                  {types.map((k) => <option key={k} value={k}>{t(FLOW_DOC_TYPES[k].th, FLOW_DOC_TYPES[k].en)}</option>)}
+                </select></label>
+              <div><span className={lbl}>{t("ใครกดยืนยัน (ทิ้งการ์ดได้ด้วย)", "Who confirms (can also dismiss)")}</span>
+                {r.doc?.assignee ? (
+                  <span className="inline-flex items-center gap-1 h-9 pl-2.5 pr-1 rounded-lg bg-slate-100 text-[12.5px]">{r.doc.assignee.name}
+                    <button type="button" aria-label={t("เอาออก", "Remove")} onClick={() => setR({ ...r, doc: { type: r.doc!.type } })} className="h-6 w-6 inline-flex items-center justify-center rounded hover:bg-slate-200"><Icon value="i:x" size={11} /></button></span>
+                ) : <UserPicker value={null} placeholder={t("ไม่ระบุ (ใครก็กดได้)", "Anyone")} onChange={(u: UserPickerValue | null) => { if (u?.id && r.doc?.type) setR({ ...r, doc: { type: r.doc.type, assignee: { id: u.id, name: u.name } } }); }} />}
+              </div>
+              <div className="text-[11.5px] text-slate-500">{t("ระบบไม่สร้างเอกสารเอง — ขึ้นการ์ดในแท็บ “รอสร้าง” · กด “สร้างจริง” = เปิดหน้าสร้างที่กรอกค่าจากใบต้นทางไว้แล้ว ตรวจแล้วบันทึกเอง", "Nothing is created automatically — a card appears in the “To create” tab · “Create” opens the normal form pre-filled from the source, you check and save")}</div>
+            </>)}
+          </div>
+        );
+      })()}
       {(acts.has("notify_app") || acts.has("send_email")) && (
         <div>
           <span className={lbl}>{t("คนรับ (กระดิ่ง ERP + อีเมลของคนนั้น)", "Recipients (ERP bell + their email)")}</span>

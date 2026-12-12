@@ -171,5 +171,10 @@
   - "ถ้า" เช็กจริง (`conds` + `condsPass`) จากค่าที่จุดเกิดเหตุส่งมา `ev.data` (count · amount · supplier · doc_no — ดู `TRIGGER_FIELDS`)
   - ประวัติการทำงาน + ย้อนกลับ: `/api/flow-map/steps/runs` (ย้อน = ปิดงานที่กฎสร้าง is_active=false · การแจ้งดึงกลับไม่ได้ · audit `flow_rule.undo`)
   - กฎสำเร็จรูป `FLOW_RULE_TEMPLATES` · กล่อง "อยากให้ทำอย่างอื่น" → ตะกร้าคำขอเดิม (สร้าง prompt ส่ง Claude Code)
-- แผนรอบถัดไป: 2 สร้างเอกสารร่าง (เลือกประเภท) · 3 เหตุการณ์ทุกขั้น + ตามเวลา · 4 เปลี่ยนสถานะ / Drive / มอบหมาย / Discord / ใบปรับสต็อกร่าง
+- รอบ 2 (2026-12-12 · เจ้าของเลือกแนวทาง A): "สร้างเอกสาร (รอยืนยัน)" — กฎ**ไม่สร้างเอกสารเอง** สร้าง "การ์ดรอสร้าง" แทน
+  - การ์ดเก็บใน `erp_canvas_sketches` (flow_map_canvas/steps_inbox · เขียนแบบเช็กเวอร์ชัน) ผ่าน `/api/flow-map/steps/inbox` (GET ?count=1 = เลขบนปุ่มเมนูลัด · PATCH done/dismissed/open · audit `flow_card.*`) · ป๊อปแท็บ "รอสร้าง"
+  - 3 คู่ (`FLOW_DOC_TYPES`): ลูกค้าตอบรับ → ใบสั่งขาย (`/sales/orders?new=1&from_quote=`) · ใบสั่งขายใหม่ → ใบสั่งผลิต (เปิดใบสั่งขายนั้น กดเปิดใบสั่งผลิต · ไม่ขึ้นการ์ดถ้าเปิดไปแล้ว) · ออกใบส่งของ → ใบวางบิล (`/billing-notes?new=1&so=`)
+  - เหตุการณ์ใหม่: quote_accepted (`app/api/quotations/run.ts`) · so_created · mo_opened (`so-orders` + `mo`) · dn_shipped (`delivery-notes`) · ใบต้นทางส่งใน `ev.data.source`
+  - ย้อนกลับกฎ = ทิ้งการ์ดที่ยังเปิด · ใบต้นทางเดียวกัน+ประเภทเดียวกันไม่ขึ้นการ์ดซ้ำ · การ์ดปิดแล้วเก็บ 30 วัน
+- แผนรอบถัดไป: 3 เหตุการณ์ทุกขั้น + ตามเวลา · 4 เปลี่ยนสถานะ / Drive / มอบหมาย / Discord / ใบปรับสต็อกร่าง
 - เพิ่มตัวกระตุ้น: ใส่ใน `LIVE_TRIGGERS` + `TRIGGER_FIELDS` + เรียก `fireFlowRules(admin, key, { title, body, link, data })` ในไฟล์นั้น (เทสต์ `lib/__tests__/flow-steps.test.ts` เช็กให้)

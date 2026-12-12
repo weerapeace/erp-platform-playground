@@ -16,6 +16,7 @@ import { checkQuotePull, syncQuoteConversions } from "@/lib/quote-convert";
 import { checkLineSkus, computeTotals, lineQuoteIds, lineRow, nextOrderNo, writeBackQuoteLineSkus, resolveLineGroups, type SoOrderHeaderInput, type SoOrderLineInput, type SoOrderRow } from "./shared";
 import { openMoForOrder } from "./open-mo";
 import { loadLineShipState } from "./ship-lines";
+import { fireFlowRules } from "@/lib/flow-steps-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -150,6 +151,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   await writeAudit(admin, { action: "create", entityType: "so_order", entityId: orderId,
     actorId: user?.id ?? null, actorName: user?.email ?? null,
     metadata: { order_no: orderNo, lines: rows.length, grand_total: totals.grand_total, opened, new_groups: groups.created, ...(quoteSkuWritten ? { quote_sku_written: quoteSkuWritten } : {}), ...(quotes.converted.length ? { quotes: quotes.converted } : {}) } });
+
+  // กฎเส้นทางงาน — ล้มเงียบ · เปิดใบสั่งผลิตไปแล้ว = ไม่ส่งใบต้นทาง (ไม่สร้างการ์ด "ใบสั่งผลิต รอยืนยัน" ซ้ำ)
+  const custName = String(header.customer_name ?? "");
+  const moDone = !!opened && (opened.created > 0 || opened.linked > 0);
+  await fireFlowRules(admin, "so_created", { title: `ใบสั่งขายใหม่ ${orderNo}`, body: `${custName} · ${rows.length} รายการ`, link: `/sales/orders?open=${orderId}`,
+    data: { count: rows.length, amount: Number(totals.grand_total) || 0, customer: custName, doc_no: orderNo, ...(moDone ? {} : { source: { kind: "so", id: orderId, no: orderNo } }) } });
+  if (opened && opened.created > 0) await fireFlowRules(admin, "mo_opened", { title: `เปิดใบสั่งผลิต ${opened.created} ใบ จาก ${orderNo}`, body: custName, link: `/sales/orders?open=${orderId}`, data: { count: opened.created, doc_no: orderNo } });
 
   return NextResponse.json({ id: orderId, order_no: orderNo, opened, new_groups: groups.created, error: null });
 }

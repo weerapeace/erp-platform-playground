@@ -46,18 +46,23 @@ export const LIVE_TRIGGERS: Record<string, { files: string[]; step: string }> = 
   pr_submitted:   { files: ["app/api/purchasing/create-pr/route.ts"], step: "pr" },
   po_created:     { files: ["app/api/purchasing/create-po/route.ts"], step: "pr" },
   goods_received: { files: ["app/api/purchasing/receive/route.ts"],   step: "gr" },
+  quote_accepted: { files: ["app/api/quotations/run.ts"],              step: "qt" },
+  so_created:     { files: ["app/api/so-orders/route.ts"],             step: "so" },
+  mo_opened:      { files: ["app/api/mo/route.ts", "app/api/so-orders/route.ts"], step: "mo" },
+  dn_shipped:     { files: ["app/api/delivery-notes/route.ts"],        step: "dn" },
 };
 export type LiveTrigger = keyof typeof LIVE_TRIGGERS;
 export const isLiveTrigger = (k: unknown): k is LiveTrigger => typeof k === "string" && k in LIVE_TRIGGERS;
 /** การกระทำที่ทำได้จริงรอบนี้ (แจ้งเท่านั้น) — สร้าง/เปลี่ยนเอกสาร = "รอบถัดไป" */
-export const LIVE_ACTIONS = new Set(["notify_app", "notify_line", "send_email", "create_task"]);
+export const LIVE_ACTIONS = new Set(["notify_app", "notify_line", "send_email", "create_task", "create_doc"]);
 
 // ── ช่อง "ถ้า" ที่ระบบเช็กจริง (รอบ 1 · 2026-12-11) — ค่าจากเหตุการณ์ (ev.data) ──
-export type CondField = "count" | "amount" | "supplier" | "doc_no";
+export type CondField = "count" | "amount" | "supplier" | "customer" | "doc_no";
 export const COND_FIELDS: Record<CondField, { th: string; en: string; kind: "num" | "text" }> = {
   count:    { th: "จำนวนรายการ/ใบ", en: "Count",       kind: "num" },
   amount:   { th: "ยอดรวม",        en: "Total amount", kind: "num" },
   supplier: { th: "ร้าน / ผู้ขาย",  en: "Supplier",     kind: "text" },
+  customer: { th: "ลูกค้า",         en: "Customer",     kind: "text" },
   doc_no:   { th: "เลขเอกสาร",      en: "Document no.", kind: "text" },
 };
 /** เหตุการณ์ไหนมีค่าอะไรให้เช็ก */
@@ -65,6 +70,10 @@ export const TRIGGER_FIELDS: Record<string, CondField[]> = {
   pr_submitted: ["count", "doc_no"],
   po_created: ["count", "amount", "supplier", "doc_no"],
   goods_received: ["count", "supplier", "doc_no"],
+  quote_accepted: ["amount", "customer", "doc_no"],
+  so_created: ["count", "amount", "customer", "doc_no"],
+  mo_opened: ["count", "doc_no"],
+  dn_shipped: ["count", "customer", "doc_no"],
 };
 export type CondOp = "gt" | "lt" | "eq" | "contains";
 export const COND_OPS: Record<CondOp, { th: string; en: string; kinds: ("num" | "text")[] }> = {
@@ -74,7 +83,47 @@ export const COND_OPS: Record<CondOp, { th: string; en: string; kinds: ("num" | 
   contains: { th: "มีคำว่า", en: "contains", kinds: ["text"] },
 };
 export type FlowCond = { field: CondField; op: CondOp; value: string };
-export type FlowEventData = Partial<{ count: number; amount: number; supplier: string; doc_no: string }>;
+/** เอกสารต้นทางของเหตุการณ์ (ใช้กับ "สร้างเอกสาร (รอยืนยัน)") */
+export type FlowSourceKind = "quote" | "so" | "mo" | "dn" | "pr" | "po" | "gr";
+export type FlowEventSource = { kind: FlowSourceKind; id: string; no: string; ids?: string[] };
+export type FlowEventData = Partial<{ count: number; amount: number; supplier: string; customer: string; doc_no: string; source: FlowEventSource }>;
+
+// ── "สร้างเอกสาร (รอยืนยัน)" (รอบ 2 · เจ้าของเลือกแนวทาง A 2026-12-12) ──
+//   กฎไม่สร้างเอกสารเอง → สร้าง "การ์ดรอสร้าง" (ป๊อปเส้นทางงาน แท็บรอสร้าง) · คนกด "สร้างจริง" = เปิดหน้าสร้างปกติที่กรอกค่าจากใบต้นทางไว้แล้ว → ตรวจ แล้วบันทึกเอง
+export type FlowDocType = "so" | "mo" | "bn";
+export const FLOW_DOC_TYPES: Record<FlowDocType, { th: string; en: string; from: string; fromKind: FlowSourceKind }> = {
+  so: { th: "ใบสั่งขาย", en: "Sales order", from: "quote_accepted", fromKind: "quote" },
+  mo: { th: "ใบสั่งผลิต", en: "Production order", from: "so_created", fromKind: "so" },
+  bn: { th: "ใบวางบิล", en: "Billing note", from: "dn_shipped", fromKind: "dn" },
+};
+/** ประเภทเอกสารที่เหตุการณ์นี้สร้างได้ (ต้องมีใบต้นทางให้ดึง) */
+export const docTypesFor = (trigger?: string): FlowDocType[] => (Object.keys(FLOW_DOC_TYPES) as FlowDocType[]).filter((k) => FLOW_DOC_TYPES[k].from === trigger);
+/** ลิงก์ "สร้างจริง": หน้าสร้างปกติ + ค่าจากใบต้นทาง */
+export function docCreateLink(type: FlowDocType, src: FlowEventSource): string {
+  if (type === "so") return `/sales/orders?new=1&from_quote=${encodeURIComponent(src.no)}`;
+  if (type === "mo") return `/sales/orders?open=${encodeURIComponent(src.id)}`;
+  return `/billing-notes?new=1&so=${encodeURIComponent((src.ids ?? []).join(","))}`;
+}
+export type FlowDocSpec = { type: FlowDocType; assignee?: FlowPerson };
+export type FlowCardState = "open" | "done" | "dismissed";
+export type FlowCard = {
+  id: string; rule_id: string; rule: string; step: string; type: FlowDocType;
+  source: FlowEventSource; title: string; link: string; assignee?: FlowPerson;
+  created_at: string; state: FlowCardState; state_at?: string; state_by?: string;
+};
+export type FlowInbox = { kind: "flow_inbox"; v: 1; cards: FlowCard[] };
+export const INBOX_ENTITY_ID = "steps_inbox";
+const CARD_KEEP_DAYS = 30;
+/** การ์ดที่เก็บ: เปิดอยู่ทั้งหมด (สูงสุด 300) + ที่ปิดแล้วไม่เกิน 30 วัน */
+export function cleanInbox(raw: unknown, now = Date.now()): FlowInbox {
+  const o = (raw ?? {}) as Record<string, unknown>;
+  const cards = (Array.isArray(o.cards) ? o.cards : []).filter((c): c is FlowCard => {
+    const x = c as FlowCard;
+    return !!x && typeof x.id === "string" && typeof x.link === "string" && x.link.startsWith("/") && !!x.source?.no && x.type in FLOW_DOC_TYPES && ["open", "done", "dismissed"].includes(x.state);
+  }).filter((c) => c.state === "open" || now - Date.parse(c.state_at ?? c.created_at) < CARD_KEEP_DAYS * 86400_000);
+  const open = cards.filter((c) => c.state === "open").slice(-300);
+  return { kind: "flow_inbox", v: 1, cards: [...cards.filter((c) => c.state !== "open"), ...open] };
+}
 
 /** เงื่อนไขผ่านไหม · ไม่มีเงื่อนไข = ผ่าน · ค่าที่เหตุการณ์ไม่มี = ไม่ผ่าน */
 export function condsPass(conds: FlowCond[] | undefined, join: "and" | "or" | undefined, data: FlowEventData | undefined): boolean {
@@ -102,8 +151,11 @@ export function fillTaskTitle(tpl: string, ev: { title: string; data?: FlowEvent
 }
 
 // ── กฎสำเร็จรูป (เริ่มจากตัวอย่าง แล้วแก้ต่อ) ──
-export type FlowRuleTemplate = { id: string; step: string; th: string; en: string; make: () => Pick<FlowRule, "title" | "auto" | "conds" | "join" | "task"> };
+export type FlowRuleTemplate = { id: string; step: string; th: string; en: string; make: () => Pick<FlowRule, "title" | "auto" | "conds" | "join" | "task" | "doc"> };
 export const FLOW_RULE_TEMPLATES: FlowRuleTemplate[] = [
+  { id: "qt_to_so", step: "qt", th: "ลูกค้าตอบรับ → ใบสั่งขาย (รอยืนยัน)", en: "Quote accepted → sales order (to confirm)", make: () => ({ title: "ลูกค้าตอบรับ — เตรียมเปิดใบสั่งขาย", auto: { when: { key: "quote_accepted" }, acts: [{ key: "create_doc" }], status: "plan" }, doc: { type: "so" } }) },
+  { id: "so_to_mo", step: "so", th: "ได้ใบสั่งขาย → ใบสั่งผลิต (รอยืนยัน)", en: "New sales order → production order (to confirm)", make: () => ({ title: "ใบสั่งขายใหม่ — เตรียมเปิดใบสั่งผลิต", auto: { when: { key: "so_created" }, acts: [{ key: "create_doc" }], status: "plan" }, doc: { type: "mo" } }) },
+  { id: "dn_to_bn", step: "dn", th: "ออกใบส่งของ → ใบวางบิล (รอยืนยัน)", en: "Delivery note → billing note (to confirm)", make: () => ({ title: "ส่งของแล้ว — เตรียมวางบิล", auto: { when: { key: "dn_shipped" }, acts: [{ key: "create_doc" }], status: "plan" }, doc: { type: "bn" } }) },
   { id: "pr_notify", step: "pr", th: "ส่งใบขอซื้อ → แจ้งในระบบ", en: "PR submitted → notify", make: () => ({ title: "มีใบขอซื้อใหม่ — แจ้งฝ่ายจัดซื้อ", auto: { when: { key: "pr_submitted" }, acts: [{ key: "notify_app" }], status: "plan" } }) },
   { id: "po_big", step: "pr", th: "ใบสั่งซื้อยอดเกิน 10,000 → แจ้ง", en: "PO over 10,000 → notify", make: () => ({ title: "ใบสั่งซื้อยอดสูง — แจ้งหัวหน้า", auto: { when: { key: "po_created" }, acts: [{ key: "notify_app" }], status: "plan" }, conds: [{ field: "amount", op: "gt", value: "10000" }] }) },
   { id: "gr_task", step: "gr", th: "รับของเข้า → สร้างงานตรวจของ", en: "Goods received → inspection task", make: () => ({ title: "รับของแล้ว — สร้างงานตรวจของ", auto: { when: { key: "goods_received" }, acts: [{ key: "create_task" }, { key: "notify_app" }], status: "plan" }, task: { title: "ตรวจของที่รับเข้า {เลขใบ} ({ร้าน})", due_days: 1 } }) },
@@ -119,6 +171,7 @@ export type FlowRule = {
   conds?: FlowCond[];         // "ถ้า" ที่ระบบเช็กจริง (auto.cond = โน้ตข้อความเดิม)
   join?: "and" | "or";
   task?: FlowTaskSpec;        // ตั้งค่าของ "สร้างงาน"
+  doc?: FlowDocSpec;          // ตั้งค่าของ "สร้างเอกสาร (รอยืนยัน)"
   to: { users: FlowPerson[]; line?: string; emails: string[] };
   deleted_at?: string;        // ลบแบบเก็บไว้ก่อน (กู้คืนได้ 30 วัน)
   updated_at?: string;
@@ -161,11 +214,13 @@ export function cleanFlowSteps(raw: unknown, now = Date.now()): FlowStepsScene {
     }).filter((c): c is FlowCond => !!c).slice(0, 5);
     const tk = (r.task ?? null) as Record<string, unknown> | null;
     const tTitle = tk ? str(tk.title, 200) : undefined, tWho = tk ? person(tk.assignee) : null;
+    const dk = (r.doc ?? null) as Record<string, unknown> | null, dWho = dk ? person(dk.assignee) : null;
+    const doc: FlowDocSpec | undefined = dk && typeof dk.type === "string" && dk.type in FLOW_DOC_TYPES ? { type: dk.type as FlowDocType, ...(dWho ? { assignee: dWho } : {}) } : undefined;
     const task: FlowTaskSpec | undefined = tTitle ? { title: tTitle, due_days: Math.max(0, Math.min(60, Math.round(Number(tk!.due_days) || 0))), ...(tWho ? { assignee: tWho } : {}) } : undefined;
     return {
       id, step, title: str(r.title, 120) ?? "กฎใหม่", ...(title_en ? { title_en } : {}),
       auto: cleanAuto(r.auto), to: { users, emails, ...(line ? { line } : {}) },
-      ...(conds.length ? { conds, join: r.join === "or" ? "or" as const : "and" as const } : {}), ...(task ? { task } : {}),
+      ...(conds.length ? { conds, join: r.join === "or" ? "or" as const : "and" as const } : {}), ...(task ? { task } : {}), ...(doc ? { doc } : {}),
       ...(deleted_at ? { deleted_at } : {}), ...(updated_at ? { updated_at } : {}),
     };
   }).filter((r): r is FlowRule => !!r && fresh(r.deleted_at)).slice(0, FLOW_STEP_LIMITS.rules);
@@ -177,7 +232,7 @@ export const liveSteps = (scene: FlowStepsScene): Set<string> =>
   new Set(scene.rules.filter((r) => !r.deleted_at && r.auto.status === "live").map((r) => r.step));
 
 /** กฎใช้งานจริงได้ไหม — คืนเหตุผลที่ยังไม่ทำงาน (ภาษาคน) · [] = พร้อม */
-export function ruleProblems(r: Pick<FlowRule, "auto" | "to"> & Partial<Pick<FlowRule, "task">>, t: (th: string, en: string) => string = (th) => th): string[] {
+export function ruleProblems(r: Pick<FlowRule, "auto" | "to"> & Partial<Pick<FlowRule, "task" | "doc">>, t: (th: string, en: string) => string = (th) => th): string[] {
   const out: string[] = [];
   if (!r.auto.when?.key) out.push(t("ยังไม่ได้เลือก “เมื่อ”", "No trigger picked"));
   else if (!isLiveTrigger(r.auto.when.key)) out.push(t("เหตุการณ์นี้ยังไม่ต่อเข้าระบบ (รอบถัดไป)", "This trigger is not connected yet (next round)"));
@@ -185,6 +240,10 @@ export function ruleProblems(r: Pick<FlowRule, "auto" | "to"> & Partial<Pick<Flo
   if (!live.length) out.push(t("ยังไม่มีการกระทำที่ทำงานได้", "No working action picked"));
   if (live.some((a) => a.key === "notify_app") && !r.to.users.length) out.push(t("แจ้งในระบบ: ยังไม่ได้เลือกคนรับ", "In-app: no recipients"));
   if (live.some((a) => a.key === "notify_line") && !r.to.line) out.push(t("แจ้ง LINE: ยังไม่ได้เลือกกลุ่ม", "LINE: no group picked"));
+  if (live.some((a) => a.key === "create_doc")) {
+    if (!r.doc?.type) out.push(t("สร้างเอกสาร: ยังไม่ได้เลือกประเภท", "Create document: no type picked"));
+    else if (!docTypesFor(r.auto.when?.key).includes(r.doc.type)) out.push(t(`สร้าง${FLOW_DOC_TYPES[r.doc.type].th}ได้เมื่อ “${FLOW_DOC_TYPES[r.doc.type].from === "quote_accepted" ? "ใบเสนอราคา: ลูกค้าตอบรับ" : FLOW_DOC_TYPES[r.doc.type].from === "so_created" ? "ได้ใบสั่งขายใหม่" : "ออกใบส่งของ"}” เท่านั้น`, "This document type needs a matching trigger"));
+  }
   if (live.some((a) => a.key === "create_task") && !r.task?.title) out.push(t("สร้างงาน: ยังไม่ได้ตั้งชื่องาน", "Create task: no title"));
   if (live.some((a) => a.key === "send_email") && !r.to.emails.length && !r.to.users.some((u) => u.email)) out.push(t("ส่งอีเมล: ยังไม่มีอีเมลคนรับ", "Email: no address"));
   return out;

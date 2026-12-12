@@ -44,6 +44,7 @@ import { PRODUCTION_SHORTCUTS } from "@/lib/shortcut-scopes";
 import { apiFetch } from "@/lib/api";
 import { soLinkError } from "@/lib/mo-so-rule";
 import { pileLabel, type MatchPile, type MatchRow } from "@/lib/mo-so-match";
+import { useFlowInboxCount } from "@/components/flow-map/steps/inbox-count";
 
 type Resp = { rows: MatchRow[]; counts: Record<MatchPile, number> | null; can_act: boolean; error: string | null };
 type Undo = { links: unknown[]; created_so_id: string | null };
@@ -110,6 +111,9 @@ export default function ProductionHomePage() {
   const [badges, setBadges] = useState<Record<string, number>>({});
   // ป๊อป "เส้นทางงาน" (ปุ่มในเมนูลัด · components/flow-map/steps)
   const [flowOpen, setFlowOpen] = useState(false);
+  const inboxLoaded = useFlowInboxCount();
+  const [inboxCount, setInboxCount] = useState<number | null>(null);
+  const flowBadge = inboxCount ?? inboxLoaded;
   // ลิ้นชักใบสั่งขาย + การ์ดใบสั่งขายค้าง
   const [soId, setSoId] = useState<string | null>(null);
   const [pendingRaw, setPendingRaw] = useState<PendingSo[] | null>(null);
@@ -477,7 +481,7 @@ export default function ProductionHomePage() {
         { id: "shortcuts", title: t("เมนูลัด", "Shortcuts"), icon: "i:layout-grid", bare: false,
           summary: badgeTotal > 0 ? t(`งานรอ ${badgeTotal.toLocaleString("th-TH")}`, `${badgeTotal.toLocaleString()} waiting`) : null,
           children: <ShortcutBar scope="production" appKey="production" defaults={SHORTCUT_DEFAULTS} badges={badges}
-            extras={[{ key: "flow", label: "เส้นทางงาน", label_en: "Work flow", icon: "i:route", onClick: () => setFlowOpen(true) }]} /> },
+            extras={[{ key: "flow", label: "เส้นทางงาน", label_en: "Work flow", icon: "i:route", onClick: () => setFlowOpen(true), ...(flowBadge ? { badge: flowBadge } : {}) }]} /> },
         // ปฏิทินงานผลิต — พับ = แถบสัปดาห์นี้ (เดิมพับในตัวเอง รวมเข้าระบบเดียวแล้ว)
         { id: "cal", title: t("ปฏิทินงานผลิต", "Production calendar"), icon: "i:calendar", keepWhenCollapsed: true,
           summary: calSum ? t(`สัปดาห์นี้ ${calSum.week.toLocaleString("th-TH")} งาน · ยังไม่มีวัน ${calSum.undated.toLocaleString("th-TH")}`, `This week ${calSum.week} · no date ${calSum.undated}`) : null,
@@ -547,7 +551,7 @@ export default function ProductionHomePage() {
           )}
           </> },
       ]} />
-      {flowOpen && <FlowStepsPopup onClose={() => setFlowOpen(false)} />}
+      {flowOpen && <FlowStepsPopup inboxCount={flowBadge} onInboxCount={setInboxCount} onClose={() => setFlowOpen(false)} />}
 
 
       {/* ผูกใบสั่งขาย (1 ใบ หรือหลายใบเข้าใบเดียวกัน) */}

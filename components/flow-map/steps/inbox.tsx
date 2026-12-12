@@ -1,0 +1,104 @@
+"use client";
+/**
+ * 📥 แท็บ "รอสร้าง" ของป๊อปเส้นทางงาน — การ์ดจากกฎ "สร้างเอกสาร (รอยืนยัน)" (รอบ 2 · 2026-12-12)
+ *   สร้างจริง ↗ = เปิดหน้าสร้างปกติที่กรอกค่าจากใบต้นทางไว้ (แท็บใหม่) → บันทึกแล้วกด "เสร็จแล้ว"
+ *   ไม่สร้าง = ทิ้งการ์ด (ย้อนกลับได้จากแจ้งผล + กู้คืนในรายการล่าสุด) · ทุกการกดลง audit log ฝั่ง API
+ *   ใช้ของกลาง: useT · Icon · useToast · apiFetch
+ */
+import { useCallback, useEffect, useState } from "react";
+export { useFlowInboxCount } from "./inbox-count";
+import { useT } from "@/components/i18n";
+import { Icon } from "@/components/icon";
+import { useToast } from "@/components/toast";
+import { apiFetch } from "@/lib/api";
+import { tr } from "@/lib/lang";
+import { FLOW_DOC_TYPES, type FlowCard, type FlowCardState } from "@/lib/flow-steps";
+
+const when = (iso?: string) => (iso ? new Date(iso).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
+
+export function FlowInbox({ onCount }: { onCount?: (n: number) => void }) {
+  const t = useT();
+  const toast = useToast();
+  const [open, setOpen] = useState<FlowCard[] | null>(null);
+  const [recent, setRecent] = useState<FlowCard[]>([]);
+  const [err, setErr] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [opened, setOpened] = useState<Set<string>>(new Set());
+
+  const load = useCallback(async () => {
+    try {
+      const j = await apiFetch("/api/flow-map/steps/inbox").then((r) => r.json());
+      if (j?.error) throw new Error(j.error);
+      setOpen(j.data.open as FlowCard[]); setRecent(j.data.recent as FlowCard[]); setErr(false);
+      onCount?.((j.data.open as FlowCard[]).length);
+    } catch { setErr(true); setOpen((o) => o ?? []); }
+  }, [onCount]);
+  useEffect(() => { void load(); }, [load]);
+
+  const setState = async (c: FlowCard, state: FlowCardState, undoable: boolean) => {
+    setBusy(c.id);
+    try {
+      const j = await apiFetch("/api/flow-map/steps/inbox", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: c.id, state }) }).then((r) => r.json());
+      if (j?.error) throw new Error(j.error);
+      await load();
+      const msg = state === "done" ? t("ทำเสร็จแล้ว", "Marked done") : state === "dismissed" ? t("ทิ้งการ์ดแล้ว", "Card dismissed") : t("กู้คืนแล้ว", "Restored");
+      if (undoable) toast.undo(msg, async () => {
+        const b = await apiFetch("/api/flow-map/steps/inbox", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: c.id, state: "open" }) }).then((r) => r.json()).catch(() => null);
+        if (b?.ok) { toast.info(tr("ย้อนกลับแล้ว", "Undone")); void load(); }
+      });
+      else toast.success(msg);
+    } catch (e) { toast.error(e instanceof Error ? e.message : t("บันทึกไม่สำเร็จ", "Couldn't save")); }
+    finally { setBusy(null); }
+  };
+
+  const typeChip = (c: FlowCard) => (
+    <span className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800">{t(FLOW_DOC_TYPES[c.type].th, FLOW_DOC_TYPES[c.type].en)}</span>
+  );
+
+  if (open == null) return <div className="space-y-2">{[0, 1].map((i) => <div key={i} className="h-20 rounded-xl bg-amber-50/60 animate-pulse" />)}</div>;
+  return (
+    <div className="space-y-2 text-[13px]">
+      <div className="rounded-lg bg-amber-50/60 px-3 py-2 text-[12px] text-amber-900 leading-relaxed">
+        {t("การ์ดจากกฎ “สร้างเอกสาร (รอยืนยัน)” — ระบบไม่สร้างเอกสารเอง · กด “สร้างจริง” เปิดหน้าสร้างที่กรอกค่าไว้แล้ว ตรวจแล้วบันทึกเอง จากนั้นกด “เสร็จแล้ว”",
+          "Cards from “Create document (to confirm)” rules — nothing is created automatically · “Create” opens the pre-filled form; check, save, then press “Done”")}
+      </div>
+      {err && <div className="text-[12px] text-amber-700">{t("โหลดรายการไม่สำเร็จ", "Couldn't load")} · <button type="button" className="underline" onClick={() => void load()}>{t("ลองใหม่", "Retry")}</button></div>}
+      {open.length === 0 && !err && (
+        <div className="py-6 text-center text-slate-500">
+          <Icon value="i:inbox" size={22} className="mx-auto mb-1 text-amber-400" />
+          {t("ไม่มีรายการรอสร้าง — ตั้งกฎ “สร้างเอกสาร” ได้ที่กล่องขั้นงาน › ตั้งค่าเพิ่ม", "Nothing to create — set a “Create document” rule from a step › More settings")}
+        </div>
+      )}
+      {open.map((c) => (
+        <div key={c.id} className="rounded-xl border border-amber-100 bg-white px-3 py-2.5">
+          <div className="flex flex-wrap items-center gap-1.5">{typeChip(c)}<span className="font-medium text-slate-800">{t(`จาก ${c.source.no}`, `from ${c.source.no}`)}</span></div>
+          <div className="mt-0.5 text-[12px] text-slate-500">{c.title} · {when(c.created_at)}{c.assignee ? ` · ${t("รอ", "for")} ${c.assignee.name}` : ""}</div>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            <a href={c.link} target="_blank" rel="noopener" onClick={() => setOpened((s) => new Set(s).add(c.id))}
+              className="h-8 px-3 inline-flex items-center gap-1 rounded-lg bg-amber-500 text-white text-[12.5px] hover:bg-amber-600"><Icon value="i:file-plus" size={13} />{t("สร้างจริง", "Create")} ↗</a>
+            {opened.has(c.id) && (
+              <button type="button" disabled={busy === c.id} onClick={() => void setState(c, "done", true)}
+                className="h-8 px-3 inline-flex items-center gap-1 rounded-lg border border-emerald-300 text-emerald-700 text-[12.5px] hover:bg-emerald-50 disabled:opacity-50"><Icon value="i:check" size={13} />{t("เสร็จแล้ว", "Done")}</button>
+            )}
+            <button type="button" disabled={busy === c.id} onClick={() => void setState(c, "dismissed", true)}
+              className="h-8 px-3 rounded-lg border border-slate-200 text-slate-600 text-[12.5px] hover:bg-slate-50 disabled:opacity-50">{t("ไม่สร้าง", "Dismiss")}</button>
+          </div>
+        </div>
+      ))}
+      {recent.length > 0 && (
+        <details className="pt-1">
+          <summary className="cursor-pointer text-[12px] text-slate-500">{t(`ล่าสุด (${recent.length}) — เก็บ 30 วัน`, `Recent (${recent.length}) — kept 30 days`)}</summary>
+          <div className="mt-1.5 space-y-1">
+            {recent.map((c) => (
+              <div key={c.id} className="flex flex-wrap items-center gap-1.5 rounded-lg bg-slate-50 px-2.5 py-1.5 text-[12px] text-slate-600">
+                {typeChip(c)}<span>{c.source.no}</span>
+                <span className="text-slate-400">· {c.state === "done" ? t("เสร็จแล้ว", "done") : t("ไม่สร้าง", "dismissed")} {c.state_by ? `· ${c.state_by}` : ""} · {when(c.state_at)}</span>
+                <button type="button" disabled={busy === c.id} onClick={() => void setState(c, "open", false)} className="ml-auto text-amber-700 underline disabled:opacity-50">{t("กู้คืน", "Restore")}</button>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+    </div>
+  );
+}

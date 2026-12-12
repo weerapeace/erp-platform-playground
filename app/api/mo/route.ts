@@ -17,6 +17,7 @@ import { soLinkError, soNeedOf, type MoSoLinkInput } from "@/lib/mo-so-rule";
 import { explodeBom, fabricModeOf, nextMoNo, type SizeQty } from "./shared";
 import { attachMoToSo, brandInfoOfSkus, createSoForMo, loadSoTarget, type SoTarget } from "./so-link";
 import { friendlyDbError } from "../master-v2/[entity]/route";
+import { fireFlowRules } from "@/lib/flow-steps-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -185,5 +186,6 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     await writeAudit(admin, { action: so.created ? "create" : "so_order.link_mo", entityType: "so_order", entityId: so.id, ...actor,
       metadata: { order_no: so.order_no, mo_no: moNo, line_id: so.line_id, added_line: so.added_line, from: "mo_create" } });
   }
+  await fireFlowRules(admin, "mo_opened", { title: `เปิดใบสั่งผลิต ${moNo}`, body: `${body.product_name ?? body.product_sku} · ${qty}`, link: "/master/manufacturing-orders", data: { count: 1, doc_no: moNo, source: { kind: "mo", id: String(mo.id), no: moNo } } });
   return NextResponse.json({ id: mo.id, mo_no: moNo, so_order_id: so?.id ?? null, so_order_no: so?.order_no ?? null, so_created: !!so?.created, error: null });
 }

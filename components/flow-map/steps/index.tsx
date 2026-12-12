@@ -26,6 +26,7 @@ import { FlowInternalNotes, useFlowNotes } from "../notes";
 import { FlowRequestBox, useFlowBasket } from "../request";
 import { useFlowSteps, type FlowStepsApi } from "./use-flow-steps";
 import { FlowStepRules } from "./rules";
+import { FlowInbox } from "./inbox";
 
 const FlowPagePreview = dynamic(() => import("../page-preview").then((m) => m.FlowPagePreview), { ssr: false });
 type Health = Partial<Record<FlowMetricKey, number | null>>;
@@ -33,14 +34,14 @@ const PLAY_MS = 3200;
 const fmt = (n: number) => n.toLocaleString("th-TH");
 const newId = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`);
 
-export function FlowStepsPopup({ onClose }: { onClose: () => void }) {
+export function FlowStepsPopup({ onClose, inboxCount, onInboxCount }: { onClose: () => void; inboxCount?: number; onInboxCount?: (n: number) => void }) {
   const t = useT();
   const api = useFlowSteps();
   const notesApi = useFlowNotes();
   const basket = useFlowBasket();
   const [health, setHealth] = useState<Health | null>(null);
   const [healthErr, setHealthErr] = useState(false);
-  const [tab, setTab] = useState<"steps" | "alerts">("steps");
+  const [tab, setTab] = useState<"steps" | "alerts" | "inbox">(inboxCount ? "inbox" : "steps");
   const [sel, setSel] = useState<string>(FLOW_STEP_IDS[0]);
   const [preview, setPreview] = useState<string | null>(null);
   const plays = useMemo(() => flowStepPlays(), []);
@@ -79,7 +80,7 @@ export function FlowStepsPopup({ onClose }: { onClose: () => void }) {
       <ERPModal open onClose={onClose} title={t("เส้นทางงาน", "Work flow")} description={t("กดกล่องเพื่อดูโน้ตและแจ้งเตือนของขั้นนั้น", "Tap a step for its notes and alerts")} size="xl" storageKey="flow-steps-popup">
         <div className="flex items-center gap-2 border-b border-amber-100 mb-3">
           <ScrollTabs activeKey={tab} className="flex-1 min-w-0">
-            {([["steps", t("ขั้นงาน", "Steps")], ["alerts", t(`แจ้งเตือนทั้งหมด (${allAlerts.length})`, `All alerts (${allAlerts.length})`)]] as const).map(([k, label]) => (
+            {([["steps", t("ขั้นงาน", "Steps")], ["alerts", t(`แจ้งเตือนทั้งหมด (${allAlerts.length})`, `All alerts (${allAlerts.length})`)], ["inbox", inboxCount ? t(`รอสร้าง (${inboxCount})`, `To create (${inboxCount})`) : t("รอสร้าง", "To create")]] as const).map(([k, label]) => (
               <button key={k} type="button" data-tab-key={k} onClick={() => setTab(k)}
                 className={`h-10 px-3 text-[13px] whitespace-nowrap border-b-2 ${tab === k ? "border-amber-500 text-amber-800 font-medium" : "border-transparent text-slate-500 hover:text-slate-800"}`}>{label}</button>
             ))}
@@ -103,8 +104,10 @@ export function FlowStepsPopup({ onClose }: { onClose: () => void }) {
             {(healthErr || api.error) && <div className="mt-1.5 text-[11.5px] text-amber-700">{healthErr ? t("โหลดตัวเลขไม่สำเร็จ — ลองเปิดใหม่", "Couldn't load numbers — reopen to retry") : api.error}</div>}
             <StepPanel key={sel} id={sel} api={api} notesApi={notesApi} basket={basket} health={health} onPreview={setPreview} count={countOf(sel)} />
           </>
-        ) : (
+        ) : tab === "alerts" ? (
           <AllAlerts api={api} onOpen={(step) => { setTab("steps"); setSel(step); }} />
+        ) : (
+          <FlowInbox onCount={onInboxCount} />
         )}
       </ERPModal>
       {preview && <FlowPagePreview nodeId={preview} onClose={() => setPreview(null)} />}

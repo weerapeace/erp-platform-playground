@@ -353,6 +353,29 @@ export default function SoOrdersPage() {
   // ลิงก์ตรงถึงใบ `?open=<id>` (เช่น จากหน้าใบเสนอราคา "ไปที่ใบสั่งขาย")
   useOpenParam(canView, (id) => void openRow({ id }));
 
+  // การ์ด "รอสร้าง" ของเส้นทางงาน: `?new=1&from_quote=<เลขใบเสนอราคา>` → เปิดใบใหม่ + ดึงใบเสนอราคานั้นให้เลย (คนตรวจแล้วกดบันทึกเอง)
+  const [fromQuote, setFromQuote] = useState<string | null>(null);
+  useEffect(() => {
+    if (!canEdit || !companies.length || typeof window === "undefined") return;
+    const q = new URLSearchParams(window.location.search).get("from_quote");
+    if (!q) return;
+    window.history.replaceState(null, "", window.location.pathname);
+    openNew(); setFromQuote(q);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canEdit, companies.length]);
+  useEffect(() => {
+    if (!fromQuote || !form) return;
+    const q = fromQuote; setFromQuote(null);
+    apiFetch(`/api/so-orders/sources?type=quote&search=${encodeURIComponent(q)}`).then((r) => r.json())
+      .then((j) => {
+        const doc = ((j.data ?? []) as SourceDoc[]).find((d) => d.no === q);
+        if (doc) onQuotesPicked([doc as unknown as SourceDocRow]);
+        else toast.error(t(`ไม่พบใบเสนอราคา ${q} ที่ดึงได้ (อาจแปลงเป็นใบสั่งขายไปแล้ว)`, `Quotation ${q} can't be pulled (maybe already converted)`));
+      })
+      .catch(() => toast.error(t("ดึงใบเสนอราคาไม่สำเร็จ", "Couldn't pull the quotation")));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fromQuote, !!form]);
+
   // ---- ดึงรายการจากใบเสนอราคา / ใบสั่งผลิต (ตัวเลือกกลาง) ----
   const addSourceLines = (src: SourceLine[], customer: CustomerPickerValue | null, label: string) => {
     if (!form) return;

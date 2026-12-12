@@ -16,6 +16,7 @@ import { formatDate } from "@/lib/date";
 import { computeDueDate, formatCreditTerm } from "@/lib/credit-term";
 import { PurchaseCreditTermInput } from "@/components/purchase-credit-term-input";
 import { useOpenParam, useNewParam } from "@/lib/open-param";
+import { tr } from "@/lib/lang";
 import { SourceDocPickerModal, type SourceDocRow } from "@/components/source-doc-picker";
 import { ActivityFeed, type ActivityEntry } from "@/components/activity-feed";
 import { Icon } from "@/components/icon";
@@ -115,7 +116,25 @@ export default function BillingNotesPage() {
     setNote(""); setPicked([]); setDueByCustomer({}); setCreditEdit(null); setFormErr(null); setModalOpen(true);
     void loadBilledSo();
   };
-  useNewParam(canCreate, openCreate);   // ลิงก์ `?new=1` (คำสั่งลัดจาก Global Search) → เปิดฟอร์มสร้างใหม่ให้เลย
+  useNewParam(canCreate, openCreate);
+  // การ์ด "รอสร้าง" ของเส้นทางงาน: `?new=1&so=<id,id>` → ฟอร์มใหม่ + ติ๊กใบสั่งขายของใบส่งของนั้นไว้ให้ (คนตรวจแล้วกดสร้างเอง)
+  const [prefillSo, setPrefillSo] = useState<string[] | null>(null);
+  useEffect(() => {
+    if (!canCreate || typeof window === "undefined") return;
+    const ids = (new URLSearchParams(window.location.search).get("so") ?? "").split(",").map(s => s.trim()).filter(Boolean);
+    if (ids.length) setPrefillSo(ids);
+  }, [canCreate]);
+  useEffect(() => {
+    if (!prefillSo || !modalOpen) return;
+    const ids = prefillSo; setPrefillSo(null);
+    window.history.replaceState(null, "", window.location.pathname);
+    apiFetch("/api/sales-orders?limit=300").then(r => r.json()).then((j: { data?: SourceDocRow[] }) => {
+      const rows = (j.data ?? []).filter(r => ids.includes(String(r.id)) && String(r.status) !== "cancelled");
+      if (rows.length) handlePicked(rows);
+      if (rows.length < ids.length) flash(tr(`ข้าม ${ids.length - rows.length} ใบ (ยกเลิกแล้ว/ไม่อยู่ในรายการล่าสุด)`, `Skipped ${ids.length - rows.length} (cancelled or not recent)`));
+    }).catch(() => flash(tr("ดึงใบสั่งขายไม่สำเร็จ", "Couldn't load sales orders")));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [prefillSo, modalOpen]);   // ลิงก์ `?new=1` (คำสั่งลัดจาก Global Search) → เปิดฟอร์มสร้างใหม่ให้เลย
 
   // แก้ไข (ร่างเท่านั้น) → เติมฟอร์มจากรายละเอียด
   const openEdit = (d: BillingNoteDetail) => {

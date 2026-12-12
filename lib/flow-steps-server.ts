@@ -13,8 +13,8 @@ import { LINE_SLOTS } from "@/lib/line-registry";
 import { sendEmail, emailConfigured } from "@/lib/email";
 import { absoluteUrl } from "@/lib/app-url";
 import {
-  STEPS_ENTITY_TYPE, STEPS_ENTITY_ID, LIVE_ACTIONS, cleanFlowSteps, ruleMessage, ruleProblems, condsPass, fillTaskTitle,
-  type LiveTrigger, type FlowRule, type FlowStepsScene, type FlowEventData,
+  STEPS_ENTITY_TYPE, STEPS_ENTITY_ID, INBOX_ENTITY_ID, FLOW_DOC_TYPES, LIVE_ACTIONS, cleanFlowSteps, cleanInbox, docCreateLink, docTypesFor, ruleMessage, ruleProblems, condsPass, fillTaskTitle,
+  type LiveTrigger, type FlowRule, type FlowStepsScene, type FlowEventData, type FlowCard, type FlowCardState, type FlowInbox,
 } from "@/lib/flow-steps";
 import { nextTaskNo } from "@/lib/creative-tasks-server";
 
@@ -58,7 +58,7 @@ export async function saveFlowSteps(admin: Admin, scene: FlowStepsScene, baseRev
   return { ok: false, conflict: true, rev: cur.rev, scene: cur.scene };
 }
 
-export type DryLine = { channel: "notify_app" | "notify_line" | "send_email" | "create_task"; to: string; ready: boolean; note?: string };
+export type DryLine = { channel: "notify_app" | "notify_line" | "send_email" | "create_task" | "create_doc"; to: string; ready: boolean; note?: string };
 
 /** คนรับ/ช่องทางของกฎ (ใช้ทั้ง ลองกฎ และ ส่งจริง) */
 async function plan(admin: Admin, rule: FlowRule): Promise<{ lines: DryLine[]; lineTarget: { to: string; slot: string } | null; emails: string[]; userIds: string[] }> {
@@ -94,6 +94,10 @@ async function plan(admin: Admin, rule: FlowRule): Promise<{ lines: DryLine[]; l
     const tk = rule.task;
     lines.push({ channel: "create_task", to: tk ? `${tk.title}${tk.assignee ? " → " + tk.assignee.name : ""}` : "—", ready: !!tk?.title, note: tk?.title ? `กำหนดเสร็จ +${tk.due_days} วัน · ย้อนกลับได้` : "ยังไม่ได้ตั้งชื่องาน" });
   }
+  if (acts.has("create_doc")) {
+    const d = rule.doc, ok = !!d && docTypesFor(rule.auto.when?.key).includes(d.type);
+    lines.push({ channel: "create_doc", to: d ? `${FLOW_DOC_TYPES[d.type].th}${d.assignee ? " → " + d.assignee.name : ""}` : "—", ready: ok, note: ok ? "การ์ด “รอสร้าง” ในป๊อปเส้นทางงาน — ยังไม่สร้างเอกสารจริง" : "ประเภทเอกสารไม่ตรงกับเหตุการณ์" });
+  }
   return { lines, lineTarget, emails, userIds };
 }
 
@@ -112,7 +116,7 @@ async function runRule(admin: Admin, rule: FlowRule, ev: FlowRuleEvent, trigger:
   const msg = ruleMessage(rule, ev);
   const link = ev.link ?? "/master/production-home";
   const sent: Record<string, number | boolean> = {};
-  const created: { kind: "task"; id: string; no: string }[] = [];
+  const created: { kind: "task" | "card"; id: string; no: string }[] = [];
   const acts = new Set(rule.auto.acts.map((a) => a.key));
   if (acts.has("create_task") && rule.task?.title) {
     try {
@@ -127,6 +131,18 @@ ${ev.body}`,
       if (t) created.push({ kind: "task", id: t.id as string, no: t.task_no as string });
       sent.task = !!t;
     } catch { sent.task = false; }
+  }
+  const src = ev.data?.source;
+  if (acts.has("create_doc") && rule.doc && src && docTypesFor(trigger).includes(rule.doc.type)) {
+    const card: FlowCard = {
+      id: crypto.randomUUID(), rule_id: rule.id, rule: rule.title, step: rule.step, type: rule.doc.type, source: src,
+      title: `${FLOW_DOC_TYPES[rule.doc.type].th} จาก ${src.no}${ev.data?.customer ? " · " + ev.data.customer : ""}`,
+      link: docCreateLink(rule.doc.type, src), ...(rule.doc.assignee ? { assignee: rule.doc.assignee } : {}),
+      created_at: new Date().toISOString(), state: "open",
+    };
+    const ok = await addInboxCard(admin, card).catch(() => false);
+    if (ok) created.push({ kind: "card", id: card.id, no: card.title });
+    sent.card = ok;
   }
   if (acts.has("notify_app") && p.userIds.length) {
     const { error } = await admin.from("erp_notifications").insert(p.userIds.map((uid) => ({
@@ -187,7 +203,7 @@ export async function ruleRuns(admin: Admin): Promise<Record<string, { n: number
   return out;
 }
 
-export type FlowRuleRun = { id: string; at: string; event: string; sent: Record<string, unknown>; created: { kind: "task"; id: string; no: string }[]; undone: boolean };
+export type FlowRuleRun = { id: string; at: string; event: string; sent: Record<string, unknown>; created: { kind: "task" | "card"; id: string; no: string }[]; undone: boolean };
 /** ประวัติการทำงานของ 1 กฎ (ล่าสุด 20 ครั้ง · 90 วัน) */
 export async function ruleRunList(admin: Admin, ruleId: string): Promise<FlowRuleRun[]> {
   const since = new Date(Date.now() - 90 * 86400_000).toISOString();
@@ -206,10 +222,56 @@ export async function undoRuleRun(admin: Admin, auditId: string): Promise<{ ok: 
   if (meta.undone_at) return { ok: false, closed: 0, error: "ย้อนกลับไปแล้ว" };
   const ids = (Array.isArray(meta.created) ? meta.created as { kind: string; id: string }[] : []).filter((c) => c.kind === "task").map((c) => c.id);
   let closed = 0;
+  const cardIds = (Array.isArray(meta.created) ? meta.created as { kind: string; id: string }[] : []).filter((c) => c.kind === "card").map((c) => c.id);
+  if (cardIds.length) closed += (await setCardsState(admin, cardIds, "dismissed", "ย้อนกลับกฎ", ["open"]).catch(() => 0));
   if (ids.length) {
     const { data } = await admin.from("erp_creative_tasks").update({ is_active: false }).in("id", ids).select("id");
-    closed = (data ?? []).length;
+    closed += (data ?? []).length;
   }
   await admin.from("audit_logs").update({ metadata: { ...meta, undone_at: new Date().toISOString() } }).eq("id", auditId);
   return { ok: true, closed };
+}
+
+// ── การ์ด "รอสร้าง" (erp_canvas_sketches flow_map_canvas/steps_inbox · เขียนแบบเช็กเวอร์ชัน ลองซ้ำ 4 ครั้ง) ──
+export async function loadInbox(admin: Admin): Promise<{ inbox: FlowInbox; rev: number; exists: boolean }> {
+  const { data, error } = await admin.from("erp_canvas_sketches").select("scene, rev")
+    .eq("entity_type", STEPS_ENTITY_TYPE).eq("entity_id", INBOX_ENTITY_ID).maybeSingle();
+  if (error) throw new Error(error.message);
+  return { inbox: cleanInbox(data?.scene), rev: (data?.rev as number) ?? 0, exists: !!data };
+}
+async function mutateInbox(admin: Admin, fn: (x: FlowInbox) => FlowInbox | null): Promise<FlowInbox | null> {
+  for (let i = 0; i < 4; i++) {
+    const cur = await loadInbox(admin);
+    const next = fn(cur.inbox);
+    if (!next) return null;
+    const scene = cleanInbox(next);
+    if (!cur.exists) {
+      const { error } = await admin.from("erp_canvas_sketches").insert({ entity_type: STEPS_ENTITY_TYPE, entity_id: INBOX_ENTITY_ID, scene, rev: 1 });
+      if (!error) return scene;
+      continue;
+    }
+    const { data } = await admin.from("erp_canvas_sketches").update({ scene, rev: cur.rev + 1, updated_at: new Date().toISOString() })
+      .eq("entity_type", STEPS_ENTITY_TYPE).eq("entity_id", INBOX_ENTITY_ID).eq("rev", cur.rev).select("rev").maybeSingle();
+    if (data) return scene;
+  }
+  throw new Error("inbox busy");
+}
+/** เพิ่มการ์ด (ใบต้นทาง+ประเภทเดียวกันที่ยังเปิดอยู่ = ไม่ซ้ำ) */
+export async function addInboxCard(admin: Admin, card: FlowCard): Promise<boolean> {
+  const r = await mutateInbox(admin, (x) => x.cards.some((c) => c.state === "open" && c.type === card.type && c.source.id === card.source.id) ? null : { ...x, cards: [...x.cards, card] });
+  return !!r;
+}
+/** เปลี่ยนสถานะการ์ด · from = เปลี่ยนเฉพาะการ์ดที่อยู่สถานะเหล่านี้ · คืนจำนวนที่เปลี่ยน */
+export async function setCardsState(admin: Admin, ids: string[], state: FlowCardState, by: string | null, from?: FlowCardState[]): Promise<number> {
+  let n = 0;
+  await mutateInbox(admin, (x) => {
+    n = 0;
+    const cards = x.cards.map((c) => {
+      if (!ids.includes(c.id) || (from && !from.includes(c.state)) || c.state === state) return c;
+      n++;
+      return { ...c, state, state_at: new Date().toISOString(), ...(by ? { state_by: by } : {}) };
+    });
+    return n ? { ...x, cards } : null;
+  });
+  return n;
 }
