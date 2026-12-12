@@ -14,7 +14,7 @@ import { absoluteUrl } from "@/lib/app-url";
 import { listSoundSlots } from "@/lib/sound-slot-server";
 import type { SoundSlotMeta } from "@/lib/sound-slot";
 import { attachItemImages } from "@/lib/order-ops-server";
-import { announceForDevice, urgentForFeed, calendarCardRanges, goalSourcesOf, rowsForTv, cleanLayout, cleanTvLive, cleanTvSettings, mergeTvSettings, offlineCheckPaused, type TvDeviceOverride, templateFor, TV_LIVE_KEY, TV_SETTINGS_KEY, type TvGoalSource, type TvLayout, type TvLive, type TvSettings, type TvTodayCounts } from "@/lib/tv-dashboard";
+import { isScreensaverAgent, announceForDevice, urgentForFeed, calendarCardRanges, goalSourcesOf, rowsForTv, cleanLayout, cleanTvLive, cleanTvSettings, mergeTvSettings, offlineCheckPaused, type TvDeviceOverride, templateFor, TV_LIVE_KEY, TV_SETTINGS_KEY, type TvGoalSource, type TvLayout, type TvLive, type TvSettings, type TvTodayCounts } from "@/lib/tv-dashboard";
 import { realtimeBroadcast } from "@/lib/realtime-broadcast-server";
 import { stripHandoff } from "@/lib/tv-handoff";
 import { loadDoneToday } from "@/lib/tv-done-today-server";
@@ -241,6 +241,8 @@ export async function detectTvOffline(admin: Admin, now = new Date()): Promise<n
     .not("last_seen_at", "is", null).lt("last_seen_at", cutoff).limit(20);
   let n = 0;
   for (const d of (data ?? []) as TvDevice[]) {
+    // สกรีนเซฟเวอร์ = เงียบตอนมีคนใช้เครื่อง (ปกติ) → ไม่แจ้งว่าหลุด
+    if (isScreensaverAgent(d.last_agent)) continue;
     const mins = Math.round((now.getTime() - Date.parse(d.last_seen_at!)) / 60_000);
     const last = new Date(d.last_seen_at!).toLocaleString("th-TH", { timeZone: "Asia/Bangkok", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
     await enqueueDiscordEvent(admin, "tv_offline", {

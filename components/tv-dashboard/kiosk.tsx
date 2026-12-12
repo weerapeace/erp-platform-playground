@@ -26,6 +26,7 @@ import type { TvFeed, TvScreenData } from "@/lib/tv-dashboard-server";
 import { TvStage, TvScreenView, alertsOf, tickerTextOf, tvPalette, HEAD_H } from "./screen";
 import { OverscanBox, OverscanGuide } from "./overscan";
 import { TvTopBar } from "./top-bar";
+import { tr } from "@/lib/lang";
 
 type Feed = TvFeed & { device?: { id?: string; name: string } };
 /** ลองดูจอซ้อนจากหน้าตั้งค่า (เปลี่ยน at ทุกครั้งที่กด) */
@@ -35,7 +36,7 @@ const bkkDay = (d: Date) => { const b = new Date(d.getTime() + 7 * 3600_000); re
 type Fetcher = () => Promise<{ ok: true; data: Feed } | { ok: false; status: number; error: string; code?: string }>;
 
 const POLL_MS = 60_000;
-const RETRY_MS = 20_000;
+const RETRY_MS = 15_000; // ดึงไม่ได้ = ลองใหม่ทุก 15 วิ (สเปกสกรีนเซฟเวอร์)
 const HINT_MS = 3_500;
 
 const PLAY_KEYS = new Set(["Enter", "NumpadEnter", " ", "MediaPlayPause", "MediaPlay", "MediaPause", "Select", "Accept"]);
@@ -53,6 +54,8 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo,
   const [feed, setFeed] = useState<Feed | null>(null);
   const [fatal, setFatal] = useState<{ msg: string; code?: string } | null>(null);
   const [lastOk, setLastOk] = useState<number | null>(null);
+  // ดึงข้อมูลไม่ได้ (เน็ตหลุด/เว็บล่ม) → ป้าย "ออฟไลน์ · อัปเดตล่าสุด HH:MM" มุมจอทันที (ไม่ต้องรอครบเวลาแถบข้อมูลไม่อัปเดต)
+  const [offline, setOffline] = useState(false);
   const [now, setNow] = useState(() => new Date());
   const [idx, setIdx] = useState(0);
   const [pausedAt, setPausedAt] = useState<number | null>(null);
@@ -91,6 +94,7 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo,
         else if (firstBuild.current !== build) { window.location.reload(); return; }
       }
       setFatal(null);
+      setOffline(false);
       setLastOk(Date.now());
       setFeed((old) => {
         const s = r.data.settings;
@@ -186,6 +190,7 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo,
       });
       return true;
     }
+    if (r.status === 0 || r.status >= 500) setOffline(true);
     if (r.status === 401 || r.status === 403) { setFatal({ msg: r.error, code: (r as { code?: string }).code }); }
     onError?.(r.error);
     return false;
@@ -369,6 +374,7 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo,
   // ── วาด ──
   const stale = lastOk != null && settings ? now.getTime() - lastOk > settings.staleMin * 60_000 : false;
   const staleMin = lastOk ? Math.round((now.getTime() - lastOk) / 60_000) : 0;
+  const lastOkHm = lastOk ? new Date(lastOk).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", hour12: false }) : "—";
   // เสียงข้อมูลไม่อัปเดต — ดังครั้งเดียวตอนแถบขึ้น (ปิดไว้เป็นค่าเริ่มต้น) · กลางคืน/ช่วงเงียบไม่ดัง
   const staleSounded = useRef(false);
   useEffect(() => {
@@ -492,7 +498,12 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo,
         })()}
         {stale && (
           <div className="absolute inset-x-0 bottom-0 flex items-center justify-center gap-4 bg-amber-500 text-slate-900" style={{ height: 76, fontSize: 38, fontWeight: 700 }}>
-            <Icon value="i:alert-triangle" size={44} />ข้อมูลไม่อัปเดต {staleMin} นาที — กำลังลองใหม่
+            <Icon value="i:alert-triangle" size={44} />{tr(`ข้อมูลไม่อัปเดต ${staleMin} นาที (ล่าสุด ${lastOkHm}) — กำลังลองใหม่`, `Data not updated for ${staleMin} min (last ${lastOkHm}) — retrying`)}
+          </div>
+        )}
+        {offline && !stale && lastOk != null && (
+          <div className="absolute right-6 rounded-full bg-amber-500 px-5 py-1.5 text-slate-900" style={{ bottom: 24, fontSize: 26, fontWeight: 600 }}>
+            <Icon value="i:wifi" size={28} className="mr-2" />{tr(`ออฟไลน์ · อัปเดตล่าสุด ${lastOkHm}`, `Offline · last updated ${lastOkHm}`)}
           </div>
         )}
         {showCheer && !night && (

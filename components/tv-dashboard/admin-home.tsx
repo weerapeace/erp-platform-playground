@@ -13,7 +13,8 @@ import { Ticker, TvLookProvider } from "@/components/tv-dashboard/screen";
 import { TV_ANN_KEYFRAMES } from "@/lib/tv-theme-pal";
 import { UrgentPreview } from "@/components/tv-dashboard/urgent-panel";
 import { deptByKey } from "@/lib/dept-status";
-import { TV_ANIM_LABEL, TV_SETTING_GROUPS, cleanTvOverride, hasOverscan, overrideGroups, overscanLabel, type TvAnnounce, type TvAnnounceStyle, type TvLookFlags, type TvSettings, type TvUrgent, type TvUrgentAnim } from "@/lib/tv-dashboard";
+import { tr } from "@/lib/lang";
+import { isScreensaverAgent, TV_ANIM_LABEL, TV_SETTING_GROUPS, cleanTvOverride, hasOverscan, overrideGroups, overscanLabel, type TvAnnounce, type TvAnnounceStyle, type TvLookFlags, type TvSettings, type TvUrgent, type TvUrgentAnim } from "@/lib/tv-dashboard";
 import { themeLabel } from "@/lib/tv-themes";
 import type { TvDevice } from "@/lib/tv-dashboard-server";
 
@@ -45,28 +46,33 @@ export function TvDetailHeader({ tab, onBack, backOnly = false }: { tab: string;
   );
 }
 
-type DevState = "on" | "quiet" | "off" | "never" | "revoked";
-const CHIP: Record<DevState, [string, string]> = {
-  on: ["เปิดอยู่", "bg-green-100 text-green-800"],
-  quiet: ["เงียบไปสักพัก", "bg-amber-100 text-amber-800"],
-  off: ["หลุด / ปิดอยู่", "bg-red-100 text-red-800"],
-  never: ["ยังไม่เคยเปิด", "bg-slate-100 text-slate-600"],
-  revoked: ["ยกเลิกลิงก์แล้ว", "bg-slate-200 text-slate-700"],
+type DevState = "on" | "quiet" | "off" | "never" | "revoked" | "inuse";
+const CHIP: Record<DevState, [string, string, string]> = {
+  on: ["เปิดอยู่", "On", "bg-green-100 text-green-800"],
+  quiet: ["เงียบไปสักพัก", "Quiet for a while", "bg-amber-100 text-amber-800"],
+  off: ["หลุด / ปิดอยู่", "Offline / off", "bg-red-100 text-red-800"],
+  never: ["ยังไม่เคยเปิด", "Never opened", "bg-slate-100 text-slate-600"],
+  revoked: ["ยกเลิกลิงก์แล้ว", "Link revoked", "bg-slate-200 text-slate-700"],
+  inuse: ["มีคนใช้เครื่องอยู่", "Computer in use", "bg-sky-100 text-sky-800"],
 };
 /** สถานะเครื่องจากเวลาเห็นล่าสุด (เปิดอยู่ ≤3 นาที · เงียบ ≤ offlineMin · เกินนั้น = หลุด) */
 export function tvDeviceState(d: TvDevice, offlineMin: number, now = Date.now()): DevState {
   if (d.revoked_at) return "revoked";
   if (!d.last_seen_at) return "never";
   const mins = (now - new Date(d.last_seen_at).getTime()) / 60_000;
-  return mins <= 3 ? "on" : mins <= offlineMin ? "quiet" : "off";
+  if (mins <= 3) return "on";
+  // สกรีนเซฟเวอร์ Windows: ไม่ส่งสัญญาณตอนมีคนใช้เครื่อง = ปกติ ไม่ใช่หลุด
+  if (isScreensaverAgent(d.last_agent)) return "inuse";
+  return mins <= offlineMin ? "quiet" : "off";
 }
 /** บรรทัดสถานะใต้ชื่อ — ข้อความตามดีไซน์ ("กำลังแสดง: <แผนก>" ยังไม่มีข้อมูลจากทีวี → ดู docs/tv-home-open-questions.md) */
-const NOW_TEXT: Record<DevState, string> = {
-  on: "",
-  quiet: "ไม่เห็นสัญญาณสักพัก · ลองเช็กไฟ/เน็ต",
-  off: "ไม่เห็นสัญญาณนานแล้ว · ลองเช็กไฟ/เน็ต",
-  never: "ยังไม่เคยเปิด · เอาลิงก์ไปใส่ในกล่อง",
-  revoked: "ยกเลิกลิงก์แล้ว",
+const NOW_TEXT: Record<DevState, [string, string]> = {
+  on: ["", ""],
+  quiet: ["ไม่เห็นสัญญาณสักพัก · ลองเช็กไฟ/เน็ต", "No signal for a while · check power/network"],
+  off: ["ไม่เห็นสัญญาณนานแล้ว · ลองเช็กไฟ/เน็ต", "No signal for a long time · check power/network"],
+  never: ["ยังไม่เคยเปิด · เอาลิงก์ไปใส่ในกล่อง", "Never opened · put the link into the box"],
+  revoked: ["ยกเลิกลิงก์แล้ว", "Link revoked"],
+  inuse: ["สกรีนเซฟเวอร์ · ขึ้นจอเองตอนเครื่องว่าง", "Screensaver · shows when the computer is idle"],
 };
 
 const ago = (s: string | null) => {
@@ -80,6 +86,8 @@ const ago = (s: string | null) => {
 /** "Android 9 · MiBOX4" แบบย่อจาก user agent (อ่านไม่ออก = ตัด 60 ตัวแรก) */
 export function shortAgent(ua: string | null): string {
   if (!ua) return "ยังไม่เคยเปิด";
+  const scr = ua.match(/ERPScreensaver\/([\d.]+)/i);
+  if (scr) return `Windows · ${tr("สกรีนเซฟเวอร์", "Screensaver")} v${scr[1]}`;
   const os = ua.match(/Android\s+[\d.]+/)?.[0]?.replace(/(\d+)\.\d+(\.\d+)?/, "$1");
   const model = ua.match(/;\s*([^;)]+?)\s+Build\//)?.[1]?.trim();
   if (os && model) return `${os} · ${model}`;
@@ -226,7 +234,7 @@ export function TvAdminHome(p: TvAdminHomeProps) {
               const s = tvDeviceState(d, offlineMin);
               const lit = s === "on";
               const own = overrideGroups(cleanTvOverride(d.settings_override));
-              const now = NOW_TEXT[s];
+              const now = tr(NOW_TEXT[s][0], NOW_TEXT[s][1]);
               return (
                 <div key={d.id} className={`flex flex-wrap items-center gap-3.5 rounded-[14px] border border-slate-200 bg-white p-3.5 ${s === "revoked" ? "opacity-70" : ""}`}>
                   {/* รูปย่อจอ (สัญลักษณ์ · เปิดอยู่ = จอมืดสีฟ้า · อื่น ๆ = เทา) */}
@@ -238,7 +246,7 @@ export function TvAdminHome(p: TvAdminHomeProps) {
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-base font-semibold text-slate-900">{d.name}</span>
                       <span className="text-xs text-gray-400">ลิงก์ลงท้าย …{d.token_hint}</span>
-                      <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${CHIP[s][1]}`}>{CHIP[s][0]}</span>
+                      <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${CHIP[s][2]}`}>{tr(CHIP[s][0], CHIP[s][1])}</span>
                     </div>
                     {now && <span className="text-[13px] text-gray-700">{now}</span>}
                     <span className="text-xs text-gray-500">เห็นล่าสุด {ago(d.last_seen_at)} · {shortAgent(d.last_agent)}</span>

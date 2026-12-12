@@ -1266,6 +1266,13 @@ export function isNightAt(night: TvSettings["night"], d: Date): boolean {
   return f < t ? m >= f && m < t : m >= f || m < t;
 }
 
+// ── สกรีนเซฟเวอร์ Windows (มินิพีซี · โปรแกรม ERPScreensaver) ──
+/** เครื่องนี้เป็นโปรแกรมสกรีนเซฟเวอร์ไหม — ดูจาก user agent ที่โปรแกรมต่อท้าย "ERPScreensaver/<เวอร์ชัน>"
+ *  สกรีนเซฟเวอร์โชว์เฉพาะตอนเครื่องว่าง → เงียบตอนมีคนใช้เครื่อง = ปกติ (ไม่นับว่าทีวีหลุด · ไม่แจ้ง Discord) */
+export function isScreensaverAgent(agent: string | null | undefined): boolean {
+  return !!agent && /\bERPScreensaver\/\d/i.test(agent);
+}
+
 /** ช่วงกลางคืน + ช่วงผ่อนหลังเช้า (ทีวีเปิดเครื่อง/ต่อเน็ตอยู่) — ไม่นับว่า "ทีวีหลุด" (ทีวีปิดตามตั้งเวลาของทีวีเอง) */
 export function offlineCheckPaused(night: TvSettings["night"], d: Date, graceMin: number): boolean {
   if (!night.on) return false;
