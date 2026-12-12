@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { engraveBaseCode, engraveLookReady, engraveLookSnap, engravePosOf, engraveStyleOf, type EngraveLook } from "@/lib/engrave-look";
-import { DEFAULT_PERSONALIZE } from "@/lib/website-personalize";
+import { DEFAULT_PERSONALIZE, normalizePersonalize } from "@/lib/website-personalize";
 
 const look = (over: Partial<EngraveLook> = {}): EngraveLook => ({
   ref: "TTM131-01D/1", parent: { id: "p1", code: "TTM131", name: null }, childId: "c1",
@@ -36,5 +36,17 @@ describe("engrave-look", () => {
     expect(engraveLookSnap(look(), { type: "ฟอยทอง", position: "มุมขวา" })?.foilFx).toBeTruthy();
     expect(engraveLookSnap(look(), { type: "พิมพ์จม", position: "ตรงกลาง" })?.embossFx).toBeTruthy();
     expect(engraveLookSnap(look({ config: null }), { type: "พิมพ์จม", position: "มุมขวา" })).toBeNull();
+  });
+  it("📷 รูปสลักที่อัปโหลดเองของสี มาก่อนรูปเว็บ · สีอื่นยังใช้รูปเว็บ", () => {
+    const config = { ...DEFAULT_PERSONALIZE, colorImages: { c1: "storefront-products/u/clean-black.jpg" } };
+    expect(engraveLookSnap(look({ config }), { type: "ฟอยทอง", position: "มุมขวา" })?.imageKey).toBe("storefront-products/u/clean-black.jpg");
+    expect(engraveLookSnap(look({ config }), { type: "ฟอยทอง", position: "มุมขวา", colorId: "c2" })?.imageKey).toBe("img/brown.jpg");
+    // ตั้งรูปฉากหลักเป็นรูปอื่น (ไม่ใช่รูปสี) ก็ยังใช้รูปสลักของสีก่อน
+    expect(engraveLookSnap(look({ config: { ...config, imageKey: "img/lifestyle.jpg" } }), { type: "พิมพ์จม", position: "ตรงกลาง" })?.imageKey).toBe("storefront-products/u/clean-black.jpg");
+  });
+  it("📷 อ่านรูปสลักจาก DB: คีย์สี/คีย์รูปผิด = ตัดทิ้ง · ไม่มี = {}", () => {
+    expect(normalizePersonalize({}).colorImages).toEqual({});
+    expect(normalizePersonalize({ colorImages: { c1: "a/b.jpg", "bad key!": "x.jpg", c2: "../<script>", c3: 5 } }).colorImages).toEqual({ c1: "a/b.jpg" });
+    expect(normalizePersonalize({ colorImages: ["a.jpg"] }).colorImages).toEqual({});
   });
 });

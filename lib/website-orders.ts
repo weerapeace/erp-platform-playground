@@ -565,12 +565,14 @@ export async function createStorefrontOrder(sb: Admin, shop: OrderShop, raw: unk
       const optItems = resolved.options?.items ?? [];
       const opt = optItems.find((o) => o.id === it.optionId);
       const imgsOf = (o: { image?: string | null; images?: string[] }) => (o.images?.length ? o.images : o.image ? [o.image] : []);
-      const ovKey =
-        Object.keys(cfg.colorOverrides).find((k) => {
+      // ค่าแยกสี / รูปสลักรายสี เก็บด้วย id SKU ลูก → หาคีย์ของสีที่สั่ง (ชื่อสีตรงกับตัวเลือก) · ไม่เจอ = SKU ที่สั่ง
+      const keyOfColor = (map: Record<string, unknown>) =>
+        Object.keys(map).find((k) => {
           const kid = kids.find((x) => x.id === k);
           return !!kid && !!opt && baseColor(kid as unknown as Parameters<typeof baseColor>[0]) === opt.label;
-        }) ?? (picked.sku && cfg.colorOverrides[picked.sku.id] ? picked.sku.id : null);
-      const preview = personalizeSnapshot(cfg, choice, { colorImages: opt ? imgsOf(opt) : [], allColorImages: optItems.flatMap(imgsOf), overrideKey: ovKey, fallbackImageKey: resolved.images[0] ?? null });
+        }) ?? (picked.sku && map[picked.sku.id] ? picked.sku.id : null);
+      const ovKey = keyOfColor(cfg.colorOverrides);
+      const preview = personalizeSnapshot(cfg, choice, { colorImages: opt ? imgsOf(opt) : [], allColorImages: optItems.flatMap(imgsOf), overrideKey: ovKey, fallbackImageKey: resolved.images[0] ?? null, colorKey: keyOfColor(cfg.colorImages) });
       personalize = preview ? { ...choice, preview } : choice;
     }
     // 🎀 ห่อ/💌 การ์ด รายชิ้น: ร้านต้องเปิดบริการ · ค่าห่อ × จำนวนชิ้น · การ์ด 1 ใบ/รายการ

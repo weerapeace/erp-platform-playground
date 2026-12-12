@@ -271,6 +271,9 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       const personalize = pz?.enabled
         ? {
             ...pz,
+            // 📷 รูปสลักรายสีที่อัปโหลดเอง: id SKU ลูก → รหัสตัวเลือกสี + URL (ไม่ส่งคีย์ดิบ)
+            colorImages: undefined,
+            colorImageUrls: Object.fromEntries(Object.entries(pz.colorImages).map(([skuId, key]) => [optIdOfSku(skuId), imageUrl(key)])),
             imageUrl: imageUrl(pz.imageKey ?? r.images[0] ?? p.cover_image_r2_key ?? ""),
             positions: pz.positions.filter((x) => x.enabled),
             // 🖼 ฉากพรีวิวเพิ่ม: รูป → URL (เว็บร้านสลับเป็นรูปมุมเดียวกันของสีที่เลือกเอง) · ตำแหน่งที่ไม่โชว์ = ตัดทิ้ง

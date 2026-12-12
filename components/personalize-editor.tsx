@@ -16,10 +16,16 @@
  * วาดรอยปั๊ม: components/personalize-stamp (ของกลาง ใช้กับหน้าออเดอร์ด้วย)
  *   - 📌 จอคอม: คอลัมน์รูปค้างที่ตอนเลื่อนแผงขวา (sticky — กล่องที่ห่อห้ามมี overflow-hidden ดู memory sticky_overflow_gotcha)
  *   - 🔍 ซูมรูป: กรอบดูรูปสูงไม่เกิน 55% ของจอ (พอดี = เห็นทั้งรูป) · 150–400% เลื่อนดูในกรอบ · 🎯 ไปที่จุดปั๊ม · ลากวางได้ทุกระดับซูม
- * ของกลาง: lib/website-personalize.ts (ชนิดข้อมูล/ค่าเริ่มต้น/ตัวกรอง/ตำแหน่งข้อความ)
+ *   - 📷 รูปสำหรับสลัก (ต่อสี) — รูปเว็บมีตัวหนังสือติด (YOUR NAME) = อัปโหลดรูปสะอาดแทน (value.colorImages) · ใช้กับทุกสีได้
+ *        รูปที่อัปโหลดเข้าเป็นตัวเลือกในช่องรูปฉาก · ใช้ทุกที่: แผงนี้ · ดูของจริงงานสลัก · ภาพในออเดอร์ · เว็บร้าน (2026-12-12)
+ * ของกลาง: lib/website-personalize.ts (ชนิดข้อมูล/ค่าเริ่มต้น/ตัวกรอง/ตำแหน่งข้อความ) · MediaUploadField (อัปโหลด/คลังรูป/ลากวาง/Ctrl+V)
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { RangeInput } from "@/components/range-input";
+import { MediaUploadField } from "@/components/media-upload-field";
+import { Icon } from "@/components/icon";
+import { useT } from "@/components/i18n";
+import { useToast } from "@/components/toast";
 import { ColorInput } from "@/components/color-picker";
 import { askConfirm } from "@/components/modal/ask-dialog";
 import { PersonalizeStampSvg } from "@/components/personalize-stamp";
@@ -115,6 +121,88 @@ const FOIL_LAYERS: { key: "bevel" | "drop" | "inner"; title: string; th: string;
   { key: "inner", title: "Inner Shadow", th: "เงาด้านใน", rows: [["innerOpacity", "ความเข้ม (Opacity)", "%"], ["innerDistance", "ระยะ (Distance)", "px"], ["innerSize", "ขนาด (Size)", "px"]] },
 ];
 
+/** 📷 แถบ "รูปสำหรับสลัก (ต่อสี)" — เลือกสี → อัปโหลด / คลังรูป / ลากวาง / Ctrl+V (ของกลาง MediaUploadField) · ติ๊ก "ใช้กับทุกสี" = รูปเดียวทุกสี */
+function ColorPhotoStrip({ colorImages, colors, activeId, onPick, onChange }: {
+  colorImages: Record<string, string>;
+  colors: { id: string; label: string; imageKey: string | null }[];
+  activeId: string | null;
+  onPick: (id: string) => void;
+  onChange: (next: Record<string, string>, msg: string) => void;
+}) {
+  const t = useT();
+  const [allColors, setAllColors] = useState(false);
+  const cur = colors.find((c) => c.id === activeId) ?? colors[0];
+  if (!cur) return null;
+  const own = colorImages[cur.id];
+  const count = colors.filter((c) => colorImages[c.id]).length;
+  const apply = (key: string | null) => {
+    const ids = allColors && colors.length > 1 ? colors.map((c) => c.id) : [cur.id];
+    const next = { ...colorImages };
+    for (const id of ids) {
+      if (key) next[id] = key;
+      else delete next[id];
+    }
+    const many = ids.length > 1;
+    onChange(next, key
+      ? many ? t(`ใช้รูปสลักนี้กับทุกสี (${ids.length} สี)`, `Engraving photo set for all ${ids.length} colours`) : t(`ตั้งรูปสลักของสี "${cur.label}" แล้ว`, `Engraving photo set for "${cur.label}"`)
+      : many ? t("ทุกสีกลับไปใช้รูปเว็บ", "All colours back to web photos") : t(`สี "${cur.label}" กลับไปใช้รูปเว็บ`, `"${cur.label}" back to its web photo`));
+  };
+  return (
+    <div className="rounded-lg border border-violet-200 bg-violet-50/40 p-2 space-y-2">
+      <div className="flex items-center gap-1.5 flex-wrap text-xs">
+        <Icon name="photo" className="h-4 w-4 text-violet-600" />
+        <span className="font-medium text-slate-700">{t("รูปสำหรับสลัก (ต่อสี)", "Engraving photo (per colour)")}</span>
+        <span className="text-slate-400">· {t("รูปเว็บมีตัวหนังสือ = อัปโหลดรูปสะอาดแทน", "Web photo has text on it = upload a clean one instead")}</span>
+        <span className="ml-auto rounded-full bg-white px-2 py-0.5 text-[10px] text-violet-700 border border-violet-200">{t(`อัปโหลดเอง ${count}/${colors.length} สี`, `Own photo ${count}/${colors.length} colours`)}</span>
+      </div>
+      {colors.length > 1 && (
+        <div className="flex gap-1.5 overflow-x-auto pb-0.5">
+          {colors.map((c) => {
+            const mine = colorImages[c.id];
+            const img = mine ?? c.imageKey;
+            const on = c.id === cur.id;
+            return (
+              <button key={c.id} type="button" onClick={() => onPick(c.id)} className={`shrink-0 inline-flex items-center gap-1.5 rounded-lg border px-1.5 py-1 text-left ${on ? "border-violet-500 bg-white ring-1 ring-violet-300" : "border-slate-200 bg-white/70 hover:border-slate-400"}`}>
+                {img ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={keyUrl(img, 80)} alt="" className="h-8 w-8 rounded object-cover" />
+                ) : (
+                  <span className="flex h-8 w-8 items-center justify-center rounded bg-slate-100 text-slate-300"><Icon name="photo" className="h-4 w-4" /></span>
+                )}
+                <span className="leading-tight">
+                  <span className="block text-[11px] text-slate-700">{c.label}</span>
+                  <span className={`block text-[10px] ${mine ? "text-violet-700" : "text-slate-400"}`}>{mine ? t("รูปสลัก (อัปโหลดเอง)", "Own engraving photo") : c.imageKey ? t("รูป 1 (เว็บ)", "Photo 1 (web)") : t("ยังไม่มีรูป", "No photo yet")}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+      <MediaUploadField
+        key={cur.id}
+        label={t(`รูปสลักของสี "${cur.label}"`, `Engraving photo for "${cur.label}"`)}
+        value={own ? { kind: "image", key: own } : null}
+        onChange={(m) => apply(m?.key ?? null)}
+        allowVideo={false}
+        folder="storefront-products"
+        previewRatio="1 / 1"
+        removeLabel={t("กลับไปใช้รูปเว็บ", "Back to web photo")}
+        hint={t(
+          "ว่าง = ใช้รูปเว็บของสีนี้ · อัปโหลดแล้วเข้าไปเป็นตัวเลือกในช่องรูปฉากด้วย · ใช้ทั้งงานสลักและเว็บร้าน (มีผลเมื่อกดบันทึก)",
+          "Empty = this colour's web photo · uploads also appear in the scene photo list · used for engraving jobs and the web shop (applies on save)",
+        )}
+      />
+      {colors.length > 1 && (
+        <label className="flex items-center gap-2 text-[11px] text-slate-600">
+          <input type="checkbox" className="h-4 w-4 accent-violet-600" checked={allColors} onChange={(e) => setAllColors(e.target.checked)} />
+          {t("ใช้กับทุกสี", "Use for all colours")}
+          <span className="text-slate-400">{t("— ติ๊กแล้วอัปโหลด/เลือก/เอาออก = ทำกับทุกสีของรุ่นนี้ (รุ่นที่บางสีไม่มีรูป)", "— when ticked, upload/pick/remove applies to every colour of this model (for models missing colour photos)")}</span>
+        </label>
+      )}
+    </div>
+  );
+}
+
 export function PersonalizeEditor({
   value,
   onChange,
@@ -144,6 +232,8 @@ export function PersonalizeEditor({
   initialStyle?: PersonalizeStyle;
   initialPosition?: PersonalizePosition["key"];
 }) {
+  const t = useT();
+  const toast = useToast();
   const [preview, setPreview] = useState<PersonalizeStyle>(initialStyle ?? value.styles[0] ?? "emboss");
   const [active, setActive] = useState<PersonalizePosition["key"]>(initialPosition ?? "center");
   const [sample, setSample] = useState(initialSample?.trim() || "YOUR NAME");
@@ -201,7 +291,7 @@ export function PersonalizeEditor({
   };
   const addScene = () => {
     const used = new Set([value.imageKey ?? fallbackImageKey, ...value.scenes.map((x) => x.imageKey)]);
-    const img = imageOptions.find((o) => !used.has(o.key))?.key ?? imageOptions[0]?.key;
+    const img = imgOpts.find((o) => !used.has(o.key))?.key ?? imgOpts[0]?.key;
     if (!img || value.scenes.length >= PERSONALIZE_MAX_SCENES) return;
     const sc = makeScene(value, img);
     set({ scenes: [...value.scenes, sc] });
@@ -236,6 +326,23 @@ export function PersonalizeEditor({
   const fitW = ratio && viewBox.w ? Math.min(viewBox.w, viewBox.maxH / ratio) : 0;
   const stageW = fitW ? Math.round(fitW * zoom) : 0;
   const set = (p: Partial<PersonalizeConfig>) => onChange({ ...value, ...p });
+  // 📷 รูปสลักรายสี — ย้อนกลับได้ (ปุ่มในแจ้งผล) · ย้อนเฉพาะรูปสลัก ไม่ทับค่าที่แก้ต่อหลังจากนั้น
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const [photoId, setPhotoId] = useState<string | null>(null);
+  const setColorImages = (next: Record<string, string>, msg: string) => {
+    const prev = value.colorImages;
+    set({ colorImages: next });
+    toast.undo(msg, () => onChange({ ...valueRef.current, colorImages: prev }));
+  };
+  /** รูปสลักที่อัปโหลดเองเป็นตัวเลือกรูปฉากด้วย (อยู่บนสุด) */
+  const ownOptions = colors
+    .filter((c) => value.colorImages[c.id])
+    .map((c) => ({ key: value.colorImages[c.id], label: t(`${c.label} · รูปสลัก (อัปโหลดเอง)`, `${c.label} · own engraving photo`) }))
+    .filter((o, i, a) => a.findIndex((x) => x.key === o.key) === i);
+  const imgOpts = [...ownOptions, ...imageOptions.filter((o) => !ownOptions.some((x) => x.key === o.key))];
+  /** สีที่มีรูปสลักของตัวเอง → ฉากหลักใช้รูปนั้น (แท็บสี · รุ่นสีเดียว) */
+  const ownStage = (tabColor && value.colorImages[tabColor.id]) || (colors.length === 1 ? value.colorImages[colors[0].id] : undefined);
   /** ตำแหน่ง: เปิด/ปิด + ชื่อ = ใช้ร่วมทุกสี (ค่าหลัก) · x/y/ขนาด/เอียง/จัดชิด = ของแท็บที่เปิด (สีที่แยกค่า หรือค่าหลัก) */
   const setPos = (key: PersonalizePosition["key"], p: Partial<PersonalizePosition>) => {
     const { enabled, label, ...geo } = p;
@@ -257,7 +364,7 @@ export function PersonalizeEditor({
     ? scene.colors.length
       ? scene.imageKey
       : sameAngleImage(scene.imageKey, colors.map(imagesOf), tabColor ? imagesOf(tabColor) : null)
-    : (tabColor?.imageKey ?? value.imageKey ?? fallbackImageKey);
+    : ownStage || (tabColor?.imageKey ?? value.imageKey ?? fallbackImageKey);
   /** ฉากนี้โชว์กับสีของแท็บที่เปิดไหม (ไม่ได้เลือกสี/ไม่จำกัดสี = โชว์) */
   const sceneForTab = (sc: PersonalizeScene) => !tabColor || !sc.colors.length || sc.colors.includes(tabColor.id);
   const shown = cleanPersonalizeText(sample, value) ?? "YOUR NAME";
@@ -342,9 +449,9 @@ export function PersonalizeEditor({
             </button>
             {colors.map((c) => (
               <button key={c.id} type="button" onClick={() => setColorTab(c.id)} className={`${chip(colorTab === c.id)} inline-flex items-center gap-1.5`}>
-                {c.imageKey && (
+                {(value.colorImages[c.id] ?? c.imageKey) && (
                   // eslint-disable-next-line @next/next/no-img-element
-                  <img src={keyUrl(c.imageKey, 80)} alt="" className="w-4 h-4 rounded-full object-cover" />
+                  <img src={keyUrl(value.colorImages[c.id] ?? c.imageKey ?? "", 80)} alt="" className="w-4 h-4 rounded-full object-cover" />
                 )}
                 {c.label}
                 {value.colorOverrides[c.id] && <span className="rounded-full bg-amber-100 px-1.5 text-[10px] text-amber-700">แยก</span>}
@@ -389,6 +496,20 @@ export function PersonalizeEditor({
         </div>
       )}
 
+      {(value.enabled || alwaysEdit) && colors.length > 0 && (
+        <ColorPhotoStrip
+          colorImages={value.colorImages}
+          colors={colors}
+          activeId={tabColor?.id ?? photoId}
+          onPick={(id) => {
+            setPhotoId(id);
+            setColorTab(id);
+            setSceneId(null);
+          }}
+          onChange={setColorImages}
+        />
+      )}
+
       {(value.enabled || alwaysEdit) && (
         <div className="grid lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] gap-3">
           {/* พรีวิว + ลากวางตำแหน่ง — 📌 จอคอมค้างที่ตอนเลื่อนแผงขวา */}
@@ -413,7 +534,7 @@ export function PersonalizeEditor({
                   {sc.colors.length > 0 && <span className="rounded-full bg-sky-100 px-1.5 text-[10px] text-sky-700">{sc.colors.length} สี</span>}
                 </button>
               ))}
-              {value.scenes.length < PERSONALIZE_MAX_SCENES && imageOptions.length > 0 && (
+              {value.scenes.length < PERSONALIZE_MAX_SCENES && imgOpts.length > 0 && (
                 <button type="button" onClick={addScene} className="text-orange-600 hover:underline" title="เพิ่มรูปมุมอื่นให้ลูกค้าดูรอยปั๊ม (ตั้งตำแหน่งแยกต่อรูป)">
                   + เพิ่มฉาก
                 </button>
@@ -448,13 +569,13 @@ export function PersonalizeEditor({
             <div className="flex items-center justify-between mb-1.5 gap-2 flex-wrap">
               {scene ? (
                 <select value={scene.imageKey} onChange={(e) => e.target.value && setScene({ imageKey: e.target.value })} className="rounded-lg border border-slate-300 px-2 py-1 text-xs max-w-[60%]">
-                  {!imageOptions.some((o) => o.key === scene.imageKey) && <option value={scene.imageKey}>รูปที่เลือกไว้ (ไม่อยู่ในรายการแล้ว)</option>}
-                  {imageOptions.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
+                  {!imgOpts.some((o) => o.key === scene.imageKey) && <option value={scene.imageKey}>รูปที่เลือกไว้ (ไม่อยู่ในรายการแล้ว)</option>}
+                  {imgOpts.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
                 </select>
               ) : (
               <select value={value.imageKey ?? ""} onChange={(e) => set({ imageKey: e.target.value || null })} className="rounded-lg border border-slate-300 px-2 py-1 text-xs max-w-[60%]">
                 <option value="">รูปฉาก: รูปแรกของสินค้า (อัตโนมัติ)</option>
-                {imageOptions.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
+                {imgOpts.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
               </select>
               )}
               <div className="flex items-center gap-1">

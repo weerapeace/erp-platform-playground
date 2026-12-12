@@ -67,6 +67,9 @@ export function EngraveModelsPanel() {
                         ? <span className="rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">{t("ตั้งแล้ว", "Set")}</span>
                         : <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">{t("ยังไม่ตั้ง", "Not set")}</span>}
                       {r.web_on && <span className="rounded-full bg-sky-50 px-1.5 py-0.5 text-[10px] text-sky-700" title={t("ลูกค้าปั๊มชื่อบนเว็บได้", "Web customers can stamp")}>{t("เปิดบนเว็บ", "On web")}</span>}
+                      {r.colors > 0 && (r.own_photos > 0
+                        ? <span className={`rounded-full px-1.5 py-0.5 text-[10px] ${r.own_photos >= r.colors ? "bg-violet-50 text-violet-700" : "bg-amber-50 text-amber-700"}`} title={t("สีที่อัปโหลดรูปสลักเอง (สีที่เหลือใช้รูปเว็บ)", "Colours with an own engraving photo (the rest use web photos)")}>{t(`รูปสลักเอง ${r.own_photos}/${r.colors} สี`, `Own photo ${r.own_photos}/${r.colors} colours`)}</span>
+                        : r.ready && <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500" title={t("ยังใช้รูปเว็บทุกสี — ถ้ารูปมีตัวหนังสือติด อัปโหลดรูปสะอาดได้ที่ ตั้ง/แก้", "All colours use web photos — if a photo has text on it, upload a clean one via Set/Edit")}>{t("ใช้รูปเว็บ", "Web photos")}</span>)}
                     </div>
                     <div className="truncate text-[11px] text-slate-500">{r.name ?? "-"}</div>
                     <div className="text-[11px] text-slate-400">

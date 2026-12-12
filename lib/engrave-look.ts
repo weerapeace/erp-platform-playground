@@ -73,6 +73,7 @@ export function engraveLookSnap(look: EngraveLook, o: { type: string | null | un
       allColorImages: look.colors.flatMap((c) => c.images),
       overrideKey: color && look.config.colorOverrides[color.id] ? color.id : null,
       fallbackImageKey: look.fallbackImageKey,
+      colorKey: color?.id ?? null,
     },
   );
 }
@@ -89,4 +90,7 @@ export type EngraveModelRow = {
   ready: boolean;
   /** เปิดให้ลูกค้าปั๊มบนเว็บ */
   web_on: boolean;
+  /** 📷 สีที่อัปโหลดรูปสลักเอง (web_personalize.colorImages) / จำนวนสีของรุ่น — ป้าย "รูปสลักเอง x/y สี" */
+  own_photos: number;
+  colors: number;
 };

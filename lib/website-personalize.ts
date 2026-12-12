@@ -69,6 +69,9 @@ export interface PersonalizeConfig {
   colorOverrides: Record<string, PersonalizeColorOverride>;
   /** 🖼 ฉากพรีวิวเพิ่ม (นอกจากฉากหลัก imageKey) — ลูกค้ากดดูรอยปั๊มบนรูปมุมอื่น */
   scenes: PersonalizeScene[];
+  /** 📷 รูปสำหรับปั๊ม/สลักของแต่ละสี (คีย์ = id SKU ลูก → r2 key) — อัปโหลดเองเมื่อรูปเว็บมีตัวหนังสือ (เช่น YOUR NAME) ติดอยู่
+   *  ใช้แทนรูปฉากหลักของสีนั้นทุกที่: แผงตั้งค่า · ดูของจริงงานสลัก · ภาพในออเดอร์ · เว็บร้าน (products API ส่งเป็น colorImageUrls) · ไม่มี = รูปเว็บเดิม (2026-12-12) */
+  colorImages: Record<string, string>;
 }
 export interface PersonalizeChoice {
   text: string;
@@ -588,9 +591,21 @@ export const DEFAULT_PERSONALIZE: PersonalizeConfig = {
   foilFx: DEFAULT_FOIL_FX,
   colorOverrides: {},
   scenes: [],
+  colorImages: {},
 };
 
 const KEY_RE = /^[\w\-./%()]+$/;
+
+/** 📷 อ่านรูปสลักรายสีจาก DB (คีย์สี/คีย์รูปผิด = ตัดทิ้ง · เกินเพดานสี = ตัด) */
+export function normalizeColorImages(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (Object.keys(out).length >= PERSONALIZE_MAX_COLOR_OVERRIDES) break;
+    if (COLOR_KEY_RE.test(k) && typeof v === "string" && KEY_RE.test(v)) out[k] = v;
+  }
+  return out;
+}
 const ALIGNS = new Set<string>(["left", "center", "right"]);
 const num = (v: unknown, fb: number, lo: number, hi: number) => {
   const n = Number(v);
@@ -714,6 +729,7 @@ export function normalizePersonalize(raw: unknown): PersonalizeConfig {
     foilFx: normalizeFoilFxPair(r.foilFx),
     colorOverrides: normalizeColorOverrides(r.colorOverrides),
     scenes: normalizeScenes(r.scenes),
+    colorImages: normalizeColorImages(r.colorImages),
   };
 }
 
@@ -752,15 +768,17 @@ export interface PersonalizePreviewSnap {
 export function personalizeSnapshot(
   cfg: PersonalizeConfig,
   choice: PersonalizeChoice,
-  opts: { colorImages: string[]; allColorImages: string[]; overrideKey?: string | null; fallbackImageKey?: string | null },
+  opts: { colorImages: string[]; allColorImages: string[]; overrideKey?: string | null; fallbackImageKey?: string | null; /** id SKU ลูกของสีที่สั่ง — มีรูปสลักที่อัปโหลดเอง (cfg.colorImages) = ใช้รูปนั้น */ colorKey?: string | null },
 ): PersonalizePreviewSnap | null {
   const eff = applyColorOverride(cfg, opts.overrideKey ? cfg.colorOverrides[opts.overrideKey] : undefined);
   const pos = eff.positions.find((p) => p.enabled && p.key === choice.position);
   if (!pos) return null;
+  // 📷 รูปสลักของสีที่อัปโหลดเอง (ไม่มีตัวหนังสือติด) มาก่อนเสมอ
   // รูปฉากตั้งเป็นรูปของสี (หรือไม่ได้เลือก) = รูปของสีที่สั่ง · ไม่งั้น = รูปที่ตั้งไว้ (เหมือน personalizeForOption ฝั่งเว็บร้าน)
+  const own = opts.colorKey ? cfg.colorImages?.[opts.colorKey] : undefined;
   const colorImg = opts.colorImages[0];
   const sceneIsColorShot = !cfg.imageKey || opts.allColorImages.includes(cfg.imageKey);
-  const imageKey = colorImg && sceneIsColorShot ? colorImg : cfg.imageKey ?? colorImg ?? opts.fallbackImageKey ?? null;
+  const imageKey = own || (colorImg && sceneIsColorShot ? colorImg : cfg.imageKey ?? colorImg ?? opts.fallbackImageKey ?? null);
   if (!imageKey) return null;
   return {
     imageKey,

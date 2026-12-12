@@ -178,6 +178,7 @@ export async function listEngraveModels(admin: Admin): Promise<EngraveModelRow[]
       jobs: st.jobs, last_at: st.last, mode: s(e?.engrave_mode),
       shop_id: l.shop?.id ?? null, shop_name: l.shop?.name ?? null,
       ready: engraveLookReady({ ...l, ref: l.parent.code, childId: null }), web_on: !!l.config?.enabled,
+      own_photos: l.colors.filter((c) => !!l.config?.colorImages[c.id]).length, colors: l.colors.length,
     });
   }
   return rows.sort((a, b) => b.jobs - a.jobs || a.code.localeCompare(b.code));

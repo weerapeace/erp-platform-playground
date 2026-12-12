@@ -67,6 +67,17 @@ describe("createStorefrontOrder + 📸 ภาพรอยปั๊ม", () => {
     expect(pz.preview.embossFx).toBeTruthy();
   });
 
+  it("📷 สีที่อัปโหลดรูปสลักเอง: ภาพในออเดอร์ใช้รูปนั้น · สีอื่นยังใช้รูปของสี", async () => {
+    const { tables, db } = setup();
+    (tables.store_listings[0].web_personalize as Record<string, unknown>).colorImages = { [BLACK]: "storefront-products/u/clean-black.jpg" };
+    const r = await createStorefrontOrder(db, SHOP, order(`sku-${BLACK.slice(0, 8)}`, "emboss"));
+    expect(r.ok).toBe(true);
+    expect((tables.store_order_items[0].personalize as { preview: Record<string, unknown> }).preview).toMatchObject({ imageKey: "storefront-products/u/clean-black.jpg" });
+    const r2 = await createStorefrontOrder(db, SHOP, order(`sku-${RED.slice(0, 8)}`, "emboss"));
+    expect(r2.ok).toBe(true);
+    expect((tables.store_order_items[1].personalize as { preview: Record<string, unknown> }).preview).toMatchObject({ imageKey: "skus/red.jpg" });
+  });
+
   it("ออเดอร์เก่า (ไม่มีภาพ) อ่านได้ ไม่พัง", () => {
     const view = toOrderView({ order_no: "X", status: "pending", payment_method: "cod", payment_status: "unpaid", customer_name: "", customer_phone: "", subtotal: 0, shipping_fee: 0, discount: 0, grand_total: 0, note: null, created_at: "" } as never, [{ name: "a", variant_label: null, unit_price: 1, qty: 1, line_total: 1, personalize: { text: "BOB", style: "emboss", position: "right" } }], null, "th");
     expect(view.items[0].personalize).toEqual({ text: "BOB", style: "emboss", position: "right", preview: null });
