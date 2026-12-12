@@ -31,6 +31,7 @@ import { PlatformOrderPicker } from "@/components/platform-order-picker";
 import Link from "next/link";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { ExpandableText } from "@/components/expandable-text";
+import { useT } from "@/components/i18n";
 import { InstructionSettings } from "../instruction-settings";
 import { GIFT_INBOX_TABS, GiftInbox, InstructionTrash, type GiftCounts, type GiftInboxKind, type GiftInboxTab } from "../gift-panels";
 
@@ -41,11 +42,12 @@ const PLATFORMS = ["Shopee", "Lazada", "TikTok", "LINE", "Facebook", "IG", "เ�
 export default function InstructionsPage() {
   const { permsReady } = useAuth();
   const canView = usePermission("order_ops.view");
+  const t = useT();
   return (
     <PlaygroundShell>
       <div className="mx-auto w-full max-w-7xl px-3 py-3 sm:px-4">
-        {!permsReady ? <LoadingState label="กำลังตรวจสิทธิ์…" />
-          : !canView ? <AccessDenied message="หน้านี้สำหรับผู้มีสิทธิ์ดูงานหลังขาย (order_ops.view)" />
+        {!permsReady ? <LoadingState label={t("กำลังตรวจสิทธิ์…", "Checking permissions…")} />
+          : !canView ? <AccessDenied message={t("หน้านี้สำหรับผู้มีสิทธิ์ดูงานหลังขาย (order_ops.view)", "This page needs after-sales view permission (order_ops.view)")} />
           : <Suspense fallback={<LoadingState />}><Body /></Suspense>}
       </div>
     </PlaygroundShell>
@@ -61,6 +63,7 @@ const SECTIONS: Section[] = ["inbox", "settings"];
 const KINDS: GiftInboxKind[] = ["", "card", "engrave", "chat", "other"];
 
 function Body() {
+  const t = useT();
   const router = useRouter();
   const sp = useSearchParams();
   const canManage = usePermission("order_ops.manage");
@@ -101,24 +104,24 @@ function Body() {
   }, [bump]);
 
   const tabs: { key: Section; label: string; badge?: number; danger?: boolean; icon: string }[] = [
-    { key: "inbox", label: "งานพิเศษ", badge: gift.open ?? ((gift.no_ins ?? 0) + (gift.ins_todo ?? 0)), danger: (gift.stage_incomplete ?? gift.engrave_missing ?? 0) > 0, icon: "i:inbox" },
-    ...(canManage ? [{ key: "settings" as Section, label: "ตั้งค่า", icon: "i:settings" }] : []),
+    { key: "inbox", label: t("งานพิเศษ", "Special jobs"), badge: gift.open ?? ((gift.no_ins ?? 0) + (gift.ins_todo ?? 0)), danger: (gift.stage_incomplete ?? gift.engrave_missing ?? 0) > 0, icon: "i:inbox" },
+    ...(canManage ? [{ key: "settings" as Section, label: t("ตั้งค่า", "Settings"), icon: "i:settings" }] : []),
   ];
 
   return (
     <>
       <div className="mb-2 flex flex-wrap items-end justify-between gap-2">
         <div className="min-w-0">
-          <h1 className="text-xl font-bold text-slate-900">คำสั่งพิเศษ &amp; การ์ด</h1>
+          <h1 className="text-xl font-bold text-slate-900">{t("คำสั่งพิเศษ & การ์ด", "Special orders & cards")}</h1>
           {/* คำอธิบาย: จอคอมโชว์เต็ม (ตัดบรรทัดเอง) · มือถือย่อ 2 บรรทัด + "อ่านเพิ่ม" (ของกลาง ExpandableText · สเปก 7.2 เจ้าของเลือก 2026-12-05) */}
-          <ExpandableText className="max-w-[46rem] text-sm text-slate-500">ออเดอร์ที่ลูกค้าฝากข้อความ/ซื้อสินค้าสลัก/แจ้งทางแชท → กดแถวสร้างคำสั่งพิเศษ → พิมพ์การ์ด/ใบสลัก → รอของ · เด้งเตือนที่หน้าแพ็กของตอนสแกนออเดอร์</ExpandableText>
+          <ExpandableText className="max-w-[46rem] text-sm text-slate-500">{t("ออเดอร์ที่ลูกค้าฝากข้อความ/ซื้อสินค้าสลัก/แจ้งทางแชท → กดแถวสร้างคำสั่งพิเศษ → พิมพ์การ์ด/ใบสลัก → รอของ · เด้งเตือนที่หน้าแพ็กของตอนสแกนออเดอร์", "Orders with a customer message / engraved product / chat request → tap a row to create a special order → print the card/engrave sheet → wait for stock · a reminder pops up on the packing page when the order is scanned")}</ExpandableText>
         </div>
         <div className="flex flex-wrap gap-2">
-          {canEditIns && <button type="button" onClick={() => setChatNew(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-sky-600 px-3 text-sm font-medium text-white hover:bg-sky-700" title="ลูกค้าแจ้งทางแชท ไม่ได้ลงหมายเหตุในออเดอร์"><Icon value="i:plus" /> คำสั่งพิเศษ</button>}
+          {canEditIns && <button type="button" onClick={() => setChatNew(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-sky-600 px-3 text-sm font-medium text-white hover:bg-sky-700" title={t("ลูกค้าแจ้งทางแชท ไม่ได้ลงหมายเหตุในออเดอร์", "Customer told us in chat, not in the order note")}><Icon value="i:plus" /> {t("คำสั่งพิเศษ", "Special order")}</button>}
           {section === "inbox" && (
-            <Link href="/order-ops/gift-cards/edit?new=1" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50"><Icon value="i:plus" /> การ์ดใหม่ (ไม่ผูกออเดอร์)</Link>
+            <Link href="/order-ops/gift-cards/edit?new=1" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50"><Icon value="i:plus" /> {t("การ์ดใหม่ (ไม่ผูกออเดอร์)", "New card (no order)")}</Link>
           )}
-          {section === "inbox" && canDeleteIns && <button type="button" onClick={() => setTrashOpen(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-600 hover:bg-slate-50"><Icon value="i:trash" /> ถังขยะคำสั่ง</button>}
+          {section === "inbox" && canDeleteIns && <button type="button" onClick={() => setTrashOpen(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-600 hover:bg-slate-50"><Icon value="i:trash" /> {t("ถังขยะคำสั่ง", "Jobs trash")}</button>}
         </div>
       </div>
       {chatNew && (
@@ -144,7 +147,7 @@ function Body() {
       ) : canManage ? (
           <InstructionSettings options={hubOptions} onOptionsChanged={reloadOptions} onChanged={refresh}
             openCommands={() => setOptOpen(true)} openEngrave={() => setEngraveOpen(true)} openInsTrash={() => setTrashOpen(true)} />
-        ) : <AccessDenied message="ตั้งค่าต้องมีสิทธิ์ order_ops.manage" />}
+        ) : <AccessDenied message={t("ตั้งค่าต้องมีสิทธิ์ order_ops.manage", "Settings need the order_ops.manage permission")} />}
       <InstructionTrash open={trashOpen} onClose={() => setTrashOpen(false)} onRestored={refresh} />
       <OptionsManager open={optOpen} onClose={() => setOptOpen(false)} kind="instruction_command" options={hubOptions} onChanged={reloadOptions} />
       <EngraveSettings open={engraveOpen} onClose={() => setEngraveOpen(false)} options={hubOptions} onChanged={reloadOptions} />

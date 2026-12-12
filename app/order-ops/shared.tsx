@@ -4,6 +4,7 @@
 // งานหลังขาย — ชิ้นส่วนที่ 2 หน้าใช้ร่วมกัน (/order-ops/instructions · /order-ops/after-sales)
 // แถบโหมดทดลอง · ช่องเลขออเดอร์ (ดึงจากศูนย์ออเดอร์) · ป้ายสถานะ · ประวัติ · จัดการตัวเลือก
 // API เดียว: /api/order-ops · กติกา: lib/order-ops
+// 2 ภาษา (2026-12-12): ข้อความหน้าจอ t()/tr() · ชื่อตัวเลือกที่ตั้งเอง = order_ops_options.label_en (ว่าง = ไทย) ผ่าน optText/labelText
 // ============================================================
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -16,6 +17,8 @@ import Link from "next/link";
 import { useToast } from "@/components/toast";
 import { usePermission } from "@/components/auth";
 import { Icon } from "@/components/icon";
+import { useT } from "@/components/i18n";
+import { tr } from "@/lib/lang";
 import { SkuPicker, type SkuPickerValue } from "@/components/pickers";
 import { PlatformOrderPicker } from "@/components/platform-order-picker";
 import { r2ImageUrl } from "@/lib/r2-image";
@@ -37,30 +40,32 @@ export function Pill({ tone = "neutral", children, title }: { tone?: Tone; child
 }
 
 export function TrialPill() {
-  return <Pill tone="warning" title="ข้อมูลทดลอง — กดล้างทีเดียวได้">ทดลอง</Pill>;
+  const t = useT();
+  return <Pill tone="warning" title={t("ข้อมูลทดลอง — กดล้างทีเดียวได้", "Trial data — can be cleared in one go")}>{t("ทดลอง", "Trial")}</Pill>;
 }
 
 export async function opsJson<T = Record<string, unknown>>(url: string, init?: RequestInit): Promise<T> {
   const res = await apiFetch(url, init);
   const j = (await res.json().catch(() => ({}))) as T & { error?: string };
-  if (!res.ok) { const e = new Error(j.error || "ทำรายการไม่สำเร็จ ลองใหม่อีกครั้ง") as Error & { status?: number; data?: unknown }; e.status = res.status; e.data = j; throw e; }
+  if (!res.ok) { const e = new Error(j.error || tr("ทำรายการไม่สำเร็จ ลองใหม่อีกครั้ง", "That didn't work. Try again.")) as Error & { status?: number; data?: unknown }; e.status = res.status; e.data = j; throw e; }
   return j;
 }
 
 /** แถบเหลืองโหมดทดลอง + ใส่ข้อมูลตัวอย่าง + ล้างข้อมูลทดลอง (ย้อนได้) */
 export function TrialBanner({ trialCount, trialMode = true, onChanged }: { trialCount: number; /** สวิตช์โหมดทดลอง (หน้าตั้งค่า › ย้ายข้อมูลจากแอปเก่า) — ปิด + ไม่มีรายการทดลองค้าง = ไม่โชว์แถบ */ trialMode?: boolean; onChanged: () => void }) {
   const toast = useToast();
+  const t = useT();
   const canManage = usePermission("order_ops.manage");
   const [busy, setBusy] = useState(false);
 
   const clear = async () => {
-    const ok = await askConfirm({ title: "ล้างข้อมูลทดลองทั้งหมด?", message: `ย้ายรายการที่ติดป้าย "ทดลอง" ${trialCount} รายการลงถังขยะ (ทั้งคำสั่งพิเศษ รอของ ซ่อม/คืน) · กู้คืนได้จากถังขยะ · ข้อมูลจริงไม่ถูกแตะ`, confirmText: "ล้างข้อมูลทดลอง", variant: "danger" });
+    const ok = await askConfirm({ title: t("ล้างข้อมูลทดลองทั้งหมด?", "Clear all trial data?"), message: t(`ย้ายรายการที่ติดป้าย "ทดลอง" ${trialCount} รายการลงถังขยะ (ทั้งคำสั่งพิเศษ รอของ ซ่อม/คืน) · กู้คืนได้จากถังขยะ · ข้อมูลจริงไม่ถูกแตะ`, `Move ${trialCount} items tagged "Trial" to the trash (special orders, waiting, repairs/returns) · restorable from the trash · real data isn't touched`), confirmText: t("ล้างข้อมูลทดลอง", "Clear trial data"), variant: "danger" });
     if (!ok) return;
     setBusy(true);
     try {
       const r = await opsJson<{ count: number; at: string }>("/api/order-ops", { method: "DELETE", body: JSON.stringify({ action: "clear_trial" }) });
       onChanged();
-      toast.undo(`ล้างแล้ว ${r.count} รายการ`, async () => {
+      toast.undo(t(`ล้างแล้ว ${r.count} รายการ`, `Cleared ${r.count} items`), async () => {
         await opsJson("/api/order-ops", { method: "DELETE", body: JSON.stringify({ action: "undo_clear_trial", at: r.at }) });
         onChanged();
       }, { ms: 10_000 });
@@ -72,13 +77,13 @@ export function TrialBanner({ trialCount, trialMode = true, onChanged }: { trial
   return (
     <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
       <Icon name="flask" className="h-4 w-4 shrink-0" />
-      {!trialMode ? <span className="min-w-0 flex-1">ใช้งานจริงแล้ว (ปิดโหมดทดลอง) — ยังมีรายการทดลองค้าง {trialCount} รายการ ล้างทิ้งได้</span> : (
+      {!trialMode ? <span className="min-w-0 flex-1">{t(`ใช้งานจริงแล้ว (ปิดโหมดทดลอง) — ยังมีรายการทดลองค้าง ${trialCount} รายการ ล้างทิ้งได้`, `Live now (trial mode off) — ${trialCount} trial items are left and can be cleared`)}</span> : (
       <span className="min-w-0 flex-1">
         {/* ข้อความใหม่ให้เข้าใจง่าย + ปุ่มพาไปหัวข้อย้ายข้อมูลโดยตรง (สเปก 6 ธ.ค. 1.1) */}
-        <b className="font-semibold">ตอนนี้ยังเป็นระบบทดลอง</b> ข้อมูลจากแอปเก่ายังไม่เข้ามา · รายการที่สร้างตอนนี้ติดป้าย &quot;ทดลอง&quot;
+        <b className="font-semibold">{t("ตอนนี้ยังเป็นระบบทดลอง", "This is still a trial system")}</b> {t("ข้อมูลจากแอปเก่ายังไม่เข้ามา · รายการที่สร้างตอนนี้ติดป้าย \"ทดลอง\"", "Data from the old app isn't in yet · items created now are tagged \"Trial\"")}
       </span>)}
-      {trialMode && canManage && <Link href="/order-ops/instructions?s=settings#migrate" className="inline-flex items-center gap-1 rounded-md bg-amber-600 px-2.5 py-1 font-medium text-white hover:bg-amber-700"><Icon value="i:arrow-right" /> ไปหน้าย้ายข้อมูล</Link>}
-      {canManage && trialCount > 0 && <button disabled={busy} onClick={clear} className="rounded-md border border-amber-300 bg-white px-2 py-1 font-medium hover:bg-amber-100 disabled:opacity-50">ล้างข้อมูลทดลอง ({trialCount})</button>}
+      {trialMode && canManage && <Link href="/order-ops/instructions?s=settings#migrate" className="inline-flex items-center gap-1 rounded-md bg-amber-600 px-2.5 py-1 font-medium text-white hover:bg-amber-700"><Icon value="i:arrow-right" /> {t("ไปหน้าย้ายข้อมูล", "Go to data import")}</Link>}
+      {canManage && trialCount > 0 && <button disabled={busy} onClick={clear} className="rounded-md border border-amber-300 bg-white px-2 py-1 font-medium hover:bg-amber-100 disabled:opacity-50">{t("ล้างข้อมูลทดลอง", "Clear trial data")} ({trialCount})</button>}
     </div>
   );
 }
@@ -96,6 +101,7 @@ type Existing = { instructions: { id: string; status: string }[]; cases: { id: s
 export function OrderNoField({ value, onChange, onFound, autoFocus }: {
   value: string; onChange: (v: string) => void; onFound: (o: OrderHit | null, existing: Existing | null) => void; autoFocus?: boolean;
 }) {
+  const t = useT();
   const [state, setState] = useState<"idle" | "loading" | "found" | "none">("idle");
   const [hit, setHit] = useState<OrderHit | null>(null);
   const [existing, setExisting] = useState<Existing | null>(null);
@@ -121,17 +127,17 @@ export function OrderNoField({ value, onChange, onFound, autoFocus }: {
   const dupCount = (existing?.instructions.length ?? 0) + (existing?.cases.length ?? 0);
   return (
     <div>
-      <input autoFocus={autoFocus} value={value} onChange={(e) => onChange(e.target.value)} placeholder="พิมพ์หรือสแกนเลขออเดอร์" className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm focus:border-sky-500 focus:outline-none" />
+      <input autoFocus={autoFocus} value={value} onChange={(e) => onChange(e.target.value)} placeholder={t("พิมพ์หรือสแกนเลขออเดอร์", "Type or scan the order number")} className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm focus:border-sky-500 focus:outline-none" />
       <div className="mt-1 min-h-[1.25rem] text-xs">
-        {state === "loading" && <span className="text-slate-400">กำลังหาในศูนย์ออเดอร์…</span>}
+        {state === "loading" && <span className="text-slate-400">{t("กำลังหาในศูนย์ออเดอร์…", "Searching the order center…")}</span>}
         {state === "found" && hit && (
           <span className="text-emerald-700">
             <Icon name="check" className="mr-1 inline h-3.5 w-3.5" />
-            เจอในศูนย์ออเดอร์: {hit.platform ?? "-"} · {hit.customer_name ?? "ไม่มีชื่อ"} · {hit.items.map((i) => `${i.sku ?? "?"}×${i.qty}`).join(", ") || "ไม่มีรายการสินค้า"}
+            {t("เจอในศูนย์ออเดอร์:", "Found in the order center:")} {hit.platform ?? "-"} · {hit.customer_name ?? t("ไม่มีชื่อ", "No name")} · {hit.items.map((i) => `${i.sku ?? "?"}×${i.qty}`).join(", ") || t("ไม่มีรายการสินค้า", "No items")}
           </span>
         )}
-        {state === "none" && <span className="text-slate-500">ไม่เจอในศูนย์ออเดอร์ (ใบเก่า/ยังไม่ดึง) — กรอกชื่อลูกค้าและสินค้าเองได้</span>}
-        {dupCount > 0 && <span className="ml-2 text-amber-700">· ออเดอร์นี้มีบันทึกอยู่แล้ว {dupCount} รายการ</span>}
+        {state === "none" && <span className="text-slate-500">{t("ไม่เจอในศูนย์ออเดอร์ (ใบเก่า/ยังไม่ดึง) — กรอกชื่อลูกค้าและสินค้าเองได้", "Not in the order center (old order / not pulled yet) — type the customer and product yourself")}</span>}
+        {dupCount > 0 && <span className="ml-2 text-amber-700">· {t(`ออเดอร์นี้มีบันทึกอยู่แล้ว ${dupCount} รายการ`, `This order already has ${dupCount} records`)}</span>}
       </div>
     </div>
   );
@@ -143,10 +149,11 @@ export function SkuField({ value, onChange, items, decode }: {
   /** ถอดรหัสท้าย SKU เป็นป้าย เช่น "ฟอยทอง · ตรงกลาง" (ไม่ใช่ SKU สลัก = null) */
   decode?: (sku: string | null) => string | null;
 }) {
+  const t = useT();
   const own = decode?.(value) ?? null;
   return (
     <div>
-      <input value={value} onChange={(e) => onChange(e.target.value)} placeholder="รหัสสินค้า เช่น TTM061-04" className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm focus:border-sky-500 focus:outline-none" />
+      <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={t("รหัสสินค้า เช่น TTM061-04", "Product code, e.g. TTM061-04")} className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm focus:border-sky-500 focus:outline-none" />
       {own && !items.some((i) => i.sku === value) && <div className="mt-1"><Pill tone="accent">{own}</Pill></div>}
       {items.length > 0 && (
         <div className="mt-1 flex flex-wrap gap-1">
@@ -176,7 +183,16 @@ export function Field({ label, children, hint }: { label: string; children: Reac
 
 export const inputCls = "w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none";
 
-export type OptionRow = { id: string; kind: "instruction_command" | "repair_topic" | "engrave_special" | "engrave_font" | "engrave_sku_type" | "engrave_sku_pos" | "command_choice" | "command_phrase" | "special_wrap" | "card_phrase" | "repair_resolution" | "return_type" | "return_reason" | "wait_phrase"; label: string; value?: string | null; sort_order: number; is_active: boolean; extra?: { sku_id?: string; sku_code?: string | null; template_group?: string } | null };
+export type OptionRow = { id: string; kind: "instruction_command" | "repair_topic" | "engrave_special" | "engrave_font" | "engrave_sku_type" | "engrave_sku_pos" | "command_choice" | "command_phrase" | "special_wrap" | "card_phrase" | "repair_resolution" | "return_type" | "return_reason" | "wait_phrase"; label: string; /** ชื่ออังกฤษ (ว่าง = ใช้ไทย) */ label_en?: string | null; value?: string | null; sort_order: number; is_active: boolean; extra?: { sku_id?: string; sku_code?: string | null; template_group?: string } | null };
+
+/** ชื่อตัวเลือกตามภาษา (ชื่ออังกฤษว่าง = ใช้ไทย) — เรียกในคอมโพเนนต์ที่มี useT() จะสลับภาษาตาม */
+export const optText = (o: Pick<OptionRow, "label" | "label_en"> | null | undefined, fallback = ""): string => (o ? tr(o.label, o.label_en || o.label) : fallback);
+/** ชื่อที่แสดงจากชื่อไทยที่เก็บไว้ (คำสั่ง · ตัวเลือก) — ไม่เจอในตัวเลือก = ชื่อเดิม */
+export function labelText(options: OptionRow[], kind: OptionRow["kind"] | OptionRow["kind"][], label: string): string {
+  const ks: string[] = Array.isArray(kind) ? kind : [kind];
+  const o = options.find((x) => ks.includes(x.kind) && x.label === label);
+  return o ? optText(o) : label;
+}
 
 export function useOpsOptions() {
   const [options, setOptions] = useState<OptionRow[]>([]);
@@ -188,11 +204,14 @@ export function useOpsOptions() {
   return { options, platforms, reload: load };
 }
 
-/** ชื่อป๊อปจัดการตัวเลือกต่อชนิด */
-const OPTION_TITLE: Partial<Record<OptionRow["kind"], string>> = {
-  instruction_command: "จัดการคำสั่ง", repair_topic: "จัดการหัวข้อซ่อม", repair_resolution: "จัดการวิธีแก้",
-  return_type: "จัดการชนิดของคืน", return_reason: "จัดการเหตุผลคืน", wait_phrase: "จัดการข้อความลัดรอของ",
+/** ชื่อป๊อปจัดการตัวเลือกต่อชนิด [ไทย, อังกฤษ] */
+const OPTION_TITLE: Partial<Record<OptionRow["kind"], [string, string]>> = {
+  instruction_command: ["จัดการคำสั่ง", "Manage commands"], repair_topic: ["จัดการหัวข้อซ่อม", "Manage repair topics"], repair_resolution: ["จัดการวิธีแก้", "Manage fixes"],
+  return_type: ["จัดการชนิดของคืน", "Manage return types"], return_reason: ["จัดการเหตุผลคืน", "Manage return reasons"], wait_phrase: ["จัดการข้อความลัดรอของ", "Manage waiting shortcuts"],
 };
+/** ชนิดกล่องของคำสั่ง (อังกฤษ) — คู่กับ COMMAND_BOX_LABEL */
+const COMMAND_BOX_LABEL_EN: Record<CommandBox, string> = { choice: "Pick from a list", card: "Card (message + template)", swap: "Swap product (pick SKU)", phrase: "Shortcut text (with numbers)", text: "Text box", none: "No box" };
+const boxLabel = (b: CommandBox) => tr(COMMAND_BOX_LABEL[b], COMMAND_BOX_LABEL_EN[b]);
 
 /**
  * ปุ่มตัวเลือก (แทนดรอปดาวน์) จากตัวเลือกที่ตั้งค่าได้ — กดซ้ำ = เอาออก · หัวหน้ามีปุ่ม "ตั้งค่า" เพิ่ม/แก้/เรียง/ซ่อน (เจ้าของสั่ง 2026-11-25 ข้อ 4)
@@ -202,6 +221,7 @@ export function OptionChips({ kind, options, value, onChange, onChanged, label, 
   kind: OptionRow["kind"]; options: OptionRow[]; value: string; onChange: (v: string) => void; onChanged: () => void;
   label: string; required?: boolean; emptyLabel?: string;
 }) {
+  const t = useT();
   const canManage = usePermission("order_ops.manage");
   const [manage, setManage] = useState(false);
   const list = options.filter((o) => o.kind === kind && (o.is_active || o.label === value)).map((o) => o.label);
@@ -210,14 +230,14 @@ export function OptionChips({ kind, options, value, onChange, onChanged, label, 
     <div>
       <div className="mb-1 flex items-center gap-2 text-xs font-medium text-slate-600">
         <span>{label}{required ? " *" : ""}</span>
-        {canManage && <button type="button" onClick={() => setManage(true)} className="inline-flex items-center gap-0.5 text-[11px] font-normal text-sky-700 hover:underline"><Icon name="settings" className="h-3 w-3" /> ตั้งค่า</button>}
+        {canManage && <button type="button" onClick={() => setManage(true)} className="inline-flex items-center gap-0.5 text-[11px] font-normal text-sky-700 hover:underline"><Icon name="settings" className="h-3 w-3" /> {t("ตั้งค่า", "Settings")}</button>}
       </div>
       <div className="flex flex-wrap gap-1.5">
         {list.map((l) => (
           <button key={l} type="button" onClick={() => onChange(value === l && !required ? "" : l)}
-            className={`rounded-full border px-3 py-1 text-xs ${value === l ? "border-sky-400 bg-sky-50 font-medium text-sky-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>{l}</button>
+            className={`rounded-full border px-3 py-1 text-xs ${value === l ? "border-sky-400 bg-sky-50 font-medium text-sky-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>{labelText(options, kind, l)}</button>
         ))}
-        {!list.length && <span className="text-[11px] text-slate-400">{emptyLabel ?? "ยังไม่มีตัวเลือก"}{canManage ? " — กด ตั้งค่า เพื่อเพิ่ม" : ""}</span>}
+        {!list.length && <span className="text-[11px] text-slate-400">{emptyLabel ?? t("ยังไม่มีตัวเลือก", "No options yet")}{canManage ? t(" — กด ตั้งค่า เพื่อเพิ่ม", " — use Settings to add") : ""}</span>}
       </div>
       {manage && <OptionsManager open onClose={() => setManage(false)} kind={kind} options={options} onChanged={onChanged} />}
     </div>
@@ -230,12 +250,14 @@ export type OrderEntryValue = { order_no: string; platform: string; customer_nam
  *   พิมพ์/สแกน หรือ "เลือกออเดอร์" → เจอในศูนย์ออเดอร์ = ช่องทาง/ลูกค้าอ่านอย่างเดียว + กดเลือกสินค้าจากรูปในออเดอร์
  *   ไม่มีออเดอร์ = ช่องทางเลือกจากร้านในระบบ · ลูกค้าพิมพ์เอง · สินค้าใช้ตัวเลือกสินค้ากลาง (SkuPicker)
  */
-export function OrderEntry({ value, onChange, platforms, required, autoFocus, existingLabel, onOrder, skuLabel = "สินค้า" }: {
+export function OrderEntry({ value, onChange, platforms, required, autoFocus, existingLabel, onOrder, skuLabel }: {
   value: OrderEntryValue; onChange: (p: Partial<OrderEntryValue>) => void; platforms: string[];
   required?: boolean; autoFocus?: boolean; existingLabel?: string; skuLabel?: string;
   /** เจอ/ไม่เจอออเดอร์ (ไว้เติมหมายเหตุ/ที่อยู่) */
   onOrder?: (o: OrderHit | null) => void;
 }) {
+  const t = useT();
+  skuLabel = skuLabel ?? t("สินค้า", "Product");
   const [items, setItems] = useState<OrderHit["items"]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const vRef = useRef(value); vRef.current = value;
@@ -253,24 +275,24 @@ export function OrderEntry({ value, onChange, platforms, required, autoFocus, ex
   const plats = [...new Set([...platforms, ...(value.platform ? [value.platform] : [])])];
   return (
     <div className="space-y-3">
-      <Field label={`เลขออเดอร์${required ? " *" : " (ถ้ามี)"}`}>
+      <Field label={`${t("เลขออเดอร์", "Order number")}${required ? " *" : t(" (ถ้ามี)", " (if any)")}`}>
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1"><OrderNoField value={value.order_no} onChange={(v) => onChange({ order_no: v })} onFound={(o) => found(o)} autoFocus={autoFocus} /></div>
-          <button type="button" onClick={() => setPickerOpen(true)} className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50"><Icon name="list" className="h-4 w-4" /> เลือกออเดอร์</button>
+          <button type="button" onClick={() => setPickerOpen(true)} className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50"><Icon name="list" className="h-4 w-4" /> {t("เลือกออเดอร์", "Pick order")}</button>
         </div>
       </Field>
       {linked ? (
         <>
           <div className="grid grid-cols-2 gap-2">
-            {([["ช่องทาง", value.platform], ["ลูกค้า", value.customer_name]] as const).map(([l, v], i) => (
+            {([[t("ช่องทาง", "Channel"), value.platform], [t("ลูกค้า", "Customer"), value.customer_name]] as const).map(([l, v], i) => (
               <div key={l}>
                 <div className="mb-1 text-xs text-slate-500">{l}</div>
-                <div title="มาจากศูนย์ออเดอร์ — แก้ไม่ได้" className="flex h-9 items-center gap-1.5 truncate rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-700"><Icon name="lock" className="h-3.5 w-3.5 shrink-0 text-slate-400" />{i === 0 && v && <PlatformIcon name={v} size={16} title={false} />}<span className="truncate">{v || "-"}</span></div>
+                <div title={t("มาจากศูนย์ออเดอร์ — แก้ไม่ได้", "From the order center — can't be edited")} className="flex h-9 items-center gap-1.5 truncate rounded-lg border border-slate-200 bg-slate-50 px-3 text-sm text-slate-700"><Icon name="lock" className="h-3.5 w-3.5 shrink-0 text-slate-400" />{i === 0 && v && <PlatformIcon name={v} size={16} title={false} />}<span className="truncate">{v || "-"}</span></div>
               </div>
             ))}
           </div>
           <div>
-            <div className="mb-1 text-xs text-slate-500">{skuLabel} — กดเลือกจากออเดอร์</div>
+            <div className="mb-1 text-xs text-slate-500">{skuLabel} — {t("กดเลือกจากออเดอร์", "pick from the order")}</div>
             <div className="grid gap-1.5 sm:grid-cols-2">
               {items.map((it, i) => {
                 const on = !!it.sku && value.sku === it.sku;
@@ -290,15 +312,15 @@ export function OrderEntry({ value, onChange, platforms, required, autoFocus, ex
       ) : (
         <>
           <div className="grid grid-cols-2 gap-2">
-            <Field label="ช่องทาง">
+            <Field label={t("ช่องทาง", "Channel")}>
               <select value={value.platform} onChange={(e) => onChange({ platform: e.target.value })} className={inputCls}>
                 <option value="">-</option>{plats.map((p) => <option key={p} value={p}>{p}</option>)}
               </select>
             </Field>
-            <Field label="ชื่อลูกค้า"><input value={value.customer_name} onChange={(e) => onChange({ customer_name: e.target.value })} className={inputCls} /></Field>
+            <Field label={t("ชื่อลูกค้า", "Customer name")}><input value={value.customer_name} onChange={(e) => onChange({ customer_name: e.target.value })} className={inputCls} /></Field>
           </div>
           <Field label={skuLabel}>
-            <SkuPicker value={value.sku ? ({ id: value.sku, code: value.sku, name: value.sku } as SkuPickerValue) : null} onChange={(v) => onChange({ sku: v?.code ?? "" })} placeholder="ค้นรหัส / ชื่อสินค้า" />
+            <SkuPicker value={value.sku ? ({ id: value.sku, code: value.sku, name: value.sku } as SkuPickerValue) : null} onChange={(v) => onChange({ sku: v?.code ?? "" })} placeholder={t("ค้นรหัส / ชื่อสินค้า", "Search code / product name")} />
           </Field>
         </>
       )}
@@ -313,6 +335,7 @@ export function OptionsManager({ open, onClose, kind, options, onChanged }: {
   open: boolean; onClose: () => void; kind: OptionRow["kind"]; options: OptionRow[]; onChanged: () => void;
 }) {
   const toast = useToast();
+  const t = useT();
   const [label, setLabel] = useState("");
   const [choiceFor, setChoiceFor] = useState<string | null>(null);
   const [phraseFor, setPhraseFor] = useState<string | null>(null);
@@ -323,7 +346,8 @@ export function OptionsManager({ open, onClose, kind, options, onChanged }: {
     opsJson<{ templates: { group?: string | null }[] }>("/api/order-gift-cards?view=templates").then((r) => setTplGroups([...new Set(r.templates.map((t) => (t.group ?? "").trim()).filter(Boolean))])).catch(() => {});
   }, [open, kind]);
   const rows = options.filter((o) => o.kind === kind);
-  const title = OPTION_TITLE[kind] ?? "จัดการตัวเลือก";
+  const ttl = OPTION_TITLE[kind];
+  const title = ttl ? t(ttl[0], ttl[1]) : t("จัดการตัวเลือก", "Manage options");
 
   const add = async () => {
     if (!label.trim()) return;
@@ -335,9 +359,10 @@ export function OptionsManager({ open, onClose, kind, options, onChanged }: {
     catch (e) { toast.error((e as Error).message); }
   };
   const rename = async (o: OptionRow) => {
-    const v = window.prompt("แก้ชื่อตัวเลือก", o.label);
+    const v = window.prompt(t("แก้ชื่อตัวเลือก", "Rename option"), o.label);
     if (v && v.trim() && v.trim() !== o.label) await patch(o, { label: v.trim() });
   };
+  const renameEn = (o: OptionRow) => editOptionEn(o, patch, (m, f) => toast.undo(m, f));
   const move = async (i: number, d: -1 | 1) => {
     const a = rows[i], b = rows[i + d];
     if (!a || !b) return;
@@ -349,37 +374,38 @@ export function OptionsManager({ open, onClose, kind, options, onChanged }: {
     <ERPModal open={open} onClose={onClose} title={title} size="md" defaultExpanded={false} storageKey="order-ops-options">
       <div className="space-y-2">
         <div className="flex gap-2">
-          <input value={label} onChange={(e) => setLabel(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void add(); }} placeholder="เพิ่มตัวเลือกใหม่…" className={inputCls} />
-          <button onClick={add} className="shrink-0 rounded-lg bg-sky-600 px-3 text-sm font-medium text-white hover:bg-sky-700">เพิ่ม</button>
+          <input value={label} onChange={(e) => setLabel(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void add(); }} placeholder={t("เพิ่มตัวเลือกใหม่…", "Add a new option…")} className={inputCls} />
+          <button onClick={add} className="shrink-0 rounded-lg bg-sky-600 px-3 text-sm font-medium text-white hover:bg-sky-700">{t("เพิ่ม", "Add")}</button>
         </div>
         <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
           {rows.map((o, i) => (
             <li key={o.id} className="flex items-center gap-2 px-3 py-2 text-sm">
-              <span className={`flex-1 ${o.is_active ? "" : "text-slate-400 line-through"}`}>{o.label}</span>
+              <OptionName o={o} />
               {kind === "instruction_command" && (
                 <>
-                  <select value={isCommandBox(o.value) ? o.value : ""} onChange={(e) => void patch(o, { value: e.target.value || null })} title="กดชิปคำสั่งนี้แล้วโชว์กล่องแบบไหน" className="h-7 rounded border border-slate-200 bg-white px-1 text-xs text-slate-600">
-                    <option value="">กล่อง: เดาจากชื่อ ({COMMAND_BOX_LABEL[guessCommandBox(o.label)]})</option>
-                    {(Object.keys(COMMAND_BOX_LABEL) as CommandBox[]).map((b) => <option key={b} value={b}>กล่อง: {COMMAND_BOX_LABEL[b]}</option>)}
+                  <select value={isCommandBox(o.value) ? o.value : ""} onChange={(e) => void patch(o, { value: e.target.value || null })} title={t("กดชิปคำสั่งนี้แล้วโชว์กล่องแบบไหน", "Which box shows when this command is picked")} className="h-7 rounded border border-slate-200 bg-white px-1 text-xs text-slate-600">
+                    <option value="">{t("กล่อง: เดาจากชื่อ", "Box: guess from name")} ({boxLabel(guessCommandBox(o.label))})</option>
+                    {(Object.keys(COMMAND_BOX_LABEL) as CommandBox[]).map((b) => <option key={b} value={b}>{t("กล่อง:", "Box:")} {boxLabel(b)}</option>)}
                   </select>
-                  {commandBoxOf(o.label, o.value) === "phrase" && <button onClick={() => setPhraseFor(o.label)} className="rounded border border-slate-200 px-2 py-0.5 text-xs text-sky-700 hover:bg-slate-50">ข้อความลัด ({options.filter((x) => x.kind === "command_phrase" && x.value === o.label).length})</button>}
-                  {commandBoxOf(o.label, o.value) === "card" && <button onClick={() => setCardPhrases(true)} title="ข้อความการ์ดสำเร็จรูป (ใช้ร่วมทุกคำสั่งการ์ด)" className="rounded border border-slate-200 px-2 py-0.5 text-xs text-sky-700 hover:bg-slate-50">ข้อความสำเร็จรูป ({options.filter((x) => x.kind === "card_phrase").length})</button>}
+                  {commandBoxOf(o.label, o.value) === "phrase" && <button onClick={() => setPhraseFor(o.label)} className="rounded border border-slate-200 px-2 py-0.5 text-xs text-sky-700 hover:bg-slate-50">{t("ข้อความลัด", "Shortcuts")} ({options.filter((x) => x.kind === "command_phrase" && x.value === o.label).length})</button>}
+                  {commandBoxOf(o.label, o.value) === "card" && <button onClick={() => setCardPhrases(true)} title={t("ข้อความการ์ดสำเร็จรูป (ใช้ร่วมทุกคำสั่งการ์ด)", "Ready-made card messages (shared by all card commands)")} className="rounded border border-slate-200 px-2 py-0.5 text-xs text-sky-700 hover:bg-slate-50">{t("ข้อความสำเร็จรูป", "Ready-made messages")} ({options.filter((x) => x.kind === "card_phrase").length})</button>}
                   {commandBoxOf(o.label, o.value) === "card" && (
                     <input defaultValue={o.extra?.template_group ?? ""} list="cmd-tpl-groups" onBlur={(e) => { const v = e.target.value.trim(); if (v !== (o.extra?.template_group ?? "")) void patch(o, { extra: { ...(o.extra ?? {}), template_group: v } } as Partial<OptionRow>); }}
-                      placeholder="กลุ่มแม่แบบ (ว่าง = เดา)" title="การ์ดของคำสั่งนี้เปิดกลุ่มแม่แบบไหนก่อน" className="h-7 w-36 rounded border border-slate-200 px-1.5 text-xs" />
+                      placeholder={t("กลุ่มแม่แบบ (ว่าง = เดา)", "Template group (blank = guess)")} title={t("การ์ดของคำสั่งนี้เปิดกลุ่มแม่แบบไหนก่อน", "Which template group this command's card opens first")} className="h-7 w-36 rounded border border-slate-200 px-1.5 text-xs" />
                   )}
-                  {commandBoxOf(o.label, o.value) === "choice" && <button onClick={() => setChoiceFor(o.label)} className="rounded border border-slate-200 px-2 py-0.5 text-xs text-sky-700 hover:bg-slate-50">ตัวเลือก ({options.filter((x) => x.kind === "command_choice" && String(x.value ?? "").split("|")[0] === o.label).length})</button>}
+                  {commandBoxOf(o.label, o.value) === "choice" && <button onClick={() => setChoiceFor(o.label)} className="rounded border border-slate-200 px-2 py-0.5 text-xs text-sky-700 hover:bg-slate-50">{t("ตัวเลือก", "Choices")} ({options.filter((x) => x.kind === "command_choice" && String(x.value ?? "").split("|")[0] === o.label).length})</button>}
                 </>
               )}
-              <button title="เลื่อนขึ้น" onClick={() => move(i, -1)} className="text-slate-400 hover:text-slate-700"><Icon name="chevron-up" className="h-4 w-4" /></button>
-              <button title="เลื่อนลง" onClick={() => move(i, 1)} className="text-slate-400 hover:text-slate-700"><Icon name="chevron-down" className="h-4 w-4" /></button>
-              <button title="แก้ชื่อ" onClick={() => rename(o)} className="text-slate-400 hover:text-slate-700"><Icon name="edit" className="h-4 w-4" /></button>
-              <button onClick={() => patch(o, { is_active: !o.is_active })} className="rounded border border-slate-200 px-2 py-0.5 text-xs text-slate-600 hover:bg-slate-50">{o.is_active ? "ซ่อน" : "เปิดใช้"}</button>
+              <button title={t("เลื่อนขึ้น", "Move up")} onClick={() => move(i, -1)} className="text-slate-400 hover:text-slate-700"><Icon name="chevron-up" className="h-4 w-4" /></button>
+              <button title={t("เลื่อนลง", "Move down")} onClick={() => move(i, 1)} className="text-slate-400 hover:text-slate-700"><Icon name="chevron-down" className="h-4 w-4" /></button>
+              <button title={t("แก้ชื่อ", "Rename")} onClick={() => rename(o)} className="text-slate-400 hover:text-slate-700"><Icon name="edit" className="h-4 w-4" /></button>
+              <EnButton o={o} onClick={() => void renameEn(o)} />
+              <button onClick={() => patch(o, { is_active: !o.is_active })} className="rounded border border-slate-200 px-2 py-0.5 text-xs text-slate-600 hover:bg-slate-50">{o.is_active ? t("ซ่อน", "Hide") : t("เปิดใช้", "Show")}</button>
             </li>
           ))}
-          {!rows.length && <li className="px-3 py-4 text-center text-xs text-slate-400">ยังไม่มีตัวเลือก</li>}
+          {!rows.length && <li className="px-3 py-4 text-center text-xs text-slate-400">{t("ยังไม่มีตัวเลือก", "No options yet")}</li>}
         </ul>
-        <p className="text-[11px] text-slate-400">ซ่อนแล้วจะไม่โผล่ให้เลือกในรายการใหม่ แต่รายการเก่าที่เลือกไว้ยังอยู่ครบ</p>
+        <p className="text-[11px] text-slate-400">{t("ซ่อนแล้วจะไม่โผล่ให้เลือกในรายการใหม่ แต่รายการเก่าที่เลือกไว้ยังอยู่ครบ · EN = ชื่ออังกฤษ (ว่าง = ใช้ชื่อไทย)", "Hidden options don't show for new items, old items keep them · EN = English name (blank = Thai name)")}</p>
       </div>
       {choiceFor && <CommandChoiceManager command={choiceFor} options={options} onChanged={onChanged} onClose={() => setChoiceFor(null)} />}
       {phraseFor && <CommandChoiceManager command={phraseFor} options={options} onChanged={onChanged} onClose={() => setPhraseFor(null)} phrase />}
@@ -389,11 +415,37 @@ export function OptionsManager({ open, onClose, kind, options, onChanged }: {
   );
 }
 
+/** ชื่อตัวเลือก + ชื่ออังกฤษตัวเล็ก (ซ่อน = ขีดฆ่า) */
+function OptionName({ o }: { o: OptionRow }) {
+  return (
+    <span className={`min-w-0 flex-1 ${o.is_active ? "" : "text-slate-400 line-through"}`}>
+      {o.label}{o.label_en && <span className="ml-1.5 text-xs text-slate-400">· {o.label_en}</span>}
+    </span>
+  );
+}
+/** ปุ่ม EN = ตั้งชื่ออังกฤษ (มีแล้วเป็นสีฟ้า) */
+function EnButton({ o, onClick }: { o: OptionRow; onClick: () => void }) {
+  const t = useT();
+  return <button type="button" onClick={onClick} title={t("ชื่ออังกฤษ (ว่าง = ใช้ชื่อไทย)", "English name (blank = Thai name)")} aria-label={t("ตั้งชื่ออังกฤษ", "Set English name")}
+    className={`rounded border px-1 text-[10px] font-semibold ${o.label_en ? "border-sky-300 bg-sky-50 text-sky-700" : "border-slate-200 text-slate-400 hover:text-slate-700"}`}>EN</button>;
+}
+/** ตั้งชื่ออังกฤษของตัวเลือก 1 ข้อ — แจ้งผลมุมจอมีปุ่มย้อนกลับ (คืนชื่อเดิม) */
+async function editOptionEn(o: OptionRow, patch: (o: OptionRow, p: Partial<OptionRow>) => Promise<void>, undo: (msg: string, fn: () => void | Promise<void>) => void) {
+  const v = await askText({ title: tr(`ชื่ออังกฤษของ "${o.label}"`, `English name of "${o.label}"`), message: tr("ว่าง = ใช้ชื่อไทย", "Blank = use the Thai name"), initial: o.label_en ?? "", confirmText: tr("บันทึก", "Save") });
+  if (v == null) return;
+  const next = v.trim() || null;
+  if (next === (o.label_en ?? null)) return;
+  const before = o.label_en ?? null;
+  await patch(o, { label_en: next });
+  undo(tr("บันทึกชื่ออังกฤษแล้ว", "English name saved"), () => patch({ ...o, label_en: next }, { label_en: before }));
+}
+
 /** ตัวเลือกของคำสั่ง 1 ข้อ (เช่น ห่อ › กระดาษ / ริบบิ้น) — เพิ่ม · แก้ชื่อ · ซ่อน/เปิด (ไม่ลบจริง) · kind command_choice value "<คำสั่ง>|<กลุ่ม>" */
 /** ข้อความการ์ดสำเร็จรูป (kind card_phrase · value = กลุ่ม) — เพิ่ม · แก้ · เปลี่ยนกลุ่ม · เรียง · ซ่อน/เปิด (ไม่ลบจริง)
  *  inline = วางในหน้าตั้งค่า (หัวข้อ #phrases · สเปก 1.7) · ไม่ใส่ = ป๊อป (จากจัดการคำสั่ง) · บันทึกผ่าน API ที่ต้องมีสิทธิ์ order_ops.manage · ทุกการแก้ย้อนได้ */
 export function CardPhraseManager({ options, onChanged, onClose, inline = false }: { options: OptionRow[]; onChanged: () => void; onClose?: () => void; inline?: boolean }) {
   const toast = useToast();
+  const t = useT();
   const rows = options.filter((o) => o.kind === "card_phrase").sort((a, b) => a.sort_order - b.sort_order);
   const groups = [...new Set(rows.map((o) => o.value || "ทั่วไป"))];
   const [group, setGroup] = useState("");
@@ -407,7 +459,7 @@ export function CardPhraseManager({ options, onChanged, onClose, inline = false 
       const r = await send("POST", { kind: "card_phrase", label: text, value: group.trim() || groups[0] || "ทั่วไป", sort_order: (rows.at(-1)?.sort_order ?? 0) + 1 });
       setLabel(""); onChanged();
       const id = (r.row as OptionRow | undefined)?.id ?? r.id;
-      if (id) toast.undo(`เพิ่ม "${text}" แล้ว`, async () => { await send("PATCH", { id, patch: { is_active: false } }); onChanged(); });
+      if (id) toast.undo(t(`เพิ่ม "${text}" แล้ว`, `Added "${text}"`), async () => { await send("PATCH", { id, patch: { is_active: false } }); onChanged(); });
     } catch (e) { toast.error((e as Error).message); }
   };
   /** แก้ 1 ข้อ — undo = คืนค่าเดิมของช่องที่แก้ */
@@ -429,34 +481,34 @@ export function CardPhraseManager({ options, onChanged, onClose, inline = false 
       await send("PATCH", { id: a.id, patch: { sort_order: sb } });
       await send("PATCH", { id: b.id, patch: { sort_order: sa } });
       onChanged();
-      toast.undo("เลื่อนลำดับแล้ว", async () => { await send("PATCH", { id: a.id, patch: { sort_order: sa } }); await send("PATCH", { id: b.id, patch: { sort_order: b.sort_order } }); onChanged(); });
+      toast.undo(t("เลื่อนลำดับแล้ว", "Order changed"), async () => { await send("PATCH", { id: a.id, patch: { sort_order: sa } }); await send("PATCH", { id: b.id, patch: { sort_order: b.sort_order } }); onChanged(); });
     } catch (e) { toast.error((e as Error).message); }
   };
   const edit = async (o: OptionRow) => {
-    const v = (await askText({ title: "แก้ข้อความสำเร็จรูป", message: "ใส่ {ชื่อลูกค้า} ได้ — ตอนเลือกใช้ระบบเติมชื่อลูกค้าให้", initial: o.label, required: true, rows: 3, confirmText: "บันทึก" }))?.trim();
-    if (v && v !== o.label) void patch(o, { label: v }, "แก้ข้อความแล้ว");
+    const v = (await askText({ title: t("แก้ข้อความสำเร็จรูป", "Edit ready-made message"), message: t("ใส่ {ชื่อลูกค้า} ได้ — ตอนเลือกใช้ระบบเติมชื่อลูกค้าให้", "You can use {ชื่อลูกค้า} — it's replaced with the customer's name"), initial: o.label, required: true, rows: 3, confirmText: t("บันทึก", "Save") }))?.trim();
+    if (v && v !== o.label) void patch(o, { label: v }, t("แก้ข้อความแล้ว", "Message updated"));
   };
   const regroup = async (o: OptionRow) => {
-    const v = (await askText({ title: "ย้ายไปกลุ่ม", message: groups.length ? `กลุ่มที่มี: ${groups.join(" · ")}` : "ชื่อกลุ่ม", initial: o.value ?? "", required: true, confirmText: "ย้าย" }))?.trim();
-    if (v && v !== (o.value ?? "")) void patch(o, { value: v }, `ย้ายไปกลุ่ม ${v} แล้ว`);
+    const v = (await askText({ title: t("ย้ายไปกลุ่ม", "Move to group"), message: groups.length ? t(`กลุ่มที่มี: ${groups.join(" · ")}`, `Groups: ${groups.join(" · ")}`) : t("ชื่อกลุ่ม", "Group name"), initial: o.value ?? "", required: true, confirmText: t("ย้าย", "Move") }))?.trim();
+    if (v && v !== (o.value ?? "")) void patch(o, { value: v }, t(`ย้ายไปกลุ่ม ${v} แล้ว`, `Moved to ${v}`));
   };
   const qq = q.trim().toLowerCase();
   const body = (
     <div className="space-y-2">
       <div className="flex flex-col gap-2 sm:flex-row">
-        <input value={group} onChange={(e) => setGroup(e.target.value)} list="card-phrase-groups" placeholder={groups[0] ? `กลุ่ม (เช่น ${groups[0]})` : "กลุ่ม"} className={`${inputCls} sm:w-36`} />
+        <input value={group} onChange={(e) => setGroup(e.target.value)} list="card-phrase-groups" placeholder={groups[0] ? t(`กลุ่ม (เช่น ${groups[0]})`, `Group (e.g. ${groups[0]})`) : t("กลุ่ม", "Group")} className={`${inputCls} sm:w-36`} />
         <datalist id="card-phrase-groups">{groups.map((g) => <option key={g} value={g} />)}</datalist>
-        <input value={label} onChange={(e) => setLabel(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void add(); }} placeholder="ข้อความใหม่ เช่น สุขสันต์วันเกิดนะ {ชื่อลูกค้า}" className={inputCls} />
-        <button type="button" onClick={add} className="h-9 shrink-0 rounded-lg bg-sky-600 px-3 text-sm font-medium text-white hover:bg-sky-700">เพิ่ม</button>
+        <input value={label} onChange={(e) => setLabel(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void add(); }} placeholder={t("ข้อความใหม่ เช่น สุขสันต์วันเกิดนะ {ชื่อลูกค้า}", "New message, e.g. Happy birthday {ชื่อลูกค้า}")} className={inputCls} />
+        <button type="button" onClick={add} className="h-9 shrink-0 rounded-lg bg-sky-600 px-3 text-sm font-medium text-white hover:bg-sky-700">{t("เพิ่ม", "Add")}</button>
       </div>
-      {rows.length > 8 && <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นข้อความ…" className={inputCls} />}
+      {rows.length > 8 && <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ค้นข้อความ…", "Search messages…")} className={inputCls} />}
       {groups.map((g) => {
         const all = rows.filter((o) => (o.value || "ทั่วไป") === g);
         const list = qq ? all.filter((o) => o.label.toLowerCase().includes(qq)) : all;
         if (!list.length) return null;
         return (
           <div key={g}>
-            <div className="mb-1 text-xs font-medium text-slate-500">{g} <span className="text-slate-400">· {all.length}</span></div>
+            <div className="mb-1 text-xs font-medium text-slate-500">{g === "ทั่วไป" ? t("ทั่วไป", "General") : g} <span className="text-slate-400">· {all.length}</span></div>
             <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white">
               {list.map((o) => {
                 const i = all.indexOf(o);
@@ -464,12 +516,12 @@ export function CardPhraseManager({ options, onChanged, onClose, inline = false 
                   <li key={o.id} className="flex items-center gap-2 px-3 py-1.5 text-sm">
                     <span className={`min-w-0 flex-1 break-words ${o.is_active ? "" : "text-slate-400 line-through"}`}>{o.label}</span>
                     {!qq && <>
-                      <button type="button" title="เลื่อนขึ้น" aria-label="เลื่อนขึ้น" disabled={i === 0} onClick={() => void move(all, i, -1)} className="text-slate-400 hover:text-slate-700 disabled:opacity-30"><Icon value="i:chevron-up" /></button>
-                      <button type="button" title="เลื่อนลง" aria-label="เลื่อนลง" disabled={i === all.length - 1} onClick={() => void move(all, i, 1)} className="text-slate-400 hover:text-slate-700 disabled:opacity-30"><Icon value="i:chevron-down" /></button>
+                      <button type="button" title={t("เลื่อนขึ้น", "Move up")} aria-label={t("เลื่อนขึ้น", "Move up")} disabled={i === 0} onClick={() => void move(all, i, -1)} className="text-slate-400 hover:text-slate-700 disabled:opacity-30"><Icon value="i:chevron-up" /></button>
+                      <button type="button" title={t("เลื่อนลง", "Move down")} aria-label={t("เลื่อนลง", "Move down")} disabled={i === all.length - 1} onClick={() => void move(all, i, 1)} className="text-slate-400 hover:text-slate-700 disabled:opacity-30"><Icon value="i:chevron-down" /></button>
                     </>}
-                    <button type="button" title="แก้ข้อความ" aria-label="แก้ข้อความ" onClick={() => void edit(o)} className="text-slate-400 hover:text-slate-700"><Icon value="i:edit" /></button>
-                    <button type="button" title="ย้ายกลุ่ม" aria-label="ย้ายกลุ่ม" onClick={() => void regroup(o)} className="text-slate-400 hover:text-slate-700"><Icon value="i:folder" /></button>
-                    <button type="button" onClick={() => void patch(o, { is_active: !o.is_active }, o.is_active ? `ซ่อน "${o.label}" แล้ว` : "เปิดใช้แล้ว")} className="rounded border border-slate-200 px-2 py-0.5 text-xs text-slate-600 hover:bg-slate-50">{o.is_active ? "ซ่อน" : "เปิดใช้"}</button>
+                    <button type="button" title={t("แก้ข้อความ", "Edit message")} aria-label={t("แก้ข้อความ", "Edit message")} onClick={() => void edit(o)} className="text-slate-400 hover:text-slate-700"><Icon value="i:edit" /></button>
+                    <button type="button" title={t("ย้ายกลุ่ม", "Move group")} aria-label={t("ย้ายกลุ่ม", "Move group")} onClick={() => void regroup(o)} className="text-slate-400 hover:text-slate-700"><Icon value="i:folder" /></button>
+                    <button type="button" onClick={() => void patch(o, { is_active: !o.is_active }, o.is_active ? t(`ซ่อน "${o.label}" แล้ว`, `Hid "${o.label}"`) : t("เปิดใช้แล้ว", "Shown again"))} className="rounded border border-slate-200 px-2 py-0.5 text-xs text-slate-600 hover:bg-slate-50">{o.is_active ? t("ซ่อน", "Hide") : t("เปิดใช้", "Show")}</button>
                   </li>
                 );
               })}
@@ -477,16 +529,17 @@ export function CardPhraseManager({ options, onChanged, onClose, inline = false 
           </div>
         );
       })}
-      {!rows.length && <p className="rounded-lg border border-dashed border-slate-200 p-3 text-center text-xs text-slate-400">ยังไม่มีข้อความสำเร็จรูป</p>}
-      <p className="text-[11px] text-slate-400">ใช้ร่วมทุกคำสั่งการ์ด + การ์ดไม่ผูกออเดอร์ · ใส่ {"{ชื่อลูกค้า}"} ได้ · ซ่อน = ไม่โผล่ให้เลือก (การ์ดเก่าไม่เปลี่ยน) · ทุกการแก้ลงประวัติ ย้อนได้</p>
+      {!rows.length && <p className="rounded-lg border border-dashed border-slate-200 p-3 text-center text-xs text-slate-400">{t("ยังไม่มีข้อความสำเร็จรูป", "No ready-made messages yet")}</p>}
+      <p className="text-[11px] text-slate-400">{t("ใช้ร่วมทุกคำสั่งการ์ด + การ์ดไม่ผูกออเดอร์ · ใส่ {ชื่อลูกค้า} ได้ · ซ่อน = ไม่โผล่ให้เลือก (การ์ดเก่าไม่เปลี่ยน) · ทุกการแก้ลงประวัติ ย้อนได้", "Shared by all card commands + cards without an order · {ชื่อลูกค้า} works · hidden = not offered (old cards keep it) · every change is logged and can be undone")}</p>
     </div>
   );
   if (inline) return body;
-  return <ERPModal open onClose={() => onClose?.()} title="ข้อความการ์ดสำเร็จรูป" size="sm" defaultExpanded={false} storageKey="order-ops-card-phrases" zIndex={70}>{body}</ERPModal>;
+  return <ERPModal open onClose={() => onClose?.()} title={t("ข้อความการ์ดสำเร็จรูป", "Ready-made card messages")} size="sm" defaultExpanded={false} storageKey="order-ops-card-phrases" zIndex={70}>{body}</ERPModal>;
 }
 
 function CommandChoiceManager({ command, options, onChanged, onClose, phrase = false }: { command: string; options: OptionRow[]; onChanged: () => void; onClose: () => void; /** ข้อความลัด (kind command_phrase) แทนตัวเลือก */ phrase?: boolean }) {
   const toast = useToast();
+  const t = useT();
   const [group, setGroup] = useState("");
   const [label, setLabel] = useState("");
   const [linkFor, setLinkFor] = useState<string | null>(null);
@@ -505,7 +558,7 @@ function CommandChoiceManager({ command, options, onChanged, onClose, phrase = f
     try {
       await opsJson("/api/order-ops", { method: "PATCH", body: JSON.stringify({ t: "options", id: o.id, patch: { extra: v ? { ...before, sku_id: v.id, sku_code: v.code ?? "" } : {} } }) });
       setLinkFor(null); onChanged();
-      toast.undo(v ? `ผูก "${o.label}" กับ ${v.code ?? "SKU"} แล้ว` : "เอา SKU ออกแล้ว", async () => { await opsJson("/api/order-ops", { method: "PATCH", body: JSON.stringify({ t: "options", id: o.id, patch: { extra: before } }) }); onChanged(); });
+      toast.undo(v ? t(`ผูก "${o.label}" กับ ${v.code ?? "SKU"} แล้ว`, `Linked "${o.label}" to ${v.code ?? "SKU"}`) : t("เอา SKU ออกแล้ว", "SKU removed"), async () => { await opsJson("/api/order-ops", { method: "PATCH", body: JSON.stringify({ t: "options", id: o.id, patch: { extra: before } }) }); onChanged(); });
     } catch (e) { toast.error((e as Error).message); }
   };
   const patch = async (o: OptionRow, p: Partial<OptionRow>) => {
@@ -513,39 +566,40 @@ function CommandChoiceManager({ command, options, onChanged, onClose, phrase = f
     catch (e) { toast.error((e as Error).message); }
   };
   return (
-    <ERPModal open onClose={onClose} title={phrase ? `ข้อความลัดของคำสั่ง "${command}"` : `ตัวเลือกของคำสั่ง "${command}"`} size="sm" defaultExpanded={false} storageKey="order-ops-command-choices" zIndex={70}>
+    <ERPModal open onClose={onClose} title={phrase ? t(`ข้อความลัดของคำสั่ง "${labelText(options, "instruction_command", command)}"`, `Shortcuts for "${labelText(options, "instruction_command", command)}"`) : t(`ตัวเลือกของคำสั่ง "${labelText(options, "instruction_command", command)}"`, `Choices for "${labelText(options, "instruction_command", command)}"`)} size="sm" defaultExpanded={false} storageKey="order-ops-command-choices" zIndex={70}>
       <div className="space-y-2">
         <div className="flex gap-2">
-          {!phrase && <input value={group} onChange={(e) => setGroup(e.target.value)} list="cmd-choice-groups" placeholder={groups[0] ? `กลุ่ม (เช่น ${groups[0]})` : "กลุ่ม (เช่น กระดาษ) ว่างได้"} className={`${inputCls} w-36`} />}
+          {!phrase && <input value={group} onChange={(e) => setGroup(e.target.value)} list="cmd-choice-groups" placeholder={groups[0] ? t(`กลุ่ม (เช่น ${groups[0]})`, `Group (e.g. ${groups[0]})`) : t("กลุ่ม (เช่น กระดาษ) ว่างได้", "Group (e.g. paper), optional")} className={`${inputCls} w-36`} />}
           <datalist id="cmd-choice-groups">{groups.map((g) => <option key={g} value={g} />)}</datalist>
-          <input value={label} onChange={(e) => setLabel(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void add(); }} placeholder={phrase ? "เช่น ตัดสายให้สั้นลง {n} {u}" : "ตัวเลือกใหม่ เช่น ลายดอก"} className={inputCls} />
-          <button onClick={add} className="shrink-0 rounded-lg bg-sky-600 px-3 text-sm font-medium text-white hover:bg-sky-700">เพิ่ม</button>
+          <input value={label} onChange={(e) => setLabel(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void add(); }} placeholder={phrase ? t("เช่น ตัดสายให้สั้นลง {n} {u}", "e.g. Shorten the strap by {n} {u}") : t("ตัวเลือกใหม่ เช่น ลายดอก", "New choice, e.g. floral")} className={inputCls} />
+          <button onClick={add} className="shrink-0 rounded-lg bg-sky-600 px-3 text-sm font-medium text-white hover:bg-sky-700">{t("เพิ่ม", "Add")}</button>
         </div>
         {groups.map((g) => (
           <div key={g}>
-            <div className="mb-1 text-xs font-medium text-slate-500">{g}</div>
+            <div className="mb-1 text-xs font-medium text-slate-500">{g === "แบบ" ? t("แบบ", "Style") : g === "ข้อความลัด" ? t("ข้อความลัด", "Shortcuts") : g}</div>
             <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
               {rows.filter((o) => groupOf(o) === g).map((o) => (
                 <li key={o.id} className="flex items-center gap-2 px-3 py-1.5 text-sm">
-                  <span className={`flex-1 ${o.is_active ? "" : "text-slate-400 line-through"}`}>{o.label}</span>
+                  <OptionName o={o} />
                   {!phrase && (o.extra?.sku_id
-                    ? <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-1.5 text-[11px] text-emerald-700" title="คงเหลือดึงจากสต๊อกกลางของ SKU นี้">{o.extra.sku_code ?? "SKU"}<button onClick={() => void link(o, null)} className="text-emerald-800" aria-label="เอา SKU ออก">×</button></span>
-                    : <button onClick={() => setLinkFor(o.id)} className="rounded border border-slate-200 px-1.5 py-0.5 text-[11px] text-sky-700 hover:bg-slate-50" title="ผูกกับ SKU วัสดุ เพื่อโชว์คงเหลือ">ผูก SKU</button>)}
-                  <button title="แก้ชื่อ" onClick={() => { const v = window.prompt("แก้ชื่อตัวเลือก", o.label); if (v && v.trim() && v.trim() !== o.label) void patch(o, { label: v.trim() }); }} className="text-slate-400 hover:text-slate-700"><Icon name="edit" className="h-4 w-4" /></button>
-                  <button onClick={() => void patch(o, { is_active: !o.is_active })} className="rounded border border-slate-200 px-2 py-0.5 text-xs text-slate-600 hover:bg-slate-50">{o.is_active ? "ซ่อน" : "เปิดใช้"}</button>
+                    ? <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-1.5 text-[11px] text-emerald-700" title={t("คงเหลือดึงจากสต๊อกกลางของ SKU นี้", "Stock comes from this SKU in central stock")}>{o.extra.sku_code ?? "SKU"}<button onClick={() => void link(o, null)} className="text-emerald-800" aria-label={t("เอา SKU ออก", "Remove SKU")}>×</button></span>
+                    : <button onClick={() => setLinkFor(o.id)} className="rounded border border-slate-200 px-1.5 py-0.5 text-[11px] text-sky-700 hover:bg-slate-50" title={t("ผูกกับ SKU วัสดุ เพื่อโชว์คงเหลือ", "Link to a material SKU to show stock")}>{t("ผูก SKU", "Link SKU")}</button>)}
+                  <button title={t("แก้ชื่อ", "Rename")} onClick={() => { const v = window.prompt(t("แก้ชื่อตัวเลือก", "Rename option"), o.label); if (v && v.trim() && v.trim() !== o.label) void patch(o, { label: v.trim() }); }} className="text-slate-400 hover:text-slate-700"><Icon name="edit" className="h-4 w-4" /></button>
+                  <EnButton o={o} onClick={() => void editOptionEn(o, patch, (m, f) => toast.undo(m, f))} />
+                  <button onClick={() => void patch(o, { is_active: !o.is_active })} className="rounded border border-slate-200 px-2 py-0.5 text-xs text-slate-600 hover:bg-slate-50">{o.is_active ? t("ซ่อน", "Hide") : t("เปิดใช้", "Show")}</button>
                 </li>
               ))}
             </ul>
           </div>
         ))}
-        {!rows.length && <p className="rounded-lg border border-dashed border-slate-200 p-3 text-center text-xs text-slate-400">ยังไม่มี{phrase ? "ข้อความลัด" : "ตัวเลือก"}</p>}
-        {phrase && <p className="text-[11px] text-slate-400">{"{n}"} = ช่องใส่ตัวเลข · {"{u}"} = เลือกหน่วย นิ้ว/ซม. · ซ่อน = ไม่โผล่ในป๊อป (รายการเก่าไม่หาย)</p>}
-        {!phrase && <p className="text-[11px] text-slate-400">ผูก SKU วัสดุ (เช่น กระดาษห่อ) → ป๊อปโชว์คงเหลือจากสต๊อกกลาง เหลือไม่เกิน 5 = เตือนใกล้หมด</p>}
+        {!rows.length && <p className="rounded-lg border border-dashed border-slate-200 p-3 text-center text-xs text-slate-400">{phrase ? t("ยังไม่มีข้อความลัด", "No shortcuts yet") : t("ยังไม่มีตัวเลือก", "No choices yet")}</p>}
+        {phrase && <p className="text-[11px] text-slate-400">{t("{n} = ช่องใส่ตัวเลข · {u} = เลือกหน่วย นิ้ว/ซม. · ซ่อน = ไม่โผล่ในป๊อป (รายการเก่าไม่หาย)", "{n} = number box · {u} = unit (inch/cm) · hidden = not in the popup (old items stay)")}</p>}
+        {!phrase && <p className="text-[11px] text-slate-400">{t("ผูก SKU วัสดุ (เช่น กระดาษห่อ) → ป๊อปโชว์คงเหลือจากสต๊อกกลาง เหลือไม่เกิน 5 = เตือนใกล้หมด", "Link a material SKU (e.g. wrapping paper) → the popup shows central stock · 5 or fewer = running-low warning")}</p>}
         {linkFor && (
           <div className="rounded-lg border border-sky-200 bg-sky-50 p-2">
-            <div className="mb-1 text-xs text-sky-800">เลือก SKU วัสดุของ &quot;{rows.find((x) => x.id === linkFor)?.label}&quot;</div>
-            <SkuPicker value={null} onChange={(v) => { const o = rows.find((x) => x.id === linkFor); if (o && v) void link(o, v); }} placeholder="ค้นรหัส/ชื่อ SKU วัสดุ..." />
-            <button onClick={() => setLinkFor(null)} className="mt-1 text-xs text-slate-500 underline">ยกเลิก</button>
+            <div className="mb-1 text-xs text-sky-800">{t("เลือก SKU วัสดุของ", "Pick the material SKU for")} &quot;{rows.find((x) => x.id === linkFor)?.label}&quot;</div>
+            <SkuPicker value={null} onChange={(v) => { const o = rows.find((x) => x.id === linkFor); if (o && v) void link(o, v); }} placeholder={t("ค้นรหัส/ชื่อ SKU วัสดุ...", "Search material SKU code/name...")} />
+            <button onClick={() => setLinkFor(null)} className="mt-1 text-xs text-slate-500 underline">{t("ยกเลิก", "Cancel")}</button>
           </div>
         )}
       </div>
@@ -554,11 +608,13 @@ function CommandChoiceManager({ command, options, onChanged, onClose, phrase = f
 }
 
 type Log = { id: string; action: string; metadata: Record<string, unknown> | null; created_at: string };
-const ACTION_TH: Record<string, string> = { create: "สร้าง", update: "แก้ไข", delete: "ย้ายลงถังขยะ", restore: "กู้คืน", print: "พิมพ์ใบสลักชื่อ", hard_delete: "ลบถาวร" };
+const ACTION_TH: Record<string, [string, string]> = { create: ["สร้าง", "created"], update: ["แก้ไข", "edited"], delete: ["ย้ายลงถังขยะ", "moved to trash"], restore: ["กู้คืน", "restored"], print: ["พิมพ์ใบสลักชื่อ", "printed the engrave sheet"], hard_delete: ["ลบถาวร", "deleted permanently"] };
+const dateLocale = () => tr("th-TH", "en-GB");
 
 /** ประวัติว่าใครทำอะไร (อ่านจาก audit_logs ผ่าน API ?id=) */
 export function HistoryList({ logs }: { logs: Log[] }) {
-  if (!logs.length) return <p className="text-xs text-slate-400">ยังไม่มีประวัติ</p>;
+  const t = useT();
+  if (!logs.length) return <p className="text-xs text-slate-400">{t("ยังไม่มีประวัติ", "No history yet")}</p>;
   return (
     <ul className="space-y-1.5">
       {logs.map((l) => {
@@ -566,8 +622,8 @@ export function HistoryList({ logs }: { logs: Log[] }) {
         const changes = Array.isArray(m.changes) ? (m.changes as { field: string; old: unknown; new: unknown }[]) : [];
         return (
           <li key={l.id} className="text-xs text-slate-600">
-            <span className="text-slate-400">{new Date(l.created_at).toLocaleString("th-TH", { dateStyle: "short", timeStyle: "short" })}</span>
-            {" · "}<b className="font-medium">{String(m.actor ?? "ไม่ทราบชื่อ")}</b> {ACTION_TH[l.action] ?? l.action}
+            <span className="text-slate-400">{new Date(l.created_at).toLocaleString(dateLocale(), { dateStyle: "short", timeStyle: "short" })}</span>
+            {" · "}<b className="font-medium">{String(m.actor ?? t("ไม่ทราบชื่อ", "Unknown"))}</b> {ACTION_TH[l.action] ? t(...ACTION_TH[l.action]) : l.action}
             {changes.length > 0 && <span className="text-slate-400"> — {changes.map((c) => `${c.field}: ${fmt(c.old)} → ${fmt(c.new)}`).join(" · ")}</span>}
           </li>
         );
@@ -576,22 +632,23 @@ export function HistoryList({ logs }: { logs: Log[] }) {
   );
 }
 function fmt(v: unknown) {
-  if (v === null || v === undefined || v === "") return "ว่าง";
-  if (Array.isArray(v)) return v.join(", ") || "ว่าง";
-  if (typeof v === "boolean") return v ? "ใช่" : "ไม่";
+  if (v === null || v === undefined || v === "") return tr("ว่าง", "blank");
+  if (Array.isArray(v)) return v.join(", ") || tr("ว่าง", "blank");
+  if (typeof v === "boolean") return v ? tr("ใช่", "yes") : tr("ไม่", "no");
   return String(v).slice(0, 40);
 }
 
 /** ปุ่มสลับดูถังขยะ */
 export function TrashToggle({ on, onChange }: { on: boolean; onChange: (v: boolean) => void }) {
+  const t = useT();
   return (
     <button onClick={() => onChange(!on)} className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs ${on ? "border-rose-300 bg-rose-50 text-rose-700" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
-      <Icon name="trash" className="h-3.5 w-3.5" /> {on ? "กำลังดูถังขยะ" : "ถังขยะ"}
+      <Icon name="trash" className="h-3.5 w-3.5" /> {on ? t("กำลังดูถังขยะ", "Viewing trash") : t("ถังขยะ", "Trash")}
     </button>
   );
 }
 
 export function fmtDate(v: unknown) {
   if (!v) return "-";
-  return new Date(String(v)).toLocaleString("th-TH", { dateStyle: "short", timeStyle: "short" });
+  return new Date(String(v)).toLocaleString(dateLocale(), { dateStyle: "short", timeStyle: "short" });
 }

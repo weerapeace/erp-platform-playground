@@ -360,7 +360,7 @@ export async function POST(request: Request) {
     const kind = String(body.kind ?? "");
     const label = String(body.label ?? "").trim().slice(0, kind === "card_phrase" ? 300 : 80);   // ข้อความการ์ดยาวกว่าชื่อตัวเลือก
     if (!OPTION_KINDS.includes(kind) || !label) return bad("กรุณาใส่ชื่อตัวเลือก");
-    const { data, error } = await admin.from("order_ops_options").insert({ kind, label, value: typeof body.value === "string" && body.value.trim() ? body.value.trim().slice(0, 80) : null, sort_order: Number(body.sort_order ?? 999) || 999 }).select("*").single();
+    const { data, error } = await admin.from("order_ops_options").insert({ kind, label, label_en: typeof body.label_en === "string" && body.label_en.trim() ? body.label_en.trim().slice(0, 300) : null, value: typeof body.value === "string" && body.value.trim() ? body.value.trim().slice(0, 80) : null, sort_order: Number(body.sort_order ?? 999) || 999 }).select("*").single();
     if (error) return bad(error.code === "23505" ? "มีตัวเลือกชื่อนี้แล้ว" : "เพิ่มไม่สำเร็จ", 400);
     const me = await whoAmI(request, admin);
     await writeAudit(admin, { action: "create", entityType: "order_ops_options", entityId: String(data.id), actorId: me.id, actorName: me.name, metadata: { name: label, kind } });
@@ -417,8 +417,9 @@ export async function PATCH(request: Request) {
     const denied = await guardApi(request, "order_ops.manage");
     if (denied) return denied;
     const id = String(body.id ?? "");
-    const patch = pickFields((body.patch ?? {}) as Row, ["label", "value", "sort_order", "is_active", "extra"]);
+    const patch = pickFields((body.patch ?? {}) as Row, ["label", "label_en", "value", "sort_order", "is_active", "extra"]);
     if ("extra" in patch) patch.extra = cleanOptionExtra(patch.extra);
+    if ("label_en" in patch) patch.label_en = typeof patch.label_en === "string" && patch.label_en.trim() ? patch.label_en.trim().slice(0, 300) : null;
     if (!uuidRe.test(id) || !Object.keys(patch).length) return bad("ไม่มีอะไรเปลี่ยน");
     const { data: before } = await admin.from("order_ops_options").select("*").eq("id", id).maybeSingle();
     if (!before) return bad("ไม่พบตัวเลือก", 404);

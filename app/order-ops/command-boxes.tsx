@@ -10,6 +10,7 @@
 //   PhraseBox   แก้ไซส์เข็มขัด: ข้อความลัด "{n}" ตัวเลข "{u}" หน่วย
 //   SwapBox     เปลี่ยนสินค้า: SKU รุ่นเดียวกันก่อน (ตัวเดารหัสเดียวกับหน้าแพ็ก) + เลือก SKU รุ่นอื่น (SkuPicker กลาง)
 // ข้อมูล: /api/order-ops?t=ins_context · ?t=stock · /api/order-gift-cards (การ์ด/แม่แบบ)
+// 2 ภาษา (2026-12-12): ข้อความหน้าจอ t()/tr() · ชื่อตัวเลือกที่ตั้งเอง = label_en ผ่าน optText/labelText (./shared)
 // ============================================================
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -21,16 +22,20 @@ import { apiFetch } from "@/lib/api";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { PHRASE_UNITS, choiceGroups, fillPhrase, phraseNeeds, phrasesOf, type CommandDetail } from "@/lib/order-ops";
 import { acceptsMessage, fillTexts, foldLine, groupTemplates, hasRole, isFolded, isSpecialTemplate, roleTexts, suggestMessages, type CardDoc } from "@/lib/gift-card-design";
-import { inputCls, opsJson, type OptionRow } from "./shared";
+import { inputCls, labelText, optText, opsJson, type OptionRow } from "./shared";
+import { useT } from "@/components/i18n";
+import { tr } from "@/lib/lang";
 import { CardPhrasePicker } from "./card-phrase-picker";
 import dynamic from "next/dynamic";
 // Set บรรจุภัณฑ์ต่อรุ่น (ของกลางหน้าแพ็ก) หนัก — โหลดเฉพาะตอนกด "ตั้งวัสดุ + วิธีห่อ"
 // ตัวออกแบบการ์ดเต็ม (ย่อ/หมุน/รูป/สติ๊กเกอร์) หนัก — โหลดเฉพาะตอนกด "ออกแบบเต็ม" (เจ้าของเลือก รอบ 5 ข้อ 2)
-const CardDesignerAny = dynamic(() => import("@/components/card-designer").then((m) => m.CardDesignerAny), { ssr: false, loading: () => <p className="py-10 text-center text-sm text-slate-400">กำลังโหลดตัวออกแบบ…</p> });
+const CardDesignerAny = dynamic(() => import("@/components/card-designer").then((m) => m.CardDesignerAny), { ssr: false, loading: () => <p className="py-10 text-center text-sm text-slate-400">{tr("กำลังโหลดตัวออกแบบ…", "Loading the designer…")}</p> });
 const ParentPackingTab = dynamic(() => import("@/components/packing-station/packaging").then((m) => m.ParentPackingTab), { ssr: false });
 
 const LOW_STOCK = 5;
-const stockText = (n: number | null | undefined) => (n == null ? null : n <= 0 ? { t: "หมด", c: "text-rose-600" } : n <= LOW_STOCK ? { t: `เหลือ ${n} · ใกล้หมด`, c: "text-rose-600" } : { t: `เหลือ ${n}`, c: "text-emerald-700" });
+const stockText = (n: number | null | undefined) => (n == null ? null : n <= 0 ? { t: tr("หมด", "Out"), c: "text-rose-600" } : n <= LOW_STOCK ? { t: tr(`เหลือ ${n} · ใกล้หมด`, `${n} left · low`), c: "text-rose-600" } : { t: tr(`เหลือ ${n}`, `${n} left`), c: "text-emerald-700" });
+/** ชื่อกลุ่มตั้งต้น (เก็บเป็นไทยในฐานข้อมูล) */
+const groupText = (g: string) => (g === "แบบ" ? tr("แบบ", "Style") : g);
 const optExtra = (o: OptionRow | undefined) => ((o as OptionRow & { extra?: Record<string, string> } | undefined)?.extra ?? {}) as { sku_id?: string; sku_code?: string; template_group?: string };
 
 /** คงเหลือของ SKU วัสดุ (สต๊อกกลาง) */
@@ -45,16 +50,17 @@ export function useMaterialStock(skuIds: string[]): Record<string, number> {
 }
 
 export function ChoiceBox({ command, options, detail, onChange }: { command: string; options: OptionRow[]; detail: CommandDetail; onChange: (p: Partial<CommandDetail>) => void }) {
+  const t = useT();
   const groups = choiceGroups(options, command, detail.choice ?? {});
   const optOf = (group: string, label: string) => options.find((o) => o.kind === "command_choice" && o.label === label && (String(o.value ?? "").split("|")[1] || "แบบ") === group && String(o.value ?? "").split("|")[0] === command);
   const skuIds = groups.flatMap((g) => g.items.map((it) => optExtra(optOf(g.group, it)).sku_id).filter((x): x is string => !!x));
   const stock = useMaterialStock(skuIds);
-  if (!groups.length) return <p className="text-xs text-slate-500">ยังไม่มีตัวเลือกของคำสั่งนี้ — หัวหน้าเพิ่มได้ที่ ตั้งค่า › จัดการคำสั่ง › ตัวเลือก · พิมพ์รายละเอียดด้านล่างได้</p>;
+  if (!groups.length) return <p className="text-xs text-slate-500">{t("ยังไม่มีตัวเลือกของคำสั่งนี้ — หัวหน้าเพิ่มได้ที่ ตั้งค่า › จัดการคำสั่ง › ตัวเลือก · พิมพ์รายละเอียดด้านล่างได้", "This command has no choices yet — a lead can add them in Settings › Manage commands › Choices · you can type details below")}</p>;
   return (
     <div className="flex flex-wrap gap-3">
       {groups.map((g) => (
         <div key={g.group}>
-          <div className="mb-1 text-xs text-slate-500">{g.group}</div>
+          <div className="mb-1 text-xs text-slate-500">{groupText(g.group)}</div>
           <div className="flex flex-wrap gap-1">
             {g.items.map((it) => {
               const ex = optExtra(optOf(g.group, it));
@@ -63,7 +69,7 @@ export function ChoiceBox({ command, options, detail, onChange }: { command: str
               return (
                 <button key={it} type="button" onClick={() => onChange({ choice: { ...(detail.choice ?? {}), [g.group]: on ? "" : it } })}
                   className={`flex min-w-[64px] flex-col items-start rounded-md border px-2.5 py-1 text-left text-xs ${on ? "border-sky-400 bg-sky-50 text-sky-700" : "border-slate-200 bg-white text-slate-700"}`}>
-                  <span>{it}</span>
+                  <span>{optText(optOf(g.group, it), it)}</span>
                   {st ? <span className={`text-[10px] ${st.c}`}>{st.t}</span> : ex.sku_id ? <span className="text-[10px] text-slate-400">…</span> : null}
                 </button>
               );
@@ -79,6 +85,7 @@ type Special = { parent_id: string; code: string | null; name: string | null; im
 
 /** ห่อพิเศษของออเดอร์ (ถ้ามี) — โชว์บนสุดของป๊อป */
 export function SpecialWrapPanel({ orderId }: { orderId: string | null }) {
+  const t = useT();
   const [list, setList] = useState<Special[]>([]);
   useEffect(() => {
     if (!orderId) { setList([]); return; }
@@ -89,18 +96,18 @@ export function SpecialWrapPanel({ orderId }: { orderId: string | null }) {
     <div className="space-y-2">
       {list.map((s) => (
         <div key={s.parent_id} className="rounded-lg border border-pink-200 bg-pink-50/50 p-3">
-          <div className="mb-2 flex flex-wrap items-center gap-1.5 text-sm font-medium text-pink-800"><Icon name="gift" className="h-4 w-4" /> ห่อพิเศษ {s.code} <span className="text-xs font-normal text-pink-700">{s.items.map((i) => `${i.sku_code}${i.qty > 1 ? ` ×${i.qty}` : ""}`).join(" · ")}</span></div>
+          <div className="mb-2 flex flex-wrap items-center gap-1.5 text-sm font-medium text-pink-800"><Icon name="gift" className="h-4 w-4" /> {t("ห่อพิเศษ", "Special wrap")} {s.code} <span className="text-xs font-normal text-pink-700">{s.items.map((i) => `${i.sku_code}${i.qty > 1 ? ` ×${i.qty}` : ""}`).join(" · ")}</span></div>
           <div className="flex gap-3">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            {s.image_key ? <img src={r2ImageUrl(s.image_key, 200) ?? ""} alt="" className="h-20 w-20 shrink-0 rounded-md object-cover" /> : <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-md bg-white text-[11px] text-slate-400">ไม่มีรูป</div>}
+            {s.image_key ? <img src={r2ImageUrl(s.image_key, 200) ?? ""} alt="" className="h-20 w-20 shrink-0 rounded-md object-cover" /> : <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-md bg-white text-[11px] text-slate-400">{t("ไม่มีรูป", "No photo")}</div>}
             <div className="min-w-0 flex-1 space-y-1 text-xs">
               {s.materials.length ? (
                 <div className="flex flex-wrap gap-1">
                   {s.materials.map((m) => { const st = stockText(m.on_hand); return <span key={m.sku_id} className="rounded-md border border-pink-200 bg-white px-2 py-0.5">{m.name ?? m.code} ×{m.qty}{st && <span className={`ml-1 ${st.c}`}>({st.t})</span>}</span>; })}
                 </div>
-              ) : <p className="text-amber-700">ยังไม่ได้ตั้งวัสดุที่ใช้ — ตั้งได้ที่ ตั้งค่า › ห่อพิเศษ</p>}
+              ) : <p className="text-amber-700">{t("ยังไม่ได้ตั้งวัสดุที่ใช้ — ตั้งได้ที่ ตั้งค่า › ห่อพิเศษ", "Materials not set yet — set them in Settings › Special wrap")}</p>}
               {s.flags.length > 0 && <div className="flex flex-wrap gap-1">{s.flags.map((f) => <span key={f} className="rounded bg-amber-100 px-1.5 text-[11px] text-amber-800">{f}</span>)}</div>}
-              {s.how_to ? <p className="whitespace-pre-line text-slate-700">วิธีห่อ: {s.how_to}</p> : <p className="text-slate-400">ยังไม่ได้เขียนวิธีห่อ</p>}
+              {s.how_to ? <p className="whitespace-pre-line text-slate-700">{t("วิธีห่อ:", "How to wrap:")} {s.how_to}</p> : <p className="text-slate-400">{t("ยังไม่ได้เขียนวิธีห่อ", "No wrapping steps yet")}</p>}
             </div>
           </div>
         </div>
@@ -110,6 +117,7 @@ export function SpecialWrapPanel({ orderId }: { orderId: string | null }) {
 }
 
 export function PhraseBox({ command, options, detail, onChange }: { command: string; options: OptionRow[]; detail: CommandDetail; onChange: (p: Partial<CommandDetail>) => void }) {
+  const tt = useT();
   const phrases = phrasesOf(options, command);
   const [tpl, setTpl] = useState<string | null>(null);
   const [n, setN] = useState("");
@@ -121,18 +129,19 @@ export function PhraseBox({ command, options, detail, onChange }: { command: str
       {phrases.length > 0 && <div className="flex flex-wrap gap-1">{phrases.map((p) => <button key={p} type="button" onClick={() => pick(p)} className={`rounded-full border px-2.5 py-1 text-xs ${tpl === p ? "border-sky-400 bg-sky-50 text-sky-700" : "border-slate-200 bg-white text-slate-600"}`}>{fillPhrase(p, { n: "", u: "" }).replace(/\bx\b/, "x")}</button>)}</div>}
       {tpl && (need.n || need.u) && (
         <div className="flex flex-wrap items-center gap-2 text-sm">
-          {need.n && <input value={n} onChange={(e) => { setN(e.target.value); pick(tpl, e.target.value, u); }} inputMode="decimal" placeholder="ตัวเลข" className="h-8 w-20 rounded-lg border border-slate-300 px-2" autoFocus />}
+          {need.n && <input value={n} onChange={(e) => { setN(e.target.value); pick(tpl, e.target.value, u); }} inputMode="decimal" placeholder={tt("ตัวเลข", "Number")} className="h-8 w-20 rounded-lg border border-slate-300 px-2" autoFocus />}
           {need.u && <div className="flex gap-1">{PHRASE_UNITS.map((x) => <button key={x} type="button" onClick={() => { setU(x); pick(tpl, n, x); }} className={`rounded-md border px-2 py-1 text-xs ${u === x ? "border-sky-400 bg-sky-50 text-sky-700" : "border-slate-200 text-slate-600"}`}>{x}</button>)}</div>}
         </div>
       )}
-      <input value={detail.text ?? ""} onChange={(e) => onChange({ text: e.target.value })} placeholder="รายละเอียดคำสั่ง (กดข้อความลัดด้านบน หรือพิมพ์เอง)" className={inputCls} />
-      {!phrases.length && <p className="text-[11px] text-slate-400">ยังไม่มีข้อความลัด — หัวหน้าเพิ่มได้ที่ ตั้งค่า › จัดการคำสั่ง</p>}
+      <input value={detail.text ?? ""} onChange={(e) => onChange({ text: e.target.value })} placeholder={tt("รายละเอียดคำสั่ง (กดข้อความลัดด้านบน หรือพิมพ์เอง)", "Command details (tap a shortcut above or type)")} className={inputCls} />
+      {!phrases.length && <p className="text-[11px] text-slate-400">{tt("ยังไม่มีข้อความลัด — หัวหน้าเพิ่มได้ที่ ตั้งค่า › จัดการคำสั่ง", "No shortcuts yet — a lead can add them in Settings › Manage commands")}</p>}
     </div>
   );
 }
 
 type Sib = { id: string; code: string | null; name: string | null; color: string | null; image_key: string | null; on_hand: number | null };
 export function SwapBox({ fromSku, detail, onChange }: { fromSku: string; detail: CommandDetail; onChange: (p: Partial<CommandDetail>) => void }) {
+  const t = useT();
   const [sibs, setSibs] = useState<Sib[] | null>(null);
   const [other, setOther] = useState(false);
   useEffect(() => {
@@ -142,8 +151,8 @@ export function SwapBox({ fromSku, detail, onChange }: { fromSku: string; detail
   }, [fromSku]);
   return (
     <div className="space-y-1.5">
-      <div className="text-xs text-slate-500">จาก <span className="font-mono">{fromSku || "-"}</span> → เปลี่ยนเป็น{detail.sku_code ? <b className="ml-1 font-mono text-sky-700">{detail.sku_code}</b> : null}</div>
-      {sibs === null ? <p className="text-xs text-slate-400">กำลังหา SKU ในรุ่นเดียวกัน…</p> : sibs.length ? (
+      <div className="text-xs text-slate-500">{t("จาก", "From")} <span className="font-mono">{fromSku || "-"}</span> → {t("เปลี่ยนเป็น", "change to")}{detail.sku_code ? <b className="ml-1 font-mono text-sky-700">{detail.sku_code}</b> : null}</div>
+      {sibs === null ? <p className="text-xs text-slate-400">{t("กำลังหา SKU ในรุ่นเดียวกัน…", "Finding SKUs of the same model…")}</p> : sibs.length ? (
         <div className="flex flex-wrap gap-1">
           {sibs.map((s) => {
             const st = stockText(s.on_hand); const on = detail.sku_id === s.id;
@@ -156,10 +165,10 @@ export function SwapBox({ fromSku, detail, onChange }: { fromSku: string; detail
             );
           })}
         </div>
-      ) : <p className="text-xs text-slate-400">ไม่พบรุ่นของ SKU นี้ — เลือก SKU รุ่นอื่นด้านล่าง</p>}
+      ) : <p className="text-xs text-slate-400">{t("ไม่พบรุ่นของ SKU นี้ — เลือก SKU รุ่นอื่นด้านล่าง", "No model found for this SKU — pick another SKU below")}</p>}
       {other || !sibs?.length ? (
-        <SkuPicker value={detail.sku_id && !sibs?.some((s) => s.id === detail.sku_id) ? ({ id: detail.sku_id, code: detail.sku_code ?? "", name: detail.sku_code ?? "" } as SkuPickerValue) : null} onChange={(v) => onChange({ sku_id: v?.id ?? "", sku_code: v?.code ?? "" })} placeholder="เลือก SKU รุ่นอื่น..." />
-      ) : <button type="button" onClick={() => setOther(true)} className="inline-flex items-center gap-1 text-xs text-sky-700 hover:underline"><Icon name="search" className="h-3.5 w-3.5" /> เลือก SKU รุ่นอื่น</button>}
+        <SkuPicker value={detail.sku_id && !sibs?.some((s) => s.id === detail.sku_id) ? ({ id: detail.sku_id, code: detail.sku_code ?? "", name: detail.sku_code ?? "" } as SkuPickerValue) : null} onChange={(v) => onChange({ sku_id: v?.id ?? "", sku_code: v?.code ?? "" })} placeholder={t("เลือก SKU รุ่นอื่น...", "Pick another SKU...")} />
+      ) : <button type="button" onClick={() => setOther(true)} className="inline-flex items-center gap-1 text-xs text-sky-700 hover:underline"><Icon name="search" className="h-3.5 w-3.5" /> {t("เลือก SKU รุ่นอื่น", "Pick another SKU")}</button>}
     </div>
   );
 }
@@ -173,6 +182,7 @@ export function CardBox({ command, option, options = [], orderId, index, detail,
   /** ชื่อลูกค้า — เติม {ชื่อลูกค้า} ในข้อความสำเร็จรูป */ customerName?: string | null;
   draftRef: React.MutableRefObject<Record<string, CardDraft>>;
 }) {
+  const tt = useT();
   const ready = detail.ready === true;
   const [aiOpts, setAiOpts] = useState<string[]>([]);
   const [aiBusy, setAiBusy] = useState(false);
@@ -242,7 +252,7 @@ export function CardBox({ command, option, options = [], orderId, index, detail,
     try {
       const res = await apiFetch("/api/order-gift-cards", { method: "POST", body: JSON.stringify({ action: "ai", note: note ?? "", message }) });
       const j = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(j.error || "AI ตอบไม่ได้ ลองใหม่อีกครั้ง");
+      if (!res.ok) throw new Error(j.error || tr("AI ตอบไม่ได้ ลองใหม่อีกครั้ง", "AI couldn't answer. Try again."));
       setAiOpts((j.options ?? []) as string[]);
     } catch (e) { setAiErr((e as Error).message); }
     finally { setAiBusy(false); }
@@ -260,43 +270,43 @@ export function CardBox({ command, option, options = [], orderId, index, detail,
     <div className="space-y-2">
       <div className="flex justify-end">
         <span className="inline-flex overflow-hidden rounded-md border border-slate-200 text-[11px]">
-          {([[false, "ใส่ข้อความ"], [true, "การ์ดสำเร็จรูป"]] as const).map(([r, l]) => <button key={l} type="button" onClick={() => setMode(r)} className={`px-2.5 py-1 ${ready === r ? "bg-slate-800 text-white" : "bg-white text-slate-600 hover:bg-slate-50"}`}>{l}</button>)}
+          {([[false, tt("ใส่ข้อความ", "Custom message")], [true, tt("การ์ดสำเร็จรูป", "Ready-made card")]] as const).map(([r, l]) => <button key={l} type="button" onClick={() => setMode(r)} className={`px-2.5 py-1 ${ready === r ? "bg-slate-800 text-white" : "bg-white text-slate-600 hover:bg-slate-50"}`}>{l}</button>)}
         </span>
       </div>
       {noPool ? (
         <p className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1.5 text-[12px] text-amber-800">
-          {ready ? `ยังไม่มีแม่แบบ${special ? "การ์ดพิเศษ" : "การ์ดธรรมดา"}แบบสำเร็จรูป (ข้อความตายตัว) — ออกแบบได้ที่ ตั้งค่า › แม่แบบการ์ด (แม่แบบที่ไม่มีช่อง "ข้อความจากลูกค้า")`
-            : `ยังไม่มีแม่แบบ${special ? "การ์ดพิเศษ" : "การ์ดธรรมดา"} — ติ๊ก "การ์ดพิเศษ" ที่หน้าแม่แบบการ์ด (ตั้งค่า › แม่แบบการ์ด) · ตอนนี้พิมพ์ข้อความไว้ก่อนได้`}
+          {ready ? tt(`ยังไม่มีแม่แบบ${special ? "การ์ดพิเศษ" : "การ์ดธรรมดา"}แบบสำเร็จรูป (ข้อความตายตัว) — ออกแบบได้ที่ ตั้งค่า › แม่แบบการ์ด (แม่แบบที่ไม่มีช่อง "ข้อความจากลูกค้า")`, `No ready-made ${special ? "special" : "regular"} card template (fixed text) yet — design one in Settings › Card templates (a template without the "customer message" box)`)
+            : tt(`ยังไม่มีแม่แบบ${special ? "การ์ดพิเศษ" : "การ์ดธรรมดา"} — ติ๊ก "การ์ดพิเศษ" ที่หน้าแม่แบบการ์ด (ตั้งค่า › แม่แบบการ์ด) · ตอนนี้พิมพ์ข้อความไว้ก่อนได้`, `No ${special ? "special" : "regular"} card template yet — tick "Special card" on the card template page (Settings › Card templates) · you can type the message for now`)}
         </p>
       ) : (
         <div className="flex flex-wrap gap-1">
           {groups.flatMap((g) => g.items).map((t) => (
             <button key={t.id} type="button" onClick={() => pickTpl(t.id)} title={t.group ?? ""}
               className={`rounded-full border px-2.5 py-0.5 text-[11px] ${t.id === tplId ? "border-sky-400 bg-sky-50 font-medium text-sky-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
-              {t.name}{isFolded(t.doc) ? " · พับ" : ""}
+              {t.name}{isFolded(t.doc) ? tt(" · พับ", " · folded") : ""}
             </button>
           ))}
-          {card && detail.template_id && detail.template_id !== card.template_id && <span className="self-center text-[10px] text-amber-700">เปลี่ยนแม่แบบ = ใช้หน้าตาแม่แบบใหม่แทนการ์ดเดิม</span>}
+          {card && detail.template_id && detail.template_id !== card.template_id && <span className="self-center text-[10px] text-amber-700">{tt("เปลี่ยนแม่แบบ = ใช้หน้าตาแม่แบบใหม่แทนการ์ดเดิม", "New template = its look replaces the old card")}</span>}
         </div>
       )}
       {ready ? (working && (
         <div>
           <CardPreview doc={working} maxHeight={200} fold={foldLine(working)} />
-          <p className="mt-1 text-center text-[11px] text-slate-500">การ์ดสำเร็จรูป — ข้อความพิมพ์มาในตัว ไม่ต้องกรอก</p>
+          <p className="mt-1 text-center text-[11px] text-slate-500">{tt("การ์ดสำเร็จรูป — ข้อความพิมพ์มาในตัว ไม่ต้องกรอก", "Ready-made card — the text is printed in, nothing to type")}</p>
         </div>
       )) : working ? (
         <CardQuickEdit doc={working} onChange={setEdited} message={message} onMessage={(v) => onChange({ message: v })} maxHeight={200}
           onFull={() => setFull(true)} onReset={edited ? () => setEdited(null) : undefined} />
       ) : (
-        <textarea value={message} onChange={(e) => onChange({ message: e.target.value })} rows={3} placeholder="ข้อความบนการ์ด" className={inputCls} />
+        <textarea value={message} onChange={(e) => onChange({ message: e.target.value })} rows={3} placeholder={tt("ข้อความบนการ์ด", "Card message")} className={inputCls} />
       )}
       {!ready && (
         <div className="space-y-1.5 rounded-md bg-slate-50 p-2">
           <div className="flex flex-wrap items-center gap-1">
-            <span className="text-[11px] text-slate-500">จากหมายเหตุ:</span>
+            <span className="text-[11px] text-slate-500">{tt("จากหมายเหตุ:", "From the note:")}</span>
             {fromNote.length ? fromNote.map((s) => <button key={s} type="button" onClick={() => onChange({ message: s })} className={sug}>{s}</button>)
-              : <span className="text-[11px] text-slate-400">{note ? "หมายเหตุไม่ได้บอกข้อความ" : "ไม่มีหมายเหตุ"}</span>}
-            <button type="button" onClick={() => void askAi()} disabled={aiBusy} className="ml-auto inline-flex h-6 items-center gap-1 rounded-md border border-violet-200 bg-white px-2 text-[11px] text-violet-700 hover:bg-violet-50 disabled:opacity-60"><Icon name="sparkles" className="h-3.5 w-3.5" />{aiBusy ? "AI กำลังคิด…" : "ให้ AI คิดให้ 3 แบบ"}</button>
+              : <span className="text-[11px] text-slate-400">{note ? tt("หมายเหตุไม่ได้บอกข้อความ", "The note has no message") : tt("ไม่มีหมายเหตุ", "No note")}</span>}
+            <button type="button" onClick={() => void askAi()} disabled={aiBusy} className="ml-auto inline-flex h-6 items-center gap-1 rounded-md border border-violet-200 bg-white px-2 text-[11px] text-violet-700 hover:bg-violet-50 disabled:opacity-60"><Icon name="sparkles" className="h-3.5 w-3.5" />{aiBusy ? tt("AI กำลังคิด…", "AI is thinking…") : tt("ให้ AI คิดให้ 3 แบบ", "Get 3 ideas from AI")}</button>
           </div>
           {aiErr && <p className="text-[11px] text-rose-600">{aiErr}</p>}
           {aiOpts.length > 0 && <div className="flex flex-wrap gap-1">{aiOpts.map((s) => <button key={s} type="button" onClick={() => onChange({ message: s })} className={sug}>{s}</button>)}</div>}
@@ -304,12 +314,12 @@ export function CardBox({ command, option, options = [], orderId, index, detail,
         </div>
       )}
       <p className="text-[11px] text-slate-500">
-        {card ? <>การ์ดของออเดอร์นี้: {card.printed_at ? <span className="text-emerald-700">พิมพ์แล้ว</span> : card.hand_written_at ? <span className="text-emerald-700">เขียนมือแล้ว</span> : <span className="text-rose-600">ยังไม่พิมพ์</span>} · บันทึกคำสั่ง = อัปเดตการ์ดใบนี้</> : orderId ? "บันทึกคำสั่ง = สร้างการ์ดของออเดอร์นี้ให้เลย (อยู่ใน การ์ดทั้งหมด พิมพ์ได้ทันที)" : "ยังไม่ผูกออเดอร์ — บันทึกแล้วสร้างการ์ดไม่ผูกออเดอร์"}
-        {card && <a href={`/order-ops/gift-cards/edit?id=${card.id}`} target="_blank" rel="noopener noreferrer" className="ml-2 text-sky-700 hover:underline">เปิดหน้าการ์ด ↗</a>}
+        {card ? <>{tt("การ์ดของออเดอร์นี้:", "This order's card:")} {card.printed_at ? <span className="text-emerald-700">{tt("พิมพ์แล้ว", "printed")}</span> : card.hand_written_at ? <span className="text-emerald-700">{tt("เขียนมือแล้ว", "handwritten")}</span> : <span className="text-rose-600">{tt("ยังไม่พิมพ์", "not printed")}</span>} · {tt("บันทึกคำสั่ง = อัปเดตการ์ดใบนี้", "saving updates this card")}</> : orderId ? tt("บันทึกคำสั่ง = สร้างการ์ดของออเดอร์นี้ให้เลย (อยู่ใน การ์ดทั้งหมด พิมพ์ได้ทันที)", "Saving creates this order's card (in All cards, ready to print)") : tt("ยังไม่ผูกออเดอร์ — บันทึกแล้วสร้างการ์ดไม่ผูกออเดอร์", "No order linked — saving creates a card without an order")}
+        {card && <a href={`/order-ops/gift-cards/edit?id=${card.id}`} target="_blank" rel="noopener noreferrer" className="ml-2 text-sky-700 hover:underline">{tt("เปิดหน้าการ์ด ↗", "Open card ↗")}</a>}
       </p>
       {full && working && (
-        <ERPModal open onClose={() => setFull(false)} title={`ออกแบบการ์ด — ${command}`} size="xl" storageKey="order-ops-card-full" zIndex={70}
-          footer={<div className="flex w-full items-center gap-2"><span className="flex-1 text-[11px] text-slate-500">แก้แล้วมีผลกับการ์ดของคำสั่งนี้ · บันทึกจริงตอนกด &quot;บันทึก&quot; ในป๊อปคำสั่ง</span><button type="button" onClick={() => setFull(false)} className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-700">เสร็จ</button></div>}>
+        <ERPModal open onClose={() => setFull(false)} title={tt(`ออกแบบการ์ด — ${labelText(options, "instruction_command", command)}`, `Design card — ${labelText(options, "instruction_command", command)}`)} size="xl" storageKey="order-ops-card-full" zIndex={70}
+          footer={<div className="flex w-full items-center gap-2"><span className="flex-1 text-[11px] text-slate-500">{tt("แก้แล้วมีผลกับการ์ดของคำสั่งนี้ · บันทึกจริงตอนกด \"บันทึก\" ในป๊อปคำสั่ง", "Changes apply to this command's card · saved when you press \"Save\" in the order popup")}</span><button type="button" onClick={() => setFull(false)} className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-700">{tt("เสร็จ", "Done")}</button></div>}>
           <CardDesignerAny value={working} onChange={(d) => { setEdited(d); const m = roleTexts(d).message; if (m !== message) onChange({ message: m }); }} height={460} />
         </ERPModal>
       )}
@@ -326,7 +336,7 @@ export async function saveCards(drafts: Record<string, CardDraft>, commands: str
     const doc = d.ready ? d.baseDoc : fillTexts(d.baseDoc, { message: d.message });
     const res = await apiFetch("/api/order-gift-cards", { method: "POST", body: JSON.stringify({ action: "save_card", id: d.cardId ?? undefined, doc, template_id: d.templateId, ...(d.cardId ? {} : orderId ? { platform_order_id: orderId } : { order_no: orderNo }) }) });
     const j = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(j.error || "บันทึกการ์ดไม่สำเร็จ");
+    if (!res.ok) throw new Error(j.error || tr("บันทึกการ์ดไม่สำเร็จ", "Couldn't save the card"));
     out[c] = String(j.id ?? d.cardId);
   }
   return out;
@@ -341,6 +351,7 @@ export const useCardDrafts = () => useRef<Record<string, CardDraft>>({});
  *   ซ่อนรหัส = ไม่นับเป็นห่อพิเศษ (กดเปิดใช้กลับได้ · ไม่ลบจริง)
  */
 export function SpecialWrapSettings({ options, onChanged, hideTitle = false }: { options: OptionRow[]; onChanged: () => void; /** อยู่ใน SectionBlock ที่มีหัวข้อแล้ว (หน้าตั้งค่า) */ hideTitle?: boolean }) {
+  const t = useT();
   const [code, setCode] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const [parents, setParents] = useState<{ id: string; code: string | null; name: string | null; image_key: string | null; has_set: boolean; has_note: boolean }[]>([]);
@@ -363,11 +374,11 @@ export function SpecialWrapSettings({ options, onChanged, hideTitle = false }: {
   };
   return (
     <section>
-      {!hideTitle && <h2 className="text-base font-semibold text-slate-800">ห่อพิเศษ</h2>}
-      <p className="mb-2 text-[12px] text-slate-500">ออเดอร์ที่มีสินค้ารหัสขึ้นต้นตามนี้ = ห่อพิเศษ (ขึ้นในงานพิเศษเอง + ป๊อปโชว์รูป วัสดุที่ใช้ วิธีห่อ) · วัสดุ/วิธีห่อ ตั้งต่อรุ่นด้านล่าง (ใช้ Set บรรจุภัณฑ์เดียวกับหน้าแพ็ก)</p>
+      {!hideTitle && <h2 className="text-base font-semibold text-slate-800">{t("ห่อพิเศษ", "Special wrap")}</h2>}
+      <p className="mb-2 text-[12px] text-slate-500">{t("ออเดอร์ที่มีสินค้ารหัสขึ้นต้นตามนี้ = ห่อพิเศษ (ขึ้นในงานพิเศษเอง + ป๊อปโชว์รูป วัสดุที่ใช้ วิธีห่อ) · วัสดุ/วิธีห่อ ตั้งต่อรุ่นด้านล่าง (ใช้ Set บรรจุภัณฑ์เดียวกับหน้าแพ็ก)", "Orders with products whose code starts with these = special wrap (shows in special jobs + the popup shows photo, materials, steps) · set materials/steps per model below (same packaging set as the packing page)")}</p>
       <div className="mb-2 flex gap-2">
-        <input value={code} onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void add(); }} placeholder="รหัสรุ่น เช่น GIFT01" className={`${inputCls} max-w-[220px] font-mono`} />
-        <button type="button" onClick={() => void add()} className="shrink-0 rounded-lg bg-sky-600 px-3 text-sm font-medium text-white hover:bg-sky-700">เพิ่มรหัส</button>
+        <input value={code} onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void add(); }} placeholder={t("รหัสรุ่น เช่น GIFT01", "Model code, e.g. GIFT01")} className={`${inputCls} max-w-[220px] font-mono`} />
+        <button type="button" onClick={() => void add()} className="shrink-0 rounded-lg bg-sky-600 px-3 text-sm font-medium text-white hover:bg-sky-700">{t("เพิ่มรหัส", "Add code")}</button>
       </div>
       {err && <p className="mb-2 text-xs text-rose-600">{err}</p>}
       <div className="space-y-2">
@@ -377,19 +388,19 @@ export function SpecialWrapSettings({ options, onChanged, hideTitle = false }: {
             <div key={o.id} className="rounded-xl border border-slate-200 bg-white p-3">
               <div className="flex flex-wrap items-center gap-2">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                {p?.image_key ? <img src={r2ImageUrl(p.image_key, 120) ?? ""} alt="" className="h-12 w-12 rounded-md object-cover" /> : <div className="flex h-12 w-12 items-center justify-center rounded-md bg-slate-100 text-[10px] text-slate-400">รูป</div>}
+                {p?.image_key ? <img src={r2ImageUrl(p.image_key, 120) ?? ""} alt="" className="h-12 w-12 rounded-md object-cover" /> : <div className="flex h-12 w-12 items-center justify-center rounded-md bg-slate-100 text-[10px] text-slate-400">{t("รูป", "Photo")}</div>}
                 <div className="min-w-0 flex-1">
                   <div className={`font-mono text-sm ${o.is_active ? "text-slate-800" : "text-slate-400 line-through"}`}>{o.label}</div>
-                  <div className="text-[11px] text-slate-500">{p ? <>{p.name} · {p.has_set ? "ตั้งวัสดุแล้ว" : <span className="text-amber-700">ยังไม่ตั้งวัสดุ</span>} · {p.has_note ? "มีวิธีห่อ" : <span className="text-amber-700">ยังไม่มีวิธีห่อ</span>}</> : <span className="text-amber-700">ไม่พบรุ่นรหัสนี้ใน Parent SKU (ยังจับจากรหัสสินค้าในออเดอร์ได้)</span>}</div>
+                  <div className="text-[11px] text-slate-500">{p ? <>{p.name} · {p.has_set ? t("ตั้งวัสดุแล้ว", "materials set") : <span className="text-amber-700">{t("ยังไม่ตั้งวัสดุ", "no materials yet")}</span>} · {p.has_note ? t("มีวิธีห่อ", "has steps") : <span className="text-amber-700">{t("ยังไม่มีวิธีห่อ", "no steps yet")}</span>}</> : <span className="text-amber-700">{t("ไม่พบรุ่นรหัสนี้ใน Parent SKU (ยังจับจากรหัสสินค้าในออเดอร์ได้)", "No Parent SKU with this code (orders still match by product code)")}</span>}</div>
                 </div>
-                {p && <button type="button" onClick={() => setOpen(open === p.id ? null : p.id)} className="rounded-md border border-slate-200 px-2 py-1 text-xs text-sky-700 hover:bg-slate-50">{open === p.id ? "ปิด" : "ตั้งวัสดุ + วิธีห่อ"}</button>}
-                <button type="button" onClick={() => void toggle(o)} className="rounded-md border border-slate-200 px-2 py-1 text-xs text-slate-600 hover:bg-slate-50">{o.is_active ? "ซ่อน" : "เปิดใช้"}</button>
+                {p && <button type="button" onClick={() => setOpen(open === p.id ? null : p.id)} className="rounded-md border border-slate-200 px-2 py-1 text-xs text-sky-700 hover:bg-slate-50">{open === p.id ? t("ปิด", "Close") : t("ตั้งวัสดุ + วิธีห่อ", "Set materials + steps")}</button>}
+                <button type="button" onClick={() => void toggle(o)} className="rounded-md border border-slate-200 px-2 py-1 text-xs text-slate-600 hover:bg-slate-50">{o.is_active ? t("ซ่อน", "Hide") : t("เปิดใช้", "Show")}</button>
               </div>
               {p && open === p.id && <div className="mt-3 border-t border-slate-100 pt-3"><ParentPackingTab parentId={p.id} /></div>}
             </div>
           );
         })}
-        {!rows.length && <p className="rounded-lg border border-dashed border-slate-200 p-3 text-center text-xs text-slate-400">ยังไม่มีรหัสห่อพิเศษ</p>}
+        {!rows.length && <p className="rounded-lg border border-dashed border-slate-200 p-3 text-center text-xs text-slate-400">{t("ยังไม่มีรหัสห่อพิเศษ", "No special-wrap codes yet")}</p>}
       </div>
     </section>
   );

@@ -6,13 +6,15 @@
  * ใช้ทั้งฝั่งหน้าเว็บและ API (ทะเบียน workflow: lib/workflow-registry.ts key "order-instruction" / "after-sales")
  */
 
+import { tr } from "./lang";
+
 /* ───────────── คำสั่งพิเศษออเดอร์ ───────────── */
 
 export type InstructionStatus = "todo" | "done";
 
-export const INSTRUCTION_STATUS: Record<InstructionStatus, { label: string; tone: "warning" | "success" }> = {
-  todo: { label: "ยังไม่ทำ", tone: "warning" },
-  done: { label: "เสร็จ", tone: "success" },
+export const INSTRUCTION_STATUS: Record<InstructionStatus, { label: string; label_en: string; tone: "warning" | "success" }> = {
+  todo: { label: "ยังไม่ทำ", label_en: "To do", tone: "warning" },
+  done: { label: "เสร็จ", label_en: "Done", tone: "success" },
 };
 
 export const ENGRAVE_TYPES = ["พิมพ์จม", "ฟอยเงิน", "ฟอยทอง"] as const;
@@ -59,10 +61,11 @@ export function invalidEngraveChars(text: string, specials: readonly string[]): 
 /** ตรวจชื่อสลักก่อนบันทึก — คืนข้อความผิดพลาดภาษาคน หรือ null */
 export function engraveTextError(text: string, specials: readonly string[]): string | null {
   const s = (text || "").trim();
-  if (!s) return "กรุณาใส่ชื่อที่ต้องสลัก";
-  if (splitEngraveChars(s).join("").length < s.length) return `ชื่อยาวเกิน ${ENGRAVE_MAX_CHARS} ตัว`;
+  // ข้อความ 2 ภาษา: หน้าเว็บตามภาษาที่เลือก · ฝั่ง API = ไทย (tr ค่าเริ่มต้น)
+  if (!s) return tr("กรุณาใส่ชื่อที่ต้องสลัก", "Please enter the name to engrave");
+  if (splitEngraveChars(s).join("").length < s.length) return tr(`ชื่อยาวเกิน ${ENGRAVE_MAX_CHARS} ตัว`, `Name is longer than ${ENGRAVE_MAX_CHARS} characters`);
   const bad = invalidEngraveChars(s, specials);
-  if (bad.length) return `เครื่องสลักทำไม่ได้: ${bad.map((c) => `“${c}”`).join(" ")} — ใช้ได้แค่ A-Z a-z 0-9 และตัวพิเศษที่ตั้งไว้`;
+  if (bad.length) { const list = bad.map((c) => `“${c}”`).join(" "); return tr(`เครื่องสลักทำไม่ได้: ${list} — ใช้ได้แค่ A-Z a-z 0-9 และตัวพิเศษที่ตั้งไว้`, `The machine can't engrave: ${list} — only A-Z a-z 0-9 and the special characters set up`); }
   return null;
 }
 
@@ -222,7 +225,7 @@ export function guessCommandBox(label: string): CommandBox {
 export const commandBoxOf = (label: string, value?: string | null): CommandBox => (isCommandBox(value) ? value : guessCommandBox(label));
 /** คำอธิบายสั้นใต้ชื่อคำสั่ง (คำสั่งที่ไม่ต้องกรอกอะไร) */
 export function commandHint(label: string): string | null {
-  if (/ตัดชื่อ/.test(label)) return "ตัดรายการสินค้าบนใบปะหน้า ไม่ให้โชว์ว่าซื้ออะไร — ไม่ต้องกรอก · เด้งเตือนตอนแพ็ก";
+  if (/ตัดชื่อ/.test(label)) return tr("ตัดรายการสินค้าบนใบปะหน้า ไม่ให้โชว์ว่าซื้ออะไร — ไม่ต้องกรอก · เด้งเตือนตอนแพ็ก", "Hide the item list on the shipping label so it doesn't show what was bought — nothing to fill in · a reminder pops up when packing");
   return null;
 }
 
