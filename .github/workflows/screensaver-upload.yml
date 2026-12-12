@@ -38,6 +38,11 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
+          # กุญแจใน secret มีอักขระมองไม่เห็น (BOM) นำหน้า — ตัดออกก่อนใช้ (wrangler-action ตัดให้เอง แต่ที่นี่เรียก wrangler ตรง)
+          clean() { printf '%s' "$1" | LC_ALL=C sed 's/^\xEF\xBB\xBF//' | tr -d '[:space:]'; }
+          CLOUDFLARE_API_TOKEN="$(clean "$CLOUDFLARE_API_TOKEN")"
+          CLOUDFLARE_ACCOUNT_ID="$(clean "$CLOUDFLARE_ACCOUNT_ID")"
+          export CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID
           put() { npx --yes wrangler@4.95.0 r2 object put "odoo-product-images/downloads/erp-screensaver/$(basename "$1")" --file "$1" --content-type "$2" --remote; }
           for f in rel/*; do
             case "$f" in
