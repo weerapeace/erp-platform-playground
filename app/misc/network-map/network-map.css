@@ -1,0 +1,21 @@
+/* 🌐 ผังอินเทอร์เน็ต — แอนิเมชัน (ปิดได้ด้วยปุ่ม ⏸ = .nm-still · ผู้ใช้ตั้ง "ลดการเคลื่อนไหว" ในเครื่อง = หยุดเอง) */
+@keyframes nm-blink { 0%, 100% { opacity: 1 } 50% { opacity: .25 } }
+@keyframes nm-pulse { 0%, 100% { transform: scale(1) } 50% { transform: scale(1.18) } }
+@keyframes nm-ring { 0% { box-shadow: 0 0 0 0 rgba(220, 38, 38, .45) } 100% { box-shadow: 0 0 0 10px rgba(220, 38, 38, 0) } }
+@keyframes nm-glow { 0%, 100% { box-shadow: 0 0 0 2px rgba(59, 130, 246, .9) } 50% { box-shadow: 0 0 0 5px rgba(59, 130, 246, .35) } }
+
+.nm-led { animation: nm-blink 1.8s ease-in-out infinite }
+.nm-led-broken { animation: nm-blink .7s steps(2, start) infinite }
+.nm-port-full { animation: nm-pulse 1.2s ease-in-out infinite, nm-ring 1.2s ease-out infinite }
+.nm-onpath { animation: nm-glow 1.4s ease-in-out infinite }
+
+.nm-still .nm-led, .nm-still .nm-led-broken, .nm-still .nm-port-full, .nm-still .nm-onpath { animation: none }
+.nm-still .nm-dot { display: none }
+@media (prefers-reduced-motion: reduce) {
+  .nm-led, .nm-led-broken, .nm-port-full, .nm-onpath { animation: none }
+  .nm-dot { display: none }
+}
+
+/* ธีมมืดของผัง (ตามปุ่มสลับในแอป) */
+.nm-dark .react-flow { --xy-background-color: #14191b; --xy-node-color: #e6ecee; --xy-controls-button-background-color: #1c2326; --xy-controls-button-color: #e6ecee; --xy-controls-button-border-color: #2f3a3d; --xy-minimap-background-color: #1c2326 }
+.nm-dark .react-flow__background { background: #14191b }

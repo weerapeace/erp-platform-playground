@@ -111,6 +111,8 @@ export const MENU_PERMISSION_RULES: MenuPermRule[] = [
   { href: "/misc/learn", prefixes: ["learn."] },
   // งานอื่นๆ → 🛋️ จัดร้าน ผัง 2D/3D — ดู / สร้าง-แก้-ลบผัง (docs/shop-planner.md · 2026-12-02)
   { href: "/misc/shop-planner", prefixes: ["shop_planner."] },
+  // งานอื่นๆ → 🌐 ผังอินเทอร์เน็ต — ดู / แก้ผัง (docs/network-map.md · 2026-12-12)
+  { href: "/misc/network-map", prefixes: ["network_map."] },
 ];
 
 /** หมวดสิทธิ์ของแอปที่ไม่ผูกกับเมนูไหน (โชว์เป็นกลุ่ม "อื่น ๆ ของแอปนี้" กันตกหล่น) */

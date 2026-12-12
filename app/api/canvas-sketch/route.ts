@@ -48,6 +48,8 @@ const PERM: Record<string, { view: string; edit: string }> = {
   // ที่วาดเสริมบนแผนผังการทำงาน (/master/flow-map · entity_id = key ของแท็บผัง) — ดูได้เท่าคนดูผัง · วาด/ปลดล็อกกล่องได้เฉพาะแอดมิน
   // ผังการเงิน (FlowView.finance) ดูได้เฉพาะ FLOW_FINANCE_PERM — ดู permFor
   flow_map_canvas:  { view: "products.view", edit: "admin.users" },
+  // ผังอินเทอร์เน็ต (แอปงานอื่นๆ /misc/network-map · entity_id="main") — lib/network-map.ts · docs/network-map.md
+  network_map:      { view: "network_map.view", edit: "network_map.edit" },
 };
 const FINANCE_VIEW_KEYS = new Set(FLOW_VIEWS.filter((v) => v.finance).map((v) => v.key));
 const permFor = (entityType: string, entityId = "") => {
@@ -82,7 +84,18 @@ type PutBody = {
   scene?: Record<string, unknown> | null;
   preview_png_base64?: string | null;
   base_rev?: number;   // rev ที่ client โหลดมา — ใช้กันเซฟทับกัน (optimistic lock)
+  /** สรุปสิ่งที่เปลี่ยน (ไม่บังคับ) → ลง audit metadata.changes ให้หน้าประวัติอ่านเป็นภาษาคน (เช่น ผังอินเทอร์เน็ต) */
+  changes?: unknown;
 };
+
+/** รับเฉพาะรูป { field, old, new, label? } ไม่เกิน 60 แถว · ค่ายาวตัดเหลือ 300 ตัวอักษร */
+function cleanChanges(v: unknown): { field: string; old: unknown; new: unknown; label?: string }[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const cut = (x: unknown) => (typeof x === "string" && x.length > 300 ? x.slice(0, 300) + "…" : x ?? null);
+  const out = v.filter((c) => c && typeof c === "object" && typeof (c as { field?: unknown }).field === "string").slice(0, 60)
+    .map((c) => { const r = c as Record<string, unknown>; return { field: String(r.field).slice(0, 120), old: cut(r.old), new: cut(r.new), ...(typeof r.label === "string" ? { label: r.label.slice(0, 120) } : {}) }; });
+  return out.length ? out : undefined;
+}
 
 export async function PUT(request: NextRequest): Promise<NextResponse> {
   let body: PutBody;
@@ -137,7 +150,7 @@ export async function PUT(request: NextRequest): Promise<NextResponse> {
         const { data: cur } = await admin.from("erp_canvas_sketches").select("rev, scene, preview_r2_key").eq("entity_type", entityType).eq("entity_id", entityId).maybeSingle();
         return NextResponse.json({ conflict: true, rev: (cur?.rev as number) ?? 0, scene: cur?.scene ?? null, error: null });
       }
-      await writeAudit(admin, { action: "canvas_update", entityType, entityId, actorId: user?.id ?? null, actorName: user?.email ?? null, metadata: { size: sceneSize, has_preview: !!previewKey, rev: 1 } });
+      await writeAudit(admin, { action: "canvas_update", entityType, entityId, actorId: user?.id ?? null, actorName: user?.email ?? null, metadata: { size: sceneSize, has_preview: !!previewKey, rev: 1, ...(cleanChanges(body.changes) ? { changes: cleanChanges(body.changes) } : {}) } });
       return NextResponse.json({ ok: true, rev: ins.rev, preview_key: previewKey, error: null });
     }
     // มีคนเซฟแทรก → ส่งของล่าสุดกลับให้ client รวมงานเอง (ไม่ทับ)
@@ -147,7 +160,7 @@ export async function PUT(request: NextRequest): Promise<NextResponse> {
   await writeAudit(admin, {
     action: "canvas_update", entityType, entityId,
     actorId: user?.id ?? null, actorName: user?.email ?? null,
-    metadata: { size: sceneSize, has_preview: !!previewKey, rev: updated.rev },
+    metadata: { size: sceneSize, has_preview: !!previewKey, rev: updated.rev, ...(cleanChanges(body.changes) ? { changes: cleanChanges(body.changes) } : {}) },
   });
   return NextResponse.json({ ok: true, rev: updated.rev, preview_key: previewKey, error: null });
 }
