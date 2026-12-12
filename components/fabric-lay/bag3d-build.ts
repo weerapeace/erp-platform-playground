@@ -1,0 +1,109 @@
+/**
+ * 🧊 ประกอบชิ้น 3D ของกระเป๋า 1 ใบ (รอบ 2 · 2026-12-12) — ใช้ร่วม: model3d-editor (ลายทดสอบ) · กระดานวาง (ผ้าจริง)
+ *   มีโมเดลจาก CLO (defaults.model3d) = ผิวจริงของแต่ละชิ้น · ไม่มี = ทรงกล่องอัตโนมัติจากขนาดชิ้น (boxLayout)
+ *   ผ้า: texOf(ชิ้น, ชิ้นที่กี่) → รูปผ้าของชิ้นนั้น · สีพื้น/อะไหล่ = สี · ยังไม่วาง = เทาอ่อน
+ *   importClo: อ่าน .glb จาก CLO3D ในเบราว์เซอร์ → แยกชิ้น จับคู่ ย่อ → อัปไฟล์รูปทรง (.json) → คืนค่า Lay3d ไปเก็บในแบบตัด
+ */
+import { loadGltfLoader } from "@/lib/three-loader";
+import { r2ImageUrl } from "@/lib/r2-image";
+import { pieceLocal, type LayPiece } from "@/lib/fabric-lay";
+import {
+  MAX_3D_MESHES, boxGeometry, boxLayout, guessRot, matchMeshes, meshCopies, meshPiece, normUv, shrinkToTarget, triArea, unpackModel,
+  type Lay3d, type PackedModel, type ShapeMesh,
+} from "@/lib/fabric-lay-3d";
+import type { Bag3dPart } from "./bag-3d";
+
+const shapeCache = new Map<string, Promise<ShapeMesh[]>>();
+/** โหลดไฟล์รูปทรงของแบบตัด (จำไว้ทั้งหน้า) */
+export function loadShapes(key: string): Promise<ShapeMesh[]> {
+  let p = shapeCache.get(key);
+  if (!p) {
+    const url = r2ImageUrl(key);
+    p = fetch(url ?? "").then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json(); }).then((j) => unpackModel(j as PackedModel));
+    p.catch(() => shapeCache.delete(key));
+    shapeCache.set(key, p);
+  }
+  return p;
+}
+
+export type PieceLook = { tex?: HTMLCanvasElement | null; color?: string | null };
+const GREY = "#e2e8f0";
+
+/** ชิ้น 3D ของกระเป๋าใบนี้ · look(ชิ้น, ชิ้นที่กี่) · hardware = สีของชิ้นที่ "ไม่ใช่ผ้า" */
+export async function bagParts(model: Lay3d | null | undefined, pieces: LayPiece[], look: (p: LayPiece, copy: number) => PieceLook | Promise<PieceLook>, hardware: string | null, hot?: string | null): Promise<{ parts: Bag3dPart[]; real: boolean }> {
+  if (model?.file) {
+    const shapes = await loadShapes(model.file);
+    const copies = meshCopies(model.meshes);
+    const parts: Bag3dPart[] = [];
+    for (let i = 0; i < shapes.length; i++) {
+      const s = shapes[i], m = model.meshes[i];
+      if (!s.idx.length) continue;
+      const key = `m${i}`;
+      const base = { key, pos: s.pos, uv: s.uv, idx: s.idx, rot: m?.rot ?? 0, flip: !!m?.flip, hot: hot === key };
+      if (m?.piece === "none") { parts.push({ ...base, color: hardware ?? "#a1a1aa" }); continue; }
+      const p = m ? meshPiece(m, pieces) : null;
+      if (!p) { parts.push({ ...base, color: GREY }); continue; }
+      const l = await look(p, copies[i] ?? 0);
+      parts.push({ ...base, tex: l.tex ?? null, color: l.color ?? (l.tex ? null : GREY) });
+    }
+    return { parts, real: true };
+  }
+  const L = boxLayout(pieces);
+  if (!L) return { parts: [], real: false };
+  const parts: Bag3dPart[] = [];
+  for (const g of boxGeometry(L)) {
+    const l = g.piece ? await look(g.piece, g.copy) : {};
+    let rot = 0;
+    if (g.piece && /^(front|back|left|right|bottom)$/.test(g.key)) {
+      const lc = pieceLocal(g.piece, false), P = lc.sew.length ? lc.sew : lc.cut;
+      const xs = P.map((q) => q[0]), ys = P.map((q) => q[1]);
+      const fw = g.key === "left" || g.key === "right" ? L.d : L.w, fh = g.key === "bottom" ? L.d : L.h;
+      rot = guessRot(fw, fh, Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+    }
+    parts.push({ key: g.key, pos: g.pos, uv: g.uv, idx: g.idx, rot, tex: l.tex ?? null, color: l.color ?? (l.tex ? null : g.key.startsWith("handle") ? hardware ?? "#6b4a2e" : GREY), hot: hot === g.key });
+  }
+  return { parts, real: false };
+}
+
+/** อ่าน .glb จาก CLO3D → อัปไฟล์รูปทรง → ค่า Lay3d (pieces = ชิ้นของไซส์แรก) */
+export async function importClo(file: File, pieces: LayPiece[], upload: (blob: Blob, name: string) => Promise<string>, th: (a: string, b: string) => string): Promise<Lay3d> {
+  if (file.size > 300 * 1024 * 1024) throw new Error(th("ไฟล์ใหญ่เกิน 300MB — ตอนส่งออกจาก CLO ลดความละเอียด (Particle distance) ก่อน", "File over 300MB — lower the detail when exporting from CLO"));
+  const T = await loadGltfLoader();
+  const buf = await file.arrayBuffer();
+  const gltf: { scene: { updateMatrixWorld: (b: boolean) => void; traverse: (f: (o: unknown) => void) => void } } = await new Promise((res, rej) => new T.GLTFLoader().parse(buf, "", res, (e: unknown) => rej(e)));
+  gltf.scene.updateMatrixWorld(true);
+  type M = { name: string; pos: Float32Array; uv: Float32Array | null; idx: Uint32Array; area: number };
+  const raw: M[] = [];
+  gltf.scene.traverse((o0) => {
+    const o = o0 as { isMesh?: boolean; isSkinnedMesh?: boolean; name?: string; parent?: { name?: string }; geometry: { clone: () => { applyMatrix4: (m: unknown) => void; attributes: Record<string, { count: number; getX: (i: number) => number; getY: (i: number) => number; getZ: (i: number) => number } | undefined>; index: { count: number; getX: (i: number) => number } | null } }; matrixWorld: unknown };
+    if (!o.isMesh || o.isSkinnedMesh) return;
+    const g = o.geometry.clone(); g.applyMatrix4(o.matrixWorld);
+    const pa = g.attributes.position; if (!pa || pa.count < 3) return;
+    const pos = new Float32Array(pa.count * 3);
+    for (let i = 0; i < pa.count; i++) { pos[i * 3] = pa.getX(i); pos[i * 3 + 1] = pa.getY(i); pos[i * 3 + 2] = pa.getZ(i); }
+    const ua = g.attributes.uv;
+    let uv: Float32Array | null = null;
+    if (ua && ua.count === pa.count) { uv = new Float32Array(ua.count * 2); for (let i = 0; i < ua.count; i++) { uv[i * 2] = ua.getX(i); uv[i * 2 + 1] = ua.getY(i); } }
+    const idx = g.index ? Uint32Array.from({ length: g.index.count }, (_, i) => g.index!.getX(i)) : Uint32Array.from({ length: pa.count - (pa.count % 3) }, (_, i) => i);
+    if (idx.length < 3) return;
+    raw.push({ name: (o.name || o.parent?.name || `mesh ${raw.length + 1}`).slice(0, 80), pos, uv, idx, area: triArea(pos, idx) });
+  });
+  if (!raw.length) throw new Error(th("ไม่พบชิ้นในไฟล์ — ตอนส่งออกจาก CLO เลือก GLB และเอาตัวคน (avatar) ออก", "No pieces found — export GLB from CLO without the avatar"));
+  const list = raw.length > MAX_3D_MESHES ? [...raw].sort((a, b) => b.area - a.area).slice(0, MAX_3D_MESHES) : raw;
+  const m = matchMeshes(list.map((x) => ({ name: x.name, area: x.area })), pieces);
+  const shapes: ShapeMesh[] = list.map((x, i) => {
+    const n = normUv(x.pos, x.uv);
+    const mm = m.meshes[i], p = mm.piece ? pieces.find((q) => q.id === mm.piece) : null;
+    if (p) {
+      const lc = pieceLocal(p, false), P = lc.sew.length ? lc.sew : lc.cut, xs = P.map((q) => q[0]), ys = P.map((q) => q[1]);
+      const r = guessRot(n.w, n.h, Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+      if (r) mm.rot = 1;
+    }
+    return { name: x.name, pos: x.pos, uv: n.uv, idx: x.idx, uvBox: [n.w, n.h] };
+  });
+  const s = shrinkToTarget(shapes, m.scale);
+  if (s.json.length > 3_900_000) throw new Error(th("โมเดลละเอียดเกินไป ย่อแล้วยังเกิน 4MB — ตอนส่งออกจาก CLO ลดความละเอียดก่อน", "Model too detailed even after shrinking — lower the detail in CLO"));
+  const key = await upload(new Blob([s.json], { type: "application/json" }), "model3d.json");
+  shapeCache.set(key, Promise.resolve(unpackModel(s.packed)));
+  return { file: key, src: file.name.slice(0, 120), bytes: s.json.length, srcBytes: file.size, scale: m.scale, diff: m.diff, tris: s.tris, meshes: m.meshes, at: new Date().toISOString() };
+}

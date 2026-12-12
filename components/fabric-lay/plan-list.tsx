@@ -136,7 +136,7 @@ export function PlanList() {
             const pt = row.original.patterns[b.pattern_id];
             return (
               <div key={b.key} className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-                <HoverImage url={bagImgUrl(pt?.bag_image, 600)} size={22} previewSize={240} rounded="rounded" fallback={<Icon name="bag" className="text-slate-400" />}
+                <HoverImage url={bagImgUrl(b.snap3d ?? pt?.bag_image, 600)} size={22} previewSize={240} rounded="rounded" fallback={<Icon name="bag" className="text-slate-400" />}
                   className="bg-slate-100" caption={<>{b.label}{pt ? ` · ${pt.code} ${pt.name}` : ""}</>} />
                 <span className="text-xs text-slate-700">{b.label}</span>
               </div>

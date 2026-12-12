@@ -6,6 +6,7 @@
  */
 import { NextResponse } from "next/server";
 import { cleanBags, cleanChecks, cleanItems, cleanLayPieces, cleanBagViews, cleanGroups, cleanHardware, cleanSettings, cleanSizes, type LayBag, type LaySize } from "@/lib/fabric-lay";
+import { clean3d } from "@/lib/fabric-lay-3d";
 
 export const VIEW_PERM = "fabric_lay.view";
 export const EDIT_PERM = "fabric_lay.edit";
@@ -89,7 +90,8 @@ export const PATTERNS: Resource = {
     if ("defaults" in body) {
       const d = (body.defaults ?? {}) as Record<string, unknown>;
       const hw = cleanHardware(d.hardware), groups = cleanGroups(d.groups);
-      patch.defaults = { ...(hw ? { hardware: hw } : {}), ...(groups.length ? { groups } : {}) };
+      const m3 = clean3d(d.model3d);
+      patch.defaults = { ...(hw ? { hardware: hw } : {}), ...(groups.length ? { groups } : {}), ...(m3 ? { model3d: m3 } : {}) };
     }
     if ("bag_views" in body) {
       const r = cleanBagViews(body.bag_views);

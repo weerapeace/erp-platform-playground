@@ -354,7 +354,11 @@ function CustomerPlans({ base, onExpired, onOpen, onAddFabric }: { base: string;
             {rows.map((r) => (
               <div key={r.id} className="flex gap-3 rounded-xl border border-slate-200 bg-white p-2">
                 <button type="button" onClick={() => (trash ? undefined : onOpen(r.id, false))} className="h-20 w-20 shrink-0 overflow-hidden rounded-lg bg-slate-100">
-                  {r.fabric?.image_key
+                  {r.bags?.find((b) => b.snap3d)
+                    // รูปกระเป๋า 3D ที่เก็บไว้ (ป๊อป 3D) มาก่อนรูปผ้า — เห็นภาพรวมก่อนเปิด
+                    // eslint-disable-next-line @next/next/no-img-element
+                    ? <img src={bagImgUrl(r.bags.find((b) => b.snap3d)!.snap3d, 300) ?? ""} alt="" className="h-full w-full object-contain" loading="lazy" />
+                    : r.fabric?.image_key
                     // eslint-disable-next-line @next/next/no-img-element
                     ? <img src={imgUrl(r.fabric.image_key, 300) ?? ""} alt="" className="h-full w-full object-cover" loading="lazy" />
                     : <span className="flex h-full items-center justify-center text-slate-300"><Icon value="i:layout-board" size={24} /></span>}

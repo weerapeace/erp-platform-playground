@@ -164,6 +164,8 @@ export type LayBag = {
   print_ai?: string;
   /** เปลี่ยนสี/วัตถุดิบทั้งกลุ่มเฉพาะใบนี้ (รหัสกลุ่ม → ค่าใหม่) */
   groups?: Record<string, Omit<LayGroup, "key" | "name">>;
+  /** รูปกระเป๋า 3D ที่เก็บไว้ (R2 key) — ภาพย่อในรายการแผน + รูปตั้งต้นให้ AI (รอบ 3D 2026-12-12) */
+  snap3d?: string;
 };
 export type LayItem = {
   id: string; bag: string; piece: string; copy: number;
@@ -335,6 +337,7 @@ export function cleanBags(raw: unknown): Clean<LayBag[]> {
     }
     const pa = String(o.print_ai ?? "");
     if (pa === "none" || (ID.test(pa) && bag.results?.some((r) => r.key === pa))) bag.print_ai = pa;
+    const s3 = String(o.snap3d ?? ""); if (s3 && IMG_KEY.test(s3)) bag.snap3d = s3;
     out.push(bag);
   }
   return { ok: true, value: out };

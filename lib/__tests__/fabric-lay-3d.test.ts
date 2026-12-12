@@ -1,0 +1,102 @@
+import { describe, expect, it } from "vitest";
+import type { LayPiece } from "@/lib/fabric-lay";
+import { boxGeometry, boxLayout, clean3d, decimate, guessRot, matchMeshes, meshBaseName, meshCopies, meshPiece, normUv, packModel, turnUv, unitScale, unpackModel } from "@/lib/fabric-lay-3d";
+
+const rect = (id: string, name: string, w: number, h: number, part: LayPiece["part"], count = 1): LayPiece =>
+  ({ id, name, part, count, mirror: false, allow: 0, src: "rect", shape: { k: "rect", x: 0, y: 0, w, h } });
+
+describe("กระเป๋า 3D — จับคู่ชิ้นจาก CLO3D", () => {
+  const pieces = [rect("pf", "Front", 30, 25, "front", 2), rect("ps", "Side", 10, 25, "side", 2), rect("pb", "Bottom", 30, 10, "bottom")];
+
+  it("ตัดท้ายชื่อที่ CLO ใส่มา", () => {
+    expect(meshBaseName("Front_1")).toBe("Front");
+    expect(meshBaseName("Front.001")).toBe("Front");
+    expect(meshBaseName("Side_Mesh")).toBe("Side");
+    expect(meshBaseName("Bottom (2)")).toBe("Bottom");
+  });
+
+  it("เดาหน่วยไฟล์จากพื้นที่ (เมตร → ×100)", () => {
+    expect(unitScale(0.075, 750).scale).toBe(100);
+    expect(unitScale(75000, 750).scale).toBe(0.1);
+    expect(unitScale(750, 750)).toEqual({ scale: 1, diff: 0 });
+  });
+
+  it("ชื่อตรงก่อน · ไม่มีชื่อ = เดาจากพื้นที่ · ชิ้นตัด ×2 รับได้ 2 ชิ้น", () => {
+    const r = matchMeshes([
+      { name: "Front_1", area: 0.075 }, { name: "Front_2", area: 0.075 },
+      { name: "Pattern_7", area: 0.025 }, { name: "Pattern_8", area: 0.025 }, { name: "Pattern_9", area: 0.03 },
+    ], pieces);
+    expect(r.scale).toBe(100);
+    expect(r.meshes.map((m) => m.piece)).toEqual(["pf", "pf", "ps", "ps", "pb"]);
+    expect(r.meshes[0].by).toBe("name");
+    expect(r.meshes[2].by).toBe("area");
+    expect(meshCopies(r.meshes)).toEqual([0, 1, 0, 1, 0]);
+  });
+
+  it("ขนาดต่างกันมาก = ไม่เดา", () => {
+    const r = matchMeshes([{ name: "Front", area: 750 }, { name: "Pattern_1", area: 5 }], pieces);
+    expect(r.meshes[1].piece).toBeUndefined();
+  });
+
+  it("หาชิ้นไซส์อื่นจากชื่อ", () => {
+    expect(meshPiece({ piece: "zz", pname: "Side" }, pieces)?.id).toBe("ps");
+    expect(meshPiece({ piece: "none" }, pieces)).toBeNull();
+  });
+
+  it("ตั้ง ↔ นอน = หมุน 90°", () => {
+    expect(guessRot(10, 30, 30, 10)).toBe(1);
+    expect(guessRot(30, 10, 30, 10)).toBe(0);
+    expect(guessRot(10, 10, 12, 10)).toBe(0);
+  });
+
+  it("เก็บค่าในแบบตัด: ตัดค่าเสีย", () => {
+    expect(clean3d({ file: "bad key!", scale: 100, meshes: [] })).toBeNull();
+    const c = clean3d({ file: "fabric-lay/a.json", src: "bag.glb", bytes: 1000, scale: 100, diff: 3.14159, meshes: [{ name: "Front", area: 750, piece: "pf", rot: 1, flip: true, by: "name" }, { name: "x", area: 1, piece: "../hack", rot: 7 }] });
+    expect(c?.diff).toBe(3.1);
+    expect(c?.meshes[0]).toEqual({ name: "Front", area: 750, piece: "pf", rot: 1, flip: true, by: "name" });
+    expect(c?.meshes[1]).toEqual({ name: "x", area: 1 });
+  });
+});
+
+describe("กระเป๋า 3D — ไฟล์รูปทรง", () => {
+  const pos = new Float32Array([0, 0, 0, 0.3, 0, 0, 0.3, 0.25, 0, 0, 0.25, 0]);
+  const idx = new Uint32Array([0, 1, 2, 0, 2, 3]);
+
+  it("UV 0–1 ในกรอบชิ้น (ไม่มี UV = ฉายลงระนาบ · ด้านบนของชิ้น = v 0)", () => {
+    const n = normUv(pos, null);
+    expect(n.w).toBeCloseTo(0.3);
+    expect(n.uv[2 * 2 + 1]).toBeCloseTo(0);   // จุดบน (y สูงสุด) = v 0
+    expect(n.uv[0 * 2 + 1]).toBeCloseTo(1);
+  });
+
+  it("เก็บ → อ่านกลับ ได้ตำแหน่ง ซม. ใกล้เดิม", () => {
+    const n = normUv(pos, null);
+    const back = unpackModel(JSON.parse(JSON.stringify(packModel([{ name: "Front", pos, uv: n.uv, idx, uvBox: [n.w, n.h] }], 100))));
+    expect(back[0].pos[3]).toBeCloseTo(30, 2);
+    expect(back[0].pos[7]).toBeCloseTo(25, 2);
+    expect(Array.from(back[0].idx)).toEqual([0, 1, 2, 0, 2, 3]);
+  });
+
+  it("ลดจุด: จุดที่ชิดกันรวมเป็นจุดเดียว · สามเหลี่ยมแบนหายไป", () => {
+    const p = new Float32Array([0, 0, 0, 0.01, 0, 0, 1, 0, 0, 0, 1, 0]);
+    const d = decimate(p, new Float32Array(8), new Uint32Array([0, 1, 3, 1, 2, 3]), 0.5);
+    expect(d.pos.length / 3).toBe(3);
+    expect(d.idx.length).toBe(3);
+  });
+
+  it("หมุน/พลิก UV", () => {
+    const uv = new Float32Array([0, 0]);
+    expect(Array.from(turnUv(uv, 0, true))).toEqual([1, 0]);
+    expect(Array.from(turnUv(uv, 2))).toEqual([1, 1]);
+  });
+
+  it("ทรงกล่องอัตโนมัติ: หน้า/หลัง/ข้าง×2/ก้น + หูหิ้ว 2 ข้าง", () => {
+    const L = boxLayout([rect("pf", "Front", 30, 25, "front", 2), rect("ps", "Side", 10, 25, "side", 2), rect("pb", "Bottom", 30, 10, "bottom"), rect("ph", "Handle", 3, 40, "handle", 2)]);
+    expect(L).not.toBeNull();
+    expect(L!.w).toBeCloseTo(30); expect(L!.d).toBeCloseTo(10);
+    const g = boxGeometry(L!);
+    expect(g.map((x) => x.key)).toEqual(["front", "back", "left", "right", "bottom", "handle0", "handle1"]);
+    expect(g.find((x) => x.key === "back")!.copy).toBe(1);
+    expect(boxLayout([rect("ph", "Handle", 3, 40, "handle")])).toBeNull();
+  });
+});

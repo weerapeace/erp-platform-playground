@@ -25,6 +25,8 @@ import { PieceThumb } from "./piece-thumb";
 import { IMPORT_EXTS, PatternImportModal } from "./import-modal";
 import { useAsk } from "./ask-modal";
 import { BagViewsEditor } from "./bag-views";
+import { Model3dBox } from "./model3d-editor";
+import type { Lay3d } from "@/lib/fabric-lay-3d";
 import { FillCapsules, GroupManager, HardwareEditor } from "./fill-editor";
 import { Popover } from "@/components/popover";
 import { ToggleSwitch } from "@/components/toggle-switch";
@@ -38,7 +40,7 @@ import type { ProjectPiece } from "@/lib/pattern-project";
 // ป๊อป "นำเข้าไฟล์" ตัวกลาง (ไฟล์ในเครื่อง · ตั๋วงานช่าง Pattern/Drive · สตูดิโอแพทเทิร์น) — โหลดเมื่อกด
 const ImportFileModal = dynamic(() => import("@/components/pattern-studio/import-file-modal").then((m) => m.ImportFileModal), { ssr: false });
 
-type Doc = { name: string; note: string; bag_views: BagView[]; pieces: LayPiece[]; sizes: LaySize[]; hardware: LayHardware | null; groups: LayGroup[] };
+type Doc = { name: string; note: string; bag_views: BagView[]; pieces: LayPiece[]; sizes: LaySize[]; hardware: LayHardware | null; groups: LayGroup[]; model3d: Lay3d | null };
 const r1 = (n: number) => Math.round(n * 10) / 10;
 /** สีอะไหล่ค่าเริ่มต้น = เงิน (ดีไซน์ 2026-12-08) — แบบตัดที่ยังไม่ตั้ง โชว์เป็นเงิน · บันทึกครั้งถัดไปเก็บเป็นเงิน */
 const SILVER: LayHardware = HARDWARE_PRESETS.find((h) => h.en === "silver") ?? HARDWARE_PRESETS[0];
@@ -75,7 +77,7 @@ export function PatternEditor({ id }: { id: string }) {
     setErr(null);
     try {
       const p = await api<Pattern>(`${API}/patterns/${id}`);
-      const d: Doc = migrateGroups({ name: p.name, note: p.note ?? "", bag_views: viewsOf(p), pieces: p.pieces ?? [], sizes: p.sizes ?? [], hardware: p.defaults?.hardware ?? SILVER, groups: p.defaults?.groups ?? [] });
+      const d: Doc = migrateGroups({ name: p.name, note: p.note ?? "", bag_views: viewsOf(p), pieces: p.pieces ?? [], sizes: p.sizes ?? [], hardware: p.defaults?.hardware ?? SILVER, groups: p.defaults?.groups ?? [], model3d: p.defaults?.model3d ?? null });
       setRow(p); setDoc(d); setSaved(key(d)); past.current = []; future.current = []; setNoteOpen(!!d.note.trim());
       setCur((c) => (sizeTabs(d.sizes).some((s) => s.key === c) ? c : sizeTabs(d.sizes)[0].key));
     } catch (e) { setErr(e instanceof Error ? e.message : "โหลดไม่สำเร็จ"); }
@@ -164,7 +166,7 @@ export function PatternEditor({ id }: { id: string }) {
     if (!doc.name.trim()) { toast.warning("ใส่ชื่อแบบตัด"); return; }
     setBusy("กำลังบันทึก…");
     try {
-      const p = await api<Pattern>(`${API}/patterns/${row.id}`, { method: "PATCH", json: { name: doc.name.trim(), note: doc.note.trim() || null, bag_image: doc.bag_views[0]?.image ?? null, bag_views: doc.bag_views, sizes: doc.sizes, pieces: doc.pieces, defaults: { ...(doc.hardware ? { hardware: doc.hardware } : {}), ...(doc.groups.length ? { groups: doc.groups } : {}) } } });
+      const p = await api<Pattern>(`${API}/patterns/${row.id}`, { method: "PATCH", json: { name: doc.name.trim(), note: doc.note.trim() || null, bag_image: doc.bag_views[0]?.image ?? null, bag_views: doc.bag_views, sizes: doc.sizes, pieces: doc.pieces, defaults: { ...(doc.hardware ? { hardware: doc.hardware } : {}), ...(doc.groups.length ? { groups: doc.groups } : {}), ...(doc.model3d ? { model3d: doc.model3d } : {}) } } });
       setRow(p); setSaved(key(doc)); toast.success("บันทึกแบบตัดแล้ว");
     } catch (e) { toast.error(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ"); }
     setBusy(null);
@@ -292,6 +294,8 @@ export function PatternEditor({ id }: { id: string }) {
         <div>
           <BagViewsEditor views={doc.bag_views} pieces={shownNamed} ro={ro} cur={viewKey} setCur={setViewKey} ask={ask} upload={uploadBag} onToast={(m) => toast.info(m)}
             onChange={(v, msg) => { apply((d) => ({ ...d, bag_views: v })); if (msg) toast.action(msg, "ย้อนกลับ", () => keyRef.current.undo()); }} />
+          <Model3dBox model={doc.model3d} pieces={shownNamed} ro={ro} upload={(b, n) => uploadImage(b, n)} onError={(m) => toast.error(m)}
+            onChange={(m, msg) => { apply((d) => ({ ...d, model3d: m })); toast.action(msg, "ย้อนกลับ", () => keyRef.current.undo()); }} />
         </div>
 
         <div className="min-w-0 space-y-3">

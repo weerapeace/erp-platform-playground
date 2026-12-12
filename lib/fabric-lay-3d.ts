@@ -1,0 +1,364 @@
+/**
+ * 🧊 กระเป๋า 3D ของวางผ้า (รอบ 2 "เลเยอร์ + 3D" · เจ้าของเลือก 2026-12-12: โมเดลจาก CLO3D + ทรงอัตโนมัติ + ข้อเสนอ 1-6)
+ *   กติกากลาง (ไม่ผูกหน้าจอ · มีเทสต์ lib/__tests__/fabric-lay-3d.test.ts)
+ *
+ *   - โมเดลจาก CLO3D (.glb) → เบราว์เซอร์อ่าน แยกชิ้น ย่อ แล้วเก็บเป็นไฟล์ "รูปทรงล้วน" (.json ≤ ~2.5MB) ใน R2
+ *     ค่าที่แบบตัดเก็บ = defaults.model3d (Lay3d) — ไม่ต้องเพิ่มคอลัมน์ · ทุก API ที่อ่านแบบตัดส่ง defaults อยู่แล้ว (ลูกค้าเห็นด้วย)
+ *   - จับคู่ "ชิ้นในโมเดล ↔ ชิ้นแบบตัด": ชื่อก่อน (แบบตัดอ่านจาก DXF ของ CLO ชื่อตรงกันอยู่แล้ว) → ไม่ตรงชื่อ = เดาจากพื้นที่ (ให้คนยืนยัน)
+ *   - หน่วยในไฟล์ (ม./ซม./มม./นิ้ว) เดาจากพื้นที่รวมเทียบแบบตัด → บอก % ที่ต่างให้คนเห็น
+ *   - ไม่มีโมเดล = ทรงกล่องอัตโนมัติจากขนาดชิ้น (boxLayout)
+ */
+import { letterOf, polyArea, pieceLocal, type LayPiece } from "@/lib/fabric-lay";
+
+/** ชิ้น 1 ชิ้นในโมเดล · piece = รหัสชิ้นแบบตัด ("none" = ไม่ใช่ผ้า → สีอะไหล่) · ไม่มี = ยังไม่จับคู่ (สีเทา) */
+export type Lay3dMesh = {
+  name: string;
+  piece?: string;
+  /** ชื่อชิ้นแบบตัด (ใช้หาชิ้นไซส์อื่นที่ชื่อเดียวกัน) */
+  pname?: string;
+  /** หมุนผ้าบนชิ้น ×90° */
+  rot?: 0 | 1 | 2 | 3;
+  flip?: boolean;
+  /** พื้นที่ผิว ซม.² (หลังแปลงหน่วย) */
+  area: number;
+  /** จับคู่จาก: ชื่อ · ขนาด (เดา ให้คนยืนยัน) · คนเลือกเอง */
+  by?: "name" | "area" | "user";
+};
+export type Lay3d = {
+  /** R2 key ของไฟล์รูปทรง (.json) */
+  file: string;
+  /** ชื่อไฟล์ต้นฉบับ */
+  src: string;
+  /** ขนาดไฟล์ที่เก็บ (ไบต์) */
+  bytes: number;
+  /** ขนาดไฟล์ต้นฉบับ (ไบต์) */
+  srcBytes?: number;
+  /** หน่วยในไฟล์ → ซม. (100 = เมตร) */
+  scale: number;
+  /** พื้นที่รวมต่างจากแบบตัดกี่ % */
+  diff?: number;
+  tris?: number;
+  meshes: Lay3dMesh[];
+  at?: string;
+};
+export const MAX_3D_MESHES = 120;
+export const MODEL3D_TARGET_BYTES = 2_500_000;
+export const MODEL3D_ACCEPT = ".glb,.gltf,model/gltf-binary";
+const KEY = /^[A-Za-z0-9._/:%?=&-]{1,600}$/;
+const ID = /^[A-Za-z0-9_-]{1,40}$/;
+const num = (v: unknown, lo: number, hi: number): number | null => { const n = Number(v); return Number.isFinite(n) && n >= lo && n <= hi ? n : null; };
+
+export function clean3d(raw: unknown): Lay3d | null {
+  if (!raw || typeof raw !== "object") return null;
+  const o = raw as Record<string, unknown>;
+  const file = String(o.file ?? "");
+  const scale = num(o.scale, 1e-6, 1e6);
+  if (!KEY.test(file) || !scale || !Array.isArray(o.meshes)) return null;
+  const meshes: Lay3dMesh[] = [];
+  for (const r of o.meshes.slice(0, MAX_3D_MESHES)) {
+    const q = (r ?? {}) as Record<string, unknown>;
+    const m: Lay3dMesh = { name: String(q.name ?? "").slice(0, 80), area: num(q.area, 0, 1e7) ?? 0 };
+    const pc = String(q.piece ?? "");
+    if (pc === "none" || ID.test(pc)) m.piece = pc;
+    if (typeof q.pname === "string" && q.pname.trim()) m.pname = q.pname.trim().slice(0, 80);
+    const rot = Number(q.rot); if (rot === 1 || rot === 2 || rot === 3) m.rot = rot;
+    if (q.flip === true) m.flip = true;
+    if (q.by === "name" || q.by === "area" || q.by === "user") m.by = q.by;
+    meshes.push(m);
+  }
+  const out: Lay3d = { file, src: String(o.src ?? "").slice(0, 120), bytes: num(o.bytes, 0, 1e9) ?? 0, scale, meshes };
+  const sb = num(o.srcBytes, 0, 1e10); if (sb != null) out.srcBytes = sb;
+  const d = num(o.diff, 0, 1e6); if (d != null) out.diff = Math.round(d * 10) / 10;
+  const tr = num(o.tris, 0, 1e8); if (tr != null) out.tris = Math.round(tr);
+  if (typeof o.at === "string") out.at = o.at.slice(0, 40);
+  return out;
+}
+
+/** ชื่อชิ้นจาก CLO มักมีท้าย เช่น "Front_1" "Front.001" "Front_Mesh" "Front (2)" → ตัดออก */
+export function meshBaseName(raw: string): string {
+  return raw.trim()
+    .replace(/[_\s-]*(mesh|matshape|shape|geometry|geo|primitive)\d*$/i, "")
+    .replace(/[_\s.-]*\(?\d{1,3}\)?$/, "")
+    .replace(/[_\s.-]+$/, "")
+    .trim();
+}
+
+/** พื้นที่ผิวเย็บของชิ้น (ซม.²) × จำนวนที่ตัด */
+export const pieceSewArea = (p: Pick<LayPiece, "shape" | "holes" | "allow">): number => {
+  const l = pieceLocal(p, false);
+  return Math.abs(polyArea(l.sew.length ? l.sew : l.cut));
+};
+
+const UNITS = [100, 1, 0.1, 2.54];
+/** เดาหน่วยไฟล์: พื้นที่ในไฟล์ (หน่วย²) เทียบพื้นที่แบบตัด (ซม.²) → ตัวคูณที่ใกล้สุด + ต่างกันกี่ % */
+export function unitScale(fileArea: number, pieceArea: number): { scale: number; diff: number } {
+  if (!(fileArea > 0) || !(pieceArea > 0)) return { scale: 100, diff: 0 };
+  const f = Math.sqrt(pieceArea / fileArea);
+  let best = UNITS[0];
+  for (const u of UNITS) if (Math.abs(Math.log(u / f)) < Math.abs(Math.log(best / f))) best = u;
+  const diff = (Math.abs(fileArea * best * best - pieceArea) / pieceArea) * 100;
+  return { scale: best, diff: Math.round(diff * 10) / 10 };
+}
+
+/** ชื่อ → ชิ้น: ตัวอักษร (A, B…) · ชื่อตรง · ชื่อมีคำนี้ */
+function byName(name: string, pieces: Pick<LayPiece, "id" | "name">[]): string | null {
+  const r = meshBaseName(name).toLowerCase();
+  if (!r || /^(pattern|piece|object|node|mesh)[_\s-]*\d*$/i.test(r)) return null;
+  const eq = pieces.find((p) => p.name.trim().toLowerCase() === r);
+  if (eq) return eq.id;
+  const lt = pieces.findIndex((_, i) => letterOf(i).toLowerCase() === r);
+  if (lt >= 0) return pieces[lt].id;
+  const inc = pieces.find((p) => p.name.trim().length >= 2 && (p.name.toLowerCase().includes(r) || r.includes(p.name.trim().toLowerCase())));
+  return inc?.id ?? null;
+}
+
+/**
+ * จับคู่ชิ้นในโมเดลกับชิ้นแบบตัด · fileAreas = พื้นที่แต่ละชิ้นในหน่วยไฟล์
+ *   1) ชื่อ  2) เดาหน่วยจากคู่ที่ชื่อตรง (ไม่มี = พื้นที่รวม)  3) ที่เหลือเดาจากพื้นที่ใกล้สุด (ชิ้นตัด ×2 รับได้ 2 ชิ้น) · ต่างเกิน 35% = ไม่เดา
+ */
+export function matchMeshes(meshes: { name: string; area: number }[], pieces: LayPiece[]): { meshes: Lay3dMesh[]; scale: number; diff: number } {
+  const ids = meshes.map((m) => byName(m.name, pieces));
+  const pa = new Map(pieces.map((p) => [p.id, pieceSewArea(p)]));
+  let fa = 0, pA = 0;
+  ids.forEach((id, i) => { if (id) { fa += meshes[i].area; pA += pa.get(id) ?? 0; } });
+  if (!fa) { fa = meshes.reduce((s, m) => s + m.area, 0); pA = pieces.filter((p) => !p.skip).reduce((s, p) => s + (pa.get(p.id) ?? 0) * Math.max(1, p.count), 0); }
+  const { scale, diff } = unitScale(fa, pA);
+  const left = new Map(pieces.map((p) => [p.id, Math.max(1, p.count)]));
+  ids.forEach((id) => { if (id) left.set(id, (left.get(id) ?? 1) - 1); });
+  const out: Lay3dMesh[] = meshes.map((m, i) => {
+    const area = Math.round(m.area * scale * scale * 10) / 10;
+    const id = ids[i];
+    const p = id ? pieces.find((x) => x.id === id) : null;
+    return p ? { name: m.name, area, piece: p.id, pname: p.name, by: "name" } : { name: m.name, area };
+  });
+  // เดาจากพื้นที่: ชิ้นใหญ่ก่อน
+  const order = out.map((m, i) => i).filter((i) => !out[i].piece).sort((a, b) => out[b].area - out[a].area);
+  for (const i of order) {
+    let best: LayPiece | null = null, err = Infinity;
+    for (const p of pieces) {
+      if ((left.get(p.id) ?? 0) <= 0) continue;
+      const a = pa.get(p.id) ?? 0; if (!a) continue;
+      const e = Math.abs(out[i].area - a) / a;
+      if (e < err) { err = e; best = p; }
+    }
+    if (best && err <= 0.35) {
+      out[i] = { ...out[i], piece: best.id, pname: best.name, by: "area" };
+      left.set(best.id, (left.get(best.id) ?? 1) - 1);
+    }
+  }
+  return { meshes: out, scale, diff };
+}
+
+/** ชิ้นของกระเป๋าใบนี้ (ไซส์นี้): รหัสตรง → ชื่อตรง */
+export function meshPiece(m: Pick<Lay3dMesh, "piece" | "pname">, pieces: LayPiece[]): LayPiece | null {
+  if (!m.piece || m.piece === "none") return null;
+  return pieces.find((p) => p.id === m.piece) ?? (m.pname ? pieces.find((p) => p.name === m.pname) ?? null : null);
+}
+
+/** ชิ้นที่ 2 ของชิ้นเดียวกัน (เช่น ข้าง ×2) = ผ้าจากชิ้นที่วางเป็น copy 1 */
+export function meshCopies(meshes: Pick<Lay3dMesh, "piece" | "pname">[]): number[] {
+  const seen = new Map<string, number>();
+  return meshes.map((m) => { const k = m.piece && m.piece !== "none" ? m.piece : ""; if (!k) return 0; const n = seen.get(k) ?? 0; seen.set(k, n + 1); return n; });
+}
+
+/** ด้านยาว/สั้นของ UV ไม่ตรงกับชิ้น (ตั้ง ↔ นอน) → หมุน 90° ให้เอง */
+export function guessRot(uvW: number, uvH: number, pieceW: number, pieceH: number): 0 | 1 {
+  if (!(uvW > 0 && uvH > 0 && pieceW > 0 && pieceH > 0)) return 0;
+  const a = uvW / uvH, b = pieceW / pieceH;
+  return Math.abs(Math.log(a / b)) > Math.abs(Math.log(a * b)) + 0.15 ? 1 : 0;
+}
+
+// ───────── ทรงกล่องอัตโนมัติ (ไม่มีโมเดล) ─────────
+export type BoxFace = "front" | "back" | "left" | "right" | "bottom";
+export type BoxLayout = { w: number; h: number; d: number; faces: { face: BoxFace; piece: LayPiece; copy: number }[]; handles: LayPiece[] };
+const sewBox = (p: LayPiece) => { const l = pieceLocal(p, false); const P = l.sew.length ? l.sew : l.cut; const xs = P.map((q) => q[0]), ys = P.map((q) => q[1]); return { w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) }; };
+
+/** กล่องจากชิ้น: หน้า/หลัง = ใหญ่สุด · ข้าง/ก้น = ความลึก · ไม่มีชิ้นข้าง = ลึก 1/4 ของกว้าง */
+export function boxLayout(pieces: LayPiece[]): BoxLayout | null {
+  const body = pieces.filter((p) => !["handle", "strap", "lining", "pocket"].includes(p.part));
+  if (!body.length) return null;
+  const big = [...body].sort((a, b) => pieceSewArea(b) - pieceSewArea(a));
+  const front = body.find((p) => p.part === "front") ?? big[0];
+  const back = body.find((p) => p.part === "back") ?? (front.count >= 2 ? front : big.find((p) => p !== front) ?? front);
+  const fb = sewBox(front);
+  const side = body.find((p) => p.part === "side");
+  const bottom = body.find((p) => p.part === "bottom");
+  const sb = side ? sewBox(side) : null, bb = bottom ? sewBox(bottom) : null;
+  const d = Math.max(2, Math.min(fb.w, bb ? Math.min(bb.w, bb.h) : sb ? Math.min(sb.w, sb.h) : fb.w / 4));
+  const faces: BoxLayout["faces"] = [{ face: "front", piece: front, copy: 0 }, { face: "back", piece: back, copy: back === front ? 1 : 0 }];
+  if (side) { faces.push({ face: "left", piece: side, copy: 0 }, { face: "right", piece: side, copy: side.count >= 2 ? 1 : 0 }); }
+  if (bottom) faces.push({ face: "bottom", piece: bottom, copy: 0 });
+  return { w: fb.w, h: fb.h, d, faces, handles: pieces.filter((p) => p.part === "handle").slice(0, 2) };
+}
+
+// ───────── ไฟล์รูปทรง (.json) ─────────
+export type RawMesh = { name: string; pos: Float32Array; uv: Float32Array | null; idx: Uint32Array };
+export type ShapeMesh = { name: string; pos: Float32Array; uv: Float32Array; idx: Uint32Array; uvBox: [number, number] };
+type PackedMesh = { name: string; n: number; p: string; u: string; i: string; i32?: 1; ub: [number, number] };
+export type PackedModel = { v: 1; unit: "cm"; box: [number, number, number, number, number, number]; meshes: PackedMesh[] };
+
+function b64(u8: Uint8Array): string {
+  let s = "";
+  for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+function unb64(s: string): Uint8Array {
+  const bin = atob(s); const u8 = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  return u8;
+}
+export function triArea(pos: Float32Array, idx: Uint32Array): number {
+  let a = 0;
+  for (let t = 0; t < idx.length; t += 3) {
+    const i = idx[t] * 3, j = idx[t + 1] * 3, k = idx[t + 2] * 3;
+    const ux = pos[j] - pos[i], uy = pos[j + 1] - pos[i + 1], uz = pos[j + 2] - pos[i + 2];
+    const vx = pos[k] - pos[i], vy = pos[k + 1] - pos[i + 1], vz = pos[k + 2] - pos[i + 2];
+    a += Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2;
+  }
+  return a;
+}
+
+/** UV ของชิ้นเป็น 0–1 ในกรอบตัวเอง (ทิศรูป: v ลง) · ไม่มี UV = ฉายลงระนาบหลักของชิ้น */
+export function normUv(pos: Float32Array, uv: Float32Array | null): { uv: Float32Array; w: number; h: number } {
+  const n = pos.length / 3;
+  let src = uv;
+  if (!src || src.length !== n * 2) {
+    // ระนาบหลัก: แกนที่ช่วงกว้างสุด 2 แกน
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], pos[i * 3 + k]); hi[k] = Math.max(hi[k], pos[i * 3 + k]); }
+    const ax = [0, 1, 2].sort((a, b) => (hi[b] - lo[b]) - (hi[a] - lo[a]));
+    const [a, b] = ax[0] === 1 || ax[1] === 1 ? [ax.find((k) => k !== 1)!, 1] : [ax[0], ax[1]];
+    src = new Float32Array(n * 2);
+    for (let i = 0; i < n; i++) { src[i * 2] = pos[i * 3 + a]; src[i * 2 + 1] = -pos[i * 3 + b]; }
+  }
+  let u0 = Infinity, v0 = Infinity, u1 = -Infinity, v1 = -Infinity;
+  for (let i = 0; i < n; i++) { u0 = Math.min(u0, src[i * 2]); u1 = Math.max(u1, src[i * 2]); v0 = Math.min(v0, src[i * 2 + 1]); v1 = Math.max(v1, src[i * 2 + 1]); }
+  const w = u1 - u0 || 1, h = v1 - v0 || 1;
+  const out = new Float32Array(n * 2);
+  for (let i = 0; i < n; i++) { out[i * 2] = (src[i * 2] - u0) / w; out[i * 2 + 1] = (src[i * 2 + 1] - v0) / h; }
+  return { uv: out, w, h };
+}
+
+/** ลดจุด (รวมจุดที่อยู่ในช่องตารางเดียวกัน) · cell = ขนาดช่อง (หน่วยเดียวกับ pos) */
+export function decimate(pos: Float32Array, uv: Float32Array, idx: Uint32Array, cell: number): { pos: Float32Array; uv: Float32Array; idx: Uint32Array } {
+  if (!(cell > 0)) return { pos, uv, idx };
+  const n = pos.length / 3, map = new Uint32Array(n), keyTo = new Map<string, number>();
+  const P: number[] = [], U: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const k = `${Math.round(pos[i * 3] / cell)},${Math.round(pos[i * 3 + 1] / cell)},${Math.round(pos[i * 3 + 2] / cell)}`;
+    let j = keyTo.get(k);
+    if (j === undefined) { j = P.length / 3; keyTo.set(k, j); P.push(pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]); U.push(uv[i * 2], uv[i * 2 + 1]); }
+    map[i] = j;
+  }
+  const I: number[] = [];
+  for (let t = 0; t < idx.length; t += 3) {
+    const a = map[idx[t]], b = map[idx[t + 1]], c = map[idx[t + 2]];
+    if (a !== b && b !== c && a !== c) I.push(a, b, c);
+  }
+  return { pos: new Float32Array(P), uv: new Float32Array(U), idx: new Uint32Array(I) };
+}
+
+/** เก็บเป็นไฟล์เล็ก: ตำแหน่ง 16 บิตในกรอบโมเดล · UV 16 บิต · scale = หน่วยไฟล์ → ซม. */
+export function packModel(meshes: ShapeMesh[], scale: number): PackedModel {
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (const m of meshes) for (let i = 0; i < m.pos.length; i++) { const k = i % 3, v = m.pos[i] * scale; lo[k] = Math.min(lo[k], v); hi[k] = Math.max(hi[k], v); }
+  const span = [0, 1, 2].map((k) => hi[k] - lo[k] || 1);
+  return {
+    v: 1, unit: "cm", box: [lo[0], lo[1], lo[2], span[0], span[1], span[2]],
+    meshes: meshes.map((m) => {
+      const n = m.pos.length / 3, p = new Uint16Array(n * 3), u = new Uint16Array(n * 2);
+      for (let i = 0; i < n * 3; i++) { const k = i % 3; p[i] = Math.round(((m.pos[i] * scale - lo[k]) / span[k]) * 65535); }
+      for (let i = 0; i < n * 2; i++) u[i] = Math.round(Math.min(1, Math.max(0, m.uv[i])) * 65535);
+      const i32 = n > 65535;
+      const ix = i32 ? new Uint32Array(m.idx) : new Uint16Array(m.idx);
+      return { name: m.name, n, p: b64(new Uint8Array(p.buffer)), u: b64(new Uint8Array(u.buffer)), i: b64(new Uint8Array(ix.buffer)), ...(i32 ? { i32: 1 as const } : {}), ub: m.uvBox };
+    }),
+  };
+}
+
+export function unpackModel(j: PackedModel): ShapeMesh[] {
+  if (!j || j.v !== 1 || !Array.isArray(j.meshes)) throw new Error("bad model file");
+  const [x0, y0, z0, sx, sy, sz] = j.box, lo = [x0, y0, z0], span = [sx, sy, sz];
+  return j.meshes.map((m) => {
+    const pb = unb64(m.p), ub = unb64(m.u), ib = unb64(m.i);
+    const p = new Uint16Array(pb.buffer, pb.byteOffset, pb.byteLength / 2), u = new Uint16Array(ub.buffer, ub.byteOffset, ub.byteLength / 2);
+    const pos = new Float32Array(p.length), uv = new Float32Array(u.length);
+    for (let i = 0; i < p.length; i++) { const k = i % 3; pos[i] = (p[i] / 65535) * span[k] + lo[k]; }
+    for (let i = 0; i < u.length; i++) uv[i] = u[i] / 65535;
+    const idx = m.i32 ? new Uint32Array(ib.buffer.slice(ib.byteOffset, ib.byteOffset + ib.byteLength)) : Uint32Array.from(new Uint16Array(ib.buffer, ib.byteOffset, ib.byteLength / 2));
+    return { name: m.name, pos, uv, idx, uvBox: m.ub };
+  });
+}
+
+/** ย่อจนไฟล์ไม่เกินเป้า: ลองช่อง 0 (ไม่ย่อ) → 0.3 → 0.5 → 0.8 → 1.2 → 2 ซม. */
+export function shrinkToTarget(meshes: ShapeMesh[], scale: number, target = MODEL3D_TARGET_BYTES): { packed: PackedModel; json: string; tris: number; cell: number } {
+  let last: { packed: PackedModel; json: string; tris: number; cell: number } | null = null;
+  for (const cellCm of [0, 0.3, 0.5, 0.8, 1.2, 2, 3]) {
+    const ms = cellCm ? meshes.map((m) => { const d = decimate(m.pos, m.uv, m.idx, cellCm / scale); return { ...m, ...d }; }) : meshes;   // ไม่ตัดชิ้นที่ว่างทิ้ง — ลำดับต้องตรงกับ meshes ของแบบตัด
+    const packed = packModel(ms, scale), json = JSON.stringify(packed);
+    last = { packed, json, tris: ms.reduce((s, m) => s + m.idx.length / 3, 0), cell: cellCm };
+    if (json.length <= target) return last;
+  }
+  return last!;
+}
+
+// ───────── รูปทรงกล่องอัตโนมัติเป็นจุด/สามเหลี่ยม (ซม. · แกน y ขึ้น · ด้านหน้าหัน +z) ─────────
+export type GeoPart = { key: string; piece: LayPiece | null; copy: number; pos: Float32Array; uv: Float32Array; idx: Uint32Array };
+/** แผ่นสี่เหลี่ยม: มุม a (ซ้ายบนของรูป) · ไปขวา = ex · ลงล่าง = ey */
+function quad(a: number[], ex: number[], ey: number[], seg = 8): { pos: Float32Array; uv: Float32Array; idx: Uint32Array } {
+  const n = seg + 1, pos = new Float32Array(n * n * 3), uv = new Float32Array(n * n * 2), idx: number[] = [];
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const u = i / seg, v = j / seg, k = j * n + i;
+    for (let c = 0; c < 3; c++) pos[k * 3 + c] = a[c] + ex[c] * u + ey[c] * v;
+    uv[k * 2] = u; uv[k * 2 + 1] = v;
+    if (i < seg && j < seg) idx.push(k, k + n, k + 1, k + 1, k + n, k + n + 1);
+  }
+  return { pos, uv, idx: new Uint32Array(idx) };
+}
+/** หูหิ้วโค้ง (ครึ่งวงรีท่อกลม) เหนือขอบบน */
+function handleArc(cx: number, top: number, z: number, span: number, rise: number, r: number): { pos: Float32Array; uv: Float32Array; idx: Uint32Array } {
+  const S = 24, R = 8, P: number[] = [], U: number[] = [], I: number[] = [];
+  for (let s = 0; s <= S; s++) {
+    const a = Math.PI * (s / S), x = cx - Math.cos(a) * span / 2, y = top + Math.sin(a) * rise;
+    const tx = Math.sin(a) * span / 2, ty = Math.cos(a) * rise, tl = Math.hypot(tx, ty) || 1;
+    const nx = -ty / tl, ny = tx / tl;   // ตั้งฉากกับทางเดินในระนาบ xy
+    for (let k = 0; k <= R; k++) {
+      const b = (2 * Math.PI * k) / R;
+      P.push(x + nx * Math.cos(b) * r, y + ny * Math.cos(b) * r, z + Math.sin(b) * r);
+      U.push(s / S, k / R);
+    }
+  }
+  for (let s = 0; s < S; s++) for (let k = 0; k < R; k++) { const a = s * (R + 1) + k, b = a + R + 1; I.push(a, b, a + 1, a + 1, b, b + 1); }
+  return { pos: new Float32Array(P), uv: new Float32Array(U), idx: new Uint32Array(I) };
+}
+export function boxGeometry(L: BoxLayout): GeoPart[] {
+  const { w, h, d } = L, x0 = -w / 2, z0 = d / 2;
+  const out: GeoPart[] = [];
+  for (const f of L.faces) {
+    const g = f.face === "front" ? quad([x0, h, z0], [w, 0, 0], [0, -h, 0])
+      : f.face === "back" ? quad([-x0, h, -z0], [-w, 0, 0], [0, -h, 0])
+      : f.face === "left" ? quad([x0, h, -z0], [0, 0, d], [0, -h, 0])
+      : f.face === "right" ? quad([-x0, h, z0], [0, 0, -d], [0, -h, 0])
+      : quad([x0, 0, z0], [w, 0, 0], [0, 0, -d]);
+    out.push({ key: f.face, piece: f.piece, copy: f.copy, ...g });
+  }
+  L.handles.forEach((p, i) => {
+    const z = i === 0 ? z0 * 0.98 : -z0 * 0.98;
+    out.push({ key: `handle${i}`, piece: p, copy: 0, ...handleArc(0, h, z, w * 0.45, Math.min(h * 0.45, w * 0.35), Math.max(0.6, Math.min(1.4, w / 40))) });
+  });
+  if (L.handles.length === 1) out.push({ key: "handle1", piece: L.handles[0], copy: L.handles[0].count >= 2 ? 1 : 0, ...handleArc(0, h, -z0 * 0.98, w * 0.45, Math.min(h * 0.45, w * 0.35), Math.max(0.6, Math.min(1.4, w / 40))) });
+  return out;
+}
+
+/** หมุน/พลิก UV ของชิ้น (รอบกลาง 0.5) */
+export function turnUv(uv: Float32Array, rot = 0, flip = false): Float32Array {
+  if (!rot && !flip) return uv;
+  const out = new Float32Array(uv.length);
+  for (let i = 0; i < uv.length; i += 2) {
+    let u = uv[i], v = uv[i + 1];
+    if (flip) u = 1 - u;
+    for (let r = 0; r < rot; r++) { const t = u; u = 1 - v; v = t; }
+    out[i] = u; out[i + 1] = v;
+  }
+  return out;
+}
