@@ -8,8 +8,9 @@ import { IconField } from "@/components/icon/icon-field";
 import { ERPModal } from "@/components/modal";
 import { SaveButton } from "@/components/save-button";
 import { MiniTable, type MiniColumn } from "@/components/mini-table";
+import { ColorFamilyPicker } from "@/components/color-picker/family-picker";
 import {
-  NET_BUILTIN_TYPES, NET_LINK_KIND_META, NET_STATUS_META, allTypes, floorLabel, isLive, isPowerLink, isRiser, liveFloors, liveLinks, looksLikeSecret, meshSummary, misplacedInFloors, portAlerts, portsUsed, supportsWifi, typeOf,
+  NET_BUILTIN_TYPES, NET_LINK_KIND_META, autoLinkColor, cableColorLabel, linkColor, NET_STATUS_META, allTypes, floorLabel, isLive, isPowerLink, isRiser, liveFloors, liveLinks, looksLikeSecret, meshSummary, misplacedInFloors, portAlerts, portsUsed, supportsWifi, typeOf,
   type NetBuilding, type NetFloor, type NetLinkKind, type NetCheckItem, type NetDevice, type NetDeviceType, type NetLink, type NetScene, type NetStatus,
 } from "@/lib/network-map";
 import { NM_TYPE_MIME, type NmSelection } from "./map-canvas";
@@ -77,6 +78,9 @@ export type InspectorActions = {
   connect: (from: string, to: string) => void;
   select: (s: NmSelection) => void;
   setDeviceFloor: (id: string, floorId: string) => void;
+  /** color null = กลับไปใช้สีอัตโนมัติ */
+  setLinksColor: (ids: string[], color: string | null) => void;
+  setColorLabel: (color: string, label: string, label_en: string, key?: string) => void;
   addFloor: (bid: string) => void;
   patchFloor: (bid: string, fid: string, patch: Partial<NetFloor>, key?: string) => void;
   moveFloor: (bid: string, index: number, dir: -1 | 1) => void;
@@ -213,6 +217,26 @@ export function Inspector({ scene, t, editable, selected, path, a }: {
     );
   }
 
+  const multi = selected?.kind === "link" && selected.ids && selected.ids.length > 1
+    ? scene.links.filter((l) => selected.ids!.includes(l.id) && isLive(l)) : [];
+  if (multi.length > 1) {
+    const colors = [...new Set(multi.map((l) => linkColor(scene, l)))];
+    return (
+      <Panel title={t(`เลือก ${multi.length} สาย`, `${multi.length} cables selected`)} icon="i:link" onDelete={editable ? a.deleteSelected : undefined} t={t}>
+        <ul className="mt-1 max-h-32 space-y-0.5 overflow-auto">
+          {multi.map((l) => (
+            <li key={l.id} className="flex items-center gap-1.5 truncate text-[12px] text-slate-700">
+              <span className="inline-block h-[3px] w-4 shrink-0 rounded" style={{ background: linkColor(scene, l) }} />{devName(t, byId.get(l.from))} → {devName(t, byId.get(l.to))}
+            </li>
+          ))}
+        </ul>
+        <CableColorEditor scene={scene} t={t} dis={dis} color={colors.length === 1 ? colors[0] : null} custom={multi.some((l) => !!l.color)}
+          onPick={(c) => a.setLinksColor(multi.map((l) => l.id), c)} a={a} />
+        <p className="mt-2 text-[11.5px] text-slate-500">{t("กด Shift หรือ Ctrl แล้วคลิกสายบนผัง เพื่อเพิ่ม/เอาออกจากชุดที่เลือก", "Shift- or Ctrl-click cables on the map to add or remove them")}</p>
+      </Panel>
+    );
+  }
+
   if (link) {
     const f = byId.get(link.from), to = byId.get(link.to);
     return (
@@ -228,6 +252,9 @@ export function Inspector({ scene, t, editable, selected, path, a }: {
         </select>
         {isPowerLink(link) ? <p className="mt-1 text-[11.5px] text-amber-700">{t("สายไฟ/USB ไม่นับช่องสวิตช์ และไม่ใช่เส้นทางอินเทอร์เน็ต", "Power/USB doesn't use a switch port and isn't an internet path")}</p> : null}
         {isRiser(scene, link) ? <p className="mt-1 text-[11.5px] text-violet-700">{t("สายนี้ต้องเดินขึ้นชั้น", "This cable runs between floors")}</p> : null}
+        <CableColorEditor scene={scene} t={t} dis={dis} color={linkColor(scene, link)} custom={!!link.color} auto={autoLinkColor(scene, link)}
+          onPick={(c) => a.setLinksColor([link.id], c)} a={a} />
+        <p className="mt-1 text-[11px] text-slate-400">{t("กด Shift แล้วคลิกสายอื่น = เปลี่ยนสีหลายเส้นพร้อมกัน", "Shift-click other cables to recolor several at once")}</p>
         <label className={labelCls}>{t("หมายเหตุ (ความยาว · เส้นทาง)", "Note (length · route)")}</label>
         <textarea rows={2} className={inputCls} disabled={dis} value={link.note ?? ""} onChange={(e) => a.patchLink(link.id, { note: e.target.value }, `lnote:${link.id}`)} />
         {editable ? (
@@ -298,6 +325,37 @@ export function Inspector({ scene, t, editable, selected, path, a }: {
   }
 
   return <Overview scene={scene} t={t} onPick={(id) => a.select({ kind: "device", id })} />;
+}
+
+/** เลือกสีสาย (ตัวเลือกสีกลาง) + ปุ่มกลับสีอัตโนมัติ + ตั้งความหมายของสี */
+function CableColorEditor({ scene, t, dis, color, custom, auto, onPick, a }: {
+  scene: NetScene; t: T; dis: boolean; color: string | null; custom: boolean; auto?: string; onPick: (c: string | null) => void; a: InspectorActions;
+}) {
+  const meaning = color ? (scene.cableColors ?? []).find((c) => c.color.toLowerCase() === color.toLowerCase()) : undefined;
+  return (
+    <div>
+      <label className={labelCls}>{t("สีสาย", "Cable color")}{color ? null : <span className="ml-1 font-normal text-slate-400">{t("(หลายสี)", "(mixed)")}</span>}</label>
+      <div className={dis ? "pointer-events-none opacity-60" : ""}>
+        <ColorFamilyPicker set="general" value={color ? { color, th: cableColorLabel(scene, color, t) || color, en: "custom" } : null} allowClear={false}
+          onChange={(v) => { if (v) onPick(v.color); }} ro={dis} />
+      </div>
+      {custom && !dis ? (
+        <button type="button" className={`${btn} mt-1.5`} onClick={() => onPick(null)}>
+          {auto ? <span className="inline-block h-[3px] w-4 rounded" style={{ background: auto }} /> : <Icon value="i:refresh" size={13} />}
+          {t("ใช้สีอัตโนมัติ (ตามชุดเมช/ชนิดสาย)", "Use automatic color (mesh/cable type)")}
+        </button>
+      ) : null}
+      {color ? (
+        <>
+          <label className={labelCls}>{t("สีนี้หมายถึง (โชว์ในคำอธิบายมุมผัง)", "This color means (shown in the map legend)")}</label>
+          <input className={inputCls} disabled={dis} value={meaning?.label ?? ""} placeholder={t("เช่น สาย Cat6 ชั้น 1", "e.g. Cat6, floor 1")}
+            onChange={(e) => a.setColorLabel(color, e.target.value, meaning?.label_en ?? "", `cmean:${color}`)} />
+          <input className={`${inputCls} mt-1 text-[12px]`} disabled={dis} value={meaning?.label_en ?? ""} placeholder={t("ความหมาย (อังกฤษ)", "Meaning (English)")}
+            onChange={(e) => a.setColorLabel(color, meaning?.label ?? "", e.target.value, `cmean_en:${color}`)} />
+        </>
+      ) : null}
+    </div>
+  );
 }
 
 function Panel({ title, icon, onDelete, t, children }: { title: string; icon: string; onDelete?: () => void; t: T; children: ReactNode }) {
@@ -493,6 +551,30 @@ export function DeviceTable({ scene, t, building, floor, selected, onPick }: { s
       onRowClick={(d) => onPick(d.id)} activeRow={(d) => selected?.kind === "device" && selected.id === d.id}
       exportOpts={{ filename: t("ผังอินเทอร์เน็ต-อุปกรณ์", "network-map-devices"), entityType: "network_map" }}
       maxHeightClass="max-h-[360px]" emptyText={t("ยังไม่มีอุปกรณ์", "No devices yet")} />
+  );
+}
+
+/** ตารางสาย — ไว้เทียบสีกับสายจริง · กดแถว = เลือกสายบนผัง */
+export function CableTable({ scene, t, building, floor, selected, onPick }: { scene: NetScene; t: T; building: string | null; floor: string | null; selected: NmSelection; onPick: (id: string) => void }) {
+  const byId = new Map(scene.devices.map((d) => [d.id, d]));
+  const inScope = (id: string) => { const d = byId.get(id); return !!d && (!building || d.building === building) && (!building || !floor || d.floor === floor); };
+  const rows = liveLinks(scene).filter((l) => inScope(l.from) || inScope(l.to));
+  const kindLabel = (l: NetLink) => { const m = NET_LINK_KIND_META[l.kind ?? "lan"]; return t(m.label, m.label_en); };
+  const colorText = (l: NetLink) => { const c = linkColor(scene, l); return cableColorLabel(scene, c, t) || (l.color ? c : t("อัตโนมัติ", "Auto")); };
+  const cols: MiniColumn<NetLink>[] = [
+    { key: "from", header: t("ต้นทาง", "From"), width: "1.3fr", cell: (l) => devName(t, byId.get(l.from)), sortValue: (l) => devName(t, byId.get(l.from)), exportValue: (l) => devName(t, byId.get(l.from)) },
+    { key: "to", header: t("ปลายทาง", "To"), width: "1.3fr", cell: (l) => devName(t, byId.get(l.to)), sortValue: (l) => devName(t, byId.get(l.to)), exportValue: (l) => devName(t, byId.get(l.to)) },
+    { key: "kind", header: t("ชนิดสาย", "Type"), width: "1fr", cell: kindLabel, sortValue: (l) => l.kind ?? "lan", exportValue: kindLabel },
+    { key: "color", header: t("สีสาย", "Color"), width: "1.3fr", cell: (l) => <span className="inline-flex items-center gap-1.5"><span className="inline-block h-[4px] w-6 shrink-0 rounded" style={{ background: linkColor(scene, l) }} />{colorText(l)}</span>, sortValue: (l) => linkColor(scene, l), exportValue: (l) => `${linkColor(scene, l)} ${colorText(l)}` },
+    { key: "riser", header: t("ขึ้นชั้น", "Riser"), width: "4rem", align: "center", cell: (l) => (isRiser(scene, l) ? "↕" : ""), sortValue: (l) => (isRiser(scene, l) ? 1 : 0), exportValue: (l) => (isRiser(scene, l) ? t("ใช่", "Yes") : "") },
+    { key: "note", header: t("หมายเหตุ", "Note"), width: "1.6fr", cell: (l) => <span className="text-slate-600">{l.note ?? ""}</span>, exportValue: (l) => l.note ?? "" },
+  ];
+  return (
+    <MiniTable rows={rows} columns={cols} rowKey={(l) => l.id} dense resizable
+      searchText={(l) => `${devName(t, byId.get(l.from))} ${devName(t, byId.get(l.to))} ${l.note ?? ""} ${colorText(l)}`}
+      onRowClick={(l) => onPick(l.id)} activeRow={(l) => selected?.kind === "link" && (selected.id === l.id || !!selected.ids?.includes(l.id))}
+      exportOpts={{ filename: t("ผังอินเทอร์เน็ต-สาย", "network-map-cables"), entityType: "network_map" }}
+      maxHeightClass="max-h-[360px]" emptyText={t("ยังไม่มีสาย", "No cables yet")} />
   );
 }
 

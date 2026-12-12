@@ -37,7 +37,9 @@ export type NetDevice = {
   x: number; y: number;
   deleted_at?: string | null;
 };
-export type NetLink = { id: string; from: string; to: string; kind?: NetLinkKind; note?: string; deleted_at?: string | null };
+export type NetLink = { id: string; from: string; to: string; kind?: NetLinkKind; note?: string; color?: string; deleted_at?: string | null };
+/** ความหมายของสีสาย (ผู้ใช้ตั้งเอง) — โชว์เป็นคำอธิบายมุมผัง + ภาพส่งออก */
+export type NetCableColor = { color: string; label: string; label_en?: string };
 export type NetDeviceType = { key: string; label: string; label_en?: string; icon: string; ports?: number; wifi?: boolean; deleted_at?: string | null };
 export type NetCheckItem = { id: string; group: "device" | "tool" | "software" | "setup"; text: string; text_en?: string; detail?: string; detail_en?: string; done?: boolean; deleted_at?: string | null };
 export type NetMeshSet = { key: string; color: string; label?: string };
@@ -51,6 +53,7 @@ export type NetScene = {
   types: NetDeviceType[];       // ชนิดที่ผู้ใช้เพิ่มเอง (ชนิดในตัวอยู่ใน NET_BUILTIN_TYPES)
   meshes: NetMeshSet[];
   checklist: NetCheckItem[];
+  cableColors?: NetCableColor[];
 };
 
 /** ชนิดอุปกรณ์ในตัว — ไอคอน = ค่าของระบบไอคอนกลาง ("i:<key>" ทะเบียน lib/erp-icons) */
@@ -209,6 +212,7 @@ export function parseNetScene(raw: unknown): NetScene | null {
     types: arr<NetDeviceType>(raw.types).filter((t) => typeof t.key === "string"),
     meshes: arr<NetMeshSet>(raw.meshes).filter((m) => typeof m.key === "string"),
     checklist: arr<NetCheckItem>(raw.checklist).filter((c) => typeof c.id === "string"),
+    cableColors: arr<NetCableColor>(raw.cableColors).filter((c) => typeof c.color === "string" && /^#[0-9a-f]{6}$/i.test(c.color)),
   };
   // ผังที่บันทึกก่อนมีระบบชั้น → สร้างรายการชั้นจากค่า "ชั้น" ของอุปกรณ์ในตึก (ผิดแถบ = กด "จัดเข้าชั้น" ได้)
   s.buildings = s.buildings.map((b) => {
@@ -229,6 +233,32 @@ export function typeOf(s: NetScene, key: string): NetDeviceType {
   return allTypes(s).find((t) => t.key === key) ?? NET_BUILTIN_TYPES[NET_BUILTIN_TYPES.length - 1];
 }
 export const meshColor = (s: NetScene, key?: string): string | null => (key ? s.meshes.find((m) => m.key === key)?.color ?? null : null);
+
+/** สีอัตโนมัติของสาย: สายไฟ/USB = ส้ม · สายระหว่างไวไฟชุดเดียวกัน = สีชุดเมช · อื่น ๆ = สีสายแลน */
+export function autoLinkColor(s: NetScene, l: NetLink): string {
+  if (isPowerLink(l)) return NET_POWER_COLOR;
+  const a = s.devices.find((d) => d.id === l.from), b = s.devices.find((d) => d.id === l.to);
+  if (a && b && a.type === "ap" && b.type === "ap" && a.mesh && a.mesh === b.mesh) return meshColor(s, a.mesh) ?? NET_LAN_COLOR;
+  return NET_LAN_COLOR;
+}
+/** สีที่ใช้วาดจริง — ผู้ใช้ตั้งเอง ก่อนสีอัตโนมัติ */
+export const linkColor = (s: NetScene, l: NetLink): string => (l.color && /^#[0-9a-f]{6}$/i.test(l.color) ? l.color.toLowerCase() : autoLinkColor(s, l));
+/** ความหมายของสี (ไม่ได้ตั้ง = "") */
+export function cableColorLabel(s: NetScene, color: string, t: (th: string, en: string) => string): string {
+  const c = (s.cableColors ?? []).find((x) => x.color.toLowerCase() === color.toLowerCase());
+  return c ? t(c.label, c.label_en || c.label) : "";
+}
+/** คำอธิบายสีที่มีสายใช้อยู่จริง (ตั้งความหมายไว้แล้วเท่านั้น) */
+export function usedCableLegend(s: NetScene, linkIds?: Set<string>): NetCableColor[] {
+  const used = new Set(liveLinks(s).filter((l) => !linkIds || linkIds.has(l.id)).map((l) => linkColor(s, l)));
+  return (s.cableColors ?? []).filter((c) => c.label.trim() && used.has(c.color.toLowerCase()));
+}
+/** ตั้ง/แก้/ลบ ความหมายของสี (label ว่าง = ลบ) */
+export function setCableColorLabel(s: NetScene, color: string, label: string, label_en?: string): NetScene {
+  const key = color.toLowerCase();
+  const rest = (s.cableColors ?? []).filter((c) => c.color.toLowerCase() !== key);
+  return { ...s, cableColors: label.trim() || (label_en ?? "").trim() ? [...rest, { color: key, label, ...(label_en ? { label_en } : {}) }] : rest };
+}
 
 /** สายที่ยังใช้อยู่ (ไม่อยู่ถังขยะ และอุปกรณ์ทั้ง 2 ปลายยังอยู่) */
 export function liveLinks(s: NetScene): NetLink[] {
@@ -471,6 +501,7 @@ export function netSceneChanges(before: NetScene | null, after: NetScene): NetCh
     else if (!o.deleted_at && l.deleted_at) out.push({ field: `link:${l.id}`, old: `${l.from}→${l.to}`, new: null, label: "ลบสาย (ถังขยะ)" });
     else if (o.deleted_at && !l.deleted_at) out.push({ field: `link:${l.id}`, old: null, new: `${l.from}→${l.to}`, label: "กู้คืนสาย" });
     else if ((o.kind ?? "lan") !== (l.kind ?? "lan") || (o.note ?? "") !== (l.note ?? "")) out.push({ field: `link:${l.id}`, old: `${o.kind ?? "lan"} ${o.note ?? ""}`, new: `${l.kind ?? "lan"} ${l.note ?? ""}`, label: "แก้สาย" });
+    else if ((o.color ?? "") !== (l.color ?? "")) out.push({ field: `link:${l.id}.color`, old: o.color ?? null, new: l.color ?? null, label: "สีสาย" });
   }
   for (const o of b.links) if (!al.has(o.id)) out.push({ field: `link:${o.id}`, old: `${o.from}→${o.to}`, new: null, label: "ลบสายถาวร" });
   const bb = idx(b.buildings);
@@ -483,6 +514,8 @@ export function netSceneChanges(before: NetScene | null, after: NetScene): NetCh
       if (fl(o) !== fl(x)) out.push({ field: `building:${x.id}.floors`, old: fl(o), new: fl(x), label: `${x.name} · ชั้น` });
     }
   }
+  const cc = (x: NetScene) => (x.cableColors ?? []).map((c) => `${c.color}=${c.label}/${c.label_en ?? ""}`).sort().join(", ");
+  if (cc(b) !== cc(after)) out.push({ field: "cableColors", old: cc(b) || null, new: cc(after) || null, label: "ความหมายสีสาย" });
   const bt = new Map(b.types.map((t) => [t.key, t]));
   for (const t of after.types) { const o = bt.get(t.key); if (!o || o.label !== t.label || o.icon !== t.icon || !!o.wifi !== !!t.wifi || !!o.deleted_at !== !!t.deleted_at) out.push({ field: `type:${t.key}`, old: o?.label ?? null, new: t.deleted_at ? null : t.label, label: "ชนิดอุปกรณ์" }); }
   const bc = idx(b.checklist);
@@ -550,7 +583,9 @@ export function networkMapSvg(s: NetScene, opts: { t: (th: string, en: string) =
   const boxes = [...blds.map((b) => ({ x: b.x, y: b.y, w: b.w, h: b.h })), ...devs.map((d) => ({ x: d.x, y: d.y, ...deviceSize(d) }))];
   if (!boxes.length) return `<svg xmlns="http://www.w3.org/2000/svg" width="400" height="120"></svg>`;
   const minX = Math.min(...boxes.map((b) => b.x)) - 20, minY = Math.min(...boxes.map((b) => b.y)) - 20;
-  const maxX = Math.max(...boxes.map((b) => b.x + b.w)) + 20, maxY = Math.max(...boxes.map((b) => b.y + b.h)) + 20;
+  const shown = new Set(liveLinks(s).filter((l) => ids.has(l.from) && ids.has(l.to)).map((l) => l.id));
+  const legend = usedCableLegend(s, shown);
+  const maxX = Math.max(...boxes.map((b) => b.x + b.w)) + 20, maxY = Math.max(...boxes.map((b) => b.y + b.h)) + 20 + (legend.length ? legend.length * 16 + 8 : 0);
   const W = maxX - minX, H = maxY - minY;
   const parts: string[] = [];
   parts.push(`<rect x="${minX}" y="${minY}" width="${W}" height="${H}" fill="${bg}"/>`);
@@ -567,9 +602,8 @@ export function networkMapSvg(s: NetScene, opts: { t: (th: string, en: string) =
   for (const l of liveLinks(s)) {
     if (!ids.has(l.from) || !ids.has(l.to)) continue;
     const a = byId.get(l.from) as NetDevice, b = byId.get(l.to) as NetDevice;
-    const both = a.type === "ap" && b.type === "ap" && a.mesh && a.mesh === b.mesh;
     const pw = isPowerLink(l);
-    const col = pw ? NET_POWER_COLOR : both ? meshColor(s, a.mesh) ?? NET_LAN_COLOR : NET_LAN_COLOR;
+    const col = linkColor(s, l);
     parts.push(`<path d="${linkPath({ x: a.x, y: a.y, ...deviceSize(a) }, { x: b.x, y: b.y, ...deviceSize(b) })}" fill="none" stroke="${col}" stroke-width="${pw ? 2 : 2.5}"${l.kind === "wifi" ? ` stroke-dasharray="5 5"` : pw ? ` stroke-dasharray="2 4" stroke-linecap="round"` : ""}/>`);
   }
   for (const d of devs) {
@@ -592,12 +626,23 @@ export function networkMapSvg(s: NetScene, opts: { t: (th: string, en: string) =
     if (supportsWifi(s, d)) parts.push(`<text x="${d.x + w - 4}" y="${d.y - 3}" text-anchor="end" font-size="10" fill="${NET_LAN_COLOR}">Wi-Fi</text>`);
     if (d.status && d.status !== "active") parts.push(`<circle cx="${d.x + w - 7}" cy="${d.y + 7}" r="4" fill="${NET_STATUS_META[d.status].color}"/>`);
   }
+  // คำอธิบายสีสาย (ใต้ผัง มุมขวา — เผื่อที่ไว้แล้วตอนคิดขนาด)
+  legend.forEach((c, i) => {
+    const y = minY + H - 14 - (legend.length - 1 - i) * 16;
+    const x = minX + W - 190;
+    parts.push(`<line x1="${x}" y1="${y - 4}" x2="${x + 22}" y2="${y - 4}" stroke="${c.color}" stroke-width="3"/><text x="${x + 28}" y="${y}" font-size="11" fill="${fg}">${esc(t(c.label, c.label_en || c.label))}</text>`);
+  });
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${minX} ${minY} ${W} ${H}" width="${W}" height="${H}" font-family="'Noto Sans Thai','Sarabun',system-ui,sans-serif">${parts.join("")}</svg>`;
 }
 
 /** เอกสารพิมพ์ (ภาพผัง + ตารางอุปกรณ์) — ใช้ทั้งบันทึกรูป และพิมพ์/บันทึก PDF */
-export function networkMapPrintHtml(s: NetScene, opts: { t: (th: string, en: string) => string; building?: string | null; floor?: string | null; iconPaths?: (icon: string) => string[] | null; title?: string }): string {
+/** ส่วนที่จะพิมพ์ (ผู้ใช้เลือกเอง) — ไม่ส่ง = พิมพ์ผัง + ตารางอุปกรณ์ */
+export type NetPrintParts = { map: boolean; devices: boolean; cables: boolean };
+export const NET_PRINT_DEFAULT: NetPrintParts = { map: true, devices: true, cables: false };
+
+export function networkMapPrintHtml(s: NetScene, opts: { t: (th: string, en: string) => string; building?: string | null; floor?: string | null; iconPaths?: (icon: string) => string[] | null; title?: string; parts?: NetPrintParts }): string {
   const { t } = opts;
+  const parts = opts.parts && (opts.parts.map || opts.parts.devices || opts.parts.cables) ? opts.parts : NET_PRINT_DEFAULT;
   const svg = networkMapSvg(s, { t, building: opts.building, floor: opts.floor, iconPaths: opts.iconPaths });
   const bName = (id: string) => { const b = s.buildings.find((x) => x.id === id); return b ? t(b.name, b.name_en || b.name) : id; };
   const dName = (id: string) => { const d = s.devices.find((x) => x.id === id); return d ? t(d.name, d.name_en || d.name) : id; };
@@ -606,6 +651,11 @@ export function networkMapPrintHtml(s: NetScene, opts: { t: (th: string, en: str
     const ty = typeOf(s, d.type);
     return `<tr><td>${esc(t(d.name, d.name_en || d.name))}</td><td>${esc(t(ty.label, ty.label_en || ty.label))}</td><td>${esc(bName(d.building))}</td><td>${esc(floorLabel(s, d, t))}</td><td>${esc(d.mesh ?? "")}</td><td>${esc(up)}</td><td>${d.ports ? `${portsUsed(s, d.id)}/${d.ports}` : ""}</td><td>${esc(t(NET_STATUS_META[d.status ?? "active"].label, NET_STATUS_META[d.status ?? "active"].label_en))}</td><td>${esc(d.note ?? "")}</td></tr>`;
   }).join("");
+  const inScope = (id: string) => { const d = s.devices.find((x) => x.id === id); return !!d && (!opts.building || d.building === opts.building) && (!opts.floor || d.floor === opts.floor); };
+  const cableRows = liveLinks(s).filter((l) => inScope(l.from) || inScope(l.to)).map((l) => {
+    const c = linkColor(s, l); const m = NET_LINK_KIND_META[l.kind ?? "lan"];
+    return `<tr><td>${esc(dName(l.from))}</td><td>${esc(dName(l.to))}</td><td>${esc(t(m.label, m.label_en))}</td><td><span style="display:inline-block;width:18px;height:4px;background:${c};vertical-align:middle;margin-right:4px"></span>${esc(cableColorLabel(s, c, t))}</td><td>${isRiser(s, l) ? "↕" : ""}</td><td>${esc(l.note ?? "")}</td></tr>`;
+  }).join("");
   const title = esc(opts.title ?? t("ผังอินเทอร์เน็ต", "Network map"));
   return `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+Thai:wght@400;600;700&display=swap">
@@ -613,8 +663,9 @@ export function networkMapPrintHtml(s: NetScene, opts: { t: (th: string, en: str
 h1{font-size:20px;margin:0 0 8px}.map svg{width:100%;height:auto;border:1px solid #d5dcdd;border-radius:8px}
 table{width:100%;border-collapse:collapse;font-size:11px;margin-top:12px}th,td{border:1px solid #d5dcdd;padding:4px 6px;text-align:left;vertical-align:top}th{background:#f1f4f4}
 .note{font-size:11px;color:#5d6a6e;margin-top:6px}</style></head><body>
-<h1>${title}</h1><div class="map">${svg}</div>
-<table><thead><tr><th>${t("อุปกรณ์", "Device")}</th><th>${t("ชนิด", "Type")}</th><th>${t("ตึก", "Building")}</th><th>${t("ชั้น", "Floor")}</th><th>${t("เมช", "Mesh")}</th><th>${t("ต่อกับ", "Connected to")}</th><th>${t("ช่อง", "Ports")}</th><th>${t("สถานะ", "Status")}</th><th>${t("หมายเหตุ", "Note")}</th></tr></thead><tbody>${rows}</tbody></table>
+<h1>${title}</h1>${parts.map ? `<div class="map">${svg}</div>` : ""}
+${parts.devices ? `<table><thead><tr><th>${t("อุปกรณ์", "Device")}</th><th>${t("ชนิด", "Type")}</th><th>${t("ตึก", "Building")}</th><th>${t("ชั้น", "Floor")}</th><th>${t("เมช", "Mesh")}</th><th>${t("ต่อกับ", "Connected to")}</th><th>${t("ช่อง", "Ports")}</th><th>${t("สถานะ", "Status")}</th><th>${t("หมายเหตุ", "Note")}</th></tr></thead><tbody>${rows}</tbody></table>` : ""}
+${parts.cables ? `<table><thead><tr><th>${t("ต้นทาง", "From")}</th><th>${t("ปลายทาง", "To")}</th><th>${t("ชนิดสาย", "Type")}</th><th>${t("สีสาย", "Color")}</th><th>${t("ขึ้นชั้น", "Riser")}</th><th>${t("หมายเหตุ", "Note")}</th></tr></thead><tbody>${cableRows}</tbody></table>` : ""}
 <div class="note">${t("พิมพ์จากแอปผังอินเทอร์เน็ต", "Printed from the Network map app")} · ${new Date().toLocaleString()}</div>
 </body></html>`;
 }

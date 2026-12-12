@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  autoLinkColor, cableColorLabel, linkColor, setCableColorLabel, usedCableLegend, networkMapPrintHtml, NET_POWER_COLOR,
   seedNetworkMap, parseNetScene, portsUsed, portAlerts, pathToInternet, meshSummary, looksLikeSecret,
   trashDevice, restoreDevice, purgeDevice, buildingAt, netSceneChanges, networkMapSvg, hasLink, liveLinks,
   floorAt, floorBands, misplacedInFloors, arrangeIntoFloors, resizeFloor, moveFloor, addFloorTop, removeFloor, isRiser, supportsWifi,
@@ -172,5 +173,36 @@ describe("ผังเก่าที่ยังไม่มีชั้น", (
     const p = parseNetScene(JSON.parse(JSON.stringify(old)))!;
     expect(p.buildings.find((b) => b.id === "b1")!.floors!.map((f) => f.id)).toEqual(["2", "1"]);
     expect(p.buildings.find((b) => b.id === "b4")!.floors!.map((f) => f.id)).toEqual(["1"]);
+  });
+});
+
+describe("สีสาย + ส่วนที่พิมพ์", () => {
+  const t = (th: string) => th;
+  it("สีที่ตั้งเองชนะสีอัตโนมัติ · ไม่ตั้ง = อัตโนมัติ", () => {
+    const s = seedNetworkMap();
+    const l = s.links.find((x) => x.id === "l-ups-modem")!;
+    expect(linkColor(s, l)).toBe(NET_POWER_COLOR);
+    expect(linkColor(s, { ...l, color: "#DC2626" })).toBe("#dc2626");
+    expect(autoLinkColor(s, { ...l, color: "#dc2626" })).toBe(NET_POWER_COLOR);
+  });
+  it("ความหมายของสี: ตั้ง · แก้ · ลบ · โชว์เฉพาะสีที่มีสายใช้", () => {
+    let s = seedNetworkMap();
+    s = { ...s, links: s.links.map((l, i) => (i === 0 ? { ...l, color: "#dc2626" } : l)) };
+    s = setCableColorLabel(s, "#DC2626", "สาย Cat6", "Cat6");
+    expect(cableColorLabel(s, "#dc2626", t)).toBe("สาย Cat6");
+    s = setCableColorLabel(s, "#123456", "ไม่มีใครใช้");
+    expect(usedCableLegend(s).map((c) => c.color)).toEqual(["#dc2626"]);
+    expect(networkMapSvg(s, { t })).toContain("สาย Cat6");
+    s = setCableColorLabel(s, "#dc2626", "", "");
+    expect(cableColorLabel(s, "#dc2626", t)).toBe("");
+    expect(netSceneChanges(seedNetworkMap(), s).some((c) => c.label === "สีสาย")).toBe(true);
+  });
+  it("เลือกพิมพ์เฉพาะส่วน", () => {
+    const s = seedNetworkMap();
+    const onlyCables = networkMapPrintHtml(s, { t, parts: { map: false, devices: false, cables: true } });
+    expect(onlyCables).not.toContain("<svg");
+    expect(onlyCables).toContain("ต้นทาง");
+    expect(networkMapPrintHtml(s, { t, parts: { map: true, devices: false, cables: false } })).not.toContain("<th>อุปกรณ์</th>");
+    expect(networkMapPrintHtml(s, { t, parts: { map: false, devices: false, cables: false } })).toContain("<svg"); // ไม่เลือกเลย = ค่าเริ่มต้น
   });
 });

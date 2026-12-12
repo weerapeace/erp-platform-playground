@@ -16,13 +16,14 @@ import {
 } from "@xyflow/react";
 import { Icon } from "@/components/icon";
 import {
-  NET_LAN_COLOR, NET_NAS_COLOR, NET_POWER_COLOR, NET_STATUS_META, NET_FLOOR_TOP, deviceSize, floorBands, floorHeights, floorLabel, isLive, isPowerLink, isRiser, isSmallDevice, liveLinks, meshColor, portsUsed, supportsWifi, typeOf,
+  NET_NAS_COLOR, NET_STATUS_META, NET_FLOOR_TOP, deviceSize, floorBands, floorHeights, floorLabel, isLive, isRiser, isSmallDevice, linkColor, liveLinks, meshColor, portsUsed, usedCableLegend, supportsWifi, typeOf,
   type NetDevice, type NetScene,
 } from "@/lib/network-map";
 
 export const NM_TYPE_MIME = "application/x-network-map-type";
 
-export type NmSelection = { kind: "device" | "link" | "building"; id: string } | null;
+/** ids = สายที่เลือกพร้อมกันหลายเส้น (กด Shift/Ctrl แล้วคลิกสาย) — id = เส้นแรก */
+export type NmSelection = { kind: "device" | "link" | "building"; id: string; ids?: string[] } | null;
 
 type Actions = {
   editable: boolean;
@@ -258,15 +259,14 @@ function MapInner(p: MapCanvasProps) {
     const byId = new Map(p.scene.devices.map((d) => [d.id, d]));
     return liveLinks(p.scene).map((l, i) => {
       const a = byId.get(l.from) as NetDevice, b = byId.get(l.to) as NetDevice;
-      const sameMesh = a.type === "ap" && b.type === "ap" && a.mesh && a.mesh === b.mesh;
-      const color = isPowerLink(l) ? NET_POWER_COLOR : sameMesh ? meshColor(p.scene, a.mesh) ?? NET_LAN_COLOR : NET_LAN_COLOR;
+      const color = linkColor(p.scene, l);
       const offFloor = !!p.building && !!p.floor && a.floor !== p.floor && b.floor !== p.floor;
       const dim = (!!p.building && a.building !== p.building && b.building !== p.building) || offFloor || (hasPath && !onPathLink.has(l.id));
       return {
         id: l.id, source: l.from, target: l.to, type: "nmLink", zIndex: 0,
         data: {
           color, kind: l.kind ?? "lan", riser: isRiser(p.scene, l), dim, onPath: hasPath && onPathLink.has(l.id),
-          selected: p.selected?.kind === "link" && p.selected.id === l.id, anim: p.anim, speed: 1.6 + (i % 5) * 0.35,
+          selected: p.selected?.kind === "link" && (p.selected.id === l.id || !!p.selected.ids?.includes(l.id)), anim: p.anim, speed: 1.6 + (i % 5) * 0.35,
         } satisfies LinkData,
       };
     });
@@ -345,14 +345,22 @@ function MapInner(p: MapCanvasProps) {
     document.body.style.cursor = "grabbing";
   };
 
+  const legend = useMemo(() => usedCableLegend(p.scene), [p.scene]);
   return (
-    <div style={{ height: p.height }} className="w-full" onMouseDownCapture={onMiddleDown} onAuxClick={(e) => { if (e.button === 1) e.preventDefault(); }} onDragOver={(e) => { if (p.editable && e.dataTransfer.types.includes(NM_TYPE_MIME)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } }} onDrop={onDrop}>
+    <div style={{ height: p.height }} className="relative w-full" onMouseDownCapture={onMiddleDown} onAuxClick={(e) => { if (e.button === 1) e.preventDefault(); }} onDragOver={(e) => { if (p.editable && e.dataTransfer.types.includes(NM_TYPE_MIME)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } }} onDrop={onDrop}>
       <ReactFlow
         nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
         onNodesChange={onNodesChange}
         onNodeDragStart={onNodeDragStart} onNodeDrag={onNodeDrag} onNodeDragStop={onNodeDragStop}
         onNodeClick={(_, n) => p.onSelect(n.type === "nmBuilding" ? { kind: "building", id: n.id.slice(2) } : { kind: "device", id: n.id })}
-        onEdgeClick={(_, e) => p.onSelect({ kind: "link", id: e.id })}
+        onEdgeClick={(ev, e) => {
+          const cur = p.selected;
+          if ((ev.shiftKey || ev.ctrlKey || ev.metaKey) && cur?.kind === "link") {
+            const ids = cur.ids?.length ? cur.ids : [cur.id];
+            const next = ids.includes(e.id) ? ids.filter((x) => x !== e.id) : [...ids, e.id];
+            p.onSelect(next.length ? { kind: "link", id: next[0], ids: next.length > 1 ? next : undefined } : null);
+          } else p.onSelect({ kind: "link", id: e.id });
+        }}
         onPaneClick={() => p.onSelect(null)}
         onConnect={(c: Connection) => { if (c.source && c.target && c.source !== c.target) p.onConnect(c.source, c.target); }}
         connectionMode={ConnectionMode.Loose}
@@ -370,6 +378,15 @@ function MapInner(p: MapCanvasProps) {
           nodeColor={(n) => (n.type === "nmBuilding" ? (p.dark ? "#1f2a2d" : "#eef2f3") : ((n.data as DeviceData).border))}
           nodeStrokeWidth={2} maskColor={p.dark ? "rgba(0,0,0,.5)" : "rgba(240,244,245,.6)"} />
       </ReactFlow>
+      {legend.length ? (
+        <div className={`pointer-events-none absolute right-2 top-2 z-10 max-w-[45%] rounded-md border px-2 py-1.5 text-[11.5px] shadow-sm ${p.dark ? "border-slate-700 bg-slate-900/90 text-slate-200" : "border-slate-200 bg-white/90 text-slate-700"}`}>
+          {legend.map((c) => (
+            <div key={c.color} className="flex items-center gap-1.5 truncate">
+              <span className="inline-block h-[3px] w-5 shrink-0 rounded" style={{ background: c.color }} />{p.t(c.label, c.label_en || c.label)}
+            </div>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }

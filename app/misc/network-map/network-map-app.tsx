@@ -20,16 +20,18 @@ import { shortcutKey } from "@/lib/shortcut-key";
 import { isTypingTarget } from "@/lib/board-kit";
 import { ERP_ICONS } from "@/lib/erp-icons";
 import {
-  NET_ENTITY_ID, NET_ENTITY_TYPE, addFloorTop, arrangeIntoFloors, buildingAt, deviceSize, floorAt, hasLink, isLive, liveFloors, misplacedInFloors, moveFloor, removeFloor, resizeFloor, meshSummary, netSceneChanges, networkMapPrintHtml, newNetId,
+  NET_ENTITY_ID, NET_ENTITY_TYPE, NET_PRINT_DEFAULT, setCableColorLabel, type NetPrintParts, addFloorTop, arrangeIntoFloors, buildingAt, deviceSize, floorAt, hasLink, isLive, liveFloors, misplacedInFloors, moveFloor, removeFloor, resizeFloor, meshSummary, netSceneChanges, networkMapPrintHtml, newNetId,
   parseNetScene, pathToInternet, portAlerts, purgeDevice, restoreDevice, seedNetworkMap, trashDevice, typeOf, looksLikeSecret,
   type NetBuilding, type NetCheckItem, type NetDevice, type NetDeviceType, type NetLink, type NetScene,
 } from "@/lib/network-map";
 import { MapCanvas, type NmSelection } from "./map-canvas";
-import { CheckModal, Checklist, DeviceTable, Inspector, Palette, Trash, TypeModal, type BottomActions, type InspectorActions } from "./panels";
+import { ERPModal } from "@/components/modal";
+import { CableTable, CheckModal, Checklist, DeviceTable, Inspector, Palette, Trash, TypeModal, type BottomActions, type InspectorActions } from "./panels";
 
 const HISTORY_MAX = 100;
 const parseBool = (v: unknown) => (typeof v === "boolean" ? v : null);
-type Tab = "table" | "kit" | "setup" | "trash";
+type Tab = "table" | "cables" | "kit" | "setup" | "trash";
+const parseParts = (v: unknown): NetPrintParts | null => (v && typeof v === "object" && "map" in v ? { ...NET_PRINT_DEFAULT, ...(v as Partial<NetPrintParts>) } : null);
 
 /** ไอคอนเส้นจากทะเบียนกลาง → path ใช้วาดในภาพส่งออก (ไอคอนอัปโหลด/ขยับ = ไม่มีเส้น ใช้กล่องแทน) */
 function iconPaths(icon: string): string[] | null {
@@ -59,6 +61,8 @@ export function NetworkMapApp() {
   const [tab, setTab] = useState<Tab>("table");
   const [anim, setAnim] = useUserPref<boolean>("network_map_anim", true, parseBool);
   const [dark, setDark] = useUserPref<boolean>("network_map_dark", false, parseBool);
+  const [printParts, setPrintParts] = useUserPref<NetPrintParts>("network_map_print_parts", NET_PRINT_DEFAULT, parseParts);
+  const [printOpen, setPrintOpen] = useState(false);
   const [typeModal, setTypeModal] = useState<{ open: boolean; ty: NetDeviceType | null }>({ open: false, ty: null });
   const [checkModal, setCheckModal] = useState<{ open: boolean; item: NetCheckItem | null; group: NetCheckItem["group"] }>({ open: false, item: null, group: "device" });
   const fs = useFullscreenStage("network_map_fullscreen", { phoneAlways: false });
@@ -189,8 +193,9 @@ export function NetworkMapApp() {
       update((sc) => trashDevice(sc, d.id, at));
       toast.undo(t(`ลบ "${d.name}" ไปถังขยะแล้ว`, `Moved "${d.name_en || d.name}" to trash`), () => update((sc) => restoreDevice(sc, d.id)));
     } else if (selected.kind === "link") {
-      update((sc) => ({ ...sc, links: sc.links.map((l) => (l.id === selected.id ? { ...l, deleted_at: at } : l)) }));
-      toast.undo(t("ลบสายแล้ว", "Cable deleted"), () => update((sc) => ({ ...sc, links: sc.links.map((l) => (l.id === selected.id ? { ...l, deleted_at: null } : l)) })));
+      const ids = new Set(selected.ids?.length ? selected.ids : [selected.id]);
+      update((sc) => ({ ...sc, links: sc.links.map((l) => (ids.has(l.id) ? { ...l, deleted_at: at } : l)) }));
+      toast.undo(ids.size > 1 ? t(`ลบสาย ${ids.size} เส้นแล้ว`, `${ids.size} cables deleted`) : t("ลบสายแล้ว", "Cable deleted"), () => update((sc) => ({ ...sc, links: sc.links.map((l) => (ids.has(l.id) ? { ...l, deleted_at: null } : l)) })));
     } else {
       const inside = s.devices.filter((d) => isLive(d) && d.building === selected.id).length;
       if (inside) { toast.warning(t(`ตึกนี้ยังมีอุปกรณ์ ${inside} ชิ้น — ย้ายหรือลบอุปกรณ์ก่อน`, `This building still has ${inside} devices — move or delete them first`)); return; }
@@ -213,6 +218,12 @@ export function NetworkMapApp() {
     patchLink: (id, patch, key) => update((sc) => ({ ...sc, links: sc.links.map((l) => (l.id === id ? { ...l, ...patch } : l)) }), key),
     patchBuilding: (id, patch, key) => update((sc) => ({ ...sc, buildings: sc.buildings.map((b) => (b.id === id ? { ...b, ...patch } : b)) }), key),
     deleteSelected, connect, select: setSelected,
+    setLinksColor: (ids, color) => {
+      const set = new Set(ids);
+      update((sc) => ({ ...sc, links: sc.links.map((l) => { if (!set.has(l.id)) return l; if (color) return { ...l, color }; const { color: _c, ...rest } = l; return rest; }) }));
+      if (ids.length > 1) toast.undo(t(`เปลี่ยนสีสาย ${ids.length} เส้นแล้ว`, `Recolored ${ids.length} cables`), undo);
+    },
+    setColorLabel: (color, label, label_en, key) => update((sc) => setCableColorLabel(sc, color, label, label_en), key),
     setDeviceFloor: (id, fid) => update((sc) => {
       const next = { ...sc, devices: sc.devices.map((d) => (d.id === id ? { ...d, floor: fid } : d)) };
       const d = next.devices.find((x) => x.id === id);
@@ -304,7 +315,7 @@ export function NetworkMapApp() {
   }, [deleteSelected, editable, redo, selected, undo]);
 
   const path = useMemo(() => (scene && selected?.kind === "device" ? pathToInternet(scene, selected.id) : null), [scene, selected]);
-  const printHtml = useMemo(() => (scene ? networkMapPrintHtml(scene, { t, building, floor: building ? floor : null, iconPaths }) : null), [scene, t, building, floor]);
+  const printHtml = useMemo(() => (scene ? networkMapPrintHtml(scene, { t, building, floor: building ? floor : null, iconPaths, parts: printParts }) : null), [scene, t, building, floor, printParts]);
   const openPrint = () => {
     if (!printHtml) return;
     const w = window.open("", "_blank");
@@ -349,7 +360,32 @@ export function NetworkMapApp() {
           <button type="button" className={iconBtn} onClick={() => setAnim(!anim)} aria-pressed={anim} title={anim ? t("หยุดแอนิเมชัน", "Pause animation") : t("เล่นแอนิเมชัน", "Play animation")}><Icon value={anim ? "i:player-pause" : "i:player-play"} size={15} /></button>
           <button type="button" className={iconBtn} onClick={() => setDark(!dark)} aria-pressed={dark} title={t("สลับธีมสว่าง/มืดของผัง", "Toggle light/dark map")}><Icon value={dark ? "i:sun" : "i:moon"} size={15} /></button>
           <SaveImageButton html={printHtml} fileName={t("ผังอินเทอร์เน็ต", "network-map")} pageWidthPx={1123} label={t("รูป JPG", "JPG")} className={iconBtn} />
-          <button type="button" className={iconBtn} onClick={openPrint} title={t("พิมพ์ / บันทึกเป็น PDF", "Print / save as PDF")}><Icon value="i:printer" size={15} /><span className="hidden sm:inline">PDF</span></button>
+          <button type="button" className={iconBtn} onClick={() => setPrintOpen(true)} title={t("พิมพ์ / บันทึกเป็น PDF", "Print / save as PDF")}><Icon value="i:printer" size={15} /><span className="hidden sm:inline">PDF</span></button>
+          <ERPModal open={printOpen} onClose={() => setPrintOpen(false)} title={t("พิมพ์ / บันทึก PDF", "Print / save as PDF")} size="sm"
+            footer={
+              <div className="flex w-full items-center justify-end gap-2">
+                <SaveImageButton html={printHtml} fileName={t("ผังอินเทอร์เน็ต", "network-map")} pageWidthPx={1123} label={t("รูป JPG", "JPG")} className={iconBtn} />
+                <button type="button" className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-[13px] font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+                  disabled={!printParts.map && !printParts.devices && !printParts.cables} onClick={() => { openPrint(); setPrintOpen(false); }}>
+                  <Icon value="i:printer" size={15} />{t("พิมพ์ / PDF", "Print / PDF")}
+                </button>
+              </div>
+            }>
+            <div className="space-y-2 text-[13px] text-slate-700">
+              <div className="text-[12px] text-slate-500">{t("เลือกส่วนที่จะพิมพ์ (จำไว้ครั้งหน้า)", "Choose what to print (remembered next time)")}</div>
+              {([
+                ["map", t("รูปผัง (พร้อมคำอธิบายสีสาย)", "Map picture (with cable color legend)")],
+                ["devices", t("ตารางอุปกรณ์", "Device table")],
+                ["cables", t("ตารางสาย (ต้นทาง · ปลายทาง · สี)", "Cable table (from · to · color)")],
+              ] as [keyof NetPrintParts, string][]).map(([k, label]) => (
+                <label key={k} className="flex items-center gap-2">
+                  <input type="checkbox" checked={printParts[k]} onChange={(e) => setPrintParts({ ...printParts, [k]: e.target.checked })} />{label}
+                </label>
+              ))}
+              {!printParts.map && !printParts.devices && !printParts.cables ? <div className="text-[12px] text-red-600">{t("เลือกอย่างน้อย 1 ส่วน", "Pick at least one part")}</div> : null}
+              <div className="text-[12px] text-slate-500">{building ? t("พิมพ์เฉพาะตึก/ชั้นที่กรองอยู่", "Prints only the filtered building/floor") : t("พิมพ์ทุกตึก", "Prints all buildings")}</div>
+            </div>
+          </ERPModal>
           {editable ? <SaveButton onSave={save} disabled={!dirty} size="sm" /> : <span className="rounded-full bg-slate-100 px-2 py-1 text-[11.5px] text-slate-500">{t("ดูอย่างเดียว", "View only")}</span>}
         </div>
       </div>
@@ -431,6 +467,7 @@ export function NetworkMapApp() {
         <div className="flex gap-1 overflow-x-auto border-b border-slate-200 px-2">
           {([
             ["table", "i:table", t("ตารางอุปกรณ์", "Device table")],
+            ["cables", "i:link", t("ตารางสาย", "Cable table")],
             ["kit", "i:list-check", t("ของที่ต้องเตรียม", "Shopping list")],
             ["setup", "i:settings", t("วิธีตั้งค่า 7 ขั้น", "7-step setup")],
             ["trash", "i:trash", t("ถังขยะ", "Trash")],
@@ -442,7 +479,8 @@ export function NetworkMapApp() {
           ))}
         </div>
         <div className="p-3">
-          {tab === "table" ? <DeviceTable scene={scene} t={t} building={building} floor={building ? floor : null} selected={selected} onPick={(id) => { setSelected({ kind: "device", id }); }} />
+          {tab === "cables" ? <CableTable scene={scene} t={t} building={building} floor={building ? floor : null} selected={selected} onPick={(id) => setSelected({ kind: "link", id })} />
+            : tab === "table" ? <DeviceTable scene={scene} t={t} building={building} floor={building ? floor : null} selected={selected} onPick={(id) => { setSelected({ kind: "device", id }); }} />
             : tab === "kit" ? <Checklist scene={scene} t={t} editable={editable} a={ba} groups={[{ key: "device", title: t("อุปกรณ์", "Equipment") }, { key: "tool", title: t("เครื่องมือช่าง", "Tools") }, { key: "software", title: t("โปรแกรม", "Software") }]} />
               : tab === "setup" ? (
                 <div className="space-y-2">
