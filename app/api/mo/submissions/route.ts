@@ -103,7 +103,11 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   // ส่งคืนครบ + ขายครบแล้ว → ปิดใบสั่งผลิตให้อัตโนมัติ (กฎกลาง lib/mo-auto-close)
   await syncAutoClose(admin, [wo.mo_no as string | null], { id: user?.id, name: user?.email ?? null }, "submission");
   if (quiet) return NextResponse.json({ id: subId, error: null });
-  await fireFlowRules(admin, "wo_submitted", { title: `ช่างส่งงาน ${wo.wo_no ?? ""}`, body: `${wo.product_sku ?? ""} ${wo.product_name ?? ""} · ${qty} ชิ้น · ${effWorker ?? "—"}`, link: "/master/qc-warehouse", data: { count: qty, doc_no: String(wo.wo_no ?? "") } });
+  // ใบจ่ายงานส่งครบ → แนบใบสั่งผลิตเป็นใบต้นทาง (การ์ด "ปิดงานใบสั่งผลิต" รอยืนยัน · ประตูเดิมเช็กกฎปิดงานอีกชั้น)
+  const woDone = newReceived >= Number(wo.qty ?? 0);
+  const moRow = woDone && wo.mo_no ? (await admin.from("manufacturing_orders").select("id, mo_no, status").eq("mo_no", wo.mo_no).maybeSingle()).data : null;
+  const moSrc = moRow && !["done", "cancelled"].includes(String(moRow.status)) ? { source: { kind: "mo" as const, id: String(moRow.id), no: String(moRow.mo_no) } } : {};
+  await fireFlowRules(admin, "wo_submitted", { title: `ช่างส่งงาน ${wo.wo_no ?? ""}`, body: `${wo.product_sku ?? ""} ${wo.product_name ?? ""} · ${qty} ชิ้น · ${effWorker ?? "—"}`, link: "/master/qc-warehouse", data: { count: qty, doc_no: String(wo.wo_no ?? ""), ...moSrc } });
 
   // แจ้งเตือน "มีงานรอ QC" (best-effort): กระดิ่ง (หัวหน้า) + LINE กลุ่ม QC
   await notifyEvent(admin, "qc.pending", "mo_work_order", wo_id, user?.id ?? null, {

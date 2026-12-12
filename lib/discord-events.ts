@@ -10,7 +10,7 @@ export const DISCORD_EVENTS_KEY = "discord_event_rules";
 
 export type DiscordEventKey =
   | "task_created" | "parent_photo" | "desc_done" | "product_posted"
-  | "calendar_due" | "calendar_posted" | "content_album" | "sample_images" | "tv_offline" | "customer_files" | "social_post_failed";
+  | "calendar_due" | "calendar_posted" | "content_album" | "sample_images" | "tv_offline" | "customer_files" | "social_post_failed" | "flow_rule";
 
 export type DiscordEventDef = {
   key: DiscordEventKey;
@@ -94,6 +94,12 @@ export const DISCORD_EVENTS: DiscordEventDef[] = [
     vars: [V("title", "ชื่อโพสต์"), V("platform", "ช่องทาง"), V("reason", "สาเหตุ"), V("by", "คนตั้งคิว"), V("link", "ลิงก์")],
     defaultTpl: "⚠️ โพสต์ {platform} ไม่สำเร็จ: {title}\nสาเหตุ: {reason}\nตั้งคิวโดย {by}\n🔗 {link}",
     sample: { title: "รีวิวกระเป๋ารุ่นใหม่", platform: "Instagram", reason: "การเชื่อมต่อเพจหมดอายุ — เชื่อมต่อใหม่ที่หน้าบัญชีแพลตฟอร์ม", by: "Mint" },
+  },
+  {
+    key: "flow_rule", no: 12, label: "กฎเส้นทางงาน (แจ้ง Discord)", where: "แดชบอร์ดผลิต · เส้นทางงาน › กฎ", kind: "text", live: true,
+    vars: [V("rule", "ชื่อกฎ"), V("title", "เหตุการณ์"), V("body", "รายละเอียด"), V("link", "ลิงก์")],
+    defaultTpl: "🔔 {title}\n{body}\nกฎ: {rule}\n🔗 {link}",
+    sample: { rule: "ใบสั่งผลิตเกินกำหนด", title: "ใบสั่งผลิตเกินกำหนด 3 ใบ", body: "· MO2569-12-031 เกิน 4 วัน\n· MO2569-12-044 เกิน 2 วัน" },
   },
 ];
 

@@ -14,7 +14,7 @@ import { apiFetch } from "@/lib/api";
 import { UserPicker, type UserPickerValue } from "@/components/pickers/master";
 import { AUTO_TRIGGERS, AUTO_ACTIONS, AUTO_STATUSES, AUTO_STATUS_META, autoTrigger, autoAction, type AutoStatus } from "@/lib/flow-automation";
 import { LINE_SLOTS } from "@/lib/line-registry";
-import { isLiveTrigger, LIVE_ACTIONS, ruleProblems, COND_FIELDS, COND_OPS, TRIGGER_FIELDS, FLOW_RULE_TEMPLATES, FLOW_DOC_TYPES, docTypesFor, isTimeTrigger, TIME_DOCS, WEEKDAYS, timeDocFor, type TimeDoc, type FlowRule, type FlowStepsScene, type FlowCond, type CondField, type CondOp } from "@/lib/flow-steps";
+import { isLiveTrigger, LIVE_ACTIONS, ruleProblems, COND_FIELDS, COND_OPS, TRIGGER_FIELDS, FLOW_RULE_TEMPLATES, FLOW_DOC_TYPES, docTypesFor, FLOW_STATUS_MOVES, movesFor, type FlowMoveKey, isTimeTrigger, TIME_DOCS, WEEKDAYS, timeDocFor, type TimeDoc, type FlowRule, type FlowStepsScene, type FlowCond, type CondField, type CondOp } from "@/lib/flow-steps";
 import type { FlowStepsApi } from "./use-flow-steps";
 import type { FlowBasket } from "../request";
 
@@ -23,7 +23,7 @@ const blank = (step: string, title: string): FlowRule => ({ id: newId(), step, t
 const fmtDate = (d: string) => new Date(d).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
 type DryResult = { message: { title: string; body: string }; lines: { channel: string; to: string; ready: boolean; note?: string }[]; problems: string[]; pass?: boolean };
-type Run = { id: string; at: string; event: string; sent: Record<string, unknown>; created: { kind: string; id: string; no: string }[]; undone: boolean };
+type Run = { id: string; at: string; event: string; sent: Record<string, unknown>; created: { kind: string; id: string; no: string; from?: string | null; to?: string }[]; undone: boolean };
 
 export function FlowStepRules({ step, stepLabel, api, basket }: { step: string; stepLabel: string; api: FlowStepsApi; basket?: FlowBasket }) {
   const t = useT();
@@ -145,7 +145,7 @@ export function FlowStepRules({ step, stepLabel, api, basket }: { step: string; 
 
 function DryBox({ r, onClose }: { r: DryResult; onClose: () => void }) {
   const t = useT();
-  const ch: Record<string, string> = { notify_app: t("กระดิ่ง ERP", "ERP bell"), notify_line: "LINE", send_email: t("อีเมล", "Email"), create_task: t("สร้างงาน", "Create task"), create_doc: t("สร้างเอกสาร (รอยืนยัน)", "Create document (to confirm)") };
+  const ch: Record<string, string> = { notify_app: t("กระดิ่ง ERP", "ERP bell"), notify_line: "LINE", send_email: t("อีเมล", "Email"), create_task: t("สร้างงาน", "Create task"), create_doc: t("สร้างเอกสาร (รอยืนยัน)", "Create document (to confirm)"), notify_discord: "Discord", set_status: t("เปลี่ยนสถานะ (รอยืนยัน)", "Change status (to confirm)"), assign: t("มอบหมาย", "Reassign") };
   return (
     <div className="mt-2 rounded-lg border border-sky-200 bg-sky-50/50 p-2.5 text-[12px]">
       <div className="flex items-center gap-2">
@@ -258,6 +258,38 @@ function RuleEditor({ initial, onCancel, onSave, saving, onTry, dry, busy }: {
           </div>
         );
       })()}
+      {acts.has("set_status") && (() => {
+        const moves = movesFor(r.auto.when?.key);
+        return (
+          <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-2.5 space-y-2">
+            <div className="text-[12px] font-medium text-slate-700 flex items-center gap-1"><Icon value="i:arrows-exchange" size={14} />{t("ตั้งค่า “เปลี่ยนสถานะ (รอยืนยัน)”", "Change status settings")}</div>
+            {moves.length === 0 ? (
+              <div className="text-[12px] text-amber-800">{t("เลือก “เมื่อ” เป็น ออกใบวางบิล (→ วางบิล) หรือ ช่างส่งงาน (→ ปิดงานใบสั่งผลิต) ก่อน", "Pick a trigger first: billing note issued (→ issue) or work submitted (→ close production order)")}</div>
+            ) : (
+              <select className={inp} value={r.move?.key && moves.includes(r.move.key) ? r.move.key : ""} onChange={(e) => setR({ ...r, move: e.target.value ? { key: e.target.value as FlowMoveKey } : undefined })}>
+                <option value="">{t("— เลือก —", "— pick —")}</option>
+                {moves.map((k) => <option key={k} value={k}>{t(FLOW_STATUS_MOVES[k].th, FLOW_STATUS_MOVES[k].en)}</option>)}
+              </select>
+            )}
+            <div className="text-[11.5px] text-slate-500">{t("ระบบไม่เปลี่ยนเอง — ขึ้นการ์ดในแท็บ “รอยืนยัน” · กด “ยืนยัน” = เปลี่ยนผ่านประตูสถานะเดิม ด้วยสิทธิ์ของคนกด และลงประวัติ", "Nothing changes automatically — a card appears in “To confirm” · “Confirm” uses the document's own status gate with the clicker's permissions")}</div>
+          </div>
+        );
+      })()}
+      {acts.has("assign") && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-2.5 space-y-2">
+          <div className="text-[12px] font-medium text-slate-700 flex items-center gap-1"><Icon value="i:user-check" size={14} />{t("ตั้งค่า “มอบหมาย”", "Reassign settings")}</div>
+          {r.assign?.user ? (
+            <span className="inline-flex items-center gap-1 h-9 pl-2.5 pr-1 rounded-lg bg-white border border-slate-200 text-[12.5px]">{r.assign.user.name}
+              <button type="button" aria-label={t("เอาออก", "Remove")} onClick={() => setR({ ...r, assign: undefined })} className="h-6 w-6 inline-flex items-center justify-center rounded hover:bg-slate-100"><Icon value="i:x" size={11} /></button></span>
+          ) : <UserPicker value={null} placeholder={t("เลือกคนที่จะรับงานแทน…", "Pick the new owner…")} onChange={(u: UserPickerValue | null) => { if (u?.id) setR({ ...r, assign: { user: { id: u.id, name: u.name } } }); }} />}
+          <div className="text-[11.5px] text-slate-500">{t("ใช้กับกฎตามเวลาที่เช็ก “งาน (Task)” — เช่น งานเกินกำหนด 3 วัน → โอนให้หัวหน้า · เปลี่ยนผู้รับผิดชอบจริงทันที ย้อนกลับได้ที่ “ดูประวัติ”", "For time rules checking Tasks — e.g. tasks 3 days late → hand to a lead · changes the owner right away, undo from “History”")}</div>
+        </div>
+      )}
+      {acts.has("notify_discord") && (
+        <div className="rounded-lg border border-slate-200 p-2.5 text-[12px] text-slate-600 flex items-start gap-1.5"><Icon value="i:messages" size={14} />
+          <span>{t("ส่งเข้าห้อง Discord ตามที่ตั้งไว้ที่ ตั้งค่า Discord › เหตุการณ์ “กฎเส้นทางงาน” (ต้องเปิดและเลือกห้องก่อน) · เคารพช่วงเวลาเงียบ", "Goes to the room set in Discord settings › event “Work-flow rules” (turn it on and pick a room first) · respects quiet hours")} <a href="/admin/discord" target="_blank" rel="noopener" className="text-amber-700 underline">{t("ไปตั้งค่า", "Open settings")}</a></span>
+        </div>
+      )}
       {(acts.has("notify_app") || acts.has("send_email")) && (
         <div>
           <span className={lbl}>{t("คนรับ (กระดิ่ง ERP + อีเมลของคนนั้น)", "Recipients (ERP bell + their email)")}</span>
@@ -344,7 +376,7 @@ function RunHistory({ ruleId, canEdit }: { ruleId: string; canEdit: boolean }) {
     const r = await apiFetch("/api/flow-map/steps/runs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ audit_id: run.id }) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || j?.error) { toast.error(j?.error || t("ย้อนกลับไม่สำเร็จ", "Undo failed")); return; }
-    toast.success(t(`ย้อนกลับแล้ว · ปิดงาน ${j.closed} งาน`, `Undone · closed ${j.closed} task(s)`));
+    toast.success(t(`ย้อนกลับแล้ว ${j.closed} รายการ (ปิดงาน/ทิ้งการ์ด/คืนผู้รับผิดชอบเดิม)`, `Undone ${j.closed} item(s) (tasks closed / cards dismissed / owners restored)`));
     void load();
   };
   if (err) return <div className="mt-2 text-[12px] text-amber-700">{t("โหลดประวัติไม่สำเร็จ", "Couldn't load history")}</div>;
@@ -360,7 +392,7 @@ function RunHistory({ ruleId, canEdit }: { ruleId: string; canEdit: boolean }) {
             : canEdit && run.created.length > 0 && <button type="button" onClick={() => void undo(run)} className="h-7 px-2 rounded-md border border-slate-200 hover:bg-slate-50">{t("ย้อนกลับ", "Undo")}</button>}
         </div>
       ))}
-      <div className="px-2.5 py-1.5 text-[11px] text-slate-400">{t("ย้อนกลับ = ปิดงานที่กฎสร้าง (กู้คืนได้ในหน้างาน) · การแจ้งที่ส่งไปแล้วดึงกลับไม่ได้", "Undo closes tasks the rule created (restorable) · sent notifications can't be recalled")}</div>
+      <div className="px-2.5 py-1.5 text-[11px] text-slate-400">{t("ย้อนกลับ = ปิดงานที่กฎสร้าง (กู้คืนได้ในหน้างาน) · ทิ้งการ์ดที่ยังไม่กด · คืนผู้รับผิดชอบเดิม · การแจ้งที่ส่งไปแล้วดึงกลับไม่ได้", "Undo closes tasks the rule created (restorable) · dismisses open cards · restores previous owners · sent notifications can't be recalled")}</div>
     </div>
   );
 }
@@ -379,7 +411,7 @@ function AskClaude({ step, stepLabel, basket }: { step: string; stepLabel: strin
   };
   return (
     <div className="rounded-xl border border-dashed border-slate-300 p-3">
-      <div className="text-[12.5px] font-medium text-slate-700 flex items-center gap-1.5"><Icon value="i:message" size={14} />{t("อยากให้ทำอย่างอื่นที่ไม่มีในรายการ", "Want something not on the list?")}</div>
+      <div className="text-[12.5px] font-medium text-slate-700 flex items-center gap-1.5"><Icon value="i:messages" size={14} />{t("อยากให้ทำอย่างอื่นที่ไม่มีในรายการ", "Want something not on the list?")}</div>
       <textarea value={text} onChange={(e) => { setText(e.target.value); setErr(false); }} rows={2} maxLength={500}
         placeholder={t("เช่น ถ้าลูกค้าตอบรับ ให้จองผ้าในคลังตามสูตร BOM ไว้ก่อน", "e.g. when the customer accepts, reserve fabric per BOM")}
         className="mt-1.5 w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-[12.5px]" />

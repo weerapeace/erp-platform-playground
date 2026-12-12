@@ -12,7 +12,7 @@ import { Icon } from "@/components/icon";
 import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
 import { tr } from "@/lib/lang";
-import { FLOW_DOC_TYPES, type FlowCard, type FlowCardState } from "@/lib/flow-steps";
+import { FLOW_DOC_TYPES, FLOW_STATUS_MOVES, moveRequests, type FlowCard, type FlowCardState } from "@/lib/flow-steps";
 
 const when = (iso?: string) => (iso ? new Date(iso).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
 
@@ -51,16 +51,36 @@ export function FlowInbox({ onCount }: { onCount?: (n: number) => void }) {
     finally { setBusy(null); }
   };
 
+  // การ์ดเปลี่ยนสถานะ: เรียกประตูสถานะเดิมของเอกสารด้วยสิทธิ์ของคนกด → สำเร็จแล้วปิดการ์ด
+  const confirmMove = async (c: FlowCard) => {
+    if (!c.move) return;
+    setBusy(c.id);
+    const errs: string[] = [];
+    let ok = 0;
+    for (const q of moveRequests(c.move, c.source)) {
+      try {
+        const j = await apiFetch(q.url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(q.body) }).then((r) => r.json());
+        if (j?.error) errs.push(String(j.error));
+        else if (Array.isArray(j?.skipped) && j.skipped.length) errs.push(j.skipped.map((s: { reason?: string; error?: string }) => s.reason ?? s.error ?? "").filter(Boolean).join(" · ") || t("ข้ามบางใบ", "Some skipped"));
+        else ok++;
+      } catch { errs.push(t("เชื่อมต่อไม่สำเร็จ", "Network error")); }
+    }
+    setBusy(null);
+    if (errs.length && !ok) { toast.error(errs[0]); return; }
+    if (errs.length) toast.error(t(`สำเร็จบางส่วน: ${errs[0]}`, `Partly done: ${errs[0]}`));
+    await setState(c, "done", false);
+  };
+
   const typeChip = (c: FlowCard) => (
-    <span className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800">{t(FLOW_DOC_TYPES[c.type].th, FLOW_DOC_TYPES[c.type].en)}</span>
+    <span className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800">{c.move ? t("เปลี่ยนสถานะ", "Status") : t(FLOW_DOC_TYPES[c.type].th, FLOW_DOC_TYPES[c.type].en)}</span>
   );
 
   if (open == null) return <div className="space-y-2">{[0, 1].map((i) => <div key={i} className="h-20 rounded-xl bg-amber-50/60 animate-pulse" />)}</div>;
   return (
     <div className="space-y-2 text-[13px]">
       <div className="rounded-lg bg-amber-50/60 px-3 py-2 text-[12px] text-amber-900 leading-relaxed">
-        {t("การ์ดจากกฎ “สร้างเอกสาร (รอยืนยัน)” — ระบบไม่สร้างเอกสารเอง · กด “สร้างจริง” เปิดหน้าสร้างที่กรอกค่าไว้แล้ว ตรวจแล้วบันทึกเอง จากนั้นกด “เสร็จแล้ว”",
-          "Cards from “Create document (to confirm)” rules — nothing is created automatically · “Create” opens the pre-filled form; check, save, then press “Done”")}
+        {t("การ์ดจากกฎ “สร้างเอกสาร” และ “เปลี่ยนสถานะ” — ระบบไม่ทำเอง · สร้างจริง = เปิดหน้าสร้างที่กรอกค่าไว้ ตรวจแล้วบันทึกเอง แล้วกด “เสร็จแล้ว” · ยืนยัน = เปลี่ยนสถานะด้วยสิทธิ์ของคุณ",
+          "Cards from “Create document” and “Change status” rules — nothing happens on its own · Create opens the pre-filled form (save, then “Done”) · Confirm changes the status with your permissions")}
       </div>
       {err && <div className="text-[12px] text-amber-700">{t("โหลดรายการไม่สำเร็จ", "Couldn't load")} · <button type="button" className="underline" onClick={() => void load()}>{t("ลองใหม่", "Retry")}</button></div>}
       {open.length === 0 && !err && (
@@ -71,17 +91,23 @@ export function FlowInbox({ onCount }: { onCount?: (n: number) => void }) {
       )}
       {open.map((c) => (
         <div key={c.id} className="rounded-xl border border-amber-100 bg-white px-3 py-2.5">
-          <div className="flex flex-wrap items-center gap-1.5">{typeChip(c)}<span className="font-medium text-slate-800">{t(`จาก ${c.source.no}`, `from ${c.source.no}`)}</span></div>
+          <div className="flex flex-wrap items-center gap-1.5">{typeChip(c)}<span className="font-medium text-slate-800">{c.move ? t(FLOW_STATUS_MOVES[c.move].th, FLOW_STATUS_MOVES[c.move].en) + " · " + c.source.no : t(`จาก ${c.source.no}`, `from ${c.source.no}`)}</span></div>
           <div className="mt-0.5 text-[12px] text-slate-500">{c.title} · {when(c.created_at)}{c.assignee ? ` · ${t("รอ", "for")} ${c.assignee.name}` : ""}</div>
           <div className="mt-2 flex flex-wrap gap-1.5">
+            {c.move ? (<>
+              <button type="button" disabled={busy === c.id} onClick={() => void confirmMove(c)}
+                className="h-8 px-3 inline-flex items-center gap-1 rounded-lg bg-amber-500 text-white text-[12.5px] hover:bg-amber-600 disabled:opacity-50"><Icon value="i:check" size={13} />{t("ยืนยัน", "Confirm")}</button>
+              <a href={c.link} target="_blank" rel="noopener" className="h-8 px-3 inline-flex items-center rounded-lg border border-slate-200 text-slate-600 text-[12.5px] hover:bg-slate-50">{t("เปิดดู", "Open")} ↗</a>
+            </>) : (<>
             <a href={c.link} target="_blank" rel="noopener" onClick={() => setOpened((s) => new Set(s).add(c.id))}
               className="h-8 px-3 inline-flex items-center gap-1 rounded-lg bg-amber-500 text-white text-[12.5px] hover:bg-amber-600"><Icon value="i:file-plus" size={13} />{t("สร้างจริง", "Create")} ↗</a>
             {opened.has(c.id) && (
               <button type="button" disabled={busy === c.id} onClick={() => void setState(c, "done", true)}
                 className="h-8 px-3 inline-flex items-center gap-1 rounded-lg border border-emerald-300 text-emerald-700 text-[12.5px] hover:bg-emerald-50 disabled:opacity-50"><Icon value="i:check" size={13} />{t("เสร็จแล้ว", "Done")}</button>
             )}
+            </>)}
             <button type="button" disabled={busy === c.id} onClick={() => void setState(c, "dismissed", true)}
-              className="h-8 px-3 rounded-lg border border-slate-200 text-slate-600 text-[12.5px] hover:bg-slate-50 disabled:opacity-50">{t("ไม่สร้าง", "Dismiss")}</button>
+              className="h-8 px-3 rounded-lg border border-slate-200 text-slate-600 text-[12.5px] hover:bg-slate-50 disabled:opacity-50">{c.move ? t("ไม่ทำ", "Dismiss") : t("ไม่สร้าง", "Dismiss")}</button>
           </div>
         </div>
       ))}

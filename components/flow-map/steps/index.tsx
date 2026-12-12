@@ -80,7 +80,7 @@ export function FlowStepsPopup({ onClose, inboxCount, onInboxCount }: { onClose:
       <ERPModal open onClose={onClose} title={t("เส้นทางงาน", "Work flow")} description={t("กดกล่องเพื่อดูโน้ตและแจ้งเตือนของขั้นนั้น", "Tap a step for its notes and alerts")} size="xl" storageKey="flow-steps-popup">
         <div className="flex items-center gap-2 border-b border-amber-100 mb-3">
           <ScrollTabs activeKey={tab} className="flex-1 min-w-0">
-            {([["steps", t("ขั้นงาน", "Steps")], ["alerts", t(`แจ้งเตือนทั้งหมด (${allAlerts.length})`, `All alerts (${allAlerts.length})`)], ["inbox", inboxCount ? t(`รอสร้าง (${inboxCount})`, `To create (${inboxCount})`) : t("รอสร้าง", "To create")]] as const).map(([k, label]) => (
+            {([["steps", t("ขั้นงาน", "Steps")], ["alerts", t(`แจ้งเตือนทั้งหมด (${allAlerts.length})`, `All alerts (${allAlerts.length})`)], ["inbox", inboxCount ? t(`รอยืนยัน (${inboxCount})`, `To confirm (${inboxCount})`) : t("รอยืนยัน", "To confirm")]] as const).map(([k, label]) => (
               <button key={k} type="button" data-tab-key={k} onClick={() => setTab(k)}
                 className={`h-10 px-3 text-[13px] whitespace-nowrap border-b-2 ${tab === k ? "border-amber-500 text-amber-800 font-medium" : "border-transparent text-slate-500 hover:text-slate-800"}`}>{label}</button>
             ))}
@@ -218,7 +218,7 @@ function StepPanel({ id, api, notesApi, basket, health, onPreview, count }: {
   );
 }
 
-const CH = (t: (a: string, b: string) => string): Record<string, string> => ({ notify_app: t("กระดิ่ง", "Bell"), notify_line: "LINE", send_email: t("อีเมล", "Email"), create_task: t("สร้างงาน", "Task") });
+const CH = (t: (a: string, b: string) => string): Record<string, string> => ({ notify_app: t("กระดิ่ง", "Bell"), notify_line: "LINE", send_email: t("อีเมล", "Email"), create_task: t("สร้างงาน", "Task"), create_doc: t("สร้างเอกสาร", "Document"), notify_discord: "Discord", set_status: t("เปลี่ยนสถานะ", "Status"), assign: t("มอบหมาย", "Reassign") });
 function ruleLine(r: FlowRule, t: (a: string, b: string) => string): string {
   const w = autoTrigger(r.auto.when?.key);
   const who = [...r.to.users.map((u) => u.name), ...(r.to.line ? [(LINE_SLOTS as Record<string, { label: string }>)[r.to.line]?.label ?? r.to.line] : []), ...r.to.emails].join(", ") || "—";

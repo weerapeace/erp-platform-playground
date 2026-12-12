@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { FLOW_EDGES, FLOW_NODES } from "@/lib/flow-map";
 import { AUTO_TRIGGERS, AUTO_ACTIONS } from "@/lib/flow-automation";
-import {
+import { movesFor, moveRequests,
   FLOW_STEP_IDS, FLOW_STEP_JOURNEY, FLOW_STEP_SHORT, LIVE_TRIGGERS, LIVE_ACTIONS,
   cleanFlowSteps, flowStepPlays, liveSteps, ruleProblems, flowStepsDiff, emptyFlowSteps, condsPass, fillTaskTitle, FLOW_RULE_TEMPLATES,
   FLOW_DOC_TYPES, docTypesFor, docCreateLink, cleanInbox, type FlowRule, type FlowCard,
@@ -100,7 +100,7 @@ describe("เส้นทางงาน — อยู่ในแดชบอ�
 });
 
 describe("รอบ 2 · สร้างเอกสาร (รอยืนยัน)", () => {
-  const base = { auto: { when: { key: "quote_accepted" }, acts: [{ key: "create_doc" }], status: "on" as const }, to: { users: [], emails: [] } };
+  const base = { auto: { when: { key: "quote_accepted" }, acts: [{ key: "create_doc" }], status: "live" as const }, to: { users: [], emails: [] } };
   it("ประเภทเอกสารผูกกับเหตุการณ์ที่มีใบต้นทาง", () => {
     expect(docTypesFor("quote_accepted")).toEqual(["so"]);
     expect(docTypesFor("so_created")).toEqual(["mo"]);
@@ -195,5 +195,31 @@ describe("รอบ 3 · เหตุการณ์ทุกกล่อง + �
       expect(tp.make().time?.doc, id).toBeTruthy();
       expect(TIME_DOCS[tp.make().time!.doc]).toBeTruthy();
     }
+  });
+});
+
+describe("round 4 · status move / assign / discord", () => {
+  it("moves fit only their trigger", () => {
+    expect(movesFor("bn_created")).toEqual(["bn_issue"]);
+    expect(movesFor("wo_submitted")).toEqual(["mo_close"]);
+    expect(movesFor("so_created")).toEqual([]);
+  });
+  it("moveRequests uses the existing status gates", () => {
+    expect(moveRequests("bn_issue", { kind: "bn", id: "a", no: "BN1", ids: ["a", "b"] }).map((q) => q.url)).toEqual(["/api/billing-notes/a/transition", "/api/billing-notes/b/transition"]);
+    expect(moveRequests("mo_close", { kind: "mo", id: "m1", no: "MO1" })).toEqual([{ url: "/api/mo/bulk-status", body: { ids: ["m1"], action: "close" } }]);
+  });
+  it("cleanFlowSteps keeps move/assign, drops junk", () => {
+    const base = { id: "r_m1", step: "bn", title: "x", auto: { status: "live", when: { key: "bn_created" }, acts: [{ key: "set_status" }] }, to: { users: [], emails: [] } };
+    const s = cleanFlowSteps({ rules: [{ ...base, move: { key: "bn_issue" }, assign: { user: { id: "u1", name: "B" } } }, { ...base, id: "r_m2", move: { key: "nope" } }] });
+    expect(s.rules[0].move).toEqual({ key: "bn_issue" });
+    expect(s.rules[0].assign?.user.id).toBe("u1");
+    expect(s.rules[1].move).toBeUndefined();
+  });
+  it("ruleProblems flags bad move / assign", () => {
+    const to = { users: [], emails: [] };
+    expect(ruleProblems({ auto: { status: "live", when: { key: "so_created" }, acts: [{ key: "set_status" }] }, to, move: { key: "bn_issue" } }).length).toBeGreaterThan(0);
+    expect(ruleProblems({ auto: { status: "live", when: { key: "bn_created" }, acts: [{ key: "set_status" }] }, to, move: { key: "bn_issue" } })).toEqual([]);
+    expect(ruleProblems({ auto: { status: "live", when: { key: "mo_done" }, acts: [{ key: "assign" }] }, to, assign: { user: { id: "u", name: "u" } } }).length).toBeGreaterThan(0);
+    expect(ruleProblems({ auto: { status: "live", when: { key: "doc_overdue" }, acts: [{ key: "assign" }] }, to, assign: { user: { id: "u", name: "u" } }, time: { doc: "task", days: 3 } })).toEqual([]);
   });
 });

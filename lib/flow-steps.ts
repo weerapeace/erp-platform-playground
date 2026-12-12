@@ -107,7 +107,7 @@ export function dueForRepeat(lastSent: string | undefined, repeatDays: number | 
 export type FlowTimerState = { kind: "flow_timer"; v: 1; rules: Record<string, { last?: string; docs?: Record<string, string> }> };
 export const TIMER_ENTITY_ID = "steps_timer";
 /** การกระทำที่ทำได้จริงรอบนี้ (แจ้งเท่านั้น) — สร้าง/เปลี่ยนเอกสาร = "รอบถัดไป" */
-export const LIVE_ACTIONS = new Set(["notify_app", "notify_line", "send_email", "create_task", "create_doc"]);
+export const LIVE_ACTIONS = new Set(["notify_app", "notify_line", "send_email", "create_task", "create_doc", "notify_discord", "set_status", "assign"]);
 
 // ── ช่อง "ถ้า" ที่ระบบเช็กจริง (รอบ 1 · 2026-12-11) — ค่าจากเหตุการณ์ (ev.data) ──
 export type CondField = "count" | "amount" | "supplier" | "customer" | "doc_no";
@@ -132,7 +132,7 @@ export const TRIGGER_FIELDS: Record<string, CondField[]> = {
   pr_approved: ["count", "doc_no"],
   prep_ready: ["doc_no"],
   wo_issued: ["count", "doc_no"],
-  wo_submitted: ["count", "doc_no"],
+  wo_submitted: ["count", "doc_no"],   // source = ใบสั่งผลิต เมื่อใบจ่ายงานส่งครบ (การ์ดปิดงาน)
   qc_failed: ["count", "doc_no"],
   invoice_created: ["amount", "customer", "doc_no"],
   bn_created: ["count", "amount", "customer", "doc_no"],
@@ -150,7 +150,7 @@ export const COND_OPS: Record<CondOp, { th: string; en: string; kinds: ("num" | 
 };
 export type FlowCond = { field: CondField; op: CondOp; value: string };
 /** เอกสารต้นทางของเหตุการณ์ (ใช้กับ "สร้างเอกสาร (รอยืนยัน)") */
-export type FlowSourceKind = "quote" | "so" | "mo" | "dn" | "pr" | "po" | "gr";
+export type FlowSourceKind = "quote" | "so" | "mo" | "dn" | "pr" | "po" | "gr" | "bn" | "task";
 export type FlowEventSource = { kind: FlowSourceKind; id: string; no: string; ids?: string[] };
 export type FlowEventData = Partial<{ count: number; amount: number; supplier: string; customer: string; doc_no: string; source: FlowEventSource }>;
 
@@ -172,11 +172,29 @@ export function docCreateLink(type: FlowDocType, src: FlowEventSource): string {
   return src.ids?.length ? `/billing-notes?new=1&so=${encodeURIComponent(src.ids.join(","))}` : "/billing-notes?new=1";
 }
 export type FlowDocSpec = { type: FlowDocType; assignee?: FlowPerson };
+
+// ── "เปลี่ยนสถานะ (รอยืนยัน)" (รอบ 4 · เจ้าของเลือก 2026-12-12) — ขึ้นการ์ด · คนกด "ยืนยัน" = เรียกประตูสถานะเดิมของเอกสารนั้นด้วยสิทธิ์ของคนกด ──
+export type FlowMoveKey = "bn_issue" | "mo_close";
+export const FLOW_STATUS_MOVES: Record<FlowMoveKey, { th: string; en: string; from: string; kind: FlowSourceKind; type: FlowDocType; href: string }> = {
+  bn_issue: { th: "ใบวางบิล: ร่าง → วางบิลแล้ว", en: "Billing note: draft → issued", from: "bn_created", kind: "bn", type: "bn", href: "/billing-notes" },
+  mo_close: { th: "ใบสั่งผลิต: ปิดงาน (ช่างส่งคืนครบ)", en: "Production order: close (all work returned)", from: "wo_submitted", kind: "mo", type: "mo", href: "/master/mo-backlog" },
+};
+export const movesFor = (trigger?: string): FlowMoveKey[] => (Object.keys(FLOW_STATUS_MOVES) as FlowMoveKey[]).filter((k) => FLOW_STATUS_MOVES[k].from === trigger);
+/** ประตูสถานะเดิม (หน้าจอเรียกด้วยสิทธิ์ของคนกด) — 1 คำขอต่อเอกสาร */
+export function moveRequests(move: FlowMoveKey, src: FlowEventSource): { url: string; body: Record<string, unknown> }[] {
+  const ids = src.ids?.length ? src.ids : [src.id];
+  if (move === "bn_issue") return ids.map((id) => ({ url: `/api/billing-notes/${encodeURIComponent(id)}/transition`, body: { action: "issue" } }));
+  return [{ url: "/api/mo/bulk-status", body: { ids, action: "close" } }];
+}
+export type FlowMoveSpec = { key: FlowMoveKey };
+/** "มอบหมาย" (แบบ ก): เปลี่ยนผู้รับผิดชอบของงาน (Task) จริง — ใช้กับกฎตามเวลาที่เช็ก "งาน" · ย้อนกลับได้จากประวัติกฎ */
+export type FlowAssignSpec = { user: FlowPerson };
 export type FlowCardState = "open" | "done" | "dismissed";
 export type FlowCard = {
   id: string; rule_id: string; rule: string; step: string; type: FlowDocType;
   source: FlowEventSource; title: string; link: string; assignee?: FlowPerson;
   created_at: string; state: FlowCardState; state_at?: string; state_by?: string;
+  move?: FlowMoveKey;   // การ์ดเปลี่ยนสถานะ (ไม่มี = การ์ดสร้างเอกสาร)
 };
 export type FlowInbox = { kind: "flow_inbox"; v: 1; cards: FlowCard[] };
 export const INBOX_ENTITY_ID = "steps_inbox";
@@ -186,7 +204,7 @@ export function cleanInbox(raw: unknown, now = Date.now()): FlowInbox {
   const o = (raw ?? {}) as Record<string, unknown>;
   const cards = (Array.isArray(o.cards) ? o.cards : []).filter((c): c is FlowCard => {
     const x = c as FlowCard;
-    return !!x && typeof x.id === "string" && typeof x.link === "string" && x.link.startsWith("/") && !!x.source?.no && x.type in FLOW_DOC_TYPES && ["open", "done", "dismissed"].includes(x.state);
+    return !!x && typeof x.id === "string" && typeof x.link === "string" && x.link.startsWith("/") && !!x.source?.no && x.type in FLOW_DOC_TYPES && ["open", "done", "dismissed"].includes(x.state) && (x.move == null || x.move in FLOW_STATUS_MOVES);
   }).filter((c) => c.state === "open" || now - Date.parse(c.state_at ?? c.created_at) < CARD_KEEP_DAYS * 86400_000);
   const open = cards.filter((c) => c.state === "open").slice(-300);
   return { kind: "flow_inbox", v: 1, cards: [...cards.filter((c) => c.state !== "open"), ...open] };
@@ -242,6 +260,8 @@ export type FlowRule = {
   join?: "and" | "or";
   task?: FlowTaskSpec;        // ตั้งค่าของ "สร้างงาน"
   doc?: FlowDocSpec;          // ตั้งค่าของ "สร้างเอกสาร (รอยืนยัน)"
+  move?: FlowMoveSpec;        // ตั้งค่าของ "เปลี่ยนสถานะ (รอยืนยัน)"
+  assign?: FlowAssignSpec;    // ตั้งค่าของ "มอบหมาย"
   time?: FlowTimeSpec;        // ตั้งค่าของกฎตามเวลา (ทุกวัน / เกินกำหนด / ใกล้ครบกำหนด)
   to: { users: FlowPerson[]; line?: string; emails: string[] };
   deleted_at?: string;        // ลบแบบเก็บไว้ก่อน (กู้คืนได้ 30 วัน)
@@ -287,6 +307,10 @@ export function cleanFlowSteps(raw: unknown, now = Date.now()): FlowStepsScene {
     const tTitle = tk ? str(tk.title, 200) : undefined, tWho = tk ? person(tk.assignee) : null;
     const dk = (r.doc ?? null) as Record<string, unknown> | null, dWho = dk ? person(dk.assignee) : null;
     const doc: FlowDocSpec | undefined = dk && typeof dk.type === "string" && dk.type in FLOW_DOC_TYPES ? { type: dk.type as FlowDocType, ...(dWho ? { assignee: dWho } : {}) } : undefined;
+    const mv = (r.move ?? null) as Record<string, unknown> | null;
+    const move: FlowMoveSpec | undefined = mv && typeof mv.key === "string" && mv.key in FLOW_STATUS_MOVES ? { key: mv.key as FlowMoveKey } : undefined;
+    const asWho = person(((r.assign ?? null) as Record<string, unknown> | null)?.user);
+    const assign: FlowAssignSpec | undefined = asWho ? { user: asWho } : undefined;
     const tm = (r.time ?? null) as Record<string, unknown> | null;
     const clampN = (v: unknown, lo: number, hi: number, d: number) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d; };
     const time: FlowTimeSpec | undefined = tm && typeof tm.doc === "string" && tm.doc in TIME_DOCS ? {
@@ -298,7 +322,7 @@ export function cleanFlowSteps(raw: unknown, now = Date.now()): FlowStepsScene {
     return {
       id, step, title: str(r.title, 120) ?? "กฎใหม่", ...(title_en ? { title_en } : {}),
       auto: cleanAuto(r.auto), to: { users, emails, ...(line ? { line } : {}) },
-      ...(conds.length ? { conds, join: r.join === "or" ? "or" as const : "and" as const } : {}), ...(task ? { task } : {}), ...(doc ? { doc } : {}), ...(time ? { time } : {}),
+      ...(conds.length ? { conds, join: r.join === "or" ? "or" as const : "and" as const } : {}), ...(task ? { task } : {}), ...(doc ? { doc } : {}), ...(time ? { time } : {}), ...(move ? { move } : {}), ...(assign ? { assign } : {}),
       ...(deleted_at ? { deleted_at } : {}), ...(updated_at ? { updated_at } : {}),
     };
   }).filter((r): r is FlowRule => !!r && fresh(r.deleted_at)).slice(0, FLOW_STEP_LIMITS.rules);
@@ -310,7 +334,7 @@ export const liveSteps = (scene: FlowStepsScene): Set<string> =>
   new Set(scene.rules.filter((r) => !r.deleted_at && r.auto.status === "live").map((r) => r.step));
 
 /** กฎใช้งานจริงได้ไหม — คืนเหตุผลที่ยังไม่ทำงาน (ภาษาคน) · [] = พร้อม */
-export function ruleProblems(r: Pick<FlowRule, "auto" | "to"> & Partial<Pick<FlowRule, "task" | "doc" | "time">>, t: (th: string, en: string) => string = (th) => th): string[] {
+export function ruleProblems(r: Pick<FlowRule, "auto" | "to"> & Partial<Pick<FlowRule, "task" | "doc" | "time" | "move" | "assign">>, t: (th: string, en: string) => string = (th) => th): string[] {
   const out: string[] = [];
   if (!r.auto.when?.key) out.push(t("ยังไม่ได้เลือก “เมื่อ”", "No trigger picked"));
   else if (!isLiveTrigger(r.auto.when.key)) out.push(t("เหตุการณ์นี้ยังไม่ต่อเข้าระบบ (รอบถัดไป)", "This trigger is not connected yet (next round)"));
@@ -318,6 +342,14 @@ export function ruleProblems(r: Pick<FlowRule, "auto" | "to"> & Partial<Pick<Flo
   if (!live.length) out.push(t("ยังไม่มีการกระทำที่ทำงานได้", "No working action picked"));
   if (live.some((a) => a.key === "notify_app") && !r.to.users.length) out.push(t("แจ้งในระบบ: ยังไม่ได้เลือกคนรับ", "In-app: no recipients"));
   if (live.some((a) => a.key === "notify_line") && !r.to.line) out.push(t("แจ้ง LINE: ยังไม่ได้เลือกกลุ่ม", "LINE: no group picked"));
+  if (live.some((a) => a.key === "set_status")) {
+    if (!r.move?.key) out.push(t("เปลี่ยนสถานะ: ยังไม่ได้เลือก", "Change status: nothing picked"));
+    else if (!movesFor(r.auto.when?.key).includes(r.move.key)) out.push(t("เปลี่ยนสถานะนี้ใช้กับเหตุการณ์ที่เลือกไม่ได้", "This status change doesn't fit the trigger"));
+  }
+  if (live.some((a) => a.key === "assign")) {
+    if (!r.assign?.user) out.push(t("มอบหมาย: ยังไม่ได้เลือกคน", "Reassign: no person picked"));
+    if (!isTimeTrigger(r.auto.when?.key) || r.time?.doc !== "task") out.push(t("มอบหมายใช้ได้กับกฎตามเวลาที่เช็ก “งาน (Task)” เท่านั้น", "Reassign works only with time rules checking Tasks"));
+  }
   if (isTimeTrigger(r.auto.when?.key)) {
     if (!r.time?.doc) out.push(t("กฎตามเวลา: ยังไม่ได้เลือกเอกสารที่จะเช็ก", "Time rule: pick which documents to check"));
     if (live.some((a) => a.key === "create_doc")) out.push(t("กฎตามเวลาสร้างเอกสารไม่ได้ (ไม่มีใบต้นทาง)", "Time rules can't create documents (no source)"));

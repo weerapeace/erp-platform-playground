@@ -13,10 +13,11 @@ import { LINE_SLOTS } from "@/lib/line-registry";
 import { sendEmail, emailConfigured } from "@/lib/email";
 import { absoluteUrl } from "@/lib/app-url";
 import {
-  STEPS_ENTITY_TYPE, STEPS_ENTITY_ID, INBOX_ENTITY_ID, TIMER_ENTITY_ID, TIME_DOCS, isTimeTrigger, timeWindow, scheduleRunsOn, dueForRepeat, FLOW_DOC_TYPES, LIVE_ACTIONS, cleanFlowSteps, cleanInbox, docCreateLink, docTypesFor, ruleMessage, ruleProblems, condsPass, fillTaskTitle,
+  STEPS_ENTITY_TYPE, STEPS_ENTITY_ID, INBOX_ENTITY_ID, FLOW_STATUS_MOVES, movesFor, TIMER_ENTITY_ID, TIME_DOCS, isTimeTrigger, timeWindow, scheduleRunsOn, dueForRepeat, FLOW_DOC_TYPES, LIVE_ACTIONS, cleanFlowSteps, cleanInbox, docCreateLink, docTypesFor, ruleMessage, ruleProblems, condsPass, fillTaskTitle,
   type LiveTrigger, type FlowRule, type FlowStepsScene, type FlowEventData, type FlowCard, type FlowCardState, type FlowInbox, type FlowTimerState, type TimeDoc,
 } from "@/lib/flow-steps";
 import { nextTaskNo } from "@/lib/creative-tasks-server";
+import { enqueueDiscordEvent } from "@/lib/discord-events-server";
 
 type Admin = SupabaseClient;
 const appUrl = (p: string) => absoluteUrl(p) ?? p;
@@ -58,7 +59,7 @@ export async function saveFlowSteps(admin: Admin, scene: FlowStepsScene, baseRev
   return { ok: false, conflict: true, rev: cur.rev, scene: cur.scene };
 }
 
-export type DryLine = { channel: "notify_app" | "notify_line" | "send_email" | "create_task" | "create_doc"; to: string; ready: boolean; note?: string };
+export type DryLine = { channel: "notify_app" | "notify_line" | "send_email" | "create_task" | "create_doc" | "notify_discord" | "set_status" | "assign"; to: string; ready: boolean; note?: string };
 
 /** คนรับ/ช่องทางของกฎ (ใช้ทั้ง ลองกฎ และ ส่งจริง) */
 async function plan(admin: Admin, rule: FlowRule): Promise<{ lines: DryLine[]; lineTarget: { to: string; slot: string } | null; emails: string[]; userIds: string[] }> {
@@ -98,6 +99,15 @@ async function plan(admin: Admin, rule: FlowRule): Promise<{ lines: DryLine[]; l
     const d = rule.doc, ok = !!d && docTypesFor(rule.auto.when?.key).includes(d.type);
     lines.push({ channel: "create_doc", to: d ? `${FLOW_DOC_TYPES[d.type].th}${d.assignee ? " → " + d.assignee.name : ""}` : "—", ready: ok, note: ok ? "การ์ด “รอสร้าง” ในป๊อปเส้นทางงาน — ยังไม่สร้างเอกสารจริง" : "ประเภทเอกสารไม่ตรงกับเหตุการณ์" });
   }
+  if (acts.has("notify_discord")) lines.push({ channel: "notify_discord", to: "ห้องที่ตั้งใน ตั้งค่า Discord › กฎเส้นทางงาน", ready: true, note: "ต้องเปิดเหตุการณ์ “กฎเส้นทางงาน” และเลือกห้องที่ /admin/discord ก่อน ไม่งั้นไม่ส่ง" });
+  if (acts.has("set_status")) {
+    const m = rule.move, ok = !!m && movesFor(rule.auto.when?.key).includes(m.key);
+    lines.push({ channel: "set_status", to: m ? FLOW_STATUS_MOVES[m.key].th : "—", ready: ok, note: ok ? "การ์ด “รอยืนยัน” — เปลี่ยนจริงเมื่อคนกดยืนยัน (ใช้สิทธิ์ของคนกด)" : "ยังไม่ได้เลือก / ไม่ตรงกับเหตุการณ์" });
+  }
+  if (acts.has("assign")) {
+    const ok = !!rule.assign?.user && rule.time?.doc === "task";
+    lines.push({ channel: "assign", to: rule.assign?.user.name ?? "—", ready: ok, note: ok ? "เปลี่ยนผู้รับผิดชอบงานในรายการทันที · ย้อนกลับได้จากประวัติกฎ" : "ใช้ได้กับกฎตามเวลาที่เช็ก “งาน” เท่านั้น" });
+  }
   return { lines, lineTarget, emails, userIds };
 }
 
@@ -116,7 +126,7 @@ async function runRule(admin: Admin, rule: FlowRule, ev: FlowRuleEvent, trigger:
   const msg = ruleMessage(rule, ev);
   const link = ev.link ?? "/master/production-home";
   const sent: Record<string, number | boolean> = {};
-  const created: { kind: "task" | "card"; id: string; no: string }[] = [];
+  const created: FlowCreated[] = [];
   const acts = new Set(rule.auto.acts.map((a) => a.key));
   if (acts.has("create_task") && rule.task?.title) {
     try {
@@ -143,6 +153,34 @@ ${ev.body}`,
     const ok = await addInboxCard(admin, card).catch(() => false);
     if (ok) created.push({ kind: "card", id: card.id, no: card.title });
     sent.card = ok;
+  }
+  if (acts.has("set_status") && rule.move && src && movesFor(trigger).includes(rule.move.key) && src.kind === FLOW_STATUS_MOVES[rule.move.key].kind) {
+    const mv = FLOW_STATUS_MOVES[rule.move.key];
+    const card: FlowCard = {
+      id: crypto.randomUUID(), rule_id: rule.id, rule: rule.title, step: rule.step, type: mv.type, source: src, move: rule.move.key,
+      title: `${mv.th} · ${src.no}${src.ids && src.ids.length > 1 ? ` (+${src.ids.length - 1} ใบ)` : ""}`,
+      link: mv.href, created_at: new Date().toISOString(), state: "open",
+    };
+    const ok = await addInboxCard(admin, card).catch(() => false);
+    if (ok) created.push({ kind: "card", id: card.id, no: card.title });
+    sent.status_card = ok;
+  }
+  if (acts.has("assign") && rule.assign?.user && src?.kind === "task" && src.ids?.length) {
+    try {
+      const ids = src.ids.slice(0, 50), to = rule.assign.user.id;
+      const { data: before } = await admin.from("erp_creative_tasks").select("id, task_no, assignee_id").in("id", ids).eq("is_active", true);
+      const move = ((before ?? []) as { id: string; task_no: string | null; assignee_id: string | null }[]).filter((x) => x.assignee_id !== to);
+      if (move.length) {
+        const { data: done } = await admin.from("erp_creative_tasks").update({ assignee_id: to, updated_at: new Date().toISOString() }).in("id", move.map((x) => x.id)).select("id");
+        const ok = new Set(((done ?? []) as { id: string }[]).map((x) => x.id));
+        for (const x of move) if (ok.has(x.id)) created.push({ kind: "assign", id: x.id, no: x.task_no ?? "", from: x.assignee_id, to });
+      }
+      sent.assign = created.filter((c) => c.kind === "assign").length;
+    } catch { sent.assign = 0; }
+  }
+  if (acts.has("notify_discord")) {
+    const q = await enqueueDiscordEvent(admin, "flow_rule", { vars: { rule: rule.title, title: msg.title, body: msg.body, link: appUrl(link) }, link: appUrl(link), sendNow: true }).catch(() => null);
+    sent.discord = !!q;
   }
   if (acts.has("notify_app") && p.userIds.length) {
     const { error } = await admin.from("erp_notifications").insert(p.userIds.map((uid) => ({
@@ -203,7 +241,8 @@ export async function ruleRuns(admin: Admin): Promise<Record<string, { n: number
   return out;
 }
 
-export type FlowRuleRun = { id: string; at: string; event: string; sent: Record<string, unknown>; created: { kind: "task" | "card"; id: string; no: string }[]; undone: boolean };
+export type FlowCreated = { kind: "task" | "card" | "assign"; id: string; no: string; from?: string | null; to?: string };
+export type FlowRuleRun = { id: string; at: string; event: string; sent: Record<string, unknown>; created: FlowCreated[]; undone: boolean };
 /** ประวัติการทำงานของ 1 กฎ (ล่าสุด 20 ครั้ง · 90 วัน) */
 export async function ruleRunList(admin: Admin, ruleId: string): Promise<FlowRuleRun[]> {
   const since = new Date(Date.now() - 90 * 86400_000).toISOString();
@@ -224,6 +263,11 @@ export async function undoRuleRun(admin: Admin, auditId: string): Promise<{ ok: 
   let closed = 0;
   const cardIds = (Array.isArray(meta.created) ? meta.created as { kind: string; id: string }[] : []).filter((c) => c.kind === "card").map((c) => c.id);
   if (cardIds.length) closed += (await setCardsState(admin, cardIds, "dismissed", "ย้อนกลับกฎ", ["open"]).catch(() => 0));
+  // มอบหมาย: คืนผู้รับผิดชอบเดิม เฉพาะงานที่ยังเป็นคนที่กฎตั้งไว้ (มีคนเปลี่ยนต่อแล้ว = ไม่ทับ)
+  for (const c of (Array.isArray(meta.created) ? meta.created as FlowCreated[] : []).filter((x) => x.kind === "assign" && x.to)) {
+    const { data } = await admin.from("erp_creative_tasks").update({ assignee_id: c.from ?? null, updated_at: new Date().toISOString() }).eq("id", c.id).eq("assignee_id", c.to!).select("id");
+    closed += (data ?? []).length;
+  }
   if (ids.length) {
     const { data } = await admin.from("erp_creative_tasks").update({ is_active: false }).in("id", ids).select("id");
     closed += (data ?? []).length;
@@ -258,7 +302,7 @@ async function mutateInbox(admin: Admin, fn: (x: FlowInbox) => FlowInbox | null)
 }
 /** เพิ่มการ์ด (ใบต้นทาง+ประเภทเดียวกันที่ยังเปิดอยู่ = ไม่ซ้ำ) */
 export async function addInboxCard(admin: Admin, card: FlowCard): Promise<boolean> {
-  const r = await mutateInbox(admin, (x) => x.cards.some((c) => c.state === "open" && c.type === card.type && c.source.id === card.source.id) ? null : { ...x, cards: [...x.cards, card] });
+  const r = await mutateInbox(admin, (x) => x.cards.some((c) => c.state === "open" && c.type === card.type && c.source.id === card.source.id && (c.move ?? null) === (card.move ?? null)) ? null : { ...x, cards: [...x.cards, card] });
   return !!r;
 }
 /** เปลี่ยนสถานะการ์ด · from = เปลี่ยนเฉพาะการ์ดที่อยู่สถานะเหล่านี้ · คืนจำนวนที่เปลี่ยน */
@@ -339,7 +383,8 @@ export async function timeRuleEvent(admin: Admin, rule: FlowRule, today: string,
   const all = await listTimeDocs(admin, spec.doc, timeWindow(trig, spec, today));
   const rows = all.filter((r) => dueForRepeat(sentDocs?.[r.id], spec.repeat_days, today));
   const m = timeSummary(trig, spec.doc, spec.days, rows, today);
-  return { rows, ev: { title: m.title, body: m.body, link: TIME_DOCS[spec.doc].href, data: { count: rows.length, doc_no: rows[0]?.no ?? "" } } };
+  const source = spec.doc === "task" && rows.length ? { source: { kind: "task" as const, id: rows[0].id, no: rows[0].no, ids: rows.map((r) => r.id) } } : {};
+  return { rows, ev: { title: m.title, body: m.body, link: TIME_DOCS[spec.doc].href, data: { count: rows.length, doc_no: rows[0]?.no ?? "", ...source } } };
 }
 /** cron เรียกวันละครั้ง: ทุกกฎตามเวลาที่ "ใช้งานอยู่" → สรุป 1 ข้อความ/กฎ/วัน · ไม่มีรายการ = ไม่ส่ง · dry = ดูอย่างเดียว */
 export async function runTimeRules(admin: Admin, opts: { dry?: boolean; now?: number } = {}): Promise<TimeRuleResult[]> {

@@ -41,11 +41,13 @@ export const AUTO_TRIGGERS: AutoRef[] = [
 export const AUTO_ACTIONS: AutoRef[] = [
   { key: "notify_line",   group: "แจ้ง",   th: "แจ้ง LINE",              en: "Send LINE message",    icon: "i:brand-line" },
   { key: "notify_app",    group: "แจ้ง",   th: "แจ้งเตือนในระบบ",         en: "In-app notification",  icon: "i:bell" },
+  { key: "notify_discord", group: "แจ้ง",  th: "แจ้ง Discord",           en: "Send to Discord",      icon: "i:messages" },
   { key: "send_email",    group: "แจ้ง",   th: "ส่งอีเมล",               en: "Send email",           icon: "i:mail" },
   { key: "create_task",   group: "สร้าง",  th: "สร้างงาน (Task)",         en: "Create a task",        icon: "i:checklist" },
   { key: "create_pr",     group: "สร้าง",  th: "สร้างใบขอซื้อ",           en: "Create purchase request", icon: "i:file-text" },
   { key: "create_doc",    group: "สร้าง",  th: "สร้างเอกสาร (รอยืนยัน)",   en: "Create document (to confirm)", icon: "i:file-text" },
-  { key: "set_status",    group: "เปลี่ยน", th: "เปลี่ยนสถานะเอกสาร",      en: "Change document status", icon: "i:arrows-exchange" },
+  { key: "set_status",    group: "เปลี่ยน", th: "เปลี่ยนสถานะ (รอยืนยัน)",  en: "Change status (to confirm)", icon: "i:arrows-exchange" },
+  { key: "assign",        group: "เปลี่ยน", th: "มอบหมาย (โอนผู้รับผิดชอบงาน)", en: "Reassign (task owner)", icon: "i:user-check" },
   { key: "update_stock",  group: "เปลี่ยน", th: "ปรับสต็อก",              en: "Adjust stock",         icon: "i:box" },
   { key: "save_drive",    group: "เปลี่ยน", th: "เก็บไฟล์ลง Google Drive", en: "Save file to Drive",   icon: "i:upload" },
 ];
