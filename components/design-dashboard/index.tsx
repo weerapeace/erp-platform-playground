@@ -68,6 +68,7 @@ const IdeasView = dynamic(() => import("./ideas-view").then((m) => m.IdeasView),
 // แผงลอย "📄 ใบนำเสนอ A4" — mount ที่ระดับบอร์ด (ปิดป๊อปอัปใบงานแล้วแผงยังอยู่ ดูบอร์ดไปจัดใบไป)
 const DesignSheetPresentPanel = dynamic(() => import("@/components/design-sheet-present").then((m) => m.DesignSheetPresentPanel), { ssr: false });
 // ป๊อป "📋 สรุปงาน" (ของกลาง design-sheet-summary) — โหลดเฉพาะตอนเปิด
+const SummaryBrowser = dynamic(() => import("@/components/design-sheet-summary/browser").then((m) => m.SummaryBrowser), { ssr: false });
 const DesignSheetSummaryBuilder = dynamic(() => import("@/components/design-sheet-summary").then((m) => m.DesignSheetSummaryBuilder), { ssr: false });
 // ลงออเดอร์จากใบงาน (ของกลาง ป๊อปเดียวกับหน้าใบสั่งขาย) — โหลดเมื่อใช้
 const OrderBatchEntryModal = dynamic(() => import("@/components/order-batch-entry").then((m) => m.OrderBatchEntryModal), { ssr: false });
@@ -474,6 +475,7 @@ export function DesignDashboard() {
   const [summaryBuilder, setSummaryBuilder] = useState<{ id: string | null; sheetIds: string[] } | null>(null);
   const [summaryMenuOpen, setSummaryMenuOpen] = useState(false);
   const [summaryReload, setSummaryReload] = useState(0);
+  const [summaryBrowserOpen, setSummaryBrowserOpen] = useState(false);   // ▤ ดูสรุปทั้งหมด
   // ＋ เพิ่มงาน → เลือก "ใบงานเปล่า" (ฟอร์มเดิม) / "จาก Design Library" (เจ้าของขอ 2026-11-16) · ไม่มีสิทธิ์ใช้ Design Library = เปิดฟอร์มเดิมทันทีเหมือนก่อน
   const canLibrary = usePermission("design_library.view");
   const canFromLibrary = useCanSheetFromLibrary();
@@ -857,7 +859,7 @@ export function DesignDashboard() {
         ...(canEdit ? [
           ...(canTasks || canOrder ? [{ type: "divider", key: "d1" }] : []),
           { type: "submenu", key: "summary", icon: "file-text", label: t("สรุปงาน", "Summary"), width: 320, bare: true,
-            render: (close: () => void) => <SummaryListMenu reloadKey={summaryReload} onNew={() => { close(); startPick("summary"); }} onOpen={(id) => { close(); openSummary(id); }} /> },
+            render: (close: () => void) => <SummaryListMenu reloadKey={summaryReload} onNew={() => { close(); startPick("summary"); }} onOpen={(id) => { close(); openSummary(id); }} onViewAll={() => { close(); setSummaryBrowserOpen(true); }} /> },
         ] : []),
       ] as MenuItem[],
     },
@@ -1406,7 +1408,7 @@ export function DesignDashboard() {
 
       {/* 📋 ดรอปดาวน์สรุปงาน (สรุปใหม่ + สรุปที่บันทึกไว้) — มือถือยึดปุ่ม ⋯ · จอคอมอยู่ในเมนู "ทำงาน → สรุปงาน" */}
       <FloatingDropdown anchorRef={moreAnchorRef} open={summaryMenuOpen} onClose={() => setSummaryMenuOpen(false)} minWidth={300} maxWidth={380}>
-        <SummaryListMenu reloadKey={summaryReload} onNew={() => { setSummaryMenuOpen(false); startPick("summary"); }} onOpen={(id) => openSummary(id)} />
+        <SummaryListMenu reloadKey={summaryReload} onNew={() => { setSummaryMenuOpen(false); startPick("summary"); }} onOpen={(id) => openSummary(id)} onViewAll={() => { setSummaryMenuOpen(false); setSummaryBrowserOpen(true); }} />
       </FloatingDropdown>
       {/* ＋ เพิ่มงาน: เลือกทาง — จอคอม/แท็บเล็ต = ดรอปดาวน์ใต้ปุ่ม · มือถือ = แผ่นเลื่อนจากล่าง */}
       {(() => {
@@ -1427,6 +1429,10 @@ export function DesignDashboard() {
       {fromLibraryOpen && (
         <NewSheetFromLibraryModal open onClose={() => setFromLibraryOpen(false)} defaultBrandId={selectedBrandId}
           onCreated={(s) => { silentRefresh(); openDetail(s.id); }} />
+      )}
+      {summaryBrowserOpen && (
+        <SummaryBrowser open onClose={() => setSummaryBrowserOpen(false)} reloadKey={summaryReload}
+          onOpen={(id) => openSummary(id)} onNew={() => startPick("summary")} onChanged={() => setSummaryReload((k) => k + 1)} />
       )}
       {summaryBuilder && (
         <DesignSheetSummaryBuilder open summaryId={summaryBuilder.id} initialSheetIds={summaryBuilder.sheetIds}

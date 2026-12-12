@@ -33,6 +33,7 @@ import {
   type RawSheetQuoteRow, type SavedSummary, type SummaryAudience, type SummaryDoc, type SummaryItem, type SummaryQuoteEdit, type SummarySheetInfo,
 } from "@/lib/design-sheet-summary";
 import type { DesignSheetListItem } from "@/app/api/design-sheets/route";
+import { pickQuoteRows, toInfo } from "./load";
 import type { DesignSheetImage } from "@/app/api/design-sheets/[id]/images/route";
 
 const PREF_KEY = "ds_summary_columns";
@@ -285,13 +286,6 @@ function QuoteLinesEditor({ item, sheet, state, showPrice, onPickBatch, onEdit, 
   );
 }
 
-function toInfo(s: DesignSheetListItem, meta: StatusMeta): SummarySheetInfo {
-  return {
-    id: s.id, code: s.code, name: s.name, brand_name: s.brand_name, brand_color: s.brand_color,
-    status: s.status, status_label: meta.map[s.status]?.label ?? s.status, status_color: meta.colorHex[s.status] ?? "#94a3b8",
-    closed: meta.finished.has(s.status), deadline: s.deadline, updated_at: s.updated_at, note: s.note, detail_excerpt: s.detail_excerpt,
-  };
-}
 
 export function DesignSheetSummaryBuilder({ open, summaryId, initialSheetIds = [], onClose, onChanged, onPickOnBoard, boardPicking = false, boardAdd, onBoardPickCancel }: {
   open: boolean;
@@ -390,11 +384,7 @@ export function DesignSheetSummaryBuilder({ open, summaryId, initialSheetIds = [
           if (!res.ok) throw new Error(String(res.status));
           const j = await res.json();
           // เก็บเฉพาะช่องที่ใช้ (ไม่เก็บต้นทุน)
-          const rows = (Array.isArray(j.data) ? j.data : []).map((q: RawSheetQuoteRow) => ({
-            round: q.round, batch: q.batch ?? null, parent_code: q.parent_code ?? null, qty: q.qty ?? null,
-            offered_price: q.offered_price ?? null, status: q.status ?? null, quote_date: q.quote_date ?? null, colors: q.colors ?? null,
-          }));
-          setQuoteRows((m) => ({ ...m, [id]: rows }));
+          setQuoteRows((m) => ({ ...m, [id]: pickQuoteRows(j.data) }));
         } catch { setQuoteRows((m) => ({ ...m, [id]: "error" })); }
       }));
     }

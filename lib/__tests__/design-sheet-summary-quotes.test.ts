@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildQuoteBatches, normalizeSummaryDoc, renderSummaryBody, resolveQuoteLines, type RawSheetQuoteRow, type SummaryDoc, type SummarySheetInfo } from "@/lib/design-sheet-summary";
+import { buildQuoteBatches, normalizeSummaryDoc, renderSummaryBody, renderSummaryHtmlMulti, resolveQuoteLines, type RawSheetQuoteRow, type SummaryDoc, type SummarySheetInfo } from "@/lib/design-sheet-summary";
 
 const ID = "9e4836c9-b718-46f3-84bf-07be383802f7";
 const rows: RawSheetQuoteRow[] = [
@@ -69,5 +69,14 @@ describe("design-sheet-summary · รายการที่เสนอ", () =
     expect(html).toContain("overflow:hidden");
     expect(html).toContain("min-width:110px");
     expect(html).toContain("object-fit:cover");
+  });
+
+  it("พิมพ์หลายสรุป = ไฟล์เดียว ขึ้นหน้าใหม่ต่ออัน (อันสุดท้ายไม่ขึ้นหน้าเปล่า)", () => {
+    const sheets = new Map([[ID, info(false)]]);
+    const a = { ...doc("internal", ["name"]), title: "สรุป A" }, b = { ...doc("customer", ["name"]), title: "สรุป B" };
+    const html = renderSummaryHtmlMulti([{ doc: a, sheets }, { doc: b, sheets }], "2 ชุด");
+    expect(html).toContain("<title>2 ชุด</title>");
+    expect(html).toContain("สรุป A"); expect(html).toContain("สรุป B");
+    expect(html.match(/page-break-after:always/g)).toHaveLength(1);
   });
 });

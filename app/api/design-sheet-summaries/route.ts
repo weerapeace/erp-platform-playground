@@ -1,6 +1,7 @@
 /**
  * 📋 สรุปงาน (ใบงานออกแบบ) — รายการ + สร้างใหม่
- * GET  /api/design-sheet-summaries  → { data: SummaryListItem[] (ล่าสุด 100), error }   สิทธิ์ products.view
+ * GET  /api/design-sheet-summaries  → { data: SummaryListItem[] (ล่าสุด 500), error }   สิทธิ์ products.view
+ *      ?trash=1 → สรุปที่ลบแล้ว (ถังขยะ · กู้คืนได้ที่ POST /:id {action:"restore"})
  * POST /api/design-sheet-summaries  body: SummaryDoc → { data: SavedSummary }          สิทธิ์ products.edit · audit "create"
  * ตาราง design_sheet_summaries (เปิด RLS ไม่มี policy → ผ่าน supabaseAdmin เท่านั้น) · doc: docs/design-sheet-summary.md
  */
@@ -18,9 +19,10 @@ export const revalidate = 0;
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "products.view"); if (denied) return denied;
+  const trash = new URL(request.url).searchParams.get("trash") === "1";
   const { data, error } = await supabaseAdmin().from("design_sheet_summaries")
     .select("id, title, audience, items, updated_at, created_by_name")
-    .eq("is_active", true).order("updated_at", { ascending: false }).limit(100);
+    .eq("is_active", !trash).order("updated_at", { ascending: false }).limit(trash ? 200 : 500);
   if (error) return NextResponse.json({ data: [], error: "โหลดสรุปที่บันทึกไว้ไม่สำเร็จ กรุณาลองใหม่" }, { status: 500 });
   const list: SummaryListItem[] = ((data ?? []) as Record<string, unknown>[]).map((r) => ({
     id: String(r.id), title: String(r.title ?? ""), audience: r.audience === "customer" ? "customer" : "internal",

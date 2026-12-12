@@ -345,3 +345,11 @@ export function renderSummaryHtml(doc: SummaryDoc, sheets: Map<string, SummarySh
 <style>@page{size:A4;margin:10mm;}html,body{margin:0;background:#f1f5f9;}@media print{html,body{background:#ffffff;}}</style></head>
 <body><div style="max-width:960px;margin:0 auto;background:#ffffff;">${renderSummaryBody(doc, sheets, now)}</div></body></html>`;
 }
+
+/** พิมพ์หลายสรุปเป็นไฟล์เดียว (ป๊อปดูสรุปทั้งหมด → ติ๊กหลายอัน) — 1 สรุป = ขึ้นหน้าใหม่ */
+export function renderSummaryHtmlMulti(parts: { doc: SummaryDoc; sheets: Map<string, SummarySheetInfo> }[], fileTitle: string, now = new Date()): string {
+  const bodies = parts.map((p, i) => `<div style="max-width:960px;margin:0 auto 16px auto;background:#ffffff;${i < parts.length - 1 ? "page-break-after:always;break-after:page;" : ""}">${renderSummaryBody(p.doc, p.sheets, now)}</div>`).join("");
+  return `<!doctype html><html lang="th"><head><meta charset="utf-8"><title>${esc(fileTitle || "สรุปงาน")}</title>
+<style>@page{size:A4;margin:10mm;}html,body{margin:0;background:#f1f5f9;}@media print{html,body{background:#ffffff;}}</style></head>
+<body>${bodies}</body></html>`;
+}
