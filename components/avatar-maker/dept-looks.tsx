@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
+import { ConfirmDialog } from "@/components/modal";
 import { apiFetch } from "@/lib/api";
 import {
   AVATAR_DEFAULT, AVATAR_DEFAULT_M, AVATAR_HAT_COLOR, AVATAR_SWATCHES, applyDeptLook, avatarOptions, normalizeAvatar, normalizeDeptLook,
@@ -94,6 +95,7 @@ export function AvatarDeptLooks({ extra }: { extra: AvatarExtraPart[] }) {
   const [draft, setDraft] = useState<AvatarDeptLook | null>(null);
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<AvatarGender>("f");
+  const [leaveTo, setLeaveTo] = useState<string | null>(null);
   const reload = useCallback(() => loadDept(true).then((d) => { setRes(d); setErr(null); return d; }).catch((e) => { setErr(e instanceof Error ? e.message : String(e)); return null; }), []);
   useEffect(() => { void reload().then((d) => { if (d?.departments?.length) setSel((s) => s ?? d.departments![0].id); }); }, [reload]);
   const savedRaw = sel ? res?.looks[sel] : null;
@@ -135,7 +137,7 @@ export function AvatarDeptLooks({ extra }: { extra: AvatarExtraPart[] }) {
         {depts.map((d) => {
           const raw = res.looks[d.id]; const l = raw ? normalizeDeptLook(raw, extra) : null;
           return (
-            <button key={d.id} type="button" onClick={() => { if (dirty && !confirm(t("มีข้อมูลที่ยังไม่ได้บันทึก ต้องการออกโดยไม่บันทึกหรือไม่?", "You have unsaved changes. Leave without saving?"))) return; setSel(d.id); }}
+            <button key={d.id} type="button" onClick={() => { if (d.id === sel) return; if (dirty) setLeaveTo(d.id); else setSel(d.id); }}
               className={`flex w-full items-center gap-2.5 rounded-lg p-2 text-left ${sel === d.id ? "bg-blue-50" : "hover:bg-slate-50"}`}>
               {l ? <AvatarPartThumb config={applyDeptLook(sample("f"), l, extra)} cat="outfit" extra={extra} size={40} />
                 : <span className="h-10 w-10 shrink-0 rounded-full bg-slate-100" />}
@@ -185,6 +187,9 @@ export function AvatarDeptLooks({ extra }: { extra: AvatarExtraPart[] }) {
           </div>
         </div>
       )}
+      <ConfirmDialog open={!!leaveTo} onClose={() => setLeaveTo(null)} onConfirm={() => { setSel(leaveTo); setLeaveTo(null); }}
+        title={t("ยังไม่ได้บันทึก", "Unsaved changes")} message={t("คุณมีข้อมูลที่ยังไม่ได้บันทึก ต้องการออกโดยไม่บันทึกหรือไม่?", "You have unsaved changes. Leave without saving?")}
+        confirmText={t("ออกโดยไม่บันทึก", "Leave without saving")} cancelText={t("อยู่ต่อ", "Stay")} />
     </div>
   );
 }
