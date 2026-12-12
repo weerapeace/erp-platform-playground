@@ -184,6 +184,17 @@ const chip = (on: boolean) => `rounded-md border px-2.5 py-1 text-xs ${on ? "bor
 
 /* ───────────── ป๊อปดูของจริง ───────────── */
 
+/** โหลดข้อมูลรูปไม่สำเร็จ (เน็ต/เซิร์ฟเวอร์) — ต่างจาก "ไม่พบสินค้า" */
+function LoadFailed({ onRetry }: { onRetry: () => void }) {
+  const t = useT();
+  return (
+    <div className="flex flex-col items-center justify-center gap-2 rounded-lg bg-rose-50 p-6 text-sm text-rose-700">
+      <span>{t("โหลดรูปไม่สำเร็จ ลองใหม่อีกครั้ง", "Couldn't load the image — try again")}</span>
+      <button type="button" onClick={onRetry} className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-rose-200 bg-white px-3 text-sm text-rose-700 hover:bg-rose-100"><Icon name="refresh" className="h-4 w-4" />{t("ลองใหม่", "Retry")}</button>
+    </div>
+  );
+}
+
 export function EngraveLookModal({ open, onClose, sku, text, type, position, font, onChange, onSetup }: {
   open: boolean; onClose: () => void;
   /** SKU ในคำสั่ง (หรือรหัสรุ่น) */
@@ -196,7 +207,7 @@ export function EngraveLookModal({ open, onClose, sku, text, type, position, fon
 }) {
   const t = useT();
   const ref = (sku ?? "").trim();
-  const { looks } = useEngraveLooks(open && ref ? [ref] : []);
+  const { looks, failed } = useEngraveLooks(open && ref ? [ref] : []);
   const look = ref ? looks[ref] : null;
   const [colorId, setColorId] = useState<string | null>(null);
   const [localType, setLocalType] = useState(type);
@@ -221,6 +232,8 @@ export function EngraveLookModal({ open, onClose, sku, text, type, position, fon
       }>
       {!ref ? (
         <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-600">{t("ใบนี้ยังไม่มี SKU สินค้า — เลือกสินค้าก่อนถึงจะดูของจริงได้", "This job has no product SKU yet — pick the product first")}</p>
+      ) : look === undefined && failed(ref) ? (
+        <LoadFailed onRetry={() => void fetchLooks([ref], true)} />
       ) : look === undefined ? (
         <div className="flex h-64 items-center justify-center text-sm text-slate-400">{t("กำลังโหลดรูป…", "Loading image…")}</div>
       ) : !look ? (
@@ -342,7 +355,7 @@ export function EngraveSetupModal({ open, onClose, sku, initialTab = "pos", mach
   const t = useT();
   const canEdit = usePermission("products.edit");
   const ref = (sku ?? "").trim();
-  const { looks } = useEngraveLooks(open && ref ? [ref] : []);
+  const { looks, failed } = useEngraveLooks(open && ref ? [ref] : []);
   const look = ref ? looks[ref] : null;
   const [tab, setTab] = useState<EngraveSetupTab>(initialTab);
   useEffect(() => { if (open) setTab(ref ? initialTab : "machine"); }, [open, initialTab, ref]);
@@ -357,6 +370,7 @@ export function EngraveSetupModal({ open, onClose, sku, initialTab = "pos", mach
   let body: ReactNode = null;
   if (tab === "machine" || !hasPos) body = machine ?? null;
   else if (!canEdit) body = <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-600">{t("ตั้งตำแหน่งบนรูปต้องมีสิทธิ์แก้สินค้า (products.edit) — ขอหัวหน้าหรือแอดมิน", "Setting the position needs product edit rights (products.edit) — ask a lead or admin")}</p>;
+  else if (look === undefined && failed(ref)) body = <LoadFailed onRetry={() => void fetchLooks([ref], true)} />;
   else if (look === undefined) body = <div className="flex h-48 items-center justify-center text-sm text-slate-400">{t("กำลังโหลด…", "Loading…")}</div>;
   else if (!look) body = <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-600">{t(`ไม่พบสินค้า ${ref} ในระบบ`, `Product ${ref} was not found`)}</p>;
   else if (!look.shop) body = <p className="rounded-lg bg-amber-50 p-4 text-sm text-amber-800">{t(`รุ่น ${look.parent.code} ยังไม่ได้เพิ่มในร้านเว็บ — เพิ่มที่หน้าสินค้า แท็บ เว็บไซต์ ก่อน (ปิดขายไว้ได้) แล้วกลับมาตั้งตำแหน่ง`, `Model ${look.parent.code} is not in any web shop yet — add it on the product's Website tab first (it can stay hidden), then come back`)}</p>;
