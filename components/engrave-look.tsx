@@ -38,13 +38,16 @@ import { engraveLookColor, engraveLookReady, engraveLookSnap, engravePosOf, engr
 
 const cache = new Map<string, EngraveLook | null>();
 const inflight = new Set<string>();
+/** โหลดไม่สำเร็จ (เน็ต/เซิร์ฟเวอร์) — ไม่จำเป็น "ไม่พบ" · เปิดใหม่ = ลองใหม่ */
+const failed = new Set<string>();
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((fn) => fn());
 
-async function fetchLooks(refs: string[]): Promise<void> {
-  const need = refs.filter((r) => !cache.has(r) && !inflight.has(r));
+/** force = โหลดทับของเดิม (ค่าเดิมยังโชว์จนของใหม่มา ไม่กระพริบ "กำลังโหลด") */
+async function fetchLooks(refs: string[], force = false): Promise<void> {
+  const need = refs.filter((r) => (force || !cache.has(r)) && !inflight.has(r));
   if (!need.length) return;
-  need.forEach((r) => inflight.add(r));
+  need.forEach((r) => { inflight.add(r); failed.delete(r); });
   try {
     for (let i = 0; i < need.length; i += 60) {
       const part = need.slice(i, i + 60);
@@ -54,23 +57,21 @@ async function fetchLooks(refs: string[]): Promise<void> {
       for (const r of part) cache.set(r, j.looks?.[r] ?? null);
     }
   } catch {
-    /* โหลดไม่ได้ = ไม่จำ (ลองใหม่ตอนเปิดครั้งหน้า) */
+    need.forEach((r) => { if (!cache.has(r)) failed.add(r); });
   } finally {
     need.forEach((r) => inflight.delete(r));
     notify();
   }
 }
 
-/** ตั้งค่าตำแหน่งแล้ว → ล้างข้อมูลที่จำไว้ของรุ่นนั้น (ไม่ส่ง = ล้างทั้งหมด) แล้วโหลดใหม่ */
+/** ตั้งค่าตำแหน่งแล้ว → โหลดข้อมูลของรุ่นนั้นใหม่ (ไม่ส่ง = ทั้งหมด) */
 export function invalidateEngraveLooks(parentId?: string): void {
   const refs = [...cache.entries()].filter(([, l]) => !parentId || !l || l.parent.id === parentId).map(([r]) => r);
-  refs.forEach((r) => cache.delete(r));
-  notify();
-  void fetchLooks(refs);
+  void fetchLooks(refs, true);
 }
 
-/** ข้อมูลรูปจริงของ SKU ในคำสั่ง — undefined = กำลังโหลด · null = หาไม่เจอ */
-export function useEngraveLooks(refs: (string | null | undefined)[]): { looks: Record<string, EngraveLook | null | undefined>; loading: boolean } {
+/** ข้อมูลรูปจริงของ SKU ในคำสั่ง — undefined = กำลังโหลด · null = หาไม่เจอ · failed = โหลดไม่สำเร็จ */
+export function useEngraveLooks(refs: (string | null | undefined)[]): { looks: Record<string, EngraveLook | null | undefined>; loading: boolean; failed: (ref: string) => boolean } {
   const key = [...new Set(refs.map((r) => (r ?? "").trim()).filter(Boolean))].sort().join(",");
   const [, bump] = useState(0);
   useEffect(() => {
@@ -80,7 +81,7 @@ export function useEngraveLooks(refs: (string | null | undefined)[]): { looks: R
   }, []);
   useEffect(() => { if (key) void fetchLooks(key.split(",")); }, [key]);
   const list = key ? key.split(",") : [];
-  return { looks: Object.fromEntries(list.map((r) => [r, cache.get(r)])), loading: list.some((r) => !cache.has(r)) };
+  return { looks: Object.fromEntries(list.map((r) => [r, cache.get(r)])), loading: list.some((r) => !cache.has(r) && !failed.has(r)), failed: (r) => failed.has(r.trim()) };
 }
 
 /** สวิตช์ "แนบรูปจริงในใบสลัก" (จำต่อเครื่อง · ค่าเริ่ม = แนบ) — หน้าพิมพ์ใบสลัก + ตรวจก่อนพิมพ์ใช้ค่าเดียวกัน */
