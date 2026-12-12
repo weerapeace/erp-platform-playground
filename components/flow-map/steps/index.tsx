@@ -85,6 +85,9 @@ export function FlowStepsPopup({ onClose, inboxCount, onInboxCount }: { onClose:
                 className={`h-10 px-3 text-[13px] whitespace-nowrap border-b-2 ${tab === k ? "border-amber-500 text-amber-800 font-medium" : "border-transparent text-slate-500 hover:text-slate-800"}`}>{label}</button>
             ))}
           </ScrollTabs>
+          <Link href="/master/automation" className="h-8 px-3 shrink-0 inline-flex items-center gap-1 text-[12.5px] rounded-full border border-amber-200 text-amber-800 hover:bg-amber-50">
+            <Icon value="i:bolt" size={13} />{t("ระบบอัตโนมัติ", "Automation")}
+          </Link>
           {tab === "steps" && (
             <button type="button" onClick={() => setPlay((p) => (p == null ? 0 : null))}
               className={`h-8 px-3 shrink-0 inline-flex items-center gap-1.5 text-[12.5px] rounded-full border ${play != null ? "border-amber-500 bg-amber-500 text-white" : "border-amber-200 text-amber-800 hover:bg-amber-50"}`}>

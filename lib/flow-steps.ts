@@ -9,6 +9,7 @@
  */
 import { FLOW_NODES, FLOW_EDGES, FLOW_JOURNEY, type FlowJourneyStep } from "./flow-map";
 import { cleanAuto, type FlowAuto, type AutoStatus } from "./flow-automation";
+import { cleanChains, isChainDoc, chainTarget, type ChainDoc, type ChainRule } from "./automation-chain";
 
 /** ที่เก็บในกระดานกลาง (erp_canvas_sketches) */
 export const STEPS_ENTITY_TYPE = "flow_map_canvas";
@@ -150,7 +151,7 @@ export const COND_OPS: Record<CondOp, { th: string; en: string; kinds: ("num" | 
 };
 export type FlowCond = { field: CondField; op: CondOp; value: string };
 /** เอกสารต้นทางของเหตุการณ์ (ใช้กับ "สร้างเอกสาร (รอยืนยัน)") */
-export type FlowSourceKind = "quote" | "so" | "mo" | "dn" | "pr" | "po" | "gr" | "bn" | "task";
+export type FlowSourceKind = "quote" | "so" | "mo" | "dn" | "pr" | "po" | "gr" | "bn" | "task" | "qt" | "iv";
 export type FlowEventSource = { kind: FlowSourceKind; id: string; no: string; ids?: string[] };
 export type FlowEventData = Partial<{ count: number; amount: number; supplier: string; customer: string; doc_no: string; source: FlowEventSource }>;
 
@@ -195,6 +196,8 @@ export type FlowCard = {
   source: FlowEventSource; title: string; link: string; assignee?: FlowPerson;
   created_at: string; state: FlowCardState; state_at?: string; state_by?: string;
   move?: FlowMoveKey;   // การ์ดเปลี่ยนสถานะ (ไม่มี = การ์ดสร้างเอกสาร)
+  /** การ์ดจากหน้า "ระบบอัตโนมัติ" (lib/automation-chain) — เปลี่ยนเอกสาร doc เป็น status (type เป็นแค่ค่าแทน · หน้าจอดู chain ก่อน) */
+  chain?: { doc: ChainDoc; status: string; from: string };
 };
 export type FlowInbox = { kind: "flow_inbox"; v: 1; cards: FlowCard[] };
 export const INBOX_ENTITY_ID = "steps_inbox";
@@ -204,7 +207,7 @@ export function cleanInbox(raw: unknown, now = Date.now()): FlowInbox {
   const o = (raw ?? {}) as Record<string, unknown>;
   const cards = (Array.isArray(o.cards) ? o.cards : []).filter((c): c is FlowCard => {
     const x = c as FlowCard;
-    return !!x && typeof x.id === "string" && typeof x.link === "string" && x.link.startsWith("/") && !!x.source?.no && x.type in FLOW_DOC_TYPES && ["open", "done", "dismissed"].includes(x.state) && (x.move == null || x.move in FLOW_STATUS_MOVES);
+    return !!x && typeof x.id === "string" && typeof x.link === "string" && x.link.startsWith("/") && !!x.source?.no && x.type in FLOW_DOC_TYPES && ["open", "done", "dismissed"].includes(x.state) && (x.move == null || x.move in FLOW_STATUS_MOVES) && (x.chain == null || (isChainDoc(x.chain.doc) && !!chainTarget(x.chain.doc, x.chain.status)));
   }).filter((c) => c.state === "open" || now - Date.parse(c.state_at ?? c.created_at) < CARD_KEEP_DAYS * 86400_000);
   const open = cards.filter((c) => c.state === "open").slice(-300);
   return { kind: "flow_inbox", v: 1, cards: [...cards.filter((c) => c.state !== "open"), ...open] };
@@ -267,8 +270,8 @@ export type FlowRule = {
   deleted_at?: string;        // ลบแบบเก็บไว้ก่อน (กู้คืนได้ 30 วัน)
   updated_at?: string;
 };
-export type FlowStepsScene = { kind: "flow_steps"; v: 1; rules: FlowRule[] };
-export const emptyFlowSteps = (): FlowStepsScene => ({ kind: "flow_steps", v: 1, rules: [] });
+export type FlowStepsScene = { kind: "flow_steps"; v: 1; rules: FlowRule[]; chains: ChainRule[] };
+export const emptyFlowSteps = (): FlowStepsScene => ({ kind: "flow_steps", v: 1, rules: [], chains: [] });
 
 export const FLOW_STEP_LIMITS = { rules: 200, users: 20, emails: 10, trashDays: 30 };
 const ID = /^[A-Za-z0-9_-]{4,40}$/;
@@ -326,7 +329,7 @@ export function cleanFlowSteps(raw: unknown, now = Date.now()): FlowStepsScene {
       ...(deleted_at ? { deleted_at } : {}), ...(updated_at ? { updated_at } : {}),
     };
   }).filter((r): r is FlowRule => !!r && fresh(r.deleted_at)).slice(0, FLOW_STEP_LIMITS.rules);
-  return { kind: "flow_steps", v: 1, rules };
+  return { kind: "flow_steps", v: 1, rules, chains: cleanChains(o.chains, now, FLOW_STEP_LIMITS.trashDays) };
 }
 
 /** ขั้นที่มีกฎ "ใช้งานอยู่" (จุดเขียวบนกล่อง) */
@@ -371,16 +374,17 @@ export function ruleMessage(r: Pick<FlowRule, "title">, ev: { title: string; bod
 /** สรุปความต่าง (ลง audit changes) */
 export function flowStepsDiff(before: FlowStepsScene, after: FlowStepsScene): Record<string, unknown> {
   const sig = (x: unknown) => JSON.stringify(x);
-  const A = new Map(before.rules.map((x) => [x.id, x])), B = new Map(after.rules.map((x) => [x.id, x]));
-  return {
-    rules: {
+  const part = <T extends { id: string; deleted_at?: string }>(a: T[], b: T[]) => {
+    const A = new Map(a.map((x) => [x.id, x])), B = new Map(b.map((x) => [x.id, x]));
+    return {
       added: [...B.keys()].filter((k) => !A.has(k)),
       removed: [...A.keys()].filter((k) => !B.has(k)),
       trashed: [...B.values()].filter((x) => x.deleted_at && !A.get(x.id)?.deleted_at).map((x) => x.id),
       restored: [...B.values()].filter((x) => !x.deleted_at && A.get(x.id)?.deleted_at).map((x) => x.id),
       changed: [...B.values()].filter((x) => A.has(x.id) && sig(A.get(x.id)) !== sig(x)).map((x) => x.id),
-    },
+    };
   };
+  return { rules: part(before.rules, after.rules), chains: part(before.chains ?? [], after.chains ?? []) };
 }
 
 export type { AutoStatus };

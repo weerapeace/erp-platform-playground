@@ -452,6 +452,15 @@ export const OFFICE_WORKERS: OfficeWorker[] = [
     files: ["app/api/cron/flow-rules/route.ts", "lib/flow-steps-server.ts"],
   },
   {
+    id: "automation", zone: "production", kind: "auto", icon: "⚡",
+    title: "ผู้ทำสถานะต่อกัน (ระบบอัตโนมัติ)", titleEn: "Status-chain automation",
+    does: "ทุก 5 นาที ดูว่าเอกสารไหนเปลี่ยนสถานะ แล้วทำตามกฎในหน้าระบบอัตโนมัติ: ขึ้นการ์ดรอยืนยัน หรือเปลี่ยนสถานะเอกสารที่เกี่ยวข้องให้ (ผ่านประตูสถานะเดิม ในนามคนตั้งกฎ)",
+    trigger: "ทุก 5 นาที", cron: "/api/cron/automation", everyHours: 1,
+    can: ["อ่านการเปลี่ยนสถานะของใบเสนอราคา/ใบสั่งขาย/ใบขาย/ใบสั่งผลิต/ใบส่งของ/ใบวางบิล", "ขึ้นการ์ดรอยืนยัน", "เปลี่ยนสถานะตามกฎแบบทำให้เลย (สิทธิ์ของคนตั้งกฎ)"], cannot: ["แก้ข้อมูลอื่นในเอกสาร", "ทำสิ่งที่คนตั้งกฎไม่มีสิทธิ์"],
+    source: "ประวัติ automation.chain (หน้าระบบอัตโนมัติ › ประวัติ)", href: "/master/automation",
+    files: ["app/api/cron/automation/route.ts", "lib/automation-chain-server.ts"],
+  },
+  {
     id: "subscriptions", zone: "finance", kind: "auto", icon: "🗓️",
     title: "ผู้เตือนต่ออายุบริการ", titleEn: "Renewal reminder",
     does: "เตือนก่อนถึงวันต่ออายุบริการรายเดือน/รายปี",

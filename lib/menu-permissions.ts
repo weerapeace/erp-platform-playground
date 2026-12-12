@@ -56,6 +56,7 @@ export const MENU_PERMISSION_RULES: MenuPermRule[] = [
   { href: "/master/piecework-jobs", sameAs: "/master/piecework-dispatch" },
   // แดชบอร์ดผลิต (ตัวใหม่) — ดูเทียบใบ = สิทธิ์สินค้า · ผูก/เปิดใบสั่งผลิต/ไม่ต้องตรวจ = สร้างใบสั่งขาย (/api/mo/so-match)
   { href: "/master/production-home", keys: ["products.view", "so.create"] },
+  { href: "/master/automation", keys: ["products.view"] },
   { href: "/master/work-logs", sameAs: "/master/piecework-dispatch" },
   // ผลิต → วางแผนตัดผ้า (อ่านอย่างเดียว · API /api/mo/fabric-plan ใช้ products.view)
   { href: "/master/fabric-plan", keys: ["products.view"] },

@@ -302,7 +302,7 @@ async function mutateInbox(admin: Admin, fn: (x: FlowInbox) => FlowInbox | null)
 }
 /** เพิ่มการ์ด (ใบต้นทาง+ประเภทเดียวกันที่ยังเปิดอยู่ = ไม่ซ้ำ) */
 export async function addInboxCard(admin: Admin, card: FlowCard): Promise<boolean> {
-  const r = await mutateInbox(admin, (x) => x.cards.some((c) => c.state === "open" && c.type === card.type && c.source.id === card.source.id && (c.move ?? null) === (card.move ?? null)) ? null : { ...x, cards: [...x.cards, card] });
+  const r = await mutateInbox(admin, (x) => x.cards.some((c) => c.state === "open" && c.type === card.type && c.source.id === card.source.id && (c.move ?? null) === (card.move ?? null) && (c.chain?.status ?? null) === (card.chain?.status ?? null)) ? null : { ...x, cards: [...x.cards, card] });
   return !!r;
 }
 /** เปลี่ยนสถานะการ์ด · from = เปลี่ยนเฉพาะการ์ดที่อยู่สถานะเหล่านี้ · คืนจำนวนที่เปลี่ยน */

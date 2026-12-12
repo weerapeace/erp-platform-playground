@@ -3,6 +3,7 @@
  * 📥 แท็บ "รอสร้าง" ของป๊อปเส้นทางงาน — การ์ดจากกฎ "สร้างเอกสาร (รอยืนยัน)" (รอบ 2 · 2026-12-12)
  *   สร้างจริง ↗ = เปิดหน้าสร้างปกติที่กรอกค่าจากใบต้นทางไว้ (แท็บใหม่) → บันทึกแล้วกด "เสร็จแล้ว"
  *   ไม่สร้าง = ทิ้งการ์ด (ย้อนกลับได้จากแจ้งผล + กู้คืนในรายการล่าสุด) · ทุกการกดลง audit log ฝั่ง API
+ *   การ์ดเปลี่ยนสถานะ (c.move จากกฎเส้นทางงาน · c.chain จากหน้า /master/automation): ยืนยัน = ประตูสถานะเดิม ด้วยสิทธิ์ของคนกด
  *   ใช้ของกลาง: useT · Icon · useToast · apiFetch
  */
 import { useCallback, useEffect, useState } from "react";
@@ -13,7 +14,13 @@ import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
 import { tr } from "@/lib/lang";
 import { FLOW_DOC_TYPES, FLOW_STATUS_MOVES, moveRequests, type FlowCard, type FlowCardState } from "@/lib/flow-steps";
+import { CHAIN_DOCS, chainRequests } from "@/lib/automation-chain";
 
+/** "ใบวางบิล BN-001: ร่าง → วางบิลแล้ว" */
+function chainCardLine(c: FlowCard, t: (a: string, b: string) => string): string {
+  const ch = c.chain!, D = CHAIN_DOCS[ch.doc], a = D.statuses[ch.from], b = D.statuses[ch.status];
+  return t(`${D.th} ${c.source.no}: ${a?.th ?? ch.from} → ${b?.th ?? ch.status}`, `${D.en} ${c.source.no}: ${a?.en ?? ch.from} → ${b?.en ?? ch.status}`);
+}
 const when = (iso?: string) => (iso ? new Date(iso).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "");
 
 export function FlowInbox({ onCount }: { onCount?: (n: number) => void }) {
@@ -53,13 +60,15 @@ export function FlowInbox({ onCount }: { onCount?: (n: number) => void }) {
 
   // การ์ดเปลี่ยนสถานะ: เรียกประตูสถานะเดิมของเอกสารด้วยสิทธิ์ของคนกด → สำเร็จแล้วปิดการ์ด
   const confirmMove = async (c: FlowCard) => {
-    if (!c.move) return;
+    const reqs = c.chain ? chainRequests(c.chain.doc, c.chain.status, [c.source.id], tr(`อัตโนมัติจากกฎ: ${c.rule}`, `Automation rule: ${c.rule}`))
+      : c.move ? moveRequests(c.move, c.source).map((q) => ({ ...q, method: "POST" as const })) : [];
+    if (!reqs.length) return;
     setBusy(c.id);
     const errs: string[] = [];
     let ok = 0;
-    for (const q of moveRequests(c.move, c.source)) {
+    for (const q of reqs) {
       try {
-        const j = await apiFetch(q.url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(q.body) }).then((r) => r.json());
+        const j = await apiFetch(q.url, { method: q.method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(q.body) }).then((r) => r.json());
         if (j?.error) errs.push(String(j.error));
         else if (Array.isArray(j?.skipped) && j.skipped.length) errs.push(j.skipped.map((s: { reason?: string; error?: string }) => s.reason ?? s.error ?? "").filter(Boolean).join(" · ") || t("ข้ามบางใบ", "Some skipped"));
         else ok++;
@@ -72,7 +81,7 @@ export function FlowInbox({ onCount }: { onCount?: (n: number) => void }) {
   };
 
   const typeChip = (c: FlowCard) => (
-    <span className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800">{c.move ? t("เปลี่ยนสถานะ", "Status") : t(FLOW_DOC_TYPES[c.type].th, FLOW_DOC_TYPES[c.type].en)}</span>
+    <span className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800">{c.chain ? t("อัตโนมัติ", "Automation") : c.move ? t("เปลี่ยนสถานะ", "Status") : t(FLOW_DOC_TYPES[c.type].th, FLOW_DOC_TYPES[c.type].en)}</span>
   );
 
   if (open == null) return <div className="space-y-2">{[0, 1].map((i) => <div key={i} className="h-20 rounded-xl bg-amber-50/60 animate-pulse" />)}</div>;
@@ -86,15 +95,15 @@ export function FlowInbox({ onCount }: { onCount?: (n: number) => void }) {
       {open.length === 0 && !err && (
         <div className="py-6 text-center text-slate-500">
           <Icon value="i:inbox" size={22} className="mx-auto mb-1 text-amber-400" />
-          {t("ไม่มีรายการรอสร้าง — ตั้งกฎ “สร้างเอกสาร” ได้ที่กล่องขั้นงาน › ตั้งค่าเพิ่ม", "Nothing to create — set a “Create document” rule from a step › More settings")}
+          {t("ไม่มีรายการรอยืนยัน — ตั้งกฎได้ที่หน้า ระบบอัตโนมัติ หรือกล่องขั้นงาน › ตั้งค่าเพิ่ม", "Nothing to confirm — set rules on the Automation page or a step › More settings")}
         </div>
       )}
       {open.map((c) => (
         <div key={c.id} className="rounded-xl border border-amber-100 bg-white px-3 py-2.5">
-          <div className="flex flex-wrap items-center gap-1.5">{typeChip(c)}<span className="font-medium text-slate-800">{c.move ? t(FLOW_STATUS_MOVES[c.move].th, FLOW_STATUS_MOVES[c.move].en) + " · " + c.source.no : t(`จาก ${c.source.no}`, `from ${c.source.no}`)}</span></div>
+          <div className="flex flex-wrap items-center gap-1.5">{typeChip(c)}<span className="font-medium text-slate-800">{c.chain ? chainCardLine(c, t) : c.move ? t(FLOW_STATUS_MOVES[c.move].th, FLOW_STATUS_MOVES[c.move].en) + " · " + c.source.no : t(`จาก ${c.source.no}`, `from ${c.source.no}`)}</span></div>
           <div className="mt-0.5 text-[12px] text-slate-500">{c.title} · {when(c.created_at)}{c.assignee ? ` · ${t("รอ", "for")} ${c.assignee.name}` : ""}</div>
           <div className="mt-2 flex flex-wrap gap-1.5">
-            {c.move ? (<>
+            {(c.move || c.chain) ? (<>
               <button type="button" disabled={busy === c.id} onClick={() => void confirmMove(c)}
                 className="h-8 px-3 inline-flex items-center gap-1 rounded-lg bg-amber-500 text-white text-[12.5px] hover:bg-amber-600 disabled:opacity-50"><Icon value="i:check" size={13} />{t("ยืนยัน", "Confirm")}</button>
               <a href={c.link} target="_blank" rel="noopener" className="h-8 px-3 inline-flex items-center rounded-lg border border-slate-200 text-slate-600 text-[12.5px] hover:bg-slate-50">{t("เปิดดู", "Open")} ↗</a>
@@ -107,7 +116,7 @@ export function FlowInbox({ onCount }: { onCount?: (n: number) => void }) {
             )}
             </>)}
             <button type="button" disabled={busy === c.id} onClick={() => void setState(c, "dismissed", true)}
-              className="h-8 px-3 rounded-lg border border-slate-200 text-slate-600 text-[12.5px] hover:bg-slate-50 disabled:opacity-50">{c.move ? t("ไม่ทำ", "Dismiss") : t("ไม่สร้าง", "Dismiss")}</button>
+              className="h-8 px-3 rounded-lg border border-slate-200 text-slate-600 text-[12.5px] hover:bg-slate-50 disabled:opacity-50">{(c.move || c.chain) ? t("ไม่ทำ", "Dismiss") : t("ไม่สร้าง", "Dismiss")}</button>
           </div>
         </div>
       ))}
