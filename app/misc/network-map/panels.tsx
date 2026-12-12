@@ -305,8 +305,8 @@ function Overview({ scene, t, onPick }: { scene: NetScene; t: T; onPick: (id: st
         </div>
       ) : null}
       <p className="text-[11.5px] leading-relaxed text-slate-500">
-        {t("กดอุปกรณ์เพื่อแก้และดูเส้นทางถึงอินเทอร์เน็ต · ลากจุดสีฟ้าใต้กล่องไปอีกกล่อง = ต่อสาย · ลากกรอบตึก = ย้ายทั้งตึก · Ctrl + ลูกกลิ้ง = ซูม",
-          "Tap a device to edit it and see its path to the internet · drag the blue dot under a box to another box to connect · drag a building frame to move it · Ctrl + wheel to zoom")}
+        {t("กดอุปกรณ์เพื่อแก้และดูเส้นทางถึงอินเทอร์เน็ต · ลากจุดสีฟ้าใต้กล่องไปอีกกล่อง = ต่อสาย · ลากกรอบตึก = ย้ายทั้งตึก · กดลูกกลิ้งค้างแล้วลาก = เลื่อนผัง · Ctrl + ลูกกลิ้ง = ซูม",
+          "Tap a device to edit it and see its path to the internet · drag the blue dot under a box to another box to connect · drag a building frame to move it · hold the wheel button and drag to pan · Ctrl + wheel to zoom")}
       </p>
     </div>
   );

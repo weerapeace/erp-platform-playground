@@ -7,7 +7,7 @@
  */
 import "@xyflow/react/dist/style.css";
 import "./network-map.css";
-import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent as ReactMouseEvent } from "react";
 import {
   ReactFlow, ReactFlowProvider, Background, BackgroundVariant, Controls, MiniMap, Handle, Position, NodeResizer, BaseEdge,
   applyNodeChanges, getSmoothStepPath, useReactFlow, ConnectionMode,
@@ -257,8 +257,23 @@ function MapInner(p: MapCanvasProps) {
     p.onDropType(k, Math.round(pos.x - 40), Math.round(pos.y - 20));
   };
 
+  /** ปุ่มกลางเมาส์ (กดลูกกลิ้ง) = เลื่อนผัง — กันเบราว์เซอร์เลื่อนหน้าเว็บเอง (autoscroll) และใช้ได้แม้กดบนกรอบตึก */
+  const onMiddleDown = (e: ReactMouseEvent) => {
+    if (e.button !== 1) return;
+    e.preventDefault(); e.stopPropagation();
+    let lx = e.clientX, ly = e.clientY;
+    const move = (ev: MouseEvent) => {
+      const v = rf.getViewport();
+      void rf.setViewport({ x: v.x + ev.clientX - lx, y: v.y + ev.clientY - ly, zoom: v.zoom });
+      lx = ev.clientX; ly = ev.clientY;
+    };
+    const up = () => { window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); document.body.style.cursor = ""; };
+    window.addEventListener("mousemove", move); window.addEventListener("mouseup", up);
+    document.body.style.cursor = "grabbing";
+  };
+
   return (
-    <div style={{ height: p.height }} className="w-full" onDragOver={(e) => { if (p.editable && e.dataTransfer.types.includes(NM_TYPE_MIME)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } }} onDrop={onDrop}>
+    <div style={{ height: p.height }} className="w-full" onMouseDownCapture={onMiddleDown} onAuxClick={(e) => { if (e.button === 1) e.preventDefault(); }} onDragOver={(e) => { if (p.editable && e.dataTransfer.types.includes(NM_TYPE_MIME)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } }} onDrop={onDrop}>
       <ReactFlow
         nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes}
         onNodesChange={onNodesChange}
