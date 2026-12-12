@@ -15,7 +15,7 @@
 // แอปส่งเบราว์เซอร์มาที่นี่: next.config redirects (เฉพาะคำขอ Sec-Fetch-Dest: image) · เว็บร้านชี้ตรงด้วย NEXT_PUBLIC_ERP_IMAGE_BASE
 // Deploy: .github/workflows/deploy-img.yml (push workers/img/** บน feat/host-portable) · กติกา pure: ./rules.ts
 // ============================================================
-import { canTransform, contentTypeOf, IMGSET_RE, imageHeaders, isSafeKey, originQuery, transformOf, variantKey, VIDEO_TYPE } from "./rules";
+import { downloadHeaders, downloadKeyOf, canTransform, contentTypeOf, IMGSET_RE, imageHeaders, isSafeKey, originQuery, transformOf, variantKey, VIDEO_TYPE } from "./rules";
 
 /* ---- ชนิดขั้นต่ำของ R2 (ไม่พึ่ง @cloudflare/workers-types) ---- */
 interface R2Range { offset?: number; length?: number; suffix?: number }
@@ -57,6 +57,22 @@ async function serveOriginal(env: Env, key: string, req: Request): Promise<Respo
 }
 
 /** ส่งต่อให้แอปตอบ (ชุดรูปกลาง / meta) — ไม่เก็บ · 302 ชี้ path เดิม (relative) จึงวนกลับมาที่นี่เอง */
+/** ไฟล์ดาวน์โหลด — รองรับ Range (ตัวอัปเดตโหลดเฉพาะส่วนที่เปลี่ยน) */
+async function serveDownload(env: Env, key: string, req: Request): Promise<Response> {
+  const head = req.method === "HEAD";
+  const obj = head ? await env.IMAGES.head(key) : await env.IMAGES.get(key, { range: req.headers });
+  if (!obj) return json(404, { error: "not found" });
+  const base = { ...downloadHeaders(key), ETag: obj.httpEtag, "Accept-Ranges": "bytes" };
+  if (head || !obj.body) return new Response(null, { status: 200, headers: { ...base, "Content-Length": String(obj.size) } });
+  const r = obj.range;
+  if (r && req.headers.has("range")) {
+    const start = r.offset ?? (r.suffix != null ? obj.size - r.suffix : 0);
+    const len = r.length ?? (r.suffix ?? obj.size - start);
+    return new Response(obj.body, { status: 206, headers: { ...base, "Content-Length": String(len), "Content-Range": `bytes ${start}-${start + len - 1}/${obj.size}` } });
+  }
+  return new Response(obj.body, { status: 200, headers: { ...base, "Content-Length": String(obj.size) } });
+}
+
 async function passToOrigin(env: Env, url: URL): Promise<Response> {
   const res = await fetch(`${env.ORIGIN}/api/r2-image${url.search}`, { headers: { "x-img-worker": "1" }, redirect: "manual" });
   const h = new Headers(res.headers);
@@ -69,6 +85,13 @@ export default {
   async fetch(req: Request, env: Env, ctx: Ctx): Promise<Response> {
     const url = new URL(req.url);
     if (url.pathname === "/" || url.pathname === "/health") return new Response("erp-img ok", { headers: { "Content-Type": "text/plain" } });
+    // ไฟล์ดาวน์โหลด /dl/<path> (เฉพาะโฟลเดอร์ downloads/ ใน R2) — ตัวติดตั้ง + อัปเดตโปรแกรมสกรีนเซฟเวอร์
+    if (url.pathname.startsWith("/dl/")) {
+      if (req.method !== "GET" && req.method !== "HEAD") return json(405, { error: "method not allowed" });
+      const dkey = downloadKeyOf(url.pathname);
+      if (!dkey) return json(400, { error: "invalid path" });
+      return await serveDownload(env, dkey, req);
+    }
     if (url.pathname !== "/api/r2-image") return json(404, { error: "not found" });
     if (req.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS", "Access-Control-Allow-Headers": "Range, If-None-Match", "Access-Control-Max-Age": "86400" } });

@@ -69,3 +69,27 @@ export function imageHeaders(contentType: string, extra: Record<string, string> 
     ...extra,
   };
 }
+
+// ── ไฟล์ดาวน์โหลด (ตัวติดตั้ง/อัปเดตโปรแกรม เช่น สกรีนเซฟเวอร์ Windows) ──
+// GET /dl/<path> → R2 key "downloads/<path>" · ใช้ที่อยู่แบบ path เพราะตัวอัปเดตโปรแกรมต่อชื่อไฟล์ท้ายที่อยู่ (ใช้ ?key= ไม่ได้)
+export const DOWNLOAD_PREFIX = "downloads/";
+export function downloadKeyOf(pathname: string): string | null {
+  if (!pathname.startsWith("/dl/")) return null;
+  let rest: string;
+  try { rest = decodeURIComponent(pathname.slice(4)); } catch { return null; }
+  if (!rest || rest.endsWith("/")) return null;
+  const key = DOWNLOAD_PREFIX + rest;
+  return isSafeKey(key) ? key : null;
+}
+const DOWNLOAD_TYPE: Record<string, string> = { yml: "text/yaml; charset=utf-8", yaml: "text/yaml; charset=utf-8", exe: "application/octet-stream", blockmap: "application/octet-stream", zip: "application/zip", msi: "application/octet-stream" };
+/** หัวตอบไฟล์ดาวน์โหลด — ไฟล์บอกเวอร์ชัน (.yml) ห้ามแคช (ไม่งั้นเครื่องไม่เห็นเวอร์ชันใหม่) · ไฟล์อื่นชื่อมีเลขเวอร์ชันอยู่แล้ว แคชได้ */
+export function downloadHeaders(key: string): Record<string, string> {
+  const ext = key.split(".").pop()?.toLowerCase() ?? "";
+  const yml = ext === "yml" || ext === "yaml";
+  return {
+    "Content-Type": DOWNLOAD_TYPE[ext] ?? "application/octet-stream",
+    "Cache-Control": yml ? "no-cache, max-age=0" : "public, max-age=86400",
+    "X-Content-Type-Options": "nosniff",
+    ...(yml ? {} : { "Content-Disposition": `attachment; filename="${key.split("/").pop()}"` }),
+  };
+}

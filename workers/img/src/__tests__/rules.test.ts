@@ -76,3 +76,22 @@ describe("หัวตอบกลับ / ชุดรูป", () => {
     expect(IMGSET_RE.test("imgset/abc")).toBe(false);
   });
 });
+
+describe("downloadKeyOf / downloadHeaders — /dl/ ไฟล์ดาวน์โหลด", () => {
+  it("แปลง path เป็น key ใต้ downloads/ เท่านั้น", async () => {
+    const { downloadKeyOf } = await import("../rules");
+    expect(downloadKeyOf("/dl/erp-screensaver/latest.yml")).toBe("downloads/erp-screensaver/latest.yml");
+    expect(downloadKeyOf("/dl/erp-screensaver/ERPScreensaver-Setup-1.0.0.exe")).toBe("downloads/erp-screensaver/ERPScreensaver-Setup-1.0.0.exe");
+    expect(downloadKeyOf("/dl/../products/a.jpg")).toBeNull();
+    expect(downloadKeyOf("/dl/%2e%2e/x")).toBeNull();
+    expect(downloadKeyOf("/dl/")).toBeNull();
+    expect(downloadKeyOf("/dl/folder/")).toBeNull();
+    expect(downloadKeyOf("/api/r2-image")).toBeNull();
+  });
+  it("ไฟล์บอกเวอร์ชันห้ามแคช · ตัวติดตั้งแคชได้", async () => {
+    const { downloadHeaders } = await import("../rules");
+    expect(downloadHeaders("downloads/x/latest.yml")["Cache-Control"]).toContain("no-cache");
+    expect(downloadHeaders("downloads/x/a.exe")["Cache-Control"]).toContain("max-age=86400");
+    expect(downloadHeaders("downloads/x/a.exe")["Content-Disposition"]).toContain("a.exe");
+  });
+});
