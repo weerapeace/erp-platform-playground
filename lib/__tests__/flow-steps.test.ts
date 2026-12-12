@@ -111,6 +111,7 @@ describe("รอบ 2 · สร้างเอกสาร (รอยืนย�
     expect(docCreateLink("so", { kind: "quote", id: "q1", no: "QT-1" })).toBe("/sales/orders?new=1&from_quote=QT-1");
     expect(docCreateLink("mo", { kind: "so", id: "s1", no: "SO-1" })).toBe("/sales/orders?open=s1");
     expect(docCreateLink("bn", { kind: "dn", id: "d1", no: "DN-1", ids: ["a", "b"] })).toBe("/billing-notes?new=1&so=a%2Cb");
+    expect(docCreateLink("bn", { kind: "dn", id: "d1", no: "DN-1", ids: [] })).toBe("/billing-notes?new=1");
     expect(read("app/sales/orders/page.tsx")).toContain('get("from_quote")');
     expect(read("app/billing-notes/page.tsx")).toContain('get("so")');
   });

@@ -46,7 +46,7 @@ export const LIVE_TRIGGERS: Record<string, { files: string[]; step: string }> = 
   pr_submitted:   { files: ["app/api/purchasing/create-pr/route.ts"], step: "pr" },
   po_created:     { files: ["app/api/purchasing/create-po/route.ts"], step: "pr" },
   goods_received: { files: ["app/api/purchasing/receive/route.ts"],   step: "gr" },
-  quote_accepted: { files: ["app/api/quotations/run.ts"],              step: "qt" },
+  quote_accepted: { files: ["app/api/quotations/[id]/transition/route.ts", "app/api/quotations/run.ts"], step: "qt" },
   so_created:     { files: ["app/api/so-orders/route.ts"],             step: "so" },
   mo_opened:      { files: ["app/api/mo/route.ts", "app/api/so-orders/route.ts"], step: "mo" },
   dn_shipped:     { files: ["app/api/delivery-notes/route.ts"],        step: "dn" },
@@ -102,7 +102,8 @@ export const docTypesFor = (trigger?: string): FlowDocType[] => (Object.keys(FLO
 export function docCreateLink(type: FlowDocType, src: FlowEventSource): string {
   if (type === "so") return `/sales/orders?new=1&from_quote=${encodeURIComponent(src.no)}`;
   if (type === "mo") return `/sales/orders?open=${encodeURIComponent(src.id)}`;
-  return `/billing-notes?new=1&so=${encodeURIComponent((src.ids ?? []).join(","))}`;
+  // ใบส่งของที่ไม่ได้ผูกใบกำกับ (ส่วนใหญ่ตอนนี้) = เปิดฟอร์มเปล่า ให้เลือกเอง
+  return src.ids?.length ? `/billing-notes?new=1&so=${encodeURIComponent(src.ids.join(","))}` : "/billing-notes?new=1";
 }
 export type FlowDocSpec = { type: FlowDocType; assignee?: FlowPerson };
 export type FlowCardState = "open" | "done" | "dismissed";

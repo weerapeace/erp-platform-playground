@@ -85,7 +85,7 @@ export async function POST(request: NextRequest) {
     if (dn) {
       const soIds = ((dn.so_ids as string[] | null) ?? []).filter(Boolean), no = String(dn.dn_number ?? "");
       await fireFlowRules(admin, "dn_shipped", { title: `ออกใบส่งของ ${no}`, body: String(dn.customer_name ?? ""), link: "/delivery-notes",
-        data: { count: (body.lines ?? []).length, customer: String(dn.customer_name ?? ""), doc_no: no, ...(soIds.length ? { source: { kind: "dn", id: String(dn.id), no, ids: soIds } } : {}) } });
+        data: { count: (body.lines ?? []).length, customer: String(dn.customer_name ?? ""), doc_no: no, source: { kind: "dn", id: String(dn.id), no, ids: soIds } } });
     }
   } catch { /* ไม่ขวางงานหลัก */ }
   return NextResponse.json({ id: data, error: null });
