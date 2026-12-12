@@ -27,6 +27,7 @@ import { claimInboxForSheet, finishInboxConvert, releaseInboxClaim } from "@/lib
 import { cleanConvertOptions } from "@/lib/design-line-inbox-shared";
 import { claimIdeaForSheet, finishIdeaPromote, releaseIdeaClaim } from "@/lib/design-ideas-server";
 import { sheetQuoteBadges, type SheetQuoteBadge } from "@/lib/design-sheet-quotations-db";
+import { fireFlowRules } from "@/lib/flow-steps-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -304,5 +305,6 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const ideaImages = ideaRow
     ? await finishIdeaPromote(admin, ideaRow, { id: String(row.id), code }, { id: actor?.id ?? null, name: actor?.name ?? null })
     : 0;
+  await fireFlowRules(admin, "ds_created", { title: `ใบงานออกแบบใหม่ ${code}`, body: String(name ?? ""), link: "/master/design-dashboard", data: { doc_no: String(code) } });
   return NextResponse.json({ id: row.id, code, line_images: lineImages, idea_images: ideaImages, waiting_seeded: waitingSeeded.length, error: null });
 }

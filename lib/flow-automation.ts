@@ -11,23 +11,30 @@ export type AutoRef = { key: string; th: string; en: string; icon: string; group
 
 /** เหตุการณ์ "เมื่อ" — เพิ่มได้ (key ห้ามเปลี่ยนเมื่อมีกล่องใช้แล้ว) */
 export const AUTO_TRIGGERS: AutoRef[] = [
+  { key: "ds_created",     group: "ออกแบบ", th: "สร้างใบงานออกแบบใหม่",       en: "New design sheet",           icon: "i:file-text" },
   { key: "pr_submitted",   group: "ซื้อ",   th: "ส่งใบขอซื้อ",             en: "Purchase request submitted", icon: "i:file-text",          wf: "purchasing" },
   { key: "pr_approved",    group: "ซื้อ",   th: "อนุมัติใบขอซื้อ",          en: "Purchase request approved",  icon: "i:circle-check",       wf: "purchasing" },
   { key: "po_created",     group: "ซื้อ",   th: "สร้างใบสั่งซื้อ",          en: "Purchase order created",     icon: "i:shopping-cart",      wf: "purchasing" },
   { key: "goods_received", group: "ซื้อ",   th: "รับของเข้า",              en: "Goods received",             icon: "i:package-import",     wf: "purchasing" },
   { key: "mo_opened",      group: "ผลิต",   th: "เปิดใบสั่งผลิต",           en: "Manufacturing order opened", icon: "i:building-factory-2", wf: "mo-production" },
+  { key: "prep_ready",     group: "ผลิต",   th: "ของพร้อมผลิต (เตรียมครบ)",    en: "Materials ready",            icon: "i:circle-check" },
   { key: "mo_done",        group: "ผลิต",   th: "ใบสั่งผลิตเสร็จ (ปิดใบ)",   en: "Manufacturing order done",   icon: "i:building-factory-2", wf: "mo-production" },
+  { key: "wo_issued",      group: "จ่ายงาน", th: "จ่ายงานให้ช่าง",            en: "Work order issued",          icon: "i:hammer" },
   { key: "wo_submitted",   group: "จ่ายงาน", th: "ช่างส่งงาน",              en: "Worker submitted work",      icon: "i:hammer",             wf: "mo-production" },
   { key: "qc_failed",      group: "จ่ายงาน", th: "QC ไม่ผ่าน",              en: "QC failed",                  icon: "i:alert-triangle",     wf: "mo-production" },
   { key: "quote_accepted", group: "ขาย",    th: "ใบเสนอราคา: ลูกค้าตอบรับ",   en: "Quotation accepted",         icon: "i:circle-check" },
   { key: "so_created",     group: "ขาย",    th: "ได้ใบสั่งขายใหม่",          en: "New sales order",            icon: "i:receipt", wf: "sales-order" },
   { key: "platform_order", group: "ขาย",    th: "มีออเดอร์จากแพลตฟอร์ม",     en: "New platform order",         icon: "i:shopping-bag", wf: "platform-order" },
-  { key: "payment_in",     group: "ขาย",    th: "ลูกค้าจ่ายเงิน",            en: "Customer paid",              icon: "i:cash" },
+  { key: "invoice_created", group: "ขาย",   th: "ออกใบขาย/ใบกำกับ",          en: "Invoice issued",             icon: "i:receipt" },
+  { key: "bn_created",     group: "ขาย",    th: "ออกใบวางบิล",               en: "Billing note issued",        icon: "i:file-text" },
+  { key: "payment_in",     group: "ขาย",    th: "ลูกค้าจ่ายเงิน (ใบวางบิล)",          en: "Customer paid",              icon: "i:cash" },
   { key: "dn_shipped",     group: "ขาย",    th: "ออกใบส่งของ",              en: "Delivery note issued",                  icon: "i:truck-delivery" },
   { key: "stock_low",      group: "คลัง",   th: "สต็อกต่ำกว่าขั้นต่ำ",        en: "Stock below minimum",        icon: "i:box" },
   { key: "file_uploaded",  group: "ทั่วไป",  th: "มีไฟล์ใหม่เข้า",            en: "New file uploaded",          icon: "i:upload" },
   { key: "task_overdue",   group: "ทั่วไป",  th: "งานเกินกำหนด",             en: "Task overdue",               icon: "i:alarm" },
-  { key: "schedule",       group: "ทั่วไป",  th: "ตามเวลา (ทุกวัน / ทุกสัปดาห์)", en: "On a schedule",            icon: "i:calendar" },
+  { key: "schedule",       group: "ตามเวลา", th: "ทุกวัน: สรุปที่ครบกำหนดวันนี้", en: "Daily: due today",           icon: "i:calendar" },
+  { key: "doc_overdue",    group: "ตามเวลา", th: "เอกสารเกินกำหนด N วัน",      en: "Documents N days overdue",   icon: "i:alarm" },
+  { key: "doc_due_soon",   group: "ตามเวลา", th: "เอกสารใกล้ครบกำหนด (อีก N วัน)", en: "Documents due in N days", icon: "i:calendar" },
 ];
 
 /** การกระทำ "ให้" */

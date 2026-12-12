@@ -18,6 +18,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { writeAuditMany } from "@/lib/audit";
 import { loadLineConfig, linePush, lineText } from "@/lib/line-send";
 import { dropDisabledBells } from "@/lib/bell-switch";
+import { fireFlowRules } from "@/lib/flow-steps-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -134,5 +135,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     } catch (e) { console.warn("[pr-approve] reject notify failed:", e); }
   }
 
+  if (action === "approve") {
+    const nos = usable.map((p) => String(p.pr_no ?? "")).filter(Boolean);
+    await fireFlowRules(admin, "pr_approved", { title: `อนุมัติใบขอซื้อ ${usable.length} ใบ`, body: usable.slice(0, 8).map((p) => `${p.pr_no ?? ""} ${p.item_name ?? ""}`.trim()).join("\n"), link: "/purchasing/orders", data: { count: usable.length, doc_no: nos[0] ?? "" } });
+  }
   return NextResponse.json({ ok: true, action, updated: ids.length, error: null });
 }

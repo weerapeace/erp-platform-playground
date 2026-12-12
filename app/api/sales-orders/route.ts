@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { requireSignedIn, rpcAccessDenied } from "@/lib/api-auth";
+import { fireFlowRules } from "@/lib/flow-steps-server";
+import { supabaseAdmin } from "@/lib/supabase-admin";
 
 // ---- Types ----
 
@@ -101,5 +103,11 @@ export async function POST(request: NextRequest) {
     p_header: body.header ?? {}, p_lines: body.lines ?? [], p_actor: body.actor ?? null,
   });
   if (error) return rpcAccessDenied(error, {}) ?? NextResponse.json({ error: error.message }, { status: 500 });
+  // กฎเส้นทางงาน: ออกใบขาย/ใบกำกับ — ล้มเงียบ
+  try {
+    const admin = supabaseAdmin();
+    const { data: so } = await admin.from("erp_playground_sales_orders").select("so_number, customer_name, grand_total").eq("id", String(data)).maybeSingle();
+    if (so) await fireFlowRules(admin, "invoice_created", { title: `ออกใบขาย ${so.so_number ?? ""}`, body: String(so.customer_name ?? ""), link: `/sales-orders?open=${data}`, data: { amount: Number(so.grand_total) || 0, customer: String(so.customer_name ?? ""), doc_no: String(so.so_number ?? "") } });
+  } catch { /* ไม่ขวางงานหลัก */ }
   return NextResponse.json({ id: data, error: null });
 }

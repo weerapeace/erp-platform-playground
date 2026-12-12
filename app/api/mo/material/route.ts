@@ -12,6 +12,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
 import { writeAudit, auditChangeMeta, type AuditChangeRecord } from "@/lib/audit";
 import { friendlyDbError } from "../../master-v2/[entity]/route";
+import { fireFlowRules } from "@/lib/flow-steps-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -56,6 +57,7 @@ export async function PATCH(request: NextRequest): Promise<NextResponse> {
       count: batchIds.length, ...patch, component_sku: prev[0]?.component_sku ?? null, component: prev[0]?.component_name ?? null,
       mo_nos: moNos.slice(0, 10).join(", ") + (moNos.length > 10 ? ` …(+${moNos.length - 10})` : ""), ...(prev.length ? { changes } : {}),
     } }).then(() => {}, () => {});
+    if (patch.is_ready === true) await firePrepReady(admin, prev.filter((r) => !r.is_ready).map((r) => String(r.mo_no ?? "")));
     return NextResponse.json({ count: batchIds.length, ...patch, error: null });
   }
   const { data: row } = await admin.from("mo_material_summary").select("mo_no, component_sku, component_name, is_ready, cut_done, on_hand_qty, to_purchase_qty").eq("id", body.id).maybeSingle();
@@ -72,6 +74,7 @@ export async function PATCH(request: NextRequest): Promise<NextResponse> {
       ...auditChangeMeta(row as Record<string, unknown>, Object.fromEntries(Object.entries(patch).filter(([k]) => k !== "cut_done_at"))),
     },
   }).then(() => {}, () => {});
+  if (patch.is_ready === true && !(row as { is_ready?: boolean }).is_ready) await firePrepReady(admin, [String((row as { mo_no?: string }).mo_no ?? "")]);
 
   return NextResponse.json({ id: body.id, ...patch, error: null });
 }
@@ -121,4 +124,16 @@ async function patchItems(body: Body, user: { id: string; email?: string | null 
     },
   });
   return NextResponse.json({ count: done.length, error: null });
+}
+
+/** กฎเส้นทางงาน: ใบสั่งผลิตที่วัตถุดิบ "เตรียมแล้ว" ครบทุกแถว → "prep_ready" (ล้มเงียบ · สูงสุด 10 ใบต่อครั้ง) */
+async function firePrepReady(admin: ReturnType<typeof supabaseAdmin>, moNos: string[]): Promise<void> {
+  try {
+    const nos = [...new Set(moNos.filter(Boolean))].slice(0, 10);
+    if (!nos.length) return;
+    const { data } = await admin.from("mo_material_summary").select("mo_no, is_ready").in("mo_no", nos).eq("is_active", true);
+    const notReady = new Set(((data ?? []) as { mo_no: string; is_ready: boolean | null }[]).filter((r) => !r.is_ready).map((r) => r.mo_no));
+    for (const no of nos.filter((n) => !notReady.has(n)))
+      await fireFlowRules(admin, "prep_ready", { title: `ของพร้อมผลิต ${no}`, body: "เตรียมวัตถุดิบครบทุกรายการแล้ว", link: "/master/work-board", data: { doc_no: no } });
+  } catch { /* ไม่ขวางงานหลัก */ }
 }

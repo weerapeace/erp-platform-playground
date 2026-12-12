@@ -19,6 +19,10 @@
       "schedule": "10 1 * * *"
     },
     {
+      "path": "/api/cron/flow-rules",
+      "schedule": "0 1 * * *"
+    },
+    {
       "path": "/api/cron/wo-due-soon",
       "schedule": "0 2 * * *"
     },

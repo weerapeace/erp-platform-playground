@@ -443,6 +443,15 @@ export const OFFICE_WORKERS: OfficeWorker[] = [
     files: ["app/api/cron/debt-due/route.ts", "lib/debt-reminders.ts"],
   },
   {
+    id: "flow-rules", zone: "production", kind: "auto", icon: "⏰",
+    title: "ผู้เช็กกฎตามเวลา (เส้นทางงาน)", titleEn: "Work-flow time rules",
+    does: "ทุกเช้าเช็กกฎตามเวลาที่เปิดใช้: ครบกำหนดวันนี้ · เกินกำหนด N วัน · ใกล้ครบกำหนด → ส่งข้อความสรุป 1 ข้อความต่อกฎ",
+    trigger: `${DAILY} 08:00`, cron: "/api/cron/flow-rules", everyHours: 24,
+    can: ["อ่านวันครบกำหนดของใบสั่งผลิต/ใบสั่งขาย/ใบสั่งซื้อ/ใบวางบิล/ใบจ่ายงาน/งาน", "ส่งแจ้งตามกฎ (กระดิ่ง · LINE กลุ่ม · อีเมล) และสร้างงานถ้ากฎสั่ง"], cannot: ["แก้หรือปิดเอกสาร", "สร้างเอกสารจริง"],
+    source: "ประวัติ flow_rule.fire (ดูในป๊อปเส้นทางงาน › ดูประวัติ)", href: "/master/production-home",
+    files: ["app/api/cron/flow-rules/route.ts", "lib/flow-steps-server.ts"],
+  },
+  {
     id: "subscriptions", zone: "finance", kind: "auto", icon: "🗓️",
     title: "ผู้เตือนต่ออายุบริการ", titleEn: "Renewal reminder",
     does: "เตือนก่อนถึงวันต่ออายุบริการรายเดือน/รายปี",

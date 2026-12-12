@@ -176,5 +176,10 @@
   - 3 คู่ (`FLOW_DOC_TYPES`): ลูกค้าตอบรับ → ใบสั่งขาย (`/sales/orders?new=1&from_quote=`) · ใบสั่งขายใหม่ → ใบสั่งผลิต (เปิดใบสั่งขายนั้น กดเปิดใบสั่งผลิต · ไม่ขึ้นการ์ดถ้าเปิดไปแล้ว) · ออกใบส่งของ → ใบวางบิล (`/billing-notes?new=1&so=`)
   - เหตุการณ์ใหม่: quote_accepted (`app/api/quotations/run.ts`) · so_created · mo_opened (`so-orders` + `mo`) · dn_shipped (`delivery-notes`) · ใบต้นทางส่งใน `ev.data.source`
   - ย้อนกลับกฎ = ทิ้งการ์ดที่ยังเปิด · ใบต้นทางเดียวกัน+ประเภทเดียวกันไม่ขึ้นการ์ดซ้ำ · การ์ดปิดแล้วเก็บ 30 วัน
-- แผนรอบถัดไป: 3 เหตุการณ์ทุกขั้น + ตามเวลา · 4 เปลี่ยนสถานะ / Drive / มอบหมาย / Discord / ใบปรับสต็อกร่าง
+- รอบ 3 (2026-12-12 · เลือกข้อเสนอ 1-5): เหตุการณ์ครบทุกกล่อง + กฎตามเวลา
+  - เหตุการณ์ใหม่ (`LIVE_TRIGGERS`): ds_created · mo_done (ปิดใบอัตโนมัติ) · pr_approved · prep_ready (วัตถุดิบเตรียมครบทั้งใบ) · wo_issued · wo_submitted · qc_failed · invoice_created · bn_created (`app/api/billing-notes/flow-rules.ts` เรียกจาก POST + batch) · payment_in (ปุ่ม "ชำระแล้ว")
+  - ตามเวลา (`TIME_TRIGGERS`): schedule (ครบกำหนดวันนี้ · เลือกวันในสัปดาห์) · doc_overdue (เกิน ≥ N วัน) · doc_due_soon (ภายใน N วัน) · เอกสาร `TIME_DOCS` = ใบสั่งผลิต/ใบสั่งขาย/ใบสั่งซื้อ/ใบวางบิล/ใบจ่ายงาน/งาน (สถานะ "ยังไม่เสร็จ" ตามฐานข้อมูลจริง)
+  - cron `/api/cron/flow-rules` 08:00 ไทย (vercel.json · ลงทะเบียนใน lib/ai-office) → `runTimeRules`: 1 ข้อความสรุป/กฎ/วัน · ไม่มีรายการ = ไม่ส่ง · ใบเดิมเตือนซ้ำไม่ถี่กว่า repeat_days · จำไว้ใน erp_canvas_sketches flow_map_canvas/steps_timer · `?dry=1` = ดูอย่างเดียว (แอดมิน)
+  - ปุ่ม "ลองกฎ" ของกฎเวลา = รายการจริงของวันนี้ ไม่ส่ง
+- แผนรอบถัดไป: 4 เปลี่ยนสถานะ / Drive / มอบหมาย / Discord / ใบปรับสต็อกร่าง
 - เพิ่มตัวกระตุ้น: ใส่ใน `LIVE_TRIGGERS` + `TRIGGER_FIELDS` + เรียก `fireFlowRules(admin, key, { title, body, link, data })` ในไฟล์นั้น (เทสต์ `lib/__tests__/flow-steps.test.ts` เช็กให้)

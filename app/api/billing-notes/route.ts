@@ -4,6 +4,7 @@ import { requireSignedIn, rpcAccessDenied } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { checkSameCompanySOs } from "@/lib/company-check";
 import { creditNotesForSoIds, sumCredit, type LinkedCreditNote } from "@/lib/credit-note-link";
+import { fireBnCreated } from "./flow-rules";
 
 // ---- Types ----
 
@@ -127,5 +128,7 @@ export async function POST(request: NextRequest) {
     p_header: body.header ?? {}, p_so_ids: body.so_ids ?? [], p_actor: body.actor ?? null,
   });
   if (error) return rpcAccessDenied(error, {}) ?? NextResponse.json({ error: error.message }, { status: 500 });
+  await fireBnCreated([String(data)]);   // กฎเส้นทางงาน: ออกใบวางบิล
   return NextResponse.json({ id: data, error: null });
 }
+

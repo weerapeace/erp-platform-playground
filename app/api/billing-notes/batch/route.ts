@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { requireSignedIn, rpcAccessDenied } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { fireBnCreated } from "../flow-rules";   // กฎเส้นทางงาน: ออกใบวางบิล
 
 /**
  * POST /api/billing-notes/batch — เลือกใบกำกับหลายลูกค้าทีเดียว → ออกใบวางบิลแยกตามลูกค้า (เจ้าของสั่ง 2026-11-03)
@@ -74,5 +75,6 @@ export async function POST(request: NextRequest) {
     p_groups: pGroups, p_actor: body.actor ?? null,
   });
   if (error) return rpcAccessDenied(error, { data: null }) ?? NextResponse.json({ data: null, error: error.message }, { status: 400 });
+  await fireBnCreated(((Array.isArray(data) ? data : []) as { id?: string }[]).map((b) => String(b?.id ?? "")).filter(Boolean));
   return NextResponse.json({ data, error: null });
 }

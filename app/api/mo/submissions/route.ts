@@ -11,6 +11,7 @@ import { writeAudit } from "@/lib/audit";
 import { syncWoLabor } from "@/lib/wo-labor";
 import { notifyEvent, pushLineTpl, boardLink } from "@/lib/board-notify";
 import { syncAutoClose } from "../auto-close";
+import { fireFlowRules } from "@/lib/flow-steps-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -102,6 +103,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   // ส่งคืนครบ + ขายครบแล้ว → ปิดใบสั่งผลิตให้อัตโนมัติ (กฎกลาง lib/mo-auto-close)
   await syncAutoClose(admin, [wo.mo_no as string | null], { id: user?.id, name: user?.email ?? null }, "submission");
   if (quiet) return NextResponse.json({ id: subId, error: null });
+  await fireFlowRules(admin, "wo_submitted", { title: `ช่างส่งงาน ${wo.wo_no ?? ""}`, body: `${wo.product_sku ?? ""} ${wo.product_name ?? ""} · ${qty} ชิ้น · ${effWorker ?? "—"}`, link: "/master/qc-warehouse", data: { count: qty, doc_no: String(wo.wo_no ?? "") } });
 
   // แจ้งเตือน "มีงานรอ QC" (best-effort): กระดิ่ง (หัวหน้า) + LINE กลุ่ม QC
   await notifyEvent(admin, "qc.pending", "mo_work_order", wo_id, user?.id ?? null, {

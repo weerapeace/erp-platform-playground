@@ -11,6 +11,7 @@ import { writeAuditMany } from "@/lib/audit";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { parseSkipped } from "@/lib/mo-skip";
 import { AUTO_CLOSE_REASON, AUTO_REOPEN_REASON, autoCloseAction } from "@/lib/mo-auto-close";
+import { fireFlowRules } from "@/lib/flow-steps-server";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 type Row = Record<string, unknown>;
@@ -94,6 +95,7 @@ export async function syncAutoClose(
         metadata: { mo_no: m.mo_no, field: "status", old_value: "done", new_value: back, auto: true, via, reason: AUTO_REOPEN_REASON } });
     }
     if (audit.length) await writeAuditMany(admin, audit);
+    if (out.closed.length) await fireFlowRules(admin, "mo_done", { title: `ใบสั่งผลิตเสร็จ ${out.closed.length} ใบ`, body: out.closed.slice(0, 10).join(", "), link: "/master/manufacturing-orders", data: { count: out.closed.length, doc_no: out.closed[0] } });
   } catch (e) {
     console.error("[mo auto-close] ข้าม:", e instanceof Error ? e.message : e);
   }

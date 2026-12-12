@@ -7,6 +7,7 @@ import {
   FLOW_STEP_IDS, FLOW_STEP_JOURNEY, FLOW_STEP_SHORT, LIVE_TRIGGERS, LIVE_ACTIONS,
   cleanFlowSteps, flowStepPlays, liveSteps, ruleProblems, flowStepsDiff, emptyFlowSteps, condsPass, fillTaskTitle, FLOW_RULE_TEMPLATES,
   FLOW_DOC_TYPES, docTypesFor, docCreateLink, cleanInbox, type FlowRule, type FlowCard,
+  TIME_TRIGGERS, TIME_DOCS, isTimeTrigger, isLiveTrigger, timeWindow, scheduleRunsOn, dueForRepeat, timeDocFor, TRIGGER_FIELDS,
 } from "@/lib/flow-steps";
 
 const read = (p: string) => readFileSync(resolve(process.cwd(), p), "utf8");
@@ -143,5 +144,56 @@ describe("รอบ 2 · สร้างเอกสาร (รอยืนย�
     expect(api).toContain("writeAuditFor");
     expect(read("components/flow-map/steps/index.tsx")).toContain("<FlowInbox");
     expect(read("app/master/production-home/page.tsx")).toContain("flow-map/steps/inbox-count");
+  });
+});
+
+describe("รอบ 3 · เหตุการณ์ทุกกล่อง + ตามเวลา", () => {
+  it("ทุกกล่องมีเหตุการณ์ที่ต่อจริงอย่างน้อย 1 ตัว (ยกเว้นทางเข้าที่ใช้กฎเวลา)", () => {
+    const covered = new Set(Object.values(LIVE_TRIGGERS).map((v) => v.step));
+    for (const id of FLOW_STEP_IDS) expect(covered.has(id), id).toBe(true);
+  });
+  it("ทุกเหตุการณ์มีช่อง “ถ้า” ที่ส่งค่ามา", () => {
+    for (const k of [...Object.keys(LIVE_TRIGGERS), ...Object.keys(TIME_TRIGGERS)]) expect(TRIGGER_FIELDS[k], k).toBeTruthy();
+  });
+  it("กฎตามเวลา: มีในทะเบียน · นับเป็นใช้ได้จริง · cron เรียก runTimeRules · ตั้งใน vercel.json 08:00 ไทย", () => {
+    const keys = new Set(AUTO_TRIGGERS.map((a) => a.key));
+    for (const k of Object.keys(TIME_TRIGGERS)) { expect(keys.has(k), k).toBe(true); expect(isTimeTrigger(k)).toBe(true); expect(isLiveTrigger(k)).toBe(true); }
+    expect(read("app/api/cron/flow-rules/route.ts")).toContain("runTimeRules");
+    expect(read("app/api/cron/flow-rules/route.ts")).toContain("isTrustedCron");
+    const crons = (JSON.parse(read("vercel.json")).crons as { path: string; schedule: string }[]);
+    expect(crons.find((c) => c.path === "/api/cron/flow-rules")?.schedule).toBe("0 1 * * *");
+  });
+  it("ใบวางบิล: POST + batch เรียกตัวช่วยกฎ", () => {
+    expect(read("app/api/billing-notes/route.ts")).toContain("fireBnCreated(");
+    expect(read("app/api/billing-notes/batch/route.ts")).toContain("fireBnCreated(");
+    expect(read("app/api/billing-notes/route.ts")).not.toMatch(/^export async function fireBnCreated/m);
+  });
+  it("ช่วงวัน: เกินกำหนด / ใกล้ครบ / วันนี้", () => {
+    const today = "2026-12-12";
+    expect(timeWindow("doc_overdue", { doc: "mo", days: 2 }, today)).toEqual({ from: null, to: "2026-12-10" });
+    expect(timeWindow("doc_due_soon", { doc: "bn", days: 3 }, today)).toEqual({ from: "2026-12-12", to: "2026-12-15" });
+    expect(timeWindow("schedule", { doc: "po", days: 0 }, today)).toEqual({ from: today, to: today });
+  });
+  it("วันในสัปดาห์ + เตือนซ้ำ", () => {
+    expect(scheduleRunsOn({ doc: "po", days: 0, weekdays: [1, 2, 3, 4, 5] }, "2026-12-12")).toBe(false);   // เสาร์
+    expect(scheduleRunsOn({ doc: "po", days: 0, weekdays: [6] }, "2026-12-12")).toBe(true);
+    expect(scheduleRunsOn({ doc: "po", days: 0 }, "2026-12-13")).toBe(true);
+    expect(dueForRepeat(undefined, 3, "2026-12-12")).toBe(true);
+    expect(dueForRepeat("2026-12-10", 3, "2026-12-12")).toBe(false);
+    expect(dueForRepeat("2026-12-09", 3, "2026-12-12")).toBe(true);
+    expect(dueForRepeat("2026-12-11", undefined, "2026-12-12")).toBe(true);
+  });
+  it("cleanFlowSteps เก็บ time · ruleProblems เช็กเอกสาร · แม่แบบเวลาผ่านตัวตรวจ", () => {
+    const base = { id: "r_time1", step: "mo", title: "x", auto: { when: { key: "doc_overdue" }, acts: [{ key: "notify_line" }], status: "on" }, to: { users: [], emails: [], line: "production" } };
+    const r = cleanFlowSteps({ rules: [{ ...base, time: { doc: "mo", days: 999, weekdays: [9, 1, 1], repeat_days: 2 } }] }).rules[0] as FlowRule;
+    expect(r.time).toEqual({ doc: "mo", days: 90, weekdays: [1, 6], repeat_days: 2 });
+    expect(cleanFlowSteps({ rules: [{ ...base, time: { doc: "zzz", days: 1 } }] }).rules[0].time).toBeUndefined();
+    expect(ruleProblems(cleanFlowSteps({ rules: [base] }).rules[0]).join()).toContain("ยังไม่ได้เลือกเอกสาร");
+    expect(timeDocFor("bn")).toBe("bn"); expect(timeDocFor("gr")).toBe("po"); expect(timeDocFor("zz")).toBe("task");
+    for (const id of ["mo_overdue", "bn_due_soon", "po_daily"]) {
+      const tp = FLOW_RULE_TEMPLATES.find((x) => x.id === id)!;
+      expect(tp.make().time?.doc, id).toBeTruthy();
+      expect(TIME_DOCS[tp.make().time!.doc]).toBeTruthy();
+    }
   });
 });

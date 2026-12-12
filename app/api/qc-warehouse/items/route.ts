@@ -30,6 +30,7 @@ import { writeAudit, writeAuditId, writeAuditMany } from "@/lib/audit";
 import { notifyEvent, pushLineTpl, dmEmployeeByName, boardLink } from "@/lib/board-notify";
 import { syncWoLabor } from "@/lib/wo-labor";
 import { syncAutoClose } from "../../mo/auto-close";
+import { fireFlowRules } from "@/lib/flow-steps-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -181,6 +182,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
         const reasons = bad.map((b) => `${b.reason} ${b.qty}`).join(", ");
         const link = boardLink("/master/qc-warehouse");
         await notifyEvent(admin, "qc.defect", "qc_warehouse_items", wo_id, actor.actorId, { sku: wo.product_sku, product_name: wo.product_name ?? wo.product_sku, reason: reasons, qty: badTotal, worker: wo.assignee_name ?? "—", mo_no: wo.mo_no });
+        await fireFlowRules(admin, "qc_failed", { title: `QC ไม่ผ่าน ${badTotal} ชิ้น`, body: `${wo.product_sku ?? ""} ${wo.product_name ?? ""} · ${reasons} · ${wo.assignee_name ?? "—"}`, link: "/master/qc-warehouse", data: { count: badTotal, doc_no: String(wo.mo_no ?? "") } });
         await pushLineTpl(admin, "qc", "qc_defect", { sku: wo.product_sku ?? "", product_name: wo.product_name ?? "", reason: reasons, qty: badTotal, worker: wo.assignee_name ?? "—", link });
         await dmEmployeeByName(admin, wo.assignee_name, `⚠️ งานมีของเสีย\n${wo.product_sku ?? ""} · ${wo.product_name ?? ""}\n${reasons} (${badTotal} ชิ้น)\n🔗 ${link}`);
       }

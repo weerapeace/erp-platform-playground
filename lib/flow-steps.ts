@@ -50,9 +50,62 @@ export const LIVE_TRIGGERS: Record<string, { files: string[]; step: string }> = 
   so_created:     { files: ["app/api/so-orders/route.ts"],             step: "so" },
   mo_opened:      { files: ["app/api/mo/route.ts", "app/api/so-orders/route.ts"], step: "mo" },
   dn_shipped:     { files: ["app/api/delivery-notes/route.ts"],        step: "dn" },
+  // รอบ 3 (2026-12-12) — ครบทุกกล่อง
+  ds_created:      { files: ["app/api/design-sheets/route.ts"],             step: "ds" },
+  mo_done:         { files: ["app/api/mo/auto-close.ts"],                   step: "mo" },
+  pr_approved:     { files: ["app/api/purchasing/pr-approve/route.ts"],     step: "pr" },
+  prep_ready:      { files: ["app/api/mo/material/route.ts"],               step: "prep" },
+  wo_issued:       { files: ["app/api/mo/work-orders/route.ts"],            step: "wo" },
+  wo_submitted:    { files: ["app/api/mo/submissions/route.ts"],            step: "sub" },
+  qc_failed:       { files: ["app/api/qc-warehouse/items/route.ts"],        step: "qc" },
+  invoice_created: { files: ["app/api/sales-orders/route.ts"],              step: "bill" },
+  bn_created:      { files: ["app/api/billing-notes/flow-rules.ts"], step: "bn" },   // เรียกจาก billing-notes POST + batch
+  payment_in:      { files: ["app/api/billing-notes/[id]/transition/route.ts"], step: "bn" },
 };
+
+// ── กฎตามเวลา (รอบ 3 · เจ้าของเลือก 2026-12-12: สรุปวันละข้อความ · เช็กวันละครั้ง 08:00 · ใกล้ครบกำหนด · เตือนซ้ำทุก N วัน · ลองทดสอบดูรายการจริง) ──
+/** ตัวเช็กเวลา (`app/api/cron/flow-rules` เรียกทุกเช้า 08:00 เวลาไทย) — ใช้ได้ทุกกล่อง */
+export const TIME_TRIGGERS: Record<string, { file: string }> = {
+  schedule:     { file: "app/api/cron/flow-rules/route.ts" },
+  doc_overdue:  { file: "app/api/cron/flow-rules/route.ts" },
+  doc_due_soon: { file: "app/api/cron/flow-rules/route.ts" },
+};
+export const isTimeTrigger = (k: unknown): boolean => typeof k === "string" && k in TIME_TRIGGERS;
 export type LiveTrigger = keyof typeof LIVE_TRIGGERS;
-export const isLiveTrigger = (k: unknown): k is LiveTrigger => typeof k === "string" && k in LIVE_TRIGGERS;
+export const isLiveTrigger = (k: unknown): k is LiveTrigger => typeof k === "string" && (k in LIVE_TRIGGERS || k in TIME_TRIGGERS);
+/** เอกสารที่กฎตามเวลาเช็ก "วันครบกำหนด" ได้ (ยังไม่เสร็จ = ตามสถานะในฐานข้อมูลจริง) */
+export type TimeDoc = "mo" | "so" | "po" | "bn" | "wo" | "task";
+export const TIME_DOCS: Record<TimeDoc, { th: string; en: string; open: string; open_en: string; href: string; steps: string[] }> = {
+  mo:   { th: "ใบสั่งผลิต", en: "Production orders", open: "ยังไม่เสร็จ", open_en: "not done", href: "/master/manufacturing-orders", steps: ["mo", "prep"] },
+  so:   { th: "ใบสั่งขาย", en: "Sales orders", open: "ยังไม่ส่ง", open_en: "not shipped", href: "/sales/orders", steps: ["qt", "so", "dn", "ds"] },
+  po:   { th: "ใบสั่งซื้อ", en: "Purchase orders", open: "ยังไม่ได้ของ", open_en: "not received", href: "/purchasing/orders", steps: ["pr", "gr"] },
+  bn:   { th: "ใบวางบิล", en: "Billing notes", open: "ลูกค้ายังไม่จ่าย", open_en: "unpaid", href: "/billing-notes", steps: ["bn", "bill"] },
+  wo:   { th: "ใบจ่ายงาน", en: "Work orders", open: "ช่างยังไม่ส่ง", open_en: "not submitted", href: "/master/work-board", steps: ["wo", "sub", "qc"] },
+  task: { th: "งาน (Task)", en: "Tasks", open: "ยังไม่เสร็จ", open_en: "not done", href: "/tasks", steps: [] },
+};
+export const timeDocFor = (step: string): TimeDoc => ((Object.keys(TIME_DOCS) as TimeDoc[]).find((k) => TIME_DOCS[k].steps.includes(step)) ?? "task");
+export type FlowTimeSpec = { doc: TimeDoc; days: number; weekdays?: number[]; repeat_days?: number };
+/** ชื่อวัน (0 = อาทิตย์) */
+export const WEEKDAYS: { th: string; en: string }[] = [
+  { th: "อา", en: "Su" }, { th: "จ", en: "Mo" }, { th: "อ", en: "Tu" }, { th: "พ", en: "We" }, { th: "พฤ", en: "Th" }, { th: "ศ", en: "Fr" }, { th: "ส", en: "Sa" },
+];
+/** ช่วงวันครบกำหนดที่กฎนี้หา (วันที่แบบ YYYY-MM-DD เวลาไทย) — schedule = ครบกำหนดวันนี้ · overdue = เลยมาแล้ว ≥ N วัน · due_soon = ภายใน N วันข้างหน้า */
+export function timeWindow(trigger: string, spec: FlowTimeSpec, today: string): { from: string | null; to: string } {
+  const add = (d: number) => new Date(Date.parse(today + "T00:00:00Z") + d * 86400_000).toISOString().slice(0, 10);
+  if (trigger === "doc_overdue") return { from: null, to: add(-Math.max(1, spec.days)) };
+  if (trigger === "doc_due_soon") return { from: today, to: add(Math.max(1, spec.days)) };
+  return { from: today, to: today };
+}
+/** วันนี้กฎ "ทุกวัน" ทำงานไหม (ไม่ได้เลือกวัน = ทุกวัน) */
+export const scheduleRunsOn = (spec: FlowTimeSpec | undefined, today: string): boolean =>
+  !spec?.weekdays?.length || spec.weekdays.includes(new Date(today + "T00:00:00Z").getUTCDay());
+/** เตือนซ้ำ: เอกสารที่แจ้งไปแล้วภายใน repeat_days วัน = ข้าม (0/ไม่ตั้ง = แจ้งทุกวัน) */
+export function dueForRepeat(lastSent: string | undefined, repeatDays: number | undefined, today: string): boolean {
+  if (!lastSent || !repeatDays) return true;
+  return (Date.parse(today) - Date.parse(lastSent)) / 86400_000 >= repeatDays;
+}
+export type FlowTimerState = { kind: "flow_timer"; v: 1; rules: Record<string, { last?: string; docs?: Record<string, string> }> };
+export const TIMER_ENTITY_ID = "steps_timer";
 /** การกระทำที่ทำได้จริงรอบนี้ (แจ้งเท่านั้น) — สร้าง/เปลี่ยนเอกสาร = "รอบถัดไป" */
 export const LIVE_ACTIONS = new Set(["notify_app", "notify_line", "send_email", "create_task", "create_doc"]);
 
@@ -74,6 +127,19 @@ export const TRIGGER_FIELDS: Record<string, CondField[]> = {
   so_created: ["count", "amount", "customer", "doc_no"],
   mo_opened: ["count", "doc_no"],
   dn_shipped: ["count", "customer", "doc_no"],
+  ds_created: ["doc_no"],
+  mo_done: ["count", "doc_no"],
+  pr_approved: ["count", "doc_no"],
+  prep_ready: ["doc_no"],
+  wo_issued: ["count", "doc_no"],
+  wo_submitted: ["count", "doc_no"],
+  qc_failed: ["count", "doc_no"],
+  invoice_created: ["amount", "customer", "doc_no"],
+  bn_created: ["count", "amount", "customer", "doc_no"],
+  payment_in: ["amount", "customer", "doc_no"],
+  schedule: ["count"],
+  doc_overdue: ["count"],
+  doc_due_soon: ["count"],
 };
 export type CondOp = "gt" | "lt" | "eq" | "contains";
 export const COND_OPS: Record<CondOp, { th: string; en: string; kinds: ("num" | "text")[] }> = {
@@ -152,11 +218,14 @@ export function fillTaskTitle(tpl: string, ev: { title: string; data?: FlowEvent
 }
 
 // ── กฎสำเร็จรูป (เริ่มจากตัวอย่าง แล้วแก้ต่อ) ──
-export type FlowRuleTemplate = { id: string; step: string; th: string; en: string; make: () => Pick<FlowRule, "title" | "auto" | "conds" | "join" | "task" | "doc"> };
+export type FlowRuleTemplate = { id: string; step: string; th: string; en: string; make: () => Pick<FlowRule, "title" | "auto" | "conds" | "join" | "task" | "doc" | "time"> };
 export const FLOW_RULE_TEMPLATES: FlowRuleTemplate[] = [
   { id: "qt_to_so", step: "qt", th: "ลูกค้าตอบรับ → ใบสั่งขาย (รอยืนยัน)", en: "Quote accepted → sales order (to confirm)", make: () => ({ title: "ลูกค้าตอบรับ — เตรียมเปิดใบสั่งขาย", auto: { when: { key: "quote_accepted" }, acts: [{ key: "create_doc" }], status: "plan" }, doc: { type: "so" } }) },
   { id: "so_to_mo", step: "so", th: "ได้ใบสั่งขาย → ใบสั่งผลิต (รอยืนยัน)", en: "New sales order → production order (to confirm)", make: () => ({ title: "ใบสั่งขายใหม่ — เตรียมเปิดใบสั่งผลิต", auto: { when: { key: "so_created" }, acts: [{ key: "create_doc" }], status: "plan" }, doc: { type: "mo" } }) },
   { id: "dn_to_bn", step: "dn", th: "ออกใบส่งของ → ใบวางบิล (รอยืนยัน)", en: "Delivery note → billing note (to confirm)", make: () => ({ title: "ส่งของแล้ว — เตรียมวางบิล", auto: { when: { key: "dn_shipped" }, acts: [{ key: "create_doc" }], status: "plan" }, doc: { type: "bn" } }) },
+  { id: "mo_overdue", step: "mo", th: "ใบสั่งผลิตเกินกำหนด 2 วัน → สรุปทุกเช้า", en: "Production orders 2+ days late → morning summary", make: () => ({ title: "ใบสั่งผลิตเกินกำหนด", auto: { when: { key: "doc_overdue" }, acts: [{ key: "notify_app" }], status: "plan" }, time: { doc: "mo", days: 2 } }) },
+  { id: "bn_due_soon", step: "bn", th: "ใบวางบิลครบกำหนดใน 3 วัน → เตือนก่อน", en: "Billing notes due in 3 days → heads-up", make: () => ({ title: "ใบวางบิลใกล้ครบกำหนด", auto: { when: { key: "doc_due_soon" }, acts: [{ key: "notify_app" }], status: "plan" }, time: { doc: "bn", days: 3 } }) },
+  { id: "po_daily", step: "pr", th: "ทุกเช้าวันทำงาน → ของที่ต้องได้วันนี้", en: "Workday mornings → goods due today", make: () => ({ title: "ของที่ต้องได้วันนี้", auto: { when: { key: "schedule" }, acts: [{ key: "notify_app" }], status: "plan" }, time: { doc: "po", days: 0, weekdays: [1, 2, 3, 4, 5, 6] } }) },
   { id: "pr_notify", step: "pr", th: "ส่งใบขอซื้อ → แจ้งในระบบ", en: "PR submitted → notify", make: () => ({ title: "มีใบขอซื้อใหม่ — แจ้งฝ่ายจัดซื้อ", auto: { when: { key: "pr_submitted" }, acts: [{ key: "notify_app" }], status: "plan" } }) },
   { id: "po_big", step: "pr", th: "ใบสั่งซื้อยอดเกิน 10,000 → แจ้ง", en: "PO over 10,000 → notify", make: () => ({ title: "ใบสั่งซื้อยอดสูง — แจ้งหัวหน้า", auto: { when: { key: "po_created" }, acts: [{ key: "notify_app" }], status: "plan" }, conds: [{ field: "amount", op: "gt", value: "10000" }] }) },
   { id: "gr_task", step: "gr", th: "รับของเข้า → สร้างงานตรวจของ", en: "Goods received → inspection task", make: () => ({ title: "รับของแล้ว — สร้างงานตรวจของ", auto: { when: { key: "goods_received" }, acts: [{ key: "create_task" }, { key: "notify_app" }], status: "plan" }, task: { title: "ตรวจของที่รับเข้า {เลขใบ} ({ร้าน})", due_days: 1 } }) },
@@ -173,6 +242,7 @@ export type FlowRule = {
   join?: "and" | "or";
   task?: FlowTaskSpec;        // ตั้งค่าของ "สร้างงาน"
   doc?: FlowDocSpec;          // ตั้งค่าของ "สร้างเอกสาร (รอยืนยัน)"
+  time?: FlowTimeSpec;        // ตั้งค่าของกฎตามเวลา (ทุกวัน / เกินกำหนด / ใกล้ครบกำหนด)
   to: { users: FlowPerson[]; line?: string; emails: string[] };
   deleted_at?: string;        // ลบแบบเก็บไว้ก่อน (กู้คืนได้ 30 วัน)
   updated_at?: string;
@@ -217,11 +287,18 @@ export function cleanFlowSteps(raw: unknown, now = Date.now()): FlowStepsScene {
     const tTitle = tk ? str(tk.title, 200) : undefined, tWho = tk ? person(tk.assignee) : null;
     const dk = (r.doc ?? null) as Record<string, unknown> | null, dWho = dk ? person(dk.assignee) : null;
     const doc: FlowDocSpec | undefined = dk && typeof dk.type === "string" && dk.type in FLOW_DOC_TYPES ? { type: dk.type as FlowDocType, ...(dWho ? { assignee: dWho } : {}) } : undefined;
+    const tm = (r.time ?? null) as Record<string, unknown> | null;
+    const clampN = (v: unknown, lo: number, hi: number, d: number) => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d; };
+    const time: FlowTimeSpec | undefined = tm && typeof tm.doc === "string" && tm.doc in TIME_DOCS ? {
+      doc: tm.doc as TimeDoc, days: clampN(tm.days, 0, 90, 1),
+      ...(Array.isArray(tm.weekdays) ? { weekdays: [...new Set(tm.weekdays.map((d) => clampN(d, 0, 6, 0)))].sort() } : {}),
+      ...(tm.repeat_days ? { repeat_days: clampN(tm.repeat_days, 1, 30, 1) } : {}),
+    } : undefined;
     const task: FlowTaskSpec | undefined = tTitle ? { title: tTitle, due_days: Math.max(0, Math.min(60, Math.round(Number(tk!.due_days) || 0))), ...(tWho ? { assignee: tWho } : {}) } : undefined;
     return {
       id, step, title: str(r.title, 120) ?? "กฎใหม่", ...(title_en ? { title_en } : {}),
       auto: cleanAuto(r.auto), to: { users, emails, ...(line ? { line } : {}) },
-      ...(conds.length ? { conds, join: r.join === "or" ? "or" as const : "and" as const } : {}), ...(task ? { task } : {}), ...(doc ? { doc } : {}),
+      ...(conds.length ? { conds, join: r.join === "or" ? "or" as const : "and" as const } : {}), ...(task ? { task } : {}), ...(doc ? { doc } : {}), ...(time ? { time } : {}),
       ...(deleted_at ? { deleted_at } : {}), ...(updated_at ? { updated_at } : {}),
     };
   }).filter((r): r is FlowRule => !!r && fresh(r.deleted_at)).slice(0, FLOW_STEP_LIMITS.rules);
@@ -233,7 +310,7 @@ export const liveSteps = (scene: FlowStepsScene): Set<string> =>
   new Set(scene.rules.filter((r) => !r.deleted_at && r.auto.status === "live").map((r) => r.step));
 
 /** กฎใช้งานจริงได้ไหม — คืนเหตุผลที่ยังไม่ทำงาน (ภาษาคน) · [] = พร้อม */
-export function ruleProblems(r: Pick<FlowRule, "auto" | "to"> & Partial<Pick<FlowRule, "task" | "doc">>, t: (th: string, en: string) => string = (th) => th): string[] {
+export function ruleProblems(r: Pick<FlowRule, "auto" | "to"> & Partial<Pick<FlowRule, "task" | "doc" | "time">>, t: (th: string, en: string) => string = (th) => th): string[] {
   const out: string[] = [];
   if (!r.auto.when?.key) out.push(t("ยังไม่ได้เลือก “เมื่อ”", "No trigger picked"));
   else if (!isLiveTrigger(r.auto.when.key)) out.push(t("เหตุการณ์นี้ยังไม่ต่อเข้าระบบ (รอบถัดไป)", "This trigger is not connected yet (next round)"));
@@ -241,6 +318,10 @@ export function ruleProblems(r: Pick<FlowRule, "auto" | "to"> & Partial<Pick<Flo
   if (!live.length) out.push(t("ยังไม่มีการกระทำที่ทำงานได้", "No working action picked"));
   if (live.some((a) => a.key === "notify_app") && !r.to.users.length) out.push(t("แจ้งในระบบ: ยังไม่ได้เลือกคนรับ", "In-app: no recipients"));
   if (live.some((a) => a.key === "notify_line") && !r.to.line) out.push(t("แจ้ง LINE: ยังไม่ได้เลือกกลุ่ม", "LINE: no group picked"));
+  if (isTimeTrigger(r.auto.when?.key)) {
+    if (!r.time?.doc) out.push(t("กฎตามเวลา: ยังไม่ได้เลือกเอกสารที่จะเช็ก", "Time rule: pick which documents to check"));
+    if (live.some((a) => a.key === "create_doc")) out.push(t("กฎตามเวลาสร้างเอกสารไม่ได้ (ไม่มีใบต้นทาง)", "Time rules can't create documents (no source)"));
+  }
   if (live.some((a) => a.key === "create_doc")) {
     if (!r.doc?.type) out.push(t("สร้างเอกสาร: ยังไม่ได้เลือกประเภท", "Create document: no type picked"));
     else if (!docTypesFor(r.auto.when?.key).includes(r.doc.type)) out.push(t(`สร้าง${FLOW_DOC_TYPES[r.doc.type].th}ได้เมื่อ “${FLOW_DOC_TYPES[r.doc.type].from === "quote_accepted" ? "ใบเสนอราคา: ลูกค้าตอบรับ" : FLOW_DOC_TYPES[r.doc.type].from === "so_created" ? "ได้ใบสั่งขายใหม่" : "ออกใบส่งของ"}” เท่านั้น`, "This document type needs a matching trigger"));

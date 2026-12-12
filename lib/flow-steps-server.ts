@@ -13,8 +13,8 @@ import { LINE_SLOTS } from "@/lib/line-registry";
 import { sendEmail, emailConfigured } from "@/lib/email";
 import { absoluteUrl } from "@/lib/app-url";
 import {
-  STEPS_ENTITY_TYPE, STEPS_ENTITY_ID, INBOX_ENTITY_ID, FLOW_DOC_TYPES, LIVE_ACTIONS, cleanFlowSteps, cleanInbox, docCreateLink, docTypesFor, ruleMessage, ruleProblems, condsPass, fillTaskTitle,
-  type LiveTrigger, type FlowRule, type FlowStepsScene, type FlowEventData, type FlowCard, type FlowCardState, type FlowInbox,
+  STEPS_ENTITY_TYPE, STEPS_ENTITY_ID, INBOX_ENTITY_ID, TIMER_ENTITY_ID, TIME_DOCS, isTimeTrigger, timeWindow, scheduleRunsOn, dueForRepeat, FLOW_DOC_TYPES, LIVE_ACTIONS, cleanFlowSteps, cleanInbox, docCreateLink, docTypesFor, ruleMessage, ruleProblems, condsPass, fillTaskTitle,
+  type LiveTrigger, type FlowRule, type FlowStepsScene, type FlowEventData, type FlowCard, type FlowCardState, type FlowInbox, type FlowTimerState, type TimeDoc,
 } from "@/lib/flow-steps";
 import { nextTaskNo } from "@/lib/creative-tasks-server";
 
@@ -274,4 +274,98 @@ export async function setCardsState(admin: Admin, ids: string[], state: FlowCard
     return n ? { ...x, cards } : null;
   });
   return n;
+}
+
+// ── กฎตามเวลา (รอบ 3 · cron ทุกเช้า 08:00 เวลาไทย /api/cron/flow-rules) ──
+/** วันนี้ (YYYY-MM-DD เวลาไทย) */
+export const todayTH = (now = Date.now()): string => new Date(now + 7 * 3600_000).toISOString().slice(0, 10);
+export type TimeDocRow = { id: string; no: string; label: string; due: string };
+/** เอกสารที่ "ยังไม่เสร็จ" และวันครบกำหนดอยู่ในช่วง (สถานะตามฐานข้อมูลจริง 2026-12-12) */
+export async function listTimeDocs(admin: Admin, doc: TimeDoc, w: { from: string | null; to: string }): Promise<TimeDocRow[]> {
+  const cfg: Record<TimeDoc, { table: string; cols: string; due: string; no: string; label: string; f: (q: any) => any }> = {   // eslint-disable-line @typescript-eslint/no-explicit-any
+    mo:   { table: "manufacturing_orders", cols: "id, mo_no, product_name, due_date", due: "due_date", no: "mo_no", label: "product_name", f: (q) => q.eq("is_active", true).in("status", ["draft", "confirmed"]) },
+    so:   { table: "so_orders", cols: "id, order_no, customer_name, due_date", due: "due_date", no: "order_no", label: "customer_name", f: (q) => q.eq("status", "confirmed").is("merged_into_id", null) },
+    po:   { table: "purchase_orders_v2", cols: "id, po_no, expected_date", due: "expected_date", no: "po_no", label: "po_no", f: (q) => q.eq("is_active", true).in("status", ["purchase", "partial"]) },
+    bn:   { table: "erp_playground_billing_notes", cols: "id, bill_number, customer_name, due_date", due: "due_date", no: "bill_number", label: "customer_name", f: (q) => q.not("status", "in", "(paid,cancelled)").is("paid_at", null) },
+    wo:   { table: "mo_work_orders", cols: "id, wo_no, product_name, due_date", due: "due_date", no: "wo_no", label: "product_name", f: (q) => q.eq("is_active", true).neq("status", "done") },
+    task: { table: "erp_creative_tasks", cols: "id, task_no, title, due_date", due: "due_date", no: "task_no", label: "title", f: (q) => q.eq("is_active", true).not("status", "in", "(done,cancelled)") },
+  };
+  const c = cfg[doc];
+  let q = c.f(admin.from(c.table).select(c.cols)).not(c.due, "is", null).lte(c.due, w.to);
+  if (w.from) q = q.gte(c.due, w.from);
+  const { data, error } = await q.order(c.due, { ascending: true }).limit(300);
+  if (error) throw new Error(error.message);
+  return ((data ?? []) as Record<string, unknown>[]).map((r) => ({ id: String(r.id), no: String(r[c.no] ?? ""), label: c.label === c.no ? "" : String(r[c.label] ?? ""), due: String(r[c.due]).slice(0, 10) }));
+}
+const thDate = (d: string) => new Date(d + "T00:00:00Z").toLocaleDateString("th-TH", { day: "numeric", month: "short", timeZone: "UTC" });
+/** ข้อความสรุป 1 ข้อความต่อกฎ (ข้อเสนอ 1) — รายการสูงสุด 15 บรรทัด */
+export function timeSummary(trigger: string, doc: TimeDoc, days: number, rows: TimeDocRow[], today: string): { title: string; body: string } {
+  const d = TIME_DOCS[doc];
+  const title = trigger === "doc_overdue" ? `${d.th}เกินกำหนด ${rows.length} ใบ` : trigger === "doc_due_soon" ? `${d.th}ครบกำหนดใน ${days} วัน · ${rows.length} ใบ` : `${d.th}ครบกำหนดวันนี้ ${rows.length} ใบ`;
+  const late = (due: string) => Math.round((Date.parse(today) - Date.parse(due)) / 86400_000);
+  const lines = rows.slice(0, 15).map((r) => `· ${r.no}${r.label ? " " + r.label.slice(0, 40) : ""} — ${trigger === "doc_overdue" ? `เกิน ${late(r.due)} วัน` : `ครบ ${thDate(r.due)}`}`);
+  if (rows.length > 15) lines.push(`… และอีก ${rows.length - 15} ใบ`);
+  return { title, body: lines.join("\n") };
+}
+export type TimeRuleResult = { rule_id: string; title: string; trigger: string; count: number; status: "sent" | "nothing" | "not_today" | "ran_today" | "error" | "dry"; message?: { title: string; body: string }; error?: string };
+
+async function loadTimer(admin: Admin): Promise<{ state: FlowTimerState; rev: number; exists: boolean }> {
+  const { data } = await admin.from("erp_canvas_sketches").select("scene, rev").eq("entity_type", STEPS_ENTITY_TYPE).eq("entity_id", TIMER_ENTITY_ID).maybeSingle();
+  const s = (data?.scene ?? null) as FlowTimerState | null;
+  return { state: s?.kind === "flow_timer" && s.rules ? s : { kind: "flow_timer", v: 1, rules: {} }, rev: (data?.rev as number) ?? 0, exists: !!data };
+}
+/** บันทึกว่าแจ้งอะไรไปวันไหน (เขียนแบบเช็กเวอร์ชัน · ตัดประวัติเอกสารเก่ากว่า 60 วัน) */
+async function saveTimer(admin: Admin, patch: Record<string, { last: string; docs: string[] }>, today: string): Promise<void> {
+  const cut = new Date(Date.parse(today) - 60 * 86400_000).toISOString().slice(0, 10);
+  for (let i = 0; i < 4; i++) {
+    const cur = await loadTimer(admin);
+    const rules = { ...cur.state.rules };
+    for (const [id, p] of Object.entries(patch)) {
+      const docs = Object.fromEntries(Object.entries(rules[id]?.docs ?? {}).filter(([, d]) => d >= cut));
+      for (const d of p.docs) docs[d] = today;
+      rules[id] = { last: p.last, docs };
+    }
+    const scene: FlowTimerState = { kind: "flow_timer", v: 1, rules };
+    if (!cur.exists) { const { error } = await admin.from("erp_canvas_sketches").insert({ entity_type: STEPS_ENTITY_TYPE, entity_id: TIMER_ENTITY_ID, scene, rev: 1 }); if (!error) return; continue; }
+    const { data } = await admin.from("erp_canvas_sketches").update({ scene, rev: cur.rev + 1, updated_at: new Date().toISOString() })
+      .eq("entity_type", STEPS_ENTITY_TYPE).eq("entity_id", TIMER_ENTITY_ID).eq("rev", cur.rev).select("rev").maybeSingle();
+    if (data) return;
+  }
+}
+/** เหตุการณ์ของกฎตามเวลา 1 กฎ (ใช้ทั้ง cron และปุ่มลองทดสอบ) · sentDocs = เอกสารที่แจ้งไปแล้ว (เตือนซ้ำทุก N วัน) */
+export async function timeRuleEvent(admin: Admin, rule: FlowRule, today: string, sentDocs?: Record<string, string>): Promise<{ ev: FlowRuleEvent; rows: TimeDocRow[] } | null> {
+  const trig = rule.auto.when?.key ?? "", spec = rule.time;
+  if (!isTimeTrigger(trig) || !spec) return null;
+  const all = await listTimeDocs(admin, spec.doc, timeWindow(trig, spec, today));
+  const rows = all.filter((r) => dueForRepeat(sentDocs?.[r.id], spec.repeat_days, today));
+  const m = timeSummary(trig, spec.doc, spec.days, rows, today);
+  return { rows, ev: { title: m.title, body: m.body, link: TIME_DOCS[spec.doc].href, data: { count: rows.length, doc_no: rows[0]?.no ?? "" } } };
+}
+/** cron เรียกวันละครั้ง: ทุกกฎตามเวลาที่ "ใช้งานอยู่" → สรุป 1 ข้อความ/กฎ/วัน · ไม่มีรายการ = ไม่ส่ง · dry = ดูอย่างเดียว */
+export async function runTimeRules(admin: Admin, opts: { dry?: boolean; now?: number } = {}): Promise<TimeRuleResult[]> {
+  const today = todayTH(opts.now);
+  const { scene } = await loadFlowSteps(admin);
+  const rules = scene.rules.filter((r) => !r.deleted_at && r.auto.status === "live" && isTimeTrigger(r.auto.when?.key) && r.time);
+  if (!rules.length) return [];
+  const { state } = await loadTimer(admin);
+  const out: TimeRuleResult[] = [];
+  const patch: Record<string, { last: string; docs: string[] }> = {};
+  for (const rule of rules.slice(0, 30)) {
+    const trig = rule.auto.when!.key!, base = { rule_id: rule.id, title: rule.title, trigger: trig };
+    if (!opts.dry && state.rules[rule.id]?.last === today) { out.push({ ...base, count: 0, status: "ran_today" }); continue; }
+    if (trig === "schedule" && !scheduleRunsOn(rule.time, today)) { out.push({ ...base, count: 0, status: "not_today" }); continue; }
+    try {
+      const r = await timeRuleEvent(admin, rule, today, state.rules[rule.id]?.docs);
+      if (!r || !r.rows.length) { out.push({ ...base, count: 0, status: "nothing" }); if (!opts.dry) patch[rule.id] = { last: today, docs: [] }; continue; }
+      if (opts.dry) { out.push({ ...base, count: r.rows.length, status: "dry", message: { title: r.ev.title, body: r.ev.body } }); continue; }
+      if (!condsPass(rule.conds, rule.join, r.ev.data)) { out.push({ ...base, count: r.rows.length, status: "nothing" }); patch[rule.id] = { last: today, docs: [] }; continue; }
+      await runRule(admin, rule, r.ev, trig);
+      patch[rule.id] = { last: today, docs: r.rows.map((x) => x.id) };
+      out.push({ ...base, count: r.rows.length, status: "sent" });
+    } catch (e) {
+      out.push({ ...base, count: 0, status: "error", error: e instanceof Error ? e.message : String(e) });
+    }
+  }
+  if (!opts.dry && Object.keys(patch).length) await saveTimer(admin, patch, today);
+  return out;
 }

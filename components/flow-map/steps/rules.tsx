@@ -14,7 +14,7 @@ import { apiFetch } from "@/lib/api";
 import { UserPicker, type UserPickerValue } from "@/components/pickers/master";
 import { AUTO_TRIGGERS, AUTO_ACTIONS, AUTO_STATUSES, AUTO_STATUS_META, autoTrigger, autoAction, type AutoStatus } from "@/lib/flow-automation";
 import { LINE_SLOTS } from "@/lib/line-registry";
-import { isLiveTrigger, LIVE_ACTIONS, ruleProblems, COND_FIELDS, COND_OPS, TRIGGER_FIELDS, FLOW_RULE_TEMPLATES, FLOW_DOC_TYPES, docTypesFor, type FlowRule, type FlowStepsScene, type FlowCond, type CondField, type CondOp } from "@/lib/flow-steps";
+import { isLiveTrigger, LIVE_ACTIONS, ruleProblems, COND_FIELDS, COND_OPS, TRIGGER_FIELDS, FLOW_RULE_TEMPLATES, FLOW_DOC_TYPES, docTypesFor, isTimeTrigger, TIME_DOCS, WEEKDAYS, timeDocFor, type TimeDoc, type FlowRule, type FlowStepsScene, type FlowCond, type CondField, type CondOp } from "@/lib/flow-steps";
 import type { FlowStepsApi } from "./use-flow-steps";
 import type { FlowBasket } from "../request";
 
@@ -64,8 +64,8 @@ export function FlowStepRules({ step, stepLabel, api, basket }: { step: string; 
   return (
     <div className="space-y-2 text-[13px]">
       <div className="rounded-lg border border-violet-100 bg-violet-50/40 px-3 py-2 text-[12px] text-violet-800 leading-relaxed">
-        {t("กฎ = “เมื่อ…เกิดขึ้น ถ้า… ให้…” · ทำงานจริงตอนนี้: แจ้ง (กระดิ่ง ERP · LINE กลุ่ม · อีเมล) · สร้างงาน · สร้างเอกสาร (รอยืนยัน) · เหตุการณ์ ส่งใบขอซื้อ · สร้างใบสั่งซื้อ · รับของเข้า · ลูกค้าตอบรับ · ใบสั่งขายใหม่ · เปิดใบสั่งผลิต · ออกใบส่งของ — อย่างอื่นทยอยเปิดรอบถัดไป",
-          "Rule = “when… if… do…” · Live now: notify (ERP bell · LINE group · email) · create task · create document (to confirm) · on PR submitted · PO created · goods received · quote accepted · new sales order · production order opened · delivery note issued — more coming next rounds")}
+        {t("กฎ = “เมื่อ…เกิดขึ้น ถ้า… ให้…” · ทำงานจริงตอนนี้: แจ้ง (กระดิ่ง ERP · LINE กลุ่ม · อีเมล) · สร้างงาน · สร้างเอกสาร (รอยืนยัน) · เหตุการณ์ครบทุกกล่อง (ดูเครื่องหมาย ✓) + ตามเวลา (ทุกวัน · เกินกำหนด · ใกล้ครบกำหนด เช็กทุกเช้า 08:00)",
+          "Rule = “when… if… do…” · Live now: notify (ERP bell · LINE group · email) · create task · create document (to confirm) · triggers on every step (marked ✓) + time-based (daily · overdue · due soon, checked 08:00 every morning)")}
       </div>
       {list.length === 0 && <div className="py-4 text-center text-slate-500">{t("ขั้นนี้ยังไม่มีกฎอัตโนมัติ", "No automation rules for this step yet")}</div>}
       {list.map((r) => {
@@ -189,7 +189,7 @@ function RuleEditor({ initial, onCancel, onSave, saving, onTry, dry, busy }: {
         <label><span className={lbl}>{t("ชื่ออังกฤษ (ไม่ใส่ก็ได้)", "English name (optional)")}</span><input className={inp} value={r.title_en ?? ""} maxLength={120} onChange={(e) => setR({ ...r, title_en: e.target.value || undefined })} /></label>
       </div>
       <label className="block"><span className={lbl}>{t("เมื่อ (เหตุการณ์)", "When (trigger)")}</span>
-        <select className={inp} value={r.auto.when?.key ?? ""} onChange={(e) => setR({ ...r, auto: { ...r.auto, when: e.target.value ? { key: e.target.value } : undefined } })}>
+        <select className={inp} value={r.auto.when?.key ?? ""} onChange={(e) => { const k = e.target.value; setR({ ...r, auto: { ...r.auto, when: k ? { key: k } : undefined }, ...(isTimeTrigger(k) && !r.time ? { time: { doc: timeDocFor(r.step), days: k === "schedule" ? 0 : k === "doc_overdue" ? 2 : 3 } } : {}) }); }}>
           <option value="">{t("— เลือก —", "— pick —")}</option>
           {groups.map((g) => (
             <optgroup key={g} label={g}>
@@ -198,6 +198,7 @@ function RuleEditor({ initial, onCancel, onSave, saving, onTry, dry, busy }: {
           ))}
         </select>
       </label>
+      {isTimeTrigger(r.auto.when?.key) && <TimeEditor r={r} setR={setR} />}
       <CondEditor r={r} setR={setR} />
       <div>
         <span className={lbl}>{t("ให้ (ทำอะไร)", "Do")}</span>
@@ -384,6 +385,48 @@ function AskClaude({ step, stepLabel, basket }: { step: string; stepLabel: strin
         className="mt-1.5 w-full px-2.5 py-1.5 rounded-lg border border-slate-200 text-[12.5px]" />
       {err && <div className="text-[12px] text-red-600">{t("พิมพ์สิ่งที่อยากให้ทำก่อน", "Type what you want first")}</div>}
       <button type="button" onClick={add} className="mt-1 h-8 px-3 text-[12px] rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50">{t("เขียนคำขอให้ Claude Code (ใส่ตะกร้า)", "Write a request for Claude Code")}</button>
+    </div>
+  );
+}
+
+/** ตั้งค่ากฎตามเวลา: เอกสาร · N วัน · วันในสัปดาห์ (ทุกวัน) · เตือนซ้ำทุก N วัน — ระบบเช็กทุกเช้า 08:00 ส่ง 1 ข้อความสรุปต่อกฎ */
+function TimeEditor({ r, setR }: { r: FlowRule; setR: (r: FlowRule) => void }) {
+  const t = useT();
+  const k = r.auto.when?.key ?? "";
+  const tm = r.time ?? { doc: timeDocFor(r.step), days: 1 };
+  const set = (p: Partial<typeof tm>) => setR({ ...r, time: { ...tm, ...p } });
+  const wd = tm.weekdays ?? [];
+  const lbl = "block text-[11.5px] text-slate-500 mb-0.5";
+  const inp = "h-9 w-full px-2.5 rounded-lg border border-slate-200 bg-white text-[13px]";
+  return (
+    <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-2.5 space-y-2 text-[12.5px]">
+      <div className="text-[12px] font-medium text-slate-700 flex items-center gap-1"><Icon value="i:alarm" size={14} />{t("ตั้งค่าตามเวลา — ระบบเช็กทุกเช้า 08:00 แล้วส่ง 1 ข้อความสรุปต่อกฎ", "Time settings — checked every morning at 08:00, one summary per rule")}</div>
+      <div className="grid gap-2 sm:grid-cols-[1fr_140px]">
+        <label><span className={lbl}>{t("เอกสารที่เช็ก", "Documents to check")}</span>
+          <select className={inp} value={tm.doc} onChange={(e) => set({ doc: e.target.value as TimeDoc })}>
+            {(Object.keys(TIME_DOCS) as TimeDoc[]).map((d) => <option key={d} value={d}>{t(`${TIME_DOCS[d].th} (${TIME_DOCS[d].open})`, `${TIME_DOCS[d].en} (${TIME_DOCS[d].open_en})`)}</option>)}
+          </select></label>
+        {k !== "schedule" && (
+          <label><span className={lbl}>{k === "doc_overdue" ? t("เกินกำหนดตั้งแต่ (วัน)", "Overdue by at least (days)") : t("ครบกำหนดภายใน (วัน)", "Due within (days)")}</span>
+            <input type="number" min={1} max={90} className={inp} value={tm.days || 1} onChange={(e) => set({ days: Math.max(1, Math.min(90, Number(e.target.value) || 1)) })} /></label>
+        )}
+      </div>
+      {k === "schedule" && (
+        <div><span className={lbl}>{t("วันที่ส่ง (ไม่เลือก = ทุกวัน)", "Days to send (none = every day)")}</span>
+          <div className="flex flex-wrap gap-1">{WEEKDAYS.map((d, i) => {
+            const on = wd.includes(i);
+            return <button key={i} type="button" aria-pressed={on} onClick={() => set({ weekdays: on ? wd.filter((x) => x !== i) : [...wd, i].sort() })}
+              className={`h-8 min-w-9 px-2 rounded-lg border text-[12px] ${on ? "border-amber-500 bg-amber-500 text-white" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>{t(d.th, d.en)}</button>;
+          })}</div></div>
+      )}
+      <label className="flex flex-wrap items-center gap-1.5">
+        <input type="checkbox" checked={!!tm.repeat_days} onChange={(e) => set({ repeat_days: e.target.checked ? 3 : undefined })} />
+        <span>{t("ใบเดิมเตือนซ้ำได้ไม่ถี่กว่าทุก", "Remind the same document at most every")}</span>
+        {tm.repeat_days ? <input type="number" min={1} max={30} className="h-8 w-16 px-2 rounded-lg border border-slate-200 bg-white" value={tm.repeat_days} onChange={(e) => set({ repeat_days: Math.max(1, Math.min(30, Number(e.target.value) || 1)) })} /> : null}
+        <span>{t("วัน", "days")}</span>
+        {!tm.repeat_days && <span className="text-slate-400">{t("(ไม่ติ๊ก = เตือนทุกวันจนกว่าจะเสร็จ)", "(off = remind daily until done)")}</span>}
+      </label>
+      <div className="text-[11.5px] text-slate-500">{t("กด “ลองกฎ” เพื่อดูรายการจริงที่จะแจ้งวันนี้ (ยังไม่ส่ง)", "Press “Try rule” to see today's real list (nothing is sent)")}</div>
     </div>
   );
 }
