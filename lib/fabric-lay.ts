@@ -995,3 +995,32 @@ export function matchPsdPiece(rest: string, pieces: Pick<LayPiece, "id" | "name"
   const inc = pieces.find((p) => p.name.toLowerCase().includes(r) || r.includes(p.name.trim().toLowerCase()));
   return inc?.id ?? null;
 }
+
+/** โทนสีของผ้า (กรองอัลบั้มหน้าลูกค้า · เจ้าของขอ 2026-12-12) — จากสีเฉลี่ยของรูป */
+export const FABRIC_TONES = [
+  { key: "red", th: "แดง · ชมพู", en: "Red · pink", hex: "#d4537e" },
+  { key: "orange", th: "ส้ม · น้ำตาล", en: "Orange · brown", hex: "#b8642e" },
+  { key: "yellow", th: "เหลือง", en: "Yellow", hex: "#e8c21c" },
+  { key: "green", th: "เขียว", en: "Green", hex: "#3c8a3a" },
+  { key: "blue", th: "ฟ้า · น้ำเงิน", en: "Blue", hex: "#1f4fa0" },
+  { key: "purple", th: "ม่วง", en: "Purple", hex: "#6b3f8f" },
+  { key: "light", th: "ขาว · ครีม · เทา", en: "White · cream · grey", hex: "#d9d4c7" },
+  { key: "dark", th: "เข้ม · ดำ", en: "Dark · black", hex: "#2b2b2b" },
+] as const;
+export type FabricTone = (typeof FABRIC_TONES)[number]["key"];
+export function fabricTone(hex: string | null | undefined): FabricTone | null {
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex ?? ""); if (!m) return null;
+  const [r, g, b] = [m[1], m[2], m[3]].map((x) => parseInt(x, 16) / 255);
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+  if (l < 0.2) return "dark";
+  const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+  if (s < 0.18 || d < 0.1 || (l > 0.84 && d < 0.25)) return l < 0.35 ? "dark" : "light";
+  let h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  h = (h * 60 + 360) % 360;
+  if (h < 18 || h >= 330) return "red";
+  if (h < 45) return "orange";
+  if (h < 70) return l < 0.35 ? "orange" : "yellow";
+  if (h < 170) return "green";
+  if (h < 260) return "blue";
+  return "purple";
+}

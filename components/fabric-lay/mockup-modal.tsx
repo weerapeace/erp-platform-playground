@@ -12,7 +12,7 @@ import { EmptyState, LoadingState } from "@/components/state-views";
 import type { LayBag } from "@/lib/fabric-lay";
 import { downloadBlob } from "./summary-image";
 
-export type MockPage = { label: string; canvas: HTMLCanvasElement; missing: string[] };
+export type MockPage = { label: string; canvas: HTMLCanvasElement; missing: string[]; /** ชิ้นที่เห็นในด้านนี้ (piece id) */ ids?: string[] };
 
 export function MockupModal({ open, bags, start, sigOf, build, customer, onClose }: {
   open: boolean; bags: LayBag[]; start: number;

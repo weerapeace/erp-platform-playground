@@ -44,7 +44,7 @@ export async function bagParts(model: Lay3d | null | undefined, pieces: LayPiece
       const p = m ? meshPiece(m, pieces) : null;
       if (!p) { parts.push({ ...base, color: GREY }); continue; }
       const l = await look(p, copies[i] ?? 0);
-      parts.push({ ...base, tex: l.tex ?? null, color: l.color ?? (l.tex ? null : GREY) });
+      parts.push({ ...base, tex: l.tex ?? null, color: l.color ?? (l.tex ? null : GREY), hot: base.hot || (!!hot && hot === p.id) });
     }
     return { parts, real: true };
   }
@@ -60,7 +60,7 @@ export async function bagParts(model: Lay3d | null | undefined, pieces: LayPiece
       const fw = g.key === "left" || g.key === "right" ? L.d : L.w, fh = g.key === "bottom" ? L.d : L.h;
       rot = guessRot(fw, fh, Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
     }
-    parts.push({ key: g.key, pos: g.pos, uv: g.uv, idx: g.idx, rot, tex: l.tex ?? null, color: l.color ?? (l.tex ? null : g.key.startsWith("handle") ? hardware ?? "#6b4a2e" : GREY), hot: hot === g.key });
+    parts.push({ key: g.key, pos: g.pos, uv: g.uv, idx: g.idx, rot, tex: l.tex ?? null, color: l.color ?? (l.tex ? null : g.key.startsWith("handle") ? hardware ?? "#6b4a2e" : GREY), hot: hot === g.key || (!!hot && g.piece?.id === hot) });
   }
   return { parts, real: false };
 }
