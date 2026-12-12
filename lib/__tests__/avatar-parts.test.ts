@@ -170,3 +170,31 @@ describe("avatar-parts: อารมณ์วันนี้", () => {
     expect(autoMood("idea", 9)).toBe("idea"); expect(autoMood(null, 5)).toBe("tired"); expect(autoMood(null, 0)).toBe("good"); expect(autoMood(null, 1)).toBeNull(); expect(autoMood(null)).toBeNull();
   });
 });
+
+describe("avatar-cut: ตัวเก็บขอบ", () => {
+  // ชิ้น 10×1: [โปร่ง, ขาว, ขาว, เข้ม, ขาว, เข้ม, ...] — คราบขาวติดช่องโปร่งต้องหาย · ขาวที่มีเส้นเข้มกั้นต้องอยู่
+  const row = (cols: ([number, number, number, number])[]) => new Uint8ClampedArray(cols.flat());
+  const T: [number, number, number, number] = [0, 0, 0, 0], Wt: [number, number, number, number] = [250, 250, 250, 255], D: [number, number, number, number] = [60, 40, 40, 255];
+  it("ล้างคราบขาวที่ติดช่องโปร่ง แต่หยุดที่เส้นเข้ม", async () => {
+    const { cleanFringe } = await import("@/lib/avatar-cut");
+    const px = row([T, Wt, Wt, D, Wt, D, D, D, D, D]);
+    const n = cleanFringe(px, 10, 1);
+    expect(n).toBe(2);
+    expect([3, 7, 11, 15, 19].map((i) => px[i])).toEqual([0, 0, 0, 255, 255]);
+  });
+  it("dry ไม่แก้รูป · mask จำกัดเฉพาะในกรอบ · fringePercent", async () => {
+    const { cleanFringe, fringePercent } = await import("@/lib/avatar-cut");
+    const px = row([T, Wt, Wt, D, D]);
+    expect(cleanFringe(px, 5, 1, { dry: true })).toBe(2); expect(px[7]).toBe(255);
+    expect(cleanFringe(px, 5, 1, { mask: new Uint8Array([0, 1, 0, 0, 0]) })).toBe(1); expect(px[11]).toBe(255);
+    expect(fringePercent(row([T, Wt, D, D, D]), 5, 1)).toBeCloseTo(25);
+  });
+  it("ลบพื้นสีเรียบจากขอบเข้ามา ชิ้นตรงกลางอยู่ครบ", async () => {
+    const { removeSolidBg } = await import("@/lib/avatar-cut");
+    const w = 20, h = 20, px = new Uint8ClampedArray(w * h * 4);
+    for (let p = 0; p < w * h; p++) { const x = p % w, y = (p / w) | 0, inside = x >= 8 && x < 12 && y >= 8 && y < 12; px.set(inside ? [200, 30, 30, 255] : [255, 255, 255, 255], p * 4); }
+    removeSolidBg(px, w, h);
+    expect(px[3]).toBe(0);
+    expect(px[(10 * w + 10) * 4 + 3]).toBe(255);
+  });
+});

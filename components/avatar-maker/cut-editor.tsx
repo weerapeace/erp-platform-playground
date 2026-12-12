@@ -1,88 +1,296 @@
 "use client";
 /**
- * พู่กันเก็บขอบชิ้นส่วนหลังตัดอัตโนมัติ (ของกลาง avatar-maker)
- *   ยางลบ = ลบส่วนที่เกิน · คืน = ทาส่วนที่ถูกตัดหายกลับมาจากรูป AI (ต้องมี source)
- *   ย้อนกลับได้ทีละขั้น (ปุ่ม / Ctrl+Z) · ขยายดูได้ 2 เท่า
+ * ตัวเก็บขอบชิ้นส่วนหลังตัดอัตโนมัติ (ของกลาง avatar-maker)
+ *   ยางลบ / คืน (ทาส่วนที่ถูกตัดกลับมาจากรูปเดิม — ต้องมี source) · วงหัวแปรงตามเมาส์ ปรับขนาดด้วยลูกกลิ้ง หรือ [ ]
+ *   วาดขอบเขต (ปากกา): คลิกทีละจุด · กดค้างแล้วลาก = ดัดเส้นโค้ง · คลิกจุดแรก / ดับเบิลคลิก / Enter = ปิดกรอบ
+ *     ปิดกรอบแล้วระบายได้เฉพาะในกรอบ · ลบ/คืนทั้งกรอบ · กลับด้านกรอบ · Esc = ยกเลิกกรอบ · Backspace = ลบจุดล่าสุด
+ *   ล้างคราบขาวที่ขอบ (อัตโนมัติ · ในกรอบถ้ามีกรอบ) · ขยาย 1-4 เท่า (Ctrl+ลูกกลิ้ง) · เลื่อนภาพ: เว้นวรรคค้าง+ลาก / ปุ่มกลางเมาส์ / สองนิ้ว
+ *   ย้อนกลับทีละขั้น (ปุ่ม / Ctrl+Z)
  */
 import { useEffect, useRef, useState } from "react";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { shortcutKey } from "@/lib/shortcut-key";
+import { cleanFringe } from "@/lib/avatar-cut";
+import { urlToImageData } from "./cut-run";
+
+type Pt = { x: number; y: number; h?: { x: number; y: number } };
+type Tool = "erase" | "restore" | "select";
+type Drag = { k: "paint"; last: { x: number; y: number } } | { k: "handle"; i: number; sx: number; sy: number } | { k: "pan"; x: number; y: number; sl: number; st: number } | { k: "pan2"; mx: number; my: number } | null;
+const ZMAX = 4;
+
+function tracePath(x: CanvasRenderingContext2D, pts: Pt[], close: boolean) {
+  if (!pts.length) return;
+  const out = (a: Pt) => a.h ?? a;
+  const inn = (b: Pt) => (b.h ? { x: 2 * b.x - b.h.x, y: 2 * b.y - b.h.y } : b);
+  const seg = (a: Pt, b: Pt) => { const c1 = out(a), c2 = inn(b); x.bezierCurveTo(c1.x, c1.y, c2.x, c2.y, b.x, b.y); };
+  x.moveTo(pts[0].x, pts[0].y);
+  for (let i = 1; i < pts.length; i++) seg(pts[i - 1], pts[i]);
+  if (close && pts.length > 2) { seg(pts[pts.length - 1], pts[0]); x.closePath(); }
+}
 
 export function CutEditor({ layer, source, baseSrc, onChange }: {
   layer: ImageData;
-  /** รูป AI ที่วางตรงแล้ว 362×620 — ไม่มี = ใช้ได้แค่ยางลบ */
+  /** รูปเดิมที่วางตรงแล้ว 362×620 — ไม่มี = ใช้ได้แค่ยางลบ */
   source: ImageData | null;
-  /** ตัวเปล่าที่วางรองด้านหลัง */
+  /** ตัวเปล่าที่วางรองด้านหลัง (ใช้เทียบสีผิวตอนล้างคราบด้วย) */
   baseSrc: string;
   onChange: (d: ImageData) => void;
 }) {
   const t = useT();
-  const ref = useRef<HTMLCanvasElement>(null);
-  const work = useRef<ImageData>(new ImageData(new Uint8ClampedArray(layer.data), layer.width, layer.height));
+  const W = layer.width, H = layer.height;
+  const cv = useRef<HTMLCanvasElement>(null);
+  const ov = useRef<HTMLCanvasElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const work = useRef<ImageData>(new ImageData(new Uint8ClampedArray(layer.data), W, H));
   const undo = useRef<Uint8ClampedArray[]>([]);
-  const [mode, setMode] = useState<"erase" | "restore">("erase");
+  const basePx = useRef<Uint8ClampedArray | null>(null);
+  const mask = useRef<Uint8Array | null>(null);
+  const mouse = useRef<{ x: number; y: number } | null>(null);
+  const drag = useRef<Drag>(null);
+  const touches = useRef(new Map<number, { x: number; y: number }>());
+  const space = useRef(false);
+  const hot = useRef(false);
+  const [tool, setTool] = useState<Tool>("erase");
+  const [brushTool, setBrushTool] = useState<"erase" | "restore">("erase");
   const [size, setSize] = useState(12);
-  const [zoom, setZoom] = useState(false);
+  const [zoom, setZoom] = useState(1);
   const [showBase, setShowBase] = useState(true);
+  const [pts, setPts] = useState<Pt[]>([]);
+  const [closed, setClosed] = useState(false);
+  const [inv, setInv] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
   const [, bump] = useState(0);
-  const drawing = useRef(false);
+  const dpr = typeof window === "undefined" ? 1 : Math.min(2, window.devicePixelRatio || 1);
 
-  const paint = () => { ref.current?.getContext("2d")?.putImageData(work.current, 0, 0); };
+  const paint = () => { cv.current?.getContext("2d")?.putImageData(work.current, 0, 0); };
+  const commit = () => { onChange(work.current); bump((n) => n + 1); };
+  const pushUndo = () => { undo.current.push(new Uint8ClampedArray(work.current.data)); if (undo.current.length > 40) undo.current.shift(); };
+
   useEffect(() => {
-    work.current = new ImageData(new Uint8ClampedArray(layer.data), layer.width, layer.height);
+    work.current = new ImageData(new Uint8ClampedArray(layer.data), W, H);
     undo.current = []; paint(); bump((n) => n + 1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layer]);
+  useEffect(() => { let live = true; urlToImageData(baseSrc).then((d) => { if (live) basePx.current = d.data; }).catch(() => {}); return () => { live = false; }; }, [baseSrc]);
 
-  const doUndo = () => {
-    const p = undo.current.pop(); if (!p) return;
-    work.current = new ImageData(p as Uint8ClampedArray<ArrayBuffer>, layer.width, layer.height); paint(); onChange(work.current); bump((n) => n + 1);
-  };
+  // กรอบที่เลือก → หน้ากาก (1 = อยู่ในกรอบ)
   useEffect(() => {
-    const h = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && shortcutKey(e) === "z") { e.preventDefault(); doUndo(); } };
-    window.addEventListener("keydown", h); return () => window.removeEventListener("keydown", h);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    if (!closed || pts.length < 3) { mask.current = null; return; }
+    const c = document.createElement("canvas"); c.width = W; c.height = H;
+    const x = c.getContext("2d", { willReadFrequently: true })!;
+    x.beginPath(); if (inv) x.rect(0, 0, W, H); tracePath(x, pts, true); x.fill(inv ? "evenodd" : "nonzero");
+    const d = x.getImageData(0, 0, W, H).data, m = new Uint8Array(W * H);
+    for (let i = 0; i < m.length; i++) m[i] = d[i * 4 + 3] > 127 ? 1 : 0;
+    mask.current = m;
+  }, [closed, inv, pts, W, H]);
 
-  const dab = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const c = ref.current!; const r = c.getBoundingClientRect();
-    const cx = ((e.clientX - r.left) / r.width) * c.width, cy = ((e.clientY - r.top) / r.height) * c.height;
-    const d = work.current.data, s = source?.data, w = c.width, h = c.height, rad = size / 2;
-    for (let y = Math.max(0, Math.floor(cy - rad)); y < Math.min(h, Math.ceil(cy + rad)); y++)
-      for (let x = Math.max(0, Math.floor(cx - rad)); x < Math.min(w, Math.ceil(cx + rad)); x++) {
-        if ((x - cx) ** 2 + (y - cy) ** 2 > rad * rad) continue;
-        const i = (y * w + x) * 4;
-        if (mode === "erase") d[i + 3] = 0;
-        else if (s) { d[i] = s[i]; d[i + 1] = s[i + 1]; d[i + 2] = s[i + 2]; d[i + 3] = 255; }
+  // ชั้นบน: เส้นกรอบ · จุดยึด · วงหัวแปรง
+  const drawOverlay = () => {
+    const c = ov.current; if (!c) return;
+    const k = zoom * dpr;
+    const x = c.getContext("2d")!; x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, c.width, c.height); x.setTransform(k, 0, 0, k, 0, 0);
+    const lw = 1 / zoom;
+    if (pts.length) {
+      if (closed) { x.save(); x.beginPath(); if (inv) x.rect(0, 0, W, H); tracePath(x, pts, true); x.fillStyle = "rgba(37,99,235,0.10)"; x.fill(inv ? "evenodd" : "nonzero"); x.restore(); }
+      x.beginPath(); tracePath(x, pts, closed);
+      if (!closed && mouse.current && tool === "select") x.lineTo(mouse.current.x, mouse.current.y);
+      x.lineWidth = 2.5 * lw; x.strokeStyle = "#fff"; x.setLineDash([]); x.stroke();
+      x.lineWidth = 1.5 * lw; x.strokeStyle = "#2563eb"; x.setLineDash([5 * lw, 4 * lw]); x.stroke(); x.setLineDash([]);
+      if (!closed) for (const [i, p] of pts.entries()) {
+        if (p.h) { x.beginPath(); x.moveTo(2 * p.x - p.h.x, 2 * p.y - p.h.y); x.lineTo(p.h.x, p.h.y); x.lineWidth = lw; x.strokeStyle = "#93c5fd"; x.stroke(); x.fillStyle = "#93c5fd"; x.beginPath(); x.arc(p.h.x, p.h.y, 2.5 * lw, 0, 7); x.fill(); }
+        const s = (i === 0 ? 7 : 5) * lw; x.fillStyle = i === 0 ? "#fff" : "#2563eb"; x.strokeStyle = "#2563eb"; x.lineWidth = lw;
+        x.fillRect(p.x - s / 2, p.y - s / 2, s, s); x.strokeRect(p.x - s / 2, p.y - s / 2, s, s);
       }
+    }
+    if (mouse.current && tool !== "select" && !space.current) {
+      const m = mouse.current, r = size / 2;
+      x.beginPath(); x.arc(m.x, m.y, r, 0, 7); x.lineWidth = 2.5 * lw; x.strokeStyle = "#fff"; x.stroke();
+      x.lineWidth = 1.2 * lw; x.strokeStyle = brushTool === "erase" ? "#111827" : "#ea580c"; x.stroke();
+      x.beginPath(); x.arc(m.x, m.y, 1.2 * lw, 0, 7); x.fillStyle = "#111827"; x.fill();
+    }
+  };
+  useEffect(drawOverlay);
+
+  const toLayer = (e: { clientX: number; clientY: number }) => {
+    const r = ov.current!.getBoundingClientRect();
+    return { x: ((e.clientX - r.left) / r.width) * W, y: ((e.clientY - r.top) / r.height) * H };
+  };
+  const pxPerUnit = () => (ov.current ? ov.current.getBoundingClientRect().width / W : 1);
+
+  const dab = (cx: number, cy: number) => {
+    const d = work.current.data, s = source?.data, m = mask.current, rad = size / 2;
+    for (let y = Math.max(0, Math.floor(cy - rad)); y < Math.min(H, Math.ceil(cy + rad)); y++)
+      for (let x = Math.max(0, Math.floor(cx - rad)); x < Math.min(W, Math.ceil(cx + rad)); x++) {
+        if ((x - cx) ** 2 + (y - cy) ** 2 > rad * rad) continue;
+        const p = y * W + x; if (m && !m[p]) continue;
+        const i = p * 4;
+        if (brushTool === "erase") d[i + 3] = 0;
+        else if (s) { d[i] = s[i]; d[i + 1] = s[i + 1]; d[i + 2] = s[i + 2]; d[i + 3] = s[i + 3]; }
+      }
+  };
+  const stroke = (a: { x: number; y: number }, b: { x: number; y: number }) => {
+    const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / Math.max(1, size / 4)));
+    for (let k = 1; k <= n; k++) dab(a.x + ((b.x - a.x) * k) / n, a.y + ((b.y - a.y) * k) / n);
     paint();
   };
-  const btn = (on: boolean) => `inline-flex h-8 items-center gap-1 rounded-full border px-3 text-xs ${on ? "border-blue-500 bg-blue-50 text-blue-700" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"}`;
+
+  const closeSel = () => { if (pts.length >= 3) { setClosed(true); setTool(brushTool); } };
+  const clearSel = () => { setPts([]); setClosed(false); setInv(false); };
+  const doUndo = () => {
+    const p = undo.current.pop(); if (!p) return;
+    work.current = new ImageData(p as Uint8ClampedArray<ArrayBuffer>, W, H); paint(); commit();
+  };
+  const fillSel = (how: "erase" | "restore") => {
+    const m = mask.current; if (!m) return;
+    pushUndo();
+    const d = work.current.data, s = source?.data;
+    for (let p = 0; p < m.length; p++) {
+      if (!m[p]) continue; const i = p * 4;
+      if (how === "erase") d[i + 3] = 0;
+      else if (s) { d[i] = s[i]; d[i + 1] = s[i + 1]; d[i + 2] = s[i + 2]; d[i + 3] = s[i + 3]; }
+    }
+    paint(); commit();
+  };
+  const clean = () => {
+    pushUndo();
+    const n = cleanFringe(work.current.data, W, H, { base: basePx.current, mask: mask.current });
+    if (!n) undo.current.pop();
+    paint(); commit();
+    setMsg(n ? t(`ลบคราบที่ขอบไป ${n.toLocaleString()} จุด · ไม่ถูกใจกด "ย้อนกลับ"`, `Removed ${n.toLocaleString()} fringe pixels. Press Undo if it went too far.`) : t("ไม่พบคราบที่ขอบ", "No fringe found"));
+  };
+  const setZoomKeep = (z: number) => {
+    const b = box.current, nz = Math.max(1, Math.min(ZMAX, z));
+    if (!b || nz === zoom) { setZoom(nz); return; }
+    const cx = (b.scrollLeft + b.clientWidth / 2) / zoom, cy = (b.scrollTop + b.clientHeight / 2) / zoom;
+    setZoom(nz);
+    requestAnimationFrame(() => { b.scrollLeft = cx * nz - b.clientWidth / 2; b.scrollTop = cy * nz - b.clientHeight / 2; });
+  };
+
+  // คีย์ลัด (ทำงานเมื่อเมาส์อยู่บนตัวเก็บขอบ ยกเว้น Ctrl+Z) — อ่านค่าล่าสุดผ่าน ref
+  const api = useRef({ doUndo, closeSel, clearSel, pts, closed, tool, drawOverlay });
+  api.current = { doUndo, closeSel, clearSel, pts, closed, tool, drawOverlay };
+  useEffect(() => {
+    const typing = (e: KeyboardEvent) => { const el = e.target as HTMLElement | null; return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable); };
+    const bumpCursor = () => bump((n) => n + 1);
+    const down = (e: KeyboardEvent) => {
+      const a = api.current;
+      if ((e.ctrlKey || e.metaKey) && shortcutKey(e) === "z") { e.preventDefault(); a.doUndo(); return; }
+      if (!hot.current || typing(e)) return;
+      if (e.code === "BracketLeft") { e.preventDefault(); setSize((s) => Math.max(2, s - 2)); }
+      else if (e.code === "BracketRight") { e.preventDefault(); setSize((s) => Math.min(80, s + 2)); }
+      else if (e.code === "Space") { e.preventDefault(); if (!space.current) { space.current = true; a.drawOverlay(); bumpCursor(); } }
+      else if (e.key === "Enter" && a.tool === "select" && !a.closed) { e.preventDefault(); a.closeSel(); }
+      else if (e.key === "Escape" && a.pts.length) { e.preventDefault(); a.clearSel(); }
+      else if (e.key === "Backspace" && a.tool === "select" && !a.closed && a.pts.length) { e.preventDefault(); setPts((p) => p.slice(0, -1)); }
+    };
+    const up = (e: KeyboardEvent) => { if (e.code === "Space" && space.current) { space.current = false; bumpCursor(); } };
+    window.addEventListener("keydown", down); window.addEventListener("keyup", up);
+    return () => { window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); };
+  }, []);
+  // ลูกกลิ้ง: Ctrl = ขยาย · พู่กัน = ขนาดหัวแปรง
+  useEffect(() => {
+    const c = ov.current; if (!c) return;
+    const h = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) { e.preventDefault(); setZoomKeep(zoom + (e.deltaY < 0 ? 1 : -1)); return; }
+      if (tool === "select") return;
+      e.preventDefault(); setSize((s) => Math.max(2, Math.min(80, s + (e.deltaY < 0 ? 2 : -2))));
+    };
+    c.addEventListener("wheel", h, { passive: false }); return () => c.removeEventListener("wheel", h);
+  });
+
+  const onDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    if (e.pointerType === "touch") {
+      touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touches.current.size === 2) {
+        if (drag.current?.k === "paint") { const p = undo.current.pop(); if (p) { work.current = new ImageData(p as Uint8ClampedArray<ArrayBuffer>, W, H); paint(); } }
+        const [a, b] = [...touches.current.values()];
+        drag.current = { k: "pan2", mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 }; return;
+      }
+    }
+    if (e.button === 1 || space.current) { e.preventDefault(); const b = box.current!; drag.current = { k: "pan", x: e.clientX, y: e.clientY, sl: b.scrollLeft, st: b.scrollTop }; return; }
+    if (e.button !== 0) return;
+    const p = toLayer(e); mouse.current = p;
+    if (tool === "select") {
+      if (closed) { setPts([p]); setClosed(false); setInv(false); drag.current = { k: "handle", i: 0, sx: e.clientX, sy: e.clientY }; return; }
+      if (pts.length >= 3 && Math.hypot(p.x - pts[0].x, p.y - pts[0].y) * pxPerUnit() < 10) { closeSel(); return; }
+      drag.current = { k: "handle", i: pts.length, sx: e.clientX, sy: e.clientY };
+      setPts([...pts, p]); return;
+    }
+    if (brushTool === "restore" && !source) return;
+    pushUndo(); drag.current = { k: "paint", last: p }; stroke(p, p);
+  };
+  const onMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.pointerType === "touch") touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const p = toLayer(e); mouse.current = p;
+    const d = drag.current, b = box.current;
+    if (d?.k === "pan2" && b) {
+      const vals = [...touches.current.values()]; if (vals.length < 2) return;
+      const mx = (vals[0].x + vals[1].x) / 2, my = (vals[0].y + vals[1].y) / 2;
+      b.scrollLeft -= mx - d.mx; b.scrollTop -= my - d.my; drag.current = { k: "pan2", mx, my }; return;
+    }
+    if (d?.k === "pan" && b) { b.scrollLeft = d.sl - (e.clientX - d.x); b.scrollTop = d.st - (e.clientY - d.y); return; }
+    if (d?.k === "handle") { if (Math.hypot(e.clientX - d.sx, e.clientY - d.sy) > 4) setPts((ps) => ps.map((q, j) => (j === d.i ? { ...q, h: p } : q))); else drawOverlay(); return; }
+    if (d?.k === "paint") { stroke(d.last, p); drag.current = { k: "paint", last: p }; }
+    drawOverlay();
+  };
+  const onUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    touches.current.delete(e.pointerId);
+    if (drag.current?.k === "paint") commit();
+    if (drag.current?.k !== "pan2" || touches.current.size === 0) drag.current = null;
+  };
+
+  const btn = (on: boolean) => `inline-flex h-8 items-center gap-1 rounded-full border px-3 text-xs disabled:opacity-40 ${on ? "border-blue-500 bg-blue-50 text-blue-700" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"}`;
+  const pickBrush = (b: "erase" | "restore") => { setBrushTool(b); setTool(b); };
+  const cursor = space.current || drag.current?.k === "pan" ? "grab" : tool === "select" ? "crosshair" : "none";
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-2" onPointerEnter={() => { hot.current = true; }} onPointerLeave={() => { hot.current = false; }}>
       <div className="flex flex-wrap items-center gap-1.5">
-        <button type="button" className={btn(mode === "erase")} onClick={() => setMode("erase")}><Icon name="eraser" /> {t("ยางลบ", "Eraser")}</button>
-        {source && <button type="button" className={btn(mode === "restore")} onClick={() => setMode("restore")}><Icon name="brush" /> {t("คืนส่วนที่ลบ", "Restore")}</button>}
+        <button type="button" className={btn(tool === "select")} onClick={() => { if (closed) clearSel(); setTool("select"); }} title={t("คลิกทีละจุดรอบส่วนที่จะแก้ · กดค้างแล้วลาก = เส้นโค้ง", "Click points around the area. Press and drag for a curve.")}><Icon name="vector-bezier" /> {t("วาดขอบเขต", "Select area")}</button>
+        <button type="button" className={btn(tool === "erase")} onClick={() => pickBrush("erase")}><Icon name="eraser" /> {t("ยางลบ", "Eraser")}</button>
+        {source && <button type="button" className={btn(tool === "restore")} onClick={() => pickBrush("restore")}><Icon name="brush" /> {t("คืนส่วนที่ลบ", "Restore")}</button>}
         <label className="flex items-center gap-1 text-xs text-slate-600">{t("ขนาด", "Size")}
-          <input type="range" min={4} max={40} step={1} value={size} onChange={(e) => setSize(+e.target.value)} className="w-20" />
+          <input type="range" min={2} max={80} step={1} value={size} onChange={(e) => setSize(+e.target.value)} className="w-24" />
+          <span className="w-6 tabular-nums">{size}</span>
         </label>
         <button type="button" className={btn(false)} onClick={doUndo} disabled={!undo.current.length}><Icon name="arrow-back-up" /> {t("ย้อนกลับ", "Undo")}</button>
-        <button type="button" className={btn(zoom)} onClick={() => setZoom((z) => !z)}><Icon name="zoom-in" /> {t("ขยาย", "Zoom")}</button>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {tool === "select" && !closed && pts.length > 0 && <>
+          <button type="button" className={btn(false)} onClick={closeSel} disabled={pts.length < 3}><Icon name="check" /> {t("ปิดกรอบ", "Close shape")}</button>
+          <button type="button" className={btn(false)} onClick={() => setPts((p) => p.slice(0, -1))}><Icon name="arrow-back-up" /> {t("ลบจุดล่าสุด", "Remove last point")}</button>
+        </>}
+        {closed && <>
+          <button type="button" className={btn(false)} onClick={() => fillSel("erase")}><Icon name="trash-x" /> {t("ลบทั้งในกรอบ", "Erase inside")}</button>
+          {source && <button type="button" className={btn(false)} onClick={() => fillSel("restore")}><Icon name="brush" /> {t("คืนทั้งในกรอบ", "Restore inside")}</button>}
+          <button type="button" className={btn(inv)} onClick={() => setInv((v) => !v)}><Icon name="arrows-exchange" /> {t("กลับด้านกรอบ", "Invert")}</button>
+        </>}
+        {pts.length > 0 && <button type="button" className={btn(false)} onClick={clearSel}><Icon name="x" /> {t("ยกเลิกกรอบ", "Clear selection")}</button>}
+        <button type="button" className={btn(false)} onClick={clean} title={t("ลบขอบจาง ๆ สีขาว/สีผิวที่ติดมา (เฉพาะในกรอบถ้ามีกรอบ)", "Remove faint white or skin-coloured edges (inside the selection if there is one)")}><Icon name="sparkles" /> {t("ล้างคราบขาวที่ขอบ", "Clean white edges")}</button>
+        <span className="mx-1 h-5 w-px bg-slate-200" />
+        <button type="button" className={btn(false)} onClick={() => setZoomKeep(zoom - 1)} disabled={zoom <= 1} aria-label={t("ย่อ", "Zoom out")}><Icon name="zoom-out" /></button>
+        <span className="w-8 text-center text-xs tabular-nums text-slate-600">{zoom}×</span>
+        <button type="button" className={btn(false)} onClick={() => setZoomKeep(zoom + 1)} disabled={zoom >= ZMAX} aria-label={t("ขยาย", "Zoom in")}><Icon name="zoom-in" /></button>
         <button type="button" className={btn(showBase)} onClick={() => setShowBase((v) => !v)}>{t("โชว์ตัวละคร", "Show body")}</button>
       </div>
-      <div className="max-h-[70vh] overflow-auto rounded-xl border border-slate-200 bg-[repeating-conic-gradient(#f1f5f9_0_25%,#fff_0_50%)] bg-[length:16px_16px]">
-        <div className="relative mx-auto" style={{ width: zoom ? 724 : 362, maxWidth: zoom ? undefined : "100%" }}>
+      {msg && <div className="text-xs text-slate-600">{msg}</div>}
+      <div ref={box} className="max-h-[70vh] overflow-auto rounded-xl border border-slate-200 bg-[repeating-conic-gradient(#f1f5f9_0_25%,#fff_0_50%)] bg-[length:16px_16px]">
+        <div className="relative mx-auto" style={{ width: W * zoom, maxWidth: zoom === 1 ? "100%" : undefined }}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           {showBase && <img src={baseSrc} alt="" draggable={false} className="pointer-events-none absolute inset-0 h-auto w-full opacity-50" />}
-          <canvas ref={ref} width={layer.width} height={layer.height} className="relative block h-auto w-full touch-none cursor-crosshair"
-            onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); drawing.current = true; undo.current.push(new Uint8ClampedArray(work.current.data)); if (undo.current.length > 30) undo.current.shift(); dab(e); }}
-            onPointerMove={(e) => { if (drawing.current) dab(e); }}
-            onPointerUp={() => { if (!drawing.current) return; drawing.current = false; onChange(work.current); bump((n) => n + 1); }}
-            onPointerCancel={() => { drawing.current = false; }} />
+          <canvas ref={cv} width={W} height={H} className="pointer-events-none relative block h-auto w-full" style={{ imageRendering: zoom >= 3 ? "pixelated" : "auto" }} />
+          <canvas ref={ov} width={Math.round(W * zoom * dpr)} height={Math.round(H * zoom * dpr)} className="absolute inset-0 block h-full w-full touch-none" style={{ cursor }}
+            onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
+            onPointerLeave={() => { mouse.current = null; drawOverlay(); }}
+            onDoubleClick={() => { if (tool === "select" && !closed) closeSel(); }}
+            onContextMenu={(e) => e.preventDefault()} />
         </div>
       </div>
+      <p className="text-[11px] text-slate-400">{tool === "select"
+        ? t("คลิกทีละจุดรอบส่วนที่จะแก้ · กดค้างแล้วลาก = ดัดเส้นโค้ง · คลิกจุดแรก/ดับเบิลคลิก/Enter = ปิดกรอบ · Esc = ยกเลิก", "Click points around the area. Press and drag to bend a curve. Click the first point, double-click or press Enter to close. Esc cancels.")
+        : t("ลูกกลิ้ง หรือ [ ] = ขนาดหัวแปรง · Ctrl+ลูกกลิ้ง = ขยาย · เว้นวรรคค้าง+ลาก / สองนิ้ว = เลื่อนภาพ · มีกรอบ = ระบายได้เฉพาะในกรอบ", "Wheel or [ ] changes brush size. Ctrl+wheel zooms. Hold Space and drag, or use two fingers, to pan. With a selection, painting stays inside it.")}</p>
     </div>
   );
 }

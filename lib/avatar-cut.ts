@@ -281,3 +281,66 @@ export function cropToAvatar(layer: Px): Uint8ClampedArray {
   for (let y = 0; y < height; y++) out.set(layer.subarray(((top + y) * W + left) * 4, ((top + y) * W + left + width) * 4), y * width * 4);
   return out;
 }
+
+// ── เก็บขอบหลังตัด (ตัวเก็บขอบ) ──────────────────────────────────────────────────────────
+/**
+ * ล้างคราบที่ขอบ: ไล่จากช่องโปร่งเข้าไปในเนื้อชิ้นไม่เกิน depth จุด ลบเฉพาะจุดที่ "ขาวซีด" · "สีเหมือนตัวเปล่าที่อยู่ใต้" (ผิวที่ติดมา) · "จางมาก"
+ * เส้นขอบเข้ม/สีผมจริงจะหยุดการไล่เอง · mask = ทำเฉพาะในกรอบที่เลือก · dry = นับอย่างเดียวไม่แก้ · คืนจำนวนจุดที่ลบ
+ */
+export function cleanFringe(px: Uint8ClampedArray, w: number, h: number, opt: { base?: Uint8ClampedArray | null; mask?: Uint8Array | null; depth?: number; dry?: boolean } = {}): number {
+  const depth = opt.depth ?? 6, base = opt.base ?? null, mask = opt.mask ?? null;
+  const fringe = (p: number) => {
+    if (mask && !mask[p]) return false;
+    const i = p * 4, a = px[i + 3];
+    if (a < 8) return false;
+    if (a < 70) return true;
+    const r = px[i], g = px[i + 1], b = px[i + 2], mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+    if (mn >= 228 && mx - mn <= 30) return true;
+    if (base && base[i + 3] > 200 && Math.abs(r - base[i]) + Math.abs(g - base[i + 1]) + Math.abs(b - base[i + 2]) < 45) return true;
+    return false;
+  };
+  const dist = new Uint8Array(w * h), q: number[] = [];
+  const clear = (p: number) => px[p * 4 + 3] < 8;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const p = y * w + x; if (clear(p) || !fringe(p)) continue;
+    if ((x > 0 && clear(p - 1)) || (x < w - 1 && clear(p + 1)) || (y > 0 && clear(p - w)) || (y < h - 1 && clear(p + w))) { dist[p] = 1; q.push(p); }
+  }
+  for (let k = 0; k < q.length; k++) {
+    const p = q[k], d = dist[p]; if (d >= depth) continue;
+    const x = p % w;
+    for (const n of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w]) {
+      if (n < 0 || n >= w * h || dist[n] || clear(n) || !fringe(n)) continue;
+      dist[n] = d + 1; q.push(n);
+    }
+  }
+  if (!opt.dry) for (const p of q) px[p * 4 + 3] = 0;
+  return q.length;
+}
+/** คราบที่ขอบคิดเป็นกี่ % ของเนื้อชิ้น (ใช้เทียบผลตัด A/B) */
+export function fringePercent(px: Uint8ClampedArray, w: number, h: number, base?: Uint8ClampedArray | null): number {
+  let solid = 0; for (let i = 3; i < px.length; i += 4) if (px[i] >= 8) solid++;
+  return solid ? (cleanFringe(px, w, h, { base, dry: true }) / solid) * 100 : 0;
+}
+/** ลบพื้นสีเรียบ (รูปชิ้นเดี่ยวที่ไม่มีพื้นโปร่ง): เทสีพื้นจากขอบรูปเข้ามา · ขอบรอยต่อทำให้จางลงนิด ๆ กันขอบหยัก */
+export function removeSolidBg(px: Uint8ClampedArray, w: number, h: number, tol = 48): void {
+  const pick = (x0: number, y0: number) => { const s = [0, 0, 0]; let n = 0; for (let y = y0; y < y0 + 6; y++) for (let x = x0; x < x0 + 6; x++) { const i = (y * w + x) * 4; s[0] += px[i]; s[1] += px[i + 1]; s[2] += px[i + 2]; n++; } return s.map((v) => v / n); };
+  const corners = [pick(0, 0), pick(w - 6, 0), pick(0, h - 6), pick(w - 6, h - 6)];
+  const bg = [0, 1, 2].map((c) => corners.map((k) => k[c]).sort((a, b) => a - b)[1]);   // ค่ากลาง (กันมุมที่มีของวาดทับ)
+  const dif = (p: number) => { const i = p * 4; return Math.abs(px[i] - bg[0]) + Math.abs(px[i + 1] - bg[1]) + Math.abs(px[i + 2] - bg[2]); };
+  const seen = new Uint8Array(w * h), q: number[] = [];
+  const seed = (p: number) => { if (!seen[p] && dif(p) < tol) { seen[p] = 1; q.push(p); } };
+  for (let x = 0; x < w; x++) { seed(x); seed((h - 1) * w + x); }
+  for (let y = 0; y < h; y++) { seed(y * w); seed(y * w + w - 1); }
+  for (let k = 0; k < q.length; k++) {
+    const p = q[k], x = p % w;
+    if (x > 0) seed(p - 1); if (x < w - 1) seed(p + 1); if (p >= w) seed(p - w); if (p + w < w * h) seed(p + w);
+  }
+  for (const p of q) px[p * 4 + 3] = 0;
+  // ขอบรอยต่อ: จุดที่ติดพื้นและสีใกล้พื้น → จางตามความใกล้
+  for (let p = 0; p < w * h; p++) {
+    if (seen[p]) continue; const x = p % w;
+    const nearBg = (x > 0 && seen[p - 1]) || (x < w - 1 && seen[p + 1]) || (p >= w && seen[p - w]) || (p + w < w * h && seen[p + w]);
+    if (!nearBg) continue; const d = dif(p);
+    if (d < tol * 2) px[p * 4 + 3] = Math.round(px[p * 4 + 3] * Math.min(1, (d - tol) / tol + 0.35));
+  }
+}

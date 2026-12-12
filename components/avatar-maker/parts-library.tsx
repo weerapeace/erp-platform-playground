@@ -19,7 +19,9 @@ import {
 } from "@/lib/avatar-parts";
 import { AvatarPartThumb, AvatarView, avatarStageStyle } from "./index";
 import { CutEditor } from "./cut-editor";
-import { alignAiImage, cutFromWarped, imageDataToBlob, imageDataToUrl, urlToImageData, type CutResult } from "./cut-run";
+import { PART_PLACE_DEFAULT, alignAiImage, cutFromWarped, imageDataToBlob, imageDataToUrl, loadPartOnly, placePart, urlToImageData, type PartImage, type PartPlace } from "./cut-run";
+import { PlacePart } from "./place-part";
+import { fringePercent } from "@/lib/avatar-cut";
 import { useAvatarParts } from "./use-parts";
 
 const CATS: AvatarCategory[] = ["hair", "outfit", "eyes", "brows", "mouth", "hat", "facc"];
@@ -76,16 +78,26 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
   );
 }
 
+type Cand = { layer: ImageData; source: ImageData; orig: ImageData; url: string };
+const cand = (layer: ImageData, source: ImageData): Cand => ({ layer, source, orig: layer, url: imageDataToUrl(layer) });
+
 function SubmitPanel({ extra, onDone }: { extra: AvatarExtraPart[]; onDone: () => void }) {
   const t = useT(); const toast = useToast(); const catLabel = useCatLabel();
   const [cat, setCat] = useState<AvatarCategory>("hair");
   const [g, setG] = useState<AvatarGender>("f");
+  // A = รูปมีตัว (ตัดอัตโนมัติ) · B = เฉพาะชิ้น ไม่มีตัว (วางเอง)
   const [file, setFile] = useState<File | null>(null);
   const [aiUrl, setAiUrl] = useState<string | null>(null);
   const [warped, setWarped] = useState<{ g: AvatarGender; px: Uint8ClampedArray } | null>(null);
-  const [res, setRes] = useState<CutResult | null>(null);
-  const [layer, setLayer] = useState<ImageData | null>(null);
+  const [a, setA] = useState<Cand | null>(null);
   const [phase, setPhase] = useState<"idle" | "align" | "cut" | "ready">("idle");
+  const [fileB, setFileB] = useState<File | null>(null);
+  const [part, setPart] = useState<PartImage | null>(null);
+  const [place, setPlace] = useState<PartPlace | null>(null);
+  const [b, setB] = useState<Cand | null>(null);
+  const [phaseB, setPhaseB] = useState<"idle" | "load" | "ready">("idle");
+  const [variant, setVariant] = useState<"a" | "b">("a");
+  const [basePx, setBasePx] = useState<Uint8ClampedArray | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [brush, setBrush] = useState(false);
   const [solid, setSolid] = useState(false);
@@ -93,51 +105,89 @@ function SubmitPanel({ extra, onDone }: { extra: AvatarExtraPart[]; onDone: () =
   const [nameTh, setNameTh] = useState(""); const [nameEn, setNameEn] = useState("");
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const fileRefB = useRef<HTMLInputElement>(null);
   const gendered = AVATAR_GENDERED[cat];
-  const gEff = g;   // หมวดไม่แยกเพศ ก็ใช้ตัวเปล่าเพศที่เลือกเป็นฐานวางรูป
+  const baseSrc = `/avatar/base_${g}.png`;
 
-  // วางรูปให้ตรง (เมื่อเปลี่ยนไฟล์/เพศ) → ตัด (เมื่อเปลี่ยนหมวด/ตัวเลือก)
+  useEffect(() => { let live = true; urlToImageData(baseSrc).then((d) => { if (live) setBasePx(d.data); }).catch(() => {}); return () => { live = false; }; }, [baseSrc]);
+  // A: วางรูปให้ตรง (เมื่อเปลี่ยนไฟล์/เพศ) → ตัด (เมื่อเปลี่ยนหมวด/ตัวเลือก)
   useEffect(() => {
     if (!file) return; let live = true;
     setPhase("align"); setErr(null);
-    alignAiImage(file, gEff).then((px) => { if (live) setWarped({ g: gEff, px }); })
+    alignAiImage(file, g).then((px) => { if (live) setWarped({ g, px }); })
       .catch(() => { if (live) { setErr(t("อ่านรูปไม่ได้ ลองไฟล์ PNG/JPG อื่น", "Couldn't read this image. Try another PNG or JPG.")); setPhase("idle"); } });
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [file, gEff]);
+  }, [file, g]);
   useEffect(() => {
     if (!warped) return; let live = true;
     setPhase("cut");
-    cutFromWarped(warped.px, cat, warped.g, { solid }).then((r) => { if (live) { setRes(r); setLayer(r.layer); setPhase("ready"); } })
+    cutFromWarped(warped.px, cat, warped.g, { solid }).then((r) => { if (live) { setA(cand(r.layer, r.source)); setPhase("ready"); } })
       .catch(() => { if (live) { setErr(t("ตัดอัตโนมัติไม่สำเร็จ", "Auto-cut failed")); setPhase("idle"); } });
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [warped, cat, solid]);
+  // B: อ่านรูป + ลบพื้น → วางตำแหน่งตั้งต้นตามหมวด
+  useEffect(() => {
+    if (!fileB) return; let live = true;
+    setPhaseB("load"); setErr(null);
+    loadPartOnly(fileB).then((p) => { if (live) { setPart(p); setPlace(PART_PLACE_DEFAULT[cat]); } })
+      .catch(() => { if (live) { setErr(t("อ่านรูปชิ้นส่วนไม่ได้ (ต้องมีชิ้นส่วนบนพื้นโปร่ง หรือพื้นสีเรียบ)", "Couldn't read the part image. Use a transparent or plain background.")); setPhaseB("idle"); } });
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fileB]);
+  useEffect(() => { if (part) setPlace(PART_PLACE_DEFAULT[cat]); }, [cat, part]);
+  useEffect(() => {
+    if (!part || !place) return;
+    const r = placePart(part, place); setB(cand(r.layer, r.source)); setPhaseB("ready");
+  }, [part, place]);
+  // อันที่เพิ่งพร้อมแต่อีกอันยังไม่มี → เลือกให้อัตโนมัติ
+  useEffect(() => { if (a && !b) setVariant("a"); if (b && !a) setVariant("b"); }, [a, b]);
 
-  const layerUrl = useMemo(() => (layer ? imageDataToUrl(layer) : null), [layer]);
-  const previewExtra = useMemo<AvatarExtraPart[]>(() => layerUrl ? [...extra, { id: PREVIEW_ID, cat, g: gendered ? g : null, th: nameTh, en: nameEn, src: layerUrl, clipHair: cat === "hat" && clipHair }] : extra, [extra, layerUrl, cat, g, gendered, nameTh, nameEn, clipHair]);
+  const cur = (variant === "b" ? b : a) ?? a ?? b;
+  const curKey = cur === b ? "b" : "a";
+  const setCur = (layer: ImageData) => {
+    const c = new ImageData(new Uint8ClampedArray(layer.data), layer.width, layer.height);
+    const up = (p: Cand | null) => (p ? { ...p, layer: c, url: imageDataToUrl(c) } : p);
+    if (curKey === "b") setB(up); else setA(up);
+  };
+  const extraWith = (url: string | null) => url ? [...extra, { id: PREVIEW_ID, cat, g: gendered ? g : null, th: nameTh, en: nameEn, src: url, clipHair: cat === "hat" && clipHair }] : extra;
+  const previewExtra = useMemo<AvatarExtraPart[]>(() => extraWith(cur?.url ?? null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [extra, cur?.url, cat, g, gendered, nameTh, nameEn, clipHair]);
+  const score = (c: Cand | null) => (c ? fringePercent(new Uint8ClampedArray(c.layer.data), c.layer.width, c.layer.height, basePx) : 0);
+  const scoreA = useMemo(() => score(a), [a, basePx]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const scoreB = useMemo(() => score(b), [b, basePx]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const pick = (f: File | null) => {
     if (!f) return;
     if (!f.type.startsWith("image/")) { setErr(t("ไฟล์ต้องเป็นรูปภาพ", "Choose an image file")); return; }
-    setFile(f); setRes(null); setLayer(null); setBrush(false);
+    setFile(f); setA(null); setBrush(false); setVariant("a");
     setAiUrl((u) => { if (u) URL.revokeObjectURL(u); return URL.createObjectURL(f); });
   };
-  const reset = () => { setFile(null); setWarped(null); setRes(null); setLayer(null); setPhase("idle"); setNameTh(""); setNameEn(""); setBrush(false); if (fileRef.current) fileRef.current.value = ""; };
+  const pickB = (f: File | null) => {
+    if (!f) return;
+    if (!f.type.startsWith("image/")) { setErr(t("ไฟล์ต้องเป็นรูปภาพ", "Choose an image file")); return; }
+    setFileB(f); setB(null); setPart(null); setBrush(false); setVariant("b");
+  };
+  const reset = () => {
+    setFile(null); setWarped(null); setA(null); setPhase("idle"); setFileB(null); setPart(null); setPlace(null); setB(null); setPhaseB("idle");
+    setNameTh(""); setNameEn(""); setBrush(false); if (fileRef.current) fileRef.current.value = ""; if (fileRefB.current) fileRefB.current.value = "";
+  };
   const copyPrompt = async () => {
     try { await navigator.clipboard.writeText(AVATAR_PROMPTS[cat]); toast.success(t("คัดลอก prompt แล้ว · แก้ข้อความใน [ ] เป็นสิ่งที่อยากได้", "Prompt copied. Replace the [ ] part with what you want.")); }
     catch { toast.error(t("คัดลอกไม่ได้", "Couldn't copy")); }
   };
   const submit = async () => {
-    if (!layer || !res) return;
+    if (!cur) return;
     if (!nameTh.trim()) { setErr(t("กรุณาตั้งชื่อชิ้นส่วน", "Enter a name for this part")); return; }
     setBusy(true); setErr(null);
     try {
       const fd = new FormData();
       fd.append("category", cat); fd.append("gender", g); fd.append("name_th", nameTh.trim()); fd.append("name_en", nameEn.trim());
       fd.append("clip_hair", cat === "hat" && clipHair ? "1" : "0");
-      fd.append("file", new File([await imageDataToBlob(layer)], "part.png", { type: "image/png" }));
-      fd.append("source", new File([await imageDataToBlob(res.source)], "source.png", { type: "image/png" }));
+      fd.append("file", new File([await imageDataToBlob(cur.layer)], "part.png", { type: "image/png" }));
+      fd.append("source", new File([await imageDataToBlob(cur.source)], "source.png", { type: "image/png" }));
       await call("POST", fd);
       toast.success(t("ส่งแล้ว · รอแอดมินอนุมัติ", "Sent for admin approval"));
       reset(); onDone();
@@ -147,6 +197,24 @@ function SubmitPanel({ extra, onDone }: { extra: AvatarExtraPart[]; onDone: () =
 
   const chip = (on: boolean) => `h-8 rounded-full px-3 text-xs ${on ? "bg-blue-600 text-white" : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"}`;
   const btn = "inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-50";
+  const drop = (label: string, help: string, f: File | null, onPick: (f: File | null) => void, ref: React.RefObject<HTMLInputElement | null>) => (
+    <label className="flex cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed border-slate-300 px-3 py-4 text-center text-sm text-slate-500 hover:border-blue-400"
+      onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); onPick(e.dataTransfer.files?.[0] ?? null); }}>
+      <span className="flex items-center gap-1 font-medium text-slate-700"><Icon name="upload" /> {label}</span>
+      <span className="text-[11px]">{f ? f.name : help}</span>
+      <input ref={ref} type="file" accept="image/*" className="hidden" onChange={(e) => onPick(e.target.files?.[0] ?? null)} />
+    </label>
+  );
+  const scoreTone = (s: number) => (s < 1 ? "text-emerald-600" : s < 3 ? "text-amber-600" : "text-red-600");
+  const card = (k: "a" | "b", c: Cand, s: number) => (
+    <button key={k} type="button" onClick={() => { setVariant(k); setBrush(false); }} aria-pressed={curKey === k}
+      className={`flex flex-col items-center gap-1 rounded-xl border p-2 text-xs ${curKey === k ? "border-blue-500 ring-2 ring-blue-200" : "border-slate-200 hover:border-slate-300"}`}>
+      <div className="rounded-lg p-1" style={avatarStageStyle("#f9dde3")}><AvatarView config={cfgWith(cat, g, PREVIEW_ID, extraWith(c.url))} extra={extraWith(c.url)} className="h-[152px] w-auto" /></div>
+      <span className="font-medium text-slate-700">{k === "a" ? t("A · ตัดจากรูปมีตัว", "A · Cut from full figure") : t("B · อัปโหลดเฉพาะชิ้น", "B · Part-only upload")}</span>
+      <span className={scoreTone(s)}>{t(`คราบที่ขอบ ${s.toFixed(1)}%`, `Edge fringe ${s.toFixed(1)}%`)}</span>
+      <span className={curKey === k ? "font-semibold text-blue-700" : "text-slate-400"}>{curKey === k ? t("ใช้แบบนี้", "Using this") : t("กดเพื่อใช้แบบนี้", "Tap to use this")}</span>
+    </button>
+  );
 
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-4">
@@ -163,26 +231,37 @@ function SubmitPanel({ extra, onDone }: { extra: AvatarExtraPart[]; onDone: () =
           <a className={btn} href={`/avatar/src/base_${g}.png`} download={`chibi_base_${g === "f" ? "female" : "male"}.png`}><Icon name="download" /> {t("โหลดตัวเปล่า", "Download base")}</a>
           <button type="button" className={btn} onClick={copyPrompt}><Icon name="copy" /> {t("คัดลอก prompt", "Copy prompt")}</button>
         </div>
-        <p className="text-[11px] text-slate-500">{t("แนบรูปตัวเปล่า + วาง prompt ใน ChatGPT แล้วโหลดรูปที่ได้กลับมา", "Attach the base image, paste the prompt in ChatGPT, then save the result.")}</p>
+        <p className="text-[11px] text-slate-500">{t("แนบรูปตัวเปล่า + วาง prompt ใน ChatGPT แล้วโหลดรูปที่ได้กลับมา · จะขอให้วาดเฉพาะชิ้น (เช่น ทรงผมอย่างเดียวบนพื้นโปร่ง/พื้นขาว) ก็ได้", "Attach the base image, paste the prompt in ChatGPT, then save the result. You can also ask for the part alone (like just the hair on a transparent or white background).")}</p>
       </Step>
-      <Step n={3} title={t("อัปโหลดรูปที่ได้ → ตัดพื้นให้อัตโนมัติ", "Upload the result. The background is cut automatically.")}>
-        <label className="flex cursor-pointer items-center justify-center gap-2 rounded-lg border-2 border-dashed border-slate-300 px-3 py-4 text-sm text-slate-500 hover:border-blue-400"
-          onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); pick(e.dataTransfer.files?.[0] ?? null); }}>
-          <Icon name="upload" /> {file ? file.name : t("เลือกรูป หรือลากมาวาง", "Choose an image or drop it here")}
-          <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => pick(e.target.files?.[0] ?? null)} />
-        </label>
-        {(phase === "align" || phase === "cut") && <div className="text-xs text-slate-500">{phase === "align" ? t("กำลังวางรูปให้ตรงตัวเปล่า…", "Lining the image up with the base…") : t("กำลังตัดชิ้นส่วน…", "Cutting out the part…")}</div>}
+      <Step n={3} title={t("อัปโหลด (แบบเดียว หรือทั้ง 2 แบบแล้วเทียบ)", "Upload one or both, then compare")}>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {drop(t("A · รูปมีตัว", "A · With the figure"), t("รูปที่ ChatGPT วาดบนตัวเปล่า · ตัดพื้นให้อัตโนมัติ", "Drawn on the base. The background is cut automatically."), file, pick, fileRef)}
+          {drop(t("B · เฉพาะชิ้น (ไม่มีตัว)", "B · Part only (no figure)"), t("เช่น ทรงผมอย่างเดียว บนพื้นโปร่ง/พื้นสีเรียบ · ลากวางบนหัวเอง", "Like hair alone on a transparent or plain background. Drag it onto the head."), fileB, pickB, fileRefB)}
+        </div>
+        {(phase === "align" || phase === "cut" || phaseB === "load") && <div className="text-xs text-slate-500">{phase === "align" ? t("กำลังวางรูปให้ตรงตัวเปล่า…", "Lining the image up with the base…") : phase === "cut" ? t("กำลังตัดชิ้นส่วน…", "Cutting out the part…") : t("กำลังลบพื้นชิ้นส่วน…", "Removing the part's background…")}</div>}
         {cat === "facc" && <label className="flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" checked={solid} onChange={(e) => setSolid(e.target.checked)} /> {t("ของทึบ (เช่น หน้ากาก) — ถมด้านในให้เต็ม", "Solid item (like a mask). Fill the inside.")}</label>}
         {cat === "hat" && <label className="flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" checked={clipHair} onChange={(e) => setClipHair(e.target.checked)} /> {t("หมวกครอบหัว — ซ่อนผมที่โผล่เหนือหมวก", "Covers the head. Hide hair above it.")}</label>}
-        {phase === "ready" && layer && (
+        {a && b && (
+          <div className="space-y-1">
+            <div className="text-xs font-medium text-slate-700">{t("เทียบผล — กดเลือกอันที่เนียนกว่า", "Compare and pick the cleaner one")}</div>
+            <div className="flex flex-wrap gap-2">{card("a", a, scoreA)}{card("b", b, scoreB)}</div>
+          </div>
+        )}
+        {curKey === "b" && part && place && (
+          <div className="space-y-1">
+            <div className="text-xs font-medium text-slate-700">{t("วางชิ้นบนตัวละคร (ปรับตำแหน่งก่อนเก็บขอบ)", "Place the part (adjust before touching up)")}</div>
+            <PlacePart part={part} baseSrc={baseSrc} value={place} initial={PART_PLACE_DEFAULT[cat]} onChange={setPlace} />
+          </div>
+        )}
+        {cur && (
           <div className="space-y-3">
             <div className="flex flex-wrap items-end gap-3">
-              {aiUrl && <figure className="text-center text-[11px] text-slate-500">{/* eslint-disable-next-line @next/next/no-img-element */}<img src={aiUrl} alt="" className="h-40 w-auto rounded-lg border border-slate-200" />{t("รูปจาก AI", "AI image")}</figure>}
-              {layerUrl && <figure className="text-center text-[11px] text-slate-500">{/* eslint-disable-next-line @next/next/no-img-element */}<img src={layerUrl} alt="" className="h-40 w-auto rounded-lg border border-slate-200 bg-[repeating-conic-gradient(#f1f5f9_0_25%,#fff_0_50%)] bg-[length:12px_12px]" />{t("ชิ้นที่ตัดแล้ว", "Cut part")}</figure>}
-              <figure className="text-center text-[11px] text-slate-500"><div className="rounded-lg p-1" style={avatarStageStyle("#f9dde3")}><AvatarView config={cfgWith(cat, g, PREVIEW_ID, previewExtra)} extra={previewExtra} className="h-[152px] w-auto" /></div>{t("ใส่บนตัวละคร", "On the character")}</figure>
+              {curKey === "a" && aiUrl && <figure className="text-center text-[11px] text-slate-500">{/* eslint-disable-next-line @next/next/no-img-element */}<img src={aiUrl} alt="" className="h-40 w-auto rounded-lg border border-slate-200" />{t("รูปจาก AI", "AI image")}</figure>}
+              <figure className="text-center text-[11px] text-slate-500">{/* eslint-disable-next-line @next/next/no-img-element */}<img src={cur.url} alt="" className="h-40 w-auto rounded-lg border border-slate-200 bg-[repeating-conic-gradient(#f1f5f9_0_25%,#fff_0_50%)] bg-[length:12px_12px]" />{t("ชิ้นที่ตัดแล้ว", "Cut part")}</figure>
+              {!(a && b) && <figure className="text-center text-[11px] text-slate-500"><div className="rounded-lg p-1" style={avatarStageStyle("#f9dde3")}><AvatarView config={cfgWith(cat, g, PREVIEW_ID, previewExtra)} extra={previewExtra} className="h-[152px] w-auto" /></div>{t("ใส่บนตัวละคร", "On the character")}</figure>}
             </div>
-            <button type="button" className={btn} onClick={() => setBrush((b) => !b)}><Icon name="eraser" /> {brush ? t("ปิดพู่กัน", "Close brush") : t("เก็บขอบ (ยางลบ / คืน)", "Touch up (erase / restore)")}</button>
-            {brush && <CutEditor layer={res!.layer} source={res!.source} baseSrc={`/avatar/base_${g}.png`} onChange={(d) => setLayer(new ImageData(new Uint8ClampedArray(d.data), d.width, d.height))} />}
+            <button type="button" className={btn} onClick={() => setBrush((v) => !v)}><Icon name="eraser" /> {brush ? t("ปิดตัวเก็บขอบ", "Close touch-up") : t("เก็บขอบ (ยางลบ / คืน / วาดขอบเขต)", "Touch up (erase / restore / select)")}</button>
+            {brush && <CutEditor key={curKey} layer={cur.orig} source={cur.source} baseSrc={baseSrc} onChange={setCur} />}
             <TryOnGrid cat={cat} g={g} extra={previewExtra} />
           </div>
         )}
@@ -194,10 +273,10 @@ function SubmitPanel({ extra, onDone }: { extra: AvatarExtraPart[]; onDone: () =
         </div>
         {err && <div className="text-xs text-red-600">{err}</div>}
         <div className="flex gap-2">
-          <button type="button" onClick={submit} disabled={busy || phase !== "ready"} className="h-9 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">
+          <button type="button" onClick={submit} disabled={busy || !cur} className="h-9 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50">
             {busy ? t("กำลังส่ง…", "Sending…") : t("ส่งให้แอดมินอนุมัติ", "Send for approval")}
           </button>
-          {file && <button type="button" className={btn} onClick={reset}>{t("เริ่มใหม่", "Start over")}</button>}
+          {(file || fileB) && <button type="button" className={btn} onClick={reset}>{t("เริ่มใหม่", "Start over")}</button>}
         </div>
       </Step>
     </div>

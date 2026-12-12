@@ -2,7 +2,7 @@
  * ตัดชิ้นส่วนในเบราว์เซอร์ (ใช้ lib/avatar-cut) — รูป AI → ชั้นชิ้นส่วน 362×620 + รูป AI ที่วางตรงแล้ว 362×620 (ไว้ให้พู่กัน "คืนส่วนที่ลบ")
  */
 import { AVATAR_H, AVATAR_W, type AvatarCategory, type AvatarGender } from "@/lib/avatar-parts";
-import { CUT_CROP, CUT_H, CUT_W, alignToBase, cropToAvatar, cutPart, warpImage, type CutOptions } from "@/lib/avatar-cut";
+import { CUT_CROP, CUT_H, CUT_W, alignToBase, cropToAvatar, cutPart, removeSolidBg, warpImage, type CutOptions } from "@/lib/avatar-cut";
 
 function pixelsOf(src: CanvasImageSource): Uint8ClampedArray {
   const c = document.createElement("canvas"); c.width = CUT_W; c.height = CUT_H;
@@ -74,4 +74,45 @@ export async function urlToImageData(src: string): Promise<ImageData> {
   const x = c.getContext("2d", { willReadFrequently: true })!;
   x.drawImage(im, 0, 0, AVATAR_W, AVATAR_H);
   return x.getImageData(0, 0, AVATAR_W, AVATAR_H);
+}
+
+// ── อัปโหลดเฉพาะชิ้น (ไม่มีตัว) ──────────────────────────────────────────────────────────
+/** cut = ลบพื้นแล้ว · raw = รูปเดิม (ไว้ให้พู่กัน "คืน") · ครอปพอดีชิ้นแล้วทั้งคู่ */
+export type PartImage = { cut: ImageData; raw: ImageData; url: string };
+/** วางชิ้นบนตัวละคร 362×620: กึ่งกลางแนวนอน cx · ขอบบน top · กว้าง w */
+export type PartPlace = { cx: number; top: number; w: number };
+export const PART_PLACE_DEFAULT: Record<AvatarCategory, PartPlace> = {
+  hair: { cx: 183, top: 92, w: 262 }, hat: { cx: 183, top: 58, w: 236 }, outfit: { cx: 183, top: 292, w: 230 },
+  eyes: { cx: 183, top: 205, w: 150 }, brows: { cx: 183, top: 185, w: 150 }, mouth: { cx: 183, top: 250, w: 60 }, facc: { cx: 183, top: 190, w: 170 },
+};
+export async function loadPartOnly(file: Blob): Promise<PartImage> {
+  const img = await fileImage(file);
+  const k = Math.min(1, 1200 / Math.max(img.width, img.height));
+  const w = Math.max(1, Math.round(img.width * k)), h = Math.max(1, Math.round(img.height * k));
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  const x = c.getContext("2d", { willReadFrequently: true })!;
+  x.drawImage(img, 0, 0, w, h);
+  const raw = x.getImageData(0, 0, w, h);
+  const cut = new Uint8ClampedArray(raw.data);
+  let see = 0; for (let i = 3; i < cut.length; i += 4) if (cut[i] < 200) see++;
+  if (see < w * h * 0.02) removeSolidBg(cut, w, h);   // ไม่มีพื้นโปร่ง → ลบพื้นสีเรียบให้
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++) if (cut[(yy * w + xx) * 4 + 3] > 16) { if (xx < x0) x0 = xx; if (xx > x1) x1 = xx; if (yy < y0) y0 = yy; if (yy > y1) y1 = yy; }
+  if (x1 < 0) throw new Error("empty");
+  const cw = x1 - x0 + 1, ch = y1 - y0 + 1;
+  const crop = (src: Uint8ClampedArray) => { const o = new ImageData(cw, ch); for (let yy = 0; yy < ch; yy++) o.data.set(src.subarray(((y0 + yy) * w + x0) * 4, ((y0 + yy) * w + x0 + cw) * 4), yy * cw * 4); return o; };
+  const cutI = crop(cut);
+  return { cut: cutI, raw: crop(raw.data), url: imageDataToUrl(cutI) };
+}
+/** วางชิ้นลงกรอบตัวละคร → ชั้นชิ้นส่วน + รูปเดิมที่วางตรงกัน (ไว้ "คืน") */
+export function placePart(part: PartImage, pl: PartPlace): { layer: ImageData; source: ImageData } {
+  const draw = (d: ImageData) => {
+    const src = document.createElement("canvas"); src.width = d.width; src.height = d.height; src.getContext("2d")!.putImageData(d, 0, 0);
+    const c = document.createElement("canvas"); c.width = AVATAR_W; c.height = AVATAR_H;
+    const x = c.getContext("2d", { willReadFrequently: true })!; x.imageSmoothingQuality = "high";
+    const hh = (pl.w * d.height) / d.width;
+    x.drawImage(src, pl.cx - pl.w / 2, pl.top, pl.w, hh);
+    return x.getImageData(0, 0, AVATAR_W, AVATAR_H);
+  };
+  return { layer: draw(part.cut), source: draw(part.raw) };
 }
