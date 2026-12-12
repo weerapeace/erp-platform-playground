@@ -21,12 +21,12 @@ import { buildReportHtml, buildReportHtmlMulti, type ReportTemplate } from "@/li
 
 type Card = {
   id: string; employee_code: string; nickname: string; full_name: string;
-  contract_type_th: string; position_name: string; base_salary: number;
+  contract_type_th: string; position_name: string; base_salary: number | null;
   head_of_department: string | null; supervisor_name: string;
   recurring_count: number; warning_count: number; photo_key: string | null;
 };
 type Section = { department_id: string; department_name: string; manager_employee_id: string | null; manager_name: string; headcount: number; total_salary: number; employees: Card[] };
-type BoardResp = { sections: Section[]; no_department: Card[]; total_employees: number; error?: string };
+type BoardResp = { sections: Section[]; no_department: Card[]; total_employees: number; salary_visible?: boolean; error?: string };
 
 const ALL = "__all__";
 const NONE = "__none__";
@@ -131,7 +131,7 @@ function Inner() {
     if (!data) return [];
     const noDept: Section = {
       department_id: NONE, department_name: "ยังไม่ระบุแผนก", manager_employee_id: null, manager_name: "",
-      headcount: data.no_department.length, total_salary: data.no_department.reduce((t, c) => t + c.base_salary, 0), employees: data.no_department,
+      headcount: data.no_department.length, total_salary: data.no_department.reduce((t, c) => t + (c.base_salary ?? 0), 0), employees: data.no_department,
     };
     if (dept === NONE) return [noDept];
     if (dept === ALL) return [...data.sections, ...(noDept.headcount > 0 ? [noDept] : [])];
@@ -139,6 +139,9 @@ function Inner() {
     return one ? [one] : [];
   }, [data, dept]);
 
+  // ไม่มีสิทธิ์เห็นเงินเดือน (API ตัดมาเป็น null) = ไม่มีคอลัมน์เงินเดือนเลย
+  const salaryOk = data?.salary_visible !== false;
+  const withSalary = showSalary && salaryOk;
   const html = useMemo(() => {
     if (!data) return "";
     const printedAt = new Date().toLocaleString("th-TH", { dateStyle: "short", timeStyle: "short" });
@@ -148,7 +151,7 @@ function Inner() {
         Number(b.id === g.manager_employee_id) - Number(a.id === g.manager_employee_id) || a.employee_code.localeCompare(b.employee_code));
       return {
         dept_name: g.department_name, headcount: g.headcount, manager_name: g.manager_name || "",
-        show_salary: showSalary, total_salary: baht(g.employees.reduce((t, c) => t + c.base_salary, 0)),
+        show_salary: withSalary, total_salary: baht(g.employees.reduce((t, c) => t + (c.base_salary ?? 0), 0)),
         printed_at: printedAt, has_rows: sorted.length > 0,
         rows: sorted.map((c, i) => ({
           n: i + 1, photo: photoCell(c.photo_key, initialsOf(c)), code: c.employee_code,
@@ -156,20 +159,20 @@ function Inner() {
           contract: c.contract_type_th || "—", supervisor: c.supervisor_name || "—",
           is_head: c.id === g.manager_employee_id,
           warnings: c.warning_count > 0 ? `<span class="warn">⚠️ ${c.warning_count}</span>` : "—",
-          salary: baht(c.base_salary),
+          salary: baht(c.base_salary ?? 0),
         })),
       };
     });
     if (list.length === 0) return buildReportHtmlMulti(TEMPLATE, [{ dept_name: "ไม่พบแผนก", headcount: 0, has_rows: false, printed_at: printedAt }], "รายชื่อพนักงาน");
     if (flow && list.length > 1) {
-      const grand = groups.reduce((t, g) => t + g.employees.reduce((x, c) => x + c.base_salary, 0), 0);
+      const grand = groups.reduce((t, g) => t + g.employees.reduce((x, c) => x + (c.base_salary ?? 0), 0), 0);
       return buildReportHtml(FLOW_TEMPLATE, {
         depts: list, dept_count: list.length, total_count: groups.reduce((t, g) => t + g.headcount, 0),
-        show_salary: showSalary, grand_salary: baht(grand), printed_at: printedAt,
+        show_salary: withSalary, grand_salary: baht(grand), printed_at: printedAt,
       }, "รายชื่อพนักงานทั้งหมด — แยกตามแผนก");
     }
     return buildReportHtmlMulti(TEMPLATE, list, `รายชื่อพนักงาน — ${list.length === 1 ? list[0].dept_name : "ทุกแผนก"}`);
-  }, [data, groups, showSalary, flow]);
+  }, [data, groups, withSalary, flow]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -185,9 +188,9 @@ function Inner() {
       <div className="no-print sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b border-slate-200 bg-slate-100 px-6 py-3">
         <button onClick={() => (window.history.length > 1 ? router.back() : router.push("/payroll/board"))} className="h-9 rounded-lg border border-slate-200 bg-white px-4 text-sm text-slate-600 hover:bg-slate-50">← กลับ</button>
         <span className="text-sm text-slate-600">🖨️ รายชื่อพนักงาน · {data ? title : "กำลังโหลด…"}</span>
-        <label className="inline-flex items-center gap-1.5 text-sm text-slate-600 cursor-pointer">
+        {salaryOk && <label className="inline-flex items-center gap-1.5 text-sm text-slate-600 cursor-pointer">
           <input type="checkbox" checked={showSalary} onChange={(e) => setShowSalary(e.target.checked)} /> แสดงฐานเงินเดือน
-        </label>
+        </label>}
         {groups.length > 1 && (
           <span className="inline-flex rounded-lg border border-slate-200 bg-white overflow-hidden text-sm">
             {([["page", "แผนกละหน้า"], ["flow", "ต่อเนื่อง (ประหยัดกระดาษ)"]] as const).map(([k, label]) => (

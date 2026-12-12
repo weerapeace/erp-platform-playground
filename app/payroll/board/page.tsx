@@ -1,666 +1,694 @@
 "use client";
 
 /**
- * Payroll — ผังพนักงาน (Whiteboard)
- * ลากการ์ดพนักงานข้ามแผนกแบบลื่น (pointer drag, การ์ดตามเมาส์)
- * ย้าย = พักไว้ในจอก่อน (ยังไม่ save) · ค่าแรงรวมต่อแผนกอัปเดตสด ๆ · กด "บันทึกการย้าย" ค่อย save ทีเดียว + เก็บประวัติ
+ * Payroll — ผังพนักงาน (/payroll/board) · ดีไซน์ใหม่ 2026-12 (เจ้าของเลือก: แบบ C ผังองค์กร + ตัวละครยืนเต็มตัว)
  *
- * ของใหม่รอบนี้:
- *   · การ์ดโชว์รูปจริง (profile_photo_key → /api/r2-image ย่อขนาด)
- *   · สีการ์ดตั้งค่าได้เอง + เลือกได้ว่าจะระบายสีตามอะไร (สัญญา/สถานะ/แผนก/ตำแหน่ง) — เก็บส่วนกลางที่ ui_config
- *   · drawer มีแท็บ รายการประจำ / ใบเตือน / สัญญา ที่ "เพิ่ม-แก้-ลบ" ได้ (ของกลาง EmployeeRecordsPanel)
- *   · ตั้งหัวหน้าประจำแผนก (⭐) และเลือกหัวหน้าของแต่ละคนได้จาก drawer
+ *   3 มุมมอง: ผังองค์กร (บริษัท → แผนก) · แคนวาส (ลากกรอบแผนกวางอิสระ) · คอลัมน์ (เรียงแนวนอน)
+ *   ลากตัวละครข้ามแผนก = ย้าย · ลากไปช่อง ⭐ = ตั้งหัวหน้า → พักไว้เป็นร่างก่อน กด "บันทึก" ทีเดียว (Ctrl+S)
+ *   ย้อนกลับได้ทุกอย่าง: แจ้งเตือนมุมจอ "ย้อนกลับ" + Ctrl+Z · บันทึกแล้วก็ย้อนได้จากแจ้งเตือน
+ *   ลากหัวกล่องแผนก = จัดลำดับแผนก (ผัง/คอลัมน์) หรือย้ายกรอบ (แคนวาส) — จำส่วนกลาง (ui_config) · เฉพาะคนแก้ได้
+ *   ซูมออกไกล = กล่องแผนกยุบเหลือสรุป · แผนที่ย่อ · เส้น "หัวหน้าของคนนี้" · ตัวกรองตามหมวดสี · ค้นหา
+ *   เงินเดือน: API ตัดให้แล้วถ้าไม่มีสิทธิ์ employees.edit · มือถือ = รายการแผนกพับได้ + แผ่นล่างย้ายแผนก
+ * ตรรกะล้วนอยู่ที่ lib/payroll-board.ts (มีเทสต์) · ชิ้นหน้าจออยู่ที่ components/payroll/org-board/
  */
-import { LoadingState } from "@/components/state-views";
-import { useEffect, useState, useCallback, useMemo, useRef, type PointerEvent as RPE } from "react";
 import Link from "next/link";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPE } from "react";
 import { apiFetch } from "@/lib/api";
-import { r2ImageUrl } from "@/lib/r2-image";
-import type { DeptHistory } from "@/app/api/payroll/board/history/route";
-import { EmployeeRecordsPanel } from "@/components/payroll/employee-records-panel";
-import { ColorInput } from "@/components/color-picker";
 import { useAuth } from "@/components/auth";
-import { useT } from "@/components/i18n";
+import { useLang, useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
-import { AvatarMaker, AvatarPartThumb, AvatarView, avatarStageStyle, useAvatarParts } from "@/components/avatar-maker";
+import { Icon } from "@/components/icon";
+import { LoadingState } from "@/components/state-views";
+import { SaveBar } from "@/components/save-bar";
+import { BoardFullscreenButton, BoardToolbox, type BoardToolGroup } from "@/components/board-kit";
+import { FullscreenStage, useFullscreenStage } from "@/components/fullscreen-stage";
+import { useCanvasZoom } from "@/components/block-print/use-zoom";
+import { useAvatarParts } from "@/components/avatar-maker";
 import { useDeptLooks } from "@/components/avatar-maker/dept-looks";
-import { applyAvatarMood, avatarForPerson, genderFromEmployee, normalizeAvatar, type AvatarConfig, type AvatarExtraPart, type AvatarMoodState } from "@/lib/avatar-parts";
-import { ChibiMoodFrame } from "@/components/avatar-maker/mood";
+import { useMediaQuery } from "@/lib/use-media-query";
+import { useUserPref } from "@/lib/use-user-pref";
+import { shortcutKey } from "@/lib/shortcut-key";
+import { isTypingTarget } from "@/lib/board-kit";
+import { applyAvatarMood, avatarForPerson, genderFromEmployee } from "@/lib/avatar-parts";
+import {
+  EMPTY_DRAFT, FIG, NO_DEPT, SUMMARY_ZOOM, cleanLayout, defaultCanvasPos, draftOps, draftSize, estimateNodeHeight, groupByZone, headOf,
+  matchCard, moveInOrder, nodeColumns, nodeWidth, orderZones, packRows, pruneDraft, serverZoneOf, stageHead, stageMakeHead, stageMove, zoneOf,
+  type BoardCard, type BoardDraft, type BoardView, type BoardZone, type CanvasPos,
+} from "@/lib/payroll-board";
+import { ORG_FIGURE_CSS, OrgFigure, OrgFigureGhost, type OrgFace } from "@/components/payroll/org-board/figure";
+import { DeptNode, baht } from "@/components/payroll/org-board/dept-node";
+import { BoardStage, type StageLine } from "@/components/payroll/org-board/board-stage";
+import { PersonPanel } from "@/components/payroll/org-board/person-panel";
+import { BoardSettings, FALLBACK_COLOR, colorByOptions, type BoardLook } from "@/components/payroll/org-board/board-settings";
 
-type Card = {
-  id: string; employee_code: string; nickname: string; full_name: string;
-  contract_type: string; contract_type_th: string;
-  employment_status: string; department_id: string; position_id: string; position_name: string;
-  base_salary: number;
-  is_supervisor: boolean; head_of_department: string | null;
-  supervisor_id: string | null; supervisor_name: string;
-  recurring_count: number; warning_count: number; photo_key: string | null;
-  avatar_config: Record<string, unknown> | null; gender: string | null;
-  /** อารมณ์วันนี้ (ตั้งเองที่หน้าโปรไฟล์) */
-  mood: AvatarMoodState | null;
-};
-/** ตัวละครจิบิของการ์ด (null = โหมดรูปถ่าย) */
-type Face = { cfg: AvatarConfig; extra: AvatarExtraPart[]; mood: AvatarMoodState | null } | null;
-type Section = { department_id: string; department_name: string; manager_employee_id: string | null; manager_name: string; headcount: number; total_salary: number; employees: Card[] };
-type Zone = { key: string; name: string; muted: boolean; manager_employee_id: string | null };
-type BoardConfig = { color_by: string; colors: Record<string, string>; show_photo: boolean; card_face?: "chibi" | "photo" };
+type Section = { department_id: string; department_name: string; manager_employee_id: string | null; employees: BoardCard[] };
+type Layout = { dept_order: string[]; canvas_pos: CanvasPos };
+type Cfg = BoardLook & Layout;
+type UndoEntry = { id: number; kind: "draft"; prev: BoardDraft } | { id: number; kind: "layout"; prev: Layout };
+type Drag =
+  | { kind: "person"; card: BoardCard; sx: number; sy: number; moved: boolean }
+  | { kind: "dept"; key: string; sx: number; sy: number; moved: boolean; start: { x: number; y: number } };
+type Over = { zone: string | null; head: string | null; dept: string | null };
 
-const NO_DEPT = "__none__";
-const FALLBACK_COLOR = "#cbd5e1";
-const baht = (v: number) => `฿${v.toLocaleString("th-TH", { minimumFractionDigits: 0 })}`;
-const initials = (c: Card) => (c.nickname || c.full_name || c.employee_code).slice(0, 2);
+const DEFAULT_CFG: Cfg = { color_by: "contract_type", colors: {}, show_photo: true, card_face: "chibi", dept_order: [], canvas_pos: {} };
+const NO_OVER: Over = { zone: null, head: null, dept: null };
+const parseView = (v: unknown): BoardView | null => (v === "org" || v === "canvas" || v === "columns" ? v : null);
+const parseBool = (v: unknown): boolean | null => (typeof v === "boolean" ? v : null);
 
-const COLOR_BY_OPTS = [
-  { v: "contract_type", th: "ประเภทสัญญา" },
-  { v: "employment_status", th: "สถานะการทำงาน" },
-  { v: "department", th: "แผนก" },
-  { v: "position", th: "ตำแหน่ง" },
-];
-const STATUS_TH: Record<string, string> = { active: "ทำงานอยู่", inactive: "ไม่ใช้งาน", resigned: "ลาออก", suspended: "พักงาน" };
+const CONTRACT_EN: Record<string, string> = { permanent: "Permanent", regular_external: "Regular (external)", daily: "Daily", contractor: "Contractor", hourly: "Hourly" };
+const STATUS: Record<string, [string, string]> = { active: ["ทำงานอยู่", "Active"], inactive: ["ไม่ใช้งาน", "Inactive"], resigned: ["ลาออก", "Resigned"], suspended: ["พักงาน", "Suspended"] };
 
-/** ค่าที่ใช้จับคู่สี ของการ์ดใบนี้ ตามที่ตั้งค่าไว้ว่าระบายตามอะไร */
-function categoryOf(c: Card, colorBy: string): { key: string; label: string } {
-  if (colorBy === "employment_status") return { key: c.employment_status || "unknown", label: STATUS_TH[c.employment_status] ?? (c.employment_status || "ไม่ระบุ") };
-  if (colorBy === "department") return { key: c.department_id || "none", label: "" };
-  if (colorBy === "position") return { key: c.position_id || "none", label: c.position_name || "ไม่ระบุตำแหน่ง" };
-  return { key: c.contract_type || "unknown", label: c.contract_type_th || "ไม่ระบุ" };
+function toCfg(v: Partial<Cfg> | null | undefined): Cfg {
+  if (!v) return DEFAULT_CFG;
+  return {
+    color_by: typeof v.color_by === "string" ? v.color_by : DEFAULT_CFG.color_by,
+    colors: v.colors && typeof v.colors === "object" ? v.colors : {},
+    show_photo: v.show_photo !== false,
+    card_face: v.card_face === "photo" ? "photo" : "chibi",
+    ...cleanLayout(v),
+  };
 }
 
 export default function PayrollBoardPage() {
-  const [zones, setZones] = useState<Zone[]>([]);
-  const [zoneCards, setZoneCards] = useState<Record<string, Card[]>>({});   // สถานะที่พักไว้ (staged)
-  const [origZone, setOrigZone] = useState<Record<string, string>>({});      // แผนกเดิมต่อพนักงาน
-  const [total, setTotal] = useState(0);
+  const t = useT(); const { lang } = useLang(); const toast = useToast();
+  const { can, permsReady } = useAuth();
+  const canEdit = permsReady && can("employees.edit");
+  const phone = useMediaQuery("(max-width: 767px)");
+
+  const [cards, setCards] = useState<BoardCard[]>([]);
+  const [zones, setZones] = useState<BoardZone[]>([]);
+  const [salaryVisible, setSalaryVisible] = useState(false);
+  const [cfg, setCfg] = useState<Cfg>(DEFAULT_CFG);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
+  const [draft, setDraft] = useState<BoardDraft>(EMPTY_DRAFT);
   const [saving, setSaving] = useState(false);
   const [q, setQ] = useState("");
-  const [sel, setSel] = useState<Card | null>(null);
-  const [cfg, setCfg] = useState<BoardConfig>({ color_by: "contract_type", colors: {}, show_photo: true, card_face: "chibi" });
-  // ตัวละครจิบิบนการ์ด: แต่งไว้แล้ว = ของเขา · ยังไม่แต่ง = หน้าสุ่มคงที่ + ชุดแผนก · หัวหน้าแผนก ⭐ ได้ของบนหัวพิเศษ
+  const [cats, setCats] = useState<string[]>([]);
+  const [view, setView] = useUserPref<BoardView>("payroll_board_view", "org", parseView);
+  const [showLines, setShowLines] = useUserPref<boolean>("payroll_board_lines", true, parseBool);
+  const [selId, setSelId] = useState<string | null>(null);
+  const [cfgOpen, setCfgOpen] = useState(false);
+  const [printOpen, setPrintOpen] = useState(false);
+  const [openDepts, setOpenDepts] = useState<Set<string>>(() => new Set());
+
   const { extra: avatarExtra } = useAvatarParts();
   const deptLooks = useDeptLooks(avatarExtra);
-  const [cfgOpen, setCfgOpen] = useState(false);
-  // เมนูพิมพ์รายชื่อพนักงาน — เปิดหน้าพิมพ์กลาง /print/employee-board (ทุกแผนก / ทีละแผนก)
-  const [printOpen, setPrintOpen] = useState(false);
-  const printHref = (deptKey: string) => `/print/employee-board?dept=${encodeURIComponent(deptKey)}`;
+  const fs = useFullscreenStage("payroll_board_fs", { phoneAlways: false });
+  const boxRef = useRef<HTMLDivElement>(null);
+  const { zoom, zoomTo, step } = useCanvasZoom(boxRef, 1, !phone);
+  const summary = zoom < SUMMARY_ZOOM;
+  const res = zoom > 2.2 ? 3 : zoom > 1.2 ? 2 : 1;
 
-  // pointer drag
-  const dragRef = useRef<{ card: Card; fromZone: string; sx: number; sy: number } | null>(null);
-  const movedRef = useRef(false);
-  const [drag, setDrag] = useState<{ card: Card; x: number; y: number } | null>(null);
-  const [overZone, setOverZone] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    setLoading(true); setErr(null);
+  // ── โหลด (ร่างที่พักไว้ไม่หาย — ตัดเฉพาะที่ไม่มีผลแล้ว) ──
+  const load = useCallback(async (quiet = false) => {
+    if (!quiet) setLoading(true);
+    setErr(null);
     try {
-      // ยิงขนาน: ข้อมูลบอร์ด + ค่าตั้งสี (config เบามาก ไม่ถ่วง)
       const [j, cj] = await Promise.all([
         apiFetch("/api/payroll/board").then((r) => r.json()),
         apiFetch("/api/payroll/board/config").then((r) => r.json()).catch(() => null),
       ]);
       if (j.error) { setErr(j.error); return; }
-      if (cj?.config) setCfg(cj.config as BoardConfig);
+      if (cj?.config) setCfg(toCfg(cj.config));
       const sections = (j.sections ?? []) as Section[];
-      const noDept = (j.no_department ?? []) as Card[];
-      const zs: Zone[] = [
+      const zs: BoardZone[] = [
         ...sections.map((s) => ({ key: s.department_id, name: s.department_name, muted: false, manager_employee_id: s.manager_employee_id })),
-        { key: NO_DEPT, name: "ยังไม่ระบุแผนก", muted: true, manager_employee_id: null },
+        { key: NO_DEPT, name: "", muted: true, manager_employee_id: null },
       ];
-      const zc: Record<string, Card[]> = {}; const oz: Record<string, string> = {};
-      for (const s of sections) { zc[s.department_id] = [...s.employees]; s.employees.forEach((c) => (oz[c.id] = s.department_id)); }
-      zc[NO_DEPT] = [...noDept]; noDept.forEach((c) => (oz[c.id] = NO_DEPT));
-      setZones(zs); setZoneCards(zc); setOrigZone(oz); setTotal(j.total_employees ?? 0);
-      // ถ้า drawer เปิดอยู่ ให้ข้อมูลในนั้นสดตามไปด้วย
-      setSel((cur) => (cur ? (Object.values(zc).flat().find((c) => c.id === cur.id) ?? cur) : cur));
-    } catch { setErr("โหลดไม่ได้"); } finally { setLoading(false); }
-  }, []);
+      const cs = [...sections.flatMap((s) => s.employees), ...((j.no_department ?? []) as BoardCard[])]
+        .sort((a, b) => a.employee_code.localeCompare(b.employee_code));
+      setZones(zs); setCards(cs);
+      setSalaryVisible(j.salary_visible === true);
+      setDraft((d) => pruneDraft(d, cs, zs));
+    } catch { setErr(t("โหลดผังไม่ได้ ลองใหม่อีกครั้ง", "Couldn't load the board. Please try again.")); }
+    finally { setLoading(false); }
+  }, [t]);
   useEffect(() => { void load(); }, [load]);
 
-  const match = (c: Card) => !q.trim() || `${c.employee_code} ${c.nickname} ${c.full_name}`.toLowerCase().includes(q.trim().toLowerCase());
-  const zoneSalary = (key: string) => (zoneCards[key] ?? []).reduce((t, c) => t + c.base_salary, 0);
-  const colorOf = (c: Card) => cfg.colors[categoryOf(c, cfg.color_by).key] ?? FALLBACK_COLOR;
-  const headIds = useMemo(() => new Set(zones.map((z) => z.manager_employee_id).filter(Boolean) as string[]), [zones]);
-  const faceOf = (c: Card): Face => (cfg.card_face === "photo" ? null : {
-    cfg: avatarForPerson({ saved: c.avatar_config, look: deptLooks[c.department_id] ?? null, gender: genderFromEmployee(c.gender), seed: c.id, extra: avatarExtra, head: headIds.has(c.id) }),
-    extra: avatarExtra, mood: c.mood ?? null,
-  });
+  // ── ข้อมูลที่ใช้วาด ──
+  const zoneKeys = useMemo(() => new Set(zones.map((z) => z.key)), [zones]);
+  const ordered = useMemo(() => orderZones(zones, cfg.dept_order), [zones, cfg.dept_order]);
+  const grouped = useMemo(() => groupByZone(cards, zones, draft), [cards, zones, draft]);
+  const nameOf = useCallback((z: { key: string; name: string }) => (z.key === NO_DEPT ? t("ยังไม่ระบุแผนก", "No department") : z.name), [t]);
+  const zoneById = useMemo(() => new Map(zones.map((z) => [z.key, z])), [zones]);
+  const curZone = useCallback((c: BoardCard) => zoneOf(c, draft, zoneKeys), [draft, zoneKeys]);
+  /** หัวหน้าของแต่ละแผนก (ตามร่าง) — นับเฉพาะคนที่อยู่ในแผนกนั้นจริง */
+  const headCard = useMemo(() => {
+    const m: Record<string, BoardCard | null> = {};
+    for (const z of zones) { const id = headOf(z, draft); m[z.key] = id ? (grouped[z.key] ?? []).find((c) => c.id === id) ?? null : null; }
+    return m;
+  }, [zones, draft, grouped]);
+  const headIds = useMemo(() => new Set(Object.values(headCard).filter(Boolean).map((c) => (c as BoardCard).id)), [headCard]);
+  const membersOf = useCallback((k: string) => (grouped[k] ?? []).filter((c) => c.id !== headCard[k]?.id), [grouped, headCard]);
+  const ops = useMemo(() => draftOps(draft, cards, zones), [draft, cards, zones]);
+  const pendingN = draftSize(ops);
 
-  // หมวดที่มีอยู่จริงบนบอร์ด (ไว้ทำคำอธิบายสี + หน้าตั้งค่า)
+  const categoryOf = useCallback((c: BoardCard): { key: string; label: string } => {
+    if (cfg.color_by === "employment_status") { const s = STATUS[c.employment_status]; return { key: c.employment_status || "unknown", label: s ? t(s[0], s[1]) : (c.employment_status || t("ไม่ระบุ", "Unknown")) }; }
+    if (cfg.color_by === "department") { const k = curZone(c); const z = zoneById.get(k); return { key: k === NO_DEPT ? "none" : k, label: z ? nameOf(z) : t("ยังไม่ระบุแผนก", "No department") }; }
+    if (cfg.color_by === "position") return { key: c.position_id || "none", label: c.position_name || t("ไม่ระบุตำแหน่ง", "No position") };
+    return { key: c.contract_type || "unknown", label: lang === "en" ? (CONTRACT_EN[c.contract_type] ?? (c.contract_type_th || "Unknown")) : (c.contract_type_th || "ไม่ระบุ") };
+  }, [cfg.color_by, curZone, zoneById, nameOf, t, lang]);
+  const colorOf = useCallback((c: BoardCard) => cfg.colors[categoryOf(c).key] ?? FALLBACK_COLOR, [cfg.colors, categoryOf]);
   const categories = useMemo(() => {
-    const all = Object.values(zoneCards).flat();
-    const m = new Map<string, string>();
-    for (const c of all) {
-      const { key, label } = categoryOf(c, cfg.color_by);
-      const name = cfg.color_by === "department" ? (zones.find((z) => z.key === c.department_id)?.name ?? "ไม่ระบุแผนก") : label;
-      if (!m.has(key)) m.set(key, name || "ไม่ระบุ");
-    }
-    return [...m.entries()].map(([key, label]) => ({ key, label }));
-  }, [zoneCards, cfg.color_by, zones]);
+    const m = new Map<string, { key: string; label: string; count: number }>();
+    for (const c of cards) { const k = categoryOf(c); const e = m.get(k.key); if (e) e.count++; else m.set(k.key, { ...k, count: 1 }); }
+    return [...m.values()];
+  }, [cards, categoryOf]);
+  const isDim = useCallback((c: BoardCard) => !matchCard(c, q) || (cats.length > 0 && !cats.includes(categoryOf(c).key)), [q, cats, categoryOf]);
+  const matchN = useMemo(() => cards.filter((c) => !isDim(c)).length, [cards, isDim]);
 
-  // รายการย้ายที่ยังไม่ save (แผนกปัจจุบันต่างจากเดิม)
-  const pending = useMemo(() => {
-    const out: { employee_id: string; department_id: string | null }[] = [];
-    for (const [key, cards] of Object.entries(zoneCards)) for (const c of cards) {
-      if (origZone[c.id] !== undefined && origZone[c.id] !== key) out.push({ employee_id: c.id, department_id: key === NO_DEPT ? null : key });
+  // ตัวละคร: แต่งไว้ = ของเขา · ยังไม่แต่ง = หน้าสุ่มคงที่ + ชุดแผนก (ตามแผนกในร่าง) · หัวหน้าได้ของบนหัว
+  const faces = useMemo(() => {
+    const m = new Map<string, OrgFace>();
+    if (cfg.card_face === "photo") return m;
+    for (const c of cards) {
+      const base = avatarForPerson({ saved: c.avatar_config, look: deptLooks[zoneOf(c, draft, zoneKeys)] ?? null, gender: genderFromEmployee(c.gender), seed: c.id, extra: avatarExtra, head: headIds.has(c.id) });
+      // อารมณ์วันนี้ (ถ้าเจ้าตัวตั้งไว้) เปลี่ยนตา/คิ้ว/ปาก + สติ๊กเกอร์เหนือหัว
+      m.set(c.id, { cfg: applyAvatarMood(base, c.mood?.mood), extra: avatarExtra, mood: c.mood ?? null });
     }
-    return out;
-  }, [zoneCards, origZone]);
+    return m;
+  }, [cards, cfg.card_face, deptLooks, draft, zoneKeys, avatarExtra, headIds]);
+  const faceOf = useCallback((c: BoardCard): OrgFace => faces.get(c.id) ?? null, [faces]);
+  const salaryOf = useCallback((list: BoardCard[]) => (salaryVisible ? list.reduce((s, c) => s + (c.base_salary ?? 0), 0) : null), [salaryVisible]);
 
-  const moveCard = (id: string, from: string, to: string) => {
-    if (from === to) return;
-    setZoneCards((zc) => {
-      const card = (zc[from] ?? []).find((c) => c.id === id); if (!card) return zc;
-      return { ...zc, [from]: (zc[from] ?? []).filter((c) => c.id !== id), [to]: [...(zc[to] ?? []), card] };
-    });
+  // ── ย้อนกลับ (Ctrl+Z + แจ้งเตือน) ──
+  const undoRef = useRef<UndoEntry[]>([]);
+  const [undoN, setUndoN] = useState(0);
+  const nextId = useRef(1);
+  const live = useRef({ draft, cfg });
+  live.current = { draft, cfg };
+  const push = (e: Omit<UndoEntry, "id">) => {
+    const id = nextId.current++;
+    undoRef.current = [...undoRef.current.slice(-49), { ...e, id } as UndoEntry];
+    setUndoN(undoRef.current.length);
+    return id;
+  };
+  const patchLayout = async (l: Partial<Layout>) => {
+    const j = await apiFetch("/api/payroll/board/config", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(l) }).then((r) => r.json());
+    if (j.error) throw new Error(j.error);
+  };
+  const undoOne = useCallback(async () => {
+    const e = undoRef.current[undoRef.current.length - 1];
+    if (!e) return false;
+    undoRef.current = undoRef.current.slice(0, -1);
+    setUndoN(undoRef.current.length);
+    if (e.kind === "draft") setDraft(e.prev);
+    else {
+      setCfg((c) => ({ ...c, ...e.prev }));
+      try { await patchLayout(e.prev); } catch (x) { toast.error(x instanceof Error ? x.message : t("ย้อนกลับไม่สำเร็จ", "Couldn't undo")); }
+    }
+    return true;
+  }, [t, toast]);
+  /** ย้อนกลับไปถึงจุดของแจ้งเตือนนั้น (รวมสิ่งที่ทำหลังจากนั้น) */
+  const undoTo = useCallback(async (id: number) => {
+    while (undoRef.current.some((e) => e.id === id)) { if (!(await undoOne())) break; }
+  }, [undoOne]);
+  const undoOpt = { label: t("ย้อนกลับ", "Undo") };
+
+  const commitDraft = (next: BoardDraft, msg: string) => {
+    const prev = live.current.draft;
+    if (next === prev) return;
+    const id = push({ kind: "draft", prev });
+    setDraft(next);
+    toast.undo(msg, () => undoTo(id), undoOpt);
+  };
+  const saveLayout = async (patch: Partial<Layout>, msg: string) => {
+    const prev: Layout = { dept_order: live.current.cfg.dept_order, canvas_pos: live.current.cfg.canvas_pos };
+    setCfg((c) => ({ ...c, ...patch }));
+    const id = push({ kind: "layout", prev });
+    try { await patchLayout(patch); toast.undo(msg, () => undoTo(id), undoOpt); }
+    catch (x) {
+      undoRef.current = undoRef.current.filter((e) => e.id !== id); setUndoN(undoRef.current.length);
+      setCfg((c) => ({ ...c, ...prev }));
+      toast.error(x instanceof Error ? x.message : t("บันทึกไม่สำเร็จ", "Couldn't save"));
+    }
   };
 
-  // ── pointer drag ──
-  const onCardDown = (e: RPE, card: Card, fromZone: string) => {
-    if (e.button !== 0) return;
-    dragRef.current = { card, fromZone, sx: e.clientX, sy: e.clientY }; movedRef.current = false;
-    setDrag({ card, x: e.clientX, y: e.clientY });
-  };
-  const dragging = drag !== null;
   useEffect(() => {
-    if (!dragging) return;
-    const onMove = (e: PointerEvent) => {
-      const d = dragRef.current; if (!d) return;
-      if (Math.abs(e.clientX - d.sx) > 4 || Math.abs(e.clientY - d.sy) > 4) movedRef.current = true;
-      setDrag((cur) => (cur ? { ...cur, x: e.clientX, y: e.clientY } : cur));
-      const z = document.elementFromPoint(e.clientX, e.clientY)?.closest("[data-zone]")?.getAttribute("data-zone") ?? null;
-      setOverZone(z);
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || shortcutKey(e) !== "z") return;
+      if (isTypingTarget(e.target as HTMLElement | null) || !undoRef.current.length) return;
+      e.preventDefault();
+      void undoOne();
     };
-    const onUp = (e: PointerEvent) => {
-      const d = dragRef.current; dragRef.current = null; setDrag(null); setOverZone(null);
-      if (!d) return;
-      if (movedRef.current) {
-        const z = document.elementFromPoint(e.clientX, e.clientY)?.closest("[data-zone]")?.getAttribute("data-zone") ?? null;
-        if (z && z !== d.fromZone) moveCard(d.card.id, d.fromZone, z);
-      } else { setSel(d.card); }   // คลิก (ไม่ลาก) = เปิด drawer
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [undoOne]);
+
+  // ── ย้าย / ตั้งหัวหน้า (ร่าง) ──
+  const doMove = (c: BoardCard, to: string) => {
+    const z = zoneById.get(to); if (!z) return;
+    commitDraft(stageMove(live.current.draft, c, to, zones), t(`ย้าย ${c.nickname} ไป ${nameOf(z)} (ยังไม่บันทึก)`, `Moved ${c.nickname} to ${nameOf(z)} (not saved)`));
+  };
+  const doMakeHead = (c: BoardCard, k: string) => {
+    const z = zoneById.get(k); if (!z || k === NO_DEPT) return;
+    commitDraft(stageMakeHead(live.current.draft, c, k, zones), t(`ตั้ง ${c.nickname} เป็นหัวหน้า ${nameOf(z)} (ยังไม่บันทึก)`, `${c.nickname} is now head of ${nameOf(z)} (not saved)`));
+  };
+  const doToggleHead = (c: BoardCard) => {
+    const k = curZone(c); const z = zoneById.get(k); if (!z || k === NO_DEPT) return;
+    const isHead = headOf(z, live.current.draft) === c.id;
+    commitDraft(stageHead(live.current.draft, z, isHead ? null : c.id),
+      isHead ? t(`ปลด ${c.nickname} จากหัวหน้า ${nameOf(z)} (ยังไม่บันทึก)`, `Removed ${c.nickname} as head of ${nameOf(z)} (not saved)`)
+        : t(`ตั้ง ${c.nickname} เป็นหัวหน้า ${nameOf(z)} (ยังไม่บันทึก)`, `${c.nickname} is now head of ${nameOf(z)} (not saved)`));
+  };
+  const discard = () => {
+    if (!pendingN) return;
+    commitDraft(EMPTY_DRAFT, t("ละทิ้งการเปลี่ยนแปลงแล้ว", "Changes discarded"));
+  };
+
+  // ── บันทึกร่างทั้งหมด (ย้าย → หัวหน้า) · บันทึกแล้วย้อนได้จากแจ้งเตือน ──
+  const post = async (url: string, method: "POST" | "PATCH", body: unknown) => {
+    const j = await apiFetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json());
+    if (j.error) throw new Error(j.error);
+  };
+  const putMove = (id: string, k: string) => post("/api/payroll/board/move", "POST", { employee_id: id, department_id: k === NO_DEPT ? null : k });
+  const putHead = (k: string, id: string | null) => post(`/api/payroll/master/departments/${k}`, "PATCH", { manager_employee_id: id ?? "" });
+  const save = async () => {
+    const o = draftOps(live.current.draft, cards, zones);
+    if (!draftSize(o) || saving) return;
+    setSaving(true);
+    const done: typeof o = { moves: [], heads: [] };
+    const failed: string[] = [];
+    for (const m of o.moves) {
+      try { await putMove(m.employee_id, m.to); done.moves.push(m); }
+      catch (x) { failed.push(`${cards.find((c) => c.id === m.employee_id)?.nickname ?? "?"}: ${x instanceof Error ? x.message : ""}`); }
+    }
+    for (const h of o.heads) {
+      try { await putHead(h.department_id, h.after); done.heads.push(h); }
+      catch (x) { failed.push(`${zoneById.get(h.department_id)?.name ?? "?"}: ${x instanceof Error ? x.message : ""}`); }
+    }
+    setDraft((d) => {
+      const moves = { ...d.moves }, heads = { ...d.heads };
+      done.moves.forEach((m) => delete moves[m.employee_id]);
+      done.heads.forEach((h) => delete heads[h.department_id]);
+      return { moves, heads };
+    });
+    undoRef.current = undoRef.current.filter((e) => e.kind !== "draft"); setUndoN(undoRef.current.length);
+    await load(true);
+    setSaving(false);
+    if (failed.length) toast.error(t(`บันทึกไม่สำเร็จ ${failed.length} รายการ — ${failed.join(" · ")}`, `${failed.length} change(s) failed — ${failed.join(" · ")}`));
+    const n = done.moves.length + done.heads.length;
+    if (n) {
+      toast.undo(t(`บันทึกแล้ว ${n} รายการ`, `Saved ${n} change(s)`), async () => {
+        try {
+          for (const h of [...done.heads].reverse()) await putHead(h.department_id, h.before);
+          for (const m of [...done.moves].reverse()) await putMove(m.employee_id, m.from);
+          toast.success(t("ย้อนกลับเป็นแบบเดิมแล้ว", "Reverted"));
+        } catch (x) { toast.error(x instanceof Error ? x.message : t("ย้อนกลับไม่สำเร็จ", "Couldn't revert")); }
+        await load(true);
+      }, { ...undoOpt, ms: 10000 });
+    }
+  };
+
+  // ── ลาก (ตัวละคร = ย้าย/ตั้งหัวหน้า · หัวกล่องแผนก = จัดลำดับ/ย้ายกรอบ) ──
+  const dragRef = useRef<Drag | null>(null);
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const [ghost, setGhost] = useState<{ x: number; y: number } | null>(null);
+  const [over, setOver] = useState<Over>(NO_OVER);
+  const [deptOffset, setDeptOffset] = useState<{ key: string; dx: number; dy: number } | null>(null);
+  const viewRef = useRef(view); viewRef.current = view;
+  const zoomRef = useRef(zoom); zoomRef.current = zoom;
+  const orderedRef = useRef(ordered); orderedRef.current = ordered;
+
+  const hitAt = (x: number, y: number): Over => {
+    const el = document.elementFromPoint(x, y);
+    return {
+      head: el?.closest("[data-head]")?.getAttribute("data-head") ?? null,
+      zone: el?.closest("[data-zone]")?.getAttribute("data-zone") ?? null,
+      dept: el?.closest("[data-dept]")?.getAttribute("data-dept") ?? null,
     };
+  };
+  const edgeScroll = (x: number, y: number) => {
+    const b = boxRef.current; if (!b) return;
+    const r = b.getBoundingClientRect(), m = 48, sp = 14;
+    if (x < r.left + m) b.scrollLeft -= sp; else if (x > r.right - m) b.scrollLeft += sp;
+    if (y < r.top + m) b.scrollTop -= sp; else if (y > r.bottom - m) b.scrollTop += sp;
+  };
+  const dragMove = (e: PointerEvent) => {
+    const d = dragRef.current; if (!d) return;
+    if (!d.moved && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 6) return;
+    if (d.kind === "person" && !canEdit) return;
+    d.moved = true;
+    edgeScroll(e.clientX, e.clientY);
+    if (d.kind === "dept" && viewRef.current === "canvas") {
+      const z = zoomRef.current || 1;
+      setDeptOffset({ key: d.key, dx: (e.clientX - d.sx) / z, dy: (e.clientY - d.sy) / z });
+      return;
+    }
+    setGhost({ x: e.clientX, y: e.clientY });
+    setOver(hitAt(e.clientX, e.clientY));
+  };
+  const dragEnd = (e: PointerEvent | null) => {
+    const d = dragRef.current;
+    dragRef.current = null; setDrag(null); setGhost(null); setOver(NO_OVER); setDeptOffset(null);
+    if (!d || !e) return;
+    if (d.kind === "person") {
+      if (!d.moved) { setSelId(d.card.id); return; }
+      const h = hitAt(e.clientX, e.clientY);
+      if (h.head) doMakeHead(d.card, h.head);
+      else if (h.zone) doMove(d.card, h.zone);
+      return;
+    }
+    if (!d.moved) return;
+    if (viewRef.current === "canvas") {
+      const z = zoomRef.current || 1;
+      const p = { x: Math.round(d.start.x + (e.clientX - d.sx) / z), y: Math.round(d.start.y + (e.clientY - d.sy) / z) };
+      void saveLayout({ canvas_pos: { ...live.current.cfg.canvas_pos, [d.key]: { x: Math.max(0, p.x), y: Math.max(0, p.y) } } }, t("ย้ายกรอบแผนกแล้ว", "Department frame moved"));
+      return;
+    }
+    const target = hitAt(e.clientX, e.clientY).dept;
+    if (!target || target === d.key) return;
+    const keys = orderedRef.current.map((z) => z.key);
+    void saveLayout({ dept_order: moveInOrder(keys, d.key, target) }, t("จัดลำดับแผนกแล้ว", "Departments reordered"));
+  };
+  // ตัวจัดการล่าสุด (อ่านค่าปัจจุบันทุกครั้ง) — ผูกกับหน้าต่างทันทีตอนกดลง กันกดเร็ว ๆ แล้วปล่อยก่อนผูกทัน (แตะแล้วไม่เปิด)
+  const dragFns = useRef({ move: dragMove, end: dragEnd });
+  dragFns.current = { move: dragMove, end: dragEnd };
+  const unbindDrag = useRef<(() => void) | null>(null);
+  const startDrag = (d: Drag) => {
+    unbindDrag.current?.();
+    dragRef.current = d; setDrag(d);
+    const onMove = (e: PointerEvent) => dragFns.current.move(e);
+    const stop = (e: PointerEvent | null) => { unbindDrag.current?.(); dragFns.current.end(e); };
+    const onUp = (e: PointerEvent) => stop(e);
+    const onCancel = () => stop(null);
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") stop(null); };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
-    return () => { window.removeEventListener("pointermove", onMove); window.removeEventListener("pointerup", onUp); };
-  }, [dragging]);
-
-  const save = async () => {
-    if (pending.length === 0) return;
-    setSaving(true); setErr(null);
-    try {
-      for (const m of pending) {
-        const j = await apiFetch("/api/payroll/board/move", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(m) }).then((r) => r.json());
-        if (j.error) throw new Error(j.error);
-      }
-      await load();
-    } catch (e) { setErr(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ"); }
-    finally { setSaving(false); }
+    window.addEventListener("pointercancel", onCancel);
+    window.addEventListener("keydown", onKey);
+    unbindDrag.current = () => {
+      window.removeEventListener("pointermove", onMove); window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel); window.removeEventListener("keydown", onKey);
+      unbindDrag.current = null;
+    };
+  };
+  useEffect(() => () => unbindDrag.current?.(), []);
+  const onFigureDown = (e: RPE<HTMLDivElement>, c: BoardCard) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    startDrag({ kind: "person", card: c, sx: e.clientX, sy: e.clientY, moved: false });
+  };
+  const onGripDown = (e: RPE<HTMLElement>, key: string, start: { x: number; y: number }) => {
+    if (e.button !== 0 || !canEdit) return;
+    e.stopPropagation();
+    startDrag({ kind: "dept", key, sx: e.clientX, sy: e.clientY, moved: false, start });
   };
 
-  const GLASS = "border border-white/60 backdrop-blur-xl shadow-[0_8px_30px_rgba(2,6,23,0.07)]";
-  const renderZone = (z: Zone, sticky: boolean) => {
-    const cards = zoneCards[z.key] ?? [];
-    const isOver = overZone === z.key && dragging;
-    // หัวหน้าแผนกลอยขึ้นบนสุด
-    const sorted = [...cards].sort((a, b) => Number(b.id === z.manager_employee_id) - Number(a.id === z.manager_employee_id));
+  // ── ขนาดพื้นที่ (ตัดแถวผังองค์กร / วางกรอบแคนวาสเริ่มต้น) ──
+  const [boxW, setBoxW] = useState(1200);
+  useEffect(() => {
+    const b = boxRef.current; if (!b) return;
+    const ro = new ResizeObserver(() => setBoxW(b.clientWidth || 1200));
+    ro.observe(b);
+    return () => ro.disconnect();
+  }, [loading, phone]);
+  const budget = Math.max(900, boxW - 260);
+  const nodeItems = useMemo(() => ordered.map((z) => ({ key: z.key, members: (grouped[z.key] ?? []).filter((c) => c.id !== headCard[z.key]?.id).length, headSlot: z.key !== NO_DEPT })), [ordered, grouped, headCard]);
+  const defaults = useMemo(() => defaultCanvasPos(nodeItems, budget + 200, { x: 210, y: 24 }), [nodeItems, budget]);
+  const posOf = useCallback((k: string) => cfg.canvas_pos[k] ?? defaults[k] ?? { x: 210, y: 24 }, [cfg.canvas_pos, defaults]);
+
+  const lines = useMemo<StageLine[]>(() => (showLines ? cards.filter((c) => c.supervisor_id && cards.some((x) => x.id === c.supervisor_id)).map((c) => ({ from: c.supervisor_id as string, to: c.id })) : []), [cards, showLines]);
+  const layoutKey = `${view}|${summary}|${JSON.stringify(draft)}|${cards.length}|${ordered.map((z) => z.key).join()}|${JSON.stringify(cfg.canvas_pos)}|${cfg.card_face}|${showLines}`;
+  const printHref = (k: string) => `/print/employee-board?dept=${encodeURIComponent(k)}`;
+
+  const renderFigure = (c: BoardCard, size: "md" | "lg") => (
+    <OrgFigure key={c.id} c={c} face={faceOf(c)} color={colorOf(c)} size={size} showPhoto={cfg.show_photo}
+      isHead={headIds.has(c.id)} moved={curZone(c) !== serverZoneOf(c, zoneKeys)} dim={isDim(c)}
+      dragging={drag?.kind === "person" && drag.moved && drag.card.id === c.id} draggable={canEdit && !phone} res={res}
+      onPointerDown={(e) => onFigureDown(e, c)} onOpen={() => setSelId(c.id)} />
+  );
+  const renderNode = (z: BoardZone, opts: { cols?: number; style?: React.CSSProperties; start?: { x: number; y: number } } = {}) => {
+    const members = membersOf(z.key);
+    const head = headCard[z.key] ?? null;
+    const isDeptDrag = drag?.kind === "dept" && drag.moved;
     return (
-      <div key={z.key} data-zone={z.key}
-        className={`w-[280px] shrink-0 flex flex-col rounded-3xl transition ${GLASS} ${sticky ? "sticky left-0 z-20 bg-white/85" : "bg-white/55"} ${isOver ? "ring-2 ring-emerald-300 border-emerald-300/70" : ""}`}>
-        <div className="p-4 pb-2 shrink-0">
-          <div className="flex items-baseline gap-1">
-            <h2 className="font-semibold text-slate-800 truncate">{z.name}</h2>
-            {sticky && <span className="text-[10px] text-slate-400" title="ปักไว้ซ้าย">📌</span>}
-            <span className="text-sm font-normal text-slate-400 shrink-0">· {cards.length} คน</span>
-            <a href={printHref(z.key)} target="_blank" rel="noreferrer" title={`พิมพ์รายชื่อ ${z.name}`}
-              className="ml-auto shrink-0 text-slate-400 hover:text-slate-700 text-sm leading-none">🖨</a>
-          </div>
-          <div className="text-[13px] text-slate-500">ฐานเงินเดือนรวม <b className="text-slate-700 tabular-nums">{baht(zoneSalary(z.key))}</b></div>
-          {z.manager_employee_id && (
-            <div className="text-[12px] text-amber-600 truncate">⭐ หัวหน้า: {cards.find((c) => c.id === z.manager_employee_id)?.nickname ?? "—"}</div>
-          )}
-        </div>
-        <div className="flex-1 overflow-y-auto px-4 pb-4 min-h-0">
-          <div className="flex flex-wrap gap-2.5">
-            {sorted.filter(match).map((c) => (
-              <EmployeeCard key={c.id} c={c} color={colorOf(c)} showPhoto={cfg.show_photo} face={faceOf(c)}
-                isDeptHead={c.id === z.manager_employee_id}
-                onDown={(e) => onCardDown(e, c, z.key)} dragging={drag?.card.id === c.id} />
-            ))}
-            {cards.length === 0 && <span className="text-xs text-slate-300">ลากการ์ดมาวางที่นี่</span>}
-          </div>
-        </div>
-      </div>
+      <DeptNode key={z.key} zoneKey={z.key} name={nameOf(z)} head={head} members={members}
+        cols={opts.cols ?? nodeColumns(members.length)} summary={summary && !phone} salary={salaryOf(grouped[z.key] ?? [])}
+        canEdit={canEdit && !phone} showLines={showLines} printHref={printHref(z.key)}
+        over={drag?.kind === "person" && drag.moved ? (over.head === z.key ? "head" : over.zone === z.key ? "zone" : null) : null}
+        reorderOver={!!isDeptDrag && view !== "canvas" && over.dept === z.key && drag?.kind === "dept" && drag.key !== z.key}
+        headChanged={Object.prototype.hasOwnProperty.call(draft.heads, z.key)}
+        renderFigure={renderFigure} faceOf={faceOf} style={opts.style}
+        gripTitle={view === "canvas" ? t("ลากเพื่อย้ายกรอบ", "Drag to move this frame") : t("ลากเพื่อจัดลำดับแผนก", "Drag to reorder departments")}
+        onGripDown={(e) => onGripDown(e, z.key, opts.start ?? { x: 0, y: 0 })} />
     );
   };
 
-  return (
-    <div className="relative p-6 max-w-[1500px] mx-auto select-none">
-      {/* พื้นหลังไล่สี + ก้อนเบลอ ให้กล่องกระจกดูมีมิติ (liquid glass) */}
-      <div className="absolute inset-0 -z-10 overflow-hidden rounded-[2rem]">
-        <div className="absolute inset-0 bg-gradient-to-br from-sky-100/70 via-violet-100/50 to-emerald-100/50" />
-        <div className="absolute -top-10 left-10 w-80 h-80 rounded-full bg-sky-300/40 blur-3xl" />
-        <div className="absolute top-32 right-10 w-72 h-72 rounded-full bg-violet-300/40 blur-3xl" />
-        <div className="absolute bottom-0 left-1/3 w-96 h-72 rounded-full bg-emerald-200/40 blur-3xl" />
-      </div>
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
-        <div>
-          <h1 className="text-xl font-bold text-slate-800">🗂️ ผังพนักงาน (บอร์ด)</h1>
-          <p className="text-sm text-slate-500">ลากการ์ดข้ามแผนกได้เลย · ค่าแรงรวมอัปเดตสด ๆ · <span className="text-amber-600">กด “บันทึกการย้าย” เพื่อบันทึกทีเดียว</span></p>
-        </div>
-        <div className="flex items-center gap-2">
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหา รหัส/ชื่อ" className="h-9 px-3 border border-slate-300 rounded-lg text-sm w-44" />
-          <button onClick={() => setCfgOpen(true)} className="h-9 px-3 text-sm border border-slate-300 rounded-lg text-slate-600 hover:bg-slate-50 whitespace-nowrap">🎨 ตั้งค่าสี</button>
-          {pending.length > 0 && <button onClick={() => void load()} disabled={saving} className="h-9 px-3 text-sm border border-slate-300 rounded-lg text-slate-600 hover:bg-slate-50 disabled:opacity-50">↺ ยกเลิก</button>}
-          <button onClick={() => void save()} disabled={pending.length === 0 || saving} className="h-9 px-4 text-sm font-medium text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 disabled:opacity-40">{saving ? "กำลังบันทึก…" : `💾 บันทึกการย้าย${pending.length ? ` (${pending.length})` : ""}`}</button>
-          <div className="relative">
-            <span className="inline-flex h-9 rounded-lg border border-slate-300 overflow-hidden text-sm text-slate-600 whitespace-nowrap">
-              <a href={printHref("__all__")} target="_blank" rel="noreferrer" title="พิมพ์พนักงานทั้งหมด แยกเป็นแต่ละแผนก (แผนกละ 1 หน้า)" className="px-3 inline-flex items-center hover:bg-slate-50">🖨 พิมพ์ทั้งหมด</a>
-              <button onClick={() => setPrintOpen((v) => !v)} title="เลือกพิมพ์ทีละแผนก / แบบต่อเนื่อง" className="px-2 border-l border-slate-300 hover:bg-slate-50">▾</button>
-            </span>
-            {printOpen && (<>
-              <div className="fixed inset-0 z-40" onClick={() => setPrintOpen(false)} />
-              <div className="absolute right-0 top-full mt-1 z-50 w-64 max-h-[70vh] overflow-y-auto bg-white border border-slate-200 rounded-lg shadow-lg py-1 text-sm">
-                <a href={printHref("__all__")} target="_blank" rel="noreferrer" onClick={() => setPrintOpen(false)} className="block px-3 py-2 text-indigo-700 bg-indigo-50/60 hover:bg-indigo-50 font-medium">🖨 พิมพ์ทุกแผนก — แผนกละ 1 หน้า<div className="text-[11px] text-indigo-400 font-normal">{zones.length} แผนก · เหมาะแจกให้หัวหน้าแต่ละแผนก</div></a>
-                <a href={`${printHref("__all__")}&layout=flow`} target="_blank" rel="noreferrer" onClick={() => setPrintOpen(false)} className="block px-3 py-2 text-slate-700 hover:bg-slate-50">📄 พิมพ์ทุกแผนก — ต่อเนื่องชุดเดียว<div className="text-[11px] text-slate-400">หัวข้อคั่นแต่ละแผนก ประหยัดกระดาษ · {total} คน</div></a>
-                <div className="px-3 pt-2 pb-1 text-[11px] text-slate-400 border-t border-slate-100">พิมพ์ทีละแผนก</div>
-                {zones.filter((z) => z.key !== NO_DEPT).map((z) => (
-                  <a key={z.key} href={printHref(z.key)} target="_blank" rel="noreferrer" onClick={() => setPrintOpen(false)} className="flex items-center justify-between px-3 py-1.5 text-slate-700 hover:bg-slate-50">
-                    <span className="truncate">{z.name}</span><span className="text-[11px] text-slate-400 shrink-0 ml-2">{(zoneCards[z.key] ?? []).length} คน</span>
-                  </a>
-                ))}
-                {(zoneCards[NO_DEPT] ?? []).length > 0 && (
-                  <a href={printHref(NO_DEPT)} target="_blank" rel="noreferrer" onClick={() => setPrintOpen(false)} className="flex items-center justify-between px-3 py-1.5 text-slate-500 hover:bg-slate-50 border-t border-slate-100">
-                    <span>ยังไม่ระบุแผนก</span><span className="text-[11px] text-slate-400">{(zoneCards[NO_DEPT] ?? []).length} คน</span>
-                  </a>
-                )}
-                {pending.length > 0 && <div className="px-3 py-2 text-[11px] text-amber-600 border-t border-slate-100">✋ มีการย้ายที่ยังไม่บันทึก {pending.length} คน — ใบพิมพ์จะใช้ข้อมูลที่บันทึกแล้วเท่านั้น</div>}
-              </div>
-            </>)}
-          </div>
-          <Link href="/payroll/employees" className="h-9 px-3 inline-flex items-center text-sm border border-slate-300 rounded-lg text-slate-600 hover:bg-slate-50">📋 ตาราง</Link>
+  // ── มุมมอง ──
+  const allSalary = salaryOf(cards);
+  // เว้นซ้ายให้กล่องเครื่องมือลอย (กว้างคงที่บนจอ) — ซูมออกแล้วผังไม่ไปมุดใต้กล่อง
+  const padL = Math.round(210 / Math.min(1, zoom));
+  const deptCount = zones.filter((z) => z.key !== NO_DEPT).length;
+  const companyNode = (
+    <div className="inline-flex items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-[0_6px_24px_rgba(15,23,42,0.06)]">
+      <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-900 text-white"><Icon value="i:building-factory-2" size={22} /></span>
+      <div>
+        <div className={`font-bold text-slate-800 ${summary ? "text-3xl" : "text-base"}`}>{t("ทั้งบริษัท", "Whole company")}</div>
+        <div className={`text-slate-500 ${summary ? "text-xl" : "text-xs"}`}>
+          {t(`${cards.length} คน · ${deptCount} แผนก`, `${cards.length} people · ${deptCount} departments`)}
+          {allSalary !== null && <> · <b className="tabular-nums text-slate-700">{baht(allSalary)}</b></>}
         </div>
       </div>
-
-      <div className="flex flex-wrap items-center gap-3 mb-4 text-xs">
-        <span className="text-slate-400">สีตาม{COLOR_BY_OPTS.find((o) => o.v === cfg.color_by)?.th}:</span>
-        {categories.map((c) => (
-          <span key={c.key} className="inline-flex items-center gap-1.5 text-slate-600">
-            <span className="w-3 h-3 rounded" style={{ background: cfg.colors[c.key] ?? FALLBACK_COLOR }} /> {c.label}
-          </span>
-        ))}
-        <span className="text-slate-300">·</span>
-        <span className="text-slate-500">⭐ หัวหน้าแผนก · 👥 มีลูกน้อง · 🔁 รายการประจำ · ⚠️ ใบเตือน</span>
-        <span className="text-slate-300">·</span>
-        <span className="text-slate-500">พนักงาน {total} คน</span>
-        {pending.length > 0 && <span className="text-amber-600 font-medium">· ✋ ค้างย้าย {pending.length} คน (ยังไม่บันทึก)</span>}
+    </div>
+  );
+  const orgRows = useMemo(() => packRows(nodeItems.map((i) => nodeWidth(i.members)), budget, 12).map((r) => r.map((i) => ordered[i])), [nodeItems, budget, ordered]);
+  const world = view === "canvas" ? (() => {
+    let w = 0, h = 0;
+    for (const it of nodeItems) { const p = posOf(it.key); w = Math.max(w, p.x + nodeWidth(it.members)); h = Math.max(h, p.y + estimateNodeHeight(it.members, it.headSlot)); }
+    return (
+      <div className="relative" style={{ width: w + 240, height: h + 240 }}>
+        {ordered.map((z) => {
+          const p = posOf(z.key); const off = deptOffset?.key === z.key ? deptOffset : null;
+          return renderNode(z, { start: p, style: { position: "absolute", left: p.x + (off?.dx ?? 0), top: p.y + (off?.dy ?? 0), zIndex: off ? 20 : undefined } });
+        })}
       </div>
-
-      {err && <div className="rounded-lg bg-red-50 text-red-700 px-4 py-3 text-sm mb-4">{err}</div>}
-      {loading ? (
-        <LoadingState />
-      ) : (
-        <div className="overflow-x-auto pb-2">
-          <div className="flex items-stretch gap-4 w-max h-[calc(100vh-240px)] min-h-[440px]">
-            {zones.filter((z) => z.key === NO_DEPT).map((z) => renderZone(z, true))}
-            {zones.filter((z) => z.key !== NO_DEPT).map((z) => renderZone(z, false))}
-          </div>
-        </div>
-      )}
-
-      {/* การ์ดที่กำลังลาก (ลอยตามเมาส์) */}
-      {drag && (
-        <div className="fixed z-[60] pointer-events-none -translate-x-1/2 -translate-y-1/2 rotate-2 opacity-90" style={{ left: drag.x, top: drag.y }}>
-          <div className="w-[150px] rounded-xl border border-slate-200 border-l-4 bg-white p-2.5 shadow-xl" style={{ borderLeftColor: colorOf(drag.card) }}>
-            <div className="flex items-center gap-2">
-              <Avatar c={drag.card} color={colorOf(drag.card)} showPhoto={cfg.show_photo} face={faceOf(drag.card)} />
-              <div className="min-w-0"><div className="font-semibold text-sm text-slate-800 truncate">{drag.card.nickname}</div><div className="text-[11px] text-slate-400 truncate">{drag.card.full_name || drag.card.employee_code}</div></div>
+    );
+  })() : view === "columns" ? (
+    <div className="flex items-start gap-4 p-6" style={{ paddingLeft: padL }}>{ordered.map((z) => renderNode(z, { cols: 3 }))}</div>
+  ) : (
+    <div className="p-6" style={{ paddingLeft: padL }}>
+      {companyNode}
+      <div aria-hidden className="ml-7 h-6 border-l-2 border-slate-300" />
+      <div className="ml-7">
+        {orgRows.map((row, ri) => (
+          <div key={ri} className={`relative pl-3 ${ri < orgRows.length - 1 ? "border-l-2 border-slate-300 pb-8" : ""}`}>
+            <div className="flex items-start gap-3">
+              {row.map((z, i) => (
+                <div key={z.key} className="relative pt-6">
+                  <span aria-hidden className="absolute -left-3 top-0 border-t-2 border-slate-300" style={{ width: i === row.length - 1 ? "calc(50% + 12px)" : "calc(100% + 12px)" }} />
+                  <span aria-hidden className="absolute left-1/2 top-0 h-6 border-l-2 border-slate-300" />
+                  {renderNode(z)}
+                </div>
+              ))}
             </div>
           </div>
+        ))}
+      </div>
+    </div>
+  );
+
+  const viewTools: BoardToolGroup[] = [
+    { key: "view", label: t("มุมมอง", "View"), tools: [
+      { key: "org", icon: "i:sitemap", label: t("ผังองค์กร", "Org chart"), hotkey: "O", active: view === "org", onClick: () => setView("org") },
+      { key: "canvas", icon: "i:layout-board", label: t("แคนวาส", "Canvas"), hotkey: "C", active: view === "canvas", onClick: () => setView("canvas") },
+      { key: "columns", icon: "i:columns", label: t("คอลัมน์", "Columns"), hotkey: "K", active: view === "columns", onClick: () => setView("columns") },
+    ] },
+    { key: "show", label: t("แสดง", "Show"), tools: [
+      { key: "lines", icon: "i:hierarchy-2", label: t("เส้นหัวหน้า–ลูกทีม", "Reporting lines"), hotkey: "L", active: showLines, onClick: () => setShowLines(!showLines) },
+    ] },
+    ...(canEdit ? [{ key: "edit", label: t("แก้ไข", "Edit"), tools: [
+      { key: "undo", icon: "i:arrow-back-up", label: t("ย้อนกลับ", "Undo"), hint: "Ctrl+Z", disabled: undoN === 0, onClick: () => void undoOne() },
+      ...(view === "canvas" ? [{ key: "relayout", icon: "i:refresh", label: t("จัดกรอบใหม่ทั้งหมด", "Reset frame positions"), disabled: Object.keys(cfg.canvas_pos).length === 0,
+        onClick: () => void saveLayout({ canvas_pos: {} }, t("จัดกรอบแผนกใหม่แล้ว", "Frames reset")) }] : []),
+    ] }] : []),
+  ];
+
+  const sel = selId ? cards.find((c) => c.id === selId) ?? null : null;
+  const selZone = sel ? curZone(sel) : NO_DEPT;
+  const ghostHint = drag?.kind === "person" ? (over.head ? t(`ตั้งเป็นหัวหน้า ${nameOf(zoneById.get(over.head) ?? { key: "", name: "" })}`, `Make head of ${nameOf(zoneById.get(over.head) ?? { key: "", name: "" })}`)
+    : over.zone && over.zone !== curZone(drag.card) ? t(`ย้ายไป ${nameOf(zoneById.get(over.zone) ?? { key: "", name: "" })}`, `Move to ${nameOf(zoneById.get(over.zone) ?? { key: "", name: "" })}`) : null) : null;
+
+  // ── ส่วนบน: ค้นหา + ตัวกรองหมวดสี ──
+  const filterBar = (
+    <div className="flex flex-wrap items-center gap-2">
+      <label className="relative">
+        <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400"><Icon value="i:search" /></span>
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ค้นหา รหัส / ชื่อ", "Search code / name")}
+          className="h-9 w-48 rounded-lg border border-slate-300 bg-white pl-8 pr-2 text-sm" />
+      </label>
+      <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto pb-0.5">
+        <button type="button" onClick={() => setCats([])}
+          className={`h-8 shrink-0 rounded-full border px-3 text-xs ${cats.length === 0 ? "border-slate-800 bg-slate-800 text-white" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
+          {t(`ทั้งหมด ${cards.length}`, `All ${cards.length}`)}
+        </button>
+        {categories.map((c) => {
+          const on = cats.includes(c.key);
+          const color = cfg.colors[c.key] ?? FALLBACK_COLOR;
+          return (
+            <button key={c.key} type="button" onClick={() => setCats((s) => (on ? s.filter((x) => x !== c.key) : [...s, c.key]))} aria-pressed={on}
+              className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs transition ${on ? "text-white shadow-sm" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}
+              style={on ? { background: color, borderColor: color } : undefined}>
+              {!on && <span className="h-2.5 w-2.5 rounded-full" style={{ background: color }} />}
+              {c.label} <span className={on ? "text-white/80" : "text-slate-400"}>{c.count}</span>
+            </button>
+          );
+        })}
+      </div>
+      {(q || cats.length > 0) && <span className="shrink-0 text-xs text-slate-500">{t(`ตรง ${matchN} คน`, `${matchN} match`)}</span>}
+    </div>
+  );
+
+  const printMenu = (
+    <div className="relative">
+      <span className="inline-flex h-9 overflow-hidden whitespace-nowrap rounded-lg border border-slate-300 bg-white text-sm text-slate-600">
+        <a href={printHref("__all__")} target="_blank" rel="noreferrer" title={t("พิมพ์พนักงานทั้งหมด แผนกละ 1 หน้า", "Print everyone, one page per department")} className="inline-flex items-center gap-1.5 px-3 hover:bg-slate-50"><Icon value="i:printer" /><span className="hidden lg:inline">{t("พิมพ์", "Print")}</span></a>
+        <button type="button" onClick={() => setPrintOpen((v) => !v)} title={t("เลือกพิมพ์ทีละแผนก / แบบต่อเนื่อง", "Print one department / continuous")} aria-label={t("ตัวเลือกพิมพ์", "Print options")} className="border-l border-slate-300 px-2 hover:bg-slate-50"><Icon value="i:chevron-down" /></button>
+      </span>
+      {printOpen && (<>
+        <div className="fixed inset-0 z-40" onClick={() => setPrintOpen(false)} />
+        <div className="absolute right-0 top-full z-50 mt-1 max-h-[70vh] w-64 overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 text-sm shadow-lg">
+          <a href={printHref("__all__")} target="_blank" rel="noreferrer" onClick={() => setPrintOpen(false)} className="block bg-indigo-50/60 px-3 py-2 font-medium text-indigo-700 hover:bg-indigo-50">{t("พิมพ์ทุกแผนก — แผนกละ 1 หน้า", "All departments — one page each")}<div className="text-[11px] font-normal text-indigo-400">{t("เหมาะแจกให้หัวหน้าแต่ละแผนก", "Good for handing to each head")}</div></a>
+          <a href={`${printHref("__all__")}&layout=flow`} target="_blank" rel="noreferrer" onClick={() => setPrintOpen(false)} className="block px-3 py-2 text-slate-700 hover:bg-slate-50">{t("พิมพ์ทุกแผนก — ต่อเนื่องชุดเดียว", "All departments — continuous")}<div className="text-[11px] text-slate-400">{t(`ประหยัดกระดาษ · ${cards.length} คน`, `Saves paper · ${cards.length} people`)}</div></a>
+          <div className="border-t border-slate-100 px-3 pb-1 pt-2 text-[11px] text-slate-400">{t("พิมพ์ทีละแผนก", "One department")}</div>
+          {ordered.filter((z) => (grouped[z.key] ?? []).length > 0 || z.key !== NO_DEPT).map((z) => (
+            <a key={z.key} href={printHref(z.key)} target="_blank" rel="noreferrer" onClick={() => setPrintOpen(false)} className="flex items-center justify-between px-3 py-1.5 text-slate-700 hover:bg-slate-50">
+              <span className="truncate">{nameOf(z)}</span><span className="ml-2 shrink-0 text-[11px] text-slate-400">{(grouped[z.key] ?? []).length}</span>
+            </a>
+          ))}
+          {pendingN > 0 && <div className="border-t border-slate-100 px-3 py-2 text-[11px] text-amber-600">{t(`มีการเปลี่ยนแปลงที่ยังไม่บันทึก ${pendingN} รายการ — ใบพิมพ์ใช้ข้อมูลที่บันทึกแล้วเท่านั้น`, `${pendingN} unsaved change(s) — printouts use saved data only`)}</div>}
+        </div>
+      </>)}
+    </div>
+  );
+
+  const undoBtn = canEdit ? (
+    <button type="button" onClick={() => void undoOne()} disabled={undoN === 0} title={t("ย้อนกลับ (Ctrl+Z)", "Undo (Ctrl+Z)")} aria-label={t("ย้อนกลับ", "Undo")}
+      className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40"><Icon value="i:arrow-back-up" /></button>
+  ) : null;
+
+  return (
+    <div className={phone ? "space-y-3 p-3 pb-28" : "space-y-3 p-4 lg:p-6"}>
+      <style>{ORG_FIGURE_CSS}</style>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="flex items-center gap-2 text-xl font-bold text-slate-800"><Icon value="i:sitemap" />{t("ผังพนักงาน", "Org board")}</h1>
+          <p className="text-sm text-slate-500">
+            {canEdit && !phone ? t("ลากตัวละครข้ามแผนก = ย้าย · ลากไปช่อง ⭐ = ตั้งหัวหน้า · กดบันทึกทีเดียว", "Drag a character to another department to move · drop on ⭐ to make head · save once")
+              : t("กดที่ตัวละครเพื่อดูรายละเอียด", "Tap a character for details")}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {canEdit && <button type="button" onClick={() => setCfgOpen(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-600 hover:bg-slate-50"><Icon value="i:palette" /><span className="hidden sm:inline">{t("ตั้งค่าหน้าตา", "Look")}</span></button>}
+          {printMenu}
+          <Link href="/payroll/employees" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-600 hover:bg-slate-50"><Icon value="i:table" /><span className="hidden sm:inline">{t("ตาราง", "Table")}</span></Link>
+        </div>
+      </div>
+
+      {err && <div className="flex items-center justify-between gap-2 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">{err}<button type="button" onClick={() => void load()} className="rounded-lg border border-red-200 px-3 py-1 text-xs hover:bg-red-100">{t("ลองใหม่", "Retry")}</button></div>}
+
+      {loading ? <LoadingState /> : err && cards.length === 0 ? null : phone ? (
+        <>
+          {filterBar}
+          <div className="space-y-2">
+            {ordered.map((z) => {
+              const list = grouped[z.key] ?? [];
+              if (z.key === NO_DEPT && list.length === 0) return null;
+              const open = openDepts.has(z.key) || !!q || cats.length > 0;
+              const head = headCard[z.key] ?? null;
+              const sal = salaryOf(list);
+              return (
+                <section key={z.key} className={`overflow-hidden rounded-2xl border ${z.key === NO_DEPT ? "border-dashed border-slate-300 bg-slate-50" : "border-slate-200 bg-white"}`}>
+                  <button type="button" onClick={() => setOpenDepts((s) => { const n = new Set(s); if (n.has(z.key)) n.delete(z.key); else n.add(z.key); return n; })}
+                    className="flex w-full items-center gap-2 px-3 py-2.5 text-left" aria-expanded={open}>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-semibold text-slate-800">{nameOf(z)}</div>
+                      <div className="text-[11px] text-slate-500">{t(`${list.length} คน`, `${list.length} people`)}{sal !== null && <> · {baht(sal)}</>}{head && <> · <span className="text-amber-600">★ {head.nickname}</span></>}</div>
+                    </div>
+                    <Icon value={open ? "i:chevron-up" : "i:chevron-down"} className="text-slate-400" />
+                  </button>
+                  {open && (
+                    <div className="grid justify-items-center gap-y-2 px-2 pb-3" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${FIG.cell}px, 1fr))` }}>
+                      {(head ? [head, ...list.filter((c) => c.id !== head.id)] : list).map((c) => renderFigure(c, "md"))}
+                      {list.length === 0 && <div className="col-span-full py-3 text-xs text-slate-400">{t("ยังไม่มีพนักงาน", "No employees")}</div>}
+                    </div>
+                  )}
+                </section>
+              );
+            })}
+          </div>
+          {canEdit && pendingN > 0 && (
+            <div className="fixed inset-x-3 bottom-3 z-30">
+              <SaveBar dirty={pendingN > 0} saving={saving} onSave={save} onDiscard={discard} saveLabel={t(`บันทึก (${pendingN})`, `Save (${pendingN})`)} extra={undoBtn} />
+            </div>
+          )}
+        </>
+      ) : (
+        <FullscreenStage fs={fs} className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="min-w-0 flex-1">{filterBar}</div>
+            {canEdit && (
+              <div className="flex shrink-0 items-center gap-2">
+                {undoBtn}
+                <SaveBar variant="inline" dirty={pendingN > 0} saving={saving} onSave={save} onDiscard={discard}
+                  saveLabel={pendingN ? t(`บันทึก (${pendingN})`, `Save (${pendingN})`) : t("บันทึก", "Save")} />
+              </div>
+            )}
+          </div>
+          <BoardStage boxRef={boxRef} zoom={zoom} zoomTo={zoomTo} step={step} lines={lines} layoutKey={layoutKey}
+            className={fs.on ? "min-h-0 flex-1" : "h-[calc(100dvh-230px)] min-h-[480px]"}
+            tools={<BoardFullscreenButton on={fs.on} onToggle={fs.toggle} />}
+            overlay={<BoardToolbox prefKey="payroll_board_toolbox" groups={viewTools} phone="hide"
+              extraShortcuts={[{ keys: "Ctrl+S", label: t("บันทึก", "Save") }, { keys: "Esc", label: t("ยกเลิกการลาก", "Cancel drag") }]} />}>
+            {world}
+          </BoardStage>
+          <Legend t={t} salaryVisible={salaryVisible} />
+        </FullscreenStage>
+      )}
+
+      {ghost && drag?.kind === "person" && (
+        <OrgFigureGhost c={drag.card} face={faceOf(drag.card)} color={colorOf(drag.card)} showPhoto={cfg.show_photo} x={ghost.x} y={ghost.y} hint={ghostHint} />
+      )}
+      {ghost && drag?.kind === "dept" && (
+        <div className="pointer-events-none fixed z-[60] -translate-x-1/2 -translate-y-1/2 rounded-xl bg-slate-900/90 px-3 py-1.5 text-sm font-medium text-white shadow-lg" style={{ left: ghost.x, top: ghost.y }}>
+          {nameOf(zoneById.get(drag.key) ?? { key: drag.key, name: "" })}
         </div>
       )}
 
       {sel && (
-        <CardDrawer
-          c={sel} color={colorOf(sel)} showPhoto={cfg.show_photo} face={faceOf(sel)}
-          autoFace={avatarForPerson({ look: deptLooks[sel.department_id] ?? null, gender: genderFromEmployee(sel.gender), seed: sel.id, extra: avatarExtra, head: headIds.has(sel.id) })}
-          deptLook={deptLooks[sel.department_id] ?? null} avatarExtra={avatarExtra}
-          zones={zones} allCards={Object.values(zoneCards).flat()}
-          onClose={() => setSel(null)} onChanged={() => void load()}
-        />
+        <PersonPanel c={sel} phone={phone} onClose={() => setSelId(null)}
+          face={faceOf(sel)} color={colorOf(sel)} categoryLabel={categoryOf(sel).label} showPhoto={cfg.show_photo}
+          autoFace={avatarForPerson({ look: deptLooks[selZone] ?? null, gender: genderFromEmployee(sel.gender), seed: sel.id, extra: avatarExtra, head: headIds.has(sel.id) })}
+          deptLook={deptLooks[sel.department_id] ?? null} extra={avatarExtra}
+          zones={ordered.map((z) => ({ key: z.key, name: nameOf(z) }))} zone={selZone} serverZone={serverZoneOf(sel, zoneKeys)}
+          isHead={headIds.has(sel.id)} headChanged={Object.prototype.hasOwnProperty.call(draft.heads, selZone)}
+          canEdit={canEdit} salaryVisible={salaryVisible}
+          onMove={(k) => doMove(sel, k)} onToggleHead={() => doToggleHead(sel)} onChanged={() => void load(true)} />
       )}
 
       {cfgOpen && (
-        <ColorSettings cfg={cfg} categories={categories} onClose={() => setCfgOpen(false)}
-          onSaved={(next) => { setCfg(next); setCfgOpen(false); }} />
+        <BoardSettings open look={cfg} categories={categories} onClose={() => setCfgOpen(false)}
+          onSaved={(next) => { setCfg((c) => ({ ...c, ...next })); setCfgOpen(false); }} />
       )}
     </div>
   );
 }
 
-function Avatar({ c, color, showPhoto, face = null, size = 36 }: { c: Card; color: string; showPhoto: boolean; face?: Face; size?: number }) {
-  if (face) return (
-    <ChibiMoodFrame mood={face.mood?.mood} note={size >= 48 ? face.mood?.note : null} emoteSize={Math.max(12, size * 0.4)} animate={size >= 48}>
-      <AvatarPartThumb config={applyAvatarMood(face.cfg, face.mood?.mood)} cat="hair" extra={face.extra} size={size} className="ring-2 ring-white" />
-    </ChibiMoodFrame>
+function Legend({ t, salaryVisible }: { t: (th: string, en: string) => string; salaryVisible: boolean }) {
+  const item = (icon: string, cls: string, label: string) => (
+    <span className="inline-flex items-center gap-1"><span className={`flex h-4 w-4 items-center justify-center rounded-full text-white ${cls}`}><Icon value={icon} size={10} /></span>{label}</span>
   );
-  const src = showPhoto ? r2ImageUrl(c.photo_key, size * 2) : null;
-  if (src) {
-    return (
-      // eslint-disable-next-line @next/next/no-img-element
-      <img src={src} alt={c.nickname} width={size} height={size} loading="lazy"
-        className="rounded-full object-cover shrink-0 ring-2 ring-white" style={{ width: size, height: size }} />
-    );
-  }
   return (
-    <span className="rounded-full flex items-center justify-center text-xs font-bold shrink-0"
-      style={{ width: size, height: size, background: `${color}22`, color }}>{initials(c)}</span>
-  );
-}
-
-function EmployeeCard({ c, color, showPhoto, face, isDeptHead, onDown, dragging }: {
-  c: Card; color: string; showPhoto: boolean; face: Face; isDeptHead: boolean; onDown: (e: RPE) => void; dragging?: boolean;
-}) {
-  return (
-    <div onPointerDown={onDown}
-      style={{ touchAction: "none", borderLeftColor: color }}
-      className={`group relative w-[150px] text-left rounded-xl border border-white/70 border-l-4 bg-white/85 backdrop-blur-sm p-2.5 shadow-sm hover:shadow-md transition cursor-grab active:cursor-grabbing ${dragging ? "opacity-30" : ""}`}>
-      <div className="flex items-center gap-2">
-        <Avatar c={c} color={color} showPhoto={showPhoto} face={face} />
-        <div className="min-w-0">
-          <div className="font-semibold text-sm text-slate-800 truncate">{c.nickname}</div>
-          <div className="text-[11px] text-slate-400 truncate">{c.full_name || c.employee_code}</div>
-        </div>
-      </div>
-      <div className="flex items-center gap-1 mt-1.5 flex-wrap">
-        {isDeptHead ? <span title={`หัวหน้าแผนก${c.head_of_department ?? ""}`}>⭐</span> : c.is_supervisor && <span title="มีลูกน้อง">👥</span>}
-        {c.recurring_count > 0 && <span className="inline-flex items-center text-[10px] text-emerald-600" title="รายการประจำ">🔁{c.recurring_count}</span>}
-        {c.warning_count > 0 && <span className="inline-flex items-center text-[10px] font-bold text-white bg-red-500 rounded-full px-1.5" title="ใบเตือน">⚠️{c.warning_count}</span>}
-      </div>
-    </div>
-  );
-}
-
-// ── drawer: สรุป + แก้ไขของที่ผูกกับพนักงาน ──
-function CardDrawer({ c, color, showPhoto, face, autoFace, deptLook, avatarExtra, zones, allCards, onClose, onChanged }: {
-  c: Card; color: string; showPhoto: boolean; face: Face; autoFace: AvatarConfig; deptLook: import("@/lib/avatar-parts").AvatarDeptLook | null; avatarExtra: AvatarExtraPart[];
-  zones: Zone[]; allCards: Card[];
-  onClose: () => void; onChanged: () => void;
-}) {
-  const t = useT();
-  const [tab, setTab] = useState<"summary" | "records" | "chibi">("summary");
-  const [hist, setHist] = useState<DeptHistory[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancel = false;
-    apiFetch(`/api/payroll/board/history?employee_id=${c.id}`).then((r) => r.json()).then((j) => { if (!cancel) setHist(j.data ?? []); }).catch(() => {});
-    return () => { cancel = true; };
-  }, [c.id]);
-
-  const dts = (s: string) => { try { return new Date(s).toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "2-digit" }); } catch { return s; } };
-  const dept = zones.find((z) => z.key === c.department_id) ?? null;
-  const isDeptHead = dept?.manager_employee_id === c.id;
-
-  /** ⭐ ตั้ง/ปลด หัวหน้าประจำแผนกที่คนนี้สังกัด */
-  const toggleDeptHead = async () => {
-    if (!dept || dept.key === NO_DEPT) { setErr("คนนี้ยังไม่มีแผนก — ลากเข้าแผนกก่อน"); return; }
-    setBusy(true); setErr(null);
-    try {
-      const j = await apiFetch(`/api/payroll/master/departments/${dept.key}`, {
-        method: "PATCH", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ manager_employee_id: isDeptHead ? "" : c.id }),
-      }).then((r) => r.json());
-      if (j.error) { setErr(j.error); return; }
-      onChanged();
-    } catch { setErr("ตั้งหัวหน้าแผนกไม่สำเร็จ"); }
-    finally { setBusy(false); }
-  };
-
-  /** เลือกว่า "หัวหน้าของคนนี้" คือใคร */
-  const setSupervisor = async (supervisorId: string) => {
-    setBusy(true); setErr(null);
-    try {
-      const j = await apiFetch(`/api/payroll/core/employees/${c.id}`, {
-        method: "PATCH", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ supervisor_id: supervisorId }),
-      }).then((r) => r.json());
-      if (j.error) { setErr(j.error); return; }
-      onChanged();
-    } catch { setErr("บันทึกหัวหน้าไม่สำเร็จ"); }
-    finally { setBusy(false); }
-  };
-
-  return (
-    <div className="fixed inset-0 z-50 flex justify-end" onClick={onClose}>
-      <div className="absolute inset-0 bg-black/30" />
-      <div className="relative w-full max-w-md bg-white h-full shadow-xl flex flex-col" onClick={(e) => e.stopPropagation()}>
-        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <Avatar c={c} color={color} showPhoto={showPhoto} face={face} size={48} />
-            <div className="min-w-0">
-              <div className="font-semibold text-slate-800 truncate">{c.nickname}</div>
-              <div className="text-xs text-slate-400 truncate">{c.full_name} · {c.employee_code}</div>
-            </div>
-          </div>
-          <button onClick={onClose} className="text-slate-400 hover:text-slate-600 text-xl shrink-0">✕</button>
-        </div>
-
-        <div className="flex gap-1 px-4 py-2 border-b border-slate-100 shrink-0">
-          {([["summary", t("📊 สรุป", "📊 Summary")], ["records", t("🗂️ รายการประจำ / ใบเตือน / สัญญา", "🗂️ Pay items / warnings / contracts")], ["chibi", t("ตัวละคร", "Character")]] as const).map(([k, label]) => (
-            <button key={k} onClick={() => setTab(k)}
-              className={`px-3 h-8 rounded-full text-xs whitespace-nowrap transition ${tab === k ? "bg-slate-800 text-white" : "text-slate-500 hover:bg-slate-50"}`}>
-              {label}
-            </button>
-          ))}
-        </div>
-
-        {err && <div className="mx-4 mt-3 rounded-lg bg-red-50 text-red-700 px-3 py-2 text-xs shrink-0">{err}</div>}
-
-        <div className="flex-1 min-h-0 overflow-y-auto p-4">
-          {tab === "summary" ? (
-            <div className="space-y-3 text-sm">
-              <Info label="ประเภทสัญญา" value={<span className="px-2 py-0.5 rounded-full text-xs" style={{ background: `${color}22`, color }}>{c.contract_type_th}</span>} />
-              <Info label="ตำแหน่ง" value={c.position_name || "—"} />
-              <Info label="ฐานเงินเดือน" value={<b className="tabular-nums">{baht(c.base_salary)}</b>} />
-              <Info label="รายการประจำ" value={`${c.recurring_count} รายการ`} />
-              <Info label="ใบเตือน (มีผล)" value={c.warning_count > 0 ? <span className="text-red-600 font-medium">⚠️ {c.warning_count} ใบ</span> : "—"} />
-
-              <div className="pt-3 border-t border-slate-100 space-y-2">
-                <div className="text-xs font-medium text-slate-500">⭐ หัวหน้า</div>
-                <button onClick={() => void toggleDeptHead()} disabled={busy}
-                  className={`w-full h-9 rounded-lg border text-sm disabled:opacity-50 ${isDeptHead ? "border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100" : "border-slate-300 text-slate-600 hover:bg-slate-50"}`}>
-                  {isDeptHead ? `⭐ เป็นหัวหน้าแผนก${dept?.name ?? ""} อยู่ (กดเพื่อปลด)` : `☆ ตั้งเป็นหัวหน้าแผนก${dept && dept.key !== NO_DEPT ? dept.name : ""}`}
-                </button>
-                <label className="block">
-                  <span className="block text-[11px] text-slate-500 mb-0.5">หัวหน้าของคนนี้</span>
-                  <select value={c.supervisor_id ?? ""} disabled={busy}
-                    onChange={(e) => void setSupervisor(e.target.value)}
-                    className="w-full h-9 px-2 border border-slate-300 rounded-lg text-sm bg-white">
-                    <option value="">— ไม่ระบุ —</option>
-                    {allCards.filter((x) => x.id !== c.id).sort((a, b) => a.employee_code.localeCompare(b.employee_code)).map((x) => (
-                      <option key={x.id} value={x.id}>{x.employee_code} · {x.nickname}</option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-
-              {hist.length > 0 && (
-                <div className="pt-3 border-t border-slate-100">
-                  <div className="text-xs font-medium text-slate-500 mb-1.5">🔀 ประวัติย้ายแผนก</div>
-                  <div className="space-y-1">
-                    {hist.map((h) => (
-                      <div key={h.id} className="text-[12px] flex items-center justify-between gap-2">
-                        <span className="text-slate-600">{h.from_department_name ?? "ไม่ระบุ"} → <b className="text-slate-800">{h.to_department_name ?? "ไม่ระบุ"}</b></span>
-                        <span className="text-slate-400 whitespace-nowrap">{dts(h.moved_at)}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div className="pt-3">
-                <Link href={`/payroll/employees/${c.id}`}
-                  className="w-full h-10 inline-flex items-center justify-center gap-1.5 text-sm font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700">
-                  👤 เปิดหน้าประวัติพนักงาน
-                </Link>
-              </div>
-            </div>
-          ) : tab === "records" ? (
-            <EmployeeRecordsPanel employeeId={c.id} employeeName={c.nickname} onChanged={onChanged} compact />
-          ) : (
-            <CharacterTab c={c} autoFace={autoFace} deptLook={deptLook} extra={avatarExtra} onChanged={onChanged} />
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// ── แท็บตัวละคร: แต่งตัวละครจิบิให้พนักงาน (สิทธิ์ employees.edit · คนมีบัญชี = ตัวเดียวกับหน้าโปรไฟล์) ──
-function CharacterTab({ c, autoFace, deptLook, extra, onChanged }: {
-  c: Card; autoFace: AvatarConfig; deptLook: import("@/lib/avatar-parts").AvatarDeptLook | null; extra: AvatarExtraPart[]; onChanged: () => void;
-}) {
-  const t = useT(); const toast = useToast();
-  const { can } = useAuth();
-  const canEdit = can("employees.edit");
-  const savedCfg = c.avatar_config ? normalizeAvatar(c.avatar_config, extra) : null;
-  const start = savedCfg ?? autoFace;
-  const [cfg, setCfg] = useState<AvatarConfig>(start);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => { setCfg(start); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [c.id, JSON.stringify(c.avatar_config)]);
-  const dirty = JSON.stringify(cfg) !== JSON.stringify(start);
-  const put = async (v: unknown) => {
-    const j = await apiFetch("/api/payroll/board/avatar", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ employee_id: c.id, avatar_config: v }) }).then((r) => r.json());
-    if (j.error) throw new Error(j.error);
-    return j.data as { before: unknown; linked_users: number };
-  };
-  const save = async (v: AvatarConfig | null) => {
-    setBusy(true);
-    try {
-      const r = await put(v); onChanged();
-      toast.undo(v ? (r.linked_users ? t("บันทึกแล้ว · หน้าโปรไฟล์ของเขาเปลี่ยนตามด้วย", "Saved. Their profile character changed too.") : t("บันทึกตัวละครแล้ว", "Character saved"))
-        : t("กลับเป็นตัวละครอัตโนมัติแล้ว", "Back to the automatic character"), async () => { await put(r.before ?? null); onChanged(); });
-    } catch (e) { toast.error(e instanceof Error ? e.message : t("บันทึกไม่สำเร็จ", "Couldn't save")); }
-    finally { setBusy(false); }
-  };
-  if (!canEdit) {
-    return (
-      <div className="flex flex-col items-center gap-3 text-center">
-        <div className="rounded-3xl p-2" style={avatarStageStyle(cfg.bg)}><AvatarView config={start} extra={extra} className="w-36" /></div>
-        <p className="text-xs text-slate-500">{t("แต่งตัวละครให้คนอื่นต้องมีสิทธิ์แก้ข้อมูลพนักงาน · แต่งของตัวเองได้ที่หน้าโปรไฟล์", "Dressing up someone else needs permission to edit employees. You can dress up your own at your profile.")}</p>
-      </div>
-    );
-  }
-  return (
-    <div className="space-y-3">
-      <p className="text-[11px] text-slate-500">{savedCfg ? t("แต่งไว้แล้ว", "Customized") : t("ตอนนี้เป็นตัวละครอัตโนมัติ (หน้าสุ่ม + ชุดแผนก) — แต่งแล้วกดบันทึก", "This is the automatic character (random face + department outfit). Edit it and save.")}</p>
-      <AvatarMaker value={cfg} onChange={setCfg} extra={extra} deptLook={deptLook} initial={start} />
-      <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-3">
-        <button type="button" disabled={busy || (!dirty && !!savedCfg)} onClick={() => void save(cfg)}
-          className="h-9 flex-1 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white disabled:opacity-50">{busy ? t("กำลังบันทึก…", "Saving…") : t("บันทึกตัวละคร", "Save character")}</button>
-        {savedCfg && <button type="button" disabled={busy} onClick={() => void save(null)} className="h-9 rounded-lg border border-slate-300 px-3 text-sm text-slate-600">{t("กลับเป็นอัตโนมัติ", "Use automatic")}</button>}
-      </div>
-    </div>
-  );
-}
-
-function Info({ label, value }: { label: string; value: React.ReactNode }) {
-  return <div className="flex items-center justify-between gap-2"><span className="text-slate-400">{label}</span><span className="text-slate-700">{value}</span></div>;
-}
-
-// ── ป๊อปตั้งค่าสีการ์ด (ส่วนกลาง — ทุกคนเห็นเหมือนกัน) ──
-function ColorSettings({ cfg, categories, onClose, onSaved }: {
-  cfg: BoardConfig; categories: { key: string; label: string }[];
-  onClose: () => void; onSaved: (next: BoardConfig) => void;
-}) {
-  const t = useT();
-  const [draft, setDraft] = useState<BoardConfig>(cfg);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-
-  // เปลี่ยน "ระบายสีตาม" แล้วหมวดจะเปลี่ยนตาม — ต้องรีโหลดบอร์ดเพื่อเห็นรายการหมวดใหม่
-  const changedColorBy = draft.color_by !== cfg.color_by;
-
-  const save = async () => {
-    setBusy(true); setErr(null);
-    try {
-      const j = await apiFetch("/api/payroll/board/config", {
-        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(draft),
-      }).then((r) => r.json());
-      if (j.error) { setErr(j.error); return; }
-      onSaved(j.config as BoardConfig);
-    } catch { setErr("บันทึกไม่สำเร็จ"); }
-    finally { setBusy(false); }
-  };
-
-  return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center p-4" onClick={onClose}>
-      <div className="absolute inset-0 bg-black/30" />
-      <div data-tm-pop="modal" className="relative w-full max-w-md bg-white rounded-2xl shadow-xl max-h-[85vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
-        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-          <div>
-            <div className="font-semibold text-slate-800">🎨 ตั้งค่าสีการ์ด</div>
-            <div className="text-xs text-slate-400">ตั้งครั้งเดียว — ทุกคนเห็นเหมือนกัน</div>
-          </div>
-          <button onClick={onClose} className="text-slate-400 hover:text-slate-600 text-xl">✕</button>
-        </div>
-
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
-          <div>
-            <div className="text-xs font-medium text-slate-500 mb-1.5">ระบายสีตาม</div>
-            <div className="grid grid-cols-2 gap-1.5">
-              {COLOR_BY_OPTS.map((o) => (
-                <button key={o.v} onClick={() => setDraft((d) => ({ ...d, color_by: o.v }))}
-                  className={`h-9 rounded-lg border text-sm transition ${draft.color_by === o.v ? "border-slate-800 bg-slate-800 text-white" : "border-slate-300 text-slate-600 hover:bg-slate-50"}`}>
-                  {o.th}
-                </button>
-              ))}
-            </div>
-            {changedColorBy && <div className="text-[11px] text-amber-600 mt-1.5">กดบันทึกแล้วรายการสีจะเปลี่ยนไปตามหมวดใหม่</div>}
-          </div>
-
-          {!changedColorBy && (
-            <div>
-              <div className="text-xs font-medium text-slate-500 mb-1.5">สีของแต่ละหมวด</div>
-              <div className="space-y-2">
-                {categories.map((c) => (
-                  <div key={c.key} className="flex items-center gap-2">
-                    <span className="flex-1 text-sm text-slate-700 truncate">{c.label}</span>
-                    <div className="w-36">
-                      <ColorInput value={draft.colors[c.key] ?? FALLBACK_COLOR}
-                        onChange={(hex) => setDraft((d) => ({ ...d, colors: { ...d.colors, [c.key]: hex } }))} />
-                    </div>
-                  </div>
-                ))}
-                {categories.length === 0 && <div className="text-sm text-slate-400">ยังไม่มีข้อมูลให้ตั้งสี</div>}
-              </div>
-            </div>
-          )}
-
-          <div>
-            <div className="text-xs font-medium text-slate-500 mb-1.5">{t("หน้าการ์ด", "Card picture")}</div>
-            <div className="grid grid-cols-2 gap-1.5">
-              {([["chibi", t("ตัวละครจิบิ", "Chibi character")], ["photo", t("รูปถ่าย", "Photo")]] as const).map(([v, label]) => (
-                <button key={v} type="button" onClick={() => setDraft((d) => ({ ...d, card_face: v }))}
-                  className={`h-9 rounded-lg border text-sm transition ${(draft.card_face ?? "chibi") === v ? "border-slate-800 bg-slate-800 text-white" : "border-slate-300 text-slate-600 hover:bg-slate-50"}`}>{label}</button>
-              ))}
-            </div>
-          </div>
-
-          {draft.card_face === "photo" && <label className="flex items-center gap-2 text-sm text-slate-700">
-            <input type="checkbox" checked={draft.show_photo} onChange={(e) => setDraft((d) => ({ ...d, show_photo: e.target.checked }))} className="w-4 h-4 accent-emerald-600" />
-            {t("โชว์รูปพนักงานบนการ์ด (ไม่มีรูป = โชว์ตัวย่อ)", "Show employee photos on cards (no photo = initials)")}
-          </label>}
-
-          {err && <div className="rounded-lg bg-red-50 text-red-700 px-3 py-2 text-xs">{err}</div>}
-        </div>
-
-        <div className="px-5 py-3 border-t border-slate-200 flex justify-end gap-2">
-          <button onClick={onClose} disabled={busy} className="h-9 px-4 text-sm border border-slate-300 rounded-lg text-slate-600 hover:bg-slate-50">ยกเลิก</button>
-          <button onClick={() => void save()} disabled={busy} className="h-9 px-4 text-sm font-medium text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 disabled:opacity-50">{busy ? "กำลังบันทึก…" : "💾 บันทึก"}</button>
-        </div>
-      </div>
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
+      {item("i:crown", "bg-amber-400", t("หัวหน้าแผนก", "Department head"))}
+      {item("i:users", "bg-slate-600", t("มีลูกน้อง", "Has team"))}
+      {item("i:alert-triangle", "bg-red-500", t("ใบเตือน", "Warnings"))}
+      {item("i:repeat", "bg-emerald-500", t("รายการประจำ", "Recurring pay"))}
+      <span className="inline-flex items-center gap-1"><span className="h-3 w-3 rounded-full bg-amber-400" />{t("ย้ายแล้ว ยังไม่บันทึก", "Moved, not saved")}</span>
+      <span>{t("Ctrl+ลูกกลิ้ง = ซูม · ลากพื้นว่าง = เลื่อน · ซูมออกไกล = ดูสรุป · กด ? = ปุ่มลัด", "Ctrl+wheel = zoom · drag empty space = pan · zoom far out = summary · ? = shortcuts")}</span>
+      {!salaryVisible && <span className="inline-flex items-center gap-1 text-slate-400"><Icon value="i:lock" />{t("เงินเดือนซ่อนอยู่ (ไม่มีสิทธิ์)", "Salaries hidden (no permission)")}</span>}
     </div>
   );
 }

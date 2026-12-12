@@ -5,10 +5,12 @@
  *   ประเภทสัญญา/สถานะ/ตำแหน่ง (ไว้ระบายสีตามที่ตั้งค่า) · หัวหน้า(⭐) · รายการประจำ · ใบเตือน · เงินเดือนสัญญา · รูป
  *
  * สีไม่ได้ fix ในโค้ดแล้ว — หน้าจอเอา config จาก /api/payroll/board/config ไประบายเอง
+ * เงินเดือน: เห็นเฉพาะคนมีสิทธิ์แก้ข้อมูลพนักงาน (employees.edit) — ไม่มีสิทธิ์ = base_salary/total_salary เป็น null (ตัดที่ server ไม่ใช่แค่ซ่อนจอ)
  */
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardPayroll } from "@/lib/payroll-auth";
+import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { money } from "@/lib/payroll-calc";
 import { readAvatarMood, type AvatarMoodState } from "@/lib/avatar-parts";
 
@@ -25,7 +27,7 @@ export async function GET(req: NextRequest) {
   const denied = await guardPayroll(req); if (denied) return denied;
   try {
     const a = supabaseAdmin();
-    const [empRes, conRes, deptRes, recRes, warnRes, posRes, moodRes] = await Promise.all([
+    const [empRes, conRes, deptRes, recRes, warnRes, posRes, moodRes, salRes] = await Promise.all([
       a.from("employees").select("id, employee_code, first_name, last_name, nickname, department_id, position_id, supervisor_id, profile_photo_key, employment_status, gender, avatar_config").eq("employment_status", "active"),
       a.from("employee_contracts").select("employee_id, contract_type, base_salary, payroll_register_base_salary, status, end_date").eq("is_current", true),
       a.from("departments").select("id, name, display_order, status, manager_employee_id").neq("status", "inactive").order("display_order", { ascending: true }),
@@ -34,7 +36,9 @@ export async function GET(req: NextRequest) {
       a.from("positions").select("id, name"),
       // อารมณ์วันนี้ของตัวละคร (คนที่ผูกบัญชีผู้ใช้)
       a.from("user_profiles").select("employee_id, avatar_mood").not("employee_id", "is", null).not("avatar_mood", "is", null),
+      supabaseFromRequest(req).rpc("erp_can", { p_permission: "employees.edit" }),
     ]);
+    const salaryVisible = salRes.data === true;
 
     const employees = (empRes.data ?? []) as Row[];
     const conBy = new Map<string, Row>(((conRes.data ?? []) as Row[]).map((c) => [String(c.employee_id), c]));
@@ -76,7 +80,7 @@ export async function GET(req: NextRequest) {
         department_id: e.department_id ? String(e.department_id) : "",
         position_id: e.position_id ? String(e.position_id) : "",
         position_name: e.position_id ? (posName[String(e.position_id)] ?? "") : "",
-        base_salary: salary,
+        base_salary: salaryVisible ? salary : null,
         is_supervisor: supervisorIds.has(id),              // มีลูกน้องชี้มาหา
         head_of_department: deptHead.get(id) ?? null,      // เป็นหัวหน้าประจำแผนกไหน
         supervisor_id: supId,
@@ -114,7 +118,7 @@ export async function GET(req: NextRequest) {
           manager_employee_id: mgrId,
           manager_name: mgrId ? (nameById.get(mgrId) ?? "") : "",
           headcount: emps.length,
-          total_salary: Math.round(emps.reduce((t, e) => t + e.base_salary, 0) * 100) / 100,
+          total_salary: salaryVisible ? Math.round(emps.reduce((t, e) => t + (e.base_salary ?? 0), 0) * 100) / 100 : null,
           employees: emps,
         };
       });
@@ -125,6 +129,7 @@ export async function GET(req: NextRequest) {
       all_positions: ((posRes.data ?? []) as Row[]).map((p) => ({ id: String(p.id), name: String(p.name) })),   // ไว้ตั้งสี "ตามตำแหน่ง"
       no_department: noDept.sort((x, y) => x.employee_code.localeCompare(y.employee_code)),
       total_employees: sections.reduce((t, s) => t + s.headcount, 0) + noDept.length,   // นับเฉพาะที่โชว์ (ไม่รวมคนหมดสัญญา)
+      salary_visible: salaryVisible,
       error: null,
     });
   } catch (e) {

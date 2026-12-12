@@ -43,29 +43,37 @@ function drawCached(key: string, config: AvatarConfig, extra?: AvatarExtraPart[]
 }
 
 /** โชว์ตัวละคร (canvas วาดใหม่เมื่อค่าเปลี่ยน) */
-export function AvatarView({ config, className = "", title, extra, style }: { config: AvatarConfig; className?: string; title?: string; /** ชิ้นจากคลัง */ extra?: AvatarExtraPart[]; style?: React.CSSProperties }) {
+export function AvatarView({ config, className = "", title, extra, style, renderWidth }: { config: AvatarConfig; className?: string; title?: string; /** ชิ้นจากคลัง */ extra?: AvatarExtraPart[]; style?: React.CSSProperties;
+  /** ความกว้างจริงของภาพในจอ (px · รวมความคมจอแล้ว) — ตัวละครเยอะ ๆ (ผังพนักงาน) ใส่ไว้ประหยัดหน่วยความจำ · ไม่ใส่ = เต็มขนาด 362×620 */
+  renderWidth?: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const key = JSON.stringify(config) + (extra ? extra.map((e) => e.id + e.src).join() : "");
+  const rw = renderWidth ? Math.max(16, Math.min(362, Math.round(renderWidth))) : 0;
   useEffect(() => {
     let live = true;
     void drawCached(key, config, extra).then((off) => {
       const c = ref.current; if (!live || !c) return;
-      c.width = off.width; c.height = off.height;
-      c.getContext("2d")!.drawImage(off, 0, 0);
+      const w = rw || off.width, h = rw ? Math.round((rw * off.height) / off.width) : off.height;
+      c.width = w; c.height = h;
+      const g = c.getContext("2d")!;
+      g.imageSmoothingQuality = "high";
+      g.drawImage(off, 0, 0, w, h);
     }).catch(() => { /* รูปโหลดไม่ได้ = เว้นว่าง */ });
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
-  return <canvas ref={ref} width={362} height={620} className={`block h-auto ${className}`} style={style} aria-label={title} role="img" />;
+  }, [key, rw]);
+  return <canvas ref={ref} width={rw || 362} height={rw ? Math.round((rw * 620) / 362) : 620} className={`block h-auto ${className}`} style={style} aria-label={title} role="img" />;
 }
 
 /** รูปวงกลมซูมดูชิ้นส่วนบนตัวละคร (ใช้ในลิสต์/ตารางลองใส่) */
-export function AvatarPartThumb({ config, cat, extra, size = 64, className = "" }: { config: AvatarConfig; cat: AvatarCategory; extra?: AvatarExtraPart[]; size?: number; className?: string }) {
+export function AvatarPartThumb({ config, cat, extra, size = 64, className = "", lite = false }: { config: AvatarConfig; cat: AvatarCategory; extra?: AvatarExtraPart[]; size?: number; className?: string;
+  /** วาดภาพเล็กพอดีวง (ประหยัดหน่วยความจำ เวลาโชว์หน้าคนเยอะ ๆ) */
+  lite?: boolean }) {
   const zk = cat === "eyes" || cat === "brows" || cat === "facc" ? "eyes" : cat === "mouth" ? "mouth" : cat === "outfit" ? "body" : "head";
   const z = ZOOM[zk], k = size / 64;
   return (
     <span className={`relative block shrink-0 overflow-hidden rounded-full ring-1 ring-slate-200 ${className}`} style={{ width: size, height: size, ...avatarStageStyle(config.bg) }}>
-      <AvatarView config={config} extra={extra} className="absolute max-w-none" style={{ width: z.w * k, left: z.l * k, top: z.t * k }} />
+      <AvatarView config={config} extra={extra} className="absolute max-w-none" style={{ width: z.w * k, left: z.l * k, top: z.t * k }} renderWidth={lite ? z.w * k * 2 : undefined} />
     </span>
   );
 }
