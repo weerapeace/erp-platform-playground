@@ -25,6 +25,13 @@ async function loadDept(manage = false): Promise<DeptRes> {
   return j.data as DeptRes;
 }
 
+/** ชุดของทุกแผนก (department_id → look) — ใช้โชว์ตัวละครของคนอื่น เช่น ผังพนักงาน */
+export function useDeptLooks(extra: AvatarExtraPart[]) {
+  const [raw, setRaw] = useState<Record<string, unknown>>({});
+  useEffect(() => { let live = true; loadDept().then((d) => { if (live) setRaw(d.looks ?? {}); }).catch(() => {}); return () => { live = false; }; }, []);
+  return useMemo(() => Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, normalizeDeptLook(v, extra)])) as Record<string, AvatarDeptLook>, [raw, extra]);
+}
+
 /** ชุดแผนกของฉัน (null = ไม่มีแผนก/แผนกยังไม่ตั้งชุด) */
 export function useMyDeptLook(extra: AvatarExtraPart[], enabled = true) {
   const [res, setRes] = useState<DeptRes | null>(null);

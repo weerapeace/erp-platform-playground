@@ -4,7 +4,7 @@
  *   extra = ชิ้นที่อนุมัติแล้ว (ส่งให้ AvatarMaker / AvatarView / normalizeAvatar)
  *   rows  = แถวที่เห็นได้ (อนุมัติแล้ว + ที่ฉันส่ง · scope manage = ทุกสถานะ)
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { rowToExtra, type AvatarExtraPart, type AvatarPartRow } from "@/lib/avatar-parts";
 
@@ -34,6 +34,6 @@ export function useAvatarParts(scope: "use" | "manage" = "use") {
       .catch((e) => setState((s) => ({ ...s, loading: false, error: e instanceof Error ? e.message : String(e) })));
   }, [scope]);
   useEffect(() => { load(); }, [load]);
-  const extra: AvatarExtraPart[] = state.rows.filter((r) => r.status === "approved").map(rowToExtra);
+  const extra: AvatarExtraPart[] = useMemo(() => state.rows.filter((r) => r.status === "approved").map(rowToExtra), [state.rows]);
   return { ...state, extra, reload: () => load(true) };
 }

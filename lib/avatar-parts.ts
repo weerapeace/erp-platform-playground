@@ -273,7 +273,7 @@ export function genderFromEmployee(v: unknown): AvatarGender | null {
  * ตัวละครของคนหนึ่งคน (ใช้ทุกที่ที่โชว์ตัวละครของคนอื่น เช่น ผังที่นั่ง)
  *   แต่งไว้แล้ว → ใช้ของเขา · ยังไม่แต่ง → หน้าตาสุ่มคงที่ตาม seed (ผม/ตา/คิ้ว/ปาก/สีผิว ไม่ซ้ำกันทั้งแผนก) + ชุดแผนก
  */
-export function avatarForPerson(p: { saved?: unknown; look?: AvatarDeptLook | null; gender?: AvatarGender | null; seed: string; extra?: AvatarExtraPart[] }): AvatarConfig {
+export function avatarForPerson(p: { saved?: unknown; look?: AvatarDeptLook | null; gender?: AvatarGender | null; seed: string; extra?: AvatarExtraPart[]; /** หัวหน้าแผนก ⭐ = ได้ของบนหัวพิเศษ (เฉพาะคนที่ยังไม่แต่งเอง และแผนกไม่ได้ตั้งหมวก) */ head?: boolean }): AvatarConfig {
   const extra = p.extra ?? [];
   if (p.saved && typeof p.saved === "object") return normalizeAvatar(p.saved, extra);
   const rand = seededRandom(p.seed || "x");
@@ -287,5 +287,7 @@ export function avatarForPerson(p: { saved?: unknown; look?: AvatarDeptLook | nu
     skin: pk(skin), bg: pk(AVATAR_SWATCHES.bg), hat: "", facc: "",
     outfit: g === "m" ? AVATAR_DEFAULT_M.outfit : AVATAR_DEFAULT.outfit,
   }, extra);
-  return applyDeptLook(face, p.look ?? null, extra);
+  const dressed = applyDeptLook(face, p.look ?? null, extra);
+  if (p.head && !dressed.hat) return normalizeAvatar({ ...dressed, hat: g === "f" ? "bow" : "cap", tc: "#f5c518" }, extra);
+  return dressed;
 }

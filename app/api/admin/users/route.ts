@@ -216,6 +216,13 @@ export async function PATCH(request: NextRequest) {
     const { data: before } = await admin.from("user_profiles").select("avatar_config").eq("id", body.user_id).maybeSingle();
     const { error } = await admin.from("user_profiles").update({ avatar_config: next }).eq("id", body.user_id);
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    // คนที่ผูกประวัติพนักงาน → ผังพนักงานเห็นตัวเดียวกัน (employees.avatar_config)
+    const { data: link } = await admin.from("user_profiles").select("employee_id").eq("id", body.user_id).maybeSingle();
+    const empId = (link as { employee_id?: string | null } | null)?.employee_id;
+    if (empId) {
+      const plain = next ? Object.fromEntries(Object.entries(next).filter(([k]) => k !== "use_as_photo" && k !== "prev_photo")) : null;
+      await admin.from("employees").update({ avatar_config: plain }).eq("id", empId);
+    }
     await writeAuditFor(request, admin, {
       action: "update", entityType: "user_profiles", entityId: body.user_id,
       metadata: { what: "avatar_config", changes: auditDiff({ avatar_config: (before as { avatar_config?: unknown } | null)?.avatar_config ?? null }, { avatar_config: next }) },

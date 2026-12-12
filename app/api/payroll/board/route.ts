@@ -25,7 +25,7 @@ export async function GET(req: NextRequest) {
   try {
     const a = supabaseAdmin();
     const [empRes, conRes, deptRes, recRes, warnRes, posRes] = await Promise.all([
-      a.from("employees").select("id, employee_code, first_name, last_name, nickname, department_id, position_id, supervisor_id, profile_photo_key, employment_status").eq("employment_status", "active"),
+      a.from("employees").select("id, employee_code, first_name, last_name, nickname, department_id, position_id, supervisor_id, profile_photo_key, employment_status, gender, avatar_config").eq("employment_status", "active"),
       a.from("employee_contracts").select("employee_id, contract_type, base_salary, payroll_register_base_salary, status, end_date").eq("is_current", true),
       a.from("departments").select("id, name, display_order, status, manager_employee_id").neq("status", "inactive").order("display_order", { ascending: true }),
       a.from("employee_recurring_pay_items").select("employee_id").eq("status", "active"),
@@ -79,6 +79,9 @@ export async function GET(req: NextRequest) {
         recurring_count: recCount.get(id) ?? 0,
         warning_count: warnCount.get(id) ?? 0,
         photo_key: e.profile_photo_key ? String(e.profile_photo_key) : null,
+        // ตัวละครจิบิ (null = ยังไม่แต่ง → หน้าจอสร้างให้อัตโนมัติ) + เพศจากประวัติ
+        avatar_config: (e.avatar_config ?? null) as Record<string, unknown> | null,
+        gender: e.gender ? String(e.gender) : null,
       };
     };
 

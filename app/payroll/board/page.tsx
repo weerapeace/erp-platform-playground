@@ -19,6 +19,12 @@ import { r2ImageUrl } from "@/lib/r2-image";
 import type { DeptHistory } from "@/app/api/payroll/board/history/route";
 import { EmployeeRecordsPanel } from "@/components/payroll/employee-records-panel";
 import { ColorInput } from "@/components/color-picker";
+import { useAuth } from "@/components/auth";
+import { useT } from "@/components/i18n";
+import { useToast } from "@/components/toast";
+import { AvatarMaker, AvatarPartThumb, AvatarView, avatarStageStyle, useAvatarParts } from "@/components/avatar-maker";
+import { useDeptLooks } from "@/components/avatar-maker/dept-looks";
+import { avatarForPerson, genderFromEmployee, normalizeAvatar, type AvatarConfig, type AvatarExtraPart } from "@/lib/avatar-parts";
 
 type Card = {
   id: string; employee_code: string; nickname: string; full_name: string;
@@ -28,10 +34,13 @@ type Card = {
   is_supervisor: boolean; head_of_department: string | null;
   supervisor_id: string | null; supervisor_name: string;
   recurring_count: number; warning_count: number; photo_key: string | null;
+  avatar_config: Record<string, unknown> | null; gender: string | null;
 };
+/** ตัวละครจิบิของการ์ด (null = โหมดรูปถ่าย) */
+type Face = { cfg: AvatarConfig; extra: AvatarExtraPart[] } | null;
 type Section = { department_id: string; department_name: string; manager_employee_id: string | null; manager_name: string; headcount: number; total_salary: number; employees: Card[] };
 type Zone = { key: string; name: string; muted: boolean; manager_employee_id: string | null };
-type BoardConfig = { color_by: string; colors: Record<string, string>; show_photo: boolean };
+type BoardConfig = { color_by: string; colors: Record<string, string>; show_photo: boolean; card_face?: "chibi" | "photo" };
 
 const NO_DEPT = "__none__";
 const FALLBACK_COLOR = "#cbd5e1";
@@ -64,7 +73,10 @@ export default function PayrollBoardPage() {
   const [saving, setSaving] = useState(false);
   const [q, setQ] = useState("");
   const [sel, setSel] = useState<Card | null>(null);
-  const [cfg, setCfg] = useState<BoardConfig>({ color_by: "contract_type", colors: {}, show_photo: true });
+  const [cfg, setCfg] = useState<BoardConfig>({ color_by: "contract_type", colors: {}, show_photo: true, card_face: "chibi" });
+  // ตัวละครจิบิบนการ์ด: แต่งไว้แล้ว = ของเขา · ยังไม่แต่ง = หน้าสุ่มคงที่ + ชุดแผนก · หัวหน้าแผนก ⭐ ได้ของบนหัวพิเศษ
+  const { extra: avatarExtra } = useAvatarParts();
+  const deptLooks = useDeptLooks(avatarExtra);
   const [cfgOpen, setCfgOpen] = useState(false);
   // เมนูพิมพ์รายชื่อพนักงาน — เปิดหน้าพิมพ์กลาง /print/employee-board (ทุกแผนก / ทีละแผนก)
   const [printOpen, setPrintOpen] = useState(false);
@@ -105,6 +117,11 @@ export default function PayrollBoardPage() {
   const match = (c: Card) => !q.trim() || `${c.employee_code} ${c.nickname} ${c.full_name}`.toLowerCase().includes(q.trim().toLowerCase());
   const zoneSalary = (key: string) => (zoneCards[key] ?? []).reduce((t, c) => t + c.base_salary, 0);
   const colorOf = (c: Card) => cfg.colors[categoryOf(c, cfg.color_by).key] ?? FALLBACK_COLOR;
+  const headIds = useMemo(() => new Set(zones.map((z) => z.manager_employee_id).filter(Boolean) as string[]), [zones]);
+  const faceOf = (c: Card): Face => (cfg.card_face === "photo" ? null : {
+    cfg: avatarForPerson({ saved: c.avatar_config, look: deptLooks[c.department_id] ?? null, gender: genderFromEmployee(c.gender), seed: c.id, extra: avatarExtra, head: headIds.has(c.id) }),
+    extra: avatarExtra,
+  });
 
   // หมวดที่มีอยู่จริงบนบอร์ด (ไว้ทำคำอธิบายสี + หน้าตั้งค่า)
   const categories = useMemo(() => {
@@ -202,7 +219,7 @@ export default function PayrollBoardPage() {
         <div className="flex-1 overflow-y-auto px-4 pb-4 min-h-0">
           <div className="flex flex-wrap gap-2.5">
             {sorted.filter(match).map((c) => (
-              <EmployeeCard key={c.id} c={c} color={colorOf(c)} showPhoto={cfg.show_photo}
+              <EmployeeCard key={c.id} c={c} color={colorOf(c)} showPhoto={cfg.show_photo} face={faceOf(c)}
                 isDeptHead={c.id === z.manager_employee_id}
                 onDown={(e) => onCardDown(e, c, z.key)} dragging={drag?.card.id === c.id} />
             ))}
@@ -292,7 +309,7 @@ export default function PayrollBoardPage() {
         <div className="fixed z-[60] pointer-events-none -translate-x-1/2 -translate-y-1/2 rotate-2 opacity-90" style={{ left: drag.x, top: drag.y }}>
           <div className="w-[150px] rounded-xl border border-slate-200 border-l-4 bg-white p-2.5 shadow-xl" style={{ borderLeftColor: colorOf(drag.card) }}>
             <div className="flex items-center gap-2">
-              <Avatar c={drag.card} color={colorOf(drag.card)} showPhoto={cfg.show_photo} />
+              <Avatar c={drag.card} color={colorOf(drag.card)} showPhoto={cfg.show_photo} face={faceOf(drag.card)} />
               <div className="min-w-0"><div className="font-semibold text-sm text-slate-800 truncate">{drag.card.nickname}</div><div className="text-[11px] text-slate-400 truncate">{drag.card.full_name || drag.card.employee_code}</div></div>
             </div>
           </div>
@@ -301,7 +318,9 @@ export default function PayrollBoardPage() {
 
       {sel && (
         <CardDrawer
-          c={sel} color={colorOf(sel)} showPhoto={cfg.show_photo}
+          c={sel} color={colorOf(sel)} showPhoto={cfg.show_photo} face={faceOf(sel)}
+          autoFace={avatarForPerson({ look: deptLooks[sel.department_id] ?? null, gender: genderFromEmployee(sel.gender), seed: sel.id, extra: avatarExtra, head: headIds.has(sel.id) })}
+          deptLook={deptLooks[sel.department_id] ?? null} avatarExtra={avatarExtra}
           zones={zones} allCards={Object.values(zoneCards).flat()}
           onClose={() => setSel(null)} onChanged={() => void load()}
         />
@@ -315,7 +334,8 @@ export default function PayrollBoardPage() {
   );
 }
 
-function Avatar({ c, color, showPhoto, size = 36 }: { c: Card; color: string; showPhoto: boolean; size?: number }) {
+function Avatar({ c, color, showPhoto, face = null, size = 36 }: { c: Card; color: string; showPhoto: boolean; face?: Face; size?: number }) {
+  if (face) return <AvatarPartThumb config={face.cfg} cat="hair" extra={face.extra} size={size} className="ring-2 ring-white" />;
   const src = showPhoto ? r2ImageUrl(c.photo_key, size * 2) : null;
   if (src) {
     return (
@@ -330,15 +350,15 @@ function Avatar({ c, color, showPhoto, size = 36 }: { c: Card; color: string; sh
   );
 }
 
-function EmployeeCard({ c, color, showPhoto, isDeptHead, onDown, dragging }: {
-  c: Card; color: string; showPhoto: boolean; isDeptHead: boolean; onDown: (e: RPE) => void; dragging?: boolean;
+function EmployeeCard({ c, color, showPhoto, face, isDeptHead, onDown, dragging }: {
+  c: Card; color: string; showPhoto: boolean; face: Face; isDeptHead: boolean; onDown: (e: RPE) => void; dragging?: boolean;
 }) {
   return (
     <div onPointerDown={onDown}
       style={{ touchAction: "none", borderLeftColor: color }}
       className={`group relative w-[150px] text-left rounded-xl border border-white/70 border-l-4 bg-white/85 backdrop-blur-sm p-2.5 shadow-sm hover:shadow-md transition cursor-grab active:cursor-grabbing ${dragging ? "opacity-30" : ""}`}>
       <div className="flex items-center gap-2">
-        <Avatar c={c} color={color} showPhoto={showPhoto} />
+        <Avatar c={c} color={color} showPhoto={showPhoto} face={face} />
         <div className="min-w-0">
           <div className="font-semibold text-sm text-slate-800 truncate">{c.nickname}</div>
           <div className="text-[11px] text-slate-400 truncate">{c.full_name || c.employee_code}</div>
@@ -354,11 +374,13 @@ function EmployeeCard({ c, color, showPhoto, isDeptHead, onDown, dragging }: {
 }
 
 // ── drawer: สรุป + แก้ไขของที่ผูกกับพนักงาน ──
-function CardDrawer({ c, color, showPhoto, zones, allCards, onClose, onChanged }: {
-  c: Card; color: string; showPhoto: boolean; zones: Zone[]; allCards: Card[];
+function CardDrawer({ c, color, showPhoto, face, autoFace, deptLook, avatarExtra, zones, allCards, onClose, onChanged }: {
+  c: Card; color: string; showPhoto: boolean; face: Face; autoFace: AvatarConfig; deptLook: import("@/lib/avatar-parts").AvatarDeptLook | null; avatarExtra: AvatarExtraPart[];
+  zones: Zone[]; allCards: Card[];
   onClose: () => void; onChanged: () => void;
 }) {
-  const [tab, setTab] = useState<"summary" | "records">("summary");
+  const t = useT();
+  const [tab, setTab] = useState<"summary" | "records" | "chibi">("summary");
   const [hist, setHist] = useState<DeptHistory[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -408,7 +430,7 @@ function CardDrawer({ c, color, showPhoto, zones, allCards, onClose, onChanged }
       <div className="relative w-full max-w-md bg-white h-full shadow-xl flex flex-col" onClick={(e) => e.stopPropagation()}>
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3 min-w-0">
-            <Avatar c={c} color={color} showPhoto={showPhoto} size={48} />
+            <Avatar c={c} color={color} showPhoto={showPhoto} face={face} size={48} />
             <div className="min-w-0">
               <div className="font-semibold text-slate-800 truncate">{c.nickname}</div>
               <div className="text-xs text-slate-400 truncate">{c.full_name} · {c.employee_code}</div>
@@ -418,7 +440,7 @@ function CardDrawer({ c, color, showPhoto, zones, allCards, onClose, onChanged }
         </div>
 
         <div className="flex gap-1 px-4 py-2 border-b border-slate-100 shrink-0">
-          {([["summary", "📊 สรุป"], ["records", "🗂️ รายการประจำ / ใบเตือน / สัญญา"]] as const).map(([k, label]) => (
+          {([["summary", t("📊 สรุป", "📊 Summary")], ["records", t("🗂️ รายการประจำ / ใบเตือน / สัญญา", "🗂️ Pay items / warnings / contracts")], ["chibi", t("ตัวละคร", "Character")]] as const).map(([k, label]) => (
             <button key={k} onClick={() => setTab(k)}
               className={`px-3 h-8 rounded-full text-xs whitespace-nowrap transition ${tab === k ? "bg-slate-800 text-white" : "text-slate-500 hover:bg-slate-50"}`}>
               {label}
@@ -477,10 +499,60 @@ function CardDrawer({ c, color, showPhoto, zones, allCards, onClose, onChanged }
                 </Link>
               </div>
             </div>
-          ) : (
+          ) : tab === "records" ? (
             <EmployeeRecordsPanel employeeId={c.id} employeeName={c.nickname} onChanged={onChanged} compact />
+          ) : (
+            <CharacterTab c={c} autoFace={autoFace} deptLook={deptLook} extra={avatarExtra} onChanged={onChanged} />
           )}
         </div>
+      </div>
+    </div>
+  );
+}
+
+// ── แท็บตัวละคร: แต่งตัวละครจิบิให้พนักงาน (สิทธิ์ employees.edit · คนมีบัญชี = ตัวเดียวกับหน้าโปรไฟล์) ──
+function CharacterTab({ c, autoFace, deptLook, extra, onChanged }: {
+  c: Card; autoFace: AvatarConfig; deptLook: import("@/lib/avatar-parts").AvatarDeptLook | null; extra: AvatarExtraPart[]; onChanged: () => void;
+}) {
+  const t = useT(); const toast = useToast();
+  const { can } = useAuth();
+  const canEdit = can("employees.edit");
+  const savedCfg = c.avatar_config ? normalizeAvatar(c.avatar_config, extra) : null;
+  const start = savedCfg ?? autoFace;
+  const [cfg, setCfg] = useState<AvatarConfig>(start);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setCfg(start); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [c.id, JSON.stringify(c.avatar_config)]);
+  const dirty = JSON.stringify(cfg) !== JSON.stringify(start);
+  const put = async (v: unknown) => {
+    const j = await apiFetch("/api/payroll/board/avatar", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ employee_id: c.id, avatar_config: v }) }).then((r) => r.json());
+    if (j.error) throw new Error(j.error);
+    return j.data as { before: unknown; linked_users: number };
+  };
+  const save = async (v: AvatarConfig | null) => {
+    setBusy(true);
+    try {
+      const r = await put(v); onChanged();
+      toast.undo(v ? (r.linked_users ? t("บันทึกแล้ว · หน้าโปรไฟล์ของเขาเปลี่ยนตามด้วย", "Saved. Their profile character changed too.") : t("บันทึกตัวละครแล้ว", "Character saved"))
+        : t("กลับเป็นตัวละครอัตโนมัติแล้ว", "Back to the automatic character"), async () => { await put(r.before ?? null); onChanged(); });
+    } catch (e) { toast.error(e instanceof Error ? e.message : t("บันทึกไม่สำเร็จ", "Couldn't save")); }
+    finally { setBusy(false); }
+  };
+  if (!canEdit) {
+    return (
+      <div className="flex flex-col items-center gap-3 text-center">
+        <div className="rounded-3xl p-2" style={avatarStageStyle(cfg.bg)}><AvatarView config={start} extra={extra} className="w-36" /></div>
+        <p className="text-xs text-slate-500">{t("แต่งตัวละครให้คนอื่นต้องมีสิทธิ์แก้ข้อมูลพนักงาน · แต่งของตัวเองได้ที่หน้าโปรไฟล์", "Dressing up someone else needs permission to edit employees. You can dress up your own at your profile.")}</p>
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-3">
+      <p className="text-[11px] text-slate-500">{savedCfg ? t("แต่งไว้แล้ว", "Customized") : t("ตอนนี้เป็นตัวละครอัตโนมัติ (หน้าสุ่ม + ชุดแผนก) — แต่งแล้วกดบันทึก", "This is the automatic character (random face + department outfit). Edit it and save.")}</p>
+      <AvatarMaker value={cfg} onChange={setCfg} extra={extra} deptLook={deptLook} initial={start} />
+      <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-3">
+        <button type="button" disabled={busy || (!dirty && !!savedCfg)} onClick={() => void save(cfg)}
+          className="h-9 flex-1 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white disabled:opacity-50">{busy ? t("กำลังบันทึก…", "Saving…") : t("บันทึกตัวละคร", "Save character")}</button>
+        {savedCfg && <button type="button" disabled={busy} onClick={() => void save(null)} className="h-9 rounded-lg border border-slate-300 px-3 text-sm text-slate-600">{t("กลับเป็นอัตโนมัติ", "Use automatic")}</button>}
       </div>
     </div>
   );
@@ -495,6 +567,7 @@ function ColorSettings({ cfg, categories, onClose, onSaved }: {
   cfg: BoardConfig; categories: { key: string; label: string }[];
   onClose: () => void; onSaved: (next: BoardConfig) => void;
 }) {
+  const t = useT();
   const [draft, setDraft] = useState<BoardConfig>(cfg);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -558,10 +631,20 @@ function ColorSettings({ cfg, categories, onClose, onSaved }: {
             </div>
           )}
 
-          <label className="flex items-center gap-2 text-sm text-slate-700">
+          <div>
+            <div className="text-xs font-medium text-slate-500 mb-1.5">{t("หน้าการ์ด", "Card picture")}</div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {([["chibi", t("ตัวละครจิบิ", "Chibi character")], ["photo", t("รูปถ่าย", "Photo")]] as const).map(([v, label]) => (
+                <button key={v} type="button" onClick={() => setDraft((d) => ({ ...d, card_face: v }))}
+                  className={`h-9 rounded-lg border text-sm transition ${(draft.card_face ?? "chibi") === v ? "border-slate-800 bg-slate-800 text-white" : "border-slate-300 text-slate-600 hover:bg-slate-50"}`}>{label}</button>
+              ))}
+            </div>
+          </div>
+
+          {draft.card_face === "photo" && <label className="flex items-center gap-2 text-sm text-slate-700">
             <input type="checkbox" checked={draft.show_photo} onChange={(e) => setDraft((d) => ({ ...d, show_photo: e.target.checked }))} className="w-4 h-4 accent-emerald-600" />
-            โชว์รูปพนักงานบนการ์ด (ไม่มีรูป = โชว์ตัวย่อ)
-          </label>
+            {t("โชว์รูปพนักงานบนการ์ด (ไม่มีรูป = โชว์ตัวย่อ)", "Show employee photos on cards (no photo = initials)")}
+          </label>}
 
           {err && <div className="rounded-lg bg-red-50 text-red-700 px-3 py-2 text-xs">{err}</div>}
         </div>

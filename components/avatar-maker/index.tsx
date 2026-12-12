@@ -28,14 +28,27 @@ export const avatarStageStyle = (bg: string) => ({
   background: `radial-gradient(${hexDim(bg)} 3.5px, transparent 4px) 0 0/28px 28px, ${bg}`,
 });
 
+/** ตัวละครที่วาดแล้ว (จำไว้ ~200 ตัว · ผังพนักงานที่มีหลายสิบการ์ดไม่ต้องวาดซ้ำตอนลาก/เปิด drawer) */
+const drawn = new Map<string, Promise<HTMLCanvasElement>>();
+function drawCached(key: string, config: AvatarConfig, extra?: AvatarExtraPart[]) {
+  let p = drawn.get(key);
+  if (!p) {
+    const off = document.createElement("canvas");
+    p = drawAvatar(off, config, extra).then(() => off);
+    p.catch(() => drawn.delete(key));
+    drawn.set(key, p);
+    if (drawn.size > 200) drawn.delete(drawn.keys().next().value as string);
+  }
+  return p;
+}
+
 /** โชว์ตัวละคร (canvas วาดใหม่เมื่อค่าเปลี่ยน) */
 export function AvatarView({ config, className = "", title, extra, style }: { config: AvatarConfig; className?: string; title?: string; /** ชิ้นจากคลัง */ extra?: AvatarExtraPart[]; style?: React.CSSProperties }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const key = JSON.stringify(config) + (extra ? extra.map((e) => e.id + e.src).join() : "");
   useEffect(() => {
     let live = true;
-    const off = document.createElement("canvas");
-    void drawAvatar(off, config, extra).then(() => {
+    void drawCached(key, config, extra).then((off) => {
       const c = ref.current; if (!live || !c) return;
       c.width = off.width; c.height = off.height;
       c.getContext("2d")!.drawImage(off, 0, 0);

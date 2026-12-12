@@ -24,6 +24,8 @@ export type BoardCardConfig = {
   color_by: string;
   colors: Record<string, string>;   // ค่าของหมวด (เช่น permanent) → hex
   show_photo: boolean;
+  /** หน้าการ์ด: ตัวละครจิบิ หรือ รูปถ่าย (ค่าเริ่มต้น = ตัวละคร) */
+  card_face: "chibi" | "photo";
 };
 
 const DEFAULTS: BoardCardConfig = {
@@ -36,6 +38,7 @@ const DEFAULTS: BoardCardConfig = {
     hourly: "#f59e0b",             // รายชั่วโมง — เหลือง
   },
   show_photo: true,
+  card_face: "chibi",
 };
 
 const isHex = (v: unknown) => typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v);
@@ -49,6 +52,7 @@ export async function GET(req: NextRequest) {
       color_by: COLOR_BY.has(String(saved.color_by)) ? String(saved.color_by) : DEFAULTS.color_by,
       colors: { ...DEFAULTS.colors, ...(saved.colors ?? {}) },
       show_photo: saved.show_photo !== false,
+      card_face: saved.card_face === "photo" ? "photo" : "chibi",
     };
     return NextResponse.json({ config, defaults: DEFAULTS, error: null });
   } catch (e) {
@@ -69,6 +73,7 @@ export async function PATCH(req: NextRequest) {
     color_by: COLOR_BY.has(String(body.color_by)) ? String(body.color_by) : DEFAULTS.color_by,
     colors,
     show_photo: body.show_photo !== false,
+    card_face: body.card_face === "photo" ? "photo" : "chibi",
   };
 
   try {

@@ -129,3 +129,13 @@ describe("avatar-parts: ชุดตามแผนก + หน้าสุ่�
     expect(avatarForPerson({ seed: "x", saved: { ...AVATAR_DEFAULT, hair: "bob" }, look }).outfit).toBe(AVATAR_DEFAULT.outfit);
   });
 });
+
+describe("avatar-parts: หัวหน้าแผนก", () => {
+  it("หัวหน้าที่ยังไม่แต่ง ได้โบว์/หมวกแก๊ปสีทอง · แผนกตั้งหมวกไว้แล้ว หรือแต่งเอง = ไม่ทับ", async () => {
+    const { avatarForPerson, normalizeDeptLook } = await import("@/lib/avatar-parts");
+    expect(avatarForPerson({ seed: "a", gender: "f", head: true }).hat).toBe("bow");
+    expect(avatarForPerson({ seed: "a", gender: "m", head: true }).hat).toBe("cap");
+    expect(avatarForPerson({ seed: "a", gender: "m", head: true, look: normalizeDeptLook({ f: { outfit: "factory", hat: "helmet" } }) }).hat).toBe("helmet");
+    expect(avatarForPerson({ seed: "a", head: true, saved: { ...AVATAR_DEFAULT } }).hat).toBe("");
+  });
+});
