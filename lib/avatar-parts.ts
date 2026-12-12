@@ -291,3 +291,16 @@ export function avatarForPerson(p: { saved?: unknown; look?: AvatarDeptLook | nu
   if (p.head && !dressed.hat) return normalizeAvatar({ ...dressed, hat: g === "f" ? "bow" : "cap", tc: "#f5c518" }, extra);
   return dressed;
 }
+
+/** ตัวละครของคนหนึ่งคนแบบพร้อมวาด (ค่า + ชิ้นจากคลังเฉพาะที่ใช้) — API ส่งมากับรายชื่อคน หน้าจอไม่ต้องโหลดคลังเอง */
+export type PersonChibi = { cfg: AvatarConfig; extra: AvatarExtraPart[] };
+export function personChibi(cfg: AvatarConfig, extra: AvatarExtraPart[]): PersonChibi {
+  const ids = new Set(Object.values(cfg).filter((v) => typeof v === "string" && v.startsWith("u-")));
+  return { cfg, extra: ids.size ? extra.filter((e) => ids.has(e.id)) : [] };
+}
+/** อารมณ์ตามงาน: ว่าง = ยิ้ม · ค้างเยอะ (≥3) = หน้าบึ้ง · นอกนั้นหน้าเดิม */
+export function chibiMood(cfg: AvatarConfig, busy: number): AvatarConfig {
+  if (busy >= 3) return { ...cfg, mouth: "frown" };
+  if (busy === 0 && cfg.mouth !== "open") return { ...cfg, mouth: "smile" };
+  return cfg;
+}

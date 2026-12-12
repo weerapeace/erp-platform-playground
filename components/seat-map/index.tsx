@@ -17,9 +17,13 @@ import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
 import { RECENT_KEYS, useRecentPicks } from "@/lib/recent-picks";
+import { chibiMood, type PersonChibi } from "@/lib/avatar-parts";
+import { AvatarPartThumb, AvatarView } from "@/components/avatar-maker";
 import { NO_DEPT, emptySeatLayout, seatAddTable, seatMove, seatRemoveTable, seatRenameTable, seatRooms, type SeatLayout, type SeatScope } from "@/lib/seat-layout";
 
-export type SeatPickPerson = { id: string; name: string; nickname?: string | null; code?: string | null; department_id?: string | null; photo?: string | null };
+export type SeatPickPerson = { id: string; name: string; nickname?: string | null; code?: string | null; department_id?: string | null; photo?: string | null;
+  /** ตัวละครจิบิพร้อมวาด (API ส่งมาให้ · มี = โชว์ตัวละครแทนรูป/ตัวอักษร) */
+  chibi?: PersonChibi };
 type Dept = { id: string; name: string };
 
 const cache: Partial<Record<SeatScope, SeatLayout>> = {};
@@ -40,12 +44,31 @@ export function useSeatLayout(scope: SeatScope, enabled = true) {
   return { layout, save };
 }
 
-export function PersonAvatar({ p, size = 32 }: { p: SeatPickPerson; size?: number }) {
+/** ขยับเบา ๆ ตอนชี้/แตะ (keyframes ttBob ใน globals.css) — ใส่ class "group" ที่ปุ่มแม่ */
+const BOB = "transition-transform group-hover:[animation:ttBob_0.7s_ease-in-out_infinite] group-active:[animation:ttBob_0.7s_ease-in-out_infinite]";
+
+/** หน้าคน: ตัวละครจิบิ (ถ้ามี) → รูปถ่าย → ตัวอักษรแรก · busy = งานค้าง (ว่างยิ้ม · ค้างเยอะหน้าบึ้ง) */
+export function PersonAvatar({ p, size = 32, busy }: { p: SeatPickPerson; size?: number; busy?: number }) {
   const label = (p.nickname?.trim() || p.name).trim();
+  if (p.chibi) return <span className={`inline-block ${BOB}`}><AvatarPartThumb config={busy == null ? p.chibi.cfg : chibiMood(p.chibi.cfg, busy)} cat="hair" extra={p.chibi.extra} size={size} /></span>;
   return p.photo
     ? <img src={p.photo} alt="" width={size} height={size} draggable={false} className="shrink-0 rounded-full object-cover ring-1 ring-slate-200" style={{ width: size, height: size }} />
     : <span className="flex shrink-0 items-center justify-center rounded-full bg-violet-100 font-semibold text-violet-700" style={{ width: size, height: size, fontSize: size * 0.42 }}>{label.slice(0, 1)}</span>;
 }
+
+/** ตัวละครเต็มตัว (ครอปถึงสะโพก — ยืนหลังขอบโต๊ะ) */
+function ChibiFigure({ chibi, busy, desk }: { chibi: PersonChibi; busy: number; desk?: boolean }) {
+  return (
+    <span className="relative block h-[78px] w-[56px]">
+      <span className={`absolute inset-0 overflow-hidden ${BOB}`}>
+        <AvatarView config={chibiMood(chibi.cfg, busy)} extra={chibi.extra} className="absolute -top-1 left-0 w-[56px] max-w-none" />
+      </span>
+      {/* ขอบโต๊ะ (ชิ้นต่อกันเป็นโต๊ะยาวเมื่อนั่งเรียงกัน) */}
+      {desk && <span aria-hidden className="absolute -inset-x-[20px] bottom-0 h-3 bg-amber-300/85" />}
+    </span>
+  );
+}
+const FULL_KEY = "seat-picker-chibi-full";
 
 export function SeatPersonPicker({ open, onClose, people, departments, busyCounts = {}, onPick, canArrange = false, scope = "production", title }: {
   open: boolean;
@@ -66,6 +89,11 @@ export function SeatPersonPicker({ open, onClose, people, departments, busyCount
   const [q, setQ] = useState("");
   const [arrange, setArrange] = useState(false);
   const [held, setHeld] = useState<string | null>(null);   // มือถือ: แตะคนแล้วแตะโต๊ะ
+  // เต็มตัว / แบบย่อ — จำค่าไว้ในเครื่อง (ค่าเริ่มต้น = เต็มตัว)
+  const [full, setFull] = useState(true);
+  useEffect(() => { try { setFull(localStorage.getItem(FULL_KEY) !== "0"); } catch { /* ignore */ } }, []);
+  const toggleFull = (v: boolean) => { setFull(v); try { localStorage.setItem(FULL_KEY, v ? "1" : "0"); } catch { /* ignore */ } };
+  const anyChibi = people.some((p) => p.chibi);
   const [renaming, setRenaming] = useState<{ room: string; id: string; name: string; name_en: string } | null>(null);
   useEffect(() => { if (open) { setQ(""); setArrange(false); setHeld(null); setRenaming(null); } }, [open]);
 
@@ -109,15 +137,15 @@ export function SeatPersonPicker({ open, onClose, people, departments, busyCount
     onClick: () => { if (held) place(held, room, table); },
   } : {};
 
-  const chip = (id: string) => {
+  const chip = (id: string, atDesk = false) => {
     const p = byId.get(id); if (!p) return null;
     const busy = busyCounts[id] ?? 0;
     return (
       <button key={id} type="button" {...dragProps(id)} onClick={(e) => { e.stopPropagation(); pick(p); }}
         title={`${p.code ? `[${p.code}] ` : ""}${p.name}`}
-        className={`flex w-[84px] flex-col items-center gap-1 rounded-xl p-1.5 text-center hover:bg-violet-50 ${held === id ? "bg-violet-100 ring-2 ring-violet-500" : ""} ${arrange ? "cursor-grab active:cursor-grabbing" : ""}`}>
+        className={`group flex w-[84px] flex-col items-center gap-1 rounded-xl p-1.5 text-center hover:bg-violet-50 ${held === id ? "bg-violet-100 ring-2 ring-violet-500" : ""} ${arrange ? "cursor-grab active:cursor-grabbing" : ""}`}>
         <span className="relative">
-          <PersonAvatar p={p} size={40} />
+          {full && p.chibi ? <ChibiFigure chibi={p.chibi} busy={busy} desk={atDesk} /> : <PersonAvatar p={p} size={40} busy={busy} />}
           <span className={`absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full ring-2 ring-white ${busy ? "bg-amber-500" : "bg-emerald-500"}`} />
         </span>
         <span className="w-full truncate text-xs font-medium text-slate-800">{p.nickname?.trim() || p.name}</span>
@@ -129,11 +157,18 @@ export function SeatPersonPicker({ open, onClose, people, departments, busyCount
   return (
     <ERPModal open={open} onClose={onClose} size="xl" storageKey="seat-person-picker" title={title ?? t("เลือกคน", "Pick a person")}
       description={arrange ? t("ลากคนไปโต๊ะ/ห้องอื่น (มือถือ: แตะคน แล้วแตะโต๊ะ) · ผังนี้ไม่เปลี่ยนแผนกจริงของพนักงาน", "Drag people to another table/room (phone: tap a person, then a table) · this plan doesn't change anyone's real department") : undefined}
-      headerActions={canArrange ? (
-        <button type="button" onClick={() => { setArrange((v) => !v); setHeld(null); }} className={`inline-flex h-8 items-center gap-1 rounded-md border px-2 text-xs ${arrange ? "border-violet-600 bg-violet-600 text-white" : "text-slate-600 hover:bg-slate-50"}`}>
+      headerActions={(canArrange || anyChibi) ? (<span className="flex items-center gap-1.5">
+        {anyChibi && (
+          <span className="inline-flex h-8 overflow-hidden rounded-md border text-xs">
+            {([[true, t("เต็มตัว", "Full body")], [false, t("แบบย่อ", "Compact")]] as const).map(([v, label]) => (
+              <button key={String(v)} type="button" aria-pressed={full === v} onClick={() => toggleFull(v)} className={`px-2 ${full === v ? "bg-violet-600 text-white" : "text-slate-600 hover:bg-slate-50"}`}>{label}</button>
+            ))}
+          </span>
+        )}
+        {canArrange && <button type="button" onClick={() => { setArrange((v) => !v); setHeld(null); }} className={`inline-flex h-8 items-center gap-1 rounded-md border px-2 text-xs ${arrange ? "border-violet-600 bg-violet-600 text-white" : "text-slate-600 hover:bg-slate-50"}`}>
           <Icon value={arrange ? "i:check" : "i:armchair"} size={14} />{arrange ? t("เสร็จ", "Done") : t("จัดที่นั่ง", "Arrange seats")}
-        </button>
-      ) : undefined}>
+        </button>}
+      </span>) : undefined}>
       <div className="space-y-3">
         {!arrange && <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ค้นชื่อ / ชื่อเล่น / รหัส", "Search name / nickname / code")} className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm" />}
         {s ? (
@@ -179,13 +214,13 @@ export function SeatPersonPicker({ open, onClose, people, departments, busyCount
                             </>
                           )}
                         </div>
-                        <div className="flex min-h-[3rem] flex-wrap">{ps.map(chip)}{!ps.length && <span className="px-2 py-3 text-xs text-slate-400">{arrange ? t("ลากคนมาวางที่นี่", "Drop people here") : t("ยังไม่มีคนนั่ง", "Nobody seated")}</span>}</div>
+                        <div className="flex min-h-[3rem] flex-wrap">{ps.map((x) => chip(x, true))}{!ps.length && <span className="px-2 py-3 text-xs text-slate-400">{arrange ? t("ลากคนมาวางที่นี่", "Drop people here") : t("ยังไม่มีคนนั่ง", "Nobody seated")}</span>}</div>
                       </div>
                     ))}
                     {(r.unseated.length > 0 || arrange) && (
                       <div {...dropProps(r.id, null)} className={`rounded-xl border border-dashed border-slate-300 p-1.5 ${held ? "cursor-pointer" : ""}`}>
                         {r.tables.length > 0 && <div className="px-1 text-xs text-slate-500">{t("ยังไม่มีโต๊ะ", "No table")}</div>}
-                        <div className="flex min-h-[2.5rem] flex-wrap">{r.unseated.map(chip)}</div>
+                        <div className="flex min-h-[2.5rem] flex-wrap">{r.unseated.map((x) => chip(x))}</div>
                       </div>
                     )}
                   </div>

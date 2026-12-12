@@ -8,6 +8,8 @@
  * ความปลอดภัย: โทเคนผูกเครื่องโดยแอดมิน (lib/dispatch-station-server) · จำกัดความถี่ต่อ IP · ไม่ส่งราคา/เงิน/เงินเดือนออกไป
  */
 import { NextRequest, NextResponse } from "next/server";
+import { loadAvatarWorld, resolvePersonChibi } from "@/lib/avatar-parts-server";
+import type { PersonChibi } from "@/lib/avatar-parts";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { clientIp, hitRateLimit } from "@/lib/rate-limit";
 import { writeAudit } from "@/lib/audit";
@@ -22,7 +24,7 @@ type Row = Record<string, unknown>;
 const num = (v: unknown, d = 0) => { const n = Number(v); return isFinite(n) ? n : d; };
 const isUuid = (s: unknown): s is string => typeof s === "string" && /^[0-9a-f-]{36}$/i.test(s);
 
-export type StationPerson = { id: string; name: string; nickname: string | null; code: string | null; department_id: string | null; photo: string | null };
+export type StationPerson = { id: string; name: string; nickname: string | null; code: string | null; department_id: string | null; photo: string | null; chibi?: PersonChibi };
 export type StationJob = { id: string; name: string; name_en: string | null; icon: string | null; code: string | null };
 export type StationJobSet = { id: string; code: string; name: string; name_en: string | null; job_ids: string[] };
 export type StationMo = { mo_no: string; product_sku: string | null; product_name: string | null; image_url: string | null; qty: number; closed: boolean;
@@ -65,17 +67,20 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       closed: ["done", "cancelled", "closed"].includes(String(m.status)), jobs: [...jobs.values()] };
     return NextResponse.json({ data: out, error: null }, { headers: NO_STORE });
   }
-  const [{ data: emps }, { data: deps }, { data: js }, { data: ss }] = await Promise.all([
-    admin.from("employees").select("id, employee_code, nickname, first_name_th, last_name_th, first_name, last_name, department_id, profile_photo_key").is("resign_date", null).limit(2000),
-    admin.from("departments").select("id, name, status").limit(500),
+  const [{ data: emps }, { data: deps }, { data: js }, { data: ss }, world] = await Promise.all([
+    admin.from("employees").select("id, employee_code, nickname, first_name_th, last_name_th, first_name, last_name, department_id, profile_photo_key, gender, avatar_config").is("resign_date", null).limit(2000),
+    admin.from("departments").select("id, name, status, manager_employee_id").limit(500),
     admin.from("piecework_jobs").select("id, name, name_en, icon, code").eq("is_active", true).order("sort_order").order("name"),
     admin.from("piecework_job_sets").select("id, code, name, name_en, job_ids").eq("is_active", true).order("sort_order").order("code"),
+    loadAvatarWorld(admin),
   ]);
+  const heads = new Set(((deps ?? []) as Row[]).map((d) => d.manager_employee_id as string | null).filter(Boolean) as string[]);
   const people: StationPerson[] = ((emps ?? []) as Row[]).map((e) => {
     const th = [e.first_name_th, e.last_name_th].filter(Boolean).join(" ").trim() || [e.first_name, e.last_name].filter(Boolean).join(" ").trim();
     const nick = (e.nickname as string) || null; const pk = (e.profile_photo_key as string) || "";
     return { id: String(e.id), name: th || String(e.employee_code ?? "—"), nickname: nick, code: (e.employee_code as string) ?? null, department_id: (e.department_id as string) ?? null,
-      photo: pk ? `/api/r2-image?key=${encodeURIComponent(pk)}` : null };
+      photo: pk ? `/api/r2-image?key=${encodeURIComponent(pk)}` : null,
+      chibi: resolvePersonChibi(world, { id: String(e.id), avatar_config: e.avatar_config, department_id: (e.department_id as string) ?? null, gender: e.gender, head: heads.has(String(e.id)) }) };
   }).sort((x, y) => (x.nickname || x.name).localeCompare(y.nickname || y.name, "th"));
   const departments = ((deps ?? []) as Row[]).filter((d) => !d.status || d.status === "active").map((d) => ({ id: String(d.id), name: String(d.name ?? "—") }));
   const jobs: StationJob[] = ((js ?? []) as Row[]).map((j) => ({ id: String(j.id), name: String(j.name ?? ""), name_en: (j.name_en as string) ?? null, icon: (j.icon as string) ?? null, code: (j.code as string) ?? null }));

@@ -139,3 +139,16 @@ describe("avatar-parts: หัวหน้าแผนก", () => {
     expect(avatarForPerson({ seed: "a", head: true, saved: { ...AVATAR_DEFAULT } }).hat).toBe("");
   });
 });
+
+describe("avatar-parts: ผังที่นั่ง", () => {
+  it("ส่งเฉพาะชิ้นจากคลังที่ใช้ · อารมณ์ตามงานค้าง", async () => {
+    const { personChibi, chibiMood } = await import("@/lib/avatar-parts");
+    const extra = [{ id: "u-a", cat: "hat" as const, g: null, th: "", en: "", src: "/a.png" }, { id: "u-b", cat: "hat" as const, g: null, th: "", en: "", src: "/b.png" }];
+    const c = normalizeAvatar({ ...AVATAR_DEFAULT, hat: "u-a" }, extra);
+    expect(personChibi(c, extra).extra.map((e) => e.id)).toEqual(["u-a"]);
+    expect(personChibi(normalizeAvatar(AVATAR_DEFAULT), extra).extra).toEqual([]);
+    expect(chibiMood(c, 0).mouth).toBe("smile");
+    expect(chibiMood(c, 5).mouth).toBe("frown");
+    expect(chibiMood(c, 1).mouth).toBe(c.mouth);
+  });
+});

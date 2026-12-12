@@ -9,6 +9,8 @@
  * ความเป็นส่วนตัว: ไม่ส่งเงินเดือนรายคนออกไป — ส่งเฉพาะ "ผลรวมค่าแรงต่อแผนก" (dept_wages)
  */
 import { NextRequest, NextResponse } from "next/server";
+import { loadAvatarWorld, resolvePersonChibi } from "@/lib/avatar-parts-server";
+import type { PersonChibi } from "@/lib/avatar-parts";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { guardApi } from "@/lib/api-auth";
@@ -21,6 +23,8 @@ export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 export type Assignee = { id: string; name: string; nickname?: string | null; code: string | null; department_id?: string | null; photo?: string | null;
+  /** ตัวละครจิบิพร้อมวาด (ของกลาง avatar-maker) */
+  chibi?: PersonChibi;
   /** เพิ่มจากหน้าบอร์ด → แก้ชื่อ/ปิดใช้งานจากบอร์ดได้ */
   from_board?: boolean;
   /** กลุ่มพนักงาน ช่างเหมา/ไทย/พม่า (lib/staff-group) — ใช้จัดกลุ่มชื่อในตัวเลือกคน · ส่งแค่กลุ่ม ไม่ส่งสัญชาติ/สัญญาดิบ */
@@ -38,14 +42,16 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "products.view"); if (denied) return denied;
   const admin = supabaseAdmin();
   const fromBoard = await boardCreatedIds(admin);
-  const [{ data: emps }, { data: deps }, { data: contracts }] = await Promise.all([
+  const [{ data: emps }, { data: deps }, { data: contracts }, world] = await Promise.all([
     admin.from("employees")
-      .select("id, employee_code, nickname, first_name_th, last_name_th, first_name, last_name, resign_date, department_id, payroll_register_base_salary, profile_photo_key, nationality, is_subcontract")
+      .select("id, employee_code, nickname, first_name_th, last_name_th, first_name, last_name, resign_date, department_id, payroll_register_base_salary, profile_photo_key, nationality, is_subcontract, gender, avatar_config")
       .is("resign_date", null).limit(2000),
-    admin.from("departments").select("id, code, name, status").limit(500),
+    admin.from("departments").select("id, code, name, status, manager_employee_id").limit(500),
     // สัญญาจ้างปัจจุบัน → แยก "ช่างเหมา" (contract_type = contractor)
     admin.from("employee_contracts").select("employee_id, contract_type").eq("is_current", true).limit(5000),
+    loadAvatarWorld(admin),
   ]);
+  const heads = new Set(((deps ?? []) as { manager_employee_id?: string | null }[]).map((d) => d.manager_employee_id).filter(Boolean) as string[]);
   const contractOf = new Map<string, string>();
   for (const c of (contracts ?? []) as { employee_id: string | null; contract_type: string | null }[]) {
     if (c.employee_id && c.contract_type && contractOf.get(c.employee_id) !== "contractor") contractOf.set(c.employee_id, c.contract_type);
@@ -61,6 +67,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       id: String(e.id), name, nickname: nick || null, code: (e.employee_code as string) ?? null, department_id: (e.department_id as string) ?? null,
       photo: photoKey ? `/api/r2-image?key=${encodeURIComponent(photoKey)}` : null,
       group: staffGroupOf({ contractType: contractOf.get(String(e.id)) ?? null, isSubcontract: e.is_subcontract as boolean | null, nationality: e.nationality as string | null }),
+      chibi: resolvePersonChibi(world, { id: String(e.id), avatar_config: e.avatar_config, department_id: (e.department_id as string) ?? null, gender: e.gender, head: heads.has(String(e.id)) }),
       ...(fromBoard.has(String(e.id)) ? { from_board: true } : {}),
     };
   }).sort((a, b) => a.name.localeCompare(b.name, "th"));
