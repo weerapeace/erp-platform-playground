@@ -21,10 +21,15 @@
  *   • listRows  → (compact) ช่องวันเรียงงานเป็นรายการ รูปเล็ก + ชื่อ + แถบสี (สูงสุด N แถว · "+n" กางดู) · กดแถว = onPick · wrapItem = ห่อแถว (ชี้แล้วรูปใหญ่)
  *   • focusWeeks → (compact) โชว์แค่ N สัปดาห์ เริ่มสัปดาห์ของวันที่เลือก/วันนี้ (เช่น ปฏิทินที่ปักหมุดค้างจอ ย่อเหลือ 2 สัปดาห์)
  *
+ *   • zoom (ค่าเริ่ม เปิด) → Ctrl + ลูกกลิ้ง / สองนิ้วถ่าง-หุบ บนปฏิทิน = สัปดาห์ ↔ เดือน ↔ 3 เดือน ↔ ปี (ของกลาง components/calendar-zoom · 2026-12-12)
+ *     ซูมรอบเดือน/วันที่ชี้ · ระดับ 3 เดือน/ปี เป็นภาพรวมสีเข้ม-อ่อนตามจำนวน · กดวัน = onPickDay · จำระดับต่อหน้า (zoomKey ไม่ใส่ = settingsKey) · zoom={false} = ปิด
+ *
  * ห้ามเขียนตารางปฏิทินเองในหน้าโมดูล — ใช้ตัวนี้
  */
-import { useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type TouchEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type TouchEvent } from "react";
 import { useAuthOptional, type Permission } from "@/components/auth";
+import { useLang, useT } from "@/components/i18n";
+import { CalendarOverview, ZoomLevelSwitch, overviewRange, overviewTitle, useCalendarZoom, useZoomMemory, type CalZoomLevel, type CalZoomTarget } from "@/components/calendar-zoom";
 import dynamic from "next/dynamic";
 import { CAL_DEFAULTS, lookOf, saveTeamLook, useCalHolidays, useCalSettings, type CalColorBy, type CalExtra, type CalView } from "./settings";
 // แผงตั้งค่าโหลดเมื่อกดปุ่มเฟืองเท่านั้น (ปฏิทินที่ไม่เปิดตั้งค่า เช่น พอร์ทัลลูกค้า ไม่ต้องโหลด)
@@ -64,8 +69,13 @@ const money = (n: number) => "฿" + (Math.round(n) || 0).toLocaleString("th-TH"
 const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 export function DocCalendar({
-  docs, cursor, onCursor, onPick, hint, unit = "ใบ", onPickDay, selectedDay, disablePast = false, compact = false, onDropDay, onDayMenu, title, actions, focusWeeks, listRows, wrapItem, settingsKey, settingsExtras,
+  docs, cursor, onCursor, onPick, hint, unit: unitProp, onPickDay, selectedDay, disablePast = false, compact = false, onDropDay, onDayMenu, title, actions, focusWeeks, listRows, wrapItem, settingsKey, settingsExtras,
+  zoom = true, zoomKey,
 }: {
+  /** Ctrl + ลูกกลิ้ง / สองนิ้ว = เปลี่ยนระดับ สัปดาห์ ↔ เดือน ↔ 3 เดือน ↔ ปี (ค่าเริ่ม เปิด · false = ปิดเฉพาะหน้านี้) */
+  zoom?: boolean;
+  /** ชื่อจำระดับซูม (ไม่ใส่ = settingsKey หรือ "doc") — หน้าเดียวมีปฏิทินหลายตัวให้ตั้งไม่ซ้ำกัน */
+  zoomKey?: string;
   /** เปิดปุ่ม ⚙️ ตั้งค่าปฏิทิน (จำต่อคน · key ไม่ซ้ำกันต่อปฏิทิน เช่น "tasks-wip") — ไม่ใส่ = ปฏิทินแบบเดิม */
   settingsKey?: string;
   /** สวิตช์เฉพาะหน้าในแผงตั้งค่า (หน้าแม่อ่านค่าด้วย useCalSettings(settingsKey)) */
@@ -109,7 +119,22 @@ export function DocCalendar({
   const isAdmin = useAuthOptional()?.can("admin.users" as Permission) ?? false;
   const [csOpen, setCsOpen] = useState(false);
   const ws = cs.weekStart;
-  const view: CalView = compact && st ? st.view : "month";
+  const t = useT();
+  const { lang } = useLang();
+  const locale = lang === "en" ? "en-US" : "th-TH";
+  const unit = unitProp ?? t("ใบ", "docs");
+  // 🔍 ระดับซูม (ของกลาง calendar-zoom) — ตั้งค่า "มุมมองสัปดาห์" ในแผงเฟือง = ระดับสัปดาห์
+  const settingView: CalView = compact && st ? st.view : "month";
+  const [zl, setZl] = useZoomMemory(zoomKey ?? settingsKey ?? "doc", settingView === "week" ? "week" : "month", zoom);
+  const prevSettingView = useRef(settingView);
+  useEffect(() => {   // เปลี่ยนมุมมองในแผงตั้งค่า → ระดับตาม (ไม่ทับระดับที่จำไว้ตอนเปิดหน้า)
+    if (prevSettingView.current === settingView) return;
+    prevSettingView.current = settingView;
+    setZl(settingView === "week" ? "week" : "month");
+  }, [settingView, setZl]);
+  const level: CalZoomLevel = zoom ? zl : settingView === "week" ? "week" : "month";
+  const overview = level === "quarter" || level === "year" ? level : null;
+  const view: CalView = level === "week" ? "week" : settingView === "agenda" ? "agenda" : "month";
   const colorOptions = useMemo(() => {
     const set = new Set<CalColorBy>();
     for (const o of docs) for (const k of Object.keys(o.colors ?? {})) set.add(k as CalColorBy);
@@ -156,14 +181,14 @@ export function DocCalendar({
   }
   const holidays = useCalHolidays(ymd(cells[0]), ymd(cells[cells.length - 1]), !!settingsKey && cs.showHolidays);
   if (!cs.showWeekend) cells = cells.filter((d) => d.getDay() !== 0 && d.getDay() !== 6);
-  const DOW = ["อา", "จ", "อ", "พ", "พฤ", "ศ", "ส"];
+  const DOW = lang === "en" ? ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] : ["อา", "จ", "อ", "พ", "พฤ", "ศ", "ส"];
   const dowLabels = Array.from({ length: 7 }, (_, i) => (i + ws) % 7).filter((d) => cs.showWeekend || (d !== 0 && d !== 6)).map((d) => DOW[d]);
   const cols = cs.showWeekend ? "grid-cols-7" : "grid-cols-5";
   const gearBtn = settingsKey ? (
-    <button type="button" onClick={() => setCsOpen((v) => !v)} aria-expanded={csOpen} title="ตั้งค่าปฏิทิน (จำต่อคน)" aria-label="ตั้งค่าปฏิทิน"
+    <button type="button" onClick={() => setCsOpen((v) => !v)} aria-expanded={csOpen} title={t("ตั้งค่าปฏิทิน (จำต่อคน)", "Calendar settings (saved per person)")} aria-label={t("ตั้งค่าปฏิทิน", "Calendar settings")}
       className={`inline-flex ${compact ? "h-6 px-1.5 text-[11px]" : "h-8 px-2 text-xs"} items-center gap-1 rounded-lg border ${csOpen ? "border-violet-300 bg-violet-50 text-violet-700" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
       <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d="M10.3 4.3a1.7 1.7 0 0 1 3.4 0 1.7 1.7 0 0 0 2.6 1.1 1.7 1.7 0 0 1 2.3 2.3 1.7 1.7 0 0 0 1.1 2.6 1.7 1.7 0 0 1 0 3.4 1.7 1.7 0 0 0-1.1 2.6 1.7 1.7 0 0 1-2.3 2.3 1.7 1.7 0 0 0-2.6 1.1 1.7 1.7 0 0 1-3.4 0 1.7 1.7 0 0 0-2.6-1.1 1.7 1.7 0 0 1-2.3-2.3 1.7 1.7 0 0 0-1.1-2.6 1.7 1.7 0 0 1 0-3.4 1.7 1.7 0 0 0 1.1-2.6 1.7 1.7 0 0 1 2.3-2.3 1.7 1.7 0 0 0 2.6-1.1z" /><circle cx="12" cy="12" r="3" /></svg>
-      {!compact && "ตั้งค่า"}
+      {!compact && t("ตั้งค่า", "Settings")}
     </button>
   ) : null;
   const panel = settingsKey && csOpen
@@ -183,6 +208,7 @@ export function DocCalendar({
   });
   // เลื่อนไปก่อน/ถัดไป: มุมมองสัปดาห์ = ทีละสัปดาห์ · อื่น ๆ = ทีละเดือน (ปุ่ม ‹ › และปัดซ้าย-ขวาบนมือถือ)
   const step = (dir: -1 | 1) => {
+    if (overview) { onCursor(new Date(cursor.getFullYear(), cursor.getMonth() + (overview === "year" ? 12 : 3) * dir, 1)); return; }
     if (view === "week") {
       const d = new Date(`${anchorKey}T00:00:00`); d.setDate(d.getDate() + 7 * dir);
       setWeekAnchor(ymd(d));
@@ -191,19 +217,54 @@ export function DocCalendar({
   };
   const touchX = useRef<number | null>(null);
   const swipe = st ? {
-    onTouchStart: (e: TouchEvent<HTMLDivElement>) => { touchX.current = e.touches[0]?.clientX ?? null; },
+    onTouchStart: (e: TouchEvent<HTMLDivElement>) => { touchX.current = e.touches.length === 1 ? e.touches[0].clientX : null; },   // สองนิ้ว = ซูม ไม่ใช่ปัดเปลี่ยนเดือน
     onTouchEnd: (e: TouchEvent<HTMLDivElement>) => { const x0 = touchX.current; touchX.current = null; const x1 = e.changedTouches[0]?.clientX; if (x0 == null || x1 == null) return; const dx = x1 - x0; if (Math.abs(dx) > 60) step(dx < 0 ? 1 : -1); },
   } : {};
+  const prevLabel = overview === "year" ? t("ปีก่อน", "Previous year") : overview ? t("3 เดือนก่อน", "Previous 3 months") : view === "week" ? t("สัปดาห์ก่อน", "Previous week") : t("เดือนก่อน", "Previous month");
+  const nextLabel = overview === "year" ? t("ปีถัดไป", "Next year") : overview ? t("3 เดือนถัดไป", "Next 3 months") : view === "week" ? t("สัปดาห์ถัดไป", "Next week") : t("เดือนถัดไป", "Next month");
+  const navTitle = overview ? overviewTitle(overview, cursor, locale, t)
+    : view === "week"
+      ? `${new Date(`${ymd(cells[0])}T00:00:00`).toLocaleDateString(locale, { day: "numeric", month: "short" })} – ${new Date(`${ymd(cells[cells.length - 1])}T00:00:00`).toLocaleDateString(locale, { day: "numeric", month: "short" })}`
+      : cursor.toLocaleDateString(locale, { month: compact ? "short" : "long", year: "numeric" });
   const nav = (sm: boolean) => (
     <>
-      <button type="button" onClick={() => step(-1)} aria-label={view === "week" ? "สัปดาห์ก่อน" : "เดือนก่อน"} className={`${sm ? "h-6 w-6 text-xs" : "h-8 w-8"} border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50`}>‹</button>
-      <span className={`${sm ? "min-w-[90px] text-xs" : "min-w-[150px] text-sm"} text-center font-semibold text-slate-700`}>{view === "week"
-        ? `${new Date(`${ymd(cells[0])}T00:00:00`).toLocaleDateString("th-TH", { day: "numeric", month: "short" })} – ${new Date(`${ymd(cells[cells.length - 1])}T00:00:00`).toLocaleDateString("th-TH", { day: "numeric", month: "short" })}`
-        : cursor.toLocaleDateString("th-TH", { month: sm ? "short" : "long", year: "numeric" })}</span>
-      <button type="button" onClick={() => step(1)} aria-label={view === "week" ? "สัปดาห์ถัดไป" : "เดือนถัดไป"} className={`${sm ? "h-6 w-6 text-xs" : "h-8 w-8"} border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50`}>›</button>
-      <button type="button" onClick={() => { const d = new Date(); setWeekAnchor(null); onCursor(new Date(d.getFullYear(), d.getMonth(), 1)); }} className={`${sm ? "h-6 px-2 text-xs" : "h-8 px-3 text-sm"} border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50`}>วันนี้</button>
+      <button type="button" onClick={() => step(-1)} aria-label={prevLabel} title={prevLabel} className={`${sm ? "h-6 w-6 text-xs" : "h-8 w-8"} border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50`}>‹</button>
+      <span className={`${sm ? "min-w-[90px] text-xs" : "min-w-[150px] text-sm"} text-center font-semibold text-slate-700`}>{navTitle}</span>
+      <button type="button" onClick={() => step(1)} aria-label={nextLabel} title={nextLabel} className={`${sm ? "h-6 w-6 text-xs" : "h-8 w-8"} border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50`}>›</button>
+      <button type="button" onClick={() => { const d = new Date(); setWeekAnchor(null); onCursor(new Date(d.getFullYear(), d.getMonth(), 1)); }} className={`${sm ? "h-6 px-2 text-xs" : "h-8 px-3 text-sm"} border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50`}>{t("วันนี้", "Today")}</button>
+      {zoom && <ZoomLevelSwitch level={level} onChange={(l) => goZoom(l, {})} size={sm ? "sm" : "md"} />}
     </>
   );
+
+  // 🔍 ซูม: ไปเดือน/วันที่ชี้ แล้วเปลี่ยนระดับ
+  const goZoom = (next: CalZoomLevel, target: CalZoomTarget) => {
+    const day = target.day, mon = target.month;
+    if (next === "week" && day) { setWeekAnchor(day); onCursor(new Date(Number(day.slice(0, 4)), Number(day.slice(5, 7)) - 1, 1)); }
+    else if (mon) onCursor(new Date(Number(mon.slice(0, 4)), Number(mon.slice(5, 7)) - 1, 1));
+    else if (level === "week" && next !== "week") { const d = new Date(`${anchorKey}T00:00:00`); onCursor(new Date(d.getFullYear(), d.getMonth(), 1)); }
+    if (next !== "week" && !day) setWeekAnchor(null);
+    setZl(next);
+  };
+  const zoomer = useCalendarZoom({ level: zoom ? level : null, onZoom: goZoom });
+  const rangeCount = useMemo(() => {
+    if (!overview) return 0;
+    const r = overviewRange(overview, cursor);
+    let n = 0; for (const [k, l] of byDay) if (k >= r.from && k <= r.to) n += l.length;
+    return n;
+  }, [overview, cursor, byDay]);
+  const overviewNode = overview ? (
+    <CalendarOverview mode={overview} cursor={cursor} count={(k) => byDay.get(k)?.length ?? 0} weekStart={ws} holidays={holidays} unit={unit} selectedDay={selectedDay} dense={compact}
+      isDisabled={disablePast ? (k) => k < today : undefined}
+      onDay={(k) => (onPickDay ? onPickDay(k) : goZoom("month", { day: k, month: k.slice(0, 7) }))}
+      onOpenMonth={(y, m) => { zoomer.flash(t("เดือน", "Month")); goZoom("month", { month: `${y}-${String(m + 1).padStart(2, "0")}` }); }}
+      dropProps={onDropDay ? (k) => ({
+        onDragOver: (e) => { e.preventDefault(); e.dataTransfer.dropEffect = "move"; },
+        onDrop: (e) => { e.preventDefault(); onDropDay(k, e as unknown as DragEvent<HTMLDivElement>); },
+      }) : undefined} />
+  ) : null;
+  const countLabel = overview
+    ? <>{overview === "year" ? t("ทั้งปี", "This year") : t("3 เดือนนี้", "These 3 months")} <b className="text-slate-700">{rangeCount}</b> {unit}</>
+    : <>{t("เดือนนี้", "This month")} <b className="text-slate-700">{monthDocs.length}</b> {unit}</>;
 
   // ป้ายงาน 1 แถว (โหมดรายการ) — แบบป้าย/ขนาด/บรรทัดเสริม ตามตั้งค่า
   const rowOf = (o: CalDoc) => {
@@ -250,26 +311,27 @@ export function DocCalendar({
   const agenda = view === "agenda" ? monthCells.filter((d) => d.getMonth() === cursor.getMonth() && ((byDay.get(ymd(d))?.length ?? 0) > 0 || ymd(d) === today)) : [];
 
   if (compact) return (
-    <div className="border border-slate-200 rounded-xl bg-white p-2" {...swipe}>
+    <div ref={zoomer.ref} className="relative border border-slate-200 rounded-xl bg-white p-2" {...swipe}>
       <div className="flex items-center gap-1.5 mb-1.5 flex-wrap">
         {title && <span className="mr-1 text-xs font-semibold text-slate-700">{title}</span>}
         {nav(true)}
-        <span className="ml-auto text-[11px] text-slate-500">{hint ?? <>เดือนนี้ <b className="text-slate-700">{monthDocs.length}</b> {unit}</>}</span>
+        <span className="ml-auto text-[11px] text-slate-500">{hint ?? countLabel}</span>
         {actions && <span className="flex shrink-0 items-center gap-1">{actions}</span>}
         {gearBtn}
       </div>
       {panel}
-      {view === "agenda" ? (
+      {zoomer.badge}
+      {overviewNode ?? (view === "agenda" ? (
         <div className="space-y-1">
-          {agenda.length === 0 && <p className="py-3 text-center text-xs text-slate-400">เดือนนี้ไม่มี{unit}</p>}
+          {agenda.length === 0 && <p className="py-3 text-center text-xs text-slate-400">{t(`เดือนนี้ไม่มี${unit}`, `No ${unit} this month`)}</p>}
           {agenda.map((d) => {
             const k = ymd(d); const list = byDay.get(k) ?? []; const hol = holidays[k];
             return (
               <div key={k} data-cal-day={k} {...dropProps(k)} className={`flex gap-2 p-1 ${dragDay === k ? "!bg-emerald-50 ring-2 ring-inset ring-emerald-500" : ""}`} style={cellStyle(d, k, hol)}>
                 <button type="button" onClick={() => onPickDay?.(k)} className={`w-14 shrink-0 text-left text-[11px] font-semibold ${k === today ? "text-indigo-700" : hol ? "text-rose-600" : "text-slate-600"}`}>
-                  {d.toLocaleDateString("th-TH", { weekday: "short", day: "numeric" })}{hol && <span className="block truncate text-[9px] font-normal text-rose-500">{hol}</span>}
+                  {d.toLocaleDateString(locale, { weekday: "short", day: "numeric" })}{hol && <span className="block truncate text-[9px] font-normal text-rose-500">{hol}</span>}
                 </button>
-                <div className="grid min-w-0 flex-1 gap-0.5 sm:grid-cols-2 lg:grid-cols-3">{list.map(rowOf)}{list.length === 0 && <span className="text-[11px] text-slate-400">วันนี้ว่าง</span>}</div>
+                <div className="grid min-w-0 flex-1 gap-0.5 sm:grid-cols-2 lg:grid-cols-3">{list.map(rowOf)}{list.length === 0 && <span className="text-[11px] text-slate-400">{t("วันนี้ว่าง", "Nothing this day")}</span>}</div>
               </div>
             );
           })}
@@ -304,7 +366,7 @@ export function DocCalendar({
                 {(openDay === k ? list : list.slice(0, rowsN)).map(rowOf)}
                 {list.length > rowsN && (
                   <button type="button" onClick={(e) => { e.stopPropagation(); setOpenDay((cur) => (cur === k ? null : k)); }}
-                    className="self-start rounded px-1 text-[9px] font-semibold text-slate-500 hover:bg-slate-100">{openDay === k ? "ย่อ" : `+${list.length - rowsN} งาน`}</button>
+                    className="self-start rounded px-1 text-[9px] font-semibold text-slate-500 hover:bg-slate-100">{openDay === k ? t("ย่อ", "Less") : t(`+${list.length - rowsN} งาน`, `+${list.length - rowsN} more`)}</button>
                 )}
               </>) : (
               <div className="flex min-w-0 flex-1 items-center gap-0.5 overflow-hidden">
@@ -318,18 +380,19 @@ export function DocCalendar({
           );
         })}
       </div>
-      </>)}
+      </>))}
     </div>
   );
   return (
-    <div className="border border-slate-200 rounded-xl bg-white p-3">
+    <div ref={zoomer.ref} className="relative border border-slate-200 rounded-xl bg-white p-3">
       <div className="flex items-center gap-2 mb-2 flex-wrap">
         {nav(false)}
-        <span className="ml-auto text-[12px] text-slate-500">เดือนนี้ <b className="text-slate-700">{monthDocs.length}</b> {unit}{monthTotal ? ` · ${money(monthTotal)}` : ""}</span>
+        <span className="ml-auto text-[12px] text-slate-500">{countLabel}{!overview && monthTotal ? ` · ${money(monthTotal)}` : ""}</span>
         {gearBtn}
       </div>
       {panel}
-
+      {zoomer.badge}
+      {overviewNode ?? (<>
       <div className={`grid ${cols} text-center text-[11px] text-slate-400 border-b border-slate-100 pb-1`}>
         {dowLabels.map((d) => <div key={d}>{d}</div>)}
       </div>
@@ -337,7 +400,7 @@ export function DocCalendar({
         {cells.map((d) => {
           const k = ymd(d);
           const list = byDay.get(k) ?? [];
-          const inMonth = d.getMonth() === cursor.getMonth();
+          const inMonth = view === "week" || d.getMonth() === cursor.getMonth();
           const sum = list.reduce((n, o) => n + (Number(o.amount) || 0), 0);
           const past = disablePast && k < today;
           const pickable = !!onPickDay && !past;
@@ -345,20 +408,20 @@ export function DocCalendar({
           const hol = holidays[k];
           return (
             <div key={k} data-cal-day={k} {...dropProps(k)}
-              {...(pickable ? { role: "button", tabIndex: 0, title: "เลือกวันนี้", onClick: () => onPickDay?.(k), onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPickDay?.(k); } } } : {})}
-              className={`min-h-[104px] border-b border-r border-slate-100 p-1 ${hol ? "bg-rose-50/70" : inMonth ? "bg-white" : "bg-slate-50/60"} ${k === today ? "ring-2 ring-inset ring-indigo-400" : ""} ${picked ? "!bg-indigo-50 ring-2 ring-inset ring-indigo-600" : ""} ${pickable ? "cursor-pointer hover:bg-indigo-50/60" : ""} ${past && onPickDay ? "opacity-45 cursor-not-allowed" : ""} ${dragDay === k ? "!bg-emerald-50 ring-2 ring-inset ring-emerald-500" : ""}`}>
+              {...(pickable ? { role: "button", tabIndex: 0, title: t("เลือกวันนี้", "Pick this day"), onClick: () => onPickDay?.(k), onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPickDay?.(k); } } } : {})}
+              className={`${view === "week" ? "min-h-[260px]" : "min-h-[104px]"} border-b border-r border-slate-100 p-1 ${hol ? "bg-rose-50/70" : inMonth ? "bg-white" : "bg-slate-50/60"} ${k === today ? "ring-2 ring-inset ring-indigo-400" : ""} ${picked ? "!bg-indigo-50 ring-2 ring-inset ring-indigo-600" : ""} ${pickable ? "cursor-pointer hover:bg-indigo-50/60" : ""} ${past && onPickDay ? "opacity-45 cursor-not-allowed" : ""} ${dragDay === k ? "!bg-emerald-50 ring-2 ring-inset ring-emerald-500" : ""}`}>
               <div className="flex items-center justify-between">
-                <span className={`text-[11px] font-semibold ${k === today ? "text-indigo-700" : hol ? "text-rose-600" : inMonth ? "text-slate-600" : "text-slate-300"}`}>{d.getDate()}{hol && <span className="ml-1 text-[9px] font-normal text-rose-500">{hol}</span>}</span>
+                <span className={`text-[11px] font-semibold ${k === today ? "text-indigo-700" : hol ? "text-rose-600" : inMonth ? "text-slate-600" : "text-slate-300"}`}>{view === "week" ? d.toLocaleDateString(locale, { weekday: "short", day: "numeric", month: "short" }) : d.getDate()}{hol && <span className="ml-1 text-[9px] font-normal text-rose-500">{hol}</span>}</span>
                 {list.length > 0 && <span className="text-[9px] px-1 rounded bg-indigo-50 text-indigo-700">{list.length}{sum ? ` · ${money(sum)}` : ""}</span>}
               </div>
-              <div className="space-y-0.5 mt-0.5 max-h-[86px] overflow-y-auto scrollbar-hide">
+              <div className={`space-y-0.5 mt-0.5 ${view === "week" ? "max-h-[420px]" : "max-h-[86px]"} overflow-y-auto scrollbar-hide`}>
                 {list.map((o) => {
                   const inner = (
                     <>
                       <div className="flex items-center gap-1">
                         <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: colorOf(o) ?? "#94a3b8" }} />
                         <span className="min-w-0 flex-1 text-[10px] font-semibold text-slate-700 truncate">{cs.label === "code_image" ? (o.no ?? "—") : textOf(o)}</span>
-                        {o.approx && <span className="text-[9px] text-amber-500 shrink-0" title="วันโดยประมาณ">~</span>}
+                        {o.approx && <span className="text-[9px] text-amber-500 shrink-0" title={t("วันโดยประมาณ", "Approximate date")}>~</span>}
                       </div>
                       {o.sub && <div className="text-[9px] text-slate-400 truncate">{o.sub}</div>}
                     </>
@@ -374,6 +437,7 @@ export function DocCalendar({
           );
         })}
       </div>
+      </>)}
       {hint && <p className="text-[11px] text-slate-400 mt-2">{hint}</p>}
     </div>
   );

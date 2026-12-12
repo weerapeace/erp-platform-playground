@@ -75,6 +75,11 @@ export function UnifiedCalendar() {
 
   useEffect(() => { if (range) void load(range); }, [range, load]);
   const onMonthChange = useCallback((y: number, m: number) => { const r = monthRange(y, m); setRange((cur) => (cur && cur.from === r.from && cur.to === r.to ? cur : r)); }, []);
+  // ซูมออกเป็น 3 เดือน/ปี (ของกลาง calendar-zoom) → โหลดทั้งช่วงที่เห็น · ช่วงเดือน/สัปดาห์ใช้ onMonthChange เดิม
+  const onRangeChange = useCallback((from: string, to: string) => {
+    if (from.slice(0, 7) === to.slice(0, 7) || (Date.parse(to) - Date.parse(from)) < 40 * 86_400_000) return;
+    setRange((cur) => (cur && cur.from === from && cur.to === to ? cur : { from, to }));
+  }, []);
 
   // บันทึกค่าวันที่ลงโมดูลเดิม · ผ่าน = true
   const save = useCallback(async (it: CalItem, value: string | null): Promise<boolean> => {
@@ -168,6 +173,7 @@ export function UnifiedCalendar() {
           getDate={(i) => i.date}
           onSchedule={(i, d) => void onSchedule(i, d)}
           onMonthChange={onMonthChange}
+          onRangeChange={onRangeChange}
           onAddOnDay={canAdd ? (d) => setAddDay(d) : undefined}
           getDotColor={(i) => CAL_SOURCE[i.src].color}
           getSearchText={(i) => `${i.title} ${CAL_SOURCE[i.src].label}`}

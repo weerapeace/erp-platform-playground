@@ -20,20 +20,28 @@
 //   กดช่องวัน = ป๊อป ERPModal รายการทั้งวัน (การ์ดมีรูป · ส่ง renderDayItem ถ้าอยากให้ต่างจากการ์ดกล่อง) — ทุกแท็บปฏิทินใช้ร่วม (เจ้าของสั่ง 2026-11-20)
 //   fill = ช่องวันยืดเต็มความสูงจอ (ใช้คู่ของกลาง FullscreenStage ตอนเต็มจอ) · fillOffset = ความสูงส่วนหัวที่กันไว้ (px)
 // ============================================================
+//
+// 🔍 ซูม (2026-12-12 เจ้าของสั่ง · ของกลาง components/calendar-zoom): Ctrl + ลูกกลิ้ง / สองนิ้วถ่าง-หุบ บนปฏิทิน
+//   = สัปดาห์ ↔ เดือน ↔ 3 เดือน ↔ ปี · ซูมรอบเดือน/วันที่ชี้ · 3 เดือน/ปี = ภาพรวมสีเข้ม-อ่อนตามจำนวน (กดวัน = ป๊อปรายการวัน · ลากการ์ดมาวางบนวันได้)
+//   มุมมองที่เลือกจำต่อหน้า · onRangeChange(from,to) = ช่วงวันที่ที่เห็นอยู่ (ให้หน้าที่โหลดข้อมูลทีละช่วงโหลดพอสำหรับ 3 เดือน/ปี)
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { usePathname } from "next/navigation";
 import { thaiHolidays } from "@/lib/thai-holidays";
 import { ERPModal } from "@/components/modal";
+import { useLang, useT } from "@/components/i18n";
+import { CalendarOverview, overviewRange, overviewTitle, useCalendarZoom, isCalZoomLevel, calZoomLabel, type CalZoomLevel, type CalZoomTarget } from "@/components/calendar-zoom";
 
-const WEEK = ["จ", "อ", "พ", "พฤ", "ศ", "ส", "อา"];
+const WEEK_TH = ["จ", "อ", "พ", "พฤ", "ศ", "ส", "อา"];
+const WEEK_EN = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const pad2 = (n: number) => String(n).padStart(2, "0");
 const ymd = (d: Date) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 const addDays = (s: string, n: number) => { const [y, m, d] = s.split("-").map(Number); return ymd(new Date(y, m - 1, d + n)); };
-const thDate = (s: string, o: Intl.DateTimeFormatOptions) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d).toLocaleDateString("th-TH", o); };
+const fmtDate = (s: string, o: Intl.DateTimeFormatOptions, locale: string) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d).toLocaleDateString(locale, o); };
 const BACKLOG_PAGE = 30;   // จอสัมผัส: โชว์ทีละ 30 ใบ (กันมือถือหน่วงตอนมีเป็นร้อย)
 
 export type SchedFilter = { value: string; label: string; color?: string };
 export type SchedLayout = "desktop" | "tablet" | "phone";
-export type SchedView = "month" | "week" | "list";
+export type SchedView = "month" | "week" | "list" | "quarter" | "year";
 type Pop<T> = { kind: "item"; item: T; x: number; y: number } | { kind: "day"; date: string; x: number; y: number };
 
 const VIEW_KEY = "erp_sched_view";
@@ -43,10 +51,12 @@ const writeLS = (k: string, v: string) => { try { localStorage.setItem(k, v); } 
 
 export function ScheduleBoard<T extends { id: string }>({
   items, getDate, onSchedule, renderCard, renderChip,
-  filters, getFilter, getSearchText, dayFooter, backlogTitle = "ยังไม่ลงวันที่", hint, maxPerDay = 3,
-  layout, getDotColor, onMonthChange, onAddOnDay, renderPopView, onScheduleMany, holidays = true, printTitle,
-  renderDayItem, fill = false, fillOffset = 190, toolbarExtra, dayActions,
+  filters, getFilter, getSearchText, dayFooter, backlogTitle: backlogTitleProp, hint, maxPerDay = 3,
+  layout, getDotColor, onMonthChange, onRangeChange, onAddOnDay, renderPopView, onScheduleMany, holidays = true, printTitle,
+  renderDayItem, fill = false, fillOffset = 190, toolbarExtra, dayActions, zoom = true,
 }: {
+  onRangeChange?: (from: string, to: string) => void;   // ช่วงวันที่ที่เห็นอยู่เปลี่ยน (YYYY-MM-DD) → หน้าที่โหลดทีละช่วงโหลดตามนี้ (3 เดือน/ปี กว้างกว่าเดือน)
+  zoom?: boolean;         // Ctrl + ลูกกลิ้ง / สองนิ้ว = สัปดาห์ ↔ เดือน ↔ 3 เดือน ↔ ปี (ค่าเริ่ม เปิด)
   items: T[];
   getDate: (i: T) => string | null;
   onSchedule: (i: T, date: string | null) => void;
@@ -73,6 +83,14 @@ export function ScheduleBoard<T extends { id: string }>({
   toolbarExtra?: ReactNode; // ปุ่มเพิ่มของหน้าในแถบเครื่องมือปฏิทิน (เช่น ตั้งค่าการ์ด · เต็มจอ)
   dayActions?: (items: T[], date: string) => ReactNode;   // ปุ่มท้ายป๊อปวัน (เช่น ยืนยันวันกะทั้งวัน)
 }) {
+  const t = useT();
+  const { lang } = useLang();
+  const locale = lang === "en" ? "en-US" : "th-TH";
+  const thDate = (s: string, o: Intl.DateTimeFormatOptions) => fmtDate(s, o, locale);
+  const WEEK = lang === "en" ? WEEK_EN : WEEK_TH;
+  const backlogTitle = backlogTitleProp ?? t("ยังไม่ลงวันที่", "Not scheduled");
+  const path = usePathname() || "";
+  const viewKey = `${VIEW_KEY}:${path}`;   // จำมุมมองต่อหน้า
   const today = new Date();
   const todayKey = ymd(today);
   const [ym, setYm] = useState<{ y: number; m: number }>({ y: today.getFullYear(), m: today.getMonth() });
@@ -98,14 +116,32 @@ export function ScheduleBoard<T extends { id: string }>({
   const showBacklog = backlogOpen ?? !isPhone;
 
   useEffect(() => {
-    const v = readLS(VIEW_KEY);
-    if (v === "month" || v === "week" || v === "list") setViewState(v);
+    const v = readLS(viewKey) ?? readLS(VIEW_KEY);   // ยังไม่เคยเลือกในหน้านี้ = ใช้ค่าเดิมที่เคยจำรวม
+    if (v === "list" || isCalZoomLevel(v)) setViewState(v as SchedView);
     setHeat(readLS(HEAT_KEY) === "1");
-  }, []);
-  const setView = (v: SchedView) => { setViewState(v); writeLS(VIEW_KEY, v); };
+  }, [viewKey]);
+  const setView = (v: SchedView) => { setViewState(v); writeLS(viewKey, v); };
+  const overview = view === "quarter" || view === "year" ? view : null;
   // เดือนที่กำลังดู (สัปดาห์ = เดือนของวันแรกในสัปดาห์) → บอกหน้าให้โหลดข้อมูล
   const viewYm = view === "week" ? { y: Number(weekStart.slice(0, 4)), m: Number(weekStart.slice(5, 7)) - 1 } : ym;
   useEffect(() => { onMonthChange?.(viewYm.y, viewYm.m); }, [viewYm.y, viewYm.m]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const range = overview ? overviewRange(overview, new Date(ym.y, ym.m, 1))
+    : view === "week" ? { from: weekStart, to: addDays(weekStart, 6) }
+    : { from: ymd(new Date(ym.y, ym.m, 1)), to: ymd(new Date(ym.y, ym.m + 1, 0)) };
+  useEffect(() => { onRangeChange?.(range.from, range.to); }, [range.from, range.to]);   // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 🔍 ซูม: ไปเดือน/วันที่ชี้ แล้วเปลี่ยนระดับ (มุมมองรายการ = นับเป็นระดับเดือน)
+  const goZoom = (next: CalZoomLevel, target: CalZoomTarget) => {
+    const day = target.day, mon = target.month ?? day?.slice(0, 7);
+    if (mon) setYm({ y: Number(mon.slice(0, 4)), m: Number(mon.slice(5, 7)) - 1 });
+    else if (view === "week") setYm({ y: Number(weekStart.slice(0, 4)), m: Number(weekStart.slice(5, 7)) - 1 });
+    if (next === "week") {
+      const base = day ?? (mon ? `${mon}-01` : null);
+      if (base) { const [y, m, d] = base.split("-").map(Number); const dt = new Date(y, m - 1, d); setWeekStart(addDays(base, -((dt.getDay() + 6) % 7))); }
+    }
+    setView(next);
+  };
+  const zoomer = useCalendarZoom({ level: zoom ? (view === "list" ? "month" : view) : null, onZoom: goZoom });
 
   // ปิดป๊อปเมื่อกดข้างนอก / Esc
   useEffect(() => {
@@ -155,12 +191,14 @@ export function ScheduleBoard<T extends { id: string }>({
 
   const move = (delta: number) => {
     if (view === "week") { setWeekStart((w) => addDays(w, 7 * delta)); return; }
-    setYm(({ y, m }) => { const d = new Date(y, m + delta, 1); return { y: d.getFullYear(), m: d.getMonth() }; });
+    const k = view === "year" ? 12 : view === "quarter" ? 3 : 1;
+    setYm(({ y, m }) => { const d = new Date(y, m + delta * k, 1); return { y: d.getFullYear(), m: d.getMonth() }; });
   };
   const goToday = () => { setYm({ y: today.getFullYear(), m: today.getMonth() }); setWeekStart(addDays(todayKey, -((today.getDay() + 6) % 7))); };
-  const title = view === "week"
+  const title = overview ? overviewTitle(overview, new Date(ym.y, ym.m, 1), locale, t)
+    : view === "week"
     ? `${thDate(weekStart, { day: "numeric", month: "short" })} – ${thDate(addDays(weekStart, 6), { day: "numeric", month: "short", year: "numeric" })}`
-    : new Date(ym.y, ym.m, 1).toLocaleDateString("th-TH", { year: "numeric", month: "long" });
+    : new Date(ym.y, ym.m, 1).toLocaleDateString(locale, { year: "numeric", month: "long" });
 
   const drop = (dateStr: string | null) => { const it = dragRef.current; dragRef.current = null; setOverKey(null); if (it) onSchedule(it, dateStr); };
   const dragProps = (it: T) => (touch || selecting) ? {} : ({
@@ -219,11 +257,11 @@ export function ScheduleBoard<T extends { id: string }>({
         {touch && !selecting && (
           <div className="mt-1 flex items-center gap-1.5">
             <label className="flex-1 min-w-0 flex items-center gap-1.5 h-9 px-2 rounded-lg border border-slate-200 bg-white text-xs text-slate-500">
-              <span className="shrink-0">📅 {d ? "เปลี่ยนวัน" : "ลงวัน"}</span>
+              <span className="shrink-0">📅 {d ? t("เปลี่ยนวัน", "Change date") : t("ลงวัน", "Set date")}</span>
               <input type="date" value={d ?? ""} onChange={(e) => onSchedule(it, e.target.value || null)}
                 className="flex-1 min-w-0 bg-transparent text-slate-700 focus:outline-none" />
             </label>
-            {d && <button type="button" onClick={() => onSchedule(it, null)} className="h-9 px-2.5 shrink-0 rounded-lg border border-slate-200 bg-white text-xs text-slate-500 hover:bg-slate-50">เอาวันออก</button>}
+            {d && <button type="button" onClick={() => onSchedule(it, null)} className="h-9 px-2.5 shrink-0 rounded-lg border border-slate-200 bg-white text-xs text-slate-500 hover:bg-slate-50">{t("เอาวันออก", "Clear date")}</button>}
           </div>
         )}
       </div>
@@ -265,14 +303,14 @@ export function ScheduleBoard<T extends { id: string }>({
           <div className={`group/day flex items-center gap-1 text-[11px] mb-0.5 ${isToday ? "text-blue-700 font-semibold" : h ? "text-rose-500" : "text-slate-400"}`}>
             {view === "week" ? thDate(key, { weekday: "short", day: "numeric", month: "short" }) : num}
             {h && <span className="min-w-0 truncate text-[10px] text-rose-400" title={h}>{h}</span>}
-            {onAddOnDay && <button type="button" title="เพิ่มรายการวันนี้" onClick={(e) => { e.stopPropagation(); onAddOnDay(key); }}
+            {onAddOnDay && <button type="button" title={t("เพิ่มรายการวันนี้", "Add an item on this day")} onClick={(e) => { e.stopPropagation(); onAddOnDay(key); }}
               className="ml-auto h-4 w-4 shrink-0 rounded leading-none text-slate-400 opacity-0 group-hover/day:opacity-100 hover:bg-blue-100 hover:text-blue-700">+</button>}
           </div>
           <div className="space-y-0.5">
             {dayItems.slice(0, perDay).map(chipWrap)}
             {dayItems.length > perDay && (
               <button type="button" onClick={(e) => { e.stopPropagation(); setPop({ kind: "day", date: key, ...anchorOf(e.currentTarget) }); }}
-                className="w-full rounded px-1 text-left text-[10px] text-blue-600 hover:bg-blue-50 hover:underline">+{dayItems.length - perDay} อื่น ๆ</button>
+                className="w-full rounded px-1 text-left text-[10px] text-blue-600 hover:bg-blue-50 hover:underline">{t(`+${dayItems.length - perDay} อื่น ๆ`, `+${dayItems.length - perDay} more`)}</button>
             )}
           </div>
           {dayFooter && dayItems.length > 0 && <div className="mt-0.5">{dayFooter(dayItems)}</div>}
@@ -285,7 +323,8 @@ export function ScheduleBoard<T extends { id: string }>({
     <div ref={rootRef} className={`sched-print relative ${wrapCls}`}>
       {/* พิมพ์: ซ่อนทุกอย่างนอกปฏิทิน + เครื่องมือ (เบราว์เซอร์มี "บันทึกเป็น PDF" ให้เลือกในหน้าพิมพ์) */}
       <style>{`@media print{body *{visibility:hidden!important}.sched-print,.sched-print *{visibility:visible!important}.sched-print{position:absolute;left:0;top:0;width:100%}.sched-noprint{display:none!important}}`}</style>
-      <div className="flex-1 min-w-0">
+      <div ref={zoomer.ref} className="relative flex-1 min-w-0">
+        {zoomer.badge}
         {printTitle && <div className="hidden print:block text-lg font-bold mb-2">{printTitle} · {title}</div>}
         {filters && filters.length > 1 && (
           <div className={`sched-noprint flex items-center gap-1.5 mb-2 ${isPhone ? "overflow-x-auto pb-0.5 [scrollbar-width:none]" : "flex-wrap"}`}>
@@ -301,57 +340,64 @@ export function ScheduleBoard<T extends { id: string }>({
           <button onClick={() => move(-1)} className={`sched-noprint ${btnH} w-8 shrink-0 rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50`}>‹</button>
           <h3 className={`text-base font-bold text-slate-800 text-center ${isPhone ? "flex-1 min-w-0 truncate" : "min-w-44 px-1"}`}>{title}</h3>
           <button onClick={() => move(1)} className={`sched-noprint ${btnH} w-8 shrink-0 rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50`}>›</button>
-          <button onClick={goToday} className={`sched-noprint ml-1 shrink-0 px-3 text-sm rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 ${btnH}`}>วันนี้</button>
-          <div className="sched-noprint ml-1 inline-flex rounded-lg bg-slate-100 p-0.5" data-no-split>
-            {(["month", "week", "list"] as const).map((v) => <button key={v} type="button" onClick={() => setView(v)} className={seg(view === v)}>{v === "month" ? "เดือน" : v === "week" ? "สัปดาห์" : "รายการ"}</button>)}
+          <button onClick={goToday} className={`sched-noprint ml-1 shrink-0 px-3 text-sm rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 ${btnH}`}>{t("วันนี้", "Today")}</button>
+          <div className="sched-noprint ml-1 inline-flex max-w-full overflow-x-auto rounded-lg bg-slate-100 p-0.5 [scrollbar-width:none]" data-no-split
+            title={zoom ? t("Ctrl + หมุนลูกกลิ้งบนปฏิทิน (มือถือ: สองนิ้วถ่าง/หุบ) เพื่อซูมได้", "Ctrl + scroll on the calendar (phone: pinch) to zoom") : undefined}>
+            {(zoom ? (["week", "month", "quarter", "year", "list"] as const) : (["month", "week", "list"] as const)).map((v) => <button key={v} type="button" onClick={() => setView(v)} aria-pressed={view === v} className={`${seg(view === v)} shrink-0 whitespace-nowrap`}>{v === "list" ? t("รายการ", "List") : calZoomLabel(v, t)}</button>)}
           </div>
           <div className={`sched-noprint flex items-center gap-1 ${isPhone ? "w-full mt-1" : "ml-auto"}`}>
             {getSearchText && (
               <div className={`relative ${isPhone ? "flex-1" : "w-44"}`}>
-                <input value={q} onChange={(e) => { setQ(e.target.value); setBacklogLimit(BACKLOG_PAGE); }} placeholder="🔍 ค้นหาในปฏิทิน"
+                <input value={q} onChange={(e) => { setQ(e.target.value); setBacklogLimit(BACKLOG_PAGE); }} placeholder={t("🔍 ค้นหาในปฏิทิน", "🔍 Search calendar")}
                   className={`w-full pl-2 pr-6 border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-400 ${touch ? "h-9 text-sm" : "h-8 text-xs"}`} />
                 {q && <button onClick={() => setQ("")} className="absolute right-2 top-1.5 text-slate-400 hover:text-slate-600 text-xs">✕</button>}
               </div>
             )}
-            <button type="button" onClick={() => { const n = !heat; setHeat(n); writeLS(HEAT_KEY, n ? "1" : "0"); }} aria-pressed={heat} title="ระบายสีวันที่งานแน่น (3+ อ่อน · 5+ ส้ม · 8+ แดง)"
-              className={`${btnH} shrink-0 rounded-lg border px-2 text-xs ${heat ? "border-amber-300 bg-amber-50 text-amber-700" : "border-slate-200 text-slate-500 hover:bg-slate-50"}`}>🔥 ความแน่น</button>
-            <button type="button" onClick={() => (selecting ? exitSelect() : setSelecting(true))} aria-pressed={selecting} title="เลือกหลายรายการ แล้วเลื่อนวันทั้งชุด"
-              className={`${btnH} shrink-0 rounded-lg border px-2 text-xs ${selecting ? "border-blue-300 bg-blue-50 text-blue-700" : "border-slate-200 text-slate-500 hover:bg-slate-50"}`}>☑ เลือกหลายงาน</button>
+            <button type="button" onClick={() => { const n = !heat; setHeat(n); writeLS(HEAT_KEY, n ? "1" : "0"); }} aria-pressed={heat} title={t("ระบายสีวันที่งานแน่น (3+ อ่อน · 5+ ส้ม · 8+ แดง)", "Shade busy days (3+ light · 5+ orange · 8+ red)")}
+              className={`${btnH} shrink-0 rounded-lg border px-2 text-xs ${heat ? "border-amber-300 bg-amber-50 text-amber-700" : "border-slate-200 text-slate-500 hover:bg-slate-50"}`}>🔥 {t("ความแน่น", "Busy days")}</button>
+            <button type="button" onClick={() => (selecting ? exitSelect() : setSelecting(true))} aria-pressed={selecting} title={t("เลือกหลายรายการ แล้วเลื่อนวันทั้งชุด", "Pick several items, then move them together")}
+              className={`${btnH} shrink-0 rounded-lg border px-2 text-xs ${selecting ? "border-blue-300 bg-blue-50 text-blue-700" : "border-slate-200 text-slate-500 hover:bg-slate-50"}`}>☑ {t("เลือกหลายงาน", "Select items")}</button>
             {toolbarExtra}
-            {!touch && <button type="button" onClick={() => window.print()} title="พิมพ์ / บันทึกเป็น PDF"
-              className={`${btnH} shrink-0 rounded-lg border border-slate-200 px-2 text-xs text-slate-500 hover:bg-slate-50`}>🖨 พิมพ์</button>}
+            {!touch && <button type="button" onClick={() => window.print()} title={t("พิมพ์ / บันทึกเป็น PDF", "Print / save as PDF")}
+              className={`${btnH} shrink-0 rounded-lg border border-slate-200 px-2 text-xs text-slate-500 hover:bg-slate-50`}>🖨 {t("พิมพ์", "Print")}</button>}
           </div>
         </div>
 
         {selecting && (
           <div className="sched-noprint mb-2 flex flex-wrap items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1.5 text-xs text-blue-800">
-            <span className="font-medium">เลือก {picked.size} รายการ</span>
-            <span className="text-blue-600/70">· กดรายการเพื่อติ๊ก</span>
+            <span className="font-medium">{t(`เลือก ${picked.size} รายการ`, `${picked.size} selected`)}</span>
+            <span className="text-blue-600/70">{t("· กดรายการเพื่อติ๊ก", "· tap items to tick")}</span>
             <span className="ml-auto" />
             {[-1, 1, 7].map((n) => (
-              <button key={n} type="button" disabled={!picked.size} onClick={() => shiftPicked(n)} className="h-7 rounded-md border border-blue-200 bg-white px-2 hover:bg-blue-100 disabled:opacity-40">{n > 0 ? `+${n}` : n} วัน</button>
+              <button key={n} type="button" disabled={!picked.size} onClick={() => shiftPicked(n)} className="h-7 rounded-md border border-blue-200 bg-white px-2 hover:bg-blue-100 disabled:opacity-40">{n > 0 ? `+${n}` : n} {t("วัน", n === 1 || n === -1 ? "day" : "days")}</button>
             ))}
-            <button type="button" disabled={!picked.size} onClick={() => shiftPicked(null)} className="h-7 rounded-md border border-blue-200 bg-white px-2 hover:bg-blue-100 disabled:opacity-40">เอาวันออก</button>
-            <button type="button" onClick={exitSelect} className="h-7 rounded-md px-2 text-blue-700 hover:bg-blue-100">เสร็จ</button>
+            <button type="button" disabled={!picked.size} onClick={() => shiftPicked(null)} className="h-7 rounded-md border border-blue-200 bg-white px-2 hover:bg-blue-100 disabled:opacity-40">{t("เอาวันออก", "Clear date")}</button>
+            <button type="button" onClick={exitSelect} className="h-7 rounded-md px-2 text-blue-700 hover:bg-blue-100">{t("เสร็จ", "Done")}</button>
           </div>
         )}
 
         {view === "list" ? (
           listDays.length === 0
-            ? <p className="py-10 text-center text-sm text-slate-400">ไม่มีรายการในเดือนนี้{q && " ที่ตรงกับคำค้น"}</p>
+            ? <p className="py-10 text-center text-sm text-slate-400">{q ? t("ไม่มีรายการในเดือนนี้ที่ตรงกับคำค้น", "Nothing this month matches your search") : t("ไม่มีรายการในเดือนนี้", "Nothing this month")}</p>
             : <div className="space-y-3">
                 {listDays.map((k) => (
                   <div key={k} {...dropProps(k, k)} className={`rounded-xl border p-2 ${overKey === k ? "border-blue-400 bg-blue-50" : k === todayKey ? "border-blue-200 bg-blue-50/30" : "border-slate-100 bg-white"}`}>
                     <div className="mb-1.5 flex items-center gap-2 text-sm font-semibold text-slate-700">
                       {thDate(k, { weekday: "long", day: "numeric", month: "long" })}
                       {hol[k] && <span className="text-xs font-normal text-rose-500">{hol[k]}</span>}
-                      <span className="ml-auto text-xs font-normal text-slate-400">{byDay.get(k)!.length} รายการ</span>
-                      {onAddOnDay && <button type="button" onClick={() => onAddOnDay(k)} className="sched-noprint text-xs font-normal text-blue-600 hover:underline">+ เพิ่ม</button>}
+                      <span className="ml-auto text-xs font-normal text-slate-400">{byDay.get(k)!.length} {t("รายการ", "items")}</span>
+                      {onAddOnDay && <button type="button" onClick={() => onAddOnDay(k)} className="sched-noprint text-xs font-normal text-blue-600 hover:underline">{t("+ เพิ่ม", "+ Add")}</button>}
                     </div>
                     <div className="grid gap-2" style={{ gridTemplateColumns: isPhone ? "minmax(0, 1fr)" : "repeat(auto-fill, minmax(240px, 1fr))" }}>{byDay.get(k)!.map(card)}</div>
                   </div>
                 ))}
               </div>
+        ) : overview ? (
+          <CalendarOverview mode={overview} cursor={new Date(ym.y, ym.m, 1)} count={(k) => byDay.get(k)?.length ?? 0} holidays={hol} unit={t("รายการ", "items")}
+            selectedDay={selDay} columns={isPhone ? (overview === "year" ? 2 : 1) : undefined}
+            onDay={(k) => setSelDay(k)}
+            onOpenMonth={(y, m) => { zoomer.flash(t("เดือน", "Month")); goZoom("month", { month: `${y}-${pad2(m + 1)}` }); }}
+            dropProps={touch ? undefined : (k) => ({ onDragOver: (e) => e.preventDefault(), onDrop: () => drop(k) })} />
         ) : (<>
           <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-medium text-slate-400 mb-1">{WEEK.map((w) => <div key={w}>{w}</div>)}</div>
           <div className="grid grid-cols-7 gap-1">{cells.map(dayCell)}</div>
@@ -372,14 +418,14 @@ export function ScheduleBoard<T extends { id: string }>({
         </div>
         {showBacklog && <>
           {backlog.length === 0
-            ? <div className="text-center text-xs text-slate-400 py-8">{q ? "ไม่พบรายการที่ค้นหา" : "ลงวันครบแล้ว 🎉"}</div>
+            ? <div className="text-center text-xs text-slate-400 py-8">{q ? t("ไม่พบรายการที่ค้นหา", "No matching items") : t("ลงวันครบแล้ว 🎉", "Everything is scheduled 🎉")}</div>
             : touch ? (
               <>
                 <div className={`grid gap-2.5 ${isPhone ? "grid-cols-1" : "grid-cols-2"}`}>{backlogVisible.map(card)}</div>
                 {backlog.length > backlogVisible.length && (
                   <button type="button" onClick={() => setBacklogLimit((n) => n + BACKLOG_PAGE)}
                     className="mt-2 w-full h-9 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:bg-slate-50">
-                    ดูเพิ่มอีก {Math.min(BACKLOG_PAGE, backlog.length - backlogVisible.length)} ใบ (เหลือ {backlog.length - backlogVisible.length})
+                    {t(`ดูเพิ่มอีก ${Math.min(BACKLOG_PAGE, backlog.length - backlogVisible.length)} ใบ (เหลือ ${backlog.length - backlogVisible.length})`, `Show ${Math.min(BACKLOG_PAGE, backlog.length - backlogVisible.length)} more (${backlog.length - backlogVisible.length} left)`)}
                   </button>
                 )}
               </>
@@ -391,19 +437,19 @@ export function ScheduleBoard<T extends { id: string }>({
 
       {/* ป๊อปรายการของ "วันที่กด" (ERPModal ของกลาง · การ์ดมีรูป + วางเมาส์ดูรูปใหญ่ตามที่หน้าส่งมา) */}
       <ERPModal open={!!selDay && view !== "list"} onClose={() => { setSelDay(null); setDayPick(null); }} size="lg" defaultExpanded={false} storageKey="sched-day-pop"
-        title={selDay ? `${thDate(selDay, { weekday: "long", day: "numeric", month: "long", year: "numeric" })} · ${selDayItems.length} รายการ` : ""}
+        title={selDay ? `${thDate(selDay, { weekday: "long", day: "numeric", month: "long", year: "numeric" })} · ${selDayItems.length} ${t("รายการ", "items")}` : ""}
         description={selDay && hol[selDay] ? hol[selDay] : undefined}
         footer={selDay && (onAddOnDay || dayActions) ? <>
           {dayActions?.(selDayItems, selDay)}
-          {onAddOnDay && <button type="button" onClick={() => { const d = selDay; setSelDay(null); onAddOnDay(d); }} className="h-9 rounded-lg border border-slate-200 px-3 text-sm text-blue-700 hover:bg-blue-50">+ เพิ่มรายการวันนี้</button>}
+          {onAddOnDay && <button type="button" onClick={() => { const d = selDay; setSelDay(null); onAddOnDay(d); }} className="h-9 rounded-lg border border-slate-200 px-3 text-sm text-blue-700 hover:bg-blue-50">{t("+ เพิ่มรายการวันนี้", "+ Add an item on this day")}</button>}
         </> : undefined}>
         {dayPick && renderPopView ? (
           <div>
-            <button type="button" onClick={() => setDayPick(null)} className="mb-2 text-xs text-blue-700 hover:underline">‹ กลับไปรายการของวัน</button>
+            <button type="button" onClick={() => setDayPick(null)} className="mb-2 text-xs text-blue-700 hover:underline">{t("‹ กลับไปรายการของวัน", "‹ Back to the day")}</button>
             {renderPopView(dayPick, () => setDayPick(null))}
           </div>
         ) : selDayItems.length === 0
-          ? <p className="py-6 text-center text-sm text-slate-400">ไม่มีรายการวันนี้</p>
+          ? <p className="py-6 text-center text-sm text-slate-400">{t("ไม่มีรายการวันนี้", "Nothing on this day")}</p>
           : <div className="grid gap-2.5" style={{ gridTemplateColumns: isPhone ? "minmax(0, 1fr)" : "repeat(auto-fill, minmax(260px, 1fr))" }}>
               {selDayItems.map((it) => renderDayItem
                 ? <div key={it.id} onClickCapture={dayClick(it)}>{renderDayItem(it)}</div>
@@ -418,11 +464,11 @@ export function ScheduleBoard<T extends { id: string }>({
           {pop.kind === "item" ? renderPopView?.(pop.item, () => setPop(null)) : (
             <>
               <div className="mb-1.5 flex items-center gap-2">
-                <span className="text-sm font-semibold text-slate-700">{thDate(pop.date, { weekday: "short", day: "numeric", month: "short" })} · {(byDay.get(pop.date) ?? []).length} รายการ</span>
+                <span className="text-sm font-semibold text-slate-700">{thDate(pop.date, { weekday: "short", day: "numeric", month: "short" })} · {(byDay.get(pop.date) ?? []).length} {t("รายการ", "items")}</span>
                 <button type="button" onClick={() => setPop(null)} className="ml-auto text-xs text-slate-400 hover:text-slate-600">✕</button>
               </div>
               <div className="max-h-72 space-y-0.5 overflow-y-auto">{(byDay.get(pop.date) ?? []).map(chipWrap)}</div>
-              {!touch && <p className="mt-1.5 text-[10px] text-slate-400">ลากรายการออกไปวางวันอื่นได้</p>}
+              {!touch && <p className="mt-1.5 text-[10px] text-slate-400">{t("ลากรายการออกไปวางวันอื่นได้", "Drag an item onto another day to move it")}</p>}
             </>
           )}
         </div>

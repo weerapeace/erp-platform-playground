@@ -26,6 +26,7 @@ import { apiFetch } from "@/lib/api";
 import { useT } from "@/components/i18n";
 import { galleryTemplate, galleryThumbWidth, isCompactGallery, stepGalleryCols } from "@/lib/gallery-cols";
 import { GALLERY_COL_CHOICES, GALLERY_COL_OPTIONS, type GalleryCols } from "./options";
+import { useCtrlWheel } from "./ctrl-wheel";
 
 export { GALLERY_COL_CHOICES, GALLERY_COL_OPTIONS, type GalleryCols };
 export { galleryTemplate, galleryThumbWidth, isCompactGallery };
@@ -96,36 +97,8 @@ export function useGalleryColumns(scopeKey: string, initial: GalleryCols = 6, ga
   return { cols, setCols, gridStyle, wheelRef, compact, compactAttr, thumbW, options };
 }
 
-/**
- * ตัวจับ Ctrl (⌘) + ลูกกลิ้ง (ของกลาง) — ใช้เมื่อหน้าเก็บ "จำนวนต่อแถว/ขนาด" เองที่อื่น (เช่น ธีมบอร์ดงาน /tasks)
- *   const wheelRef = useCtrlWheel((dir) => …);   // dir 1 = หมุนลง (ย่อ = เห็นมากขึ้น) · -1 = หมุนขึ้น (ขยาย)
- *   <div ref={wheelRef}>…</div>
- * ฟังที่กล่องเอง passive:false กันเบราว์เซอร์ซูมทั้งหน้า · ทัชแพดบีบนิ้วส่งถี่ → ขั้นละครั้งทุก 140ms
- * ถ้าหน้าใช้ useGalleryColumns อยู่แล้ว ใช้ wheelRef ของตัวนั้น ไม่ต้องเรียกตัวนี้ซ้ำ
- */
-export function useCtrlWheel(onStep: (dir: 1 | -1) => void, enabled = true) {
-  const stepRef = useRef(onStep);
-  stepRef.current = onStep;
-  const detach = useRef<(() => void) | null>(null);
-  useEffect(() => () => detach.current?.(), []);
-  return useCallback((el: HTMLElement | null) => {
-    detach.current?.();
-    detach.current = null;
-    if (!el || !enabled) return;
-    let last = 0;
-    const onWheel = (e: WheelEvent) => {
-      // กริดซ้อนกัน (เช่น กริดของกลางอยู่ในพื้นที่การ์ดของหน้า) → ตัวในสุดรับไปแล้ว ตัวนอกไม่ซูมซ้ำ
-      if (e.defaultPrevented || !(e.ctrlKey || e.metaKey) || !e.deltaY) return;
-      e.preventDefault();
-      const now = Date.now();
-      if (now - last < 140) return;
-      last = now;
-      stepRef.current(e.deltaY > 0 ? 1 : -1);
-    };
-    el.addEventListener("wheel", onWheel, { passive: false });
-    detach.current = () => el.removeEventListener("wheel", onWheel);
-  }, [enabled]);
-}
+// ตัวจับ Ctrl (⌘) + ลูกกลิ้ง (ของกลาง) — แยกไฟล์เบา ๆ (./ctrl-wheel) ให้ปฏิทินกลาง import ได้โดยไม่ลากกริดการ์ดมาด้วย
+export { useCtrlWheel, type CtrlWheelOpts } from "./ctrl-wheel";
 
 /** กริดที่มือถือคง 2 ใบต่อแถว แต่จอ ≥ sm ใช้ขนาดจาก gallery (หน้าจัดซื้อ 2026-11-20)
  *   <div className={`gap-3 ${GALLERY_GRID_PHONE2}`} style={galleryVars(cols, "0.75rem")}>  · gap ต้องตรงกับ gap ของจอ ≥ sm */
