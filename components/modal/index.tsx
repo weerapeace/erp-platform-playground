@@ -224,6 +224,21 @@ export interface ConfirmDialogProps {
   variant?: "default" | "danger";
   loading?: boolean;
   requireTyped?: string;
+  /** ชั้นของป๊อป — ไม่ส่ง = ขึ้นเหนือป๊อปที่เปิดอยู่ให้เอง (topModalZ) */
+  zIndex?: number;
+}
+
+/** ชั้นสูงสุดของป๊อป/แผ่นล่างที่เปิดอยู่ตอนนี้ (data-erp-modal / data-tm-backdrop ที่มี z-index)
+ *  ใช้ให้ป๊อปถาม/ยืนยันที่เปิดทีหลังอยู่ "เหนือ" ป๊อปที่ตั้งชั้นสูงไว้ (เช่น ตั้งค่าสลักชื่อ zIndex 75) — ไม่งั้นไปเปิดอยู่ข้างหลัง */
+export function topModalZ(exclude?: Element | null): number {
+  if (typeof document === "undefined") return 0;
+  let max = 0;
+  document.querySelectorAll("[data-erp-modal], [data-tm-backdrop]").forEach((el) => {
+    if (exclude && (el === exclude || exclude.contains(el))) return;
+    const z = parseInt(getComputedStyle(el).zIndex, 10);
+    if (Number.isFinite(z) && z > max) max = z;
+  });
+  return max;
 }
 
 export interface DrawerProps {
@@ -868,9 +883,18 @@ export function ConfirmDialog({
   variant = "default",
   loading = false,
   requireTyped,
+  zIndex,
 }: ConfirmDialogProps) {
   const [typedValue, setTypedValue] = useState("");
   const [mounted, setMounted] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  // เปิดจากในป๊อปที่ชั้นสูงกว่าปกติ (z > 50) → ขึ้นเหนือมัน · หน้าปกติ = z-50 เหมือนเดิม (เปิดทีหลังทับเอง)
+  const [autoZ, setAutoZ] = useState<number | undefined>(undefined);
+  useIsoLayoutEffect(() => {
+    if (!open || !mounted || zIndex) return;
+    const top = topModalZ(rootRef.current);
+    setAutoZ(top > 50 ? top + 10 : undefined);
+  }, [open, mounted, zIndex]);
 
   useEffect(() => { setMounted(true); }, []);
   useRefreshOnClose(open);
@@ -896,7 +920,7 @@ export function ConfirmDialog({
   if (!mounted || !open) return null;
 
   return createPortal(
-    <div data-erp-modal className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div ref={rootRef} data-erp-modal className="fixed inset-0 z-50 flex items-center justify-center p-4" style={(zIndex ?? autoZ) ? { zIndex: zIndex ?? autoZ } : undefined}>
       <div data-tm-backdrop="" className="absolute inset-0 bg-black/50" {...backdropDismiss} />
       <div
         data-tm-pop="modal"
