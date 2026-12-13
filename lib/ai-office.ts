@@ -107,6 +107,15 @@ export const OFFICE_WORKERS: OfficeWorker[] = [
     files: ["app/api/cron/photo-relay-purge/route.ts", "lib/photo-relay.ts", "app/api/photo-relay/route.ts"],
   },
   {
+    id: "avatar-season", zone: "control", kind: "auto", icon: "🎄",
+    title: "ผู้คืนรูปโปรไฟล์หลังเทศกาล", titleEn: "Seasonal profile photo reset",
+    does: "หมดเทศกาลแล้ว คืนรูปโปรไฟล์ปกติให้คนที่ได้รูปตัวละครชุดเทศกาลแทนชั่วคราว",
+    trigger: "ทุกชั่วโมง", cron: "/api/cron/avatar-season", everyHours: 2,
+    can: ["คืนรูปโปรไฟล์เดิม (เฉพาะคนที่รูปตอนนี้ยังเป็นรูปเทศกาล)"], cannot: ["แก้ตัวละครที่ทุกคนบันทึกไว้", "เปลี่ยนรูปที่คนเปลี่ยนเองระหว่างเทศกาล"],
+    source: "บันทึกรอบล่าสุด (จำนวนคนที่คืนรูป)", href: "/profile/avatar-parts",
+    files: ["app/api/cron/avatar-season/route.ts", "lib/avatar-seasons.ts", "lib/avatar-parts-server.ts"],
+  },
+  {
     id: "perf-watch", zone: "control", kind: "auto", icon: "⚡",
     title: "ผู้ตรวจความเร็ว", titleEn: "Speed watcher",
     does: "วัดความเร็วหน้าหลักและคำสั่งฐานข้อมูลทุกคืน แล้วเตือนเมื่อช้าลงหรือหนักขึ้นผิดปกติ",

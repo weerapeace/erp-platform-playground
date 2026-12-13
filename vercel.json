@@ -51,6 +51,10 @@
       "schedule": "25 3 * * *"
     },
     {
+      "path": "/api/cron/avatar-season",
+      "schedule": "7 * * * *"
+    },
+    {
       "path": "/api/cron/asset-look-hash",
       "schedule": "45 3 * * *"
     },
