@@ -5,6 +5,7 @@
  *     → { data: { name_th, name_en, introduction, introduction_en, lines:[{th,en}], description, english_description,
  *                 desc_short_reason, photo, sku_colors, questions, questions_en, suggestions, image_count, … } }
  *   POST { parent_id, part:{ target, how, doc, idx?, count? } } = คิดใหม่เฉพาะส่วน (ชื่อ / Intro / บรรทัด Description) ไม่ส่งรูป ≈ ฿0.3
+ *        target "all" = เขียนใหม่ทุกช่องที่สั่ง (fields) จากคำตอบที่ผู้ใช้ตอบ AI — ไม่ส่งรูป ≈ ฿0.5 · idx = บรรทัดที่ให้เขียนใหม่ (ที่เหลือเก็บไว้)
  *   POST { parent_id, sizes_only:true } = อ่านขนาดอย่างเดียว (ของเดิม — เก็บไว้ให้ผู้เรียกเก่า)
  *   GET  ?parent_id= = รูปที่ AI จะดู (แถบรูปในป๊อป)
  *
@@ -26,8 +27,8 @@ import { parentImageKeyGroups, parentImageKeys } from "@/lib/product-image-keys"
 import { POPUP_WRITING_RULES, cleanTemplate, templateInstruction } from "@/lib/ai-draft-setup";
 import { DESC_AI_MEMORY_KEY, isSimilar, memoryFor, normalizeMemory } from "@/lib/desc-ai-memory";
 import {
-  NAME_MAX, PHOTO_READ_RULES, applySkuColorTranslations, cleanStyle, styleInstruction, cleanLine, codeParts, draftLengthRules, joinLines, normalizePhotoRead,
-  pairLines, partInstruction, previousModels, skuColorsToTranslate, type DraftLine, type PartHow, type PartTarget, type SkuColorRow,
+  DESC_MAX_LINES, NAME_MAX, PHOTO_READ_RULES, applySkuColorTranslations, cleanStyle, styleInstruction, cleanLine, codeParts, draftLengthRules, joinLines, normalizePhotoRead,
+  normalizeQuestionTypes, pairLines, partInstruction, previousModels, skuColorsToTranslate, type DraftLine, type PartHow, type PartTarget, type SkuColorRow,
 } from "@/lib/product-detail-draft";
 
 export const dynamic = "force-dynamic";
@@ -230,18 +231,21 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   // ════════ คิดใหม่เฉพาะส่วน (ไม่ส่งรูป) ════════
   if (body.part) {
-    const target = (["name", "intro", "desc"].includes(String(body.part.target)) ? body.part.target : "desc") as PartTarget;
+    const target = (["name", "intro", "desc", "all"].includes(String(body.part.target)) ? body.part.target : "desc") as PartTarget;
     const how = (["redo", "shorter", "longer", "lines", "fill"].includes(String(body.part.how)) ? body.part.how : "redo") as PartHow;
     const doc = body.part.doc ?? {};
     const lines = (Array.isArray(doc.lines) ? doc.lines : []).slice(0, 20).map((l) => ({ th: cleanLine(l?.th), en: cleanLine(l?.en), keep: l?.keep !== false }));
     const idx = (Array.isArray(body.part.idx) ? body.part.idx : []).map(Number).filter((i) => Number.isInteger(i) && i >= 0 && i < lines.length);
-    const count = target === "desc" ? (how === "fill" ? Math.max(1, Math.min(8, Number(body.part.count) || 1)) : Math.max(1, idx.length)) : 1;
+    const count = target === "all"
+      ? (pickFields.includes("desc") ? Math.max(0, Math.min(DESC_MAX_LINES, Number(body.part.count) || idx.length)) : 0)
+      : target === "desc" ? (how === "fill" ? Math.max(1, Math.min(8, Number(body.part.count) || 1)) : Math.max(1, idx.length)) : 1;
+    const marks = target === "desc" || target === "all";
     const docText = [
       "ข้อความปัจจุบันในป๊อป:",
       `ชื่อสินค้า: ${String(doc.name_th ?? "").slice(0, 200)} | ${String(doc.name_en ?? "").slice(0, 200)}`,
       `Introduction: ${String(doc.introduction ?? "").slice(0, 1500)}`,
       "Description:",
-      ...lines.map((l, i) => `${i + 1}. ${l.th}${l.en ? ` | ${l.en}` : ""}${target === "desc" ? (idx.includes(i) ? "   ← ให้เขียนใหม่" : "   (เก็บไว้ ห้ามซ้ำ)") : ""}`),
+      ...lines.map((l, i) => `${i + 1}. ${l.th}${l.en ? ` | ${l.en}` : ""}${marks ? (idx.includes(i) ? "   ← ให้เขียนใหม่" : "   (เก็บไว้ ห้ามซ้ำ)") : ""}`),
     ].join("\n");
     let out: Record<string, unknown>;
     try {
@@ -253,19 +257,23 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       ].join("\n"), [{ type: "text", text: [
         factsText, memoryText, docText,
         hint ? `ผู้ใช้บอก AI เพิ่ม (ทำตามนี้): ${hint}` : "",
-        `คำสั่งรอบนี้: ${partInstruction(target, how, { count })}`,
-      ].filter(Boolean).join("\n\n") }], 1100, model, { request });
+        `คำสั่งรอบนี้: ${partInstruction(target, how, { count, fields: pickFields })}`,
+      ].filter(Boolean).join("\n\n") }], target === "all" ? 2400 : 1100, model, { request });
     } catch (e) {
       return NextResponse.json({ error: e instanceof Error ? e.message : "AI ตอบกลับไม่สำเร็จ" }, { status: 502 });
     }
     const data: Record<string, unknown> = { target, how };
-    if (target === "name") {
+    const wantName = target === "name" || (target === "all" && pickFields.includes("name"));
+    const wantIntro = target === "intro" || (target === "all" && pickFields.includes("intro"));
+    if (wantName) {
       data.name_th = fixName(String(out.name_th ?? ""), p.code);
       data.name_en = fixName(String(out.name_en ?? ""), p.code);
-    } else if (target === "intro") {
+    }
+    if (wantIntro) {
       data.introduction = String(out.introduction ?? "").trim().slice(0, 2000);
       data.introduction_en = String(out.introduction_en ?? "").trim().slice(0, 2000);
-    } else {
+    }
+    if (target === "desc" || (target === "all" && count > 0)) {
       const kept = lines.filter((_, i) => !idx.includes(i)).map((l) => l.th);
       const raw = Array.isArray(out.lines) ? out.lines : [];
       const got: DraftLine[] = raw.map((x) => (x && typeof x === "object" ? { th: cleanLine((x as Record<string, unknown>).th), en: cleanLine((x as Record<string, unknown>).en) } : { th: "", en: "" }))
@@ -308,6 +316,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     ...(photoOn ? [`"photo":{"materials":["วัสดุ"],"materials_en":["material"],"size_length_cm":ตัวเลขหรือ null,"size_height_cm":ตัวเลขหรือ null,"size_thickness_cm":ตัวเลขหรือ null,"weight_g":ตัวเลขหรือ null,"size_from":"written|estimate|none","odd_size":true/false,"has_strap":true/false/null,"has_handle":true/false/null,"strap_drop_cm":ตัวเลขหรือ null,"strap_drop_max_cm":ตัวเลขหรือ null,"handle_drop_cm":ตัวเลขหรือ null,"pieces":"ของในชุด","pattern":"ลาย/สีหลัก","source":"อ่านมาจากรูปไหน"},`] : []),
     ...(colorRows.length ? [`"sku_colors":[{"code":"รหัส SKU","th":"ชื่อสีภาษาไทย","en":"English colour name"}],`] : []),
     `"questions":["คำถามภาษาไทยที่อยากถามผู้ใช้ ถ้าไม่แน่ใจ (สูงสุด 5 ข้อ)"],"questions_en":["คำถามชุดเดียวกันฉบับอังกฤษ"],`,
+    `"question_types":[{"type":"yesno|number|text","unit":"หน่วยภาษาไทย ถ้า type=number เช่น ซม.","unit_en":"unit เช่น cm"}],`,
     `"suggestions":["สิ่งที่ควรเติมข้อมูลในระบบ (สูงสุด 5 ข้อ)"]}`,
     ...(pickFields.length < 3 ? ["",
       `⚠️ รอบนี้ให้เขียนแค่: ${pickFields.map((f) => ({ name: "ชื่อสินค้า (name_th + name_en)", intro: "Introduction (ไทย + อังกฤษ)", desc: "Description (desc_th + desc_en)" }[f] ?? f)).join(" · ")}`,
@@ -323,6 +332,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     ...(colorRows.length ? ["", "สี SKU: แปลชื่อสีให้ฝั่งที่ขาด (ไทย ↔ อังกฤษ) ใช้คำที่ร้านค้าออนไลน์ไทยใช้จริง เช่น Navy → กรมท่า · แดง → Red · คงฝั่งที่มีอยู่ไว้ตามเดิม ใส่ใน sku_colors ทุกรหัสที่ให้มา"] : []),
     "",
     "กติกาเรื่องคำถาม: เขียนข้อความให้ครบทุกช่องก่อนเสมอ ห้ามรอคำตอบ · ส่วนที่ไม่แน่ใจให้เขียนแบบกลาง ๆ · ไม่มีอะไรต้องถาม = []",
+    "- question_types เรียงตรงกับ questions ทีละข้อ: yesno = ตอบได้แค่ ใช่/ไม่ใช่ · number = ตอบเป็นตัวเลขตัวเดียว (ใส่หน่วยใน unit/unit_en) · text = ต้องพิมพ์อธิบาย",
+    "- ถ้าถามแบบใช่/ไม่ใช่ได้ ให้ถามแบบนั้น (ผู้ใช้กดตอบได้เลย) · ถามขนาด/จำนวน ให้ถามทีละค่าเป็น number",
   ].join("\n");
 
   const examplesText = exampleRows.length ? [
@@ -383,6 +394,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     model,
     questions: listOf(out.questions),
     questions_en: listOf(out.questions_en),
+    question_types: normalizeQuestionTypes(out.question_types, listOf(out.questions)),
     suggestions: listOf(out.suggestions),
     rules_used: wf.ruleNames,
   };

@@ -22,7 +22,8 @@ export const DESC_MIN_LINES = 6;
 export const DESC_MAX_LINES = 14;
 
 export type DraftLine = { th: string; en: string };
-export type PartTarget = "name" | "intro" | "desc";
+/** all = เขียนใหม่ทั้งชุด (ชื่อ + Intro + Description) จากคำตอบของผู้ใช้ — ไม่ส่งรูป (2026-12-13 รอบ 2 กล่อง AI ถามกลับ) */
+export type PartTarget = "name" | "intro" | "desc" | "all";
 /** redo = คิดใหม่ · shorter/longer = สั้นลง/ยาวขึ้น · lines = คิดใหม่เฉพาะบรรทัดที่ระบุ · fill = เติมให้ครบ */
 export type PartHow = "redo" | "shorter" | "longer" | "lines" | "fill";
 
@@ -90,8 +91,18 @@ export const PHOTO_READ_RULES = [
 ].join("\n");
 
 /** คำสั่ง "คิดใหม่เฉพาะส่วน" (ไม่ส่งรูป) */
-export function partInstruction(target: PartTarget, how: PartHow, opts: { count?: number; nameMax?: number } = {}): string {
+export function partInstruction(target: PartTarget, how: PartHow, opts: { count?: number; nameMax?: number; fields?: string[] } = {}): string {
   const nameMax = opts.nameMax ?? NAME_MAX;
+  if (target === "all") {
+    // เขียนใหม่จากคำตอบ — เฉพาะช่องที่ผู้ใช้สั่ง (fields ว่าง = ทุกช่อง)
+    const f = opts.fields?.length ? opts.fields : ["name", "intro", "desc"];
+    const n = Math.max(0, Math.min(DESC_MAX_LINES, opts.count ?? 0));
+    const want: string[] = [], keys: string[] = [];
+    if (f.includes("name")) { want.push(`ชื่อสินค้า (ไม่เกิน ${nameMax} ตัวอักษร)`); keys.push('"name_th":"…","name_en":"…"'); }
+    if (f.includes("intro")) { want.push("Introduction 4–6 ประโยค"); keys.push('"introduction":"…","introduction_en":"…"'); }
+    if (f.includes("desc") && n > 0) { want.push(`บรรทัด Description ใหม่ ${n} ข้อ แทนบรรทัดที่ไม่ได้เก็บไว้ (ไม่ซ้ำกับบรรทัดที่เก็บไว้ · ข้อมูลไม่พอ = เขียนน้อยกว่าที่ขอได้ และบอกเหตุผลใน desc_short_reason)`); keys.push('"lines":[{"th":"…","en":"…"}],"desc_short_reason":""'); }
+    return `เขียนใหม่โดยใช้คำตอบของผู้ใช้เป็นข้อมูลหลัก (คำตอบสำคัญกว่าข้อความเดิม · ข้อที่ผู้ใช้ตอบว่าไม่แน่ใจ ห้ามเขียนแบบฟันธง · คำตอบปฏิเสธ = ห้ามเขียนว่ามี): ${want.join(" · ")} · ตอบ JSON: {${keys.join(",")}}`;
+  }
   if (target === "name") {
     if (how === "shorter") return `เขียนชื่อสินค้าใหม่ให้สั้นลงชัดเจน (ไม่เกิน ${Math.min(nameMax, 70)} ตัวอักษร) คงแบรนด์ ประเภทสินค้า และรหัสสินค้าไว้ · ตอบ JSON: {"name_th":"…","name_en":"…"}`;
     return `คิดชื่อสินค้าใหม่ที่ต่างจากชื่อเดิม (ไม่เกิน ${nameMax} ตัวอักษร) · ตอบ JSON: {"name_th":"…","name_en":"…"}`;
@@ -249,4 +260,53 @@ export function draftWarnings(d: { name_th: string; lines: { th: string; dislike
   const n = d.lines.filter((l) => l.th.trim() && !l.disliked).length;
   if (n < DESC_MIN_LINES) out.push(tr(`Description มี ${n} ข้อ (ควรอย่างน้อย ${DESC_MIN_LINES})`, `Description has ${n} lines (aim for ${DESC_MIN_LINES}+)`));
   return out;
+}
+
+// ── ❓ คำถามที่ AI ถามกลับ: ชนิดคำตอบ (เจ้าของเลือก 2026-12-13 รอบ 2) ─────────
+//   ใช่/ไม่ใช่ = ปุ่ม (มี "ไม่แน่ใจ") · ตัวเลข = ช่องตัวเลข + หน่วย · อื่น ๆ = ช่องพิมพ์
+export type QuestionKind = "yesno" | "number" | "text";
+export type QuestionType = { kind: QuestionKind; unit: string; unit_en: string };
+export const ANSWER_YES = "ใช่";
+export const ANSWER_NO = "ไม่ใช่";
+export const ANSWER_UNSURE = "ไม่แน่ใจ";
+
+/** เดาชนิดคำตอบจากถ้อยคำ (ใช้เมื่อ AI ไม่ได้บอกชนิดมา / ร่างเก่า) */
+export function guessQuestionKind(q: string): QuestionKind {
+  const s = String(q ?? "").trim();
+  // (?<!เ) = ไม่นับ "เกี่ยว" (หูเกี่ยว / ตะขอเกี่ยว)
+  if (/((?<!เ)กี่|เท่าไร|เท่าไหร่|how\s+(many|much|long|wide|tall|big|heavy))/i.test(s)) return "number";
+  if (/(ใช่ไหม|ใช่หรือไม่|ใช่มั้ย|หรือเปล่า|หรือไม่|(ไหม|มั้ย)\s*(คะ|ครับ|ค่ะ|คับ)?\s*[?？]?$|^(is|are|does|do|can|will|should|has|have)\b)/i.test(s)) return "yesno";
+  return "text";
+}
+
+const UNIT_GUESS: [RegExp, string, string][] = [
+  [/(ซม|เซน|\bcm\b|centimet)/i, "ซม.", "cm"], [/(มม|มิลลิเมตร|\bmm\b|millimet)/i, "มม.", "mm"], [/(นิ้ว|\binch)/i, "นิ้ว", "in"],
+  [/(กิโล|กก\.|\bkg\b)/i, "กก.", "kg"], [/(กรัม|\bgrams?\b|\bg\b)/i, "กรัม", "g"], [/(ลิตร|\blit(re|er)s?\b)/i, "ลิตร", "L"], [/(ชิ้น|\bpieces?\b|\bpcs\b)/i, "ชิ้น", "pcs"],
+];
+/** เดาหน่วยของคำถามตัวเลข (เช่น "กี่ซม." → ซม. / cm) */
+export function guessUnit(q: string): { unit: string; unit_en: string } {
+  for (const [re, th, en] of UNIT_GUESS) if (re.test(String(q ?? ""))) return { unit: th, unit_en: en };
+  return { unit: "", unit_en: "" };
+}
+
+/** ชนิดคำตอบของคำถามข้อ i — ใช้ที่ AI บอกมา (question_types) ถ้าถูกรูปแบบ ไม่งั้นเดาจากถ้อยคำ */
+export function normalizeQuestionTypes(raw: unknown, questions: string[]): QuestionType[] {
+  const list = Array.isArray(raw) ? raw : [];
+  return questions.map((q, i) => {
+    const r = list[i] && typeof list[i] === "object" ? (list[i] as Record<string, unknown>) : {};
+    const k = String(r.type ?? r.kind ?? "").trim().toLowerCase();
+    const kind: QuestionKind = k === "yesno" || k === "yes_no" || k === "boolean" ? "yesno" : k === "number" || k === "numeric" ? "number" : k === "text" ? "text" : guessQuestionKind(q);
+    if (kind !== "number") return { kind, unit: "", unit_en: "" };
+    const unit = str(r.unit, 12), unitEn = str(r.unit_en, 12);
+    return unit || unitEn ? { kind, unit: unit || unitEn, unit_en: unitEn || unit } : { kind, ...guessUnit(q) };
+  });
+}
+
+/** คำตอบที่ส่งให้ AI — ไม่แน่ใจ = บอกห้ามฟันธง · ตัวเลข = ต่อหน่วยให้ */
+export function answerForAi(a: string, type?: QuestionType | null): string {
+  const v = String(a ?? "").trim();
+  if (!v) return "";
+  if (v === ANSWER_UNSURE) return "ไม่แน่ใจ (ห้ามเขียนเรื่องนี้แบบฟันธง)";
+  if (type?.kind === "number" && type.unit && !v.includes(type.unit)) return `${v} ${type.unit}`;
+  return v;
 }

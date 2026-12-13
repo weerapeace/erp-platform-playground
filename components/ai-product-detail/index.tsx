@@ -36,7 +36,11 @@ import { MaterialQuickPick } from "@/components/material-quick-pick";
 import type { MaterialRow } from "@/lib/product-materials";
 import { ProductInfoStep, initialInfo, type ProductInfo } from "@/components/ai-product-detail/product-info-step";
 import { DraftEditor, newLine, usableLines, type ColorFix, type DraftDoc } from "@/components/ai-product-detail/draft-editor";
-import { FALLBACK_POPUP_DEFAULTS, WRITE_STYLES, cleanPopupDefaults, fillFromPhoto, joinLines, type DraftFieldKey, type PhotoRead, type PopupDefaults, type SkuColorFix, type WriteStyle } from "@/lib/product-detail-draft";
+import {
+  ANSWER_NO, ANSWER_UNSURE, ANSWER_YES, DESC_MIN_LINES, FALLBACK_POPUP_DEFAULTS, WRITE_STYLES, answerForAi, cleanPopupDefaults, fillFromPhoto, joinLines, normalizeQuestionTypes,
+  type DraftFieldKey, type PhotoRead, type PopupDefaults, type QuestionType, type SkuColorFix, type WriteStyle,
+} from "@/lib/product-detail-draft";
+import { Choice } from "@/components/choice";
 import { isSimilar } from "@/lib/desc-ai-memory";
 
 /** ช่องข้อความสูงตามเนื้อหา — ผลจาก AI อ่านได้ทั้งก้อน ไม่ต้องเลื่อนในช่อง (เจ้าของขอ 2026-11-25) */
@@ -61,7 +65,7 @@ const FIELDS: { key: string; label: string; lang: "th" | "en"; long?: boolean }[
 ];
 
 type Result = {
-  image_count?: number; questions?: string[]; questions_en?: string[]; suggestions?: string[]; rules_used?: string[]; examples_used?: string[];
+  image_count?: number; questions?: string[]; questions_en?: string[]; question_types?: QuestionType[]; suggestions?: string[]; rules_used?: string[]; examples_used?: string[];
   name_th?: string; name_en?: string; introduction?: string; introduction_en?: string;
   lines?: { th: string; en: string }[]; photo?: PhotoRead | null; sku_colors?: SkuColorFix[]; desc_short_reason?: string;
 };
@@ -666,6 +670,9 @@ export function AiProductDetailModal({
 
   // คำตอบหัวข้อบังคับ + คำถามที่ AI ถามกลับ (คีย์ = คำถามฉบับไทย)
   const [answers, setAnswers] = useState<Record<string, string>>({});
+  // คำตอบที่ส่งให้ AI ไปแล้ว (raw = ที่กด/พิมพ์ · ai = ข้อความที่ส่ง เช่น "20 ซม.") — ส่งซ้ำทุกรอบ AI จะได้ไม่ถามซ้ำ
+  const [sentQa, setSentQa] = useState<Record<string, { raw: string; ai: string }>>({});
+  const [qBusy, setQBusy] = useState(false);
   // ค่าเริ่มของป๊อป: ของฉัน (เครื่องนี้) → ของทุกคน (แอดมินตั้ง) → ค่าในโค้ด
   const [pickFields, setPickFields] = useState<DraftFieldKey[]>(FALLBACK_POPUP_DEFAULTS.fields);
   const [style, setStyle] = useState<WriteStyle>("standard");
@@ -1136,22 +1143,30 @@ export function AiProductDetailModal({
   const baseBody = (): Record<string, unknown> => ({
     parent_id: parentId, extra: extra.trim() || undefined, fields: pickFields.filter((f) => f !== "colors"), template: tpl ?? undefined,
     facts: facts(), skip_keys: skip, style,
+    answers: sentList().length ? sentList() : undefined,
     override: { brand_id: info.brand_id || null, collection_name: info.collection_id ? (info.collection_name || undefined) : null, model_name: info.model_name.trim() },
   });
 
+  /** คำตอบหัวข้อจุดเด่น (โหมดเลือกหัวข้อเอง) → คู่ถาม-ตอบให้ AI */
+  const topicAnswers = () => (ownHighlights ? topics : []).map((x) => {
+    const a = (answers[x.th] ?? "").trim();
+    const sub = subOf(x.th);
+    const ph = sub && subActive(sub, x.options, a) ? subPhrase(sub, subPick[x.th] ?? [], "th") : "";
+    return { q: topicLabel(x), a: ph ? `${a} — ${ph}` : a };
+  }).filter((x) => x.a)
+    .map((x) => (isNegativeAnswer(x.a) ? { ...x, a: `${x.a} (คำตอบปฏิเสธ — ห้ามเขียนลงรายละเอียด)` } : x));
+
+  /** คำตอบที่ส่ง AI ไปแล้ว (ไม่รวมหัวข้อจุดเด่น — หัวข้อคิดสดทุกรอบ) */
+  const sentList = () => Object.entries(sentQa).filter(([q, v]) => v.ai && !topics.some((x) => x.th === q)).map(([q, v]) => ({ q, a: v.ai }));
+
   const run = async (opts?: { withAnswers?: boolean; hint?: string }) => {
     setLoading(true); setErr(null);
-    const topicQa = (ownHighlights ? topics : []).map((x) => {
-      const a = (answers[x.th] ?? "").trim();
-      const sub = subOf(x.th);
-      const ph = sub && subActive(sub, x.options, a) ? subPhrase(sub, subPick[x.th] ?? [], "th") : "";
-      return { q: topicLabel(x), a: ph ? `${a} — ${ph}` : a };
-    }).filter((x) => x.a)
-      .map((x) => (isNegativeAnswer(x.a) ? { ...x, a: `${x.a} (คำตอบปฏิเสธ — ห้ามเขียนลงรายละเอียด)` } : x));
+    const topicQa = topicAnswers();
     const qa = [
       ...topicQa,
+      ...sentList(),
       ...(opts?.withAnswers
-        ? Object.entries(answers).filter(([q, a]) => a.trim() && !topics.some((x) => x.th === q)).map(([q, a]) => ({ q, a: a.trim() }))
+        ? Object.entries(answers).filter(([q, a]) => a.trim() && !topics.some((x) => x.th === q) && !sentQa[q]).map(([q, a]) => ({ q, a: a.trim() }))
         : []),
     ];
     try {
@@ -1192,6 +1207,53 @@ export function AiProductDetailModal({
       }
     } catch (e) { setErr(e instanceof Error ? e.message : t("เรียก AI ไม่สำเร็จ", "Could not reach AI")); }
     finally { setLoading(false); }
+  };
+
+  /** ชนิดคำตอบของคำถามข้อ i (AI บอกมา · ร่างเก่าที่ไม่มี = เดาจากถ้อยคำ) */
+  const qTypeAt = (q: string, i: number): QuestionType => res?.question_types?.[i] ?? normalizeQuestionTypes([], [q])[0];
+  /** คำถามที่คำตอบยังไม่ได้ส่ง AI (เปลี่ยน/เพิ่ม/ลบหลังส่ง) */
+  const qChanged = (res?.questions ?? []).some((q) => (answers[q] ?? "").trim() !== (sentQa[q]?.raw ?? ""));
+
+  /** ✓ ตอบแล้ว ให้คิดใหม่ — เขียนใหม่จากคำตอบ ไม่ส่งรูปซ้ำ (~฿0.5) · บรรทัดที่กดชอบเก็บไว้ · ฉบับเดิมย้อนได้ */
+  const redraftFromAnswers = async () => {
+    const d = docs[ver];
+    if (!d || qBusy) return;
+    const nextSent = { ...sentQa };
+    (res?.questions ?? []).forEach((q, i) => {
+      const raw = (answers[q] ?? "").trim();
+      if (raw) nextSent[q] = { raw, ai: answerForAi(raw, qTypeAt(q, i)) };
+      else delete nextSent[q];
+    });
+    const sent = Object.entries(nextSent).filter(([q, v]) => v.ai && !topics.some((x) => x.th === q)).map(([q, v]) => ({ q, a: v.ai }));
+    const idx = d.lines.map((l, i) => (l.liked ? -1 : i)).filter((i) => i >= 0);
+    const likedN = d.lines.length - idx.length;
+    const count = Math.max(idx.length, DESC_MIN_LINES - likedN);
+    setQBusy(true); setErr(null);
+    try {
+      const r = await apiFetch("/api/ai/product-detail", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...baseBody(), answers: [...topicAnswers(), ...sent],
+          part: { target: "all", how: "redo", idx, count, doc: { ...d, lines: d.lines.map((l) => ({ th: l.th, en: l.en, keep: !!l.liked })) } },
+        }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || j?.error) throw new Error(j?.error || tr(`เรียก AI ไม่สำเร็จ (${r.status})`, `AI call failed (${r.status})`));
+      const data = (j.data ?? {}) as Result;
+      const liked = d.lines.filter((l) => l.liked && l.th.trim()).map((l) => ({ ...l }));
+      const got = (data.lines ?? []).filter((l) => l.th && !liked.some((x) => isSimilar(x.th, l.th))).map((l) => newLine(l.th, l.en));
+      const next: DraftDoc = {
+        name_th: data.name_th || d.name_th, name_en: data.name_en || d.name_en,
+        introduction: data.introduction || d.introduction, introduction_en: data.introduction_en || d.introduction_en,
+        lines: got.length ? [...liked, ...got] : d.lines.map((l) => ({ ...l })),
+      };
+      const prevVer = ver;
+      setDocs((p) => [...p, next]); setVer(docs.length);
+      if (got.length) setShortReason(String(data.desc_short_reason ?? ""));
+      setSentQa(nextSent);
+      toast.undo(t("เขียนใหม่จากคำตอบแล้ว", "Rewritten from your answers"), () => setVer(prevVer));
+    } catch (e) { setErr(e instanceof Error ? e.message : t("เรียก AI ไม่สำเร็จ", "Could not reach AI")); }
+    finally { setQBusy(false); }
   };
 
   /** ค่าที่จะลงฟอร์ม — เฉพาะที่ติ๊ก/เปลี่ยนจริง */
@@ -1979,22 +2041,63 @@ export function AiProductDetailModal({
                 <div className="p-3 space-y-2">
                   {/* คำถามแสดงตามภาษาหน้าจอ (AI ส่งมาทั้งไทย/อังกฤษ) · คำตอบผูกกับคำถามฉบับไทยเสมอ
                       เพื่อให้สลับภาษาแล้วคำตอบที่พิมพ์ไว้ไม่หาย */}
+                  {/* ชนิดคำตอบ (เจ้าของเลือก 2026-12-13 รอบ 2): ใช่/ไม่ใช่ = ปุ่ม (+ ไม่แน่ใจ · กดซ้ำ = ยกเลิก) · ตัวเลข = ช่องตัวเลข + หน่วย · อื่น ๆ = ช่องพิมพ์ */}
                   {(res?.questions ?? []).map((q, i) => {
                     const label = t("th", "en") === "en" ? ((res?.questions_en ?? [])[i] || q) : q;
+                    const qt = qTypeAt(q, i);
+                    const val = answers[q] ?? "";
+                    const set = (v: string) => setAnswers((p) => ({ ...p, [q]: v }));
+                    const sentNow = !!sentQa[q] && sentQa[q].raw === val.trim();
+                    const sentTag = sentNow && (
+                      <span className="ml-1.5 inline-flex items-center gap-0.5 text-[11px] text-emerald-600 whitespace-nowrap"><Icon name="check" size={11} />{t("ส่งให้ AI แล้ว", "Sent to AI")}</span>
+                    );
+                    if (qt.kind === "yesno") {
+                      const opts = [
+                        { key: "yes", label: ANSWER_YES, label_en: "Yes" },
+                        { key: "no", label: ANSWER_NO, label_en: "No" },
+                        { key: "unsure", label: ANSWER_UNSURE, label_en: "Not sure" },
+                      ] as const;
+                      const cur = opts.find((o) => o.label === val.trim())?.key ?? null;
+                      return (
+                        <div key={q} className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
+                          <p className="flex-1 text-[12.5px] text-slate-600">{label}{sentTag}</p>
+                          <Choice use="one" collapseAt={false} collapseAtMobile={false} options={opts.map((o) => ({ ...o }))} value={cur}
+                            onChange={(k) => { const th = opts.find((o) => o.key === k)?.label ?? ""; set(val.trim() === th ? "" : th); }} />
+                        </div>
+                      );
+                    }
+                    if (qt.kind === "number") {
+                      const unit = t(qt.unit, qt.unit_en || qt.unit);
+                      return (
+                        <div key={q} className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
+                          <label htmlFor={`aiq-${i}`} className="flex-1 text-[12.5px] text-slate-600">{label}{sentTag}</label>
+                          <span className="flex items-center gap-1.5">
+                            <input id={`aiq-${i}`} type="number" inputMode="decimal" min={0} step="any" value={val} onChange={(e) => set(e.target.value)}
+                              placeholder={t("ตัวเลข", "Number")}
+                              className="w-28 h-8 px-2.5 text-[13px] text-right border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-100 focus:border-violet-300" />
+                            {unit && <span className="text-[12.5px] text-slate-500">{unit}</span>}
+                          </span>
+                        </div>
+                      );
+                    }
                     return (
                       <div key={q}>
-                        <label className="block text-[12.5px] text-slate-600 mb-1">{label}</label>
-                        <input value={answers[q] ?? ""} onChange={(e) => setAnswers((p) => ({ ...p, [q]: e.target.value }))}
+                        <label htmlFor={`aiq-${i}`} className="block text-[12.5px] text-slate-600 mb-1">{label}{sentTag}</label>
+                        <input id={`aiq-${i}`} value={val} onChange={(e) => set(e.target.value)}
                           placeholder={t("พิมพ์คำตอบ…", "Type your answer…")}
                           className="w-full h-8 px-2.5 text-[13px] border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-violet-100 focus:border-violet-300" />
                       </div>
                     );
                   })}
-                  <button type="button" onClick={() => void run({ withAnswers: true })}
-                    disabled={loading || Object.values(answers).every((v) => !v.trim())}
-                    className="h-8 px-3 text-[12.5px] font-medium rounded-lg bg-violet-600 text-white hover:bg-violet-700 disabled:opacity-40">
-                    {t("✓ ตอบแล้ว ให้คิดใหม่", "✓ Answered — redraft")}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-1">
+                    <button type="button" onClick={() => void redraftFromAnswers()}
+                      disabled={loading || qBusy || !qChanged}
+                      className="inline-flex items-center gap-1.5 h-8 px-3 text-[12.5px] font-medium rounded-lg bg-violet-600 text-white hover:bg-violet-700 disabled:opacity-40">
+                      {qBusy ? <Spinner size={12} /> : <Icon name="check" size={13} />}
+                      {t("ตอบแล้ว ให้คิดใหม่ ~฿0.5", "Answered — redraft ~฿0.5")}
+                    </button>
+                    <span className="text-[11.5px] text-slate-500">{t("ไม่ส่งรูปซ้ำ · บรรทัดที่กดชอบเก็บไว้ · ย้อนฉบับเดิมได้", "No photos re-sent · liked lines kept · previous version kept")}</span>
+                  </div>
                 </div>
               </div>
             )}

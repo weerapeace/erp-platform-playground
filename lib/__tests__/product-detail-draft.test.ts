@@ -131,3 +131,45 @@ describe("ค่าเริ่มของป๊อป + สไตล์ + เ�
     expect(draftWarnings({ name_th: "ok", warranty: "1 ปี", lines: Array.from({ length: 6 }, (_, i) => ({ th: `l${i}` })) }, (th) => th)).toEqual([]);
   });
 });
+
+import { answerForAi, guessQuestionKind, guessUnit, normalizeQuestionTypes, ANSWER_UNSURE } from "@/lib/product-detail-draft";
+describe("คำถามที่ AI ถามกลับ: ชนิดคำตอบ (2026-12-13 รอบ 2)", () => {
+  it("เดาชนิดจากถ้อยคำ", () => {
+    expect(guessQuestionKind("จี้ที่ให้มาในแต่ละชุดเป็น 1 ชิ้นตามแบบที่เลือกใช่ไหมคะ")).toBe("yesno");
+    expect(guessQuestionKind("ตัวตุ๊กตาในรูปไม่รวมในสินค้าหรือไม่")).toBe("yesno");
+    expect(guessQuestionKind("ขนาดตุ๊กตาที่ใส่ได้เป็นกี่ซม.")).toBe("number");
+    expect(guessQuestionKind("หูหิ้วเป็นแบบตะขอเกี่ยวใช่ไหม")).toBe("yesno"); // "เกี่ยว" ไม่ใช่ "กี่"
+    expect(guessQuestionKind("ด้านในมีช่องอะไรบ้าง")).toBe("text");
+    expect(guessQuestionKind("Is the doll included?")).toBe("yesno");
+    expect(guessQuestionKind("How many pieces are in the set?")).toBe("number");
+  });
+  it("เดาหน่วย", () => {
+    expect(guessUnit("ขนาดตุ๊กตาที่ใส่ได้เป็นกี่ซม.")).toEqual({ unit: "ซม.", unit_en: "cm" });
+    expect(guessUnit("หนักกี่กรัม")).toEqual({ unit: "กรัม", unit_en: "g" });
+    expect(guessUnit("ในชุดมีกี่ชิ้น")).toEqual({ unit: "ชิ้น", unit_en: "pcs" });
+    expect(guessUnit("มีกี่สี")).toEqual({ unit: "", unit_en: "" });
+  });
+  it("ใช้ชนิดที่ AI บอก · ไม่บอก/ผิดรูปแบบ = เดา", () => {
+    const qs = ["มีกระเป๋าซ่อนด้านในใช่ไหม", "สายยาวกี่ซม.", "ด้านในมีอะไรบ้าง"];
+    const out = normalizeQuestionTypes([{ type: "yesno" }, { type: "number", unit: "นิ้ว", unit_en: "in" }, { type: "weird" }], qs);
+    expect(out.map((x) => x.kind)).toEqual(["yesno", "number", "text"]);
+    expect(out[1]).toEqual({ kind: "number", unit: "นิ้ว", unit_en: "in" });
+    expect(normalizeQuestionTypes(undefined, qs)[1]).toEqual({ kind: "number", unit: "ซม.", unit_en: "cm" });
+  });
+  it("คำตอบที่ส่ง AI", () => {
+    expect(answerForAi("20", { kind: "number", unit: "ซม.", unit_en: "cm" })).toBe("20 ซม.");
+    expect(answerForAi("20 ซม.", { kind: "number", unit: "ซม.", unit_en: "cm" })).toBe("20 ซม.");
+    expect(answerForAi(ANSWER_UNSURE)).toContain("ห้ามเขียนเรื่องนี้แบบฟันธง");
+    expect(answerForAi("  ")).toBe("");
+  });
+  it("เขียนใหม่จากคำตอบ = เฉพาะช่องที่สั่ง", () => {
+    const onlyDesc = partInstruction("all", "redo", { count: 4, fields: ["desc"] });
+    expect(onlyDesc).toContain('"lines"');
+    expect(onlyDesc).not.toContain('"name_th"');
+    expect(onlyDesc).not.toContain('"introduction"');
+    const all = partInstruction("all", "redo", { count: 0 });
+    expect(all).toContain('"name_th"');
+    expect(all).toContain('"introduction"');
+    expect(all).not.toContain('"lines"');
+  });
+});
