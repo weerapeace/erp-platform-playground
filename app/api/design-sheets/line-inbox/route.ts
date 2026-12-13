@@ -2,7 +2,7 @@
  * /api/design-sheets/line-inbox — กล่อง "งานจากไลน์" ของ Design Dashboard
  *
  * GET  ?tab=pending|rejected|converted → { items, counts }   (ร่างที่บอทรับจากกลุ่มไลน์ส่งงานออกแบบ)
- * GET  ?count=1                        → { pending }          (ป้ายตัวเลขบนปุ่ม — เบา)
+ * GET  ?count=1                        → { pending, latest }  (ป้ายตัวเลขบนปุ่ม + ป๊อปเตือน — เบา)
  * GET  ?setup=1                        → (แอดมิน) กลุ่มไลน์ที่บอทอยู่ ให้กด "ใช้กลุ่มนี้" (ตั้งผ่าน /api/admin/line-console)
  * POST (multipart: text + images[])    → วางเอง (สำรองตอนไลน์มีปัญหา / ทดสอบ) → AI อ่าน → คืนร่างใหม่
  * POST JSON { step:"file_start", name, mime, size }  → { upload_url, folder_url }  ไฟล์งานลากวางในเว็บ (กล่องของกลาง DriveUploadBox)
@@ -28,7 +28,7 @@ import { guardApi } from "@/lib/api-auth";
 import { requestActor } from "@/lib/request-actor";
 import { loadLineGroupSetup } from "@/lib/line-intake";
 import {
-  DESIGN_INTAKE_SLOT, attachInboxToSheet, countPending, createManualDraft, listInbox, mergeInboxInto, readDraftWithAi,
+  DESIGN_INTAKE_SLOT, INBOX_TABLE, attachInboxToSheet, countPending, createManualDraft, listInbox, mergeInboxInto, readDraftWithAi,
   rejectInbox, restoreInbox, sheetDates, undoAttachInbox,
 } from "@/lib/design-line-inbox";
 import { cleanAttachOptions, cleanFileLinks, type AttachUndoToken, type LineInboxTab } from "@/lib/design-line-inbox-shared";
@@ -64,12 +64,15 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     return d ? NextResponse.json({ ...d, error: null }) : NextResponse.json({ error: "ไม่พบใบงานนี้" }, { status: 404 });
   }
   if (sp.has("count")) {
-    const [pending, cfg] = await Promise.all([
+    const [pending, cfg, newest] = await Promise.all([
       countPending(admin),
       admin.from("china_app_settings").select("sval").eq("skey", "line_config").maybeSingle(),
+      // งานใหม่สุดที่ยังรอ — ป๊อปเตือนบนแดชบอร์ดดูว่า "มีงานใหม่หลังกดไม่ต้องเตือนวันนี้" ไหม
+      admin.from(INBOX_TABLE).select("last_message_at").eq("status", "pending").order("last_message_at", { ascending: false }).limit(1).maybeSingle(),
     ]);
     const groups = ((cfg.data as { sval?: { groups?: Record<string, string> } } | null)?.sval?.groups) ?? {};
-    return NextResponse.json({ pending, group_ready: !!str(groups[DESIGN_INTAKE_SLOT]), error: null });
+    const latest = (newest.data as { last_message_at?: string } | null)?.last_message_at ?? null;
+    return NextResponse.json({ pending, latest, group_ready: !!str(groups[DESIGN_INTAKE_SLOT]), error: null });
   }
   const tab = (TABS as string[]).includes(str(sp.get("tab"))) ? (str(sp.get("tab")) as LineInboxTab) : "pending";
   try {

@@ -11,17 +11,42 @@ import { Icon } from "@/components/icon";
 
 export const LINE_INBOX_API = "/api/design-sheets/line-inbox";
 
-/** จำนวนร่างที่รอเปิดใบงาน + ตั้งกลุ่มไลน์แล้วหรือยัง (โหลดเบา ๆ สำหรับป้ายบนปุ่ม) */
-export function useLineInboxCount(reloadKey: number): { pending: number; groupReady: boolean } {
-  const [state, setState] = useState({ pending: 0, groupReady: true });
+/** จำนวนร่างที่รอเปิดใบงาน + ตั้งกลุ่มไลน์แล้วหรือยัง + เวลางานใหม่สุด (โหลดเบา ๆ สำหรับป้ายบนปุ่ม + ป๊อปเตือน) */
+export function useLineInboxCount(reloadKey: number): { pending: number; groupReady: boolean; latest: string | null; loaded: boolean } {
+  const [state, setState] = useState<{ pending: number; groupReady: boolean; latest: string | null; loaded: boolean }>({ pending: 0, groupReady: true, latest: null, loaded: false });
   useEffect(() => {
     let alive = true;
     apiFetch(`${LINE_INBOX_API}?count=1`).then((r) => r.json()).then((j) => {
-      if (alive && !j?.error) setState({ pending: Number(j.pending) || 0, groupReady: !!j.group_ready });
+      if (alive && !j?.error) setState({ pending: Number(j.pending) || 0, groupReady: !!j.group_ready, latest: j.latest ? String(j.latest) : null, loaded: true });
     }).catch(() => { /* ป้ายไม่ขึ้นก็ใช้บอร์ดได้ */ });
     return () => { alive = false; };
   }, [reloadKey]);
   return state;
+}
+
+// ── ป๊อปเตือน "มีงานจากไลน์รอเปิดใบงาน" (เจ้าของเลือก 2026-12-13) ──
+// เด้งทุกครั้งที่เปิดหน้า · กด "ไม่ต้องเตือนวันนี้" = เงียบถึงพรุ่งนี้ เว้นแต่มีงานใหม่เข้ามาหลังกด (จำในเครื่อง)
+const REMIND_KEY = "design-line-inbox-remind-snooze";
+type RemindSnooze = { day: string; latest: string | null };
+const todayKey = () => { const d = new Date(); return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; };
+function readSnooze(): RemindSnooze | null {
+  try { const v = JSON.parse(localStorage.getItem(REMIND_KEY) || "null"); return v && typeof v.day === "string" ? v : null; } catch { return null; }
+}
+/** กดไม่ต้องเตือนวันนี้ไว้ และยังไม่มีงานใหม่กว่าตอนกด = ไม่เด้ง */
+export function lineReminderSnoozed(latest: string | null): boolean {
+  if (typeof window === "undefined") return false;
+  const s = readSnooze();
+  if (!s || s.day !== todayKey()) return false;
+  return !latest || (!!s.latest && latest <= s.latest);
+}
+/** ปิดเตือนวันนี้ → คืนค่าเดิม (ใช้ปุ่มย้อนกลับในแจ้งผล) */
+export function snoozeLineReminder(latest: string | null): RemindSnooze | null {
+  const prev = readSnooze();
+  try { localStorage.setItem(REMIND_KEY, JSON.stringify({ day: todayKey(), latest })); } catch { /* โหมดส่วนตัว — เตือนต่อไป */ }
+  return prev;
+}
+export function restoreLineReminder(prev: RemindSnooze | null) {
+  try { if (prev) localStorage.setItem(REMIND_KEY, JSON.stringify(prev)); else localStorage.removeItem(REMIND_KEY); } catch { /* ignore */ }
 }
 
 /** ปุ่ม "จากไลน์ (n)" — วางข้างปุ่มเพิ่มงาน */

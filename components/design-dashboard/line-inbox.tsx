@@ -16,7 +16,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent,
 import { apiFetch } from "@/lib/api";
 import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
-import { Drawer, ERPModal } from "@/components/modal";
+import { ConfirmDialog, Drawer, ERPModal } from "@/components/modal";
 import { Icon } from "@/components/icon";
 import { HoverImage } from "@/components/hover-image";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
@@ -48,7 +48,7 @@ const when = (iso: string | null) =>
 const shortDate = (d: string | null) =>
   d ? new Date(`${d}T00:00:00Z`).toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "2-digit", timeZone: "UTC" }) : null;
 
-export function LineInboxDrawer({ open, onClose, canEdit, sheets, onConvert, onOpenSheet, onChanged }: {
+export function LineInboxDrawer({ open, onClose, canEdit, sheets, onConvert, onOpenSheet, onChanged, mergeItemId }: {
   open: boolean; onClose: () => void; canEdit: boolean;
   /** ไม่ใช้แล้ว (ตั้งค่ากลุ่มไลน์ย้ายไปเมนูตั้งค่า) — คงไว้ไม่ให้หน้าแม่พัง */
   isAdmin?: boolean;
@@ -59,6 +59,8 @@ export function LineInboxDrawer({ open, onClose, canEdit, sheets, onConvert, onO
   onOpenSheet: (sheetId: string) => void;
   /** จำนวนในกล่องเปลี่ยน (ตีตก/กู้คืน/วางเอง) — ให้หน้าแม่โหลดป้ายใหม่ */
   onChanged: () => void;
+  /** เปิดมาจากป๊อปเตือน "รวมกับงานที่มีอยู่แล้ว" → เปิดป๊อปรวมงานของร่างนี้ทันทีที่โหลดเสร็จ */
+  mergeItemId?: string | null;
 }) {
   const t = useT();
   const toast = useToast();
@@ -70,6 +72,9 @@ export function LineInboxDrawer({ open, onClose, canEdit, sheets, onConvert, onO
   const [busyId, setBusyId] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [mergeFrom, setMergeFrom] = useState<LineInboxItem | null>(null);
+  /** "ไม่ใช่งาน" ต้องยืนยันก่อน (กันเผลอกด · เจ้าของสั่ง 2026-12-13) */
+  const [confirmReject, setConfirmReject] = useState<LineInboxItem | null>(null);
+  const mergeOpened = useRef<string | null>(null);
   const [attachTo, setAttachTo] = useState<LineInboxItem | null>(null);
   /** ไฟล์ที่กำลังส่งเข้าใบงาน / ตั๋วงานช่าง */
   const [sendSheet, setSendSheet] = useState<{ it: LineInboxItem; f: LineInboxFile } | null>(null);
@@ -85,7 +90,7 @@ export function LineInboxDrawer({ open, onClose, canEdit, sheets, onConvert, onO
       m.push({ key: "merge", icon: "link", label: t("รวมกับงาน…", "Merge…"), shortcut: "M", onSelect: () => setMergeFrom(it) });
       m.push({ key: "attach-file", icon: "upload", label: t("แนบไฟล์งาน…", "Attach work files…"), shortcut: "F", onSelect: () => setAttachTo(it) });
       if (it.ai_error) m.push({ key: "reread", icon: "sparkles", label: t("AI อ่านใหม่", "Re-read"), shortcut: "R", onSelect: () => void act(it, "reread") });
-      m.push({ key: "reject", icon: "ban", label: t("ไม่ใช่งาน", "Not a job"), shortcut: "X", danger: true, onSelect: () => void act(it, "reject") });
+      m.push({ key: "reject", icon: "ban", label: t("ไม่ใช่งาน", "Not a job"), shortcut: "X", danger: true, onSelect: () => setConfirmReject(it) });
     }
     if (it.status === "rejected") m.push({ key: "restore", icon: "arrow-back-up", label: t("กู้คืน", "Restore"), shortcut: "U", onSelect: () => void act(it, "restore") });
     return m;
@@ -161,13 +166,21 @@ export function LineInboxDrawer({ open, onClose, canEdit, sheets, onConvert, onO
     finally { setLoading(false); }
   }, [tab, t]);
   useEffect(() => { if (open) void load(); }, [open, load]);
+  useEffect(() => {
+    if (!open || !mergeItemId || mergeOpened.current === mergeItemId) return;
+    const it = items.find((x) => x.id === mergeItemId && x.status === "pending");
+    if (it) { mergeOpened.current = mergeItemId; setMergeFrom(it); }
+  }, [open, mergeItemId, items]);
 
   const act = async (item: LineInboxItem, action: "reject" | "restore" | "reread") => {
     setBusyId(item.id);
     try {
       const r = await apiFetch(API, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: item.id, action }) });
       const j = await r.json(); if (!r.ok || j.error) throw new Error(j.error || t("ทำรายการไม่สำเร็จ", "Action failed"));
-      if (action === "reject") toast.success(t("ย้ายไป \"ไม่ใช่งาน\" แล้ว — กู้คืนได้", "Moved to \"Not a job\" — can be restored"));
+      if (action === "reject") {
+        setConfirmReject(null);
+        toast.action(t("ย้ายไป \"ไม่ใช่งาน\" แล้ว — กู้คืนได้", "Moved to \"Not a job\" — can be restored"), t("ย้อนกลับ", "Undo"), () => { void act(item, "restore"); }, { ms: 10000 });
+      }
       if (action === "restore") toast.success(t("กู้คืนเข้ากล่องแล้ว", "Restored to the inbox"));
       if (action === "reread") j.ai_error ? toast.error(String(j.ai_error)) : toast.success(t("AI อ่านใหม่แล้ว", "AI re-read done"));
       await load(); onChanged();
@@ -254,7 +267,7 @@ export function LineInboxDrawer({ open, onClose, canEdit, sheets, onConvert, onO
                 {items.map((it) => (
                   <InboxRow key={it.id} it={it} canEdit={canEdit} busy={busyId === it.id}
                     expanded={!!expanded[it.id]} onToggle={() => setExpanded((m) => ({ ...m, [it.id]: !m[it.id] }))}
-                    onConvert={() => onConvert(it)} onAct={(a) => void act(it, a)} onMerge={() => setMergeFrom(it)} onOpenSheet={onOpenSheet}
+                    onConvert={() => onConvert(it)} onAct={(a) => (a === "reject" ? setConfirmReject(it) : void act(it, a))} onMerge={() => setMergeFrom(it)} onOpenSheet={onOpenSheet}
                     onFileMenu={(e, f) => openFileMenu(e, it, f)}
                     menuProps={ctx.bind(() => rowMenu(it), { title: it.name ?? undefined })} />
                 ))}
@@ -272,6 +285,11 @@ export function LineInboxDrawer({ open, onClose, canEdit, sheets, onConvert, onO
         <MergeDialog from={mergeFrom} drafts={items.filter((x) => x.status === "pending" && x.id !== mergeFrom.id)} sheets={sheets}
           busy={busyId === mergeFrom.id} onClose={() => setMergeFrom(null)} onMerge={merge} />
       )}
+      <ConfirmDialog open={!!confirmReject} onClose={() => setConfirmReject(null)} variant="danger" loading={!!confirmReject && busyId === confirmReject.id}
+        onConfirm={() => { if (confirmReject) void act(confirmReject, "reject"); }}
+        title={t("ไม่ใช่งาน / ไม่ต้องเพิ่ม?", "Not a job / skip it?")}
+        message={t(`"${confirmReject?.name || confirmReject?.text?.slice(0, 40) || "งานนี้"}" จะไม่ต้องเปิดใบงาน — ย้ายไปแท็บ "ไม่ใช่งาน" (กู้คืนได้ภายหลัง)`, `"${confirmReject?.name || confirmReject?.text?.slice(0, 40) || "This job"}" won't need a sheet — it moves to "Not a job" (can be restored later)`)}
+        confirmText={t("ยืนยัน ไม่ใช่งาน", "Yes, not a job")} />
       {attachTo && (
         <ERPModal open onClose={() => setAttachTo(null)} size="md" storageKey="design-line-inbox-attach"
           title={t("แนบไฟล์งาน", "Attach work files")}

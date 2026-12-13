@@ -46,7 +46,7 @@ import { PhoneTodayView } from "./phone-today";
 import { BottomSheet } from "@/components/modal";
 import { DesignStatusSheet } from "@/components/design-sheet-mobile/status-sheet";
 import { PickActionBar } from "./pick-action-bar";
-import { LineInboxButton, useLineInboxCount } from "./line-inbox-button";
+import { LineInboxButton, lineReminderSnoozed, useLineInboxCount } from "./line-inbox-button";
 import type { LineInboxItem, MergeSheetOption } from "@/lib/design-line-inbox-shared";
 import type { DesignSheetPrefill } from "@/components/design-sheet-detail";
 import { usePageOwnsBottomBar } from "@/lib/app-shell-bar";
@@ -65,6 +65,8 @@ const WorkflowStatusManager = dynamic(
 const DesignSheetMergeModal = dynamic(() => import("@/components/design-sheet-merge").then((m) => m.DesignSheetMergeModal), { ssr: false });
 // ลิ้นชักงานจากไลน์ + ตั้งค่ากลุ่มไลน์ (หนัก — คอนโซลไลน์/อัปไดรฟ์) โหลดตอนกดเปิด · ปุ่ม/ตัวนับอยู่ ./line-inbox-button
 const LineInboxDrawer = dynamic(() => import("./line-inbox").then((m) => m.LineInboxDrawer), { ssr: false });
+// 🔔 ป๊อปเตือนงานจากไลน์ — โหลดเมื่อจะเด้งจริงเท่านั้น
+const LineInboxReminder = dynamic(() => import("./line-inbox-reminder").then((m) => m.LineInboxReminder), { ssr: false });
 const LineInboxGroupSettings = dynamic(() => import("./line-inbox").then((m) => m.LineInboxGroupSettings), { ssr: false });
 const DesignSheetDetail = dynamic(() => import("@/components/design-sheet-detail").then((m) => m.DesignSheetsDetail), { ssr: false });
 // 💡 หน้าไอเดีย (Drafted) — โหลดเมื่อเปิดมุมมองนี้เท่านั้น (./ideas-view · เจ้าของขอ 2026-11-12)
@@ -154,6 +156,10 @@ export function DesignDashboard() {
   const [lineSetupOpen, setLineSetupOpen] = useState(false);   // ⚙️ ตั้งค่า › กลุ่มไลน์ส่งงาน (แอดมิน)
   const [createPrefill, setCreatePrefill] = useState<DesignSheetPrefill | null>(null);
   const inboxCount = useLineInboxCount(inboxKey);
+  // 🔔 ป๊อปเตือน "มีงานจากไลน์รอเปิดใบงาน" (เจ้าของเลือก 2026-12-13): เด้งครั้งเดียวต่อการเปิดหน้า · ทั้งโหมดเต็ม/ง่าย
+  //   เฉพาะคนเปิดใบงานได้ (products.edit) · กด "ไม่ต้องเตือนวันนี้" แล้วเงียบ เว้นแต่มีงานใหม่ · เปิดกล่อง/ฟอร์มอยู่แล้ว = ไม่เด้ง
+  const [lineRemind, setLineRemind] = useState<"wait" | "open" | "done">("wait");
+  const [inboxMergeId, setInboxMergeId] = useState<string | null>(null);   // "รวมกับงานที่มีอยู่แล้ว" จากป๊อปเตือน
   const convertFromInbox = (it: LineInboxItem) => {
     const from = [it.sender_name, it.last_message_at ? new Date(it.last_message_at).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : ""].filter(Boolean).join(" · ");
     setCreatePrefill({
@@ -165,6 +171,12 @@ export function DesignDashboard() {
     setInboxOpen(false);
     setCreateOpen(true);
   };
+  useEffect(() => {
+    if (lineRemind !== "wait") return;
+    if (inboxOpen || createOpen) { setLineRemind("done"); return; }   // มาจากลิงก์กล่อง/เปิดใบงาน หรือเปิดกล่องเองแล้ว
+    if (!inboxCount.loaded || !canEdit || inboxCount.pending <= 0) return;
+    setLineRemind(lineReminderSnoozed(inboxCount.latest) ? "done" : "open");
+  }, [lineRemind, inboxOpen, createOpen, inboxCount.loaded, inboxCount.pending, inboxCount.latest, canEdit]);
   // ใบงานบนบอร์ด (แก้ล่าสุดก่อน) ให้กล่องเลือกตอน "รวมกับงาน…" แนบรูปเข้าใบที่มีแล้ว — ไม่ต้องโหลดซ้ำ
   const mergeSheets = useMemo<MergeSheetOption[]>(() => sheets.map((s) => ({
     id: s.id, code: s.code, name: s.name, brand_name: s.brand_name, cover_url: s.cover_url, updated_at: s.updated_at,
@@ -1387,7 +1399,8 @@ export function DesignDashboard() {
       {basic ? (
         <BasicDashboard sheets={sheets} statusMeta={statusMeta} loading={loading} error={error} isPhone={isPhone}
           onOpen={(id) => openDetail(id)} onAdd={() => { setCreatePrefill(null); setCreateOpen(true); }}
-          basic={basic} onModeChange={setBasic} onRefresh={refreshDashboard} brandLogos={brandLogos} />
+          basic={basic} onModeChange={setBasic} onRefresh={refreshDashboard} brandLogos={brandLogos}
+          lineInboxCount={inboxCount.pending} onOpenLineInbox={() => setInboxOpen(true)} />
       ) : (
         <DevicePreviewFrame layout={layout} viewport={viewport} onExitPreview={() => setDeviceMode("auto")}>{body}</DevicePreviewFrame>
       )}
@@ -1489,14 +1502,23 @@ export function DesignDashboard() {
       {/* 📥 กล่องงานจากไลน์ (ร่างจากกลุ่มส่งงานออกแบบ) */}
       {inboxOpen && (
         <LineInboxDrawer open={inboxOpen} onClose={() => {
-          setInboxOpen(false);
+          setInboxOpen(false); setInboxMergeId(null);
           if (typeof window !== "undefined" && new URLSearchParams(window.location.search).has("inbox")) {
             const url = new URL(window.location.href); url.searchParams.delete("inbox"); window.history.replaceState(null, "", url.toString());
           }
         }}
-          canEdit={canEdit} isAdmin={isAdmin} sheets={mergeSheets}
+          canEdit={canEdit} isAdmin={isAdmin} sheets={mergeSheets} mergeItemId={inboxMergeId}
           onConvert={convertFromInbox}
           onOpenSheet={(id) => { setInboxOpen(false); openDetail(id); }}
+          onChanged={() => setInboxKey((k) => k + 1)} />
+      )}
+
+      {/* 🔔 ป๊อปเตือนงานจากไลน์ที่ยังไม่ได้เปิดใบงาน */}
+      {lineRemind === "open" && (
+        <LineInboxReminder open latest={inboxCount.latest} onClose={() => setLineRemind("done")}
+          onOpenInbox={() => { setLineRemind("done"); setInboxOpen(true); }}
+          onConvert={(it) => { setLineRemind("done"); convertFromInbox(it); }}
+          onMerge={(it) => { setLineRemind("done"); setInboxMergeId(it.id); setInboxOpen(true); }}
           onChanged={() => setInboxKey((k) => k + 1)} />
       )}
 

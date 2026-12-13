@@ -4,7 +4,7 @@
  *   รายการการ์ดงาน (รูป · ชื่อ · แบรนด์ · สถานะ · วันส่ง) + ค้นหา + แถวโลโก้แบรนด์ (กดกรอง · 2026-12-13 แทนดรอปดาวน์) + ตัวกรอง 4 ปุ่ม + ปุ่ม "+ งานใหม่" ใหญ่
  *   ซ่อน: แคนวาส/ไอเดีย/ปฏิทิน · ตั้งค่าแบรนด์/คอลัมน์/สถานะ/การ์ด · ตัวกรองเยอะ · โหมดเลือกหลายใบ · ธีม
  *   กดการ์ด = เปิดใบงาน (ป๊อปเดิม · ในโหมดง่ายเป็นขั้น ๆ) · ข้อมูลชุดเดียวกับโหมดเต็ม
- *   ของกลาง: Icon · useT · dashboard-helpers (CardDue · sheetCoverUrl · daysUntil · isUrgent)
+ *   ปุ่ม "จากไลน์ (n)" = กล่องงานจากไลน์ (ป๊อปเตือนอยู่หน้าแม่) · ของกลาง: Icon · useT · dashboard-helpers (CardDue · sheetCoverUrl · daysUntil · isUrgent)
  */
 import { useMemo, useState } from "react";
 import { Icon } from "@/components/icon";
@@ -14,6 +14,7 @@ import type { StatusMeta } from "@/lib/design-sheets-meta";
 import { CardDue, LoadingCard, brandKeyOf, brandNameOf, daysUntil, isUrgent, safeColor, sheetCoverUrl } from "./dashboard-helpers";
 import { useDesignBasicMode } from "@/lib/design-basic-mode";
 import { BasicModeAdminButton } from "./basic-mode-settings";
+import { LineInboxButton } from "./line-inbox-button";
 
 /** ปุ่มสลับ "โหมดง่าย / โหมดเต็ม" — ใช้ทั้งหัวแดชบอร์ด (ทั้ง 2 โหมด) และหัวใบงาน
  *  ถูกบังคับโหมดง่าย (สิทธิ์ design.basic_only) → โชว์ป้าย "โหมดง่าย" ล็อกไว้แทนปุ่มสลับ */
@@ -39,10 +40,12 @@ export function BasicModeToggle({ basic, onChange, compact = false }: { basic: b
 
 type Filter = "active" | "soon" | "overdue" | "closed";
 
-export function BasicDashboard({ sheets, statusMeta, loading, error, isPhone, onOpen, onAdd, basic, onModeChange, onRefresh, brandLogos = {} }: {
+export function BasicDashboard({ sheets, statusMeta, loading, error, isPhone, onOpen, onAdd, basic, onModeChange, onRefresh, brandLogos = {}, lineInboxCount, onOpenLineInbox }: {
   sheets: DesignSheetListItem[]; statusMeta: StatusMeta; loading: boolean; error: string | null; isPhone: boolean;
   brandLogos?: Record<string, string>;   // brand id → R2 key โลโก้ (จาก /api/brands — ชุดเดียวกับโหมดเต็ม)
   onOpen: (id: string) => void; onAdd: () => void; basic: boolean; onModeChange: (v: boolean) => void; onRefresh: () => void;
+  /** ปุ่ม "จากไลน์ (n)" (คนที่เปิดใบงานได้) — ไม่ส่ง = ไม่โชว์ (เจ้าของเลือก 2026-12-13) */
+  lineInboxCount?: number; onOpenLineInbox?: () => void;
 }) {
   const t = useT();
   const [q, setQ] = useState("");
@@ -104,6 +107,7 @@ export function BasicDashboard({ sheets, statusMeta, loading, error, isPhone, on
         <div className="flex shrink-0 items-center gap-2">
           <BasicModeAdminButton compact={isPhone} />
           <BasicModeToggle basic={basic} onChange={onModeChange} compact={isPhone} />
+          {onOpenLineInbox && <LineInboxButton count={lineInboxCount ?? 0} onClick={onOpenLineInbox} className={isPhone ? "px-2" : "h-10"} />}
           {!isPhone && (
             <button type="button" onClick={onAdd} className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-slate-900 px-4 text-sm font-semibold text-white shadow-sm hover:bg-slate-800">
               <Icon name="plus" /> {t("งานใหม่", "New job")}
