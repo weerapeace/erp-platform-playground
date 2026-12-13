@@ -99,7 +99,7 @@ export const PAID_SERVICES: PaidService[] = [
     places: [
       { key: "ticket", th: "ตั๋วงาน Pattern", files: ["app/design/pattern-tickets/create-modal.tsx", "app/design/pattern-tickets/ticket-drawer.tsx", "app/design/pattern-tickets/type-settings.tsx"] },
       { key: "website", th: "เว็บร้าน (ตัวจัดหน้าเว็บ · ศูนย์แปล · ข้อมูลเว็บ)", files: ["components/bilingual-field.tsx", "components/translation-table.tsx", "components/website-builder.tsx", "components/website-info-panel.tsx", "components/website-translation-center.tsx"] },
-      { key: "product", th: "สินค้า (รายละเอียด · วัสดุ · ส่วนแทรก)", files: ["components/ai-product-detail/index.tsx", "components/detail-insert.tsx", "components/product-materials/material-view.tsx"] },
+      { key: "product", th: "สินค้า (รายละเอียด · วัสดุ · ส่วนแทรก)", files: ["components/ai-product-detail/draft-editor.tsx", "components/detail-insert.tsx", "components/product-materials/material-view.tsx"] },
       { key: "fields", th: "ชื่อฟิลด์ / ตั้งค่าโมดูล / แท็ก", files: ["components/master-crud/index.tsx", "components/master-crud/studio-panel.tsx", "components/relation-multi/index.tsx", "components/tag-organizer/index.tsx"] },
       { key: "content", th: "คอนเทนต์ (โน้ตบรีฟ · กระดานวาด)", files: ["app/tasks/content/content-brief.tsx", "components/canvas-sketch/index.tsx"] },
       { key: "purchasing", th: "จัดซื้อ (ใบสั่งซื้อ)", files: ["app/purchasing/orders/page.tsx"] },

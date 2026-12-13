@@ -10,7 +10,7 @@
 // ============================================================
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useT } from "@/components/i18n";
+import { useLang, useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
 import { ERPModal } from "@/components/modal";
 import { useAuth, usePermission } from "@/components/auth";
@@ -26,7 +26,7 @@ import {
   subActive, subDefaults, subPhrase,
   type FitCatalogRow, type MaterialRule, type ParcelBox, type TopicSub,
 } from "@/lib/ai-draft-setup";
-import { CreateTagModal, EditTagModal, ImageStrip, MaterialRuleEditor, RefSelect, RuleQuickEditor, TemplatePicker, TopicSubInline, WarrantySelect, useDraftSetup, type ImageGroupKey, type MatchedRule } from "@/components/ai-product-detail/wizard-parts";
+import { CreateTagModal, EditTagModal, ImageStrip, MaterialRuleEditor, RuleQuickEditor, TemplatePicker, TopicSubInline, useDraftSetup, type ImageGroupKey, type MatchedRule } from "@/components/ai-product-detail/wizard-parts";
 import { apiFetch } from "@/lib/api";
 import { AI_MODEL_CHOICES, productDetailCostThb, type ReasoningEffort } from "@/lib/ai-caption-models";
 import { ancestorTagsOf, type TagGroupLike } from "@/lib/tag-hierarchy";
@@ -34,6 +34,10 @@ import { Spinner } from "@/components/spinner";
 import { useTickCatalog } from "@/components/tick-list-field";
 import { MaterialQuickPick } from "@/components/material-quick-pick";
 import type { MaterialRow } from "@/lib/product-materials";
+import { ProductInfoStep, initialInfo, type ProductInfo } from "@/components/ai-product-detail/product-info-step";
+import { DraftEditor, newLine, usableLines, type ColorFix, type DraftDoc } from "@/components/ai-product-detail/draft-editor";
+import { FALLBACK_POPUP_DEFAULTS, WRITE_STYLES, cleanPopupDefaults, fillFromPhoto, joinLines, type DraftFieldKey, type PhotoRead, type PopupDefaults, type SkuColorFix, type WriteStyle } from "@/lib/product-detail-draft";
+import { isSimilar } from "@/lib/desc-ai-memory";
 
 /** ช่องข้อความสูงตามเนื้อหา — ผลจาก AI อ่านได้ทั้งก้อน ไม่ต้องเลื่อนในช่อง (เจ้าของขอ 2026-11-25) */
 function AutoTextarea(props: React.TextareaHTMLAttributes<HTMLTextAreaElement>) {
@@ -56,10 +60,10 @@ const FIELDS: { key: string; label: string; lang: "th" | "en"; long?: boolean }[
   { key: "english_description", label: "English Description", lang: "en", long: true },
 ];
 
-type Sizes = Record<string, number | string | null>;
-type Result = Record<string, string> & {
-  image_count?: number; sizes?: Sizes | null; size_source?: string;
-  questions?: string[]; questions_en?: string[]; suggestions?: string[]; rules_used?: string[];
+type Result = {
+  image_count?: number; questions?: string[]; questions_en?: string[]; suggestions?: string[]; rules_used?: string[]; examples_used?: string[];
+  name_th?: string; name_en?: string; introduction?: string; introduction_en?: string;
+  lines?: { th: string; en: string }[]; photo?: PhotoRead | null; sku_colors?: SkuColorFix[]; desc_short_reason?: string;
 };
 
 const isBlank = (v: unknown) => {
@@ -89,6 +93,11 @@ type TagRow = { id: string; name: string; name_en?: string | null; group_id?: st
  * เห็นเฉพาะผู้มีสิทธิ์ admin.paid_services (มีราคา — พนักงานเห็นแค่จำนวนครั้ง) · เปลี่ยนแล้วย้อนกลับได้จากแจ้งเตือน
  * รายการรุ่น + ราคา = ของกลาง lib/ai-caption-models · ราคาต่อสินค้า 1 ตัว = productDetailCostThb (ตามระดับการคิดที่ตั้ง)
  */
+const MY_DEFAULTS_KEY = "ai-draft-defaults:v1";
+/** ค่าเริ่มของป๊อป "ของฉัน" (เก็บในเครื่องนี้) */
+function readMyDefaults(): PopupDefaults | null {
+  try { return cleanPopupDefaults(JSON.parse(localStorage.getItem(MY_DEFAULTS_KEY) ?? "null")); } catch { return null; }
+}
 const fmtBaht = (n: number) => (n < 1 ? n.toFixed(2) : n.toFixed(1));
 const PRODUCT_DETAIL_SERVICE = "ai.product_detail";
 
@@ -542,7 +551,9 @@ function RulesEditor({ brandId, suggestKeyword }: { brandId?: string | null; sug
 }
 
 /**
- * ✨ ป๊อปให้ AI ร่างรายละเอียดสินค้า — แบบแท็บ 5 ขั้น (เจ้าของเลือก 2026-11-25 · Theme แบบ B · รูปแบบ A)
+ * ✨ ป๊อปให้ AI ร่างรายละเอียดสินค้า — 3 ขั้น (เจ้าของเลือก 2026-12-13 รอบ 6): ① ตั้งต้น ② ข้อมูลสินค้า ③ AI ร่าง
+ *   ③ = components/ai-product-detail/draft-editor · ② = product-info-step · ร่าง 1 ครั้ง ≈ ฿2 (ย่อรูป + จำรูป 5 นาที)
+ *   ประวัติแบบ 5 ขั้นเดิม (2026-11-25 · Theme แบบ B · รูปแบบ A):
  *   ① ตั้งต้น: คัดลอกจากรุ่นเก่า (ติ๊กเลือกกลุ่ม) · แท็กประเภทสินค้า (บังคับ) · ชุดแม่แบบ · ช่องที่ให้ AI เขียน
  *   ② ประเภท & จุดเด่น: หัวข้อที่ต้องตอบตามกฎ (บังคับ) + ⚙ ตั้งค่าหัวข้อในตัว · จุดเด่นแบบติ๊ก (+ AI แนะนำ) · จำนวนช่อง · ใบ้
  *   ③ ขนาด & กล่อง: AI อ่านตัวเลขจากรูป (แก้ได้) → ใส่อะไรได้ (คิดจากขนาด) → กล่องไปรษณีย์เล็กสุดที่ใส่ได้
@@ -570,13 +581,22 @@ export function AiProductDetailModal({
   const { can } = useAuth();
   const canRule = can("tasks.approve" as Parameters<typeof can>[0]);   // แก้กฎ/แม่แบบ = สิทธิ์เดียวกับหลังบ้าน (product-rules)
   const canTpl = canRule && can("products.edit");
-  const STEPS = [t("ตั้งต้น", "Start"), t("ประเภท & จุดเด่น", "Type & highlights"), t("ขนาด & กล่อง", "Size & box"), t("AI ร่าง", "AI draft"), t("กรอกมือ", "Manual")];
+  const { lang, setLang } = useLang();   // ปุ่ม TH/EN บนป๊อป = สลับภาษาทั้งระบบ (ไม่โหลดหน้าใหม่ · ร่างไม่หาย)
+  const canPrice = can("products.cost.view" as Parameters<typeof can>[0]);   // ช่องราคาเป็นข้อมูลอ่อนไหว
+  const STEPS = [t("ตั้งต้น", "Start"), t("ข้อมูลสินค้า", "Product info"), t("AI ร่าง", "AI draft")];
   const [step, setStep] = useState(0);
   const [extra, setExtra] = useState("");
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [res, setRes] = useState<Result | null>(null);
-  const [picked, setPicked] = useState<Record<string, boolean>>({});
+  // ── ร่างของ AI: ฉบับที่ 1..N (ย้อนฉบับได้) · สี SKU ที่แปล · ผลอ่านรูป ──
+  const [docs, setDocs] = useState<DraftDoc[]>([]);
+  const [ver, setVer] = useState(0);
+  const [colorFixes, setColorFixes] = useState<ColorFix[]>([]);
+  const [photo, setPhoto] = useState<PhotoRead | null>(null);
+  const [differs, setDiffers] = useState<Record<string, number>>({});
+  const [aiFilled, setAiFilled] = useState<string[]>([]);
+  const [shortReason, setShortReason] = useState("");
 
   // ── แผงตั้งคำสั่ง AI (เปิด/ปิดในป๊อปเดียวกัน ไม่ต้องออกไปหน้าตั้งค่า) ──
   const [cfgOpen, setCfgOpen] = useState(false);
@@ -646,7 +666,12 @@ export function AiProductDetailModal({
 
   // คำตอบหัวข้อบังคับ + คำถามที่ AI ถามกลับ (คีย์ = คำถามฉบับไทย)
   const [answers, setAnswers] = useState<Record<string, string>>({});
-  const [pickFields, setPickFields] = useState<string[]>(["name", "intro", "desc"]);
+  // ค่าเริ่มของป๊อป: ของฉัน (เครื่องนี้) → ของทุกคน (แอดมินตั้ง) → ค่าในโค้ด
+  const [pickFields, setPickFields] = useState<DraftFieldKey[]>(FALLBACK_POPUP_DEFAULTS.fields);
+  const [style, setStyle] = useState<WriteStyle>("standard");
+  const [examples, setExamples] = useState(true);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const defaultsApplied = useRef(false);
 
   // ── แท็ก + กฎตามประเภทสินค้าที่สินค้านี้เข้า ──
   const [tagCount, setTagCount] = useState<number | null>(null);
@@ -682,6 +707,28 @@ export function AiProductDetailModal({
   const [tplId, setTplId] = useState<string | null>(null);
   useEffect(() => { if (setup && !tplId) setTplId(templateFor(setup, brandId)?.id ?? null); }, [setup, tplId, brandId]);
   const tpl = setup?.templates.find((x) => x.id === tplId && !x.archived) ?? null;
+  useEffect(() => {
+    if (defaultsApplied.current || !setup) return;
+    defaultsApplied.current = true;
+    const d = readMyDefaults() ?? setup.popup_defaults ?? FALLBACK_POPUP_DEFAULTS;
+    setPickFields(d.fields); setStyle(d.style); setExamples(d.examples);
+  }, [setup]);
+  const nowDefaults = (): PopupDefaults => ({ fields: pickFields, style, examples });
+  /** บันทึกเป็นค่าเริ่มของฉัน (เครื่องนี้) · ย้อนกลับได้ */
+  const saveMyDefaults = () => {
+    const prev = localStorage.getItem(MY_DEFAULTS_KEY);
+    localStorage.setItem(MY_DEFAULTS_KEY, JSON.stringify(nowDefaults()));
+    toast.undo(t("บันทึกเป็นค่าเริ่มของฉันแล้ว", "Saved as my default"), () => { if (prev === null) localStorage.removeItem(MY_DEFAULTS_KEY); else localStorage.setItem(MY_DEFAULTS_KEY, prev); });
+  };
+  /** ตั้งเป็นค่าเริ่มของทุกคน (ui_config ai_desc_templates · audit ที่ API) · ย้อนกลับได้ */
+  const saveAllDefaults = async () => {
+    if (!setup) return;
+    const prev = setup;
+    try {
+      await saveSetup({ ...setup, popup_defaults: nowDefaults() });
+      toast.undo(t("ตั้งเป็นค่าเริ่มของทุกคนแล้ว", "Set as everyone's default"), async () => { try { await saveSetup(prev); } catch (e) { toast.error(e instanceof Error ? e.message : t("ย้อนกลับไม่สำเร็จ", "Undo failed")); } });
+    } catch (e) { toast.error(e instanceof Error ? e.message : t("บันทึกไม่สำเร็จ", "Save failed")); }
+  };
 
   // ── จุดเด่น ──
   const [hl, setHl] = useState<string[]>([]);
@@ -868,17 +915,9 @@ export function AiProductDetailModal({
     const parts: string[] = [];
     if (strap.has) parts.push(`มีสายสะพาย/สายคล้อง${Number(strap.drop) > 0 ? ` ยาว ${strap.drop} ซม.` : ""}${Number(strap.max) > 0 ? ` ปรับได้ถึง ${strap.max} ซม.` : ""}`);
     if (strap.handle) parts.push(`มีหูหิ้ว${Number(strap.handleDrop) > 0 ? ` สูง ${strap.handleDrop} ซม.` : ""}`);
+    if (!parts.length && !strap.byAi && !(Number(current.strap_drop_cm) > 0 || Number(current.handle_drop_cm) > 0)) return "";   // ยังไม่มีใครยืนยัน → ให้ AI ดูรูปเอง
     return parts.length ? `สาย/หูกระเป๋า: ${parts.join(" · ")}` : "สินค้านี้ไม่มีสายสะพายและไม่มีหูหิ้ว — ห้ามเขียนเรื่องสาย";
   };
-  // เข้าขั้นขนาดครั้งแรก + สินค้ายังไม่เคยตั้งสาย/หู → ให้ AI ดูรูปติ๊กให้ก่อน 1 ครั้ง (ข้อเสนอ 3 · คนแก้ได้)
-  const autoStrapRef = useRef(false);
-  useEffect(() => {
-    if (step !== 2 || autoStrapRef.current || strap.byAi || !imgKeys?.length) return;
-    if (Number(current.strap_drop_cm) > 0 || Number(current.handle_drop_cm) > 0) return;
-    autoStrapRef.current = true;
-    void readSizes();
-  }, [step, imgKeys]);   // eslint-disable-line react-hooks/exhaustive-deps
-
   // ── ใส่อะไรได้ (คิดจากขนาด) ──
   const [fitRows, setFitRows] = useState<FitCatalogRow[] | null>(null);
   const [fitPicks, setFitPicks] = useState<FitPick[]>(() => parseFits(current.fits));
@@ -912,7 +951,37 @@ export function AiProductDetailModal({
   const boxLabel = (b: ParcelBox) => `${b.name}${b.size_text ? ` (${b.size_text})` : ` (${b.width_cm}×${b.length_cm}×${b.height_cm} ${t("ซม.", "cm")})`}`;
 
   // ── ช่องกรอกมือ ──
-  const [manual, setManual] = useState<Record<string, string>>(() => Object.fromEntries(MANUAL_FIELDS.map((f) => [f.key, curStr(f.key)])));
+  // ── ขั้น 2 ข้อมูลสินค้า (แบรนด์ / Collection / ชื่อรุ่น / ราคา / ประกัน / Size·Special description) ──
+  type SkuRow = { id: string; code: string; color_th: string | null; color: string | null; list_price: number | null; fake_price: number | null };
+  const [skuRows, setSkuRows] = useState<SkuRow[]>([]);
+  const [info, setInfoState] = useState<ProductInfo>(() => initialInfo(current, []));
+  const priceInit = useRef({ sale: info.sale_price, fake: info.fake_price });
+  const infoTouched = useRef(false);
+  const setInfo = (fn: (p: ProductInfo) => ProductInfo) => { infoTouched.current = true; setInfoState(fn); };
+  useEffect(() => {
+    let off = false;
+    apiFetch(`/api/pickers/skus?parent_sku_id=${encodeURIComponent(parentId)}&limit=200&sort=code`).then((r) => r.json())
+      .then((j) => {
+        if (off) return;
+        const rows = ((j.data ?? []) as SkuRow[]).filter((x) => x.id && x.code);
+        setSkuRows(rows);
+        // ราคา: ช่องของรุ่นว่าง → ใช้ราคาต่ำสุดของ SKU ลูกเป็นค่าตั้งต้น (ยังไม่แตะ = ไม่เขียนกลับ)
+        if (!infoTouched.current) setInfoState((p) => { const n = initialInfo(current, rows); priceInit.current = { sale: n.sale_price, fake: n.fake_price }; return { ...p, sale_price: n.sale_price, fake_price: n.fake_price }; });
+      }).catch(() => { /* ไม่มีราคา/สี SKU ก็ร่างได้ */ });
+    return () => { off = true; };
+  }, [parentId]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const [ownHighlights, setOwnHighlights] = useState(false);
+  const [customSize, setCustomSize] = useState(curStr("custom_size"));
+  const [oddAns, setOddAns] = useState<"" | "yes" | "no">(curStr("custom_size") ? "yes" : "");
+  const [matText, setMatText] = useState<{ th: string; en: string }[]>([]);   // วัสดุที่ AI เห็นในรูป (แก้/ลบ/เพิ่มได้)
+  const [matAdd, setMatAdd] = useState("");
+  /** ช่องกรอกมือเดิม (ประกัน / Custom size / Size·Special description) = มุมมองของ info + customSize */
+  const manual: Record<string, string> = { warranty: info.warranty, custom_size: oddAns === "no" ? "" : customSize, size_description_id: info.size_description_id, special_description_id: info.special_description_id };
+  const setManual = (v: Record<string, string> | ((p: Record<string, string>) => Record<string, string>)) => {
+    const n = typeof v === "function" ? v(manual) : v;
+    setInfo((p) => ({ ...p, warranty: n.warranty ?? p.warranty, size_description_id: n.size_description_id ?? p.size_description_id, special_description_id: n.special_description_id ?? p.special_description_id }));
+    if (n.custom_size !== undefined) { setCustomSize(n.custom_size); if (n.custom_size) setOddAns("yes"); }
+  };
 
   // ── คัดลอกจากรุ่นเก่า ──
   const COPY_GROUPS = [
@@ -930,15 +999,26 @@ export function AiProductDetailModal({
   const [refFrom, setRefFrom] = useState("");
 
   // ── จำร่างค้างไว้ต่อสินค้า (ของกลาง useFormDraft · เก็บในเครื่องนี้ 7 วัน) ──
-  const snapshot = { step, tplId, pickFields, answers, subPick, hl, aiHl, mats, hlOff, strap, slots, extra, sizes, fitPicks, fitTouched, parcelId, parcelManual, manual, skip, res, picked, refText, refFrom };
-  const dirty = step > 0 || Object.values(answers).some((v) => v.trim()) || hl.length > 0 || mats.length > 0 || !!extra.trim() || res !== null || Object.keys(slots).length > 0;
+  const snapshot = { step, tplId, pickFields, style, examples, answers, subPick, hl, aiHl, mats, hlOff, strap, slots, extra, sizes, fitPicks, fitTouched, parcelId, parcelManual, manual, skip, res, refText, refFrom, info, ownHighlights, customSize, oddAns, matText, docs, ver, colorFixes, photo, aiFilled };
+  const dirty = step > 0 || Object.values(answers).some((v) => v.trim()) || hl.length > 0 || mats.length > 0 || !!extra.trim() || res !== null || Object.keys(slots).length > 0 || docs.length > 0;
   const draft = useFormDraft({ key: `ai-draft:${parentId}`, values: snapshot as unknown as Record<string, unknown>, dirty, active: true });
   const restore = (v: Record<string, unknown> | null) => {
     if (!v) return;
     const s = v as Partial<typeof snapshot>;
-    if (typeof s.step === "number") setStep(Math.min(4, Math.max(0, s.step)));
+    if (typeof s.step === "number") setStep(Math.min(2, Math.max(0, s.step)));
     if (s.tplId) setTplId(s.tplId);
-    if (Array.isArray(s.pickFields) && s.pickFields.length) setPickFields(s.pickFields);
+    if (Array.isArray(s.pickFields) && s.pickFields.length) setPickFields(cleanPopupDefaults({ fields: s.pickFields })?.fields ?? FALLBACK_POPUP_DEFAULTS.fields);
+    if (typeof s.style === "string") setStyle(s.style);
+    if (typeof s.examples === "boolean") setExamples(s.examples);
+    if (s.info && typeof s.info === "object") setInfoState((p) => ({ ...p, ...s.info }));
+    if (typeof s.ownHighlights === "boolean") setOwnHighlights(s.ownHighlights);
+    if (typeof s.customSize === "string") setCustomSize(s.customSize);
+    if (s.oddAns === "yes" || s.oddAns === "no" || s.oddAns === "") setOddAns(s.oddAns);
+    if (Array.isArray(s.matText)) setMatText(s.matText);
+    if (Array.isArray(s.docs)) { setDocs(s.docs); setVer(Math.max(0, Math.min(s.docs.length - 1, Number(s.ver) || 0))); }
+    if (Array.isArray(s.colorFixes)) setColorFixes(s.colorFixes);
+    if (s.photo !== undefined) setPhoto(s.photo ?? null);
+    if (Array.isArray(s.aiFilled)) setAiFilled(s.aiFilled);
     if (s.answers) setAnswers(s.answers);
     if (Array.isArray(s.hl)) setHl(s.hl);
     if (Array.isArray(s.aiHl)) setAiHl(s.aiHl);
@@ -953,10 +1033,8 @@ export function AiProductDetailModal({
     if (s.fitTouched) setFitTouched(true);
     if (typeof s.parcelId === "string") setParcelId(s.parcelId);
     if (s.parcelManual) setParcelManual(true);
-    if (s.manual) setManual((p) => ({ ...p, ...s.manual }));
     if (Array.isArray(s.skip)) setSkip(s.skip);
     if (s.res) setRes(s.res);
-    if (s.picked) setPicked(s.picked);
     if (typeof s.refText === "string") setRefText(s.refText);
     if (typeof s.refFrom === "string") setRefFrom(s.refFrom);
   };
@@ -1027,83 +1105,43 @@ export function AiProductDetailModal({
     finally { setCopyBusy(false); }
   };
 
-  // ── แก้ข้อความในผลลัพธ์ได้เลย + ให้อีกภาษาแปลตามอัตโนมัติ (ไทย↔EN) ──
-  //    คู่ช่อง: ชื่อสินค้า · Introduction · Description  · หยุดพิมพ์ 1.2 วินาทีแล้วค่อยยิงแปล (ไม่ยิงทุกตัวอักษร)
-  const PAIRS: Record<string, { other: string; to: "en" | "th" }> = {
-    name_th: { other: "name_en", to: "en" },
-    name_en: { other: "name_th", to: "th" },
-    introduction: { other: "introduction_en", to: "en" },
-    introduction_en: { other: "introduction", to: "th" },
-    description: { other: "english_description", to: "en" },
-    english_description: { other: "description", to: "th" },
-  };
-  const [syncing, setSyncing] = useState<string | null>(null);
-  /**
-   * ตัวนับเวลาแยก "รายช่อง" — เดิมใช้ตัวเดียวร่วมกัน ถ้าแก้ 2 ช่องติดกัน ช่องแรกถูกยกเลิกไปเงียบ ๆ
-   * (อาการที่เจ้าของเจอ: แก้แล้วอีกภาษาไม่แปลตาม ต้องไปกดแปลเอง)
-   */
-  const syncTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
-  const editField = (key: string, value: string) => {
-    setRes((p) => (p ? { ...p, [key]: value } : p));
-    setPicked((p) => ({ ...p, [key]: true }));            // แก้แล้ว = ติ๊กใช้ให้เลย
-    const pair = PAIRS[key];
-    if (!pair) return;
-    if (syncTimers.current[key]) clearTimeout(syncTimers.current[key]);
-    syncTimers.current[key] = setTimeout(() => { void syncOther(key, value, pair); }, 1200);
-  };
-  /** ออกจากช่อง = แปลทันที ไม่ต้องรอครบ 1.2 วิ (กันเคสพิมพ์เสร็จแล้วกด "ใช้ค่าที่เลือก" เลย) */
-  const flushSync = (key: string) => {
-    const pair = PAIRS[key];
-    if (!pair) return;
-    if (syncTimers.current[key]) { clearTimeout(syncTimers.current[key]); delete syncTimers.current[key]; }
-    void syncOther(key, String(res?.[key] ?? ""), pair);
-  };
-  const syncOther = async (key: string, value: string, pair: { other: string; to: "en" | "th" }) => {
-    const src = value.trim();
-    if (!src) return;
-    setSyncing(key);
-    try {
-      const r = await apiFetch("/api/ai/translate", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ place: "product", text: src.slice(0, 4000), to: pair.to }),
-      });
-      const j = await r.json().catch(() => ({}));
-      const out = String((j?.data?.translated ?? j?.translated) ?? "").trim();
-      if (out) {
-        setRes((p) => (p ? { ...p, [pair.other]: out } : p));
-        setPicked((p) => ({ ...p, [pair.other]: true }));
-      }
-    } catch { /* แปลไม่ได้ก็ปล่อยให้แก้เองต่อ */ }
-    finally { setSyncing(null); }
-  };
-
   // ── ขั้นไหนยังขาดข้อบังคับ (จุดแดง) ──
-  const missTopics = missingTopics(topics, answers, extras.optional_topics);
+  //   หัวข้อตามประเภทไม่บังคับแล้ว (รอบ 6) — บังคับแค่แท็ก + ประกัน (+ ช่องที่กฎประเภทบังคับ)
+  const missTopics = ownHighlights ? missingTopics(topics, answers, extras.optional_topics) : [];
   const missManual = missingManual(extras.manual_required, manual);
-  const stepMissing = [tagCount === 0, missTopics.length > 0, false, false, missManual.length > 0];
+  //   Custom size อยู่ในการ์ด "AI ดูจากรูป" ขั้น 3 → ถ้ากฎบังคับ ให้จุดแดงขึ้นที่ขั้น 3 (ไม่กันการร่าง)
+  const stepMissing = [tagCount === 0, !info.warranty.trim() || missManual.some((k) => k !== "custom_size"), missManual.includes("custom_size")];
   const canDraft = !stepMissing[0] && !stepMissing[1];
 
   /** ข้อมูลจากทุกขั้นที่ส่งให้ AI (บรรทัดละเรื่อง) */
   const facts = (): string[] => {
     const out: string[] = [];
-    if (pickedMats.length) out.push(`วัสดุ (ผู้ใช้เลือก ใช้ตามนี้): ${pickedMats.map((m) => (m.name_en ? `${m.name} (${m.name_en})` : m.name)).join(", ")}`);
-    if (hl.length) out.push(`จุดเด่นที่ผู้ใช้เลือก (ต้องใส่ทุกข้อ): ${hl.join(", ")}`);
+    if (ownHighlights && pickedMats.length) out.push(`วัสดุ (ผู้ใช้เลือก ใช้ตามนี้): ${pickedMats.map((m) => (m.name_en ? `${m.name} (${m.name_en})` : m.name)).join(", ")}`);
+    if (ownHighlights && hl.length) out.push(`จุดเด่นที่ผู้ใช้เลือก (ต้องใส่ทุกข้อ): ${hl.join(", ")}`);
+    if (matText.length) out.push(`วัสดุ (ผู้ใช้ตรวจแล้ว ใช้ตามนี้): ${matText.map((m) => (m.en ? `${m.th} (${m.en})` : m.th)).join(", ")}`);
     const sf = strapFacts();
     if (sf) out.push(sf);
     const slotPicks = (slotItems ?? []).filter((x) => (slots[x.id] ?? 0) > 0);
-    if (slotPicks.length) out.push(`ช่องใส่ของ: ${slotPicks.map((x) => slotText(x, slots[x.id], "th") ?? `${x.name} ${slots[x.id]} ช่อง`).join(", ")}`);
+    if (ownHighlights && slotPicks.length) out.push(`ช่องใส่ของ: ${slotPicks.map((x) => slotText(x, slots[x.id], "th") ?? `${x.name} ${slots[x.id]} ช่อง`).join(", ")}`);
     const sz = SIZE_INPUTS.filter((f) => Number(sizes[f.key]) > 0).map((f) => `${f.label} ${sizes[f.key]}`);
     if (sz.length) out.push(`ขนาดที่ยืนยันแล้ว (ใช้ตัวเลขนี้): ${sz.join(" · ")}`);
     if (fitPicks.length) out.push(`ใส่ได้: ${fitPicks.map((x) => `${fitName(x.id)}${x.size ? ` (${x.size})` : ""}`).join(", ")}`);
-    if (!isBlank(manual.warranty)) out.push(`ประกัน: ${manual.warranty}`);
+    if (!isBlank(manual.warranty)) out.push(/^ไม่มี/.test(manual.warranty.trim()) ? "ประกัน: ไม่มีรับประกัน — ห้ามเขียนเรื่องประกัน" : `ประกัน: ${manual.warranty} (ใช้ตามนี้เท่านั้น)`);
     if (!isBlank(manual.custom_size)) out.push(`สั่งขนาดพิเศษ: ${manual.custom_size}`);
     if (refText) out.push(`ตัวอย่าง Description จากรุ่น ${refFrom} (เขียนแนวเดียวกัน ห้ามลอกข้อมูลที่ไม่ตรงกับสินค้านี้): ${refText.slice(0, 300)}`);
     return out;
   };
 
-  const run = useCallback(async (opts?: { withAnswers?: boolean }) => {
+  /** คำขอพื้นฐาน (ใช้ทั้งร่างเต็มและคิดใหม่เฉพาะส่วน) */
+  const baseBody = (): Record<string, unknown> => ({
+    parent_id: parentId, extra: extra.trim() || undefined, fields: pickFields.filter((f) => f !== "colors"), template: tpl ?? undefined,
+    facts: facts(), skip_keys: skip, style,
+    override: { brand_id: info.brand_id || null, collection_name: info.collection_id ? (info.collection_name || undefined) : null, model_name: info.model_name.trim() },
+  });
+
+  const run = async (opts?: { withAnswers?: boolean; hint?: string }) => {
     setLoading(true); setErr(null);
-    const topicQa = topics.map((x) => {
+    const topicQa = (ownHighlights ? topics : []).map((x) => {
       const a = (answers[x.th] ?? "").trim();
       const sub = subOf(x.th);
       const ph = sub && subActive(sub, x.options, a) ? subPhrase(sub, subPick[x.th] ?? [], "th") : "";
@@ -1116,38 +1154,66 @@ export function AiProductDetailModal({
         ? Object.entries(answers).filter(([q, a]) => a.trim() && !topics.some((x) => x.th === q)).map(([q, a]) => ({ q, a: a.trim() }))
         : []),
     ];
-    setRes(null);
     try {
       const r = await apiFetch("/api/ai/product-detail", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ parent_id: parentId, extra: extra.trim() || undefined, answers: qa.length ? qa : undefined, fields: pickFields, template: tpl ?? undefined, facts: facts(), skip_keys: skip }),
+        body: JSON.stringify({ ...baseBody(), answers: qa.length ? qa : undefined, photo: true, colors: pickFields.includes("colors"), examples, hint: opts?.hint || undefined }),
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok || j?.error) throw new Error(j?.error || tr(`เรียก AI ไม่สำเร็จ (${r.status})`, `AI call failed (${r.status})`));
       const data = (j.data ?? {}) as Result;
       setRes(data);
-      // ติ๊กเฉพาะช่องที่ของเดิมยังว่าง (กันทับงานที่เขียนเอง)
-      const init: Record<string, boolean> = {};
-      for (const f of FIELDS) init[f.key] = !!String(data[f.key] ?? "").trim() && isBlank(current[f.key]);
-      setPicked(init);
-      // AI เจอประกันในรูป + ช่องประกันยังว่าง → เติมให้ในขั้นกรอกมือ (ยังแก้ได้)
-      const w = String(data.sizes?.warranty ?? "").trim();
-      if (w) setManual((p) => (isBlank(p.warranty) ? { ...p, warranty: w } : p));
+      // ฉบับใหม่ — บรรทัดที่กด "ชอบ" ในฉบับปัจจุบันเก็บไว้ด้านบน · ช่องที่ไม่ได้สั่งเขียน = ค่าเดิม
+      const prev = docs[ver];
+      const liked = (prev?.lines ?? []).filter((l) => l.liked && l.th.trim()).map((l) => ({ ...l }));
+      const fresh = (data.lines ?? []).filter((l) => l.th && !liked.some((x) => isSimilar(x.th, l.th))).map((l) => newLine(l.th, l.en));
+      const keep = (k: "name_th" | "name_en" | "introduction" | "introduction_en") => prev?.[k] || String(current[k] ?? "");
+      const next: DraftDoc = {
+        name_th: data.name_th || keep("name_th"), name_en: data.name_en || keep("name_en"),
+        introduction: data.introduction || keep("introduction"), introduction_en: data.introduction_en || keep("introduction_en"),
+        lines: [...liked, ...fresh],
+      };
+      setDocs((p) => [...p, next]); setVer(docs.length);
+      setShortReason(String(data.desc_short_reason ?? ""));
+      setColorFixes((data.sku_colors ?? []).map((c) => ({ ...c, on: true })));
+      // AI ดูจากรูป → เติมเฉพาะช่องว่าง · ช่องที่มีค่าแล้วแต่ AI เห็นต่าง = เตือนเหลือง
+      const ph = data.photo ?? null;
+      setPhoto(ph);
+      if (ph) {
+        const f = fillFromPhoto(sizes, ph, SIZE_INPUTS.map((x) => x.key));
+        setSizes(f.next); setAiFilled((p) => [...new Set([...p, ...f.filled])]); setDiffers(f.differs);
+        if (!strap.byAi && !(Number(current.strap_drop_cm) > 0 || Number(current.handle_drop_cm) > 0)) setStrap((p) => ({
+          ...p, byAi: true,
+          has: typeof ph.has_strap === "boolean" ? ph.has_strap : p.has, handle: typeof ph.has_handle === "boolean" ? ph.has_handle : p.handle,
+          drop: ph.strap_drop_cm ? String(ph.strap_drop_cm) : p.drop, max: ph.strap_drop_max_cm ? String(ph.strap_drop_max_cm) : p.max,
+          handleDrop: ph.handle_drop_cm ? String(ph.handle_drop_cm) : p.handleDrop,
+        }));
+        if (!matText.length && ph.materials.length) setMatText(ph.materials.map((m, i) => ({ th: m, en: ph.materials_en[i] ?? "" })));
+      }
     } catch (e) { setErr(e instanceof Error ? e.message : t("เรียก AI ไม่สำเร็จ", "Could not reach AI")); }
     finally { setLoading(false); }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [parentId, extra, current, answers, topics, pickFields, tpl, skip, hl, slots, sizes, fitPicks, manual, refText, pickedMats, strap, subPick]);   // eslint-disable-line react-hooks/exhaustive-deps
-
-  const rows = res ? FIELDS.filter((f) => String(res[f.key] ?? "").trim()) : [];
-  const missingEn = res
-    ? CFG_FIELDS.filter((f) => String(res[f.field] ?? "").trim() && !String(res[f.field === "name_th" ? "name_en" : f.field === "introduction" ? "introduction_en" : "english_description"] ?? "").trim())
-    : [];
-  const willOverwrite = rows.filter((f) => picked[f.key] && !isBlank(current[f.key])).length;
+  };
 
   /** ค่าที่จะลงฟอร์ม — เฉพาะที่ติ๊ก/เปลี่ยนจริง */
   const output = (): Record<string, unknown> => {
     const out: Record<string, unknown> = {};
-    for (const f of rows) if (picked[f.key]) out[f.key] = String(res?.[f.key] ?? "").trim();
+    const d = docs[ver];
+    if (d) {
+      const lines = usableLines(d);
+      const textOut: [string, string, DraftFieldKey][] = [
+        ["name_th", d.name_th.trim(), "name"], ["name_en", d.name_en.trim(), "name"],
+        ["introduction", d.introduction.trim(), "intro"], ["introduction_en", d.introduction_en.trim(), "intro"],
+        ["description", joinLines(lines.map((l) => l.th)), "desc"], ["english_description", joinLines(lines.map((l) => l.en)), "desc"],
+      ];
+      for (const [k, v, f] of textOut) if (pickFields.includes(f) && v && v !== String(current[k] ?? "").trim()) out[k] = v;
+    }
+    // ขั้นข้อมูลสินค้า (ราคาเขียนกลับเฉพาะที่แก้เอง)
+    for (const [k, v] of [["brand_id", info.brand_id], ["collection_id", info.collection_id], ["model_name", info.model_name.trim()]] as const) if (v !== curStr(k)) out[k] = v || null;
+    if (info.model_name.trim() && info.model_name.trim() !== curStr("model_name_en")) out.model_name_en = info.model_name.trim();
+    if (canPrice && info.sale_price.trim() !== priceInit.current.sale) out.sale_price = info.sale_price.trim() || null;
+    if (canPrice && info.fake_price.trim() !== priceInit.current.fake) out.fake_price = info.fake_price.trim() || null;
+    // วัสดุที่ AI เห็น → เติมเฉพาะเมื่อช่องวัสดุยังว่าง
+    if (matText.length && isBlank(current.materials)) out.materials = matText.map((m) => m.th).join(", ");
     for (const f of SIZE_INPUTS) if (sizes[f.key].trim() !== curStr(f.key)) out[f.key] = sizes[f.key].trim();
     if (JSON.stringify(fitPicks) !== JSON.stringify(parseFits(current.fits))) out.fits = fitPicks.length ? fitPicks : null;
     if (parcelId !== curStr("parcel_size_id")) out.parcel_size_id = parcelId || null;
@@ -1158,23 +1224,38 @@ export function AiProductDetailModal({
     return out;
   };
   const outCount = Object.keys(output()).length;
+  /** ชื่อสี SKU ที่ AI แปล → บันทึกลง SKU ทันที (PATCH มี audit) · ย้อนกลับได้ในแจ้งผล */
+  const saveColors = async (fixes: ColorFix[]) => {
+    const patch = (id: string, body: Record<string, unknown>) => apiFetch(`/api/master-v2/skus/${encodeURIComponent(id)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+      .then((r) => r.json()).then((j) => { if (j?.error) throw new Error(j.error); });
+    const done: ColorFix[] = []; let fail = 0;
+    for (const c of fixes) { try { await patch(c.id, c.filled === "en" ? { color: c.en.trim() } : { color_th: c.th.trim() }); done.push(c); } catch { fail++; } }
+    if (done.length) toast.undo(t(`บันทึกชื่อสี ${done.length} SKU แล้ว${fail ? ` (ไม่สำเร็จ ${fail})` : ""}`, `Saved colour names on ${done.length} SKUs${fail ? ` (${fail} failed)` : ""}`), async () => {
+      for (const c of done) await patch(c.id, c.filled === "en" ? { color: null } : { color_th: null }).catch(() => null);
+      toast.success(t("ย้อนชื่อสีกลับแล้ว", "Colour names reverted"));
+    }, { ms: 10000 });
+    else if (fail) toast.error(t("บันทึกชื่อสี SKU ไม่สำเร็จ", "Couldn't save SKU colour names"));
+  };
   const apply = () => {
-    if (missManual.length) { setStep(4); toast.warning(t("กรอกช่องที่บังคับในขั้นกรอกมือให้ครบก่อน", "Fill the required manual fields first")); return; }
+    if (!canDraft) { setStep(stepMissing[0] ? 0 : 1); toast.warning(t("ยังขาดข้อมูลที่จำเป็น (จุดแดง) — เช่น ประกัน", "Required info missing (red dot) — e.g. warranty")); return; }
+    if (stepMissing[2]) { toast.warning(t("กฎของประเภทนี้บังคับกรอก Custom size — เปิดการ์ด “AI ดูจากรูป” แล้วกรอก", "This type requires Custom size — open the “AI read from photos” card and fill it")); return; }
     const out = output();
-    if (!Object.keys(out).length) { toast.info(t("ยังไม่มีอะไรเปลี่ยน", "Nothing changed yet")); return; }
-    onApply(out);
+    const fixes = colorFixes.filter((c) => c.on && (c.filled === "en" ? c.en.trim() : c.th.trim()));
+    if (!Object.keys(out).length && !fixes.length) { toast.info(t("ยังไม่มีอะไรเปลี่ยน", "Nothing changed yet")); return; }
+    if (Object.keys(out).length) onApply(out);
     draft.discard();
     onClose();
+    if (fixes.length) void saveColors(fixes);
   };
 
   const goNext = () => {
-    if (step === 2) {
+    if (step === 1) {
       if (!canDraft) { setStep(stepMissing[0] ? 0 : 1); toast.warning(t("ยังขาดข้อมูลที่จำเป็น (จุดแดง) — กรอกให้ครบก่อนให้ AI ร่าง", "Required info missing (red dot) — complete it before drafting")); return; }
-      setStep(3); void run(); return;
+      setStep(2); if (!docs.length) void run(); return;
     }
-    setStep((s) => Math.min(4, s + 1));
+    setStep((s) => Math.min(2, s + 1));
   };
-  const nextLabel = step === 2 ? t("✨ ให้ AI ร่าง", "✨ Let AI draft") : step === 4 ? t(`ใส่ลงฟอร์ม (${outCount})`, `Put into form (${outCount})`) : t("ถัดไป", "Next");
+  const nextLabel = step === 1 ? (docs.length ? t("ไปที่ร่าง", "Go to draft") : t("✨ ให้ AI ร่าง ~฿2", "✨ Let AI draft ~฿2")) : step === 2 ? t(`ใส่ลงฟอร์ม 2 ภาษา (${outCount + colorFixes.filter((c) => c.on).length})`, `Put into form, TH + EN (${outCount + colorFixes.filter((c) => c.on).length})`) : t("ถัดไป", "Next");
 
   // ตัวอย่าง Description แบบบรรทัด (คร่าว ๆ จากที่เลือกในขั้นนี้ — AI จะเรียบเรียงตาม Theme อีกที)
   const uiEn = t("th", "en") === "en";
@@ -1197,9 +1278,181 @@ export function AiProductDetailModal({
   const chip = (on: boolean) => `h-7 px-2.5 text-[12px] rounded-full border ${on ? "bg-fuchsia-50 border-fuchsia-300 text-fuchsia-700 font-medium" : "bg-white border-slate-200 text-slate-500 hover:bg-slate-50"}`;
   const label = "block text-[12.5px] font-medium text-slate-600 mb-1";
 
+  // ── การ์ด "AI ดูจากรูป" (วัสดุ · ขนาด/น้ำหนัก · สาย/หูหิ้ว · ใส่อะไรได้ · กล่อง · สั่งทำตามขนาด) ──
+  const numOk = (v: string) => Number(v) > 0;
+  const curBox = (boxes ?? []).find((b) => b.id === parcelId) ?? null;
+  const photoSummary = [
+    matText.map((m) => t(m.th, m.en || m.th)).join(", "),
+    [sizes.size_length_cm, sizes.size_height_cm, sizes.size_thickness_cm].some(numOk) ? `${[sizes.size_length_cm, sizes.size_height_cm, sizes.size_thickness_cm].map((v) => (numOk(v) ? v : "?")).join("×")} ${t("ซม.", "cm")}` : "",
+    numOk(sizes.weight_g) ? `${sizes.weight_g} ${t("ก.", "g")}` : "",
+    strap.has ? t("มีสาย", "strap") : "", strap.handle ? t("มีหูหิ้ว", "handle") : "",
+    curBox ? t(`กล่อง ${curBox.name}`, `box ${curBox.name}`) : "",
+    photo?.pieces ?? "", photo?.pattern ?? "",
+  ].filter(Boolean).join(" · ");
+  const sizeName = (k: string) => SIZE_INPUTS.find((f) => f.key === k)?.label ?? k;
+  const photoCard = (
+    <details className="rounded-lg border border-fuchsia-200 bg-fuchsia-50/30">
+      <summary className="flex items-center gap-2 px-3 py-2 cursor-pointer list-none text-[12.5px]">
+        <span className="shrink-0 font-semibold text-fuchsia-800">✨ {t("AI ดูจากรูป", "AI read from photos")}</span>
+        <span className="flex-1 min-w-0 truncate text-slate-600">{photoSummary || t("ยังไม่มีข้อมูล", "nothing yet")}</span>
+        {(Object.keys(differs).length > 0 || (photo?.odd_size && !oddAns)) && <span className="shrink-0 w-1.5 h-1.5 rounded-full bg-amber-500" />}
+        <span className="shrink-0 h-6 px-2 inline-flex items-center text-[11px] rounded-full border border-fuchsia-200 text-fuchsia-700 bg-white">{t("ตรวจ/แก้", "Check/edit")}</span>
+      </summary>
+      <div className="px-3 pb-3 pt-2.5 space-y-3 border-t border-fuchsia-100 bg-white rounded-b-lg">
+        {photo?.size_from === "estimate" && aiFilled.length > 0 && (
+          <p className="px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-[11.5px] text-amber-800">⚠️ {t("รูปไม่มีตัวเลขขนาดเขียนไว้ — AI ประมาณจากรูป (ป้าย “AI เดา”) ตรวจกับของจริงก่อนใช้ · ตัวเลขที่เดาจะไม่ถูกเขียนลงข้อความ", "No size numbers in the photos — AI estimated them (“AI guess”); check against the real product · guessed numbers are never written into the text")}</p>
+        )}
+        {Object.keys(differs).length > 0 && (
+          <div className="px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-[11.5px] text-amber-800 space-y-1">
+            <p>⚠️ {t("AI เห็นต่างจากค่าที่มีในระบบ (ไม่ได้ทับให้):", "AI sees something different from the saved value (not overwritten):")}</p>
+            {Object.entries(differs).map(([k, v]) => (
+              <p key={k} className="flex items-center gap-2 flex-wrap">
+                <span>{sizeName(k)}: {t("ในระบบ", "saved")} <b>{sizes[k]}</b> · AI ~<b>{v}</b></span>
+                <button type="button" onClick={() => { const prev = sizes[k]; setSizes((p) => ({ ...p, [k]: String(v) })); setDiffers((p) => { const n = { ...p }; delete n[k]; return n; }); toast.undo(t("ใช้ค่าของ AI แล้ว", "Using AI's value"), () => setSizes((p) => ({ ...p, [k]: prev }))); }}
+                  className="h-6 px-2 text-[11px] rounded-full border border-amber-300 bg-white">{t("ใช้ค่าของ AI", "Use AI's value")}</button>
+              </p>
+            ))}
+          </div>
+        )}
+        <div>
+          <span className={label}>{t("วัสดุ (AI เดาจากรูป · แก้ได้)", "Material (AI guess · editable)")}</span>
+          <div className="flex flex-wrap gap-1.5 items-center">
+            {matText.map((m, i) => (
+              <span key={`${m.th}-${i}`} className="inline-flex items-center gap-1 h-7 pl-2.5 pr-1 rounded-full border border-fuchsia-200 bg-fuchsia-50 text-[12px] text-fuchsia-800">
+                {t(m.th, m.en || m.th)}
+                <button type="button" onClick={() => { const before = matText; setMatText((p) => p.filter((_, j) => j !== i)); toast.undo(t("เอาวัสดุออกแล้ว", "Material removed"), () => setMatText(before)); }} className="w-5 h-5 rounded-full hover:bg-fuchsia-100" aria-label={t("เอาออก", "Remove")}>✕</button>
+              </span>
+            ))}
+            <input value={matAdd} onChange={(e) => setMatAdd(e.target.value)} placeholder={t("＋ เพิ่มวัสดุ แล้วกด Enter", "＋ add material, press Enter")}
+              onKeyDown={(e) => { if (e.key === "Enter" && matAdd.trim()) { e.preventDefault(); setMatText((p) => [...p, { th: matAdd.trim(), en: "" }]); setMatAdd(""); } }}
+              className="h-7 w-44 px-2 text-[12px] border border-dashed border-slate-300 rounded-full" />
+          </div>
+          {!isBlank(current.materials) && matText.length > 0 && <p className="mt-0.5 text-[11px] text-slate-400">{t("ช่องวัสดุในระบบมีค่าอยู่แล้ว — ไม่ทับ (ใช้เป็นข้อมูลให้ AI เท่านั้น)", "Material is already set — not overwritten (only used as AI input)")}</p>}
+        </div>
+        {(photo?.odd_size || oddAns || stepMissing[2]) && (
+          <div className="rounded-lg border border-slate-200 px-2.5 py-2">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-[12.5px] text-slate-700 flex-1 min-w-0">{t("สั่งทำตามขนาดได้ไหม?", "Can this be made to custom size?")}{photo?.odd_size && <span className="block text-[11px] text-slate-400">{t("AI เห็นว่ารูปไม่มีขนาดชัด / มีหลายขนาด", "AI found no clear size / several sizes in the photos")}</span>}</span>
+              <span className="inline-flex overflow-hidden rounded-md border border-violet-200">
+                {(["yes", "no"] as const).map((v, i) => (
+                  <button key={v} type="button" onClick={() => setOddAns(oddAns === v ? "" : v)} className={`h-7 px-3 text-[12px] ${i ? "border-l border-violet-200" : ""} ${oddAns === v ? "bg-violet-600 text-white" : "bg-white text-violet-700 hover:bg-violet-50"}`}>{v === "yes" ? t("ได้", "Yes") : t("ไม่ได้", "No")}</button>
+                ))}
+              </span>
+            </div>
+            {oddAns === "yes" && (
+              <input value={customSize} onChange={(e) => setCustomSize(e.target.value)} placeholder={t("Custom size เช่น สั่งขนาดพิเศษได้ แจ้งทางแชต", "Custom size, e.g. made to order — message us")}
+                className="mt-1.5 w-full h-9 px-2.5 text-[13px] border border-slate-200 rounded-lg" />
+            )}
+          </div>
+        )}
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap mb-1">
+                    <span className="text-[12.5px] font-medium text-slate-600 flex-1">{t("ขนาดสินค้า", "Product size")}</span>
+                    <button type="button" onClick={() => void readSizes()} disabled={sizeBusy || !imgKeys?.length}
+                      className="h-7 px-2.5 text-[12px] rounded-lg border border-fuchsia-200 text-fuchsia-700 bg-fuchsia-50 hover:bg-fuchsia-100 disabled:opacity-40 inline-flex items-center gap-1">
+                      {sizeBusy && <Spinner />}{t("อ่านตัวเลขที่เขียนในรูปอีกครั้ง", "Re-read numbers written in photos")}
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {SIZE_INPUTS.map((f) => (
+                      <label key={f.key} className="block">
+                        <span className="text-[11.5px] text-slate-500">{f.label}{aiFilled.includes(f.key) && <span className="ml-1 text-[10px] px-1 rounded bg-amber-50 text-amber-700">{photo?.size_from === "estimate" ? t("AI เดา", "AI guess") : t("จากรูป", "from photo")}</span>}</span>
+                        <input value={sizes[f.key]} inputMode="decimal" onChange={(e) => setSizes((p) => ({ ...p, [f.key]: e.target.value.replace(/[^\d.]/g, "") }))}
+                          className={`w-full h-9 px-2.5 text-[13px] border rounded-lg tabular-nums ${sizes[f.key] !== curStr(f.key) ? "border-sky-300 bg-sky-50/40" : "border-slate-200"}`} />
+                      </label>
+                    ))}
+                  </div>
+                  {sizeMsg && <p className="mt-1 text-[11.5px] text-slate-500">{sizeMsg}</p>}
+                  <p className="mt-0.5 text-[11px] text-slate-400">{t("ช่องสีฟ้า = เปลี่ยนจากเดิม · ป้าย “AI เดา” = ประมาณจากรูป ตรวจกับของจริงก่อนใช้ · ช่องที่มีค่าอยู่แล้ว AI ไม่ทับ", "Blue = changed · “AI guess” = estimated from photos, check first · AI never overwrites filled fields")}</p>
+                </div>
+
+                {/* สาย / หูกระเป๋า — AI ดูรูปแล้วติ๊กให้ก่อน (ปุ่ม ✨ ด้านบน) · ความยาวเอาเฉพาะตัวเลขที่เขียนในรูป · แก้ได้ */}
+                <div>
+                  <span className={label}>
+                    {t("สาย / หูกระเป๋า", "Strap / handle")}
+                    {strap.byAi && <span className="ml-1.5 text-[10.5px] font-normal px-1.5 rounded bg-emerald-50 text-emerald-700">{t("AI ดูจากรูปแล้ว — ตรวจอีกที", "AI checked the images — please verify")}</span>}
+                  </span>
+                  <label className="flex items-center gap-2 text-[12.5px] text-slate-700 cursor-pointer">
+                    <input type="checkbox" checked={strap.has} onChange={(e) => setStrap((p) => ({ ...p, has: e.target.checked }))} className="h-4 w-4 accent-fuchsia-600" />
+                    {t("มีสายสะพาย / สายคล้อง", "Has a shoulder / neck strap")}
+                  </label>
+                  {strap.has && (
+                    <div className="grid grid-cols-2 gap-2 mt-1 ml-6 max-w-sm">
+                      <label className="block"><span className="text-[11.5px] text-slate-500">{t("ความยาวสาย (ซม.)", "Strap drop (cm)")}</span>
+                        <input value={strap.drop} inputMode="decimal" onChange={(e) => setStrap((p) => ({ ...p, drop: e.target.value.replace(/[^\d.]/g, "") }))} className="w-full h-9 px-2.5 text-[13px] border border-slate-200 rounded-lg tabular-nums" /></label>
+                      <label className="block"><span className="text-[11.5px] text-slate-500">{t("ปรับยาวได้ถึง (ซม.)", "Adjustable to (cm)")}</span>
+                        <input value={strap.max} inputMode="decimal" placeholder="—" onChange={(e) => setStrap((p) => ({ ...p, max: e.target.value.replace(/[^\d.]/g, "") }))} className="w-full h-9 px-2.5 text-[13px] border border-slate-200 rounded-lg tabular-nums" /></label>
+                    </div>
+                  )}
+                  <label className="mt-1.5 flex items-center gap-2 text-[12.5px] text-slate-700 cursor-pointer">
+                    <input type="checkbox" checked={strap.handle} onChange={(e) => setStrap((p) => ({ ...p, handle: e.target.checked }))} className="h-4 w-4 accent-fuchsia-600" />
+                    {t("มีหูหิ้ว", "Has a handle")}
+                  </label>
+                  {strap.handle && (
+                    <label className="block mt-1 ml-6 max-w-[11rem]"><span className="text-[11.5px] text-slate-500">{t("ความสูงหูหิ้ว (ซม.)", "Handle drop (cm)")}</span>
+                      <input value={strap.handleDrop} inputMode="decimal" placeholder="—" onChange={(e) => setStrap((p) => ({ ...p, handleDrop: e.target.value.replace(/[^\d.]/g, "") }))} className="w-full h-9 px-2.5 text-[13px] border border-slate-200 rounded-lg tabular-nums" /></label>
+                  )}
+                </div>
+
+                <div>
+                  <span className={label}>{t("ใส่อะไรได้บ้าง (คิดจากขนาดด้านบน · ติ๊กแก้ได้)", "What fits (from the size above · editable)")}</span>
+                  {fitRows === null ? <p className="text-[12px] text-slate-400"><Spinner /></p> : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {fitSug.length === 0 && fitPicks.length === 0 && <span className="text-[12px] text-slate-400">{t("กรอกขนาดให้ครบ 3 ด้านก่อน ระบบจะคิดให้ว่าใส่อะไรได้", "Enter all 3 dimensions first")}</span>}
+                      {fitSug.map((x) => {
+                        const on = fitPicks.some((p) => p.id === x.id);
+                        return (
+                          <button key={x.id} type="button" onClick={() => toggleFit(x.id, x.size)} title={x.fits ? "" : t("ตามขนาดน่าจะใส่ไม่ได้", "Probably too big")}
+                            className={`${chip(on)} ${!x.fits && !on ? "line-through text-slate-400" : ""}`}>
+                            {on ? "✓ " : ""}{x.name}{x.size ? ` ${x.size}` : ""}
+                          </button>
+                        );
+                      })}
+                      {fitPicks.filter((p) => !fitSug.some((x) => x.id === p.id)).map((p) => (
+                        <button key={p.id} type="button" onClick={() => toggleFit(p.id, p.size ?? null)} className={chip(true)}>✓ {fitName(p.id)}{p.size ? ` ${p.size}` : ""}</button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <span className={label}>{t("กล่องไปรษณีย์", "Parcel box")}</span>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <select value={parcelId} onChange={(e) => { setParcelId(e.target.value); setParcelManual(true); }} disabled={boxes === null}
+                      className="flex-1 min-w-[200px] h-9 px-2 text-[13px] border border-slate-200 rounded-lg bg-white">
+                      <option value="">{t("— ไม่ระบุ —", "— none —")}</option>
+                      {(boxes ?? []).filter((b) => b.is_active !== false).map((b) => <option key={b.id} value={b.id}>{boxLabel(b)}</option>)}
+                    </select>
+                    {parcelManual && autoBox && autoBox.id !== parcelId && (
+                      <button type="button" onClick={() => { setParcelManual(false); setParcelId(autoBox.id); }} className="h-8 px-2.5 text-[12px] rounded-lg border border-slate-200 hover:bg-slate-50">
+                        {t(`ใช้กล่องที่แนะนำ: ${autoBox.name}`, `Use suggested: ${autoBox.name}`)}
+                      </button>
+                    )}
+                  </div>
+                  <p className="mt-1 text-[11px] text-slate-400">
+                    {autoBox ? t(`กล่องเล็กสุดที่ใส่ได้ตามขนาด: ${boxLabel(autoBox)}`, `Smallest box that fits: ${boxLabel(autoBox)}`)
+                      : Number(dims.w) > 0 && Number(dims.h) > 0 && Number(dims.d) > 0 ? t("ไม่มีกล่องที่ใหญ่พอ — เลือกเองได้", "No box is big enough — pick one")
+                      : t("กรอกขนาดครบ 3 ด้าน ระบบจะเลือกกล่องให้", "Enter 3 dimensions to auto-pick a box")}
+                  </p>
+                </div>
+      </div>
+    </details>
+  );
+  const previewColors = skuRows.map((r) => {
+    const fix = colorFixes.find((c) => c.id === r.id && c.on);
+    return { code: r.code, th: fix ? fix.th : r.color_th ?? "", en: fix ? fix.en : r.color ?? "", oldTh: r.color_th ?? "", oldEn: r.color ?? "" };
+  });
+  const previewSize = [
+    [sizes.size_length_cm, sizes.size_height_cm, sizes.size_thickness_cm].filter(numOk).length ? `${[sizes.size_length_cm, sizes.size_height_cm, sizes.size_thickness_cm].filter(numOk).join(" × ")} cm` : "",
+    numOk(sizes.weight_g) ? `${sizes.weight_g} g` : "",
+  ].filter(Boolean).join(" · ");
+  const outLabel = (k: string) => FIELDS.find((f) => f.key === k)?.label ?? SIZE_INPUTS.find((f) => f.key === k)?.label ?? MANUAL_FIELDS.find((f) => f.key === k)?.label
+    ?? ({ fits: t("ใส่อะไรได้", "What fits"), parcel_size_id: t("กล่องไปรษณีย์", "Parcel box"), brand_id: t("แบรนด์", "Brand"), collection_id: "Collection", model_name: t("ชื่อรุ่น", "Model name"), model_name_en: t("ชื่อรุ่น EN", "Model name EN"), sale_price: t("ราคาขาย", "Selling price"), fake_price: t("ราคาก่อนลด", "Price before discount"), materials: t("วัสดุ", "Material"), strap_drop_cm: t("สาย", "Strap"), strap_drop_max_cm: t("สาย (ปรับได้ถึง)", "Strap max"), handle_drop_cm: t("หูหิ้ว", "Handle") } as Record<string, string>)[k] ?? k;
+  const fieldChips: [DraftFieldKey, string][] = [["name", t("ชื่อสินค้า", "Product name")], ["intro", "Introduction"], ["desc", "Description"], ["colors", t("ชื่อสี SKU", "SKU colour names")]];
+
   return (
     <ERPModal open onClose={onClose} size="xl" title={t("✨ ให้ AI ร่างรายละเอียดสินค้า", "✨ Let AI draft the product details")}
-      description={t("ทำทีละขั้น ข้ามได้ · จุดแดง = ยังขาดข้อมูลที่จำเป็น · ร่างค้างไว้จะจำให้อัตโนมัติ", "Step by step, skippable · red dot = required info missing · drafts are remembered")}
+      description={t("3 ขั้น: ตั้งต้น → ข้อมูลสินค้า → AI ร่าง · จุดแดง = ยังขาดข้อมูลที่จำเป็น · ร่างค้างไว้จะจำให้อัตโนมัติ", "3 steps: start → product info → AI draft · red dot = required info missing · drafts are remembered")}
       footer={
         <div className="flex items-center justify-between w-full gap-2 flex-wrap">
           <span className="text-[11.5px] text-slate-400 w-full sm:w-auto">
@@ -1209,19 +1462,14 @@ export function AiProductDetailModal({
           <div className="flex gap-2 ml-auto">
             <button onClick={onClose} className="h-9 px-3 sm:px-4 text-sm border border-slate-200 rounded-lg hover:bg-slate-50">{t("ปิด", "Close")}</button>
             {step > 0 && <button onClick={() => setStep((s) => s - 1)} className="h-9 px-3 sm:px-4 text-sm border border-slate-200 rounded-lg hover:bg-slate-50">{t("ย้อน", "Back")}</button>}
-            {step === 3 && res && (
-              <button onClick={() => void run()} disabled={loading} className="h-9 px-3 sm:px-4 text-sm font-medium border border-fuchsia-200 text-fuchsia-700 bg-fuchsia-50 rounded-lg hover:bg-fuchsia-100 disabled:opacity-50">
-                {t("ให้คิดใหม่", "Redraft")}
-              </button>
-            )}
-            {step === 3 && !res && !loading && (
-              <button onClick={() => (canDraft ? void run() : goNext())} className="h-9 px-3 sm:px-4 text-sm font-medium border border-fuchsia-200 text-fuchsia-700 bg-fuchsia-50 rounded-lg hover:bg-fuchsia-100">
+            {step === 2 && !docs.length && !loading && (
+              <button onClick={() => (canDraft ? void run() : setStep(stepMissing[0] ? 0 : 1))} className="h-9 px-3 sm:px-4 text-sm font-medium border border-fuchsia-200 text-fuchsia-700 bg-fuchsia-50 rounded-lg hover:bg-fuchsia-100">
                 {t("✨ ให้ AI ร่าง", "✨ Let AI draft")}
               </button>
             )}
-            <button onClick={step === 4 ? apply : goNext} disabled={loading}
-              className={`h-9 px-3 sm:px-4 text-sm font-medium rounded-lg disabled:opacity-50 inline-flex items-center gap-2 ${step === 2 ? "border border-fuchsia-300 text-fuchsia-700 bg-fuchsia-50 hover:bg-fuchsia-100" : "bg-indigo-600 text-white hover:bg-indigo-700"}`}>
-              {loading && step === 3 && <Spinner />}{nextLabel}
+            <button onClick={step === 2 ? apply : goNext} disabled={loading || (step === 2 && !docs.length)}
+              className={`h-9 px-3 sm:px-4 text-sm font-medium rounded-lg disabled:opacity-50 inline-flex items-center gap-2 ${step === 1 && !docs.length ? "border border-fuchsia-300 text-fuchsia-700 bg-fuchsia-50 hover:bg-fuchsia-100" : "bg-indigo-600 text-white hover:bg-indigo-700"}`}>
+              {loading && step === 2 && <Spinner />}{nextLabel}
             </button>
           </div>
         </div>
@@ -1250,7 +1498,11 @@ export function AiProductDetailModal({
               </button>
             );
           })}
-          <button type="button" onClick={() => setCfgOpen(true)} className="shrink-0 ml-auto h-8 px-2.5 text-[12px] rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50">
+          <button type="button" onClick={() => setLang(lang === "th" ? "en" : "th")} title={t("สลับภาษาทั้งระบบ", "Switch the whole system language")}
+            className="shrink-0 ml-auto h-8 px-2.5 text-[12px] font-semibold rounded-lg border border-slate-200 hover:bg-slate-50">
+            <span className={lang === "th" ? "text-violet-700" : "text-slate-400"}>TH</span><span className="text-slate-300"> / </span><span className={lang === "en" ? "text-violet-700" : "text-slate-400"}>EN</span>
+          </button>
+          <button type="button" onClick={() => setCfgOpen(true)} className="shrink-0 h-8 px-2.5 text-[12px] rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50">
             {t("⚙ คำสั่ง AI", "⚙ AI prompt")}
           </button>
         </div>
@@ -1438,24 +1690,47 @@ export function AiProductDetailModal({
                     : <p className="text-[12px] text-slate-400"><Spinner /> {t("กำลังโหลดแม่แบบ…", "Loading templates…")}</p>}
                 </div>
 
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-[12.5px] font-medium text-slate-600">{t("ให้ AI เขียน", "Let AI write")}</span>
-                  {([["name", t("ชื่อสินค้า", "Product name")], ["intro", "Introduction"], ["desc", "Description"]] as const).map(([k, lb]) => {
-                    const on = pickFields.includes(k);
-                    return (
-                      <button key={k} type="button" onClick={() => setPickFields((p) => (p.includes(k) ? (p.length > 1 ? p.filter((x) => x !== k) : p) : [...p, k]))} className={chip(on)}>
-                        {on ? "✓ " : ""}{lb}
-                      </button>
-                    );
-                  })}
-                  <span className="text-[11.5px] text-slate-400">{t("(ได้คู่ภาษาอังกฤษด้วย)", "(includes English)")}</span>
+                <div>
+                  <span className={label}>{t("สไตล์การเขียน", "Writing style")}</span>
+                  <div className="flex gap-1.5 flex-wrap">
+                    {WRITE_STYLES.map((w) => <button key={w.id} type="button" onClick={() => setStyle(w.id)} className={chip(style === w.id)}>{style === w.id ? "✓ " : ""}{t(w.th, w.en)}</button>)}
+                  </div>
+                </div>
+                <label className="flex items-start gap-2 text-[12.5px] text-slate-700 cursor-pointer">
+                  <input type="checkbox" checked={examples} onChange={(e) => setExamples(e.target.checked)} className="mt-0.5 h-4 w-4 accent-indigo-600" />
+                  <span>{t("อ่าน 10 รุ่นก่อนหน้าเป็นตัวอย่าง", "Read the 10 previous models as examples")}
+                    <span className="block text-[11px] text-slate-400">{t("รหัสขึ้นต้นเหมือนกัน เลขน้อยกว่า · อ่านแค่ข้อความ ~฿0.5", "Same code prefix, lower numbers · text only ~฿0.5")}</span></span>
+                </label>
+                <div className="rounded-lg border border-slate-200">
+                  <button type="button" onClick={() => setSettingsOpen((v) => !v)} className="w-full flex items-center gap-2 px-3 py-2 text-left text-[12.5px] text-slate-600 hover:bg-slate-50">
+                    <span className="shrink-0">⚙ {t("ตั้งค่า: ให้ AI เขียนอะไร", "Settings: what AI writes")}</span>
+                    <span className="min-w-0 truncate text-[11.5px] text-slate-400">{fieldChips.filter(([k]) => pickFields.includes(k)).map(([, lb]) => lb).join(" · ")}</span>
+                    <span className="ml-auto text-slate-400">{settingsOpen ? "▴" : "▾"}</span>
+                  </button>
+                  {settingsOpen && (
+                    <div className="border-t border-slate-100 px-3 py-2.5 space-y-2">
+                      <div className="flex gap-1.5 flex-wrap">
+                        {fieldChips.map(([k, lb]) => {
+                          const on = pickFields.includes(k);
+                          const lastText = on && k !== "colors" && pickFields.filter((f) => f !== "colors").length === 1;
+                          return <button key={k} type="button" disabled={lastText} onClick={() => setPickFields((p) => (on ? p.filter((x) => x !== k) : [...p, k]))} className={`${chip(on)} disabled:opacity-60`}>{on ? "✓ " : ""}{lb}</button>;
+                        })}
+                      </div>
+                      <p className="text-[11px] text-slate-400">{t("ข้อความได้ทั้งไทยและอังกฤษ · ชื่อสี SKU = เติมเฉพาะฝั่งที่ว่าง · Name Platform ระบบต่อให้เองจาก Collection/ชื่อรุ่น", "Text comes in Thai and English · SKU colours fill only the empty side · Name Platform is built from Collection/model name")}</p>
+                      <div className="flex gap-1.5 flex-wrap">
+                        <button type="button" onClick={saveMyDefaults} className="h-7 px-2.5 text-[12px] rounded-lg border border-slate-200 hover:bg-slate-50">{t("บันทึกเป็นค่าเริ่มของฉัน", "Save as my default")}</button>
+                        {canTpl && <button type="button" onClick={() => void saveAllDefaults()} className="h-7 px-2.5 text-[12px] rounded-lg border border-violet-200 text-violet-700 hover:bg-violet-50">{t("ตั้งเป็นค่าเริ่มของทุกคน", "Default for everyone")}</button>}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </>
             )}
 
-            {/* ② ประเภท & จุดเด่น */}
+            {/* ② ข้อมูลสินค้า — ส่วนจุดเด่นเดิมกางเมื่อติ๊ก "ใส่จุดเด่นเอง" */}
             {step === 1 && (
-              <>
+              <ProductInfoStep info={info} setInfo={setInfo} current={current} setup={setup} saveSetup={saveSetup} canTpl={canTpl} canPrice={canPrice}
+                ownHighlights={ownHighlights} setOwnHighlights={setOwnHighlights} highlights={<>
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-[12.5px] font-semibold text-slate-700 flex-1 min-w-0">
                     {t("หัวข้อที่ต้องตอบ", "Questions to answer")}
@@ -1671,185 +1946,29 @@ export function AiProductDetailModal({
                     placeholder={t("เช่น เหมาะกับนักศึกษา ใส่ไปทำงานได้", "e.g. good for students and work")}
                     className="w-full h-9 px-3 text-sm border border-slate-200 rounded-lg" />
                 </div>
-              </>
+              </>} />
             )}
 
-            {/* ③ ขนาด & กล่อง */}
+            {/* ③ AI ร่าง (draft-editor) */}
             {step === 2 && (
               <>
-                <div>
-                  <div className="flex items-center gap-2 flex-wrap mb-1">
-                    <span className="text-[12.5px] font-medium text-slate-600 flex-1">{t("ขนาดสินค้า", "Product size")}</span>
-                    <button type="button" onClick={() => void readSizes()} disabled={sizeBusy || !imgKeys?.length}
-                      className="h-7 px-2.5 text-[12px] rounded-lg border border-fuchsia-200 text-fuchsia-700 bg-fuchsia-50 hover:bg-fuchsia-100 disabled:opacity-40 inline-flex items-center gap-1">
-                      {sizeBusy && <Spinner />}{t("✨ ให้ AI อ่านขนาด + ดูสายจากรูป", "✨ AI reads sizes + strap from images")}
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    {SIZE_INPUTS.map((f) => (
-                      <label key={f.key} className="block">
-                        <span className="text-[11.5px] text-slate-500">{f.label}</span>
-                        <input value={sizes[f.key]} inputMode="decimal" onChange={(e) => setSizes((p) => ({ ...p, [f.key]: e.target.value.replace(/[^\d.]/g, "") }))}
-                          className={`w-full h-9 px-2.5 text-[13px] border rounded-lg tabular-nums ${sizes[f.key] !== curStr(f.key) ? "border-sky-300 bg-sky-50/40" : "border-slate-200"}`} />
-                      </label>
-                    ))}
-                  </div>
-                  {sizeMsg && <p className="mt-1 text-[11.5px] text-slate-500">{sizeMsg}</p>}
-                  <p className="mt-0.5 text-[11px] text-slate-400">{t("AI อ่านเฉพาะตัวเลขที่เขียนอยู่ในรูป ไม่กะจากสายตา · ช่องสีฟ้า = เปลี่ยนจากเดิม", "AI only reads numbers written in images · blue = changed")}</p>
-                </div>
-
-                {/* สาย / หูกระเป๋า — AI ดูรูปแล้วติ๊กให้ก่อน (ปุ่ม ✨ ด้านบน) · ความยาวเอาเฉพาะตัวเลขที่เขียนในรูป · แก้ได้ */}
-                <div>
-                  <span className={label}>
-                    {t("สาย / หูกระเป๋า", "Strap / handle")}
-                    {strap.byAi && <span className="ml-1.5 text-[10.5px] font-normal px-1.5 rounded bg-emerald-50 text-emerald-700">{t("AI ดูจากรูปแล้ว — ตรวจอีกที", "AI checked the images — please verify")}</span>}
-                  </span>
-                  <label className="flex items-center gap-2 text-[12.5px] text-slate-700 cursor-pointer">
-                    <input type="checkbox" checked={strap.has} onChange={(e) => setStrap((p) => ({ ...p, has: e.target.checked }))} className="h-4 w-4 accent-fuchsia-600" />
-                    {t("มีสายสะพาย / สายคล้อง", "Has a shoulder / neck strap")}
-                  </label>
-                  {strap.has && (
-                    <div className="grid grid-cols-2 gap-2 mt-1 ml-6 max-w-sm">
-                      <label className="block"><span className="text-[11.5px] text-slate-500">{t("ความยาวสาย (ซม.)", "Strap drop (cm)")}</span>
-                        <input value={strap.drop} inputMode="decimal" onChange={(e) => setStrap((p) => ({ ...p, drop: e.target.value.replace(/[^d.]/g, "") }))} className="w-full h-9 px-2.5 text-[13px] border border-slate-200 rounded-lg tabular-nums" /></label>
-                      <label className="block"><span className="text-[11.5px] text-slate-500">{t("ปรับยาวได้ถึง (ซม.)", "Adjustable to (cm)")}</span>
-                        <input value={strap.max} inputMode="decimal" placeholder="—" onChange={(e) => setStrap((p) => ({ ...p, max: e.target.value.replace(/[^d.]/g, "") }))} className="w-full h-9 px-2.5 text-[13px] border border-slate-200 rounded-lg tabular-nums" /></label>
-                    </div>
-                  )}
-                  <label className="mt-1.5 flex items-center gap-2 text-[12.5px] text-slate-700 cursor-pointer">
-                    <input type="checkbox" checked={strap.handle} onChange={(e) => setStrap((p) => ({ ...p, handle: e.target.checked }))} className="h-4 w-4 accent-fuchsia-600" />
-                    {t("มีหูหิ้ว", "Has a handle")}
-                  </label>
-                  {strap.handle && (
-                    <label className="block mt-1 ml-6 max-w-[11rem]"><span className="text-[11.5px] text-slate-500">{t("ความสูงหูหิ้ว (ซม.)", "Handle drop (cm)")}</span>
-                      <input value={strap.handleDrop} inputMode="decimal" placeholder="—" onChange={(e) => setStrap((p) => ({ ...p, handleDrop: e.target.value.replace(/[^d.]/g, "") }))} className="w-full h-9 px-2.5 text-[13px] border border-slate-200 rounded-lg tabular-nums" /></label>
-                  )}
-                </div>
-
-                <div>
-                  <span className={label}>{t("ใส่อะไรได้บ้าง (คิดจากขนาดด้านบน · ติ๊กแก้ได้)", "What fits (from the size above · editable)")}</span>
-                  {fitRows === null ? <p className="text-[12px] text-slate-400"><Spinner /></p> : (
-                    <div className="flex flex-wrap gap-1.5">
-                      {fitSug.length === 0 && fitPicks.length === 0 && <span className="text-[12px] text-slate-400">{t("กรอกขนาดให้ครบ 3 ด้านก่อน ระบบจะคิดให้ว่าใส่อะไรได้", "Enter all 3 dimensions first")}</span>}
-                      {fitSug.map((x) => {
-                        const on = fitPicks.some((p) => p.id === x.id);
-                        return (
-                          <button key={x.id} type="button" onClick={() => toggleFit(x.id, x.size)} title={x.fits ? "" : t("ตามขนาดน่าจะใส่ไม่ได้", "Probably too big")}
-                            className={`${chip(on)} ${!x.fits && !on ? "line-through text-slate-400" : ""}`}>
-                            {on ? "✓ " : ""}{x.name}{x.size ? ` ${x.size}` : ""}
-                          </button>
-                        );
-                      })}
-                      {fitPicks.filter((p) => !fitSug.some((x) => x.id === p.id)).map((p) => (
-                        <button key={p.id} type="button" onClick={() => toggleFit(p.id, p.size ?? null)} className={chip(true)}>✓ {fitName(p.id)}{p.size ? ` ${p.size}` : ""}</button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div>
-                  <span className={label}>{t("กล่องไปรษณีย์", "Parcel box")}</span>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <select value={parcelId} onChange={(e) => { setParcelId(e.target.value); setParcelManual(true); }} disabled={boxes === null}
-                      className="flex-1 min-w-[200px] h-9 px-2 text-[13px] border border-slate-200 rounded-lg bg-white">
-                      <option value="">{t("— ไม่ระบุ —", "— none —")}</option>
-                      {(boxes ?? []).filter((b) => b.is_active !== false).map((b) => <option key={b.id} value={b.id}>{boxLabel(b)}</option>)}
-                    </select>
-                    {parcelManual && autoBox && autoBox.id !== parcelId && (
-                      <button type="button" onClick={() => { setParcelManual(false); setParcelId(autoBox.id); }} className="h-8 px-2.5 text-[12px] rounded-lg border border-slate-200 hover:bg-slate-50">
-                        {t(`ใช้กล่องที่แนะนำ: ${autoBox.name}`, `Use suggested: ${autoBox.name}`)}
-                      </button>
-                    )}
-                  </div>
-                  <p className="mt-1 text-[11px] text-slate-400">
-                    {autoBox ? t(`กล่องเล็กสุดที่ใส่ได้ตามขนาด: ${boxLabel(autoBox)}`, `Smallest box that fits: ${boxLabel(autoBox)}`)
-                      : Number(dims.w) > 0 && Number(dims.h) > 0 && Number(dims.d) > 0 ? t("ไม่มีกล่องที่ใหญ่พอ — เลือกเองได้", "No box is big enough — pick one")
-                      : t("กรอกขนาดครบ 3 ด้าน ระบบจะเลือกกล่องให้", "Enter 3 dimensions to auto-pick a box")}
-                  </p>
-                </div>
-              </>
-            )}
-
-            {/* ④ AI ร่าง */}
-            {step === 3 && (
-              <>
                 {err && <div className="px-3 py-2 rounded-lg bg-rose-50 border border-rose-200 text-[13px] text-rose-700">{err}</div>}
-                {!res && !loading && !err && (
+                {loading && <p className="py-4 text-center text-sm text-slate-400"><Spinner />{t("AI กำลังดูรูปและเขียน ~15-30 วินาที…", "AI is reading the photos and writing ~15-30 s…")}</p>}
+                {!docs.length && !loading && !err && (
                   <p className="py-8 text-center text-sm text-slate-400">
                     {canDraft
-                      ? t(`กด “✨ ให้ AI ร่าง” แล้วรอ ~10-20 วินาที${tpl ? ` · เขียนตามแม่แบบ "${tpl.name}"` : ""}`, `Press “✨ Let AI draft” and wait ~10-20 s${tpl ? ` · template "${tpl.name}"` : ""}`)
+                      ? t(`กด “✨ ให้ AI ร่าง” (~฿2)${tpl ? ` · แม่แบบ "${tpl.name}"` : ""}`, `Press “✨ Let AI draft” (~฿2)${tpl ? ` · template "${tpl.name}"` : ""}`)
                       : t("ยังขาดข้อมูลที่จำเป็นในขั้นที่มีจุดแดง — กรอกให้ครบก่อน", "Fill the steps with a red dot first")}
                   </p>
                 )}
-                {loading && <p className="py-8 text-center text-sm text-slate-400"><Spinner />{t("AI กำลังดูรูปและเขียนข้อความ…", "AI is reading the images and writing…")}</p>}
-                {res && rows.length === 0 && !loading && (
-                  <p className="py-8 text-center text-sm text-slate-400">{t("AI ไม่ได้ส่งข้อความกลับมา — ลองกด “ให้คิดใหม่” อีกครั้ง", "AI returned nothing — press “Redraft” to try again")}</p>
+                {docs.length > 0 && (
+                  <DraftEditor brandId={info.brand_id || brandId || null} current={current} docs={docs} ver={Math.min(ver, docs.length - 1)} setDocs={setDocs} setVer={setVer}
+                    colorFixes={colorFixes} setColorFixes={setColorFixes} partBody={baseBody} onRedoAll={(h) => void run({ hint: h })} busyAll={loading}
+                    shortReason={shortReason} warranty={info.warranty} price={{ sale: info.sale_price, fake: info.fake_price }}
+                    coverKey={(imgKeys ?? []).find((k) => !skip.includes(k)) ?? null} skuColors={previewColors} sizeText={previewSize} photoCard={photoCard} />
                 )}
-                {rows.length > 0 && !loading && (
+                {docs.length > 0 && !loading && (
                   <>
-            {missingEn.length > 0 && (
-              <div className="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-[12.5px] text-slate-600">
-                ℹ️ {t(`AI ไม่ได้ส่งฉบับอังกฤษของ ${missingEn.map((f) => f.label).join(", ")} มา`,
-                     `AI returned no English version of ${missingEn.map((f) => f.label).join(", ")}`)} —
-                {t(" กดปุ่ม ⇄ แปล ใต้ช่องไทยได้ หรือกด “ให้คิดใหม่”", " use the ⇄ translate button under the Thai field, or press “Redraft”")}
-              </div>
-            )}
-            {willOverwrite > 0 && (
-              <div className="px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-[12.5px] text-amber-800">
-                ⚠️ {t(`มี ${willOverwrite} ช่องที่ติ๊กไว้และ`, `${willOverwrite} ticked field(s) `)}<b>{t("มีข้อความเดิมอยู่แล้ว", "already has text")}</b> {t("— กด “ใส่ลงฟอร์ม” ในขั้นสุดท้ายจะเขียนทับของเดิม (ยังไม่บันทึกจนกว่าจะกดบันทึกในฟอร์ม)", "— “Put into form” in the last step will overwrite it (nothing is saved until you press Save in the form)")}
-              </div>
-            )}
-            {/* ไทย | English ข้างกัน (เจ้าของเลือกแบบ A) · มือถือ = ไทยบน อังกฤษล่าง */}
-            <div className="rounded-lg border border-slate-200 overflow-hidden grid grid-cols-1 sm:grid-cols-2 gap-px bg-slate-100">
-              {([["name_th", "name_en"], ["introduction", "introduction_en"], ["description", "english_description"]] as const)
-                .filter(([a, b]) => rows.some((r) => r.key === a || r.key === b))
-                .flatMap(([a, b]) => [rows.find((r) => r.key === a) ?? { key: `_${a}`, label: "", lang: "th" as const }, rows.find((r) => r.key === b) ?? { key: `_${b}`, label: "", lang: "en" as const }])
-                .map((f) => {
-                if (f.key.startsWith("_")) return <div key={f.key} className="bg-white" />;
-                const now = String(current[f.key] ?? "").trim();
-                const next = String(res?.[f.key] ?? "").trim();
-                return (
-                  <label key={f.key} className="flex gap-3 px-3 py-2.5 items-start cursor-pointer bg-white hover:bg-slate-50/70">
-                    <input type="checkbox" checked={!!picked[f.key]}
-                      onChange={(e) => setPicked((p) => ({ ...p, [f.key]: e.target.checked }))}
-                      className="mt-1 h-4 w-4 accent-indigo-600 shrink-0" />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 mb-1">
-                        <span className="text-[12.5px] font-semibold text-slate-700">{f.label}</span>
-                        <span className={`text-[10px] px-1.5 py-0.5 rounded-full ${f.lang === "th" ? "bg-slate-100 text-slate-500" : "bg-sky-50 text-sky-600"}`}>
-                          {f.lang === "th" ? t("ไทย", "Thai") : "EN"}
-                        </span>
-                        {isBlank(now)
-                          ? <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-600">{t("เดิมว่าง", "was empty")}</span>
-                          : <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-700">{t("จะทับของเดิม", "will overwrite")}</span>}
-                      </div>
-                      {!isBlank(now) && (
-                        <p className="text-[11.5px] text-slate-400 line-through whitespace-pre-wrap break-words mb-1">{now}</p>
-                      )}
-                      {/* แก้ข้อความได้ตรงนี้เลย · แก้ฝั่งหนึ่งแล้วอีกฝั่ง (ไทย↔EN) จะแปลตามให้อัตโนมัติ */}
-                      <AutoTextarea value={next} rows={f.long ? 3 : 1}
-                        onClick={(e) => e.stopPropagation()}
-                        onChange={(e) => editField(f.key, e.target.value)}
-                        onBlur={() => flushSync(f.key)}
-                        className="w-full px-2 py-1.5 text-[13px] leading-relaxed text-slate-700 border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-indigo-100 focus:border-indigo-300" />
-                      <div className="mt-1 flex items-center gap-2 flex-wrap">
-                        {/* กดแปลเดี๋ยวนี้ได้ ไม่ต้องรอ auto (เจ้าของเจอเคสแก้แล้วอีกภาษายังไม่เปลี่ยน) */}
-                        {PAIRS[f.key] && !!next && (
-                          <button type="button" disabled={syncing === f.key}
-                            onClick={(e) => { e.preventDefault(); e.stopPropagation(); flushSync(f.key); }}
-                            className="h-6 px-2 text-[11px] rounded-full border border-indigo-200 text-indigo-600 bg-white hover:bg-indigo-50 disabled:opacity-50">
-                            {syncing === f.key
-                              ? t("กำลังแปล…", "Translating…")
-                              : f.lang === "th" ? t("⇄ แปลไปช่องอังกฤษ", "⇄ Translate to English") : t("⇄ แปลไปช่องไทย", "⇄ Translate to Thai")}
-                          </button>
-                        )}
-                        {syncing === f.key && <span className="text-[11px] text-indigo-500">{t("กำลังแปลอีกภาษาให้…", "Translating the other language…")}</span>}
-                      </div>
-                    </div>
-                  </label>
-                );
-              })}
-            </div>
             {/* ❓ AI ถามกลับ — ตอบแล้วให้คิดใหม่ ข้อความจะแม่นขึ้น */}
             {(res?.questions?.length ?? 0) > 0 && (
               <div className="rounded-lg border border-violet-200 overflow-hidden">
@@ -1891,43 +2010,14 @@ export function AiProductDetailModal({
                 </ul>
               </div>
             )}
+
+                    <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-[12px] text-slate-600">
+                      <b className="font-semibold">{t("จะลงฟอร์ม", "Will go into the form")}:</b>{" "}
+                      {outCount === 0 && !colorFixes.some((c) => c.on) ? t("ยังไม่มีอะไรเปลี่ยน", "nothing changed yet") : [...Object.keys(output()).map(outLabel), ...(colorFixes.some((c) => c.on) ? [t(`ชื่อสี ${colorFixes.filter((c) => c.on).length} SKU (บันทึกทันที)`, `${colorFixes.filter((c) => c.on).length} SKU colour names (saved right away)`)] : [])].join(" · ")}
+                      <span className="block mt-0.5 text-slate-400">{t("ข้อความลงฟอร์มเฉย ๆ ต้องกดบันทึกในฟอร์มอีกที", "Text only fills the form — you still press Save")}</span>
+                    </div>
                   </>
                 )}
-              </>
-            )}
-
-            {/* ⑤ กรอกมือ */}
-            {step === 4 && (
-              <>
-                <p className="text-[12px] text-slate-500">{t("ช่องที่ AI ไม่เดา — กรอกเองตามจริง · * = บังคับตามกฎของประเภทสินค้านี้", "Fields AI never guesses — fill them in · * = required by this product type's rule")}</p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {MANUAL_FIELDS.map((f) => {
-                    const req = extras.manual_required.includes(f.key);
-                    const miss = req && isBlank(manual[f.key]);
-                    if (f.key === "warranty") return (
-                      <div key={f.key}>
-                        <span className={`text-[12.5px] ${miss ? "text-rose-600" : "text-slate-600"}`}>{t(f.label, f.en)}{req && <span className="text-rose-500"> *</span>}</span>
-                        <WarrantySelect value={manual.warranty ?? ""} onChange={(v) => setManual((p) => ({ ...p, warranty: v }))} setup={setup} save={saveSetup} canEdit={canTpl} invalid={miss} />
-                      </div>
-                    );
-                    return (
-                      <label key={f.key} className="block">
-                        <span className={`text-[12.5px] ${miss ? "text-rose-600" : "text-slate-600"}`}>{t(f.label, f.en)}{req && <span className="text-rose-500"> *</span>}</span>
-                        {f.kind === "ref" && f.entity
-                          ? <RefSelect entity={f.entity} value={manual[f.key] ?? ""} onChange={(v) => setManual((p) => ({ ...p, [f.key]: v }))} />
-                          : <input value={manual[f.key] ?? ""} onChange={(e) => setManual((p) => ({ ...p, [f.key]: e.target.value }))}
-                              placeholder={f.key === "warranty" ? t("เช่น 1 ปี ตะเข็บหลุด", "e.g. 1 year seams") : t("เช่น สั่งขนาดพิเศษได้ แจ้งทางแชต", "e.g. custom sizes on request")}
-                              className={`w-full h-9 px-2.5 text-[13px] border rounded-lg ${miss ? "border-rose-300" : "border-slate-200"}`} />}
-                      </label>
-                    );
-                  })}
-                </div>
-                {/* สรุปสิ่งที่จะลงฟอร์ม */}
-                <div className="rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-[12px] text-slate-600">
-                  <b className="font-semibold">{t("จะลงฟอร์ม", "Will go into the form")}:</b>{" "}
-                  {outCount === 0 ? t("ยังไม่มีอะไรเปลี่ยน", "nothing changed yet") : Object.keys(output()).map((k) => FIELDS.find((f) => f.key === k)?.label ?? SIZE_INPUTS.find((f) => f.key === k)?.label ?? MANUAL_FIELDS.find((f) => f.key === k)?.label ?? (k === "fits" ? t("ใส่อะไรได้", "What fits") : k === "parcel_size_id" ? t("กล่องไปรษณีย์", "Parcel box") : k)).join(" · ")}
-                  {willOverwrite > 0 && <span className="block mt-0.5 text-amber-700">⚠️ {t(`${willOverwrite} ช่องข้อความจะเขียนทับของเดิม`, `${willOverwrite} text field(s) will overwrite existing text`)}</span>}
-                </div>
               </>
             )}
           </div>

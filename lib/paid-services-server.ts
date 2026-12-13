@@ -28,7 +28,7 @@ import { openAiChatRaw, openAiImageRaw, openAiKey, openAiTranscribeRaw, openAiWe
 import { getAi, type AiRunner } from "@/lib/ai";
 import { invalidateMainSetting, loadMainSetting, loadReadSetting } from "@/lib/ai-main-model-server";
 import { CLAUDE_FALLBACK_GPT, CLAUDE_MONTHLY_CREDIT_THB, isClaudeModel, type ReasoningEffort } from "@/lib/ai-caption-models";
-import { claudeChatRaw, claudeKey } from "@/lib/claude-ai";
+import { CACHE_POINT, claudeChatRaw, claudeKey } from "@/lib/claude-ai";
 import {
   TRANSCRIBE_CHOICES, accessAllowed, accessDeniedMessage, followsMain, followsRead, budgetOverMessage, budgetState, callCostThb, callsFromThb, cleanAccess, cleanBudget, countCap, countQuotaOverMessage, DEFAULT_CALL_TOKENS, effectiveChoice, PAID_ACCESS_KEY, quotaUnit, type CallTokens, type ServiceAccess, estimateCostThb, monthKeyBangkok, WEB_SEARCH_CALL_THB, monthStartBangkokIso, paidService, PAID_BUDGET_ALERT_KEY, PAID_BUDGET_KEY,
   placeKey, resolvePlace, serviceBudgetOverMessage, serviceBudgetState, serviceOffMessage, splitPlaceKey, userBudgetOverMessage, userBudgetState, userCap, type PaidBudget,
@@ -349,7 +349,9 @@ export async function aiChat(key: string, system: string, userContent: unknown[]
       }
       useModel = gptFallbackModel(model);
     }
-    const r = await openAiChatRaw(system, userContent, maxTokens, useModel, effort);
+    // ตัวคั่น "จำไว้ 5 นาที" ของ Claude (CACHE_POINT) — GPT ไม่รู้จัก ตัดทิ้งก่อนส่ง (GPT จำส่วนหน้าที่ซ้ำให้เองอยู่แล้ว)
+    const gptContent = userContent.filter((p) => !(p && typeof p === "object" && (p as { type?: unknown }).type === CACHE_POINT));
+    const r = await openAiChatRaw(system, gptContent, maxTokens, useModel, effort);
     return { value: r.data, model: r.model, tokensIn: r.tokensIn, tokensOut: r.tokensOut, extraThb: 0 };
   });
 }

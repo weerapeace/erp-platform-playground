@@ -76,15 +76,29 @@ export function pickJobPrompt(rows: PromptRow[], brandId: string | null, jobKey:
   return (brandId ? at(brandId) : undefined) ?? at(null) ?? "";
 }
 
-/** อ่านรูปจาก R2 → data URL (ไม่พึ่งให้ OpenAI ยิงกลับเข้าเว็บเรา) · รูปไหนอ่านไม่ได้ก็ข้าม */
-export async function imagesToDataUrls(keys: string[]): Promise<string[]> {
+/**
+ * อ่านรูปจาก R2 → data URL (ไม่พึ่งให้ OpenAI ยิงกลับเข้าเว็บเรา) · รูปไหนอ่านไม่ได้ก็ข้าม
+ * opts.maxSide = ย่อรูปให้ด้านยาวไม่เกินเท่านี้ (JPEG) ก่อนส่ง — ค่า AI คิดตามขนาดรูป ย่อแล้วถูกลงราวครึ่ง
+ *   (ป๊อป AI ร่างรายละเอียดสินค้าใช้ 1024 · เจ้าของเลือก 2026-12-13) · ย่อไม่ได้ = ส่งรูปเดิม
+ */
+export async function imagesToDataUrls(keys: string[], opts: { maxSide?: number } = {}): Promise<string[]> {
   const out: string[] = [];
   for (const k of keys.filter(Boolean).slice(0, MAX_IMAGES)) {
     try {
       const obj = await r2GetObject(k);
       if (!obj) continue;
-      const buf = Buffer.from(await new Response(obj.body as ReadableStream).arrayBuffer());
-      out.push(`data:${obj.httpMetadata?.contentType || "image/jpeg"};base64,${buf.toString("base64")}`);
+      let buf: Buffer = Buffer.from(await new Response(obj.body as ReadableStream).arrayBuffer());
+      let type = obj.httpMetadata?.contentType || "image/jpeg";
+      if (opts.maxSide && opts.maxSide > 0) {
+        try {
+          const sharp = (await import("sharp")).default;
+          buf = await sharp(buf, { failOn: "none" }).rotate()
+            .resize({ width: opts.maxSide, height: opts.maxSide, fit: "inside", withoutEnlargement: true })
+            .jpeg({ quality: 80 }).toBuffer();
+          type = "image/jpeg";
+        } catch { /* ย่อไม่ได้ (เช่น ไฟล์แปลก) → ส่งรูปเดิม */ }
+      }
+      out.push(`data:${type};base64,${buf.toString("base64")}`);
     } catch { /* ข้ามรูปที่อ่านไม่ได้ */ }
   }
   return out;

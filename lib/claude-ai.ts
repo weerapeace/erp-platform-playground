@@ -24,6 +24,12 @@ function claude(): Anthropic {
 }
 
 type ImageMime = "image/jpeg" | "image/png" | "image/gif" | "image/webp";
+
+/**
+ * ตัวคั่น "จำของก่อนหน้านี้ไว้ 5 นาที" ใส่ในรายการเนื้อหาที่ส่ง aiChat ได้ — { type: "cache_point" }
+ * Claude = ติด cache_control ให้ส่วนก่อนหน้า (ส่งซ้ำใน 5 นาทีจ่ายส่วนนี้ ~10%) · GPT = ด่านกลางตัดทิ้งก่อนส่ง (GPT จำส่วนหน้าที่ซ้ำให้เอง)
+ */
+export const CACHE_POINT = "cache_point";
 const IMAGE_MIMES: ImageMime[] = ["image/jpeg", "image/png", "image/gif", "image/webp"];
 
 /** แยก data URL → { mime, data } · ไม่ใช่ data URL = null */
@@ -44,6 +50,12 @@ export function toClaudeContent(parts: unknown[]): Anthropic.ContentBlockParam[]
     if (typeof p === "string") { if (p.trim()) out.push({ type: "text", text: p }); continue; }
     if (!p || typeof p !== "object") continue;
     const o = p as Record<string, unknown>;
+    // จุดจำรูป/ข้อความชุดก่อนหน้า 5 นาที (ป๊อป AI ร่างรายละเอียด: คิดใหม่ทั้งหมดไม่ต้องจ่ายค่ารูปเต็มอีกรอบ)
+    if (o.type === CACHE_POINT) {
+      const last = out[out.length - 1] as (Anthropic.ContentBlockParam & { cache_control?: { type: "ephemeral" } }) | undefined;
+      if (last && (last.type === "text" || last.type === "image" || last.type === "document")) last.cache_control = { type: "ephemeral" };
+      continue;
+    }
     if (o.type === "text" && typeof o.text === "string") { if (o.text.trim()) out.push({ type: "text", text: o.text }); continue; }
     if (o.type === "image_url") {
       const url = typeof o.image_url === "string" ? o.image_url : String((o.image_url as { url?: unknown } | null)?.url ?? "");
@@ -97,7 +109,8 @@ export async function claudeChatRaw(system: string, userContent: unknown[], maxT
     throw e;
   }
   const u = res.usage;
-  const tokensIn = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
+  // ส่วนที่อ่านจากที่จำไว้คิดราคา ~10% · ส่วนที่เพิ่งจำ ~125% → นับเป็น token เทียบเท่า ให้ศูนย์ AI ประมาณเงินได้ตรง (งานที่ไม่ได้ใช้การจำ = ค่าเดิม)
+  const tokensIn = (u.input_tokens ?? 0) + Math.round((u.cache_read_input_tokens ?? 0) * 0.1) + Math.round((u.cache_creation_input_tokens ?? 0) * 1.25);
   const tokensOut = u.output_tokens ?? 0;
   if (res.stop_reason === "refusal") throw new Error("Claude ปฏิเสธคำขอนี้");
   const text = res.content.filter((b): b is Anthropic.TextBlock => b.type === "text").map((b) => b.text).join("");

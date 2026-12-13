@@ -1,31 +1,41 @@
 /**
- * /api/ai/product-detail — ให้ AI "คิดรายละเอียดสินค้า" จากรูป + ข้อมูลที่มีอยู่
- *   POST { parent_id, extra? } → { data: { name_th, introduction, description, name_en, introduction_en, english_description, image_count } }
+ * /api/ai/product-detail — ให้ AI "คิดรายละเอียดสินค้า" จากรูป + ข้อมูลที่มีอยู่ (ป๊อป 3 ขั้น · เจ้าของเลือก 2026-12-13 รอบ 6)
  *
- * เขียนให้ 6 ช่อง (ไทย+อังกฤษพร้อมกัน)
- * ขนาด/น้ำหนัก: อ่านได้เฉพาะตัวเลขที่ "เขียนอยู่ในรูป" (รูปสเปค/อินโฟกราฟิก) — ห้ามกะจากสายตาเด็ดขาด
- * ขนาดที่กรอกไว้แล้วจะส่งไปเป็นข้อมูลประกอบ ให้ AI เขียนถึงได้ถูกต้อง
+ *   POST { parent_id, … } = ร่างเต็ม 1 ครั้ง (ดูรูป + เขียนไทย/อังกฤษ + อ่านวัสดุ/ขนาด/สายจากรูป + แปลสี SKU) ≈ ฿2
+ *     → { data: { name_th, name_en, introduction, introduction_en, lines:[{th,en}], description, english_description,
+ *                 desc_short_reason, photo, sku_colors, questions, questions_en, suggestions, image_count, … } }
+ *   POST { parent_id, part:{ target, how, doc, idx?, count? } } = คิดใหม่เฉพาะส่วน (ชื่อ / Intro / บรรทัด Description) ไม่ส่งรูป ≈ ฿0.3
+ *   POST { parent_id, sizes_only:true } = อ่านขนาดอย่างเดียว (ของเดิม — เก็บไว้ให้ผู้เรียกเก่า)
+ *   GET  ?parent_id= = รูปที่ AI จะดู (แถบรูปในป๊อป)
  *
- * สิทธิ์: ai.caption (สิทธิ์ "ใช้ AI ที่มีค่าใช้จ่าย" ตัวเดียวกับเขียนแคปชั่น)
- * prompt: ใช้ทะเบียน prompt 4 ระดับตัวเดิม โดยใช้ platform = "product_detail"
- *         → ตั้งคำสั่งแยกรายแบรนด์ได้ที่หน้า งาน → ตั้งค่า → คำสั่ง AI
+ * ประหยัดเครดิต: ย่อรูปเหลือด้านยาว 1024 ก่อนส่ง · จำรูปไว้ 5 นาที (CACHE_POINT — "คิดใหม่ทั้งหมด" ภายใน 5 นาทีจ่ายค่ารูป ~10%)
+ * ขนาด/น้ำหนัก: ตัวเลขที่เขียนในรูปใช้ได้เลย · ไม่มี = AI ประมาณ (ติดป้าย "AI เดา" ให้ตรวจ) · ตัวเลขที่ประมาณห้ามลงข้อความ
+ * ความจำ ชอบ/ไม่ชอบ/กฎ = ชุดเดียวกับป๊อปจุดเด่น (lib/desc-ai-memory · ui_config desc_ai_memory)
+ * สิทธิ์: ai.caption · prompt = ทะเบียน 4 ระดับเดิม (platform product_detail · ตั้งรายแบรนด์ได้)
  */
 import { NextRequest, NextResponse } from "next/server";
 import { apiCan } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { writeAudit } from "@/lib/audit";
-import { CAPTION_MODEL, productDetailModel, imageParts, imagesToDataUrls, openAiKey, PRODUCT_FIELD_KEYS } from "@/lib/ai-caption";
+import { productDetailModel, imageParts, imagesToDataUrls, openAiKey, PRODUCT_FIELD_KEYS } from "@/lib/ai-caption";
 import { aiChat } from "@/lib/paid-services-server";
+import { CACHE_POINT } from "@/lib/claude-ai";
 import { FIELD_SHAPE, loadProductWritingFacts, loadWritingPrompts } from "@/lib/product-writing-context-server";
 import { parentImageKeyGroups, parentImageKeys } from "@/lib/product-image-keys";
 import { POPUP_WRITING_RULES, cleanTemplate, templateInstruction } from "@/lib/ai-draft-setup";
+import { DESC_AI_MEMORY_KEY, isSimilar, memoryFor, normalizeMemory } from "@/lib/desc-ai-memory";
+import {
+  NAME_MAX, PHOTO_READ_RULES, applySkuColorTranslations, cleanStyle, styleInstruction, cleanLine, codeParts, draftLengthRules, joinLines, normalizePhotoRead,
+  pairLines, partInstruction, previousModels, skuColorsToTranslate, type DraftLine, type PartHow, type PartTarget, type SkuColorRow,
+} from "@/lib/product-detail-draft";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 export const maxDuration = 120;
 
-const MAX_IMG = 10;   // เจ้าของขอ 10 รูป — รูปสเปค/อินโฟกราฟิกมักอยู่รูปท้าย ๆ ถ้าตัดที่ 4 จะไม่เห็นตัวเลขขนาด
+const MAX_IMG = 10;   // เจ้าของขอ 10 รูป — รูปสเปค/อินโฟกราฟิกมักอยู่รูปท้าย ๆ
+const IMG_SIDE = 1024; // ย่อรูปก่อนส่ง (เจ้าของเลือก 2026-12-13 · ร่าง ≈ ฿2)
 
 const FALLBACK = [
   "คุณคือนักเขียนรายละเอียดสินค้าสำหรับร้านค้าออนไลน์ไทย (Shopee/Lazada/TikTok)",
@@ -34,29 +44,42 @@ const FALLBACK = [
   "โทนสุภาพ อ่านง่าย ชวนซื้อแต่ไม่โฆษณาเกินจริง",
 ].join(" · ");
 
+type PartDoc = { name_th?: string; name_en?: string; introduction?: string; introduction_en?: string; lines?: { th?: string; en?: string; keep?: boolean }[] };
 type Body = {
   parent_id?: string;
   extra?: string;
-  /** คำตอบของผู้ใช้ต่อคำถามที่ AI ถามกลับรอบก่อน (ถามครั้งเดียว ตอบแล้วห้ามถามซ้ำ) */
+  /** คำตอบของผู้ใช้ต่อคำถามที่ AI ถามกลับรอบก่อน / หัวข้อตามประเภท */
   answers?: { q?: string; a?: string }[];
-  /**
-   * ให้เขียนแค่บางกลุ่มช่อง — "name" | "intro" | "desc"
-   * แต่ละกลุ่มพ่วงคู่อังกฤษให้เสมอ (name → name_th + name_en)
-   * ไม่ส่ง = เขียนทุกกลุ่มเหมือนเดิม
-   */
+  /** ให้เขียนแค่บางกลุ่มช่อง — "name" | "intro" | "desc" (ไม่ส่ง = ทุกกลุ่ม) */
   fields?: string[];
-  /** ชุดแม่แบบ (Theme) ที่เลือกในป๊อป — ลำดับหัวข้อ + รูปแบบ Description (lib/ai-draft-setup) */
+  /** ชุดแม่แบบ (Theme) ที่เลือกในป๊อป */
   template?: unknown;
-  /** ข้อมูลที่ผู้ใช้เลือก/กรอกในป๊อป 5 ขั้น (จุดเด่น · ช่อง · ขนาดที่วัด · ใส่อะไรได้ · ตัวอย่างจากรุ่นเก่า) — บรรทัดละเรื่อง */
+  /** ข้อมูลที่ผู้ใช้เลือก/กรอกในป๊อป — บรรทัดละเรื่อง */
   facts?: string[];
   /** รูปที่ผู้ใช้เอาออกจากชุดที่ให้ AI ดู (R2 key) */
   skip_keys?: string[];
-  /** อ่านแค่ตัวเลขขนาดจากรูป (ขั้น "ขนาด & กล่อง") — ไม่เขียนข้อความ ถูกกว่าการร่างเต็ม */
+  /** อ่านแค่ตัวเลขขนาดจากรูป (ของเดิม) */
   sizes_only?: boolean;
+  /** ให้ AI อ่านวัสดุ/ขนาด/น้ำหนัก/สาย/ชิ้นในชุด/ลายจากรูปในรอบร่างเดียวกัน (ป๊อป 3 ขั้น) */
+  photo?: boolean;
+  /** แปลสี SKU ที่ขาดอีกภาษา (ไทย ↔ อังกฤษ) ในรอบร่างเดียวกัน */
+  colors?: boolean;
+  /** อ่าน 10 รุ่นก่อนหน้า (prefix เดียวกัน) เป็นตัวอย่างการเขียน */
+  examples?: boolean;
+  /** ช่อง "บอก AI" ตอนคิดใหม่ */
+  hint?: string;
+  /** สไตล์การเขียน standard | short | story */
+  style?: string;
+  /** ค่าที่ผู้ใช้เปลี่ยนในป๊อปแต่ยังไม่บันทึก (แบรนด์ / Collection / ชื่อรุ่น) */
+  override?: { brand_id?: string | null; collection_name?: string | null; model_name?: string | null };
+  /** คิดใหม่เฉพาะส่วน (ไม่ส่งรูป) */
+  part?: { target?: string; how?: string; doc?: PartDoc; idx?: number[]; count?: number };
 };
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
- * GET ?parent_id= → { data: { keys, groups, max } } รูปที่ AI จะดู (ลำดับเดียวกับตอนเขียน) แบ่งกลุ่ม Parent / Description / SKU ลูก — ป๊อปโชว์แถบรูป + ติ๊กเอาออก
+ * GET ?parent_id= → { data: { keys, groups, max } } รูปที่ AI จะดู (ลำดับเดียวกับตอนเขียน) แบ่งกลุ่ม Parent / Description / SKU ลูก
  */
 export async function GET(request: NextRequest): Promise<NextResponse> {
   if (!(await apiCan(request, "ai.caption")))
@@ -80,360 +103,374 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   try { body = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
   const parentId = (body.parent_id ?? "").trim();
   const extra = (body.extra ?? "").trim().slice(0, 500);
+  const hint = (body.hint ?? "").trim().slice(0, 400);
   if (!parentId) return NextResponse.json({ error: "ต้องระบุ parent_id" }, { status: 400 });
 
-  // กลุ่มช่องที่สั่งให้เขียนรอบนี้ (ไม่ส่ง = ทุกกลุ่ม) — แต่ละกลุ่มพ่วงคู่อังกฤษเสมอ
   const ALL_FIELDS = ["name", "intro", "desc"];
   const asked = Array.isArray(body.fields) ? body.fields.map((f) => String(f).trim()).filter((f) => ALL_FIELDS.includes(f)) : [];
   const pickFields = asked.length ? [...new Set(asked)] : ALL_FIELDS;
 
-  // ชุดแม่แบบ + ข้อมูลจากป๊อป 5 ขั้น (ทำความสะอาด/จำกัดความยาวกันบวม)
   const tpl = cleanTemplate(body.template);
   const tplText = tpl ? templateInstruction(tpl) : "";
   const popupFacts = (Array.isArray(body.facts) ? body.facts : [])
-    .map((x) => String(x ?? "").trim().slice(0, 400)).filter(Boolean).slice(0, 20)
+    .map((x) => String(x ?? "").trim().slice(0, 400)).filter(Boolean).slice(0, 30)
     .map((x) => `- ${x}`).join("\n");
 
   const admin = supabaseAdmin();
-
-  // ── ข้อมูลสินค้าที่มีอยู่ (ใช้เป็นบริบท ไม่ใช่ให้ AI ลอก) — ของกลาง lib/product-writing-context-server
-  //    (ใช้ร่วมกับประตู Claude/Codex → ทั้งสองทางได้ข้อมูล/กฎชุดเดียวกัน) ──
   const wf = await loadProductWritingFacts(admin, parentId);
   if (!wf) return NextResponse.json({ error: "ไม่พบสินค้า" }, { status: 404 });
   const p = wf.p;
-  const brandId = wf.brandId;
-  const brand = wf.brandName ? { name: wf.brandName } : null;
-  const cat = wf.categoryName ? { name: wf.categoryName } : null;
-  const coll = wf.collectionName ? { name: wf.collectionName } : null;
-  const tagNames = wf.tagNames;
-  const ruleInstruction = wf.ruleInstruction;
-  const ruleTopics = wf.ruleTopics;
-  const ruleHints = wf.ruleHints;
 
-  // ── รูปให้ AI ดู — ไล่ 4 ชั้นจนครบเพดาน (ของจริงแกลเลอรี Parent มักมีแค่ 1 รูป
-  //    ถ้าดึงชั้นเดียว AI จะไม่มีวันเห็นรูปสเปคที่เขียนขนาดไว้) ──
-  //    ① รูปปก ② แกลเลอรี Parent ③ รูป Description (มักเป็นรูปสเปค/อินโฟกราฟิก) ④ รูปของ SKU ลูก
-  // รูปที่ผู้ใช้ติ๊กเอาออก → ข้าม แล้วเติมรูปถัดไปให้ครบเพดาน
-  const skip = new Set((Array.isArray(body.skip_keys) ? body.skip_keys : []).map((k) => String(k)).slice(0, 40));
-  const keys = (await parentImageKeys(admin, parentId, (p.cover_image_r2_key as string | null) ?? null, MAX_IMG + skip.size))
-    .filter((k) => !skip.has(k)).slice(0, MAX_IMG);
-  const images = keys.length ? await imagesToDataUrls(keys) : [];
-
-  // ── โหมดอ่านขนาดอย่างเดียว (ป๊อปขั้น 3) — กติกาเดียวกับตอนร่าง: เอาเฉพาะตัวเลขที่เขียนอยู่ในรูป ห้ามกะ ──
-  if (body.sizes_only) {
-    if (!images.length) return NextResponse.json({ data: { sizes: null, size_source: "ไม่มีรูปให้อ่าน", image_count: 0 }, error: null });
-    let so: Record<string, unknown>;
-    try {
-      so = await aiChat("ai.product_detail", [
-        "อ่านตัวเลขขนาด/น้ำหนักของสินค้าที่ 'เขียนอยู่ในรูป' เท่านั้น (รูปสเปค อินโฟกราฟิก ป้ายวัด ตารางไซซ์)",
-        "ห้ามกะ/ประมาณจากสายตาเด็ดขาด — ไม่มีตัวเลขเขียนไว้ให้ใส่ null",
-        "แปลงหน่วยเป็น เซนติเมตร (ขนาด) และ กรัม (น้ำหนัก) ก่อนตอบ · size_length_cm = กว้าง/ยาว (ด้านยาว) · size_height_cm = สูง · size_thickness_cm = หนา/ลึก",
-        "สาย/หูกระเป๋า (เจ้าของขอ 2026-11-25): has_strap = เห็นสายสะพาย/สายคล้องคอ/สายครอสบอดี้ในรูปไหม · has_handle = เห็นหูหิ้วไหม (true/false · ดูไม่ออก = null)",
-        "ความยาวสาย/หูหิ้ว ใส่เฉพาะตัวเลขที่เขียนอยู่ในรูปเท่านั้น (strap_drop_cm = ความยาวสาย · strap_drop_max_cm = ปรับยาวได้สูงสุด · handle_drop_cm = ความสูงหูหิ้ว) ไม่มีตัวเลข = null",
-        'ตอบ JSON เท่านั้น: {"size_length_cm":ตัวเลขหรือ null,"size_height_cm":ตัวเลขหรือ null,"size_thickness_cm":ตัวเลขหรือ null,"weight_g":ตัวเลขหรือ null,"has_strap":true/false/null,"has_handle":true/false/null,"strap_drop_cm":ตัวเลขหรือ null,"strap_drop_max_cm":ตัวเลขหรือ null,"handle_drop_cm":ตัวเลขหรือ null,"source":"อ่านมาจากรูปไหน เขียนว่าอะไร"}',
-      ].join("\n"), [{ type: "text", text: `รหัสสินค้า: ${p.code ?? "-"} · มีรูป ${images.length} รูป` }, ...imageParts(images, "high")],
-      400, await productDetailModel(), { request });
-    } catch (e) {
-      return NextResponse.json({ error: e instanceof Error ? e.message : "AI ตอบกลับไม่สำเร็จ" }, { status: 502 });
-    }
-    const n2 = (k: string, max: number): number | null => {
-      const v = Number(String(so[k] ?? "").replace(/[^\d.]/g, ""));
-      return Number.isFinite(v) && v > 0 && v <= max ? Math.round(v * 100) / 100 : null;
-    };
-    const sz = { size_length_cm: n2("size_length_cm", 500), size_height_cm: n2("size_height_cm", 500), size_thickness_cm: n2("size_thickness_cm", 500), weight_g: n2("weight_g", 200000) };
-    const any = Object.values(sz).some((v) => v !== null);
-    const yn = (k: string): boolean | null => (so[k] === true || so[k] === "true" ? true : so[k] === false || so[k] === "false" ? false : null);
-    const strap = { has_strap: yn("has_strap"), has_handle: yn("has_handle"), strap_drop_cm: n2("strap_drop_cm", 300), strap_drop_max_cm: n2("strap_drop_max_cm", 300), handle_drop_cm: n2("handle_drop_cm", 100) };
-    const strapAny = Object.values(strap).some((v) => v !== null);
-    return NextResponse.json({ data: { strap: strapAny ? strap : null, sizes: any ? sz : null, size_source: String(so.source ?? "").trim().slice(0, 200) || (any ? "" : "ไม่พบตัวเลขในรูป"), image_count: images.length }, error: null });
+  // แบรนด์ที่เลือกในป๊อป (ยังไม่บันทึก) ชนะของเดิม — คำสั่ง/ความจำจะได้ตรงแบรนด์ใหม่
+  const ov = body.override ?? {};
+  const ovBrand = typeof ov.brand_id === "string" && UUID_RE.test(ov.brand_id) ? ov.brand_id : null;
+  const brandId = ovBrand ?? wf.brandId;
+  let brandName = wf.brandName;
+  if (ovBrand && ovBrand !== wf.brandId) {
+    const { data: b } = await admin.from("brands").select("name").eq("id", ovBrand).maybeSingle();
+    brandName = (b as { name?: string } | null)?.name ?? brandName;
   }
+  const collName = ov.collection_name !== undefined ? (String(ov.collection_name ?? "").trim() || null) : wf.collectionName;
+  const modelName = String(ov.model_name ?? "").trim().slice(0, 80);
 
-  // ── คำสั่ง (prompt) — เจาะจงรายแบรนด์ชนะค่ากลาง · คำสั่ง "รายช่อง" ตั้งแยกได้ทีละช่อง (lib/product-writing-context-server) ──
-  const { custom, fieldPrompts } = await loadWritingPrompts(brandId);
+  // ── โหมดอ่านขนาดอย่างเดียว (ของเดิม) ──
+  if (body.sizes_only) return sizesOnly(request, admin, parentId, p, body);
+
+  // ── คำสั่ง (prompt) + ความจำ ชอบ/ไม่ชอบ/กฎ ──
+  const [{ custom, fieldPrompts }, memRes] = await Promise.all([
+    loadWritingPrompts(brandId),
+    admin.from("ui_config").select("value").eq("key", DESC_AI_MEMORY_KEY).maybeSingle(),
+  ]);
+  const memory = memoryFor(normalizeMemory((memRes.data as { value?: unknown } | null)?.value ?? null), brandId);
+  const memoryText = [
+    memory.liked.length ? `ข้อความที่ผู้ใช้ "ชอบ" (ใส่เมื่อเหมาะกับสินค้านี้เท่านั้น):\n${memory.liked.slice(0, 30).map((e) => `- ${e.text}`).join("\n")}` : "",
+    memory.disliked.length ? `ข้อความที่ผู้ใช้ "ไม่ชอบ" (ห้ามเขียนข้อความนี้หรือความหมายคล้ายกันเด็ดขาด):\n${memory.disliked.slice(0, 40).map((e) => `- ${e.text}`).join("\n")}` : "",
+    memory.rules.length ? `กฎที่ผู้ใช้ตั้งไว้ (ต้องทำตาม):\n${memory.rules.slice(0, 25).map((e) => `- ${e.text}`).join("\n")}` : "",
+  ].filter(Boolean).join("\n\n");
+  const disliked = memory.disliked.map((e) => e.text);
   const hasCustom = !!custom.trim();
   const hasFieldPrompts = Object.keys(fieldPrompts).length > 0;
-  // รูปแบบผลลัพธ์ของแต่ละช่อง = FIELD_SHAPE (ของกลาง lib/product-writing-context-server)
-  /** คำอธิบายในโครง JSON — ใช้คำกลาง ๆ เท่านั้น (เอาคำสั่งของเจ้าของยัดในนี้ทำให้รูปแบบเพี้ยน) */
-  const fieldDesc = (_field: string, fallback: string) => fallback;
-  const system = [
-    // ไม่มีคำสั่งของเจ้าของ → ใช้ persona ในโค้ด · มีคำสั่งเอง → persona มาจากคำสั่งนั้น (ปิดท้าย)
-    ...(hasCustom ? [] : [FALLBACK, ""]),
-    // โครงสร้าง JSON + กติกาความปลอดภัย มาก่อน · คำสั่งของผู้ใช้ไปปิดท้าย (ตัวท้ายมีน้ำหนักสุด)
-    "ตอบเป็น JSON เท่านั้น ตามรูปแบบนี้ (ทุกช่องเป็นข้อความ):",
-    // ⚠️ คำอธิบายฟิลด์ต้องเป็น "กลาง" ห้ามใส่ข้อจำกัดสไตล์ (เช่น ห้ามใส่รหัส / ไม่เกิน 80 ตัวอักษร)
-    //    เพราะจะไปขัดกับคำสั่งที่เจ้าของตั้งไว้เอง (เคสจริง: ตั้งให้ใส่ Collection + SEO + รหัส แต่ AI ไม่ทำตาม)
-    // คำอธิบายแต่ละช่อง = คำสั่งรายช่องที่เจ้าของตั้งไว้ (ถ้าตั้ง) ไม่งั้นใช้คำกลาง ๆ
-    `{"name_th":"${fieldDesc("name_th", "ชื่อสินค้าภาษาไทย")}",`,
-    `"introduction":"${fieldDesc("introduction", "ข้อความโปรยเปิดภาษาไทย")}",`,
-    `"description":"${fieldDesc("description", "รายละเอียดภาษาไทย")}",`,
-    // ฝั่งอังกฤษ = แปลจากฝั่งไทยให้ตรงกัน (ไม่ต้องตั้งคำสั่งซ้ำ — คำสั่งฝั่งไทยคุมโครงสร้างอยู่แล้ว)
-    `"name_en":"ฉบับภาษาอังกฤษของ name_th — แปลให้ตรงกัน โครงสร้าง/ลำดับ/รหัสสินค้าเหมือนกัน",`,
-    `"introduction_en":"ฉบับภาษาอังกฤษของ introduction — แปลให้ตรงกันทุกประเด็น",`,
-    `"english_description":"ฉบับภาษาอังกฤษของ description — แปลให้ตรงกัน หัวข้อและจำนวนบรรทัดเท่ากัน",`,
-    `"sizes":{"size_length_cm":ตัวเลขหรือ null,"size_height_cm":ตัวเลขหรือ null,"size_thickness_cm":ตัวเลขหรือ null,"weight_g":ตัวเลขหรือ null,"warranty":"ข้อความหรือ null","source":"บอกสั้น ๆ ว่าอ่านตัวเลขมาจากไหน เช่น 'รูปที่ 3 เขียนว่า 34*22*12 cm'"},`,
-    `"questions":["คำถามภาษาไทยที่อยากถามผู้ใช้ ถ้ามีอะไรไม่แน่ใจหรือดูจากรูปไม่ออก (สูงสุด 5 ข้อ สั้น ตรงประเด็น)"],`,
-    `"questions_en":["คำถามชุดเดียวกันฉบับภาษาอังกฤษ เรียงลำดับตรงกับ questions"],`,
-    `"suggestions":["สิ่งที่ควรเติมข้อมูลในระบบเพื่อให้รายละเอียดสมบูรณ์ขึ้น (สูงสุด 5 ข้อ)"]}`,
-    ...(pickFields.length < 3 ? ["",
-      `⚠️ รอบนี้ให้เขียนแค่: ${pickFields.map((f) => ({ name: "ชื่อสินค้า (name_th + name_en)", intro: "Introduction (ไทย + อังกฤษ)", desc: "Description (ไทย + อังกฤษ)" }[f] ?? f)).join(" · ")}`,
-      "ช่องที่ไม่ได้สั่ง ให้ตอบเป็นข้อความว่าง \"\" (ห้ามเขียนอะไรลงไป) — ของเดิมในระบบจะไม่ถูกแตะ",
-    ] : []),
-    "",
-    // กติกาคุณภาพ/ตัวอย่าง = ใช้เฉพาะตอน "ไม่มีคำสั่งของเจ้าของ" — ถ้ามีคำสั่งเองแล้ว
-    // ตัวอย่างของเราจะไปแข่งกับสไตล์ที่เจ้าของกำหนด (AI เลียนตัวอย่างเราแทนคำสั่งจริง)
+  const photoOn = body.photo === true;
+
+  // ── ข้อมูลสินค้า (บริบท) ──
+  const answerTxt = (body.answers ?? [])
+    .filter((a) => a && a.q && a.a).slice(0, 20)
+    .map((a) => `- ${String(a.q).slice(0, 200)} → ${String(a.a).slice(0, 300)}`).join("\n");
+  const factsText = [
+    `รหัสสินค้า: ${p.code ?? "-"}`,
+    brandName ? `แบรนด์: ${brandName}` : "",
+    wf.brandCard,
+    collName ? `Collection (คอลเลกชัน): ${collName}` : "Collection (คอลเลกชัน): ไม่มี — สินค้าตัวนี้ไม่ได้ระบุคอลเลกชัน ห้ามเดาหรือหยิบคำจากชื่อเดิมมาใช้เป็น Collection",
+    modelName ? `ชื่อรุ่น (Model name): ${modelName}` : "",
+    wf.categoryName ? `หมวดสินค้า: ${wf.categoryName}` : "",
+    wf.tagNames.length ? `แท็ก: ${wf.tagNames.join(", ")}` : "",
+    wf.colors.length ? `สี/ลายที่มีขาย (${wf.colors.length} แบบ): ${wf.colors.join(", ")}` : "",
+    wf.variants.length ? `ไซซ์/แบบย่อยที่มีจริง: ${wf.variants.join(", ")}` : "",
+    wf.priceText ? `ราคาขาย: ${wf.priceText} (ใช้เป็นบริบทได้ แต่ห้ามเขียนราคาลงในข้อความ)` : "",
+    p.name_th ? `ชื่อเดิม (ไทย): ${p.name_th}` : "",
+    p.introduction ? `Introduction เดิม: ${String(p.introduction).slice(0, 600)}` : "",
+    p.description ? `Description เดิม: ${String(p.description).slice(0, 900)}` : "",
+    wf.sizeText ? `ขนาดที่วัดไว้แล้วในระบบ: ${wf.sizeText}` : "",
+    wf.ruleHints ? `ข้อมูลประจำสินค้าประเภทนี้ (ตั้งไว้ล่วงหน้า เชื่อถือได้): ${wf.ruleHints}` : "",
+    extra ? `ข้อมูลเพิ่มเติมจากผู้ใช้ (เชื่อถือได้ ให้ใช้): ${extra}` : "",
+    popupFacts ? `ข้อมูลที่ผู้ใช้เลือก/กรอกในป๊อป (เชื่อถือได้ ให้ใช้ให้ครบ):\n${popupFacts}` : "",
+    answerTxt ? `ผู้ใช้ตอบคำถามแล้ว (เชื่อถือได้ ให้ใช้และห้ามถามซ้ำ):\n${answerTxt}` : "",
+  ].filter(Boolean).join("\n");
+
+  // ── กติกาที่ใช้ร่วมกันทั้งร่างเต็มและคิดใหม่เฉพาะส่วน ──
+  const ruleBlock = [
     ...(hasCustom ? [
       "กติกาพื้นฐาน (คำสั่งของผู้ใช้ด้านล่างสำคัญกว่า ถ้าขัดกันให้ทำตามผู้ใช้):",
       "- ห้ามเขียนหัวข้อที่ไม่มีข้อมูล — ถ้าไม่มีข้อมูล ให้ตัดบรรทัดนั้นทิ้ง",
-      // ⚠️ เดิมเขียนรวมว่า 'ใช้ข้อมูลจริงให้หมด' → AI เอารายการสีทั้งหมดไปต่อท้ายชื่อสินค้า
-      "- ข้อมูลจริงด้านล่าง (น้ำหนัก ประกัน ไซซ์ สี) ให้ใช้ในช่อง introduction/description — ห้ามยัดลงในชื่อสินค้า เว้นแต่คำสั่งเฉพาะช่องชื่อสินค้าสั่งให้ใส่",
+      "- ข้อมูลจริง (น้ำหนัก ประกัน ไซซ์ สี) ให้ใช้ในช่อง introduction/description — ห้ามยัดลงในชื่อสินค้า เว้นแต่คำสั่งเฉพาะช่องชื่อสินค้าสั่งให้ใส่",
       "- ชื่อสินค้าให้ทำตามคำสั่งเฉพาะช่องเป๊ะ ๆ ห้ามเติมอะไรเกินกว่าที่คำสั่งบอก (ห้ามไล่รายชื่อสีทุกสี)",
     ] : [
-      "กติกาการเขียนให้ได้คุณภาพ (สำคัญ — ปัญหาที่เจอบ่อย):",
+      "กติกาการเขียนให้ได้คุณภาพ:",
       "- ห้ามเขียนหัวข้อที่ไม่มีข้อมูล เช่น 'อุปกรณ์เสริม: ไม่มี' — ถ้าไม่มีข้อมูล ให้ตัดบรรทัดนั้นทิ้งเลย",
-      "- ห้ามใช้ชื่อหัวข้อผิดรูป เช่น 'ช่องการใช้งาน' · ใช้คำที่คนไทยเขียนจริง: วัสดุ / ขนาด / การใช้งาน / จุดเด่น / ในกล่อง",
-      "- ต้องใช้ข้อมูลจริงที่ให้ไว้ด้านล่างให้หมด (น้ำหนัก ประกัน ไซซ์ที่มี ราคา ฯลฯ) อย่าปล่อยทิ้ง",
+      "- ใช้คำที่คนไทยเขียนจริง เช่น วัสดุ / ขนาด / การใช้งาน / ในชุด",
       "- ห้ามเขียนคำซ้ำซ้อนแบบ 'ขนาดสินค้า: ขนาด L ...' → เขียน 'ขนาด: L 37-41 นิ้ว · M 33-37 นิ้ว'",
-      "- ชื่อสินค้า: สั้น กระชับ ไม่เกิน 80 ตัวอักษร",
-      "- Introduction ต้องเป็นประโยคขายที่อ่านลื่น 2-3 บรรทัด ไม่ใช่การไล่คุณสมบัติ",
-      "- Description ให้ขึ้นต้นด้วย '- ' เรียงจากสิ่งที่ลูกค้าสนใจก่อน (วัสดุ → ขนาด/ไซซ์ → การใช้งาน → จุดเด่น → ประกัน)",
+      "- Description เรียงจากสิ่งที่ลูกค้าสนใจก่อน (วัสดุ → ขนาด/ไซซ์ → การใช้งาน → ประกัน)",
       "",
       "ตัวอย่างบรรทัด Description ที่ดี (เลียนแบบสไตล์นี้ ไม่ใช่ลอกเนื้อหา):",
       "- วัสดุ: หนังวัวแท้ผิวเรียบ เย็บขอบเก็บงานเรียบร้อย ยิ่งใช้ยิ่งขึ้นเงา",
       "- ไซซ์: S (29-33 นิ้ว) · M (33-37 นิ้ว) · L (37-41 นิ้ว) — วัดรอบเอวจริงแล้วเลือกไซซ์ที่ครอบ",
-      "- งานสลักชื่อ: สลักชื่อบนสายได้ตามต้องการ เหมาะเป็นของขวัญให้คนสำคัญ",
+      "- สลักชื่อบนสายได้ตามต้องการ เหมาะเป็นของขวัญให้คนสำคัญ",
     ]),
     "",
-    "กติกาเรื่องคำถาม:",
-    "- ต้องเขียนข้อความให้ครบทุกช่องก่อนเสมอ ห้ามรอคำตอบ — ส่วนที่ไม่แน่ใจให้เขียนแบบกลาง ๆ ไม่ระบุตัวเลข/ข้อเท็จจริงที่ยังไม่รู้",
-    "- ถ้ามีหัวข้อที่ 'ต้องมีเสมอ' แต่มองจากรูปไม่ออก ให้ถามใน questions ทุกครั้ง (เช่น จำนวนช่องใส่บัตร)",
-    "- ไม่มีอะไรต้องถาม ให้ questions เป็น []",
-    "",
-    "กติกาเรื่องขนาด (สำคัญมาก):",
-    "- ใส่ตัวเลขใน sizes ได้เฉพาะเมื่อ 'มีตัวเลขเขียนอยู่ในรูป' เช่น รูปสเปค อินโฟกราฟิก ป้ายวัดขนาด ตารางไซซ์ หรือมีให้ในข้อมูลด้านล่าง",
-    "- ห้ามกะ/ประมาณ/เดาขนาดหรือน้ำหนักจากสายตาเด็ดขาด — ถ้าไม่มีตัวเลขเขียนไว้ ให้ใส่ null ทุกช่อง และ source ว่า 'ไม่พบตัวเลขในรูป'",
-    "- หน่วยต้องแปลงเป็น: เซนติเมตร (cm) สำหรับขนาด และ กรัม (g) สำหรับน้ำหนัก · ถ้าในรูปเป็นนิ้ว/มม./กก. ให้แปลงก่อน",
-    "- ในข้อความ Description ห้ามใส่ตัวเลขขนาดที่ไม่ได้มาจากรูปหรือข้อมูลที่ให้ไว้",
-    "",
-    "ห้ามใส่คีย์อื่นนอกจากนี้",
-
-    // ── คำสั่งของเจ้าของร้าน ปิดท้าย = มีน้ำหนักสูงสุด ──
-    // (ยกเว้นกติกาความปลอดภัย: ห้ามแต่งข้อมูลที่ไม่เห็น / ห้ามเดาขนาด / ต้องเป็น JSON ตามคีย์ที่กำหนด)
+    "กติกาเรื่องตัวเลข:",
+    "- ในข้อความ Introduction / Description ห้ามใส่ตัวเลขขนาด/น้ำหนักที่ไม่ได้ 'เขียนอยู่ในรูป' หรือ 'ให้ไว้ในข้อมูล' (ตัวเลขที่ประมาณเองห้ามลงข้อความ)",
+    "- ห้ามเดาประกัน — ใช้เฉพาะที่ผู้ใช้เลือกในข้อมูล",
     ...(hasCustom ? [
       "",
       "════════ คำสั่งของเจ้าของร้าน (สำคัญที่สุด — ทำตามนี้เป็นหลัก) ════════",
       custom.trim(),
       "════════════════════════════════════════════════",
-      "ถ้าคำสั่งด้านบนนี้ขัดกับคำอธิบายฟิลด์หรือกติกาการเขียนก่อนหน้า ให้ทำตามคำสั่งของเจ้าของร้าน",
-      "(ยังคงห้าม: แต่งข้อมูลที่มองไม่เห็น · เดาตัวเลขขนาด/น้ำหนัก · ตอบไม่เป็น JSON ตามคีย์ที่กำหนด)",
+      "ถ้าคำสั่งด้านบนนี้ขัดกับกติกาก่อนหน้า ให้ทำตามคำสั่งของเจ้าของร้าน",
+      "(ยังคงห้าม: แต่งข้อมูลที่มองไม่เห็น · เขียนตัวเลขขนาดที่ประมาณเองลงข้อความ · ตอบไม่เป็น JSON ตามคีย์ที่กำหนด)",
     ] : []),
-    ...(ruleInstruction ? ["", "คำสั่งเพิ่มสำหรับสินค้าประเภทนี้ (ทำร่วมกับคำสั่งเจ้าของร้าน):", ruleInstruction] : []),
+    ...(wf.ruleInstruction ? ["", "คำสั่งเพิ่มสำหรับสินค้าประเภทนี้ (ทำร่วมกับคำสั่งเจ้าของร้าน):", wf.ruleInstruction] : []),
     ...(tplText ? ["", tplText] : []),
-    ...(tpl || popupFacts ? ["", POPUP_WRITING_RULES] : []),
-    ...(ruleTopics.length ? ["", "หัวข้อที่ต้องมีใน Description เสมอ (ถ้าดูจากรูปไม่ออก ให้ถามใน questions):",
-      ...ruleTopics.map((t) => `- ${t}`)] : []),
-    // ── คำสั่งรายช่อง = ตัวสุดท้ายจริง ๆ ของ prompt (ตำแหน่งที่โมเดลให้น้ำหนักสูงสุด) ──
-    //    ต้องอยู่หลังทั้งคำสั่งรวมและกฎประเภทสินค้า ไม่งั้นสองอันนั้นจะกลบทับ
+    ...(styleInstruction(cleanStyle(body.style)) ? ["", styleInstruction(cleanStyle(body.style))] : []),
+    "", POPUP_WRITING_RULES,
+    "", draftLengthRules(NAME_MAX),
+    ...(wf.ruleTopics.length ? ["", "หัวข้อที่ควรมีใน Description (ถ้าดูจากรูปไม่ออก ให้ถามใน questions):", ...wf.ruleTopics.map((t) => `- ${t}`)] : []),
     ...(hasFieldPrompts ? [
       "",
       "════════ คำสั่งเฉพาะแต่ละช่อง (สำคัญสูงสุด — ทับทุกข้อด้านบน) ════════",
       ...PRODUCT_FIELD_KEYS.filter(({ field }) => fieldPrompts[field]).map(({ field, label, en }) =>
-        [`▸ ${field} (${label}) — ใช้กับ ${en} ด้วย โดย ${en} = ฉบับแปลอังกฤษของ ${field} โครงสร้างเดียวกันเป๊ะ ๆ:`,
-          fieldPrompts[field],
-          FIELD_SHAPE[field] ? `[${FIELD_SHAPE[field]}]` : "",
-        ].filter(Boolean).join("\n")),
-      "",
-      "ถ้าคำสั่งข้างบนขอ 'Checklist สิ่งที่ยังไม่แน่ใจ' → ใส่ใน questions · ขอ 'แนะนำรูปที่ควรถ่ายเพิ่ม' → ใส่ใน suggestions",
-      "ห้ามเขียน Checklist / คำแนะนำรูป / คำถาม ลงในข้อความของช่องใด ๆ (ช่องข้อความมีแต่เนื้อหาขายสินค้า)",
+        [`▸ ${field} (${label}) — ใช้กับ ${en} ด้วย โดย ${en} = ฉบับแปลอังกฤษของ ${field}:`, fieldPrompts[field], FIELD_SHAPE[field] ? `[${FIELD_SHAPE[field]}]` : ""].filter(Boolean).join("\n")),
+      "ห้ามเขียน Checklist / คำแนะนำรูป / คำถาม ลงในข้อความของช่องใด ๆ (ใส่ใน questions / suggestions แทน)",
       "════════════════════════════════════════════════",
-      "ช่องที่ไม่มีคำสั่งเฉพาะ ให้ทำตามคำสั่งรวม/กติกาด้านบน",
-      "ช่องภาษาอังกฤษไม่ต้องคิดใหม่ — แปลจากช่องไทยคู่ของมันให้ตรงกัน (ชื่อแบรนด์/Collection/รหัสสินค้า/คำ SEO ที่เป็นภาษาอังกฤษอยู่แล้ว ให้คงไว้เหมือนเดิม) และห้ามส่งค่าว่าง",
-      "",
-      "ขั้นตอนบังคับก่อนส่งคำตอบ: ไล่คำสั่งเฉพาะช่องข้างบน 'ทีละข้อ' เทียบกับข้อความที่เขียน",
-      "ถ้าข้อไหนยังไม่ผ่าน (ลำดับคำผิด · ขาดคำที่สั่งให้มี · ยาวเกินที่กำหนด · มีของที่สั่งห้าม) ให้แก้แล้วตรวจใหม่ก่อนส่ง",
     ] : []),
+  ];
+
+  const model = await productDetailModel();
+  const sb = supabaseFromRequest(request);
+  const actor = async () => { try { const { data: u } = await sb.auth.getUser(); return { id: u?.user?.id ?? null, name: u?.user?.email ?? null }; } catch { return { id: null, name: null }; } };
+
+  // ════════ คิดใหม่เฉพาะส่วน (ไม่ส่งรูป) ════════
+  if (body.part) {
+    const target = (["name", "intro", "desc"].includes(String(body.part.target)) ? body.part.target : "desc") as PartTarget;
+    const how = (["redo", "shorter", "longer", "lines", "fill"].includes(String(body.part.how)) ? body.part.how : "redo") as PartHow;
+    const doc = body.part.doc ?? {};
+    const lines = (Array.isArray(doc.lines) ? doc.lines : []).slice(0, 20).map((l) => ({ th: cleanLine(l?.th), en: cleanLine(l?.en), keep: l?.keep !== false }));
+    const idx = (Array.isArray(body.part.idx) ? body.part.idx : []).map(Number).filter((i) => Number.isInteger(i) && i >= 0 && i < lines.length);
+    const count = target === "desc" ? (how === "fill" ? Math.max(1, Math.min(8, Number(body.part.count) || 1)) : Math.max(1, idx.length)) : 1;
+    const docText = [
+      "ข้อความปัจจุบันในป๊อป:",
+      `ชื่อสินค้า: ${String(doc.name_th ?? "").slice(0, 200)} | ${String(doc.name_en ?? "").slice(0, 200)}`,
+      `Introduction: ${String(doc.introduction ?? "").slice(0, 1500)}`,
+      "Description:",
+      ...lines.map((l, i) => `${i + 1}. ${l.th}${l.en ? ` | ${l.en}` : ""}${target === "desc" ? (idx.includes(i) ? "   ← ให้เขียนใหม่" : "   (เก็บไว้ ห้ามซ้ำ)") : ""}`),
+    ].join("\n");
+    let out: Record<string, unknown>;
+    try {
+      out = await aiChat("ai.product_detail", [
+        ...(hasCustom ? [] : [FALLBACK, ""]),
+        ...ruleBlock,
+        "",
+        "ตอบเป็น JSON เท่านั้น ตามรูปแบบในคำสั่งท้ายสุด (ภาษาอังกฤษ = แปลจากภาษาไทยให้ตรงกัน)",
+      ].join("\n"), [{ type: "text", text: [
+        factsText, memoryText, docText,
+        hint ? `ผู้ใช้บอก AI เพิ่ม (ทำตามนี้): ${hint}` : "",
+        `คำสั่งรอบนี้: ${partInstruction(target, how, { count })}`,
+      ].filter(Boolean).join("\n\n") }], 1100, model, { request });
+    } catch (e) {
+      return NextResponse.json({ error: e instanceof Error ? e.message : "AI ตอบกลับไม่สำเร็จ" }, { status: 502 });
+    }
+    const data: Record<string, unknown> = { target, how };
+    if (target === "name") {
+      data.name_th = fixName(String(out.name_th ?? ""), p.code);
+      data.name_en = fixName(String(out.name_en ?? ""), p.code);
+    } else if (target === "intro") {
+      data.introduction = String(out.introduction ?? "").trim().slice(0, 2000);
+      data.introduction_en = String(out.introduction_en ?? "").trim().slice(0, 2000);
+    } else {
+      const kept = lines.filter((_, i) => !idx.includes(i)).map((l) => l.th);
+      const raw = Array.isArray(out.lines) ? out.lines : [];
+      const got: DraftLine[] = raw.map((x) => (x && typeof x === "object" ? { th: cleanLine((x as Record<string, unknown>).th), en: cleanLine((x as Record<string, unknown>).en) } : { th: "", en: "" }))
+        .filter((l) => l.th && !disliked.some((d) => isSimilar(d, l.th)) && !kept.some((k) => isSimilar(k, l.th)))
+        .slice(0, count);
+      data.lines = got;
+      data.desc_short_reason = String(out.desc_short_reason ?? "").trim().slice(0, 200);
+    }
+    if (!data.name_th && !data.introduction && !(Array.isArray(data.lines) && data.lines.length))
+      return NextResponse.json({ error: "AI ไม่ได้ส่งข้อความกลับมา — ลองกดอีกครั้ง หรือพิมพ์บอก AI ให้ชัดขึ้น" }, { status: 502 });
+    try {
+      const a = await actor();
+      await writeAudit(admin, { action: "ai_product_detail", entityType: "parent_skus_v2", entityId: parentId, actorId: a.id, actorName: a.name,
+        metadata: { code: p.code ?? null, part: `${target}:${how}`, has_hint: !!hint, model } });
+    } catch { /* audit ล้มไม่ควรทำให้ผู้ใช้เสียงาน */ }
+    return NextResponse.json({ data, error: null });
+  }
+
+  // ════════ ร่างเต็ม ════════
+  // รูป (ย่อก่อนส่ง) · รูปที่ผู้ใช้ติ๊กเอาออก = ข้ามแล้วเติมรูปถัดไป
+  const skip = new Set((Array.isArray(body.skip_keys) ? body.skip_keys : []).map((k) => String(k)).slice(0, 40));
+  const [keys, colorRows, exampleRows] = await Promise.all([
+    parentImageKeys(admin, parentId, (p.cover_image_r2_key as string | null) ?? null, MAX_IMG + skip.size).then((ks) => ks.filter((k) => !skip.has(k)).slice(0, MAX_IMG)),
+    body.colors
+      ? admin.from("skus_v2").select("id, code, color_th, color").eq("parent_sku_id", parentId).not("is_active", "is", false).order("code").limit(200)
+        .then((r) => skuColorsToTranslate(((r.data ?? []) as SkuColorRow[])).slice(0, 60))
+      : Promise.resolve([] as SkuColorRow[]),
+    body.examples && codeParts(p.code)
+      ? admin.from("parent_skus_v2").select("code, name_th, introduction, description").ilike("code", `${codeParts(p.code)?.prefix}%`).not("description", "is", null).limit(300)
+        .then((r) => previousModels(String(p.code ?? ""), ((r.data ?? []) as { code: string | null; name_th: string | null; introduction: string | null; description: string | null }[]), 10))
+      : Promise.resolve([] as { code: string | null; name_th: string | null; introduction: string | null; description: string | null }[]),
+  ]);
+  const images = keys.length ? await imagesToDataUrls(keys, { maxSide: IMG_SIDE }) : [];
+
+  const shape = [
+    "ตอบเป็น JSON เท่านั้น ตามรูปแบบนี้:",
+    `{"name_th":"ชื่อสินค้าภาษาไทย","name_en":"ฉบับภาษาอังกฤษของ name_th",`,
+    `"introduction":"ข้อความโปรยเปิดภาษาไทย","introduction_en":"ฉบับภาษาอังกฤษของ introduction",`,
+    `"desc_th":["บรรทัด Description ภาษาไทย ข้อละ 1 เรื่อง"],"desc_en":["ฉบับอังกฤษ เรียงตรงกับ desc_th"],"desc_short_reason":"ถ้าเขียนได้ไม่ถึงขั้นต่ำ บอกเหตุผลสั้น ๆ ไม่งั้นเว้นว่าง",`,
+    ...(photoOn ? [`"photo":{"materials":["วัสดุ"],"materials_en":["material"],"size_length_cm":ตัวเลขหรือ null,"size_height_cm":ตัวเลขหรือ null,"size_thickness_cm":ตัวเลขหรือ null,"weight_g":ตัวเลขหรือ null,"size_from":"written|estimate|none","odd_size":true/false,"has_strap":true/false/null,"has_handle":true/false/null,"strap_drop_cm":ตัวเลขหรือ null,"strap_drop_max_cm":ตัวเลขหรือ null,"handle_drop_cm":ตัวเลขหรือ null,"pieces":"ของในชุด","pattern":"ลาย/สีหลัก","source":"อ่านมาจากรูปไหน"},`] : []),
+    ...(colorRows.length ? [`"sku_colors":[{"code":"รหัส SKU","th":"ชื่อสีภาษาไทย","en":"English colour name"}],`] : []),
+    `"questions":["คำถามภาษาไทยที่อยากถามผู้ใช้ ถ้าไม่แน่ใจ (สูงสุด 5 ข้อ)"],"questions_en":["คำถามชุดเดียวกันฉบับอังกฤษ"],`,
+    `"suggestions":["สิ่งที่ควรเติมข้อมูลในระบบ (สูงสุด 5 ข้อ)"]}`,
+    ...(pickFields.length < 3 ? ["",
+      `⚠️ รอบนี้ให้เขียนแค่: ${pickFields.map((f) => ({ name: "ชื่อสินค้า (name_th + name_en)", intro: "Introduction (ไทย + อังกฤษ)", desc: "Description (desc_th + desc_en)" }[f] ?? f)).join(" · ")}`,
+      "ช่องข้อความที่ไม่ได้สั่ง ให้ตอบเป็นค่าว่าง (\"\" หรือ []) — ของเดิมในระบบจะไม่ถูกแตะ",
+    ] : []),
+    "ห้ามใส่คีย์อื่นนอกจากนี้",
+  ];
+  const system = [
+    ...(hasCustom ? [] : [FALLBACK, ""]),
+    ...shape, "",
+    ...ruleBlock,
+    ...(photoOn ? ["", PHOTO_READ_RULES] : []),
+    ...(colorRows.length ? ["", "สี SKU: แปลชื่อสีให้ฝั่งที่ขาด (ไทย ↔ อังกฤษ) ใช้คำที่ร้านค้าออนไลน์ไทยใช้จริง เช่น Navy → กรมท่า · แดง → Red · คงฝั่งที่มีอยู่ไว้ตามเดิม ใส่ใน sku_colors ทุกรหัสที่ให้มา"] : []),
+    "",
+    "กติกาเรื่องคำถาม: เขียนข้อความให้ครบทุกช่องก่อนเสมอ ห้ามรอคำตอบ · ส่วนที่ไม่แน่ใจให้เขียนแบบกลาง ๆ · ไม่มีอะไรต้องถาม = []",
   ].join("\n");
 
-  // ขนาดที่วัดไว้ + สี/ไซซ์/ช่วงราคาจาก SKU ลูก — คิดไว้แล้วในของกลาง (AI เขียนได้แม่นขึ้นมาก)
-  const sizeTxt = wf.sizeText;
-  const colorSet = wf.colors;
-  const variantSet = wf.variants;
-  const priceTxt = wf.priceText;
+  const examplesText = exampleRows.length ? [
+    `ตัวอย่างงานเขียนของรุ่นก่อนหน้าในแบรนด์เดียวกัน ${exampleRows.length} รุ่น (ดูสไตล์/โครงสร้าง/น้ำเสียง — ห้ามลอกข้อมูลที่ไม่ตรงกับสินค้านี้):`,
+    ...exampleRows.map((r) => [`▸ ${r.code}`, r.name_th ? `ชื่อ: ${String(r.name_th).slice(0, 140)}` : "", r.introduction ? `Intro: ${String(r.introduction).slice(0, 420)}` : "", `Description: ${String(r.description ?? "").slice(0, 520)}`].filter(Boolean).join("\n")),
+  ].join("\n\n") : "";
+  const colorText = colorRows.length
+    ? `สี SKU ที่ขาดอีกภาษา (แปลให้ครบทุกรหัส):\n${colorRows.map((r) => `- ${r.code}: ไทย = ${r.color_th?.trim() || "(ว่าง)"} · อังกฤษ = ${r.color?.trim() || "(ว่าง)"}`).join("\n")}`
+    : "";
+  const tail = hasFieldPrompts
+    ? ["กติกาที่ต้องตรวจก่อนตอบ (คำสั่งเฉพาะช่อง — ทำให้ครบทุกข้อ):",
+      ...PRODUCT_FIELD_KEYS.filter(({ field }) => fieldPrompts[field])
+        .map(({ field, en }) => [`▸ ${field} (และ ${en} = ฉบับแปล):`, fieldPrompts[field], FIELD_SHAPE[field] ? `[${FIELD_SHAPE[field]}]` : ""].filter(Boolean).join("\n"))].join("\n")
+    : "";
 
-  // คำตอบที่ผู้ใช้ตอบคำถามของ AI รอบก่อน — เชื่อถือได้เท่าข้อมูลในระบบ
-  const answerTxt = (body.answers ?? [])
-    .filter((a) => a && a.q && a.a).slice(0, 20)
-    .map((a) => `- ${String(a.q).slice(0, 200)} → ${String(a.a).slice(0, 300)}`).join("\n");
-
-  const brandCard = wf.brandCard;
-  const facts = [
-    `รหัสสินค้า: ${p.code ?? "-"}`,
-    brand?.name ? `แบรนด์: ${brand.name}` : "",
-    brandCard,   // การ์ดรู้จักแบรนด์ (ของกลาง) — ว่าง = ยังไม่ได้ทำการ์ด
-    // ต้องบอกทั้ง "มี" และ "ไม่มี" — ไม่งั้น AI เดาเอาจากชื่อเดิมว่ามี Collection
-    (coll as { name?: string } | null)?.name
-      ? `Collection (คอลเลกชัน): ${(coll as { name?: string }).name}`
-      : "Collection (คอลเลกชัน): ไม่มี — สินค้าตัวนี้ไม่ได้ระบุคอลเลกชัน ห้ามเดาหรือหยิบคำจากชื่อเดิมมาใช้เป็น Collection",
-    cat?.name ? `หมวดสินค้า: ${cat.name}` : "",
-    tagNames.length ? `แท็ก: ${tagNames.join(", ")}` : "",
-    colorSet.length ? `สี/ลายที่มีขาย (${colorSet.length} แบบ): ${colorSet.join(", ")}` : "",
-    variantSet.length ? `ไซซ์/แบบย่อยที่มีจริง: ${variantSet.join(", ")}` : "",
-    priceTxt ? `ราคาขาย: ${priceTxt} (ใช้เป็นบริบทได้ แต่ห้ามเขียนราคาลงในข้อความ)` : "",
-    p.name_th ? `ชื่อเดิม (ไทย): ${p.name_th}` : "",
-    p.introduction ? `Introduction เดิม: ${String(p.introduction).slice(0, 600)}` : "",
-    p.description ? `Description เดิม: ${String(p.description).slice(0, 900)}` : "",
-    sizeTxt ? `ขนาดที่วัดไว้แล้วในระบบ: ${sizeTxt}` : "ระบบยังไม่มีข้อมูลขนาด — ถ้ารูปไหนมีตัวเลขขนาดเขียนไว้ ให้อ่านมาใส่ใน sizes",
-    ruleHints ? `ข้อมูลประจำสินค้าประเภทนี้ (ตั้งไว้ล่วงหน้า เชื่อถือได้): ${ruleHints}` : "",
-    extra ? `ข้อมูลเพิ่มเติมจากผู้ใช้ (เชื่อถือได้ ให้ใช้): ${extra}` : "",
-    popupFacts ? `ข้อมูลที่ผู้ใช้เลือก/กรอกในขั้นตอนก่อนหน้า (เชื่อถือได้ ให้ใช้ให้ครบ):\n${popupFacts}` : "",
-    answerTxt ? `ผู้ใช้ตอบคำถามที่ถามไปรอบก่อนแล้ว (เชื่อถือได้ ให้ใช้และห้ามถามซ้ำ):\n${answerTxt}` : "",
-    images.length ? `มีรูปสินค้าให้ดู ${images.length} รูป` : "ไม่มีรูปให้ดู — เขียนจากข้อมูลข้อความเท่านั้น และเขียนแบบไม่ระบุรายละเอียดที่มองไม่เห็น",
-  ].filter(Boolean).join("\n");
-
-  // โมเดลที่ผู้ดูแลเลือกไว้ในหน้าตั้งค่า (ไม่ตั้ง = ค่าเริ่มต้น gpt-4o-mini)
-  const model = await productDetailModel();
   let out: Record<string, unknown>;
   try {
-    // ย้ำคำสั่งรายช่องเป็น "ข้อความสุดท้าย" หลังรูป — โมเดลให้น้ำหนักท่อนท้ายของ user message มากที่สุด
-    const tail = hasFieldPrompts
-      ? ["กติกาที่ต้องตรวจก่อนตอบ (คำสั่งเฉพาะช่อง — ทำให้ครบทุกข้อ):",
-        ...PRODUCT_FIELD_KEYS.filter(({ field }) => fieldPrompts[field])
-          .map(({ field, en }) => [`▸ ${field} (และ ${en} = ฉบับแปล):`, fieldPrompts[field],
-            FIELD_SHAPE[field] ? `[${FIELD_SHAPE[field]}]` : ""].filter(Boolean).join("\n"))].join("\n")
-      : "";
+    // ลำดับ = ตัวอย่างรุ่นก่อน → รูป → [จำไว้ 5 นาที] → ข้อมูลที่เปลี่ยนได้ (คำบอก AI / ความจำ / คำตอบ) — ส่วนหน้าเหมือนเดิม = จำได้
     out = await aiChat("ai.product_detail", system, [
-      { type: "text", text: facts },
+      ...(examplesText ? [{ type: "text", text: examplesText }] : []),
       ...imageParts(images, "high"),
+      { type: CACHE_POINT },
+      { type: "text", text: [
+        factsText,
+        images.length ? `มีรูปสินค้าให้ดู ${images.length} รูป` : "ไม่มีรูปให้ดู — เขียนจากข้อมูลข้อความเท่านั้น และเขียนแบบไม่ระบุรายละเอียดที่มองไม่เห็น",
+        colorText, memoryText,
+        hint ? `ผู้ใช้บอก AI เพิ่ม (ทำตามนี้): ${hint}` : "",
+      ].filter(Boolean).join("\n\n") },
       ...(tail ? [{ type: "text", text: tail }] : []),
-    ], 1700, model, { request });
+    ], 3200, model, { request });
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : "AI ตอบกลับไม่สำเร็จ" }, { status: 502 });
   }
 
   const str = (k: string, max: number) => String(out[k] ?? "").trim().slice(0, max);
-
-  // ── จัดรูปแบบผลลัพธ์ให้เข้าที่เอง (ไม่หวังพึ่งโมเดล) ──
-  /** ชื่อสินค้า: ตัดป้ายกำกับหน้าข้อความ · บีบช่องว่าง · ปิดท้ายด้วยรหัสสินค้าจริงถ้ายังไม่มี */
-  const fixName = (s: string, isThai: boolean): string => {
-    let v = s.replace(/^\s*(ชื่อสินค้า(ภาษาไทย|ภาษาอังกฤษ)?|ชื่อ|product\s*name|name)\s*[:：]\s*/i, "")
-      .replace(/[ \t]+/g, " ").replace(/\s*\n\s*/g, " ").trim();
-    const code = String(p.code ?? "").trim();
-    if (code && v && !v.toLowerCase().includes(code.toLowerCase())) v = `${v} ${code}`;
-    return v.slice(0, isThai ? 200 : 200);
-  };
-  /** Description: บังคับเป็นบรรทัดละข้อ ขึ้นต้น "- " (AI เคยส่ง "· - วัสดุ: …" ต่อกันยาวเป็นพืด) */
-  const fixBullets = (s: string): string => {
-    if (!s.trim()) return "";
-    let v = s.replace(/\r/g, "");
-    v = v.replace(/\s*·\s*[-–•]\s*/g, "\n- ").replace(/\s*·\s*/g, "\n- ");   // · และ · - → บรรทัดใหม่
-    v = v.replace(/\s*[•–]\s+/g, "\n- ");
-    const lines = v.split("\n").map((l) => l.replace(/^\s*[-–•]\s*/, "").replace(/[ \t]+/g, " ").trim()).filter(Boolean);
-    return lines.map((l) => `- ${l}`).join("\n");
-  };
-  /** Introduction ที่ AI พิมพ์เป็น "ป้ายกำกับ" แทนย่อหน้าขาย (เคสจริงจากคำสั่งที่เขียนเป็นรายการหัวข้อ) */
   const looksLikeLabelDump = (s: string): boolean => {
     const labels = ["ชื่อสินค้า:", "แบรนด์:", "ประเภทสินค้า:", "วัสดุ:", "สีที่มี:", "กลุ่มลูกค้า:", "สไตล์สินค้า:", "โอกาสใช้งาน:", "ขนาด:", "จุดเด่นสินค้า:"];
     return labels.filter((l) => s.includes(l)).length >= 2 || (s.split("·").length >= 4 && s.includes(":"));
   };
 
-  // ── ขนาดที่ AI "อ่านจากรูป" — กรองค่าเพี้ยนทิ้ง (AI อาจส่งข้อความหรือค่าที่เป็นไปไม่ได้มา) ──
-  const rawSizes = (out.sizes ?? {}) as Record<string, unknown>;
-  const num = (k: string, max: number): number | null => {
-    const v = Number(String(rawSizes[k] ?? "").replace(/[^\d.]/g, ""));
-    return Number.isFinite(v) && v > 0 && v <= max ? Math.round(v * 100) / 100 : null;
-  };
-  const sizes = {
-    size_length_cm:    num("size_length_cm", 500),      // เกิน 5 เมตร = อ่านผิดแน่
-    size_height_cm:    num("size_height_cm", 500),
-    size_thickness_cm: num("size_thickness_cm", 500),
-    weight_g:          num("weight_g", 200000),         // เกิน 200 กก. = อ่านผิด
-    warranty:          String(rawSizes.warranty ?? "").trim().slice(0, 80) || null,
-  };
-  const hasSize = Object.values(sizes).some((v) => v !== null);
-
-  const list = (k: string) => (Array.isArray(out[k]) ? (out[k] as unknown[]) : [])
-    .map((v) => String(v).trim()).filter(Boolean).slice(0, 5);
-
+  // Description = รายการบรรทัด (ไทย/อังกฤษคู่กัน) · ตัดบรรทัดที่คล้ายของที่ผู้ใช้ "ไม่ชอบ"
+  let lines: DraftLine[] = pickFields.includes("desc")
+    ? pairLines(out.desc_th ?? out.description, out.desc_en ?? out.english_description).filter((l) => !disliked.some((d) => isSimilar(d, l.th)))
+    : [];
   const data = {
-    // กันเหนียว: ช่องที่ไม่ได้สั่งให้เขียนรอบนี้ → บังคับเป็นค่าว่าง (เผื่อ AI เขียนมาให้เอง)
-    name_th: pickFields.includes("name") ? fixName(str("name_th", 200), true) : "",
-    introduction: pickFields.includes("intro") ? str("introduction", 1500) : "",
-    description: pickFields.includes("desc") ? fixBullets(str("description", 4000)) : "",
-    name_en: pickFields.includes("name") ? fixName(str("name_en", 200), false) : "",
-    introduction_en: pickFields.includes("intro") ? str("introduction_en", 1500) : "",
-    english_description: pickFields.includes("desc") ? fixBullets(str("english_description", 4000)) : "",
-    sizes: hasSize ? sizes : null,
-    size_source: hasSize ? String(rawSizes.source ?? "").trim().slice(0, 200) : "",
+    name_th: pickFields.includes("name") ? fixName(str("name_th", 300), p.code) : "",
+    name_en: pickFields.includes("name") ? fixName(str("name_en", 300), p.code) : "",
+    introduction: pickFields.includes("intro") ? str("introduction", 2000) : "",
+    introduction_en: pickFields.includes("intro") ? str("introduction_en", 2000) : "",
+    lines,
+    description: "",
+    english_description: "",
+    desc_short_reason: str("desc_short_reason", 200),
+    photo: photoOn ? normalizePhotoRead(out.photo) : null,
+    sku_colors: applySkuColorTranslations(colorRows, out.sku_colors),
     image_count: images.length,
+    examples_used: exampleRows.map((r) => r.code).filter(Boolean),
     model,
-    // ถามกลับ + แนะนำให้เติมข้อมูล (เขียนเสร็จก่อนแล้วค่อยถาม — ไม่บล็อกผู้ใช้)
-    questions: list("questions"),
-    questions_en: list("questions_en"),      // คำถามชุดเดียวกันฉบับอังกฤษ (โหมด EN ใช้ตัวนี้)
-    suggestions: list("suggestions"),
+    questions: listOf(out.questions),
+    questions_en: listOf(out.questions_en),
+    suggestions: listOf(out.suggestions),
     rules_used: wf.ruleNames,
   };
-  if (!data.name_th && !data.description && !data.introduction)
+  if (!data.name_th && !lines.length && !data.introduction)
     return NextResponse.json({ error: "AI ไม่ได้ส่งข้อความกลับมา — ลองกดอีกครั้ง" }, { status: 502 });
 
-  // ── Introduction ออกมาเป็น "รายการป้ายกำกับ" → เขียนใหม่เป็นย่อหน้าขาย (ยิงข้อความล้วน ไม่ส่งรูป = ถูกมาก) ──
+  // Introduction ออกมาเป็น "รายการป้ายกำกับ" → เขียนใหม่เป็นย่อหน้าขาย (ข้อความล้วน ไม่ส่งรูป = ถูกมาก)
   if (data.introduction && looksLikeLabelDump(data.introduction)) {
     try {
-      const fix = await aiChat("ai.product_detail", 
-        [
-          "คุณคือนักเขียนคำโปรยสินค้าภาษาไทยสำหรับร้านค้าออนไลน์",
-          "แปลงข้อมูลที่ได้รับให้เป็นย่อหน้าร้อยแก้วที่อ่านลื่น 80-120 คำ",
-          "ห้ามพิมพ์ป้ายกำกับใด ๆ (ชื่อสินค้า: / แบรนด์: / วัสดุ: / สีที่มี: / กลุ่มลูกค้า:) ห้ามทำเป็นรายการ ห้ามใช้ · หรือ -",
-          "ใช้เฉพาะข้อมูลที่ให้มา ห้ามเพิ่มข้อมูลใหม่ ห้ามใส่ราคา",
-          "เปิดด้วยประโยคดึงดูด ปิดท้ายด้วยประโยคชวนเลือกซื้อแบบนุ่มนวล",
-          'ตอบ JSON: {"introduction":"…"}',
-        ].join("\n"),
-        [{ type: "text", text: data.introduction }],
-        900, model, { request },
-      );
+      const fix = await aiChat("ai.product_detail", [
+        "คุณคือนักเขียนคำโปรยสินค้าภาษาไทยสำหรับร้านค้าออนไลน์",
+        "แปลงข้อมูลที่ได้รับให้เป็นย่อหน้าร้อยแก้วที่อ่านลื่น 4–6 ประโยค",
+        "ห้ามพิมพ์ป้ายกำกับใด ๆ ห้ามทำเป็นรายการ · ใช้เฉพาะข้อมูลที่ให้มา ห้ามเพิ่มข้อมูลใหม่ ห้ามใส่ราคา",
+        'ตอบ JSON: {"introduction":"…"}',
+      ].join("\n"), [{ type: "text", text: data.introduction }], 900, model, { request });
       const v = String(fix.introduction ?? "").trim();
-      if (v && !looksLikeLabelDump(v)) {
-        data.introduction = v.slice(0, 1500);
-        data.introduction_en = "";      // ฉบับอังกฤษของเดิมไม่ตรงแล้ว → ให้ตัวแปลด้านล่างทำใหม่
-      }
-    } catch { /* เขียนใหม่ไม่สำเร็จ → ใช้ของเดิม ผู้ใช้แก้เองได้ในป๊อป */ }
+      if (v && !looksLikeLabelDump(v)) { data.introduction = v.slice(0, 2000); data.introduction_en = ""; }
+    } catch { /* ใช้ของเดิม ผู้ใช้แก้เองได้ */ }
   }
 
-  // ── ฝั่งอังกฤษหาย → แปลจากฝั่งไทยให้เอง (เคสจริง: AI ส่ง name_en ว่าง ผู้ใช้เลยไม่เห็นชื่ออังกฤษ) ──
-  //    เรียกรอบสองแบบ "ข้อความล้วน ไม่ส่งรูป" → ถูกมาก (ไม่กี่สตางค์) และแปลได้ตรงกว่าปล่อยว่าง
-  const missingEn = ([
-    ["name_th", "name_en"], ["introduction", "introduction_en"], ["description", "english_description"],
-  ] as const).filter(([th, en]) => data[th] && !data[en]);
-  if (missingEn.length) {
+  // ฝั่งอังกฤษหาย → แปลจากฝั่งไทยให้ (ข้อความล้วน ไม่กี่สตางค์)
+  const missLines = lines.map((l, i) => (l.th && !l.en ? i : -1)).filter((i) => i >= 0);
+  const missName = !!data.name_th && !data.name_en;
+  const missIntro = !!data.introduction && !data.introduction_en;
+  if (missLines.length || missName || missIntro) {
     try {
-      const enOut = await aiChat("ai.product_detail", 
-        [
-          "คุณคือนักแปลไทย→อังกฤษสำหรับหน้าสินค้าอีคอมเมิร์ซ",
-          "แปลให้ตรงความหมายและคงโครงสร้างเดิมเป๊ะ ๆ (ลำดับคำ จำนวนบรรทัด หัวข้อ สัญลักษณ์)",
-          "คำที่เป็นภาษาอังกฤษอยู่แล้ว (ชื่อแบรนด์ Collection รหัสสินค้า คำ SEO) ให้คงไว้เหมือนเดิม ห้ามแปลหรือสลับที่",
-          "ห้ามเพิ่มข้อมูลใหม่ ห้ามตัดข้อมูลทิ้ง · ตอบเป็น JSON เท่านั้น ตามคีย์ที่ให้มา",
-        ].join("\n"),
-        [{ type: "text", text: [
-          `ตอบ JSON: {${missingEn.map(([, en]) => `"${en}":"ฉบับแปลอังกฤษ"`).join(",")}}`,
-          ...missingEn.map(([th, en]) => `${en} ← แปลจากข้อความนี้:\n${data[th]}`),
-        ].join("\n\n") }],
-        1200, model, { request },
-      );
-      for (const [, en] of missingEn) {
-        const v = String(enOut[en] ?? "").trim();
-        if (v) (data as Record<string, unknown>)[en] = v.slice(0, en === "name_en" ? 200 : 4000);
-      }
-    } catch { /* แปลรอบสองไม่สำเร็จ → ปล่อยว่างไว้ ผู้ใช้กดปุ่มแปลในฟอร์มได้ */ }
+      const enOut = await aiChat("ai.product_detail", [
+        "คุณคือนักแปลไทย→อังกฤษสำหรับหน้าสินค้าอีคอมเมิร์ซ · แปลตรงความหมาย คงโครงสร้างเดิม",
+        "คำที่เป็นภาษาอังกฤษอยู่แล้ว (ชื่อแบรนด์ Collection รหัสสินค้า) ให้คงไว้ · ห้ามเพิ่ม/ตัดข้อมูล · ตอบ JSON เท่านั้น",
+      ].join("\n"), [{ type: "text", text: [
+        `ตอบ JSON: {${[missName ? '"name_en":"…"' : "", missIntro ? '"introduction_en":"…"' : "", missLines.length ? '"lines_en":["…"]' : ""].filter(Boolean).join(",")}}`,
+        missName ? `name_en ← ${data.name_th}` : "",
+        missIntro ? `introduction_en ← ${data.introduction}` : "",
+        missLines.length ? `lines_en (เรียงตรงกัน ${missLines.length} ข้อ) ←\n${missLines.map((i) => `- ${lines[i].th}`).join("\n")}` : "",
+      ].filter(Boolean).join("\n\n") }], 1400, model, { request });
+      if (missName && enOut.name_en) data.name_en = fixName(String(enOut.name_en), p.code);
+      if (missIntro && enOut.introduction_en) data.introduction_en = String(enOut.introduction_en).trim().slice(0, 2000);
+      const le = Array.isArray(enOut.lines_en) ? enOut.lines_en.map(cleanLine) : [];
+      if (le.length) lines = lines.map((l, i) => { const k = missLines.indexOf(i); return k >= 0 && le[k] ? { ...l, en: le[k] } : l; });
+    } catch { /* ปล่อยว่าง ผู้ใช้กดแปลทีละบรรทัดได้ */ }
   }
+  data.lines = lines;
+  data.description = joinLines(lines.map((l) => l.th));
+  data.english_description = joinLines(lines.map((l) => l.en));
 
-  // audit: บันทึกว่าใครสั่ง AI คิดให้ (ค่าที่เขียนจริงจะถูก audit ตอนกดบันทึกฟอร์มอีกที)
   try {
-    const sb = supabaseFromRequest(request);
-    const { data: u } = await sb.auth.getUser();
+    const a = await actor();
     await writeAudit(admin, {
-      action: "ai_product_detail", entityType: "parent_skus_v2", entityId: parentId,
-      actorId: u?.user?.id ?? null, actorName: u?.user?.email ?? null,
-      metadata: { code: p.code ?? null, images: images.length, brand: brand?.name ?? null, has_extra: !!extra, model },
+      action: "ai_product_detail", entityType: "parent_skus_v2", entityId: parentId, actorId: a.id, actorName: a.name,
+      metadata: { code: p.code ?? null, images: images.length, brand: brandName ?? null, has_extra: !!extra, has_hint: !!hint, photo: photoOn, colors: colorRows.length, examples: exampleRows.length, model },
     });
   } catch { /* audit ล้มไม่ควรทำให้ผู้ใช้เสียงาน */ }
 
   return NextResponse.json({ data, error: null });
+}
+
+/** รายการข้อความจาก AI (คำถาม/คำแนะนำ) สูงสุด 5 ข้อ */
+function listOf(v: unknown): string[] {
+  return (Array.isArray(v) ? v : []).map((x) => String(x).trim()).filter(Boolean).slice(0, 5);
+}
+
+/** ชื่อสินค้า: ตัดป้ายกำกับหน้าข้อความ · บีบช่องว่าง · ปิดท้ายด้วยรหัสสินค้าจริงถ้ายังไม่มี */
+function fixName(s: string, codeRaw: unknown): string {
+  let v = s.replace(/^\s*(ชื่อสินค้า(ภาษาไทย|ภาษาอังกฤษ)?|ชื่อ|product\s*name|name)\s*[:：]\s*/i, "")
+    .replace(/[ \t]+/g, " ").replace(/\s*\n\s*/g, " ").trim();
+  const code = String(codeRaw ?? "").trim();
+  if (code && v && !v.toLowerCase().includes(code.toLowerCase())) v = `${v} ${code}`;
+  return v.slice(0, 255);
+}
+
+/** โหมดอ่านขนาดอย่างเดียว (ของเดิม — ตัวเลขที่เขียนอยู่ในรูปเท่านั้น) */
+async function sizesOnly(request: NextRequest, admin: ReturnType<typeof supabaseAdmin>, parentId: string, p: Record<string, unknown>, body: Body): Promise<NextResponse> {
+  const skip = new Set((Array.isArray(body.skip_keys) ? body.skip_keys : []).map((k) => String(k)).slice(0, 40));
+  const keys = (await parentImageKeys(admin, parentId, (p.cover_image_r2_key as string | null) ?? null, MAX_IMG + skip.size)).filter((k) => !skip.has(k)).slice(0, MAX_IMG);
+  const images = keys.length ? await imagesToDataUrls(keys, { maxSide: IMG_SIDE }) : [];
+  if (!images.length) return NextResponse.json({ data: { sizes: null, size_source: "ไม่มีรูปให้อ่าน", image_count: 0 }, error: null });
+  let so: Record<string, unknown>;
+  try {
+    so = await aiChat("ai.product_detail", [
+      "อ่านตัวเลขขนาด/น้ำหนักของสินค้าที่ 'เขียนอยู่ในรูป' เท่านั้น (รูปสเปค อินโฟกราฟิก ป้ายวัด ตารางไซซ์) — ไม่มีตัวเลขเขียนไว้ให้ใส่ null",
+      "แปลงหน่วยเป็น เซนติเมตร และ กรัม · has_strap / has_handle = เห็นสาย/หูหิ้วไหม (ดูไม่ออก = null)",
+      'ตอบ JSON เท่านั้น: {"size_length_cm":n|null,"size_height_cm":n|null,"size_thickness_cm":n|null,"weight_g":n|null,"has_strap":true/false/null,"has_handle":true/false/null,"strap_drop_cm":n|null,"strap_drop_max_cm":n|null,"handle_drop_cm":n|null,"source":"อ่านมาจากรูปไหน"}',
+    ].join("\n"), [{ type: "text", text: `รหัสสินค้า: ${p.code ?? "-"} · มีรูป ${images.length} รูป` }, ...imageParts(images, "high")], 400, await productDetailModel(), { request });
+  } catch (e) {
+    return NextResponse.json({ error: e instanceof Error ? e.message : "AI ตอบกลับไม่สำเร็จ" }, { status: 502 });
+  }
+  const r = normalizePhotoRead({ ...so, size_from: "written" });
+  const sizes = r && r.size_from !== "none" ? { size_length_cm: r.size_length_cm, size_height_cm: r.size_height_cm, size_thickness_cm: r.size_thickness_cm, weight_g: r.weight_g } : null;
+  const strap = r ? { has_strap: r.has_strap, has_handle: r.has_handle, strap_drop_cm: r.strap_drop_cm, strap_drop_max_cm: r.strap_drop_max_cm, handle_drop_cm: r.handle_drop_cm } : null;
+  return NextResponse.json({ data: { strap, sizes, size_source: String(so.source ?? "").trim().slice(0, 200) || (sizes ? "" : "ไม่พบตัวเลขในรูป"), image_count: images.length }, error: null });
 }

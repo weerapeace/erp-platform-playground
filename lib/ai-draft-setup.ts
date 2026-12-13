@@ -12,6 +12,7 @@
 
 import { fitInto, fitTargetOf } from "@/lib/fit-check";
 import { fitSizeOptions, parseSizeDims } from "@/lib/product-fits";
+import { cleanPopupDefaults, type PopupDefaults } from "@/lib/product-detail-draft";
 
 // ── ① ชุดแม่แบบ ─────────────────────────────────────────────
 export const DRAFT_SETUP_KEY = "ai_desc_templates";
@@ -35,6 +36,8 @@ export type DraftSetup = {
   warranty_options: string[];
   /** กติกา "เลือกวัสดุนี้ → ติ๊กจุดเด่นนี้ให้" (คำค้นคั่นด้วย | เทียบชื่อไทย/อังกฤษ/ชื่อเรียกอื่นของวัสดุ) — แก้/ลบได้ในป๊อป */
   material_rules: MaterialRule[];
+  /** ค่าเริ่มของป๊อป AI ร่าง "ของทุกคน" (แอดมินตั้ง · ช่องที่ให้ AI เขียน / สไตล์ / อ่าน 10 รุ่นก่อน) — ไม่ตั้ง = null */
+  popup_defaults?: PopupDefaults | null;
 };
 export type MaterialRule = { match: string; highlight: string; highlight_en?: string };
 /** ค่าเริ่ม (ยังไม่เคยตั้ง) — หนังวัวทุกแบบ → "ผลิตจากหนังวัวแท้ 100%" (เจ้าของขอ 2026-11-25) */
@@ -76,7 +79,7 @@ export function normalizeSetup(raw: unknown): DraftSetup {
   for (const [k, v] of Object.entries(bd)) if (k && typeof v === "string" && templates.some((t) => t.id === v)) brand_default[k] = v;
   const wo = strList(r.warranty_options, 30, 80);
   const material_rules = Array.isArray(r.material_rules) ? cleanMaterialRules(r.material_rules) : DEFAULT_MATERIAL_RULES;
-  return { templates, brand_default, warranty_options: wo.length ? wo : DEFAULT_WARRANTY_OPTIONS, material_rules };
+  return { templates, brand_default, warranty_options: wo.length ? wo : DEFAULT_WARRANTY_OPTIONS, material_rules, popup_defaults: cleanPopupDefaults(r.popup_defaults) };
 }
 
 /** แม่แบบที่ใช้ได้ (ไม่อยู่ถังขยะ) */
@@ -369,4 +372,5 @@ export const POPUP_WRITING_RULES = [
   "- คำตอบที่เป็นการปฏิเสธ (ไม่มี / ไม่ได้ / ไม่กันน้ำ / ไม่รองรับ ฯลฯ) ห้ามเขียนลง Description และ English Description — ตัดบรรทัดนั้นทิ้งทั้งบรรทัด (เช่น ห้ามเขียน 'RFID: ไม่มี')",
   "- จุดเด่นที่ผู้ใช้เลือก ให้เรียบเรียงเป็นประโยคขายที่สละสลวย อ่านลื่น เชื่อมกันเป็นธรรมชาติ ห้ามไล่คำต่อกันด้วยช่องว่าง",
   "- ห้ามใส่ขนาด/น้ำหนักของตัวสินค้า (กว้าง ยาว สูง หนา กรัม) ใน Description — มีช่องขนาดแยกแล้ว (ขนาดช่องใส่ของ และ 'ใส่อะไรได้' ใส่ได้)",
+  "- บรรทัด Description ห้ามขึ้นต้นด้วยคำว่า จุดเด่น / ไฮไลท์ / Highlight — เขียนข้อความไปเลย (เจ้าของสั่ง 2026-12-13)",
 ].join("\n");
