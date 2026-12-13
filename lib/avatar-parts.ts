@@ -18,9 +18,11 @@ export type AvatarConfig = {
   hat: string; tc: string;        // hat ว่าง = ไม่ใส่ · tc ว่าง = สีเดิมของหมวก
   facc: string;                   // ว่าง = ไม่ใส่
   outfit: string; oc: string;
+  /** ของในมือ (อาวุธ/เครื่องมือ/ของถือ) · ว่าง = ไม่ใส่ · hic ว่าง = สีเดิมของรูป */
+  held: string; hic: string; hic2: string; hic3: string;
   skin: string; bg: string;
 };
-export type AvatarCategory = "hair" | "eyes" | "brows" | "mouth" | "hat" | "facc" | "outfit";
+export type AvatarCategory = "hair" | "eyes" | "brows" | "mouth" | "hat" | "facc" | "outfit" | "held";
 export type AvatarOption = { id: string; th: string; en: string; /** ชิ้นจากคลัง (อนุมัติแล้ว) */ src?: string; clipHair?: boolean };
 /** ชิ้นส่วนจากคลัง (ตาราง avatar_parts ที่อนุมัติแล้ว) — id ขึ้นต้น "u-" · g null = ใช้ได้ทั้งสองเพศ */
 export type AvatarExtraPart = { id: string; cat: AvatarCategory; g: AvatarGender | null; th: string; en: string; src: string; clipHair?: boolean;
@@ -86,6 +88,10 @@ export const AVATAR_FACC: AvatarOption[] = [
   { id: "square", th: "แว่นเหลี่ยม", en: "Square glasses" }, { id: "sun", th: "แว่นกันแดด", en: "Sunglasses" },
   { id: "mask", th: "หน้ากากอนามัย", en: "Face mask" }, { id: "band", th: "พลาสเตอร์", en: "Bandage" },
 ];
+/** ของในมือ: ในโค้ดมีแค่ "ไม่ใส่" · แบบจริงมาจากคลังชิ้นส่วน */
+export const AVATAR_HELD: AvatarOption[] = [{ id: "", th: "ไม่ใส่", en: "None" }];
+/** แนวคอของตัวเปล่า (y ในภาพ 362×620) — ชุดแทนทั้งตัว = ไม่วาดตัวเปล่าตั้งแต่แนวนี้ลงไป */
+export const AVATAR_NECK_Y = 312;
 /** สีเดิมของหมวกแต่ละแบบ (ตอน tc ว่าง) */
 export const AVATAR_HAT_COLOR: Record<string, string> = {
   beanie: "#9aa1ab", cap: "#3f5a86", hairnet: "#f4f4f4", bow: "#f08aa0", headband: "#e57b9a", helmet: "#f5c518",
@@ -93,12 +99,12 @@ export const AVATAR_HAT_COLOR: Record<string, string> = {
 /** หมวกทรงครอบ → ซ่อนผมที่โผล่เหนือหมวก */
 export const AVATAR_HAT_CLIP: Record<string, boolean> = { beanie: true, cap: true, hairnet: true, helmet: true };
 /** หมวดที่แยกเพศ (ชิ้นจากคลังต้องระบุเพศ) */
-export const AVATAR_GENDERED: Record<AvatarCategory, boolean> = { hair: true, outfit: true, eyes: true, brows: false, mouth: false, hat: false, facc: false };
+export const AVATAR_GENDERED: Record<AvatarCategory, boolean> = { hair: true, outfit: true, eyes: true, brows: false, mouth: false, hat: false, facc: false, held: false };
 
 /** ตัวเลือกทั้งหมดของหมวด = ของเดิมในโค้ด + ชิ้นจากคลังที่ตรงเพศ */
 export function avatarOptions(cat: AvatarCategory, g: AvatarGender, extra: AvatarExtraPart[] = []): AvatarOption[] {
   const builtIn = cat === "hair" ? AVATAR_HAIR[g] : cat === "outfit" ? AVATAR_OUTFIT[g] : cat === "eyes" ? AVATAR_EYES
-    : cat === "brows" ? AVATAR_BROWS : cat === "mouth" ? AVATAR_MOUTH : cat === "hat" ? AVATAR_HATS : AVATAR_FACC;
+    : cat === "brows" ? AVATAR_BROWS : cat === "mouth" ? AVATAR_MOUTH : cat === "hat" ? AVATAR_HATS : cat === "held" ? AVATAR_HELD : AVATAR_FACC;
   const mine = extra.filter((e) => e.cat === cat && (!e.g || e.g === g)).map((e) => ({ id: e.id, th: e.th, en: e.en, src: e.src, clipHair: e.clipHair }));
   return mine.length ? [...builtIn, ...mine] : builtIn;
 }
@@ -109,6 +115,7 @@ export const AVATAR_SWATCHES = {
   ec: ["#4a3a32", "#2b2326", "#3f7fc4", "#5aa06a", "#a066c8", "#c0563f", "#d6a868", "#7a7f8c"],
   bc: ["#2b2326", "#5a3a2c", "#b07a45", "#d6a868", "#7a7f8c"],
   tc: ["#2b2326", "#f4f4f4", "#9aa1ab", "#3f5a86", "#c0392b", "#f08aa0", "#f5c518", "#3b8a5a"],
+  hic: ["#9aa1ab", "#2b2326", "#c0392b", "#3f5a86", "#f5c518", "#8a5a3c", "#3b8a5a", "#f4f4f4"],
   oc: ["#6f93c4", "#3f4f73", "#e7a3b8", "#a9c7a2", "#3b6ea8", "#2f7d6d", "#c94f5a", "#2b2b30", "#d9c3a0"],
   skin: ["#fbe0cf", "#fff0e6", "#f3d0b4", "#e0ad88", "#c08560", "#8d5a3c"],
   bg: ["#f9dde3", "#c6ecfb", "#d6f2e4", "#fbf0d9", "#e6defa", "#ffffff"],
@@ -117,6 +124,7 @@ export const AVATAR_SWATCHES = {
 export const AVATAR_DEFAULT: AvatarConfig = {
   g: "f", hair: "braid", hc: "#d6a868", eyes: "orig", ec: "#4a3a32", brows: "orig", bc: "", mouth: "orig",
   hat: "", tc: "", facc: "", outfit: "denim", oc: "#6f93c4", skin: "#fbe0cf", bg: "#f9dde3",
+  held: "", hic: "", hic2: "#c0392b", hic3: "#f5c518",
   hc2: "#5a3a2c", tc2: "#c0392b", oc2: "#2b2b30",
   hc3: "#efd58e", tc3: "#f5c518", oc3: "#f4f4f4",
 };
@@ -141,6 +149,7 @@ export function normalizeAvatar(raw: unknown, extra: AvatarExtraPart[] = []): Av
     hat: pickId(avatarOptions("hat", g, extra), r.hat, ""), tc: pickHex(r.tc, "", true),
     facc: pickId(avatarOptions("facc", g, extra), r.facc, ""),
     outfit: pickId(avatarOptions("outfit", g, extra), r.outfit, d.outfit), oc: pickHex(r.oc, d.oc),
+    held: pickId(avatarOptions("held", g, extra), r.held, ""), hic: pickHex(r.hic, "", true), hic2: pickHex(r.hic2, d.hic2), hic3: pickHex(r.hic3, d.hic3),
     skin: pickHex(r.skin, d.skin), bg: pickHex(r.bg, d.bg),
     hc2: pickHex(r.hc2, d.hc2), tc2: pickHex(r.tc2, d.tc2), oc2: pickHex(r.oc2, d.oc2),
     hc3: pickHex(r.hc3, d.hc3), tc3: pickHex(r.tc3, d.tc3), oc3: pickHex(r.oc3, d.oc3),
@@ -151,6 +160,7 @@ export function normalizeAvatar(raw: unknown, extra: AvatarExtraPart[] = []): Av
 export function setAvatarField(c: AvatarConfig, key: keyof AvatarConfig, value: string, extra: AvatarExtraPart[] = []): AvatarConfig {
   const n = { ...c, [key]: value } as AvatarConfig;
   if (key === "hat") n.tc = "";
+  if (key === "held") n.hic = "";
   if (key === "g" && value !== c.g) {
     const g = value as AvatarGender;
     n.hair = AVATAR_HAIR[g][0].id; n.outfit = AVATAR_OUTFIT[g][0].id; n.hc = g === "m" ? "#2b2326" : "#d6a868";
@@ -172,9 +182,10 @@ export function randomAvatar(rand: () => number = Math.random, extra: AvatarExtr
 
 export const avatarBrowColor = (c: AvatarConfig) => c.bc || c.hc;
 /** หมวดที่มีสีให้เลือก 3 โซน (สีหลัก / สีที่ 2 / สีที่ 3) → ช่องในค่าตัวละคร */
-export type AvatarZoneCat = "hair" | "outfit" | "hat";
+export type AvatarZoneCat = "hair" | "outfit" | "hat" | "held";
 export const AVATAR_ZONE_KEYS: Record<AvatarZoneCat, { main: keyof AvatarConfig; c2: keyof AvatarConfig; c3: keyof AvatarConfig }> = {
   hair: { main: "hc", c2: "hc2", c3: "hc3" }, outfit: { main: "oc", c2: "oc2", c3: "oc3" }, hat: { main: "tc", c2: "tc2", c3: "tc3" },
+  held: { main: "hic", c2: "hic2", c3: "hic3" },
 };
 export const isZoneCat = (k: string): k is AvatarZoneCat => k in AVATAR_ZONE_KEYS;
 /** ใส่สีตั้งต้นของชิ้นจากคลัง (zi.colors ที่คนอัปโหลดตั้ง) ลงค่าตัวละคร — ตอนเลือกชิ้น / กด "สีเดิม" */
@@ -190,6 +201,8 @@ export const avatarHatColor = (c: AvatarConfig) => c.tc || AVATAR_HAT_COLOR[c.ha
 /** หมวกนี้ต้องซ่อนผมที่โผล่เหนือหมวกไหม */
 export const avatarHatClips = (c: AvatarConfig, extra: AvatarExtraPart[] = []) => !!(AVATAR_HAT_CLIP[c.hat] || findExtra(extra, "hat", c.hat)?.clipHair);
 
+/** ชุดที่ใส่อยู่เป็นแบบ "แทนทั้งตัว" ไหม (ไม่วาดตัวเปล่าใต้คอ) */
+export const avatarFullBody = (c: AvatarConfig, extra: AvatarExtraPart[] = []) => !!findExtra(extra, "outfit", c.outfit)?.fb;
 /** path รูปของแต่ละชั้น (null = ไม่มีชั้นนี้) */
 export function avatarLayerSrc(c: AvatarConfig, extra: AvatarExtraPart[] = []) {
   const o = (cat: AvatarCategory, id: string) => avatarOptionSrc(cat, c.g, id, extra);
@@ -202,6 +215,7 @@ export function avatarLayerSrc(c: AvatarConfig, extra: AvatarExtraPart[] = []) {
     outfit: o("outfit", c.outfit),
     hair: o("hair", c.hair),
     hat: o("hat", c.hat),
+    held: o("held", c.held),
   };
 }
 
@@ -209,6 +223,7 @@ export function avatarLayerSrc(c: AvatarConfig, extra: AvatarExtraPart[] = []) {
 export function avatarOptionSrc(cat: AvatarCategory, g: AvatarGender, id: string, extra: AvatarExtraPart[] = []): string | null {
   if (!id) return null;
   if (id.startsWith("u-")) return findExtra(extra, cat, id)?.src ?? null;
+  if (cat === "held") return null;   // ของในมือมีแต่ในคลัง
   const f = cat === "hat" ? `hat_${id}` : cat === "facc" ? `face_${id}` : `${cat}_${g}_${id}`;
   return `${AVATAR_DIR}/${f}.png`;
 }
@@ -222,6 +237,7 @@ export const AVATAR_PROMPTS: Record<AvatarCategory, string> = {
   mouth: BASE_PROMPT + " Replace only the mouth with a [describe the mouth, e.g. big laughing open mouth / small shy smile] in the same place and size. Keep eyes, eyebrows and blush unchanged. Do not add hair.",
   hat: BASE_PROMPT + " Only ADD a [describe the headwear, e.g. chef hat / straw hat / hair clip with a star] on the head. Draw it in plain light grey tones (no color) so it can be recolored later; dark outlines stay dark brown. Keep the head bald, do not add hair, do not change the face.",
   facc: BASE_PROMPT + " Only ADD [describe the face accessory, e.g. heart-shaped glasses / a cute face mask / a small bandage on the cheek] on the face. Keep the eyes, eyebrows and mouth unchanged and in place. Do not add hair.",
+  held: BASE_PROMPT + " Only ADD a [describe the held item, e.g. wooden sword / wrench / bunch of flowers] held in the character's right hand (the hand on the viewer's left). Draw the item in plain light grey tones (no strong color) so it can be recolored later; dark outlines stay dark brown. Do not change the body, pose, face or head. Do not add hair or clothes.",
   outfit: BASE_PROMPT + " Dress the character in [describe the outfit, e.g. a chef uniform with apron / a winter coat and jeans]. The clothes must fully cover the tank top and shorts. Draw the main fabric in plain light grey/white tones (no strong color) so it can be recolored later; small details like buttons or logos may keep their color. Keep the head bald, do not add hair, do not change the face.",
 };
 
@@ -235,6 +251,7 @@ export const AVATAR_PROMPTS_PART: Record<AvatarCategory, string> = {
   brows: PART_ONLY + " Item: a pair of [describe the eyebrows, e.g. thick straight / thin raised surprised] eyebrows only (both, correct spacing for this face), solid dark brown.",
   mouth: PART_ONLY + " Item: a [describe the mouth, e.g. big laughing open mouth / small shy smile] chibi mouth only, sized for this face.",
   facc: PART_ONLY + " Item: [describe the face accessory, e.g. heart-shaped glasses / a cute face mask / a small bandage], sized to fit this face.",
+  held: PART_ONLY + " Item: a [describe the held item, e.g. wooden sword / wrench / bunch of flowers] sized to be held in this character's hand, upright, with no hand or arm drawn. Main parts in plain light grey tones (no strong color) so it can be recolored later; small details may keep their color.",
 };
 
 /**
@@ -253,7 +270,7 @@ export function avatarMultiPrompt(cat: AvatarCategory, n: number, partOnly = fal
 export type AvatarPartRow = {
   id: string; part_key: string; category: AvatarCategory; gender: AvatarGender | null;
   name_th: string; name_en: string | null; image_key: string; source_key: string | null;
-  meta: { clip_hair?: boolean; /** แผนที่โซนสี (R2) */ zone_key?: string | null; /** ความเข้มโซนสีหลักเข้ม */ dark?: number; /** มีโซนสีที่ 2 */ zone2?: boolean; /** มีโซนสีที่ 3 */ zone3?: boolean; /** สีตั้งต้น + ชื่อโซน (lib/avatar-zones.ZoneInfo) */ zone_info?: ZoneInfo } | null; status: "pending" | "approved" | "rejected" | "trash";
+  meta: { clip_hair?: boolean; /** แผนที่โซนสี (R2) */ zone_key?: string | null; /** ความเข้มโซนสีหลักเข้ม */ dark?: number; /** มีโซนสีที่ 2 */ zone2?: boolean; /** มีโซนสีที่ 3 */ zone3?: boolean; /** ชุดแทนทั้งตัว (ไม่วาดตัวเปล่าใต้คอ) */ full_body?: boolean; /** สีตั้งต้น + ชื่อโซน (lib/avatar-zones.ZoneInfo) */ zone_info?: ZoneInfo } | null; status: "pending" | "approved" | "rejected" | "trash";
   status_before_trash: string | null; reject_reason: string | null; sort_order: number;
   submitted_by: string | null; submitted_by_name: string | null;
   reviewed_by: string | null; reviewed_by_name: string | null; reviewed_at: string | null;
@@ -266,6 +283,7 @@ export function rowToExtra(r: Pick<AvatarPartRow, "part_key" | "category" | "gen
   return {
     id: r.part_key, cat: r.category, g: r.gender, th: r.name_th, en: r.name_en || r.name_th,
     src: avatarSrc(r.image_key) ?? "", clipHair: !!r.meta?.clip_hair,
+    ...(r.category === "outfit" && r.meta?.full_body ? { fb: true } : {}),
     ...(r.meta?.zone_key ? { zones: avatarSrc(r.meta.zone_key) ?? undefined, dark: typeof r.meta.dark === "number" ? r.meta.dark : undefined, z2: !!r.meta.zone2, z3: !!r.meta.zone3 } : {}),
     ...(r.meta?.zone_key && normalizeZoneInfo(r.meta.zone_info) ? { zi: normalizeZoneInfo(r.meta.zone_info) } : {}),
   };

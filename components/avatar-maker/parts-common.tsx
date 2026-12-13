@@ -9,7 +9,7 @@ import {
   type AvatarCategory, type AvatarConfig, type AvatarExtraPart, type AvatarGender, type AvatarPartRow,
 } from "@/lib/avatar-parts";
 
-export const CATS: AvatarCategory[] = ["hair", "outfit", "eyes", "brows", "mouth", "hat", "facc"];
+export const CATS: AvatarCategory[] = ["hair", "outfit", "held", "eyes", "brows", "mouth", "hat", "facc"];
 export type PartTab = "pending" | "approved" | "rejected" | "trash";
 export const PREVIEW_ID = "u-preview";
 
@@ -17,7 +17,7 @@ export function useCatLabel() {
   const t = useT();
   return (c: AvatarCategory) => ({
     hair: t("ผม", "Hair"), outfit: t("ชุด", "Outfit"), eyes: t("ตา", "Eyes"), brows: t("คิ้ว", "Brows"),
-    mouth: t("ปาก", "Mouth"), hat: t("ของบนหัว", "Headwear"), facc: t("ของบนหน้า", "Face"),
+    mouth: t("ปาก", "Mouth"), hat: t("ของบนหัว", "Headwear"), facc: t("ของบนหน้า", "Face"), held: t("ของในมือ", "Held item"),
   })[c];
 }
 export const baseCfg = (g: AvatarGender): AvatarConfig => normalizeAvatar(g === "m" ? { ...AVATAR_DEFAULT, ...AVATAR_DEFAULT_M } : AVATAR_DEFAULT);

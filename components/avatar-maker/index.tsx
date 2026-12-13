@@ -63,7 +63,7 @@ export function AvatarView({ config, className = "", title, extra, style, render
 export function AvatarPartThumb({ config, cat, extra, size = 64, className = "", lite = false }: { config: AvatarConfig; cat: AvatarCategory; extra?: AvatarExtraPart[]; size?: number; className?: string;
   /** วาดภาพเล็กพอดีวง (ประหยัดหน่วยความจำ เวลาโชว์หน้าคนเยอะ ๆ) */
   lite?: boolean }) {
-  const zk = cat === "eyes" || cat === "brows" || cat === "facc" ? "eyes" : cat === "mouth" ? "mouth" : cat === "outfit" ? "body" : "head";
+  const zk = cat === "eyes" || cat === "brows" || cat === "facc" ? "eyes" : cat === "mouth" ? "mouth" : cat === "outfit" || cat === "held" ? "body" : "head";
   const z = ZOOM[zk], k = size / 64;
   return (
     <span className={`relative block shrink-0 overflow-hidden rounded-full ring-1 ring-slate-200 ${className}`} style={{ width: size, height: size, ...avatarStageStyle(config.bg) }}>
@@ -73,7 +73,7 @@ export function AvatarPartThumb({ config, cat, extra, size = 64, className = "",
 }
 
 type Cat = AvatarCategory | "skin" | "bg";
-type ColorKey = "hc" | "ec" | "bc" | "tc" | "oc" | "skin" | "bg";
+type ColorKey = "hc" | "ec" | "bc" | "tc" | "oc" | "hic" | "skin" | "bg";
 /** ขยายรูปในวงกลมปุ่ม ให้เห็นชิ้นนั้นชัด (สเกลจากภาพ 362×620) */
 const ZOOM: Record<"head" | "eyes" | "mouth" | "body", { w: number; l: number; t: number }> = {
   head: { w: 160, l: -48, t: -18 }, eyes: { w: 168, l: -52, t: -84 }, mouth: { w: 218, l: -77, t: -148 }, body: { w: 88, l: -12, t: -76 },
@@ -171,7 +171,8 @@ export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = n
   const mode = (k: AvatarCategory) => (k === "hair" ? "hair" : k === "brows" ? "flat" : k === "mouth" || k === "facc" ? "none" : "cloth");
   const colorOf = (k: AvatarCategory, id: string) =>
     k === "hair" ? c.hc : k === "eyes" ? c.ec : k === "brows" ? avatarBrowColor(c) : k === "outfit" ? c.oc
-      : k === "hat" ? (id === c.hat && c.tc ? c.tc : AVATAR_HAT_COLOR[id] ?? (id.startsWith("u-") ? "" : "#9aa1ab")) : "";
+      : k === "hat" ? (id === c.hat && c.tc ? c.tc : AVATAR_HAT_COLOR[id] ?? (id.startsWith("u-") ? "" : "#9aa1ab"))
+      : k === "held" ? (id === c.held ? c.hic : "") : "";
   // ชิ้นจากคลังที่มีโซนสี → ระบายตามโซน (สีที่ 2 / สีผิว)
   const exOf = (k: AvatarCategory, id: string) => (id.startsWith("u-") ? extra.find((e) => e.cat === k && e.id === id) : undefined);
   const zkOf = (k: AvatarCategory, z: "c2" | "c3") => (isZoneCat(k) ? c[AVATAR_ZONE_KEYS[k][z]] : undefined);
@@ -192,17 +193,17 @@ export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = n
     return { label: t("สีเดิม", "Original"), title: t("สีตั้งต้นของชิ้นนี้", "This part's default color"), color: d, on: c[key] === d,
       onClick: () => push(normalizeAvatar(applyZoneDefaults(c, zcat, c[zcat], extra, z), extra)) };
   };
-  const zoom = (k: AvatarCategory): keyof typeof ZOOM => (k === "eyes" || k === "brows" || k === "facc" ? "eyes" : k === "mouth" ? "mouth" : k === "outfit" ? "body" : "head");
+  const zoom = (k: AvatarCategory): keyof typeof ZOOM => (k === "eyes" || k === "brows" || k === "facc" ? "eyes" : k === "mouth" ? "mouth" : k === "outfit" || k === "held" ? "body" : "head");
 
-  const colorKey: Partial<Record<Cat, ColorKey>> = { hair: "hc", eyes: "ec", brows: "bc", hat: "tc", outfit: "oc", skin: "skin", bg: "bg" };
+  const colorKey: Partial<Record<Cat, ColorKey>> = { hair: "hc", eyes: "ec", brows: "bc", hat: "tc", outfit: "oc", held: "hic", skin: "skin", bg: "bg" };
   const ck = colorKey[cat];
   const curColor = ck ? c[ck] : "";
   const sw: readonly string[] = ck ? AVATAR_SWATCHES[ck] : [];
-  const showColor = ck && !(cat === "hat" && !c.hat);
+  const showColor = ck && !(cat === "hat" && !c.hat) && !(cat === "held" && !c.held);
   const cats: { key: Cat; label: string }[] = [
     { key: "hair", label: t("ผม", "Hair") }, { key: "eyes", label: t("ตา", "Eyes") }, { key: "brows", label: t("คิ้ว", "Brows") },
     { key: "mouth", label: t("ปาก", "Mouth") }, { key: "hat", label: t("ของบนหัว", "Headwear") }, { key: "facc", label: t("ของบนหน้า", "Face") },
-    { key: "outfit", label: t("ชุด", "Outfit") }, { key: "skin", label: t("ผิว", "Skin") }, { key: "bg", label: t("พื้นหลัง", "Background") },
+    { key: "outfit", label: t("ชุด", "Outfit") }, { key: "held", label: t("ของในมือ", "Held item") }, { key: "skin", label: t("ผิว", "Skin") }, { key: "bg", label: t("พื้นหลัง", "Background") },
   ];
   const tool = "inline-flex h-9 items-center gap-1 rounded-full border border-slate-300 bg-white px-3 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-40";
 
@@ -252,14 +253,14 @@ export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = n
           <ColorRow value={curColor} swatches={sw} onPick={(v) => set(ck, v)}
             label={cat === "skin" ? t("สีผิว", "Skin tone") : cat === "bg" ? t("สีพื้นหลัง", "Background color") : exNow?.z2 || exNow?.z3 || zi?.names?.main ? zLabel("main", "สีที่ 1", "Color 1") : t("สี", "Color")}
             orig={zOrig("main") ?? (ck === "bc" ? { label: t("ตามผม", "Hair"), title: t("ตามสีผม", "Match hair"), color: c.hc, on: !curColor, onClick: () => set(ck, "") }
-              : ck === "tc" ? { label: t("สีเดิม", "Original"), title: t("สีเดิม", "Original color"), color: AVATAR_HAT_COLOR[c.hat] ?? "#9aa1ab", on: !curColor, onClick: () => set(ck, "") } : undefined)} />
+              : ck === "tc" || ck === "hic" ? { label: t("สีเดิม", "Original"), title: t("สีเดิม", "Original color"), color: ck === "tc" ? AVATAR_HAT_COLOR[c.hat] ?? "#9aa1ab" : "#9aa1ab", on: !curColor, onClick: () => set(ck, "") } : undefined)} />
         )}
         {zcat && exNow?.z2 && (
-          <ColorRow label={zLabel("c2", "สีที่ 2", "Color 2")} value={c[AVATAR_ZONE_KEYS[zcat].c2]} swatches={AVATAR_SWATCHES[colorKey[zcat] as "hc" | "oc" | "tc"]}
+          <ColorRow label={zLabel("c2", "สีที่ 2", "Color 2")} value={c[AVATAR_ZONE_KEYS[zcat].c2]} swatches={AVATAR_SWATCHES[colorKey[zcat] as "hc" | "oc" | "tc" | "hic"]}
             onPick={(v) => set(AVATAR_ZONE_KEYS[zcat].c2, v)} orig={zOrig("c2")} />
         )}
         {zcat && exNow?.z3 && (
-          <ColorRow label={zLabel("c3", "สีที่ 3", "Color 3")} value={c[AVATAR_ZONE_KEYS[zcat].c3]} swatches={AVATAR_SWATCHES[colorKey[zcat] as "hc" | "oc" | "tc"]}
+          <ColorRow label={zLabel("c3", "สีที่ 3", "Color 3")} value={c[AVATAR_ZONE_KEYS[zcat].c3]} swatches={AVATAR_SWATCHES[colorKey[zcat] as "hc" | "oc" | "tc" | "hic"]}
             onPick={(v) => set(AVATAR_ZONE_KEYS[zcat].c3, v)} orig={zOrig("c3")} />
         )}
       </div>

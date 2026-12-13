@@ -154,7 +154,7 @@ function cutHair(wp: Px, base: Px) {
   return out;
 }
 
-function cutOutfit(wp: Px) {
+function cutOutfit(wp: Px, keepSkin = false) {
   const isBg = (p: number) => wp[p * 4] > 226 && wp[p * 4 + 1] > 226 && wp[p * 4 + 2] > 226;
   const bg = new Uint8Array(N), st: number[] = [];
   for (let x = 0; x < W; x++) st.push(x, (H - 1) * W + x);
@@ -167,7 +167,7 @@ function cutOutfit(wp: Px) {
   for (let i = W * 712; i < N; i++) {
     if (bg[i]) continue;
     const r = wp[i * 4], g = wp[i * 4 + 1], b = wp[i * 4 + 2];
-    if (!(r > 200 && r - b > 18 && g > 170 && r - g > 8)) m[i] = 1;
+    if (keepSkin || !(r > 200 && r - b > 18 && g > 170 && r - g > 8)) m[i] = 1;   // ชุดแทนทั้งตัว = เก็บผิว (แขน/ขาในท่าใหม่) ไว้ด้วย
   }
   const m2 = comps(m, 300), out = new Uint8ClampedArray(N * 4);
   for (let i = 0; i < N; i++) { out[i * 4] = wp[i * 4]; out[i * 4 + 1] = wp[i * 4 + 1]; out[i * 4 + 2] = wp[i * 4 + 2]; out[i * 4 + 3] = m2[i] ? 255 : 0; }
@@ -257,7 +257,23 @@ function softenAlpha(o: Uint8ClampedArray) {
   }
 }
 
-export type CutOptions = { solid?: boolean };
+/** ของในมือ (แบบ A วาดบนตัว): เอาเฉพาะส่วนที่ต่างจากตัวเปล่าชัด ๆ ก้อนใหญ่ · ถมรูข้างใน */
+function cutHeld(wp: Px, base: Px) {
+  const m = new Uint8Array(N);
+  for (let i = 0; i < N; i++) {
+    if (maxDiff(wp, base, i) < 48) continue;
+    const r = wp[i * 4], g = wp[i * 4 + 1], b = wp[i * 4 + 2];
+    if (Math.min(r, g, b) > 240) continue;
+    if (skin(wp, i)) continue;   // มือที่วาดใหม่ ไม่เอา
+    m[i] = 1;
+  }
+  const k = dilate(comps(m, 600), 1), out = new Uint8ClampedArray(N * 4);
+  for (let i = 0; i < N; i++) { out[i * 4] = wp[i * 4]; out[i * 4 + 1] = wp[i * 4 + 1]; out[i * 4 + 2] = wp[i * 4 + 2]; out[i * 4 + 3] = k[i] ? 255 : 0; }
+  softenAlpha(out);
+  return out;
+}
+
+export type CutOptions = { solid?: boolean; /** ชุดแทนทั้งตัว: เก็บผิวในรูปชุดไว้ */ fullBody?: boolean };
 /**
  * ตัดชิ้นส่วนจากรูป AI ที่ warp แล้ว
  * base = ตัวเปล่าเดิม (มีตา/คิ้ว/ปากเดิม) · blank = ตัวเปล่าหน้าว่าง (ใช้กับ ตา/คิ้ว/ปาก)
@@ -266,7 +282,8 @@ export type CutOptions = { solid?: boolean };
 export function cutPart(cat: AvatarCategory, warped: Px, base: Px, blank: Px, opt: CutOptions = {}): Uint8ClampedArray {
   switch (cat) {
     case "hair": return cutHair(warped, base);
-    case "outfit": return cutOutfit(warped);
+    case "outfit": return cutOutfit(warped, !!opt.fullBody);
+    case "held": return cutHeld(warped, base);
     case "hat": return cutHat(warped, base);
     case "eyes": return cutEyes(warped, blank);
     case "brows": return cutBrows(warped, blank);

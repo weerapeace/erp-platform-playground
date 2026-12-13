@@ -198,3 +198,36 @@ describe("avatar-cut: ตัวเก็บขอบ", () => {
     expect(px[(10 * w + 10) * 4 + 3]).toBe(255);
   });
 });
+
+import { AVATAR_NECK_Y, avatarFullBody, avatarOptions, rowToExtra, type AvatarExtraPart as XP } from "@/lib/avatar-parts";
+import { clipBelow } from "@/lib/avatar-tint";
+describe("held item + full-body outfit", () => {
+  const held: XP = { id: "u-sword", cat: "held", g: null, th: "ดาบ", en: "Sword", src: "sword.png" };
+  const fbOut: XP = { id: "u-knight", cat: "outfit", g: null, th: "ชุดอัศวิน", en: "Knight", src: "knight.png", fb: true };
+  it("old configs get no held item and empty held colour", () => {
+    const c = normalizeAvatar({ g: "m", hair: "center" });
+    expect(c.held).toBe(""); expect(c.hic).toBe("");
+    expect(avatarLayerSrc(c).held).toBeNull();
+  });
+  it("keeps a held item from the library, drops unknown ones", () => {
+    expect(normalizeAvatar({ held: "u-sword", hic: "#c0392b" }, [held]).held).toBe("u-sword");
+    expect(normalizeAvatar({ held: "u-gone" }, [held]).held).toBe("");
+    expect(avatarOptions("held", "f", [held]).map((o) => o.id)).toEqual(["", "u-sword"]);
+    expect(avatarLayerSrc(normalizeAvatar({ held: "u-sword" }, [held]), [held]).held).toBe("sword.png");
+  });
+  it("changing the held item resets its colour", () => {
+    const c = normalizeAvatar({ held: "u-sword", hic: "#c0392b" }, [held]);
+    expect(setAvatarField(c, "held", "", [held]).hic).toBe("");
+  });
+  it("full-body outfit flag comes from meta and skips the body below the neck", () => {
+    const ex = rowToExtra({ part_key: "u-knight", category: "outfit", gender: null, name_th: "x", name_en: null, image_key: "k.png", meta: { full_body: true } });
+    expect(ex.fb).toBe(true);
+    expect(rowToExtra({ part_key: "u-h", category: "hat", gender: null, name_th: "x", name_en: null, image_key: "k.png", meta: { full_body: true } }).fb).toBeUndefined();
+    expect(avatarFullBody(normalizeAvatar({ outfit: "u-knight" }, [fbOut]), [fbOut])).toBe(true);
+    expect(avatarFullBody(normalizeAvatar({ outfit: "denim" }, [fbOut]), [fbOut])).toBe(false);
+    const w = 4, h = 4, px = new Uint8ClampedArray(w * h * 4).fill(255);
+    clipBelow(px, 2, w);
+    expect(px[(1 * w + 3) * 4 + 3]).toBe(255); expect(px[(2 * w) * 4 + 3]).toBe(0); expect(px[(3 * w + 3) * 4 + 3]).toBe(0);
+    expect(AVATAR_NECK_Y).toBeGreaterThan(300);
+  });
+});

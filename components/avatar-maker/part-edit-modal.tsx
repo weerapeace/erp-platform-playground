@@ -17,7 +17,7 @@ import { CutEditor } from "./cut-editor";
 import { imageDataToBlob, imageDataToUrl, urlToImageData } from "./cut-run";
 import { callParts, cfgWith } from "./parts-common";
 
-const TINT: Partial<Record<AvatarPartRow["category"], "hc" | "oc" | "tc" | "ec">> = { hair: "hc", outfit: "oc", hat: "tc", eyes: "ec" };
+const TINT: Partial<Record<AvatarPartRow["category"], "hc" | "oc" | "tc" | "ec" | "hic">> = { hair: "hc", outfit: "oc", hat: "tc", eyes: "ec", held: "hic" };
 
 /** ป๊อปแก้ชิ้นส่วน (ชื่อ · เพศ · ซ่อนผม · แก้รอยตัด) */
 export function PartEditModal({ row, onClose, onSaved }: { row: AvatarPartRow; onClose: () => void; onSaved: () => void }) {
@@ -25,6 +25,7 @@ export function PartEditModal({ row, onClose, onSaved }: { row: AvatarPartRow; o
   const [nameTh, setNameTh] = useState(row.name_th); const [nameEn, setNameEn] = useState(row.name_en ?? "");
   const [g, setG] = useState<AvatarGender>(row.gender ?? "f");
   const [clip, setClip] = useState(!!row.meta?.clip_hair);
+  const [fullBody, setFullBody] = useState(!!row.meta?.full_body);
   const [layer, setLayer] = useState<ImageData | null>(null);
   const [orig, setOrig] = useState<{ layer: ImageData; source: ImageData | null } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -38,12 +39,12 @@ export function PartEditModal({ row, onClose, onSaved }: { row: AvatarPartRow; o
   const [zinfo, setZinfo] = useState<ZoneInfo | undefined>(ziInit);
   const ziDirty = JSON.stringify(normalizeZoneInfo(zinfo) ?? null) !== JSON.stringify(ziInit ?? null);
   const tk = TINT[row.category];
-  const dirty = nameTh !== row.name_th || nameEn !== (row.name_en ?? "") || g !== (row.gender ?? "f") || clip !== !!row.meta?.clip_hair || !!layer
+  const dirty = nameTh !== row.name_th || nameEn !== (row.name_en ?? "") || g !== (row.gender ?? "f") || clip !== !!row.meta?.clip_hair || fullBody !== !!row.meta?.full_body || !!layer
     || zones !== undefined || dark !== (row.meta?.dark ?? ZONE_DARK_DEFAULT) || ziDirty;
   // ตัวอย่างบนตัวละคร (ตามรอยแก้ + โซนสีล่าสุด)
   const z = zones === undefined ? zonesInit : zones;
   const layerUrl = useMemo(() => (layer ? imageDataToUrl(layer) : null), [layer]);
-  const ex = { ...rowToExtra(row), g: AVATAR_GENDERED[row.category] ? g : null, ...(layerUrl ? { src: layerUrl } : {}), clipHair: row.category === "hat" && clip,
+  const ex = { ...rowToExtra(row), g: AVATAR_GENDERED[row.category] ? g : null, ...(layerUrl ? { src: layerUrl } : {}), clipHair: row.category === "hat" && clip, fb: row.category === "outfit" && fullBody,
     zones: z ? zonesUrl(z) : undefined, dark, z2: !!z?.includes(ZONE_2), z3: !!z?.includes(ZONE_3), zi: normalizeZoneInfo(zinfo) };
   const zdef: Record<string, string> = {};
   if (isZoneCat(row.category) && zinfo?.colors) for (const k of ["main", "c2", "c3"] as const) { const v = zinfo.colors[k]; if (v) zdef[AVATAR_ZONE_KEYS[row.category][k]] = v; }
@@ -64,6 +65,7 @@ export function PartEditModal({ row, onClose, onSaved }: { row: AvatarPartRow; o
       fd.append("action", "edit"); fd.append("id", row.id); fd.append("name_th", nameTh.trim()); fd.append("name_en", nameEn.trim());
       if (AVATAR_GENDERED[row.category]) fd.append("gender", g);
       if (row.category === "hat") fd.append("clip_hair", clip ? "1" : "0");
+      if (row.category === "outfit" && fullBody !== !!row.meta?.full_body) fd.append("full_body", fullBody ? "1" : "0");
       if (layer) fd.append("file", new File([await imageDataToBlob(layer)], "part.png", { type: "image/png" }));
       if (zones) { fd.append("zones", new File([await zonesBlob(zones)], "zones.png", { type: "image/png" })); fd.append("zone2", zones.includes(ZONE_2) ? "1" : "0"); fd.append("zone3", zones.includes(ZONE_3) ? "1" : "0"); }
       else if (zones === null && row.meta?.zone_key) fd.append("zones_clear", "1");
@@ -85,6 +87,7 @@ export function PartEditModal({ row, onClose, onSaved }: { row: AvatarPartRow; o
         </div>
         {AVATAR_GENDERED[row.category] && <div className="flex gap-1.5">{(["f", "m"] as const).map((x) => <button key={x} type="button" onClick={() => setG(x)} className={`h-8 rounded-full px-3 text-xs ${g === x ? "bg-blue-600 text-white" : "border border-slate-300"}`}>{x === "f" ? t("ผู้หญิง", "Female") : t("ผู้ชาย", "Male")}</button>)}</div>}
         {row.category === "hat" && <label className="flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" checked={clip} onChange={(e) => setClip(e.target.checked)} /> {t("หมวกครอบหัว — ซ่อนผมที่โผล่เหนือหมวก", "Covers the head. Hide hair above it.")}</label>}
+        {row.category === "outfit" && <label className="flex items-start gap-2 text-xs text-slate-600"><input type="checkbox" className="mt-0.5" checked={fullBody} onChange={(e) => setFullBody(e.target.checked)} /> <span>{t("แทนทั้งตัว — ไม่วาดตัวเปล่าใต้คอ (แขน ขา ท่าทาง มาจากรูปชุด)", "Replaces whole body. Hides the plain body below the neck (arms, legs and pose come from the outfit).")}</span></label>}
         {!orig ? <button type="button" onClick={openBrush} className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 px-3 text-xs"><Icon name="eraser" /> {t("แก้รอยตัด", "Touch up the cut")}</button>
           : (
             <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_170px]">

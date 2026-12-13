@@ -30,8 +30,9 @@ import { NameListModal } from "./name-list-modal";
 
 /** แถบลองใส่: ชิ้นใหม่คู่กับหมวก/ทรงผมทุกแบบ (เลื่อนข้าง) */
 /** หมวด → ช่องสีในตัวละคร (ลองสีบนตัวอย่าง) */
-const TINT_KEY: Partial<Record<AvatarCategory, "hc" | "oc" | "tc" | "ec" | "bc">> = { hair: "hc", outfit: "oc", hat: "tc", eyes: "ec", brows: "bc" };
-const tryVaryOf = (cat: AvatarCategory): AvatarCategory => (cat === "hair" ? "hat" : "hair");
+const TINT_KEY: Partial<Record<AvatarCategory, "hc" | "oc" | "tc" | "ec" | "bc" | "hic">> = { hair: "hc", outfit: "oc", hat: "tc", eyes: "ec", brows: "bc", held: "hic" };
+/** ลองคู่กับ: ผม → ของบนหัว · ของในมือ → ชุด · อื่น ๆ → ทรงผม */
+const tryVaryOf = (cat: AvatarCategory): AvatarCategory => (cat === "hair" ? "hat" : cat === "held" ? "outfit" : "hair");
 
 /** แถบลองใส่: ชิ้นใหม่คู่กับหมวก/ทรงผมทุกแบบ (เลื่อนข้าง) · กดรูป = ใส่ให้ตัวอย่างใหญ่ · กดซ้ำ = เอาออก */
 function TryOnStrip({ cat, g, extra, over, picked, onPick }: { cat: AvatarCategory; g: AvatarGender; extra: AvatarExtraPart[]; over: Partial<AvatarConfig>; picked: string | null; onPick: (id: string | null) => void }) {
@@ -41,7 +42,7 @@ function TryOnStrip({ cat, g, extra, over, picked, onPick }: { cat: AvatarCatego
   return (
     <div>
       <div className="mb-1.5 flex items-center justify-between gap-2 text-xs font-medium text-slate-600">
-        <span>{vary === "hat" ? t("ลองคู่กับของบนหัว · กดเพื่อใส่", "Try with headwear · tap to wear") : t("ลองคู่กับทรงผม · กดเพื่อใส่", "Try with hairstyles · tap to wear")}</span>
+        <span>{vary === "hat" ? t("ลองคู่กับของบนหัว · กดเพื่อใส่", "Try with headwear · tap to wear") : vary === "outfit" ? t("ลองคู่กับชุด · กดเพื่อใส่", "Try with outfits · tap to wear") : t("ลองคู่กับทรงผม · กดเพื่อใส่", "Try with hairstyles · tap to wear")}</span>
         {picked != null && <button type="button" onClick={() => onPick(null)} className="rounded-full px-2 text-[11px] text-blue-600 hover:bg-blue-50">{t("แบบเดิม", "Default")}</button>}
       </div>
       <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
@@ -371,6 +372,12 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
             <AvatarView config={previewCfg} extra={previewExtra} className="h-[240px] w-auto" />
           </div>
           <div className="text-center text-[11px] text-slate-500">{cur ? `${t("ตัวอย่างบนตัวละคร", "On the character")} · ${kindName(curKey)}` : t("ใส่รูปแล้วจะเห็นชิ้นใหม่บนตัวละครตรงนี้", "Add an image to see the new part here")}</div>
+          {cat === "outfit" && it && (
+            <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs text-slate-700">
+              <input type="checkbox" className="mt-0.5" checked={it.fullBody} onChange={(e) => q.update(it.id, { fullBody: e.target.checked })} />
+              <span>{t("แทนทั้งตัว", "Replaces whole body")}<span className="block text-[10px] text-slate-500">{t("ชุดที่วาดแขน ขา ท่าทางมาเอง เช่น ถือดาบ ยกมือ · ไม่วาดตัวเปล่าใต้คอ · ใช้พู่กัน สีผิว ให้ผิวที่โผล่เปลี่ยนตามสีผิวตัวละคร", "For outfits drawn with their own arms, legs and pose, such as holding a sword or raising a hand. The plain body below the neck is hidden. Use the Skin zone brush so visible skin follows the character's skin color.")}</span></span>
+            </label>
+          )}
           {cat === "hat" && (
             <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs text-slate-700">
               <input type="checkbox" className="mt-0.5" checked={clipHair} onChange={(e) => setOpt({ clipHair: e.target.checked })} />

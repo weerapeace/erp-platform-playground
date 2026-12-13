@@ -1,11 +1,12 @@
 /**
  * วาดตัวละครจิบิลง canvas (ของกลาง avatar-maker) — ใช้ในเบราว์เซอร์เท่านั้น
- * ลำดับชั้น: ตัวเปล่า(สีผิว+เสื้อใน) → ตา → คิ้ว → ปาก → ของบนหน้า → ชุด → ผม → ของบนหัว
+ * ลำดับชั้น: ตัวเปล่า(สีผิว+เสื้อใน) → ตา → คิ้ว → ปาก → ของบนหน้า → ชุด → ผม → ของในมือ → ของบนหัว
+ *   ชุดแทนทั้งตัว (fb): ชุดอยู่ล่างสุด → ตัวเปล่าเฉพาะเหนือคอ (AVATAR_NECK_Y) ทับ → หน้า/ผม/หมวกตามปกติ
  */
 import {
-  AVATAR_H, AVATAR_W, avatarBrowColor, avatarHatClips, avatarHatColor, avatarLayerSrc, type AvatarConfig, type AvatarExtraPart,
+  AVATAR_H, AVATAR_NECK_Y, AVATAR_W, avatarBrowColor, avatarFullBody, avatarHatClips, avatarHatColor, avatarLayerSrc, type AvatarConfig, type AvatarExtraPart,
 } from "@/lib/avatar-parts";
-import { clipHairUnderHat, tintCloth, tintFlat, tintHair, tintSkin } from "@/lib/avatar-tint";
+import { clipBelow, clipHairUnderHat, tintCloth, tintFlat, tintHair, tintSkin } from "@/lib/avatar-tint";
 import { decodeZones, tintZones } from "@/lib/avatar-zones";
 
 const cache = new Map<string, Promise<HTMLImageElement>>();
@@ -56,28 +57,32 @@ function tinted(im: HTMLImageElement, fn: ((d: Uint8ClampedArray) => void) | nul
 export async function drawAvatar(target: HTMLCanvasElement, c: AvatarConfig, extra: AvatarExtraPart[] = []): Promise<void> {
   const s = avatarLayerSrc(c, extra);
   const ld = (v: string | null) => (v ? loadAvatarImage(v) : Promise.resolve(null));
-  const [b, ey, bw, mo, fa, ou, ha, ht] = await Promise.all([
-    ld(s.base), ld(s.eyes), ld(s.brows), ld(s.mouth), ld(s.facc), ld(s.outfit), ld(s.hair), ld(s.hat),
+  const [b, ey, bw, mo, fa, ou, ha, ht, hi] = await Promise.all([
+    ld(s.base), ld(s.eyes), ld(s.brows), ld(s.mouth), ld(s.facc), ld(s.outfit), ld(s.hair), ld(s.hat), ld(s.held),
   ]);
   // ชิ้นจากคลังที่มีแผนที่โซนสี → ระบายตามโซน
   const zp = (cat: AvatarExtraPart["cat"], id: string) => (id.startsWith("u-") ? extra.find((e) => e.cat === cat && e.id === id && e.zones) : undefined);
-  const zpEy = zp("eyes", c.eyes), zpOu = zp("outfit", c.outfit), zpHa = zp("hair", c.hair), zpHt = zp("hat", c.hat);
-  const [zEy, zOu, zHa, zHt] = await Promise.all([zpEy, zpOu, zpHa, zpHt].map((e) => (e?.zones ? loadZoneMap(e.zones).catch(() => null) : Promise.resolve(null))));
+  const zpEy = zp("eyes", c.eyes), zpOu = zp("outfit", c.outfit), zpHa = zp("hair", c.hair), zpHt = zp("hat", c.hat), zpHi = zp("held", c.held);
+  const [zEy, zOu, zHa, zHt, zHi] = await Promise.all([zpEy, zpOu, zpHa, zpHt, zpHi].map((e) => (e?.zones ? loadZoneMap(e.zones).catch(() => null) : Promise.resolve(null))));
   const zt = (z: Uint8Array | null, e: AvatarExtraPart | undefined, main: string, c2: string | undefined, c3: string | undefined, fallback: (d: Uint8ClampedArray) => void) =>
     (d: Uint8ClampedArray) => (z ? tintZones(d, z, { main, dark: e?.dark, skin: c.skin, c2, c3 }) : fallback(d));
   const out = scratch();
   const put = (d: ImageData) => { const t = scratch(); t.x.putImageData(d, 0, 0); out.x.drawImage(t.c, 0, 0); };
-  if (b) out.x.putImageData(tinted(b, (d) => { tintSkin(d, c.skin); tintCloth(d, "#f3efe9"); }), 0, 0);
+  const fb = !!ou && avatarFullBody(c, extra);
+  const ouD = ou ? tinted(ou, zt(zOu, zpOu, c.oc, c.oc2, c.oc3, (d) => tintCloth(d, c.oc))) : null;
+  if (fb && ouD) put(ouD);
+  if (b) { const bd = tinted(b, (d) => { tintSkin(d, c.skin); tintCloth(d, "#f3efe9"); }); if (fb) clipBelow(bd.data, AVATAR_NECK_Y, AVATAR_W); put(bd); }
   if (ey) put(tinted(ey, zt(zEy, zpEy, c.ec, undefined, undefined, (d) => tintCloth(d, c.ec))));
   if (bw) put(tinted(bw, (d) => tintFlat(d, avatarBrowColor(c))));
   if (mo) out.x.drawImage(mo, 0, 0);
   if (fa) out.x.drawImage(fa, 0, 0);
-  if (ou) put(tinted(ou, zt(zOu, zpOu, c.oc, c.oc2, c.oc3, (d) => tintCloth(d, c.oc))));
+  if (ouD && !fb) put(ouD);
   let hd: ImageData | null = ha ? tinted(ha, zt(zHa, zpHa, c.hc, c.hc2, c.hc3, (d) => tintHair(d, c.hc))) : null;
   const hatColor = avatarHatColor(c);
   const td = ht ? tinted(ht, zHt ? zt(zHt, zpHt, hatColor, c.tc2, c.tc3, () => {}) : hatColor ? (d) => tintCloth(d, hatColor) : null) : null;
   if (hd && td && avatarHatClips(c, extra)) clipHairUnderHat(hd.data, td.data);
   if (hd) put(hd);
+  if (hi) put(tinted(hi, zHi ? zt(zHi, zpHi, c.hic, c.hic2, c.hic3, () => {}) : c.hic ? (d) => tintCloth(d, c.hic) : null));
   if (td) put(td);
   hd = null;
   const tx = target.getContext("2d")!;

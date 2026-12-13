@@ -14,7 +14,7 @@ import { AVATAR_GENDERED, type AvatarCategory } from "@/lib/avatar-parts";
 import { clampDark, normalizeZoneInfo } from "@/lib/avatar-zones";
 import { AVATAR_PART_COLS, type AvatarPartRow } from "@/lib/avatar-parts-server";
 
-const CATS: AvatarCategory[] = ["hair", "eyes", "brows", "mouth", "hat", "facc", "outfit"];
+const CATS: AvatarCategory[] = ["hair", "eyes", "brows", "mouth", "hat", "facc", "outfit", "held"];
 const MAX_CUT = 3 * 1024 * 1024, MAX_SRC = 10 * 1024 * 1024, MAX_ZONES = 1024 * 1024;
 
 async function who(request: NextRequest) {
@@ -76,12 +76,12 @@ export async function POST(request: NextRequest) {
     const source_key = source instanceof File && source.size ? await putImage(source, "src", me.id, MAX_SRC) : null;
     const row = {
       part_key: `u-${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`, category, gender, name_th, name_en: name_en || null,
-      image_key, source_key, meta: { clip_hair: category === "hat" && fd.get("clip_hair") === "1", ...zmeta },
+      image_key, source_key, meta: { clip_hair: category === "hat" && fd.get("clip_hair") === "1", ...(category === "outfit" && fd.get("full_body") === "1" ? { full_body: true } : {}), ...zmeta },
       status: "pending", submitted_by: me.id, submitted_by_name: me.name, sort_order: Math.floor(Date.now() / 1000),
     };
     const { data, error } = await me.admin.from("avatar_parts").insert(row).select(AVATAR_PART_COLS).single();
     if (error) return err("บันทึกไม่สำเร็จ", 500);
-    await writeAuditFor(request, me.admin, { action: "create", entityType: "avatar_parts", entityId: (data as AvatarPartRow).id, metadata: { name: name_th, category, gender, zones: !!zone_key, ...(zi ? { zone_info: zi } : {}) } });
+    await writeAuditFor(request, me.admin, { action: "create", entityType: "avatar_parts", entityId: (data as AvatarPartRow).id, metadata: { name: name_th, category, gender, zones: !!zone_key, full_body: category === "outfit" && fd.get("full_body") === "1", ...(zi ? { zone_info: zi } : {}) } });
     return NextResponse.json({ data, error: null });
   } catch (e) { return err(e instanceof Error ? e.message : "อัปโหลดไม่สำเร็จ", 400); }
 }
@@ -130,6 +130,7 @@ export async function PATCH(request: NextRequest) {
     } else if (body.zones_clear === "1" || body.zones_clear === true) { delete meta.zone_key; delete meta.dark; delete meta.zone2; delete meta.zone3; metaDirty = true; }
     if (meta.zone_key && body.dark !== undefined) { meta.dark = clampDark(body.dark); metaDirty = true; }
     if (meta.zone_key && body.zone2 !== undefined) { meta.zone2 = body.zone2 === "1" || body.zone2 === true; metaDirty = true; }
+    if (row.category === "outfit" && body.full_body !== undefined) { const v = body.full_body === "1" || body.full_body === true; if (v) meta.full_body = true; else delete meta.full_body; metaDirty = true; }
     if (meta.zone_key && body.zone3 !== undefined) { meta.zone3 = body.zone3 === "1" || body.zone3 === true; metaDirty = true; }
     // ชื่อโซน + สีตั้งต้น: JSON (ว่าง = ล้าง)
     if (body.zone_info !== undefined) { const zi = zoneInfoOf(body.zone_info); if (zi) meta.zone_info = zi; else delete meta.zone_info; metaDirty = true; }

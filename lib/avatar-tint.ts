@@ -98,6 +98,10 @@ export function tintFlat(d: Px, hex: string) {
 }
 
 /** ซ่อนผมที่โผล่เหนือ/ข้างหมวกทรงครอบ (hat = alpha ของหมวก, hair = pixel ผม · ขนาด w×h) */
+/** ลบพิกเซลตั้งแต่แถว y ลงไป (ชุดแทนทั้งตัว: ไม่วาดตัวเปล่าใต้คอ) */
+export function clipBelow(px: Px, y: number, w = 362) {
+  for (let i = Math.max(0, y) * w * 4 + 3; i < px.length; i += 4) px[i] = 0;
+}
 export function clipHairUnderHat(hair: Px, hat: Px, w = 362, h = 620) {
   const A = (x: number, y: number) => hat[(y * w + x) * 4 + 3] > 40;
   let x0 = -1, x1 = -1; const bot: number[] = [];

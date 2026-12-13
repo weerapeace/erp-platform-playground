@@ -15,7 +15,7 @@ export const revalidate = 0;
 export const maxDuration = 60;
 
 const CAT_EN: Record<AvatarCategory, string> = {
-  hair: "hairstyle", outfit: "outfit", eyes: "eyes", brows: "eyebrows", mouth: "mouth", hat: "headwear / hair accessory", facc: "face accessory",
+  hair: "hairstyle", outfit: "outfit", eyes: "eyes", brows: "eyebrows", mouth: "mouth", hat: "headwear / hair accessory", facc: "face accessory", held: "held item (weapon / tool / prop)",
 };
 const MAX_IMAGE = 600 * 1024;
 const err = (msg: string, status = 400) => NextResponse.json({ data: null, error: msg }, { status });

@@ -84,6 +84,7 @@ export type PartPlace = { cx: number; top: number; w: number };
 export const PART_PLACE_DEFAULT: Record<AvatarCategory, PartPlace> = {
   hair: { cx: 183, top: 92, w: 262 }, hat: { cx: 183, top: 58, w: 236 }, outfit: { cx: 183, top: 292, w: 230 },
   eyes: { cx: 183, top: 205, w: 150 }, brows: { cx: 183, top: 185, w: 150 }, mouth: { cx: 183, top: 250, w: 60 }, facc: { cx: 183, top: 190, w: 170 },
+  held: { cx: 92, top: 330, w: 110 },   // ใกล้มือขวาของตัวละคร (ซ้ายมือคนดู)
 };
 export async function loadPartOnly(file: Blob): Promise<PartImage> {
   const img = await fileImage(file);

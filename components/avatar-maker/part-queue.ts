@@ -98,10 +98,10 @@ export function usePartQueue(defaults: QDefaults) {
   // ตัดเบื้องหลัง: A เมื่อรูป/เพศ/หมวด/ของทึบเปลี่ยน · B เมื่อรูป B เปลี่ยน
   useEffect(() => {
     for (const it of items) {
-      const sa = it.fileA ? `${fid(it.fileA)}|${it.g}|${it.cat}|${it.solid}` : "";
+      const sa = it.fileA ? `${fid(it.fileA)}|${it.g}|${it.cat}|${it.solid}|${it.cat === "outfit" && it.fullBody}` : "";
       if (sa && sigA.current.get(it.id) !== sa) {
         sigA.current.set(it.id, sa);
-        const { id, fileA, g, cat, solid } = it;
+        const { id, fileA, g, cat, solid } = it, fullBody = it.cat === "outfit" && it.fullBody;
         upd(id, (x) => ({ ...x, aBusy: true, aErr: false }));
         enqueue(async () => {
           if (sigA.current.get(id) !== sa) return;
@@ -109,7 +109,7 @@ export function usePartQueue(defaults: QDefaults) {
             const wk = `${fid(fileA)}|${g}`;
             let w = warpCache.current.get(wk);
             if (!w) { w = alignAiImage(fileA!, g); warpCache.current.set(wk, w); w.catch(() => warpCache.current.delete(wk)); }
-            const r = await cutFromWarped(await w, cat, g, { solid });
+            const r = await cutFromWarped(await w, cat, g, { solid, fullBody });
             if (sigA.current.get(id) !== sa) return;
             let c = cand(r.layer, r.source);
             const p = pending.current.get(id);
