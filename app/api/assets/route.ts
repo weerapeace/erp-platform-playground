@@ -140,15 +140,30 @@ export async function GET(request: NextRequest) {
   if (hasFolder) q = q.like("master_url", "%/folders/%");   // มีโฟลเดอร์ Drive แล้วเท่านั้น
   if (folder) q = q.like("master_url", `%/folders/${folder}%`);   // เฉพาะรูปในโฟลเดอร์ Drive นี้
   if (search) {
-    for (const raw of search.split(/\s+/)) {
-      const t = sanitizeToken(raw);
-      if (!t) continue;
+    const tokens = search.split(/\s+/).map(sanitizeToken).filter(Boolean) as string[];
+    // id ที่แนบใน URL ต้องไม่เกิน ~250 ตัวรวมทุกคำ (ทดสอบ 2026-12-13: ~300 id ≈ 11KB ผ่าน · ~1,000 id ≈ 36KB → 400 ทั้งการค้น)
+    const idCap = Math.max(50, Math.floor(250 / Math.max(1, tokens.length)));
+    for (const t of tokens) {
       // เสริม: หา asset ที่ token ตรงกับ Parent SKU / ชนิด artwork / แท็ก (jsonb + m2m ผ่าน RPC)
-      let extraIds: string[] = [];
+      let rpcIds: string[] = [];
       try {
         const { data: hit } = await admin.rpc("search_asset_ids", { tok: t });
-        extraIds = (hit ?? []).map((x: { asset_id: string }) => x.asset_id).slice(0, 2000);
+        rpcIds = (hit ?? []).map((x: { asset_id: string }) => x.asset_id);
       } catch { /* ค้นหาเสริมล้มเหลว → ใช้แค่ค้นข้อความปกติ */ }
+      // เสริม: หา asset จาก "ที่ใช้งาน" (asset_usages.record_label เช่น "เว็บ Louis Montini · TTM130-05")
+      // รูปหน้าร้านเว็บชื่อไฟล์เป็นเลข (5.jpg) ไม่มีรหัสสินค้า → ไม่งั้นค้นรหัสแล้วไม่เจอ (เจ้าของแจ้ง 2026-12-13)
+      let usedIds: string[] = [];
+      if (t.length >= 3) {
+        try {
+          const { data: used } = await admin.from("asset_usages").select("asset_id").ilike("record_label", `%${t}%`).limit(1000);
+          usedIds = ((used ?? []) as { asset_id: string | null }[]).map((u) => u.asset_id).filter(Boolean) as string[];
+        } catch { /* ค้นจากที่ใช้งานล้มเหลว → ข้าม */ }
+      }
+      // รวม (ไม่ซ้ำ) สลับกันสองแหล่ง ให้ทั้งรูปตามรหัส Parent และรูปที่ใช้งานอยู่ได้ที่ก่อนชนเพดาน
+      const extraIds: string[] = []; const seen = new Set<string>();
+      for (let i = 0; extraIds.length < idCap && (i < rpcIds.length || i < usedIds.length); i++) {
+        for (const id of [rpcIds[i], usedIds[i]]) if (id && !seen.has(id) && extraIds.length < idCap) { seen.add(id); extraIds.push(id); }
+      }
       const orParts = [`title.ilike.%${t}%`, `file_name.ilike.%${t}%`, `description.ilike.%${t}%`, `keywords.ilike.%${t}%`];
       if (extraIds.length) orParts.push(`id.in.(${extraIds.join(",")})`);
       q = q.or(orParts.join(","));

@@ -33,6 +33,7 @@ import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import dynamic from "next/dynamic";
 import { apiFetch } from "@/lib/api";
 import { useToast } from "@/components/toast";
+import { tr } from "@/lib/lang";
 import { ERPModal } from "@/components/modal";
 import { supabaseBrowser } from "@/lib/supabase-browser";
 import { type AssetType } from "@/lib/assets";
@@ -217,7 +218,8 @@ export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFil
     else if (collectionId) p.set("collection_id", collectionId);
     if (tagId) p.set("tag", tagId);
     // ที่มา: เลือกเอง → ใช้ค่านั้น · ไม่เลือก → ค้น/กรองอัลบั้ม/แท็ก = รวมทุกที่มา ไม่งั้นเฉพาะรูปอัปเอง
-    const eff = source || ((query || collectionId || tagId || splitSources) ? "all" : "upload");
+    // (เจ้าของสั่ง 2026-12-13: ค่าเริ่มต้น = ทุกที่มาเสมอ ค้นแล้วต้องเจอครบ ไม่หลุดรูปเว็บ/รูปสินค้า · อยากได้แค่รูปอัปเอง เลือก "รูปอัปเอง")
+    const eff = source || "all";
     p.set("source", eff);
     if (requireDriveFolder) p.set("has_folder", "1");   // โชว์เฉพาะรูปที่มีโฟลเดอร์ Drive แล้ว
     if (splitSources) p.set("split_ok", "1");            // ✂️ เฉพาะไฟล์ที่ตัวแยกชิ้นใช้ได้
@@ -432,13 +434,13 @@ export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFil
             </div>
           ) : (
           <div className="flex items-center gap-2 mb-3 flex-wrap">
-            <select value={source} onChange={(e) => setSource(e.target.value)} title="ที่มา"
+            <select value={source} onChange={(e) => setSource(e.target.value)} title={tr("ที่มา", "Source")}
               className="h-8 px-2 text-[12px] border border-slate-200 rounded-lg bg-white text-slate-600 focus:outline-none focus:ring-2 focus:ring-indigo-500">
-              <option value="">📤 รูปอัปเอง</option>
-              <option value="artwork">🎨 Artwork</option>
-              <option value="odoo_product">🛍️ รูปสินค้า</option>
-              <option value="parent">📦 รูปจาก Parent SKU</option>
-              <option value="all">ทุกที่มา</option>
+              <option value="">{tr("ทุกที่มา", "All sources")}</option>
+              <option value="upload">{tr("รูปอัปเอง", "Uploaded")}</option>
+              <option value="artwork">Artwork</option>
+              <option value="odoo_product">{tr("รูปสินค้า", "Product images")}</option>
+              <option value="parent">{tr("รูปจาก Parent SKU", "From Parent SKU")}</option>
             </select>
             <AlbumSelect albums={collections} value={collectionId} onChange={setCollectionId} compact showCount noneLabel="ทุกอัลบั้ม" className="w-48 max-w-full"
               onCreated={(a) => setCollections((cs) => [...cs, { id: a.id, name: a.name, count: 0, parent_id: a.parent_id ?? null }])} />
