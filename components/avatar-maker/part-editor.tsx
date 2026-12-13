@@ -4,7 +4,7 @@
  *   เครื่องมือ (แถบลอยแนวตั้ง ลากที่จับย้ายได้ จำตำแหน่งในเครื่อง · มือถือ: ติดล่างจอแนวนอน):
  *     ย้าย/แปลงร่าง V (กรอบ 8 จุด + หมุน · place-part.TransformFrame) · ยางลบ E · คืน R · ปากกาเลือก P · ไม้กายสิทธิ์ W · พู่กันโซน Z · มือ H · ซูม
  *   แถบตัวเลือกด้านบนเปลี่ยนตามเครื่องมือ (มือถือ: แผ่นล่าง) · เว้นวรรคค้าง = มือชั่วคราว · [ ] = ขนาดแปรง · Ctrl+Z / Ctrl+Shift+Z
- *     ลูกกลิ้ง: Ctrl = ซูม · พู่กัน = ขนาดแปรง · ย้าย = ย่อ/ขยายชิ้น · อื่น ๆ = เลื่อนภาพ · สองนิ้ว = ซูม/เลื่อน
+ *     ลูกกลิ้ง = เลื่อนภาพขึ้น/ลง · Shift = ซ้าย/ขวา · Ctrl/Cmd (หรือจีบนิ้วบนแทร็กแพด) = ซูมภาพ (ไม่ย่อ/ขยายชิ้น · ชิ้นย่อ/ขยายด้วยมุมกรอบเท่านั้น) · ขนาดแปรง = [ ] · สองนิ้ว = ซูม/เลื่อน
  *   แก้แบบไม่ทำลาย: รูปชิ้น/รอยลบ/โซนสี อยู่ในพิกัดของชิ้นเอง (iw×ih) + ตำแหน่ง {cx, top, w, h, rot, flip}
  *     จุดบนจอ → จุดในชิ้น ด้วย lib/avatar-place.stageToLocal · ย้าย/ยืด/หมุนกี่ครั้งรอยลบก็ไม่หาย · วางลงตัวละครตอนดูตัวอย่าง/ส่ง (part-queue.compose)
  *   หัวจอ: กลับ · ชื่อ + ลำดับในคิว (← →) · โชว์ตัวละคร · ย้อน/ทำซ้ำ · เสร็จ · Esc/กลับ ตอนมีของแก้ = ถามก่อนทิ้ง
@@ -410,10 +410,12 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
     const h = (e: WheelEvent) => {
       e.preventDefault();
       const r = el.getBoundingClientRect(), a = api.current;
-      if (e.ctrlKey || e.metaKey || a.eff === "zoom") { zoomAt(viewRef.current.s * Math.exp(-e.deltaY * 0.0025), e.clientX - r.left, e.clientY - r.top); return; }
-      if (a.eff === "erase" || a.eff === "restore" || a.eff === "zone") { setSizeB((s) => Math.max(2, Math.min(120, s + (e.deltaY < 0 ? 2 : -2)))); return; }
-      if (a.eff === "move") { const p = a.pl; a.commitPlace(setSize(p, "w", p.w * (e.deltaY < 0 ? 1.04 : 0.96), true), p); return; }
-      setView((v) => ({ ...v, ox: v.ox - e.deltaX, oy: v.oy - e.deltaY }));
+      // Ctrl/Cmd + ลูกกลิ้ง (จีบนิ้วบนแทร็กแพดส่ง ctrlKey มาเอง) = ซูมภาพ · ไม่เคยย่อ/ขยายชิ้น
+      if (e.ctrlKey || e.metaKey) { zoomAt(viewRef.current.s * Math.exp(-e.deltaY * 0.0025), e.clientX - r.left, e.clientY - r.top); return; }
+      // ลูกกลิ้ง = เลื่อนขึ้น/ลง · Shift = ซ้าย/ขวา (เมาส์ทั่วไปส่งแค่ deltaY ตอนกด Shift)
+      const k = e.deltaMode === 1 ? 16 : 1;
+      const dx = (e.shiftKey ? e.deltaX || e.deltaY : e.deltaX) * k, dy = (e.shiftKey ? 0 : e.deltaY) * k;
+      setView((v) => ({ ...v, ox: v.ox - dx, oy: v.oy - dy }));
     };
     el.addEventListener("wheel", h, { passive: false }); return () => el.removeEventListener("wheel", h);
   });   // eslint-disable-line react-hooks/exhaustive-deps
@@ -625,12 +627,12 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
     );
   })();
   // บรรทัดช่วยเหลือ (ล่างซ้ายของผืนแต่ง)
-  const hint = eff === "move" ? t("ลากที่ไหนก็ได้ = ย้าย · Shift ที่มุม = คงสัดส่วน · Shift ตอนหมุน = ทีละ 15° · ลูกศร = ขยับ · ลูกกลิ้ง = ย่อ/ขยาย", "Drag anywhere to move. Shift on a corner keeps the ratio. Shift while rotating snaps to 15°. Arrows nudge. Wheel resizes.")
+  const hint = eff === "move" ? t("ลากที่ไหนก็ได้ = ย้าย · Shift ที่มุม = คงสัดส่วน · Shift ตอนหมุน = ทีละ 15° · ลูกศร = ขยับ · ย่อ/ขยาย = ลากมุมกรอบ · ลูกกลิ้ง = เลื่อนภาพ · Ctrl+ลูกกลิ้ง = ซูม", "Drag anywhere to move. Shift on a corner keeps the ratio. Shift while rotating snaps to 15°. Arrows nudge. Resize with the frame handles. Wheel pans, Ctrl+wheel zooms.")
     : eff === "select" ? t("คลิกทีละจุด · กดค้างแล้วลาก = เส้นโค้ง · คลิกจุดแรก/ดับเบิลคลิก/Enter = ปิดกรอบ · Esc = ยกเลิก", "Click points. Press and drag for a curve. Click the first point, double-click or Enter to close. Esc cancels.")
     : eff === "wand" ? t("คลิก = เลือก · Shift+คลิก = เพิ่ม · Alt+คลิก = ลบออก · Esc = ยกเลิกกรอบ", "Click selects. Shift+click adds, Alt+click removes. Esc clears.")
     : eff === "zone" && zonePick ? t("คลิก = เลือกพื้นที่สีใกล้เคียง · Shift+คลิก = เพิ่ม · Alt+คลิก = ลบออก · แล้วกดสีโซน", "Click selects a similar-colour area. Shift+click adds, Alt+click removes. Then pick a zone colour.")
-    : eff === "erase" || eff === "restore" || eff === "zone" ? t("[ ] หรือ ลูกกลิ้ง = ขนาดแปรง · มีกรอบ = ระบายเฉพาะในกรอบ · เว้นวรรคค้าง = เลื่อนภาพ", "[ ] or wheel changes brush size. With a selection, painting stays inside it. Hold Space to pan.")
-    : eff === "zoom" ? t("คลิก = ขยาย · Alt+คลิก = ย่อ · Ctrl+ลูกกลิ้ง = ซูม", "Click zooms in. Alt+click zooms out. Ctrl+wheel zooms.") : t("ลากเพื่อเลื่อนภาพ · สองนิ้ว = ซูม/เลื่อน", "Drag to pan. Two fingers zoom and pan.");
+    : eff === "erase" || eff === "restore" || eff === "zone" ? t("[ ] = ขนาดแปรง · มีกรอบ = ระบายเฉพาะในกรอบ · ลูกกลิ้ง/เว้นวรรคค้าง = เลื่อนภาพ · Ctrl+ลูกกลิ้ง = ซูม", "[ ] changes brush size. With a selection, painting stays inside it. Wheel or hold Space to pan. Ctrl+wheel zooms.")
+    : eff === "zoom" ? t("คลิก = ขยาย · Alt+คลิก = ย่อ · Ctrl+ลูกกลิ้ง = ซูม", "Click zooms in. Alt+click zooms out. Ctrl+wheel zooms.") : t("ลากเพื่อเลื่อนภาพ · ลูกกลิ้ง = ขึ้น/ลง · Shift+ลูกกลิ้ง = ซ้าย/ขวา · Ctrl+ลูกกลิ้ง = ซูม · สองนิ้ว = ซูม/เลื่อน", "Drag to pan. Wheel scrolls up and down, Shift+wheel left and right, Ctrl+wheel zooms. Two fingers zoom and pan.");
   const showZoneBar = zonesOn && eff === "zone";
   const zoneNote = zonesOn && colourMode && showZones && (
     <div className={`text-xs ${warnN ? "text-red-600" : "text-emerald-700"}`}>
