@@ -1130,7 +1130,7 @@ export function DesignDashboard() {
             <DocCalendar compact docs={calDocs} cursor={calCursor} onCursor={setCalCursor} unit={t("งาน", "jobs")}
               title={t("ปฏิทินกำหนดส่ง", "Deadlines")}
               focusWeeks={calPinOn && calStuck && !calFull ? 2 : undefined}
-              listRows={3} onPick={openDetail}
+              listRows={3} onPick={openDetail} dragItems
               wrapItem={(doc, node) => { const sh = sheetById.get(doc.id); return sh ? (
                 <SheetHoverWrap sheet={sh} pref={hoverPref} status={statusInfo.get(sh.status)} own={sheetIsOwn(sh)} off={!!draggingSheetId}
                   deadline={{ label: deadlineLabel(sh, statusMeta), tone: deadlineTone(sh, statusMeta) }}>{node}</SheetHoverWrap>) : node; }}
@@ -1163,7 +1163,7 @@ export function DesignDashboard() {
                 <span className="text-slate-400">·</span>
                 <span>{calDay
                 ? t(`กรอง: ส่ง ${new Date(`${calDay}T00:00:00`).toLocaleDateString("th-TH", { day: "numeric", month: "short" })} · ${filteredSheets.length} งาน · กดวันเดิมอีกครั้ง = ดูทั้งหมด`, `Filter: due ${calDay} · ${filteredSheets.length} jobs · click the day again to clear`)
-                : canEdit && isDesktop ? t("กดวัน = ดูเฉพาะงานส่งวันนั้น · ลากการ์ดมาวาง = เลื่อนกำหนดส่ง", "Click a day to filter · drag a card onto a day to move its deadline")
+                : canEdit && isDesktop ? t("กดวัน = ดูเฉพาะงานส่งวันนั้น · ลากการ์ด/งานในปฏิทินไปวางวันอื่น = เลื่อนกำหนดส่ง", "Click a day to filter · drag a card or a calendar item onto a day to move its deadline")
                 : t("กดวัน = ดูเฉพาะงานส่งวันนั้น", "Click a day to filter")}</span></span>} />
             </div>
           </>)}

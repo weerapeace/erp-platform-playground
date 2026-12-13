@@ -69,7 +69,7 @@ const money = (n: number) => "฿" + (Math.round(n) || 0).toLocaleString("th-TH"
 const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 export function DocCalendar({
-  docs, cursor, onCursor, onPick, hint, unit: unitProp, onPickDay, selectedDay, disablePast = false, compact = false, onDropDay, onDayMenu, title, actions, focusWeeks, listRows, wrapItem, settingsKey, settingsExtras,
+  docs, cursor, onCursor, onPick, hint, unit: unitProp, onPickDay, selectedDay, disablePast = false, compact = false, onDropDay, onDayMenu, title, actions, focusWeeks, listRows, wrapItem, dragItems = false, settingsKey, settingsExtras,
   zoom = true, zoomKey,
 }: {
   /** Ctrl + ลูกกลิ้ง / สองนิ้ว = เปลี่ยนระดับ สัปดาห์ ↔ เดือน ↔ 3 เดือน ↔ ปี (ค่าเริ่ม เปิด · false = ปิดเฉพาะหน้านี้) */
@@ -108,6 +108,8 @@ export function DocCalendar({
   listRows?: number;
   /** (compact listRows) ห่อแถวรายการ เช่น ชี้แล้วโชว์รูปใหญ่ (HoverCardWrap ของหน้าแม่) */
   wrapItem?: (doc: CalDoc, node: ReactNode) => ReactNode;
+  /** (compact listRows + onDropDay) จับงานในปฏิทินลากไปวางวันอื่นได้ — ส่ง id ทาง dataTransfer "text/plain" (หน้าแม่อ่านใน onDropDay เหมือนลากการ์ด) */
+  dragItems?: boolean;
 }) {
   const [dragDay, setDragDay] = useState<string | null>(null);
   const [openDay, setOpenDay] = useState<string | null>(null);   // (listRows) วันที่กดกางดูครบ
@@ -161,7 +163,9 @@ export function DocCalendar({
   const colorOf = (o: CalDoc) => (cs.colorBy !== "default" ? o.colors?.[cs.colorBy] : undefined) ?? o.color;
   const textOf = (o: CalDoc) => (cs.label === "title" ? (o.longLabel || o.sub || o.label || o.no) : cs.label === "code" ? (o.no || o.label) : (o.label || o.no)) || "—";
   const showImg = cs.label === "code_image" && (!st || st.imgSize > 0);
-  const rowsN = listRows ? (view === "week" ? Math.max(cs.rows, 8) : (cs.rows || listRows)) : 0;
+  // มุมมองสัปดาห์ = ซูมเข้า → โชว์งานครบทุกใบ ไม่พับ "+n" และชื่อยาวขึ้นบรรทัดใหม่ (เจ้าของสั่ง 2026-12-13)
+  const rowsN = listRows ? (view === "week" ? Number.POSITIVE_INFINITY : (cs.rows || listRows)) : 0;
+  const canDragItem = dragItems && !!onDropDay;
   const chipN = cs.rows || 2;
 
   const first = new Date(cursor.getFullYear(), cursor.getMonth(), 1);
@@ -279,13 +283,14 @@ export function DocCalendar({
     if (st) { style.fontSize = fs; style.lineHeight = 1.35; }
     const row = (
       <div role={onPick ? "button" : undefined} tabIndex={onPick ? 0 : undefined}
+        {...(canDragItem ? { draggable: true, onDragStart: (e: DragEvent<HTMLDivElement>) => { e.stopPropagation(); e.dataTransfer.setData("text/plain", o.id); e.dataTransfer.effectAllowed = "move"; } } : {})}
         onClick={(e) => { if (onPick) { e.stopPropagation(); onPick(o.id); } }}
         onKeyDown={(e) => { if (onPick && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); e.stopPropagation(); onPick(o.id); } }}
         className={`flex min-w-0 items-center gap-1 rounded ${chip === "bar" ? "bg-white" : ""} ${chip === "dot" ? "" : "shadow-sm"} py-px pl-0.5 pr-1 ${st ? "" : "text-[10px] leading-4"} ${chip === "solid" ? "" : "text-slate-700"} ${onPick ? "cursor-pointer hover:brightness-95" : ""}`}
         style={style}>
         {chip === "dot" && <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: c }} />}
         {showImg && (o.image ? <img src={o.image} alt="" loading="lazy" className="shrink-0 rounded-sm object-cover" style={{ width: im, height: im }} /> : <span className="shrink-0 rounded-sm bg-slate-100" style={{ width: im, height: im }} />)}
-        <span className="min-w-0 truncate">{textOf(o)}</span>
+        <span className={`min-w-0 ${view === "week" ? "whitespace-normal break-words" : "truncate"}`}>{textOf(o)}</span>
         {sub && (st?.chipSub === "person"
           ? <span className="ml-auto flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full text-[8px] font-semibold text-white" style={{ backgroundColor: o.meta?.personColor || "#64748b" }} title={sub}>{sub.slice(0, 1)}</span>
           : <span className={`ml-auto shrink-0 truncate pl-1 text-[0.85em] ${chip === "solid" ? "text-white/80" : "text-slate-400"}`} style={{ maxWidth: "45%" }}>{sub}</span>)}
@@ -355,7 +360,7 @@ export function DocCalendar({
             <div key={k} data-cal-day={k} title={listRows ? (hol || undefined) : tip} {...dropProps(k)}
               {...(onPickDay ? { role: "button", tabIndex: 0, onClick: () => onPickDay(k), onKeyDown: (e: KeyboardEvent<HTMLDivElement>) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPickDay(k); } } } : {})}
               style={cellStyle(d, k, hol)}
-              className={`${listRows ? `flex ${st ? "" : "min-h-[44px]"} flex-col items-stretch gap-0.5 p-0.5` : `flex ${st ? "" : "h-[30px]"} items-center gap-1 px-1`} min-w-0 ${st ? "" : `rounded-md ${hol ? "bg-rose-50" : inMonth ? "bg-slate-50" : ""} ${k === today ? "ring-1 ring-inset ring-indigo-400" : ""}`} ${inMonth ? "" : "opacity-40"} ${picked ? "!bg-indigo-50 ring-2 ring-inset ring-indigo-600" : ""} ${dragDay === k ? "!bg-emerald-50 ring-2 ring-inset ring-emerald-500" : ""} ${onPickDay ? "cursor-pointer hover:brightness-[0.97]" : ""}`}>
+              className={`${listRows ? `flex ${st ? "" : view === "week" ? "min-h-[160px]" : "min-h-[44px]"} flex-col items-stretch gap-0.5 p-0.5` : `flex ${st ? "" : "h-[30px]"} items-center gap-1 px-1`} min-w-0 ${st ? "" : `rounded-md ${hol ? "bg-rose-50" : inMonth ? "bg-slate-50" : ""} ${k === today ? "ring-1 ring-inset ring-indigo-400" : ""}`} ${inMonth ? "" : "opacity-40"} ${picked ? "!bg-indigo-50 ring-2 ring-inset ring-indigo-600" : ""} ${dragDay === k ? "!bg-emerald-50 ring-2 ring-inset ring-emerald-500" : ""} ${onPickDay ? "cursor-pointer hover:brightness-[0.97]" : ""}`}>
               {listRows ? (
                 <span className="flex min-w-0 items-baseline gap-1">
                   <span className={dayCls} style={dayStyle}>{d.getDate()}</span>
