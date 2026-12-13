@@ -45,3 +45,30 @@ describe("avatar-place transform math", () => {
     expect(setSize(p, "h", 30, false).w).toBe(40);
   });
 });
+
+import { alphaBox, cropMap, placeMap } from "@/lib/avatar-place";
+describe("zone map follows the placement", () => {
+  // แผนที่ 8×8: ซ้ายครึ่ง = 1 · ขวาครึ่ง = 4
+  const src = new Uint8Array(64).map((_, i) => (i % 8 < 4 ? 1 : 4));
+  const row = (m: Uint8Array, w: number, y: number) => [...m.subarray(y * w, (y + 1) * w)];
+  it("identity placement keeps the map where it was", () => {
+    const o = placeMap(src, 8, 8, resolvePlace({ cx: 8, top: 4, w: 8, h: 8 }, 1), 16, 16);
+    expect(row(o, 16, 5)).toEqual([0, 0, 0, 0, 1, 1, 1, 1, 4, 4, 4, 4, 0, 0, 0, 0]);
+    expect(o[0]).toBe(0);
+  });
+  it("scale, flip and rotation move the zones with the layer", () => {
+    const big = placeMap(src, 8, 8, resolvePlace({ cx: 8, top: 0, w: 16, h: 16 }, 1), 16, 16);
+    expect(row(big, 16, 0)).toEqual([1, 1, 1, 1, 1, 1, 1, 1, 4, 4, 4, 4, 4, 4, 4, 4]);
+    const fl = placeMap(src, 8, 8, resolvePlace({ cx: 4, top: 0, w: 8, h: 8, flip: true }, 1), 8, 8);
+    expect(row(fl, 8, 0)).toEqual([4, 4, 4, 4, 1, 1, 1, 1]);
+    const r = placeMap(src, 8, 8, resolvePlace({ cx: 8, top: 4, w: 8, h: 8, rot: 90 }, 1), 16, 16);
+    expect(r[5 * 16 + 8]).toBe(1); expect(r[10 * 16 + 8]).toBe(4);   // หมุน 90°: ซ้าย → บน · ขวา → ล่าง
+  });
+  it("alphaBox + cropMap find and cut the part's box", () => {
+    const px = new Uint8ClampedArray(5 * 4 * 4); for (const [x, y] of [[1, 1], [3, 2]]) px[(y * 5 + x) * 4 + 3] = 255;
+    const b = alphaBox(px, 5, 4)!; expect(b).toEqual({ x: 1, y: 1, w: 3, h: 2 });
+    const m = new Uint8Array(20).map((_, i) => i);
+    expect([...cropMap(m, 5, b)]).toEqual([6, 7, 8, 11, 12, 13]);
+    expect(alphaBox(new Uint8ClampedArray(16), 2, 2)).toBeNull();
+  });
+});

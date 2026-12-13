@@ -66,3 +66,30 @@ export function setSize(p: PlaceFull, dim: "w" | "h", v: number, lock: boolean):
   const w = dim === "w" ? n : lock ? (p.w * n) / p.h : p.w, h = dim === "h" ? n : lock ? (p.h * n) / p.w : p.h;
   return { ...p, w, h, top: c.y - h / 2 };
 }
+
+// ── ใช้การวางเดียวกันกับแผนที่โซนสี (ค่าทีละจุด ห้ามเกลี่ยสี → ใช้จุดที่ใกล้สุด) ─────────────────
+/** กรอบพอดีเนื้อชิ้น (alpha > th) ในภาพ w×h · ว่าง = null */
+export function alphaBox(px: Uint8ClampedArray | Uint8Array, w: number, h: number, th = 16) {
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (px[(y * w + x) * 4 + 3] > th) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  return x1 < 0 ? null : { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+}
+/** ตัดค่าทีละจุด (1 ไบต์/จุด) ตามกรอบ */
+export function cropMap(m: Uint8Array, w: number, b: { x: number; y: number; w: number; h: number }): Uint8Array {
+  const o = new Uint8Array(b.w * b.h);
+  for (let y = 0; y < b.h; y++) o.set(m.subarray((b.y + y) * w + b.x, (b.y + y) * w + b.x + b.w), y * b.w);
+  return o;
+}
+/** วางแผนที่ขนาด sw×sh ลงภาพ ow×oh ตามตำแหน่ง p (ย้อนหาจุดต้นทางที่ใกล้สุด · นอกรูป = 0) — ตรงกับ placePart ที่วาดชั้นรูป */
+export function placeMap(src: Uint8Array, sw: number, sh: number, p: PlaceFull, ow: number, oh: number): Uint8Array {
+  const out = new Uint8Array(ow * oh), c = placeCenter(p);
+  const a = (-p.rot * Math.PI) / 180, cs = Math.cos(a), sn = Math.sin(a), kx = sw / p.w, ky = sh / p.h;
+  for (let y = 0; y < oh; y++) for (let x = 0; x < ow; x++) {
+    const dx = x + 0.5 - c.x, dy = y + 0.5 - c.y;
+    let lx = (dx * cs - dy * sn) * kx; const ly = (dx * sn + dy * cs) * ky;
+    if (p.flip) lx = -lx;
+    const sx = Math.floor(lx + sw / 2), sy = Math.floor(ly + sh / 2);
+    if (sx >= 0 && sy >= 0 && sx < sw && sy < sh) out[y * ow + x] = src[sy * sw + sx];
+  }
+  return out;
+}

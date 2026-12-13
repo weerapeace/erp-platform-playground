@@ -121,6 +121,11 @@ export async function PATCH(request: NextRequest) {
     if (file instanceof File && file.size) {
       try { patch.image_key = await putImage(file, "cut", me.id, MAX_CUT); } catch (e) { return err(e instanceof Error ? e.message : "อัปโหลดไม่สำเร็จ"); }
     }
+    // รูปเดิม (source) ที่ขยับตามการปรับตำแหน่ง/ขนาด
+    const sf = fd?.get("source");
+    if (sf instanceof File && sf.size) {
+      try { patch.source_key = await putImage(sf, "src", me.id, MAX_SRC); } catch (e) { return err(e instanceof Error ? e.message : "อัปโหลดไม่สำเร็จ"); }
+    }
     // โซนสี: ไฟล์ใหม่ = แทนที่ · zones_clear = กลับไประบายอัตโนมัติ · dark/zone2 = ตั้งค่าของโซน
     const zf = fd?.get("zones");
     const meta: Record<string, unknown> = { ...(row.meta ?? {}), ...((patch.meta as Record<string, unknown> | undefined) ?? {}) };
