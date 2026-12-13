@@ -80,7 +80,7 @@ export async function POST(request: NextRequest) {
       status: "pending", submitted_by: me.id, submitted_by_name: me.name, sort_order: Math.floor(Date.now() / 1000),
     };
     const { data, error } = await me.admin.from("avatar_parts").insert(row).select(AVATAR_PART_COLS).single();
-    if (error) return err("บันทึกไม่สำเร็จ", 500);
+    if (error) return err(error.code === "23514" && category === "held" ? "ฐานข้อมูลยังไม่รองรับหมวด ของในมือ — แจ้งแอดมินให้รัน migration 202702140100_avatar_parts_held.sql (Database needs the held-item migration)" : "บันทึกไม่สำเร็จ", 500);
     await writeAuditFor(request, me.admin, { action: "create", entityType: "avatar_parts", entityId: (data as AvatarPartRow).id, metadata: { name: name_th, category, gender, zones: !!zone_key, full_body: category === "outfit" && fd.get("full_body") === "1", ...(zi ? { zone_info: zi } : {}) } });
     return NextResponse.json({ data, error: null });
   } catch (e) { return err(e instanceof Error ? e.message : "อัปโหลดไม่สำเร็จ", 400); }
