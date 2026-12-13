@@ -231,6 +231,14 @@ export function PersonalizeEditor({
   const fitH = fitW ? Math.round(fitW * ratio) : 0;
   const stageW = fitW ? Math.round(fitW * zoom) : 0;
   const [imgW, setImgW] = useState(600);
+  /** อ่านขนาดรูป — รูปที่โหลดเสร็จก่อนหน้าเว็บพร้อม (มาจากแคช) ไม่ยิง onLoad → อ่านตอนรูปโผล่ด้วย */
+  const readImg = (el: HTMLImageElement | null) => {
+    if (!el || !el.complete || !el.naturalWidth) return;
+    const r = el.naturalHeight / el.naturalWidth;
+    const w = el.clientWidth;
+    setRatio((o) => (Math.abs(o - r) < 1e-6 ? o : r));
+    setImgW((o) => (o === w ? o : w));
+  };
 
   // ซูมโดยให้จุดใต้เมาส์อยู่ที่เดิม (fx/fy = สัดส่วนบนรูป · cx/cy = ตำแหน่งในกรอบ)
   const zoomAnchor = useRef<{ fx: number; fy: number; cx: number; cy: number } | null>(null);
@@ -743,10 +751,8 @@ export function PersonalizeEditor({
               alt=""
               draggable={false}
               className="block w-full h-auto pointer-events-none"
-              onLoad={(e) => {
-                setImgW(e.currentTarget.clientWidth);
-                if (e.currentTarget.naturalWidth) setRatio(e.currentTarget.naturalHeight / e.currentTarget.naturalWidth);
-              }}
+              ref={readImg}
+              onLoad={(e) => readImg(e.currentTarget)}
             />
           ) : (
             <div className="aspect-square flex items-center justify-center text-sm text-slate-400">{t("ยังไม่มีรูปสินค้า", "No product photo yet")}</div>

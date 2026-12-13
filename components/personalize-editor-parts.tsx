@@ -144,7 +144,8 @@ function CompareTile({ tile, on, onPick, text, letterSpacing }: { tile: PzCompar
             src={pzKeyUrl(tile.imageKey, 200)}
             alt=""
             className="block h-full w-full object-fill"
-            onLoad={(e) => e.currentTarget.naturalWidth && setRatio(e.currentTarget.naturalHeight / e.currentTarget.naturalWidth)}
+            ref={(el) => { if (el?.complete && el.naturalWidth) { const r = el.naturalHeight / el.naturalWidth; setRatio((o) => (Math.abs(o - r) < 1e-6 ? o : r)); } }}
+            onLoad={(e) => { const el = e.currentTarget; if (el.naturalWidth) setRatio(el.naturalHeight / el.naturalWidth); }}
           />
         ) : (
           <span className="flex h-full w-full items-center justify-center text-slate-300"><Icon name="photo" className="h-5 w-5" /></span>
