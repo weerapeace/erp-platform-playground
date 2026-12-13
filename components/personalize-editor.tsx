@@ -862,7 +862,7 @@ export function PersonalizeEditor({
   /* ───────────── แผงขวา: ตำแหน่ง / เอฟเฟกต์ / ตัวอักษร / ฉาก ───────────── */
   const positionList = stagePositions.filter((p) => !scene || value.positions.find((m) => m.key === p.key)?.enabled);
   const posSection = (
-    <fieldset disabled={posLocked} className={`space-y-2 ${posLocked ? "opacity-60" : ""}`}>
+    <fieldset disabled={posLocked} className={`min-w-0 space-y-2 ${posLocked ? "opacity-60" : ""}`}>
       {posLocked && <p className="text-[11px] text-slate-500">{t("สีนี้ตามค่าหลัก — กด \"ตั้งค่าแยกสีนี้\" ด้านบนก่อนถึงจะแก้ได้", "This colour follows main — press \"Separate this colour\" above to edit")}</p>}
       {positionList.map((p) => {
         const isShown = scene ? !!scene.positions.find((x) => x.key === p.key)?.show : p.enabled;
@@ -915,7 +915,7 @@ export function PersonalizeEditor({
   );
 
   const charSection = (
-    <fieldset disabled={!!tabColor} className={`space-y-2 ${tabColor ? "opacity-60" : ""}`}>
+    <fieldset disabled={!!tabColor} className={`min-w-0 space-y-2 ${tabColor ? "opacity-60" : ""}`}>
       {tabColor && <p className="text-[11px] text-slate-500">{t("ตัวอักษรใช้ร่วมทุกสี — แก้ที่ ⭐ ค่าหลัก", "Characters are shared by all colours — edit them in ⭐ Main")}</p>}
       <RangeInput label={<span className="text-[11px] text-slate-500">{t("ความห่างตัวอักษร", "Letter spacing")}</span>} min={0} max={0.5} step={0.01} unit="em" value={value.letterSpacing} onChange={(v) => set({ letterSpacing: clamp(v, 0, 0.5) })} />
       <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-slate-500">
