@@ -419,7 +419,7 @@ export async function findParentSkuByCode(code: string): Promise<ParentSkuPicker
   }
 }
 
-export function ParentSkuPicker({ value, onChange, placeholder = "เลือก Parent SKU...", disabled, error, disableCreate }: {
+export function ParentSkuPicker({ value, onChange, placeholder = "เลือก Parent SKU...", disabled, error, disableCreate, onlyIds }: {
   value: ParentSkuPickerValue | null;
   onChange: (v: ParentSkuPickerValue | null) => void;
   placeholder?: string;
@@ -427,6 +427,8 @@ export function ParentSkuPicker({ value, onChange, placeholder = "เลือ�
   error?: boolean;
   /** ปิดการสร้าง Parent SKU ใหม่จาก dropdown */
   disableCreate?: boolean;
+  /** ให้เลือกได้เฉพาะรุ่นเหล่านี้ (id) เช่น เฉพาะรุ่นสลักชื่อ · ไม่ส่ง = ทุกรุ่น · ส่งแล้ว = ปิดการสร้างใหม่ + เคยใช้ล่าสุดโชว์เฉพาะในรายการ */
+  onlyIds?: string[];
 }) {
   const { can } = useAuth();
   const [open, setOpen] = useState(false);
@@ -439,7 +441,13 @@ export function ParentSkuPicker({ value, onChange, placeholder = "เลือ�
   const [loading, setLoading] = useState(false);
   const [creating, setCreating] = useState(false);
   const boxRef = useRef<HTMLDivElement>(null);
-  const canCreate = !disableCreate && can("products.create");
+  const idsKey = onlyIds ? onlyIds.join(",") : null;
+  const canCreate = !disableCreate && idsKey === null && can("products.create");
+  const pickerParams = useCallback((extra: Record<string, string>) => {
+    const p = new URLSearchParams(extra);
+    if (idsKey !== null) p.set("ids", idsKey);
+    return p;
+  }, [idsKey]);
 
   useEffect(() => {
     if (!open) return;
@@ -447,7 +455,7 @@ export function ParentSkuPicker({ value, onChange, placeholder = "เลือ�
     setLoading(true);
     const t = setTimeout(async () => {
       try {
-        const res = await apiFetch(`/api/pickers/parent-skus?${new URLSearchParams({ search: query, limit: String(PARENT_PAGE) })}`);
+        const res = await apiFetch(`/api/pickers/parent-skus?${pickerParams({ search: query, limit: String(PARENT_PAGE) })}`);
         const json = await res.json();
         const rows = (json.data ?? []) as Record<string, unknown>[];
         if (active) { setResults(rows.map(mapParentRow)); setTotal(Number(json.total ?? rows.length)); }
@@ -455,17 +463,18 @@ export function ParentSkuPicker({ value, onChange, placeholder = "เลือ�
       finally { if (active) setLoading(false); }
     }, 250);
     return () => { active = false; clearTimeout(t); };
-  }, [open, query]);
+  }, [open, query, pickerParams]);
 
   const select = useCallback((p: ParentSkuPickerValue) => { onChange(p); remember(p); setOpen(false); setQuery(""); }, [onChange, remember]);
-  const recentShown = query.trim() ? [] : recent;
+  const allowed = idsKey === null ? null : new Set(idsKey.split(","));
+  const recentShown = query.trim() ? [] : allowed ? recent.filter((r) => allowed.has(r.id)) : recent;
   const recentIds = new Set(recentShown.map((r) => r.id));
 
   // โหลดเพิ่ม (ต่อท้าย) — กันเคสค้นแล้วเจอเกินหน้าแรก เช่นพิมพ์ "WK" เจอ 40 แต่เห็นแค่หน้าละ 24
   const loadMore = async () => {
     setLoadingMore(true);
     try {
-      const res = await apiFetch(`/api/pickers/parent-skus?${new URLSearchParams({ search: query, limit: String(PARENT_PAGE), offset: String(results.length) })}`);
+      const res = await apiFetch(`/api/pickers/parent-skus?${pickerParams({ search: query, limit: String(PARENT_PAGE), offset: String(results.length) })}`);
       const json = await res.json();
       const rows = ((json.data ?? []) as Record<string, unknown>[]).map(mapParentRow);
       setResults((p) => [...p, ...rows]);

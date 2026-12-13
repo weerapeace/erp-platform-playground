@@ -110,6 +110,8 @@ export type AssetPickerProps = {
   markedKeys?: string[];
   /** จำอัลบั้มที่ใช้ล่าสุด ต่อคน ต่อ "ที่ใช้" (favoriteKey ?? title) → เปิดครั้งหน้าเจออัลบั้มเดิม (ชนะอัลบั้มโปรด แพ้ defaultCollectionId) */
   rememberAlbum?: boolean;
+  /** ชั้นของป๊อป — เปิดจากในป๊อปที่ตั้ง zIndex สูง (เช่น ตั้งค่าสลักชื่อ 75) ต้องส่งให้สูงกว่า ไม่งั้นป๊อปนี้ไปอยู่ข้างหลัง */
+  zIndex?: number;
 };
 
 /** อัลบั้มโปรด (เก็บต่อคน) → รายการ id · ผิดรูป = null */
@@ -117,7 +119,7 @@ const parseFavs = (r: unknown): string[] | null => (Array.isArray(r) ? r.filter(
 
 const KIND_LABEL: Partial<Record<AssetType, string>> = { image: "🖼 รูป", video: "🎬 วิดีโอ", document: "📄 เอกสาร", design: "🎨 ออกแบบ" };
 
-export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFilter, kinds, title, contextLabel, defaultSource, defaultSearch, requireDriveFolder, splitSources, lockCollectionName, designSheets, defaultCollectionId, favoriteKey, onPlaceLayout, markedKeys, rememberAlbum }: AssetPickerProps) {
+export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFilter, kinds, title, contextLabel, defaultSource, defaultSearch, requireDriveFolder, splitSources, lockCollectionName, designSheets, defaultCollectionId, favoriteKey, onPlaceLayout, markedKeys, rememberAlbum, zIndex }: AssetPickerProps) {
   const markedSet = useMemo(() => new Set(markedKeys ?? []), [markedKeys]);
   const firstKind = typeFilter ?? kinds?.[0] ?? "";
   const kindTabs = !typeFilter && (kinds?.length ?? 0) > 1 ? kinds! : null;
@@ -361,7 +363,7 @@ export function AssetPicker({ open, onClose, onSelect, multiple = false, typeFil
   if (!open) return null;
 
   return (
-    <ERPModal open onClose={onClose} title={title ?? (typeFilter === "video" ? "เลือกวิดีโอจากคลัง" : kindTabs ? "เลือกจากคลัง" : "เลือกรูปจากคลัง")} description={contextLabel} size="lg"
+    <ERPModal open onClose={onClose} title={title ?? (typeFilter === "video" ? "เลือกวิดีโอจากคลัง" : kindTabs ? "เลือกจากคลัง" : "เลือกรูปจากคลัง")} description={contextLabel} size="lg" zIndex={zIndex}
       footer={
         <div className="flex items-center justify-between w-full">
           <span className="text-sm text-indigo-600 font-medium">{selected.size > 0 ? `เลือกแล้ว ${selected.size} ${unitType === "video" ? "คลิป" : unitType === "image" ? "รูป" : "ไฟล์"}` : "ยังไม่ได้เลือก"}</span>

@@ -6,14 +6,15 @@
 // - รูปจริง = EngraveLookImage (ค่าตำแหน่ง/เอฟเฟกต์ชุดเดียวกับเว็บร้าน) · รุ่นที่ยังไม่ตั้ง = ป้าย + ปุ่มตั้งตำแหน่ง (EngraveSetupModal)
 // - แผ่นตัวอย่าง: หัวแผ่นโลโก้แบรนด์ + วันที่ + "ภาพตัวอย่าง" (ข้อเสนอ 2) · บันทึก/คัดลอกเป็นรูปเดียว (engraveSheetToBlob)
 // ============================================================
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import { usePermission } from "@/components/auth";
 import { ParentSkuPicker } from "@/components/pickers";
 import { EngraveLookImage, EngraveLookImageActions, engraveSheetToBlob, useEngraveLooks, type EngraveSheetTile } from "@/components/engrave-look";
 import { LoadingState } from "@/components/state-views";
-import { engraveLookReady, engravePosOf } from "@/lib/engrave-look";
+import { engraveLookReady, engravePosOf, type EngraveModelRow } from "@/lib/engrave-look";
+import { opsJson } from "../shared";
 import { DEFAULT_ENGRAVE_FONT, ENGRAVE_POSITIONS, ENGRAVE_POSITION_EN, ENGRAVE_TYPES, ENGRAVE_TYPE_EN, type EngravePosition, type EngraveType } from "@/lib/order-ops";
 import { PREVIEW_MAX_COLORS, sheetTiles, toggleColor, type PreviewEngrave, type PreviewStyle } from "@/lib/customer-preview";
 import { r2ImageUrl } from "@/lib/r2-image";
@@ -44,6 +45,16 @@ export function EngraveTab({ value, onChange, brand, onBrandGuess, specials, fon
 }) {
   const t = useT();
   const canSetupPos = usePermission("products.edit");
+  // ช่องเลือกรุ่น = เฉพาะรุ่นสลักชื่อ (เคยมีงานสลัก + รุ่นที่ตั้ง "สินค้าสลักชื่อ" · ชุดเดียวกับ ตั้งค่า › สลักชื่อรายรุ่น)
+  // undefined = กำลังโหลด · null = โหลดไม่ได้ (เปิดให้เลือกทุกรุ่นแทน จะได้ไม่ติด)
+  const [engraveIds, setEngraveIds] = useState<string[] | null | undefined>(undefined);
+  useEffect(() => {
+    let alive = true;
+    opsJson<{ models: EngraveModelRow[] }>("/api/order-ops?t=engrave_models")
+      .then((r) => { if (alive) setEngraveIds(r.models.map((m) => m.parent_id)); })
+      .catch(() => { if (alive) setEngraveIds(null); });
+    return () => { alive = false; };
+  }, []);
   const code = value.model?.code ?? "";
   const { looks, loading, failed } = useEngraveLooks(code ? [code] : []);
   const look = code ? looks[code] ?? null : null;
@@ -90,10 +101,22 @@ export function EngraveTab({ value, onChange, brand, onBrandGuess, specials, fon
       {/* ซ้าย: ตั้งค่า */}
       <div className="min-w-0 space-y-3 rounded-xl border border-slate-200 bg-white p-3">
         <div>
-          <div className="mb-1 text-xs font-medium text-slate-500">{t("รุ่นสินค้า", "Product model")}</div>
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-slate-500">
+              {t("รุ่นสินค้า", "Product model")}
+              {engraveIds && <span className="ml-1 font-normal text-slate-400">{t(`· เฉพาะรุ่นสลักชื่อ ${engraveIds.length} รุ่น`, `· engraving models only (${engraveIds.length})`)}</span>}
+            </span>
+            {code && canSetupPos && (
+              <button type="button" onClick={() => onSetup(code)} title={t("ตำแหน่ง · รูปสลักต่อสี · เอฟเฟกต์ — ค่าชุดเดียวกับเว็บร้าน", "Position · per-colour photos · effects — same settings as the web shop")}
+                className="inline-flex h-6 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-[11px] text-slate-600 hover:border-violet-300 hover:text-violet-700">
+                <Icon name="settings" className="h-3.5 w-3.5" />{t("ตั้งค่าสลักชื่อ", "Engraving settings")}
+              </button>
+            )}
+          </div>
           <ParentSkuPicker value={value.model ? { id: value.model.id, code: value.model.code, name: value.model.name, image_key: value.model.image_key ?? null } : null}
             onChange={(v) => onChange({ model: v ? { id: v.id, code: v.code, name: v.name, image_key: v.image_key ?? null } : null, colorIds: [] })}
-            placeholder={t("ค้นรหัสหรือชื่อรุ่น…", "Search model code or name…")} disableCreate />
+            onlyIds={engraveIds ?? undefined} disabled={engraveIds === undefined}
+            placeholder={engraveIds === undefined ? t("กำลังโหลดรุ่นสลักชื่อ…", "Loading engraving models…") : t("ค้นรหัสหรือชื่อรุ่น…", "Search model code or name…")} disableCreate />
         </div>
         {look && look.colors.length > 0 && (
           <div>

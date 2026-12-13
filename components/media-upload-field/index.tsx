@@ -36,6 +36,7 @@ export function MediaUploadField({
   previewRatio = "16 / 9",
   layout = "row",
   removeLabel,
+  pickerZIndex,
 }: {
   label: string;
   hint?: string;
@@ -49,6 +50,8 @@ export function MediaUploadField({
   layout?: "row" | "stack";
   /** ป้ายปุ่มเอารูปออก (ค่าเริ่ม "เอาออก") เช่น "กลับไปใช้รูปเว็บ" */
   removeLabel?: string;
+  /** ชั้นของป๊อปเลือกจากคลัง — ช่องนี้อยู่ในป๊อปที่ตั้ง zIndex สูง ต้องส่งค่าที่สูงกว่า (ไม่ส่ง = ค่าปกติ) */
+  pickerZIndex?: number;
 }) {
   const toast = useToast();
   const t = useT();
@@ -109,6 +112,7 @@ export function MediaUploadField({
     <AssetPicker
       open
       onClose={() => setPickerOpen(false)}
+      zIndex={pickerZIndex}
       typeFilter={allowVideo ? undefined : "image"}
       kinds={allowVideo ? ["image", "video"] : undefined}
       title={`${allowVideo ? t("เลือกรูป / วิดีโอ", "Pick image / video") : t("เลือกรูป", "Pick image")} — ${label}`}

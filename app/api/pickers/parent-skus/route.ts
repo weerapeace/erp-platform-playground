@@ -17,13 +17,18 @@ export async function GET(request: NextRequest) {
   // กรองแบรนด์ (ไม่บังคับ): brand_id=<uuid> | brand_id=none (ยังไม่มีแบรนด์)
   const brandParam = (searchParams.get("brand_id") ?? "").trim();
   const brandFilter = brandParam === "none" ? "none" : /^[0-9a-f-]{36}$/i.test(brandParam) ? brandParam : null;
+  // จำกัดเฉพาะรุ่นที่ระบุ (ไม่บังคับ): ids=<uuid>,<uuid> — เช่น หน้าทำตัวอย่างให้ลูกค้า = เฉพาะรุ่นสลักชื่อ · ส่ง ids ว่าง = ไม่มีรุ่นให้เลือก
+  const hasIds = searchParams.has("ids");
+  const onlyIds = (searchParams.get("ids") ?? "").split(",").map((s) => s.trim()).filter((s) => /^[0-9a-f-]{36}$/i.test(s)).slice(0, 300);
+  if (hasIds && !onlyIds.length) return NextResponse.json({ data: [], total: 0, error: null });
   const tokens = search ? search.split(/[\s\-_#/.,()]+/).map((t) => t.replace(/[%_()*,]/g, "")).filter(Boolean).slice(0, 6) : [];
   const searching = tokens.length > 0;
   const RANK_WINDOW = 500;   // ค้นหา: ดึงมาจัดอันดับก่อน (เป๊ะ-first) แล้วค่อยตัดหน้า
 
   const db = supabaseFromRequest(request);
   const base = () => {
-    const q = db.from("parent_skus_v2").select("id, code, name_th, name_en, cover_image_r2_key").eq("is_active", true);
+    let q = db.from("parent_skus_v2").select("id, code, name_th, name_en, cover_image_r2_key").eq("is_active", true);
+    if (hasIds) q = q.in("id", onlyIds);
     return brandFilter === "none" ? q.is("brand_id", null) : brandFilter ? q.eq("brand_id", brandFilter) : q;
   };
   const toRow = (r: Row) => ({ id: r.id, code: r.code ?? "", name: r.name_th ?? r.code ?? "", name_en: r.name_en ?? null, image_key: r.cover_image_r2_key ?? null });
@@ -31,6 +36,7 @@ export async function GET(request: NextRequest) {
   if (!searching) {
     // ไม่ได้ค้น → เรียงตามรหัส + แบ่งหน้าที่ DB (มี total จริง)
     let q = db.from("parent_skus_v2").select("id, code, name_th, name_en, cover_image_r2_key", { count: "exact" }).eq("is_active", true);
+    if (hasIds) q = q.in("id", onlyIds);
     if (brandFilter === "none") q = q.is("brand_id", null);
     else if (brandFilter) q = q.eq("brand_id", brandFilter);
     q = q.order("code", { ascending: true }).range(offset, offset + limit - 1);

@@ -94,6 +94,7 @@ export function ColorPhotoPage({ colorImages, colors, activeId, onPick, onChange
         folder="storefront-products"
         previewRatio="1 / 1"
         removeLabel={t("กลับไปใช้รูปเว็บ", "Back to web photo")}
+        pickerZIndex={90}
         hint={t(
           "ว่าง = ใช้รูปเว็บของสีนี้ · อัปโหลดแล้วเข้าไปเป็นตัวเลือกในช่องรูปฉากด้วย · ใช้ทั้งงานสลักและเว็บร้าน (มีผลเมื่อกดบันทึก)",
           "Empty = this colour's web photo · uploads also appear in the scene photo list · used for engraving jobs and the web shop (applies on save)",
