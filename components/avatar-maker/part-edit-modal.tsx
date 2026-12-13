@@ -8,8 +8,8 @@ import { Icon } from "@/components/icon";
 import { ERPModal } from "@/components/modal";
 import { useToast } from "@/components/toast";
 import { avatarSrc } from "@/lib/r2-image";
-import { AVATAR_GENDERED, AVATAR_SWATCHES, rowToExtra, type AvatarConfig, type AvatarGender, type AvatarPartRow } from "@/lib/avatar-parts";
-import { ZONE_2, ZONE_DARK_DEFAULT } from "@/lib/avatar-zones";
+import { AVATAR_GENDERED, AVATAR_SWATCHES, AVATAR_ZONE_KEYS, isZoneCat, rowToExtra, type AvatarConfig, type AvatarGender, type AvatarPartRow } from "@/lib/avatar-parts";
+import { ZONE_2, ZONE_3, ZONE_DARK_DEFAULT, normalizeZoneInfo, type ZoneInfo } from "@/lib/avatar-zones";
 import { AvatarView, avatarStageStyle } from "./index";
 import { loadZoneMap } from "./render";
 import { zonesBlob, zonesUrl } from "./part-queue";
@@ -33,15 +33,21 @@ export function PartEditModal({ row, onClose, onSaved }: { row: AvatarPartRow; o
   const [zones, setZones] = useState<Uint8Array | null | undefined>(undefined);
   const [dark, setDark] = useState(row.meta?.dark ?? ZONE_DARK_DEFAULT);
   const [tint, setTint] = useState<string | null>(null);
+  // ชื่อโซน + สีตั้งต้น (meta.zone_info)
+  const ziInit = useMemo(() => normalizeZoneInfo(row.meta?.zone_info), [row.meta?.zone_info]);
+  const [zinfo, setZinfo] = useState<ZoneInfo | undefined>(ziInit);
+  const ziDirty = JSON.stringify(normalizeZoneInfo(zinfo) ?? null) !== JSON.stringify(ziInit ?? null);
   const tk = TINT[row.category];
   const dirty = nameTh !== row.name_th || nameEn !== (row.name_en ?? "") || g !== (row.gender ?? "f") || clip !== !!row.meta?.clip_hair || !!layer
-    || zones !== undefined || dark !== (row.meta?.dark ?? ZONE_DARK_DEFAULT);
+    || zones !== undefined || dark !== (row.meta?.dark ?? ZONE_DARK_DEFAULT) || ziDirty;
   // ตัวอย่างบนตัวละคร (ตามรอยแก้ + โซนสีล่าสุด)
   const z = zones === undefined ? zonesInit : zones;
   const layerUrl = useMemo(() => (layer ? imageDataToUrl(layer) : null), [layer]);
   const ex = { ...rowToExtra(row), g: AVATAR_GENDERED[row.category] ? g : null, ...(layerUrl ? { src: layerUrl } : {}), clipHair: row.category === "hat" && clip,
-    zones: z ? zonesUrl(z) : undefined, dark, z2: !!z?.includes(ZONE_2) };
-  const cfg = cfgWith(row.category, g, row.part_key, [ex], tint && tk ? ({ [tk]: tint } as Partial<AvatarConfig>) : {});
+    zones: z ? zonesUrl(z) : undefined, dark, z2: !!z?.includes(ZONE_2), z3: !!z?.includes(ZONE_3), zi: normalizeZoneInfo(zinfo) };
+  const zdef: Record<string, string> = {};
+  if (isZoneCat(row.category) && zinfo?.colors) for (const k of ["main", "c2", "c3"] as const) { const v = zinfo.colors[k]; if (v) zdef[AVATAR_ZONE_KEYS[row.category][k]] = v; }
+  const cfg = cfgWith(row.category, g, row.part_key, [ex], { ...zdef, ...(tint && tk ? { [tk]: tint } : {}) } as Partial<AvatarConfig>);
   const openBrush = async () => {
     try {
       const [l, s] = await Promise.all([urlToImageData(avatarSrc(row.image_key)!), row.source_key ? urlToImageData(avatarSrc(row.source_key)!).catch(() => null) : Promise.resolve(null)]);
@@ -59,9 +65,10 @@ export function PartEditModal({ row, onClose, onSaved }: { row: AvatarPartRow; o
       if (AVATAR_GENDERED[row.category]) fd.append("gender", g);
       if (row.category === "hat") fd.append("clip_hair", clip ? "1" : "0");
       if (layer) fd.append("file", new File([await imageDataToBlob(layer)], "part.png", { type: "image/png" }));
-      if (zones) { fd.append("zones", new File([await zonesBlob(zones)], "zones.png", { type: "image/png" })); fd.append("zone2", zones.includes(ZONE_2) ? "1" : "0"); }
+      if (zones) { fd.append("zones", new File([await zonesBlob(zones)], "zones.png", { type: "image/png" })); fd.append("zone2", zones.includes(ZONE_2) ? "1" : "0"); fd.append("zone3", zones.includes(ZONE_3) ? "1" : "0"); }
       else if (zones === null && row.meta?.zone_key) fd.append("zones_clear", "1");
       if (zones || (zones === undefined && row.meta?.zone_key)) fd.append("dark", String(dark));
+      if (ziDirty) { const zi = normalizeZoneInfo(zinfo); fd.append("zone_info", zi ? JSON.stringify(zi) : ""); }
       await callParts("PATCH", fd);
       toast.success(t("บันทึกแล้ว", "Saved")); onSaved(); onClose();
     } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
@@ -82,7 +89,7 @@ export function PartEditModal({ row, onClose, onSaved }: { row: AvatarPartRow; o
           : (
             <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_170px]">
               <CutEditor layer={orig.layer} source={orig.source} baseSrc={`/avatar/base_${g}.png`} onChange={(d) => setLayer(new ImageData(new Uint8ClampedArray(d.data), d.width, d.height))}
-                {...(tk ? { zones: zonesInit, zoneMode: row.category === "hair" ? "hair" as const : "cloth" as const, onZones: setZones, dark, onDark: setDark } : {})} />
+                {...(tk ? { zones: zonesInit, zoneMode: row.category === "hair" ? "hair" as const : "cloth" as const, onZones: setZones, dark, onDark: setDark, zoneInfo: zinfo, onZoneInfo: setZinfo } : {})} />
               <div className="space-y-2">
                 <div className="flex justify-center rounded-xl p-1.5" style={avatarStageStyle("#f9dde3")}><AvatarView config={cfg} extra={[ex]} className="h-[220px] w-auto" /></div>
                 {tk && (

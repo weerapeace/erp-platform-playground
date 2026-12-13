@@ -344,3 +344,85 @@ export function removeSolidBg(px: Uint8ClampedArray, w: number, h: number, tol =
     if (d < tol * 2) px[p * 4 + 3] = Math.round(px[p * 4 + 3] * Math.min(1, (d - tol) / tol + 0.35));
   }
 }
+
+// ── ไม้กายสิทธิ์ (เลือกพื้นที่อัตโนมัติ) ──────────────────────────────────────────────────
+/** ค่าเริ่มของ "ความไวขอบ": จุดที่ความสว่าง ≤ ค่านี้ถือเป็นเส้นขอบ */
+export const WAND_EDGE_DEFAULT = 90;
+/** จุดที่เป็น "กำแพง": เส้นขอบเข้ม (ความสว่าง ≤ threshold) หรือโปร่ง → 1 */
+export function outlineMask(px: Px, w: number, h: number, threshold = WAND_EDGE_DEFAULT): Uint8Array {
+  const m = new Uint8Array(w * h);
+  for (let p = 0; p < w * h; p++) {
+    const i = p * 4;
+    if (px[i + 3] < 40) { m[p] = 1; continue; }
+    const lum = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+    if (lum <= threshold) m[p] = 1;
+  }
+  return m;
+}
+/** ขยายกำแพงออก r จุด (สี่เหลี่ยม) — ปิดรอยรั่วเส้นขาดเล็ก ๆ · คืนสำเนาใหม่ */
+export function dilateMask(mask: Uint8Array, w: number, h: number, r = 1): Uint8Array {
+  if (r <= 0) return mask.slice();
+  // แยกแกน: แนวนอนแล้วแนวตั้ง
+  const tmp = new Uint8Array(w * h), out = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let v = 0; for (let dx = -r; dx <= r && !v; dx++) { const xx = x + dx; if (xx >= 0 && xx < w && mask[y * w + xx]) v = 1; }
+    tmp[y * w + x] = v;
+  }
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let v = 0; for (let dy = -r; dy <= r && !v; dy++) { const yy = y + dy; if (yy >= 0 && yy < h && tmp[yy * w + x]) v = 1; }
+    out[y * w + x] = v;
+  }
+  return out;
+}
+export type WandOptions = { threshold?: number; closeGaps?: number };
+/**
+ * เทจากจุดที่คลิก ไปจนชนเส้นขอบเข้ม/ช่องโปร่ง → 1 = อยู่ในพื้นที่ · คลิกโดนกำแพงเอง = ว่างเปล่า
+ * closeGaps = ขยายกำแพง 1–2 จุดก่อนเท (กันรั่ว) แล้วเติมคืนขอบที่ถูกกินไปให้ชนเส้นจริง
+ */
+export function floodRegion(px: Px, w: number, h: number, x: number, y: number, opt: WandOptions = {}): Uint8Array {
+  const out = new Uint8Array(w * h);
+  x = Math.round(x); y = Math.round(y);
+  if (x < 0 || y < 0 || x >= w || y >= h) return out;
+  const base = outlineMask(px, w, h, opt.threshold ?? WAND_EDGE_DEFAULT);
+  const r = Math.max(0, Math.min(3, Math.round(opt.closeGaps ?? 0)));
+  const wall = r ? dilateMask(base, w, h, r) : base;
+  const start = y * w + x;
+  if (base[start]) return out;
+  let seed = start;
+  if (wall[seed]) {   // คลิกใกล้เส้นมากจนโดนส่วนที่ขยาย → หาจุดว่างใกล้สุดในรัศมี r
+    seed = -1;
+    for (let d = 1; d <= r && seed < 0; d++) for (let dy = -d; dy <= d && seed < 0; dy++) for (let dx = -d; dx <= d; dx++) {
+      const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+      if (!wall[yy * w + xx]) { seed = yy * w + xx; break; }
+    }
+    if (seed < 0) { out[start] = 1; return out; }
+  }
+  const q = [seed]; out[seed] = 1;
+  for (let k = 0; k < q.length; k++) {
+    const p = q[k], px0 = p % w;
+    const ns = [px0 > 0 ? p - 1 : -1, px0 < w - 1 ? p + 1 : -1, p >= w ? p - w : -1, p + w < w * h ? p + w : -1];
+    for (const n of ns) if (n >= 0 && !out[n] && !wall[n]) { out[n] = 1; q.push(n); }
+  }
+  if (r) {   // คืนแถบที่ถูกกำแพงขยายกินไป (แต่ไม่ใช่เส้นจริง) ให้พื้นที่ชนเส้นพอดี
+    let front = q;
+    for (let step = 0; step < r; step++) {
+      const next: number[] = [];
+      for (const p of front) {
+        const px0 = p % w, py0 = (p - px0) / w;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {   // 8 ทิศ ให้มุมเต็ม
+          const xx = px0 + dx, yy = py0 + dy; if ((!dx && !dy) || xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+          const n = yy * w + xx; if (!out[n] && !base[n]) { out[n] = 1; next.push(n); }
+        }
+      }
+      front = next;
+    }
+  }
+  return out;
+}
+/** รวมผลไม้กายสิทธิ์เข้ากับกรอบเดิม: add = เพิ่ม · sub = ลบออก · set = แทนที่ */
+export function combineMask(prev: Uint8Array | null, next: Uint8Array, how: "set" | "add" | "sub"): Uint8Array {
+  if (how === "set" || !prev) return how === "sub" ? new Uint8Array(next.length) : next.slice();
+  const out = prev.slice();
+  for (let i = 0; i < out.length; i++) if (next[i]) out[i] = how === "add" ? 1 : 0;
+  return out;
+}

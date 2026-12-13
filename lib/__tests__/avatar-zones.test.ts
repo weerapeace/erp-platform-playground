@@ -43,3 +43,36 @@ describe("avatar-zones", () => {
     expect(clampDark(2)).toBe(0.95); expect(clampDark("x")).toBe(0.65); expect(clampDark(0.1)).toBe(0.3);
   });
 });
+
+import { ZONE_3, normalizeZoneInfo } from "@/lib/avatar-zones";
+import { AVATAR_DEFAULT, applyZoneDefaults, normalizeAvatar, type AvatarExtraPart } from "@/lib/avatar-parts";
+describe("colour 3 + zone info", () => {
+  it("encodes and decodes zone 3, old maps stay the same", () => {
+    const z = new Uint8Array([0, 1, 4, ZONE_3]);
+    expect([...decodeZones(encodeZones(z))]).toEqual([0, 1, 4, 5]);
+    expect(encodeZones(z)[12]).toBe(250);
+  });
+  it("tintZones paints zone 3 with c3", () => {
+    const d = new Uint8ClampedArray([200, 200, 200, 255, 200, 200, 200, 255]);
+    tintZones(d, new Uint8Array([4, 5]), { main: "#ff0000", skin: "#fbe0cf", c2: "#00ff00", c3: "#0000ff" });
+    expect(d[1]).toBeGreaterThan(d[0]); expect(d[6]).toBeGreaterThan(d[4]);
+  });
+  it("normalizeZoneInfo cleans colours and names", () => {
+    expect(normalizeZoneInfo(null)).toBeUndefined();
+    expect(normalizeZoneInfo({ colors: { main: "#FFFFFF", c2: "red", x: "#000000" } })).toEqual({ colors: { main: "#ffffff" } });
+    expect(normalizeZoneInfo({ names: { c3: { th: " สีโบว์ ", en: "" } } })).toEqual({ names: { c3: { th: "สีโบว์", en: "สีโบว์" } } });
+    expect(normalizeZoneInfo({ names: { main: { th: "", en: "" } } })).toBeUndefined();
+  });
+  it("normalizeAvatar keeps old configs working (colour 3 defaults)", () => {
+    const c = normalizeAvatar({ g: "f", hair: "braid" });
+    expect(c.hc3).toBe(AVATAR_DEFAULT.hc3); expect(c.oc3).toBe(AVATAR_DEFAULT.oc3); expect(c.tc3).toBe(AVATAR_DEFAULT.tc3);
+    expect(normalizeAvatar({ oc3: "#123456" }).oc3).toBe("#123456");
+  });
+  it("applyZoneDefaults sets the part's default colours", () => {
+    const ex: AvatarExtraPart[] = [{ id: "u-x", cat: "outfit", g: null, th: "", en: "", src: "x.png", zi: { colors: { main: "#ffffff", c2: "#00aa00", c3: "#cc0000" } } }];
+    const c = applyZoneDefaults(normalizeAvatar({}, ex), "outfit", "u-x", ex);
+    expect([c.oc, c.oc2, c.oc3]).toEqual(["#ffffff", "#00aa00", "#cc0000"]);
+    const only = applyZoneDefaults({ ...c, oc2: "#111111" }, "outfit", "u-x", ex, "c2");
+    expect(only.oc2).toBe("#00aa00");
+  });
+});

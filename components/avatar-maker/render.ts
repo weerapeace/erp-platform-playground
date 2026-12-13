@@ -36,7 +36,7 @@ export function loadZoneMap(src: string): Promise<Uint8Array> {
   return p;
 }
 /** ตัวเลือกระบายตามโซน (ไม่มี zones = ระบายอัตโนมัติแบบเดิม) */
-export type ZoneTint = { zones: string; dark?: number; c2?: string; skin?: string };
+export type ZoneTint = { zones: string; dark?: number; c2?: string; c3?: string; skin?: string };
 
 function scratch() {
   const c = document.createElement("canvas"); c.width = AVATAR_W; c.height = AVATAR_H;
@@ -63,19 +63,19 @@ export async function drawAvatar(target: HTMLCanvasElement, c: AvatarConfig, ext
   const zp = (cat: AvatarExtraPart["cat"], id: string) => (id.startsWith("u-") ? extra.find((e) => e.cat === cat && e.id === id && e.zones) : undefined);
   const zpEy = zp("eyes", c.eyes), zpOu = zp("outfit", c.outfit), zpHa = zp("hair", c.hair), zpHt = zp("hat", c.hat);
   const [zEy, zOu, zHa, zHt] = await Promise.all([zpEy, zpOu, zpHa, zpHt].map((e) => (e?.zones ? loadZoneMap(e.zones).catch(() => null) : Promise.resolve(null))));
-  const zt = (z: Uint8Array | null, e: AvatarExtraPart | undefined, main: string, c2: string | undefined, fallback: (d: Uint8ClampedArray) => void) =>
-    (d: Uint8ClampedArray) => (z ? tintZones(d, z, { main, dark: e?.dark, skin: c.skin, c2 }) : fallback(d));
+  const zt = (z: Uint8Array | null, e: AvatarExtraPart | undefined, main: string, c2: string | undefined, c3: string | undefined, fallback: (d: Uint8ClampedArray) => void) =>
+    (d: Uint8ClampedArray) => (z ? tintZones(d, z, { main, dark: e?.dark, skin: c.skin, c2, c3 }) : fallback(d));
   const out = scratch();
   const put = (d: ImageData) => { const t = scratch(); t.x.putImageData(d, 0, 0); out.x.drawImage(t.c, 0, 0); };
   if (b) out.x.putImageData(tinted(b, (d) => { tintSkin(d, c.skin); tintCloth(d, "#f3efe9"); }), 0, 0);
-  if (ey) put(tinted(ey, zt(zEy, zpEy, c.ec, undefined, (d) => tintCloth(d, c.ec))));
+  if (ey) put(tinted(ey, zt(zEy, zpEy, c.ec, undefined, undefined, (d) => tintCloth(d, c.ec))));
   if (bw) put(tinted(bw, (d) => tintFlat(d, avatarBrowColor(c))));
   if (mo) out.x.drawImage(mo, 0, 0);
   if (fa) out.x.drawImage(fa, 0, 0);
-  if (ou) put(tinted(ou, zt(zOu, zpOu, c.oc, c.oc2, (d) => tintCloth(d, c.oc))));
-  let hd: ImageData | null = ha ? tinted(ha, zt(zHa, zpHa, c.hc, c.hc2, (d) => tintHair(d, c.hc))) : null;
+  if (ou) put(tinted(ou, zt(zOu, zpOu, c.oc, c.oc2, c.oc3, (d) => tintCloth(d, c.oc))));
+  let hd: ImageData | null = ha ? tinted(ha, zt(zHa, zpHa, c.hc, c.hc2, c.hc3, (d) => tintHair(d, c.hc))) : null;
   const hatColor = avatarHatColor(c);
-  const td = ht ? tinted(ht, zHt ? zt(zHt, zpHt, hatColor, c.tc2, () => {}) : hatColor ? (d) => tintCloth(d, hatColor) : null) : null;
+  const td = ht ? tinted(ht, zHt ? zt(zHt, zpHt, hatColor, c.tc2, c.tc3, () => {}) : hatColor ? (d) => tintCloth(d, hatColor) : null) : null;
   if (hd && td && avatarHatClips(c, extra)) clipHairUnderHat(hd.data, td.data);
   if (hd) put(hd);
   if (td) put(td);
@@ -89,10 +89,10 @@ export async function drawAvatar(target: HTMLCanvasElement, c: AvatarConfig, ext
 /** ปุ่มตัวเลือก: รูปชิ้นเดียวระบายสี → data URL (จำไว้ไม่ทำซ้ำ) */
 const thumbCache = new Map<string, string>();
 export async function tintedPartUrl(src: string, mode: "cloth" | "flat" | "hair" | "none", color: string, zt?: ZoneTint | null): Promise<string> {
-  const key = `${src}|${mode}|${color}${zt ? `|${zt.zones}|${zt.dark ?? ""}|${zt.c2 ?? ""}|${zt.skin ?? ""}` : ""}`;
+  const key = `${src}|${mode}|${color}${zt ? `|${zt.zones}|${zt.dark ?? ""}|${zt.c2 ?? ""}|${zt.c3 ?? ""}|${zt.skin ?? ""}` : ""}`;
   const hit = thumbCache.get(key); if (hit) return hit;
   const [im, z] = await Promise.all([loadAvatarImage(src), zt ? loadZoneMap(zt.zones).catch(() => null) : Promise.resolve(null)]);
-  const fn = z ? (d: Uint8ClampedArray) => tintZones(d, z, { main: color, dark: zt?.dark, skin: zt?.skin ?? "#fbe0cf", c2: zt?.c2, flat: mode === "flat" })
+  const fn = z ? (d: Uint8ClampedArray) => tintZones(d, z, { main: color, dark: zt?.dark, skin: zt?.skin ?? "#fbe0cf", c2: zt?.c2, c3: zt?.c3, flat: mode === "flat" })
     : mode === "cloth" ? (d: Uint8ClampedArray) => tintCloth(d, color)
     : mode === "flat" ? (d: Uint8ClampedArray) => tintFlat(d, color)
     : mode === "hair" ? (d: Uint8ClampedArray) => tintHair(d, color) : null;

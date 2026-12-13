@@ -15,7 +15,7 @@ import { ConfirmDialog } from "@/components/modal";
 import { useToast } from "@/components/toast";
 import {
   AVATAR_GENDERED, AVATAR_PROMPTS, AVATAR_PROMPTS_PART, avatarMultiPrompt, avatarOptions, normalizeAvatar,
-  AVATAR_SWATCHES, type AvatarCategory, type AvatarConfig, type AvatarExtraPart, type AvatarGender,
+  AVATAR_SWATCHES, AVATAR_ZONE_KEYS, isZoneCat, type AvatarCategory, type AvatarConfig, type AvatarExtraPart, type AvatarGender,
 } from "@/lib/avatar-parts";
 import { fringePercent } from "@/lib/avatar-cut";
 import { AvatarPartThumb, AvatarView, avatarStageStyle } from "./index";
@@ -24,7 +24,7 @@ import { PART_PLACE_DEFAULT, urlToImageData } from "./cut-run";
 import { PlacePart } from "./place-part";
 import { CATS, PREVIEW_ID, baseCfg, cfgWith, chipCls, fringeTone, useCatLabel } from "./parts-common";
 import { curKindOf, curOf, statusOf, usePartQueue, zonesUrl, type Cand, type Kind } from "./part-queue";
-import { ZONE_2 } from "@/lib/avatar-zones";
+import { ZONE_2, ZONE_3 } from "@/lib/avatar-zones";
 import { QueueStrip, useQueueStatusLabel } from "./queue-strip";
 import { NameListModal } from "./name-list-modal";
 
@@ -102,17 +102,22 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
   const placing = !!it && curKey === "b" && modeB === "place" && !!it.part && !!it.place && !it.sent;
   const extraWith = (url: string | null) => url ? [...extra, {
     id: PREVIEW_ID, cat, g: gendered ? g : null, th: it?.nameTh ?? "", en: it?.nameEn ?? "", src: url, clipHair: cat === "hat" && clipHair,
-    ...(cur?.zones ? { zones: zonesUrl(cur.zones), dark: it?.dark, z2: cur.zones.includes(ZONE_2) } : {}),
+    ...(cur?.zones ? { zones: zonesUrl(cur.zones), dark: it?.dark, z2: cur.zones.includes(ZONE_2), z3: cur.zones.includes(ZONE_3), zi: it?.zinfo } : {}),
+    ...(cat === "outfit" && it?.fullBody ? { fb: true } : {}),
   }] : extra;
   const previewExtra = useMemo<AvatarExtraPart[]>(() => extraWith(cur?.url ?? null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [extra, cur?.url, cur?.zones, it?.dark, cat, g, gendered, it?.nameTh, it?.nameEn, clipHair]);
+    [extra, cur?.url, cur?.zones, it?.dark, it?.zinfo, it?.fullBody, cat, g, gendered, it?.nameTh, it?.nameEn, clipHair]);
   const zoneProps = (k: Kind) => (TINT_KEY[cat] && cat !== "brows" && it ? {
     zones: (k === "a" ? it.a : it.b)?.zones ?? null, zoneMode: cat === "hair" ? "hair" as const : "cloth" as const,
     onZones: (z: Uint8Array | null) => q.setZones(it.id, k, z), dark: it.dark, onDark: (v: number) => q.update(it.id, { dark: v }),
+    zoneInfo: it.zinfo, onZoneInfo: (v: typeof it.zinfo) => q.update(it.id, { zinfo: v }),
   } : {});
+  // สีตั้งต้นที่ตั้งไว้ → ตัวอย่างใช้สีนั้น (ลองสีทับได้)
+  const zdef: Partial<AvatarConfig> = {};
+  if (isZoneCat(cat) && it?.zinfo?.colors) for (const z of ["main", "c2", "c3"] as const) { const v = it.zinfo.colors[z]; if (v) (zdef as Record<string, string>)[AVATAR_ZONE_KEYS[cat][z]] = v; }
   const tintKey = TINT_KEY[cat];
-  const tryOver: Partial<AvatarConfig> = { ...(tint && tintKey ? { [tintKey]: tint } : {}) };
+  const tryOver: Partial<AvatarConfig> = { ...zdef, ...(tint && tintKey ? { [tintKey]: tint } : {}) };
   const previewCfg = cur ? cfgWith(cat, g, PREVIEW_ID, previewExtra, { ...tryOver, ...(tryPick != null ? { [tryVaryOf(cat)]: tryPick } : {}) }) : normalizeAvatar(baseCfg(g), extra);
   const score = (c: Cand | null) => (c ? fringePercent(new Uint8ClampedArray(c.layer.data), c.layer.width, c.layer.height, basePx) : null);
   const scoreA = useMemo(() => score(it?.a ?? null), [it?.a, basePx]);   // eslint-disable-line react-hooks/exhaustive-deps

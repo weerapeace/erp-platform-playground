@@ -11,7 +11,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { r2PutObject } from "@/lib/r2";
 import { auditDiff, writeAuditFor } from "@/lib/audit";
 import { AVATAR_GENDERED, type AvatarCategory } from "@/lib/avatar-parts";
-import { clampDark } from "@/lib/avatar-zones";
+import { clampDark, normalizeZoneInfo } from "@/lib/avatar-zones";
 import { AVATAR_PART_COLS, type AvatarPartRow } from "@/lib/avatar-parts-server";
 
 const CATS: AvatarCategory[] = ["hair", "eyes", "brows", "mouth", "hat", "facc", "outfit"];
@@ -29,6 +29,8 @@ async function who(request: NextRequest) {
 }
 const err = (msg: string, status = 400) => NextResponse.json({ data: null, error: msg }, { status });
 const str = (v: unknown, max = 120) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+/** ชื่อโซน + สีตั้งต้น (JSON จากฟอร์ม) → ค่าที่ปลอดภัย · ว่าง/ผิด = undefined */
+const zoneInfoOf = (v: unknown) => { if (typeof v !== "string" || !v.trim() || v.length > 2000) return undefined; try { return normalizeZoneInfo(JSON.parse(v)); } catch { return undefined; } };
 
 async function putImage(file: File, folder: string, uid: string, max: number) {
   if (!file.type.startsWith("image/")) throw new Error("ไฟล์ต้องเป็นรูปภาพ");
@@ -68,7 +70,8 @@ export async function POST(request: NextRequest) {
   try {
     // แผนที่โซนสี (ไม่บังคับ · PNG เทา lib/avatar-zones) → meta.zone_key · ความเข้ม meta.dark · มีสีที่ 2 meta.zone2
     const zone_key = zones instanceof File && zones.size ? await putImage(zones, "zones", me.id, MAX_ZONES) : null;
-    const zmeta = zone_key ? { zone_key, dark: clampDark(fd.get("dark")), zone2: fd.get("zone2") === "1" } : {};
+    const zi = zone_key ? zoneInfoOf(fd.get("zone_info")) : undefined;
+    const zmeta = zone_key ? { zone_key, dark: clampDark(fd.get("dark")), zone2: fd.get("zone2") === "1", zone3: fd.get("zone3") === "1", ...(zi ? { zone_info: zi } : {}) } : {};
     const image_key = await putImage(file, "cut", me.id, MAX_CUT);
     const source_key = source instanceof File && source.size ? await putImage(source, "src", me.id, MAX_SRC) : null;
     const row = {
@@ -78,7 +81,7 @@ export async function POST(request: NextRequest) {
     };
     const { data, error } = await me.admin.from("avatar_parts").insert(row).select(AVATAR_PART_COLS).single();
     if (error) return err("บันทึกไม่สำเร็จ", 500);
-    await writeAuditFor(request, me.admin, { action: "create", entityType: "avatar_parts", entityId: (data as AvatarPartRow).id, metadata: { name: name_th, category, gender, zones: !!zone_key } });
+    await writeAuditFor(request, me.admin, { action: "create", entityType: "avatar_parts", entityId: (data as AvatarPartRow).id, metadata: { name: name_th, category, gender, zones: !!zone_key, ...(zi ? { zone_info: zi } : {}) } });
     return NextResponse.json({ data, error: null });
   } catch (e) { return err(e instanceof Error ? e.message : "อัปโหลดไม่สำเร็จ", 400); }
 }
@@ -124,9 +127,12 @@ export async function PATCH(request: NextRequest) {
     let metaDirty = false;
     if (zf instanceof File && zf.size) {
       try { meta.zone_key = await putImage(zf, "zones", me.id, MAX_ZONES); metaDirty = true; } catch (e) { return err(e instanceof Error ? e.message : "อัปโหลดไม่สำเร็จ"); }
-    } else if (body.zones_clear === "1" || body.zones_clear === true) { delete meta.zone_key; delete meta.dark; delete meta.zone2; metaDirty = true; }
+    } else if (body.zones_clear === "1" || body.zones_clear === true) { delete meta.zone_key; delete meta.dark; delete meta.zone2; delete meta.zone3; metaDirty = true; }
     if (meta.zone_key && body.dark !== undefined) { meta.dark = clampDark(body.dark); metaDirty = true; }
     if (meta.zone_key && body.zone2 !== undefined) { meta.zone2 = body.zone2 === "1" || body.zone2 === true; metaDirty = true; }
+    if (meta.zone_key && body.zone3 !== undefined) { meta.zone3 = body.zone3 === "1" || body.zone3 === true; metaDirty = true; }
+    // ชื่อโซน + สีตั้งต้น: JSON (ว่าง = ล้าง)
+    if (body.zone_info !== undefined) { const zi = zoneInfoOf(body.zone_info); if (zi) meta.zone_info = zi; else delete meta.zone_info; metaDirty = true; }
     if (metaDirty) patch.meta = meta;
     if (!me.manage && row.status === "rejected") { patch.status = "pending"; patch.reject_reason = null; }
   } else if (action === "approve" || action === "reject") {

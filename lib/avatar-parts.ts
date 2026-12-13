@@ -4,12 +4,14 @@
  * เพิ่มแบบใหม่ = เพิ่มไฟล์ + เพิ่มบรรทัดในลิสต์ข้างล่าง · หรือส่งผ่านคลังชิ้นส่วน (ตาราง avatar_parts · /profile/avatar-parts) ให้แอดมินอนุมัติ
  */
 import { avatarSrc } from "@/lib/r2-image";
+import { normalizeZoneInfo, type ZoneInfo } from "@/lib/avatar-zones";
 export type AvatarGender = "f" | "m";
 export type AvatarConfig = {
   g: AvatarGender;
   hair: string; hc: string;
-  /** สีที่ 2 (โซนสีที่ 2 ของชิ้นจากคลัง) — ผม / ของบนหัว / ชุด */
+  /** สีที่ 2 / สีที่ 3 (โซนสีที่ 2/3 ของชิ้นจากคลัง) — ผม / ของบนหัว / ชุด */
   hc2: string; tc2: string; oc2: string;
+  hc3: string; tc3: string; oc3: string;
   eyes: string; ec: string;
   brows: string; bc: string;      // bc ว่าง = ตามสีผม
   mouth: string;
@@ -24,7 +26,10 @@ export type AvatarOption = { id: string; th: string; en: string; /** ชิ้�
 export type AvatarExtraPart = { id: string; cat: AvatarCategory; g: AvatarGender | null; th: string; en: string; src: string; clipHair?: boolean;
   /** แผนที่โซนสี (PNG · lib/avatar-zones) — ไม่มี = ระบายสีอัตโนมัติแบบเดิม */ zones?: string;
   /** ความเข้มของโซน "สีหลักเข้ม" (0.3–0.95) */ dark?: number;
-  /** มีโซนสีที่ 2 → ตัวแต่งโชว์แถวสีที่ 2 */ z2?: boolean };
+  /** มีโซนสีที่ 2 → ตัวแต่งโชว์แถวสีที่ 2 */ z2?: boolean;
+  /** มีโซนสีที่ 3 → ตัวแต่งโชว์แถวสีที่ 3 */ z3?: boolean;
+  /** ชุดแทนทั้งตัว — ไม่วาดตัวเปล่าใต้คอ (แขน/ขา/ท่า มาจากรูปชุด) */ fb?: boolean;
+  /** สีตั้งต้น + ชื่อโซนที่คนอัปโหลดตั้ง (ปุ่ม "สีเดิม" กลับมาที่สีนี้ · ชื่อโชว์แทน สีที่ 1/2/3) */ zi?: ZoneInfo };
 
 export const AVATAR_W = 362, AVATAR_H = 620;
 export const AVATAR_DIR = "/avatar";
@@ -113,6 +118,7 @@ export const AVATAR_DEFAULT: AvatarConfig = {
   g: "f", hair: "braid", hc: "#d6a868", eyes: "orig", ec: "#4a3a32", brows: "orig", bc: "", mouth: "orig",
   hat: "", tc: "", facc: "", outfit: "denim", oc: "#6f93c4", skin: "#fbe0cf", bg: "#f9dde3",
   hc2: "#5a3a2c", tc2: "#c0392b", oc2: "#2b2b30",
+  hc3: "#efd58e", tc3: "#f5c518", oc3: "#f4f4f4",
 };
 export const AVATAR_DEFAULT_M: Partial<AvatarConfig> = { g: "m", hair: "center", hc: "#2b2326", outfit: "denim" };
 
@@ -137,6 +143,7 @@ export function normalizeAvatar(raw: unknown, extra: AvatarExtraPart[] = []): Av
     outfit: pickId(avatarOptions("outfit", g, extra), r.outfit, d.outfit), oc: pickHex(r.oc, d.oc),
     skin: pickHex(r.skin, d.skin), bg: pickHex(r.bg, d.bg),
     hc2: pickHex(r.hc2, d.hc2), tc2: pickHex(r.tc2, d.tc2), oc2: pickHex(r.oc2, d.oc2),
+    hc3: pickHex(r.hc3, d.hc3), tc3: pickHex(r.tc3, d.tc3), oc3: pickHex(r.oc3, d.oc3),
   };
 }
 
@@ -164,6 +171,20 @@ export function randomAvatar(rand: () => number = Math.random, extra: AvatarExtr
 }
 
 export const avatarBrowColor = (c: AvatarConfig) => c.bc || c.hc;
+/** หมวดที่มีสีให้เลือก 3 โซน (สีหลัก / สีที่ 2 / สีที่ 3) → ช่องในค่าตัวละคร */
+export type AvatarZoneCat = "hair" | "outfit" | "hat";
+export const AVATAR_ZONE_KEYS: Record<AvatarZoneCat, { main: keyof AvatarConfig; c2: keyof AvatarConfig; c3: keyof AvatarConfig }> = {
+  hair: { main: "hc", c2: "hc2", c3: "hc3" }, outfit: { main: "oc", c2: "oc2", c3: "oc3" }, hat: { main: "tc", c2: "tc2", c3: "tc3" },
+};
+export const isZoneCat = (k: string): k is AvatarZoneCat => k in AVATAR_ZONE_KEYS;
+/** ใส่สีตั้งต้นของชิ้นจากคลัง (zi.colors ที่คนอัปโหลดตั้ง) ลงค่าตัวละคร — ตอนเลือกชิ้น / กด "สีเดิม" */
+export function applyZoneDefaults(c: AvatarConfig, cat: AvatarCategory, id: string, extra: AvatarExtraPart[] = [], only?: "main" | "c2" | "c3"): AvatarConfig {
+  if (!isZoneCat(cat)) return c;
+  const col = findExtra(extra, cat, id)?.zi?.colors; if (!col) return c;
+  const keys = AVATAR_ZONE_KEYS[cat], n = { ...c } as Record<string, unknown>;
+  for (const z of ["main", "c2", "c3"] as const) if ((!only || only === z) && col[z]) n[keys[z]] = col[z];
+  return n as AvatarConfig;
+}
 /** สีหมวด · "" = ไม่ระบายสี (ชิ้นจากคลังที่ยังไม่เลือกสี = สีเดิมของรูป) */
 export const avatarHatColor = (c: AvatarConfig) => c.tc || AVATAR_HAT_COLOR[c.hat] || (c.hat.startsWith("u-") ? "" : "#9aa1ab");
 /** หมวกนี้ต้องซ่อนผมที่โผล่เหนือหมวกไหม */
@@ -232,7 +253,7 @@ export function avatarMultiPrompt(cat: AvatarCategory, n: number, partOnly = fal
 export type AvatarPartRow = {
   id: string; part_key: string; category: AvatarCategory; gender: AvatarGender | null;
   name_th: string; name_en: string | null; image_key: string; source_key: string | null;
-  meta: { clip_hair?: boolean; /** แผนที่โซนสี (R2) */ zone_key?: string | null; /** ความเข้มโซนสีหลักเข้ม */ dark?: number; /** มีโซนสีที่ 2 */ zone2?: boolean } | null; status: "pending" | "approved" | "rejected" | "trash";
+  meta: { clip_hair?: boolean; /** แผนที่โซนสี (R2) */ zone_key?: string | null; /** ความเข้มโซนสีหลักเข้ม */ dark?: number; /** มีโซนสีที่ 2 */ zone2?: boolean; /** มีโซนสีที่ 3 */ zone3?: boolean; /** สีตั้งต้น + ชื่อโซน (lib/avatar-zones.ZoneInfo) */ zone_info?: ZoneInfo } | null; status: "pending" | "approved" | "rejected" | "trash";
   status_before_trash: string | null; reject_reason: string | null; sort_order: number;
   submitted_by: string | null; submitted_by_name: string | null;
   reviewed_by: string | null; reviewed_by_name: string | null; reviewed_at: string | null;
@@ -245,7 +266,8 @@ export function rowToExtra(r: Pick<AvatarPartRow, "part_key" | "category" | "gen
   return {
     id: r.part_key, cat: r.category, g: r.gender, th: r.name_th, en: r.name_en || r.name_th,
     src: avatarSrc(r.image_key) ?? "", clipHair: !!r.meta?.clip_hair,
-    ...(r.meta?.zone_key ? { zones: avatarSrc(r.meta.zone_key) ?? undefined, dark: typeof r.meta.dark === "number" ? r.meta.dark : undefined, z2: !!r.meta.zone2 } : {}),
+    ...(r.meta?.zone_key ? { zones: avatarSrc(r.meta.zone_key) ?? undefined, dark: typeof r.meta.dark === "number" ? r.meta.dark : undefined, z2: !!r.meta.zone2, z3: !!r.meta.zone3 } : {}),
+    ...(r.meta?.zone_key && normalizeZoneInfo(r.meta.zone_info) ? { zi: normalizeZoneInfo(r.meta.zone_info) } : {}),
   };
 }
 

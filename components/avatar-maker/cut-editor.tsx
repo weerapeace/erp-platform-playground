@@ -8,18 +8,21 @@
  *   ย้อนกลับทีละขั้น (ปุ่ม / Ctrl+Z)
  *   โซนสี (ใส่ onZones): โชว์โซนสีบนรูป (ลายทาง) · พู่กันโซน สีหลัก/สีหลักเข้ม/สีผิว/สีที่ 2/คงสีเดิม ใช้วงแปรง/กรอบปากกา/ย้อนกลับเดียวกัน
  *     แบ่งโซนอัตโนมัติ (lib/avatar-zones.autoZones) · ทั้งชิ้นคงสีเดิม · แถบความเข้มของสีหลักเข้ม (onDark) — แถบเครื่องมือ: zone-bar.tsx
+ *   เลือกอัตโนมัติ (ไม้กายสิทธิ์ lib/avatar-cut.floodRegion): คลิกในพื้นที่ → เลือกถึงเส้นขอบเข้ม · Shift = เพิ่ม · Alt = ลบออก (มือถือ: ปุ่มใหม่/เพิ่ม/ลบออก)
+ *     ความไวขอบ · ปิดรอยรั่วเส้นขาด · ผลเป็นกรอบเดียวกับปากกา (ลบ/คืน/ใส่โซนทั้งกรอบ · กลับด้าน · ย้อนกลับ) · กำลังใช้พู่กันโซน = คลิกแล้วใส่โซนทันที
  */
 import { useEffect, useRef, useState } from "react";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { shortcutKey } from "@/lib/shortcut-key";
-import { cleanFringe } from "@/lib/avatar-cut";
+import { cleanFringe, combineMask, floodRegion, WAND_EDGE_DEFAULT } from "@/lib/avatar-cut";
 import { urlToImageData } from "./cut-run";
-import { autoZones, type ZoneValue } from "@/lib/avatar-zones";
+import { autoZones, type ZoneInfo, type ZoneValue } from "@/lib/avatar-zones";
 import { ZONE_RGB, ZoneBar } from "./zone-bar";
 
 type Pt = { x: number; y: number; h?: { x: number; y: number } };
-type Tool = "erase" | "restore" | "select" | "zone";
+type Tool = "erase" | "restore" | "select" | "zone" | "wand";
+type WandHow = "set" | "add" | "sub";
 type Drag = { k: "paint"; last: { x: number; y: number } } | { k: "handle"; i: number; sx: number; sy: number } | { k: "pan"; x: number; y: number; sl: number; st: number } | { k: "pan2"; mx: number; my: number } | null;
 const ZMAX = 4;
 
@@ -33,7 +36,7 @@ function tracePath(x: CanvasRenderingContext2D, pts: Pt[], close: boolean) {
   if (close && pts.length > 2) { seg(pts[pts.length - 1], pts[0]); x.closePath(); }
 }
 
-export function CutEditor({ layer, source, baseSrc, onChange, zones, zoneMode = "cloth", onZones, dark, onDark }: {
+export function CutEditor({ layer, source, baseSrc, onChange, zones, zoneMode = "cloth", onZones, dark, onDark, zoneInfo, onZoneInfo }: {
   layer: ImageData;
   /** รูปเดิมที่วางตรงแล้ว 362×620 — ไม่มี = ใช้ได้แค่ยางลบ */
   source: ImageData | null;
@@ -48,6 +51,8 @@ export function CutEditor({ layer, source, baseSrc, onChange, zones, zoneMode = 
   onZones?: (z: Uint8Array | null) => void;
   /** ความเข้มของโซน "สีหลักเข้ม" (0.3–0.95) */
   dark?: number; onDark?: (v: number) => void;
+  /** ชื่อโซน + สีตั้งต้นต่อชิ้น (lib/avatar-zones.ZoneInfo) */
+  zoneInfo?: ZoneInfo; onZoneInfo?: (v: ZoneInfo | undefined) => void;
 }) {
   const t = useT();
   const W = layer.width, H = layer.height;
@@ -77,10 +82,18 @@ export function CutEditor({ layer, source, baseSrc, onChange, zones, zoneMode = 
   const [closed, setClosed] = useState(false);
   const [inv, setInv] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [wandM, setWandM] = useState<Uint8Array | null>(null);
+  const wandHist = useRef<(Uint8Array | null)[]>([]);
+  const [edge, setEdge] = useState(WAND_EDGE_DEFAULT);
+  const [gaps, setGaps] = useState(1);
+  const [wandHow, setWandHow] = useState<WandHow>("set");
+  const selCv = useRef<HTMLCanvasElement | null>(null);
+  const hasSel = (closed && pts.length >= 3) || !!wandM;
+  const penTool = tool === "select" || tool === "wand";
   const [, bump] = useState(0);
   const dpr = typeof window === "undefined" ? 1 : Math.min(2, window.devicePixelRatio || 1);
 
-  // ลายทางโซนสี: น้ำเงิน = สีหลัก · ม่วง = สีหลักเข้ม · ส้ม = สีผิว · เขียว = สีที่ 2 · ไม่มีลาย = คงสีเดิม
+  // ลายทางโซนสี: น้ำเงิน = สีหลัก · ม่วง = สีหลักเข้ม · ส้ม = สีผิว · เขียว = สีที่ 2 · ชมพู = สีที่ 3 · ไม่มีลาย = คงสีเดิม
   const drawZones = () => {
     const c = zc.current, z = zw.current; if (!c) return;
     const x = c.getContext("2d")!; x.clearRect(0, 0, W, H);
@@ -112,6 +125,18 @@ export function CutEditor({ layer, source, baseSrc, onChange, zones, zoneMode = 
 
   // กรอบที่เลือก → หน้ากาก (1 = อยู่ในกรอบ)
   useEffect(() => {
+    if (wandM) {
+      const m = inv ? wandM.map((v) => (v ? 0 : 1)) : wandM; mask.current = m;
+      // ภาพแสดงกรอบไม้กายสิทธิ์ (ฟ้าโปร่ง + ขอบ)
+      const c = selCv.current ?? (selCv.current = document.createElement("canvas")); c.width = W; c.height = H;
+      const x = c.getContext("2d")!, im = x.createImageData(W, H), o = im.data;
+      for (let p = 0; p < m.length; p++) {
+        if (!m[p]) continue; const px = p % W, i = p * 4;
+        const edgeP = (px > 0 && !m[p - 1]) || (px < W - 1 && !m[p + 1]) || (p >= W && !m[p - W]) || (p + W < m.length && !m[p + W]);
+        if (edgeP) { o[i] = 37; o[i + 1] = 99; o[i + 2] = 235; o[i + 3] = 255; } else { o[i] = 37; o[i + 1] = 99; o[i + 2] = 235; o[i + 3] = 46; }
+      }
+      x.putImageData(im, 0, 0); return;
+    }
     if (!closed || pts.length < 3) { mask.current = null; return; }
     const c = document.createElement("canvas"); c.width = W; c.height = H;
     const x = c.getContext("2d", { willReadFrequently: true })!;
@@ -119,7 +144,7 @@ export function CutEditor({ layer, source, baseSrc, onChange, zones, zoneMode = 
     const d = x.getImageData(0, 0, W, H).data, m = new Uint8Array(W * H);
     for (let i = 0; i < m.length; i++) m[i] = d[i * 4 + 3] > 127 ? 1 : 0;
     mask.current = m;
-  }, [closed, inv, pts, W, H]);
+  }, [closed, inv, pts, W, H, wandM]);
 
   // ชั้นบน: เส้นกรอบ · จุดยึด · วงหัวแปรง
   const drawOverlay = () => {
@@ -127,6 +152,7 @@ export function CutEditor({ layer, source, baseSrc, onChange, zones, zoneMode = 
     const k = zoom * dpr;
     const x = c.getContext("2d")!; x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, c.width, c.height); x.setTransform(k, 0, 0, k, 0, 0);
     const lw = 1 / zoom;
+    if (wandM && selCv.current) { x.imageSmoothingEnabled = false; x.drawImage(selCv.current, 0, 0); }
     if (pts.length) {
       if (closed) { x.save(); x.beginPath(); if (inv) x.rect(0, 0, W, H); tracePath(x, pts, true); x.fillStyle = "rgba(37,99,235,0.10)"; x.fill(inv ? "evenodd" : "nonzero"); x.restore(); }
       x.beginPath(); tracePath(x, pts, closed);
@@ -139,7 +165,7 @@ export function CutEditor({ layer, source, baseSrc, onChange, zones, zoneMode = 
         x.fillRect(p.x - s / 2, p.y - s / 2, s, s); x.strokeRect(p.x - s / 2, p.y - s / 2, s, s);
       }
     }
-    if (mouse.current && tool !== "select" && !space.current) {
+    if (mouse.current && !penTool && !space.current) {
       const m = mouse.current, r = size / 2;
       x.beginPath(); x.arc(m.x, m.y, r, 0, 7); x.lineWidth = 2.5 * lw; x.strokeStyle = "#fff"; x.stroke();
       x.lineWidth = 1.2 * lw; x.strokeStyle = brushTool === "erase" ? "#111827" : brushTool === "zone" ? (zoneVal ? `rgb(${ZONE_RGB[zoneVal].join(",")})` : "#64748b") : "#ea580c"; x.stroke();
@@ -174,7 +200,25 @@ export function CutEditor({ layer, source, baseSrc, onChange, zones, zoneMode = 
   };
 
   const closeSel = () => { if (pts.length >= 3) { setClosed(true); setTool(brushTool); } };
-  const clearSel = () => { setPts([]); setClosed(false); setInv(false); };
+  const clearSel = () => { setPts([]); setClosed(false); setInv(false); setWandM(null); wandHist.current = []; };
+  // ไม้กายสิทธิ์: คลิกที่จุด → เลือกพื้นที่ถึงเส้นขอบ · กำลังใช้พู่กันโซน = ใส่โซนให้พื้นที่นั้นทันที
+  const wandAt = (p: { x: number; y: number }, how: WandHow) => {
+    const r = floodRegion(work.current.data, W, H, p.x, p.y, { threshold: edge, closeGaps: gaps });
+    let n = 0; for (let i = 0; i < r.length; i++) n += r[i];
+    if (!n) { setMsg(t("คลิกโดนเส้นขอบหรือช่องว่าง ลองคลิกในพื้นที่สี หรือลดความไวขอบ", "That spot is an outline or empty. Click inside a coloured area, or lower the edge sensitivity.")); return; }
+    if (n > W * H * 0.6) setMsg(t("เลือกได้กว้างมาก อาจรั่วผ่านเส้นขาด ลองเปิด \"ปิดรอยรั่วเส้นขาด\" หรือเพิ่มความไวขอบ", "That selected a very large area and may have leaked through a gap. Try \"Close gaps\" or raise the edge sensitivity."));
+    else setMsg(null);
+    const prev = inv && wandM ? wandM.map((v) => (v ? 0 : 1)) : wandM;
+    const next = combineMask(prev, r, how);
+    wandHist.current.push(wandM); if (wandHist.current.length > 40) wandHist.current.shift();
+    if (pts.length) { setPts([]); setClosed(false); }
+    setInv(false); setWandM(next);
+    if (brushTool === "zone" && how !== "sub") {
+      pushUndo(); const z = ensureZones();
+      for (let i = 0; i < r.length; i++) if (r[i]) z[i] = zoneVal;
+      setShowZones(true); paint(); commit();
+    }
+  };
   // อยู่ในโหมดวาดขอบเขต = ย้อนเส้นปากกา (เปิดกรอบที่ปิดแล้ว → ลบจุดล่าสุด) ไม่ใช่ย้อนรูป
   const undoPen = () => {
     if (tool !== "select" || !pts.length) return false;
@@ -183,6 +227,7 @@ export function CutEditor({ layer, source, baseSrc, onChange, zones, zoneMode = 
   };
   const doUndo = () => {
     if (undoPen()) return;
+    if (tool === "wand" && brushTool !== "zone" && wandHist.current.length) { setInv(false); setWandM(wandHist.current.pop() ?? null); return; }
     const u = popUndo(); if (!u) return;
     work.current = new ImageData(u.p as Uint8ClampedArray<ArrayBuffer>, W, H); zw.current = u.z; paint(); commit();
     if (!u.z && onZones) onZones(null);
@@ -215,8 +260,8 @@ export function CutEditor({ layer, source, baseSrc, onChange, zones, zoneMode = 
   };
 
   // คีย์ลัด (ทำงานเมื่อเมาส์อยู่บนตัวเก็บขอบ ยกเว้น Ctrl+Z) — อ่านค่าล่าสุดผ่าน ref
-  const api = useRef({ doUndo, closeSel, clearSel, pts, closed, tool, drawOverlay });
-  api.current = { doUndo, closeSel, clearSel, pts, closed, tool, drawOverlay };
+  const api = useRef({ doUndo, closeSel, clearSel, pts, closed, tool, drawOverlay, hasSel });
+  api.current = { doUndo, closeSel, clearSel, pts, closed, tool, drawOverlay, hasSel };
   useEffect(() => {
     const typing = (e: KeyboardEvent) => { const el = e.target as HTMLElement | null; return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable); };
     const bumpCursor = () => bump((n) => n + 1);
@@ -228,7 +273,7 @@ export function CutEditor({ layer, source, baseSrc, onChange, zones, zoneMode = 
       else if (e.code === "BracketRight") { e.preventDefault(); setSize((s) => Math.min(80, s + 2)); }
       else if (e.code === "Space") { e.preventDefault(); if (!space.current) { space.current = true; a.drawOverlay(); bumpCursor(); } }
       else if (e.key === "Enter" && a.tool === "select" && !a.closed) { e.preventDefault(); a.closeSel(); }
-      else if (e.key === "Escape" && a.pts.length) { e.preventDefault(); a.clearSel(); }
+      else if (e.key === "Escape" && (a.pts.length || a.hasSel)) { e.preventDefault(); a.clearSel(); }
       else if (e.key === "Backspace" && a.tool === "select" && !a.closed && a.pts.length) { e.preventDefault(); setPts((p) => p.slice(0, -1)); }
     };
     const up = (e: KeyboardEvent) => { if (e.code === "Space" && space.current) { space.current = false; bumpCursor(); } };
@@ -240,7 +285,7 @@ export function CutEditor({ layer, source, baseSrc, onChange, zones, zoneMode = 
     const c = ov.current; if (!c) return;
     const h = (e: WheelEvent) => {
       if (e.ctrlKey || e.metaKey) { e.preventDefault(); setZoomKeep(zoom + (e.deltaY < 0 ? 1 : -1)); return; }
-      if (tool === "select") return;
+      if (penTool) return;
       e.preventDefault(); setSize((s) => Math.max(2, Math.min(80, s + (e.deltaY < 0 ? 2 : -2))));
     };
     c.addEventListener("wheel", h, { passive: false }); return () => c.removeEventListener("wheel", h);
@@ -259,6 +304,7 @@ export function CutEditor({ layer, source, baseSrc, onChange, zones, zoneMode = 
     if (e.button === 1 || space.current) { e.preventDefault(); const b = box.current!; drag.current = { k: "pan", x: e.clientX, y: e.clientY, sl: b.scrollLeft, st: b.scrollTop }; return; }
     if (e.button !== 0) return;
     const p = toLayer(e); mouse.current = p;
+    if (tool === "wand") { wandAt(p, e.altKey ? "sub" : e.shiftKey ? "add" : wandHow); return; }
     if (tool === "select") {
       if (closed) { setPts([p]); setClosed(false); setInv(false); drag.current = { k: "handle", i: 0, sx: e.clientX, sy: e.clientY }; return; }
       if (pts.length >= 3 && Math.hypot(p.x - pts[0].x, p.y - pts[0].y) * pxPerUnit() < 10) { closeSel(); return; }
@@ -290,36 +336,56 @@ export function CutEditor({ layer, source, baseSrc, onChange, zones, zoneMode = 
 
   const btn = (on: boolean) => `inline-flex h-8 items-center gap-1 rounded-full border px-3 text-xs disabled:opacity-40 ${on ? "border-blue-500 bg-blue-50 text-blue-700" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"}`;
   const pickBrush = (b: "erase" | "restore") => { setBrushTool(b); setTool(b); };
-  const pickZone = (v: ZoneValue) => { ensureZones(); setZoneVal(v); setBrushTool("zone"); setTool("zone"); setShowZones(true); };
+  const pickZone = (v: ZoneValue) => { ensureZones(); setZoneVal(v); setBrushTool("zone"); setTool(tool === "wand" ? "wand" : "zone"); setShowZones(true); };
   const zonesAll = (how: "auto" | "keep") => {
     pushUndo();
     zw.current = how === "auto" ? autoZones(work.current.data, zoneMode, W) : new Uint8Array(W * H);
     setShowZones(true); paint(); commit();
   };
-  const cursor = space.current || drag.current?.k === "pan" ? "grab" : tool === "select" ? "crosshair" : "none";
+  const cursor = space.current || drag.current?.k === "pan" ? "grab" : penTool ? "crosshair" : "none";
 
   return (
     <div className="space-y-2" onPointerEnter={() => { hot.current = true; }} onPointerLeave={() => { hot.current = false; }}>
       <div className="flex flex-wrap items-center gap-1.5">
-        <button type="button" className={btn(tool === "select")} onClick={() => { if (closed) clearSel(); setTool("select"); }} title={t("คลิกทีละจุดรอบส่วนที่จะแก้ · กดค้างแล้วลาก = เส้นโค้ง", "Click points around the area. Press and drag for a curve.")}><Icon name="vector-bezier" /> {t("วาดขอบเขต", "Select area")}</button>
+        <button type="button" className={btn(tool === "select")} onClick={() => { if (closed || wandM) clearSel(); setTool("select"); }} title={t("คลิกทีละจุดรอบส่วนที่จะแก้ · กดค้างแล้วลาก = เส้นโค้ง", "Click points around the area. Press and drag for a curve.")}><Icon name="vector-bezier" /> {t("วาดขอบเขต", "Select area")}</button>
+        <button type="button" className={btn(tool === "wand")} onClick={() => { if (closed) { setPts([]); setClosed(false); setInv(false); } setTool("wand"); }} title={t("คลิกในพื้นที่ → เลือกถึงเส้นขอบเข้ม · Shift = เพิ่ม · Alt = ลบออก", "Click inside an area to select it up to the dark outline. Shift adds, Alt removes.")}><Icon name="wand" /> {t("เลือกอัตโนมัติ", "Auto select")}</button>
         <button type="button" className={btn(tool === "erase")} onClick={() => pickBrush("erase")}><Icon name="eraser" /> {t("ยางลบ", "Eraser")}</button>
         {source && <button type="button" className={btn(tool === "restore")} onClick={() => pickBrush("restore")}><Icon name="brush" /> {t("คืนส่วนที่ลบ", "Restore")}</button>}
         <label className="flex items-center gap-1 text-xs text-slate-600">{t("ขนาด", "Size")}
           <input type="range" min={2} max={80} step={1} value={size} onChange={(e) => setSize(+e.target.value)} className="w-24" />
           <span className="w-6 tabular-nums">{size}</span>
         </label>
-        <button type="button" className={btn(false)} onClick={doUndo} disabled={!(tool === "select" && pts.length) && !undo.current.length}><Icon name="arrow-back-up" /> {tool === "select" && pts.length ? t("ย้อนเส้นปากกา", "Undo pen point") : t("ย้อนกลับ", "Undo")}</button>
+        <button type="button" className={btn(false)} onClick={doUndo} disabled={!(tool === "select" && pts.length) && !(tool === "wand" && wandHist.current.length) && !undo.current.length}><Icon name="arrow-back-up" /> {tool === "select" && pts.length ? t("ย้อนเส้นปากกา", "Undo pen point") : t("ย้อนกลับ", "Undo")}</button>
       </div>
+      {tool === "wand" && (
+        <div className="flex flex-wrap items-center gap-1.5 rounded-lg bg-slate-50 px-2 py-1.5">
+          <div className="inline-flex overflow-hidden rounded-full border border-slate-300 bg-white text-xs">
+            {([["set", t("ใหม่", "New"), "wand"], ["add", t("เพิ่ม", "Add"), "plus"], ["sub", t("ลบออก", "Remove"), "minus"]] as const).map(([k, l, ic]) => (
+              <button key={k} type="button" onClick={() => setWandHow(k)} className={`inline-flex h-7 items-center gap-1 px-2.5 ${wandHow === k ? "bg-blue-600 text-white" : "text-slate-700 hover:bg-slate-50"}`}><Icon name={ic} /> {l}</button>
+            ))}
+          </div>
+          <label className="flex items-center gap-1 text-xs text-slate-600" title={t("สูง = เส้นสีกลาง ๆ ก็นับเป็นขอบ · ต่ำ = นับเฉพาะเส้นดำเข้ม", "Higher counts mid-tone lines as outlines too. Lower counts only very dark lines.")}>{t("ความไวขอบ", "Edge sensitivity")}
+            <input type="range" min={20} max={200} step={5} value={edge} onChange={(e) => setEdge(+e.target.value)} className="w-24" />
+            <span className="w-7 tabular-nums">{edge}</span>
+          </label>
+          <span className="text-xs text-slate-600">{t("ปิดรอยรั่วเส้นขาด", "Close gaps")}</span>
+          <div className="inline-flex overflow-hidden rounded-full border border-slate-300 bg-white text-xs">
+            {([[0, t("ปิด", "Off")], [1, "1 px"], [2, "2 px"]] as const).map(([k, l]) => (
+              <button key={k} type="button" onClick={() => setGaps(k)} className={`h-7 px-2.5 ${gaps === k ? "bg-blue-600 text-white" : "text-slate-700 hover:bg-slate-50"}`}>{l}</button>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-1.5">
         {tool === "select" && !closed && pts.length > 0 && <>
           <button type="button" className={btn(false)} onClick={closeSel} disabled={pts.length < 3}><Icon name="check" /> {t("ปิดกรอบ", "Close shape")}</button>
         </>}
-        {closed && <>
+        {hasSel && <>
           <button type="button" className={btn(false)} onClick={() => fillSel("erase")}><Icon name="trash-x" /> {t("ลบทั้งในกรอบ", "Erase inside")}</button>
           {source && <button type="button" className={btn(false)} onClick={() => fillSel("restore")}><Icon name="brush" /> {t("คืนทั้งในกรอบ", "Restore inside")}</button>}
           <button type="button" className={btn(inv)} onClick={() => setInv((v) => !v)}><Icon name="arrows-exchange" /> {t("กลับด้านกรอบ", "Invert")}</button>
         </>}
-        {pts.length > 0 && <button type="button" className={btn(false)} onClick={clearSel}><Icon name="x" /> {t("ยกเลิกกรอบ", "Clear selection")}</button>}
+        {(pts.length > 0 || !!wandM) && <button type="button" className={btn(false)} onClick={clearSel}><Icon name="x" /> {t("ยกเลิกกรอบ", "Clear selection")}</button>}
         <button type="button" className={btn(false)} onClick={clean} title={t("ลบขอบจาง ๆ สีขาว/สีผิวที่ติดมา (เฉพาะในกรอบถ้ามีกรอบ)", "Remove faint white or skin-coloured edges (inside the selection if there is one)")}><Icon name="sparkles" /> {t("ล้างคราบขาวที่ขอบ", "Clean white edges")}</button>
         <span className="mx-1 h-5 w-px bg-slate-200" />
         <button type="button" className={btn(false)} onClick={() => setZoomKeep(zoom - 1)} disabled={zoom <= 1} aria-label={t("ย่อ", "Zoom out")}><Icon name="zoom-out" /></button>
@@ -328,9 +394,9 @@ export function CutEditor({ layer, source, baseSrc, onChange, zones, zoneMode = 
         <button type="button" className={btn(showBase)} onClick={() => setShowBase((v) => !v)}>{t("โชว์ตัวละคร", "Show body")}</button>
       </div>
       {onZones && (
-        <ZoneBar show={showZones} onShow={(v) => { if (v) ensureZones(); setShowZones(v); }} zone={tool === "zone" ? zoneVal : null} onZone={pickZone}
-          canFill={closed && tool === "zone"} onFill={() => fillSel("zone")} onAuto={() => zonesAll("auto")} onKeepAll={() => zonesAll("keep")}
-          hasMap={!!zw.current} dark={dark} onDark={onDark} />
+        <ZoneBar show={showZones} onShow={(v) => { if (v) ensureZones(); setShowZones(v); }} zone={tool === "zone" || (tool === "wand" && brushTool === "zone") ? zoneVal : null} onZone={pickZone}
+          canFill={hasSel && (tool === "zone" || (tool === "wand" && brushTool === "zone"))} onFill={() => fillSel("zone")} onAuto={() => zonesAll("auto")} onKeepAll={() => zonesAll("keep")}
+          hasMap={!!zw.current} dark={dark} onDark={onDark} info={zoneInfo} onInfo={onZoneInfo} />
       )}
       {msg && <div className="text-xs text-slate-600">{msg}</div>}
       <div ref={box} className="max-h-[70vh] overflow-auto rounded-xl border border-slate-200 bg-[repeating-conic-gradient(#f1f5f9_0_25%,#fff_0_50%)] bg-[length:16px_16px]">
@@ -346,7 +412,11 @@ export function CutEditor({ layer, source, baseSrc, onChange, zones, zoneMode = 
             onContextMenu={(e) => e.preventDefault()} />
         </div>
       </div>
-      <p className="text-[11px] text-slate-400">{tool === "select"
+      <p className="text-[11px] text-slate-400">{tool === "wand"
+        ? (brushTool === "zone"
+          ? t("คลิกในพื้นที่ = เลือกและใส่โซนที่เลือกไว้ทันที · Shift+คลิก = เพิ่ม · Alt+คลิก = ลบออกจากกรอบ · Esc = ยกเลิกกรอบ", "Click inside an area to select it and fill it with the chosen zone. Shift+click adds, Alt+click removes from the selection. Esc clears.")
+          : t("คลิกในพื้นที่ = เลือกถึงเส้นขอบ · Shift+คลิก = เพิ่ม · Alt+คลิก = ลบออก · แล้วกด \"ลบทั้งในกรอบ\" หรือระบายเฉพาะในกรอบ · Esc = ยกเลิก", "Click inside an area to select it up to the outline. Shift+click adds, Alt+click removes. Then use \"Erase inside\" or paint inside it. Esc clears."))
+        : tool === "select"
         ? t("คลิกทีละจุดรอบส่วนที่จะแก้ · กดค้างแล้วลาก = ดัดเส้นโค้ง · คลิกจุดแรก/ดับเบิลคลิก/Enter = ปิดกรอบ · Esc = ยกเลิก", "Click points around the area. Press and drag to bend a curve. Click the first point, double-click or press Enter to close. Esc cancels.")
         : t("ลูกกลิ้ง หรือ [ ] = ขนาดหัวแปรง · Ctrl+ลูกกลิ้ง = ขยาย · เว้นวรรคค้าง+ลาก / สองนิ้ว = เลื่อนภาพ · มีกรอบ = ระบายได้เฉพาะในกรอบ", "Wheel or [ ] changes brush size. Ctrl+wheel zooms. Hold Space and drag, or use two fingers, to pan. With a selection, painting stays inside it.")}</p>
     </div>

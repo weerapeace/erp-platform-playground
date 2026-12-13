@@ -13,7 +13,7 @@ import { fillNames, type PartName } from "@/lib/avatar-name-list";
 import { clearAvatarQueue, loadAvatarQueue, saveAvatarQueue, type SavedQueue, type SavedQueueItem } from "@/lib/avatar-queue-store";
 import { PART_PLACE_DEFAULT, alignAiImage, cutFromWarped, imageDataToBlob, imageDataToUrl, loadPartOnly, placePart, urlToImageData, type PartImage, type PartPlace } from "./cut-run";
 import { callParts } from "./parts-common";
-import { ZONE_2, ZONE_DARK_DEFAULT, encodeZones } from "@/lib/avatar-zones";
+import { ZONE_2, ZONE_3, ZONE_DARK_DEFAULT, encodeZones, normalizeZoneInfo, type ZoneInfo } from "@/lib/avatar-zones";
 import { AVATAR_H, AVATAR_W } from "@/lib/avatar-parts";
 
 export type Kind = "a" | "b";
@@ -34,6 +34,10 @@ export type QItem = {
   solid: boolean; clipHair: boolean;
   /** ความเข้มโซนสีหลักเข้ม */
   dark: number;
+  /** ชื่อโซน + สีตั้งต้นที่คนอัปโหลดตั้ง */
+  zinfo?: ZoneInfo;
+  /** ชุดแทนทั้งตัว (ไม่วาดตัวเปล่าใต้คอ) */
+  fullBody: boolean;
   a: Cand | null; aBusy: boolean; aErr: boolean;
   part: PartImage | null; place: PartPlace | null; b: Cand | null; bBusy: boolean; bErr: boolean;
   sent: boolean; sending: boolean; err: string | null; naming: boolean;
@@ -153,7 +157,7 @@ export function usePartQueue(defaults: QDefaults) {
           id: it.id, fileA: it.fileA, fileB: it.fileB,
           editA: it.a?.edited ? await pngOf(it.a.layer) : null, editB: it.b?.edited ? await pngOf(it.b.layer) : null,
           variant: it.variant, cat: it.cat, g: it.g, nameTh: it.nameTh, nameEn: it.nameEn, solid: it.solid, clipHair: it.clipHair,
-          place: it.place, sent: it.sent, zonesA: it.a?.zones ?? null, zonesB: it.b?.zones ?? null, dark: it.dark,
+          place: it.place, sent: it.sent, zonesA: it.a?.zones ?? null, zonesB: it.b?.zones ?? null, dark: it.dark, zinfo: it.zinfo, fullBody: it.fullBody,
         });
       }
       await saveAvatarQueue({ items: out, active, savedAt: Date.now() });
@@ -164,7 +168,7 @@ export function usePartQueue(defaults: QDefaults) {
   const blank = (over: Partial<QItem>): QItem => {
     const last = itemsRef.current[itemsRef.current.length - 1];
     const d = last ? { cat: last.cat, g: last.g, solid: last.solid, clipHair: last.clipHair } : defaults;
-    return { id: newId(), fileA: null, fileB: null, variant: "a", ...d, dark: ZONE_DARK_DEFAULT, nameTh: "", nameEn: "", a: null, aBusy: false, aErr: false, part: null, place: null, b: null, bBusy: false, bErr: false, sent: false, sending: false, err: null, naming: false, ...over };
+    return { id: newId(), fileA: null, fileB: null, variant: "a", ...d, dark: ZONE_DARK_DEFAULT, fullBody: false, nameTh: "", nameEn: "", a: null, aBusy: false, aErr: false, part: null, place: null, b: null, bBusy: false, bErr: false, sent: false, sending: false, err: null, naming: false, ...over };
   };
   /** เพิ่มหลายรูปเข้าคิว · kind = ช่องที่วาง (A รูปมีตัว / B เฉพาะชิ้น) · คืนจำนวนที่เพิ่ม */
   const addFiles = (files: File[], kind: Kind = "a") => {
@@ -187,7 +191,7 @@ export function usePartQueue(defaults: QDefaults) {
     if (active === id) setActive(xs[i + 1]?.id ?? xs[i - 1]?.id ?? null);
   };
   /** แก้หมวด/เพศ/ชื่อ/ตัวเลือก · เปลี่ยนหมวด = ตำแหน่ง B กลับค่าเริ่มของหมวดใหม่ */
-  const update = (id: string, patch: Partial<Pick<QItem, "cat" | "g" | "nameTh" | "nameEn" | "solid" | "clipHair" | "variant" | "dark">>) => upd(id, (x) => {
+  const update = (id: string, patch: Partial<Pick<QItem, "cat" | "g" | "nameTh" | "nameEn" | "solid" | "clipHair" | "variant" | "dark" | "zinfo" | "fullBody">>) => upd(id, (x) => {
     let n: QItem = { ...x, ...patch, err: null };
     if (patch.variant === "b" && !n.fileB && n.fileA) n = { ...n, fileB: n.fileA };
     if (patch.variant === "a" && !n.fileA && n.fileB) n = { ...n, fileA: n.fileB };
@@ -226,8 +230,10 @@ export function usePartQueue(defaults: QDefaults) {
       fd.append("source", new File([await pngOf(c.source)], "source.png", { type: "image/png" }));
       if (c.zones) {
         fd.append("zones", new File([await zonesBlob(c.zones)], "zones.png", { type: "image/png" }));
-        fd.append("dark", String(it.dark)); fd.append("zone2", c.zones.includes(ZONE_2) ? "1" : "0");
+        fd.append("dark", String(it.dark)); fd.append("zone2", c.zones.includes(ZONE_2) ? "1" : "0"); fd.append("zone3", c.zones.includes(ZONE_3) ? "1" : "0");
+        const zi = normalizeZoneInfo(it.zinfo); if (zi) fd.append("zone_info", JSON.stringify(zi));
       }
+      if (it.cat === "outfit" && it.fullBody) fd.append("full_body", "1");
       await callParts("POST", fd);
       upd(id, (x) => ({ ...x, sending: false, sent: true }));
       return true;
@@ -269,7 +275,7 @@ export function usePartQueue(defaults: QDefaults) {
       pending.current.set(s.id, { editA: s.editA, editB: s.editB, place: s.place, zonesA: s.zonesA ?? null, zonesB: s.zonesB ?? null });
       return blank({
         id: s.id, fileA: s.fileA ? new File([s.fileA], "a.png", { type: s.fileA.type || "image/png" }) : null, fileB: s.fileB ? new File([s.fileB], "b.png", { type: s.fileB.type || "image/png" }) : null,
-        variant: s.variant, cat: s.cat, g: s.g, nameTh: s.nameTh, nameEn: s.nameEn, solid: s.solid, clipHair: s.clipHair, sent: s.sent, dark: s.dark ?? ZONE_DARK_DEFAULT,
+        variant: s.variant, cat: s.cat, g: s.g, nameTh: s.nameTh, nameEn: s.nameEn, solid: s.solid, clipHair: s.clipHair, sent: s.sent, dark: s.dark ?? ZONE_DARK_DEFAULT, zinfo: normalizeZoneInfo(s.zinfo), fullBody: !!s.fullBody,
       });
     });
     setItems((xs) => [...made, ...xs.filter((x) => !made.some((m) => m.id === x.id))]);
