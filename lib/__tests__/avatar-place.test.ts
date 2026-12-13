@@ -72,3 +72,34 @@ describe("zone map follows the placement", () => {
     expect(alphaBox(new Uint8ClampedArray(16), 2, 2)).toBeNull();
   });
 });
+
+import { localRadii, localToStage, paddedBox, placeOfBox, stageToLocal } from "@/lib/avatar-place";
+describe("non-destructive part editing", () => {
+  const P = resolvePlace({ cx: 150, top: 200, w: 120, h: 60, rot: 33, flip: true }, 0.5);
+  it("screen ↔ part-local mapping round-trips", () => {
+    for (const q of [{ x: 0, y: 0 }, { x: 40, y: 12 }, { x: 99.5, y: 49.5 }, { x: 17, y: 3 }]) {
+      const s = localToStage(q, P, 100, 50), b = stageToLocal(s, P, 100, 50);
+      expect(b.x).toBeCloseTo(q.x, 6); expect(b.y).toBeCloseTo(q.y, 6);
+    }
+    expect(localToStage({ x: 50, y: 25 }, P, 100, 50)).toEqual({ x: 150, y: 230 });   // กลางรูป = กลางกรอบ
+    const id = placeOfBox({ x: 10, y: 20, w: 100, h: 50 });
+    expect(stageToLocal({ x: 15, y: 27 }, id, 100, 50)).toEqual({ x: 5, y: 7 });
+  });
+  it("erase mask survives move, stretch, rotate and flip", () => {
+    // ชิ้น 8×8 ทึบ · ลบมุมซ้ายบน 2×2 (ในพิกัดของชิ้น) · เปลี่ยนตำแหน่งกี่ครั้งรอยลบก็ยังอยู่ที่มุมเดิมของชิ้น
+    const a = new Uint8Array(64).fill(1); for (const p of [0, 1, 8, 9]) a[p] = 0;
+    const keep = Uint8Array.from(a);
+    for (const pl of [{ cx: 8, top: 4, w: 8, h: 8 }, { cx: 20, top: 2, w: 16, h: 24 }, { cx: 16, top: 6, w: 8, h: 8, rot: 90 }, { cx: 8, top: 4, w: 8, h: 8, flip: true }]) {
+      const P2 = resolvePlace(pl, 1), m = placeMap(a, 8, 8, P2, 40, 40);
+      const at = (lx: number, ly: number) => { const s = localToStage({ x: lx, y: ly }, P2, 8, 8); return m[Math.floor(s.y) * 40 + Math.floor(s.x)]; };
+      expect(at(0.5, 0.5)).toBe(0); expect(at(1.5, 1.5)).toBe(0); expect(at(6.5, 6.5)).toBe(1); expect(at(4.5, 0.5)).toBe(1);
+    }
+    expect(a).toEqual(keep);   // ข้อมูลของชิ้นไม่ถูกแตะเลย
+  });
+  it("brush radii follow the stretch; padded box stays inside the image", () => {
+    expect(localRadii(10, resolvePlace({ cx: 0, top: 0, w: 50, h: 200 }, 1), 100, 100)).toEqual({ rx: 20, ry: 5 });
+    const px = new Uint8ClampedArray(20 * 10 * 4); px[(5 * 20 + 3) * 4 + 3] = 255;
+    expect(paddedBox(px, 20, 10, 4)).toEqual({ x: 0, y: 1, w: 8, h: 9 });
+    expect(paddedBox(new Uint8ClampedArray(16), 2, 2, 1)).toEqual({ x: 0, y: 0, w: 2, h: 2 });
+  });
+});

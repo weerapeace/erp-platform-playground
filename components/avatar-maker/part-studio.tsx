@@ -3,8 +3,9 @@
  * ห้องทำชิ้นส่วนใหม่ (ของกลาง avatar-maker) — หน้าเดียว ไม่มีขั้นตอนเลข · ทำทีละหลายรูปได้ (คิว)
  *   ซ้าย  = หมวด · เพศ · ตัวเลือกของหมวด (ของรายการที่เปิดอยู่) · โหลดตัวเปล่า / คัดลอก prompt A / B / หลายแบบ + ตั้งชื่อ
  *   กลาง  = ยังไม่มีรูป: กรอบอัปโหลด 2 ช่อง (A รูปมีตัว → ตัดอัตโนมัติ · B เฉพาะชิ้น → วางเอง) วางได้ทีละหลายรูป
- *           มีรูปแล้ว: แถบคิว (สถานะ · ก่อนหน้า/ถัดไป/← → · + เพิ่มหลายรูป · เอาออก) + ที่เก็บขอบ (CutEditor) ของรายการที่เปิด
- *           ปุ่มสลับ A | B บอก % คราบ · B มีสวิตช์ "วางตำแหน่ง / เก็บขอบ" · ลากมาวาง / กด / Ctrl+V = เพิ่มเข้าคิว
+ *           มีรูปแล้ว: แถบคิว (สถานะ · ก่อนหน้า/ถัดไป/← → · + เพิ่มหลายรูป · เอาออก) + ตัวอย่างย่อของรายการที่เปิด
+ *           ปุ่ม "แต่งชิ้นนี้" / ดับเบิลคลิกรูป = ตัวแต่งเต็มจอ PartEditor (วางตำแหน่ง + เก็บขอบ + โซนสี ในผืนเดียว · ← → ไปรายการอื่น)
+ *           ปุ่มสลับ A | B บอก % คราบ · ลากมาวาง / กด / Ctrl+V = เพิ่มเข้าคิว
  *   ขวา   = ตัวอย่างสด · ลองคู่กับ · ชื่อไทย/อังกฤษ + AI ตั้งชื่อ + วางรายชื่อจาก ChatGPT · ส่งชิ้นนี้ / ส่งทั้งหมดที่พร้อม (มือถือติดล่างจอ)
  *   คิวเก็บในเครื่อง (IndexedDB) — เปิดหน้าใหม่ถาม "กู้คิวเดิม" · ตรรกะคิว: part-queue.ts
  */
@@ -19,12 +20,11 @@ import {
 } from "@/lib/avatar-parts";
 import { fringePercent } from "@/lib/avatar-cut";
 import { AvatarPartThumb, AvatarView, avatarStageStyle } from "./index";
-import { CutEditor } from "./cut-editor";
-import { PART_PLACE_DEFAULT, urlToImageData } from "./cut-run";
-import { PlacePart } from "./place-part";
+import { urlToImageData } from "./cut-run";
+import { PartEditor } from "./part-editor";
 import { PlaceOverlay } from "./place-overlay";
 import { CATS, PREVIEW_ID, baseCfg, cfgWith, chipCls, fringeTone, useCatLabel } from "./parts-common";
-import { curKindOf, curOf, statusOf, usePartQueue, zonesUrl, type Cand, type Kind } from "./part-queue";
+import { curKindOf, curOf, placeInitOf, statusOf, usePartQueue, zonesUrl, type Cand, type Kind } from "./part-queue";
 import { ZONE_2, ZONE_3, type ColourMode } from "@/lib/avatar-zones";
 import { QueueStrip, useQueueStatusLabel } from "./queue-strip";
 import { NameListModal } from "./name-list-modal";
@@ -72,7 +72,8 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
   const cat = it?.cat ?? defaults.cat, g = it?.g ?? defaults.g, solid = it?.solid ?? defaults.solid, clipHair = it?.clipHair ?? defaults.clipHair, cmode = it ? it.cmode : defaults.cmode;
   const gendered = AVATAR_GENDERED[cat];
   const baseSrc = `/avatar/base_${g}.png`;
-  const [modeB, setModeB] = useState<"place" | "touch">("place");
+  const [editing, setEditing] = useState(false);
+  const editingRef = useRef(editing); editingRef.current = editing;
   const [multiN, setMultiN] = useState(4);
   const [multiB, setMultiB] = useState(false);
   const [over, setOver] = useState<Kind | "stage" | null>(null);
@@ -90,7 +91,6 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
 
   useEffect(() => { onCat(cat); }, [cat, onCat]);
   useEffect(() => { let live = true; urlToImageData(baseSrc).then((d) => { if (live) setBasePx(d.data); }).catch(() => {}); return () => { live = false; }; }, [baseSrc]);
-  useEffect(() => { if (it) setModeB(it.b?.edited ? "touch" : "place"); }, [it?.id]);   // eslint-disable-line react-hooks/exhaustive-deps
   // ลองบนตัวอย่างเท่านั้น (ไม่บันทึกกับชิ้น) — เปลี่ยนรูปในคิว/หมวด = ล้าง
   const [tryPick, setTryPick] = useState<string | null>(null);
   const [tint, setTint] = useState<string | null>(null);
@@ -101,7 +101,6 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
 
   const cur = curOf(it);
   const curKey: Kind = it ? curKindOf(it) : "a";
-  const placing = !!it && curKey === "b" && modeB === "place" && !!it.part && !!it.place && !it.sent;
   const extraWith = (url: string | null) => url ? [...extra, {
     id: PREVIEW_ID, cat, g: gendered ? g : null, th: it?.nameTh ?? "", en: it?.nameEn ?? "", src: url, clipHair: cat === "hat" && clipHair,
     ...(cur?.zones ? { zones: zonesUrl(cur.zones), dark: it?.dark, z2: cur.zones.includes(ZONE_2), z3: cur.zones.includes(ZONE_3), zi: it?.zinfo } : {}),
@@ -111,11 +110,8 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
   const previewExtra = useMemo<AvatarExtraPart[]>(() => extraWith(cur?.url ?? null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [extra, cur?.url, cur?.zones, it?.dark, it?.zinfo, it?.fullBody, it?.cmode, cat, g, gendered, it?.nameTh, it?.nameEn, clipHair]);
-  const zoneProps = (k: Kind) => (TINT_KEY[cat] && cat !== "brows" && it ? {
-    zones: (k === "a" ? it.a : it.b)?.zones ?? null, zoneMode: cat === "hair" ? "hair" as const : "cloth" as const,
-    onZones: (z: Uint8Array | null) => q.setZones(it.id, k, z), dark: it.dark, onDark: (v: number) => q.update(it.id, { dark: v }),
-    zoneInfo: it.zinfo, onZoneInfo: (v: typeof it.zinfo) => q.update(it.id, { zinfo: v }), colourMode: it.cmode,
-  } : {});
+  const zonesOn = !!TINT_KEY[cat] && cat !== "brows";
+  const itIdx = it ? q.items.findIndex((x) => x.id === it.id) : -1;
   // สีตั้งต้นที่ตั้งไว้ → ตัวอย่างใช้สีนั้น (ลองสีทับได้)
   const zdef: Partial<AvatarConfig> = {};
   if (isZoneCat(cat) && it?.zinfo?.colors) for (const z of ["main", "c2", "c3"] as const) { const v = it.zinfo.colors[z]; if (v) (zdef as Record<string, string>)[AVATAR_ZONE_KEYS[cat][z]] = v; }
@@ -138,7 +134,7 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
   // Ctrl+V = เพิ่มรูปจากคลิปบอร์ดเข้าคิว (ช่อง A หรือ B ถ้าเพิ่งชี้ช่อง B)
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
-      if (isTyping(e.target)) return;
+      if (isTyping(e.target) || editingRef.current) return;
       const f = Array.from(e.clipboardData?.files ?? []).find((x) => x.type.startsWith("image/"));
       if (!f) return;
       e.preventDefault();
@@ -152,7 +148,7 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
   const moveRef = useRef(q.move); moveRef.current = q.move;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || isTyping(e.target)) return;
+      if (e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey || isTyping(e.target) || editingRef.current) return;
       if (e.key === "ArrowLeft") moveRef.current(-1); else if (e.key === "ArrowRight") moveRef.current(1); else return;
       e.preventDefault();
     };
@@ -330,16 +326,6 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
                         ))}
                       </div>
                     )}
-                    {!it.sent && curKey === "b" && it.part && it.place && (
-                      <div className="inline-flex rounded-full border border-slate-300 bg-white p-0.5" role="group">
-                        {(["place", "touch"] as const).map((m) => (
-                          <button key={m} type="button" aria-pressed={modeB === m} onClick={() => setModeB(m)}
-                            className={`h-7 rounded-full px-3 text-xs ${modeB === m ? "bg-violet-600 text-white" : "text-slate-700 hover:bg-slate-50"}`}>
-                            {m === "place" ? t("วางตำแหน่ง", "Position") : t("เก็บขอบ", "Touch up")}
-                          </button>
-                        ))}
-                      </div>
-                    )}
                     {!it.sent && (!it.fileA || !it.fileB || it.fileA === it.fileB) && (
                       <button type="button" className={`${small} border-dashed text-blue-700`} onClick={() => { swapKind.current = curKey === "a" ? "b" : "a"; swapRef.current?.click(); }}>
                         <Icon name="plus" /> {t("อัปโหลดอีกแบบ", "Add the other version")} ({curKey === "a" ? "B" : "A"})
@@ -359,12 +345,27 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
                     </div>
                   ) : (
                     <>
-                      {/* ตัวเก็บขอบของ A และ B อยู่ค้างไว้ทั้งคู่ (ซ่อนอันที่ไม่ได้ดู) — สลับไปมาแล้วรอยเก็บขอบ/ย้อนกลับไม่หาย */}
-                      {placing && <PlacePart part={it.part!} baseSrc={baseSrc} value={it.place!} initial={PART_PLACE_DEFAULT[cat]} onChange={(p) => q.setPlace(it.id, p)}
-                        overlay={<PlaceOverlay cat={cat} g={g} extra={extra} />} />}
-                      {it.a && <div className={curKey === "a" ? "" : "hidden"}><CutEditor key={`${it.id}a`} layer={it.a.orig} source={it.a.source} baseSrc={baseSrc} onChange={(d) => q.setLayer(it.id, "a", d)} {...zoneProps("a")} /></div>}
-                      {it.b && <div className={curKey === "b" && !placing ? "" : "hidden"}><CutEditor key={`${it.id}b`} layer={it.b.orig} source={it.b.source} baseSrc={baseSrc} onChange={(d) => q.setLayer(it.id, "b", d)} {...zoneProps("b")} /></div>}
-                      {placing && <p className="text-[11px] text-slate-500">{t("วางพอดีแล้วกด เก็บขอบ ด้านบน เพื่อเก็บรายละเอียด", "When it fits, switch to Touch up above to clean the edges.")}</p>}
+                      {cur && (
+                        <div className="flex flex-col items-center gap-2 rounded-xl bg-white p-3 ring-1 ring-slate-200">
+                          <button type="button" onDoubleClick={() => setEditing(true)} onClick={(e) => { if (e.detail === 0) setEditing(true); }} title={t("ดับเบิลคลิก = แต่งชิ้นนี้", "Double-click to edit this part")}
+                            className="relative aspect-[362/620] w-full max-w-[260px] cursor-zoom-in overflow-hidden rounded-lg bg-[repeating-conic-gradient(#f1f5f9_0_25%,#fff_0_50%)] bg-[length:16px_16px]">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={baseSrc} alt="" className="pointer-events-none absolute inset-0 h-full w-full opacity-40" />
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={cur.url} alt="" className="pointer-events-none absolute inset-0 h-full w-full" />
+                          </button>
+                          <button type="button" onClick={() => setEditing(true)} className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700"><Icon name="brush" /> {t("แต่งชิ้นนี้", "Edit this part")}</button>
+                          <p className="text-center text-[11px] text-slate-500">{t("วางตำแหน่ง ย่อ/ยืด/หมุน ลบ/คืนขอบ และใส่โซนสี ได้ในหน้าจอเดียว · ย้ายแล้วรอยลบไม่หาย", "Position, resize, rotate, erase/restore and colour zones on one screen. Moving never loses your erase work.")}</p>
+                        </div>
+                      )}
+                      {editing && cur && (
+                        <PartEditor key={`${it.id}${curKey}`} title={it.nameTh || it.nameEn} local={cur.local} raw={cur.raw} zones={cur.lz} place={cur.place} placeInit={placeInitOf(cur, cat)} baseSrc={baseSrc}
+                          nav={q.items.length > 1 ? { label: t(`รูปที่ ${itIdx + 1} จาก ${q.items.length}`, `Image ${itIdx + 1} of ${q.items.length}`), onPrev: () => q.move(-1), onNext: () => q.move(1) } : undefined}
+                          overlay={<PlaceOverlay cat={cat} g={g} extra={extra} />} zonesOn={zonesOn} zoneMode={cat === "hair" ? "hair" : "cloth"}
+                          dark={it.dark} onDark={(v) => q.update(it.id, { dark: v })} zoneInfo={it.zinfo} onZoneInfo={(v) => q.update(it.id, { zinfo: v })} colourMode={it.cmode}
+                          onCommit={(r) => q.setEdit(it.id, curKey, { ...(r.changed.px ? { local: r.local } : {}), ...(r.changed.z ? { lz: r.lz } : {}), ...(r.changed.place ? { place: r.place } : {}) })}
+                          onClose={() => setEditing(false)} />
+                      )}
                       {!cur && !loadingText && (
                         <div className="py-10 text-center text-sm text-red-600">{curKey === "b"
                           ? t("อ่านรูปชิ้นส่วนไม่ได้ (ต้องมีชิ้นส่วนบนพื้นโปร่ง หรือพื้นสีเรียบ) · ลองเปลี่ยนรูป หรือสลับเป็น A", "Couldn't read the part image. Use a transparent or plain background, change the image, or switch to A.")

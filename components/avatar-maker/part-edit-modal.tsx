@@ -1,9 +1,11 @@
 "use client";
 /**
- * ป๊อปแก้ชิ้นส่วนในคลัง (ชื่อ · เพศ · ซ่อนผม · แก้รอยตัดด้วย CutEditor · ปรับตำแหน่ง/ขนาดด้วย PlacePart) — เปิดจากการ์ดในแกลเลอรี
- *   ตัวอย่างบนตัวละครโชว์ตลอด · ปรับตำแหน่ง/ขนาด = ใช้ชั้นปัจจุบันเป็นรูปต้นทาง (กรอบพอดีเนื้อ) · แผนที่โซนสีและรูปเดิมขยับตามด้วย (lib/avatar-place.placeMap)
+ * ป๊อปแก้ชิ้นส่วนในคลัง (ชื่อ · เพศ · ซ่อนผม · โหมดสี · แต่งชิ้นในตัวแต่งเต็มจอ PartEditor) — เปิดจากการ์ดในแกลเลอรี
+ *   ตัวอย่างบนตัวละครโชว์ตลอด (ดับเบิลคลิก = เปิดตัวแต่ง) · ปุ่ม แต่งชิ้นนี้ / ปรับตำแหน่ง-ขนาด / แก้รอยตัด = ตัวแต่งเดียวกัน (เริ่มคนละเครื่องมือ)
+ *   ตัวแต่งใช้ชั้นปัจจุบันตัดพอดีเนื้อ + ขอบเผื่อ เป็นรูปชิ้น · ผลแก้เก็บเป็นรอบแต่ง (sess) ในป๊อป → เปิดซ้ำแล้วแก้ต่อได้ไม่เสียรอย
+ *   ชั้น/รูปเดิม/แผนที่โซน วางลงตัวละครใหม่ (part-queue.compose) แล้วส่งผ่าน PATCH เดิม (มีบันทึกประวัติ)
  */
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { ERPModal } from "@/components/modal";
@@ -14,15 +16,13 @@ import { ZONE_2, ZONE_3, ZONE_DARK_DEFAULT, autoZonesFor, normalizeZoneInfo, typ
 import { AvatarView, avatarStageStyle } from "./index";
 import { loadZoneMap } from "./render";
 import { zonesBlob, zonesUrl } from "./part-queue";
-import { CutEditor } from "./cut-editor";
-import { imageDataToBlob, imageDataToUrl, placePart, urlToImageData, type PartImage } from "./cut-run";
-import { alphaBox, cropMap, placeMap, resolvePlace, type PartPlace } from "@/lib/avatar-place";
-import { PlacePart } from "./place-part";
+import { cropImage, imageDataToBlob, imageDataToUrl, urlToImageData } from "./cut-run";
+import { cropMap, paddedBox, placeOfBox, type PartPlace } from "@/lib/avatar-place";
+import { PartEditor, type EditorTool, type PartEditorResult } from "./part-editor";
+import { CAND_PAD, compose, type CandEdit } from "./part-queue";
 import { PlaceOverlay } from "./place-overlay";
 import { useAvatarParts } from "./use-parts";
 
-type Box = { x: number; y: number; w: number; h: number };
-const cropImage = (d: ImageData, b: Box) => { const o = new ImageData(b.w, b.h); for (let y = 0; y < b.h; y++) o.data.set(d.data.subarray(((b.y + y) * d.width + b.x) * 4, ((b.y + y) * d.width + b.x + b.w) * 4), y * b.w * 4); return o; };
 import { callParts, cfgWith } from "./parts-common";
 
 const TINT: Partial<Record<AvatarPartRow["category"], "hc" | "oc" | "tc" | "ec" | "hic">> = { hair: "hc", outfit: "oc", hat: "tc", eyes: "ec", held: "hic" };
@@ -36,16 +36,13 @@ export function PartEditModal({ row, onClose, onSaved }: { row: AvatarPartRow; o
   const [fullBody, setFullBody] = useState(!!row.meta?.full_body);
   const cmInit = avatarColourMode(row.meta?.colour_mode);
   const [cmode, setCmode] = useState<ColourMode | null>(cmInit);
-  /** ชั้นที่ตัวเก็บขอบเริ่มจาก (เปลี่ยนโหมดสี = เริ่มใหม่จากรอยแก้ล่าสุด + โซนใหม่) */
-  const [editBase, setEditBase] = useState<ImageData | null>(null);
   const [layer, setLayer] = useState<ImageData | null>(null);
-  const [orig, setOrig] = useState<{ layer: ImageData; source: ImageData | null } | null>(null);
   const [busy, setBusy] = useState(false);
   const { extra: libExtra } = useAvatarParts();
-  // ปรับตำแหน่ง/ขนาด: รูปต้นทาง (ตัดพอดีเนื้อ) · ตำแหน่ง · ของเดิมไว้ยกเลิก
-  const [placing, setPlacing] = useState<{ part: PartImage; init: PartPlace; box: Box; zc: Uint8Array | null; src: PartImage | null } | null>(null);
-  const [place, setPlace] = useState<PartPlace | null>(null);
-  const before = useRef<{ layer: ImageData | null; zones: Uint8Array | null | undefined; zonesInit: Uint8Array | null; source: ImageData | null } | null>(null);
+  // ตัวแต่งเต็มจอ: รอบแต่ง (รูปชิ้น/รูปเดิม/โซน/ตำแหน่ง ในพิกัดของชิ้น · มีรูปเดิมหรือไม่) · เครื่องมือเริ่ม
+  const [sess, setSess] = useState<{ e: CandEdit; init: PartPlace; hasRaw: boolean } | null>(null);
+  const [editorTool, setEditorTool] = useState<EditorTool | null>(null);
+  const [opening, setOpening] = useState(false);
   /** รูปเดิม (source) ที่ขยับตามตำแหน่งใหม่ — ส่งขึ้นไปแทนของเดิมตอนบันทึก */
   const [newSource, setNewSource] = useState<ImageData | null>(null);
   // โซนสี: undefined = ยังไม่แตะ · null = ล้าง (กลับไประบายอัตโนมัติ) · ค่า = แผนที่ใหม่
@@ -76,39 +73,27 @@ export function PartEditModal({ row, onClose, onSaved }: { row: AvatarPartRow; o
     const zm = zones !== undefined ? zones : zonesInit ?? (zk ? await loadZoneMap(zk).catch(() => null) : null);
     return { l, s, zm };
   };
-  const openBrush = async () => {
+  /** เปิดตัวแต่ง (รอบแรก = ตัดชั้นปัจจุบันพอดีเนื้อ + ขอบเผื่อ · รอบต่อไป = แก้ต่อจากรอบเดิม) */
+  const openEditor = async (tool: EditorTool) => {
+    if (sess) { setEditorTool(tool); return; }
+    setOpening(true);
     try {
       const { l, s, zm } = await current();
-      setZonesInit(zm); setEditBase(null); setPlacing(null);
-      setOrig({ layer: l, source: s });
+      const box = paddedBox(l.data, l.width, l.height, CAND_PAD);
+      const e: CandEdit = { local: cropImage(l, box), raw: cropImage(s ?? l, box), lz: zm ? cropMap(zm, AVATAR_W, box) : null, place: placeOfBox(box), box, edited: false };
+      setZonesInit(zm); setSess({ e, init: placeOfBox(box), hasRaw: !!s }); setEditorTool(tool);
     } catch { toast.error(t("โหลดรูปไม่ได้", "Couldn't load the image")); }
+    finally { setOpening(false); }
   };
-  const openPlace = async () => {
-    try {
-      const { l, s, zm } = await current();
-      const b = alphaBox(l.data, l.width, l.height);
-      if (!b) { toast.error(t("ชิ้นนี้ว่างเปล่า", "This part is empty")); return; }
-      before.current = { layer, zones, zonesInit, source: newSource };
-      const cut = cropImage(l, b);
-      const part: PartImage = { cut, raw: cut, url: imageDataToUrl(cut) };
-      const src = s ? (() => { const r = cropImage(s, b); return { cut: r, raw: r, url: "" }; })() : null;
-      const init: PartPlace = { cx: b.x + b.w / 2, top: b.y, w: b.w, h: b.h };
-      setZonesInit(zm); setOrig(null); setEditBase(null);
-      setPlacing({ part, init, box: b, zc: zm ? cropMap(zm, AVATAR_W, b) : null, src }); setPlace(init);
-    } catch { toast.error(t("โหลดรูปไม่ได้", "Couldn't load the image")); }
-  };
-  /** ตำแหน่งเปลี่ยน → วาดชั้นใหม่ + ขยับแผนที่โซน + รูปเดิมตาม (เห็นในตัวอย่างทันที) */
-  const applyPlace = (p: PartPlace) => {
-    if (!placing) return;
-    setPlace(p);
-    setLayer(placePart(placing.part, p).layer);
-    if (placing.src) setNewSource(placePart(placing.src, p).layer);
-    if (placing.zc) { const zz = placeMap(placing.zc, placing.box.w, placing.box.h, resolvePlace(p, placing.box.h / placing.box.w), AVATAR_W, AVATAR_H); setZones(zz); setZonesInit(zz); }
-  };
-  const cancelPlace = () => {
-    const b = before.current;
-    if (b) { setLayer(b.layer); setZones(b.zones); setZonesInit(b.zonesInit); setNewSource(b.source); }
-    setPlacing(null); setPlace(null);
+  /** ผลจากตัวแต่ง → วางลงตัวละครใหม่ (ชั้น + รูปเดิม + โซน) · ยังไม่บันทึกจนกด บันทึก */
+  const applyEditor = (r: PartEditorResult) => {
+    if (!sess) return;
+    const e: CandEdit = { ...sess.e, local: r.local, lz: r.changed.z ? r.lz : sess.e.lz, place: r.place, edited: true };
+    const c = compose(e);
+    setSess({ ...sess, e });
+    setLayer(c.layer);
+    if (sess.hasRaw && r.changed.place) setNewSource(c.source);
+    if (c.zones && (r.changed.z || r.changed.place)) { setZones(c.zones); setZonesInit(c.zones); }
   };
   const save = async () => {
     if (!nameTh.trim()) { toast.error(t("กรุณาตั้งชื่อชิ้นส่วน", "Enter a name for this part")); return; }
@@ -159,41 +144,23 @@ export function PartEditModal({ row, onClose, onSaved }: { row: AvatarPartRow; o
               {([[null, t("แบบเดิม", "Classic")], ["key", t("ให้คนเปลี่ยนสีได้ (สีคีย์)", "Recolourable (key colours)")], ["finished", t("ชุดสำเร็จ (เปลี่ยนแค่ผิว)", "Finished colours (skin only)")]] as const).map(([k, l]) => (
                 <button key={k ?? "classic"} type="button" aria-pressed={cmode === k} onClick={() => {
                   setCmode(k);
-                  if (k && orig) { const base = layer ?? orig.layer; const zz = autoZonesFor(base.data, row.category === "hair" ? "hair" : "cloth", k); setEditBase(base); setZonesInit(zz); setZones(zz); }
+                  if (k && sess) { const lz = autoZonesFor(sess.e.local.data, row.category === "hair" ? "hair" : "cloth", k, sess.e.local.width); const e = { ...sess.e, lz }; const c = compose(e); setSess({ ...sess, e }); setZonesInit(c.zones); setZones(c.zones); }
                 }} className={`h-8 rounded-full px-3 text-xs ${cmode === k ? "bg-blue-600 text-white" : "border border-slate-300"}`}>{l}</button>
               ))}
             </div>
-            {cmode && <p className="mt-1 text-[11px] text-slate-500">{orig ? t("แบ่งโซนใหม่จากสีแล้ว ดูและแก้ในตัวเก็บขอบด้านล่าง", "Zones were rebuilt from the colours. Check them in the editor below.") : t("กดบันทึก ระบบแบ่งโซนจากสีให้ · หรือกด แก้รอยตัด เพื่อดูก่อน", "Saving builds the zones from the colours. Or open Touch up to check first.")}</p>}
+            {cmode && <p className="mt-1 text-[11px] text-slate-500">{sess ? t("แบ่งโซนใหม่จากสีแล้ว ดูและแก้ได้ใน แต่งชิ้นนี้", "Zones were rebuilt from the colours. Check them in Edit this part.") : t("กดบันทึก ระบบแบ่งโซนจากสีให้ · หรือกด แต่งชิ้นนี้ เพื่อดูก่อน", "Saving builds the zones from the colours. Or open Edit this part to check first.")}</p>}
           </div>
         )}
-        {!orig && !placing && (
-          <div className="flex flex-wrap gap-1.5">
-            <button type="button" onClick={openBrush} className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 px-3 text-xs"><Icon name="eraser" /> {t("แก้รอยตัด", "Touch up the cut")}</button>
-            <button type="button" onClick={openPlace} className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 px-3 text-xs"><Icon name="dimensions" /> {t("ปรับตำแหน่ง/ขนาด", "Position & size")}</button>
-          </div>
-        )}
-        {placing && place && (
-          <div className="space-y-2 rounded-xl border border-blue-200 bg-blue-50/40 p-2">
-            <div className="text-xs font-semibold text-blue-800">{t("ปรับตำแหน่ง/ขนาด", "Position & size")}<span className="ml-1 font-normal text-slate-500">{t("· โซนสีขยับตามให้เอง", "· colour zones follow automatically")}</span></div>
-            <PlacePart part={placing.part} baseSrc={`/avatar/base_${g}.png`} value={place} initial={placing.init} onChange={applyPlace}
-              overlay={<PlaceOverlay cat={row.category} g={g} extra={libExtra.filter((e) => e.id !== row.part_key)} />} />
-            <div className="flex justify-end gap-2">
-              <button type="button" onClick={cancelPlace} className="h-8 rounded-lg border border-slate-300 bg-white px-3 text-xs">{t("ยกเลิกการปรับ", "Cancel changes")}</button>
-              <button type="button" onClick={() => { setPlacing(null); setPlace(null); }} className="h-8 rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white">{t("ใช้ตำแหน่งนี้", "Use this position")}</button>
-            </div>
-          </div>
-        )}
-        {orig && (
-          <div className="space-y-1.5">
-            <CutEditor key={cmode ?? "classic"} layer={editBase ?? orig.layer} source={orig.source} baseSrc={`/avatar/base_${g}.png`} onChange={(d) => setLayer(new ImageData(new Uint8ClampedArray(d.data), d.width, d.height))}
-              {...(tk ? { zones: zonesInit, zoneMode: row.category === "hair" ? "hair" as const : "cloth" as const, onZones: setZones, dark, onDark: setDark, zoneInfo: zinfo, onZoneInfo: setZinfo, colourMode: cmode } : {})} />
-            <button type="button" onClick={() => setOrig(null)} className="h-8 rounded-lg border border-slate-300 px-3 text-xs">{t("ปิดตัวเก็บขอบ (เก็บรอยแก้ไว้)", "Close editor (keeps changes)")}</button>
-          </div>
-        )}
+        <div className="flex flex-wrap gap-1.5">
+          <button type="button" onClick={() => openEditor("move")} disabled={opening} className="inline-flex h-9 items-center gap-1 rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white disabled:opacity-50"><Icon name="brush" /> {opening ? t("กำลังเปิด…", "Opening…") : t("แต่งชิ้นนี้", "Edit this part")}</button>
+          <button type="button" onClick={() => openEditor("move")} disabled={opening} className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 px-3 text-xs"><Icon name="dimensions" /> {t("ปรับตำแหน่ง/ขนาด", "Position & size")}</button>
+          <button type="button" onClick={() => openEditor("erase")} disabled={opening} className="inline-flex h-9 items-center gap-1 rounded-lg border border-slate-300 px-3 text-xs"><Icon name="eraser" /> {t("แก้รอยตัด", "Touch up the cut")}</button>
+        </div>
+        {sess?.e.edited && <p className="text-[11px] text-slate-500">{t("แต่งแล้ว ดูผลในตัวอย่าง · กด บันทึก เพื่อใช้จริง", "Edited. Check the preview, then press Save to apply.")}</p>}
       </div>
       {/* ขวา: ตัวอย่างบนตัวละคร (โชว์ตลอด) + ลองสี */}
       <div className="space-y-2 md:sticky md:top-0 md:self-start">
-        <div className="flex justify-center rounded-xl p-1.5" style={avatarStageStyle("#f9dde3")}><AvatarView config={cfg} extra={[ex]} className="h-[240px] w-auto" /></div>
+        <div className="flex cursor-zoom-in justify-center rounded-xl p-1.5" style={avatarStageStyle("#f9dde3")} onDoubleClick={() => openEditor("move")} title={t("ดับเบิลคลิก = แต่งชิ้นนี้", "Double-click to edit this part")}><AvatarView config={cfg} extra={[ex]} className="h-[240px] w-auto" /></div>
         <div className="text-center text-[11px] text-slate-500">{t("ตัวอย่าง (ยังไม่บันทึก)", "Preview (not saved yet)")}</div>
         {tk && (
           <div>
@@ -207,6 +174,12 @@ export function PartEditModal({ row, onClose, onSaved }: { row: AvatarPartRow; o
         )}
       </div>
       </div>
+      {sess && editorTool && (
+        <PartEditor key={editorTool} title={nameTh || row.name_th} local={sess.e.local} raw={sess.hasRaw ? sess.e.raw : null} zones={sess.e.lz} place={sess.e.place} placeInit={sess.init}
+          baseSrc={`/avatar/base_${g}.png`} overlay={<PlaceOverlay cat={row.category} g={g} extra={libExtra.filter((x) => x.id !== row.part_key)} />} initialTool={editorTool}
+          zonesOn={!!tk} zoneMode={row.category === "hair" ? "hair" : "cloth"} dark={dark} onDark={setDark} zoneInfo={zinfo} onZoneInfo={setZinfo} colourMode={cmode}
+          onCommit={applyEditor} onClose={() => setEditorTool(null)} />
+      )}
     </ERPModal>
   );
 }

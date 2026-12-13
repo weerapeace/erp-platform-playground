@@ -1,6 +1,6 @@
 "use client";
 /**
- * ตัวละครของฉันจาง ๆ ทับด้านบนตอนวางชิ้น (PlacePart overlay) — ใช้ทั้งหน้าคลัง (PartStudio) และป๊อปแก้ (PartEditModal)
+ * ตัวละครของฉันจาง ๆ ทับด้านบนในตัวแต่งชิ้นเต็มจอ (PartEditor overlay) — ใช้ทั้งหน้าคลัง (PartStudio) และป๊อปแก้ (PartEditModal)
  *   ใช้ตัวละครที่ผู้ใช้แต่งไว้ (user_profiles.avatar_config) · ยังไม่เคยแต่ง = ตัวตั้งต้น · ซ่อนหมวดที่กำลังวาง (รูปโปร่ง 1×1)
  */
 import { useEffect, useMemo, useState } from "react";

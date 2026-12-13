@@ -119,3 +119,16 @@ export function placePart(part: PartImage, pl: PartPlace): { layer: ImageData; s
   };
   return { layer: draw(part.cut), source: draw(part.raw) };
 }
+/** ตัดภาพตามกรอบ (ImageData) */
+export function cropImage(d: ImageData, b: { x: number; y: number; w: number; h: number }): ImageData {
+  const o = new ImageData(b.w, b.h);
+  for (let y = 0; y < b.h; y++) o.data.set(d.data.subarray(((b.y + y) * d.width + b.x) * 4, ((b.y + y) * d.width + b.x + b.w) * 4), y * b.w * 4);
+  return o;
+}
+/** รูปจาก Blob ขนาดจริง (ไม่ยืดเป็น 362×620) */
+export async function blobToImageDataNatural(b: Blob): Promise<ImageData> {
+  const img = await fileImage(b);
+  const c = document.createElement("canvas"); c.width = img.width; c.height = img.height;
+  const x = c.getContext("2d", { willReadFrequently: true })!; x.drawImage(img, 0, 0);
+  return x.getImageData(0, 0, img.width, img.height);
+}

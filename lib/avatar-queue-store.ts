@@ -9,8 +9,11 @@ import type { AvatarCategory, AvatarGender } from "@/lib/avatar-parts";
 export type SavedQueueItem = {
   id: string;
   fileA: Blob | null; fileB: Blob | null;
-  /** รอยเก็บขอบล่าสุด (PNG 362×620) — ไม่มี = ใช้ผลตัดอัตโนมัติ */
+  /** (ของเก่า · อ่านอย่างเดียว) รอยเก็บขอบเป็นภาพ 362×620 — ของใหม่ใช้ localA/localB */
   editA: Blob | null; editB: Blob | null;
+  /** รูปชิ้นที่แก้แล้วในพิกัดของชิ้นเอง (PNG) · โซนสีในพิกัดเดียวกัน · ตำแหน่ง/กรอบของแบบ A — แก้แบบไม่ทำลาย (ย้าย/ยืด/หมุนแล้วรอยลบไม่หาย) */
+  localA?: Blob | null; localB?: Blob | null; lzA?: Uint8Array | null; lzB?: Uint8Array | null;
+  placeA?: { cx: number; top: number; w: number; h?: number; rot?: number; flip?: boolean } | null; boxA?: { x: number; y: number; w: number; h: number } | null;
   variant: "a" | "b";
   cat: AvatarCategory; g: AvatarGender;
   nameTh: string; nameEn: string;
@@ -18,7 +21,7 @@ export type SavedQueueItem = {
   /** ตำแหน่งวางแบบ B (lib/avatar-place.PartPlace · ของเก่า {cx,top,w} ใช้ได้) */
   place: { cx: number; top: number; w: number; h?: number; rot?: number; flip?: boolean } | null;
   sent: boolean;
-  /** แผนที่โซนสี (lib/avatar-zones) ของแบบ A/B · ความเข้มสีหลักเข้ม */
+  /** (ของเก่า) แผนที่โซนสี 362×620 ของแบบ A/B · ความเข้มสีหลักเข้ม */
   zonesA?: Uint8Array | null; zonesB?: Uint8Array | null; dark?: number;
   /** ชื่อโซน + สีตั้งต้น (lib/avatar-zones.ZoneInfo) · ชุดแทนทั้งตัว */
   zinfo?: unknown; fullBody?: boolean; cmode?: unknown;

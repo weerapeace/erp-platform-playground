@@ -93,3 +93,30 @@ export function placeMap(src: Uint8Array, sw: number, sh: number, p: PlaceFull, 
   }
   return out;
 }
+
+// ── ตัวแต่งชิ้นเต็มจอ: แก้แบบไม่ทำลาย (รูป/รอยลบ/โซน อยู่ในพิกัดของชิ้นเอง · วางลงตัวละครตอนดูตัวอย่าง/ส่งเท่านั้น) ──
+export type Pt2 = { x: number; y: number };
+/** จุดบนตัวละคร (362×620) → จุดในรูปชิ้น (iw×ih) — ย้อนการวาง (กลับ → ยืด → หมุน → ย้าย) */
+export function stageToLocal(pt: Pt2, p: PlaceFull, iw: number, ih: number): Pt2 {
+  const c = placeCenter(p), v = rotV(pt.x - c.x, pt.y - c.y, -p.rot);
+  let lx = (v.x * iw) / p.w; if (p.flip) lx = -lx;
+  return { x: lx + iw / 2, y: (v.y * ih) / p.h + ih / 2 };
+}
+/** จุดในรูปชิ้น → จุดบนตัวละคร (ตรงกับ placeTransform / placePart) */
+export function localToStage(pt: Pt2, p: PlaceFull, iw: number, ih: number): Pt2 {
+  let lx = ((pt.x - iw / 2) * p.w) / iw; if (p.flip) lx = -lx;
+  const v = rotV(lx, ((pt.y - ih / 2) * p.h) / ih, p.rot), c = placeCenter(p);
+  return { x: c.x + v.x, y: c.y + v.y };
+}
+/** หัวแปรงรัศมี r (หน่วยตัวละคร) → รัศมีในรูปชิ้น (วงรีตามแกนของชิ้น · ยืดไม่เท่ากันก็ยังกลมบนจอ) */
+export const localRadii = (r: number, p: PlaceFull, iw: number, ih: number) => ({ rx: (r * iw) / p.w, ry: (r * ih) / p.h });
+export type Box = { x: number; y: number; w: number; h: number };
+/** กรอบพอดีเนื้อ + ขอบเผื่อ pad (ไว้คืนส่วนที่ถูกตัดใกล้ ๆ) · ไม่อยู่เกินภาพ · ว่าง = ทั้งภาพ */
+export function paddedBox(px: Uint8ClampedArray | Uint8Array, w: number, h: number, pad: number): Box {
+  const b = alphaBox(px, w, h);
+  if (!b) return { x: 0, y: 0, w, h };
+  const x0 = Math.max(0, b.x - pad), y0 = Math.max(0, b.y - pad), x1 = Math.min(w, b.x + b.w + pad), y1 = Math.min(h, b.y + b.h + pad);
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+/** ตำแหน่งที่ทำให้รูปชิ้นที่ตัดจากกรอบ b กลับไปทับที่เดิมพอดี (ไม่ยืด ไม่หมุน) */
+export const placeOfBox = (b: Box): PlaceFull => ({ cx: b.x + b.w / 2, top: b.y, w: b.w, h: b.h, rot: 0, flip: false });
