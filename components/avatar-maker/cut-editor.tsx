@@ -8,14 +8,14 @@
  *   ย้อนกลับทีละขั้น (ปุ่ม / Ctrl+Z)
  *   โซนสี (ใส่ onZones): โชว์โซนสีบนรูป (ลายทาง) · พู่กันโซน สีหลัก/สีหลักเข้ม/สีผิว/สีที่ 2/คงสีเดิม ใช้วงแปรง/กรอบปากกา/ย้อนกลับเดียวกัน
  *     แบ่งโซนอัตโนมัติ (lib/avatar-zones.autoZones) · ทั้งชิ้นคงสีเดิม · แถบความเข้มของสีหลักเข้ม (onDark) — แถบเครื่องมือ: zone-bar.tsx
- *   เลือกอัตโนมัติ (ไม้กายสิทธิ์ lib/avatar-cut.floodRegion): คลิกในพื้นที่ → เลือกถึงเส้นขอบเข้ม · Shift = เพิ่ม · Alt = ลบออก (มือถือ: ปุ่มใหม่/เพิ่ม/ลบออก)
- *     ความไวขอบ · ปิดรอยรั่วเส้นขาด · ผลเป็นกรอบเดียวกับปากกา (ลบ/คืน/ใส่โซนทั้งกรอบ · กลับด้าน · ย้อนกลับ) · กำลังใช้พู่กันโซน = คลิกแล้วใส่โซนทันที
+ *   เลือกอัตโนมัติ (ไม้กายสิทธิ์): สีใกล้เคียง (ค่าเริ่ม · lib/avatar-cut.floodSimilar · ความคลาดเคลื่อนสี · ต่อเนื่อง) หรือ ตามเส้นขอบ (floodRegion · ความไวขอบ · ปิดรอยรั่วเส้นขาด)
+ *     Shift = เพิ่ม · Alt = ลบออก (มือถือ: ปุ่มใหม่/เพิ่ม/ลบออก) · ชี้ค้างบน PC = เห็นเส้นมดเดินของพื้นที่ที่จะเลือก + % ของชิ้น · ผลเป็นกรอบเดียวกับปากกา (ลบ/คืน/ใส่โซนทั้งกรอบ · กลับด้าน · ย้อนกลับ) · กำลังใช้พู่กันโซน = คลิกแล้วใส่โซนทันที
  */
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { shortcutKey } from "@/lib/shortcut-key";
-import { cleanFringe, combineMask, floodRegion, WAND_EDGE_DEFAULT } from "@/lib/avatar-cut";
+import { cleanFringe, combineMask, floodRegion, floodSimilar, maskPercent, WAND_EDGE_DEFAULT, WAND_TOL_DEFAULT } from "@/lib/avatar-cut";
 import { urlToImageData } from "./cut-run";
 import { autoZonesFor, keyUnmatched, type ColourMode, type ZoneInfo, type ZoneValue } from "@/lib/avatar-zones";
 import { ZONE_RGB, ZoneBar } from "./zone-bar";
@@ -89,9 +89,19 @@ export function CutEditor({ layer, source, baseSrc, onChange, zones, zoneMode = 
   const wandHist = useRef<(Uint8Array | null)[]>([]);
   const [edge, setEdge] = useState(WAND_EDGE_DEFAULT);
   const [gaps, setGaps] = useState(1);
+  const [wandKind, setWandKind] = useState<"similar" | "outline">("similar");
+  const [tol, setTol] = useState(WAND_TOL_DEFAULT);
+  const [contig, setContig] = useState(true);
+  // ตัวอย่างตอนชี้ (PC): ขอบพื้นที่ที่จะเลือก (มดเดิน) + %
+  const hoverEdge = useRef<Int32Array | null>(null);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const phase = useRef(0);
+  const [hoverPct, setHoverPct] = useState<number | null>(null);
   const [wandHow, setWandHow] = useState<WandHow>("set");
   const selCv = useRef<HTMLCanvasElement | null>(null);
   const hasSel = (closed && pts.length >= 3) || !!wandM;
+  // % ของชิ้นที่ไม้กายสิทธิ์เลือกอยู่
+  const selPct = useMemo(() => (wandM ? maskPercent(inv ? wandM.map((v) => (v ? 0 : 1)) : wandM, work.current.data) : null), [wandM, inv]);   // eslint-disable-line react-hooks/exhaustive-deps
   const penTool = tool === "select" || tool === "wand";
   const [, bump] = useState(0);
   const dpr = typeof window === "undefined" ? 1 : Math.min(2, window.devicePixelRatio || 1);
@@ -171,6 +181,11 @@ export function CutEditor({ layer, source, baseSrc, onChange, zones, zoneMode = 
     const x = c.getContext("2d")!; x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, c.width, c.height); x.setTransform(k, 0, 0, k, 0, 0);
     const lw = 1 / zoom;
     if (wandM && selCv.current) { x.imageSmoothingEnabled = false; x.drawImage(selCv.current, 0, 0); }
+    const he = hoverEdge.current;
+    if (he && tool === "wand") for (let k = 0; k < he.length; k++) {
+      const p = he[k], px = p % W, py = (p - px) / W;
+      x.fillStyle = ((px + py + phase.current) >> 2) & 1 ? "#111827" : "#ffffff"; x.fillRect(px, py, 1, 1);
+    }
     if (pts.length) {
       if (closed) { x.save(); x.beginPath(); if (inv) x.rect(0, 0, W, H); tracePath(x, pts, true); x.fillStyle = "rgba(37,99,235,0.10)"; x.fill(inv ? "evenodd" : "nonzero"); x.restore(); }
       x.beginPath(); tracePath(x, pts, closed);
@@ -220,11 +235,32 @@ export function CutEditor({ layer, source, baseSrc, onChange, zones, zoneMode = 
   const closeSel = () => { if (pts.length >= 3) { setClosed(true); setTool(brushTool); } };
   const clearSel = () => { setPts([]); setClosed(false); setInv(false); setWandM(null); wandHist.current = []; };
   // ไม้กายสิทธิ์: คลิกที่จุด → เลือกพื้นที่ถึงเส้นขอบ · กำลังใช้พู่กันโซน = ใส่โซนให้พื้นที่นั้นทันที
+  /** พื้นที่ที่ไม้กายสิทธิ์จะเลือกที่จุดนี้ (ตามโหมด) */
+  const regionAt = (p: { x: number; y: number }) => wandKind === "similar"
+    ? floodSimilar(work.current.data, W, H, p.x, p.y, { tol, contiguous: contig })
+    : floodRegion(work.current.data, W, H, p.x, p.y, { threshold: edge, closeGaps: gaps });
+  const bigMsg = () => (wandKind === "similar"
+    ? t("เลือกเกือบทั้งชิ้น ลองลดความคลาดเคลื่อน", "That selects almost the whole part. Try a lower tolerance.")
+    : t("เลือกเกือบทั้งชิ้น อาจรั่วผ่านเส้นขาด ลองเปิด \"ปิดรอยรั่วเส้นขาด\" หรือใช้โหมด สีใกล้เคียง", "That selects almost the whole part and may have leaked through a gap. Try \"Close gaps\" or the Similar colour mode."));
+  const clearHover = () => { if (hoverTimer.current) clearTimeout(hoverTimer.current); hoverTimer.current = null; if (hoverEdge.current) { hoverEdge.current = null; setHoverPct(null); drawOverlay(); } };
+  const hoverAt = (p: { x: number; y: number }) => {
+    if (hoverTimer.current) clearTimeout(hoverTimer.current);
+    hoverTimer.current = setTimeout(() => {
+      const r = regionAt(p), edges: number[] = [];
+      for (let q = 0; q < r.length; q++) {
+        if (!r[q]) continue; const qx = q % W;
+        if (qx === 0 || qx === W - 1 || q < W || q >= r.length - W || !r[q - 1] || !r[q + 1] || !r[q - W] || !r[q + W]) edges.push(q);
+      }
+      hoverEdge.current = edges.length ? Int32Array.from(edges) : null;
+      setHoverPct(edges.length ? maskPercent(r, work.current.data) : null);
+      api.current.drawOverlay();
+    }, 60);
+  };
   const wandAt = (p: { x: number; y: number }, how: WandHow) => {
-    const r = floodRegion(work.current.data, W, H, p.x, p.y, { threshold: edge, closeGaps: gaps });
+    const r = regionAt(p);
     let n = 0; for (let i = 0; i < r.length; i++) n += r[i];
-    if (!n) { setMsg(t("คลิกโดนเส้นขอบหรือช่องว่าง ลองคลิกในพื้นที่สี หรือลดความไวขอบ", "That spot is an outline or empty. Click inside a coloured area, or lower the edge sensitivity.")); return; }
-    if (n > W * H * 0.6) setMsg(t("เลือกได้กว้างมาก อาจรั่วผ่านเส้นขาด ลองเปิด \"ปิดรอยรั่วเส้นขาด\" หรือเพิ่มความไวขอบ", "That selected a very large area and may have leaked through a gap. Try \"Close gaps\" or raise the edge sensitivity."));
+    if (!n) { setMsg(t("คลิกโดนช่องว่างหรือเส้นขอบ ลองคลิกในพื้นที่สี", "That spot is empty or an outline. Click inside a coloured area.")); return; }
+    if (maskPercent(r, work.current.data) > 60) setMsg(bigMsg());
     else setMsg(null);
     const prev = inv && wandM ? wandM.map((v) => (v ? 0 : 1)) : wandM;
     const next = combineMask(prev, r, how);
@@ -280,6 +316,12 @@ export function CutEditor({ layer, source, baseSrc, onChange, zones, zoneMode = 
   // คีย์ลัด (ทำงานเมื่อเมาส์อยู่บนตัวเก็บขอบ ยกเว้น Ctrl+Z) — อ่านค่าล่าสุดผ่าน ref
   const api = useRef({ doUndo, closeSel, clearSel, pts, closed, tool, drawOverlay, hasSel });
   api.current = { doUndo, closeSel, clearSel, pts, closed, tool, drawOverlay, hasSel };
+  // มดเดิน: ขยับลายเส้นตัวอย่างไม้กายสิทธิ์
+  useEffect(() => {
+    if (tool !== "wand") { hoverEdge.current = null; setHoverPct(null); return; }
+    const id = setInterval(() => { if (hoverEdge.current) { phase.current = (phase.current + 1) % 8; api.current.drawOverlay(); } }, 140);
+    return () => clearInterval(id);
+  }, [tool]);
   useEffect(() => {
     const typing = (e: KeyboardEvent) => { const el = e.target as HTMLElement | null; return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable); };
     const bumpCursor = () => bump((n) => n + 1);
@@ -335,6 +377,7 @@ export function CutEditor({ layer, source, baseSrc, onChange, zones, zoneMode = 
   const onMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (e.pointerType === "touch") touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const p = toLayer(e); mouse.current = p;
+    if (tool === "wand" && e.pointerType !== "touch" && !drag.current && !space.current) hoverAt(p);
     const d = drag.current, b = box.current;
     if (d?.k === "pan2" && b) {
       const vals = [...touches.current.values()]; if (vals.length < 2) return;
@@ -382,16 +425,37 @@ export function CutEditor({ layer, source, baseSrc, onChange, zones, zoneMode = 
               <button key={k} type="button" onClick={() => setWandHow(k)} className={`inline-flex h-7 items-center gap-1 px-2.5 ${wandHow === k ? "bg-blue-600 text-white" : "text-slate-700 hover:bg-slate-50"}`}><Icon name={ic} /> {l}</button>
             ))}
           </div>
-          <label className="flex items-center gap-1 text-xs text-slate-600" title={t("สูง = เส้นสีกลาง ๆ ก็นับเป็นขอบ · ต่ำ = นับเฉพาะเส้นดำเข้ม", "Higher counts mid-tone lines as outlines too. Lower counts only very dark lines.")}>{t("ความไวขอบ", "Edge sensitivity")}
-            <input type="range" min={20} max={200} step={5} value={edge} onChange={(e) => setEdge(+e.target.value)} className="w-24" />
-            <span className="w-7 tabular-nums">{edge}</span>
-          </label>
-          <span className="text-xs text-slate-600">{t("ปิดรอยรั่วเส้นขาด", "Close gaps")}</span>
           <div className="inline-flex overflow-hidden rounded-full border border-slate-300 bg-white text-xs">
-            {([[0, t("ปิด", "Off")], [1, "1 px"], [2, "2 px"]] as const).map(([k, l]) => (
-              <button key={k} type="button" onClick={() => setGaps(k)} className={`h-7 px-2.5 ${gaps === k ? "bg-blue-600 text-white" : "text-slate-700 hover:bg-slate-50"}`}>{l}</button>
+            {([["similar", t("สีใกล้เคียง", "Similar colour")], ["outline", t("ตามเส้นขอบ", "By outline")]] as const).map(([k, l]) => (
+              <button key={k} type="button" onClick={() => { setWandKind(k); clearHover(); }} className={`h-7 px-2.5 ${wandKind === k ? "bg-blue-600 text-white" : "text-slate-700 hover:bg-slate-50"}`}>{l}</button>
             ))}
           </div>
+          {wandKind === "similar" ? <>
+            <label className="flex items-center gap-1 text-xs text-slate-600" title={t("ต่ำ = เลือกเฉพาะสีที่เหมือนมาก · สูง = สีต่างได้มากขึ้น", "Low selects only very close colours. High allows more different colours.")}>{t("ความคลาดเคลื่อนสี", "Tolerance")}
+              <input type="range" min={0} max={120} step={1} value={tol} onChange={(e) => setTol(+e.target.value)} className="w-24" />
+              <span className="w-7 tabular-nums">{tol}</span>
+            </label>
+            <label className="flex cursor-pointer items-center gap-1 text-xs text-slate-600" title={t("ไม่ติ๊ก = เลือกทุกจุดที่สีใกล้เคียงทั้งชิ้น (เช่น ทองทั้งหมด)", "Off selects every pixel of a similar colour in the whole part (e.g. all the gold).")}>
+              <input type="checkbox" checked={contig} onChange={(e) => setContig(e.target.checked)} /> {t("ต่อเนื่อง", "Contiguous")}
+            </label>
+          </> : <>
+            <label className="flex items-center gap-1 text-xs text-slate-600" title={t("สูง = เส้นสีกลาง ๆ ก็นับเป็นขอบ · ต่ำ = นับเฉพาะเส้นดำเข้ม", "Higher counts mid-tone lines as outlines too. Lower counts only very dark lines.")}>{t("ความไวขอบ", "Edge sensitivity")}
+              <input type="range" min={20} max={200} step={5} value={edge} onChange={(e) => setEdge(+e.target.value)} className="w-24" />
+              <span className="w-7 tabular-nums">{edge}</span>
+            </label>
+            <span className="text-xs text-slate-600">{t("ปิดรอยรั่วเส้นขาด", "Close gaps")}</span>
+            <div className="inline-flex overflow-hidden rounded-full border border-slate-300 bg-white text-xs">
+              {([[0, t("ปิด", "Off")], [1, "1 px"], [2, "2 px"]] as const).map(([k, l]) => (
+                <button key={k} type="button" onClick={() => setGaps(k)} className={`h-7 px-2.5 ${gaps === k ? "bg-blue-600 text-white" : "text-slate-700 hover:bg-slate-50"}`}>{l}</button>
+              ))}
+            </div>
+          </>}
+          {(hoverPct != null || selPct != null) && (
+            <span className={`text-xs tabular-nums ${(hoverPct ?? selPct ?? 0) > 60 ? "font-medium text-red-600" : "text-slate-600"}`}>
+              {hoverPct != null ? t(`จะเลือก ${hoverPct.toFixed(0)}%`, `Would select ${hoverPct.toFixed(0)}%`) : t(`เลือกอยู่ ${selPct!.toFixed(0)}%`, `Selected ${selPct!.toFixed(0)}%`)}
+              {(hoverPct ?? selPct ?? 0) > 60 && <> · {t("เลือกเกือบทั้งชิ้น ลองลดความคลาดเคลื่อน", "Almost the whole part. Try a lower tolerance.")}</>}
+            </span>
+          )}
         </div>
       )}
       <div className="flex flex-wrap items-center gap-1.5">
@@ -432,7 +496,7 @@ export function CutEditor({ layer, source, baseSrc, onChange, zones, zoneMode = 
           {onZones && <canvas ref={zc} width={W} height={H} className="pointer-events-none absolute inset-0 block h-full w-full" style={{ imageRendering: "pixelated" }} />}
           <canvas ref={ov} width={Math.round(W * zoom * dpr)} height={Math.round(H * zoom * dpr)} className="absolute inset-0 block h-full w-full touch-none" style={{ cursor }}
             onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
-            onPointerLeave={() => { mouse.current = null; drawOverlay(); }}
+            onPointerLeave={() => { mouse.current = null; clearHover(); drawOverlay(); }}
             onDoubleClick={() => { if (tool === "select" && !closed) closeSel(); }}
             onContextMenu={(e) => e.preventDefault()} />
         </div>

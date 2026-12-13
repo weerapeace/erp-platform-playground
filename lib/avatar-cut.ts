@@ -443,3 +443,43 @@ export function combineMask(prev: Uint8Array | null, next: Uint8Array, how: "set
   for (let i = 0; i < out.length; i++) if (next[i]) out[i] = how === "add" ? 1 : 0;
   return out;
 }
+
+/** ค่าเริ่มของ "ความคลาดเคลื่อนสี" (ไม้กายสิทธิ์แบบสีใกล้เคียง) */
+export const WAND_TOL_DEFAULT = 32;
+export type SimilarOptions = { /** ความต่างสีสูงสุดต่อช่อง R/G/B (0–255) */ tol?: number; /** true = เฉพาะที่ติดกัน · false = ทุกจุดสีใกล้เคียงทั้งชิ้น */ contiguous?: boolean; /** ความโปร่งต่างจากจุดที่คลิกได้ไม่เกิน */ alphaTol?: number; /** เส้นเข้ม (ความสว่าง ≤ ค่านี้) กั้นเสมอ ถ้าจุดที่คลิกไม่ใช่เส้นเข้ม */ outline?: number };
+/**
+ * ไม้กายสิทธิ์แบบ "สีใกล้เคียง" (แบบ Photoshop): เลือกจุดที่สีต่างจากจุดที่คลิกไม่เกิน tol (ต่อช่อง) และความโปร่งใกล้กัน
+ * ใช้กับลายเส้นสีอ่อน/ผ้าโปร่ง ที่ไม่มีเส้นขอบเข้มกั้น · contiguous = false → ทุกจุดสีใกล้เคียงทั้งชิ้น
+ */
+export function floodSimilar(px: Px, w: number, h: number, x: number, y: number, opt: SimilarOptions = {}): Uint8Array {
+  const out = new Uint8Array(w * h);
+  x = Math.round(x); y = Math.round(y);
+  if (x < 0 || y < 0 || x >= w || y >= h) return out;
+  const s = (y * w + x) * 4, sr = px[s], sg = px[s + 1], sb = px[s + 2], sa = px[s + 3];
+  if (sa < 24) return out;
+  const tol = Math.max(0, opt.tol ?? WAND_TOL_DEFAULT), at = opt.alphaTol ?? 64, ol = opt.outline ?? 60;
+  const seedDark = 0.299 * sr + 0.587 * sg + 0.114 * sb <= ol;
+  const ok = (p: number) => {
+    const i = p * 4, a = px[i + 3];
+    if (a < 24 || Math.abs(a - sa) > at) return false;
+    const r = px[i], g = px[i + 1], b = px[i + 2];
+    if (Math.abs(r - sr) > tol || Math.abs(g - sg) > tol || Math.abs(b - sb) > tol) return false;
+    return seedDark || 0.299 * r + 0.587 * g + 0.114 * b > ol;
+  };
+  if (opt.contiguous === false) { for (let p = 0; p < w * h; p++) if (ok(p)) out[p] = 1; return out; }
+  const q = [y * w + x]; out[q[0]] = 1;
+  for (let k = 0; k < q.length; k++) {
+    const p = q[k], px0 = p % w;
+    if (px0 > 0 && !out[p - 1] && ok(p - 1)) { out[p - 1] = 1; q.push(p - 1); }
+    if (px0 < w - 1 && !out[p + 1] && ok(p + 1)) { out[p + 1] = 1; q.push(p + 1); }
+    if (p >= w && !out[p - w] && ok(p - w)) { out[p - w] = 1; q.push(p - w); }
+    if (p + w < w * h && !out[p + w] && ok(p + w)) { out[p + w] = 1; q.push(p + w); }
+  }
+  return out;
+}
+/** กรอบที่เลือกคิดเป็นกี่ % ของเนื้อชิ้น (จุดที่ไม่โปร่ง) */
+export function maskPercent(mask: Uint8Array, px: Px): number {
+  let solid = 0, sel = 0;
+  for (let p = 0; p < mask.length; p++) { if (px[p * 4 + 3] < 24) continue; solid++; if (mask[p]) sel++; }
+  return solid ? (sel / solid) * 100 : 0;
+}
