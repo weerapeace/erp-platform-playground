@@ -552,6 +552,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
     window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
   };
   const selBag0 = selPlaced?.bag.key ?? null;
+  const [plainFocus, setPlainFocus] = useState<{ id: string; n: number } | null>(null);
   useEffect(() => { if (selBag0) setCurBag(selBag0); }, [selBag0]);
 
   if (err) return <div className="p-6"><ErrorState title={err} onRetry={() => void load()} /></div>;
@@ -569,6 +570,18 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
   const hotId = selPlaced && curB && selPlaced.bag.key === curB.key ? selPlaced.piece.id : null;
   const curSig = curB ? JSON.stringify([placed.filter((x) => x.bag.key === curB.key).map((x) => [x.item.id, x.m]), curB.fills ?? null, curB.groups ?? null, curB.hardware ?? null, curB.size ?? null]) : "";
   const curP = curB ? patterns[curB.pattern_id] : undefined;
+  /** กดชิ้นบนโมเดล 3D: แท็บสีพื้น = เลือกชิ้น/ถามเปลี่ยนเป็นสีพื้น · แท็บวางผ้า = เลือกชิ้นนั้นบนผ้า (กรอบเหลือง) */
+  const pickOnModel = (pieceId: string, copy: number) => {
+    if (!curB) return;
+    const pc = bagPieces(curB, patterns).find((x) => x.id === pieceId); if (!pc) return;
+    const isPlain = fillOf(curB, pc, gOf(curB)).kind === "plain";
+    if (ctab === "plain" || isPlain) { setPlainFocus((f) => ({ id: pieceId, n: (f?.n ?? 0) + 1 })); if (ctab !== "plain") setCtab("plain"); return; }
+    const mine = placed.filter((x) => x.bag.key === curB.key && x.piece.id === pieceId);
+    const hit = mine.find((x) => x.item.copy === copy) ?? mine[0];
+    if (!hit) { toast.info(t(`“${pc.name}” ยังไม่ได้วางบนผ้า — กดชื่อชิ้นในแถบ “ยังไม่วาง” เพื่อวาง`, `“${pc.name}” isn't on the fabric yet — tap it under “Not placed”`)); return; }
+    setSel(hit.item.id);
+    if (ctab === "model") toast.info(t(`เลือก “${pc.name}” แล้ว — ดูที่แท็บวางผ้า`, `Selected “${pc.name}” — see the Fabric tab`));
+  };
   const ctabBtn = (k: "model" | "board" | "plain", th: string, en: string, icon: string, extra = "") => (
     <button key={k} type="button" onClick={() => setCtab(k)} aria-pressed={ctab === k || (k === "board" && ctab === "model" && extra === "md")}
       className={`inline-flex items-center justify-center gap-1.5 border-b-2 px-3 py-1.5 text-xs ${ctab === k || (k === "board" && ctab === "model" && extra === "md") ? "border-indigo-500 font-semibold text-indigo-700" : "border-transparent text-slate-500 hover:text-slate-800"}`}><Icon value={icon} size={14} /> {t(th, en)}</button>
@@ -695,7 +708,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
         </aside>
         {customer && <>
           <div className={`${ctab === "model" ? "flex" : "hidden"} order-1 h-[70vh] shrink-0 flex-col bg-white p-2 md:flex md:h-auto md:w-[var(--mw)]`} style={{ "--mw": `${split}%` } as React.CSSProperties}>
-            <ModelPanel bag={curB} sig={curSig} hot={hotId} buildMock={mockupsOf} build3d={build3d} />
+            <ModelPanel bag={curB} sig={curSig} hot={hotId} buildMock={mockupsOf} build3d={build3d} onPickPiece={pickOnModel} />
           </div>
           <div role="separator" aria-orientation="vertical" aria-label={t("ลากปรับความกว้าง 2 จอ", "Drag to resize")} title={t("ลากปรับความกว้าง", "Drag to resize")} onPointerDown={dragSplit}
             className="order-1 hidden w-1.5 shrink-0 cursor-col-resize bg-slate-200 hover:bg-indigo-400 md:block" />
@@ -705,7 +718,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
         <section className={`${customer && ctab === "model" ? "hidden md:flex" : "flex"} order-1 min-w-0 flex-1 flex-col bg-slate-900 md:order-2`}>
           {customer && <div className="hidden items-center gap-1 bg-white px-2 md:flex">{ctabBtn("board", "วางบนผ้า", "Place on fabric", "i:layout-board", "md")}{ctabBtn("plain", "สีพื้น · อะไหล่", "Plain colours · hardware", "i:palette")}</div>}
           {customer && ctab === "plain" && (curB
-            ? <div className="min-h-[60vh] flex-1 md:min-h-0"><PlainPanel key={curB.key} bag={curB} pieces={bagPieces(curB, patterns)} groups={gOf(curB)} defaults={curP?.defaults} ro={!editable} onChange={(patch, msg) => updateBag(curB.key, patch, msg)} /></div>
+            ? <div className="min-h-[60vh] flex-1 md:min-h-0"><PlainPanel key={curB.key} bag={curB} pieces={bagPieces(curB, patterns)} groups={gOf(curB)} defaults={curP?.defaults} ro={!editable} focus={plainFocus} onChange={(patch, msg) => updateBag(curB.key, patch, msg)} /></div>
             : <div className="flex flex-1 items-center justify-center bg-slate-50 p-6 text-sm text-slate-500">{t("เพิ่มกระเป๋าก่อน", "Add a bag first")}</div>)}
           <FullscreenStage fs={fsStage} className={`${customer && ctab === "plain" ? "hidden" : "flex"} min-h-0 flex-1 flex-col`}>
             <div className="flex min-h-0 flex-1 flex-col bg-slate-900">

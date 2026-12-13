@@ -20,7 +20,8 @@ import { HardwareEditor, useColorNames } from "./fill-editor";
 type Page = { label: string; src: string; ids: string[]; missing: string[] };
 
 /** จอโมเดล: ภาพจำลองแต่ละด้าน + 3D (สร้างใหม่ ~0.5 วิ หลังหยุดขยับ) */
-export function ModelPanel({ bag, sig, hot, buildMock, build3d }: {
+export function ModelPanel({ bag, sig, hot, buildMock, build3d, onPickPiece }: {
+  /** กดชิ้นบนโมเดล 3D */ onPickPiece?: (pieceId: string, copy: number) => void;
   bag: LayBag | null; sig: string;
   /** ชิ้นที่เลือกบนกระดาน (piece id) */ hot: string | null;
   buildMock: (b: LayBag) => Promise<MockPage[]>;
@@ -34,6 +35,7 @@ export function ModelPanel({ bag, sig, hot, buildMock, build3d }: {
   const [busy, setBusy] = useState(false);
   const mockRef = useRef(buildMock); mockRef.current = buildMock;
   const b3Ref = useRef(build3d); b3Ref.current = build3d;
+  const picked = useRef<string | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const [h, setH] = useState(360);
   useEffect(() => {
@@ -70,6 +72,7 @@ export function ModelPanel({ bag, sig, hot, buildMock, build3d }: {
   // ข้อ 1: เลือกชิ้นบนกระดาน → ไปด้านที่เห็นชิ้นนั้น (ไม่มีด้านไหนเห็น = 3D)
   useEffect(() => {
     if (!hot || !pages) return;
+    if (picked.current === hot) { picked.current = null; return; }   // กดมาจากโมเดล 3D เอง = อยู่หน้า 3D ต่อ
     const i = pages.findIndex((p) => p.ids.includes(hot));
     setIdx(i >= 0 ? i : pages.length);
   }, [hot, pages]);
@@ -85,7 +88,7 @@ export function ModelPanel({ bag, sig, hot, buildMock, build3d }: {
           : is3d ? (parts === "err" ? <div className="flex h-full items-center justify-center p-4 text-center text-sm text-slate-500">{t("ทำภาพ 3D ไม่ได้", "Couldn't build the 3D view")}</div>
             : parts === null ? <div className="flex h-full items-center justify-center text-sm text-slate-400">{t("กำลังทำ 3D…", "Building 3D…")}</div>
             : !parts.parts.length ? <div className="flex h-full items-center justify-center p-4 text-center text-sm text-slate-500">{t("แบบนี้ยังทำ 3D ไม่ได้", "This bag has no 3D view yet")}</div>
-            : <div className="h-full overflow-auto p-1"><Bag3DView key={bag.key} parts={parts.parts} height={Math.max(200, h - 56)} /></div>)
+            : <div className="h-full overflow-auto p-1"><Bag3DView key={bag.key} parts={parts.parts} height={Math.max(200, h - 56)} onPick={onPickPiece ? (k) => { const p = parts.parts.find((x) => x.key === k); if (p?.piece) { picked.current = p.piece; onPickPiece(p.piece, p.copy ?? 0); } } : undefined} /></div>)
           : page ? <div className="h-full overflow-auto">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={page.src} alt={page.label} draggable={false} className="mx-auto block max-w-none select-none object-contain" style={zoom === 1 ? { width: "100%", height: "100%" } : { width: `${zoom * 100}%` }} />
@@ -118,7 +121,8 @@ const RECENT_KEY = "fl_recent_colors";
 const readRecent = (): string[] => { try { const a = JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]"); return Array.isArray(a) ? a.filter((x) => typeof x === "string" && /^#[0-9a-f]{6}$/.test(x)).slice(0, 8) : []; } catch { return []; } };
 
 /** แท็บสีพื้น · อะไหล่ ของใบที่เลือก */
-export function PlainPanel({ bag, pieces, groups, defaults, ro, onChange }: {
+export function PlainPanel({ bag, pieces, groups, defaults, ro, onChange, focus }: {
+  /** กดชิ้นบนโมเดล 3D มา (n = ครั้งที่กด) */ focus?: { id: string; n: number } | null;
   bag: LayBag; pieces: LayPiece[]; groups: LayGroup[]; defaults: { hardware?: LayHardware | null } | null | undefined; ro: boolean;
   onChange: (patch: Partial<LayBag>, msg: string) => void;
 }) {
@@ -131,6 +135,15 @@ export function PlainPanel({ bag, pieces, groups, defaults, ro, onChange }: {
   const look = (p: LayPiece) => fillOf(bag, p, groups);
   const plain = pieces.filter((p) => look(p).kind === "plain");
   const fabricP = pieces.filter((p) => look(p).kind !== "plain");
+  // กดชิ้นบนโมเดล: ชิ้นสีพื้น = เลือกทาทีละชิ้น · ชิ้นผ้าลาย = โชว์ปุ่ม "เปลี่ยนเป็นสีพื้น"
+  const [askId, setAskId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!focus) return;
+    const p = pieces.find((x) => x.id === focus.id); if (!p) return;
+    if (look(p).kind === "plain") { setSelId(p.id); setMode("one"); setAskId(null); } else setAskId(p.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus?.n]);
+  const askP = fabricP.find((p) => p.id === askId) ?? null;
   const sel = plain.find((p) => p.id === selId) ?? null;
   const maxDim = useMemo(() => Math.max(1, ...plain.map((p) => { const L = pieceLocal(p, false); return Math.max(L.w, L.h); })), [plain]);
   const colorOf = (p: LayPiece) => { const f = look(p); return f.kind === "plain" ? f.color : "#cbd5e1"; };
@@ -165,6 +178,13 @@ export function PlainPanel({ bag, pieces, groups, defaults, ro, onChange }: {
         </span>
         <span className="text-slate-500">→ <b className="font-medium text-slate-700">{target}</b></span>
       </div>
+      {askP && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs text-indigo-900">
+          <span>{t(`“${askP.name}” เป็นผ้าลาย`, `“${askP.name}” is patterned`)}</span>
+          {!ro && <button type="button" onClick={() => { toPlain(askP); setAskId(null); }} className="h-7 rounded-lg bg-indigo-600 px-3 font-medium text-white hover:bg-indigo-700">{t("เปลี่ยนเป็นสีพื้น", "Make it plain colour")}</button>}
+          <button type="button" onClick={() => setAskId(null)} className="h-7 rounded-lg px-2 text-indigo-700 hover:bg-indigo-100">{t("ไม่เปลี่ยน", "Keep")}</button>
+        </div>
+      )}
       {/* กระดานว่าง: ชิ้นสีพื้น (ขนาดเทียบกัน) */}
       <div className="flex min-h-[180px] flex-1 flex-wrap content-center items-end justify-center gap-4 rounded-xl border border-slate-200 bg-white p-4">
         {!plain.length && <p className="max-w-xs text-center text-sm text-slate-500">{t("ใบนี้ยังไม่มีชิ้นสีพื้น — กดชิ้นผ้าลายด้านล่างเพื่อเปลี่ยนเป็นสีพื้น", "No plain-colour pieces yet — tap a patterned piece below to make it plain")}</p>}

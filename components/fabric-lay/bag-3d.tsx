@@ -49,6 +49,7 @@ export type Bag3dPart = {
   key: string; pos: Float32Array; uv: Float32Array; idx: Uint32Array;
   tex?: HTMLCanvasElement | null; color?: string | null; rot?: number; flip?: boolean;
   /** ชิ้นที่เลือกอยู่ (สว่าง) */ hot?: boolean;
+  /** ชิ้นแบบตัดของผิวนี้ (piece id · ชิ้นที่เท่าไร) — กดบนโมเดลแล้วรู้ว่าชิ้นไหน */ piece?: string; copy?: number;
 };
 export type Bag3dApi = { snapshot: (w?: number) => Promise<Blob | null>; view: (k: "front" | "side" | "back" | "iso") => void };
 const VIEWS = { front: [0, 0.08], side: [Math.PI / 2, 0.08], back: [Math.PI, 0.08], iso: [-0.6, 0.3] } as const;
