@@ -182,7 +182,10 @@ export function PartEditModal({ row, onClose, onSaved }: { row: AvatarPartRow; o
       </div>
       {sess && editorTool && (
         <PartEditor key={editorTool} title={nameTh || row.name_th} local={sess.e.local} raw={sess.hasRaw ? sess.e.raw : null} zones={sess.e.lz} place={sess.e.place} placeInit={sess.init}
-          baseSrc={`/avatar/base_${g}.png`} bodyView={wear === "both" ? { g: viewG, onChange: setViewG } : undefined} overlay={<PlaceOverlay cat={row.category} g={g} extra={libExtra.filter((x) => x.id !== row.part_key)} />} initialTool={editorTool}
+          baseSrc={`/avatar/base_${g}.png`} bodyView={wear === "both" ? { g: viewG, onChange: setViewG } : undefined}
+          preview={(s) => { const c = compose({ ...sess.e, local: s.local, lz: s.lz, place: s.place }); const exP = { ...ex, src: c.url, ...(c.zones ? { zones: zonesUrl(c.zones), z2: c.zones.includes(ZONE_2), z3: c.zones.includes(ZONE_3) } : {}) };
+            return <div className="flex w-full justify-center p-1" style={avatarStageStyle("#f9dde3")}><AvatarView config={cfg} extra={[exP]} className="h-[180px] w-auto sm:h-[280px]" /></div>; }}
+          overlay={<PlaceOverlay cat={row.category} g={g} extra={libExtra.filter((x) => x.id !== row.part_key)} />} initialTool={editorTool}
           zonesOn={!!tk} zoneMode={row.category === "hair" ? "hair" : "cloth"} dark={dark} onDark={setDark} zoneInfo={zinfo} onZoneInfo={setZinfo} colourMode={cmode}
           onCommit={applyEditor} onClose={() => setEditorTool(null)} />
       )}

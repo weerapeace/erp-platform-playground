@@ -38,6 +38,9 @@ type Drag =
   | { k: "move"; x: number; y: number; from: PlaceFull } | null;
 type View = { s: number; ox: number; oy: number };
 const TB_KEY = "avatar-part-editor-toolbar";
+const PV_KEY = "avatar-part-editor-preview";
+/** สถานะล่าสุดของชิ้น (ส่งให้หน้าต่างตัวอย่างลอย) */
+export type PartEditorState = { local: ImageData; lz: Uint8Array | null; place: PartPlace };
 /** จุดสีโซนแบบย่อ (ใส่โซนในกรอบทันที) — สีเดียวกับลายทาง zone-bar.ZONE_RGB */
 const ZONE_DOTS: [ZoneValue, string, string][] = [[1, "สีหลัก", "Main colour"], [2, "สีหลักเข้ม", "Main dark"], [3, "สีผิว", "Skin"], [4, "สีที่ 2", "Colour 2"], [5, "สีที่ 3", "Colour 3"], [0, "คงสีเดิม", "Keep colour"]];
 const ZMIN = 0.5, ZMAX = 12;
@@ -52,7 +55,7 @@ function tracePath(x: CanvasRenderingContext2D, pts: Pt[], close: boolean) {
   if (close && pts.length > 2) { seg(pts[pts.length - 1], pts[0]); x.closePath(); }
 }
 
-export function PartEditor({ title, nav, local, raw, zones, place, placeInit, baseSrc, bodyView, overlay, zonesOn = false, zoneMode = "cloth", dark, onDark, zoneInfo, onZoneInfo, colourMode, initialTool = "move", onCommit, onClose }: {
+export function PartEditor({ title, nav, local, raw, zones, place, placeInit, baseSrc, bodyView, overlay, preview, zonesOn = false, zoneMode = "cloth", dark, onDark, zoneInfo, onZoneInfo, colourMode, initialTool = "move", onCommit, onClose }: {
   /** ชื่อชิ้น (หัวจอ) */ title: string;
   /** ลำดับในคิว + ไปก่อนหน้า/ถัดไป (บันทึกก่อนไป) */ nav?: { label: string; onPrev: () => void; onNext: () => void };
   /** รูปชิ้นในพิกัดของตัวเอง (รอยลบ/คืน) · รูปเดิมขนาดเดียวกัน (null = คืนไม่ได้) · โซนในพิกัดเดียวกัน */
@@ -61,6 +64,7 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
   /** ตัวเปล่าที่ใช้ตัด (ล้างพิกเซลตัว) */ baseSrc: string;
   /** ชิ้นทั้งสองเพศ → ปุ่มสลับดูบนตัวผู้หญิง/ผู้ชาย (ดูอย่างเดียว) */ bodyView?: { g: AvatarGender; onChange: (g: AvatarGender) => void };
   /** ตัวละครของฉันจาง ๆ ทับด้านบน */ overlay?: React.ReactNode;
+  /** หน้าต่างตัวอย่างลอย: วาดตัวละครที่ใส่ชิ้นตามสถานะล่าสุด (อัปเดตเมื่อหยุดลาก ~0.3 วิ) */ preview?: (s: PartEditorState) => React.ReactNode;
   /** เปิดเครื่องมือโซนสี */ zonesOn?: boolean; zoneMode?: "cloth" | "hair" | "flat";
   dark?: number; onDark?: (v: number) => void; zoneInfo?: ZoneInfo; onZoneInfo?: (v: ZoneInfo | undefined) => void; colourMode?: ColourMode | null;
   initialTool?: EditorTool;
@@ -76,7 +80,7 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
   const plRef = useRef(pl); plRef.current = pl;
   const undoS = useRef<Snap[]>([]), redoS = useRef<Snap[]>([]);
   const changed = useRef({ px: false, z: false, place: false });
-  const [, bump] = useState(0);
+  const [rev, bump] = useState(0);
   // ── จอ ─────────────────────────────────────────────────────────────────────────
   const vp = useRef<HTMLDivElement>(null), cv = useRef<HTMLCanvasElement>(null), zc = useRef<HTMLCanvasElement>(null), ov = useRef<HTMLCanvasElement>(null);
   const [vsz, setVsz] = useState({ w: 0, h: 0 });
@@ -92,6 +96,8 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
   const [showChar, setShowChar] = useState(true);
   const [showZones, setShowZones] = useState(colourMode === "key");
   const [zoneVal, setZoneVal] = useState<ZoneValue>(1);
+  /** พู่กันโซน: ระบาย · หรือ เลือกพื้นที่ (คลิกสีใกล้เคียง) แล้วกดสีโซน */
+  const [zonePick, setZonePick] = useState(false);
   const [warnN, setWarnN] = useState(0);
   const [msg, setMsg] = useState<string | null>(null);
   const [sheet, setSheet] = useState(false);
@@ -178,7 +184,7 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
     const inLocal = (fn: () => void) => { x.save(); x.translate(tr.tx, tr.ty); x.rotate(tr.rad); x.scale(tr.sx, tr.sy); x.translate(-iw / 2, -ih / 2); x.imageSmoothingEnabled = false; fn(); x.restore(); };
     if (wandM && selCv.current) inLocal(() => x.drawImage(selCv.current!, 0, 0));
     const he = hoverEdge.current;
-    if (he && eff === "wand") inLocal(() => { for (let k = 0; k < he.length; k++) { const p = he[k], px = p % iw, py = (p - px) / iw; x.fillStyle = ((px + py + phase.current) >> 2) & 1 ? "#111827" : "#ffffff"; x.fillRect(px, py, 1, 1); } });
+    if (he && (eff === "wand" || (eff === "zone" && zonePick))) inLocal(() => { for (let k = 0; k < he.length; k++) { const p = he[k], px = p % iw, py = (p - px) / iw; x.fillStyle = ((px + py + phase.current) >> 2) & 1 ? "#111827" : "#ffffff"; x.fillRect(px, py, 1, 1); } });
     if (pts.length) {
       const S = (q: Pt2) => localToStage(q, P, iw, ih);
       const sp: Pt[] = pts.map((q) => ({ ...S(q), ...(q.h ? { h: S(q.h) } : {}) }));
@@ -217,7 +223,10 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
     let prev = el.offsetHeight;
     const ro = new ResizeObserver(() => {
       const h = el.offsetHeight, d = h - prev; prev = h;
-      if (d && getComputedStyle(el).position === "static") setView((v) => ({ ...v, oy: v.oy - d }));
+      if (!d || getComputedStyle(el).position !== "static") return;
+      // ชิ้นอยู่ที่เดิมบนจอ · แต่ถ้าจะถูกแถบตัวเลือกบัง (ขอบบนชิ้นหลุดขึ้นไป) → เลื่อนลงให้เห็นทั้งชิ้น
+      const p = plRef.current, top = Math.min(...[[0, 0], [iw, 0], [0, ih], [iw, ih]].map(([x, y]) => localToStage({ x, y }, p, iw, ih).y));
+      setView((v) => ({ ...v, oy: Math.max(v.oy - d, 12 - top * v.s) }));
     });
     ro.observe(el); return () => ro.disconnect();
   }, []);
@@ -318,7 +327,7 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
   const zonesAll = (how: "auto" | "keep") => { pushUndo({ z: true }); zw.current = how === "auto" ? autoZonesFor(work.current.data, zoneMode, colourMode, iw) : new Uint8Array(iw * ih); setShowZones(true); paint(); };
 
   // ── ไม้กายสิทธิ์ ─────────────────────────────────────────────────────────────
-  const regionAt = (p: Pt2) => wandKind === "similar"
+  const regionAt = (p: Pt2) => wandKind === "similar" || eff === "zone"
     ? floodSimilar(work.current.data, iw, ih, p.x, p.y, { tol, contiguous: contig })
     : floodRegion(work.current.data, iw, ih, p.x, p.y, { threshold: edge, closeGaps: gaps });
   const clearHover = () => { if (hoverTimer.current) clearTimeout(hoverTimer.current); hoverTimer.current = null; if (hoverEdge.current) { hoverEdge.current = null; setHoverPct(null); } };
@@ -430,6 +439,7 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
     if (eff === "zoom") { zoomAt(v.s * (e.altKey ? 0.5 : 2), e.clientX - r.left, e.clientY - r.top); return; }
     if (eff === "move") { drag.current = { k: "move", x: e.clientX, y: e.clientY, from: plRef.current }; return; }
     if (eff === "wand") { wandAt(p, e.altKey ? "sub" : e.shiftKey ? "add" : wandHow); return; }
+    if (eff === "zone" && zonePick) { wandAt(p, e.altKey ? "sub" : e.shiftKey ? "add" : "set"); return; }
     if (eff === "select") {
       if (closed) { setPts([p]); setClosed(false); setInv(false); drag.current = { k: "handle", i: 0, sx: e.clientX, sy: e.clientY }; return; }
       if (pts.length >= 3) { const f = localToStage(pts[0], plRef.current, iw, ih); if (Math.hypot(sp.x - f.x, sp.y - f.y) * v.s < 12) { closeSel(); return; } }
@@ -445,7 +455,7 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
     if (e.pointerType === "touch") touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const sp = toStage(e.clientX, e.clientY); mouse.current = sp;
     const d = drag.current;
-    if (eff === "wand" && e.pointerType !== "touch" && !d) hoverAt(toLocal(sp));
+    if ((eff === "wand" || (eff === "zone" && zonePick)) && e.pointerType !== "touch" && !d) hoverAt(toLocal(sp));
     if (d?.k === "pinch") {
       const vals = [...touches.current.values()]; if (vals.length < 2) return;
       const r = vp.current!.getBoundingClientRect(), dist = Math.hypot(vals[0].x - vals[1].x, vals[0].y - vals[1].y);
@@ -471,6 +481,22 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
   // ── แถบเครื่องมือลอย (ลากที่จับ · จำตำแหน่ง) ───────────────────────────────────
   const [tbPos, setTbPos] = useState<Pt2>(() => { try { const v = JSON.parse(localStorage.getItem(TB_KEY) ?? "null"); if (v && typeof v.x === "number" && typeof v.y === "number") return v; } catch { /* ใช้ค่าเริ่ม */ } return { x: 12, y: 12 }; });
   const tbDrag = useRef<{ x: number; y: number; from: Pt2 } | null>(null);
+
+  // ── หน้าต่างตัวอย่างลอย (ลากที่หัว · จำตำแหน่ง/เปิดปิด) ─────────────────────────
+  const [pvOpen, setPvOpen] = useState(() => { try { return localStorage.getItem(PV_KEY + "-open") !== "0"; } catch { return true; } });
+  const [pvPos, setPvPos] = useState<Pt2 | null>(() => { try { const v = JSON.parse(localStorage.getItem(PV_KEY) ?? "null"); if (v && typeof v.x === "number" && typeof v.y === "number") return v; } catch { /* ค่าเริ่ม */ } return null; });
+  const pvDrag = useRef<{ x: number; y: number; from: Pt2 } | null>(null);
+  const [pv, setPv] = useState<PartEditorState | null>(null);
+  useEffect(() => {
+    if (!preview || !pvOpen) return;
+    const h = setTimeout(() => setPv({ local: new ImageData(new Uint8ClampedArray(work.current.data), iw, ih), lz: zw.current ? Uint8Array.from(zw.current) : null, place: plRef.current }), 300);
+    return () => clearTimeout(h);
+  }, [rev, pl, preview, pvOpen, iw, ih]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const pvNode = useMemo(() => (pv && preview ? preview(pv) : null), [pv, dark, zoneInfo, bodyView?.g]);
+  const pvSetOpen = (v: boolean) => { setPvOpen(v); try { localStorage.setItem(PV_KEY + "-open", v ? "1" : "0"); } catch { /* ไม่เป็นไร */ } };
+  const pvClamp = (p: Pt2): Pt2 => { const r = vp.current?.getBoundingClientRect(); return r ? { x: Math.max(0, Math.min(r.width - 120, p.x)), y: Math.max(0, Math.min(r.height - 60, p.y)) } : p; };
+  const pvAt: Pt2 = pvPos ?? { x: Math.max(0, vsz.w - 236), y: 12 };
   const tbClamp = (q: Pt2) => ({ x: Math.max(4, Math.min(Math.max(4, vsz.w - 64), q.x)), y: Math.max(4, Math.min(Math.max(4, vsz.h - 120), q.y)) });
 
   const TOOLS: { k: EditorTool; ic: string; th: string; en: string; key?: string; hide?: boolean }[] = [
@@ -501,7 +527,7 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
   const selUi = hasSel && <>
     <button type="button" className={chip(false)} onClick={() => fillSel("erase")}><Icon name="trash-x" /> {t("ลบทั้งในกรอบ", "Erase inside")}</button>
     {raw && <button type="button" className={chip(false)} onClick={() => fillSel("restore")}><Icon name="brush" /> {t("คืนทั้งในกรอบ", "Restore inside")}</button>}
-    {zonesOn && (
+    {zonesOn && eff !== "zone" && (
       <span className="inline-flex items-center gap-1 rounded-full border border-slate-300 bg-white py-0.5 pl-2.5 pr-1 text-xs text-slate-600">{t("ใส่โซนในกรอบ", "Fill zone inside")}
         {ZONE_DOTS.map(([v, th, en]) => (
           <button key={v} type="button" onClick={() => { setZoneVal(v); fillZoneWith(v); }} title={t(th, en)} aria-label={`${t("ใส่โซนในกรอบ", "Fill zone inside")}: ${t(th, en)}`}
@@ -516,7 +542,7 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
   </>;
   const zoneBar = zonesOn && (
     <ZoneBar show={showZones} onShow={(v) => { if (v) ensureZones(); setShowZones(v); }} zone={tool === "zone" ? zoneVal : null}
-      onZone={(v) => { ensureZones(); setZoneVal(v); setShowZones(true); if (tool !== "zone" && tool !== "wand" && tool !== "select") setToolS("zone"); }}
+      onZone={(v) => { ensureZones(); setZoneVal(v); setShowZones(true); if (hasSel) { fillZoneWith(v); return; } if (tool !== "zone" && tool !== "wand" && tool !== "select") setToolS("zone"); }}
       canFill={hasSel} onFill={() => fillSel("zone")} onAuto={() => zonesAll("auto")} onKeepAll={() => zonesAll("keep")}
       hasMap={!!zw.current} dark={dark} onDark={onDark} info={zoneInfo} onInfo={onZoneInfo} />
   );
@@ -574,7 +600,21 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
         {selUi}
       </div>
     );
-    if (eff === "zone") return <div className="flex flex-wrap items-center gap-1.5">{sizeUi}{selUi}</div>;
+    if (eff === "zone") return (
+      <div className="flex flex-wrap items-center gap-1.5">
+        <div className="inline-flex overflow-hidden rounded-full border border-slate-300 bg-white text-xs">
+          <button type="button" onClick={() => { setZonePick(false); clearHover(); }} className={`inline-flex items-center gap-1 ${seg(!zonePick)}`}><Icon name="brush" /> {t("ระบาย", "Paint")}</button>
+          <button type="button" onClick={() => setZonePick(true)} className={`inline-flex items-center gap-1 ${seg(zonePick)}`}><Icon name="wand" /> {t("เลือกพื้นที่", "Select area")}</button>
+        </div>
+        {zonePick ? <>
+          <label className="flex items-center gap-1 text-xs text-slate-600">{t("ความคลาดเคลื่อนสี", "Tolerance")}<input type="range" min={0} max={120} value={tol} onChange={(e) => setTol(+e.target.value)} className="w-24" /><span className="w-6 tabular-nums">{tol}</span></label>
+          <label className="flex cursor-pointer items-center gap-1 text-xs text-slate-600"><input type="checkbox" checked={contig} onChange={(e) => setContig(e.target.checked)} /> {t("ต่อเนื่อง", "Contiguous")}</label>
+          {!hasSel && <span className="text-xs text-slate-500">{t("คลิกพื้นที่บนชิ้น แล้วกดสีโซนด้านล่าง", "Click an area on the part, then pick a zone colour below.")}</span>}
+          {hasSel && <span className="text-xs font-medium text-blue-700">{t("กดสีโซนด้านล่าง = ใส่ให้พื้นที่ที่เลือก", "Pick a zone colour below to apply it to the selection.")}</span>}
+        </> : sizeUi}
+        {selUi}
+      </div>
+    );
     return (
       <div className="flex flex-wrap items-center gap-1.5">
         <button type="button" className={chip(false)} onClick={() => zoomBy(1 / 1.5)} aria-label={t("ย่อ", "Zoom out")}><Icon name="zoom-out" /></button>
@@ -588,6 +628,7 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
   const hint = eff === "move" ? t("ลากที่ไหนก็ได้ = ย้าย · Shift ที่มุม = คงสัดส่วน · Shift ตอนหมุน = ทีละ 15° · ลูกศร = ขยับ · ลูกกลิ้ง = ย่อ/ขยาย", "Drag anywhere to move. Shift on a corner keeps the ratio. Shift while rotating snaps to 15°. Arrows nudge. Wheel resizes.")
     : eff === "select" ? t("คลิกทีละจุด · กดค้างแล้วลาก = เส้นโค้ง · คลิกจุดแรก/ดับเบิลคลิก/Enter = ปิดกรอบ · Esc = ยกเลิก", "Click points. Press and drag for a curve. Click the first point, double-click or Enter to close. Esc cancels.")
     : eff === "wand" ? t("คลิก = เลือก · Shift+คลิก = เพิ่ม · Alt+คลิก = ลบออก · Esc = ยกเลิกกรอบ", "Click selects. Shift+click adds, Alt+click removes. Esc clears.")
+    : eff === "zone" && zonePick ? t("คลิก = เลือกพื้นที่สีใกล้เคียง · Shift+คลิก = เพิ่ม · Alt+คลิก = ลบออก · แล้วกดสีโซน", "Click selects a similar-colour area. Shift+click adds, Alt+click removes. Then pick a zone colour.")
     : eff === "erase" || eff === "restore" || eff === "zone" ? t("[ ] หรือ ลูกกลิ้ง = ขนาดแปรง · มีกรอบ = ระบายเฉพาะในกรอบ · เว้นวรรคค้าง = เลื่อนภาพ", "[ ] or wheel changes brush size. With a selection, painting stays inside it. Hold Space to pan.")
     : eff === "zoom" ? t("คลิก = ขยาย · Alt+คลิก = ย่อ · Ctrl+ลูกกลิ้ง = ซูม", "Click zooms in. Alt+click zooms out. Ctrl+wheel zooms.") : t("ลากเพื่อเลื่อนภาพ · สองนิ้ว = ซูม/เลื่อน", "Drag to pan. Two fingers zoom and pan.");
   const showZoneBar = zonesOn && eff === "zone";
@@ -600,7 +641,7 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
   );
 
   const tr = placeTransform(pl, iw, ih);
-  const cursor = eff === "hand" ? (drag.current?.k === "pan" ? "grabbing" : "grab") : eff === "move" ? "move" : eff === "zoom" ? "zoom-in" : eff === "select" || eff === "wand" ? "crosshair" : "none";
+  const cursor = eff === "hand" ? (drag.current?.k === "pan" ? "grabbing" : "grab") : eff === "move" ? "move" : eff === "zoom" ? "zoom-in" : eff === "select" || eff === "wand" || (eff === "zone" && zonePick) ? "crosshair" : "none";
   const ib = "inline-flex h-10 min-w-9 shrink-0 items-center justify-center gap-1 rounded-lg px-1.5 text-sm sm:min-w-10 sm:px-2 text-slate-700 hover:bg-slate-100 disabled:opacity-40";
   if (typeof document === "undefined") return null;
   return createPortal(
@@ -617,6 +658,7 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
           <button type="button" className={ib} onClick={() => go(nav.onNext)} aria-label={t("รายการถัดไป", "Next item")} title={t("รายการถัดไป (→)", "Next item (→)")}><Icon name="chevron-right" /></button>
         </>}
         {bodyView && <span className="hidden sm:inline-flex"><BaseViewToggle value={bodyView.g} onChange={(g) => { bodyView.onChange(g); setShowChar(true); }} /></span>}
+        {preview && <button type="button" className={`${ib} ${pvOpen ? "text-blue-700" : ""}`} onClick={() => pvSetOpen(!pvOpen)} aria-pressed={pvOpen} title={t("หน้าต่างตัวอย่างบนตัวละคร", "Preview window")}><Icon name="user" /><span className="hidden md:inline">{t("ตัวอย่าง", "Preview")}</span></button>}
         <button type="button" className={`${ib} ${showChar ? "text-blue-700" : ""}`} onClick={() => setShowChar((v) => !v)} aria-pressed={showChar} title={t("โชว์ตัวละคร", "Show character")}><Icon name={showChar ? "eye" : "eye-off"} /><span className="hidden md:inline">{t("โชว์ตัวละคร", "Show character")}</span></button>
         <button type="button" className={ib} onClick={undo} disabled={!undoS.current.length && !(eff === "select" && pts.length) && !(eff === "wand" && wandHist.current.length)} title={t("ย้อนกลับ (Ctrl+Z)", "Undo (Ctrl+Z)")} aria-label={t("ย้อนกลับ", "Undo")}><Icon name="arrow-back-up" /></button>
         <button type="button" className={`${ib} hidden sm:inline-flex`} onClick={redo} disabled={!redoS.current.length} title={t("ทำซ้ำ (Ctrl+Shift+Z)", "Redo (Ctrl+Shift+Z)")} aria-label={t("ทำซ้ำ", "Redo")}><Icon name="arrow-forward-up" /></button>
@@ -649,6 +691,19 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
           {tool === "move" && !spaceHand && <TransformFrame pl={pl} scale={view.s} toStage={toStage} lock={lock} onLive={setPl} onCommit={commitPlace} />}
         </div>
         <canvas ref={ov} width={Math.max(1, Math.round(vsz.w * dpr))} height={Math.max(1, Math.round(vsz.h * dpr))} className="pointer-events-none absolute inset-0 block h-full w-full" />
+        {/* หน้าต่างตัวอย่างลอย */}
+        {preview && pvOpen && (
+          <div className="absolute z-10 w-[150px] overflow-hidden rounded-xl bg-white shadow-xl ring-1 ring-slate-200 sm:w-[224px]" style={{ left: pvAt.x, top: pvAt.y }} onPointerDown={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}>
+            <div className="flex h-9 cursor-grab touch-none items-center gap-1 border-b border-slate-100 pl-2 text-xs font-semibold text-slate-700"
+              onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); pvDrag.current = { x: e.clientX, y: e.clientY, from: pvAt }; }}
+              onPointerMove={(e) => { const d = pvDrag.current; if (d) setPvPos(pvClamp({ x: d.from.x + e.clientX - d.x, y: d.from.y + e.clientY - d.y })); }}
+              onPointerUp={() => { if (pvDrag.current) { pvDrag.current = null; try { localStorage.setItem(PV_KEY, JSON.stringify(pvPos)); } catch { /* ไม่เป็นไร */ } } }}>
+              <Icon name="grip-vertical" /><span className="flex-1 truncate">{t("ตัวอย่างบนตัวละคร", "Preview")}</span>
+              <button type="button" onPointerDown={(e) => e.stopPropagation()} onClick={() => pvSetOpen(false)} className="flex h-9 w-9 items-center justify-center text-slate-500 hover:text-slate-800" aria-label={t("ปิดตัวอย่าง", "Close preview")}><Icon name="x" /></button>
+            </div>
+            <div className="flex justify-center">{pvNode ?? <div className="py-16 text-[11px] text-slate-400">{t("กำลังเตรียมตัวอย่าง…", "Preparing preview…")}</div>}</div>
+          </div>
+        )}
         {/* แถบเครื่องมือลอย (จอใหญ่) */}
         <div className="absolute z-10 hidden flex-col items-center gap-0.5 rounded-xl bg-slate-800/95 p-1 shadow-xl md:flex" style={{ left: tbPos.x, top: tbPos.y }} onPointerDown={(e) => e.stopPropagation()}>
           <div className="flex h-6 w-11 cursor-grab touch-none items-center justify-center text-slate-400" title={t("ลากเพื่อย้ายแถบเครื่องมือ", "Drag to move the toolbar")}

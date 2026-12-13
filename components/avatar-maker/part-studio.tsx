@@ -25,7 +25,7 @@ import { PartEditor } from "./part-editor";
 import { BaseViewToggle, UnisexFitHint, WearPick, wearOf, type PartWear } from "./gender-pick";
 import { PlaceOverlay } from "./place-overlay";
 import { CATS, PREVIEW_ID, baseCfg, cfgWith, chipCls, fringeTone, useCatLabel } from "./parts-common";
-import { curKindOf, curOf, placeInitOf, statusOf, usePartQueue, zonesUrl, type Cand, type Kind } from "./part-queue";
+import { compose, curKindOf, curOf, placeInitOf, statusOf, usePartQueue, zonesUrl, type Cand, type Kind } from "./part-queue";
 import { ZONE_2, ZONE_3, type ColourMode } from "@/lib/avatar-zones";
 import { QueueStrip, useQueueStatusLabel } from "./queue-strip";
 import { NameListModal } from "./name-list-modal";
@@ -109,9 +109,9 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
 
   const cur = curOf(it);
   const curKey: Kind = it ? curKindOf(it) : "a";
-  const extraWith = (url: string | null) => url ? [...extra, {
+  const extraWith = (url: string | null, zones: Uint8Array | null | undefined = cur?.zones) => url ? [...extra, {
     id: PREVIEW_ID, cat, g: uni ? null : g, th: it?.nameTh ?? "", en: it?.nameEn ?? "", src: url, clipHair: cat === "hat" && clipHair,
-    ...(cur?.zones ? { zones: zonesUrl(cur.zones), dark: it?.dark, z2: cur.zones.includes(ZONE_2), z3: cur.zones.includes(ZONE_3), zi: it?.zinfo } : {}),
+    ...(zones ? { zones: zonesUrl(zones), dark: it?.dark, z2: zones.includes(ZONE_2), z3: zones.includes(ZONE_3), zi: it?.zinfo } : {}),
     ...(cat === "outfit" && it?.fullBody ? { fb: true } : {}),
     ...(it?.cmode ? { cm: it.cmode } : {}),
   }] : extra;
@@ -373,6 +373,7 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
                       {editing && cur && (
                         <PartEditor key={`${it.id}${curKey}`} title={it.nameTh || it.nameEn} local={cur.local} raw={cur.raw} zones={cur.lz} place={cur.place} placeInit={placeInitOf(cur, cat)} baseSrc={baseSrc}
                           bodyView={uni ? { g: vg, onChange: setViewPick } : undefined}
+                          preview={(s) => { const c = compose({ ...cur, local: s.local, lz: s.lz, place: s.place }); const ex = extraWith(c.url, c.zones); return <div className="flex w-full justify-center p-1" style={avatarStageStyle("#f9dde3")}><AvatarView config={cfgWith(cat, vg, PREVIEW_ID, ex, tryOver)} extra={ex} className="h-[180px] w-auto sm:h-[280px]" /></div>; }}
                           nav={q.items.length > 1 ? { label: t(`รูปที่ ${itIdx + 1} จาก ${q.items.length}`, `Image ${itIdx + 1} of ${q.items.length}`), onPrev: () => q.move(-1), onNext: () => q.move(1) } : undefined}
                           overlay={<PlaceOverlay cat={cat} g={vg} extra={extra} />} zonesOn={zonesOn} zoneMode={cat === "hair" ? "hair" : "cloth"}
                           dark={it.dark} onDark={(v) => q.update(it.id, { dark: v })} zoneInfo={it.zinfo} onZoneInfo={(v) => q.update(it.id, { zinfo: v })} colourMode={it.cmode}
