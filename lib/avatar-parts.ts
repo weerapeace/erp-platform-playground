@@ -23,7 +23,7 @@ export type AvatarConfig = {
   skin: string; bg: string;
 };
 export type AvatarCategory = "hair" | "eyes" | "brows" | "mouth" | "hat" | "facc" | "outfit" | "held";
-export type AvatarOption = { id: string; th: string; en: string; /** ชิ้นจากคลัง (อนุมัติแล้ว) */ src?: string; clipHair?: boolean };
+export type AvatarOption = { id: string; th: string; en: string; /** ชิ้นจากคลัง (อนุมัติแล้ว) */ src?: string; clipHair?: boolean; /** ชิ้นเฉพาะช่วงเทศกาล (ตัวแต่งไม่โชว์ให้เลือกเอง) */ so?: boolean };
 /** ชิ้นส่วนจากคลัง (ตาราง avatar_parts ที่อนุมัติแล้ว) — id ขึ้นต้น "u-" · g null = ใช้ได้ทั้งสองเพศ */
 export type AvatarExtraPart = { id: string; cat: AvatarCategory; g: AvatarGender | null; th: string; en: string; src: string; clipHair?: boolean;
   /** แผนที่โซนสี (PNG · lib/avatar-zones) — ไม่มี = ระบายสีอัตโนมัติแบบเดิม */ zones?: string;
@@ -33,7 +33,9 @@ export type AvatarExtraPart = { id: string; cat: AvatarCategory; g: AvatarGender
   /** ชุดแทนทั้งตัว — ไม่วาดตัวเปล่าใต้คอ (แขน/ขา/ท่า มาจากรูปชุด) */ fb?: boolean;
   /** โหมดสี (key = สีคีย์ · finished = ชุดสำเร็จ ตัวแต่งไม่โชว์แถวสี) — ไม่มี = แบบเดิม */ cm?: ColourMode;
   /** สีตั้งต้น + ชื่อโซนที่คนอัปโหลดตั้ง (ปุ่ม "สีเดิม" กลับมาที่สีนี้ · ชื่อโชว์แทน สีที่ 1/2/3) */ zi?: ZoneInfo;
-  /** ลำดับชั้นของชิ้น (meta.layer) · ไม่มี = ตามหมวด */ ly?: AvatarPartLayer };
+  /** ลำดับชั้นของชิ้น (meta.layer) · ไม่มี = ตามหมวด */ ly?: AvatarPartLayer;
+  /** แท็กเทศกาล (avatar_tags.id · lib/avatar-seasons) */ tags?: string[];
+  /** ใส่ได้เฉพาะช่วงเทศกาล — ตัวแต่งไม่โชว์ให้เลือกเอง (ติดแท็กแต่ไม่ติ๊ก "ใช้ได้ตลอดปีด้วย") */ so?: boolean };
 
 export const AVATAR_W = 362, AVATAR_H = 620;
 export const AVATAR_DIR = "/avatar";
@@ -112,7 +114,7 @@ export function partGenderOf(v: unknown): AvatarGender | null { return v === "f"
 export function avatarOptions(cat: AvatarCategory, g: AvatarGender, extra: AvatarExtraPart[] = []): AvatarOption[] {
   const builtIn = cat === "hair" ? AVATAR_HAIR[g] : cat === "outfit" ? AVATAR_OUTFIT[g] : cat === "eyes" ? AVATAR_EYES
     : cat === "brows" ? AVATAR_BROWS : cat === "mouth" ? AVATAR_MOUTH : cat === "hat" ? AVATAR_HATS : cat === "held" ? AVATAR_HELD : AVATAR_FACC;
-  const mine = extra.filter((e) => e.cat === cat && partFitsGender(e, g)).map((e) => ({ id: e.id, th: e.th, en: e.en, src: e.src, clipHair: e.clipHair }));
+  const mine = extra.filter((e) => e.cat === cat && partFitsGender(e, g)).map((e) => ({ id: e.id, th: e.th, en: e.en, src: e.src, clipHair: e.clipHair, ...(e.so ? { so: true } : {}) }));
   return mine.length ? [...builtIn, ...mine] : builtIn;
 }
 const findExtra = (extra: AvatarExtraPart[] | undefined, cat: AvatarCategory, id: string) => extra?.find((e) => e.cat === cat && e.id === id);
@@ -376,7 +378,7 @@ export function avatarMultiPrompt(cat: AvatarCategory, n: number, partOnly = fal
 export type AvatarPartRow = {
   id: string; part_key: string; category: AvatarCategory; gender: AvatarGender | null;
   name_th: string; name_en: string | null; image_key: string; source_key: string | null;
-  meta: { clip_hair?: boolean; /** แผนที่โซนสี (R2) */ zone_key?: string | null; /** ความเข้มโซนสีหลักเข้ม */ dark?: number; /** มีโซนสีที่ 2 */ zone2?: boolean; /** มีโซนสีที่ 3 */ zone3?: boolean; /** ชุดแทนทั้งตัว (ไม่วาดตัวเปล่าใต้คอ) */ full_body?: boolean; /** โหมดสี: key = สีคีย์ ให้คนเปลี่ยนสีได้ · finished = ชุดสำเร็จ (เปลี่ยนได้แค่ผิว) */ colour_mode?: ColourMode; /** สีตั้งต้น + ชื่อโซน (lib/avatar-zones.ZoneInfo) */ zone_info?: ZoneInfo; /** ลำดับชั้นของชิ้น (AvatarPartLayer) */ layer?: unknown } | null; status: "pending" | "approved" | "rejected" | "trash";
+  meta: { clip_hair?: boolean; /** แผนที่โซนสี (R2) */ zone_key?: string | null; /** ความเข้มโซนสีหลักเข้ม */ dark?: number; /** มีโซนสีที่ 2 */ zone2?: boolean; /** มีโซนสีที่ 3 */ zone3?: boolean; /** ชุดแทนทั้งตัว (ไม่วาดตัวเปล่าใต้คอ) */ full_body?: boolean; /** โหมดสี: key = สีคีย์ ให้คนเปลี่ยนสีได้ · finished = ชุดสำเร็จ (เปลี่ยนได้แค่ผิว) */ colour_mode?: ColourMode; /** สีตั้งต้น + ชื่อโซน (lib/avatar-zones.ZoneInfo) */ zone_info?: ZoneInfo; /** ลำดับชั้นของชิ้น (AvatarPartLayer) */ layer?: unknown; /** แท็กเทศกาล (avatar_tags.id) */ tags?: string[]; /** ใส่ได้เฉพาะช่วงเทศกาล (ติดแท็กแต่ไม่ใช้ตลอดปี) */ season_only?: boolean } | null; status: "pending" | "approved" | "rejected" | "trash";
   status_before_trash: string | null; reject_reason: string | null; sort_order: number;
   submitted_by: string | null; submitted_by_name: string | null;
   reviewed_by: string | null; reviewed_by_name: string | null; reviewed_at: string | null;
@@ -394,6 +396,7 @@ export function rowToExtra(r: Pick<AvatarPartRow, "part_key" | "category" | "gen
     ...(r.meta?.zone_key ? { zones: avatarSrc(r.meta.zone_key) ?? undefined, dark: typeof r.meta.dark === "number" ? r.meta.dark : undefined, z2: !!r.meta.zone2, z3: !!r.meta.zone3 } : {}),
     ...(r.meta?.zone_key && normalizeZoneInfo(r.meta.zone_info) ? { zi: normalizeZoneInfo(r.meta.zone_info) } : {}),
     ...(isLayerCat(r.category) && normalizePartLayer(r.meta?.layer) ? { ly: normalizePartLayer(r.meta?.layer) } : {}),
+    ...(Array.isArray(r.meta?.tags) && r.meta.tags.length ? { tags: r.meta.tags.filter((x): x is string => typeof x === "string"), ...(r.meta.season_only ? { so: true } : {}) } : {}),
   };
 }
 
