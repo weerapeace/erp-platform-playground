@@ -1,0 +1,75 @@
+import { describe, it, expect } from "vitest";
+import { DEFAULT_CARD, buildCardMessage, cardAfterAction, cardColor, cleanCard, confirmTargets, parseCardCustomId, cardCustomId, statusTone, type DiscordCardSpec } from "@/lib/discord-card";
+import { EV_DOCS, EV_DOC_KEYS } from "@/lib/doc-events";
+import { emojiName, moveTitleIcons } from "@/lib/discord-emoji-server";
+import { gateErrorText } from "@/lib/discord-card-actions-server";
+import { buildDiscordMessage, discordEventDef } from "@/lib/discord-events";
+
+const ID = "11111111-2222-3333-4444-555555555555";
+const base = { title: "ใบเสนอราคา QT-001", body: "<:erp_coin:1> 12,000 บาท", fields: [{ name: "ลูกค้า", value: "ร้านสมใจ" }], color: "#059669", open: "https://x.test/quotations", print: "https://x.test/print/quotation/" + ID, image: "https://x.test/img.jpg", doc: "qt" as const, id: ID, footer: "กฎทดสอบ" };
+
+describe("discord-card (การ์ด Discord กลาง)", () => {
+  it("สีตามสถานะ: อนุมัติ=เขียว · ยกเลิก=แดง · รอ=ส้ม · อื่น=ฟ้า · เลือกเองได้", () => {
+    expect(statusTone("accepted")).toBe("ok");
+    expect(statusTone("cancelled")).toBe("bad");
+    expect(statusTone("waiting")).toBe("warn");
+    expect(statusTone("draft")).toBe("info");
+    expect(cardColor({ color: "bad" }, "accepted")).toBe("#dc2626");
+  });
+  it("ปุ่มยืนยันเฉพาะเอกสารที่มีประตูสถานะ · cleanCard ตัดปุ่มยืนยันที่ใช้ไม่ได้", () => {
+    expect(confirmTargets("qt").map((x) => x.status)).toContain("accepted");
+    expect(confirmTargets("mo")).toEqual([]);                    // ใบสั่งผลิตยังไม่มีประตูแบบ RPC
+    expect(cleanCard({ buttons: ["confirm", "open"], confirm_to: "accepted" }, "qt")?.buttons).toEqual(["open", "confirm"]);
+    expect(cleanCard({ buttons: ["confirm", "open"], confirm_to: "done" }, "mo")?.buttons).toEqual(["open"]);
+    expect(cleanCard({ layout: "zzz", fields: [{ name: "a", value: "b" }, { name: "", value: "" }] })).toMatchObject({ layout: "card", fields: [{ name: "a", value: "b" }] });
+  });
+  it("custom_id ของปุ่ม ไป-กลับได้ · รูปแบบผิด = null", () => {
+    expect(parseCardCustomId(cardCustomId("c", "qt", ID, "accepted"))).toEqual({ act: "c", doc: "qt", id: ID, status: "accepted" });
+    expect(parseCardCustomId(cardCustomId("a", "so", ID))).toEqual({ act: "a", doc: "so", id: ID });
+    expect(parseCardCustomId(`fcm:task:${ID}`)).toEqual({ act: "m", doc: "task", id: ID });
+    expect(parseCardCustomId("fc:c:qt:" + ID)).toBeNull();
+    expect(parseCardCustomId("rt:" + ID)).toBeNull();
+    expect(cardCustomId("c", "qt", ID, "rejected").length).toBeLessThanOrEqual(100);
+  });
+  it("การ์ด: รูป · ช่องตาราง · ปุ่มลิงก์ + ยืนยัน/รับทราบ/ตอบกลับ", () => {
+    const spec: DiscordCardSpec = { ...DEFAULT_CARD, layout: "table", buttons: ["open", "pdf", "confirm", "ack", "reply"], confirm_to: "accepted" };
+    const m = buildCardMessage({ spec, ...base });
+    expect(m.embeds?.[0]).toMatchObject({ title: base.title, url: base.open, color: 0x059669, thumbnail: { url: base.image }, footer: { text: "กฎทดสอบ" } });
+    expect(m.embeds?.[0].fields?.[0]).toMatchObject({ name: "ลูกค้า", inline: true });
+    const b = m.components?.[0].components ?? [];
+    expect(b.map((x) => x.label)).toEqual(["เปิดเอกสาร", "PDF / พิมพ์", "ยืนยัน → ลูกค้าตอบรับ", "รับทราบ", "ตอบกลับ"]);
+    expect(b[2].custom_id).toBe(`fc:c:qt:${ID}:accepted`);
+  });
+  it("ไม่มีรูป = ไม่มีกล่องรูป · บรรทัดสั้น = ข้อความเดียว ไม่มีการ์ด", () => {
+    expect(buildCardMessage({ spec: DEFAULT_CARD, ...base, image: null }).embeds?.[0].thumbnail).toBeUndefined();
+    const line = buildCardMessage({ spec: { ...DEFAULT_CARD, layout: "line" }, ...base });
+    expect(line.embeds).toBeUndefined();
+    expect(line.content).toBe("**ใบเสนอราคา QT-001** · <:erp_coin:1> 12,000 บาท");
+  });
+  it("หลังกดยืนยัน: ต่อท้าย \"✓ ยืนยันโดย\" + เอาปุ่มยืนยันออก (ปุ่มอื่นอยู่)", () => {
+    const spec: DiscordCardSpec = { ...DEFAULT_CARD, buttons: ["open", "confirm", "ack"], confirm_to: "accepted" };
+    const m = buildCardMessage({ spec, ...base });
+    const after = cardAfterAction(m as never, "✓ ยืนยัน → ลูกค้าตอบรับ โดย ฝน · 13 ธ.ค. 14:05", "fc:c:");
+    expect(after.embeds?.[0].fields?.at(-1)).toEqual({ name: "การดำเนินการ", value: "✓ ยืนยัน → ลูกค้าตอบรับ โดย ฝน · 13 ธ.ค. 14:05" });
+    expect(after.components?.[0].components.map((c) => c.label)).toEqual(["เปิดเอกสาร", "รับทราบ"]);
+    const again = cardAfterAction(after as never, "👍 รับทราบโดย มิ้นท์");
+    expect(again.embeds?.[0].fields?.at(-1)?.value.split("\n")).toHaveLength(2);
+  });
+  it("คิว Discord ส่งการ์ดที่ประกอบมาแล้วตามนั้น (รายการเดียว)", () => {
+    const card = buildCardMessage({ spec: DEFAULT_CARD, ...base });
+    const out = buildDiscordMessage(discordEventDef("flow_rule")!, null, [{ id: "1", event_key: "flow_rule", vars: { title: "x", body: "y", card }, link: null, created_at: "" }]);
+    expect(out).toMatchObject({ embeds: card.embeds });
+  });
+  it("อีโมจิของบอท: ชื่อไม่เกิน 32 ตัว · ไอคอนในหัวเรื่องย้ายไปเนื้อหา", () => {
+    expect(emojiName("building-warehouse")).toBe("erp_building_warehouse");
+    expect(emojiName("a".repeat(60)).length).toBe(32);
+    expect(moveTitleIcons("{i:bell} ใบใหม่", "{i:coin} 100")).toEqual({ title: "ใบใหม่", body: "{i:bell} {i:coin} 100" });
+  });
+  it("ข้อความผิดพลาดของประตูเป็นภาษาคน", () => {
+    expect(gateErrorText("permission denied for erp_can")).toContain("ไม่มีสิทธิ์");
+    expect(gateErrorText("invalid transition from draft")).toContain("เปลี่ยนสถานะ");
+  });
+  it("หน้าพิมพ์ของเอกสารใช้ {id}", () => {
+    for (const k of EV_DOC_KEYS) if (EV_DOCS[k].print) expect(EV_DOCS[k].print).toMatch(/^\/print\/[a-z-]+\/\{id\}$/);
+  });
+});

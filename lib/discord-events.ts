@@ -248,6 +248,9 @@ export function buildDiscordMessage(def: DiscordEventDef, rule: Pick<DiscordEven
   const tag = opts.test ? "🧪 ทดสอบ · " : "";
   if (items.length === 1 && !opts.digest) {
     const it = items[0];
+    // การ์ดที่ตัวแก้การ์ดกลางประกอบมาแล้ว (lib/discord-card · กฎแจ้งเตือน) — ส่งตามนั้นเลย
+    const card = it.vars.card as { embeds?: unknown[]; content?: string; components?: unknown[] } | undefined;
+    if (card && typeof card === "object" && (Array.isArray(card.embeds) || typeof card.content === "string")) return { ...card, allowed_mentions: { parse: [] as string[] } };
     return { content: cut(tag + renderDiscordTemplate(tpl, { ...it.vars, link: it.link ?? "" }), 2000), allowed_mentions: { parse: [] as string[] } };
   }
   const head = `${tag}${opts.digest ? "สรุปวันนี้ · " : ""}${def.label} ${items.length} รายการ`;

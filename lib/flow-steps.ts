@@ -12,6 +12,7 @@ import { cleanAuto, type FlowAuto, type AutoStatus } from "./flow-automation";
 import { cleanChains, isChainDoc, chainTarget, type ChainDoc, type ChainRule } from "./automation-chain";
 import { cleanStepAbout, type StepAboutEdit } from "./flow-step-about";
 import { cleanEvSpec, cleanEvConds, cleanEvWho, cleanEvTv, cleanEvMsg, cleanDigest, type EvSpec, type EvCond, type EvWho, type EvTvSpec, type EvMsg } from "./doc-events";
+import { cleanCard, type DiscordCardSpec } from "./discord-card";
 
 /** ที่เก็บในกระดานกลาง (erp_canvas_sketches) */
 export const STEPS_ENTITY_TYPE = "flow_map_canvas";
@@ -282,6 +283,7 @@ export type FlowRule = {
   tv?: EvTvSpec;              // เด้งบนจอทีวี
   discord?: { channel_id: string; channel_name?: string };   // ห้อง Discord ของกฎนี้ (ไม่ตั้ง = ห้องของเรื่อง "กฎเส้นทางงาน")
   msg?: EvMsg;                // ข้อความแก้เองต่อช่องทาง
+  card?: DiscordCardSpec;     // หน้าตาการ์ด Discord (ตัวแก้การ์ดกลาง · ไม่ตั้ง = DEFAULT_CARD)
   digest?: number;            // รวมแจ้งเป็นรอบ (นาที · 0 = ทันที)
   deleted_at?: string;        // ลบแบบเก็บไว้ก่อน (กู้คืนได้ 30 วัน)
   updated_at?: string;
@@ -340,7 +342,7 @@ export function cleanFlowSteps(raw: unknown, now = Date.now()): FlowStepsScene {
     } : undefined;
     const ev = cleanEvSpec(r.ev);
     const xconds = cleanEvConds(r.xconds, ev?.doc);
-    const who = cleanEvWho(r.who, ev?.doc), tv = cleanEvTv(r.tv), msg = cleanEvMsg(r.msg), digest = cleanDigest(r.digest);
+    const who = cleanEvWho(r.who, ev?.doc), tv = cleanEvTv(r.tv), msg = cleanEvMsg(r.msg), digest = cleanDigest(r.digest), card = cleanCard(r.card, ev?.doc);
     const dc = (r.discord ?? null) as Record<string, unknown> | null;
     const discord = dc && typeof dc.channel_id === "string" && /^\d{5,30}$/.test(dc.channel_id) ? { channel_id: dc.channel_id, ...(str(dc.channel_name, 100) ? { channel_name: str(dc.channel_name, 100)! } : {}) } : undefined;
     const task: FlowTaskSpec | undefined = tTitle ? { title: tTitle, due_days: Math.max(0, Math.min(60, Math.round(Number(tk!.due_days) || 0))), ...(tWho ? { assignee: tWho } : {}) } : undefined;
@@ -348,7 +350,7 @@ export function cleanFlowSteps(raw: unknown, now = Date.now()): FlowStepsScene {
       id, step, title: str(r.title, 120) ?? "กฎใหม่", ...(title_en ? { title_en } : {}),
       auto: cleanAuto(r.auto), to: { users, emails, ...(line ? { line } : {}) },
       ...(conds.length ? { conds, join: r.join === "or" ? "or" as const : "and" as const } : {}), ...(task ? { task } : {}), ...(doc ? { doc } : {}), ...(time ? { time } : {}), ...(move ? { move } : {}), ...(assign ? { assign } : {}),
-      ...(ev ? { ev } : {}), ...(xconds.length ? { xconds, xjoin: r.xjoin === "or" ? "or" as const : "and" as const } : {}), ...(who ? { who } : {}), ...(tv ? { tv } : {}), ...(discord ? { discord } : {}), ...(msg ? { msg } : {}), ...(digest ? { digest } : {}),
+      ...(ev ? { ev } : {}), ...(xconds.length ? { xconds, xjoin: r.xjoin === "or" ? "or" as const : "and" as const } : {}), ...(who ? { who } : {}), ...(tv ? { tv } : {}), ...(discord ? { discord } : {}), ...(msg ? { msg } : {}), ...(card ? { card } : {}), ...(digest ? { digest } : {}),
       ...(deleted_at ? { deleted_at } : {}), ...(updated_at ? { updated_at } : {}),
     };
   }).filter((r): r is FlowRule => !!r && fresh(r.deleted_at)).slice(0, FLOW_STEP_LIMITS.rules);

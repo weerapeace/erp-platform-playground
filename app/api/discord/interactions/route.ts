@@ -9,6 +9,7 @@
  *   เมนูค่าที่ใช้บ่อย "rtp:…"       → เพิ่มข้อที่เลือก (products.edit)
  *   ยังไม่ผูกบัญชี → ข้อความเห็นคนเดียว + ปุ่มไปผูกบัญชี · ไม่มีสิทธิ์ → แจ้งเห็นคนเดียว
  *   สำเร็จ → บันทึก + audit (via discord) → แก้การ์ดเดิมให้เป็นสถานะล่าสุด (lib/discord-checklist)
+ *   การ์ดของตัวแก้การ์ดกลาง "fc:" / "fcm:" (ยืนยันผ่านประตูสถานะ · รับทราบ · ตอบกลับ) → lib/discord-card-actions-server
  */
 import { NextRequest, NextResponse, after } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
@@ -18,6 +19,8 @@ import { checklistAddModal, checklistCardUpdate, parseChecklistCustomId, type Ch
 import { isTaskDone, linksOf } from "@/lib/record-tasks";
 import { absoluteUrl } from "@/lib/app-url";
 import { createRecordTasks, findUserByName, isKnownChecklist, loadChecklistPresets, userNames } from "@/lib/record-tasks-server";
+import { parseCardCustomId } from "@/lib/discord-card";
+import { ackFromCard, confirmFromCard, replyFromCard, replyModal, type CardMsg, type CardResult } from "@/lib/discord-card-actions-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -26,7 +29,7 @@ type Interaction = {
   type: number; token: string;
   data?: { custom_id?: string; values?: string[]; components?: { components?: { custom_id?: string; value?: string }[] }[] };
   member?: { user?: { id: string; username?: string } }; user?: { id: string; username?: string };
-  message?: { embeds?: Parameters<typeof checklistCardUpdate>[0][] };
+  message?: { embeds?: Parameters<typeof checklistCardUpdate>[0][]; content?: string; components?: CardMsg["components"] };
 };
 type Admin = ReturnType<typeof supabaseAdmin>;
 
@@ -49,6 +52,16 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     console.error(`[discord] ${what}`, e);
     return discordFollowup(i.token, { content: `${what}ไม่สำเร็จ ลองใหม่อีกครั้ง`, flags: EPHEMERAL }).catch(() => {});
   };
+
+  // ── การ์ดของตัวแก้การ์ดกลาง (ยืนยัน / รับทราบ / ตอบกลับ) ──
+  const fc = parseCardCustomId(customId);
+  if (fc && discordUserId) {
+    if (i.type === 3 && fc.act === "r") return NextResponse.json({ type: 9, data: replyModal(fc.doc, fc.id) });
+    if ((i.type === 3 && (fc.act === "c" || fc.act === "a")) || (i.type === 5 && fc.act === "m")) {
+      after(() => cardAction(i, fc, discordUserId).catch((e) => fail(e, "กดปุ่ม")));
+      return NextResponse.json(DEFERRED_UPDATE);
+    }
+  }
 
   // ── ปุ่ม / เมนู ──
   if (i.type === 3 && discordUserId) {
@@ -99,6 +112,26 @@ async function erpUser(admin: Admin, i: Interaction, discordUserId: string): Pro
   const { data: prof } = await admin.from("user_profiles").select("display_name, username, email").eq("id", userId).maybeSingle();
   const p = (prof ?? {}) as { display_name?: string | null; username?: string | null; email?: string | null };
   return { id: userId, name: p.display_name || p.username || p.email || "ผู้ใช้" };
+}
+
+/** ปุ่มการ์ดกลาง: ผูกบัญชีก่อน → ทำผ่าน lib/discord-card-actions-server → แก้การ์ดเดิม (พลาด = แจ้งเห็นคนเดียว) */
+async function cardAction(i: Interaction, fc: NonNullable<ReturnType<typeof parseCardCustomId>>, discordUserId: string) {
+  const admin = supabaseAdmin();
+  const me = await erpUser(admin, i, discordUserId);
+  if (!me) return;
+  const msg: CardMsg = { content: i.message?.content, embeds: i.message?.embeds as CardMsg["embeds"], components: i.message?.components };
+  let r: CardResult;
+  if (fc.act === "c") r = await confirmFromCard(admin, me, fc.doc, fc.id, fc.status ?? "", msg);
+  else if (fc.act === "a") r = await ackFromCard(admin, me, fc.doc, fc.id, msg);
+  else {
+    let text = "";
+    for (const row of i.data?.components ?? []) for (const f of row.components ?? []) if (f.custom_id === "text") text = f.value ?? "";
+    r = await replyFromCard(admin, me, fc.doc, fc.id, text, msg);
+  }
+  if (!r.ok) { await discordFollowup(i.token, { content: r.error, flags: EPHEMERAL }); return; }
+  try { await discordEditOriginal(i.token, r.edit); }
+  catch (e) { if (!(e instanceof DiscordError)) throw e; console.error("[discord] edit card", e.message); }
+  if (r.note) await discordFollowup(i.token, { content: r.note, flags: EPHEMERAL });
 }
 
 const canEditSheets = async (admin: Admin, userId: string) =>

@@ -2,6 +2,8 @@
 
 import React, { useState, useCallback, useRef, useEffect } from "react";
 import { useSaveShortcut } from "@/components/save-bar/use-save-shortcut";
+import { useTabFill, TabFillHint } from "./tab-fill";
+export { useTabFill, TabFillHint, insertUndoable, useCoarsePointer } from "./tab-fill";
 
 // ---- Icons ----
 
@@ -102,11 +104,16 @@ export function ERPFormField({ label, required, error, hint, children, span = 1,
 export interface ERPInputProps extends React.InputHTMLAttributes<HTMLInputElement> {
   error?: boolean;
   leftIcon?: React.ReactNode;
+  /** ข้อความตัวอย่างที่ใช้ได้จริง — ช่องว่างแล้วกด Tab = ใส่ข้อความนี้ (มือถือ = ปุ่ม "ใช้ตัวอย่าง") · ไม่ใส่ placeholder = โชว์ตัวอย่างเป็น placeholder */
+  example?: string | null;
 }
 
-export function ERPInput({ error, leftIcon, className = "", ...props }: ERPInputProps) {
+export function ERPInput({ error, leftIcon, className = "", example, ...props }: ERPInputProps) {
+  const tf = useTabFill({ value: String(props.value ?? ""), example, onKeyDown: props.onKeyDown as never, onFocus: props.onFocus as never, onBlur: props.onBlur as never });
+  const tfProps = example ? { ...tf.bind, placeholder: props.placeholder ?? example ?? undefined } : {};
   return (
     <div className="relative">
+      {example ? <TabFillHint {...tf.hint} className="!bottom-1/2 translate-y-1/2" /> : null}
       {leftIcon && (
         <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none">
           {leftIcon}
@@ -114,6 +121,7 @@ export function ERPInput({ error, leftIcon, className = "", ...props }: ERPInput
       )}
       <input
         {...props}
+        {...tfProps}
         className={`w-full h-9 ${leftIcon ? "pl-9" : "pl-3"} pr-3 text-sm border rounded-lg focus:outline-none focus:ring-2 transition-colors
           ${error
             ? "border-red-300 focus:ring-red-500 focus:border-transparent bg-red-50"
@@ -204,13 +212,17 @@ export function ERPDateTime24({ value, onChange, defaultTime = "10:00", classNam
 
 export interface ERPTextareaProps extends React.TextareaHTMLAttributes<HTMLTextAreaElement> {
   error?: boolean;
+  /** ข้อความตัวอย่างที่ใช้ได้จริง — ช่องว่างแล้วกด Tab = ใส่ข้อความนี้ (ดู ERPInput) */
+  example?: string | null;
 }
 
-export const ERPTextarea = React.forwardRef<HTMLTextAreaElement, ERPTextareaProps>(function ERPTextarea({ error, className = "", ...props }, ref) {
-  return (
+export const ERPTextarea = React.forwardRef<HTMLTextAreaElement, ERPTextareaProps>(function ERPTextarea({ error, className = "", example, ...props }, ref) {
+  const tf = useTabFill({ value: String(props.value ?? ""), example, onKeyDown: props.onKeyDown as never, onFocus: props.onFocus as never, onBlur: props.onBlur as never });
+  const area = (
     <textarea
       ref={ref}
       {...props}
+      {...(example ? { ...tf.bind, placeholder: props.placeholder ?? example ?? undefined } : {})}
       className={`w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 resize-none transition-colors
         ${error
           ? "border-red-300 focus:ring-red-500 focus:border-transparent bg-red-50"
@@ -220,6 +232,7 @@ export const ERPTextarea = React.forwardRef<HTMLTextAreaElement, ERPTextareaProp
         ${className}`}
     />
   );
+  return example ? <div className="relative">{area}<TabFillHint {...tf.hint} /></div> : area;
 });
 
 // ---- Select ----

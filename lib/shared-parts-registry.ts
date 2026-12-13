@@ -314,7 +314,7 @@ export const SHARED_PARTS: SharedPart[] = [
   {
     key: "form", label: "ฟอร์มกลาง", code: "ERPForm", category: "input",
     source: { path: "components/form" },
-    what: "ฟอร์มพร้อมตรวจข้อมูล ช่องบังคับ ข้อความผิดพลาด บันทึกร่าง กันกดซ้ำ สิทธิ์รายช่อง · Ctrl+S บันทึก (useSaveShortcut ใช้ร่วมกับ SaveBar/ลิ้นชัก MasterCRUD) · กู้ข้อมูลที่พิมพ์ค้าง useFormDraft (เก็บในเครื่อง ไม่เก็บช่องลับ · ลิ้นชัก MasterCRUD ใช้แล้ว)",
+    what: "ฟอร์มพร้อมตรวจข้อมูล ช่องบังคับ ข้อความผิดพลาด บันทึกร่าง กันกดซ้ำ สิทธิ์รายช่อง · Ctrl+S บันทึก (useSaveShortcut ใช้ร่วมกับ SaveBar/ลิ้นชัก MasterCRUD) · กู้ข้อมูลที่พิมพ์ค้าง useFormDraft (เก็บในเครื่อง ไม่เก็บช่องลับ · ลิ้นชัก MasterCRUD ใช้แล้ว) · ERPInput/ERPTextarea ใส่ example=\"...\" = Tab เติมข้อความตัวอย่าง (ช่องว่าง+Tab เติม · มีข้อความแล้ว Tab ปกติ · ป้าย \"Tab ↹ ใช้ข้อความนี้\" · มือถือเป็นปุ่ม \"ใช้ตัวอย่าง\" · Ctrl+Z ย้อน) — ช่องที่เขียนเองใช้ useTabFill + TabFillHint (components/form/tab-fill · docs/tab-fill.md)",
     when: "ฟอร์มสร้าง/แก้ข้อมูลที่ไม่ได้อยู่ใน MasterCRUD",
     legacyKey: "erp_form",
   },
@@ -1390,6 +1390,22 @@ export const SHARED_PARTS: SharedPart[] = [
     what: "enqueueDiscordEvent(admin, key, {vars, link, dedupeKey}) — ลงคิวแล้วส่งเข้าห้องตามค่าตั้งหน้า /admin/discord แท็บแจ้งเหตุการณ์ · ช่วงเวลาเงียบ/สรุปรายวัน/กันซ้ำ/ลองใหม่/ประวัติ ครบในตัว · ไม่แท็กใคร",
     when: "เหตุการณ์ใหม่ที่อยากแจ้งเข้า Discord → เพิ่ม 1 รายการใน DISCORD_EVENTS (lib/discord-events) + เรียก enqueue 1 บรรทัดที่จุดเกิดเหตุ",
     notWhen: "ห้ามเรียก discordSend เองเพื่อแจ้งเหตุการณ์ (ข้ามช่วงเงียบ/ไม่มีประวัติ) · การ์ดรูปเดิม (รูป Parent SKU · SAMPLE) ใช้ discordQuietFor + logDiscordCardSent",
+  },
+  {
+    key: "discord-card", label: "การ์ด Discord (แม่แบบ · สีตามสถานะ · รูป · ปุ่มยืนยัน)", code: "buildCardMessage · DiscordCardEditor", category: "notify",
+    source: { path: "components/discord-card-editor" },
+    what: "ตัวตั้งค่าการ์ด Discord ใช้ร่วมกัน: แม่แบบ บรรทัดเดียว/การ์ด/การ์ด+ตาราง · แถบสีตามสถานะ · รูปจากเอกสาร (ไม่มีรูป = ไม่มีกล่อง) · ช่อง ชื่อ/ค่า · ปุ่ม เปิดเอกสาร/PDF/ยืนยัน/รับทราบ/ตอบกลับ · ตัวอย่างหน้าตา Discord สด (DiscordCardPreview) · ประกอบการ์ด = lib/discord-card (buildCardMessage) · กดปุ่มใน Discord → /api/discord/interactions (fc:) → lib/discord-card-actions-server (ยืนยันผ่านประตูสถานะ erp_rpc_as_user + audit · คนที่ผูก Discord แล้วเท่านั้น) · ไอคอนเส้น → อีโมจิของบอท lib/discord-emoji-server",
+    when: "ทุกที่ที่ตั้งค่าข้อความส่ง Discord ต่อกฎ (ป๊อปกฎแจ้งเตือนใช้แล้ว) · ส่งการ์ดผ่านคิว: ใส่ vars.card ใน enqueue",
+    notWhen: "ห้ามประกอบ embed/ปุ่ม Discord เองในหน้า · ห้ามเปลี่ยนสถานะจากปุ่ม Discord โดยตรง (ต้องผ่าน confirmFromCard)",
+    doc: "discord-card-editor.md",
+  },
+  {
+    key: "icon-text-box", label: "ช่องพิมพ์ข้อความแจ้งเตือน (ไอคอน · ตัวหนา · ค่าจากเอกสาร)", code: "IconTextBox · lib/msg-icons", category: "input",
+    source: { path: "components/discord-card-editor/icon-text" },
+    what: "ช่องพิมพ์ที่โชว์ไอคอนเส้นจริงในข้อความ (เก็บเป็น {i:key}) + แถบ แทรกไอคอน (หมวด · ล่าสุด · ค้นทั้งคลัง) / ตัวหนา / เส้นคั่น / หัวข้อย่อย / แทรกค่าจากเอกสาร · Ctrl+Z ย้อนได้ · Tab เติมตัวอย่าง · Discord = อีโมจิของบอท (เทา) · LINE/อีเมล/ในระบบ = อีโมจิ (plainChannelText) · IconText = วาดข้อความแบบนี้ดูอย่างเดียว",
+    when: "ช่องหัวเรื่อง/ข้อความของการแจ้งเตือนทุกช่องทาง",
+    notWhen: "ข้อความยาวจัดหน้า (ใช้ RichTextEditor) · ช่องธรรมดาที่ไม่ต้องมีไอคอน (ใช้ ERPInput/ERPTextarea)",
+    doc: "discord-card-editor.md",
   },
   {
     key: "chat-inbox", label: "ห้องแชทรวม (แชทลูกค้าทุกช่องทาง)", code: "lib/chat", category: "notify",

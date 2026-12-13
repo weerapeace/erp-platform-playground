@@ -64,71 +64,75 @@ export type EvDocDef = {
   /** ยกเลิกแบบปิดใบ (is_active=false / deleted_at) — trigger นับเป็น "ลบ/ยกเลิก" */
   soft?: "is_active" | "deleted_at";
   attach?: boolean; comment?: boolean;
+  /** หน้าพิมพ์/PDF ของใบ ("{id}" = id ของใบ) — ปุ่ม "PDF / พิมพ์" ในการ์ด Discord */
+  print?: string;
+  /** รูปของใบ: r2 = ช่องเก็บ R2 key · sku = ช่องรหัส SKU (รูปปก SKU → รุ่น) · parent = ช่องรหัสรุ่น */
+  img?: { r2?: string; sku?: string; parent?: string };
 };
 
 const MONEY = (th = "ยอดรวม", en = "Total") => F(th, en, "money");
 export const EV_DOCS: Record<EvDoc, EvDocDef> = {
-  ds: { dept: "design", th: "ใบงานออกแบบ", en: "Design sheet", table: "design_sheets", noCol: "code", titleCol: "name", href: "/master/design-sheets",
+  ds: { print: "/print/design-sheet/{id}", img: { parent: "parent_sku_code" }, dept: "design", th: "ใบงานออกแบบ", en: "Design sheet", table: "design_sheets", noCol: "code", titleCol: "name", href: "/master/design-sheets",
     statuses: ["design", "quoted", "sent_customer", "revising", "approved", "sku_created", "cancelled"],
     fields: { name: F("ชื่องาน", "Name"), status: F("สถานะ", "Status", "status"), deadline: F("กำหนดส่ง", "Deadline", "date"), appointment_date: F("วันนัด", "Appointment", "date"), waiting_for: F("รออะไร", "Waiting for"), note: F("โน้ต", "Note") },
     dueCols: ["deadline", "appointment_date"], closed: ["sku_created", "cancelled", "approved"], creatorCol: "created_by", soft: "is_active", attach: true, comment: true },
-  task: { dept: "design", th: "งาน (Task)", en: "Task", table: "erp_creative_tasks", noCol: "task_no", titleCol: "title", href: "/tasks",
+  task: { img: { r2: "cover_image_r2_key" }, dept: "design", th: "งาน (Task)", en: "Task", table: "erp_creative_tasks", noCol: "task_no", titleCol: "title", href: "/tasks",
     statuses: ["backlog", "in_progress", "need_review", "revision", "approved", "done", "cancelled"],
     fields: { title: F("ชื่องาน", "Title"), status: F("สถานะ", "Status", "status"), priority: F("ความด่วน", "Priority"), assignee_id: F("ผู้รับผิดชอบ", "Assignee", "user"), due_date: F("กำหนดเสร็จ", "Due date", "date"), progress_percent: F("ความคืบหน้า %", "Progress %", "num"), blocker_reason: F("ติดอะไร", "Blocker") },
     dueCols: ["due_date"], closed: ["done", "approved", "cancelled"], creatorCol: "created_by", ownerCol: "assignee_id", soft: "is_active", attach: true, comment: true },
-  pt: { dept: "design", th: "ตั๋วงานช่าง Pattern", en: "Pattern ticket", table: "pattern_tickets", noCol: "ticket_no", titleCol: "title", href: "/design/pattern-tickets",
+  pt: { img: { sku: "sku_code" }, dept: "design", th: "ตั๋วงานช่าง Pattern", en: "Pattern ticket", table: "pattern_tickets", noCol: "ticket_no", titleCol: "title", href: "/design/pattern-tickets",
     statuses: ["new", "in_progress", "review", "done", "cancelled"],
     fields: { title: F("หัวข้อ", "Title"), status: F("สถานะ", "Status", "status"), priority: F("ความด่วน", "Priority"), assignee_id: F("ผู้รับผิดชอบ", "Assignee", "user"), due_date: F("กำหนดเสร็จ", "Due date", "date"), requester_name: F("คนขอ", "Requester") },
     dueCols: ["due_date"], closed: ["done", "cancelled"], creatorCol: "requester_id", ownerCol: "assignee_id", comment: true },
-  qt: { dept: "sales", th: "ใบเสนอราคา", en: "Quotation", table: "erp_playground_quotations", noCol: "quote_number", titleCol: "customer_name", href: "/quotations",
+  qt: { print: "/print/quotation/{id}", dept: "sales", th: "ใบเสนอราคา", en: "Quotation", table: "erp_playground_quotations", noCol: "quote_number", titleCol: "customer_name", href: "/quotations",
     statuses: ["draft", "sent", "accepted", "converted", "rejected", "expired", "cancelled"],
     fields: { customer_name: F("ลูกค้า", "Customer"), status: F("สถานะ", "Status", "status"), grand_total: MONEY(), sale_person_name: F("พนักงานขาย", "Sales person"), valid_until: F("ยืนราคาถึง", "Valid until", "date"), note: F("โน้ต", "Note") },
     dueCols: ["valid_until"], closed: ["converted", "rejected", "expired", "cancelled"] },
-  so: { dept: "sales", th: "ใบสั่งขาย", en: "Sales order", table: "so_orders", noCol: "order_no", titleCol: "customer_name", href: "/sales/orders",
+  so: { print: "/print/so-order/{id}", dept: "sales", th: "ใบสั่งขาย", en: "Sales order", table: "so_orders", noCol: "order_no", titleCol: "customer_name", href: "/sales/orders",
     statuses: ["confirmed", "shipped", "cancelled"],
     fields: { customer_name: F("ลูกค้า", "Customer"), status: F("สถานะ", "Status", "status"), grand_total: MONEY(), sale_person_name: F("พนักงานขาย", "Sales person"), due_date: F("กำหนดส่ง", "Due date", "date"), payment_status: F("สถานะจ่ายเงิน", "Payment status"), customer_po_no: F("เลข PO ลูกค้า", "Customer PO"), note: F("โน้ต", "Note") },
     dueCols: ["due_date"], closed: ["shipped", "cancelled"], creatorCol: "created_by" },
-  iv: { dept: "sales", th: "ใบขาย", en: "Sales invoice", table: "erp_playground_sales_orders", noCol: "so_number", titleCol: "customer_name", href: "/sales-orders",
+  iv: { print: "/print/sales-order/{id}", dept: "sales", th: "ใบขาย", en: "Sales invoice", table: "erp_playground_sales_orders", noCol: "so_number", titleCol: "customer_name", href: "/sales-orders",
     statuses: ["draft", "confirmed", "in_production", "ready", "shipped", "completed", "cancelled"],
     fields: { customer_name: F("ลูกค้า", "Customer"), status: F("สถานะ", "Status", "status"), grand_total: MONEY(), amount_due: MONEY("ยอดค้าง", "Amount due"), expected_ship_date: F("วันส่งที่คาด", "Expected ship", "date"), expected_payment_date: F("วันรับเงินที่คาด", "Expected payment", "date"), tax_invoice_no: F("เลขใบกำกับ", "Tax invoice no.") },
     dueCols: ["expected_ship_date", "expected_payment_date"], closed: ["shipped", "completed", "cancelled"] },
-  dn: { dept: "sales", th: "ใบส่งของ", en: "Delivery note", table: "erp_playground_delivery_notes", noCol: "dn_number", titleCol: "customer_name", href: "/delivery-notes",
+  dn: { print: "/print/delivery-note/{id}", dept: "sales", th: "ใบส่งของ", en: "Delivery note", table: "erp_playground_delivery_notes", noCol: "dn_number", titleCol: "customer_name", href: "/delivery-notes",
     statuses: ["draft", "delivered", "cancelled"],
     fields: { customer_name: F("ลูกค้า", "Customer"), status: F("สถานะ", "Status", "status"), delivery_date: F("วันส่ง", "Delivery date", "date"), total_qty: F("จำนวนรวม", "Total qty", "num"), note: F("โน้ต", "Note") },
     dueCols: ["delivery_date"], closed: ["delivered", "cancelled"] },
-  as: { dept: "sales", th: "เคสหลังการขาย", en: "After-sales case", table: "after_sales_cases", noCol: "case_no", titleCol: "customer_name", href: "/order-ops/after-sales",
+  as: { img: { sku: "sku" }, dept: "sales", th: "เคสหลังการขาย", en: "After-sales case", table: "after_sales_cases", noCol: "case_no", titleCol: "customer_name", href: "/order-ops/after-sales",
     statuses: ["waiting_customer", "received", "checked", "repairing", "shipped_back", "closed"],
     fields: { customer_name: F("ลูกค้า", "Customer"), status: F("สถานะ", "Status", "status"), kind: F("ประเภท", "Kind"), topic: F("เรื่อง", "Topic"), sku: F("SKU", "SKU"), refund_amount: MONEY("ยอดคืนเงิน", "Refund"), platform: F("ช่องทาง", "Platform"), return_date: F("วันนัดส่งคืน", "Return date", "date") },
     dueCols: ["return_date"], closed: ["closed"], creatorCol: "created_by", soft: "deleted_at" },
-  mo: { dept: "production", th: "ใบสั่งผลิต", en: "Production order", table: "manufacturing_orders", noCol: "mo_no", titleCol: "product_name", href: "/master/mo-backlog",
+  mo: { img: { sku: "product_sku" }, dept: "production", th: "ใบสั่งผลิต", en: "Production order", table: "manufacturing_orders", noCol: "mo_no", titleCol: "product_name", href: "/master/mo-backlog",
     statuses: ["draft", "confirmed", "in_production", "ready", "done"],
     fields: { product_name: F("สินค้า", "Product"), status: F("สถานะ", "Status", "status"), qty: F("จำนวน", "Qty", "num"), due_date: F("กำหนดส่ง", "Due date", "date"), internal_due_date: F("กำหนดภายใน", "Internal due", "date"), priority: F("ลำดับด่วน", "Priority", "num"), so_order_no: F("ใบสั่งขาย", "Sales order"), note: F("โน้ต", "Note") },
     dueCols: ["due_date", "internal_due_date"], closed: ["done"], soft: "is_active" },
-  wo: { dept: "production", th: "ใบจ่ายงาน", en: "Work order", table: "mo_work_orders", noCol: "wo_no", titleCol: "product_name", href: "/master/manufacturing-orders",
+  wo: { print: "/print/work-order/{id}", img: { sku: "product_sku" }, dept: "production", th: "ใบจ่ายงาน", en: "Work order", table: "mo_work_orders", noCol: "wo_no", titleCol: "product_name", href: "/master/manufacturing-orders",
     statuses: ["dispatched", "partial", "done", "cancelled"],
     fields: { product_name: F("สินค้า", "Product"), status: F("สถานะ", "Status", "status"), stage: F("ขั้นตอน", "Stage"), assignee_name: F("ช่าง", "Worker"), qty: F("จำนวน", "Qty", "num"), received_qty: F("รับคืนแล้ว", "Received", "num"), due_date: F("กำหนดส่ง", "Due date", "date"), department_name: F("แผนก", "Department") },
     dueCols: ["due_date"], closed: ["done", "cancelled"], creatorCol: "created_by", ownerCol: "assignee_id", soft: "is_active" },
-  pr: { dept: "purchasing", th: "ใบขอซื้อ", en: "Purchase request", table: "purchase_requests_v2", noCol: "pr_no", titleCol: "item_name", href: "/purchasing",
+  pr: { print: "/print/purchase-request/{id}", img: { r2: "image_key" }, dept: "purchasing", th: "ใบขอซื้อ", en: "Purchase request", table: "purchase_requests_v2", noCol: "pr_no", titleCol: "item_name", href: "/purchasing",
     statuses: ["waiting", "approved", "rejected", "rfq_created"],
     fields: { item_name: F("ของ", "Item"), status: F("สถานะ", "Status", "status"), qty: F("จำนวน", "Qty", "num"), price_est: MONEY("ราคาประมาณ", "Est. price"), seller_name: F("ร้าน", "Supplier"), requester: F("คนขอ", "Requester"), needed_date: F("ต้องการวันที่", "Needed by", "date"), is_urgent: F("ด่วน", "Urgent", "bool") },
     dueCols: ["needed_date"], closed: ["rejected", "rfq_created"], soft: "is_active" },
-  po: { dept: "purchasing", th: "ใบสั่งซื้อ", en: "Purchase order", table: "purchase_orders_v2", noCol: "po_no", titleCol: "seller_name", href: "/purchasing/po-list",
+  po: { print: "/print/purchase-order/{id}", dept: "purchasing", th: "ใบสั่งซื้อ", en: "Purchase order", table: "purchase_orders_v2", noCol: "po_no", titleCol: "seller_name", href: "/purchasing/po-list",
     statuses: ["draft", "purchase", "partial", "received", "cancelled"],
     fields: { seller_name: F("ร้าน", "Supplier"), status: F("สถานะ", "Status", "status"), grand_total: MONEY(), payment_status: F("สถานะจ่ายเงิน", "Payment status"), expected_date: F("วันของถึงที่คาด", "Expected date", "date"), payment_due_date: F("ครบกำหนดจ่าย", "Payment due", "date"), requester: F("คนขอ", "Requester") },
     dueCols: ["expected_date", "payment_due_date"], closed: ["received", "cancelled"], soft: "is_active" },
-  gr: { dept: "warehouse", th: "ใบรับของ", en: "Goods receipt", table: "goods_receipts_v2", noCol: "gr_no", titleCol: "seller_name", href: "/purchasing/receive",
+  gr: { print: "/print/goods-receipt/{id}", dept: "warehouse", th: "ใบรับของ", en: "Goods receipt", table: "goods_receipts_v2", noCol: "gr_no", titleCol: "seller_name", href: "/purchasing/receive",
     statuses: ["done"],
     fields: { seller_name: F("ร้าน", "Supplier"), status: F("สถานะ", "Status", "status"), po_no: F("ใบสั่งซื้อ", "PO no."), receiver: F("คนรับ", "Receiver"), receive_date: F("วันรับ", "Receive date", "date") },
     dueCols: [], closed: ["done"], soft: "is_active" },
-  qc: { dept: "qc", th: "ของบนชั้น QC", en: "QC shelf item", table: "qc_warehouse_items", noCol: "mo_no", titleCol: "sku_name", href: "/master/qc-warehouse",
+  qc: { img: { sku: "sku" }, dept: "qc", th: "ของบนชั้น QC", en: "QC shelf item", table: "qc_warehouse_items", noCol: "mo_no", titleCol: "sku_name", href: "/master/qc-warehouse",
     statuses: ["good", "defect", "repair"],
     fields: { sku_name: F("สินค้า", "Product"), status: F("ผล QC", "QC result", "status"), qty: F("จำนวน", "Qty", "num"), worker: F("ช่าง", "Worker"), reason: F("สาเหตุ", "Reason"), repair_by: F("คนซ่อม", "Repaired by") },
     dueCols: [], closed: ["good"] },
-  bn: { dept: "accounting", th: "ใบวางบิล", en: "Billing note", table: "erp_playground_billing_notes", noCol: "bill_number", titleCol: "customer_name", href: "/billing-notes",
+  bn: { print: "/print/billing-note/{id}", dept: "accounting", th: "ใบวางบิล", en: "Billing note", table: "erp_playground_billing_notes", noCol: "bill_number", titleCol: "customer_name", href: "/billing-notes",
     statuses: ["draft", "issued", "paid", "cancelled"],
     fields: { customer_name: F("ลูกค้า", "Customer"), status: F("สถานะ", "Status", "status"), grand_total: MONEY(), amount_due: MONEY("ยอดค้าง", "Amount due"), due_date: F("ครบกำหนด", "Due date", "date") },
     dueCols: ["due_date"], closed: ["paid", "cancelled"] },
-  cb: { dept: "accounting", th: "บิลโอนจีน", en: "China transfer bill", table: "china_bills", noCol: null, titleCol: "note", href: "/app/china-pay",
+  cb: { img: { r2: "bill_image" }, dept: "accounting", th: "บิลโอนจีน", en: "China transfer bill", table: "china_bills", noCol: null, titleCol: "note", href: "/app/china-pay",
     statuses: ["รอโอน", "โอนแล้ว", "ยกเลิก"],
     fields: { status: F("สถานะ", "Status", "status"), amount_rmb: MONEY("ยอดหยวน", "Amount (RMB)"), amount_thb: MONEY("ยอดบาท", "Amount (THB)"), transfer_date: F("วันโอน", "Transfer date", "date"), note: F("โน้ต", "Note") },
     dueCols: ["transfer_date"], closed: ["โอนแล้ว", "ยกเลิก"], soft: "is_active" },
@@ -295,15 +299,36 @@ export function defaultTitle(spec: EvSpec): string {
   if (spec.kind === "overdue") return `${d.th} {เลขที่} เกินกำหนด {เกินกี่วัน} วัน`;
   return `${d.th} {เลขที่} · ${EV_KINDS[spec.kind].th}`;
 }
-/** ข้อความเริ่มต้นต่อช่องทาง */
+/** ไอคอนหัวบรรทัดของช่องข้อมูล (ข้อ C · โทเคน {i:key} ของ lib/msg-icons) */
+export function fieldIcon(col: string, f: EvField | undefined): string {
+  if (/customer/.test(col)) return "user-star";
+  if (/seller|supplier/.test(col)) return "building";
+  if (/product|sku|item/.test(col)) return "package";
+  if (/requester|assignee|worker|receiver|sale_person|repair_by/.test(col) || f?.type === "user") return "user";
+  switch (f?.type) {
+    case "money": return "coin";
+    case "date": return "clock";
+    case "num": return "box";
+    case "status": return "arrows-exchange";
+    case "bool": return "flag";
+  }
+  if (/note|reason|topic|blocker/.test(col)) return "notes";
+  return "chevron-right";
+}
+/** ข้อความเริ่มต้นต่อช่องทาง — ไอคอนนำหน้าทุกบรรทัด (ลูกค้า · ยอด · กำหนด · เกิดอะไร) · Discord ไม่ใส่ลิงก์ (มีปุ่มเปิดเอกสารในการ์ด) */
 export function defaultBody(spec: EvSpec, ch: EvChannel): string {
   const d = EV_DOCS[spec.doc];
-  const main = d.titleCol && d.fields[d.titleCol] ? `{${d.fields[d.titleCol].th}}` : "";
-  const money = Object.values(d.fields).find((f) => f.type === "money");
-  const what = spec.kind === "status" ? "{สถานะเดิม} → {สถานะใหม่}" : spec.kind === "update" ? "แก้: {ช่องที่แก้}" : spec.kind === "overdue" ? "เกินกำหนด {เกินกี่วัน} วัน" : "{เหตุการณ์}";
-  const line1 = [main, money ? `{${money.th}} บาท` : ""].filter(Boolean).join(" · ");
-  if (ch === "tv") return [line1, what].filter(Boolean).join(" · ");
-  return [line1, what, ch === "email" || ch === "line" || ch === "discord" ? "{ลิงก์}" : ""].filter(Boolean).join("\n");
+  const tok = (col: string) => `{i:${fieldIcon(col, d.fields[col])}} {${d.fields[col].th}}`;
+  const lines: string[] = [];
+  if (d.titleCol && d.fields[d.titleCol]) lines.push(tok(d.titleCol));
+  const money = Object.entries(d.fields).find(([, f]) => f.type === "money");
+  if (money) lines.push(`${tok(money[0])} บาท`);
+  const due = spec.kind === "overdue" ? null : d.dueCols.find((c) => d.fields[c]);
+  if (due && ch !== "tv") lines.push(`{i:clock} ${d.fields[due].th} {${d.fields[due].th}}`);
+  lines.push(spec.kind === "status" ? "{i:arrows-exchange} {สถานะเดิม} → {สถานะใหม่}" : spec.kind === "update" ? "{i:pencil} แก้: {ช่องที่แก้}" : spec.kind === "overdue" ? "{i:alarm} เกินกำหนด {เกินกี่วัน} วัน" : "{i:bell} {เหตุการณ์}");
+  if (ch === "tv") return lines.join(" · ");
+  if (ch === "email" || ch === "line") lines.push("{i:link} {ลิงก์}");
+  return lines.join("\n");
 }
 
 /** ภาษาคน: "เมื่อ ใบเสนอราคา เปลี่ยนสถานะ ส่งแล้ว → ตอบรับแล้ว" */

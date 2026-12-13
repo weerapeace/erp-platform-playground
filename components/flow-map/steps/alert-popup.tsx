@@ -7,9 +7,16 @@
  *   ใช้ของกลาง: ERPModal · Choice (ตัวเลือกตามหน้าที่ · 2026-12-13) · ToggleSwitch · UserPicker · Icon · useT · apiFetch · useToast
  *   ตัวเลือก: แผนก = แท็บ · เอกสาร = สวิตช์กลุ่ม (ยุบเป็นดรอปดาวน์เอง) · เหตุการณ์ = ไทล์ไอคอน · ช่องทาง = การ์ดเปิด/ปิด
  *             ตำแหน่ง/คนที่เกี่ยวกับใบ = ติ๊กเล็ก · แผนกผู้รับ = ดรอปดาวน์ค้นได้ · คนเพิ่ม = ตัวเลือกคนกลาง
+ *   ข้อความ (2026-12-13 รอบ 2): ชื่อกฎ/หัวข้อ/ข้อความ เติมให้เองตามเอกสาร+เหตุการณ์ (ยังไม่แก้ = เปลี่ยนตาม · แก้แล้ว = เก็บของผู้ใช้)
+ *     ช่องพิมพ์มีไอคอนจริง + ตัวหนา/เส้นคั่น/หัวข้อย่อย/ค่าจากเอกสาร (IconTextBox) · ลบจนว่างแล้วกด Tab = ใส่ข้อความที่ระบบเติม
+ *     Discord = ตัวแก้การ์ดกลาง (DiscordCardEditor + ตัวอย่างสด) · ช่องทางอื่นเห็นไอคอนเป็นอีโมจิ (plainChannelText)
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ERPModal } from "@/components/modal";
+import { ERPInput } from "@/components/form";
+import { DiscordCardEditor, DiscordCardPreview, IconTextBox } from "@/components/discord-card-editor";
+import { DEFAULT_CARD, confirmTargets, type CardField, type DiscordCardSpec } from "@/lib/discord-card";
+import { plainChannelText } from "@/lib/msg-icons";
 import { Choice, ChoiceLabel, type ChoiceOption } from "@/components/choice";
 import { ToggleSwitch } from "@/components/toggle-switch";
 import { Icon } from "@/components/icon";
@@ -26,7 +33,7 @@ import {
 import type { FlowStepsApi } from "./use-flow-steps";
 
 type Opts = { tv: { id: string; name: string }[]; depts: { id: string; name: string; name_en?: string | null }[]; discord: { id: string; name: string; guild: string }[]; discord_ready: boolean; roles: { id: string; th: string; en: string }[] };
-type Preview = { sample: { no: string; pass: boolean } | null; rendered: { title: string; bodies: Partial<Record<EvChannel, string>> } | null; recipients: string[] };
+type Preview = { sample: { no: string; pass: boolean } | null; rendered: { title: string; bodies: Partial<Record<EvChannel, string>>; fields?: CardField[]; image?: string | null; print?: string | null; status?: string | null } | null; recipients: string[] };
 const newId = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`);
 const CH_ORDER: EvChannel[] = ["app", "line", "email", "discord", "tv"];
 const TV_ICONS = ["i:bell", "i:alert-triangle", "i:circle-check", "i:cash", "i:package", "i:building-factory-2", "i:file-text", "i:clock"];
@@ -50,14 +57,15 @@ export function AlertRulePopup({ open, onClose, step, api, rule, doc }: { open: 
   const [msg, setMsg] = useState<EvMsg>(rule?.msg ?? {});
   const [msgTab, setMsgTab] = useState<EvChannel>("app");
   const [digest, setDigest] = useState(rule?.digest ?? 0);
-  const [title, setTitle] = useState(rule?.title ?? "");
+  // ชื่อกฎ: null = ยังไม่แก้ (เปลี่ยนตามเอกสาร/เหตุการณ์) · กฎเดิมที่ชื่อตรงกับชื่ออัตโนมัติ = นับว่ายังไม่แก้
+  const [title, setTitle] = useState<string | null>(() => !rule?.title || !rule.ev || [evSummary(rule.ev), `${EV_DOCS[rule.ev.doc].th} · ${EV_KINDS[rule.ev.kind].th}`].includes(rule.title) ? null : rule.title);
+  const [card, setCard] = useState<DiscordCardSpec>(rule?.card ?? DEFAULT_CARD);
   const [live, setLive] = useState(rule ? rule.auto.status === "live" : true);
   const [opts, setOpts] = useState<Opts | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
-  const bodyRef = useRef<HTMLTextAreaElement | null>(null);
   const d = EV_DOCS[ev.doc];
   const fields = Object.entries(d.fields);
   const mark = <A extends unknown[]>(fn: (...a: A) => void) => (...a: A) => { setDirty(true); fn(...a); };
@@ -69,23 +77,23 @@ export function AlertRulePopup({ open, onClose, step, api, rule, doc }: { open: 
     return () => { off = true; };
   }, [open]);
 
-  const autoTitle = `${t(d.th, d.en)} · ${t(EV_KINDS[ev.kind].th, EV_KINDS[ev.kind].en)}`;
+  const autoTitle = evSummary(ev, t);
   const build = (): FlowRule => {
     const acts = CH_ORDER.filter((c) => chs.has(c)).map((c) => ({ key: EV_CHANNELS[c].act }));
     return {
-      id: rule?.id ?? newId(), step, title: title.trim() || autoTitle, ...(rule?.title_en ? { title_en: rule.title_en } : {}),
+      id: rule?.id ?? newId(), step, title: title?.trim() || autoTitle, ...(rule?.title_en ? { title_en: rule.title_en } : {}),
       auto: { when: { key: DOC_EVENT_TRIGGER }, acts, status: live ? "live" : "plan" },
       to: { users, emails: emails.split(/[,\s]+/).map((e) => e.trim()).filter(Boolean), ...(line && chs.has("line") ? { line } : {}) },
       ev, ...(conds.length ? { xconds: conds, xjoin: join } : {}),
       ...((who.rels?.length || who.roles?.length || who.depts?.length) ? { who } : {}),
       ...(chs.has("tv") ? { tv } : {}), ...(chs.has("discord") && discord ? { discord } : {}),
-      ...(Object.values(msg).some((v) => v && v.trim()) ? { msg } : {}), ...(digest ? { digest } : {}),
+      ...(Object.values(msg).some((v) => v && v.trim()) ? { msg } : {}), ...(chs.has("discord") ? { card } : {}), ...(digest ? { digest } : {}),
       updated_at: new Date().toISOString(),
     };
   };
 
   // ตัวอย่างจากเอกสารล่าสุดจริง (รอพิมพ์เสร็จ 0.6 วิ)
-  const sig = JSON.stringify([ev, conds, join, msg, who, users.map((u) => u.id)]);
+  const sig = JSON.stringify([ev, conds, join, msg, who, users.map((u) => u.id), card, chs.has("discord")]);
   useEffect(() => {
     if (!open) return;
     const h = setTimeout(() => {
@@ -96,16 +104,13 @@ export function AlertRulePopup({ open, onClose, step, api, rule, doc }: { open: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, sig]);
 
-  const pickDoc = (doc: EvDoc) => mark(() => { const k = kindsOf(doc).includes(ev.kind) ? ev.kind : "create"; setEv({ doc, kind: k }); setConds([]); setMsg({}); })();
+  // ข้อความที่ผู้ใช้แก้แล้วเก็บไว้ (เจ้าของ 2026-12-13) — ที่ยังไม่แก้เปลี่ยนตามเอกสารใหม่เอง · ปุ่มยืนยันที่ใบใหม่ทำไม่ได้ = เอาออก
+  const pickDoc = (doc: EvDoc) => mark(() => {
+    const k = kindsOf(doc).includes(ev.kind) ? ev.kind : "create"; setEv({ doc, kind: k }); setConds([]);
+    setCard((c) => (c.confirm_to && !confirmTargets(doc).some((x) => x.status === c.confirm_to) ? { ...c, confirm_to: undefined, buttons: c.buttons.filter((b) => b !== "confirm") } : c));
+  })();
   const pickKind = (kind: EvKind) => mark(() => setEv({ doc: ev.doc, kind, ...(kind === "overdue" ? { days: 0, date_col: EV_DOCS[ev.doc].dueCols[0] } : {}) }))();
   const setCond = (i: number, p: Partial<EvCond>) => mark(() => setConds((cs) => cs.map((c, j) => (j === i ? { ...c, ...p } : c))))();
-  const insertVar = (key: string) => {
-    const el = bodyRef.current, cur = msg[msgTab] ?? defaultBody(ev, msgTab), tok = `{${key}}`;
-    const at = el ? el.selectionStart : cur.length;
-    setDirty(true);
-    setMsg((m) => ({ ...m, [msgTab]: cur.slice(0, at) + tok + cur.slice(at) }));
-    requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(at + tok.length, at + tok.length); });
-  };
 
   const save = async () => {
     const r = build();
@@ -257,21 +262,25 @@ export function AlertRulePopup({ open, onClose, step, api, rule, doc }: { open: 
           {/* 4 ข้อความ */}
           <section className={box}>
             {head(4, "ข้อความ", "Message", "i:pencil")}
-            <label className="flex items-center gap-2"><span className="w-16 text-slate-500">{t("ชื่อกฎ", "Rule name")}</span><input value={title} onChange={(e) => mark(setTitle)(e.target.value)} placeholder={autoTitle} className={`${sel} flex-1 min-w-0`} /></label>
-            <label className="flex items-center gap-2"><span className="w-16 text-slate-500">{t("หัวข้อ", "Title")}</span><input value={msg.title ?? ""} onChange={(e) => mark(setMsg)({ ...msg, title: e.target.value })} placeholder={defaultTitle(ev)} className={`${sel} flex-1 min-w-0`} /></label>
+            <label className="block space-y-1"><span className="text-slate-500 flex items-center gap-1.5">{t("ชื่อกฎ", "Rule name")}{title === null && <span className="text-[10.5px] text-emerald-700 bg-emerald-50 rounded px-1">{t("ตั้งให้อัตโนมัติ", "auto")}</span>}</span>
+              <ERPInput value={title ?? autoTitle} onChange={(e) => mark(setTitle)(e.target.value)} example={autoTitle} className="!h-8 text-[12.5px]" /></label>
+            <div className="space-y-1"><div className="text-slate-500 flex items-center gap-1.5">{t("หัวข้อ", "Title")}{msg.title === undefined && <span className="text-[10.5px] text-emerald-700 bg-emerald-50 rounded px-1">{t("ตั้งให้อัตโนมัติ", "auto")}</span>}
+              {msg.title !== undefined && <button type="button" onClick={() => mark(setMsg)({ ...msg, title: undefined })} className="ml-auto text-[11.5px] text-slate-500 hover:underline">{t("กลับไปใช้ข้อความอัตโนมัติ", "Back to auto text")}</button>}</div>
+              <IconTextBox single noBold value={msg.title ?? defaultTitle(ev)} onChange={(v) => mark(setMsg)({ ...msg, title: v })} example={defaultTitle(ev)} vars={vars} ariaLabel={t("หัวข้อ", "Title")} /></div>
             {msgOpts.length > 0 && <Choice use="section" label={t("ข้อความของช่องทาง", "Message for channel")} options={msgOpts} value={msgTab} onChange={setMsgTab} />}
-            <textarea ref={bodyRef} rows={4} value={msg[msgTab] ?? defaultBody(ev, msgTab)} onChange={(e) => mark(setMsg)({ ...msg, [msgTab]: e.target.value })} className="w-full rounded-lg border border-slate-200 p-2 text-[12.5px] font-mono" />
-            <div className="flex flex-wrap gap-1">{vars.map((v) => <button key={v.key} type="button" onClick={() => insertVar(v.key)} className="h-6 px-2 rounded-md bg-slate-100 text-[11.5px] hover:bg-amber-100">{`{${v.key}}`}</button>)}
-              {msg[msgTab] && <button type="button" onClick={() => mark(setMsg)({ ...msg, [msgTab]: undefined })} className="h-6 px-2 text-[11.5px] text-slate-500 hover:underline">{t("คืนค่าเริ่มต้น", "Reset")}</button>}</div>
+            <div className="space-y-1"><div className="text-slate-500 flex items-center gap-1.5">{t("ข้อความ", "Message")}{msg[msgTab] === undefined && <span className="text-[10.5px] text-emerald-700 bg-emerald-50 rounded px-1">{t("ตั้งให้อัตโนมัติ", "auto")}</span>}
+              {msg[msgTab] !== undefined && <button type="button" onClick={() => mark(setMsg)({ ...msg, [msgTab]: undefined })} className="ml-auto text-[11.5px] text-slate-500 hover:underline">{t("กลับไปใช้ข้อความอัตโนมัติ", "Back to auto text")}</button>}</div>
+              <IconTextBox key={msgTab} value={msg[msgTab] ?? defaultBody(ev, msgTab)} onChange={(v) => mark(setMsg)({ ...msg, [msgTab]: v })} example={defaultBody(ev, msgTab)} vars={vars} single={msgTab === "tv"} ariaLabel={t("ข้อความ", "Message")} /></div>
+            {msgTab === "discord" && chs.has("discord") && <div className={sub}><DiscordCardEditor value={card} onChange={mark(setCard)} doc={ev.doc} vars={vars} /></div>}
             <div className="text-slate-500">{t("ตัวอย่างจากใบล่าสุด", "Preview from latest document")}{preview?.sample ? ` (${preview.sample.no})` : ""}</div>
             {!rendered ? <div className="text-slate-400">{preview ? t("ยังไม่มีเอกสารชนิดนี้", "No documents of this type yet") : t("กำลังโหลด…", "Loading…")}</div>
               : msgTab === "tv" ? (
                 <div className="rounded-2xl bg-slate-900 p-3 flex items-center gap-3"><span className="h-11 w-11 shrink-0 rounded-xl inline-flex items-center justify-center text-white" style={{ background: EV_TONES[tv.tone].color }}><Icon value={tv.icon ?? "i:bell"} size={22} /></span>
-                  <div className="min-w-0"><div className="text-white font-semibold text-[15px] truncate">{rendered.title}</div><div className="text-slate-300 text-[12.5px]">{rendered.bodies.tv}</div></div></div>
+                  <div className="min-w-0"><div className="text-white font-semibold text-[15px] truncate">{plainChannelText(rendered.title)}</div><div className="text-slate-300 text-[12.5px]">{plainChannelText(rendered.bodies.tv ?? "")}</div></div></div>
               ) : msgTab === "discord" ? (
-                <div className="rounded-lg bg-[#313338] p-3 text-[12.5px] text-slate-100"><div className="font-semibold">{rendered.title}</div><div className="whitespace-pre-wrap text-slate-300">{rendered.bodies.discord}</div></div>
+                <DiscordCardPreview spec={card} doc={ev.doc} ruleName={title?.trim() || autoTitle} data={{ title: rendered.title, body: rendered.bodies.discord ?? "", fields: rendered.fields ?? [], image: rendered.image, status: rendered.status, print: rendered.print }} />
               ) : (
-                <div className="rounded-lg bg-slate-50 border border-slate-100 p-3"><div className="font-medium text-slate-800">{rendered.title}</div><div className="whitespace-pre-wrap text-slate-600">{rendered.bodies[msgTab]}</div></div>
+                <div className="rounded-lg bg-slate-50 border border-slate-100 p-3"><div className="font-medium text-slate-800">{plainChannelText(rendered.title)}</div><div className="whitespace-pre-wrap text-slate-600">{plainChannelText(rendered.bodies[msgTab] ?? "")}</div></div>
               )}
           </section>
         </div>

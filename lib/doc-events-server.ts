@@ -17,6 +17,10 @@ import { enqueueDiscordEvent } from "@/lib/discord-events-server";
 import { discordDmChannel, discordSend, discordReady } from "@/lib/discord";
 import { pushTvFlowAlert } from "@/lib/tv-dashboard-server";
 import { STEPS_ENTITY_TYPE, isDocEventTrigger, type FlowRule, type FlowStepsScene } from "@/lib/flow-steps";
+import { r2ImageUrl } from "@/lib/r2-image";
+import { plainChannelText } from "@/lib/msg-icons";
+import { DEFAULT_CARD, buildCardMessage, cardColor, type CardField, type CardMessage } from "@/lib/discord-card";
+import { discordIconTexts, moveTitleIcons } from "@/lib/discord-emoji-server";
 import {
   EV_DOCS, EV_CHANNELS, EV_TONES, channelOfAct, defaultBody, defaultTitle, docNo, evCondsPass, evContext, evMatch, fillTemplate, watchPairs,
   type EvChannel, type EvDoc, type EvEventInfo,
@@ -102,7 +106,42 @@ export async function recipients(admin: Admin, rule: FlowRule, row: Row | null):
 }
 
 // ── ข้อความ ──
-export type Rendered = { title: string; bodies: Partial<Record<EvChannel, string>>; link: string; docId: string; no: string };
+/** title/bodies/fields ยังมีโทเคนไอคอน {i:key} + **ตัวหนา** — ตัวส่งแปลงตามช่องทางเอง (plainChannelText / discordCard) */
+export type Rendered = { title: string; bodies: Partial<Record<EvChannel, string>>; link: string; docId: string; no: string; fields?: CardField[]; image?: string | null; print?: string | null; status?: string | null; doc?: EvDoc };
+
+/** รูปของใบ (ปกงาน · รูปของที่ขอซื้อ · รูปปก SKU → รุ่น) → ลิงก์เต็มที่ Discord โหลดได้ · ไม่มี = null */
+export async function docImage(admin: Admin, doc: EvDoc, row: Row): Promise<string | null> {
+  const im = EV_DOCS[doc].img;
+  if (!im) return null;
+  const full = (key: string | null | undefined) => (key && !/^sb:/.test(key) ? absoluteUrl(r2ImageUrl(key, 600) ?? "") ?? null : null);
+  try {
+    if (im.r2 && row[im.r2]) return full(String(row[im.r2]));
+    if (im.sku && row[im.sku]) {
+      const { data } = await admin.from("skus_v2").select("cover_image_r2_key, parent_sku_id").eq("code", String(row[im.sku]).trim()).limit(1).maybeSingle();
+      const s = data as Row | null;
+      if (s?.cover_image_r2_key) return full(String(s.cover_image_r2_key));
+      if (s?.parent_sku_id) { const { data: p } = await admin.from("parent_skus_v2").select("cover_image_r2_key").eq("id", String(s.parent_sku_id)).maybeSingle(); return full((p as Row | null)?.cover_image_r2_key as string); }
+    }
+    if (im.parent && row[im.parent]) {
+      const { data: p } = await admin.from("parent_skus_v2").select("cover_image_r2_key").eq("code", String(row[im.parent]).trim()).limit(1).maybeSingle();
+      return full((p as Row | null)?.cover_image_r2_key as string);
+    }
+  } catch { /* รูปไม่ใช่เรื่องหลัก */ }
+  return null;
+}
+export const docPrintUrl = (doc: EvDoc, id: string): string | null => (EV_DOCS[doc].print && /^[0-9a-f-]{36}$/i.test(id) ? appUrl(EV_DOCS[doc].print!.replace("{id}", id)) : null);
+
+/** การ์ด Discord ของ 1 ข้อความ (ไอคอน → อีโมจิของบอท · หัวเรื่องไม่วาดอีโมจิ → ย้ายไปเนื้อหา) */
+export async function discordCard(admin: Admin, rule: FlowRule, m: Pick<Rendered, "title" | "bodies" | "link" | "fields" | "image" | "print" | "status" | "doc" | "docId">, opts: { test?: boolean } = {}): Promise<CardMessage> {
+  const spec = rule.card ?? DEFAULT_CARD;
+  const moved = moveTitleIcons(m.title, m.bodies.discord ?? "");
+  const fields = m.fields ?? [];
+  const [title, body, ...vals] = await discordIconTexts(admin, [moved.title, moved.body, ...fields.flatMap((f) => [f.name, f.value])]);
+  return buildCardMessage({
+    spec, title: title.replace(/<a?:\w+:\d+>/g, "").trim() || m.title, body, fields: fields.map((_, i) => ({ name: vals[i * 2], value: vals[i * 2 + 1] })),
+    color: cardColor(spec, m.status), open: m.link, print: m.print, image: m.image, doc: m.doc, id: m.docId, footer: rule.title, test: opts.test,
+  });
+}
 async function personName(admin: Admin, rule: FlowRule, row: Row | null): Promise<string | null> {
   if (!rule.ev || !row) return null;
   const d = EV_DOCS[rule.ev.doc];
@@ -118,15 +157,22 @@ export async function renderRule(admin: Admin, rule: FlowRule, row: Row, ev: EvE
   const title = fillTemplate(rule.msg?.title || defaultTitle(spec), ctx);
   const bodies: Partial<Record<EvChannel, string>> = {};
   for (const c of Object.keys(EV_CHANNELS) as EvChannel[]) bodies[c] = fillTemplate(rule.msg?.[c] || defaultBody(spec, c), ctx);
-  return { title, bodies, link, docId: String(row.id ?? ""), no: docNo(spec.doc, row) };
+  const docId = String(row.id ?? "");
+  const wantsDiscord = rule.auto.acts.some((a) => a.key === EV_CHANNELS.discord.act);
+  const card = rule.card ?? DEFAULT_CARD;
+  const fields = (card.fields ?? []).map((f) => ({ name: fillTemplate(f.name, ctx), value: fillTemplate(f.value, ctx) }));
+  const image = wantsDiscord && card.image ? await docImage(admin, spec.doc, row) : null;
+  return { title, bodies, link, docId, no: docNo(spec.doc, row), fields, image, print: docPrintUrl(spec.doc, docId), status: (ev.new_status ?? row.status ?? null) as string | null, doc: spec.doc };
 }
 
 // ── ส่ง ──
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c] as string));
 type Sent = Partial<Record<EvChannel, number | boolean>>;
 /** ส่ง 1 ข้อความ (ใบเดียว หรือสรุปรวม) ทุกช่องทางของกฎ · people = ผู้รับ (ในระบบ/อีเมล/LINE รายคน) */
-export async function deliver(admin: Admin, rule: FlowRule, msg: { title: string; bodies: Partial<Record<EvChannel, string>>; link: string }, ppl: Person[]): Promise<Sent> {
+export async function deliver(admin: Admin, rule: FlowRule, raw: { title: string; bodies: Partial<Record<EvChannel, string>>; link: string } & Partial<Rendered>, ppl: Person[]): Promise<Sent> {
   const chs = new Set(channelsOf(rule));
+  // LINE / อีเมล / ในระบบ / ทีวี: ตัดเครื่องหมายตัวหนา + ไอคอนเส้นเป็นอีโมจิ (F1)
+  const msg = { ...raw, title: plainChannelText(raw.title), bodies: Object.fromEntries(Object.entries(raw.bodies).map(([k, v]) => [k, plainChannelText(v ?? "")])) as Partial<Record<EvChannel, string>> };
   const sent: Sent = {};
   const linkPath = msg.link;
   if (chs.has("app") && ppl.length) {
@@ -153,8 +199,9 @@ export async function deliver(admin: Admin, rule: FlowRule, msg: { title: string
     sent.email = n;
   }
   if (chs.has("discord")) {
+    const card = await discordCard(admin, rule, { ...raw, docId: raw.docId ?? "" }).catch(() => null);
     const q = await enqueueDiscordEvent(admin, "flow_rule", {
-      vars: { rule: rule.title, title: msg.title, body: msg.bodies.discord ?? "", link: msg.link }, link: msg.link, sendNow: true,
+      vars: { rule: rule.title, title: msg.title, body: msg.bodies.discord ?? "", link: msg.link, ...(card ? { card } : {}) }, link: msg.link, sendNow: true,
       channelId: rule.discord?.channel_id ?? null, channelName: rule.discord?.channel_name ?? null,
     }).catch(() => null);
     sent.discord = !!q;
@@ -348,17 +395,17 @@ export async function testRule(admin: Admin, rule: FlowRule, userId: string): Pr
   if (!p.rendered || !me) return { sent, skipped: ["ยังไม่มีเอกสารตัวอย่าง"] };
   const m = p.rendered, title = `[ทดสอบ] ${m.title}`;
   const chs = new Set(channelsOf(rule));
-  const { error } = await admin.from("erp_notifications").insert({ user_id: me.id, event_type: "flow_rule.test", title, body: m.bodies.app ?? "", link_url: m.link, priority: "normal" });
+  const { error } = await admin.from("erp_notifications").insert({ user_id: me.id, event_type: "flow_rule.test", title: plainChannelText(title), body: plainChannelText(m.bodies.app ?? ""), link_url: m.link, priority: "normal" });
   if (!error) sent.push("ในระบบ");
   if (chs.has("email")) {
-    if (me.email && emailConfigured()) { const r = await sendEmail({ to: me.email, subject: title, html: `<p><b>${esc(title)}</b></p><p>${esc(m.bodies.email ?? "").replace(/\n/g, "<br>")}</p>`, text: `${title}\n${m.bodies.email ?? ""}` }).catch(() => null); (r?.ok ? sent : skipped).push(r?.ok ? `อีเมล ${me.email}` : "อีเมล (ส่งไม่สำเร็จ)"); }
+    if (me.email && emailConfigured()) { const et = plainChannelText(title), eb = plainChannelText(m.bodies.email ?? ""); const r = await sendEmail({ to: me.email, subject: et, html: `<p><b>${esc(et)}</b></p><p>${esc(eb).replace(/\n/g, "<br>")}</p>`, text: `${et}\n${eb}` }).catch(() => null); (r?.ok ? sent : skipped).push(r?.ok ? `อีเมล ${me.email}` : "อีเมล (ส่งไม่สำเร็จ)"); }
     else skipped.push("อีเมล (ไม่มีอีเมล/ยังไม่ได้ตั้งระบบอีเมล)");
   }
   if (chs.has("discord")) {
     const { data: link } = await admin.from("erp_discord_links").select("discord_user_id").eq("user_id", me.id).maybeSingle();
     const did = (link as Row | null)?.discord_user_id as string | undefined;
     if (did && discordReady().bot) {
-      try { const ch = await discordDmChannel(did); await discordSend(ch, { content: `**${title}**\n${m.bodies.discord ?? ""}`.slice(0, 1900) }); sent.push("Discord (ข้อความส่วนตัว)"); }
+      try { const ch = await discordDmChannel(did); await discordSend(ch, await discordCard(admin, rule, m, { test: true })); sent.push("Discord (ข้อความส่วนตัว · การ์ด)"); }
       catch { skipped.push("Discord (ส่งข้อความส่วนตัวไม่สำเร็จ)"); }
     } else skipped.push("Discord (ยังไม่ได้ผูกบัญชี Discord กับ ERP)");
   }
