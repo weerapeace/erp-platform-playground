@@ -46,7 +46,7 @@ function BasicModeSettingsModal({ onClose }: { onClose: () => void }) {
   const load = useCallback(async () => {
     setErr(null);
     try {
-      const r = await apiFetch("/api/admin/roles");
+      const r = await apiFetch(`/api/admin/roles?_=${Date.now()}`, { cache: "no-store" });   // API ตั้ง cache 10 นาที → ข้ามเพื่อเห็นค่าล่าสุดหลังติ๊ก
       const j = (await r.json()) as RolesPermissionsResponse;
       if (!r.ok || j.error) throw new Error(j.error ?? `HTTP ${r.status}`);
       setRoles(j.roles.filter((x) => x.active));
