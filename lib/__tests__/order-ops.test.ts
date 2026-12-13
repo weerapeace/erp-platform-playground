@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { commandIconOf,
+  engraveCharCount,
   canMoveCase,
   choiceGroups,
   cleanCommandDetails,
@@ -198,5 +199,14 @@ describe("engraveSaveError — ชื่อว่างบันทึกได�
     expect(engraveSaveError("   ", [])).toBeNull();
     expect(engraveSaveError("Nann", [])).toBeNull();
     expect(engraveSaveError("ชื่อไทย", [])).toMatch(/สลักทำไม่ได้/);
+  });
+});
+
+describe("engraveCharCount", () => {
+  it("นับช่องว่างระหว่างคำ ไม่นับหัวท้าย · สัญลักษณ์ = 1 ตัว", () => {
+    expect(engraveCharCount("Pim Thanaronms")).toBe(14);
+    expect(engraveCharCount("  Nann  ")).toBe(4);
+    expect(engraveCharCount("A ♥ B")).toBe(5);
+    expect(engraveCharCount("")).toBe(0);
   });
 });

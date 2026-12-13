@@ -15,7 +15,7 @@ import { EngraveLookImage, EngraveLookImageActions, engraveSheetToBlob, useEngra
 import { LoadingState } from "@/components/state-views";
 import { engraveLookReady, engravePosOf, type EngraveModelRow } from "@/lib/engrave-look";
 import { opsJson } from "../shared";
-import { DEFAULT_ENGRAVE_FONT, ENGRAVE_POSITIONS, ENGRAVE_POSITION_EN, ENGRAVE_TYPES, ENGRAVE_TYPE_EN, type EngravePosition, type EngraveType } from "@/lib/order-ops";
+import { DEFAULT_ENGRAVE_FONT, engraveCharCount, ENGRAVE_POSITIONS, ENGRAVE_POSITION_EN, ENGRAVE_TYPES, ENGRAVE_TYPE_EN, type EngravePosition, type EngraveType } from "@/lib/order-ops";
 import { PREVIEW_MAX_COLORS, sheetTiles, toggleColor, type PreviewEngrave, type PreviewStyle } from "@/lib/customer-preview";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { tr } from "@/lib/lang";
@@ -83,13 +83,20 @@ export function EngraveTab({ value, onChange, brand, onBrandGuess, specials, fon
   const headTitle = [brandName, t("ตัวอย่างงานสลักชื่อ", "Engraving preview")].filter(Boolean).join(" · ");
   const note = t("ภาพตัวอย่าง สีและตำแหน่งจริงอาจต่างเล็กน้อย", "Sample image — actual colour and position may differ slightly");
   const ready = look ? engraveLookReady(look) : false;
+  // จำนวนตัวอักษร (นับช่องว่าง) + จำนวนที่รุ่นนี้รับ (ค่าเว็บร้าน) · แถบรายละเอียด "สลักคำว่าอะไร" บนแผ่น + ในรูปที่บันทึก/คัดลอก
+  const charCount = engraveCharCount(value.text);
+  const charLimit = look?.config && ready ? look.config.maxChars : null;
+  const detail = charCount > 0 ? {
+    main: t(`ข้อความที่สลัก: "${value.text.trim()}"`, `Engraved text: "${value.text.trim()}"`),
+    sub: [t(`${charCount} ตัวอักษร (นับช่องว่าง)`, `${charCount} characters (incl. spaces)`), t(`ฟอนต์ ${font}`, `Font ${font}`), `${t("ตำแหน่ง", "Position")} ${posLabel(value.position)}`].join(" · "),
+  } : null;
 
   const getBlob = (type: "image/jpeg" | "image/png") => {
     const list: EngraveSheetTile[] = tiles.flatMap((x, i) => {
       const box = tileRefs.current[i];
       return box ? [{ box, label: `${typeLabel(x.type)} · ${colorName(x.colorId)}` }] : [];
     });
-    return engraveSheetToBlob(list, { cols, type, header: showHeader ? { title: headTitle, sub: dateLabel, logoKey: brand?.logo_url ?? null, color: brand?.color ?? null, note } : null });
+    return engraveSheetToBlob(list, { cols, type, detail, header: showHeader ? { title: headTitle, sub: dateLabel, logoKey: brand?.logo_url ?? null, color: brand?.color ?? null, note } : null });
   };
 
   const styleBtn = (s: PreviewStyle, label: string) => (
@@ -142,7 +149,7 @@ export function EngraveTab({ value, onChange, brand, onBrandGuess, specials, fon
           </div>
         )}
         <EngraveNameInput value={value.text} onChange={(v) => onChange({ text: v })} specials={specials} label={t("ชื่อที่จะสลัก", "Name to engrave")}
-          fixHint={t("ลองชื่ออื่น หรือแจ้งลูกค้าก่อน", "try another name or tell the customer first")} maxLength={40} />
+          fixHint={t("ลองชื่ออื่น หรือแจ้งลูกค้าก่อน", "try another name or tell the customer first")} maxLength={40} showCount countLimit={charLimit} />
         {fonts.length > 1 && (
           <div>
             <div className="mb-1 text-xs font-medium text-slate-500">{t("ฟอนต์", "Font")}</div>
@@ -209,6 +216,12 @@ export function EngraveTab({ value, onChange, brand, onBrandGuess, specials, fon
                     {brand?.logo_url && <img key={brand.logo_url} src={r2ImageUrl(brand.logo_url, 200) ?? ""} alt="" className="h-9 w-auto max-w-[120px] object-contain" onError={(e) => { e.currentTarget.style.display = "none"; }} />}
                     <span className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-800">{headTitle}</span>
                     <span className="shrink-0 text-xs text-slate-500">{dateLabel}</span>
+                  </div>
+                )}
+                {detail && (
+                  <div className="mb-3 rounded-md border border-slate-200 bg-slate-50 px-3 py-2">
+                    <div className="break-words text-sm font-semibold text-slate-900">{detail.main}</div>
+                    <div className="text-[11px] text-slate-600">{detail.sub}</div>
                   </div>
                 )}
                 <div className={`grid gap-2 ${cols === 3 ? "grid-cols-2 sm:grid-cols-3" : cols === 2 ? "grid-cols-2" : "grid-cols-1"}`}>

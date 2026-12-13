@@ -58,6 +58,11 @@ export function invalidEngraveChars(text: string, specials: readonly string[]): 
   return bad;
 }
 
+/** จำนวนตัวอักษรที่จะสลัก — นับช่องว่างระหว่างคำด้วย (ไม่นับช่องว่างหัวท้าย) · นับตามตัวที่เห็น (♥ = 1 ตัว) */
+export function engraveCharCount(text: string): number {
+  return [...(text || "").trim()].length;
+}
+
 /** ตรวจชื่อสลักก่อนบันทึก — คืนข้อความผิดพลาดภาษาคน หรือ null */
 export function engraveTextError(text: string, specials: readonly string[]): string | null {
   const s = (text || "").trim();

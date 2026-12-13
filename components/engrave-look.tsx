@@ -164,12 +164,14 @@ async function boxToBlob(box: HTMLElement, type: "image/jpeg" | "image/png"): Pr
 export type EngraveSheetTile = { box: HTMLElement; label: string };
 /** หัวแผ่น (ข้อเสนอ 2 หน้าทำตัวอย่างให้ลูกค้า): โลโก้แบรนด์ + ชื่อ + บรรทัดรอง (วันที่) + หมายเหตุท้ายแผ่น */
 export type EngraveSheetHeader = { title: string; sub?: string; logoKey?: string | null; color?: string | null; note?: string };
+/** แถบรายละเอียดเหนือรูป (โชว์แม้ปิดหัวแผ่น) เช่น main = ข้อความที่สลัก · sub = จำนวนตัวอักษร · ฟอนต์ · ตำแหน่ง */
+export type EngraveSheetDetail = { main: string; sub?: string };
 
 /**
  * แผ่นตัวอย่างหลายรูป → ไฟล์รูปเดียว (หัวแผ่น + รูปเรียงตาราง + ป้ายใต้รูป) — ส่งลูกค้าในแชตทีเดียว
  * ใช้ที่ /order-ops/customer-preview (เทียบหลายสี × ทั้ง 3 แบบ) · รูปแต่ละช่องทำแบบเดียวกับปุ่มบันทึกรูปเดี่ยว (boxToCanvas)
  */
-export async function engraveSheetToBlob(tiles: EngraveSheetTile[], opts: { cols: number; header?: EngraveSheetHeader | null; type: "image/jpeg" | "image/png" }): Promise<Blob> {
+export async function engraveSheetToBlob(tiles: EngraveSheetTile[], opts: { cols: number; header?: EngraveSheetHeader | null; detail?: EngraveSheetDetail | null; type: "image/jpeg" | "image/png" }): Promise<Blob> {
   if (!tiles.length) throw new Error(tr("ยังไม่มีรูป", "No image yet"));
   const cols = Math.max(1, Math.min(opts.cols, tiles.length));
   const tileW = cols >= 3 ? 560 : cols === 2 ? 760 : 1100;
@@ -180,9 +182,11 @@ export async function engraveSheetToBlob(tiles: EngraveSheetTile[], opts: { cols
   const rowH = Array.from({ length: rows }, (_, r) => Math.max(...hs.slice(r * cols, r * cols + cols)));
   const head = opts.header ?? null;
   const headH = head ? 116 : 0;
+  const detail = opts.detail?.main ? opts.detail : null;
+  const detailH = detail ? (detail.sub ? 104 : 70) + 20 : 0;
   const noteH = head?.note ? 54 : 0;
   const W = pad * 2 + cols * tileW + (cols - 1) * gap;
-  const H = pad + headH + rowH.reduce((a, h) => a + h + labelH, 0) + (rows - 1) * gap + noteH + pad;
+  const H = pad + headH + detailH + rowH.reduce((a, h) => a + h + labelH, 0) + (rows - 1) * gap + noteH + pad;
   const c = document.createElement("canvas");
   c.width = W; c.height = H;
   const ctx = c.getContext("2d");
@@ -220,6 +224,25 @@ export async function engraveSheetToBlob(tiles: EngraveSheetTile[], opts: { cols
     ctx.fillStyle = head.color || "#e2e8f0";
     ctx.fillRect(pad, y + 92, W - pad * 2, 4);
     y += headH;
+  }
+  if (detail) {
+    const boxH = detailH - 20;
+    ctx.fillStyle = "#f8fafc";
+    ctx.fillRect(pad, y, W - pad * 2, boxH);
+    ctx.strokeStyle = "#e2e8f0";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(pad + 1, y + 1, W - pad * 2 - 2, boxH - 2);
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "left";
+    ctx.fillStyle = "#0f172a";
+    ctx.font = `600 32px ${fam}`;
+    ctx.fillText(detail.main, pad + 24, y + 38, W - pad * 2 - 48);
+    if (detail.sub) {
+      ctx.fillStyle = "#475569";
+      ctx.font = `400 24px ${fam}`;
+      ctx.fillText(detail.sub, pad + 24, y + 78, W - pad * 2 - 48);
+    }
+    y += detailH;
   }
   ctx.textBaseline = "middle";
   ctx.textAlign = "center";

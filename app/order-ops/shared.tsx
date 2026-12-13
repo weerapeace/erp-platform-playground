@@ -22,7 +22,7 @@ import { tr } from "@/lib/lang";
 import { SkuPicker, type SkuPickerValue } from "@/components/pickers";
 import { PlatformOrderPicker } from "@/components/platform-order-picker";
 import { r2ImageUrl } from "@/lib/r2-image";
-import { COMMAND_BOX_LABEL, commandBoxOf, engraveTextError, guessCommandBox, isCommandBox, type CommandBox } from "@/lib/order-ops";
+import { COMMAND_BOX_LABEL, commandBoxOf, engraveCharCount, engraveTextError, guessCommandBox, isCommandBox, type CommandBox } from "@/lib/order-ops";
 
 export type Tone = "neutral" | "accent" | "warning" | "success" | "danger";
 
@@ -184,16 +184,30 @@ export function Field({ label, children, hint }: { label: string; children: Reac
 export const inputCls = "w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-sky-500 focus:outline-none";
 
 /** ช่องชื่อสลัก + ปุ่มตัวพิเศษ + ข้อความเตือน (ฟอร์มคำสั่งพิเศษ + หน้าทำตัวอย่างให้ลูกค้า) */
-export function EngraveNameInput({ value, onChange, specials, label, onManage, fixHint, maxLength }: { value: string; onChange: (v: string) => void; specials: string[]; label: string; onManage?: () => void; /** ต่อท้ายข้อความเตือน (ค่าเริ่ม "แก้ก่อนบันทึก") */ fixHint?: string; maxLength?: number }) {
+export function EngraveNameInput({ value, onChange, specials, label, onManage, fixHint, maxLength, showCount, countLimit }: { value: string; onChange: (v: string) => void; specials: string[]; label: string; onManage?: () => void; /** ต่อท้ายข้อความเตือน (ค่าเริ่ม "แก้ก่อนบันทึก") */ fixHint?: string; maxLength?: number; /** โชว์จำนวนตัวอักษร (นับช่องว่าง) */ showCount?: boolean; /** จำนวนที่รุ่นนี้รับ (ค่าเว็บร้าน) — เกิน = เตือนสีส้ม ไม่บล็อก */ countLimit?: number | null }) {
   const t = useT();
   const err = value.trim() ? engraveTextError(value, specials) : null;
+  const n = engraveCharCount(value);
+  const over = !!countLimit && n > countLimit;
+  const countEl = showCount && n > 0 ? (
+    <span className={`shrink-0 text-xs ${over ? "font-medium text-amber-700" : "text-slate-500"}`}>
+      {over && <Icon name="alert-triangle" className="mr-1 inline h-3.5 w-3.5" />}
+      {t(`${n} ตัวอักษร (นับช่องว่าง)`, `${n} characters (incl. spaces)`)}
+      {countLimit ? t(` · รุ่นนี้รับไม่เกิน ${countLimit}`, ` · max ${countLimit} for this model`) : ""}
+    </span>
+  ) : null;
   return (
     <div>
       <Field label={label}>
         <input value={value} onChange={(e) => onChange(e.target.value)} maxLength={maxLength} placeholder={t("เช่น Pitchayapa", "e.g. Pitchayapa")} className={`${inputCls} ${err ? "border-rose-400 focus:border-rose-500" : ""}`} />
       </Field>
-      {err ? <p className="mt-1 text-xs text-rose-600"><Icon name="alert-triangle" className="mr-1 inline h-3.5 w-3.5" />{err} — {fixHint ?? t("แก้ก่อนบันทึก", "fix before saving")}</p>
-        : value.trim() ? <p className="mt-1 text-xs text-emerald-700"><Icon name="check" className="mr-1 inline h-3.5 w-3.5" />{t("สลักได้ทุกตัว", "All characters can be engraved")}</p> : null}
+      {value.trim() ? (
+        <div className="mt-1 flex flex-wrap items-start justify-between gap-x-2 gap-y-0.5">
+          {err ? <p className="text-xs text-rose-600"><Icon name="alert-triangle" className="mr-1 inline h-3.5 w-3.5" />{err} — {fixHint ?? t("แก้ก่อนบันทึก", "fix before saving")}</p>
+            : <p className="text-xs text-emerald-700"><Icon name="check" className="mr-1 inline h-3.5 w-3.5" />{t("สลักได้ทุกตัว", "All characters can be engraved")}</p>}
+          {countEl}
+        </div>
+      ) : null}
       <div className="mt-1.5 flex flex-wrap items-center gap-1">
         <span className="text-xs text-slate-500">{t("ตัวพิเศษ:", "Special characters:")}</span>
         {specials.map((c) => <button key={c} type="button" onClick={() => onChange(value + c)} className="min-w-[30px] rounded-md border border-slate-200 px-1.5 py-0.5 text-sm hover:bg-slate-50">{c}</button>)}
