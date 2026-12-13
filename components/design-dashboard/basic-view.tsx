@@ -1,7 +1,7 @@
 "use client";
 /**
  * 🧩 โหมดง่าย ของหน้าดีไซน์แดชบอร์ด (เจ้าของเลือก 2026-12-11) — สำหรับพนักงาน
- *   รายการการ์ดงาน (รูป · ชื่อ · แบรนด์ · สถานะ · วันส่ง) + ค้นหา + เลือกแบรนด์ + ตัวกรอง 4 ปุ่ม + ปุ่ม "+ งานใหม่" ใหญ่
+ *   รายการการ์ดงาน (รูป · ชื่อ · แบรนด์ · สถานะ · วันส่ง) + ค้นหา + แถวโลโก้แบรนด์ (กดกรอง · 2026-12-13 แทนดรอปดาวน์) + ตัวกรอง 4 ปุ่ม + ปุ่ม "+ งานใหม่" ใหญ่
  *   ซ่อน: แคนวาส/ไอเดีย/ปฏิทิน · ตั้งค่าแบรนด์/คอลัมน์/สถานะ/การ์ด · ตัวกรองเยอะ · โหมดเลือกหลายใบ · ธีม
  *   กดการ์ด = เปิดใบงาน (ป๊อปเดิม · ในโหมดง่ายเป็นขั้น ๆ) · ข้อมูลชุดเดียวกับโหมดเต็ม
  *   ของกลาง: Icon · useT · dashboard-helpers (CardDue · sheetCoverUrl · daysUntil · isUrgent)
@@ -11,11 +11,21 @@ import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import type { DesignSheetListItem } from "@/app/api/design-sheets/route";
 import type { StatusMeta } from "@/lib/design-sheets-meta";
-import { CardDue, LoadingCard, brandKeyOf, brandNameOf, daysUntil, isUrgent, sheetCoverUrl } from "./dashboard-helpers";
+import { CardDue, LoadingCard, brandKeyOf, brandNameOf, daysUntil, isUrgent, safeColor, sheetCoverUrl } from "./dashboard-helpers";
+import { useDesignBasicMode } from "@/lib/design-basic-mode";
+import { BasicModeAdminButton } from "./basic-mode-settings";
 
-/** ปุ่มสลับ "โหมดง่าย / โหมดเต็ม" — ใช้ทั้งหัวแดชบอร์ด (ทั้ง 2 โหมด) และหัวใบงาน */
+/** ปุ่มสลับ "โหมดง่าย / โหมดเต็ม" — ใช้ทั้งหัวแดชบอร์ด (ทั้ง 2 โหมด) และหัวใบงาน
+ *  ถูกบังคับโหมดง่าย (สิทธิ์ design.basic_only) → โชว์ป้าย "โหมดง่าย" ล็อกไว้แทนปุ่มสลับ */
 export function BasicModeToggle({ basic, onChange, compact = false }: { basic: boolean; onChange: (v: boolean) => void; compact?: boolean }) {
   const t = useT();
+  const { forced } = useDesignBasicMode();
+  if (forced) return (
+    <span title={t("ผู้ดูแลตั้งให้ตำแหน่งนี้ใช้โหมดง่าย", "Your admin set this role to Basic mode")}
+      className="inline-flex h-9 shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-slate-500">
+      <Icon name="lock" size={13} /> {!compact && t("โหมดง่าย", "Basic")}
+    </span>
+  );
   return (
     <div role="group" aria-label={t("โหมดหน้าจอ", "Screen mode")} className="inline-flex h-9 shrink-0 items-center rounded-md border border-slate-200 bg-white p-0.5 text-xs shadow-sm">
       {([[true, t("โหมดง่าย", "Basic")], [false, t("โหมดเต็ม", "Full")]] as const).map(([v, label]) => (
@@ -29,8 +39,9 @@ export function BasicModeToggle({ basic, onChange, compact = false }: { basic: b
 
 type Filter = "active" | "soon" | "overdue" | "closed";
 
-export function BasicDashboard({ sheets, statusMeta, loading, error, isPhone, onOpen, onAdd, basic, onModeChange, onRefresh }: {
+export function BasicDashboard({ sheets, statusMeta, loading, error, isPhone, onOpen, onAdd, basic, onModeChange, onRefresh, brandLogos = {} }: {
   sheets: DesignSheetListItem[]; statusMeta: StatusMeta; loading: boolean; error: string | null; isPhone: boolean;
+  brandLogos?: Record<string, string>;   // brand id → R2 key โลโก้ (จาก /api/brands — ชุดเดียวกับโหมดเต็ม)
   onOpen: (id: string) => void; onAdd: () => void; basic: boolean; onModeChange: (v: boolean) => void; onRefresh: () => void;
 }) {
   const t = useT();
@@ -38,11 +49,25 @@ export function BasicDashboard({ sheets, statusMeta, loading, error, isPhone, on
   const [brand, setBrand] = useState("");
   const [filter, setFilter] = useState<Filter>("active");
 
+  // แถวโลโก้แบรนด์: เรียงตามจำนวนงานที่เดินอยู่ (มาก → น้อย) แล้วตามชื่อ
   const brands = useMemo(() => {
-    const m = new Map<string, string>();
-    for (const s of sheets) m.set(brandKeyOf(s), brandNameOf(s));
-    return [...m.entries()].sort((a, b) => a[1].localeCompare(b[1], "th"));
-  }, [sheets]);
+    const m = new Map<string, { key: string; id: string | null; name: string; color: string; active: number }>();
+    for (const s of sheets) {
+      const k = brandKeyOf(s);
+      const b = m.get(k) ?? { key: k, id: s.brand_id, name: brandNameOf(s), color: safeColor(s.brand_color), active: 0 };
+      if (!statusMeta.finished.has(s.status)) b.active += 1;
+      m.set(k, b);
+    }
+    return [...m.values()].sort((a, b) => b.active - a.active || a.name.localeCompare(b.name, "th"));
+  }, [sheets, statusMeta]);
+  const brandMark = (b: { id: string | null; name: string; color: string } | null, on: boolean) => {
+    const logo = b?.id ? brandLogos[b.id] : undefined;
+    const ring = on ? "border-2 border-blue-500" : "border border-slate-200";
+    if (!b) return <span className={`flex h-10 w-10 items-center justify-center rounded-xl bg-white text-slate-500 ${ring}`}><Icon name="layout-grid" size={18} /></span>;
+    return logo
+      ? <img src={`/api/r2-image?key=${encodeURIComponent(logo)}`} alt="" loading="lazy" className={`h-10 w-10 rounded-xl bg-white object-contain p-0.5 ${ring}`} />
+      : <span className={`flex h-10 w-10 items-center justify-center rounded-xl text-[11px] font-semibold text-white ${ring}`} style={{ backgroundColor: b.color }}>{b.name.slice(0, 2).toUpperCase()}</span>;
+  };
 
   const scoped = useMemo(() => {
     const k = q.trim().toLowerCase();
@@ -77,6 +102,7 @@ export function BasicDashboard({ sheets, statusMeta, loading, error, isPhone, on
           <p className="truncate text-xs text-slate-500">{counts.active} {t("งานเดินอยู่", "active")}{counts.soon + counts.overdue > 0 ? <> · <span className="text-rose-600">{counts.soon + counts.overdue} {t("ต้องรีบ", "need attention")}</span></> : null}</p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
+          <BasicModeAdminButton compact={isPhone} />
           <BasicModeToggle basic={basic} onChange={onModeChange} compact={isPhone} />
           {!isPhone && (
             <button type="button" onClick={onAdd} className="inline-flex h-10 items-center gap-1.5 rounded-lg bg-slate-900 px-4 text-sm font-semibold text-white shadow-sm hover:bg-slate-800">
@@ -92,14 +118,25 @@ export function BasicDashboard({ sheets, statusMeta, loading, error, isPhone, on
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ค้นชื่องาน / รหัส / แบรนด์", "Search job name / code / brand")}
             className="h-10 w-full rounded-lg border border-slate-200 bg-white pl-8 pr-3 text-sm outline-none focus:border-blue-400" />
         </div>
-        <select value={brand} onChange={(e) => setBrand(e.target.value)} aria-label={t("แบรนด์", "Brand")}
-          className={`h-10 rounded-lg border border-slate-200 bg-white px-2 text-sm ${isPhone ? "max-w-[38%]" : "w-48"}`}>
-          <option value="">{t("ทุกแบรนด์", "All brands")}</option>
-          {brands.map(([k, n]) => <option key={k} value={k}>{n}</option>)}
-        </select>
         <button type="button" onClick={onRefresh} title={t("รีเฟรช", "Refresh")} aria-label={t("รีเฟรช", "Refresh")}
           className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-50"><Icon value="i:refresh" /></button>
       </div>
+
+      {brands.length > 1 && (
+        <div role="group" aria-label={t("แบรนด์", "Brand")} className="mt-2 flex gap-1 overflow-x-auto pb-1">
+          {[null, ...brands].map((b) => {
+            const on = b ? brand === b.key : !brand;
+            return (
+              <button key={b?.key ?? "__all__"} type="button" aria-pressed={on} title={b ? b.name : t("ทุกแบรนด์", "All brands")}
+                onClick={() => setBrand(b && brand !== b.key ? b.key : "")}
+                className="flex w-[60px] shrink-0 flex-col items-center gap-1 rounded-lg py-1 hover:bg-slate-50">
+                {brandMark(b, on)}
+                <span className={`w-full truncate text-center text-[11px] leading-tight ${on ? "font-semibold text-blue-700" : "text-slate-500"}`}>{b ? b.name : t("ทั้งหมด", "All")}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       <div className="mt-2 flex gap-1.5 overflow-x-auto pb-1">
         {chips.map(([k, label]) => (

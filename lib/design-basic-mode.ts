@@ -4,13 +4,14 @@
  *   A = แต่ละคนกดสลับ "โหมดง่าย / โหมดเต็ม" เองได้ · จำรายคนที่ user_ui_prefs (key design_basic_mode)
  *   B = ยังไม่เคยเลือกเอง → ตำแหน่ง "พนักงาน" (staff) เริ่มที่โหมดง่าย · ตำแหน่งอื่นเริ่มที่โหมดเต็ม
  *   โหมดง่ายเป็นแค่ "มุมมอง" ของข้อมูลชุดเดิม (ไม่ใช่ระบบที่ 2) — ทุกปุ่มบันทึกผ่าน API เดิม · สิทธิ์เดิมทุกอย่าง
+ *   บังคับ (2026-12-13) = มีสิทธิ์ design.basic_only (แอดมินติ๊กตำแหน่งในป๊อป "ตั้งค่าโหมดง่าย") → โหมดง่ายเสมอ ไม่มีปุ่มสลับ · แอดมินไม่ถูกบังคับ
  *   แดชบอร์ดกับป๊อปใบงานใช้ค่าร่วมกัน (cache ในหน่วยความจำ + event) — สลับที่ไหนก็เปลี่ยนตามทั้งคู่
  */
 import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@/components/auth";
 import { apiFetch } from "@/lib/api";
-import { resolveBasicMode } from "@/lib/design-basic-mode-rules";
-export { defaultBasicForRole, resolveBasicMode } from "@/lib/design-basic-mode-rules";
+import { isBasicForced, resolveBasicMode } from "@/lib/design-basic-mode-rules";
+export { defaultBasicForRole, isBasicForced, resolveBasicMode } from "@/lib/design-basic-mode-rules";
 
 const PREF_KEY = "design_basic_mode";
 const LS_KEY = "erp-design-basic-mode";
@@ -24,8 +25,9 @@ function readLocal(): boolean | null | undefined {
   try { const v = localStorage.getItem(LS_KEY); return v === "1" ? true : v === "0" ? false : undefined; } catch { return undefined; }
 }
 
-export function useDesignBasicMode(): { basic: boolean; ready: boolean; setBasic: (v: boolean) => void } {
-  const { user } = useAuth();
+export function useDesignBasicMode(): { basic: boolean; ready: boolean; forced: boolean; setBasic: (v: boolean) => void } {
+  const { user, permsReady, can } = useAuth();
+  const forced = isBasicForced(user?.role, permsReady, can("design.basic_only"));
   const [pref, setPref] = useState<boolean | null | undefined>(() => (cache !== undefined ? cache : typeof window === "undefined" ? undefined : readLocal()));
   const [loaded, setLoaded] = useState(cache !== undefined);
 
@@ -46,11 +48,12 @@ export function useDesignBasicMode(): { basic: boolean; ready: boolean; setBasic
   }, [user]);
 
   const setBasic = useCallback((v: boolean) => {
+    if (forced && !v) return;   // ถูกบังคับโหมดง่าย → สลับไปโหมดเต็มไม่ได้
     cache = v;
     try { localStorage.setItem(LS_KEY, v ? "1" : "0"); } catch { /* ไม่เป็นไร */ }
     window.dispatchEvent(new Event(EVT));
     void apiFetch("/api/user-prefs", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: PREF_KEY, value: v }) }).catch(() => {});
-  }, []);
+  }, [forced]);
 
-  return { basic: resolveBasicMode(pref, user?.role), ready: loaded || typeof pref === "boolean", setBasic };
+  return { basic: forced || resolveBasicMode(pref, user?.role), ready: loaded || typeof pref === "boolean", forced, setBasic };
 }

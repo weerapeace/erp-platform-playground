@@ -10,3 +10,9 @@ export function defaultBasicForRole(role: string | null | undefined): boolean {
 export function resolveBasicMode(pref: boolean | null | undefined, role: string | null | undefined): boolean {
   return typeof pref === "boolean" ? pref : defaultBasicForRole(role);
 }
+
+/** บังคับโหมดง่าย (สลับไปโหมดเต็มไม่ได้): มีสิทธิ์ design.basic_only (แอดมินติ๊กให้ตำแหน่ง/รายคน) · แอดมินไม่ถูกบังคับเสมอ
+ *  ต้องรอสิทธิ์จริงจากฐานข้อมูลโหลดเสร็จก่อน (permsReady) — กันกระพริบ/บังคับผิดคน (เจ้าของสั่ง 2026-12-13) */
+export function isBasicForced(role: string | null | undefined, permsReady: boolean, hasBasicOnly: boolean): boolean {
+  return role !== "admin" && permsReady && hasBasicOnly;
+}

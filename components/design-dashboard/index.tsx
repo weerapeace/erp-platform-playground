@@ -54,6 +54,7 @@ import { useContextMenu, type ContextMenuItem } from "@/components/context-menu"
 import { useSheetCardMenu } from "./card-menu";
 import type { PickPurpose } from "./pick-action-bar";
 import { BasicDashboard, BasicModeToggle } from "./basic-view";
+import { BasicModeAdminButton } from "./basic-mode-settings";
 import { useDesignBasicMode } from "@/lib/design-basic-mode";
 
 const WorkflowStatusManager = dynamic(
@@ -1077,6 +1078,7 @@ export function DesignDashboard() {
             <a data-gg-action href="/master/design-sheets" title={t("กลับหน้า Design Sheets", "Back to Design Sheets")} className="inline-flex h-9 items-center rounded-md border border-slate-200 bg-white/85 px-3 text-sm font-medium text-slate-600 shadow-sm hover:bg-white">
               Design Sheets
             </a>
+            <BasicModeAdminButton />
             <BasicModeToggle basic={basic} onChange={setBasic} />
             <button data-gg-action onClick={refreshDashboard} title={t("รีเฟรชข้อมูล", "Refresh data")} aria-label={t("รีเฟรชข้อมูล", "Refresh data")}
               className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-slate-200 bg-white/85 text-slate-600 shadow-sm hover:bg-white">
@@ -1385,7 +1387,7 @@ export function DesignDashboard() {
       {basic ? (
         <BasicDashboard sheets={sheets} statusMeta={statusMeta} loading={loading} error={error} isPhone={isPhone}
           onOpen={(id) => openDetail(id)} onAdd={() => { setCreatePrefill(null); setCreateOpen(true); }}
-          basic={basic} onModeChange={setBasic} onRefresh={refreshDashboard} />
+          basic={basic} onModeChange={setBasic} onRefresh={refreshDashboard} brandLogos={brandLogos} />
       ) : (
         <DevicePreviewFrame layout={layout} viewport={viewport} onExitPreview={() => setDeviceMode("auto")}>{body}</DevicePreviewFrame>
       )}

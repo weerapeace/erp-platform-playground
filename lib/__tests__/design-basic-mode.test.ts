@@ -13,3 +13,14 @@ describe("โหมดง่าย ดีไซน์แดชบอร์ด", 
     expect(resolveBasicMode(undefined, "admin")).toBe(false);
   });
 });
+
+describe("บังคับโหมดง่าย (สิทธิ์ design.basic_only)", () => {
+  it("มีสิทธิ์ + โหลดสิทธิ์เสร็จ = บังคับ · แอดมินไม่ถูกบังคับ · ยังโหลดไม่เสร็จ = ยังไม่บังคับ", async () => {
+    const { isBasicForced } = await import("@/lib/design-basic-mode-rules");
+    expect(isBasicForced("staff", true, true)).toBe(true);
+    expect(isBasicForced("designer", true, true)).toBe(true);
+    expect(isBasicForced("admin", true, true)).toBe(false);
+    expect(isBasicForced("staff", false, true)).toBe(false);
+    expect(isBasicForced("staff", true, false)).toBe(false);
+  });
+});
