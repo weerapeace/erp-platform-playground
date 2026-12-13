@@ -1224,7 +1224,7 @@ export const SHARED_PARTS: SharedPart[] = [
     key: "print-presets", label: "เมนูแบบที่บันทึกของหน้าพิมพ์", code: "PrintPresetMenu", category: "print",
     source: { path: "components/print-presets" },
     what: "บันทึกหน้าตาการพิมพ์เป็นแบบหลายชุด ตั้งชื่อได้ (ของทีม/ของฉัน) · เลือกโหลด · บันทึกทับ · เปลี่ยนชื่อ · ลบ (ย้อนกลับได้) · ตั้ง/ใช้ค่าเริ่มต้น · เก็บในระบบมุมมองที่บันทึก (/api/saved-views · table_id print:<เอกสาร>) ไม่มีที่เก็บแยก",
-    when: "หน้าพิมพ์ที่ผู้ใช้ปรับหน้าตาได้แล้วอยากเก็บไว้ใช้ซ้ำ (ใช้แล้ว: ใบเสนอราคา) — ส่งเป็น leading ของ ReportLayoutControls",
+    when: "หน้าพิมพ์ที่ผู้ใช้ปรับหน้าตาได้แล้วอยากเก็บไว้ใช้ซ้ำ (ใช้แล้ว: ใบเสนอราคา) — ส่งเป็น leading ของ ReportLayoutControls · ชุดค่าตั้งอื่นที่อยากบันทึกเป็นชุดตั้งชื่อ ใช้ข้ามรายการได้ (ใช้แล้ว: ชุดตั้งค่าสลักชื่อ tableId engrave:setup — เปลี่ยนคำด้วย label/placeholder/emptyHint)",
     notWhen: "มุมมองตาราง (DataTable มีของตัวเอง) · แม่แบบในฐานข้อมูล ใช้ตัวออกแบบแม่แบบ",
     doc: "print-part-style.md",
   },

@@ -19,7 +19,7 @@ describe("เงาซ้อน (extra shadows)", () => {
     expect(normalizeFoilFx({}, "gold").extra).toEqual([]);
   });
 
-  it("กรองค่าผิด · จำกัดช่วง · สูงสุด 3 ชั้น", () => {
+  it("กรองค่าผิด · จำกัดช่วง", () => {
     const raw = [
       { kind: "drop", on: true, color: "#ff0000", opacity: 500, angle: -10, distance: 999, size: 5 },
       { kind: "glow", on: true },
@@ -28,12 +28,19 @@ describe("เงาซ้อน (extra shadows)", () => {
       makeFxShadow("inner"),
     ];
     const out = normalizeFxShadows(raw);
-    expect(out).toHaveLength(PERSONALIZE_MAX_EXTRA_SHADOWS);
+    expect(out).toHaveLength(4);
     expect(out[0]).toMatchObject({ kind: "drop", color: "#ff0000", opacity: 100, angle: 0, distance: 60 });
     expect(out[1].kind).toBe("inner");
     expect(out[1].on).toBe(false);
     expect(out[1].color).toMatch(/^#[0-9a-f]{6}$/i);
     expect(normalizeFxShadows("x")).toEqual([]);
+  });
+
+  it("เพิ่มได้หลายชั้น (เกิน 3) แต่ไม่เกินเพดานกันเครื่องค้าง", () => {
+    expect(PERSONALIZE_MAX_EXTRA_SHADOWS).toBeGreaterThanOrEqual(20);
+    const many = Array.from({ length: PERSONALIZE_MAX_EXTRA_SHADOWS + 5 }, (_, i) => makeFxShadow(i % 2 ? "inner" : "drop"));
+    expect(normalizeFxShadows(many)).toHaveLength(PERSONALIZE_MAX_EXTRA_SHADOWS);
+    expect(normalizeFxShadows(many.slice(0, 7))).toHaveLength(7);
   });
 
   it("ตัวกรองพิมพ์จม/ทอง มีชั้นเงาซ้อนเฉพาะชั้นที่เปิด", () => {

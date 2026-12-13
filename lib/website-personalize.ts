@@ -203,7 +203,8 @@ export interface PersonalizeFxShadow {
   distance: number;
   size: number;
 }
-export const PERSONALIZE_MAX_EXTRA_SHADOWS = 3;
+/** เงาซ้อนสูงสุด — เจ้าของขอ "เพิ่มได้ไม่จำกัด" (2026-12-13) · กันเครื่องค้างที่ 20 ชั้น · เว็บร้าน (src/lib/personalize.ts) ค่าเดียวกัน */
+export const PERSONALIZE_MAX_EXTRA_SHADOWS = 20;
 export const FX_SHADOW_RANGE: Record<"opacity" | "angle" | "distance" | "size", [number, number]> = {
   opacity: [0, 100],
   angle: [0, 360],
@@ -216,7 +217,7 @@ export function makeFxShadow(kind: PersonalizeFxShadow["kind"], angle = 119): Pe
     ? { kind, on: true, color: "#000000", opacity: 45, angle, distance: 6, size: 8 }
     : { kind, on: true, color: "#000000", opacity: 30, angle, distance: 4, size: 4 };
 }
-/** อ่านเงาซ้อนจาก DB (ไม่ใช่ list / ชนิดผิด = ตัดทิ้ง · สูงสุด 3) */
+/** อ่านเงาซ้อนจาก DB (ไม่ใช่ list / ชนิดผิด = ตัดทิ้ง · สูงสุด PERSONALIZE_MAX_EXTRA_SHADOWS) */
 export function normalizeFxShadows(raw: unknown): PersonalizeFxShadow[] {
   if (!Array.isArray(raw)) return [];
   const out: PersonalizeFxShadow[] = [];

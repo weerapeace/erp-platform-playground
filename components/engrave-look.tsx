@@ -345,7 +345,14 @@ function PositionPanel({ look, sample, type, position, onDirty, saveRef }: {
       <div className="min-h-0 flex-1">
         <PersonalizeEditor value={draft} onChange={setDraft} imageOptions={look.imageOptions} fallbackImageKey={look.fallbackImageKey} colors={colors}
           alwaysEdit fill enabledLabel={t("ให้ลูกค้าปั๊มบนเว็บด้วย", "Let web customers stamp too")}
-          initialSample={sample} initialStyle={engraveStyleOf(type)} initialPosition={engravePosOf(position)} />
+          initialSample={sample} initialStyle={engraveStyleOf(type)} initialPosition={engravePosOf(position)}
+          panelTop={
+            // ปุ่มบันทึกบนแผงขวา (เจ้าของหาปุ่มมุมขวาล่างไม่เจอ · 2026-12-13) — Ctrl+S อยู่ที่ปุ่มท้ายป๊อปตัวเดียว ตัวนี้ไม่จับแป้นซ้ำ
+            <span className="inline-flex items-center gap-1.5">
+              <SaveButton onSave={() => saveRef.current?.()} disabled={!dirty} size="sm" shortcut={false} title={t("บันทึก (Ctrl+S)", "Save (Ctrl+S)")} />
+              {dirty && <span className="inline-flex items-center gap-1 text-[11px] text-orange-600"><span className="h-1.5 w-1.5 rounded-full bg-orange-500" />{t("ยังไม่บันทึก", "Unsaved")}</span>}
+            </span>
+          } />
       </div>
     </div>
   );

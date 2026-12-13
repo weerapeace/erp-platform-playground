@@ -10,7 +10,7 @@
  *   🎚 จัดแต่ง — หัวข้อพับ/กางได้ (จำต่อเครื่อง): 1 สีและแบบ · 2 ตำแหน่ง · 3 เอฟเฟกต์ · 4 ตัวอักษร · 5 ฉากพรีวิว
  *     - สีและแบบ: ข้อความตัวอย่าง · พรีวิว จม/เงิน/ทอง · รายการสี = รูปเล็กพร้อมรอยปั๊มจริง (✓ ตรงค่าหลัก / ⚠ ต่าง · กด = ดูสีนั้น)
  *       · ⭐ รูปค่าหลัก = รูปของสีไหน (กดชิปสี · ย้อนกลับได้) · ฉาก · ตั้งค่าแยกสี/กลับไปใช้ค่าหลัก
- *     - บนรูป: ย้อนกลับ/ทำซ้ำ (Ctrl+Z / Ctrl+Y) มุมซ้ายบน · ป้ายบอกว่ากำลังดูอะไร มุมขวาบน (กด = ไปหัวข้อสีและแบบ) · แผงซูมมุมขวาล่าง
+ *     - บนรูป: ย้อนกลับ/ทำซ้ำ (Ctrl+Z / Ctrl+Y) มุมซ้ายบน · ป้ายบอกว่ากำลังดูอะไร มุมขวาบน (กด = ไปหัวข้อสีและแบบ) · แผงซูมมุมขวาล่าง (ถึง 1200% · ปุ่มตา/แป้น H = ซ่อนกรอบ · Space ค้าง = ดูชั่วคราว)
  *     - รูปใหญ่: Ctrl + ล้อเมาส์ = ซูมตรงเมาส์ · ปุ่มกลางเมาส์ลาก = เลื่อนรูป · มือถือ 2 นิ้ว = ซูม · ซูมแล้วลากพื้นที่ว่าง = เลื่อนรูป
  *       แผงซูมลอยมุมรูป: − % + · พอดี · ไปที่จุดปั๊ม · ซ้อนเทียบ (เงาแดงตำแหน่งค่าหลัก + รูปอ้างอิงจาง ๆ) · ล็อกตำแหน่ง
  *       กรอบปรับข้อความที่เลือก: ลากตัวหนังสือ = ย้าย · มุม = ขนาด · ปุ่มกลมด้านบน = หมุน (Shift = ทีละ 15°)
@@ -36,6 +36,8 @@ import { PersonalizeStampSvg, PZ_FONT } from "@/components/personalize-stamp";
 import { PersonalizeFxPanel } from "@/components/personalize-fx-panel";
 import { ColorCompareStrip, ColorPhotoPage, PzSection, pzKeyUrl, type PzColor, type PzCompareTile } from "@/components/personalize-editor-parts";
 import { useHistory } from "@/components/design-library/pin-shortcuts";
+import { PrintPresetMenu } from "@/components/print-presets";
+import { applyPersonalizeSetup, ownColourCount, pickPersonalizeSetup, PZ_SETUP_SETS_TABLE } from "@/lib/personalize-setup-sets";
 import { shortcutKey } from "@/lib/shortcut-key";
 import {
   PERSONALIZE_ALIGNS,
@@ -67,7 +69,8 @@ import {
 const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect;
 /** ชุดตัวพิเศษแนะนำ (มีในฟอนต์ทั่วไป) */
 const SYMBOL_PRESET = "♥ ★ ✦ ∞ ✿ ☺";
-const ZOOM_MAX = 6;
+/** ซูมสูงสุด 1200% (เจ้าของขอเพิ่มอีก 3 ระดับจาก 600% · 2026-12-13) — ปุ่ม +/− ทีละ ×1.25 */
+const ZOOM_MAX = 12;
 /** หัวข้อแผงขวา ตามลำดับปุ่มลัด Alt+1…5 */
 const SECTION_KEYS = ["view", "pos", "fx", "chars", "scene"] as const;
 const SECTIONS_LS = "erp.pzEditor.sections.v2";   // v2 (2026-12-13 เต็มจอ): เพิ่มหัวข้อ "สีและแบบ" — ค่าเดิมไม่มีหัวข้อนี้ เลยเริ่มใหม่
@@ -118,6 +121,7 @@ export function PersonalizeEditor({
   initialStyle,
   initialPosition,
   fill = false,
+  panelTop,
 }: {
   value: PersonalizeConfig;
   onChange: (next: PersonalizeConfig) => void;
@@ -137,6 +141,8 @@ export function PersonalizeEditor({
   initialPosition?: PersonalizePosition["key"];
   /** เต็มกรอบที่ห่อ (ต้องมีความสูงแน่นอน เช่น ป๊อป ERPModal bodyFlush): รูปสูงเต็มกรอบ · แผงขวาเลื่อนแยก */
   fill?: boolean;
+  /** ปุ่มเพิ่มในแถวบนสุดของแผงขวา (เช่น ปุ่มบันทึก) — อยู่หน้าเมนู "ชุดตั้งค่า" · จอเล็กอยู่ใต้แท็บ */
+  panelTop?: ReactNode;
 }) {
   const t = useT();
   const toast = useToast();
@@ -445,6 +451,11 @@ export function PersonalizeEditor({
   // ── 🔒 ล็อกตำแหน่ง · ซ้อนเทียบ ──
   const [lockPos, setLockPos] = useState(false);
   const canDrag = !posLocked && !lockPos;
+  // ── 👁 ซ่อนกรอบ (กรอบเลือก · จุดจับ · จุดยึด) ให้เห็นรอยปั๊มชัด — ยังลากย้ายได้ · ปุ่ม/แป้น H = สลับ · กด Space ค้าง = ดูชั่วคราว ──
+  const [hideFrame, setHideFrame] = useState(false);
+  const [peek, setPeek] = useState(false);
+  const peekRef = useRef(false);
+  const frameOff = hideFrame || peek;
   const [overlayPanel, setOverlayPanel] = useState(false);
   const [ghostOn, setGhostOn] = useState(false);
   const [refImg, setRefImg] = useState<string | null>(null);
@@ -720,6 +731,46 @@ export function PersonalizeEditor({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [page, editing]);
+  // H = สลับซ่อนกรอบ · Space ค้าง = ซ่อนชั่วคราว (ปล่อยแล้วกลับ) — ทั้งหน้าต่าง · ข้ามตอนพิมพ์ในช่อง / ป๊อปอื่นซ้อนบน · e.code = ใช้ได้แม้แป้นไทย
+  useEffect(() => {
+    if (page !== "arrange" || !editing) return;
+    const mine = (e: KeyboardEvent) => {
+      const el = rootEl.current;
+      if (!el || !el.isConnected || el.offsetParent === null || typing(e.target)) return false;
+      const pop = (document.activeElement as HTMLElement | null)?.closest("[data-erp-modal]");
+      return !(pop && !pop.contains(el));
+    };
+    const onDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || !mine(e)) return;
+      if (e.code === "KeyH" && !e.repeat) { e.preventDefault(); setHideFrame((h) => !h); }
+      else if (e.code === "Space") { e.preventDefault(); if (!e.repeat) { peekRef.current = true; setPeek(true); } }
+    };
+    // ปล่อย Space: กันปุ่มที่โฟกัสค้างอยู่ถูกกด (ปุ่มกดตอนปล่อย Space)
+    const onUp = (e: KeyboardEvent) => { if (e.code === "Space" && peekRef.current) { e.preventDefault(); peekRef.current = false; setPeek(false); } };
+    const off = () => { peekRef.current = false; setPeek(false); };
+    window.addEventListener("keydown", onDown);
+    window.addEventListener("keyup", onUp);
+    window.addEventListener("blur", off);
+    return () => { window.removeEventListener("keydown", onDown); window.removeEventListener("keyup", onUp); window.removeEventListener("blur", off); off(); };
+  }, [page, editing]);
+  // 📦 ชุดตั้งค่าทั้งหมด (ตำแหน่ง+เอฟเฟกต์ 3 แบบ+ตัวอักษร) — กดใช้ผ่าน commit = Ctrl+Z ย้อนได้ · ค่าผูกรุ่น (รูป/ค่าแยกสี) ไม่เปลี่ยน
+  const applySetup = (cfg: Record<string, unknown>) => {
+    const prev = valueRef.current;
+    const own = ownColourCount(prev);
+    commit(applyPersonalizeSetup(prev, cfg));
+    toast.undo(own
+      ? t(`ใช้ชุดตั้งค่าแล้ว — ${own} สีที่ตั้งแยกไว้ยังเป็นค่าเดิม · อย่าลืมกดบันทึก`, `Setup set applied — ${own} separately-set colour(s) keep their own values · remember to save`)
+      : t("ใช้ชุดตั้งค่าแล้ว · อย่าลืมกดบันทึก", "Setup set applied · remember to save"), () => commit(prev));
+  };
+  const topRow = (
+    <div className="flex flex-wrap items-center gap-2">
+      {panelTop}
+      <PrintPresetMenu tableId={PZ_SETUP_SETS_TABLE} label={t("ชุดตั้งค่า", "Setup set")} triggerClassName="!h-8 !text-xs"
+        placeholder={t("เช่น กระเป๋าบัตร มุมล่างขวา", "e.g. Card wallet, bottom right")}
+        emptyHint={t("ยังไม่มีชุด — ตั้งตำแหน่ง/เอฟเฟกต์ให้พอใจ แล้วกด \"บันทึกเป็นแบบใหม่\" ไว้ใช้กับรุ่นอื่น (เก็บตำแหน่ง ขนาด เอฟเฟกต์ทั้ง 3 แบบ และตัวอักษร · ไม่เก็บรูป)", "No sets yet — set positions/effects, then press \"Save as new\" to reuse on other models (keeps positions, size, all 3 effects and characters · not photos)")}
+        getConfig={() => pickPersonalizeSetup(valueRef.current)} onApply={applySetup} />
+    </div>
+  );
   const jumpBar = (
     <div className="flex items-center gap-1.5">
       <SectionJumpNav variant="chips" className="min-w-0 flex-1" sections={sectionMeta} activeId={open.length === 1 ? open[0] : ""} onJump={soloSection} />
@@ -865,7 +916,7 @@ export function PersonalizeEditor({
                 data-pz-key={p.key}
                 ref={(el) => { textRefs.current[p.key] = el; }}
                 title={canDrag ? t(`${posName(p)} — ลากเพื่อย้าย`, `${posName(p)} — drag to move`) : posName(p)}
-                className={`absolute whitespace-nowrap leading-none ${canDrag ? "cursor-move" : "cursor-pointer"} ${sel ? "outline outline-1 outline-orange-500" : "hover:outline hover:outline-1 hover:outline-dashed hover:outline-orange-300"}`}
+                className={`absolute whitespace-nowrap leading-none ${canDrag ? "cursor-move" : "cursor-pointer"} ${frameOff ? "" : sel ? "outline outline-1 outline-orange-500" : "hover:outline hover:outline-1 hover:outline-dashed hover:outline-orange-300"}`}
                 style={{
                   ...personalizeTextPlacement(p),
                   padding: "0.1em 0",
@@ -877,7 +928,7 @@ export function PersonalizeEditor({
               >
                 {head}
                 <span style={{ letterSpacing: 0 }}>{last}</span>
-                {sel && canDrag && (
+                {sel && canDrag && !frameOff && (
                   <>
                     {(["-left-1.5 -top-1.5 cursor-nwse-resize", "-right-1.5 -top-1.5 cursor-nesw-resize", "-left-1.5 -bottom-1.5 cursor-nesw-resize", "-right-1.5 -bottom-1.5 cursor-nwse-resize"] as const).map((c) => (
                       <span key={c} data-pz="size" data-pz-key={p.key} className={`absolute ${c} h-3 w-3 rounded-sm border border-orange-500 bg-white after:absolute after:-inset-2 after:content-['']`} />
@@ -891,7 +942,7 @@ export function PersonalizeEditor({
             );
           })}
           {/* จุดยึดของตำแหน่งที่กำลังแก้ (ข้อความเริ่ม/กลาง/จบที่จุดนี้ตามการจัด) */}
-          {stagePositions.filter((p) => p.enabled && p.key === active).map((p) => (
+          {!frameOff && stagePositions.filter((p) => p.enabled && p.key === active).map((p) => (
             <span key={`dot-${p.key}`} className="absolute w-2 h-2 -ml-1 -mt-1 rounded-full bg-orange-500 ring-2 ring-white pointer-events-none" style={{ left: `${p.x}%`, top: `${p.y}%` }} />
           ))}
           {/* เส้นกลาง (ตอนดูดเข้ากลาง) */}
@@ -911,6 +962,12 @@ export function PersonalizeEditor({
         <span className="truncate">{viewingLabel}</span>
         <Icon name="chevron-down" className="h-3 w-3 shrink-0" />
       </button>
+      {/* ซ่อนกรอบอยู่ — บอกวิธีเอากลับ (จอคอม = มุมซ้ายล่าง · จอเล็ก = เหนือแผงซูมที่กินเกือบเต็มแถวล่าง) */}
+      {hideFrame && (
+        <button type="button" onClick={() => setHideFrame(false)} className={`absolute ${wide ? "bottom-2" : "bottom-11"} left-2 z-10 rounded-full border border-slate-200 bg-white/95 px-2.5 py-1 text-[11px] text-slate-600 shadow-md backdrop-blur hover:text-orange-600`}>
+          {t("ซ่อนกรอบอยู่ · กด H หรือกดตรงนี้เพื่อโชว์", "Frame hidden · press H or click here to show")}
+        </button>
+      )}
       {/* แผงซ้อนเทียบ */}
       {overlayPanel && (
         <div className="absolute bottom-12 right-2 z-20 w-64 space-y-2 rounded-xl border border-slate-200 bg-white p-2.5 text-xs shadow-lg">
@@ -942,6 +999,11 @@ export function PersonalizeEditor({
         <button type="button" onClick={() => zoomAt(1)} className="min-w-[44px] text-[11px] tabular-nums text-slate-600 hover:text-orange-600" title={t("กด = พอดีกรอบ · Ctrl + ล้อเมาส์ = ซูมตรงเมาส์", "Click = fit · Ctrl + wheel = zoom at cursor")}>{Math.round(zoom * 100)}%</button>
         <button type="button" onClick={() => zoomAt(zoom * 1.25)} disabled={zoom >= ZOOM_MAX} className={pillBtn()} title={t("ซูมเข้า", "Zoom in")} aria-label={t("ซูมเข้า", "Zoom in")}><Icon name="plus" className="h-4 w-4" /></button>
         <span className="mx-0.5 h-4 w-px bg-slate-200" />
+        <button type="button" onClick={() => setHideFrame((h) => !h)} aria-pressed={hideFrame} className={pillBtn(hideFrame)}
+          title={hideFrame ? t("โชว์กรอบ (H)", "Show frame (H)") : t("ซ่อนกรอบ ดูรอยปั๊มชัด ๆ (H · กด Space ค้าง = ดูชั่วคราว)", "Hide frame for a clean look (H · hold Space = peek)")}
+          aria-label={hideFrame ? t("โชว์กรอบ", "Show frame") : t("ซ่อนกรอบ", "Hide frame")}>
+          <Icon name={hideFrame ? "eye-off" : "eye"} className="h-4 w-4" />
+        </button>
         <button type="button" onClick={() => zoomAt(1)} className={pillBtn()} title={t("พอดีกรอบ", "Fit")} aria-label={t("พอดีกรอบ", "Fit")}><Icon name="maximize" className="h-4 w-4" /></button>
         <button type="button" onClick={focusStamp} className={pillBtn()} title={t("ไปที่จุดปั๊ม", "Go to stamp")} aria-label={t("ไปที่จุดปั๊ม", "Go to stamp")}><Icon name="target" className="h-4 w-4" /></button>
         <button type="button" onClick={() => setOverlayPanel((o) => !o)} className={pillBtn(ghostOn || !!refImg)} title={t("ซ้อนเทียบ (เงาค่าหลัก / รูปอ้างอิง)", "Overlay compare (main ghost / reference photo)")} aria-label={t("ซ้อนเทียบ", "Overlay compare")}><Icon name="stack-2" className="h-4 w-4" /></button>
@@ -1122,8 +1184,8 @@ export function PersonalizeEditor({
       </PzSection>
       <p className="px-1 text-[11px] leading-relaxed text-slate-400">
         {t(
-          "ลากตัวหนังสือ = ย้าย · มุม = ขนาด · ปุ่มกลมด้านบน = หมุน · ลูกศร = ขยับทีละนิด · Ctrl + ล้อเมาส์ = ซูม · Alt+1…5 = เปิดแค่หัวข้อนั้น",
-          "Drag the text = move · corners = size · round handle = rotate · arrow keys = nudge · Ctrl + wheel = zoom · Alt+1…5 = open only that section",
+          "ลากตัวหนังสือ = ย้าย · มุม = ขนาด · ปุ่มกลมด้านบน = หมุน · ลูกศร = ขยับทีละนิด · Ctrl + ล้อเมาส์ = ซูม (ถึง 1200%) · H = ซ่อน/โชว์กรอบ · Space ค้าง = ดูไม่มีกรอบชั่วคราว · Alt+1…5 = เปิดแค่หัวข้อนั้น",
+          "Drag the text = move · corners = size · round handle = rotate · arrow keys = nudge · Ctrl + wheel = zoom (up to 1200%) · H = hide/show frame · hold Space = peek without frame · Alt+1…5 = open only that section",
         )}
       </p>
     </div>
@@ -1135,6 +1197,7 @@ export function PersonalizeEditor({
       <div className={fill ? "min-h-0 min-w-0" : "sticky top-0 z-10 min-w-0 self-start"}>{left}</div>
       <SplitHandle split={split} className="flex" label={t("ปรับความกว้างแผงขวา", "Resize the right panel")} title={t("ลากเพื่อปรับความกว้างแผงขวา · ดับเบิลคลิก = ค่าเริ่ม", "Drag to resize the right panel · double-click = default")} />
       <div className={fill ? "flex min-h-0 min-w-0 flex-col" : "min-w-0 space-y-2"}>
+        <div className={fill ? "shrink-0 pb-2" : ""}>{topRow}</div>
         {pageTabs && <div className="shrink-0">{pageTabs}</div>}
         {right}
       </div>
@@ -1170,6 +1233,7 @@ export function PersonalizeEditor({
     <div className="space-y-2">
       <div className="sticky top-0 z-10 space-y-1.5 bg-white pb-1.5">{canvas}{jumpBar}</div>
       {pageTabs}
+      {topRow}
       {header}
       {panel}
     </div>

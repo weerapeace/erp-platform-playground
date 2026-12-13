@@ -185,12 +185,18 @@ export function PersonalizeFxPanel({ styles, preview, onPreview, embossFx, foilF
     toast.undo(t("ลบชั้นเงาซ้อนแล้ว", "Stacked shadow removed"), () => setExtra(prev));
   };
   const setShadow = (i: number, p: Partial<PersonalizeFxShadow>) => setExtra(extra.map((s, j) => (j === i ? { ...s, ...p } : s)));
+  /** ทำซ้ำชั้น — สำเนาวางต่อท้ายชั้นเดิม แล้วเลือกชั้นใหม่ให้ปรับต่อ (ย้อนได้ด้วยปุ่มย้อนกลับของหน้า) */
+  const duplicateShadow = (i: number) => {
+    if (extra.length >= PERSONALIZE_MAX_EXTRA_SHADOWS) return;
+    setExtra([...extra.slice(0, i + 1), { ...extra[i] }, ...extra.slice(i + 1)]);
+    setLayer(`x${i + 1}`);
+  };
 
   const chip = (on: boolean) => `px-2.5 py-1 rounded-full border text-xs ${on ? "border-orange-500 bg-orange-50 text-orange-700" : "border-slate-200 text-slate-600 hover:border-slate-400"}`;
   const mineHere = mine.filter((p) => p.style === preview);
 
   /** แถวชั้นในรายการ (รูปตา · ชื่อ · ป้ายใหม่) */
-  const layerRow = ({ id, title, sub, on, onToggle, onRemove }: { id: string; title: string; sub: string; on: boolean | null; onToggle?: () => void; onRemove?: () => void }) => (
+  const layerRow = ({ id, title, sub, on, onToggle, onRemove, onDuplicate }: { id: string; title: string; sub: string; on: boolean | null; onToggle?: () => void; onRemove?: () => void; onDuplicate?: () => void }) => (
     <div key={id} className={`flex items-center gap-1.5 rounded-md px-1.5 py-1 text-xs cursor-pointer ${layer === id ? "bg-orange-50 text-orange-800 ring-1 ring-orange-200" : "hover:bg-slate-50 text-slate-700"}`} onClick={() => setLayer(id)}>
       {on === null ? (
         <span className="w-5" />
@@ -200,6 +206,11 @@ export function PersonalizeFxPanel({ styles, preview, onPreview, embossFx, foilF
         </button>
       )}
       <span className={`flex-1 truncate ${on === false ? "text-slate-400" : ""}`}>{title} <span className="text-[11px] text-slate-400">· {sub}</span></span>
+      {onDuplicate && (
+        <button type="button" onClick={(e) => { e.stopPropagation(); onDuplicate(); }} className="flex h-5 w-5 items-center justify-center rounded text-slate-400 hover:text-slate-700" aria-label={t("ทำซ้ำชั้นนี้", "Duplicate layer")} title={t("ทำซ้ำชั้นนี้", "Duplicate layer")}>
+          <Icon name="copy" className="h-3.5 w-3.5" />
+        </button>
+      )}
       {onRemove && (
         <button type="button" onClick={(e) => { e.stopPropagation(); onRemove(); }} className="flex h-5 w-5 items-center justify-center rounded text-slate-400 hover:text-red-600" aria-label={t("ลบชั้นนี้", "Delete layer")}>
           <Icon name="trash" className="h-3.5 w-3.5" />
@@ -252,11 +263,13 @@ export function PersonalizeFxPanel({ styles, preview, onPreview, embossFx, foilF
         {mineHere.length > 0 && (
           <button type="button" onClick={() => setManage((m) => !m)} className="text-[11px] text-slate-500 hover:underline">{manage ? t("เสร็จ", "Done") : t("จัดการ", "Manage")}</button>
         )}
+        {/* ปุ่มบันทึกชุดเห็นชัด (เจ้าของหาไม่เจอตอนเป็นลิงก์เล็ก · 2026-12-13) */}
+        <button type="button" onClick={() => void saveMine()} title={t("เก็บเอฟเฟกต์ตอนนี้เป็นชุดตั้งชื่อเอง แล้วกดใช้กับรุ่นอื่นได้", "Keep the current effect as a named set to use on other models")}
+          className="inline-flex items-center gap-1 rounded-full border border-amber-400 bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-800 hover:bg-amber-100">
+          <Icon name="star" className="h-3.5 w-3.5 text-amber-500" />
+          {t("บันทึกเอฟเฟกต์เป็นชุด", "Save effect as set")}
+        </button>
       </div>
-      <button type="button" onClick={() => void saveMine()} className="inline-flex items-center gap-1 text-[11px] text-orange-600 hover:underline">
-        <Icon name="device-floppy" className="h-3.5 w-3.5" />
-        {t("บันทึกเป็นชุดของฉัน (ใช้กับรุ่นอื่นได้)", "Save as my set (usable on other models)")}
-      </button>
 
       {/* รายการชั้น */}
       <div className="rounded-lg border border-slate-200 p-1 space-y-0.5">
@@ -279,6 +292,7 @@ export function PersonalizeFxPanel({ styles, preview, onPreview, embossFx, foilF
           on: s.on,
           onToggle: () => setShadow(i, { on: !s.on }),
           onRemove: () => removeShadow(i),
+          onDuplicate: extra.length < PERSONALIZE_MAX_EXTRA_SHADOWS ? () => duplicateShadow(i) : undefined,
         }))}
       </div>
       {extra.length < PERSONALIZE_MAX_EXTRA_SHADOWS && (
@@ -289,8 +303,11 @@ export function PersonalizeFxPanel({ styles, preview, onPreview, embossFx, foilF
           <button type="button" onClick={() => addShadow("inner")} className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-2.5 py-1 text-[11px] text-slate-600 hover:border-slate-400">
             <Icon name="plus" className="h-3.5 w-3.5" />{t("เงาในซ้อน", "Stacked inner shadow")}
           </button>
-          <span className="text-[11px] text-slate-400">{t(`เพิ่มได้อีก ${PERSONALIZE_MAX_EXTRA_SHADOWS - extra.length} ชั้น`, `${PERSONALIZE_MAX_EXTRA_SHADOWS - extra.length} more allowed`)}</span>
+          {extra.length > 0 && <span className="text-[11px] text-slate-400">{t(`เงาซ้อน ${extra.length} ชั้น`, `${extra.length} stacked`)}</span>}
         </div>
+      )}
+      {extra.length >= PERSONALIZE_MAX_EXTRA_SHADOWS && (
+        <p className="text-[11px] text-slate-400">{t(`ครบ ${PERSONALIZE_MAX_EXTRA_SHADOWS} ชั้นแล้ว (กันเครื่องลูกค้าค้าง) — ลบหรือปิดชั้นที่ไม่ใช้ก่อน`, `Reached ${PERSONALIZE_MAX_EXTRA_SHADOWS} layers (keeps customers' phones smooth) — delete or hide one first`)}</p>
       )}
 
       {/* แถบปรับของชั้นที่เลือก */}
