@@ -32,44 +32,21 @@ import { DateInput } from "@/components/date-input";
 import { useContextMenu, type ContextMenuItem } from "@/components/context-menu";
 import dynamic from "next/dynamic";
 import { DesignSheetPickerModal } from "@/components/design-sheet-picker";
+import { LINE_INBOX_API } from "./line-inbox-button";
 import { patternStatus } from "@/lib/pattern-tickets";
 import type { TicketRow, TicketType } from "@/app/design/pattern-tickets/types";
 // ป๊อปเปิดตั๋วงานช่างตัวจริง (โหลดเมื่อกด "ส่งให้งานช่าง…" เท่านั้น)
 const CreateTicketModal = dynamic(() => import("@/app/design/pattern-tickets/create-modal").then((m) => m.CreateTicketModal), { ssr: false });
 
-const API = "/api/design-sheets/line-inbox";
+// ปุ่ม + ตัวนับอยู่ไฟล์เบา ./line-inbox-button (หน้าแม่โหลดลิ้นชักนี้ตอนกดเปิด) · ส่งต่อชื่อเดิมไว้
+export { LineInboxButton, useLineInboxCount } from "./line-inbox-button";
+const API = LINE_INBOX_API;
 const TABS: LineInboxTab[] = ["pending", "rejected", "converted"];
 
 const when = (iso: string | null) =>
   iso ? new Date(iso).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
 const shortDate = (d: string | null) =>
   d ? new Date(`${d}T00:00:00Z`).toLocaleDateString("th-TH", { day: "numeric", month: "short", year: "2-digit", timeZone: "UTC" }) : null;
-
-/** จำนวนร่างที่รอเปิดใบงาน + ตั้งกลุ่มไลน์แล้วหรือยัง (โหลดเบา ๆ สำหรับป้ายบนปุ่ม) */
-export function useLineInboxCount(reloadKey: number): { pending: number; groupReady: boolean } {
-  const [state, setState] = useState({ pending: 0, groupReady: true });
-  useEffect(() => {
-    let alive = true;
-    apiFetch(`${API}?count=1`).then((r) => r.json()).then((j) => {
-      if (alive && !j?.error) setState({ pending: Number(j.pending) || 0, groupReady: !!j.group_ready });
-    }).catch(() => { /* ป้ายไม่ขึ้นก็ใช้บอร์ดได้ */ });
-    return () => { alive = false; };
-  }, [reloadKey]);
-  return state;
-}
-
-/** ปุ่ม "จากไลน์ (n)" — วางข้างปุ่มเพิ่มงาน */
-export function LineInboxButton({ count, onClick, className = "" }: { count: number; onClick: () => void; className?: string }) {
-  const t = useT();
-  return (
-    <button type="button" data-gg-action onClick={onClick} title={t("งานที่ส่งมาจากกลุ่มไลน์ รอเปิดใบงาน", "Jobs sent from the LINE group, waiting to be opened")}
-      className={`inline-flex h-9 items-center gap-1.5 rounded-md border px-3 text-sm font-medium shadow-sm ${count > 0 ? "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100" : "border-slate-200 bg-white/85 text-slate-600 hover:bg-white"} ${className}`}>
-      <Icon name="chat" />
-      {t("จากไลน์", "From LINE")}
-      {count > 0 && <span className="rounded-full bg-emerald-600 px-1.5 text-[11px] font-semibold leading-5 text-white">{count}</span>}
-    </button>
-  );
-}
 
 export function LineInboxDrawer({ open, onClose, canEdit, sheets, onConvert, onOpenSheet, onChanged }: {
   open: boolean; onClose: () => void; canEdit: boolean;

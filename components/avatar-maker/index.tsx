@@ -16,17 +16,11 @@ import {
   randomAvatar, setAvatarField, type AvatarCategory, type AvatarConfig, type AvatarDeptLook, type AvatarExtraPart,
 } from "@/lib/avatar-parts";
 import { drawAvatar, tintedPartUrl } from "./render";
+import { avatarStageStyle } from "./stage";
 
 export { avatarProfileBlob } from "./render";
 export { useAvatarParts } from "./use-parts";
-
-const hexDim = (h: string) => {
-  const n = [1, 3, 5].map((i) => Math.round(parseInt(h.slice(i, i + 2), 16) * 0.93));
-  return `rgb(${n.join(",")})`;
-};
-export const avatarStageStyle = (bg: string) => ({
-  background: `radial-gradient(${hexDim(bg)} 3.5px, transparent 4px) 0 0/28px 28px, ${bg}`,
-});
+export { avatarStageStyle } from "./stage";
 
 /** ตัวละครที่วาดแล้ว (จำไว้ ~200 ตัว · ผังพนักงานที่มีหลายสิบการ์ดไม่ต้องวาดซ้ำตอนลาก/เปิด drawer) */
 const drawn = new Map<string, Promise<HTMLCanvasElement>>();

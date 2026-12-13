@@ -13,7 +13,7 @@ import { DateInput } from "@/components/date-input";
 import { MoneyInput } from "@/components/money-input";
 import { useToast } from "@/components/toast";
 import { useAuth } from "@/components/auth";
-import { uploadRecordFile } from "@/components/record-files";
+import { uploadRecordFile } from "@/components/record-files/upload";
 import { SlipPicker } from "@/components/cashflow/slip-picker";
 import { RECORD_FILES_MAX } from "@/lib/record-files";
 import { apiFetch } from "@/lib/api";

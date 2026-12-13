@@ -24,7 +24,7 @@ import { DrawerRelated360, related360Count, type Related360Group } from "@/compo
 import { DateInput } from "@/components/date-input";
 import { useToast } from "@/components/toast";
 import { useAuth } from "@/components/auth";
-import { uploadRecordFile, copyRecordFile } from "@/components/record-files";
+import { uploadRecordFile, copyRecordFile } from "@/components/record-files/upload";
 import { Icon } from "@/components/icon";
 import { HoverImage } from "@/components/hover-image";
 import { SlipPicker } from "@/components/cashflow/slip-picker";

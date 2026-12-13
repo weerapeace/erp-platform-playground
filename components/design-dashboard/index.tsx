@@ -46,7 +46,7 @@ import { PhoneTodayView } from "./phone-today";
 import { BottomSheet } from "@/components/modal";
 import { DesignStatusSheet } from "@/components/design-sheet-mobile/status-sheet";
 import { PickActionBar } from "./pick-action-bar";
-import { LineInboxButton, LineInboxDrawer, LineInboxGroupSettings, useLineInboxCount } from "./line-inbox";
+import { LineInboxButton, useLineInboxCount } from "./line-inbox-button";
 import type { LineInboxItem, MergeSheetOption } from "@/lib/design-line-inbox-shared";
 import type { DesignSheetPrefill } from "@/components/design-sheet-detail";
 import { usePageOwnsBottomBar } from "@/lib/app-shell-bar";
@@ -62,6 +62,9 @@ const WorkflowStatusManager = dynamic(
 );
 // popup รายละเอียดงาน = ของกลาง design-sheet-detail โหมด "เฉพาะ popup" (โหลดเฉพาะตอนเปิดการ์ด ไม่ถ่วงบอร์ด)
 const DesignSheetMergeModal = dynamic(() => import("@/components/design-sheet-merge").then((m) => m.DesignSheetMergeModal), { ssr: false });
+// ลิ้นชักงานจากไลน์ + ตั้งค่ากลุ่มไลน์ (หนัก — คอนโซลไลน์/อัปไดรฟ์) โหลดตอนกดเปิด · ปุ่ม/ตัวนับอยู่ ./line-inbox-button
+const LineInboxDrawer = dynamic(() => import("./line-inbox").then((m) => m.LineInboxDrawer), { ssr: false });
+const LineInboxGroupSettings = dynamic(() => import("./line-inbox").then((m) => m.LineInboxGroupSettings), { ssr: false });
 const DesignSheetDetail = dynamic(() => import("@/components/design-sheet-detail").then((m) => m.DesignSheetsDetail), { ssr: false });
 // 💡 หน้าไอเดีย (Drafted) — โหลดเมื่อเปิดมุมมองนี้เท่านั้น (./ideas-view · เจ้าของขอ 2026-11-12)
 const IdeasView = dynamic(() => import("./ideas-view").then((m) => m.IdeasView), { ssr: false });

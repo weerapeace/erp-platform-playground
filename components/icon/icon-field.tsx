@@ -15,11 +15,16 @@
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
+import dynamic from "next/dynamic";
 import { Popover } from "@/components/popover";
 import { useToast } from "@/components/toast";
 import { Icon, useIconSettings } from "@/components/icon";
-import { IconPickerModal } from "@/components/icon/icon-picker-modal";
 import { ERP_ICONS, type ErpIconDef } from "@/lib/erp-icons";
+
+// ป๊อปใหญ่ "ดูทั้งหมด" หนัก (~55KB รวมคลังไอคอนขยับ/Lottie) → โหลดตอนเปิดดรอปดาวน์ ไม่ติดไปทุกหน้า
+// (เปลือกหน้ามีช่องนี้ผ่านคู่มือหน้า · วัดแล้ว 2026-12-13 ทุกหน้าโตเพราะตัวนี้)
+const loadPickerModal = () => import("@/components/icon/icon-picker-modal");
+const IconPickerModal = dynamic(() => loadPickerModal().then((m) => m.IconPickerModal), { ssr: false });
 import { isLegacyIconValue, joinIconColor, splitIconColor, suggestIconForEmoji } from "@/lib/icon-registry";
 
 // ── ไอคอนล่าสุด (จำในเครื่องนี้ 12 ตัว) ──
@@ -152,7 +157,7 @@ export function IconField({
   const box = size === "sm" ? "h-7 w-9 text-[16px]" : size === "lg" ? "h-12 w-14 text-[26px]" : "h-9 w-12 text-[20px]";
   const triggerBtn = (toggle: () => void, open: boolean) => (
     <button type="button" disabled={disabled} title={legacy ? `${title} (อีโมจิเดิม)` : title} aria-label={title} aria-expanded={open}
-      onClick={() => (phone ? setSheet(true) : toggle())}
+      onClick={() => { void loadPickerModal(); if (phone) setSheet(true); else toggle(); }}
       className={`relative inline-flex items-center justify-center gap-0.5 rounded-lg border bg-white text-slate-700 transition-colors disabled:opacity-50 ${open ? "border-blue-500 ring-2 ring-blue-200" : "border-slate-200 hover:border-slate-300 hover:bg-slate-50"} ${box} ${className}`}>
       {cur ? <Icon value={cur} /> : <span className="text-slate-300"><Icon value={placeholderIcon} /></span>}
       {legacy && <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-amber-400 border-2 border-white" />}

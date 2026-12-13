@@ -17,9 +17,8 @@ import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
 import { RECENT_KEYS, useRecentPicks } from "@/lib/recent-picks";
-import { applyAvatarMood, autoMood, type AvatarMoodKey, type PersonChibi } from "@/lib/avatar-parts";
-import { ChibiMoodFrame } from "@/components/avatar-maker/mood";
-import { AvatarPartThumb, AvatarView } from "@/components/avatar-maker";
+import type { PersonChibi } from "@/lib/avatar-parts";
+import { avatarStageStyle } from "@/components/avatar-maker/stage";
 import { NO_DEPT, emptySeatLayout, seatAddTable, seatMove, seatRemoveTable, seatRenameTable, seatRooms, type SeatLayout, type SeatScope } from "@/lib/seat-layout";
 
 export type SeatPickPerson = { id: string; name: string; nickname?: string | null; code?: string | null; department_id?: string | null; photo?: string | null;
@@ -48,12 +47,33 @@ export function useSeatLayout(scope: SeatScope, enabled = true) {
 /** ขยับเบา ๆ ตอนชี้/แตะ (keyframes ttBob ใน globals.css) — ใส่ class "group" ที่ปุ่มแม่ */
 const BOB = "transition-transform group-hover:[animation:ttBob_0.7s_ease-in-out_infinite] group-active:[animation:ttBob_0.7s_ease-in-out_infinite]";
 
+// ตัววาดจิบิ (./chibi → avatar-maker) โหลดเมื่อมีคนที่มีตัวละครจริงเท่านั้น — ครั้งเดียวทั้งหน้า
+// ไม่ติดไปกับทุกหน้าที่โชว์หน้าคน (วัดแล้ว 2026-12-13) · ระหว่างโหลดโชว์วงพื้นหลังแบบเดียวกับตอนตัวละครกำลังวาด
+type ChibiMod = typeof import("./chibi");
+let chibiMod: ChibiMod | null = null;
+let chibiLoading: Promise<ChibiMod> | null = null;
+const loadChibi = () => (chibiLoading ??= import("./chibi").then((m) => (chibiMod = m), (e) => { chibiLoading = null; throw e; }));
+/** null = ยังโหลดอยู่ · "failed" = โหลดไม่ได้ (ถอยไปรูปถ่าย/ตัวอักษร) */
+function useChibiMod(need: boolean): ChibiMod | null | "failed" {
+  const [mod, setMod] = useState<ChibiMod | null | "failed">(chibiMod);
+  useEffect(() => {
+    if (!need || mod) return;
+    let live = true;
+    loadChibi().then((m) => { if (live) setMod(m); }, () => { if (live) setMod("failed"); });
+    return () => { live = false; };
+  }, [need, mod]);
+  return mod;
+}
+
 /** หน้าคน: ตัวละครจิบิ (ถ้ามี) → รูปถ่าย → ตัวอักษรแรก · busy = งานค้าง (ว่างยิ้ม · ค้างเยอะหน้าบึ้ง) */
 export function PersonAvatar({ p, size = 32, busy }: { p: SeatPickPerson; size?: number; busy?: number }) {
   const label = (p.nickname?.trim() || p.name).trim();
-  if (p.chibi) {
-    const m = autoMood(p.chibi.mood as AvatarMoodKey | null, busy);
-    return <span className={`inline-block ${BOB}`}><ChibiMoodFrame mood={m} emoteSize={Math.max(12, size * 0.4)} animate={false}><AvatarPartThumb config={applyAvatarMood(p.chibi.cfg, m)} cat="hair" extra={p.chibi.extra} size={size} /></ChibiMoodFrame></span>;
+  const mod = useChibiMod(!!p.chibi);
+  if (p.chibi && mod !== "failed") {
+    return <span className={`inline-block ${BOB}`}>{mod ? <mod.ChibiFace chibi={p.chibi} size={size} busy={busy} /> : (
+      // วงพื้นหลังรอ — โครงเดียวกับ ChibiMoodFrame > AvatarPartThumb (ขนาด/ตำแหน่งไม่ขยับตอนตัวละครขึ้น)
+      <span className="relative inline-block"><span className="block"><span className="relative block shrink-0 overflow-hidden rounded-full ring-1 ring-slate-200" style={{ width: size, height: size, ...avatarStageStyle(p.chibi.cfg.bg) }} /></span></span>
+    )}</span>;
   }
   return p.photo
     ? <img src={p.photo} alt="" width={size} height={size} draggable={false} className="shrink-0 rounded-full object-cover ring-1 ring-slate-200" style={{ width: size, height: size }} />
@@ -62,15 +82,10 @@ export function PersonAvatar({ p, size = 32, busy }: { p: SeatPickPerson; size?:
 
 /** ตัวละครเต็มตัว (ครอปถึงสะโพก — ยืนหลังขอบโต๊ะ) */
 function ChibiFigure({ chibi, busy, desk }: { chibi: PersonChibi; busy: number; desk?: boolean }) {
-  // อารมณ์: ตั้งเองวันนี้ > อัตโนมัติจากงานค้าง (ว่าง = อารมณ์ดี · ค้าง ≥3 = เหนื่อย)
-  const m = autoMood(chibi.mood as AvatarMoodKey | null, busy);
+  const mod = useChibiMod(true);
   return (
     <span className="relative block h-[78px] w-[56px]">
-      <ChibiMoodFrame mood={m} note={chibi.note} emoteSize={16}>
-        <span className={`relative block h-[78px] w-[56px] overflow-hidden ${BOB}`}>
-          <AvatarView config={applyAvatarMood(chibi.cfg, m)} extra={chibi.extra} className="absolute -top-1 left-0 w-[56px] max-w-none" />
-        </span>
-      </ChibiMoodFrame>
+      {mod && mod !== "failed" && <mod.ChibiBody chibi={chibi} busy={busy} className={BOB} />}
       {/* ขอบโต๊ะ (ชิ้นต่อกันเป็นโต๊ะยาวเมื่อนั่งเรียงกัน) */}
       {desk && <span aria-hidden className="absolute -inset-x-[20px] bottom-0 h-3 bg-amber-300/85" />}
     </span>

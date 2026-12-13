@@ -4,10 +4,17 @@
 //   แยกไฟล์จาก drawer-parts เพราะดึง MiniTable (กัน import วนกับ components/modal) → import ตรง "@/components/modal/drawer-related-360"
 
 import type { ReactNode } from "react";
+import dynamic from "next/dynamic";
 import { Icon } from "@/components/icon";
-import { MiniTable, type MiniColumn } from "@/components/mini-table";
+import type { MiniColumn } from "@/components/mini-table";
 import { useViewPref } from "@/lib/use-view-pref";
 import { tr } from "@/lib/lang";
+
+// ตารางเล็ก (~25KB) โหลดตอนเปิดแท็บนี้จริง — แท็บนี้อยู่ใน drawer ไม่ได้โชว์ตอนเปิดหน้า (วัดแล้ว 2026-12-13 หน้ากระแสเงินสดโตเพราะตัวนี้)
+const MiniTable = dynamic(() => import("@/components/mini-table").then((m) => m.MiniTable), {
+  ssr: false,
+  loading: () => <div className="py-6 text-center text-xs text-slate-400">{tr("กำลังโหลด…", "Loading…")}</div>,
+});
 
 /** กลุ่มข้อมูลที่เกี่ยวข้อง 1 ก้อน (เช่น "ใบสั่งซื้อ") */
 export type Related360Group<T = Record<string, unknown>> = {
