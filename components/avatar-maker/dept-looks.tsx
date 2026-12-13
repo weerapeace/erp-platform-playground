@@ -59,7 +59,7 @@ function LookPartEditor({ g, part, onChange, extra }: { g: AvatarGender; part: A
     <div className="space-y-2">
       <div className="text-xs font-medium text-slate-600">{t("ชุด", "Outfit")}</div>
       <div className="flex flex-wrap gap-2">
-        {avatarOptions("outfit", g, extra).map((o) => (
+        {avatarOptions("outfit", g, extra).filter((o) => !o.so || o.id === part.outfit).map((o) => (
           <button key={o.id} type="button" className={opt(part.outfit === o.id)} onClick={() => onChange({ ...part, outfit: o.id })}>
             <AvatarPartThumb config={{ ...cfg, outfit: o.id }} cat="outfit" extra={extra} size={56} className={ring(part.outfit === o.id)} />
             <span className="line-clamp-2 text-center">{t(o.th, o.en)}</span>
@@ -76,7 +76,7 @@ function LookPartEditor({ g, part, onChange, extra }: { g: AvatarGender; part: A
       </div>
       <div className="text-xs font-medium text-slate-600">{t("ของบนหัว (ไม่บังคับ)", "Headwear (optional)")}</div>
       <div className="flex flex-wrap gap-2">
-        {avatarOptions("hat", g, extra).map((o) => (
+        {avatarOptions("hat", g, extra).filter((o) => !o.so || o.id === part.hat).map((o) => (
           <button key={o.id || "none"} type="button" className={opt(part.hat === o.id)} onClick={() => onChange({ ...part, hat: o.id, tc: o.id ? part.tc : "" })}>
             <AvatarPartThumb config={{ ...cfg, hat: o.id, tc: o.id === part.hat ? part.tc : "" }} cat="hat" extra={extra} size={56} className={ring(part.hat === o.id)} />
             <span className="line-clamp-2 text-center">{t(o.th, o.en)}</span>

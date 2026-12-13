@@ -4,6 +4,7 @@
  *   แท็บสถานะ: ใช้งานอยู่ / รออนุมัติ (มีจำนวน) / ไม่ผ่าน / ถังขยะ (แอดมิน)
  *   กรองตามหมวดที่เลือกด้านบนอัตโนมัติ + "ทุกหมวด" · แอดมิน ✓ / ✕ บนการ์ดรออนุมัติ
  *   กดการ์ด = ป๊อปแก้ (PartEditModal) · ลากเรียงลำดับ = ชิ้นที่ใช้งานอยู่ในหมวดเดียว
+ *   กรองตามแท็กเทศกาล (ชิปใต้แท็บสถานะ · มีแท็กแล้วเท่านั้น) · การ์ดที่ติดแท็กโชว์ชื่อแท็ก
  */
 import { useEffect, useState } from "react";
 import { useT } from "@/components/i18n";
@@ -17,6 +18,7 @@ import { rowToExtra, type AvatarCategory, type AvatarExtraPart, type AvatarPartR
 import { AvatarPartThumb } from "./index";
 import { PartEditModal } from "./part-edit-modal";
 import { callParts, cfgWith, useCatLabel, type PartTab } from "./parts-common";
+import { useAvatarSeason } from "./use-season";
 
 export function PartsGallery({ cat, rows, extra, canManage, loading, error, reloadAll, reloadUse }: {
   cat: AvatarCategory; rows: AvatarPartRow[]; extra: AvatarExtraPart[]; canManage: boolean;
@@ -30,6 +32,10 @@ export function PartsGallery({ cat, rows, extra, canManage, loading, error, relo
   const [reason, setReason] = useState("");
   const [trashing, setTrashing] = useState<AvatarPartRow | null>(null);
   const [order, setOrder] = useState<string[] | null>(null);
+  const [tagF, setTagF] = useState<string | null>(null);
+  const { tags: allTags } = useAvatarSeason();
+  const tags = allTags.filter((g) => g.status === "active");
+  const tagName = (id: string) => { const g = tags.find((x) => x.id === id); return g ? t(g.name_th, g.name_en || g.name_th) : null; };
   // เปลี่ยนหมวดด้านบน = แกลเลอรีตามไปหมวดนั้น
   useEffect(() => { setAll(false); setOrder(null); }, [cat]);
 
@@ -37,9 +43,9 @@ export function PartsGallery({ cat, rows, extra, canManage, loading, error, relo
   for (const r of rows) counts[r.status]++;
   const tab: PartTab = tabPick ?? (canManage && counts.pending ? "pending" : "approved");
   const inCat = (r: AvatarPartRow) => all || r.category === cat;
-  let list = rows.filter((r) => r.status === tab && inCat(r));
+  let list = rows.filter((r) => r.status === tab && inCat(r) && (!tagF || (Array.isArray(r.meta?.tags) && r.meta.tags.includes(tagF))));
   if (order && tab === "approved") list = [...list].sort((x, y) => order.indexOf(x.id) - order.indexOf(y.id));
-  const canReorder = canManage && tab === "approved" && !all && list.length > 1;
+  const canReorder = canManage && tab === "approved" && !all && !tagF && list.length > 1;
   const otherCats = all ? 0 : rows.filter((r) => r.status === tab && r.category !== cat).length;
 
   const done = () => { reloadAll(); setOrder(null); };
@@ -75,6 +81,13 @@ export function PartsGallery({ cat, rows, extra, canManage, loading, error, relo
       </div>
       <ScrollTabs ariaLabel={t("สถานะชิ้นส่วน", "Part status")} activeKey={tab} onChange={(k) => { setTabPick(k as PartTab); setOrder(null); }}
         items={tabs.map((x) => ({ key: x.key, label: x.label, count: x.key === "pending" && counts.pending ? counts.pending : null }))} />
+      {tags.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1">
+          <span className="mr-1 text-[11px] text-slate-500">{t("แท็ก:", "Tag:")}</span>
+          <button type="button" className={fChip(!tagF)} onClick={() => setTagF(null)}>{t("ทั้งหมด", "All")}</button>
+          {tags.map((g) => <button key={g.id} type="button" className={fChip(tagF === g.id)} onClick={() => { setTagF(tagF === g.id ? null : g.id); setOrder(null); }}>{t(g.name_th, g.name_en || g.name_th)}</button>)}
+        </div>
+      )}
       {!canManage && <p className="text-[11px] text-slate-500">{t("รายการที่คุณส่ง + ชิ้นที่อนุมัติแล้ว · แอดมินเป็นคนอนุมัติ", "Your submissions and approved parts. An admin approves new parts.")}</p>}
       {canManage && tab === "approved" && list.length > 1 && <p className="text-[11px] text-slate-500">{all ? t("เลือกหมวดเดียวก่อน แล้วลากเรียงลำดับได้", "Pick one category to drag and reorder.") : t("ลากที่หูจับมุมการ์ดเพื่อเรียงลำดับ", "Drag the handle on a card to reorder.")}</p>}
       {loading && !rows.length ? <div className="py-8 text-center text-sm text-slate-400">{t("กำลังโหลด…", "Loading…")}</div>
@@ -110,6 +123,12 @@ export function PartsGallery({ cat, rows, extra, canManage, loading, error, relo
                       {all ? `${catLabel(r.category)} · ` : ""}{r.gender === "f" ? t("ผู้หญิง", "Female") : r.gender === "m" ? t("ผู้ชาย", "Male") : t("ทั้งสองเพศ", "Both")} · {r.submitted_by_name || new Date(r.created_at).toLocaleDateString()}
                     </span>
                   </button>
+                  {Array.isArray(r.meta?.tags) && r.meta.tags.some((x) => tagName(x)) && (
+                    <div className="mt-1 flex flex-wrap justify-center gap-1">
+                      {r.meta.tags.map((x) => tagName(x)).filter(Boolean).map((n) => <span key={n} className="rounded-full bg-rose-50 px-2 py-0.5 text-[10px] text-rose-700 ring-1 ring-rose-200">{n}</span>)}
+                      {r.meta.season_only && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] text-slate-500">{t("เฉพาะเทศกาล", "Season only")}</span>}
+                    </div>
+                  )}
                   {r.status === "rejected" && r.reject_reason && <div className="mt-1 line-clamp-2 w-full text-center text-[11px] text-red-600">{r.reject_reason}</div>}
                   <div className="mt-1.5 flex gap-1 opacity-80 group-hover:opacity-100">
                     {editable && <button type="button" className={iconBtn} onClick={() => setEditing(r)} title={t("แก้", "Edit")} aria-label={t("แก้", "Edit")}><Icon name="edit" /></button>}

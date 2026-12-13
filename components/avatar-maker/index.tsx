@@ -167,7 +167,8 @@ export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = n
   const base = `/avatar/base_${c.g}.png`;
 
   const isPart = cat !== "skin" && cat !== "bg";
-  const opts = isPart ? avatarOptions(cat as AvatarCategory, c.g, extra) : [];
+  // ชิ้นเฉพาะช่วงเทศกาล (so) ไม่โชว์ให้เลือกเอง — ยกเว้นชิ้นที่ใส่อยู่
+  const opts = isPart ? avatarOptions(cat as AvatarCategory, c.g, extra).filter((o) => !o.so || o.id === c[cat as AvatarCategory]) : [];
   const mode = (k: AvatarCategory) => (k === "hair" ? "hair" : k === "brows" ? "flat" : k === "mouth" || k === "facc" ? "none" : "cloth");
   const colorOf = (k: AvatarCategory, id: string) =>
     k === "hair" ? c.hc : k === "eyes" ? c.ec : k === "brows" ? avatarBrowColor(c) : k === "outfit" ? c.oc

@@ -2,7 +2,7 @@
 
 /**
  * คลังชิ้นส่วนตัวละครจิบิ — ทุกคนส่งชิ้นใหม่ได้ · แอดมิน (avatar.parts.manage) อนุมัติ/แก้/ลบ/เรียงลำดับ + ตั้งชุดตามแผนก
- * ใช้ของกลาง components/avatar-maker (AvatarPartsLibrary · AvatarDeptLooks)
+ * ใช้ของกลาง components/avatar-maker (AvatarPartsLibrary · AvatarDeptLooks · AvatarSeasons ชุดเทศกาล)
  */
 import { useState } from "react";
 import { LoadingState } from "@/components/state-views";
@@ -12,21 +12,22 @@ import { useAuth } from "@/components/auth";
 import { useT } from "@/components/i18n";
 import { AvatarPartsLibrary } from "@/components/avatar-maker/parts-library";
 import { AvatarDeptLooks } from "@/components/avatar-maker/dept-looks";
+import { AvatarSeasons } from "@/components/avatar-maker/seasons";
 import { useAvatarParts } from "@/components/avatar-maker/use-parts";
 
 function Body() {
   const t = useT();
   const { canManage, extra } = useAvatarParts();
-  const [tab, setTab] = useState<"parts" | "dept">("parts");
+  const [tab, setTab] = useState<"parts" | "dept" | "season">("parts");
   return (
     <>
       {canManage && (
         <div className="mb-4">
-          <ScrollTabs ariaLabel={t("เมนูคลังชิ้นส่วน", "Parts library sections")} activeKey={tab} onChange={(k) => setTab(k as "parts" | "dept")}
-            items={[{ key: "parts", label: t("ส่งชิ้นส่วน / อนุมัติ", "Submit / approve") }, { key: "dept", label: t("ชุดตามแผนก", "Department outfits") }]} />
+          <ScrollTabs ariaLabel={t("เมนูคลังชิ้นส่วน", "Parts library sections")} activeKey={tab} onChange={(k) => setTab(k as "parts" | "dept" | "season")}
+            items={[{ key: "parts", label: t("ส่งชิ้นส่วน / อนุมัติ", "Submit / approve") }, { key: "dept", label: t("ชุดตามแผนก", "Department outfits") }, { key: "season", label: t("ชุดเทศกาล", "Festive outfits") }]} />
         </div>
       )}
-      {tab === "dept" && canManage ? <AvatarDeptLooks extra={extra} /> : <AvatarPartsLibrary />}
+      {tab === "dept" && canManage ? <AvatarDeptLooks extra={extra} /> : tab === "season" && canManage ? <AvatarSeasons extra={extra} /> : <AvatarPartsLibrary />}
     </>
   );
 }

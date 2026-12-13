@@ -4,6 +4,7 @@
  *   ตัวอย่างบนตัวละครโชว์ตลอด (ดับเบิลคลิก = เปิดตัวแต่ง) · ปุ่ม แต่งชิ้นนี้ / ปรับตำแหน่ง-ขนาด / แก้รอยตัด = ตัวแต่งเดียวกัน (เริ่มคนละเครื่องมือ)
  *   ตัวแต่งใช้ชั้นปัจจุบันตัดพอดีเนื้อ + ขอบเผื่อ เป็นรูปชิ้น · ผลแก้เก็บเป็นรอบแต่ง (sess) ในป๊อป → เปิดซ้ำแล้วแก้ต่อได้ไม่เสียรอย
  *   ชั้น/รูปเดิม/แผนที่โซน วางลงตัวละครใหม่ (part-queue.compose) แล้วส่งผ่าน PATCH เดิม (มีบันทึกประวัติ)
+ *   แท็กเทศกาล (ชุด/ของบนหัว/ของในมือ/ของบนหน้า) + "ใช้ได้ตลอดปีด้วย" → /api/avatar-parts/seasons part_tags (lib/avatar-seasons)
  */
 import { useMemo, useState } from "react";
 import { useT } from "@/components/i18n";
@@ -24,6 +25,9 @@ import { PartEditor, type EditorTool, type PartEditorResult } from "./part-edito
 import { CAND_PAD, compose, type CandEdit } from "./part-queue";
 import { PlaceOverlay } from "./place-overlay";
 import { useAvatarParts } from "./use-parts";
+import { Choice } from "@/components/choice";
+import { isSeasonCat } from "@/lib/avatar-seasons";
+import { callSeasons, useAvatarSeason } from "./use-season";
 
 import { callParts, cfgWith } from "./parts-common";
 
@@ -65,7 +69,14 @@ export function PartEditModal({ row, onClose, onSaved }: { row: AvatarPartRow; o
   const [zinfo, setZinfo] = useState<ZoneInfo | undefined>(ziInit);
   const ziDirty = JSON.stringify(normalizeZoneInfo(zinfo) ?? null) !== JSON.stringify(ziInit ?? null);
   const tk = TINT[row.category];
-  const dirty = nameTh !== row.name_th || nameEn !== (row.name_en ?? "") || wear !== wearInit || clip !== !!row.meta?.clip_hair || fullBody !== !!row.meta?.full_body || !samePartLayer(ly, lyInit) || cmode !== cmInit || !!layer
+  // แท็กเทศกาล (เฉพาะหมวดที่เปลี่ยนตามเทศกาล)
+  const seasonCat = isSeasonCat(row.category);
+  const { tags: seasonTags } = useAvatarSeason("use", seasonCat);
+  const tagsInit = useMemo(() => (Array.isArray(row.meta?.tags) ? row.meta.tags : []), [row.meta?.tags]);
+  const [tagIds, setTagIds] = useState<string[]>(tagsInit);
+  const [allYear, setAllYear] = useState(!row.meta?.season_only);
+  const tagsDirty = seasonCat && (JSON.stringify([...tagIds].sort()) !== JSON.stringify([...tagsInit].sort()) || (tagIds.length > 0 && allYear !== !row.meta?.season_only));
+  const dirty = tagsDirty || nameTh !== row.name_th || nameEn !== (row.name_en ?? "") || wear !== wearInit || clip !== !!row.meta?.clip_hair || fullBody !== !!row.meta?.full_body || !samePartLayer(ly, lyInit) || cmode !== cmInit || !!layer
     || zones !== undefined || dark !== (row.meta?.dark ?? ZONE_DARK_DEFAULT) || ziDirty || !!newSource;
   // ตัวอย่างบนตัวละคร (ตามรอยแก้ + โซนสีล่าสุด)
   const z = zones === undefined ? zonesInit : zones;
@@ -131,6 +142,7 @@ export function PartEditModal({ row, onClose, onSaved }: { row: AvatarPartRow; o
       if (zones || (zones === undefined && row.meta?.zone_key)) fd.append("dark", String(dark));
       if (ziDirty) { const zi = normalizeZoneInfo(zinfo); fd.append("zone_info", zi ? JSON.stringify(zi) : ""); }
       await callParts("PATCH", fd);
+      if (tagsDirty) await callSeasons({ action: "part_tags", part_id: row.id, tags: tagIds, season_only: tagIds.length > 0 && !allYear });
       toast.success(t("บันทึกแล้ว", "Saved")); onSaved(); onClose();
     } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
@@ -146,6 +158,13 @@ export function PartEditModal({ row, onClose, onSaved }: { row: AvatarPartRow; o
           <label className="text-xs text-slate-600">{t("ชื่ออังกฤษ", "English name")}<input value={nameEn} onChange={(e) => setNameEn(e.target.value)} className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm" /></label>
         </div>
         <div className="space-y-1"><div className="text-xs text-slate-600">{t("ใช้กับเพศ", "Who can wear it")}</div><WearPick value={wear} onChange={setWear} size="sm" />{wear === "both" && <UnisexFitHint cat={row.category} />}</div>
+        {seasonCat && seasonTags.some((g) => g.status === "active") && (
+          <div className="space-y-1 rounded-xl border border-rose-100 bg-rose-50/40 p-2">
+            <Choice use="few" label={t("แท็กเทศกาล", "Festive tags")} note={t("ช่วงเทศกาลของแท็กนี้ ทุกคนสุ่มใส่ชิ้นนี้", "During the season of this tag, everyone may get this part")}
+              options={seasonTags.filter((g) => g.status === "active" || tagIds.includes(g.id)).map((g) => ({ key: g.id, label: g.name_th, label_en: g.name_en }))} values={tagIds} onChange={setTagIds} />
+            {tagIds.length > 0 && <label className="flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" checked={allYear} onChange={(e) => setAllYear(e.target.checked)} /> {t("ใช้ได้ตลอดปีด้วย (ไม่ติ๊ก = โผล่เฉพาะช่วงเทศกาล)", "Also wearable all year (unticked = only shows during the season)")}</label>}
+          </div>
+        )}
         {row.category === "hat" && <label className="flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" checked={clip} onChange={(e) => setClip(e.target.checked)} /> {t("หมวกครอบหัว — ซ่อนผมที่โผล่เหนือหมวก", "Covers the head. Hide hair above it.")}</label>}
         {row.category === "outfit" && <FullBodyToggle value={fullBody} onChange={setFullBody} />}
         {layerCat && <div><div className="mb-1 text-xs text-slate-600">{t("ลำดับชั้น", "Layer order")}</div><LayerPick cat={layerCat} value={ly} onChange={setLy} /></div>}
