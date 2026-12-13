@@ -44,16 +44,18 @@ function Section({ title, children, defaultOpen = true, badge }: { title: string
   );
 }
 
-/** เลือก 1 รายการจากตารางกลาง (size_descriptions / special_descriptions) + เพิ่มตัวเลือกใหม่ได้ในที่ */
+/** เลือก 1 รายการจากตารางกลาง (size_descriptions / special_descriptions) + เพิ่มตัวเลือกใหม่ได้ในที่
+ *  ชื่ออังกฤษ (name_en · 2026-12-13): จอภาษาอังกฤษโชว์ name_en (ว่าง = ชื่อไทย) · แก้ชื่อเดิมที่หน้า คำอธิบายขนาด / คำอธิบายพิเศษ */
 function RefPickNew({ entity, value, onChange }: { entity: string; value: string; onChange: (v: string) => void }) {
   const t = useT();
   const toast = useToast();
-  const [opts, setOpts] = useState<{ id: string; name: string }[] | null>(null);
+  const [opts, setOpts] = useState<{ id: string; name: string; name_en: string }[] | null>(null);
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
+  const [nameEn, setNameEn] = useState("");
   const [busy, setBusy] = useState(false);
   const load = () => apiFetch(`/api/master-v2/${entity}?limit=500`).then((r) => r.json())
-    .then((j) => setOpts(((j.data ?? []) as { id: string; name?: string | null; is_active?: boolean | null }[]).filter((x) => x.is_active !== false).map((x) => ({ id: String(x.id), name: String(x.name ?? x.id) }))))
+    .then((j) => setOpts(((j.data ?? []) as { id: string; name?: string | null; name_en?: string | null; is_active?: boolean | null }[]).filter((x) => x.is_active !== false).map((x) => ({ id: String(x.id), name: String(x.name ?? x.id), name_en: String(x.name_en ?? "").trim() }))))
     .catch(() => setOpts([]));
   useEffect(() => { void load(); }, [entity]);   // eslint-disable-line react-hooks/exhaustive-deps
   const create = async () => {
@@ -61,13 +63,18 @@ function RefPickNew({ entity, value, onChange }: { entity: string; value: string
     if (!n) return;
     setBusy(true);
     try {
-      const j = await apiFetch(`/api/master-v2/${entity}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: n }) }).then((r) => r.json());
+      const j = await apiFetch(`/api/master-v2/${entity}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: n, name_en: nameEn.trim() || undefined }) }).then((r) => r.json());
       if (j.error) throw new Error(j.error);
       const id = String(j.data?.id ?? "");
       await load();
       if (id) onChange(id);
-      setAdding(false); setName("");
-      toast.success(t(`เพิ่ม “${n}” แล้ว`, `Added “${n}”`));
+      setAdding(false); setName(""); setNameEn("");
+      // ย้อนกลับ = ซ่อนตัวเลือก (is_active=false · ไม่ลบจริง) แล้วล้างที่เลือก
+      toast.undo(t(`เพิ่ม “${n}” แล้ว`, `Added “${n}”`), async () => {
+        if (!id) return;
+        await apiFetch(`/api/master-v2/${entity}/${encodeURIComponent(id)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ is_active: false }) }).catch(() => null);
+        onChange(""); await load();
+      });
     } catch (e) { toast.error(e instanceof Error ? e.message : t("เพิ่มไม่สำเร็จ", "Couldn't add")); }
     finally { setBusy(false); }
   };
@@ -77,13 +84,16 @@ function RefPickNew({ entity, value, onChange }: { entity: string; value: string
       <div className="flex gap-1.5">
         <select value={value} onChange={(e) => onChange(e.target.value)} className="flex-1 min-w-0 h-9 px-2 text-[13px] border border-slate-200 rounded-lg bg-white">
           <option value="">{t("— ไม่ระบุ —", "— none —")}</option>
-          {opts.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+          {opts.map((o) => <option key={o.id} value={o.id}>{t(o.name, o.name_en || o.name)}</option>)}
         </select>
         <button type="button" onClick={() => setAdding((v) => !v)} className="shrink-0 h-9 px-2.5 text-[12px] rounded-lg border border-dashed border-slate-300 text-slate-600 hover:bg-slate-50">{t("＋ ใหม่", "＋ New")}</button>
       </div>
       {adding && (
-        <div className="flex gap-1.5">
-          <input value={name} onChange={(e) => setName(e.target.value)} autoFocus placeholder={t("ชื่อตัวเลือกใหม่", "New option name")}
+        <div className="flex flex-wrap sm:flex-nowrap gap-1.5">
+          <input value={name} onChange={(e) => setName(e.target.value)} autoFocus placeholder={t("ชื่อไทย", "Thai name")}
+            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void create(); } }}
+            className="flex-1 min-w-0 h-8 px-2 text-[12.5px] border border-slate-200 rounded-lg" />
+          <input value={nameEn} onChange={(e) => setNameEn(e.target.value)} placeholder={t("ชื่ออังกฤษ (ไม่บังคับ)", "English name (optional)")}
             onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void create(); } }}
             className="flex-1 min-w-0 h-8 px-2 text-[12.5px] border border-slate-200 rounded-lg" />
           <button type="button" onClick={() => void create()} disabled={busy || !name.trim()} className="h-8 px-2.5 text-[12px] font-medium rounded-lg bg-slate-700 text-white disabled:opacity-40">{busy ? <Spinner /> : t("เพิ่ม", "Add")}</button>

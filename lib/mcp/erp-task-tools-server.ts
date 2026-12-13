@@ -469,8 +469,8 @@ export async function runTaskTool(ctx: AiConnectCtx, name: TaskToolName, args: R
       platform_category: { table: "platform_central_categories", cols: "id, name", out: (r) => ({ id: r.id, name: r.name }) },
       parcel_size: { table: "parcel_sizes", cols: "id, name, size_text, width_cm, length_cm, height_cm",
         out: (r) => ({ id: r.id, name: r.name, box_cm: r.size_text || [r.width_cm, r.length_cm, r.height_cm].filter((x) => x != null).join(" x ") || undefined }) },
-      size_description: { table: "size_descriptions", cols: "id, name, description", out: (r) => ({ id: r.id, name: r.name, text: String(r.description ?? "").slice(0, 200) || undefined }) },
-      special_description: { table: "special_descriptions", cols: "id, name, description", out: (r) => ({ id: r.id, name: r.name, text: String(r.description ?? "").slice(0, 200) || undefined }) },
+      size_description: { table: "size_descriptions", cols: "id, name, name_en, description", out: (r) => ({ id: r.id, name: r.name, name_en: r.name_en || undefined, text: String(r.description ?? "").slice(0, 200) || undefined }) },
+      special_description: { table: "special_descriptions", cols: "id, name, name_en, description", out: (r) => ({ id: r.id, name: r.name, name_en: r.name_en || undefined, text: String(r.description ?? "").slice(0, 200) || undefined }) },
       collection: { table: "collections", cols: "id, name", out: (r) => ({ id: r.id, name: r.name }) },
     };
     const lk = LOOKUP[String(args.field)];

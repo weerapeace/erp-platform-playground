@@ -424,12 +424,12 @@ export const ENTITIES: Record<string, EntityConfig> = {
   special_descriptions: {
     table: "special_descriptions",
     selectColumns: "*",
-    searchColumns: ["name", "description"],
+    searchColumns: ["name", "name_en", "description"],   // name_en = ชื่ออังกฤษ (2026-12-13)
   },
   size_descriptions: {
     table: "size_descriptions",
     selectColumns: "*",
-    searchColumns: ["name", "description"],
+    searchColumns: ["name", "name_en", "description"],
   },
   uoms: {
     table: "uoms",
