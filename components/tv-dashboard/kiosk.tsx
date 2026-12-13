@@ -13,7 +13,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/icon";
 import {
-  activeAnnounce, activeScreens, activeUrgent, urgentAnimOf, alertSoundDue, alertValue, freshGuide, freshSoundTest, isAlert, isNightAt, lookFlags, lookForDept, popEventsFor, rowEvents, workDiff,
+  activeAnnounce, TV_FLOW_COLORS, activeScreens, activeUrgent, urgentAnimOf, alertSoundDue, alertValue, freshGuide, freshSoundTest, isAlert, isNightAt, lookFlags, lookForDept, popEventsFor, rowEvents, workDiff,
   NO_OVERSCAN, goalState, goalTargetFor, goalTitle, goalValue, TV_SOUND_KINDS, WIDGET_DEFS, type TvLookFlags, type TvOverscan, type TvSettings, type TvSoundKind, type TvTodayCounts,
   announceAt, secondsToNext, layoutPages, nextSlide, pageSeconds, pageWidgets, tvPageCount,
 } from "@/lib/tv-dashboard";
@@ -31,7 +31,7 @@ import { tr } from "@/lib/lang";
 type Feed = TvFeed & { device?: { id?: string; name: string } };
 /** ลองดูจอซ้อนจากหน้าตั้งค่า (เปลี่ยน at ทุกครั้งที่กด) */
 export type TvDemo = { kind: "popup" | "morning"; at: number };
-const POP_ORDER: Record<TvPopKind, number> = { announce: 0, test: 0, alert: 1, late: 2, new: 3, goal: 4, done: 5 };
+const POP_ORDER: Record<TvPopKind, number> = { announce: 0, test: 0, flow: 1, alert: 1, late: 2, new: 3, goal: 4, done: 5 };
 const bkkDay = (d: Date) => { const b = new Date(d.getTime() + 7 * 3600_000); return { day: b.toISOString().slice(0, 10), hm: b.toISOString().slice(11, 16) }; };
 type Fetcher = () => Promise<{ ok: true; data: Feed } | { ok: false; status: number; error: string; code?: string }>;
 
@@ -170,6 +170,14 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo,
           if (s.sound.on && !silentNight && !played) playTvSound("new", null, s.sound.volume);
         }
         seenAnnounce.current = ann?.id ?? null;
+        // แจ้งเตือนจากกฎอัตโนมัติ (หน้าระบบอัตโนมัติ) → เด้งตามสี/ไอคอน/วินาทีที่กฎตั้ง · เด้งเสมอแม้ปิดจอแจ้งเตือน · รอบแรกหลังเปิดจอ จดว่าเห็นแล้ว
+        for (const fa of r.data.live?.flow ?? []) {
+          if (seenTests.current.has(fa.id)) continue;
+          seenTests.current.add(fa.id);
+          if (!old) continue;
+          newPops.push({ id: `f${fa.id}`, kind: "flow", dept: null, deptLabel: "", text: fa.title, sub: fa.text || undefined, color: TV_FLOW_COLORS[fa.tone], icon: fa.icon, secs: fa.secs });
+          if (fa.sound && s.sound.on && !silentNight && !played) playTvSound(fa.tone === "bad" || fa.tone === "warn" ? "alert" : "new", null, s.sound.volume);
+        }
         // ทดสอบเสียง (ทางสำรองเมื่อช่องสดหลุด) — รอบแรกหลังเปิดจอ จดว่าเห็นแล้วเฉย ๆ
         const test = freshSoundTest(r.data.live, nowD);
         if (test && !seenTests.current.has(test.id)) {
@@ -179,7 +187,7 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo,
         // กรอบเล็งขอบจอ (ทางสำรองเมื่อช่องสดหลุด)
         const gd = freshGuide(r.data.live, nowD, r.data.device?.id);
         if (gd && !seenTests.current.has(gd.id)) { seenTests.current.add(gd.id); setGuideUntil(gd.seconds ? Date.now() + gd.seconds * 1000 : 0); }
-        const show = newPops.filter((p) => s.popup.on || p.kind === "announce" || p.kind === "test").sort((a, b) => POP_ORDER[a.kind] - POP_ORDER[b.kind]);
+        const show = newPops.filter((p) => s.popup.on || p.kind === "announce" || p.kind === "test" || p.kind === "flow").sort((a, b) => POP_ORDER[a.kind] - POP_ORDER[b.kind]);
         if (show.length) {
           const take = show.slice(0, s.popup.max);
           if (show.length > take.length) take[take.length - 1] = { ...take[take.length - 1], more: show.length - take.length };
@@ -267,7 +275,7 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo,
   const popSec = settings?.popup.seconds ?? 8;
   useEffect(() => {
     if (!pops.length) return;
-    const t = setTimeout(() => setPops((q) => q.slice(1)), popSec * 1000);
+    const t = setTimeout(() => setPops((q) => q.slice(1)), (pops[0]?.secs ?? popSec) * 1000);
     return () => clearTimeout(t);
   }, [pops, popSec]);
 

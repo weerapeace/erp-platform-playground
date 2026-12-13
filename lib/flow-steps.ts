@@ -10,6 +10,7 @@
 import { FLOW_NODES, FLOW_EDGES, FLOW_JOURNEY, type FlowJourneyStep } from "./flow-map";
 import { cleanAuto, type FlowAuto, type AutoStatus } from "./flow-automation";
 import { cleanChains, isChainDoc, chainTarget, type ChainDoc, type ChainRule } from "./automation-chain";
+import { cleanEvSpec, cleanEvConds, cleanEvWho, cleanEvTv, cleanEvMsg, cleanDigest, type EvSpec, type EvCond, type EvWho, type EvTvSpec, type EvMsg } from "./doc-events";
 
 /** ที่เก็บในกระดานกลาง (erp_canvas_sketches) */
 export const STEPS_ENTITY_TYPE = "flow_map_canvas";
@@ -73,7 +74,10 @@ export const TIME_TRIGGERS: Record<string, { file: string }> = {
 };
 export const isTimeTrigger = (k: unknown): boolean => typeof k === "string" && k in TIME_TRIGGERS;
 export type LiveTrigger = keyof typeof LIVE_TRIGGERS;
-export const isLiveTrigger = (k: unknown): k is LiveTrigger => typeof k === "string" && (k in LIVE_TRIGGERS || k in TIME_TRIGGERS);
+/** เหตุการณ์เอกสารทุกแผนก (ตัวจดในฐานข้อมูล · lib/doc-events) — ตัวทำงาน lib/doc-events-server ผ่าน /api/cron/automation */
+export const DOC_EVENT_TRIGGER = "doc_event";
+export const isDocEventTrigger = (k: unknown): boolean => k === DOC_EVENT_TRIGGER;
+export const isLiveTrigger = (k: unknown): k is LiveTrigger => typeof k === "string" && (k in LIVE_TRIGGERS || k in TIME_TRIGGERS || k === DOC_EVENT_TRIGGER);
 /** เอกสารที่กฎตามเวลาเช็ก "วันครบกำหนด" ได้ (ยังไม่เสร็จ = ตามสถานะในฐานข้อมูลจริง) */
 export type TimeDoc = "mo" | "so" | "po" | "bn" | "wo" | "task";
 export const TIME_DOCS: Record<TimeDoc, { th: string; en: string; open: string; open_en: string; href: string; steps: string[] }> = {
@@ -108,7 +112,7 @@ export function dueForRepeat(lastSent: string | undefined, repeatDays: number | 
 export type FlowTimerState = { kind: "flow_timer"; v: 1; rules: Record<string, { last?: string; docs?: Record<string, string> }> };
 export const TIMER_ENTITY_ID = "steps_timer";
 /** การกระทำที่ทำได้จริงรอบนี้ (แจ้งเท่านั้น) — สร้าง/เปลี่ยนเอกสาร = "รอบถัดไป" */
-export const LIVE_ACTIONS = new Set(["notify_app", "notify_line", "send_email", "create_task", "create_doc", "notify_discord", "set_status", "assign"]);
+export const LIVE_ACTIONS = new Set(["notify_app", "notify_line", "send_email", "create_task", "create_doc", "notify_discord", "set_status", "assign", "notify_tv"]);
 
 // ── ช่อง "ถ้า" ที่ระบบเช็กจริง (รอบ 1 · 2026-12-11) — ค่าจากเหตุการณ์ (ev.data) ──
 export type CondField = "count" | "amount" | "supplier" | "customer" | "doc_no";
@@ -267,6 +271,15 @@ export type FlowRule = {
   assign?: FlowAssignSpec;    // ตั้งค่าของ "มอบหมาย"
   time?: FlowTimeSpec;        // ตั้งค่าของกฎตามเวลา (ทุกวัน / เกินกำหนด / ใกล้ครบกำหนด)
   to: { users: FlowPerson[]; line?: string; emails: string[] };
+  // ── ป๊อปตั้งค่าแจ้งเตือน (2026-12-13 · lib/doc-events) ──
+  ev?: EvSpec;                // เหตุการณ์เอกสาร (auto.when.key = "doc_event")
+  xconds?: EvCond[];          // เงื่อนไขจากช่องในเอกสาร (ยอด > 30,000 ฯลฯ)
+  xjoin?: "and" | "or";
+  who?: EvWho;                // ส่งถึง: คนที่เกี่ยวกับเอกสาร / ตำแหน่ง / แผนก (เพิ่มจาก to.users)
+  tv?: EvTvSpec;              // เด้งบนจอทีวี
+  discord?: { channel_id: string; channel_name?: string };   // ห้อง Discord ของกฎนี้ (ไม่ตั้ง = ห้องของเรื่อง "กฎเส้นทางงาน")
+  msg?: EvMsg;                // ข้อความแก้เองต่อช่องทาง
+  digest?: number;            // รวมแจ้งเป็นรอบ (นาที · 0 = ทันที)
   deleted_at?: string;        // ลบแบบเก็บไว้ก่อน (กู้คืนได้ 30 วัน)
   updated_at?: string;
 };
@@ -321,11 +334,17 @@ export function cleanFlowSteps(raw: unknown, now = Date.now()): FlowStepsScene {
       ...(Array.isArray(tm.weekdays) ? { weekdays: [...new Set(tm.weekdays.map((d) => clampN(d, 0, 6, 0)))].sort() } : {}),
       ...(tm.repeat_days ? { repeat_days: clampN(tm.repeat_days, 1, 30, 1) } : {}),
     } : undefined;
+    const ev = cleanEvSpec(r.ev);
+    const xconds = cleanEvConds(r.xconds, ev?.doc);
+    const who = cleanEvWho(r.who, ev?.doc), tv = cleanEvTv(r.tv), msg = cleanEvMsg(r.msg), digest = cleanDigest(r.digest);
+    const dc = (r.discord ?? null) as Record<string, unknown> | null;
+    const discord = dc && typeof dc.channel_id === "string" && /^\d{5,30}$/.test(dc.channel_id) ? { channel_id: dc.channel_id, ...(str(dc.channel_name, 100) ? { channel_name: str(dc.channel_name, 100)! } : {}) } : undefined;
     const task: FlowTaskSpec | undefined = tTitle ? { title: tTitle, due_days: Math.max(0, Math.min(60, Math.round(Number(tk!.due_days) || 0))), ...(tWho ? { assignee: tWho } : {}) } : undefined;
     return {
       id, step, title: str(r.title, 120) ?? "กฎใหม่", ...(title_en ? { title_en } : {}),
       auto: cleanAuto(r.auto), to: { users, emails, ...(line ? { line } : {}) },
       ...(conds.length ? { conds, join: r.join === "or" ? "or" as const : "and" as const } : {}), ...(task ? { task } : {}), ...(doc ? { doc } : {}), ...(time ? { time } : {}), ...(move ? { move } : {}), ...(assign ? { assign } : {}),
+      ...(ev ? { ev } : {}), ...(xconds.length ? { xconds, xjoin: r.xjoin === "or" ? "or" as const : "and" as const } : {}), ...(who ? { who } : {}), ...(tv ? { tv } : {}), ...(discord ? { discord } : {}), ...(msg ? { msg } : {}), ...(digest ? { digest } : {}),
       ...(deleted_at ? { deleted_at } : {}), ...(updated_at ? { updated_at } : {}),
     };
   }).filter((r): r is FlowRule => !!r && fresh(r.deleted_at)).slice(0, FLOW_STEP_LIMITS.rules);
@@ -337,13 +356,17 @@ export const liveSteps = (scene: FlowStepsScene): Set<string> =>
   new Set(scene.rules.filter((r) => !r.deleted_at && r.auto.status === "live").map((r) => r.step));
 
 /** กฎใช้งานจริงได้ไหม — คืนเหตุผลที่ยังไม่ทำงาน (ภาษาคน) · [] = พร้อม */
-export function ruleProblems(r: Pick<FlowRule, "auto" | "to"> & Partial<Pick<FlowRule, "task" | "doc" | "time" | "move" | "assign">>, t: (th: string, en: string) => string = (th) => th): string[] {
+export function ruleProblems(r: Pick<FlowRule, "auto" | "to"> & Partial<Pick<FlowRule, "task" | "doc" | "time" | "move" | "assign" | "ev" | "who">>, t: (th: string, en: string) => string = (th) => th): string[] {
   const out: string[] = [];
   if (!r.auto.when?.key) out.push(t("ยังไม่ได้เลือก “เมื่อ”", "No trigger picked"));
   else if (!isLiveTrigger(r.auto.when.key)) out.push(t("เหตุการณ์นี้ยังไม่ต่อเข้าระบบ (รอบถัดไป)", "This trigger is not connected yet (next round)"));
   const live = r.auto.acts.filter((a) => a.key && LIVE_ACTIONS.has(a.key));
   if (!live.length) out.push(t("ยังไม่มีการกระทำที่ทำงานได้", "No working action picked"));
-  if (live.some((a) => a.key === "notify_app") && !r.to.users.length) out.push(t("แจ้งในระบบ: ยังไม่ได้เลือกคนรับ", "In-app: no recipients"));
+  if (isDocEventTrigger(r.auto.when?.key)) {
+    if (!r.ev) out.push(t("ยังไม่ได้เลือกเอกสาร / เหตุการณ์", "Pick a document and event"));
+    if (live.some((a) => ["create_doc", "set_status", "assign", "create_task"].includes(a.key ?? ""))) out.push(t("เหตุการณ์เอกสารใช้ได้กับการแจ้งเตือนเท่านั้น", "Document events only support notifications"));
+  }
+  if (live.some((a) => a.key === "notify_app") && !r.to.users.length && !r.who) out.push(t("แจ้งในระบบ: ยังไม่ได้เลือกคนรับ", "In-app: no recipients"));
   if (live.some((a) => a.key === "notify_line") && !r.to.line) out.push(t("แจ้ง LINE: ยังไม่ได้เลือกกลุ่ม", "LINE: no group picked"));
   if (live.some((a) => a.key === "set_status")) {
     if (!r.move?.key) out.push(t("เปลี่ยนสถานะ: ยังไม่ได้เลือก", "Change status: nothing picked"));
@@ -362,7 +385,7 @@ export function ruleProblems(r: Pick<FlowRule, "auto" | "to"> & Partial<Pick<Flo
     else if (!docTypesFor(r.auto.when?.key).includes(r.doc.type)) out.push(t(`สร้าง${FLOW_DOC_TYPES[r.doc.type].th}ได้เมื่อ “${FLOW_DOC_TYPES[r.doc.type].from === "quote_accepted" ? "ใบเสนอราคา: ลูกค้าตอบรับ" : FLOW_DOC_TYPES[r.doc.type].from === "so_created" ? "ได้ใบสั่งขายใหม่" : "ออกใบส่งของ"}” เท่านั้น`, "This document type needs a matching trigger"));
   }
   if (live.some((a) => a.key === "create_task") && !r.task?.title) out.push(t("สร้างงาน: ยังไม่ได้ตั้งชื่องาน", "Create task: no title"));
-  if (live.some((a) => a.key === "send_email") && !r.to.emails.length && !r.to.users.some((u) => u.email)) out.push(t("ส่งอีเมล: ยังไม่มีอีเมลคนรับ", "Email: no address"));
+  if (live.some((a) => a.key === "send_email") && !r.to.emails.length && !r.to.users.some((u) => u.email) && !r.who) out.push(t("ส่งอีเมล: ยังไม่มีอีเมลคนรับ", "Email: no address"));
   return out;
 }
 

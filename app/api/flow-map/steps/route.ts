@@ -13,6 +13,7 @@ import { writeAuditFor } from "@/lib/audit";
 import { cleanFlowSteps, flowStepsDiff } from "@/lib/flow-steps";
 import { chainCycle, chainLabel } from "@/lib/automation-chain";
 import { loadFlowSteps, saveFlowSteps, ruleRuns } from "@/lib/flow-steps-server";
+import { syncEventWatch } from "@/lib/doc-events-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -64,6 +65,7 @@ export async function PUT(request: NextRequest): Promise<NextResponse> {
   if (loop) return NextResponse.json({ error: `กฎ “${loop.title || chainLabel(loop)}” ทำให้เกิดวนกันไปมา — แก้หรือปิดกฎใดกฎหนึ่งก่อน` }, { status: 400 });
   const r = await saveFlowSteps(admin, next, baseRev, user?.id ?? null);
   if (!r.ok) return NextResponse.json({ conflict: true, rev: r.rev, scene: r.scene, error: null });
+  await syncEventWatch(admin, next);   // บอกตัวจดในฐานข้อมูลว่าต้องจดเหตุการณ์ชนิดไหน (สร้าง/แก้/ลบ/แนบ/ความเห็น)
   await writeAuditFor(request, admin, {
     action: "flow_steps.update", entityType: "flow_steps", entityId: null,
     metadata: { rev: r.rev, changes: flowStepsDiff(cur.scene, next), rules: next.rules.length, chains: next.chains.length },

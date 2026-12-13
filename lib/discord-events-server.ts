@@ -47,7 +47,8 @@ export async function logDiscordCardSent(admin: Admin, key: DiscordEventKey, r: 
   }).then(() => undefined, () => undefined);
 }
 
-export type EnqueueInput = { vars: Record<string, unknown>; link?: string | null; dedupeKey?: string | null; createdBy?: string | null; sendNow?: boolean };
+/** channelId = ส่งห้องนี้แทนห้องของเรื่อง (กฎในหน้าระบบอัตโนมัติเลือกห้องเองได้) */
+export type EnqueueInput = { vars: Record<string, unknown>; link?: string | null; dedupeKey?: string | null; createdBy?: string | null; sendNow?: boolean; channelId?: string | null; channelName?: string | null };
 
 /** ลงคิว 1 เหตุการณ์ — ปิดเรื่องนี้อยู่ = ไม่ลง · ซ้ำ = ไม่ลง · ทุกข้อผิดพลาดเงียบ (งานหลักต้องสำเร็จเสมอ) */
 export async function enqueueDiscordEvent(admin: Admin, key: DiscordEventKey, input: EnqueueInput): Promise<string | null> {
@@ -59,6 +60,7 @@ export async function enqueueDiscordEvent(admin: Admin, key: DiscordEventKey, in
     const row = {
       event_key: key, dedupe_key: input.dedupeKey ? String(input.dedupeKey).slice(0, 200) : null,
       vars: input.vars, link: input.link ?? null, created_by: input.createdBy ?? null,
+      ...(input.channelId && /^\d{5,30}$/.test(input.channelId) ? { channel_id: input.channelId, channel_name: input.channelName ? String(input.channelName).slice(0, 100) : null } : {}),
     };
     const { data, error } = await admin.from("erp_discord_outbox").insert(row).select("id").maybeSingle();
     if (error) { if (error.code !== "23505") console.error("[discord-events] enqueue", key, error.message); return null; }   // 23505 = ซ้ำ
@@ -71,7 +73,7 @@ export async function enqueueDiscordEvent(admin: Admin, key: DiscordEventKey, in
   } catch (e) { console.error("[discord-events] enqueue", key, e); return null; }
 }
 
-type Row = OutboxItem & { attempts: number; status: string };
+type Row = OutboxItem & { attempts: number; status: string; channel_id?: string | null; channel_name?: string | null };
 export type FlushResult = { ok: boolean; skipped: string | null; sent: number; messages: number; held: number; failed: number; error: string | null };
 
 /**
@@ -90,7 +92,7 @@ export async function flushDiscordOutbox(admin: Admin, opts: { onlyIds?: string[
   if (!discordReady().bot) return { ...res, skipped: "ยังไม่ได้ตั้งบอท Discord" };
   const s = await loadDiscordEventSettings(admin);
 
-  let q = admin.from("erp_discord_outbox").select("id, event_key, vars, link, created_at, attempts, status").eq("status", "pending").order("created_at", { ascending: true }).limit(300);
+  let q = admin.from("erp_discord_outbox").select("id, event_key, vars, link, created_at, attempts, status, channel_id, channel_name").eq("status", "pending").order("created_at", { ascending: true }).limit(300);
   q = opts.onlyIds ? q.in("id", opts.onlyIds) : q.lte("next_try_at", now.toISOString());
   const { data, error } = await q;
   if (error) return { ...res, ok: false, error: "โหลดคิวแจ้งเตือนไม่สำเร็จ" };
@@ -103,10 +105,11 @@ export async function flushDiscordOutbox(admin: Admin, opts: { onlyIds?: string[
   const off: string[] = [];
   for (const r of rows) {
     const rule = s.rules[r.event_key as DiscordEventKey];
-    if (!rule?.enabled || !rule.channel_id) { off.push(r.id); continue; }
+    const ch = r.channel_id || rule?.channel_id;   // ห้องที่กฎเลือกเอง > ห้องของเรื่อง
+    if (!rule?.enabled || !ch) { off.push(r.id); continue; }
     if (!opts.force && quiet && !rule.ignore_quiet) { res.held++; continue; }
     if (!opts.force && rule.digest && r.created_at > boundary) { res.held++; continue; }
-    const k = `${r.event_key}|${rule.channel_id}`;
+    const k = `${r.event_key}|${ch}`;
     groups.set(k, [...(groups.get(k) ?? []), r]);
   }
   if (off.length) await admin.from("erp_discord_outbox").update({ status: "skipped", error: "ปิดแจ้งเตือนเรื่องนี้อยู่" }).in("id", off);
@@ -114,6 +117,7 @@ export async function flushDiscordOutbox(admin: Admin, opts: { onlyIds?: string[
   for (const [k, items] of groups) {
     const [key, channelId] = k.split("|") as [DiscordEventKey, string];
     const rule = s.rules[key], def = discordEventDef(key)!;
+    const chName = items.find((i) => i.channel_id === channelId)?.channel_name ?? rule.channel_name;
     // จองแถวก่อนส่ง (กันตัวตั้งเวลากับการส่งทันทีชนกันแล้วส่งซ้ำ)
     const { data: claimed } = await admin.from("erp_discord_outbox").update({ status: "sending", claimed_at: now.toISOString() })
       .in("id", items.map((i) => i.id)).eq("status", "pending").select("id");
@@ -122,7 +126,7 @@ export async function flushDiscordOutbox(admin: Admin, opts: { onlyIds?: string[
     if (!mine.length) continue;
     try {
       const msg = await discordSend(channelId, buildDiscordMessage(def, rule, mine, { digest: rule.digest && !opts.force }));
-      await admin.from("erp_discord_outbox").update({ status: "sent", sent_at: new Date().toISOString(), channel_id: channelId, channel_name: rule.channel_name, message_id: msg?.id ?? null, grouped: mine.length, error: null, claimed_at: null })
+      await admin.from("erp_discord_outbox").update({ status: "sent", sent_at: new Date().toISOString(), channel_id: channelId, channel_name: chName, message_id: msg?.id ?? null, grouped: mine.length, error: null, claimed_at: null })
         .in("id", mine.map((i) => i.id));
       res.sent += mine.length; res.messages++;
     } catch (e) {
@@ -131,7 +135,7 @@ export async function flushDiscordOutbox(admin: Admin, opts: { onlyIds?: string[
       for (const it of mine) {
         const attempts = (it.attempts ?? 0) + 1;
         const next = attempts < MAX_ATTEMPTS ? nextRetryAt(attempts, now) : null;
-        await admin.from("erp_discord_outbox").update({ status: next ? "pending" : "failed", attempts, next_try_at: next ?? now.toISOString(), error: text, channel_id: channelId, channel_name: rule.channel_name, claimed_at: null }).eq("id", it.id);
+        await admin.from("erp_discord_outbox").update({ status: next ? "pending" : "failed", attempts, next_try_at: next ?? now.toISOString(), error: text, channel_id: channelId, channel_name: chName, claimed_at: null }).eq("id", it.id);
       }
       console.error("[discord-events] send", key, e);
     }

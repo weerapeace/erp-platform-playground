@@ -1,0 +1,368 @@
+/**
+ * 🔔 ตัวทำงานกฎ "เหตุการณ์เอกสาร" (ฝั่ง server · ป๊อปตั้งค่าแจ้งเตือน 2026-12-13 · ทะเบียน lib/doc-events)
+ *   runDocEventRules(admin, evs) — เรียกจาก processChainEvents (ตัวตั้งเวลา /api/cron/automation ทุก 5 นาที) ด้วยเหตุการณ์ชุดเดียวกับกฎสถานะต่อกัน
+ *     → กฎที่ใช้งานอยู่ (auto.when.key = "doc_event") ที่ตรงกับเหตุการณ์ + เงื่อนไขผ่าน → ส่งทันที หรือเก็บรวมเป็นรอบ (digest)
+ *   runOverdueRules(admin) — "เกินกำหนด" เช็กชั่วโมงละครั้ง · 1 ใบแจ้งครั้งเดียวต่อกฎ (จำ 60 วัน)
+ *   flushDigests(admin) — ครบรอบแล้วส่งสรุปรวม 1 ข้อความต่อช่องทาง
+ *   ช่องทางกลางเดิม: กระดิ่ง erp_notifications · LINE lib/line-send · อีเมล lib/email · Discord enqueueDiscordEvent (ช่วงเงียบในตัว) · ทีวี pushTvFlowAlert
+ *   previewRule / testRule — ป๊อปตั้งค่า: ตัวอย่างจากเอกสารล่าสุดจริง · ลองส่งหาตัวเอง (ในระบบ + อีเมล + Discord DM ถ้าผูกบัญชีไว้ — ไม่ส่งเข้าห้อง/ทีวีจริง)
+ *   syncEventWatch — บันทึกกฎแล้ว → บอก trigger ว่าต้องจดชนิดไหน (erp_event_watch)
+ */
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { writeAudit } from "@/lib/audit";
+import { loadLineConfig, linePush, lineText } from "@/lib/line-send";
+import { sendEmail, emailConfigured } from "@/lib/email";
+import { absoluteUrl } from "@/lib/app-url";
+import { enqueueDiscordEvent } from "@/lib/discord-events-server";
+import { discordDmChannel, discordSend, discordReady } from "@/lib/discord";
+import { pushTvFlowAlert } from "@/lib/tv-dashboard-server";
+import { STEPS_ENTITY_TYPE, isDocEventTrigger, type FlowRule, type FlowStepsScene } from "@/lib/flow-steps";
+import {
+  EV_DOCS, EV_CHANNELS, EV_TONES, channelOfAct, defaultBody, defaultTitle, docNo, evCondsPass, evContext, evMatch, fillTemplate, watchPairs,
+  type EvChannel, type EvDoc, type EvEventInfo,
+} from "@/lib/doc-events";
+
+type Admin = SupabaseClient;
+type Row = Record<string, unknown>;
+const appUrl = (p: string) => absoluteUrl(p) ?? p;
+const STATE_ID = "steps_event_state";
+const MAX_SEND_PER_RULE = 20;
+
+export type DocEventRow = { id: number; doc: string; record_id: string; kind: string; old_status: string | null; new_status: string | null; changed: string[] | null; snap: Row | null };
+
+const liveEventRules = (scene: FlowStepsScene): FlowRule[] =>
+  scene.rules.filter((r) => !r.deleted_at && r.auto.status === "live" && isDocEventTrigger(r.auto.when?.key) && !!r.ev);
+const channelsOf = (r: FlowRule): EvChannel[] =>
+  [...new Set(r.auto.acts.map((a) => channelOfAct(a.key ?? "")).filter((c): c is EvChannel => !!c))];
+
+// ── จดว่า trigger ต้องจดชนิดไหน ──
+export async function syncEventWatch(admin: Admin, scene: FlowStepsScene): Promise<void> {
+  try {
+    const want = watchPairs(liveEventRules(scene).map((r) => r.ev));
+    const { data } = await admin.from("erp_event_watch").select("doc, kind");
+    const have = ((data ?? []) as { doc: string; kind: string }[]);
+    const key = (x: { doc: string; kind: string }) => `${x.doc}|${x.kind}`;
+    const wantK = new Set(want.map(key));
+    for (const h of have) if (!wantK.has(key(h))) await admin.from("erp_event_watch").delete().eq("doc", h.doc).eq("kind", h.kind);
+    if (want.length) await admin.from("erp_event_watch").upsert(want.map((w) => ({ ...w, updated_at: new Date().toISOString() })), { onConflict: "doc,kind" });
+  } catch (e) { console.error("[doc-events] watch", e); }
+}
+
+// ── อ่านเอกสาร / คน ──
+async function docRows(admin: Admin, doc: EvDoc, ids: string[]): Promise<Map<string, Row>> {
+  const out = new Map<string, Row>();
+  const uniq = [...new Set(ids)];
+  for (let i = 0; i < uniq.length; i += 200) {
+    const { data } = await admin.from(EV_DOCS[doc].table).select("*").in("id", uniq.slice(i, i + 200));
+    for (const r of (data ?? []) as Row[]) out.set(String(r.id), r);
+  }
+  return out;
+}
+type Person = { id: string; name: string; email: string | null; line: string | null };
+async function people(admin: Admin, ids: string[]): Promise<Person[]> {
+  const uniq = [...new Set(ids.filter((x) => /^[0-9a-f-]{36}$/i.test(x)))];
+  if (!uniq.length) return [];
+  const { data } = await admin.from("user_profiles").select("id, display_name, email, line_user_id, active").in("id", uniq);
+  return ((data ?? []) as Row[]).filter((p) => p.active !== false).map((p) => ({ id: String(p.id), name: String(p.display_name ?? p.email ?? "—"), email: (p.email as string) || null, line: (p.line_user_id as string) || null }));
+}
+/** ผู้รับของ 1 กฎ ต่อ 1 เอกสาร: คนที่เลือก + คนที่เกี่ยวกับเอกสาร + ตำแหน่ง + แผนก */
+async function recipients(admin: Admin, rule: FlowRule, row: Row | null): Promise<Person[]> {
+  const ids = new Set(rule.to.users.map((u) => u.id));
+  const who = rule.who;
+  if (who && rule.ev) {
+    const d = EV_DOCS[rule.ev.doc];
+    const creator = d.creatorCol && row ? String(row[d.creatorCol] ?? "") : "";
+    if (who.rels?.includes("creator") && creator) ids.add(creator);
+    if (who.rels?.includes("owner") && d.ownerCol && row?.[d.ownerCol]) ids.add(String(row[d.ownerCol]));
+    if (who.rels?.includes("head") && creator) {
+      const { data: me } = await admin.from("user_profiles").select("employee_id").eq("id", creator).maybeSingle();
+      const emp = (me as Row | null)?.employee_id;
+      if (emp) {
+        const { data: e } = await admin.from("employees").select("department_id").eq("id", emp).maybeSingle();
+        const dep = (e as Row | null)?.department_id;
+        if (dep) {
+          const { data: dp } = await admin.from("departments").select("manager_employee_id").eq("id", dep).maybeSingle();
+          const mgr = (dp as Row | null)?.manager_employee_id;
+          if (mgr) { const { data: u } = await admin.from("user_profiles").select("id").eq("employee_id", mgr).eq("active", true); for (const x of (u ?? []) as Row[]) ids.add(String(x.id)); }
+        }
+      }
+    }
+    if (who.roles?.length) { const { data } = await admin.from("user_profiles").select("id").in("role", who.roles).eq("active", true); for (const x of (data ?? []) as Row[]) ids.add(String(x.id)); }
+    if (who.depts?.length) {
+      const { data: emps } = await admin.from("employees").select("id").in("department_id", who.depts);
+      const eids = ((emps ?? []) as Row[]).map((x) => String(x.id));
+      if (eids.length) { const { data } = await admin.from("user_profiles").select("id").in("employee_id", eids).eq("active", true); for (const x of (data ?? []) as Row[]) ids.add(String(x.id)); }
+    }
+  }
+  const list = await people(admin, [...ids].slice(0, 60));
+  // คนที่เลือกเองแต่ไม่มีโปรไฟล์ (ไม่น่าเกิด) — ใช้อีเมลที่จดไว้
+  for (const u of rule.to.users) if (!list.some((p) => p.id === u.id)) list.push({ id: u.id, name: u.name, email: u.email ?? null, line: null });
+  return list;
+}
+
+// ── ข้อความ ──
+export type Rendered = { title: string; bodies: Partial<Record<EvChannel, string>>; link: string; docId: string; no: string };
+async function personName(admin: Admin, rule: FlowRule, row: Row | null): Promise<string | null> {
+  if (!rule.ev || !row) return null;
+  const d = EV_DOCS[rule.ev.doc];
+  const col = d.ownerCol && row[d.ownerCol] ? d.ownerCol : d.creatorCol;
+  const v = col ? row[col] : null;
+  if (v && /^[0-9a-f-]{36}$/i.test(String(v))) return (await people(admin, [String(v)]))[0]?.name ?? null;
+  return (row.created_by_name as string) || (row.requester as string) || (row.requester_name as string) || (row.assignee_name as string) || null;
+}
+export async function renderRule(admin: Admin, rule: FlowRule, row: Row, ev: EvEventInfo): Promise<Rendered> {
+  const spec = rule.ev!, d = EV_DOCS[spec.doc];
+  const link = appUrl(d.href);
+  const ctx = evContext(spec.doc, row, ev, { link, rule: rule.title, person: await personName(admin, rule, row) });
+  const title = fillTemplate(rule.msg?.title || defaultTitle(spec), ctx);
+  const bodies: Partial<Record<EvChannel, string>> = {};
+  for (const c of Object.keys(EV_CHANNELS) as EvChannel[]) bodies[c] = fillTemplate(rule.msg?.[c] || defaultBody(spec, c), ctx);
+  return { title, bodies, link, docId: String(row.id ?? ""), no: docNo(spec.doc, row) };
+}
+
+// ── ส่ง ──
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c] as string));
+type Sent = Partial<Record<EvChannel, number | boolean>>;
+/** ส่ง 1 ข้อความ (ใบเดียว หรือสรุปรวม) ทุกช่องทางของกฎ · people = ผู้รับ (ในระบบ/อีเมล/LINE รายคน) */
+async function deliver(admin: Admin, rule: FlowRule, msg: { title: string; bodies: Partial<Record<EvChannel, string>>; link: string }, ppl: Person[]): Promise<Sent> {
+  const chs = new Set(channelsOf(rule));
+  const sent: Sent = {};
+  const linkPath = msg.link;
+  if (chs.has("app") && ppl.length) {
+    const { error } = await admin.from("erp_notifications").insert(ppl.map((p) => ({ user_id: p.id, event_type: "flow_rule.fire", title: msg.title, body: msg.bodies.app ?? "", link_url: linkPath, priority: rule.tv?.tone === "bad" ? "high" : "normal" })));
+    sent.app = error ? 0 : ppl.length;
+  }
+  if (chs.has("line")) {
+    try {
+      const cfg = await loadLineConfig(admin);
+      const text = lineText(`${msg.title}\n${msg.bodies.line ?? ""}`.slice(0, 4900));
+      let n = 0;
+      const group = rule.to.line ? cfg.groups?.[rule.to.line] : undefined;
+      if (group) { const r = await linePush(cfg, { to: group, slot: rule.to.line, messages: [text] }); if (r?.ok) n++; }
+      for (const p of ppl.filter((x) => x.line).slice(0, 20)) { const r = await linePush(cfg, { to: p.line!, slot: rule.to.line ?? null, messages: [text] }); if (r?.ok) n++; }
+      sent.line = n;
+    } catch { sent.line = 0; }
+  }
+  if (chs.has("email") && emailConfigured()) {
+    const to = [...new Set([...rule.to.emails, ...ppl.map((p) => p.email ?? "").filter(Boolean)].map((e) => e.toLowerCase()))].slice(0, 20);
+    let n = 0;
+    const body = msg.bodies.email ?? "";
+    const html = `<p><b>${esc(msg.title)}</b></p><p>${esc(body).replace(/\n/g, "<br>")}</p>`;
+    for (const e of to) { const r = await sendEmail({ to: e, subject: msg.title, html, text: `${msg.title}\n${body}` }).catch(() => null); if (r?.ok) n++; }
+    sent.email = n;
+  }
+  if (chs.has("discord")) {
+    const q = await enqueueDiscordEvent(admin, "flow_rule", {
+      vars: { rule: rule.title, title: msg.title, body: msg.bodies.discord ?? "", link: msg.link }, link: msg.link, sendNow: true,
+      channelId: rule.discord?.channel_id ?? null, channelName: rule.discord?.channel_name ?? null,
+    }).catch(() => null);
+    sent.discord = !!q;
+  }
+  if (chs.has("tv")) {
+    const tv = rule.tv ?? { secs: 10, tone: "info" as const, sound: true };
+    sent.tv = await pushTvFlowAlert(admin, {
+      id: crypto.randomUUID(), title: msg.title.slice(0, 160), text: (msg.bodies.tv ?? "").slice(0, 300), tone: tv.tone,
+      ...(tv.icon ? { icon: tv.icon } : {}), sound: tv.sound, secs: tv.secs, ...(tv.devices?.length ? { devices: tv.devices } : {}), at: new Date().toISOString(),
+    });
+  }
+  return sent;
+}
+
+// ── สถานะเก็บรอบ (digest) + เกินกำหนดที่แจ้งแล้ว ──
+type DigestItem = { title: string; line: string; at: string };
+type EvState = { kind: "doc_event_state"; v: 1; digest: Record<string, { since: string; items: DigestItem[] }>; overdue: Record<string, Record<string, string>>; overdue_at?: string };
+const emptyState = (): EvState => ({ kind: "doc_event_state", v: 1, digest: {}, overdue: {} });
+async function loadState(admin: Admin): Promise<{ state: EvState; rev: number; exists: boolean }> {
+  const { data } = await admin.from("erp_canvas_sketches").select("scene, rev").eq("entity_type", STEPS_ENTITY_TYPE).eq("entity_id", STATE_ID).maybeSingle();
+  const s = (data?.scene ?? null) as EvState | null;
+  return { state: s?.kind === "doc_event_state" ? { ...emptyState(), ...s } : emptyState(), rev: (data?.rev as number) ?? 0, exists: !!data };
+}
+async function mutateState(admin: Admin, fn: (s: EvState) => EvState): Promise<EvState | null> {
+  for (let i = 0; i < 4; i++) {
+    const cur = await loadState(admin);
+    const scene = fn(structuredClone(cur.state));
+    if (!cur.exists) { const { error } = await admin.from("erp_canvas_sketches").insert({ entity_type: STEPS_ENTITY_TYPE, entity_id: STATE_ID, scene, rev: 1 }); if (!error) return scene; continue; }
+    const { data } = await admin.from("erp_canvas_sketches").update({ scene, rev: cur.rev + 1, updated_at: new Date().toISOString() })
+      .eq("entity_type", STEPS_ENTITY_TYPE).eq("entity_id", STATE_ID).eq("rev", cur.rev).select("rev").maybeSingle();
+    if (data) return scene;
+  }
+  return null;
+}
+
+export type DocRuleResult = { id: string; title: string; matched: number; sent: number; queued: number };
+
+/** ใบที่ตรงกฎ → ส่งทันที หรือเก็บรอบ · ลง audit flow_rule.fire */
+async function fire(admin: Admin, rule: FlowRule, items: { row: Row; ev: EvEventInfo }[]): Promise<{ sent: number; queued: number }> {
+  if (!items.length) return { sent: 0, queued: 0 };
+  const rendered = await Promise.all(items.slice(0, 100).map((x) => renderRule(admin, rule, x.row, x.ev)));
+  if (rule.digest) {
+    await mutateState(admin, (s) => {
+      const cur = s.digest[rule.id] ?? { since: new Date().toISOString(), items: [] };
+      cur.items = [...cur.items, ...rendered.map((m) => ({ title: m.title, line: m.bodies.app ?? "", at: new Date().toISOString() }))].slice(-200);
+      s.digest[rule.id] = cur;
+      return s;
+    });
+    return { sent: 0, queued: rendered.length };
+  }
+  let n = 0;
+  const log: Sent[] = [];
+  for (const [i, m] of rendered.slice(0, MAX_SEND_PER_RULE).entries()) {
+    const ppl = await recipients(admin, rule, items[i].row);
+    log.push(await deliver(admin, rule, m, ppl));
+    n++;
+  }
+  if (rendered.length > MAX_SEND_PER_RULE) {   // เกินโควตาต่อรอบ → รวมที่เหลือเป็นสรุป 1 ข้อความ
+    const rest = rendered.slice(MAX_SEND_PER_RULE);
+    const ppl = await recipients(admin, rule, null);
+    const body = rest.map((m) => `• ${m.title}`).join("\n");
+    log.push(await deliver(admin, rule, { title: `${rule.title} — อีก ${rest.length} รายการ`, bodies: { app: body, line: body, email: body, discord: body, tv: `${rest.length} รายการ` }, link: rest[0].link }, ppl));
+    n++;
+  }
+  await writeAudit(admin, {
+    action: "flow_rule.fire", entityType: "flow_step_rule", entityId: rule.id, actorName: "ระบบ (กฎอัตโนมัติ)",
+    metadata: { rule_id: rule.id, rule: rule.title, step: rule.step, trigger: "doc_event", event: rendered[0].title, docs: rendered.map((m) => m.no).slice(0, 50), sent: log },
+  });
+  return { sent: n, queued: 0 };
+}
+
+/** เหตุการณ์ชุดนี้ (จาก erp_status_events) → กฎเหตุการณ์เอกสาร */
+export async function runDocEventRules(admin: Admin, scene: FlowStepsScene, evs: DocEventRow[]): Promise<DocRuleResult[]> {
+  const out: DocRuleResult[] = [];
+  for (const rule of liveEventRules(scene)) {
+    const spec = rule.ev!;
+    if (spec.kind === "overdue") continue;
+    const hit = evs.filter((e) => evMatch(spec, e));
+    if (!hit.length) continue;
+    // 1 ใบ = 1 ครั้งต่อรอบ (แก้หลายครั้งติดกัน = รวมช่องที่แก้)
+    const byDoc = new Map<string, DocEventRow>();
+    for (const e of hit) {
+      const p = byDoc.get(e.record_id);
+      byDoc.set(e.record_id, p ? { ...e, old_status: p.old_status, changed: [...new Set([...(p.changed ?? []), ...(e.changed ?? [])])] } : e);
+    }
+    const rows = spec.kind === "delete" ? new Map<string, Row>() : await docRows(admin, spec.doc, [...byDoc.keys()]);
+    const items: { row: Row; ev: EvEventInfo }[] = [];
+    for (const [id, e] of byDoc) {
+      const row = rows.get(id) ?? (e.snap ? { ...e.snap, id } : spec.kind === "delete" ? { id } : null);
+      if (!row) continue;
+      if (!evCondsPass(rule.xconds, rule.xjoin, row)) continue;
+      items.push({ row, ev: { kind: spec.kind, old_status: e.old_status, new_status: e.new_status, changed: e.changed } });
+    }
+    const r = await fire(admin, rule, items);
+    out.push({ id: rule.id, title: rule.title, matched: items.length, ...r });
+  }
+  return out;
+}
+
+const bkkToday = () => new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10);
+/** เกินกำหนด: ชั่วโมงละครั้ง · ใบที่แจ้งแล้วไม่แจ้งซ้ำ (จำ 60 วัน) */
+export async function runOverdueRules(admin: Admin, scene: FlowStepsScene, opts: { force?: boolean } = {}): Promise<DocRuleResult[]> {
+  const rules = liveEventRules(scene).filter((r) => r.ev!.kind === "overdue");
+  if (!rules.length) return [];
+  const { state } = await loadState(admin);
+  if (!opts.force && state.overdue_at && Date.now() - Date.parse(state.overdue_at) < 55 * 60_000) return [];
+  const today = bkkToday();
+  const out: DocRuleResult[] = [], sentNow: Record<string, string[]> = {};
+  for (const rule of rules) {
+    const spec = rule.ev!, d = EV_DOCS[spec.doc];
+    const col = spec.date_col ?? d.dueCols[0];
+    if (!col) continue;
+    const cut = new Date(Date.parse(today) - (spec.days ?? 0) * 86400_000).toISOString().slice(0, 10);
+    let q = admin.from(d.table).select("*").lt(col, cut).not(col, "is", null).limit(300);
+    if (d.closed.length) q = q.not("status", "in", `(${d.closed.map((x) => `"${x}"`).join(",")})`);
+    if (d.soft === "is_active") q = q.not("is_active", "is", false);
+    if (d.soft === "deleted_at") q = q.is("deleted_at", null);
+    const { data, error } = await q;
+    if (error) continue;
+    const seen = state.overdue[rule.id] ?? {};
+    const items: { row: Row; ev: EvEventInfo }[] = [];
+    for (const row of (data ?? []) as Row[]) {
+      const id = String(row.id);
+      if (seen[id] || !evCondsPass(rule.xconds, rule.xjoin, row)) continue;
+      const over = Math.floor((Date.parse(today) - Date.parse(String(row[col]).slice(0, 10))) / 86400_000);
+      items.push({ row, ev: { kind: "overdue", new_status: row.status as string | null, days_over: over } });
+    }
+    const r = await fire(admin, rule, items);
+    sentNow[rule.id] = items.map((x) => String(x.row.id));
+    out.push({ id: rule.id, title: rule.title, matched: items.length, ...r });
+  }
+  const cut60 = new Date(Date.parse(today) - 60 * 86400_000).toISOString().slice(0, 10);
+  await mutateState(admin, (s) => {
+    s.overdue_at = new Date().toISOString();
+    for (const [rid, ids] of Object.entries(sentNow)) {
+      const m = Object.fromEntries(Object.entries(s.overdue[rid] ?? {}).filter(([, day]) => day >= cut60));
+      for (const id of ids) m[id] = today;
+      s.overdue[rid] = m;
+    }
+    for (const rid of Object.keys(s.overdue)) if (!rules.some((r) => r.id === rid)) delete s.overdue[rid];
+    return s;
+  });
+  return out;
+}
+
+/** ส่งสรุปรวมของกฎที่ครบรอบ */
+export async function flushDigests(admin: Admin, scene: FlowStepsScene): Promise<number> {
+  const { state } = await loadState(admin);
+  const due = Object.entries(state.digest).filter(([id, d]) => {
+    const r = scene.rules.find((x) => x.id === id);
+    return d.items.length && (!r || !r.digest || Date.now() - Date.parse(d.since) >= r.digest * 60_000);
+  });
+  if (!due.length) return 0;
+  let n = 0;
+  const done: string[] = [];
+  for (const [id, d] of due) {
+    const rule = scene.rules.find((x) => x.id === id);
+    done.push(id);
+    if (!rule || rule.deleted_at || rule.auto.status !== "live" || !rule.ev) continue;
+    const ppl = await recipients(admin, rule, null);
+    const lines = d.items.slice(0, 50).map((x) => `• ${x.title}${x.line ? ` — ${x.line.split("\n")[0]}` : ""}`).join("\n") + (d.items.length > 50 ? `\n… และอีก ${d.items.length - 50} รายการ` : "");
+    const title = `${rule.title} · สรุป ${d.items.length} รายการ`;
+    const link = appUrl(EV_DOCS[rule.ev.doc].href);
+    const sent = await deliver(admin, rule, { title, bodies: { app: lines, line: `${lines}\n${link}`, email: `${lines}\n${link}`, discord: lines, tv: `${d.items.length} รายการใหม่` }, link }, ppl);
+    await writeAudit(admin, { action: "flow_rule.fire", entityType: "flow_step_rule", entityId: rule.id, actorName: "ระบบ (กฎอัตโนมัติ)", metadata: { rule_id: rule.id, rule: rule.title, step: rule.step, trigger: "doc_event", event: title, digest: d.items.length, sent } });
+    n++;
+  }
+  await mutateState(admin, (s) => { for (const id of done) delete s.digest[id]; return s; });
+  return n;
+}
+
+// ── ป๊อปตั้งค่า: ตัวอย่าง + ลองส่ง ──
+/** เอกสารล่าสุดจริงของชนิดนี้ (ใช้แทนค่าตัวอย่าง) */
+export async function latestDoc(admin: Admin, doc: EvDoc): Promise<Row | null> {
+  const { data } = await admin.from(EV_DOCS[doc].table).select("*").order("created_at", { ascending: false }).limit(1).maybeSingle();
+  return (data as Row | null) ?? null;
+}
+export async function previewRule(admin: Admin, rule: FlowRule): Promise<{ sample: { no: string; pass: boolean } | null; rendered: Rendered | null; recipients: string[] }> {
+  if (!rule.ev) return { sample: null, rendered: null, recipients: [] };
+  const row = await latestDoc(admin, rule.ev.doc);
+  if (!row) return { sample: null, rendered: null, recipients: (await recipients(admin, rule, null)).map((p) => p.name) };
+  const ev: EvEventInfo = { kind: rule.ev.kind, old_status: rule.ev.from ?? (row.status as string | null), new_status: rule.ev.to ?? (row.status as string | null), changed: rule.ev.fields ?? null, days_over: rule.ev.kind === "overdue" ? (rule.ev.days ?? 0) + 1 : null };
+  const rendered = await renderRule(admin, rule, row, ev);
+  return { sample: { no: docNo(rule.ev.doc, row), pass: evCondsPass(rule.xconds, rule.xjoin, row) }, rendered, recipients: (await recipients(admin, rule, row)).map((p) => p.name) };
+}
+/** ลองส่งหาตัวเองเท่านั้น: ในระบบ + อีเมลตัวเอง + Discord DM (ถ้าผูกบัญชีไว้) — ไม่ส่งเข้าห้อง Discord / LINE / ทีวีจริง */
+export async function testRule(admin: Admin, rule: FlowRule, userId: string): Promise<{ sent: string[]; skipped: string[] }> {
+  const p = await previewRule(admin, rule);
+  const me = (await people(admin, [userId]))[0];
+  const sent: string[] = [], skipped: string[] = [];
+  if (!p.rendered || !me) return { sent, skipped: ["ยังไม่มีเอกสารตัวอย่าง"] };
+  const m = p.rendered, title = `[ทดสอบ] ${m.title}`;
+  const chs = new Set(channelsOf(rule));
+  const { error } = await admin.from("erp_notifications").insert({ user_id: me.id, event_type: "flow_rule.test", title, body: m.bodies.app ?? "", link_url: m.link, priority: "normal" });
+  if (!error) sent.push("ในระบบ");
+  if (chs.has("email")) {
+    if (me.email && emailConfigured()) { const r = await sendEmail({ to: me.email, subject: title, html: `<p><b>${esc(title)}</b></p><p>${esc(m.bodies.email ?? "").replace(/\n/g, "<br>")}</p>`, text: `${title}\n${m.bodies.email ?? ""}` }).catch(() => null); (r?.ok ? sent : skipped).push(r?.ok ? `อีเมล ${me.email}` : "อีเมล (ส่งไม่สำเร็จ)"); }
+    else skipped.push("อีเมล (ไม่มีอีเมล/ยังไม่ได้ตั้งระบบอีเมล)");
+  }
+  if (chs.has("discord")) {
+    const { data: link } = await admin.from("erp_discord_links").select("discord_user_id").eq("user_id", me.id).maybeSingle();
+    const did = (link as Row | null)?.discord_user_id as string | undefined;
+    if (did && discordReady().bot) {
+      try { const ch = await discordDmChannel(did); await discordSend(ch, { content: `**${title}**\n${m.bodies.discord ?? ""}`.slice(0, 1900) }); sent.push("Discord (ข้อความส่วนตัว)"); }
+      catch { skipped.push("Discord (ส่งข้อความส่วนตัวไม่สำเร็จ)"); }
+    } else skipped.push("Discord (ยังไม่ได้ผูกบัญชี Discord กับ ERP)");
+  }
+  if (chs.has("line")) skipped.push("LINE (ไม่ลองส่ง — กินโควตา ดูตัวอย่างแทน)");
+  if (chs.has("tv")) skipped.push(`ทีวี (ไม่ขึ้นจอจริง — ดูตัวอย่างสี${EV_TONES[rule.tv?.tone ?? "info"].th})`);
+  await writeAudit(admin, { action: "flow_rule.test", entityType: "flow_step_rule", entityId: rule.id, actorId: userId, metadata: { rule: rule.title, sent, skipped } });
+  return { sent, skipped };
+}

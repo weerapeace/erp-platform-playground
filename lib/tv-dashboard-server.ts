@@ -14,7 +14,7 @@ import { absoluteUrl } from "@/lib/app-url";
 import { listSoundSlots } from "@/lib/sound-slot-server";
 import type { SoundSlotMeta } from "@/lib/sound-slot";
 import { attachItemImages } from "@/lib/order-ops-server";
-import { isScreensaverAgent, announceForDevice, urgentForFeed, calendarCardRanges, goalSourcesOf, rowsForTv, cleanLayout, cleanTvLive, cleanTvSettings, mergeTvSettings, offlineCheckPaused, type TvDeviceOverride, templateFor, TV_LIVE_KEY, TV_SETTINGS_KEY, type TvGoalSource, type TvLayout, type TvLive, type TvSettings, type TvTodayCounts } from "@/lib/tv-dashboard";
+import { isScreensaverAgent, announceForDevice, urgentForFeed, flowForFeed, TV_FLOW_MAX, TV_FLOW_FRESH_MS, type TvFlowAlert, calendarCardRanges, goalSourcesOf, rowsForTv, cleanLayout, cleanTvLive, cleanTvSettings, mergeTvSettings, offlineCheckPaused, type TvDeviceOverride, templateFor, TV_LIVE_KEY, TV_SETTINGS_KEY, type TvGoalSource, type TvLayout, type TvLive, type TvSettings, type TvTodayCounts } from "@/lib/tv-dashboard";
 import { realtimeBroadcast } from "@/lib/realtime-broadcast-server";
 import { stripHandoff } from "@/lib/tv-handoff";
 import { loadDoneToday } from "@/lib/tv-done-today-server";
@@ -109,6 +109,7 @@ export async function buildTvFeed(admin: Admin, opts: { draft?: boolean; onlyDep
   const settings = opts.device ? mergeTvSettings(central, opts.device.settings_override) : central;
   if (opts.device) live.announce = announceForDevice(live.announce, opts.device.id);
   live.urgent = urgentForFeed(live.urgent, opts.device?.id ?? null, new Date());
+  live.flow = flowForFeed(live.flow, opts.device?.id ?? null, new Date());
   const keys = opts.onlyDept ? [opts.onlyDept] : settings.playlist.filter((p) => p.on).map((p) => p.dept);
   const screens = await Promise.all(keys.map(async (k): Promise<TvScreenData | null> => {
     const dept = deptByKey(k);
@@ -183,6 +184,17 @@ export async function loadTvLive(admin: Admin): Promise<TvLive> {
   const { data } = await admin.from("china_app_settings").select("sval").eq("skey", TV_LIVE_KEY).maybeSingle();
   return cleanTvLive((data as { sval?: unknown } | null)?.sval ?? null);
 }
+/** กฎอัตโนมัติ → เด้งบนจอทีวี (ทีวีเห็นในรอบดึงข้อมูลถัดไป ~1 นาที) · อ่านล่าสุดก่อนเขียน กันทับประกาศที่เพิ่งแก้ */
+export async function pushTvFlowAlert(admin: Admin, alert: TvFlowAlert): Promise<boolean> {
+  try {
+    const live = await loadTvLive(admin);
+    const now = Date.now();
+    live.flow = [...(live.flow ?? []).filter((a) => now - Date.parse(a.at) < TV_FLOW_FRESH_MS), alert].slice(-TV_FLOW_MAX);
+    await saveTvLive(admin, live);
+    return true;
+  } catch (e) { console.error("[tv] flow alert", e); return false; }
+}
+
 export async function saveTvLive(admin: Admin, live: TvLive) {
   const { error } = await admin.from("china_app_settings").upsert({ skey: TV_LIVE_KEY, sval: live, updated_at: new Date().toISOString() }, { onConflict: "skey" });
   if (error) throw new Error("บันทึกไม่สำเร็จ กรุณาลองใหม่");

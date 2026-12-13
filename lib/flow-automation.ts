@@ -11,6 +11,7 @@ export type AutoRef = { key: string; th: string; en: string; icon: string; group
 
 /** เหตุการณ์ "เมื่อ" — เพิ่มได้ (key ห้ามเปลี่ยนเมื่อมีกล่องใช้แล้ว) */
 export const AUTO_TRIGGERS: AutoRef[] = [
+  { key: "doc_event",      group: "ทุกแผนก", th: "เหตุการณ์เอกสาร (สร้าง/แก้/สถานะ/ลบ/เกินกำหนด/แนบไฟล์/ความเห็น)", en: "Document event (create/edit/status/delete/overdue/file/comment)", icon: "i:bolt" },
   { key: "ds_created",     group: "ออกแบบ", th: "สร้างใบงานออกแบบใหม่",       en: "New design sheet",           icon: "i:file-text" },
   { key: "pr_submitted",   group: "ซื้อ",   th: "ส่งใบขอซื้อ",             en: "Purchase request submitted", icon: "i:file-text",          wf: "purchasing" },
   { key: "pr_approved",    group: "ซื้อ",   th: "อนุมัติใบขอซื้อ",          en: "Purchase request approved",  icon: "i:circle-check",       wf: "purchasing" },
@@ -42,6 +43,7 @@ export const AUTO_ACTIONS: AutoRef[] = [
   { key: "notify_line",   group: "แจ้ง",   th: "แจ้ง LINE",              en: "Send LINE message",    icon: "i:brand-line" },
   { key: "notify_app",    group: "แจ้ง",   th: "แจ้งเตือนในระบบ",         en: "In-app notification",  icon: "i:bell" },
   { key: "notify_discord", group: "แจ้ง",  th: "แจ้ง Discord",           en: "Send to Discord",      icon: "i:messages" },
+  { key: "notify_tv",     group: "แจ้ง",   th: "เด้งบนจอทีวี",            en: "Pop up on TV",         icon: "i:device-tv" },
   { key: "send_email",    group: "แจ้ง",   th: "ส่งอีเมล",               en: "Send email",           icon: "i:mail" },
   { key: "create_task",   group: "สร้าง",  th: "สร้างงาน (Task)",         en: "Create a task",        icon: "i:checklist" },
   { key: "create_pr",     group: "สร้าง",  th: "สร้างใบขอซื้อ",           en: "Create purchase request", icon: "i:file-text" },

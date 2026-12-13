@@ -13,6 +13,7 @@ import { writeAudit } from "@/lib/audit";
 import { rpcAsUser, type AsUserFn } from "@/lib/rpc-as-user";
 import { loadFlowSteps, addInboxCard } from "@/lib/flow-steps-server";
 import type { FlowCard, FlowDocType } from "@/lib/flow-steps";
+import { runDocEventRules, runOverdueRules, flushDigests, type DocEventRow, type DocRuleResult } from "@/lib/doc-events-server";
 import { CHAIN_DOCS, CHAIN_RPC, chainTarget, chainLabel, chainProblems, type ChainDoc, type ChainRule } from "@/lib/automation-chain";
 
 type Admin = SupabaseClient;
@@ -141,18 +142,23 @@ export async function applyChain(admin: Admin, plan: ChainPlan): Promise<{ cards
 /** กฎที่เปิดใช้และไม่มีปัญหา */
 export const liveChains = (chains: ChainRule[]) => chains.filter((r) => r.on && !r.deleted_at && chainProblems(r, chains).length === 0 && (r.mode === "confirm" || !!r.owner));
 
-export type ChainRunResult = { ready: boolean; events: number; rules: { id: string; title: string; go: number; cards: number; changed: number; blocked: number; failed: number }[] };
+export type ChainRunResult = { ready: boolean; events: number; rules: { id: string; title: string; go: number; cards: number; changed: number; blocked: number; failed: number }[]; alerts?: DocRuleResult[]; digests?: number };
 
 /** อ่านการเปลี่ยนสถานะที่ยังไม่ทำ → ทำตามกฎ → ปิดแถว · ครั้งละไม่เกิน 500 แถว */
 export async function processChainEvents(admin: Admin): Promise<ChainRunResult> {
-  const { data, error } = await admin.from("erp_status_events").select("id, doc, record_id, new_status").is("processed_at", null).order("id").limit(500);
-  if (error) return { ready: false, events: 0, rules: [] };
-  const evs = (data ?? []) as { id: number; doc: string; record_id: string; new_status: string | null }[];
+  const first = await admin.from("erp_status_events").select("id, doc, record_id, kind, old_status, new_status, changed, snap").is("processed_at", null).order("id").limit(500);
+  // ยังไม่ลง migration ตัวจดใหม่ (ไม่มีช่อง kind) → อ่านแบบเดิม (สถานะอย่างเดียว)
+  const res: { data: unknown[] | null; error: unknown } = first.error ? await admin.from("erp_status_events").select("id, doc, record_id, old_status, new_status").is("processed_at", null).order("id").limit(500) : first;
+  if (res.error) return { ready: false, events: 0, rules: [] };
+  const evs = ((res.data ?? []) as DocEventRow[]).map((e) => ({ ...e, kind: e.kind ?? "status" }));
   const out: ChainRunResult = { ready: true, events: evs.length, rules: [] };
-  if (!evs.length) return out;
   const { scene } = await loadFlowSteps(admin);
+  // กฎแจ้งเตือนเหตุการณ์เอกสาร: เกินกำหนด (ชั่วโมงละครั้ง) + ส่งสรุปรอบที่ครบ — ทำทุกรอบแม้ไม่มีเหตุการณ์ใหม่
+  try { out.alerts = await runOverdueRules(admin, scene); out.digests = await flushDigests(admin, scene); } catch (e) { console.error("[automation] overdue/digest", e); }
+  if (!evs.length) return out;
+  try { out.alerts = [...(out.alerts ?? []), ...(await runDocEventRules(admin, scene, evs))]; } catch (e) { console.error("[automation] doc events", e); }
   for (const r of liveChains(scene.chains ?? [])) {
-    const src = [...new Set(evs.filter((e) => e.doc === r.when.doc && e.new_status === r.when.status).map((e) => e.record_id))];
+    const src = [...new Set(evs.filter((e) => (e.kind ?? "status") === "status" && e.doc === r.when.doc && e.new_status === r.when.status).map((e) => e.record_id))];
     if (!src.length) continue;
     const plan = await planChain(admin, r, src);
     const a = await applyChain(admin, plan);

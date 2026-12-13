@@ -816,7 +816,31 @@ export type TvAnnounce = { id: string; text: string; until: string | null; by: s
 export type TvSoundTest = { id: string; kind: TvSoundKind; dept: DeptKey | null; device: string | null; at: string };
 /** กรอบเล็งขอบจอ (overscan) — ทีวีเครื่องนั้นโชว์กรอบ + ไม้บรรทัด % ทับจอ seconds วินาที (0 = ปิดกรอบ) */
 export type TvGuide = { id: string; device: string | null; seconds: number; at: string };
-export type TvLive = { announce: TvAnnounce | null; soundTest: TvSoundTest | null; guide?: TvGuide | null; urgent?: TvUrgent[]; urgentAnim?: TvUrgentAnim; announceStyle?: TvAnnounceStyle };
+export type TvLive = { announce: TvAnnounce | null; soundTest: TvSoundTest | null; guide?: TvGuide | null; urgent?: TvUrgent[]; urgentAnim?: TvUrgentAnim; announceStyle?: TvAnnounceStyle; flow?: TvFlowAlert[] };
+
+// ── แจ้งเตือนจากกฎอัตโนมัติ (ป๊อปตั้งค่าแจ้งเตือน 2026-12-13 ข้อ 3): เด้งการ์ดกลางจอ secs วินาที · สี/ไอคอน/เสียงตามกฎ · devices ว่าง = ทุกจอ ──
+export type TvFlowTone = "info" | "ok" | "warn" | "bad";
+export const TV_FLOW_COLORS: Record<TvFlowTone, string> = { info: "#0284c7", ok: "#059669", warn: "#d97706", bad: "#dc2626" };
+export type TvFlowAlert = { id: string; title: string; text: string; tone: TvFlowTone; icon?: string; sound: boolean; secs: number; devices?: string[]; at: string };
+export const TV_FLOW_MAX = 30;
+/** เก่ากว่านี้ไม่เด้งแล้ว (ทีวีดึงทุก ~1 นาที) */
+export const TV_FLOW_FRESH_MS = 15 * 60_000;
+export function cleanTvFlow(v: unknown): TvFlowAlert | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  const id = typeof o.id === "string" ? o.id.slice(0, 60) : "", title = typeof o.title === "string" ? o.title.trim().slice(0, 160) : "";
+  const at = typeof o.at === "string" && !Number.isNaN(Date.parse(o.at)) ? o.at : "";
+  if (!id || !title || !at) return null;
+  const devices = Array.isArray(o.devices) ? o.devices.filter((x): x is string => typeof x === "string" && !!x).slice(0, 30).map((x) => x.slice(0, 60)) : [];
+  return {
+    id, title, text: typeof o.text === "string" ? o.text.slice(0, 300) : "", tone: (o.tone as TvFlowTone) in TV_FLOW_COLORS ? (o.tone as TvFlowTone) : "info",
+    ...(typeof o.icon === "string" && /^i:[a-z0-9-]{1,40}$/.test(o.icon) ? { icon: o.icon } : {}),
+    sound: o.sound !== false, secs: clampN(o.secs, 5, 120, 10), ...(devices.length ? { devices } : {}), at,
+  };
+}
+/** แจ้งเตือนที่ยังสดของเครื่องนี้ (deviceId ว่าง = ดูรวม) */
+export const flowForFeed = (list: TvFlowAlert[] | undefined, deviceId: string | null, now: Date): TvFlowAlert[] =>
+  (list ?? []).filter((a) => now.getTime() - Date.parse(a.at) < TV_FLOW_FRESH_MS && (!deviceId || !a.devices?.length || a.devices.includes(deviceId)));
 
 // ── หน้าตาแถบประกาศขึ้นทีวี (สเปกรอบ 2 §3.2 — แยกจากประกาศด่วน) ──
 // ธีม: original = แถบส้มแบบเดิม · follow = ตามธีมจอ · หรือธีมกลางแบบใดก็ได้ (lib/tv-themes · custom = ธีมแต่งเองของจอ)
@@ -956,6 +980,7 @@ export function cleanTvLive(v: unknown): TvLive {
     ...(Array.isArray(o.urgent) ? { urgent: o.urgent.map(cleanTvUrgent).filter((u): u is TvUrgent => !!u).slice(0, TV_URGENT_MAX) } : {}),
     ...(cleanUrgentAnim(o.urgentAnim) ? { urgentAnim: cleanUrgentAnim(o.urgentAnim)! } : {}),
     ...(cleanAnnounceStyle(o.announceStyle) ? { announceStyle: cleanAnnounceStyle(o.announceStyle)! } : {}),
+    ...(Array.isArray(o.flow) ? { flow: o.flow.map(cleanTvFlow).filter((a): a is TvFlowAlert => !!a).slice(-TV_FLOW_MAX) } : {}),
   };
 }
 /** คำสั่งกรอบเล็งที่ยังสด (ส่งมาไม่เกิน 2 นาที) ของเครื่องนี้ — ทางสำรองเมื่อช่องสดหลุด */

@@ -21,11 +21,13 @@ import { apiFetch } from "@/lib/api";
 import { FLOW_NODES, FLOW_METRICS, type FlowMetricKey } from "@/lib/flow-map";
 import { autoTrigger, AUTO_STATUS_META } from "@/lib/flow-automation";
 import { LINE_SLOTS } from "@/lib/line-registry";
-import { FLOW_STEP_IDS, FLOW_STEP_SHORT, LIVE_TRIGGERS, flowStepPlays, liveSteps, ruleProblems, type FlowRule } from "@/lib/flow-steps";
+import { FLOW_STEP_IDS, FLOW_STEP_SHORT, LIVE_TRIGGERS, flowStepPlays, liveSteps, ruleProblems, isDocEventTrigger, type FlowRule } from "@/lib/flow-steps";
 import { FlowInternalNotes, useFlowNotes } from "../notes";
 import { FlowRequestBox, useFlowBasket } from "../request";
 import { useFlowSteps, type FlowStepsApi } from "./use-flow-steps";
 import { FlowStepRules } from "./rules";
+import { AlertRulePopup } from "./alert-popup";
+import { evSummary } from "@/lib/doc-events";
 import { FlowInbox } from "./inbox";
 import { stepLook, flowSpeed } from "./step-look";
 import "./flow-anim.css";
@@ -288,6 +290,8 @@ function StepAlerts({ step, stepLabel, api, onFull }: { step: string; stepLabel:
   const triggers = Object.entries(LIVE_TRIGGERS).filter(([, v]) => v.step === step).map(([k]) => k);
   const list = api.scene.rules.filter((r) => r.step === step && !r.deleted_at);
   const [adding, setAdding] = useState(false);
+  // ป๊อปตั้งค่าแจ้งเตือน: null = ปิด · "new" = กฎใหม่ · FlowRule = แก้กฎนี้
+  const [pop, setPop] = useState<FlowRule | "new" | null>(null);
   const [when, setWhen] = useState(triggers[0] ?? "");
   const [users, setUsers] = useState<{ id: string; name: string; email?: string | null }[]>([]);
   const [line, setLine] = useState("");
@@ -317,8 +321,9 @@ function StepAlerts({ step, stepLabel, api, onFull }: { step: string; stepLabel:
     <section>
       <div className="flex items-center">
         <span className="flex-1 text-[13px] font-medium text-slate-700 flex items-center gap-1.5"><Icon value="i:bell" size={15} />{t("แจ้งเตือน", "Alerts")}</span>
-        {api.canEdit && !adding && <button type="button" onClick={() => setAdding(true)} className="h-7 px-2.5 text-[12px] rounded-full border border-amber-200 text-amber-800 hover:bg-amber-50">{t("+ เพิ่มแจ้งเตือน", "+ Add alert")}</button>}
+        {api.canEdit && !adding && <button type="button" onClick={() => (triggers.length ? setAdding(true) : setPop("new"))} className="h-7 px-2.5 text-[12px] rounded-full border border-amber-200 text-amber-800 hover:bg-amber-50">{t("+ เพิ่มแจ้งเตือน", "+ Add alert")}</button>}
       </div>
+      {pop && <AlertRulePopup open onClose={() => setPop(null)} step={step} api={api} rule={pop === "new" ? null : pop} />}
       {adding && (
         <div className="mt-2 rounded-xl bg-amber-50/60 border border-amber-100 p-3 space-y-2 text-[12.5px]">
           {triggers.length ? (
@@ -360,7 +365,7 @@ function StepAlerts({ step, stepLabel, api, onFull }: { step: string; stepLabel:
           <div className="flex items-center gap-2">
             <button type="button" onClick={() => void save()} disabled={api.saving} className="h-8 px-3 rounded-full bg-amber-500 text-white hover:bg-amber-600 disabled:opacity-50">{api.saving ? t("กำลังบันทึก…", "Saving…") : t("บันทึก", "Save")}</button>
             <button type="button" onClick={reset} className="h-8 px-3 rounded-full border border-slate-200 bg-white hover:bg-slate-50">{t("ยกเลิก", "Cancel")}</button>
-            <button type="button" onClick={onFull} className="ml-auto text-[12px] text-amber-800 hover:underline">{t("ตั้งค่าเพิ่ม ›", "More settings ›")}</button>
+            <button type="button" onClick={() => { reset(); setPop("new"); }} className="ml-auto text-[12px] text-amber-800 hover:underline">{t("ตั้งค่าเพิ่ม (ทุกแผนก · Discord · ทีวี) ›", "More settings (all depts · Discord · TV) ›")}</button>
           </div>
         </div>
       )}
@@ -370,10 +375,10 @@ function StepAlerts({ step, stepLabel, api, onFull }: { step: string; stepLabel:
           return (
             <div key={r.id} className="flex items-start gap-2 rounded-xl bg-amber-50/50 px-3 py-2 text-[12.5px]">
               <Icon value="i:bell" size={14} className={r.auto.status === "live" ? "mt-0.5 text-emerald-600" : "mt-0.5 text-slate-400"} />
-              <span className="flex-1 min-w-0 text-slate-700">{ruleLine(r, t)}</span>
+              <span className="flex-1 min-w-0 text-slate-700">{isDocEventTrigger(r.auto.when?.key) ? <>{r.title}<span className="block text-[11.5px] text-slate-500">{evSummary(r.ev, t)}</span></> : ruleLine(r, t)}</span>
               <span className={`shrink-0 px-1.5 rounded border text-[10.5px] ${meta.cls}`}>{t(meta.th, meta.en)}</span>
               {api.canEdit && <>
-                <button type="button" onClick={onFull} aria-label={t("แก้", "Edit")} className="shrink-0 text-slate-400 hover:text-slate-700"><Icon value="i:pencil" size={13} /></button>
+                <button type="button" onClick={() => (isDocEventTrigger(r.auto.when?.key) ? setPop(r) : onFull())} aria-label={t("แก้", "Edit")} className="shrink-0 text-slate-400 hover:text-slate-700"><Icon value="i:pencil" size={13} /></button>
                 <button type="button" onClick={() => void trash(r)} aria-label={t("ลบ", "Delete")} className="shrink-0 text-slate-400 hover:text-rose-600"><Icon value="i:trash" size={13} /></button>
               </>}
             </div>

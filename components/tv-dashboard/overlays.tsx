@@ -16,26 +16,30 @@ import { DEFAULT_ANNOUNCE_STYLE, DEFAULT_TV_LOOK, announceRuns, marqueeSeconds, 
 import { announceColors, announceEnterCss, announceLoopCss, joinAnim, TV_ANN_KEYFRAMES } from "@/lib/tv-theme-pal";
 import { tvPalette, TV_MONO, useThemeFont } from "./screen";
 
-export type TvPopKind = TvPopEvent | "goal" | "announce" | "test";
+export type TvPopKind = TvPopEvent | "goal" | "announce" | "test" | "flow";
 export type TvPopItem = {
   id: string; kind: TvPopKind; dept: DeptKey | null; deptLabel: string; deptIcon?: string;
   row?: StatusRow | null; text?: string; sub?: string; more?: number;
+  /** แจ้งเตือนจากกฎอัตโนมัติ: สี/ไอคอน/ป้าย/กี่วินาที ตามที่กฎตั้ง */
+  color?: string; icon?: string; label?: string; secs?: number;
 };
 
 const KIND: Record<TvPopKind, { label: string; icon: string; color: string }> = {
-  new: { label: "งานใหม่เข้า", icon: "i:bell-ringing", color: "#0284c7" },
+  new: { label: "งานใหม่เข้า", icon: "i:bell", color: "#0284c7" },
   done: { label: "งานเสร็จแล้ว", icon: "i:circle-check", color: "#059669" },
   late: { label: "เพิ่งเลยกำหนด", icon: "i:alert-triangle", color: "#dc2626" },
   alert: { label: "เกินเกณฑ์", icon: "i:alert-triangle", color: "#dc2626" },
   goal: { label: "ครบเป้าแล้ว", icon: "i:target", color: "#059669" },
   announce: { label: "ประกาศ", icon: "i:speakerphone", color: "#b45309" },
   test: { label: "ทดสอบเสียง", icon: "i:volume", color: "#7c3aed" },
+  flow: { label: "แจ้งเตือน", icon: "i:bell", color: "#0284c7" },
 };
 
 /** จอแจ้งเตือนเด้ง — การ์ดใหญ่กลางจอ · qrUrl = ลิงก์เต็มเปิดงานนั้น (ไม่มี = ไม่โชว์ QR) */
 export function TvPopCard({ item, look, qrUrl }: { item: TvPopItem; look: TvLookFlags; qrUrl?: string | null }) {
   const P = tvPalette(look);
-  const k = KIND[item.kind];
+  const base = KIND[item.kind];
+  const k = { label: item.label ?? base.label, icon: item.icon ?? base.icon, color: item.color ?? base.color };
   const r = item.row ?? null;
   const [bad, setBad] = useState(false);
   const img = r?.image && !bad ? r2ImageUrl(r.image, 300) : null;
