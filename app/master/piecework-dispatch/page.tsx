@@ -17,7 +17,7 @@ function Inner() {
   const sp = useSearchParams();
   const canEdit = usePermission("products.edit");
   const moNos = useMemo(() => (sp.get("mo") ?? "").split(",").map((s) => s.trim()).filter(Boolean), [sp]);
-  const tab = sp.get("tab") === "recv" ? "recv" : "send";
+  const tab = sp.get("tab") === "recv" ? "recv" : sp.get("tab") === "bundles" ? "bundles" : "send";
   const [craftsmen, setCraftsmen] = useState<Assignee[]>([]);
   const [departments, setDepartments] = useState<{ id: string; name: string }[]>([]);
 

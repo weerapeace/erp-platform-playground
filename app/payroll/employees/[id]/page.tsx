@@ -19,6 +19,7 @@ import { apiFetch } from "@/lib/api";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { EmployeeRecordsPanel, type EmployeeRecords, type RecordKind } from "@/components/payroll/employee-records-panel";
 import { EmployeeSkillsField } from "../../employee-skills-field";
+import { EmployeeCardPanel } from "../../employee-card-panel";
 import { BankPicker, bankAccountDigits, useBanks } from "@/components/bank-picker";
 import { BankAccountInput } from "@/components/bank-account-input";
 import { usePermission } from "@/components/auth";
@@ -539,6 +540,8 @@ export default function EmployeeProfilePage() {
               return true;
             }}
           />
+          {/* บัตรพนักงาน RFID — แตะที่จุดจ่ายงานเหมา (/station) = รู้ว่าใคร */}
+          <EmployeeCardPanel employeeId={id} employeeName={s(emp.nickname) || s(emp.full_name)} />
         </div>
       )}
 

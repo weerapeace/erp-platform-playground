@@ -33,6 +33,7 @@ import { ScrollTabs } from "@/components/scroll-tabs";
 import { PwRateBadge } from "./pw-ui";
 import { PwColorSplit } from "./pw-color-split";
 import { PwConfirmQueue, PwRateQueue } from "./pw-review-queues";
+import { PwBundles } from "./pw-bundles";
 import { apiFetch } from "@/lib/api";
 import { bkkDate } from "@/lib/mo-sales-match";
 import { pwDupLines, pwJobKey, pwJobStates, pwPersonTotals, pwRestLine, pwValidate, type PwLine } from "@/lib/piecework-dispatch";
@@ -49,7 +50,7 @@ const newId = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? c
 const btn = "inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-sm disabled:opacity-50";
 const num = "h-8 w-full rounded-md border border-slate-200 px-2 text-right text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-violet-400";
 /** แท็บ: ตารางการ์ด · แจกตามสี · รายโต๊ะ · รับคืน · รอยืนยัน · รอราคา (2026-12-11 จ่ายงานเหมา 3 แบบ) */
-export type PwTab = "send" | "color" | "desk" | "recv" | "confirm" | "rate";
+export type PwTab = "send" | "color" | "desk" | "bundles" | "recv" | "confirm" | "rate";
 const tabBtn = (on: boolean) => `inline-flex h-8 items-center gap-1 rounded-full border px-3 text-sm ${on ? "border-violet-600 bg-violet-600 text-white" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`;
 
 export function PieceworkDispatch({ open, onClose, moNos, craftsmen, departments, canEdit, onDone, startTab = "send", asPage = false }: {
@@ -201,6 +202,7 @@ export function PieceworkDispatch({ open, onClose, moNos, craftsmen, departments
   const onScan = (raw: string) => {
     const hit = pwClassifyScan(raw, { jobs, sets: jobSets, people: craftsmen });
     if (hit.kind === "mo" || hit.kind === "unknown") { onScanMo(raw); return; }
+    if (hit.kind === "bundle") { toast.info(t("ป้ายชุดงานใช้ที่จุดจ่ายงาน (/station) — ดูชุดได้ที่แท็บ ชุดพร้อมเบิก", "Bundle labels are for the dispatch station — see the Ready bundles tab")); setTab("bundles"); return; }
     const moNo = lastMo && picked.includes(lastMo) ? lastMo : picked[picked.length - 1];
     if (!moNo || !info[moNo]) { toast.error(t("สแกนใบสั่งผลิตก่อน แล้วค่อยยิงงาน/บัตรพนักงาน", "Scan a production order first, then the job or staff card")); return; }
     if (hit.kind === "job" || hit.kind === "set") {
@@ -314,7 +316,7 @@ export function PieceworkDispatch({ open, onClose, moNos, craftsmen, departments
     finally { setBusy(false); }
   };
 
-  const footer = (tab === "send" && sendMode === "color") || tab === "confirm" || tab === "rate" ? undefined : tab === "send" ? (result ? undefined : (
+  const footer = (tab === "send" && sendMode === "color") || tab === "bundles" || tab === "confirm" || tab === "rate" ? undefined : tab === "send" ? (result ? undefined : (
     <div className="flex flex-wrap items-center gap-2">
       {lines.some((l) => !l.assignee_name) && <span className="rounded-full bg-amber-50 px-2.5 py-1 text-[12px] font-medium text-amber-700">ยังไม่เลือกคน {lines.filter((l) => !l.assignee_name).length} แถว</span>}
       <div className="flex-1" />
@@ -342,6 +344,7 @@ export function PieceworkDispatch({ open, onClose, moNos, craftsmen, departments
   );
 
   const description = tab === "send" && sendMode === "color" ? t("เลือกงาน 1 อย่าง + ใบสั่งผลิตหลายสีของรุ่นเดียวกัน แล้วแจกจำนวนให้แต่ละคน (คละสีได้)", "Pick one job and the model's orders (one per colour), then split quantities per person")
+    : tab === "bundles" ? t("แบ่งงานเป็นชุด พิมพ์ป้าย QR แปะกองงาน — พนักงานสแกนป้ายที่จุดจ่ายงานแล้วแตะบัตร = เบิกเลย", "Split work into bundles with QR labels — staff scan a label at the station and tap their card to claim")
     : tab === "confirm" ? t("งานที่พนักงานจ่ายเองจากจุดจ่ายงาน/ใบจดงาน — ยืนยัน แก้ หรือปัดตก", "Jobs staff dispatched themselves — confirm, edit or reject")
     : tab === "rate" ? t("งานที่ยังไม่มีราคา — ใส่ราคาแล้วถึงนับค่าแรง", "Jobs without a rate — wages count once a rate is set")
     : tab === "send" ? "เลือกใบงานก่อน แล้วใส่งานเหมา + คนรับ — 1 แถว = งาน 1 อย่าง × คน 1 คน (งานเดียวแบ่งหลายคนได้)" : "งานเหมาที่ยังไม่รับคืน แยกตามคน — ใส่ชิ้นที่รับคืนแล้วกดเสร็จ (เข้าสรุปค่าแรงรายเดือน)";
@@ -349,6 +352,7 @@ export function PieceworkDispatch({ open, onClose, moNos, craftsmen, departments
       <div className="space-y-3">
         <ScrollTabs activeKey={tab} onChange={(k) => setTab(k as PwTab)} ariaLabel={t("แบบจ่ายงานเหมา", "Dispatch modes")} items={[
           { key: "send", label: t("จ่ายงาน", "Dispatch") },
+          { key: "bundles", label: t("ชุดพร้อมเบิก", "Ready bundles"), icon: "i:qrcode" },
           { key: "recv", label: t("รับงานคืน", "Receive back"), count: openRows?.length },
           { key: "confirm", label: t("รอยืนยัน", "To confirm"), count: qCounts.confirm || undefined },
           { key: "rate", label: t("รอใส่ราคา", "Awaiting rate"), count: qCounts.rate || undefined },
@@ -361,6 +365,7 @@ export function PieceworkDispatch({ open, onClose, moNos, craftsmen, departments
         )}
 
         {tab === "send" && sendMode === "color" ? <PwColorSplit craftsmen={craftsmen} departments={departments} jobs={jobs} canEdit={canEdit} canSetupJobs={canSetupJobs} onJobsChanged={reloadJobs} onDone={() => { onDone?.(); loadCounts(); }} />
+        : tab === "bundles" ? <PwBundles canEdit={canEdit} jobs={jobs} />
         : tab === "confirm" ? <PwConfirmQueue craftsmen={craftsmen} departments={departments} canEdit={canEdit} canSetup={canSetupJobs} onChanged={() => { loadCounts(); setOpenRows(null); onDone?.(); }} />
         : tab === "rate" ? <PwRateQueue canEdit={canEdit} onChanged={loadCounts} />
         : tab === "send" ? (result ? (
