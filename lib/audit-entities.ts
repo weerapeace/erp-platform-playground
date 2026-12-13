@@ -94,6 +94,7 @@ export const ENTITY_INFO: Record<string, AuditEntityInfo> = {
   packing_sounds:                E("sales", "เสียงสถานีแพ็ค", () => "/packing"),
   packaging_items:               E("sales", "บรรจุภัณฑ์ตอนแพ็ค", () => "/packing"),
   packaging_sets:                E("sales", "Set บรรจุภัณฑ์", () => "/packing"),
+  gift_rules:                    E("sales", "ของแถมตามยอด", () => "/master/gift-rules"),
   erp_playground_stock_movement: E("stock", "ความเคลื่อนไหวสต็อก"),
   wh_site:                       E("stock", "ผังคลัง 3D · สาขา", () => "/inventory/layout"),
   wh_building:                   E("stock", "ผังคลัง 3D · ตึก", () => "/inventory/layout"),

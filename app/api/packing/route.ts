@@ -7,7 +7,8 @@
  * GET  ?queue=1             (packing.pack) → { queue } ออเดอร์รอแพ็ค (ยังไม่แพ็ค · จ่ายแล้ว · ไม่ยกเลิก) + ใครกำลังแพ็คอยู่
  * GET  ?today=1             (packing.pack) → { sessions, me } บันทึกการแพ็ควันนี้ (เวลาไทย) + แก้ได้ไหม
  * POST { action:"start", order_id, scanned_code?, station? }                      (packing.pack) → { session }
- * POST { action:"finish", session_id, status: done|problem|abandoned, box_used?, box_suggested?, checks?, problem?, problem_note?, finish_method?, clip? }
+ * POST { action:"finish", session_id, status: done|problem|abandoned, box_used?, box_suggested?, checks?, problem?, problem_note?, finish_method?, clip?, gifts? }
+ *        🎁 gifts = ของแถมที่ควรได้/ใส่จริง (packing_sessions.gifts · lib/gift-rules) · เปิดสวิตช์ตัดสต๊อกของแถม = ตัดของแถมที่ใส่จริง (syncGiftStock) · ยกเลิก/แก้สถานะ = คืนให้เอง
  *        done = บันทึก platform_orders.packed_at/packed_by (ช่องของเราเอง) · ไม่ตัดสต๊อก ไม่ส่งอะไรไปร้านค้า
  * POST { action:"reopen", session_id }  → ยกเลิกบันทึกนั้น (voided · เก็บประวัติ) แล้วเปิดออเดอร์กลับมาแพ็คใหม่ · { order_id }
  * POST { action:"ack", session_id, method: card|button|key, items? } → รับทราบงานพิเศษ (สลักชื่อ/ห่อ/การ์ด) ก่อนแพ็ค · บันทึกใคร/เมื่อไร/โต๊ะไหน + audit packing.special_ack
@@ -31,6 +32,8 @@ import {
   type BoxSize, type PackFinishStatus, type PackEditStatus,
 } from "@/lib/packing";
 import { reqLang, reqT, langT } from "@/lib/lang-server";
+import { evaluateOrdersGifts, giftSkuInfo, syncGiftStock } from "@/lib/gift-rules-server";
+import { cleanPackGifts, giftPrepList, type GiftEval } from "@/lib/gift-rules";
 import type { Lang } from "@/lib/lang";
 
 export const dynamic = "force-dynamic";
@@ -83,6 +86,8 @@ async function lookup(admin: Admin, rawCode: string, orderId0?: string | null, l
     if (!order) return NextResponse.json({ error: t(`ไม่พบออเดอร์ "${code}" — อาจยังไม่ดึงเข้าระบบ (Shopee ดึงทุก 15 นาที) หรือยิงบาร์โค้ดผิดตัว`, `Order "${code}" not found — it may not be pulled in yet (Shopee syncs every 15 min) or the wrong barcode was scanned`), not_found: true }, { status: 404 });
   }
   const orderId = String(order.id);
+  // 🎁 ของแถมตามยอด (lib/gift-rules) — เริ่มคิดพร้อมกับโหลดอย่างอื่น · ไม่มีกติกาเปิด = เร็ว (ถาม 2 ครั้ง) · พัง = ไม่โชว์ ไม่ขวางการแพ็ค
+  const giftsP = evaluateOrdersGifts(admin, [orderId]).then((g) => packGifts(admin, g.byOrder.get(orderId))).catch((e) => { console.error("[packing] gifts", e); return []; });
 
   const insNos = [...new Set([str(order.order_no), str(order.external_order_id)].filter((x): x is string => !!x))].map((x) => `"${x.replace(/"/g, "")}"`);
   const [{ data: itemRows }, { data: platform }, { data: sessRows }, { data: packer }, { data: insRows }, { data: cardRows }] = await Promise.all([
@@ -189,6 +194,7 @@ async function lookup(admin: Admin, rawCode: string, orderId0?: string | null, l
   const missingBox = outItems.some((it) => !it.box);
   const packedByName = (packer as { display_name?: string; username?: string } | null)?.display_name ?? (packer as { username?: string } | null)?.username ?? null;
   const buyerNote = str(order.buyer_message) ?? str(order.shopee_note) ?? str(order.ls_note) ?? str(order.note);
+  const gifts = await giftsP;
 
   return NextResponse.json({
     order: {
@@ -221,11 +227,29 @@ async function lookup(admin: Admin, rawCode: string, orderId0?: string | null, l
     })),
     gift_cards: ((cardRows ?? []) as Row[]).map((r) => ({ id: String(r.id), message: str(r.message), done: !!(r.printed_at || r.hand_written_at) })),
     card_wanted: classifyNote(buyerNote).card,
+    gifts,
     gate: packGate({ status: String(order.status ?? ""), platform_status: str(order.platform_status), packed_at: str(order.packed_at), packed_by_name: packedByName }, lang),
     sessions: sessRows ?? [],
     scanned_code: code,
     error: null,
   });
+}
+
+/** 🎁 ของแถมของออเดอร์ → รายการให้หน้าแพ็คยิงนับ (รหัส/บาร์โค้ด/รูป · เลือกได้ 1 อย่าง = รวมรหัสทุกตัวเลือก) */
+async function packGifts(admin: Admin, ev: GiftEval | undefined) {
+  if (!ev?.applied.length) return [];
+  const ids = ev.applied.flatMap((a) => a.picks.flatMap((p) => (p.options ? p.options.map((o) => o.sku_id) : p.sku_id ? [p.sku_id] : [])));
+  const info = await giftSkuInfo(admin, ids);
+  const codesOf = (skuId: string, code: string) => { const i = info.get(skuId); return [...new Set([i?.barcode, i?.code || code].filter((x): x is string => !!x))]; };
+  return ev.applied.flatMap((a) => a.picks.map((p, k) => ({
+    key: `gift:${a.rule_id}:${p.tier_min}:${k}`,
+    rule_id: a.rule_id, rule_name: a.rule_name, rule_name_en: a.rule_name_en, tier_min: p.tier_min, basis: a.basis, amount: a.amount, estimated: a.estimated,
+    sku_id: p.sku_id, code: p.code, name: p.sku_id ? info.get(p.sku_id)?.name ?? p.name : p.name, qty: p.qty,
+    image_key: p.sku_id ? info.get(p.sku_id)?.image_key ?? null : p.options?.[0] ? info.get(p.options[0].sku_id)?.image_key ?? null : null,
+    codes: p.options ? p.options.flatMap((o) => codesOf(o.sku_id, o.code)) : p.sku_id ? codesOf(p.sku_id, p.code) : [],
+    options: p.options ? p.options.map((o) => ({ sku_id: o.sku_id, code: o.code, name: info.get(o.sku_id)?.name ?? o.name, qty: o.qty, image_key: info.get(o.sku_id)?.image_key ?? null, codes: codesOf(o.sku_id, o.code) })) : null,
+    substitute: p.substitute, out_of_stock: p.out_of_stock, notes: a.notes,
+  })));
 }
 
 /** รูปต่อชิ้นของออเดอร์ในคิว (SKU → รูปรุ่น) · ชุดสินค้าแตกเป็นชิ้น · สูงสุด 8 รูป — ใช้ร่วม คิวรอแพ็ค + แพ็คแล้ววันนี้ */
@@ -292,6 +316,8 @@ async function queue(admin: Admin, lang: Lang = "th") {
   if (error) return NextResponse.json({ queue: [], error: langT(lang)("โหลดคิวรอแพ็คไม่สำเร็จ กรุณาลองใหม่", "Couldn't load the packing queue — try again") }, { status: 500 });
   const orders = (data ?? []) as Row[];
   const ids = orders.map((o) => String(o.id));
+  // 🎁 ป้าย "มีของแถม" + ของแถมที่ต้องเตรียม (ข้อเสนอ 3) — คิดพร้อมกับโหลดอย่างอื่น · พัง = ไม่มีป้าย
+  const giftP = evaluateOrdersGifts(admin, ids).catch((e) => { console.error("[packing] queue gifts", e); return null; });
   const items: Row[] = [];
   const locks: Row[] = [];
   const insRows: Row[] = [];
@@ -356,8 +382,10 @@ async function queue(admin: Admin, lang: Lang = "th") {
   const lockBy = new Map<string, Row>();
   for (const l of locks) { const k = String(l.order_id); const prev = lockBy.get(k); if (!prev || String(l.started_at) > String(prev.started_at)) lockBy.set(k, l); }
 
+  const giftRes = await giftP;
   const out = orders.map((o) => {
     const its = byOrder.get(String(o.id)) ?? [];
+    const gEv = giftRes?.byOrder.get(String(o.id));
     const boxes = its.map((i) => {
       const pid: string | null = (i.matched_sku_id ? skuParent.get(String(i.matched_sku_id)) : undefined) ?? str(i.matched_parent_sku_id);
       const sid = pid ? parentBox.get(pid) : undefined;
@@ -381,10 +409,12 @@ async function queue(admin: Admin, lang: Lang = "th") {
       pics: queuePics(its, setRecipes, skuInfo, skuParent, parentInfo),
       box: suggestBox(boxes)?.name ?? null,
       special: special.get(String(o.id)) ?? null,
+      gift: gEv?.applied.length ? { pieces: gEv.applied.reduce((n, a) => n + a.picks.reduce((m, p) => m + p.qty, 0), 0), rules: gEv.applied.map((a) => a.rule_name) } : null,
       lock: lk ? { packer_id: str(lk.packer_id), packer_name: str(lk.packer_name), station: str(lk.station), started_at: String(lk.started_at) } : null,
     };
   });
-  return NextResponse.json({ queue: out, error: null });
+  const prep = giftRes ? giftPrepList([...giftRes.byOrder.values()].map((e) => e.applied)) : { orders: 0, items: [] };
+  return NextResponse.json({ queue: out, gift_prep: prep, error: null });
 }
 
 // ── บันทึกการแพ็ควันนี้ (เวลาไทย) — แก้ / ยกเลิก / แพ็คใหม่ ได้ตามสิทธิ์ ──
@@ -423,7 +453,7 @@ async function syncPackedAt(admin: Admin, orderId: string) {
 async function loadEditable(request: Request, admin: Admin, sessionId: string | null, me: { id: string | null }) {
   const t = reqT(request);
   if (!sessionId) return { error: NextResponse.json({ error: t("ไม่ได้ระบุบันทึกที่จะแก้", "No record chosen to edit") }, { status: 400 }) };
-  const { data } = await admin.from("packing_sessions").select("id, order_id, status, packer_id, started_at, box_used, problem, problem_note").eq("id", sessionId).maybeSingle();
+  const { data } = await admin.from("packing_sessions").select("id, order_id, status, packer_id, started_at, box_used, problem, problem_note, gifts").eq("id", sessionId).maybeSingle();
   const s = data as Row | null;
   if (!s) return { error: NextResponse.json({ error: t("ไม่พบบันทึกการแพ็คนี้", "Packing record not found") }, { status: 404 }) };
   const manager = await apiCan(request, "packing.manage");
@@ -522,17 +552,27 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       problem_note: status === "problem" ? (str(body.problem_note)?.slice(0, 500) ?? null) : null,
       finish_method: method, clip: clipMeta(body.clip),
       packaging: status === "done" ? packagingMeta(body.packaging) : null,
+      gifts: status === "abandoned" ? null : cleanPackGifts(body.gifts),
     };
     const { error } = await admin.from("packing_sessions").update(patch).eq("id", id).eq("status", "packing");
     if (error) return NextResponse.json({ error: t("บันทึกการแพ็คไม่สำเร็จ", "Couldn't save the packing record") }, { status: 500 });
     if (status === "done") {
       await admin.from("platform_orders").update({ packed_at: now.toISOString(), packed_by: me.id }).eq("id", String(sess.order_id));
     }
+    // 🎁 ตัดสต๊อกของแถมที่ใส่จริง (เฉพาะเมื่อเปิดสวิตช์ · พลาด = จดในประวัติ ไม่ขวางการแพ็ค)
+    let giftStockError: string | null = null;
+    const giftRows = patch.gifts as ReturnType<typeof cleanPackGifts>;
+    if (status === "done" && giftRows?.some((g) => g.given && g.sku_id)) {
+      const { data: on } = await admin.from("platform_orders").select("order_no, external_order_id").eq("id", String(sess.order_id)).maybeSingle();
+      const r = await syncGiftStock(admin, { id, status, gifts: giftRows }, me.name, str((on as Row | null)?.order_no) ?? str((on as Row | null)?.external_order_id)).catch((e) => ({ error: String(e) }));
+      giftStockError = r.error;
+      if (giftStockError) console.error("[packing] gift stock", giftStockError);
+    }
     if (status !== "abandoned") {
       await writeAudit(admin, {
         action: status === "done" ? "packing.done" : "packing.problem", entityType: "platform_orders", entityId: String(sess.order_id),
         actorId: me.id, actorName: me.name,
-        metadata: { session_id: id, duration_sec: patch.duration_sec, box_used: patch.box_used, box_suggested: patch.box_suggested, problem: patch.problem, problem_note: patch.problem_note, finish_method: method, special_ack_at: str(sess.special_ack_at), special_ack_by: str(sess.special_ack_by_name) },
+        metadata: { session_id: id, duration_sec: patch.duration_sec, box_used: patch.box_used, box_suggested: patch.box_suggested, problem: patch.problem, problem_note: patch.problem_note, finish_method: method, special_ack_at: str(sess.special_ack_at), special_ack_by: str(sess.special_ack_by_name), gifts: giftRows?.map((g) => `${g.code}×${g.qty}${g.given ? "" : ` (ข้าม${g.reason ? `: ${g.reason}` : ""})`}`) ?? undefined, gift_stock_error: giftStockError ?? undefined },
       });
     }
     return NextResponse.json({ ok: true, duration_sec: patch.duration_sec, error: null });
@@ -568,6 +608,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       const { error } = await admin.from("packing_sessions").update({ status: "voided", edited_at: now, edited_by: me.id, updated_at: now }).eq("id", String(s.id));
       if (error) return NextResponse.json({ error: t("ยกเลิกบันทึกเดิมไม่สำเร็จ", "Couldn't cancel the old record") }, { status: 500 });
       await syncPackedAt(admin, String(s.order_id));
+      await syncGiftStock(admin, { id: String(s.id), status: "voided", gifts: s.gifts }, me.name).catch((e) => console.error("[packing] gift stock return", e));   // 🎁 คืนสต๊อกของแถมที่เคยตัด
       await writeAudit(admin, {
         action: "packing.reopen", entityType: "platform_orders", entityId: String(s.order_id), actorId: me.id, actorName: me.name,
         metadata: { session_id: s.id, changes: auditDiff({ status: s.status }, { status: "voided" }), reason: str(body.reason)?.slice(0, 200) ?? "เปิดกลับมาแพ็คใหม่" },
@@ -597,7 +638,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const now = new Date().toISOString();
     const { error } = await admin.from("packing_sessions").update({ ...patch, edited_at: now, edited_by: me.id, updated_at: now }).eq("id", String(s.id));
     if (error) return NextResponse.json({ error: t("บันทึกการแก้ไม่สำเร็จ", "Couldn't save the edit") }, { status: 500 });
-    if (patch.status !== undefined) await syncPackedAt(admin, String(s.order_id));
+    if (patch.status !== undefined) {
+      await syncPackedAt(admin, String(s.order_id));
+      await syncGiftStock(admin, { id: String(s.id), status, gifts: s.gifts }, me.name).catch((e) => console.error("[packing] gift stock sync", e));   // 🎁 done = ตัด · อื่น ๆ = คืน
+    }
     await writeAudit(admin, {
       action: "packing.edit", entityType: "platform_orders", entityId: String(s.order_id), actorId: me.id, actorName: me.name,
       metadata: { session_id: s.id, changes },

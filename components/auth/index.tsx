@@ -84,6 +84,7 @@ export type Permission =
   | "tasks.view" | "tasks.create" | "tasks.edit" | "tasks.delete"   // แอปจัดการงาน (แผนงานทีม / Creative) — สิทธิ์จริงอ่านจาก DB
   // ↓ คืนจาก commit 6895c54d (ไฟล์นี้เคยถูกทับด้วยฉบับเก่า 2026-07-01) — ใช้จริงในหลายหน้า · สิทธิ์จริงอ่านจาก DB (erp_my_permissions)
   | "products.platforms.view" | "products.platforms.edit" | "products.platforms.publish" | "products.platforms.delete" | "products.platforms.manage_accounts" | "platform_orders.view" | "platform_orders.manage"
+  | "gift_rules.view" | "gift_rules.manage"   // ของแถมตามยอด (/master/gift-rules · migration 202702141300)
   | "packing.pack" | "packing.view_video" | "packing.dashboard" | "packing.manage"   // สถานีแพ็คสินค้า (/packing) — สิทธิ์จริงอ่านจาก DB (migration 202612190300)
   | "order_ops.view" | "order_ops.edit" | "order_ops.delete" | "order_ops.manage"   // คำสั่งพิเศษ / ซ่อม-คืน (/order-ops · migration 202612250300)
   | "work_board.dispatch" | "production.piecework" | "qc.view" | "qc.receive" | "qc.move" | "qc.ship"

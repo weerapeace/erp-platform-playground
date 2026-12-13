@@ -6,6 +6,7 @@
  * โชว์ "ใครกำลังแพ็คอยู่" (กัน 2 โต๊ะแพ็คใบเดียวกัน) · กรอง: เลยกำหนด / ส่งวันนี้ / ร้าน · ค้นเลขออเดอร์ เลขพัสดุ สินค้า
  * 2026-12-06 (สเปก 6.1/6.3 · ข้อเสนอ 2, 3): รูปสินค้าต้นแถว (PackPics) · วันเวลาสั่งชิดขวา + "รอมา x ชม." + นับถอยหลัง Instant
  *   เรียง "สั่งก่อน" เป็นค่าเริ่ม (สลับเป็นกำหนดส่งได้) · กรอง Instant / สั่งวันนี้ / สั่งก่อนวันนี้ · ปุ่ม แสดงรูป/กะทัดรัด จำในเครื่อง
+ * 🎁 ของแถมตามยอด (2026-12-13 · ข้อเสนอ 3): ป้ายส้ม "ของแถม" + กรอง "มีของแถม" + แถบ "ของแถมที่ต้องเตรียม" รวมทั้งคิว (lib/gift-rules giftPrepList)
  * สเปก 6 ธ.ค. (งานพิเศษ): แถวที่มีสลักชื่อ/ห่อ/การ์ด = ป้ายชมพู "งานพิเศษ" (แดง "ยังไม่ได้ทำ" ถ้าหน้าคำสั่งพิเศษยังไม่เสร็จ) + กรอง "เฉพาะงานพิเศษ" (ข้อเสนอ 3)
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -27,7 +28,10 @@ export type QueueRow = {
   ordered_at?: string | null; carrier?: string | null; pics?: PackPic[];
   /** 🎁 มีงานพิเศษ (engrave = มีสลักชื่อ · todo = หน้าคำสั่งพิเศษ/การ์ดยังไม่เสร็จ) · null = ออเดอร์ธรรมดา */
   special?: { engrave: boolean; todo: boolean } | null;
+  /** 🎁 ของแถมตามยอด (pieces = จำนวนชิ้นรวม · rules = ชื่อกติกา) · null = ไม่มี */
+  gift?: { pieces: number; rules: string[] } | null;
 };
+type GiftPrep = { orders: number; items: { sku_id: string | null; code: string; name: string; qty: number }[] };
 
 type Sort = "ordered" | "due";
 const VIEW_KEY = "erp.packing.queue.view.v1";
@@ -36,8 +40,8 @@ function loadView(): { compact: boolean; sort: Sort } {
   catch { return { compact: false, sort: "ordered" }; }
 }
 
-type Filter = "all" | "late" | "today" | "instant" | "special" | "ord-today" | "ord-before" | string;
-const FIXED: Filter[] = ["all", "late", "today", "instant", "special", "ord-today", "ord-before"];
+type Filter = "all" | "late" | "today" | "instant" | "special" | "gift" | "ord-today" | "ord-before" | string;
+const FIXED: Filter[] = ["all", "late", "today", "instant", "special", "gift", "ord-today", "ord-before"];
 
 /** 🌐 ป้ายกำหนดส่งภาษาอังกฤษ (ไทยใช้ SHIP_DUE_LABEL ของกลาง) */
 const SHIP_DUE_LABEL_EN: Record<string, string> = { late: "Overdue", today: "Ship today", tomorrow: "Ship by tomorrow", later: "", none: "" };
@@ -48,6 +52,8 @@ export function PackQueue({ refreshKey, activeOrderId, meId, onPick }: { refresh
   const { lang } = useLang();
   const [rows, setRows] = useState<QueueRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [prep, setPrep] = useState<GiftPrep | null>(null);
+  const [prepOpen, setPrepOpen] = useState(false);
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [view, setView] = useState<{ compact: boolean; sort: Sort }>({ compact: false, sort: "ordered" });
@@ -59,7 +65,7 @@ export function PackQueue({ refreshKey, activeOrderId, meId, onPick }: { refresh
       const r = await apiFetch("/api/packing?queue=1");
       const j = await r.json().catch(() => ({}));
       if (!r.ok) { setError(j.error || tr("โหลดคิวไม่สำเร็จ", "Couldn't load the queue")); return; }
-      setError(null); setRows(j.queue ?? []);
+      setError(null); setRows(j.queue ?? []); setPrep(j.gift_prep?.items?.length ? j.gift_prep as GiftPrep : null);
     } catch { setError(tr("เน็ตหลุด — โหลดคิวไม่ได้", "Connection lost — couldn't load the queue")); }
   }, []);
   useEffect(() => { void load(); }, [load, refreshKey]);
@@ -75,6 +81,7 @@ export function PackQueue({ refreshKey, activeOrderId, meId, onPick }: { refresh
       if (filter === "today" && shipDue({ ship_by_at: r.ship_by_at, status: "new" }, now) !== "today") return false;
       if (filter === "instant" && !isAlarmCarrier(r.carrier)) return false;
       if (filter === "special" && !r.special) return false;
+      if (filter === "gift" && !r.gift) return false;
       if (filter === "ord-today" && bkkDay(r.ordered_at) !== todayKey) return false;
       if (filter === "ord-before" && (!r.ordered_at || bkkDay(r.ordered_at) === todayKey)) return false;
       if (!FIXED.includes(filter) && r.platform_code !== filter) return false;
@@ -90,8 +97,9 @@ export function PackQueue({ refreshKey, activeOrderId, meId, onPick }: { refresh
   }, [rows, q, filter, now, view.sort]);
   const instantCount = (rows ?? []).filter((r) => isAlarmCarrier(r.carrier)).length;
   const specialCount = (rows ?? []).filter((r) => r.special).length;
+  const giftCount = (rows ?? []).filter((r) => r.gift).length;
 
-  const chips: [Filter, string][] = [["all", t("ทั้งหมด", "All")], ...(instantCount ? [["instant", `Instant ${instantCount}`] as [Filter, string]] : []), ...(specialCount ? [["special", `${t("งานพิเศษ", "Special")} ${specialCount}`] as [Filter, string]] : []), ["late", t("เลยกำหนด", "Overdue")], ["today", t("ส่งวันนี้", "Ship today")], ["ord-today", t("สั่งวันนี้", "Ordered today")], ["ord-before", t("สั่งก่อนวันนี้", "Ordered before today")], ...platforms.map(([c, n]) => [c, n] as [Filter, string])];
+  const chips: [Filter, string][] = [["all", t("ทั้งหมด", "All")], ...(instantCount ? [["instant", `Instant ${instantCount}`] as [Filter, string]] : []), ...(specialCount ? [["special", `${t("งานพิเศษ", "Special")} ${specialCount}`] as [Filter, string]] : []), ...(giftCount ? [["gift", `${t("มีของแถม", "With gift")} ${giftCount}`] as [Filter, string]] : []), ["late", t("เลยกำหนด", "Overdue")], ["today", t("ส่งวันนี้", "Ship today")], ["ord-today", t("สั่งวันนี้", "Ordered today")], ["ord-before", t("สั่งก่อนวันนี้", "Ordered before today")], ...platforms.map(([c, n]) => [c, n] as [Filter, string])];
 
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-3">
@@ -107,6 +115,19 @@ export function PackQueue({ refreshKey, activeOrderId, meId, onPick }: { refresh
           <button type="button" onClick={() => void load()} className="inline-flex items-center gap-1 text-slate-500 hover:text-slate-800"><Icon name="refresh" /> {t("รีเฟรช", "Refresh")}</button>
         </div>
       </div>
+      {prep && (
+        <div className="mb-2 rounded-lg border border-orange-200 bg-orange-50 px-2.5 py-1.5 text-xs text-orange-900">
+          <button type="button" onClick={() => setPrepOpen((v) => !v)} className="flex w-full items-center gap-1.5 text-left font-semibold">
+            <Icon name="gift" /> {t(`ของแถมที่ต้องเตรียม · ${prep.orders} ออเดอร์ · ${prep.items.reduce((n, i) => n + i.qty, 0)} ชิ้น`, `Gifts to prepare · ${prep.orders} order(s) · ${prep.items.reduce((n, i) => n + i.qty, 0)} pc(s)`)}
+            <span className="ml-auto text-orange-700">{prepOpen ? t("ซ่อน", "Hide") : t("ดู", "Show")}</span>
+          </button>
+          {prepOpen && (
+            <ul className="mt-1 space-y-0.5">
+              {prep.items.map((i) => <li key={i.sku_id ?? i.code} className="flex justify-between gap-2"><span className="truncate"><span className="font-mono">{i.code}</span> {i.name}</span><span className="shrink-0 font-semibold tabular-nums">×{i.qty}</span></li>)}
+            </ul>
+          )}
+        </div>
+      )}
       <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ค้นเลขออเดอร์ / เลขพัสดุ / สินค้า", "Search order / tracking no. / product")} className="mb-2 w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm" />
       <div className="mb-2 flex flex-wrap gap-1">
         {chips.map(([k, label]) => (
@@ -134,6 +155,11 @@ export function PackQueue({ refreshKey, activeOrderId, meId, onPick }: { refresh
                       {r.special && (
                         <span className={`inline-flex shrink-0 items-center gap-0.5 rounded-full px-2 py-0.5 text-[11px] font-semibold text-white ${r.special.todo ? "bg-red-600" : "bg-pink-600"}`} title={r.special.todo ? t("หน้าคำสั่งพิเศษยังไม่กดเสร็จ / การ์ดยังไม่พิมพ์", "Not marked done on the special instructions page / card not printed") : t("มีงานพิเศษ — ต้องรับทราบก่อนแพ็ค", "Has special work — acknowledge before packing")}>
                           <Icon name="gift" /> {r.special.engrave ? t("สลักชื่อ", "Engrave") : t("งานพิเศษ", "Special")}{r.special.todo ? t(" · ยังไม่ได้ทำ", " · not done") : ""}
+                        </span>
+                      )}
+                      {r.gift && (
+                        <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-orange-500 px-2 py-0.5 text-[11px] font-semibold text-white" title={r.gift.rules.join(" · ")}>
+                          <Icon name="gift" /> {t(`ของแถม ${r.gift.pieces}`, `Gift ${r.gift.pieces}`)}
                         </span>
                       )}
                     </div>

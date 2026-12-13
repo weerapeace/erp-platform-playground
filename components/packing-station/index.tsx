@@ -56,6 +56,7 @@ import { arrangeAfterPack } from "./arrange-after-pack";
 import { TodayPacked, type TodaySession } from "./today-list";
 import { DefectReportPanel, OrderDefectBlock, newDefectDraft, useDefectCodes, type DefectDraft } from "./defect-report";
 import { DefectsTab } from "./defects-tab";
+import { GiftAlert, type PackGift } from "./gift-alert";
 import { blockingDefects, validateDefectInput, type DefectCase, type DefectOrderAction } from "@/lib/packing-defect";
 
 // ── ข้อมูลจาก /api/packing ──
@@ -66,14 +67,18 @@ type ApiSession = { id: string; status: string; packer_id: string | null; packer
 type PackGiftCard = { id: string; message: string | null; done: boolean };
 /** คำสั่งพิเศษจากหน้า /order-ops/instructions (ห่อ/การ์ด/สลักชื่อ) */
 type PackInstruction = { id: string; commands: string[]; engrave: boolean; engrave_text: string | null; engrave_type: string | null; engrave_position: string | null; note: string | null; status: string; is_trial: boolean };
-type Lookup = { order: ApiOrder; items: ApiItem[]; box: BoxSize | null; missing_box: boolean; notes: { text: string; flags: string[]; parent: string }[]; instructions?: PackInstruction[]; gift_cards?: PackGiftCard[]; card_wanted?: boolean; gate: PackGate; scanned_code: string; sessions?: ApiSession[] };
+type Lookup = { order: ApiOrder; items: ApiItem[]; box: BoxSize | null; missing_box: boolean; notes: { text: string; flags: string[]; parent: string }[]; instructions?: PackInstruction[]; gift_cards?: PackGiftCard[]; card_wanted?: boolean; gate: PackGate; scanned_code: string; sessions?: ApiSession[]; gifts?: PackGift[] };
 
 type Line = CheckItem & { info: ApiItem; reason: string | null };
+/** 🎁 ของแถมที่ต้องใส่ (lib/gift-rules · /master/gift-rules) — นับแยกจากสินค้า · skipped = ข้ามเพราะของหมด · pick = ตัวที่หยิบจริง (กรณีเลือกได้ 1 อย่าง) */
+type GiftLine = CheckItem & { gift: PackGift; skipped: boolean; reason: string | null; pick: string | null };
 type Step = { key: string; kind: "scan" | "manual" };
 type Active = {
   sessionId: string | null;
   data: Lookup;
   lines: Line[];
+  /** 🎁 ของแถมของออเดอร์นี้ (ยังไม่ใส่และไม่ข้าม = จบไม่ได้) */
+  gifts: GiftLine[];
   history: Step[];              // ลำดับการยิง/ติ๊ก — ใช้ "ย้อนการยิงล่าสุด"
   boxUsed: string | null;
   wrongScans: string[];
@@ -90,6 +95,15 @@ type Tab = "station" | "defects" | "clips" | "packaging" | "settings" | "summary
 type PhoneTab = "queue" | "pack" | "done";
 
 const toLines = (items: ApiItem[]): Line[] => items.map((it) => ({ key: it.id, qty: it.qty, codes: it.codes, scanned: 0, manual: 0, info: it, reason: null }));
+const toGiftLines = (gifts: PackGift[] | undefined): GiftLine[] => (gifts ?? []).map((g) => ({ key: g.key, qty: g.qty, codes: g.codes, scanned: 0, manual: 0, gift: g, skipped: false, reason: null, pick: g.options ? null : g.sku_id }));
+/** 🎁 ของแถมที่ยังไม่ใส่และไม่ได้ข้าม — บล็อกการจบ (ข้อเสนอ 1 · ไม่มีทางลัดกดซ้ำ) */
+const giftsLeft = (a: Pick<Active, "gifts"> | null): GiftLine[] => (a ? a.gifts.filter((g) => !g.skipped && itemCount(g) < g.qty) : []);
+const giftBlockText = (n: number) => tr(`ยังไม่ได้ใส่ของแถม ${n} อย่าง — ยิงบาร์โค้ด/แตะ "ใส่แล้ว" ในกล่องสีส้ม หรือกด "ข้าม (ของหมด)"`, `${n} free gift(s) not added yet — scan or tap "Added" in the orange box, or press "Skip (out of stock)"`);
+/** ของแถมเลือกได้ 1 อย่าง → ตัวที่ตรงกับรหัสที่ยิง */
+const pickByCode = (g: PackGift, code: string): string | null => {
+  const c = code.trim().toUpperCase();
+  return g.options?.find((o) => o.codes.some((x) => x.trim().toUpperCase() === c))?.sku_id ?? g.sku_id;
+};
 /** งานพิเศษของออเดอร์ (สลักชื่อ/ห่อ/การ์ด) — lib/packing packSpecialItems */
 const specialOf = (d: Lookup): SpecialItem[] => packSpecialItems(d.instructions ?? [], d.gift_cards ?? [], !!d.card_wanted, getLang());
 /** ยังต้องรับทราบงานพิเศษอยู่ไหม (บล็อกการยิงสินค้า/จบ) */
@@ -225,7 +239,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
   }, []);
 
   // ── เริ่มแพ็คออเดอร์ (restore = เปิดกลับมาจากปุ่มย้อนกลับ: คืนผลเช็กของ/กล่องเดิม) ──
-  const startPacking = useCallback(async (d: Lookup, restore?: Pick<Active, "lines" | "history" | "boxUsed" | "checkedAt">) => {
+  const startPacking = useCallback(async (d: Lookup, restore?: Pick<Active, "lines" | "history" | "boxUsed" | "checkedAt"> & { gifts?: GiftLine[] }) => {
     setPending(null); setBlocked(null);
     let sessionId: string | null = null;
     try {
@@ -234,7 +248,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
       if (!r.ok) { say("error", j.error || tr("เริ่มแพ็คไม่สำเร็จ", "Couldn't start packing"), "error"); return; }
       sessionId = j.session?.id ?? null;
     } catch { say("error", tr("เน็ตหลุด — เริ่มแพ็คไม่ได้ ลองใหม่", "Connection lost — couldn't start packing, try again"), "error"); return; }
-    setAct({ sessionId, data: d, lines: restore?.lines ?? toLines(d.items), history: restore?.history ?? [], boxUsed: restore?.boxUsed ?? null, wrongScans: [], overScans: 0, checkedAt: restore?.checkedAt ?? null, ackAt: null, ackBy: null, defects: [] });
+    setAct({ sessionId, data: d, lines: restore?.lines ?? toLines(d.items), gifts: restore?.gifts ?? toGiftLines(d.gifts), history: restore?.history ?? [], boxUsed: restore?.boxUsed ?? null, wrongScans: [], overScans: 0, checkedAt: restore?.checkedAt ?? null, ackAt: null, ackBy: null, defects: [] });
     setPhoneTab("pack");
     // ของเสียที่เคยแจ้งไว้ของออเดอร์นี้ (เปิดกลับมาแพ็ค = ยังบล็อกอยู่ถ้ายังไม่เลือกทางไปต่อ)
     void apiFetch(`/api/packing/defects?order_id=${encodeURIComponent(d.order.id)}`).then((r) => r.json()).then((j) => {
@@ -244,8 +258,10 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
     autoClipRef.current = null;
     const started = settings.record ? recRef.current.start(overlayFor(d)) : false;
     const sp = specialOf(d);
+    const gp = (d.gifts ?? []).reduce((n, g) => n + g.qty, 0);
     if (settings.record && !started) say("warn", tr(`เปิดออเดอร์ ${d.order.order_no ?? ""} · กล้องไม่พร้อม — ออเดอร์นี้ไม่มีคลิป`, `Opened order ${d.order.order_no ?? ""} · camera not ready — no clip for this order`), sp.length ? "special" : "warn");
     else if (sp.length) say("warn", tr(`ออเดอร์ ${d.order.order_no ?? ""} มีงานพิเศษ ${sp.length} อย่าง — อ่านแล้วยิงการ์ด "รับทราบ"`, `Order ${d.order.order_no ?? ""} has ${sp.length} special task(s) — read, then scan the "Acknowledged" card`), "special");
+    else if (gp) say("warn", tr(`ออเดอร์ ${d.order.order_no ?? ""} มีของแถม ${gp} ชิ้น — อย่าลืมใส่ (กล่องสีส้ม)`, `Order ${d.order.order_no ?? ""} has ${gp} free gift(s) — don't forget (orange box)`), "warn");
     else say("ok", tr(`เปิดออเดอร์ ${d.order.order_no ?? ""}`, `Opened order ${d.order.order_no ?? ""}`), "ok");
   }, [overlayFor, say, setAct, settings.record, settings.station]);
 
@@ -297,6 +313,11 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
             checks: { lines: a.lines.map((l) => ({ id: l.key, qty: l.qty, scanned: l.scanned, manual: l.manual, reason: l.reason })), wrong_scans: a.wrongScans, over_scans: a.overScans },
             clip: clipMeta,
             packaging: status === "done" ? packagingSummary(a.lines).map((p) => ({ sku_id: p.id, code: p.code, name: p.name, qty: p.qty })) : undefined,
+            gifts: a.gifts.length ? a.gifts.map((g) => {
+              const o = g.gift.options?.find((x) => x.sku_id === g.pick);
+              return { rule_id: g.gift.rule_id, rule_name: g.gift.rule_name, tier_min: g.gift.tier_min, basis: g.gift.basis, amount: g.gift.amount, estimated: g.gift.estimated,
+                sku_id: g.pick, code: o?.code ?? g.gift.code, name: o?.name ?? g.gift.name, qty: g.qty, given: !g.skipped && itemCount(g) >= g.qty, reason: g.skipped ? g.reason : g.manual > 0 ? "manual" : null };
+            }) : undefined,
           });
           const j = await res.json().catch(() => ({}));
           if (!res.ok) toast.error(j.error || tr(`บันทึกออเดอร์ ${a.data.order.order_no ?? ""} ไม่สำเร็จ`, `Couldn't save order ${a.data.order.order_no ?? ""}`));
@@ -336,7 +357,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
       const j = await r.json().catch(() => ({}));
       if (!r.ok) { toast.error(j.error || tr("ย้อนกลับไม่สำเร็จ", "Couldn't undo")); return; }
       bump();
-      await startPacking({ ...a.data, gate: { level: "ok", reasons: [] } }, { lines: a.lines, history: a.history, boxUsed: a.boxUsed, checkedAt: a.checkedAt });
+      await startPacking({ ...a.data, gate: { level: "ok", reasons: [] } }, { lines: a.lines, gifts: a.gifts, history: a.history, boxUsed: a.boxUsed, checkedAt: a.checkedAt });
     })();
   };
 
@@ -375,6 +396,8 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
     if (needsAck(a)) { say("error", ackBlockText(), "error"); return; }   // บล็อก: ยังไม่รับทราบงานพิเศษ จบไม่ได้
     if (blockingDefects(a.defects).length) { say("error", defectBlockText(), "error"); return; }   // 🧯 บล็อก: ของเสียยังไม่เลือกทางไปต่อ
     if (defectDraftRef.current) { say("warn", tr("ยังเปิดแผงแจ้งของเสียอยู่ — บันทึกหรือยกเลิกก่อน", "The defect form is still open — save or cancel it first"), "warn"); return; }
+    const gl = giftsLeft(a);
+    if (gl.length) { say("error", giftBlockText(gl.length), "error"); return; }   // 🎁 บล็อก: ของแถมยังไม่ใส่/ไม่ข้าม (ไม่มีทางลัดกดซ้ำ)
     if (allChecked(a.lines)) { sound("done"); void finish("done", method); return; }
     const now = Date.now();
     if (now - doneConfirmAt.current < 4000) { sound("warn"); void finish("problem", method, "missing", "จบทั้งที่เช็กไม่ครบ"); return; }
@@ -405,6 +428,12 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
     if (!a) return;
     const last = a.history[a.history.length - 1];
     if (!last) { say("info", tr("ยังไม่มีการยิงให้ย้อน", "No scan to undo yet")); return; }
+    if (last.key.startsWith("gift:")) {   // 🎁 ย้อนของแถม
+      const gifts = undoItemScan(a.gifts, last.key, last.kind).map((g) => (g.key === last.key && itemCount(g) === 0 && g.gift.options ? { ...g, pick: null } : g));
+      setAct({ ...a, gifts, history: a.history.slice(0, -1) });
+      say("info", `${tr("ย้อนแล้ว", "Undone")}: ${tr("ของแถม", "gift")} ${a.gifts.find((g) => g.key === last.key)?.gift.code ?? ""} −1`, "ok");
+      return;
+    }
     const lines = undoItemScan(a.lines, last.key, last.kind);
     setAct({ ...a, lines, history: a.history.slice(0, -1), checkedAt: allChecked(lines) ? a.checkedAt : null });
     const l = a.lines.find((x) => x.key === last.key);
@@ -532,12 +561,26 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
     // กำลังแพ็คอยู่ → ลองนับเป็นสินค้าก่อน
     if (a) {
       const r = applyItemScan(a.lines, code);
+      // 🎁 ไม่ใช่สินค้า / สินค้าตัวนี้ครบแล้ว → ลองนับเป็นของแถม (ของแถมเป็น SKU เดียวกับที่ลูกค้าซื้อได้)
+      const gs = r.result.kind !== "ok" && a.gifts.length ? applyItemScan(a.gifts, code) : null;
+      if (gs && (gs.result.kind === "ok" || (gs.result.kind === "over" && r.result.kind === "not_in_order"))) {
+        if (needsAck(a)) { say("error", ackBlockText(), "error"); return; }
+        if (gs.result.kind === "over") { setAct({ ...a, overScans: a.overScans + 1 }); say("error", tr("ของแถมชิ้นนี้ใส่ครบแล้ว — เอาชิ้นที่เกินออก", "This gift is already added — take the extra one out"), "over"); return; }
+        const key = gs.result.key;
+        const gifts = (gs.items as GiftLine[]).map((x) => (x.key === key ? { ...x, skipped: false, reason: null, pick: x.pick ?? pickByCode(x.gift, code) } : x));
+        setAct({ ...a, gifts, history: [...a.history, { key, kind: "scan" }] });
+        const left = giftsLeft({ gifts }).length;
+        if (!left && allChecked(a.lines)) say("ok", tr("ของแถม + สินค้าครบแล้ว — ปิดกล่องแล้วจบได้เลย", "Gifts and items done — close the box and finish"), "done");
+        else say("ok", left ? tr(`ใส่ของแถมแล้ว · เหลืออีก ${left} อย่าง`, `Gift added · ${left} left`) : tr("ใส่ของแถมครบแล้ว", "All gifts added"), "ok");
+        return;
+      }
       if ((r.result.kind === "ok" || r.result.kind === "over") && needsAck(a)) { say("error", ackBlockText(), "error"); return; }   // บล็อก
       if (r.result.kind === "ok") {
         const lines = r.items as Line[];
         const all = allChecked(lines);
         setAct({ ...a, lines, history: [...a.history, { key: r.result.key, kind: "scan" }], checkedAt: all ? a.checkedAt ?? new Date().toISOString() : a.checkedAt });
-        if (all) say("ok", tr("ของครบแล้ว — ปิดกล่องแล้วจบได้เลย", "All items checked — close the box and finish"), "done"); else sound("ok");
+        if (all && giftsLeft(a).length) say("warn", tr("สินค้าครบแล้ว — เหลือใส่ของแถม (กล่องสีส้ม)", "All items checked — now add the free gift (orange box)"), "warn");
+        else if (all) say("ok", tr("ของครบแล้ว — ปิดกล่องแล้วจบได้เลย", "All items checked — close the box and finish"), "done"); else sound("ok");
         return;
       }
       if (r.result.kind === "over") {
@@ -557,6 +600,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
         if (!a && p && p.order.id === d.order.id) { await openOrder(d, true); return; }   // ยิงใบเดิมซ้ำ = ยืนยันแพ็คต่อ
         if (a) {
           if (blockingDefects(a.defects).length) { say("error", defectBlockText(), "error"); return; }
+          if (giftsLeft(a).length) { say("error", giftBlockText(giftsLeft(a).length), "error"); return; }   // 🎁 ยิงใบถัดไปไม่ได้จนกว่าจะใส่/ข้ามของแถม
           if (allChecked(a.lines)) { sound("done"); await finish("done", "next_label"); }
           else { await finish("problem", "next_label", "missing", "ยิงใบถัดไปทั้งที่เช็กไม่ครบ"); toast.warning(tr(`ออเดอร์ ${a.data.order.order_no ?? ""} ยังเช็กไม่ครบ — บันทึกเป็น "มีปัญหา: ของขาด" (แก้ได้ใน "แพ็คแล้ววันนี้")`, `Order ${a.data.order.order_no ?? ""} wasn't fully checked — saved as "Problem: missing item" (edit in "Packed today")`)); }
         }
@@ -628,6 +672,22 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
     setAct({ ...a, lines, history: [...a.history, { key, kind: "manual" }], checkedAt: all ? a.checkedAt ?? new Date().toISOString() : a.checkedAt });
     sound(all ? "done" : "ok");
   };
+  // 🎁 ของแถม: แตะ "ใส่แล้ว" (ทีละชิ้น) · ข้าม (ของหมด) · ยกเลิกข้าม — ย้อนได้ด้วย "ย้อนการยิงล่าสุด"
+  const giftTick = (key: string, pick: string | null) => {
+    const a = activeRef.current;
+    if (!a) return;
+    if (needsAck(a)) { say("error", ackBlockText(), "error"); return; }
+    const gifts = a.gifts.map((g) => (g.key === key && itemCount(g) < g.qty ? { ...g, manual: g.manual + 1, pick: pick ?? g.pick, skipped: false, reason: null } : g));
+    setAct({ ...a, gifts, history: [...a.history, { key, kind: "manual" }] });
+    sound(!giftsLeft({ gifts }).length && allChecked(a.lines) ? "done" : "ok");
+  };
+  const giftSkip = (key: string, reason: string) => {
+    const a = activeRef.current;
+    if (!a) return;
+    setAct({ ...a, gifts: a.gifts.map((g) => (g.key === key ? { ...g, skipped: true, reason } : g)) });
+    say("warn", tr("ข้ามของแถมแล้ว — จดไว้ว่าของหมด (กด \"ยกเลิกข้าม\" ได้)", "Gift skipped — logged as out of stock (tap \"Undo skip\" to revert)"), "warn");
+  };
+  const giftUnskip = (key: string) => { const a = activeRef.current; if (a) setAct({ ...a, gifts: a.gifts.map((g) => (g.key === key ? { ...g, skipped: false, reason: null } : g)) }); };
   const setBox = (name: string) => { const a = activeRef.current; if (a) setAct({ ...a, boxUsed: name }); };
 
   const updateSettings = (v: StationSettingsValue) => { setSettings(v); saveSettings(v); };
@@ -773,7 +833,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
                 )}
 
                 {active && <RiskyBuyerBanner risk={activeRisk} className="text-base" />}
-                {active && <OrderPanel a={active} special={specialOf(active.data)} station={settings.station} onAck={() => ackSpecial("button")} boxes={boxes} showPack={settings.showPackaging} onTogglePack={(v) => updateSettings({ ...settings, showPackaging: v })} onManual={(key) => setManualFor(key)} onMinus={minusLine} onBox={setBox} onUndoLast={undoLast} onClose={() => void handleScan("*PK-SKIP")} />}
+                {active && <OrderPanel a={active} special={specialOf(active.data)} station={settings.station} onAck={() => ackSpecial("button")} boxes={boxes} showPack={settings.showPackaging} onTogglePack={(v) => updateSettings({ ...settings, showPackaging: v })} onManual={(key) => setManualFor(key)} onMinus={minusLine} onBox={setBox} onUndoLast={undoLast} onClose={() => void handleScan("*PK-SKIP")} onGiftTick={giftTick} onGiftSkip={giftSkip} onGiftUnskip={giftUnskip} />}
                 {active && isPhone && !manualOpen && (
                   <div className="grid grid-cols-2 gap-2">
                     <button type="button" onClick={undoLast} disabled={!active.history.length} className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white py-2.5 text-sm disabled:opacity-40"><Icon name="back" /> {t("ย้อนการยิง", "Undo scan")}</button>
@@ -804,7 +864,7 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
                 {active && (
                   // z-[35] = ทับแถบเมนูล่างของแอป (z-30) ตอนกำลังแพ็ค — เดิมเมนูทับปุ่ม "แพ็คเสร็จ" บนจอแคบ กดแล้วหลุดออกจากหน้า (เจอตอนทดสอบ 2026-11-19)
                   <div className="fixed inset-x-0 bottom-0 z-[35] flex gap-2 border-t border-slate-200 bg-white p-3 shadow-lg lg:static lg:border-0 lg:bg-transparent lg:p-0 lg:shadow-none" style={isPhone ? { paddingBottom: "calc(env(safe-area-inset-bottom) + 0.75rem)" } : undefined}>
-                    <button type="button" onClick={() => requestDone("button")} className={`flex-1 rounded-xl py-4 text-xl font-bold text-white ${allChecked(active.lines) ? "bg-emerald-600 hover:bg-emerald-700" : "bg-emerald-600/70"}`}>
+                    <button type="button" onClick={() => requestDone("button")} className={`flex-1 rounded-xl py-4 text-xl font-bold text-white ${allChecked(active.lines) && !giftsLeft(active).length ? "bg-emerald-600 hover:bg-emerald-700" : "bg-emerald-600/70"}`}>
                       {t("แพ็คเสร็จ", "Done packing")} <span className="hidden text-sm font-normal lg:inline">{t("(Space / แป้นเหยียบ / การ์ด)", "(Space / pedal / card)")}</span>
                     </button>
                     <button type="button" onClick={() => openDefect()} className="rounded-xl border-2 border-orange-300 px-3 text-sm font-semibold text-orange-700">{t("ของเสีย", "Defect")}</button>
@@ -828,8 +888,9 @@ export function PackingStation({ packerName, packerId }: { packerName: string; p
 }
 
 // ── แผงออเดอร์ที่กำลังแพ็ค ──
-function OrderPanel({ a, special, station, onAck, boxes, showPack, onTogglePack, onManual, onMinus, onBox, onUndoLast, onClose }: {
+function OrderPanel({ a, special, station, onAck, boxes, showPack, onTogglePack, onManual, onMinus, onBox, onUndoLast, onClose, onGiftTick, onGiftSkip, onGiftUnskip }: {
   a: Active; special: SpecialItem[]; station: string; onAck: () => void; boxes: BoxSize[]; showPack: boolean; onTogglePack: (v: boolean) => void; onManual: (key: string) => void; onMinus: (key: string) => void; onBox: (name: string) => void; onUndoLast: () => void; onClose: () => void;
+  onGiftTick: (key: string, pick: string | null) => void; onGiftSkip: (key: string, reason: string) => void; onGiftUnskip: (key: string) => void;
 }) {
   const t = useT();
   const { lang } = useLang();
@@ -855,6 +916,9 @@ function OrderPanel({ a, special, station, onAck, boxes, showPack, onTogglePack,
 
       {special.length > 0 && <SpecialAlert items={special} ackAt={a.ackAt} ackBy={a.ackBy} station={station} onAck={onAck}
         cardHref={(a.data.gift_cards?.length || a.data.card_wanted) ? (a.data.gift_cards?.[0] ? `/order-ops/gift-cards/edit?id=${a.data.gift_cards[0].id}` : `/order-ops/gift-cards/edit?order=${a.data.order.id}`) : null} />}
+
+      {a.gifts.length > 0 && <GiftAlert lines={a.gifts.map((g) => ({ key: g.key, gift: g.gift, qty: g.qty, count: itemCount(g), skipped: g.skipped, reason: g.reason, pick: g.pick }))}
+        locked={special.length > 0 && !a.ackAt} onTick={onGiftTick} onSkip={onGiftSkip} onUnskip={onGiftUnskip} />}
 
       <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)] gap-2 sm:grid-cols-2 sm:gap-3">
         <div className="rounded-xl border border-slate-200 bg-white p-3">

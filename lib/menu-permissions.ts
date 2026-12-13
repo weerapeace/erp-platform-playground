@@ -93,6 +93,8 @@ export const MENU_PERMISSION_RULES: MenuPermRule[] = [
   { href: "/pattern-studio", prefixes: ["pattern_studio."] },
   // 📦 แพ็คสินค้า — แพ็ค / ดูคลิป / แดชบอร์ดคนแพ็ค / ตั้งค่า (docs/packing-station.md · 2026-11-17)
   { href: "/packing", prefixes: ["packing."] },
+  // 🎁 ของแถมตามยอด — ดู/รายงาน · ตั้งกติกา/ตัดสต๊อก (docs/gift-rules.md · 2026-12-13)
+  { href: "/master/gift-rules", prefixes: ["gift_rules."] },
   // 🎁 งานหลังขาย — คำสั่งพิเศษ / ซ่อม-คืนสินค้า (ย้ายจากแอปเก่า 2026-11-24)
   { href: "/order-ops/instructions", prefixes: ["order_ops."] },
   { href: "/order-ops/after-sales", sameAs: "/order-ops/instructions" },

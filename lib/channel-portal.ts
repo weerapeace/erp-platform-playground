@@ -60,6 +60,7 @@ export const PORTAL_GROUPS: PortalGroup[] = [
       { key: "sales", label: "สินค้าที่ขายได้", hint: "ขายตัวไหนได้เท่าไร", href: "/master/platform-sales", icon: "trend-up", perm: "platform_orders.view" },
       { key: "profit", label: "กำไร-ขาดทุน", hint: "กำไรต่อออเดอร์ · ต่อวัน · ต่อร้าน", href: "/master/platform-profit", icon: "calc", perm: "platform_orders.view" },
       { key: "promotions", label: "โปรโมชันทุกร้าน", hint: "ปฏิทินโปร · คูปอง Flash Sale Bundle · เตือนทับ/ต่ำกว่าทุน", href: "/master/promotions", icon: "tag", perm: "products.platforms.view" },
+      { key: "gift_rules", label: "ของแถมตามยอด", hint: "ยอดถึงเท่าไหร่แถมอะไร · โชว์ที่หน้าแพ็ค", href: "/master/gift-rules", icon: "gift", perm: "gift_rules.view" },
       { key: "promo_covers", label: "เปลี่ยนปกโปรทุกร้าน", hint: "ตั้งปกโปร + ส่งขึ้นร้าน", href: "/master/promo-covers", icon: "image", perm: "products.platforms.view" },
     ],
   },
