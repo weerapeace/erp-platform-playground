@@ -31,10 +31,11 @@ const newId = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? c
 const CH_ORDER: EvChannel[] = ["app", "line", "email", "discord", "tv"];
 const TV_ICONS = ["i:bell", "i:alert-triangle", "i:circle-check", "i:cash", "i:package", "i:building-factory-2", "i:file-text", "i:clock"];
 
-export function AlertRulePopup({ open, onClose, step, api, rule }: { open: boolean; onClose: () => void; step: string; api: FlowStepsApi; rule: FlowRule | null }) {
+/** doc = เอกสารที่เลือกไว้ก่อนตอนตั้งกฎใหม่ (ป๊อปขั้นงานส่งเอกสารของขั้นมา) */
+export function AlertRulePopup({ open, onClose, step, api, rule, doc }: { open: boolean; onClose: () => void; step: string; api: FlowStepsApi; rule: FlowRule | null; doc?: EvDoc }) {
   const t = useT();
   const toast = useToast();
-  const init = rule?.ev ? rule.ev : { doc: "qt" as EvDoc, kind: "create" as EvKind };
+  const init = rule?.ev ? rule.ev : { doc: (doc ?? "qt") as EvDoc, kind: "create" as EvKind };
   const [dept, setDept] = useState<EvDept>(EV_DOCS[init.doc].dept);
   const [ev, setEv] = useState<EvSpec>(init);
   const [conds, setConds] = useState<EvCond[]>(rule?.xconds ?? []);

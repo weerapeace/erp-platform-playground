@@ -40,10 +40,11 @@ export function useFlowSteps() {
   }, []);
   useEffect(() => { void reload(); }, [reload]);
 
+  // ส่ง about เสมอ (ว่าง = ลบข้อความที่แก้ · ย้อนกลับได้ — เซิร์ฟเวอร์เก็บของเดิมเมื่อไม่มีช่องนี้)
   const put = useCallback(async (next: FlowStepsScene): Promise<boolean> => {
     setSaving(true);
     try {
-      const r = await apiFetch("/api/flow-map/steps", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scene: next, base_rev: revRef.current }) });
+      const r = await apiFetch("/api/flow-map/steps", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ scene: { ...next, about: next.about ?? {} }, base_rev: revRef.current }) });
       const j = await r.json().catch(() => ({}));
       if (j?.conflict) {
         setScene(cleanFlowSteps(j.scene)); revRef.current = j.rev ?? 0;

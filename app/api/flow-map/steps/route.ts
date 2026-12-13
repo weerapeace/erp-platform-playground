@@ -43,6 +43,8 @@ export async function PUT(request: NextRequest): Promise<NextResponse> {
   const next = cleanFlowSteps(body.scene);
   // หน้าจอรุ่นเก่า (ยังไม่รู้จัก chains) ส่งมาไม่มีช่องนี้ = เก็บกฎสถานะต่อกันเดิมไว้ ไม่ลบทิ้ง
   if (!body.scene || typeof body.scene !== "object" || !("chains" in (body.scene as object))) next.chains = cur.scene.chains ?? [];
+  // หน้าจอรุ่นเก่า (ยังไม่รู้จักข้อความ "ขั้นนี้คืออะไร") = เก็บของเดิมไว้
+  if (!body.scene || typeof body.scene !== "object" || !("about" in (body.scene as object))) { if (cur.scene.about) next.about = cur.scene.about; }
   const baseRev = Number.isFinite(Number(body.base_rev)) ? Number(body.base_rev) : 0;
   const { data: { user } } = await supabaseFromRequest(request).auth.getUser();
   // เจ้าของกฎ "ทำให้เลย" = คนที่บันทึกเงื่อนไขล่าสุด (ไม่เชื่อค่าจากหน้าจอ)

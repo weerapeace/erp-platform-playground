@@ -18,7 +18,7 @@ import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
-import { EV_DOCS, EV_DOC_KEYS, type EvDoc } from "@/lib/doc-events";
+import { EV_DOCS, EV_DOC_KEYS, isEvDoc, type EvDoc } from "@/lib/doc-events";
 import {
   CHAIN_ACT_TYPES, CHAIN_LIMITS, actionLabel, chainLabel, chainLoop, chainProblems, eventLabel, newActId,
   type ChainAction, type ChainActType, type ChainCond, type ChainRule,
@@ -45,7 +45,9 @@ export function ChainRules({ api }: { api: FlowStepsApi }) {
   const [tryTab, setTryTab] = useState<"pass" | "fail">("pass");
   const chains = useMemo(() => api.scene.chains ?? [], [api.scene.chains]);
   const shown = chains.filter((c) => (filter === "trash" ? !!c.deleted_at : !c.deleted_at && (filter === "all" || c.when.some((w) => w.doc === filter) || c.then.some((a) => a.type === "status" && a.doc === filter))));
-  const usedDocs = EV_DOC_KEYS.filter((d) => chains.some((c) => !c.deleted_at && c.when.some((w) => w.doc === d)));
+  const usedDocs = EV_DOC_KEYS.filter((d) => d === filter || chains.some((c) => !c.deleted_at && c.when.some((w) => w.doc === d)));
+  // ?doc=mo (มาจากป๊อปขั้นงานของเส้นทางงาน) = กรองเอกสารนั้นไว้ก่อน
+  useEffect(() => { const d = new URLSearchParams(window.location.search).get("doc"); if (isEvDoc(d)) setFilter(d); }, []);
 
   useEffect(() => {
     let off = false;
@@ -56,8 +58,8 @@ export function ChainRules({ api }: { api: FlowStepsApi }) {
   const set = (p: Partial<ChainRule>) => { if (draft) { setDraft({ ...draft, ...p }); setTried(null); } };
   const open = (id: string | null) => { setActive(id); setTried(null); setDraft(id ? (chains.find((c) => c.id === id) ?? null) : null); };
   const create = () => {
-    const r: ChainRule = { id: newId(), title: "", on: false, when: [{ doc: "mo", kind: "status", to: "done" }], if: { join: "and", items: [] }, then: [blankAction("status", ["mo"], newActId())] };
-    setActive(r.id); setDraft(r); setTried(null); setFilter("all");
+    const r: ChainRule = { id: newId(), title: "", on: false, when: [isEvDoc(filter) ? { doc: filter, kind: "create" } : { doc: "mo", kind: "status", to: "done" }], if: { join: "and", items: [] }, then: [blankAction(isEvDoc(filter) ? "notify" : "status", [isEvDoc(filter) ? filter : "mo"], newActId())] };
+    setActive(r.id); setDraft(r); setTried(null); if (filter === "trash") setFilter("all");
   };
   const isNew = !!draft && !chains.some((c) => c.id === draft.id);
   const problems = draft ? chainProblems(draft, chains, t) : [];

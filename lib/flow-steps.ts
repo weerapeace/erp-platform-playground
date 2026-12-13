@@ -10,6 +10,7 @@
 import { FLOW_NODES, FLOW_EDGES, FLOW_JOURNEY, type FlowJourneyStep } from "./flow-map";
 import { cleanAuto, type FlowAuto, type AutoStatus } from "./flow-automation";
 import { cleanChains, isChainDoc, chainTarget, type ChainDoc, type ChainRule } from "./automation-chain";
+import { cleanStepAbout, type StepAboutEdit } from "./flow-step-about";
 import { cleanEvSpec, cleanEvConds, cleanEvWho, cleanEvTv, cleanEvMsg, cleanDigest, type EvSpec, type EvCond, type EvWho, type EvTvSpec, type EvMsg } from "./doc-events";
 
 /** ที่เก็บในกระดานกลาง (erp_canvas_sketches) */
@@ -285,7 +286,8 @@ export type FlowRule = {
   deleted_at?: string;        // ลบแบบเก็บไว้ก่อน (กู้คืนได้ 30 วัน)
   updated_at?: string;
 };
-export type FlowStepsScene = { kind: "flow_steps"; v: 1; rules: FlowRule[]; chains: ChainRule[] };
+/** about = ข้อความ "ขั้นนี้คืออะไร" ที่แอดมินแก้ ต่อขั้น (lib/flow-step-about) */
+export type FlowStepsScene = { kind: "flow_steps"; v: 1; rules: FlowRule[]; chains: ChainRule[]; about?: Record<string, StepAboutEdit> };
 export const emptyFlowSteps = (): FlowStepsScene => ({ kind: "flow_steps", v: 1, rules: [], chains: [] });
 
 export const FLOW_STEP_LIMITS = { rules: 200, users: 20, emails: 10, trashDays: 30 };
@@ -350,7 +352,8 @@ export function cleanFlowSteps(raw: unknown, now = Date.now()): FlowStepsScene {
       ...(deleted_at ? { deleted_at } : {}), ...(updated_at ? { updated_at } : {}),
     };
   }).filter((r): r is FlowRule => !!r && fresh(r.deleted_at)).slice(0, FLOW_STEP_LIMITS.rules);
-  return { kind: "flow_steps", v: 1, rules, chains: cleanChains(o.chains, now, FLOW_STEP_LIMITS.trashDays) };
+  const about = cleanStepAbout(o.about);
+  return { kind: "flow_steps", v: 1, rules, chains: cleanChains(o.chains, now, FLOW_STEP_LIMITS.trashDays), ...(Object.keys(about).length ? { about } : {}) };
 }
 
 /** ขั้นที่มีกฎ "ใช้งานอยู่" (จุดเขียวบนกล่อง) */
@@ -409,7 +412,9 @@ export function flowStepsDiff(before: FlowStepsScene, after: FlowStepsScene): Re
       changed: [...B.values()].filter((x) => A.has(x.id) && sig(A.get(x.id)) !== sig(x)).map((x) => x.id),
     };
   };
-  return { rules: part(before.rules, after.rules), chains: part(before.chains ?? [], after.chains ?? []) };
+  const ab = before.about ?? {}, aa = after.about ?? {};
+  const about = [...new Set([...Object.keys(ab), ...Object.keys(aa)])].filter((k) => sig(ab[k]) !== sig(aa[k]));
+  return { rules: part(before.rules, after.rules), chains: part(before.chains ?? [], after.chains ?? []), ...(about.length ? { about } : {}) };
 }
 
 export type { AutoStatus };
