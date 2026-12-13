@@ -14,7 +14,7 @@ import { DragHandle, useDragReorder } from "@/components/sortable-list";
 import { apiFetch } from "@/lib/api";
 import { avatarSrc } from "@/lib/r2-image";
 import {
-  AVATAR_DEFAULT, AVATAR_DEFAULT_M, AVATAR_GENDERED, AVATAR_PROMPTS, avatarOptions, normalizeAvatar, rowToExtra,
+  AVATAR_DEFAULT, AVATAR_DEFAULT_M, AVATAR_GENDERED, AVATAR_PROMPTS, AVATAR_PROMPTS_PART, avatarOptions, normalizeAvatar, rowToExtra,
   type AvatarCategory, type AvatarConfig, type AvatarExtraPart, type AvatarGender, type AvatarPartRow,
 } from "@/lib/avatar-parts";
 import { AvatarPartThumb, AvatarView, avatarStageStyle } from "./index";
@@ -174,8 +174,8 @@ function SubmitPanel({ extra, onDone }: { extra: AvatarExtraPart[]; onDone: () =
     setFile(null); setWarped(null); setA(null); setPhase("idle"); setFileB(null); setPart(null); setPlace(null); setB(null); setPhaseB("idle");
     setNameTh(""); setNameEn(""); setBrush(false); if (fileRef.current) fileRef.current.value = ""; if (fileRefB.current) fileRefB.current.value = "";
   };
-  const copyPrompt = async () => {
-    try { await navigator.clipboard.writeText(AVATAR_PROMPTS[cat]); toast.success(t("คัดลอก prompt แล้ว · แก้ข้อความใน [ ] เป็นสิ่งที่อยากได้", "Prompt copied. Replace the [ ] part with what you want.")); }
+  const copyPrompt = async (partOnly = false) => {
+    try { await navigator.clipboard.writeText(partOnly ? AVATAR_PROMPTS_PART[cat] : AVATAR_PROMPTS[cat]); toast.success(t("คัดลอก prompt แล้ว · แก้ข้อความใน [ ] เป็นสิ่งที่อยากได้", "Prompt copied. Replace the [ ] part with what you want.")); }
     catch { toast.error(t("คัดลอกไม่ได้", "Couldn't copy")); }
   };
   const submit = async () => {
@@ -229,9 +229,10 @@ function SubmitPanel({ extra, onDone }: { extra: AvatarExtraPart[]; onDone: () =
       <Step n={2} title={t("ให้ ChatGPT วาด", "Ask ChatGPT to draw it")}>
         <div className="flex flex-wrap gap-1.5">
           <a className={btn} href={`/avatar/src/base_${g}.png`} download={`chibi_base_${g === "f" ? "female" : "male"}.png`}><Icon name="download" /> {t("โหลดตัวเปล่า", "Download base")}</a>
-          <button type="button" className={btn} onClick={copyPrompt}><Icon name="copy" /> {t("คัดลอก prompt", "Copy prompt")}</button>
+          <button type="button" className={btn} onClick={() => void copyPrompt()}><Icon name="copy" /> {t("คัดลอก prompt (แบบ A มีตัว)", "Copy prompt (A · with figure)")}</button>
+          <button type="button" className={btn} onClick={() => void copyPrompt(true)}><Icon name="copy" /> {t("คัดลอก prompt เฉพาะชิ้น (แบบ B)", "Copy part-only prompt (B)")}</button>
         </div>
-        <p className="text-[11px] text-slate-500">{t("แนบรูปตัวเปล่า + วาง prompt ใน ChatGPT แล้วโหลดรูปที่ได้กลับมา · จะขอให้วาดเฉพาะชิ้น (เช่น ทรงผมอย่างเดียวบนพื้นโปร่ง/พื้นขาว) ก็ได้", "Attach the base image, paste the prompt in ChatGPT, then save the result. You can also ask for the part alone (like just the hair on a transparent or white background).")}</p>
+        <p className="text-[11px] text-slate-500">{t("แนบรูปตัวเปล่า + วาง prompt ใน ChatGPT แล้วโหลดรูปที่ได้กลับมา · prompt แบบ B ให้วาดแค่ชิ้นนั้นบนพื้นขาว (ไม่มีหัว/ตัว) แล้วอัปโหลดช่อง B", "Attach the base image, paste the prompt in ChatGPT, then save the result. The B prompt draws only the part on white (no head or body); upload it in box B.")}</p>
       </Step>
       <Step n={3} title={t("อัปโหลด (แบบเดียว หรือทั้ง 2 แบบแล้วเทียบ)", "Upload one or both, then compare")}>
         <div className="grid gap-2 sm:grid-cols-2">

@@ -137,7 +137,14 @@ export function CutEditor({ layer, source, baseSrc, onChange }: {
 
   const closeSel = () => { if (pts.length >= 3) { setClosed(true); setTool(brushTool); } };
   const clearSel = () => { setPts([]); setClosed(false); setInv(false); };
+  // อยู่ในโหมดวาดขอบเขต = ย้อนเส้นปากกา (เปิดกรอบที่ปิดแล้ว → ลบจุดล่าสุด) ไม่ใช่ย้อนรูป
+  const undoPen = () => {
+    if (tool !== "select" || !pts.length) return false;
+    if (closed) { setClosed(false); setInv(false); } else setPts((p) => p.slice(0, -1));
+    return true;
+  };
   const doUndo = () => {
+    if (undoPen()) return;
     const p = undo.current.pop(); if (!p) return;
     work.current = new ImageData(p as Uint8ClampedArray<ArrayBuffer>, W, H); paint(); commit();
   };
@@ -255,12 +262,11 @@ export function CutEditor({ layer, source, baseSrc, onChange }: {
           <input type="range" min={2} max={80} step={1} value={size} onChange={(e) => setSize(+e.target.value)} className="w-24" />
           <span className="w-6 tabular-nums">{size}</span>
         </label>
-        <button type="button" className={btn(false)} onClick={doUndo} disabled={!undo.current.length}><Icon name="arrow-back-up" /> {t("ย้อนกลับ", "Undo")}</button>
+        <button type="button" className={btn(false)} onClick={doUndo} disabled={!(tool === "select" && pts.length) && !undo.current.length}><Icon name="arrow-back-up" /> {tool === "select" && pts.length ? t("ย้อนเส้นปากกา", "Undo pen point") : t("ย้อนกลับ", "Undo")}</button>
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
         {tool === "select" && !closed && pts.length > 0 && <>
           <button type="button" className={btn(false)} onClick={closeSel} disabled={pts.length < 3}><Icon name="check" /> {t("ปิดกรอบ", "Close shape")}</button>
-          <button type="button" className={btn(false)} onClick={() => setPts((p) => p.slice(0, -1))}><Icon name="arrow-back-up" /> {t("ลบจุดล่าสุด", "Remove last point")}</button>
         </>}
         {closed && <>
           <button type="button" className={btn(false)} onClick={() => fillSel("erase")}><Icon name="trash-x" /> {t("ลบทั้งในกรอบ", "Erase inside")}</button>

@@ -197,6 +197,18 @@ export const AVATAR_PROMPTS: Record<AvatarCategory, string> = {
   outfit: BASE_PROMPT + " Dress the character in [describe the outfit, e.g. a chef uniform with apron / a winter coat and jeans]. The clothes must fully cover the tank top and shorts. Draw the main fabric in plain light grey/white tones (no strong color) so it can be recolored later; small details like buttons or logos may keep their color. Keep the head bald, do not add hair, do not change the face.",
 };
 
+/** prompt แบบ "เฉพาะชิ้น" (อัปโหลดแบบ B) — ให้ AI วาดแค่ชิ้นนั้นบนพื้นขาวเรียบ ไม่มีหัว/หน้า/ตัว · ใช้ตัวเปล่าที่แนบเป็นแค่ขนาด/ลายเส้นอ้างอิง */
+const PART_ONLY = "Use the attached chibi character ONLY as a reference for art style, line thickness and head/body size. Do NOT draw the character. Output ONLY the item described below, front view, exactly as it would sit on this character, same scale. No head, no face, no skin, no body, no shadow on the ground. Dark brown outlines with the same thickness as the reference. Pure flat white background (#FFFFFF) with nothing else in the image, the item centered and large.";
+export const AVATAR_PROMPTS_PART: Record<AvatarCategory, string> = {
+  hair: PART_ONLY + " Item: a [describe the hairstyle, e.g. short wolf cut / long wavy hair with side part] hairstyle, including the back hair that falls behind the head and shoulders. Leave the face area empty (hollow) where the face would be. Plain light grey tones only (no color) so it can be recolored later.",
+  hat: PART_ONLY + " Item: [describe the headwear, e.g. chef hat / straw hat / hair clip with a star], sized to fit this head. Plain light grey tones (no color) so it can be recolored later.",
+  outfit: PART_ONLY + " Item: [describe the outfit, e.g. a chef uniform with apron / a winter coat and jeans] for this body (top and bottom together, as worn), with empty openings where the neck, arms and legs come out. Main fabric in plain light grey/white tones (no strong color); small details like buttons or logos may keep their color.",
+  eyes: PART_ONLY + " Item: a pair of [describe the eyes, e.g. big sparkly round eyes / sleepy half-closed eyes] chibi eyes only (both eyes, correct spacing for this face). Iris in neutral grey (no color).",
+  brows: PART_ONLY + " Item: a pair of [describe the eyebrows, e.g. thick straight / thin raised surprised] eyebrows only (both, correct spacing for this face), solid dark brown.",
+  mouth: PART_ONLY + " Item: a [describe the mouth, e.g. big laughing open mouth / small shy smile] chibi mouth only, sized for this face.",
+  facc: PART_ONLY + " Item: [describe the face accessory, e.g. heart-shaped glasses / a cute face mask / a small bandage], sized to fit this face.",
+};
+
 /** แถวในตาราง avatar_parts (คลังชิ้นส่วน) */
 export type AvatarPartRow = {
   id: string; part_key: string; category: AvatarCategory; gender: AvatarGender | null;
