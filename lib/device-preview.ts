@@ -11,7 +11,9 @@ export const DEVICE_PREVIEW_ZOOMS = [0.5, 0.75, 1] as const;
 export type DevicePreviewZoom = (typeof DEVICE_PREVIEW_ZOOMS)[number];
 
 /** zoom = null → ยังไม่เคยเลือก ให้ระบบเลือกพอดีความสูงจอ */
-export type DevicePreviewPrefs = { device: DevicePreviewDevice; landscape: boolean; zoom: DevicePreviewZoom | null };
+export type DevicePreviewPrefs = { device: DevicePreviewDevice; landscape: boolean; zoom: DevicePreviewZoom | null; pointer: DevicePreviewPointer };
+/** ในกรอบใช้เมาส์แบบไหน: finger = ทำตัวเหมือนนิ้ว ลากเลื่อนได้ (ค่าเริ่ม · เจ้าของสั่ง 2026-12-13 · lib/finger-touch) · mouse = เมาส์ปกติ */
+export type DevicePreviewPointer = "finger" | "mouse";
 
 export function devicePreviewDims(device: DevicePreviewDevice, landscape: boolean): { w: number; h: number } {
   const s = DEVICE_PREVIEW_SIZE[device];
@@ -30,5 +32,5 @@ export function autoZoom(frameH: number, viewportH: number): DevicePreviewZoom {
 export function parseDevicePreviewPrefs(raw: unknown): DevicePreviewPrefs {
   const r = (raw && typeof raw === "object" ? raw : {}) as Partial<DevicePreviewPrefs>;
   const zoom = DEVICE_PREVIEW_ZOOMS.find((z) => z === r.zoom) ?? null;
-  return { device: r.device === "ipad" ? "ipad" : "iphone", landscape: r.landscape === true, zoom };
+  return { device: r.device === "ipad" ? "ipad" : "iphone", landscape: r.landscape === true, zoom, pointer: r.pointer === "mouse" ? "mouse" : "finger" };
 }

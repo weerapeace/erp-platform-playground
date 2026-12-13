@@ -13,8 +13,9 @@ describe("device-preview (หน้าต่างลอย iPhone/iPad)", () =>
     expect(autoZoom(5000, 700)).toBe(DEVICE_PREVIEW_ZOOMS[0]);
   });
   it("ค่าที่จำไว้เพี้ยน = ค่าเริ่ม (iPhone แนวตั้ง ขนาดอัตโนมัติ)", () => {
-    expect(parseDevicePreviewPrefs(null)).toEqual({ device: "iphone", landscape: false, zoom: null });
-    expect(parseDevicePreviewPrefs({ device: "x", landscape: "yes", zoom: 0.6 })).toEqual({ device: "iphone", landscape: false, zoom: null });
-    expect(parseDevicePreviewPrefs({ device: "ipad", landscape: true, zoom: 0.75 })).toEqual({ device: "ipad", landscape: true, zoom: 0.75 });
+    expect(parseDevicePreviewPrefs(null)).toEqual({ device: "iphone", landscape: false, zoom: null, pointer: "finger" });
+    expect(parseDevicePreviewPrefs({ device: "x", landscape: "yes", zoom: 0.6, pointer: 1 })).toEqual({ device: "iphone", landscape: false, zoom: null, pointer: "finger" });
+    expect(parseDevicePreviewPrefs({ device: "ipad", landscape: true, zoom: 0.75 })).toEqual({ device: "ipad", landscape: true, zoom: 0.75, pointer: "finger" });
+    expect(parseDevicePreviewPrefs({ pointer: "mouse" }).pointer).toBe("mouse");
   });
 });
