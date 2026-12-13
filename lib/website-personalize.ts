@@ -138,6 +138,8 @@ export interface PersonalizeEmbossFx {
   dropSpread: number;
   dropSize: number;
   fill: number;
+  /** 🌗 เงาซ้อน — Drop/Inner Shadow ชั้นเพิ่ม (สูงสุด 3 · มุม/สีของแต่ละชั้นเอง) */
+  extra: PersonalizeFxShadow[];
 }
 export const DEFAULT_EMBOSS_FX: PersonalizeEmbossFx = {
   bevel: true,
@@ -163,9 +165,10 @@ export const DEFAULT_EMBOSS_FX: PersonalizeEmbossFx = {
   dropSpread: 10,
   dropSize: 0,
   fill: 0,
+  extra: [],
 };
 /** ช่วงค่าของช่องตัวเลข [ต่ำสุด, สูงสุด] */
-export const EMBOSS_FX_RANGE: Record<Exclude<keyof PersonalizeEmbossFx, "bevel" | "dir" | "inner" | "glow" | "drop">, [number, number]> = {
+export const EMBOSS_FX_RANGE: Record<Exclude<keyof PersonalizeEmbossFx, "bevel" | "dir" | "inner" | "glow" | "drop" | "extra">, [number, number]> = {
   depth: [0, 300],
   size: [0, 50],
   soften: [0, 16],
@@ -186,6 +189,80 @@ export const EMBOSS_FX_RANGE: Record<Exclude<keyof PersonalizeEmbossFx, "bevel" 
   fill: [0, 100],
 };
 
+/* ── 🌗 เงาซ้อน (ใช้ทั้งพิมพ์จมและเงิน/ทอง) ──
+ * Drop Shadow / Inner Shadow ชั้นเพิ่ม ต่อจากชั้นหลัก · แต่ละชั้นมีมุมแสง สี ความเข้ม ระยะ ความฟุ้งของตัวเอง
+ * ค่า px อ้างอิงตัวอักษรสูง 100px เหมือนชั้นหลัก */
+export interface PersonalizeFxShadow {
+  kind: "drop" | "inner";
+  on: boolean;
+  color: string;
+  opacity: number;
+  angle: number;
+  distance: number;
+  size: number;
+}
+export const PERSONALIZE_MAX_EXTRA_SHADOWS = 3;
+export const FX_SHADOW_RANGE: Record<"opacity" | "angle" | "distance" | "size", [number, number]> = {
+  opacity: [0, 100],
+  angle: [0, 360],
+  distance: [0, 60],
+  size: [0, 60],
+};
+/** ชั้นเงาซ้อนใหม่ (ค่าเริ่มอ่อนกว่าชั้นหลัก) */
+export function makeFxShadow(kind: PersonalizeFxShadow["kind"], angle = 119): PersonalizeFxShadow {
+  return kind === "drop"
+    ? { kind, on: true, color: "#000000", opacity: 45, angle, distance: 6, size: 8 }
+    : { kind, on: true, color: "#000000", opacity: 30, angle, distance: 4, size: 4 };
+}
+/** อ่านเงาซ้อนจาก DB (ไม่ใช่ list / ชนิดผิด = ตัดทิ้ง · สูงสุด 3) */
+export function normalizeFxShadows(raw: unknown): PersonalizeFxShadow[] {
+  if (!Array.isArray(raw)) return [];
+  const out: PersonalizeFxShadow[] = [];
+  for (const item of raw) {
+    const r = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
+    if (r.kind !== "drop" && r.kind !== "inner") continue;
+    const s = makeFxShadow(r.kind);
+    if (typeof r.on === "boolean") s.on = r.on;
+    if (typeof r.color === "string" && /^#[0-9a-fA-F]{6}$/.test(r.color)) s.color = r.color.toLowerCase();
+    for (const [k, [lo, hi]] of Object.entries(FX_SHADOW_RANGE) as [keyof typeof FX_SHADOW_RANGE, [number, number]][]) {
+      const n = Number(r[k]);
+      if (r[k] != null && r[k] !== "" && Number.isFinite(n)) s[k] = Math.min(hi, Math.max(lo, Math.round(n)));
+    }
+    out.push(s);
+    if (out.length >= PERSONALIZE_MAX_EXTRA_SHADOWS) break;
+  }
+  return out;
+}
+/** ชั้น SVG filter ของเงาซ้อนชนิดหนึ่ง — knockOut = ตัดส่วนใต้ตัวอักษรออก (พิมพ์จม) · คืน [ชั้น, ชื่อที่ต้อง merge] · สีผิดรูปแบบ = ดำ (ไม่มีข้อความจากผู้ใช้) */
+function fxShadowLayers(extra: PersonalizeFxShadow[] | undefined, kind: PersonalizeFxShadow["kind"], sc: number, knockOut: boolean): [string[], string[]] {
+  const f = (n: number) => (Math.round(n * 100) / 100).toString();
+  const parts: string[] = [];
+  const merge: string[] = [];
+  (extra ?? []).forEach((s, i) => {
+    if (s.kind !== kind || !s.on || s.opacity <= 0) return;
+    const a = (s.angle * Math.PI) / 180;
+    const dx = f(-Math.cos(a) * s.distance * sc);
+    const dy = f(Math.sin(a) * s.distance * sc);
+    const blur = f(Math.max(0.01, (s.size * sc) / 2));
+    const col = /^#[0-9a-fA-F]{6}$/.test(s.color) ? s.color : "#000000";
+    const id = `x${kind[0]}${i}`;
+    parts.push(`<feOffset in="SourceAlpha" dx="${dx}" dy="${dy}" result="${id}a"/>`, `<feGaussianBlur in="${id}a" stdDeviation="${blur}" result="${id}b"/>`);
+    if (kind === "drop") {
+      parts.push(`<feFlood flood-color="${col}" flood-opacity="${f(s.opacity / 100)}"/>`);
+      if (knockOut) parts.push(`<feComposite in2="${id}b" operator="in" result="${id}c"/>`, `<feComposite in="${id}c" in2="SourceAlpha" operator="out" result="${id}"/>`);
+      else parts.push(`<feComposite in2="${id}b" operator="in" result="${id}"/>`);
+    } else {
+      parts.push(
+        `<feComposite in="SourceAlpha" in2="${id}b" operator="out" result="${id}c"/>`,
+        `<feFlood flood-color="${col}" flood-opacity="${f(s.opacity / 100)}"/>`,
+        `<feComposite in2="${id}c" operator="in" result="${id}"/>`,
+      );
+    }
+    merge.push(id);
+  });
+  return [parts, merge];
+}
+
 /** อ่านค่าเอฟเฟกต์จาก DB (ไม่มี/ผิด = ค่าเริ่ม) */
 export function normalizeEmbossFx(raw: unknown): PersonalizeEmbossFx {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
@@ -196,6 +273,7 @@ export function normalizeEmbossFx(raw: unknown): PersonalizeEmbossFx {
   }
   for (const k of ["bevel", "inner", "glow", "drop"] as const) if (typeof r[k] === "boolean") out[k] = r[k] as boolean;
   if (r.dir === "up" || r.dir === "down") out.dir = r.dir;
+  out.extra = normalizeFxShadows(r.extra);
   return out;
 }
 
@@ -230,6 +308,9 @@ export function personalizeEmbossFilter(fx: PersonalizeEmbossFx, fontPx: number)
     );
     merge.push("ds");
   }
+  const [xdParts, xdMerge] = fxShadowLayers(fx.extra, "drop", sc, true);
+  parts.push(...xdParts);
+  merge.push(...xdMerge);
   if (fx.glow) {
     parts.push(
       `<feMorphology in="SourceAlpha" operator="dilate" radius="${f((fx.glowSize * sc * fx.glowSpread) / 100)}" result="og1"/>`,
@@ -254,6 +335,9 @@ export function personalizeEmbossFilter(fx: PersonalizeEmbossFx, fontPx: number)
     );
     merge.push("is");
   }
+  const [xiParts, xiMerge] = fxShadowLayers(fx.extra, "inner", sc, false);
+  parts.push(...xiParts);
+  merge.push(...xiMerge);
   if (fx.bevel) {
     parts.push(
       `<feOffset in="SourceAlpha" dx="${f(bx)}" dy="${f(by)}" result="b1"/>`,
@@ -302,6 +386,8 @@ export interface PersonalizeFoilFx {
   innerOpacity: number;
   innerDistance: number;
   innerSize: number;
+  /** 🌗 เงาซ้อน (เหมือนพิมพ์จม) */
+  extra: PersonalizeFxShadow[];
 }
 export type PersonalizeFoilStyle = "silver" | "gold";
 const FOIL_FX_BASE = {
@@ -322,6 +408,7 @@ const FOIL_FX_BASE = {
   innerOpacity: 25,
   innerDistance: 3,
   innerSize: 4,
+  extra: [] as PersonalizeFxShadow[],
 };
 export const DEFAULT_FOIL_FX: Record<PersonalizeFoilStyle, PersonalizeFoilFx> = {
   gold: {
@@ -398,6 +485,7 @@ export function normalizeFoilFx(raw: unknown, style: PersonalizeFoilStyle): Pers
   for (const k of ["bevel", "drop", "inner"] as const) if (typeof r[k] === "boolean") out[k] = r[k] as boolean;
   if (r.dir === "up" || r.dir === "down") out.dir = r.dir;
   if (r.mode === "solid" || r.mode === "gradient") out.mode = r.mode;
+  out.extra = normalizeFxShadows(r.extra);
   if (typeof r.solid === "string" && HEX_RE.test(r.solid)) out.solid = r.solid.toLowerCase();
   if (Array.isArray(r.stops)) {
     const stops = (r.stops as Record<string, unknown>[])
@@ -449,6 +537,9 @@ export function personalizeFoilFilter(fx: PersonalizeFoilFx, fontPx: number): st
     );
     merge.push("ds");
   }
+  const [xdParts, xdMerge] = fxShadowLayers(fx.extra, "drop", sc, false);
+  parts.push(...xdParts);
+  merge.push(...xdMerge);
   merge.push("SourceGraphic");
   if (fx.inner) {
     parts.push(
@@ -460,6 +551,9 @@ export function personalizeFoilFilter(fx: PersonalizeFoilFx, fontPx: number): st
     );
     merge.push("is");
   }
+  const [xiParts, xiMerge] = fxShadowLayers(fx.extra, "inner", sc, false);
+  parts.push(...xiParts);
+  merge.push(...xiMerge);
   if (fx.bevel) {
     const d = Math.max(0.6, (1 + fx.size * 0.5) * dep * sc * 1.2);
     const sign = fx.dir === "down" ? 1 : -1;

@@ -41,6 +41,9 @@ export function useHistory<T>() {
       return n;
     },
     reset() { past.current = []; future.current = []; lastAt.current = 0; },
+    /** มีให้ย้อน/ทำซ้ำไหม (ปุ่มย้อนกลับ/ทำซ้ำ — อ่านตอน render หลังแก้ค่าแล้ว) */
+    canUndo() { return past.current.length > 0; },
+    canRedo() { return future.current.length > 0; },
   }).current;
 }
 
