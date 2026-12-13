@@ -132,7 +132,9 @@ export function PlainPanel({ bag, pieces, groups, defaults, ro, onChange, focus 
   const [selId, setSelId] = useState<string | null>(null);
   const [recent, setRecent] = useState<string[]>([]);
   useEffect(() => { setRecent(readRecent()); }, []);
-  const look = (p: LayPiece) => fillOf(bag, p, groups);
+  // พรีวิวสีสดระหว่างลากตัวเลือกสี (ยังไม่บันทึก · ไม่แจ้งเตือน) — ปล่อยเมาส์แล้ว paint() บันทึกครั้งเดียว (เจ้าของสั่ง 2026-12-13)
+  const [pv, setPv] = useState<{ ids: string[]; color: string } | null>(null);
+  const look = (p: LayPiece): LayFill => pv && pv.ids.includes(p.id) ? { kind: "plain", color: pv.color } : fillOf(bag, p, groups);
   const plain = pieces.filter((p) => look(p).kind === "plain");
   const fabricP = pieces.filter((p) => look(p).kind !== "plain");
   // กดชิ้นบนโมเดล: ชิ้นสีพื้น = เลือกทาทีละชิ้น · ชิ้นผ้าลาย = โชว์ปุ่ม "เปลี่ยนเป็นสีพื้น"
@@ -154,7 +156,13 @@ export function PlainPanel({ bag, pieces, groups, defaults, ro, onChange, focus 
     for (const id of ids) { if (f) fills[id] = f; else delete fills[id]; }
     onChange({ fills: Object.keys(fills).length ? fills : undefined }, msg);
   };
+  const preview = (hex: string) => {
+    if (ro || !/^#[0-9a-f]{6}$/i.test(hex)) return;
+    const ids = mode === "all" ? pieces.filter((p) => fillOf(bag, p, groups).kind === "plain").map((p) => p.id) : sel ? [sel.id] : [];
+    if (ids.length) setPv({ ids, color: hex.toLowerCase() });
+  };
   const paint = (hex: string) => {
+    setPv(null);
     if (ro || !/^#[0-9a-f]{6}$/i.test(hex)) return;
     const c = hex.toLowerCase(), nm = name(c).th || c;
     if (mode === "all") { if (!plain.length) return; setFills(plain.map((p) => p.id), plainFill(c), t(`ทาสีพื้นทุกชิ้นเป็น${nm}`, `All plain pieces → ${name(c).en || c}`)); }
@@ -208,7 +216,7 @@ export function PlainPanel({ bag, pieces, groups, defaults, ro, onChange, focus 
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="w-16 shrink-0 text-[11px] text-slate-500">{t("สีพื้น", "Colours")}</span>
           {swatches.slice(0, 18).map((s) => sw(s.color, s.label))}
-          <span className={ro ? "pointer-events-none opacity-50" : ""}><ColorInput value={sel ? colorOf(sel) : plain[0] ? colorOf(plain[0]) : "#1f1f1f"} onChange={(v) => paint(v)} swatches={swatches} allowText={false} /></span>
+          <span className={ro ? "pointer-events-none opacity-50" : ""}><ColorInput value={sel ? colorOf(sel) : plain[0] ? colorOf(plain[0]) : "#1f1f1f"} onChange={(v) => paint(v)} onPreview={preview} swatches={swatches} allowText={false} /></span>
         </div>
         <div className="flex flex-wrap items-start gap-1.5 border-t border-slate-100 pt-1.5">
           <span className="w-16 shrink-0 pt-1 text-[11px] text-slate-500">{t("อะไหล่", "Hardware")}</span>
