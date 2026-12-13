@@ -23,17 +23,20 @@ function fetchParts(scope: "use" | "manage"): Promise<Res> {
   }
   return p;
 }
-export function clearAvatarPartsCache() { cache.clear(); }
+/** ทุกจุดในหน้าที่ใช้คลังชิ้นส่วน โหลดใหม่พร้อมกัน (เช่น อนุมัติชิ้นใหม่แล้ว แท็บชุดตามแผนก/ตัวแต่งตัวละครเห็นทันที) */
+const listeners = new Set<() => void>();
+export function clearAvatarPartsCache() { cache.clear(); listeners.forEach((f) => f()); }
 
 export function useAvatarParts(scope: "use" | "manage" = "use") {
   const [state, setState] = useState<{ rows: AvatarPartRow[]; canManage: boolean; loading: boolean; error: string | null }>({ rows: [], canManage: false, loading: true, error: null });
   const load = useCallback((fresh = false) => {
-    if (fresh) clearAvatarPartsCache();
+    if (fresh) { clearAvatarPartsCache(); return; }   // clear แจ้งทุกจุด (รวมจุดนี้) ให้โหลดใหม่
     setState((s) => ({ ...s, loading: true }));
     fetchParts(scope).then((r) => setState({ ...r, loading: false, error: null }))
       .catch((e) => setState((s) => ({ ...s, loading: false, error: e instanceof Error ? e.message : String(e) })));
   }, [scope]);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { const f = () => load(); listeners.add(f); return () => { listeners.delete(f); }; }, [load]);
   const extra: AvatarExtraPart[] = useMemo(() => state.rows.filter((r) => r.status === "approved").map(rowToExtra), [state.rows]);
   return { ...state, extra, reload: () => load(true) };
 }
