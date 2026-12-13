@@ -31,11 +31,12 @@ type Txt = { th: string; en: string };
 type TryDoc = { doc: EvDoc; id: string; no: string; pass: boolean; failed: Txt[]; acts: { act: string; ok: boolean; text: Txt }[]; from_status?: boolean };
 type TryResult = { sources: number; pass: number; fail: number; docs: TryDoc[]; more: number; notes: Txt[] };
 
-export function ChainRules({ api }: { api: FlowStepsApi }) {
+/** embedded = อยู่ในป๊อป (ป๊อปขั้นงาน) — ไม่อ่าน ?doc/?rule จากลิงก์ ใช้ initialDoc/initialRule แทน · initialRule "new" = เปิดกฎใหม่เลย */
+export function ChainRules({ api, embedded, initialDoc, initialRule, onDone }: { api: FlowStepsApi; embedded?: boolean; initialDoc?: EvDoc; initialRule?: string; onDone?: () => void }) {
   const t = useT();
   const toast = useToast();
   const tx = (x: Txt) => t(x.th, x.en);
-  const [filter, setFilter] = useState<EvDoc | "all" | "trash">("all");
+  const [filter, setFilter] = useState<EvDoc | "all" | "trash">(initialDoc ?? "all");
   const [active, setActive] = useState<string | null>(null);
   const [draft, setDraft] = useState<ChainRule | null>(null);
   const [tried, setTried] = useState<TryResult | null>(null);
@@ -47,10 +48,15 @@ export function ChainRules({ api }: { api: FlowStepsApi }) {
   const shown = chains.filter((c) => (filter === "trash" ? !!c.deleted_at : !c.deleted_at && (filter === "all" || c.when.some((w) => w.doc === filter) || c.then.some((a) => a.type === "status" && a.doc === filter))));
   const usedDocs = EV_DOC_KEYS.filter((d) => d === filter || chains.some((c) => !c.deleted_at && c.when.some((w) => w.doc === d)));
   // ?doc=mo (มาจากป๊อปขั้นงานของเส้นทางงาน) = กรองเอกสารนั้นไว้ก่อน
-  useEffect(() => { const d = new URLSearchParams(window.location.search).get("doc"); if (isEvDoc(d)) setFilter(d); }, []);
+  useEffect(() => { if (embedded) return; const d = new URLSearchParams(window.location.search).get("doc"); if (isEvDoc(d)) setFilter(d); }, [embedded]);
   // ?rule=<id> = เปิดกฎนั้นเลย (ครั้งเดียวหลังโหลดกฎ)
-  const [wantRule, setWantRule] = useState<string | null>(() => (typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("rule")));
-  useEffect(() => { if (!wantRule) return; const r = chains.find((x) => x.id === wantRule); if (r) { setActive(r.id); setDraft(r); setWantRule(null); } }, [wantRule, chains]);
+  const [wantRule, setWantRule] = useState<string | null>(() => (embedded ? (initialRule ?? null) : typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("rule")));
+  useEffect(() => {
+    if (!wantRule) return;
+    if (wantRule === "new") { setWantRule(null); create(); return; }
+    const r = chains.find((x) => x.id === wantRule); if (r) { setActive(r.id); setDraft(r); setWantRule(null); }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wantRule, chains]);
 
   useEffect(() => {
     let off = false;
@@ -240,7 +246,7 @@ export function ChainRules({ api }: { api: FlowStepsApi }) {
             <ToggleSwitch on={draft.on} onChange={(v) => set({ on: v })} label={t("เปิดใช้", "On")} size="sm" />
             <button type="button" disabled={api.saving || (draft.on && problems.length > 0)} onClick={save}
               className="h-9 px-4 ml-auto rounded-lg bg-amber-500 text-white text-[13px] hover:bg-amber-600 disabled:opacity-50">{t("บันทึก", "Save")}</button>
-            {!isNew && <button type="button" disabled={api.saving} onClick={async () => { if (await doSave({ ...draft, on: false, deleted_at: new Date().toISOString() }, t("ย้ายกฎไปถังขยะแล้ว", "Rule moved to trash"))) open(null); }}
+            {!isNew && <button type="button" disabled={api.saving} onClick={async () => { if (await doSave({ ...draft, on: false, deleted_at: new Date().toISOString() }, t("ย้ายกฎไปถังขยะแล้ว", "Rule moved to trash"))) { open(null); onDone?.(); } }}
               className="h-9 px-3 rounded-lg border border-rose-200 text-rose-700 text-[13px] hover:bg-rose-50 disabled:opacity-50">{t("ลบ", "Delete")}</button>}
           </>)}
           {!ro && draft.deleted_at && (
@@ -252,14 +258,24 @@ export function ChainRules({ api }: { api: FlowStepsApi }) {
     </>
   ) : null;
 
+  const loopDlg = (
+    <ConfirmDialog open={!!loopAsk} onClose={() => setLoopAsk(null)} variant="danger" title={t("กฎเหล่านี้อาจวนกัน", "These rules may loop")}
+      message={t(`${(loopAsk ?? []).join(" → ")} → … ระบบจะหยุดเองหลัง ${CHAIN_LIMITS.depth} ทอด — บันทึกต่อไหม?`, `${(loopAsk ?? []).join(" → ")} → … The system stops after ${CHAIN_LIMITS.depth} steps — save anyway?`)}
+      confirmText={t("บันทึกต่อ", "Save anyway")}
+      onConfirm={() => { setLoopAsk(null); if (draft) void doSave(draft, t("บันทึกกฎแล้ว", "Rule saved")); }} />
+  );
+  // ในป๊อป: ตัวแก้อย่างเดียว (รายการกฎอยู่ในป๊อปขั้นงานแล้ว)
+  if (embedded) return (
+    <div className="flex h-full min-h-0 flex-col">
+      {detail ?? <div className="p-8 text-center text-[13px] text-slate-500">{t("ไม่พบกฎนี้ (อาจถูกลบไปแล้ว)", "Rule not found (it may have been deleted)")}</div>}
+      {loopDlg}
+    </div>
+  );
   return (
     <>
       <ListDetailLayout ids={shown.map((c) => c.id)} activeId={active} onActivate={open} storageKey="automation-chains" toolbar={toolbar} list={list} detail={detail}
         emptyDetail={<div className="p-8 text-center text-[13px] text-slate-500">{t("เลือกกฎทางซ้าย หรือกด “เพิ่มกฎ”", "Pick a rule on the left, or press “Add rule”")}</div>} />
-      <ConfirmDialog open={!!loopAsk} onClose={() => setLoopAsk(null)} variant="danger" title={t("กฎเหล่านี้อาจวนกัน", "These rules may loop")}
-        message={t(`${(loopAsk ?? []).join(" → ")} → … ระบบจะหยุดเองหลัง ${CHAIN_LIMITS.depth} ทอด — บันทึกต่อไหม?`, `${(loopAsk ?? []).join(" → ")} → … The system stops after ${CHAIN_LIMITS.depth} steps — save anyway?`)}
-        confirmText={t("บันทึกต่อ", "Save anyway")}
-        onConfirm={() => { setLoopAsk(null); if (draft) void doSave(draft, t("บันทึกกฎแล้ว", "Rule saved")); }} />
+      {loopDlg}
     </>
   );
 }

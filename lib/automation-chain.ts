@@ -352,11 +352,11 @@ export const CHAIN_RPC: Partial<Record<ChainDoc, string>> = {
 };
 
 /** ที่ระบบทำเองอยู่แล้ว (ดูอย่างเดียว — ตั้งซ้ำไม่ต้อง) */
-export const BUILTIN_AUTOMATIONS: { th: string; en: string; where: string }[] = [
-  { th: "บิลจีนจ่ายแล้ว → ใบสั่งซื้อเป็น “จ่ายแล้ว”", en: "China bill paid → purchase order marked paid", where: "ฐานข้อมูล (trigger)" },
-  { th: "ช่างส่งคืนครบ + QC ผ่าน → ปิดใบสั่งผลิตเอง", en: "All work returned + QC passed → production order closes itself", where: "app/api/mo/auto-close.ts" },
-  { th: "ดึงใบเสนอราคาเข้าใบสั่งขาย → ใบเสนอราคาเป็น “เปิดใบขายแล้ว”", en: "Quotation pulled into a sales order → quotation marked converted", where: "app/api/so-orders" },
-  { th: "เปิดใบสั่งขายที่ผูกใบสั่งผลิต → ใบสั่งผลิตเป็น “ยืนยันแล้ว”", en: "Sales order linked to production order → production order confirmed", where: "app/api/mo/route.ts" },
-  { th: "รับของครบ → ใบสั่งซื้อเป็น “รับครบ”", en: "All goods received → purchase order fully received", where: "app/api/purchasing/goods-receipt" },
-  { th: "ยกเลิกใบสั่งผลิต → เตือนใบขอซื้อที่ยังผูกอยู่ (ไม่ยกเลิกเอง)", en: "Production order cancelled → warns linked purchase requests (no auto-cancel)", where: "app/api/mo/bulk-status" },
+export const BUILTIN_AUTOMATIONS: { th: string; en: string; where: string; docs: EvDoc[] }[] = [
+  { th: "บิลจีนจ่ายแล้ว → ใบสั่งซื้อเป็น “จ่ายแล้ว”", en: "China bill paid → purchase order marked paid", where: "ฐานข้อมูล (trigger)", docs: ["cb", "po"] },
+  { th: "ช่างส่งคืนครบ + QC ผ่าน → ปิดใบสั่งผลิตเอง", en: "All work returned + QC passed → production order closes itself", where: "app/api/mo/auto-close.ts", docs: ["mo", "wo", "qc"] },
+  { th: "ดึงใบเสนอราคาเข้าใบสั่งขาย → ใบเสนอราคาเป็น “เปิดใบขายแล้ว”", en: "Quotation pulled into a sales order → quotation marked converted", where: "app/api/so-orders", docs: ["qt", "so"] },
+  { th: "เปิดใบสั่งขายที่ผูกใบสั่งผลิต → ใบสั่งผลิตเป็น “ยืนยันแล้ว”", en: "Sales order linked to production order → production order confirmed", where: "app/api/mo/route.ts", docs: ["so", "mo"] },
+  { th: "รับของครบ → ใบสั่งซื้อเป็น “รับครบ”", en: "All goods received → purchase order fully received", where: "app/api/purchasing/goods-receipt", docs: ["gr", "po"] },
+  { th: "ยกเลิกใบสั่งผลิต → เตือนใบขอซื้อที่ยังผูกอยู่ (ไม่ยกเลิกเอง)", en: "Production order cancelled → warns linked purchase requests (no auto-cancel)", where: "app/api/mo/bulk-status", docs: ["mo", "pr"] },
 ];
