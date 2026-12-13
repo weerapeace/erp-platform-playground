@@ -8,6 +8,8 @@ export type AvatarGender = "f" | "m";
 export type AvatarConfig = {
   g: AvatarGender;
   hair: string; hc: string;
+  /** สีที่ 2 (โซนสีที่ 2 ของชิ้นจากคลัง) — ผม / ของบนหัว / ชุด */
+  hc2: string; tc2: string; oc2: string;
   eyes: string; ec: string;
   brows: string; bc: string;      // bc ว่าง = ตามสีผม
   mouth: string;
@@ -19,7 +21,10 @@ export type AvatarConfig = {
 export type AvatarCategory = "hair" | "eyes" | "brows" | "mouth" | "hat" | "facc" | "outfit";
 export type AvatarOption = { id: string; th: string; en: string; /** ชิ้นจากคลัง (อนุมัติแล้ว) */ src?: string; clipHair?: boolean };
 /** ชิ้นส่วนจากคลัง (ตาราง avatar_parts ที่อนุมัติแล้ว) — id ขึ้นต้น "u-" · g null = ใช้ได้ทั้งสองเพศ */
-export type AvatarExtraPart = { id: string; cat: AvatarCategory; g: AvatarGender | null; th: string; en: string; src: string; clipHair?: boolean };
+export type AvatarExtraPart = { id: string; cat: AvatarCategory; g: AvatarGender | null; th: string; en: string; src: string; clipHair?: boolean;
+  /** แผนที่โซนสี (PNG · lib/avatar-zones) — ไม่มี = ระบายสีอัตโนมัติแบบเดิม */ zones?: string;
+  /** ความเข้มของโซน "สีหลักเข้ม" (0.3–0.95) */ dark?: number;
+  /** มีโซนสีที่ 2 → ตัวแต่งโชว์แถวสีที่ 2 */ z2?: boolean };
 
 export const AVATAR_W = 362, AVATAR_H = 620;
 export const AVATAR_DIR = "/avatar";
@@ -107,6 +112,7 @@ export const AVATAR_SWATCHES = {
 export const AVATAR_DEFAULT: AvatarConfig = {
   g: "f", hair: "braid", hc: "#d6a868", eyes: "orig", ec: "#4a3a32", brows: "orig", bc: "", mouth: "orig",
   hat: "", tc: "", facc: "", outfit: "denim", oc: "#6f93c4", skin: "#fbe0cf", bg: "#f9dde3",
+  hc2: "#5a3a2c", tc2: "#c0392b", oc2: "#2b2b30",
 };
 export const AVATAR_DEFAULT_M: Partial<AvatarConfig> = { g: "m", hair: "center", hc: "#2b2326", outfit: "denim" };
 
@@ -130,6 +136,7 @@ export function normalizeAvatar(raw: unknown, extra: AvatarExtraPart[] = []): Av
     facc: pickId(avatarOptions("facc", g, extra), r.facc, ""),
     outfit: pickId(avatarOptions("outfit", g, extra), r.outfit, d.outfit), oc: pickHex(r.oc, d.oc),
     skin: pickHex(r.skin, d.skin), bg: pickHex(r.bg, d.bg),
+    hc2: pickHex(r.hc2, d.hc2), tc2: pickHex(r.tc2, d.tc2), oc2: pickHex(r.oc2, d.oc2),
   };
 }
 
@@ -225,7 +232,7 @@ export function avatarMultiPrompt(cat: AvatarCategory, n: number, partOnly = fal
 export type AvatarPartRow = {
   id: string; part_key: string; category: AvatarCategory; gender: AvatarGender | null;
   name_th: string; name_en: string | null; image_key: string; source_key: string | null;
-  meta: { clip_hair?: boolean } | null; status: "pending" | "approved" | "rejected" | "trash";
+  meta: { clip_hair?: boolean; /** แผนที่โซนสี (R2) */ zone_key?: string | null; /** ความเข้มโซนสีหลักเข้ม */ dark?: number; /** มีโซนสีที่ 2 */ zone2?: boolean } | null; status: "pending" | "approved" | "rejected" | "trash";
   status_before_trash: string | null; reject_reason: string | null; sort_order: number;
   submitted_by: string | null; submitted_by_name: string | null;
   reviewed_by: string | null; reviewed_by_name: string | null; reviewed_at: string | null;
@@ -238,6 +245,7 @@ export function rowToExtra(r: Pick<AvatarPartRow, "part_key" | "category" | "gen
   return {
     id: r.part_key, cat: r.category, g: r.gender, th: r.name_th, en: r.name_en || r.name_th,
     src: avatarSrc(r.image_key) ?? "", clipHair: !!r.meta?.clip_hair,
+    ...(r.meta?.zone_key ? { zones: avatarSrc(r.meta.zone_key) ?? undefined, dark: typeof r.meta.dark === "number" ? r.meta.dark : undefined, z2: !!r.meta.zone2 } : {}),
   };
 }
 

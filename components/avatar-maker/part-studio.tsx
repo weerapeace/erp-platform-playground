@@ -23,7 +23,8 @@ import { CutEditor } from "./cut-editor";
 import { PART_PLACE_DEFAULT, urlToImageData } from "./cut-run";
 import { PlacePart } from "./place-part";
 import { CATS, PREVIEW_ID, baseCfg, cfgWith, chipCls, fringeTone, useCatLabel } from "./parts-common";
-import { curKindOf, curOf, statusOf, usePartQueue, type Cand, type Kind } from "./part-queue";
+import { curKindOf, curOf, statusOf, usePartQueue, zonesUrl, type Cand, type Kind } from "./part-queue";
+import { ZONE_2 } from "@/lib/avatar-zones";
 import { QueueStrip, useQueueStatusLabel } from "./queue-strip";
 import { NameListModal } from "./name-list-modal";
 
@@ -99,10 +100,17 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
   const cur = curOf(it);
   const curKey: Kind = it ? curKindOf(it) : "a";
   const placing = !!it && curKey === "b" && modeB === "place" && !!it.part && !!it.place && !it.sent;
-  const extraWith = (url: string | null) => url ? [...extra, { id: PREVIEW_ID, cat, g: gendered ? g : null, th: it?.nameTh ?? "", en: it?.nameEn ?? "", src: url, clipHair: cat === "hat" && clipHair }] : extra;
+  const extraWith = (url: string | null) => url ? [...extra, {
+    id: PREVIEW_ID, cat, g: gendered ? g : null, th: it?.nameTh ?? "", en: it?.nameEn ?? "", src: url, clipHair: cat === "hat" && clipHair,
+    ...(cur?.zones ? { zones: zonesUrl(cur.zones), dark: it?.dark, z2: cur.zones.includes(ZONE_2) } : {}),
+  }] : extra;
   const previewExtra = useMemo<AvatarExtraPart[]>(() => extraWith(cur?.url ?? null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [extra, cur?.url, cat, g, gendered, it?.nameTh, it?.nameEn, clipHair]);
+    [extra, cur?.url, cur?.zones, it?.dark, cat, g, gendered, it?.nameTh, it?.nameEn, clipHair]);
+  const zoneProps = (k: Kind) => (TINT_KEY[cat] && cat !== "brows" && it ? {
+    zones: (k === "a" ? it.a : it.b)?.zones ?? null, zoneMode: cat === "hair" ? "hair" as const : "cloth" as const,
+    onZones: (z: Uint8Array | null) => q.setZones(it.id, k, z), dark: it.dark, onDark: (v: number) => q.update(it.id, { dark: v }),
+  } : {});
   const tintKey = TINT_KEY[cat];
   const tryOver: Partial<AvatarConfig> = { ...(tint && tintKey ? { [tintKey]: tint } : {}) };
   const previewCfg = cur ? cfgWith(cat, g, PREVIEW_ID, previewExtra, { ...tryOver, ...(tryPick != null ? { [tryVaryOf(cat)]: tryPick } : {}) }) : normalizeAvatar(baseCfg(g), extra);
@@ -334,8 +342,8 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
                     <>
                       {/* ตัวเก็บขอบของ A และ B อยู่ค้างไว้ทั้งคู่ (ซ่อนอันที่ไม่ได้ดู) — สลับไปมาแล้วรอยเก็บขอบ/ย้อนกลับไม่หาย */}
                       {placing && <PlacePart part={it.part!} baseSrc={baseSrc} value={it.place!} initial={PART_PLACE_DEFAULT[cat]} onChange={(p) => q.setPlace(it.id, p)} />}
-                      {it.a && <div className={curKey === "a" ? "" : "hidden"}><CutEditor key={`${it.id}a`} layer={it.a.orig} source={it.a.source} baseSrc={baseSrc} onChange={(d) => q.setLayer(it.id, "a", d)} /></div>}
-                      {it.b && <div className={curKey === "b" && !placing ? "" : "hidden"}><CutEditor key={`${it.id}b`} layer={it.b.orig} source={it.b.source} baseSrc={baseSrc} onChange={(d) => q.setLayer(it.id, "b", d)} /></div>}
+                      {it.a && <div className={curKey === "a" ? "" : "hidden"}><CutEditor key={`${it.id}a`} layer={it.a.orig} source={it.a.source} baseSrc={baseSrc} onChange={(d) => q.setLayer(it.id, "a", d)} {...zoneProps("a")} /></div>}
+                      {it.b && <div className={curKey === "b" && !placing ? "" : "hidden"}><CutEditor key={`${it.id}b`} layer={it.b.orig} source={it.b.source} baseSrc={baseSrc} onChange={(d) => q.setLayer(it.id, "b", d)} {...zoneProps("b")} /></div>}
                       {placing && <p className="text-[11px] text-slate-500">{t("วางพอดีแล้วกด เก็บขอบ ด้านบน เพื่อเก็บรายละเอียด", "When it fits, switch to Touch up above to clean the edges.")}</p>}
                       {!cur && !loadingText && (
                         <div className="py-10 text-center text-sm text-red-600">{curKey === "b"

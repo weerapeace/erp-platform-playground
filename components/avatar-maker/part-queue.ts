@@ -13,10 +13,17 @@ import { fillNames, type PartName } from "@/lib/avatar-name-list";
 import { clearAvatarQueue, loadAvatarQueue, saveAvatarQueue, type SavedQueue, type SavedQueueItem } from "@/lib/avatar-queue-store";
 import { PART_PLACE_DEFAULT, alignAiImage, cutFromWarped, imageDataToBlob, imageDataToUrl, loadPartOnly, placePart, urlToImageData, type PartImage, type PartPlace } from "./cut-run";
 import { callParts } from "./parts-common";
+import { ZONE_2, ZONE_DARK_DEFAULT, encodeZones } from "@/lib/avatar-zones";
+import { AVATAR_H, AVATAR_W } from "@/lib/avatar-parts";
 
 export type Kind = "a" | "b";
-export type Cand = { layer: ImageData; source: ImageData; orig: ImageData; url: string; edited: boolean };
-export const cand = (layer: ImageData, source: ImageData): Cand => ({ layer, source, orig: layer, url: imageDataToUrl(layer), edited: false });
+export type Cand = { layer: ImageData; source: ImageData; orig: ImageData; url: string; edited: boolean; /** แผนที่โซนสี · null = ระบายอัตโนมัติ */ zones: Uint8Array | null };
+export const cand = (layer: ImageData, source: ImageData): Cand => ({ layer, source, orig: layer, url: imageDataToUrl(layer), edited: false, zones: null });
+/** แผนที่โซน → รูป (ดูตัวอย่าง: data URL · อัปโหลด: PNG) */
+const zoneUrls = new WeakMap<Uint8Array, string>();
+const zonesImage = (z: Uint8Array) => new ImageData(encodeZones(z) as Uint8ClampedArray<ArrayBuffer>, AVATAR_W, AVATAR_H);
+export function zonesUrl(z: Uint8Array) { let u = zoneUrls.get(z); if (!u) { u = imageDataToUrl(zonesImage(z)); zoneUrls.set(z, u); } return u; }
+export const zonesBlob = (z: Uint8Array) => imageDataToBlob(zonesImage(z));
 
 export type QItem = {
   id: string;
@@ -25,6 +32,8 @@ export type QItem = {
   cat: AvatarCategory; g: AvatarGender;
   nameTh: string; nameEn: string;
   solid: boolean; clipHair: boolean;
+  /** ความเข้มโซนสีหลักเข้ม */
+  dark: number;
   a: Cand | null; aBusy: boolean; aErr: boolean;
   part: PartImage | null; place: PartPlace | null; b: Cand | null; bBusy: boolean; bErr: boolean;
   sent: boolean; sending: boolean; err: string | null; naming: boolean;
@@ -74,7 +83,7 @@ export function usePartQueue(defaults: QDefaults) {
   const sigA = useRef(new Map<string, string>());
   const sigB = useRef(new Map<string, number>());
   const warpCache = useRef(new Map<string, Promise<Uint8ClampedArray>>());
-  const pending = useRef(new Map<string, { editA?: Blob | null; editB?: Blob | null; place?: PartPlace | null }>());
+  const pending = useRef(new Map<string, { editA?: Blob | null; editB?: Blob | null; place?: PartPlace | null; zonesA?: Uint8Array | null; zonesB?: Uint8Array | null }>());
   const chain = useRef<Promise<unknown>>(Promise.resolve());
   const upd = useCallback((id: string, f: (it: QItem) => QItem) => setItems((xs) => xs.map((x) => (x.id === id ? f(x) : x))), []);
   const enqueue = (job: () => Promise<void>) => { chain.current = chain.current.then(job, job); };
@@ -101,6 +110,7 @@ export function usePartQueue(defaults: QDefaults) {
             let c = cand(r.layer, r.source);
             const p = pending.current.get(id);
             if (p?.editA) { try { const e = await blobToImageData(p.editA); c = { ...cand(e, r.source), edited: true }; } catch { /* ใช้ผลตัด */ } p.editA = null; }
+            if (p?.zonesA) { c = { ...c, zones: p.zonesA }; p.zonesA = null; }
             upd(id, (x) => ({ ...x, a: c, aBusy: false }));
           } catch { if (sigA.current.get(id) === sa) upd(id, (x) => ({ ...x, aBusy: false, aErr: true })); }
         });
@@ -119,10 +129,12 @@ export function usePartQueue(defaults: QDefaults) {
             let edit: ImageData | null = null;
             if (p?.editB) { try { edit = await blobToImageData(p.editB); } catch { /* ใช้ผลวาง */ } p.editB = null; }
             const savedPlace = p?.place ?? null; if (p) p.place = null;
+            const savedZones = p?.zonesB ?? null; if (p) p.zonesB = null;
             upd(id, (x) => {
               const place = savedPlace ?? PART_PLACE_DEFAULT[x.cat];
               const r = placePart(part, place);
-              return { ...x, part, place, b: edit ? { ...cand(edit, r.source), edited: true } : cand(r.layer, r.source), bBusy: false };
+              const nb = edit ? { ...cand(edit, r.source), edited: true } : cand(r.layer, r.source);
+              return { ...x, part, place, b: { ...nb, zones: savedZones }, bBusy: false };
             });
           } catch { if (sigB.current.get(id) === sb) upd(id, (x) => ({ ...x, bBusy: false, bErr: true })); }
         });
@@ -141,7 +153,7 @@ export function usePartQueue(defaults: QDefaults) {
           id: it.id, fileA: it.fileA, fileB: it.fileB,
           editA: it.a?.edited ? await pngOf(it.a.layer) : null, editB: it.b?.edited ? await pngOf(it.b.layer) : null,
           variant: it.variant, cat: it.cat, g: it.g, nameTh: it.nameTh, nameEn: it.nameEn, solid: it.solid, clipHair: it.clipHair,
-          place: it.place, sent: it.sent,
+          place: it.place, sent: it.sent, zonesA: it.a?.zones ?? null, zonesB: it.b?.zones ?? null, dark: it.dark,
         });
       }
       await saveAvatarQueue({ items: out, active, savedAt: Date.now() });
@@ -152,7 +164,7 @@ export function usePartQueue(defaults: QDefaults) {
   const blank = (over: Partial<QItem>): QItem => {
     const last = itemsRef.current[itemsRef.current.length - 1];
     const d = last ? { cat: last.cat, g: last.g, solid: last.solid, clipHair: last.clipHair } : defaults;
-    return { id: newId(), fileA: null, fileB: null, variant: "a", ...d, nameTh: "", nameEn: "", a: null, aBusy: false, aErr: false, part: null, place: null, b: null, bBusy: false, bErr: false, sent: false, sending: false, err: null, naming: false, ...over };
+    return { id: newId(), fileA: null, fileB: null, variant: "a", ...d, dark: ZONE_DARK_DEFAULT, nameTh: "", nameEn: "", a: null, aBusy: false, aErr: false, part: null, place: null, b: null, bBusy: false, bErr: false, sent: false, sending: false, err: null, naming: false, ...over };
   };
   /** เพิ่มหลายรูปเข้าคิว · kind = ช่องที่วาง (A รูปมีตัว / B เฉพาะชิ้น) · คืนจำนวนที่เพิ่ม */
   const addFiles = (files: File[], kind: Kind = "a") => {
@@ -175,7 +187,7 @@ export function usePartQueue(defaults: QDefaults) {
     if (active === id) setActive(xs[i + 1]?.id ?? xs[i - 1]?.id ?? null);
   };
   /** แก้หมวด/เพศ/ชื่อ/ตัวเลือก · เปลี่ยนหมวด = ตำแหน่ง B กลับค่าเริ่มของหมวดใหม่ */
-  const update = (id: string, patch: Partial<Pick<QItem, "cat" | "g" | "nameTh" | "nameEn" | "solid" | "clipHair" | "variant">>) => upd(id, (x) => {
+  const update = (id: string, patch: Partial<Pick<QItem, "cat" | "g" | "nameTh" | "nameEn" | "solid" | "clipHair" | "variant" | "dark">>) => upd(id, (x) => {
     let n: QItem = { ...x, ...patch, err: null };
     if (patch.variant === "b" && !n.fileB && n.fileA) n = { ...n, fileB: n.fileA };
     if (patch.variant === "a" && !n.fileA && n.fileB) n = { ...n, fileA: n.fileB };
@@ -188,6 +200,8 @@ export function usePartQueue(defaults: QDefaults) {
     const c = new ImageData(new Uint8ClampedArray(layer.data), layer.width, layer.height);
     upd(id, (x) => { const p = kind === "b" ? x.b : x.a; if (!p) return x; const np = { ...p, layer: c, url: imageDataToUrl(c), edited: true }; return kind === "b" ? { ...x, b: np } : { ...x, a: np }; });
   };
+  /** โซนสีของแบบ A/B (null = กลับไประบายอัตโนมัติ) */
+  const setZones = (id: string, kind: Kind, z: Uint8Array | null) => upd(id, (x) => { const p = kind === "b" ? x.b : x.a; if (!p) return x; const np = { ...p, zones: z }; return kind === "b" ? { ...x, b: np } : { ...x, a: np }; });
   /** ออกจากรายการ = เก็บรอยเก็บขอบเป็นจุดเริ่มของตัวแก้ (กลับมาแล้วยังเห็นรอยเดิม) */
   const select = (id: string | null) => {
     if (active && active !== id) upd(active, (x) => ({ ...x, a: x.a ? { ...x.a, orig: x.a.layer } : null, b: x.b ? { ...x.b, orig: x.b.layer } : null }));
@@ -210,6 +224,10 @@ export function usePartQueue(defaults: QDefaults) {
       fd.append("clip_hair", it.cat === "hat" && it.clipHair ? "1" : "0");
       fd.append("file", new File([await pngOf(c.layer)], "part.png", { type: "image/png" }));
       fd.append("source", new File([await pngOf(c.source)], "source.png", { type: "image/png" }));
+      if (c.zones) {
+        fd.append("zones", new File([await zonesBlob(c.zones)], "zones.png", { type: "image/png" }));
+        fd.append("dark", String(it.dark)); fd.append("zone2", c.zones.includes(ZONE_2) ? "1" : "0");
+      }
       await callParts("POST", fd);
       upd(id, (x) => ({ ...x, sending: false, sent: true }));
       return true;
@@ -248,10 +266,10 @@ export function usePartQueue(defaults: QDefaults) {
   const restore = () => {
     const q = offer; if (!q) return;
     const made = q.items.map((s) => {
-      pending.current.set(s.id, { editA: s.editA, editB: s.editB, place: s.place });
+      pending.current.set(s.id, { editA: s.editA, editB: s.editB, place: s.place, zonesA: s.zonesA ?? null, zonesB: s.zonesB ?? null });
       return blank({
         id: s.id, fileA: s.fileA ? new File([s.fileA], "a.png", { type: s.fileA.type || "image/png" }) : null, fileB: s.fileB ? new File([s.fileB], "b.png", { type: s.fileB.type || "image/png" }) : null,
-        variant: s.variant, cat: s.cat, g: s.g, nameTh: s.nameTh, nameEn: s.nameEn, solid: s.solid, clipHair: s.clipHair, sent: s.sent,
+        variant: s.variant, cat: s.cat, g: s.g, nameTh: s.nameTh, nameEn: s.nameEn, solid: s.solid, clipHair: s.clipHair, sent: s.sent, dark: s.dark ?? ZONE_DARK_DEFAULT,
       });
     });
     setItems((xs) => [...made, ...xs.filter((x) => !made.some((m) => m.id === x.id))]);
@@ -263,5 +281,5 @@ export function usePartQueue(defaults: QDefaults) {
   const clearSent = () => { const xs = itemsRef.current.filter((x) => !x.sent); setItems(xs); if (!xs.some((x) => x.id === active)) setActive(xs[0]?.id ?? null); };
 
   const activeItem = items.find((x) => x.id === active) ?? null;
-  return { items, active, activeItem, offer, addFiles, remove, update, setFile, setPlace, setLayer, select, move, sendOne, sendAll, aiName, applyNames, restore, discardSaved, clearAll, clearSent };
+  return { items, active, activeItem, offer, addFiles, remove, update, setFile, setPlace, setLayer, setZones, select, move, sendOne, sendAll, aiName, applyNames, restore, discardSaved, clearAll, clearSent };
 }

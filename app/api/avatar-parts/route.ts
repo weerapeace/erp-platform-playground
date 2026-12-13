@@ -11,10 +11,11 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { r2PutObject } from "@/lib/r2";
 import { auditDiff, writeAuditFor } from "@/lib/audit";
 import { AVATAR_GENDERED, type AvatarCategory } from "@/lib/avatar-parts";
+import { clampDark } from "@/lib/avatar-zones";
 import { AVATAR_PART_COLS, type AvatarPartRow } from "@/lib/avatar-parts-server";
 
 const CATS: AvatarCategory[] = ["hair", "eyes", "brows", "mouth", "hat", "facc", "outfit"];
-const MAX_CUT = 3 * 1024 * 1024, MAX_SRC = 10 * 1024 * 1024;
+const MAX_CUT = 3 * 1024 * 1024, MAX_SRC = 10 * 1024 * 1024, MAX_ZONES = 1024 * 1024;
 
 async function who(request: NextRequest) {
   const client = supabaseFromRequest(request);
@@ -63,17 +64,21 @@ export async function POST(request: NextRequest) {
   const file = fd.get("file");
   if (!(file instanceof File)) return err("ไม่มีรูปชิ้นส่วน");
   const source = fd.get("source");
+  const zones = fd.get("zones");
   try {
+    // แผนที่โซนสี (ไม่บังคับ · PNG เทา lib/avatar-zones) → meta.zone_key · ความเข้ม meta.dark · มีสีที่ 2 meta.zone2
+    const zone_key = zones instanceof File && zones.size ? await putImage(zones, "zones", me.id, MAX_ZONES) : null;
+    const zmeta = zone_key ? { zone_key, dark: clampDark(fd.get("dark")), zone2: fd.get("zone2") === "1" } : {};
     const image_key = await putImage(file, "cut", me.id, MAX_CUT);
     const source_key = source instanceof File && source.size ? await putImage(source, "src", me.id, MAX_SRC) : null;
     const row = {
       part_key: `u-${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`, category, gender, name_th, name_en: name_en || null,
-      image_key, source_key, meta: { clip_hair: category === "hat" && fd.get("clip_hair") === "1" },
+      image_key, source_key, meta: { clip_hair: category === "hat" && fd.get("clip_hair") === "1", ...zmeta },
       status: "pending", submitted_by: me.id, submitted_by_name: me.name, sort_order: Math.floor(Date.now() / 1000),
     };
     const { data, error } = await me.admin.from("avatar_parts").insert(row).select(AVATAR_PART_COLS).single();
     if (error) return err("บันทึกไม่สำเร็จ", 500);
-    await writeAuditFor(request, me.admin, { action: "create", entityType: "avatar_parts", entityId: (data as AvatarPartRow).id, metadata: { name: name_th, category, gender } });
+    await writeAuditFor(request, me.admin, { action: "create", entityType: "avatar_parts", entityId: (data as AvatarPartRow).id, metadata: { name: name_th, category, gender, zones: !!zone_key } });
     return NextResponse.json({ data, error: null });
   } catch (e) { return err(e instanceof Error ? e.message : "อัปโหลดไม่สำเร็จ", 400); }
 }
@@ -113,6 +118,16 @@ export async function PATCH(request: NextRequest) {
     if (file instanceof File && file.size) {
       try { patch.image_key = await putImage(file, "cut", me.id, MAX_CUT); } catch (e) { return err(e instanceof Error ? e.message : "อัปโหลดไม่สำเร็จ"); }
     }
+    // โซนสี: ไฟล์ใหม่ = แทนที่ · zones_clear = กลับไประบายอัตโนมัติ · dark/zone2 = ตั้งค่าของโซน
+    const zf = fd?.get("zones");
+    const meta: Record<string, unknown> = { ...(row.meta ?? {}), ...((patch.meta as Record<string, unknown> | undefined) ?? {}) };
+    let metaDirty = false;
+    if (zf instanceof File && zf.size) {
+      try { meta.zone_key = await putImage(zf, "zones", me.id, MAX_ZONES); metaDirty = true; } catch (e) { return err(e instanceof Error ? e.message : "อัปโหลดไม่สำเร็จ"); }
+    } else if (body.zones_clear === "1" || body.zones_clear === true) { delete meta.zone_key; delete meta.dark; delete meta.zone2; metaDirty = true; }
+    if (meta.zone_key && body.dark !== undefined) { meta.dark = clampDark(body.dark); metaDirty = true; }
+    if (meta.zone_key && body.zone2 !== undefined) { meta.zone2 = body.zone2 === "1" || body.zone2 === true; metaDirty = true; }
+    if (metaDirty) patch.meta = meta;
     if (!me.manage && row.status === "rejected") { patch.status = "pending"; patch.reject_reason = null; }
   } else if (action === "approve" || action === "reject") {
     if (!me.manage) return err("ไม่มีสิทธิ์อนุมัติ", 403);

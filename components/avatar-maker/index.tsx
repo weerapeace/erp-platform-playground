@@ -15,7 +15,7 @@ import {
   AVATAR_DEFAULT, AVATAR_HAT_COLOR, AVATAR_SWATCHES, applyDeptLook, avatarBrowColor, avatarOptions, avatarOptionSrc, normalizeAvatar,
   randomAvatar, setAvatarField, type AvatarCategory, type AvatarConfig, type AvatarDeptLook, type AvatarExtraPart,
 } from "@/lib/avatar-parts";
-import { drawAvatar, tintedPartUrl } from "./render";
+import { drawAvatar, tintedPartUrl, type ZoneTint } from "./render";
 import { avatarStageStyle } from "./stage";
 
 export { avatarProfileBlob } from "./render";
@@ -41,7 +41,7 @@ export function AvatarView({ config, className = "", title, extra, style, render
   /** ความกว้างจริงของภาพในจอ (px · รวมความคมจอแล้ว) — ตัวละครเยอะ ๆ (ผังพนักงาน) ใส่ไว้ประหยัดหน่วยความจำ · ไม่ใส่ = เต็มขนาด 362×620 */
   renderWidth?: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const key = JSON.stringify(config) + (extra ? extra.map((e) => e.id + e.src).join() : "");
+  const key = JSON.stringify(config) + (extra ? extra.map((e) => e.id + e.src + (e.zones ?? "") + (e.dark ?? "")).join() : "");
   const rw = renderWidth ? Math.max(16, Math.min(362, Math.round(renderWidth))) : 0;
   useEffect(() => {
     let live = true;
@@ -99,12 +99,12 @@ function OptButton({ on, label, layers, zoom, onClick }: {
 }
 
 /** รูปชิ้นส่วนที่ระบายสีแล้ว (async) */
-function useTinted(list: { key: string; src: string | null; mode: "cloth" | "flat" | "hair" | "none"; color: string }[]) {
+function useTinted(list: { key: string; src: string | null; mode: "cloth" | "flat" | "hair" | "none"; color: string; zt?: ZoneTint | null }[]) {
   const [map, setMap] = useState<Record<string, string>>({});
-  const sig = list.map((l) => `${l.key}|${l.src}|${l.mode}|${l.color}`).join(",");
+  const sig = list.map((l) => `${l.key}|${l.src}|${l.mode}|${l.color}|${l.zt ? `${l.zt.zones}|${l.zt.c2}|${l.zt.skin}|${l.zt.dark}` : ""}`).join(",");
   useEffect(() => {
     let live = true;
-    void Promise.all(list.map(async (l) => [l.key, l.src ? (l.mode === "none" ? l.src : await tintedPartUrl(l.src, l.mode, l.color).catch(() => l.src!)) : ""] as const))
+    void Promise.all(list.map(async (l) => [l.key, l.src ? (l.mode === "none" ? l.src : await tintedPartUrl(l.src, l.mode, l.color, l.zt).catch(() => l.src!)) : ""] as const))
       .then((pairs) => { if (live) setMap(Object.fromEntries(pairs)); });
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -139,10 +139,19 @@ export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = n
   const colorOf = (k: AvatarCategory, id: string) =>
     k === "hair" ? c.hc : k === "eyes" ? c.ec : k === "brows" ? avatarBrowColor(c) : k === "outfit" ? c.oc
       : k === "hat" ? (id === c.hat && c.tc ? c.tc : AVATAR_HAT_COLOR[id] ?? (id.startsWith("u-") ? "" : "#9aa1ab")) : "";
-  const tinted = useTinted(isPart ? opts.map((o) => ({
-    key: o.id, src: avatarOptionSrc(cat as AvatarCategory, c.g, o.id, extra), mode: colorOf(cat as AvatarCategory, o.id) || mode(cat as AvatarCategory) === "none" ? mode(cat as AvatarCategory) : "none", color: colorOf(cat as AvatarCategory, o.id),
-  })) : []);
-  const eyesNow = useTinted([{ key: "e", src: avatarOptionSrc("eyes", c.g, c.eyes, extra), mode: "cloth", color: c.ec }]).e ?? null;
+  // ชิ้นจากคลังที่มีโซนสี → ระบายตามโซน (สีที่ 2 / สีผิว)
+  const exOf = (k: AvatarCategory, id: string) => (id.startsWith("u-") ? extra.find((e) => e.cat === k && e.id === id) : undefined);
+  const c2Of = (k: AvatarCategory) => (k === "hair" ? c.hc2 : k === "outfit" ? c.oc2 : k === "hat" ? c.tc2 : undefined);
+  const ztOf = (k: AvatarCategory, id: string): ZoneTint | null => { const e = exOf(k, id); return e?.zones ? { zones: e.zones, dark: e.dark, c2: c2Of(k), skin: c.skin } : null; };
+  const tinted = useTinted(isPart ? opts.map((o) => {
+    const k = cat as AvatarCategory, zt = ztOf(k, o.id);
+    return { key: o.id, src: avatarOptionSrc(k, c.g, o.id, extra), mode: zt || colorOf(k, o.id) || mode(k) === "none" ? mode(k) : "none", color: colorOf(k, o.id), zt };
+  }) : []);
+  const eyesNow = useTinted([{ key: "e", src: avatarOptionSrc("eyes", c.g, c.eyes, extra), mode: "cloth", color: c.ec, zt: ztOf("eyes", c.eyes) }]).e ?? null;
+  // ชิ้นที่ใส่อยู่มีโซนสีที่ 2 → แถวสีที่ 2
+  const ck2 = cat === "hair" ? "hc2" : cat === "outfit" ? "oc2" : cat === "hat" ? "tc2" : null;
+  const show2 = !!ck2 && !!exOf(cat as AvatarCategory, c[cat as "hair" | "outfit" | "hat"])?.z2;
+  const sw2: readonly string[] = ck2 ? AVATAR_SWATCHES[ck2 === "hc2" ? "hc" : ck2 === "oc2" ? "oc" : "tc"] : [];
   const zoom = (k: AvatarCategory): keyof typeof ZOOM => (k === "eyes" || k === "brows" || k === "facc" ? "eyes" : k === "mouth" ? "mouth" : k === "outfit" ? "body" : "head");
 
   const colorKey: Partial<Record<Cat, ColorKey>> = { hair: "hc", eyes: "ec", brows: "bc", hat: "tc", outfit: "oc", skin: "skin", bg: "bg" };
@@ -222,6 +231,23 @@ export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = n
                 className={`relative h-8 w-8 cursor-pointer overflow-hidden rounded-full border-2 border-white shadow-[0_0_0_1px_#e2e8f0] ${curColor && !sw.includes(curColor) ? "ring-2 ring-blue-500" : ""}`}
                 style={{ background: curColor && !sw.includes(curColor) ? curColor : "conic-gradient(#f66,#fc6,#6c6,#6cf,#96f,#f6c,#f66)" }}>
                 <input type="color" value={curColor || "#888888"} onChange={(e) => set(ck, e.target.value)} className="absolute -inset-2 h-12 w-12 cursor-pointer opacity-0" />
+              </label>
+            </div>
+          </div>
+        )}
+        {show2 && ck2 && (
+          <div>
+            <div className="mb-1.5 text-xs font-medium text-slate-600">{t("สีที่ 2", "Second color")}</div>
+            <div className="flex flex-wrap items-center gap-2">
+              {sw2.map((h) => (
+                <button key={h} type="button" onClick={() => set(ck2, h)} aria-label={h} aria-pressed={c[ck2] === h}
+                  className={`h-8 w-8 rounded-full border-2 border-white shadow-[0_0_0_1px_#e2e8f0] ${c[ck2] === h ? "ring-2 ring-blue-500" : ""}`}
+                  style={{ background: h }} />
+              ))}
+              <label title={t("เลือกสีเอง", "Custom color")}
+                className={`relative h-8 w-8 cursor-pointer overflow-hidden rounded-full border-2 border-white shadow-[0_0_0_1px_#e2e8f0] ${!sw2.includes(c[ck2]) ? "ring-2 ring-blue-500" : ""}`}
+                style={{ background: !sw2.includes(c[ck2]) ? c[ck2] : "conic-gradient(#f66,#fc6,#6c6,#6cf,#96f,#f6c,#f66)" }}>
+                <input type="color" value={c[ck2]} onChange={(e) => set(ck2, e.target.value)} className="absolute -inset-2 h-12 w-12 cursor-pointer opacity-0" />
               </label>
             </div>
           </div>

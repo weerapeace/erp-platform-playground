@@ -1,0 +1,45 @@
+import { describe, it, expect } from "vitest";
+import { ZONE_2, ZONE_DARK, ZONE_KEEP, ZONE_MAIN, ZONE_SKIN, autoZones, clampDark, darkerHex, decodeZones, encodeZones, hasZone, tintZones } from "@/lib/avatar-zones";
+
+/** รูปทดสอบ: จุดละสี [r,g,b,a] */
+const img = (px: number[][]) => Uint8ClampedArray.from(px.flat());
+
+describe("avatar-zones", () => {
+  it("เข้ารหัส/ถอดรหัสแผนที่โซนกลับได้ตรง · ทนสีเพี้ยนเล็กน้อย", () => {
+    const z = Uint8Array.from([0, 1, 2, 3, 4, 1]);
+    const rgba = encodeZones(z);
+    expect(rgba[3]).toBe(255);
+    expect([...decodeZones(rgba)]).toEqual([...z]);
+    rgba[4] = 53; rgba[8] = 97;   // บีบอัดเพี้ยน
+    expect([...decodeZones(rgba)]).toEqual([...z]);
+    expect(hasZone(z, ZONE_2)).toBe(true);
+    expect(hasZone(Uint8Array.from([0, 1]), ZONE_2)).toBe(false);
+  });
+  it("แบ่งโซนอัตโนมัติ: เทากลาง = สีหลัก · ขาวจัด/สีจัด/เส้นขอบ/โปร่ง = คงเดิม", () => {
+    const d = img([[160, 160, 160, 255], [250, 250, 250, 255], [220, 30, 30, 255], [40, 30, 30, 255], [160, 160, 160, 0]]);
+    expect([...autoZones(d, "cloth", 5)]).toEqual([ZONE_MAIN, ZONE_KEEP, ZONE_KEEP, ZONE_KEEP, ZONE_KEEP]);
+    // ผม: ทุกจุดที่ไม่ใช่เส้นขอบ = สีหลัก
+    expect([...autoZones(d, "hair", 5)]).toEqual([ZONE_MAIN, ZONE_MAIN, ZONE_MAIN, ZONE_KEEP, ZONE_KEEP]);
+  });
+  it("ระบายตามโซน: คงเดิมไม่เปลี่ยน · หลัก/เข้ม/ผิว/สีที่ 2 ได้สีต่างกัน · เข้มมืดกว่าหลัก", () => {
+    const g = [180, 180, 180, 255];
+    const d = img([g, g, g, g, g]);
+    const z = Uint8Array.from([ZONE_KEEP, ZONE_MAIN, ZONE_DARK, ZONE_SKIN, ZONE_2]);
+    tintZones(d, z, { main: "#3b6ea8", dark: 0.5, skin: "#fbe0cf", c2: "#c94f5a" });
+    const at = (k: number) => [d[k * 4], d[k * 4 + 1], d[k * 4 + 2]];
+    const lum = (c: number[]) => c[0] + c[1] + c[2];
+    expect(at(0)).toEqual([180, 180, 180]);
+    expect(at(1)[2]).toBeGreaterThan(at(1)[0]);          // น้ำเงิน
+    expect(lum(at(2))).toBeLessThan(lum(at(1)));          // เข้มกว่า
+    expect(at(3)[0]).toBeGreaterThan(at(3)[2]);          // โทนผิว
+    expect(at(4)[0]).toBeGreaterThan(at(4)[2]);          // แดง
+    expect(d[19]).toBe(255);                              // alpha คงเดิม
+  });
+  it("ไม่มีสีหลัก (หมวกสีเดิม) = โซนหลักคงรูปเดิม · ความเข้มอยู่ในช่วง", () => {
+    const d = img([[180, 180, 180, 255]]);
+    tintZones(d, Uint8Array.from([ZONE_MAIN]), { main: "", skin: "#fbe0cf" });
+    expect([d[0], d[1], d[2]]).toEqual([180, 180, 180]);
+    expect(darkerHex("#ffffff", 0.5)).toBe("#808080");
+    expect(clampDark(2)).toBe(0.95); expect(clampDark("x")).toBe(0.65); expect(clampDark(0.1)).toBe(0.3);
+  });
+});

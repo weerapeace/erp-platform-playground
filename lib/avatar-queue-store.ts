@@ -17,6 +17,8 @@ export type SavedQueueItem = {
   solid: boolean; clipHair: boolean;
   place: { cx: number; top: number; w: number } | null;
   sent: boolean;
+  /** แผนที่โซนสี (lib/avatar-zones) ของแบบ A/B · ความเข้มสีหลักเข้ม */
+  zonesA?: Uint8Array | null; zonesB?: Uint8Array | null; dark?: number;
 };
 export type SavedQueue = { items: SavedQueueItem[]; active: string | null; savedAt: number };
 

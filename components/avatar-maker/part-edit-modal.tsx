@@ -2,16 +2,22 @@
 /**
  * ป๊อปแก้ชิ้นส่วนในคลัง (ชื่อ · เพศ · ซ่อนผม · แก้รอยตัดด้วย CutEditor) — เปิดจากการ์ดในแกลเลอรี
  */
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { ERPModal } from "@/components/modal";
 import { useToast } from "@/components/toast";
 import { avatarSrc } from "@/lib/r2-image";
-import { AVATAR_GENDERED, type AvatarGender, type AvatarPartRow } from "@/lib/avatar-parts";
+import { AVATAR_GENDERED, AVATAR_SWATCHES, rowToExtra, type AvatarConfig, type AvatarGender, type AvatarPartRow } from "@/lib/avatar-parts";
+import { ZONE_2, ZONE_DARK_DEFAULT } from "@/lib/avatar-zones";
+import { AvatarView, avatarStageStyle } from "./index";
+import { loadZoneMap } from "./render";
+import { zonesBlob, zonesUrl } from "./part-queue";
 import { CutEditor } from "./cut-editor";
-import { imageDataToBlob, urlToImageData } from "./cut-run";
-import { callParts } from "./parts-common";
+import { imageDataToBlob, imageDataToUrl, urlToImageData } from "./cut-run";
+import { callParts, cfgWith } from "./parts-common";
+
+const TINT: Partial<Record<AvatarPartRow["category"], "hc" | "oc" | "tc" | "ec">> = { hair: "hc", outfit: "oc", hat: "tc", eyes: "ec" };
 
 /** ป๊อปแก้ชิ้นส่วน (ชื่อ · เพศ · ซ่อนผม · แก้รอยตัด) */
 export function PartEditModal({ row, onClose, onSaved }: { row: AvatarPartRow; onClose: () => void; onSaved: () => void }) {
@@ -22,10 +28,25 @@ export function PartEditModal({ row, onClose, onSaved }: { row: AvatarPartRow; o
   const [layer, setLayer] = useState<ImageData | null>(null);
   const [orig, setOrig] = useState<{ layer: ImageData; source: ImageData | null } | null>(null);
   const [busy, setBusy] = useState(false);
-  const dirty = nameTh !== row.name_th || nameEn !== (row.name_en ?? "") || g !== (row.gender ?? "f") || clip !== !!row.meta?.clip_hair || !!layer;
+  // โซนสี: undefined = ยังไม่แตะ · null = ล้าง (กลับไประบายอัตโนมัติ) · ค่า = แผนที่ใหม่
+  const [zonesInit, setZonesInit] = useState<Uint8Array | null>(null);
+  const [zones, setZones] = useState<Uint8Array | null | undefined>(undefined);
+  const [dark, setDark] = useState(row.meta?.dark ?? ZONE_DARK_DEFAULT);
+  const [tint, setTint] = useState<string | null>(null);
+  const tk = TINT[row.category];
+  const dirty = nameTh !== row.name_th || nameEn !== (row.name_en ?? "") || g !== (row.gender ?? "f") || clip !== !!row.meta?.clip_hair || !!layer
+    || zones !== undefined || dark !== (row.meta?.dark ?? ZONE_DARK_DEFAULT);
+  // ตัวอย่างบนตัวละคร (ตามรอยแก้ + โซนสีล่าสุด)
+  const z = zones === undefined ? zonesInit : zones;
+  const layerUrl = useMemo(() => (layer ? imageDataToUrl(layer) : null), [layer]);
+  const ex = { ...rowToExtra(row), g: AVATAR_GENDERED[row.category] ? g : null, ...(layerUrl ? { src: layerUrl } : {}), clipHair: row.category === "hat" && clip,
+    zones: z ? zonesUrl(z) : undefined, dark, z2: !!z?.includes(ZONE_2) };
+  const cfg = cfgWith(row.category, g, row.part_key, [ex], tint && tk ? ({ [tk]: tint } as Partial<AvatarConfig>) : {});
   const openBrush = async () => {
     try {
       const [l, s] = await Promise.all([urlToImageData(avatarSrc(row.image_key)!), row.source_key ? urlToImageData(avatarSrc(row.source_key)!).catch(() => null) : Promise.resolve(null)]);
+      const zk = row.meta?.zone_key ? avatarSrc(row.meta.zone_key) : null;
+      setZonesInit(zk ? await loadZoneMap(zk).catch(() => null) : null);
       setOrig({ layer: l, source: s });
     } catch { toast.error(t("โหลดรูปไม่ได้", "Couldn't load the image")); }
   };
@@ -38,6 +59,9 @@ export function PartEditModal({ row, onClose, onSaved }: { row: AvatarPartRow; o
       if (AVATAR_GENDERED[row.category]) fd.append("gender", g);
       if (row.category === "hat") fd.append("clip_hair", clip ? "1" : "0");
       if (layer) fd.append("file", new File([await imageDataToBlob(layer)], "part.png", { type: "image/png" }));
+      if (zones) { fd.append("zones", new File([await zonesBlob(zones)], "zones.png", { type: "image/png" })); fd.append("zone2", zones.includes(ZONE_2) ? "1" : "0"); }
+      else if (zones === null && row.meta?.zone_key) fd.append("zones_clear", "1");
+      if (zones || (zones === undefined && row.meta?.zone_key)) fd.append("dark", String(dark));
       await callParts("PATCH", fd);
       toast.success(t("บันทึกแล้ว", "Saved")); onSaved(); onClose();
     } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
@@ -55,7 +79,25 @@ export function PartEditModal({ row, onClose, onSaved }: { row: AvatarPartRow; o
         {AVATAR_GENDERED[row.category] && <div className="flex gap-1.5">{(["f", "m"] as const).map((x) => <button key={x} type="button" onClick={() => setG(x)} className={`h-8 rounded-full px-3 text-xs ${g === x ? "bg-blue-600 text-white" : "border border-slate-300"}`}>{x === "f" ? t("ผู้หญิง", "Female") : t("ผู้ชาย", "Male")}</button>)}</div>}
         {row.category === "hat" && <label className="flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" checked={clip} onChange={(e) => setClip(e.target.checked)} /> {t("หมวกครอบหัว — ซ่อนผมที่โผล่เหนือหมวก", "Covers the head. Hide hair above it.")}</label>}
         {!orig ? <button type="button" onClick={openBrush} className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-300 px-3 text-xs"><Icon name="eraser" /> {t("แก้รอยตัด", "Touch up the cut")}</button>
-          : <CutEditor layer={orig.layer} source={orig.source} baseSrc={`/avatar/base_${g}.png`} onChange={(d) => setLayer(new ImageData(new Uint8ClampedArray(d.data), d.width, d.height))} />}
+          : (
+            <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_170px]">
+              <CutEditor layer={orig.layer} source={orig.source} baseSrc={`/avatar/base_${g}.png`} onChange={(d) => setLayer(new ImageData(new Uint8ClampedArray(d.data), d.width, d.height))}
+                {...(tk ? { zones: zonesInit, zoneMode: row.category === "hair" ? "hair" as const : "cloth" as const, onZones: setZones, dark, onDark: setDark } : {})} />
+              <div className="space-y-2">
+                <div className="flex justify-center rounded-xl p-1.5" style={avatarStageStyle("#f9dde3")}><AvatarView config={cfg} extra={[ex]} className="h-[220px] w-auto" /></div>
+                {tk && (
+                  <div>
+                    <div className="mb-1 text-[11px] text-slate-500">{t("ลองสี (ไม่บันทึก)", "Try a colour (not saved)")}</div>
+                    <div className="flex flex-wrap gap-1">
+                      {AVATAR_SWATCHES[tk].slice(0, 5).map((c) => <button key={c} type="button" onClick={() => setTint(tint === c ? null : c)} aria-label={c} aria-pressed={tint === c}
+                        className={`h-6 w-6 rounded-full ring-1 ring-slate-300 ${tint === c ? "ring-2 ring-blue-500 ring-offset-1" : ""}`} style={{ background: c }} />)}
+                      <button type="button" onClick={() => setTint(null)} className={`h-6 rounded-full border px-2 text-[10px] ${!tint ? "border-blue-500 text-blue-700" : "border-slate-300 text-slate-600"}`}>{t("สีเดิม", "Original")}</button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
       </div>
     </ERPModal>
   );

@@ -6,6 +6,8 @@
  *     ปิดกรอบแล้วระบายได้เฉพาะในกรอบ · ลบ/คืนทั้งกรอบ · กลับด้านกรอบ · Esc = ยกเลิกกรอบ · Backspace = ลบจุดล่าสุด
  *   ล้างคราบขาวที่ขอบ (อัตโนมัติ · ในกรอบถ้ามีกรอบ) · ขยาย 1-4 เท่า (Ctrl+ลูกกลิ้ง) · เลื่อนภาพ: เว้นวรรคค้าง+ลาก / ปุ่มกลางเมาส์ / สองนิ้ว
  *   ย้อนกลับทีละขั้น (ปุ่ม / Ctrl+Z)
+ *   โซนสี (ใส่ onZones): โชว์โซนสีบนรูป (ลายทาง) · พู่กันโซน สีหลัก/สีหลักเข้ม/สีผิว/สีที่ 2/คงสีเดิม ใช้วงแปรง/กรอบปากกา/ย้อนกลับเดียวกัน
+ *     แบ่งโซนอัตโนมัติ (lib/avatar-zones.autoZones) · ทั้งชิ้นคงสีเดิม · แถบความเข้มของสีหลักเข้ม (onDark) — แถบเครื่องมือ: zone-bar.tsx
  */
 import { useEffect, useRef, useState } from "react";
 import { useT } from "@/components/i18n";
@@ -13,9 +15,11 @@ import { Icon } from "@/components/icon";
 import { shortcutKey } from "@/lib/shortcut-key";
 import { cleanFringe } from "@/lib/avatar-cut";
 import { urlToImageData } from "./cut-run";
+import { autoZones, type ZoneValue } from "@/lib/avatar-zones";
+import { ZONE_RGB, ZoneBar } from "./zone-bar";
 
 type Pt = { x: number; y: number; h?: { x: number; y: number } };
-type Tool = "erase" | "restore" | "select";
+type Tool = "erase" | "restore" | "select" | "zone";
 type Drag = { k: "paint"; last: { x: number; y: number } } | { k: "handle"; i: number; sx: number; sy: number } | { k: "pan"; x: number; y: number; sl: number; st: number } | { k: "pan2"; mx: number; my: number } | null;
 const ZMAX = 4;
 
@@ -29,13 +33,21 @@ function tracePath(x: CanvasRenderingContext2D, pts: Pt[], close: boolean) {
   if (close && pts.length > 2) { seg(pts[pts.length - 1], pts[0]); x.closePath(); }
 }
 
-export function CutEditor({ layer, source, baseSrc, onChange }: {
+export function CutEditor({ layer, source, baseSrc, onChange, zones, zoneMode = "cloth", onZones, dark, onDark }: {
   layer: ImageData;
   /** รูปเดิมที่วางตรงแล้ว 362×620 — ไม่มี = ใช้ได้แค่ยางลบ */
   source: ImageData | null;
   /** ตัวเปล่าที่วางรองด้านหลัง (ใช้เทียบสีผิวตอนล้างคราบด้วย) */
   baseSrc: string;
   onChange: (d: ImageData) => void;
+  /** แผนที่โซนสีตั้งต้น (null = ยังไม่แบ่ง → ระบายอัตโนมัติ) — ใช้คู่กับ onZones */
+  zones?: Uint8Array | null;
+  /** กติกาแบ่งโซนอัตโนมัติ (ผม = hair · ชุด/หมวก/ตา = cloth) */
+  zoneMode?: "cloth" | "hair" | "flat";
+  /** ใส่ = เปิดเครื่องมือโซนสี · null = ล้างโซน (กลับไประบายอัตโนมัติ) */
+  onZones?: (z: Uint8Array | null) => void;
+  /** ความเข้มของโซน "สีหลักเข้ม" (0.3–0.95) */
+  dark?: number; onDark?: (v: number) => void;
 }) {
   const t = useT();
   const W = layer.width, H = layer.height;
@@ -44,6 +56,11 @@ export function CutEditor({ layer, source, baseSrc, onChange }: {
   const box = useRef<HTMLDivElement>(null);
   const work = useRef<ImageData>(new ImageData(new Uint8ClampedArray(layer.data), W, H));
   const undo = useRef<Uint8ClampedArray[]>([]);
+  const undoZ = useRef<(Uint8Array | null)[]>([]);
+  const zw = useRef<Uint8Array | null>(zones ? Uint8Array.from(zones) : null);
+  const zc = useRef<HTMLCanvasElement>(null);
+  const [showZones, setShowZones] = useState(false);
+  const [zoneVal, setZoneVal] = useState<ZoneValue>(1);
   const basePx = useRef<Uint8ClampedArray | null>(null);
   const mask = useRef<Uint8Array | null>(null);
   const mouse = useRef<{ x: number; y: number } | null>(null);
@@ -52,7 +69,7 @@ export function CutEditor({ layer, source, baseSrc, onChange }: {
   const space = useRef(false);
   const hot = useRef(false);
   const [tool, setTool] = useState<Tool>("erase");
-  const [brushTool, setBrushTool] = useState<"erase" | "restore">("erase");
+  const [brushTool, setBrushTool] = useState<"erase" | "restore" | "zone">("erase");
   const [size, setSize] = useState(12);
   const [zoom, setZoom] = useState(1);
   const [showBase, setShowBase] = useState(true);
@@ -63,13 +80,32 @@ export function CutEditor({ layer, source, baseSrc, onChange }: {
   const [, bump] = useState(0);
   const dpr = typeof window === "undefined" ? 1 : Math.min(2, window.devicePixelRatio || 1);
 
-  const paint = () => { cv.current?.getContext("2d")?.putImageData(work.current, 0, 0); };
-  const commit = () => { onChange(work.current); bump((n) => n + 1); };
-  const pushUndo = () => { undo.current.push(new Uint8ClampedArray(work.current.data)); if (undo.current.length > 40) undo.current.shift(); };
+  // ลายทางโซนสี: น้ำเงิน = สีหลัก · ม่วง = สีหลักเข้ม · ส้ม = สีผิว · เขียว = สีที่ 2 · ไม่มีลาย = คงสีเดิม
+  const drawZones = () => {
+    const c = zc.current, z = zw.current; if (!c) return;
+    const x = c.getContext("2d")!; x.clearRect(0, 0, W, H);
+    if (!z || !showZones) return;
+    const im = x.createImageData(W, H), o = im.data, a = work.current.data;
+    for (let p = 0; p < z.length; p++) {
+      const v = z[p]; if (!v || a[p * 4 + 3] < 24) continue;
+      const rgb = ZONE_RGB[v]; const px = p % W, py = (p / W) | 0, on = (px + py) % 6 < 2, i = p * 4;
+      o[i] = rgb[0]; o[i + 1] = rgb[1]; o[i + 2] = rgb[2]; o[i + 3] = on ? 190 : 45;
+    }
+    x.putImageData(im, 0, 0);
+  };
+  const paint = () => { cv.current?.getContext("2d")?.putImageData(work.current, 0, 0); drawZones(); };
+  const commit = () => { onChange(work.current); if (onZones && zw.current) onZones(Uint8Array.from(zw.current)); bump((n) => n + 1); };
+  const pushUndo = () => {
+    undo.current.push(new Uint8ClampedArray(work.current.data)); undoZ.current.push(zw.current ? Uint8Array.from(zw.current) : null);
+    if (undo.current.length > 40) { undo.current.shift(); undoZ.current.shift(); }
+  };
+  const popUndo = () => { const p = undo.current.pop(); const z = undoZ.current.pop(); return p ? { p, z: z ?? null } : null; };
+  const ensureZones = () => { if (!zw.current) zw.current = autoZones(work.current.data, zoneMode, W); return zw.current; };
 
   useEffect(() => {
     work.current = new ImageData(new Uint8ClampedArray(layer.data), W, H);
-    undo.current = []; paint(); bump((n) => n + 1);
+    zw.current = zones ? Uint8Array.from(zones) : null;
+    undo.current = []; undoZ.current = []; paint(); bump((n) => n + 1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layer]);
   useEffect(() => { let live = true; urlToImageData(baseSrc).then((d) => { if (live) basePx.current = d.data; }).catch(() => {}); return () => { live = false; }; }, [baseSrc]);
@@ -106,11 +142,12 @@ export function CutEditor({ layer, source, baseSrc, onChange }: {
     if (mouse.current && tool !== "select" && !space.current) {
       const m = mouse.current, r = size / 2;
       x.beginPath(); x.arc(m.x, m.y, r, 0, 7); x.lineWidth = 2.5 * lw; x.strokeStyle = "#fff"; x.stroke();
-      x.lineWidth = 1.2 * lw; x.strokeStyle = brushTool === "erase" ? "#111827" : "#ea580c"; x.stroke();
+      x.lineWidth = 1.2 * lw; x.strokeStyle = brushTool === "erase" ? "#111827" : brushTool === "zone" ? (zoneVal ? `rgb(${ZONE_RGB[zoneVal].join(",")})` : "#64748b") : "#ea580c"; x.stroke();
       x.beginPath(); x.arc(m.x, m.y, 1.2 * lw, 0, 7); x.fillStyle = "#111827"; x.fill();
     }
   };
   useEffect(drawOverlay);
+  useEffect(drawZones, [showZones]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const toLayer = (e: { clientX: number; clientY: number }) => {
     const r = ov.current!.getBoundingClientRect();
@@ -119,13 +156,14 @@ export function CutEditor({ layer, source, baseSrc, onChange }: {
   const pxPerUnit = () => (ov.current ? ov.current.getBoundingClientRect().width / W : 1);
 
   const dab = (cx: number, cy: number) => {
-    const d = work.current.data, s = source?.data, m = mask.current, rad = size / 2;
+    const d = work.current.data, s = source?.data, m = mask.current, rad = size / 2, z = brushTool === "zone" ? ensureZones() : null;
     for (let y = Math.max(0, Math.floor(cy - rad)); y < Math.min(H, Math.ceil(cy + rad)); y++)
       for (let x = Math.max(0, Math.floor(cx - rad)); x < Math.min(W, Math.ceil(cx + rad)); x++) {
         if ((x - cx) ** 2 + (y - cy) ** 2 > rad * rad) continue;
         const p = y * W + x; if (m && !m[p]) continue;
         const i = p * 4;
-        if (brushTool === "erase") d[i + 3] = 0;
+        if (z) z[p] = zoneVal;
+        else if (brushTool === "erase") d[i + 3] = 0;
         else if (s) { d[i] = s[i]; d[i + 1] = s[i + 1]; d[i + 2] = s[i + 2]; d[i + 3] = s[i + 3]; }
       }
   };
@@ -145,16 +183,18 @@ export function CutEditor({ layer, source, baseSrc, onChange }: {
   };
   const doUndo = () => {
     if (undoPen()) return;
-    const p = undo.current.pop(); if (!p) return;
-    work.current = new ImageData(p as Uint8ClampedArray<ArrayBuffer>, W, H); paint(); commit();
+    const u = popUndo(); if (!u) return;
+    work.current = new ImageData(u.p as Uint8ClampedArray<ArrayBuffer>, W, H); zw.current = u.z; paint(); commit();
+    if (!u.z && onZones) onZones(null);
   };
-  const fillSel = (how: "erase" | "restore") => {
+  const fillSel = (how: "erase" | "restore" | "zone") => {
     const m = mask.current; if (!m) return;
     pushUndo();
-    const d = work.current.data, s = source?.data;
+    const d = work.current.data, s = source?.data, z = how === "zone" ? ensureZones() : null;
     for (let p = 0; p < m.length; p++) {
       if (!m[p]) continue; const i = p * 4;
-      if (how === "erase") d[i + 3] = 0;
+      if (z) z[p] = zoneVal;
+      else if (how === "erase") d[i + 3] = 0;
       else if (s) { d[i] = s[i]; d[i + 1] = s[i + 1]; d[i + 2] = s[i + 2]; d[i + 3] = s[i + 3]; }
     }
     paint(); commit();
@@ -162,7 +202,7 @@ export function CutEditor({ layer, source, baseSrc, onChange }: {
   const clean = () => {
     pushUndo();
     const n = cleanFringe(work.current.data, W, H, { base: basePx.current, mask: mask.current });
-    if (!n) undo.current.pop();
+    if (!n) popUndo();
     paint(); commit();
     setMsg(n ? t(`ลบคราบที่ขอบไป ${n.toLocaleString()} จุด · ไม่ถูกใจกด "ย้อนกลับ"`, `Removed ${n.toLocaleString()} fringe pixels. Press Undo if it went too far.`) : t("ไม่พบคราบที่ขอบ", "No fringe found"));
   };
@@ -211,7 +251,7 @@ export function CutEditor({ layer, source, baseSrc, onChange }: {
     if (e.pointerType === "touch") {
       touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (touches.current.size === 2) {
-        if (drag.current?.k === "paint") { const p = undo.current.pop(); if (p) { work.current = new ImageData(p as Uint8ClampedArray<ArrayBuffer>, W, H); paint(); } }
+        if (drag.current?.k === "paint") { const u = popUndo(); if (u) { work.current = new ImageData(u.p as Uint8ClampedArray<ArrayBuffer>, W, H); zw.current = u.z; paint(); } }
         const [a, b] = [...touches.current.values()];
         drag.current = { k: "pan2", mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 }; return;
       }
@@ -250,6 +290,12 @@ export function CutEditor({ layer, source, baseSrc, onChange }: {
 
   const btn = (on: boolean) => `inline-flex h-8 items-center gap-1 rounded-full border px-3 text-xs disabled:opacity-40 ${on ? "border-blue-500 bg-blue-50 text-blue-700" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"}`;
   const pickBrush = (b: "erase" | "restore") => { setBrushTool(b); setTool(b); };
+  const pickZone = (v: ZoneValue) => { ensureZones(); setZoneVal(v); setBrushTool("zone"); setTool("zone"); setShowZones(true); };
+  const zonesAll = (how: "auto" | "keep") => {
+    pushUndo();
+    zw.current = how === "auto" ? autoZones(work.current.data, zoneMode, W) : new Uint8Array(W * H);
+    setShowZones(true); paint(); commit();
+  };
   const cursor = space.current || drag.current?.k === "pan" ? "grab" : tool === "select" ? "crosshair" : "none";
 
   return (
@@ -281,12 +327,18 @@ export function CutEditor({ layer, source, baseSrc, onChange }: {
         <button type="button" className={btn(false)} onClick={() => setZoomKeep(zoom + 1)} disabled={zoom >= ZMAX} aria-label={t("ขยาย", "Zoom in")}><Icon name="zoom-in" /></button>
         <button type="button" className={btn(showBase)} onClick={() => setShowBase((v) => !v)}>{t("โชว์ตัวละคร", "Show body")}</button>
       </div>
+      {onZones && (
+        <ZoneBar show={showZones} onShow={(v) => { if (v) ensureZones(); setShowZones(v); }} zone={tool === "zone" ? zoneVal : null} onZone={pickZone}
+          canFill={closed && tool === "zone"} onFill={() => fillSel("zone")} onAuto={() => zonesAll("auto")} onKeepAll={() => zonesAll("keep")}
+          hasMap={!!zw.current} dark={dark} onDark={onDark} />
+      )}
       {msg && <div className="text-xs text-slate-600">{msg}</div>}
       <div ref={box} className="max-h-[70vh] overflow-auto rounded-xl border border-slate-200 bg-[repeating-conic-gradient(#f1f5f9_0_25%,#fff_0_50%)] bg-[length:16px_16px]">
         <div className="relative mx-auto" style={{ width: W * zoom, maxWidth: zoom === 1 ? "100%" : undefined }}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           {showBase && <img src={baseSrc} alt="" draggable={false} className="pointer-events-none absolute inset-0 h-auto w-full opacity-50" />}
           <canvas ref={cv} width={W} height={H} className="pointer-events-none relative block h-auto w-full" style={{ imageRendering: zoom >= 3 ? "pixelated" : "auto" }} />
+          {onZones && <canvas ref={zc} width={W} height={H} className="pointer-events-none absolute inset-0 block h-full w-full" style={{ imageRendering: "pixelated" }} />}
           <canvas ref={ov} width={Math.round(W * zoom * dpr)} height={Math.round(H * zoom * dpr)} className="absolute inset-0 block h-full w-full touch-none" style={{ cursor }}
             onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
             onPointerLeave={() => { mouse.current = null; drawOverlay(); }}
