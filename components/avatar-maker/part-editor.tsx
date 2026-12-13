@@ -18,12 +18,13 @@ import { Icon } from "@/components/icon";
 import { ConfirmDialog } from "@/components/modal";
 import { useEscLayer } from "@/components/modal/esc-layer";
 import { shortcutKey } from "@/lib/shortcut-key";
-import { AVATAR_H, AVATAR_W } from "@/lib/avatar-parts";
+import { AVATAR_H, AVATAR_W, type AvatarGender } from "@/lib/avatar-parts";
 import { cleanFringe, combineMask, floodRegion, floodSimilar, maskPercent, WAND_EDGE_DEFAULT, WAND_TOL_DEFAULT } from "@/lib/avatar-cut";
 import { autoZonesFor, keyUnmatched, type ColourMode, type ZoneInfo, type ZoneValue } from "@/lib/avatar-zones";
 import { localRadii, localToStage, normDeg, placeTransform, resolvePlace, setSize, stageToLocal, type PartPlace, type PlaceFull, type Pt2 } from "@/lib/avatar-place";
 import { urlToImageData } from "./cut-run";
 import { TransformFrame } from "./place-part";
+import { BaseViewToggle } from "./gender-pick";
 import { ZONE_RGB, ZoneBar } from "./zone-bar";
 
 export type EditorTool = "move" | "erase" | "restore" | "select" | "wand" | "zone" | "hand" | "zoom";
@@ -51,13 +52,15 @@ function tracePath(x: CanvasRenderingContext2D, pts: Pt[], close: boolean) {
   if (close && pts.length > 2) { seg(pts[pts.length - 1], pts[0]); x.closePath(); }
 }
 
-export function PartEditor({ title, nav, local, raw, zones, place, placeInit, baseSrc, overlay, zonesOn = false, zoneMode = "cloth", dark, onDark, zoneInfo, onZoneInfo, colourMode, initialTool = "move", onCommit, onClose }: {
+export function PartEditor({ title, nav, local, raw, zones, place, placeInit, baseSrc, bodyView, overlay, zonesOn = false, zoneMode = "cloth", dark, onDark, zoneInfo, onZoneInfo, colourMode, initialTool = "move", onCommit, onClose }: {
   /** ชื่อชิ้น (หัวจอ) */ title: string;
   /** ลำดับในคิว + ไปก่อนหน้า/ถัดไป (บันทึกก่อนไป) */ nav?: { label: string; onPrev: () => void; onNext: () => void };
   /** รูปชิ้นในพิกัดของตัวเอง (รอยลบ/คืน) · รูปเดิมขนาดเดียวกัน (null = คืนไม่ได้) · โซนในพิกัดเดียวกัน */
   local: ImageData; raw: ImageData | null; zones: Uint8Array | null;
   /** ตำแหน่งบนตัวละคร · ตำแหน่งเริ่ม (ปุ่ม กลับตำแหน่งเริ่ม) */ place: PartPlace; placeInit: PartPlace;
-  baseSrc: string; /** ตัวละครของฉันจาง ๆ ทับด้านบน */ overlay?: React.ReactNode;
+  /** ตัวเปล่าที่ใช้ตัด (ล้างพิกเซลตัว) */ baseSrc: string;
+  /** ชิ้นทั้งสองเพศ → ปุ่มสลับดูบนตัวผู้หญิง/ผู้ชาย (ดูอย่างเดียว) */ bodyView?: { g: AvatarGender; onChange: (g: AvatarGender) => void };
+  /** ตัวละครของฉันจาง ๆ ทับด้านบน */ overlay?: React.ReactNode;
   /** เปิดเครื่องมือโซนสี */ zonesOn?: boolean; zoneMode?: "cloth" | "hair" | "flat";
   dark?: number; onDark?: (v: number) => void; zoneInfo?: ZoneInfo; onZoneInfo?: (v: ZoneInfo | undefined) => void; colourMode?: ColourMode | null;
   initialTool?: EditorTool;
@@ -613,6 +616,7 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
           <button type="button" className={ib} onClick={() => go(nav.onPrev)} aria-label={t("รายการก่อนหน้า", "Previous item")} title={t("รายการก่อนหน้า (←)", "Previous item (←)")}><Icon name="arrow-left" /></button>
           <button type="button" className={ib} onClick={() => go(nav.onNext)} aria-label={t("รายการถัดไป", "Next item")} title={t("รายการถัดไป (→)", "Next item (→)")}><Icon name="chevron-right" /></button>
         </>}
+        {bodyView && <span className="hidden sm:inline-flex"><BaseViewToggle value={bodyView.g} onChange={(g) => { bodyView.onChange(g); setShowChar(true); }} /></span>}
         <button type="button" className={`${ib} ${showChar ? "text-blue-700" : ""}`} onClick={() => setShowChar((v) => !v)} aria-pressed={showChar} title={t("โชว์ตัวละคร", "Show character")}><Icon name={showChar ? "eye" : "eye-off"} /><span className="hidden md:inline">{t("โชว์ตัวละคร", "Show character")}</span></button>
         <button type="button" className={ib} onClick={undo} disabled={!undoS.current.length && !(eff === "select" && pts.length) && !(eff === "wand" && wandHist.current.length)} title={t("ย้อนกลับ (Ctrl+Z)", "Undo (Ctrl+Z)")} aria-label={t("ย้อนกลับ", "Undo")}><Icon name="arrow-back-up" /></button>
         <button type="button" className={`${ib} hidden sm:inline-flex`} onClick={redo} disabled={!redoS.current.length} title={t("ทำซ้ำ (Ctrl+Shift+Z)", "Redo (Ctrl+Shift+Z)")} aria-label={t("ทำซ้ำ", "Redo")}><Icon name="arrow-forward-up" /></button>
@@ -622,6 +626,7 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
       <div ref={panelRef} className={`${sheet ? "flex" : "hidden"} fixed inset-x-0 bottom-[60px] z-20 max-h-[45vh] flex-col gap-2 overflow-y-auto rounded-t-2xl border-t border-slate-200 bg-white p-3 shadow-2xl md:static md:z-auto md:flex md:max-h-[40vh] md:rounded-none md:border-b md:border-t-0 md:px-3 md:py-2 md:shadow-none`}>
         <div className="flex items-center justify-between md:hidden"><span className="text-xs font-semibold text-slate-700">{t("ตัวเลือกเครื่องมือ", "Tool options")}</span>
           <button type="button" className={ib} onClick={() => setSheet(false)} aria-label={t("ปิด", "Close")}><Icon name="x" /></button></div>
+        {bodyView && <div className="sm:hidden"><BaseViewToggle value={bodyView.g} onChange={(g) => { bodyView.onChange(g); setShowChar(true); }} /></div>}
         {options}
         {showZoneBar && zoneBar}
         {zoneNote}
@@ -635,7 +640,7 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
         <div className="pointer-events-none absolute left-0 top-0 origin-top-left" style={{ width: AVATAR_W, height: AVATAR_H, transform: `translate(${view.ox}px, ${view.oy}px) scale(${view.s})` }}>
           <div className="absolute inset-0 bg-white/40 ring-1 ring-slate-300" />
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          {showChar && <img src={baseSrc} alt="" draggable={false} className="absolute inset-0 h-full w-full opacity-60" />}
+          {showChar && <img src={bodyView ? `/avatar/base_${bodyView.g}.png` : baseSrc} alt="" draggable={false} className="absolute inset-0 h-full w-full opacity-60" />}
           <div className="absolute left-0 top-0 origin-top-left" style={{ width: iw, height: ih, transform: `translate(${tr.tx}px, ${tr.ty}px) rotate(${tr.rad}rad) scale(${tr.sx}, ${tr.sy}) translate(${-iw / 2}px, ${-ih / 2}px)` }}>
             <canvas ref={cv} width={iw} height={ih} className="absolute inset-0 block h-full w-full" style={{ imageRendering: view.s * Math.abs(tr.sx) >= 3 ? "pixelated" : "auto" }} />
             {zonesOn && <canvas ref={zc} width={iw} height={ih} className="absolute inset-0 block h-full w-full" style={{ imageRendering: "pixelated" }} />}

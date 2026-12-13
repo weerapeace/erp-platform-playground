@@ -107,7 +107,7 @@ export function PartsGallery({ cat, rows, extra, canManage, loading, error, relo
                     <AvatarPartThumb config={cfgWith(r.category, g, r.part_key, ext)} cat={r.category} extra={ext} size={104} className="transition-transform group-hover:scale-[1.03]" />
                     <span className="line-clamp-1 w-full text-sm font-medium text-slate-800">{t(r.name_th, r.name_en || r.name_th)}</span>
                     <span className="line-clamp-1 w-full text-[11px] text-slate-500">
-                      {all ? `${catLabel(r.category)} · ` : ""}{r.gender ? `${r.gender === "f" ? t("ผู้หญิง", "Female") : t("ผู้ชาย", "Male")} · ` : ""}{r.submitted_by_name || new Date(r.created_at).toLocaleDateString()}
+                      {all ? `${catLabel(r.category)} · ` : ""}{r.gender === "f" ? t("ผู้หญิง", "Female") : r.gender === "m" ? t("ผู้ชาย", "Male") : t("ทั้งสองเพศ", "Both")} · {r.submitted_by_name || new Date(r.created_at).toLocaleDateString()}
                     </span>
                   </button>
                   {r.status === "rejected" && r.reject_reason && <div className="mt-1 line-clamp-2 w-full text-center text-[11px] text-red-600">{r.reject_reason}</div>}

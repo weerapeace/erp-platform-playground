@@ -16,6 +16,8 @@ export type SavedQueueItem = {
   placeA?: { cx: number; top: number; w: number; h?: number; rot?: number; flip?: boolean } | null; boxA?: { x: number; y: number; w: number; h: number } | null;
   variant: "a" | "b";
   cat: AvatarCategory; g: AvatarGender;
+  /** ใช้ได้ทั้งสองเพศ (คิวเก่าไม่มี = ตามค่าเริ่มของหมวด) */
+  uni?: boolean;
   nameTh: string; nameEn: string;
   solid: boolean; clipHair: boolean;
   /** ตำแหน่งวางแบบ B (lib/avatar-place.PartPlace · ของเก่า {cx,top,w} ใช้ได้) */

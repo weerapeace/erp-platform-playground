@@ -99,14 +99,19 @@ export const AVATAR_HAT_COLOR: Record<string, string> = {
 };
 /** หมวกทรงครอบ → ซ่อนผมที่โผล่เหนือหมวก */
 export const AVATAR_HAT_CLIP: Record<string, boolean> = { beanie: true, cap: true, hairnet: true, helmet: true };
-/** หมวดที่แยกเพศ (ชิ้นจากคลังต้องระบุเพศ) */
+/** หมวดที่ปกติแยกเพศ = ค่าเริ่มต้นตอนอัปโหลด (ทุกหมวดเลือก ผู้หญิง / ผู้ชาย / ทั้งสองเพศ ได้ · null = ทั้งสองเพศ) */
 export const AVATAR_GENDERED: Record<AvatarCategory, boolean> = { hair: true, outfit: true, eyes: true, brows: false, mouth: false, hat: false, facc: false, held: false };
+
+/** ชิ้นจากคลังใส่กับตัวละครเพศนี้ได้ไหม — เพศตรงกัน หรือ ชิ้นทั้งสองเพศ (gender = null) · ใช้ทุกที่: ตัวแต่ง · ตัวละครฝั่งเซิร์ฟเวอร์ · ชุดแผนก */
+export function partFitsGender(e: { g?: AvatarGender | null }, g: AvatarGender): boolean { return !e.g || e.g === g; }
+/** ค่าเพศจากฟอร์ม/คำขอ: "f" / "m" · อื่น ๆ ("both", ว่าง) = ทั้งสองเพศ (null) */
+export function partGenderOf(v: unknown): AvatarGender | null { return v === "f" || v === "m" ? v : null; }
 
 /** ตัวเลือกทั้งหมดของหมวด = ของเดิมในโค้ด + ชิ้นจากคลังที่ตรงเพศ */
 export function avatarOptions(cat: AvatarCategory, g: AvatarGender, extra: AvatarExtraPart[] = []): AvatarOption[] {
   const builtIn = cat === "hair" ? AVATAR_HAIR[g] : cat === "outfit" ? AVATAR_OUTFIT[g] : cat === "eyes" ? AVATAR_EYES
     : cat === "brows" ? AVATAR_BROWS : cat === "mouth" ? AVATAR_MOUTH : cat === "hat" ? AVATAR_HATS : cat === "held" ? AVATAR_HELD : AVATAR_FACC;
-  const mine = extra.filter((e) => e.cat === cat && (!e.g || e.g === g)).map((e) => ({ id: e.id, th: e.th, en: e.en, src: e.src, clipHair: e.clipHair }));
+  const mine = extra.filter((e) => e.cat === cat && partFitsGender(e, g)).map((e) => ({ id: e.id, th: e.th, en: e.en, src: e.src, clipHair: e.clipHair }));
   return mine.length ? [...builtIn, ...mine] : builtIn;
 }
 const findExtra = (extra: AvatarExtraPart[] | undefined, cat: AvatarCategory, id: string) => extra?.find((e) => e.cat === cat && e.id === id);
@@ -164,7 +169,10 @@ export function setAvatarField(c: AvatarConfig, key: keyof AvatarConfig, value: 
   if (key === "held") n.hic = "";
   if (key === "g" && value !== c.g) {
     const g = value as AvatarGender;
-    n.hair = AVATAR_HAIR[g][0].id; n.outfit = AVATAR_OUTFIT[g][0].id; n.hc = g === "m" ? "#2b2326" : "#d6a868";
+    // ผม/ชุดจากคลังแบบทั้งสองเพศ → ใส่ต่อได้ · นอกนั้นตั้งใหม่ตามเพศ
+    const keep = (cat: AvatarCategory, id: string) => { const e = findExtra(extra, cat, id); return !!e && partFitsGender(e, g); };
+    if (!keep("hair", c.hair)) { n.hair = AVATAR_HAIR[g][0].id; n.hc = g === "m" ? "#2b2326" : "#d6a868"; }
+    if (!keep("outfit", c.outfit)) n.outfit = AVATAR_OUTFIT[g][0].id;
   }
   return normalizeAvatar(n, extra);
 }

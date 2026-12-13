@@ -22,6 +22,7 @@ import { fringePercent } from "@/lib/avatar-cut";
 import { AvatarPartThumb, AvatarView, avatarStageStyle } from "./index";
 import { urlToImageData } from "./cut-run";
 import { PartEditor } from "./part-editor";
+import { BaseViewToggle, UnisexFitHint, WearPick, wearOf, type PartWear } from "./gender-pick";
 import { PlaceOverlay } from "./place-overlay";
 import { CATS, PREVIEW_ID, baseCfg, cfgWith, chipCls, fringeTone, useCatLabel } from "./parts-common";
 import { curKindOf, curOf, placeInitOf, statusOf, usePartQueue, zonesUrl, type Cand, type Kind } from "./part-queue";
@@ -66,12 +67,14 @@ const isTyping = (el: EventTarget | null) => !!(el as HTMLElement | null)?.close
 
 export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: AvatarExtraPart[]; cat: AvatarCategory; onCat: (c: AvatarCategory) => void; onDone: () => void }) {
   const t = useT(); const toast = useToast(); const catLabel = useCatLabel(); const statusLabel = useQueueStatusLabel();
-  const [defaults, setDefaults] = useState({ cat: catProp, g: "f" as AvatarGender, solid: false, clipHair: false, cmode: null as ColourMode | null });
+  const [defaults, setDefaults] = useState({ cat: catProp, g: "f" as AvatarGender, uni: !AVATAR_GENDERED[catProp], solid: false, clipHair: false, cmode: null as ColourMode | null });
   const q = usePartQueue(defaults);
   const it = q.activeItem;
-  const cat = it?.cat ?? defaults.cat, g = it?.g ?? defaults.g, solid = it?.solid ?? defaults.solid, clipHair = it?.clipHair ?? defaults.clipHair, cmode = it ? it.cmode : defaults.cmode;
-  const gendered = AVATAR_GENDERED[cat];
-  const baseSrc = `/avatar/base_${g}.png`;
+  const cat = it?.cat ?? defaults.cat, g = it?.g ?? defaults.g, uni = it?.uni ?? defaults.uni, solid = it?.solid ?? defaults.solid, clipHair = it?.clipHair ?? defaults.clipHair, cmode = it ? it.cmode : defaults.cmode;
+  // ทั้งสองเพศ → สลับดูบนตัวผู้หญิง/ผู้ชายได้ (ดูอย่างเดียว · ตัดจากตัวเปล่า g เหมือนเดิม)
+  const [viewPick, setViewPick] = useState<AvatarGender | null>(null);
+  const vg: AvatarGender = uni ? viewPick ?? g : g;
+  const baseSrc = `/avatar/base_${g}.png`, viewSrc = `/avatar/base_${vg}.png`;
   const [editing, setEditing] = useState(false);
   const editingRef = useRef(editing); editingRef.current = editing;
   const [multiN, setMultiN] = useState(4);
@@ -94,22 +97,27 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
   // ลองบนตัวอย่างเท่านั้น (ไม่บันทึกกับชิ้น) — เปลี่ยนรูปในคิว/หมวด = ล้าง
   const [tryPick, setTryPick] = useState<string | null>(null);
   const [tint, setTint] = useState<string | null>(null);
-  useEffect(() => { setTryPick(null); setTint(null); }, [it?.id, cat]);
+  useEffect(() => { setTryPick(null); setTint(null); setViewPick(null); }, [it?.id, cat]);
 
   /** หมวด/เพศ/ตัวเลือก: แก้รายการที่เปิดอยู่ + จำเป็นค่าเริ่มของรูปถัดไป */
-  const setOpt = (patch: Partial<typeof defaults>) => { setDefaults((d) => ({ ...d, ...patch })); if (it) q.update(it.id, patch); };
+  const setOpt = (patch: Partial<typeof defaults>) => {
+    // เปลี่ยนหมวด (ไม่ได้เลือกเพศมาด้วย) = เพศกลับเป็นค่าเริ่มของหมวด — เหมือน part-queue.update
+    const p = patch.cat && patch.uni === undefined ? { ...patch, uni: !AVATAR_GENDERED[patch.cat] } : patch;
+    setDefaults((d) => ({ ...d, ...p })); if (it) q.update(it.id, p);
+  };
+  const setWear = (w: PartWear) => { setViewPick(null); setOpt(w === "both" ? { uni: true } : { g: w, uni: false }); };
 
   const cur = curOf(it);
   const curKey: Kind = it ? curKindOf(it) : "a";
   const extraWith = (url: string | null) => url ? [...extra, {
-    id: PREVIEW_ID, cat, g: gendered ? g : null, th: it?.nameTh ?? "", en: it?.nameEn ?? "", src: url, clipHair: cat === "hat" && clipHair,
+    id: PREVIEW_ID, cat, g: uni ? null : g, th: it?.nameTh ?? "", en: it?.nameEn ?? "", src: url, clipHair: cat === "hat" && clipHair,
     ...(cur?.zones ? { zones: zonesUrl(cur.zones), dark: it?.dark, z2: cur.zones.includes(ZONE_2), z3: cur.zones.includes(ZONE_3), zi: it?.zinfo } : {}),
     ...(cat === "outfit" && it?.fullBody ? { fb: true } : {}),
     ...(it?.cmode ? { cm: it.cmode } : {}),
   }] : extra;
   const previewExtra = useMemo<AvatarExtraPart[]>(() => extraWith(cur?.url ?? null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [extra, cur?.url, cur?.zones, it?.dark, it?.zinfo, it?.fullBody, it?.cmode, cat, g, gendered, it?.nameTh, it?.nameEn, clipHair]);
+    [extra, cur?.url, cur?.zones, it?.dark, it?.zinfo, it?.fullBody, it?.cmode, cat, g, uni, it?.nameTh, it?.nameEn, clipHair]);
   const zonesOn = !!TINT_KEY[cat] && cat !== "brows";
   const itIdx = it ? q.items.findIndex((x) => x.id === it.id) : -1;
   // สีตั้งต้นที่ตั้งไว้ → ตัวอย่างใช้สีนั้น (ลองสีทับได้)
@@ -117,7 +125,7 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
   if (isZoneCat(cat) && it?.zinfo?.colors) for (const z of ["main", "c2", "c3"] as const) { const v = it.zinfo.colors[z]; if (v) (zdef as Record<string, string>)[AVATAR_ZONE_KEYS[cat][z]] = v; }
   const tintKey = TINT_KEY[cat];
   const tryOver: Partial<AvatarConfig> = { ...zdef, ...(tint && tintKey ? { [tintKey]: tint } : {}) };
-  const previewCfg = cur ? cfgWith(cat, g, PREVIEW_ID, previewExtra, { ...tryOver, ...(tryPick != null ? { [tryVaryOf(cat)]: tryPick } : {}) }) : normalizeAvatar(baseCfg(g), extra);
+  const previewCfg = cur ? cfgWith(cat, vg, PREVIEW_ID, previewExtra, { ...tryOver, ...(tryPick != null ? { [tryVaryOf(cat)]: tryPick } : {}) }) : normalizeAvatar(baseCfg(vg), extra);
   const score = (c: Cand | null) => (c ? fringePercent(new Uint8ClampedArray(c.layer.data), c.layer.width, c.layer.height, basePx) : null);
   const scoreA = useMemo(() => score(it?.a ?? null), [it?.a, basePx]);   // eslint-disable-line react-hooks/exhaustive-deps
   const scoreB = useMemo(() => score(it?.b ?? null), [it?.b, basePx]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -263,11 +271,15 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
             <div className="flex flex-wrap gap-1.5">{CATS.map((c) => <button key={c} type="button" className={chipCls(cat === c)} onClick={() => setOpt({ cat: c })}>{catLabel(c)}</button>)}</div>
           </div>
           <div>
-            <div className={label}>{t("เพศของตัวเปล่า", "Base body")}</div>
-            <div className="flex flex-wrap gap-1.5">
-              {(["f", "m"] as const).map((x) => <button key={x} type="button" className={chipCls(g === x)} onClick={() => setOpt({ g: x })}>{x === "f" ? t("ผู้หญิง", "Female") : t("ผู้ชาย", "Male")}</button>)}
-            </div>
-            {!gendered && <p className="mt-1 text-[11px] text-slate-400">{t("หมวดนี้ใช้ได้ทั้งสองเพศ", "This category works for both.")}</p>}
+            <div className={label}>{t("ใช้กับเพศ", "Who can wear it")}</div>
+            <WearPick value={wearOf(uni, g)} onChange={setWear} size="sm" />
+            {uni && (
+              <div className="mt-2 space-y-1">
+                <div className="text-[11px] text-slate-500">{t("วาดบนตัวเปล่า", "Drawn on base")}</div>
+                <div className="flex gap-1.5">{(["f", "m"] as const).map((x) => <button key={x} type="button" className={chipCls(g === x)} onClick={() => { setViewPick(null); setOpt({ g: x }); }}>{x === "f" ? t("ตัวผู้หญิง", "Female base") : t("ตัวผู้ชาย", "Male base")}</button>)}</div>
+                <UnisexFitHint cat={cat} />
+              </div>
+            )}
             {cat === "facc" && <label className="mt-2 flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" checked={solid} onChange={(e) => setOpt({ solid: e.target.checked })} /> {t("ของทึบ (เช่น หน้ากาก)", "Solid item (like a mask)")}</label>}
           </div>
           <div>
@@ -350,7 +362,7 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
                           <button type="button" onDoubleClick={() => setEditing(true)} onClick={(e) => { if (e.detail === 0) setEditing(true); }} title={t("ดับเบิลคลิก = แต่งชิ้นนี้", "Double-click to edit this part")}
                             className="relative aspect-[362/620] w-full max-w-[260px] cursor-zoom-in overflow-hidden rounded-lg bg-[repeating-conic-gradient(#f1f5f9_0_25%,#fff_0_50%)] bg-[length:16px_16px]">
                             {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img src={baseSrc} alt="" className="pointer-events-none absolute inset-0 h-full w-full opacity-40" />
+                            <img src={viewSrc} alt="" className="pointer-events-none absolute inset-0 h-full w-full opacity-40" />
                             {/* eslint-disable-next-line @next/next/no-img-element */}
                             <img src={cur.url} alt="" className="pointer-events-none absolute inset-0 h-full w-full" />
                           </button>
@@ -360,8 +372,9 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
                       )}
                       {editing && cur && (
                         <PartEditor key={`${it.id}${curKey}`} title={it.nameTh || it.nameEn} local={cur.local} raw={cur.raw} zones={cur.lz} place={cur.place} placeInit={placeInitOf(cur, cat)} baseSrc={baseSrc}
+                          bodyView={uni ? { g: vg, onChange: setViewPick } : undefined}
                           nav={q.items.length > 1 ? { label: t(`รูปที่ ${itIdx + 1} จาก ${q.items.length}`, `Image ${itIdx + 1} of ${q.items.length}`), onPrev: () => q.move(-1), onNext: () => q.move(1) } : undefined}
-                          overlay={<PlaceOverlay cat={cat} g={g} extra={extra} />} zonesOn={zonesOn} zoneMode={cat === "hair" ? "hair" : "cloth"}
+                          overlay={<PlaceOverlay cat={cat} g={vg} extra={extra} />} zonesOn={zonesOn} zoneMode={cat === "hair" ? "hair" : "cloth"}
                           dark={it.dark} onDark={(v) => q.update(it.id, { dark: v })} zoneInfo={it.zinfo} onZoneInfo={(v) => q.update(it.id, { zinfo: v })} colourMode={it.cmode}
                           onCommit={(r) => q.setEdit(it.id, curKey, { ...(r.changed.px ? { local: r.local } : {}), ...(r.changed.z ? { lz: r.lz } : {}), ...(r.changed.place ? { place: r.place } : {}) })}
                           onClose={() => setEditing(false)} />
@@ -386,6 +399,7 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
           <div className="flex flex-col items-center rounded-2xl p-2" style={avatarStageStyle("#f9dde3")}>
             <AvatarView config={previewCfg} extra={previewExtra} className="h-[240px] w-auto" />
           </div>
+          {uni && cur && <div className="flex justify-center"><BaseViewToggle value={vg} onChange={setViewPick} /></div>}
           <div className="text-center text-[11px] text-slate-500">{cur ? `${t("ตัวอย่างบนตัวละคร", "On the character")} · ${kindName(curKey)}` : t("ใส่รูปแล้วจะเห็นชิ้นใหม่บนตัวละครตรงนี้", "Add an image to see the new part here")}</div>
           {cat === "outfit" && it && (
             <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs text-slate-700">
@@ -412,7 +426,7 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
               </div>
             </div>
           )}
-          {cur && <TryOnStrip cat={cat} g={g} extra={previewExtra} over={tryOver} picked={tryPick} onPick={setTryPick} />}
+          {cur && <TryOnStrip cat={cat} g={vg} extra={previewExtra} over={tryOver} picked={tryPick} onPick={setTryPick} />}
           <div className="space-y-2">
             <input value={it?.nameTh ?? ""} onChange={(e) => it && q.update(it.id, { nameTh: e.target.value })} disabled={!it || it.sent} placeholder={t("ชื่อไทย เช่น ผมหางม้า", "Thai name")} aria-label={t("ชื่อไทย", "Thai name")} className="h-10 w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-100 disabled:bg-slate-50" />
             <input value={it?.nameEn ?? ""} onChange={(e) => it && q.update(it.id, { nameEn: e.target.value })} disabled={!it || it.sent} placeholder={t("ชื่ออังกฤษ เช่น Ponytail (ไม่บังคับ)", "English name, like Ponytail (optional)")} aria-label={t("ชื่ออังกฤษ", "English name")} className="h-10 w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-100 disabled:bg-slate-50" />

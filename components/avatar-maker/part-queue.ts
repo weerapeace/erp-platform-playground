@@ -17,7 +17,7 @@ import { PART_PLACE_DEFAULT, alignAiImage, blobToImageDataNatural, cropImage, cu
 import { callParts } from "./parts-common";
 import { cropMap, normalizePlace, paddedBox, placeMap, placeOfBox, resolvePlace, type Box } from "@/lib/avatar-place";
 import { ZONE_2, ZONE_3, ZONE_DARK_DEFAULT, autoZonesFor, encodeZones, isColourMode, normalizeZoneInfo, type ColourMode, type ZoneInfo } from "@/lib/avatar-zones";
-import { AVATAR_H, AVATAR_W } from "@/lib/avatar-parts";
+import { AVATAR_GENDERED, AVATAR_H, AVATAR_W } from "@/lib/avatar-parts";
 
 export type Kind = "a" | "b";
 /** สิ่งที่แก้ได้ของแบบหนึ่ง (พิกัดของชิ้นเอง) */
@@ -55,7 +55,9 @@ export type QItem = {
   id: string;
   fileA: File | null; fileB: File | null;
   variant: Kind;
-  cat: AvatarCategory; g: AvatarGender;
+  cat: AvatarCategory; /** ตัวเปล่าที่ใช้วาด/ตัด */ g: AvatarGender;
+  /** ใช้ได้ทั้งสองเพศ (ส่งเป็น gender = null) · ไม่ติ๊ก = เฉพาะเพศ g */
+  uni: boolean;
   nameTh: string; nameEn: string;
   solid: boolean; clipHair: boolean;
   /** ความเข้มโซนสีหลักเข้ม */
@@ -71,7 +73,7 @@ export type QItem = {
   sent: boolean; sending: boolean; err: string | null; naming: boolean;
 };
 export type QStatus = "sent" | "sending" | "cutting" | "error" | "noname" | "ready";
-export type QDefaults = { cat: AvatarCategory; g: AvatarGender; solid: boolean; clipHair: boolean; cmode: ColourMode | null };
+export type QDefaults = { cat: AvatarCategory; g: AvatarGender; uni: boolean; solid: boolean; clipHair: boolean; cmode: ColourMode | null };
 const zoneModeOf = (cat: AvatarCategory) => (cat === "hair" ? "hair" as const : "cloth" as const);
 
 export const curOf = (it: QItem | null | undefined): Cand | null => (it ? ((it.variant === "b" ? it.b : it.a) ?? it.a ?? it.b) : null);
@@ -212,7 +214,7 @@ export function usePartQueue(defaults: QDefaults) {
           editA: null, editB: null,
           localA: it.a?.edited ? await pngOf(it.a.local) : null, localB: it.b?.edited ? await pngOf(it.b.local) : null,
           lzA: it.a?.lz ?? null, lzB: it.b?.lz ?? null, placeA: it.a?.place ?? null, boxA: it.a?.box ?? null,
-          variant: it.variant, cat: it.cat, g: it.g, nameTh: it.nameTh, nameEn: it.nameEn, solid: it.solid, clipHair: it.clipHair,
+          variant: it.variant, cat: it.cat, g: it.g, uni: it.uni, nameTh: it.nameTh, nameEn: it.nameEn, solid: it.solid, clipHair: it.clipHair,
           place: it.b?.place ?? null, sent: it.sent, dark: it.dark, zinfo: it.zinfo, fullBody: it.fullBody, cmode: it.cmode,
         });
       }
@@ -223,7 +225,7 @@ export function usePartQueue(defaults: QDefaults) {
 
   const blank = (over: Partial<QItem>): QItem => {
     const last = itemsRef.current[itemsRef.current.length - 1];
-    const d = last ? { cat: last.cat, g: last.g, solid: last.solid, clipHair: last.clipHair, cmode: last.cmode } : defaults;
+    const d = last ? { cat: last.cat, g: last.g, uni: last.uni, solid: last.solid, clipHair: last.clipHair, cmode: last.cmode } : defaults;
     return { id: newId(), fileA: null, fileB: null, variant: "a", ...d, dark: ZONE_DARK_DEFAULT, fullBody: false, nameTh: "", nameEn: "", a: null, aBusy: false, aErr: false, b: null, bBusy: false, bErr: false, sent: false, sending: false, err: null, naming: false, ...over };
   };
   /** เพิ่มหลายรูปเข้าคิว · kind = ช่องที่วาง (A รูปมีตัว / B เฉพาะชิ้น) · คืนจำนวนที่เพิ่ม */
@@ -247,8 +249,10 @@ export function usePartQueue(defaults: QDefaults) {
     if (active === id) setActive(xs[i + 1]?.id ?? xs[i - 1]?.id ?? null);
   };
   /** แก้หมวด/เพศ/ชื่อ/ตัวเลือก · เปลี่ยนหมวด = ตำแหน่ง B กลับค่าเริ่มของหมวดใหม่ */
-  const update = (id: string, patch: Partial<Pick<QItem, "cat" | "g" | "nameTh" | "nameEn" | "solid" | "clipHair" | "variant" | "dark" | "zinfo" | "fullBody" | "cmode">>) => upd(id, (x) => {
+  const update = (id: string, patch: Partial<Pick<QItem, "cat" | "g" | "uni" | "nameTh" | "nameEn" | "solid" | "clipHair" | "variant" | "dark" | "zinfo" | "fullBody" | "cmode">>) => upd(id, (x) => {
     let n: QItem = { ...x, ...patch, err: null };
+    // เปลี่ยนหมวด (ไม่ได้เลือกเพศมาด้วย) = เพศกลับเป็นค่าเริ่มของหมวด (ผม/ชุด/ตา = เฉพาะเพศ · นอกนั้น = ทั้งสองเพศ)
+    if (patch.cat && patch.cat !== x.cat && patch.uni === undefined) n.uni = !AVATAR_GENDERED[patch.cat];
     if (patch.variant === "b" && !n.fileB && n.fileA) n = { ...n, fileB: n.fileA };
     if (patch.variant === "a" && !n.fileA && n.fileB) n = { ...n, fileA: n.fileB };
     // เปลี่ยนโหมดสี → แบ่งโซนใหม่ตามโหมด (A และ B)
@@ -282,7 +286,7 @@ export function usePartQueue(defaults: QDefaults) {
     upd(id, (x) => ({ ...x, sending: true, err: null }));
     try {
       const fd = new FormData();
-      fd.append("category", it.cat); fd.append("gender", it.g); fd.append("name_th", it.nameTh.trim()); fd.append("name_en", it.nameEn.trim());
+      fd.append("category", it.cat); fd.append("gender", it.uni ? "both" : it.g); fd.append("gender_set", "1"); fd.append("name_th", it.nameTh.trim()); fd.append("name_en", it.nameEn.trim());
       fd.append("clip_hair", it.cat === "hat" && it.clipHair ? "1" : "0");
       fd.append("file", new File([await pngOf(c.layer)], "part.png", { type: "image/png" }));
       fd.append("source", new File([await pngOf(c.source)], "source.png", { type: "image/png" }));
@@ -335,7 +339,7 @@ export function usePartQueue(defaults: QDefaults) {
         localA: s.localA ?? null, localB: s.localB ?? null, lzA: s.lzA ?? null, lzB: s.lzB ?? null, placeA: normalizePlace(s.placeA), boxA: normBox(s.boxA) });
       return blank({
         id: s.id, fileA: s.fileA ? new File([s.fileA], "a.png", { type: s.fileA.type || "image/png" }) : null, fileB: s.fileB ? new File([s.fileB], "b.png", { type: s.fileB.type || "image/png" }) : null,
-        variant: s.variant, cat: s.cat, g: s.g, nameTh: s.nameTh, nameEn: s.nameEn, solid: s.solid, clipHair: s.clipHair, sent: s.sent, dark: s.dark ?? ZONE_DARK_DEFAULT, zinfo: normalizeZoneInfo(s.zinfo), fullBody: !!s.fullBody, cmode: isColourMode(s.cmode) ? s.cmode : null,
+        variant: s.variant, cat: s.cat, g: s.g, uni: typeof s.uni === "boolean" ? s.uni : !AVATAR_GENDERED[s.cat], nameTh: s.nameTh, nameEn: s.nameEn, solid: s.solid, clipHair: s.clipHair, sent: s.sent, dark: s.dark ?? ZONE_DARK_DEFAULT, zinfo: normalizeZoneInfo(s.zinfo), fullBody: !!s.fullBody, cmode: isColourMode(s.cmode) ? s.cmode : null,
       });
     });
     setItems((xs) => [...made, ...xs.filter((x) => !made.some((m) => m.id === x.id))]);

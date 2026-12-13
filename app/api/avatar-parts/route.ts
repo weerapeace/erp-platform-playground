@@ -10,7 +10,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { r2PutObject } from "@/lib/r2";
 import { auditDiff, writeAuditFor } from "@/lib/audit";
-import { AVATAR_GENDERED, type AvatarCategory } from "@/lib/avatar-parts";
+import { AVATAR_GENDERED, partGenderOf, type AvatarCategory } from "@/lib/avatar-parts";
 import { clampDark, isColourMode, normalizeZoneInfo } from "@/lib/avatar-zones";
 import { AVATAR_PART_COLS, type AvatarPartRow } from "@/lib/avatar-parts-server";
 
@@ -60,7 +60,8 @@ export async function POST(request: NextRequest) {
   if (!fd) return err("ข้อมูลไม่ถูกต้อง");
   const category = str(fd.get("category")) as AvatarCategory;
   if (!CATS.includes(category)) return err("หมวดไม่ถูกต้อง");
-  const gender = AVATAR_GENDERED[category] ? (fd.get("gender") === "m" ? "m" : "f") : null;
+  // ทุกหมวดเลือกได้ ผู้หญิง / ผู้ชาย / ทั้งสองเพศ (null) · หน้าเก่าที่ยังเปิดค้าง (ไม่มี gender_set) = กติกาเดิม
+  const gender = fd.get("gender_set") === "1" ? partGenderOf(fd.get("gender")) : AVATAR_GENDERED[category] ? (fd.get("gender") === "m" ? "m" : "f") : null;
   const name_th = str(fd.get("name_th")), name_en = str(fd.get("name_en"));
   if (!name_th) return err("กรุณาตั้งชื่อชิ้นส่วน");
   const file = fd.get("file");
@@ -115,7 +116,7 @@ export async function PATCH(request: NextRequest) {
     if (!me.manage && !(mine && (row.status === "pending" || row.status === "rejected"))) return err("ไม่มีสิทธิ์แก้ชิ้นส่วนนี้", 403);
     if (body.name_th !== undefined) { const v = str(body.name_th); if (!v) return err("กรุณาตั้งชื่อชิ้นส่วน"); patch.name_th = v; }
     if (body.name_en !== undefined) patch.name_en = str(body.name_en) || null;
-    if (body.gender !== undefined && AVATAR_GENDERED[row.category]) patch.gender = body.gender === "m" ? "m" : "f";
+    if (body.gender !== undefined) patch.gender = partGenderOf(body.gender);   // "both" / null = ทั้งสองเพศ
     if (body.clip_hair !== undefined && row.category === "hat") patch.meta = { ...(row.meta ?? {}), clip_hair: body.clip_hair === true || body.clip_hair === "1" };
     const file = fd?.get("file");
     if (file instanceof File && file.size) {

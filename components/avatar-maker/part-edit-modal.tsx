@@ -11,13 +11,14 @@ import { Icon } from "@/components/icon";
 import { ERPModal } from "@/components/modal";
 import { useToast } from "@/components/toast";
 import { avatarSrc } from "@/lib/r2-image";
-import { AVATAR_GENDERED, AVATAR_H, AVATAR_SWATCHES, AVATAR_W, AVATAR_ZONE_KEYS, avatarColourMode, isZoneCat, rowToExtra, type AvatarConfig, type AvatarGender, type AvatarPartRow } from "@/lib/avatar-parts";
+import { AVATAR_H, AVATAR_SWATCHES, AVATAR_W, AVATAR_ZONE_KEYS, avatarColourMode, isZoneCat, rowToExtra, type AvatarConfig, type AvatarGender, type AvatarPartRow } from "@/lib/avatar-parts";
 import { ZONE_2, ZONE_3, ZONE_DARK_DEFAULT, autoZonesFor, normalizeZoneInfo, type ColourMode, type ZoneInfo } from "@/lib/avatar-zones";
 import { AvatarView, avatarStageStyle } from "./index";
 import { loadZoneMap } from "./render";
 import { zonesBlob, zonesUrl } from "./part-queue";
 import { cropImage, imageDataToBlob, imageDataToUrl, urlToImageData } from "./cut-run";
 import { cropMap, paddedBox, placeOfBox, type PartPlace } from "@/lib/avatar-place";
+import { BaseViewToggle, UnisexFitHint, WearPick, type PartWear } from "./gender-pick";
 import { PartEditor, type EditorTool, type PartEditorResult } from "./part-editor";
 import { CAND_PAD, compose, type CandEdit } from "./part-queue";
 import { PlaceOverlay } from "./place-overlay";
@@ -31,7 +32,11 @@ const TINT: Partial<Record<AvatarPartRow["category"], "hc" | "oc" | "tc" | "ec" 
 export function PartEditModal({ row, onClose, onSaved }: { row: AvatarPartRow; onClose: () => void; onSaved: () => void }) {
   const t = useT(); const toast = useToast();
   const [nameTh, setNameTh] = useState(row.name_th); const [nameEn, setNameEn] = useState(row.name_en ?? "");
-  const [g, setG] = useState<AvatarGender>(row.gender ?? "f");
+  // ใช้กับเพศ: ผู้หญิง / ผู้ชาย / ทั้งสองเพศ (gender null) · ทั้งสองเพศ = สลับดูบนตัวผู้หญิง/ผู้ชายได้
+  const wearInit: PartWear = row.gender ?? "both";
+  const [wear, setWear] = useState<PartWear>(wearInit);
+  const [viewG, setViewG] = useState<AvatarGender>("f");
+  const g: AvatarGender = wear === "both" ? viewG : wear;
   const [clip, setClip] = useState(!!row.meta?.clip_hair);
   const [fullBody, setFullBody] = useState(!!row.meta?.full_body);
   const cmInit = avatarColourMode(row.meta?.colour_mode);
@@ -55,12 +60,12 @@ export function PartEditModal({ row, onClose, onSaved }: { row: AvatarPartRow; o
   const [zinfo, setZinfo] = useState<ZoneInfo | undefined>(ziInit);
   const ziDirty = JSON.stringify(normalizeZoneInfo(zinfo) ?? null) !== JSON.stringify(ziInit ?? null);
   const tk = TINT[row.category];
-  const dirty = nameTh !== row.name_th || nameEn !== (row.name_en ?? "") || g !== (row.gender ?? "f") || clip !== !!row.meta?.clip_hair || fullBody !== !!row.meta?.full_body || cmode !== cmInit || !!layer
+  const dirty = nameTh !== row.name_th || nameEn !== (row.name_en ?? "") || wear !== wearInit || clip !== !!row.meta?.clip_hair || fullBody !== !!row.meta?.full_body || cmode !== cmInit || !!layer
     || zones !== undefined || dark !== (row.meta?.dark ?? ZONE_DARK_DEFAULT) || ziDirty || !!newSource;
   // ตัวอย่างบนตัวละคร (ตามรอยแก้ + โซนสีล่าสุด)
   const z = zones === undefined ? zonesInit : zones;
   const layerUrl = useMemo(() => (layer ? imageDataToUrl(layer) : null), [layer]);
-  const ex = { ...rowToExtra(row), g: AVATAR_GENDERED[row.category] ? g : null, ...(layerUrl ? { src: layerUrl } : {}), clipHair: row.category === "hat" && clip, fb: row.category === "outfit" && fullBody, cm: cmode ?? undefined,
+  const ex = { ...rowToExtra(row), g: wear === "both" ? null : wear, ...(layerUrl ? { src: layerUrl } : {}), clipHair: row.category === "hat" && clip, fb: row.category === "outfit" && fullBody, cm: cmode ?? undefined,
     zones: z ? zonesUrl(z) : zones === null ? undefined : rowToExtra(row).zones, dark, z2: !!z?.includes(ZONE_2), z3: !!z?.includes(ZONE_3), zi: normalizeZoneInfo(zinfo) };
   const zdef: Record<string, string> = {};
   if (isZoneCat(row.category) && zinfo?.colors) for (const k of ["main", "c2", "c3"] as const) { const v = zinfo.colors[k]; if (v) zdef[AVATAR_ZONE_KEYS[row.category][k]] = v; }
@@ -101,7 +106,7 @@ export function PartEditModal({ row, onClose, onSaved }: { row: AvatarPartRow; o
     try {
       const fd = new FormData();
       fd.append("action", "edit"); fd.append("id", row.id); fd.append("name_th", nameTh.trim()); fd.append("name_en", nameEn.trim());
-      if (AVATAR_GENDERED[row.category]) fd.append("gender", g);
+      if (wear !== wearInit) fd.append("gender", wear);   // "both" = ทั้งสองเพศ (ลง audit log ผ่าน auditDiff)
       if (row.category === "hat") fd.append("clip_hair", clip ? "1" : "0");
       if (row.category === "outfit" && fullBody !== !!row.meta?.full_body) fd.append("full_body", fullBody ? "1" : "0");
       if (cmode !== cmInit) {
@@ -134,7 +139,7 @@ export function PartEditModal({ row, onClose, onSaved }: { row: AvatarPartRow; o
           <label className="text-xs text-slate-600">{t("ชื่อไทย", "Thai name")}<input value={nameTh} onChange={(e) => setNameTh(e.target.value)} className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm" /></label>
           <label className="text-xs text-slate-600">{t("ชื่ออังกฤษ", "English name")}<input value={nameEn} onChange={(e) => setNameEn(e.target.value)} className="mt-1 h-9 w-full rounded-lg border border-slate-300 px-3 text-sm" /></label>
         </div>
-        {AVATAR_GENDERED[row.category] && <div className="flex gap-1.5">{(["f", "m"] as const).map((x) => <button key={x} type="button" onClick={() => setG(x)} className={`h-8 rounded-full px-3 text-xs ${g === x ? "bg-blue-600 text-white" : "border border-slate-300"}`}>{x === "f" ? t("ผู้หญิง", "Female") : t("ผู้ชาย", "Male")}</button>)}</div>}
+        <div className="space-y-1"><div className="text-xs text-slate-600">{t("ใช้กับเพศ", "Who can wear it")}</div><WearPick value={wear} onChange={setWear} size="sm" />{wear === "both" && <UnisexFitHint cat={row.category} />}</div>
         {row.category === "hat" && <label className="flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" checked={clip} onChange={(e) => setClip(e.target.checked)} /> {t("หมวกครอบหัว — ซ่อนผมที่โผล่เหนือหมวก", "Covers the head. Hide hair above it.")}</label>}
         {row.category === "outfit" && <label className="flex items-start gap-2 text-xs text-slate-600"><input type="checkbox" className="mt-0.5" checked={fullBody} onChange={(e) => setFullBody(e.target.checked)} /> <span>{t("แทนทั้งตัว — ไม่วาดตัวเปล่าใต้คอ (แขน ขา ท่าทาง มาจากรูปชุด)", "Replaces whole body. Hides the plain body below the neck (arms, legs and pose come from the outfit).")}</span></label>}
         {tk && (
@@ -161,6 +166,7 @@ export function PartEditModal({ row, onClose, onSaved }: { row: AvatarPartRow; o
       {/* ขวา: ตัวอย่างบนตัวละคร (โชว์ตลอด) + ลองสี */}
       <div className="space-y-2 md:sticky md:top-0 md:self-start">
         <div className="flex cursor-zoom-in justify-center rounded-xl p-1.5" style={avatarStageStyle("#f9dde3")} onDoubleClick={() => openEditor("move")} title={t("ดับเบิลคลิก = แต่งชิ้นนี้", "Double-click to edit this part")}><AvatarView config={cfg} extra={[ex]} className="h-[240px] w-auto" /></div>
+        {wear === "both" && <div className="flex justify-center"><BaseViewToggle value={viewG} onChange={setViewG} /></div>}
         <div className="text-center text-[11px] text-slate-500">{t("ตัวอย่าง (ยังไม่บันทึก)", "Preview (not saved yet)")}</div>
         {tk && (
           <div>
@@ -176,7 +182,7 @@ export function PartEditModal({ row, onClose, onSaved }: { row: AvatarPartRow; o
       </div>
       {sess && editorTool && (
         <PartEditor key={editorTool} title={nameTh || row.name_th} local={sess.e.local} raw={sess.hasRaw ? sess.e.raw : null} zones={sess.e.lz} place={sess.e.place} placeInit={sess.init}
-          baseSrc={`/avatar/base_${g}.png`} overlay={<PlaceOverlay cat={row.category} g={g} extra={libExtra.filter((x) => x.id !== row.part_key)} />} initialTool={editorTool}
+          baseSrc={`/avatar/base_${g}.png`} bodyView={wear === "both" ? { g: viewG, onChange: setViewG } : undefined} overlay={<PlaceOverlay cat={row.category} g={g} extra={libExtra.filter((x) => x.id !== row.part_key)} />} initialTool={editorTool}
           zonesOn={!!tk} zoneMode={row.category === "hair" ? "hair" : "cloth"} dark={dark} onDark={setDark} zoneInfo={zinfo} onZoneInfo={setZinfo} colourMode={cmode}
           onCommit={applyEditor} onClose={() => setEditorTool(null)} />
       )}
