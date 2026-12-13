@@ -27,7 +27,8 @@ export type BoardCard = {
   mood?: AvatarMoodState | null;
 };
 
-export type BoardZone = { key: string; name: string; muted: boolean; manager_employee_id: string | null };
+/** name_en = ชื่อแผนกภาษาอังกฤษ (ว่าง = ใช้ชื่อไทย) */
+export type BoardZone = { key: string; name: string; name_en?: string; muted: boolean; manager_employee_id: string | null };
 
 export type BoardDraft = {
   /** employee_id → แผนกที่ย้ายไป (NO_DEPT = ไม่ระบุแผนก) */

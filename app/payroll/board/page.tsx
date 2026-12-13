@@ -41,7 +41,7 @@ import { BoardStage, type StageLine } from "@/components/payroll/org-board/board
 import { PersonPanel } from "@/components/payroll/org-board/person-panel";
 import { BoardSettings, FALLBACK_COLOR, colorByOptions, type BoardLook } from "@/components/payroll/org-board/board-settings";
 
-type Section = { department_id: string; department_name: string; manager_employee_id: string | null; employees: BoardCard[] };
+type Section = { department_id: string; department_name: string; department_name_en?: string; manager_employee_id: string | null; employees: BoardCard[] };
 type Layout = { dept_order: string[]; canvas_pos: CanvasPos };
 type Cfg = BoardLook & Layout;
 type UndoEntry = { id: number; kind: "draft"; prev: BoardDraft } | { id: number; kind: "layout"; prev: Layout };
@@ -113,7 +113,7 @@ export default function PayrollBoardPage() {
       if (cj?.config) setCfg(toCfg(cj.config));
       const sections = (j.sections ?? []) as Section[];
       const zs: BoardZone[] = [
-        ...sections.map((s) => ({ key: s.department_id, name: s.department_name, muted: false, manager_employee_id: s.manager_employee_id })),
+        ...sections.map((s) => ({ key: s.department_id, name: s.department_name, name_en: s.department_name_en ?? "", muted: false, manager_employee_id: s.manager_employee_id })),
         { key: NO_DEPT, name: "", muted: true, manager_employee_id: null },
       ];
       const cs = [...sections.flatMap((s) => s.employees), ...((j.no_department ?? []) as BoardCard[])]
@@ -130,7 +130,8 @@ export default function PayrollBoardPage() {
   const zoneKeys = useMemo(() => new Set(zones.map((z) => z.key)), [zones]);
   const ordered = useMemo(() => orderZones(zones, cfg.dept_order), [zones, cfg.dept_order]);
   const grouped = useMemo(() => groupByZone(cards, zones, draft), [cards, zones, draft]);
-  const nameOf = useCallback((z: { key: string; name: string }) => (z.key === NO_DEPT ? t("ยังไม่ระบุแผนก", "No department") : z.name), [t]);
+  // ชื่อแผนกตามภาษาหน้าจอ (ชื่ออังกฤษว่าง = ใช้ชื่อไทย)
+  const nameOf = useCallback((z: { key: string; name: string; name_en?: string }) => (z.key === NO_DEPT ? t("ยังไม่ระบุแผนก", "No department") : t(z.name, z.name_en || z.name)), [t]);
   const zoneById = useMemo(() => new Map(zones.map((z) => [z.key, z])), [zones]);
   const curZone = useCallback((c: BoardCard) => zoneOf(c, draft, zoneKeys), [draft, zoneKeys]);
   /** หัวหน้าของแต่ละแผนก (ตามร่าง) — นับเฉพาะคนที่อยู่ในแผนกนั้นจริง */
@@ -277,7 +278,7 @@ export default function PayrollBoardPage() {
     }
     for (const h of o.heads) {
       try { await putHead(h.department_id, h.after); done.heads.push(h); }
-      catch (x) { failed.push(`${zoneById.get(h.department_id)?.name ?? "?"}: ${x instanceof Error ? x.message : ""}`); }
+      catch (x) { failed.push(`${(() => { const z = zoneById.get(h.department_id); return z ? nameOf(z) : "?"; })()}: ${x instanceof Error ? x.message : ""}`); }
     }
     setDraft((d) => {
       const moves = { ...d.moves }, heads = { ...d.heads };

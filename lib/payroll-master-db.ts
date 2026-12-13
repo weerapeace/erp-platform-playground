@@ -29,10 +29,11 @@ export const PAYROLL_ENTITIES: Record<string, EntityCfg> = {
   departments: {
     table: "departments",
     // manager_employee_id = หัวหน้าประจำแผนก (ตั้งจากปุ่ม ⭐ ในผังพนักงาน)
-    cols: "id, code, name, status, note, display_order, manager_employee_id, created_at, updated_at",
-    search: ["code", "name"],
+    // name_en = ชื่อแผนกภาษาอังกฤษ (ว่าง = ใช้ชื่อไทย · §46 Step 4.2)
+    cols: "id, code, name, name_en, status, note, display_order, manager_employee_id, created_at, updated_at",
+    search: ["code", "name", "name_en"],
     statusField: "status", activeVal: "active", inactiveVal: "inactive",
-    writable: ["code", "name", "status", "note", "display_order", "manager_employee_id"],
+    writable: ["code", "name", "name_en", "status", "note", "display_order", "manager_employee_id"],
     required: ["name"], numeric: ["display_order"],
     defaultSort: "display_order",
   },

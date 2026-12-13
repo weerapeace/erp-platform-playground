@@ -30,7 +30,7 @@ export async function GET(req: NextRequest) {
     const [empRes, conRes, deptRes, recRes, warnRes, posRes, moodRes, salRes] = await Promise.all([
       a.from("employees").select("id, employee_code, first_name, last_name, nickname, department_id, position_id, supervisor_id, profile_photo_key, employment_status, gender, avatar_config").eq("employment_status", "active"),
       a.from("employee_contracts").select("employee_id, contract_type, base_salary, payroll_register_base_salary, status, end_date").eq("is_current", true),
-      a.from("departments").select("id, name, display_order, status, manager_employee_id").neq("status", "inactive").order("display_order", { ascending: true }),
+      a.from("departments").select("id, name, name_en, display_order, status, manager_employee_id").neq("status", "inactive").order("display_order", { ascending: true }),
       a.from("employee_recurring_pay_items").select("employee_id").eq("status", "active"),
       a.from("employee_warnings").select("employee_id").eq("status", "active"),
       a.from("positions").select("id, name"),
@@ -115,6 +115,7 @@ export async function GET(req: NextRequest) {
         const mgrId = d.manager_employee_id ? String(d.manager_employee_id) : null;
         return {
           department_id: String(d.id), department_name: String(d.name),
+          department_name_en: d.name_en ? String(d.name_en) : "",   // ว่าง = หน้าจอใช้ชื่อไทย
           manager_employee_id: mgrId,
           manager_name: mgrId ? (nameById.get(mgrId) ?? "") : "",
           headcount: emps.length,
@@ -125,7 +126,7 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       sections,
-      all_departments: depts.map((d) => ({ id: String(d.id), name: String(d.name), manager_employee_id: d.manager_employee_id ? String(d.manager_employee_id) : null })),   // ทุกแผนก (รวมที่ว่าง) สำหรับลากวาง
+      all_departments: depts.map((d) => ({ id: String(d.id), name: String(d.name), name_en: d.name_en ? String(d.name_en) : "", manager_employee_id: d.manager_employee_id ? String(d.manager_employee_id) : null })),   // ทุกแผนก (รวมที่ว่าง) สำหรับลากวาง
       all_positions: ((posRes.data ?? []) as Row[]).map((p) => ({ id: String(p.id), name: String(p.name) })),   // ไว้ตั้งสี "ตามตำแหน่ง"
       no_department: noDept.sort((x, y) => x.employee_code.localeCompare(y.employee_code)),
       total_employees: sections.reduce((t, s) => t + s.headcount, 0) + noDept.length,   // นับเฉพาะที่โชว์ (ไม่รวมคนหมดสัญญา)
