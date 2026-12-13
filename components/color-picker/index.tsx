@@ -10,6 +10,10 @@
  *
  * ใช้แทน <input type="color"> ทุกที่ในระบบ (มาตรฐานกลาง)
  *   <ColorInput value={hex} onChange={setHex} />
+ *
+ * ⚠️ ลากสี = onChange ยิงครั้งเดียวตอน "ปล่อยเมาส์" (เจ้าของสั่ง 2026-12-13: ลากแล้วแจ้งเตือน/ย้อนกลับเด้งรัว ๆ)
+ *   ระหว่างลาก แผงสีขยับเองในตัว · อยากให้ของข้างนอกเปลี่ยนตามสดระหว่างลาก (พรีวิว ห้ามบันทึก/แจ้งเตือน) = ส่ง onPreview
+ *   กดสีลัด / สีล่าสุด / ดูดสี / พิมพ์ hex ครบ = onChange ทันที (เป็นการเลือกครั้งเดียวอยู่แล้ว)
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -59,7 +63,14 @@ const eyeDropperCtor = (): EyeDropperCtor | null =>
 
 export type ColorSwatch = { color: string; label: string };
 
-export function ColorPicker({ value, onChange, swatches, onNone, noneOn }: { value: string; onChange: (hex: string) => void; swatches?: ColorSwatch[]; onNone?: () => void; noneOn?: boolean }) {
+export function ColorPicker({ value, onChange, onPreview, swatches, onNone, noneOn }: {
+  value: string;
+  /** สีที่เลือกแล้ว — ลากกล่องสี/แถบสี ยิงครั้งเดียวตอนปล่อยเมาส์ */
+  onChange: (hex: string) => void;
+  /** (ไม่บังคับ) สีระหว่างลาก ยิงทุกจังหวะ — ใช้พรีวิวสดเท่านั้น ห้ามบันทึก/แจ้งเตือนในนี้ */
+  onPreview?: (hex: string) => void;
+  swatches?: ColorSwatch[]; onNone?: () => void; noneOn?: boolean;
+}) {
   const hsv = hexToHsv(value);
   const [h, setH] = useState(hsv.h);
   const [s, setS] = useState(hsv.s);
@@ -96,13 +107,15 @@ export function ColorPicker({ value, onChange, swatches, onNone, noneOn }: { val
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
 
-  const emit = (nh: number, ns: number, nv: number) => { const hex = hsvToHex(nh, ns, nv); setHexText(hex); lastRef.current = hex; onChange(hex); };
+  // ระหว่างลาก = อัปเดตในแผง + onPreview เท่านั้น · onChange รอตอนปล่อย (ดู startDrag)
+  const emit = (nh: number, ns: number, nv: number) => { const hex = hsvToHex(nh, ns, nv); setHexText(hex); lastRef.current = hex; onPreview?.(hex); };
 
   // ลาก: อ่าน element จาก e.currentTarget (ได้ตัวจริงเสมอ ไม่พึ่ง ref ที่ null ตอน render แรก)
   //       + setPointerCapture + window listener จน pointerup → ลากได้ลื่นทั้งกล่อง แม้เมาส์ออกนอกกรอบ
   const startDrag = (onPos: (px: number, py: number) => void) => (e: React.PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
     const el = e.currentTarget;
+    const startHex = lastRef.current;
     try { el.setPointerCapture(e.pointerId); } catch { /* บางเบราว์เซอร์ไม่รองรับ ก็ใช้ window listener แทน */ }
     const move = (cx: number, cy: number) => {
       const r = el.getBoundingClientRect();
@@ -110,9 +123,15 @@ export function ColorPicker({ value, onChange, swatches, onNone, noneOn }: { val
     };
     move(e.clientX, e.clientY);
     const mv = (ev: PointerEvent) => move(ev.clientX, ev.clientY);
-    const up = () => { window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up); remember(); };
+    const up = () => {
+      window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up); window.removeEventListener("pointercancel", up);
+      const fin = lastRef.current;
+      if (fin && fin !== startHex) onChange(fin);   // ยืนยันครั้งเดียวตอนปล่อย
+      remember();
+    };
     window.addEventListener("pointermove", mv);
     window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
   };
 
   const onSv = startDrag((px, py) => { const ns = px, nv = 1 - py; setS(ns); setV(nv); emit(h, ns, nv); });
@@ -185,8 +204,10 @@ export function ColorChip({ color, css, size = 16, round, className = "", title 
 }
 
 // ปุ่ม swatch + ช่องพิมพ์ + popover picker (ลอย portal) — ใช้แทน <input type="color"> + ช่อง hex
-export function ColorInput({ value, onChange, allowText = true, invalid, swatches, onNone }: {
+export function ColorInput({ value, onChange, onPreview, allowText = true, invalid, swatches, onNone }: {
   value: string; onChange: (v: string) => void; allowText?: boolean; invalid?: boolean; swatches?: ColorSwatch[];
+  /** (ไม่บังคับ) สีระหว่างลาก — พรีวิวสดเท่านั้น (onChange ยิงตอนปล่อยเมาส์) */
+  onPreview?: (v: string) => void;
   /** ส่งมา = มีปุ่ม "ไม่มีสี" เป็นช่องแรกในแผงเลือกสี (กดทีเดียวเป็นสีใส) */
   onNone?: () => void;
 }) {
@@ -226,7 +247,7 @@ export function ColorInput({ value, onChange, allowText = true, invalid, swatche
       {open && pos && createPortal(
         <div ref={panelRef} className="fixed z-[1001] bg-white border border-slate-200 rounded-lg shadow-xl p-2"
           style={{ left: pos.left, top: pos.top, transform: pos.up ? "translateY(calc(-100% - 4px))" : "translateY(4px)" }}>
-          <ColorPicker value={normHex(value) ?? "#000000"} onChange={onChange} swatches={swatches} onNone={onNone ? () => { onNone(); setOpen(false); } : undefined} noneOn={onNone ? isNoColor(value) : undefined} />
+          <ColorPicker value={normHex(value) ?? "#000000"} onChange={onChange} onPreview={onPreview} swatches={swatches} onNone={onNone ? () => { onNone(); setOpen(false); } : undefined} noneOn={onNone ? isNoColor(value) : undefined} />
         </div>,
         document.body,
       )}
