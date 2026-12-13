@@ -69,7 +69,7 @@ const money = (n: number) => "฿" + (Math.round(n) || 0).toLocaleString("th-TH"
 const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 export function DocCalendar({
-  docs, cursor, onCursor, onPick, hint, unit: unitProp, onPickDay, selectedDay, disablePast = false, compact = false, onDropDay, onDayMenu, title, actions, focusWeeks, listRows, wrapItem, dragItems = false, settingsKey, settingsExtras,
+  docs, cursor, onCursor, onPick, hint, unit: unitProp, onPickDay, selectedDay, disablePast = false, compact = false, onDropDay, onDayMenu, title, actions, focusWeeks, listRows, wrapItem, dayBadge, dragItems = false, settingsKey, settingsExtras,
   zoom = true, zoomKey,
 }: {
   /** Ctrl + ลูกกลิ้ง / สองนิ้ว = เปลี่ยนระดับ สัปดาห์ ↔ เดือน ↔ 3 เดือน ↔ ปี (ค่าเริ่ม เปิด · false = ปิดเฉพาะหน้านี้) */
@@ -110,6 +110,8 @@ export function DocCalendar({
   wrapItem?: (doc: CalDoc, node: ReactNode) => ReactNode;
   /** (compact listRows + onDropDay) จับงานในปฏิทินลากไปวางวันอื่นได้ — ส่ง id ทาง dataTransfer "text/plain" (หน้าแม่อ่านใน onDropDay เหมือนลากการ์ด) */
   dragItems?: boolean;
+  /** (compact) ป้ายเล็กข้างเลขวัน เช่น จุดแดง "มีงานเลยกำหนด" — คืน null = ไม่มี */
+  dayBadge?: (day: string) => ReactNode;
 }) {
   const [dragDay, setDragDay] = useState<string | null>(null);
   const [openDay, setOpenDay] = useState<string | null>(null);   // (listRows) วันที่กดกางดูครบ
@@ -364,9 +366,10 @@ export function DocCalendar({
               {listRows ? (
                 <span className="flex min-w-0 items-baseline gap-1">
                   <span className={dayCls} style={dayStyle}>{d.getDate()}</span>
+                  {dayBadge?.(k)}
                   {hol && <span className="min-w-0 truncate text-[9px] text-rose-500">{hol}</span>}
                 </span>
-              ) : <span className={dayCls} style={dayStyle}>{d.getDate()}</span>}
+              ) : <><span className={dayCls} style={dayStyle}>{d.getDate()}</span>{dayBadge?.(k)}</>}
               {listRows ? (<>
                 {(openDay === k ? list : list.slice(0, rowsN)).map(rowOf)}
                 {list.length > rowsN && (

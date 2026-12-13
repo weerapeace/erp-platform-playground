@@ -15,7 +15,10 @@ import { buildStatusMeta, type WfStatusRow } from "@/lib/design-sheets-meta";
 import { SheetHoverSettingsPanel, SheetHoverWrap, useSheetHoverPref } from "./sheet-hover";
 import { MenuBar, type MenuDef, type MenuItem } from "@/components/menu-bar";
 import { FloatingDropdown } from "@/components/floating-dropdown";
-import { usePermission } from "@/components/auth";
+import { useAuth, usePermission } from "@/components/auth";
+import { todayBangkok } from "@/lib/date";
+import { dueSnoozed, dueTriggerStatuses, isDuePromptJob, setDueSnooze } from "@/lib/design-due-prompt";
+import type { DueApply } from "./due-prompt";
 import { Icon } from "@/components/icon";
 import { CampaignBoardPicker, useCanSendToBoard } from "@/components/campaign-board-send";
 import { SummaryListMenu } from "@/components/design-sheet-summary/list-menu";
@@ -68,6 +71,8 @@ const LineInboxDrawer = dynamic(() => import("./line-inbox").then((m) => m.LineI
 // 🔔 ป๊อปเตือนงานจากไลน์ — โหลดเมื่อจะเด้งจริงเท่านั้น
 const LineInboxReminder = dynamic(() => import("./line-inbox-reminder").then((m) => m.LineInboxReminder), { ssr: false });
 const LineInboxGroupSettings = dynamic(() => import("./line-inbox").then((m) => m.LineInboxGroupSettings), { ssr: false });
+// ⏰ ป๊อปถามงานถึงกำหนดส่ง (ยังอยู่ขั้นทำตัวอย่าง) — โหลดเมื่อจะเด้งจริง
+const DueDatePrompt = dynamic(() => import("./due-prompt").then((m) => m.DueDatePrompt), { ssr: false });
 const DesignSheetDetail = dynamic(() => import("@/components/design-sheet-detail").then((m) => m.DesignSheetsDetail), { ssr: false });
 // 💡 หน้าไอเดีย (Drafted) — โหลดเมื่อเปิดมุมมองนี้เท่านั้น (./ideas-view · เจ้าของขอ 2026-11-12)
 const IdeasView = dynamic(() => import("./ideas-view").then((m) => m.IdeasView), { ssr: false });
@@ -177,6 +182,13 @@ export function DesignDashboard() {
     if (!inboxCount.loaded || !canEdit || inboxCount.pending <= 0) return;
     setLineRemind(lineReminderSnoozed(inboxCount.latest) ? "done" : "open");
   }, [lineRemind, inboxOpen, createOpen, inboxCount.loaded, inboxCount.pending, inboxCount.latest, canEdit]);
+  // ⏰ ป๊อปถามงานถึงกำหนดส่ง (เจ้าของเลือก 2026-12-13): ถึง/เลยวันส่ง + ยังอยู่ขั้นทำตัวอย่าง → ส่งลูกค้าแล้ว / เลื่อนวัน / ยกเลิก
+  //   เด้งครั้งเดียวต่อการเปิดหน้า · เฉพาะคนแก้ใบงานได้ · ต่อคิวหลังป๊อปเตือนไลน์ (ไม่ซ้อนกัน) · "ถามอีกทีพรุ่งนี้" = เงียบทั้งวัน
+  //   กดงานแดงที่เลยกำหนดในปฏิทิน = เปิดป๊อปนี้เฉพาะงานนั้น (dueIds = ใบที่ถาม จับไว้ตอนเปิด)
+  const authUserId = useAuth().user?.id ?? null;
+  const [dueRemind, setDueRemind] = useState<"wait" | "open" | "done">("wait");
+  const [dueIds, setDueIds] = useState<string[] | null>(null);
+  const [dueAuto, setDueAuto] = useState(false);   // เปิดเองตอนเข้าหน้า (มีปุ่มถามอีกทีพรุ่งนี้) vs กดจากปฏิทิน
   // ใบงานบนบอร์ด (แก้ล่าสุดก่อน) ให้กล่องเลือกตอน "รวมกับงาน…" แนบรูปเข้าใบที่มีแล้ว — ไม่ต้องโหลดซ้ำ
   const mergeSheets = useMemo<MergeSheetOption[]>(() => sheets.map((s) => ({
     id: s.id, code: s.code, name: s.name, brand_name: s.brand_name, cover_url: s.cover_url, updated_at: s.updated_at,
@@ -646,6 +658,25 @@ export function DesignDashboard() {
       }));
   }, [scopedSheets, statusMeta, calLabel]);
   const sheetById = useMemo(() => new Map(scopedSheets.map((s) => [s.id, s])), [scopedSheets]);
+  // ⏰ งานที่ต้องถาม (ทุกแบรนด์ที่โหลดมา ไม่ขึ้นกับตัวกรอง) + วันในปฏิทินที่มีงานเลยกำหนด (จุดแดง)
+  const dueToday = todayBangkok();
+  const dueSet = useMemo(() => {
+    const trig = dueTriggerStatuses(statusMeta);
+    return new Set(sheets.filter((s) => isDuePromptJob(s, trig, dueToday)).map((s) => s.id));
+  }, [sheets, statusMeta, dueToday]);
+  const dueDays = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const s of scopedSheets) if (dueSet.has(s.id)) { const k = String(s.deadline).slice(0, 10); m.set(k, (m.get(k) ?? 0) + 1); }
+    return m;
+  }, [scopedSheets, dueSet]);
+  useEffect(() => {
+    if (dueRemind !== "wait" || loading || error || !canEdit) return;
+    if (lineRemind === "open" || inboxOpen || createOpen) return;   // ต่อคิวหลังป๊อปไลน์ / กล่องไลน์ / ฟอร์มสร้าง
+    if (lineRemind === "wait" && !(inboxCount.loaded && inboxCount.pending <= 0)) return;   // ป๊อปไลน์ยังตัดสินไม่เสร็จ
+    if (dueSet.size === 0 || dueSnoozed(authUserId, dueToday)) { setDueRemind("done"); return; }
+    setDueIds([...dueSet]); setDueAuto(true); setDueRemind("open");
+  }, [dueRemind, loading, error, canEdit, lineRemind, inboxOpen, createOpen, inboxCount.loaded, inboxCount.pending, dueSet, authUserId, dueToday]);
+  const closeDuePrompt = () => { setDueIds(null); setDueRemind("done"); };
   const filterCounts = useMemo(() => {
     const c = { all: scopedSheets.length, active: 0, urgent: 0, soon: 0, closed: 0, overdue: 0, due2: 0, await_quote: 0, nodl: 0, frame_nodate: 0, frame_overdue: 0 };
     for (const s of scopedSheets) for (const f of ["active", "urgent", "soon", "closed", "overdue", "due2", "await_quote", "nodl", "frame_nodate", "frame_overdue"] as const) if (passQuick(s, f)) c[f]++;
@@ -803,6 +834,48 @@ export function DesignDashboard() {
       setMovingSheetId(null);
     }
   }
+
+  // ⏰ ป๊อปถามงานถึงกำหนดส่ง → บันทึกผ่าน API ใบงานเดิม (ตรวจสถานะกับ workflow + ลงประวัติ จาก→เป็น ให้เอง)
+  //   เหตุผล (ถ้าพิมพ์) ลงคอมเมนต์ใบงาน · คืนฟังก์ชันย้อนกลับ (คืนค่าเดิมทีละใบ) · แจ้งผลมุมจอมีปุ่มย้อนกลับ
+  const applyDue: DueApply = async (actions) => {
+    const prev = new Map(actions.map((a) => { const s = sheets.find((x) => x.id === a.id); return [a.id, { status: s?.status, deadline: s?.deadline ?? null }]; }));
+    const patchOne = async (id: string, body: Record<string, unknown>) => {
+      const r = await apiFetch(`/api/design-sheets/${encodeURIComponent(id)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const j = await r.json().catch(() => ({})) as { error?: string | null };
+      if (!r.ok || j.error) throw new Error(j.error || t("บันทึกไม่สำเร็จ", "Couldn't save"));
+    };
+    const ok: typeof actions = [];
+    let failMsg = "";
+    for (const a of actions) {
+      try { await patchOne(a.id, a.patch); ok.push(a); }
+      catch (e) { failMsg = e instanceof Error ? e.message : String(e); }
+    }
+    if (ok.length) setSheets((items) => items.map((it) => { const a = ok.find((x) => x.id === it.id); return a ? { ...it, ...a.patch, updated_at: new Date().toISOString() } : it; }));
+    for (const a of ok) if (a.reason) {
+      const head = a.kind === "postpone" ? t(`เลื่อนกำหนดส่ง → ${a.patch.deadline}`, `Due date moved → ${a.patch.deadline}`) : t("ยกเลิกงาน", "Job cancelled");
+      void apiFetch(`/api/design-sheets/${encodeURIComponent(a.id)}/comments`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ body: `[${head}] ${a.reason}` }) }).catch(() => {});
+    }
+    if (!ok.length) { say("error", failMsg || t("บันทึกไม่สำเร็จ", "Couldn't save")); return null; }
+    let undone = false;
+    const undo = async () => {
+      if (undone) return; undone = true;
+      const back: string[] = [];
+      for (const a of ok) {
+        const p = prev.get(a.id); if (!p) continue;
+        const body: Record<string, unknown> = {};
+        if (a.patch.status !== undefined) body.status = p.status;
+        if (a.patch.deadline !== undefined) body.deadline = p.deadline ? String(p.deadline).slice(0, 10) : null;
+        try { await patchOne(a.id, body); back.push(a.id); } catch { /* แจ้งรวมด้านล่าง */ }
+      }
+      setSheets((items) => items.map((it) => { const p = back.includes(it.id) ? prev.get(it.id) : null; return p ? { ...it, status: p.status ?? it.status, deadline: p.deadline } : it; }));
+      if (back.length === ok.length) say("success", t(`ย้อนกลับแล้ว ${back.length} งาน`, `Undone ${back.length} job(s)`));
+      else say("error", t(`ย้อนกลับได้ ${back.length}/${ok.length} งาน — ลองแก้เองในใบงาน`, `Undid ${back.length}/${ok.length} — fix the rest in the job`));
+    };
+    const label = ok.length > 1 ? t(`บันทึกแล้ว ${ok.length} งาน`, `Saved ${ok.length} jobs`)
+      : ok[0].kind === "postpone" ? t("เลื่อนกำหนดส่งแล้ว", "Due date moved") : ok[0].kind === "cancel" ? t("ยกเลิกงานแล้ว", "Job cancelled") : t("ย้ายสถานะแล้ว", "Status moved");
+    say(ok.length < actions.length ? "error" : "success", ok.length < actions.length ? `${label} · ${t("บางงานไม่สำเร็จ", "some failed")}: ${failMsg}` : label, () => void undo());
+    return undo;
+  };
 
   function handleCardDragStart(event: DragEvent<HTMLDivElement>, sheet: DesignSheetListItem) {
     event.dataTransfer.setData("text/plain", sheet.id);
@@ -1144,7 +1217,11 @@ export function DesignDashboard() {
             <DocCalendar compact docs={calDocs} cursor={calCursor} onCursor={setCalCursor} unit={t("งาน", "jobs")}
               title={t("ปฏิทินกำหนดส่ง", "Deadlines")}
               focusWeeks={calPinOn && calStuck && !calFull ? 2 : undefined}
-              listRows={3} onPick={openDetail} dragItems
+              listRows={3} dragItems
+              onPick={(id) => { if (canEdit && dueSet.has(id)) { setDueAuto(false); setDueIds([id]); } else openDetail(id); }}
+              dayBadge={(day) => { const n = dueDays.get(day); return n ? (
+                <span title={t(`เลยกำหนด/ครบวันนี้ ${n} งาน — กดงานเพื่อเลือก ส่งแล้ว/เลื่อนวัน/ยกเลิก`, `${n} job(s) due — click one to mark sent / postpone / cancel`)}
+                  className="h-1.5 w-1.5 shrink-0 self-center rounded-full bg-rose-500" />) : null; }}
               wrapItem={(doc, node) => { const sh = sheetById.get(doc.id); return sh ? (
                 <SheetHoverWrap sheet={sh} pref={hoverPref} status={statusInfo.get(sh.status)} own={sheetIsOwn(sh)} off={!!draggingSheetId}
                   deadline={{ label: deadlineLabel(sh, statusMeta), tone: deadlineTone(sh, statusMeta) }}>{node}</SheetHoverWrap>) : node; }}
@@ -1520,6 +1597,16 @@ export function DesignDashboard() {
           onConvert={(it) => { setLineRemind("done"); convertFromInbox(it); }}
           onMerge={(it) => { setLineRemind("done"); setInboxMergeId(it.id); setInboxOpen(true); }}
           onChanged={() => setInboxKey((k) => k + 1)} />
+      )}
+
+      {/* ⏰ ป๊อปถามงานถึงกำหนดส่ง (ต่อคิวหลังป๊อปไลน์ · หรือกดงานแดงในปฏิทิน) */}
+      {dueIds && dueIds.length > 0 && (
+        <DueDatePrompt open ids={dueIds} sheets={sheets} statusMeta={statusMeta} calDocs={calDocs} today={dueToday}
+          onClose={closeDuePrompt} onApply={applyDue} onOpenSheet={(id) => openDetail(id)}
+          onSnooze={dueAuto ? () => {
+            setDueSnooze(authUserId, dueToday); closeDuePrompt();
+            say("success", t("ปิดไว้ก่อน — พรุ่งนี้จะถามอีกครั้ง", "Hidden for today — we'll ask again tomorrow"), () => { setDueSnooze(authUserId, null); });
+          } : undefined} />
       )}
 
       {/* ⚙️ ตั้งค่า › กลุ่มไลน์ส่งงาน (แอดมิน · ย้ายออกจากลิ้นชักงานจากไลน์) */}
