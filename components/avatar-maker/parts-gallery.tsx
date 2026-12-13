@@ -1,0 +1,140 @@
+"use client";
+/**
+ * แกลเลอรีคลังชิ้นส่วน (ของกลาง avatar-maker) — การ์ดรูปใหญ่บนตัวละคร
+ *   แท็บสถานะ: ใช้งานอยู่ / รออนุมัติ (มีจำนวน) / ไม่ผ่าน / ถังขยะ (แอดมิน)
+ *   กรองตามหมวดที่เลือกด้านบนอัตโนมัติ + "ทุกหมวด" · แอดมิน ✓ / ✕ บนการ์ดรออนุมัติ
+ *   กดการ์ด = ป๊อปแก้ (PartEditModal) · ลากเรียงลำดับ = ชิ้นที่ใช้งานอยู่ในหมวดเดียว
+ */
+import { useEffect, useState } from "react";
+import { useT } from "@/components/i18n";
+import { Icon } from "@/components/icon";
+import { ScrollTabs } from "@/components/scroll-tabs";
+import { ERPModal, ConfirmDialog } from "@/components/modal";
+import { useToast } from "@/components/toast";
+import { DragHandle, useDragReorder } from "@/components/sortable-list";
+import { avatarSrc } from "@/lib/r2-image";
+import { rowToExtra, type AvatarCategory, type AvatarExtraPart, type AvatarPartRow } from "@/lib/avatar-parts";
+import { AvatarPartThumb } from "./index";
+import { PartEditModal } from "./part-edit-modal";
+import { callParts, cfgWith, useCatLabel, type PartTab } from "./parts-common";
+
+export function PartsGallery({ cat, rows, extra, canManage, loading, error, reloadAll, reloadUse }: {
+  cat: AvatarCategory; rows: AvatarPartRow[]; extra: AvatarExtraPart[]; canManage: boolean;
+  loading: boolean; error: string | null; reloadAll: () => void; reloadUse: () => void;
+}) {
+  const t = useT(); const toast = useToast(); const catLabel = useCatLabel();
+  const [tabPick, setTabPick] = useState<PartTab | null>(null);
+  const [all, setAll] = useState(false);
+  const [editing, setEditing] = useState<AvatarPartRow | null>(null);
+  const [rejecting, setRejecting] = useState<AvatarPartRow | null>(null);
+  const [reason, setReason] = useState("");
+  const [trashing, setTrashing] = useState<AvatarPartRow | null>(null);
+  const [order, setOrder] = useState<string[] | null>(null);
+  // เปลี่ยนหมวดด้านบน = แกลเลอรีตามไปหมวดนั้น
+  useEffect(() => { setAll(false); setOrder(null); }, [cat]);
+
+  const counts: Record<PartTab, number> = { pending: 0, approved: 0, rejected: 0, trash: 0 };
+  for (const r of rows) counts[r.status]++;
+  const tab: PartTab = tabPick ?? (canManage && counts.pending ? "pending" : "approved");
+  const inCat = (r: AvatarPartRow) => all || r.category === cat;
+  let list = rows.filter((r) => r.status === tab && inCat(r));
+  if (order && tab === "approved") list = [...list].sort((x, y) => order.indexOf(x.id) - order.indexOf(y.id));
+  const canReorder = canManage && tab === "approved" && !all && list.length > 1;
+  const otherCats = all ? 0 : rows.filter((r) => r.status === tab && r.category !== cat).length;
+
+  const done = () => { reloadAll(); setOrder(null); };
+  const act = async (row: AvatarPartRow, action: "approve" | "reject" | "trash" | "restore", extraBody: Record<string, unknown> = {}) => {
+    try {
+      await callParts("PATCH", { id: row.id, action, ...extraBody });
+      done();
+      if (action === "trash" && canManage) toast.undo(t("ย้ายไปถังขยะแล้ว", "Moved to trash"), async () => { await callParts("PATCH", { id: row.id, action: "restore" }); done(); });
+      else toast.success(action === "approve" ? t("อนุมัติแล้ว · ทุกคนเลือกใช้ได้", "Approved. Everyone can use it now.") : action === "reject" ? t("ตีกลับแล้ว", "Rejected") : action === "restore" ? t("กู้คืนแล้ว", "Restored") : t("ลบแล้ว", "Deleted"));
+    } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
+  };
+  const drag = useDragReorder((from, to) => {
+    const ids = list.map((r) => r.id); const [m] = ids.splice(from, 1); ids.splice(to, 0, m);
+    setOrder(ids);
+    void callParts("PATCH", { action: "reorder", ids }).then(() => { reloadUse(); toast.success(t("เรียงลำดับแล้ว", "Order saved")); }).catch((e) => toast.error(e instanceof Error ? e.message : String(e)));
+  });
+
+  const tabs: { key: PartTab; label: string }[] = [
+    { key: "approved", label: t("ใช้งานอยู่", "In use") }, { key: "pending", label: t("รออนุมัติ", "Pending") },
+    { key: "rejected", label: t("ไม่ผ่าน", "Rejected") }, ...(canManage ? [{ key: "trash" as PartTab, label: t("ถังขยะ", "Trash") }] : []),
+  ];
+  const fChip = (on: boolean) => `h-7 rounded-full px-3 text-xs ${on ? "bg-slate-800 text-white" : "border border-slate-300 bg-white text-slate-600 hover:bg-slate-50"}`;
+  const iconBtn = "inline-flex h-7 w-7 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 hover:bg-slate-50";
+
+  return (
+    <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-base font-semibold text-slate-800">{t("คลังชิ้นส่วน", "Parts library")}</h2>
+        <div className="flex gap-1">
+          <button type="button" className={fChip(!all)} onClick={() => { setAll(false); setOrder(null); }}>{catLabel(cat)}</button>
+          <button type="button" className={fChip(all)} onClick={() => { setAll(true); setOrder(null); }}>{t("ทุกหมวด", "All categories")}</button>
+        </div>
+      </div>
+      <ScrollTabs ariaLabel={t("สถานะชิ้นส่วน", "Part status")} activeKey={tab} onChange={(k) => { setTabPick(k as PartTab); setOrder(null); }}
+        items={tabs.map((x) => ({ key: x.key, label: x.label, count: x.key === "pending" && counts.pending ? counts.pending : null }))} />
+      {!canManage && <p className="text-[11px] text-slate-500">{t("รายการที่คุณส่ง + ชิ้นที่อนุมัติแล้ว · แอดมินเป็นคนอนุมัติ", "Your submissions and approved parts. An admin approves new parts.")}</p>}
+      {canManage && tab === "approved" && list.length > 1 && <p className="text-[11px] text-slate-500">{all ? t("เลือกหมวดเดียวก่อน แล้วลากเรียงลำดับได้", "Pick one category to drag and reorder.") : t("ลากที่หูจับมุมการ์ดเพื่อเรียงลำดับ", "Drag the handle on a card to reorder.")}</p>}
+      {loading && !rows.length ? <div className="py-8 text-center text-sm text-slate-400">{t("กำลังโหลด…", "Loading…")}</div>
+        : error ? <div className="py-8 text-center text-sm text-red-600">{t("โหลดคลังชิ้นส่วนไม่สำเร็จ", "Couldn't load the parts library")} <button type="button" className="underline" onClick={reloadAll}>{t("ลองใหม่", "Retry")}</button></div>
+        : !list.length ? (
+          <div className="py-8 text-center text-sm text-slate-400">
+            {tab === "pending" ? t("ยังไม่มีชิ้นที่รออนุมัติในหมวดนี้", "Nothing waiting in this category") : t("ไม่มีรายการ", "Nothing here")}
+            {otherCats > 0 && <div className="mt-2"><button type="button" className="text-xs text-blue-600 underline" onClick={() => setAll(true)}>{t(`มีในหมวดอื่น ${otherCats} ชิ้น · ดูทุกหมวด`, `${otherCats} in other categories. See all`)}</button></div>}
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+            {list.map((r, i) => {
+              const ex = rowToExtra(r); const g = r.gender ?? "f"; const ext = [...extra, ex];
+              const editable = r.status !== "trash" && (canManage || r.status !== "approved");
+              const canDelete = r.status !== "trash" && (canManage || r.status !== "approved");
+              return (
+                <div key={r.id} {...(canReorder ? drag.rowProps(i) : {})}
+                  className={`group relative flex flex-col items-center rounded-2xl border border-slate-200 bg-white p-2.5 transition-shadow hover:shadow-md ${canReorder ? drag.rowCls(i) : ""}`}>
+                  {canReorder && <DragHandle {...drag.handleProps(i)} title={t("ลากเรียงลำดับ", "Drag to reorder")} className="absolute left-1.5 top-1.5 z-10" />}
+                  {canManage && (r.status === "pending" || r.status === "rejected") && (
+                    <div className="absolute right-1.5 top-1.5 z-10 flex gap-1">
+                      <button type="button" onClick={() => act(r, "approve")} title={t("อนุมัติ", "Approve")} aria-label={t("อนุมัติ", "Approve")}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-emerald-600 text-white shadow-sm hover:bg-emerald-700"><Icon name="check" /></button>
+                      {r.status === "pending" && <button type="button" onClick={() => { setRejecting(r); setReason(""); }} title={t("ไม่ผ่าน", "Reject")} aria-label={t("ไม่ผ่าน", "Reject")}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white text-red-600 shadow-sm ring-1 ring-red-200 hover:bg-red-50"><Icon name="x" /></button>}
+                    </div>
+                  )}
+                  <button type="button" onClick={editable ? () => setEditing(r) : undefined} disabled={!editable} title={editable ? t("กดเพื่อแก้", "Click to edit") : undefined}
+                    className="flex w-full flex-col items-center gap-1.5 rounded-xl pt-1 text-center disabled:cursor-default">
+                    <AvatarPartThumb config={cfgWith(r.category, g, r.part_key, ext)} cat={r.category} extra={ext} size={104} className="transition-transform group-hover:scale-[1.03]" />
+                    <span className="line-clamp-1 w-full text-sm font-medium text-slate-800">{t(r.name_th, r.name_en || r.name_th)}</span>
+                    <span className="line-clamp-1 w-full text-[11px] text-slate-500">
+                      {all ? `${catLabel(r.category)} · ` : ""}{r.gender ? `${r.gender === "f" ? t("ผู้หญิง", "Female") : t("ผู้ชาย", "Male")} · ` : ""}{r.submitted_by_name || new Date(r.created_at).toLocaleDateString()}
+                    </span>
+                  </button>
+                  {r.status === "rejected" && r.reject_reason && <div className="mt-1 line-clamp-2 w-full text-center text-[11px] text-red-600">{r.reject_reason}</div>}
+                  <div className="mt-1.5 flex gap-1 opacity-80 group-hover:opacity-100">
+                    {editable && <button type="button" className={iconBtn} onClick={() => setEditing(r)} title={t("แก้", "Edit")} aria-label={t("แก้", "Edit")}><Icon name="edit" /></button>}
+                    {r.source_key && <a className={iconBtn} href={avatarSrc(r.source_key) ?? "#"} target="_blank" rel="noreferrer" title={t("รูปต้นฉบับ", "Source image")} aria-label={t("รูปต้นฉบับ", "Source image")}><Icon name="photo" /></a>}
+                    {canDelete && <button type="button" className={`${iconBtn} hover:text-red-600`} onClick={() => setTrashing(r)} title={t("ลบ", "Delete")} aria-label={t("ลบ", "Delete")}><Icon name="trash" /></button>}
+                    {canManage && r.status === "trash" && <button type="button" className="inline-flex h-7 items-center gap-1 rounded-full border border-slate-300 bg-white px-2.5 text-xs hover:bg-slate-50" onClick={() => act(r, "restore")}><Icon name="arrow-back-up" /> {t("กู้คืน", "Restore")}</button>}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      <p className="text-[11px] text-slate-400">{t("อนุมัติแล้ว = ทุกคนเห็นในตัวแต่งตัวละครทันที · ลบ = ย้ายไปถังขยะ กู้คืนได้ · ทุกการกดลงประวัติ", "Approved parts show up for everyone right away. Deleting moves a part to trash, where it can be restored. Every action is logged.")}</p>
+
+      {editing && <PartEditModal row={editing} onClose={() => setEditing(null)} onSaved={done} />}
+      <ERPModal open={!!rejecting} onClose={() => setRejecting(null)} title={t("ไม่ผ่าน — บอกเหตุผล", "Reject: add a reason")} size="sm"
+        footer={<div className="flex justify-end gap-2"><button type="button" onClick={() => setRejecting(null)} className="h-9 rounded-lg border border-slate-300 px-4 text-sm">{t("ยกเลิก", "Cancel")}</button>
+          <button type="button" onClick={() => { const r = rejecting!; setRejecting(null); void act(r, "reject", { reason }); }} className="h-9 rounded-lg bg-red-600 px-4 text-sm font-semibold text-white">{t("ตีกลับ", "Reject")}</button></div>}>
+        <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={3} placeholder={t("เช่น ขอบผมยังมีพื้นขาวติด ลองเก็บขอบอีกนิด", "Like: white edges around the hair, touch it up a bit more")} className="w-full rounded-lg border border-slate-300 p-2 text-sm" />
+      </ERPModal>
+      <ConfirmDialog open={!!trashing} onClose={() => setTrashing(null)} variant="danger"
+        title={t("ลบชิ้นส่วนนี้?", "Delete this part?")}
+        message={canManage ? t("ย้ายไปถังขยะ (กู้คืนได้) · คนที่ใช้ชิ้นนี้อยู่จะกลับเป็นแบบเริ่มต้นของหมวด", "It moves to trash and can be restored. People using it go back to the default for that category.")
+          : t("ลบชิ้นที่คุณส่ง · กู้คืนเองไม่ได้ (ให้แอดมินกู้คืนได้)", "Deletes your submission. Only an admin can restore it.")}
+        confirmText={t("ลบ", "Delete")} onConfirm={() => { const r = trashing!; setTrashing(null); void act(r, "trash"); }} />
+    </section>
+  );
+}
