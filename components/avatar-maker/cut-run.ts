@@ -2,6 +2,7 @@
  * ตัดชิ้นส่วนในเบราว์เซอร์ (ใช้ lib/avatar-cut) — รูป AI → ชั้นชิ้นส่วน 362×620 + รูป AI ที่วางตรงแล้ว 362×620 (ไว้ให้พู่กัน "คืนส่วนที่ลบ")
  */
 import { AVATAR_H, AVATAR_W, type AvatarCategory, type AvatarGender } from "@/lib/avatar-parts";
+import { placeTransform, resolvePlace, type PartPlace } from "@/lib/avatar-place";
 import { CUT_CROP, CUT_H, CUT_W, alignToBase, cropToAvatar, cutPart, removeSolidBg, warpImage, type CutOptions } from "@/lib/avatar-cut";
 
 function pixelsOf(src: CanvasImageSource): Uint8ClampedArray {
@@ -79,8 +80,8 @@ export async function urlToImageData(src: string): Promise<ImageData> {
 // ── อัปโหลดเฉพาะชิ้น (ไม่มีตัว) ──────────────────────────────────────────────────────────
 /** cut = ลบพื้นแล้ว · raw = รูปเดิม (ไว้ให้พู่กัน "คืน") · ครอปพอดีชิ้นแล้วทั้งคู่ */
 export type PartImage = { cut: ImageData; raw: ImageData; url: string };
-/** วางชิ้นบนตัวละคร 362×620: กึ่งกลางแนวนอน cx · ขอบบน top · กว้าง w */
-export type PartPlace = { cx: number; top: number; w: number };
+/** วางชิ้นบนตัวละคร 362×620: กึ่งกลางแนวนอน cx · ขอบบน top · กว้าง w · สูง h · หมุน rot · กลับซ้ายขวา flip (lib/avatar-place) */
+export type { PartPlace } from "@/lib/avatar-place";
 export const PART_PLACE_DEFAULT: Record<AvatarCategory, PartPlace> = {
   hair: { cx: 183, top: 92, w: 262 }, hat: { cx: 183, top: 58, w: 236 }, outfit: { cx: 183, top: 292, w: 230 },
   eyes: { cx: 183, top: 205, w: 150 }, brows: { cx: 183, top: 185, w: 150 }, mouth: { cx: 183, top: 250, w: 60 }, facc: { cx: 183, top: 190, w: 170 },
@@ -111,8 +112,9 @@ export function placePart(part: PartImage, pl: PartPlace): { layer: ImageData; s
     const src = document.createElement("canvas"); src.width = d.width; src.height = d.height; src.getContext("2d")!.putImageData(d, 0, 0);
     const c = document.createElement("canvas"); c.width = AVATAR_W; c.height = AVATAR_H;
     const x = c.getContext("2d", { willReadFrequently: true })!; x.imageSmoothingQuality = "high";
-    const hh = (pl.w * d.height) / d.width;
-    x.drawImage(src, pl.cx - pl.w / 2, pl.top, pl.w, hh);
+    const t = placeTransform(resolvePlace(pl, d.height / d.width), d.width, d.height);
+    x.translate(t.tx, t.ty); x.rotate(t.rad); x.scale(t.sx, t.sy);
+    x.drawImage(src, -d.width / 2, -d.height / 2);
     return x.getImageData(0, 0, AVATAR_W, AVATAR_H);
   };
   return { layer: draw(part.cut), source: draw(part.raw) };

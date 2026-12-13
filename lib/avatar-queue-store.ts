@@ -15,7 +15,8 @@ export type SavedQueueItem = {
   cat: AvatarCategory; g: AvatarGender;
   nameTh: string; nameEn: string;
   solid: boolean; clipHair: boolean;
-  place: { cx: number; top: number; w: number } | null;
+  /** ตำแหน่งวางแบบ B (lib/avatar-place.PartPlace · ของเก่า {cx,top,w} ใช้ได้) */
+  place: { cx: number; top: number; w: number; h?: number; rot?: number; flip?: boolean } | null;
   sent: boolean;
   /** แผนที่โซนสี (lib/avatar-zones) ของแบบ A/B · ความเข้มสีหลักเข้ม */
   zonesA?: Uint8Array | null; zonesB?: Uint8Array | null; dark?: number;

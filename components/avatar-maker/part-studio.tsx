@@ -22,6 +22,23 @@ import { AvatarPartThumb, AvatarView, avatarStageStyle } from "./index";
 import { CutEditor } from "./cut-editor";
 import { PART_PLACE_DEFAULT, urlToImageData } from "./cut-run";
 import { PlacePart } from "./place-part";
+import { supabaseBrowser } from "@/lib/supabase-browser";
+
+/** รูปโปร่ง 1×1 — ใช้ "ซ่อน" หมวดที่กำลังวางในตัวละครจาง ๆ (ทับด้านบนตอนวาง) */
+const BLANK_PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+/** ตัวละครที่ผู้ใช้แต่งไว้ (user_profiles.avatar_config) — ไม่มี = null */
+function useMySavedAvatar() {
+  const [raw, setRaw] = useState<unknown>(null);
+  useEffect(() => {
+    let live = true;
+    void supabaseBrowser.auth.getUser().then(({ data }) => {
+      const id = data.user?.id; if (!id || !live) return;
+      void supabaseBrowser.from("user_profiles").select("avatar_config").eq("id", id).maybeSingle().then(({ data: p }) => { if (live) setRaw((p as { avatar_config?: unknown } | null)?.avatar_config ?? null); });
+    });
+    return () => { live = false; };
+  }, []);
+  return raw;
+}
 import { CATS, PREVIEW_ID, baseCfg, cfgWith, chipCls, fringeTone, useCatLabel } from "./parts-common";
 import { curKindOf, curOf, statusOf, usePartQueue, zonesUrl, type Cand, type Kind } from "./part-queue";
 import { ZONE_2, ZONE_3, type ColourMode } from "@/lib/avatar-zones";
@@ -94,6 +111,10 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
   const [tryPick, setTryPick] = useState<string | null>(null);
   const [tint, setTint] = useState<string | null>(null);
   useEffect(() => { setTryPick(null); setTint(null); }, [it?.id, cat]);
+  // ตอนวางแบบ B: ตัวละครจริงของฉัน (หรือตัวอย่าง) จาง ๆ ทับด้านบน โดยซ่อนหมวดที่กำลังวาง
+  const mySaved = useMySavedAvatar();
+  const overlayExtra = useMemo<AvatarExtraPart[]>(() => [...extra, { id: "u-place-hide", cat, g: null, th: "", en: "", src: BLANK_PNG }], [extra, cat]);
+  const overlayCfg = useMemo(() => normalizeAvatar({ ...(mySaved && typeof mySaved === "object" ? mySaved : baseCfg(g)), g, [cat]: "u-place-hide" }, overlayExtra), [mySaved, g, cat, overlayExtra]);
 
   /** หมวด/เพศ/ตัวเลือก: แก้รายการที่เปิดอยู่ + จำเป็นค่าเริ่มของรูปถัดไป */
   const setOpt = (patch: Partial<typeof defaults>) => { setDefaults((d) => ({ ...d, ...patch })); if (it) q.update(it.id, patch); };
@@ -359,7 +380,8 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
                   ) : (
                     <>
                       {/* ตัวเก็บขอบของ A และ B อยู่ค้างไว้ทั้งคู่ (ซ่อนอันที่ไม่ได้ดู) — สลับไปมาแล้วรอยเก็บขอบ/ย้อนกลับไม่หาย */}
-                      {placing && <PlacePart part={it.part!} baseSrc={baseSrc} value={it.place!} initial={PART_PLACE_DEFAULT[cat]} onChange={(p) => q.setPlace(it.id, p)} />}
+                      {placing && <PlacePart part={it.part!} baseSrc={baseSrc} value={it.place!} initial={PART_PLACE_DEFAULT[cat]} onChange={(p) => q.setPlace(it.id, p)}
+                        overlay={<AvatarView config={overlayCfg} extra={overlayExtra} className="h-full w-full" />} />}
                       {it.a && <div className={curKey === "a" ? "" : "hidden"}><CutEditor key={`${it.id}a`} layer={it.a.orig} source={it.a.source} baseSrc={baseSrc} onChange={(d) => q.setLayer(it.id, "a", d)} {...zoneProps("a")} /></div>}
                       {it.b && <div className={curKey === "b" && !placing ? "" : "hidden"}><CutEditor key={`${it.id}b`} layer={it.b.orig} source={it.b.source} baseSrc={baseSrc} onChange={(d) => q.setLayer(it.id, "b", d)} {...zoneProps("b")} /></div>}
                       {placing && <p className="text-[11px] text-slate-500">{t("วางพอดีแล้วกด เก็บขอบ ด้านบน เพื่อเก็บรายละเอียด", "When it fits, switch to Touch up above to clean the edges.")}</p>}

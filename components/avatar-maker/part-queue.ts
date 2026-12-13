@@ -13,6 +13,7 @@ import { fillNames, type PartName } from "@/lib/avatar-name-list";
 import { clearAvatarQueue, loadAvatarQueue, saveAvatarQueue, type SavedQueue, type SavedQueueItem } from "@/lib/avatar-queue-store";
 import { PART_PLACE_DEFAULT, alignAiImage, cutFromWarped, imageDataToBlob, imageDataToUrl, loadPartOnly, placePart, urlToImageData, type PartImage, type PartPlace } from "./cut-run";
 import { callParts } from "./parts-common";
+import { normalizePlace } from "@/lib/avatar-place";
 import { ZONE_2, ZONE_3, ZONE_DARK_DEFAULT, autoZonesFor, encodeZones, isColourMode, normalizeZoneInfo, type ColourMode, type ZoneInfo } from "@/lib/avatar-zones";
 import { AVATAR_H, AVATAR_W } from "@/lib/avatar-parts";
 
@@ -295,7 +296,7 @@ export function usePartQueue(defaults: QDefaults) {
   const restore = () => {
     const q = offer; if (!q) return;
     const made = q.items.map((s) => {
-      pending.current.set(s.id, { editA: s.editA, editB: s.editB, place: s.place, zonesA: s.zonesA ?? null, zonesB: s.zonesB ?? null });
+      pending.current.set(s.id, { editA: s.editA, editB: s.editB, place: normalizePlace(s.place), zonesA: s.zonesA ?? null, zonesB: s.zonesB ?? null });
       return blank({
         id: s.id, fileA: s.fileA ? new File([s.fileA], "a.png", { type: s.fileA.type || "image/png" }) : null, fileB: s.fileB ? new File([s.fileB], "b.png", { type: s.fileB.type || "image/png" }) : null,
         variant: s.variant, cat: s.cat, g: s.g, nameTh: s.nameTh, nameEn: s.nameEn, solid: s.solid, clipHair: s.clipHair, sent: s.sent, dark: s.dark ?? ZONE_DARK_DEFAULT, zinfo: normalizeZoneInfo(s.zinfo), fullBody: !!s.fullBody, cmode: isColourMode(s.cmode) ? s.cmode : null,
