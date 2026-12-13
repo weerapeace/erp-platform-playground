@@ -17,7 +17,7 @@ import { Icon } from "@/components/icon";
 import { shortcutKey } from "@/lib/shortcut-key";
 import { cleanFringe, combineMask, floodRegion, WAND_EDGE_DEFAULT } from "@/lib/avatar-cut";
 import { urlToImageData } from "./cut-run";
-import { autoZones, type ZoneInfo, type ZoneValue } from "@/lib/avatar-zones";
+import { autoZonesFor, keyUnmatched, type ColourMode, type ZoneInfo, type ZoneValue } from "@/lib/avatar-zones";
 import { ZONE_RGB, ZoneBar } from "./zone-bar";
 
 type Pt = { x: number; y: number; h?: { x: number; y: number } };
@@ -36,7 +36,7 @@ function tracePath(x: CanvasRenderingContext2D, pts: Pt[], close: boolean) {
   if (close && pts.length > 2) { seg(pts[pts.length - 1], pts[0]); x.closePath(); }
 }
 
-export function CutEditor({ layer, source, baseSrc, onChange, zones, zoneMode = "cloth", onZones, dark, onDark, zoneInfo, onZoneInfo }: {
+export function CutEditor({ layer, source, baseSrc, onChange, zones, zoneMode = "cloth", onZones, dark, onDark, zoneInfo, onZoneInfo, colourMode }: {
   layer: ImageData;
   /** รูปเดิมที่วางตรงแล้ว 362×620 — ไม่มี = ใช้ได้แค่ยางลบ */
   source: ImageData | null;
@@ -53,6 +53,8 @@ export function CutEditor({ layer, source, baseSrc, onChange, zones, zoneMode = 
   dark?: number; onDark?: (v: number) => void;
   /** ชื่อโซน + สีตั้งต้นต่อชิ้น (lib/avatar-zones.ZoneInfo) */
   zoneInfo?: ZoneInfo; onZoneInfo?: (v: ZoneInfo | undefined) => void;
+  /** โหมดสีของชิ้น: key = แบ่งโซนจากสีคีย์ + ลายเตือนจุดที่ไม่ตรงสีคีย์ · finished = หาแค่ผิว */
+  colourMode?: ColourMode | null;
 }) {
   const t = useT();
   const W = layer.width, H = layer.height;
@@ -64,7 +66,8 @@ export function CutEditor({ layer, source, baseSrc, onChange, zones, zoneMode = 
   const undoZ = useRef<(Uint8Array | null)[]>([]);
   const zw = useRef<Uint8Array | null>(zones ? Uint8Array.from(zones) : null);
   const zc = useRef<HTMLCanvasElement>(null);
-  const [showZones, setShowZones] = useState(false);
+  const [showZones, setShowZones] = useState(colourMode === "key");
+  const [warnN, setWarnN] = useState(0);
   const [zoneVal, setZoneVal] = useState<ZoneValue>(1);
   const basePx = useRef<Uint8ClampedArray | null>(null);
   const mask = useRef<Uint8Array | null>(null);
@@ -97,23 +100,32 @@ export function CutEditor({ layer, source, baseSrc, onChange, zones, zoneMode = 
   const drawZones = () => {
     const c = zc.current, z = zw.current; if (!c) return;
     const x = c.getContext("2d")!; x.clearRect(0, 0, W, H);
-    if (!z || !showZones) return;
+    if (!z || !showZones) { setWarnN(0); return; }
     const im = x.createImageData(W, H), o = im.data, a = work.current.data;
+    // โหมดสีคีย์: จุดที่ไม่ตรงสีคีย์ = ลายแดงทแยง (ให้ใช้ เลือกอัตโนมัติ ใส่โซน)
+    const warn = colourMode === "key" ? keyUnmatched(a, z) : null; let wn = 0;
     for (let p = 0; p < z.length; p++) {
       const v = z[p]; if (!v || a[p * 4 + 3] < 24) continue;
       const rgb = ZONE_RGB[v]; const px = p % W, py = (p / W) | 0, on = (px + py) % 6 < 2, i = p * 4;
       o[i] = rgb[0]; o[i + 1] = rgb[1]; o[i + 2] = rgb[2]; o[i + 3] = on ? 190 : 45;
     }
+    if (warn) for (let p = 0; p < warn.length; p++) {
+      if (!warn[p]) continue; wn++;
+      const px = p % W, py = (p / W) | 0, i = p * 4, on = (px - py + 600) % 4 < 2;
+      o[i] = 220; o[i + 1] = 38; o[i + 2] = 38; o[i + 3] = on ? 230 : 90;
+    }
+    setWarnN(wn);
     x.putImageData(im, 0, 0);
   };
   const paint = () => { cv.current?.getContext("2d")?.putImageData(work.current, 0, 0); drawZones(); };
-  const commit = () => { onChange(work.current); if (onZones && zw.current) onZones(Uint8Array.from(zw.current)); bump((n) => n + 1); };
+  const lastSent = useRef<Uint8Array | null>(null);
+  const commit = () => { onChange(work.current); if (onZones && zw.current) { const z = Uint8Array.from(zw.current); lastSent.current = z; onZones(z); } bump((n) => n + 1); };
   const pushUndo = () => {
     undo.current.push(new Uint8ClampedArray(work.current.data)); undoZ.current.push(zw.current ? Uint8Array.from(zw.current) : null);
     if (undo.current.length > 40) { undo.current.shift(); undoZ.current.shift(); }
   };
   const popUndo = () => { const p = undo.current.pop(); const z = undoZ.current.pop(); return p ? { p, z: z ?? null } : null; };
-  const ensureZones = () => { if (!zw.current) zw.current = autoZones(work.current.data, zoneMode, W); return zw.current; };
+  const ensureZones = () => { if (!zw.current) zw.current = autoZonesFor(work.current.data, zoneMode, colourMode, W); return zw.current; };
 
   useEffect(() => {
     work.current = new ImageData(new Uint8ClampedArray(layer.data), W, H);
@@ -121,6 +133,12 @@ export function CutEditor({ layer, source, baseSrc, onChange, zones, zoneMode = 
     undo.current = []; undoZ.current = []; paint(); bump((n) => n + 1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layer]);
+  // แผนที่โซนเปลี่ยนจากข้างนอก (เช่น เปลี่ยนโหมดสี / แบ่งโซนจากสีคีย์) → ใช้ตามนั้น
+  useEffect(() => {
+    if (!zones || zones === lastSent.current) return;
+    zw.current = Uint8Array.from(zones); paint(); bump((n) => n + 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [zones]);
   useEffect(() => { let live = true; urlToImageData(baseSrc).then((d) => { if (live) basePx.current = d.data; }).catch(() => {}); return () => { live = false; }; }, [baseSrc]);
 
   // กรอบที่เลือก → หน้ากาก (1 = อยู่ในกรอบ)
@@ -339,7 +357,7 @@ export function CutEditor({ layer, source, baseSrc, onChange, zones, zoneMode = 
   const pickZone = (v: ZoneValue) => { ensureZones(); setZoneVal(v); setBrushTool("zone"); setTool(tool === "wand" ? "wand" : "zone"); setShowZones(true); };
   const zonesAll = (how: "auto" | "keep") => {
     pushUndo();
-    zw.current = how === "auto" ? autoZones(work.current.data, zoneMode, W) : new Uint8Array(W * H);
+    zw.current = how === "auto" ? autoZonesFor(work.current.data, zoneMode, colourMode, W) : new Uint8Array(W * H);
     setShowZones(true); paint(); commit();
   };
   const cursor = space.current || drag.current?.k === "pan" ? "grab" : penTool ? "crosshair" : "none";
@@ -397,6 +415,13 @@ export function CutEditor({ layer, source, baseSrc, onChange, zones, zoneMode = 
         <ZoneBar show={showZones} onShow={(v) => { if (v) ensureZones(); setShowZones(v); }} zone={tool === "zone" || (tool === "wand" && brushTool === "zone") ? zoneVal : null} onZone={pickZone}
           canFill={hasSel && (tool === "zone" || (tool === "wand" && brushTool === "zone"))} onFill={() => fillSel("zone")} onAuto={() => zonesAll("auto")} onKeepAll={() => zonesAll("keep")}
           hasMap={!!zw.current} dark={dark} onDark={onDark} info={zoneInfo} onInfo={onZoneInfo} />
+      )}
+      {onZones && colourMode && showZones && (
+        <div className={`text-xs ${warnN ? "text-red-600" : "text-emerald-700"}`}>
+          {colourMode === "finished" ? t("ชุดสำเร็จ: ระบบหาผิวให้แล้ว (ลายส้ม) ที่เหลือคงสีเดิม", "Finished colors: skin was found for you (orange stripes); everything else keeps its color.")
+            : warnN ? t(`มี ${warnN.toLocaleString()} จุดที่ไม่ตรงสีคีย์ (ลายแดง) · ใช้ เลือกอัตโนมัติ + พู่กันโซน ใส่โซนให้`, `${warnN.toLocaleString()} pixels don't match a key color (red stripes). Use Auto select with a zone brush to set their zone.`)
+            : t("ทุกจุดตรงสีคีย์แล้ว", "Every pixel matches a key color.")}
+        </div>
       )}
       {msg && <div className="text-xs text-slate-600">{msg}</div>}
       <div ref={box} className="max-h-[70vh] overflow-auto rounded-xl border border-slate-200 bg-[repeating-conic-gradient(#f1f5f9_0_25%,#fff_0_50%)] bg-[length:16px_16px]">

@@ -231,3 +231,14 @@ describe("held item + full-body outfit", () => {
     expect(AVATAR_NECK_Y).toBeGreaterThan(300);
   });
 });
+
+import { AVATAR_PROMPTS_PART, avatarModePrompt, avatarMultiPrompt } from "@/lib/avatar-parts";
+describe("colour-mode prompts", () => {
+  it("adds the key / finished colour rule for A and B", () => {
+    expect(avatarModePrompt("outfit", true, null)).toBe(AVATAR_PROMPTS_PART.outfit);
+    const k = avatarModePrompt("outfit", false, "key");
+    for (const hex of ["#D4D4D4", "#29B6F6", "#E040FB", "#FFCCAA"]) expect(k).toContain(hex);
+    expect(avatarModePrompt("held", true, "finished")).toContain("#FFCCAA");
+    expect(avatarMultiPrompt("hat", 3, true, "key")).toContain("#E040FB");
+  });
+});

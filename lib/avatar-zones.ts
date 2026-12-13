@@ -5,6 +5,8 @@
  *   autoZones = เดาโซนแบบที่ระบบระบายสีอยู่วันนี้ (tintCloth/tintHair) ใช้เป็นจุดตั้งต้นให้คนแก้
  *   tintZones = ระบายตามโซน (สีหลัก/เข้ม/ผิว/สีที่ 2 ใช้ไล่เฉดแบบผม เก็บเงา+เส้นขอบ · คงสีเดิม = รูปเดิม)
  *   ZoneInfo = สีตั้งต้น + ชื่อโซน (ไทย/อังกฤษ) ต่อชิ้น ที่คนอัปโหลดตั้ง (เก็บใน meta.zone_info) — normalizeZoneInfo
+ *   โหมดสี (meta.colour_mode): key = AI วาดด้วยสีคีย์ (เทา/ฟ้า/ม่วงชมพู/พีช) → keyZones แยกโซนตามสี · finished = สีสำเร็จ → finishedZones หาแค่ผิว
+ *     ระบายแบบ keyed = เก็บความสว่างเทียบกับสีคีย์ (เงาอยู่ครบ) · keyUnmatched = จุดที่ไม่ตรงสีคีย์ (ลายเตือนในตัวเก็บขอบ)
  *   ชิ้นที่ไม่มีแผนที่โซน = ระบายอัตโนมัติแบบเดิม (ไม่กระทบของเก่า)
  */
 import { hexToRgb, tintFlat, tintHair } from "@/lib/avatar-tint";
@@ -63,7 +65,8 @@ export const darkerHex = (hex: string, k = ZONE_DARK_DEFAULT) => toHex(hexToRgb(
 export const clampDark = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? Math.max(0.3, Math.min(0.95, Math.round(n * 100) / 100)) : ZONE_DARK_DEFAULT; };
 
 /** ระบายสีชิ้นตามโซน (แก้ d ในที่) · main ว่าง = ไม่ระบายสีหลัก/เข้ม (คงเดิม) */
-export function tintZones(d: Px, z: Uint8Array, o: { main: string; dark?: number; skin: string; c2?: string; c3?: string; flat?: boolean }) {
+export function tintZones(d: Px, z: Uint8Array, o: { main: string; dark?: number; skin: string; c2?: string; c3?: string; flat?: boolean; /** ชิ้นแบบสีคีย์/สีสำเร็จ: ระบายเทียบความสว่างกับสีคีย์ */ keyed?: boolean }) {
+  if (o.keyed) { tintKeyed(d, z, o); return; }
   const orig = Uint8ClampedArray.from(d);
   const layer = (hex: string | null) => {
     if (!hex) return null;
@@ -110,4 +113,77 @@ export function normalizeZoneInfo(raw: unknown): ZoneInfo | undefined {
   if (Object.keys(colors).length) out.colors = colors;
   if (Object.keys(names).length) out.names = names;
   return out.colors || out.names ? out : undefined;
+}
+
+// ── โหมดสีคีย์ / สีสำเร็จ ─────────────────────────────────────────────────────────────
+export type ColourMode = "key" | "finished";
+export const isColourMode = (v: unknown): v is ColourMode => v === "key" || v === "finished";
+/** สีคีย์ที่บอก AI ใน prompt (AI วาดไม่ตรงเป๊ะ → แยกด้วยช่วงสี) */
+export const KEY_COLORS = { main: "#D4D4D4", c2: "#29B6F6", c3: "#E040FB", skin: "#FFCCAA" } as const;
+const lumOf = (r: number, g: number, b: number) => 0.299 * r + 0.587 * g + 0.114 * b;
+/** สี → [hue 0-360, sat 0-1 (แบบ HSV), value 0-1] */
+function hsv(r: number, g: number, b: number): [number, number, number] {
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+  let h = 0;
+  if (d) h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  h *= 60; if (h < 0) h += 360;
+  return [h, mx ? d / mx : 0, mx / 255];
+}
+const near = (r: number, g: number, b: number, hex: string, tol: number) => { const k = hexToRgb(hex); return Math.abs(r - k[0]) + Math.abs(g - k[1]) + Math.abs(b - k[2]) <= tol; };
+/** จุดนี้ตรงสีคีย์ไหน · -1 = เส้นขอบเข้ม/โปร่ง (คงเดิม ไม่เตือน) · null = ไม่ตรงอะไรเลย */
+export function keyZoneOf(r: number, g: number, b: number, a: number): ZoneValue | -1 | null {
+  if (a < 24) return -1;
+  const l = lumOf(r, g, b);
+  if (l < 70) return -1;
+  const [h, sv, v] = hsv(r, g, b);
+  if (sv < 0.14) return ZONE_MAIN;
+  if (sv >= 0.25 && h >= 180 && h <= 218) return ZONE_2;
+  if (sv >= 0.25 && h >= 270 && h <= 330) return ZONE_3;
+  if (h >= 5 && h <= 45 && sv >= 0.12 && sv <= 0.62 && v >= 0.55) return ZONE_SKIN;
+  return null;
+}
+/** โหมดสีคีย์: เทา → สีหลัก · ฟ้า → สีที่ 2 · ม่วงชมพู → สีที่ 3 · พีช → ผิว · เส้นเข้ม/ไม่ตรง → คงเดิม */
+export function keyZones(d: Px): Uint8Array {
+  const n = d.length / 4, z = new Uint8Array(n);
+  for (let p = 0; p < n; p++) { const i = p * 4, k = keyZoneOf(d[i], d[i + 1], d[i + 2], d[i + 3]); if (k !== null && k > 0) z[p] = k; }
+  return z;
+}
+/** จุดทึบที่ยังเป็น "คงเดิม" แต่สีไม่ใช่เส้นขอบ/สีคีย์ → 1 (ให้คนแก้ด้วยไม้กายสิทธิ์) */
+export function keyUnmatched(d: Px, z: Uint8Array | null): Uint8Array {
+  const n = d.length / 4, w = new Uint8Array(n);
+  for (let p = 0; p < n; p++) { if (z && z[p]) continue; const i = p * 4; if (keyZoneOf(d[i], d[i + 1], d[i + 2], d[i + 3]) === null) w[p] = 1; }
+  return w;
+}
+/** โหมดสีสำเร็จ: หาเฉพาะผิว (ใกล้สีพีช หรือโทนผิว แบบระวัง) → ผิว · ที่เหลือคงเดิม */
+export function finishedZones(d: Px): Uint8Array {
+  const n = d.length / 4, z = new Uint8Array(n);
+  for (let p = 0; p < n; p++) {
+    const i = p * 4, r = d[i], g = d[i + 1], b = d[i + 2];
+    if (d[i + 3] < 24 || lumOf(r, g, b) < 90) continue;
+    const [h, sv, v] = hsv(r, g, b);
+    if (near(r, g, b, KEY_COLORS.skin, 60) || (h >= 10 && h <= 38 && sv >= 0.14 && sv <= 0.5 && v >= 0.7 && r > g && g > b)) z[p] = ZONE_SKIN;
+  }
+  return z;
+}
+/** แบ่งโซนอัตโนมัติตามโหมดสีของชิ้น (ไม่มีโหมด = แบบเดิม) */
+export function autoZonesFor(d: Px, mode: "cloth" | "hair" | "flat", colour?: ColourMode | null, w = 362): Uint8Array {
+  return colour === "key" ? keyZones(d) : colour === "finished" ? finishedZones(d) : autoZones(d, mode, w);
+}
+/** ระบายแบบเก็บความสว่าง: สีใหม่ × (ความสว่างจุดนี้ ÷ ความสว่างสีคีย์) · สว่างกว่าคีย์ = ไล่ไปทางขาว */
+function shade(t: [number, number, number], l: number, lk: number): [number, number, number] {
+  const f = l / lk;
+  if (f <= 1) return [t[0] * f, t[1] * f, t[2] * f];
+  const k = Math.min(1, ((f - 1) * lk) / Math.max(1, 255 - lk));
+  return [t[0] + (255 - t[0]) * k, t[1] + (255 - t[1]) * k, t[2] + (255 - t[2]) * k];
+}
+function tintKeyed(d: Px, z: Uint8Array, o: { main: string; dark?: number; skin: string; c2?: string; c3?: string }) {
+  const L = (hex: string) => { const k = hexToRgb(hex); return lumOf(k[0], k[1], k[2]); };
+  const tgt: ([number, number, number] | null)[] = [null, o.main ? hexToRgb(o.main) : null, o.main ? hexToRgb(darkerHex(o.main, o.dark)) : null, hexToRgb(o.skin), o.c2 ? hexToRgb(o.c2) : null, o.c3 ? hexToRgb(o.c3) : null];
+  const lk = [1, L(KEY_COLORS.main), L(KEY_COLORS.main), L(KEY_COLORS.skin), L(KEY_COLORS.c2), L(KEY_COLORS.c3)];
+  const n = Math.min(z.length, d.length / 4);
+  for (let p = 0; p < n; p++) {
+    const t = tgt[z[p]]; if (!t) continue;
+    const i = p * 4, c = shade(t, lumOf(d[i], d[i + 1], d[i + 2]), lk[z[p]]);
+    d[i] = Math.round(c[0]); d[i + 1] = Math.round(c[1]); d[i + 2] = Math.round(c[2]);
+  }
 }

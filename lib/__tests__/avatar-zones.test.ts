@@ -76,3 +76,29 @@ describe("colour 3 + zone info", () => {
     expect(only.oc2).toBe("#00aa00");
   });
 });
+
+import { KEY_COLORS, autoZonesFor, finishedZones, keyUnmatched, keyZones } from "@/lib/avatar-zones";
+import { hexToRgb } from "@/lib/avatar-tint";
+describe("colour modes (key / finished)", () => {
+  const px = (hex: string, k = 1) => [...hexToRgb(hex).map((v) => Math.round(v * k)), 255];
+  it("keyZones maps key colours with tolerance, outline stays keep", () => {
+    const d = img([px(KEY_COLORS.main), px(KEY_COLORS.c2, 0.8), px(KEY_COLORS.c3, 0.9), px(KEY_COLORS.skin), px("#3a2a24"), px("#2fc0ee"), px("#d24ae8"), px("#e0e0e0")]);
+    expect([...keyZones(d)]).toEqual([1, 4, 5, 3, 0, 4, 5, 1]);
+  });
+  it("keyUnmatched flags colours that fit no key", () => {
+    const d = img([px("#33aa33"), px(KEY_COLORS.c2), px("#3a2a24"), [0, 0, 0, 0]]);
+    const z = keyZones(d);
+    expect([...keyUnmatched(d, z)]).toEqual([1, 0, 0, 0]);
+  });
+  it("finishedZones finds only skin", () => {
+    const d = img([px(KEY_COLORS.skin), px("#f3d0b4"), px("#c0392b"), px("#3f5a86"), px("#ffffff")]);
+    expect([...finishedZones(d)]).toEqual([3, 3, 0, 0, 0]);
+    expect([...autoZonesFor(d, "cloth", "finished")]).toEqual([3, 3, 0, 0, 0]);
+  });
+  it("keyed tint keeps shading (darker key stays darker)", () => {
+    const d = img([px(KEY_COLORS.c2), px(KEY_COLORS.c2, 0.6), px(KEY_COLORS.main)]);
+    tintZones(d, new Uint8Array([4, 4, 1]), { main: "#ff0000", skin: "#fbe0cf", c2: "#00aa00", keyed: true });
+    expect(d[1]).toBeGreaterThan(d[5]); expect(d[0]).toBeLessThan(40); expect(d[1]).toBeGreaterThan(d[2]);
+    expect(d[8]).toBeGreaterThan(200); expect(d[9]).toBeLessThan(40);
+  });
+});

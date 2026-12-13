@@ -41,7 +41,7 @@ export function AvatarView({ config, className = "", title, extra, style, render
   /** ความกว้างจริงของภาพในจอ (px · รวมความคมจอแล้ว) — ตัวละครเยอะ ๆ (ผังพนักงาน) ใส่ไว้ประหยัดหน่วยความจำ · ไม่ใส่ = เต็มขนาด 362×620 */
   renderWidth?: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const key = JSON.stringify(config) + (extra ? extra.map((e) => e.id + e.src + (e.zones ?? "") + (e.dark ?? "") + (e.fb ? "F" : "")).join() : "");
+  const key = JSON.stringify(config) + (extra ? extra.map((e) => e.id + e.src + (e.zones ?? "") + (e.dark ?? "") + (e.fb ? "F" : "") + (e.cm ?? "") + (e.z3 ? "3" : "")).join() : "");
   const rw = renderWidth ? Math.max(16, Math.min(362, Math.round(renderWidth))) : 0;
   useEffect(() => {
     let live = true;
@@ -132,7 +132,7 @@ function OptButton({ on, label, layers, zoom, onClick }: {
 /** รูปชิ้นส่วนที่ระบายสีแล้ว (async) */
 function useTinted(list: { key: string; src: string | null; mode: "cloth" | "flat" | "hair" | "none"; color: string; zt?: ZoneTint | null }[]) {
   const [map, setMap] = useState<Record<string, string>>({});
-  const sig = list.map((l) => `${l.key}|${l.src}|${l.mode}|${l.color}|${l.zt ? `${l.zt.zones}|${l.zt.c2}|${l.zt.c3}|${l.zt.skin}|${l.zt.dark}` : ""}`).join(",");
+  const sig = list.map((l) => `${l.key}|${l.src}|${l.mode}|${l.color}|${l.zt ? `${l.zt.zones}|${l.zt.c2}|${l.zt.c3}|${l.zt.keyed}|${l.zt.skin}|${l.zt.dark}` : ""}`).join(",");
   useEffect(() => {
     let live = true;
     void Promise.all(list.map(async (l) => [l.key, l.src ? (l.mode === "none" ? l.src : await tintedPartUrl(l.src, l.mode, l.color, l.zt).catch(() => l.src!)) : ""] as const))
@@ -176,7 +176,7 @@ export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = n
   // ชิ้นจากคลังที่มีโซนสี → ระบายตามโซน (สีที่ 2 / สีผิว)
   const exOf = (k: AvatarCategory, id: string) => (id.startsWith("u-") ? extra.find((e) => e.cat === k && e.id === id) : undefined);
   const zkOf = (k: AvatarCategory, z: "c2" | "c3") => (isZoneCat(k) ? c[AVATAR_ZONE_KEYS[k][z]] : undefined);
-  const ztOf = (k: AvatarCategory, id: string): ZoneTint | null => { const e = exOf(k, id); return e?.zones ? { zones: e.zones, dark: e.dark, c2: zkOf(k, "c2"), c3: zkOf(k, "c3"), skin: c.skin } : null; };
+  const ztOf = (k: AvatarCategory, id: string): ZoneTint | null => { const e = exOf(k, id); return e?.zones ? { zones: e.zones, dark: e.dark, c2: zkOf(k, "c2"), c3: zkOf(k, "c3"), skin: c.skin, keyed: !!e.cm } : null; };
   const tinted = useTinted(isPart ? opts.map((o) => {
     const k = cat as AvatarCategory, zt = ztOf(k, o.id);
     return { key: o.id, src: avatarOptionSrc(k, c.g, o.id, extra), mode: zt || colorOf(k, o.id) || mode(k) === "none" ? mode(k) : "none", color: colorOf(k, o.id), zt };
@@ -199,7 +199,9 @@ export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = n
   const ck = colorKey[cat];
   const curColor = ck ? c[ck] : "";
   const sw: readonly string[] = ck ? AVATAR_SWATCHES[ck] : [];
-  const showColor = ck && !(cat === "hat" && !c.hat) && !(cat === "held" && !c.held);
+  // ชิ้นแบบ "ชุดสำเร็จ" = สีตายตัว ไม่โชว์แถวสี (ผิวตามตัวละครอย่างเดียว)
+  const finished = isPart && exOf(cat as AvatarCategory, c[cat as AvatarCategory])?.cm === "finished";
+  const showColor = ck && !finished && !(cat === "hat" && !c.hat) && !(cat === "held" && !c.held);
   const cats: { key: Cat; label: string }[] = [
     { key: "hair", label: t("ผม", "Hair") }, { key: "eyes", label: t("ตา", "Eyes") }, { key: "brows", label: t("คิ้ว", "Brows") },
     { key: "mouth", label: t("ปาก", "Mouth") }, { key: "hat", label: t("ของบนหัว", "Headwear") }, { key: "facc", label: t("ของบนหน้า", "Face") },
@@ -255,11 +257,12 @@ export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = n
             orig={zOrig("main") ?? (ck === "bc" ? { label: t("ตามผม", "Hair"), title: t("ตามสีผม", "Match hair"), color: c.hc, on: !curColor, onClick: () => set(ck, "") }
               : ck === "tc" || ck === "hic" ? { label: t("สีเดิม", "Original"), title: t("สีเดิม", "Original color"), color: ck === "tc" ? AVATAR_HAT_COLOR[c.hat] ?? "#9aa1ab" : "#9aa1ab", on: !curColor, onClick: () => set(ck, "") } : undefined)} />
         )}
-        {zcat && exNow?.z2 && (
+        {finished && <p className="text-xs text-slate-500">{t("ชิ้นนี้เป็นชุดสำเร็จ สีตายตัว · ผิวที่โผล่เปลี่ยนตามสีผิวตัวละคร", "This part has finished colors. Only visible skin follows the character's skin tone.")}</p>}
+        {zcat && !finished && exNow?.z2 && (
           <ColorRow label={zLabel("c2", "สีที่ 2", "Color 2")} value={c[AVATAR_ZONE_KEYS[zcat].c2]} swatches={AVATAR_SWATCHES[colorKey[zcat] as "hc" | "oc" | "tc" | "hic"]}
             onPick={(v) => set(AVATAR_ZONE_KEYS[zcat].c2, v)} orig={zOrig("c2")} />
         )}
-        {zcat && exNow?.z3 && (
+        {zcat && !finished && exNow?.z3 && (
           <ColorRow label={zLabel("c3", "สีที่ 3", "Color 3")} value={c[AVATAR_ZONE_KEYS[zcat].c3]} swatches={AVATAR_SWATCHES[colorKey[zcat] as "hc" | "oc" | "tc" | "hic"]}
             onPick={(v) => set(AVATAR_ZONE_KEYS[zcat].c3, v)} orig={zOrig("c3")} />
         )}

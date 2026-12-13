@@ -4,7 +4,7 @@
  * เพิ่มแบบใหม่ = เพิ่มไฟล์ + เพิ่มบรรทัดในลิสต์ข้างล่าง · หรือส่งผ่านคลังชิ้นส่วน (ตาราง avatar_parts · /profile/avatar-parts) ให้แอดมินอนุมัติ
  */
 import { avatarSrc } from "@/lib/r2-image";
-import { normalizeZoneInfo, type ZoneInfo } from "@/lib/avatar-zones";
+import { KEY_COLORS, isColourMode, normalizeZoneInfo, type ColourMode, type ZoneInfo } from "@/lib/avatar-zones";
 export type AvatarGender = "f" | "m";
 export type AvatarConfig = {
   g: AvatarGender;
@@ -31,6 +31,7 @@ export type AvatarExtraPart = { id: string; cat: AvatarCategory; g: AvatarGender
   /** มีโซนสีที่ 2 → ตัวแต่งโชว์แถวสีที่ 2 */ z2?: boolean;
   /** มีโซนสีที่ 3 → ตัวแต่งโชว์แถวสีที่ 3 */ z3?: boolean;
   /** ชุดแทนทั้งตัว — ไม่วาดตัวเปล่าใต้คอ (แขน/ขา/ท่า มาจากรูปชุด) */ fb?: boolean;
+  /** โหมดสี (key = สีคีย์ · finished = ชุดสำเร็จ ตัวแต่งไม่โชว์แถวสี) — ไม่มี = แบบเดิม */ cm?: ColourMode;
   /** สีตั้งต้น + ชื่อโซนที่คนอัปโหลดตั้ง (ปุ่ม "สีเดิม" กลับมาที่สีนี้ · ชื่อโชว์แทน สีที่ 1/2/3) */ zi?: ZoneInfo };
 
 export const AVATAR_W = 362, AVATAR_H = 620;
@@ -255,13 +256,29 @@ export const AVATAR_PROMPTS_PART: Record<AvatarCategory, string> = {
 };
 
 /**
+ * prompt ตามโหมดสี (ต่อท้าย prompt A/B ของหมวด · ทับคำสั่งเรื่องสีข้างบน)
+ *   key = ให้คนเปลี่ยนสีได้: วาดด้วยสีคีย์เรียบ ๆ (เทา = สีหลัก · ฟ้า = สีที่ 2 · ม่วงชมพู = สีที่ 3 · พีช = ผิว) → ระบบแยกโซนสีให้เอง (lib/avatar-zones.keyZones)
+ *   finished = ชุดสำเร็จ: สีจริงครบ ผิวที่โผล่เป็นสีพีช → เปลี่ยนตามสีผิวตัวละครได้อย่างเดียว
+ */
+export const AVATAR_COLOUR_RULE: Record<ColourMode, string> = {
+  key: ` COLOR RULE (this overrides any color instruction above): use FLAT KEY COLORS only. Main fabric or main material = light grey ${KEY_COLORS.main}. Color 2 (trim, zip, cuffs, collar, straps) = pure cyan ${KEY_COLORS.c2}. Color 3 (bow, small accents, buttons) = pure magenta ${KEY_COLORS.c3}. Any visible skin = peach ${KEY_COLORS.skin}. Soft shading is allowed only as lighter/darker versions of the same hue. Outlines stay dark brown. No other colors, no gradients between different colors, no text, no logos.`,
+  finished: ` COLOR RULE (this overrides any color instruction above): draw it in full final colors exactly as it should look. Any visible skin must be plain peach ${KEY_COLORS.skin}. Outlines stay dark brown. No text, no logos.`,
+};
+/** prompt A (มีตัว) / B (เฉพาะชิ้น) ตามโหมดสี · ไม่มีโหมด = prompt เดิม */
+export function avatarModePrompt(cat: AvatarCategory, partOnly: boolean, mode?: ColourMode | null): string {
+  const p = (partOnly ? AVATAR_PROMPTS_PART : AVATAR_PROMPTS)[cat];
+  return mode ? p + AVATAR_COLOUR_RULE[mode] : p;
+}
+export const avatarColourMode = (v: unknown): ColourMode | null => (isColourMode(v) ? v : null);
+
+/**
  * prompt "หลายทรง + ตั้งชื่อ" — ให้ ChatGPT วาด N แบบที่ต่างกัน แยกเป็นรูปละแบบ แล้วตอบรายชื่อเรียงตามรูป `1. ชื่อไทย | English name`
  *   partOnly = ใช้กติกาแบบ B (เฉพาะชิ้น ไม่มีตัว) · ไม่ใส่ = แบบ A (วาดบนตัวเปล่า) · ข้อความ [ ] ให้คนแก้เป็นไอเดียที่อยากได้
  *   รายชื่อที่ได้ → ปุ่ม "วางรายชื่อจาก ChatGPT" (lib/avatar-name-list.parseNameList) เติมชื่อให้รูปในคิวตามลำดับ
  */
-export function avatarMultiPrompt(cat: AvatarCategory, n: number, partOnly = false): string {
+export function avatarMultiPrompt(cat: AvatarCategory, n: number, partOnly = false, mode?: ColourMode | null): string {
   const count = Math.max(2, Math.min(10, Math.round(n) || 4));
-  const one = (partOnly ? AVATAR_PROMPTS_PART : AVATAR_PROMPTS)[cat].replace(/\[describe[^\]]*\]/, "[this design]");
+  const one = avatarModePrompt(cat, partOnly, mode).replace(/\[describe[^\]]*\]/, "[this design]");
   return `Create ${count} DIFFERENT designs, one per separate image (${count} images in total, never several designs in one image). Ideas: [list ${count} ideas, e.g. 1. short bob 2. long ponytail 3. curly afro …]. Every image must follow these rules: ${one} `
     + `After the images, reply with a numbered list with one line per image in the same order, exactly in this format: "1. ชื่อภาษาไทย | English name" (short names, 1-4 words, no other text in the list).`;
 }
@@ -270,7 +287,7 @@ export function avatarMultiPrompt(cat: AvatarCategory, n: number, partOnly = fal
 export type AvatarPartRow = {
   id: string; part_key: string; category: AvatarCategory; gender: AvatarGender | null;
   name_th: string; name_en: string | null; image_key: string; source_key: string | null;
-  meta: { clip_hair?: boolean; /** แผนที่โซนสี (R2) */ zone_key?: string | null; /** ความเข้มโซนสีหลักเข้ม */ dark?: number; /** มีโซนสีที่ 2 */ zone2?: boolean; /** มีโซนสีที่ 3 */ zone3?: boolean; /** ชุดแทนทั้งตัว (ไม่วาดตัวเปล่าใต้คอ) */ full_body?: boolean; /** สีตั้งต้น + ชื่อโซน (lib/avatar-zones.ZoneInfo) */ zone_info?: ZoneInfo } | null; status: "pending" | "approved" | "rejected" | "trash";
+  meta: { clip_hair?: boolean; /** แผนที่โซนสี (R2) */ zone_key?: string | null; /** ความเข้มโซนสีหลักเข้ม */ dark?: number; /** มีโซนสีที่ 2 */ zone2?: boolean; /** มีโซนสีที่ 3 */ zone3?: boolean; /** ชุดแทนทั้งตัว (ไม่วาดตัวเปล่าใต้คอ) */ full_body?: boolean; /** โหมดสี: key = สีคีย์ ให้คนเปลี่ยนสีได้ · finished = ชุดสำเร็จ (เปลี่ยนได้แค่ผิว) */ colour_mode?: ColourMode; /** สีตั้งต้น + ชื่อโซน (lib/avatar-zones.ZoneInfo) */ zone_info?: ZoneInfo } | null; status: "pending" | "approved" | "rejected" | "trash";
   status_before_trash: string | null; reject_reason: string | null; sort_order: number;
   submitted_by: string | null; submitted_by_name: string | null;
   reviewed_by: string | null; reviewed_by_name: string | null; reviewed_at: string | null;
@@ -284,6 +301,7 @@ export function rowToExtra(r: Pick<AvatarPartRow, "part_key" | "category" | "gen
     id: r.part_key, cat: r.category, g: r.gender, th: r.name_th, en: r.name_en || r.name_th,
     src: avatarSrc(r.image_key) ?? "", clipHair: !!r.meta?.clip_hair,
     ...(r.category === "outfit" && r.meta?.full_body ? { fb: true } : {}),
+    ...(avatarColourMode(r.meta?.colour_mode) ? { cm: avatarColourMode(r.meta?.colour_mode)! } : {}),
     ...(r.meta?.zone_key ? { zones: avatarSrc(r.meta.zone_key) ?? undefined, dark: typeof r.meta.dark === "number" ? r.meta.dark : undefined, z2: !!r.meta.zone2, z3: !!r.meta.zone3 } : {}),
     ...(r.meta?.zone_key && normalizeZoneInfo(r.meta.zone_info) ? { zi: normalizeZoneInfo(r.meta.zone_info) } : {}),
   };

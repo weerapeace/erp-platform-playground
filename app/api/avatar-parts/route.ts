@@ -11,7 +11,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { r2PutObject } from "@/lib/r2";
 import { auditDiff, writeAuditFor } from "@/lib/audit";
 import { AVATAR_GENDERED, type AvatarCategory } from "@/lib/avatar-parts";
-import { clampDark, normalizeZoneInfo } from "@/lib/avatar-zones";
+import { clampDark, isColourMode, normalizeZoneInfo } from "@/lib/avatar-zones";
 import { AVATAR_PART_COLS, type AvatarPartRow } from "@/lib/avatar-parts-server";
 
 const CATS: AvatarCategory[] = ["hair", "eyes", "brows", "mouth", "hat", "facc", "outfit", "held"];
@@ -76,12 +76,12 @@ export async function POST(request: NextRequest) {
     const source_key = source instanceof File && source.size ? await putImage(source, "src", me.id, MAX_SRC) : null;
     const row = {
       part_key: `u-${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`, category, gender, name_th, name_en: name_en || null,
-      image_key, source_key, meta: { clip_hair: category === "hat" && fd.get("clip_hair") === "1", ...(category === "outfit" && fd.get("full_body") === "1" ? { full_body: true } : {}), ...zmeta },
+      image_key, source_key, meta: { clip_hair: category === "hat" && fd.get("clip_hair") === "1", ...(category === "outfit" && fd.get("full_body") === "1" ? { full_body: true } : {}), ...(isColourMode(fd.get("colour_mode")) ? { colour_mode: fd.get("colour_mode") as string } : {}), ...zmeta },
       status: "pending", submitted_by: me.id, submitted_by_name: me.name, sort_order: Math.floor(Date.now() / 1000),
     };
     const { data, error } = await me.admin.from("avatar_parts").insert(row).select(AVATAR_PART_COLS).single();
     if (error) return err(error.code === "23514" && category === "held" ? "ฐานข้อมูลยังไม่รองรับหมวด ของในมือ — แจ้งแอดมินให้รัน migration 202702140100_avatar_parts_held.sql (Database needs the held-item migration)" : "บันทึกไม่สำเร็จ", 500);
-    await writeAuditFor(request, me.admin, { action: "create", entityType: "avatar_parts", entityId: (data as AvatarPartRow).id, metadata: { name: name_th, category, gender, zones: !!zone_key, full_body: category === "outfit" && fd.get("full_body") === "1", ...(zi ? { zone_info: zi } : {}) } });
+    await writeAuditFor(request, me.admin, { action: "create", entityType: "avatar_parts", entityId: (data as AvatarPartRow).id, metadata: { name: name_th, category, gender, zones: !!zone_key, full_body: category === "outfit" && fd.get("full_body") === "1", colour_mode: isColourMode(fd.get("colour_mode")) ? fd.get("colour_mode") : null, ...(zi ? { zone_info: zi } : {}) } });
     return NextResponse.json({ data, error: null });
   } catch (e) { return err(e instanceof Error ? e.message : "อัปโหลดไม่สำเร็จ", 400); }
 }
@@ -131,6 +131,8 @@ export async function PATCH(request: NextRequest) {
     if (meta.zone_key && body.dark !== undefined) { meta.dark = clampDark(body.dark); metaDirty = true; }
     if (meta.zone_key && body.zone2 !== undefined) { meta.zone2 = body.zone2 === "1" || body.zone2 === true; metaDirty = true; }
     if (row.category === "outfit" && body.full_body !== undefined) { const v = body.full_body === "1" || body.full_body === true; if (v) meta.full_body = true; else delete meta.full_body; metaDirty = true; }
+    // โหมดสี: key / finished · ว่าง = แบบเดิม
+    if (body.colour_mode !== undefined) { if (isColourMode(body.colour_mode)) meta.colour_mode = body.colour_mode; else delete meta.colour_mode; metaDirty = true; }
     if (meta.zone_key && body.zone3 !== undefined) { meta.zone3 = body.zone3 === "1" || body.zone3 === true; metaDirty = true; }
     // ชื่อโซน + สีตั้งต้น: JSON (ว่าง = ล้าง)
     if (body.zone_info !== undefined) { const zi = zoneInfoOf(body.zone_info); if (zi) meta.zone_info = zi; else delete meta.zone_info; metaDirty = true; }

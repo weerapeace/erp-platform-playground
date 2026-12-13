@@ -37,7 +37,7 @@ export function loadZoneMap(src: string): Promise<Uint8Array> {
   return p;
 }
 /** ตัวเลือกระบายตามโซน (ไม่มี zones = ระบายอัตโนมัติแบบเดิม) */
-export type ZoneTint = { zones: string; dark?: number; c2?: string; c3?: string; skin?: string };
+export type ZoneTint = { zones: string; dark?: number; c2?: string; c3?: string; skin?: string; /** ชิ้นแบบสีคีย์/สีสำเร็จ */ keyed?: boolean };
 
 function scratch() {
   const c = document.createElement("canvas"); c.width = AVATAR_W; c.height = AVATAR_H;
@@ -65,7 +65,7 @@ export async function drawAvatar(target: HTMLCanvasElement, c: AvatarConfig, ext
   const zpEy = zp("eyes", c.eyes), zpOu = zp("outfit", c.outfit), zpHa = zp("hair", c.hair), zpHt = zp("hat", c.hat), zpHi = zp("held", c.held);
   const [zEy, zOu, zHa, zHt, zHi] = await Promise.all([zpEy, zpOu, zpHa, zpHt, zpHi].map((e) => (e?.zones ? loadZoneMap(e.zones).catch(() => null) : Promise.resolve(null))));
   const zt = (z: Uint8Array | null, e: AvatarExtraPart | undefined, main: string, c2: string | undefined, c3: string | undefined, fallback: (d: Uint8ClampedArray) => void) =>
-    (d: Uint8ClampedArray) => (z ? tintZones(d, z, { main, dark: e?.dark, skin: c.skin, c2, c3 }) : fallback(d));
+    (d: Uint8ClampedArray) => (z ? tintZones(d, z, { main, dark: e?.dark, skin: c.skin, c2, c3, keyed: !!e?.cm }) : fallback(d));
   const out = scratch();
   const put = (d: ImageData) => { const t = scratch(); t.x.putImageData(d, 0, 0); out.x.drawImage(t.c, 0, 0); };
   const fb = !!ou && avatarFullBody(c, extra);
@@ -94,10 +94,10 @@ export async function drawAvatar(target: HTMLCanvasElement, c: AvatarConfig, ext
 /** ปุ่มตัวเลือก: รูปชิ้นเดียวระบายสี → data URL (จำไว้ไม่ทำซ้ำ) */
 const thumbCache = new Map<string, string>();
 export async function tintedPartUrl(src: string, mode: "cloth" | "flat" | "hair" | "none", color: string, zt?: ZoneTint | null): Promise<string> {
-  const key = `${src}|${mode}|${color}${zt ? `|${zt.zones}|${zt.dark ?? ""}|${zt.c2 ?? ""}|${zt.c3 ?? ""}|${zt.skin ?? ""}` : ""}`;
+  const key = `${src}|${mode}|${color}${zt ? `|${zt.zones}|${zt.dark ?? ""}|${zt.c2 ?? ""}|${zt.c3 ?? ""}|${zt.keyed ? "k" : ""}|${zt.skin ?? ""}` : ""}`;
   const hit = thumbCache.get(key); if (hit) return hit;
   const [im, z] = await Promise.all([loadAvatarImage(src), zt ? loadZoneMap(zt.zones).catch(() => null) : Promise.resolve(null)]);
-  const fn = z ? (d: Uint8ClampedArray) => tintZones(d, z, { main: color, dark: zt?.dark, skin: zt?.skin ?? "#fbe0cf", c2: zt?.c2, c3: zt?.c3, flat: mode === "flat" })
+  const fn = z ? (d: Uint8ClampedArray) => tintZones(d, z, { main: color, dark: zt?.dark, skin: zt?.skin ?? "#fbe0cf", c2: zt?.c2, c3: zt?.c3, keyed: zt?.keyed, flat: mode === "flat" })
     : mode === "cloth" ? (d: Uint8ClampedArray) => tintCloth(d, color)
     : mode === "flat" ? (d: Uint8ClampedArray) => tintFlat(d, color)
     : mode === "hair" ? (d: Uint8ClampedArray) => tintHair(d, color) : null;

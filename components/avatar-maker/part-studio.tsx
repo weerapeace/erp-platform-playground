@@ -14,7 +14,7 @@ import { Icon } from "@/components/icon";
 import { ConfirmDialog } from "@/components/modal";
 import { useToast } from "@/components/toast";
 import {
-  AVATAR_GENDERED, AVATAR_PROMPTS, AVATAR_PROMPTS_PART, avatarMultiPrompt, avatarOptions, normalizeAvatar,
+  AVATAR_GENDERED, avatarModePrompt, avatarMultiPrompt, avatarOptions, normalizeAvatar,
   AVATAR_SWATCHES, AVATAR_ZONE_KEYS, isZoneCat, type AvatarCategory, type AvatarConfig, type AvatarExtraPart, type AvatarGender,
 } from "@/lib/avatar-parts";
 import { fringePercent } from "@/lib/avatar-cut";
@@ -24,7 +24,7 @@ import { PART_PLACE_DEFAULT, urlToImageData } from "./cut-run";
 import { PlacePart } from "./place-part";
 import { CATS, PREVIEW_ID, baseCfg, cfgWith, chipCls, fringeTone, useCatLabel } from "./parts-common";
 import { curKindOf, curOf, statusOf, usePartQueue, zonesUrl, type Cand, type Kind } from "./part-queue";
-import { ZONE_2, ZONE_3 } from "@/lib/avatar-zones";
+import { ZONE_2, ZONE_3, type ColourMode } from "@/lib/avatar-zones";
 import { QueueStrip, useQueueStatusLabel } from "./queue-strip";
 import { NameListModal } from "./name-list-modal";
 
@@ -65,10 +65,10 @@ const isTyping = (el: EventTarget | null) => !!(el as HTMLElement | null)?.close
 
 export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: AvatarExtraPart[]; cat: AvatarCategory; onCat: (c: AvatarCategory) => void; onDone: () => void }) {
   const t = useT(); const toast = useToast(); const catLabel = useCatLabel(); const statusLabel = useQueueStatusLabel();
-  const [defaults, setDefaults] = useState({ cat: catProp, g: "f" as AvatarGender, solid: false, clipHair: false });
+  const [defaults, setDefaults] = useState({ cat: catProp, g: "f" as AvatarGender, solid: false, clipHair: false, cmode: null as ColourMode | null });
   const q = usePartQueue(defaults);
   const it = q.activeItem;
-  const cat = it?.cat ?? defaults.cat, g = it?.g ?? defaults.g, solid = it?.solid ?? defaults.solid, clipHair = it?.clipHair ?? defaults.clipHair;
+  const cat = it?.cat ?? defaults.cat, g = it?.g ?? defaults.g, solid = it?.solid ?? defaults.solid, clipHair = it?.clipHair ?? defaults.clipHair, cmode = it ? it.cmode : defaults.cmode;
   const gendered = AVATAR_GENDERED[cat];
   const baseSrc = `/avatar/base_${g}.png`;
   const [modeB, setModeB] = useState<"place" | "touch">("place");
@@ -105,14 +105,15 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
     id: PREVIEW_ID, cat, g: gendered ? g : null, th: it?.nameTh ?? "", en: it?.nameEn ?? "", src: url, clipHair: cat === "hat" && clipHair,
     ...(cur?.zones ? { zones: zonesUrl(cur.zones), dark: it?.dark, z2: cur.zones.includes(ZONE_2), z3: cur.zones.includes(ZONE_3), zi: it?.zinfo } : {}),
     ...(cat === "outfit" && it?.fullBody ? { fb: true } : {}),
+    ...(it?.cmode ? { cm: it.cmode } : {}),
   }] : extra;
   const previewExtra = useMemo<AvatarExtraPart[]>(() => extraWith(cur?.url ?? null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [extra, cur?.url, cur?.zones, it?.dark, it?.zinfo, it?.fullBody, cat, g, gendered, it?.nameTh, it?.nameEn, clipHair]);
+    [extra, cur?.url, cur?.zones, it?.dark, it?.zinfo, it?.fullBody, it?.cmode, cat, g, gendered, it?.nameTh, it?.nameEn, clipHair]);
   const zoneProps = (k: Kind) => (TINT_KEY[cat] && cat !== "brows" && it ? {
     zones: (k === "a" ? it.a : it.b)?.zones ?? null, zoneMode: cat === "hair" ? "hair" as const : "cloth" as const,
     onZones: (z: Uint8Array | null) => q.setZones(it.id, k, z), dark: it.dark, onDark: (v: number) => q.update(it.id, { dark: v }),
-    zoneInfo: it.zinfo, onZoneInfo: (v: typeof it.zinfo) => q.update(it.id, { zinfo: v }),
+    zoneInfo: it.zinfo, onZoneInfo: (v: typeof it.zinfo) => q.update(it.id, { zinfo: v }), colourMode: it.cmode,
   } : {});
   // สีตั้งต้นที่ตั้งไว้ → ตัวอย่างใช้สีนั้น (ลองสีทับได้)
   const zdef: Partial<AvatarConfig> = {};
@@ -273,11 +274,22 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
             {cat === "facc" && <label className="mt-2 flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" checked={solid} onChange={(e) => setOpt({ solid: e.target.checked })} /> {t("ของทึบ (เช่น หน้ากาก)", "Solid item (like a mask)")}</label>}
           </div>
           <div>
+            <div className={label}>{t("โหมดสี", "Colour mode")}</div>
+            <div className="mb-3 space-y-1">
+              {([[null, t("แบบเดิม (ระบบเดาสี)", "Classic (colors guessed)"), t("วาดเทา ๆ ตาม prompt เดิม", "Grey drawing, as before")],
+                ["key", t("ให้คนเปลี่ยนสีได้", "Recolourable (key colours)"), t("AI วาดด้วยสีคีย์ เทา/ฟ้า/ม่วงชมพู/พีช → แยกโซนสี 1/2/3 + ผิว ให้เอง", "AI draws in key colours (grey/cyan/magenta/peach); zones 1/2/3 and skin are built for you")],
+                ["finished", t("ชุดสำเร็จ (เปลี่ยนแค่ผิว)", "Finished colours (skin only)"), t("สีจริงครบ ผิวที่โผล่เปลี่ยนตามตัวละคร ไม่มีแถวสีในตัวแต่ง", "Full final colours; only visible skin follows the character")]] as const).map(([k, l, d]) => (
+                <button key={k ?? "classic"} type="button" onClick={() => setOpt({ cmode: k })} aria-pressed={cmode === k}
+                  className={`block w-full rounded-lg border px-2.5 py-1.5 text-left text-xs ${cmode === k ? "border-blue-500 bg-blue-50 text-blue-800" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}>
+                  <span className="font-medium">{l}</span><span className="block text-[10px] text-slate-500">{d}</span>
+                </button>
+              ))}
+            </div>
             <div className={label}>{t("ให้ ChatGPT วาด", "Ask ChatGPT")}</div>
             <div className="space-y-1.5">
               <a className={btn} href={`/avatar/src/base_${g}.png`} download={`chibi_base_${g === "f" ? "female" : "male"}.png`}><Icon name="download" /> {t("โหลดตัวเปล่า", "Download base")}</a>
-              <button type="button" className={btn} onClick={() => void copy(AVATAR_PROMPTS[cat])}><Icon name="copy" /> {t("คัดลอก prompt A (มีตัว)", "Copy prompt A (figure)")}</button>
-              <button type="button" className={btn} onClick={() => void copy(AVATAR_PROMPTS_PART[cat])}><Icon name="copy" /> {t("คัดลอก prompt B (เฉพาะชิ้น)", "Copy prompt B (part only)")}</button>
+              <button type="button" className={btn} onClick={() => void copy(avatarModePrompt(cat, false, cmode))}><Icon name="copy" /> {t("คัดลอก prompt A (มีตัว)", "Copy prompt A (figure)")}</button>
+              <button type="button" className={btn} onClick={() => void copy(avatarModePrompt(cat, true, cmode))}><Icon name="copy" /> {t("คัดลอก prompt B (เฉพาะชิ้น)", "Copy prompt B (part only)")}</button>
             </div>
             <div className="mt-2 rounded-xl border border-violet-200 bg-violet-50/50 p-2">
               <div className="mb-1.5 text-[11px] font-semibold text-violet-700">{t("หลายแบบ + ตั้งชื่อ", "Many designs + names")}</div>
@@ -287,7 +299,7 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
                 </select>
                 <label className="flex items-center gap-1"><input type="checkbox" checked={multiB} onChange={(e) => setMultiB(e.target.checked)} /> {t("เฉพาะชิ้น (B)", "Part only (B)")}</label>
               </div>
-              <button type="button" className={btn} onClick={() => void copy(avatarMultiPrompt(cat, multiN, multiB))}><Icon name="copy" /> {t("คัดลอก prompt หลายแบบ", "Copy multi prompt")}</button>
+              <button type="button" className={btn} onClick={() => void copy(avatarMultiPrompt(cat, multiN, multiB, cmode))}><Icon name="copy" /> {t("คัดลอก prompt หลายแบบ", "Copy multi prompt")}</button>
               <p className="mt-1 text-[10px] leading-relaxed text-slate-500">{t("ได้รูปหลายรูป + รายชื่อ → ลากรูปทั้งหมดมาวาง แล้วกด วางรายชื่อจาก ChatGPT", "You get several images and a name list. Drop all images, then use Paste names from ChatGPT.")}</p>
             </div>
           </div>
