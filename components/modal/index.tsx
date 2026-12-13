@@ -198,6 +198,10 @@ export interface ERPModalProps {
   embedded?: boolean;
   /** ค่าเริ่มต้นของป๊อปนี้ (ก่อนผู้ใช้ปรับเอง) — ไม่ส่ง = เต็มจอ · false = เปิดขนาดปกติ · ผู้ใช้กดขยาย/ย่อเมื่อไหร่ ระบบจำค่าของคนนั้นแทน */
   defaultExpanded?: boolean;
+  /** ตอนขยาย = เต็มจอจริงชิดขอบ (100vw × 100dvh ไม่มีขอบ/มุมโค้ง) แทน 96vw × 94vh — ป๊อปทำงานหนักที่ต้องการพื้นที่สุด (เช่น ตั้งค่าสลักชื่อ) */
+  fullBleed?: boolean;
+  /** เนื้อหาจัดการเลื่อนเอง: ตัวเนื้อหาไม่มี padding/ไม่เลื่อน (ลูกใส่ h-full + overflow-y-auto เอง) · ขนาดปกติสูงคงที่ 90vh ให้ลูกเต็มความสูงได้ */
+  bodyFlush?: boolean;
   /** ชั้นซ้อน (ค่าเริ่ม 50) — ป๊อปที่เปิดจากป๊อป portal ชั้นสูง (เช่น 🗂️ จัดการแท็ก z-210) ต้องสูงกว่าตัวที่เปิดมัน ไม่งั้นไปอยู่ข้างหลัง */
   zIndex?: number;
   /** ลากหัวป๊อปย้ายตำแหน่งได้ จำต่อคน ต่อป๊อป (ดับเบิลคลิกหัว = กลับกลางจอ) — default true
@@ -352,6 +356,8 @@ export function ERPModal({
   onMinimizedChange,
   embedded = false,
   defaultExpanded,
+  fullBleed = false,
+  bodyFlush = false,
   zIndex,
   draggable = true,
   backdrop = "dim",
@@ -639,11 +645,14 @@ export function ERPModal({
 
   // เลือกขนาด: expanded > custom dims > preset
   const usingCustom = !!dims && !expanded;
-  const panelClass = expanded
+  const bleed = expanded && fullBleed;
+  const panelClass = bleed
+    ? "w-screen max-w-none h-[100dvh] max-h-none !rounded-none"
+    : expanded
     ? "w-[96vw] max-w-[96vw] h-[94vh] max-h-[94vh]"
     : usingCustom
       ? ""                                  // ขนาดมาจาก inline style
-      : `w-full ${SIZE_CLASS[size]} max-h-[90vh]`;
+      : `w-full ${SIZE_CLASS[size]} ${bodyFlush ? "h-[90vh]" : ""} max-h-[90vh]`;
   const panelStyle: React.CSSProperties | undefined = docked
     ? { width: dockW, maxWidth: "80vw" }
     : usingCustom || (pos && canDrag)
@@ -666,7 +675,7 @@ export function ERPModal({
       aria-hidden={minimized || undefined}
       className={minimized ? "hidden" : docked
         ? `fixed inset-0 z-50 flex ${dock === "r" ? "justify-end" : "justify-start"} pointer-events-none`
-        : "fixed inset-0 z-50 flex items-center justify-center p-4"}
+        : `fixed inset-0 z-50 flex items-center justify-center ${bleed ? "p-0" : "p-4"}`}
       style={zIndex ? { zIndex } : undefined}
     >
       {/* Backdrop — เกาะขอบ = ไม่มีพื้นหลัง (หน้าด้านหลังเลื่อน/กดได้) */}
@@ -777,7 +786,7 @@ export function ERPModal({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto px-6 py-5">
+        <div className={bodyFlush ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "flex-1 overflow-y-auto px-6 py-5"}>
           {loading ? (
             <div className="flex justify-center py-8 text-slate-400">
               <IconLoader />

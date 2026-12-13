@@ -302,7 +302,12 @@ function PositionPanel({ look, sample, type, position, onDirty, saveRef }: {
 }) {
   const t = useT();
   const toast = useToast();
-  const initial = useMemo(() => normalizePersonalize(look.config ?? DEFAULT_PERSONALIZE), [look.config]);
+  // รุ่นที่ยังไม่เคยตั้งค่า: รูปค่าหลักเริ่มที่รูปสีแรก (ไม่ใช่รูปโปรโมตแรกของสินค้า) — ตำแหน่งที่วางจะตรงกับรูปสีจริง · รุ่นที่ตั้งแล้วไม่แตะ
+  const firstColorImage = look.colors.find((c) => c.images[0])?.images[0] ?? null;
+  const initial = useMemo(() => {
+    const base = normalizePersonalize(look.config ?? DEFAULT_PERSONALIZE);
+    return !look.config && !base.imageKey && firstColorImage ? { ...base, imageKey: firstColorImage } : base;
+  }, [look.config, firstColorImage]);
   const [draft, setDraft] = useState<PersonalizeConfig>(initial);
   useEffect(() => { setDraft(initial); }, [initial]);
   const dirty = JSON.stringify(draft) !== JSON.stringify(initial);
@@ -327,18 +332,21 @@ function PositionPanel({ look, sample, type, position, onDirty, saveRef }: {
   };
 
   const colors = look.colors.map((c) => ({ id: c.id, label: c.label, imageKey: c.images[0] ?? null, images: c.images }));
+  const info = t(
+    `ค่าชุดเดียวกับปั๊มชื่อบนเว็บร้าน ${look.shop?.name ?? ""} — ลากชื่อบนรูปเพื่อวาง · ปิดสวิตช์ในแผงขวา = ใช้ดูในงานพิเศษเท่านั้น ลูกค้าบนเว็บไม่เห็น`,
+    `Same settings as name stamping on the ${look.shop?.name ?? ""} web shop — drag the name on the photo · switch off in the right panel = internal preview only, web customers don't see it`,
+  );
   return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
-        <Icon name="info-circle" className="h-4 w-4 text-slate-400" />
-        <span className="flex-1">{t(
-          `ค่าชุดเดียวกับปั๊มชื่อบนเว็บร้าน ${look.shop?.name ?? ""} — ลากชื่อบนรูปเพื่อวาง · ปิดสวิตช์ด้านล่าง = ใช้ดูในงานพิเศษเท่านั้น ลูกค้าบนเว็บไม่เห็น`,
-          `Same settings as name stamping on the ${look.shop?.name ?? ""} web shop — drag the name on the photo · switch off = internal preview only, web customers don't see it`,
-        )}</span>
+    <div className="flex h-full min-h-0 flex-col gap-2">
+      <div className="flex shrink-0 items-center gap-2 rounded-lg bg-slate-50 px-3 py-1.5 text-xs text-slate-600" title={info}>
+        <Icon name="info-circle" className="h-4 w-4 shrink-0 text-slate-400" />
+        <span className="min-w-0 flex-1 truncate">{info}</span>
       </div>
-      <PersonalizeEditor value={draft} onChange={setDraft} imageOptions={look.imageOptions} fallbackImageKey={look.fallbackImageKey} colors={colors}
-        alwaysEdit enabledLabel={t("ให้ลูกค้าปั๊มบนเว็บด้วย", "Let web customers stamp too")}
-        initialSample={sample} initialStyle={engraveStyleOf(type)} initialPosition={engravePosOf(position)} />
+      <div className="min-h-0 flex-1">
+        <PersonalizeEditor value={draft} onChange={setDraft} imageOptions={look.imageOptions} fallbackImageKey={look.fallbackImageKey} colors={colors}
+          alwaysEdit fill enabledLabel={t("ให้ลูกค้าปั๊มบนเว็บด้วย", "Let web customers stamp too")}
+          initialSample={sample} initialStyle={engraveStyleOf(type)} initialPosition={engravePosOf(position)} />
+      </div>
     </div>
   );
 }
@@ -377,8 +385,10 @@ export function EngraveSetupModal({ open, onClose, sku, initialTab = "pos", mach
   else body = <PositionPanel key={look.parent.id} look={look} sample={sample} type={type} position={position} onDirty={setDirty} saveRef={saveRef} />;
 
   const showSave = tab === "pos" && hasPos && canEdit && !!look?.shop;
+  const panelBody = tab === "pos" && hasPos && canEdit && !!look?.shop;
+  // เต็มจอชิดขอบทุกครั้ง (เจ้าของเลือก 2026-12-13) · กดย่อ = จำต่อคน · key v2 = ค่าย่อที่จำไว้ก่อนหน้านี้ไม่ใช้ (เปิดเต็มจอใหม่ครั้งแรก)
   return (
-    <ERPModal open={open} onClose={onClose} title={t("ตั้งค่าสลักชื่อ", "Engraving settings")} size="xl" storageKey="engrave-setup" zIndex={75} hasUnsavedChanges={dirty}
+    <ERPModal open={open} onClose={onClose} title={t("ตั้งค่าสลักชื่อ", "Engraving settings")} size="xl" storageKey="engrave-setup-v2" defaultExpanded fullBleed bodyFlush zIndex={75} hasUnsavedChanges={dirty}
       footer={
         <div className="flex w-full items-center gap-2">
           <span className="flex-1" />
@@ -386,8 +396,8 @@ export function EngraveSetupModal({ open, onClose, sku, initialTab = "pos", mach
           {showSave && <SaveButton onSave={() => saveRef.current?.()} disabled={!dirty} />}
         </div>
       }>
-      {items.length > 1 && <ScrollTabs items={items} activeKey={tab} onChange={(k) => setTab(k as EngraveSetupTab)} className="mb-3" ariaLabel={t("ตั้งค่าสลักชื่อ", "Engraving settings")} />}
-      {body}
+      {items.length > 1 && <div className="shrink-0 px-4 pt-2"><ScrollTabs items={items} activeKey={tab} onChange={(k) => setTab(k as EngraveSetupTab)} ariaLabel={t("ตั้งค่าสลักชื่อ", "Engraving settings")} /></div>}
+      <div className={panelBody ? "min-h-0 flex-1 px-4 pb-3 pt-2" : "min-h-0 flex-1 overflow-y-auto px-6 py-5"}>{body}</div>
     </ERPModal>
   );
 }

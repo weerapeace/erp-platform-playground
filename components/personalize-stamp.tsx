@@ -6,7 +6,7 @@
  *   PersonalizePreviewImage รูป + รอยปั๊มจากภาพ ณ ตอนสั่ง (PersonalizePreviewSnap) — หน้าออเดอร์เว็บ (components/website-orders-panel)
  * ตำแหน่ง/มุมมอง = personalizeSvgTransform (หมุน + เอียง/ยืดรอบจุดยึด) · ตัวสุดท้ายไม่มีความห่าง (ชิดซ้าย/ขวาพอดีจุด)
  */
-import { useCallback, useId, useRef, useState } from "react";
+import { memo, useCallback, useId, useRef, useState } from "react";
 import { CopyButton } from "@/components/copy-button";
 import {
   personalizeEmbossFilter,
@@ -26,6 +26,12 @@ import {
 export const PZ_FONT = '"Times New Roman", Times, serif';
 /** ชื่อฟอนต์ (เช่น "Times New Roman") → ค่า font-family ที่มีตัวสำรอง */
 export const stampFontFamily = (name: string | null | undefined): string => (name && name.trim() ? `"${name.trim().replace(/"/g, "")}", Times, serif` : PZ_FONT);
+
+/** ชั้น filter (ตัวเลขล้วน ไม่มีข้อความผู้ใช้) — memo: html เดิม = ไม่ตั้ง innerHTML ใหม่
+ *  (React ตั้ง innerHTML ใหม่ทุกครั้งที่วาด → เบราว์เซอร์สร้าง filter ใหม่ทุกครั้งที่ลากข้อความ = กระตุก · 2026-12-13) */
+const StampFilter = memo(function StampFilter({ id, html }: { id: string; html: string }) {
+  return <filter id={id} x="-30%" y="-60%" width="160%" height="220%" colorInterpolationFilters="sRGB" dangerouslySetInnerHTML={{ __html: html }} />;
+});
 
 export function PersonalizeStampSvg({
   w,
@@ -63,7 +69,7 @@ export function PersonalizeStampSvg({
           <g key={p.key}>
             <defs>
               {/* ชั้นของ filter เป็นตัวเลขล้วน (ไม่มีข้อความจากผู้ใช้) */}
-              <filter id={`${uid}-${p.key}`} x="-30%" y="-60%" width="160%" height="220%" colorInterpolationFilters="sRGB" dangerouslySetInnerHTML={{ __html: html }} />
+              <StampFilter id={`${uid}-${p.key}`} html={html} />
               {foil?.mode === "gradient" && (
                 <linearGradient id={`${uid}-g-${p.key}`} {...personalizeFoilGradientEnds(foil.gradAngle)}>
                   {[...foil.stops].sort((a, b) => a.pos - b.pos).map((st, i) => (

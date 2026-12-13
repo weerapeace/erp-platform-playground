@@ -32,6 +32,8 @@ export type JumpSection = {
   dot?: boolean;
   /** ข้อความเมื่อชี้ */
   title?: string;
+  /** เลขปุ่มลัด (เช่น "1" = Alt+1) — แบบ chips โชว์เลขในวงแทนจุดสี (ตัวแก้สลักชื่อ 2026-12-13) */
+  kbd?: string;
 };
 
 // โทนสีต่อหัวข้อ — แถบหัว (head) · จุดในเมนู (dot) · ตอนเลือก (active)
@@ -161,7 +163,9 @@ export function SectionJumpNav({ sections, activeId, onJump, variant = "side", c
           return (
             <button key={s.id} type="button" data-tab-key={s.id} onClick={() => onJump(s.id)} title={s.title}
               className={`shrink-0 inline-flex items-center gap-1 h-7 px-2.5 rounded-full border text-xs whitespace-nowrap ${on ? `${t.active} ${t.border} font-medium` : "bg-white border-slate-200 text-slate-600"}`}>
-              <span className={`w-1.5 h-1.5 rounded-full ${t.dot}`} />
+              {s.kbd
+                ? <span className={`flex h-4 min-w-[1rem] items-center justify-center rounded-full px-1 text-[10px] font-semibold text-white ${t.dot}`}>{s.kbd}</span>
+                : <span className={`w-1.5 h-1.5 rounded-full ${t.dot}`} />}
               {s.label}
               {s.count ? <span className="ml-0.5 px-1.5 rounded-full bg-slate-100 text-[10px] font-semibold text-slate-600 tabular-nums">{s.count}</span> : null}
               {s.dot && <span className="ml-0.5 w-1.5 h-1.5 rounded-full bg-amber-400" />}

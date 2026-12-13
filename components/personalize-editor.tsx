@@ -2,23 +2,31 @@
 
 /**
  * PersonalizeEditor — ตั้งค่า "ปั๊มชื่อ" ของรุ่นในร้านหนึ่ง (แท็บ 🛍 เว็บไซต์ ของ Parent SKU · ป๊อป ตั้งค่าสลักชื่อ ใน components/engrave-look)
- *   หน้าตาแบบ B (เจ้าของเลือก 2026-12-13): แถบเครื่องมือซ้าย 2 ปุ่ม (จอเล็ก = แถบล่าง)
+ *   หน้าตาเต็มจอ (เจ้าของเลือก 2026-12-13 รอบ 3 · แบบ A): ตรงกลางมีแค่รูปไว้จัดตำแหน่ง · ทุกอย่างอยู่แผงขวา
+ *     แผงขวาลากเส้นแบ่งปรับกว้างได้ (SplitHandle · จำต่อคน) · แท็บบนแผง: จัดแต่ง / 📷 รูปสลัก (ScrollTabs)
+ *     แถบปุ่มลัดหัวข้อ (SectionJumpNav chips): กด = พับหัวข้ออื่น เปิดแค่หัวข้อนั้น · Alt+1…5 · "เปิดทั้งหมด"
+ *     fill = เต็มกรอบที่ห่อ (ป๊อปเต็มจอ ERPModal bodyFlush): รูปสูงเต็มกรอบ แผงขวาเลื่อนแยก · ไม่ส่ง = ไหลตามหน้า (แท็บเว็บไซต์) รูปค้างที่
  *   📷 รูปสลัก — การ์ดทุกสี · อัปโหลด/คลังรูป/กลับไปใช้รูปเว็บ · ใช้กับทุกสี · ปุ่มถัดไป (รุ่นที่ยังไม่ได้ตั้งค่า เปิดหน้านี้ก่อน)
- *   🎚 จัดแต่ง — หน้าเดียวรวม ตำแหน่ง + เอฟเฟกต์ + เทียบทุกสี
- *     - แถบบน: ย้อนกลับ/ทำซ้ำ (Ctrl+Z / Ctrl+Y) · ⭐ ค่าหลัก + สีทุกสี (จุดเหลือง = สีนั้นตั้งค่าแยก) · พรีวิว จม/เงิน/ทอง · ข้อความตัวอย่าง · ฉากพรีวิว
+ *   🎚 จัดแต่ง — หัวข้อพับ/กางได้ (จำต่อเครื่อง): 1 สีและแบบ · 2 ตำแหน่ง · 3 เอฟเฟกต์ · 4 ตัวอักษร · 5 ฉากพรีวิว
+ *     - สีและแบบ: ข้อความตัวอย่าง · พรีวิว จม/เงิน/ทอง · รายการสี = รูปเล็กพร้อมรอยปั๊มจริง (✓ ตรงค่าหลัก / ⚠ ต่าง · กด = ดูสีนั้น)
+ *       · ⭐ รูปค่าหลัก = รูปของสีไหน (กดชิปสี · ย้อนกลับได้) · ฉาก · ตั้งค่าแยกสี/กลับไปใช้ค่าหลัก
+ *     - บนรูป: ย้อนกลับ/ทำซ้ำ (Ctrl+Z / Ctrl+Y) มุมซ้ายบน · ป้ายบอกว่ากำลังดูอะไร มุมขวาบน (กด = ไปหัวข้อสีและแบบ) · แผงซูมมุมขวาล่าง
  *     - รูปใหญ่: Ctrl + ล้อเมาส์ = ซูมตรงเมาส์ · ปุ่มกลางเมาส์ลาก = เลื่อนรูป · มือถือ 2 นิ้ว = ซูม · ซูมแล้วลากพื้นที่ว่าง = เลื่อนรูป
  *       แผงซูมลอยมุมรูป: − % + · พอดี · ไปที่จุดปั๊ม · ซ้อนเทียบ (เงาแดงตำแหน่งค่าหลัก + รูปอ้างอิงจาง ๆ) · ล็อกตำแหน่ง
  *       กรอบปรับข้อความที่เลือก: ลากตัวหนังสือ = ย้าย · มุม = ขนาด · ปุ่มกลมด้านบน = หมุน (Shift = ทีละ 15°)
  *       ลากผ่านกลางรูป = ดูดเข้าเส้นกลาง (เส้นชมพู · กด Alt ค้าง = ไม่ดูด) · ปุ่มลูกศร = ขยับ 0.1% (Shift = 1%)
- *     - แถบเทียบทุกสีใต้รูป: รูปเล็กทุกสีพร้อมรอยปั๊มจริง · ✓ ตรงค่าหลัก / ⚠ ต่าง · กด = สลับไปสีนั้น
- *     - แผงขวา (พับ/กางได้ เปิดพร้อมกันได้): ตำแหน่ง (Align · ขนาด · เอียง · มุมมอง) · เอฟเฟกต์ (components/personalize-fx-panel —
+ *       ระหว่างลากข้อความ รูปเล็กในรายการสีไม่วาดใหม่ (อัปเดตตอนปล่อยเมาส์) — ลากลื่น ไม่กระตุก
+ *     - หัวข้ออื่น: ตำแหน่ง (Align · ขนาด · เอียง · มุมมอง) · เอฟเฟกต์ (components/personalize-fx-panel —
  *       ชุดสำเร็จรูป + ⭐ ชุดของฉัน + ชั้นแบบ Photoshop + เงาซ้อน) · ตัวอักษร · ฉากพรีวิว
  *   ค่าแยกตามสี (colorOverrides) · ฉากเพิ่ม (scenes) · รูปสลักรายสี (colorImages) — ข้อมูลชุดเดิมทั้งหมด ไม่มีช่องใหม่ในฐานข้อมูล
  * ของกลาง: lib/website-personalize.ts (ชนิดข้อมูล/ตัวกรอง/ตำแหน่ง) · components/personalize-stamp (วาดรอยปั๊ม ตัวเดียวกับเว็บร้าน/ออเดอร์)
  *   MediaUploadField · useHistory (components/design-library/pin-shortcuts) · shortcutKey (แป้นไทย) · toast.undo
- *   📌 จอคอม: คอลัมน์รูปค้างที่ตอนเลื่อนแผงขวา (sticky — กล่องที่ห่อห้ามมี overflow-hidden ดู memory sticky_overflow_gotcha)
+ *   📌 จอคอม (ไม่ fill): คอลัมน์รูปค้างที่ตอนเลื่อนหน้า (sticky — กล่องที่ห่อห้ามมี overflow-hidden ดู memory sticky_overflow_gotcha)
  */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { ScrollTabs } from "@/components/scroll-tabs";
+import { SectionJumpNav, type JumpSection } from "@/components/section-jump-nav";
+import { SplitHandle, useSplitWidth } from "@/components/split-handle";
 import { RangeInput } from "@/components/range-input";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
@@ -60,7 +68,9 @@ const useIsoLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : use
 /** ชุดตัวพิเศษแนะนำ (มีในฟอนต์ทั่วไป) */
 const SYMBOL_PRESET = "♥ ★ ✦ ∞ ✿ ☺";
 const ZOOM_MAX = 6;
-const SECTIONS_LS = "erp.pzEditor.sections";
+/** หัวข้อแผงขวา ตามลำดับปุ่มลัด Alt+1…5 */
+const SECTION_KEYS = ["view", "pos", "fx", "chars", "scene"] as const;
+const SECTIONS_LS = "erp.pzEditor.sections.v2";   // v2 (2026-12-13 เต็มจอ): เพิ่มหัวข้อ "สีและแบบ" — ค่าเดิมไม่มีหัวข้อนี้ เลยเริ่มใหม่
 
 /** เอฟเฟกต์ตัวอักษรแบบ CSS (ใช้ชั่วคราวก่อนวัดขนาดรูปได้ · เหมือน storefront globals.css .pz-fx-*) */
 export const PZ_STYLE: Record<PersonalizeStyle, React.CSSProperties> = {
@@ -107,6 +117,7 @@ export function PersonalizeEditor({
   initialSample,
   initialStyle,
   initialPosition,
+  fill = false,
 }: {
   value: PersonalizeConfig;
   onChange: (next: PersonalizeConfig) => void;
@@ -124,6 +135,8 @@ export function PersonalizeEditor({
   initialSample?: string;
   initialStyle?: PersonalizeStyle;
   initialPosition?: PersonalizePosition["key"];
+  /** เต็มกรอบที่ห่อ (ต้องมีความสูงแน่นอน เช่น ป๊อป ERPModal bodyFlush): รูปสูงเต็มกรอบ · แผงขวาเลื่อนแยก */
+  fill?: boolean;
 }) {
   const t = useT();
   const toast = useToast();
@@ -131,7 +144,9 @@ export function PersonalizeEditor({
   // ── ขนาดแผง (จัดหน้าตามความกว้างของตัวเอง — ฝังในลิ้นชักแคบก็เป็นแบบมือถือ) ──
   const [rootW, setRootW] = useState(0);
   const rootRo = useRef<ResizeObserver | null>(null);
+  const rootEl = useRef<HTMLDivElement | null>(null);
   const setRoot = useCallback((el: HTMLDivElement | null) => {
+    rootEl.current = el;
     rootRo.current?.disconnect();
     rootRo.current = null;
     if (!el) return;
@@ -141,6 +156,9 @@ export function PersonalizeEditor({
     setRootW(el.clientWidth);
   }, []);
   const wide = rootW >= 860;
+  const uid = useId();
+  /** ↔ ความกว้างแผงขวา (ลากเส้นแบ่ง · จำต่อคน) */
+  const split = useSplitWidth("pz-editor-panel", { min: 320, max: 680, reserve: 380 });
 
   // ── ค่า + ย้อนกลับ/ทำซ้ำ (แก้ต่อเนื่องภายใน 0.6 วิ เช่น ลากข้อความ/เลื่อนแถบ = 1 ครั้ง) ──
   const valueRef = useRef(value);
@@ -171,18 +189,34 @@ export function PersonalizeEditor({
   const [active, setActive] = useState<PersonalizePosition["key"]>(initialPosition ?? "center");
   const [sample, setSample] = useState(initialSample?.trim() || "YOUR NAME");
   const [symDraft, setSymDraft] = useState<string | null>(null);
-  const [open, setOpen] = useState<string[]>(["pos", "fx"]);
+  const [open, setOpen] = useState<string[]>(["view", "pos"]);
   useEffect(() => {
     try {
       const raw = JSON.parse(localStorage.getItem(SECTIONS_LS) ?? "null");
       if (Array.isArray(raw)) setOpen(raw.filter((x): x is string => typeof x === "string"));
     } catch { /* ค่าเดิมเสีย = ใช้ค่าเริ่ม */ }
   }, []);
+  const saveOpen = (next: string[]) => {
+    try { localStorage.setItem(SECTIONS_LS, JSON.stringify(next)); } catch { /* เก็บไม่ได้ก็ไม่เป็นไร */ }
+  };
   const toggleSection = (k: string) => setOpen((o) => {
     const next = o.includes(k) ? o.filter((x) => x !== k) : [...o, k];
-    try { localStorage.setItem(SECTIONS_LS, JSON.stringify(next)); } catch { /* เก็บไม่ได้ก็ไม่เป็นไร */ }
+    saveOpen(next);
     return next;
   });
+  /** ปุ่มลัด: พับหัวข้ออื่นทั้งหมด เปิดแค่หัวข้อนี้ แล้วเลื่อนให้เห็น */
+  const soloSection = (k: string) => {
+    setOpen([k]);
+    saveOpen([k]);
+    requestAnimationFrame(() => document.getElementById(`${uid}-${k}`)?.scrollIntoView({ block: "nearest" }));
+  };
+  const openAllSections = () => {
+    const all = [...SECTION_KEYS];
+    setOpen(all);
+    saveOpen(all);
+  };
+  const soloRef = useRef(soloSection);
+  soloRef.current = soloSection;
 
   // ── รูปใหญ่: กรอบดูรูป (viewport) + รูป (stage) ──
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -203,7 +237,7 @@ export function PersonalizeEditor({
   const zoomRef = useRef(1);
   zoomRef.current = zoom;
   const [ratio, setRatio] = useState(0);
-  const [viewBox, setViewBox] = useState({ w: 0, vh: 800 });
+  const [viewBox, setViewBox] = useState({ w: 0, h: 0, vh: 800 });
   const viewRef = useRef<HTMLDivElement | null>(null);
   const viewRo = useRef<ResizeObserver | null>(null);
   const wheelFn = useRef<(e: WheelEvent) => void>(() => {});
@@ -215,7 +249,7 @@ export function PersonalizeEditor({
     wheelOff.current?.();
     wheelOff.current = null;
     if (!el) return;
-    const measure = () => setViewBox({ w: el.clientWidth, vh: window.innerHeight });
+    const measure = () => setViewBox({ w: el.clientWidth, h: el.clientHeight, vh: window.innerHeight });
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     viewRo.current = ro;
@@ -225,11 +259,13 @@ export function PersonalizeEditor({
     el.addEventListener("wheel", onWheel, { passive: false });
     wheelOff.current = () => el.removeEventListener("wheel", onWheel);
   }, []);
-  // จอคอม: รูป + แถบบน + แถบเทียบทุกสี ต้องพอดีจอ (คอลัมน์ค้างที่) · จอเล็ก: ครึ่งจอ
-  const maxH = Math.round(wide ? Math.max(260, Math.min(viewBox.vh * 0.62, viewBox.vh - 420)) : viewBox.vh * 0.5);
+  // fill + จอคอม: รูปเต็มความสูงกรอบ (กลางแนวตั้ง) · จอคอมในหน้า: เกือบเต็มจอ (คอลัมน์ค้างที่) · จอเล็ก: ครึ่งจอ
+  const fillCanvas = fill && wide;
+  const maxH = Math.round(fillCanvas ? Math.max(200, viewBox.h) : wide ? Math.max(260, Math.min(viewBox.vh * 0.8, viewBox.vh - 180)) : viewBox.vh * 0.5);
   const fitW = ratio && viewBox.w ? Math.min(viewBox.w, maxH / ratio) : 0;
   const fitH = fitW ? Math.round(fitW * ratio) : 0;
   const stageW = fitW ? Math.round(fitW * zoom) : 0;
+  const stageTop = fillCanvas && ratio && stageW ? Math.max(0, Math.round((viewBox.h - stageW * ratio) / 2)) : 0;
   const [imgW, setImgW] = useState(600);
   /** อ่านขนาดรูป — รูปที่โหลดเสร็จก่อนหน้าเว็บพร้อม (มาจากแคช) ไม่ยิง onLoad → อ่านตอนรูปโผล่ด้วย */
   const readImg = (el: HTMLImageElement | null) => {
@@ -587,6 +623,36 @@ export function PersonalizeEditor({
     setColorTab(id);
     if (id) setPhotoId(id);
   };
+  // ลากลื่น: ระหว่างลาก/ย่อ/หมุนข้อความ รูปเล็กในรายการสีใช้ชุดเดิม (ไม่วาดรอยปั๊มใหม่ทุกครั้งที่ขยับ) — ปล่อยเมาส์แล้วค่อยอัปเดต
+  //   ชุดที่ "ขึ้นจอแล้ว" เก็บหลังวาดเสร็จ (layout effect) → ระหว่างลากส่งชุดเดิมเป๊ะ ColorCompareStrip (memo) เลยข้ามการวาด
+  const frozen = useRef<{ tiles: PzCompareTile[]; text: string } | null>(null);
+  const dragKind = gesture.current?.kind;
+  const stripData = frozen.current && (dragKind === "move" || dragKind === "size" || dragKind === "rotate") ? frozen.current : { tiles, text: shown };
+  useIsoLayoutEffect(() => { frozen.current = stripData; });
+  const pickRef = useRef(pickColor);
+  pickRef.current = pickColor;
+  const onPickTile = useCallback((id: string | null) => pickRef.current(id), []);
+
+  // ⭐ รูปค่าหลัก = รูปของสีไหน (ตำแหน่งที่ตั้งบนรูปค่าหลักจะตรงกับรูปสีนั้นพอดี)
+  const colorPhoto = (c: PzColor) => value.colorImages[c.id] || c.imageKey || null;
+  const mainKey = value.imageKey ?? fallbackImageKey;
+  const mainFrom = mainKey ? colors.find((c) => colorPhoto(c) === mainKey) ?? null : null;
+  const mainLabel = mainFrom
+    ? t(`รูปสี "${mainFrom.label}"`, `"${mainFrom.label}" photo`)
+    : value.imageKey ? t("รูปอื่น (เลือกในหัวข้อฉาก)", "Other photo (set in Scene)") : t("รูปแรกของสินค้า (อัตโนมัติ)", "Product's first photo (auto)");
+  const setMainPhoto = (c: PzColor) => {
+    const k = colorPhoto(c);
+    if (!k || k === value.imageKey) return;
+    const prev = value.imageKey;
+    set({ imageKey: k });
+    toast.undo(t(`รูปค่าหลักใช้รูปสี "${c.label}" แล้ว`, `Main photo now uses "${c.label}"`), () => commit({ ...valueRef.current, imageKey: prev }));
+  };
+  /** ป้ายมุมซ้ายล่างของรูป: กำลังดูอะไรอยู่ */
+  const viewingLabel = scene
+    ? t(`ฉาก: ${scene.label || `ฉาก ${sceneNo}`}`, `Scene: ${scene.label || `Scene ${sceneNo}`}`)
+    : tabColor
+      ? value.colorOverrides[tabColor.id] ? t(`สี ${tabColor.label} · ตั้งค่าแยก`, `${tabColor.label} · own settings`) : t(`สี ${tabColor.label} · ตามค่าหลัก`, `${tabColor.label} · follows main`)
+      : t("⭐ ค่าหลัก (ทุกสี)", "⭐ Main (all colours)");
 
   /* ───────────── หัว: เปิด/ปิด · จำนวนตัว · แบบที่ให้เลือก ───────────── */
   const header = (
@@ -616,79 +682,95 @@ export function PersonalizeEditor({
     </div>
   );
 
-  /* ───────────── แถบเครื่องมือ (ซ้าย · จอเล็ก = ล่าง) ───────────── */
-  const railItems = [
-    { key: "photos" as const, icon: "photo", label: t("รูปสลัก", "Photos"), badge: `${ownCount}/${colors.length}` },
-    { key: "arrange" as const, icon: "adjustments-horizontal", label: t("จัดแต่ง", "Arrange"), badge: null },
-  ];
-  const rail = hasPhotos && (
-    <nav
-      aria-label={t("ขั้นตอนตั้งค่าสลักชื่อ", "Engraving setup steps")}
-      className={wide ? "sticky top-0 self-start flex flex-col gap-1 rounded-xl border border-slate-200 bg-white p-1" : "sticky bottom-0 z-20 flex gap-1 rounded-xl border border-slate-200 bg-white/95 p-1 shadow-lg backdrop-blur"}
-    >
-      {railItems.map((r) => {
-        const on = page === r.key;
-        return (
-          <button
-            key={r.key}
-            type="button"
-            onClick={() => setPage(r.key)}
-            aria-current={on ? "page" : undefined}
-            className={`flex items-center justify-center rounded-lg text-[11px] ${wide ? "flex-col gap-0.5 px-1 py-2" : "flex-1 gap-1.5 py-2"} ${on ? "bg-orange-50 text-orange-700" : "text-slate-500 hover:bg-slate-50"}`}
-          >
-            <Icon name={r.icon} className="h-5 w-5" />
-            <span>{r.label}</span>
-            {r.badge && <span className={`rounded-full px-1.5 text-[10px] ${on ? "bg-orange-100" : "bg-slate-100"}`}>{r.badge}</span>}
-          </button>
-        );
-      })}
-    </nav>
+  /* ───────────── แท็บบนแผงขวา: จัดแต่ง / รูปสลัก ───────────── */
+  const pageTabs = hasPhotos && (
+    <ScrollTabs
+      items={[
+        { key: "arrange", label: t("จัดแต่ง", "Arrange"), icon: "adjustments-horizontal" },
+        { key: "photos", label: t("รูปสลัก", "Photos"), icon: "photo", count: `${ownCount}/${colors.length}` },
+      ]}
+      activeKey={page}
+      onChange={(k) => setPage(k === "photos" ? "photos" : "arrange")}
+      ariaLabel={t("ขั้นตอนตั้งค่าสลักชื่อ", "Engraving setup steps")}
+    />
   );
 
-  /* ───────────── หน้า จัดแต่ง ───────────── */
-  const toolbar = (
-    <div className="space-y-1.5">
+  /* ───────────── แถบปุ่มลัดหัวข้อ: กด = พับหัวข้ออื่น เปิดแค่หัวข้อนั้น · Alt+1…5 ───────────── */
+  const sectionMeta = ([
+    { id: "view", label: t("สีและแบบ", "Colours & style"), tone: "amber" },
+    { id: "pos", label: t("ตำแหน่ง", "Position"), tone: "blue" },
+    { id: "fx", label: t("เอฟเฟกต์", "Effects"), tone: "violet" },
+    { id: "chars", label: t("ตัวอักษร", "Characters"), tone: "teal" },
+    { id: "scene", label: t("ฉาก", "Scene"), tone: "slate" },
+  ] satisfies JumpSection[]).map((s, i) => ({ ...s, kbd: String(i + 1), title: t(`เปิดแค่หัวข้อนี้ (Alt+${i + 1})`, `Open only this section (Alt+${i + 1})`) }));
+  // Alt+1…5 ทั้งหน้าต่าง (ไม่ต้องคลิกแผงก่อน) — แผงซ่อนอยู่ / โฟกัสอยู่ในป๊อปอื่นที่ซ้อนบน = ไม่ทำ · e.code = ใช้ได้แม้แป้นไทย
+  useEffect(() => {
+    if (page !== "arrange" || !editing) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const m = /^(?:Digit|Numpad)([1-5])$/.exec(e.code);
+      const el = rootEl.current;
+      if (!m || !el || !el.isConnected || el.offsetParent === null) return;
+      const act = document.activeElement as HTMLElement | null;
+      const pop = act?.closest("[data-erp-modal]");
+      if (pop && !pop.contains(el)) return;
+      e.preventDefault();
+      soloRef.current(SECTION_KEYS[Number(m[1]) - 1]);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [page, editing]);
+  const jumpBar = (
+    <div className="flex items-center gap-1.5">
+      <SectionJumpNav variant="chips" className="min-w-0 flex-1" sections={sectionMeta} activeId={open.length === 1 ? open[0] : ""} onJump={soloSection} />
+      <button type="button" onClick={openAllSections} className="h-7 shrink-0 rounded-full border border-slate-200 bg-white px-2.5 text-xs text-slate-600 hover:border-slate-400" title={t("กางทุกหัวข้อ", "Expand every section")}>
+        {t("เปิดทั้งหมด", "Open all")}
+      </button>
+    </div>
+  );
+
+  /* ───────────── หัวข้อ 1 สีและแบบ: ข้อความตัวอย่าง · พรีวิวแบบ · รายการสี · ⭐ รูปค่าหลัก · ฉาก · ตั้งค่าแยกสี ───────────── */
+  const viewSection = (
+    <div className="space-y-3">
       <div className="flex items-center gap-2 flex-wrap">
-        <div className="inline-flex rounded-lg border border-slate-200 bg-white">
-          <button type="button" onClick={undo} disabled={!hist.canUndo()} className="flex h-8 w-8 items-center justify-center text-slate-600 hover:bg-slate-50 disabled:opacity-30" title={t("ย้อนกลับ (Ctrl+Z)", "Undo (Ctrl+Z)")} aria-label={t("ย้อนกลับ", "Undo")}>
-            <Icon name="arrow-back-up" className="h-4 w-4" />
-          </button>
-          <button type="button" onClick={redo} disabled={!hist.canRedo()} className="flex h-8 w-8 items-center justify-center border-l border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-30" title={t("ทำซ้ำ (Ctrl+Y)", "Redo (Ctrl+Y)")} aria-label={t("ทำซ้ำ", "Redo")}>
-            <Icon name="arrow-forward-up" className="h-4 w-4" />
-          </button>
-        </div>
-        {colors.length > 1 && (
-          <div className="flex min-w-0 items-center gap-1 overflow-x-auto py-0.5">
-            <button type="button" onClick={() => pickColor(null)} title={t("⭐ ค่าหลัก (ทุกสี)", "⭐ Main (all colours)")} className={`flex h-8 shrink-0 items-center gap-1 rounded-full border px-2 text-xs ${!tabColor ? "border-orange-500 bg-orange-50 text-orange-700" : "border-slate-200 text-slate-600 hover:border-slate-400"}`}>
-              <Icon name="star" className="h-3.5 w-3.5 text-amber-500" />
-              {t("ค่าหลัก", "Main")}
-            </button>
-            {colors.map((c) => {
-              const img = value.colorImages[c.id] ?? c.imageKey;
-              const on = colorTab === c.id;
-              return (
-                <button key={c.id} type="button" onClick={() => pickColor(c.id)} title={value.colorOverrides[c.id] ? t(`${c.label} · ตั้งค่าแยก`, `${c.label} · own settings`) : c.label}
-                  className={`relative h-8 w-8 shrink-0 rounded-full border-2 ${on ? "border-orange-500" : "border-white ring-1 ring-slate-200 hover:ring-slate-400"}`}>
-                  {img ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={pzKeyUrl(img, 80)} alt={c.label} className="h-full w-full rounded-full object-cover" />
-                  ) : (
-                    <span className="flex h-full w-full items-center justify-center rounded-full bg-slate-100 text-[10px] text-slate-500">{c.label.slice(0, 2)}</span>
-                  )}
-                  {value.colorOverrides[c.id] && <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-amber-500 ring-2 ring-white" />}
-                </button>
-              );
-            })}
-          </div>
-        )}
+        <input value={sample} onChange={(e) => setSample(e.target.value)} aria-label={t("ข้อความตัวอย่าง", "Sample text")} title={t("ข้อความตัวอย่าง", "Sample text")} placeholder={t("ข้อความตัวอย่าง", "Sample text")}
+          className="h-8 min-w-[8rem] flex-1 rounded-lg border border-slate-300 px-2 text-xs" style={{ fontFamily: PZ_FONT }} />
         <div className="flex items-center gap-1">
           {PERSONALIZE_STYLES.filter((s) => value.styles.includes(s.value)).map((s) => (
             <button key={s.value} type="button" onClick={() => setPreview(s.value)} className={chip(preview === s.value)}>{styleName(s)}</button>
           ))}
         </div>
-        <input value={sample} onChange={(e) => setSample(e.target.value)} aria-label={t("ข้อความตัวอย่าง", "Sample text")} title={t("ข้อความตัวอย่าง", "Sample text")} placeholder={t("ข้อความตัวอย่าง", "Sample text")}
-          className={`h-8 rounded-lg border border-slate-300 px-2 text-xs ${wide ? "w-36" : "min-w-0 flex-1"}`} style={{ fontFamily: PZ_FONT }} />
       </div>
+      {tiles.length > 0 && (
+        <ColorCompareStrip tiles={stripData.tiles} activeId={colorTab} onPick={onPickTile} text={stripData.text} letterSpacing={value.letterSpacing} sceneMode={!!scene} wrap />
+      )}
+      {colors.length > 0 && !scene && (
+        <div className="space-y-1 rounded-lg bg-slate-50 p-2">
+          <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-slate-500">
+            <Icon name="star" className="h-3.5 w-3.5 text-amber-500" />
+            <span className="font-medium text-slate-700">{t("รูปค่าหลัก", "Main photo")}</span>
+            <span>= {mainLabel}</span>
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {colors.map((c) => {
+              const k = colorPhoto(c);
+              const on = mainFrom?.id === c.id;
+              return (
+                <button key={c.id} type="button" disabled={!k} onClick={() => setMainPhoto(c)} aria-pressed={on}
+                  title={t(`ใช้รูปสี "${c.label}" เป็นรูปค่าหลัก`, `Use the "${c.label}" photo as the main photo`)}
+                  className={`flex items-center gap-1 rounded-full border bg-white py-0.5 pl-0.5 pr-2 text-[11px] disabled:opacity-40 ${on ? "border-orange-500 text-orange-700 ring-1 ring-orange-200" : "border-slate-200 text-slate-600 hover:border-slate-400"}`}>
+                  {k ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={pzKeyUrl(k, 80)} alt="" className="h-5 w-5 rounded-full object-cover" />
+                  ) : <span className="h-5 w-5 rounded-full bg-slate-100" />}
+                  {c.label}
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-[11px] text-slate-400">{t("ตั้งตำแหน่งบนรูปค่าหลัก = ตรงกับรูปสีนั้นพอดี · เปลี่ยนแล้วกดย้อนกลับได้", "Positions set on the main photo line up exactly with that colour · undo is available")}</p>
+        </div>
+      )}
       {/* 🖼 ฉากพรีวิว — ฉากหลัก + รูปมุมอื่นที่ลูกค้ากดดูรอยปั๊มได้ */}
       <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-slate-500">
         {t("ฉาก:", "Scene:")}
@@ -729,7 +811,7 @@ export function PersonalizeEditor({
   );
 
   const canvas = (
-    <div className="relative">
+    <div className={`relative ${fillCanvas ? "h-full" : ""}`}>
       <div
         ref={setView}
         tabIndex={0}
@@ -740,10 +822,10 @@ export function PersonalizeEditor({
         onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
         onAuxClick={(e) => e.preventDefault()}
         className="relative overflow-auto overscroll-contain rounded-xl bg-slate-100 outline-none focus-visible:ring-2 focus-visible:ring-orange-300"
-        style={{ height: fitH || undefined, maxHeight: maxH, touchAction: "none", cursor: zoom > 1 ? "grab" : undefined }}
+        style={{ height: fillCanvas ? "100%" : fitH || undefined, maxHeight: fillCanvas ? undefined : maxH, touchAction: "none", cursor: zoom > 1 ? "grab" : undefined }}
         aria-label={t("รูปพรีวิว — ลากข้อความเพื่อย้าย · Ctrl + ล้อเมาส์ = ซูม", "Preview — drag the text to move · Ctrl + wheel = zoom")}
       >
-        <div ref={setStage} className="relative select-none mx-auto" style={{ width: stageW ? `${stageW}px` : "100%" }}>
+        <div ref={setStage} className="relative select-none mx-auto" style={{ width: stageW ? `${stageW}px` : "100%", marginTop: stageTop || undefined }}>
           {imageKey ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
@@ -818,6 +900,17 @@ export function PersonalizeEditor({
         </div>
       </div>
 
+      {/* ย้อนกลับ / ทำซ้ำ ลอยมุมซ้ายบน */}
+      <div className="absolute left-2 top-2 z-10 flex items-center gap-0.5 rounded-full border border-slate-200 bg-white/95 px-1 py-0.5 shadow-md backdrop-blur">
+        <button type="button" onClick={undo} disabled={!hist.canUndo()} className={pillBtn()} title={t("ย้อนกลับ (Ctrl+Z)", "Undo (Ctrl+Z)")} aria-label={t("ย้อนกลับ", "Undo")}><Icon name="arrow-back-up" className="h-4 w-4" /></button>
+        <button type="button" onClick={redo} disabled={!hist.canRedo()} className={pillBtn()} title={t("ทำซ้ำ (Ctrl+Y)", "Redo (Ctrl+Y)")} aria-label={t("ทำซ้ำ", "Redo")}><Icon name="arrow-forward-up" className="h-4 w-4" /></button>
+      </div>
+      {/* กำลังดูอะไรอยู่ มุมขวาบน (มุมล่างมีแผงซูม) — กด = เปิดหัวข้อสีและแบบ */}
+      <button type="button" onClick={() => soloSection("view")} title={t("เปลี่ยนสี / ฉาก (Alt+1)", "Change colour / scene (Alt+1)")}
+        className={`absolute right-2 top-2 z-10 flex max-w-[60%] items-center gap-1 rounded-full border bg-white/95 px-2.5 py-1 text-[11px] shadow-md backdrop-blur ${tabColor && !value.colorOverrides[tabColor.id] && !scene ? "border-slate-200 text-slate-500" : "border-orange-300 text-orange-700"}`}>
+        <span className="truncate">{viewingLabel}</span>
+        <Icon name="chevron-down" className="h-3 w-3 shrink-0" />
+      </button>
       {/* แผงซ้อนเทียบ */}
       {overlayPanel && (
         <div className="absolute bottom-12 right-2 z-20 w-64 space-y-2 rounded-xl border border-slate-200 bg-white p-2.5 text-xs shadow-lg">
@@ -1001,11 +1094,15 @@ export function PersonalizeEditor({
 
   const panel = (
     <div className="space-y-2">
-      <PzSection title={t("ตำแหน่ง", "Position")} icon="target" open={open.includes("pos")} onToggle={() => toggleSection("pos")}
+      <PzSection id={`${uid}-view`} title={t("สีและแบบ", "Colours & style")} icon="palette" open={open.includes("view")} onToggle={() => toggleSection("view")} kbd="1"
+        badge={<span className="truncate text-[11px] font-normal text-slate-400">{tabColor ? tabColor.label : t("ค่าหลัก", "Main")}</span>}>
+        {viewSection}
+      </PzSection>
+      <PzSection id={`${uid}-pos`} title={t("ตำแหน่ง", "Position")} icon="target" open={open.includes("pos")} onToggle={() => toggleSection("pos")} kbd="2"
         badge={<span className="text-[11px] font-normal text-slate-400">{positionList.filter((p) => p.enabled).length}/{positionList.length}</span>}>
         {posSection}
       </PzSection>
-      <PzSection title={t("เอฟเฟกต์", "Effects")} icon="sparkles" open={open.includes("fx")} onToggle={() => toggleSection("fx")}
+      <PzSection id={`${uid}-fx`} title={t("เอฟเฟกต์", "Effects")} icon="sparkles" open={open.includes("fx")} onToggle={() => toggleSection("fx")} kbd="3"
         badge={<span className="text-[11px] font-normal text-slate-400">{styleName(PERSONALIZE_STYLES.find((s) => s.value === preview) ?? PERSONALIZE_STYLES[0])}</span>}>
         {value.styles.length > 0 ? (
           <>
@@ -1016,51 +1113,73 @@ export function PersonalizeEditor({
           <p className="text-[11px] text-slate-500">{t("ยังไม่ได้เลือก \"แบบที่ให้เลือก\" ด้านบน", "Pick \"Styles offered\" at the top first")}</p>
         )}
       </PzSection>
-      <PzSection title={t("ตัวอักษร", "Characters")} icon="typography" open={open.includes("chars")} onToggle={() => toggleSection("chars")}>
+      <PzSection id={`${uid}-chars`} title={t("ตัวอักษร", "Characters")} icon="typography" open={open.includes("chars")} onToggle={() => toggleSection("chars")} kbd="4">
         {charSection}
       </PzSection>
-      <PzSection title={t("ฉากพรีวิว", "Preview scene")} icon="photo" open={open.includes("scene")} onToggle={() => toggleSection("scene")}
+      <PzSection id={`${uid}-scene`} title={t("ฉากพรีวิว", "Preview scene")} icon="photo" open={open.includes("scene")} onToggle={() => toggleSection("scene")} kbd="5"
         badge={<span className="text-[11px] font-normal text-slate-400">{scene ? scene.label || t(`ฉาก ${sceneNo}`, `Scene ${sceneNo}`) : t("ฉากหลัก", "Main")}</span>}>
         {sceneSection}
       </PzSection>
+      <p className="px-1 text-[11px] leading-relaxed text-slate-400">
+        {t(
+          "ลากตัวหนังสือ = ย้าย · มุม = ขนาด · ปุ่มกลมด้านบน = หมุน · ลูกศร = ขยับทีละนิด · Ctrl + ล้อเมาส์ = ซูม · Alt+1…5 = เปิดแค่หัวข้อนั้น",
+          "Drag the text = move · corners = size · round handle = rotate · arrow keys = nudge · Ctrl + wheel = zoom · Alt+1…5 = open only that section",
+        )}
+      </p>
     </div>
   );
 
-  const arrange = (
-    <div className={wide ? "grid grid-cols-[minmax(0,1fr)_minmax(300px,340px)] gap-3" : "space-y-3"}>
-      {/* 📌 จอคอม: คอลัมน์รูปค้างที่ตอนเลื่อนแผงขวา */}
-      <div className={`space-y-2 ${wide ? "sticky top-0 self-start z-10 bg-white" : ""}`}>
-        {toolbar}
-        {canvas}
-        {tiles.length > 0 && <ColorCompareStrip tiles={tiles} activeId={colorTab} onPick={(id) => pickColor(id)} text={shown} letterSpacing={value.letterSpacing} sceneMode={!!scene} />}
-        <p className="text-[11px] text-slate-400">{t("ลากตัวหนังสือ = ย้าย · มุมกรอบ = ขนาด · ปุ่มกลมบน = หมุน · ลูกศร = ขยับ 0.1% (Shift = 1%) · Ctrl + ล้อเมาส์ = ซูม · ปุ่มกลางเมาส์ลาก = เลื่อนรูป", "Drag text = move · corners = size · top handle = rotate · arrows = nudge 0.1% (Shift = 1%) · Ctrl + wheel = zoom · middle-drag = pan")}</p>
+  /* ───────────── จัดหน้า: จอคอม = [รูป | เส้นแบ่ง | แผงขวา] · จอเล็ก = รูปค้างบน + ปุ่มลัด แล้วหัวข้อเรียงลง ───────────── */
+  const wideGrid = (left: ReactNode, right: ReactNode) => (
+    <div ref={split.containerRef} className={`grid grid-cols-[minmax(0,1fr)_14px_var(--pv-w)] ${fill ? "min-h-0 flex-1" : "items-start"}`} style={split.style("minmax(340px,32%)")}>
+      <div className={fill ? "min-h-0 min-w-0" : "sticky top-0 z-10 min-w-0 self-start"}>{left}</div>
+      <SplitHandle split={split} className="flex" label={t("ปรับความกว้างแผงขวา", "Resize the right panel")} title={t("ลากเพื่อปรับความกว้างแผงขวา · ดับเบิลคลิก = ค่าเริ่ม", "Drag to resize the right panel · double-click = default")} />
+      <div className={fill ? "flex min-h-0 min-w-0 flex-col" : "min-w-0 space-y-2"}>
+        {pageTabs && <div className="shrink-0">{pageTabs}</div>}
+        {right}
       </div>
+    </div>
+  );
+  const arrangeRight = (
+    <>
+      <div className={fill ? "shrink-0 py-2" : "py-1"}>{jumpBar}</div>
+      <div className={fill ? "min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain pb-2 pr-1" : "space-y-2"}>
+        <div className="rounded-xl border border-slate-200 bg-white px-3 py-2">{header}</div>
+        {panel}
+      </div>
+    </>
+  );
+  const photoPage = (
+    <ColorPhotoPage
+      colorImages={value.colorImages}
+      colors={colors}
+      activeId={tabColor?.id ?? photoId}
+      onPick={(id) => { setPhotoId(id); setColorTab(id); setSceneId(null); }}
+      onChange={setColorImages}
+      onNext={() => setPage("arrange")}
+      wide={wide}
+      layout={wide ? ({ head, grid, side }) => wideGrid(
+        <div className={fill ? "h-full space-y-3 overflow-y-auto pr-1" : "space-y-3"}>{head}{grid}</div>,
+        <div className={fill ? "min-h-0 flex-1 overflow-y-auto pt-2" : "pt-1"}>{side}</div>,
+      ) : undefined}
+    />
+  );
+  const narrow = page === "photos" && hasPhotos ? (
+    <div className="space-y-3">{pageTabs}{photoPage}</div>
+  ) : (
+    <div className="space-y-2">
+      <div className="sticky top-0 z-10 space-y-1.5 bg-white pb-1.5">{canvas}{jumpBar}</div>
+      {pageTabs}
+      {header}
       {panel}
     </div>
   );
 
   return (
-    <div ref={setRoot} className="space-y-3" onKeyDown={onKeyDown}>
-      {header}
-      {editing && (
-        <div className={wide && hasPhotos ? "grid grid-cols-[64px_minmax(0,1fr)] gap-3" : "space-y-3"}>
-          {wide && rail}
-          <div className="min-w-0">
-            {page === "photos" && hasPhotos ? (
-              <ColorPhotoPage
-                colorImages={value.colorImages}
-                colors={colors}
-                activeId={tabColor?.id ?? photoId}
-                onPick={(id) => { setPhotoId(id); setColorTab(id); setSceneId(null); }}
-                onChange={setColorImages}
-                onNext={() => setPage("arrange")}
-                wide={wide}
-              />
-            ) : arrange}
-          </div>
-          {!wide && rail}
-        </div>
-      )}
+    <div ref={setRoot} className={fill ? "flex h-full min-h-0 flex-col" : "space-y-3"} onKeyDown={onKeyDown}>
+      {!editing ? header : wide ? (page === "photos" && hasPhotos ? photoPage : wideGrid(canvas, arrangeRight)) : fill ? (
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">{narrow}</div>
+      ) : narrow}
     </div>
   );
 }
