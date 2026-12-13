@@ -15,7 +15,7 @@ import { ConfirmDialog } from "@/components/modal";
 import { useToast } from "@/components/toast";
 import {
   AVATAR_GENDERED, AVATAR_PROMPTS, AVATAR_PROMPTS_PART, avatarMultiPrompt, avatarOptions, normalizeAvatar,
-  type AvatarCategory, type AvatarExtraPart, type AvatarGender,
+  AVATAR_SWATCHES, type AvatarCategory, type AvatarConfig, type AvatarExtraPart, type AvatarGender,
 } from "@/lib/avatar-parts";
 import { fringePercent } from "@/lib/avatar-cut";
 import { AvatarPartThumb, AvatarView, avatarStageStyle } from "./index";
@@ -28,20 +28,32 @@ import { QueueStrip, useQueueStatusLabel } from "./queue-strip";
 import { NameListModal } from "./name-list-modal";
 
 /** แถบลองใส่: ชิ้นใหม่คู่กับหมวก/ทรงผมทุกแบบ (เลื่อนข้าง) */
-function TryOnStrip({ cat, g, extra }: { cat: AvatarCategory; g: AvatarGender; extra: AvatarExtraPart[] }) {
+/** หมวด → ช่องสีในตัวละคร (ลองสีบนตัวอย่าง) */
+const TINT_KEY: Partial<Record<AvatarCategory, "hc" | "oc" | "tc" | "ec" | "bc">> = { hair: "hc", outfit: "oc", hat: "tc", eyes: "ec", brows: "bc" };
+const tryVaryOf = (cat: AvatarCategory): AvatarCategory => (cat === "hair" ? "hat" : "hair");
+
+/** แถบลองใส่: ชิ้นใหม่คู่กับหมวก/ทรงผมทุกแบบ (เลื่อนข้าง) · กดรูป = ใส่ให้ตัวอย่างใหญ่ · กดซ้ำ = เอาออก */
+function TryOnStrip({ cat, g, extra, over, picked, onPick }: { cat: AvatarCategory; g: AvatarGender; extra: AvatarExtraPart[]; over: Partial<AvatarConfig>; picked: string | null; onPick: (id: string | null) => void }) {
   const t = useT();
-  const vary: AvatarCategory = cat === "hair" ? "hat" : "hair";
+  const vary = tryVaryOf(cat);
   const opts = avatarOptions(vary, g, extra.filter((e) => e.id !== PREVIEW_ID));
   return (
     <div>
-      <div className="mb-1.5 text-xs font-medium text-slate-600">{vary === "hat" ? t("ลองคู่กับของบนหัว", "Try with headwear") : t("ลองคู่กับทรงผม", "Try with hairstyles")}</div>
+      <div className="mb-1.5 flex items-center justify-between gap-2 text-xs font-medium text-slate-600">
+        <span>{vary === "hat" ? t("ลองคู่กับของบนหัว · กดเพื่อใส่", "Try with headwear · tap to wear") : t("ลองคู่กับทรงผม · กดเพื่อใส่", "Try with hairstyles · tap to wear")}</span>
+        {picked != null && <button type="button" onClick={() => onPick(null)} className="rounded-full px-2 text-[11px] text-blue-600 hover:bg-blue-50">{t("แบบเดิม", "Default")}</button>}
+      </div>
       <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
-        {opts.map((o) => (
-          <div key={o.id || "none"} className="flex w-[64px] shrink-0 flex-col items-center gap-1">
-            <AvatarPartThumb config={cfgWith(cat, g, PREVIEW_ID, extra, { [vary]: o.id })} cat={cat === "hat" ? "hair" : cat} extra={extra} size={56} />
-            <span className="line-clamp-1 text-center text-[10px] text-slate-500">{t(o.th, o.en)}</span>
-          </div>
-        ))}
+        {opts.map((o) => {
+          const on = picked === o.id;
+          return (
+            <button key={o.id || "none"} type="button" aria-pressed={on} onClick={() => onPick(on ? null : o.id)} title={t(o.th, o.en)}
+              className={`flex w-[64px] shrink-0 cursor-pointer flex-col items-center gap-1 rounded-xl p-0.5 transition-colors hover:bg-blue-50 ${on ? "bg-blue-50" : ""}`}>
+              <AvatarPartThumb config={cfgWith(cat, g, PREVIEW_ID, extra, { ...over, [vary]: o.id })} cat={cat === "hat" ? "hair" : cat} extra={extra} size={56} className={on ? "ring-2 ring-blue-500" : ""} />
+              <span className={`line-clamp-1 text-center text-[10px] ${on ? "font-semibold text-blue-700" : "text-slate-500"}`}>{t(o.th, o.en)}</span>
+            </button>
+          );
+        })}
       </div>
     </div>
   );
@@ -51,7 +63,7 @@ const isTyping = (el: EventTarget | null) => !!(el as HTMLElement | null)?.close
 
 export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: AvatarExtraPart[]; cat: AvatarCategory; onCat: (c: AvatarCategory) => void; onDone: () => void }) {
   const t = useT(); const toast = useToast(); const catLabel = useCatLabel(); const statusLabel = useQueueStatusLabel();
-  const [defaults, setDefaults] = useState({ cat: catProp, g: "f" as AvatarGender, solid: false, clipHair: true });
+  const [defaults, setDefaults] = useState({ cat: catProp, g: "f" as AvatarGender, solid: false, clipHair: false });
   const q = usePartQueue(defaults);
   const it = q.activeItem;
   const cat = it?.cat ?? defaults.cat, g = it?.g ?? defaults.g, solid = it?.solid ?? defaults.solid, clipHair = it?.clipHair ?? defaults.clipHair;
@@ -76,6 +88,10 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
   useEffect(() => { onCat(cat); }, [cat, onCat]);
   useEffect(() => { let live = true; urlToImageData(baseSrc).then((d) => { if (live) setBasePx(d.data); }).catch(() => {}); return () => { live = false; }; }, [baseSrc]);
   useEffect(() => { if (it) setModeB(it.b?.edited ? "touch" : "place"); }, [it?.id]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // ลองบนตัวอย่างเท่านั้น (ไม่บันทึกกับชิ้น) — เปลี่ยนรูปในคิว/หมวด = ล้าง
+  const [tryPick, setTryPick] = useState<string | null>(null);
+  const [tint, setTint] = useState<string | null>(null);
+  useEffect(() => { setTryPick(null); setTint(null); }, [it?.id, cat]);
 
   /** หมวด/เพศ/ตัวเลือก: แก้รายการที่เปิดอยู่ + จำเป็นค่าเริ่มของรูปถัดไป */
   const setOpt = (patch: Partial<typeof defaults>) => { setDefaults((d) => ({ ...d, ...patch })); if (it) q.update(it.id, patch); };
@@ -87,7 +103,9 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
   const previewExtra = useMemo<AvatarExtraPart[]>(() => extraWith(cur?.url ?? null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [extra, cur?.url, cat, g, gendered, it?.nameTh, it?.nameEn, clipHair]);
-  const previewCfg = cur ? cfgWith(cat, g, PREVIEW_ID, previewExtra) : normalizeAvatar(baseCfg(g), extra);
+  const tintKey = TINT_KEY[cat];
+  const tryOver: Partial<AvatarConfig> = { ...(tint && tintKey ? { [tintKey]: tint } : {}) };
+  const previewCfg = cur ? cfgWith(cat, g, PREVIEW_ID, previewExtra, { ...tryOver, ...(tryPick != null ? { [tryVaryOf(cat)]: tryPick } : {}) }) : normalizeAvatar(baseCfg(g), extra);
   const score = (c: Cand | null) => (c ? fringePercent(new Uint8ClampedArray(c.layer.data), c.layer.width, c.layer.height, basePx) : null);
   const scoreA = useMemo(() => score(it?.a ?? null), [it?.a, basePx]);   // eslint-disable-line react-hooks/exhaustive-deps
   const scoreB = useMemo(() => score(it?.b ?? null), [it?.b, basePx]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -239,7 +257,6 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
             </div>
             {!gendered && <p className="mt-1 text-[11px] text-slate-400">{t("หมวดนี้ใช้ได้ทั้งสองเพศ", "This category works for both.")}</p>}
             {cat === "facc" && <label className="mt-2 flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" checked={solid} onChange={(e) => setOpt({ solid: e.target.checked })} /> {t("ของทึบ (เช่น หน้ากาก)", "Solid item (like a mask)")}</label>}
-            {cat === "hat" && <label className="mt-2 flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" checked={clipHair} onChange={(e) => setOpt({ clipHair: e.target.checked })} /> {t("หมวกครอบหัว · ซ่อนผมเหนือหมวก", "Covers the head. Hide hair above it.")}</label>}
           </div>
           <div>
             <div className={label}>{t("ให้ ChatGPT วาด", "Ask ChatGPT")}</div>
@@ -341,7 +358,26 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
             <AvatarView config={previewCfg} extra={previewExtra} className="h-[240px] w-auto" />
           </div>
           <div className="text-center text-[11px] text-slate-500">{cur ? `${t("ตัวอย่างบนตัวละคร", "On the character")} · ${kindName(curKey)}` : t("ใส่รูปแล้วจะเห็นชิ้นใหม่บนตัวละครตรงนี้", "Add an image to see the new part here")}</div>
-          {cur && <TryOnStrip cat={cat} g={g} extra={previewExtra} />}
+          {cat === "hat" && (
+            <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs text-slate-700">
+              <input type="checkbox" className="mt-0.5" checked={clipHair} onChange={(e) => setOpt({ clipHair: e.target.checked })} />
+              <span>{t("หมวกครอบหัว (ซ่อนผมด้านบน)", "Covers the head (hide hair on top)")}<span className="block text-[10px] text-slate-500">{t("ที่คาดผม กิ๊บ หูกระต่าย โบว์ = ไม่ต้องติ๊ก", "Leave off for headbands, clips, ears and bows")}</span></span>
+            </label>
+          )}
+          {cur && tintKey && (
+            <div>
+              <div className="mb-1 text-xs font-medium text-slate-600">{t("ลองสี (แค่ดูตัวอย่าง ไม่บันทึก)", "Try a colour (preview only, not saved)")}</div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {AVATAR_SWATCHES[tintKey].slice(0, 6).map((c) => (
+                  <button key={c} type="button" onClick={() => setTint(tint === c ? null : c)} aria-pressed={tint === c} aria-label={c} title={c}
+                    className={`h-7 w-7 cursor-pointer rounded-full ring-1 ring-slate-300 transition-transform hover:scale-110 ${tint === c ? "ring-2 ring-blue-500 ring-offset-1" : ""}`} style={{ background: c }} />
+                ))}
+                <button type="button" onClick={() => setTint(null)} aria-pressed={!tint}
+                  className={`h-7 rounded-full border px-2.5 text-[11px] ${!tint ? "border-blue-500 bg-blue-50 text-blue-700" : "border-slate-300 bg-white text-slate-600 hover:bg-slate-50"}`}>{t("สีเดิม", "Original")}</button>
+              </div>
+            </div>
+          )}
+          {cur && <TryOnStrip cat={cat} g={g} extra={previewExtra} over={tryOver} picked={tryPick} onPick={setTryPick} />}
           <div className="space-y-2">
             <input value={it?.nameTh ?? ""} onChange={(e) => it && q.update(it.id, { nameTh: e.target.value })} disabled={!it || it.sent} placeholder={t("ชื่อไทย เช่น ผมหางม้า", "Thai name")} aria-label={t("ชื่อไทย", "Thai name")} className="h-10 w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-100 disabled:bg-slate-50" />
             <input value={it?.nameEn ?? ""} onChange={(e) => it && q.update(it.id, { nameEn: e.target.value })} disabled={!it || it.sent} placeholder={t("ชื่ออังกฤษ เช่น Ponytail (ไม่บังคับ)", "English name, like Ponytail (optional)")} aria-label={t("ชื่ออังกฤษ", "English name")} className="h-10 w-full rounded-lg border border-slate-300 px-3 text-sm focus:border-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-100 disabled:bg-slate-50" />
