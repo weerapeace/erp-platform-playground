@@ -7,19 +7,22 @@
  *     เก็บใน scene.about ผ่าน useFlowSteps (ย้อนกลับได้ + audit) · "ใช้ข้อความของระบบ" = ลบที่แก้
  *   การ์ดลิงก์: แจ้งเตือน (ป๊อปตั้งค่าแจ้งเตือนตัวเต็ม เลือกเอกสารของขั้นไว้แล้ว) · ระบบอัตโนมัติ (/master/automation?doc=…)
  *   โน้ต + โน้ตภายใน (FlowInternalNotes เดิม — แก้/แชร์ทีม/ลบ ได้เหมือนเดิม)
- *   ใช้ของกลาง: ERPModal · FlowInternalNotes · FlowRequestBox · AlertRulePopup · FlowStepRules · Icon · useT
+ *   แท็บ: ภาพรวม · กฎที่ตั้งไว้ (N) — กฎแจ้งเตือน + กฎอัตโนมัติของขั้นเป็นประโยคอ่านง่าย + เปิด/ปิด · รอยืนยัน/ทำเลย · ทำงานล่าสุด/7 วัน · ใครตั้ง · ปุ่มแก้
+ *   ใช้ของกลาง: ScrollTabs · ERPModal · FlowInternalNotes · FlowRequestBox · AlertRulePopup · FlowStepRules · Icon · useT
  */
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { ERPModal } from "@/components/modal";
+import { ScrollTabs } from "@/components/scroll-tabs";
 import { Icon } from "@/components/icon";
 import { useT, useLang } from "@/components/i18n";
 import { FLOW_NODES } from "@/lib/flow-map";
 import { AUTO_STATUS_META } from "@/lib/flow-automation";
 import { EV_DOCS } from "@/lib/doc-events";
 import { isDocEventTrigger, type FlowRule } from "@/lib/flow-steps";
-import { STEP_ABOUT_FIELDS, STEP_ABOUT_MAX, STEP_DOC, stepAbout, stepAboutDefault, stepNeighbors, type StepAboutEdit, type StepAboutField } from "@/lib/flow-step-about";
+import { stepRules, STEP_ABOUT_FIELDS, STEP_ABOUT_MAX, STEP_DOC, stepAbout, stepAboutDefault, stepNeighbors, type StepAboutEdit, type StepAboutField } from "@/lib/flow-step-about";
 import { evSummary } from "@/lib/doc-events";
+import { actionLabel, condLabel, eventLabel, type ChainRule } from "@/lib/automation-chain";
 import { FlowInternalNotes, type useFlowNotes } from "../notes";
 import { FlowRequestBox, type useFlowBasket } from "../request";
 import type { FlowStepsApi } from "./use-flow-steps";
@@ -41,6 +44,7 @@ export function FlowStepPopup({ id, onNavigate, onClose, api, notesApi, basket, 
   const lk = stepLook(id);
   const nb = stepNeighbors(id);
   const [ask, setAsk] = useState(false);
+  const [tab, setTab] = useState<"ov" | "rules">("ov");
 
   // ‹ › บนคีย์บอร์ด (ไม่ทำตอนพิมพ์ในช่อง)
   useEffect(() => {
@@ -70,6 +74,8 @@ export function FlowStepPopup({ id, onNavigate, onClose, api, notesApi, basket, 
           <button type="button" className={navBtn} disabled={!nb.next} onClick={() => nb.next && onNavigate(nb.next)} aria-label={t("ขั้นถัดไป", "Next step")} title={nb.next ? `${nameOf(nb.next)} ›` : undefined}><Icon value="i:chevron-right" size={16} /></button>
         </div>
       }>
+      <StepTabs id={id} api={api} tab={tab} setTab={setTab} />
+      {tab === "rules" ? <StepRulesTab id={id} api={api} ruleLine={ruleLine} chName={chName} /> : (
       <div className="space-y-4 text-[13px]">
         {/* หัว: ไอคอนขั้น + ตัวเลข */}
         <div className="flex items-center gap-3">
@@ -102,6 +108,7 @@ export function FlowStepPopup({ id, onNavigate, onClose, api, notesApi, basket, 
           </div>
         </section>
       </div>
+      )}
     </ERPModal>
   );
 }
@@ -253,5 +260,113 @@ function AutomationCard({ id, api }: { id: string; api: FlowStepsApi }) {
           : t("เปิดหน้าตั้งกฎอัตโนมัติ", "Open the automation rules page")}
       </div>
     </Link>
+  );
+}
+
+/** แท็บ ภาพรวม / กฎที่ตั้งไว้ (N) — 0 กฎ = แท็บจาง ไม่มีตัวเลข */
+function StepTabs({ id, api, tab, setTab }: { id: string; api: FlowStepsApi; tab: "ov" | "rules"; setTab: (v: "ov" | "rules") => void }) {
+  const t = useT();
+  const r = stepRules(api.scene, id), n = r.alerts.length + r.chains.length;
+  const items: ["ov" | "rules", string, boolean][] = [["ov", t("ภาพรวม", "Overview"), false], ["rules", n ? t(`กฎที่ตั้งไว้ (${n})`, `Rules (${n})`) : t("กฎที่ตั้งไว้", "Rules"), !n]];
+  return (
+    <ScrollTabs activeKey={tab} className="mb-3 border-b border-amber-100">
+      {items.map(([k, label, dim]) => (
+        <button key={k} type="button" data-tab-key={k} onClick={() => setTab(k)}
+          className={`h-10 px-3 text-[13px] whitespace-nowrap border-b-2 ${tab === k ? "border-amber-500 text-amber-800 font-medium" : dim ? "border-transparent text-slate-400 hover:text-slate-600" : "border-transparent text-slate-500 hover:text-slate-800"}`}>{label}</button>
+      ))}
+    </ScrollTabs>
+  );
+}
+
+const fmtWhen = (iso: string, en: boolean) => new Date(iso).toLocaleString(en ? "en-GB" : "th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
+/** แท็บกฎ: กฎแจ้งเตือน + กฎอัตโนมัติ เป็นประโยค "เมื่อ … ถ้า … → …" พร้อมป้ายสถานะ/การทำงาน + ปุ่มแก้ */
+function StepRulesTab({ id, api, ruleLine, chName }: { id: string; api: FlowStepsApi; ruleLine: (r: FlowRule) => string; chName: (key: string) => string | undefined }) {
+  const t = useT();
+  const { alerts, chains } = stepRules(api.scene, id);
+  const doc = STEP_DOC[id];
+  const [pop, setPop] = useState<FlowRule | "new" | null>(null);
+  const [full, setFull] = useState(false);
+  useEffect(() => { setPop(null); setFull(false); }, [id]);
+  const autoHref = (rid?: string) => `/master/automation?${doc ? `doc=${doc}` : ""}${rid ? `&rule=${rid}` : ""}`;
+  const runText = (rid: string) => { const r = api.runs[rid]; return r ? t(`ทำงานล่าสุด ${fmtWhen(r.last, false)} · 7 วัน ${r.n7 ?? 0} ครั้ง`, `Last ran ${fmtWhen(r.last, true)} · ${r.n7 ?? 0} in 7 days`) : t("ยังไม่เคยทำงาน (90 วัน)", "Hasn't run (90 days)"); };
+  const pill = "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px]";
+  const editBtn = "h-7 px-2.5 inline-flex items-center gap-1 rounded-full border border-slate-200 text-[12px] text-slate-700 hover:bg-slate-50";
+  const chainText = (c: ChainRule) => {
+    const w = c.when.map((e) => eventLabel(e, t)).join(t(" หรือ ", " or "));
+    const iff = c.if.items.map((x) => condLabel(x, c.when[0]?.doc, t)).join(c.if.join === "and" ? t(" และ ", " and ") : t(" หรือ ", " or "));
+    const th = c.then.map((a, i) => `${i + 1}) ${actionLabel(a, t)}`).join(" ");
+    return { w, iff, th };
+  };
+  if (!alerts.length && !chains.length) return (
+    <div className="py-8 text-center text-[13px] text-slate-500 space-y-3">
+      <Icon value="i:bolt" size={24} className="mx-auto text-amber-400" />
+      <div>{t("ขั้นนี้ยังไม่มีกฎ — ตั้งให้ระบบแจ้งเตือนหรือทำต่อเองได้", "No rules for this step yet — set alerts or let the system follow up")}</div>
+      {api.canEdit ? (
+        <div className="flex flex-wrap justify-center gap-2">
+          <button type="button" onClick={() => setPop("new")} className="h-9 px-3 inline-flex items-center gap-1 rounded-full bg-amber-500 text-white text-[13px] hover:bg-amber-600"><Icon value="i:bell" size={14} />{t("เพิ่มกฎแจ้งเตือน", "Add alert rule")}</button>
+          <Link href={autoHref()} className="h-9 px-3 inline-flex items-center gap-1 rounded-full border border-amber-300 text-amber-900 text-[13px] hover:bg-amber-50"><Icon value="i:bolt" size={14} />{t("เพิ่มกฎอัตโนมัติ", "Add automation rule")}</Link>
+        </div>
+      ) : <div className="text-[11.5px] text-slate-400">{t("ตั้งกฎได้เฉพาะแอดมิน", "Only admins can set rules")}</div>}
+      {pop && <AlertRulePopup open onClose={() => setPop(null)} step={id} api={api} rule={null} doc={doc} />}
+    </div>
+  );
+  return (
+    <div className="space-y-4 text-[13px]">
+      <section className="space-y-2">
+        <div className="flex items-center gap-2">
+          <span className="flex-1 text-[13px] font-semibold text-slate-700 flex items-center gap-1.5"><Icon value="i:bell" size={15} />{t(`กฎแจ้งเตือน (${alerts.length})`, `Alert rules (${alerts.length})`)}</span>
+          {api.canEdit && <button type="button" onClick={() => setPop("new")} className={editBtn}><Icon value="i:plus" size={12} />{t("เพิ่ม", "Add")}</button>}
+        </div>
+        {alerts.map((r) => {
+          const meta = AUTO_STATUS_META[r.auto.status], ev = isDocEventTrigger(r.auto.when?.key);
+          const chans = [...new Set(r.auto.acts.map((a) => chName(a.key ?? "")).filter((x): x is string => !!x))];
+          return (
+            <div key={r.id} className="rounded-xl border border-slate-200 p-3 space-y-1.5">
+              <div className="font-medium text-slate-800 break-words">{r.title || ruleLine(r)}</div>
+              <div className="text-[12.5px] text-slate-600 break-words">{ev ? evSummary(r.ev, t) : ruleLine(r)}</div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className={`${pill} border ${meta.cls}`}>{t(meta.th, meta.en)}</span>
+                {chans.length > 0 && <span className={`${pill} bg-slate-100 text-slate-600`}>{t("ทาง", "Via")} {chans.join(", ")}</span>}
+                <span className={`${pill} bg-slate-50 text-slate-500`}>{runText(r.id)}</span>
+                {r.updated_at && <span className={`${pill} text-slate-400`}>{t(`แก้ล่าสุด ${fmtWhen(r.updated_at, false)}`, `Edited ${fmtWhen(r.updated_at, true)}`)}</span>}
+                {api.canEdit && <button type="button" onClick={() => (ev ? setPop(r) : setFull(true))} className={`${editBtn} ml-auto`}><Icon value="i:pencil" size={12} />{t("แก้", "Edit")}</button>}
+              </div>
+            </div>
+          );
+        })}
+        {!alerts.length && <div className="text-[12px] text-slate-400">{t("ยังไม่มีกฎแจ้งเตือน", "No alert rules yet")}</div>}
+        {full && <div className="rounded-lg border border-amber-100 p-2"><FlowStepRules step={id} stepLabel={FLOW_NODES[id]?.label ?? id} api={api} /></div>}
+      </section>
+      <section className="space-y-2">
+        <div className="flex items-center gap-2">
+          <span className="flex-1 text-[13px] font-semibold text-slate-700 flex items-center gap-1.5"><Icon value="i:bolt" size={15} />{t(`กฎอัตโนมัติ (${chains.length})`, `Automation rules (${chains.length})`)}</span>
+          <Link href={autoHref()} className={editBtn}><Icon value="i:plus" size={12} />{t("เพิ่ม / จัดการ", "Add / manage")}</Link>
+        </div>
+        {chains.map((c) => {
+          const x = chainText(c), auto = c.then.filter((a) => a.mode === "auto").length, conf = c.then.length - auto;
+          return (
+            <div key={c.id} className="rounded-xl border border-slate-200 p-3 space-y-1.5">
+              {c.title && <div className="font-medium text-slate-800 break-words">{t(c.title, c.title_en || c.title)}</div>}
+              <div className="text-[12.5px] text-slate-600 break-words space-y-0.5">
+                <div><b className="font-medium text-amber-800">{t("เมื่อ", "When")}</b> {x.w}</div>
+                {x.iff && <div><b className="font-medium text-amber-800">{t("ถ้า", "If")}</b> {x.iff}</div>}
+                <div><b className="font-medium text-amber-800">{t("ให้ทำ", "Then")}</b> {x.th}</div>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className={`${pill} ${c.on ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-600"}`}>{c.on ? t("เปิดใช้", "On") : t("ปิดอยู่", "Off")}</span>
+                {conf > 0 && <span className={`${pill} bg-amber-100 text-amber-800`}>{t(`รอยืนยัน ${conf}`, `${conf} to confirm`)}</span>}
+                {auto > 0 && <span className={`${pill} bg-emerald-50 text-emerald-700`}>{t(`ทำเลย ${auto}`, `${auto} automatic`)}</span>}
+                <span className={`${pill} bg-slate-50 text-slate-500`}>{runText(c.id)}</span>
+                {c.owner && <span className={`${pill} text-slate-400`}>{t(`ตั้งโดย ${c.owner.name}`, `Set by ${c.owner.name}`)}</span>}
+                <Link href={autoHref(c.id)} className={`${editBtn} ml-auto`}><Icon value="i:pencil" size={12} />{api.canEdit ? t("แก้", "Edit") : t("ดู", "View")}</Link>
+              </div>
+            </div>
+          );
+        })}
+        {!chains.length && <div className="text-[12px] text-slate-400">{t("ยังไม่มีกฎอัตโนมัติ", "No automation rules yet")}</div>}
+      </section>
+      {pop && <AlertRulePopup open onClose={() => setPop(null)} step={id} api={api} rule={pop === "new" ? null : pop} doc={doc} />}
+    </div>
   );
 }

@@ -25,6 +25,7 @@ import { useFlowNotes } from "../notes";
 import { useFlowBasket } from "../request";
 import { useFlowSteps, type FlowStepsApi } from "./use-flow-steps";
 import { FlowStepPopup } from "./step-popup";
+import { stepRules } from "@/lib/flow-step-about";
 import { FlowInbox } from "./inbox";
 import { stepLook, flowSpeed } from "./step-look";
 import "./flow-anim.css";
@@ -108,7 +109,7 @@ export function FlowStepsPopup({ onClose, inboxCount, onInboxCount }: { onClose:
 
         {tab === "steps" ? (
           <>
-            <FlowCanvas ids={FLOW_STEP_IDS} sel={sel} onPick={(id) => { setPlay(null); setSel(id); setOpen(id); }} countOf={countOf} nameOf={nameOf} live={live} />
+            <FlowCanvas ids={FLOW_STEP_IDS} sel={sel} onPick={(id) => { setPlay(null); setSel(id); setOpen(id); }} countOf={countOf} nameOf={nameOf} live={live} rulesOf={(id) => { const r = stepRules(api.scene, id); return { a: r.alerts.length, c: r.chains.length }; }} />
             {play != null && (
               <div className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-[12.5px] text-amber-900" aria-live="polite">
                 <span className="tabular-nums text-amber-700">{t(`ขั้น ${play + 1}/${plays.length}`, `Step ${play + 1}/${plays.length}`)}</span> · <b className="font-medium">{plays[play].title}</b> — {plays[play].text}
@@ -132,7 +133,8 @@ export function FlowStepsPopup({ onClose, inboxCount, onInboxCount }: { onClose:
  *  งานไหล (เจ้าของเลือก 2026-12-13 ข้อ 1,2,3,4,6): เส้นประไหล + จุดวิ่งตามทิศงาน เร็วตามปริมาณงานของขั้นปลายทาง (0 = นิ่งจาง)
  *  การ์ด: ไอคอนขยับ (ระบบกลาง) ในกล่องสีประจำขั้น + แถบสัดส่วนเทียบขั้นที่มากสุด · งานค้าง = วงแดงกะพริบ · ตัวเลขเด้งเมื่อเปลี่ยน
  *  ชี้การ์ด = เส้นเข้า-ออกสว่าง · ลดการเคลื่อนไหว = นิ่งหมด (CSS ./flow-anim.css + ไม่วาดจุดวิ่ง) */
-function FlowCanvas({ ids, sel, onPick, countOf, nameOf, live }: {
+function FlowCanvas({ ids, sel, onPick, countOf, nameOf, live, rulesOf }: {
+  rulesOf: (id: string) => { a: number; c: number };
   ids: string[]; sel: string; onPick: (id: string) => void; countOf: (id: string) => { text: string; n: number | null; bad: boolean; label?: string }; nameOf: (id: string) => string; live: Set<string>;
 }) {
   const t = useT();
@@ -205,7 +207,12 @@ function FlowCanvas({ ids, sel, onPick, countOf, nameOf, live }: {
                 onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover((x) => (x === i ? null : x))} onFocus={() => setHover(i)} onBlur={() => setHover((x) => (x === i ? null : x))}
                 style={{ left: pts[i][0] - BW / 2, top: pts[i][1] - BH / 2, width: BW, height: BH }}
                 className={`fs-card absolute rounded-2xl border bg-white/95 px-2.5 py-2 text-left shadow-sm ${c.bad ? "fs-alert" : ""} ${on ? "border-amber-500 ring-2 ring-amber-200" : c.bad ? "border-rose-200" : "border-amber-100 hover:border-amber-300"}`}>
-                {live.has(id) && <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-emerald-500" aria-label={t("มีแจ้งเตือนเปิดอยู่", "Has live alerts")} />}
+                {(() => { const rc = rulesOf(id); return rc.a + rc.c > 0 && (
+                  <span className="absolute -right-1.5 -top-2 inline-flex items-center gap-1 rounded-full border border-amber-200 bg-white px-1.5 h-5 text-[10.5px] font-medium text-amber-800 shadow-sm"
+                    title={t(`แจ้งเตือน ${rc.a} · อัตโนมัติ ${rc.c}`, `${rc.a} alerts · ${rc.c} automation`)} aria-label={t(`มีกฎ: แจ้งเตือน ${rc.a} อัตโนมัติ ${rc.c}`, `Rules: ${rc.a} alerts, ${rc.c} automation`)}>
+                    {rc.a > 0 && <span className="inline-flex items-center gap-0.5"><Icon value="i:bell" size={10} className={live.has(id) ? "text-emerald-600" : undefined} />{rc.a}</span>}
+                    {rc.c > 0 && <span className="inline-flex items-center gap-0.5"><Icon value="i:bolt" size={10} />{rc.c}</span>}
+                  </span>); })()}
                 <div className="flex items-center gap-1.5">
                   <span className="h-7 w-7 shrink-0 rounded-lg inline-flex items-center justify-center" style={{ background: lk.bg, color: lk.fg }}>
                     <Icon value={lk.icon} size={16} animate="hover" />

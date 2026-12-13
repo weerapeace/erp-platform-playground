@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { FLOW_STEP_IDS, cleanFlowSteps, flowStepsDiff, emptyFlowSteps } from "@/lib/flow-steps";
 import { EV_DOCS } from "@/lib/doc-events";
-import { STEP_DOC, cleanStepAbout, stepAbout, stepAboutDefault, stepNeighbors } from "@/lib/flow-step-about";
+import { stepRules, STEP_DOC, cleanStepAbout, stepAbout, stepAboutDefault, stepNeighbors } from "@/lib/flow-step-about";
 
 describe("flow-step-about", () => {
   it("every step has a document and default text in both languages", () => {
@@ -39,5 +39,16 @@ describe("flow-step-about", () => {
     expect(cleanFlowSteps({ rules: [], chains: [] }).about).toBeUndefined();
     expect(flowStepsDiff(emptyFlowSteps(), s).about).toEqual(["mo"]);
     expect(flowStepsDiff(s, s).about).toBeUndefined();
+  });
+  it("stepRules picks alerts of the step and chains from/to its document", () => {
+    const sc = cleanFlowSteps({ rules: [{ id: "r_aaaa1", step: "mo", title: "x", auto: { when: { key: "mo_opened" }, acts: [{ key: "notify_app" }], status: "live" }, to: { users: [], emails: [] } }], chains: [
+      { id: "c_from", title: "", on: true, when: [{ doc: "mo", kind: "create" }], if: { join: "and", items: [] }, then: [{ id: "a1", type: "notify", mode: "auto", channels: ["app"], users: [] }] },
+      { id: "c_to", title: "", on: true, when: [{ doc: "so", kind: "create" }], if: { join: "and", items: [] }, then: [{ id: "a1", type: "status", mode: "confirm", doc: "mo", status: "done" }] },
+      { id: "c_other", title: "", on: true, when: [{ doc: "qt", kind: "create" }], if: { join: "and", items: [] }, then: [{ id: "a1", type: "notify", mode: "auto", channels: ["app"], users: [] }] },
+    ] });
+    const r = stepRules(sc, "mo");
+    expect(r.alerts.map((x) => x.id)).toEqual(["r_aaaa1"]);
+    expect(r.chains.map((x) => x.id).sort()).toEqual(["c_from", "c_to"]);
+    expect(stepRules(sc, "qc").alerts).toEqual([]);
   });
 });

@@ -48,6 +48,9 @@ export function ChainRules({ api }: { api: FlowStepsApi }) {
   const usedDocs = EV_DOC_KEYS.filter((d) => d === filter || chains.some((c) => !c.deleted_at && c.when.some((w) => w.doc === d)));
   // ?doc=mo (มาจากป๊อปขั้นงานของเส้นทางงาน) = กรองเอกสารนั้นไว้ก่อน
   useEffect(() => { const d = new URLSearchParams(window.location.search).get("doc"); if (isEvDoc(d)) setFilter(d); }, []);
+  // ?rule=<id> = เปิดกฎนั้นเลย (ครั้งเดียวหลังโหลดกฎ)
+  const [wantRule, setWantRule] = useState<string | null>(() => (typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("rule")));
+  useEffect(() => { if (!wantRule) return; const r = chains.find((x) => x.id === wantRule); if (r) { setActive(r.id); setDraft(r); setWantRule(null); } }, [wantRule, chains]);
 
   useEffect(() => {
     let off = false;

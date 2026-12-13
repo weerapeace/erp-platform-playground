@@ -228,16 +228,21 @@ export async function fireFlowRules(admin: Admin, trigger: LiveTrigger, ev: Flow
 }
 
 /** จำนวนครั้งที่กฎทำงานจริง (90 วัน) + ครั้งล่าสุด — จากประวัติ flow_rule.fire */
-export async function ruleRuns(admin: Admin): Promise<Record<string, { n: number; last: string }>> {
-  const since = new Date(Date.now() - 90 * 86400_000).toISOString();
-  const { data } = await admin.from("audit_logs").select("entity_id, created_at")
-    .eq("action", "flow_rule.fire").gte("created_at", since).order("created_at", { ascending: false }).limit(3000);
-  const out: Record<string, { n: number; last: string }> = {};
-  for (const r of (data ?? []) as { entity_id: string | null; created_at: string }[]) {
-    if (!r.entity_id) continue;
-    const cur = out[r.entity_id];
-    if (cur) cur.n++; else out[r.entity_id] = { n: 1, last: r.created_at };
-  }
+/** ครั้งที่กฎทำงาน 90 วัน (n) + 7 วัน (n7) + ล่าสุด — กฎแจ้งเตือน (flow_rule.fire · entity_id = id กฎ) และกฎอัตโนมัติ (automation.chain · metadata.rule_id) */
+export async function ruleRuns(admin: Admin): Promise<Record<string, { n: number; n7: number; last: string }>> {
+  const since = new Date(Date.now() - 90 * 86400_000).toISOString(), wk = Date.now() - 7 * 86400_000;
+  const [fire, chain] = await Promise.all([
+    admin.from("audit_logs").select("entity_id, created_at").eq("action", "flow_rule.fire").gte("created_at", since).order("created_at", { ascending: false }).limit(3000),
+    admin.from("audit_logs").select("created_at, rid:metadata->>rule_id").eq("action", "automation.chain").gte("created_at", since).order("created_at", { ascending: false }).limit(3000),
+  ]);
+  const out: Record<string, { n: number; n7: number; last: string }> = {};
+  const add = (id: unknown, at: string) => {
+    if (typeof id !== "string" || !id) return;
+    const cur = out[id] ?? (out[id] = { n: 0, n7: 0, last: at });
+    cur.n++; if (Date.parse(at) >= wk) cur.n7++;
+  };
+  for (const r of (fire.data ?? []) as { entity_id: string | null; created_at: string }[]) add(r.entity_id, r.created_at);
+  for (const r of (chain.data ?? []) as { rid: string | null; created_at: string }[]) add(r.rid, r.created_at);
   return out;
 }
 

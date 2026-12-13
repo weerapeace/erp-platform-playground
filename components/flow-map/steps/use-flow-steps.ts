@@ -11,7 +11,7 @@ import { useToast } from "@/components/toast";
 import { tr } from "@/lib/lang";
 import { cleanFlowSteps, emptyFlowSteps, type FlowStepsScene } from "@/lib/flow-steps";
 
-export type FlowStepRuns = Record<string, { n: number; last: string }>;
+export type FlowStepRuns = Record<string, { n: number; n7?: number; last: string }>;   // n = 90 วัน · n7 = 7 วัน (กฎแจ้งเตือน + กฎอัตโนมัติ)
 export type FlowStepsApi = ReturnType<typeof useFlowSteps>;
 
 export function useFlowSteps() {

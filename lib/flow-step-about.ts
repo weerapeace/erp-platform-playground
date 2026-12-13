@@ -6,7 +6,8 @@
  * pure ไม่มี React · เทสต์ lib/__tests__/flow-step-about.test.ts
  */
 import { FLOW_EDGES, FLOW_METRICS, FLOW_NODES } from "./flow-map";
-import { FLOW_STEP_IDS, FLOW_STEP_JOURNEY, FLOW_STEP_SHORT } from "./flow-steps";   // วนกันได้: ใช้ในฟังก์ชันเท่านั้น (ไม่อ่านตอนโหลดไฟล์)
+import { FLOW_STEP_IDS, FLOW_STEP_JOURNEY, FLOW_STEP_SHORT, type FlowRule, type FlowStepsScene } from "./flow-steps";   // วนกันได้: ใช้ในฟังก์ชันเท่านั้น
+import type { ChainRule } from "./automation-chain";
 import { EV_DEPTS, EV_DOCS, type EvDoc } from "./doc-events";
 
 /** ขั้น → เอกสารในระบบแจ้งเตือน/อัตโนมัติ (ใช้กรองกฎ + เปิดป๊อปแจ้งเตือนที่เลือกเอกสารไว้แล้ว) */
@@ -87,4 +88,13 @@ export function cleanStepAbout(raw: unknown): Record<string, StepAboutEdit> {
     out[id] = e;
   }
   return out;
+}
+
+/** กฎที่เกี่ยวกับขั้นนี้: กฎแจ้งเตือนของขั้น + กฎอัตโนมัติที่เกิดจากเอกสารของขั้น หรือไปเปลี่ยนสถานะเอกสารของขั้น (ไม่นับที่อยู่ในถังขยะ) */
+export function stepRules(scene: Pick<FlowStepsScene, "rules" | "chains">, id: string): { alerts: FlowRule[]; chains: ChainRule[] } {
+  const doc = STEP_DOC[id];
+  return {
+    alerts: scene.rules.filter((r) => r.step === id && !r.deleted_at),
+    chains: doc ? (scene.chains ?? []).filter((c) => !c.deleted_at && (c.when.some((w) => w.doc === doc) || c.then.some((a) => a.type === "status" && a.doc === doc))) : [],
+  };
 }
