@@ -100,3 +100,19 @@ describe("กระเป๋า 3D — ไฟล์รูปทรง", () => {
     expect(boxLayout([rect("ph", "Handle", 3, 40, "handle")])).toBeNull();
   });
 });
+
+describe("แสง 3D", () => {
+  it("kelvinRgb: อุ่น = แดงมากกว่าน้ำเงิน · เย็น = น้ำเงินเต็ม", async () => {
+    const { kelvinRgb } = await import("@/lib/fabric-lay-3d");
+    const w = kelvinRgb(3000), c = kelvinRgb(9000), n = kelvinRgb(6500);
+    expect(w[0]).toBe(1); expect(w[2]).toBeLessThan(0.7);
+    expect(c[2]).toBe(1); expect(c[0]).toBeLessThan(0.9);
+    expect(Math.min(...n)).toBeGreaterThan(0.95);
+  });
+  it("cleanLight: ค่าเพี้ยน → ค่าตั้งต้น · ทิศเกินวง → ดึงกลับ", async () => {
+    const { cleanLight, DEFAULT_LIGHT } = await import("@/lib/fabric-lay-3d");
+    expect(cleanLight(null)).toEqual(DEFAULT_LIGHT);
+    const l = cleanLight({ dx: 1, dy: 1, power: 9, kelvin: 100, bg: "x", preset: "warm" });
+    expect(Math.hypot(l.dx, l.dy)).toBeCloseTo(1); expect(l.power).toBe(2); expect(l.kelvin).toBe(2700); expect(l.bg).toBe("grey"); expect(l.preset).toBe("warm");
+  });
+});

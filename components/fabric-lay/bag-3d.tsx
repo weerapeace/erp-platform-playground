@@ -5,12 +5,45 @@
  *   ใช้ที่: model3d-editor (หน้าแบบตัด · ลายทดสอบ) · bag3d-modal (กระดานวาง พนักงาน + ลูกค้า · ผ้าจริง)
  *   ลากหมุน · ล้อเมาส์/ปุ่ม +− ซูม · ปุ่มมุม หน้า/ข้าง/หลัง · หมุนเอง · ถ่ายรูปมุมนี้ (onApi.snapshot) · AR (Android Chrome ที่รองรับ WebXR)
  *   หน่วย = ซม. · แกน y ขึ้น · ด้านหน้าหัน +z (แบบ glTF / CLO3D)
+ *   แสง · โทนสี (2026-12-13): ปุ่ม "แสง" = ทิศไฟ (เทียบจอ) · ความแรง · แสงรอบด้าน · อุณหภูมิสี · เงาตกพื้น · พรีเซ็ต (สีจริง = ไม่มีแสงเงา) · พื้นหลัง
+ *     จำในเครื่อง (fl_3d_light) · ทุกจอ 3D ในหน้าใช้ค่าเดียวกัน + รูปที่เก็บ · ชิ้นที่เลือก = กะพริบสว่างแป๊บเดียว (ไม่ย้อมสีทับผ้า)
  */
 import { useEffect, useRef, useState } from "react";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { loadThree, type Three } from "@/lib/three-loader";
-import { turnUv } from "@/lib/fabric-lay-3d";
+import { BG3D, DEFAULT_LIGHT, LIGHT_PRESETS, cleanLight, kelvinRgb, turnUv, type Bg3d, type Light3d } from "@/lib/fabric-lay-3d";
+
+// ค่าแสงร่วมทุกจอ 3D ในหน้า · จำในเครื่อง
+const LKEY = "fl_3d_light";
+let lightNow: Light3d | null = null;
+const lightSubs = new Set<(l: Light3d) => void>();
+function getLight(): Light3d {
+  if (!lightNow) { try { lightNow = cleanLight(JSON.parse(localStorage.getItem(LKEY) ?? "null")); } catch { lightNow = DEFAULT_LIGHT; } }
+  return lightNow;
+}
+function setLightAll(l: Light3d) { lightNow = l; try { localStorage.setItem(LKEY, JSON.stringify(l)); } catch { /* ไม่มีที่เก็บ */ } lightSubs.forEach((f) => f(l)); }
+function useLight3d(): [Light3d, (p: Partial<Light3d>) => void] {
+  const [l, setL] = useState<Light3d>(DEFAULT_LIGHT);
+  useEffect(() => { setL(getLight()); lightSubs.add(setL); return () => { lightSubs.delete(setL); }; }, []);
+  return [l, (p) => setLightAll(cleanLight({ ...getLight(), ...p }))];
+}
+/** ใส่ค่าแสงลงเวที */
+function applyLight(s: any, l: Light3d) {
+  const [r, g, b] = kelvinRgb(l.kelvin);
+  s.light = l;
+  if (l.flat) {
+    s.hemi.color.setRGB(1, 1, 1); s.hemi.groundColor.setRGB(1, 1, 1); s.hemi.intensity = 1;
+    s.sun.intensity = 0; s.fill.intensity = 0;
+  } else {
+    s.hemi.color.setRGB(0.55 + 0.45 * r, 0.55 + 0.45 * g, 0.55 + 0.45 * b); s.hemi.groundColor.setHex(0x8a8a8a); s.hemi.intensity = 0.12 + 0.5 * l.amb;
+    s.sun.color.setRGB(r, g, b); s.sun.intensity = 0.6 * l.power;
+    s.fill.color.setRGB(r, g, b); s.fill.intensity = 0.12 * l.power;
+  }
+  const sh = l.shadow && !l.flat && l.power > 0;
+  s.sun.castShadow = sh; s.ground.visible = sh;
+  s.dirty = true;
+}
 
 export type Bag3dPart = {
   key: string; pos: Float32Array; uv: Float32Array; idx: Uint32Array;
@@ -31,6 +64,9 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "" }
   const [ar, setAr] = useState(false);
   const spinRef = useRef(false); spinRef.current = spin;
   const pickRef = useRef(onPick); pickRef.current = onPick;
+  const [light, setLight] = useLight3d();
+  const [lp, setLp] = useState(false);   // แผงแสงเปิดอยู่
+  useEffect(() => { if (st.current) applyLight(st.current, light); }, [light]);
 
   // เวที (สร้างครั้งเดียว)
   useEffect(() => {
@@ -41,16 +77,21 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "" }
       const renderer = new T.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
       renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
       renderer.outputEncoding = T.sRGBEncoding;
+      renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFSoftShadowMap;
       el.appendChild(renderer.domElement);
       renderer.domElement.style.touchAction = "none";
       const scene = new T.Scene();
-      scene.add(new T.HemisphereLight(0xffffff, 0x8a8a8a, 0.75));
-      const sun = new T.DirectionalLight(0xffffff, 0.65); sun.position.set(40, 80, 60); scene.add(sun);
-      const fill = new T.DirectionalLight(0xffffff, 0.25); fill.position.set(-60, 20, -40); scene.add(fill);
+      const hemi = new T.HemisphereLight(0xffffff, 0x8a8a8a, 0.35); scene.add(hemi);
+      const sun = new T.DirectionalLight(0xffffff, 0.6); sun.position.set(40, 80, 60); scene.add(sun); scene.add(sun.target);
+      sun.shadow.mapSize.set(1024, 1024);
+      const fill = new T.DirectionalLight(0xffffff, 0.12); fill.position.set(-60, 20, -40); scene.add(fill); scene.add(fill.target);
+      const ground = new T.Mesh(new T.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new T.ShadowMaterial({ opacity: 0.2 })); ground.receiveShadow = true; ground.visible = false; scene.add(ground);
+      const vTmp = new T.Vector3();
       const camera = new T.PerspectiveCamera(32, 1, 1, 5000);
       const group = new T.Group(); scene.add(group);
-      const s: any = { T, renderer, scene, camera, group, yaw: VIEWS.iso[0], pitch: VIEWS.iso[1], dist: 120, target: new T.Vector3(), dirty: true };
+      const s: any = { T, renderer, scene, camera, group, hemi, sun, fill, ground, yaw: VIEWS.iso[0], pitch: VIEWS.iso[1], dist: 120, target: new T.Vector3(), dirty: true, hotMats: [], pulse: 0 };
       st.current = s;
+      applyLight(s, getLight());
       const size = () => { const w = el.clientWidth || 300, h = el.clientHeight || height; renderer.setSize(w, h, false); renderer.domElement.style.width = "100%"; renderer.domElement.style.height = `${h}px`; camera.aspect = w / h; camera.updateProjectionMatrix(); s.dirty = true; };
       size();
       const ro = new ResizeObserver(size); ro.observe(el); s.ro = ro;
@@ -79,11 +120,23 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "" }
         raf = requestAnimationFrame(loop);
         if (renderer.xr?.isPresenting) return;
         if (spinRef.current) { s.yaw -= 0.012; s.dirty = true; }
+        // ชิ้นที่เพิ่งเลือก: กะพริบสว่าง ~1.2 วิ แล้วกลับสีจริง
+        if (s.pulse) {
+          const e = (performance.now() - s.pulse) / 1000, k = e > 1.2 ? 0 : 0.35 * Math.abs(Math.sin(e * Math.PI * 2.5)) * (1 - e / 1.2);
+          for (const m of s.hotMats) m.emissiveIntensity = k;
+          if (e > 1.2) s.pulse = 0;
+          s.dirty = true;
+        }
         if (!s.dirty) return;
         s.dirty = false;
         const cp = Math.cos(s.pitch);
         camera.position.set(s.target.x + Math.sin(s.yaw) * cp * s.dist, s.target.y + Math.sin(s.pitch) * s.dist, s.target.z + Math.cos(s.yaw) * cp * s.dist);
         camera.lookAt(s.target);
+        // ไฟหลักตามมุมกล้อง (ทิศที่ตั้ง = เทียบจอ) · ไฟเสริมฝั่งตรงข้าม
+        const l: Light3d = s.light ?? DEFAULT_LIGHT, far = (s.r ?? 60) * 4;
+        vTmp.set(l.dx, -l.dy, Math.max(0.3, 1 - Math.hypot(l.dx, l.dy) * 0.7)).normalize().multiplyScalar(far).applyQuaternion(camera.quaternion);
+        sun.position.copy(s.target).add(vTmp); sun.target.position.copy(s.target); sun.target.updateMatrixWorld();
+        fill.position.copy(s.target).sub(vTmp).setY(s.target.y + far * 0.3); fill.target.position.copy(s.target); fill.target.updateMatrixWorld();
         renderer.render(scene, camera);
       };
       loop();
@@ -95,7 +148,7 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "" }
           const old = renderer.getSize(new T.Vector2()), k = w / Math.max(1, old.x);
           renderer.setPixelRatio(1); renderer.setSize(w, Math.round(old.y * k), false);
           camera.aspect = w / Math.round(old.y * k); camera.updateProjectionMatrix();
-          const bg = scene.background; scene.background = new T.Color(0xf8fafc);
+          const bg = scene.background; scene.background = new T.Color(BG3D[(s.light ?? DEFAULT_LIGHT).bg as Bg3d].color);
           renderer.render(scene, camera);
           const blob = await new Promise<Blob | null>((res) => cv.toBlob(res, "image/jpeg", 0.9));
           scene.background = bg; renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1)); size();
@@ -118,6 +171,7 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "" }
       const s = st.current; if (!s) return;
       const T = s.T, g = s.group;
       disposeGroup(g);
+      const hot: any[] = [];
       for (const p of parts) {
         const geo = new T.BufferGeometry();
         geo.setAttribute("position", new T.BufferAttribute(p.pos, 3));
@@ -126,15 +180,23 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "" }
         geo.computeVertexNormals();
         let map = null;
         if (p.tex) { map = new T.CanvasTexture(p.tex); map.flipY = false; map.encoding = T.sRGBEncoding; map.anisotropy = 4; }
-        const mat = new T.MeshStandardMaterial({ map, color: map ? 0xffffff : new T.Color(p.color || "#d4d4d8"), roughness: 0.82, metalness: 0, side: T.DoubleSide, emissive: p.hot ? new T.Color(0x4f46e5) : new T.Color(0x000000), emissiveIntensity: p.hot ? 0.25 : 0 });
-        const m = new T.Mesh(geo, mat); m.userData.key = p.key;
+        const mat = new T.MeshStandardMaterial({ map, color: map ? 0xffffff : new T.Color(p.color || "#d4d4d8"), roughness: 0.82, metalness: 0, side: T.DoubleSide, emissive: new T.Color(0xffffff), emissiveIntensity: 0 });
+        const m = new T.Mesh(geo, mat); m.userData.key = p.key; m.castShadow = true;
+        if (p.hot) hot.push(mat);
         g.add(m);
       }
+      const hotKey = parts.filter((p) => p.hot).map((p) => p.key).join(",");
+      s.hotMats = hot;
+      if (hotKey && hotKey !== s.lastHot) s.pulse = performance.now();
+      s.lastHot = hotKey;
       // จัดกล้องให้พอดีครั้งแรก
       if (!s.fitted && parts.length) {
         const box = new T.Box3().setFromObject(g), c = box.getCenter(new T.Vector3()), r = Math.max(1, box.getSize(new T.Vector3()).length() / 2);
         s.target.copy(c); s.dist = r / Math.sin((s.camera.fov * Math.PI) / 360) * 1.05; s.minD = s.dist * 0.3; s.maxD = s.dist * 4;
         s.camera.near = r / 50; s.camera.far = r * 50; s.camera.updateProjectionMatrix(); s.fitted = true; s.r = r; s.center = c;
+        const sc = s.sun.shadow.camera; sc.left = -r * 1.6; sc.right = r * 1.6; sc.top = r * 1.6; sc.bottom = -r * 1.6; sc.near = r * 0.5; sc.far = r * 9; sc.updateProjectionMatrix();
+        s.sun.shadow.bias = -0.0005; s.sun.shadow.normalBias = r * 0.004;
+        s.ground.scale.set(r * 8, 1, r * 8); s.ground.position.set(c.x, box.min.y - r * 0.002, c.z);
       }
       s.dirty = true;
     };
@@ -149,7 +211,7 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "" }
   if (err) return <div className={`flex items-center justify-center rounded-xl bg-slate-100 text-sm text-slate-500 ${className}`} style={{ height }}>{t("เปิดภาพ 3D ไม่ได้ในเครื่องนี้", "3D can't open on this device")}</div>;
   return (
     <div className={className}>
-      <div ref={host} className="relative w-full overflow-hidden rounded-xl bg-gradient-to-b from-slate-50 to-slate-200" style={{ height }} />
+      <div ref={host} className="relative w-full overflow-hidden rounded-xl" style={{ height, background: BG3D[light.bg].css }} />
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
         <button type="button" onClick={() => setSpin((x) => !x)} className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs ${spin ? "border-indigo-300 bg-indigo-50 text-indigo-700" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}><Icon value="i:refresh" /> {spin ? t("หยุดหมุน", "Stop") : t("หมุนเอง", "Auto-spin")}</button>
         <button type="button" onClick={() => view("front")} className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 hover:bg-slate-50">{t("หน้า", "Front")}</button>
@@ -158,7 +220,59 @@ export function Bag3DView({ parts, height = 320, onApi, onPick, className = "" }
         <button type="button" onClick={() => view("iso")} className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 hover:bg-slate-50">{t("เฉียง", "Angle")}</button>
         <button type="button" onClick={() => zoom(0.85)} aria-label={t("ซูมเข้า", "Zoom in")} className="h-8 w-8 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"><Icon name="plus" /></button>
         <button type="button" onClick={() => zoom(1.15)} aria-label={t("ซูมออก", "Zoom out")} className="h-8 w-8 rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"><Icon name="minus" /></button>
+        <button type="button" onClick={() => setLp((x) => !x)} aria-expanded={lp} className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-xs ${lp ? "border-amber-300 bg-amber-50 text-amber-800" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}><Icon value="i:sun" /> {t("แสง", "Light")}</button>
         {ar && <button type="button" onClick={() => st.current && void startAr(st.current, t("ปิด AR", "Exit AR"), t("หันกล้องไปที่พื้นหรือโต๊ะ แล้วแตะเพื่อวางกระเป๋า", "Point at a floor or table, then tap to place the bag"))} className="inline-flex h-8 items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-xs text-emerald-700 hover:bg-emerald-100"><Icon value="i:cube" /> {t("ดู AR (ขนาดจริง)", "View in AR (real size)")}</button>}
+      </div>
+      {lp && <LightPanel light={light} onChange={setLight} />}
+    </div>
+  );
+}
+
+/** แผงแสง · โทนสี (ใช้ร่วมทุกจอ 3D) */
+function LightPanel({ light, onChange }: { light: Light3d; onChange: (p: Partial<Light3d>) => void }) {
+  const t = useT();
+  const pad = useRef<HTMLDivElement>(null);
+  const setDir = (e: React.PointerEvent) => {
+    const r = pad.current?.getBoundingClientRect(); if (!r) return;
+    onChange({ preset: "custom", flat: false, dx: ((e.clientX - r.left) / r.width) * 2 - 1, dy: ((e.clientY - r.top) / r.height) * 2 - 1 });
+  };
+  const [kr, kg, kb] = kelvinRgb(light.kelvin);
+  const row = "flex items-center gap-2 text-xs";
+  return (
+    <div className="mt-2 space-y-2 rounded-xl border border-slate-200 bg-white p-3 text-xs">
+      <div className="flex flex-wrap items-center gap-1.5">
+        {Object.entries(LIGHT_PRESETS).map(([k, p]) => (
+          <button key={k} type="button" onClick={() => onChange({ preset: k, ...p.v })} aria-pressed={light.preset === k}
+            className={`h-7 rounded-full px-3 ${light.preset === k ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-700 hover:bg-slate-200"}`}>{t(p.th, p.en)}</button>
+        ))}
+        <button type="button" onClick={() => onChange({ ...DEFAULT_LIGHT, bg: light.bg })} className="ml-auto h-7 rounded-lg px-2 text-indigo-700 hover:bg-indigo-50">{t("คืนค่าเดิม", "Reset")}</button>
+      </div>
+      <div className="flex flex-wrap items-start gap-3">
+        <div className="flex flex-col items-center gap-1">
+          <div ref={pad} role="slider" aria-label={t("ทิศไฟ", "Light direction")} aria-valuetext={`${Math.round(light.dx * 100)}, ${Math.round(light.dy * 100)}`}
+            onPointerDown={(e) => { (e.target as HTMLElement).setPointerCapture(e.pointerId); setDir(e); }} onPointerMove={(e) => { if (e.buttons) setDir(e); }}
+            className={`relative h-24 w-24 cursor-pointer touch-none rounded-full border border-slate-300 bg-slate-50 ${light.flat ? "opacity-40" : ""}`}>
+            <span className="absolute left-1/2 top-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-slate-400" />
+            <span className="absolute h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-amber-600 shadow" style={{ left: `${50 + light.dx * 50}%`, top: `${50 + light.dy * 50}%`, background: `rgb(${Math.round(kr * 255)},${Math.round(kg * 255)},${Math.round(kb * 255)})` }} />
+          </div>
+          <span className="text-[11px] text-slate-500">{t("ลากจุด = ทิศไฟ", "Drag = light direction")}</span>
+        </div>
+        <div className="min-w-[12rem] flex-1 space-y-1.5">
+          <label className={row}><span className="w-20 shrink-0 text-slate-500">{t("ความแรงไฟ", "Light")}</span><input type="range" min={0} max={200} step={5} value={Math.round(light.power * 100)} onChange={(e) => onChange({ preset: "custom", flat: false, power: Number(e.target.value) / 100 })} className="flex-1" /><span className="w-10 text-right tabular-nums">{Math.round(light.power * 100)}%</span></label>
+          <label className={row}><span className="w-20 shrink-0 text-slate-500">{t("แสงรอบด้าน", "Ambient")}</span><input type="range" min={0} max={100} step={5} value={Math.round(light.amb * 100)} onChange={(e) => onChange({ preset: "custom", flat: false, amb: Number(e.target.value) / 100 })} className="flex-1" /><span className="w-10 text-right tabular-nums">{Math.round(light.amb * 100)}%</span></label>
+          <label className={row}><span className="w-20 shrink-0 text-slate-500">{t("อุณหภูมิสี", "Temperature")}</span><input type="range" min={2700} max={9000} step={100} value={light.kelvin} onChange={(e) => onChange({ preset: "custom", kelvin: Number(e.target.value) })} className="flex-1" /><span className="w-10 text-right tabular-nums">{light.kelvin}K</span></label>
+          <div className="flex justify-between px-[5.5rem] text-[10px] text-slate-400"><span>{t("อุ่น", "Warm")}</span><span>{t("เย็น", "Cool")}</span></div>
+          <label className={row}><input type="checkbox" checked={light.shadow} disabled={light.flat} onChange={(e) => onChange({ preset: "custom", shadow: e.target.checked })} /> {t("เงาตกพื้น", "Floor shadow")}</label>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2">
+        <span className="text-slate-500">{t("พื้นหลัง", "Background")}</span>
+        {(Object.keys(BG3D) as Bg3d[]).map((k) => (
+          <button key={k} type="button" onClick={() => onChange({ bg: k })} aria-pressed={light.bg === k} title={t(BG3D[k].th, BG3D[k].en)}
+            className={`inline-flex h-7 items-center gap-1.5 rounded-full border px-2 ${light.bg === k ? "border-indigo-500 ring-1 ring-indigo-500" : "border-slate-200 hover:bg-slate-50"}`}>
+            <span className="h-4 w-4 rounded-full border border-slate-300" style={{ background: BG3D[k].css }} />{t(BG3D[k].th, BG3D[k].en)}
+          </button>
+        ))}
       </div>
     </div>
   );

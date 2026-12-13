@@ -362,3 +362,41 @@ export function turnUv(uv: Float32Array, rot = 0, flip = false): Float32Array {
   }
   return out;
 }
+
+// ── แสง · โทนสี ของภาพ 3D (เจ้าของขอ 2026-12-13 · ข้อ 1,2,3,4,6) ──
+/** dx,dy = ทิศไฟเทียบจอ (-1..1 · 0,0 = ส่องหน้าตรง · dy ลบ = ไฟจากด้านบน) · power/amb 0..2 / 0..1 · kelvin 2700–9000 · flat = สีจริง (ไม่มีแสงเงา) */
+export type Light3d = { preset: string; dx: number; dy: number; power: number; amb: number; kelvin: number; shadow: boolean; flat: boolean; bg: Bg3d };
+export type Bg3d = "white" | "grey" | "wood" | "linen";
+export const BG3D: Record<Bg3d, { th: string; en: string; color: string; css: string }> = {
+  white: { th: "ขาว", en: "White", color: "#ffffff", css: "#ffffff" },
+  grey: { th: "เทาอ่อน", en: "Light grey", color: "#eef1f5", css: "#eef1f5" },
+  wood: { th: "ไม้", en: "Wood", color: "#c9a57c", css: "repeating-linear-gradient(90deg,#c9a57c 0 22px,#bf9a70 22px 26px,#cfac84 26px 52px,#c29d73 52px 55px)" },
+  linen: { th: "ผ้าลินิน", en: "Linen", color: "#ebe4d6", css: "repeating-linear-gradient(0deg,rgba(0,0,0,.035) 0 1px,transparent 1px 3px),repeating-linear-gradient(90deg,rgba(0,0,0,.03) 0 1px,transparent 1px 3px),#ebe4d6" },
+};
+export const LIGHT_PRESETS: Record<string, { th: string; en: string; v: Omit<Light3d, "preset" | "bg"> }> = {
+  studio: { th: "สตูดิโอ", en: "Studio", v: { dx: -0.45, dy: -0.5, power: 1, amb: 0.45, kelvin: 5500, shadow: true, flat: false } },
+  warm: { th: "แดดอุ่น", en: "Warm sun", v: { dx: 0.6, dy: -0.4, power: 1.2, amb: 0.35, kelvin: 3600, shadow: true, flat: false } },
+  room: { th: "ไฟห้อง", en: "Room light", v: { dx: 0, dy: -0.8, power: 0.8, amb: 0.6, kelvin: 3000, shadow: true, flat: false } },
+  flat: { th: "สีจริง", en: "True colour", v: { dx: 0, dy: 0, power: 0, amb: 1, kelvin: 6500, shadow: false, flat: true } },
+};
+export const DEFAULT_LIGHT: Light3d = { preset: "studio", ...LIGHT_PRESETS.studio.v, bg: "grey" };
+const clampN = (v: unknown, lo: number, hi: number, d: number) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
+export function cleanLight(raw: unknown): Light3d {
+  const o = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>, d = DEFAULT_LIGHT;
+  let dx = clampN(o.dx, -1, 1, d.dx), dy = clampN(o.dy, -1, 1, d.dy);
+  const m = Math.hypot(dx, dy); if (m > 1) { dx /= m; dy /= m; }
+  return {
+    preset: typeof o.preset === "string" && (o.preset in LIGHT_PRESETS || o.preset === "custom") ? o.preset : d.preset,
+    dx, dy, power: clampN(o.power, 0, 2, d.power), amb: clampN(o.amb, 0, 1, d.amb), kelvin: Math.round(clampN(o.kelvin, 2700, 9000, d.kelvin)),
+    shadow: typeof o.shadow === "boolean" ? o.shadow : d.shadow, flat: o.flat === true, bg: typeof o.bg === "string" && o.bg in BG3D ? (o.bg as Bg3d) : d.bg,
+  };
+}
+/** สีของแสงตามอุณหภูมิ (เคลวิน) → [r,g,b] 0..1 (สูตร Tanner Helland) · 6500K ≈ ขาว */
+export function kelvinRgb(k: number): [number, number, number] {
+  const t = clampN(k, 1000, 40000, 6500) / 100;
+  let r: number, g: number, b: number;
+  if (t <= 66) { r = 255; g = 99.4708025861 * Math.log(t) - 161.1195681661; b = t <= 19 ? 0 : 138.5177312231 * Math.log(t - 10) - 305.0447927307; }
+  else { r = 329.698727446 * Math.pow(t - 60, -0.1332047592); g = 288.1221695283 * Math.pow(t - 60, -0.0755148492); b = 255; }
+  const c = (v: number) => Math.min(255, Math.max(0, v)) / 255;
+  return [c(r), c(g), c(b)];
+}
