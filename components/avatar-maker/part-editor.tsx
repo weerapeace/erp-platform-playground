@@ -18,16 +18,18 @@ import { Icon } from "@/components/icon";
 import { ConfirmDialog } from "@/components/modal";
 import { useEscLayer } from "@/components/modal/esc-layer";
 import { shortcutKey } from "@/lib/shortcut-key";
-import { AVATAR_H, AVATAR_W, type AvatarGender } from "@/lib/avatar-parts";
+import { AVATAR_H, AVATAR_W, type AvatarGender, type AvatarLayerCat, type AvatarPartLayer } from "@/lib/avatar-parts";
 import { cleanFringe, combineMask, floodRegion, floodSimilar, maskPercent, WAND_EDGE_DEFAULT, WAND_TOL_DEFAULT } from "@/lib/avatar-cut";
-import { autoZonesFor, keyUnmatched, type ColourMode, type ZoneInfo, type ZoneValue } from "@/lib/avatar-zones";
+import { ZONE_BACK, ZONE_VALUE_MASK, autoZonesFor, keepBack, keyUnmatched, withZone, type ColourMode, type ZoneInfo, type ZoneValue } from "@/lib/avatar-zones";
 import { localRadii, localToStage, normDeg, placeTransform, resolvePlace, setSize, stageToLocal, type PartPlace, type PlaceFull, type Pt2 } from "@/lib/avatar-place";
 import { urlToImageData } from "./cut-run";
 import { TransformFrame } from "./place-part";
 import { BaseViewToggle } from "./gender-pick";
+import { FullBodyToggle, LayerPick } from "./layer-pick";
 import { ZONE_RGB, ZoneBar } from "./zone-bar";
 
-export type EditorTool = "move" | "erase" | "restore" | "select" | "wand" | "zone" | "hand" | "zoom";
+export type EditorTool = "move" | "erase" | "restore" | "select" | "wand" | "zone" | "back" | "hand" | "zoom";
+type Paint = "erase" | "restore" | "zone" | "back";
 export type PartEditorResult = { local: ImageData; lz: Uint8Array | null; place: PartPlace; changed: { px: boolean; z: boolean; place: boolean } };
 type Pt = { x: number; y: number; h?: Pt2 };
 type WandHow = "set" | "add" | "sub";
@@ -55,7 +57,7 @@ function tracePath(x: CanvasRenderingContext2D, pts: Pt[], close: boolean) {
   if (close && pts.length > 2) { seg(pts[pts.length - 1], pts[0]); x.closePath(); }
 }
 
-export function PartEditor({ title, nav, local, raw, zones, place, placeInit, baseSrc, bodyView, overlay, preview, zonesOn = false, zoneMode = "cloth", dark, onDark, zoneInfo, onZoneInfo, colourMode, initialTool = "move", onCommit, onClose }: {
+export function PartEditor({ title, nav, local, raw, zones, place, placeInit, baseSrc, bodyView, overlay, preview, previewKey, backOn = false, layer, fullBody, zonesOn = false, zoneMode = "cloth", dark, onDark, zoneInfo, onZoneInfo, colourMode, initialTool = "move", onCommit, onClose }: {
   /** ชื่อชิ้น (หัวจอ) */ title: string;
   /** ลำดับในคิว + ไปก่อนหน้า/ถัดไป (บันทึกก่อนไป) */ nav?: { label: string; onPrev: () => void; onNext: () => void };
   /** รูปชิ้นในพิกัดของตัวเอง (รอยลบ/คืน) · รูปเดิมขนาดเดียวกัน (null = คืนไม่ได้) · โซนในพิกัดเดียวกัน */
@@ -65,6 +67,10 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
   /** ชิ้นทั้งสองเพศ → ปุ่มสลับดูบนตัวผู้หญิง/ผู้ชาย (ดูอย่างเดียว) */ bodyView?: { g: AvatarGender; onChange: (g: AvatarGender) => void };
   /** ตัวละครของฉันจาง ๆ ทับด้านบน */ overlay?: React.ReactNode;
   /** หน้าต่างตัวอย่างลอย: วาดตัวละครที่ใส่ชิ้นตามสถานะล่าสุด (อัปเดตเมื่อหยุดลาก ~0.3 วิ) */ preview?: (s: PartEditorState) => React.ReactNode;
+  /** ค่าอื่นที่มีผลกับตัวอย่าง (ลำดับชั้น/ทับตัวทั้งหมด) — เปลี่ยน = วาดตัวอย่างใหม่ทันที */ previewKey?: string;
+  /** พู่กันชั้นหลัง (จุดที่วาดหลังตัว/ผม · เก็บเป็นบิตในแผนที่โซน) */ backOn?: boolean;
+  /** ลำดับชั้นของชิ้น (ตัวเลือกของเครื่องมือย้าย) */ layer?: { cat: AvatarLayerCat; value: AvatarPartLayer | undefined; onChange: (v: AvatarPartLayer | undefined) => void };
+  /** ชุดทับตัวทั้งหมด (meta.full_body) */ fullBody?: { value: boolean; onChange: (v: boolean) => void };
   /** เปิดเครื่องมือโซนสี */ zonesOn?: boolean; zoneMode?: "cloth" | "hair" | "flat";
   dark?: number; onDark?: (v: number) => void; zoneInfo?: ZoneInfo; onZoneInfo?: (v: ZoneInfo | undefined) => void; colourMode?: ColourMode | null;
   initialTool?: EditorTool;
@@ -98,6 +104,8 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
   const [zoneVal, setZoneVal] = useState<ZoneValue>(1);
   /** พู่กันโซน: ระบาย · หรือ เลือกพื้นที่ (คลิกสีใกล้เคียง) แล้วกดสีโซน */
   const [zonePick, setZonePick] = useState(false);
+  /** พู่กันชั้นหลัง: ใส่ / ลบ */
+  const [backAdd, setBackAdd] = useState(true);
   const [warnN, setWarnN] = useState(0);
   const [msg, setMsg] = useState<string | null>(null);
   const [sheet, setSheet] = useState(false);
@@ -132,11 +140,20 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
   const drawZones = () => {
     const c = zc.current, z = zw.current; if (!c) return;
     const x = c.getContext("2d")!; x.clearRect(0, 0, iw, ih);
-    if (!z || !showZones || !zonesOn) { setWarnN(0); return; }
+    const showBack = eff === "back";
+    if (!z || ((!showZones || !zonesOn) && !showBack)) { setWarnN(0); return; }
     const im = x.createImageData(iw, ih), o = im.data, a = work.current.data;
+    if (showBack) {   // ชั้นหลัง = ลายทแยงเทาเข้ม · ส่วนหน้า = ไม่มีลาย
+      for (let p = 0; p < z.length; p++) {
+        if (!(z[p] & ZONE_BACK) || a[p * 4 + 3] < 24) continue;
+        const px = p % iw, py = (p / iw) | 0, i = p * 4, on = (px + py) % 5 < 2;
+        o[i] = 30; o[i + 1] = 41; o[i + 2] = 59; o[i + 3] = on ? 200 : 70;
+      }
+      setWarnN(0); x.putImageData(im, 0, 0); return;
+    }
     const warn = colourMode === "key" ? keyUnmatched(a, z) : null; let wn = 0;
     for (let p = 0; p < z.length; p++) {
-      const v = z[p]; if (!v || a[p * 4 + 3] < 24) continue;
+      const v = z[p] & ZONE_VALUE_MASK; if (!v || a[p * 4 + 3] < 24) continue;
       const rgb = ZONE_RGB[v]; const px = p % iw, py = (p / iw) | 0, on = (px + py) % 6 < 2, i = p * 4;
       o[i] = rgb[0]; o[i + 1] = rgb[1]; o[i + 2] = rgb[2]; o[i + 3] = on ? 190 : 45;
     }
@@ -149,7 +166,7 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
   };
   const paint = () => { cv.current?.getContext("2d")?.putImageData(work.current, 0, 0); drawZones(); };
   useEffect(() => { paint(); }, []);   // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(drawZones, [showZones]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(drawZones, [showZones, eff]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // กรอบที่เลือก → หน้ากาก (1 = อยู่ในกรอบ) + ภาพกรอบไม้กายสิทธิ์
   useEffect(() => {
@@ -199,7 +216,7 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
         x.fillRect(p.x - q / 2, p.y - q / 2, q, q); x.strokeRect(p.x - q / 2, p.y - q / 2, q, q);
       }
     }
-    if (mouse.current && (eff === "erase" || eff === "restore" || eff === "zone")) {
+    if (mouse.current && (eff === "erase" || eff === "restore" || eff === "zone" || eff === "back")) {
       const m = mouse.current, r = size / 2;
       x.beginPath(); x.arc(m.x, m.y, r, 0, 7); x.lineWidth = 2.5 * lw; x.strokeStyle = "#fff"; x.stroke();
       x.lineWidth = 1.2 * lw; x.strokeStyle = eff === "erase" ? "#111827" : eff === "zone" ? (zoneVal ? `rgb(${ZONE_RGB[zoneVal].join(",")})` : "#64748b") : "#ea580c"; x.stroke();
@@ -279,32 +296,34 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
 
   // ── พู่กัน (หัวแปรงกลมบนจอ = วงรีในพิกัดของชิ้น) ─────────────────────────────
   const ensureZones = () => { if (!zw.current) zw.current = autoZonesFor(work.current.data, zoneMode, colourMode, iw); return zw.current; };
-  const dab = (c: Pt2, how: "erase" | "restore" | "zone") => {
-    const d = work.current.data, s = raw?.data, m = mask.current, { rx, ry } = localRadii(size / 2, plRef.current, iw, ih), z = how === "zone" ? ensureZones() : null;
+  const dab = (c: Pt2, how: Paint) => {
+    const d = work.current.data, s = raw?.data, m = mask.current, { rx, ry } = localRadii(size / 2, plRef.current, iw, ih), z = how === "zone" || how === "back" ? ensureZones() : null;
     for (let y = Math.max(0, Math.floor(c.y - ry)); y < Math.min(ih, Math.ceil(c.y + ry)); y++)
       for (let x = Math.max(0, Math.floor(c.x - rx)); x < Math.min(iw, Math.ceil(c.x + rx)); x++) {
         if (((x + 0.5 - c.x) / rx) ** 2 + ((y + 0.5 - c.y) / ry) ** 2 > 1) continue;
         const p = y * iw + x; if (m && !m[p]) continue;
         const i = p * 4;
-        if (z) z[p] = zoneVal;
+        if (z) z[p] = how === "back" ? (backAdd ? z[p] | ZONE_BACK : z[p] & ZONE_VALUE_MASK) : withZone(z[p], zoneVal);
         else if (how === "erase") d[i + 3] = 0;
         else if (s) { d[i] = s[i]; d[i + 1] = s[i + 1]; d[i + 2] = s[i + 2]; d[i + 3] = s[i + 3]; }
       }
   };
-  const stroke = (a: Pt2, b: Pt2, how: "erase" | "restore" | "zone") => {
+  const stroke = (a: Pt2, b: Pt2, how: Paint) => {
     const { rx, ry } = localRadii(size / 2, plRef.current, iw, ih);
     const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / Math.max(0.5, Math.min(rx, ry) / 2)));
     for (let k = 1; k <= n; k++) dab({ x: a.x + ((b.x - a.x) * k) / n, y: a.y + ((b.y - a.y) * k) / n }, how);
     paint();
   };
-  const fillZoneWith = (v: ZoneValue) => { const m = mask.current; if (!m) return; pushUndo({ z: true }); const z = ensureZones(); for (let p = 0; p < m.length; p++) if (m[p]) z[p] = v; setShowZones(true); paint(); };
-  const fillSel = (how: "erase" | "restore" | "zone") => {
+  const fillZoneWith = (v: ZoneValue) => { const m = mask.current; if (!m) return; pushUndo({ z: true }); const z = ensureZones(); for (let p = 0; p < m.length; p++) if (m[p]) z[p] = withZone(z[p], v); setShowZones(true); paint(); };
+  /** ใส่/ลบ ชั้นหลังในกรอบ */
+  const fillBack = (add: boolean) => { const m = mask.current; if (!m) return; pushUndo({ z: true }); const z = ensureZones(); for (let p = 0; p < m.length; p++) if (m[p]) z[p] = add ? z[p] | ZONE_BACK : z[p] & ZONE_VALUE_MASK; paint(); };
+  const fillSel = (how: Paint) => {
     const m = mask.current; if (!m) return;
     pushUndo(how === "zone" ? { z: true } : { px: true });
     const d = work.current.data, s = raw?.data, z = how === "zone" ? ensureZones() : null;
     for (let p = 0; p < m.length; p++) {
       if (!m[p]) continue; const i = p * 4;
-      if (z) z[p] = zoneVal; else if (how === "erase") d[i + 3] = 0; else if (s) { d[i] = s[i]; d[i + 1] = s[i + 1]; d[i + 2] = s[i + 2]; d[i + 3] = s[i + 3]; }
+      if (z) z[p] = withZone(z[p], zoneVal); else if (how === "erase") d[i + 3] = 0; else if (s) { d[i] = s[i]; d[i + 1] = s[i + 1]; d[i + 2] = s[i + 2]; d[i + 3] = s[i + 3]; }
     }
     if (how === "zone") setShowZones(true);
     paint();
@@ -324,7 +343,7 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
     paint();
     setMsg(n ? t(`ลบคราบที่ขอบไป ${n.toLocaleString()} จุด · ไม่ถูกใจกด ย้อนกลับ`, `Removed ${n.toLocaleString()} fringe pixels. Press Undo if it went too far.`) : t("ไม่พบคราบที่ขอบ", "No fringe found"));
   };
-  const zonesAll = (how: "auto" | "keep") => { pushUndo({ z: true }); zw.current = how === "auto" ? autoZonesFor(work.current.data, zoneMode, colourMode, iw) : new Uint8Array(iw * ih); setShowZones(true); paint(); };
+  const zonesAll = (how: "auto" | "keep") => { pushUndo({ z: true }); zw.current = keepBack(how === "auto" ? autoZonesFor(work.current.data, zoneMode, colourMode, iw) : new Uint8Array(iw * ih), zw.current); setShowZones(true); paint(); };
 
   // ── ไม้กายสิทธิ์ ─────────────────────────────────────────────────────────────
   const regionAt = (p: Pt2) => wandKind === "similar" || eff === "zone"
@@ -391,8 +410,8 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
         if (a.nav && (e.key === "ArrowLeft" || e.key === "ArrowRight")) { e.preventDefault(); const n = a.nav; a.go(e.key === "ArrowLeft" ? n.onPrev : n.onNext); }
         return;
       }
-      const map: Record<string, EditorTool> = { v: "move", e: "erase", r: "restore", p: "select", w: "wand", z: "zone", h: "hand" };
-      const tk = map[k ?? ""]; if (tk && (tk !== "zone" || a.zonesOn) && (tk !== "restore" || raw)) { e.preventDefault(); a.setTool(tk); }
+      const map: Record<string, EditorTool> = { v: "move", e: "erase", r: "restore", p: "select", w: "wand", z: "zone", b: "back", h: "hand" };
+      const tk = map[k ?? ""]; if (tk && (tk !== "zone" || a.zonesOn) && (tk !== "back" || backOn) && (tk !== "restore" || raw)) { e.preventDefault(); a.setTool(tk); }
     };
     const up = (e: KeyboardEvent) => { if (e.code === "Space") setSpaceHand(false); };
     window.addEventListener("keydown", down); window.addEventListener("keyup", up);
@@ -450,8 +469,9 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
     }
     if (eff === "restore" && !raw) return;
     if (eff === "zone") { ensureZones(); setShowZones(true); }
-    pushUndo(eff === "zone" ? { z: true } : { px: true });
-    drag.current = { k: "paint", last: p }; stroke(p, p, eff as "erase" | "restore" | "zone");
+    if (eff === "back") ensureZones();
+    pushUndo(eff === "zone" || eff === "back" ? { z: true } : { px: true });
+    drag.current = { k: "paint", last: p }; stroke(p, p, eff as Paint);
   };
   const onMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === "touch") touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -469,7 +489,7 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
     if (d?.k === "pan") { setView((v) => ({ ...v, ox: d.ox + (e.clientX - d.x), oy: d.oy + (e.clientY - d.y) })); return; }
     if (d?.k === "move") { const v = viewRef.current; setPl({ ...d.from, cx: d.from.cx + (e.clientX - d.x) / v.s, top: d.from.top + (e.clientY - d.y) / v.s }); return; }
     if (d?.k === "handle") { if (Math.hypot(e.clientX - d.sx, e.clientY - d.sy) > 4) { const p = toLocal(sp); setPts((ps) => ps.map((q, j) => (j === d.i ? { ...q, h: p } : q))); } else drawOverlay(); return; }
-    if (d?.k === "paint") { const p = toLocal(sp); stroke(d.last, p, eff as "erase" | "restore" | "zone"); drag.current = { k: "paint", last: p }; }
+    if (d?.k === "paint") { const p = toLocal(sp); stroke(d.last, p, eff as Paint); drag.current = { k: "paint", last: p }; }
     drawOverlay();
   };
   const onUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -495,7 +515,7 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
     return () => clearTimeout(h);
   }, [rev, pl, preview, pvOpen, iw, ih]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const pvNode = useMemo(() => (pv && preview ? preview(pv) : null), [pv, dark, zoneInfo, bodyView?.g]);
+  const pvNode = useMemo(() => (pv && preview ? preview(pv) : null), [pv, dark, zoneInfo, bodyView?.g, previewKey]);
   const pvSetOpen = (v: boolean) => { setPvOpen(v); try { localStorage.setItem(PV_KEY + "-open", v ? "1" : "0"); } catch { /* ไม่เป็นไร */ } };
   const pvClamp = (p: Pt2): Pt2 => { const r = vp.current?.getBoundingClientRect(); return r ? { x: Math.max(0, Math.min(r.width - 120, p.x)), y: Math.max(0, Math.min(r.height - 60, p.y)) } : p; };
   const pvAt: Pt2 = pvPos ?? { x: Math.max(0, vsz.w - 236), y: 12 };
@@ -508,6 +528,7 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
     { k: "select", ic: "vector-bezier", th: "ปากกาเลือก", en: "Pen selection", key: "P" },
     { k: "wand", ic: "wand", th: "ไม้กายสิทธิ์", en: "Magic wand", key: "W" },
     { k: "zone", ic: "palette", th: "พู่กันโซนสี", en: "Zone brush", key: "Z", hide: !zonesOn },
+    { k: "back", ic: "stack-2", th: "ชั้นหลัง (ส่วนที่อยู่หลังตัว/ผม)", en: "Back layer (parts behind body/hair)", key: "B", hide: !backOn },
     { k: "hand", ic: "hand-stop", th: "มือ (เลื่อนภาพ) · เว้นวรรคค้าง", en: "Hand (pan) · hold Space", key: "H" },
     { k: "zoom", ic: "zoom-in", th: "ซูม · คลิก = ขยาย · Alt+คลิก = ย่อ · Ctrl+ลูกกลิ้ง", en: "Zoom · click zooms in · Alt+click zooms out · Ctrl+wheel" },
   ];
@@ -549,7 +570,7 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
       hasMap={!!zw.current} dark={dark} onDark={onDark} info={zoneInfo} onInfo={onZoneInfo} />
   );
   const options = (() => {
-    if (eff === "move") return (
+    if (eff === "move") return (<>
       <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
         <label className="flex items-center gap-1">{t("กว้าง", "Width")}<input type="number" min={8} max={2000} value={Math.round(pl.w)} onChange={(e) => { const v = +e.target.value; if (v > 0) commitPlace(setSize(pl, "w", v, lock), pl); }} className={numCls} /></label>
         <label className="flex items-center gap-1">{t("สูง", "Height")}<input type="number" min={8} max={2000} value={Math.round(pl.h)} onChange={(e) => { const v = +e.target.value; if (v > 0) commitPlace(setSize(pl, "h", v, lock), pl); }} className={numCls} /></label>
@@ -558,7 +579,13 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
         <button type="button" className={chip(pl.flip)} onClick={() => commitPlace({ ...pl, flip: !pl.flip }, pl)} aria-pressed={pl.flip}><Icon name="arrows-exchange" /> {t("กลับซ้าย-ขวา", "Flip horizontal")}</button>
         <button type="button" className={chip(false)} onClick={() => commitPlace(resolvePlace(placeInit, aspect), pl)}><Icon name="refresh" /> {t("กลับตำแหน่งเริ่ม", "Reset position")}</button>
       </div>
-    );
+      {(layer || fullBody) && (
+        <div className="mt-2 flex flex-wrap items-start gap-3 border-t border-slate-100 pt-2">
+          {layer && <div><div className="mb-1 text-[11px] font-semibold text-slate-600">{t("ลำดับชั้น", "Layer order")}</div><LayerPick cat={layer.cat} value={layer.value} onChange={layer.onChange} /></div>}
+          {fullBody && <div className="max-w-sm"><FullBodyToggle value={fullBody.value} onChange={fullBody.onChange} hint={false} /></div>}
+        </div>
+      )}
+    </>);
     if (eff === "erase" || eff === "restore") return (
       <div className="flex flex-wrap items-center gap-1.5">{sizeUi}
         <button type="button" className={chip(false)} onClick={clean} title={t("ลบขอบจาง ๆ สีขาว/สีผิวที่ติดมา (เฉพาะในกรอบถ้ามีกรอบ)", "Remove faint white or skin-coloured edges (inside the selection if there is one)")}><Icon name="sparkles" /> {t("ล้างคราบขาวที่ขอบ", "Clean white edges")}</button>
@@ -602,6 +629,21 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
         {selUi}
       </div>
     );
+    if (eff === "back") return (
+      <div className="flex flex-wrap items-center gap-1.5">
+        <div className="inline-flex overflow-hidden rounded-full border border-slate-300 bg-white text-xs">
+          <button type="button" onClick={() => setBackAdd(true)} className={`inline-flex items-center gap-1 ${seg(backAdd)}`}><Icon name="brush" /> {t("ระบายชั้นหลัง", "Paint back layer")}</button>
+          <button type="button" onClick={() => setBackAdd(false)} className={`inline-flex items-center gap-1 ${seg(!backAdd)}`}><Icon name="eraser" /> {t("เอาออก", "Remove")}</button>
+        </div>
+        {sizeUi}
+        {hasSel && <>
+          <button type="button" className={chip(false)} onClick={() => fillBack(true)}><Icon name="stack-2" /> {t("ทั้งกรอบเป็นชั้นหลัง", "Selection to back layer")}</button>
+          <button type="button" className={chip(false)} onClick={() => fillBack(false)}><Icon name="x" /> {t("เอาชั้นหลังออกในกรอบ", "Remove back layer in selection")}</button>
+          <button type="button" className={chip(false)} onClick={clearSel}><Icon name="x" /> {t("ยกเลิกกรอบ", "Clear selection")}</button>
+        </>}
+        <span className="text-xs text-slate-500">{t("ลายเทาเข้ม = วาดหลังตัว/ผม (เช่น ผ้าคลุมด้านหลัง) · ที่เหลือวาดตามลำดับชั้นปกติ", "Dark stripes draw behind the body and hair (like the back of a veil). The rest follows the normal layer order.")}</span>
+      </div>
+    );
     if (eff === "zone") return (
       <div className="flex flex-wrap items-center gap-1.5">
         <div className="inline-flex overflow-hidden rounded-full border border-slate-300 bg-white text-xs">
@@ -631,6 +673,7 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
     : eff === "select" ? t("คลิกทีละจุด · กดค้างแล้วลาก = เส้นโค้ง · คลิกจุดแรก/ดับเบิลคลิก/Enter = ปิดกรอบ · Esc = ยกเลิก", "Click points. Press and drag for a curve. Click the first point, double-click or Enter to close. Esc cancels.")
     : eff === "wand" ? t("คลิก = เลือก · Shift+คลิก = เพิ่ม · Alt+คลิก = ลบออก · Esc = ยกเลิกกรอบ", "Click selects. Shift+click adds, Alt+click removes. Esc clears.")
     : eff === "zone" && zonePick ? t("คลิก = เลือกพื้นที่สีใกล้เคียง · Shift+คลิก = เพิ่ม · Alt+คลิก = ลบออก · แล้วกดสีโซน", "Click selects a similar-colour area. Shift+click adds, Alt+click removes. Then pick a zone colour.")
+    : eff === "back" ? t("ระบายส่วนที่อยู่หลังตัว/ผม · [ ] = ขนาดแปรง · มีกรอบ = ระบายเฉพาะในกรอบ", "Paint the parts that sit behind the body and hair. [ ] changes brush size. With a selection, painting stays inside it.")
     : eff === "erase" || eff === "restore" || eff === "zone" ? t("[ ] = ขนาดแปรง · มีกรอบ = ระบายเฉพาะในกรอบ · ลูกกลิ้ง/เว้นวรรคค้าง = เลื่อนภาพ · Ctrl+ลูกกลิ้ง = ซูม", "[ ] changes brush size. With a selection, painting stays inside it. Wheel or hold Space to pan. Ctrl+wheel zooms.")
     : eff === "zoom" ? t("คลิก = ขยาย · Alt+คลิก = ย่อ · Ctrl+ลูกกลิ้ง = ซูม", "Click zooms in. Alt+click zooms out. Ctrl+wheel zooms.") : t("ลากเพื่อเลื่อนภาพ · ลูกกลิ้ง = ขึ้น/ลง · Shift+ลูกกลิ้ง = ซ้าย/ขวา · Ctrl+ลูกกลิ้ง = ซูม · สองนิ้ว = ซูม/เลื่อน", "Drag to pan. Wheel scrolls up and down, Shift+wheel left and right, Ctrl+wheel zooms. Two fingers zoom and pan.");
   const showZoneBar = zonesOn && eff === "zone";
@@ -687,7 +730,7 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
           {showChar && <img src={bodyView ? `/avatar/base_${bodyView.g}.png` : baseSrc} alt="" draggable={false} className="absolute inset-0 h-full w-full opacity-60" />}
           <div className="absolute left-0 top-0 origin-top-left" style={{ width: iw, height: ih, transform: `translate(${tr.tx}px, ${tr.ty}px) rotate(${tr.rad}rad) scale(${tr.sx}, ${tr.sy}) translate(${-iw / 2}px, ${-ih / 2}px)` }}>
             <canvas ref={cv} width={iw} height={ih} className="absolute inset-0 block h-full w-full" style={{ imageRendering: view.s * Math.abs(tr.sx) >= 3 ? "pixelated" : "auto" }} />
-            {zonesOn && <canvas ref={zc} width={iw} height={ih} className="absolute inset-0 block h-full w-full" style={{ imageRendering: "pixelated" }} />}
+            {(zonesOn || backOn) && <canvas ref={zc} width={iw} height={ih} className="absolute inset-0 block h-full w-full" style={{ imageRendering: "pixelated" }} />}
           </div>
           {showChar && overlay && <div className="absolute inset-0 opacity-30">{overlay}</div>}
           {tool === "move" && !spaceHand && <TransformFrame pl={pl} scale={view.s} toStage={toStage} lock={lock} onLive={setPl} onCommit={commitPlace} />}
@@ -703,7 +746,7 @@ export function PartEditor({ title, nav, local, raw, zones, place, placeInit, ba
               <Icon name="grip-vertical" /><span className="flex-1 truncate">{t("ตัวอย่างบนตัวละคร", "Preview")}</span>
               <button type="button" onPointerDown={(e) => e.stopPropagation()} onClick={() => pvSetOpen(false)} className="flex h-9 w-9 items-center justify-center text-slate-500 hover:text-slate-800" aria-label={t("ปิดตัวอย่าง", "Close preview")}><Icon name="x" /></button>
             </div>
-            <div className="flex justify-center">{pvNode ?? <div className="py-16 text-[11px] text-slate-400">{t("กำลังเตรียมตัวอย่าง…", "Preparing preview…")}</div>}</div>
+            <div className="flex justify-center [&_canvas]:!h-auto [&_canvas]:max-h-[45vh] [&_canvas]:max-w-full [&_canvas]:object-contain">{pvNode ?? <div className="py-16 text-[11px] text-slate-400">{t("กำลังเตรียมตัวอย่าง…", "Preparing preview…")}</div>}</div>
           </div>
         )}
         {/* แถบเครื่องมือลอย (จอใหญ่) */}

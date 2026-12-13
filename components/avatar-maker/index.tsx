@@ -41,7 +41,7 @@ export function AvatarView({ config, className = "", title, extra, style, render
   /** ความกว้างจริงของภาพในจอ (px · รวมความคมจอแล้ว) — ตัวละครเยอะ ๆ (ผังพนักงาน) ใส่ไว้ประหยัดหน่วยความจำ · ไม่ใส่ = เต็มขนาด 362×620 */
   renderWidth?: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
-  const key = JSON.stringify(config) + (extra ? extra.map((e) => e.id + e.src + (e.zones ?? "") + (e.dark ?? "") + (e.fb ? "F" : "") + (e.cm ?? "") + (e.z3 ? "3" : "")).join() : "");
+  const key = JSON.stringify(config) + (extra ? extra.map((e) => e.id + e.src + (e.zones ?? "") + (e.dark ?? "") + (e.fb ? "F" : "") + (e.cm ?? "") + (e.z3 ? "3" : "") + (e.ly ? JSON.stringify(e.ly) : "")).join() : "");
   const rw = renderWidth ? Math.max(16, Math.min(362, Math.round(renderWidth))) : 0;
   useEffect(() => {
     let live = true;

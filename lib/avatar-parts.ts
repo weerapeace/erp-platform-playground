@@ -32,7 +32,8 @@ export type AvatarExtraPart = { id: string; cat: AvatarCategory; g: AvatarGender
   /** มีโซนสีที่ 3 → ตัวแต่งโชว์แถวสีที่ 3 */ z3?: boolean;
   /** ชุดแทนทั้งตัว — ไม่วาดตัวเปล่าใต้คอ (แขน/ขา/ท่า มาจากรูปชุด) */ fb?: boolean;
   /** โหมดสี (key = สีคีย์ · finished = ชุดสำเร็จ ตัวแต่งไม่โชว์แถวสี) — ไม่มี = แบบเดิม */ cm?: ColourMode;
-  /** สีตั้งต้น + ชื่อโซนที่คนอัปโหลดตั้ง (ปุ่ม "สีเดิม" กลับมาที่สีนี้ · ชื่อโชว์แทน สีที่ 1/2/3) */ zi?: ZoneInfo };
+  /** สีตั้งต้น + ชื่อโซนที่คนอัปโหลดตั้ง (ปุ่ม "สีเดิม" กลับมาที่สีนี้ · ชื่อโชว์แทน สีที่ 1/2/3) */ zi?: ZoneInfo;
+  /** ลำดับชั้นของชิ้น (meta.layer) · ไม่มี = ตามหมวด */ ly?: AvatarPartLayer };
 
 export const AVATAR_W = 362, AVATAR_H = 620;
 export const AVATAR_DIR = "/avatar";
@@ -208,10 +209,90 @@ export function applyZoneDefaults(c: AvatarConfig, cat: AvatarCategory, id: stri
 /** สีหมวด · "" = ไม่ระบายสี (ชิ้นจากคลังที่ยังไม่เลือกสี = สีเดิมของรูป) */
 export const avatarHatColor = (c: AvatarConfig) => c.tc || AVATAR_HAT_COLOR[c.hat] || (c.hat.startsWith("u-") ? "" : "#9aa1ab");
 /** หมวกนี้ต้องซ่อนผมที่โผล่เหนือหมวกไหม */
-export const avatarHatClips = (c: AvatarConfig, extra: AvatarExtraPart[] = []) => !!(AVATAR_HAT_CLIP[c.hat] || findExtra(extra, "hat", c.hat)?.clipHair);
+export const avatarHatClips = (c: AvatarConfig, extra: AvatarExtraPart[] = []) => {
+  const e = findExtra(extra, "hat", c.hat);
+  if (e?.ly === "top") return false;   // หมวกบนสุด = ไม่ซ่อนผมเอง
+  return !!(AVATAR_HAT_CLIP[c.hat] || e?.clipHair);
+};
 
 /** ชุดที่ใส่อยู่เป็นแบบ "แทนทั้งตัว" ไหม (ไม่วาดตัวเปล่าใต้คอ) */
 export const avatarFullBody = (c: AvatarConfig, extra: AvatarExtraPart[] = []) => !!findExtra(extra, "outfit", c.outfit)?.fb;
+// ── ลำดับชั้นต่อชิ้น (meta.layer) ─────────────────────────────────────────────────────────
+/** ชั้นคงที่ของตัวละคร (ล่าง → บน) · face = ตา+คิ้ว+ปาก */
+export type AvatarSlot = "body" | "face" | "facc" | "outfit" | "hair" | "held" | "hat";
+export const AVATAR_SLOTS: AvatarSlot[] = ["body", "face", "facc", "outfit", "hair", "held", "hat"];
+/** หมวดที่ตั้งลำดับชั้นเองได้ */
+export type AvatarLayerCat = "facc" | "outfit" | "hair" | "held" | "hat";
+export const isLayerCat = (c: string): c is AvatarLayerCat => c === "facc" || c === "outfit" || c === "hair" || c === "held" || c === "hat";
+/**
+ * ลำดับชั้นของชิ้น · ไม่มี = ตามหมวด
+ *   "top" = บนสุด (ทับทุกอย่าง) · "under-outfit" = ใต้ชุด · { above: ชั้น } = วาดถัดจากชั้นนั้น (ทับชั้นนั้น)
+ */
+export type AvatarPartLayer = "top" | "under-outfit" | { above: AvatarSlot };
+export function normalizePartLayer(raw: unknown): AvatarPartLayer | undefined {
+  if (raw === "top" || raw === "under-outfit") return raw;
+  if (raw && typeof raw === "object" && AVATAR_SLOTS.includes((raw as { above?: AvatarSlot }).above as AvatarSlot)) return { above: (raw as { above: AvatarSlot }).above };
+  return undefined;
+}
+export const samePartLayer = (a: AvatarPartLayer | undefined, b: AvatarPartLayer | undefined) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+/** ปุ่มสำเร็จรูป: ตามหมวด / ทับผม / บนสุด / ใต้ชุด */
+export const AVATAR_LAYER_PRESETS: { key: "auto" | "over-hair" | "top" | "under-outfit"; layer: AvatarPartLayer | undefined; th: string; en: string }[] = [
+  { key: "auto", layer: undefined, th: "ตามหมวด", en: "By category" },
+  { key: "over-hair", layer: { above: "hair" }, th: "ทับผม", en: "Over hair" },
+  { key: "top", layer: "top", th: "บนสุด (ทับทุกอย่าง)", en: "Top (over everything)" },
+  { key: "under-outfit", layer: "under-outfit", th: "ใต้ชุด", en: "Under outfit" },
+];
+
+/** รายการชั้นล่าง → บน ที่มี "ชิ้นนี้" (this) แทรกอยู่ — ใช้กับลิสต์ลากจัดลำดับ */
+export function layerStack(cat: AvatarLayerCat, layer: AvatarPartLayer | undefined): (AvatarSlot | "this")[] {
+  const rest: (AvatarSlot | "this")[] = AVATAR_SLOTS.filter((s) => s !== cat);
+  const at = (i: number) => { rest.splice(Math.max(0, Math.min(rest.length, i)), 0, "this"); return rest; };
+  if (layer === "top") return at(rest.length);
+  if (layer === "under-outfit") { const i = rest.indexOf("outfit"); return at(i < 0 ? AVATAR_SLOTS.indexOf(cat) : i); }
+  if (layer && layer.above !== cat) { const i = rest.indexOf(layer.above); if (i >= 0) return at(i + 1); }
+  return at(AVATAR_SLOTS.indexOf(cat));
+}
+/** รายการชั้น (ล่าง → บน) หลังลาก → ค่าลำดับชั้นที่เก็บ (ตรงกับตามหมวด = ไม่เก็บ) */
+export function layerFromStack(cat: AvatarLayerCat, stack: (AvatarSlot | "this")[]): AvatarPartLayer | undefined {
+  const i = stack.indexOf("this"); if (i < 0) return undefined;
+  const auto = layerStack(cat, undefined);
+  if (JSON.stringify(auto) === JSON.stringify(stack)) return undefined;
+  if (i === stack.length - 1) return "top";
+  if (i === 0) return { above: "body" };   // ใต้ตัวเปล่าไม่ได้ → เหนือตัวเปล่า
+  return { above: stack[i - 1] as AvatarSlot };
+}
+
+/** ขั้นวาด: ชั้นของตัวละคร · back = เฉพาะจุดชั้นหลังของชิ้น · front = ที่เหลือ */
+export type AvatarDrawKey = "base" | "eyes" | "brows" | "mouth" | AvatarLayerCat;
+export type AvatarDrawStep = { k: AvatarDrawKey; part?: "back" | "front" };
+const SLOT_OF: Record<AvatarDrawKey, AvatarSlot> = { base: "body", eyes: "face", brows: "face", mouth: "face", facc: "facc", outfit: "outfit", hair: "hair", held: "held", hat: "hat" };
+const LAYER_CATS: AvatarLayerCat[] = ["facc", "outfit", "hair", "held", "hat"];
+/**
+ * ลำดับวาดตัวละคร (ล่าง → บน) — ใช้ที่ drawAvatar (ทุกที่ที่วาดตัวละคร รวมตัวละครที่เซิร์ฟเวอร์ส่งมา)
+ *   ตามหมวด: ตัวเปล่า → ตา → คิ้ว → ปาก → ของบนหน้า → ชุด → ผม → ของในมือ → ของบนหัว · ชุดแทนทั้งตัว = ชุดอยู่ใต้ตัวเปล่า
+ *   ชิ้นจากคลังที่ตั้งลำดับชั้น (ly) ย้ายไปตามนั้น · back = ชิ้นที่มีจุดชั้นหลัง → ส่วนนั้นวาดล่างสุด
+ */
+export function avatarDrawOrder(c: AvatarConfig, extra: AvatarExtraPart[] = [], back: Partial<Record<AvatarLayerCat, boolean>> = {}): AvatarDrawStep[] {
+  const fb = avatarFullBody(c, extra);
+  let seq: AvatarDrawKey[] = [...(fb ? ["outfit", "base"] as const : ["base"] as const), "eyes", "brows", "mouth", "facc", ...(fb ? [] : ["outfit"] as const), "hair", "held", "hat"];
+  const tops: AvatarDrawKey[] = [];
+  for (const k of LAYER_CATS) {
+    const id = c[k]; if (!id || (k === "outfit" && fb)) continue;
+    const ly = findExtra(extra, k, id)?.ly; if (!ly) continue;
+    const rest = seq.filter((x) => x !== k);
+    if (ly === "top") { seq = rest; tops.push(k); continue; }
+    let at = -1;
+    if (ly === "under-outfit") at = k === "outfit" ? -1 : rest.indexOf("outfit");
+    else if (ly.above !== k) { for (let i = rest.length - 1; i >= 0; i--) if (SLOT_OF[rest[i]] === ly.above) { at = i + 1; break; } }
+    if (at < 0) continue;
+    rest.splice(at, 0, k); seq = rest;
+  }
+  const steps: AvatarDrawStep[] = [...seq, ...tops].map((k) => (isLayerCat(k) && back[k] ? { k, part: "front" as const } : { k }));
+  const backs: AvatarDrawStep[] = LAYER_CATS.filter((k) => back[k] && c[k]).map((k) => ({ k, part: "back" as const }));
+  return [...backs, ...steps];
+}
+
+
 /** path รูปของแต่ละชั้น (null = ไม่มีชั้นนี้) */
 export function avatarLayerSrc(c: AvatarConfig, extra: AvatarExtraPart[] = []) {
   const o = (cat: AvatarCategory, id: string) => avatarOptionSrc(cat, c.g, id, extra);
@@ -295,7 +376,7 @@ export function avatarMultiPrompt(cat: AvatarCategory, n: number, partOnly = fal
 export type AvatarPartRow = {
   id: string; part_key: string; category: AvatarCategory; gender: AvatarGender | null;
   name_th: string; name_en: string | null; image_key: string; source_key: string | null;
-  meta: { clip_hair?: boolean; /** แผนที่โซนสี (R2) */ zone_key?: string | null; /** ความเข้มโซนสีหลักเข้ม */ dark?: number; /** มีโซนสีที่ 2 */ zone2?: boolean; /** มีโซนสีที่ 3 */ zone3?: boolean; /** ชุดแทนทั้งตัว (ไม่วาดตัวเปล่าใต้คอ) */ full_body?: boolean; /** โหมดสี: key = สีคีย์ ให้คนเปลี่ยนสีได้ · finished = ชุดสำเร็จ (เปลี่ยนได้แค่ผิว) */ colour_mode?: ColourMode; /** สีตั้งต้น + ชื่อโซน (lib/avatar-zones.ZoneInfo) */ zone_info?: ZoneInfo } | null; status: "pending" | "approved" | "rejected" | "trash";
+  meta: { clip_hair?: boolean; /** แผนที่โซนสี (R2) */ zone_key?: string | null; /** ความเข้มโซนสีหลักเข้ม */ dark?: number; /** มีโซนสีที่ 2 */ zone2?: boolean; /** มีโซนสีที่ 3 */ zone3?: boolean; /** ชุดแทนทั้งตัว (ไม่วาดตัวเปล่าใต้คอ) */ full_body?: boolean; /** โหมดสี: key = สีคีย์ ให้คนเปลี่ยนสีได้ · finished = ชุดสำเร็จ (เปลี่ยนได้แค่ผิว) */ colour_mode?: ColourMode; /** สีตั้งต้น + ชื่อโซน (lib/avatar-zones.ZoneInfo) */ zone_info?: ZoneInfo; /** ลำดับชั้นของชิ้น (AvatarPartLayer) */ layer?: unknown } | null; status: "pending" | "approved" | "rejected" | "trash";
   status_before_trash: string | null; reject_reason: string | null; sort_order: number;
   submitted_by: string | null; submitted_by_name: string | null;
   reviewed_by: string | null; reviewed_by_name: string | null; reviewed_at: string | null;
@@ -312,6 +393,7 @@ export function rowToExtra(r: Pick<AvatarPartRow, "part_key" | "category" | "gen
     ...(avatarColourMode(r.meta?.colour_mode) ? { cm: avatarColourMode(r.meta?.colour_mode)! } : {}),
     ...(r.meta?.zone_key ? { zones: avatarSrc(r.meta.zone_key) ?? undefined, dark: typeof r.meta.dark === "number" ? r.meta.dark : undefined, z2: !!r.meta.zone2, z3: !!r.meta.zone3 } : {}),
     ...(r.meta?.zone_key && normalizeZoneInfo(r.meta.zone_info) ? { zi: normalizeZoneInfo(r.meta.zone_info) } : {}),
+    ...(isLayerCat(r.category) && normalizePartLayer(r.meta?.layer) ? { ly: normalizePartLayer(r.meta?.layer) } : {}),
   };
 }
 

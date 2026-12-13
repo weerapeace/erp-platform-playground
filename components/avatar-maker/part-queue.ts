@@ -16,8 +16,8 @@ import { clearAvatarQueue, loadAvatarQueue, saveAvatarQueue, type SavedQueue, ty
 import { PART_PLACE_DEFAULT, alignAiImage, blobToImageDataNatural, cropImage, cutFromWarped, imageDataToBlob, imageDataToUrl, loadPartOnly, placePart, type PartPlace } from "./cut-run";
 import { callParts } from "./parts-common";
 import { cropMap, normalizePlace, paddedBox, placeMap, placeOfBox, resolvePlace, type Box } from "@/lib/avatar-place";
-import { ZONE_2, ZONE_3, ZONE_DARK_DEFAULT, autoZonesFor, encodeZones, isColourMode, normalizeZoneInfo, type ColourMode, type ZoneInfo } from "@/lib/avatar-zones";
-import { AVATAR_GENDERED, AVATAR_H, AVATAR_W } from "@/lib/avatar-parts";
+import { ZONE_2, ZONE_3, ZONE_DARK_DEFAULT, autoZonesFor, encodeZones, isColourMode, keepBack, zoneHas, normalizeZoneInfo, type ColourMode, type ZoneInfo } from "@/lib/avatar-zones";
+import { AVATAR_GENDERED, AVATAR_H, AVATAR_W, isLayerCat, normalizePartLayer, type AvatarPartLayer } from "@/lib/avatar-parts";
 
 export type Kind = "a" | "b";
 /** สิ่งที่แก้ได้ของแบบหนึ่ง (พิกัดของชิ้นเอง) */
@@ -68,6 +68,8 @@ export type QItem = {
   fullBody: boolean;
   /** โหมดสี: key = สีคีย์ (แบ่งโซนจากสี) · finished = ชุดสำเร็จ (หาแค่ผิว) · null = แบบเดิม */
   cmode: ColourMode | null;
+  /** ลำดับชั้นของชิ้น (meta.layer) · ไม่มี = ตามหมวด */
+  layer?: AvatarPartLayer;
   a: Cand | null; aBusy: boolean; aErr: boolean;
   b: Cand | null; bBusy: boolean; bErr: boolean;
   sent: boolean; sending: boolean; err: string | null; naming: boolean;
@@ -215,7 +217,7 @@ export function usePartQueue(defaults: QDefaults) {
           localA: it.a?.edited ? await pngOf(it.a.local) : null, localB: it.b?.edited ? await pngOf(it.b.local) : null,
           lzA: it.a?.lz ?? null, lzB: it.b?.lz ?? null, placeA: it.a?.place ?? null, boxA: it.a?.box ?? null,
           variant: it.variant, cat: it.cat, g: it.g, uni: it.uni, nameTh: it.nameTh, nameEn: it.nameEn, solid: it.solid, clipHair: it.clipHair,
-          place: it.b?.place ?? null, sent: it.sent, dark: it.dark, zinfo: it.zinfo, fullBody: it.fullBody, cmode: it.cmode,
+          place: it.b?.place ?? null, sent: it.sent, dark: it.dark, zinfo: it.zinfo, fullBody: it.fullBody, cmode: it.cmode, layer: it.layer,
         });
       }
       await saveAvatarQueue({ items: out, active, savedAt: Date.now() });
@@ -249,7 +251,7 @@ export function usePartQueue(defaults: QDefaults) {
     if (active === id) setActive(xs[i + 1]?.id ?? xs[i - 1]?.id ?? null);
   };
   /** แก้หมวด/เพศ/ชื่อ/ตัวเลือก · เปลี่ยนหมวด = ตำแหน่ง B กลับค่าเริ่มของหมวดใหม่ */
-  const update = (id: string, patch: Partial<Pick<QItem, "cat" | "g" | "uni" | "nameTh" | "nameEn" | "solid" | "clipHair" | "variant" | "dark" | "zinfo" | "fullBody" | "cmode">>) => upd(id, (x) => {
+  const update = (id: string, patch: Partial<Pick<QItem, "cat" | "g" | "uni" | "layer" | "nameTh" | "nameEn" | "solid" | "clipHair" | "variant" | "dark" | "zinfo" | "fullBody" | "cmode">>) => upd(id, (x) => {
     let n: QItem = { ...x, ...patch, err: null };
     // เปลี่ยนหมวด (ไม่ได้เลือกเพศมาด้วย) = เพศกลับเป็นค่าเริ่มของหมวด (ผม/ชุด/ตา = เฉพาะเพศ · นอกนั้น = ทั้งสองเพศ)
     if (patch.cat && patch.cat !== x.cat && patch.uni === undefined) n.uni = !AVATAR_GENDERED[patch.cat];
@@ -257,7 +259,7 @@ export function usePartQueue(defaults: QDefaults) {
     if (patch.variant === "a" && !n.fileA && n.fileB) n = { ...n, fileA: n.fileB };
     // เปลี่ยนโหมดสี → แบ่งโซนใหม่ตามโหมด (A และ B)
     if (patch.cmode && patch.cmode !== x.cmode) {
-      const re = (c: Cand | null) => (c ? compose({ ...c, lz: autoZonesFor(c.local.data, zoneModeOf(n.cat), patch.cmode, c.local.width) }) : c);
+      const re = (c: Cand | null) => (c ? compose({ ...c, lz: keepBack(autoZonesFor(c.local.data, zoneModeOf(n.cat), patch.cmode, c.local.width), c.lz) }) : c);
       n = { ...n, a: re(n.a), b: re(n.b) };
     }
     // เปลี่ยนหมวด = แบบ B ย้ายไปตำแหน่งเริ่มของหมวดใหม่ (รอยลบ/โซนยังอยู่)
@@ -288,11 +290,12 @@ export function usePartQueue(defaults: QDefaults) {
       const fd = new FormData();
       fd.append("category", it.cat); fd.append("gender", it.uni ? "both" : it.g); fd.append("gender_set", "1"); fd.append("name_th", it.nameTh.trim()); fd.append("name_en", it.nameEn.trim());
       fd.append("clip_hair", it.cat === "hat" && it.clipHair ? "1" : "0");
+      if (it.layer && isLayerCat(it.cat)) fd.append("layer", JSON.stringify(it.layer));
       fd.append("file", new File([await pngOf(c.layer)], "part.png", { type: "image/png" }));
       fd.append("source", new File([await pngOf(c.source)], "source.png", { type: "image/png" }));
       if (c.zones) {
         fd.append("zones", new File([await zonesBlob(c.zones)], "zones.png", { type: "image/png" }));
-        fd.append("dark", String(it.dark)); fd.append("zone2", c.zones.includes(ZONE_2) ? "1" : "0"); fd.append("zone3", c.zones.includes(ZONE_3) ? "1" : "0");
+        fd.append("dark", String(it.dark)); fd.append("zone2", zoneHas(c.zones, ZONE_2) ? "1" : "0"); fd.append("zone3", zoneHas(c.zones, ZONE_3) ? "1" : "0");
         const zi = normalizeZoneInfo(it.zinfo); if (zi) fd.append("zone_info", JSON.stringify(zi));
       }
       if (it.cat === "outfit" && it.fullBody) fd.append("full_body", "1");
@@ -339,7 +342,7 @@ export function usePartQueue(defaults: QDefaults) {
         localA: s.localA ?? null, localB: s.localB ?? null, lzA: s.lzA ?? null, lzB: s.lzB ?? null, placeA: normalizePlace(s.placeA), boxA: normBox(s.boxA) });
       return blank({
         id: s.id, fileA: s.fileA ? new File([s.fileA], "a.png", { type: s.fileA.type || "image/png" }) : null, fileB: s.fileB ? new File([s.fileB], "b.png", { type: s.fileB.type || "image/png" }) : null,
-        variant: s.variant, cat: s.cat, g: s.g, uni: typeof s.uni === "boolean" ? s.uni : !AVATAR_GENDERED[s.cat], nameTh: s.nameTh, nameEn: s.nameEn, solid: s.solid, clipHair: s.clipHair, sent: s.sent, dark: s.dark ?? ZONE_DARK_DEFAULT, zinfo: normalizeZoneInfo(s.zinfo), fullBody: !!s.fullBody, cmode: isColourMode(s.cmode) ? s.cmode : null,
+        variant: s.variant, cat: s.cat, g: s.g, uni: typeof s.uni === "boolean" ? s.uni : !AVATAR_GENDERED[s.cat], nameTh: s.nameTh, nameEn: s.nameEn, solid: s.solid, clipHair: s.clipHair, sent: s.sent, dark: s.dark ?? ZONE_DARK_DEFAULT, zinfo: normalizeZoneInfo(s.zinfo), fullBody: !!s.fullBody, cmode: isColourMode(s.cmode) ? s.cmode : null, layer: normalizePartLayer(s.layer),
       });
     });
     setItems((xs) => [...made, ...xs.filter((x) => !made.some((m) => m.id === x.id))]);

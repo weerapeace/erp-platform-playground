@@ -20,16 +20,38 @@ type Px = Uint8ClampedArray | Uint8Array;
 /** แผนที่โซน → RGBA (PNG เทาทึบ) */
 export function encodeZones(z: Uint8Array): Uint8ClampedArray {
   const out = new Uint8ClampedArray(z.length * 4);
-  for (let i = 0; i < z.length; i++) { const v = Math.min(ZMAX, z[i]) * 50; out[i * 4] = v; out[i * 4 + 1] = v; out[i * 4 + 2] = v; out[i * 4 + 3] = 255; }
+  for (let i = 0; i < z.length; i++) {
+    const v = Math.min(ZMAX, z[i] & ZONE_VALUE_MASK) * 50;
+    // ชั้นหลัง = ช่องเขียวต่างจากช่องแดง 128 (ตัวอ่านเก่าอ่านแค่ช่องแดง → ไม่พัง)
+    out[i * 4] = v; out[i * 4 + 1] = z[i] & ZONE_BACK ? (v + 128) % 256 : v; out[i * 4 + 2] = v; out[i * 4 + 3] = 255;
+  }
   return out;
 }
 /** RGBA → แผนที่โซน (ทนสีเพี้ยนจากการบีบอัดเล็กน้อย) */
 export function decodeZones(px: Px): Uint8Array {
   const z = new Uint8Array(px.length / 4);
-  for (let i = 0; i < z.length; i++) z[i] = Math.max(0, Math.min(ZMAX, Math.round(px[i * 4] / 50)));
+  for (let i = 0; i < z.length; i++) {
+    const r = px[i * 4], d = Math.abs(px[i * 4 + 1] - r);
+    z[i] = Math.max(0, Math.min(ZMAX, Math.round(r / 50))) | (Math.min(d, 256 - d) > 64 ? ZONE_BACK : 0);
+  }
   return z;
 }
-export const hasZone = (z: Uint8Array | null | undefined, v: ZoneValue) => !!z && z.includes(v);
+/** บิต "ชั้นหลัง" ในแผนที่โซน: จุดนี้ของชิ้นวาดหลังตัว/ผม (เช่น ผ้าคลุมด้านหลัง) · ค่าโซนจริง = v & ZONE_VALUE_MASK */
+export const ZONE_BACK = 0x80, ZONE_VALUE_MASK = 0x7f;
+export const zoneOf = (v: number) => v & ZONE_VALUE_MASK;
+/** มีโซนนี้ไหม (ไม่สนบิตชั้นหลัง) */
+export const zoneHas = (z: Uint8Array | null | undefined, v: ZoneValue) => { if (!z) return false; for (let i = 0; i < z.length; i++) if ((z[i] & ZONE_VALUE_MASK) === v) return true; return false; };
+/** มีจุดชั้นหลังไหม */
+export const zoneHasBack = (z: Uint8Array | null | undefined) => { if (!z) return false; for (let i = 0; i < z.length; i++) if (z[i] & ZONE_BACK) return true; return false; };
+/** ใส่ค่าโซนใหม่ แต่คงบิตชั้นหลังเดิม */
+export const withZone = (old: number, v: number) => (old & ZONE_BACK) | (v & ZONE_VALUE_MASK);
+/** แผนที่ใหม่ (เช่น แบ่งโซนอัตโนมัติใหม่) แต่คงชั้นหลังจากแผนที่เดิม */
+export function keepBack(next: Uint8Array, prev: Uint8Array | null | undefined): Uint8Array {
+  if (!prev || prev.length !== next.length) return next;
+  for (let i = 0; i < next.length; i++) next[i] = (next[i] & ZONE_VALUE_MASK) | (prev[i] & ZONE_BACK);
+  return next;
+}
+export const hasZone = (z: Uint8Array | null | undefined, v: ZoneValue) => zoneHas(z, v);
 
 /** เดาโซนจากรูป ตามกติการะบายสีอัตโนมัติวันนี้ · mode: cloth = ชุด/หมวก/ตา · hair = ผม · flat = ทั้งชิ้น */
 export function autoZones(d: Px, mode: "cloth" | "hair" | "flat", w = 362): Uint8Array {
@@ -74,7 +96,7 @@ export function tintZones(d: Px, z: Uint8Array, o: { main: string; dark?: number
     if (o.flat) tintFlat(c, hex); else tintHair(c, hex);
     return c;
   };
-  const used = new Set(z);
+  const used = new Set(Array.from(z, (v) => v & ZONE_VALUE_MASK));
   const L: (Uint8ClampedArray | null)[] = [
     null,
     used.has(ZONE_MAIN) ? layer(o.main || null) : null,
@@ -85,7 +107,7 @@ export function tintZones(d: Px, z: Uint8Array, o: { main: string; dark?: number
   ];
   const n = Math.min(z.length, d.length / 4);
   for (let p = 0; p < n; p++) {
-    const s = L[z[p]] ?? orig, i = p * 4;
+    const s = L[z[p] & ZONE_VALUE_MASK] ?? orig, i = p * 4;
     d[i] = s[i]; d[i + 1] = s[i + 1]; d[i + 2] = s[i + 2];
   }
 }
@@ -151,7 +173,7 @@ export function keyZones(d: Px): Uint8Array {
 /** จุดทึบที่ยังเป็น "คงเดิม" แต่สีไม่ใช่เส้นขอบ/สีคีย์ → 1 (ให้คนแก้ด้วยไม้กายสิทธิ์) */
 export function keyUnmatched(d: Px, z: Uint8Array | null): Uint8Array {
   const n = d.length / 4, w = new Uint8Array(n);
-  for (let p = 0; p < n; p++) { if (z && z[p]) continue; const i = p * 4; if (keyZoneOf(d[i], d[i + 1], d[i + 2], d[i + 3]) === null) w[p] = 1; }
+  for (let p = 0; p < n; p++) { if (z && z[p] & ZONE_VALUE_MASK) continue; const i = p * 4; if (keyZoneOf(d[i], d[i + 1], d[i + 2], d[i + 3]) === null) w[p] = 1; }
   return w;
 }
 /** โหมดสีสำเร็จ: หาเฉพาะผิว (ใกล้สีพีช หรือโทนผิว แบบระวัง) → ผิว · ที่เหลือคงเดิม */
@@ -182,8 +204,8 @@ function tintKeyed(d: Px, z: Uint8Array, o: { main: string; dark?: number; skin:
   const lk = [1, L(KEY_COLORS.main), L(KEY_COLORS.main), L(KEY_COLORS.skin), L(KEY_COLORS.c2), L(KEY_COLORS.c3)];
   const n = Math.min(z.length, d.length / 4);
   for (let p = 0; p < n; p++) {
-    const t = tgt[z[p]]; if (!t) continue;
-    const i = p * 4, c = shade(t, lumOf(d[i], d[i + 1], d[i + 2]), lk[z[p]]);
+    const zv = z[p] & ZONE_VALUE_MASK, t = tgt[zv]; if (!t) continue;
+    const i = p * 4, c = shade(t, lumOf(d[i], d[i + 1], d[i + 2]), lk[zv]);
     d[i] = Math.round(c[0]); d[i + 1] = Math.round(c[1]); d[i + 2] = Math.round(c[2]);
   }
 }

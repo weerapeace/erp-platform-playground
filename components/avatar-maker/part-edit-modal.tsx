@@ -11,13 +11,14 @@ import { Icon } from "@/components/icon";
 import { ERPModal } from "@/components/modal";
 import { useToast } from "@/components/toast";
 import { avatarSrc } from "@/lib/r2-image";
-import { AVATAR_H, AVATAR_SWATCHES, AVATAR_W, AVATAR_ZONE_KEYS, avatarColourMode, isZoneCat, rowToExtra, type AvatarConfig, type AvatarGender, type AvatarPartRow } from "@/lib/avatar-parts";
-import { ZONE_2, ZONE_3, ZONE_DARK_DEFAULT, autoZonesFor, normalizeZoneInfo, type ColourMode, type ZoneInfo } from "@/lib/avatar-zones";
+import { AVATAR_H, AVATAR_SWATCHES, AVATAR_W, AVATAR_ZONE_KEYS, avatarColourMode, isLayerCat, isZoneCat, normalizePartLayer, rowToExtra, samePartLayer, type AvatarConfig, type AvatarPartLayer, type AvatarGender, type AvatarPartRow } from "@/lib/avatar-parts";
+import { ZONE_2, ZONE_3, ZONE_DARK_DEFAULT, autoZonesFor, keepBack, normalizeZoneInfo, zoneHas, type ColourMode, type ZoneInfo } from "@/lib/avatar-zones";
 import { AvatarView, avatarStageStyle } from "./index";
 import { loadZoneMap } from "./render";
 import { zonesBlob, zonesUrl } from "./part-queue";
 import { cropImage, imageDataToBlob, imageDataToUrl, urlToImageData } from "./cut-run";
 import { cropMap, paddedBox, placeOfBox, type PartPlace } from "@/lib/avatar-place";
+import { FullBodyToggle, LayerPick } from "./layer-pick";
 import { BaseViewToggle, UnisexFitHint, WearPick, type PartWear } from "./gender-pick";
 import { PartEditor, type EditorTool, type PartEditorResult } from "./part-editor";
 import { CAND_PAD, compose, type CandEdit } from "./part-queue";
@@ -39,6 +40,10 @@ export function PartEditModal({ row, onClose, onSaved }: { row: AvatarPartRow; o
   const g: AvatarGender = wear === "both" ? viewG : wear;
   const [clip, setClip] = useState(!!row.meta?.clip_hair);
   const [fullBody, setFullBody] = useState(!!row.meta?.full_body);
+  // ลำดับชั้น (meta.layer) · ไม่มี = ตามหมวด
+  const lyInit = useMemo(() => normalizePartLayer(row.meta?.layer), [row.meta?.layer]);
+  const [ly, setLy] = useState<AvatarPartLayer | undefined>(lyInit);
+  const layerCat = isLayerCat(row.category) ? row.category : null;
   const cmInit = avatarColourMode(row.meta?.colour_mode);
   const [cmode, setCmode] = useState<ColourMode | null>(cmInit);
   const [layer, setLayer] = useState<ImageData | null>(null);
@@ -60,13 +65,13 @@ export function PartEditModal({ row, onClose, onSaved }: { row: AvatarPartRow; o
   const [zinfo, setZinfo] = useState<ZoneInfo | undefined>(ziInit);
   const ziDirty = JSON.stringify(normalizeZoneInfo(zinfo) ?? null) !== JSON.stringify(ziInit ?? null);
   const tk = TINT[row.category];
-  const dirty = nameTh !== row.name_th || nameEn !== (row.name_en ?? "") || wear !== wearInit || clip !== !!row.meta?.clip_hair || fullBody !== !!row.meta?.full_body || cmode !== cmInit || !!layer
+  const dirty = nameTh !== row.name_th || nameEn !== (row.name_en ?? "") || wear !== wearInit || clip !== !!row.meta?.clip_hair || fullBody !== !!row.meta?.full_body || !samePartLayer(ly, lyInit) || cmode !== cmInit || !!layer
     || zones !== undefined || dark !== (row.meta?.dark ?? ZONE_DARK_DEFAULT) || ziDirty || !!newSource;
   // ตัวอย่างบนตัวละคร (ตามรอยแก้ + โซนสีล่าสุด)
   const z = zones === undefined ? zonesInit : zones;
   const layerUrl = useMemo(() => (layer ? imageDataToUrl(layer) : null), [layer]);
-  const ex = { ...rowToExtra(row), g: wear === "both" ? null : wear, ...(layerUrl ? { src: layerUrl } : {}), clipHair: row.category === "hat" && clip, fb: row.category === "outfit" && fullBody, cm: cmode ?? undefined,
-    zones: z ? zonesUrl(z) : zones === null ? undefined : rowToExtra(row).zones, dark, z2: !!z?.includes(ZONE_2), z3: !!z?.includes(ZONE_3), zi: normalizeZoneInfo(zinfo) };
+  const ex = { ...rowToExtra(row), g: wear === "both" ? null : wear, ...(layerUrl ? { src: layerUrl } : {}), clipHair: row.category === "hat" && clip, fb: row.category === "outfit" && fullBody, cm: cmode ?? undefined, ly: layerCat ? ly : undefined,
+    zones: z ? zonesUrl(z) : zones === null ? undefined : rowToExtra(row).zones, dark, z2: zoneHas(z, ZONE_2), z3: zoneHas(z, ZONE_3), zi: normalizeZoneInfo(zinfo) };
   const zdef: Record<string, string> = {};
   if (isZoneCat(row.category) && zinfo?.colors) for (const k of ["main", "c2", "c3"] as const) { const v = zinfo.colors[k]; if (v) zdef[AVATAR_ZONE_KEYS[row.category][k]] = v; }
   const cfg = cfgWith(row.category, g, row.part_key, [ex], { ...zdef, ...(tint && tk ? { [tk]: tint } : {}) } as Partial<AvatarConfig>);
@@ -109,18 +114,19 @@ export function PartEditModal({ row, onClose, onSaved }: { row: AvatarPartRow; o
       if (wear !== wearInit) fd.append("gender", wear);   // "both" = ทั้งสองเพศ (ลง audit log ผ่าน auditDiff)
       if (row.category === "hat") fd.append("clip_hair", clip ? "1" : "0");
       if (row.category === "outfit" && fullBody !== !!row.meta?.full_body) fd.append("full_body", fullBody ? "1" : "0");
+      if (layerCat && !samePartLayer(ly, lyInit)) fd.append("layer", ly ? JSON.stringify(ly) : "");   // ลง audit log ผ่าน auditDiff
       if (cmode !== cmInit) {
         fd.append("colour_mode", cmode ?? "");
         // เปลี่ยนโหมดแต่ยังไม่ได้เปิดตัวเก็บขอบ → แบ่งโซนจากรูปให้เลย
         if (cmode && zones === undefined && tk) {
           const l = layer ?? await urlToImageData(avatarSrc(row.image_key)!);
           const zz = autoZonesFor(l.data, row.category === "hair" ? "hair" : "cloth", cmode);
-          fd.append("zones", new File([await zonesBlob(zz)], "zones.png", { type: "image/png" })); fd.append("zone2", zz.includes(ZONE_2) ? "1" : "0"); fd.append("zone3", zz.includes(ZONE_3) ? "1" : "0"); fd.append("dark", String(dark));
+          fd.append("zones", new File([await zonesBlob(zz)], "zones.png", { type: "image/png" })); fd.append("zone2", zoneHas(zz, ZONE_2) ? "1" : "0"); fd.append("zone3", zoneHas(zz, ZONE_3) ? "1" : "0"); fd.append("dark", String(dark));
         }
       }
       if (layer) fd.append("file", new File([await imageDataToBlob(layer)], "part.png", { type: "image/png" }));
       if (newSource) fd.append("source", new File([await imageDataToBlob(newSource)], "source.png", { type: "image/png" }));
-      if (zones) { fd.append("zones", new File([await zonesBlob(zones)], "zones.png", { type: "image/png" })); fd.append("zone2", zones.includes(ZONE_2) ? "1" : "0"); fd.append("zone3", zones.includes(ZONE_3) ? "1" : "0"); }
+      if (zones) { fd.append("zones", new File([await zonesBlob(zones)], "zones.png", { type: "image/png" })); fd.append("zone2", zoneHas(zones, ZONE_2) ? "1" : "0"); fd.append("zone3", zoneHas(zones, ZONE_3) ? "1" : "0"); }
       else if (zones === null && row.meta?.zone_key) fd.append("zones_clear", "1");
       if (zones || (zones === undefined && row.meta?.zone_key)) fd.append("dark", String(dark));
       if (ziDirty) { const zi = normalizeZoneInfo(zinfo); fd.append("zone_info", zi ? JSON.stringify(zi) : ""); }
@@ -141,7 +147,8 @@ export function PartEditModal({ row, onClose, onSaved }: { row: AvatarPartRow; o
         </div>
         <div className="space-y-1"><div className="text-xs text-slate-600">{t("ใช้กับเพศ", "Who can wear it")}</div><WearPick value={wear} onChange={setWear} size="sm" />{wear === "both" && <UnisexFitHint cat={row.category} />}</div>
         {row.category === "hat" && <label className="flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" checked={clip} onChange={(e) => setClip(e.target.checked)} /> {t("หมวกครอบหัว — ซ่อนผมที่โผล่เหนือหมวก", "Covers the head. Hide hair above it.")}</label>}
-        {row.category === "outfit" && <label className="flex items-start gap-2 text-xs text-slate-600"><input type="checkbox" className="mt-0.5" checked={fullBody} onChange={(e) => setFullBody(e.target.checked)} /> <span>{t("แทนทั้งตัว — ไม่วาดตัวเปล่าใต้คอ (แขน ขา ท่าทาง มาจากรูปชุด)", "Replaces whole body. Hides the plain body below the neck (arms, legs and pose come from the outfit).")}</span></label>}
+        {row.category === "outfit" && <FullBodyToggle value={fullBody} onChange={setFullBody} />}
+        {layerCat && <div><div className="mb-1 text-xs text-slate-600">{t("ลำดับชั้น", "Layer order")}</div><LayerPick cat={layerCat} value={ly} onChange={setLy} /></div>}
         {tk && (
           <div>
             <div className="mb-1 text-xs text-slate-600">{t("โหมดสี", "Colour mode")}</div>
@@ -149,7 +156,7 @@ export function PartEditModal({ row, onClose, onSaved }: { row: AvatarPartRow; o
               {([[null, t("แบบเดิม", "Classic")], ["key", t("ให้คนเปลี่ยนสีได้ (สีคีย์)", "Recolourable (key colours)")], ["finished", t("ชุดสำเร็จ (เปลี่ยนแค่ผิว)", "Finished colours (skin only)")]] as const).map(([k, l]) => (
                 <button key={k ?? "classic"} type="button" aria-pressed={cmode === k} onClick={() => {
                   setCmode(k);
-                  if (k && sess) { const lz = autoZonesFor(sess.e.local.data, row.category === "hair" ? "hair" : "cloth", k, sess.e.local.width); const e = { ...sess.e, lz }; const c = compose(e); setSess({ ...sess, e }); setZonesInit(c.zones); setZones(c.zones); }
+                  if (k && sess) { const lz = keepBack(autoZonesFor(sess.e.local.data, row.category === "hair" ? "hair" : "cloth", k, sess.e.local.width), sess.e.lz); const e = { ...sess.e, lz }; const c = compose(e); setSess({ ...sess, e }); setZonesInit(c.zones); setZones(c.zones); }
                 }} className={`h-8 rounded-full px-3 text-xs ${cmode === k ? "bg-blue-600 text-white" : "border border-slate-300"}`}>{l}</button>
               ))}
             </div>
@@ -183,10 +190,13 @@ export function PartEditModal({ row, onClose, onSaved }: { row: AvatarPartRow; o
       {sess && editorTool && (
         <PartEditor key={editorTool} title={nameTh || row.name_th} local={sess.e.local} raw={sess.hasRaw ? sess.e.raw : null} zones={sess.e.lz} place={sess.e.place} placeInit={sess.init}
           baseSrc={`/avatar/base_${g}.png`} bodyView={wear === "both" ? { g: viewG, onChange: setViewG } : undefined}
-          preview={(s) => { const c = compose({ ...sess.e, local: s.local, lz: s.lz, place: s.place }); const exP = { ...ex, src: c.url, ...(c.zones ? { zones: zonesUrl(c.zones), z2: c.zones.includes(ZONE_2), z3: c.zones.includes(ZONE_3) } : {}) };
+          preview={(s) => { const c = compose({ ...sess.e, local: s.local, lz: s.lz, place: s.place }); const exP = { ...ex, src: c.url, ...(c.zones ? { zones: zonesUrl(c.zones), z2: zoneHas(c.zones, ZONE_2), z3: zoneHas(c.zones, ZONE_3) } : {}) };
             return <div className="flex w-full justify-center p-1" style={avatarStageStyle("#f9dde3")}><AvatarView config={cfg} extra={[exP]} className="h-[180px] w-auto sm:h-[280px]" /></div>; }}
           overlay={<PlaceOverlay cat={row.category} g={g} extra={libExtra.filter((x) => x.id !== row.part_key)} />} initialTool={editorTool}
           zonesOn={!!tk} zoneMode={row.category === "hair" ? "hair" : "cloth"} dark={dark} onDark={setDark} zoneInfo={zinfo} onZoneInfo={setZinfo} colourMode={cmode}
+          backOn={!!layerCat} previewKey={JSON.stringify([ly ?? null, fullBody])}
+          layer={layerCat ? { cat: layerCat, value: ly, onChange: setLy } : undefined}
+          fullBody={row.category === "outfit" ? { value: fullBody, onChange: setFullBody } : undefined}
           onCommit={applyEditor} onClose={() => setEditorTool(null)} />
       )}
     </ERPModal>

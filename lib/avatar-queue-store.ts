@@ -18,6 +18,8 @@ export type SavedQueueItem = {
   cat: AvatarCategory; g: AvatarGender;
   /** ใช้ได้ทั้งสองเพศ (คิวเก่าไม่มี = ตามค่าเริ่มของหมวด) */
   uni?: boolean;
+  /** ลำดับชั้นของชิ้น (lib/avatar-parts.AvatarPartLayer) */
+  layer?: unknown;
   nameTh: string; nameEn: string;
   solid: boolean; clipHair: boolean;
   /** ตำแหน่งวางแบบ B (lib/avatar-place.PartPlace · ของเก่า {cx,top,w} ใช้ได้) */

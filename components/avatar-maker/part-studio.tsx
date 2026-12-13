@@ -15,18 +15,19 @@ import { Icon } from "@/components/icon";
 import { ConfirmDialog } from "@/components/modal";
 import { useToast } from "@/components/toast";
 import {
-  AVATAR_GENDERED, avatarModePrompt, avatarMultiPrompt, avatarOptions, normalizeAvatar,
+  AVATAR_GENDERED, avatarModePrompt, isLayerCat, avatarMultiPrompt, avatarOptions, normalizeAvatar,
   AVATAR_SWATCHES, AVATAR_ZONE_KEYS, isZoneCat, type AvatarCategory, type AvatarConfig, type AvatarExtraPart, type AvatarGender,
 } from "@/lib/avatar-parts";
 import { fringePercent } from "@/lib/avatar-cut";
 import { AvatarPartThumb, AvatarView, avatarStageStyle } from "./index";
 import { urlToImageData } from "./cut-run";
 import { PartEditor } from "./part-editor";
+import { FullBodyToggle, LayerPick } from "./layer-pick";
 import { BaseViewToggle, UnisexFitHint, WearPick, wearOf, type PartWear } from "./gender-pick";
 import { PlaceOverlay } from "./place-overlay";
 import { CATS, PREVIEW_ID, baseCfg, cfgWith, chipCls, fringeTone, useCatLabel } from "./parts-common";
 import { compose, curKindOf, curOf, placeInitOf, statusOf, usePartQueue, zonesUrl, type Cand, type Kind } from "./part-queue";
-import { ZONE_2, ZONE_3, type ColourMode } from "@/lib/avatar-zones";
+import { ZONE_2, ZONE_3, zoneHas, type ColourMode } from "@/lib/avatar-zones";
 import { QueueStrip, useQueueStatusLabel } from "./queue-strip";
 import { NameListModal } from "./name-list-modal";
 
@@ -111,13 +112,14 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
   const curKey: Kind = it ? curKindOf(it) : "a";
   const extraWith = (url: string | null, zones: Uint8Array | null | undefined = cur?.zones) => url ? [...extra, {
     id: PREVIEW_ID, cat, g: uni ? null : g, th: it?.nameTh ?? "", en: it?.nameEn ?? "", src: url, clipHair: cat === "hat" && clipHair,
-    ...(zones ? { zones: zonesUrl(zones), dark: it?.dark, z2: zones.includes(ZONE_2), z3: zones.includes(ZONE_3), zi: it?.zinfo } : {}),
+    ...(zones ? { zones: zonesUrl(zones), dark: it?.dark, z2: zoneHas(zones, ZONE_2), z3: zoneHas(zones, ZONE_3), zi: it?.zinfo } : {}),
     ...(cat === "outfit" && it?.fullBody ? { fb: true } : {}),
+    ...(isLayerCat(cat) && it?.layer ? { ly: it.layer } : {}),
     ...(it?.cmode ? { cm: it.cmode } : {}),
   }] : extra;
   const previewExtra = useMemo<AvatarExtraPart[]>(() => extraWith(cur?.url ?? null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [extra, cur?.url, cur?.zones, it?.dark, it?.zinfo, it?.fullBody, it?.cmode, cat, g, uni, it?.nameTh, it?.nameEn, clipHair]);
+    [extra, cur?.url, cur?.zones, it?.dark, it?.zinfo, it?.fullBody, it?.layer, it?.cmode, cat, g, uni, it?.nameTh, it?.nameEn, clipHair]);
   const zonesOn = !!TINT_KEY[cat] && cat !== "brows";
   const itIdx = it ? q.items.findIndex((x) => x.id === it.id) : -1;
   // สีตั้งต้นที่ตั้งไว้ → ตัวอย่างใช้สีนั้น (ลองสีทับได้)
@@ -281,6 +283,13 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
               </div>
             )}
             {cat === "facc" && <label className="mt-2 flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" checked={solid} onChange={(e) => setOpt({ solid: e.target.checked })} /> {t("ของทึบ (เช่น หน้ากาก)", "Solid item (like a mask)")}</label>}
+            {cat === "outfit" && it && <div className="mt-2"><FullBodyToggle value={it.fullBody} onChange={(v) => q.update(it.id, { fullBody: v })} /></div>}
+            {isLayerCat(cat) && it && (
+              <div className="mt-3">
+                <div className={label}>{t("ลำดับชั้น", "Layer order")}</div>
+                <LayerPick cat={cat} value={it.layer} onChange={(v) => q.update(it.id, { layer: v })} />
+              </div>
+            )}
           </div>
           <div>
             <div className={label}>{t("โหมดสี", "Colour mode")}</div>
@@ -373,6 +382,9 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
                       {editing && cur && (
                         <PartEditor key={`${it.id}${curKey}`} title={it.nameTh || it.nameEn} local={cur.local} raw={cur.raw} zones={cur.lz} place={cur.place} placeInit={placeInitOf(cur, cat)} baseSrc={baseSrc}
                           bodyView={uni ? { g: vg, onChange: setViewPick } : undefined}
+                          backOn={isLayerCat(cat)} previewKey={JSON.stringify([it.layer ?? null, it.fullBody])}
+                          layer={isLayerCat(cat) ? { cat, value: it.layer, onChange: (v) => q.update(it.id, { layer: v }) } : undefined}
+                          fullBody={cat === "outfit" ? { value: it.fullBody, onChange: (v) => q.update(it.id, { fullBody: v }) } : undefined}
                           preview={(s) => { const c = compose({ ...cur, local: s.local, lz: s.lz, place: s.place }); const ex = extraWith(c.url, c.zones); return <div className="flex w-full justify-center p-1" style={avatarStageStyle("#f9dde3")}><AvatarView config={cfgWith(cat, vg, PREVIEW_ID, ex, tryOver)} extra={ex} className="h-[180px] w-auto sm:h-[280px]" /></div>; }}
                           nav={q.items.length > 1 ? { label: t(`รูปที่ ${itIdx + 1} จาก ${q.items.length}`, `Image ${itIdx + 1} of ${q.items.length}`), onPrev: () => q.move(-1), onNext: () => q.move(1) } : undefined}
                           overlay={<PlaceOverlay cat={cat} g={vg} extra={extra} />} zonesOn={zonesOn} zoneMode={cat === "hair" ? "hair" : "cloth"}
@@ -402,12 +414,6 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
           </div>
           {uni && cur && <div className="flex justify-center"><BaseViewToggle value={vg} onChange={setViewPick} /></div>}
           <div className="text-center text-[11px] text-slate-500">{cur ? `${t("ตัวอย่างบนตัวละคร", "On the character")} · ${kindName(curKey)}` : t("ใส่รูปแล้วจะเห็นชิ้นใหม่บนตัวละครตรงนี้", "Add an image to see the new part here")}</div>
-          {cat === "outfit" && it && (
-            <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs text-slate-700">
-              <input type="checkbox" className="mt-0.5" checked={it.fullBody} onChange={(e) => q.update(it.id, { fullBody: e.target.checked })} />
-              <span>{t("แทนทั้งตัว", "Replaces whole body")}<span className="block text-[10px] text-slate-500">{t("ชุดที่วาดแขน ขา ท่าทางมาเอง เช่น ถือดาบ ยกมือ · ไม่วาดตัวเปล่าใต้คอ · ใช้พู่กัน สีผิว ให้ผิวที่โผล่เปลี่ยนตามสีผิวตัวละคร", "For outfits drawn with their own arms, legs and pose, such as holding a sword or raising a hand. The plain body below the neck is hidden. Use the Skin zone brush so visible skin follows the character's skin color.")}</span></span>
-            </label>
-          )}
           {cat === "hat" && (
             <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs text-slate-700">
               <input type="checkbox" className="mt-0.5" checked={clipHair} onChange={(e) => setOpt({ clipHair: e.target.checked })} />

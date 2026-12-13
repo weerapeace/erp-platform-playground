@@ -10,7 +10,10 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { r2PutObject } from "@/lib/r2";
 import { auditDiff, writeAuditFor } from "@/lib/audit";
-import { AVATAR_GENDERED, partGenderOf, type AvatarCategory } from "@/lib/avatar-parts";
+import { AVATAR_GENDERED, isLayerCat, normalizePartLayer, partGenderOf, type AvatarCategory } from "@/lib/avatar-parts";
+
+/** ลำดับชั้นจากฟอร์ม (JSON · ว่าง = ตามหมวด) */
+const layerOf = (v: unknown) => { if (typeof v !== "string" || !v) return undefined; try { return normalizePartLayer(JSON.parse(v)); } catch { return normalizePartLayer(v); } };
 import { clampDark, isColourMode, normalizeZoneInfo } from "@/lib/avatar-zones";
 import { AVATAR_PART_COLS, type AvatarPartRow } from "@/lib/avatar-parts-server";
 
@@ -77,7 +80,7 @@ export async function POST(request: NextRequest) {
     const source_key = source instanceof File && source.size ? await putImage(source, "src", me.id, MAX_SRC) : null;
     const row = {
       part_key: `u-${crypto.randomUUID().replace(/-/g, "").slice(0, 10)}`, category, gender, name_th, name_en: name_en || null,
-      image_key, source_key, meta: { clip_hair: category === "hat" && fd.get("clip_hair") === "1", ...(category === "outfit" && fd.get("full_body") === "1" ? { full_body: true } : {}), ...(isColourMode(fd.get("colour_mode")) ? { colour_mode: fd.get("colour_mode") as string } : {}), ...zmeta },
+      image_key, source_key, meta: { clip_hair: category === "hat" && fd.get("clip_hair") === "1", ...(category === "outfit" && fd.get("full_body") === "1" ? { full_body: true } : {}), ...(isColourMode(fd.get("colour_mode")) ? { colour_mode: fd.get("colour_mode") as string } : {}), ...(isLayerCat(category) && layerOf(fd.get("layer")) ? { layer: layerOf(fd.get("layer")) } : {}), ...zmeta },
       status: "pending", submitted_by: me.id, submitted_by_name: me.name, sort_order: Math.floor(Date.now() / 1000),
     };
     const { data, error } = await me.admin.from("avatar_parts").insert(row).select(AVATAR_PART_COLS).single();
@@ -140,6 +143,8 @@ export async function PATCH(request: NextRequest) {
     // โหมดสี: key / finished · ว่าง = แบบเดิม
     if (body.colour_mode !== undefined) { if (isColourMode(body.colour_mode)) meta.colour_mode = body.colour_mode; else delete meta.colour_mode; metaDirty = true; }
     if (meta.zone_key && body.zone3 !== undefined) { meta.zone3 = body.zone3 === "1" || body.zone3 === true; metaDirty = true; }
+    // ลำดับชั้น: JSON (ว่าง = ตามหมวด) · ลง audit log ผ่าน auditDiff
+    if (body.layer !== undefined && isLayerCat(row.category)) { const ly = layerOf(body.layer); if (ly) meta.layer = ly; else delete meta.layer; metaDirty = true; }
     // ชื่อโซน + สีตั้งต้น: JSON (ว่าง = ล้าง)
     if (body.zone_info !== undefined) { const zi = zoneInfoOf(body.zone_info); if (zi) meta.zone_info = zi; else delete meta.zone_info; metaDirty = true; }
     if (metaDirty) patch.meta = meta;
