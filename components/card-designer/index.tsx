@@ -16,6 +16,7 @@ import { TextStyleControl } from "@/components/text-style-control";
 import { AssetPicker } from "@/components/asset-picker";
 import { useFileUploadAccess } from "@/components/upload-permission";
 import { useToast } from "@/components/toast";
+import { useT } from "@/components/i18n";
 import { apiFetch } from "@/lib/api";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { shortcutKey } from "@/lib/shortcut-key";
@@ -25,6 +26,7 @@ import {
   newElId, newImageEl, fitImageBox, newShapeEl, newTextEl, resizeDoc, resolveSrc, stickerDataUrl, textCss, uploadFontFaces,
   faceDoc, foldLine, isFolded, switchFold, withFace, CARD_SAMPLES, sampleView, type CardSampleLen,
   type CardDoc, type CardEl, type CardFace, type CardRole, type CardShape, type CardTextStyle,
+  CARD_SIZE_LABEL_EN as SIZE_LABEL_EN, STICKER_LABEL_EN,
 } from "@/lib/gift-card-design";
 
 import { useBrandSwatches } from "@/lib/brand-swatches";
@@ -35,6 +37,7 @@ import { CardElView as ElView, CardPreview, InlineTextEditor, SafeAreaMarks, Scr
 export { CardPreview, CardQuickEdit, InlineTextEditor, cardFontOptions, useCardFonts, type UploadedFont } from "./preview";
 const r2Url = (k: string) => r2ImageUrl(k);
 const ROLE_LABEL: Record<CardRole, string> = { message: "ข้อความจากลูกค้า", to: "ถึง", from: "จาก" };
+const ROLE_LABEL_EN: Record<CardRole, string> = { message: "Customer message", to: "To", from: "From" };
 
 // ─── ตัวออกแบบ ───
 
@@ -81,7 +84,8 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
   /** Creative Studio รอบ 6: เลือกชิ้นนี้ให้ (ปุ่ม "ไปที่ชิ้นนั้น" ในผลตรวจ) · n เปลี่ยน = เลือกซ้ำ */
   focus?: { id: string; n: number } | null;
 }) {
-  const U = unit?.per ?? 1, UL = unit?.label ?? "มม.";
+  const t = useT();
+  const U = unit?.per ?? 1, UL = unit?.label ?? t("มม.", "mm");
   const ptFmt = unit ? (v: number) => `${Math.round(v * PT_MM * U)} ${UL}` : undefined;
   const lenFmt = unit ? (v: number) => `${Math.round(v * U * 10) / 10} ${UL}` : undefined;
   const toast = useToast();
@@ -103,7 +107,7 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
   const fileRef = useRef<HTMLInputElement>(null);
   const uploadTarget = useRef<"el" | "bg">("el");
   const { uploadDisabled, uploadDeniedMessage } = useFileUploadAccess();
-  const fontOpts = useMemo(() => cardFontOptions(uploadedFonts), [uploadedFonts]);
+  const fontOpts = useMemo(() => cardFontOptions(uploadedFonts, t), [uploadedFonts, t]);
 
   // ── ประวัติ (ย้อนกลับ/ทำซ้ำ) ──
   const past = useRef<CardDoc[]>([]);
@@ -137,7 +141,7 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
   }, [commit]);
   const patchStyle = (p: Partial<CardTextStyle>, key?: string) => { if (selected?.style) patchEl(selected.id, { style: { ...selected.style, ...p } }, key); };
   const addEl = (e: CardEl) => {
-    if (docRef.current.els.length >= CARD_MAX_ELS) { toast.error(`ใส่ได้สูงสุด ${CARD_MAX_ELS} ชิ้นต่อการ์ด`); return; }
+    if (docRef.current.els.length >= CARD_MAX_ELS) { toast.error(t(`ใส่ได้สูงสุด ${CARD_MAX_ELS} ชิ้นต่อการ์ด`, `Up to ${CARD_MAX_ELS} elements per card`)); return; }
     commit({ ...docRef.current, els: [...docRef.current.els, e] }); setSel(e.id); setTab("edit");
   };
   // ── พิมพ์บนการ์ด (ข้อ 1-5) ──
@@ -216,8 +220,8 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
       const ys = [0, cur.h / 2, cur.h, ...cur.els.filter((o) => o.id !== e.id && !o.hidden).flatMap((o) => [o.y, o.y + o.h / 2, o.y + o.h])];
       const gv: number[] = [], gh: number[] = [];
       if (!ev.altKey) {
-        for (const [off, ref] of [[0, "l"], [e.w / 2, "c"], [e.w, "r"]] as const) { void ref; const hit = xs.find((t) => Math.abs(x + off - t) < th); if (hit !== undefined) { x = hit - off; gv.push(hit); break; } }
-        for (const off of [0, e.h / 2, e.h]) { const hit = ys.find((t) => Math.abs(y + off - t) < th); if (hit !== undefined) { y = hit - off; gh.push(hit); break; } }
+        for (const [off, ref] of [[0, "l"], [e.w / 2, "c"], [e.w, "r"]] as const) { void ref; const hit = xs.find((v) => Math.abs(x + off - v) < th); if (hit !== undefined) { x = hit - off; gv.push(hit); break; } }
+        for (const off of [0, e.h / 2, e.h]) { const hit = ys.find((v) => Math.abs(y + off - v) < th); if (hit !== undefined) { y = hit - off; gh.push(hit); break; } }
       }
       setGuides({ v: gv, h: gh });
       set({ x: r2d(x), y: r2d(y) });
@@ -241,7 +245,7 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
       if (a > 180) a -= 360;
       const step = ev.shiftKey ? 15 : 0;
       if (step) a = Math.round(a / step) * step;
-      else for (const t of [-180, -90, 0, 90, 180]) if (Math.abs(a - t) < 4) a = t;
+      else for (const snapA of [-180, -90, 0, 90, 180]) if (Math.abs(a - snapA) < 4) a = snapA;
       set({ rot: Math.round(a) });
     }
   };
@@ -257,8 +261,8 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
   useEffect(() => {
     const root = rootRef.current; if (!root) return;
     const onKey = (ev: KeyboardEvent) => {
-      const t = ev.target as HTMLElement;
-      if (!root.contains(t) || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable) return;
+      const target = ev.target as HTMLElement;
+      if (!root.contains(target) || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.isContentEditable) return;
       const key = shortcutKey(ev);
       const mod = ev.ctrlKey || ev.metaKey;
       if (mod && key === "z") { ev.preventDefault(); if (ev.shiftKey) redo(); else undo(); return; }
@@ -294,8 +298,8 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
     const bgKey = layout.bgAssetId ? keyOf.get(layout.bgAssetId) : null;
     commit({ ...d, ...(bgKey ? { bg: { ...d.bg, image: `r2:${bgKey}`, fit: "cover" as const } } : {}), els: [...d.els, ...els] });
     if (els.length) setSel(els[els.length - 1].id);
-    if (pos.length > room) toast.error(`การ์ดใส่ได้ ${CARD_MAX_ELS} ชิ้น — วางได้ ${room} จาก ${pos.length} ชิ้น (ที่เหลืออยู่ในคลังแล้ว)`);
-    else toast.success(`วาง ${els.length} เลเยอร์ตามตำแหน่งเดิม${bgKey ? " + ตั้งพื้นการ์ด" : ""} · กดย้อนเพื่อเอาออกทั้งชุด`);
+    if (pos.length > room) toast.error(t(`การ์ดใส่ได้ ${CARD_MAX_ELS} ชิ้น — วางได้ ${room} จาก ${pos.length} ชิ้น (ที่เหลืออยู่ในคลังแล้ว)`, `A card holds up to ${CARD_MAX_ELS} elements — placed ${room} of ${pos.length} (the rest are already in the library)`));
+    else toast.success(t(`วาง ${els.length} เลเยอร์ตามตำแหน่งเดิม${bgKey ? " + ตั้งพื้นการ์ด" : ""} · กดย้อนเพื่อเอาออกทั้งชุด`, `Placed ${els.length} layers in their original positions${bgKey ? " + set the card background" : ""} · press Undo to remove them all`));
   };
   /** กรอบรูปเท่าสัดส่วนรูปจริง ไม่เกินการ์ด ศูนย์กลางเดิม (ดันเข้าในการ์ด) — ย้อนได้ด้วย ย้อน/Ctrl+Z */
   const fitSelectedImage = async (e: CardEl) => {
@@ -306,20 +310,20 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
   };
   const onFile = async (f: File | undefined) => {
     if (!f) return;
-    if (!/^image\/(png|jpeg|webp|gif)$/.test(f.type)) { toast.error("ใช้รูป PNG / JPG / WEBP"); return; }
-    if (f.size > 4 * 1024 * 1024) { toast.error("รูปใหญ่เกิน 4 MB"); return; }
+    if (!/^image\/(png|jpeg|webp|gif)$/.test(f.type)) { toast.error(t("ใช้รูป PNG / JPG / WEBP", "Use a PNG / JPG / WEBP image")); return; }
+    if (f.size > 4 * 1024 * 1024) { toast.error(t("รูปใหญ่เกิน 4 MB", "Image is larger than 4 MB")); return; }
     setUploading(true);
     try {
       const fd = new FormData(); fd.append("file", f); fd.append("folder", uploadFolder);
       const res = await apiFetch("/api/admin/upload", { method: "POST", body: fd });
       const j = await res.json();
-      if (!res.ok || j.error || !j.r2_key) throw new Error(j.error || "อัปโหลดไม่สำเร็จ");
+      if (!res.ok || j.error || !j.r2_key) throw new Error(j.error || t("อัปโหลดไม่สำเร็จ", "Upload failed"));
       await placeImage(String(j.r2_key));
-    } catch (e) { toast.error((e as Error).message || "อัปโหลดรูปไม่สำเร็จ ลองใหม่อีกครั้ง"); }
+    } catch (e) { toast.error((e as Error).message || t("อัปโหลดรูปไม่สำเร็จ ลองใหม่อีกครั้ง", "Image upload failed. Please try again.")); }
     finally { setUploading(false); if (fileRef.current) fileRef.current.value = ""; }
   };
   const pickUpload = (target: "el" | "bg") => {
-    if (uploadDisabled) { toast.error(uploadDeniedMessage ?? "ไม่มีสิทธิ์อัปโหลดไฟล์"); return; }
+    if (uploadDisabled) { toast.error(uploadDeniedMessage ?? t("ไม่มีสิทธิ์อัปโหลดไฟล์", "You don't have permission to upload files")); return; }
     uploadTarget.current = target; fileRef.current?.click();
   };
 
@@ -329,69 +333,69 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
     <div className="space-y-3">
       {addSlot?.({ doc, add: (els) => {
         const room = CARD_MAX_ELS - docRef.current.els.length;
-        if (room <= 0) { toast.error(`ใส่ได้สูงสุด ${CARD_MAX_ELS} ชิ้น`); return; }
+        if (room <= 0) { toast.error(t(`ใส่ได้สูงสุด ${CARD_MAX_ELS} ชิ้น`, `Up to ${CARD_MAX_ELS} elements`)); return; }
         const list = els.slice(0, room);
         commit({ ...docRef.current, els: [...docRef.current.els, ...list] });
         if (list.length) { setSel(list[list.length - 1].id); setTab("edit"); }
       }, commit: (next) => commit(next) })}
       <div className="grid grid-cols-2 gap-1.5">
-        <button type="button" className={btn()} onClick={() => { const el = newTextEl(docRef.current); addEl(el); setTimeout(() => startEditNew(el), 0); }}><Icon value="i:typography" /> ข้อความ</button>
-        <button type="button" className={btn()} disabled={uploading} onClick={() => pickUpload("el")}><Icon value="i:upload" /> {uploading ? "กำลังอัป…" : "รูป PNG"}</button>
-        <button type="button" className={btn()} onClick={() => { uploadTarget.current = "el"; setPicker("el"); }}><Icon value="i:photo" /> คลังรูป</button>
-        <Popover panelClassName="w-48 p-1" trigger={(toggle, open) => <button type="button" className={btn(open)} onClick={toggle}><Icon value="i:square" /> รูปทรง</button>}>
-          {(close) => <div className="flex flex-col">{([["rect", "สี่เหลี่ยม", "i:square"], ["ellipse", "วงกลม/วงรี", "i:circle"], ["line", "เส้นตรง", "i:line"]] as [CardShape, string, string][]).map(([s, l, ic]) => (
+        <button type="button" className={btn()} onClick={() => { const el = newTextEl(docRef.current); addEl(el); setTimeout(() => startEditNew(el), 0); }}><Icon value="i:typography" /> {t("ข้อความ", "Text")}</button>
+        <button type="button" className={btn()} disabled={uploading} onClick={() => pickUpload("el")}><Icon value="i:upload" /> {uploading ? t("กำลังอัป…", "Uploading…") : t("รูป PNG", "PNG image")}</button>
+        <button type="button" className={btn()} onClick={() => { uploadTarget.current = "el"; setPicker("el"); }}><Icon value="i:photo" /> {t("คลังรูป", "Image library")}</button>
+        <Popover panelClassName="w-48 p-1" trigger={(toggle, open) => <button type="button" className={btn(open)} onClick={toggle}><Icon value="i:square" /> {t("รูปทรง", "Shapes")}</button>}>
+          {(close) => <div className="flex flex-col">{([["rect", t("สี่เหลี่ยม", "Rectangle"), "i:square"], ["ellipse", t("วงกลม/วงรี", "Circle/ellipse"), "i:circle"], ["line", t("เส้นตรง", "Line"), "i:line"]] as [CardShape, string, string][]).map(([s, l, ic]) => (
             <button key={s} type="button" onClick={() => { addEl(newShapeEl(docRef.current, s)); close(); }} className="flex items-center gap-2 rounded px-2 py-1.5 text-left text-[13px] hover:bg-slate-50"><Icon value={ic} /> {l}</button>))}</div>}
         </Popover>
       </div>
       <div>
-        <div className="mb-1 text-[11px] font-medium text-slate-500">สติ๊กเกอร์</div>
+        <div className="mb-1 text-[11px] font-medium text-slate-500">{t("สติ๊กเกอร์", "Stickers")}</div>
         <div className="grid grid-cols-7 gap-1">
           {STICKERS.map((s) => (
-            <button key={s.key} type="button" title={s.label} onClick={() => addEl(newImageEl(docRef.current, `sticker:${s.key}`, 1))} className="flex aspect-square items-center justify-center rounded-md border border-slate-200 bg-white p-1 hover:bg-slate-50">
+            <button key={s.key} type="button" title={t(s.label, STICKER_LABEL_EN[s.key] ?? s.label)} onClick={() => addEl(newImageEl(docRef.current, `sticker:${s.key}`, 1))} className="flex aspect-square items-center justify-center rounded-md border border-slate-200 bg-white p-1 hover:bg-slate-50">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={stickerDataUrl(s.svg)} alt={s.label} className="h-full w-full" />
+              <img src={stickerDataUrl(s.svg)} alt={t(s.label, STICKER_LABEL_EN[s.key] ?? s.label)} className="h-full w-full" />
             </button>))}
         </div>
       </div>
       <div className="space-y-1.5">
-        <div className="text-[11px] font-medium text-slate-500">พื้นการ์ด</div>
+        <div className="text-[11px] font-medium text-slate-500">{t("พื้นการ์ด", "Card background")}</div>
         <div className="flex flex-wrap items-center gap-1.5">
           <ColorInput value={doc.bg.color} onChange={(v) => /^#[0-9a-f]{6}$/i.test(v) && commit({ ...docRef.current, bg: { ...docRef.current.bg, color: v.toLowerCase() } }, "bg")} allowText={false} />
           {["#fffdf8", "#ffffff", "#fff4f1", "#fdecef", "#eef6ee", "#1f2a44", "#2c2c2a"].map((c) => (
             <button key={c} type="button" aria-label={c} onClick={() => commit({ ...docRef.current, bg: { ...docRef.current.bg, color: c } })} className={`h-6 w-6 rounded-full border ${doc.bg.color === c ? "ring-2 ring-violet-400 ring-offset-1" : "border-slate-200"}`} style={{ background: c }} />))}
         </div>
         <div className="flex flex-wrap gap-1.5">
-          <button type="button" className={btn()} onClick={() => pickUpload("bg")}><Icon value="i:upload" /> รูปพื้น</button>
-          <button type="button" className={btn()} onClick={() => { uploadTarget.current = "bg"; setPicker("bg"); }}><Icon value="i:photo" /> จากคลัง</button>
+          <button type="button" className={btn()} onClick={() => pickUpload("bg")}><Icon value="i:upload" /> {t("รูปพื้น", "Background image")}</button>
+          <button type="button" className={btn()} onClick={() => { uploadTarget.current = "bg"; setPicker("bg"); }}><Icon value="i:photo" /> {t("จากคลัง", "From library")}</button>
           {doc.bg.image && <>
-            <button type="button" className={btn()} onClick={() => commit({ ...docRef.current, bg: { ...docRef.current.bg, fit: docRef.current.bg.fit === "cover" ? "contain" : "cover" } })}>{doc.bg.fit === "cover" ? "เต็มการ์ด" : "พอดีรูป"}</button>
-            <button type="button" className={btn()} onClick={() => commit({ ...docRef.current, bg: { ...docRef.current.bg, image: null } })}><Icon value="i:x" /> เอารูปพื้นออก</button>
+            <button type="button" className={btn()} onClick={() => commit({ ...docRef.current, bg: { ...docRef.current.bg, fit: docRef.current.bg.fit === "cover" ? "contain" : "cover" } })}>{doc.bg.fit === "cover" ? t("เต็มการ์ด", "Fill card") : t("พอดีรูป", "Fit image")}</button>
+            <button type="button" className={btn()} onClick={() => commit({ ...docRef.current, bg: { ...docRef.current.bg, image: null } })}><Icon value="i:x" /> {t("เอารูปพื้นออก", "Remove background image")}</button>
           </>}
         </div>
       </div>
-      {lockSize ? <p className="text-[11px] text-slate-500">{sizeNote ?? `ขนาด: กระดาษ A5 พับครึ่ง (${doc.w} × ${doc.h} มม.) · เปลี่ยนแนวพับได้ที่แถบด้านบน`}</p> : <div className="space-y-1.5">
-        <div className="text-[11px] font-medium text-slate-500">ขนาดการ์ด</div>
+      {lockSize ? <p className="text-[11px] text-slate-500">{sizeNote ?? t(`ขนาด: กระดาษ A5 พับครึ่ง (${doc.w} × ${doc.h} มม.) · เปลี่ยนแนวพับได้ที่แถบด้านบน`, `Size: A5 paper folded in half (${doc.w} × ${doc.h} mm) · change the fold direction in the bar above`)}</p> : <div className="space-y-1.5">
+        <div className="text-[11px] font-medium text-slate-500">{t("ขนาดการ์ด", "Card size")}</div>
         <select value={sizeKey} onChange={(e) => { const s = CARD_SIZES.find((x) => x.key === e.target.value); if (s) commit(resizeDoc(docRef.current, s.w, s.h)); }} className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-[12px]">
-          {CARD_SIZES.map((s) => <option key={s.key} value={s.key}>{s.label}</option>)}
-          <option value="custom">กำหนดเอง ({doc.w} × {doc.h} มม.)</option>
+          {CARD_SIZES.map((s) => <option key={s.key} value={s.key}>{t(s.label, SIZE_LABEL_EN[s.key] ?? s.label)}</option>)}
+          <option value="custom">{t(`กำหนดเอง (${doc.w} × ${doc.h} มม.)`, `Custom (${doc.w} × ${doc.h} mm)`)}</option>
         </select>
         <div className="flex items-center gap-1.5 text-[12px] text-slate-600">
-          <NumField label="กว้าง" value={doc.w} min={CARD_MIN_MM} max={CARD_MAX_MM} onChange={(v) => commit(resizeDoc(docRef.current, v, docRef.current.h))} /> ×
-          <NumField label="สูง" value={doc.h} min={CARD_MIN_MM} max={CARD_MAX_MM} onChange={(v) => commit(resizeDoc(docRef.current, docRef.current.w, v))} /> มม.
+          <NumField label={t("กว้าง", "Width")} value={doc.w} min={CARD_MIN_MM} max={CARD_MAX_MM} onChange={(v) => commit(resizeDoc(docRef.current, v, docRef.current.h))} /> ×
+          <NumField label={t("สูง", "Height")} value={doc.h} min={CARD_MIN_MM} max={CARD_MAX_MM} onChange={(v) => commit(resizeDoc(docRef.current, docRef.current.w, v))} /> {t("มม.", "mm")}
         </div>
       </div>}
     </div>
   );
 
   const editPanel = !selected ? (
-    <p className="rounded-lg bg-slate-50 p-3 text-[12px] text-slate-500">กดชิ้นบนการ์ดเพื่อแก้ · ดับเบิลคลิกข้อความเพื่อพิมพ์บนการ์ด · ลากเพื่อย้าย · ลากจุดมุมเพื่อย่อ/ขยาย · ลากจุดกลมด้านบนเพื่อหมุน</p>
+    <p className="rounded-lg bg-slate-50 p-3 text-[12px] text-slate-500">{t("กดชิ้นบนการ์ดเพื่อแก้ · ดับเบิลคลิกข้อความเพื่อพิมพ์บนการ์ด · ลากเพื่อย้าย · ลากจุดมุมเพื่อย่อ/ขยาย · ลากจุดกลมด้านบนเพื่อหมุน", "Click an element on the card to edit it · double-click text to type on the card · drag to move · drag a corner handle to resize · drag the round handle on top to rotate")}</p>
   ) : (
     <div className="space-y-3">
       {selected.kind === "text" && selected.style && <>
-        <textarea value={selected.text ?? ""} rows={3} maxLength={600} onChange={(e) => patchEl(selected.id, { text: e.target.value }, "text")} placeholder="พิมพ์ข้อความ…"
+        <textarea value={selected.text ?? ""} rows={3} maxLength={600} onChange={(e) => patchEl(selected.id, { text: e.target.value }, "text")} placeholder={t("พิมพ์ข้อความ…", "Type text…")}
           className="w-full rounded-md border border-slate-200 px-2 py-1.5 text-sm" style={{ fontFamily: fontStack(selected.style.font) }} />
         {!plain && <div className="space-y-1 text-[12px]">
-          <span className="text-slate-500">ชิ้นข้อความนี้คือ</span>
+          <span className="text-slate-500">{t("ชิ้นข้อความนี้คือ", "This text element is")}</span>
           <div className="flex flex-wrap gap-1">
             {([null, "message", "to", "from"] as (CardRole | null)[]).map((role) => {
               const on = (selected.role ?? null) === role;
@@ -400,12 +404,12 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
                   // role ละ 1 ชิ้น — ชิ้นเดิมที่มี role นี้ถูกปลดออก
                   commit({ ...docRef.current, els: docRef.current.els.map((x) => (x.id === selected.id ? { ...x, role } : role && x.role === role ? { ...x, role: null } : x)) });
                 }} className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 ${on ? (role === "message" ? "border-amber-400 bg-amber-50 font-medium text-amber-800" : "border-violet-300 bg-violet-50 text-violet-800") : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
-                  {role === "message" && <Icon value="i:message" />}{role ? ROLE_LABEL[role] : "ข้อความตายตัว"}
+                  {role === "message" && <Icon value="i:message" />}{role ? t(ROLE_LABEL[role], ROLE_LABEL_EN[role]) : t("ข้อความตายตัว", "Fixed text")}
                 </button>
               );
             })}
           </div>
-          {selected.role === "message" && <p className="text-[11px] text-amber-700">ระบบเอาหมายเหตุออเดอร์มาใส่ช่องนี้ให้เอง · กรอบเส้นปะสีเหลืองเห็นแค่บนจอ ไม่ติดตอนพิมพ์</p>}
+          {selected.role === "message" && <p className="text-[11px] text-amber-700">{t("ระบบเอาหมายเหตุออเดอร์มาใส่ช่องนี้ให้เอง · กรอบเส้นปะสีเหลืองเห็นแค่บนจอ ไม่ติดตอนพิมพ์", "The order note is filled in here automatically · the yellow dashed frame shows on screen only and is not printed")}</p>}
         </div>}
         <TextStyleControl
           value={{ font: selected.style.font, color: selected.style.color, bold: selected.style.bold, italic: selected.style.italic, underline: selected.style.underline, align: selected.style.align }}
@@ -413,69 +417,70 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
           fonts={fontOpts}
           hide={{ size: true, strike: true, highlight: true, list: true }}
         />
-        <Slider label="ขนาดตัวอักษร" unit="pt" value={selected.style.size} min={FONT_SIZE_MIN} max={FONT_SIZE_MAX} step={0.5} fmt={ptFmt} onChange={(v) => patchStyle({ size: v }, "size")} />
-        <Slider label="ระยะบรรทัด" value={selected.style.lineHeight} min={0.8} max={3} step={0.05} onChange={(v) => patchStyle({ lineHeight: v }, "lh")} />
-        <Slider label="ระยะตัวอักษร" unit="มม." fmt={lenFmt} value={selected.style.letterSpacing} min={-2} max={10} step={0.1} onChange={(v) => patchStyle({ letterSpacing: v }, "ls")} />
+        <Slider label={t("ขนาดตัวอักษร", "Font size")} unit="pt" value={selected.style.size} min={FONT_SIZE_MIN} max={FONT_SIZE_MAX} step={0.5} fmt={ptFmt} onChange={(v) => patchStyle({ size: v }, "size")} />
+        <Slider label={t("ระยะบรรทัด", "Line spacing")} value={selected.style.lineHeight} min={0.8} max={3} step={0.05} onChange={(v) => patchStyle({ lineHeight: v }, "lh")} />
+        <Slider label={t("ระยะตัวอักษร", "Letter spacing")} unit={t("มม.", "mm")} fmt={lenFmt} value={selected.style.letterSpacing} min={-2} max={10} step={0.1} onChange={(v) => patchStyle({ letterSpacing: v }, "ls")} />
         <div className="flex items-center gap-1 text-[12px]">
-          <span className="mr-1 text-slate-500">แนวตั้ง</span>
-          {([["top", "บน"], ["middle", "กลาง"], ["bottom", "ล่าง"]] as const).map(([v, l]) => <button key={v} type="button" className={btn(selected.style!.valign === v)} onClick={() => patchStyle({ valign: v })}>{l}</button>)}
+          <span className="mr-1 text-slate-500">{t("แนวตั้ง", "Vertical")}</span>
+          {([["top", t("บน", "Top")], ["middle", t("กลาง", "Middle")], ["bottom", t("ล่าง", "Bottom")]] as const).map(([v, l]) => <button key={v} type="button" className={btn(selected.style!.valign === v)} onClick={() => patchStyle({ valign: v })}>{l}</button>)}
         </div>
       </>}
       {selected.kind === "image" && (
         <div className="flex flex-wrap gap-1.5">
-          <button type="button" className={btn()} onClick={() => patchEl(selected.id, { fit: selected.fit === "cover" ? "contain" : "cover" })}>{selected.fit === "cover" ? "ตัดให้เต็มกรอบ" : "พอดีกรอบ"}</button>
-          <button type="button" className={btn(!!selected.flipX)} onClick={() => patchEl(selected.id, { flipX: !selected.flipX })}>กลับด้าน</button>
-          <button type="button" className={btn()} title="กรอบเท่าสัดส่วนรูปจริง ขนาดไม่เกินการ์ด วางกลางที่เดิม — ใช้ตอนกรอบล้นการ์ดหรือมุมจับย่อหลุดจอ" onClick={() => void fitSelectedImage(selected)}>
-            <Icon value="i:maximize" /> พอดีการ์ด
+          <button type="button" className={btn()} onClick={() => patchEl(selected.id, { fit: selected.fit === "cover" ? "contain" : "cover" })}>{selected.fit === "cover" ? t("ตัดให้เต็มกรอบ", "Crop to fill frame") : t("พอดีกรอบ", "Fit to frame")}</button>
+          <button type="button" className={btn(!!selected.flipX)} onClick={() => patchEl(selected.id, { flipX: !selected.flipX })}>{t("กลับด้าน", "Flip")}</button>
+          <button type="button" className={btn()} title={t("กรอบเท่าสัดส่วนรูปจริง ขนาดไม่เกินการ์ด วางกลางที่เดิม — ใช้ตอนกรอบล้นการ์ดหรือมุมจับย่อหลุดจอ", "Match the frame to the image's real proportions, no bigger than the card, centered where it was — use when the frame overflows the card or the resize handles are off screen")} onClick={() => void fitSelectedImage(selected)}>
+            <Icon value="i:maximize" /> {t("พอดีการ์ด", "Fit to card")}
           </button>
           {selected.vec && <VectorColors vec={selected.vec} recolor={selected.recolor} onChange={(rc, key) => patchEl(selected.id, { recolor: rc }, key)} />}
         </div>
       )}
       {selected.kind === "shape" && (
         <div className="space-y-2 text-[12px]">
-          {selected.shape !== "line" && <div className="flex items-center gap-2"><span className="w-16 text-slate-500">สีพื้น</span><ColorInput value={selected.fill || "#ffffff"} onChange={(v) => /^#[0-9a-f]{6}$/i.test(v) && patchEl(selected.id, { fill: v.toLowerCase() }, "fill")} allowText={false} />
-            {selected.fill && <button type="button" className={btn()} onClick={() => patchEl(selected.id, { fill: "" })}>ไม่มีสี</button>}</div>}
-          <div className="flex items-center gap-2"><span className="w-16 text-slate-500">สีเส้น</span><ColorInput value={selected.stroke || "#000000"} onChange={(v) => /^#[0-9a-f]{6}$/i.test(v) && patchEl(selected.id, { stroke: v.toLowerCase() }, "stroke")} allowText={false} />
-            {selected.stroke && selected.shape !== "line" && <button type="button" className={btn()} onClick={() => patchEl(selected.id, { stroke: "" })}>ไม่มีเส้น</button>}</div>
-          <Slider label="ความหนาเส้น" unit="มม." fmt={lenFmt} value={selected.strokeW ?? 0.5} min={0} max={10} step={0.1} onChange={(v) => patchEl(selected.id, { strokeW: v }, "sw")} />
-          {selected.shape === "rect" && <Slider label="มุมมน" unit="มม." fmt={lenFmt} value={selected.radius ?? 0} min={0} max={50} step={0.5} onChange={(v) => patchEl(selected.id, { radius: v }, "rad")} />}
+          {selected.shape !== "line" && <div className="flex items-center gap-2"><span className="w-16 text-slate-500">{t("สีพื้น", "Fill")}</span><ColorInput value={selected.fill || "#ffffff"} onChange={(v) => /^#[0-9a-f]{6}$/i.test(v) && patchEl(selected.id, { fill: v.toLowerCase() }, "fill")} allowText={false} />
+            {selected.fill && <button type="button" className={btn()} onClick={() => patchEl(selected.id, { fill: "" })}>{t("ไม่มีสี", "No fill")}</button>}</div>}
+          <div className="flex items-center gap-2"><span className="w-16 text-slate-500">{t("สีเส้น", "Stroke")}</span><ColorInput value={selected.stroke || "#000000"} onChange={(v) => /^#[0-9a-f]{6}$/i.test(v) && patchEl(selected.id, { stroke: v.toLowerCase() }, "stroke")} allowText={false} />
+            {selected.stroke && selected.shape !== "line" && <button type="button" className={btn()} onClick={() => patchEl(selected.id, { stroke: "" })}>{t("ไม่มีเส้น", "No stroke")}</button>}</div>
+          <Slider label={t("ความหนาเส้น", "Stroke width")} unit={t("มม.", "mm")} fmt={lenFmt} value={selected.strokeW ?? 0.5} min={0} max={10} step={0.1} onChange={(v) => patchEl(selected.id, { strokeW: v }, "sw")} />
+          {selected.shape === "rect" && <Slider label={t("มุมมน", "Corner radius")} unit={t("มม.", "mm")} fmt={lenFmt} value={selected.radius ?? 0} min={0} max={50} step={0.5} onChange={(v) => patchEl(selected.id, { radius: v }, "rad")} />}
         </div>
       )}
-      <Slider label="ความทึบ" unit="%" value={Math.round(selected.opacity * 100)} min={5} max={100} step={1} onChange={(v) => patchEl(selected.id, { opacity: v / 100 }, "op")} />
-      <Slider label="หมุน" unit="°" value={selected.rot} min={-180} max={180} step={1} onChange={(v) => patchEl(selected.id, { rot: v }, "rot")} />
+      <Slider label={t("ความทึบ", "Opacity")} unit="%" value={Math.round(selected.opacity * 100)} min={5} max={100} step={1} onChange={(v) => patchEl(selected.id, { opacity: v / 100 }, "op")} />
+      <Slider label={t("หมุน", "Rotation")} unit="°" value={selected.rot} min={-180} max={180} step={1} onChange={(v) => patchEl(selected.id, { rot: v }, "rot")} />
       <div className="grid grid-cols-4 gap-1 text-[11px] text-slate-500">
         <NumField label={unit ? `X (${UL})` : "X"} value={r2d(selected.x * U)} min={-1000 * U} max={1000 * U} onChange={(v) => patchEl(selected.id, { x: r2d(v / U) })} />
         <NumField label={unit ? `Y (${UL})` : "Y"} value={r2d(selected.y * U)} min={-1000 * U} max={1000 * U} onChange={(v) => patchEl(selected.id, { y: r2d(v / U) })} />
-        <NumField label="กว้าง" value={r2d(selected.w * U)} min={U} max={1000 * U} onChange={(v) => patchEl(selected.id, { w: r2d(v / U) })} />
-        <NumField label="สูง" value={r2d(selected.h * U)} min={0} max={1000 * U} onChange={(v) => patchEl(selected.id, { h: r2d(v / U) })} />
+        <NumField label={t("กว้าง", "Width")} value={r2d(selected.w * U)} min={U} max={1000 * U} onChange={(v) => patchEl(selected.id, { w: r2d(v / U) })} />
+        <NumField label={t("สูง", "Height")} value={r2d(selected.h * U)} min={0} max={1000 * U} onChange={(v) => patchEl(selected.id, { h: r2d(v / U) })} />
       </div>
       <div className="flex flex-wrap gap-1">
-        <button type="button" className={btn()} title="กึ่งกลางแนวนอน" onClick={() => patchEl(selected.id, { x: r2d((doc.w - selected.w) / 2) })}><Icon value="i:align-center" /> กลางซ้าย-ขวา</button>
-        <button type="button" className={btn()} title="กึ่งกลางแนวตั้ง" onClick={() => patchEl(selected.id, { y: r2d((doc.h - selected.h) / 2) })}>กลางบน-ล่าง</button>
-        <button type="button" className={btn()} title="ขึ้นบนสุด" onClick={() => move(selected.id, "top")}><Icon value="i:stack-2" /> หน้าสุด</button>
-        <button type="button" className={btn()} title="ลงล่างสุด" onClick={() => move(selected.id, "bottom")}>หลังสุด</button>
-        <button type="button" className={btn()} onClick={() => duplicate(selected.id)}><Icon value="i:copy" /> สำเนา</button>
-        <button type="button" className={btn(!!selected.locked)} onClick={() => patchEl(selected.id, { locked: !selected.locked })}><Icon value={selected.locked ? "i:lock" : "i:lock-open"} /> {selected.locked ? "ล็อกอยู่" : "ล็อก"}</button>
-        <button type="button" className={`${btn()} text-rose-600`} onClick={() => removeEl(selected.id)}><Icon value="i:trash" /> ลบ</button>
+        <button type="button" className={btn()} title={t("กึ่งกลางแนวนอน", "Center horizontally")} onClick={() => patchEl(selected.id, { x: r2d((doc.w - selected.w) / 2) })}><Icon value="i:align-center" /> {t("กลางซ้าย-ขวา", "Center left–right")}</button>
+        <button type="button" className={btn()} title={t("กึ่งกลางแนวตั้ง", "Center vertically")} onClick={() => patchEl(selected.id, { y: r2d((doc.h - selected.h) / 2) })}>{t("กลางบน-ล่าง", "Center top–bottom")}</button>
+        <button type="button" className={btn()} title={t("ขึ้นบนสุด", "Bring to front")} onClick={() => move(selected.id, "top")}><Icon value="i:stack-2" /> {t("หน้าสุด", "To front")}</button>
+        <button type="button" className={btn()} title={t("ลงล่างสุด", "Send to back")} onClick={() => move(selected.id, "bottom")}>{t("หลังสุด", "To back")}</button>
+        <button type="button" className={btn()} onClick={() => duplicate(selected.id)}><Icon value="i:copy" /> {t("สำเนา", "Duplicate")}</button>
+        <button type="button" className={btn(!!selected.locked)} onClick={() => patchEl(selected.id, { locked: !selected.locked })}><Icon value={selected.locked ? "i:lock" : "i:lock-open"} /> {selected.locked ? t("ล็อกอยู่", "Locked") : t("ล็อก", "Lock")}</button>
+        <button type="button" className={`${btn()} text-rose-600`} onClick={() => removeEl(selected.id)}><Icon value="i:trash" /> {t("ลบ", "Delete")}</button>
       </div>
     </div>
   );
 
   const layersPanel = (
     <div className="space-y-1">
-      {doc.els.length === 0 && <p className="text-[12px] text-slate-400">ยังไม่มีชิ้นบนการ์ด</p>}
+      {doc.els.length === 0 && <p className="text-[12px] text-slate-400">{t("ยังไม่มีชิ้นบนการ์ด", "No elements on the card yet")}</p>}
       {[...doc.els].reverse().map((e, ri) => {
         const i = doc.els.length - 1 - ri;
-        const name = e.kind === "text" ? (e.text || "(ข้อความว่าง)") : e.kind === "image" ? (e.src?.startsWith("sticker:") ? `สติ๊กเกอร์ ${STICKERS.find((s) => `sticker:${s.key}` === e.src)?.label ?? ""}` : "รูป") : e.shape === "line" ? "เส้นตรง" : e.shape === "ellipse" ? "วงกลม" : "สี่เหลี่ยม";
+        const stk = e.kind === "image" && e.src?.startsWith("sticker:") ? STICKERS.find((s) => `sticker:${s.key}` === e.src) : undefined;
+        const name = e.kind === "text" ? (e.text || t("(ข้อความว่าง)", "(empty text)")) : e.kind === "image" ? (e.src?.startsWith("sticker:") ? t(`สติ๊กเกอร์ ${stk?.label ?? ""}`, `Sticker ${stk ? (STICKER_LABEL_EN[stk.key] ?? stk.label) : ""}`) : t("รูป", "Image")) : e.shape === "line" ? t("เส้นตรง", "Line") : e.shape === "ellipse" ? t("วงกลม", "Circle") : t("สี่เหลี่ยม", "Rectangle");
         return (
           <div key={e.id} onClick={() => { setSel(e.id); setTab("edit"); }} className={`flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-[12px] ${e.id === sel ? "border-violet-300 bg-violet-50" : "border-slate-200 bg-white hover:bg-slate-50"}`}>
             <Icon value={e.kind === "text" ? "i:typography" : e.kind === "image" ? "i:photo" : "i:square"} className="shrink-0 text-slate-400" />
             <span className={`min-w-0 flex-1 truncate ${e.hidden ? "text-slate-300 line-through" : "text-slate-700"}`}>{name}</span>
-            {e.role && <span className="shrink-0 rounded bg-amber-50 px-1 text-[10px] text-amber-700">{ROLE_LABEL[e.role]}</span>}
-            <button type="button" title="ขึ้น" disabled={i === doc.els.length - 1} onClick={(ev) => { ev.stopPropagation(); move(e.id, "up"); }} className="text-slate-400 hover:text-slate-700 disabled:opacity-30"><Icon value="i:chevron-up" /></button>
-            <button type="button" title="ลง" disabled={i === 0} onClick={(ev) => { ev.stopPropagation(); move(e.id, "down"); }} className="text-slate-400 hover:text-slate-700 disabled:opacity-30"><Icon value="i:chevron-down" /></button>
-            <button type="button" title={e.hidden ? "แสดง" : "ซ่อน"} onClick={(ev) => { ev.stopPropagation(); patchEl(e.id, { hidden: !e.hidden }); }} className="text-slate-400 hover:text-slate-700"><Icon value={e.hidden ? "i:eye-off" : "i:eye"} /></button>
-            <button type="button" title={e.locked ? "ปลดล็อก" : "ล็อก"} onClick={(ev) => { ev.stopPropagation(); patchEl(e.id, { locked: !e.locked }); }} className="text-slate-400 hover:text-slate-700"><Icon value={e.locked ? "i:lock" : "i:lock-open"} /></button>
+            {e.role && <span className="shrink-0 rounded bg-amber-50 px-1 text-[10px] text-amber-700">{t(ROLE_LABEL[e.role], ROLE_LABEL_EN[e.role])}</span>}
+            <button type="button" title={t("ขึ้น", "Move up")} disabled={i === doc.els.length - 1} onClick={(ev) => { ev.stopPropagation(); move(e.id, "up"); }} className="text-slate-400 hover:text-slate-700 disabled:opacity-30"><Icon value="i:chevron-up" /></button>
+            <button type="button" title={t("ลง", "Move down")} disabled={i === 0} onClick={(ev) => { ev.stopPropagation(); move(e.id, "down"); }} className="text-slate-400 hover:text-slate-700 disabled:opacity-30"><Icon value="i:chevron-down" /></button>
+            <button type="button" title={e.hidden ? t("แสดง", "Show") : t("ซ่อน", "Hide")} onClick={(ev) => { ev.stopPropagation(); patchEl(e.id, { hidden: !e.hidden }); }} className="text-slate-400 hover:text-slate-700"><Icon value={e.hidden ? "i:eye-off" : "i:eye"} /></button>
+            <button type="button" title={e.locked ? t("ปลดล็อก", "Unlock") : t("ล็อก", "Lock")} onClick={(ev) => { ev.stopPropagation(); patchEl(e.id, { locked: !e.locked }); }} className="text-slate-400 hover:text-slate-700"><Icon value={e.locked ? "i:lock" : "i:lock-open"} /></button>
           </div>
         );
       })}
@@ -488,19 +493,21 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
       {/* พื้นที่การ์ด */}
       <div className="min-w-0 flex-1">
         <div className="mb-2 flex flex-wrap items-center gap-1.5">
-          <button type="button" className={btn()} disabled={!past.current.length} onClick={undo} title="ย้อนกลับ (Ctrl+Z)"><Icon value="i:arrow-back-up" /> ย้อน</button>
-          <button type="button" className={btn()} disabled={!future.current.length} onClick={redo} title="ทำซ้ำ (Ctrl+Y)"><Icon value="i:arrow-forward-up" /> ทำซ้ำ</button>
+          <button type="button" className={btn()} disabled={!past.current.length} onClick={undo} title={t("ย้อนกลับ (Ctrl+Z)", "Undo (Ctrl+Z)")}><Icon value="i:arrow-back-up" /> {t("ย้อน", "Undo")}</button>
+          <button type="button" className={btn()} disabled={!future.current.length} onClick={redo} title={t("ทำซ้ำ (Ctrl+Y)", "Redo (Ctrl+Y)")}><Icon value="i:arrow-forward-up" /> {t("ทำซ้ำ", "Redo")}</button>
           {!plain && <><button type="button" className={btn(sample.on)} onClick={() => setSample({ on: !sample.on })} aria-pressed={sample.on}
-            title="เติมข้อความตัวอย่างในช่อง ถึง / ข้อความจากลูกค้า / จาก ให้เห็นการ์ดเสร็จทั้งใบ — บนจอเท่านั้น ไม่ติดตอนพิมพ์ ไม่แก้ข้อความจริง">
-            <Icon value={sample.on ? "i:eye-off" : "i:eye"} /> {sample.on ? "ปิดข้อความตัวอย่าง" : "ดูแบบมีข้อความตัวอย่าง"}
+            title={t("เติมข้อความตัวอย่างในช่อง ถึง / ข้อความจากลูกค้า / จาก ให้เห็นการ์ดเสร็จทั้งใบ — บนจอเท่านั้น ไม่ติดตอนพิมพ์ ไม่แก้ข้อความจริง", "Fill the To / Customer message / From fields with sample text to see the finished card — on screen only, not printed, real text is not changed")}>
+            <Icon value={sample.on ? "i:eye-off" : "i:eye"} /> {sample.on ? t("ปิดข้อความตัวอย่าง", "Hide sample text") : t("ดูแบบมีข้อความตัวอย่าง", "Preview with sample text")}
           </button>
-          <select value={sample.len} onChange={(ev) => setSample({ len: ev.target.value as CardSampleLen })} title="ความยาวข้อความตัวอย่าง — ยาว = ลองว่าข้อความลูกค้ายาว ๆ ล้นกรอบไหม" aria-label="ความยาวข้อความตัวอย่าง"
+          <select value={sample.len} onChange={(ev) => setSample({ len: ev.target.value as CardSampleLen })} title={t("ความยาวข้อความตัวอย่าง — ยาว = ลองว่าข้อความลูกค้ายาว ๆ ล้นกรอบไหม", "Sample text length — long = check whether a long customer message overflows the frame")} aria-label={t("ความยาวข้อความตัวอย่าง", "Sample text length")}
             className="h-8 rounded-md border border-slate-200 bg-white px-1.5 text-[12px] text-slate-700">
-            <option value="short">ตัวอย่างสั้น</option>
-            <option value="long">ตัวอย่างยาว</option>
+            <option value="short">{t("ตัวอย่างสั้น", "Short sample")}</option>
+            <option value="long">{t("ตัวอย่างยาว", "Long sample")}</option>
           </select></>}
           {faceNote && <span className="rounded bg-sky-50 px-1.5 py-0.5 text-[11px] font-medium text-sky-700">{faceNote}</span>}
-          <span className="text-[11px] text-slate-400">{unit ? `${Math.round(doc.w * U)} × ${Math.round(doc.h * U)} ${UL} · ลูกศร = ขยับ ${Math.round(0.5 * U)} ${UL} (Shift = ${Math.round(5 * U)})` : `${doc.w} × ${doc.h} มม. · ลูกศร = ขยับ 0.5 มม. (Shift = 5)`} · Alt ค้าง = ไม่ดูดเส้น</span>
+          <span className="text-[11px] text-slate-400">{unit
+            ? t(`${Math.round(doc.w * U)} × ${Math.round(doc.h * U)} ${UL} · ลูกศร = ขยับ ${Math.round(0.5 * U)} ${UL} (Shift = ${Math.round(5 * U)})`, `${Math.round(doc.w * U)} × ${Math.round(doc.h * U)} ${UL} · arrow keys = move ${Math.round(0.5 * U)} ${UL} (Shift = ${Math.round(5 * U)})`)
+            : t(`${doc.w} × ${doc.h} มม. · ลูกศร = ขยับ 0.5 มม. (Shift = 5)`, `${doc.w} × ${doc.h} mm · arrow keys = move 0.5 mm (Shift = 5)`)}{t(" · Alt ค้าง = ไม่ดูดเส้น", " · hold Alt = no snapping")}</span>
         </div>
         <div ref={wrapRef} className="flex items-center justify-center rounded-xl bg-slate-100 p-3" style={{ minHeight: Math.min(height, doc.h * k + 24) }} onPointerDown={() => setSel(null)}>
           <div ref={stageRef} className="relative shadow-md ring-1 ring-black/10" style={{ width: doc.w * k, height: doc.h * k, background: doc.bg.color, overflow: "visible", touchAction: "none" }}
@@ -510,7 +517,7 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
               {bgUrl && <img src={bgUrl} alt="" draggable={false} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: doc.bg.fit, pointerEvents: "none" }} />}
               {doc.els.map((e) => !e.hidden && editing?.id !== e.id && (
                 <div key={e.id} onPointerDown={(ev) => onElDown(ev, e)} onDoubleClick={() => { if (e.kind === "text" && !e.locked) startEdit(e.id); else setTab("edit"); }}
-                  title={e.kind === "text" && !e.locked ? "ดับเบิลคลิกเพื่อพิมพ์บนการ์ด" : undefined} style={{ cursor: e.locked ? "default" : "move" }}>
+                  title={e.kind === "text" && !e.locked ? t("ดับเบิลคลิกเพื่อพิมพ์บนการ์ด", "Double-click to type on the card") : undefined} style={{ cursor: e.locked ? "default" : "move" }}>
                   <ElView e={e} k={k} sample={sampleView(e, sample)} />
                 </div>
               ))}
@@ -541,7 +548,7 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
                       <div key={`${h.hx}${h.hy}`} onPointerDown={(ev) => onHandleDown(ev, selected, h.hx, h.hy)}
                         className="pointer-events-auto absolute h-3 w-3 rounded-sm border border-violet-500 bg-white" style={{ left: `calc(${(h.hx + 1) * 50}% - 6px)`, top: `calc(${(h.hy + 1) * 50}% - 6px)`, cursor: h.cur, touchAction: "none" }} />
                     ))}
-                    <div onPointerDown={(ev) => onRotateDown(ev, selected)} title="ลากเพื่อหมุน (Shift = ทีละ 15°)"
+                    <div onPointerDown={(ev) => onRotateDown(ev, selected)} title={t("ลากเพื่อหมุน (Shift = ทีละ 15°)", "Drag to rotate (Shift = 15° steps)")}
                       className="pointer-events-auto absolute left-1/2 h-4 w-4 -translate-x-1/2 rounded-full border border-violet-500 bg-white" style={{ top: -26, cursor: "grab", touchAction: "none" }} />
                   </>}
                 </div>
@@ -554,7 +561,7 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
       {/* แผงเครื่องมือ (PC ด้านขวา · มือถือ ด้านล่างเป็นแท็บ) */}
       <div className="w-full shrink-0 lg:w-[300px]">
         <div className="mb-2 flex gap-1 rounded-lg bg-slate-100 p-1 text-[12px]">
-          {([["add", "เพิ่ม/พื้น"], ["edit", "แก้ชิ้น"], ["layers", `ชั้น (${doc.els.length})`]] as const).map(([v, l]) => (
+          {([["add", t("เพิ่ม/พื้น", "Add/Background")], ["edit", t("แก้ชิ้น", "Edit element")], ["layers", t(`ชั้น (${doc.els.length})`, `Layers (${doc.els.length})`)]] as const).map(([v, l]) => (
             <button key={v} type="button" onClick={() => setTab(v)} className={`flex-1 rounded-md px-2 py-1.5 ${tab === v ? "bg-white font-medium text-slate-900 shadow-sm" : "text-slate-600"}`}>{l}</button>))}
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-3">
@@ -563,7 +570,7 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
       </div>
 
       <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={(e) => void onFile(e.target.files?.[0])} />
-      <AssetPicker open={picker !== null} onClose={() => setPicker(null)} typeFilter="image" title={picker === "bg" ? "เลือกรูปพื้นการ์ด" : "เลือกรูปใส่การ์ด"}
+      <AssetPicker open={picker !== null} onClose={() => setPicker(null)} typeFilter="image" title={picker === "bg" ? t("เลือกรูปพื้นการ์ด", "Choose card background image") : t("เลือกรูปใส่การ์ด", "Choose image for the card")}
         onSelect={(assets) => { setPicker(null); for (const a of assets.slice(0, 5)) if (a.r2_key) void placeImage(a.r2_key, picker === "bg" ? null : a.vector_key); }}
         onPlaceLayout={picker === "el" ? (assets, layout) => { setPicker(null); placeLayout(assets, layout); } : undefined} />
     </div>
@@ -572,6 +579,7 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
 
 /** 🎨 สีในชิ้นเวกเตอร์บนการ์ด — เปลี่ยนทีละสี (ไม่สร้างสำเนาในคลัง · เก็บแผนที่สีในการ์ด · ย้อนด้วย Ctrl+Z ได้) */
 function VectorColors({ vec, recolor, onChange }: { vec: string; recolor?: Record<string, string>; onChange: (rc: Record<string, string> | undefined, key: string) => void }) {
+  const t = useT();
   const swatches = useBrandSwatches();
   const [colors, setColors] = useState<string[] | null>(null);
   useEffect(() => {
@@ -587,14 +595,14 @@ function VectorColors({ vec, recolor, onChange }: { vec: string; recolor?: Recor
   };
   return (
     <div className="w-full space-y-1 rounded-lg border border-slate-200 p-2 text-[12px]">
-      <div className="flex items-center justify-between text-slate-500"><span>สีในรูป (เปลี่ยนได้)</span>
-        {recolor && <button type="button" className="text-violet-600 hover:underline" onClick={() => onChange(undefined, "rc:all")}>สีเดิมทั้งหมด</button>}</div>
+      <div className="flex items-center justify-between text-slate-500"><span>{t("สีในรูป (เปลี่ยนได้)", "Image colors (editable)")}</span>
+        {recolor && <button type="button" className="text-violet-600 hover:underline" onClick={() => onChange(undefined, "rc:all")}>{t("สีเดิมทั้งหมด", "Reset all colors")}</button>}</div>
       {colors.map((c) => (
         <div key={c} className="flex items-center gap-1.5">
           <span className="h-5 w-5 shrink-0 rounded border border-slate-200" style={{ background: c }} title={c} />
           <span className="text-slate-400">→</span>
           <ColorInput value={recolor?.[c] ?? c} onChange={(v) => /^#[0-9a-f]{6}$/i.test(v) && set(c, v)} allowText={false} swatches={swatches} />
-          {recolor?.[c] && <button type="button" title="สีเดิม" className="text-slate-400 hover:text-violet-600" onClick={() => set(c, null)}>↺</button>}
+          {recolor?.[c] && <button type="button" title={t("สีเดิม", "Original color")} className="text-slate-400 hover:text-violet-600" onClick={() => set(c, null)}>↺</button>}
         </div>
       ))}
     </div>
@@ -629,28 +637,29 @@ function NumField({ label, value, onChange, min = -1000, max = 1000 }: { label: 
  * ประวัติย้อน (Ctrl+Z) แยกต่อด้าน — สลับด้านแล้วเริ่มนับใหม่
  */
 export function CardDesignerAny({ value, onChange, uploadedFonts = [], height = 460 }: { value: CardDoc; onChange: (next: CardDoc) => void; uploadedFonts?: UploadedFont[]; height?: number }) {
+  const t = useT();
   const [face, setFace] = useState<CardFace>("out");
   const valueRef = useRef(value); valueRef.current = value;
   const onFace = useCallback((f: CardDoc) => onChange(withFace(valueRef.current, face, f)), [onChange, face]);
   if (!isFolded(value)) return <CardDesigner value={value} onChange={onChange} uploadedFonts={uploadedFonts} height={height} />;
   const side = value.fold === "side";
   const note = face === "out"
-    ? (side ? "ด้านนอก · ซ้าย = หลังการ์ด · ขวา = ปกหน้า" : "ด้านนอก · บน = หลังการ์ด (กลับหัวตอนพับ) · ล่าง = ปกหน้า")
-    : (side ? "ด้านใน · ซ้าย = ในซ้าย · ขวา = ในขวา" : "ด้านใน · บน = ในบน · ล่าง = ในล่าง");
+    ? (side ? t("ด้านนอก · ซ้าย = หลังการ์ด · ขวา = ปกหน้า", "Outside · left = back of card · right = front cover") : t("ด้านนอก · บน = หลังการ์ด (กลับหัวตอนพับ) · ล่าง = ปกหน้า", "Outside · top = back of card (upside down when folded) · bottom = front cover"))
+    : (side ? t("ด้านใน · ซ้าย = ในซ้าย · ขวา = ในขวา", "Inside · left = inside left · right = inside right") : t("ด้านใน · บน = ในบน · ล่าง = ในล่าง", "Inside · top = inside top · bottom = inside bottom"));
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
         <div className="inline-flex overflow-hidden rounded-lg border border-slate-200 bg-white text-[13px]">
-          {([["out", "ด้านนอก (ปกหน้า + หลัง)"], ["in", "ด้านใน"]] as const).map(([k, l]) => (
+          {([["out", t("ด้านนอก (ปกหน้า + หลัง)", "Outside (front cover + back)")], ["in", t("ด้านใน", "Inside")]] as const).map(([k, l]) => (
             <button key={k} type="button" onClick={() => setFace(k)} className={`h-8 px-3 ${face === k ? "bg-violet-600 font-medium text-white" : "text-slate-600 hover:bg-slate-50"}`}>{l}</button>
           ))}
         </div>
-        <span className="text-[12px] text-slate-500">การ์ดพับ A6 (กระดาษ A5 พับครึ่ง · {side ? "พับข้าง เปิดแบบหนังสือ" : "พับบน เปิดขึ้น"}) · เส้นปะแดง = รอยพับ ไม่ติดตอนพิมพ์</span>
+        <span className="text-[12px] text-slate-500">{t(`การ์ดพับ A6 (กระดาษ A5 พับครึ่ง · ${side ? "พับข้าง เปิดแบบหนังสือ" : "พับบน เปิดขึ้น"}) · เส้นปะแดง = รอยพับ ไม่ติดตอนพิมพ์`, `A6 folded card (A5 paper folded in half · ${side ? "side fold, opens like a book" : "top fold, opens upward"}) · red dashed line = fold, not printed`)}</span>
         {/* สลับทิศพับ (เจ้าของเลือก 2026-11-27 ข้อ 6) — ชิ้นย้ายตามให้เอง · กดอีกครั้ง = สลับกลับ */}
         <button type="button" onClick={() => onChange(switchFold(valueRef.current, side ? "top" : "side"))}
-          title={side ? "เปลี่ยนเป็นพับบน เปิดขึ้น — หน้าการ์ด A6 แนวนอน" : "เปลี่ยนเป็นพับข้าง เปิดแบบหนังสือ — หน้าการ์ด A6 แนวตั้ง"}
+          title={side ? t("เปลี่ยนเป็นพับบน เปิดขึ้น — หน้าการ์ด A6 แนวนอน", "Switch to top fold, opens upward — A6 landscape card face") : t("เปลี่ยนเป็นพับข้าง เปิดแบบหนังสือ — หน้าการ์ด A6 แนวตั้ง", "Switch to side fold, opens like a book — A6 portrait card face")}
           className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-[12px] text-slate-700 hover:bg-slate-50">
-          <Icon value="i:arrows-exchange" /> {side ? "เปลี่ยนเป็นหน้าแนวนอน (พับบน)" : "เปลี่ยนเป็นหน้าแนวตั้ง (พับข้าง)"}
+          <Icon value="i:arrows-exchange" /> {side ? t("เปลี่ยนเป็นหน้าแนวนอน (พับบน)", "Switch to landscape face (top fold)") : t("เปลี่ยนเป็นหน้าแนวตั้ง (พับข้าง)", "Switch to portrait face (side fold)")}
         </button>
       </div>
       <CardDesigner key={face} value={faceDoc(value, face)} onChange={onFace} uploadedFonts={uploadedFonts} height={height} fold={foldLine(value)} lockSize faceNote={note} />

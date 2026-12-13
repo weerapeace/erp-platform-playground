@@ -20,24 +20,27 @@ import { useToast } from "@/components/toast";
 import { askConfirm } from "@/components/modal/ask-dialog";
 import { Icon } from "@/components/icon";
 import { CardDesignerAny, type UploadedFont } from "@/components/card-designer";
+import { useT } from "@/components/i18n";
 import { apiFetch } from "@/lib/api";
+import { tr } from "@/lib/lang";
 import { builtinTemplates, hasRole, isBuiltinId, isFolded, isSpecialTemplate, newFoldedDoc, type CardDoc } from "@/lib/gift-card-design";
 
 async function gcJson<T = Record<string, unknown>>(url: string, init?: RequestInit): Promise<T> {
   const res = await apiFetch(url, init);
   const j = (await res.json().catch(() => ({}))) as T & { error?: string };
-  if (!res.ok) throw new Error(j.error || "ทำรายการไม่สำเร็จ ลองใหม่อีกครั้ง");
+  if (!res.ok) throw new Error(j.error || tr("ทำรายการไม่สำเร็จ ลองใหม่อีกครั้ง", "Something went wrong. Please try again."));
   return j;
 }
 
 export default function GiftCardTemplatePage() {
+  const t = useT();
   const { permsReady } = useAuth();
   const canManage = usePermission("order_ops.manage");
   return (
     <PlaygroundShell>
       <div className="mx-auto w-full max-w-7xl px-3 pb-24 pt-3 sm:px-4">
-        {!permsReady ? <LoadingState label="กำลังตรวจสิทธิ์…" />
-          : !canManage ? <AccessDenied message="ออกแบบแม่แบบการ์ดต้องมีสิทธิ์ order_ops.manage" />
+        {!permsReady ? <LoadingState label={t("กำลังตรวจสิทธิ์…", "Checking permissions…")} />
+          : !canManage ? <AccessDenied message={t("ออกแบบแม่แบบการ์ดต้องมีสิทธิ์ order_ops.manage", "Designing card templates requires the order_ops.manage permission")} />
           : <Suspense fallback={<LoadingState />}><Body /></Suspense>}
       </div>
     </PlaygroundShell>
@@ -45,6 +48,7 @@ export default function GiftCardTemplatePage() {
 }
 
 function Body() {
+  const t = useT();
   const sp = useSearchParams();
   const router = useRouter();
   const toast = useToast();
@@ -70,7 +74,7 @@ function Body() {
   const load = useCallback(async () => {
     setErr(null);
     try {
-      const [t, f, b, all] = await Promise.all([
+      const [tplRes, f, b, all] = await Promise.all([
         rawId ? gcJson<{ template: { name: string; brand_id: string | null; doc: CardDoc; is_default: boolean; is_special?: boolean | null; group?: string | null } }>(`/api/order-gift-cards?template=${encodeURIComponent(rawId)}`) : Promise.resolve(null),
         gcJson<{ fonts: UploadedFont[] }>("/api/order-gift-cards?view=fonts"),
         apiFetch("/api/brands").then((r) => r.json()).catch(() => ({ data: [] })),
@@ -79,9 +83,9 @@ function Body() {
       setGroups([...new Set(all.templates.map((x) => (x.group ?? "").trim()).filter(Boolean))]);
       setFonts(f.fonts);
       setBrands(((b.data ?? []) as { id: string; name: string; is_customer_job?: boolean }[]).filter((x) => !x.is_customer_job).map((x) => ({ id: x.id, name: x.name })));
-      const d = t?.template.doc ?? (newKind === "fold-side" ? newFoldedDoc("side") : newKind === "fold-top" ? newFoldedDoc("top") : builtinTemplates()[0].doc);
-      const n = t?.template.name ?? "", br = t?.template.brand_id ?? "", def = t?.template.is_default ?? false, g = t?.template.group ?? sp.get("group") ?? "";
-      const spc = isSpecialTemplate({ is_special: t?.template.is_special ?? null, doc: d });
+      const d = tplRes?.template.doc ?? (newKind === "fold-side" ? newFoldedDoc("side") : newKind === "fold-top" ? newFoldedDoc("top") : builtinTemplates()[0].doc);
+      const n = tplRes?.template.name ?? "", br = tplRes?.template.brand_id ?? "", def = tplRes?.template.is_default ?? false, g = tplRes?.template.group ?? sp.get("group") ?? "";
+      const spc = isSpecialTemplate({ is_special: tplRes?.template.is_special ?? null, doc: d });
       setDoc(d); setName(n); setBrandId(br); setIsDefault(def); setGroup(g); setSpecial(spc); setSavedSpecial(rawId ? spc : null);
       setSaved(rawId ? snap(d, n, br, def, g, spc) : "");
     } catch (e) { setErr((e as Error).message); }
@@ -91,21 +95,24 @@ function Body() {
   const dirty = !!doc && snap(doc, name, brandId, isDefault, group, special) !== saved;
   const save = async () => {
     if (!doc) return;
-    if (!name.trim()) { toast.error("ตั้งชื่อแม่แบบก่อน"); return; }
+    if (!name.trim()) { toast.error(t("ตั้งชื่อแม่แบบก่อน", "Please name the template first")); return; }
     // เปลี่ยนชนิด (ธรรมดา ↔ พิเศษ) ทั้งที่มีการ์ดใช้แม่แบบนี้อยู่ → เตือนก่อน (ประวัติบันทึกการเปลี่ยนให้เอง)
     if (rawId && savedSpecial !== null && special !== savedSpecial) {
       let cards = 0;
       try { cards = (await gcJson<{ cards: number }>(`/api/order-gift-cards?view=template_usage&ids=${encodeURIComponent(rawId)}`)).cards; } catch { /* นับไม่ได้ = ไม่เตือน */ }
       if (cards > 0 && !(await askConfirm({
-        title: `เปลี่ยนเป็น${special ? "การ์ดพิเศษ" : "การ์ดธรรมดา"}?`,
-        message: `แม่แบบนี้ใช้กับการ์ดไปแล้ว ${cards.toLocaleString("th-TH")} ใบ — การ์ดเก่าไม่เปลี่ยน แต่ต่อไปคำสั่ง "${special ? "การ์ดธรรมดา" : "การ์ดพิเศษ"}" จะเลือกแม่แบบนี้ไม่ได้`,
-        confirmText: "เปลี่ยนชนิด",
+        title: t(`เปลี่ยนเป็น${special ? "การ์ดพิเศษ" : "การ์ดธรรมดา"}?`, `Change to ${special ? "special card" : "standard card"}?`),
+        message: t(
+          `แม่แบบนี้ใช้กับการ์ดไปแล้ว ${cards.toLocaleString("th-TH")} ใบ — การ์ดเก่าไม่เปลี่ยน แต่ต่อไปคำสั่ง "${special ? "การ์ดธรรมดา" : "การ์ดพิเศษ"}" จะเลือกแม่แบบนี้ไม่ได้`,
+          `This template is already used on ${cards.toLocaleString("en-GB")} cards — existing cards won't change, but the "${special ? "Standard card" : "Special card"}" instruction will no longer be able to pick this template`,
+        ),
+        confirmText: t("เปลี่ยนชนิด", "Change type"),
       }))) return;
     }
     setSaving(true);
     try {
       const j = await gcJson<{ id: string }>("/api/order-gift-cards", { method: "POST", body: JSON.stringify({ action: "template_save", id, name, brand_id: brandId || null, doc, is_default: isDefault, is_special: special, group_name: group || null, replaces_builtin: builtinId }) });
-      toast.success(builtinId ? "บันทึกฉบับแก้แล้ว — แม่แบบในตัวเดิมกด \"คืนค่าเดิม\" ในหน้าตั้งค่าได้" : "บันทึกแม่แบบแล้ว");
+      toast.success(builtinId ? t("บันทึกฉบับแก้แล้ว — แม่แบบในตัวเดิมกด \"คืนค่าเดิม\" ในหน้าตั้งค่าได้", "Edited copy saved — to get the original built-in template back, press \"Restore original\" on the settings page") : t("บันทึกแม่แบบแล้ว", "Template saved"));
       setSaved(snap(doc, name, brandId, isDefault, group, special)); setSavedSpecial(special);
       if (!id) router.replace(`/order-ops/gift-cards/template?id=${j.id}`);
     } catch (e) { toast.error((e as Error).message); }
@@ -117,33 +124,33 @@ function Body() {
   return (
     <>
       <div className="mb-3 flex flex-wrap items-center gap-2">
-        <Link href="/order-ops/instructions?s=settings" className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50" aria-label="กลับ"><Icon value="i:arrow-left" /></Link>
-        <h1 className="text-lg font-bold text-slate-900">{builtinId ? "แก้แม่แบบในตัว" : id ? "แก้แม่แบบการ์ด" : isFolded(doc) ? "ออกแบบการ์ดพับ A6 ใหม่" : "ออกแบบแม่แบบใหม่"}</h1>
-        {builtinId && <span className="rounded bg-sky-50 px-2 py-0.5 text-[12px] text-sky-700">บันทึกแล้วใช้ฉบับนี้แทนของเดิม · คืนค่าเดิมได้</span>}
+        <Link href="/order-ops/instructions?s=settings" className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50" aria-label={t("กลับ", "Back")}><Icon value="i:arrow-left" /></Link>
+        <h1 className="text-lg font-bold text-slate-900">{builtinId ? t("แก้แม่แบบในตัว", "Edit built-in template") : id ? t("แก้แม่แบบการ์ด", "Edit card template") : isFolded(doc) ? t("ออกแบบการ์ดพับ A6 ใหม่", "Design new A6 folded card") : t("ออกแบบแม่แบบใหม่", "Design new template")}</h1>
+        {builtinId && <span className="rounded bg-sky-50 px-2 py-0.5 text-[12px] text-sky-700">{t("บันทึกแล้วใช้ฉบับนี้แทนของเดิม · คืนค่าเดิมได้", "Once saved, this copy replaces the original · you can restore the original")}</span>}
       </div>
       <div className="mb-3 flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-3">
-        <label className="min-w-[200px] flex-1 text-[12px] text-slate-500">ชื่อแม่แบบ
-          <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder="เช่น วันเกิด Louis Montini" className="mt-0.5 h-9 w-full rounded-lg border border-slate-200 px-2 text-sm text-slate-800" />
+        <label className="min-w-[200px] flex-1 text-[12px] text-slate-500">{t("ชื่อแม่แบบ", "Template name")}
+          <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder={t("เช่น วันเกิด Louis Montini", "e.g. Birthday Louis Montini")} className="mt-0.5 h-9 w-full rounded-lg border border-slate-200 px-2 text-sm text-slate-800" />
         </label>
-        <label className="min-w-[160px] text-[12px] text-slate-500">กลุ่ม
-          <input value={group} onChange={(e) => setGroup(e.target.value)} list="gc-groups" maxLength={60} placeholder="เช่น การ์ดวันเกิด" className="mt-0.5 h-9 w-full rounded-lg border border-slate-200 px-2 text-sm text-slate-800" />
+        <label className="min-w-[160px] text-[12px] text-slate-500">{t("กลุ่ม", "Group")}
+          <input value={group} onChange={(e) => setGroup(e.target.value)} list="gc-groups" maxLength={60} placeholder={t("เช่น การ์ดวันเกิด", "e.g. Birthday cards")} className="mt-0.5 h-9 w-full rounded-lg border border-slate-200 px-2 text-sm text-slate-800" />
           <datalist id="gc-groups">{groups.map((g) => <option key={g} value={g} />)}</datalist>
         </label>
-        <label className="min-w-[180px] text-[12px] text-slate-500">แบรนด์
-          <BrandSelect brands={brands} value={brandId} onChange={setBrandId} emptyLabel="ทุกแบรนด์" className="mt-0.5 h-9 w-full" />
+        <label className="min-w-[180px] text-[12px] text-slate-500">{t("แบรนด์", "Brand")}
+          <BrandSelect brands={brands} value={brandId} onChange={setBrandId} emptyLabel={t("ทุกแบรนด์", "All brands")} className="mt-0.5 h-9 w-full" />
         </label>
-        <label className="flex h-9 items-center gap-2 text-sm text-violet-800" title="คำสั่ง การ์ดพิเศษ ในป๊อปคำสั่งพิเศษ เห็นเฉพาะแม่แบบที่ติ๊ก · การ์ดธรรมดา เห็นเฉพาะที่ไม่ติ๊ก"><input type="checkbox" checked={special} onChange={(e) => setSpecial(e.target.checked)} /> การ์ดพิเศษ</label>
-        <label className="flex h-9 items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={isDefault} onChange={(e) => setIsDefault(e.target.checked)} /> ใช้เป็นแม่แบบหลัก{brandId ? "ของแบรนด์นี้" : " (ทั่วไป)"}</label>
+        <label className="flex h-9 items-center gap-2 text-sm text-violet-800" title={t("คำสั่ง การ์ดพิเศษ ในป๊อปคำสั่งพิเศษ เห็นเฉพาะแม่แบบที่ติ๊ก · การ์ดธรรมดา เห็นเฉพาะที่ไม่ติ๊ก", "In the special instructions popup, the \"Special card\" instruction only shows ticked templates · \"Standard card\" only shows unticked ones")}><input type="checkbox" checked={special} onChange={(e) => setSpecial(e.target.checked)} /> {t("การ์ดพิเศษ", "Special card")}</label>
+        <label className="flex h-9 items-center gap-2 text-sm text-slate-700"><input type="checkbox" checked={isDefault} onChange={(e) => setIsDefault(e.target.checked)} /> {brandId ? t("ใช้เป็นแม่แบบหลักของแบรนด์นี้", "Use as default template for this brand") : t("ใช้เป็นแม่แบบหลัก (ทั่วไป)", "Use as default template (general)")}</label>
       </div>
       {!hasRole(doc, "message") && (
         <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800">
-          <Icon value="i:alert-triangle" className="mr-1" /> ยังไม่มีชิ้น &quot;ข้อความจากลูกค้า&quot; = แม่แบบนี้เป็น &quot;ข้อความตายตัว&quot; · อยากให้ใส่ข้อความลูกค้าได้: กดชิ้นข้อความ › แก้ชิ้น › ปุ่ม &quot;ข้อความจากลูกค้า&quot;
+          <Icon value="i:alert-triangle" className="mr-1" /> {t("ยังไม่มีชิ้น \"ข้อความจากลูกค้า\" = แม่แบบนี้เป็น \"ข้อความตายตัว\" · อยากให้ใส่ข้อความลูกค้าได้: กดชิ้นข้อความ › แก้ชิ้น › ปุ่ม \"ข้อความจากลูกค้า\"", "No \"Customer message\" element yet, so this template has fixed text · To allow a customer message: click a text element › Edit element › \"Customer message\" button")}
         </div>
       )}
       <div className="rounded-xl border border-slate-200 bg-white p-3">
         <CardDesignerAny value={doc} onChange={setDoc} uploadedFonts={fonts} height={520} />
       </div>
-      <SaveBar dirty={dirty} saving={saving} onSave={save} saveLabel="บันทึกแม่แบบ" />
+      <SaveBar dirty={dirty} saving={saving} onSave={save} saveLabel={t("บันทึกแม่แบบ", "Save template")} />
     </>
   );
 }

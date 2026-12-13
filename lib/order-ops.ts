@@ -137,10 +137,12 @@ export function decodeEngraveSku(
  */
 export type EngraveMode = "none" | "optional" | "required";
 export const ENGRAVE_MODE_LABEL: Record<EngraveMode, string> = { none: "ไม่ใช่สินค้าสลักชื่อ", optional: "สลักได้ ไม่บังคับ", required: "ต้องสลักทุกชิ้น" };
+export const ENGRAVE_MODE_LABEL_EN: Record<EngraveMode, string> = { none: "Not an engraving product", optional: "Engraving optional", required: "Engrave every piece" };
 export const isEngraveMode = (v: unknown): v is EngraveMode => v === "none" || v === "optional" || v === "required";
 
 export type EngraveSource = "sku_code" | "required" | "note";
 export const ENGRAVE_SOURCE_LABEL: Record<EngraveSource, string> = { sku_code: "รหัสท้าย SKU", required: "รุ่นต้องสลักทุกชิ้น", note: "หมายเหตุลูกค้า" };
+export const ENGRAVE_SOURCE_LABEL_EN: Record<EngraveSource, string> = { sku_code: "SKU suffix code", required: "Model requires engraving", note: "Customer note" };
 
 export type EngraveItemIn = { sku_code: string | null; name?: string | null; qty?: number | null; parent_id?: string | null; parent_code?: string | null };
 export type EngraveItemOut = { sku_code: string | null; name: string | null; qty: number; parent_id: string | null; parent_code: string | null; mode: EngraveMode | null; decoded: EngraveSkuDecoded | null; engrave: boolean };

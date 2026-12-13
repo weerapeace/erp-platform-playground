@@ -20,6 +20,8 @@ export type PersonalizeAlign = "left" | "center" | "right";
 export interface PersonalizePosition {
   key: PersonalizePositionKey;
   label: string;
+  /** ชื่ออังกฤษ (เว็บร้านโหมดอังกฤษ · ว่าง = Center / Bottom right) */
+  label_en?: string;
   enabled: boolean;
   x: number;
   y: number;
@@ -795,6 +797,7 @@ export function normalizePersonalize(raw: unknown): PersonalizeConfig {
     return {
       key: d.key,
       label: typeof q.label === "string" && q.label.trim() ? q.label.trim().slice(0, 40) : d.label,
+      label_en: typeof q.label_en === "string" ? q.label_en.trim().slice(0, 40) : "",
       enabled: q.enabled !== false,
       x: num(q.x, d.x, 0, 100),
       y: num(q.y, d.y, 0, 100),
@@ -959,7 +962,7 @@ const POSITION_EN: Record<string, string> = { center: "Center", right: "Bottom r
 
 /** ป้ายสั้น ๆ ไว้โชว์ในตะกร้า/ออเดอร์: ปั๊ม "ANN" · พิมพ์ทอง · มุมขวาล่าง · 🌐 lang "en" = Name stamp "ANN" · Gold foil · Bottom right */
 export function personalizeLabel(c: PersonalizeChoice, cfg?: PersonalizeConfig | null, lang: "th" | "en" = "th"): string {
-  if (lang === "en") return `Name stamp "${c.text}" · ${STYLE_EN[c.style] ?? c.style} · ${POSITION_EN[c.position] ?? c.position}`;
+  if (lang === "en") return `Name stamp "${c.text}" · ${STYLE_EN[c.style] ?? c.style} · ${cfg?.positions.find((p) => p.key === c.position)?.label_en || POSITION_EN[c.position] || c.position}`;
   const style = PERSONALIZE_STYLES.find((s) => s.value === c.style)?.label ?? c.style;
   const pos = cfg?.positions.find((p) => p.key === c.position)?.label ?? PERSONALIZE_POSITIONS.find((p) => p.key === c.position)?.label ?? c.position;
   return `ปั๊ม "${c.text}" · ${style} · ${pos}`;

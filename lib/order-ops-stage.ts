@@ -12,12 +12,12 @@ export type InsStage = "waiting" | "incomplete" | "print" | "wait" | "done";
 export const INS_STAGES: InsStage[] = ["waiting", "incomplete", "print", "wait", "done"];
 
 /** ป้าย/สี/ไอคอนต่อขั้น — tone ตาม lib/tone (5 สีตามความหมาย) */
-export const INS_STAGE_INFO: Record<InsStage, { no: number; label: string; short: string; tone: "neutral" | "warning" | "info" | "success"; icon: string; hint: string }> = {
-  waiting:    { no: 1, label: "รอสร้างคำสั่ง",        short: "รอสร้างคำสั่ง", tone: "neutral", icon: "i:plus",          hint: "ลูกค้าฝากงานไว้ ยังไม่มีคำสั่ง · ไม่นับที่ส่งแล้ว/ยกเลิก" },
-  incomplete: { no: 2, label: "กรอกไม่ครบ",           short: "กรอกไม่ครบ",   tone: "warning", icon: "i:alert-triangle", hint: "มีคำสั่งแล้ว แต่ยังขาดข้อมูล เช่น ชื่อที่จะสลัก" },
-  print:      { no: 3, label: "รอพิมพ์",               short: "รอพิมพ์",       tone: "info",    icon: "i:printer",        hint: "ใบสลัก / การ์ด ยังพิมพ์ไม่ครบ" },
-  wait:       { no: 4, label: "พิมพ์แล้ว รอของ/รอส่ง", short: "รอของ/รอส่ง",   tone: "neutral", icon: "i:package",        hint: "พิมพ์ครบแล้ว (หรือไม่ต้องพิมพ์) รอทำงาน/รอส่ง" },
-  done:       { no: 5, label: "เสร็จ",                 short: "เสร็จ",          tone: "success", icon: "i:check",          hint: "ทุกคำสั่งของออเดอร์นี้กดเสร็จแล้ว" },
+export const INS_STAGE_INFO: Record<InsStage, { no: number; label: string; label_en: string; short: string; short_en: string; tone: "neutral" | "warning" | "info" | "success"; icon: string; hint: string; hint_en: string }> = {
+  waiting:    { no: 1, label: "รอสร้างคำสั่ง",        label_en: "Waiting for instruction", short: "รอสร้างคำสั่ง", short_en: "Waiting", tone: "neutral", icon: "i:plus",          hint: "ลูกค้าฝากงานไว้ ยังไม่มีคำสั่ง · ไม่นับที่ส่งแล้ว/ยกเลิก", hint_en: "Customer left a request, no instruction yet · excludes shipped/cancelled" },
+  incomplete: { no: 2, label: "กรอกไม่ครบ",           label_en: "Incomplete", short: "กรอกไม่ครบ",   short_en: "Incomplete", tone: "warning", icon: "i:alert-triangle", hint: "มีคำสั่งแล้ว แต่ยังขาดข้อมูล เช่น ชื่อที่จะสลัก", hint_en: "Has an instruction but info is missing, e.g. the name to engrave" },
+  print:      { no: 3, label: "รอพิมพ์",               label_en: "To print", short: "รอพิมพ์",       short_en: "To print", tone: "info",    icon: "i:printer",        hint: "ใบสลัก / การ์ด ยังพิมพ์ไม่ครบ", hint_en: "Engrave sheet / card not fully printed" },
+  wait:       { no: 4, label: "พิมพ์แล้ว รอของ/รอส่ง", label_en: "Printed, awaiting goods/shipping", short: "รอของ/รอส่ง",   short_en: "Awaiting goods/ship", tone: "neutral", icon: "i:package",        hint: "พิมพ์ครบแล้ว (หรือไม่ต้องพิมพ์) รอทำงาน/รอส่ง", hint_en: "All printed (or no print needed), waiting for work/shipping" },
+  done:       { no: 5, label: "เสร็จ",                 label_en: "Done", short: "เสร็จ",          short_en: "Done", tone: "success", icon: "i:check",          hint: "ทุกคำสั่งของออเดอร์นี้กดเสร็จแล้ว", hint_en: "Every instruction of this order is marked done" },
 };
 
 /** คำสั่ง 1 ใบ (ตามที่เก็บใน order_instructions) — ช่องที่ใช้ตรวจว่ากรอกครบไหม */

@@ -17,11 +17,13 @@ import { EngraveSheet } from "@/components/engrave-sheet";
 import { EngraveLookImage, useAttachRealLook, useEngraveLooks } from "@/components/engrave-look";
 import { engraveLookReady } from "@/lib/engrave-look";
 import { useToast } from "@/components/toast";
+import { useT } from "@/components/i18n";
+import { tr } from "@/lib/lang";
 import { Icon } from "@/components/icon";
 import { apiFetch } from "@/lib/api";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { extractEngraveText } from "@/lib/gift-card-design";
-import { ENGRAVE_MAX_CHARS, ENGRAVE_POSITIONS, ENGRAVE_TYPES, guessEngraveFromNote, invalidEngraveChars, splitEngraveChars } from "@/lib/order-ops";
+import { ENGRAVE_MAX_CHARS, ENGRAVE_POSITIONS, ENGRAVE_POSITION_EN, ENGRAVE_TYPES, ENGRAVE_TYPE_EN, guessEngraveFromNote, invalidEngraveChars, splitEngraveChars } from "@/lib/order-ops";
 
 /** ข้อมูลแถวที่หน้ารายการส่งมา (เฉพาะส่วนที่ใช้) */
 export type EngravePreviewRow = {
@@ -55,7 +57,7 @@ function buildLines(rows: EngravePreviewRow[]): { lines: Line[]; skipped: number
     if (engIns.length) {
       for (const i of engIns) {
         const o = { text: i.engrave_text ?? "", type: i.engrave_type || DEFAULT_TYPE, position: i.engrave_position || DEFAULT_POS };
-        lines.push({ ...base, key: i.id, insId: i.id, sku: i.sku ?? "", qty: 1, ...o, font: null, orig: o, from: ["คำสั่งเดิม"] });
+        lines.push({ ...base, key: i.id, insId: i.id, sku: i.sku ?? "", qty: 1, ...o, font: null, orig: o, from: [tr("คำสั่งเดิม", "Existing instruction")] });
       }
       continue;
     }
@@ -67,11 +69,11 @@ function buildLines(rows: EngravePreviewRow[]): { lines: Line[]; skipped: number
     items.forEach((it, idx) => {
       const from: string[] = [];
       const text = idx === 0 ? noteText : "";
-      if (text) from.push("ดึงจากหมายเหตุ");
+      if (text) from.push(tr("ดึงจากหมายเหตุ", "From customer note"));
       const type = it.decoded?.type || g.type || DEFAULT_TYPE;
       const position = it.decoded?.position || g.position || DEFAULT_POS;
-      if (it.decoded?.type || it.decoded?.position) from.push("เดาจากรหัสสินค้า");
-      lines.push({ ...base, key: `${r.id}:${idx}`, insId: null, sku: it.sku_code ?? "", qty: it.qty || 1, text, type, position, font: null, orig: null, from: from.length ? from : ["ยังไม่มีคำสั่ง"] });
+      if (it.decoded?.type || it.decoded?.position) from.push(tr("เดาจากรหัสสินค้า", "Guessed from SKU"));
+      lines.push({ ...base, key: `${r.id}:${idx}`, insId: null, sku: it.sku_code ?? "", qty: it.qty || 1, text, type, position, font: null, orig: null, from: from.length ? from : [tr("ยังไม่มีคำสั่ง", "No instruction yet")] });
     });
   }
   return { lines, skipped };
@@ -79,7 +81,7 @@ function buildLines(rows: EngravePreviewRow[]): { lines: Line[]; skipped: number
 
 async function jsonOrThrow<T>(res: Response): Promise<T> {
   const j = (await res.json().catch(() => ({}))) as T & { error?: string };
-  if (!res.ok) throw Object.assign(new Error(j.error || "บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง"), { status: res.status, body: j });
+  if (!res.ok) throw Object.assign(new Error(j.error || tr("บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง", "Save failed. Please try again.")), { status: res.status, body: j });
   return j;
 }
 
@@ -90,6 +92,7 @@ export function EngravePrintPreview({ open, rows, canEdit, onClose, onSaved }: {
   onSaved: () => void;
 }) {
   const toast = useToast();
+  const t = useT();
   const narrow = useMediaQuery("(max-width: 767px)");
   const [lines, setLines] = useState<Line[]>([]);
   const [skipped, setSkipped] = useState(0);
@@ -117,11 +120,11 @@ export function EngravePrintPreview({ open, rows, canEdit, onClose, onSaved }: {
   }, [open, rows]);
 
   const status = (l: Line) => {
-    const t = l.text.trim();
-    if (!t) return { ok: false, msg: "ยังไม่มีชื่อ · ไม่พิมพ์" };
-    const bad = invalidEngraveChars(t, specials);
-    if (bad.length) return { ok: false, msg: `เครื่องสลักทำไม่ได้: ${bad.join(" ")}` };
-    if (splitEngraveChars(t).join("").length < t.length) return { ok: false, msg: `ยาวเกิน ${ENGRAVE_MAX_CHARS} ตัว` };
+    const txt = l.text.trim();
+    if (!txt) return { ok: false, msg: t("ยังไม่มีชื่อ · ไม่พิมพ์", "No name yet · won't print") };
+    const bad = invalidEngraveChars(txt, specials);
+    if (bad.length) return { ok: false, msg: t(`เครื่องสลักทำไม่ได้: ${bad.join(" ")}`, `Machine can't engrave: ${bad.join(" ")}`) };
+    if (splitEngraveChars(txt).join("").length < txt.length) return { ok: false, msg: t(`ยาวเกิน ${ENGRAVE_MAX_CHARS} ตัว`, `Over ${ENGRAVE_MAX_CHARS} characters`) };
     return { ok: true, msg: "" };
   };
   const ready = lines.filter((l) => status(l).ok);
@@ -168,18 +171,21 @@ export function EngravePrintPreview({ open, rows, canEdit, onClose, onSaved }: {
     }
     if (created.length || reverted.length) {
       onSaved();
-      toast.undo(`บันทึกแล้ว${created.length ? ` · สร้างคำสั่งใหม่ ${created.length}` : ""}${reverted.length ? ` · แก้ ${reverted.length}` : ""}`, async () => {
+      toast.undo(t(
+        `บันทึกแล้ว${created.length ? ` · สร้างคำสั่งใหม่ ${created.length}` : ""}${reverted.length ? ` · แก้ ${reverted.length}` : ""}`,
+        `Saved${created.length ? ` · ${created.length} new instructions` : ""}${reverted.length ? ` · ${reverted.length} edited` : ""}`,
+      ), async () => {
         if (created.length) await apiFetch("/api/order-ops", { method: "DELETE", body: JSON.stringify({ t: "instructions", ids: created }) });
         for (const r of reverted) await apiFetch("/api/order-ops", { method: "PATCH", body: JSON.stringify({ t: "instructions", id: r.id, patch: r.patch }) });
         onSaved();
       }, { ms: 10000 });
     }
-    if (errors.length) { toast.error(`บันทึกไม่ได้ ${errors.length} รายการ — ${errors[0]}`); return printIds.length ? printIds : null; }
+    if (errors.length) { toast.error(t(`บันทึกไม่ได้ ${errors.length} รายการ — ${errors[0]}`, `Couldn't save ${errors.length} items — ${errors[0]}`)); return printIds.length ? printIds : null; }
     return printIds;
   };
 
   const run = async (print: boolean) => {
-    if (!ready.length) { toast.warning("ยังไม่มีรายการที่พร้อมพิมพ์ — ใส่ชื่อที่จะสลักก่อน"); return; }
+    if (!ready.length) { toast.warning(t("ยังไม่มีรายการที่พร้อมพิมพ์ — ใส่ชื่อที่จะสลักก่อน", "Nothing ready to print — enter the name to engrave first")); return; }
     // เปิดหน้าต่างพิมพ์ไว้ก่อนในจังหวะกดปุ่ม (ถ้ารอบันทึกเสร็จค่อยเปิด เบราว์เซอร์จะบล็อก)
     const w = print ? window.open("about:blank", "_blank") : null;
     setBusy(true);
@@ -203,30 +209,30 @@ export function EngravePrintPreview({ open, rows, canEdit, onClose, onSaved }: {
   const missing = lines.length - ready.length;
 
   return (
-    <ERPModal open={open} onClose={onClose} title={`ตรวจก่อนพิมพ์ใบสลัก · ${lines.length} รายการ · พร้อม ${ready.length}`} size="xl" storageKey="order-ops-engrave-preview"
+    <ERPModal open={open} onClose={onClose} title={t(`ตรวจก่อนพิมพ์ใบสลัก · ${lines.length} รายการ · พร้อม ${ready.length}`, `Check before printing engrave sheets · ${lines.length} items · ${ready.length} ready`)} size="xl" storageKey="order-ops-engrave-preview"
       hasUnsavedChanges={dirty && !busy} closeOnBackdrop={false}
       footer={
         <div className="flex flex-wrap items-center justify-end gap-2">
           {cardIds.length > 0 && (
-            <label className="mr-auto inline-flex items-center gap-1.5 text-sm text-slate-700"><input type="checkbox" checked={withCards} onChange={(e) => setWithCards(e.target.checked)} /> <Icon value="i:gift-card" /> พิมพ์การ์ดด้วย ({cardIds.length})</label>
+            <label className="mr-auto inline-flex items-center gap-1.5 text-sm text-slate-700"><input type="checkbox" checked={withCards} onChange={(e) => setWithCards(e.target.checked)} /> <Icon value="i:gift-card" /> {t("พิมพ์การ์ดด้วย", "Also print cards")} ({cardIds.length})</label>
           )}
-          <button type="button" onClick={onClose} className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50">ยกเลิก</button>
-          {canEdit && <button type="button" disabled={busy} onClick={() => void run(false)} className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50">บันทึกอย่างเดียว</button>}
-          <button type="button" disabled={busy} onClick={() => void run(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-900 px-4 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"><Icon value="i:printer" /> {busy ? "กำลังบันทึก…" : `${canEdit ? "บันทึกแล้วพิมพ์" : "พิมพ์"} ${ready.length} ใบ`}</button>
+          <button type="button" onClick={onClose} className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50">{t("ยกเลิก", "Cancel")}</button>
+          {canEdit && <button type="button" disabled={busy} onClick={() => void run(false)} className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50">{t("บันทึกอย่างเดียว", "Save only")}</button>}
+          <button type="button" disabled={busy} onClick={() => void run(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-900 px-4 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"><Icon value="i:printer" /> {busy ? t("กำลังบันทึก…", "Saving…") : canEdit ? t(`บันทึกแล้วพิมพ์ ${ready.length} ใบ`, `Save & print ${ready.length} sheets`) : t(`พิมพ์ ${ready.length} ใบ`, `Print ${ready.length} sheets`)}</button>
         </div>
       }>
       {!lines.length ? (
-        <p className="py-8 text-center text-sm text-slate-500">ออเดอร์ที่เลือกไม่มีงานสลักชื่อ</p>
+        <p className="py-8 text-center text-sm text-slate-500">{t("ออเดอร์ที่เลือกไม่มีงานสลักชื่อ", "The selected orders have no name engraving")}</p>
       ) : (
         <div className="space-y-2">
           {(missing > 0 || skipped > 0) && (
             <p className="rounded-lg bg-rose-50 px-3 py-2 text-[13px] text-rose-700">
-              {missing > 0 && <>{missing} รายการยังไม่พร้อม (ไม่มีชื่อ / มีตัวที่สลักไม่ได้) — แก้ตรงนี้ได้เลย ไม่งั้นจะข้ามตอนพิมพ์</>}
+              {missing > 0 && t(`${missing} รายการยังไม่พร้อม (ไม่มีชื่อ / มีตัวที่สลักไม่ได้) — แก้ตรงนี้ได้เลย ไม่งั้นจะข้ามตอนพิมพ์`, `${missing} items not ready (no name / characters that can't be engraved) — fix them here, or they'll be skipped when printing`)}
               {missing > 0 && skipped > 0 && " · "}
-              {skipped > 0 && <>ข้าม {skipped} แถวที่ไม่มีงานสลัก</>}
+              {skipped > 0 && t(`ข้าม ${skipped} แถวที่ไม่มีงานสลัก`, `Skipped ${skipped} rows with no engraving`)}
             </p>
           )}
-          {!canEdit && <p className="text-[12px] text-slate-500">คุณไม่มีสิทธิ์แก้คำสั่ง — พิมพ์ได้เฉพาะรายการที่มีคำสั่งและชื่อแล้ว</p>}
+          {!canEdit && <p className="text-[12px] text-slate-500">{t("คุณไม่มีสิทธิ์แก้คำสั่ง — พิมพ์ได้เฉพาะรายการที่มีคำสั่งและชื่อแล้ว", "You can't edit instructions — only items that already have an instruction and a name can be printed")}</p>}
           <div className={narrow ? "space-y-2" : "grid grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)] gap-3"}>
             <div className="space-y-2">
               {lines.map((l, i) => {
@@ -241,12 +247,12 @@ export function EngravePrintPreview({ open, rows, canEdit, onClose, onSaved }: {
                       {!st.ok && <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-700">{st.msg}</span>}
                     </div>
                     <div className={narrow ? "grid grid-cols-2 gap-1.5" : "grid grid-cols-[1.6fr_1fr_1fr] gap-1.5"}>
-                      <input value={l.text} disabled={!canEdit} onFocus={() => setCur(i)} onChange={(e) => patch(i, { text: e.target.value })} placeholder="ชื่อที่จะสลัก" aria-label={`ชื่อที่จะสลัก ${l.order_no}`} className={`${field} ${narrow ? "col-span-2" : ""} ${!st.ok && l.text ? "border-rose-300" : ""}`} />
-                      <select value={l.type} disabled={!canEdit} onFocus={() => setCur(i)} onChange={(e) => patch(i, { type: e.target.value })} aria-label="รูปแบบสลัก" className={field}>
-                        {ENGRAVE_TYPES.map((t) => <option key={t}>{t}</option>)}
+                      <input value={l.text} disabled={!canEdit} onFocus={() => setCur(i)} onChange={(e) => patch(i, { text: e.target.value })} placeholder={t("ชื่อที่จะสลัก", "Name to engrave")} aria-label={t(`ชื่อที่จะสลัก ${l.order_no}`, `Name to engrave ${l.order_no}`)} className={`${field} ${narrow ? "col-span-2" : ""} ${!st.ok && l.text ? "border-rose-300" : ""}`} />
+                      <select value={l.type} disabled={!canEdit} onFocus={() => setCur(i)} onChange={(e) => patch(i, { type: e.target.value })} aria-label={t("รูปแบบสลัก", "Engrave style")} className={field}>
+                        {ENGRAVE_TYPES.map((x) => <option key={x} value={x}>{t(x, ENGRAVE_TYPE_EN[x])}</option>)}
                       </select>
-                      <select value={l.position} disabled={!canEdit} onFocus={() => setCur(i)} onChange={(e) => patch(i, { position: e.target.value })} aria-label="ตำแหน่งสลัก" className={field}>
-                        {ENGRAVE_POSITIONS.map((t) => <option key={t}>{t}</option>)}
+                      <select value={l.position} disabled={!canEdit} onFocus={() => setCur(i)} onChange={(e) => patch(i, { position: e.target.value })} aria-label={t("ตำแหน่งสลัก", "Engrave position")} className={field}>
+                        {ENGRAVE_POSITIONS.map((x) => <option key={x} value={x}>{t(x, ENGRAVE_POSITION_EN[x])}</option>)}
                       </select>
                     </div>
                     {narrow && <div className="mt-2 overflow-hidden" style={{ zoom: 0.42 }}><EngraveSheet r={{ order_no: l.order_no, engrave_text: l.text, engrave_type: l.type, engrave_position: l.position, engrave_font: l.font }} specials={specials} /></div>}
@@ -256,7 +262,7 @@ export function EngravePrintPreview({ open, rows, canEdit, onClose, onSaved }: {
             </div>
             {!narrow && line && (
               <div className="sticky top-0 self-start">
-                <p className="mb-1 text-[12px] text-slate-500">ตัวอย่างที่จะพิมพ์ · {line.order_no}</p>
+                <p className="mb-1 text-[12px] text-slate-500">{t("ตัวอย่างที่จะพิมพ์", "Print preview")} · {line.order_no}</p>
                 <div className={`overflow-hidden rounded-lg border border-slate-200 bg-white p-2 ${status(line).ok ? "" : "opacity-60"}`}>
                   <div style={{ zoom: 0.62 }}><EngraveSheet r={{ order_no: line.order_no, engrave_text: line.text, engrave_type: line.type, engrave_position: line.position, engrave_font: line.font }} specials={specials}
                     aside={lineLook && engraveLookReady(lineLook) ? <EngraveLookImage look={lineLook} text={line.text} type={line.type} position={line.position} font={line.font} className="w-full" bare /> : undefined} /></div>

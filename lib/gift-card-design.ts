@@ -105,6 +105,22 @@ export const CARD_TEXT_MAX = 600;
 export const FONT_SIZE_MIN = 4;
 export const FONT_SIZE_MAX = 160;
 
+/** 🌐 ป้ายอังกฤษของ CARD_SIZES / CARD_FONTS / STICKERS (ตามคีย์ / family) — เพิ่มรายการใหม่ต้องใส่อังกฤษที่นี่ด้วย (เทสต์ gift-card-design-en ตรวจ) */
+export const CARD_SIZE_LABEL_EN: Record<string, string> = { a6: "A6 landscape (14.8 × 10.5 cm)", a6p: "A6 portrait (10.5 × 14.8 cm)", a7: "A7 (10.5 × 7.4 cm)", card: "Business card (9 × 5.5 cm)", square: "Square (10 × 10 cm)" };
+export const CARD_FONT_LABEL_EN: Record<string, string> = {
+  Charm: "Charm (sweet handwriting)", Charmonman: "Charmonman (brush script)", Itim: "Itim (cute)", Sriracha: "Sriracha (pen)", Mali: "Mali (rounded)",
+  Sarabun: "Sarabun (plain)", Kanit: "Kanit (modern)", Prompt: "Prompt (clean)", Mitr: "Mitr (soft bold)", Pridi: "Pridi (elegant serif)",
+  Trirong: "Trirong (classic)", Chonburi: "Chonburi (display)", Niramit: "Niramit (light)", "Great Vibes": "Great Vibes (elegant script)",
+  "Dancing Script": "Dancing Script (script)", Pacifico: "Pacifico (fun)", "Playfair Display": "Playfair Display (elegant)",
+  "Cormorant Garamond": "Cormorant (classic)", Montserrat: "Montserrat (plain)", "Bebas Neue": "Bebas Neue (headline)",
+};
+
+export const STICKER_LABEL_EN: Record<string, string> = {
+  heart: "Heart", "heart-line": "Heart outline", hearts: "Two hearts", bow: "Bow", balloon: "Balloon", balloons: "Balloon bunch", star: "Star",
+  sparkle: "Sparkle", flower: "Flower", cake: "Cake", gift: "Gift box", crown: "Crown", leaf: "Leaf", confetti: "Confetti",
+};
+
+
 /** ขนาดการ์ดสำเร็จรูป (ชุดเดียวกับเว็บร้าน lib/website-gift-cards GIFT_SIZE_PRESETS + แนวตั้ง) */
 export const CARD_SIZES: { key: string; label: string; w: number; h: number }[] = [
   { key: "a6", label: "A6 แนวนอน (14.8 × 10.5 ซม.)", w: 148, h: 105 },
@@ -848,9 +864,9 @@ export function cardsA5x4Html(slots: (CardDoc | null)[], opts: { r2ToUrl: (key: 
 }
 
 /** ป้ายสถานะการ์ด */
-export function cardStatus(c: { printed_at?: string | null; hand_written_at?: string | null } | null | undefined): { key: "none" | "draft" | "printed" | "written"; label: string; tone: "danger" | "accent" | "success" } {
-  if (!c) return { key: "none", label: "ยังไม่เขียน", tone: "danger" };
-  if (c.hand_written_at) return { key: "written", label: "เขียนมือแล้ว", tone: "success" };
-  if (c.printed_at) return { key: "printed", label: "พิมพ์แล้ว", tone: "success" };
-  return { key: "draft", label: "ร่างไว้", tone: "accent" };
+export function cardStatus(c: { printed_at?: string | null; hand_written_at?: string | null } | null | undefined): { key: "none" | "draft" | "printed" | "written"; label: string; label_en: string; tone: "danger" | "accent" | "success" } {
+  if (!c) return { key: "none", label: "ยังไม่เขียน", label_en: "Not written", tone: "danger" };
+  if (c.hand_written_at) return { key: "written", label: "เขียนมือแล้ว", label_en: "Hand-written", tone: "success" };
+  if (c.printed_at) return { key: "printed", label: "พิมพ์แล้ว", label_en: "Printed", tone: "success" };
+  return { key: "draft", label: "ร่างไว้", label_en: "Draft", tone: "accent" };
 }

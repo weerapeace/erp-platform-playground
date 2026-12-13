@@ -10,6 +10,7 @@
 //   - ชนิดการ์ด (ธรรมดา/พิเศษ) = ป้ายอ่านอย่างเดียว เปลี่ยนในหน้าแก้เท่านั้น (เอาปุ่ม "เป็นพิเศษ/เป็นธรรมดา" ออก)
 //   แม่แบบในตัวที่ถูกลบ/เลื่อน = สร้าง "ฉบับแทน" ให้ในฐานข้อมูล (API materializeBuiltin) · ทุกการกระทำลงประวัติ
 // API /api/order-gift-cards · กติกา lib/gift-card-design
+// 2 ภาษา: useT() ในคอมโพเนนต์ · tr() ในตัวช่วยนอกคอมโพเนนต์ · ชื่อกลุ่ม "ไม่มีกลุ่ม" เป็นค่าข้อมูล (ส่ง API) แปลแค่ตอนแสดง
 // ============================================================
 
 import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
@@ -20,9 +21,11 @@ import { Popover } from "@/components/popover";
 import { askConfirm, askText } from "@/components/modal/ask-dialog";
 import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
+import { useT } from "@/components/i18n";
 import { CardPreview, useCardFonts, type UploadedFont } from "@/components/card-designer";
 import { apiFetch } from "@/lib/api";
 import { formatDateTime } from "@/lib/date";
+import { tr } from "@/lib/lang";
 import { acceptsMessage, foldLine, groupTemplates, isFolded, isSpecialTemplate, type CardDoc } from "@/lib/gift-card-design";
 
 type Tpl = { id: string; name: string; brand_id: string | null; doc: CardDoc; is_default: boolean; is_special?: boolean | null; builtin: boolean; group?: string | null; sort_order?: number; replaces_builtin?: string | null; updated_at: string | null; updated_by_name: string | null; deleted_at: string | null };
@@ -32,7 +35,7 @@ const NO_GROUP = "ไม่มีกลุ่ม";
 async function gcJson<T = Record<string, unknown>>(url: string, init?: RequestInit): Promise<T> {
   const res = await apiFetch(url, init);
   const j = (await res.json().catch(() => ({}))) as T & { error?: string };
-  if (!res.ok) throw new Error(j.error || "ทำรายการไม่สำเร็จ ลองใหม่อีกครั้ง");
+  if (!res.ok) throw new Error(j.error || tr("ทำรายการไม่สำเร็จ ลองใหม่อีกครั้ง", "Something went wrong. Please try again."));
   return j;
 }
 const post = <T = Record<string, unknown>,>(body: Record<string, unknown>) => gcJson<T>("/api/order-gift-cards", { method: "POST", body: JSON.stringify(body) });
@@ -46,6 +49,7 @@ export function GiftTemplates({ part = "templates", reloadKey = 0, onChanged }: 
 }
 
 function TemplateList({ reloadKey, onChanged }: { reloadKey: number; onChanged?: () => void }) {
+  const t = useT();
   const toast = useToast();
   const router = useRouter();
   const [tpls, setTpls] = useState<Tpl[] | null>(null);
@@ -64,8 +68,10 @@ function TemplateList({ reloadKey, onChanged }: { reloadKey: number; onChanged?:
   useEffect(() => { void load(); }, [load, reloadKey]);
   const changed = () => { void load(); onChangedRef.current?.(); };
 
-  const groups = tpls ? groupTemplates(tpls.filter((t) => !t.builtin), tpls.filter((t) => t.builtin)) : [];
+  const groups = tpls ? groupTemplates(tpls.filter((tp) => !tp.builtin), tpls.filter((tp) => tp.builtin)) : [];
   const groupNames = groups.map((g) => g.group);
+  /** ชื่อกลุ่มที่แสดง — "ไม่มีกลุ่ม" เป็นค่าข้อมูล แปลแค่ตอนแสดง */
+  const groupLabel = (g: string) => (g === NO_GROUP ? t("ไม่มีกลุ่ม", "No group") : g);
   // ลำดับมีผลแค่ภายในกลุ่ม → เริ่มที่ 0 ทุกครั้ง (10, 20, 30…) ย้อนกลับได้ตรงตัว
   const baseOf = (_items: Tpl[]) => 0;
 
@@ -75,11 +81,11 @@ function TemplateList({ reloadKey, onChanged }: { reloadKey: number; onChanged?:
   /** ย้ายใบ id ไปกลุ่ม toGroup ตำแหน่ง toIndex (ไม่ใส่ = ท้ายกลุ่ม) — ย้อนกลับได้ */
   const moveTo = async (id: string, toGroup: string, toIndex?: number) => {
     if (busy) return;
-    const src = groups.find((g) => g.items.some((t) => t.id === id));
+    const src = groups.find((g) => g.items.some((tp) => tp.id === id));
     if (!src) return;
     const dest = groups.find((g) => g.group === toGroup) ?? { group: toGroup, items: [] as Tpl[] };
-    const srcBefore = src.items.map((t) => t.id);
-    const destBefore = dest.items.map((t) => t.id);
+    const srcBefore = src.items.map((tp) => tp.id);
+    const destBefore = dest.items.map((tp) => tp.id);
     const destNext = destBefore.filter((x) => x !== id);
     const at = toIndex == null ? destNext.length : Math.max(0, Math.min(toIndex, destNext.length));
     destNext.splice(at, 0, id);
@@ -93,8 +99,8 @@ function TemplateList({ reloadKey, onChanged }: { reloadKey: number; onChanged?:
       const srcBase = baseOf(src.items);
       if (src.group !== toGroup) srcMap = await saveOrder(src.group, srcBefore.filter((x) => x !== id).map(m), srcBase).catch(() => ({}));
       changed();
-      const t = tpls?.find((x) => x.id === id);
-      toast.undo(src.group === toGroup ? `เลื่อน "${t?.name ?? ""}" แล้ว` : `ย้าย "${t?.name ?? ""}" ไปกลุ่ม ${toGroup} แล้ว`, async () => {
+      const name = tpls?.find((x) => x.id === id)?.name ?? "";
+      toast.undo(src.group === toGroup ? t(`เลื่อน "${name}" แล้ว`, `Moved "${name}"`) : t(`ย้าย "${name}" ไปกลุ่ม ${toGroup} แล้ว`, `Moved "${name}" to group ${groupLabel(toGroup)}`), async () => {
         const mm = (x: string) => srcMap[x] ?? map[x] ?? x;
         if (src.group !== toGroup) await saveOrder(toGroup, destBefore.map(mm), destBase);
         await saveOrder(src.group, srcBefore.map(mm), srcBase);
@@ -104,41 +110,44 @@ function TemplateList({ reloadKey, onChanged }: { reloadKey: number; onChanged?:
     finally { setBusy(false); }
   };
   const moveToNewGroup = async (id: string) => {
-    const to = (await askText({ title: "ย้ายไปกลุ่มใหม่", message: "ชื่อกลุ่มใหม่", required: true, confirmText: "ย้าย" }))?.trim();
+    const to = (await askText({ title: t("ย้ายไปกลุ่มใหม่", "Move to new group"), message: t("ชื่อกลุ่มใหม่", "New group name"), required: true, confirmText: t("ย้าย", "Move") }))?.trim();
     if (to) void moveTo(id, to);
   };
-  const copy = async (t: Tpl) => {
-    try { const j = await post<{ id: string }>({ action: "template_copy", from: t.id }); router.push(`/order-ops/gift-cards/template?id=${j.id}`); }
+  const copy = async (tp: Tpl) => {
+    try { const j = await post<{ id: string }>({ action: "template_copy", from: tp.id }); router.push(`/order-ops/gift-cards/template?id=${j.id}`); }
     catch (e) { toast.error((e as Error).message); }
   };
-  const remove = async (t: Tpl) => {
+  const remove = async (tp: Tpl) => {
     let cards = 0;
-    try { cards = (await gcJson<{ cards: number }>(`/api/order-gift-cards?view=template_usage&ids=${encodeURIComponent(t.id)}`)).cards; } catch { /* นับไม่ได้ = ไม่เตือน */ }
+    try { cards = (await gcJson<{ cards: number }>(`/api/order-gift-cards?view=template_usage&ids=${encodeURIComponent(tp.id)}`)).cards; } catch { /* นับไม่ได้ = ไม่เตือน */ }
     if (cards > 0 && !(await askConfirm({
-      title: `ลบแม่แบบ "${t.name}"?`,
-      message: `แม่แบบนี้ใช้กับการ์ดไปแล้ว ${cards.toLocaleString("th-TH")} ใบ — การ์ดเก่ายังเปิดและพิมพ์ซ้ำได้ตามเดิม (เก็บหน้าตาไว้ในการ์ดแล้ว) · ใบใหม่จะเลือกแม่แบบนี้ไม่ได้ · กู้คืนได้จากถังขยะแม่แบบ`,
-      confirmText: "ย้ายลงถังขยะ", variant: "danger",
+      title: t(`ลบแม่แบบ "${tp.name}"?`, `Delete template "${tp.name}"?`),
+      message: t(
+        `แม่แบบนี้ใช้กับการ์ดไปแล้ว ${cards.toLocaleString("th-TH")} ใบ — การ์ดเก่ายังเปิดและพิมพ์ซ้ำได้ตามเดิม (เก็บหน้าตาไว้ในการ์ดแล้ว) · ใบใหม่จะเลือกแม่แบบนี้ไม่ได้ · กู้คืนได้จากถังขยะแม่แบบ`,
+        `This template is already used on ${cards.toLocaleString("en-US")} cards — old cards can still be opened and reprinted (their design is saved in the card) · New cards can't use this template · You can restore it from the template trash`,
+      ),
+      confirmText: t("ย้ายลงถังขยะ", "Move to trash"), variant: "danger",
     }))) return;
     try {
-      const r = await del({ kind: "template", ids: [t.id] });
+      const r = await del({ kind: "template", ids: [tp.id] });
       changed();
-      toast.undo(`ย้าย "${t.name}" ลงถังขยะแล้ว`, async () => { await del({ kind: "template", ids: r.ids ?? [t.id], restore: true }); changed(); });
+      toast.undo(t(`ย้าย "${tp.name}" ลงถังขยะแล้ว`, `Moved "${tp.name}" to trash`), async () => { await del({ kind: "template", ids: r.ids ?? [tp.id], restore: true }); changed(); });
     } catch (e) { toast.error((e as Error).message); }
   };
-  const resetBuiltin = async (t: Tpl) => {
+  const resetBuiltin = async (tp: Tpl) => {
     try {
-      const r = await post<{ builtin: string }>({ action: "template_reset_builtin", id: t.id });
+      const r = await post<{ builtin: string }>({ action: "template_reset_builtin", id: tp.id });
       changed();
-      toast.undo(`คืนค่าเดิม "${t.name}" แล้ว (ฉบับที่แก้อยู่ในถังขยะ)`, async () => { await post({ action: "template_unreset", id: t.id, builtin: r.builtin }); changed(); });
+      toast.undo(t(`คืนค่าเดิม "${tp.name}" แล้ว (ฉบับที่แก้อยู่ในถังขยะ)`, `Restored original "${tp.name}" (edited version is in the trash)`), async () => { await post({ action: "template_unreset", id: tp.id, builtin: r.builtin }); changed(); });
     } catch (e) { toast.error((e as Error).message); }
   };
   const renameGroup = async (from: string) => {
-    const to = (await askText({ title: "เปลี่ยนชื่อกลุ่ม", message: "ชื่อกลุ่มใหม่ (ทุกแม่แบบในกลุ่มย้ายตาม)", initial: from, required: true, confirmText: "เปลี่ยนชื่อ" }))?.trim();
+    const to = (await askText({ title: t("เปลี่ยนชื่อกลุ่ม", "Rename group"), message: t("ชื่อกลุ่มใหม่ (ทุกแม่แบบในกลุ่มย้ายตาม)", "New group name (all templates in the group move with it)"), initial: from, required: true, confirmText: t("เปลี่ยนชื่อ", "Rename") }))?.trim();
     if (!to || to === from) return;
     try {
       await post({ action: "template_group_rename", from, to });
       changed();
-      toast.undo(`เปลี่ยนชื่อกลุ่มเป็น "${to}" แล้ว`, async () => { await post({ action: "template_group_rename", from: to, to: from }); changed(); });
+      toast.undo(t(`เปลี่ยนชื่อกลุ่มเป็น "${to}" แล้ว`, `Renamed group to "${to}"`), async () => { await post({ action: "template_group_rename", from: to, to: from }); changed(); });
     } catch (e) { toast.error((e as Error).message); }
   };
 
@@ -151,28 +160,29 @@ function TemplateList({ reloadKey, onChanged }: { reloadKey: number; onChanged?:
 
   if (err) return <ErrorState title={err} onRetry={load} />;
   if (!tpls) return <LoadingState />;
-  const pass = (t: Tpl) => (kind === "msg" ? acceptsMessage(t.doc) : kind === "fixed" ? !acceptsMessage(t.doc) : kind === "fold" ? isFolded(t.doc) : kind === "special" ? isSpecialTemplate(t) : true);
+  const pass = (tp: Tpl) => (kind === "msg" ? acceptsMessage(tp.doc) : kind === "fixed" ? !acceptsMessage(tp.doc) : kind === "fold" ? isFolded(tp.doc) : kind === "special" ? isSpecialTemplate(tp) : true);
   const iconBtn = "inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 text-slate-500 hover:bg-slate-50 disabled:opacity-30";
   const textBtn = "inline-flex h-7 items-center rounded-md border border-slate-200 px-2 text-[12px] hover:bg-slate-50";
+  const changeTypeHint = t("เปลี่ยนชนิดในหน้าแก้", "Change the type on the edit page");
   return (
     <div>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <p className="text-[12px] text-slate-500">ออกแบบครั้งเดียว ใบต่อไปพนักงานแก้แค่ข้อความ · ลากด้ามจับ ⋮⋮ หรือกด ▲▼ เพื่อเลื่อนลำดับ (บันทึกเอง ย้อนได้) · เลข 1, 2, 3 = ลำดับที่พนักงานเห็นตอนเลือกการ์ด</p>
-        <Popover align="right" panelClassName="w-64 p-1.5 text-[13px]" trigger={(toggle) => <button type="button" onClick={toggle} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-violet-600 px-3 text-sm font-medium text-white hover:bg-violet-700"><Icon value="i:plus" /> ออกแบบแม่แบบใหม่</button>}>
+        <p className="text-[12px] text-slate-500">{t("ออกแบบครั้งเดียว ใบต่อไปพนักงานแก้แค่ข้อความ · ลากด้ามจับ ⋮⋮ หรือกด ▲▼ เพื่อเลื่อนลำดับ (บันทึกเอง ย้อนได้) · เลข 1, 2, 3 = ลำดับที่พนักงานเห็นตอนเลือกการ์ด", "Design once — after that staff only edit the message · Drag the ⋮⋮ handle or press ▲▼ to reorder (saves automatically, can be undone) · Numbers 1, 2, 3 = the order staff see when picking a card")}</p>
+        <Popover align="right" panelClassName="w-64 p-1.5 text-[13px]" trigger={(toggle) => <button type="button" onClick={toggle} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-violet-600 px-3 text-sm font-medium text-white hover:bg-violet-700"><Icon value="i:plus" /> {t("ออกแบบแม่แบบใหม่", "Design new template")}</button>}>
           {() => (
             <div className="space-y-0.5">
-              <Link href="/order-ops/gift-cards/template" className="block rounded px-2 py-1.5 hover:bg-slate-50"><b className="font-medium">การ์ดแผ่นเดียว</b><span className="block text-[11px] text-slate-500">ขนาด A6 / นามบัตร / กำหนดเอง</span></Link>
-              <Link href="/order-ops/gift-cards/template?new=fold-side" className="block rounded px-2 py-1.5 hover:bg-slate-50"><b className="font-medium">การ์ดพับ A6 · พับข้าง</b><span className="block text-[11px] text-slate-500">กระดาษ A5 พับครึ่ง เปิดแบบหนังสือ · ข้อความลูกค้าอยู่ด้านใน</span></Link>
-              <Link href="/order-ops/gift-cards/template?new=fold-top" className="block rounded px-2 py-1.5 hover:bg-slate-50"><b className="font-medium">การ์ดพับ A6 · พับบน</b><span className="block text-[11px] text-slate-500">กระดาษ A5 พับครึ่ง เปิดขึ้น · ข้อความลูกค้าอยู่ด้านใน</span></Link>
+              <Link href="/order-ops/gift-cards/template" className="block rounded px-2 py-1.5 hover:bg-slate-50"><b className="font-medium">{t("การ์ดแผ่นเดียว", "Single card")}</b><span className="block text-[11px] text-slate-500">{t("ขนาด A6 / นามบัตร / กำหนดเอง", "A6 / business card / custom size")}</span></Link>
+              <Link href="/order-ops/gift-cards/template?new=fold-side" className="block rounded px-2 py-1.5 hover:bg-slate-50"><b className="font-medium">{t("การ์ดพับ A6 · พับข้าง", "A6 folded card · side fold")}</b><span className="block text-[11px] text-slate-500">{t("กระดาษ A5 พับครึ่ง เปิดแบบหนังสือ · ข้อความลูกค้าอยู่ด้านใน", "A5 paper folded in half, opens like a book · customer message inside")}</span></Link>
+              <Link href="/order-ops/gift-cards/template?new=fold-top" className="block rounded px-2 py-1.5 hover:bg-slate-50"><b className="font-medium">{t("การ์ดพับ A6 · พับบน", "A6 folded card · top fold")}</b><span className="block text-[11px] text-slate-500">{t("กระดาษ A5 พับครึ่ง เปิดขึ้น · ข้อความลูกค้าอยู่ด้านใน", "A5 paper folded in half, opens upward · customer message inside")}</span></Link>
             </div>
           )}
         </Popover>
       </div>
       <div className="mb-3 flex flex-wrap gap-1.5">
-        {([["", "ทั้งหมด"], ["msg", "ใส่ข้อความได้"], ["fixed", "ข้อความตายตัว"], ["fold", "การ์ดพับ"], ["special", "การ์ดพิเศษ"]] as const).map(([k, l]) => (
+        {([["", t("ทั้งหมด", "All")], ["msg", t("ใส่ข้อความได้", "Custom message")], ["fixed", t("ข้อความตายตัว", "Fixed text")], ["fold", t("การ์ดพับ", "Folded card")], ["special", t("การ์ดพิเศษ", "Special card")]] as const).map(([k, l]) => (
           <button key={k} type="button" onClick={() => setKind(k)} className={`h-7 rounded-full border px-3 text-[12px] ${kind === k ? "border-violet-300 bg-violet-50 text-violet-800" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>{l}</button>
         ))}
-        {kind && <span className="self-center text-[11px] text-slate-400">กำลังกรองอยู่ — กด &quot;ทั้งหมด&quot; เพื่อเลื่อนลำดับ</span>}
+        {kind && <span className="self-center text-[11px] text-slate-400">{t("กำลังกรองอยู่ — กด \"ทั้งหมด\" เพื่อเลื่อนลำดับ", "Filter is on — press \"All\" to reorder")}</span>}
       </div>
       {groups.map(({ group, items }) => {
         const shown = items.filter(pass);
@@ -184,61 +194,61 @@ function TemplateList({ reloadKey, onChanged }: { reloadKey: number; onChanged?:
             className={`mb-4 rounded-xl border bg-white p-3 transition-colors ${over === `g:${group}` && drag ? "border-violet-300 bg-violet-50/30" : "border-slate-200"}`}>
             <div className="mb-2 flex flex-wrap items-center gap-2">
               <Icon value="i:folder" />
-              <b className="text-sm font-semibold text-slate-800">{group}</b>
-              <span className="text-[12px] text-slate-400">{items.length} แบบ</span>
+              <b className="text-sm font-semibold text-slate-800">{groupLabel(group)}</b>
+              <span className="text-[12px] text-slate-400">{t(`${items.length} แบบ`, `${items.length} templates`)}</span>
               <span className="flex-1" />
-              {group !== NO_GROUP && items.some((t) => !t.builtin) && <button type="button" onClick={() => void renameGroup(group)} className={textBtn}>เปลี่ยนชื่อกลุ่ม</button>}
-              <Link href={`/order-ops/gift-cards/template?group=${encodeURIComponent(group === NO_GROUP ? "" : group)}`} className={`${textBtn} gap-1 text-slate-600`}><Icon value="i:plus" /> เพิ่มในกลุ่มนี้</Link>
+              {group !== NO_GROUP && items.some((tp) => !tp.builtin) && <button type="button" onClick={() => void renameGroup(group)} className={textBtn}>{t("เปลี่ยนชื่อกลุ่ม", "Rename group")}</button>}
+              <Link href={`/order-ops/gift-cards/template?group=${encodeURIComponent(group === NO_GROUP ? "" : group)}`} className={`${textBtn} gap-1 text-slate-600`}><Icon value="i:plus" /> {t("เพิ่มในกลุ่มนี้", "Add to this group")}</Link>
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {shown.map((t) => {
-                const i = items.indexOf(t);
-                const editedBuiltin = !!t.replaces_builtin;
+              {shown.map((tp) => {
+                const i = items.indexOf(tp);
+                const editedBuiltin = !!tp.replaces_builtin;
                 return (
-                  <div key={t.id}
-                    onDragOver={(e) => { if (drag && drag.id !== t.id) { e.preventDefault(); e.stopPropagation(); setOver(t.id); } }}
+                  <div key={tp.id}
+                    onDragOver={(e) => { if (drag && drag.id !== tp.id) { e.preventDefault(); e.stopPropagation(); setOver(tp.id); } }}
                     onDrop={(e) => onDrop(e, group, i)}
-                    className={`rounded-lg border p-2 transition ${drag?.id === t.id ? "opacity-40" : ""} ${over === t.id && drag ? "border-violet-400 ring-2 ring-violet-200" : "border-slate-200"}`}>
-                    <CardPreview doc={t.doc} maxHeight={130} marks fold={foldLine(t.doc)} />
+                    className={`rounded-lg border p-2 transition ${drag?.id === tp.id ? "opacity-40" : ""} ${over === tp.id && drag ? "border-violet-400 ring-2 ring-violet-200" : "border-slate-200"}`}>
+                    <CardPreview doc={tp.doc} maxHeight={130} marks fold={foldLine(tp.doc)} />
                     <div className="mt-2 flex items-center gap-1.5">
                       {!kind && (
-                        <span draggable onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", t.id); setDrag({ id: t.id, group }); }} onDragEnd={() => { setDrag(null); setOver(null); }}
-                          title="ลากเพื่อเลื่อนลำดับ / ย้ายกลุ่ม" aria-label="ลากเพื่อเลื่อนลำดับ" className="cursor-grab text-slate-400 hover:text-slate-600 active:cursor-grabbing"><Icon value="i:grip-vertical" /></span>
+                        <span draggable onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", tp.id); setDrag({ id: tp.id, group }); }} onDragEnd={() => { setDrag(null); setOver(null); }}
+                          title={t("ลากเพื่อเลื่อนลำดับ / ย้ายกลุ่ม", "Drag to reorder / move to another group")} aria-label={t("ลากเพื่อเลื่อนลำดับ", "Drag to reorder")} className="cursor-grab text-slate-400 hover:text-slate-600 active:cursor-grabbing"><Icon value="i:grip-vertical" /></span>
                       )}
                       <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-violet-50 text-[11px] font-medium text-violet-700">{i + 1}</span>
-                      <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-slate-800" title={t.name}>{t.name}</span>
+                      <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-slate-800" title={tp.name}>{tp.name}</span>
                       {!kind && <>
-                        <button type="button" disabled={busy || i === 0} onClick={() => void moveTo(t.id, group, i - 1)} aria-label="เลื่อนขึ้น" title="เลื่อนขึ้น" className={iconBtn}><Icon value="i:chevron-up" /></button>
-                        <button type="button" disabled={busy || i === items.length - 1} onClick={() => void moveTo(t.id, group, i + 1)} aria-label="เลื่อนลง" title="เลื่อนลง" className={iconBtn}><Icon value="i:chevron-down" /></button>
+                        <button type="button" disabled={busy || i === 0} onClick={() => void moveTo(tp.id, group, i - 1)} aria-label={t("เลื่อนขึ้น", "Move up")} title={t("เลื่อนขึ้น", "Move up")} className={iconBtn}><Icon value="i:chevron-up" /></button>
+                        <button type="button" disabled={busy || i === items.length - 1} onClick={() => void moveTo(tp.id, group, i + 1)} aria-label={t("เลื่อนลง", "Move down")} title={t("เลื่อนลง", "Move down")} className={iconBtn}><Icon value="i:chevron-down" /></button>
                       </>}
                     </div>
                     <div className="mt-1 flex flex-wrap gap-1">
-                      {acceptsMessage(t.doc) ? <span className="rounded-full bg-emerald-50 px-1.5 text-[10px] text-emerald-700">ใส่ข้อความได้</span> : <span className="rounded-full bg-slate-100 px-1.5 text-[10px] text-slate-500">ข้อความตายตัว</span>}
-                      {isFolded(t.doc) && <span className="rounded-full bg-sky-50 px-1.5 text-[10px] text-sky-700">การ์ดพับ A6</span>}
+                      {acceptsMessage(tp.doc) ? <span className="rounded-full bg-emerald-50 px-1.5 text-[10px] text-emerald-700">{t("ใส่ข้อความได้", "Custom message")}</span> : <span className="rounded-full bg-slate-100 px-1.5 text-[10px] text-slate-500">{t("ข้อความตายตัว", "Fixed text")}</span>}
+                      {isFolded(tp.doc) && <span className="rounded-full bg-sky-50 px-1.5 text-[10px] text-sky-700">{t("การ์ดพับ A6", "A6 folded card")}</span>}
                       {/* ชนิดการ์ด = ป้ายอ่านอย่างเดียว เปลี่ยนในหน้า "แก้" (สเปก 1.9) */}
-                      {isSpecialTemplate(t) ? <span className="rounded-full bg-violet-100 px-1.5 text-[10px] font-medium text-violet-800" title="เปลี่ยนชนิดในหน้าแก้">การ์ดพิเศษ</span> : <span className="rounded-full bg-slate-100 px-1.5 text-[10px] text-slate-500" title="เปลี่ยนชนิดในหน้าแก้">การ์ดธรรมดา</span>}
-                      {t.builtin && <span className="rounded bg-slate-100 px-1.5 text-[10px] text-slate-500">ในตัว</span>}
-                      {editedBuiltin && <span className="rounded bg-amber-50 px-1.5 text-[10px] text-amber-700">ในตัว · แก้แล้ว</span>}
-                      {t.is_default && <span className="rounded bg-emerald-50 px-1.5 text-[10px] text-emerald-700">หลัก</span>}
+                      {isSpecialTemplate(tp) ? <span className="rounded-full bg-violet-100 px-1.5 text-[10px] font-medium text-violet-800" title={changeTypeHint}>{t("การ์ดพิเศษ", "Special card")}</span> : <span className="rounded-full bg-slate-100 px-1.5 text-[10px] text-slate-500" title={changeTypeHint}>{t("การ์ดธรรมดา", "Standard card")}</span>}
+                      {tp.builtin && <span className="rounded bg-slate-100 px-1.5 text-[10px] text-slate-500">{t("ในตัว", "Built-in")}</span>}
+                      {editedBuiltin && <span className="rounded bg-amber-50 px-1.5 text-[10px] text-amber-700">{t("ในตัว · แก้แล้ว", "Built-in · edited")}</span>}
+                      {tp.is_default && <span className="rounded bg-emerald-50 px-1.5 text-[10px] text-emerald-700">{t("หลัก", "Default")}</span>}
                     </div>
                     <div className="mt-2 flex flex-wrap gap-1">
-                      <Link href={`/order-ops/gift-cards/template?id=${encodeURIComponent(t.id)}`} className={textBtn}>แก้</Link>
-                      <button type="button" onClick={() => void copy(t)} className={textBtn}>ทำสำเนา</button>
-                      <Popover align="right" panelClassName="w-52 p-1 text-[13px]" trigger={(toggle) => <button type="button" onClick={toggle} className={textBtn}>ย้ายกลุ่ม…</button>}>
+                      <Link href={`/order-ops/gift-cards/template?id=${encodeURIComponent(tp.id)}`} className={textBtn}>{t("แก้", "Edit")}</Link>
+                      <button type="button" onClick={() => void copy(tp)} className={textBtn}>{t("ทำสำเนา", "Duplicate")}</button>
+                      <Popover align="right" panelClassName="w-52 p-1 text-[13px]" trigger={(toggle) => <button type="button" onClick={toggle} className={textBtn}>{t("ย้ายกลุ่ม…", "Move to group…")}</button>}>
                         {(close) => (
                           <div className="max-h-64 overflow-y-auto">
-                            {groupNames.filter((g) => g !== group).map((g) => <button key={g} type="button" onClick={() => { close(); void moveTo(t.id, g); }} className="block w-full rounded px-2 py-1.5 text-left hover:bg-slate-50">{g}</button>)}
-                            <button type="button" onClick={() => { close(); void moveToNewGroup(t.id); }} className="block w-full rounded px-2 py-1.5 text-left text-violet-700 hover:bg-violet-50">+ กลุ่มใหม่…</button>
+                            {groupNames.filter((g) => g !== group).map((g) => <button key={g} type="button" onClick={() => { close(); void moveTo(tp.id, g); }} className="block w-full rounded px-2 py-1.5 text-left hover:bg-slate-50">{groupLabel(g)}</button>)}
+                            <button type="button" onClick={() => { close(); void moveToNewGroup(tp.id); }} className="block w-full rounded px-2 py-1.5 text-left text-violet-700 hover:bg-violet-50">{t("+ กลุ่มใหม่…", "+ New group…")}</button>
                           </div>
                         )}
                       </Popover>
-                      {editedBuiltin && <button type="button" onClick={() => void resetBuiltin(t)} className="h-7 rounded-md border border-amber-200 px-2 text-[12px] text-amber-700 hover:bg-amber-50">คืนค่าเดิม</button>}
-                      <button type="button" onClick={() => void remove(t)} className="h-7 rounded-md border border-rose-200 px-2 text-[12px] text-rose-600 hover:bg-rose-50">ลบ</button>
+                      {editedBuiltin && <button type="button" onClick={() => void resetBuiltin(tp)} className="h-7 rounded-md border border-amber-200 px-2 text-[12px] text-amber-700 hover:bg-amber-50">{t("คืนค่าเดิม", "Restore original")}</button>}
+                      <button type="button" onClick={() => void remove(tp)} className="h-7 rounded-md border border-rose-200 px-2 text-[12px] text-rose-600 hover:bg-rose-50">{t("ลบ", "Delete")}</button>
                     </div>
                   </div>
                 );
               })}
-              {drag && drag.group !== group && <div className="flex min-h-[4rem] items-center justify-center rounded-lg border-2 border-dashed border-violet-200 text-[12px] text-violet-500">วางที่นี่ = ย้ายมากลุ่มนี้</div>}
+              {drag && drag.group !== group && <div className="flex min-h-[4rem] items-center justify-center rounded-lg border-2 border-dashed border-violet-200 text-[12px] text-violet-500">{t("วางที่นี่ = ย้ายมากลุ่มนี้", "Drop here to move to this group")}</div>}
             </div>
           </div>
         );
@@ -249,6 +259,7 @@ function TemplateList({ reloadKey, onChanged }: { reloadKey: number; onChanged?:
 
 /** ถังขยะแม่แบบ — หัวข้อของตัวเองในหน้าตั้งค่า (ข้อเสนอ 3) · กู้คืนได้เสมอ */
 function TemplateTrash({ reloadKey, onChanged }: { reloadKey: number; onChanged?: () => void }) {
+  const t = useT();
   const toast = useToast();
   const [rows, setRows] = useState<Tpl[] | null>(null);
   const load = useCallback(async () => {
@@ -256,23 +267,23 @@ function TemplateTrash({ reloadKey, onChanged }: { reloadKey: number; onChanged?
     catch (e) { toast.error((e as Error).message); setRows([]); }
   }, [toast]);
   useEffect(() => { void load(); }, [load, reloadKey]);
-  const restore = async (t: Tpl) => {
+  const restore = async (tp: Tpl) => {
     try {
-      await del({ kind: "template", ids: [t.id], restore: true });
+      await del({ kind: "template", ids: [tp.id], restore: true });
       void load(); onChanged?.();
-      toast.undo(`กู้ "${t.name}" คืนแล้ว`, async () => { await del({ kind: "template", ids: [t.id] }); void load(); onChanged?.(); });
+      toast.undo(t(`กู้ "${tp.name}" คืนแล้ว`, `Restored "${tp.name}"`), async () => { await del({ kind: "template", ids: [tp.id] }); void load(); onChanged?.(); });
     } catch (e) { toast.error((e as Error).message); }
   };
   if (!rows) return <LoadingState />;
-  if (!rows.length) return <p className="rounded-lg bg-slate-50 p-3 text-[12px] text-slate-500">ถังขยะแม่แบบว่าง</p>;
+  if (!rows.length) return <p className="rounded-lg bg-slate-50 p-3 text-[12px] text-slate-500">{t("ถังขยะแม่แบบว่าง", "Template trash is empty")}</p>;
   return (
     <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-      {rows.map((t) => (
-        <div key={t.id} className="rounded-lg border border-slate-200 bg-white p-2">
-          <div className="opacity-60"><CardPreview doc={t.doc} maxHeight={90} fold={foldLine(t.doc)} /></div>
-          <p className="mt-1.5 truncate text-[12px] font-medium text-slate-700" title={t.name}>{t.name}</p>
-          <p className="text-[11px] text-slate-400">{t.replaces_builtin ? "แม่แบบในตัว · " : ""}ลบเมื่อ {t.deleted_at ? formatDateTime(t.deleted_at) : "—"}</p>
-          <button type="button" onClick={() => void restore(t)} className="mt-1.5 inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 px-2 text-[12px] text-sky-700 hover:bg-slate-50"><Icon value="i:arrow-back-up" /> กู้คืน</button>
+      {rows.map((tp) => (
+        <div key={tp.id} className="rounded-lg border border-slate-200 bg-white p-2">
+          <div className="opacity-60"><CardPreview doc={tp.doc} maxHeight={90} fold={foldLine(tp.doc)} /></div>
+          <p className="mt-1.5 truncate text-[12px] font-medium text-slate-700" title={tp.name}>{tp.name}</p>
+          <p className="text-[11px] text-slate-400">{tp.replaces_builtin ? t("แม่แบบในตัว · ", "Built-in template · ") : ""}{t("ลบเมื่อ", "Deleted")} {tp.deleted_at ? formatDateTime(tp.deleted_at) : "—"}</p>
+          <button type="button" onClick={() => void restore(tp)} className="mt-1.5 inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 px-2 text-[12px] text-sky-700 hover:bg-slate-50"><Icon value="i:arrow-back-up" /> {t("กู้คืน", "Restore")}</button>
         </div>
       ))}
     </div>
@@ -281,6 +292,7 @@ function TemplateTrash({ reloadKey, onChanged }: { reloadKey: number; onChanged?
 
 /** ฟอนต์ของแบรนด์ — อัปโหลด .ttf/.otf/.woff/.woff2 ใช้ในตัวออกแบบการ์ด */
 function BrandFonts() {
+  const t = useT();
   const toast = useToast();
   const [fonts, setFonts] = useState<Font[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -295,7 +307,7 @@ function BrandFonts() {
     try {
       await del({ kind: "font", ids: [f.id] });
       void load();
-      toast.undo(`ลบฟอนต์ "${f.name}" แล้ว`, async () => { await del({ kind: "font", ids: [f.id], restore: true }); void load(); });
+      toast.undo(t(`ลบฟอนต์ "${f.name}" แล้ว`, `Deleted font "${f.name}"`), async () => { await del({ kind: "font", ids: [f.id], restore: true }); void load(); });
     } catch (e) { toast.error((e as Error).message); }
   };
   const upload = async (f: File | undefined) => {
@@ -305,25 +317,26 @@ function BrandFonts() {
       const fd = new FormData(); fd.append("file", f);
       const res = await apiFetch("/api/order-gift-cards/fonts", { method: "POST", body: fd });
       const j = await res.json();
-      if (!res.ok) throw new Error(j.error || "อัปโหลดไม่สำเร็จ");
-      toast.success(`เพิ่มฟอนต์ "${j.font.name}" แล้ว`); void load();
+      if (!res.ok) throw new Error(j.error || t("อัปโหลดไม่สำเร็จ", "Upload failed"));
+      toast.success(t(`เพิ่มฟอนต์ "${j.font.name}" แล้ว`, `Added font "${j.font.name}"`)); void load();
     } catch (e) { toast.error((e as Error).message); }
     finally { setBusy(false); if (fontRef.current) fontRef.current.value = ""; }
   };
   return (
     <div>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <p className="text-[12px] text-slate-500">อัปโหลดไฟล์ .ttf / .otf / .woff / .woff2 (ไม่เกิน 4 MB) แล้วเลือกใช้ในตัวออกแบบได้ทันที · มีฟอนต์ Google ให้ 20 แบบอยู่แล้ว</p>
-        <button type="button" disabled={busy} onClick={() => fontRef.current?.click()} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"><Icon value="i:upload" /> {busy ? "กำลังอัปโหลด…" : "อัปโหลดฟอนต์"}</button>
+        <p className="text-[12px] text-slate-500">{t("อัปโหลดไฟล์ .ttf / .otf / .woff / .woff2 (ไม่เกิน 4 MB) แล้วเลือกใช้ในตัวออกแบบได้ทันที · มีฟอนต์ Google ให้ 20 แบบอยู่แล้ว", "Upload a .ttf / .otf / .woff / .woff2 file (max 4 MB) and use it in the card designer right away · 20 Google fonts are already included")}</p>
+        <button type="button" disabled={busy} onClick={() => fontRef.current?.click()} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"><Icon value="i:upload" /> {busy ? t("กำลังอัปโหลด…", "Uploading…") : t("อัปโหลดฟอนต์", "Upload font")}</button>
         <input ref={fontRef} type="file" accept=".ttf,.otf,.woff,.woff2" className="hidden" onChange={(e) => void upload(e.target.files?.[0])} />
       </div>
-      {!fonts ? <LoadingState /> : fonts.length === 0 ? <p className="rounded-lg bg-slate-50 p-3 text-[12px] text-slate-500">ยังไม่มีฟอนต์ของแบรนด์</p> : (
+      {!fonts ? <LoadingState /> : fonts.length === 0 ? <p className="rounded-lg bg-slate-50 p-3 text-[12px] text-slate-500">{t("ยังไม่มีฟอนต์ของแบรนด์", "No brand fonts yet")}</p> : (
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
           {fonts.map((f) => (
             <div key={f.id} className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white p-2.5">
+              {/* "สวัสดี Aa" = ตัวอย่างตัวอักษร ให้เห็นว่าฟอนต์มีไทย+อังกฤษ — ไม่แปล */}
               <span className="min-w-0 flex-1 truncate text-lg" style={{ fontFamily: `'gcf-${f.id.replace(/[^a-z0-9]/gi, "").slice(0, 32)}', sans-serif` }}>{f.name} สวัสดี Aa</span>
               <span className="text-[11px] text-slate-400">{f.format}</span>
-              <button type="button" onClick={() => void remove(f)} className="text-[12px] text-rose-600 hover:underline">ลบ</button>
+              <button type="button" onClick={() => void remove(f)} className="text-[12px] text-rose-600 hover:underline">{t("ลบ", "Delete")}</button>
             </div>
           ))}
         </div>

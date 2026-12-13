@@ -28,7 +28,9 @@ import { apiFetch } from "@/lib/api";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { formatDateTime } from "@/lib/date";
 import { cardStatus, extractEngraveText } from "@/lib/gift-card-design";
-import { ENGRAVE_MODE_LABEL, ENGRAVE_SOURCE_LABEL, commandSummary, type CommandDetail, type EngraveMode, type EngraveSource } from "@/lib/order-ops";
+import { useT } from "@/components/i18n";
+import { tr } from "@/lib/lang";
+import { ENGRAVE_MODE_LABEL, ENGRAVE_MODE_LABEL_EN, ENGRAVE_SOURCE_LABEL, ENGRAVE_SOURCE_LABEL_EN, commandSummary, type CommandDetail, type EngraveMode, type EngraveSource } from "@/lib/order-ops";
 import { INS_STAGE_INFO, INS_STAGES, stageText, type InsStage } from "@/lib/order-ops-stage";
 import { InstructionForm, type Ins, type InsPrefill } from "./instruction-form";
 import { EngravePrintPreview } from "./engrave-print-preview";
@@ -62,14 +64,15 @@ type CardRow = { id: string; platform_order_id: string | null; order_no: string 
 async function gcJson<T = Record<string, unknown>>(url: string, init?: RequestInit): Promise<T> {
   const res = await apiFetch(url, init);
   const j = (await res.json().catch(() => ({}))) as T & { error?: string };
-  if (!res.ok) throw new Error(j.error || "ทำรายการไม่สำเร็จ ลองใหม่อีกครั้ง");
+  if (!res.ok) throw new Error(j.error || tr("ทำรายการไม่สำเร็จ ลองใหม่อีกครั้ง", "Something went wrong, please try again"));
   return j;
 }
 const fmt = (s: string | null) => (s ? formatDateTime(s) : "—");
 const TONE = { danger: toneClass("danger"), accent: toneClass("info"), success: toneClass("success") } as const;   // ของกลาง lib/tone
 function StatusPill({ c }: { c: { printed_at?: string | null; hand_written_at?: string | null } | null }) {
   const s = cardStatus(c);
-  return <span className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${TONE[s.tone]}`}>{s.label}</span>;
+  const t = useT();
+  return <span className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${TONE[s.tone]}`}>{t(s.label, s.label_en)}</span>;
 }
 
 /**
@@ -92,28 +95,29 @@ export function GiftInbox({ tab, onTab, kind, onKind, openIns, onCounts }: {
 }) {
   const [counts, setCounts] = useState<GiftCounts>({});
   const [statsOpen, setStatsOpen] = useState(false);
+  const t = useT();
   const onCountsRef = useRef(onCounts); onCountsRef.current = onCounts;
   // ชนิดงาน = การ์ดไอคอนใหญ่ (เจ้าของเลือก 2026-12-08 แทนปุ่มเม็ดยาเล็ก) · ของกลาง StatFilterCards iconTiles
   const kindCards: StatFilterCard[] = [
-    { key: "", label: "ทุกชนิด", value: counts.all ?? null, tone: "neutral", icon: <Icon value="i:stack-2" />, keep: true },
-    { key: "card", label: "การ์ด / ห่อ", value: counts.card ?? null, tone: "danger", icon: <Icon value="i:gift" />, keep: true },
-    { key: "engrave", label: "สลักชื่อ", value: counts.engrave ?? null, tone: "info", icon: <Icon value="i:signature" />, keep: true },
-    { key: "chat", label: "แจ้งทางแชท", value: counts.chat ?? null, tone: "warning", icon: <Icon value="i:message-circle" />, keep: true },
-    { key: "other", label: "หมายเหตุอื่น", value: counts.other ?? null, tone: "neutral", icon: <Icon value="i:notes" />, keep: true },
+    { key: "", label: t("ทุกชนิด", "All types"), value: counts.all ?? null, tone: "neutral", icon: <Icon value="i:stack-2" />, keep: true },
+    { key: "card", label: t("การ์ด / ห่อ", "Card / wrap"), value: counts.card ?? null, tone: "danger", icon: <Icon value="i:gift" />, keep: true },
+    { key: "engrave", label: t("สลักชื่อ", "Engraving"), value: counts.engrave ?? null, tone: "info", icon: <Icon value="i:signature" />, keep: true },
+    { key: "chat", label: t("แจ้งทางแชท", "Via chat"), value: counts.chat ?? null, tone: "warning", icon: <Icon value="i:message-circle" />, keep: true },
+    { key: "other", label: t("หมายเหตุอื่น", "Other notes"), value: counts.other ?? null, tone: "neutral", icon: <Icon value="i:notes" />, keep: true },
   ];
   return (
     <>
       {/* ตัวเลขแบบ B (เจ้าของเลือก 2026-11-27): 3 การ์ดงานที่ต้องทำ + "ดูทั้งหมด" ขยายตัวที่เหลือเป็นแถวเตี้ย · ตัวที่เป็น 0 ไม่โชว์ (ยกเว้นตัวที่เลือกอยู่) */}
       {(() => {
         const all: StatFilterCard[] = [
-          { key: "open", label: "ค้างทั้งหมด", value: counts.open ?? null, tone: "neutral", icon: <Icon value="i:inbox" />, hint: "ขั้น 1-4 · เลยกำหนดขึ้นก่อน", keep: true },
-          ...INS_STAGES.map((st): StatFilterCard => ({ key: st, label: `${INS_STAGE_INFO[st].no} ${INS_STAGE_INFO[st].label}`, value: (counts as Record<string, number | undefined>)[`stage_${st}`] ?? null, tone: INS_STAGE_INFO[st].tone, icon: <Icon value={INS_STAGE_INFO[st].icon} />, keep: true })),
-          { key: "engrave_missing", label: "สลัก แต่ไม่มีชื่อ", value: counts.engrave_missing ?? null, tone: "danger", icon: <Icon value="i:alert-triangle" />, hint: "ต้องทักลูกค้า", keep: true },
-          { key: "due_soon", label: "ใกล้/เลยกำหนดส่ง", value: counts.due_soon ?? null, tone: "danger", icon: <Icon value="i:clock" />, hint: "งานยังไม่เสร็จ ส่งภายในพรุ่งนี้", keep: true },
-          { key: "packed_undone", label: "แพ็กแล้ว งานยังไม่เสร็จ", value: counts.packed_undone ?? null, tone: "danger", icon: <Icon value="i:package" />, hint: "กันลืมสลัก/การ์ด", keep: true },
-          { key: "done_today", label: "เสร็จวันนี้", value: counts.done_today ?? null, tone: "success", icon: <Icon value="i:check" />, keep: true },
-          { key: "all", label: "ทั้งหมด", value: counts.all ?? null, tone: "neutral", keep: true },
-          { key: "hidden", label: "ไม่ใช่งานพิเศษ", value: counts.hidden ?? null, tone: "neutral", icon: <Icon value="i:eye-off" />, hint: "ซ่อนไว้ · กดดูคืนได้", keep: true },
+          { key: "open", label: t("ค้างทั้งหมด", "All open"), value: counts.open ?? null, tone: "neutral", icon: <Icon value="i:inbox" />, hint: t("ขั้น 1-4 · เลยกำหนดขึ้นก่อน", "Steps 1-4 · overdue first"), keep: true },
+          ...INS_STAGES.map((st): StatFilterCard => ({ key: st, label: `${INS_STAGE_INFO[st].no} ${t(INS_STAGE_INFO[st].label, INS_STAGE_INFO[st].label_en)}`, value: (counts as Record<string, number | undefined>)[`stage_${st}`] ?? null, tone: INS_STAGE_INFO[st].tone, icon: <Icon value={INS_STAGE_INFO[st].icon} />, keep: true })),
+          { key: "engrave_missing", label: t("สลัก แต่ไม่มีชื่อ", "Engrave, no name"), value: counts.engrave_missing ?? null, tone: "danger", icon: <Icon value="i:alert-triangle" />, hint: t("ต้องทักลูกค้า", "Message the customer"), keep: true },
+          { key: "due_soon", label: t("ใกล้/เลยกำหนดส่ง", "Due soon / overdue"), value: counts.due_soon ?? null, tone: "danger", icon: <Icon value="i:clock" />, hint: t("งานยังไม่เสร็จ ส่งภายในพรุ่งนี้", "Not done, ships by tomorrow"), keep: true },
+          { key: "packed_undone", label: t("แพ็กแล้ว งานยังไม่เสร็จ", "Packed, work not done"), value: counts.packed_undone ?? null, tone: "danger", icon: <Icon value="i:package" />, hint: t("กันลืมสลัก/การ์ด", "So engraving/cards aren't missed"), keep: true },
+          { key: "done_today", label: t("เสร็จวันนี้", "Done today"), value: counts.done_today ?? null, tone: "success", icon: <Icon value="i:check" />, keep: true },
+          { key: "all", label: t("ทั้งหมด", "All"), value: counts.all ?? null, tone: "neutral", keep: true },
+          { key: "hidden", label: t("ไม่ใช่งานพิเศษ", "Not special"), value: counts.hidden ?? null, tone: "neutral", icon: <Icon value="i:eye-off" />, hint: t("ซ่อนไว้ · กดดูคืนได้", "Hidden · tap to view"), keep: true },
         ];
         const main = all.filter((c) => MAIN_STATS.includes(c.key as GiftInboxTab));
         const rest = all.filter((c) => !MAIN_STATS.includes(c.key as GiftInboxTab)).map((c) => ({ ...c, keep: c.key === tab }));
@@ -124,12 +128,12 @@ export function GiftInbox({ tab, onTab, kind, onKind, openIns, onCounts }: {
           <div className="sticky top-0 z-20 -mx-1 mb-2 bg-white/95 px-1 pb-1.5 pt-1 backdrop-blur">
             <StatFilterCards value={tab} onChange={(k) => onTab(k as GiftInboxTab)} showZero cards={main} />
             {(counts.due_soon ?? 0) > 0 && tab !== "due_soon" && (
-              <button type="button" onClick={() => onTab("due_soon")} className="mt-1.5 mr-1 inline-flex h-7 items-center gap-1 rounded-full bg-rose-600 px-2.5 text-[12px] font-medium text-white hover:bg-rose-700"><Icon value="i:clock" /> ใกล้/เลยกำหนดส่ง {counts.due_soon}</button>
+              <button type="button" onClick={() => onTab("due_soon")} className="mt-1.5 mr-1 inline-flex h-7 items-center gap-1 rounded-full bg-rose-600 px-2.5 text-[12px] font-medium text-white hover:bg-rose-700"><Icon value="i:clock" /> {t("ใกล้/เลยกำหนดส่ง", "Due soon / overdue")} {counts.due_soon}</button>
             )}
             {open && restShown.length > 0 && <StatFilterCards className="mt-2" compact value={tab} onChange={(k) => onTab(k as GiftInboxTab)} cards={restShown} />}
             {restShown.length > 0 && !rest.some((c) => c.key === tab) && (
               <button type="button" onClick={() => setStatsOpen((o) => !o)} className="mt-1.5 inline-flex h-7 items-center gap-1 rounded-md px-2 text-[12px] text-slate-500 hover:bg-slate-100">
-                {statsOpen ? "ย่อ" : `ดูทั้งหมด (${restShown.length})`} <Icon value={statsOpen ? "i:chevron-up" : "i:chevron-down"} />
+                {statsOpen ? t("ย่อ", "Less") : `${t("ดูทั้งหมด", "Show all")} (${restShown.length})`} <Icon value={statsOpen ? "i:chevron-up" : "i:chevron-down"} />
               </button>
             )}
           </div>
@@ -140,8 +144,8 @@ export function GiftInbox({ tab, onTab, kind, onKind, openIns, onCounts }: {
         {/* ที่กด "ไม่ใช่งานพิเศษ" ไว้ — ลิงก์เบา ๆ ไว้เช็กกดผิด (เจ้าของสั่ง 2026-11-29 ไม่ต้องเด่น) */}
         <span className="flex-1" />
         {tab === "hidden"
-          ? <button type="button" onClick={() => onTab("open")} className="inline-flex items-center gap-1 text-[12px] text-slate-500 underline-offset-2 hover:text-slate-700 hover:underline"><Icon value="i:arrow-back-up" /> กลับรายการงานพิเศษ</button>
-          : <button type="button" onClick={() => onTab("hidden")} title="ออเดอร์ที่กด “ไม่ใช่งานพิเศษ” ไว้ — เช็กว่ากดผิดไหม กดกลับเป็นงานพิเศษได้" className="inline-flex items-center gap-1 text-[12px] text-slate-400 underline-offset-2 hover:text-slate-600 hover:underline"><Icon value="i:eye-off" /> ที่กดไม่ใช่งานพิเศษ{counts.hidden != null ? ` (${counts.hidden})` : ""}</button>}
+          ? <button type="button" onClick={() => onTab("open")} className="inline-flex items-center gap-1 text-[12px] text-slate-500 underline-offset-2 hover:text-slate-700 hover:underline"><Icon value="i:arrow-back-up" /> {t("กลับรายการงานพิเศษ", "Back to special jobs")}</button>
+          : <button type="button" onClick={() => onTab("hidden")} title={t("ออเดอร์ที่กด “ไม่ใช่งานพิเศษ” ไว้ — เช็กว่ากดผิดไหม กดกลับเป็นงานพิเศษได้", "Orders marked “not special” — check for mistakes; you can mark them special again")} className="inline-flex items-center gap-1 text-[12px] text-slate-400 underline-offset-2 hover:text-slate-600 hover:underline"><Icon value="i:eye-off" /> {t("ที่กดไม่ใช่งานพิเศษ", "Marked not special")}{counts.hidden != null ? ` (${counts.hidden})` : ""}</button>}
       </div>
       <NotesList tab={tab} kind={kind} openIns={openIns} onCounts={(c) => { setCounts((x) => ({ ...x, ...c })); onCountsRef.current?.(c); }} />
     </>
@@ -162,100 +166,107 @@ const overdue = (r: NoteRow) => !!r.ship_by_at && !r.closed && r.work !== "done"
 const pillCls = "inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium";
 /** สถานะแพ็ก (จากศูนย์ออเดอร์) */
 function PackPill({ r }: { r: NoteRow }) {
-  if (r.status === "cancelled") return <span className={`${pillCls} bg-slate-100 text-slate-500`}>ยกเลิก</span>;
-  if (r.packed_at || r.status === "packed" || r.status === "shipped") return <span className={`${pillCls} bg-emerald-50 text-emerald-700`} title={r.packed_at ? fmt(r.packed_at) : ""}>แพ็กแล้ว{r.packed_at ? ` ${new Date(r.packed_at).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" })}` : ""}</span>;
+  const t = useT();
+  if (r.status === "cancelled") return <span className={`${pillCls} bg-slate-100 text-slate-500`}>{t("ยกเลิก", "Cancelled")}</span>;
+  if (r.packed_at || r.status === "packed" || r.status === "shipped") return <span className={`${pillCls} bg-emerald-50 text-emerald-700`} title={r.packed_at ? fmt(r.packed_at) : ""}>{t("แพ็กแล้ว", "Packed")}{r.packed_at ? ` ${new Date(r.packed_at).toLocaleTimeString(t("th-TH", "en-GB"), { hour: "2-digit", minute: "2-digit" })}` : ""}</span>;
   if (!orderRow(r)) return <span className="text-[11px] text-slate-300">—</span>;
-  return <span className={`${pillCls} bg-slate-100 text-slate-600`}>รอแพ็ก</span>;
+  return <span className={`${pillCls} bg-slate-100 text-slate-600`}>{t("รอแพ็ก", "To pack")}</span>;
 }
 /** สถานะส่ง: ส่งแล้ว · ยกเลิก · เลยกำหนด (แดง) · ส่งภายในวันนี้/พรุ่งนี้ (เหลือง) · ส่งภายใน วันที่ (ข้อ 2) */
 function ShipPill({ r }: { r: NoteRow }) {
-  if (r.status === "shipped") return <span className={`${pillCls} bg-emerald-50 text-emerald-700`}>ส่งแล้ว</span>;
-  if (r.status === "cancelled") return <span className={`${pillCls} bg-slate-100 text-slate-500`}>ยกเลิก</span>;
-  if (!r.ship_by_at) return <span className="text-[11px] text-slate-300">{orderRow(r) ? "ไม่มีกำหนดส่ง" : "—"}</span>;
+  const t = useT();
+  if (r.status === "shipped") return <span className={`${pillCls} bg-emerald-50 text-emerald-700`}>{t("ส่งแล้ว", "Shipped")}</span>;
+  if (r.status === "cancelled") return <span className={`${pillCls} bg-slate-100 text-slate-500`}>{t("ยกเลิก", "Cancelled")}</span>;
+  if (!r.ship_by_at) return <span className="text-[11px] text-slate-300">{orderRow(r) ? t("ไม่มีกำหนดส่ง", "No ship date") : "—"}</span>;
   const due = new Date(r.ship_by_at).getTime();
   const t0 = startTodayTH();
-  if (due < Date.now()) { const d = Math.max(1, Math.ceil((Date.now() - due) / DAY)); return <span className={`${pillCls} bg-rose-100 text-rose-700`} title={fmt(r.ship_by_at)}>เลยกำหนด {d} วัน</span>; }
-  if (due < t0 + DAY) return <span className={`${pillCls} bg-amber-100 text-amber-800`} title={fmt(r.ship_by_at)}>ส่งภายในวันนี้</span>;
-  if (due < t0 + 2 * DAY) return <span className={`${pillCls} bg-amber-50 text-amber-700`} title={fmt(r.ship_by_at)}>ส่งภายในพรุ่งนี้</span>;
-  return <span className={`${pillCls} bg-slate-100 text-slate-600`} title={fmt(r.ship_by_at)}>ส่งภายใน {new Date(r.ship_by_at).toLocaleDateString("th-TH", { day: "numeric", month: "short" })}</span>;
+  if (due < Date.now()) { const d = Math.max(1, Math.ceil((Date.now() - due) / DAY)); return <span className={`${pillCls} bg-rose-100 text-rose-700`} title={fmt(r.ship_by_at)}>{t(`เลยกำหนด ${d} วัน`, `${d}d overdue`)}</span>; }
+  if (due < t0 + DAY) return <span className={`${pillCls} bg-amber-100 text-amber-800`} title={fmt(r.ship_by_at)}>{t("ส่งภายในวันนี้", "Ship today")}</span>;
+  if (due < t0 + 2 * DAY) return <span className={`${pillCls} bg-amber-50 text-amber-700`} title={fmt(r.ship_by_at)}>{t("ส่งภายในพรุ่งนี้", "Ship by tomorrow")}</span>;
+  return <span className={`${pillCls} bg-slate-100 text-slate-600`} title={fmt(r.ship_by_at)}>{t("ส่งภายใน", "Ship by")} {new Date(r.ship_by_at).toLocaleDateString(t("th-TH", "en-GB"), { day: "numeric", month: "short" })}</span>;
 }
 
-const SELLER_CHAT: Record<string, { label: string; href: string }> = {
-  shopee: { label: "เปิดแชทใน Shopee Seller Centre", href: "https://seller.shopee.co.th/webchat/conversations" },
-  tiktok: { label: "เปิด TikTok Seller Center", href: "https://seller-th.tiktok.com/" },
-  lazada: { label: "เปิด Lazada Seller Center", href: "https://sellercenter.lazada.co.th/" },
+const SELLER_CHAT: Record<string, { label: string; label_en: string; href: string }> = {
+  shopee: { label: "เปิดแชทใน Shopee Seller Centre", label_en: "Open chat in Shopee Seller Centre", href: "https://seller.shopee.co.th/webchat/conversations" },
+  tiktok: { label: "เปิด TikTok Seller Center", label_en: "Open TikTok Seller Center", href: "https://seller-th.tiktok.com/" },
+  lazada: { label: "เปิด Lazada Seller Center", label_en: "Open Lazada Seller Center", href: "https://sellercenter.lazada.co.th/" },
 };
 
 /** งานของแถว: สินค้าสลัก (ยังไม่มีคำสั่ง) + คำสั่งที่สร้างแล้ว + ป้ายแชท */
 function WorkCell({ r, compact = false }: { r: NoteRow; compact?: boolean }) {
   const its = r.engrave.items;
   const engIns = r.instructions.filter((i) => i.engrave && i.engrave_text);
+  const t = useT();
   return (
     <div className="flex flex-col items-start gap-1">
       <div className="flex flex-wrap gap-1">
-        {r.kind.chat && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700">แจ้งทางแชท</span>}
-        {!!r.special_wrap?.length && <span className="rounded-full bg-pink-100 px-2 py-0.5 text-[11px] font-medium text-pink-800" title={r.special_wrap.join(", ")}>ห่อพิเศษ {r.special_wrap[0]}</span>}
-        {r.kind.card && !(r.special_wrap?.length && !r.note) && <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-700">การ์ด / ห่อ</span>}
+        {r.kind.chat && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700">{t("แจ้งทางแชท", "Via chat")}</span>}
+        {!!r.special_wrap?.length && <span className="rounded-full bg-pink-100 px-2 py-0.5 text-[11px] font-medium text-pink-800" title={r.special_wrap.join(", ")}>{t("ห่อพิเศษ", "Special wrap")} {r.special_wrap[0]}</span>}
+        {r.kind.card && !(r.special_wrap?.length && !r.note) && <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-700">{t("การ์ด / ห่อ", "Card / wrap")}</span>}
         {/* ชี้ชื่อสลัก = เด้งรูปจริง (รุ่นที่ตั้งตำแหน่งแล้ว · ข้อเสนอ 6 · 2026-12-12) */}
         {engIns.map((i) => (
           <EngraveLookHover key={i.id} sku={i.sku} text={i.engrave_text ?? ""} type={i.engrave_type} position={i.engrave_position} font={i.engrave_font}>
-            <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">สลัก: {i.engrave_text}{i.engrave_type ? ` · ${i.engrave_type}` : ""}</span>
+            <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">{t("สลัก", "Engrave")}: {i.engrave_text}{i.engrave_type ? ` · ${i.engrave_type}` : ""}</span>
           </EngraveLookHover>
         ))}
         {r.instructions.flatMap((i) => i.commands.map((c) => <span key={`${i.id}${c}`} className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-700">{commandSummary(c, i.command_details?.[c])}</span>))}
       </div>
       {!engIns.length && its.slice(0, compact ? 2 : 3).map((it, i) => (
         <div key={i} className="flex flex-wrap items-center gap-1">
-          <span className="inline-flex rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">{it.decoded ? ["สลัก", it.decoded.type, it.decoded.position].filter(Boolean).join(" · ") : "สลักชื่อ"}</span>
+          <span className="inline-flex rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">{it.decoded ? [t("สลัก", "Engrave"), it.decoded.type, it.decoded.position].filter(Boolean).join(" · ") : t("สลักชื่อ", "Engraving")}</span>
           <span className="font-mono text-[11px] text-slate-500">{it.sku_code ?? it.parent_code ?? ""}{it.qty > 1 ? ` ×${it.qty}` : ""}</span>
         </div>
       ))}
-      {!compact && !engIns.length && r.engrave.sources.length > 0 && <div className="flex flex-wrap gap-1">{r.engrave.sources.map((s) => <span key={s} className="rounded bg-slate-100 px-1.5 text-[10px] text-slate-500">{ENGRAVE_SOURCE_LABEL[s]}</span>)}</div>}
+      {!compact && !engIns.length && r.engrave.sources.length > 0 && <div className="flex flex-wrap gap-1">{r.engrave.sources.map((s) => <span key={s} className="rounded bg-slate-100 px-1.5 text-[10px] text-slate-500">{t(ENGRAVE_SOURCE_LABEL[s], ENGRAVE_SOURCE_LABEL_EN[s])}</span>)}</div>}
     </div>
   );
 }
 
 function NoteCell({ r }: { r: NoteRow }) {
   const chat = r.instructions.find((i) => i.via_chat && i.chat_note)?.chat_note;
-  if (r.engrave.needs_name) return <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[12px] font-medium text-rose-700"><Icon value="i:alert-triangle" /> ลูกค้าไม่บอกชื่อที่จะสลัก</span>;
-  if (!r.note) return chat ? <span className="text-[12px] text-amber-800">แชท: {chat}</span> : <span className="text-[12px] text-slate-400">ไม่มีหมายเหตุ{r.status === "shipped" ? " (ส่งแล้ว)" : r.status === "cancelled" ? " (ยกเลิก)" : ""}</span>;
+  const t = useT();
+  if (r.engrave.needs_name) return <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[12px] font-medium text-rose-700"><Icon value="i:alert-triangle" /> {t("ลูกค้าไม่บอกชื่อที่จะสลัก", "Customer didn't give a name to engrave")}</span>;
+  if (!r.note) return chat ? <span className="text-[12px] text-amber-800">{t("แชท", "Chat")}: {chat}</span> : <span className="text-[12px] text-slate-400">{t("ไม่มีหมายเหตุ", "No note")}{r.status === "shipped" ? t(" (ส่งแล้ว)", " (shipped)") : r.status === "cancelled" ? t(" (ยกเลิก)", " (cancelled)") : ""}</span>;
   return <span className="whitespace-pre-line text-[13px] text-amber-900">{r.note}</span>;
 }
 
-const WORK_PILL: Record<NoteRow["work"], { label: string; cls: string }> = {
-  none: { label: "ยังไม่สร้างคำสั่ง", cls: "bg-slate-100 text-slate-600" },
-  todo: { label: "คำสั่งยังไม่ทำ", cls: "bg-amber-50 text-amber-700" },
-  done: { label: "เสร็จ", cls: "bg-emerald-50 text-emerald-700" },
+const WORK_PILL: Record<NoteRow["work"], { label: string; label_en: string; cls: string }> = {
+  none: { label: "ยังไม่สร้างคำสั่ง", label_en: "No instruction yet", cls: "bg-slate-100 text-slate-600" },
+  todo: { label: "คำสั่งยังไม่ทำ", label_en: "Instruction not done", cls: "bg-amber-50 text-amber-700" },
+  done: { label: "เสร็จ", label_en: "Done", cls: "bg-emerald-50 text-emerald-700" },
 };
 /** ป้ายสถานะ 5 ขั้น — เห็นเสมอทุกแถว (สเปก 1.3) · ช่องที่ขาดกดแล้วเปิดลิ้นชักตรงช่องนั้น (ข้อเสนอ 2) */
 const STAGE_CLS: Record<InsStage, string> = { waiting: "bg-slate-100 text-slate-700", incomplete: "bg-amber-100 text-amber-800", print: "bg-sky-100 text-sky-800", wait: "bg-violet-50 text-violet-700", done: "bg-emerald-50 text-emerald-700" };
 function StagePill({ r, onMissing }: { r: NoteRow; onMissing?: (field: string) => void }) {
   const st = r.stage;
+  const t = useT();
   if (!st) return <WorkPill r={r} />;
   const info = INS_STAGE_INFO[st];
   const miss = r.missing ?? [];
   return (
     <div className="flex flex-col items-start gap-0.5">
-      <span className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${STAGE_CLS[st]}`} title={info.hint}><Icon value={info.icon} />{st === "incomplete" ? "กรอกไม่ครบ" : info.label}</span>
+      <span className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${STAGE_CLS[st]}`} title={t(info.hint, info.hint_en)}><Icon value={info.icon} />{t(info.label, info.label_en)}</span>
       {st === "incomplete" && miss.map((m) => onMissing
-        ? <button key={m} type="button" onClick={(e) => { e.stopPropagation(); onMissing(m); }} title="เปิดคำสั่งตรงช่องนี้" className="text-left text-[11px] font-medium text-amber-800 underline decoration-amber-300 underline-offset-2 hover:text-amber-900">ขาด{m}</button>
-        : <span key={m} className="text-[11px] text-amber-800">ขาด{m}</span>)}
-      {r.instructions.length > 1 && <span className="text-[10px] text-slate-400">{r.instructions.length} คำสั่ง</span>}
-      {r.closed && <span className="text-[10px] text-slate-400">{r.status === "cancelled" ? "ออเดอร์ยกเลิก" : "ส่งแล้ว"}</span>}
+        ? <button key={m} type="button" onClick={(e) => { e.stopPropagation(); onMissing(m); }} title={t("เปิดคำสั่งตรงช่องนี้", "Open the instruction at this field")} className="text-left text-[11px] font-medium text-amber-800 underline decoration-amber-300 underline-offset-2 hover:text-amber-900">{t("ขาด", "Missing: ")}{m}</button>
+        : <span key={m} className="text-[11px] text-amber-800">{t("ขาด", "Missing: ")}{m}</span>)}
+      {r.instructions.length > 1 && <span className="text-[10px] text-slate-400">{r.instructions.length} {t("คำสั่ง", "instructions")}</span>}
+      {r.closed && <span className="text-[10px] text-slate-400">{r.status === "cancelled" ? t("ออเดอร์ยกเลิก", "Order cancelled") : t("ส่งแล้ว", "Shipped")}</span>}
     </div>
   );
 }
 function WorkPill({ r }: { r: NoteRow }) {
   const w = WORK_PILL[r.work];
-  return <div className="flex flex-col items-start gap-0.5"><span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${w.cls}`}>{w.label}</span>{r.instructions.length > 1 && <span className="text-[10px] text-slate-400">{r.instructions.length} คำสั่ง</span>}{r.closed && <span className="text-[10px] text-slate-400">{r.status === "cancelled" ? "ออเดอร์ยกเลิก" : "ส่งแล้ว"}</span>}</div>;
+  const t = useT();
+  return <div className="flex flex-col items-start gap-0.5"><span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${w.cls}`}>{t(w.label, w.label_en)}</span>{r.instructions.length > 1 && <span className="text-[10px] text-slate-400">{r.instructions.length} {t("คำสั่ง", "instructions")}</span>}{r.closed && <span className="text-[10px] text-slate-400">{r.status === "cancelled" ? t("ออเดอร์ยกเลิก", "Order cancelled") : t("ส่งแล้ว", "Shipped")}</span>}</div>;
 }
 function PrintCell({ r }: { r: NoteRow }) {
   const p = r.print;
+  const t = useT();
   if (p.state === "none") return <span className="text-[12px] text-slate-300">-</span>;
   return (
     <div className="space-y-0.5 text-[11px] leading-tight">
-      {p.engrave_total > 0 && <div className={p.engrave_printed >= p.engrave_total ? "text-emerald-700" : "text-rose-600"}>ใบสลัก {p.engrave_printed >= p.engrave_total ? "พิมพ์แล้ว" : "ยังไม่พิมพ์"}{p.engrave_total > 1 ? ` ${p.engrave_printed}/${p.engrave_total}` : ""}{p.engrave_last ? <span className="block text-slate-400">{fmt(p.engrave_last)}</span> : null}</div>}
-      {p.card_total > 0 && <div className={p.card_printed >= p.card_total ? "text-emerald-700" : "text-rose-600"}>การ์ด {p.card_printed >= p.card_total ? "พิมพ์แล้ว" : "ยังไม่พิมพ์"}{p.card_total > 1 ? ` ${p.card_printed}/${p.card_total}` : ""}</div>}
+      {p.engrave_total > 0 && <div className={p.engrave_printed >= p.engrave_total ? "text-emerald-700" : "text-rose-600"}>{t("ใบสลัก", "Engrave sheet")} {p.engrave_printed >= p.engrave_total ? t("พิมพ์แล้ว", "printed") : t("ยังไม่พิมพ์", "not printed")}{p.engrave_total > 1 ? ` ${p.engrave_printed}/${p.engrave_total}` : ""}{p.engrave_last ? <span className="block text-slate-400">{fmt(p.engrave_last)}</span> : null}</div>}
+      {p.card_total > 0 && <div className={p.card_printed >= p.card_total ? "text-emerald-700" : "text-rose-600"}>{t("การ์ด", "Card")} {p.card_printed >= p.card_total ? t("พิมพ์แล้ว", "printed") : t("ยังไม่พิมพ์", "not printed")}{p.card_total > 1 ? ` ${p.card_printed}/${p.card_total}` : ""}</div>}
     </div>
   );
 }
@@ -265,6 +276,7 @@ function NotesList({ tab, kind, openIns, onCounts }: { tab: GiftInboxTab; kind: 
   const router = useRouter();
   const canEdit = usePermission("order_ops.edit");
   const canManage = usePermission("order_ops.manage");
+  const t = useT();
   const canDeleteIns = usePermission("order_ops.delete");
   const isMobile = useMediaQuery("(max-width: 767px)");
   const [rows, setRows] = useState<NoteRow[] | null>(null);
@@ -328,18 +340,18 @@ function NotesList({ tab, kind, openIns, onCounts }: { tab: GiftInboxTab; kind: 
   /** ไม่ใช่งานพิเศษ (ซ่อน) / กลับเป็นงานพิเศษ — หลายออเดอร์ได้ · ย้อนกลับจากแจ้งผลมุมจอ (ข้อ 1) */
   const setNotSpecial = async (list: NoteRow[], value: boolean) => {
     const ids = list.filter(isOrderRow).map((r) => r.id);
-    if (!ids.length) { toast.warning("คำสั่งที่ไม่ผูกศูนย์ออเดอร์ซ่อนไม่ได้ — ลบคำสั่งแทน"); return; }
+    if (!ids.length) { toast.warning(t("คำสั่งที่ไม่ผูกศูนย์ออเดอร์ซ่อนไม่ได้ — ลบคำสั่งแทน", "Instructions not linked to an order can't be hidden — delete the instruction instead")); return; }
     // ยืนยันก่อนซ่อน (เจ้าของสั่ง 2026-11-29 กันกดผิด) · ย้อนได้จากแจ้งผล / หน้า "ไม่ใช่งานพิเศษ"
     if (value && !(await askConfirm({
-      title: ids.length > 1 ? `ตั้ง ${ids.length} ออเดอร์ว่า "ไม่ใช่งานพิเศษ"?` : `ออเดอร์ ${list[0]?.order_no ?? ""} ไม่ใช่งานพิเศษ?`,
-      message: "ซ่อนจากรายการงานพิเศษ — ดูคืน/กลับเป็นงานพิเศษได้ที่ลิงก์ “ที่กดไม่ใช่งานพิเศษ” ใต้ตัวเลข",
-      confirmText: "ใช่ ไม่ใช่งานพิเศษ",
+      title: ids.length > 1 ? t(`ตั้ง ${ids.length} ออเดอร์ว่า "ไม่ใช่งานพิเศษ"?`, `Mark ${ids.length} orders as "not special"?`) : t(`ออเดอร์ ${list[0]?.order_no ?? ""} ไม่ใช่งานพิเศษ?`, `Mark order ${list[0]?.order_no ?? ""} as not special?`),
+      message: t("ซ่อนจากรายการงานพิเศษ — ดูคืน/กลับเป็นงานพิเศษได้ที่ลิงก์ “ที่กดไม่ใช่งานพิเศษ” ใต้ตัวเลข", "Hides it from special jobs — view or restore it from the “Marked not special” link under the numbers"),
+      confirmText: t("ใช่ ไม่ใช่งานพิเศษ", "Yes, not special"),
     }))) return;
     try {
       await gcJson("/api/order-gift-cards", { method: "POST", body: JSON.stringify({ action: "not_special", order_ids: ids, value }) });
       setSel(new Set());
       void load();
-      toast.undo(value ? `ซ่อน ${ids.length} ออเดอร์แล้ว (ไม่ใช่งานพิเศษ)` : `กลับเป็นงานพิเศษ ${ids.length} ออเดอร์`, async () => {
+      toast.undo(value ? t(`ซ่อน ${ids.length} ออเดอร์แล้ว (ไม่ใช่งานพิเศษ)`, `Hid ${ids.length} orders (not special)`) : t(`กลับเป็นงานพิเศษ ${ids.length} ออเดอร์`, `${ids.length} orders marked special again`), async () => {
         await gcJson("/api/order-gift-cards", { method: "POST", body: JSON.stringify({ action: "not_special", order_ids: ids, value: !value }) });
         void load();
       });
@@ -348,7 +360,7 @@ function NotesList({ tab, kind, openIns, onCounts }: { tab: GiftInboxTab; kind: 
   const setKind = async (r: NoteRow, next: { card: boolean; engrave: boolean } | null) => {
     try {
       await gcJson("/api/order-gift-cards", { method: "POST", body: JSON.stringify(next ? { action: "kind", order_id: r.id, ...next } : { action: "kind", order_id: r.id, reset: true }) });
-      toast.success(next ? "เปลี่ยนชนิดงานแล้ว" : "กลับไปใช้ที่ระบบเดาแล้ว");
+      toast.success(next ? t("เปลี่ยนชนิดงานแล้ว", "Job type changed") : t("กลับไปใช้ที่ระบบเดาแล้ว", "Back to the system's guess"));
       void load();
     } catch (e) { toast.error((e as Error).message); }
   };
@@ -357,7 +369,7 @@ function NotesList({ tab, kind, openIns, onCounts }: { tab: GiftInboxTab; kind: 
     try {
       const j = await gcJson<{ before: EngraveMode | null }>("/api/order-gift-cards", { method: "POST", body: JSON.stringify({ action: "engrave_mode", parent_id: p.id, mode }) });
       void load();
-      toast.undo(`ตั้งรุ่น ${p.code ?? ""} เป็น "${mode ? ENGRAVE_MODE_LABEL[mode] : "ยังไม่ตั้ง"}" แล้ว`, async () => {
+      toast.undo(t(`ตั้งรุ่น ${p.code ?? ""} เป็น "${mode ? ENGRAVE_MODE_LABEL[mode] : "ยังไม่ตั้ง"}" แล้ว`, `Set model ${p.code ?? ""} to "${mode ? ENGRAVE_MODE_LABEL_EN[mode] : "Not set"}"`), async () => {
         await gcJson("/api/order-gift-cards", { method: "POST", body: JSON.stringify({ action: "engrave_mode", parent_id: p.id, mode: j.before }) });
         void load();
       });
@@ -371,21 +383,21 @@ function NotesList({ tab, kind, openIns, onCounts }: { tab: GiftInboxTab; kind: 
   const [engravePreview, setEngravePreview] = useState<NoteRow[] | null>(null);
   const printEngrave = () => {
     const list = selRows.filter((r) => r.instructions.some((i) => i.engrave) || r.engrave.items.length > 0 || r.kind.engrave);
-    if (!list.length) { toast.error("แถวที่เลือกไม่มีงานสลักชื่อ"); return; }
+    if (!list.length) { toast.error(t("แถวที่เลือกไม่มีงานสลักชื่อ", "The selected rows have no engraving jobs")); return; }
     setEngravePreview(list);
   };
   const printCards = () => {
     const ids = selRows.flatMap((r) => r.cards.map((c) => c.id));
-    if (!ids.length) { toast.error("ที่เลือกยังไม่มีการ์ด — กดเขียนการ์ดก่อน"); return; }
+    if (!ids.length) { toast.error(t("ที่เลือกยังไม่มีการ์ด — กดเขียนการ์ดก่อน", "No cards in the selection yet — write a card first")); return; }
     router.push(`/print/order-gift-cards?ids=${ids.join(",")}`);
   };
   const bulkStatus = async (status: "todo" | "done") => {
     const prev = selIns.map((i) => ({ id: i.id, status: i.status }));
-    if (!prev.length) { toast.error("ที่เลือกยังไม่มีคำสั่ง"); return; }
+    if (!prev.length) { toast.error(t("ที่เลือกยังไม่มีคำสั่ง", "No instructions in the selection yet")); return; }
     try {
       await gcJson("/api/order-ops", { method: "PATCH", body: JSON.stringify({ t: "instructions", ids: prev.map((x) => x.id), patch: { status } }) });
       setSel(new Set()); void load();
-      toast.undo(`${status === "done" ? "ทำเครื่องหมายเสร็จ" : "ตั้งเป็นยังไม่ทำ"} ${prev.length} คำสั่ง`, async () => {
+      toast.undo(status === "done" ? t(`ทำเครื่องหมายเสร็จ ${prev.length} คำสั่ง`, `Marked ${prev.length} instructions done`) : t(`ตั้งเป็นยังไม่ทำ ${prev.length} คำสั่ง`, `Set ${prev.length} instructions to not done`), async () => {
         for (const st of ["todo", "done"] as const) {
           const back = prev.filter((x) => x.status === st).map((x) => x.id);
           if (back.length) await gcJson("/api/order-ops", { method: "PATCH", body: JSON.stringify({ t: "instructions", ids: back, patch: { status: st } }) });
@@ -396,40 +408,40 @@ function NotesList({ tab, kind, openIns, onCounts }: { tab: GiftInboxTab; kind: 
   };
   const bulkDelete = async () => {
     const ids = selIns.map((i) => i.id);
-    if (!ids.length) { toast.error("ที่เลือกยังไม่มีคำสั่งให้ลบ"); return; }
-    if (!(await askConfirm({ title: `ลบคำสั่ง ${ids.length} รายการ?`, message: "ย้ายลงถังขยะ กู้คืนได้ (ออเดอร์ไม่ถูกลบ)", confirmText: "ย้ายลงถังขยะ", variant: "danger" }))) return;
+    if (!ids.length) { toast.error(t("ที่เลือกยังไม่มีคำสั่งให้ลบ", "No instructions to delete in the selection")); return; }
+    if (!(await askConfirm({ title: t(`ลบคำสั่ง ${ids.length} รายการ?`, `Delete ${ids.length} instructions?`), message: t("ย้ายลงถังขยะ กู้คืนได้ (ออเดอร์ไม่ถูกลบ)", "Moves to trash and can be restored (the order isn't deleted)"), confirmText: t("ย้ายลงถังขยะ", "Move to trash"), variant: "danger" }))) return;
     try {
       await gcJson("/api/order-ops", { method: "DELETE", body: JSON.stringify({ t: "instructions", ids }) });
       setSel(new Set()); void load();
-      toast.undo(`ย้ายคำสั่ง ${ids.length} รายการลงถังขยะแล้ว`, async () => { await gcJson("/api/order-ops", { method: "DELETE", body: JSON.stringify({ t: "instructions", ids, restore: true }) }); void load(); });
+      toast.undo(t(`ย้ายคำสั่ง ${ids.length} รายการลงถังขยะแล้ว`, `Moved ${ids.length} instructions to trash`), async () => { await gcJson("/api/order-ops", { method: "DELETE", body: JSON.stringify({ t: "instructions", ids, restore: true }) }); void load(); });
     } catch (e) { toast.error((e as Error).message); }
   };
   const writeHref = (r: NoteRow) => (r.cards[0] ? `/order-ops/gift-cards/edit?id=${r.cards[0].id}` : `/order-ops/gift-cards/edit?order=${r.id}`);
   const isOrderRow = (r: NoteRow) => !r.id.startsWith("ins:") && !r.id.startsWith("card:");
 
   const kindMenu = (r: NoteRow) => (
-    <Popover align="right" panelClassName="w-72 p-2 text-[13px]" trigger={(toggle) => <button type="button" onClick={toggle} title="เมนู" className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-500 hover:bg-slate-50"><Icon value="i:dots-vertical" /></button>}>
+    <Popover align="right" panelClassName="w-72 p-2 text-[13px]" trigger={(toggle) => <button type="button" onClick={toggle} title={t("เมนู", "Menu")} className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-500 hover:bg-slate-50"><Icon value="i:dots-vertical" /></button>}>
       {(close) => (
         <div className="space-y-1">
-          {isOrderRow(r) && <a href={`/master/platform-orders/${encodeURIComponent(r.id)}`} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1.5 rounded px-1 py-1 text-slate-700 hover:bg-slate-50"><Icon value="i:external-link" /> ดูออเดอร์ (แท็บใหม่)</a>}
-          {r.instructions.length > 1 && r.instructions.slice(1).map((i, n) => <button key={i.id} type="button" onClick={() => { setOpenFor(r.id); void openExisting(i.id); close(); }} className="block w-full rounded px-1 py-1 text-left text-slate-700 hover:bg-slate-50">เปิดคำสั่งที่ {n + 2}{i.sku ? ` (${i.sku})` : ""}</button>)}
+          {isOrderRow(r) && <a href={`/master/platform-orders/${encodeURIComponent(r.id)}`} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1.5 rounded px-1 py-1 text-slate-700 hover:bg-slate-50"><Icon value="i:external-link" /> {t("ดูออเดอร์ (แท็บใหม่)", "View order (new tab)")}</a>}
+          {r.instructions.length > 1 && r.instructions.slice(1).map((i, n) => <button key={i.id} type="button" onClick={() => { setOpenFor(r.id); void openExisting(i.id); close(); }} className="block w-full rounded px-1 py-1 text-left text-slate-700 hover:bg-slate-50">{t("เปิดคำสั่งที่", "Open instruction")} {n + 2}{i.sku ? ` (${i.sku})` : ""}</button>)}
           {isOrderRow(r) && <>
-            <div className="border-t border-slate-100 px-1 pt-1.5 text-[11px] text-slate-400">ชนิดงาน {r.overridden ? "(แก้เองแล้ว)" : "(ระบบเดา)"}</div>
-            {([["card", "การ์ด / ห่อของขวัญ"], ["engrave", "สลักชื่อ"]] as const).map(([k, l]) => (
+            <div className="border-t border-slate-100 px-1 pt-1.5 text-[11px] text-slate-400">{t("ชนิดงาน", "Job type")} {r.overridden ? t("(แก้เองแล้ว)", "(set manually)") : t("(ระบบเดา)", "(system guess)")}</div>
+            {([["card", t("การ์ด / ห่อของขวัญ", "Card / gift wrap")], ["engrave", t("สลักชื่อ", "Engraving")]] as const).map(([k, l]) => (
               <label key={k} className="flex cursor-pointer items-center gap-2 rounded px-1 py-1 hover:bg-slate-50">
                 <input type="checkbox" checked={r.kind[k]} disabled={!canEdit} onChange={(e) => { void setKind(r, { card: r.kind.card, engrave: r.kind.engrave, [k]: e.target.checked }); close(); }} /> {l}
               </label>))}
-            {r.overridden && canEdit && <button type="button" onClick={() => { void setKind(r, null); close(); }} className="w-full rounded px-1 py-1 text-left text-sky-700 hover:bg-slate-50">ให้ระบบเดาเหมือนเดิม</button>}
+            {r.overridden && canEdit && <button type="button" onClick={() => { void setKind(r, null); close(); }} className="w-full rounded px-1 py-1 text-left text-sky-700 hover:bg-slate-50">{t("ให้ระบบเดาเหมือนเดิม", "Let the system guess again")}</button>}
           </>}
           {canManage && r.parents.length > 0 && (
             <div className="mt-1 border-t border-slate-100 pt-1.5">
-              <div className="px-1 pb-1 text-[11px] text-slate-400">ตั้งรุ่นสินค้าเป็นสินค้าสลักชื่อ (มีผลทุกออเดอร์ของรุ่นนี้)</div>
+              <div className="px-1 pb-1 text-[11px] text-slate-400">{t("ตั้งรุ่นสินค้าเป็นสินค้าสลักชื่อ (มีผลทุกออเดอร์ของรุ่นนี้)", "Set the model as an engraving product (applies to every order of this model)")}</div>
               {r.parents.map((p) => (
                 <div key={p.id} className="flex items-center gap-1.5 px-1 py-0.5">
-                  <a href={`/master/parent-skus?open=${encodeURIComponent(p.id)}`} target="_blank" rel="noopener noreferrer" className="w-16 shrink-0 truncate font-mono text-[12px] text-slate-700 hover:underline" title="เปิด Parent SKU">{p.code ?? "รุ่น"}</a>
-                  <select value={p.mode ?? ""} onChange={(e) => { void setEngraveMode(p, (e.target.value || null) as EngraveMode | null); close(); }} className="h-7 min-w-0 flex-1 rounded border border-slate-200 bg-white px-1 text-[12px]" aria-label={`สินค้าสลักชื่อ ${p.code ?? ""}`}>
-                    <option value="">ยังไม่ตั้ง</option>
-                    {(Object.keys(ENGRAVE_MODE_LABEL) as EngraveMode[]).map((m) => <option key={m} value={m}>{ENGRAVE_MODE_LABEL[m]}</option>)}
+                  <a href={`/master/parent-skus?open=${encodeURIComponent(p.id)}`} target="_blank" rel="noopener noreferrer" className="w-16 shrink-0 truncate font-mono text-[12px] text-slate-700 hover:underline" title={t("เปิด Parent SKU", "Open Parent SKU")}>{p.code ?? t("รุ่น", "Model")}</a>
+                  <select value={p.mode ?? ""} onChange={(e) => { void setEngraveMode(p, (e.target.value || null) as EngraveMode | null); close(); }} className="h-7 min-w-0 flex-1 rounded border border-slate-200 bg-white px-1 text-[12px]" aria-label={`${t("สินค้าสลักชื่อ", "Engraving product")} ${p.code ?? ""}`}>
+                    <option value="">{t("ยังไม่ตั้ง", "Not set")}</option>
+                    {(Object.keys(ENGRAVE_MODE_LABEL) as EngraveMode[]).map((m) => <option key={m} value={m}>{t(ENGRAVE_MODE_LABEL[m], ENGRAVE_MODE_LABEL_EN[m])}</option>)}
                   </select>
                 </div>
               ))}
@@ -442,24 +454,24 @@ function NotesList({ tab, kind, openIns, onCounts }: { tab: GiftInboxTab; kind: 
   // ปุ่มท้ายแถว = ไอคอนแถวเดียว ชี้ดูชื่อ (เจ้าของเลือกแบบ A 2026-11-29 · ตารางพอดีจอไม่ต้องเลื่อนซ้าย-ขวา)
   const actions = (r: NoteRow) => (
     <div className="flex items-center justify-end gap-1" onClick={(e) => e.stopPropagation()}>
-      {canEdit && r.work === "none" && !r.not_special && <button type="button" onClick={() => openRow(r)} title="สร้างคำสั่ง" aria-label="สร้างคำสั่ง" className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-100"><Icon value="i:plus" /></button>}
+      {canEdit && r.work === "none" && !r.not_special && <button type="button" onClick={() => openRow(r)} title={t("สร้างคำสั่ง", "Create instruction")} aria-label={t("สร้างคำสั่ง", "Create instruction")} className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-100"><Icon value="i:plus" /></button>}
       {canEdit && isOrderRow(r) && (r.not_special
-        ? <button type="button" onClick={() => void setNotSpecial([r], false)} title="กลับเป็นงานพิเศษ" aria-label="กลับเป็นงานพิเศษ" className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"><Icon value="i:arrow-back-up" /></button>
-        : r.work === "none" && <button type="button" onClick={() => void setNotSpecial([r], true)} title="ไม่ใช่งานพิเศษ — ซ่อนจากรายการ (ย้อนกลับได้)" aria-label="ไม่ใช่งานพิเศษ" className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-500 hover:bg-slate-50"><Icon value="i:eye-off" /></button>)}
-      {r.engrave.needs_name && <button type="button" onClick={() => setChatFor(r)} title="ทักแชทลูกค้า (ยังไม่บอกชื่อที่จะสลัก)" aria-label="ทักแชทลูกค้า" className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-rose-200 bg-white text-rose-700 hover:bg-rose-50"><Icon value="i:message-circle" /></button>}
-      {r.kind.card && canEdit && isOrderRow(r) && <Link href={writeHref(r)} title={r.cards.length ? "เปิดการ์ด (เขียนแล้ว)" : "เขียนการ์ด"} aria-label={r.cards.length ? "เปิดการ์ด" : "เขียนการ์ด"} className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border relative border-violet-200 bg-violet-50 text-violet-700 hover:bg-violet-100"><Icon value="i:pencil" />{r.cards.length > 0 && <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-emerald-500 ring-1 ring-white" />}</Link>}
-      {opening && r.instructions.some((i) => i.id === opening) && <span className="text-[11px] text-slate-400">กำลังเปิด…</span>}
+        ? <button type="button" onClick={() => void setNotSpecial([r], false)} title={t("กลับเป็นงานพิเศษ", "Mark as special again")} aria-label={t("กลับเป็นงานพิเศษ", "Mark as special again")} className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"><Icon value="i:arrow-back-up" /></button>
+        : r.work === "none" && <button type="button" onClick={() => void setNotSpecial([r], true)} title={t("ไม่ใช่งานพิเศษ — ซ่อนจากรายการ (ย้อนกลับได้)", "Not special — hide from the list (can undo)")} aria-label={t("ไม่ใช่งานพิเศษ", "Not special")} className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-500 hover:bg-slate-50"><Icon value="i:eye-off" /></button>)}
+      {r.engrave.needs_name && <button type="button" onClick={() => setChatFor(r)} title={t("ทักแชทลูกค้า (ยังไม่บอกชื่อที่จะสลัก)", "Message the customer (no engraving name yet)")} aria-label={t("ทักแชทลูกค้า", "Message customer")} className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-rose-200 bg-white text-rose-700 hover:bg-rose-50"><Icon value="i:message-circle" /></button>}
+      {r.kind.card && canEdit && isOrderRow(r) && <Link href={writeHref(r)} title={r.cards.length ? t("เปิดการ์ด (เขียนแล้ว)", "Open card (written)") : t("เขียนการ์ด", "Write card")} aria-label={r.cards.length ? t("เปิดการ์ด", "Open card") : t("เขียนการ์ด", "Write card")} className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border relative border-violet-200 bg-violet-50 text-violet-700 hover:bg-violet-100"><Icon value="i:pencil" />{r.cards.length > 0 && <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-emerald-500 ring-1 ring-white" />}</Link>}
+      {opening && r.instructions.some((i) => i.id === opening) && <span className="text-[11px] text-slate-400">{t("กำลังเปิด…", "Opening…")}</span>}
       {kindMenu(r)}
     </div>
   );
 
   const cols: MiniColumn<NoteRow>[] = [
     // รวมคอลัมน์ให้ตารางพอดีจอ (เจ้าของเลือกข้อ 1-3 · 2026-11-29): ร้าน+ออเดอร์ · สถานะ+พิมพ์ · แพ็ก+ส่ง
-    { key: "order", header: "ร้าน / ออเดอร์", width: "9.5rem", cell: (r) => <div className="min-w-0"><div className="flex min-w-0 items-center gap-1"><PlatformBadge code={r.platform_code} name={r.platform} size="xs" />{r.brand_name && <span className="truncate text-[10px] text-slate-400" title={r.brand_name}>{r.brand_name}</span>}</div><div className="mt-0.5 truncate font-mono text-[12px] text-slate-800" title={r.order_no ?? ""}>{r.order_no}</div><div className="text-[11px] text-slate-400">{fmt(r.ordered_at)}{!isOrderRow(r) ? " · ไม่ผูกศูนย์ออเดอร์" : ""}</div></div>, sortValue: (r) => r.ordered_at ?? "" },
-    { key: "work", header: "งาน (สินค้า / คำสั่ง)", width: "minmax(12rem,1.4fr)", cell: (r) => <WorkCell r={r} /> },
-    { key: "note", header: "ข้อความลูกค้า", width: "minmax(11rem,1.3fr)", cell: (r) => <NoteCell r={r} />, sortValue: (r) => (r.engrave.needs_name ? "0" : "1") },
-    { key: "state", header: "สถานะ / พิมพ์", width: "8.5rem", cell: (r) => <div className="flex flex-col items-start gap-1"><StagePill r={r} onMissing={canEdit ? (m) => openRow(r, undefined, m) : undefined} />{packedUndone(r) && <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-medium text-rose-700">แพ็กไปแล้ว งานยังไม่เสร็จ</span>}{r.print.state !== "none" && <PrintCell r={r} />}</div>, sortValue: (r) => (r.stage ? INS_STAGE_INFO[r.stage].no : 9) },
-    { key: "ship", header: "แพ็ก / ส่ง", width: "7.5rem", cell: (r) => <div className="flex flex-col items-start gap-1"><PackPill r={r} /><ShipPill r={r} /></div>, sortValue: (r) => (r.ship_by_at && !r.closed ? r.ship_by_at : "9999") },
+    { key: "order", header: t("ร้าน / ออเดอร์", "Shop / order"), width: "9.5rem", cell: (r) => <div className="min-w-0"><div className="flex min-w-0 items-center gap-1"><PlatformBadge code={r.platform_code} name={r.platform} size="xs" />{r.brand_name && <span className="truncate text-[10px] text-slate-400" title={r.brand_name}>{r.brand_name}</span>}</div><div className="mt-0.5 truncate font-mono text-[12px] text-slate-800" title={r.order_no ?? ""}>{r.order_no}</div><div className="text-[11px] text-slate-400">{fmt(r.ordered_at)}{!isOrderRow(r) ? t(" · ไม่ผูกศูนย์ออเดอร์", " · not linked to an order") : ""}</div></div>, sortValue: (r) => r.ordered_at ?? "" },
+    { key: "work", header: t("งาน (สินค้า / คำสั่ง)", "Job (product / instruction)"), width: "minmax(12rem,1.4fr)", cell: (r) => <WorkCell r={r} /> },
+    { key: "note", header: t("ข้อความลูกค้า", "Customer message"), width: "minmax(11rem,1.3fr)", cell: (r) => <NoteCell r={r} />, sortValue: (r) => (r.engrave.needs_name ? "0" : "1") },
+    { key: "state", header: t("สถานะ / พิมพ์", "Status / print"), width: "8.5rem", cell: (r) => <div className="flex flex-col items-start gap-1"><StagePill r={r} onMissing={canEdit ? (m) => openRow(r, undefined, m) : undefined} />{packedUndone(r) && <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-medium text-rose-700">{t("แพ็กไปแล้ว งานยังไม่เสร็จ", "Packed, work not done")}</span>}{r.print.state !== "none" && <PrintCell r={r} />}</div>, sortValue: (r) => (r.stage ? INS_STAGE_INFO[r.stage].no : 9) },
+    { key: "ship", header: t("แพ็ก / ส่ง", "Pack / ship"), width: "7.5rem", cell: (r) => <div className="flex flex-col items-start gap-1"><PackPill r={r} /><ShipPill r={r} /></div>, sortValue: (r) => (r.ship_by_at && !r.closed ? r.ship_by_at : "9999") },
     { key: "act", header: "", width: "8.75rem", align: "right", cell: actions, noExport: true },
   ];
 
@@ -469,36 +481,36 @@ function NotesList({ tab, kind, openIns, onCounts }: { tab: GiftInboxTab; kind: 
     <>
       {(kind === "engrave" || tab === "engrave_missing") && suggest.length > 0 && (
         <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-[13px] text-amber-900">
-          <div className="flex items-start gap-1.5"><Icon value="i:bulb" /><span>พบ {suggest.length} รุ่นที่ชื่อมีคำว่า &quot;สลัก&quot; แต่ยังไม่ได้ตั้งเป็นสินค้าสลักชื่อ — ตั้งที่ Parent SKU › รายละเอียด Platform › <b>สินค้าสลักชื่อ</b> (ระบบไม่ตั้งให้เอง)</span></div>
+          <div className="flex items-start gap-1.5"><Icon value="i:bulb" /><span>{t(`พบ ${suggest.length} รุ่นที่ชื่อมีคำว่า "สลัก" แต่ยังไม่ได้ตั้งเป็นสินค้าสลักชื่อ — ตั้งที่ Parent SKU › รายละเอียด Platform ›`, `Found ${suggest.length} models with "engrave" in the name that aren't set as engraving products — set it at Parent SKU › Platform details ›`)} <b>{t("สินค้าสลักชื่อ", "Engraving product")}</b> {t("(ระบบไม่ตั้งให้เอง)", "(the system won't set it for you)")}</span></div>
           <div className="mt-1.5 flex flex-wrap gap-1.5">
-            {suggest.map((s) => <a key={s.id} href={`/master/parent-skus?open=${encodeURIComponent(s.id)}`} target="_blank" rel="noopener noreferrer" title={s.name ?? ""} className="rounded-md border border-amber-300 bg-white px-2 py-0.5 font-mono text-[12px] text-amber-800 hover:bg-amber-100">{s.code ?? "รุ่น"}</a>)}
+            {suggest.map((s) => <a key={s.id} href={`/master/parent-skus?open=${encodeURIComponent(s.id)}`} target="_blank" rel="noopener noreferrer" title={s.name ?? ""} className="rounded-md border border-amber-300 bg-white px-2 py-0.5 font-mono text-[12px] text-amber-800 hover:bg-amber-100">{s.code ?? t("รุ่น", "Model")}</a>)}
           </div>
         </div>
       )}
       {/* คำสั่งหลายรายการ = แถบลอยติดขอบล่างจอ (ของกลาง BulkActionBar · เจ้าของสั่ง 2026-11-29) — เลื่อนลงไปไกลก็ยังกดได้ */}
-      <BulkActionBar count={sel.size} unit="แถว" onClear={() => setSel(new Set())} extra={`คำสั่ง ${selIns.length}`}>
-        <button type="button" onClick={printEngrave} className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs text-white hover:bg-white/20"><Icon value="i:printer" /> พิมพ์ใบสลัก</button>
-        <button type="button" onClick={printCards} className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs text-white hover:bg-white/20"><Icon value="i:printer" /> พิมพ์การ์ด</button>
-        {canEdit && <button type="button" onClick={() => void bulkStatus("done")} className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs text-white hover:bg-white/20">เสร็จ</button>}
-        {canEdit && <button type="button" onClick={() => void bulkStatus("todo")} className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs text-white hover:bg-white/20">ยังไม่ทำ</button>}
+      <BulkActionBar count={sel.size} unit={t("แถว", "rows")} onClear={() => setSel(new Set())} extra={`${t("คำสั่ง", "Instructions")} ${selIns.length}`}>
+        <button type="button" onClick={printEngrave} className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs text-white hover:bg-white/20"><Icon value="i:printer" /> {t("พิมพ์ใบสลัก", "Print engrave sheets")}</button>
+        <button type="button" onClick={printCards} className="inline-flex items-center gap-1 rounded-lg bg-white/10 px-2.5 py-1.5 text-xs text-white hover:bg-white/20"><Icon value="i:printer" /> {t("พิมพ์การ์ด", "Print cards")}</button>
+        {canEdit && <button type="button" onClick={() => void bulkStatus("done")} className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs text-white hover:bg-white/20">{t("เสร็จ", "Done")}</button>}
+        {canEdit && <button type="button" onClick={() => void bulkStatus("todo")} className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs text-white hover:bg-white/20">{t("ยังไม่ทำ", "Not done")}</button>}
         {canEdit && (tab === "hidden"
-          ? <button type="button" onClick={() => void setNotSpecial((rows ?? []).filter((r) => sel.has(r.id)), false)} className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs text-white hover:bg-white/20">กลับเป็นงานพิเศษ</button>
-          : <button type="button" onClick={() => void setNotSpecial((rows ?? []).filter((r) => sel.has(r.id)), true)} className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs text-white hover:bg-white/20">ไม่ใช่งานพิเศษ</button>)}
-        {canDeleteIns && <button type="button" onClick={() => void bulkDelete()} className="rounded-lg bg-rose-500/90 px-2.5 py-1.5 text-xs text-white hover:bg-rose-500">ลบคำสั่ง</button>}
+          ? <button type="button" onClick={() => void setNotSpecial((rows ?? []).filter((r) => sel.has(r.id)), false)} className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs text-white hover:bg-white/20">{t("กลับเป็นงานพิเศษ", "Mark special again")}</button>
+          : <button type="button" onClick={() => void setNotSpecial((rows ?? []).filter((r) => sel.has(r.id)), true)} className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs text-white hover:bg-white/20">{t("ไม่ใช่งานพิเศษ", "Not special")}</button>)}
+        {canDeleteIns && <button type="button" onClick={() => void bulkDelete()} className="rounded-lg bg-rose-500/90 px-2.5 py-1.5 text-xs text-white hover:bg-rose-500">{t("ลบคำสั่ง", "Delete instructions")}</button>}
       </BulkActionBar>
       <MiniTable
         rows={rows}
         rowKey={(r) => r.id}
         columns={cols}
         searchText={(r) => `${r.order_no ?? ""} ${r.note ?? ""} ${r.customer_name ?? ""} ${r.platform ?? ""} ${r.engrave.items.map((i) => i.sku_code ?? "").join(" ")} ${r.instructions.map((i) => `${i.engrave_text ?? ""} ${i.sku ?? ""} ${i.chat_note ?? ""}`).join(" ")}`}
-        searchPlaceholder="ค้นเลขออเดอร์ / ชื่อลูกค้า / ชื่อสลัก / รหัสสินค้า"
+        searchPlaceholder={t("ค้นเลขออเดอร์ / ชื่อลูกค้า / ชื่อสลัก / รหัสสินค้า", "Search order no. / customer / engraved name / product code")}
         selectable
         selected={sel}
         onSelectedChange={setSel}
         onRowClick={(r) => openRow(r)}
         activeRow={(r) => r.id === openFor && !!(insFor || insRow)}
         onVisibleRowsChange={(v) => { visibleRef.current = v; }}
-        countUnit="ออเดอร์"
+        countUnit={t("ออเดอร์", "orders")}
         layout={isMobile ? "cards" : "table"}
         renderCard={(r) => (
           <div className={`space-y-1.5 p-3 ${overdue(r) ? "bg-rose-50/70" : r.engrave.needs_name ? "bg-rose-50/40" : ""}`}>
@@ -506,23 +518,23 @@ function NotesList({ tab, kind, openIns, onCounts }: { tab: GiftInboxTab; kind: 
             <WorkCell r={r} compact />
             <NoteCell r={r} />
             <PrintCell r={r} />
-            <div className="flex flex-wrap gap-1"><PackPill r={r} /><ShipPill r={r} />{packedUndone(r) && <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-medium text-rose-700">แพ็กไปแล้ว งานยังไม่เสร็จ</span>}</div>
+            <div className="flex flex-wrap gap-1"><PackPill r={r} /><ShipPill r={r} />{packedUndone(r) && <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-medium text-rose-700">{t("แพ็กไปแล้ว งานยังไม่เสร็จ", "Packed, work not done")}</span>}</div>
             <div className="flex items-center justify-between gap-2"><span className="text-[11px] text-slate-400">{fmt(r.ordered_at)}</span>{actions(r)}</div>
           </div>
         )}
         actions={
-          <select value={days} onChange={(e) => setDays(Number(e.target.value))} className="h-8 rounded-md border border-slate-200 bg-white px-2 text-[12px]" aria-label="ช่วงเวลา">
-            {[30, 90, 180, 365].map((d) => <option key={d} value={d}>{d} วันล่าสุด</option>)}
+          <select value={days} onChange={(e) => setDays(Number(e.target.value))} className="h-8 rounded-md border border-slate-200 bg-white px-2 text-[12px]" aria-label={t("ช่วงเวลา", "Period")}>
+            {[30, 90, 180, 365].map((d) => <option key={d} value={d}>{t(`${d} วันล่าสุด`, `Last ${d} days`)}</option>)}
           </select>
         }
-        emptyText={tab === "open" ? "ไม่มีงานค้าง" : (INS_STAGES as string[]).includes(tab) ? `ไม่มีงานในขั้น "${INS_STAGE_INFO[tab as InsStage].label}"` : tab === "no_ins" ? "ไม่มีออเดอร์ที่ยังไม่สร้างคำสั่ง" : tab === "ins_todo" ? "ไม่มีคำสั่งที่ยังไม่ทำ" : tab === "engrave_missing" ? "ไม่มีออเดอร์สลักชื่อที่ลูกค้ายังไม่บอกชื่อ" : tab === "print_todo" ? "พิมพ์ครบทุกออเดอร์แล้ว" : tab === "done_today" ? "วันนี้ยังไม่มีคำสั่งที่เสร็จ" : tab === "due_soon" ? "ไม่มีงานที่ใกล้กำหนดส่ง" : tab === "packed_undone" ? "ไม่มีออเดอร์ที่แพ็กแล้วแต่งานยังไม่เสร็จ" : tab === "hidden" ? "ยังไม่มีออเดอร์ที่ตั้งว่าไม่ใช่งานพิเศษ" : "ไม่มีรายการในช่วงนี้"}
+        emptyText={tab === "open" ? t("ไม่มีงานค้าง", "No open jobs") : (INS_STAGES as string[]).includes(tab) ? t(`ไม่มีงานในขั้น "${INS_STAGE_INFO[tab as InsStage].label}"`, `No jobs in step "${INS_STAGE_INFO[tab as InsStage].label_en}"`) : tab === "no_ins" ? t("ไม่มีออเดอร์ที่ยังไม่สร้างคำสั่ง", "No orders without an instruction") : tab === "ins_todo" ? t("ไม่มีคำสั่งที่ยังไม่ทำ", "No instructions left to do") : tab === "engrave_missing" ? t("ไม่มีออเดอร์สลักชื่อที่ลูกค้ายังไม่บอกชื่อ", "No engraving orders missing a name") : tab === "print_todo" ? t("พิมพ์ครบทุกออเดอร์แล้ว", "Everything is printed") : tab === "done_today" ? t("วันนี้ยังไม่มีคำสั่งที่เสร็จ", "No instructions done today yet") : tab === "due_soon" ? t("ไม่มีงานที่ใกล้กำหนดส่ง", "Nothing due soon") : tab === "packed_undone" ? t("ไม่มีออเดอร์ที่แพ็กแล้วแต่งานยังไม่เสร็จ", "No packed orders with unfinished work") : tab === "hidden" ? t("ยังไม่มีออเดอร์ที่ตั้งว่าไม่ใช่งานพิเศษ", "No orders marked not special yet") : t("ไม่มีรายการในช่วงนี้", "Nothing in this period")}
       />
 
       {(insFor || insRow) && (
         // กดแถว = ลิ้นชัก (สเปก 7.3 · เจ้าของเลือก 2026-12-05) · key = ใบ → เปลี่ยนใบแล้วฟอร์มเริ่มใหม่
         <InstructionForm key={insRow?.id ?? `new:${openFor ?? ""}:${insFor?.sku ?? ""}`} mode="drawer"
           row={insRow} prefill={insFor} options={opsOptions} onOptionsChanged={reloadOpsOptions} readOnly={!canEdit} canDelete={canDeleteIns}
-          pieces={openRowObj && openRowObj.instructions.length > 1 ? openRowObj.instructions.map((i, n) => ({ id: i.id, label: i.sku || `ชิ้นที่ ${n + 1}` })) : undefined}
+          pieces={openRowObj && openRowObj.instructions.length > 1 ? openRowObj.instructions.map((i, n) => ({ id: i.id, label: i.sku || t(`ชิ้นที่ ${n + 1}`, `Piece ${n + 1}`) })) : undefined}
           onPiece={(id) => void openExisting(id)}
           onAddPiece={openRowObj && canEdit && orderRow(openRowObj) && insRow ? () => openRow(openRowObj, null) : undefined}
           nav={openFor ? { ids: navRows.map((x) => x.id), id: openFor, onNavigate: (id) => { const n = navRows.find((x) => x.id === id); if (n) openRow(n); } } : undefined}
@@ -538,21 +550,21 @@ function NotesList({ tab, kind, openIns, onCounts }: { tab: GiftInboxTab; kind: 
           onClose={closeIns} onSaved={() => { closeIns(); void load(); }} />
       )}
       <EngravePrintPreview open={!!engravePreview} rows={engravePreview ?? []} canEdit={canEdit} onClose={() => setEngravePreview(null)} onSaved={() => void load()} />
-      <ERPModal open={!!chatFor} onClose={() => setChatFor(null)} title="ทักแชทลูกค้า" size="sm"
-        footer={<button type="button" onClick={() => setChatFor(null)} className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50">ปิด</button>}>
+      <ERPModal open={!!chatFor} onClose={() => setChatFor(null)} title={t("ทักแชทลูกค้า", "Message customer")} size="sm"
+        footer={<button type="button" onClick={() => setChatFor(null)} className="h-9 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 hover:bg-slate-50">{t("ปิด", "Close")}</button>}>
         {chatFor && (
           <div className="space-y-3 text-sm text-slate-700">
-            <p>ออเดอร์ <span className="font-mono">{chatFor.order_no}</span>{chatFor.customer_name ? ` · ${chatFor.customer_name}` : ""} ซื้อสินค้าสลักชื่อ แต่ยังไม่บอกชื่อที่จะสลัก</p>
+            <p>{t("ออเดอร์", "Order")} <span className="font-mono">{chatFor.order_no}</span>{chatFor.customer_name ? ` · ${chatFor.customer_name}` : ""} {t("ซื้อสินค้าสลักชื่อ แต่ยังไม่บอกชื่อที่จะสลัก", "bought an engraving product but hasn't given the name to engrave")}</p>
             {chatFor.chat_ready ? (
-              <Link href="/chat" className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-violet-600 px-3 text-sm font-medium text-white hover:bg-violet-700"><Icon value="i:messages" /> เปิดห้องแชทรวม</Link>
+              <Link href="/chat" className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-violet-600 px-3 text-sm font-medium text-white hover:bg-violet-700"><Icon value="i:messages" /> {t("เปิดห้องแชทรวม", "Open chat inbox")}</Link>
             ) : (
               <>
-                <p className="rounded-lg bg-amber-50 p-2.5 text-[13px] text-amber-900">แชท {chatFor.platform ?? "ของร้านนี้"} ยังไม่ได้เชื่อมกับระบบ (ห้องแชทรวมตอนนี้ต่อได้แค่ LINE) จึงเปิดห้องแชทของลูกค้าคนนี้ในระบบให้ไม่ได้ — คัดลอกเลขออเดอร์แล้วไปค้นในแชทของแพลตฟอร์ม</p>
+                <p className="rounded-lg bg-amber-50 p-2.5 text-[13px] text-amber-900">{t(`แชท ${chatFor.platform ?? "ของร้านนี้"} ยังไม่ได้เชื่อมกับระบบ (ห้องแชทรวมตอนนี้ต่อได้แค่ LINE) จึงเปิดห้องแชทของลูกค้าคนนี้ในระบบให้ไม่ได้ — คัดลอกเลขออเดอร์แล้วไปค้นในแชทของแพลตฟอร์ม`, `${chatFor.platform ?? "This shop's"} chat isn't connected yet (the chat inbox only supports LINE for now), so this customer's chat can't be opened here — copy the order number and search for it in the platform's chat`)}</p>
                 <div className="flex flex-wrap gap-2">
-                  <CopyButton value={chatFor.order_no ?? ""} label="คัดลอกเลขออเดอร์" />
-                  {chatFor.platform_code && SELLER_CHAT[chatFor.platform_code] && <a href={SELLER_CHAT[chatFor.platform_code].href} target="_blank" rel="noopener noreferrer" className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 text-[12px] text-slate-700 hover:bg-slate-50"><Icon value="i:external-link" /> {SELLER_CHAT[chatFor.platform_code].label}</a>}
+                  <CopyButton value={chatFor.order_no ?? ""} label={t("คัดลอกเลขออเดอร์", "Copy order number")} />
+                  {chatFor.platform_code && SELLER_CHAT[chatFor.platform_code] && <a href={SELLER_CHAT[chatFor.platform_code].href} target="_blank" rel="noopener noreferrer" className="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 text-[12px] text-slate-700 hover:bg-slate-50"><Icon value="i:external-link" /> {t(SELLER_CHAT[chatFor.platform_code].label, SELLER_CHAT[chatFor.platform_code].label_en)}</a>}
                 </div>
-                <p className="text-[12px] text-slate-400">ได้ชื่อจากลูกค้าแล้ว กดแถวออเดอร์นี้ แล้วใส่ชื่อในป๊อปคำสั่งพิเศษ · ถ้าวันหลังต่อแชทแพลตฟอร์มนี้แล้ว ปุ่มนี้จะพาเข้าห้องแชทในระบบเลย</p>
+                <p className="text-[12px] text-slate-400">{t("ได้ชื่อจากลูกค้าแล้ว กดแถวออเดอร์นี้ แล้วใส่ชื่อในป๊อปคำสั่งพิเศษ · ถ้าวันหลังต่อแชทแพลตฟอร์มนี้แล้ว ปุ่มนี้จะพาเข้าห้องแชทในระบบเลย", "Got the name? Click this order's row and enter it in the special instruction panel · once this platform's chat is connected, this button will open the chat here")}</p>
               </>
             )}
           </div>
@@ -565,6 +577,7 @@ function NotesList({ tab, kind, openIns, onCounts }: { tab: GiftInboxTab; kind: 
 /** ถังขยะคำสั่งพิเศษ (กู้คืน) — ลบจากรายการ = ลบแบบเก็บไว้ก่อน */
 export function InstructionTrash({ open, onClose, onRestored }: { open: boolean; onClose: () => void; onRestored?: () => void }) {
   const toast = useToast();
+  const t = useT();
   const [rows, setRows] = useState<{ id: string; order_no: string; engrave_text: string | null; commands: string[]; deleted_at: string | null }[] | null>(null);
   const load = useCallback(async () => {
     try { const j = await gcJson<{ rows: { id: string; order_no: string; engrave_text: string | null; commands: string[]; deleted_at: string | null }[] }>("/api/order-ops?t=instructions&trash=1&page_size=100"); setRows(j.rows); }
@@ -572,19 +585,19 @@ export function InstructionTrash({ open, onClose, onRestored }: { open: boolean;
   }, [toast]);
   useEffect(() => { if (open) { setRows(null); void load(); } }, [open, load]);
   const restore = async (id: string) => {
-    try { await gcJson("/api/order-ops", { method: "DELETE", body: JSON.stringify({ t: "instructions", ids: [id], restore: true }) }); toast.success("กู้คืนแล้ว"); void load(); onRestored?.(); }
+    try { await gcJson("/api/order-ops", { method: "DELETE", body: JSON.stringify({ t: "instructions", ids: [id], restore: true }) }); toast.success(t("กู้คืนแล้ว", "Restored")); void load(); onRestored?.(); }
     catch (e) { toast.error((e as Error).message); }
   };
   return (
-    <ERPModal open={open} onClose={onClose} title="ถังขยะคำสั่งพิเศษ" size="md" storageKey="order-ops-ins-trash">
-      {!rows ? <LoadingState /> : !rows.length ? <p className="py-6 text-center text-sm text-slate-400">ถังขยะว่าง</p> : (
+    <ERPModal open={open} onClose={onClose} title={t("ถังขยะคำสั่งพิเศษ", "Special instruction trash")} size="md" storageKey="order-ops-ins-trash">
+      {!rows ? <LoadingState /> : !rows.length ? <p className="py-6 text-center text-sm text-slate-400">{t("ถังขยะว่าง", "Trash is empty")}</p> : (
         <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200">
           {rows.map((r) => (
             <li key={r.id} className="flex items-center gap-2 px-3 py-2 text-sm">
               <span className="font-mono text-xs">{r.order_no}</span>
-              <span className="min-w-0 flex-1 truncate text-xs text-slate-500">{[...r.commands, r.engrave_text ? `สลัก ${r.engrave_text}` : ""].filter(Boolean).join(" · ") || "-"}</span>
+              <span className="min-w-0 flex-1 truncate text-xs text-slate-500">{[...r.commands, r.engrave_text ? `${t("สลัก", "Engrave")} ${r.engrave_text}` : ""].filter(Boolean).join(" · ") || "-"}</span>
               <span className="text-[11px] text-slate-400">{fmt(r.deleted_at)}</span>
-              <button type="button" onClick={() => void restore(r.id)} className="rounded border border-slate-200 px-2 py-0.5 text-xs text-sky-700 hover:bg-slate-50">กู้คืน</button>
+              <button type="button" onClick={() => void restore(r.id)} className="rounded border border-slate-200 px-2 py-0.5 text-xs text-sky-700 hover:bg-slate-50">{t("กู้คืน", "Restore")}</button>
             </li>
           ))}
         </ul>
@@ -600,6 +613,7 @@ export function GiftCardsList({ onCount, trashOnly = false }: { onCount: (n: num
   const router = useRouter();
   const canEdit = usePermission("order_ops.edit");
   const canDelete = usePermission("order_ops.delete");
+  const t = useT();
   const isMobile = useMediaQuery("(max-width: 767px)");
   const [trash, setTrash] = useState(trashOnly);
   const [status, setStatus] = useState<"" | "todo" | "done">("");
@@ -621,24 +635,24 @@ export function GiftCardsList({ onCount, trashOnly = false }: { onCount: (n: num
     try {
       await gcJson("/api/order-gift-cards", { method: "DELETE", body: JSON.stringify({ kind: "card", ids, restore }) });
       setSel(new Set()); void load();
-      if (!restore) toast.undo(`ย้าย ${ids.length} ใบลงถังขยะแล้ว`, async () => { await gcJson("/api/order-gift-cards", { method: "DELETE", body: JSON.stringify({ kind: "card", ids, restore: true }) }); void load(); });
-      else toast.success("กู้คืนแล้ว");
+      if (!restore) toast.undo(t(`ย้าย ${ids.length} ใบลงถังขยะแล้ว`, `Moved ${ids.length} cards to trash`), async () => { await gcJson("/api/order-gift-cards", { method: "DELETE", body: JSON.stringify({ kind: "card", ids, restore: true }) }); void load(); });
+      else toast.success(t("กู้คืนแล้ว", "Restored"));
     } catch (e) { toast.error((e as Error).message); }
   };
   const unprint = async (ids: string[]) => {
-    try { await gcJson("/api/order-gift-cards", { method: "POST", body: JSON.stringify({ action: "unprint", ids }) }); toast.success("เอาติ๊กพิมพ์แล้วออก"); void load(); }
+    try { await gcJson("/api/order-gift-cards", { method: "POST", body: JSON.stringify({ action: "unprint", ids }) }); toast.success(t("เอาติ๊กพิมพ์แล้วออก", "Cleared the printed mark")); void load(); }
     catch (e) { toast.error((e as Error).message); }
   };
 
   const cols: MiniColumn<CardRow>[] = [
-    { key: "order", header: "ออเดอร์", width: "11rem", cell: (r) => <div><div className="font-mono text-[12px] text-slate-800">{r.order_no ?? <span className="text-slate-400">ไม่ผูกออเดอร์</span>}</div><div className="text-[11px] text-slate-400">{r.platform ?? ""}{r.brand_name ? ` · ${r.brand_name}` : ""}</div></div>, sortValue: (r) => r.order_no ?? "" },
-    { key: "msg", header: "ข้อความบนการ์ด", width: "minmax(12rem,2fr)", cell: (r) => <span className="line-clamp-2 whitespace-pre-line text-[13px] text-slate-800">{r.message || <span className="text-slate-400">(ไม่มีข้อความ)</span>}</span> },
-    { key: "note", header: "หมายเหตุลูกค้า", width: "minmax(10rem,1.4fr)", cell: (r) => <span className="line-clamp-2 text-[12px] text-amber-800">{r.customer_note ?? "—"}</span>, defaultHidden: isMobile },
-    { key: "status", header: "สถานะ", width: "8rem", cell: (r) => <div className="flex flex-col items-start gap-0.5"><StatusPill c={r} />{r.print_count > 0 && <span className="text-[11px] text-slate-400">พิมพ์ {r.print_count} ครั้ง</span>}</div>, sortValue: (r) => cardStatus(r).key },
-    { key: "upd", header: "แก้ล่าสุด", width: "9rem", cell: (r) => <span className="text-[11px] text-slate-500">{fmt(r.updated_at)}{r.updated_by_name ? ` · ${r.updated_by_name}` : ""}</span>, sortValue: (r) => r.updated_at },
+    { key: "order", header: t("ออเดอร์", "Order"), width: "11rem", cell: (r) => <div><div className="font-mono text-[12px] text-slate-800">{r.order_no ?? <span className="text-slate-400">{t("ไม่ผูกออเดอร์", "No order")}</span>}</div><div className="text-[11px] text-slate-400">{r.platform ?? ""}{r.brand_name ? ` · ${r.brand_name}` : ""}</div></div>, sortValue: (r) => r.order_no ?? "" },
+    { key: "msg", header: t("ข้อความบนการ์ด", "Card message"), width: "minmax(12rem,2fr)", cell: (r) => <span className="line-clamp-2 whitespace-pre-line text-[13px] text-slate-800">{r.message || <span className="text-slate-400">{t("(ไม่มีข้อความ)", "(no message)")}</span>}</span> },
+    { key: "note", header: t("หมายเหตุลูกค้า", "Customer note"), width: "minmax(10rem,1.4fr)", cell: (r) => <span className="line-clamp-2 text-[12px] text-amber-800">{r.customer_note ?? "—"}</span>, defaultHidden: isMobile },
+    { key: "status", header: t("สถานะ", "Status"), width: "8rem", cell: (r) => <div className="flex flex-col items-start gap-0.5"><StatusPill c={r} />{r.print_count > 0 && <span className="text-[11px] text-slate-400">{t(`พิมพ์ ${r.print_count} ครั้ง`, `Printed ${r.print_count}×`)}</span>}</div>, sortValue: (r) => cardStatus(r).key },
+    { key: "upd", header: t("แก้ล่าสุด", "Last edited"), width: "9rem", cell: (r) => <span className="text-[11px] text-slate-500">{fmt(r.updated_at)}{r.updated_by_name ? ` · ${r.updated_by_name}` : ""}</span>, sortValue: (r) => r.updated_at },
     { key: "act", header: "", width: "8rem", align: "right", noExport: true, cell: (r) => trash
-      ? canDelete && <button type="button" onClick={() => void del([r.id], true)} className="text-[12px] text-sky-700 hover:underline">กู้คืน</button>
-      : <Link href={`/order-ops/gift-cards/edit?id=${r.id}`} className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-[12px] text-slate-700 hover:bg-slate-50"><Icon value="i:pencil" /> {canEdit ? "แก้" : "ดู"}</Link> },
+      ? canDelete && <button type="button" onClick={() => void del([r.id], true)} className="text-[12px] text-sky-700 hover:underline">{t("กู้คืน", "Restore")}</button>
+      : <Link href={`/order-ops/gift-cards/edit?id=${r.id}`} className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-[12px] text-slate-700 hover:bg-slate-50"><Icon value="i:pencil" /> {canEdit ? t("แก้", "Edit") : t("ดู", "View")}</Link> },
   ];
 
   if (err) return <ErrorState title={err} onRetry={load} />;
@@ -650,33 +664,33 @@ export function GiftCardsList({ onCount, trashOnly = false }: { onCount: (n: num
       rowKey={(r) => r.id}
       columns={cols}
       searchText={(r) => `${r.order_no ?? ""} ${r.message ?? ""} ${r.customer_note ?? ""}`}
-      searchPlaceholder="ค้นเลขออเดอร์ / ข้อความ"
+      searchPlaceholder={t("ค้นเลขออเดอร์ / ข้อความ", "Search order no. / message")}
       selectable
       selected={sel}
       onSelectedChange={setSel}
-      countUnit="ใบ"
+      countUnit={t("ใบ", "cards")}
       layout={isMobile ? "cards" : "table"}
       renderCard={(r) => (
         <div className="space-y-1 p-3">
-          <div className="flex items-center gap-2"><span className="font-mono text-[12px] text-slate-700">{r.order_no ?? "ไม่ผูกออเดอร์"}</span><span className="flex-1" /><StatusPill c={r} /></div>
-          <p className="line-clamp-2 whitespace-pre-line text-[13px]">{r.message || "(ไม่มีข้อความ)"}</p>
+          <div className="flex items-center gap-2"><span className="font-mono text-[12px] text-slate-700">{r.order_no ?? t("ไม่ผูกออเดอร์", "No order")}</span><span className="flex-1" /><StatusPill c={r} /></div>
+          <p className="line-clamp-2 whitespace-pre-line text-[13px]">{r.message || t("(ไม่มีข้อความ)", "(no message)")}</p>
           <div className="flex justify-end">{cols[5].cell(r)}</div>
         </div>
       )}
       actions={
         <div className="flex flex-wrap items-center gap-2">
-          {!trash && <select value={status} onChange={(e) => setStatus(e.target.value as typeof status)} className="h-8 rounded-md border border-slate-200 bg-white px-2 text-[12px]" aria-label="สถานะ">
-            <option value="">ทุกสถานะ</option><option value="todo">ยังไม่พิมพ์/เขียน</option><option value="done">พิมพ์/เขียนแล้ว</option>
+          {!trash && <select value={status} onChange={(e) => setStatus(e.target.value as typeof status)} className="h-8 rounded-md border border-slate-200 bg-white px-2 text-[12px]" aria-label={t("สถานะ", "Status")}>
+            <option value="">{t("ทุกสถานะ", "All statuses")}</option><option value="todo">{t("ยังไม่พิมพ์/เขียน", "Not printed/written")}</option><option value="done">{t("พิมพ์/เขียนแล้ว", "Printed/written")}</option>
           </select>}
           {sel.size > 0 && !trash && <>
-            <button type="button" onClick={() => router.push(`/print/order-gift-cards?ids=${selIds.join(",")}`)} className="inline-flex h-8 items-center gap-1 rounded-md bg-slate-900 px-3 text-[12px] font-medium text-white"><Icon value="i:printer" /> พิมพ์ ({sel.size})</button>
-            {canEdit && <button type="button" onClick={() => void unprint(selIds)} className="h-8 rounded-md border border-slate-200 bg-white px-2 text-[12px]">เอาติ๊กพิมพ์แล้วออก</button>}
-            {canDelete && <button type="button" onClick={async () => { if (await askConfirm({ title: `ลบการ์ด ${sel.size} ใบ?`, message: "ย้ายลงถังขยะ กู้คืนได้", confirmText: "ย้ายลงถังขยะ", variant: "danger" })) void del(selIds); }} className="h-8 rounded-md border border-rose-200 bg-white px-2 text-[12px] text-rose-600">ลบ</button>}
+            <button type="button" onClick={() => router.push(`/print/order-gift-cards?ids=${selIds.join(",")}`)} className="inline-flex h-8 items-center gap-1 rounded-md bg-slate-900 px-3 text-[12px] font-medium text-white"><Icon value="i:printer" /> {t("พิมพ์", "Print")} ({sel.size})</button>
+            {canEdit && <button type="button" onClick={() => void unprint(selIds)} className="h-8 rounded-md border border-slate-200 bg-white px-2 text-[12px]">{t("เอาติ๊กพิมพ์แล้วออก", "Clear printed mark")}</button>}
+            {canDelete && <button type="button" onClick={async () => { if (await askConfirm({ title: t(`ลบการ์ด ${sel.size} ใบ?`, `Delete ${sel.size} cards?`), message: t("ย้ายลงถังขยะ กู้คืนได้", "Moves to trash and can be restored"), confirmText: t("ย้ายลงถังขยะ", "Move to trash"), variant: "danger" })) void del(selIds); }} className="h-8 rounded-md border border-rose-200 bg-white px-2 text-[12px] text-rose-600">{t("ลบ", "Delete")}</button>}
           </>}
-          {canDelete && !trashOnly && <button type="button" onClick={() => setTrash((t) => !t)} className={`inline-flex h-8 items-center gap-1 rounded-md border px-2 text-[12px] ${trash ? "border-rose-300 bg-rose-50 text-rose-700" : "border-slate-200 bg-white text-slate-600"}`}><Icon value="i:trash" /> {trash ? "ออกจากถังขยะ" : "ถังขยะ"}</button>}
+          {canDelete && !trashOnly && <button type="button" onClick={() => setTrash((x) => !x)} className={`inline-flex h-8 items-center gap-1 rounded-md border px-2 text-[12px] ${trash ? "border-rose-300 bg-rose-50 text-rose-700" : "border-slate-200 bg-white text-slate-600"}`}><Icon value="i:trash" /> {trash ? t("ออกจากถังขยะ", "Exit trash") : t("ถังขยะ", "Trash")}</button>}
         </div>
       }
-      emptyText={trash ? "ถังขยะว่าง" : "ยังไม่มีการ์ด — ไปที่แท็บ \"การ์ด / ห่อของขวัญ\" แล้วกดเขียนการ์ด"}
+      emptyText={trash ? t("ถังขยะว่าง", "Trash is empty") : t("ยังไม่มีการ์ด — ไปที่แท็บ \"การ์ด / ห่อของขวัญ\" แล้วกดเขียนการ์ด", "No cards yet — go to the \"Card / gift wrap\" tab and click write card")}
     />
   );
 }
