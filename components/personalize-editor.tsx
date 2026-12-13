@@ -75,11 +75,12 @@ export const PZ_STYLE: Record<PersonalizeStyle, React.CSSProperties> = {
 
 type FxNum = keyof typeof EMBOSS_FX_RANGE;
 /** ช่องตัวเลขของเอฟเฟกต์พิมพ์จม แบ่งตามชั้นของ Photoshop */
-const FX_LAYERS: { key: "bevel" | "inner" | "glow" | "drop" | null; title: string; th: string; rows: [FxNum, string, string][] }[] = [
+const FX_LAYERS: { key: "bevel" | "inner" | "glow" | "drop" | null; title: string; th: string; en: string; rows: [FxNum, string, string][] }[] = [
   {
     key: "bevel",
     title: "Bevel & Emboss",
     th: "ขอบนูน/ยุบ",
+    en: "raised/sunken edge",
     rows: [
       ["depth", "ความลึก (Depth)", "%"],
       ["size", "ขนาด (Size)", "px"],
@@ -90,24 +91,26 @@ const FX_LAYERS: { key: "bevel" | "inner" | "glow" | "drop" | null; title: strin
       ["shadow", "เงา (Shadow)", "%"],
     ],
   },
-  { key: "inner", title: "Inner Shadow", th: "เงาในร่อง", rows: [["innerOpacity", "ความเข้ม (Opacity)", "%"], ["innerDistance", "ระยะ (Distance)", "px"], ["innerSize", "ขนาด (Size)", "px"]] },
-  { key: "glow", title: "Outer Glow", th: "ขอบเข้มรอบตัว", rows: [["glowOpacity", "ความเข้ม (Opacity)", "%"], ["glowSpread", "กระจาย (Spread)", "%"], ["glowSize", "ขนาด (Size)", "px"]] },
+  { key: "inner", title: "Inner Shadow", th: "เงาในร่อง", en: "shadow in the groove", rows: [["innerOpacity", "ความเข้ม (Opacity)", "%"], ["innerDistance", "ระยะ (Distance)", "px"], ["innerSize", "ขนาด (Size)", "px"]] },
+  { key: "glow", title: "Outer Glow", th: "ขอบเข้มรอบตัว", en: "dark rim around letters", rows: [["glowOpacity", "ความเข้ม (Opacity)", "%"], ["glowSpread", "กระจาย (Spread)", "%"], ["glowSize", "ขนาด (Size)", "px"]] },
   {
     key: "drop",
     title: "Drop Shadow",
     th: "เงาตกกระทบ (มุมแสงเดียวกับ Bevel)",
+    en: "cast shadow (same light angle as Bevel)",
     rows: [["dropOpacity", "ความเข้ม (Opacity)", "%"], ["dropDistance", "ระยะ (Distance)", "px"], ["dropSpread", "กระจาย (Spread)", "%"], ["dropSize", "ความฟุ้ง (Size)", "px"]],
   },
-  { key: null, title: "Fill", th: "เนื้อตัวอักษร", rows: [["fill", "ความทึบ (Fill)", "%"]] },
+  { key: null, title: "Fill", th: "เนื้อตัวอักษร", en: "letter fill", rows: [["fill", "ความทึบ (Fill)", "%"]] },
 ];
 
 type FoilNum = keyof typeof FOIL_FX_RANGE;
 /** ชั้นเอฟเฟกต์ของเงิน/ทอง (ชื่อตาม Photoshop + คำไทย) */
-const FOIL_LAYERS: { key: "bevel" | "drop" | "inner"; title: string; th: string; rows: [FoilNum, string, string][] }[] = [
+const FOIL_LAYERS: { key: "bevel" | "drop" | "inner"; title: string; th: string; en: string; rows: [FoilNum, string, string][] }[] = [
   {
     key: "bevel",
     title: "Bevel & Emboss",
     th: "ขอบนูน",
+    en: "raised edge",
     rows: [
       ["depth", "ความลึก (Depth)", "%"],
       ["size", "ขนาด (Size)", "px"],
@@ -117,9 +120,25 @@ const FOIL_LAYERS: { key: "bevel" | "drop" | "inner"; title: string; th: string;
       ["shadow", "เงาขอบ (Shadow)", "%"],
     ],
   },
-  { key: "drop", title: "Drop Shadow", th: "เงาใต้ตัวอักษร", rows: [["dropOpacity", "ความเข้ม (Opacity)", "%"], ["dropDistance", "ระยะ (Distance)", "px"], ["dropSize", "ความฟุ้ง (Size)", "px"]] },
-  { key: "inner", title: "Inner Shadow", th: "เงาด้านใน", rows: [["innerOpacity", "ความเข้ม (Opacity)", "%"], ["innerDistance", "ระยะ (Distance)", "px"], ["innerSize", "ขนาด (Size)", "px"]] },
+  { key: "drop", title: "Drop Shadow", th: "เงาใต้ตัวอักษร", en: "shadow under letters", rows: [["dropOpacity", "ความเข้ม (Opacity)", "%"], ["dropDistance", "ระยะ (Distance)", "px"], ["dropSize", "ความฟุ้ง (Size)", "px"]] },
+  { key: "inner", title: "Inner Shadow", th: "เงาด้านใน", en: "inner shadow", rows: [["innerOpacity", "ความเข้ม (Opacity)", "%"], ["innerDistance", "ระยะ (Distance)", "px"], ["innerSize", "ขนาด (Size)", "px"]] },
 ];
+
+/** ป้ายอังกฤษของค่าคงที่ใน lib/website-personalize (ไฟล์นั้นคู่กับเว็บร้าน — แปลที่แผงนี้แทน ไม่ต้องแก้ 2 repo) */
+const STYLE_EN: Record<PersonalizeStyle, string> = { emboss: "Debossed", silver: "Silver foil", gold: "Gold foil" };
+const ALIGN_EN: Record<PersonalizeAlign, string> = { left: "Left", center: "Center", right: "Right" };
+const POSITION_EN: Record<PersonalizePosition["key"], [string, string]> = { center: ["ตรงกลาง", "Center"], right: ["มุมขวาล่าง", "Bottom right"] };
+const FOIL_PRESET_EN: Record<string, string> = {
+  "ทองฟอยล์เงา (เดิม)": "Glossy gold foil (original)",
+  "ทองอ่อน": "Light gold",
+  "ทองเข้ม": "Dark gold",
+  "ทองชมพู": "Rose gold",
+  "เงินฟอยล์ (เดิม)": "Silver foil (original)",
+  "เงินเงา": "Glossy silver",
+  "เงินด้าน": "Matte silver",
+};
+/** ป้ายแถวเอฟเฟกต์ "ไทย (English)" → โหมดอังกฤษใช้ส่วนในวงเล็บ */
+const rowEn = (label: string) => label.match(/\(([^)]+)\)\s*$/)?.[1] ?? label;
 
 /** 📷 แถบ "รูปสำหรับสลัก (ต่อสี)" — เลือกสี → อัปโหลด / คลังรูป / ลากวาง / Ctrl+V (ของกลาง MediaUploadField) · ติ๊ก "ใช้กับทุกสี" = รูปเดียวทุกสี */
 function ColorPhotoStrip({ colorImages, colors, activeId, onPick, onChange }: {
@@ -299,7 +318,8 @@ export function PersonalizeEditor({
   };
   const removeScene = async () => {
     if (!scene) return;
-    if (!(await askConfirm({ title: `ลบ "${scene.label || `ฉาก ${sceneNo}`}"?`, message: "ตำแหน่งที่ตั้งไว้ในฉากนี้จะหายไป (มีผลเมื่อกดบันทึก)", variant: "danger", confirmText: "ลบฉาก" }))) return;
+    const name = scene.label || t(`ฉาก ${sceneNo}`, `Scene ${sceneNo}`);
+    if (!(await askConfirm({ title: t(`ลบ "${name}"?`, `Delete "${name}"?`), message: t("ตำแหน่งที่ตั้งไว้ในฉากนี้จะหายไป (มีผลเมื่อกดบันทึก)", "Positions set in this scene will be removed (applies on save)"), variant: "danger", confirmText: t("ลบฉาก", "Delete scene") }))) return;
     set({ scenes: value.scenes.filter((x) => x.id !== scene.id) });
     setSceneId(null);
   };
@@ -368,6 +388,9 @@ export function PersonalizeEditor({
   /** ฉากนี้โชว์กับสีของแท็บที่เปิดไหม (ไม่ได้เลือกสี/ไม่จำกัดสี = โชว์) */
   const sceneForTab = (sc: PersonalizeScene) => !tabColor || !sc.colors.length || sc.colors.includes(tabColor.id);
   const shown = cleanPersonalizeText(sample, value) ?? "YOUR NAME";
+  /** ชื่อตำแหน่ง: ยังเป็นชื่อเริ่มต้น = แปลตามภาษา · ตั้งชื่อเองแล้ว = ตามที่ตั้ง */
+  const posName = (p: PersonalizePosition) => (p.label === POSITION_EN[p.key][0] ? t(POSITION_EN[p.key][0], POSITION_EN[p.key][1]) : p.label);
+  const styleName = (s: { value: PersonalizeStyle; label: string }) => t(s.label, STYLE_EN[s.value]);
 
   /** เปลี่ยนการจัด → ขยับจุดยึดให้ข้อความตัวอย่างอยู่ที่เดิม (ไม่กระโดด) */
   const setAlign = (p: PersonalizePosition, align: PersonalizeAlign) => {
@@ -420,20 +443,20 @@ export function PersonalizeEditor({
           <button type="button" role="switch" aria-checked={value.enabled} onClick={() => set({ enabled: !value.enabled })} className={`relative w-10 h-6 rounded-full transition-colors ${value.enabled ? "bg-emerald-500" : "bg-slate-300"}`}>
             <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform ${value.enabled ? "translate-x-4" : ""}`} />
           </button>
-          {enabledLabel ?? "ปั๊มชื่อได้ (Personalized)"}
+          {enabledLabel ?? t("ปั๊มชื่อได้ (Personalized)", "Personalization on")}
         </label>
         <label className="text-xs text-slate-600 flex items-center gap-1.5">
-          สูงสุด
+          {t("สูงสุด", "Max")}
           <input type="number" min={1} max={30} value={value.maxChars} onChange={(e) => set({ maxChars: Math.min(30, Math.max(1, Number(e.target.value) || 10)) })} className="w-14 rounded-lg border border-slate-300 px-2 py-1 text-xs text-right" />
-          ตัวอักษร
+          {t("ตัวอักษร", "characters")}
         </label>
         <div className="flex items-center gap-1.5 text-xs text-slate-600">
-          แบบที่ให้เลือก:
+          {t("แบบที่ให้เลือก:", "Styles offered:")}
           {PERSONALIZE_STYLES.map((s) => {
             const on = value.styles.includes(s.value);
             return (
               <button key={s.value} type="button" onClick={() => set({ styles: on ? value.styles.filter((x) => x !== s.value) : [...value.styles, s.value] })} className={chip(on)}>
-                {on ? "✓ " : ""}{s.label}
+                {on ? "✓ " : ""}{styleName(s)}
               </button>
             );
           })}
@@ -445,7 +468,7 @@ export function PersonalizeEditor({
         <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-2 space-y-1.5">
           <div className="flex items-center gap-1.5 flex-wrap">
             <button type="button" onClick={() => setColorTab(null)} className={chip(!tabColor)}>
-              ⭐ ค่าหลัก (ทุกสี)
+              {t("⭐ ค่าหลัก (ทุกสี)", "⭐ Main (all colours)")}
             </button>
             {colors.map((c) => (
               <button key={c.id} type="button" onClick={() => setColorTab(c.id)} className={`${chip(colorTab === c.id)} inline-flex items-center gap-1.5`}>
@@ -454,7 +477,7 @@ export function PersonalizeEditor({
                   <img src={keyUrl(value.colorImages[c.id] ?? c.imageKey ?? "", 80)} alt="" className="w-4 h-4 rounded-full object-cover" />
                 )}
                 {c.label}
-                {value.colorOverrides[c.id] && <span className="rounded-full bg-amber-100 px-1.5 text-[10px] text-amber-700">แยก</span>}
+                {value.colorOverrides[c.id] && <span className="rounded-full bg-amber-100 px-1.5 text-[10px] text-amber-700">{t("แยก", "Own")}</span>}
               </button>
             ))}
           </div>
@@ -472,7 +495,7 @@ export function PersonalizeEditor({
                     set({ colorOverrides: next });
                   }}
                 />
-                ตั้งค่าแยกสำหรับสี &quot;{tabColor.label}&quot; <span className="text-slate-400">(ตำแหน่ง + เอฟเฟกต์)</span>
+                {t(`ตั้งค่าแยกสำหรับสี "${tabColor.label}"`, `Separate settings for "${tabColor.label}"`)} <span className="text-slate-400">{t("(ตำแหน่ง + เอฟเฟกต์)", "(position + effects)")}</span>
               </label>
               {ov ? (
                 <button
@@ -484,14 +507,14 @@ export function PersonalizeEditor({
                   }}
                   className="text-[11px] text-orange-600 hover:underline"
                 >
-                  ↺ กลับไปใช้ค่าหลัก
+                  {t("↺ กลับไปใช้ค่าหลัก", "↺ Back to main settings")}
                 </button>
               ) : (
-                <span className="text-[11px] text-slate-400">ตอนนี้ = ตามค่าหลัก (แก้ค่าหลักแล้วสีนี้เปลี่ยนตาม)</span>
+                <span className="text-[11px] text-slate-400">{t("ตอนนี้ = ตามค่าหลัก (แก้ค่าหลักแล้วสีนี้เปลี่ยนตาม)", "Now = follows main settings (this colour changes with them)")}</span>
               )}
             </div>
           ) : (
-            <p className="text-[11px] text-slate-400">ค่าหลักใช้กับทุกสีที่ไม่ได้ตั้งแยก · กดแท็บสีเพื่อดูบนรูปของสีนั้น หรือตั้งค่าแยกเฉพาะสี</p>
+            <p className="text-[11px] text-slate-400">{t("ค่าหลักใช้กับทุกสีที่ไม่ได้ตั้งแยก · กดแท็บสีเพื่อดูบนรูปของสีนั้น หรือตั้งค่าแยกเฉพาะสี", "Main settings apply to every colour without its own · click a colour tab to see its photo or give it separate settings")}</p>
           )}
         </div>
       )}
@@ -516,9 +539,9 @@ export function PersonalizeEditor({
           <div className="lg:sticky lg:top-0 lg:self-start lg:z-10 lg:bg-white">
             {/* 🖼 ฉากพรีวิว — ฉากหลัก + รูปมุมอื่นที่ลูกค้ากดดูรอยปั๊มได้ */}
             <div className="flex items-center gap-1.5 flex-wrap mb-1.5 text-[11px] text-slate-500">
-              ฉากพรีวิว:
+              {t("ฉากพรีวิว:", "Preview scene:")}
               <button type="button" onClick={() => setSceneId(null)} className={chip(!scene)}>
-                ⭐ ฉากหลัก
+                {t("⭐ ฉากหลัก", "⭐ Main scene")}
               </button>
               {value.scenes.map((sc, i) => (
                 <button
@@ -526,33 +549,33 @@ export function PersonalizeEditor({
                   type="button"
                   onClick={() => setSceneId(sc.id)}
                   className={`${chip(scene?.id === sc.id)} inline-flex items-center gap-1.5 ${sceneForTab(sc) ? "" : "opacity-40"}`}
-                  title={sceneForTab(sc) ? undefined : `ฉากนี้ไม่โชว์กับสี "${tabColor?.label}"`}
+                  title={sceneForTab(sc) ? undefined : t(`ฉากนี้ไม่โชว์กับสี "${tabColor?.label}"`, `This scene isn't shown for "${tabColor?.label}"`)}
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={keyUrl(sc.imageKey, 80)} alt="" className="w-4 h-4 rounded object-cover" />
-                  {sc.label || `ฉาก ${i + 2}`}
-                  {sc.colors.length > 0 && <span className="rounded-full bg-sky-100 px-1.5 text-[10px] text-sky-700">{sc.colors.length} สี</span>}
+                  {sc.label || t(`ฉาก ${i + 2}`, `Scene ${i + 2}`)}
+                  {sc.colors.length > 0 && <span className="rounded-full bg-sky-100 px-1.5 text-[10px] text-sky-700">{t(`${sc.colors.length} สี`, `${sc.colors.length} colours`)}</span>}
                 </button>
               ))}
               {value.scenes.length < PERSONALIZE_MAX_SCENES && imgOpts.length > 0 && (
-                <button type="button" onClick={addScene} className="text-orange-600 hover:underline" title="เพิ่มรูปมุมอื่นให้ลูกค้าดูรอยปั๊ม (ตั้งตำแหน่งแยกต่อรูป)">
-                  + เพิ่มฉาก
+                <button type="button" onClick={addScene} className="text-orange-600 hover:underline" title={t("เพิ่มรูปมุมอื่นให้ลูกค้าดูรอยปั๊ม (ตั้งตำแหน่งแยกต่อรูป)", "Add another angle for customers to see the stamp (positions set per photo)")}>
+                  {t("+ เพิ่มฉาก", "+ Add scene")}
                 </button>
               )}
             </div>
             {scene && (
               <div className="flex items-center gap-2 mb-1.5">
-                <input value={scene.label} onChange={(e) => setScene({ label: e.target.value.slice(0, 40) })} placeholder={`ชื่อฉาก เช่น มุมข้าง (ว่าง = ฉาก ${sceneNo})`} className="flex-1 rounded-lg border border-slate-300 px-2 py-1 text-xs" />
+                <input value={scene.label} onChange={(e) => setScene({ label: e.target.value.slice(0, 40) })} placeholder={t(`ชื่อฉาก เช่น มุมข้าง (ว่าง = ฉาก ${sceneNo})`, `Scene name, e.g. side view (empty = Scene ${sceneNo})`)} className="flex-1 rounded-lg border border-slate-300 px-2 py-1 text-xs" />
                 <button type="button" onClick={removeScene} className="text-[11px] text-red-600 hover:underline">
-                  ลบฉากนี้
+                  {t("ลบฉากนี้", "Delete this scene")}
                 </button>
               </div>
             )}
             {scene && colors.length > 1 && (
               <div className="flex items-center gap-1 flex-wrap mb-1.5 text-[11px] text-slate-500">
-                🎨 โชว์กับสี:
-                <button type="button" onClick={() => setScene({ colors: [] })} className={chip(!scene.colors.length)} title="ทุกสี — เว็บสลับเป็นรูปมุมเดียวกันของสีที่ลูกค้าเลือกให้เอง">
-                  ทุกสี
+                {t("🎨 โชว์กับสี:", "🎨 Show for colours:")}
+                <button type="button" onClick={() => setScene({ colors: [] })} className={chip(!scene.colors.length)} title={t("ทุกสี — เว็บสลับเป็นรูปมุมเดียวกันของสีที่ลูกค้าเลือกให้เอง", "All colours — the web shop swaps to the same angle of the colour the customer picks")}>
+                  {t("ทุกสี", "All colours")}
                 </button>
                 {colors.map((c) => {
                   const on = scene.colors.includes(c.id);
@@ -563,24 +586,24 @@ export function PersonalizeEditor({
                     </button>
                   );
                 })}
-                <span className="text-slate-400">{scene.colors.length ? "· เลือกสีแล้ว = ใช้รูปนี้ตรง ๆ เฉพาะสีที่เลือก" : "· ทุกสี = สลับรูปมุมเดียวกันตามสี"}</span>
+                <span className="text-slate-400">{scene.colors.length ? t("· เลือกสีแล้ว = ใช้รูปนี้ตรง ๆ เฉพาะสีที่เลือก", "· colours picked = this exact photo, only for those colours") : t("· ทุกสี = สลับรูปมุมเดียวกันตามสี", "· all colours = same angle swapped per colour")}</span>
               </div>
             )}
             <div className="flex items-center justify-between mb-1.5 gap-2 flex-wrap">
               {scene ? (
                 <select value={scene.imageKey} onChange={(e) => e.target.value && setScene({ imageKey: e.target.value })} className="rounded-lg border border-slate-300 px-2 py-1 text-xs max-w-[60%]">
-                  {!imgOpts.some((o) => o.key === scene.imageKey) && <option value={scene.imageKey}>รูปที่เลือกไว้ (ไม่อยู่ในรายการแล้ว)</option>}
+                  {!imgOpts.some((o) => o.key === scene.imageKey) && <option value={scene.imageKey}>{t("รูปที่เลือกไว้ (ไม่อยู่ในรายการแล้ว)", "Chosen photo (no longer in the list)")}</option>}
                   {imgOpts.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
                 </select>
               ) : (
               <select value={value.imageKey ?? ""} onChange={(e) => set({ imageKey: e.target.value || null })} className="rounded-lg border border-slate-300 px-2 py-1 text-xs max-w-[60%]">
-                <option value="">รูปฉาก: รูปแรกของสินค้า (อัตโนมัติ)</option>
+                <option value="">{t("รูปฉาก: รูปแรกของสินค้า (อัตโนมัติ)", "Scene photo: product's first photo (auto)")}</option>
                 {imgOpts.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
               </select>
               )}
               <div className="flex items-center gap-1">
                 {PERSONALIZE_STYLES.filter((s) => value.styles.includes(s.value)).map((s) => (
-                  <button key={s.value} type="button" onClick={() => setPreview(s.value)} className={chip(preview === s.value)}>{s.label}</button>
+                  <button key={s.value} type="button" onClick={() => setPreview(s.value)} className={chip(preview === s.value)}>{styleName(s)}</button>
                 ))}
               </div>
             </div>
@@ -599,7 +622,7 @@ export function PersonalizeEditor({
                   }}
                 />
               ) : (
-                <div className="aspect-square flex items-center justify-center text-sm text-slate-400">ยังไม่มีรูปสินค้า</div>
+                <div className="aspect-square flex items-center justify-center text-sm text-slate-400">{t("ยังไม่มีรูปสินค้า", "No product photo yet")}</div>
               )}
               {stagePositions.filter((p) => p.enabled).map((p) => (
                 <div
@@ -610,7 +633,7 @@ export function PersonalizeEditor({
                   onPointerDown={(e) => { setActive(p.key); onDown(e); }}
                   onPointerMove={onMove}
                   onPointerUp={onUp}
-                  title={`${p.label} — ลากเพื่อย้าย`}
+                  title={t(`${posName(p)} — ลากเพื่อย้าย`, `${posName(p)} — drag to move`)}
                   className={`absolute whitespace-nowrap cursor-move leading-none ${active === p.key ? "outline outline-1 outline-dashed outline-orange-400 rounded" : ""}`}
                   style={{
                     ...personalizeTextPlacement(p),
@@ -631,36 +654,36 @@ export function PersonalizeEditor({
               )}
               {/* จุดยึดของตำแหน่งที่กำลังแก้ (ข้อความเริ่ม/กลาง/จบที่จุดนี้ตามการจัด) */}
               {stagePositions.filter((p) => p.enabled && p.key === active).map((p) => (
-                <span key={`dot-${p.key}`} className="absolute w-2 h-2 -ml-1 -mt-1 rounded-full bg-orange-500 ring-2 ring-white pointer-events-none" style={{ left: `${p.x}%`, top: `${p.y}%` }} title="จุดยึด" />
+                <span key={`dot-${p.key}`} className="absolute w-2 h-2 -ml-1 -mt-1 rounded-full bg-orange-500 ring-2 ring-white pointer-events-none" style={{ left: `${p.x}%`, top: `${p.y}%` }} title={t("จุดยึด", "Anchor point")} />
               ))}
             </div>
             </div>
             {/* 🔍 ซูม */}
             <div className="flex items-center gap-1 flex-wrap mt-1.5 text-[11px] text-slate-500">
-              🔍 ซูม:
-              <button type="button" onClick={() => setZoom((z) => ZOOMS[Math.max(0, ZOOMS.indexOf(z) - 1)])} disabled={zoom <= 1} className="h-6 w-6 rounded-full border border-slate-200 text-slate-600 hover:border-slate-400 disabled:opacity-30" aria-label="ซูมออก">
+              {t("🔍 ซูม:", "🔍 Zoom:")}
+              <button type="button" onClick={() => setZoom((z) => ZOOMS[Math.max(0, ZOOMS.indexOf(z) - 1)])} disabled={zoom <= 1} className="h-6 w-6 rounded-full border border-slate-200 text-slate-600 hover:border-slate-400 disabled:opacity-30" aria-label={t("ซูมออก", "Zoom out")}>
                 −
               </button>
               {ZOOMS.map((z) => (
                 <button key={z} type="button" onClick={() => setZoom(z)} className={chip(zoom === z)}>
-                  {z === 1 ? "พอดี" : `${z * 100}%`}
+                  {z === 1 ? t("พอดี", "Fit") : `${z * 100}%`}
                 </button>
               ))}
-              <button type="button" onClick={() => setZoom((z) => ZOOMS[Math.min(ZOOMS.length - 1, ZOOMS.indexOf(z) + 1)])} disabled={zoom >= ZOOMS[ZOOMS.length - 1]} className="h-6 w-6 rounded-full border border-slate-200 text-slate-600 hover:border-slate-400 disabled:opacity-30" aria-label="ซูมเข้า">
+              <button type="button" onClick={() => setZoom((z) => ZOOMS[Math.min(ZOOMS.length - 1, ZOOMS.indexOf(z) + 1)])} disabled={zoom >= ZOOMS[ZOOMS.length - 1]} className="h-6 w-6 rounded-full border border-slate-200 text-slate-600 hover:border-slate-400 disabled:opacity-30" aria-label={t("ซูมเข้า", "Zoom in")}>
                 +
               </button>
               {zoom > 1 && (
                 <button type="button" onClick={centerOnStamp} className="ml-1 text-orange-600 hover:underline">
-                  🎯 ไปที่จุดปั๊ม
+                  {t("🎯 ไปที่จุดปั๊ม", "🎯 Go to stamp")}
                 </button>
               )}
             </div>
             <div className="flex items-center gap-2 mt-1.5">
-              <span className="text-[11px] text-slate-500">ข้อความตัวอย่าง</span>
+              <span className="text-[11px] text-slate-500">{t("ข้อความตัวอย่าง", "Sample text")}</span>
               <input value={sample} onChange={(e) => setSample(e.target.value)} className="flex-1 rounded-lg border border-slate-300 px-2 py-1 text-xs" />
             </div>
-            <p className="text-[11px] text-slate-400 mt-1">จุดสีส้ม = จุดยึดของตำแหน่งที่เลือก · ชิดขวา = ชื่อยาวขึ้นจะงอกไปทางซ้าย ปลายชื่ออยู่ที่จุดเสมอ</p>
-            {scene && <p className="text-[11px] text-sky-600 mt-1">🖼 ฉากนี้ใช้ร่วมทุกสี — เว็บสลับเป็นรูปมุมเดียวกันของสีที่ลูกค้าเลือกให้เอง · เอฟเฟกต์ใช้ของค่าหลัก/ค่าแยกสี · ตำแหน่งที่ไม่ติ๊ก &quot;โชว์ในฉากนี้&quot; = ฉากนี้เป็นรูปเปล่า</p>}
+            <p className="text-[11px] text-slate-400 mt-1">{t("จุดสีส้ม = จุดยึดของตำแหน่งที่เลือก · ชิดขวา = ชื่อยาวขึ้นจะงอกไปทางซ้าย ปลายชื่ออยู่ที่จุดเสมอ", "Orange dot = anchor of the selected position · right-aligned = longer names grow to the left, the name always ends at the dot")}</p>
+            {scene && <p className="text-[11px] text-sky-600 mt-1">{t("🖼 ฉากนี้ใช้ร่วมทุกสี — เว็บสลับเป็นรูปมุมเดียวกันของสีที่ลูกค้าเลือกให้เอง · เอฟเฟกต์ใช้ของค่าหลัก/ค่าแยกสี · ตำแหน่งที่ไม่ติ๊ก \"โชว์ในฉากนี้\" = ฉากนี้เป็นรูปเปล่า", "🖼 This scene is shared by all colours — the web shop swaps to the same angle of the picked colour · effects follow main/per-colour settings · positions not ticked \"shown in this scene\" = blank photo in this scene")}</p>}
           </div>
 
           <div className="space-y-2">
@@ -671,36 +694,36 @@ export function PersonalizeEditor({
               return (
               <div key={p.key} className={`rounded-lg border p-2 space-y-1.5 ${active === p.key ? "border-orange-300 bg-orange-50/40" : "border-slate-200"}`} onClick={() => setActive(p.key)}>
                 <div className="flex items-center gap-2">
-                  <input type="checkbox" className="w-4 h-4 accent-orange-500" checked={shown} disabled={!scene && !!tabColor} onChange={(e) => setPos(p.key, { enabled: e.target.checked })} title={scene ? "โชว์รอยปั๊มตำแหน่งนี้ในฉากนี้ (ไม่เห็นในรูปนี้ = เอาติ๊กออก)" : tabColor ? "เปิด/ปิดตำแหน่ง แก้ที่แท็บค่าหลัก (ใช้ร่วมทุกสี)" : "ให้ลูกค้าเลือกตำแหน่งนี้ได้"} />
-                  <input value={p.label} disabled={!!tabColor || !!scene} onChange={(e) => setPos(p.key, { label: e.target.value })} className="flex-1 rounded-lg border border-slate-300 px-2 py-1 text-sm disabled:bg-slate-50" placeholder={p.key === "center" ? "ตรงกลาง" : "มุมขวาล่าง"} />
-                  {scene && <span className="text-[11px] text-sky-600 whitespace-nowrap">{shown ? "โชว์ในฉากนี้" : "ไม่โชว์ในฉากนี้"}</span>}
+                  <input type="checkbox" className="w-4 h-4 accent-orange-500" checked={shown} disabled={!scene && !!tabColor} onChange={(e) => setPos(p.key, { enabled: e.target.checked })} title={scene ? t("โชว์รอยปั๊มตำแหน่งนี้ในฉากนี้ (ไม่เห็นในรูปนี้ = เอาติ๊กออก)", "Show this position's stamp in this scene (not visible in this photo = untick)") : tabColor ? t("เปิด/ปิดตำแหน่ง แก้ที่แท็บค่าหลัก (ใช้ร่วมทุกสี)", "Turn positions on/off in the Main tab (shared by all colours)") : t("ให้ลูกค้าเลือกตำแหน่งนี้ได้", "Let customers pick this position")} />
+                  <input value={p.label} disabled={!!tabColor || !!scene} onChange={(e) => setPos(p.key, { label: e.target.value })} className="flex-1 rounded-lg border border-slate-300 px-2 py-1 text-sm disabled:bg-slate-50" placeholder={t(POSITION_EN[p.key][0], POSITION_EN[p.key][1])} title={t("ชื่อตำแหน่งที่ลูกค้าเห็นบนเว็บ", "Position name customers see on the web shop")} />
+                  {scene && <span className="text-[11px] text-sky-600 whitespace-nowrap">{shown ? t("โชว์ในฉากนี้", "Shown in this scene") : t("ไม่โชว์ในฉากนี้", "Not shown in this scene")}</span>}
                   <span className="text-[11px] text-slate-400">x {p.x}% · y {p.y}%</span>
                 </div>
                 <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
-                  จัดข้อความ:
+                  {t("จัดข้อความ:", "Align:")}
                   {PERSONALIZE_ALIGNS.map((a) => (
-                    <button key={a.value} type="button" onClick={(e) => { e.stopPropagation(); setActive(p.key); setAlign(p, a.value); }} className={chip(p.align === a.value)}>{a.label}</button>
+                    <button key={a.value} type="button" onClick={(e) => { e.stopPropagation(); setActive(p.key); setAlign(p, a.value); }} className={chip(p.align === a.value)}>{t(a.label, ALIGN_EN[a.value])}</button>
                   ))}
                 </div>
                 <div className="grid grid-cols-2 gap-2">
-                  <RangeInput label={<span className="text-[11px] text-slate-500">ขนาดตัวอักษร (% ของความกว้างรูป)</span>} min={1} max={20} step={0.5} hardMax={30} unit="%" value={p.size} onChange={(v) => setPos(p.key, { size: v })} />
-                  <RangeInput label={<span className="text-[11px] text-slate-500">เอียง</span>} min={-30} max={30} step={1} hardMin={-45} hardMax={45} unit="°" value={p.rotate} onChange={(v) => setPos(p.key, { rotate: v })} />
+                  <RangeInput label={<span className="text-[11px] text-slate-500">{t("ขนาดตัวอักษร (% ของความกว้างรูป)", "Text size (% of photo width)")}</span>} min={1} max={20} step={0.5} hardMax={30} unit="%" value={p.size} onChange={(v) => setPos(p.key, { size: v })} />
+                  <RangeInput label={<span className="text-[11px] text-slate-500">{t("เอียง", "Rotate")}</span>} min={-30} max={30} step={1} hardMin={-45} hardMax={45} unit="°" value={p.rotate} onChange={(v) => setPos(p.key, { rotate: v })} />
                 </div>
                 {/* 📐 มุมมอง — รูปถ่ายเฉียง/วางเอียง: รอยปั๊มเอียง + บีบตามผิวกระเป๋า */}
                 <details className="rounded-md border border-slate-100 px-2 py-1" open={!!(p.skewX || p.skewY || p.scaleX !== 100 || p.scaleY !== 100)}>
                   <summary className="cursor-pointer text-[11px] text-slate-500 flex items-center justify-between gap-2">
-                    <span>📐 มุมมอง (รูปถ่ายเฉียง){p.skewX || p.skewY || p.scaleX !== 100 || p.scaleY !== 100 ? <span className="ml-1 rounded-full bg-sky-100 px-1.5 text-[10px] text-sky-700">ปรับแล้ว</span> : null}</span>
+                    <span>{t("📐 มุมมอง (รูปถ่ายเฉียง)", "📐 Perspective (angled photo)")}{p.skewX || p.skewY || p.scaleX !== 100 || p.scaleY !== 100 ? <span className="ml-1 rounded-full bg-sky-100 px-1.5 text-[10px] text-sky-700">{t("ปรับแล้ว", "Adjusted")}</span> : null}</span>
                     {(p.skewX || p.skewY || p.scaleX !== 100 || p.scaleY !== 100) && (
                       <button type="button" onClick={(e) => { e.preventDefault(); setPos(p.key, { skewX: 0, skewY: 0, scaleX: 100, scaleY: 100 }); }} className="text-[11px] text-orange-600 hover:underline">
-                        ↺ ไม่เอียง
+                        {t("↺ ไม่เอียง", "↺ Reset")}
                       </button>
                     )}
                   </summary>
                   <div className="grid grid-cols-2 gap-2 mt-1">
-                    <RangeInput label={<span className="text-[11px] text-slate-500">เอียงแนวนอน</span>} min={PERSONALIZE_PERSPECTIVE.skewX[0]} max={PERSONALIZE_PERSPECTIVE.skewX[1]} step={1} unit="°" value={p.skewX} onChange={(v) => setPos(p.key, { skewX: Math.round(v) })} />
-                    <RangeInput label={<span className="text-[11px] text-slate-500">เอียงแนวตั้ง</span>} min={PERSONALIZE_PERSPECTIVE.skewY[0]} max={PERSONALIZE_PERSPECTIVE.skewY[1]} step={1} unit="°" value={p.skewY} onChange={(v) => setPos(p.key, { skewY: Math.round(v) })} />
-                    <RangeInput label={<span className="text-[11px] text-slate-500">ความกว้าง (บีบ/ยืด)</span>} min={PERSONALIZE_PERSPECTIVE.scaleX[0]} max={PERSONALIZE_PERSPECTIVE.scaleX[1]} step={1} unit="%" value={p.scaleX} onChange={(v) => setPos(p.key, { scaleX: Math.round(v) })} />
-                    <RangeInput label={<span className="text-[11px] text-slate-500">ความสูง (บีบ/ยืด)</span>} min={PERSONALIZE_PERSPECTIVE.scaleY[0]} max={PERSONALIZE_PERSPECTIVE.scaleY[1]} step={1} unit="%" value={p.scaleY} onChange={(v) => setPos(p.key, { scaleY: Math.round(v) })} />
+                    <RangeInput label={<span className="text-[11px] text-slate-500">{t("เอียงแนวนอน", "Horizontal skew")}</span>} min={PERSONALIZE_PERSPECTIVE.skewX[0]} max={PERSONALIZE_PERSPECTIVE.skewX[1]} step={1} unit="°" value={p.skewX} onChange={(v) => setPos(p.key, { skewX: Math.round(v) })} />
+                    <RangeInput label={<span className="text-[11px] text-slate-500">{t("เอียงแนวตั้ง", "Vertical skew")}</span>} min={PERSONALIZE_PERSPECTIVE.skewY[0]} max={PERSONALIZE_PERSPECTIVE.skewY[1]} step={1} unit="°" value={p.skewY} onChange={(v) => setPos(p.key, { skewY: Math.round(v) })} />
+                    <RangeInput label={<span className="text-[11px] text-slate-500">{t("ความกว้าง (บีบ/ยืด)", "Width (squeeze/stretch)")}</span>} min={PERSONALIZE_PERSPECTIVE.scaleX[0]} max={PERSONALIZE_PERSPECTIVE.scaleX[1]} step={1} unit="%" value={p.scaleX} onChange={(v) => setPos(p.key, { scaleX: Math.round(v) })} />
+                    <RangeInput label={<span className="text-[11px] text-slate-500">{t("ความสูง (บีบ/ยืด)", "Height (squeeze/stretch)")}</span>} min={PERSONALIZE_PERSPECTIVE.scaleY[0]} max={PERSONALIZE_PERSPECTIVE.scaleY[1]} step={1} unit="%" value={p.scaleY} onChange={(v) => setPos(p.key, { scaleY: Math.round(v) })} />
                   </div>
                 </details>
               </div>
@@ -710,29 +733,29 @@ export function PersonalizeEditor({
 
             {/* ตัวอักษร — ใช้ร่วมทุกสี (แก้ที่แท็บค่าหลัก) */}
             <fieldset disabled={!!tabColor} className={`rounded-lg border border-slate-200 p-2 space-y-2 ${tabColor ? "opacity-60" : ""}`}>
-              <p className="text-xs font-medium text-slate-700">ตัวอักษร</p>
-              <RangeInput label={<span className="text-[11px] text-slate-500">ความห่างตัวอักษร</span>} min={0} max={0.5} step={0.01} unit="em" value={value.letterSpacing} onChange={(v) => set({ letterSpacing: Math.min(0.5, Math.max(0, v)) })} />
+              <p className="text-xs font-medium text-slate-700">{t("ตัวอักษร", "Characters")}</p>
+              <RangeInput label={<span className="text-[11px] text-slate-500">{t("ความห่างตัวอักษร", "Letter spacing")}</span>} min={0} max={0.5} step={0.01} unit="em" value={value.letterSpacing} onChange={(v) => set({ letterSpacing: Math.min(0.5, Math.max(0, v)) })} />
               <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-slate-500">
-                ปั๊มได้:
+                {t("ปั๊มได้:", "Allowed:")}
                 {PERSONALIZE_CHARSETS.map((c) => {
                   const on = value.charset[c.key];
                   return (
                     <button key={c.key} type="button" onClick={() => set({ charset: { ...value.charset, [c.key]: !on } })} className={chip(on)}>
-                      {on ? "✓ " : ""}{c.label}
+                      {on ? "✓ " : ""}{t(c.label, c.labelEn)}
                     </button>
                   );
                 })}
               </div>
               <label className="flex items-center gap-2 text-[11px] text-slate-600">
                 <input type="checkbox" className="w-4 h-4 accent-orange-500" checked={value.autoUpper} onChange={(e) => set({ autoUpper: e.target.checked })} />
-                เปลี่ยนเป็นตัวพิมพ์ใหญ่ให้อัตโนมัติ (ลูกค้าพิมพ์ ann → ANN)
+                {t("เปลี่ยนเป็นตัวพิมพ์ใหญ่ให้อัตโนมัติ (ลูกค้าพิมพ์ ann → ANN)", "Auto capitalise (customer types ann → ANN)")}
               </label>
               <div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] text-slate-500">ตัวพิเศษ (ลูกค้ากดเลือกจากปุ่ม &quot;ตัวพิเศษ&quot;)</span>
+                  <span className="text-[11px] text-slate-500">{t("ตัวพิเศษ (ลูกค้ากดเลือกจากปุ่ม \"ตัวพิเศษ\")", "Symbols (customers pick them from the \"Symbols\" button)")}</span>
                   {!value.symbols.length && (
                     <button type="button" onClick={() => set({ symbols: parsePersonalizeSymbols(SYMBOL_PRESET) })} className="text-[11px] text-orange-600 hover:underline">
-                      ใส่ชุดแนะนำ {SYMBOL_PRESET}
+                      {t("ใส่ชุดแนะนำ", "Use suggested set")} {SYMBOL_PRESET}
                     </button>
                   )}
                 </div>
@@ -743,44 +766,44 @@ export function PersonalizeEditor({
                     if (symDraft !== null) set({ symbols: parsePersonalizeSymbols(symDraft) });
                     setSymDraft(null);
                   }}
-                  placeholder="พิมพ์หรือวาง เช่น ♥ ★ ✦"
+                  placeholder={t("พิมพ์หรือวาง เช่น ♥ ★ ✦", "Type or paste, e.g. ♥ ★ ✦")}
                   className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1 text-sm"
                   style={{ fontFamily: '"Times New Roman", Times, serif' }}
                 />
-                <p className="text-[11px] text-slate-400 mt-1">ตัวละ 1 ตัวอักษร · สูงสุด 24 ตัว · ใส่เฉพาะตัวที่โรงงานมีบล็อกปั๊ม · ตัวที่ไม่ได้ติ๊ก/ไม่ได้ใส่ ลูกค้าจะพิมพ์ไม่ได้และขึ้นเตือน</p>
+                <p className="text-[11px] text-slate-400 mt-1">{t("ตัวละ 1 ตัวอักษร · สูงสุด 24 ตัว · ใส่เฉพาะตัวที่โรงงานมีบล็อกปั๊ม · ตัวที่ไม่ได้ติ๊ก/ไม่ได้ใส่ ลูกค้าจะพิมพ์ไม่ได้และขึ้นเตือน", "1 character each · up to 24 · only symbols the factory has stamps for · anything not ticked/added can't be typed by customers and shows a warning")}</p>
               </div>
-              {tabColor && <p className="text-[11px] text-slate-400">ตัวอักษรใช้ร่วมทุกสี — แก้ที่แท็บ ⭐ ค่าหลัก</p>}
+              {tabColor && <p className="text-[11px] text-slate-400">{t("ตัวอักษรใช้ร่วมทุกสี — แก้ที่แท็บ ⭐ ค่าหลัก", "Characters are shared by all colours — edit them in the ⭐ Main tab")}</p>}
             </fieldset>
 
             {/* 🎚 เอฟเฟกต์ตัวอักษร (แบบ Photoshop Layer Style) — แท็บตามแบบที่เปิด · เลือกแท็บ = พรีวิวซ้ายเป็นแบบนั้น */}
             {value.styles.length > 0 && (
               <fieldset disabled={locked} className={`rounded-lg border border-slate-200 p-2 space-y-2 ${locked ? "opacity-60" : ""}`}>
                 <div className="flex items-center justify-between gap-2">
-                  <p className="text-xs font-medium text-slate-700">🎚 เอฟเฟกต์ตัวอักษร <span className="font-normal text-slate-400">(แบบ Photoshop · ตั้งต่อรุ่น)</span></p>
+                  <p className="text-xs font-medium text-slate-700">{t("🎚 เอฟเฟกต์ตัวอักษร", "🎚 Text effects")} <span className="font-normal text-slate-400">{t("(แบบ Photoshop · ตั้งต่อรุ่น)", "(Photoshop style · per model)")}</span></p>
                   {preview === "emboss" ? (
-                    <button type="button" onClick={() => setFx({ ...DEFAULT_EMBOSS_FX })} className="text-[11px] text-orange-600 hover:underline" title="ค่าที่ตั้งใน Photoshop (Depth 136 · Angle 119 · Inner Shadow 18/12/21 · Outer Glow 61/5/5 · Drop Shadow 82/2/10/0)">
-                      ↺ กลับค่า Photoshop
+                    <button type="button" onClick={() => setFx({ ...DEFAULT_EMBOSS_FX })} className="text-[11px] text-orange-600 hover:underline" title={t("ค่าที่ตั้งใน Photoshop (Depth 136 · Angle 119 · Inner Shadow 18/12/21 · Outer Glow 61/5/5 · Drop Shadow 82/2/10/0)", "Photoshop values (Depth 136 · Angle 119 · Inner Shadow 18/12/21 · Outer Glow 61/5/5 · Drop Shadow 82/2/10/0)")}>
+                      {t("↺ กลับค่า Photoshop", "↺ Photoshop defaults")}
                     </button>
                   ) : (
                     <button type="button" onClick={() => setFoil(preview, { ...DEFAULT_FOIL_FX[preview], stops: DEFAULT_FOIL_FX[preview].stops.map((x) => ({ ...x })) })} className="text-[11px] text-orange-600 hover:underline">
-                      ↺ ค่าเริ่มต้น{preview === "gold" ? "ทอง" : "เงิน"}
+                      {preview === "gold" ? t("↺ ค่าเริ่มต้นทอง", "↺ Gold defaults") : t("↺ ค่าเริ่มต้นเงิน", "↺ Silver defaults")}
                     </button>
                   )}
                 </div>
                 <div className="flex items-center gap-1">
                   {PERSONALIZE_STYLES.filter((x) => value.styles.includes(x.value)).map((x) => (
                     <button key={x.value} type="button" onClick={() => setPreview(x.value)} className={chip(preview === x.value)}>
-                      {x.label}
+                      {styleName(x)}
                     </button>
                   ))}
                 </div>
                 {preview === "emboss" ? (
                 <>
                 <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
-                  ทิศ (Direction):
+                  {t("ทิศ (Direction):", "Direction:")}
                   {(["down", "up"] as const).map((d) => (
                     <button key={d} type="button" onClick={() => setFx({ dir: d })} className={chip(eff.embossFx.dir === d)}>
-                      {d === "down" ? "Down · ยุบลง" : "Up · นูนขึ้น"}
+                      {d === "down" ? t("Down · ยุบลง", "Down · sunken") : t("Up · นูนขึ้น", "Up · raised")}
                     </button>
                   ))}
                 </div>
@@ -790,14 +813,14 @@ export function PersonalizeEditor({
                     <div key={layer.title} className={`rounded-md border px-2 py-1.5 ${on ? "border-slate-200" : "border-dashed border-slate-200 opacity-60"}`}>
                       <label className="flex items-center gap-2 text-[11px] font-medium text-slate-700">
                         {layer.key && <input type="checkbox" className="w-3.5 h-3.5 accent-orange-500" checked={on} onChange={(e) => setFx({ [layer.key as "bevel"]: e.target.checked })} />}
-                        {layer.title} <span className="font-normal text-slate-400">· {layer.th}</span>
+                        {layer.title} <span className="font-normal text-slate-400">· {t(layer.th, layer.en)}</span>
                       </label>
                       {on && (
                         <div className="grid grid-cols-2 gap-x-2 gap-y-1 mt-1">
                           {layer.rows.map(([k, label, unit]) => (
                             <RangeInput
                               key={k}
-                              label={<span className="text-[11px] text-slate-500">{label}</span>}
+                              label={<span className="text-[11px] text-slate-500">{t(label, rowEn(label))}</span>}
                               min={EMBOSS_FX_RANGE[k][0]}
                               max={EMBOSS_FX_RANGE[k][1]}
                               step={1}
@@ -818,11 +841,11 @@ export function PersonalizeEditor({
                       {/* สีตัวอักษร: สีเดียว / ไล่สี */}
                       <div className="rounded-md border border-slate-200 px-2 py-1.5 space-y-1.5">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-[11px] font-medium text-slate-700">สีตัวอักษร <span className="font-normal text-slate-400">· Color / Gradient Overlay</span></span>
+                          <span className="text-[11px] font-medium text-slate-700">{t("สีตัวอักษร", "Text colour")} <span className="font-normal text-slate-400">· Color / Gradient Overlay</span></span>
                           <div className="flex gap-1">
                             {(["solid", "gradient"] as const).map((m) => (
                               <button key={m} type="button" onClick={() => setFoil(preview, { mode: m })} className={chip(previewFoil.mode === m)}>
-                                {m === "solid" ? "สีเดียว" : "ไล่สี"}
+                                {m === "solid" ? t("สีเดียว", "Solid") : t("ไล่สี", "Gradient")}
                               </button>
                             ))}
                           </div>
@@ -836,7 +859,7 @@ export function PersonalizeEditor({
                               <div key={i} className="grid grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_24px] items-end gap-2">
                                 <ColorInput value={st.color} onChange={(v) => setFoil(preview, { stops: previewFoil.stops.map((x, j) => (j === i ? { ...x, color: v } : x)) })} />
                                 <RangeInput
-                                  label={<span className="text-[11px] text-slate-500">ระดับที่ {i + 1}</span>}
+                                  label={<span className="text-[11px] text-slate-500">{t(`ระดับที่ ${i + 1}`, `Stop ${i + 1}`)}</span>}
                                   min={0}
                                   max={100}
                                   step={1}
@@ -849,7 +872,7 @@ export function PersonalizeEditor({
                                   disabled={previewFoil.stops.length <= 2}
                                   onClick={() => setFoil(preview, { stops: previewFoil.stops.filter((_, j) => j !== i) })}
                                   className="h-7 rounded border border-slate-200 text-xs text-slate-500 hover:border-red-300 hover:text-red-600 disabled:opacity-30"
-                                  title="ลบระดับสีนี้"
+                                  title={t("ลบระดับสีนี้", "Remove this colour stop")}
                                 >
                                   ×
                                 </button>
@@ -862,18 +885,18 @@ export function PersonalizeEditor({
                                 onClick={() => setFoil(preview, { stops: [...previewFoil.stops, { color: "#ffffff", pos: 100 }] })}
                                 className="text-[11px] text-orange-600 hover:underline disabled:opacity-40"
                               >
-                                + เพิ่มระดับสี (สูงสุด {FOIL_MAX_STOPS})
+                                {t(`+ เพิ่มระดับสี (สูงสุด ${FOIL_MAX_STOPS})`, `+ Add colour stop (max ${FOIL_MAX_STOPS})`)}
                               </button>
                             </div>
-                            <RangeInput label={<span className="text-[11px] text-slate-500">มุมไล่สี (90 = บนลงล่าง)</span>} min={0} max={180} step={1} unit="°" value={previewFoil.gradAngle} onChange={(v) => setFoil(preview, { gradAngle: Math.round(Math.min(180, Math.max(0, v))) })} />
+                            <RangeInput label={<span className="text-[11px] text-slate-500">{t("มุมไล่สี (90 = บนลงล่าง)", "Gradient angle (90 = top to bottom)")}</span>} min={0} max={180} step={1} unit="°" value={previewFoil.gradAngle} onChange={(v) => setFoil(preview, { gradAngle: Math.round(Math.min(180, Math.max(0, v))) })} />
                           </>
                         )}
                         <div className="flex items-center gap-1 flex-wrap text-[11px] text-slate-500">
-                          ชุดสำเร็จรูป:
+                          {t("ชุดสำเร็จรูป:", "Presets:")}
                           {FOIL_PRESETS[preview].map((p) => (
                             <button key={p.name} type="button" onClick={() => setFoil(preview, { mode: "gradient", stops: p.stops.map((x) => ({ ...x })) })} className={chip(false)}>
                               <span className="inline-block w-3 h-3 rounded-full align-[-2px] mr-1" style={{ backgroundImage: personalizeFoilCss({ ...previewFoil, mode: "gradient", stops: p.stops }) }} />
-                              {p.name}
+                              {t(p.name, FOIL_PRESET_EN[p.name] ?? p.name)}
                             </button>
                           ))}
                         </div>
@@ -885,14 +908,14 @@ export function PersonalizeEditor({
                           <div key={layer.title} className={`rounded-md border px-2 py-1.5 ${on ? "border-slate-200" : "border-dashed border-slate-200 opacity-60"}`}>
                             <label className="flex items-center gap-2 text-[11px] font-medium text-slate-700">
                               <input type="checkbox" className="w-3.5 h-3.5 accent-orange-500" checked={on} onChange={(e) => setFoil(preview, { [layer.key]: e.target.checked })} />
-                              {layer.title} <span className="font-normal text-slate-400">· {layer.th}</span>
+                              {layer.title} <span className="font-normal text-slate-400">· {t(layer.th, layer.en)}</span>
                             </label>
                             {on && layer.key === "bevel" && (
                               <div className="flex items-center gap-1.5 text-[11px] text-slate-500 mt-1">
-                                ทิศ:
+                                {t("ทิศ:", "Direction:")}
                                 {(["up", "down"] as const).map((d) => (
                                   <button key={d} type="button" onClick={() => setFoil(preview, { dir: d })} className={chip(previewFoil.dir === d)}>
-                                    {d === "up" ? "Up · นูนขึ้น" : "Down · ยุบลง"}
+                                    {d === "up" ? t("Up · นูนขึ้น", "Up · raised") : t("Down · ยุบลง", "Down · sunken")}
                                   </button>
                                 ))}
                               </div>
@@ -902,7 +925,7 @@ export function PersonalizeEditor({
                                 {layer.rows.map(([k, label, unit]) => (
                                   <RangeInput
                                     key={k}
-                                    label={<span className="text-[11px] text-slate-500">{label}</span>}
+                                    label={<span className="text-[11px] text-slate-500">{t(label, rowEn(label))}</span>}
                                     min={FOIL_FX_RANGE[k][0]}
                                     max={FOIL_FX_RANGE[k][1]}
                                     step={1}
@@ -919,10 +942,10 @@ export function PersonalizeEditor({
                     </>
                   )
                 )}
-                <p className="text-[11px] text-slate-400">ค่า px อ้างอิงตัวอักษรสูง 100px แล้วย่อ/ขยายตามขนาดจริงบนรูป · ตั้งต่อรุ่น/แยกตามสีได้ (แท็บสีด้านบน) · ปรับแล้วพรีวิวซ้ายเปลี่ยนทันที</p>
+                <p className="text-[11px] text-slate-400">{t("ค่า px อ้างอิงตัวอักษรสูง 100px แล้วย่อ/ขยายตามขนาดจริงบนรูป · ตั้งต่อรุ่น/แยกตามสีได้ (แท็บสีด้านบน) · ปรับแล้วพรีวิวซ้ายเปลี่ยนทันที", "px values assume 100px-tall letters, then scale to the real size on the photo · set per model or per colour (colour tabs above) · the preview updates instantly")}</p>
               </fieldset>
             )}
-            <p className="text-[11px] text-slate-400">ลากข้อความบนรูปซ้ายมือเพื่อวางตำแหน่ง · ลูกค้าจะเลือกได้เฉพาะจุดที่ติ๊กไว้ · ขนาดเป็น % ของรูป จะได้เท่ากันทุกจอ · รูปทุกสีของรุ่นนี้ควรถ่ายมุมเดียวกัน</p>
+            <p className="text-[11px] text-slate-400">{t("ลากข้อความบนรูปซ้ายมือเพื่อวางตำแหน่ง · ลูกค้าจะเลือกได้เฉพาะจุดที่ติ๊กไว้ · ขนาดเป็น % ของรูป จะได้เท่ากันทุกจอ · รูปทุกสีของรุ่นนี้ควรถ่ายมุมเดียวกัน", "Drag the text on the photo to place it · customers can only pick ticked positions · size is % of the photo so it matches on every screen · photos of every colour should share the same angle")}</p>
           </div>
         </div>
       )}
