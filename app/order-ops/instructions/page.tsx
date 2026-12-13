@@ -118,6 +118,7 @@ function Body() {
         </div>
         <div className="flex flex-wrap gap-2">
           {canEditIns && <button type="button" onClick={() => setChatNew(true)} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-sky-600 px-3 text-sm font-medium text-white hover:bg-sky-700" title={t("ลูกค้าแจ้งทางแชท ไม่ได้ลงหมายเหตุในออเดอร์", "Customer told us in chat, not in the order note")}><Icon value="i:plus" /> {t("คำสั่งพิเศษ", "Special order")}</button>}
+          <Link href="/order-ops/customer-preview" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50" title={t("ลูกค้ายังไม่สั่ง อยากเห็นก่อน — ลองสลักชื่อ/ทำการ์ดให้ดู แล้วส่งรูปในแชต", "Customer hasn't ordered yet — try the engraving/card and send the picture in chat")}><Icon value="i:wand" /> {t("ทำตัวอย่างให้ลูกค้า", "Customer preview")}</Link>
           {section === "inbox" && (
             <Link href="/order-ops/gift-cards/edit?new=1" className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:bg-slate-50"><Icon value="i:plus" /> {t("การ์ดใหม่ (ไม่ผูกออเดอร์)", "New card (no order)")}</Link>
           )}

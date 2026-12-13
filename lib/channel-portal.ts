@@ -29,6 +29,7 @@ export const PORTAL_GROUPS: PortalGroup[] = [
       { key: "returns", label: "รับคืน & ยกเลิก", hint: "สแกนกล่องคืน · ออเดอร์ยกเลิก/คืน", href: "/order-ops/returns", icon: "package-import", perm: "order_ops.view" },
       { key: "after_sales", label: "ซ่อม · เปลี่ยน · รอของ", hint: "เคสซ่อม/เปลี่ยนคืน/รอของ", href: "/order-ops/after-sales", icon: "tool", perm: "order_ops.view" },
       { key: "gift_cards", label: "คำสั่งพิเศษ & การ์ด", hint: "การ์ด · ห่อ · สลักชื่อ · รอของ", href: "/order-ops/instructions", icon: "gift", perm: "order_ops.view" },
+      { key: "customer_preview", label: "ทำตัวอย่างให้ลูกค้า", hint: "สลักชื่อ · การ์ด ให้ลูกค้าดูก่อนสั่ง", href: "/order-ops/customer-preview", icon: "wand", perm: "order_ops.view" },
     ],
   },
   {

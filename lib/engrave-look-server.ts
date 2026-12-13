@@ -61,7 +61,7 @@ async function loadParentLooks(admin: Admin, parentIds: string[]): Promise<Map<s
   const out = new Map<string, ParentLook>();
   if (!parentIds.length) return out;
   const [parents, kidsAll, listings, { data: shops }] = await Promise.all([
-    inChunks<Row>(parentIds, (part) => admin.from("parent_skus_v2").select("id, code, name_th, cover_image_r2_key").in("id", part)),
+    inChunks<Row>(parentIds, (part) => admin.from("parent_skus_v2").select("id, code, name_th, cover_image_r2_key, brand_id").in("id", part)),
     inChunks<Row>(parentIds, (part) => admin.from("skus_v2").select("id, code, color, color_th, cover_image_r2_key, attribute_values, parent_sku_id").in("parent_sku_id", part).eq("is_active", true).order("code")),
     inChunks<Row>(parentIds, (part) => admin.from("store_listings").select("shop_id, parent_sku_id, is_published, web_personalize, web_images, web_sku_images").in("parent_sku_id", part)),
     admin.from("shops").select("id, name, is_default"),
@@ -114,7 +114,7 @@ async function loadParentLooks(admin: Admin, parentIds: string[]): Promise<Map<s
     ].filter((o, i, arr) => arr.findIndex((x) => x.key === o.key) === i);
     const shop = l ? shopById.get(String(l.shop_id)) : null;
     out.set(pid, {
-      parent: { id: pid, code: String(p.code ?? ""), name: s(p.name_th) },
+      parent: { id: pid, code: String(p.code ?? ""), name: s(p.name_th), brandId: s(p.brand_id) || null },
       colors,
       colorOf,
       shop: l ? { id: String(l.shop_id), name: s(shop?.name) ?? "" } : null,

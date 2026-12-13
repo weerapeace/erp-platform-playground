@@ -36,7 +36,8 @@ export type EngraveLookColor = { id: string; code: string; label: string; images
 export type EngraveLook = {
   /** ค่าที่ขอมา (SKU ในคำสั่ง หรือรหัสรุ่น) */
   ref: string;
-  parent: { id: string; code: string; name: string | null };
+  /** brandId = แบรนด์ของรุ่น (หัวแผ่นตัวอย่างให้ลูกค้า /order-ops/customer-preview) */
+  parent: { id: string; code: string; name: string | null; brandId?: string | null };
   /** SKU ลูก (สี) ที่ตรงกับ ref — null = ref เป็นรหัสรุ่น/หาไม่เจอ (ใช้สีแรก) */
   childId: string | null;
   colors: EngraveLookColor[];

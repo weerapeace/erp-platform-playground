@@ -123,8 +123,8 @@ export function EngraveLookImage({ look, text, type, position, colorId, font, cl
   );
 }
 
-/** รูปในกล่อง → ไฟล์รูป (รูปสินค้า + ชั้นตัวอักษร) · กว้างสุด 1600px */
-async function boxToBlob(box: HTMLElement, type: "image/jpeg" | "image/png"): Promise<Blob> {
+/** รูปในกล่อง (รูปสินค้า + ชั้นตัวอักษร) → canvas · กว้างสุด maxW px */
+async function boxToCanvas(box: HTMLElement, maxW = 1600): Promise<HTMLCanvasElement> {
   const img = box.querySelector("img");
   if (!img) throw new Error(tr("ยังไม่มีรูป", "No image yet"));
   const svg = box.querySelector("svg");
@@ -135,7 +135,7 @@ async function boxToBlob(box: HTMLElement, type: "image/jpeg" | "image/png"): Pr
     const photo = await load(blobUrl);
     const dispW = img.clientWidth || photo.naturalWidth;
     const dispH = img.clientHeight || photo.naturalHeight;
-    const scale = Math.min(1600 / dispW, Math.max(1, photo.naturalWidth / dispW));
+    const scale = Math.min(maxW / dispW, Math.max(1, photo.naturalWidth / dispW));
     const W = Math.round(dispW * scale), H = Math.round(dispH * scale);
     const c = document.createElement("canvas");
     c.width = W; c.height = H;
@@ -148,24 +148,118 @@ async function boxToBlob(box: HTMLElement, type: "image/jpeg" | "image/png"): Pr
       const svgUrl = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(svg)], { type: "image/svg+xml" }));
       try { ctx.drawImage(await load(svgUrl), 0, 0, W, H); } finally { URL.revokeObjectURL(svgUrl); }
     }
-    return await new Promise<Blob>((ok, bad) => c.toBlob((b) => (b ? ok(b) : bad(new Error(tr("ทำรูปไม่สำเร็จ", "Could not make the image")))), type, 0.92));
+    return c;
   } finally {
     URL.revokeObjectURL(blobUrl);
   }
 }
+const canvasToBlob = (c: HTMLCanvasElement, type: "image/jpeg" | "image/png") =>
+  new Promise<Blob>((ok, bad) => c.toBlob((b) => (b ? ok(b) : bad(new Error(tr("ทำรูปไม่สำเร็จ", "Could not make the image")))), type, 0.92));
+/** รูปในกล่อง → ไฟล์รูป (รูปสินค้า + ชั้นตัวอักษร) · กว้างสุด 1600px */
+async function boxToBlob(box: HTMLElement, type: "image/jpeg" | "image/png"): Promise<Blob> {
+  return canvasToBlob(await boxToCanvas(box), type);
+}
+
+/** รูป 1 ช่องในแผ่นตัวอย่าง: กล่องที่มี EngraveLookImage + ป้ายใต้รูป */
+export type EngraveSheetTile = { box: HTMLElement; label: string };
+/** หัวแผ่น (ข้อเสนอ 2 หน้าทำตัวอย่างให้ลูกค้า): โลโก้แบรนด์ + ชื่อ + บรรทัดรอง (วันที่) + หมายเหตุท้ายแผ่น */
+export type EngraveSheetHeader = { title: string; sub?: string; logoKey?: string | null; color?: string | null; note?: string };
+
+/**
+ * แผ่นตัวอย่างหลายรูป → ไฟล์รูปเดียว (หัวแผ่น + รูปเรียงตาราง + ป้ายใต้รูป) — ส่งลูกค้าในแชตทีเดียว
+ * ใช้ที่ /order-ops/customer-preview (เทียบหลายสี × ทั้ง 3 แบบ) · รูปแต่ละช่องทำแบบเดียวกับปุ่มบันทึกรูปเดี่ยว (boxToCanvas)
+ */
+export async function engraveSheetToBlob(tiles: EngraveSheetTile[], opts: { cols: number; header?: EngraveSheetHeader | null; type: "image/jpeg" | "image/png" }): Promise<Blob> {
+  if (!tiles.length) throw new Error(tr("ยังไม่มีรูป", "No image yet"));
+  const cols = Math.max(1, Math.min(opts.cols, tiles.length));
+  const tileW = cols >= 3 ? 560 : cols === 2 ? 760 : 1100;
+  const shots = await Promise.all(tiles.map((x) => boxToCanvas(x.box, tileW)));
+  const pad = 36, gap = 24, labelH = 46;
+  const hs = shots.map((c) => Math.round(c.height * (tileW / c.width)));
+  const rows = Math.ceil(tiles.length / cols);
+  const rowH = Array.from({ length: rows }, (_, r) => Math.max(...hs.slice(r * cols, r * cols + cols)));
+  const head = opts.header ?? null;
+  const headH = head ? 116 : 0;
+  const noteH = head?.note ? 54 : 0;
+  const W = pad * 2 + cols * tileW + (cols - 1) * gap;
+  const H = pad + headH + rowH.reduce((a, h) => a + h + labelH, 0) + (rows - 1) * gap + noteH + pad;
+  const c = document.createElement("canvas");
+  c.width = W; c.height = H;
+  const ctx = c.getContext("2d");
+  if (!ctx) throw new Error(tr("เบราว์เซอร์นี้ทำรูปไม่ได้", "This browser cannot make images"));
+  const fam = (typeof document !== "undefined" && getComputedStyle(document.body).fontFamily) || "sans-serif";
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, W, H);
+  let y = pad;
+  if (head) {
+    let x = pad;
+    const logoUrl = head.logoKey ? r2ImageUrl(head.logoKey, 400) : null;
+    if (logoUrl) {
+      try {
+        const u = URL.createObjectURL(await fetchR2Blob(logoUrl));
+        try {
+          const im = await new Promise<HTMLImageElement>((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => bad(new Error("logo")); i.src = u; });
+          const k = Math.min(72 / im.naturalHeight, 240 / im.naturalWidth);
+          const lw = Math.round(im.naturalWidth * k), lh = Math.round(im.naturalHeight * k);
+          ctx.drawImage(im, x, y + 40 - lh / 2, lw, lh);
+          x += lw + 20;
+        } finally { URL.revokeObjectURL(u); }
+      } catch { /* ไม่มีโลโก้ = ชื่ออย่างเดียว */ }
+    }
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#0f172a";
+    ctx.font = `600 34px ${fam}`;
+    ctx.textAlign = "left";
+    ctx.fillText(head.title, x, y + 40, W - x - pad - 260);
+    if (head.sub) {
+      ctx.fillStyle = "#64748b";
+      ctx.font = `400 24px ${fam}`;
+      ctx.textAlign = "right";
+      ctx.fillText(head.sub, W - pad, y + 40);
+    }
+    ctx.fillStyle = head.color || "#e2e8f0";
+    ctx.fillRect(pad, y + 92, W - pad * 2, 4);
+    y += headH;
+  }
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "center";
+  for (let r = 0; r < rows; r++) {
+    for (let k = 0; k < cols; k++) {
+      const i = r * cols + k;
+      if (i >= tiles.length) break;
+      const x = pad + k * (tileW + gap);
+      ctx.drawImage(shots[i], x, y, tileW, hs[i]);
+      ctx.fillStyle = "#334155";
+      ctx.font = `500 24px ${fam}`;
+      ctx.fillText(tiles[i].label, x + tileW / 2, y + rowH[r] + labelH / 2, tileW);
+    }
+    y += rowH[r] + labelH + gap;
+  }
+  if (head?.note) {
+    ctx.fillStyle = "#94a3b8";
+    ctx.font = `400 20px ${fam}`;
+    ctx.fillText(head.note, W / 2, y - gap + noteH / 2, W - pad * 2);
+  }
+  return canvasToBlob(c, opts.type);
+}
 
 /** ปุ่ม บันทึกรูป JPG + คัดลอกรูป (ส่งลูกค้ายืนยันทาง LINE/แชท) — ข้อเสนอ 5 */
-export function EngraveLookImageActions({ getBox, fileName }: { getBox: () => HTMLElement | null; fileName: string }) {
+/** getBlob = ทำรูปเอง (เช่น แผ่นหลายรูป engraveSheetToBlob) แทนรูปเดียวในกล่อง · onDone = หลังบันทึก/คัดลอกสำเร็จ */
+export function EngraveLookImageActions({ getBox, getBlob, fileName, onDone }: {
+  getBox?: () => HTMLElement | null; getBlob?: (type: "image/jpeg" | "image/png") => Promise<Blob>; fileName: string; onDone?: (kind: "save" | "copy") => void;
+}) {
   const t = useT();
   const toast = useToast();
   const [busy, setBusy] = useState<"" | "save" | "copy">("");
   const run = async (kind: "save" | "copy") => {
-    const box = getBox();
-    if (!box) return;
+    const box = getBlob ? null : getBox?.() ?? null;
+    if (!getBlob && !box) return;
+    const make = (type: "image/jpeg" | "image/png") => (getBlob ? getBlob(type) : boxToBlob(box as HTMLElement, type));
     setBusy(kind);
     try {
-      if (kind === "save") { downloadBlob(await boxToBlob(box, "image/jpeg"), imageFileName(fileName)); toast.success(t("บันทึกรูปแล้ว", "Image saved")); }
-      else { await copyBlobToClipboard(boxToBlob(box, "image/png")); toast.success(t("คัดลอกรูปแล้ว — วางในแชทลูกค้าได้เลย", "Image copied — paste it into the chat")); }
+      if (kind === "save") { downloadBlob(await make("image/jpeg"), imageFileName(fileName)); toast.success(t("บันทึกรูปแล้ว", "Image saved")); }
+      else { await copyBlobToClipboard(make("image/png")); toast.success(t("คัดลอกรูปแล้ว — วางในแชทลูกค้าได้เลย", "Image copied — paste it into the chat")); }
+      onDone?.(kind);
     } catch (e) { toast.error((e as Error).message || t("ทำรูปไม่สำเร็จ", "Could not make the image")); }
     finally { setBusy(""); }
   };

@@ -41,7 +41,7 @@ import {
   DEFAULT_ENGRAVE_FONT, ENGRAVE_MAX_CHARS, ENGRAVE_POSITIONS, ENGRAVE_POSITION_EN, ENGRAVE_TYPES, ENGRAVE_TYPE_EN, INSTRUCTION_STATUS,
   type EngravePosition, type EngraveType,
   commandBoxOf, commandHint, commandIconOf, type CommandDetail,
-  decodeEngraveSku, engraveSkuMaps, engraveSaveError, engraveTextError, guessEngraveFromNote, invalidEngraveChars, splitEngraveChars,
+  decodeEngraveSku, engraveSkuMaps, engraveSaveError, guessEngraveFromNote, invalidEngraveChars, splitEngraveChars,
 } from "@/lib/order-ops";
 import { formatDateTime } from "@/lib/date";
 import { instructionMissing } from "@/lib/order-ops-stage";
@@ -51,7 +51,7 @@ import { usePermission } from "@/components/auth";
 import { EngraveLookModal, EngraveSetupModal, useEngraveLooks, type EngraveSetupTab } from "@/components/engrave-look";
 import { engraveLookReady, type EngraveLook } from "@/lib/engrave-look";
 import { tr } from "@/lib/lang";
-import { Field, HistoryList, OrderNoField, SkuField, inputCls, labelText, opsJson, type OptionRow, type OrderHit } from "./shared";
+import { EngraveNameInput, Field, HistoryList, OrderNoField, SkuField, inputCls, labelText, opsJson, type OptionRow, type OrderHit } from "./shared";
 
 export type Ins = {
   id: string; order_no: string; platform: string | null; customer_name: string | null; sku: string | null;
@@ -63,7 +63,8 @@ export type Ins = {
   print_state?: { state: "none" | "todo" | "done"; engrave: { n: number; last: string | null } | null; card: { total: number; printed: number; last: string | null; by: string | null } | null };
 };
 /** ค่าตั้งต้นตอนเปิดป๊อปจากที่อื่น (ส่งไปสั่งสลัก / คำสั่งจากแชท) */
-export type InsPrefill = Partial<Pick<Ins, "order_no" | "platform" | "customer_name" | "sku" | "engrave" | "engrave_text" | "engrave_type" | "engrave_position" | "note" | "platform_order_id" | "via_chat" | "chat_note">>;
+/** ค่าตั้งต้นของคำสั่งใหม่ (ยังไม่บันทึก) — engrave_font/commands/command_details ใช้ตอนเปิดจาก "ทำตัวอย่างให้ลูกค้า" (/order-ops/customer-preview) */
+export type InsPrefill = Partial<Pick<Ins, "order_no" | "platform" | "customer_name" | "sku" | "engrave" | "engrave_text" | "engrave_type" | "engrave_position" | "engrave_font" | "note" | "platform_order_id" | "via_chat" | "chat_note" | "commands" | "command_details">>;
 
 // ลิ้นชักรายละเอียดออเดอร์ (ของศูนย์ออเดอร์) หนัก — โหลดเฉพาะตอนกด "ดูออเดอร์"
 const OrderDetailView = dynamic(() => import("@/app/master/platform-orders/order-detail-view").then((m) => m.OrderDetailView), { ssr: false, loading: () => <LoadingState /> });
@@ -84,27 +85,6 @@ export function EngravePreview({ text, specials, font }: { text: string; special
           const c = chars[i] ?? "";
           return <div key={i} className={`flex h-12 items-end justify-center border-r border-t border-slate-800 pb-1 text-2xl font-bold [&:nth-child(10n)]:border-r-0 [&:nth-child(-n+10)]:border-t-0 ${bad.has(c) ? "bg-rose-100 text-rose-700" : ""}`}>{c}</div>;
         })}
-      </div>
-    </div>
-  );
-}
-
-/** ช่องชื่อสลัก + ปุ่มตัวพิเศษ + ข้อความเตือน */
-function EngraveNameInput({ value, onChange, specials, label, onManage }: { value: string; onChange: (v: string) => void; specials: string[]; label: string; onManage?: () => void }) {
-  const t = useT();
-  const err = value.trim() ? engraveTextError(value, specials) : null;
-  return (
-    <div>
-      <Field label={label}>
-        <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={t("เช่น Pitchayapa", "e.g. Pitchayapa")} className={`${inputCls} ${err ? "border-rose-400 focus:border-rose-500" : ""}`} />
-      </Field>
-      {err ? <p className="mt-1 text-xs text-rose-600"><Icon name="alert-triangle" className="mr-1 inline h-3.5 w-3.5" />{err} — {t("แก้ก่อนบันทึก", "fix before saving")}</p>
-        : value.trim() ? <p className="mt-1 text-xs text-emerald-700"><Icon name="check" className="mr-1 inline h-3.5 w-3.5" />{t("สลักได้ทุกตัว", "All characters can be engraved")}</p> : null}
-      <div className="mt-1.5 flex flex-wrap items-center gap-1">
-        <span className="text-xs text-slate-500">{t("ตัวพิเศษ:", "Special characters:")}</span>
-        {specials.map((c) => <button key={c} type="button" onClick={() => onChange(value + c)} className="min-w-[30px] rounded-md border border-slate-200 px-1.5 py-0.5 text-sm hover:bg-slate-50">{c}</button>)}
-        {!specials.length && <span className="text-xs text-slate-400">{t("ยังไม่ได้ตั้ง", "None set")}</span>}
-        {onManage && <button type="button" onClick={onManage} className="ml-1 inline-flex items-center gap-1 rounded-md border border-slate-200 px-2 py-0.5 text-xs text-slate-600 hover:bg-slate-50"><Icon name="settings" className="h-3 w-3" /> {t("จัดการ", "Manage")}</button>}
       </div>
     </div>
   );
@@ -233,10 +213,10 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
     const pf = row ? {} : (prefill ?? {});
     return {
       order_no: row?.order_no ?? pf.order_no ?? "", platform: row?.platform ?? pf.platform ?? "", customer_name: row?.customer_name ?? pf.customer_name ?? "", sku: row?.sku ?? pf.sku ?? "",
-      commands: row?.commands ?? [], engrave: row?.engrave ?? pf.engrave ?? false, engrave_text: row?.engrave_text ?? pf.engrave_text ?? "",
-      engrave_type: row?.engrave_type ?? pf.engrave_type ?? "พิมพ์จม", engrave_position: row?.engrave_position ?? pf.engrave_position ?? "มุมขวา", engrave_font: row?.engrave_font ?? "",
+      commands: row?.commands ?? pf.commands ?? [], engrave: row?.engrave ?? pf.engrave ?? false, engrave_text: row?.engrave_text ?? pf.engrave_text ?? "",
+      engrave_type: row?.engrave_type ?? pf.engrave_type ?? "พิมพ์จม", engrave_position: row?.engrave_position ?? pf.engrave_position ?? "มุมขวา", engrave_font: row?.engrave_font ?? pf.engrave_font ?? "",
       note: row?.note ?? pf.note ?? "", status: row?.status ?? "todo", platform_order_id: row?.platform_order_id ?? pf.platform_order_id ?? null as string | null,
-      command_details: (row?.command_details ?? {}) as Record<string, CommandDetail>,
+      command_details: (row?.command_details ?? pf.command_details ?? {}) as Record<string, CommandDetail>,
       via_chat: row?.via_chat ?? pf.via_chat ?? false, chat_note: row?.chat_note ?? pf.chat_note ?? "",
     };
   }, [row, prefill]);

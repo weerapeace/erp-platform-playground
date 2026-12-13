@@ -100,6 +100,7 @@ export const MENU_PERMISSION_RULES: MenuPermRule[] = [
   { href: "/order-ops/after-sales", sameAs: "/order-ops/instructions" },
   // 💌 เขียนการ์ดของขวัญจากหมายเหตุออเดอร์ (2026-11-24) — ใช้สิทธิ์ชุดงานหลังขาย (แม่แบบ/ฟอนต์ = order_ops.manage)
   { href: "/order-ops/gift-cards", sameAs: "/order-ops/instructions" },
+  { href: "/order-ops/customer-preview", sameAs: "/order-ops/instructions" },
   // ↩️ รับคืน & ยกเลิก (docs/order-returns.md · 2026-11-29)
   { href: "/order-ops/returns", sameAs: "/order-ops/instructions" },
   // ⚠️ ผู้ซื้อเสี่ยง (แบล็กลิสต์ · 2026-12-03) — ดู = platform_orders.view (ชื่อผู้ซื้อ) · เพิ่ม/แก้/เอาออก = order_ops.edit

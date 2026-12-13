@@ -45,6 +45,7 @@ export const RECENT_KEYS = {
   vectorFonts: "erp-recent-vector-fonts",    // ตัวแก้ไข Vector › ฟอนต์ที่ใช้พิมพ์ข้อความล่าสุด (id = ชื่อฟอนต์) — ชุดเทียบฟอนต์เริ่มต้น
   assets:      "erp-recent-assets",           // ตัวเลือกรูปจากคลัง (components/asset-picker) — แท็บ "⏱ ใช้ล่าสุด" (เก็บ 30)
   models3d:    "erp-recent-models3d",         // ตัวเลือกโมเดล 3D กลาง (components/model-library/picker) — "ใช้ล่าสุด" บนสุด
+  customerPreviews: "erp-recent-customer-previews", // ทำตัวอย่างให้ลูกค้า (/order-ops/customer-preview) — ตัวอย่างล่าสุด 10 อัน (ทั้งก้อน lib/customer-preview PreviewDraft)
 } as const;
 
 type WithId = { id: string };
