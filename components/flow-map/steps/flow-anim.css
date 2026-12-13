@@ -1,0 +1,21 @@
+/* ➡️ ป๊อปเส้นทางงาน — แอนิเมชันงานไหล + การ์ด (เจ้าของเลือก 2026-12-13 · ข้อ 1,2,3,4,6)
+   CSS ล้วน เบา · เครื่องที่ตั้ง "ลดการเคลื่อนไหว" = นิ่งหมด */
+.fs-flow { animation: fs-dash var(--fs-dur, 2.4s) linear infinite; }
+@keyframes fs-dash { to { stroke-dashoffset: -24; } }
+
+.fs-card { transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease; }
+.fs-card:hover { transform: translateY(-2px); box-shadow: 0 6px 16px -6px rgba(180, 83, 9, .25); }
+
+.fs-alert::after {
+  content: ""; position: absolute; inset: -4px; border-radius: 1.15rem; pointer-events: none;
+  border: 2px solid rgba(225, 29, 72, .55); animation: fs-pulse 2s ease-out infinite;
+}
+@keyframes fs-pulse { 0% { opacity: .9; transform: scale(.98); } 70% { opacity: 0; transform: scale(1.04); } 100% { opacity: 0; } }
+
+.fs-bump { animation: fs-bump .5s ease-out; display: inline-block; }
+@keyframes fs-bump { 0% { transform: scale(1); } 35% { transform: scale(1.22); color: #b45309; } 100% { transform: scale(1); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .fs-flow, .fs-alert::after, .fs-bump { animation: none !important; }
+  .fs-card, .fs-card:hover { transition: none; transform: none; }
+}

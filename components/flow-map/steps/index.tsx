@@ -11,7 +11,7 @@
  */
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { ERPModal } from "@/components/modal";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { Icon } from "@/components/icon";
@@ -27,6 +27,8 @@ import { FlowRequestBox, useFlowBasket } from "../request";
 import { useFlowSteps, type FlowStepsApi } from "./use-flow-steps";
 import { FlowStepRules } from "./rules";
 import { FlowInbox } from "./inbox";
+import { stepLook, flowSpeed } from "./step-look";
+import "./flow-anim.css";
 
 const FlowPagePreview = dynamic(() => import("../page-preview").then((m) => m.FlowPagePreview), { ssr: false });
 type Health = Partial<Record<FlowMetricKey, number | null>>;
@@ -48,14 +50,22 @@ export function FlowStepsPopup({ onClose, inboxCount, onInboxCount }: { onClose:
   const [play, setPlay] = useState<number | null>(null);
   const live = useMemo(() => liveSteps(api.scene), [api.scene]);
 
+  // ตัวเลข: โหลดตอนเปิด + อัปเดตเองทุก 1 นาที (หยุดตอนแท็บซ่อน · กลับมาแล้วโหลดทันที)
   useEffect(() => {
     let off = false;
-    apiFetch("/api/flow-map/health").then((r) => r.json()).then((j) => {
-      if (off) return;
-      if (j?.error) { setHealthErr(true); setHealth({}); return; }
-      setHealth((j?.data ?? {}) as Health);
-    }).catch(() => { if (!off) { setHealthErr(true); setHealth({}); } });
-    return () => { off = true; };
+    const pull = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      apiFetch("/api/flow-map/health").then((r) => r.json()).then((j) => {
+        if (off) return;
+        if (j?.error) { setHealthErr(true); setHealth((h) => h ?? {}); return; }
+        setHealthErr(false); setHealth((j?.data ?? {}) as Health);
+      }).catch(() => { if (!off) { setHealthErr(true); setHealth((h) => h ?? {}); } });
+    };
+    pull();
+    const iv = setInterval(pull, 60_000);
+    const vis = () => { if (!document.hidden) pull(); };
+    document.addEventListener("visibilitychange", vis);
+    return () => { off = true; clearInterval(iv); document.removeEventListener("visibilitychange", vis); };
   }, []);
 
   // เล่นทีละขั้น: เลือกกล่องตามขั้น เดินเองทุก ~3 วิ · จบแล้วค้างที่ขั้นสุดท้าย
@@ -70,7 +80,7 @@ export function FlowStepsPopup({ onClose, inboxCount, onInboxCount }: { onClose:
   const countOf = (id: string) => {
     const k = FLOW_NODES[id]?.metrics?.[0];
     const v = k ? health?.[k] : undefined;
-    return { text: health == null ? "…" : typeof v === "number" ? fmt(v) : "—", bad: !!k && !!FLOW_METRICS[k].bad && typeof v === "number" && v > 0, label: k ? FLOW_METRICS[k].label : undefined };
+    return { text: health == null ? "…" : typeof v === "number" ? fmt(v) : "—", n: typeof v === "number" ? v : null, bad: !!k && !!FLOW_METRICS[k].bad && typeof v === "number" && v > 0, label: k ? FLOW_METRICS[k].label : undefined };
   };
   const nameOf = (id: string) => { const s = FLOW_STEP_SHORT[id]; return s ? t(s.th, s.en) : FLOW_NODES[id]?.label ?? id; };
   const allAlerts = api.scene.rules.filter((r) => !r.deleted_at);
@@ -118,32 +128,43 @@ export function FlowStepsPopup({ onClose, inboxCount, onInboxCount }: { onClose:
   );
 }
 
-/** แคนวาส: กล่องวางเป็นทางคดเคี้ยวเต็มความกว้าง (ไม่มีแถบเลื่อน) · จอแคบ = ซิกแซก 2 คอลัมน์ลงล่าง */
+/** แคนวาส: กล่องวางเป็นทางคดเคี้ยวเต็มความกว้าง (ไม่มีแถบเลื่อน) · จอแคบ = ซิกแซก 2 คอลัมน์ลงล่าง
+ *  งานไหล (เจ้าของเลือก 2026-12-13 ข้อ 1,2,3,4,6): เส้นประไหล + จุดวิ่งตามทิศงาน เร็วตามปริมาณงานของขั้นปลายทาง (0 = นิ่งจาง)
+ *  การ์ด: ไอคอนขยับ (ระบบกลาง) ในกล่องสีประจำขั้น + แถบสัดส่วนเทียบขั้นที่มากสุด · งานค้าง = วงแดงกะพริบ · ตัวเลขเด้งเมื่อเปลี่ยน
+ *  ชี้การ์ด = เส้นเข้า-ออกสว่าง · ลดการเคลื่อนไหว = นิ่งหมด (CSS ./flow-anim.css + ไม่วาดจุดวิ่ง) */
 function FlowCanvas({ ids, sel, onPick, countOf, nameOf, live }: {
-  ids: string[]; sel: string; onPick: (id: string) => void; countOf: (id: string) => { text: string; bad: boolean; label?: string }; nameOf: (id: string) => string; live: Set<string>;
+  ids: string[]; sel: string; onPick: (id: string) => void; countOf: (id: string) => { text: string; n: number | null; bad: boolean; label?: string }; nameOf: (id: string) => string; live: Set<string>;
 }) {
   const t = useT();
   const ref = useRef<HTMLDivElement>(null);
   const [w, setW] = useState(0);
+  const [hover, setHover] = useState<number | null>(null);
+  const [still, setStill] = useState(false);
   useLayoutEffect(() => {
     const el = ref.current; if (!el) return;
     const ro = new ResizeObserver(() => setW(el.clientWidth));
     ro.observe(el); setW(el.clientWidth);
     return () => ro.disconnect();
   }, []);
-  const BW = 112, BH = 58;
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const on = () => setStill(mq.matches); on();
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
   const narrow = w > 0 && w < 520;
-  const per = narrow ? 2 : Math.max(3, Math.min(6, Math.floor((w - 40) / 150)));
+  const BW = narrow ? 136 : 132, BH = 88;
+  const per = narrow ? 2 : Math.max(3, Math.min(6, Math.floor((w - 40) / 168)));
   const rows = Math.ceil(ids.length / per);
-  const gy = narrow ? 74 : 104;
+  const gy = narrow ? 112 : 128;
   const padX = BW / 2 + 16;
   const pts = ids.map((_, i) => {
-    if (narrow) return [i % 2 ? w * 0.7 : w * 0.3, 44 + i * gy] as const;
+    if (narrow) return [i % 2 ? w * 0.72 : w * 0.28, 60 + i * gy] as const;
     const r = Math.floor(i / per), c = i % per, cc = r % 2 ? per - 1 - c : c;
     const gx = per > 1 ? (w - padX * 2) / (per - 1) : 0;
-    return [padX + cc * gx, 52 + r * gy] as const;
+    return [padX + cc * gx, 64 + r * gy] as const;
   });
-  const h = narrow ? 44 + (ids.length - 1) * gy + 44 : 52 + (rows - 1) * gy + 52;
+  const h = narrow ? 60 + (ids.length - 1) * gy + 60 : 64 + (rows - 1) * gy + 64;
   const paths = pts.slice(1).map(([x2, y2], i) => {
     const [x1, y1] = pts[i];
     if (Math.abs(y1 - y2) < 1) return `M${x1} ${y1} L${x2} ${y2}`;
@@ -151,22 +172,52 @@ function FlowCanvas({ ids, sel, onPick, countOf, nameOf, live }: {
     const bend = x1 > w / 2 ? BW * 0.9 : -BW * 0.9;
     return `M${x1} ${y1} C${x1 + bend} ${y1} ${x2 + bend} ${y2} ${x2} ${y2}`;
   });
+  const counts = ids.map((id) => countOf(id));
+  const max = Math.max(0, ...counts.map((c) => c.n ?? 0));
   return (
-    <div ref={ref} className="relative rounded-2xl bg-amber-50/50 border border-amber-100 overflow-hidden" style={{ height: w ? h : 220 }}>
+    <div ref={ref} className="relative rounded-2xl bg-gradient-to-br from-amber-50/80 via-orange-50/40 to-white border border-amber-100 overflow-hidden" style={{ height: w ? h : 240 }}>
       {w > 0 && (
         <>
           <svg className="absolute inset-0 w-full h-full pointer-events-none" aria-hidden="true">
-            {paths.map((d, i) => <path key={i} d={d} fill="none" stroke="#f59e0b" strokeOpacity={0.45} strokeWidth={2} strokeDasharray="1 7" strokeLinecap="round" />)}
+            {paths.map((d, i) => {
+              const dur = flowSpeed(counts[i + 1]?.n, max);
+              const lit = hover === i || hover === i + 1;
+              return (
+                <g key={i}>
+                  <path d={d} fill="none" stroke="#f59e0b" strokeOpacity={lit ? 0.35 : 0.14} strokeWidth={lit ? 6 : 4} strokeLinecap="round" />
+                  <path id={`fs-p-${i}`} d={d} fill="none" stroke={lit ? "#d97706" : "#f59e0b"} strokeOpacity={dur ? (lit ? 0.95 : 0.6) : lit ? 0.6 : 0.28}
+                    strokeWidth={lit ? 2.5 : 2} strokeDasharray={dur ? "6 6" : "1 7"} strokeLinecap="round"
+                    className={dur && !still ? "fs-flow" : undefined} style={dur ? ({ "--fs-dur": `${dur}s` } as CSSProperties) : undefined} />
+                  {dur && !still && [0, 0.5].map((off) => (
+                    <circle key={off} r={lit ? 4 : 3} fill="#f97316" opacity={0.85}>
+                      <animateMotion dur={`${dur * 2.2}s`} begin={`${-off * dur * 2.2}s`} repeatCount="indefinite"><mpath href={`#fs-p-${i}`} /></animateMotion>
+                    </circle>
+                  ))}
+                </g>
+              );
+            })}
           </svg>
           {ids.map((id, i) => {
-            const c = countOf(id), on = id === sel;
+            const c = counts[i], on = id === sel, lk = stepLook(id);
+            const pct = max > 0 && c.n ? Math.max(4, Math.round((c.n / max) * 100)) : 0;
             return (
               <button key={id} type="button" onClick={() => onPick(id)} title={c.label ?? FLOW_NODES[id]?.sub}
+                onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover((x) => (x === i ? null : x))} onFocus={() => setHover(i)} onBlur={() => setHover((x) => (x === i ? null : x))}
                 style={{ left: pts[i][0] - BW / 2, top: pts[i][1] - BH / 2, width: BW, height: BH }}
-                className={`absolute rounded-2xl border px-2 py-1.5 text-center transition-transform motion-safe:hover:-translate-y-0.5 ${on ? "border-amber-500 bg-amber-100/70 ring-2 ring-amber-200" : c.bad ? "border-rose-200 bg-white" : "border-amber-200/70 bg-white hover:border-amber-300"}`}>
+                className={`fs-card absolute rounded-2xl border bg-white/95 px-2.5 py-2 text-left shadow-sm ${c.bad ? "fs-alert" : ""} ${on ? "border-amber-500 ring-2 ring-amber-200" : c.bad ? "border-rose-200" : "border-amber-100 hover:border-amber-300"}`}>
                 {live.has(id) && <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-emerald-500" aria-label={t("มีแจ้งเตือนเปิดอยู่", "Has live alerts")} />}
-                <div className={`text-[11.5px] truncate ${on ? "text-amber-900" : "text-slate-500"}`}>{nameOf(id)}</div>
-                <div className={`text-[18px] font-semibold tabular-nums leading-tight ${c.bad ? "text-rose-600" : on ? "text-amber-900" : "text-slate-800"}`}>{c.text}</div>
+                <div className="flex items-center gap-1.5">
+                  <span className="h-7 w-7 shrink-0 rounded-lg inline-flex items-center justify-center" style={{ background: lk.bg, color: lk.fg }}>
+                    <Icon value={lk.icon} size={16} animate="hover" />
+                  </span>
+                  <span className={`text-[11.5px] leading-tight line-clamp-2 ${on ? "text-amber-900 font-medium" : "text-slate-600"}`}>{nameOf(id)}</span>
+                </div>
+                <div className={`mt-1 text-[19px] font-semibold tabular-nums leading-none ${c.bad ? "text-rose-600" : on ? "text-amber-900" : "text-slate-800"}`}>
+                  <span key={c.text} className={health0(c.text) ? undefined : "fs-bump"}>{c.text}</span>
+                </div>
+                <div className="mt-1.5 h-1 rounded-full bg-slate-100 overflow-hidden" aria-hidden="true">
+                  <div className="h-full rounded-full" style={{ width: `${pct}%`, background: c.bad ? "#f43f5e" : lk.fg, opacity: 0.55 }} />
+                </div>
               </button>
             );
           })}
@@ -175,6 +226,8 @@ function FlowCanvas({ ids, sel, onPick, countOf, nameOf, live }: {
     </div>
   );
 }
+/** ตัวเลขตอนยังโหลด/ไม่มีข้อมูล ไม่ต้องเด้ง */
+const health0 = (s: string) => s === "…" || s === "—";
 
 /** แผงขั้นที่เลือก: โน้ต + แจ้งเตือน (ลิสต์) + ปุ่ม ดูหน้าจริง / เปิดหน้า / ขอให้ทำ */
 function StepPanel({ id, api, notesApi, basket, health, onPreview, count }: {
