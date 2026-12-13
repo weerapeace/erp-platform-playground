@@ -3,8 +3,11 @@
  *
  *   aiChat(key, system, content, maxTokens, model?, ctx?)  GPT แบบตอบ JSON
  *       ปิดอยู่ (ทั้งบริการ หรือ "ที่" นั้น) = ServiceOffError · เกินงบ (หยุดอัตโนมัติ) = BudgetExceededError — ข้อความภาษาคนทั้งคู่
- *       โมเดล: ที่เลือกให้ "ที่" นั้น → ที่เลือกให้ทั้งบริการ → รุ่นหลักของทั้งระบบ (เฉพาะงาน modelTier main) → ที่ฟีเจอร์ส่งมา → ค่าเริ่มต้น
- *       ระดับการคิดของรุ่น 5.x = ตามการ์ดรุ่นหลัก (ui_config ai_main_model · lib/ai-main-model-server)
+ *       โมเดล: ที่เลือกให้ "ที่" นั้น → ที่เลือกให้ทั้งบริการ → รุ่นหลักของทั้งระบบ (เฉพาะงาน modelTier main) → รุ่นงานอ่าน (เฉพาะงาน modelTier read · ถ้าตั้งไว้) → ที่ฟีเจอร์ส่งมา → ค่าเริ่มต้น
+ *       ระดับการคิดของรุ่น 5.x / Claude = ตามการ์ดรุ่นหลัก (ui_config ai_main_model · lib/ai-main-model-server)
+ *       รุ่น Claude (claude-*) = เรียก lib/claude-ai (จ่ายจากเครดิต Claude Ultra · เจ้าของเลือก 2026-12-13)
+ *         ยังไม่ใส่รหัส ANTHROPIC_API_KEY / Claude ขัดข้อง / เครดิตหมด / ปฏิเสธ = ใช้ GPT แทนให้เอง (งานไม่สะดุด · บันทึกเหตุผลไว้)
+ *         ค่าใช้จ่ายของ Claude ไม่นับในงบเงินบาท (จ่ายจากเครดิตแล้ว) — ดูยอดเครดิตที่ claudeCreditMonth()
  *   aiWebSearch(key, system, prompt, maxTokens, model?, ctx?)  GPT "ค้นเว็บก่อนตอบ" → { text, citations } · กติกาเดียวกับ aiChat
  *       ค่าใช้จ่าย = ตามคำ + ค่าค้นเว็บต่อครั้ง (WEB_SEARCH_CALL_THB)
  *   aiAvailable(key, ctx?)  เช็กก่อนว่า GPT ใช้ได้ไหม (เปิดอยู่ + ไม่เกินงบ) — ใช้ตอนมีทางสำรองฟรี (แปลภาษา)
@@ -23,10 +26,11 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { openAiChatRaw, openAiImageRaw, openAiKey, openAiTranscribeRaw, openAiWebSearchRaw, type ImageRef, type TranscribeResult, type WebCitation } from "@/lib/ai-caption";
 import { getAi, type AiRunner } from "@/lib/ai";
-import { invalidateMainSetting, loadMainSetting } from "@/lib/ai-main-model-server";
-import type { ReasoningEffort } from "@/lib/ai-caption-models";
+import { invalidateMainSetting, loadMainSetting, loadReadSetting } from "@/lib/ai-main-model-server";
+import { CLAUDE_FALLBACK_GPT, CLAUDE_MONTHLY_CREDIT_THB, isClaudeModel, type ReasoningEffort } from "@/lib/ai-caption-models";
+import { claudeChatRaw, claudeKey } from "@/lib/claude-ai";
 import {
-  TRANSCRIBE_CHOICES, accessAllowed, accessDeniedMessage, followsMain, budgetOverMessage, budgetState, callCostThb, callsFromThb, cleanAccess, cleanBudget, countCap, countQuotaOverMessage, DEFAULT_CALL_TOKENS, effectiveChoice, PAID_ACCESS_KEY, quotaUnit, type CallTokens, type ServiceAccess, estimateCostThb, monthKeyBangkok, WEB_SEARCH_CALL_THB, monthStartBangkokIso, paidService, PAID_BUDGET_ALERT_KEY, PAID_BUDGET_KEY,
+  TRANSCRIBE_CHOICES, accessAllowed, accessDeniedMessage, followsMain, followsRead, budgetOverMessage, budgetState, callCostThb, callsFromThb, cleanAccess, cleanBudget, countCap, countQuotaOverMessage, DEFAULT_CALL_TOKENS, effectiveChoice, PAID_ACCESS_KEY, quotaUnit, type CallTokens, type ServiceAccess, estimateCostThb, monthKeyBangkok, WEB_SEARCH_CALL_THB, monthStartBangkokIso, paidService, PAID_BUDGET_ALERT_KEY, PAID_BUDGET_KEY,
   placeKey, resolvePlace, serviceBudgetOverMessage, serviceBudgetState, serviceOffMessage, splitPlaceKey, userBudgetOverMessage, userBudgetState, userCap, type PaidBudget,
 } from "@/lib/paid-services";
 
@@ -128,10 +132,11 @@ export async function monthSpend(force = false): Promise<Spend> {
   try {
     const start = monthStartBangkokIso();
     for (let from = 0; from < 500_000; from += 10_000) {
-      const { data, error } = await supabaseAdmin().from("paid_service_usage").select("key, est_cost_thb, user_id").gte("at", start).not("est_cost_thb", "is", null).range(from, from + 9_999);
+      const { data, error } = await supabaseAdmin().from("paid_service_usage").select("key, est_cost_thb, user_id, model").gte("at", start).not("est_cost_thb", "is", null).range(from, from + 9_999);
       if (error) throw error;
-      for (const r of (data ?? []) as { key: string; est_cost_thb: number | null; user_id: string | null }[]) {
-        const v = Number(r.est_cost_thb ?? 0); const k = splitPlaceKey(r.key).key;
+      for (const r of (data ?? []) as { key: string; est_cost_thb: number | null; user_id: string | null; model: string | null }[]) {
+        // Claude จ่ายจากเครดิตรายเดือนแล้ว → ไม่นับเป็นเงินบาท (นับแค่จำนวนครั้งสำหรับโควตาแบบครั้ง)
+        const v = isClaudeModel(r.model) ? 0 : Number(r.est_cost_thb ?? 0); const k = splitPlaceKey(r.key).key;
         spend.total += v; spend.byKey.set(k, (spend.byKey.get(k) ?? 0) + v);
         if (r.user_id) {
           spend.byUser.set(r.user_id, (spend.byUser.get(r.user_id) ?? 0) + v);
@@ -146,8 +151,26 @@ export async function monthSpend(force = false): Promise<Spend> {
 }
 export const monthSpendThb = async (force = false) => (await monthSpend(force)).total;
 
+/**
+ * ยอดใช้เครดิต Claude เดือนนี้ (บาทโดยประมาณ ตามราคา API × 36) — แถบเครดิตบนการ์ดศูนย์ AI
+ * นับจากบันทึกการใช้ในระบบเอง (อาจต่างจากยอดจริงใน Console เล็กน้อย) · configured = ตั้งรหัสแล้วหรือยัง
+ */
+export async function claudeCreditMonth(): Promise<{ configured: boolean; used_thb: number; calls: number; cap_thb: number }> {
+  let used = 0, calls = 0;
+  try {
+    const start = monthStartBangkokIso();
+    for (let from = 0; from < 200_000; from += 10_000) {
+      const { data, error } = await supabaseAdmin().from("paid_service_usage").select("est_cost_thb").gte("at", start).eq("ok", true).like("model", "claude-%").range(from, from + 9_999);
+      if (error) throw error;
+      for (const r of (data ?? []) as { est_cost_thb: number | null }[]) { used += Number(r.est_cost_thb ?? 0); calls += 1; }
+      if ((data ?? []).length < 10_000) break;
+    }
+  } catch { /* อ่านไม่ได้ = โชว์ 0 ไม่ขวางหน้า */ }
+  return { configured: !!claudeKey(), used_thb: Math.round(used * 100) / 100, calls, cap_thb: CLAUDE_MONTHLY_CREDIT_THB };
+}
+
 /** เกินงบแบบ "หยุด" ไหม (งบรวม · งบของฟีเจอร์นี้ · งบของคนนี้) — คืนข้อความที่จะบอกผู้ใช้ · null = ใช้ได้ */
-async function overBudgetMessage(key: string, b: PaidBudget, userId: string | null): Promise<string | null> {
+async function overBudgetMessage(key: string, b: PaidBudget, userId: string | null, place?: string | null, forceModel?: string | null): Promise<string | null> {
   // โควตาต่อคน (รายฟีเจอร์ · ครั้ง/บาท) — หยุดเสมอเมื่อครบ (ไม่ขึ้นกับ over_action) · ข้อความไม่บอกตัวเงิน
   const cc = countCap(b, key, userId);
   if (cc !== null && userId) {
@@ -158,6 +181,8 @@ async function overBudgetMessage(key: string, b: PaidBudget, userId: string | nu
   }
   const cap = userCap(b, userId);
   if (b.over_action !== "stop" || (!b.monthly_thb && !b.per_service[key] && !cap)) return null;
+  // งานนี้วิ่งบน Claude (จ่ายจากเครดิต) → งบเงินบาทไม่ใช่ตัวจำกัด
+  if (forceModel ? isClaudeModel(forceModel) && !!claudeKey() : await runsOnClaudeCredit(key, place)) return null;
   const sp = await monthSpend();
   if (b.monthly_thb && budgetState(sp.total, b) === "over") return budgetOverMessage(b);
   if (serviceBudgetState(sp.byKey.get(key) ?? 0, b, key) === "over") return serviceBudgetOverMessage(key, b);
@@ -197,8 +222,15 @@ export async function callTokensFor(key: string): Promise<CallTokens & { source:
 export async function effectiveModel(key: string, fallback?: string | null, place?: string | null): Promise<string | null> {
   const settings = await loadServiceSettings();
   const p = resolvePlace(key, place);
-  const main = followsMain(paidService(key)) ? (await loadMainSetting()).model : null;
-  return (p ? settings.get(placeKey(key, p))?.model : null) || settings.get(key)?.model || main || fallback || null;
+  const svc = paidService(key);
+  const main = followsMain(svc) ? (await loadMainSetting()).model : null;
+  const read = followsRead(svc) ? (await loadReadSetting()).model : null;
+  return (p ? settings.get(placeKey(key, p))?.model : null) || settings.get(key)?.model || main || read || fallback || null;
+}
+
+/** งานนี้วิ่งบน Claude จริงไหม (รุ่นที่ตั้งเป็น Claude + ใส่รหัสแล้ว) — จ่ายจากเครดิต ไม่กินงบเงินบาท */
+async function runsOnClaudeCredit(key: string, place?: string | null): Promise<boolean> {
+  return !!claudeKey() && isClaudeModel(await effectiveModel(key, null, place));
 }
 
 /**
@@ -218,9 +250,10 @@ export async function usageAllowance(key: string, ctx: UseCtx | undefined, perCa
   const cc = countCap(b, key, userId);
   if (cc !== null && userId) {
     if (quotaUnit(b, key) === "count") rem.push({ n: Math.max(0, cc - used), shared: false });
-    else pushThb(cc - (sp.thbByKeyUser.get(keyUser(key, userId)) ?? 0), false);
+    else if (!(await runsOnClaudeCredit(key, ctx?.place))) pushThb(cc - (sp.thbByKeyUser.get(keyUser(key, userId)) ?? 0), false);
   }
-  if (b.over_action === "stop") {
+  // วิ่งบน Claude = จ่ายจากเครดิต → งบเงินบาท (โควตาบาท/งบรายคน/รายฟีเจอร์/รวม) ไม่ลดลง ไม่ใช่ตัวจำกัด
+  if (b.over_action === "stop" && !(await runsOnClaudeCredit(key, ctx?.place))) {
     const uc = userCap(b, userId);
     if (uc && userId) pushThb(uc - (sp.byUser.get(userId) ?? 0), false);
     const base = splitPlaceKey(key).key;
@@ -287,29 +320,47 @@ export async function serviceAccess(key: string, ctx?: UseCtx): Promise<boolean>
 export async function aiAvailable(key: string, ctx?: UseCtx): Promise<boolean> {
   if (!(await serviceOn(key, ctx?.place))) return false;
   if (!(await serviceAccess(key, ctx))) return false;
-  return (await overBudgetMessage(key, await loadBudget(), await resolveUser(ctx))) === null;
+  return (await overBudgetMessage(key, await loadBudget(), await resolveUser(ctx), ctx?.place)) === null;
 }
 
 /** ใช้ AI ได้ไหม + เหตุผลแยกข้อ (ระบบ prompt กลาง: ใช้ไม่ได้ = สลับเป็นโหมด prompt · lib/ai-prompt-mode.offReason) */
 export async function aiStatus(key: string, ctx?: UseCtx): Promise<{ configured: boolean; on: boolean; access: boolean; over: string | null }> {
-  const configured = !!openAiKey();
+  const configured = !!openAiKey() || (!!claudeKey() && isClaudeModel(await effectiveModel(key, null, ctx?.place)));
   const on = await serviceOn(key, ctx?.place);
   const access = on ? await serviceAccess(key, ctx) : false;
-  const over = on && access ? await overBudgetMessage(key, await loadBudget(), await resolveUser(ctx)) : null;
+  const over = on && access ? await overBudgetMessage(key, await loadBudget(), await resolveUser(ctx), ctx?.place) : null;
   return { configured, on, access, over };
 }
 
 /** GPT ตอบ JSON ผ่านด่านกลาง — แทน chatJson เดิม (ผลลัพธ์/ข้อความ error เหมือนเดิม) */
 export async function aiChat(key: string, system: string, userContent: unknown[], maxTokens: number, model?: string, ctx?: UseCtx): Promise<Record<string, unknown>> {
-  return guardedGpt(key, model, ctx, async (useModel, effort) => {
+  return guardedGpt(key, model, ctx, async (useModel, effort, userId) => {
+    if (useModel && isClaudeModel(useModel)) {
+      // ยังไม่ใส่รหัส Claude = ใช้ GPT เงียบ ๆ (ตั้งรุ่นรอไว้ได้ก่อนใส่รหัส)
+      if (claudeKey()) {
+        try {
+          const r = await claudeChatRaw(system, userContent, maxTokens, useModel, effort);
+          return { value: r.data, model: r.model, tokensIn: r.tokensIn, tokensOut: r.tokensOut, extraThb: 0 };
+        } catch (e) {
+          // ข้อ 1 ที่เจ้าของเลือก: Claude ใช้ไม่ได้ (ขัดข้อง/เครดิตหมด/ปฏิเสธ) → GPT ทำแทน · บันทึกเหตุผลไว้ให้เห็นในศูนย์ AI
+          if (!openAiKey()) throw e;
+          await logServiceUse(key, { model: useModel, ok: false, error: `Claude ใช้ไม่ได้ ใช้ GPT แทน: ${e instanceof Error ? e.message : String(e)}`, userId, place: ctx?.place });
+        }
+      }
+      useModel = gptFallbackModel(model);
+    }
     const r = await openAiChatRaw(system, userContent, maxTokens, useModel, effort);
     return { value: r.data, model: r.model, tokensIn: r.tokensIn, tokensOut: r.tokensOut, extraThb: 0 };
   });
 }
 
-/** GPT "ค้นเว็บก่อนตอบ" ผ่านด่านกลาง — คืนข้อความ (ผู้เรียกแกะ JSON เอง) + ลิงก์ที่อ้างอิง */
+/** รุ่น GPT ที่ใช้แทน Claude — รุ่นที่ฟีเจอร์ส่งมาเอง (ถ้าเป็น GPT) → CLAUDE_FALLBACK_GPT */
+const gptFallbackModel = (featureModel?: string | null) => (featureModel && !isClaudeModel(featureModel) ? featureModel : CLAUDE_FALLBACK_GPT);
+
+/** GPT "ค้นเว็บก่อนตอบ" ผ่านด่านกลาง — คืนข้อความ (ผู้เรียกแกะ JSON เอง) + ลิงก์ที่อ้างอิง · ตั้งรุ่นเป็น Claude ไว้ = ค้นเว็บด้วย GPT (Claude ยังไม่รองรับในด่านนี้) */
 export async function aiWebSearch(key: string, system: string, prompt: string, maxTokens: number, model?: string, ctx?: UseCtx): Promise<{ text: string; citations: WebCitation[] }> {
-  return guardedGpt(key, model, ctx, async (useModel, effort) => {
+  return guardedGpt(key, model, ctx, async (picked, effort) => {
+    const useModel = picked && isClaudeModel(picked) ? gptFallbackModel(model) : picked;
     const r = await openAiWebSearchRaw(system, prompt, maxTokens, useModel, { effort });
     return { value: { text: r.text, citations: r.citations }, model: r.model, tokensIn: r.tokensIn, tokensOut: r.tokensOut, extraThb: WEB_SEARCH_CALL_THB };
   });
@@ -321,7 +372,8 @@ export async function aiWebSearch(key: string, system: string, prompt: string, m
  */
 export async function aiImage(key: string, prompt: string, opts: { model: string; n: number; size: string; quality?: string; transparent?: boolean; thbPerImage: number; refs?: ImageRef[] }, ctx?: UseCtx): Promise<{ model: string; images: string[]; costThb: number }> {
   return guardedGpt(key, opts.model, ctx, async (useModel) => {
-    const r = await openAiImageRaw(prompt, { ...opts, model: useModel || opts.model });
+    // Claude สร้างรูปไม่ได้ → ใช้รุ่นรูปของฟีเจอร์เสมอ
+    const r = await openAiImageRaw(prompt, { ...opts, model: (useModel && !isClaudeModel(useModel) ? useModel : null) || opts.model });
     const costThb = Math.round(r.images.length * opts.thbPerImage * 10000) / 10000;
     return { value: { model: r.model, images: r.images, costThb }, model: r.model, tokensIn: 0, tokensOut: 0, extraThb: costThb };
   });
@@ -345,28 +397,31 @@ export async function aiTranscribe(key: string, audio: Blob, filename: string, o
 /** ขั้นตอนร่วมของ GPT ทุกแบบ: เปิดอยู่ไหม → งบ → เลือกโมเดล → เรียก → บันทึกการใช้/ค่าใช้จ่าย → เช็กแจ้งเตือนงบ */
 async function guardedGpt<T>(
   key: string, model: string | undefined, ctx: UseCtx | undefined,
-  run: (useModel: string | undefined, effort: ReasoningEffort) => Promise<{ value: T; model: string; tokensIn: number; tokensOut: number; extraThb: number }>,
+  run: (useModel: string | undefined, effort: ReasoningEffort, userId: string | null) => Promise<{ value: T; model: string; tokensIn: number; tokensOut: number; extraThb: number }>,
 ): Promise<T> {
   if (!(await serviceOn(key, ctx?.place))) throw new ServiceOffError(key);
   const budget = await loadBudget();
   const userId = await resolveUser(ctx);
   if (!(await serviceAccess(key, ctx))) throw new AccessDeniedError(key);
-  const over = await overBudgetMessage(key, budget, userId);
+  const over = await overBudgetMessage(key, budget, userId, ctx?.place, ctx?.forceModel);
   if (over) throw new BudgetExceededError(over);
   // โมเดล: ผู้ดูแลเลือกเองครั้งนี้ → ที่เลือกให้ "ที่" นี้ → ที่เลือกให้ทั้งบริการ → รุ่นหลัก (งานเขียน/คิด) → ที่ฟีเจอร์ส่งมา → ค่าเริ่มต้น
-  const [settings, main] = await Promise.all([loadServiceSettings(), loadMainSetting()]);
+  const [settings, main, read] = await Promise.all([loadServiceSettings(), loadMainSetting(), loadReadSetting()]);
   const place = resolvePlace(key, ctx?.place);
-  const useModel = ctx?.forceModel || (place ? settings.get(placeKey(key, place))?.model : null) || settings.get(key)?.model || (followsMain(paidService(key)) ? main.model : null) || model;
+  const svc = paidService(key);
+  const useModel = ctx?.forceModel || (place ? settings.get(placeKey(key, place))?.model : null) || settings.get(key)?.model
+    || (followsMain(svc) ? main.model : null) || (followsRead(svc) ? read.model : null) || model;
   try {
     // ระดับการคิด: ฟีเจอร์ขอเอง (เช่น ผู้ช่วยเสียงขอ "low" ให้ตอบไว) → ระดับของรุ่นหลักที่ศูนย์ AI
-    const r = await run(useModel, ctx?.effort ?? main.effort);
+    const r = await run(useModel, ctx?.effort ?? main.effort, userId);
     const cost = Math.round((estimateCostThb(r.model, r.tokensIn, r.tokensOut) + r.extraThb) * 10000) / 10000;
     await logServiceUse(key, { model: r.model, tokensIn: r.tokensIn, tokensOut: r.tokensOut, costThb: cost, userId, place: ctx?.place });
     if (spendCache && spendCache.month === monthKeyBangkok()) {
-      spendCache.spend.total += cost; spendCache.spend.byKey.set(key, (spendCache.spend.byKey.get(key) ?? 0) + cost);
+      const money = isClaudeModel(r.model) ? 0 : cost;   // Claude = เครดิต ไม่นับเป็นเงินบาท (ตรงกับ monthSpend)
+      spendCache.spend.total += money; spendCache.spend.byKey.set(key, (spendCache.spend.byKey.get(key) ?? 0) + money);
       if (userId) {
-        spendCache.spend.byUser.set(userId, (spendCache.spend.byUser.get(userId) ?? 0) + cost);
-        const ku = keyUser(key, userId); spendCache.spend.countByKeyUser.set(ku, (spendCache.spend.countByKeyUser.get(ku) ?? 0) + 1); spendCache.spend.thbByKeyUser.set(ku, (spendCache.spend.thbByKeyUser.get(ku) ?? 0) + cost);
+        spendCache.spend.byUser.set(userId, (spendCache.spend.byUser.get(userId) ?? 0) + money);
+        const ku = keyUser(key, userId); spendCache.spend.countByKeyUser.set(ku, (spendCache.spend.countByKeyUser.get(ku) ?? 0) + 1); spendCache.spend.thbByKeyUser.set(ku, (spendCache.spend.thbByKeyUser.get(ku) ?? 0) + money);
       }
     }
     if (budget.monthly_thb || budget.per_service[key] || userCap(budget, userId)) await checkBudgetAlerts(budget, key, userId).catch(() => { /* แจ้งไม่ได้ ไม่ขวางงาน */ });

@@ -40,17 +40,22 @@ export type PaidService = {
   /**
    * รุ่นที่ใช้เมื่อไม่ได้ตั้งเฉพาะ (เฉพาะ ai_chat · เจ้าของเลือกแบบ B 2026-11-27)
    *   "main" = งานเขียน/คิด → ทำตาม "รุ่นหลักของทั้งระบบ" (ui_config ai_main_model)
-   *   ไม่ใส่ = งานอ่านบิล/แปล/งานง่าย → ใช้รุ่นที่ฟีเจอร์ส่งมาในโค้ด (เหมาะกับงาน · คุมค่าใช้จ่าย)
+   *   "read" = งานอ่านบิล/รูป/เอกสาร → ทำตาม "รุ่นงานอ่าน" (ui_config ai_read_model · เจ้าของเลือก 2026-12-13) · ยังไม่ตั้ง = รุ่นที่ฟีเจอร์ส่งมาในโค้ด
+   *   ไม่ใส่ = งานแปล/งานง่าย → ใช้รุ่นที่ฟีเจอร์ส่งมาในโค้ด (เหมาะกับงาน · คุมค่าใช้จ่าย)
    */
-  modelTier?: "main";
+  modelTier?: "main" | "read";
 };
 
 /** ฟีเจอร์นี้ทำตามรุ่นหลักไหม (เมื่อยังไม่ได้ตั้งเฉพาะ) */
 export const followsMain = (s: Pick<PaidService, "kind" | "modelTier"> | null | undefined) => !!s && s.kind === "ai_chat" && s.modelTier === "main";
-/** รุ่นของงานนี้มาจากไหน — own = ตั้งเฉพาะที่ศูนย์ AI · main = ตามรุ่นหลัก · fixed = รุ่นที่เหมาะกับงานนี้ (ในโค้ด) */
-export type ModelSource = "own" | "main" | "fixed";
-export const modelSource = (s: Pick<PaidService, "kind" | "modelTier">, ownModel: string | null | undefined): ModelSource => (ownModel ? "own" : followsMain(s) ? "main" : "fixed");
-export const MODEL_SOURCE_LABEL: Record<ModelSource, string> = { own: "ตั้งเฉพาะ", main: "ตามรุ่นหลัก", fixed: "รุ่นที่เหมาะกับงานนี้" };
+/** ฟีเจอร์นี้ทำตาม "รุ่นงานอ่าน" ไหม (เมื่อยังไม่ได้ตั้งเฉพาะ · รุ่นงานอ่านว่าง = ใช้รุ่นในโค้ดเหมือนเดิม) */
+export const followsRead = (s: Pick<PaidService, "kind" | "modelTier"> | null | undefined) => !!s && s.kind === "ai_chat" && s.modelTier === "read";
+/** รุ่นของงานนี้มาจากไหน — own = ตั้งเฉพาะที่ศูนย์ AI · main = ตามรุ่นหลัก · read = ตามรุ่นงานอ่าน · fixed = รุ่นที่เหมาะกับงานนี้ (ในโค้ด) */
+export type ModelSource = "own" | "main" | "read" | "fixed";
+export const modelSource = (s: Pick<PaidService, "kind" | "modelTier">, ownModel: string | null | undefined, readModel?: string | null): ModelSource =>
+  (ownModel ? "own" : followsMain(s) ? "main" : followsRead(s) && readModel ? "read" : "fixed");
+export const MODEL_SOURCE_LABEL: Record<ModelSource, string> = { own: "ตั้งเฉพาะ", main: "ตามรุ่นหลัก", read: "ตามรุ่นงานอ่าน", fixed: "รุ่นที่เหมาะกับงานนี้" };
+export const MODEL_SOURCE_LABEL_EN: Record<ModelSource, string> = { own: "Set here", main: "Main model", read: "Reading model", fixed: "Job's own model" };
 
 /** ตัวเลือกผู้ให้บริการ — provider = ใช้หาว่าตั้งรหัสแล้วหรือยัง / แท็บ · id = ค่าที่เก็บ */
 export type ProviderChoice = { id: string; th: string; provider: PaidProvider };
@@ -139,11 +144,11 @@ export const PAID_SERVICES: PaidService[] = [
     usedAt: "หน้าสินค้า → ＋ แทรก (Description) → ขั้นจุดเด่น → ✨ AI ดูรูป · ตรวจ Description เดิมว่าตรงรูปไหม", provider: "openai", kind: "ai_chat",
     offBehavior: "ปุ่ม ✨ AI ในขั้นจุดเด่นขึ้นข้อความ \"ผู้ดูแลปิดฟีเจอร์นี้ไว้\" · ติ๊กข้อความสำเร็จรูป / พิมพ์เองได้ตามปกติ",
     costHint: "ประมาณ 0.1–0.4 บาท/ครั้ง (ดูรูปไม่เกิน 6 รูป · ขึ้นกับรุ่น) · จำกัดจำนวนครั้งต่อคนได้", files: ["app/api/ai/desc-highlights/route.ts"], costProfile: { in: 19300, out: 900 } },
-  { key: "ai.swatch_read", th: "อ่านแผงผ้าจากรูป (หาชิ้นสี + ตั้งรหัส)", en: "Swatch board reader", group: "สินค้า / เว็บร้าน",
+  { key: "ai.swatch_read", modelTier: "read", th: "อ่านแผงผ้าจากรูป (หาชิ้นสี + ตั้งรหัส)", en: "Swatch board reader", group: "สินค้า / เว็บร้าน",
     usedAt: "หน้า SKU → แท็บ Swatch (แผงผ้า) → ปุ่ม อ่านจากรูป (1 รูป = 1 ครั้ง)", provider: "openai", kind: "ai_chat",
     offBehavior: "ปุ่ม อ่านจากรูป ขึ้นข้อความ \"ผู้ดูแลปิดฟีเจอร์นี้ไว้\" · ตีกรอบชิ้นเอง / แบ่งกรอบเท่า ๆ กัน ใช้ได้ตามปกติ",
     costHint: "ประมาณ 0.2 บาท/รูป (gpt-4.1-mini) · 0.5–0.7 บาท (gpt-5.4-mini)", files: ["app/api/sku-swatches/ai-read/route.ts"] },
-  { key: "ai.studio_read_image", th: "Studio — AI อ่านรูปตัวอย่าง (สี · กล่องจัดวาง · ฟอนต์)", en: "Creative Studio reference reader", group: "คอนเทนต์ / การตลาด",
+  { key: "ai.studio_read_image", modelTier: "read", th: "Studio — AI อ่านรูปตัวอย่าง (สี · กล่องจัดวาง · ฟอนต์)", en: "Creative Studio reference reader", group: "คอนเทนต์ / การตลาด",
     usedAt: "จัดการงาน → Creative Studio → โปรเจกต์ → แท็บ รูปตัวอย่าง → ปุ่ม AI อ่านรูป (1 รูป = 1 ครั้ง · รูปเดิมที่อ่านแล้วใช้ผลเดิมฟรี) · Creative Studio → ชุดทดสอบเอฟเฟกต์ 50 แบบ → ปุ่ม AI อ่าน / อ่านที่ยังไม่อ่าน (โชว์ราคารวมก่อนกด)", provider: "openai", kind: "ai_chat",
     offBehavior: "ปุ่ม AI อ่านรูป ขึ้นข้อความ \"ผู้ดูแลปิดฟีเจอร์นี้ไว้\" · ใส่สี / วาดกล่องจัดวาง / เลือกฟอนต์เอง ใช้ได้ตามปกติ",
     costHint: "ประมาณ 0.2 บาท/รูป (gpt-4.1-mini) · จำกัดจำนวนครั้งต่อคนได้", files: ["app/api/studio/references/[refId]/read/route.ts", "app/api/studio/effects/[caseNo]/read/route.ts"], costProfile: { in: 3600, out: 900 } },
@@ -192,22 +197,22 @@ export const PAID_SERVICES: PaidService[] = [
     offBehavior: "ปุ่ม AI ตั้งชื่อขึ้นข้อความว่าปิดอยู่ · ตั้งชื่อเอง หรือวางรายชื่อจาก ChatGPT ได้ตามปกติ",
     costHint: "ประมาณ 0.01–0.05 บาท/รูป (รูปเล็ก + คำตอบสั้น)", files: ["app/api/avatar-parts/ai-name/route.ts"], costProfile: { in: 600, out: 60 } },
   // ── จัดซื้อ / บิล
-  { key: "ai.seller_bill", th: "อ่านบิลร้านจีน + จับคู่สินค้า", en: "China seller bill reader", group: "จัดซื้อ / บิล",
+  { key: "ai.seller_bill", modelTier: "read", th: "อ่านบิลร้านจีน + จับคู่สินค้า", en: "China seller bill reader", group: "จัดซื้อ / บิล",
     usedAt: "จับคู่บิลจีน · รับบิลเข้าใบสำคัญจ่าย", provider: "openai", kind: "ai_chat", offBehavior: GPT_OFF, costHint: GPT_COST,
     files: ["lib/seller-bill.ts", "lib/seller-bill-intake.ts"] },
-  { key: "ai.seller_bill_image", th: "เทียบรูปสินค้าในบิลกับรูป SKU (บิลไม่มีรหัส)", en: "Seller bill image matching", group: "จัดซื้อ / บิล",
+  { key: "ai.seller_bill_image", modelTier: "read", th: "เทียบรูปสินค้าในบิลกับรูป SKU (บิลไม่มีรหัส)", en: "Seller bill image matching", group: "จัดซื้อ / บิล",
     usedAt: "อ่านบิลร้านจีน / หน้าคำสั่งซื้อ Taobao → แถวที่จับคู่ด้วยราคา/จำนวน/ชื่อไม่ได้ ให้ AI ดูรูปบิลเทียบรูป SKU ในใบสั่งซื้อที่ค้าง (≤ 20 รูป) อัตโนมัติ · ทุกแถวเจอแล้ว = ไม่เรียก",
     provider: "openai", kind: "ai_chat",
     offBehavior: "จับคู่ด้วยราคา/จำนวน/ชื่อ/คู่ที่เคยจำไว้ตามปกติ (ฟรี) · แถวที่ไม่เจอเลือกเองในป๊อปจับคู่",
     costHint: "ประมาณ 0.1–0.3 บาท/บิล (gpt-4.1-mini · รูป SKU ย่อ 256px) · ไม่เสียถ้าทุกแถวจับคู่ได้แล้ว",
     files: ["lib/seller-bill-image-match.ts"] },
-  { key: "ai.delivery_bill", th: "อ่านใบส่งของ", en: "Delivery note reader", group: "จัดซื้อ / บิล",
+  { key: "ai.delivery_bill", modelTier: "read", th: "อ่านใบส่งของ", en: "Delivery note reader", group: "จัดซื้อ / บิล",
     usedAt: "รับของเข้า (อ่านใบส่งของจากรูป)", provider: "openai", kind: "ai_chat", offBehavior: GPT_OFF, costHint: GPT_COST, files: ["lib/delivery-bill.ts"] },
   // ── LINE
   { key: "ai.design_line", th: "รับงานออกแบบจากไลน์", en: "Design requests from LINE", group: "LINE",
     usedAt: "กล่องงานออกแบบจากไลน์ (สรุปข้อความ)", provider: "openai", kind: "ai_chat",
     offBehavior: "งานจากไลน์ยังเข้ากล่องตามปกติ แต่ไม่มีสรุปอัตโนมัติ", costHint: GPT_COST, files: ["lib/design-line-inbox.ts"] },
-  { key: "ai.design_idea", th: "ตั้งชื่อไอเดียจากรูปในไลน์", en: "Name LINE ideas from images", group: "LINE",
+  { key: "ai.design_idea", modelTier: "read", th: "ตั้งชื่อไอเดียจากรูปในไลน์", en: "Name LINE ideas from images", group: "LINE",
     usedAt: "กลุ่มไลน์ส่งไอเดีย → กล่องรอคัด (เฉพาะชุดที่มีแต่รูป)", provider: "openai", kind: "ai_chat",
     offBehavior: "ไอเดียจากไลน์ยังเข้ากล่องรอคัดตามปกติ แต่ชื่อเป็น \"ไอเดียจาก <คนส่ง>\" ให้แก้เอง", costHint: GPT_COST, files: ["lib/design-idea-line.ts"] },
   { key: "ai.order_capture", th: "รับคำสั่งซื้อจากไลน์", en: "Orders from LINE", group: "LINE",
@@ -226,18 +231,18 @@ export const PAID_SERVICES: PaidService[] = [
     offBehavior: "อ่านรีวิวใหม่ไม่ได้ · ป้ายปัญหาที่อ่านไว้แล้วยังอยู่ · จดปัญหาของสินค้าเองได้ตามปกติ", costHint: "ประมาณ 0.3–1 บาท/รอบ (40 รีวิว · ขึ้นกับรุ่น)",
     files: ["lib/review-center-server.ts"], costProfile: { in: 6000, out: 1500 } },
   // ── ผลิต / งานทีม
-  { key: "ai.work_log", th: "อ่านใบจดผลงาน", en: "Work log reader", group: "ผลิต / งานทีม",
+  { key: "ai.work_log", modelTier: "read", th: "อ่านใบจดผลงาน", en: "Work log reader", group: "ผลิต / งานทีม",
     usedAt: "ใบจดผลงาน (อ่านลายมือจากรูป)", provider: "openai", kind: "ai_chat",
     offBehavior: "อัปรูปได้ตามปกติ แต่ต้องกรอกตัวเลขเอง", costHint: GPT_COST, files: ["lib/work-log-server.ts"] },
   { key: "ai.bag_draft", th: "ร่างแพทเทิร์นจากรูปกระเป๋า", en: "Bag pattern draft from a photo", group: "ผลิต / งานทีม",
     usedAt: "สตูดิโอแพทเทิร์น → แกะจากรูป → รูปกระเป๋าสำเร็จ (AI ประมาณสัดส่วน)", provider: "openai", kind: "ai_chat",
     offBehavior: "ปุ่มนี้ขึ้นข้อความ \"ผู้ดูแลปิดฟีเจอร์นี้ไว้\" · ใส่ขนาดเองในตัวสร้างจากแม่แบบได้ตามปกติ · ลอกเส้นจากรูปแพทเทิร์นกระดาษไม่ใช้ AI ใช้ได้ต่อ", costHint: GPT_COST,
     files: ["app/api/pattern-projects/ai-draft/route.ts"] },
-  { key: "ai.pattern_label", th: "อ่านตัวเขียนบนชิ้นแพทเทิร์น", en: "Pattern piece handwriting reader", group: "ผลิต / งานทีม",
+  { key: "ai.pattern_label", modelTier: "read", th: "อ่านตัวเขียนบนชิ้นแพทเทิร์น", en: "Pattern piece handwriting reader", group: "ผลิต / งานทีม",
     usedAt: "สตูดิโอแพทเทิร์น → แกะจากรูป → ทำให้ตรง → อ่านตัวเขียนด้วย AI (เติมชื่อ/ขนาด/จำนวน ให้ผู้ใช้ตรวจก่อนกด)", provider: "openai", kind: "ai_chat",
     offBehavior: "ปุ่มนี้ขึ้นข้อความ \"ผู้ดูแลปิดฟีเจอร์นี้ไว้\" · รูปชิ้นขยายให้อ่านเอง + พิมพ์ชื่อ/ขนาด/จำนวนเองได้ตามปกติ", costHint: GPT_COST,
     files: ["app/api/pattern-projects/read-label/route.ts"] },
-  { key: "ai.note_dims", th: "อ่านโน้ตขนาดชิ้นวัสดุ", en: "Material size note reader", group: "ผลิต / งานทีม",
+  { key: "ai.note_dims", modelTier: "read", th: "อ่านโน้ตขนาดชิ้นวัสดุ", en: "Material size note reader", group: "ผลิต / งานทีม",
     usedAt: "ใบงานออกแบบ → ตีราคา → อ่านจากรูปโน้ต (AI อ่านลายมือช่าง → ตารางยืนยันก่อนเพิ่มบรรทัด)", provider: "openai", kind: "ai_chat",
     offBehavior: "ปุ่มนี้ขึ้นข้อความ \"ผู้ดูแลปิดฟีเจอร์นี้ไว้\" · เพิ่มวัตถุดิบเอง / วาดชิ้นวัสดุ ได้ตามปกติ", costHint: GPT_COST,
     files: ["app/api/design-sheets/read-note/route.ts"] },
@@ -245,7 +250,7 @@ export const PAID_SERVICES: PaidService[] = [
     usedAt: "ป๊อปขอแก้สูตร (BOM) → ✨ ร่างด้วย AI → พิมพ์สั่ง (AI เข้าใจคำสั่ง แล้วระบบค้นวัตถุดิบในคลังให้เลือก · ผลเข้าคิวรออนุมัติ)", provider: "openai", kind: "ai_chat",
     offBehavior: "ปุ่มร่างด้วย AI ขึ้นข้อความ \"ผู้ดูแลปิดฟีเจอร์นี้ไว้\" · แก้สูตรเองในตัวแก้ / พิมพ์ชื่อเอง ได้ตามปกติ", costHint: GPT_COST,
     files: ["app/api/bom/ai-draft/route.ts"], costProfile: { in: 2500, out: 600 } },
-  { key: "ai.bom_draft_note", th: "อ่านโน้ตวัสดุช่างจากรูป (ร่างสูตร BOM)", en: "BOM draft from handwritten note", group: "ผลิต / งานทีม",
+  { key: "ai.bom_draft_note", modelTier: "read", th: "อ่านโน้ตวัสดุช่างจากรูป (ร่างสูตร BOM)", en: "BOM draft from handwritten note", group: "ผลิต / งานทีม",
     usedAt: "ป๊อปขอแก้สูตร (BOM) → ✨ ร่างด้วย AI → ถ่ายรูปโน้ต (อ่านชื่อ จำนวน หน่วย + ความมั่นใจ · ผลเข้าคิวรออนุมัติ)", provider: "openai", kind: "ai_chat",
     offBehavior: "แท็บถ่ายรูปโน้ตขึ้นข้อความ \"ผู้ดูแลปิดฟีเจอร์นี้ไว้\" · พิมพ์สั่ง / แก้สูตรเองได้ตามปกติ", costHint: GPT_COST,
     files: ["app/api/bom/ai-draft/route.ts"], costProfile: { in: 3000, out: 800 } },
@@ -271,10 +276,10 @@ export const PAID_SERVICES: PaidService[] = [
   { key: "cf.receipt_ocr", th: "อ่านใบเสร็จผ่อน/สินเชื่อ (AI อ่านรูป)", en: "Loan receipt reader", group: "การเงิน",
     usedAt: "สินเชื่อ / ผ่อนชำระ", provider: "openai", kind: "ai_ocr",
     offBehavior: "อัปใบเสร็จได้ตามปกติ แต่ต้องกรอกเอง", costHint: "GPT ~0.02 บาท/รูป · Cloudflare ฟรีตามโควตา", files: ["app/api/loan-payment/read-receipt/route.ts"], providerChoices: OCR_CHOICES },
-  { key: "ai.loan_schedule_ocr", th: "อ่านตารางผ่อนจากรูป (AI)", en: "Loan schedule reader", group: "การเงิน",
+  { key: "ai.loan_schedule_ocr", modelTier: "read", th: "อ่านตารางผ่อนจากรูป (AI)", en: "Loan schedule reader", group: "การเงิน",
     usedAt: "หน้าหนี้ / สัญญาเงินกู้ — ปุ่ม นำเข้าตารางผ่อนจากรูป/ไฟล์", provider: "openai", kind: "ai_chat",
     offBehavior: "นำเข้าจาก Excel / วางตารางได้ตามปกติ แต่อ่านรูปไม่ได้", costHint: "GPT ~0.05 บาท/รูป", files: ["app/api/loan-schedule/read-image/route.ts"] },
-  { key: "ai.statement_ocr", th: "อ่านสเตทเมนต์ธนาคารจาก PDF/รูป (AI)", en: "Bank statement reader", group: "การเงิน",
+  { key: "ai.statement_ocr", modelTier: "read", th: "อ่านสเตทเมนต์ธนาคารจาก PDF/รูป (AI)", en: "Bank statement reader", group: "การเงิน",
     usedAt: "กระแสเงินสด → ตรวจตามสเตทเมนต์ — ปุ่ม โหลดสเตทเมนต์ใหม่ (ไฟล์ PDF / รูป)", provider: "openai", kind: "ai_chat",
     offBehavior: "โหลดไฟล์ Excel / CSV ได้ตามปกติ แต่อ่าน PDF/รูปไม่ได้", costHint: "GPT ~0.05 บาท/หน้า", files: ["app/api/reconcile/read-file/route.ts"] },
   // ── อื่น ๆ
@@ -284,7 +289,7 @@ export const PAID_SERVICES: PaidService[] = [
   { key: "ai.book_library", th: "หาปก / อ่านอีเมลหนังสือ", en: "Book library helper", group: "อื่น ๆ",
     usedAt: "ห้องสมุดหนังสือ", provider: "openai", kind: "ai_chat", offBehavior: GPT_OFF, costHint: GPT_COST,
     files: ["lib/book-cover-search.ts", "app/api/book-library/parse-email/route.ts"] },
-  { key: "ai.book_photo", th: "โยนรูปให้ AI — อ่านชื่อหนังสือจากรูปปก/สัน", en: "Book photo reader", group: "อื่น ๆ",
+  { key: "ai.book_photo", modelTier: "read", th: "โยนรูปให้ AI — อ่านชื่อหนังสือจากรูปปก/สัน", en: "Book photo reader", group: "อื่น ๆ",
     usedAt: "คลังหนังสือ → ปุ่ม โยนรูปให้ AI (1 รูป = 1 ครั้ง · ได้ร่างให้ตรวจก่อนบันทึก)", provider: "openai", kind: "ai_chat",
     offBehavior: "ใช้โหมด prompt (ฟรี) แทน — คัดลอกคำสั่ง+รูปไปถาม ChatGPT แล้ววางผลกลับเป็นร่างเหมือนกัน · กรอกเอง/เพิ่มทั้งชุด ได้ตามปกติ",
     costHint: "ประมาณ 0.05 บาท/รูปปก · ~0.2 บาท/รูปชั้นหลายสิบเล่ม (gpt-4.1-mini)", files: ["app/api/book-library/read-photo/route.ts"], costProfile: { in: 2500, out: 1500 } },

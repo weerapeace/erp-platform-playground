@@ -22,10 +22,12 @@ import { UserPicker, type UserPickerValue } from "@/components/pickers/master";
 import { ErrorState, LoadingState } from "@/components/state-views";
 import { PromptTemplatesCard } from "@/components/ai-prompt-mode/template-card";
 import { apiFetch } from "@/lib/api";
-import type { ReasoningEffort } from "@/lib/ai-caption-models";
-import { callCostThb, callsFromThb, followsMain, MODEL_SOURCE_LABEL, modelSource, PROVIDER_LABEL, type ModelSource, type BudgetState, type CallTokens, type PaidBudget, type PaidProvider, type PaidService, type QuotaUnit, type ServiceAccess } from "@/lib/paid-services";
+import { isClaudeModel, type ReasoningEffort } from "@/lib/ai-caption-models";
+import { useT } from "@/components/i18n";
+import { callCostThb, callsFromThb, followsMain, followsRead, MODEL_SOURCE_LABEL, MODEL_SOURCE_LABEL_EN, modelSource, PROVIDER_LABEL, type ModelSource, type BudgetState, type CallTokens, type PaidBudget, type PaidProvider, type PaidService, type QuotaUnit, type ServiceAccess } from "@/lib/paid-services";
 
-type Stat = { calls: number; failed: number; cost_thb: number; tokens: number };
+/** cost_thb = เงินจริง · credit_thb = จ่ายจากเครดิต Claude (ไม่ใช่เงินเพิ่ม) */
+type Stat = { calls: number; failed: number; cost_thb: number; tokens: number; credit_thb?: number };
 type PlaceRow = { key: string; th: string; enabled: boolean; model: string | null; month: Stat; last_used_at: string | null; updated_by_name: string | null };
 type ChoiceRow = { id: string; th: string; provider: PaidProvider; configured: boolean | null };
 type Row = Omit<PaidService, "places" | "providerChoices"> & {
@@ -40,18 +42,22 @@ type Row = Omit<PaidService, "places" | "providerChoices"> & {
   calls_30d: number;
 };
 type MainSetting = { model: string; effort: ReasoningEffort; updated_at: string | null; saved: boolean };
+/** รุ่นงานอ่านบิล/รูป/เอกสาร — null = แต่ละงานใช้รุ่นในโค้ด */
+type ReadSetting = { model: string | null; updated_at: string | null };
+/** ยอดใช้เครดิต Claude เดือนนี้ (จากบันทึกในระบบ) */
+type ClaudeCredit = { configured: boolean; used_thb: number; calls: number; cap_thb: number };
 type EffortChoice = { id: ReasoningEffort; label: string; note: string };
 type ModelHistoryRow = { at: string; who: string | null; what: string; from: unknown; to: unknown };
-const SOURCE_TONE: Record<ModelSource, string> = { main: "bg-blue-50 text-blue-700", own: "bg-violet-50 text-violet-700", fixed: "bg-slate-100 text-slate-600" };
+const SOURCE_TONE: Record<ModelSource, string> = { main: "bg-blue-50 text-blue-700", read: "bg-teal-50 text-teal-700", own: "bg-violet-50 text-violet-700", fixed: "bg-slate-100 text-slate-600" };
 /** รุ่นที่งานนี้ใช้จริง: ตั้งเฉพาะ → รุ่นหลัก (งานเขียน/คิด) → รุ่นที่เหมาะกับงาน (ใช้ล่าสุด) */
-const rowModel = (r: Row, mainModel: string) => r.model ?? (followsMain(r) ? mainModel : r.used_model);
+const rowModel = (r: Row, mainModel: string, readModel?: string | null) => r.model ?? (followsMain(r) ? mainModel : followsRead(r) && readModel ? readModel : r.used_model);
 type RoleOpt = { key: string; label: string };
 type NamedUser = { user_id: string; name: string };
 type UserRow = {
   user_id: string | null; name: string; calls: number; failed: number; cost_thb: number; top: { key: string; th: string; calls: number }[];
   cap: number | null; cap_source: "auto" | "unlimited" | "custom" | "default" | "none"; budget_state: BudgetState;
 };
-type ModelChoice = { id: string; label: string; note: string; inPerM: number; outPerM: number };
+type ModelChoice = { id: string; label: string; note: string; inPerM: number; outPerM: number; provider?: "openai" | "claude"; label_en?: string; note_en?: string };
 type OffTarget = { row: Row; place: PlaceRow | null };
 
 const baht = (n: number) => (n === 0 ? "฿0" : n < 1 ? `฿${n.toFixed(2)}` : `฿${n.toLocaleString("th-TH", { maximumFractionDigits: n < 100 ? 1 : 0 })}`);
@@ -65,6 +71,7 @@ export default function PaidServicesPage() {
 }
 
 function PaidServicesView() {
+  const t = useT();
   const canManage = usePermission("admin.paid_services");
   const toast = useToast();
   const [rows, setRows] = useState<Row[]>([]);
@@ -80,7 +87,9 @@ function PaidServicesView() {
   const [main, setMain] = useState<MainSetting>({ model: "gpt-4.1-mini", effort: "medium", updated_at: null, saved: false });
   const [efforts, setEfforts] = useState<EffortChoice[]>([]);
   const [modelHist, setModelHist] = useState<ModelHistoryRow[]>([]);
-  const [totals, setTotals] = useState({ calls: 0, failed: 0, cost_thb: 0 });
+  const [read, setRead] = useState<ReadSetting>({ model: null, updated_at: null });
+  const [claude, setClaude] = useState<ClaudeCredit | null>(null);
+  const [totals, setTotals] = useState({ calls: 0, failed: 0, cost_thb: 0, credit_thb: 0 });
   const [budget, setBudget] = useState<PaidBudget>({ monthly_thb: null, warn_pct: 80, over_action: "stop", per_service: {}, per_user_default: null, per_user: {}, count_quota: {} });
   const [bState, setBState] = useState<BudgetState>("none");
   const [loading, setLoading] = useState(true);
@@ -96,8 +105,9 @@ function PaidServicesView() {
       const res = await apiFetch("/api/admin/paid-services");
       const j = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
       if (!res.ok || j.error) throw new Error(j.error || `HTTP ${res.status}`);
-      setRows(j.services ?? []); setTotals(j.totals ?? { calls: 0, failed: 0, cost_thb: 0 }); setModels(j.model_choices ?? []);
+      setRows(j.services ?? []); setTotals({ credit_thb: 0, ...(j.totals ?? { calls: 0, failed: 0, cost_thb: 0 }) }); setModels(j.model_choices ?? []);
       if (j.main) setMain(j.main); setEfforts(j.effort_choices ?? []); setModelHist(j.model_history ?? []);
+      setRead(j.read ?? { model: null, updated_at: null }); setClaude(j.claude ?? null);
       setBudget(j.budget); setBState(j.budget_state ?? "none"); setUsers(j.by_user ?? []);
       setCountUsage(j.count_usage ?? {}); setCountUsers(j.count_users ?? []); setCountUsageThb(j.count_usage_thb ?? {});
       setAccess(j.access ?? {}); setRoles(j.roles ?? []); setAccessUsers(j.access_users ?? []);
@@ -271,18 +281,20 @@ function PaidServicesView() {
           <select value={r.model ?? ""} disabled={!r.enabled || busy === r.key} onChange={(e) => void save(r, { model: e.target.value })}
             className="h-8 w-full rounded-md border border-slate-200 bg-white px-1.5 text-xs outline-none focus:border-blue-400 disabled:opacity-50">
             {(() => {
-              const base = followsMain(r) ? main.model : r.used_model; const c = base ? pco(r, base) : null;
-              return <option value="">{followsMain(r) ? `ตามรุ่นหลัก (${main.model}` : `รุ่นที่เหมาะกับงานนี้${base ? ` (${base}` : ""}`}{base ? `${c !== null ? ` · ~${perCallText(c)}/ครั้ง` : ""})` : ""}</option>;
+              const viaRead = followsRead(r) && read.model ? read.model : null;
+              const base = followsMain(r) ? main.model : viaRead ?? r.used_model; const c = base ? pco(r, base) : null;
+              return <option value="">{followsMain(r) ? `ตามรุ่นหลัก (${main.model}` : viaRead ? `ตามรุ่นงานอ่าน (${viaRead}` : `รุ่นที่เหมาะกับงานนี้${base ? ` (${base}` : ""}`}{base ? `${c !== null ? ` · ~${perCallText(c)}/ครั้ง` : ""})` : ""}</option>;
             })()}
-            {models.map((m) => { const c = pco(r, m.id); return <option key={m.id} value={m.id}>{m.label}{c !== null ? ` · ~${perCallText(c)}/ครั้ง` : ""}</option>; })}
+            <ModelOptions models={models} text={(m, lbl) => { const c = pco(r, m.id); return `${lbl}${c !== null ? ` · ~${perCallText(c)}/ครั้ง` : ""}`; }} />
           </select>
           {(() => {
-            const eff = rowModel(r, main.model);
+            const eff = rowModel(r, main.model, read.model);
             const m = models.find((x) => x.id === r.model); const c = eff ? pco(r, eff) : null;
-            const src = modelSource(r, r.model);
+            const src = modelSource(r, r.model, read.model);
             return (
               <>
-                <span className={`self-start rounded-full px-2 py-0.5 text-[11px] ${SOURCE_TONE[src]}`} data-model-source={src}>{MODEL_SOURCE_LABEL[src]}{eff ? ` · ${eff}` : ""}</span>
+                <span className={`self-start rounded-full px-2 py-0.5 text-[11px] ${SOURCE_TONE[src]}`} data-model-source={src}>{t(MODEL_SOURCE_LABEL[src], MODEL_SOURCE_LABEL_EN[src])}{eff ? ` · ${eff}` : ""}</span>
+                {isClaudeModel(eff) && <span className="text-[11px] text-orange-700" data-on-claude={r.key}>{t("จ่ายจากเครดิต Claude ไม่ใช่เงินเพิ่ม", "Paid from Claude credit, not extra money")}</span>}
                 {c !== null && <span className="text-[11px] font-medium text-slate-600" data-per-call={r.key}>กดครั้งละ ~{perCallText(c)} <span className="font-normal text-slate-400">({r.call_tokens?.source === "history" ? `เฉลี่ยจากใช้จริง ${r.call_tokens.calls.toLocaleString("th-TH")} ครั้ง` : "ประมาณการ ยังไม่เคยใช้"})</span></span>}
                 {m && <span className="text-[11px] text-slate-400">{m.note} · เข้า ฿{m.inPerM}/ออก ฿{m.outPerM} ต่อ 1 ล้านคำ</span>}
               </>
@@ -349,14 +361,14 @@ function PaidServicesView() {
         : err ? <ErrorState title="โหลดข้อมูลไม่สำเร็จ" hint={err} onRetry={() => void load()} retrying={loading} />
         : (
           <>
-            <MainModelCard main={main} models={models} efforts={efforts} rows={rows} history={modelHist}
-              onChanged={(m, h) => { setMain(m); setModelHist(h); }} />
+            <MainModelCard main={main} models={models} efforts={efforts} rows={rows} history={modelHist} read={read} claude={claude}
+              onChanged={(m, h) => { setMain(m); setModelHist(h); }} onReadChanged={(r, h) => { setRead(r); setModelHist(h); }} />
 
             <BudgetCard budget={budget} state={bState} spent={totals.cost_thb}
               onSaved={(b) => { setBudget(b); void load(); }} />
 
             <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
-              <Stat label="เดือนนี้ใช้ไป (ประมาณ)" value={baht(totals.cost_thb)} hint="คิดจากจำนวนคำที่ส่ง GPT" />
+              <Stat label="เดือนนี้ใช้ไป (ประมาณ)" value={baht(totals.cost_thb)} hint={totals.credit_thb > 0.005 ? t(`ไม่รวมเครดิต Claude ~${baht(totals.credit_thb)}`, `Excludes Claude credit ~${baht(totals.credit_thb)}`) : "คิดจากจำนวนคำที่ส่ง GPT"} />
               <Stat label="เรียกใช้เดือนนี้" value={`${totals.calls.toLocaleString("th-TH")} ครั้ง`} hint={totals.failed ? `ล้มเหลว ${totals.failed} ครั้ง` : undefined} warn={totals.failed > 0} />
               <Stat label="ฟีเจอร์ที่เปิดอยู่" value={`${onCount}/${rows.length}`} />
               <Stat label="ยังไม่ตั้งรหัส" value={notSet.length ? notSet.join(" · ") : "ครบแล้ว"} small warn={notSet.length > 0} />
@@ -384,8 +396,8 @@ function PaidServicesView() {
                           <select value={p.model ?? ""} disabled={!p.enabled || !r.enabled || busy === `${r.key}@${p.key}`} onChange={(e) => void save(r, { model: e.target.value }, p)}
                             title="โมเดลเฉพาะที่นี้ — ไม่เลือก = ใช้ตามบริการ"
                             className="h-8 w-full rounded-md border border-slate-200 bg-white px-1.5 text-xs outline-none focus:border-blue-400 disabled:opacity-50">
-                            <option value="">ตามบริการ ({rowModel(r, main.model) ?? "รุ่นที่เหมาะกับงานนี้"})</option>
-                            {models.map((m) => { const c = pco(r, m.id); return <option key={m.id} value={m.id}>{m.label}{c !== null ? ` · ~${perCallText(c)}/ครั้ง` : ""}</option>; })}
+                            <option value="">ตามบริการ ({rowModel(r, main.model, read.model) ?? "รุ่นที่เหมาะกับงานนี้"})</option>
+                            <ModelOptions models={models} text={(m, lbl) => { const c = pco(r, m.id); return `${lbl}${c !== null ? ` · ~${perCallText(c)}/ครั้ง` : ""}`; }} />
                           </select>
                         )}
                         <MonthCell s={p.month} showCost={r.kind === "ai_chat"} last={p.last_used_at} />
@@ -437,26 +449,37 @@ function PaidServicesView() {
 
 /**
  * การ์ด "รุ่นหลักของทั้งระบบ" (เจ้าของเลือกแบบ B 2026-11-27)
- *   งานเขียน/คิด (ทะเบียน modelTier main) ทำตามรุ่นนี้ · งานอ่านบิล/แปล/งานง่าย ใช้รุ่นที่เหมาะกับงาน · ตั้งเฉพาะในตารางชนะเสมอ
+ *   งานเขียน/คิด (ทะเบียน modelTier main) ทำตามรุ่นนี้ · งานแปล/งานง่าย ใช้รุ่นที่เหมาะกับงาน · ตั้งเฉพาะในตารางชนะเสมอ
+ *   + รุ่นงานอ่านบิล/รูป/เอกสาร (modelTier read) + แถบเครดิต Claude เดือนนี้ (เจ้าของเลือก 2026-12-13)
  *   เปลี่ยนรุ่น/ระดับการคิด → ยืนยันพร้อมค่าใช้จ่ายที่จะเปลี่ยน (คิดจากใช้จริง 30 วัน) → แจ้งเตือนมีปุ่มย้อนกลับ · ประวัติจาก audit_logs
  */
-function MainModelCard({ main, models, efforts, rows, history, onChanged }: {
+function MainModelCard({ main, models, efforts, rows, history, read, claude, onChanged, onReadChanged }: {
   main: MainSetting; models: ModelChoice[]; efforts: EffortChoice[]; rows: Row[]; history: ModelHistoryRow[];
+  read: ReadSetting; claude: ClaudeCredit | null;
   onChanged: (m: MainSetting, h: ModelHistoryRow[]) => void;
+  onReadChanged: (r: ReadSetting, h: ModelHistoryRow[]) => void;
 }) {
+  const t = useT();
   const toast = useToast();
   const [pending, setPending] = useState<{ model: string; effort: ReasoningEffort } | null>(null);
   const [saving, setSaving] = useState(false);
+  const [readSaving, setReadSaving] = useState(false);
   const [showHist, setShowHist] = useState(false);
   const gpt = rows.filter((r) => r.kind === "ai_chat");
   const followers = gpt.filter((r) => followsMain(r) && !r.model);
-  /** ค่า AI ต่อเดือนโดยประมาณ ถ้าใช้รุ่นหลัก/ระดับคิดนี้ — จำนวนครั้ง 30 วันล่าสุด × ราคาต่อครั้งของรุ่นที่งานนั้นจะใช้ */
-  const monthly = (model: string, effort: ReasoningEffort) =>
-    gpt.reduce((sum, r) => { const m = rowModel(r, model); const c = m ? perCallOf(r, m, effort) : null; return sum + (c !== null ? c * r.calls_30d : 0); }, 0);
+  const readers = gpt.filter((r) => followsRead(r) && !r.model);
+  /** ค่า AI ต่อเดือนโดยประมาณ ถ้าใช้รุ่นหลัก/ระดับคิดนี้ — จำนวนครั้ง 30 วันล่าสุด × ราคาต่อครั้งของรุ่นที่งานนั้นจะใช้ · งานบน Claude แยกเป็นเครดิต (ไม่ใช่เงินเพิ่ม) */
+  const monthly = (model: string, effort: ReasoningEffort) => gpt.reduce((sum, r) => {
+    const m = rowModel(r, model, read.model); const c = m ? perCallOf(r, m, effort) : null;
+    if (c === null) return sum;
+    const v = c * r.calls_30d;
+    return isClaudeModel(m) ? { ...sum, credit: sum.credit + v } : { ...sum, money: sum.money + v };
+  }, { money: 0, credit: 0 });
   const now = monthly(main.model, main.effort);
   const calls = gpt.reduce((n, r) => n + r.calls_30d, 0);
-  const label = (id: string) => models.find((m) => m.id === id)?.label ?? id;
+  const label = (id: string | null) => { const m = models.find((x) => x.id === id); return m ? t(m.label, m.label_en || m.label) : id ?? t("รุ่นของแต่ละงาน", "each job's own model"); };
   const effortLabel = (id: unknown) => efforts.find((e) => e.id === id)?.label ?? String(id ?? "");
+  const msgOf = (e: unknown) => (e as Error).message;
 
   const apply = async (next: { model: string; effort: ReasoningEffort }, isUndo = false) => {
     setSaving(true);
@@ -466,47 +489,96 @@ function MainModelCard({ main, models, efforts, rows, history, onChanged }: {
       if (!res.ok || j.error) throw new Error(j.error || `HTTP ${res.status}`);
       const before = j.data.before as { model: string; effort: ReasoningEffort };
       onChanged(j.data.main, j.data.model_history ?? history);
-      if (isUndo) toast.success("ย้อนรุ่นหลักกลับแล้ว");
-      else toast.undo(`รุ่นหลักเป็น ${j.data.main.model} · คิด${effortLabel(j.data.main.effort)} แล้ว — มีผลภายใน ~30 วินาที`, () => apply(before, true), { ms: 10_000 });
-    } catch (e) { toast.error(`บันทึกรุ่นหลักไม่สำเร็จ: ${(e as Error).message}`); }
+      if (isUndo) toast.success(t("ย้อนรุ่นหลักกลับแล้ว", "Main model restored"));
+      else toast.undo(t(`รุ่นหลักเป็น ${j.data.main.model} · คิด${effortLabel(j.data.main.effort)} แล้ว — มีผลภายใน ~30 วินาที`, `Main model is now ${j.data.main.model} · thinking ${j.data.main.effort} — takes effect within ~30 seconds`), () => apply(before, true), { ms: 10_000 });
+    } catch (e) { toast.error(t(`บันทึกรุ่นหลักไม่สำเร็จ: ${msgOf(e)}`, `Couldn't save the main model: ${msgOf(e)}`)); }
     finally { setSaving(false); setPending(null); }
   };
+  /** รุ่นงานอ่าน — เปลี่ยนแล้วมีปุ่มย้อนกลับในแจ้งเตือน (ไม่ต้องยืนยันก่อน: ย้อนได้ทันที) */
+  const applyRead = async (model: string | null, isUndo = false) => {
+    setReadSaving(true);
+    try {
+      const res = await apiFetch("/api/admin/paid-services", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ read: { model } }) });
+      const j = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+      if (!res.ok || j.error) throw new Error(j.error || `HTTP ${res.status}`);
+      const before = (j.data.before as { model: string | null }).model;
+      onReadChanged(j.data.read, j.data.model_history ?? history);
+      if (isUndo) toast.success(t("ย้อนรุ่นงานอ่านกลับแล้ว", "Reading model restored"));
+      else toast.undo(t(`งานอ่านใช้ ${label(j.data.read.model)} แล้ว — มีผลภายใน ~30 วินาที`, `Reading jobs now use ${label(j.data.read.model)} — takes effect within ~30 seconds`), () => applyRead(before, true), { ms: 10_000 });
+    } catch (e) { toast.error(t(`บันทึกรุ่นงานอ่านไม่สำเร็จ: ${msgOf(e)}`, `Couldn't save the reading model: ${msgOf(e)}`)); }
+    finally { setReadSaving(false); }
+  };
   const ask = (next: { model: string; effort: ReasoningEffort }) => { if (next.model !== main.model || next.effort !== main.effort) setPending(next); };
-  const after = pending ? monthly(pending.model, pending.effort) : 0;
-  const diff = after - now;
+  const after = pending ? monthly(pending.model, pending.effort) : { money: 0, credit: 0 };
+  const diff = after.money - now.money;
+  const pct = claude && claude.cap_thb > 0 ? (claude.used_thb / claude.cap_thb) * 100 : 0;
+  const selectCls = "mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-sm font-normal outline-none focus:border-blue-400 disabled:opacity-50";
+  const optText = (m: ModelChoice, lbl: string) => `${lbl} · ${t(m.note, m.note_en || m.note)}`;
 
   return (
     <section className="mb-4 rounded-xl border border-blue-200 bg-blue-50/30 p-4" data-main-model-card>
       <div className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <h2 className="text-sm font-semibold text-slate-800">รุ่นหลักของทั้งระบบ</h2>
-        <span className="text-xs text-slate-500">งานเขียน/คิด {followers.length} งานทำตามรุ่นนี้ · งานอ่านบิล แปล งานง่าย ใช้รุ่นที่เหมาะกับงาน · ตั้งเฉพาะรายงานได้ในตาราง</span>
+        <h2 className="text-sm font-semibold text-slate-800">{t("รุ่นหลักของทั้งระบบ", "System-wide main model")}</h2>
+        <span className="text-xs text-slate-500">{t(`งานเขียน/คิด ${followers.length} งานทำตามรุ่นหลัก · งานอ่านบิล/รูป/เอกสาร ทำตามรุ่นงานอ่าน · ตั้งเฉพาะรายงานได้ในตาราง`, `${followers.length} writing/thinking jobs follow the main model · bill/image/document reading follows the reading model · per-job overrides in the table`)}</span>
       </div>
       <div className="grid gap-3 sm:grid-cols-[minmax(0,1.3fr)_12rem_minmax(0,1fr)] sm:items-end">
-        <label className="text-xs font-medium text-slate-600">รุ่นหลัก
-          <select value={main.model} disabled={saving} onChange={(e) => ask({ model: e.target.value, effort: main.effort })}
-            className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-sm font-normal outline-none focus:border-blue-400 disabled:opacity-50">
-            {models.map((m) => <option key={m.id} value={m.id}>{m.label} · {m.note}</option>)}
+        <label className="text-xs font-medium text-slate-600">{t("รุ่นหลัก (งานเขียน/คิด)", "Main model (writing/thinking)")}
+          <select value={main.model} disabled={saving} onChange={(e) => ask({ model: e.target.value, effort: main.effort })} className={selectCls}>
+            <ModelOptions models={models} text={optText} />
           </select>
         </label>
-        <label className="text-xs font-medium text-slate-600">ระดับการคิด (รุ่น 5.x)
-          <select value={main.effort} disabled={saving} onChange={(e) => ask({ model: main.model, effort: e.target.value as ReasoningEffort })}
-            className="mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-sm font-normal outline-none focus:border-blue-400 disabled:opacity-50">
+        <label className="text-xs font-medium text-slate-600">{t("ระดับการคิด (รุ่น 5.x / Claude)", "Thinking level (5.x / Claude)")}
+          <select value={main.effort} disabled={saving} onChange={(e) => ask({ model: main.model, effort: e.target.value as ReasoningEffort })} className={selectCls}>
             {efforts.map((e) => <option key={e.id} value={e.id}>{e.label} · {e.note}</option>)}
           </select>
         </label>
         <div className="rounded-lg bg-white/80 px-3 py-2 text-xs text-slate-600 ring-1 ring-slate-200">
-          ค่า AI ทั้งหมดประมาณ <b className="font-semibold tabular-nums text-slate-800">{baht(now)}</b>/เดือน
-          <span className="block text-[11px] text-slate-400">คิดจากใช้จริง 30 วันล่าสุด {calls.toLocaleString("th-TH")} ครั้ง</span>
+          {t("ค่า AI (เงินจริง) ประมาณ", "AI cost (real money) about")} <b className="font-semibold tabular-nums text-slate-800">{baht(now.money)}</b>{t("/เดือน", "/month")}
+          {now.credit > 0.005 && <span className="block text-[11px] text-orange-700">{t("+ ใช้เครดิต Claude ประมาณ", "+ Claude credit about")} {baht(now.credit)}{t("/เดือน", "/month")}</span>}
+          <span className="block text-[11px] text-slate-400">{t(`คิดจากใช้จริง 30 วันล่าสุด ${calls.toLocaleString("th-TH")} ครั้ง`, `Based on ${calls.toLocaleString("en-US")} real calls in the last 30 days`)}</span>
         </div>
       </div>
       {followers.length > 0 && (
-        <p className="mt-2 text-[11px] text-slate-500">ทำตามรุ่นหลัก: {followers.map((r) => r.th).join(" · ")}</p>
+        <p className="mt-2 text-[11px] text-slate-500">{t("ทำตามรุ่นหลัก", "Follows main model")}: {followers.map((r) => t(r.th, r.en || r.th)).join(" · ")}</p>
       )}
+
+      <div className="mt-3 grid gap-3 border-t border-blue-100 pt-3 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] sm:items-end" data-read-model>
+        <label className="text-xs font-medium text-slate-600">{t("รุ่นงานอ่านบิล/รูป/เอกสาร", "Reading model (bills/images/documents)")}
+          <select value={read.model ?? ""} disabled={readSaving} onChange={(e) => { const v = e.target.value || null; if (v !== read.model) void applyRead(v); }} className={selectCls}>
+            <option value="">{t("รุ่นของแต่ละงาน (ค่าเดิม)", "Each job's own model (default)")}</option>
+            <ModelOptions models={models} text={optText} />
+          </select>
+        </label>
+        <p className="text-[11px] text-slate-500">{readers.length
+          ? <>{t(`${readers.length} งานทำตามช่องนี้`, `${readers.length} jobs follow this`)}: {readers.map((r) => t(r.th, r.en || r.th)).join(" · ")}</>
+          : t("ยังไม่มีงานอ่านที่ทำตามช่องนี้ (ทุกงานตั้งรุ่นเฉพาะไว้แล้ว)", "No reading jobs follow this yet (all have their own model)")}</p>
+      </div>
+
+      {claude && (
+        <div className="mt-3 rounded-lg bg-white/80 px-3 py-2 text-xs ring-1 ring-orange-200" data-claude-credit>
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+            <span className="font-medium text-slate-700">{t("เครดิต Claude เดือนนี้", "Claude credit this month")}</span>
+            <span className="tabular-nums text-slate-600">{t("ใช้ไป", "Used")} <b className="font-semibold text-slate-800">{baht(claude.used_thb)}</b> / {baht(claude.cap_thb)} · {claude.calls.toLocaleString("th-TH")} {t("ครั้ง", "calls")}</span>
+          </div>
+          <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-orange-100" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100} aria-label={t("เครดิต Claude ที่ใช้ไป", "Claude credit used")}>
+            <div className={`h-full rounded-full ${pct >= 90 ? "bg-red-500" : pct >= 70 ? "bg-amber-500" : "bg-orange-500"}`} style={{ width: `${Math.min(100, Math.max(pct > 0 ? 1 : 0, pct))}%` }} />
+          </div>
+          <p className="mt-1 text-[11px] text-slate-400">{t(
+            "มากับแพ็กเกจ Claude Ultra ($200 ≈ ฿7,200 ต่อเดือน · ไม่ทบเดือน) · ไม่นับเป็นเงินในงบด้านล่าง · ยอดนับจากระบบเอง ยอดจริงดูที่หน้า Billing ของ Claude Console · Claude ขัดข้อง/เครดิตหมด = ใช้ GPT แทนให้เอง",
+            "Included with the Claude Ultra plan ($200 ≈ ฿7,200/month · doesn't roll over) · not counted in the budgets below · counted by this system; see Claude Console Billing for the exact figure · if Claude fails or credit runs out, GPT takes over automatically")}</p>
+          {!claude.configured && (
+            <p className="mt-1 rounded-md bg-amber-50 px-2 py-1 text-[11px] text-amber-800">{t(
+              "ยังไม่ได้ใส่รหัส Claude (ANTHROPIC_API_KEY) ใน Vercel — ตอนนี้งานที่ตั้งเป็น Claude จะใช้ GPT แทนไปก่อน",
+              "Claude key (ANTHROPIC_API_KEY) isn't set in Vercel yet — jobs set to Claude use GPT for now")}</p>
+          )}
+        </div>
+      )}
+
       <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400">
-        {main.updated_at ? <span>เปลี่ยนล่าสุด {fmtWhen(main.updated_at)}</span> : <span>ยังไม่เคยตั้ง — ใช้ค่าเดิมจากป๊อป AI รายละเอียดสินค้า</span>}
+        {main.updated_at ? <span>{t("เปลี่ยนรุ่นหลักล่าสุด", "Main model last changed")} {fmtWhen(main.updated_at)}</span> : <span>{t("ยังไม่เคยตั้ง — ใช้ค่าเดิมจากป๊อป AI รายละเอียดสินค้า", "Never set — using the old value from the product-detail AI popup")}</span>}
         {history.length > 0 && (
           <button type="button" onClick={() => setShowHist((v) => !v)} className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-slate-600 hover:bg-slate-50">
-            <Icon name="history" /> ประวัติการเปลี่ยนรุ่น ({history.length})
+            <Icon name="history" /> {t("ประวัติการเปลี่ยนรุ่น", "Model change history")} ({history.length})
           </button>
         )}
       </div>
@@ -515,8 +587,8 @@ function MainModelCard({ main, models, efforts, rows, history, onChanged }: {
           {history.map((h, i) => (
             <li key={i} className="flex flex-wrap gap-x-2 px-3 py-1.5">
               <span className="tabular-nums text-slate-400">{fmtWhen(h.at)}</span>
-              <span className="font-medium text-slate-700">{h.who ?? "ระบบ"}</span>
-              <span className="text-slate-600">{h.what}: {h.what === "ระดับการคิด" ? `${effortLabel(h.from)} → ${effortLabel(h.to)}` : `${String(h.from ?? "ค่าเดิม")} → ${String(h.to ?? "ค่าเดิม")}`}</span>
+              <span className="font-medium text-slate-700">{h.who ?? t("ระบบ", "System")}</span>
+              <span className="text-slate-600">{h.what}: {h.what === "ระดับการคิด" ? `${effortLabel(h.from)} → ${effortLabel(h.to)}` : `${String(h.from ?? t("ค่าเดิม", "default"))} → ${String(h.to ?? t("ค่าเดิม", "default"))}`}</span>
             </li>
           ))}
         </ul>
@@ -524,19 +596,34 @@ function MainModelCard({ main, models, efforts, rows, history, onChanged }: {
 
       <ConfirmDialog open={pending !== null} onClose={() => setPending(null)} loading={saving}
         onConfirm={() => { if (pending) void apply(pending); }}
-        title="เปลี่ยนรุ่นหลักของทั้งระบบ?" confirmText="เปลี่ยน"
+        title={t("เปลี่ยนรุ่นหลักของทั้งระบบ?", "Change the system-wide main model?")} confirmText={t("เปลี่ยน", "Change")}
         message={pending ? (
           <div className="space-y-2 text-sm">
-            <p>{pending.model !== main.model ? `รุ่น: ${label(main.model)} → ${label(pending.model)}` : `รุ่น: ${label(main.model)} (เหมือนเดิม)`}</p>
-            <p>{pending.effort !== main.effort ? `ระดับการคิด: ${effortLabel(main.effort)} → ${effortLabel(pending.effort)}` : `ระดับการคิด: ${effortLabel(main.effort)}`}</p>
+            <p>{pending.model !== main.model ? `${t("รุ่น", "Model")}: ${label(main.model)} → ${label(pending.model)}` : `${t("รุ่น", "Model")}: ${label(main.model)} (${t("เหมือนเดิม", "unchanged")})`}</p>
+            <p>{pending.effort !== main.effort ? `${t("ระดับการคิด", "Thinking level")}: ${effortLabel(main.effort)} → ${effortLabel(pending.effort)}` : `${t("ระดับการคิด", "Thinking level")}: ${effortLabel(main.effort)}`}</p>
             <p className={`rounded-lg px-3 py-2 ${diff > 0.005 ? "bg-amber-50 text-amber-800" : "bg-emerald-50 text-emerald-800"}`}>
-              ค่า AI ประมาณ {baht(now)} → <b>{baht(after)}</b> ต่อเดือน ({diff >= 0 ? "+" : "−"}{baht(Math.abs(diff))})
-              <span className="block text-xs opacity-80">คิดจากการใช้จริง 30 วันล่าสุด {calls.toLocaleString("th-TH")} ครั้ง · ระดับการคิดมีผลกับทุกงานที่ใช้รุ่น 5.x</span>
+              {t("ค่า AI (เงินจริง) ประมาณ", "AI cost (real money) about")} {baht(now.money)} → <b>{baht(after.money)}</b> {t("ต่อเดือน", "per month")} ({diff >= 0 ? "+" : "−"}{baht(Math.abs(diff))})
+              {(after.credit > 0.005 || now.credit > 0.005) && <span className="block text-xs">{t("เครดิต Claude ประมาณ", "Claude credit about")} {baht(now.credit)} → <b>{baht(after.credit)}</b> {t("ต่อเดือน (จาก ฿7,200)", "per month (of ฿7,200)")}</span>}
+              <span className="block text-xs opacity-80">{t(`คิดจากการใช้จริง 30 วันล่าสุด ${calls.toLocaleString("th-TH")} ครั้ง · ระดับการคิดมีผลกับทุกงานที่ใช้รุ่น 5.x และ Claude`, `Based on ${calls.toLocaleString("en-US")} real calls in the last 30 days · thinking level applies to every job on 5.x and Claude models`)}</span>
             </p>
-            <p className="text-xs text-slate-500">มีผลกับ: {followers.map((r) => r.th).join(" · ") || "ยังไม่มีงานที่ทำตามรุ่นหลัก"} · ย้อนกลับได้จากแจ้งเตือนหลังเปลี่ยน</p>
+            <p className="text-xs text-slate-500">{t("มีผลกับ", "Affects")}: {followers.map((r) => t(r.th, r.en || r.th)).join(" · ") || t("ยังไม่มีงานที่ทำตามรุ่นหลัก", "no jobs follow the main model yet")} · {t("ย้อนกลับได้จากแจ้งเตือนหลังเปลี่ยน", "undo from the notice after changing")}</p>
           </div>
         ) : ""} />
     </section>
+  );
+}
+
+/** ตัวเลือกรุ่นในทุกช่องเลือกโมเดลของหน้านี้ — แยกกลุ่ม GPT / Claude (Claude จ่ายจากเครดิต Claude Ultra) */
+function ModelOptions({ models, text }: { models: ModelChoice[]; text: (m: ModelChoice, label: string) => string }) {
+  const t = useT();
+  const gpt = models.filter((m) => m.provider !== "claude");
+  const claude = models.filter((m) => m.provider === "claude");
+  const opt = (m: ModelChoice) => <option key={m.id} value={m.id}>{text(m, t(m.label, m.label_en || m.label))}</option>;
+  return (
+    <>
+      <optgroup label="GPT (OpenAI)">{gpt.map(opt)}</optgroup>
+      {claude.length > 0 && <optgroup label={t("Claude — จ่ายจากเครดิต Claude", "Claude — paid from Claude credit")}>{claude.map(opt)}</optgroup>}
+    </>
   );
 }
 
@@ -611,10 +698,12 @@ function BudgetCard({ budget, state, spent, onSaved }: { budget: PaidBudget; sta
 }
 
 function MonthCell({ s, showCost, last }: { s: Stat; showCost: boolean; last: string | null }) {
+  const t = useT();
   return (
     <div className="text-right text-xs tabular-nums">
       <div className="font-medium text-slate-800">{s.calls.toLocaleString("th-TH")} ครั้ง</div>
       {showCost && <div className="text-slate-500">{baht(s.cost_thb)}</div>}
+      {showCost && (s.credit_thb ?? 0) > 0.005 && <div className="text-[11px] text-orange-700" title={t("จ่ายจากเครดิต Claude ไม่ใช่เงินเพิ่ม", "Paid from Claude credit, not extra money")}>{t("เครดิต Claude", "Claude credit")} {baht(s.credit_thb ?? 0)}</div>}
       {s.failed > 0 && <div className="text-red-600">ล้มเหลว {s.failed}</div>}
       <div className="text-[11px] text-slate-400">{last ? `ล่าสุด ${fmtWhen(last)}` : "ยังไม่มีการใช้"}</div>
     </div>

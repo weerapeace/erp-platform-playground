@@ -21,6 +21,9 @@
  * รุ่นหลักของทั้งระบบ (แบบ B · 2026-11-27): GET คืน main { model, effort, updated_at, saved } + effort_choices + model_history (ประวัติเปลี่ยนรุ่น 10 รายการ)
  *   services[].calls_30d = ครั้งที่สำเร็จ 30 วันล่าสุด (ไว้ประมาณค่าใช้จ่ายก่อนเปลี่ยนรุ่น) · services[].modelTier = "main" = ทำตามรุ่นหลัก
  * PATCH { main: { model?, effort? } }  เปลี่ยนรุ่นหลัก / ระดับการคิด (ui_config ai_main_model · audit entity ai_main_model)
+ * รุ่นงานอ่านบิล/รูป/เอกสาร (2026-12-13): GET คืน read { model | null, updated_at } · PATCH { read: { model: id | null } } (ui_config ai_read_model · audit entity ai_read_model · null = ใช้รุ่นในโค้ดของแต่ละงาน)
+ * เครดิต Claude (2026-12-13): GET คืน claude { configured, used_thb, calls, cap_thb } — ยอดใช้เดือนนี้จากบันทึกในระบบ
+ *   ยอดเงิน (cost_thb ทุกที่ในหน้านี้) ไม่นับงานที่วิ่งบน Claude (จ่ายจากเครดิตแล้ว) — แยกเป็น credit_thb แทน
  * GET ?view=model&key=<service>  → { main, model (ตั้งเฉพาะ | null), effective, follows_main } — เบา ไว้ใช้ในป๊อป AI รายละเอียดสินค้า
  * ทะเบียน = lib/paid-services · ด่านกลาง = lib/paid-services-server
  */
@@ -34,11 +37,11 @@ import { openAiKey } from "@/lib/ai-caption";
 import { emailProvider } from "@/lib/email";
 import {
   AUTO_USER_LABEL, budgetState, callCostThb, cleanAccess, DEFAULT_CALL_TOKENS, effectiveChoice, type ProviderChoice, canPickModel, canToggle, cleanBudget, isValidModel, monthStartBangkokIso, PAID_ACCESS_KEY, PAID_BUDGET_KEY, PAID_MODEL_CHOICES, PAID_SERVICES, type QuotaUnit,
-  followsMain, paidService, placeKey, splitPlaceKey, usageBuckets, usageRangeStartIso, userBudgetState, userCap, type PaidBudget, type PaidProvider,
+  followsMain, followsRead, paidService, placeKey, splitPlaceKey, usageBuckets, usageRangeStartIso, userBudgetState, userCap, type PaidBudget, type PaidProvider,
 } from "@/lib/paid-services";
-import { avgCallTokens, callTokensFor, checkBudgetAlerts, effectiveModel, invalidateServiceSettings, loadAccess, loadBudget } from "@/lib/paid-services-server";
-import { loadMainSetting } from "@/lib/ai-main-model-server";
-import { AI_MAIN_MODEL_KEY, AI_MODEL_CHOICES, cleanMainSetting, EFFORT_CHOICES, isEffort } from "@/lib/ai-caption-models";
+import { avgCallTokens, callTokensFor, checkBudgetAlerts, claudeCreditMonth, effectiveModel, invalidateServiceSettings, loadAccess, loadBudget } from "@/lib/paid-services-server";
+import { loadMainSetting, loadReadSetting } from "@/lib/ai-main-model-server";
+import { AI_MAIN_MODEL_KEY, AI_MODEL_CHOICES, AI_READ_MODEL_KEY, cleanMainSetting, cleanReadSetting, EFFORT_CHOICES, isClaudeModel, isEffort } from "@/lib/ai-caption-models";
 
 /** ครั้งที่สำเร็จ 30 วันล่าสุด รายบริการ (รวมทุกที่) — ไว้ประมาณ "เปลี่ยนรุ่นแล้วเดือนหนึ่งแพงขึ้นเท่าไหร่" */
 async function calls30d(): Promise<Map<string, number>> {
@@ -55,7 +58,7 @@ async function calls30d(): Promise<Map<string, number>> {
 
 /** ประวัติเปลี่ยนรุ่น (รุ่นหลัก + ตั้งเฉพาะรายงาน) 10 รายการล่าสุด — จาก audit_logs */
 async function modelHistory(): Promise<Array<{ at: string; who: string | null; what: string; from: unknown; to: unknown }>> {
-  const { data } = await supabaseAdmin().from("audit_logs").select("created_at, entity_type, metadata").in("entity_type", ["ai_main_model", SETTINGS]).order("created_at", { ascending: false }).limit(60);
+  const { data } = await supabaseAdmin().from("audit_logs").select("created_at, entity_type, metadata").in("entity_type", ["ai_main_model", "ai_read_model", SETTINGS]).order("created_at", { ascending: false }).limit(60);
   const out: Array<{ at: string; who: string | null; what: string; from: unknown; to: unknown }> = [];
   for (const r of (data ?? []) as Array<{ created_at: string; entity_type: string; metadata: Record<string, unknown> | null }>) {
     const m = r.metadata ?? {}; const ch = (m.changes ?? {}) as Record<string, { from: unknown; to: unknown }>;
@@ -63,6 +66,8 @@ async function modelHistory(): Promise<Array<{ at: string; who: string | null; w
     if (r.entity_type === "ai_main_model") {
       if (ch.model) out.push({ at: r.created_at, who, what: "รุ่นหลัก", from: ch.model.from, to: ch.model.to });
       if (ch.effort) out.push({ at: r.created_at, who, what: "ระดับการคิด", from: ch.effort.from, to: ch.effort.to });
+    } else if (r.entity_type === "ai_read_model") {
+      if (ch.model) out.push({ at: r.created_at, who, what: "รุ่นงานอ่าน", from: ch.model.from ?? "รุ่นของแต่ละงาน", to: ch.model.to ?? "รุ่นของแต่ละงาน" });
     } else if (ch.model) out.push({ at: r.created_at, who, what: String(m.label ?? m.key ?? ""), from: ch.model.from ?? "ค่าเดิม", to: ch.model.to ?? "ค่าเดิม" });
     if (out.length >= 10) break;
   }
@@ -80,8 +85,9 @@ export const revalidate = 0;
 
 const SETTINGS = "paid_service_settings";
 const USAGE = "paid_service_usage";
-type Stat = { calls: number; failed: number; cost_thb: number; tokens: number };
-const emptyStat = (): Stat => ({ calls: 0, failed: 0, cost_thb: 0, tokens: 0 });
+/** cost_thb = เงินจริง (GPT ฯลฯ) · credit_thb = มูลค่าที่จ่ายจากเครดิต Claude (ไม่ใช่เงินเพิ่ม) */
+type Stat = { calls: number; failed: number; cost_thb: number; tokens: number; credit_thb: number };
+const emptyStat = (): Stat => ({ calls: 0, failed: 0, cost_thb: 0, tokens: 0, credit_thb: 0 });
 
 /** ตั้งรหัสของผู้ให้บริการไว้ใน Vercel แล้วหรือยัง (ไม่บอกค่า) · null = ตรวจจากตรงนี้ไม่ได้ */
 /** ตัวเลือกผู้ให้บริการนี้ตั้งรหัสแล้วหรือยัง (อีเมลแยก Resend / Gmail) */
@@ -105,6 +111,7 @@ function configured(p: PaidProvider): boolean | null {
     case "google": return has("GEMINI_API_KEY") || has("GOOGLE_AI_API_KEY");
     case "email": return emailProvider() !== null;
     case "line": return null;   // ตั้งในศูนย์ LINE (ฐานข้อมูล) — ดูที่หน้านั้น
+    case "freepik": return has("FREEPIK_API_KEY");
   }
 }
 
@@ -118,17 +125,17 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     if (!svc || svc.kind !== "ai_chat") return NextResponse.json({ error: "ไม่พบรายการนี้ในทะเบียน" }, { status: 404 });
     const [main, own] = await Promise.all([loadMainSetting(true), admin.from(SETTINGS).select("model").eq("key", svc.key).maybeSingle()]);
     const model = ((own.data as { model?: string | null } | null)?.model) || null;
-    return NextResponse.json({ main, model, effective: await effectiveModel(svc.key, null), follows_main: followsMain(svc), error: null });
+    return NextResponse.json({ main, model, effective: await effectiveModel(svc.key, null), follows_main: followsMain(svc), follows_read: followsRead(svc), error: null });
   }
   const monthStart = monthStartBangkokIso();
-  const monthRows: Array<{ key: string; ok: boolean; est_cost_thb: number | null; tokens_in: number | null; tokens_out: number | null; user_id: string | null }> = [];
+  const monthRows: Array<{ key: string; ok: boolean; est_cost_thb: number | null; tokens_in: number | null; tokens_out: number | null; user_id: string | null; model: string | null }> = [];
   for (let from = 0; from < 200_000; from += 10_000) {
-    const { data, error } = await admin.from(USAGE).select("key, ok, est_cost_thb, tokens_in, tokens_out, user_id").gte("at", monthStart).range(from, from + 9_999);
+    const { data, error } = await admin.from(USAGE).select("key, ok, est_cost_thb, tokens_in, tokens_out, user_id, model").gte("at", monthStart).range(from, from + 9_999);
     if (error) return NextResponse.json({ services: [], error: "โหลดยอดใช้ไม่สำเร็จ กรุณาลองใหม่" }, { status: 500 });
     monthRows.push(...((data ?? []) as typeof monthRows));
     if ((data ?? []).length < 10_000) break;
   }
-  const [settings, recent, budget, tokMap, access, rolesRes, main, c30, mHistory] = await Promise.all([
+  const [settings, recent, budget, tokMap, access, rolesRes, main, c30, mHistory, read, claude] = await Promise.all([
     admin.from(SETTINGS).select("*"),
     admin.from(USAGE).select("key, at, model, ok").order("at", { ascending: false }).limit(5000),
     loadBudget(true),
@@ -138,6 +145,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     loadMainSetting(true),
     calls30d(),
     modelHistory(),
+    loadReadSetting(true),
+    claudeCreditMonth(),
   ]);
   if (settings.error) return NextResponse.json({ services: [], error: "โหลดค่าตั้งไม่สำเร็จ กรุณาลองใหม่" }, { status: 500 });
 
@@ -149,18 +158,20 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const countUsageThb: Record<string, Record<string, number>> = {};
   for (const r of monthRows) {
     const { key } = splitPlaceKey(r.key);
-    const add = (m: Map<string, Stat>, k: string) => { const s = m.get(k) ?? emptyStat(); s.calls += 1; if (!r.ok) s.failed += 1; s.cost_thb += Number(r.est_cost_thb ?? 0); s.tokens += Number(r.tokens_in ?? 0) + Number(r.tokens_out ?? 0); m.set(k, s); };
+    // Claude = จ่ายจากเครดิต → แยกเป็น credit_thb ไม่รวมในเงินจริง (ตรงกับด่านกลาง monthSpend)
+    const onCredit = isClaudeModel(r.model); const thb = Number(r.est_cost_thb ?? 0); const money = onCredit ? 0 : thb;
+    const add = (m: Map<string, Stat>, k: string) => { const s = m.get(k) ?? emptyStat(); s.calls += 1; if (!r.ok) s.failed += 1; s.cost_thb += money; if (onCredit) s.credit_thb += thb; s.tokens += Number(r.tokens_in ?? 0) + Number(r.tokens_out ?? 0); m.set(k, s); };
     add(byKey, key); if (r.key.includes("@")) add(byPlace, r.key);
     const uk = r.user_id ?? "";
     const u = byUser.get(uk) ?? { ...emptyStat(), keys: new Map<string, number>() };
-    u.calls += 1; if (!r.ok) u.failed += 1; u.cost_thb += Number(r.est_cost_thb ?? 0);
+    u.calls += 1; if (!r.ok) u.failed += 1; u.cost_thb += money; if (onCredit) u.credit_thb += thb;
     u.keys.set(key, (u.keys.get(key) ?? 0) + 1);
     byUser.set(uk, u);
     if (r.user_id && r.ok && r.est_cost_thb !== null && paidService(key)?.kind === "ai_chat") {
       const m = countUsage[key] ?? (countUsage[key] = {});
       m[r.user_id] = (m[r.user_id] ?? 0) + 1;
       const mt = countUsageThb[key] ?? (countUsageThb[key] = {});
-      mt[r.user_id] = Math.round(((mt[r.user_id] ?? 0) + Number(r.est_cost_thb ?? 0)) * 10000) / 10000;
+      mt[r.user_id] = Math.round(((mt[r.user_id] ?? 0) + money) * 10000) / 10000;
     }
   }
   const last = new Map<string, string>();
@@ -201,7 +212,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
       }),
     };
   });
-  const totals = services.reduce((a, s) => ({ calls: a.calls + s.month.calls, failed: a.failed + s.month.failed, cost_thb: a.cost_thb + s.month.cost_thb }), { calls: 0, failed: 0, cost_thb: 0 });
+  const totals = services.reduce((a, s) => ({ calls: a.calls + s.month.calls, failed: a.failed + s.month.failed, cost_thb: a.cost_thb + s.month.cost_thb, credit_thb: a.credit_thb + s.month.credit_thb }), { calls: 0, failed: 0, cost_thb: 0, credit_thb: 0 });
 
   // ยอดรายคน — ชื่อจาก user_profiles · ไม่มีคนกด = ระบบ/อัตโนมัติ · คนที่ตั้งงบรายคนไว้แต่ยังไม่ได้ใช้ = แถวยอด 0
   for (const uid of Object.keys(budget.per_user)) if (!byUser.has(uid)) byUser.set(uid, { ...emptyStat(), keys: new Map<string, number>() });
@@ -229,7 +240,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   return NextResponse.json({
     services, totals, budget, budget_state: budgetState(totals.cost_thb, budget), by_user, count_usage: countUsage, count_usage_thb: countUsageThb, count_users,
     access, roles, access_users, month_start: monthStart, model_choices: PAID_MODEL_CHOICES,
-    main, effort_choices: EFFORT_CHOICES, model_history: mHistory, error: null,
+    main, effort_choices: EFFORT_CHOICES, model_history: mHistory, read, claude, error: null,
   });
 }
 
@@ -239,6 +250,23 @@ export async function PATCH(request: NextRequest): Promise<NextResponse> {
   try { body = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
   const admin = supabaseAdmin();
   const actor = await requestActor(supabaseFromRequest(request));
+
+  // ── รุ่นงานอ่านบิล/รูป/เอกสาร (งาน modelTier read · null = แต่ละงานใช้รุ่นในโค้ด · ย้อนกลับ = ส่งค่าเดิมกลับมา)
+  if (body.read && typeof body.read === "object") {
+    const rawModel = (body.read as { model?: unknown }).model;
+    const want = rawModel === null || rawModel === "" ? null : rawModel;
+    if (want !== null && !AI_MODEL_CHOICES.some((m) => m.id === want)) return NextResponse.json({ error: "โมเดลไม่อยู่ในรายการที่เลือกได้" }, { status: 400 });
+    const before = await loadReadSetting(true);
+    const next = cleanReadSetting({ model: want });
+    const { error } = await admin.from("ui_config").upsert({ key: AI_READ_MODEL_KEY, value: next, updated_at: new Date().toISOString() }, { onConflict: "key" });
+    if (error) return NextResponse.json({ error: "บันทึกรุ่นงานอ่านไม่สำเร็จ กรุณาลองใหม่" }, { status: 500 });
+    invalidateServiceSettings();
+    if (before.model !== next.model) {
+      await writeAudit(admin, { action: "update", entityType: "ai_read_model", entityId: null, actorId: actor.id, actorName: actor.name,
+        metadata: { label: "รุ่นงานอ่านบิล/รูป/เอกสาร", changes: { model: { from: before.model, to: next.model } } } });
+    }
+    return NextResponse.json({ data: { read: await loadReadSetting(true), before: { model: before.model }, model_history: await modelHistory() }, error: null });
+  }
 
   // ── รุ่นหลักของทั้งระบบ + ระดับการคิด (ใช้กับงานเขียน/คิด · ย้อนกลับ = ส่งค่าเดิมกลับมา)
   if (body.main && typeof body.main === "object") {
@@ -461,14 +489,16 @@ async function history(sp: URLSearchParams): Promise<NextResponse> {
   const key = sp.get("key") ?? "";
   if (key && !paidService(key)) return NextResponse.json({ buckets: [], error: "ไม่พบรายการนี้ในทะเบียน" }, { status: 404 });
   const admin = supabaseAdmin();
-  const rows: Array<{ key: string; at: string; est_cost_thb: number | null; ok: boolean }> = [];
+  const rows: Array<{ key: string; at: string; est_cost_thb: number | null; ok: boolean; model?: string | null }> = [];
   for (let from = 0; from < 500_000; from += 10_000) {
-    let q = admin.from(USAGE).select("key, at, est_cost_thb, ok").gte("at", usageRangeStartIso(mode, count)).order("at", { ascending: true }).range(from, from + 9_999);
+    let q = admin.from(USAGE).select("key, at, est_cost_thb, ok, model").gte("at", usageRangeStartIso(mode, count)).order("at", { ascending: true }).range(from, from + 9_999);
     if (key) q = q.or(`key.eq.${key},key.like.${key}@%`);
     const { data, error } = await q;
     if (error) return NextResponse.json({ buckets: [], error: "โหลดยอดย้อนหลังไม่สำเร็จ" }, { status: 500 });
     rows.push(...((data ?? []) as typeof rows));
     if ((data ?? []).length < 10_000) break;
   }
-  return NextResponse.json({ buckets: usageBuckets(rows, mode, count), mode, key: key || null, error: null });
+  // กราฟเงิน: งานที่วิ่งบน Claude จ่ายจากเครดิต → นับครั้งแต่ไม่นับเงิน
+  const money = rows.map((r) => (isClaudeModel(r.model) ? { ...r, est_cost_thb: 0 } : r));
+  return NextResponse.json({ buckets: usageBuckets(money, mode, count), mode, key: key || null, error: null });
 }
