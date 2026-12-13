@@ -187,6 +187,10 @@ export const PAID_SERVICES: PaidService[] = [
     usedAt: "ตัวช่วยลงสินค้า → แท็บ Shopee → ช่องของหมวด → ปุ่ม ให้ AI ช่วยเติม (1 ครั้ง = 1 สินค้า · อ่านชื่อ + รายละเอียด + รูป ≤ 3)", provider: "openai", kind: "ai_chat",
     offBehavior: "ปุ่ม ให้ AI ช่วยเติม ขึ้นข้อความ \"ผู้ดูแลปิดฟีเจอร์นี้ไว้\" · ปุ่ม แนะนำจากชื่อ/รายละเอียด (ฟรี) และกรอกเองใช้ได้ตามปกติ",
     costHint: "ประมาณ 0.05–0.3 บาท/ครั้ง (ขึ้นกับจำนวนช่อง/รูป และโมเดล)", files: ["app/api/ai/attr-fill/route.ts"] },
+  { key: "ai.avatar_part_name", modelTier: "main", th: "AI ตั้งชื่อชิ้นส่วนตัวละคร", en: "AI avatar part naming", group: "อื่น ๆ",
+    usedAt: "คลังชิ้นส่วนตัวละคร /profile/avatar-parts → คิวหลายรูป → ปุ่ม AI ตั้งชื่อ (1 ครั้ง = 1 รูปเล็ก · ทั้งคิว = รูปละครั้ง)", provider: "openai", kind: "ai_chat",
+    offBehavior: "ปุ่ม AI ตั้งชื่อขึ้นข้อความว่าปิดอยู่ · ตั้งชื่อเอง หรือวางรายชื่อจาก ChatGPT ได้ตามปกติ",
+    costHint: "ประมาณ 0.01–0.05 บาท/รูป (รูปเล็ก + คำตอบสั้น)", files: ["app/api/avatar-parts/ai-name/route.ts"], costProfile: { in: 600, out: 60 } },
   // ── จัดซื้อ / บิล
   { key: "ai.seller_bill", th: "อ่านบิลร้านจีน + จับคู่สินค้า", en: "China seller bill reader", group: "จัดซื้อ / บิล",
     usedAt: "จับคู่บิลจีน · รับบิลเข้าใบสำคัญจ่าย", provider: "openai", kind: "ai_chat", offBehavior: GPT_OFF, costHint: GPT_COST,

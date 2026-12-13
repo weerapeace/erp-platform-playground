@@ -209,6 +209,18 @@ export const AVATAR_PROMPTS_PART: Record<AvatarCategory, string> = {
   facc: PART_ONLY + " Item: [describe the face accessory, e.g. heart-shaped glasses / a cute face mask / a small bandage], sized to fit this face.",
 };
 
+/**
+ * prompt "หลายทรง + ตั้งชื่อ" — ให้ ChatGPT วาด N แบบที่ต่างกัน แยกเป็นรูปละแบบ แล้วตอบรายชื่อเรียงตามรูป `1. ชื่อไทย | English name`
+ *   partOnly = ใช้กติกาแบบ B (เฉพาะชิ้น ไม่มีตัว) · ไม่ใส่ = แบบ A (วาดบนตัวเปล่า) · ข้อความ [ ] ให้คนแก้เป็นไอเดียที่อยากได้
+ *   รายชื่อที่ได้ → ปุ่ม "วางรายชื่อจาก ChatGPT" (lib/avatar-name-list.parseNameList) เติมชื่อให้รูปในคิวตามลำดับ
+ */
+export function avatarMultiPrompt(cat: AvatarCategory, n: number, partOnly = false): string {
+  const count = Math.max(2, Math.min(10, Math.round(n) || 4));
+  const one = (partOnly ? AVATAR_PROMPTS_PART : AVATAR_PROMPTS)[cat].replace(/\[describe[^\]]*\]/, "[this design]");
+  return `Create ${count} DIFFERENT designs, one per separate image (${count} images in total, never several designs in one image). Ideas: [list ${count} ideas, e.g. 1. short bob 2. long ponytail 3. curly afro …]. Every image must follow these rules: ${one} `
+    + `After the images, reply with a numbered list with one line per image in the same order, exactly in this format: "1. ชื่อภาษาไทย | English name" (short names, 1-4 words, no other text in the list).`;
+}
+
 /** แถวในตาราง avatar_parts (คลังชิ้นส่วน) */
 export type AvatarPartRow = {
   id: string; part_key: string; category: AvatarCategory; gender: AvatarGender | null;

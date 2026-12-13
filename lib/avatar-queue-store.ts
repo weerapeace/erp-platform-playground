@@ -1,0 +1,66 @@
+"use client";
+/**
+ * กู้คิวชิ้นส่วนตัวละครที่ค้างไว้ — เก็บรูป + หมวด/เพศ/ชื่อ/ตำแหน่ง/รอยเก็บขอบ ใน IndexedDB ของเบราว์เซอร์เครื่องนี้ (ไม่ส่งขึ้นเซิร์ฟเวอร์)
+ *   เผลอปิดหน้า → เปิดใหม่ขึ้น "กู้คิวเดิม" · ล้างคิว = ลบที่เก็บ · พลาดทุกกรณี = เงียบ (หน้ายังใช้ได้ปกติ)
+ *   ใช้ที่: components/avatar-maker/part-queue (คิวหลายรูปในหน้า /profile/avatar-parts)
+ */
+import type { AvatarCategory, AvatarGender } from "@/lib/avatar-parts";
+
+export type SavedQueueItem = {
+  id: string;
+  fileA: Blob | null; fileB: Blob | null;
+  /** รอยเก็บขอบล่าสุด (PNG 362×620) — ไม่มี = ใช้ผลตัดอัตโนมัติ */
+  editA: Blob | null; editB: Blob | null;
+  variant: "a" | "b";
+  cat: AvatarCategory; g: AvatarGender;
+  nameTh: string; nameEn: string;
+  solid: boolean; clipHair: boolean;
+  place: { cx: number; top: number; w: number } | null;
+  sent: boolean;
+};
+export type SavedQueue = { items: SavedQueueItem[]; active: string | null; savedAt: number };
+
+const DB = "erp-avatar-queue";
+const STORE = "queue";
+const KEY = "current";
+let dbPromise: Promise<IDBDatabase> | null = null;
+
+function openDb(): Promise<IDBDatabase> {
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
+    if (typeof indexedDB === "undefined") { reject(new Error("no indexedDB")); return; }
+    const req = indexedDB.open(DB, 1);
+    req.onupgradeneeded = () => { req.result.createObjectStore(STORE); };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  }).catch((e) => { dbPromise = null; throw e; });
+  return dbPromise;
+}
+
+function run<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest): Promise<T> {
+  return openDb().then((db) => new Promise<T>((resolve, reject) => {
+    const tx = db.transaction(STORE, mode);
+    const req = fn(tx.objectStore(STORE));
+    tx.oncomplete = () => resolve(req.result as T);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
+  }));
+}
+
+export async function loadAvatarQueue(): Promise<SavedQueue | null> {
+  try {
+    const v = await run<SavedQueue | undefined>("readonly", (s) => s.get(KEY));
+    return v && Array.isArray(v.items) && v.items.length ? v : null;
+  } catch { return null; }
+}
+
+export async function saveAvatarQueue(q: SavedQueue): Promise<void> {
+  try {
+    if (!q.items.length) { await run("readwrite", (s) => s.delete(KEY)); return; }
+    await run("readwrite", (s) => s.put(q, KEY));
+  } catch { /* เก็บไม่ได้ (เต็ม/โหมดส่วนตัว) — ไม่เป็นไร */ }
+}
+
+export async function clearAvatarQueue(): Promise<void> {
+  try { await run("readwrite", (s) => s.delete(KEY)); } catch { /* ignore */ }
+}
