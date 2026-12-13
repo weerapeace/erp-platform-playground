@@ -7,7 +7,8 @@
 // ============================================================
 
 import type { ReactNode } from "react";
-import { DEFAULT_ENGRAVE_FONT, ENGRAVE_POSITION_EN, ENGRAVE_TYPE_EN, invalidEngraveChars, splitEngraveChars, type EngravePosition, type EngraveType } from "@/lib/order-ops";
+import { Icon } from "@/components/icon";
+import { DEFAULT_ENGRAVE_FONT, ENGRAVE_POSITION_EN, ENGRAVE_POSITION_ICON, ENGRAVE_TYPE_EN, invalidEngraveChars, splitEngraveChars, type EngravePosition, type EngraveType } from "@/lib/order-ops";
 
 export type EngraveSheetRow = { order_no: string; engrave_text: string | null; engrave_type: string | null; engrave_position: string | null; engrave_font?: string | null };
 
@@ -22,6 +23,8 @@ export function EngraveSheet({ r, first = true, specials, aside }: { r: EngraveS
   const bad = invalidEngraveChars(r.engrave_text ?? "", specials);
   const type = (r.engrave_type ?? "พิมพ์จม") as EngraveType;
   const pos = (r.engrave_position ?? "มุมขวา") as EngravePosition;
+  /** แนวตั้ง ↕ / แนวนอน ↔ — ช่างเห็นทิศชัด (เจ้าของเลือก 2026-12-13 ข้อเสนอ 2) */
+  const posIcon = ENGRAVE_POSITION_ICON[pos];
   const rowsOfChars = chars.length > 10 ? [chars.slice(0, 10), chars.slice(10, 20)] : [chars];
   const cell = "flex items-center justify-center border-r-[1.5px] border-black last:border-r-0";
   return (
@@ -30,7 +33,10 @@ export function EngraveSheet({ r, first = true, specials, aside }: { r: EngraveS
       <div className="flex items-center gap-4 border-b-[1.5px] border-black px-3 py-1.5">
         <span className="text-lg font-extrabold">สลักชื่อ</span>
         <span className="text-lg font-extrabold leading-tight" style={{ color: TYPE_COLOR[type] ?? "#111" }}>{type}<small className="block text-[10px] uppercase tracking-wide">{ENGRAVE_TYPE_EN[type] ?? ""}</small></span>
-        <span className="rounded-lg bg-indigo-800 px-3 py-0.5 text-base font-black leading-tight text-white [print-color-adjust:exact]">{pos}<small className="block text-[10px] uppercase tracking-wide">{ENGRAVE_POSITION_EN[pos] ?? ""}</small></span>
+        <span className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-800 px-3 py-0.5 text-base font-black leading-tight text-white [print-color-adjust:exact]">
+          {posIcon && <Icon name={posIcon} className="h-6 w-6" strokeWidth={2.5} />}
+          <span>{pos}<small className="block text-[10px] uppercase tracking-wide">{ENGRAVE_POSITION_EN[pos] ?? ""}</small></span>
+        </span>
         <span className="text-xs font-bold text-slate-600">ฟอนต์: {font}</span>
         <span className="ml-auto font-mono text-sm font-bold text-slate-700">{r.order_no}</span>
       </div>

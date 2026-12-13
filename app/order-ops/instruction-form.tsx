@@ -38,7 +38,7 @@ import { PlatformOrderPicker, type PickedOrder } from "@/components/platform-ord
 import { PrintHistoryBadge } from "@/components/print-history";
 import { CardBox, ChoiceBox, PhraseBox, SpecialWrapPanel, SwapBox, saveCards, useCardDrafts } from "./command-boxes";
 import {
-  DEFAULT_ENGRAVE_FONT, ENGRAVE_MAX_CHARS, ENGRAVE_POSITIONS, ENGRAVE_POSITION_EN, ENGRAVE_TYPES, ENGRAVE_TYPE_EN, INSTRUCTION_STATUS,
+  DEFAULT_ENGRAVE_FONT, ENGRAVE_MAX_CHARS, ENGRAVE_POSITIONS, ENGRAVE_POSITION_EN, ENGRAVE_POSITION_ICON, ENGRAVE_TYPES, ENGRAVE_TYPE_EN, INSTRUCTION_STATUS,
   type EngravePosition, type EngraveType,
   commandBoxOf, commandHint, commandIconOf, type CommandDetail,
   decodeEngraveSku, engraveSkuMaps, engraveSaveError, guessEngraveFromNote, invalidEngraveChars, splitEngraveChars,
@@ -49,7 +49,7 @@ import { ChoiceTile } from "@/components/choice-tile";
 import { useT } from "@/components/i18n";
 import { usePermission } from "@/components/auth";
 import { EngraveLookModal, EngraveSetupModal, useEngraveLooks, type EngraveSetupTab } from "@/components/engrave-look";
-import { engraveLookReady, type EngraveLook } from "@/lib/engrave-look";
+import { engraveLookReady, engravePositionsFor, type EngraveLook } from "@/lib/engrave-look";
 import { tr } from "@/lib/lang";
 import { EngraveNameInput, Field, HistoryList, OrderNoField, SkuField, inputCls, labelText, opsJson, type OptionRow, type OrderHit } from "./shared";
 
@@ -243,6 +243,9 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
   const multi = !row && items.length > 1;
   const { looks } = useEngraveLooks(f.engrave ? (multi ? lines.map((l) => l.sku) : [f.sku]) : []);
   const lookOf = (sku: string | null | undefined) => ((sku ?? "").trim() ? looks[(sku ?? "").trim()] : null);
+  /** ตำแหน่งที่รุ่นของ SKU นี้เปิดไว้ (ยังไม่ได้ตั้ง = ทุกตำแหน่ง · ที่เลือกอยู่แต่รุ่นปิด = ต่อท้ายให้เห็น) */
+  const posOptions = (sku: string | null | undefined, current?: string | null) => { const lk = lookOf(sku); return engravePositionsFor(lk && engraveLookReady(lk) ? lk.config : null, current); };
+  const posBtn = (x: EngravePosition) => { const icon = ENGRAVE_POSITION_ICON[x]; return <>{icon && <Icon name={icon} className="mr-1 inline h-3.5 w-3.5" />}{posLabel(x)}</>; };
   /** ⚙ ตั้งค่าสลัก — ไม่มีสิทธิ์แก้สินค้า = แท็บเครื่องสลักอย่างเดียว */
   const openSetup = (tab: EngraveSetupTab, sku: string | null, text: string, type: string, position: string) =>
     setSetup({ tab: canSetupPos && sku ? tab : "machine", sku: canSetupPos ? sku : null, text, type, position });
@@ -286,7 +289,8 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
     const wantCard = cls.card && !!regCard;
     setF((p) => ({
       ...p,
-      ...(wantEngrave ? (p.engrave ? (p.engrave_text ? {} : { engrave_text: g.text ?? "" })
+      // สลักติ๊กอยู่แล้ว (จากรหัสท้าย SKU/รุ่นต้องสลัก): เติมชื่อถ้ายังว่าง · ตำแหน่งจากหมายเหตุ (เช่น "แนวตั้ง") ใช้เมื่อรหัสท้าย SKU ไม่ได้บอกตำแหน่ง
+      ...(wantEngrave ? (p.engrave ? { ...(p.engrave_text ? {} : { engrave_text: g.text ?? "" }), ...(g.position && !dec(p.sku)?.position ? { engrave_position: g.position } : {}) }
         : { engrave: true, engrave_text: p.engrave_text || g.text || "", engrave_type: g.type ?? p.engrave_type, engrave_position: g.position ?? p.engrave_position }) : {}),
       ...(wantCard && regCard && !p.commands.includes(regCard) ? { commands: [...p.commands, regCard] } : {}),
     }));
@@ -335,6 +339,27 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
     return { ...p, sku: v, ...(d ? { engrave: true, engrave_type: d.type ?? p.engrave_type, engrave_position: d.position ?? p.engrave_position } : {}) };
   });
   const skuDec = !multi ? dec(f.sku) : null;
+  // ใบใหม่: รุ่นตั้งตำแหน่งไว้แล้วแต่ไม่มีตำแหน่งที่เลือก (เช่น WK46 มีแค่แนวตั้ง/แนวนอน แต่ค่าเริ่ม = มุมขวา) → สลับเป็นตำแหน่งแรกที่รุ่นเปิดให้เอง
+  // ไม่แตะเมื่อรหัสท้าย SKU หรือหมายเหตุลูกค้าบอกตำแหน่งไว้ (ให้คำเตือน "ไม่ตรงกับรหัสสินค้า" ทำงานตามเดิม)
+  useEffect(() => {
+    if (row || !f.engrave || guess.position) return;
+    if (!multi) {
+      const opts = posOptions(f.sku);
+      if (!dec(f.sku)?.position && !opts.includes(f.engrave_position as EngravePosition)) set("engrave_position", opts[0]);
+      return;
+    }
+    setLines((ls) => {
+      let changed = false;
+      const next = ls.map((l) => {
+        const opts = posOptions(l.sku);
+        if (dec(l.sku)?.position || opts.includes(l.position as EngravePosition)) return l;
+        changed = true;
+        return { ...l, position: opts[0] };
+      });
+      return changed ? next : ls;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- ทำเมื่อข้อมูลรุ่นโหลดมา/เปลี่ยน SKU/ติ๊กสลัก
+  }, [looks, f.sku, f.engrave, multi, row, lines.length, guess.position]);
   const mismatch = (sku: string, type: string, position: string) => {
     const d = dec(sku);
     return !!d && ((!!d.type && d.type !== type) || (!!d.position && d.position !== position));
@@ -511,7 +536,7 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
             <div className="mt-2 flex flex-wrap gap-1">
               {ENGRAVE_TYPES.map((x) => <button key={x} type="button" onClick={() => setLines((ls) => ls.map((l) => l.key === line.key ? { ...l, type: x } : l))} className={`rounded-md border px-2 py-0.5 text-xs ${line.type === x ? "border-sky-400 bg-sky-50 text-sky-700" : "border-slate-200 bg-white text-slate-600"}`}>{typeLabel(x)}</button>)}
               <span className="mx-1 w-px bg-slate-200" />
-              {ENGRAVE_POSITIONS.map((x) => <button key={x} type="button" onClick={() => setLines((ls) => ls.map((l) => l.key === line.key ? { ...l, position: x } : l))} className={`rounded-md border px-2 py-0.5 text-xs ${line.position === x ? "border-sky-400 bg-sky-50 text-sky-700" : "border-slate-200 bg-white text-slate-600"}`}>{posLabel(x)}</button>)}
+              {posOptions(line.sku, line.position).map((x) => <button key={x} type="button" onClick={() => setLines((ls) => ls.map((l) => l.key === line.key ? { ...l, position: x } : l))} className={`rounded-md border px-2 py-0.5 text-xs ${line.position === x ? "border-sky-400 bg-sky-50 text-sky-700" : "border-slate-200 bg-white text-slate-600"}`}>{posBtn(x)}</button>)}
             </div>
             {mismatch(line.sku, line.type, line.position) && <p className="mt-1 text-xs text-amber-700"><Icon name="alert-triangle" className="mr-1 inline h-3.5 w-3.5" />{t(`ไม่ตรงกับรหัสสินค้า ${line.sku} (${decLabel(line.sku)}) — เช็กกับลูกค้าก่อน`, `Doesn't match product code ${line.sku} (${decLabel(line.sku)}) — check with the customer`)}</p>}
             <div className="mt-2"><EngravePreview text={line.text} specials={specials} font={font} /></div>
@@ -532,7 +557,7 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
             <div className="flex gap-1">{ENGRAVE_TYPES.map((x) => <button key={x} type="button" onClick={() => set("engrave_type", x)} className={`rounded-md border px-2.5 py-1 text-xs ${f.engrave_type === x ? "border-sky-400 bg-sky-50 text-sky-700" : "border-slate-200 text-slate-600"}`}>{typeLabel(x)}</button>)}</div>
           </Field>}
           {!multi && <Field label={t("ตำแหน่ง", "Position")}>
-            <div className="flex gap-1">{ENGRAVE_POSITIONS.map((x) => <button key={x} type="button" onClick={() => set("engrave_position", x)} className={`rounded-md border px-2.5 py-1 text-xs ${f.engrave_position === x ? "border-sky-400 bg-sky-50 text-sky-700" : "border-slate-200 text-slate-600"}`}>{posLabel(x)}</button>)}</div>
+            <div className="flex flex-wrap gap-1">{posOptions(f.sku, f.engrave_position).map((x) => <button key={x} type="button" onClick={() => set("engrave_position", x)} className={`rounded-md border px-2.5 py-1 text-xs ${f.engrave_position === x ? "border-sky-400 bg-sky-50 text-sky-700" : "border-slate-200 text-slate-600"}`}>{posBtn(x)}</button>)}</div>
           </Field>}
         </div>
         {!multi && skuDec && (mismatch(f.sku, f.engrave_type, f.engrave_position)

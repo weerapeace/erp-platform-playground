@@ -70,6 +70,11 @@ describe("order-ops", () => {
   it("เดาชื่อสลักจากหมายเหตุ", () => {
     expect(guessEngraveFromNote("สลักชื่อ Thaninnut ฟอยทอง ห่อของขวัญด้วยค่ะ")).toEqual({ text: "Thaninnut", type: "ฟอยทอง", position: null });
     expect(guessEngraveFromNote("ชื่อ DUKE ตรงกลาง")).toEqual({ text: "DUKE", type: null, position: "ตรงกลาง" });
+    // แนวตั้ง/แนวนอน (2026-12-13) มาก่อนตรงกลาง/มุมขวา
+    expect(guessEngraveFromNote("สลักชื่อ Ann แนวตั้ง ฟอยทอง")).toEqual({ text: "Ann", type: "ฟอยทอง", position: "แนวตั้ง" });
+    expect(guessEngraveFromNote("ชื่อ BOSS แนวนอนตรงกลาง")).toEqual({ text: "BOSS", type: null, position: "แนวนอน" });
+    expect(guessEngraveFromNote("name Mint vertical").position).toBe("แนวตั้ง");
+    expect(guessEngraveFromNote("name Mint vertical").text).toBe("Mint");
     expect(guessEngraveFromNote("ขอการ์ดวันเกิด").text).toBeNull();
     expect(guessEngraveFromNote(null).text).toBeNull();
     // หมายเหตุจริงจาก Shopee (2026-11-24)
@@ -90,6 +95,8 @@ describe("ถอดรหัสท้าย SKU สลัก", () => {
     const { decodeEngraveSku, engraveSkuMaps } = await import("../order-ops");
     expect(decodeEngraveSku("WK45-05G/2")).toEqual({ type: "ฟอยทอง", position: "ตรงกลาง", typeCode: "G", posCode: "2" });
     expect(decodeEngraveSku("TTM130-01D/1")).toMatchObject({ type: "พิมพ์จม", position: "มุมขวา" });
+    expect(decodeEngraveSku("WK46-01G/3")).toMatchObject({ type: "ฟอยทอง", position: "แนวตั้ง" });
+    expect(decodeEngraveSku("WK46-02N/4")).toMatchObject({ type: "ฟอยเงิน", position: "แนวนอน" });
     expect(decodeEngraveSku("WK41-03N/2")).toMatchObject({ type: "ฟอยเงิน", position: "ตรงกลาง" });
     expect(decodeEngraveSku("MGN236-01/1")).toBeNull();
     expect(decodeEngraveSku("TTM130-01")).toBeNull();

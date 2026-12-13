@@ -13,14 +13,19 @@
  *   - 📸 personalizeSnapshot = ภาพรอยปั๊ม ณ ตอนสั่ง (เก็บในออเดอร์) — ฝ่ายผลิตเห็นภาพเดียวกับลูกค้า แม้แก้ค่าตั้งทีหลัง
  */
 export type PersonalizeStyle = "emboss" | "silver" | "gold";
-export type PersonalizePositionKey = "center" | "right";
+export type PersonalizePositionKey = "center" | "right" | "vertical" | "horizontal";
+/** ตำแหน่งทั้งหมด (ลำดับ = ลำดับที่โชว์) · แนวตั้ง/แนวนอน เพิ่ม 2026-12-13 สำหรับรุ่นอย่าง WK46 (เริ่มต้นปิด รุ่นเดิมไม่เปลี่ยน) */
+export const PERSONALIZE_POSITION_KEYS: readonly PersonalizePositionKey[] = ["center", "right", "vertical", "horizontal"];
+export const isPersonalizePositionKey = (v: unknown): v is PersonalizePositionKey => typeof v === "string" && (PERSONALIZE_POSITION_KEYS as readonly string[]).includes(v);
+/** หมุนได้ ±90° (แนวตั้ง = -90° อ่านจากล่างขึ้นบน · เดิม ±45°) */
+export const PERSONALIZE_ROTATE_MAX = 90;
 /** ข้อความเริ่มที่จุด (left) · กลางจุด (center) · จบที่จุด (right — ยาวขึ้นแล้วงอกไปทางซ้าย) */
 export type PersonalizeAlign = "left" | "center" | "right";
 
 export interface PersonalizePosition {
   key: PersonalizePositionKey;
   label: string;
-  /** ชื่ออังกฤษ (เว็บร้านโหมดอังกฤษ · ว่าง = Center / Bottom right) */
+  /** ชื่ออังกฤษ (เว็บร้านโหมดอังกฤษ · ว่าง = Center / Bottom right / Vertical / Horizontal) */
   label_en?: string;
   enabled: boolean;
   x: number;
@@ -91,6 +96,8 @@ export const PERSONALIZE_STYLES: { value: PersonalizeStyle; label: string }[] = 
 export const PERSONALIZE_POSITIONS: { key: PersonalizePositionKey; label: string }[] = [
   { key: "center", label: "ตรงกลาง" },
   { key: "right", label: "มุมขวาล่าง" },
+  { key: "vertical", label: "แนวตั้ง" },
+  { key: "horizontal", label: "แนวนอน" },
 ];
 export const PERSONALIZE_ALIGNS: { value: PersonalizeAlign; label: string }[] = [
   { value: "left", label: "ชิดซ้าย" },
@@ -606,7 +613,7 @@ export function normalizeColorOverrides(raw: unknown): Record<string, Personaliz
     const r = v as Record<string, unknown>;
     const rawPos = Array.isArray(r.positions) ? (r.positions as Record<string, unknown>[]) : [];
     const positions: PersonalizeColorPos[] = [];
-    for (const k of ["center", "right"] as const) {
+    for (const k of PERSONALIZE_POSITION_KEYS) {
       const p = rawPos.find((x) => x && typeof x === "object" && x.key === k);
       if (!p) continue;
       const n = (val: unknown, lo: number, hi: number, fb: number) => {
@@ -618,7 +625,7 @@ export function normalizeColorOverrides(raw: unknown): Record<string, Personaliz
         x: n(p.x, 0, 100, 50),
         y: n(p.y, 0, 100, 50),
         size: n(p.size, 1, 30, 5),
-        rotate: n(p.rotate, -45, 45, 0),
+        rotate: n(p.rotate, -PERSONALIZE_ROTATE_MAX, PERSONALIZE_ROTATE_MAX, 0),
         align: (typeof p.align === "string" && ALIGN_SET.has(p.align) ? p.align : "center") as PersonalizeAlign,
         ...normPerspective(p),
       });
@@ -679,6 +686,8 @@ export const DEFAULT_PERSONALIZE: PersonalizeConfig = {
   positions: [
     { key: "center", label: "ตรงกลาง", enabled: true, x: 50, y: 52, size: 5, rotate: 0, align: "center", skewX: 0, skewY: 0, scaleX: 100, scaleY: 100 },
     { key: "right", label: "มุมขวาล่าง", enabled: true, x: 80, y: 74, size: 4.5, rotate: 0, align: "right", skewX: 0, skewY: 0, scaleX: 100, scaleY: 100 },
+    { key: "vertical", label: "แนวตั้ง", enabled: false, x: 50, y: 50, size: 5, rotate: -90, align: "center", skewX: 0, skewY: 0, scaleX: 100, scaleY: 100 },
+    { key: "horizontal", label: "แนวนอน", enabled: false, x: 50, y: 70, size: 5, rotate: 0, align: "center", skewX: 0, skewY: 0, scaleX: 100, scaleY: 100 },
   ],
   letterSpacing: 0.08,
   charset: { upper: true, lower: true, digits: true, space: true, punct: true },
@@ -740,7 +749,7 @@ export function normalizeScenes(raw: unknown): PersonalizeScene[] {
           x: num(q.x, d.x, 0, 100),
           y: num(q.y, d.y, 0, 100),
           size: num(q.size, d.size, 1, 30),
-          rotate: num(q.rotate, d.rotate, -45, 45),
+          rotate: num(q.rotate, d.rotate, -PERSONALIZE_ROTATE_MAX, PERSONALIZE_ROTATE_MAX),
           align: (typeof q.align === "string" && ALIGNS.has(q.align) ? q.align : d.align) as PersonalizeAlign,
           ...normPerspective(q),
         };
@@ -784,7 +793,7 @@ export function parsePersonalizeSymbols(raw: unknown): string[] {
   return out;
 }
 
-/** อ่านค่าจาก DB ให้ครบทุกช่อง (ตำแหน่งมี 2 จุดเสมอ) — raw ว่าง = ค่าเริ่มต้น (ปิดอยู่)
+/** อ่านค่าจาก DB ให้ครบทุกช่อง (ตำแหน่งครบทุกจุดเสมอ · จุดที่ค่าเก่ายังไม่มี = ค่าเริ่มของจุดนั้น เช่น แนวตั้ง/แนวนอน = ปิด) — raw ว่าง = ค่าเริ่มต้น (ปิดอยู่)
  *  ค่าเก่าที่ยังไม่มี align = "center" (ตำแหน่งเดิมไม่ขยับ — แอดมินกดเปลี่ยนเองในหลังบ้าน) */
 export function normalizePersonalize(raw: unknown): PersonalizeConfig {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
@@ -799,11 +808,11 @@ export function normalizePersonalize(raw: unknown): PersonalizeConfig {
       key: d.key,
       label: typeof q.label === "string" && q.label.trim() ? q.label.trim().slice(0, 40) : d.label,
       label_en: typeof q.label_en === "string" ? q.label_en.trim().slice(0, 40) : "",
-      enabled: q.enabled !== false,
+      enabled: p ? q.enabled !== false : d.enabled,
       x: num(q.x, d.x, 0, 100),
       y: num(q.y, d.y, 0, 100),
       size: num(q.size, d.size, 1, 30),
-      rotate: num(q.rotate, d.rotate, -45, 45),
+      rotate: num(q.rotate, d.rotate, -PERSONALIZE_ROTATE_MAX, PERSONALIZE_ROTATE_MAX),
       align: (typeof q.align === "string" && ALIGNS.has(q.align) ? q.align : p ? "center" : d.align) as PersonalizeAlign,
       ...normPerspective(q),
     };
@@ -892,7 +901,7 @@ export function readOrderPersonalize(raw: unknown): OrderPersonalize | null {
   const r = raw as Record<string, unknown>;
   if (typeof r.text !== "string" || !r.text) return null;
   const style = (PERSONALIZE_STYLES.some((x) => x.value === r.style) ? r.style : "emboss") as PersonalizeStyle;
-  return { text: r.text, style, position: r.position === "right" ? "right" : "center", preview: readPersonalizePreview(r.preview, style) };
+  return { text: r.text, style, position: isPersonalizePositionKey(r.position) ? r.position : "center", preview: readPersonalizePreview(r.preview, style) };
 }
 
 /** อ่านภาพรอยปั๊มจากออเดอร์ (ข้อมูลเก่าไม่มี = null) */
@@ -901,7 +910,7 @@ export function readPersonalizePreview(raw: unknown, style: PersonalizeStyle): P
   const r = raw as Record<string, unknown>;
   if (typeof r.imageKey !== "string" || !KEY_RE.test(r.imageKey) || !r.pos || typeof r.pos !== "object") return null;
   const q = r.pos as Record<string, unknown>;
-  const key = q.key === "right" ? "right" : "center";
+  const key = isPersonalizePositionKey(q.key) ? q.key : "center";
   const ls = Number(r.letterSpacing);
   return {
     imageKey: r.imageKey,
@@ -910,7 +919,7 @@ export function readPersonalizePreview(raw: unknown, style: PersonalizeStyle): P
       x: num(q.x, 50, 0, 100),
       y: num(q.y, 50, 0, 100),
       size: num(q.size, 5, 1, 30),
-      rotate: num(q.rotate, 0, -45, 45),
+      rotate: num(q.rotate, 0, -PERSONALIZE_ROTATE_MAX, PERSONALIZE_ROTATE_MAX),
       align: (typeof q.align === "string" && ALIGNS.has(q.align) ? q.align : "center") as PersonalizeAlign,
       ...normPerspective(q),
     },
@@ -959,7 +968,7 @@ export function normalizePersonalizeChoice(raw: unknown, cfg: PersonalizeConfig 
 }
 
 const STYLE_EN: Record<string, string> = { emboss: "Debossed", silver: "Silver foil", gold: "Gold foil" };
-const POSITION_EN: Record<string, string> = { center: "Center", right: "Bottom right" };
+const POSITION_EN: Record<string, string> = { center: "Center", right: "Bottom right", vertical: "Vertical", horizontal: "Horizontal" };
 
 /** ป้ายสั้น ๆ ไว้โชว์ในตะกร้า/ออเดอร์: ปั๊ม "ANN" · พิมพ์ทอง · มุมขวาล่าง · 🌐 lang "en" = Name stamp "ANN" · Gold foil · Bottom right */
 export function personalizeLabel(c: PersonalizeChoice, cfg?: PersonalizeConfig | null, lang: "th" | "en" = "th"): string {

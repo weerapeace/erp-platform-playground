@@ -9,6 +9,7 @@
 import { memo, useCallback, useId, useRef, useState } from "react";
 import { CopyButton } from "@/components/copy-button";
 import {
+  PERSONALIZE_POSITIONS,
   personalizeEmbossFilter,
   personalizeFoilFilter,
   personalizeFoilGradientEnds,
@@ -120,7 +121,7 @@ export function PersonalizeOrderPreview({ pz }: { pz: OrderPersonalize }) {
           <CopyButton value={pz.text} title="คัดลอกข้อความปั๊ม" />
         </p>
         <p className="text-amber-800/80">
-          {STYLE_TH[pz.style]} · {pz.position === "right" ? "มุมขวาล่าง" : "ตรงกลาง"}
+          {STYLE_TH[pz.style]} · {PERSONALIZE_POSITIONS.find((p) => p.key === pz.position)?.label ?? pz.position}
           {sn ? " · ภาพบันทึกไว้ตอนสั่ง (แก้ค่าตั้งทีหลัง ภาพนี้ไม่เปลี่ยน)" : ""}
         </p>
       </div>

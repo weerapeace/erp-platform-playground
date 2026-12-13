@@ -13,9 +13,9 @@ import { usePermission } from "@/components/auth";
 import { ParentSkuPicker } from "@/components/pickers";
 import { EngraveLookImage, EngraveLookImageActions, engraveSheetToBlob, useEngraveLooks, type EngraveSheetTile } from "@/components/engrave-look";
 import { LoadingState } from "@/components/state-views";
-import { engraveLookReady, engravePosOf, type EngraveModelRow } from "@/lib/engrave-look";
+import { engraveLookReady, engravePositionOff, engravePositionsFor, type EngraveModelRow } from "@/lib/engrave-look";
 import { opsJson } from "../shared";
-import { DEFAULT_ENGRAVE_FONT, engraveCharCount, ENGRAVE_POSITIONS, ENGRAVE_POSITION_EN, ENGRAVE_TYPES, ENGRAVE_TYPE_EN, type EngravePosition, type EngraveType } from "@/lib/order-ops";
+import { DEFAULT_ENGRAVE_FONT, engraveCharCount, ENGRAVE_POSITIONS, ENGRAVE_POSITION_EN, ENGRAVE_POSITION_ICON, ENGRAVE_TYPES, ENGRAVE_TYPE_EN, type EngravePosition, type EngraveType } from "@/lib/order-ops";
 import { PREVIEW_MAX_COLORS, sheetTiles, toggleColor, type PreviewEngrave, type PreviewStyle } from "@/lib/customer-preview";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { tr } from "@/lib/lang";
@@ -61,7 +61,9 @@ export function EngraveTab({ value, onChange, brand, onBrandGuess, specials, fon
   const font = value.font || fonts[0] || DEFAULT_ENGRAVE_FONT;
 
   /** ตำแหน่งนี้ปิดอยู่ในค่าตั้งของรุ่น (ตั้งไว้แล้วแต่ไม่ได้เปิดตำแหน่งนี้) */
-  const posOff = (x: EngravePosition) => !!look?.config && engraveLookReady(look) && !look.config.positions.some((p) => p.enabled && p.key === engravePosOf(x));
+  const posOff = (x: EngravePosition) => !!look && engraveLookReady(look) && engravePositionOff(look.config, x);
+  /** ตำแหน่งที่รุ่นนี้เปิดไว้ (ยังไม่ได้ตั้ง = ทุกตำแหน่ง) · ที่เลือกอยู่แต่ปิด = ต่อท้ายให้เห็น */
+  const positions = engravePositionsFor(look && engraveLookReady(look) ? look.config : null, value.position);
   // รุ่นโหลดเสร็จ: ยังไม่ได้เลือกสี = สีแรก · สีที่จำไว้แต่ไม่มีในรุ่นแล้ว = ตัดออก · ตำแหน่งที่เลือกปิดอยู่ = ย้ายไปตำแหน่งที่เปิด · เดาแบรนด์หัวแผ่นจากรุ่น
   useEffect(() => {
     if (!look) return;
@@ -166,12 +168,13 @@ export function EngraveTab({ value, onChange, brand, onBrandGuess, specials, fon
         <div>
           <div className="mb-1 text-xs font-medium text-slate-500">{t("ตำแหน่ง", "Position")}</div>
           <div className="flex flex-wrap gap-1">
-            {ENGRAVE_POSITIONS.map((x) => {
+            {positions.map((x) => {
               const off = posOff(x);
+              const icon = ENGRAVE_POSITION_ICON[x];
               return (
                 <button key={x} type="button" onClick={() => onChange({ position: x })} className={`${chip(value.position === x)} ${off ? "opacity-60" : ""}`}
                   title={off ? t("ตำแหน่งนี้ปิดอยู่ในค่าตั้งของรุ่นนี้", "This position is turned off for this model") : undefined}>
-                  {posLabel(x)}{off && <span className="text-[10px] text-slate-400">{t("(ปิด)", "(off)")}</span>}
+                  {icon && <Icon name={icon} className="mr-1 h-3.5 w-3.5" />}{posLabel(x)}{off && <span className="text-[10px] text-slate-400">{t("(ปิด)", "(off)")}</span>}
                 </button>
               );
             })}

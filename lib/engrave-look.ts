@@ -7,7 +7,7 @@
  *   - รูปแบบ/ตำแหน่งของงานสลัก (พิมพ์จม/ฟอยเงิน/ฟอยทอง · มุมขวา/ตรงกลาง) แปลงเป็นแบบของเว็บ (emboss/silver/gold · right/center)
  * ข้อมูลรุ่น/สี/รูป = lib/engrave-look-server (API /api/order-ops?t=engrave_look) · หน้าจอ = components/engrave-look
  */
-import type { EngravePosition, EngraveType } from "@/lib/order-ops";
+import { ENGRAVE_POSITIONS, type EngravePosition, type EngraveType } from "@/lib/order-ops";
 import {
   personalizeSnapshot,
   type PersonalizeConfig,
@@ -17,12 +17,27 @@ import {
 } from "@/lib/website-personalize";
 
 export const ENGRAVE_STYLE_OF: Record<EngraveType, PersonalizeStyle> = { "พิมพ์จม": "emboss", "ฟอยเงิน": "silver", "ฟอยทอง": "gold" };
-export const ENGRAVE_POS_OF: Record<EngravePosition, PersonalizePositionKey> = { "มุมขวา": "right", "ตรงกลาง": "center" };
+export const ENGRAVE_POS_OF: Record<EngravePosition, PersonalizePositionKey> = { "มุมขวา": "right", "ตรงกลาง": "center", "แนวตั้ง": "vertical", "แนวนอน": "horizontal" };
 
 /** รูปแบบสลัก → แบบของเว็บ (ไม่รู้จัก = พิมพ์จม) */
 export const engraveStyleOf = (type: string | null | undefined): PersonalizeStyle => ENGRAVE_STYLE_OF[type as EngraveType] ?? "emboss";
 /** ตำแหน่งสลัก → ตำแหน่งของเว็บ (ไม่รู้จัก = มุมขวา) */
 export const engravePosOf = (pos: string | null | undefined): PersonalizePositionKey => ENGRAVE_POS_OF[pos as EngravePosition] ?? "right";
+
+/**
+ * ตำแหน่งที่ให้เลือกของรุ่นนี้ (เจ้าของเลือก 2026-12-13 ข้อเสนอ 1: โชว์เฉพาะตำแหน่งที่รุ่นเปิดไว้ เช่น WK46 = แนวตั้ง/แนวนอน)
+ * ยังไม่ได้ตั้งตำแหน่ง/ไม่ได้เปิดสักจุด = ทุกตำแหน่ง · current = ค่าที่เลือกอยู่แต่รุ่นปิดไว้ → ต่อท้ายให้เห็น (ไม่หายเงียบ ๆ)
+ */
+export function engravePositionsFor(config: Pick<PersonalizeConfig, "positions"> | null | undefined, current?: string | null): EngravePosition[] {
+  const on = config ? ENGRAVE_POSITIONS.filter((x) => config.positions.some((p) => p.enabled && p.key === ENGRAVE_POS_OF[x])) : [];
+  const list: EngravePosition[] = on.length ? on : [...ENGRAVE_POSITIONS];
+  if (current && (ENGRAVE_POSITIONS as readonly string[]).includes(current) && !list.includes(current as EngravePosition)) list.push(current as EngravePosition);
+  return list;
+}
+/** ตำแหน่งนี้รุ่นปิดไว้ไหม (รุ่นที่ยังไม่ได้ตั้ง = ไม่ปิด) */
+export function engravePositionOff(config: Pick<PersonalizeConfig, "positions"> | null | undefined, pos: string | null | undefined): boolean {
+  return !engravePositionsFor(config).includes(pos as EngravePosition);
+}
 
 /** ตัดรหัสท้ายของ SKU สลักออก (TTM131-01D/1 → TTM131-01) · ไม่มีรหัสท้าย = คืนตัวเดิม */
 export function engraveBaseCode(sku: string | null | undefined): string {

@@ -22,7 +22,7 @@ const LIST = [
   ["share", "แชร์"], ["send", "ส่ง"], ["eye", "ดู"], ["eye-off", "ซ่อน"], ["lock", "ล็อก"], ["lock-open", "ปลดล็อก"],
   ["key", "กุญแจ"], ["shield-lock", "สิทธิ์ ความปลอดภัย"], ["shield-check", "ปลอดภัย ยืนยัน"], ["logout", "ออกจากระบบ"],
   ["player-play", "เริ่ม เล่น"], ["player-pause", "หยุดชั่วคราว"], ["hand-stop", "หยุด อนุมัติ"], ["arrows-sort", "เรียงลำดับ"],
-  ["arrows-shuffle", "สลับ"], ["arrows-exchange", "แลกเปลี่ยน"], ["list", "ลิสต์"], ["list-check", "เช็กลิสต์"],
+  ["arrows-shuffle", "สลับ"], ["arrows-exchange", "แลกเปลี่ยน"], ["arrows-vertical", "แนวตั้ง ขึ้นลง"], ["arrows-horizontal", "แนวนอน ซ้ายขวา"], ["list", "ลิสต์"], ["list-check", "เช็กลิสต์"],
   ["layout-grid", "การ์ด กริด"], ["table", "ตาราง"], ["columns", "คอลัมน์"], ["layout-kanban", "บอร์ด คัมบัง"],
   ["layout-dashboard", "แดชบอร์ด"], ["dots-vertical", "เมนูเพิ่ม"], ["chevron-right", "ลูกศรขวา กาง"], ["indent-increase", "ย่อหน้าเข้า"], ["indent-decrease", "ย่อหน้าออก"], ["square-check", "ช่องติ๊ก เช็กลิสต์"], ["menu-2", "เมนู"], ["grip-vertical", "ลาก"],
   ["maximize", "ขยาย"], ["chevron-up", "ขึ้น เลื่อนขึ้น"], ["chevron-down", "ลง เลื่อนลง"], ["arrow-left", "กลับ ย้อน"], ["layout-sidebar-right", "แผงข้าง ตั้งค่า"], ["history", "ประวัติ"], ["archive", "เก็บถาวร แฟ้ม"], ["ban", "ห้าม"], ["pin", "ปักหมุด"],

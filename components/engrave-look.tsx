@@ -30,9 +30,9 @@ import { copyBlobToClipboard, downloadBlob } from "@/lib/image-clipboard";
 import { imageFileName } from "@/lib/html-to-png";
 import { tr } from "@/lib/lang";
 import { readHoverDelay } from "@/lib/hover-delay";
-import { ENGRAVE_POSITIONS, ENGRAVE_POSITION_EN, ENGRAVE_TYPES, ENGRAVE_TYPE_EN, type EngravePosition, type EngraveType } from "@/lib/order-ops";
+import { ENGRAVE_POSITION_EN, ENGRAVE_POSITION_ICON, ENGRAVE_TYPES, ENGRAVE_TYPE_EN, type EngravePosition, type EngraveType } from "@/lib/order-ops";
 import { DEFAULT_PERSONALIZE, normalizePersonalize, type PersonalizeConfig } from "@/lib/website-personalize";
-import { engraveLookColor, engraveLookReady, engraveLookSnap, engravePosOf, engraveStyleOf, type EngraveLook } from "@/lib/engrave-look";
+import { engraveLookColor, engraveLookReady, engraveLookSnap, engravePositionOff, engravePositionsFor, engravePosOf, engraveStyleOf, type EngraveLook } from "@/lib/engrave-look";
 
 /* ───────────── โหลดข้อมูล (จำไว้ทั้งหน้า) ───────────── */
 
@@ -393,9 +393,10 @@ export function EngraveLookModal({ open, onClose, sku, text, type, position, fon
             </div>
             <div>
               <div className="mb-1 text-xs text-slate-500">{t("ตำแหน่ง", "Position")}</div>
-              <div className="flex flex-wrap gap-1">{ENGRAVE_POSITIONS.map((x) => {
-                const off = !!look.config && !look.config.positions.some((p) => p.enabled && p.key === engravePosOf(x));
-                return <button key={x} type="button" onClick={() => pickPos(x)} className={chip(localPos === x)} title={off ? t("ตำแหน่งนี้ปิดอยู่ในค่าตั้ง", "This position is turned off") : undefined}>{posLabel(x)}{off ? " ·" : ""}</button>;
+              <div className="flex flex-wrap gap-1">{engravePositionsFor(engraveLookReady(look) ? look.config : null, localPos).map((x) => {
+                const off = engraveLookReady(look) && engravePositionOff(look.config, x);
+                const icon = ENGRAVE_POSITION_ICON[x];
+                return <button key={x} type="button" onClick={() => pickPos(x)} className={chip(localPos === x)} title={off ? t("ตำแหน่งนี้ปิดอยู่ในค่าตั้ง", "This position is turned off") : undefined}>{icon && <Icon name={icon} className="mr-1 inline h-3.5 w-3.5" />}{posLabel(x)}{off ? " ·" : ""}</button>;
               })}</div>
             </div>
             {onChange && <p className="text-[11px] text-slate-400">{t("เปลี่ยนรูปแบบ/ตำแหน่งที่นี่ = เปลี่ยนในคำสั่งด้วย (กดบันทึกคำสั่งตามปกติ)", "Changing style/position here also changes the job (save the job as usual)")}</p>}

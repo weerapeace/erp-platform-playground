@@ -18,12 +18,15 @@ export const INSTRUCTION_STATUS: Record<InstructionStatus, { label: string; labe
 };
 
 export const ENGRAVE_TYPES = ["พิมพ์จม", "ฟอยเงิน", "ฟอยทอง"] as const;
-export const ENGRAVE_POSITIONS = ["มุมขวา", "ตรงกลาง"] as const;
+/** ตำแหน่งสลัก · แนวตั้ง/แนวนอน เพิ่ม 2026-12-13 (รุ่นอย่าง WK46 เลือกแนวตั้ง/แนวนอนแทนมุมขวา/ตรงกลาง) — แต่ละรุ่นโชว์เฉพาะที่เปิดไว้ (engravePositionsFor) */
+export const ENGRAVE_POSITIONS = ["มุมขวา", "ตรงกลาง", "แนวตั้ง", "แนวนอน"] as const;
 export type EngraveType = (typeof ENGRAVE_TYPES)[number];
 export type EngravePosition = (typeof ENGRAVE_POSITIONS)[number];
 
 export const ENGRAVE_TYPE_EN: Record<EngraveType, string> = { "พิมพ์จม": "Deboss", "ฟอยเงิน": "Silver Foil", "ฟอยทอง": "Gold Foil" };
-export const ENGRAVE_POSITION_EN: Record<EngravePosition, string> = { "มุมขวา": "Right", "ตรงกลาง": "Center" };
+export const ENGRAVE_POSITION_EN: Record<EngravePosition, string> = { "มุมขวา": "Right", "ตรงกลาง": "Center", "แนวตั้ง": "Vertical", "แนวนอน": "Horizontal" };
+/** ลูกศรบอกทิศ (ใบสลัก/ปุ่ม) — แนวตั้ง ↕ · แนวนอน ↔ · ตำแหน่งอื่นไม่มี */
+export const ENGRAVE_POSITION_ICON: Partial<Record<EngravePosition, string>> = { "แนวตั้ง": "arrows-vertical", "แนวนอน": "arrows-horizontal" };
 
 /** ใบสลักชื่อรับได้สูงสุด 20 ตัว (2 แถว แถวละ 10) — เท่าแอปเก่า */
 export const ENGRAVE_MAX_CHARS = 20;
@@ -90,10 +93,15 @@ export function guessEngraveFromNote(note: string | null | undefined): { text: s
   const type: EngraveType | null = /ฟอยทอง|ฟอย\s*ทอง|สีทอง|gold/i.test(s) ? "ฟอยทอง"
     : /ฟอยเงิน|ฟอย\s*เงิน|สีเงิน|silver/i.test(s) ? "ฟอยเงิน"
     : /พิมพ์จม|ปั๊มจม|จม|deboss/i.test(s) ? "พิมพ์จม" : null;
-  const position: EngravePosition | null = /ตรงกลาง|กลาง|center/i.test(s) ? "ตรงกลาง" : /มุมขวา|ขวา|right/i.test(s) ? "มุมขวา" : null;
-  const skip = /^(gold|silver|deboss|center|right|left|ok|thank|thanks|please|name)$/i;
+  // แนวตั้ง/แนวนอน มาก่อน ("แนวตั้งตรงกลาง" = แนวตั้ง)
+  const position: EngravePosition | null = /แนวตั้ง|แนว\s*ตั้ง|ตั้งตรง|vertical/i.test(s) ? "แนวตั้ง"
+    : /แนวนอน|แนว\s*นอน|horizontal/i.test(s) ? "แนวนอน"
+    : /ตรงกลาง|กลาง|center/i.test(s) ? "ตรงกลาง" : /มุมขวา|ขวา|right/i.test(s) ? "มุมขวา" : null;
+  const skip = /^(gold|silver|deboss|center|right|left|vertical|horizontal|ok|thank|thanks|please|name)$/i;
   // ชุดคำอังกฤษ/ตัวเลขติดกัน (มีเว้นวรรค/&/./- คั่นได้) — เลือกชุดที่ตามหลังคำว่า "ชื่อ/สลัก" ก่อน ไม่งั้นเอาชุดยาวสุด
-  const runs = [...s.matchAll(/[A-Za-z0-9][A-Za-z0-9&.\- ]*[A-Za-z0-9]|[A-Za-z]/g)]
+  // คำบอกแบบ/ตำแหน่ง/คำทั่วไปภาษาอังกฤษ = ตัวคั่น ("name Mint vertical" → Mint) · แทนด้วยความยาวเท่าเดิม ตำแหน่งตัวอักษรไม่เลื่อน
+  const masked = s.replace(/\b(gold|silver|deboss|center|right|left|vertical|horizontal|name|please)\b/gi, (w) => "|".repeat(w.length));
+  const runs = [...masked.matchAll(/[A-Za-z0-9][A-Za-z0-9&.\- ]*[A-Za-z0-9]|[A-Za-z]/g)]
     .map((m) => ({ text: m[0].trim(), at: m.index ?? 0 }))
     .filter((r) => !skip.test(r.text) && /[A-Za-z]/.test(r.text) && r.text.length <= ENGRAVE_MAX_CHARS);
   if (!runs.length) return { text: null, type, position };
@@ -106,11 +114,11 @@ export function guessEngraveFromNote(note: string | null | undefined): { text: s
 /**
  * รหัสท้าย SKU บอกรูปแบบ/ตำแหน่งสลัก เช่น WK45-05G/2 = ฟอยทอง · ตรงกลาง
  * ตัวอักษรก่อน "/" = รูปแบบ · ตัวเลขหลัง "/" = ตำแหน่ง
- * ค่าเริ่มต้นตรวจกับข้อมูลแอปเก่า 70 ออเดอร์ (2026-11-24): D=พิมพ์จม G=ฟอยทอง N=ฟอยเงิน · 1=มุมขวา 2=ตรงกลาง
+ * ค่าเริ่มต้นตรวจกับข้อมูลแอปเก่า 70 ออเดอร์ (2026-11-24): D=พิมพ์จม G=ฟอยทอง N=ฟอยเงิน · 1=มุมขวา 2=ตรงกลาง · 3=แนวตั้ง 4=แนวนอน (เพิ่ม 2026-12-13)
  * ตั้งเพิ่ม/แก้ได้ในหน้าตั้งค่าเครื่องสลัก (order_ops_options kind engrave_sku_type / engrave_sku_pos · label=รหัส value=ความหมาย)
  */
 export const DEFAULT_ENGRAVE_SKU_TYPES: Record<string, EngraveType> = { D: "พิมพ์จม", G: "ฟอยทอง", N: "ฟอยเงิน" };
-export const DEFAULT_ENGRAVE_SKU_POSITIONS: Record<string, EngravePosition> = { "1": "มุมขวา", "2": "ตรงกลาง" };
+export const DEFAULT_ENGRAVE_SKU_POSITIONS: Record<string, EngravePosition> = { "1": "มุมขวา", "2": "ตรงกลาง", "3": "แนวตั้ง", "4": "แนวนอน" };
 
 export type EngraveSkuDecoded = { type: EngraveType | null; position: EngravePosition | null; typeCode: string; posCode: string };
 

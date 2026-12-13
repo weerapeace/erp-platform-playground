@@ -46,6 +46,7 @@ import {
   PERSONALIZE_STYLES,
   PERSONALIZE_MAX_SCENES,
   PERSONALIZE_PERSPECTIVE,
+  PERSONALIZE_ROTATE_MAX,
   applyColorOverride,
   cleanPersonalizeText,
   makeColorOverride,
@@ -85,7 +86,7 @@ export const PZ_STYLE: Record<PersonalizeStyle, React.CSSProperties> = {
 /** ป้ายอังกฤษของค่าคงที่ใน lib/website-personalize (ไฟล์นั้นคู่กับเว็บร้าน — แปลที่แผงนี้แทน ไม่ต้องแก้ 2 repo) */
 const STYLE_EN: Record<PersonalizeStyle, string> = { emboss: "Debossed", silver: "Silver foil", gold: "Gold foil" };
 const ALIGN_EN: Record<PersonalizeAlign, string> = { left: "Left", center: "Center", right: "Right" };
-const POSITION_EN: Record<PersonalizePosition["key"], [string, string]> = { center: ["ตรงกลาง", "Center"], right: ["มุมขวาล่าง", "Bottom right"] };
+const POSITION_EN: Record<PersonalizePosition["key"], [string, string]> = { center: ["ตรงกลาง", "Center"], right: ["มุมขวาล่าง", "Bottom right"], vertical: ["แนวตั้ง", "Vertical"], horizontal: ["แนวนอน", "Horizontal"] };
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const r1 = (v: number) => Math.round(v * 10) / 10;
@@ -545,7 +546,7 @@ export function PersonalizeEditor({
       let deg = g.rot0 + ((Math.atan2(e.clientY - g.cy, e.clientX - g.cx) - g.a0) * 180) / Math.PI;
       deg = ((deg + 540) % 360) - 180;
       deg = e.shiftKey ? Math.round(deg / 15) * 15 : Math.abs(deg) < 2 ? 0 : Math.round(deg);
-      setPos(g.key, { rotate: clamp(deg, -45, 45) });
+      setPos(g.key, { rotate: clamp(deg, -PERSONALIZE_ROTATE_MAX, PERSONALIZE_ROTATE_MAX) });
     }
   };
   const onViewUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1045,7 +1046,7 @@ export function PersonalizeEditor({
             </div>
             <div className="grid grid-cols-2 gap-2">
               <RangeInput label={<span className="text-[11px] text-slate-500">{t("ขนาด (% ของรูป)", "Size (% of photo)")}</span>} min={1} max={20} step={0.5} hardMax={30} unit="%" value={p.size} onChange={(v) => setPos(p.key, { size: clamp(v, 1, 30) })} />
-              <RangeInput label={<span className="text-[11px] text-slate-500">{t("หมุน", "Rotate")}</span>} min={-30} max={30} step={1} hardMin={-45} hardMax={45} unit="°" value={p.rotate} onChange={(v) => setPos(p.key, { rotate: clamp(Math.round(v), -45, 45) })} />
+              <RangeInput label={<span className="text-[11px] text-slate-500">{t("หมุน", "Rotate")}</span>} min={-PERSONALIZE_ROTATE_MAX} max={PERSONALIZE_ROTATE_MAX} step={1} hardMin={-PERSONALIZE_ROTATE_MAX} hardMax={PERSONALIZE_ROTATE_MAX} unit="°" value={p.rotate} onChange={(v) => setPos(p.key, { rotate: clamp(Math.round(v), -PERSONALIZE_ROTATE_MAX, PERSONALIZE_ROTATE_MAX) })} />
             </div>
             {/* 📐 มุมมอง — รูปถ่ายเฉียง/วางเอียง: รอยปั๊มเอียง + บีบตามผิวกระเป๋า */}
             <details className="rounded-md border border-slate-100 px-2 py-1" open={persp}>
