@@ -25,6 +25,8 @@ import { FullscreenStage, useFullscreenStage } from "@/components/fullscreen-sta
 import { useCanvasZoom } from "@/components/block-print/use-zoom";
 import { useAvatarParts } from "@/components/avatar-maker";
 import { useDeptLooks } from "@/components/avatar-maker/dept-looks";
+import { useAvatarSeason } from "@/components/avatar-maker/use-season";
+import { applySeason } from "@/lib/avatar-seasons";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { useUserPref } from "@/lib/use-user-pref";
 import { shortcutKey } from "@/lib/shortcut-key";
@@ -94,6 +96,7 @@ export default function PayrollBoardPage() {
 
   const { extra: avatarExtra } = useAvatarParts();
   const deptLooks = useDeptLooks(avatarExtra);
+  const { active: season, picks: seasonPicks } = useAvatarSeason();
   const fs = useFullscreenStage("payroll_board_fs", { phoneAlways: false });
   const boxRef = useRef<HTMLDivElement>(null);
   const { zoom, zoomTo, step } = useCanvasZoom(boxRef, 1, !phone);
@@ -165,12 +168,14 @@ export default function PayrollBoardPage() {
     const m = new Map<string, OrgFace>();
     if (cfg.card_face === "photo") return m;
     for (const c of cards) {
-      const base = avatarForPerson({ saved: c.avatar_config, look: deptLooks[zoneOf(c, draft, zoneKeys)] ?? null, gender: genderFromEmployee(c.gender), seed: c.id, extra: avatarExtra, head: headIds.has(c.id) });
+      const own = avatarForPerson({ saved: c.avatar_config, look: deptLooks[zoneOf(c, draft, zoneKeys)] ?? null, gender: genderFromEmployee(c.gender), seed: c.id, extra: avatarExtra, head: headIds.has(c.id) });
+      // ช่วงเทศกาล = ใส่ชุดเทศกาลทับ (สุ่มคงที่ต่อคน · กดสุ่มใหม่/เลือกเองที่หน้าโปรไฟล์) — หมดเทศกาลกลับชุดเดิมเอง
+      const base = applySeason(own, season, { personKey: c.id, extra: avatarExtra, pick: seasonPicks[c.id] ?? null });
       // อารมณ์วันนี้ (ถ้าเจ้าตัวตั้งไว้) เปลี่ยนตา/คิ้ว/ปาก + สติ๊กเกอร์เหนือหัว
       m.set(c.id, { cfg: applyAvatarMood(base, c.mood?.mood), extra: avatarExtra, mood: c.mood ?? null });
     }
     return m;
-  }, [cards, cfg.card_face, deptLooks, draft, zoneKeys, avatarExtra, headIds]);
+  }, [cards, cfg.card_face, deptLooks, draft, zoneKeys, avatarExtra, headIds, season, seasonPicks]);
   const faceOf = useCallback((c: BoardCard): OrgFace => faces.get(c.id) ?? null, [faces]);
   const salaryOf = useCallback((list: BoardCard[]) => (salaryVisible ? list.reduce((s, c) => s + (c.base_salary ?? 0), 0) : null), [salaryVisible]);
 

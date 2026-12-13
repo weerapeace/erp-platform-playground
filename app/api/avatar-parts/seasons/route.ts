@@ -67,21 +67,25 @@ async function loadPicks(admin: Admin, a: ActiveSeason | null, personKey?: strin
 }
 
 /** รูปโปรไฟล์ชุดเทศกาล: ต้องทำใหม่ไหม · หมดเทศกาลแล้วคืนรูปเดิม (เฉพาะถ้ารูปตอนนี้ยังเป็นรูปเทศกาล) */
-async function photoState(me: Me, a: ActiveSeason | null): Promise<{ need: boolean; restored: boolean }> {
+async function photoState(me: Me, a: ActiveSeason | null) {
   const sp = me.profile.avatar_season_photo ?? null;
   const cfgRaw = me.profile.avatar_config;
   const usesChibi = !!cfgRaw && cfgRaw.use_as_photo === true;
+  let url = me.profile.avatar_url ?? null;
   let restored = false;
   if (sp && (!a || !usesChibi || sp.sid !== a.season.id || sp.occ !== a.window.occ)) {
-    await restoreSeasonPhoto(me.admin, me.id, sp, me.profile.avatar_url ?? null);
+    await restoreSeasonPhoto(me.admin, me.id, sp, url);
+    if (url === sp.key) url = sp.normal ?? null;
     restored = true;
   }
-  if (!a || !usesChibi) return { need: false, restored };
+  const base = { need: false, restored, url, uses_chibi: usesChibi };
+  if (!a || !usesChibi) return base;
   const extra = await loadApprovedAvatarParts(me.admin);
   const pick = (await loadPicks(me.admin, a, me.personKey))[me.personKey] ?? null;
   const sig = seasonSig(applySeason(normalizeAvatar(cfgRaw, extra), a, { personKey: me.personKey, extra, pick }));
-  const fresh = !restored && sp && sp.sid === a.season.id && sp.occ === a.window.occ && sp.sig === sig && me.profile.avatar_url === sp.key;
-  return { need: !fresh, restored };
+  const fresh = !restored && sp && sp.sid === a.season.id && sp.occ === a.window.occ && sp.sig === sig && url === sp.key;
+  // ต้องทำรูปใหม่ → ส่งของที่ใช้วาดไปด้วย (หน้าเว็บวาดรูปแล้วส่ง photo_swap)
+  return fresh ? base : { ...base, need: true, cfg: cfgRaw, person_key: me.personKey, active: a, pick };
 }
 
 export async function GET(request: NextRequest) {

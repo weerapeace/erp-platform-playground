@@ -15,6 +15,8 @@ import Link from "next/link";
 import { AvatarMaker, AvatarView, avatarProfileBlob, avatarStageStyle } from "./index";
 import { useAvatarParts } from "./use-parts";
 import { useMyDeptLook } from "./dept-looks";
+import { SeasonOutfitBanner } from "./season-banner";
+import { useSeasonLook } from "./use-season";
 
 type Stored = AvatarConfig & { use_as_photo?: boolean; prev_photo?: string | null };
 
@@ -41,6 +43,10 @@ export function AvatarProfileCard({ userId, displayName, currentPhoto, onPhotoCh
   const { look: deptLook, gender: empGender, loading: deptLoading } = useMyDeptLook(extra, !partsLoading);
   // ยังไม่เคยแต่ง → ตัวละครแรก = หน้าสุ่มคงที่ตามคน + ชุดแผนก + เพศตามประวัติพนักงาน
   const starter = avatarForPerson({ look: deptLook, gender: empGender, seed: userId, extra });
+  // ช่วงเทศกาล = โชว์ชุดเทศกาลทับ (ตัวแต่งยังแก้ชุดปกติ · ไม่บันทึกทับ)
+  const { look: seasonCfg, season } = useSeasonLook(cfg, extra);
+  /** ทำ/คืนรูปโปรไฟล์ชุดเทศกาล (ใช้ตัวละครเป็นรูปโปรไฟล์ + มีเทศกาล) */
+  const syncSeasonPhoto = () => void import("./season-photo").then((m) => m.syncSeasonPhoto()).then((url) => { if (url !== undefined) onPhotoChanged(url); }).catch(() => {});
 
   useEffect(() => {
     if (partsLoading || deptLoading) return;
@@ -85,6 +91,7 @@ export function AvatarProfileCard({ userId, displayName, currentPhoto, onPhotoCh
       if (photo) { await patch({ display_name: displayName, avatar_url: photo }); onPhotoChanged(photo); }
       else if (usingChibi && !asPhoto) { await patch({ display_name: displayName, avatar_url: prev ?? "" }); onPhotoChanged(prev); }
       setSaved(next); setOpen(false);
+      if (season.active || season.seasons.length) syncSeasonPhoto();
       setMsg(asPhoto ? t("บันทึกแล้ว · ตั้งเป็นรูปโปรไฟล์แล้ว", "Saved and set as your profile picture") : t("บันทึกตัวละครแล้ว", "Character saved"));
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
@@ -99,6 +106,7 @@ export function AvatarProfileCard({ userId, displayName, currentPhoto, onPhotoCh
       await patch({ avatar_config: next });
       await patch({ display_name: displayName, avatar_url: prev ?? "" });
       onPhotoChanged(prev); setSaved(next); setAsPhoto(false);
+      syncSeasonPhoto();
       setMsg(t("กลับไปใช้รูปเดิมแล้ว", "Back to your previous picture"));
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); }
@@ -115,9 +123,10 @@ export function AvatarProfileCard({ userId, displayName, currentPhoto, onPhotoCh
       </div>
       {err && <div className="px-3 py-2 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">{err}</div>}
       {msg && <div className="px-3 py-2 bg-emerald-50 border border-emerald-200 rounded-lg text-sm text-emerald-700">{msg}</div>}
+      {!open && <SeasonOutfitBanner base={cfg} extra={extra} usesPhoto={!!saved?.use_as_photo} onPhoto={onPhotoChanged} />}
       {!open && saved && (
         <div className="flex items-center gap-4">
-          <div className="rounded-2xl p-1 pt-5" style={avatarStageStyle(cfg.bg)}><ChibiMoodFrame mood={mood?.mood} note={mood?.note}><AvatarView config={applyAvatarMood(cfg, mood?.mood)} extra={extra} className="w-20" title={t("ตัวละครของฉัน", "My character")} /></ChibiMoodFrame></div>
+          <div className="rounded-2xl p-1 pt-5" style={avatarStageStyle(cfg.bg)}><ChibiMoodFrame mood={mood?.mood} note={mood?.note}><AvatarView config={applyAvatarMood(seasonCfg, mood?.mood)} extra={extra} className="w-20" title={t("ตัวละครของฉัน", "My character")} /></ChibiMoodFrame></div>
           <div className="text-xs text-slate-500 space-y-1.5">
             <div>{saved.use_as_photo ? t("ใช้เป็นรูปโปรไฟล์อยู่", "Used as your profile picture") : t("ยังไม่ได้ใช้เป็นรูปโปรไฟล์", "Not used as your profile picture")}</div>
             <button type="button" onClick={() => setMoodOpen((v) => !v)} className="block text-blue-600 hover:underline">{mood ? t("เปลี่ยนอารมณ์วันนี้", "Change today's mood") : t("ตั้งอารมณ์วันนี้", "Set today's mood")}</button>

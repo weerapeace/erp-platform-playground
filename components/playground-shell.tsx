@@ -56,6 +56,8 @@ import dynamic from "next/dynamic";
 
 // ผู้ช่วยเสียง (ปุ่มไมค์มุมจอ) — โหลดแยกทีหลัง ไม่ถ่วงการเปิดหน้า · โชว์เฉพาะคนที่ศูนย์ AI ให้ใช้
 const VoiceAssistant = dynamic(() => import("@/components/voice-assistant").then((m) => m.VoiceAssistant), { ssr: false });
+// รูปโปรไฟล์ชุดเทศกาล (ตัวละครจิบิ) — เช็กเบื้องหลังเป็นช่วง ไม่มีหน้าจอ · components/avatar-maker/season-photo-sync
+const SeasonPhotoSync = dynamic(() => import("@/components/avatar-maker/season-photo-sync").then((m) => m.SeasonPhotoSync), { ssr: false });
 
 // โมดูลที่เปิดเป็น "แอปแยก" (แท็บใหม่ + หน้าโฟกัสเต็ม ใช้ StandaloneShell)
 // เพิ่ม href ที่นี่เพื่อให้เมนูเปิดแท็บใหม่ + มีไอคอน ↗
@@ -1035,6 +1037,7 @@ function UserSwitcher({ collapsed }: { collapsed?: boolean }) {
   return (
     <div className="p-3 border-t border-slate-100">
       <LangSync />
+      <SeasonPhotoSync />
       <div className="flex items-center gap-1">
         <AccountMenu placement="sidebar" collapsed={collapsed} sync={false} />
         {!collapsed && <NotificationBell />}
