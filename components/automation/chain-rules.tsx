@@ -20,8 +20,8 @@ import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
 import { EV_DOCS, EV_DOC_KEYS, isEvDoc, type EvDoc } from "@/lib/doc-events";
 import {
-  CHAIN_ACT_TYPES, CHAIN_LIMITS, actionLabel, chainLabel, chainLoop, chainProblems, eventLabel, newActId,
-  type ChainAction, type ChainActType, type ChainCond, type ChainRule,
+  CHAIN_ACT_TYPES, CHAIN_LIMITS, WAIT_PRESETS, WORK_HOURS, actionLabel, chainDocsOf, chainLabel, chainLoop, chainProblems, newActId, startLabels, templatesFor,
+  type ChainAction, type ChainActType, type ChainCond, type ChainRule, type ChainTemplate, type ChainTime,
 } from "@/lib/automation-chain";
 import type { FlowStepsApi } from "@/components/flow-map/steps/use-flow-steps";
 import { ActionCard, CondRow, EventCard, blankAction, commonFields, commonLinked, inp, type Opts } from "./chain-parts";
@@ -45,8 +45,8 @@ export function ChainRules({ api, embedded, initialDoc, initialRule, onDone }: {
   const [opts, setOpts] = useState<Opts | null>(null);
   const [tryTab, setTryTab] = useState<"pass" | "fail">("pass");
   const chains = useMemo(() => api.scene.chains ?? [], [api.scene.chains]);
-  const shown = chains.filter((c) => (filter === "trash" ? !!c.deleted_at : !c.deleted_at && (filter === "all" || c.when.some((w) => w.doc === filter) || c.then.some((a) => a.type === "status" && a.doc === filter))));
-  const usedDocs = EV_DOC_KEYS.filter((d) => d === filter || chains.some((c) => !c.deleted_at && c.when.some((w) => w.doc === d)));
+  const shown = chains.filter((c) => (filter === "trash" ? !!c.deleted_at : !c.deleted_at && (filter === "all" || c.when.some((w) => w.doc === filter) || c.time?.doc === filter || c.then.some((a) => a.type === "status" && a.doc === filter))));
+  const usedDocs = EV_DOC_KEYS.filter((d) => d === filter || chains.some((c) => !c.deleted_at && (c.when.some((w) => w.doc === d) || c.time?.doc === d)));
   // ?doc=mo (มาจากป๊อปขั้นงานของเส้นทางงาน) = กรองเอกสารนั้นไว้ก่อน
   useEffect(() => { if (embedded) return; const d = new URLSearchParams(window.location.search).get("doc"); if (isEvDoc(d)) setFilter(d); }, [embedded]);
   // ?rule=<id> = เปิดกฎนั้นเลย (ครั้งเดียวหลังโหลดกฎ)
@@ -72,7 +72,10 @@ export function ChainRules({ api, embedded, initialDoc, initialRule, onDone }: {
   };
   const isNew = !!draft && !chains.some((c) => c.id === draft.id);
   const problems = draft ? chainProblems(draft, chains, t) : [];
-  const docs = draft ? [...new Set(draft.when.map((w) => w.doc))] : [];
+  const docs = draft ? chainDocsOf(draft) : [];
+  const tplDoc: EvDoc = isEvDoc(filter) ? filter : (draft?.when[0]?.doc ?? draft?.time?.doc ?? "mo");
+  const applyTemplate = (x: ChainTemplate) => { if (!draft) return; const m = x.make(tplDoc); setDraft({ ...draft, ...m, if: m.if, then: m.then, time: m.time, wait: m.wait, limits: m.limits }); setTried(null); };
+  const setTime = (tm: ChainTime | undefined) => draft && set({ time: tm });
   const loopOf = (r: ChainRule) => chainLoop(chains.some((c) => c.id === r.id) ? chains.map((c) => (c.id === r.id ? r : c)) : [...chains, r]);
   const loop = draft && draft.on ? loopOf(draft) : [];
 
@@ -151,7 +154,7 @@ export function ChainRules({ api, embedded, initialDoc, initialRule, onDone }: {
               <span className={`h-2 w-2 rounded-full shrink-0 ${c.deleted_at || !c.on ? "bg-slate-300" : bad ? "bg-amber-400" : "bg-emerald-500"}`} aria-hidden />
               <span className="text-[13px] font-medium text-slate-800 truncate">{c.title ? t(c.title, c.title_en || c.title) : chainLabel(c, t)}</span>
             </div>
-            <div className="mt-0.5 text-[12px] text-slate-500 truncate">{c.when.map((w) => eventLabel(w, t)).join(t(" หรือ ", " or "))}</div>
+            <div className="mt-0.5 text-[12px] text-slate-500 truncate">{startLabels(c, t).join(t(" หรือ ", " or "))}</div>
             <div className="mt-1 flex flex-wrap gap-1 text-[11px]">
               {c.then.slice(0, 4).map((a) => <span key={a.id} className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-slate-600"><Icon value={CHAIN_ACT_TYPES[a.type].icon} size={11} />{actionLabel(a, t)}</span>)}
               {c.then.length > 4 && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-slate-500">+{c.then.length - 4}</span>}
@@ -170,6 +173,14 @@ export function ChainRules({ api, embedded, initialDoc, initialRule, onDone }: {
     <>
       <ListDetailBody>
         <div className="space-y-3 text-[13px]">
+          {isNew && !ro && (
+            <div className="rounded-xl border border-sky-100 bg-sky-50/50 p-2.5 space-y-1.5">
+              <div className="text-[12px] font-medium text-sky-900 flex items-center gap-1"><Icon value="i:sparkles" size={13} />{t("เริ่มจากแบบสำเร็จ (กดแล้วแก้ต่อได้)", "Start from a ready-made rule (edit after)")}</div>
+              <div className="flex flex-wrap gap-1.5">
+                {templatesFor(tplDoc).map((x) => <button key={x.id} type="button" onClick={() => applyTemplate(x)} className="h-8 px-2.5 rounded-full border border-sky-200 bg-white text-[12.5px] text-sky-900 hover:bg-sky-50">{t(x.th, x.en)}</button>)}
+              </div>
+            </div>
+          )}
           {draft.converted && <div className="rounded-lg bg-sky-50 px-3 py-2 text-[12px] text-sky-900"><Icon value="i:info-circle" size={13} className="inline mr-1" />{t(draft.converted, "Converted from an old-style rule (1 event → 1 status change) — works the same")}</div>}
           <div className="grid gap-2 sm:grid-cols-2">
             <label className="block"><span className="text-[12px] text-slate-500">{t("ชื่อกฎ (ไม่ใส่ = ตั้งให้เอง)", "Rule name (blank = automatic)")}</span>
@@ -182,10 +193,16 @@ export function ChainRules({ api, embedded, initialDoc, initialRule, onDone }: {
             {draft.when.map((w, i) => (
               <div key={i} className="space-y-1.5">
                 {i > 0 && <div className="text-center text-[11.5px] font-medium text-amber-700">{t("— หรือ —", "— or —")}</div>}
-                <EventCard ev={w} ro={ro} onChange={(e) => setWhen(i, e)} onRemove={draft.when.length > 1 ? () => set({ when: draft.when.filter((_, j) => j !== i) }) : undefined} />
+                <EventCard ev={w} ro={ro} onChange={(e) => setWhen(i, e)} onRemove={draft.when.length > 1 || draft.time ? () => set({ when: draft.when.filter((_, j) => j !== i) }) : undefined} />
               </div>
             ))}
-            {!ro && draft.when.length < CHAIN_LIMITS.when && <button type="button" onClick={addWhen} className={addBtn}><Icon value="i:plus" size={13} />{t("หรือ เมื่อ…", "Or when…")}</button>}
+            {draft.time && <TimeCard tm={draft.time} ro={ro} onChange={setTime} onRemove={draft.when.length ? () => setTime(undefined) : undefined} first={!draft.when.length} />}
+            {!ro && (
+              <div className="flex flex-wrap gap-1.5">
+                {draft.when.length < CHAIN_LIMITS.when && <button type="button" onClick={addWhen} className={addBtn}><Icon value="i:plus" size={13} />{draft.when.length ? t("หรือ เมื่อ…", "Or when…") : t("เมื่อ (เหตุการณ์)…", "When (event)…")}</button>}
+                {!draft.time && <button type="button" onClick={() => setTime({ kind: "idle", doc: tplDoc, days: 3 })} className={addBtn}><Icon value="i:clock" size={13} />{t("เริ่มจากเวลา…", "Start from time…")}</button>}
+              </div>
+            )}
           </Section>
 
           <Section n={2} title={t("ถ้า", "If")} note={draft.if.items.length ? undefined : t("ไม่ใส่ = ทุกใบผ่าน", "none = every document passes")} icon="i:filter">
@@ -203,7 +220,18 @@ export function ChainRules({ api, embedded, initialDoc, initialRule, onDone }: {
             {commonLinked(docs).length === 0 && docs.length > 0 && <div className="text-[11.5px] text-slate-400">{t("เงื่อนไขจากใบที่ผูกกัน / ทุกใบครบ ใช้ได้กับ ใบเสนอราคา · ใบสั่งขาย · ใบขาย · ใบสั่งผลิต · ใบส่งของ · ใบวางบิล", "Linked-document conditions work with quotations, sales orders, invoices, production orders, delivery notes, billing notes")}</div>}
           </Section>
 
-          <Section n={3} title={t("ให้ทำ", "Then do")} note={t("ทำตามลำดับ · ลากเพื่อเรียง · อันหนึ่งพังไม่ล้มอันอื่น", "in order · drag to reorder · one failing won't stop the rest")} icon="i:list-check">
+          <Section n={3} title={t("รอก่อน", "Wait first")} note={t("ไม่บังคับ", "optional")} icon="i:hourglass">
+            <div className="flex flex-wrap items-center gap-3">
+              <select className={inp} disabled={ro} value={draft.wait?.minutes ?? 0} aria-label={t("รอก่อนทำ", "Wait before acting")}
+                onChange={(e) => { const m = Number(e.target.value); set({ wait: m > 0 ? { minutes: m, cancel_if_changed: draft.wait?.cancel_if_changed ?? true } : undefined }); }}>
+                {WAIT_PRESETS.map((w) => <option key={w.minutes} value={w.minutes}>{t(w.th, w.en)}</option>)}
+                {draft.wait && !WAIT_PRESETS.some((w) => w.minutes === draft.wait!.minutes) && <option value={draft.wait.minutes}>{t(`รอ ${draft.wait.minutes} นาที`, `Wait ${draft.wait.minutes} min`)}</option>}
+              </select>
+              {draft.wait && <label className="inline-flex items-center gap-1.5 text-[12.5px]"><input type="checkbox" disabled={ro} checked={draft.wait.cancel_if_changed} onChange={(e) => set({ wait: { ...draft.wait!, cancel_if_changed: e.target.checked } })} />{t("ยกเลิกถ้าระหว่างรอสถานะใบเปลี่ยน", "Cancel if the status changes while waiting")}</label>}
+            </div>
+          </Section>
+
+          <Section n={4} title={t("ให้ทำ", "Then do")} note={t("ทำตามลำดับ · ลากเพื่อเรียง · อันหนึ่งพังไม่ล้มอันอื่น", "in order · drag to reorder · one failing won't stop the rest")} icon="i:list-check">
             {draft.then.map((a, i) => (
               <div key={a.id} {...rowProps(i)} className={rowCls(i)}>
                 <ActionCard a={a} n={i + 1} docs={docs} opts={opts} ro={ro} onChange={(x) => setAct(i, x)} onRemove={() => set({ then: draft.then.filter((_, j) => j !== i) })}
@@ -224,6 +252,17 @@ export function ChainRules({ api, embedded, initialDoc, initialRule, onDone }: {
                   : t("“ทำเลย” ทำในนามคุณ (คนกดบันทึก) — ทำได้เฉพาะที่คุณมีสิทธิ์", "“Do now” runs as you (who saves it) — only what you're allowed to do")}
               </div>
             )}
+          </Section>
+
+          <Section n={5} title={t("ข้อจำกัด", "Limits")} note={t("ไม่บังคับ", "optional")} icon="i:shield-check">
+            <div className="flex flex-col gap-1.5 text-[12.5px]">
+              {([["once", t("ทำครั้งเดียวต่อใบ (ใบเดิมไม่ทำซ้ำ)", "Once per document (never repeats on the same one)")],
+                ["work_hours", t(`ทำเฉพาะเวลาทำงาน (จ.-ส. ${WORK_HOURS.from}:00-${WORK_HOURS.to}:00 · นอกเวลา = เลื่อนไปเช้าวันทำงานถัดไป)`, `Only during work hours (Mon-Sat ${WORK_HOURS.from}:00-${WORK_HOURS.to}:00 · otherwise next working morning)`)],
+                ["notify_fail", t("ถ้าทำไม่สำเร็จ แจ้งเจ้าของกฎในระบบ", "If something fails, notify the rule owner in-app")]] as const).map(([k, label]) => (
+                <label key={k} className="inline-flex items-start gap-1.5"><input type="checkbox" className="mt-0.5" disabled={ro} checked={!!draft.limits?.[k]}
+                  onChange={(e) => { const l = { ...(draft.limits ?? {}), [k]: e.target.checked || undefined }; set({ limits: Object.values(l).some(Boolean) ? l : undefined }); }} />{label}</label>
+              ))}
+            </div>
           </Section>
 
           <div className="text-[12px] text-slate-500">{t(`ระบบเช็กทุก 5 นาที · ทุกอย่างลงประวัติ · กันวน: ผลของกฎไปต่อกฎอื่นได้ไม่เกิน ${CHAIN_LIMITS.depth} ทอด และใบเดียวกันไม่ทำซ้ำในรอบเดียว`, `Checked every 5 minutes · everything is logged · loop guard: at most ${CHAIN_LIMITS.depth} chained steps, same document not repeated in one round`)}</div>
@@ -277,6 +316,35 @@ export function ChainRules({ api, embedded, initialDoc, initialRule, onDone }: {
         emptyDetail={<div className="p-8 text-center text-[13px] text-slate-500">{t("เลือกกฎทางซ้าย หรือกด “เพิ่มกฎ”", "Pick a rule on the left, or press “Add rule”")}</div>} />
       {loopDlg}
     </>
+  );
+}
+
+/** เริ่มจากเวลา: ไม่เคลื่อนไหว X วัน / ทุกวันตามเวลา */
+function TimeCard({ tm, ro, onChange, onRemove, first }: { tm: ChainTime; ro: boolean; onChange: (t: ChainTime | undefined) => void; onRemove?: () => void; first: boolean }) {
+  const t = useT();
+  return (
+    <div className="relative rounded-xl border border-sky-200 bg-white p-2.5 space-y-2">
+      {!first && <div className="text-center text-[11.5px] font-medium text-amber-700">{t("— หรือ —", "— or —")}</div>}
+      {!ro && onRemove && <button type="button" aria-label={t("เอาเวลาออก", "Remove time")} onClick={onRemove} className="absolute right-1.5 top-1.5 h-7 w-7 inline-flex items-center justify-center rounded-full text-slate-400 hover:bg-rose-50 hover:text-rose-600"><Icon value="i:x" size={13} /></button>}
+      <div className="flex items-center gap-1.5 text-[13px] font-medium text-sky-900"><Icon value="i:clock" size={14} />{t("เริ่มจากเวลา", "Start from time")}</div>
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="block"><span className="text-[12px] text-slate-500">{t("เอกสาร", "Document")}</span>
+          <select className={inp} disabled={ro} value={tm.doc} onChange={(e) => onChange({ ...tm, doc: e.target.value as EvDoc })}>
+            {EV_DOC_KEYS.map((d) => <option key={d} value={d}>{t(EV_DOCS[d].th, EV_DOCS[d].en)}</option>)}
+          </select></label>
+        <label className="block"><span className="text-[12px] text-slate-500">{t("แบบ", "Kind")}</span>
+          <select className={inp} disabled={ro} value={tm.kind} onChange={(e) => onChange(e.target.value === "daily" ? { kind: "daily", doc: tm.doc, at: "08:00" } : { kind: "idle", doc: tm.doc, days: 3 })}>
+            <option value="idle">{t("ไม่มีความเคลื่อนไหว…วัน", "Untouched for… days")}</option>
+            <option value="daily">{t("ทุกวัน ตามเวลา", "Every day at a time")}</option>
+          </select></label>
+        {tm.kind === "idle"
+          ? <label className="block"><span className="text-[12px] text-slate-500">{t("กี่วัน", "Days")}</span><input className={`${inp} w-20`} type="number" min={1} max={90} disabled={ro} value={tm.days} onChange={(e) => onChange({ ...tm, days: Math.max(1, Math.min(90, Math.round(Number(e.target.value) || 1))) })} /></label>
+          : <label className="block"><span className="text-[12px] text-slate-500">{t("เวลา", "Time")}</span><input className={`${inp} w-28`} type="time" disabled={ro} value={tm.at} onChange={(e) => onChange({ ...tm, at: e.target.value || "08:00" })} /></label>}
+      </div>
+      <div className="text-[11.5px] text-slate-500">{tm.kind === "idle"
+        ? t("ใบที่ยังไม่ปิดและไม่มีใครแก้นานเกินนี้ · ระบบเช็กชั่วโมงละครั้ง · ใบเดิมทำอีกเมื่อมีคนแก้แล้วนิ่งอีกรอบ", "Open documents nobody edited for this long · checked hourly · repeats only after someone edits it and it goes quiet again")
+        : t("วันละครั้งหลังเวลานี้ (เวลาไทย) กับใบที่ยังไม่ปิด — ใช้ “ถ้า” กรองให้เหลือใบที่ต้องการ", "Once a day after this time (Thai time) on open documents — use “If” to narrow down")}</div>
+    </div>
   );
 }
 

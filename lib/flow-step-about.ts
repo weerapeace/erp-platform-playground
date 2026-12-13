@@ -95,6 +95,6 @@ export function stepRules(scene: Pick<FlowStepsScene, "rules" | "chains">, id: s
   const doc = STEP_DOC[id];
   return {
     alerts: scene.rules.filter((r) => r.step === id && !r.deleted_at),
-    chains: doc ? (scene.chains ?? []).filter((c) => !c.deleted_at && (c.when.some((w) => w.doc === doc) || c.then.some((a) => a.type === "status" && a.doc === doc))) : [],
+    chains: doc ? (scene.chains ?? []).filter((c) => !c.deleted_at && (c.when.some((w) => w.doc === doc) || c.time?.doc === doc || c.then.some((a) => a.type === "status" && a.doc === doc))) : [],
   };
 }

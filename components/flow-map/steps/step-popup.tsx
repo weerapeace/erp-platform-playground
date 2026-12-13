@@ -22,7 +22,7 @@ import { EV_DOCS } from "@/lib/doc-events";
 import { isDocEventTrigger, type FlowRule } from "@/lib/flow-steps";
 import { stepRules, STEP_ABOUT_FIELDS, STEP_ABOUT_MAX, STEP_DOC, stepAbout, stepAboutDefault, stepNeighbors, type StepAboutEdit, type StepAboutField } from "@/lib/flow-step-about";
 import { evSummary } from "@/lib/doc-events";
-import { BUILTIN_AUTOMATIONS, actionLabel, chainLoop, chainProblems, condLabel, eventLabel, type ChainRule } from "@/lib/automation-chain";
+import { BUILTIN_AUTOMATIONS, actionLabel, chainLoop, chainProblems, condLabel, startLabels, type ChainRule } from "@/lib/automation-chain";
 import { ToggleSwitch } from "@/components/toggle-switch";
 import { useToast } from "@/components/toast";
 import type { EvDoc } from "@/lib/doc-events";
@@ -267,7 +267,7 @@ function AutomationCard({ id, api, onAll }: { id: string; api: FlowStepsApi; onA
       {chains.slice(0, 3).map((c) => (
         <button key={c.id} type="button" onClick={() => setPop(c.id)} className="w-full flex items-center gap-1.5 rounded-lg bg-slate-50 px-2 py-1.5 text-left text-[12px] hover:bg-sky-50">
           <span className={`h-2 w-2 shrink-0 rounded-full ${c.on ? "bg-emerald-500" : "bg-slate-300"}`} aria-hidden />
-          <span className="flex-1 min-w-0 truncate text-slate-700">{c.title ? t(c.title, c.title_en || c.title) : `${c.when.map((w) => eventLabel(w, t)).join(t(" หรือ ", " or "))} → ${c.then.map((x) => actionLabel(x, t)).join(", ")}`}</span>
+          <span className="flex-1 min-w-0 truncate text-slate-700">{c.title ? t(c.title, c.title_en || c.title) : `${startLabels(c, t).join(t(" หรือ ", " or "))} → ${c.then.map((x) => actionLabel(x, t)).join(", ")}`}</span>
           <Icon value="i:pencil" size={12} className="shrink-0 text-slate-400" />
         </button>
       ))}
@@ -333,8 +333,8 @@ function StepRulesTab({ id, api, ruleLine, chName }: { id: string; api: FlowStep
   const pill = "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px]";
   const editBtn = "h-7 px-2.5 inline-flex items-center gap-1 rounded-full border border-slate-200 text-[12px] text-slate-700 hover:bg-slate-50";
   const chainText = (c: ChainRule) => {
-    const w = c.when.map((e) => eventLabel(e, t)).join(t(" หรือ ", " or "));
-    const iff = c.if.items.map((x) => condLabel(x, c.when[0]?.doc, t)).join(c.if.join === "and" ? t(" และ ", " and ") : t(" หรือ ", " or "));
+    const w = startLabels(c, t).join(t(" หรือ ", " or "));
+    const iff = c.if.items.map((x) => condLabel(x, c.when[0]?.doc ?? c.time?.doc, t)).join(c.if.join === "and" ? t(" และ ", " and ") : t(" หรือ ", " or "));
     const th = c.then.map((a, i) => `${i + 1}) ${actionLabel(a, t)}`).join(" ");
     return { w, iff, th };
   };

@@ -3,7 +3,7 @@
  * ⚡ ชิ้นส่วนตัวตั้งกฎของหน้าระบบอัตโนมัติ (/master/automation · เจ้าของเลือก 2026-12-13 ข้อ 1-6)
  *   EventCard  = 1 เหตุการณ์ "เมื่อ" (เอกสาร 17 ชนิด × สร้าง/แก้/สถานะ/ลบ/เกินกำหนด/แนบ/ความเห็น · ชุดเดียวกับป๊อปแจ้งเตือน)
  *   CondRow    = 1 เงื่อนไข "ถ้า" (ช่องของใบนี้ · ช่องของใบที่ผูกกัน · ทุกใบครบ)
- *   ActionCard = 1 สิ่งที่ "ให้ทำ" (เปลี่ยนสถานะใบที่ผูก · แจ้งเตือน · สร้างงาน · เพิ่มความเห็น) + รอยืนยัน/ทำเลย ของตัวเอง
+ *   ActionCard = 1 สิ่งที่ "ให้ทำ" (เปลี่ยนสถานะใบที่ผูก · แจ้งเตือน · สร้างงาน · เพิ่มความเห็น · ตั้งค่าช่อง) + รอยืนยัน/ทำเลย ของตัวเอง
  *   ใช้ของกลาง: Choice (ตัวเลือกตามหน้าที่) · UserPicker · DragHandle · Icon · useT
  */
 import type { ReactNode } from "react";
@@ -17,8 +17,8 @@ import {
   type EvDoc, type EvKind, type EvOp, type EvRel, type EvChannel,
 } from "@/lib/doc-events";
 import {
-  CHAIN_DOCS, CHAIN_TARGETS, CHAIN_ACT_TYPES, NOTE_DOCS, NOTIFY_CHANNELS, chainTarget, isChainDoc, linked,
-  type ChainAction, type ChainCond, type ChainDoc, type ChainEvent,
+  CHAIN_DOCS, CHAIN_TARGETS, CHAIN_ACT_TYPES, NOTE_DOCS, NOTIFY_CHANNELS, chainTarget, isChainDoc, linked, settableFields,
+  type ChainAction, type ChainCond, type ChainDoc, type ChainEvent, type ChainSet,
 } from "@/lib/automation-chain";
 
 export type Opts = { depts: { id: string; name: string; name_en?: string | null }[]; roles: { id: string; th: string; en: string }[] };
@@ -132,8 +132,11 @@ export const blankAction = (type: ChainAction["type"], docs: EvDoc[], id: string
     case "notify": return { id, type, mode: "auto", channels: ["app"], users: [], ...(docs.length && docs.every((d) => relsOf(d).includes("creator")) ? { who: { rels: ["creator"] } } : {}) };
     case "task": return { id, type, mode: "auto", title: "{เอกสาร} {เลขที่}", due_days: 1 };
     case "note": return { id, type, mode: "auto", text: "" };
+    case "field": { const f = commonSettable(docs)[0]; return { id, type, mode: "auto", sets: f ? [f[1].type === "date" ? { col: f[0], days: 1 } : { col: f[0] }] : [] }; }
   }
 };
+/** ช่องที่ตั้งค่าได้ร่วมกันของทุกเอกสารใน "เมื่อ" */
+export const commonSettable = (docs: EvDoc[]) => (docs[0] ? settableFields(docs[0]).filter(([k]) => docs.every((d) => settableFields(d).some(([x]) => x === k))) : []);
 
 export function ActionCard({ a, n, docs, opts, onChange, onRemove, ro, drag }: {
   a: ChainAction; n: number; docs: EvDoc[]; opts: Opts | null; onChange: (a: ChainAction) => void; onRemove: () => void; ro: boolean; drag?: ReactNode;
@@ -186,6 +189,7 @@ export function ActionCard({ a, n, docs, opts, onChange, onRemove, ro, drag }: {
           </div>
         </div>
       )}
+      {a.type === "field" && <FieldBody a={a} docs={docs} onChange={onChange} ro={ro} />}
       {a.type === "note" && (
         <div className="space-y-1">
           {docs.some((d) => !NOTE_DOCS[d]) && <div className="text-[12px] text-amber-800">{t("ใช้ได้กับ ใบงานออกแบบ · งาน (Task) · ตั๋วงาน Pattern — เอกสารอื่นยังไม่มีช่องความเห็น", "Works with design sheets, tasks and pattern tickets only")}</div>}
@@ -193,6 +197,43 @@ export function ActionCard({ a, n, docs, opts, onChange, onRemove, ro, drag }: {
           <div className="text-[11px] text-slate-400 break-words">{t("ใส่ค่าจากใบได้", "Variables")}: {vars}</div>
         </div>
       )}
+    </div>
+  );
+}
+
+/** ตั้งค่าช่องของใบ: ช่องคน (เลือกคน) · ช่องวันที่ (วันนี้ + N วัน) — สถานะ/เงินตั้งไม่ได้ */
+function FieldBody({ a, docs, onChange, ro }: { a: Extract<ChainAction, { type: "field" }>; docs: EvDoc[]; onChange: (a: ChainAction) => void; ro: boolean }) {
+  const t = useT();
+  const fields = commonSettable(docs);
+  const setAt = (i: number, x: ChainSet) => onChange({ ...a, sets: a.sets.map((y, j) => (j === i ? x : y)) });
+  if (!fields.length) return <div className="text-[12px] text-amber-800">{t("เอกสารใน “เมื่อ” ไม่มีช่องคน/วันที่ให้ตั้ง", "The “When” documents have no person/date fields to set")}</div>;
+  return (
+    <div className="space-y-2">
+      {a.sets.map((x, i) => {
+        const f = fields.find(([k]) => k === x.col)?.[1];
+        return (
+          <div key={i} className="flex flex-wrap items-end gap-2">
+            <label className="block"><span className="text-[12px] text-slate-500">{t("ช่อง", "Field")}</span>
+              <select className={inp} disabled={ro} value={x.col} onChange={(e) => { const nf = fields.find(([k]) => k === e.target.value)?.[1]; setAt(i, nf?.type === "date" ? { col: e.target.value, days: 1 } : { col: e.target.value }); }}>
+                {fields.map(([k, ff]) => <option key={k} value={k}>{t(ff.th, ff.en)}</option>)}
+              </select></label>
+            {f?.type === "user" ? (
+              <div className="min-w-[12rem] flex-1"><ChoiceLabel>{t("ตั้งเป็น", "Set to")}</ChoiceLabel>
+                <UserPicker value={x.user ? { id: x.user.id, name: x.user.name } as UserPickerValue : null} disabled={ro} placeholder={t("— เลือกคน —", "— Pick a person —")}
+                  onChange={(u: UserPickerValue | null) => setAt(i, { col: x.col, ...(u?.id ? { user: { id: u.id, name: u.name } } : {}) })} /></div>
+            ) : (
+              <label className="block"><span className="text-[12px] text-slate-500">{t("วันนี้ + กี่วัน", "Today + days")}</span>
+                <input className={`${inp} w-24`} type="number" min={-30} max={365} disabled={ro} value={x.days ?? 0} onChange={(e) => setAt(i, { col: x.col, days: Math.max(-30, Math.min(365, Math.round(Number(e.target.value) || 0))) })} /></label>
+            )}
+            {!ro && a.sets.length > 1 && <button type="button" aria-label={t("เอาช่องนี้ออก", "Remove this field")} onClick={() => onChange({ ...a, sets: a.sets.filter((_, j) => j !== i) })} className="h-9 w-9 inline-flex items-center justify-center rounded-full text-slate-400 hover:text-rose-600"><Icon value="i:x" size={12} /></button>}
+          </div>
+        );
+      })}
+      {!ro && a.sets.length < Math.min(6, fields.length) && (
+        <button type="button" onClick={() => { const f = fields.find(([k]) => !a.sets.some((y) => y.col === k)) ?? fields[0]; onChange({ ...a, sets: [...a.sets, f[1].type === "date" ? { col: f[0], days: 1 } : { col: f[0] }] }); }}
+          className="h-8 px-2.5 inline-flex items-center gap-1 rounded-lg border border-dashed border-slate-300 text-[12.5px] text-slate-600 hover:bg-slate-50"><Icon value="i:plus" size={12} />{t("ตั้งอีกช่อง", "Another field")}</button>
+      )}
+      <div className="text-[11.5px] text-slate-500">{t("แก้ช่องของใบนี้โดยตรง (ไม่ใช่สถานะ) · ลงประวัติค่าเดิม → ค่าใหม่ · ทำเลยแล้วย้อนได้ (ถ้ายังไม่มีใครแก้ต่อ)", "Edits this document's field directly (not status) · logged old → new · undoable if nobody changed it since")}</div>
     </div>
   );
 }

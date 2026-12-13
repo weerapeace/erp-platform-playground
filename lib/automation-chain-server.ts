@@ -9,6 +9,8 @@
  *   กันวน: ทำต่อเนื่องไม่เกิน CHAIN_LIMITS.depth ทอด · ใบเดียวกันไม่ทำซ้ำด้วยกฎเดิมในรอบเดียว
  *   ลองกฎ (tryChain) = เอกสารจริง 30 วันล่าสุด ไม่แก้ข้อมูล
  * ตาราง erp_status_events ยังไม่มี (ยังไม่ลง migration) = คืน ready:false ไม่ล้ม
+ * รอบ 2 (2026-12-13): รอก่อนทำ / นอกเวลาทำงาน = เข้าคิว (แถว chain_wait_queue) แล้วทำเมื่อถึงเวลา · เริ่มจากเวลา (ไม่เคลื่อนไหว X วัน / ทุกวัน) = แถว chain_time_state
+ *   ทำครั้งเดียวต่อใบ = เช็กประวัติ audit (metadata.src_id) · ทำไม่สำเร็จ = แจ้งเจ้าของกฎในระบบ (erp_notifications) · ตั้งค่าช่อง = แก้ช่องคน/วันที่ของใบ (ลงประวัติ เดิม→ใหม่)
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { writeAudit } from "@/lib/audit";
@@ -20,8 +22,8 @@ import { DOC_EVENT_TRIGGER, STEPS_ENTITY_TYPE, type FlowCard, type FlowDocType, 
 import { runDocEventRules, runOverdueRules, flushDigests, renderRule, deliver, recipients, type DocEventRow, type DocRuleResult } from "@/lib/doc-events-server";
 import { EV_DOCS, EV_KINDS, EV_CHANNELS, isEvDoc, evMatch, evContext, evStatusLabel, fillTemplate, defaultTitle, docNo, type EvDoc, type EvEventInfo } from "@/lib/doc-events";
 import {
-  CHAIN_DOCS, CHAIN_RPC, CHAIN_LIMITS, NOTE_DOCS, chainTarget, chainLabel, chainProblems, condLabel, evalIf, linked, isChainDoc, relDocsNeeded, sibKey,
-  type ChainAction, type ChainDoc, type ChainEvent, type ChainIfData, type ChainRule,
+  CHAIN_DOCS, CHAIN_RPC, CHAIN_LIMITS, NOTE_DOCS, chainTarget, inWorkHours, nextWorkStart, settableFields, chainLabel, chainProblems, condLabel, evalIf, linked, isChainDoc, relDocsNeeded, sibKey,
+  type ChainAction, type ChainDoc, type ChainEvent, type ChainIfData, type ChainRule, type ChainTime,
 } from "@/lib/automation-chain";
 
 type Admin = SupabaseClient;
@@ -39,6 +41,7 @@ const LINKS: LinkSpec[] = [
   { holder: "so", other: "iv", table: "so_orders", idCol: "id", fk: "invoice_so_id" },
 ];
 
+const groupBy = <T,>(xs: T[], key: (x: T) => string): [string, T[]][] => { const m = new Map<string, T[]>(); for (const x of xs) m.set(key(x), [...(m.get(key(x)) ?? []), x]); return [...m]; };
 const chunks = <T,>(xs: T[]) => Array.from({ length: Math.ceil(xs.length / CHUNK) }, (_, i) => xs.slice(i * CHUNK, i * CHUNK + CHUNK));
 
 /** เอกสาร from (ids) → เอกสาร to ที่ผูกอยู่ · Map<fromId, toIds> */
@@ -169,6 +172,13 @@ async function planAct(admin: Admin, rule: ChainRule, a: ChainAction, h: ChainHi
       const title = fillTemplate(a.title, ctx);
       return { ...base, ok: !!a.title, text: T(`สร้างงาน “${title}”${a.assignee ? ` → ${a.assignee.name}` : ""} กำหนด +${a.due_days} วัน${a.mode === "confirm" ? " (รอยืนยัน)" : ""}`, `Create task “${title}”${a.assignee ? ` → ${a.assignee.name}` : ""} due +${a.due_days}d${a.mode === "confirm" ? " (to confirm)" : ""}`) };
     }
+    case "field": {
+      const fs_ = settableFields(h.doc);
+      const sets = a.sets.filter((x) => fs_.some(([k]) => k === x.col) && (x.user || x.days != null));
+      if (!sets.length) return { ...base, ok: false, text: T(`ข้าม: ${EV_DOCS[h.doc].th} ไม่มีช่องที่ตั้งไว้`, `Skipped: ${EV_DOCS[h.doc].en} has none of these fields`) };
+      const txt = (en: boolean) => sets.map((x) => { const f = EV_DOCS[h.doc].fields[x.col]; return `${en ? f.en : f.th} = ${x.user ? x.user.name : dayStr(x.days ?? 0)}`; }).join(", ");
+      return { ...base, ok: true, text: T(`ตั้งค่า ${txt(false)}${a.mode === "confirm" ? " (รอยืนยัน)" : ""}`, `Set ${txt(true)}${a.mode === "confirm" ? " (to confirm)" : ""}`) };
+    }
     case "note": {
       if (!NOTE_DOCS[h.doc]) return { ...base, ok: false, text: T(`ข้าม: ${EV_DOCS[h.doc].th} ยังไม่มีช่องความเห็น`, `Skipped: ${EV_DOCS[h.doc].en} has no comments`) };
       return { ...base, ok: !!a.text, text: T(`เพิ่มความเห็น “${fillTemplate(a.text, ctx).slice(0, 80)}”${a.mode === "confirm" ? " (รอยืนยัน)" : ""}`, `Add comment${a.mode === "confirm" ? " (to confirm)" : ""}`) };
@@ -176,13 +186,14 @@ async function planAct(admin: Admin, rule: ChainRule, a: ChainAction, h: ChainHi
   }
 }
 
+const dayStr = (days: number) => new Date(Date.now() + 7 * 3600_000 + days * 86400_000).toISOString().slice(0, 10);
 // ── ทำจริง ──
 const CARD_TYPE: Record<ChainDoc, FlowDocType> = { qt: "so", so: "so", iv: "so", mo: "mo", dn: "bn", bn: "bn" };
 const srcKind = (doc: EvDoc): FlowSourceKind => (["qt", "so", "iv", "mo", "dn", "bn", "task", "pr", "po", "gr"].includes(doc) ? doc : "task") as FlowSourceKind;
 type Actor = { id: string; name: string };
 const audit = (admin: Admin, rule: ChainRule, a: ChainAction, h: ChainHit, actor: Actor | null, meta: Row) =>
   writeAudit(admin, { action: "automation.chain", entityType: h.doc, entityId: h.id, ...(actor ? { actorId: actor.id, actorName: `อัตโนมัติ (${actor.name})` } : { actorName: "อัตโนมัติ" }),
-    metadata: { rule_id: rule.id, rule: rule.title || chainLabel(rule), act_id: a.id, act_type: a.type, src_doc: h.doc, src_no: docNo(h.doc, h.row), ...meta } });
+    metadata: { rule_id: rule.id, rule: rule.title || chainLabel(rule), act_id: a.id, act_type: a.type, src_doc: h.doc, src_id: h.id, src_no: docNo(h.doc, h.row), ...meta } });
 
 /** สร้างกฎแจ้งเตือนชั่วคราวจากการกระทำ "แจ้งเตือน" → ใช้ตัวส่งกลางเดิม (ผู้รับ/ช่องทาง/ช่วงเงียบ) */
 const notifyRule = (rule: ChainRule, a: Extract<ChainAction, { type: "notify" }>, doc: EvDoc, kind: EvEventInfo["kind"]): FlowRule => ({
@@ -207,7 +218,7 @@ async function doAct(admin: Admin, rule: ChainRule, a: ChainAction, h: ChainHit,
         if (error) { bad++; await audit(admin, rule, a, h, actor, { mode: "auto", doc: a.doc, no: it.no, failed: error.message }); continue; }
         touched.add(`${a.doc}|${it.id}`);
         await writeAudit(admin, { action: "automation.chain", entityType: a.doc, entityId: it.id, actorId: actor.id, actorName: `อัตโนมัติ (${actor.name})`,
-          metadata: { rule_id: rule.id, rule: rname, act_id: a.id, act_type: "status", mode: "auto", doc: a.doc, no: it.no, field: "status", old_value: it.status, new_value: a.status, action: tg.action, revert: !!tg.revert, src_doc: h.doc, src_no: docNo(h.doc, h.row) } });
+          metadata: { rule_id: rule.id, rule: rname, act_id: a.id, act_type: "status", mode: "auto", doc: a.doc, no: it.no, field: "status", old_value: it.status, new_value: a.status, action: tg.action, revert: !!tg.revert, src_doc: h.doc, src_id: h.id, src_no: docNo(h.doc, h.row) } });
       }
       return bad ? { ok: false, error: `ไม่สำเร็จ ${bad} ใบ` } : { ok: true };
     }
@@ -227,6 +238,22 @@ async function doAct(admin: Admin, rule: ChainRule, a: ChainAction, h: ChainHit,
       if (error || !t) return { ok: false, error: error?.message ?? "สร้างงานไม่สำเร็จ" };
       touched.add(`task|${t.id}`);
       await audit(admin, rule, a, h, actor, { mode: "auto", task_id: t.id, task_no: t.task_no, revert: true, no: t.task_no });
+      return { ok: true };
+    }
+    case "field": {
+      const D = EV_DOCS[h.doc], ok = settableFields(h.doc);
+      const patch: Row = {}, old: Row = {};
+      for (const x of a.sets) {
+        if (!ok.some(([k]) => k === x.col)) continue;
+        const v = x.user ? x.user.id : x.days != null ? dayStr(x.days) : undefined;
+        if (v === undefined || String(h.row[x.col] ?? "").slice(0, 10) === String(v).slice(0, 10)) continue;
+        patch[x.col] = v; old[x.col] = h.row[x.col] ?? null;
+      }
+      if (!Object.keys(patch).length) { await audit(admin, rule, a, h, actor, { mode: "auto", text: "ค่าตรงอยู่แล้ว" }); return { ok: true }; }
+      const { error } = await admin.from(D.table).update(patch).eq("id", h.id);
+      if (error) return { ok: false, error: error.message };
+      touched.add(`${h.doc}|${h.id}`);
+      await audit(admin, rule, a, h, actor, { mode: "auto", no: docNo(h.doc, h.row), table: D.table, changes: Object.fromEntries(Object.keys(patch).map((k) => [k, { old: old[k], new: patch[k] }])), revert: true });
       return { ok: true };
     }
     case "note": {
@@ -261,7 +288,7 @@ async function cardFor(admin: Admin, rule: ChainRule, a: ChainAction, h: ChainHi
       if (await addInboxCard(admin, card).catch(() => false)) {
         n++;
         await writeAudit(admin, { action: "automation.chain", entityType: a.doc, entityId: it.id, actorName: "อัตโนมัติ",
-          metadata: { rule_id: rule.id, rule: rname, act_id: a.id, act_type: "status", mode: "confirm", doc: a.doc, no: it.no, card_id: card.id, old_value: it.status, new_value: a.status, src_doc: h.doc, src_no: docNo(h.doc, h.row) } });
+          metadata: { rule_id: rule.id, rule: rname, act_id: a.id, act_type: "status", mode: "confirm", doc: a.doc, no: it.no, card_id: card.id, old_value: it.status, new_value: a.status, src_doc: h.doc, src_id: h.id, src_no: docNo(h.doc, h.row) } });
       }
     }
     return n;
@@ -279,15 +306,95 @@ async function cardFor(admin: Admin, rule: ChainRule, a: ChainAction, h: ChainHi
   return 0;
 }
 
-export type RuleRun = { id: string; title: string; hits: number; pass: number; cards: number; done: number; failed: number; skipped: number };
-/** ทำกฎ 1 ข้อกับใบชุดนี้ · ทุกการกระทำแยกกัน (อันหนึ่งพังไม่ล้มอันอื่น) */
-async function runRule(admin: Admin, rule: ChainRule, hits: ChainHit[], touched: Set<string>): Promise<RuleRun> {
+export type RuleRun = { id: string; title: string; hits: number; pass: number; cards: number; done: number; failed: number; skipped: number; queued?: number };
+
+/** ใบที่กฎนี้เคยทำไปแล้ว (ทำครั้งเดียวต่อใบ) — จากประวัติ audit metadata.src_id */
+async function doneBefore(admin: Admin, ruleId: string, ids: string[]): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (const c of chunks([...new Set(ids)])) {
+    const { data } = await admin.from("audit_logs").select("metadata").eq("action", "automation.chain").eq("metadata->>rule_id", ruleId).in("metadata->>src_id", c).limit(2000);
+    for (const r of (data ?? []) as Row[]) { const m = (r.metadata ?? {}) as Row; if (m.src_id && !m.failed) out.add(String(m.src_id)); }
+  }
+  return out;
+}
+
+// ── คิว "รอก่อนทำ" / "รอเวลาทำงาน" (แถวเดียวใน erp_canvas_sketches · จองก่อนทำ กันทำซ้ำ) ──
+const QUEUE_ID = "chain_wait_queue";
+export type QueueItem = { rule_id: string; doc: EvDoc; id: string; ev: EvEventInfo; due: string; status: string | null; at: string };
+type QueueState = { kind: "chain_wait"; items: QueueItem[] };
+const QUEUE_MAX = 3000;
+async function loadQueue(admin: Admin): Promise<{ st: QueueState; rev: number | null }> {
+  const { data } = await admin.from("erp_canvas_sketches").select("scene, rev").eq("entity_type", STEPS_ENTITY_TYPE).eq("entity_id", QUEUE_ID).maybeSingle();
+  const sc = data?.scene as QueueState | null;
+  return { st: sc?.kind === "chain_wait" && Array.isArray(sc.items) ? sc : { kind: "chain_wait", items: [] }, rev: data ? ((data.rev as number) ?? 0) : null };
+}
+/** บันทึกคิวแบบเช็ก rev — คืน false ถ้ามีคนแก้ก่อน (รอบนี้ข้าม) */
+async function saveQueue(admin: Admin, st: QueueState, rev: number | null): Promise<boolean> {
+  const at = new Date().toISOString();
+  if (rev == null) { const { error } = await admin.from("erp_canvas_sketches").insert({ entity_type: STEPS_ENTITY_TYPE, entity_id: QUEUE_ID, scene: st, rev: 1, updated_at: at }); return !error; }
+  const { data } = await admin.from("erp_canvas_sketches").update({ scene: st, rev: rev + 1, updated_at: at }).eq("entity_type", STEPS_ENTITY_TYPE).eq("entity_id", QUEUE_ID).eq("rev", rev).select("rev");
+  return !!data?.length;
+}
+async function enqueue(admin: Admin, items: QueueItem[]): Promise<number> {
+  if (!items.length) return 0;
+  for (let i = 0; i < 3; i++) {
+    const { st, rev } = await loadQueue(admin);
+    const have = new Set(st.items.map((x) => `${x.rule_id}|${x.doc}|${x.id}`));
+    const add = items.filter((x) => !have.has(`${x.rule_id}|${x.doc}|${x.id}`));
+    if (await saveQueue(admin, { kind: "chain_wait", items: [...st.items, ...add].slice(-QUEUE_MAX) }, rev)) return add.length;
+  }
+  return 0;
+}
+/** คิวที่ถึงเวลา → ทำ (ข้ามขั้นรอ) · ยกเลิกถ้าสถานะเปลี่ยนระหว่างรอ (ตามที่ตั้ง) · กฎถูกปิด/ลบ = ทิ้ง */
+async function queueRound(admin: Admin, rules: ChainRule[], touched: Set<string>): Promise<RuleRun[]> {
+  const { st, rev } = await loadQueue(admin);
+  const now = Date.now();
+  const due = st.items.filter((x) => Date.parse(x.due) <= now);
+  if (!due.length) return [];
+  if (!(await saveQueue(admin, { kind: "chain_wait", items: st.items.filter((x) => Date.parse(x.due) > now) }, rev))) return [];   // จองไม่ได้ = อีกรอบกำลังทำ
+  const out: RuleRun[] = [];
+  for (const [rid, items] of groupBy(due, (x) => x.rule_id)) {
+    const rule = rules.find((r) => r.id === rid);
+    if (!rule || !items?.length) continue;
+    const hits: ChainHit[] = [];
+    for (const [doc, xs] of groupBy(items, (x) => x.doc) as [EvDoc, QueueItem[]][]) {
+      const rows = await rowsOf(admin, doc, xs.map((x) => x.id));
+      for (const x of xs) {
+        const row = rows.get(x.id);
+        if (!row) continue;
+        if (rule.wait?.cancel_if_changed !== false && x.status != null && String(row.status ?? "") !== x.status) {
+          await writeAudit(admin, { action: "automation.chain", entityType: doc, entityId: x.id, actorName: "อัตโนมัติ", metadata: { rule_id: rule.id, rule: rule.title || chainLabel(rule), act_type: "wait", src_doc: doc, src_id: x.id, src_no: docNo(doc, row), text: "ยกเลิก: สถานะเปลี่ยนระหว่างรอ", failed: "cancelled" } });
+          continue;
+        }
+        hits.push({ doc, id: x.id, row, ev: x.ev });
+      }
+    }
+    try { out.push(await runRule(admin, rule, hits, touched, true)); } catch (e) { console.error("[automation] queue", rid, e); }
+  }
+  return out;
+}
+
+/** ทำกฎ 1 ข้อกับใบชุดนี้ · ทุกการกระทำแยกกัน (อันหนึ่งพังไม่ล้มอันอื่น) · queued = มาจากคิวแล้ว (ไม่รอซ้ำ) */
+async function runRule(admin: Admin, rule: ChainRule, hits: ChainHit[], touched: Set<string>, queued = false): Promise<RuleRun> {
   const res: RuleRun = { id: rule.id, title: rule.title || chainLabel(rule), hits: hits.length, pass: 0, cards: 0, done: 0, failed: 0, skipped: 0 };
   if (!hits.length) return res;
+  const once = rule.limits?.once ? await doneBefore(admin, rule.id, hits.map((h) => h.id)) : null;
+  if (once?.size) hits = hits.filter((h) => !once.has(h.id));
+  if (!hits.length) return res;
   const p = await prepare(admin, rule, hits);
+  const later: QueueItem[] = [];
   for (const h of hits) {
     if (!evalIf(rule.if, ifData(p, h)).pass) continue;
     res.pass++;
+    // รอก่อนทำ / นอกเวลาทำงาน → เข้าคิว
+    if (!queued) {
+      let at = Date.now() + (rule.wait?.minutes ?? 0) * 60_000;
+      if (rule.limits?.work_hours) at = nextWorkStart(at);
+      if (at > Date.now() + 30_000) { later.push({ rule_id: rule.id, doc: h.doc, id: h.id, ev: h.ev, due: new Date(at).toISOString(), status: (h.row.status as string | undefined) ?? null, at: new Date().toISOString() }); continue; }
+    } else if (rule.limits?.work_hours && !inWorkHours()) {
+      later.push({ rule_id: rule.id, doc: h.doc, id: h.id, ev: h.ev, due: new Date(nextWorkStart()).toISOString(), status: (h.row.status as string | undefined) ?? null, at: new Date().toISOString() });
+      continue;
+    }
     for (const a of rule.then) {
       try {
         const plan = await planAct(admin, rule, a, h, p);
@@ -301,6 +408,11 @@ async function runRule(admin: Admin, rule: ChainRule, hits: ChainHit[], touched:
         await audit(admin, rule, a, h, null, { mode: a.mode, failed: e instanceof Error ? e.message : "error" }).catch(() => {});
       }
     }
+  }
+  if (later.length) res.queued = await enqueue(admin, later);
+  if (res.failed && rule.limits?.notify_fail && rule.owner?.id) {
+    await admin.from("erp_notifications").insert({ user_id: rule.owner.id, event_type: "automation_failed", title: `กฎอัตโนมัติทำไม่สำเร็จ ${res.failed} อย่าง: ${res.title}`.slice(0, 200),
+      body: "เปิดหน้าระบบอัตโนมัติ แท็บประวัติ เพื่อดูว่าติดอะไร", link_url: `/master/automation?rule=${rule.id}`, priority: "high" }).then(() => {}, () => {});
   }
   return res;
 }
@@ -373,6 +485,58 @@ async function overdueRound(admin: Admin, rules: ChainRule[], touched: Set<strin
   return out;
 }
 
+// ── เริ่มจากเวลา: ไม่เคลื่อนไหว X วัน (ชั่วโมงละครั้ง · ใบเดิมทำซ้ำเมื่อมีคนแก้แล้วนิ่งอีก) · ทุกวันตามเวลา (วันละครั้ง หลังเวลาที่ตั้ง · เวลาไทย) ──
+const TIME_ID = "chain_time_state";
+type TimeState = { kind: "chain_time"; at?: string; seen: Record<string, Record<string, string>>; day: Record<string, string> };
+/** ใบที่ยังไม่ปิดของเอกสาร (+ ไม่มีใครแก้ก่อน before) */
+async function openRows(admin: Admin, doc: EvDoc, before?: string, limit = 300): Promise<Row[]> {
+  const d = EV_DOCS[doc];
+  let q = admin.from(d.table).select("*").limit(limit);
+  if (before) q = q.lt("updated_at", before).order("updated_at", { ascending: true });
+  if (d.closed.length) q = q.not("status", "in", `(${d.closed.map((x) => `"${x}"`).join(",")})`);
+  if (d.soft === "is_active") q = q.not("is_active", "is", false);
+  if (d.soft === "deleted_at") q = q.is("deleted_at", null);
+  const { data, error } = await q;
+  return error ? [] : ((data ?? []) as Row[]);
+}
+export async function timeHits(admin: Admin, tm: ChainTime, limit = 300): Promise<ChainHit[]> {
+  const before = tm.kind === "idle" ? new Date(Date.now() - tm.days * 86400_000).toISOString() : undefined;
+  return (await openRows(admin, tm.doc, before, limit)).map((row) => ({ doc: tm.doc, id: String(row.id), row, ev: { kind: "update" as const, new_status: (row.status as string) ?? null } }));
+}
+async function timeRound(admin: Admin, rules: ChainRule[], touched: Set<string>): Promise<RuleRun[]> {
+  const rs = rules.filter((r) => r.time);
+  if (!rs.length) return [];
+  const { data } = await admin.from("erp_canvas_sketches").select("scene, rev").eq("entity_type", STEPS_ENTITY_TYPE).eq("entity_id", TIME_ID).maybeSingle();
+  const st: TimeState = (data?.scene as TimeState | null)?.kind === "chain_time" ? { ...(data!.scene as TimeState), day: (data!.scene as TimeState).day ?? {}, seen: (data!.scene as TimeState).seen ?? {} } : { kind: "chain_time", seen: {}, day: {} };
+  const bkk = new Date(Date.now() + 7 * 3600_000), today = bkk.toISOString().slice(0, 10), hhmm = bkk.toISOString().slice(11, 16);
+  const idleDue = !st.at || Date.now() - Date.parse(st.at) >= 55 * 60_000;
+  const out: RuleRun[] = [];
+  let changed = false;
+  for (const r of rs) {
+    const tm = r.time!;
+    if (tm.kind === "daily") {
+      if (st.day[r.id] === today || hhmm < tm.at) continue;
+      st.day[r.id] = today; changed = true;
+      out.push(await runRule(admin, r, await timeHits(admin, tm), touched));
+    } else if (idleDue) {
+      const seen = st.seen[r.id] ?? {};
+      const hits = (await timeHits(admin, tm)).filter((h) => seen[h.id] !== String(h.row.updated_at ?? ""));
+      out.push(await runRule(admin, r, hits, touched));
+      const live = new Set((await timeHits(admin, tm, 1000)).map((h) => h.id));
+      st.seen[r.id] = Object.fromEntries([...Object.entries(seen).filter(([k]) => live.has(k)), ...hits.map((h) => [h.id, String(h.row.updated_at ?? "")])]);
+      changed = true;
+    }
+  }
+  for (const k of Object.keys(st.seen)) if (!rs.some((r) => r.id === k)) delete st.seen[k];
+  for (const k of Object.keys(st.day)) if (!rs.some((r) => r.id === k)) delete st.day[k];
+  if (idleDue) st.at = new Date().toISOString();
+  if (!changed && !idleDue) return out;
+  const at = new Date().toISOString();
+  if (data) await admin.from("erp_canvas_sketches").update({ scene: st, rev: ((data.rev as number) ?? 0) + 1, updated_at: at }).eq("entity_type", STEPS_ENTITY_TYPE).eq("entity_id", TIME_ID);
+  else await admin.from("erp_canvas_sketches").insert({ entity_type: STEPS_ENTITY_TYPE, entity_id: TIME_ID, scene: st, rev: 1 });
+  return out;
+}
+
 export type ChainRunResult = { ready: boolean; events: number; rounds: number; stopped: number; rules: RuleRun[]; alerts?: DocRuleResult[]; digests?: number };
 
 const readEvents = async (admin: Admin): Promise<DocEventRow[] | null> => {
@@ -399,6 +563,8 @@ export async function processChainEvents(admin: Admin): Promise<ChainRunResult> 
   // กฎแจ้งเตือนเหตุการณ์เอกสาร: เกินกำหนด (ชั่วโมงละครั้ง) + ส่งสรุปรอบที่ครบ — ทำทุกรอบแม้ไม่มีเหตุการณ์ใหม่
   try { out.alerts = await runOverdueRules(admin, scene); out.digests = await flushDigests(admin, scene); } catch (e) { console.error("[automation] overdue/digest", e); }
   try { out.rules.push(...(await overdueRound(admin, rules, touched))); } catch (e) { console.error("[automation] chain overdue", e); }
+  try { out.rules.push(...(await queueRound(admin, rules, touched))); } catch (e) { console.error("[automation] chain queue", e); }
+  try { out.rules.push(...(await timeRound(admin, rules, touched))); } catch (e) { console.error("[automation] chain time", e); }
   for (let depth = 0; evs.length; depth++) {
     if (depth >= CHAIN_LIMITS.depth) {
       const mine = evs.filter((e) => touched.has(`${e.doc}|${e.record_id}`));
@@ -433,6 +599,11 @@ export async function tryChain(admin: Admin, rule: ChainRule): Promise<TryResult
   const notes: Txt[] = [];
   const hits: ChainHit[] = [];
   const add = (h: ChainHit & { from_status?: boolean }) => { if (!hits.some((x) => x.doc === h.doc && x.id === h.id) && hits.length < 150) hits.push(h); };
+  if (rule.time) {
+    for (const h of await timeHits(admin, rule.time, 150)) add(h);
+    notes.push(rule.time.kind === "idle" ? T(`ใบที่ไม่มีใครแก้เกิน ${rule.time.days} วันตอนนี้ (ยังไม่ปิด)`, `Open documents untouched for ${rule.time.days}+ days right now`) : T(`ใบที่ยังไม่ปิดตอนนี้ — ใช้จริงทำวันละครั้งหลัง ${rule.time.at}`, `Open documents now — live, runs once a day after ${rule.time.at}`));
+  }
+  if (rule.wait || rule.limits?.work_hours) notes.push(T("ใช้จริงจะรอตามที่ตั้งก่อนทำ (ลองนี้แสดงผลทันที)", "Live, it waits as set before acting (this test shows results right away)"));
   for (const w of rule.when) {
     const d = EV_DOCS[w.doc];
     if (w.kind === "overdue") { for (const h of await overdueHits(admin, w, 150)) add(h); continue; }
@@ -455,7 +626,7 @@ export async function tryChain(admin: Admin, rule: ChainRule): Promise<TryResult
   }
   const p = await prepare(admin, rule, hits);
   const res: TryResult = { since, sources: hits.length, pass: 0, fail: 0, docs: [], more: 0, notes };
-  const whenDoc = rule.when[0]?.doc;
+  const whenDoc = rule.when[0]?.doc ?? rule.time?.doc;
   for (const h of hits) {
     const r = evalIf(rule.if, ifData(p, h));
     if (r.pass) res.pass++; else res.fail++;
@@ -511,7 +682,17 @@ export async function undoChain(admin: Admin, auditId: string, userId: string): 
   const m = ((row?.metadata ?? {}) as Row);
   if (!row || row.action !== "automation.chain" || m.mode !== "auto" || m.failed) return { ok: false, error: "ไม่พบประวัตินี้" };
   if (m.undone_at) return { ok: false, error: "ย้อนกลับไปแล้ว" };
-  if (m.act_type === "task") {
+  if (m.act_type === "field") {
+    const ch = (m.changes ?? {}) as Record<string, { old: unknown; new: unknown }>;
+    if (!isEvDoc(m.src_doc) || !m.src_id || !Object.keys(ch).length) return { ok: false, error: "ไม่พบค่าที่ตั้ง" };
+    const tbl = EV_DOCS[m.src_doc].table;
+    const { data: cur } = await admin.from(tbl).select(Object.keys(ch).join(", ")).eq("id", String(m.src_id)).maybeSingle();
+    const row = (cur ?? null) as Row | null;
+    if (!row) return { ok: false, error: "ไม่พบเอกสารแล้ว" };
+    if (Object.entries(ch).some(([k, v]) => String(row[k] ?? "").slice(0, 10) !== String(v.new ?? "").slice(0, 10))) return { ok: false, error: "มีคนแก้ช่องนี้ต่อแล้ว — ย้อนไม่ได้" };
+    const { error } = await admin.from(tbl).update(Object.fromEntries(Object.entries(ch).map(([k, v]) => [k, v.old]))).eq("id", String(m.src_id));
+    if (error) return { ok: false, error: error.message };
+  } else if (m.act_type === "task") {
     if (!m.task_id) return { ok: false, error: "ไม่พบงานที่สร้าง" };
     const { data } = await admin.from("erp_creative_tasks").update({ is_active: false, updated_at: new Date().toISOString() }).eq("id", String(m.task_id)).select("id");
     if (!data?.length) return { ok: false, error: "ปิดงานไม่สำเร็จ" };

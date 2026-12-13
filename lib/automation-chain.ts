@@ -9,6 +9,8 @@
  *   · "รอทุกใบ" = เปลี่ยนเมื่อเอกสาร A ทุกใบที่ผูกกับ B ใบเดียวกันถึงสถานะนั้นครบ (ใบที่ยกเลิกไม่นับ)
  *   · กันวน: ตอนบันทึก เตือนกฎที่อาจวนกัน (chainLoop) · ตอนทำงาน จำกัดความลึก CHAIN_LIMITS.depth + ใบเดียวกันไม่ทำซ้ำในรอบเดียว
  *   · กฎแบบใหม่ (2026-12-13): when[] (หรือ) · if {join, items[]} · then[] (เรียงลำดับ แต่ละอย่างเลือกรอยืนยัน/ทำเลย) — กฎแบบเดิมอ่านได้ (cleanChains แปลงให้)
+ *   · เพิ่ม (2026-12-13 รอบ 2 · ข้อ A-E): time = เริ่มจากเวลา (ไม่เคลื่อนไหว X วัน / ทุกวันตามเวลา) · wait = รอก่อนทำ (ยกเลิกถ้าสถานะเปลี่ยน)
+ *     limits = ทำครั้งเดียวต่อใบ / เฉพาะเวลาทำงาน / ทำไม่สำเร็จแจ้งเจ้าของกฎ · ให้ทำ "ตั้งค่าช่อง" (ผู้รับผิดชอบ/วันที่) · แบบสำเร็จ CHAIN_TEMPLATES
  */
 import { EV_DOCS, EV_OPS, EV_CHANNELS, evCondPass, evStatusLabel, evSummary, cleanEvSpec, type EvDoc, type EvKind, type EvOp, type EvChannel, type EvWho, type EvRel, type EvSpec } from "./doc-events";
 
@@ -93,14 +95,46 @@ export type ChainAction =
   | { id: string; type: "status"; mode: ChainMode; doc: ChainDoc; status: string }
   | { id: string; type: "notify"; mode: ChainMode; channels: EvChannel[]; who?: EvWho; users: ChainPerson[]; line?: string; title?: string; body?: string }
   | { id: string; type: "task"; mode: ChainMode; title: string; assignee?: ChainPerson; due_days: number }
-  | { id: string; type: "note"; mode: ChainMode; text: string };
+  | { id: string; type: "note"; mode: ChainMode; text: string }
+  | { id: string; type: "field"; mode: ChainMode; sets: ChainSet[] };
+/** ตั้งค่าช่องของใบนี้: ช่องคน = user · ช่องวันที่ = days (วันนี้ + N วัน · เวลาไทย) — ช่องสถานะ/เงินตั้งไม่ได้ (สถานะต้องผ่านประตู) */
+export type ChainSet = { col: string; user?: ChainPerson; days?: number };
 export type ChainActType = ChainAction["type"];
 export const CHAIN_ACT_TYPES: Record<ChainActType, { th: string; en: string; icon: string; color: string; undo: boolean }> = {
   status: { th: "เปลี่ยนสถานะใบที่ผูกกัน", en: "Change linked documents' status", icon: "i:arrows-exchange", color: "#7c3aed", undo: true },
   notify: { th: "แจ้งเตือน", en: "Notify", icon: "i:bell", color: "#f59e0b", undo: false },
   task: { th: "สร้างงาน", en: "Create a task", icon: "i:checklist", color: "#0284c7", undo: true },
   note: { th: "เพิ่มความเห็นในใบ", en: "Add a comment", icon: "i:message-circle", color: "#059669", undo: false },
+  field: { th: "ตั้งค่าช่อง", en: "Set fields", icon: "i:user-check", color: "#0d9488", undo: true },
 };
+/** ช่องที่ "ตั้งค่าช่อง" เลือกได้ของเอกสาร: ช่องคน + ช่องวันที่ (ไม่รวมสถานะ/เงิน) */
+export const settableFields = (doc: EvDoc): [string, { th: string; en: string; type: "user" | "date" }][] =>
+  Object.entries(EV_DOCS[doc].fields).filter(([, f]) => f.type === "user" || f.type === "date").map(([k, f]) => [k, { th: f.th, en: f.en, type: f.type as "user" | "date" }]);
+
+/** เริ่มจากเวลา (แทน/ร่วมกับ "เมื่อ"): idle = ใบที่ไม่มีใครแก้เกิน X วัน (ยังไม่ปิด) · daily = ทุกวันเวลานี้ กับใบที่ยังไม่ปิด (เวลาไทย) */
+export type ChainTime = { kind: "idle"; doc: EvDoc; days: number } | { kind: "daily"; doc: EvDoc; at: string };
+/** รอก่อนทำ: นาที (0 = ทำทันที) · ยกเลิกถ้าระหว่างรอสถานะใบเปลี่ยน */
+export type ChainWait = { minutes: number; cancel_if_changed: boolean };
+/** ข้อจำกัด: ทำครั้งเดียวต่อใบ · ทำเฉพาะเวลาทำงาน (จ.-ส. 08:00-18:00 · นอกเวลา = เลื่อนไปเช้าวันทำงานถัดไป) · ทำไม่สำเร็จ แจ้งเจ้าของกฎในระบบ */
+export type ChainLimitsOpt = { once?: boolean; work_hours?: boolean; notify_fail?: boolean };
+export const WAIT_PRESETS: { minutes: number; th: string; en: string }[] = [
+  { minutes: 0, th: "ทำทันที", en: "Right away" }, { minutes: 30, th: "รอ 30 นาที", en: "Wait 30 minutes" }, { minutes: 120, th: "รอ 2 ชั่วโมง", en: "Wait 2 hours" },
+  { minutes: 480, th: "รอ 8 ชั่วโมง", en: "Wait 8 hours" }, { minutes: 1440, th: "รอ 1 วัน", en: "Wait 1 day" }, { minutes: 2880, th: "รอ 2 วัน", en: "Wait 2 days" }, { minutes: 4320, th: "รอ 3 วัน", en: "Wait 3 days" },
+];
+export const WORK_HOURS = { from: 8, to: 18, days: [1, 2, 3, 4, 5, 6] } as const;
+const BKK = 7 * 3600_000;
+/** อยู่ในเวลาทำงานไหม (เวลาไทย) */
+export const inWorkHours = (now = Date.now()): boolean => { const d = new Date(now + BKK); const h = d.getUTCHours(); return (WORK_HOURS.days as readonly number[]).includes(d.getUTCDay()) && h >= WORK_HOURS.from && h < WORK_HOURS.to; };
+/** เวลาเริ่มงานถัดไป (ms) — อยู่ในเวลาทำงานแล้ว = now */
+export function nextWorkStart(now = Date.now()): number {
+  if (inWorkHours(now)) return now;
+  const d = new Date(now + BKK);
+  for (let i = 0; i < 8; i++) {
+    const day = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + i, WORK_HOURS.from) - BKK);
+    if (day.getTime() > now && (WORK_HOURS.days as readonly number[]).includes(new Date(day.getTime() + BKK).getUTCDay())) return day.getTime();
+  }
+  return now;
+}
 /** ใบที่มีช่องความเห็นให้ระบบเขียนลงได้ */
 export const NOTE_DOCS: Partial<Record<EvDoc, { table: string; idCol: string; extra?: Record<string, string> }>> = {
   ds: { table: "design_sheet_comments", idCol: "sheet_id" },
@@ -117,6 +151,7 @@ export type ChainRule = {
   owner?: { id: string; name: string };
   /** แปลงมาจากกฎแบบเดิม (เหตุผลภาษาคน) */
   converted?: string;
+  time?: ChainTime; wait?: ChainWait; limits?: ChainLimitsOpt;
   updated_at?: string; deleted_at?: string;
 };
 export const CHAIN_LIMITS = { when: 6, conds: 10, then: 8, depth: 3 } as const;
@@ -130,6 +165,14 @@ const person = (v: unknown): ChainPerson | undefined => {
 };
 export const newActId = () => `a${Math.random().toString(36).slice(2, 9)}`;
 
+function cleanTime(v: unknown): ChainTime | undefined {
+  const o = (v ?? null) as Record<string, unknown> | null;
+  if (!o || !(typeof o.doc === "string" && o.doc in EV_DOCS)) return undefined;
+  const doc = o.doc as EvDoc;
+  if (o.kind === "idle") return { kind: "idle", doc, days: Math.max(1, Math.min(90, Math.round(Number(o.days) || 3))) };
+  if (o.kind === "daily") { const at = typeof o.at === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(o.at) ? o.at : "08:00"; return { kind: "daily", doc, at }; }
+  return undefined;
+}
 function cleanCond(v: unknown): ChainCond | null {
   const o = (v ?? {}) as Record<string, unknown>;
   if (o.type === "siblings") return isChainDoc(o.via) && typeof o.status === "string" ? { type: "siblings", via: o.via, status: o.status.slice(0, 30) } : null;
@@ -164,6 +207,17 @@ function cleanAct(v: unknown): ChainAction | null {
       return { id, type: "task", mode, title: s(o.title, 160) ?? "", ...(a ? { assignee: a } : {}), due_days: Math.max(0, Math.min(90, Math.round(Number(o.due_days) || 0))) };
     }
     case "note": return { id, type: "note", mode, text: s(o.text, 1000) ?? "" };
+    case "field": {
+      const sets = (Array.isArray(o.sets) ? o.sets : []).map((x): ChainSet | null => {
+        const z = (x ?? {}) as Record<string, unknown>, col = s(z.col, 60);
+        if (!col) return null;
+        const u = person(z.user);
+        if (u) return { col, user: u };
+        const n = Number(z.days);
+        return Number.isFinite(n) ? { col, days: Math.max(-30, Math.min(365, Math.round(n))) } : { col };
+      }).filter((x): x is ChainSet => !!x).slice(0, 6);
+      return { id, type: "field", mode, sets };
+    }
   }
   return null;
 }
@@ -194,13 +248,20 @@ export function cleanChains(raw: unknown, now = Date.now(), trashDays = 30): Cha
       then = (Array.isArray(r.then) ? r.then : []).map(cleanAct).filter((a): a is ChainAction => !!a).slice(0, CHAIN_LIMITS.then);
       const ids = new Set<string>();
       then = then.map((a) => { const aid = ids.has(a.id) ? newActId() : a.id; ids.add(aid); return { ...a, id: aid }; });
-      if (!when.length || !then.length) continue;
+      if ((!when.length && !cleanTime(r.time)) || !then.length) continue;
     }
+    const time = cleanTime(r.time);
+    const w0 = (r.wait ?? null) as Record<string, unknown> | null;
+    const wm = w0 ? Math.max(0, Math.min(60 * 24 * 14, Math.round(Number(w0.minutes) || 0))) : 0;
+    const wait: ChainWait | undefined = wm > 0 ? { minutes: wm, cancel_if_changed: w0?.cancel_if_changed !== false } : undefined;
+    const l0 = (r.limits ?? {}) as Record<string, unknown>;
+    const limits: ChainLimitsOpt = { ...(l0.once === true ? { once: true } : {}), ...(l0.work_hours === true ? { work_hours: true } : {}), ...(l0.notify_fail === true ? { notify_fail: true } : {}) };
     const o = (r.owner ?? null) as Record<string, unknown> | null;
     const owner = o && typeof o.id === "string" && typeof o.name === "string" ? { id: o.id.slice(0, 60), name: o.name.slice(0, 80) } : undefined;
     out.push({
       id, title: s(r.title, 120) ?? "", ...(s(r.title_en, 120) ? { title_en: s(r.title_en, 120) } : {}), on: r.on === true,
       when, if: iff, then,
+      ...(time ? { time } : {}), ...(wait ? { wait } : {}), ...(Object.keys(limits).length ? { limits } : {}),
       ...(owner ? { owner } : {}), ...(converted ? { converted } : {}),
       ...(s(r.updated_at, 40) ? { updated_at: s(r.updated_at, 40) } : {}), ...(deleted ? { deleted_at: deleted } : {}),
     });
@@ -229,11 +290,27 @@ export function actionLabel(a: ChainAction, t: Tr = TH): string {
     case "notify": return t(`แจ้ง ${a.channels.map((c) => EV_CHANNELS[c].th).join("/") || "—"}`, `Notify ${a.channels.map((c) => EV_CHANNELS[c].en).join("/") || "—"}`);
     case "task": return t(`สร้างงาน “${a.title || "—"}”`, `Create task “${a.title || "—"}”`);
     case "note": return t("เพิ่มความเห็นในใบ", "Add a comment");
+    case "field": return t(`ตั้งค่า ${a.sets.map((x) => setLabel(x, TH)).join(", ") || "—"}`, `Set ${a.sets.map((x) => setLabel(x, (_a, b) => b)).join(", ") || "—"}`);
   }
 }
+function setLabel(x: ChainSet, t: Tr): string {
+  const doc = (Object.keys(EV_DOCS) as EvDoc[]).find((d) => EV_DOCS[d].fields[x.col]);
+  const f = doc ? EV_DOCS[doc].fields[x.col] : undefined;
+  const name = f ? t(f.th, f.en) : x.col;
+  if (x.user) return `${name} = ${x.user.name}`;
+  if (x.days != null) return `${name} = ${x.days >= 0 ? "+" : ""}${x.days} ${t("วัน", "days")}`;
+  return name;
+}
+/** "เริ่มจากเวลา" เป็นประโยค */
+export function timeLabel(tm: ChainTime, t: Tr = TH): string {
+  const D = EV_DOCS[tm.doc];
+  return tm.kind === "idle" ? t(`${D.th}ไม่มีความเคลื่อนไหว ${tm.days} วัน`, `${D.en} untouched for ${tm.days} days`) : t(`ทุกวัน ${tm.at} (${D.th}ที่ยังไม่ปิด)`, `Every day at ${tm.at} (open ${D.en.toLowerCase()})`);
+}
+/** ทุกอย่างที่ทำให้กฎเริ่ม (เหตุการณ์ + เวลา) */
+export const startLabels = (r: Pick<ChainRule, "when" | "time">, t: Tr = TH): string[] => [...r.when.map((e) => eventLabel(e, t)), ...(r.time ? [timeLabel(r.time, t)] : [])];
 /** ชื่อกฎ (ว่าง = สร้างจากเงื่อนไข) */
-export function chainLabel(r: Pick<ChainRule, "when" | "then">, t: Tr = TH): string {
-  const w = r.when.map((e) => eventLabel(e, t)).join(t(" หรือ ", " or "));
+export function chainLabel(r: Pick<ChainRule, "when" | "then"> & { time?: ChainTime }, t: Tr = TH): string {
+  const w = startLabels(r, t).join(t(" หรือ ", " or "));
   return `${w} → ${r.then.map((a) => actionLabel(a, t)).join(", ")}`;
 }
 
@@ -246,6 +323,7 @@ export function chainOutputs(r: ChainRule): Out[] {
     if (a.type === "status") out.push({ doc: a.doc, kind: "status", status: a.status }, { doc: a.doc, kind: "update" });
     if (a.type === "task") out.push({ doc: "task", kind: "create" });
     if (a.type === "note") for (const w of r.when) if (NOTE_DOCS[w.doc]) out.push({ doc: w.doc, kind: "comment" });
+    if (a.type === "field") for (const w of r.when) out.push({ doc: w.doc, kind: "update" });
   }
   return out;
 }
@@ -272,13 +350,13 @@ export function chainLoop(rules: ChainRule[]): ChainRule[] {
 export const chainCycle = (rules: ChainRule[]): ChainRule | null => chainLoop(rules)[0] ?? null;
 
 /** ชนิดเอกสารของเหตุการณ์ "เมื่อ" ที่ผูกกับใบอื่นได้ */
-const chainDocsOf = (r: Pick<ChainRule, "when">): EvDoc[] => [...new Set(r.when.map((w) => w.doc))];
+export const chainDocsOf = (r: Pick<ChainRule, "when"> & { time?: ChainTime }): EvDoc[] => [...new Set([...r.when.map((w) => w.doc), ...(r.time ? [r.time.doc] : [])])];
 
 /** ปัญหาของกฎ (ภาษาคน) · [] = พร้อมใช้ — เรื่องวนเป็นแค่คำเตือน (chainLoop) ระบบมีตัวกันตอนทำงานอีกชั้น */
 export function chainProblems(r: ChainRule, _all: ChainRule[] = [], t: Tr = TH): string[] {
   const out: string[] = [];
   const docs = chainDocsOf(r);
-  if (!r.when.length) out.push(t("ยังไม่ได้เลือก “เมื่อ”", "Pick at least one “When”"));
+  if (!r.when.length && !r.time) out.push(t("ยังไม่ได้เลือก “เมื่อ”", "Pick at least one “When”"));
   if (!r.then.length) out.push(t("ยังไม่ได้เลือก “ให้ทำ”", "Pick at least one action"));
   const notLinked = (x: ChainDoc) => docs.filter((d) => !isChainDoc(d) || d === x || !linked(d, x));
   for (const c of r.if.items) {
@@ -303,6 +381,14 @@ export function chainProblems(r: ChainRule, _all: ChainRule[] = [], t: Tr = TH):
       else if ((a.channels.includes("app") || a.channels.includes("email")) && !a.users.length && !a.who) out.push(t("แจ้งเตือน: ยังไม่ได้เลือกคนรับ", "Notify: pick recipients"));
     }
     if (a.type === "task" && !a.title) out.push(t("สร้างงาน: ใส่ชื่องาน", "Create task: add a title"));
+    if (a.type === "field") {
+      if (!a.sets.length) out.push(t("ตั้งค่าช่อง: เลือกอย่างน้อย 1 ช่อง", "Set fields: pick a field"));
+      for (const x of a.sets) {
+        const bad = docs.filter((d) => !settableFields(d).some(([k]) => k === x.col));
+        if (bad.length) out.push(t(`ตั้งค่าช่อง: ${bad.map((d) => EV_DOCS[d].th).join(", ")} ไม่มีช่องนี้`, `Set fields: ${bad.map((d) => EV_DOCS[d].en).join(", ")} has no such field`));
+        else if (!x.user && x.days == null) out.push(t("ตั้งค่าช่อง: ยังไม่ได้ใส่ค่า", "Set fields: add a value"));
+      }
+    }
     if (a.type === "note") {
       if (!a.text) out.push(t("เพิ่มความเห็น: ใส่ข้อความ", "Comment: add text"));
       const bad = docs.filter((d) => !NOTE_DOCS[d]);
@@ -360,3 +446,35 @@ export const BUILTIN_AUTOMATIONS: { th: string; en: string; where: string; docs:
   { th: "รับของครบ → ใบสั่งซื้อเป็น “รับครบ”", en: "All goods received → purchase order fully received", where: "app/api/purchasing/goods-receipt", docs: ["gr", "po"] },
   { th: "ยกเลิกใบสั่งผลิต → เตือนใบขอซื้อที่ยังผูกอยู่ (ไม่ยกเลิกเอง)", en: "Production order cancelled → warns linked purchase requests (no auto-cancel)", where: "app/api/mo/bulk-status", docs: ["mo", "pr"] },
 ];
+
+// ── แบบสำเร็จ (ข้อ A) — กดเดียวได้กฎ แล้วค่อยแก้ · docs = ขึ้นในป๊อปขั้นงานของเอกสารนี้ (ว่าง = ทุกเอกสาร) ──
+export type ChainTemplate = { id: string; th: string; en: string; docs?: EvDoc[]; make: (doc: EvDoc) => Pick<ChainRule, "title" | "title_en" | "when" | "if" | "then"> & Partial<Pick<ChainRule, "time" | "wait" | "limits">> };
+const nid = () => newActId();
+export const CHAIN_TEMPLATES: ChainTemplate[] = [
+  { id: "idle3", th: "ไม่มีความเคลื่อนไหว 3 วัน → แจ้งคนดูแล", en: "Untouched 3 days → tell the owner",
+    make: (doc) => ({ title: `${EV_DOCS[doc].th}ค้าง 3 วัน → แจ้งคนดูแล`, title_en: `${EV_DOCS[doc].en} stuck 3 days → tell the owner`, when: [], time: { kind: "idle", doc, days: 3 }, if: { join: "and", items: [] },
+      then: [{ id: nid(), type: "notify", mode: "auto", channels: ["app"], users: [], who: { rels: EV_DOCS[doc].ownerCol ? ["owner"] : ["creator"] }, title: `${EV_DOCS[doc].th} {เลขที่} ไม่มีความเคลื่อนไหว 3 วัน` }], limits: { once: true, work_hours: true } }) },
+  { id: "overdue_task", th: "เกินกำหนด → สร้างงานตามเรื่อง", en: "Overdue → create a follow-up task",
+    make: (doc) => ({ title: `${EV_DOCS[doc].th}เกินกำหนด → สร้างงานตาม`, title_en: `${EV_DOCS[doc].en} overdue → follow-up task`, when: [{ doc, kind: "overdue", days: 0, ...(EV_DOCS[doc].dueCols[0] ? { date_col: EV_DOCS[doc].dueCols[0] } : {}) }], if: { join: "and", items: [] },
+      then: [{ id: nid(), type: "task", mode: "auto", title: "ตาม {เอกสาร} {เลขที่} (เกินกำหนด)", due_days: 1 }], limits: { once: true } }) },
+  { id: "daily_remind", th: "ทุกเช้า 08:00 → แจ้งใบที่ยังค้าง", en: "Every morning 08:00 → remind open ones",
+    make: (doc) => ({ title: `ทุกเช้า: เตือน${EV_DOCS[doc].th}ที่ยังไม่ปิด`, title_en: `Every morning: remind open ${EV_DOCS[doc].en.toLowerCase()}`, when: [], time: { kind: "daily", doc, at: "08:00" }, if: { join: "and", items: [] },
+      then: [{ id: nid(), type: "notify", mode: "auto", channels: ["app"], users: [], who: { rels: EV_DOCS[doc].ownerCol ? ["owner"] : ["creator"] }, title: `${EV_DOCS[doc].th} {เลขที่} ยังไม่ปิด` }] }) },
+  { id: "qt_expire", th: "ใบเสนอราคาเกินยืนราคา → แจ้งพนักงานขาย", en: "Quotation past validity → tell sales", docs: ["qt"],
+    make: () => ({ title: "ใบเสนอราคาหมดยืนราคา → แจ้งพนักงานขาย", title_en: "Quotation expired → tell sales", when: [{ doc: "qt", kind: "overdue", days: 0, date_col: "valid_until" }], if: { join: "and", items: [{ type: "field", col: "status", op: "eq", value: "sent" }] },
+      then: [{ id: nid(), type: "notify", mode: "auto", channels: ["app"], users: [], who: { rels: ["creator"] }, title: "ใบเสนอราคา {เลขที่} เลยวันยืนราคาแล้ว" }], limits: { once: true } }) },
+  { id: "mo_all_done", th: "ใบสั่งผลิตปิดครบทุกใบ → แจ้งฝ่ายขาย", en: "All production orders done → tell sales", docs: ["mo", "so"],
+    make: () => ({ title: "ใบสั่งผลิตของใบสั่งขายปิดครบ → แจ้งฝ่ายขาย", title_en: "All production orders done → tell sales", when: [{ doc: "mo", kind: "status", to: "done" }], if: { join: "and", items: [{ type: "siblings", via: "so", status: "done" }] },
+      then: [{ id: nid(), type: "notify", mode: "auto", channels: ["app"], users: [], who: { rels: ["creator"] }, title: "ใบสั่งผลิตของใบสั่งขายปิดครบแล้ว ({เลขที่})" }] }) },
+  { id: "dn_delivered", th: "ส่งของครบ → ใบขายเป็น “จัดส่งแล้ว” (รอยืนยัน)", en: "All delivered → invoice shipped (confirm)", docs: ["dn", "iv"],
+    make: () => ({ title: "ใบส่งของส่งครบ → ใบขายจัดส่งแล้ว", title_en: "All delivery notes delivered → invoice shipped", when: [{ doc: "dn", kind: "status", to: "delivered" }], if: { join: "and", items: [{ type: "siblings", via: "iv", status: "delivered" }] },
+      then: [{ id: nid(), type: "status", mode: "confirm", doc: "iv", status: "shipped" }] }) },
+  { id: "bn_paid", th: "ใบวางบิลชำระแล้ว → ใบขาย “ปิดแล้ว”", en: "Billing note paid → invoice completed", docs: ["bn", "iv"],
+    make: () => ({ title: "ใบวางบิลชำระแล้ว → ปิดใบขาย", title_en: "Billing note paid → complete invoice", when: [{ doc: "bn", kind: "status", to: "paid" }], if: { join: "and", items: [] },
+      then: [{ id: nid(), type: "status", mode: "confirm", doc: "iv", status: "completed" }] }) },
+  { id: "so_task", th: "ใบสั่งขายยืนยัน → สร้างงานเตรียมผลิต", en: "Sales order confirmed → prep task", docs: ["so"],
+    make: () => ({ title: "ใบสั่งขายยืนยัน → สร้างงานเตรียมผลิต", title_en: "Sales order confirmed → prep task", when: [{ doc: "so", kind: "status", to: "confirmed" }], if: { join: "and", items: [] },
+      then: [{ id: nid(), type: "task", mode: "auto", title: "เตรียมผลิต {เลขที่}", due_days: 1 }], limits: { once: true } }) },
+];
+/** แบบสำเร็จที่ใช้กับเอกสารนี้ได้ (เฉพาะที่ผ่าน chainProblems) */
+export const templatesFor = (doc: EvDoc): ChainTemplate[] => CHAIN_TEMPLATES.filter((x) => (!x.docs || x.docs.includes(doc)) && (x.id !== "overdue_task" || EV_DOCS[doc].dueCols.length > 0));
