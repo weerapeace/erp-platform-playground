@@ -49,9 +49,11 @@ select r.role_key, r.permission_key from (values
 ) as r(role_key, permission_key)
 on conflict (role_key, permission_key) do nothing;
 
--- 4) เมนู: แอปขายออนไลน์ หมวดงานขายออนไลน์ ต่อจากโปรโมชันทุกร้าน
-insert into public.erp_menu_items (label, label_en, href, icon, app_keys, section, section_order, sort_order, permission_key)
+-- 4) เมนู: แอปช่องทางขาย หมวด "ยอดขาย & โปร" ต่อจากโปรโมชัน (เจ้าของสั่ง 2026-12-13: หาไม่เจอ → ย้ายมาอยู่กับโปรโมชัน)
+insert into public.erp_menu_items (label, label_en, href, icon, app_keys, section, section_order, sort_order, permission_key, app_overrides, search_keywords)
 select * from (values
-  ('ของแถมตามยอด', 'Free gifts by spend', '/master/gift-rules', 'i:gift', array['marketplace']::text[], 'งานขายออนไลน์', 20, 42, 'gift_rules.view')
-) as v(label, label_en, href, icon, app_keys, section, section_order, sort_order, permission_key)
+  ('ของแถมตามยอด', 'Free gifts by spend', '/master/gift-rules', 'i:gift', array['marketplace']::text[], 'งานขายออนไลน์', 20, 42, 'gift_rules.view',
+   '{"marketplace":{"sort":165,"label":"ของแถมตามยอด","label_en":"Free gifts by spend","section":"ยอดขาย & โปร"}}'::jsonb,
+   array['ของแถม','แถม','ของแจก','gift','free gift','ยอดซื้อ','ขั้นบันได']::text[])
+) as v(label, label_en, href, icon, app_keys, section, section_order, sort_order, permission_key, app_overrides, search_keywords)
 where not exists (select 1 from public.erp_menu_items m where m.href = v.href);
