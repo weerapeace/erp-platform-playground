@@ -25,7 +25,7 @@ import type { QuoteLine, QuoteDetail } from "../../../quotations/route";
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-type LineIn = { product_name?: string; variation?: string | null; unit_price?: number | null; qty?: number | null; sku?: string | null; product_id?: string | null };
+type LineIn = { product_name?: string; variation?: string | null; unit_price?: number | null; qty?: number | null; sku?: string | null; product_id?: string | null; image_key?: string | null; ds_quote_id?: string | null };
 type Body = {
   target?: string;
   customer?: { id?: string; name?: string | null; code?: string | null } | null;
@@ -72,6 +72,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     unit: "ชิ้น",
     unit_price: l.unit_price != null ? Number(l.unit_price) : 0,
     note: l.variation?.trim() || null,
+    image_key: (l.image_key ?? "").trim() || null,      // รูปที่เลือกจากใบงาน
+    ds_quote_id: (l.ds_quote_id ?? "").trim() || null,  // ช่องรอบเสนอราคาที่บรรทัดนี้มาจาก
   }));
 
   const actor = user?.email ?? null;
@@ -110,6 +112,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     id: l.id, product_id: l.product_id ?? null, sku: l.sku, product_name: l.product_name,
     qty: l.qty, unit: l.unit, unit_price: l.unit_price,
     discount_type: l.discount_type, discount_value: l.discount_value, tax_code: l.tax_code ?? null, note: l.note ?? null,
+    image_key: l.image_key ?? null, ds_quote_id: l.ds_quote_id ?? null,   // เดิมรูปของบรรทัดเก่าหายตอนหย่อนเพิ่ม — เก็บไว้
   })), ...newLines];
 
   const { data, error } = await client.rpc("erp_playground_quote_update", {

@@ -61,7 +61,9 @@ const byQty = (a: number | null, b: number | null) => (a == null ? 1 : b == null
 type Size = { key: string; label: string };
 type Batch = { batch: number; part: number; quotes: DesignSheetQuote[]; date: string | null; note: string | null; sizes: string[]; qtys: (number | null)[]; status: string | "mixed" };
 
-export function QuoteRounds({ sheetId, quotes, sizes, sizeLabel, currentCost, orderQtyFor, canEdit, costDirty, saveCost, onReload, onOpenVersions, onSendToQuotation, compact = false, pricingHelper = false, linkedSkus = [] }: {
+export function QuoteRounds({ sheetId, quotes, sizes, sizeLabel, currentCost, orderQtyFor, canEdit, costDirty, saveCost, onReload, onOpenVersions, onSendToQuotation, onQuoteFromBatch, compact = false, pricingHelper = false, linkedSkus = [] }: {
+  /** ⋮ ของการ์ด → "ทำใบเสนอราคาจากครั้งนี้" (เปิดป๊อปทำใบในใบงาน ดึงราคาครั้งนี้เป็นแถว · เจ้าของเลือก 2026-12-13) */
+  onQuoteFromBatch?: (batch: number) => void;
   /** SKU ของใบ/ใต้ Parent ของใบ — ให้ติ๊กเลือกแทนพิมพ์สี (เจ้าของขอ 2026-11-20) */
   linkedSkus?: DesignSheetLinkedSku[];
   sheetId: string;
@@ -210,7 +212,7 @@ export function QuoteRounds({ sheetId, quotes, sizes, sizeLabel, currentCost, or
           </div>
           <div className="flex flex-wrap gap-1">
             {pricingHelper && <button type="button" onClick={() => setHelperOpen(true)} className="h-7 px-2.5 text-xs border border-emerald-300 text-emerald-700 rounded-md hover:bg-emerald-50 whitespace-nowrap inline-flex items-center gap-1" title={t("บวกกำไรจากต้นทุน · เทียบงานอื่นในแบรนด์ · ปัดราคา · VAT · ย้อนจากงบลูกค้า", "Markup on cost · compare jobs in this brand · rounding · VAT · from budget")}><Icon value="i:calculator" className="text-[14px]" />{t("ตัวช่วยตั้งราคา", "Pricing helper")}</button>}
-            {onSendToQuotation && <button type="button" onClick={onSendToQuotation} className="h-7 px-2.5 text-xs border border-indigo-300 text-indigo-700 rounded-md hover:bg-indigo-50 whitespace-nowrap inline-flex items-center gap-1"><Icon value="i:send" className="text-[14px]" />{t("ส่งไปใบเสนอราคา", "Send to quotation")}</button>}
+            {onSendToQuotation && <button type="button" onClick={onSendToQuotation} title={t("ทำใบเสนอราคาในใบงานนี้เลย — ดึงรายการ+รูปจากใบล่าสุด หรือราคาจากรอบล่าสุด", "Make a quotation right here — prefilled from the latest quotation or price round")} className="h-7 px-2.5 text-xs border border-indigo-300 text-indigo-700 rounded-md hover:bg-indigo-50 whitespace-nowrap inline-flex items-center gap-1"><Icon value="i:send" className="text-[14px]" />{t("ทำใบเสนอราคา", "Make quotation")}</button>}
             <button type="button" onClick={() => { setAddFrom(null); setAddOpen(true); }} disabled={formOpen} title={editKey ? t("บันทึกหรือยกเลิกการแก้ไขก่อน", "Save or cancel the edit first") : undefined} className="h-7 px-2.5 text-xs bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-50 whitespace-nowrap">{t("＋ ครั้งที่", "＋ Round")} {Math.max(0, ...batches.map((x) => x.batch)) + 1}</button>
           </div>
         </div>
@@ -307,6 +309,11 @@ export function QuoteRounds({ sheetId, quotes, sizes, sizeLabel, currentCost, or
                         <button type="button" disabled={formOpen} className={`${item} text-blue-700`} title={t("เปิดฟอร์มครั้งใหม่ โดยใส่ไซส์/ขั้นจำนวน/ราคาของครั้งนี้มาให้แก้ต่อ (ต่อรองรอบถัดไป)", "Open a new round prefilled with this round's sizes/quantity tiers/prices (for the next negotiation)")}
                           onClick={() => { close(); setAddFrom(b); setAddOpen(true); }}>
                           <Icon value="i:copy" className="text-[15px]" />{t("คัดลอกเป็นครั้งใหม่", "Copy as new round")}</button>
+                        {onQuoteFromBatch && (
+                          <button type="button" className={`${item} text-indigo-700`} title={t("เปิดป๊อปทำใบเสนอราคา ดึงราคาครั้งนี้เป็นแถว (แก้ในใบแล้วรอบนี้เปลี่ยนตาม)", "Open the quotation editor with this round's prices as rows (edits flow back)")}
+                            onClick={() => { close(); onQuoteFromBatch(b.batch); }}>
+                            <Icon value="i:send" className="text-[15px]" />{t("ทำใบเสนอราคาจากครั้งนี้", "Quotation from this round")}</button>
+                        )}
                         <div className="my-1 border-t border-slate-100" />
                         <button type="button" className={`${item} text-rose-600`} onClick={() => { close(); setDelBatch(b); }}>
                           <Icon value="i:trash" className="text-[15px]" />{t("ลบครั้งนี้", "Delete round")}</button>

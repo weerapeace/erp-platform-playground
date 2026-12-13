@@ -27,6 +27,8 @@ export type EditorLine = {
   tax_code?: string | null;
   /** สี/ตัวเลือก — พิมพ์ใต้ชื่อสินค้าบนเอกสาร (ใบเสนอราคาโชว์เป็น "สี/ตัวเลือก:") */
   note?: string;
+  /** ผูกช่องรอบเสนอราคาของใบงานออกแบบ — ส่งต่อไว้ไม่ให้หลุดตอนบันทึก (ไม่แสดงบนจอ) */
+  ds_quote_id?: string | null;
 };
 
 export type LineDraft = EditorLine;

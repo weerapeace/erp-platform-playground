@@ -24,6 +24,8 @@ export type QuoteLine = {
   note?:            string | null;
   /** รูปประกอบของบรรทัด (R2 key) — แนบเองจากคลังไฟล์ · ไม่มี = ใช้รูปของ SKU ที่ผูกไว้ */
   image_key?:       string | null;
+  /** ช่องรอบเสนอราคาของใบงานออกแบบที่บรรทัดนี้มาจาก (design_sheet_quotes.id) — แก้ราคาแล้วรอบราคาเปลี่ยนตาม · null = ไม่ผูก */
+  ds_quote_id?:     string | null;
 };
 
 export type QuoteListItem = {

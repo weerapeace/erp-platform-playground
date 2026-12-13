@@ -14,8 +14,13 @@
  *   ตัดแค่การผูก ตัวใบไม่ถูกลบ · ถามยืนยันก่อน · แจ้งผลมีปุ่ม "ย้อนกลับ" · ป้าย "ชื่อไม่ตรงงาน" = ชื่อสินค้าในใบไม่ตรงชื่อใบงาน
  * ข้อมูล: GET/POST /api/design-sheets/[id]/quotations · กติกา lib/design-sheet-quotations.ts
  * ของกลาง: MiniTable · Popover (เมนู ⋮) · askText (ถามเหตุผล) · useToast · state-views · apiFetch · openLink
+ *
+ * 🧾 ทำใบในใบงานเลย (เจ้าของเลือก 2026-12-13): ปุ่มหลัก "＋ ทำใบเสนอราคา" + กดเลขที่ใบ = ป๊อปตาราง (./sheet-quote-editor.tsx)
+ *   ตะกร้า (รวมหลายใบงาน) ย้ายไปเมนู ⋮ ที่หัวแผง · Ctrl/คลิกกลางที่เลขที่ใบ = เปิดหน้าเต็มในแท็บใหม่เหมือนเดิม
+ *   openRequest = หน้าแม่สั่งเปิด (เช่น ปุ่มในรอบเสนอราคา) — เปลี่ยน n = เปิดใหม่
  */
 import { useCallback, useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import { ERPModal } from "@/components/modal";
 import { Icon } from "@/components/icon";
 import { MiniTable, type MiniColumn } from "@/components/mini-table";
@@ -27,18 +32,33 @@ import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
 import { apiFetch } from "@/lib/api";
 import { openLink } from "@/lib/open-link";
-import { EmbedModal } from "@/components/embed-modal";
 import { guessSkuForLine, isQuoteOpen, quoteChainIds, quoteConfirmPlan, quoteFailAction, QUOTE_STATUS_CLS, QUOTE_STATUS_TH, type QuoteConfirmPlan, type QuoteLineSkuMap, type SheetQuotation } from "@/lib/design-sheet-quotations";
 import { SearchableSelect } from "@/components/searchable-select";
 import { SkuPicker, type SkuPickerValue } from "@/components/pickers";
 import type { DesignSheetLinkedSku } from "@/app/api/design-sheets/[id]/route";
 import type { QuoteLine } from "@/app/api/quotations/route";
+import type { DesignSheetQuote } from "@/app/api/design-sheets/[id]/quotes/route";
+import type { QuoteEditorTarget } from "./sheet-quote-editor";
+// ป๊อปทำ/ดูใบเสนอราคา — โหลดตอนกดเปิด (หน้าใบงานไม่หนักขึ้น)
+const SheetQuoteEditor = dynamic(() => import("./sheet-quote-editor").then((m) => m.SheetQuoteEditor), { ssr: false });
 
 const fmtBaht = (n: number) => n.toLocaleString("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fmtDate = (d: string | null) => { if (!d) return "—"; const x = new Date(d); return Number.isNaN(x.getTime()) ? d : x.toLocaleDateString(tr("th-TH", "en-GB"), { day: "numeric", month: "short", year: "2-digit" }); };
 
-export function SheetQuotations({ sheetId, canEdit, refreshKey, cartId, onUseAsCart, onSend, onChanged, compact = false, linkedSkus = [], onCreateSku }: {
+export function SheetQuotations({ sheetId, canEdit, refreshKey, cartId, onUseAsCart, onSend, onChanged, compact = false, linkedSkus = [], onCreateSku,
+  sheetName = "", productCode = null, quotes, sizes, sizeLabel, openRequest, onRoundsChanged }: {
   sheetId: string;
+  /** ชื่อใบงาน / รหัส Parent — ตั้งต้นชื่อรายการ/รหัสในใบใหม่ */
+  sheetName?: string;
+  productCode?: string | null;
+  /** รอบเสนอราคา (ดึงเป็นแถว + แก้ราคาแล้วรอบราคาเปลี่ยนตาม) — ไม่ส่ง = ไม่มีส่วนนี้ */
+  quotes?: DesignSheetQuote[];
+  sizes?: { key: string; label: string }[];
+  sizeLabel?: (code: string | null) => string;
+  /** หน้าแม่สั่งเปิดป๊อปทำใบ (เปลี่ยน n = เปิดอีกครั้ง) */
+  openRequest?: { n: number; target: QuoteEditorTarget } | null;
+  /** ป๊อปเขียนกลับรอบราคาแล้ว — ให้หน้าแม่โหลดรอบราคาใหม่ */
+  onRoundsChanged?: () => void;
   canEdit: boolean;
   /** เปลี่ยนค่า = โหลดใหม่ (หลังหย่อนสินค้าเข้าใบเสนอราคา) */
   refreshKey?: number;
@@ -64,7 +84,8 @@ export function SheetQuotations({ sheetId, canEdit, refreshKey, cartId, onUseAsC
   const [busy, setBusy] = useState<string | null>(null);   // quotation_id ที่กำลังทำ
   const [confirmPlan, setConfirmPlan] = useState<QuoteConfirmPlan | null>(null);   // หน้าต่าง "ยืนยัน · ผ่าน"
   // กดเลขที่ใบ = เปิดใบเสนอราคาเป็นป๊อป (ของกลาง EmbedModal · เจ้าของขอ 2026-11-22) · Ctrl/คลิกกลาง = แท็บใหม่เหมือนเดิม · ปิดป๊อป = โหลดรายการใหม่ (เผื่อแก้ในป๊อป)
-  const [peek, setPeek] = useState<{ id: string; no: string } | null>(null);
+  const [editor, setEditor] = useState<QuoteEditorTarget | null>(null);
+  useEffect(() => { if (openRequest) setEditor(openRequest.target); }, [openRequest?.n]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const load = useCallback(async () => {
     setErr(null);
@@ -195,7 +216,7 @@ export function SheetQuotations({ sheetId, canEdit, refreshKey, cartId, onUseAsC
       cell: (q) => (
         <div className="min-w-0">
           <a href={openLink("/quotations", q.quotation_id)} target="_blank" rel="noopener noreferrer" title={t("เปิดใบเสนอราคา (Ctrl+คลิก = แท็บใหม่)", "Open quotation (Ctrl+click = new tab)")}
-            onClick={(e) => { if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); setPeek({ id: q.quotation_id, no: q.quote_number ?? t("ร่าง", "Draft") }); }}
+            onClick={(e) => { if (e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); setEditor({ kind: "open", quotationId: q.quotation_id }); }}
             className="font-semibold text-blue-700 hover:underline">{q.quote_number ?? t("ร่าง", "Draft")}</a>
           {q.quotation_id === cartId && <span className="ml-1 inline-flex items-center gap-0.5 rounded bg-indigo-50 px-1 text-[11px] text-indigo-600"><Icon value="i:basket" className="text-[11px]" />{t("ในตะกร้า", "In cart")}</span>}
           {(() => {
@@ -258,6 +279,10 @@ export function SheetQuotations({ sheetId, canEdit, refreshKey, cartId, onUseAsC
                 <>
                   <button type="button" className={`${menuItem} text-slate-700`} onClick={() => { close(); window.open(`/print/quotation/${q.quotation_id}`, "_blank", "noopener,noreferrer"); }}>
                     <Icon value="i:printer" className="text-[15px] text-slate-400" />{t("พิมพ์", "Print")}</button>
+                  {canEdit && (
+                    <button type="button" className={`${menuItem} text-blue-700`} onClick={() => { close(); setEditor({ kind: "new", fromQuotationId: q.quotation_id }); }}>
+                      <Icon value="i:copy" className="text-[15px]" />{t("ทำใบถัดไปจากใบนี้", "Next quotation from this")}</button>
+                  )}
                   {canCart && (
                     <button type="button" className={`${menuItem} text-indigo-700`} onClick={() => { close(); onUseAsCart(q.quotation_id); }}>
                       <Icon value="i:basket" className="text-[15px]" />{t("ทำต่อในตะกร้า", "Continue in the cart")}</button>
@@ -292,7 +317,14 @@ export function SheetQuotations({ sheetId, canEdit, refreshKey, cartId, onUseAsC
 
   return (
     <div className="mb-3 rounded-xl border border-slate-200 bg-white p-2.5">
-      {peek && <EmbedModal url={openLink("/quotations", peek.id)} title={t(`ใบเสนอราคา ${peek.no}`, `Quotation ${peek.no}`)} storageKey="dsd_quote_peek" onClose={() => { setPeek(null); void load(); }} />}
+      {editor && (
+        <SheetQuoteEditor key={editor.kind === "open" ? editor.quotationId : `new-${editor.fromQuotationId ?? ""}-${editor.fromBatch ?? ""}`}
+          sheetId={sheetId} sheetName={sheetName} productCode={productCode} target={editor} quotations={rows} quotes={quotes} sizes={sizes} sizeLabel={sizeLabel}
+          linkedSkus={linkedSkus} canEdit={canEdit} onClose={() => { setEditor(null); void load(); }}
+          onSaved={(_id, roundsChanged) => { onChanged?.(); void load(); if (roundsChanged) onRoundsChanged?.(); }}
+          onConfirm={canEdit ? (id) => { const p = quoteConfirmPlan(rows, id); if (p) setConfirmPlan(p); } : undefined}
+          onOpenCart={canEdit && onSend ? onSend : undefined} />
+      )}
       {confirmPlan && (
         <ConfirmQuoteDialog plan={confirmPlan} busy={busy === confirmPlan.pick.quotation_id} linkedSkus={linkedSkus}
           onCreateSku={onCreateSku ? () => { setConfirmPlan(null); onCreateSku(); } : undefined}
@@ -314,10 +346,26 @@ export function SheetQuotations({ sheetId, canEdit, refreshKey, cartId, onUseAsC
           </span>
         )}
         countUnit={t("ใบ", "docs")}
-        actions={canEdit && onSend ? (
-          <button type="button" onClick={onSend} className="h-7 whitespace-nowrap rounded-md bg-blue-600 px-2.5 text-[12px] text-white hover:bg-blue-700">{t("＋ ส่งไปใบเสนอราคา", "+ Send to quotation")}</button>
+        actions={canEdit ? (
+          <span className="inline-flex items-center gap-1">
+            <button type="button" onClick={() => setEditor({ kind: "new" })} className="h-7 whitespace-nowrap rounded-md bg-blue-600 px-2.5 text-[12px] text-white hover:bg-blue-700">{t("＋ ทำใบเสนอราคา", "+ New quotation")}</button>
+            {onSend && (
+              <Popover align="right" panelClassName="w-60 py-1"
+                trigger={(toggle, open) => (
+                  <button type="button" onClick={toggle} aria-label={t("คำสั่งอื่น", "More actions")} title={t("รวมกับงานอื่น (ตะกร้า)", "Combine with other jobs (cart)")}
+                    className={`inline-flex h-7 w-7 items-center justify-center rounded-md border text-slate-500 hover:bg-slate-50 ${open ? "border-slate-400 bg-slate-50" : "border-slate-200"}`}>
+                    <Icon value="i:dots-vertical" className="text-[15px]" />
+                  </button>
+                )}>
+                {(close) => (
+                  <button type="button" className={`${menuItem} text-indigo-700`} onClick={() => { close(); onSend(); }}>
+                    <Icon value="i:basket" className="text-[15px]" /><span>{t("รวมกับงานอื่น (ตะกร้า)", "Combine with other jobs (cart)")}<span className="block text-[11px] text-slate-400">{t("ใบเดียวหลายใบงาน/หลายสินค้า", "One quotation, several sheets/products")}</span></span></button>
+                )}
+              </Popover>
+            )}
+          </span>
         ) : undefined}
-        emptyText={t("ยังไม่มีใบเสนอราคาของงานนี้ — กด \"ส่งไปใบเสนอราคา\" เพื่อเริ่มใบแรก", "No quotation for this job yet — press \"Send to quotation\" to start one")}
+        emptyText={t("ยังไม่มีใบเสนอราคาของงานนี้ — กด \"＋ ทำใบเสนอราคา\" เพื่อเริ่มใบแรก", "No quotation for this job yet — press \"+ New quotation\" to start one")}
         dense
         hideToolbar
         layout={compact ? "cards" : "table"}

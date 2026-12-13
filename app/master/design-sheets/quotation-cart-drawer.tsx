@@ -103,6 +103,7 @@ export function QuotationCartDrawer({
         qty: Number(l.qty) || 0, unit: l.unit, unit_price: Number(l.unit_price) || 0,
         discount_type: l.discount_type, discount_value: l.discount_value, tax_code: l.tax_code ?? null, note: l.note ?? null,
         image_key: l.image_key ?? null,          // รูปประกอบของบรรทัด (ติดไปกับใบพิมพ์)
+        ds_quote_id: l.ds_quote_id ?? null,      // ผูกรอบเสนอราคาของใบงาน
       }));
       const res = await apiFetch(`/api/quotations/${cartId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lines: payload }) });
       const j = await res.json(); if (j.error) throw new Error(j.error);

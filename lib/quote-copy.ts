@@ -37,6 +37,7 @@ export function quoteCopyPayload(q: QuoteDetail, today: Date = new Date()) {
     discount_type: l.discount_type ?? "percent", discount_value: l.discount_value ?? 0,
     tax_code: l.tax_code ?? null, note: l.note ?? null,
     image_key: l.image_key ?? null,      // รูปที่แนบไว้ติดไปด้วย
+    ds_quote_id: l.ds_quote_id ?? null,  // ผูกรอบเสนอราคาของใบงานออกแบบ (ใบใหม่แทนใบเก่า = ยังผูกช่องเดิม)
   }));
   return { header, lines };
 }

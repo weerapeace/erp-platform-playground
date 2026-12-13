@@ -206,7 +206,7 @@ const lineView = (l: Line) => ({ sku: l.sku, name: l.name, qty: l.qty, unit: l.u
 
 // ───────────────────────── ใบเสนอราคา (ร่าง) ─────────────────────────
 const QT_LINK = () => `${appBaseUrl()}/quotations`;
-const QT_LINE_COLS = "product_id, sku, product_name, qty, unit, unit_price, discount_type, discount_value, tax_code, note, image_key, sort_order";
+const QT_LINE_COLS = "product_id, sku, product_name, qty, unit, unit_price, discount_type, discount_value, tax_code, note, image_key, ds_quote_id, sort_order";
 const QT_HEAD_COLS = "id, quote_number, status, customer_id, customer_name, customer_code, quote_date, valid_until, vat_rate, vat_included, header_discount_type, header_discount_value, shipping_fee, note, grand_total, currency";
 
 async function findQuote(ctx: AiConnectCtx, ref: string): Promise<Record<string, unknown> | null> {

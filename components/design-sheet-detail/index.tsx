@@ -1369,6 +1369,7 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
   const [bomPull, setBomPull] = useState(false);       // Wizard ดึงโครงจาก BOM → ตีราคา (คู่กลับ)
   const [toQuote, setToQuote] = useState(false);       // ส่งไปใบเสนอราคา (ระบบขาย)
   const [quoteBatch, setQuoteBatch] = useState<PresetQuoteLine[] | null>(null);   // ส่งเป็นชุดจากตารางตีราคาจากร้าน
+  const [qtReq, setQtReq] = useState<{ n: number; target: { kind: "new"; fromBatch?: number | null } } | null>(null);   // 🧾 สั่งเปิดป๊อปทำใบเสนอราคาในใบงาน (./sheet-quote-editor)
   const [cartId, setCartId] = useState<string | null>(null);   // ตะกร้าใบเสนอราคาปัจจุบัน
   const [cartLabel, setCartLabel] = useState<string | null>(null);
   const [cartRefresh, setCartRefresh] = useState(0);
@@ -3352,6 +3353,8 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
               <>
               {/* ใบเสนอราคาของงานนี้ (ระบบขาย) ทุกเวอร์ชัน + ไม่ผ่าน/เปิดใบใหม่แทน — components/design-sheet-detail/sheet-quotations.tsx */}
               <SheetQuotations sheetId={form.id} canEdit={canEdit} refreshKey={cartRefresh} cartId={cartId} linkedSkus={linkedSkus}
+                sheetName={form.name} productCode={form.parent_sku_codes?.[0] ?? null} quotes={quotes} sizes={costParentTabs.map((tb) => ({ key: tb.key, label: tb.label }))} sizeLabel={quoteSizeLabel}
+                openRequest={qtReq} onRoundsChanged={() => void loadCq(form.id!)}
                 onCreateSku={canCreate ? () => { setSkuWizardCode(""); setSkuWizard(true); } : undefined}
                 onUseAsCart={(qid) => { setCart(qid); bumpCart(); }} onChanged={bumpCart}
                 onSend={canEdit ? () => setToQuote(true) : undefined} />
@@ -3360,7 +3363,8 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
                 currentCost={totalForParent} orderQtyFor={orderQtyFor} canEdit={canEdit} costDirty={costDirty} saveCost={saveCost} pricingHelper={canSeeCost}
                 onReload={() => loadCq(form.id!)}
                 onOpenVersions={(a, b, parent) => { setVersionsInit({ a, b, parent }); setVersionsOpen(true); }}
-                onSendToQuotation={canEdit ? () => setToQuote(true) : undefined} />
+                onSendToQuotation={canEdit ? () => setQtReq((r) => ({ n: (r?.n ?? 0) + 1, target: { kind: "new" } })) : undefined}
+                onQuoteFromBatch={canEdit ? (b) => setQtReq((r) => ({ n: (r?.n ?? 0) + 1, target: { kind: "new", fromBatch: b } })) : undefined} />
               </>
             )}
             </div>

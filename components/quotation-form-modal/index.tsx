@@ -74,6 +74,7 @@ export const quoteLinesToEditor = (lines: QuoteFormLine[]): EditorLine[] => line
   discount_value: l.discount_value ?? 0,
   tax_code: l.tax_code ?? null,
   note: l.note ?? "",
+  ds_quote_id: l.ds_quote_id ?? null,
 }));
 
 const formFromQuote = (q: QuoteFormSource): FormState => ({
@@ -150,6 +151,7 @@ export function QuotationFormModal({ open, quote, defaultSalePerson = "", actor,
         discount_type: l.discount_type, discount_value: l.discount_value,
         tax_code: l.tax_code, note: l.note,
         image_key: l.image_key ?? null,   // รูปที่แนบเอง (ติดไปกับใบพิมพ์)
+        ds_quote_id: l.ds_quote_id ?? null,   // ผูกรอบเสนอราคาของใบงาน (ไม่ให้หลุดตอนแก้จากหน้านี้)
       }));
       const url = editingId ? `/api/quotations/${editingId}` : "/api/quotations";
       const method = editingId ? "PATCH" : "POST";
