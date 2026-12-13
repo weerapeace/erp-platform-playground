@@ -168,8 +168,10 @@ export function useFloatPos(open: boolean, ref: RefObject<HTMLElement | null>, p
 }
 
 export function SearchableMultiSelect({
-  values, options, onChange, placeholder: placeholderProp, disabled, className, buttonClassName, maxChips = 2, highlight, highlightLabel, onCreate,
+  values, options, onChange, placeholder: placeholderProp, disabled, className, buttonClassName, maxChips = 2, highlight, highlightLabel, onCreate, removable,
 }: {
+  /** ป้ายที่เลือกมีปุ่ม × เอาออกได้ทันทีโดยไม่ต้องเปิดรายการ (ของกลาง Choice use="many" · 2026-12-13) */
+  removable?: boolean;
   values: string[];
   options: SelectOption[];
   onChange: (v: string[]) => void;
@@ -213,6 +215,12 @@ export function SearchableMultiSelect({
             <span key={v} className="inline-flex max-w-[11rem] items-center gap-1 truncate rounded-full bg-violet-50 px-2 py-0.5 text-xs text-violet-700">
               <span className="truncate">{labelOf(v)}</span>
               {hlSet.has(v) && <span className="rounded-full bg-amber-100 px-1 text-[10px] text-amber-800">{hl}</span>}
+              {removable && !disabled && (
+                <span role="button" tabIndex={0} aria-label={t(`เอา ${labelOf(v)} ออก`, `Remove ${labelOf(v)}`)}
+                  onClick={(e) => { e.stopPropagation(); onChange(values.filter((x) => x !== v)); }}
+                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); onChange(values.filter((x) => x !== v)); } }}
+                  className="-mr-1 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[11px] leading-none text-violet-500 hover:bg-violet-200 hover:text-violet-800">×</span>
+              )}
             </span>
           )) : <span className="text-slate-400">{placeholder}</span>}
           {values.length > maxChips && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">+{values.length - maxChips}</span>}

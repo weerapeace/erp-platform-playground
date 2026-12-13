@@ -231,12 +231,13 @@ export const defaultTv = (): EvTvSpec => ({ secs: 10, tone: "info", sound: true 
 
 // ── ข้อความ (ข้อ 4) ──
 export type EvChannel = "app" | "line" | "email" | "discord" | "tv";
-export const EV_CHANNELS: Record<EvChannel, { th: string; en: string; act: string; icon: string }> = {
-  app: { th: "ในระบบ", en: "In-app", act: "notify_app", icon: "i:bell" },
-  line: { th: "LINE", en: "LINE", act: "notify_line", icon: "i:brand-line" },
-  email: { th: "อีเมล", en: "Email", act: "send_email", icon: "i:mail" },
-  discord: { th: "Discord", en: "Discord", act: "notify_discord", icon: "i:messages" },
-  tv: { th: "ทีวี", en: "TV", act: "notify_tv", icon: "i:device-tv" },
+/** color = สีประจำช่องทาง (การ์ดเปิด/ปิดในป๊อปตั้งค่าแจ้งเตือน · เจ้าของเลือก 2026-12-13) */
+export const EV_CHANNELS: Record<EvChannel, { th: string; en: string; act: string; icon: string; color: string }> = {
+  app: { th: "ในระบบ", en: "In-app", act: "notify_app", icon: "i:bell", color: "#f59e0b" },
+  line: { th: "LINE", en: "LINE", act: "notify_line", icon: "i:brand-line", color: "#06c755" },
+  email: { th: "อีเมล", en: "Email", act: "send_email", icon: "i:mail", color: "#2563eb" },
+  discord: { th: "Discord", en: "Discord", act: "notify_discord", icon: "i:messages", color: "#5865f2" },
+  tv: { th: "ทีวี", en: "TV", act: "notify_tv", icon: "i:device-tv", color: "#334155" },
 };
 export const channelOfAct = (act: string): EvChannel | null => (Object.keys(EV_CHANNELS) as EvChannel[]).find((c) => EV_CHANNELS[c].act === act) ?? null;
 export type EvMsg = Partial<Record<EvChannel, string>> & { title?: string };

@@ -4,11 +4,14 @@
  *   4 ส่วน: เมื่อไหร่ (แผนก → เอกสาร → เหตุการณ์) · เงื่อนไข · ส่งทางไหน/ถึงใคร · ข้อความ (แก้เองต่อช่องทาง + ตัวอย่างจากเอกสารจริง)
  *   PC = 2 คอลัมน์ · มือถือ = เรียงลงมา · บันทึกเป็นกฎในก้อนเดียวกับกฎเส้นทางงาน (FlowRule · auto.when.key = "doc_event")
  *   ลองส่ง = ส่งหาคนกดเท่านั้น (ไม่เข้าห้อง Discord / LINE / ทีวีจริง) · ทะเบียน lib/doc-events · ตัวทำงาน lib/doc-events-server
- *   ใช้ของกลาง: ERPModal · ScrollTabs · UserPicker · Icon · useT · apiFetch · useToast
+ *   ใช้ของกลาง: ERPModal · Choice (ตัวเลือกตามหน้าที่ · 2026-12-13) · ToggleSwitch · UserPicker · Icon · useT · apiFetch · useToast
+ *   ตัวเลือก: แผนก = แท็บ · เอกสาร = สวิตช์กลุ่ม (ยุบเป็นดรอปดาวน์เอง) · เหตุการณ์ = ไทล์ไอคอน · ช่องทาง = การ์ดเปิด/ปิด
+ *             ตำแหน่ง/คนที่เกี่ยวกับใบ = ติ๊กเล็ก · แผนกผู้รับ = ดรอปดาวน์ค้นได้ · คนเพิ่ม = ตัวเลือกคนกลาง
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ERPModal } from "@/components/modal";
-import { ScrollTabs } from "@/components/scroll-tabs";
+import { Choice, ChoiceLabel, type ChoiceOption } from "@/components/choice";
+import { ToggleSwitch } from "@/components/toggle-switch";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
@@ -61,7 +64,7 @@ export function AlertRulePopup({ open, onClose, step, api, rule }: { open: boole
   useEffect(() => {
     if (!open) return;
     let off = false;
-    apiFetch("/api/flow-map/alerts").then((r) => r.json()).then((j) => { if (!off && j?.data) setOpts(j.data); }).catch(() => {});
+    apiFetch("/api/flow-map/alerts").then((r) => r.json()).then((j) => { if (!off && j?.data && !Array.isArray(j.data)) setOpts(j.data); }).catch(() => {});
     return () => { off = true; };
   }, [open]);
 
@@ -86,7 +89,7 @@ export function AlertRulePopup({ open, onClose, step, api, rule }: { open: boole
     if (!open) return;
     const h = setTimeout(() => {
       apiFetch("/api/flow-map/alerts", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ op: "preview", rule: build() }) })
-        .then((r) => r.json()).then((j) => setPreview(j?.data ?? null)).catch(() => setPreview(null));
+        .then((r) => r.json()).then((j) => setPreview(j?.data && Array.isArray(j.data.recipients) ? j.data : null)).catch(() => setPreview(null));
     }, 600);
     return () => clearTimeout(h);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -94,8 +97,6 @@ export function AlertRulePopup({ open, onClose, step, api, rule }: { open: boole
 
   const pickDoc = (doc: EvDoc) => mark(() => { const k = kindsOf(doc).includes(ev.kind) ? ev.kind : "create"; setEv({ doc, kind: k }); setConds([]); setMsg({}); })();
   const pickKind = (kind: EvKind) => mark(() => setEv({ doc: ev.doc, kind, ...(kind === "overdue" ? { days: 0, date_col: EV_DOCS[ev.doc].dueCols[0] } : {}) }))();
-  const toggleCh = (c: EvChannel) => mark(() => setChs((s) => { const n = new Set(s); if (n.has(c)) n.delete(c); else n.add(c); return n; }))();
-  const toggleIn = <K extends keyof EvWho>(k: K, v: string) => mark(() => setWho((w) => { const cur = (w[k] ?? []) as string[]; return { ...w, [k]: cur.includes(v) ? cur.filter((x) => x !== v) : [...cur, v] }; }))();
   const setCond = (i: number, p: Partial<EvCond>) => mark(() => setConds((cs) => cs.map((c, j) => (j === i ? { ...c, ...p } : c))))();
   const insertVar = (key: string) => {
     const el = bodyRef.current, cur = msg[msgTab] ?? defaultBody(ev, msgTab), tok = `{${key}}`;
@@ -133,9 +134,21 @@ export function AlertRulePopup({ open, onClose, step, api, rule }: { open: boole
   };
 
   const vars = useMemo(() => varsOf(ev.doc), [ev.doc]);
-  const chip = (on: boolean) => `inline-flex items-center gap-1 h-8 px-2.5 rounded-full border text-[12px] ${on ? "border-amber-400 bg-amber-50 text-amber-900" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`;
+  const deptOpts: ChoiceOption<EvDept>[] = (Object.keys(EV_DEPTS) as EvDept[]).map((k) => ({ key: k, label: EV_DEPTS[k].th, label_en: EV_DEPTS[k].en, icon: EV_DEPTS[k].icon }));
+  const docOpts: ChoiceOption<EvDoc>[] = docsOfDept(dept).map((k) => ({ key: k, label: EV_DOCS[k].th, label_en: EV_DOCS[k].en }));
+  const kindOpts: ChoiceOption<EvKind>[] = kindsOf(ev.doc).map((k) => ({ key: k, label: EV_KINDS[k].th, label_en: EV_KINDS[k].en, icon: EV_KINDS[k].icon }));
+  const fieldOpts: ChoiceOption[] = fields.map(([c, f]) => ({ key: c, label: f.th, label_en: f.en }));
+  const chOpts: ChoiceOption<EvChannel>[] = CH_ORDER.map((c) => ({ key: c, label: EV_CHANNELS[c].th, label_en: EV_CHANNELS[c].en, icon: EV_CHANNELS[c].icon, color: EV_CHANNELS[c].color }));
+  const relOpts: ChoiceOption[] = relsOf(ev.doc).map((k) => ({ key: k, label: EV_RELS[k].th, label_en: EV_RELS[k].en }));
+  const roleOpts: ChoiceOption[] = (opts?.roles ?? []).map((r) => ({ key: r.id, label: r.th, label_en: r.en }));
+  const depOpts: ChoiceOption[] = (opts?.depts ?? []).map((x) => ({ key: x.id, label: x.name, label_en: x.name_en }));
+  const tvOpts: ChoiceOption[] = (opts?.tv ?? []).map((x) => ({ key: x.id, label: x.name }));
+  const digestOpts: ChoiceOption[] = EV_DIGESTS.map(([m, th, en]) => ({ key: String(m), label: th, label_en: en }));
+  const msgOpts: ChoiceOption<EvChannel>[] = chOpts.filter((o) => chs.has(o.key));
+  const setWhoList = (k: keyof EvWho) => (v: string[]) => mark(() => setWho((w) => ({ ...w, [k]: v })))();
   const box = "rounded-xl border border-slate-200 bg-white p-3 space-y-2";
-  const head = (n: number, th: string, en: string, icon: string) => <div className="flex items-center gap-1.5 text-[13px] font-medium text-slate-800"><span className="h-5 w-5 rounded-full bg-amber-500 text-white text-[11px] inline-flex items-center justify-center">{n}</span><Icon value={icon} size={14} />{t(th, en)}</div>;
+  const head = (n: number, th: string, en: string, icon: string) => <div className="flex items-center gap-1.5 pb-1 text-[14px] font-semibold text-slate-900"><span className="h-6 w-6 rounded-full bg-slate-800 text-white text-[12px] inline-flex items-center justify-center">{n}</span><Icon value={icon} size={15} className="text-slate-500" />{t(th, en)}</div>;
+  const sub = "space-y-2 pt-2 border-t border-slate-100";
   const sel = "h-8 px-2 rounded-lg border border-slate-200 bg-white text-[12.5px]";
   const rendered = preview?.rendered;
 
@@ -143,7 +156,7 @@ export function AlertRulePopup({ open, onClose, step, api, rule }: { open: boole
     <ERPModal open={open} onClose={onClose} title={rule ? t("แก้แจ้งเตือน", "Edit alert") : t("ตั้งค่าแจ้งเตือน", "Alert settings")} description={evSummary(ev, t)} size="xl" storageKey="flow-alert-popup" zIndex={60} hasUnsavedChanges={dirty} defaultExpanded={false}
       footer={
         <div className="flex flex-wrap items-center gap-2 w-full">
-          <label className="inline-flex items-center gap-1.5 text-[12.5px] cursor-pointer"><input type="checkbox" checked={live} onChange={(e) => mark(setLive)(e.target.checked)} />{t("เปิดใช้งาน", "Enabled")}</label>
+          <ToggleSwitch on={live} onChange={mark(setLive)} label={<span className="text-[12.5px]">{t("เปิดใช้งาน", "Enabled")}</span>} />
           {rule && <button type="button" onClick={() => void trash()} className="h-8 px-3 rounded-full border border-rose-200 text-rose-700 text-[12.5px] hover:bg-rose-50 inline-flex items-center gap-1"><Icon value="i:trash" size={13} />{t("ลบ", "Delete")}</button>}
           {err && <span className="text-[12px] text-rose-600 basis-full sm:basis-auto">{err}</span>}
           <span className="flex-1" />
@@ -156,17 +169,12 @@ export function AlertRulePopup({ open, onClose, step, api, rule }: { open: boole
           {/* 1 เมื่อไหร่ */}
           <section className={box}>
             {head(1, "เมื่อไหร่", "When", "i:bolt")}
-            <ScrollTabs activeKey={dept} className="border-b border-slate-100">
-              {(Object.keys(EV_DEPTS) as EvDept[]).map((k) => (
-                <button key={k} type="button" data-tab-key={k} onClick={() => setDept(k)} className={`h-9 px-2.5 whitespace-nowrap border-b-2 inline-flex items-center gap-1 ${dept === k ? "border-amber-500 text-amber-800 font-medium" : "border-transparent text-slate-500"}`}>
-                  <Icon value={EV_DEPTS[k].icon} size={13} />{t(EV_DEPTS[k].th, EV_DEPTS[k].en)}</button>
-              ))}
-            </ScrollTabs>
-            <div className="flex flex-wrap gap-1.5">{docsOfDept(dept).map((k) => <button key={k} type="button" onClick={() => pickDoc(k)} className={chip(ev.doc === k)}>{t(EV_DOCS[k].th, EV_DOCS[k].en)}</button>)}</div>
-            <div className="flex flex-wrap gap-1.5 pt-1 border-t border-slate-100">{kindsOf(ev.doc).map((k) => <button key={k} type="button" onClick={() => pickKind(k)} className={chip(ev.kind === k)}><Icon value={EV_KINDS[k].icon} size={12} />{t(EV_KINDS[k].th, EV_KINDS[k].en)}</button>)}</div>
+            <Choice use="section" label={t("แผนก", "Department")} options={deptOpts} value={dept} onChange={setDept} />
+            <Choice use="one" label={t("เอกสาร", "Document")} options={docOpts} value={ev.doc} onChange={pickDoc} />
+            <Choice use="action" className={sub} label={t("เหตุการณ์", "Event")} options={kindOpts} value={ev.kind} onChange={pickKind} collapseAt={false} />
             {ev.kind === "update" && (
-              <div><div className="text-slate-500 mb-1">{t("แก้ช่องไหน (ไม่เลือก = ช่องไหนก็ได้)", "Which fields (none = any field)")}</div>
-                <div className="flex flex-wrap gap-1">{fields.map(([c, f]) => { const on = ev.fields?.includes(c) ?? false; return <button key={c} type="button" onClick={() => mark(() => setEv({ ...ev, fields: on ? ev.fields!.filter((x) => x !== c) : [...(ev.fields ?? []), c] }))()} className={chip(on)}>{t(f.th, f.en)}</button>; })}</div></div>
+              <Choice use="few" label={t("แก้ช่องไหน", "Which fields")} note={t("ไม่เลือก = ช่องไหนก็ได้", "none = any field")} options={fieldOpts} values={ev.fields ?? []}
+                onChange={(v) => mark(() => setEv({ ...ev, fields: v.length ? v : undefined }))()} />
             )}
             {ev.kind === "status" && (
               <div className="flex flex-wrap items-center gap-2">
@@ -209,15 +217,13 @@ export function AlertRulePopup({ open, onClose, step, api, rule }: { open: boole
           {/* 3 ส่งทางไหน ถึงใคร */}
           <section className={box}>
             {head(3, "ส่งทางไหน · ถึงใคร", "Channels · recipients", "i:send")}
-            <div className="flex flex-wrap gap-1.5">{CH_ORDER.map((c) => <button key={c} type="button" onClick={() => toggleCh(c)} className={chip(chs.has(c))}><Icon value={EV_CHANNELS[c].icon} size={13} />{t(EV_CHANNELS[c].th, EV_CHANNELS[c].en)}</button>)}</div>
+            <Choice use="switches" label={t("ช่องทาง", "Channels")} options={chOpts} values={CH_ORDER.filter((c) => chs.has(c))} onChange={(v) => mark(() => setChs(new Set(v)))()} />
             {(chs.has("app") || chs.has("line") || chs.has("email")) && (
-              <div className="space-y-1.5 pt-1 border-t border-slate-100">
-                {relsOf(ev.doc).length > 0 && <div className="flex flex-wrap items-center gap-1"><span className="text-slate-500 w-full sm:w-auto sm:mr-1">{t("คนที่เกี่ยวกับใบ", "Related people")}</span>
-                  {relsOf(ev.doc).map((k) => <button key={k} type="button" onClick={() => toggleIn("rels", k)} className={chip(!!who.rels?.includes(k))}>{t(EV_RELS[k].th, EV_RELS[k].en)}</button>)}</div>}
-                <div className="flex flex-wrap items-center gap-1"><span className="text-slate-500 w-full sm:w-auto sm:mr-1">{t("ตำแหน่ง", "Role")}</span>
-                  {(opts?.roles ?? []).map((r) => <button key={r.id} type="button" onClick={() => toggleIn("roles", r.id)} className={chip(!!who.roles?.includes(r.id))}>{t(r.th, r.en)}</button>)}</div>
-                {!!opts?.depts.length && <div className="flex flex-wrap items-center gap-1"><span className="text-slate-500 w-full sm:w-auto sm:mr-1">{t("แผนก", "Department")}</span>
-                  {opts.depts.map((x) => <button key={x.id} type="button" onClick={() => toggleIn("depts", x.id)} className={chip(!!who.depts?.includes(x.id))}>{t(x.name, x.name_en || x.name)}</button>)}</div>}
+              <div className={sub}>
+                {relOpts.length > 0 && <Choice use="few" label={t("คนที่เกี่ยวกับใบ", "Related people")} options={relOpts} values={who.rels ?? []} onChange={setWhoList("rels")} />}
+                {roleOpts.length > 0 && <Choice use="few" label={t("ตำแหน่ง", "Role")} options={roleOpts} values={who.roles ?? []} onChange={setWhoList("roles")} collapseAt={8} collapseAtMobile={8} />}
+                {depOpts.length > 0 && <Choice use="many" label={t("แผนก", "Department")} note={t("ทุกคนในแผนกที่เลือก", "everyone in the picked departments")} placeholder={t("— เลือกแผนก —", "— Pick departments —")} options={depOpts} values={who.depts ?? []} onChange={setWhoList("depts")} />}
+                <ChoiceLabel>{t("คนเพิ่ม", "More people")}</ChoiceLabel>
                 <div className="flex flex-wrap gap-1">{users.map((u) => <span key={u.id} className="inline-flex items-center gap-1 h-7 pl-2 pr-1 rounded-full bg-slate-50 border border-slate-200">{u.name}<button type="button" aria-label={t("เอาออก", "Remove")} onClick={() => mark(() => setUsers((x) => x.filter((y) => y.id !== u.id)))()} className="h-5 w-5 inline-flex items-center justify-center rounded-full hover:bg-slate-200"><Icon value="i:x" size={10} /></button></span>)}</div>
                 <UserPicker value={null} placeholder={t("＋ เลือกคนเพิ่ม…", "＋ Add a person…")} exclude={users.map((u) => u.id)} onChange={(u: UserPickerValue | null) => { if (u?.id && !users.some((x) => x.id === u.id)) mark(() => setUsers((x) => [...x, { id: u.id, name: u.name, email: u.email ?? null }]))(); }} />
                 {preview && <div className="text-slate-500">{t("ใบล่าสุดจะส่งถึง", "Latest document goes to")}: {preview.recipients.length ? preview.recipients.slice(0, 8).join(", ") + (preview.recipients.length > 8 ? ` +${preview.recipients.length - 8}` : "") : t("— ยังไม่มีคนรับ —", "— nobody yet —")}</div>}
@@ -234,30 +240,25 @@ export function AlertRulePopup({ open, onClose, step, api, rule }: { open: boole
             )}
             {chs.has("discord") && opts && !opts.discord_ready && <div className="text-amber-700">{t("ยังไม่ได้ต่อบอท Discord — ข้อความจะรอในคิวจนกว่าจะต่อ", "Discord bot not connected — messages wait in the queue")}</div>}
             {chs.has("tv") && (
-              <div className="space-y-1.5 pt-1 border-t border-slate-100">
-                <div className="flex flex-wrap items-center gap-1"><span className="text-slate-500 w-full sm:w-auto sm:mr-1">{t("จอ", "Screens")}</span>
-                  <button type="button" onClick={() => mark(setTv)({ ...tv, devices: undefined })} className={chip(!tv.devices?.length)}>{t("ทุกจอ", "All")}</button>
-                  {(opts?.tv ?? []).map((x) => { const on = !!tv.devices?.includes(x.id); return <button key={x.id} type="button" onClick={() => mark(setTv)({ ...tv, devices: on ? tv.devices!.filter((y) => y !== x.id) : [...(tv.devices ?? []), x.id] })} className={chip(on)}>{x.name}</button>; })}</div>
-                <div className="flex flex-wrap items-center gap-1.5"><span className="text-slate-500">{t("สี", "Colour")}</span>
+              <div className={sub}>
+                <Choice use="few" label={t("จอทีวี", "TV screens")} note={t("ไม่เลือก = ทุกจอ", "none = every screen")} options={tvOpts} values={tv.devices ?? []} onChange={(v) => mark(setTv)({ ...tv, devices: v.length ? v : undefined })} />
+                <div className="flex flex-wrap items-center gap-1.5"><ChoiceLabel>{t("สี", "Colour")}</ChoiceLabel>
                   {(Object.keys(EV_TONES) as (keyof typeof EV_TONES)[]).map((k) => <button key={k} type="button" onClick={() => mark(setTv)({ ...tv, tone: k })} title={t(EV_TONES[k].th, EV_TONES[k].en)} className={`h-7 w-7 rounded-full border-2 ${tv.tone === k ? "border-slate-800" : "border-transparent"}`} style={{ background: EV_TONES[k].color }} />)}
-                  <span className="text-slate-500 ml-2">{t("ไอคอน", "Icon")}</span>
+                  <ChoiceLabel className="ml-2">{t("ไอคอน", "Icon")}</ChoiceLabel>
                   {TV_ICONS.map((ic) => <button key={ic} type="button" onClick={() => mark(setTv)({ ...tv, icon: ic })} className={`h-7 w-7 inline-flex items-center justify-center rounded-lg border ${(tv.icon ?? "i:bell") === ic ? "border-slate-700 bg-slate-100" : "border-slate-200"}`}><Icon value={ic} size={14} /></button>)}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">{t("โชว์", "Show")}<input type="number" min={5} max={120} value={tv.secs} onChange={(e) => mark(setTv)({ ...tv, secs: Math.max(5, Math.min(120, Number(e.target.value) || 10)) })} className={`${sel} w-16`} />{t("วินาที", "sec")}
-                  <label className="inline-flex items-center gap-1 ml-2"><input type="checkbox" checked={tv.sound} onChange={(e) => mark(setTv)({ ...tv, sound: e.target.checked })} />{t("มีเสียง", "Sound")}</label></div>
+                  <ToggleSwitch size="sm" className="ml-2" on={tv.sound} onChange={(v) => mark(setTv)({ ...tv, sound: v })} label={t("มีเสียง", "Sound")} /></div>
               </div>
             )}
-            <label className="flex items-center gap-2 pt-1 border-t border-slate-100"><span className="text-slate-500">{t("ส่งเมื่อ", "Send")}</span>
-              <select value={digest} onChange={(e) => mark(setDigest)(Number(e.target.value))} className={`${sel} flex-1`}>{EV_DIGESTS.map(([m, th, en]) => <option key={m} value={m}>{t(th, en)}</option>)}</select></label>
+            <Choice use="one" className={sub} label={t("ส่งเมื่อ", "Send")} options={digestOpts} value={String(digest)} onChange={(v) => mark(setDigest)(Number(v))} collapseAt={3} />
           </section>
           {/* 4 ข้อความ */}
           <section className={box}>
             {head(4, "ข้อความ", "Message", "i:pencil")}
             <label className="flex items-center gap-2"><span className="w-16 text-slate-500">{t("ชื่อกฎ", "Rule name")}</span><input value={title} onChange={(e) => mark(setTitle)(e.target.value)} placeholder={autoTitle} className={`${sel} flex-1 min-w-0`} /></label>
             <label className="flex items-center gap-2"><span className="w-16 text-slate-500">{t("หัวข้อ", "Title")}</span><input value={msg.title ?? ""} onChange={(e) => mark(setMsg)({ ...msg, title: e.target.value })} placeholder={defaultTitle(ev)} className={`${sel} flex-1 min-w-0`} /></label>
-            <ScrollTabs activeKey={msgTab} className="border-b border-slate-100">
-              {CH_ORDER.filter((c) => chs.has(c)).map((c) => <button key={c} type="button" data-tab-key={c} onClick={() => setMsgTab(c)} className={`h-8 px-2.5 whitespace-nowrap border-b-2 ${msgTab === c ? "border-amber-500 text-amber-800" : "border-transparent text-slate-500"}`}>{t(EV_CHANNELS[c].th, EV_CHANNELS[c].en)}</button>)}
-            </ScrollTabs>
+            {msgOpts.length > 0 && <Choice use="section" label={t("ข้อความของช่องทาง", "Message for channel")} options={msgOpts} value={msgTab} onChange={setMsgTab} />}
             <textarea ref={bodyRef} rows={4} value={msg[msgTab] ?? defaultBody(ev, msgTab)} onChange={(e) => mark(setMsg)({ ...msg, [msgTab]: e.target.value })} className="w-full rounded-lg border border-slate-200 p-2 text-[12.5px] font-mono" />
             <div className="flex flex-wrap gap-1">{vars.map((v) => <button key={v.key} type="button" onClick={() => insertVar(v.key)} className="h-6 px-2 rounded-md bg-slate-100 text-[11.5px] hover:bg-amber-100">{`{${v.key}}`}</button>)}
               {msg[msgTab] && <button type="button" onClick={() => mark(setMsg)({ ...msg, [msgTab]: undefined })} className="h-6 px-2 text-[11.5px] text-slate-500 hover:underline">{t("คืนค่าเริ่มต้น", "Reset")}</button>}</div>

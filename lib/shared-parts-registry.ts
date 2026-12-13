@@ -80,6 +80,7 @@ export const SAME_JOB_LABEL: Record<string, string> = {
   "image-box": "ลากกรอบ / จุดบนรูป",
   "drawing-board": "กระดานวาด / แผนผัง",
   "icon-pick": "เลือกไอคอน",
+  "choice-look": "ตัวเลือก (ปุ่มเลือก / แท็บ / ไทล์)",
 };
 
 /**
@@ -106,6 +107,7 @@ export const SAME_JOB_VERDICT: Record<string, { verdict: JobVerdict; why: string
   "image-box": { verdict: "merge", why: "ทั้งคู่ลากกรอบบนรูปเป็น % ของรูป · ตัวหลักต้องเพิ่มทรงกรอบ (วงรี/หัวใจ) ก่อน กรอบบนรูปถึงย้ายมาได้" },
   "line-items": { verdict: "keep", why: "ตารางขายมีส่วนลด ภาษี สีของสินค้า เฉพาะเอกสารขาย · ถ้าจะเปลี่ยนหน้าตาตารางขายต้องถามเจ้าของก่อน" },
   "split-width": { verdict: "keep", why: "ดูโค้ดแล้ว (2026-12-03) ไม่ใช่ตัวซ้ำ: SplitPanes = กดกล่องไหนกล่องนั้นขยาย (ไม่มีเส้นให้ลาก) · SplitHandle = เส้นแบ่งลากปรับความกว้างแผงขวาเป็น px แล้วจำต่อคน" },
+  "choice-look": { verdict: "keep", why: "ดูโค้ดแล้ว (2026-12-13) ใช้คนละงาน: Choice = ตัวเลือกในฟอร์ม/ป๊อปตั้งค่า เลือกหน้าตาตามหน้าที่ (ตัวหลัก) · UnderlineChoices = ตัวกรองค่าเดียวแบบเบา ๆ บนหัวรายการ · ChoiceTile = แผงเลือกชนิดที่กดแล้วเพิ่มการ์ด มีอนิเมชัน + ปุ่ม x เอาการ์ดออก" },
   "drawing-board": { verdict: "keep", why: "เจ้าของเลือกเอง (2026-11-08): กระดานวาดอิสระ (Excalidraw) ไว้วางรูป/การ์ด/วาดมือ · กระดาน flowchart (React Flow) ไว้ผังกล่องต่อเส้นที่เส้นติดกล่องเสมอ · เก็บตารางเดียวกันแต่รูปแบบข้อมูลคนละแบบ ย้ายข้ามกันไม่ได้" },
 };
 
@@ -442,7 +444,7 @@ export const SHARED_PARTS: SharedPart[] = [
   {
     key: "searchable-select", label: "ช่องเลือกแบบพิมพ์ค้นหา", code: "SearchableSelect · SearchableMultiSelect", category: "input",
     source: { path: "components/searchable-select" },
-    what: "dropdown ที่พิมพ์กรองรายการได้ ใช้แทน select ธรรมดา · แบบเลือกหลายค่า (SearchableMultiSelect) = ติ๊กได้หลายตัว ชิปไม่กางเต็มจอ (+N) ป้ายค่าที่ระบบแนะนำ พิมพ์ค่าเองได้ · ค้นไม่ต้องตรงเป๊ะ (lib/fuzzy-rank: เป๊ะก่อน · ข้ามตัวคั่น · ลืมสลับแป้นไทย/อังกฤษ) · ปุ่ม + สร้างใหม่ท้ายรายการ (onCreate + createPermission · Enter สร้าง) · ค้นไม่ต้องตรงเป๊ะ (lib/fuzzy-rank: เป๊ะก่อน · ข้ามตัวคั่น · ลืมสลับแป้นไทย/อังกฤษ) · ปุ่ม + สร้างใหม่ท้ายรายการ (onCreate + createPermission · Enter สร้าง) · ค้นไม่ต้องตรงเป๊ะ (lib/fuzzy-rank: เป๊ะก่อน · ข้ามตัวคั่น · ลืมสลับแป้นไทย/อังกฤษ) · ปุ่ม + สร้างใหม่ท้ายรายการ (onCreate + createPermission · Enter สร้าง)",
+    what: "dropdown ที่พิมพ์กรองรายการได้ ใช้แทน select ธรรมดา · แบบเลือกหลายค่า (SearchableMultiSelect) = ติ๊กได้หลายตัว ชิปไม่กางเต็มจอ (+N) ป้ายค่าที่ระบบแนะนำ พิมพ์ค่าเองได้ · ค้นไม่ต้องตรงเป๊ะ (lib/fuzzy-rank: เป๊ะก่อน · ข้ามตัวคั่น · ลืมสลับแป้นไทย/อังกฤษ) · ปุ่ม + สร้างใหม่ท้ายรายการ (onCreate + createPermission · Enter สร้าง) · ค้นไม่ต้องตรงเป๊ะ (lib/fuzzy-rank: เป๊ะก่อน · ข้ามตัวคั่น · ลืมสลับแป้นไทย/อังกฤษ) · ปุ่ม + สร้างใหม่ท้ายรายการ (onCreate + createPermission · Enter สร้าง) · ค้นไม่ต้องตรงเป๊ะ (lib/fuzzy-rank: เป๊ะก่อน · ข้ามตัวคั่น · ลืมสลับแป้นไทย/อังกฤษ) · ปุ่ม + สร้างใหม่ท้ายรายการ (onCreate + createPermission · Enter สร้าง) · removable = ป้ายที่เลือกมีปุ่ม × เอาออกได้เลย (ใช้ใน Choice use=\"many\")",
     when: "รายการตัวเลือกยาวกว่า ~10 ตัว · ช่องเลือกหลายค่า เช่น คุณลักษณะของหมวดร้านค้า (LazadaAttrField ใช้อยู่)",
     notWhen: "เลือกข้อมูลหลัก (สินค้า ร้าน ลูกค้า) ให้ใช้ Picker เฉพาะของมัน",
     sameJob: "select", primary: true,
@@ -1730,12 +1732,21 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "filter-panel.md",
   },
   {
+    key: "choice", label: "ตัวเลือก 6 แบบตามหน้าที่", code: "Choice · ChoiceLabel · lib/choice", category: "input",
+    source: { path: "components/choice", names: ["Choice", "ChoiceLabel"] },
+    what: "ตัวเลือกตัวเดียว ส่ง \"หน้าที่\" มา แล้วเลือกหน้าตาเอง: section = แท็บขีดเส้นใต้ (ScrollTabs) · one = สวิตช์กลุ่ม (พื้นเทา ตัวที่เลือกยกขาว) · action = ไทล์ไอคอน (ไอคอนใหญ่บนชื่อ) · switches = การ์ดเปิด/ปิด (ไอคอนสีประจำ + สวิตช์ · ปิด = จาง) · few = ติ๊กเล็กเรียงแถว · many = ดรอปดาวน์ค้นได้ ที่เลือกเป็นป้ายมี × (SearchableMultiSelect removable) · ยุบเป็นดรอปดาวน์เองเมื่อเกิน 6 ตัว (มือถือเกิน 4 · ตั้งต่อจุด collapseAt / collapseAtMobile · false = ไม่ยุบ) · ตัวเลือกรับ icon / color / label_en / hint / disabled · ลูกศร ←→ เลื่อนตัวเลือก · สีที่เลือก = สีหลักของธีมกลาง · ChoiceLabel = หัวข้อเล็กของกลุ่ม",
+    when: "ตัวเลือกในฟอร์ม ป๊อปตั้งค่า ลิ้นชัก ที่มีหลายกลุ่มในจอเดียว — ให้แต่ละกลุ่มหน้าตาต่างกันตามหน้าที่ อ่านง่าย (เริ่มที่ป๊อปตั้งค่าแจ้งเตือน เส้นทางงาน 2026-12-13)",
+    notWhen: "ตัวกรองค่าเดียวบนหัวรายการ → UnderlineChoices · การ์ดตัวเลขที่กดกรอง → StatFilterCards · แผงเลือกชนิดที่กดแล้วเพิ่มการ์ด (มีอนิเมชัน) → ChoiceTile · เลือกข้อมูลหลัก (สินค้า ร้าน คน) → Picker เฉพาะของมัน (คน = UserPicker) · แท็บหลักของหน้า → ScrollTabs ตรง ๆ · ห้ามวาดชิปกลม ๆ เป็นตัวเลือกเองในหน้า",
+    doc: "choice.md", sameJob: "choice-look", primary: true,
+    note: "เจ้าของเลือกจาก widget 2026-12-13 (6 แบบ + ข้อเสนอ 1-4) · ตัวอย่าง app/_demos/choice-preview · ยังไม่ไล่ย้ายหน้าอื่น (เจ้าของไม่เลือกข้อ 5)",
+  },
+  {
     key: "underline-choices", label: "แถวตัวเลือกขีดเส้นใต้ (ไม่มีกรอบ)", code: "UnderlineChoices", category: "input",
     source: { path: "components/underline-choices" },
     what: "ตัวเลือกค่าเดียวแบบตัวหนังสือล้วน ไม่มีกรอบ ไม่มีสีพื้น ตัวที่เลือกขีดเส้นใต้ + ตัวหนา · มีไอคอนเส้นนำหน้าได้ · ยาวเกิน = เลื่อนข้าง · ช่วงวันที่แบบนี้ = PeriodPicker look=\"underline\" (เดือนนี้/วันนี้/เมื่อวาน/ทั้งหมด + ตั้งแต่-ถึง)",
     when: "ตัวกรองค่าเดียวที่อยากให้เบา ๆ เช่น เลือกคลัง (หน้าคลังสินค้า) · ช่วงวันที่ลัด",
-    notWhen: "สลับแท็บหลักของหน้า (ใช้ ScrollTabs) · ตัวเลือกที่ต้องโชว์ตัวเลขนับ (ใช้ StatFilterCards) · เลือกหลายค่า",
-    doc: "filter-panel.md",
+    notWhen: "สลับแท็บหลักของหน้า (ใช้ ScrollTabs) · ตัวเลือกที่ต้องโชว์ตัวเลขนับ (ใช้ StatFilterCards) · เลือกหลายค่า · ตัวเลือกในฟอร์ม/ป๊อปตั้งค่า (ใช้ Choice)",
+    doc: "filter-panel.md", sameJob: "choice-look",
   },
   {
     key: "settings-nav", label: "เมนูซ้ายจัดหมวด + ค้นหา", code: "SettingsNavLayout", category: "layout",
@@ -1765,6 +1776,7 @@ export const SHARED_PARTS: SharedPart[] = [
     what: "ปุ่มไอคอนใหญ่สำหรับเลือกชนิดงาน กดแล้วเพิ่มกล่อง/การ์ดของชนิดนั้น · ชี้แล้วยกตัว + คลื่นน้ำตอนกด + ป้ายติ๊กเด้งเข้า + ปุ่ม x เอาออก · aria-pressed + คีย์บอร์ดครบ · ปิดอนิเมชันเองเมื่อเครื่องตั้งลดการเคลื่อนไหว",
     when: "แผงเลือกชนิด 3-12 ตัวที่เลือกได้หลายตัว และอยากให้กดง่ายบนมือถือ (ปุ่มคำสั่งพิเศษในลิ้นชักคำสั่งพิเศษ)",
     notWhen: "ตัวกรองตาราง ใช้ StatFilterCards/ชิป · เลือกได้ตัวเดียวในฟอร์ม ใช้ปุ่มกลุ่ม/Select · ปุ่มคำสั่งทั่วไป ใช้ปุ่มปกติ",
+    sameJob: "choice-look",
     note: "กดตัวปุ่มซ้ำตอนเลือกแล้ว = เรียก onSelect อีกครั้ง (หน้าใช้งานตัดสินเอง เช่น เลื่อนไปการ์ดนั้น) · คลื่นน้ำใช้ .tm-ripple-dot ใน globals.css",
   },
   {
