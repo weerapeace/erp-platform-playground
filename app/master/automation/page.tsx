@@ -3,11 +3,11 @@
 /**
  * ⚡ ระบบอัตโนมัติ — /master/automation (เจ้าของเลือก 2026-12-12 แบบ A หน้าเต็มในเมนู + ข้อเสนอ 1-5)
  *   ศูนย์รวมกฎที่เดียว:
- *     สถานะต่อกัน  = เมื่อเอกสาร A เปลี่ยนสถานะ → เอกสารที่ผูกกัน B เปลี่ยนตาม (รอยืนยัน / ทำให้เลย · รอทุกใบ) — components/automation/chain-rules
+ *     กฎอัตโนมัติ  = เมื่อ (หลายเหตุการณ์) → ถ้า (หลายเงื่อนไข) → ให้ทำ (เปลี่ยนสถานะใบที่ผูก/แจ้งเตือน/สร้างงาน/ความเห็น · รอยืนยัน/ทำเลย รายอย่าง) — components/automation/chain-rules (2026-12-13)
  *     กฎแจ้งเตือน/งาน = กฎเดิมของเส้นทางงาน แยกตามขั้น (ตัวแก้เดียวกับป๊อปในแดชบอร์ดผลิต)
  *     รอยืนยัน     = การ์ดที่รอคนกด (ตัวเดียวกับป๊อป)
  *     ระบบทำเอง   = สิ่งที่โค้ดทำให้อยู่แล้ว (ดูอย่างเดียว จะได้ไม่ตั้งซ้ำ)
- *     ประวัติ      = การเปลี่ยนที่ระบบทำ + ย้อนกลับ (ถ้าประตูสถานะย้อนได้)
+ *     ประวัติ      = ทุกอย่างที่ระบบทำ + ย้อนกลับ (สถานะ: ถ้าประตูย้อนได้ · สร้างงาน: ปิดงาน)
  *   กฎเก็บที่ /api/flow-map/steps · ตัวทำงาน /api/cron/automation ทุก 5 นาที · กติกา lib/automation-chain · คู่มือ docs/automation.md
  */
 import { useCallback, useEffect, useState } from "react";
@@ -18,7 +18,8 @@ import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
-import { BUILTIN_AUTOMATIONS, CHAIN_DOCS, type ChainDoc } from "@/lib/automation-chain";
+import { BUILTIN_AUTOMATIONS, CHAIN_ACT_TYPES, CHAIN_DOCS, isChainDoc, type ChainActType } from "@/lib/automation-chain";
+import { EV_DOCS, isEvDoc } from "@/lib/doc-events";
 import { FLOW_STEP_IDS, FLOW_STEP_SHORT } from "@/lib/flow-steps";
 import { FLOW_NODES } from "@/lib/flow-map";
 import { useFlowSteps } from "@/components/flow-map/steps/use-flow-steps";
@@ -26,7 +27,7 @@ import { FlowStepRules } from "@/components/flow-map/steps/rules";
 import { FlowInbox, useFlowInboxCount } from "@/components/flow-map/steps/inbox";
 import { ChainRules } from "@/components/automation/chain-rules";
 
-type Hist = { id: string; at: string; rule: string; mode: string; doc: ChainDoc; no: string; from: string; to: string; revert: boolean; undone: boolean; by: string | null };
+type Hist = { id: string; at: string; rule: string; mode: string; type: string; doc: string; no: string; src: string; from: string; to: string; text: string; failed: string | null; revert: boolean; undone: boolean; by: string | null };
 type Info = { ready: boolean; pending: number; history: Hist[] };
 type Tab = "chains" | "rules" | "inbox" | "builtin" | "history";
 
@@ -63,9 +64,9 @@ function Automation() {
     try {
       const j = await apiFetch("/api/automation", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ op: "run" }) }).then((r) => r.json());
       if (j?.error) throw new Error(j.error);
-      const d = j.data as { events: number; rules: { cards: number; changed: number }[] };
-      const cards = d.rules.reduce((a, r) => a + r.cards, 0), changed = d.rules.reduce((a, r) => a + r.changed, 0);
-      toast.success(t(`ตรวจ ${d.events} การเปลี่ยนสถานะ · การ์ดใหม่ ${cards} · เปลี่ยนให้ ${changed}`, `Checked ${d.events} changes · ${cards} new cards · ${changed} changed`));
+      const d = j.data as { events: number; stopped: number; rules: { cards: number; done: number; failed: number }[] };
+      const cards = d.rules.reduce((a, r) => a + r.cards, 0), done = d.rules.reduce((a, r) => a + r.done, 0), failed = d.rules.reduce((a, r) => a + r.failed, 0);
+      toast.success(t(`ตรวจ ${d.events} เหตุการณ์ · การ์ดใหม่ ${cards} · ทำให้ ${done}${failed ? ` · ไม่สำเร็จ ${failed}` : ""}${d.stopped ? ` · หยุดกันวน ${d.stopped}` : ""}`, `Checked ${d.events} events · ${cards} new cards · ${done} done${failed ? ` · ${failed} failed` : ""}${d.stopped ? ` · ${d.stopped} stopped (loop guard)` : ""}`));
       void load();
     } catch (e) { toast.error(e instanceof Error ? e.message : t("ทำไม่สำเร็จ", "Failed")); }
     finally { setRunning(false); }
@@ -82,7 +83,10 @@ function Automation() {
   const chainsN = (api.scene.chains ?? []).filter((c) => !c.deleted_at).length;
   const rulesN = api.scene.rules.filter((r) => !r.deleted_at).length;
   const stepName = (id: string) => { const s = FLOW_STEP_SHORT[id]; return s ? t(s.th, s.en) : FLOW_NODES[id]?.label ?? id; };
-  const stName = (d: ChainDoc, s: string) => { const x = CHAIN_DOCS[d]?.statuses[s]; return x ? t(x.th, x.en) : s; };
+  const stName = (d: string, s: string) => { const x = isChainDoc(d) ? CHAIN_DOCS[d].statuses[s] : undefined; return x ? t(x.th, x.en) : s; };
+  const docName = (d: string) => (isEvDoc(d) ? t(EV_DOCS[d].th, EV_DOCS[d].en) : d);
+  const histLine = (h: Hist) => h.type === "status" ? `${docName(h.doc)} ${h.no}: ${stName(h.doc, h.from)} → ${stName(h.doc, h.to)}`
+    : `${t(CHAIN_ACT_TYPES[h.type as ChainActType]?.th ?? h.type, CHAIN_ACT_TYPES[h.type as ChainActType]?.en ?? h.type)} · ${docName(h.doc)} ${h.no}${h.text ? ` · ${h.text}` : ""}`;
 
   return (
     <div className="mx-auto max-w-[1400px] p-3 sm:p-5 space-y-3">
@@ -105,7 +109,7 @@ function Automation() {
       {!api.canEdit && !api.loading && <div className="text-[12px] text-slate-500">{t("ดูได้อย่างเดียว — แก้กฎได้เฉพาะผู้ดูแลระบบ", "View only — admins can edit rules")}</div>}
 
       <ScrollTabs activeKey={tab} onChange={(k) => setTab(k as Tab)} items={[
-        { key: "chains", label: t("สถานะต่อกัน", "Status chains"), count: chainsN },
+        { key: "chains", label: t("กฎอัตโนมัติ", "Automation rules"), count: chainsN },
         { key: "rules", label: t("กฎแจ้งเตือน/งาน", "Alert & task rules"), count: rulesN },
         { key: "inbox", label: t("รอยืนยัน", "To confirm"), count: nInbox || undefined },
         { key: "builtin", label: t("ระบบทำเอง", "Built in") },
@@ -140,12 +144,13 @@ function Automation() {
             : info.history.map((h) => (
               <div key={h.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 text-[12.5px]">
                 <span className="text-slate-400 tabular-nums">{new Date(h.at).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span>
-                <span className={`rounded-full px-2 py-0.5 text-[11px] ${h.mode === "auto" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>{h.mode === "auto" ? t("เปลี่ยนให้", "Changed") : t("ขึ้นการ์ด", "Card")}</span>
-                <span className="text-slate-700">{t(CHAIN_DOCS[h.doc]?.th ?? h.doc, CHAIN_DOCS[h.doc]?.en ?? h.doc)} {h.no}: {stName(h.doc, h.from)} → {stName(h.doc, h.to)}</span>
+                <span className={`rounded-full px-2 py-0.5 text-[11px] ${h.failed ? "bg-rose-100 text-rose-800" : h.mode === "auto" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>{h.failed ? t("ไม่สำเร็จ", "Failed") : h.mode === "auto" ? t("ทำให้แล้ว", "Done") : t("ขึ้นการ์ด", "Card")}</span>
+                <span className="text-slate-700 min-w-0 break-words">{histLine(h)}</span>
+                {h.failed && <span className="text-rose-700">· {h.failed}</span>}
                 <span className="text-slate-400">· {h.rule}</span>
                 {h.undone ? <span className="ml-auto text-[11px] text-slate-400">{t("ย้อนแล้ว", "Undone")}</span>
                   : api.canEdit && h.mode === "auto" && h.revert ? <button type="button" onClick={() => void undo(h)} className="ml-auto h-7 px-2 rounded-md border border-slate-200 hover:bg-slate-50">{t("ย้อนกลับ", "Undo")}</button>
-                  : h.mode === "auto" ? <span className="ml-auto text-[11px] text-slate-400">{t("ย้อนเองที่เอกสาร", "Undo in the document")}</span> : null}
+                  : h.mode === "auto" && !h.failed && h.type === "status" ? <span className="ml-auto text-[11px] text-slate-400">{t("ย้อนเองที่เอกสาร", "Undo in the document")}</span> : null}
               </div>
             ))}
         </div>

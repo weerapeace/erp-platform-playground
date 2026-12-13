@@ -1,68 +1,81 @@
 "use client";
 /**
- * ⚡ แท็บ "สถานะต่อกัน" ของหน้าระบบอัตโนมัติ (/master/automation · เจ้าของเลือก 2026-12-12 แบบ A + ข้อ 1-5)
- *   ซ้าย = รายการกฎ (กรองตามเอกสาร) · ขวา = ตั้งกฎ: เมื่อ [เอกสาร][สถานะ] · รอทุกใบ · ให้ [เอกสารที่ผูก][สถานะ] · แบบ รอยืนยัน/ทำให้เลย
- *   ลองกฎ = ดูใบจริงที่จะโดน (ไม่ทำจริง) · ลบ = ถังขยะ 30 วัน (กู้คืนได้) · ทุกการบันทึกมีปุ่มย้อนกลับ (useFlowSteps)
- *   กฎเก็บใน scene.chains ของ /api/flow-map/steps (ตัวเดียวกับกฎเส้นทางงาน) · กติกา lib/automation-chain
- *   ใช้ของกลาง: ListDetailLayout · Icon · useT · useToast · apiFetch · useFlowSteps
+ * ⚡ แท็บ "กฎอัตโนมัติ" ของหน้าระบบอัตโนมัติ (/master/automation · เจ้าของเลือก 2026-12-13 ข้อ 1-6)
+ *   ซ้าย = รายการกฎ (กรองตามเอกสาร / ถังขยะ) · ขวา = ตั้งกฎ:
+ *     เมื่อ (หลายเหตุการณ์ · หรือ) → ถ้า (หลายเงื่อนไข · และ/หรือ · ช่องของใบนี้/ใบที่ผูกกัน/ทุกใบครบ) → ให้ทำ (หลายอย่าง ลากเรียงลำดับ · แต่ละอย่างรอยืนยัน/ทำเลย)
+ *   ลองกฎ = เอกสารจริง 30 วันล่าสุด ไม่แก้ข้อมูล (กี่ใบเข้า · กี่ใบไม่ผ่านข้อไหน · แต่ละใบจะเกิดอะไร/ข้ามเพราะอะไร)
+ *   บันทึก: กฎที่อาจวนกัน = เตือนก่อน (ConfirmDialog) · ลบ = ถังขยะ 30 วัน (กู้คืนได้) · ทุกการบันทึกมีปุ่มย้อนกลับ (useFlowSteps)
+ *   กฎเก็บใน scene.chains ของ /api/flow-map/steps · กติกา lib/automation-chain · ตัวทำงาน lib/automation-chain-server
+ *   ใช้ของกลาง: ListDetailLayout · Choice · ToggleSwitch · ConfirmDialog · DragHandle/useDragReorder · UserPicker · Icon · useT · useToast · apiFetch
  */
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ListDetailLayout, ListDetailBody, ListDetailFooter, ldItem } from "@/components/list-detail-layout";
+import { Choice, type ChoiceOption } from "@/components/choice";
+import { ToggleSwitch } from "@/components/toggle-switch";
+import { ConfirmDialog } from "@/components/modal";
+import { useDragReorder, DragHandle, moveItem } from "@/components/sortable-list";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
+import { EV_DOCS, EV_DOC_KEYS, type EvDoc } from "@/lib/doc-events";
 import {
-  CHAIN_DOCS, CHAIN_DOC_KEYS, CHAIN_TARGETS, chainLabel, chainProblems, chainTarget, linkedDocs,
-  type ChainDoc, type ChainRule,
+  CHAIN_ACT_TYPES, CHAIN_LIMITS, actionLabel, chainLabel, chainLoop, chainProblems, eventLabel, newActId,
+  type ChainAction, type ChainActType, type ChainCond, type ChainRule,
 } from "@/lib/automation-chain";
 import type { FlowStepsApi } from "@/components/flow-map/steps/use-flow-steps";
+import { ActionCard, CondRow, EventCard, blankAction, commonFields, commonLinked, inp, type Opts } from "./chain-parts";
 
-const inp = "h-9 rounded-lg border border-slate-200 bg-white px-2 text-[13px] focus:outline-none focus:border-amber-400";
 const newId = () => `c_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
-type Plan = { sources: number; go: { no: string; status: string }[]; already: number; blocked: { no: string; why?: string }[]; waiting: number };
+type Txt = { th: string; en: string };
+type TryDoc = { doc: EvDoc; id: string; no: string; pass: boolean; failed: Txt[]; acts: { act: string; ok: boolean; text: Txt }[]; from_status?: boolean };
+type TryResult = { sources: number; pass: number; fail: number; docs: TryDoc[]; more: number; notes: Txt[] };
 
 export function ChainRules({ api }: { api: FlowStepsApi }) {
   const t = useT();
   const toast = useToast();
-  const [filter, setFilter] = useState<ChainDoc | "all" | "trash">("all");
+  const tx = (x: Txt) => t(x.th, x.en);
+  const [filter, setFilter] = useState<EvDoc | "all" | "trash">("all");
   const [active, setActive] = useState<string | null>(null);
   const [draft, setDraft] = useState<ChainRule | null>(null);
-  const [plan, setPlan] = useState<Plan | null>(null);
+  const [tried, setTried] = useState<TryResult | null>(null);
   const [trying, setTrying] = useState(false);
+  const [loopAsk, setLoopAsk] = useState<string[] | null>(null);
+  const [opts, setOpts] = useState<Opts | null>(null);
+  const [tryTab, setTryTab] = useState<"pass" | "fail">("pass");
   const chains = useMemo(() => api.scene.chains ?? [], [api.scene.chains]);
-  const shown = chains.filter((c) => (filter === "trash" ? !!c.deleted_at : !c.deleted_at && (filter === "all" || c.when.doc === filter || c.then.doc === filter)));
-  const stName = (d: ChainDoc, s: string) => { const x = CHAIN_DOCS[d].statuses[s]; return x ? t(x.th, x.en) : s; };
-  const docName = (d: ChainDoc) => t(CHAIN_DOCS[d].th, CHAIN_DOCS[d].en);
+  const shown = chains.filter((c) => (filter === "trash" ? !!c.deleted_at : !c.deleted_at && (filter === "all" || c.when.some((w) => w.doc === filter) || c.then.some((a) => a.type === "status" && a.doc === filter))));
+  const usedDocs = EV_DOC_KEYS.filter((d) => chains.some((c) => !c.deleted_at && c.when.some((w) => w.doc === d)));
 
-  const open = (id: string | null) => {
-    setActive(id); setPlan(null);
-    setDraft(id ? (chains.find((c) => c.id === id) ?? null) : null);
-  };
+  useEffect(() => {
+    let off = false;
+    apiFetch("/api/flow-map/alerts").then((r) => r.json()).then((j) => { if (!off && j?.data && !Array.isArray(j.data)) setOpts(j.data); }).catch(() => {});
+    return () => { off = true; };
+  }, []);
+
+  const set = (p: Partial<ChainRule>) => { if (draft) { setDraft({ ...draft, ...p }); setTried(null); } };
+  const open = (id: string | null) => { setActive(id); setTried(null); setDraft(id ? (chains.find((c) => c.id === id) ?? null) : null); };
   const create = () => {
-    const r: ChainRule = { id: newId(), title: "", on: false, when: { doc: "mo", status: "done" }, all: true, then: { doc: "so", status: "shipped" }, mode: "confirm" };
-    setActive(r.id); setDraft(r); setPlan(null); setFilter("all");
+    const r: ChainRule = { id: newId(), title: "", on: false, when: [{ doc: "mo", kind: "status", to: "done" }], if: { join: "and", items: [] }, then: [blankAction("status", ["mo"], newActId())] };
+    setActive(r.id); setDraft(r); setTried(null); setFilter("all");
   };
-  const isNew = draft && !chains.some((c) => c.id === draft.id);
+  const isNew = !!draft && !chains.some((c) => c.id === draft.id);
   const problems = draft ? chainProblems(draft, chains, t) : [];
+  const docs = draft ? [...new Set(draft.when.map((w) => w.doc))] : [];
+  const loopOf = (r: ChainRule) => chainLoop(chains.some((c) => c.id === r.id) ? chains.map((c) => (c.id === r.id ? r : c)) : [...chains, r]);
+  const loop = draft && draft.on ? loopOf(draft) : [];
 
-  const save = async (r: ChainRule, msg: string) => {
-    const next = { ...api.scene, chains: chains.some((c) => c.id === r.id) ? chains.map((c) => (c.id === r.id ? { ...r, updated_at: new Date().toISOString() } : c)) : [...chains, { ...r, updated_at: new Date().toISOString() }] };
+  const doSave = async (r: ChainRule, msg: string) => {
+    const at = new Date().toISOString();
+    const next = { ...api.scene, chains: chains.some((c) => c.id === r.id) ? chains.map((c) => (c.id === r.id ? { ...r, updated_at: at } : c)) : [...chains, { ...r, updated_at: at }] };
     const ok = await api.save(next, msg);
     if (ok) setDraft({ ...r });
     return ok;
   };
-  const setWhenDoc = (doc: ChainDoc) => {
+  const save = () => {
     if (!draft) return;
-    const st = Object.keys(CHAIN_DOCS[doc].statuses)[0];
-    const then = linkedDocs(doc).includes(draft.then.doc) ? draft.then : (() => { const d = linkedDocs(doc).find((x) => Object.keys(CHAIN_TARGETS[x]).length) ?? linkedDocs(doc)[0]; return { doc: d, status: Object.keys(CHAIN_TARGETS[d] ?? {})[0] ?? "" }; })();
-    setDraft({ ...draft, when: { doc, status: st }, then }); setPlan(null);
-  };
-  const setThenDoc = (doc: ChainDoc) => {
-    if (!draft) return;
-    const st = Object.keys(CHAIN_TARGETS[doc])[0] ?? "";
-    const tg = chainTarget(doc, st);
-    setDraft({ ...draft, then: { doc, status: st }, mode: tg?.auto ? draft.mode : "confirm" }); setPlan(null);
+    if (loop.length) { setLoopAsk(loop.map((r) => r.title || chainLabel(r, t))); return; }
+    void doSave(draft, t("บันทึกกฎแล้ว", "Rule saved"));
   };
   const tryRule = async () => {
     if (!draft) return;
@@ -70,19 +83,34 @@ export function ChainRules({ api }: { api: FlowStepsApi }) {
     try {
       const j = await apiFetch("/api/automation", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ op: "dry", rule: draft }) }).then((r) => r.json());
       if (j?.error) throw new Error(j.error);
-      setPlan(j.data as Plan);
+      setTried(j.data as TryResult);
+      setTryTab((j.data as TryResult).pass ? "pass" : "fail");
     } catch (e) { toast.error(e instanceof Error ? e.message : t("ลองกฎไม่สำเร็จ", "Couldn't test the rule")); }
     finally { setTrying(false); }
   };
 
-  const tg = draft ? chainTarget(draft.then.doc, draft.then.status) : undefined;
+  // ── แก้ส่วนต่าง ๆ ──
+  const setWhen = (i: number, w: ChainRule["when"][number]) => draft && set({ when: draft.when.map((x, j) => (j === i ? w : x)) });
+  const addWhen = () => draft && set({ when: [...draft.when, { doc: draft.when[draft.when.length - 1]?.doc ?? "mo", kind: "create" }] });
+  const setCond = (i: number, c: ChainCond) => draft && set({ if: { ...draft.if, items: draft.if.items.map((x, j) => (j === i ? c : x)) } });
+  const addCond = () => {
+    if (!draft) return;
+    const [col, f] = commonFields(docs)[0] ?? [];
+    if (!col || !f) { toast.error(t("เอกสารใน “เมื่อ” ไม่มีช่องที่ใช้ร่วมกัน", "The “When” documents share no fields")); return; }
+    set({ if: { ...draft.if, items: [...draft.if.items, { type: "field", col, op: f.type === "money" || f.type === "num" ? "gt" : f.type === "status" ? "eq" : "not_empty", value: "" }] } });
+  };
+  const setAct = (i: number, a: ChainAction) => draft && set({ then: draft.then.map((x, j) => (j === i ? a : x)) });
+  const addAct = (type: ChainActType) => draft && set({ then: [...draft.then, blankAction(type, docs, newActId())] });
+  const { rowProps, handleProps, rowCls } = useDragReorder((from, to) => { if (draft) set({ then: moveItem(draft.then, from, to) }); });
+
   const ro = !api.canEdit;
+  const docOpt = (d: EvDoc) => t(EV_DOCS[d].th, EV_DOCS[d].en);
 
   const toolbar = (
     <div className="flex flex-wrap items-center gap-1.5 p-2">
       <select className={inp} value={filter} onChange={(e) => setFilter(e.target.value as typeof filter)} aria-label={t("กรองตามเอกสาร", "Filter by document")}>
         <option value="all">{t("ทุกเอกสาร", "All documents")}</option>
-        {CHAIN_DOC_KEYS.map((d) => <option key={d} value={d}>{docName(d)}</option>)}
+        {usedDocs.map((d) => <option key={d} value={d}>{docOpt(d)}</option>)}
         <option value="trash">{t("ถังขยะ", "Trash")}</option>
       </select>
       {!ro && <button type="button" onClick={create} className="h-9 px-3 ml-auto inline-flex items-center gap-1 rounded-lg bg-amber-500 text-white text-[13px] hover:bg-amber-600"><Icon value="i:plus" size={14} />{t("เพิ่มกฎ", "Add rule")}</button>}
@@ -99,23 +127,24 @@ export function ChainRules({ api }: { api: FlowStepsApi }) {
       {shown.length === 0 && !isNew && (
         <div className="p-6 text-center text-[13px] text-slate-500">
           <Icon value="i:bolt" size={22} className="mx-auto mb-1 text-amber-400" />
-          {filter === "trash" ? t("ถังขยะว่าง", "Trash is empty") : t("ยังไม่มีกฎ — กด “เพิ่มกฎ” เช่น ใบสั่งผลิตปิดครบ → ใบสั่งขายส่งแล้ว", "No rules yet — press “Add rule”, e.g. all production orders done → sales order shipped")}
+          {filter === "trash" ? t("ถังขยะว่าง", "Trash is empty") : t("ยังไม่มีกฎ — กด “เพิ่มกฎ” เช่น ใบสั่งผลิตปิดครบ → ใบสั่งขายส่งแล้ว + แจ้งฝ่ายขาย", "No rules yet — press “Add rule”, e.g. all production orders done → sales order shipped + tell sales")}
         </div>
       )}
       {shown.map((c) => {
         const bad = chainProblems(c, chains, t).length > 0;
+        const autoN = c.then.filter((a) => a.mode === "auto").length;
         return (
           <button key={c.id} type="button" {...ldItem(c.id)} onClick={() => open(c.id)}
             className={`w-full text-left px-3 py-2.5 hover:bg-amber-50/50 ${active === c.id ? "bg-amber-50" : ""}`}>
             <div className="flex items-center gap-1.5">
-              <span className={`h-2 w-2 rounded-full shrink-0 ${c.deleted_at ? "bg-slate-300" : !c.on ? "bg-slate-300" : bad ? "bg-amber-400" : "bg-emerald-500"}`} aria-hidden />
+              <span className={`h-2 w-2 rounded-full shrink-0 ${c.deleted_at || !c.on ? "bg-slate-300" : bad ? "bg-amber-400" : "bg-emerald-500"}`} aria-hidden />
               <span className="text-[13px] font-medium text-slate-800 truncate">{c.title ? t(c.title, c.title_en || c.title) : chainLabel(c, t)}</span>
             </div>
-            <div className="mt-0.5 text-[12px] text-slate-500 truncate">
-              {docName(c.when.doc)}{c.all ? t("ทุกใบ", " (all)") : ""} {stName(c.when.doc, c.when.status)} → {docName(c.then.doc)} {stName(c.then.doc, c.then.status)}
-            </div>
+            <div className="mt-0.5 text-[12px] text-slate-500 truncate">{c.when.map((w) => eventLabel(w, t)).join(t(" หรือ ", " or "))}</div>
             <div className="mt-1 flex flex-wrap gap-1 text-[11px]">
-              <span className={`rounded-full px-2 py-0.5 ${c.mode === "auto" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>{c.mode === "auto" ? t("ทำให้เลย", "Automatic") : t("รอยืนยัน", "To confirm")}</span>
+              {c.then.slice(0, 4).map((a) => <span key={a.id} className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-slate-600"><Icon value={CHAIN_ACT_TYPES[a.type].icon} size={11} />{actionLabel(a, t)}</span>)}
+              {c.then.length > 4 && <span className="rounded-full bg-slate-100 px-2 py-0.5 text-slate-500">+{c.then.length - 4}</span>}
+              {autoN > 0 && <span className="rounded-full px-2 py-0.5 bg-emerald-100 text-emerald-800">{t(`ทำเลย ${autoN}`, `${autoN} automatic`)}</span>}
               {!c.on && !c.deleted_at && <span className="rounded-full px-2 py-0.5 bg-slate-100 text-slate-600">{t("ปิดอยู่", "Off")}</span>}
               {c.deleted_at && <span className="rounded-full px-2 py-0.5 bg-slate-100 text-slate-600">{t("ในถังขยะ", "In trash")}</span>}
             </div>
@@ -125,80 +154,92 @@ export function ChainRules({ api }: { api: FlowStepsApi }) {
     </div>
   );
 
+  const addBtn = "h-8 px-2.5 inline-flex items-center gap-1 rounded-lg border border-dashed border-amber-300 text-amber-800 text-[12.5px] hover:bg-amber-50";
   const detail = draft ? (
     <>
       <ListDetailBody>
         <div className="space-y-3 text-[13px]">
+          {draft.converted && <div className="rounded-lg bg-sky-50 px-3 py-2 text-[12px] text-sky-900"><Icon value="i:info-circle" size={13} className="inline mr-1" />{t(draft.converted, "Converted from an old-style rule (1 event → 1 status change) — works the same")}</div>}
           <div className="grid gap-2 sm:grid-cols-2">
             <label className="block"><span className="text-[12px] text-slate-500">{t("ชื่อกฎ (ไม่ใส่ = ตั้งให้เอง)", "Rule name (blank = automatic)")}</span>
-              <input className={`${inp} w-full`} disabled={ro} value={draft.title} placeholder={chainLabel(draft, t)} onChange={(e) => setDraft({ ...draft, title: e.target.value })} /></label>
+              <input className={`${inp} w-full`} disabled={ro} value={draft.title} placeholder={chainLabel(draft, t).slice(0, 80)} onChange={(e) => set({ title: e.target.value })} /></label>
             <label className="block"><span className="text-[12px] text-slate-500">{t("ชื่ออังกฤษ", "English name")}</span>
-              <input className={`${inp} w-full`} disabled={ro} value={draft.title_en ?? ""} onChange={(e) => setDraft({ ...draft, title_en: e.target.value || undefined })} /></label>
+              <input className={`${inp} w-full`} disabled={ro} value={draft.title_en ?? ""} onChange={(e) => set({ title_en: e.target.value || undefined })} /></label>
           </div>
 
-          <Row label={t("เมื่อ", "When")}>
-            <select className={inp} disabled={ro} value={draft.when.doc} onChange={(e) => setWhenDoc(e.target.value as ChainDoc)}>
-              {CHAIN_DOC_KEYS.filter((d) => linkedDocs(d).length).map((d) => <option key={d} value={d}>{docName(d)}</option>)}
-            </select>
-            <span className="text-slate-500">{t("เปลี่ยนเป็น", "changes to")}</span>
-            <select className={inp} disabled={ro} value={draft.when.status} onChange={(e) => { setDraft({ ...draft, when: { ...draft.when, status: e.target.value } }); setPlan(null); }}>
-              {Object.keys(CHAIN_DOCS[draft.when.doc].statuses).map((s) => <option key={s} value={s}>{stName(draft.when.doc, s)}</option>)}
-            </select>
-          </Row>
-          <Row label={t("ถ้า", "If")}>
-            <label className="inline-flex items-center gap-1.5"><input type="checkbox" disabled={ro} checked={draft.all} onChange={(e) => { setDraft({ ...draft, all: e.target.checked }); setPlan(null); }} />
-              {t(`รอให้${docName(draft.when.doc)}ทุกใบที่ผูกกับ${docName(draft.then.doc)}ใบเดียวกัน ถึงสถานะนี้ก่อน (ใบที่ยกเลิกไม่นับ)`, `Wait until every linked ${docName(draft.when.doc)} reaches this status (cancelled ones skipped)`)}</label>
-          </Row>
-          <Row label={t("ให้", "Then")}>
-            <select className={inp} disabled={ro} value={draft.then.doc} onChange={(e) => setThenDoc(e.target.value as ChainDoc)}>
-              {linkedDocs(draft.when.doc).filter((d) => Object.keys(CHAIN_TARGETS[d]).length).map((d) => <option key={d} value={d}>{docName(d)}</option>)}
-            </select>
-            <span className="text-slate-500">{t("เปลี่ยนเป็น", "changes to")}</span>
-            <select className={inp} disabled={ro} value={draft.then.status} onChange={(e) => { const st = e.target.value; setDraft({ ...draft, then: { ...draft.then, status: st }, mode: chainTarget(draft.then.doc, st)?.auto ? draft.mode : "confirm" }); setPlan(null); }}>
-              {Object.keys(CHAIN_TARGETS[draft.then.doc]).map((s) => <option key={s} value={s}>{stName(draft.then.doc, s)}</option>)}
-            </select>
-          </Row>
-          {tg?.note && <div className="text-[12px] text-amber-800 pl-[52px]">{t(tg.note.th, tg.note.en)}</div>}
-          <Row label={t("แบบ", "Mode")}>
-            <label className="inline-flex items-center gap-1.5"><input type="radio" disabled={ro} checked={draft.mode === "confirm"} onChange={() => setDraft({ ...draft, mode: "confirm" })} />{t("ขึ้นการ์ดรอยืนยัน", "Card to confirm")}</label>
-            <label className={`inline-flex items-center gap-1.5 ${tg?.auto ? "" : "opacity-40"}`}><input type="radio" disabled={ro || !tg?.auto} checked={draft.mode === "auto"} onChange={() => setDraft({ ...draft, mode: "auto" })} />
-              {t("ทำให้เลย", "Do it automatically")}{tg?.revert ? t(" (ย้อนได้)", " (undoable)") : t(" (ย้อนอัตโนมัติไม่ได้)", " (no auto-undo)")}</label>
-          </Row>
-          {draft.mode === "auto" && (
-            <div className="rounded-lg bg-slate-50 px-3 py-2 text-[12px] text-slate-600">
-              {draft.owner && chains.some((c) => c.id === draft.id)
-                ? t(`ทำในนาม ${draft.owner.name} (คนบันทึกกฎล่าสุด) — ทำได้เฉพาะที่คนนี้มีสิทธิ์`, `Runs as ${draft.owner.name} (last saved the rule) — only what they're allowed to do`)
-                : t("ทำในนามคุณ (คนกดบันทึก) — ทำได้เฉพาะที่คุณมีสิทธิ์", "Runs as you (who saves it) — only what you're allowed to do")}
-            </div>
-          )}
-          <div className="text-[12px] text-slate-500">{t("เปลี่ยนผ่านกติกาสถานะเดิมของเอกสารนั้นเสมอ · ข้ามขั้นไม่ได้ = ไม่เปลี่ยน + แจ้งเหตุผล · ลงประวัติทุกครั้ง · ระบบเช็กทุก 5 นาที", "Always goes through the document's own status rules · can't skip = no change (with reason) · logged · checked every 5 minutes")}</div>
-          {problems.length > 0 && <ul className="rounded-lg bg-amber-50 px-3 py-2 text-[12px] text-amber-900 list-disc pl-6">{problems.map((p) => <li key={p}>{p}</li>)}</ul>}
+          <Section n={1} title={t("เมื่อ", "When")} note={t("เกิดเหตุการณ์ใดเหตุการณ์หนึ่ง", "any one of these happens")} icon="i:bolt">
+            {draft.when.map((w, i) => (
+              <div key={i} className="space-y-1.5">
+                {i > 0 && <div className="text-center text-[11.5px] font-medium text-amber-700">{t("— หรือ —", "— or —")}</div>}
+                <EventCard ev={w} ro={ro} onChange={(e) => setWhen(i, e)} onRemove={draft.when.length > 1 ? () => set({ when: draft.when.filter((_, j) => j !== i) }) : undefined} />
+              </div>
+            ))}
+            {!ro && draft.when.length < CHAIN_LIMITS.when && <button type="button" onClick={addWhen} className={addBtn}><Icon value="i:plus" size={13} />{t("หรือ เมื่อ…", "Or when…")}</button>}
+          </Section>
 
-          {plan && (
-            <div className="rounded-lg border border-slate-200 p-2.5 text-[12.5px] space-y-1">
-              <div className="font-medium text-slate-700">{t(`ลองกับ${docName(draft.when.doc)}ที่ “${stName(draft.when.doc, draft.when.status)}” ล่าสุด ${plan.sources} ใบ`, `Tested on the latest ${plan.sources} ${docName(draft.when.doc)} in “${stName(draft.when.doc, draft.when.status)}”`)}</div>
-              <div className="text-emerald-700">{t(`จะเปลี่ยน ${plan.go.length} ใบ`, `Would change ${plan.go.length}`)}{plan.go.length ? `: ${plan.go.slice(0, 12).map((g) => g.no).join(", ")}${plan.go.length > 12 ? " …" : ""}` : ""}</div>
-              <div className="text-slate-500">{t(`เป็นสถานะนั้นอยู่แล้ว ${plan.already} · รอใบอื่นครบ ${plan.waiting}`, `Already there ${plan.already} · waiting for others ${plan.waiting}`)}</div>
-              {plan.blocked.length > 0 && <div className="text-amber-800">{t(`เปลี่ยนไม่ได้ ${plan.blocked.length} ใบ`, `Can't change ${plan.blocked.length}`)}: {plan.blocked.slice(0, 5).map((b) => `${b.no} (${b.why ?? ""})`).join(" · ")}</div>}
-              {plan.sources === 0 && <div className="text-slate-500">{t("ยังไม่มีเอกสารที่สถานะนี้ — กฎจะเริ่มทำงานเมื่อมีใบเปลี่ยนสถานะ", "No documents in this status yet — the rule starts when one changes")}</div>}
-              <div className="text-[11.5px] text-slate-400">{t("ลองเฉย ๆ ไม่ได้เปลี่ยนอะไร · ตอนใช้จริงจะทำเฉพาะใบที่เพิ่งเปลี่ยนสถานะหลังเปิดกฎ", "Test only — nothing changed · live, it only acts on documents that change after the rule is on")}</div>
+          <Section n={2} title={t("ถ้า", "If")} note={draft.if.items.length ? undefined : t("ไม่ใส่ = ทุกใบผ่าน", "none = every document passes")} icon="i:filter">
+            {draft.if.items.length > 1 && (
+              <Choice use="one" label={t("ต้องผ่าน", "Must pass")} value={draft.if.join} disabled={ro} onChange={(j) => set({ if: { ...draft.if, join: j } })}
+                options={[{ key: "and", label: "ทุกข้อ (และ)", label_en: "All (AND)" }, { key: "or", label: "ข้อใดข้อหนึ่ง (หรือ)", label_en: "Any (OR)" }] as ChoiceOption<"and" | "or">[]} />
+            )}
+            {draft.if.items.map((c, i) => (
+              <div key={i} className="space-y-1">
+                {i > 0 && <div className="text-[11.5px] font-medium text-slate-500 pl-1">{draft.if.join === "and" ? t("และ", "AND") : t("หรือ", "OR")}</div>}
+                <CondRow c={c} docs={docs} ro={ro} onChange={(x) => setCond(i, x)} onRemove={() => set({ if: { ...draft.if, items: draft.if.items.filter((_, j) => j !== i) } })} />
+              </div>
+            ))}
+            {!ro && draft.if.items.length < CHAIN_LIMITS.conds && <button type="button" onClick={addCond} className={addBtn}><Icon value="i:plus" size={13} />{t("เพิ่มเงื่อนไข", "Add condition")}</button>}
+            {commonLinked(docs).length === 0 && docs.length > 0 && <div className="text-[11.5px] text-slate-400">{t("เงื่อนไขจากใบที่ผูกกัน / ทุกใบครบ ใช้ได้กับ ใบเสนอราคา · ใบสั่งขาย · ใบขาย · ใบสั่งผลิต · ใบส่งของ · ใบวางบิล", "Linked-document conditions work with quotations, sales orders, invoices, production orders, delivery notes, billing notes")}</div>}
+          </Section>
+
+          <Section n={3} title={t("ให้ทำ", "Then do")} note={t("ทำตามลำดับ · ลากเพื่อเรียง · อันหนึ่งพังไม่ล้มอันอื่น", "in order · drag to reorder · one failing won't stop the rest")} icon="i:list-check">
+            {draft.then.map((a, i) => (
+              <div key={a.id} {...rowProps(i)} className={rowCls(i)}>
+                <ActionCard a={a} n={i + 1} docs={docs} opts={opts} ro={ro} onChange={(x) => setAct(i, x)} onRemove={() => set({ then: draft.then.filter((_, j) => j !== i) })}
+                  drag={!ro && draft.then.length > 1 ? <DragHandle {...handleProps(i)} title={t("ลากเพื่อเรียงลำดับ", "Drag to reorder")} /> : undefined} />
+              </div>
+            ))}
+            {!ro && draft.then.length < CHAIN_LIMITS.then && (
+              <div className="flex flex-wrap gap-1.5">
+                {(Object.keys(CHAIN_ACT_TYPES) as ChainActType[]).map((k) => (
+                  <button key={k} type="button" onClick={() => addAct(k)} className={addBtn}><Icon value={CHAIN_ACT_TYPES[k].icon} size={13} />{t(CHAIN_ACT_TYPES[k].th, CHAIN_ACT_TYPES[k].en)}</button>
+                ))}
+              </div>
+            )}
+            {draft.then.some((a) => a.mode === "auto") && (
+              <div className="rounded-lg bg-slate-50 px-3 py-2 text-[12px] text-slate-600">
+                {draft.owner && !isNew
+                  ? t(`“ทำเลย” ทำในนาม ${draft.owner.name} (คนบันทึกกฎล่าสุด) — ทำได้เฉพาะที่คนนี้มีสิทธิ์`, `“Do now” runs as ${draft.owner.name} (last saved the rule) — only what they're allowed to do`)
+                  : t("“ทำเลย” ทำในนามคุณ (คนกดบันทึก) — ทำได้เฉพาะที่คุณมีสิทธิ์", "“Do now” runs as you (who saves it) — only what you're allowed to do")}
+              </div>
+            )}
+          </Section>
+
+          <div className="text-[12px] text-slate-500">{t(`ระบบเช็กทุก 5 นาที · ทุกอย่างลงประวัติ · กันวน: ผลของกฎไปต่อกฎอื่นได้ไม่เกิน ${CHAIN_LIMITS.depth} ทอด และใบเดียวกันไม่ทำซ้ำในรอบเดียว`, `Checked every 5 minutes · everything is logged · loop guard: at most ${CHAIN_LIMITS.depth} chained steps, same document not repeated in one round`)}</div>
+          {problems.length > 0 && <ul className="rounded-lg bg-amber-50 px-3 py-2 text-[12px] text-amber-900 list-disc pl-6">{problems.map((p) => <li key={p}>{p}</li>)}</ul>}
+          {loop.length > 0 && (
+            <div className="rounded-lg bg-rose-50 px-3 py-2 text-[12px] text-rose-900">
+              <b>{t("ระวังวนกัน:", "Possible loop:")}</b> {loop.map((r) => r.title || chainLabel(r, t)).join(" → ")} → …
+              <div className="text-rose-700">{t("ผลของกฎเหล่านี้ไปเรียกกันเองได้ — ระบบจะหยุดเองเมื่อครบทอด แต่ควรแก้หรือปิดกฎใดกฎหนึ่ง", "These rules can trigger each other — the system stops after the limit, but better change or turn one off")}</div>
             </div>
           )}
+
+          {tried && <TryPanel r={tried} rule={draft} tab={tryTab} setTab={setTryTab} tx={tx} />}
         </div>
       </ListDetailBody>
       <ListDetailFooter>
         <div className="flex flex-wrap items-center gap-1.5">
           <button type="button" disabled={trying} onClick={() => void tryRule()}
-            className="h-9 px-3 inline-flex items-center gap-1 rounded-lg border border-slate-200 text-[13px] hover:bg-slate-50 disabled:opacity-50"><Icon value="i:player-play" size={14} />{trying ? t("กำลังลอง…", "Testing…") : t("ลองกฎ", "Test rule")}</button>
+            className="h-9 px-3 inline-flex items-center gap-1 rounded-lg border border-slate-200 text-[13px] hover:bg-slate-50 disabled:opacity-50"><Icon value="i:player-play" size={14} />{trying ? t("กำลังลอง…", "Testing…") : t("ลองกฎ (30 วัน)", "Test (30 days)")}</button>
           {!ro && !draft.deleted_at && (<>
-            <label className="inline-flex items-center gap-1.5 text-[13px] ml-1"><input type="checkbox" checked={draft.on} onChange={(e) => setDraft({ ...draft, on: e.target.checked })} />{t("เปิดใช้", "On")}</label>
-            <button type="button" disabled={api.saving || (draft.on && problems.length > 0)} onClick={() => void save(draft, t("บันทึกกฎแล้ว", "Rule saved"))}
+            <ToggleSwitch on={draft.on} onChange={(v) => set({ on: v })} label={t("เปิดใช้", "On")} size="sm" />
+            <button type="button" disabled={api.saving || (draft.on && problems.length > 0)} onClick={save}
               className="h-9 px-4 ml-auto rounded-lg bg-amber-500 text-white text-[13px] hover:bg-amber-600 disabled:opacity-50">{t("บันทึก", "Save")}</button>
-            {!isNew && <button type="button" disabled={api.saving} onClick={async () => { if (await save({ ...draft, on: false, deleted_at: new Date().toISOString() }, t("ย้ายกฎไปถังขยะแล้ว", "Rule moved to trash"))) open(null); }}
+            {!isNew && <button type="button" disabled={api.saving} onClick={async () => { if (await doSave({ ...draft, on: false, deleted_at: new Date().toISOString() }, t("ย้ายกฎไปถังขยะแล้ว", "Rule moved to trash"))) open(null); }}
               className="h-9 px-3 rounded-lg border border-rose-200 text-rose-700 text-[13px] hover:bg-rose-50 disabled:opacity-50">{t("ลบ", "Delete")}</button>}
           </>)}
           {!ro && draft.deleted_at && (
-            <button type="button" disabled={api.saving} onClick={() => { const { deleted_at: _d, ...rest } = draft; void _d; void save({ ...rest, on: false }, t("กู้คืนกฎแล้ว (ปิดไว้ก่อน)", "Rule restored (off)")); }}
+            <button type="button" disabled={api.saving} onClick={() => { const { deleted_at: _d, ...rest } = draft; void _d; void doSave({ ...rest, on: false }, t("กู้คืนกฎแล้ว (ปิดไว้ก่อน)", "Rule restored (off)")); }}
               className="h-9 px-4 ml-auto rounded-lg bg-amber-500 text-white text-[13px] hover:bg-amber-600 disabled:opacity-50">{t("กู้คืน", "Restore")}</button>
           )}
         </div>
@@ -207,15 +248,64 @@ export function ChainRules({ api }: { api: FlowStepsApi }) {
   ) : null;
 
   return (
-    <ListDetailLayout ids={shown.map((c) => c.id)} activeId={active} onActivate={open} storageKey="automation-chains" toolbar={toolbar} list={list} detail={detail}
-      emptyDetail={<div className="p-8 text-center text-[13px] text-slate-500">{t("เลือกกฎทางซ้าย หรือกด “เพิ่มกฎ”", "Pick a rule on the left, or press “Add rule”")}</div>} />
+    <>
+      <ListDetailLayout ids={shown.map((c) => c.id)} activeId={active} onActivate={open} storageKey="automation-chains" toolbar={toolbar} list={list} detail={detail}
+        emptyDetail={<div className="p-8 text-center text-[13px] text-slate-500">{t("เลือกกฎทางซ้าย หรือกด “เพิ่มกฎ”", "Pick a rule on the left, or press “Add rule”")}</div>} />
+      <ConfirmDialog open={!!loopAsk} onClose={() => setLoopAsk(null)} variant="danger" title={t("กฎเหล่านี้อาจวนกัน", "These rules may loop")}
+        message={t(`${(loopAsk ?? []).join(" → ")} → … ระบบจะหยุดเองหลัง ${CHAIN_LIMITS.depth} ทอด — บันทึกต่อไหม?`, `${(loopAsk ?? []).join(" → ")} → … The system stops after ${CHAIN_LIMITS.depth} steps — save anyway?`)}
+        confirmText={t("บันทึกต่อ", "Save anyway")}
+        onConfirm={() => { setLoopAsk(null); if (draft) void doSave(draft, t("บันทึกกฎแล้ว", "Rule saved")); }} />
+    </>
   );
 }
 
-function Row({ label, children }: { label: string; children: ReactNode }) {
+function Section({ n, title, note, icon, children }: { n: number; title: string; note?: string; icon: string; children: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 pb-2">
-      <b className="w-11 shrink-0 font-medium text-slate-700">{label}</b>{children}
+    <section className="rounded-xl border border-amber-100 bg-amber-50/30 p-2.5 space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-amber-500 text-[12px] font-semibold text-white">{n}</span>
+        <Icon value={icon} size={15} className="text-amber-600" />
+        <b className="text-[14px] font-semibold text-slate-800">{title}</b>
+        {note && <span className="text-[12px] text-slate-500">{note}</span>}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function TryPanel({ r, rule, tab, setTab, tx }: { r: TryResult; rule: ChainRule; tab: "pass" | "fail"; setTab: (v: "pass" | "fail") => void; tx: (x: Txt) => string }) {
+  const t = useT();
+  const list = r.docs.filter((d) => (tab === "pass" ? d.pass : !d.pass));
+  const actName = (id: string) => { const a = rule.then.find((x) => x.id === id); return a ? actionLabel(a, t) : id; };
+  return (
+    <div className="rounded-xl border border-slate-200 p-2.5 text-[12.5px] space-y-2">
+      <div className="font-medium text-slate-700">{t(`ลองกับเอกสารจริง 30 วันล่าสุด: ${r.sources} ใบ`, `Tested on real documents from the last 30 days: ${r.sources}`)}</div>
+      <div className="grid grid-cols-2 gap-2">
+        <div className="rounded-lg bg-emerald-50 px-3 py-2"><div className="text-[20px] font-semibold text-emerald-700">{r.pass}</div><div className="text-emerald-800">{t("ใบจะเข้ากฎ", "would trigger")}</div></div>
+        <div className="rounded-lg bg-slate-50 px-3 py-2"><div className="text-[20px] font-semibold text-slate-600">{r.fail}</div><div className="text-slate-600">{t("ใบไม่ผ่านเงื่อนไข", "don't pass")}</div></div>
+      </div>
+      {r.notes.map((n, i) => <div key={i} className="text-[11.5px] text-sky-800">{tx(n)}</div>)}
+      {r.sources > 0 && (
+        <Choice use="section" value={tab} onChange={setTab} options={[{ key: "pass", label: `จะเข้ากฎ (${r.pass})`, label_en: `Trigger (${r.pass})` }, { key: "fail", label: `ไม่ผ่าน (${r.fail})`, label_en: `Don't pass (${r.fail})` }] as ChoiceOption<"pass" | "fail">[]} />
+      )}
+      <div className="divide-y divide-slate-100">
+        {list.map((d) => (
+          <div key={`${d.doc}|${d.id}`} className="py-1.5">
+            <div className="flex flex-wrap items-center gap-1.5"><b className="font-medium text-slate-800">{d.no}</b><span className="text-slate-400">{t(EV_DOCS[d.doc].th, EV_DOCS[d.doc].en)}</span>{d.from_status && <span className="text-[11px] text-sky-700">{t("(จากสถานะตอนนี้)", "(current status)")}</span>}</div>
+            {d.pass ? d.acts.map((a) => (
+              <div key={a.act} className={`flex gap-1.5 pl-2 ${a.ok ? "text-emerald-800" : "text-amber-800"}`}>
+                <Icon value={a.ok ? "i:check" : "i:player-skip-forward"} size={12} className="mt-0.5 shrink-0" />
+                <span className="min-w-0 break-words"><span className="text-slate-500">{actName(a.act)}:</span> {tx(a.text)}</span>
+              </div>
+            )) : (
+              <div className="pl-2 text-slate-500">{t("ไม่ผ่าน", "Failed")}: {d.failed.map(tx).join(" · ") || "—"}</div>
+            )}
+          </div>
+        ))}
+        {list.length === 0 && <div className="py-3 text-center text-slate-400">{r.sources === 0 ? t("ยังไม่มีเอกสารที่เข้า “เมื่อ” ใน 30 วัน — กฎจะเริ่มทำงานเมื่อมีเหตุการณ์ใหม่", "No documents matched “When” in 30 days — the rule starts on new events") : t("ไม่มีรายการ", "Nothing here")}</div>}
+        {r.more > 0 && <div className="py-1.5 text-[11.5px] text-slate-400">{t(`…และอีก ${r.more} ใบ (นับรวมในตัวเลขด้านบนแล้ว)`, `…and ${r.more} more (counted above)`)}</div>}
+      </div>
+      <div className="text-[11.5px] text-slate-400">{t("ลองเฉย ๆ ไม่ได้เปลี่ยน/ส่งอะไร · ใช้จริงจะทำเฉพาะเหตุการณ์ที่เกิดหลังเปิดกฎ", "Test only — nothing changed or sent · live, it only acts on events after the rule is on")}</div>
     </div>
   );
 }

@@ -3,7 +3,7 @@
  * GET → { scene, rev, can_edit, runs: { [ruleId]: { n, last } } }   สิทธิ์ดู products.view (เท่าคนดูแผนผัง/แดชบอร์ดผลิต)
  * PUT { scene, base_rev } → เซฟทั้งก้อนแบบเช็กเวอร์ชัน (rev ไม่ตรง = { conflict, scene, rev } ไม่ทับ)   สิทธิ์ admin.users เท่านั้น
  *     audit flow_steps.update + changes (สรุปเพิ่ม/ลบ/แก้/ย้อนของกฎ)
- *     กฎสถานะต่อกัน (scene.chains · หน้า /master/automation): เจ้าของกฎ (owner) ตั้งที่นี่เท่านั้น — กฎใหม่/แก้เงื่อนไข = คนกดบันทึก · กฎวนกัน = ไม่ให้บันทึก
+ *     กฎสถานะต่อกัน (scene.chains · หน้า /master/automation): เจ้าของกฎ (owner) ตั้งที่นี่เท่านั้น — กฎใหม่/แก้เงื่อนไข = คนกดบันทึก · กฎที่อาจวนกัน = หน้าจอเตือนก่อนบันทึก (ตอนทำงานมีตัวกันความลึก)
  */
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
@@ -11,7 +11,6 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { guardApi } from "@/lib/api-auth";
 import { writeAuditFor } from "@/lib/audit";
 import { cleanFlowSteps, flowStepsDiff } from "@/lib/flow-steps";
-import { chainCycle, chainLabel } from "@/lib/automation-chain";
 import { loadFlowSteps, saveFlowSteps, ruleRuns } from "@/lib/flow-steps-server";
 import { syncEventWatch } from "@/lib/doc-events-server";
 
@@ -48,7 +47,7 @@ export async function PUT(request: NextRequest): Promise<NextResponse> {
   const { data: { user } } = await supabaseFromRequest(request).auth.getUser();
   // เจ้าของกฎ "ทำให้เลย" = คนที่บันทึกเงื่อนไขล่าสุด (ไม่เชื่อค่าจากหน้าจอ)
   const prevChains = new Map((cur.scene.chains ?? []).map((c) => [c.id, c]));
-  const sig = (c: { when: unknown; then: unknown; all: boolean; mode: string; on: boolean }) => JSON.stringify([c.when, c.then, c.all, c.mode, c.on]);
+  const sig = (c: { when: unknown; if: unknown; then: unknown; on: boolean }) => JSON.stringify([c.when, c.if, c.then, c.on]);
   let me: { id: string; name: string } | null = null;
   if (user) {
     const { data: p } = await admin.from("user_profiles").select("display_name, email").eq("id", user.id).maybeSingle();
@@ -61,8 +60,7 @@ export async function PUT(request: NextRequest): Promise<NextResponse> {
     const { owner: _drop, ...rest } = c; void _drop;
     return owner ? { ...rest, owner } : rest;
   });
-  const loop = chainCycle(next.chains);
-  if (loop) return NextResponse.json({ error: `กฎ “${loop.title || chainLabel(loop)}” ทำให้เกิดวนกันไปมา — แก้หรือปิดกฎใดกฎหนึ่งก่อน` }, { status: 400 });
+  // กฎที่อาจวนกัน: หน้าจอเตือนก่อนบันทึก (chainLoop) · ตอนทำงานมีตัวกันอีกชั้น (ความลึก + ใบเดียวกันไม่ทำซ้ำในรอบ)
   const r = await saveFlowSteps(admin, next, baseRev, user?.id ?? null);
   if (!r.ok) return NextResponse.json({ conflict: true, rev: r.rev, scene: r.scene, error: null });
   await syncEventWatch(admin, next);   // บอกตัวจดในฐานข้อมูลว่าต้องจดเหตุการณ์ชนิดไหน (สร้าง/แก้/ลบ/แนบ/ความเห็น)

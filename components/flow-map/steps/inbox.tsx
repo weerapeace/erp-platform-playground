@@ -4,6 +4,7 @@
  *   สร้างจริง ↗ = เปิดหน้าสร้างปกติที่กรอกค่าจากใบต้นทางไว้ (แท็บใหม่) → บันทึกแล้วกด "เสร็จแล้ว"
  *   ไม่สร้าง = ทิ้งการ์ด (ย้อนกลับได้จากแจ้งผล + กู้คืนในรายการล่าสุด) · ทุกการกดลง audit log ฝั่ง API
  *   การ์ดเปลี่ยนสถานะ (c.move จากกฎเส้นทางงาน · c.chain จากหน้า /master/automation): ยืนยัน = ประตูสถานะเดิม ด้วยสิทธิ์ของคนกด
+ *   การ์ดการกระทำอื่น (c.cact · แจ้งเตือน/สร้างงาน/ความเห็น): ยืนยัน = POST /api/automation {op:"confirm"} ทำในนามคนกด
  *   ใช้ของกลาง: useT · Icon · useToast · apiFetch
  */
 import { useCallback, useEffect, useState } from "react";
@@ -60,6 +61,18 @@ export function FlowInbox({ onCount }: { onCount?: (n: number) => void }) {
 
   // การ์ดเปลี่ยนสถานะ: เรียกประตูสถานะเดิมของเอกสารด้วยสิทธิ์ของคนกด → สำเร็จแล้วปิดการ์ด
   const confirmMove = async (c: FlowCard) => {
+    // การกระทำอื่นของกฎอัตโนมัติ (แจ้งเตือน/สร้างงาน/ความเห็น) — เซิร์ฟเวอร์ทำในนามคนกด แล้วปิดการ์ดเอง
+    if (c.cact) {
+      setBusy(c.id);
+      try {
+        const j = await apiFetch("/api/automation", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ op: "confirm", id: c.id }) }).then((r) => r.json());
+        if (j?.error) throw new Error(j.error);
+        toast.success(t("ทำแล้ว", "Done"));
+        await load();
+      } catch (e) { toast.error(e instanceof Error ? e.message : t("ทำไม่สำเร็จ", "Failed")); }
+      finally { setBusy(null); }
+      return;
+    }
     const reqs = c.chain ? chainRequests(c.chain.doc, c.chain.status, [c.source.id], tr(`อัตโนมัติจากกฎ: ${c.rule}`, `Automation rule: ${c.rule}`))
       : c.move ? moveRequests(c.move, c.source).map((q) => ({ ...q, method: "POST" as const })) : [];
     if (!reqs.length) return;
@@ -81,7 +94,7 @@ export function FlowInbox({ onCount }: { onCount?: (n: number) => void }) {
   };
 
   const typeChip = (c: FlowCard) => (
-    <span className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800">{c.chain ? t("อัตโนมัติ", "Automation") : c.move ? t("เปลี่ยนสถานะ", "Status") : t(FLOW_DOC_TYPES[c.type].th, FLOW_DOC_TYPES[c.type].en)}</span>
+    <span className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-800">{(c.chain || c.cact) ? t("อัตโนมัติ", "Automation") : c.move ? t("เปลี่ยนสถานะ", "Status") : t(FLOW_DOC_TYPES[c.type].th, FLOW_DOC_TYPES[c.type].en)}</span>
   );
 
   if (open == null) return <div className="space-y-2">{[0, 1].map((i) => <div key={i} className="h-20 rounded-xl bg-amber-50/60 animate-pulse" />)}</div>;
@@ -100,10 +113,10 @@ export function FlowInbox({ onCount }: { onCount?: (n: number) => void }) {
       )}
       {open.map((c) => (
         <div key={c.id} className="rounded-xl border border-amber-100 bg-white px-3 py-2.5">
-          <div className="flex flex-wrap items-center gap-1.5">{typeChip(c)}<span className="font-medium text-slate-800">{c.chain ? chainCardLine(c, t) : c.move ? t(FLOW_STATUS_MOVES[c.move].th, FLOW_STATUS_MOVES[c.move].en) + " · " + c.source.no : t(`จาก ${c.source.no}`, `from ${c.source.no}`)}</span></div>
+          <div className="flex flex-wrap items-center gap-1.5">{typeChip(c)}<span className="font-medium text-slate-800">{c.chain ? chainCardLine(c, t) : c.cact ? c.cact.label : c.move ? t(FLOW_STATUS_MOVES[c.move].th, FLOW_STATUS_MOVES[c.move].en) + " · " + c.source.no : t(`จาก ${c.source.no}`, `from ${c.source.no}`)}</span></div>
           <div className="mt-0.5 text-[12px] text-slate-500">{c.title} · {when(c.created_at)}{c.assignee ? ` · ${t("รอ", "for")} ${c.assignee.name}` : ""}</div>
           <div className="mt-2 flex flex-wrap gap-1.5">
-            {(c.move || c.chain) ? (<>
+            {(c.move || c.chain || c.cact) ? (<>
               <button type="button" disabled={busy === c.id} onClick={() => void confirmMove(c)}
                 className="h-8 px-3 inline-flex items-center gap-1 rounded-lg bg-amber-500 text-white text-[12.5px] hover:bg-amber-600 disabled:opacity-50"><Icon value="i:check" size={13} />{t("ยืนยัน", "Confirm")}</button>
               <a href={c.link} target="_blank" rel="noopener" className="h-8 px-3 inline-flex items-center rounded-lg border border-slate-200 text-slate-600 text-[12.5px] hover:bg-slate-50">{t("เปิดดู", "Open")} ↗</a>
@@ -116,7 +129,7 @@ export function FlowInbox({ onCount }: { onCount?: (n: number) => void }) {
             )}
             </>)}
             <button type="button" disabled={busy === c.id} onClick={() => void setState(c, "dismissed", true)}
-              className="h-8 px-3 rounded-lg border border-slate-200 text-slate-600 text-[12.5px] hover:bg-slate-50 disabled:opacity-50">{(c.move || c.chain) ? t("ไม่ทำ", "Dismiss") : t("ไม่สร้าง", "Dismiss")}</button>
+              className="h-8 px-3 rounded-lg border border-slate-200 text-slate-600 text-[12.5px] hover:bg-slate-50 disabled:opacity-50">{(c.move || c.chain || c.cact) ? t("ไม่ทำ", "Dismiss") : t("ไม่สร้าง", "Dismiss")}</button>
           </div>
         </div>
       ))}

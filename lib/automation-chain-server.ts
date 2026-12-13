@@ -3,18 +3,26 @@
  *
  * ทางเดิน: สถานะเอกสารเปลี่ยน (หน้าไหนก็ได้) → trigger ในฐานข้อมูลจดลง erp_status_events
  *   → ตัวตั้งเวลา /api/cron/automation (ทุก 5 นาที) หรือปุ่ม "ทำตอนนี้" เรียก processChainEvents
- *   → เทียบกับกฎใน erp_canvas_sketches flow_map_canvas/steps (scene.chains)
- *   → แบบรอยืนยัน = การ์ดในแท็บ "รอยืนยัน" (addInboxCard) · แบบทำให้เลย = ประตูสถานะเดิมผ่าน erp_rpc_as_user ในนามคนตั้งกฎ
- *   ทุกครั้งลง audit "automation.chain" (เปลี่ยนจริง: from/to · ย้อนได้ถ้าประตูมี revert)
+ *   → เทียบกับกฎใน erp_canvas_sketches flow_map_canvas/steps (scene.chains · when[] หรือ · if · then[] เรียงลำดับ)
+ *   → แต่ละการกระทำ: รอยืนยัน = การ์ดในแท็บ "รอยืนยัน" (addInboxCard) · ทำเลย = ในนามคนตั้งกฎ (สถานะ = ประตูเดิมผ่าน erp_rpc_as_user)
+ *   ทุกการกระทำลง audit "automation.chain" แยกกัน (พังอันหนึ่งไม่ล้มอันอื่น) · ย้อนได้: สถานะ (ประตูมี revert) · สร้างงาน (ปิดงาน)
+ *   กันวน: ทำต่อเนื่องไม่เกิน CHAIN_LIMITS.depth ทอด · ใบเดียวกันไม่ทำซ้ำด้วยกฎเดิมในรอบเดียว
+ *   ลองกฎ (tryChain) = เอกสารจริง 30 วันล่าสุด ไม่แก้ข้อมูล
  * ตาราง erp_status_events ยังไม่มี (ยังไม่ลง migration) = คืน ready:false ไม่ล้ม
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { writeAudit } from "@/lib/audit";
 import { rpcAsUser, type AsUserFn } from "@/lib/rpc-as-user";
-import { loadFlowSteps, addInboxCard } from "@/lib/flow-steps-server";
-import type { FlowCard, FlowDocType } from "@/lib/flow-steps";
-import { runDocEventRules, runOverdueRules, flushDigests, type DocEventRow, type DocRuleResult } from "@/lib/doc-events-server";
-import { CHAIN_DOCS, CHAIN_RPC, chainTarget, chainLabel, chainProblems, type ChainDoc, type ChainRule } from "@/lib/automation-chain";
+import { absoluteUrl } from "@/lib/app-url";
+import { nextTaskNo } from "@/lib/creative-tasks-server";
+import { loadFlowSteps, addInboxCard, loadInbox, setCardsState } from "@/lib/flow-steps-server";
+import { DOC_EVENT_TRIGGER, STEPS_ENTITY_TYPE, type FlowCard, type FlowDocType, type FlowRule, type FlowSourceKind } from "@/lib/flow-steps";
+import { runDocEventRules, runOverdueRules, flushDigests, renderRule, deliver, recipients, type DocEventRow, type DocRuleResult } from "@/lib/doc-events-server";
+import { EV_DOCS, EV_KINDS, EV_CHANNELS, isEvDoc, evMatch, evContext, evStatusLabel, fillTemplate, defaultTitle, docNo, type EvDoc, type EvEventInfo } from "@/lib/doc-events";
+import {
+  CHAIN_DOCS, CHAIN_RPC, CHAIN_LIMITS, NOTE_DOCS, chainTarget, chainLabel, chainProblems, condLabel, evalIf, linked, isChainDoc, relDocsNeeded, sibKey,
+  type ChainAction, type ChainDoc, type ChainEvent, type ChainIfData, type ChainRule,
+} from "@/lib/automation-chain";
 
 type Admin = SupabaseClient;
 type Row = Record<string, unknown>;
@@ -69,70 +77,228 @@ export async function docInfo(admin: Admin, doc: ChainDoc, ids: string[]): Promi
 }
 
 export type ChainPlanItem = { id: string; no: string; status: string; why?: string };
-export type ChainPlan = { rule: ChainRule; go: ChainPlanItem[]; already: number; blocked: ChainPlanItem[]; waiting: number };
-
-/** คิดว่ากฎนี้จะเปลี่ยนใบไหน จากใบต้นทางที่เพิ่งถึงสถานะ (srcIds) — ยังไม่ทำจริง */
-export async function planChain(admin: Admin, rule: ChainRule, srcIds: string[]): Promise<ChainPlan> {
-  const plan: ChainPlan = { rule, go: [], already: 0, blocked: [], waiting: 0 };
-  const tg = chainTarget(rule.then.doc, rule.then.status);
-  if (!tg || !srcIds.length) return plan;
-  const rel = await relatedIds(admin, rule.when.doc, rule.then.doc, srcIds);
-  const targets = [...new Set([...rel.values()].flat())];
-  if (!targets.length) return plan;
-  let ok = new Set(targets);
-  if (rule.all) {
-    const sib = await relatedIds(admin, rule.then.doc, rule.when.doc, targets);
-    const st = await docInfo(admin, rule.when.doc, [...new Set([...sib.values()].flat())]);
-    ok = new Set(targets.filter((t) => {
-      const xs = (sib.get(t) ?? []).map((id) => st.get(id)?.status).filter((s): s is string => !!s && (s !== "cancelled" || rule.when.status === "cancelled"));
-      return xs.length > 0 && xs.every((s) => s === rule.when.status);
-    }));
-    plan.waiting = targets.length - ok.size;
+// ── อ่านใบ (ทุกช่อง) ──
+async function rowsOf(admin: Admin, doc: EvDoc, ids: string[]): Promise<Map<string, Row>> {
+  const out = new Map<string, Row>();
+  for (const c of chunks([...new Set(ids)])) {
+    const { data } = await admin.from(EV_DOCS[doc].table).select("*").in("id", c);
+    for (const r of (data ?? []) as Row[]) out.set(String(r.id), r);
   }
-  const info = await docInfo(admin, rule.then.doc, [...ok]);
-  for (const id of ok) {
-    const d = info.get(id); if (!d) continue;
-    if (d.status === rule.then.status) { plan.already++; continue; }
-    if (!tg.from.includes(d.status)) { plan.blocked.push({ id, no: d.no, status: d.status, why: `สถานะตอนนี้ “${CHAIN_DOCS[rule.then.doc].statuses[d.status]?.th ?? d.status}” เปลี่ยนเป็น “${CHAIN_DOCS[rule.then.doc].statuses[rule.then.status]?.th}” ไม่ได้` }); continue; }
-    plan.go.push({ id, no: d.no, status: d.status });
-  }
-  return plan;
+  return out;
 }
 
-/** "ลองกฎ" — ใบต้นทางล่าสุดที่อยู่สถานะนั้น (100 ใบ) ถ้ากฎนี้เปิดจะโดนอะไรบ้าง · ไม่ทำจริง */
-export async function dryRunChain(admin: Admin, rule: ChainRule): Promise<ChainPlan & { sources: number }> {
-  const d = CHAIN_DOCS[rule.when.doc];
-  const { data } = await admin.from(d.table).select("id").eq("status", rule.when.status).order("updated_at", { ascending: false }).limit(100);
-  const ids = ((data ?? []) as Row[]).map((r) => String(r.id));
-  return { ...(await planChain(admin, rule, ids)), sources: ids.length };
+/** 1 ใบที่เข้าเงื่อนไข "เมื่อ" */
+export type ChainHit = { doc: EvDoc; id: string; ev: EvEventInfo; row: Row };
+type Prep = { rel: Map<string, Partial<Record<ChainDoc, string[]>>>; relRows: Partial<Record<ChainDoc, Map<string, Row>>>; sib: Map<string, Record<string, boolean>> };
+
+/** เตรียมข้อมูลใบที่ผูกกัน + "ทุกใบครบ" ของใบชุดนี้ (ครั้งเดียวต่อกฎ) */
+async function prepare(admin: Admin, rule: ChainRule, hits: ChainHit[]): Promise<Prep> {
+  const p: Prep = { rel: new Map(), relRows: {}, sib: new Map() };
+  const need = relDocsNeeded(rule);
+  const byDoc = new Map<ChainDoc, string[]>();
+  for (const h of hits) if (isChainDoc(h.doc)) byDoc.set(h.doc, [...(byDoc.get(h.doc) ?? []), h.id]);
+  for (const [src, ids] of byDoc) {
+    for (const rel of need) {
+      if (rel === src || !linked(src, rel)) continue;
+      const m = await relatedIds(admin, src, rel, ids);
+      for (const [id, xs] of m) p.rel.set(`${src}|${id}`, { ...(p.rel.get(`${src}|${id}`) ?? {}), [rel]: xs });
+    }
+    for (const c of rule.if.items) {
+      if (c.type !== "siblings" || c.via === src || !linked(src, c.via)) continue;
+      const vias = await relatedIds(admin, src, c.via, ids);
+      const viaIds = [...new Set([...vias.values()].flat())];
+      const sibs = await relatedIds(admin, c.via, src, viaIds);
+      const st = await docInfo(admin, src, [...new Set([...sibs.values()].flat())]);
+      for (const id of ids) {
+        const vs = vias.get(id) ?? [];
+        const ok = vs.length > 0 && vs.every((v) => {
+          const xs = (sibs.get(v) ?? []).map((x) => st.get(x)?.status).filter((x): x is string => !!x && (x !== "cancelled" || c.status === "cancelled"));
+          return xs.length > 0 && xs.every((x) => x === c.status);
+        });
+        p.sib.set(`${src}|${id}`, { ...(p.sib.get(`${src}|${id}`) ?? {}), [sibKey(c.via, c.status)]: ok });
+      }
+    }
+  }
+  const relFieldDocs = [...new Set(rule.if.items.flatMap((c) => (c.type === "field" && c.rel ? [c.rel] : [])))];
+  for (const rel of relFieldDocs) {
+    const ids = [...new Set([...p.rel.values()].flatMap((m) => m[rel] ?? []))];
+    if (ids.length) p.relRows[rel] = await rowsOf(admin, rel, ids);
+  }
+  return p;
+}
+const ifData = (p: Prep, h: ChainHit): ChainIfData => {
+  const rel = p.rel.get(`${h.doc}|${h.id}`) ?? {};
+  const relRows: ChainIfData["rel"] = {};
+  for (const [d, ids] of Object.entries(rel) as [ChainDoc, string[]][]) { const m = p.relRows[d]; if (m) relRows[d] = ids.map((x) => m.get(x)).filter((r): r is Row => !!r); }
+  return { row: h.row, rel: relRows, sib: p.sib.get(`${h.doc}|${h.id}`) ?? {} };
+};
+
+// ── คิดว่าการกระทำแต่ละอย่างจะทำอะไร (ยังไม่ทำจริง) ──
+type Txt = { th: string; en: string };
+export type ActPlan = { act: string; type: ChainAction["type"]; ok: boolean; text: Txt; targets?: ChainPlanItem[] };
+const T = (th: string, en: string): Txt => ({ th, en });
+const stTxt = (doc: ChainDoc, st: string): Txt => ({ th: CHAIN_DOCS[doc].statuses[st]?.th ?? st, en: CHAIN_DOCS[doc].statuses[st]?.en ?? st });
+
+async function planAct(admin: Admin, rule: ChainRule, a: ChainAction, h: ChainHit, p: Prep): Promise<ActPlan> {
+  const base = { act: a.id, type: a.type };
+  const rname = rule.title || chainLabel(rule);
+  const ctx = evContext(h.doc, h.row, h.ev, { link: absoluteUrl(EV_DOCS[h.doc].href) ?? EV_DOCS[h.doc].href, rule: rname });
+  switch (a.type) {
+    case "status": {
+      const tg = chainTarget(a.doc, a.status), D = CHAIN_DOCS[a.doc];
+      if (!tg || !isChainDoc(h.doc) || !linked(h.doc, a.doc)) return { ...base, ok: false, text: T(`ข้าม: ${EV_DOCS[h.doc].th} ไม่ได้ผูกกับ${D.th}`, `Skipped: ${EV_DOCS[h.doc].en} isn't linked to ${D.en}`) };
+      const ids = p.rel.get(`${h.doc}|${h.id}`)?.[a.doc] ?? [];
+      if (!ids.length) return { ...base, ok: false, text: T(`ข้าม: ไม่มี${D.th}ที่ผูกกับใบนี้`, `Skipped: no linked ${D.en}`) };
+      const info = await docInfo(admin, a.doc, ids);
+      const go: ChainPlanItem[] = [], why: string[] = [], whyEn: string[] = [];
+      for (const id of ids) {
+        const d = info.get(id); if (!d) continue;
+        if (d.status === a.status) { why.push(`${d.no} เป็น “${stTxt(a.doc, a.status).th}” อยู่แล้ว`); whyEn.push(`${d.no} is already “${stTxt(a.doc, a.status).en}”`); continue; }
+        if (!tg.from.includes(d.status)) { why.push(`${d.no} สถานะ “${stTxt(a.doc, d.status).th}” ข้ามไป “${stTxt(a.doc, a.status).th}” ไม่ได้`); whyEn.push(`${d.no} is “${stTxt(a.doc, d.status).en}”, can't jump to “${stTxt(a.doc, a.status).en}”`); continue; }
+        go.push({ id, no: d.no, status: d.status });
+      }
+      const how = a.mode === "auto" && tg.auto && rule.owner && CHAIN_RPC[a.doc] ? T("ทำเลย", "do now") : T("ขึ้นการ์ดรอยืนยัน", "card to confirm");
+      if (!go.length) return { ...base, ok: false, text: T(`ข้าม: ${why.join(" · ") || "ไม่มีใบที่เปลี่ยนได้"}`, `Skipped: ${whyEn.join(" · ") || "nothing to change"}`) };
+      return { ...base, ok: true, targets: go, text: T(`${D.th} ${go.map((g) => g.no).join(", ")} → ${stTxt(a.doc, a.status).th} (${how.th})${why.length ? ` · ข้าม ${why.join(" · ")}` : ""}`, `${D.en} ${go.map((g) => g.no).join(", ")} → ${stTxt(a.doc, a.status).en} (${how.en})${whyEn.length ? ` · skipped ${whyEn.join(" · ")}` : ""}`) };
+    }
+    case "notify": {
+      const ch = a.channels.map((c) => EV_CHANNELS[c]);
+      return { ...base, ok: a.channels.length > 0, text: T(`แจ้ง ${ch.map((c) => c.th).join("/")}: “${fillTemplate(a.title || defaultTitle({ doc: h.doc, kind: h.ev.kind }), ctx)}”${a.mode === "confirm" ? " (รอยืนยัน)" : ""}`, `Notify ${ch.map((c) => c.en).join("/")}${a.mode === "confirm" ? " (to confirm)" : ""}`) };
+    }
+    case "task": {
+      const title = fillTemplate(a.title, ctx);
+      return { ...base, ok: !!a.title, text: T(`สร้างงาน “${title}”${a.assignee ? ` → ${a.assignee.name}` : ""} กำหนด +${a.due_days} วัน${a.mode === "confirm" ? " (รอยืนยัน)" : ""}`, `Create task “${title}”${a.assignee ? ` → ${a.assignee.name}` : ""} due +${a.due_days}d${a.mode === "confirm" ? " (to confirm)" : ""}`) };
+    }
+    case "note": {
+      if (!NOTE_DOCS[h.doc]) return { ...base, ok: false, text: T(`ข้าม: ${EV_DOCS[h.doc].th} ยังไม่มีช่องความเห็น`, `Skipped: ${EV_DOCS[h.doc].en} has no comments`) };
+      return { ...base, ok: !!a.text, text: T(`เพิ่มความเห็น “${fillTemplate(a.text, ctx).slice(0, 80)}”${a.mode === "confirm" ? " (รอยืนยัน)" : ""}`, `Add comment${a.mode === "confirm" ? " (to confirm)" : ""}`) };
+    }
+  }
 }
 
+// ── ทำจริง ──
 const CARD_TYPE: Record<ChainDoc, FlowDocType> = { qt: "so", so: "so", iv: "so", mo: "mo", dn: "bn", bn: "bn" };
-const SOURCE_KIND = { qt: "qt", so: "so", iv: "iv", mo: "mo", dn: "dn", bn: "bn" } as const;
+const srcKind = (doc: EvDoc): FlowSourceKind => (["qt", "so", "iv", "mo", "dn", "bn", "task", "pr", "po", "gr"].includes(doc) ? doc : "task") as FlowSourceKind;
+type Actor = { id: string; name: string };
+const audit = (admin: Admin, rule: ChainRule, a: ChainAction, h: ChainHit, actor: Actor | null, meta: Row) =>
+  writeAudit(admin, { action: "automation.chain", entityType: h.doc, entityId: h.id, ...(actor ? { actorId: actor.id, actorName: `อัตโนมัติ (${actor.name})` } : { actorName: "อัตโนมัติ" }),
+    metadata: { rule_id: rule.id, rule: rule.title || chainLabel(rule), act_id: a.id, act_type: a.type, src_doc: h.doc, src_no: docNo(h.doc, h.row), ...meta } });
 
-/** ทำตามแผน: การ์ด หรือ เปลี่ยนให้เลย · คืนจำนวน */
-export async function applyChain(admin: Admin, plan: ChainPlan): Promise<{ cards: number; changed: number; failed: { no: string; error: string }[] }> {
-  const r = plan.rule, tg = chainTarget(r.then.doc, r.then.status)!;
-  const T = CHAIN_DOCS[r.then.doc], label = r.title || chainLabel(r);
-  const res = { cards: 0, changed: 0, failed: [] as { no: string; error: string }[] };
-  for (const it of plan.go) {
-    if (r.mode === "auto" && tg.auto && r.owner && CHAIN_RPC[r.then.doc]) {
-      const { error } = await rpcAsUser(admin, r.owner.id)(CHAIN_RPC[r.then.doc] as AsUserFn, { p_id: it.id, p_action: tg.action, p_actor: `อัตโนมัติ: ${label}`.slice(0, 120), p_reason: tg.reason ? `อัตโนมัติจากกฎ: ${label}`.slice(0, 200) : null });
-      if (error) { res.failed.push({ no: it.no, error: error.message }); continue; }
-      res.changed++;
-      await writeAudit(admin, { action: "automation.chain", entityType: r.then.doc, entityId: it.id, actorId: r.owner.id, actorName: `อัตโนมัติ (${r.owner.name})`,
-        metadata: { rule_id: r.id, rule: label, mode: "auto", doc: r.then.doc, no: it.no, field: "status", old_value: it.status, new_value: r.then.status, action: tg.action, revert: !!tg.revert } });
-    } else {
+/** สร้างกฎแจ้งเตือนชั่วคราวจากการกระทำ "แจ้งเตือน" → ใช้ตัวส่งกลางเดิม (ผู้รับ/ช่องทาง/ช่วงเงียบ) */
+const notifyRule = (rule: ChainRule, a: Extract<ChainAction, { type: "notify" }>, doc: EvDoc, kind: EvEventInfo["kind"]): FlowRule => ({
+  id: `${rule.id}_${a.id}`, step: "auto", title: rule.title || chainLabel(rule),
+  auto: { when: { key: DOC_EVENT_TRIGGER }, acts: a.channels.map((c) => ({ key: EV_CHANNELS[c].act })), status: "live" } as FlowRule["auto"],
+  to: { users: a.users.map((u) => ({ id: u.id, name: u.name, email: u.email ?? null })), emails: [], ...(a.line ? { line: a.line } : {}) },
+  ev: { doc, kind }, ...(a.who ? { who: a.who } : {}),
+  ...(a.title || a.body ? { msg: { ...(a.title ? { title: a.title } : {}), ...(a.body ? { app: a.body, line: a.body, email: a.body, discord: a.body, tv: a.body.slice(0, 300) } : {}) } } : {}),
+});
+
+/** ทำ 1 การกระทำ "ทำเลย" ในนาม actor · คืนผลภาษาคน · พังไม่ล้มอย่างอื่น */
+async function doAct(admin: Admin, rule: ChainRule, a: ChainAction, h: ChainHit, plan: ActPlan, actor: Actor | null, touched: Set<string>): Promise<{ ok: boolean; error?: string }> {
+  const rname = rule.title || chainLabel(rule);
+  const ctx = evContext(h.doc, h.row, h.ev, { link: absoluteUrl(EV_DOCS[h.doc].href) ?? EV_DOCS[h.doc].href, rule: rname });
+  switch (a.type) {
+    case "status": {
+      const tg = chainTarget(a.doc, a.status)!, fn = CHAIN_RPC[a.doc];
+      if (!actor || !fn || !tg.auto) return { ok: false, error: "ต้องให้คนยืนยัน" };
+      let bad = 0;
+      for (const it of plan.targets ?? []) {
+        const { error } = await rpcAsUser(admin, actor.id)(fn as AsUserFn, { p_id: it.id, p_action: tg.action, p_actor: `อัตโนมัติ: ${rname}`.slice(0, 120), p_reason: tg.reason ? `อัตโนมัติจากกฎ: ${rname}`.slice(0, 200) : null });
+        if (error) { bad++; await audit(admin, rule, a, h, actor, { mode: "auto", doc: a.doc, no: it.no, failed: error.message }); continue; }
+        touched.add(`${a.doc}|${it.id}`);
+        await writeAudit(admin, { action: "automation.chain", entityType: a.doc, entityId: it.id, actorId: actor.id, actorName: `อัตโนมัติ (${actor.name})`,
+          metadata: { rule_id: rule.id, rule: rname, act_id: a.id, act_type: "status", mode: "auto", doc: a.doc, no: it.no, field: "status", old_value: it.status, new_value: a.status, action: tg.action, revert: !!tg.revert, src_doc: h.doc, src_no: docNo(h.doc, h.row) } });
+      }
+      return bad ? { ok: false, error: `ไม่สำเร็จ ${bad} ใบ` } : { ok: true };
+    }
+    case "notify": {
+      const fr = notifyRule(rule, a, h.doc, h.ev.kind);
+      const msg = await renderRule(admin, fr, h.row, h.ev);
+      const sent = await deliver(admin, fr, msg, await recipients(admin, fr, h.row));
+      await audit(admin, rule, a, h, actor, { mode: "auto", title: msg.title, sent });
+      return { ok: true };
+    }
+    case "task": {
+      const due = new Date(Date.now() + 7 * 3600_000 + a.due_days * 86400_000).toISOString().slice(0, 10);
+      const { data: t, error } = await admin.from("erp_creative_tasks").insert({
+        task_no: await nextTaskNo(admin), title: fillTemplate(a.title, ctx).slice(0, 200), description: `สร้างโดยระบบอัตโนมัติ “${rname}”\n${EV_DOCS[h.doc].th} ${docNo(h.doc, h.row)}\n${ctx["ลิงก์"] ?? ""}`,
+        priority: "normal", status: "backlog", progress_percent: 0, assignee_id: a.assignee?.id ?? null, due_date: due, ...(actor ? { created_by: actor.id } : {}),
+      }).select("id, task_no").single();
+      if (error || !t) return { ok: false, error: error?.message ?? "สร้างงานไม่สำเร็จ" };
+      touched.add(`task|${t.id}`);
+      await audit(admin, rule, a, h, actor, { mode: "auto", task_id: t.id, task_no: t.task_no, revert: true, no: t.task_no });
+      return { ok: true };
+    }
+    case "note": {
+      const spec = NOTE_DOCS[h.doc];
+      if (!spec) return { ok: false, error: "เอกสารนี้ไม่มีช่องความเห็น" };
+      const body = `⚡ ${fillTemplate(a.text, ctx)}`.slice(0, 1000);
+      const row: Row = { [spec.idCol]: h.id, body, ...(spec.extra ?? {}) };
+      if (h.doc === "ds") Object.assign(row, { created_by: actor?.id ?? null, source: "staff" });
+      if (h.doc === "task") Object.assign(row, { author_id: actor?.id ?? null, author_name: `อัตโนมัติ${actor ? ` (${actor.name})` : ""}` });
+      if (h.doc === "pt") { if (!actor) return { ok: false, error: "ต้องมีเจ้าของกฎ" }; Object.assign(row, { user_id: actor.id }); }
+      const { data, error } = await admin.from(spec.table).insert(row).select("id").single();
+      if (error || !data) return { ok: false, error: error?.message ?? "เพิ่มความเห็นไม่สำเร็จ" };
+      touched.add(`${h.doc}|${h.id}`);
+      await audit(admin, rule, a, h, actor, { mode: "auto", comment_id: data.id, table: spec.table, text: body });
+      return { ok: true };
+    }
+  }
+}
+
+/** การ์ดรอยืนยัน */
+async function cardFor(admin: Admin, rule: ChainRule, a: ChainAction, h: ChainHit, plan: ActPlan): Promise<number> {
+  const rname = rule.title || chainLabel(rule);
+  let n = 0;
+  if (a.type === "status") {
+    const D = CHAIN_DOCS[a.doc];
+    for (const it of plan.targets ?? []) {
       const card: FlowCard = {
-        id: crypto.randomUUID(), rule_id: r.id, rule: label, step: "auto", type: CARD_TYPE[r.then.doc],
-        source: { kind: SOURCE_KIND[r.then.doc], id: it.id, no: it.no }, chain: { doc: r.then.doc, status: r.then.status, from: it.status },
-        title: `${T.th} ${it.no}: ${T.statuses[it.status]?.th ?? it.status} → ${T.statuses[r.then.status]?.th ?? r.then.status}`,
-        link: T.href, created_at: new Date().toISOString(), state: "open",
+        id: crypto.randomUUID(), rule_id: rule.id, rule: rname, step: "auto", type: CARD_TYPE[a.doc],
+        source: { kind: srcKind(a.doc), id: it.id, no: it.no }, chain: { doc: a.doc, status: a.status, from: it.status },
+        title: `${D.th} ${it.no}: ${D.statuses[it.status]?.th ?? it.status} → ${D.statuses[a.status]?.th ?? a.status}`, link: D.href, created_at: new Date().toISOString(), state: "open",
       };
       if (await addInboxCard(admin, card).catch(() => false)) {
-        res.cards++;
-        await writeAudit(admin, { action: "automation.chain", entityType: r.then.doc, entityId: it.id, actorName: "อัตโนมัติ",
-          metadata: { rule_id: r.id, rule: label, mode: "confirm", doc: r.then.doc, no: it.no, card_id: card.id, old_value: it.status, new_value: r.then.status } });
+        n++;
+        await writeAudit(admin, { action: "automation.chain", entityType: a.doc, entityId: it.id, actorName: "อัตโนมัติ",
+          metadata: { rule_id: rule.id, rule: rname, act_id: a.id, act_type: "status", mode: "confirm", doc: a.doc, no: it.no, card_id: card.id, old_value: it.status, new_value: a.status, src_doc: h.doc, src_no: docNo(h.doc, h.row) } });
+      }
+    }
+    return n;
+  }
+  const no = docNo(h.doc, h.row);
+  const card: FlowCard = {
+    id: crypto.randomUUID(), rule_id: rule.id, rule: rname, step: "auto", type: "so",
+    source: { kind: srcKind(h.doc), id: h.id, no }, cact: { act: a.id, act_type: a.type, doc: h.doc, label: plan.text.th.slice(0, 200) },
+    title: `${EV_DOCS[h.doc].th} ${no}: ${plan.text.th}`.slice(0, 200), link: EV_DOCS[h.doc].href, created_at: new Date().toISOString(), state: "open",
+  };
+  if (await addInboxCard(admin, card).catch(() => false)) {
+    await audit(admin, rule, a, h, null, { mode: "confirm", card_id: card.id, no });
+    return 1;
+  }
+  return 0;
+}
+
+export type RuleRun = { id: string; title: string; hits: number; pass: number; cards: number; done: number; failed: number; skipped: number };
+/** ทำกฎ 1 ข้อกับใบชุดนี้ · ทุกการกระทำแยกกัน (อันหนึ่งพังไม่ล้มอันอื่น) */
+async function runRule(admin: Admin, rule: ChainRule, hits: ChainHit[], touched: Set<string>): Promise<RuleRun> {
+  const res: RuleRun = { id: rule.id, title: rule.title || chainLabel(rule), hits: hits.length, pass: 0, cards: 0, done: 0, failed: 0, skipped: 0 };
+  if (!hits.length) return res;
+  const p = await prepare(admin, rule, hits);
+  for (const h of hits) {
+    if (!evalIf(rule.if, ifData(p, h)).pass) continue;
+    res.pass++;
+    for (const a of rule.then) {
+      try {
+        const plan = await planAct(admin, rule, a, h, p);
+        if (!plan.ok) { res.skipped++; continue; }
+        const auto = a.mode === "auto" && !!rule.owner && (a.type !== "status" || (!!chainTarget(a.doc, a.status)?.auto && !!CHAIN_RPC[a.doc]));
+        if (auto) { const r = await doAct(admin, rule, a, h, plan, rule.owner!, touched); if (r.ok) res.done++; else res.failed++; }
+        else res.cards += await cardFor(admin, rule, a, h, plan);
+      } catch (e) {
+        res.failed++;
+        console.error("[automation] act", rule.id, a.id, e);
+        await audit(admin, rule, a, h, null, { mode: a.mode, failed: e instanceof Error ? e.message : "error" }).catch(() => {});
       }
     }
   }
@@ -140,58 +306,224 @@ export async function applyChain(admin: Admin, plan: ChainPlan): Promise<{ cards
 }
 
 /** กฎที่เปิดใช้และไม่มีปัญหา */
-export const liveChains = (chains: ChainRule[]) => chains.filter((r) => r.on && !r.deleted_at && chainProblems(r, chains).length === 0 && (r.mode === "confirm" || !!r.owner));
+export const liveChains = (chains: ChainRule[]) => chains.filter((r) => r.on && !r.deleted_at && chainProblems(r, chains).length === 0);
 
-export type ChainRunResult = { ready: boolean; events: number; rules: { id: string; title: string; go: number; cards: number; changed: number; blocked: number; failed: number }[]; alerts?: DocRuleResult[]; digests?: number };
+/** เหตุการณ์ → ใบที่เข้าเงื่อนไข "เมื่อ" ของกฎ (1 ใบ = 1 ครั้งต่อรอบ) */
+async function hitsFromEvents(admin: Admin, rule: ChainRule, evs: DocEventRow[], seen: Set<string>): Promise<ChainHit[]> {
+  const by = new Map<string, DocEventRow>();
+  for (const e of evs) {
+    if (!rule.when.some((w) => w.kind !== "overdue" && evMatch(w, e))) continue;
+    const k = `${e.doc}|${e.record_id}`;
+    if (seen.has(`${rule.id}|${k}`)) continue;
+    const prev = by.get(k);
+    by.set(k, prev ? { ...e, old_status: prev.old_status, changed: [...new Set([...(prev.changed ?? []), ...(e.changed ?? [])])] } : e);
+  }
+  const out: ChainHit[] = [];
+  const perDoc = new Map<EvDoc, DocEventRow[]>();
+  for (const e of by.values()) if (isEvDoc(e.doc)) perDoc.set(e.doc, [...(perDoc.get(e.doc) ?? []), e]);
+  for (const [doc, es] of perDoc) {
+    const rows = await rowsOf(admin, doc, es.map((e) => e.record_id));
+    for (const e of es) {
+      const row = rows.get(e.record_id) ?? (e.snap ? { ...e.snap, id: e.record_id } : e.kind === "delete" ? { id: e.record_id } : null);
+      if (!row) continue;
+      seen.add(`${rule.id}|${doc}|${e.record_id}`);
+      out.push({ doc, id: e.record_id, row, ev: { kind: e.kind as EvEventInfo["kind"], old_status: e.old_status, new_status: e.new_status, changed: e.changed } });
+    }
+  }
+  return out;
+}
 
-/** อ่านการเปลี่ยนสถานะที่ยังไม่ทำ → ทำตามกฎ → ปิดแถว · ครั้งละไม่เกิน 500 แถว */
-export async function processChainEvents(admin: Admin): Promise<ChainRunResult> {
+const bkkToday = () => new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10);
+/** ใบที่เกินกำหนดตอนนี้ (สำหรับ "เมื่อ" = เกินกำหนด) */
+async function overdueHits(admin: Admin, w: ChainEvent, limit = 200): Promise<ChainHit[]> {
+  const d = EV_DOCS[w.doc], col = w.date_col ?? d.dueCols[0];
+  if (!col) return [];
+  const today = bkkToday();
+  const cut = new Date(Date.parse(today) - (w.days ?? 0) * 86400_000).toISOString().slice(0, 10);
+  let q = admin.from(d.table).select("*").lt(col, cut).not(col, "is", null).limit(limit);
+  if (d.closed.length) q = q.not("status", "in", `(${d.closed.map((x) => `"${x}"`).join(",")})`);
+  if (d.soft === "is_active") q = q.not("is_active", "is", false);
+  if (d.soft === "deleted_at") q = q.is("deleted_at", null);
+  const { data, error } = await q;
+  if (error) return [];
+  return ((data ?? []) as Row[]).map((row) => ({ doc: w.doc, id: String(row.id), row, ev: { kind: "overdue" as const, new_status: (row.status as string) ?? null, days_over: Math.floor((Date.parse(today) - Date.parse(String(row[col]).slice(0, 10))) / 86400_000) } }));
+}
+
+// สถานะ "เกินกำหนด" ที่ทำไปแล้ว (1 ใบต่อกฎครั้งเดียว · จำ 60 วัน) — เก็บแถวเดียวกับกระดานขั้นตอน
+const OVERDUE_ID = "chain_overdue_state";
+type OdState = { kind: "chain_overdue"; at?: string; seen: Record<string, Record<string, string>> };
+async function overdueRound(admin: Admin, rules: ChainRule[], touched: Set<string>): Promise<RuleRun[]> {
+  const rs = rules.filter((r) => r.when.some((w) => w.kind === "overdue"));
+  if (!rs.length) return [];
+  const { data } = await admin.from("erp_canvas_sketches").select("scene, rev").eq("entity_type", STEPS_ENTITY_TYPE).eq("entity_id", OVERDUE_ID).maybeSingle();
+  const st: OdState = (data?.scene as OdState | null)?.kind === "chain_overdue" ? (data!.scene as OdState) : { kind: "chain_overdue", seen: {} };
+  if (st.at && Date.now() - Date.parse(st.at) < 55 * 60_000) return [];
+  const today = bkkToday(), cut60 = new Date(Date.parse(today) - 60 * 86400_000).toISOString().slice(0, 10);
+  const out: RuleRun[] = [];
+  for (const r of rs) {
+    const seen = st.seen[r.id] ?? {};
+    const hits = (await Promise.all(r.when.filter((w) => w.kind === "overdue").map((w) => overdueHits(admin, w)))).flat().filter((h) => !seen[`${h.doc}|${h.id}`]);
+    out.push(await runRule(admin, r, hits, touched));
+    st.seen[r.id] = Object.fromEntries([...Object.entries(seen).filter(([, d]) => d >= cut60), ...hits.map((h) => [`${h.doc}|${h.id}`, today])]);
+  }
+  for (const k of Object.keys(st.seen)) if (!rs.some((r) => r.id === k)) delete st.seen[k];
+  st.at = new Date().toISOString();
+  if (data) await admin.from("erp_canvas_sketches").update({ scene: st, rev: ((data.rev as number) ?? 0) + 1, updated_at: st.at }).eq("entity_type", STEPS_ENTITY_TYPE).eq("entity_id", OVERDUE_ID);
+  else await admin.from("erp_canvas_sketches").insert({ entity_type: STEPS_ENTITY_TYPE, entity_id: OVERDUE_ID, scene: st, rev: 1 });
+  return out;
+}
+
+export type ChainRunResult = { ready: boolean; events: number; rounds: number; stopped: number; rules: RuleRun[]; alerts?: DocRuleResult[]; digests?: number };
+
+const readEvents = async (admin: Admin): Promise<DocEventRow[] | null> => {
   const first = await admin.from("erp_status_events").select("id, doc, record_id, kind, old_status, new_status, changed, snap").is("processed_at", null).order("id").limit(500);
   // ยังไม่ลง migration ตัวจดใหม่ (ไม่มีช่อง kind) → อ่านแบบเดิม (สถานะอย่างเดียว)
   const res: { data: unknown[] | null; error: unknown } = first.error ? await admin.from("erp_status_events").select("id, doc, record_id, old_status, new_status").is("processed_at", null).order("id").limit(500) : first;
-  if (res.error) return { ready: false, events: 0, rules: [] };
-  const evs = ((res.data ?? []) as DocEventRow[]).map((e) => ({ ...e, kind: e.kind ?? "status" }));
-  const out: ChainRunResult = { ready: true, events: evs.length, rules: [] };
+  if (res.error) return null;
+  return ((res.data ?? []) as DocEventRow[]).map((e) => ({ ...e, kind: e.kind ?? "status" }));
+};
+const markDone = async (admin: Admin, ids: number[]) => { for (const c of chunks(ids)) await admin.from("erp_status_events").update({ processed_at: new Date().toISOString() }).in("id", c); };
+
+/**
+ * อ่านเหตุการณ์ที่ยังไม่ทำ → กฎแจ้งเตือน + กฎอัตโนมัติ → ปิดแถว
+ * กันวน: ทำต่อเนื่องได้ไม่เกิน CHAIN_LIMITS.depth ทอด (ผลของกฎไปเข้ากฎอื่น) · ใบเดียวกันไม่ทำซ้ำด้วยกฎเดิมในรอบเดียว
+ *        ครบทอดแล้ว เหตุการณ์ที่เกิดจากระบบอัตโนมัติเองในรอบนี้ = ปิดทิ้ง (นับใน stopped) — เหตุการณ์จากคนจริงรอรอบหน้า
+ */
+export async function processChainEvents(admin: Admin): Promise<ChainRunResult> {
+  let evs = await readEvents(admin);
+  if (!evs) return { ready: false, events: 0, rounds: 0, stopped: 0, rules: [] };
+  const out: ChainRunResult = { ready: true, events: evs.length, rounds: 0, stopped: 0, rules: [] };
   const { scene } = await loadFlowSteps(admin);
+  const rules = liveChains(scene.chains ?? []);
+  const touched = new Set<string>(), seen = new Set<string>();
   // กฎแจ้งเตือนเหตุการณ์เอกสาร: เกินกำหนด (ชั่วโมงละครั้ง) + ส่งสรุปรอบที่ครบ — ทำทุกรอบแม้ไม่มีเหตุการณ์ใหม่
   try { out.alerts = await runOverdueRules(admin, scene); out.digests = await flushDigests(admin, scene); } catch (e) { console.error("[automation] overdue/digest", e); }
-  if (!evs.length) return out;
-  try { out.alerts = [...(out.alerts ?? []), ...(await runDocEventRules(admin, scene, evs))]; } catch (e) { console.error("[automation] doc events", e); }
-  for (const r of liveChains(scene.chains ?? [])) {
-    const src = [...new Set(evs.filter((e) => (e.kind ?? "status") === "status" && e.doc === r.when.doc && e.new_status === r.when.status).map((e) => e.record_id))];
-    if (!src.length) continue;
-    const plan = await planChain(admin, r, src);
-    const a = await applyChain(admin, plan);
-    out.rules.push({ id: r.id, title: r.title || chainLabel(r), go: plan.go.length, cards: a.cards, changed: a.changed, blocked: plan.blocked.length, failed: a.failed.length });
+  try { out.rules.push(...(await overdueRound(admin, rules, touched))); } catch (e) { console.error("[automation] chain overdue", e); }
+  for (let depth = 0; evs.length; depth++) {
+    if (depth >= CHAIN_LIMITS.depth) {
+      const mine = evs.filter((e) => touched.has(`${e.doc}|${e.record_id}`));
+      try { out.alerts = [...(out.alerts ?? []), ...(await runDocEventRules(admin, scene, mine))]; } catch (e) { console.error("[automation] doc events", e); }
+      await markDone(admin, mine.map((e) => e.id));
+      out.stopped = mine.length;
+      break;
+    }
+    out.rounds = depth + 1;
+    try { out.alerts = [...(out.alerts ?? []), ...(await runDocEventRules(admin, scene, evs))]; } catch (e) { console.error("[automation] doc events", e); }
+    const before = touched.size;
+    for (const r of rules) {
+      try {
+        const hits = await hitsFromEvents(admin, r, evs, seen);
+        if (hits.length) out.rules.push(await runRule(admin, r, hits, touched));
+      } catch (e) { console.error("[automation] rule", r.id, e); }
+    }
+    await markDone(admin, evs.map((e) => e.id));
+    if (touched.size === before) break;   // รอบนี้ไม่ได้เปลี่ยนอะไรเอง = ไม่มีทอดต่อ
+    evs = (await readEvents(admin)) ?? [];
+    out.events += evs.length;
   }
-  const ids = evs.map((e) => e.id);
-  for (const c of chunks(ids)) await admin.from("erp_status_events").update({ processed_at: new Date().toISOString() }).in("id", c);
   await admin.from("erp_status_events").delete().lt("created_at", new Date(Date.now() - 30 * 86400_000).toISOString()).not("processed_at", "is", null);
   return out;
 }
 
-export type ChainHistoryRow = { id: string; at: string; rule: string; mode: string; doc: ChainDoc; no: string; from: string; to: string; revert: boolean; undone: boolean; by: string | null };
-export async function chainHistory(admin: Admin, limit = 60): Promise<ChainHistoryRow[]> {
-  const { data } = await admin.from("audit_logs").select("id, created_at, actor_name, metadata").eq("action", "automation.chain").order("created_at", { ascending: false }).limit(limit);
+// ── "ลองกฎ" กับเอกสารจริง 30 วันล่าสุด — ไม่แก้ข้อมูล ──
+export type TryDoc = { doc: EvDoc; id: string; no: string; pass: boolean; failed: Txt[]; acts: ActPlan[]; from_status?: boolean };
+export type TryResult = { since: string; sources: number; pass: number; fail: number; docs: TryDoc[]; more: number; notes: Txt[] };
+export async function tryChain(admin: Admin, rule: ChainRule): Promise<TryResult> {
+  const since = new Date(Date.now() - 30 * 86400_000).toISOString();
+  const notes: Txt[] = [];
+  const hits: ChainHit[] = [];
+  const add = (h: ChainHit & { from_status?: boolean }) => { if (!hits.some((x) => x.doc === h.doc && x.id === h.id) && hits.length < 150) hits.push(h); };
+  for (const w of rule.when) {
+    const d = EV_DOCS[w.doc];
+    if (w.kind === "overdue") { for (const h of await overdueHits(admin, w, 150)) add(h); continue; }
+    if (w.kind === "create") {
+      const { data } = await admin.from(d.table).select("*").gte("created_at", since).order("created_at", { ascending: false }).limit(150);
+      for (const row of (data ?? []) as Row[]) add({ doc: w.doc, id: String(row.id), row, ev: { kind: "create", new_status: (row.status as string) ?? null } });
+      continue;
+    }
+    const { data: ev } = await admin.from("erp_status_events").select("id, doc, record_id, kind, old_status, new_status, changed, snap").eq("doc", w.doc).eq("kind", w.kind).gte("created_at", since).order("id", { ascending: false }).limit(500);
+    const evs = ((ev ?? []) as DocEventRow[]).filter((e) => evMatch(w, e));
+    const rows = await rowsOf(admin, w.doc, evs.map((e) => e.record_id));
+    for (const e of evs) { const row = rows.get(e.record_id) ?? (e.snap ? { ...e.snap, id: e.record_id } : null); if (row) add({ doc: w.doc, id: e.record_id, row, ev: { kind: w.kind, old_status: e.old_status, new_status: e.new_status, changed: e.changed } }); }
+    if (!evs.length && w.kind === "status" && w.to) {
+      // ตัวจดเพิ่งเริ่ม — ใช้ใบที่อยู่สถานะนั้นและแก้ใน 30 วันแทน
+      const { data } = await admin.from(d.table).select("*").eq("status", w.to).gte("updated_at", since).order("updated_at", { ascending: false }).limit(150);
+      const xs = (data ?? []) as Row[];
+      for (const row of xs) add({ doc: w.doc, id: String(row.id), row, ev: { kind: "status", old_status: w.from ?? null, new_status: w.to }, from_status: true });
+      if (xs.length) notes.push(T(`${d.th}: ยังไม่มีประวัติการเปลี่ยนสถานะ — ใช้ใบที่เป็น “${evStatusLabel(w.to)}” และแก้ใน 30 วันแทน`, `${d.en}: no status history yet — using documents now “${evStatusLabel(w.to, (_a, b) => b)}” edited in 30 days`));
+    } else if (!evs.length && w.kind !== "status") notes.push(T(`${d.th} · ${EV_KINDS[w.kind].th}: ระบบเริ่มจดเหตุการณ์นี้ตอนมีกฎที่เปิดใช้ — ยังไม่มีประวัติให้ลอง`, `${d.en} · ${EV_KINDS[w.kind].en}: logged only once a live rule uses it — no history yet`));
+  }
+  const p = await prepare(admin, rule, hits);
+  const res: TryResult = { since, sources: hits.length, pass: 0, fail: 0, docs: [], more: 0, notes };
+  const whenDoc = rule.when[0]?.doc;
+  for (const h of hits) {
+    const r = evalIf(rule.if, ifData(p, h));
+    if (r.pass) res.pass++; else res.fail++;
+    if (res.docs.length >= 60) { res.more++; continue; }
+    const acts: ActPlan[] = [];
+    if (r.pass) for (const a of rule.then) { try { acts.push(await planAct(admin, rule, a, h, p)); } catch { acts.push({ act: a.id, type: a.type, ok: false, text: T("คิดผลไม่สำเร็จ", "Couldn't plan") }); } }
+    res.docs.push({ doc: h.doc, id: h.id, no: docNo(h.doc, h.row), pass: r.pass, acts, ...((h as { from_status?: boolean }).from_status ? { from_status: true } : {}),
+      failed: r.failed.map((i) => ({ th: condLabel(rule.if.items[i], h.doc ?? whenDoc), en: condLabel(rule.if.items[i], h.doc ?? whenDoc, (_a, b) => b) })) });
+  }
+  return res;
+}
+
+/** ยืนยันการ์ดของการกระทำอื่น (แจ้งเตือน/สร้างงาน/ความเห็น) — ทำในนามคนกด */
+export async function confirmActCard(admin: Admin, cardId: string, user: Actor): Promise<{ ok: boolean; error?: string }> {
+  const { inbox } = await loadInbox(admin);
+  const card = inbox.cards.find((c) => c.id === cardId);
+  if (!card?.cact || card.state !== "open") return { ok: false, error: "ไม่พบการ์ดนี้ หรือปิดไปแล้ว" };
+  const { scene } = await loadFlowSteps(admin);
+  const rule = (scene.chains ?? []).find((r) => r.id === card.rule_id && !r.deleted_at);
+  const a = rule?.then.find((x) => x.id === card.cact!.act);
+  if (!rule || !a) return { ok: false, error: "กฎหรือการกระทำนี้ถูกแก้/ลบไปแล้ว — ทิ้งการ์ดได้เลย" };
+  if (!isEvDoc(card.cact.doc)) return { ok: false, error: "ข้อมูลการ์ดไม่ถูกต้อง" };
+  const doc = card.cact.doc;
+  const row = (await rowsOf(admin, doc, [card.source.id])).get(card.source.id);
+  if (!row) return { ok: false, error: "ไม่พบเอกสารแล้ว" };
+  const h: ChainHit = { doc, id: card.source.id, row, ev: { kind: rule.when.find((w) => w.doc === doc)?.kind ?? "update", new_status: (row.status as string) ?? null } };
+  const p = await prepare(admin, rule, [h]);
+  const plan = await planAct(admin, rule, a, h, p);
+  if (!plan.ok) return { ok: false, error: plan.text.th };
+  const r = await doAct(admin, rule, a, h, plan, user, new Set());
+  if (!r.ok) return r;
+  await setCardsState(admin, [card.id], "done", user.id, ["open"]);
+  return { ok: true };
+}
+
+export type ChainHistoryRow = { id: string; at: string; rule: string; mode: string; type: string; doc: string; no: string; src: string; from: string; to: string; text: string; failed: string | null; revert: boolean; undone: boolean; by: string | null };
+/** ชื่อคนทำอยู่ใน metadata.actor (ตาราง audit_logs ไม่มีช่อง actor_name — รุ่นก่อนอ่านช่องนี้ ประวัติเลยว่างตลอด) */
+export async function chainHistory(admin: Admin, limit = 80): Promise<ChainHistoryRow[]> {
+  const { data } = await admin.from("audit_logs").select("id, created_at, metadata").eq("action", "automation.chain").order("created_at", { ascending: false }).limit(limit);
   return ((data ?? []) as Row[]).map((x) => {
     const m = (x.metadata ?? {}) as Row;
-    return { id: String(x.id), at: String(x.created_at), rule: String(m.rule ?? ""), mode: String(m.mode ?? ""), doc: m.doc as ChainDoc, no: String(m.no ?? ""),
-      from: String(m.old_value ?? ""), to: String(m.new_value ?? ""), revert: m.revert === true, undone: !!m.undone_at, by: x.actor_name ? String(x.actor_name) : null };
+    const type = String(m.act_type ?? "status");
+    return { id: String(x.id), at: String(x.created_at), rule: String(m.rule ?? ""), mode: String(m.mode ?? ""), type, doc: String(m.doc ?? m.src_doc ?? ""), no: String(m.no ?? m.src_no ?? ""),
+      src: m.src_no ? `${m.src_doc ?? ""}:${m.src_no}` : "", from: String(m.old_value ?? ""), to: String(m.new_value ?? ""),
+      text: String(m.title ?? m.text ?? m.task_no ?? ""), failed: m.failed ? String(m.failed) : null,
+      revert: m.mode === "auto" && m.revert === true && !m.failed, undone: !!m.undone_at, by: m.actor ? String(m.actor) : null };
   });
 }
 
-/** ย้อนกลับการเปลี่ยนแบบ "ทำให้เลย" — ใช้คำสั่ง revert ของประตูเดิม ในนามคนกดย้อน (สิทธิ์คนนั้น) */
+/** ย้อนกลับ "ทำเลย" — สถานะ: คำสั่ง revert ของประตูเดิม ในนามคนกดย้อน · สร้างงาน: ปิดงาน (เก็บไว้ ไม่ลบ) */
 export async function undoChain(admin: Admin, auditId: string, userId: string): Promise<{ ok: boolean; error?: string }> {
   const { data: row } = await admin.from("audit_logs").select("id, action, entity_id, metadata").eq("id", auditId).maybeSingle();
   const m = ((row?.metadata ?? {}) as Row);
-  if (!row || row.action !== "automation.chain" || m.mode !== "auto") return { ok: false, error: "ไม่พบประวัตินี้" };
+  if (!row || row.action !== "automation.chain" || m.mode !== "auto" || m.failed) return { ok: false, error: "ไม่พบประวัตินี้" };
   if (m.undone_at) return { ok: false, error: "ย้อนกลับไปแล้ว" };
-  const doc = m.doc as ChainDoc, fn = CHAIN_RPC[doc];
-  if (!m.revert || !fn) return { ok: false, error: "เอกสารชนิดนี้ย้อนอัตโนมัติไม่ได้ — เปิดเอกสารแก้เอง" };
-  const info = (await docInfo(admin, doc, [String(row.entity_id)])).get(String(row.entity_id));
-  if (!info || info.status !== m.new_value) return { ok: false, error: "สถานะเปลี่ยนไปแล้ว (มีคนแก้ต่อ) — ย้อนไม่ได้" };
-  const { error } = await rpcAsUser(admin, userId)(fn as AsUserFn, { p_id: row.entity_id, p_action: "revert", p_actor: "ย้อนกฎอัตโนมัติ", p_reason: null });
-  if (error) return { ok: false, error: error.message };
+  if (m.act_type === "task") {
+    if (!m.task_id) return { ok: false, error: "ไม่พบงานที่สร้าง" };
+    const { data } = await admin.from("erp_creative_tasks").update({ is_active: false, updated_at: new Date().toISOString() }).eq("id", String(m.task_id)).select("id");
+    if (!data?.length) return { ok: false, error: "ปิดงานไม่สำเร็จ" };
+  } else {
+    if (!isChainDoc(m.doc)) return { ok: false, error: "ย้อนอัตโนมัติไม่ได้ — เปิดเอกสารแก้เอง" };
+    const doc = m.doc, fn = CHAIN_RPC[doc];
+    if (!m.revert || !fn) return { ok: false, error: "เอกสารชนิดนี้ย้อนอัตโนมัติไม่ได้ — เปิดเอกสารแก้เอง" };
+    const info = (await docInfo(admin, doc, [String(row.entity_id)])).get(String(row.entity_id));
+    if (!info || info.status !== m.new_value) return { ok: false, error: "สถานะเปลี่ยนไปแล้ว (มีคนแก้ต่อ) — ย้อนไม่ได้" };
+    const { error } = await rpcAsUser(admin, userId)(fn as AsUserFn, { p_id: row.entity_id, p_action: "revert", p_actor: "ย้อนกฎอัตโนมัติ", p_reason: null });
+    if (error) return { ok: false, error: error.message };
+  }
   await admin.from("audit_logs").update({ metadata: { ...m, undone_at: new Date().toISOString(), undone_by: userId } }).eq("id", auditId);
   return { ok: true };
 }

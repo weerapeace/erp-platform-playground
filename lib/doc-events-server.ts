@@ -38,7 +38,8 @@ const channelsOf = (r: FlowRule): EvChannel[] =>
 // ── จดว่า trigger ต้องจดชนิดไหน ──
 export async function syncEventWatch(admin: Admin, scene: FlowStepsScene): Promise<void> {
   try {
-    const want = watchPairs(liveEventRules(scene).map((r) => r.ev));
+    // กฎแจ้งเตือน + กฎหน้า "ระบบอัตโนมัติ" (scene.chains · when[]) ที่เปิดอยู่
+    const want = watchPairs([...liveEventRules(scene).map((r) => r.ev), ...(scene.chains ?? []).filter((c) => c.on && !c.deleted_at).flatMap((c) => c.when)]);
     const { data } = await admin.from("erp_event_watch").select("doc, kind");
     const have = ((data ?? []) as { doc: string; kind: string }[]);
     const key = (x: { doc: string; kind: string }) => `${x.doc}|${x.kind}`;
@@ -58,7 +59,7 @@ async function docRows(admin: Admin, doc: EvDoc, ids: string[]): Promise<Map<str
   }
   return out;
 }
-type Person = { id: string; name: string; email: string | null; line: string | null };
+export type Person = { id: string; name: string; email: string | null; line: string | null };
 async function people(admin: Admin, ids: string[]): Promise<Person[]> {
   const uniq = [...new Set(ids.filter((x) => /^[0-9a-f-]{36}$/i.test(x)))];
   if (!uniq.length) return [];
@@ -66,7 +67,7 @@ async function people(admin: Admin, ids: string[]): Promise<Person[]> {
   return ((data ?? []) as Row[]).filter((p) => p.active !== false).map((p) => ({ id: String(p.id), name: String(p.display_name ?? p.email ?? "—"), email: (p.email as string) || null, line: (p.line_user_id as string) || null }));
 }
 /** ผู้รับของ 1 กฎ ต่อ 1 เอกสาร: คนที่เลือก + คนที่เกี่ยวกับเอกสาร + ตำแหน่ง + แผนก */
-async function recipients(admin: Admin, rule: FlowRule, row: Row | null): Promise<Person[]> {
+export async function recipients(admin: Admin, rule: FlowRule, row: Row | null): Promise<Person[]> {
   const ids = new Set(rule.to.users.map((u) => u.id));
   const who = rule.who;
   if (who && rule.ev) {
@@ -124,7 +125,7 @@ export async function renderRule(admin: Admin, rule: FlowRule, row: Row, ev: EvE
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c] as string));
 type Sent = Partial<Record<EvChannel, number | boolean>>;
 /** ส่ง 1 ข้อความ (ใบเดียว หรือสรุปรวม) ทุกช่องทางของกฎ · people = ผู้รับ (ในระบบ/อีเมล/LINE รายคน) */
-async function deliver(admin: Admin, rule: FlowRule, msg: { title: string; bodies: Partial<Record<EvChannel, string>>; link: string }, ppl: Person[]): Promise<Sent> {
+export async function deliver(admin: Admin, rule: FlowRule, msg: { title: string; bodies: Partial<Record<EvChannel, string>>; link: string }, ppl: Person[]): Promise<Sent> {
   const chs = new Set(channelsOf(rule));
   const sent: Sent = {};
   const linkPath = msg.link;

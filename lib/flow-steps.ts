@@ -202,6 +202,8 @@ export type FlowCard = {
   move?: FlowMoveKey;   // การ์ดเปลี่ยนสถานะ (ไม่มี = การ์ดสร้างเอกสาร)
   /** การ์ดจากหน้า "ระบบอัตโนมัติ" (lib/automation-chain) — เปลี่ยนเอกสาร doc เป็น status (type เป็นแค่ค่าแทน · หน้าจอดู chain ก่อน) */
   chain?: { doc: ChainDoc; status: string; from: string };
+  /** การ์ด "รอยืนยัน" ของการกระทำอื่นในกฎอัตโนมัติ (แจ้งเตือน/สร้างงาน/ความเห็น) — ยืนยัน = POST /api/automation {op:"confirm"} ทำในนามคนกด */
+  cact?: { act: string; act_type: "notify" | "task" | "note"; doc: string; label: string };
 };
 export type FlowInbox = { kind: "flow_inbox"; v: 1; cards: FlowCard[] };
 export const INBOX_ENTITY_ID = "steps_inbox";
@@ -211,7 +213,7 @@ export function cleanInbox(raw: unknown, now = Date.now()): FlowInbox {
   const o = (raw ?? {}) as Record<string, unknown>;
   const cards = (Array.isArray(o.cards) ? o.cards : []).filter((c): c is FlowCard => {
     const x = c as FlowCard;
-    return !!x && typeof x.id === "string" && typeof x.link === "string" && x.link.startsWith("/") && !!x.source?.no && x.type in FLOW_DOC_TYPES && ["open", "done", "dismissed"].includes(x.state) && (x.move == null || x.move in FLOW_STATUS_MOVES) && (x.chain == null || (isChainDoc(x.chain.doc) && !!chainTarget(x.chain.doc, x.chain.status)));
+    return !!x && typeof x.id === "string" && typeof x.link === "string" && x.link.startsWith("/") && !!x.source?.no && x.type in FLOW_DOC_TYPES && ["open", "done", "dismissed"].includes(x.state) && (x.move == null || x.move in FLOW_STATUS_MOVES) && (x.chain == null || (isChainDoc(x.chain.doc) && !!chainTarget(x.chain.doc, x.chain.status))) && (x.cact == null || (typeof x.cact.act === "string" && ["notify", "task", "note"].includes(x.cact.act_type) && typeof x.cact.doc === "string"));
   }).filter((c) => c.state === "open" || now - Date.parse(c.state_at ?? c.created_at) < CARD_KEEP_DAYS * 86400_000);
   const open = cards.filter((c) => c.state === "open").slice(-300);
   return { kind: "flow_inbox", v: 1, cards: [...cards.filter((c) => c.state !== "open"), ...open] };

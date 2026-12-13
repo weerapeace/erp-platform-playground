@@ -7,8 +7,10 @@
  *   · แบบ "รอยืนยัน" (ค่าเริ่ม) = ขึ้นการ์ด คนกด "ยืนยัน" ใช้สิทธิ์ของตัวเอง
  *   · แบบ "ทำให้เลย" = ระบบทำในนามคนที่บันทึกกฎ (สิทธิ์คนนั้น) · ใช้ได้เฉพาะปลายทางที่ประตูเป็นฟังก์ชัน DB (auto: true)
  *   · "รอทุกใบ" = เปลี่ยนเมื่อเอกสาร A ทุกใบที่ผูกกับ B ใบเดียวกันถึงสถานะนั้นครบ (ใบที่ยกเลิกไม่นับ)
- *   · กันวน: กฎที่ทำให้เกิดวง (A→B และ B→A ...) บันทึกไม่ได้ (chainCycle)
+ *   · กันวน: ตอนบันทึก เตือนกฎที่อาจวนกัน (chainLoop) · ตอนทำงาน จำกัดความลึก CHAIN_LIMITS.depth + ใบเดียวกันไม่ทำซ้ำในรอบเดียว
+ *   · กฎแบบใหม่ (2026-12-13): when[] (หรือ) · if {join, items[]} · then[] (เรียงลำดับ แต่ละอย่างเลือกรอยืนยัน/ทำเลย) — กฎแบบเดิมอ่านได้ (cleanChains แปลงให้)
  */
+import { EV_DOCS, EV_OPS, EV_CHANNELS, evCondPass, evStatusLabel, evSummary, cleanEvSpec, type EvDoc, type EvKind, type EvOp, type EvChannel, type EvWho, type EvRel, type EvSpec } from "./doc-events";
 
 export type ChainDoc = "qt" | "so" | "iv" | "mo" | "dn" | "bn";
 export type ChainMode = "confirm" | "auto";
@@ -75,84 +77,257 @@ export const CHAIN_LINKS: { a: ChainDoc; b: ChainDoc; th: string; en: string }[]
 export const linked = (x: ChainDoc, y: ChainDoc): boolean => CHAIN_LINKS.some((l) => (l.a === x && l.b === y) || (l.a === y && l.b === x));
 export const linkedDocs = (x: ChainDoc): ChainDoc[] => CHAIN_DOC_KEYS.filter((y) => y !== x && linked(x, y));
 
-export type ChainRule = {
-  id: string; title: string; title_en?: string; on: boolean;
-  when: { doc: ChainDoc; status: string };
-  all: boolean;
-  then: { doc: ChainDoc; status: string };
-  mode: ChainMode;
-  /** คนที่บันทึกกฎ — แบบ "ทำให้เลย" ทำในนามคนนี้ (เซิร์ฟเวอร์ตั้งเอง ห้ามเชื่อค่าจากหน้าจอ) */
-  owner?: { id: string; name: string };
-  updated_at?: string; deleted_at?: string;
+// ── กฎแบบใหม่ (v2 · เจ้าของเลือก 2026-12-13): เมื่อ (หลายเหตุการณ์ · หรือ) → ถ้า (หลายเงื่อนไข · และ/หรือ) → ให้ทำ (หลายอย่าง เรียงลำดับ) ──
+
+/** เหตุการณ์ "เมื่อ" — ชุดเดียวกับป๊อปแจ้งเตือน (lib/doc-events · 17 ชนิดเอกสาร × สร้าง/แก้/สถานะ/ลบ/เกินกำหนด/แนบ/ความเห็น) */
+export type ChainEvent = EvSpec;
+/** เงื่อนไข "ถ้า": ช่องของใบนี้ (rel ว่าง) หรือช่องของใบที่ผูกกัน (rel = ชนิดใบ · ผ่านถ้ามีใบใดใบหนึ่งผ่าน) · siblings = ใบชนิดเดียวกันทุกใบที่ผูกกับใบ via เดียวกันถึงสถานะนี้ครบ (กฎ "รอทุกใบ" เดิม) */
+export type ChainCond =
+  | { type: "field"; rel?: ChainDoc; col: string; op: EvOp; value?: string }
+  | { type: "siblings"; via: ChainDoc; status: string };
+export type ChainIf = { join: "and" | "or"; items: ChainCond[] };
+export type ChainPerson = { id: string; name: string; email?: string | null };
+export const NOTIFY_CHANNELS: EvChannel[] = ["app", "line", "email", "discord", "tv"];
+/** ให้ทำ — แต่ละอย่างเลือก "รอยืนยัน" (การ์ด) หรือ "ทำเลย" (ในนามคนตั้งกฎ) เอง */
+export type ChainAction =
+  | { id: string; type: "status"; mode: ChainMode; doc: ChainDoc; status: string }
+  | { id: string; type: "notify"; mode: ChainMode; channels: EvChannel[]; who?: EvWho; users: ChainPerson[]; line?: string; title?: string; body?: string }
+  | { id: string; type: "task"; mode: ChainMode; title: string; assignee?: ChainPerson; due_days: number }
+  | { id: string; type: "note"; mode: ChainMode; text: string };
+export type ChainActType = ChainAction["type"];
+export const CHAIN_ACT_TYPES: Record<ChainActType, { th: string; en: string; icon: string; color: string; undo: boolean }> = {
+  status: { th: "เปลี่ยนสถานะใบที่ผูกกัน", en: "Change linked documents' status", icon: "i:arrows-exchange", color: "#7c3aed", undo: true },
+  notify: { th: "แจ้งเตือน", en: "Notify", icon: "i:bell", color: "#f59e0b", undo: false },
+  task: { th: "สร้างงาน", en: "Create a task", icon: "i:checklist", color: "#0284c7", undo: true },
+  note: { th: "เพิ่มความเห็นในใบ", en: "Add a comment", icon: "i:message-circle", color: "#059669", undo: false },
+};
+/** ใบที่มีช่องความเห็นให้ระบบเขียนลงได้ */
+export const NOTE_DOCS: Partial<Record<EvDoc, { table: string; idCol: string; extra?: Record<string, string> }>> = {
+  ds: { table: "design_sheet_comments", idCol: "sheet_id" },
+  task: { table: "erp_creative_comments", idCol: "task_id" },
+  pt: { table: "erp_comments", idCol: "entity_id", extra: { entity_type: "pattern_tickets" } },
 };
 
-const ID = /^[A-Za-z0-9_-]{4,40}$/;
-const s = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : undefined);
+export type ChainRule = {
+  id: string; title: string; title_en?: string; on: boolean;
+  when: ChainEvent[];
+  if: ChainIf;
+  then: ChainAction[];
+  /** คนที่บันทึกกฎ — "ทำเลย" ทำในนามคนนี้ (เซิร์ฟเวอร์ตั้งเอง ห้ามเชื่อค่าจากหน้าจอ) */
+  owner?: { id: string; name: string };
+  /** แปลงมาจากกฎแบบเดิม (เหตุผลภาษาคน) */
+  converted?: string;
+  updated_at?: string; deleted_at?: string;
+};
+export const CHAIN_LIMITS = { when: 6, conds: 10, then: 8, depth: 3 } as const;
 
+const ID = /^[A-Za-z0-9_-]{4,40}$/;
+const UUID = /^[0-9a-f-]{36}$/i;
+const s = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : undefined);
+const person = (v: unknown): ChainPerson | undefined => {
+  const o = (v ?? null) as Record<string, unknown> | null;
+  return o && typeof o.id === "string" && UUID.test(o.id) && typeof o.name === "string" ? { id: o.id, name: o.name.slice(0, 80), ...(typeof o.email === "string" ? { email: o.email.slice(0, 120) } : {}) } : undefined;
+};
+export const newActId = () => `a${Math.random().toString(36).slice(2, 9)}`;
+
+function cleanCond(v: unknown): ChainCond | null {
+  const o = (v ?? {}) as Record<string, unknown>;
+  if (o.type === "siblings") return isChainDoc(o.via) && typeof o.status === "string" ? { type: "siblings", via: o.via, status: o.status.slice(0, 30) } : null;
+  const rel = isChainDoc(o.rel) ? o.rel : undefined, col = s(o.col, 60), op = o.op as EvOp;
+  if (!col || !(op in EV_OPS)) return null;
+  const value = s(o.value, 120);
+  if (!EV_OPS[op].noValue && !value) return null;
+  return { type: "field", ...(rel ? { rel } : {}), col, op, ...(value && !EV_OPS[op].noValue ? { value } : {}) };
+}
+function cleanAct(v: unknown): ChainAction | null {
+  const o = (v ?? {}) as Record<string, unknown>;
+  const id = typeof o.id === "string" && /^[A-Za-z0-9_-]{2,20}$/.test(o.id) ? o.id : newActId();
+  const mode: ChainMode = o.mode === "auto" ? "auto" : "confirm";
+  switch (o.type) {
+    case "status": {
+      const st = s(o.status, 30);
+      return isChainDoc(o.doc) && st && chainTarget(o.doc, st) ? { id, type: "status", mode, doc: o.doc, status: st } : null;
+    }
+    case "notify": {
+      const channels = Array.isArray(o.channels) ? [...new Set(o.channels.filter((c): c is EvChannel => NOTIFY_CHANNELS.includes(c as EvChannel)))] : [];
+      const users = Array.isArray(o.users) ? o.users.map(person).filter((p): p is ChainPerson => !!p).slice(0, 30) : [];
+      const w = (o.who ?? {}) as Record<string, unknown>;
+      const rels = Array.isArray(w.rels) ? [...new Set(w.rels.filter((r): r is EvRel => r === "creator" || r === "owner" || r === "head"))] : [];
+      const roles = Array.isArray(w.roles) ? [...new Set(w.roles.filter((r): r is string => typeof r === "string" && /^[a-z_]{2,30}$/.test(r)))].slice(0, 10) : [];
+      const depts = Array.isArray(w.depts) ? [...new Set(w.depts.filter((r): r is string => typeof r === "string" && UUID.test(r)))].slice(0, 20) : [];
+      const who: EvWho | undefined = rels.length || roles.length || depts.length ? { ...(rels.length ? { rels } : {}), ...(roles.length ? { roles } : {}), ...(depts.length ? { depts } : {}) } : undefined;
+      const line = s(o.line, 40), title = s(o.title, 200), body = s(o.body, 2000);
+      return { id, type: "notify", mode, channels, users, ...(who ? { who } : {}), ...(line ? { line } : {}), ...(title ? { title } : {}), ...(body ? { body } : {}) };
+    }
+    case "task": {
+      const a = person(o.assignee);
+      return { id, type: "task", mode, title: s(o.title, 160) ?? "", ...(a ? { assignee: a } : {}), due_days: Math.max(0, Math.min(90, Math.round(Number(o.due_days) || 0))) };
+    }
+    case "note": return { id, type: "note", mode, text: s(o.text, 1000) ?? "" };
+  }
+  return null;
+}
+
+/** อ่านกฎ — กฎแบบเดิม (when/then เป็นก้อนเดียว) แปลงเป็นแบบใหม่ พร้อมเหตุผล */
 export function cleanChains(raw: unknown, now = Date.now(), trashDays = 30): ChainRule[] {
   const out: ChainRule[] = [];
   for (const x of Array.isArray(raw) ? raw.slice(0, 100) : []) {
     const r = (x ?? {}) as Record<string, unknown>;
-    const w = (r.when ?? {}) as Record<string, unknown>, th = (r.then ?? {}) as Record<string, unknown>;
     const id = typeof r.id === "string" && ID.test(r.id) ? r.id : null;
-    if (!id || !isChainDoc(w.doc) || !isChainDoc(th.doc)) continue;
-    const ws = s(w.status, 30), ts = s(th.status, 30);
-    if (!ws || !(ws in CHAIN_DOCS[w.doc].statuses) || !ts || !chainTarget(th.doc, ts)) continue;
+    if (!id) continue;
     const deleted = s(r.deleted_at, 40);
     if (deleted && now - Date.parse(deleted) > trashDays * 86400_000) continue;
+    let when: ChainEvent[], iff: ChainIf, then: ChainAction[], converted = s(r.converted, 200);
+    if (r.when && !Array.isArray(r.when)) {
+      // แบบเดิม: { when:{doc,status}, all, then:{doc,status}, mode }
+      const w = r.when as Record<string, unknown>, th = (r.then ?? {}) as Record<string, unknown>;
+      const ws = s(w.status, 30), ts = s(th.status, 30);
+      if (!isChainDoc(w.doc) || !isChainDoc(th.doc) || !ws || !(ws in CHAIN_DOCS[w.doc].statuses) || !ts || !chainTarget(th.doc, ts)) continue;
+      when = [{ doc: w.doc, kind: "status", to: ws }];
+      iff = { join: "and", items: r.all === true ? [{ type: "siblings", via: th.doc, status: ws }] : [] };
+      then = [{ id: "a1", type: "status", mode: r.mode === "auto" ? "auto" : "confirm", doc: th.doc, status: ts }];
+      converted = "แปลงจากกฎแบบเดิม (1 เหตุการณ์ → เปลี่ยนสถานะ 1 อย่าง) — ทำงานเหมือนเดิมทุกอย่าง";
+    } else {
+      when = (Array.isArray(r.when) ? r.when : []).map(cleanEvSpec).filter((e): e is ChainEvent => !!e).slice(0, CHAIN_LIMITS.when);
+      const f = (r.if ?? {}) as Record<string, unknown>;
+      iff = { join: f.join === "or" ? "or" : "and", items: (Array.isArray(f.items) ? f.items : []).map(cleanCond).filter((c): c is ChainCond => !!c).slice(0, CHAIN_LIMITS.conds) };
+      then = (Array.isArray(r.then) ? r.then : []).map(cleanAct).filter((a): a is ChainAction => !!a).slice(0, CHAIN_LIMITS.then);
+      const ids = new Set<string>();
+      then = then.map((a) => { const aid = ids.has(a.id) ? newActId() : a.id; ids.add(aid); return { ...a, id: aid }; });
+      if (!when.length || !then.length) continue;
+    }
     const o = (r.owner ?? null) as Record<string, unknown> | null;
     const owner = o && typeof o.id === "string" && typeof o.name === "string" ? { id: o.id.slice(0, 60), name: o.name.slice(0, 80) } : undefined;
     out.push({
       id, title: s(r.title, 120) ?? "", ...(s(r.title_en, 120) ? { title_en: s(r.title_en, 120) } : {}), on: r.on === true,
-      when: { doc: w.doc, status: ws }, all: r.all === true, then: { doc: th.doc, status: ts },
-      mode: r.mode === "auto" ? "auto" : "confirm",
-      ...(owner ? { owner } : {}), ...(s(r.updated_at, 40) ? { updated_at: s(r.updated_at, 40) } : {}), ...(deleted ? { deleted_at: deleted } : {}),
+      when, if: iff, then,
+      ...(owner ? { owner } : {}), ...(converted ? { converted } : {}),
+      ...(s(r.updated_at, 40) ? { updated_at: s(r.updated_at, 40) } : {}), ...(deleted ? { deleted_at: deleted } : {}),
     });
   }
   return out;
 }
 
-/** ชื่อกฎอัตโนมัติ (ว่าง = สร้างจากเงื่อนไข) */
-export function chainLabel(r: Pick<ChainRule, "when" | "then" | "all">, t: (th: string, en: string) => string = (th) => th): string {
-  const W = CHAIN_DOCS[r.when.doc], T = CHAIN_DOCS[r.then.doc];
-  const ws = W.statuses[r.when.status], ts = T.statuses[r.then.status];
-  return t(`${W.th}${r.all ? "ทุกใบ" : ""} ${ws?.th ?? r.when.status} → ${T.th} ${ts?.th ?? r.then.status}`,
-    `${W.en}${r.all ? " (all)" : ""} ${ws?.en ?? r.when.status} → ${T.en} ${ts?.en ?? r.then.status}`);
-}
+type Tr = (th: string, en: string) => string;
+const TH: Tr = (th) => th;
+const stName = (doc: string, st: string, t: Tr) => { const x = isChainDoc(doc) ? CHAIN_DOCS[doc].statuses[st] : undefined; return x ? t(x.th, x.en) : evStatusLabel(st, t); };
 
-/** วงวนระหว่างกฎที่เปิดอยู่ (เดินตามคู่ เอกสาร:สถานะ) — คืนกฎที่ทำให้วน หรือ null */
-export function chainCycle(rules: ChainRule[]): ChainRule | null {
-  const live = rules.filter((r) => r.on && !r.deleted_at);
-  const key = (d: string, st: string) => `${d}:${st}`;
-  const next = new Map<string, string[]>();
-  for (const r of live) { const k = key(r.when.doc, r.when.status); next.set(k, [...(next.get(k) ?? []), key(r.then.doc, r.then.status)]); }
-  for (const r of live) {
-    const start = key(r.when.doc, r.when.status);
-    const seen = new Set<string>(); const stack = [key(r.then.doc, r.then.status)];
-    while (stack.length) {
-      const k = stack.pop()!;
-      if (k === start) return r;
-      if (seen.has(k)) continue;
-      seen.add(k); stack.push(...(next.get(k) ?? []));
-    }
+export const eventLabel = (e: ChainEvent, t: Tr = TH): string => evSummary(e, t);
+export function condLabel(c: ChainCond, whenDoc: EvDoc | undefined, t: Tr = TH): string {
+  if (c.type === "siblings") {
+    const W = whenDoc ? EV_DOCS[whenDoc] : null;
+    return t(`${W?.th ?? "ใบ"}ทุกใบของ${CHAIN_DOCS[c.via].th}เดียวกัน “${stName(whenDoc ?? "", c.status, t)}” ครบ`, `All ${W?.en ?? "docs"} of the same ${CHAIN_DOCS[c.via].en} are “${stName(whenDoc ?? "", c.status, t)}”`);
   }
-  return null;
+  const doc = c.rel ?? whenDoc, f = doc ? EV_DOCS[doc].fields[c.col] : undefined;
+  const where = c.rel ? t(`${CHAIN_DOCS[c.rel].th}ที่ผูกกัน · `, `linked ${CHAIN_DOCS[c.rel].en} · `) : "";
+  const val = EV_OPS[c.op].noValue ? "" : ` ${f?.type === "status" ? stName(doc ?? "", c.value ?? "", t) : c.value ?? ""}`;
+  return `${where}${f ? t(f.th, f.en) : c.col} ${t(EV_OPS[c.op].th, EV_OPS[c.op].en)}${val}`;
+}
+export function actionLabel(a: ChainAction, t: Tr = TH): string {
+  switch (a.type) {
+    case "status": return t(`${CHAIN_DOCS[a.doc].th} → ${stName(a.doc, a.status, t)}`, `${CHAIN_DOCS[a.doc].en} → ${stName(a.doc, a.status, t)}`);
+    case "notify": return t(`แจ้ง ${a.channels.map((c) => EV_CHANNELS[c].th).join("/") || "—"}`, `Notify ${a.channels.map((c) => EV_CHANNELS[c].en).join("/") || "—"}`);
+    case "task": return t(`สร้างงาน “${a.title || "—"}”`, `Create task “${a.title || "—"}”`);
+    case "note": return t("เพิ่มความเห็นในใบ", "Add a comment");
+  }
+}
+/** ชื่อกฎ (ว่าง = สร้างจากเงื่อนไข) */
+export function chainLabel(r: Pick<ChainRule, "when" | "then">, t: Tr = TH): string {
+  const w = r.when.map((e) => eventLabel(e, t)).join(t(" หรือ ", " or "));
+  return `${w} → ${r.then.map((a) => actionLabel(a, t)).join(", ")}`;
 }
 
-/** ปัญหาของกฎ (ภาษาคน) · [] = พร้อมใช้ */
-export function chainProblems(r: ChainRule, all: ChainRule[], t: (th: string, en: string) => string = (th) => th): string[] {
-  const out: string[] = [];
-  if (r.when.doc === r.then.doc) out.push(t("เอกสารต้นทางกับปลายทางต้องคนละชนิด", "Source and target must be different documents"));
-  else if (!linked(r.when.doc, r.then.doc)) out.push(t("สองเอกสารนี้ไม่ได้ผูกกันในระบบ", "These two documents aren't linked"));
-  const tg = chainTarget(r.then.doc, r.then.status);
-  if (!tg) out.push(t("ปลายทางนี้ยังเปลี่ยนอัตโนมัติไม่ได้", "This target status isn't supported"));
-  else if (r.mode === "auto" && !tg.auto) out.push(t("ปลายทางนี้ต้องให้คนยืนยัน (ทำให้เลยไม่ได้)", "This target needs a person to confirm"));
-  if (r.on) {
-    const c = chainCycle(all.map((x) => (x.id === r.id ? r : x)).concat(all.some((x) => x.id === r.id) ? [] : [r]));
-    if (c) out.push(t("กฎนี้ทำให้เกิดวนกันไปมา — แก้หรือปิดกฎใดกฎหนึ่ง", "These rules would loop — change or turn one off"));
+// ── กันวน ──
+type Out = { doc: string; kind: EvKind; status?: string };
+/** สิ่งที่กฎนี้ทำแล้ว "อาจ" ทำให้เกิดเหตุการณ์ใหม่ */
+export function chainOutputs(r: ChainRule): Out[] {
+  const out: Out[] = [];
+  for (const a of r.then) {
+    if (a.type === "status") out.push({ doc: a.doc, kind: "status", status: a.status }, { doc: a.doc, kind: "update" });
+    if (a.type === "task") out.push({ doc: "task", kind: "create" });
+    if (a.type === "note") for (const w of r.when) if (NOTE_DOCS[w.doc]) out.push({ doc: w.doc, kind: "comment" });
   }
   return out;
 }
+const triggers = (o: Out, w: ChainEvent) =>
+  o.doc === w.doc && o.kind === w.kind && (o.kind !== "status" || !w.to || w.to === o.status) && (o.kind !== "update" || !w.fields?.length || w.fields.includes("status"));
+/** วงวนระหว่างกฎที่เปิดอยู่ — คืนรายชื่อกฎในวง (ว่าง = ไม่วน) */
+export function chainLoop(rules: ChainRule[]): ChainRule[] {
+  const live = rules.filter((r) => r.on && !r.deleted_at);
+  const next = new Map(live.map((r) => [r.id, live.filter((b) => chainOutputs(r).some((o) => b.when.some((w) => triggers(o, w))))]));
+  for (const start of live) {
+    const stack: [ChainRule, ChainRule[]][] = (next.get(start.id) ?? []).map((n) => [n, [start, n]]);
+    const seen = new Set<string>();
+    while (stack.length) {
+      const [cur, path] = stack.pop()!;
+      if (cur.id === start.id) return path.slice(0, -1);
+      if (seen.has(cur.id)) continue;
+      seen.add(cur.id);
+      for (const n of next.get(cur.id) ?? []) stack.push([n, [...path, n]]);
+    }
+  }
+  return [];
+}
+/** กฎแรกที่ทำให้วน หรือ null (ชื่อเดิม) */
+export const chainCycle = (rules: ChainRule[]): ChainRule | null => chainLoop(rules)[0] ?? null;
+
+/** ชนิดเอกสารของเหตุการณ์ "เมื่อ" ที่ผูกกับใบอื่นได้ */
+const chainDocsOf = (r: Pick<ChainRule, "when">): EvDoc[] => [...new Set(r.when.map((w) => w.doc))];
+
+/** ปัญหาของกฎ (ภาษาคน) · [] = พร้อมใช้ — เรื่องวนเป็นแค่คำเตือน (chainLoop) ระบบมีตัวกันตอนทำงานอีกชั้น */
+export function chainProblems(r: ChainRule, _all: ChainRule[] = [], t: Tr = TH): string[] {
+  const out: string[] = [];
+  const docs = chainDocsOf(r);
+  if (!r.when.length) out.push(t("ยังไม่ได้เลือก “เมื่อ”", "Pick at least one “When”"));
+  if (!r.then.length) out.push(t("ยังไม่ได้เลือก “ให้ทำ”", "Pick at least one action"));
+  const notLinked = (x: ChainDoc) => docs.filter((d) => !isChainDoc(d) || d === x || !linked(d, x));
+  for (const c of r.if.items) {
+    if (c.type === "siblings") {
+      const bad = notLinked(c.via);
+      if (bad.length) out.push(t(`“ทุกใบครบ” ใช้ได้กับใบที่ผูกกับ${CHAIN_DOCS[c.via].th} — ${bad.map((d) => EV_DOCS[d].th).join(", ")} ไม่ได้ผูก`, `“All siblings” needs documents linked to ${CHAIN_DOCS[c.via].en}`));
+    } else if (c.rel) {
+      const bad = notLinked(c.rel);
+      if (bad.length) out.push(t(`${bad.map((d) => EV_DOCS[d].th).join(", ")} ไม่ได้ผูกกับ${CHAIN_DOCS[c.rel].th}`, `${bad.map((d) => EV_DOCS[d].en).join(", ")} isn't linked to ${CHAIN_DOCS[c.rel].en}`));
+      else if (!EV_DOCS[c.rel].fields[c.col]) out.push(t("เงื่อนไขมีช่องที่ไม่รู้จัก", "A condition uses an unknown field"));
+    } else if (docs.some((d) => !EV_DOCS[d].fields[c.col])) out.push(t("ช่องในเงื่อนไขไม่มีในเอกสารบางชนิดที่เลือกไว้ใน “เมื่อ”", "A condition field isn't on every “When” document"));
+  }
+  for (const a of r.then) {
+    if (a.type === "status") {
+      const bad = notLinked(a.doc);
+      if (bad.length) out.push(t(`เปลี่ยนสถานะ${CHAIN_DOCS[a.doc].th}: ${bad.map((d) => EV_DOCS[d].th).join(", ")} ไม่ได้ผูกกันในระบบ`, `Change ${CHAIN_DOCS[a.doc].en}: ${bad.map((d) => EV_DOCS[d].en).join(", ")} isn't linked`));
+      const tg = chainTarget(a.doc, a.status);
+      if (a.mode === "auto" && tg && !tg.auto) out.push(t(`${CHAIN_DOCS[a.doc].th} → ${stName(a.doc, a.status, t)} ต้องให้คนยืนยัน (ทำเลยไม่ได้)`, `${CHAIN_DOCS[a.doc].en} → ${stName(a.doc, a.status, t)} needs a person to confirm`));
+    }
+    if (a.type === "notify") {
+      if (!a.channels.length) out.push(t("แจ้งเตือน: เลือกช่องทางอย่างน้อย 1", "Notify: pick a channel"));
+      else if ((a.channels.includes("app") || a.channels.includes("email")) && !a.users.length && !a.who) out.push(t("แจ้งเตือน: ยังไม่ได้เลือกคนรับ", "Notify: pick recipients"));
+    }
+    if (a.type === "task" && !a.title) out.push(t("สร้างงาน: ใส่ชื่องาน", "Create task: add a title"));
+    if (a.type === "note") {
+      if (!a.text) out.push(t("เพิ่มความเห็น: ใส่ข้อความ", "Comment: add text"));
+      const bad = docs.filter((d) => !NOTE_DOCS[d]);
+      if (bad.length) out.push(t(`เพิ่มความเห็น: ${bad.map((d) => EV_DOCS[d].th).join(", ")} ยังไม่มีช่องความเห็น`, `Comment: ${bad.map((d) => EV_DOCS[d].en).join(", ")} has no comments`));
+    }
+  }
+  return out;
+}
+
+// ── เช็กเงื่อนไข (ข้อมูลเตรียมจากเซิร์ฟเวอร์) ──
+export type ChainIfData = { row: Record<string, unknown>; rel: Partial<Record<ChainDoc, Record<string, unknown>[]>>; sib: Record<string, boolean> };
+export const sibKey = (via: ChainDoc, status: string) => `${via}:${status}`;
+/** ผ่านไหม + เงื่อนไขข้อไหนไม่ผ่าน (เลขลำดับ) · ไม่มีเงื่อนไข = ผ่าน */
+export function evalIf(iff: ChainIf, d: ChainIfData, now = Date.now()): { pass: boolean; failed: number[] } {
+  if (!iff.items.length) return { pass: true, failed: [] };
+  const res = iff.items.map((c): boolean => {
+    if (c.type === "siblings") return d.sib[sibKey(c.via, c.status)] === true;
+    if (!c.rel) return evCondPass(c, d.row, now);
+    return (d.rel[c.rel] ?? []).some((row) => evCondPass(c, row, now));
+  });
+  const failed = res.map((ok, i) => (ok ? -1 : i)).filter((i) => i >= 0);
+  return { pass: iff.join === "or" ? res.some(Boolean) : res.every(Boolean), failed };
+}
+/** ใบที่ผูกกันที่เงื่อนไข/การกระทำต้องใช้ */
+export const relDocsNeeded = (r: ChainRule): ChainDoc[] => [...new Set([...r.if.items.flatMap((c) => (c.type === "field" && c.rel ? [c.rel] : [])), ...r.then.flatMap((a) => (a.type === "status" ? [a.doc] : []))])];
 
 /** คำขอไปประตูสถานะเดิม (หน้าจอเรียกด้วยสิทธิ์ของคนกด "ยืนยัน") */
 export function chainRequests(doc: ChainDoc, status: string, ids: string[], reason?: string): { url: string; method: "POST" | "PATCH"; body: Record<string, unknown> }[] {
