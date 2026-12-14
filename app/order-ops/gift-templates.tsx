@@ -26,7 +26,7 @@ import { CardPreview, useCardFonts, type UploadedFont } from "@/components/card-
 import { apiFetch } from "@/lib/api";
 import { formatDateTime } from "@/lib/date";
 import { tr } from "@/lib/lang";
-import { acceptsMessage, foldLine, groupTemplates, isFolded, isSpecialTemplate, type CardDoc } from "@/lib/gift-card-design";
+import { acceptsMessage, foldLine, groupTemplates, isFolded, isSpecialTemplate, TEMPLATE_FILL_LABEL, type CardDoc } from "@/lib/gift-card-design";
 
 type Tpl = { id: string; name: string; brand_id: string | null; doc: CardDoc; is_default: boolean; is_special?: boolean | null; builtin: boolean; group?: string | null; sort_order?: number; replaces_builtin?: string | null; updated_at: string | null; updated_by_name: string | null; deleted_at: string | null };
 type Font = UploadedFont & { format: string; size_bytes: number | null };
@@ -41,14 +41,15 @@ async function gcJson<T = Record<string, unknown>>(url: string, init?: RequestIn
 const post = <T = Record<string, unknown>,>(body: Record<string, unknown>) => gcJson<T>("/api/order-gift-cards", { method: "POST", body: JSON.stringify(body) });
 const del = (body: Record<string, unknown>) => gcJson<{ ids?: string[] }>("/api/order-gift-cards", { method: "DELETE", body: JSON.stringify(body) });
 
-/** แม่แบบการ์ด — part = หัวข้อไหนในหน้าตั้งค่า · reloadKey เปลี่ยน = โหลดใหม่ · onChanged = แจ้งหัวข้ออื่น (ถังขยะ ↔ รายการ) */
-export function GiftTemplates({ part = "templates", reloadKey = 0, onChanged }: { part?: "templates" | "fonts" | "trash"; reloadKey?: number; onChanged?: () => void }) {
+/** แม่แบบการ์ด — part = หัวข้อไหนในหน้าตั้งค่า · reloadKey เปลี่ยน = โหลดใหม่ · onChanged = แจ้งหัวข้ออื่น (ถังขยะ ↔ รายการ)
+ *  newTab = ปุ่มแก้/สร้าง/ทำสำเนา เปิดตัวออกแบบในแท็บใหม่ (ใช้ในป๊อปตั้งค่าการ์ดของหน้าทำตัวอย่าง — งานที่ทำค้างไม่หาย) */
+export function GiftTemplates({ part = "templates", reloadKey = 0, onChanged, newTab = false }: { part?: "templates" | "fonts" | "trash"; reloadKey?: number; onChanged?: () => void; newTab?: boolean }) {
   if (part === "fonts") return <BrandFonts />;
   if (part === "trash") return <TemplateTrash reloadKey={reloadKey} onChanged={onChanged} />;
-  return <TemplateList reloadKey={reloadKey} onChanged={onChanged} />;
+  return <TemplateList reloadKey={reloadKey} onChanged={onChanged} newTab={newTab} />;
 }
 
-function TemplateList({ reloadKey, onChanged }: { reloadKey: number; onChanged?: () => void }) {
+function TemplateList({ reloadKey, onChanged, newTab }: { reloadKey: number; onChanged?: () => void; newTab: boolean }) {
   const t = useT();
   const toast = useToast();
   const router = useRouter();
@@ -114,8 +115,14 @@ function TemplateList({ reloadKey, onChanged }: { reloadKey: number; onChanged?:
     if (to) void moveTo(id, to);
   };
   const copy = async (tp: Tpl) => {
-    try { const j = await post<{ id: string }>({ action: "template_copy", from: tp.id }); router.push(`/order-ops/gift-cards/template?id=${j.id}`); }
-    catch (e) { toast.error((e as Error).message); }
+    // แท็บใหม่ต้องเปิดตอนกด (ก่อนรอ API) ไม่งั้นเบราว์เซอร์บล็อกป๊อปอัป
+    const win = newTab ? window.open("about:blank", "_blank") : null;
+    try {
+      const j = await post<{ id: string }>({ action: "template_copy", from: tp.id });
+      const url = `/order-ops/gift-cards/template?id=${j.id}`;
+      if (win) win.location.href = url; else router.push(url);
+      if (newTab) changed();
+    } catch (e) { win?.close(); toast.error((e as Error).message); }
   };
   const remove = async (tp: Tpl) => {
     let cards = 0;
@@ -164,6 +171,7 @@ function TemplateList({ reloadKey, onChanged }: { reloadKey: number; onChanged?:
   const iconBtn = "inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 text-slate-500 hover:bg-slate-50 disabled:opacity-30";
   const textBtn = "inline-flex h-7 items-center rounded-md border border-slate-200 px-2 text-[12px] hover:bg-slate-50";
   const changeTypeHint = t("เปลี่ยนชนิดในหน้าแก้", "Change the type on the edit page");
+  const tab = newTab ? { target: "_blank", rel: "noopener" } : {};
   return (
     <div>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -171,15 +179,15 @@ function TemplateList({ reloadKey, onChanged }: { reloadKey: number; onChanged?:
         <Popover align="right" panelClassName="w-64 p-1.5 text-[13px]" trigger={(toggle) => <button type="button" onClick={toggle} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-violet-600 px-3 text-sm font-medium text-white hover:bg-violet-700"><Icon value="i:plus" /> {t("ออกแบบแม่แบบใหม่", "Design new template")}</button>}>
           {() => (
             <div className="space-y-0.5">
-              <Link href="/order-ops/gift-cards/template" className="block rounded px-2 py-1.5 hover:bg-slate-50"><b className="font-medium">{t("การ์ดแผ่นเดียว", "Single card")}</b><span className="block text-[11px] text-slate-500">{t("ขนาด A6 / นามบัตร / กำหนดเอง", "A6 / business card / custom size")}</span></Link>
-              <Link href="/order-ops/gift-cards/template?new=fold-side" className="block rounded px-2 py-1.5 hover:bg-slate-50"><b className="font-medium">{t("การ์ดพับ A6 · พับข้าง", "A6 folded card · side fold")}</b><span className="block text-[11px] text-slate-500">{t("กระดาษ A5 พับครึ่ง เปิดแบบหนังสือ · ข้อความลูกค้าอยู่ด้านใน", "A5 paper folded in half, opens like a book · customer message inside")}</span></Link>
-              <Link href="/order-ops/gift-cards/template?new=fold-top" className="block rounded px-2 py-1.5 hover:bg-slate-50"><b className="font-medium">{t("การ์ดพับ A6 · พับบน", "A6 folded card · top fold")}</b><span className="block text-[11px] text-slate-500">{t("กระดาษ A5 พับครึ่ง เปิดขึ้น · ข้อความลูกค้าอยู่ด้านใน", "A5 paper folded in half, opens upward · customer message inside")}</span></Link>
+              <Link {...tab} href="/order-ops/gift-cards/template" className="block rounded px-2 py-1.5 hover:bg-slate-50"><b className="font-medium">{t("การ์ดแผ่นเดียว", "Single card")}</b><span className="block text-[11px] text-slate-500">{t("ขนาด A6 / นามบัตร / กำหนดเอง", "A6 / business card / custom size")}</span></Link>
+              <Link {...tab} href="/order-ops/gift-cards/template?new=fold-side" className="block rounded px-2 py-1.5 hover:bg-slate-50"><b className="font-medium">{t("การ์ดพับ A6 · พับข้าง", "A6 folded card · side fold")}</b><span className="block text-[11px] text-slate-500">{t("กระดาษ A5 พับครึ่ง เปิดแบบหนังสือ · ข้อความลูกค้าอยู่ด้านใน", "A5 paper folded in half, opens like a book · customer message inside")}</span></Link>
+              <Link {...tab} href="/order-ops/gift-cards/template?new=fold-top" className="block rounded px-2 py-1.5 hover:bg-slate-50"><b className="font-medium">{t("การ์ดพับ A6 · พับบน", "A6 folded card · top fold")}</b><span className="block text-[11px] text-slate-500">{t("กระดาษ A5 พับครึ่ง เปิดขึ้น · ข้อความลูกค้าอยู่ด้านใน", "A5 paper folded in half, opens upward · customer message inside")}</span></Link>
             </div>
           )}
         </Popover>
       </div>
       <div className="mb-3 flex flex-wrap gap-1.5">
-        {([["", t("ทั้งหมด", "All")], ["msg", t("ใส่ข้อความได้", "Custom message")], ["fixed", t("ข้อความตายตัว", "Fixed text")], ["fold", t("การ์ดพับ", "Folded card")], ["special", t("การ์ดพิเศษ", "Special card")]] as const).map(([k, l]) => (
+        {([["", t("ทั้งหมด", "All")], ["msg", t(TEMPLATE_FILL_LABEL.fillable.th, TEMPLATE_FILL_LABEL.fillable.en)], ["fixed", t(TEMPLATE_FILL_LABEL.fixed.th, TEMPLATE_FILL_LABEL.fixed.en)], ["fold", t("การ์ดพับ", "Folded card")], ["special", t("การ์ดพิเศษ", "Special card")]] as const).map(([k, l]) => (
           <button key={k} type="button" onClick={() => setKind(k)} className={`h-7 rounded-full border px-3 text-[12px] ${kind === k ? "border-violet-300 bg-violet-50 text-violet-800" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>{l}</button>
         ))}
         {kind && <span className="self-center text-[11px] text-slate-400">{t("กำลังกรองอยู่ — กด \"ทั้งหมด\" เพื่อเลื่อนลำดับ", "Filter is on — press \"All\" to reorder")}</span>}
@@ -198,7 +206,7 @@ function TemplateList({ reloadKey, onChanged }: { reloadKey: number; onChanged?:
               <span className="text-[12px] text-slate-400">{t(`${items.length} แบบ`, `${items.length} templates`)}</span>
               <span className="flex-1" />
               {group !== NO_GROUP && items.some((tp) => !tp.builtin) && <button type="button" onClick={() => void renameGroup(group)} className={textBtn}>{t("เปลี่ยนชื่อกลุ่ม", "Rename group")}</button>}
-              <Link href={`/order-ops/gift-cards/template?group=${encodeURIComponent(group === NO_GROUP ? "" : group)}`} className={`${textBtn} gap-1 text-slate-600`}><Icon value="i:plus" /> {t("เพิ่มในกลุ่มนี้", "Add to this group")}</Link>
+              <Link {...tab} href={`/order-ops/gift-cards/template?group=${encodeURIComponent(group === NO_GROUP ? "" : group)}`} className={`${textBtn} gap-1 text-slate-600`}><Icon value="i:plus" /> {t("เพิ่มในกลุ่มนี้", "Add to this group")}</Link>
             </div>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
               {shown.map((tp) => {
@@ -223,7 +231,7 @@ function TemplateList({ reloadKey, onChanged }: { reloadKey: number; onChanged?:
                       </>}
                     </div>
                     <div className="mt-1 flex flex-wrap gap-1">
-                      {acceptsMessage(tp.doc) ? <span className="rounded-full bg-emerald-50 px-1.5 text-[10px] text-emerald-700">{t("ใส่ข้อความได้", "Custom message")}</span> : <span className="rounded-full bg-slate-100 px-1.5 text-[10px] text-slate-500">{t("ข้อความตายตัว", "Fixed text")}</span>}
+                      {acceptsMessage(tp.doc) ? <span className="rounded-full bg-emerald-50 px-1.5 text-[10px] text-emerald-700" title={t("มีช่องให้กรอกข้อความลูกค้า", "Has a box for the customer's message")}>{t(TEMPLATE_FILL_LABEL.fillable.th, TEMPLATE_FILL_LABEL.fillable.en)}</span> : <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-50 px-1.5 text-[10px] text-amber-800" title={t("ข้อความพิมพ์มาในตัว กรอกเพิ่มไม่ได้", "Text is printed in — no message box")}><Icon value="i:lock" className="h-2.5 w-2.5" />{t(TEMPLATE_FILL_LABEL.fixed.th, TEMPLATE_FILL_LABEL.fixed.en)}</span>}
                       {isFolded(tp.doc) && <span className="rounded-full bg-sky-50 px-1.5 text-[10px] text-sky-700">{t("การ์ดพับ A6", "A6 folded card")}</span>}
                       {/* ชนิดการ์ด = ป้ายอ่านอย่างเดียว เปลี่ยนในหน้า "แก้" (สเปก 1.9) */}
                       {isSpecialTemplate(tp) ? <span className="rounded-full bg-violet-100 px-1.5 text-[10px] font-medium text-violet-800" title={changeTypeHint}>{t("การ์ดพิเศษ", "Special card")}</span> : <span className="rounded-full bg-slate-100 px-1.5 text-[10px] text-slate-500" title={changeTypeHint}>{t("การ์ดธรรมดา", "Standard card")}</span>}
@@ -232,7 +240,7 @@ function TemplateList({ reloadKey, onChanged }: { reloadKey: number; onChanged?:
                       {tp.is_default && <span className="rounded bg-emerald-50 px-1.5 text-[10px] text-emerald-700">{t("หลัก", "Default")}</span>}
                     </div>
                     <div className="mt-2 flex flex-wrap gap-1">
-                      <Link href={`/order-ops/gift-cards/template?id=${encodeURIComponent(tp.id)}`} className={textBtn}>{t("แก้", "Edit")}</Link>
+                      <Link {...tab} href={`/order-ops/gift-cards/template?id=${encodeURIComponent(tp.id)}`} className={`${textBtn} gap-1`}>{t("แก้", "Edit")}{newTab && <Icon value="i:external-link" className="h-3 w-3" />}</Link>
                       <button type="button" onClick={() => void copy(tp)} className={textBtn}>{t("ทำสำเนา", "Duplicate")}</button>
                       <Popover align="right" panelClassName="w-52 p-1 text-[13px]" trigger={(toggle) => <button type="button" onClick={toggle} className={textBtn}>{t("ย้ายกลุ่ม…", "Move to group…")}</button>}>
                         {(close) => (

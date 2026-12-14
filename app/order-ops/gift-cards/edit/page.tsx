@@ -26,7 +26,7 @@ import { formatDateTime } from "@/lib/date";
 import { downloadBlob } from "@/lib/image-clipboard";
 import { CardPhrasePicker } from "../../card-phrase-picker";
 import type { OptionRow } from "../../shared";
-import { acceptsMessage, cardStatus, faceDoc, fillTexts, foldLine, groupTemplates, hasRole, isFolded, roleTexts, type CardDoc, type CardTexts } from "@/lib/gift-card-design";
+import { acceptsMessage, cardStatus, faceDoc, fillTexts, foldLine, groupTemplates, hasRole, isFolded, roleTexts, type CardDoc, type CardTexts, TEMPLATE_FILL_LABEL } from "@/lib/gift-card-design";
 
 type Order = { id: string; order_no: string | null; customer_name: string | null; status: string | null; ordered_at: string | null; ship_by_at: string | null; packed_at: string | null; platform: string | null; platform_code: string | null; brand_id: string | null; brand_name: string | null; note: string | null };
 type Card = { id: string; platform_order_id: string | null; order_no: string | null; platform: string | null; brand_id: string | null; customer_note: string | null; template_id: string | null; doc: CardDoc; message: string | null; note: string | null; print_count: number; printed_at: string | null; printed_by_name: string | null; hand_written_at: string | null; hand_written_by_name: string | null; created_by_name: string | null; updated_at: string; updated_by_name: string | null; deleted_at: string | null; has_prev: boolean };
@@ -305,7 +305,7 @@ function Editor() {
                           <CardPreview doc={faceDoc(fillTexts(tpl.doc, { message: texts.message || "ข้อความ" }), "out")} maxHeight={64} fold={foldLine(tpl.doc)} />
                           <div className="mt-1 flex items-center gap-1"><span className="text-[10px] font-medium text-violet-600">{i + 1}</span><span className="min-w-0 flex-1 truncate text-[11px] text-slate-600">{tpl.name}</span></div>
                           <div className="flex flex-wrap gap-0.5">
-                            {!acceptsMessage(tpl.doc) && <span className="rounded bg-slate-100 px-1 text-[9px] text-slate-500">{t("ข้อความตายตัว", "Fixed text")}</span>}
+                            {!acceptsMessage(tpl.doc) && <span className="rounded bg-slate-100 px-1 text-[9px] text-slate-500">{t(TEMPLATE_FILL_LABEL.fixed.th, TEMPLATE_FILL_LABEL.fixed.en)}</span>}
                             {isFolded(tpl.doc) && <span className="rounded bg-sky-50 px-1 text-[9px] text-sky-700">{t("พับ A6", "A6 folded")}</span>}
                           </div>
                         </button>

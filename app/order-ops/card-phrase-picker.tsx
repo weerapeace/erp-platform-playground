@@ -11,10 +11,11 @@ import { useT } from "@/components/i18n";
 /**
  * ข้อความการ์ดสำเร็จรูป (สเปก 1.7) — กดเลือก → ข้อความเดิมว่าง = ใส่เลย · มีข้อความแล้ว = ถาม "แทนที่ / ต่อท้าย"
  * {ชื่อลูกค้า} เติมชื่อให้ (ไม่มีชื่อ = เตือน) · ข้อที่ใช้บ่อยขึ้นก่อน · ค้นได้ · ข้อความยาวเกิน = เตือนว่าอาจล้นการ์ด
- * ใช้ที่กล่องการ์ดในคำสั่งพิเศษ + หน้าเขียนการ์ดไม่ผูกออเดอร์ · กติกา lib/card-phrase · ตั้งข้อความที่ ตั้งค่า › ข้อความสำเร็จรูป
+ * ใช้ที่กล่องการ์ดในคำสั่งพิเศษ + หน้าเขียนการ์ดไม่ผูกออเดอร์ + หน้าทำตัวอย่าง · กติกา lib/card-phrase · ตั้งข้อความที่ ตั้งค่า › ข้อความสำเร็จรูป
+ * onSettings = ปุ่มฟันเฟือง "ตั้งค่า" ท้ายแถว (ส่งมาเฉพาะคนที่มีสิทธิ์ order_ops.manage)
  */
-export function CardPhrasePicker({ options, message, onMessage, customerName, disabled = false }: {
-  options: OptionRow[]; message: string; onMessage: (v: string) => void; customerName?: string | null; disabled?: boolean;
+export function CardPhrasePicker({ options, message, onMessage, customerName, disabled = false, onSettings }: {
+  options: OptionRow[]; message: string; onMessage: (v: string) => void; customerName?: string | null; disabled?: boolean; onSettings?: () => void;
 }) {
   const t = useT();
   const all = useMemo(() => options.filter((o) => o.kind === "card_phrase" && o.is_active), [options]);
@@ -25,7 +26,13 @@ export function CardPhrasePicker({ options, message, onMessage, customerName, di
   const [pending, setPending] = useState<OptionRow | null>(null);
   const [noName, setNoName] = useState(false);
   useEffect(() => { setUsage(readPhraseUsage()); }, []);
-  if (!all.length) return null;
+  const gear = onSettings && (
+    <button type="button" onClick={onSettings} title={t("ตั้งค่าข้อความสำเร็จรูป", "Ready-made message settings")}
+      className="inline-flex h-6 items-center gap-1 rounded-md border border-slate-200 bg-white px-1.5 text-[11px] text-slate-600 hover:bg-slate-50">
+      <Icon value="i:settings" className="h-3.5 w-3.5" />{t("ตั้งค่า", "Settings")}
+    </button>
+  );
+  if (!all.length) return gear ? <div className="flex items-center gap-1.5 text-[11px] text-slate-500">{t("ยังไม่มีข้อความสำเร็จรูป", "No ready-made messages yet")}{gear}</div> : null;
   const g = tab && groups.includes(tab) ? tab : groups[0] ?? "";
   const list = rankPhrases(q.trim() ? all : all.filter((o) => (o.value || "ทั่วไป") === g), usage, q).slice(0, 30);
   const use = (o: OptionRow, mode: PhraseMode) => {
@@ -39,7 +46,12 @@ export function CardPhrasePicker({ options, message, onMessage, customerName, di
       <div className="mb-1 flex flex-wrap items-center gap-1">
         <span className="text-[11px] text-slate-500">{t("ข้อความสำเร็จรูป:", "Ready-made:")}</span>
         {!q.trim() && groups.length > 1 && groups.map((x) => <button key={x} type="button" onClick={() => setTab(x)} className={`rounded px-1.5 py-0.5 text-[11px] ${g === x ? "bg-slate-800 text-white" : "text-slate-600 hover:bg-slate-200"}`}>{x === "ทั่วไป" ? t("ทั่วไป", "General") : x}</button>)}
-        {all.length > 6 && <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ค้น…", "Search…")} aria-label={t("ค้นข้อความสำเร็จรูป", "Search ready-made messages")} className="ml-auto h-6 w-28 rounded-md border border-slate-200 px-2 text-[11px] focus:w-40 focus:outline-none focus:ring-1 focus:ring-sky-300 motion-safe:transition-[width]" />}
+        {(all.length > 6 || gear) && (
+          <span className="ml-auto flex items-center gap-1">
+            {all.length > 6 && <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ค้น…", "Search…")} aria-label={t("ค้นข้อความสำเร็จรูป", "Search ready-made messages")} className="h-6 w-28 rounded-md border border-slate-200 px-2 text-[11px] focus:w-40 focus:outline-none focus:ring-1 focus:ring-sky-300 motion-safe:transition-[width]" />}
+            {gear}
+          </span>
+        )}
       </div>
       <div className="flex flex-wrap gap-1">
         {list.map((o) => <button key={o.id} type="button" disabled={disabled} onClick={() => pick(o)} title={o.label} className={`${chip} ${pending?.id === o.id ? "border-sky-400 bg-sky-50 text-sky-800" : ""}`}>{o.label}</button>)}

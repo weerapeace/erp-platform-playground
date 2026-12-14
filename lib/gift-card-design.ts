@@ -444,6 +444,8 @@ export function roleTexts(doc: CardDoc): CardTexts {
 export const hasRole = (doc: CardDoc, role: CardRole) => allEls(doc).some((e) => e.kind === "text" && e.role === role);
 /** แม่แบบนี้ใส่ข้อความจากลูกค้าได้ไหม (มีชิ้น "ข้อความจากลูกค้า") — ป้าย ใส่ข้อความได้ / ข้อความตายตัว */
 export const acceptsMessage = (doc: CardDoc) => hasRole(doc, "message");
+/** ป้ายชนิดแม่แบบ (เจ้าของตั้งชื่อ 2026-12-14) — กรอกได้ = มีช่องข้อความลูกค้า · สำเร็จรูป = พิมพ์ข้อความมาในตัว · ใช้ทั้งหน้าตั้งค่าและหน้าทำตัวอย่าง */
+export const TEMPLATE_FILL_LABEL = { fillable: { th: "กรอกได้", en: "Fillable" }, fixed: { th: "สำเร็จรูป", en: "Pre-printed" } } as const;
 
 /** ใส่ข้อความลงชิ้นที่มี role · การ์ดไม่มีชิ้น message = เพิ่มให้กลางการ์ด (การ์ดพับ = ด้านในครึ่งหลัง) · ถึง/จาก ว่าง = ปล่อยว่าง */
 export function fillTexts(doc: CardDoc, t: Partial<CardTexts>): CardDoc {

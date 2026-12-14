@@ -33,6 +33,7 @@ import { inputCls, useOpsOptions } from "../shared";
 import type { InsPrefill } from "../instruction-form";
 import { EngraveTab, type PreviewBrand } from "./engrave-tab";
 import { CardTab } from "./card-tab";
+import type { CardSettingsTab } from "./card-settings";
 
 // ฟอร์มคำสั่งพิเศษหนัก — โหลดเฉพาะตอนกด "ลูกค้าสั่งแล้ว"
 const InstructionForm = dynamic(() => import("../instruction-form").then((m) => m.InstructionForm), { ssr: false, loading: () => <LoadingState /> });
@@ -50,6 +51,8 @@ export function CustomerPreviewView() {
   const router = useRouter();
   const canEdit = usePermission("order_ops.edit");
   const canDelete = usePermission("order_ops.delete");
+  const canManage = usePermission("order_ops.manage");
+  const [cardSettings, setCardSettings] = useState<CardSettingsTab | null>(null);
   const { options, reload: reloadOptions } = useOpsOptions();
   const [d, setD] = useState<PreviewDraft>(() => emptyDraft());
   const [recent, setRecent] = useState<PreviewDraft[]>([]);
@@ -161,7 +164,14 @@ export function CustomerPreviewView() {
         </label>
       </div>
 
-      <ScrollTabs items={tabs} activeKey={d.tab} onChange={(k) => setD((x) => ({ ...x, tab: k as PreviewTab }))} className="mb-3" ariaLabel={t("ชนิดตัวอย่าง", "Preview type")} />
+      <div className="mb-3 flex items-center gap-2">
+        <ScrollTabs items={tabs} activeKey={d.tab} onChange={(k) => setD((x) => ({ ...x, tab: k as PreviewTab }))} className="min-w-0 flex-1" ariaLabel={t("ชนิดตัวอย่าง", "Preview type")} />
+        {d.tab === "card" && canManage && (
+          <button type="button" onClick={() => setCardSettings("phrases")} className={`${btn} shrink-0`} title={t("ตั้งค่าข้อความสำเร็จรูปและแม่แบบการ์ด", "Ready-made messages and card templates")} aria-label={t("ตั้งค่าการ์ด", "Card settings")}>
+            <Icon value="i:settings" /> <span className="max-sm:hidden">{t("ตั้งค่าการ์ด", "Card settings")}</span>
+          </button>
+        )}
+      </div>
 
       {d.tab === "engrave" ? (
         <EngraveTab value={d.engrave} onChange={patchEngrave} brand={brand} onBrandGuess={onBrandGuess} specials={specials} fonts={fonts}
@@ -169,7 +179,8 @@ export function CustomerPreviewView() {
           onExported={() => save(d)} onSetup={setSetupCode} />
       ) : (
         <CardTab value={d.card} onChange={patchCard} brandId={d.brandId} options={options} customerName={d.engrave.text.trim()}
-          fileName={previewFileName("card", d, isTh)} onExported={() => save(d)} />
+          fileName={previewFileName("card", d, isTh)} onExported={() => save(d)}
+          settings={cardSettings} onSettings={canManage ? setCardSettings : undefined} onOptionsChanged={reloadOptions} />
       )}
 
       {recentOpen && (
