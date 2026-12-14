@@ -55,6 +55,7 @@ import { LINK_ORDER, LINK_LABEL } from "@/lib/caption-links";
 import { postPageTarget } from "@/lib/platform-post-pages";
 import { AddToPlanModal } from "@/components/team-plan/add-to-plan";
 import { PlanLinkedBadge } from "@/components/team-plan/linked-badge";
+import { useCaptionDraft } from "./caption-draft-panel";
 
 
 // drawer สินค้ากลาง (ของกลาง) — เปิดดู Parent SKU จากในคอนเทนต์ · dynamic กัน import วน
@@ -707,6 +708,24 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
     return () => { for (const c of before) if (items.some((it) => it.platform === c.platform)) setCap(c.platform, { caption: c.caption, hashtags: c.hashtags }); };
   };
 
+  // ✨ ให้ AI ร่าง (ตั้งค่าต่อแบรนด์/โพสต์) + ป้ายเตือนลิงก์/ข้อมูลสินค้า + เครื่องมือท้ายการ์ด — app/tasks/content/caption-draft-panel.tsx
+  const capDraft = useCaptionDraft({
+    contentId: contentId || null, brandId, brandLabel: brands.find((b) => b.id === brandId)?.name ?? "",
+    caps, draftPlatforms: caps.filter((c) => pset[c.platform]?.use_caption !== false && (postStatus[c.platform] ?? "todo") !== "skip").map((c) => c.platform),
+    links, setLinks, liveShopLinks: shopLinks ?? null, templates: templates.map((tp) => ({ key: tp.key, label: tp.label })), platformLabel, canAi: canAiCaption,
+    onApply: (items) => {
+      const before = caps.map((c) => ({ ...c }));
+      for (const it of items) {
+        const { platform, ...patch } = it;
+        setCap(platform, patch);
+        setTouchedCaps((s) => { const n = new Set(s); if (patch.caption != null) n.add(`${platform}|caption`); if (patch.hashtags != null) n.add(`${platform}|hashtags`); return n; });
+        setOpenPlats((st) => new Set(st).add(platform));
+      }
+      return () => { for (const c of before) if (items.some((it) => it.platform === c.platform)) setCap(c.platform, { caption: c.caption, hashtags: c.hashtags, caption_type: c.caption_type }); };
+    },
+    onOpenLinks: () => { if (coll("links")) toggleColl("links"); setTimeout(() => document.getElementById("content-links-section")?.scrollIntoView({ behavior: "smooth", block: "center" }), 60); },
+  });
+
   // เปลี่ยนชุดแพลตฟอร์มของคอนเทนต์ (บันทึกทันที): เพิ่ม = สร้างช่องแคปชั่น+แฮชแท็กเริ่มต้น · เอาออก = ลบช่องแคปชั่น
   const applyPlatforms = async (next: string[]) => {
     if (!d) return;
@@ -1145,9 +1164,10 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <p className="text-sm font-semibold text-slate-700">{t("แพลตฟอร์ม", "Platforms")} <span className="text-[11px] font-normal text-slate-400">{caps.length} {t("ช่อง", "channels")} · {t("โพสต์แล้ว", "posted")} {doneCount}/{totalCount}</span></p>
               <CaptionToolbar pinned={pinnedTools} onSavePinned={savePinnedTools} actions={[
+                ...(caps.length > 0 ? capDraft.actions : []),
                 ...(canAiCaption && caps.length > 0 ? [{
-                  key: "ai", primary: true, icon: "i:sparkles",
-                  label: aiAllBusy ? t("กำลังเขียน...", "Writing...") : t("AI เขียนทั้งหมด", "AI write all"),
+                  key: "ai", icon: "i:sparkles",
+                  label: aiAllBusy ? t("กำลังเขียน...", "Writing...") : t("AI เขียนหลายแบบ", "AI multiple options"),
                   onClick: () => setAiModal({ platforms: caps.filter((c) => pset[c.platform]?.use_caption !== false && (postStatus[c.platform] ?? "todo") !== "skip").map((c) => c.platform) }),
                 }] : []),
                 ...(caps.length > 1 ? [{
@@ -1200,6 +1220,7 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
               );
             })()}
             <StoryChipCard ctl={storyCtl} media={postImages} postStatus={postStatus} onOpenFull={setStoryFull} />
+            {caps.length > 0 && capDraft.banner}
             {captionUrls.length > 0 && (
               <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
                 <label className="inline-flex items-center gap-1.5 cursor-pointer select-none" title={t(`ลิงก์ร้าน (TikTok/Shopee/Lazada/LINE) ในข้อความที่จะโพสต์ → ${SHORT_LINK_DISPLAY}xxxxx · ปิด = ใช้ลิงก์ยาวเหมือนเดิม`, `Shop links in the post text become ${SHORT_LINK_DISPLAY}xxxxx · off = keep long links`)}>
@@ -1226,14 +1247,14 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
                         ? { connected: true, label: t(`เชื่อม Instagram แล้ว (ผ่านเพจ ${metaStatus.facebook?.page_name ?? "-"})`, `Instagram connected (via page ${metaStatus.facebook?.page_name ?? "-"})`), href: "/admin/platform-accounts" }
                         : { connected: false, label: t("ยังไม่เชื่อม Instagram — ต้องเชื่อมเพจ Facebook ที่ผูกบัญชี IG ธุรกิจ", "Instagram not connected — link an FB page with an IG business account"), href: "/admin/platform-accounts" })
                       : undefined}
-                  postImages={postImages} selectedImages={selectedFor(c.platform)} onToggleImage={(key) => togglePlatformImage(c.platform, key)} onSetMain={(key) => setPlatformMainImage(c.platform, key)} pushToast={pushToast}
+                  footer={capDraft.cardTools(c, { useCaption: pset[c.platform]?.use_caption !== false, useHashtags: pset[c.platform]?.use_hashtags !== false, posted: ["posted", "scheduled"].includes(postStatus[c.platform] ?? ""), onChange: (patch) => { setCap(c.platform, patch); setTouchedCaps((st) => { const n = new Set(st); if ("caption" in patch) n.add(`${c.platform}|caption`); if ("hashtags" in patch) n.add(`${c.platform}|hashtags`); return n; }); } })} postImages={postImages} selectedImages={selectedFor(c.platform)} onToggleImage={(key) => togglePlatformImage(c.platform, key)} onSetMain={(key) => setPlatformMainImage(c.platform, key)} pushToast={pushToast}
                   pageName={(c.platform === "facebook" || c.platform === "instagram") ? (metaStatus.facebook?.page_name ?? brandLabel) : brandLabel} avatarUrl={brands.find((b) => b.id === brandId)?.logo_url ?? null} />)}
               </div>
             )}
             {/* ลิงก์สินค้า (ใช้ในแคปชั่น {link}) + ลิงก์โพสต์ที่เผยแพร่ — ท้ายฝั่งขวา */}
             <div className="mt-3 space-y-3">
             {/* ลิงก์สินค้า (ปลายทางขาย) */}
-            {!isHidden(dth, "links") && (
+            {!isHidden(dth, "links") && (<div id="content-links-section">
             <CSection title={cLabelOf("links")} order={cOrderOf("links")} collapsed={coll("links")} onToggle={() => toggleColl("links")}
               right={(sharedVars0.link_items?.length ?? 0) > 0 ? <span className="text-[11px] text-slate-400">{sharedVars0.link_items?.length}</span> : undefined}>
               <div className="space-y-1.5">
@@ -1274,7 +1295,7 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
                 <p className="text-[11px] text-slate-400">{t("ใช้ใน {link} ของแคปชั่น · แม่แบบตั้งค่าเริ่มได้ว่าโชว์ร้านไหน · ย่อลิงก์ตามสวิตช์ “ย่อลิงก์ร้านอัตโนมัติ”", "Used in {link} · templates set default shops · shortened by the auto-shorten switch")}</p>
                 {parent && <p className="text-[11px] text-slate-400"><Icon value="i:link" className="mr-1" />{t(`ลิงก์ Shopee / Lazada / TikTok จะบันทึกกลับไปที่ Parent ${parent.code} ด้วย — คอนเทนต์ครั้งหน้าของสินค้านี้มีลิงก์ให้ทันที`, `Shopee / Lazada / TikTok links are saved back to Parent ${parent.code} — future content gets them automatically`)}</p>}
               </div>
-            </CSection>)}
+            </CSection></div>)}
             {/* published url — ปักไว้ล่างสุดเสมอ */}
             {(status === "published") && <div><label className="text-xs text-slate-400">{t("ลิงก์โพสต์ที่เผยแพร่", "Published Post URL")}</label><ERPInput value={publishedUrl} onChange={(e) => setPublishedUrl(e.target.value)} placeholder="https://..." /></div>}
             </div>
@@ -1320,6 +1341,7 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
       {recOpen && <RecommendedTimesModal initial={recTimes} onClose={() => setRecOpen(false)} onSaved={(v) => { setRecTimes(v); setRecOpen(false); }} pushToast={pushToast} />}
       {hashOpen && <HashtagLibraryModal brandId={brandId} onClose={() => setHashOpen(false)} pushToast={pushToast} />}
       {/* ป๊อป AI เขียนแคปชั่น (ใส่คำสั่งเพิ่มได้) — เปิดจากปุ่มหัวคอลัมน์ หรือปุ่ม ✨ ของช่องใดช่องหนึ่ง */}
+      {capDraft.modals}
       {aiModal && contentId && (
         <AiCaptionStudio contentId={contentId} brandId={brandId}
           platforms={aiModal.platforms.map((p) => ({ code: p, label: platformLabel(p) }))}
