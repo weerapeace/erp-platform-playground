@@ -40,6 +40,8 @@ import { listSvgColors, vectorUrl } from "@/lib/svg-recolor";
 import { LayerDropModal, LAYER_DROP_ACCEPT, isLayerImage, uploadPng, type LayerDropResult } from "./layer-drop";
 import { PhotoFxPanel } from "@/components/photo-fx-panel";
 import { EraseModal } from "@/components/photo-fx-panel/erase-modal";
+import { useContextMenu, type ContextMenuItem } from "@/components/context-menu";
+import { BoardShortcuts } from "@/components/board-kit";
 import { MaskEditor } from "@/components/photo-fx-panel/mask-editor";
 import { lookForCopy, type FxPiece, type PhotoLook } from "@/lib/photo-fx";
 import { RecentCardImages } from "./recent-images";
@@ -59,7 +61,7 @@ const ROLE_LABEL_EN: Record<CardRole, string> = { message: "Customer message", t
 // ─── ตัวออกแบบ ───
 
 type Drag =
-  | { mode: "move"; id: string; sx: number; sy: number; ox: number; oy: number; /** ชิ้นอื่นที่ย้ายไปด้วย (เลือกหลายชิ้น / ทั้งกลุ่ม) */ others: { id: string; ox: number; oy: number }[] }
+  | { mode: "move"; id: string; sx: number; sy: number; ox: number; oy: number; /** ชิ้นอื่นที่ย้ายไปด้วย (เลือกหลายชิ้น / ทั้งกลุ่ม) */ others: { id: string; ox: number; oy: number }[]; /** เริ่มด้วย Alt (ทำสำเนา) — ยังดูดเส้นได้ตามปกติ */ alt?: boolean }
   | { mode: "resize"; id: string; sx: number; sy: number; o: CardEl; hx: -1 | 0 | 1; hy: -1 | 0 | 1; keep: boolean }
   | { mode: "rotate"; id: string; cx: number; cy: number }
   | { mode: "quad"; id: string; i: number; sx: number; sy: number; o: CardEl }
@@ -241,18 +243,24 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
     addEl({ ...newTextEl(d, "", { font: "Charm", size: 18 }), role: "message", w, h, x: r2d((d.w - w) / 2), y: r2d((d.h - h) / 2) });
   };
   /** สำเนาชิ้นที่เลือก (หลายชิ้นได้) — สำเนาของทั้งกลุ่ม = กลุ่มใหม่ · สำเนาชิ้นเดียวในกลุ่ม = ไม่มีกลุ่ม */
-  const duplicateMany = (ids: string[]) => {
+  /** สร้างสำเนา (ยังไม่บันทึก) — off = เลื่อนจากตัวเดิม (มม.) · null = เกินจำนวนชิ้น */
+  const makeCopies = (ids: string[], off: number): CardEl[] | null => {
     const d = docRef.current;
     const src = d.els.filter((x) => ids.includes(x.id));
-    if (!src.length) return;
-    if (d.els.length + src.length > CARD_MAX_ELS) { toast.error(t(`ใส่ได้สูงสุด ${CARD_MAX_ELS} ชิ้นต่อการ์ด`, `Up to ${CARD_MAX_ELS} elements per card`)); return; }
+    if (!src.length) return [];
+    if (d.els.length + src.length > CARD_MAX_ELS) { toast.error(t(`ใส่ได้สูงสุด ${CARD_MAX_ELS} ชิ้นต่อการ์ด`, `Up to ${CARD_MAX_ELS} elements per card`)); return null; }
     const wholeGroups = new Set(src.filter((e) => e.group && d.els.filter((x) => x.group === e.group).every((x) => ids.includes(x.id))).map((e) => e.group!));
     const remap = new Map([...wholeGroups].map((g) => [g, newLayerGroupId()] as const));
-    const copies = src.map((e) => {
-      const c: CardEl = { ...e, id: newElId(), x: r2d(e.x + 3), y: r2d(e.y + 3), role: null, locked: false };
+    return src.map((e) => {
+      const c: CardEl = { ...e, id: newElId(), x: r2d(e.x + off), y: r2d(e.y + off), role: null, locked: false };
       if (e.group && remap.has(e.group)) c.group = remap.get(e.group); else { delete c.group; delete c.groupName; }
       return c;
     });
+  };
+  const duplicateMany = (ids: string[]) => {
+    const d = docRef.current;
+    const copies = makeCopies(ids, 3);
+    if (!copies?.length) return;
     commit({ ...d, els: [...d.els, ...copies] });
     selectIds(copies.map((c) => c.id), copies[copies.length - 1].id);
     if (copies.length === 1) setTab("edit");
@@ -303,6 +311,10 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
   const [lockRatio, setLockRatio] = useUserPref<boolean>("card-designer-lock-ratio", true, (v) => (typeof v === "boolean" ? v : null));
   const [alignRel, setAlignRel] = useState<"sel" | "card">("sel");
   const [distortId, setDistortId] = useState<string | null>(null);
+  /** คีย์ลัดแบบ Photoshop (ข้อ 20): Tab = ซ่อนแผงข้าง · ? = หน้ารวมคีย์ลัด */
+  const [panelHidden, setPanelHidden] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const ctx = useContextMenu();
   // เลิกโหมดบิดมุมเมื่อเลือกชิ้นอื่น
   useEffect(() => { if (distortId && distortId !== sel) setDistortId(null); }, [sel, distortId]);
   const ws = useWorkStage({ prefKey: plain ? "card-designer-studio" : "card-designer", content: { w: doc.w, h: doc.h }, pad: showRulers ? 30 : 16, minFit: 0.5, realScale: unit ? undefined : 96 / 25.4, scopeRef: rootRef });
@@ -321,6 +333,9 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
   };
   const onElDown = (ev: RPointerEvent, e: CardEl) => {
     ev.stopPropagation();
+    // คลิกขวา = เลือกชิ้นนั้น (ถ้ายังไม่ได้เลือก) แล้วให้เมนูคำสั่งเปิด — ไม่ลาก
+    if (ev.button === 2) { if (!selIdsRef.current.includes(e.id)) { setSel(e.id); setTab("edit"); } return; }
+    if (ev.button !== 0) return;
     const els = docRef.current.els;
     const cur = selIdsRef.current;
     // ชิ้นในกลุ่ม (ยังไม่ได้ดับเบิลคลิกเข้าไปในกลุ่ม) = ทั้งกลุ่ม (เจ้าของเลือกข้อ 3)
@@ -342,6 +357,19 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
     if (e.locked) return;
     (ev.target as Element).setPointerCapture?.(ev.pointerId);
     startDoc.current = docRef.current;
+    // Alt + ลาก = ทำสำเนาตรงที่เดิมแล้วลากสำเนาไป (ย้อน 1 ขั้น = ลบสำเนา) — แบบ Photoshop
+    if (ev.altKey) {
+      const copies = makeCopies(ids.filter((id) => !els.find((x) => x.id === id)?.locked), 0);
+      if (copies?.length) {
+        const order = els.filter((x) => ids.includes(x.id) && !x.locked);   // makeCopies คืนตามลำดับชั้น
+        const main = copies[order.findIndex((x) => x.id === e.id)] ?? copies[0];
+        const next = { ...docRef.current, els: [...els, ...copies] };
+        docRef.current = next; onChange(next);
+        selectIds(copies.map((c) => c.id), main.id);
+        drag.current = { mode: "move", id: main.id, sx: ev.clientX, sy: ev.clientY, ox: main.x, oy: main.y, others: copies.filter((c) => c.id !== main.id).map((c) => ({ id: c.id, ox: c.x, oy: c.y })), alt: true };
+        return;
+      }
+    }
     const others = els.filter((x) => x.id !== e.id && ids.includes(x.id) && !x.locked).map((x) => ({ id: x.id, ox: x.x, oy: x.y }));
     drag.current = { mode: "move", id: e.id, sx: ev.clientX, sy: ev.clientY, ox: e.x, oy: e.y, others };
   };
@@ -413,9 +441,12 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
       const xs = [0, cur.w / 2, cur.w, ...(cur.rulerGuides?.v ?? []), ...cur.els.filter((o) => !moving.has(o.id) && !o.hidden).flatMap((o) => [o.x, o.x + o.w / 2, o.x + o.w])];
       const ys = [0, cur.h / 2, cur.h, ...(cur.rulerGuides?.h ?? []), ...cur.els.filter((o) => !moving.has(o.id) && !o.hidden).flatMap((o) => [o.y, o.y + o.h / 2, o.y + o.h])];
       const gv: number[] = [], gh: number[] = [];
-      if (!ev.altKey) {
-        for (const [off, ref] of [[0, "l"], [e.w / 2, "c"], [e.w, "r"]] as const) { void ref; const hit = xs.find((v) => Math.abs(x + off - v) < th); if (hit !== undefined) { x = hit - off; gv.push(hit); break; } }
-        for (const off of [0, e.h / 2, e.h]) { const hit = ys.find((v) => Math.abs(y + off - v) < th); if (hit !== undefined) { y = hit - off; gh.push(hit); break; } }
+      // Shift ค้างระหว่างลาก = ล็อกแนวนอน/ตั้ง (ตามทางที่ลากไปมากกว่า)
+      const lockAxis = ev.shiftKey ? (Math.abs(ev.clientX - d.sx) >= Math.abs(ev.clientY - d.sy) ? "h" : "v") : null;
+      if (lockAxis === "h") y = d.oy; else if (lockAxis === "v") x = d.ox;
+      if (!ev.altKey || d.alt) {
+        if (lockAxis !== "v") for (const [off, ref] of [[0, "l"], [e.w / 2, "c"], [e.w, "r"]] as const) { void ref; const hit = xs.find((v) => Math.abs(x + off - v) < th); if (hit !== undefined) { x = hit - off; gv.push(hit); break; } }
+        if (lockAxis !== "h") for (const off of [0, e.h / 2, e.h]) { const hit = ys.find((v) => Math.abs(y + off - v) < th); if (hit !== undefined) { y = hit - off; gh.push(hit); break; } }
       }
       setGuides({ v: gv, h: gh });
       if (!d.others.length) set({ x: r2d(x), y: r2d(y) });
@@ -430,14 +461,17 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
       const rad = (o.rot * Math.PI) / 180;
       const dx0 = (ev.clientX - d.sx) / k, dy0 = (ev.clientY - d.sy) / k;
       const dx = dx0 * Math.cos(rad) + dy0 * Math.sin(rad), dy = -dx0 * Math.sin(rad) + dy0 * Math.cos(rad);
-      let w = o.w + d.hx * dx, h = o.h + d.hy * dy;
+      const fromC = ev.altKey ? 2 : 1;   // Alt ค้าง = ย่อขยายจากกึ่งกลาง
+      let w = o.w + d.hx * dx * fromC, h = o.h + d.hy * dy * fromC;
       const minH = o.kind === "shape" && o.shape === "line" ? 0 : 2;
       if (d.hx !== 0 && d.hy !== 0 && d.keep !== ev.shiftKey) {   // มุม: ล็อกสัดส่วนตามปุ่ม · Shift ค้าง = สลับ
         const s = Math.max(w / o.w, h / Math.max(o.h, 0.01));
         w = o.w * s; h = o.h * s;
       }
       w = Math.max(2, w); h = Math.max(minH, h);
-      const p: Partial<CardEl> = { w: r2d(w), h: r2d(h), x: r2d(d.hx === -1 ? o.x + (o.w - w) : o.x), y: r2d(d.hy === -1 ? o.y + (o.h - h) : o.y) };
+      const p: Partial<CardEl> = ev.altKey
+        ? { w: r2d(w), h: r2d(h), x: r2d(d.hx ? o.x + (o.w - w) / 2 : o.x), y: r2d(d.hy ? o.y + (o.h - h) / 2 : o.y) }
+        : { w: r2d(w), h: r2d(h), x: r2d(d.hx === -1 ? o.x + (o.w - w) : o.x), y: r2d(d.hy === -1 ? o.y + (o.h - h) : o.y) };
       if (o.kind === "text" && o.style && d.hx !== 0 && d.hy !== 0) p.style = { ...o.style, size: r2d(Math.min(FONT_SIZE_MAX, Math.max(FONT_SIZE_MIN, o.style.size * (w / o.w)))) };
       set(p);
     } else if (d.mode === "quad") {
@@ -486,10 +520,23 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
       if (mod && key === "z") { ev.preventDefault(); if (ev.shiftKey) redo(); else undo(); return; }
       if (mod && key === "y") { ev.preventDefault(); redo(); return; }
       if (layers.hotkey(ev)) { ev.preventDefault(); return; }   // Ctrl+G จัดกลุ่ม · Ctrl+Shift+G แยกกลุ่ม (เจ้าของเลือกข้อ 4)
+      // ── คีย์ลัดแบบ Photoshop (ข้อ 20 · เจ้าของเลือก 2026-12-14: Ctrl+D = ยกเลิกเลือก · สำเนา = Ctrl+J) ──
+      if (ev.code === "Slash" && ev.shiftKey && !mod) { ev.preventDefault(); setHelpOpen((v) => !v); return; }
+      if (ev.key === "Tab" && !mod && !ev.altKey && !/^(BUTTON|A)$/.test(target.tagName)) { ev.preventDefault(); setPanelHidden((v) => !v); return; }
+      if (!mod && !ev.altKey && key === "v") { ws.setHand(false); setDistortId(null); return; }
+      if (mod && key === "a") { ev.preventDefault(); const all = docRef.current.els.filter((e) => !e.hidden).map((e) => e.id); if (all.length) selectIds(all, all[all.length - 1]); return; }
+      if (mod && key === "d") { ev.preventDefault(); setDistortId(null); setSel(null); return; }
+      if (mod && key === "h") { ev.preventDefault(); setShowRulers(!showRulers); return; }
       const ids = selIdsRef.current;
       const els = docRef.current.els.filter((e) => ids.includes(e.id));
       if (!els.length) return;
-      if (mod && key === "d") { ev.preventDefault(); duplicateMany(ids); return; }
+      if (mod && key === "j") { ev.preventDefault(); duplicateMany(ids); return; }
+      if (mod && (ev.code === "BracketRight" || ev.code === "BracketLeft") && sel) {
+        ev.preventDefault();
+        const up = ev.code === "BracketRight";
+        move(sel, ev.shiftKey ? (up ? "top" : "bottom") : (up ? "up" : "down"));
+        return;
+      }
       if (ev.key === "Delete" || ev.key === "Backspace") { ev.preventDefault(); layers.remove(ids); return; }   // ลบหลายชิ้น = แจ้งผลมีปุ่มย้อนกลับ
       if (ev.key === "Escape") { if (distortId) setDistortId(null); else setSel(null); return; }
       const step = ev.shiftKey ? 5 : 0.5;
@@ -859,12 +906,61 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
       emptyText={t("ยังไม่มีชิ้นบนการ์ด", "No elements on the card yet")} />
   );
 
+  /** เมนูคลิกขวา (PC) / กดค้าง (มือถือ) บนชิ้น — คำสั่งเดียวกับแผงชั้น/แถบลอย (ข้อ 20 ข้อเสนอ 1) */
+  const elMenuItems = (e: CardEl): ContextMenuItem[] => {
+    const cur = selIdsRef.current;
+    const target = cur.includes(e.id) ? cur : [e.id];
+    const all = docRef.current.els.filter((x) => target.includes(x.id));
+    const hidden = all.every((x) => x.hidden), locked = all.every((x) => x.locked), grouped = all.some((x) => x.group);
+    const items: ContextMenuItem[] = [
+      { key: "dup", label: t("ทำสำเนา", "Duplicate"), icon: "i:copy", shortcut: "J", onSelect: () => duplicateMany(target) },
+      { type: "divider", key: "d1" },
+      { key: "up", label: t("ขึ้น 1 ชั้น", "Up one layer"), icon: "i:chevron-up", onSelect: () => move(e.id, "up") },
+      { key: "down", label: t("ลง 1 ชั้น", "Down one layer"), icon: "i:chevron-down", onSelect: () => move(e.id, "down") },
+      { key: "top", label: t("ไปบนสุด", "Bring to front"), icon: "i:chevron-up", onSelect: () => move(e.id, "top") },
+      { key: "bottom", label: t("ไปล่างสุด", "Send to back"), icon: "i:chevron-down", onSelect: () => move(e.id, "bottom") },
+      { type: "divider", key: "d2" },
+    ];
+    if (target.length >= 2) items.push({ key: "group", label: t("จัดกลุ่ม", "Group"), icon: "i:folder-plus", shortcut: "G", onSelect: () => layers.group(target) });
+    if (grouped) items.push({ key: "ungroup", label: t("แยกกลุ่ม", "Ungroup"), icon: "i:folder-open", shortcut: "U", onSelect: () => layers.ungroup(target) });
+    items.push({ key: "hide", label: hidden ? t("แสดง", "Show") : t("ซ่อน", "Hide"), icon: hidden ? "i:eye" : "i:eye-off", shortcut: "H", onSelect: () => layers.toggleFlag(target, "hidden") });
+    items.push({ key: "lock", label: locked ? t("ปลดล็อก", "Unlock") : t("ล็อก", "Lock"), icon: locked ? "i:lock-open" : "i:lock", shortcut: "L", onSelect: () => layers.toggleFlag(target, "locked") });
+    items.push({ key: "del", label: target.length > 1 ? t(`ลบ ${target.length} ชิ้น`, `Delete ${target.length} pieces`) : t("ลบ", "Delete"), icon: "i:trash", danger: true, onSelect: () => layers.remove(target) });
+    return items;
+  };
+  const elMenu = (e: CardEl) => ctx.bind(() => elMenuItems(e), { title: layerInfo(e).name || layerInfo(e).autoName });
+  const shortcutRows = [
+    ["V", t("เลือก/ย้าย (ออกจากมือจับ/โหมดบิด)", "Select / move (leave hand or distort)")],
+    ["Ctrl + Z · Ctrl + Shift + Z · Ctrl + Y", t("ย้อน / ทำซ้ำ", "Undo / redo")],
+    [t("ลูกศร (Shift = 5 มม.)", "Arrows (Shift = 5 mm)"), t("ขยับชิ้น", "Nudge")],
+    ["Delete", t("ลบ (มีปุ่มย้อนกลับ)", "Delete (with undo)")],
+    ["Ctrl + J", t("ทำสำเนา", "Duplicate")],
+    ["Ctrl + A", t("เลือกทุกชิ้น", "Select all")],
+    ["Ctrl + D · Esc", t("ยกเลิกเลือก", "Deselect")],
+    ["Ctrl + G · Ctrl + Shift + G", t("จัดกลุ่ม / แยกกลุ่ม", "Group / ungroup")],
+    ["Ctrl + ] · Ctrl + [", t("ขึ้น / ลง 1 ชั้น (+ Shift = บนสุด / ล่างสุด)", "Up / down a layer (+ Shift = front / back)")],
+    ["Ctrl + H", t("ซ่อน/แสดง ไม้บรรทัด + เส้นไกด์", "Hide / show rulers + guides")],
+    ["Tab", t("ซ่อน/แสดง แผงเครื่องมือ", "Hide / show the tool panel")],
+    ["Ctrl + 0 · Ctrl + 1 · Ctrl + + · Ctrl + -", t("พอดีจอ · ขนาดจริง · ซูมเข้า/ออก", "Fit · actual size · zoom in / out")],
+    [t("Space ค้าง + ลาก · ปุ่มกลางเมาส์ลาก", "Hold Space + drag · middle-button drag"), t("เลื่อนภาพ", "Pan")],
+    [t("Ctrl + ลูกกลิ้ง", "Ctrl + wheel"), t("ซูมตรงเมาส์", "Zoom at the pointer")],
+    [t("Alt + ลากชิ้น", "Alt + drag a piece"), t("ทำสำเนาแล้วลาก", "Duplicate and drag")],
+    [t("Shift + ลาก", "Shift + drag"), t("ล็อกแนวนอน/ตั้ง", "Lock to horizontal / vertical")],
+    [t("Shift + ลากมุม", "Shift + drag a corner"), t("สลับล็อกสัดส่วนชั่วคราว", "Toggle the ratio lock for now")],
+    [t("Alt + ลากมุม", "Alt + drag a corner"), t("ย่อขยายจากกึ่งกลาง", "Resize from the center")],
+    [t("Shift + หมุน", "Shift + rotate"), t("หมุนทีละ 15°", "Rotate in 15° steps")],
+    [t("Alt ค้างตอนลาก", "Hold Alt while dragging"), t("ไม่ดูดเส้น", "No snapping")],
+    [t("Shift/Ctrl + คลิก", "Shift/Ctrl + click"), t("เพิ่ม/เอาออกจากที่เลือก", "Add to / remove from selection")],
+    [t("ดับเบิลคลิก", "Double-click"), t("พิมพ์ข้อความ · เข้าไปในกลุ่ม", "Type text · enter a group")],
+    [t("คลิกขวา (มือถือ: กดค้าง)", "Right-click (phone: long-press)"), t("เมนูคำสั่งของชิ้น", "Piece command menu")],
+    ["?", t("เปิด/ปิดหน้านี้", "Open / close this page")],
+  ].map(([keys, label]) => ({ keys, label }));
   const bgUrl = resolveSrc(doc.bg.image, r2Url);
   const rg = doc.rulerGuides ?? { v: [], h: [] };
   const distortEl = distortId ? doc.els.find((e) => e.id === distortId && !e.hidden && !e.locked) ?? null : null;
   return (
     <div ref={(el) => { rootRef.current = el; split.containerRef.current = el; }} tabIndex={-1}
-      className="flex flex-col gap-3 outline-none lg:grid lg:grid-cols-[minmax(0,1fr)_14px_var(--pv-w)] lg:gap-0"
+      className={`flex flex-col gap-3 outline-none lg:grid lg:gap-0 ${panelHidden ? "lg:grid-cols-[minmax(0,1fr)]" : "lg:grid-cols-[minmax(0,1fr)_14px_var(--pv-w)]"}`}
       style={{ ...split.style("300px"), height: fillH ?? undefined }}>
       {/* พื้นที่การ์ด (อยู่กับที่ · มือถือ = ครึ่งบน) */}
       <div className="flex min-h-0 min-w-0 shrink-0 basis-[48%] flex-col lg:basis-auto">
@@ -884,6 +980,8 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
             title={t("ไม้บรรทัด + เส้นไกด์ — ลากจากไม้บรรทัดลงการ์ด = เส้นไกด์ (ชิ้นดูดเข้าเส้น) · ลากเส้นกลับไม้บรรทัด/ดับเบิลคลิก = ลบ · ไม่ติดตอนพิมพ์", "Rulers + guides — drag from a ruler onto the card to add a guide (pieces snap to it) · drag it back or double-click to remove · not printed")}>
             <Icon value="i:ruler" /> {t("ไม้บรรทัด", "Rulers")}
           </button>
+          <button type="button" className={btn()} onClick={() => setHelpOpen(true)} title={t("คีย์ลัดทั้งหมด (?)", "All shortcuts (?)")}><Icon value="i:keyboard" /> {t("คีย์ลัด", "Shortcuts")}</button>
+          {panelHidden && <button type="button" className={btn(true)} onClick={() => setPanelHidden(false)} title={t("แสดงแผงเครื่องมือ (Tab)", "Show the tool panel (Tab)")}><Icon value="i:layout-sidebar-right" /> {t("แสดงแผง", "Show panel")}</button>}
           {faceNote && <span className="rounded bg-sky-50 px-1.5 py-0.5 text-[11px] font-medium text-sky-700">{faceNote}</span>}
           <span className="text-[11px] text-slate-400">{unit
             ? t(`${Math.round(doc.w * U)} × ${Math.round(doc.h * U)} ${UL} · ลูกศร = ขยับ ${Math.round(0.5 * U)} ${UL} (Shift = ${Math.round(5 * U)})`, `${Math.round(doc.w * U)} × ${Math.round(doc.h * U)} ${UL} · arrow keys = move ${Math.round(0.5 * U)} ${UL} (Shift = ${Math.round(5 * U)})`)
@@ -898,7 +996,7 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
               {/* eslint-disable-next-line @next/next/no-img-element */}
               {bgUrl && <img src={bgUrl} alt="" draggable={false} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: doc.bg.fit, pointerEvents: "none" }} />}
               {doc.els.map((e) => !e.hidden && editing?.id !== e.id && (
-                <div key={e.id} onPointerDown={(ev) => onElDown(ev, e)}
+                <div key={e.id} {...elMenu(e)} onPointerDown={(ev) => { elMenu(e).onPointerDown(ev); onElDown(ev, e); }}
                   onDoubleClick={() => { if (e.group && enteredGroup !== e.group) { enterGroupAt(e); setTab("edit"); } else if (e.kind === "text" && !e.locked) startEdit(e.id); else setTab("edit"); }}
                   title={e.group && enteredGroup !== e.group ? t("ชิ้นในกลุ่ม — ลากย้ายทั้งกลุ่ม · ดับเบิลคลิกเพื่อแก้ทีละชิ้น", "Grouped — drag moves the whole group · double-click to edit one piece") : e.kind === "text" && !e.locked ? t("ดับเบิลคลิกเพื่อพิมพ์บนการ์ด", "Double-click to type on the card") : undefined} style={{ cursor: e.locked ? "default" : "move" }}>
                   <ElView e={e} k={k} sample={sampleView(e, sample)} plainLook={plainId === e.id} />
@@ -1001,7 +1099,7 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
                   <span className="px-1 text-[11px] font-medium tabular-nums text-violet-700">{selIds.length}</span>
                   {!oneGroup && <button type="button" className={tb} title={t("จัดกลุ่ม (Ctrl+G)", "Group (Ctrl+G)")} onClick={() => layers.group(selIds)}><Icon value="i:folder-plus" />{t("กลุ่ม", "Group")}</button>}
                   {anyGrouped && <button type="button" className={tb} title={t("แยกกลุ่ม (Ctrl+Shift+G)", "Ungroup (Ctrl+Shift+G)")} aria-label={t("แยกกลุ่ม", "Ungroup")} onClick={() => layers.ungroup(selIds)}><Icon value="i:folder-open" />{oneGroup ? t("แยก", "Ungroup") : null}</button>}
-                  <button type="button" className={tb} title={t("สำเนา (Ctrl+D)", "Duplicate (Ctrl+D)")} aria-label={t("สำเนา", "Duplicate")} onClick={() => duplicateMany(selIds)}><Icon value="i:copy" /></button>
+                  <button type="button" className={tb} title={t("สำเนา (Ctrl+J · Alt+ลาก)", "Duplicate (Ctrl+J · Alt+drag)")} aria-label={t("สำเนา", "Duplicate")} onClick={() => duplicateMany(selIds)}><Icon value="i:copy" /></button>
                   <button type="button" className={`${tb} ${allLocked ? "bg-amber-50 text-amber-700" : ""}`} title={allLocked ? t("ปลดล็อก", "Unlock") : t("ล็อก", "Lock")} aria-label={allLocked ? t("ปลดล็อก", "Unlock") : t("ล็อก", "Lock")} onClick={() => layers.toggleFlag(selIds, "locked")}><Icon value={allLocked ? "i:lock" : "i:lock-open"} /></button>
                   <span className="mx-0.5 h-5 w-px bg-slate-200" />
                   <button type="button" className={`${tb} text-rose-600 hover:bg-rose-50`} title={t("ลบ (ย้อนกลับได้)", "Delete (can undo)")} aria-label={t("ลบ", "Delete")} onClick={() => layers.remove(selIds)}><Icon value="i:trash" /></button>
@@ -1024,7 +1122,7 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
                 <div onPointerDown={(ev) => ev.stopPropagation()} className="absolute z-10 flex items-center gap-0.5 rounded-lg border border-slate-200 bg-white p-0.5 shadow-md" style={{ left, top, width: TW, height: TH }}>
                   <button type="button" className={tb} disabled={i >= doc.els.length - 1} title={t("ขึ้นหนึ่งชั้น", "Bring forward")} aria-label={t("ขึ้นหนึ่งชั้น", "Bring forward")} onClick={() => move(selected.id, "up")}><Icon value="i:chevron-up" /></button>
                   <button type="button" className={tb} disabled={i <= 0} title={t("ลงหนึ่งชั้น", "Send backward")} aria-label={t("ลงหนึ่งชั้น", "Send backward")} onClick={() => move(selected.id, "down")}><Icon value="i:chevron-down" /></button>
-                  <button type="button" className={tb} title={t("สำเนา (Ctrl+D)", "Duplicate (Ctrl+D)")} aria-label={t("สำเนา", "Duplicate")} onClick={() => duplicate(selected.id)}><Icon value="i:copy" /></button>
+                  <button type="button" className={tb} title={t("สำเนา (Ctrl+J · Alt+ลาก)", "Duplicate (Ctrl+J · Alt+drag)")} aria-label={t("สำเนา", "Duplicate")} onClick={() => duplicate(selected.id)}><Icon value="i:copy" /></button>
                   <button type="button" className={`${tb} ${selected.locked ? "bg-amber-50 text-amber-700" : ""}`} title={selected.locked ? t("ปลดล็อก", "Unlock") : t("ล็อก (กันลากโดนเผลอ)", "Lock (prevent accidental moves)")} aria-label={selected.locked ? t("ปลดล็อก", "Unlock") : t("ล็อก", "Lock")} onClick={() => patchEl(selected.id, { locked: !selected.locked })}><Icon value={selected.locked ? "i:lock" : "i:lock-open"} /></button>
                   <span className="mx-0.5 h-5 w-px bg-slate-200" />
                   <button type="button" className={`${tb} text-rose-600 hover:bg-rose-50`} disabled={!!selected.locked} title={selected.locked ? t("ปลดล็อกก่อนจึงลบได้", "Unlock first to delete") : t("ลบ (ย้อนกลับได้)", "Delete (can undo)")} aria-label={t("ลบ", "Delete")} onClick={() => removeWithUndo(selected.id)}><Icon value="i:trash" /></button>
@@ -1035,10 +1133,10 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
         </WorkStage>
       </div>
 
-      <SplitHandle split={split} label={t("ปรับความกว้างแผงเครื่องมือ", "Resize the tool panel")} title={t("ลากเพื่อปรับความกว้างแผงเครื่องมือ · ดับเบิลคลิก = ค่าเริ่ม", "Drag to resize the tool panel · double-click = default")} />
+      {!panelHidden && <SplitHandle split={split} label={t("ปรับความกว้างแผงเครื่องมือ", "Resize the tool panel")} title={t("ลากเพื่อปรับความกว้างแผงเครื่องมือ · ดับเบิลคลิก = ค่าเริ่ม", "Drag to resize the tool panel · double-click = default")} />}
 
-      {/* แผงเครื่องมือ (PC ด้านขวา · มือถือ ครึ่งล่าง) — เลื่อนในตัวเอง การ์ดไม่เลื่อนตาม */}
-      <div className="flex min-h-0 w-full flex-1 flex-col">
+      {/* แผงเครื่องมือ (PC ด้านขวา · มือถือ ครึ่งล่าง) — เลื่อนในตัวเอง การ์ดไม่เลื่อนตาม · Tab = ซ่อน/แสดง */}
+      <div className={`flex min-h-0 w-full flex-1 flex-col ${panelHidden ? "hidden" : ""}`}>
         <div className="mb-2 flex shrink-0 gap-1 rounded-lg bg-slate-100 p-1 text-[12px]">
           {([["add", "i:plus", t("เพิ่ม", "Add"), t("เพิ่มข้อความ รูป รูปทรง · ตั้งพื้นและขนาดการ์ด", "Add text, images, shapes · set card background and size")],
             ["img", "i:photo", t("รูป", "Images"), t("โยน/วางรูป PNG (หลายไฟล์ · แยกชิ้นได้) · รูปที่เคยใช้", "Drop/paste PNG images (several · can split) · images used before")],
@@ -1051,6 +1149,8 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
         </div>
       </div>
 
+      {ctx.element}
+      <BoardShortcuts open={helpOpen} onClose={() => setHelpOpen(false)} groups={[]} zoom={false} fullscreen={false} title={t("คีย์ลัดตัวออกแบบการ์ด", "Card designer shortcuts")} extra={shortcutRows} />
       <input ref={fileRef} type="file" multiple accept={LAYER_DROP_ACCEPT} className="hidden" onChange={(e) => {
         const files = Array.from(e.target.files ?? []); e.target.value = "";
         if (uploadTarget.current === "bg") void onFile(files[0]); else if (files.length) startLayerDrop(files);

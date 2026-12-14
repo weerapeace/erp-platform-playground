@@ -14,6 +14,7 @@
  *   </div>
  * doc: docs/board-kit.md
  */
+import { tr } from "@/lib/lang";
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { Icon } from "@/components/icon";
 import { ERPModal } from "@/components/modal";
@@ -240,15 +241,17 @@ function RailTip({ label, keys }: { label: string; keys?: string }) {
 }
 
 /** ป๊อปปุ่มลัดทั้งหมด (กด ?) */
-export function BoardShortcuts({ open, onClose, groups, zoom = true, fullscreen = true, extra = [] }: {
+export function BoardShortcuts({ open, onClose, groups, zoom = true, fullscreen = true, extra = [], title }: {
   open: boolean; onClose: () => void; groups: BoardToolGroup[]; zoom?: boolean; fullscreen?: boolean; extra?: { keys: string; label: string }[];
+  /** หัวป๊อป (ไม่ใส่ = "ปุ่มลัดของกระดาน") */
+  title?: string;
 }) {
   const rows: { keys: string; label: string }[] = [];
   for (const g of groups) for (const t of g.tools) { const k = t.hotkey ?? t.hint; if (k) rows.push({ keys: k, label: t.label }); }
   const view: { keys: string; label: string }[] = [
-    ...(zoom ? [{ keys: "Ctrl + ลูกกลิ้ง", label: "ซูม" }, { keys: "ลูกกลิ้ง", label: "เลื่อนหน้าเว็บ (ซูมอยู่ = เลื่อนภาพ)" }] : []),
-    ...(fullscreen ? [{ keys: "F", label: "ขยายกระดานเต็มจอ" }, { keys: "Esc", label: "ออกจากเต็มจอ" }] : []),
-    { keys: "?", label: "เปิด/ปิดหน้านี้" },
+    ...(zoom ? [{ keys: tr("Ctrl + ลูกกลิ้ง", "Ctrl + wheel"), label: tr("ซูม", "Zoom") }, { keys: tr("ลูกกลิ้ง", "Wheel"), label: tr("เลื่อนหน้าเว็บ (ซูมอยู่ = เลื่อนภาพ)", "Scroll the page (zoomed in = pan)") }] : []),
+    ...(fullscreen ? [{ keys: "F", label: tr("ขยายกระดานเต็มจอ", "Full screen") }, { keys: "Esc", label: tr("ออกจากเต็มจอ", "Leave full screen") }] : []),
+    ...(extra.some((r) => r.keys === "?") ? [] : [{ keys: "?", label: tr("เปิด/ปิดหน้านี้", "Open / close this page") }]),
   ];
   const Row = ({ r }: { r: { keys: string; label: string } }) => (
     <li className="flex items-center justify-between gap-3 py-1 text-sm">
@@ -257,16 +260,16 @@ export function BoardShortcuts({ open, onClose, groups, zoom = true, fullscreen 
     </li>
   );
   return (
-    <ERPModal open={open} onClose={onClose} title="ปุ่มลัดของกระดาน" size="sm">
+    <ERPModal open={open} onClose={onClose} title={title ?? tr("ปุ่มลัดของกระดาน", "Board shortcuts")} size="sm">
       <div className="space-y-3">
         {rows.length + extra.length > 0 ? (
           <section>
-            <div className="mb-1 text-xs font-medium text-slate-500">เครื่องมือ</div>
+            <div className="mb-1 text-xs font-medium text-slate-500">{tr("เครื่องมือ", "Tools")}</div>
             <ul className="divide-y divide-slate-100">{[...rows, ...extra].map((r) => <Row key={r.keys + r.label} r={r} />)}</ul>
           </section>
         ) : null}
         <section>
-          <div className="mb-1 text-xs font-medium text-slate-500">มุมมอง</div>
+          <div className="mb-1 text-xs font-medium text-slate-500">{tr("มุมมอง", "View")}</div>
           <ul className="divide-y divide-slate-100">{view.map((r) => <Row key={r.keys + r.label} r={r} />)}</ul>
         </section>
       </div>
