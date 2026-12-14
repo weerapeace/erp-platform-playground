@@ -62,7 +62,7 @@ const PIECE_LABEL: Record<FxPieceKind, [string, string, string]> = {
   levels: ["ระดับแสง", "Levels", "i:adjustments-horizontal"], temp: ["อุ่น/เย็น", "Warm/Cool", "i:temperature"], sharp: ["ความคม", "Sharpen", "i:diamond"],
   grain: ["เกรนฟิล์ม", "Film grain", "i:chart-dots"], vignette: ["ขอบมืด", "Vignette", "i:circle-dot"], blur: ["เบลอ", "Blur", "i:droplet"],
   overlay: ["ทับสี", "Color", "i:color-picker"], gradient: ["ไล่สี", "Gradient", "i:color-swatch"], stroke: ["เส้นขอบ", "Stroke", "i:square-rounded"],
-  shadow: ["เงา", "Shadow", "i:moon"], glow: ["เรืองแสง", "Glow", "i:sparkles"],
+  shadow: ["เงา", "Shadow", "i:moon"], glow: ["เรืองแสง", "Glow", "i:sparkles"], lut: ["โทนหนัง", "Film look", "i:movie"],
 };
 /** การแต่งหลัก (พรีเซ็ต/ปรับเอง) มีจริงไหม — กลับหัวอย่างเดียวไม่นับ */
 const hasBaseFx = (l: PhotoLook | undefined) => !!l && (!!l.preset || Object.keys(l.adj ?? {}).some((k) => k !== "flipY"));
