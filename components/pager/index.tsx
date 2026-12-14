@@ -12,11 +12,15 @@
  *   → ส่ง count (จำนวนในหน้านี้) + hasMore · แถบเหลือ "หน้า N · รายการ a-b" + ก่อนหน้า/ถัดไป
  *   (รวมมาจาก PagerBar เดิม 2026-11-07 — ตัวเลือกวัตถุดิบใช้แบบนี้ตอนยังไม่พิมพ์ค้น)
  * loading = ปุ่มกดไม่ได้ระหว่างโหลด · hideWhenSingle = มีหน้าเดียวไม่ต้องโชว์แถบ
+ * numbers = ปุ่มเลขหน้าให้กด "‹ 1 … 4 5 6 … 15 ›" (เปิดทีละหน้า · เจ้าของเลือกแบบ A 2026-12-14 — เริ่มที่ป๊อปเลือกอัลบั้ม SAMPLE)
+ *   จอมือถือย่อเหลือ "‹ 3/15 ›" เอง · ไม่ส่ง = หน้าตาเดิม (ช่องพิมพ์เลขหน้า)
  */
 import { useEffect, useState } from "react";
 import { useT } from "@/components/i18n";
+import { pageNumbers } from "@/lib/page-numbers";
+export { pageNumbers };
 
-export function Pager({ page, pageSize, total, onPage, unitLabel, onPageSize, pageSizes, count, hasMore, loading, hideWhenSingle }: {
+export function Pager({ page, pageSize, total, onPage, unitLabel, onPageSize, pageSizes, count, hasMore, loading, hideWhenSingle, numbers }: {
   page: number; pageSize: number;
   /** จำนวนทั้งหมด · null/undefined = ไม่รู้ (ใช้ count + hasMore แทน) */
   total?: number | null;
@@ -30,6 +34,8 @@ export function Pager({ page, pageSize, total, onPage, unitLabel, onPageSize, pa
   loading?: boolean;
   /** มีหน้าเดียว → ไม่ต้องโชว์แถบ */
   hideWhenSingle?: boolean;
+  /** ปุ่มเลขหน้าให้กด (ต้องรู้ total) · มือถือย่อเป็น ‹ n/N › */
+  numbers?: boolean;
 }) {
   const t = useT();
   const unit = unitLabel ?? t("รายการ", "items");
@@ -63,6 +69,28 @@ export function Pager({ page, pageSize, total, onPage, unitLabel, onPageSize, pa
   const to = Math.min(total, (page + 1) * pageSize);
   const go = (p: number) => { const c = Math.min(pages - 1, Math.max(0, p)); if (c !== page) onPage(c); };
   const commit = () => { const n = parseInt(draft, 10); if (!isNaN(n)) go(n - 1); setDraft(String(page + 1)); };
+
+  if (numbers) {
+    const cur = "!border-violet-400 !bg-violet-50 !text-violet-700 font-medium";
+    return (
+      <div className="flex items-center justify-between gap-2 flex-wrap text-[12px] text-slate-500">
+        <span className="tabular-nums">
+          <span className="sm:hidden">{t(`${from.toLocaleString()}–${to.toLocaleString()} จาก ${total.toLocaleString()}`, `${from.toLocaleString()}–${to.toLocaleString()} of ${total.toLocaleString()}`)}</span>
+          <span className="hidden sm:inline">{t("ทั้งหมด", "Total")} <b className="text-slate-700">{total.toLocaleString()}</b> {unit} · {t("แสดง", "showing")} {from.toLocaleString()}–{to.toLocaleString()}</span>
+        </span>
+        <div className="flex items-center gap-1">
+          <button type="button" className={btn} onClick={() => go(page - 1)} disabled={page <= 0 || loading} aria-label={t("หน้าก่อน", "Previous page")}>‹<span className="hidden sm:inline"> {t("ก่อนหน้า", "Prev")}</span></button>
+          <span className="px-1.5 tabular-nums sm:hidden">{page + 1}/{pages}</span>
+          <span className="hidden items-center gap-1 sm:flex">
+            {pageNumbers(page, pages).map((n, i) => n === null
+              ? <span key={`gap${i}`} className="px-0.5 text-slate-400">…</span>
+              : <button key={n} type="button" className={`${btn} tabular-nums ${n === page ? cur : ""}`} onClick={() => go(n)} disabled={loading} aria-current={n === page ? "page" : undefined}>{n + 1}</button>)}
+          </span>
+          <button type="button" className={btn} onClick={() => go(page + 1)} disabled={page >= pages - 1 || loading} aria-label={t("หน้าถัดไป", "Next page")}><span className="hidden sm:inline">{t("ถัดไป", "Next")} </span>›</button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex items-center justify-between gap-3 flex-wrap text-[12px] text-slate-500">

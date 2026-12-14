@@ -50,7 +50,7 @@ import {
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
-const ALBUM_LIMIT = 300;
+const ALBUM_LIMIT = 3000;   // ป๊อปเลือกอัลบั้มต้องเห็นครบ (เดิม 300 แต่มีแล้ว 295 · 2026-12-14)
 const CHUNK = 200;   // แบ่งรายการ id/key ยาว ๆ ก่อนส่ง .in() (กัน URL ยาวเกิน)
 const NAME_MAX = 80;
 
@@ -102,12 +102,19 @@ async function loadBrands(admin: Admin): Promise<BrandRow[]> {
   return rows.map(({ default_customer_id, ...b }) => ({ ...b, default_customer: default_customer_id ? names.get(default_customer_id) ?? null : null }));
 }
 
-/** อัลบั้ม SAMPLE ทั้งหมด (ล่าสุดก่อน) พร้อมแบรนด์/อัลบั้มแม่จากป้าย */
+/** อัลบั้ม SAMPLE ทั้งหมด (ล่าสุดก่อน) พร้อมแบรนด์/อัลบั้มแม่จากป้าย · ดึงทีละ 1000 แถว (ฐานข้อมูลให้ครั้งละไม่เกิน 1000 — เกินนี้เคยหายเงียบ) */
 async function loadAlbums(admin: Admin, limit = ALBUM_LIMIT): Promise<AlbumRow[]> {
-  const { data, error } = await admin.from("asset_collections").select("id, name, description, created_at, note, display_name, sort_order, parent_sku_codes, sku_codes, keywords")
-    .like("description", `${SAMPLE_ALBUM_MARK}%`).is("deleted_at", null).order("created_at", { ascending: false }).limit(limit);
-  if (error) throw new Error(error.message);
-  return ((data ?? []) as Omit<AlbumRow, "brandId" | "parentId">[]).flatMap((a) => {
+  const PAGE = 1000;
+  const data: unknown[] = [];
+  for (let from = 0; from < limit; from += PAGE) {
+    const to = Math.min(limit, from + PAGE) - 1;
+    const { data: rows, error } = await admin.from("asset_collections").select("id, name, description, created_at, note, display_name, sort_order, parent_sku_codes, sku_codes, keywords")
+      .like("description", `${SAMPLE_ALBUM_MARK}%`).is("deleted_at", null).order("created_at", { ascending: false }).order("id").range(from, to);
+    if (error) throw new Error(error.message);
+    data.push(...(rows ?? []));
+    if ((rows?.length ?? 0) < to - from + 1) break;
+  }
+  return (data as Omit<AlbumRow, "brandId" | "parentId">[]).flatMap((a) => {
     const m = parseSampleMark(a.description);
     return m ? [{ ...a, brandId: m.brandId, parentId: m.parentId }] : [];
   });

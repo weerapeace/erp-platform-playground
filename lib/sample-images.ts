@@ -479,3 +479,26 @@ export function brandViewItems<T extends SampleAlbum>(albums: readonly T[], tab:
   const items: BrandViewItem<T>[] = sorted.map((a) => ({ kind: "album", album: a, day: a.parent_id ? byId.get(a.parent_id) ?? null : null }));
   return [...loose, ...items];
 }
+
+// ── ป๊อปเลือกอัลบั้ม (SampleAlbumPickerModal · 2026-12-14) ──
+export type AlbumDateRange = "all" | "today" | "7d" | "month";
+const bkkYmd = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" });
+/** อัลบั้มนี้อยู่ในช่วงวันที่ไหม (เทียบวันที่เวลาไทย ไม่ใช่ UTC) */
+export function albumInRange(createdAt: string | null | undefined, range: AlbumDateRange, now = new Date()): boolean {
+  if (range === "all") return true;
+  if (!createdAt) return false;
+  const day = bkkYmd(new Date(createdAt));
+  const today = bkkYmd(now);
+  if (range === "today") return day === today;
+  if (range === "month") return day.slice(0, 7) === today.slice(0, 7);
+  return day >= bkkYmd(new Date(now.getTime() - 6 * 86_400_000)) && day <= today;
+}
+
+/** อัลบั้มที่มีสินค้าใน codes ขึ้นก่อน (คงลำดับเดิมภายในกลุ่ม) · SKU ลูกที่ขึ้นต้นด้วยรหัส Parent นับด้วย */
+export function priorityFirst<T extends Pick<SampleAlbum, "parent_sku_codes" | "sku_codes">>(list: readonly T[], codes: readonly string[] | undefined): T[] {
+  const want = (codes ?? []).map((c) => c.trim().toUpperCase()).filter(Boolean);
+  if (!want.length) return [...list];
+  const hit = (a: T) => [...(a.parent_sku_codes ?? []), ...(a.sku_codes ?? [])].some((c) => { const u = String(c).toUpperCase(); return want.some((w) => u === w || u.startsWith(w)); });
+  return [...list.filter(hit), ...list.filter((a) => !hit(a))];
+}
+

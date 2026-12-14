@@ -1996,7 +1996,7 @@ export function DesignSheetsDetail({ detailOnly = false, openId = null, createMo
   // 📷 เชื่อม SAMPLE Images แบบผูกตรง (ปุ่มหัวส่วนรูป + กล่องฝั่งซ้าย · เจ้าของเลือก 2026-12-10) — ซิงค์รูปเข้าไฟล์แนบ → รีเฟรชแกลเลอรี
   const [imgRev, setImgRev] = useState(0);
   const samples = useSheetSamples({
-    sheetId: form?.id ?? null, brandId: form?.brand_id || null, canEdit, statusLabel: (k) => statusOf(k).label,
+    sheetId: form?.id ?? null, brandId: form?.brand_id || null, productCodes: form?.parent_sku_codes, canEdit, statusLabel: (k) => statusOf(k).label,
     onAttachmentsChanged: () => setImgRev((n) => n + 1),
     onStatusChanged: (status) => setForm((f) => (f ? { ...f, status } : f)),
   });

@@ -38,8 +38,10 @@ const thumb = (key: string, w = 160) => withImageWidth(`/api/r2-image?key=${enco
 export type SheetSamples = ReturnType<typeof useSheetSamples>;
 
 /** state + คำสั่งของการเชื่อม SAMPLE (ใช้ร่วมกันระหว่างปุ่มหัวส่วน กับกล่องฝั่งซ้าย) */
-export function useSheetSamples({ sheetId, brandId, canEdit, statusLabel, onAttachmentsChanged, onStatusChanged }: {
+export function useSheetSamples({ sheetId, brandId, productCodes, canEdit, statusLabel, onAttachmentsChanged, onStatusChanged }: {
   sheetId: string | null; brandId: string | null; canEdit: boolean;
+  /** รหัส Parent SKU ของใบงาน → อัลบั้มที่มีสินค้าเดียวกันขึ้นก่อนในป๊อปเลือก */
+  productCodes?: readonly string[];
   statusLabel: (key: string) => string;
   /** ไฟล์แนบของใบงานเปลี่ยน (ซิงค์/เอาออก) → รีเฟรชแกลเลอรี */
   onAttachmentsChanged: () => void;
@@ -154,7 +156,8 @@ export function useSheetSamples({ sheetId, brandId, canEdit, statusLabel, onAtta
         <SampleAlbumPickerModal open onClose={() => setPicking(false)} busy={busy || !pool}
           title={t("เชื่อมอัลบั้ม SAMPLE Images กับใบงานนี้", "Link SAMPLE Images albums")}
           description={t("เลือกได้หลายอัลบั้ม (กดทีละอัลบั้ม) · รูปในอัลบั้มเข้าช่องไฟล์แนบเอง และรูปที่ลงทีหลังจะตามเข้ามาเองตอนเปิดใบงาน/บอร์ด", "Pick several albums · photos are added to the attachments, later photos follow automatically")}
-          albums={options} initial={sameBrand.length ? sameBrand : undefined} onPick={(a) => void link(a)} />
+          albums={options} initial={sameBrand.length ? sameBrand : undefined} initialLabel={t("แบรนด์ของใบงาน", "This job's brand")}
+          priorityCodes={productCodes} hideEmptyDefault onPick={(a) => void link(a)} />
       )}
       {unlinkOf && (
         <ERPModal open onClose={() => setUnlinkOf(null)} size="sm" title={t(`เลิกผูก "${unlinkOf.name}"`, `Unlink "${unlinkOf.name}"`)}

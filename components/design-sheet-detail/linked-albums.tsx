@@ -108,7 +108,7 @@ export function SheetLinkedAlbums({ sheetId, codes, canEdit }: { sheetId: string
         <SampleAlbumPickerModal open onClose={() => setPicking(false)} busy={busy || !pool}
           title={t("เชื่อมอัลบั้ม SAMPLE กับใบงานนี้", "Link a SAMPLE album")}
           description={t(`ระบบจะเติมสินค้า ${savedCodes.join(", ")} ให้อัลบั้มที่เลือก · อัลบั้ม Contents เชื่อมเองเมื่อใส่สินค้าเดียวกัน`, `Adds ${savedCodes.join(", ")} to the album`)}
-          albums={(pool ?? []).filter((a) => !linkedIds.has(a.id))} onPick={(a) => void run(a.id, "link")} />
+          albums={(pool ?? []).filter((a) => !linkedIds.has(a.id))} hideEmptyDefault onPick={(a) => void run(a.id, "link")} />
       )}
     </div>
   );

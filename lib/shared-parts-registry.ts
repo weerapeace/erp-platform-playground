@@ -180,7 +180,7 @@ export const SHARED_PARTS: SharedPart[] = [
   {
     key: "pager", label: "แถบแบ่งหน้า", code: "Pager", category: "table",
     source: { path: "components/pager" },
-    what: "บอกจำนวนทั้งหมด + ปุ่มหน้าก่อน/ถัดไป + เลือกจำนวนต่อหน้า · ไม่รู้จำนวนทั้งหมดก็ได้ (ส่ง count + hasMore)",
+    what: "บอกจำนวนทั้งหมด + ปุ่มหน้าก่อน/ถัดไป + เลือกจำนวนต่อหน้า · ไม่รู้จำนวนทั้งหมดก็ได้ (ส่ง count + hasMore) · numbers = ปุ่มเลขหน้าให้กด ‹ 1 … 4 5 6 … 15 › (มือถือย่อเป็น ‹ 3/15 ›) เปิดทีละหน้า",
     when: "รายการยาวที่ต้องแบ่งหน้า (ตารางกลางมีให้ในตัวแล้ว) รวมถึงรายการในป๊อปค้นหา",
   },
   {
@@ -826,6 +826,15 @@ export const SHARED_PARTS: SharedPart[] = [
     notWhen: "เลือกอัลบั้ม SAMPLE แบบเห็นรูปปก → SampleAlbumPickerModal · อัลบั้มหน้า Contents → แถบ Contents ของมัน",
     doc: "album-picker.md",
     note: "เจ้าของเลือกจาก widget 2026-11-19 (ชิป + ค้น + เส้นทางแม่ · ข้อเสนอ 1-5) · ข้อมูลแม่/กลุ่มมาจาก /api/assets/collections (parent_id + group) · CollectionMultiSelect ในคลังไฟล์ = ตัวห่อที่สร้างอัลบั้มใหม่",
+  },
+  {
+    key: "sample-album-picker", label: "ป๊อปเลือกอัลบั้ม SAMPLE แบบเห็นรูปปก (แบ่งหน้า · ซูม)", code: "SampleAlbumPickerModal", category: "pick",
+    source: { path: "components/sample-images/album-picker" },
+    what: "ป๊อปการ์ดอัลบั้ม SAMPLE (ปก 4 รูป + ชื่อ + จำนวนรูป + สินค้า) · ค้นชื่อ/รหัสสินค้าทุกอัลบั้ม · ชิป ชุดแนะนำ/ทั้งหมด (initial + initialLabel) · ชิปวันที่ ทุกวัน/วันนี้/7 วัน/เดือนนี้ (เวลาไทย) · ซ่อนอัลบั้มว่าง (hideEmptyDefault) · สินค้าของงานขึ้นก่อน (priorityCodes) · หน้าละ 20 + Pager แบบเลขหน้า · ขนาดการ์ด −/+ และ Ctrl+ลูกกลิ้ง จำรายคน",
+    when: "เลือกอัลบั้ม SAMPLE ปลายทาง/ที่จะเชื่อม (ย้าย/คัดลอกรูป · ใส่อัลบั้มที่มีอยู่ · เปิดอัลบั้มฝั่งขวา · เชื่อมใบงานออกแบบ) — ส่งอัลบั้มกลับทาง onPick ไม่บันทึกเอง",
+    notWhen: "อัลบั้มคลังไฟล์ทั่วไป (ไม่ต้องเห็นปก) → AlbumMultiPicker / AlbumSelect · อัลบั้ม Contents → แถบ Contents",
+    doc: "sample-images.md",
+    note: "เจ้าของเลือกจาก widget 2026-12-14 (แบบ A · 20 ต่อหน้า · ข้อเสนอ ซ่อนอัลบั้มว่าง/สินค้าในใบงานขึ้นก่อน/ชิปแบรนด์/ตัวกรองวันที่/เลขหน้า) · เดิมโชว์ 150 อัลบั้มแรก + API ดึงแค่ 300 ทำให้อัลบั้มเก่าหาย",
   },
   {
     key: "image-input", label: "ช่องรูปเดี่ยว", code: "ImageInput", category: "file",
