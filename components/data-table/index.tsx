@@ -81,6 +81,8 @@ declare module "@tanstack/react-table" {
     type?: "image";
     /** คำอธิบายหัวคอลัมน์ภาษาคน — โชว์ไอคอน ? ข้างชื่อคอลัมน์ ชี้/แตะดูได้ (สเปก 6 ธ.ค. สต๊อกออนไลน์ ข้อ 2) */
     help?: string;
+    /** ไม่ส่งออกคอลัมน์นี้ตอน Export (เช่น ช่องปุ่มท้ายแถวที่หน้าวาดเอง) */
+    noExport?: boolean;
   }
 }
 
@@ -399,6 +401,13 @@ export interface DataTableProps<T extends Record<string, unknown>> {
   enableCards?: boolean;
   /** Card config เริ่มต้น (ถ้าไม่ระบุ — auto-detect จาก columns) */
   cardConfig?: CardConfig;
+  /**
+   * การ์ดแบบกำหนดเอง (โหมดการ์ด) — หน้าวาดเนื้อการ์ดเองทั้งใบ (เช่น ป้ายสี/ปุ่มที่การ์ดอัตโนมัติทำไม่ได้)
+   * ตารางกลางยังทำกรอบการ์ด · กดเปิด (onRowClick) · ช่องติ๊กเลือก + โหมดเลือก · สีแถว (rowStyle) ให้เหมือนเดิม
+   * ใส่แล้ว = มีปุ่มสลับ ตาราง/การ์ด · มือถือเริ่มเป็นการ์ด · ไม่ใส่ = การ์ดอัตโนมัติเหมือนเดิม (หน้าเดิมไม่เปลี่ยน)
+   * ปุ่ม/ลิงก์ในการ์ดต้อง stopPropagation เอง (ไม่งั้นกดแล้วเปิดแถวด้วย)
+   */
+  renderCard?: (row: T, ctx: { selected: boolean }) => React.ReactNode;
   /** view เริ่มต้น */
   defaultViewMode?: "table" | "cards";
   /** F30: รายการ field ทั้งหมดที่เลือกกรองได้ (สำหรับปุ่ม "เลือก field กรอง") */
@@ -565,6 +574,7 @@ export function DataTable<T extends Record<string, unknown>>({
   toolbarMore = true,
   enableCards,
   cardConfig,
+  renderCard,
   defaultViewMode = "table",
   filterFieldOptions,
   onSetFilterable,
@@ -633,7 +643,7 @@ export function DataTable<T extends Record<string, unknown>>({
   // มือถือ (จอ < 768px) เปิดโหมดการ์ดให้ทุกหน้า list อัตโนมัติ (ตารางอัด/UUID ยาว อ่านยากบนจอแคบ)
   // → ใช้ autoCardConfig (เลือกฟิลด์ชื่อ/รหัสเป็นหัวการ์ด) · PC ยังเป็นตารางเหมือนเดิม · สลับกลับได้
   const isNarrow = typeof window !== "undefined" && window.innerWidth < 768;
-  const showCardToggle = !!enableCards || !!cardConfig || isNarrow;
+  const showCardToggle = !!enableCards || !!cardConfig || !!renderCard || isNarrow;
   // มือถือ (จอ < 768px) + มีการ์ด → เริ่มต้นเป็น "การ์ด" อัตโนมัติ (ไม่ต้องเลื่อนตารางซ้าย-ขวา)
   const [viewMode, setViewMode] = useState<"table" | "cards">(() =>
     (showCardToggle && typeof window !== "undefined" && window.innerWidth < 768) ? "cards" : defaultViewMode
@@ -1283,8 +1293,6 @@ export function DataTable<T extends Record<string, unknown>>({
     return d;
   }, [isServer, srvRows, srvGroupRows, groupBy, data, activeView, views, colFilterValues, filterableFromColumns, globalSearch, searchableKeys]);
 
-  // แจ้งแถวที่แสดงอยู่ออกไป (สำหรับปุ่มเลื่อนรายการในป๊อปอัป)
-  useEffect(() => { onVisibleRowsChange?.(filteredData); }, [filteredData, onVisibleRowsChange]);
 
   // ---- Column building ----
   // แสดง checkbox เลือกแถว เมื่อมี bulk actions หรือ bulk edit
@@ -1447,6 +1455,13 @@ export function DataTable<T extends Record<string, unknown>>({
     autoResetPageIndex: false,
     initialState: { pagination: { pageSize: initialPageSize } },
   });
+
+  // แจ้งแถวที่แสดงอยู่ออกไป (สำหรับปุ่มเลื่อนรายการในป๊อปอัป) — ตามลำดับที่เห็นบนจอ รวมการเรียงที่ผู้ใช้กดหัวคอลัมน์ (2026-12-14)
+  //   getSortedRowModel จำผลไว้ (เปลี่ยนเมื่อข้อมูล/การเรียงเปลี่ยนเท่านั้น) · ไม่เรียง = ลำดับเดิมของ filteredData
+  const sortedModel = isServer ? null : table.getSortedRowModel();
+  useEffect(() => {
+    onVisibleRowsChange?.(sortedModel ? sortedModel.rows.map((r) => r.original) : filteredData);
+  }, [sortedModel, filteredData, onVisibleRowsChange]);
 
   // รีเซ็ตกลับหน้า 1 เฉพาะตอน "ชุดข้อมูลที่เห็นเปลี่ยนจริง" (client mode) — คำค้น / ตัวกรอง / แท็บมุมมอง
   // (server mode มีตัวรีเซ็ตของตัวเองอยู่แล้วที่ setSrvPage(0))
@@ -1621,8 +1636,8 @@ export function DataTable<T extends Record<string, unknown>>({
   // 3 modes: visible (filter + columns ที่แสดง), selected (เฉพาะที่ติ๊ก), filtered_all (ทุก column ของแถวที่กรอง)
   const buildExportColumns = (mode: "visible" | "filtered_all") => {
     const cols = mode === "visible"
-      ? table.getVisibleLeafColumns().filter(c => c.id !== "__select__" && c.id !== "__actions__")
-      : table.getAllLeafColumns().filter(c => c.id !== "__select__" && c.id !== "__actions__");
+      ? table.getVisibleLeafColumns().filter(c => c.id !== "__select__" && c.id !== "__actions__" && !c.columnDef.meta?.noExport)
+      : table.getAllLeafColumns().filter(c => c.id !== "__select__" && c.id !== "__actions__" && !c.columnDef.meta?.noExport);
     const mapped = cols.map(c => {
       const reg = fieldRegistry.find(f => f.field_key === c.id);
       const meta = c.columnDef.meta as { permission?: string } | undefined;
@@ -2019,7 +2034,7 @@ export function DataTable<T extends Record<string, unknown>>({
               className={`h-full px-2.5 text-sm transition-colors ${viewMode === "table" ? "bg-blue-50 text-blue-700" : "bg-white text-slate-600 hover:bg-slate-50"}`}><Icon value="i:table" /></button>
             <button onClick={() => setViewMode("cards")} title="แสดงแบบการ์ด"
               className={`h-full px-2.5 text-sm transition-colors border-l border-slate-200 ${viewMode === "cards" ? "bg-blue-50 text-blue-700" : "bg-white text-slate-600 hover:bg-slate-50"}`}><Icon value="i:layout-cards" /></button>
-            {viewMode === "cards" && (
+            {viewMode === "cards" && !renderCard && (
               <button onClick={() => setShowCardCfg(true)} title="ตั้งค่าการ์ด"
                 className="h-full px-2.5 text-sm bg-white text-slate-500 hover:bg-slate-50 border-l border-slate-200"><Icon value="i:settings" /></button>
             )}
@@ -2387,6 +2402,30 @@ export function DataTable<T extends Record<string, unknown>>({
         ) : viewMode === "cards" ? (
           filteredData.length === 0 ? (
             <div className="py-16">{srvError ? <ErrorState message="โหลดข้อมูลไม่สำเร็จ — เชื่อมต่อไม่ได้หรือเครือข่ายมีปัญหา" onRetry={() => setBusRefresh((x) => x + 1)} /> : <EmptyState message={emptyMessage} />}</div>
+          ) : renderCard ? (
+            // การ์ดแบบกำหนดเอง — กรอบ/กดเปิด/ติ๊กเลือก/โหมดเลือก ของกลางเหมือนแถวตาราง · เนื้อการ์ดหน้าวาดเอง
+            <div className="grid gap-2 p-3" style={{ gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 300px), 1fr))" }}>
+              {(isServer ? table.getCoreRowModel().rows : table.getRowModel().rows).map((row) => {
+                orderBuf.push(row.id);
+                const sel = row.getIsSelected();
+                const own = sel ? undefined : rowStyle?.(row.original);
+                return (
+                  <div key={row.id}
+                    onClick={(e) => { if (rowSelectClick) { smPick(row.id, e); return; } if (isRowClickable) handleRowClick(row.original); }}
+                    {...(showSelectCol ? sm.pressProps(row.id) : {})}
+                    style={own}
+                    className={`relative overflow-hidden rounded-xl border transition-colors ${sel ? "border-blue-400 bg-blue-50 ring-1 ring-blue-300" : own ? "border-slate-200" : "border-slate-200 bg-white"} ${isRowClickable || rowSelectClick ? "cursor-pointer hover:border-blue-300" : ""} ${selMode ? "select-none" : ""}`}>
+                    {showSelectCol && (
+                      <label onClick={e => { e.stopPropagation(); e.preventDefault(); smPick(row.id, e); }} onMouseDown={e => { if (e.shiftKey) e.preventDefault(); }}
+                        className="absolute left-0 top-0 z-[1] flex h-10 w-9 cursor-pointer items-center justify-center">
+                        <input type="checkbox" className="rounded border-slate-300 text-blue-600" checked={sel} readOnly aria-label="เลือก" />
+                      </label>
+                    )}
+                    <div className={showSelectCol ? "pl-7" : ""}>{renderCard(row.original, { selected: sel })}</div>
+                  </div>
+                );
+              })}
+            </div>
           ) : (
             <CardsView<T>
               // F28: card ใช้ rows ที่ paginate แล้ว (เหมือน table) — ไม่ render ทั้ง 1,471
