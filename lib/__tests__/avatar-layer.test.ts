@@ -24,10 +24,17 @@ describe("per-part draw layer", () => {
     const c = normalizeAvatar({ g: "m", facc: "u-beard", hat: "cap" }, extra);
     expect(keys(avatarDrawOrder(c, extra)).slice(-2)).toEqual(["hat", "facc"]);
   });
-  it("full-body outfit stays under the body; its layer is ignored", () => {
-    const extra = [part("u-onesie", "outfit", "top", { fb: true })];
+  it("full-body outfit stays under the body when no layer is set", () => {
+    const extra = [part("u-onesie", "outfit", undefined, { fb: true })];
     const c = normalizeAvatar({ g: "f", outfit: "u-onesie" }, extra);
     expect(keys(avatarDrawOrder(c, extra)).slice(0, 2)).toEqual(["outfit", "base"]);
+  });
+  it("full-body outfit set to over-hair draws above the hair", () => {
+    const extra = [part("u-elf", "outfit", { above: "hair" }, { fb: true })];
+    const c = normalizeAvatar({ g: "f", outfit: "u-elf" }, extra);
+    const ks = keys(avatarDrawOrder(c, extra));
+    expect(ks[0]).toBe("base");
+    expect(ks.indexOf("outfit")).toBe(ks.indexOf("hair") + 1);
   });
   it("full-body outfit preview keeps the default hair on top and draws only one outfit", () => {
     // ตัวอย่างตอนอัปโหลด: ชุดทับตัวทั้งหมด (u-preview) + ผมตั้งต้น → ผมต้องอยู่ · ชุดเดิมไม่ถูกวาดซ้อน

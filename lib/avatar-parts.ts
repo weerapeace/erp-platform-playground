@@ -279,7 +279,7 @@ export function avatarDrawOrder(c: AvatarConfig, extra: AvatarExtraPart[] = [], 
   let seq: AvatarDrawKey[] = [...(fb ? ["outfit", "base"] as const : ["base"] as const), "eyes", "brows", "mouth", "facc", ...(fb ? [] : ["outfit"] as const), "hair", "held", "hat"];
   const tops: AvatarDrawKey[] = [];
   for (const k of LAYER_CATS) {
-    const id = c[k]; if (!id || (k === "outfit" && fb)) continue;
+    const id = c[k]; if (!id) continue;   // ชุดทับตัวทั้งหมดที่ตั้งชั้นไว้ (เช่น ทับผม) ย้ายตามชั้นได้ · ไม่ตั้ง = อยู่ใต้ตัวเหมือนเดิม
     const ly = findExtra(extra, k, id)?.ly; if (!ly) continue;
     const rest = seq.filter((x) => x !== k);
     if (ly === "top") { seq = rest; tops.push(k); continue; }
