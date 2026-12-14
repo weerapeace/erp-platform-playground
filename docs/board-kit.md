@@ -13,7 +13,7 @@
 | `BoardShortcuts` | ป๊อปปุ่มลัดทั้งหมด (กด **?** หรือปุ่ม "ปุ่มลัด ?" ในกล่อง) |
 | `BoardFullscreenButton` | ปุ่มขยายเต็มจอ ขนาดเท่าปุ่มซูม — ใช้คู่ `useFullscreenStage(key, { phoneAlways: false })` (ของกลางเดิม FullscreenStage · **F = ขยาย** · Esc = ออก) |
 | `wheelAction(ctrl)` (lib) | `"zoom"` เมื่อกด Ctrl/⌘ · `"pass"` = ไม่ต้องทำอะไร ปล่อยเบราว์เซอร์เลื่อนเอง |
-| `useCanvasZoom(box, initial, active)` (`components/block-print/use-zoom.ts`) | ซูมกล่องที่เลื่อนดูได้ด้วย Ctrl+ลูกกลิ้ง / ถ่าง 2 นิ้ว / ปุ่ม |
+| `WorkStage` · `useWorkStage` (`components/work-stage` · docs/work-stage.md) | พื้นที่งานล็อกอยู่กับที่ + ซูม (Ctrl+ลูกกลิ้ง / ถ่าง 2 นิ้ว / ปุ่ม) + เลื่อน + แผนที่ย่อ — แทน useCanvasZoom เดิม (ลบแล้ว 2026-12-14) |
 
 ## วิธีใช้
 ```tsx

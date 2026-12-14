@@ -27,7 +27,7 @@
 | `lib/block-print-layout.ts` | สูตรบล็อก (เทสต์ `lib/__tests__/block-print-layout.test.ts`): เส้นที่ส่งออกของแต่ละชิ้น · จัดแนว/กระจาย/ทำซ้ำ · ระยะตำแหน่ง (`layoutDims`) · จัดหน้า PDF (`blockPage`) · SVG · ตรวจข้อมูล · ประวัติ · รายชื่อฟอนต์ |
 | `lib/block-print-svg.ts` | อ่านไฟล์ .svg (path/rect/circle/ellipse/polygon + transform + โค้งวงรี) → ชิ้นแบบเดียวกับ .ai · หน่วย: mm/cm/in/pt ตามไฟล์ · px = Illustrator 1px=1pt ที่อื่น 96 ต่อนิ้ว (เทสต์ `block-print-svg.test.ts`) |
 | `lib/block-print-symbols.ts` | คลังสัญลักษณ์: ชิ้น ↔ สัญลักษณ์ · SVG · ตรวจข้อมูล (เทสต์ `block-print-symbols.test.ts`) |
-| `components/block-print/symbols-ui.tsx` · `symbols-page.tsx` · `use-zoom.ts` | รูปย่อ/ป๊อปเลือกจากคลัง/ป๊อปบันทึกเข้าคลัง · หน้าคลัง · ซูม (Ctrl+ล้อ/ปุ่ม/ถ่างนิ้ว) ใช้ร่วมหน้าเลือกชิ้น+จัดวาง |
+| `components/block-print/symbols-ui.tsx` · `symbols-page.tsx` | รูปย่อ/ป๊อปเลือกจากคลัง/ป๊อปบันทึกเข้าคลัง · หน้าคลัง · ซูม/เลื่อนของหน้าเลือกชิ้น+จัดวาง = ของกลาง WorkStage (`components/work-stage` · docs/work-stage.md) |
 | `app/api/block-print/symbols` | GET/POST · `[id]` PATCH/DELETE (ถังขยะ · ลบถาวรเฉพาะในถังขยะ) |
 | `lib/block-print-text.ts` | แปลงข้อความเป็นเส้นด้วย fontkit (จัดสระ/วรรณยุกต์ไทยตามฟอนต์) · อัปโหลดฟอนต์เอง |
 | `app/api/block-print/font` | ส่งไฟล์ฟอนต์ TTF เต็มจาก Google Fonts (เฉพาะในรายการ) |

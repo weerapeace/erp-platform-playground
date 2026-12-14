@@ -64,7 +64,7 @@ const split = useSplitWidth("card-designer-panel", { min: 260, max: 520, reserve
 ## ไม่ย้าย (ตั้งใจ)
 
 - ภาพจำลองฝีเข็ม `components/embroidery/stitch-preview.tsx` — วาดด้วย canvas ซูมได้ถึง 40 เท่า (WorkStage ขยายกล่องงานจริง → canvas ใหญ่เกินหน่วยความจำ) · มีซูม/1:1/แผนที่ย่อ/ปุ่มกลางเลื่อนของตัวเองอยู่แล้ว
-- `components/block-print/use-zoom.ts` (useCanvasZoom) ไม่มีใครใช้แล้ว — ยังไม่ลบ (รอเจ้าของอนุญาต)
+- `components/block-print/use-zoom.ts` (useCanvasZoom) — ลบแล้ว 2026-12-14 (เจ้าของอนุญาต) หลังทุกหน้าย้ายมาใช้ WorkStage
 
 ## สิทธิ์ / audit
 
