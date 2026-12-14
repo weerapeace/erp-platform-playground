@@ -15,12 +15,14 @@ export type WfLinkRole = (typeof WF_LINK_ROLES)[number];
 export type WfLink = { p: string; k: string; role: WfLinkRole };
 /** 📋 การ์ดแผนงานบนแคนวาส (เจ้าของเลือก 2026-12-14 รอบ 3 แบบ A ข้อ 2) — id = id แผนงานทีม (erp_record_tasks) · เก็บแค่ตำแหน่ง ข้อมูลการ์ดสดจากแผนงานเสมอ */
 export type WfCard = { id: string; x: number; y: number };
+/** การ์ดกฎบนแคนวาส (แจ้งเตือน "a:<id>" / อัตโนมัติ "c:<id>") — เก็บแค่ตำแหน่ง · edge = วางบนลูกศรของกฎ (ตำแหน่งคิดจากเส้นเอง) */
+export type WfPin = { id: string; x: number; y: number; edge?: true };
 /** 🔲 กรอบจัดกลุ่ม (ข้อ 5) — ลากหัวกรอบ = ของข้างในย้ายตาม */
 export const WF_FRAME_COLORS = ["slate", "violet", "sky", "emerald", "amber", "rose"] as const;
 export type WfFrameColor = (typeof WF_FRAME_COLORS)[number];
 export type WfFrame = { id: string; x: number; y: number; w: number; h: number; title: string; color: WfFrameColor };
-export type WfLayout = { pos: Record<string, WfPoint>; icons: Record<string, string>; notes: WfNote[]; crew: WfCrew[]; links: WfLink[]; cards: WfCard[]; frames: WfFrame[] };
-export const EMPTY_WF_LAYOUT: WfLayout = { pos: {}, icons: {}, notes: [], crew: [], links: [], cards: [], frames: [] };
+export type WfLayout = { pos: Record<string, WfPoint>; icons: Record<string, string>; notes: WfNote[]; crew: WfCrew[]; links: WfLink[]; cards: WfCard[]; frames: WfFrame[]; pins: WfPin[] };
+export const EMPTY_WF_LAYOUT: WfLayout = { pos: {}, icons: {}, notes: [], crew: [], links: [], cards: [], frames: [], pins: [] };
 
 /** ขนาดโลก (พิกัดแคนวาส) — แคนวาสไม่มีขอบ (เจ้าของสั่ง 2026-12-14): พิกัดติดลบได้ · ไกลสุด ±WF_LIMIT */
 export const WF_BOX = { w: 136, h: 82 };
@@ -28,6 +30,9 @@ export const WF_LIMIT = 10000;
 export const WF_WORLD = { w: WF_LIMIT, h: WF_LIMIT };
 export const WF_CARD = { w: 168, h: 54 };
 export const WF_CARD_MAX = 300;
+export const WF_PIN = { w: 156, h: 26 };
+export const WF_PIN_MAX = 200;
+const PIN_RE = /^[ac]:[A-Za-z0-9_-]{1,80}$/;
 export const WF_FRAME_MAX = 40;
 export const WF_NOTE_MAX = 60;
 export const WF_CREW_MAX = 60;
@@ -103,7 +108,16 @@ export function cleanWfLayout(v: unknown): WfLayout {
     const color = (WF_FRAME_COLORS as readonly string[]).includes(String(r.color)) ? (r.color as WfFrameColor) : "slate";
     frames.push({ id, x, y, w, h, title: String(r.title ?? "").replace(/\s+/g, " ").trim().slice(0, 60), color });
   }
-  return { pos, icons, notes, crew, links, cards, frames };
+  const pins: WfPin[] = [];
+  for (const p of Array.isArray(o.pins) ? o.pins : []) {
+    if (!p || typeof p !== "object" || pins.length >= WF_PIN_MAX) continue;
+    const r = p as Record<string, unknown>;
+    const id = typeof r.id === "string" && PIN_RE.test(r.id) ? r.id : null;
+    const x = num(r.x, -WF_LIMIT, WF_LIMIT), y = num(r.y, -WF_LIMIT, WF_LIMIT);
+    if (!id || x === null || y === null || pins.some((z) => z.id === id)) continue;
+    pins.push(r.edge === true ? { id, x, y, edge: true } : { id, x, y });
+  }
+  return { pos, icons, notes, crew, links, cards, frames, pins };
 }
 
 /** ของที่อยู่ในกรอบ (จุดกลางอยู่ในกรอบ) — ใช้ตอนลากกรอบให้ของข้างในย้ายตาม */
@@ -120,6 +134,7 @@ export function wfMoveFrame(lay: WfLayout, id: string, dx: number, dy: number, k
   return {
     ...lay, pos,
     notes: mv(lay.notes, 180, 60, (n) => n.w ?? 180), crew: mv(lay.crew, WF_CREW.w, WF_CREW.h), cards: mv(lay.cards, WF_CARD.w, WF_CARD.h),
+    pins: lay.pins.map((p) => (!p.edge && wfInFrame(f, p.x, p.y, WF_PIN.w, WF_PIN.h) ? { ...p, x: p.x + dx, y: p.y + dy } : p)),
     frames: lay.frames.map((z) => (z.id === id ? { ...z, x: z.x + dx, y: z.y + dy } : z)),
   };
 }
@@ -174,8 +189,9 @@ export function wfDefaultPos(slots: { key: string; row: number; col: number }[])
 }
 
 /** กรอบที่ครอบทุกอย่าง (ใช้ "พอดีจอ" + แผนที่ย่อ) */
-export function wfBounds(pos: Record<string, WfPoint>, notes: WfNote[], crew: WfCrew[] = [], extra: { x: number; y: number; w: number; h: number }[] = [], cards: WfCard[] = [], frames: WfFrame[] = []): { x: number; y: number; w: number; h: number } {
+export function wfBounds(pos: Record<string, WfPoint>, notes: WfNote[], crew: WfCrew[] = [], extra: { x: number; y: number; w: number; h: number }[] = [], cards: WfCard[] = [], frames: WfFrame[] = [], pins: WfPin[] = []): { x: number; y: number; w: number; h: number } {
   const xs: number[] = [], ys: number[] = [], xe: number[] = [], ye: number[] = [];
+  for (const p of pins) if (!p.edge) { xs.push(p.x); ys.push(p.y); xe.push(p.x + WF_PIN.w); ye.push(p.y + WF_PIN.h); }
   for (const c of cards) { xs.push(c.x); ys.push(c.y); xe.push(c.x + WF_CARD.w); ye.push(c.y + WF_CARD.h); }
   for (const f of frames) { xs.push(f.x); ys.push(f.y - 24); xe.push(f.x + f.w); ye.push(f.y + f.h); }
   for (const c of crew) { xs.push(c.x); ys.push(c.y); xe.push(c.x + WF_CREW.w); ye.push(c.y + WF_CREW.h); }

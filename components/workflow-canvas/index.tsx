@@ -15,6 +15,9 @@
  *   · 📋 planCards = การ์ดแผนงานบนแคนวาส (ตำแหน่ง lay.cards · ข้อมูลสดจากผู้เรียก): ติ๊กเสร็จ · ดับเบิลคลิกเปิด · วางใกล้กล่อง = ผูกขั้น (onCardStep)
  *     · ลากไปทับตัวละคร = มอบหมาย (onCardAssign) · เส้นการ์ด→ขั้น / การ์ด→คน กดเพื่อเลิกผูก · ลากจากถาด (dataTransfer "text/plan-id") = วางตรงที่ปล่อย
  *   · 🔲 กรอบจัดกลุ่ม (lay.frames · G) ตั้งชื่อ/สี · ลากหัวกรอบ = ของข้างในย้ายตาม · มุมขวาล่าง = ปรับขนาด
+ *   · 🔔⚡ rulePins = การ์ดกฎแถวเดียว (ตำแหน่ง lay.pins · เจ้าของเลือก 2026-12-14 ข้อ 1-7): แจ้งเตือน = เส้นประชี้กล่องที่กฎพูดถึง
+ *     · อัตโนมัติ วางใกล้ลูกศรของกฎ = ติดบนลูกศร (ขยับตามกล่อง) ไม่งั้นลอย · กด = onRuleOpen · ลากจากแท็บ "text/wf-rule" · ปุ่มซ่อน/โชว์ชั้น
+ *     · ดับเบิลคลิกพื้นที่ว่างข้างกล่อง = onRuleNew(ขั้นนั้น)
  *   · โหมด "วางแผน" / "ดูงานสด" (จำต่อคน) — วางแผน = ซ่อนเลขสด/ฟองคนถืองาน โชว์ชื่อผู้รับผิดชอบแทน
  *   ใช้: <WorkflowCanvas nodes edges defaultPos layout canEdit onSave people sel onPick prefKey />
  *   ค่าที่เก็บ = WfLayout (lib/workflow-canvas) — ผู้เรียกเก็บเอง (เช่น /api/creative-tasks/workflow-canvas)
@@ -32,8 +35,8 @@ import type { PersonChibi } from "@/lib/avatar-parts";
 import { isTypingTarget } from "@/lib/board-kit";
 import { useUserPref } from "@/lib/use-user-pref";
 import {
-  WF_BOX, WF_CARD, WF_CREW, WF_FRAME_COLORS, WF_LIMIT, WF_NOTE_COLORS, wfAutoCrew, wfBounds, wfInFrame, wfMoveFrame, wfNearestBox, wfOwnersOf, wfToggleLink,
-  type WfCard, type WfCrew, type WfFrame, type WfFrameColor, type WfLayout, type WfLink, type WfNote, type WfNoteColor, type WfPoint,
+  WF_BOX, WF_CARD, WF_CREW, WF_FRAME_COLORS, WF_LIMIT, WF_NOTE_COLORS, WF_PIN, wfAutoCrew, wfBounds, wfInFrame, wfMoveFrame, wfNearestBox, wfOwnersOf, wfToggleLink,
+  type WfCard, type WfCrew, type WfPin, type WfFrame, type WfFrameColor, type WfLayout, type WfLink, type WfNote, type WfNoteColor, type WfPoint,
 } from "@/lib/workflow-canvas";
 
 // ตัวเลือกคน (โหลดตอนกด "เพิ่มคน" เท่านั้น — ไม่ติดไปกับทุกหน้าที่ใช้แคนวาส)
@@ -51,8 +54,10 @@ export type WfZoneItem = { key: string; label: string; count: number };
 export type WfZone = { id: string; from: string; title: string; hint?: string; items: WfZoneItem[]; end?: { label: string; count: number }; loading?: boolean; note?: string };
 /** ข้อมูลสดของการ์ดแผนงาน (ผู้เรียกส่งมา) — step = สถานะที่ผูกอยู่ (null = ยังไม่ผูก) · who = id คนที่ได้รับมอบหมาย */
 export type WfPlanCard = { id: string; title: string; done: boolean; step: string | null; who: string | null; whoName?: string | null; due?: string | null; late?: boolean };
-/** คำสั่งจากผู้เรียก (เช่น ถาดแผนงาน: กด = วางกลางจอ) */
-export type WfCanvasApi = { placeCard: (id: string) => void };
+/** การ์ดกฎ (แจ้งเตือน/อัตโนมัติ) — pid "a:<id>" / "c:<id>" · boxes = สถานะที่กฎพูดถึง · edge = ลูกศรของกฎ (ติดบนเส้นได้) · chans = ไอคอนช่องทาง/สิ่งที่ทำ */
+export type WfRulePin = { pid: string; id: string; kind: "alert" | "auto"; title: string; chans: { icon: string; label: string }[]; on: boolean; boxes: string[]; edge: { a: string; b: string } | null };
+/** คำสั่งจากผู้เรียก (เช่น ถาดแผนงาน: กด = วางกลางจอ · แท็บกฎ: หมุด = ติดการ์ด/ไปที่การ์ด) */
+export type WfCanvasApi = { placeCard: (id: string) => void; placeRule: (pid: string) => void };
 
 const NOTE_CLS: Record<WfNoteColor, string> = {
   amber: "bg-amber-100 text-amber-900 border-amber-200", sky: "bg-sky-100 text-sky-900 border-sky-200", rose: "bg-rose-100 text-rose-900 border-rose-200",
@@ -73,11 +78,13 @@ const zoneSize = (z: WfZone) => ({ w: 28 + Math.max(1, z.items.length) * 80 + (z
 const clampW = (v: number) => Math.max(-WF_LIMIT, Math.min(WF_LIMIT, v));
 type Tool = "select" | "hand" | "link";
 type Mode = "live" | "plan";
-type DragKind = "box" | "note" | "pan" | "crew" | "zone" | "link" | "card" | "frame" | "frameSize";
-type Drag = { kind: DragKind; id: string; sx: number; sy: number; ox: number; oy: number; moved: boolean; pick?: "box" | "crew" | "card" };
+type DragKind = "box" | "note" | "pan" | "crew" | "zone" | "link" | "card" | "frame" | "frameSize" | "pin";
+type Drag = { kind: DragKind; id: string; sx: number; sy: number; ox: number; oy: number; moved: boolean; pick?: "box" | "crew" | "card" | "pin" };
 type Rect = { x: number; y: number; w: number; h: number };
-type Inside = { keys: Set<string>; notes: Set<string>; crew: Set<string>; cards: Set<string> };
+type Inside = { keys: Set<string>; notes: Set<string>; crew: Set<string>; cards: Set<string>; pins: Set<string> };
 const parseMode = (v: unknown): Mode | null => (v === "plan" || v === "live" ? v : null);
+type Layers = { alert: boolean; auto: boolean };
+const parseLayers = (v: unknown): Layers | null => (v && typeof v === "object" ? { alert: (v as Layers).alert !== false, auto: (v as Layers).auto !== false } : null);
 
 function useReducedMotion() {
   const [r, setR] = useState(false);
@@ -93,7 +100,7 @@ function useReducedMotion() {
 
 export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSave, people, sel, onPick, onPersonPick, unit, prefKey, height = 560,
   stage = false, crewInfo, crewSel = null, onCrewPick, ruleCards, onRulePick, zones, onZonePick, zoneSel = null, planCount,
-  planCards, onCardToggle, onCardOpen, onCardStep, onCardAssign, apiRef }: {
+  planCards, onCardToggle, onCardOpen, onCardStep, onCardAssign, apiRef, rulePins, onRuleOpen, onRuleNew }: {
   nodes: WfNode[]; edges: WfEdge[]; defaultPos: Record<string, WfPoint>;
   layout: WfLayout; canEdit: boolean;
   /** บันทึกค่าใหม่ (ผู้เรียกยิง API) · false = ไม่สำเร็จ */
@@ -117,6 +124,8 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
   /** การ์ดถูกลากไปทับคน (id) / เลิกมอบหมาย (null) */
   onCardAssign?: (id: string, personId: string | null) => void;
   apiRef?: MutableRefObject<WfCanvasApi | null>;
+  /** การ์ดกฎบนแคนวาส (ตำแหน่งเก็บใน lay.pins) · onRuleOpen = กดการ์ด · onRuleNew = ดับเบิลคลิกข้างกล่อง (ขั้นนั้น / null) */
+  rulePins?: WfRulePin[]; onRuleOpen?: (pid: string) => void; onRuleNew?: (key: string | null) => void;
 }) {
   const t = useT();
   const toast = useToast();
@@ -132,6 +141,7 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
   const [anim, setAnim] = useState(true);
   const [mode, setMode] = useUserPref<Mode>(`wf-canvas-mode:${prefKey}`, "live", parseMode);
   const plan = stage && mode === "plan";
+  const [layers, setLayers] = useUserPref<Layers>(`wf-canvas-layers:${prefKey}`, { alert: true, auto: true }, parseLayers);
   const [view, setView] = useState({ s: 1, x: 0, y: 0 });
   const [size, setSize] = useState({ w: 0, h: height });
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -151,6 +161,7 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
   const fitted = useRef(false);
   const animOn = anim && !reduced && !plan;
   const cardById = useMemo(() => new Map((planCards ?? []).map((c) => [c.id, c])), [planCards]);
+  const ruleById = useMemo(() => new Map((rulePins ?? []).map((r) => [r.pid, r])), [rulePins]);
 
   useEffect(() => { setLay(layout); past.current = []; future.current = []; fitted.current = false; }, [layout]);
   const posOf = useCallback((k: string): WfPoint => lay.pos[k] ?? defaultPos[k] ?? { x: 40, y: 40 }, [lay.pos, defaultPos]);
@@ -193,7 +204,8 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
   const allPos = useMemo(() => Object.fromEntries(nodes.map((n) => [n.key, posOf(n.key)])), [nodes, posOf]);
   const zoneRects = useMemo(() => (zones ?? []).map((z) => ({ ...zonePos(z), ...zoneSize(z) })), [zones, zonePos]);
   const shownCards = useMemo(() => (planCards ? lay.cards.filter((c) => cardById.has(c.id)) : []), [planCards, lay.cards, cardById]);
-  const bounds = useMemo(() => wfBounds(allPos, lay.notes, lay.crew, zoneRects, shownCards, lay.frames), [allPos, lay.notes, lay.crew, zoneRects, shownCards, lay.frames]);
+  const shownPins = useMemo(() => (rulePins ? lay.pins.filter((p) => { const r = ruleById.get(p.id); return r && (r.kind === "alert" ? layers.alert : layers.auto); }) : []), [rulePins, lay.pins, ruleById, layers]);
+  const bounds = useMemo(() => wfBounds(allPos, lay.notes, lay.crew, zoneRects, shownCards, lay.frames, shownPins), [allPos, lay.notes, lay.crew, zoneRects, shownCards, lay.frames, shownPins]);
 
   const fit = useCallback(() => {
     if (!size.w) return;
@@ -294,14 +306,57 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
         const n = b ? lay.cards.filter((c) => c.id !== id && cardById.get(c.id)?.step === step).length : 0;
         placeCardAt(id, b ? { x: b.x + WF_BOX.w / 2 + 16, y: b.y + WF_BOX.h + 120 + n * 62 } : centerWorld());
       },
+      placeRule: (pid) => placeRule(pid),
     };
     return () => { apiRef.current = null; };
-  }, [apiRef, placeCardAt, cardById, allPos, lay.cards, centerWorld]);
+  });
+  // ── การ์ดกฎ ──
+  /** จุดกลางลูกศร a→b (ที่วางการ์ดอัตโนมัติบนเส้น) */
+  const edgeMid = (e: { a: string; b: string } | null | undefined): WfPoint | null => {
+    if (!e || !allPos[e.a] || !allPos[e.b]) return null;
+    const p = paths.find((x) => x.e.a === e.a && x.e.b === e.b);
+    return p ? { x: p.lx, y: p.ly } : null;
+  };
+  /** วางการ์ดกฎที่จุด p (พิกัดแคนวาส = จุดกลางการ์ด) · อัตโนมัติใกล้ลูกศรของกฎ ≤ 80 = ติดบนเส้น */
+  const dropRule = (pid: string, p: WfPoint) => {
+    const r = ruleById.get(pid); if (!r || !canEdit) return;
+    const m = r.kind === "auto" ? edgeMid(r.edge) : null;
+    const onEdge = !!m && Math.hypot(m.x - p.x, m.y - p.y) <= 80;
+    const pin: WfPin = { id: pid, x: Math.round(clampW(p.x - WF_PIN.w / 2)), y: Math.round(clampW(p.y - WF_PIN.h / 2)), ...(onEdge ? { edge: true as const } : {}) };
+    const has = lay.pins.some((x) => x.id === pid);
+    commit({ ...lay, pins: has ? lay.pins.map((x) => (x.id === pid ? pin : x)) : [...lay.pins, pin] });
+    if (r.kind === "alert" ? !layers.alert : !layers.auto) setLayers({ ...layers, [r.kind]: true });
+  };
+  const placeRule = (pid: string) => {
+    const r = ruleById.get(pid); if (!r) return;
+    const cur = lay.pins.find((x) => x.id === pid);
+    if (cur) {
+      // อยู่แล้ว = เลื่อนจอไปหา
+      const c = cur.edge ? edgeMid(r.edge) ?? { x: cur.x, y: cur.y } : { x: cur.x + WF_PIN.w / 2, y: cur.y + WF_PIN.h / 2 };
+      setView((v) => ({ ...v, x: size.w / 2 - c.x * v.s, y: size.h / 2 - c.y * v.s }));
+      if (r.kind === "alert" ? !layers.alert : !layers.auto) setLayers({ ...layers, [r.kind]: true });
+      return;
+    }
+    const m = r.kind === "auto" ? edgeMid(r.edge) : null;
+    if (m) { dropRule(pid, m); return; }
+    const k = r.boxes[0], b = k ? allPos[k] : null;
+    if (!b) { dropRule(pid, centerWorld()); return; }
+    // เหนือกล่อง เรียงขึ้นไป (ไม่ทับคนถืองาน)
+    const n = lay.pins.filter((x) => !x.edge && ruleById.get(x.id)?.boxes[0] === k).length;
+    dropRule(pid, { x: b.x + WF_BOX.w / 2, y: b.y - 60 - n * 32 });
+  };
+  const removePin = (pid: string) => {
+    commit({ ...lay, pins: lay.pins.filter((x) => x.id !== pid) });
+    toast.undo(t("เอาการ์ดออกจากแคนวาสแล้ว (กฎยังอยู่)", "Card removed from the canvas (the rule stays)"), () => undo());
+  };
+
   const removeCard = (id: string) => {
     commit({ ...lay, cards: lay.cards.filter((c) => c.id !== id) });
     toast.undo(t("เอาการ์ดออกจากแคนวาสแล้ว (แผนงานยังอยู่)", "Card removed from the canvas (the plan item stays)"), () => undo());
   };
   const onDrop = (e: RDE) => {
+    const rp = e.dataTransfer.getData("text/wf-rule");
+    if (rp && canEdit && rulePins) { e.preventDefault(); dropRule(rp, toWorld(e.clientX, e.clientY)); return; }
     const id = e.dataTransfer.getData("text/plan-id");
     if (!id || !canEdit || !planCards) return;
     e.preventDefault();
@@ -354,7 +409,7 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
     e.stopPropagation();
     if (middle) e.preventDefault();
     if (kind === "pan" && !id) setSelLink(null);
-    const pick = kind === "box" ? "box" as const : kind === "crew" ? "crew" as const : kind === "card" ? "card" as const : undefined;
+    const pick = kind === "box" ? "box" as const : kind === "crew" ? "crew" as const : kind === "card" ? "card" as const : kind === "pin" ? "pin" as const : undefined;
     const panning = middle || space || tool === "hand";
     const editable = canEdit && tool === "select" && !panning && kind !== "pan";
     const k: DragKind = editable ? kind : "pan";
@@ -366,10 +421,13 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
       notes: new Set(lay.notes.filter((n) => wfInFrame(frame, n.x, n.y, n.w ?? 180, 60)).map((n) => n.id)),
       crew: new Set(lay.crew.filter((c) => wfInFrame(frame, c.x, c.y, WF_CREW.w, WF_CREW.h)).map((c) => c.id)),
       cards: new Set(lay.cards.filter((c) => wfInFrame(frame, c.x, c.y, WF_CARD.w, WF_CARD.h)).map((c) => c.id)),
+      pins: new Set(lay.pins.filter((c) => !c.edge && wfInFrame(frame, c.x, c.y, WF_PIN.w, WF_PIN.h)).map((c) => c.id)),
     } : null;
     const p = k === "box" ? posOf(id) : k === "note" ? lay.notes.find((n) => n.id === id) ?? { x: 0, y: 0 }
       : k === "crew" ? crewById.get(id) ?? { x: 0, y: 0 } : k === "zone" ? (zone ? zonePos(zone) : { x: 0, y: 0 })
       : k === "card" ? lay.cards.find((c) => c.id === id) ?? { x: 0, y: 0 }
+      : k === "pin" ? pinAt(lay.pins.find((c) => c.id === id))
+
       : k === "frame" ? frame ?? { x: 0, y: 0 } : k === "frameSize" ? (frame ? { x: frame.w, y: frame.h } : { x: 0, y: 0 })
       : k === "link" ? { x: 0, y: 0 } : { x: view.x, y: view.y };
     (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
@@ -403,6 +461,7 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
         if (tool === "link" && canEdit && crewSel) toggleLink(crewSel, d.id);
         else onPick(d.id);
       } else if (d.pick === "crew") onCrewPick?.(crewSel === d.id ? null : d.id);
+      else if (d.pick === "pin") onRuleOpen?.(d.id);
       setLive(null); frameInside.current = null; return;
     }
     if (live && d.kind === "box") commit({ ...lay, pos: { ...lay.pos, [d.id]: { x: live.x, y: live.y } } });
@@ -410,6 +469,7 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
     if (live && d.kind === "note") commit({ ...lay, notes: lay.notes.map((n) => (n.id === d.id ? { ...n, x: live.x, y: live.y } : n)) });
     if (live && d.kind === "crew") commit({ ...lay, crew: lay.crew.map((c) => (c.id === d.id ? { ...c, x: live.x, y: live.y } : c)) });
     if (live && d.kind === "frameSize") patchFrame(d.id, { w: live.x, h: live.y });
+    if (live && d.kind === "pin") dropRule(d.id, { x: live.x + WF_PIN.w / 2, y: live.y + WF_PIN.h / 2 });
     if (live && d.kind === "frame") commit(wfMoveFrame(lay, d.id, live.x - d.ox, live.y - d.oy, nodes.map((n) => n.key), posOf));
     if (live && d.kind === "card") {
       const hitP = crewAtPoint({ x: live.x + WF_CARD.w / 2, y: live.y + WF_CARD.h / 2 });
@@ -479,6 +539,22 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
     return out;
   });
 
+  /** ตำแหน่งการ์ดกฎ (มุมซ้ายบน) — ติดลูกศร = กลางเส้น · กำลังลาก = ตามเมาส์ */
+  const pinAt = (p?: WfPin): WfPoint => {
+    if (!p) return { x: 0, y: 0 };
+    if (live && drag?.kind === "pin" && live.id === p.id) return live;
+    if (p.edge) { const m = edgeMid(ruleById.get(p.id)?.edge); if (m) return { x: m.x - WF_PIN.w / 2, y: m.y - WF_PIN.h / 2 }; }
+    return shift(p, "pins", p.id);
+  };
+  // การ์ดกฎ → กล่องที่กฎพูดถึง (แจ้งเตือน = ส้ม · อัตโนมัติ = ม่วง) · ติดบนลูกศรแล้ว = ไม่ต้องมีเส้น
+  const pinPaths = shownPins.flatMap((p) => {
+    const r = ruleById.get(p.id)!, at = pinAt(p);
+    if (p.edge && !(drag?.kind === "pin" && drag.id === p.id && drag.moved) && edgeMid(r.edge)) return [];
+    const c = { x: at.x + WF_PIN.w / 2, y: at.y + WF_PIN.h / 2 };
+    return r.boxes.filter((k) => allPos[k]).slice(0, 2).map((k) => { const b = center(k); return { id: `${p.id}>${k}`, kind: r.kind, on: r.on, ...edgeOf(c, b, 14, boxCut(b, c), 0) }; });
+  });
+  const dragPinEdge = drag?.kind === "pin" && drag.moved && live ? (() => { const r = ruleById.get(drag.id); const m = r?.kind === "auto" ? edgeMid(r.edge) : null; return m && Math.hypot(m.x - (live.x + WF_PIN.w / 2), m.y - (live.y + WF_PIN.h / 2)) <= 80 ? m : null; })() : null;
+
   const selNode = nodes.find((n) => n.key === sel);
   const groups: BoardToolGroup[] = [
     { key: "nav", label: t("ทั่วไป", "General"), tools: [
@@ -491,6 +567,10 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
     { key: "show", label: t("แสดง", "Show"), tools: [
       ...(stage ? [{ key: "mode", icon: "i:clipboard-list", label: plan ? t("โหมดวางแผน (กดเพื่อดูงานสด)", "Planning mode (click for live work)") : t("โหมดดูงานสด (กดเพื่อวางแผน)", "Live mode (click to plan)"), hotkey: "M", active: plan, onClick: () => setMode(plan ? "live" : "plan") }] : []),
       ...(!plan ? [{ key: "people", icon: "i:users", label: t("คนถืองาน", "Who holds work"), hotkey: "P", active: showPeople, onClick: () => setShowPeople((v) => !v) }] : []),
+      ...(rulePins ? [
+        { key: "lay-alert", icon: "i:bell", label: layers.alert ? t("ซ่อนการ์ดแจ้งเตือน", "Hide alert cards") : t("แสดงการ์ดแจ้งเตือน", "Show alert cards"), active: layers.alert, onClick: () => setLayers({ ...layers, alert: !layers.alert }) },
+        { key: "lay-auto", icon: "i:bolt", label: layers.auto ? t("ซ่อนการ์ดอัตโนมัติ", "Hide automation cards") : t("แสดงการ์ดอัตโนมัติ", "Show automation cards"), active: layers.auto, onClick: () => setLayers({ ...layers, auto: !layers.auto }) },
+      ] : []),
       { key: "anim", icon: animOn ? "i:player-pause" : "i:player-play", label: reduced ? t("ภาพเคลื่อนไหว (เครื่องปิดไว้)", "Motion (off on this device)") : t("ภาพเคลื่อนไหว", "Motion"), hotkey: "A", active: animOn, disabled: reduced || plan, onClick: () => setAnim((v) => !v) },
     ] },
     ...(canEdit ? [{ key: "edit", label: t("แต่ง", "Decorate"), tools: [
@@ -575,6 +655,8 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
           </g>
         );
       })}
+      {pinPaths.map((p) => <path key={p.id} d={p.d} fill="none" stroke={p.kind === "alert" ? "#f59e0b" : "#8b5cf6"} strokeWidth={1.3} strokeDasharray="3 4" opacity={p.on ? 0.9 : 0.35} />)}
+      {dragPinEdge && <circle cx={dragPinEdge.x} cy={dragPinEdge.y} r={22} fill="#ede9fe" stroke="#8b5cf6" strokeDasharray="3 3" opacity={0.8} />}
       {cardPaths.map((p) => {
         const on = selLink === p.id;
         return (
@@ -752,6 +834,25 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
       );
     })}
 
+    {shownPins.map((pp) => {
+      const r = ruleById.get(pp.id)!, p = pinAt(pp), alert = r.kind === "alert";
+      const dragging = drag?.kind === "pin" && drag.id === pp.id && drag.moved;
+      return (
+        <div key={pp.id} className={`group absolute flex items-center gap-1 rounded-lg border px-1.5 text-[11.5px] shadow-sm ${alert ? "border-amber-300 bg-amber-50 text-amber-900" : "border-violet-300 bg-violet-50 text-violet-900"} ${r.on ? "" : "opacity-50"} ${dragging ? "z-10 shadow-lg" : ""} ${canEdit && tool === "select" ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`}
+          style={{ left: p.x, top: p.y, width: WF_PIN.w, height: WF_PIN.h }} onPointerDown={(e) => down(e, "pin", pp.id)}
+          title={`${r.title}${r.on ? "" : t(" (ปิดอยู่)", " (off)")} · ${r.chans.map((c) => c.label).join(", ")}
+${t("กด = แก้กฎ · ลาก = ย้าย", "Click to edit · drag to move")}`}>
+          <Icon value={alert ? "i:bell" : "i:bolt"} size={12} className="shrink-0" />
+          <span className="min-w-0 flex-1 truncate">{r.title}</span>
+          <span className="flex shrink-0 items-center gap-0.5 opacity-75">{r.chans.slice(0, 3).map((c) => <Icon key={c.icon} value={c.icon} size={11} />)}</span>
+          {canEdit && (
+            <button type="button" onPointerDown={(e) => e.stopPropagation()} onClick={() => removePin(pp.id)} title={t("เอาออกจากแคนวาส (กฎยังอยู่)", "Remove from canvas (rule stays)")}
+              className="absolute -right-2 -top-2 hidden h-4 w-4 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 shadow-sm hover:text-rose-600 group-hover:inline-flex"><Icon value="i:x" size={9} /></button>
+          )}
+        </div>
+      );
+    })}
+
     {lay.crew.map((c) => {
       const p = crewAt(c), info = crewInfo?.[c.id], on = crewSel === c.id;
       const n = info?.n ?? 0;
@@ -814,8 +915,13 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
       onPointerDown={(e) => down(e, "pan", "")} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
       onPointerEnter={() => { hover.current = true; }} onPointerLeave={() => { hover.current = false; }}
       onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
-      onDragOver={(e) => { if (planCards && canEdit && e.dataTransfer.types.includes("text/plan-id")) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } }}
+      onDragOver={(e) => { if (canEdit && ((planCards && e.dataTransfer.types.includes("text/plan-id")) || (rulePins && e.dataTransfer.types.includes("text/wf-rule")))) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } }}
       onDrop={onDrop}
+      onDoubleClick={(e) => {
+        if (!onRuleNew || !canEdit || (e.target !== e.currentTarget && e.target !== world.current)) return;
+        const p = toWorld(e.clientX, e.clientY);
+        onRuleNew(wfNearestBox({ x: p.x - WF_CARD.w / 2, y: p.y - WF_CARD.h / 2 }, allPos, 160));
+      }}
       role="group" aria-label={stage ? t("แคนวาสวางแผน Workflow", "Workflow planning canvas") : t("แคนวาสเส้นทางงาน", "Workflow canvas")}>
       <div ref={world} className="absolute left-0 top-0 origin-top-left" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.s})`, width: 1, height: 1, pointerEvents: space || tool === "hand" ? "none" : undefined }}>
         {worldInner}
@@ -855,6 +961,7 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
           {nodes.map((n) => { const p = at(n.key); return <span key={n.key} className={`absolute rounded-sm ${n.key === sel ? "bg-violet-500" : n.overdue || n.bad ? "bg-rose-300" : "bg-slate-300"}`} style={{ left: (p.x - mmB.x) * mmS, top: (p.y - mmB.y) * mmS, width: Math.max(2, WF_BOX.w * mmS), height: Math.max(2, WF_BOX.h * mmS) }} />; })}
           {zoneRects.map((r, i) => <span key={i} className="absolute rounded-sm bg-emerald-300" style={{ left: (r.x - mmB.x) * mmS, top: (r.y - mmB.y) * mmS, width: r.w * mmS, height: r.h * mmS }} />)}
           {shownCards.map((c) => <span key={c.id} className="absolute rounded-sm bg-sky-300" style={{ left: (c.x - mmB.x) * mmS, top: (c.y - mmB.y) * mmS, width: Math.max(2, WF_CARD.w * mmS), height: Math.max(2, WF_CARD.h * mmS) }} />)}
+          {shownPins.filter((p) => !p.edge).map((p) => <span key={p.id} className={`absolute rounded-sm ${ruleById.get(p.id)?.kind === "alert" ? "bg-amber-300" : "bg-violet-300"}`} style={{ left: (p.x - mmB.x) * mmS, top: (p.y - mmB.y) * mmS, width: Math.max(2, WF_PIN.w * mmS), height: Math.max(2, WF_PIN.h * mmS) }} />)}
           {lay.crew.map((c) => <span key={c.id} className="absolute h-1 w-1 rounded-full bg-orange-400" style={{ left: (c.x + 30 - mmB.x) * mmS, top: (c.y + 30 - mmB.y) * mmS }} />)}
           {lay.notes.map((n) => <span key={n.id} className="absolute rounded-sm bg-amber-200" style={{ left: (n.x - mmB.x) * mmS, top: (n.y - mmB.y) * mmS, width: (n.w ?? 180) * mmS, height: 50 * mmS }} />)}
           <span className="pointer-events-none absolute rounded-sm border-2 border-violet-500/70" style={{ left: (vw.x - mmB.x) * mmS, top: (vw.y - mmB.y) * mmS, width: vw.w * mmS, height: vw.h * mmS }} />

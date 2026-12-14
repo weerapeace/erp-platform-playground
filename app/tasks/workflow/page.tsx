@@ -7,6 +7,8 @@
  *   ขวา (เลื่อนในตัวเอง) = คนที่เลือก / ร้านที่เลือก + แท็บ "ขั้นนี้" (StatusPanel ตัวเดียวกับป๊อป ตั้งค่า Workflow) · "แผนงาน" (แผนงานทีมเดิม ผูกกับกล่อง)
  *   📋 แผนงานบนแคนวาส (เจ้าของเลือก 2026-12-14 รอบ 3 แบบ A ข้อ 1-6): แคนวาสไม่มีขอบ · การ์ดแผนงานวางบนแคนวาส (ใกล้กล่อง = ผูกขั้น · ทับคน = มอบหมาย)
  *     · ถาดแผนงาน (PlanTray ตัวเดียวกับหน้าแผนงาน) ลาก/กดวาง · กรอบจัดกลุ่ม · แผนงานชุดเดียวกับแผงขวา + หน้า /tasks/plan
+ *   🔔⚡ แท็บ "แจ้งเตือน" / "อัตโนมัติ" (เจ้าของเลือก 2026-12-14 ข้อ 1-7): แถวย่อ + สวิตช์ (components/task-workflow/rule-rows) · ลาก/หมุดลงแคนวาส = การ์ดแถวเดียว (lay.pins)
+ *     · อัตโนมัติติดบนลูกศรของกฎได้ · ดับเบิลคลิกข้างกล่อง = ตั้งแจ้งเตือนใหม่ของขั้นนั้น · กดการ์ด/แถว = ตัวแก้กฎเดิม (AlertRulePopup / ChainRulePopup)
  *   มือถือ = แคนวาสบน แผงล่าง
  *   ข้อมูล: /api/creative-tasks/workflow?people=1&crew=… (+ ?listing=1 ทางแยกรอลงสินค้า) · ค่าจัดวาง /api/creative-tasks/workflow-canvas · กฎ = useFlowSteps
  */
@@ -24,14 +26,23 @@ import { PersonFigure } from "@/components/seat-map";
 import { apiFetch } from "@/lib/api";
 import { useMediaQuery } from "@/lib/use-media-query";
 import { statusColor } from "@/lib/creative-status-colors";
-import { stepRules } from "@/lib/flow-step-about";
 import { LISTING_SHOPS, SHOP_LABEL } from "@/lib/task-listing-check";
 import { TW_STEP, layoutStatuses, twItemHref, twLabel, type TwData, type TwTask } from "@/lib/task-workflow";
 import { EMPTY_WF_LAYOUT, WF_PLAN_KIND, wfDefaultIcon, wfDefaultPos, wfEdges, wfPeopleAt, wfPlanTarget, type WfLayout } from "@/lib/workflow-canvas";
-import { WorkflowCanvas, type WfCanvasApi, type WfNode, type WfPerson, type WfPlanCard, type WfRuleCard, type WfZone } from "@/components/workflow-canvas";
+import { WorkflowCanvas, type WfCanvasApi, type WfNode, type WfPerson, type WfPlanCard, type WfZone } from "@/components/workflow-canvas";
 import { useFlowSteps } from "@/components/flow-map/steps/use-flow-steps";
 import { StatusPanel, UNIT, statusRuleCount, statusRules } from "@/components/task-workflow";
 import { useReviewFlowBadge } from "@/components/task-workflow/review-flow-card";
+import { FlowRuleRows, wfRuleItems } from "@/components/task-workflow/rule-rows";
+import { useRuleToggles } from "@/components/flow-map/steps/step-popup";
+import { AlertRulePopup } from "@/components/flow-map/steps/alert-popup";
+import { ChainRulePopup } from "@/components/flow-map/steps/chain-popup";
+import { FlowStepRules } from "@/components/flow-map/steps/rules";
+import { ERPModal } from "@/components/modal";
+import { FLOW_NODES } from "@/lib/flow-map";
+import { STEP_DOC } from "@/lib/flow-step-about";
+import type { EvDoc } from "@/lib/doc-events";
+import type { FlowRule } from "@/lib/flow-steps";
 import { PlanScopeList, type PlanScopeStore } from "@/components/team-plan/scope-list";
 import { PlanTray, type TrayTab } from "@/components/team-plan/plan-tray";
 import { PlanEditModal } from "@/components/team-plan/edit-modal";
@@ -42,7 +53,8 @@ type Flow = "task" | "post" | "pt";
 const isFlow = (v: string | null): v is Flow => v === "task" || v === "post" || v === "pt";
 type Data = TwData & { people?: Record<string, WfPerson[]>; crew?: Record<string, WfPerson> };
 type Lane = { total: number; checked: number; shops: { shop: string; label: string; n: number; tasks: { id: string; no: string | null; title: string }[] }[] };
-type Tab = "step" | "plan";
+type Tab = "step" | "plan" | "alert" | "auto";
+type RulePop = { kind: "alert"; rule: FlowRule | null; status?: string } | { kind: "auto"; id: string } | { kind: "full" };
 const ACT_LABEL: Record<string, [string, string]> = {
   notify_discord: ["Discord", "Discord"], notify_line: ["LINE", "LINE"], notify_app: ["แอป", "App"], send_email: ["อีเมล", "Email"], notify_tv: ["ทีวี", "TV"],
   create_task: ["สร้างงาน", "Create task"], set_status: ["ย้ายสถานะ", "Move status"], assign: ["มอบหมาย", "Assign"], create_doc: ["สร้างเอกสาร", "Create doc"],
@@ -128,22 +140,25 @@ function WorkflowCanvasPage() {
     badge: flow === "task" && s.key === "need_review" ? reviewBadge ?? undefined : undefined,
     rules: step ? statusRuleCount(api.scene, step, s.key) : 0,
   })), [data, en, flow, reviewBadge, step, api.scene]);
-  // การ์ดแจ้งเตือน (กระดิ่ง) / อัตโนมัติ (สายฟ้า) ใต้กล่อง — แบบ A
-  const ruleCards = useMemo(() => {
-    if (!step || !data) return undefined;
-    void stepRules;
-    const out: Record<string, WfRuleCard[]> = {};
-    for (const s of data.statuses) {
-      const r = statusRules(api.scene, step, s.key);
-      const list: WfRuleCard[] = [
-        ...r.alerts.map((x) => ({ id: x.id, kind: "alert" as const, title: (en ? x.title_en : "") || x.title, sub: [...new Set((x.auto?.acts ?? []).map((a) => ACT_LABEL[a.key ?? ""]?.[en ? 1 : 0]).filter(Boolean))].join(" + ") || undefined })),
-        ...r.chains.map((c) => ({ id: c.id, kind: "auto" as const, title: (en ? c.title_en : "") || c.title, sub: c.on ? undefined : t("ปิดอยู่", "off") })),
-      ];
-      if (list.length) out[s.key] = list;
-    }
-    return out;
-  }, [step, data, api.scene, en, t]);
   const edges = useMemo(() => (data ? wfEdges(data) : []), [data]);
+  // 🔔⚡ กฎของเส้นทางนี้ (แถวในแท็บ + การ์ดบนแคนวาส ชุดเดียวกัน)
+  const ruleItems = useMemo(() => (step && data ? wfRuleItems(api.scene, step, data.statuses.map((s) => s.key), edges, t, en) : []), [step, data, api.scene, edges, t, en]);
+  const [rulePop, setRulePop] = useState<RulePop | null>(null);
+  const { toggleAlert, toggleChain } = useRuleToggles(api, (id) => setRulePop({ kind: "auto", id }));
+  const ruleDoc = step ? (STEP_DOC[step] as EvDoc | undefined) : undefined;
+  const openRule = (pid: string) => {
+    const [k, id] = [pid.slice(0, 1), pid.slice(2)];
+    if (k === "c") { setRulePop({ kind: "auto", id }); return; }
+    const r = api.scene.rules.find((x) => x.id === id);
+    if (r) setRulePop(r.ev ? { kind: "alert", rule: r } : { kind: "full" });
+  };
+  const toggleRule = (pid: string, on: boolean) => {
+    const id = pid.slice(2);
+    if (pid.startsWith("c:")) { const c = (api.scene.chains ?? []).find((x) => x.id === id); if (c) toggleChain(c, on); return; }
+    const r = api.scene.rules.find((x) => x.id === id); if (r) void toggleAlert(r, on);
+  };
+  const pinned = useMemo(() => new Set(cur.pins.map((p) => p.id)), [cur.pins]);
+  const nAlert = ruleItems.filter((x) => x.kind === "alert").length, nAuto = ruleItems.length - nAlert;
   const defaultPos = useMemo(() => (data ? wfDefaultPos(layoutStatuses(data.statuses, data.transitions)) : {}), [data]);
   const people = useMemo(() => (data?.people ? wfPeopleAt(data.people, data.statuses.map((s) => s.key)) : undefined), [data]);
   // คนบนแคนวาส: ข้อมูลจาก ?crew= + คนที่ถืองานอยู่ (มีรูป/จิบิแล้ว)
@@ -272,7 +287,8 @@ function WorkflowCanvasPage() {
                   people={people} sel={sel} onPick={(k) => { pickStep(k); setTab("step"); }} onPersonPick={(p) => { setWho(p); setCrewSel(null); }}
                   unit={[u, uEn]} prefKey="workflow_canvas_toolbox" height={canvasH} stage
                   crewInfo={crewAll} crewSel={crewSel} onCrewPick={(id) => { setCrewSel(id); setWho(null); if (id) setTab("plan"); }}
-                  ruleCards={ruleCards} onRulePick={(k) => { pickStep(k); setTab("step"); }}
+                  rulePins={step ? ruleItems : undefined} onRuleOpen={openRule}
+                  onRuleNew={api.canEdit && step ? (k) => { setTab("alert"); setRulePop({ kind: "alert", rule: null, status: k ?? undefined }); } : undefined}
                   zones={zones} zoneSel={shop} onZonePick={(_, k) => setShop((v) => (v === k ? null : k))} planCount={planCountByKey}
                   planCards={planItems ? planCards : undefined} onCardToggle={canPlanEdit ? (id) => void onCardToggle(id) : undefined}
                   onCardOpen={(id) => { const it = itemById.get(id); if (it) setEditing(it); }}
@@ -292,12 +308,21 @@ function WorkflowCanvasPage() {
                 {who && sel && <PersonTasks flow={flow} status={sel} who={who} statusName={name(sel)} onClose={() => setWho(null)} onOpenTask={onOpenTask} />}
                 {shop && typeof lane === "object" && lane && <ShopPanel lane={lane} shop={shop} onClose={() => setShop(null)} />}
                 <ScrollTabs activeKey={tab}>
-                  {([["step", sel ? t(`ขั้น: ${name(sel)}`, `Step: ${name(sel)}`) : t("ขั้นนี้", "This step")], ["plan", t("แผนงาน", "Plan")]] as [Tab, string][]).map(([k, label]) => (
+                  {([["step", sel ? t(`ขั้น: ${name(sel)}`, `Step: ${name(sel)}`) : t("ขั้นนี้", "This step"), null], ["plan", t("แผนงาน", "Plan"), null],
+                    ...(step ? [["alert", t("แจ้งเตือน", "Alerts"), nAlert], ["auto", t("อัตโนมัติ", "Automation"), nAuto]] : [])] as [Tab, string, number | null][]).map(([k, label, n]) => (
                     <button key={k} type="button" data-tab-key={k} onClick={() => setTab(k)}
-                      className={`h-9 px-3 text-[13px] whitespace-nowrap border-b-2 ${tab === k ? "border-violet-500 text-violet-800 font-medium" : "border-transparent text-slate-500 hover:text-slate-800"}`}>{label}</button>
+                      className={`h-9 px-3 inline-flex items-center gap-1 text-[13px] whitespace-nowrap border-b-2 ${tab === k ? "border-violet-500 text-violet-800 font-medium" : "border-transparent text-slate-500 hover:text-slate-800"}`}>
+                      {k === "alert" && <Icon value="i:bell" size={13} />}{k === "auto" && <Icon value="i:bolt" size={13} />}{label}
+                      {n !== null && <span className="rounded-full bg-slate-100 px-1.5 text-[11px] font-normal text-slate-500 tabular-nums">{n}</span>}
+                    </button>
                   ))}
                 </ScrollTabs>
                 {tab === "step" && sel && st.get(sel) && <StatusPanel key={`${flow}:${sel}`} flow={flow} s={st.get(sel)!} data={data} name={name} api={api} onPick={pickStep} onOpenTask={onOpenTask} />}
+                {(tab === "alert" || tab === "auto") && step && (api.loading ? <div className="text-[12px] text-slate-400">{t("กำลังโหลดกฎ…", "Loading rules…")}</div> : (
+                  <FlowRuleRows items={ruleItems} kind={tab} canEdit={api.canEdit} pinned={pinned} name={name} saving={api.saving}
+                    onOpen={openRule} onToggle={toggleRule} onPin={(pid) => canvasApi.current?.placeRule(pid)}
+                    onNew={() => setRulePop(tab === "alert" ? { kind: "alert", rule: null, status: sel ?? undefined } : { kind: "auto", id: "new" })} />
+                ))}
                 {/* แผนงานโหลดไว้ตลอด (ป้ายจำนวนบนกล่อง) · ซ่อนเมื่ออยู่แท็บขั้น */}
                 <div className={tab === "plan" ? "" : "hidden"}>
                   <PlanScopeList kind={WF_PLAN_KIND} targets={planTargets} focus={crewSel ? null : sel ? wfPlanTarget(flow, sel) : null}
@@ -307,6 +332,16 @@ function WorkflowCanvasPage() {
             </div>
           )}
       </div>
+      {rulePop?.kind === "alert" && step && (
+        <AlertRulePopup open onClose={() => setRulePop(null)} step={step} api={api} rule={rulePop.rule} doc={ruleDoc}
+          ev={!rulePop.rule && rulePop.status && ruleDoc ? { doc: ruleDoc, kind: "status", to: rulePop.status } : undefined} />
+      )}
+      {rulePop?.kind === "auto" && <ChainRulePopup rule={rulePop.id} doc={ruleDoc} api={api} onClose={() => setRulePop(null)} />}
+      {rulePop?.kind === "full" && step && (
+        <ERPModal open onClose={() => setRulePop(null)} title={t("กฎแจ้งเตือนของขั้นนี้", "Alert rules for this step")} size="lg">
+          <FlowStepRules step={step} stepLabel={FLOW_NODES[step]?.label ?? step} api={api} />
+        </ERPModal>
+      )}
       {editing && (
         <PlanEditModal item={(planItems ?? []).find((x) => x.id === editing.id) ?? editing} canEdit={canPlanEdit} me={user?.id ?? ""}
           onClose={() => setEditing(null)} onSaved={(list) => upsertPlan(list)}

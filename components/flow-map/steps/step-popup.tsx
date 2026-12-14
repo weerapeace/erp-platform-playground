@@ -319,6 +319,27 @@ const fmtWhen = (iso: string, en: boolean) => new Date(iso).toLocaleString(en ? 
 
 /** แท็บกฎ 3 กลุ่ม (เจ้าของเลือก 2026-12-13): แจ้งเตือน (ส่งข้อความหาคน) · อัตโนมัติ (เปลี่ยนสถานะ/ทำงานต่อ) · ระบบทำเอง (ดูอย่างเดียว)
  *   สวิตช์เปิด/ปิดในรายการ (ย้อนกลับได้จากแจ้งผลมุมจอ) · กดแก้กฎอัตโนมัติ = ป๊อปตัวแก้ซ้อน ไม่ไปหน้าอื่น */
+/** เปิด/ปิดกฎ (ของกลาง · ใช้ใน StepRulesTab + แท็บแจ้งเตือน/อัตโนมัติ หน้า /tasks/workflow) · onChainProblem = เปิดตัวแก้กฎที่เปิดไม่ได้ */
+export function useRuleToggles(api: FlowStepsApi, onChainProblem: (id: string) => void) {
+  const t = useT();
+  const toast = useToast();
+  const setChainPop = onChainProblem;
+  // เปิด/ปิดกฎแจ้งเตือน (ใช้งานอยู่ ↔ ปิดไว้) — กฎที่ยังเป็นแผน/กำลังทำ ไม่มีสวิตช์
+  const toggleAlert = (r: FlowRule, on: boolean) => api.save({ ...api.scene, rules: api.scene.rules.map((x) => (x.id === r.id ? { ...x, auto: { ...x.auto, status: on ? "live" : "off" }, updated_at: new Date().toISOString() } : x)) },
+    on ? t("เปิดแจ้งเตือนแล้ว", "Alert turned on") : t("ปิดแจ้งเตือนแล้ว", "Alert turned off"));
+  // เปิด/ปิดกฎอัตโนมัติ — เปิดได้เมื่อกฎไม่มีปัญหา · กฎที่อาจวนกัน เตือนแล้วให้ไปเปิดในตัวแก้
+  const toggleChain = (c: ChainRule, on: boolean) => {
+    const all = api.scene.chains ?? [];
+    if (on) {
+      const bad = chainProblems(c, all, t);
+      if (bad.length) { toast.error(t(`เปิดไม่ได้: ${bad[0]}`, `Can't turn on: ${bad[0]}`)); setChainPop(c.id); return; }
+      if (chainLoop(all.map((x) => (x.id === c.id ? { ...x, on: true } : x))).length) { toast.error(t("กฎนี้อาจวนกับกฎอื่น — เปิดในตัวแก้เพื่อดูรายละเอียด", "This rule may loop with others — open it to review")); setChainPop(c.id); return; }
+    }
+    void api.save({ ...api.scene, chains: all.map((x) => (x.id === c.id ? { ...x, on, updated_at: new Date().toISOString() } : x)) }, on ? t("เปิดกฎอัตโนมัติแล้ว", "Automation rule on") : t("ปิดกฎอัตโนมัติแล้ว", "Automation rule off"));
+  };
+  return { toggleAlert, toggleChain };
+}
+
 export function StepRulesTab({ id, api, ruleLine, chName, status }: {
   id: string; api: FlowStepsApi; ruleLine: (r: FlowRule) => string; chName: (key: string) => string | undefined;
   /** กรองเฉพาะกฎที่เกี่ยวกับสถานะนี้ (ป๊อป Workflow งาน) — ตั้งแจ้งเตือนใหม่ = เลือก "เปลี่ยนสถานะเป็น…" ไว้ให้ */
@@ -346,19 +367,7 @@ export function StepRulesTab({ id, api, ruleLine, chName, status }: {
     const th = c.then.map((a, i) => `${i + 1}) ${actionLabel(a, t)}`).join(" ");
     return { w, iff, th };
   };
-  // เปิด/ปิดกฎแจ้งเตือน (ใช้งานอยู่ ↔ ปิดไว้) — กฎที่ยังเป็นแผน/กำลังทำ ไม่มีสวิตช์
-  const toggleAlert = (r: FlowRule, on: boolean) => api.save({ ...api.scene, rules: api.scene.rules.map((x) => (x.id === r.id ? { ...x, auto: { ...x.auto, status: on ? "live" : "off" }, updated_at: new Date().toISOString() } : x)) },
-    on ? t("เปิดแจ้งเตือนแล้ว", "Alert turned on") : t("ปิดแจ้งเตือนแล้ว", "Alert turned off"));
-  // เปิด/ปิดกฎอัตโนมัติ — เปิดได้เมื่อกฎไม่มีปัญหา · กฎที่อาจวนกัน เตือนแล้วให้ไปเปิดในตัวแก้
-  const toggleChain = (c: ChainRule, on: boolean) => {
-    const all = api.scene.chains ?? [];
-    if (on) {
-      const bad = chainProblems(c, all, t);
-      if (bad.length) { toast.error(t(`เปิดไม่ได้: ${bad[0]}`, `Can't turn on: ${bad[0]}`)); setChainPop(c.id); return; }
-      if (chainLoop(all.map((x) => (x.id === c.id ? { ...x, on: true } : x))).length) { toast.error(t("กฎนี้อาจวนกับกฎอื่น — เปิดในตัวแก้เพื่อดูรายละเอียด", "This rule may loop with others — open it to review")); setChainPop(c.id); return; }
-    }
-    void api.save({ ...api.scene, chains: all.map((x) => (x.id === c.id ? { ...x, on, updated_at: new Date().toISOString() } : x)) }, on ? t("เปิดกฎอัตโนมัติแล้ว", "Automation rule on") : t("ปิดกฎอัตโนมัติแล้ว", "Automation rule off"));
-  };
+  const { toggleAlert, toggleChain } = useRuleToggles(api, setChainPop);
   const head = (icon: string, title: string, tag: string, tagCls: string, add?: () => void, addLabel?: string) => (
     <div className="flex flex-wrap items-center gap-2">
       <span className="text-[13px] font-semibold text-slate-700 flex items-center gap-1.5"><Icon value={icon} size={15} />{title}</span>

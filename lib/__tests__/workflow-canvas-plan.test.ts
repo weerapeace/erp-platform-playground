@@ -91,3 +91,15 @@ describe("workflow planning canvas — infinite + cards + frames", () => {
     expect(wfNearestBox({ x: 260, y: 600 }, pos)).toBeNull();
   });
 });
+
+describe("workflow canvas — rule pins (alerts / automation cards)", () => {
+  it("keeps valid a:/c: pins, dedups, keeps the on-arrow flag", () => {
+    const lay = cleanWfLayout({ pins: [{ id: "a:r1", x: 5, y: 6 }, { id: "a:r1", x: 9, y: 9 }, { id: "c:ch_2", x: -40, y: 0, edge: true }, { id: "x:bad", x: 0, y: 0 }, { id: "a:<script>", x: 0, y: 0 }] });
+    expect(lay.pins).toEqual([{ id: "a:r1", x: 5, y: 6 }, { id: "c:ch_2", x: -40, y: 0, edge: true }]);
+  });
+  it("moves loose pins with their frame, not the ones sitting on an arrow", () => {
+    const lay = { ...EMPTY_WF_LAYOUT, pins: [{ id: "a:r1", x: 20, y: 20 }, { id: "c:r2", x: 30, y: 30, edge: true as const }], frames: [{ id: "f", x: 0, y: 0, w: 400, h: 400, title: "", color: "slate" as const }] };
+    const next = wfMoveFrame(lay, "f", 10, 10, [], () => ({ x: 9999, y: 9999 }));
+    expect(next.pins).toEqual([{ id: "a:r1", x: 30, y: 30 }, { id: "c:r2", x: 30, y: 30, edge: true }]);
+  });
+});

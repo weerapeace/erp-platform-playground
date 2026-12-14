@@ -7,7 +7,7 @@ describe("workflow canvas layout", () => {
     expect(l.pos).toEqual({ doing: { x: 10, y: -5 } });
     expect(l.icons).toEqual({ doing: "i:hammer" });
     expect(l.notes).toEqual([{ id: "n1", x: 5, y: 5, text: "hi", color: "amber" }]);
-    expect(cleanWfLayout(null)).toEqual({ pos: {}, icons: {}, notes: [], crew: [], links: [], cards: [], frames: [] });
+    expect(cleanWfLayout(null)).toEqual({ pos: {}, icons: {}, notes: [], crew: [], links: [], cards: [], frames: [], pins: [] });
     expect(cleanWfLayout({ notes: Array.from({ length: 99 }, (_, i) => ({ id: `n${i}`, x: 1, y: 1 })) }).notes.length).toBe(WF_NOTE_MAX);
   });
   it("default positions + bounds", () => {
