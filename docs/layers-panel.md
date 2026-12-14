@@ -64,7 +64,7 @@ layers.step(id, "up"); layers.group(ids); layers.remove(ids); layers.toggleFlag(
 ## ผืนหน้าเว็บ
 
 - เลือกในแผง → ส่งให้พรีวิวเลือกตาม (เหมือนเดิม) · กลุ่มบนผืน (กด/ลากทั้งกลุ่ม) เว็บร้านทำอยู่แล้ว
-- ⚠️ ยังไม่มีไฮไลต์ตอนชี้แถว (ต้องเพิ่มข้อความคุยกับเว็บร้านใน repo storefront ก่อน)
+- ชี้แถว = พรีวิวขึ้นกรอบฟ้าบนชิ้นนั้น — ERP ส่ง `storefront-canvas-hover { blockId, childIds }` (ว่าง = ล้าง · ปิดแผงชั้นก็ล้าง) → เว็บร้าน `src/components/home/CanvasSection.tsx` ใส่คลาส `cv-hov` (CSS ใน `src/app/globals.css` ใต้ `html.pv-edit` = โหมดแก้ไขเท่านั้น หน้าร้านจริงไม่เห็น) · ชิ้นที่ซ่อนอยู่ไม่ถูกวาด จึงไม่มีกรอบ
 
 ## สิทธิ์ / ประวัติ
 

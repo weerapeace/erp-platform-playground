@@ -196,6 +196,14 @@ export function CanvasEditor({
     selected: layerSelected, onSelect: (ids) => selectMany(ids),
     newGroupId,
   });
+  /** ชี้แถวในแผงชั้น = พรีวิวขึ้นกรอบฟ้าบนชิ้นนั้น (เว็บร้าน CanvasSection รับ storefront-canvas-hover · ว่าง = ล้าง) */
+  const hoverLayers = (ids: string[] | null) => post({ type: "storefront-canvas-hover", blockId, childIds: ids ?? [] });
+  // ปิดแผงชั้นตอนเมาส์ยังชี้แถวอยู่ (แถวหายไปก่อน mouseleave) → ล้างกรอบในพรีวิว
+  const layersOpen = panel === "layers";
+  useEffect(() => {
+    if (!layersOpen) post({ type: "storefront-canvas-hover", blockId, childIds: [] });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [layersOpen, blockId]);
 
   /* ── คุยกับพรีวิวในป๊อปอัป ── */
   useCanvasBridge({
@@ -513,7 +521,7 @@ export function CanvasEditor({
                       <LayersPanel<ChildBlock> items={items} info={layerInfo} patch={layerPatch} actions={layers}
                         onChange={(next) => patchBlock(blockId, { items: next })}
                         selected={layerSelected} onSelect={(ids) => selectMany(ids)} newGroupId={newGroupId}
-                        collapseKey={`canvas.${blockId}`}
+                        onHover={hoverLayers} collapseKey={`canvas.${blockId}`}
                         emptyText={t("ยังไม่มีชิ้นบนผืน", "No items on the canvas yet")} />
                     </div>
                   )}
