@@ -2,7 +2,7 @@
 /**
  * 💌 CardDesigner — ตัวออกแบบการ์ดแบบลากวาง (ของกลาง · เจ้าของขอ "ปรับได้เยอะ ใส่รูป PNG เหมือน Canva" 2026-11-24)
  *   ลาก/ย่อขยาย/หมุนชิ้น · ข้อความหลายกล่อง (ฟอนต์ไทย-อังกฤษ 20 แบบ + ฟอนต์แบรนด์ที่อัปโหลด) · รูป PNG พื้นโปร่ง (อัปโหลด/คลังรูปกลาง)
- *   รูปทรง (สติ๊กเกอร์ในตัวเลิกเพิ่มใหม่ 2026-12-14 · ของเดิมยังแสดง) · สีพื้น/รูปพื้น · ชั้น (ขึ้น/ลง ซ่อน ล็อก) · ดูดเข้ากึ่งกลาง/ขอบ · ย้อนกลับ/ทำซ้ำ (Ctrl+Z / Ctrl+Y)
+ *   รูปทรง (สติ๊กเกอร์ในตัวเลิกเพิ่มใหม่ 2026-12-14 · ของเดิมยังแสดง) · สีพื้น/รูปพื้น · ชั้น (แผงชั้นกลาง LayersPanel: ลากสลับ · เลือกหลายชิ้น · กลุ่ม · ซ่อน · ล็อก) · ดูดเข้ากึ่งกลาง/ขอบ · ย้อนกลับ/ทำซ้ำ (Ctrl+Z / Ctrl+Y)
  *   หน่วยจริง มม. (lib/gift-card-design) → พิมพ์ได้ขนาดเป๊ะ · วาดบนจอด้วยสูตรเดียวกับหน้าพิมพ์ (elBox / textCss)
  * ใช้: <CardDesigner value={doc} onChange={setDoc} uploadedFonts={fonts} />  ·  ดูอย่างเดียว: <CardPreview doc={doc} />
  * ตั้งค่าตัวอักษรใช้ TextStyleControl กลาง · เลือกสีใช้ ColorInput กลาง · รูปจากคลังใช้ AssetPicker กลาง
@@ -24,7 +24,7 @@ import { shortcutKey } from "@/lib/shortcut-key";
 import type { TextFontOption, TextStyle } from "@/lib/text-style";
 import {
   CARD_FONTS, CARD_MAX_ELS, CARD_MAX_MM, CARD_MIN_MM, CARD_SIZES, FONT_SIZE_MAX, FONT_SIZE_MIN, PT_MM, STICKERS, elBox, fontStack, googleFontsHref,
-  newElId, newImageEl, fitImageBox, newShapeEl, newTextEl, resizeDoc, resolveSrc, textCss, uploadFontFaces,
+  newElId, newImageEl, fitImageBox, newShapeEl, newTextEl, resizeDoc, resolveSrc, elSrc, textCss, uploadFontFaces,
   faceDoc, foldLine, isFolded, switchFold, withFace, CARD_SAMPLES, sampleView, type CardSampleLen,
   type CardDoc, type CardEl, type CardFace, type CardRole, type CardShape, type CardTextStyle,
   CARD_SIZE_LABEL_EN as SIZE_LABEL_EN, STICKER_LABEL_EN,
@@ -39,16 +39,20 @@ import { PhotoFxPanel } from "@/components/photo-fx-panel";
 import { EraseModal } from "@/components/photo-fx-panel/erase-modal";
 import { lookForCopy, type PhotoLook } from "@/lib/photo-fx";
 import { RecentCardImages } from "./recent-images";
+import { LayersPanel, useLayerActions, type LayerInfo, type LayerPatch } from "@/components/layers-panel";
+import { groupKey, newLayerGroupId, type StepDir } from "@/lib/layer-tree";
 import { CardElView as ElView, CardPreview, InlineTextEditor, SafeAreaMarks, ScreenMarks, cardFontOptions, useCardFonts, useWidth, type UploadedFont } from "./preview";
 export { CardPreview, CardQuickEdit, InlineTextEditor, cardFontOptions, useCardFonts, type UploadedFont } from "./preview";
 const r2Url = (k: string) => r2ImageUrl(k);
+/** รูปย่อในแผงชั้น — ขอรูปเล็ก (กว้าง 96px) ไม่โหลดรูปเต็ม */
+const r2Thumb = (k: string) => r2ImageUrl(k, 96);
 const ROLE_LABEL: Record<CardRole, string> = { message: "ข้อความจากลูกค้า", to: "ถึง", from: "จาก" };
 const ROLE_LABEL_EN: Record<CardRole, string> = { message: "Customer message", to: "To", from: "From" };
 
 // ─── ตัวออกแบบ ───
 
 type Drag =
-  | { mode: "move"; id: string; sx: number; sy: number; ox: number; oy: number }
+  | { mode: "move"; id: string; sx: number; sy: number; ox: number; oy: number; /** ชิ้นอื่นที่ย้ายไปด้วย (เลือกหลายชิ้น / ทั้งกลุ่ม) */ others: { id: string; ox: number; oy: number }[] }
   | { mode: "resize"; id: string; sx: number; sy: number; o: CardEl; hx: -1 | 0 | 1; hy: -1 | 0 | 1; keep: boolean }
   | { mode: "rotate"; id: string; cx: number; cy: number };
 const HANDLES: { hx: -1 | 0 | 1; hy: -1 | 0 | 1; cur: string }[] = [
@@ -97,7 +101,22 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
   const toast = useToast();
   useCardFonts(uploadedFonts);
   const doc = value;
-  const [sel, setSel] = useState<string | null>(null);
+  const [sel, setSelOne] = useState<string | null>(null);
+  /** เลือกหลายชิ้น (≥ 2 · ตัว sel = ชิ้นหลักที่แผงแต่งโชว์) — ว่าง = เลือกชิ้นเดียว */
+  const [multi, setMulti] = useState<string[]>([]);
+  /** ดับเบิลคลิกชิ้นในกลุ่ม = "เข้าไปในกลุ่ม" กดทีละชิ้นได้ จนกว่าจะกดนอกกลุ่ม */
+  const [enteredGroup, setEnteredGroup] = useState<string | null>(null);
+  /** ชี้แถวในแผงชั้น = ไฮไลต์ชิ้นบนการ์ด (เจ้าของเลือกข้อ 5) */
+  const [hoverIds, setHoverIds] = useState<string[]>([]);
+  const setSel = useCallback((id: string | null) => { setSelOne(id); setMulti([]); if (!id) setEnteredGroup(null); }, []);
+  const selIds = useMemo(() => (multi.length > 1 ? multi : sel ? [sel] : []), [multi, sel]);
+  const selIdsRef = useRef(selIds); selIdsRef.current = selIds;
+  /** เลือกชุดใหม่ (แผงชั้น / กดกลุ่มบนการ์ด) · primary = ชิ้นที่แผงแต่งโชว์ */
+  const selectIds = useCallback((ids: string[], primary?: string) => {
+    if (ids.length <= 1) { setSelOne(ids[0] ?? null); setMulti([]); return; }
+    setMulti(ids);
+    setSelOne(primary && ids.includes(primary) ? primary : ids[ids.length - 1]);
+  }, []);
   /** กำลังพิมพ์บนการ์ด (ชิ้นข้อความ) — selectAll = เพิ่งเพิ่มข้อความใหม่ พิมพ์ทับได้เลย */
   const [editing, setEditing] = useState<{ id: string; selectAll: boolean } | null>(null);
   /** ดูแบบมีข้อความตัวอย่าง (บนจอเท่านั้น) — จำไว้ตอนสลับด้านนอก/ด้านใน */
@@ -188,15 +207,59 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
     const d = docRef.current, w = r2d(d.w * 0.8), h = r2d(Math.max(14, d.h * 0.4));
     addEl({ ...newTextEl(d, "", { font: "Charm", size: 18 }), role: "message", w, h, x: r2d((d.w - w) / 2), y: r2d((d.h - h) / 2) });
   };
-  const duplicate = (id: string) => {
-    const e = docRef.current.els.find((x) => x.id === id); if (!e) return;
-    addEl({ ...e, id: newElId(), x: r2d(e.x + 3), y: r2d(e.y + 3), role: null, locked: false });
+  /** สำเนาชิ้นที่เลือก (หลายชิ้นได้) — สำเนาของทั้งกลุ่ม = กลุ่มใหม่ · สำเนาชิ้นเดียวในกลุ่ม = ไม่มีกลุ่ม */
+  const duplicateMany = (ids: string[]) => {
+    const d = docRef.current;
+    const src = d.els.filter((x) => ids.includes(x.id));
+    if (!src.length) return;
+    if (d.els.length + src.length > CARD_MAX_ELS) { toast.error(t(`ใส่ได้สูงสุด ${CARD_MAX_ELS} ชิ้นต่อการ์ด`, `Up to ${CARD_MAX_ELS} elements per card`)); return; }
+    const wholeGroups = new Set(src.filter((e) => e.group && d.els.filter((x) => x.group === e.group).every((x) => ids.includes(x.id))).map((e) => e.group!));
+    const remap = new Map([...wholeGroups].map((g) => [g, newLayerGroupId()] as const));
+    const copies = src.map((e) => {
+      const c: CardEl = { ...e, id: newElId(), x: r2d(e.x + 3), y: r2d(e.y + 3), role: null, locked: false };
+      if (e.group && remap.has(e.group)) c.group = remap.get(e.group); else { delete c.group; delete c.groupName; }
+      return c;
+    });
+    commit({ ...d, els: [...d.els, ...copies] });
+    selectIds(copies.map((c) => c.id), copies[copies.length - 1].id);
+    if (copies.length === 1) setTab("edit");
   };
-  const move = (id: string, dir: "up" | "down" | "top" | "bottom") => {
-    const els = [...docRef.current.els]; const i = els.findIndex((e) => e.id === id); if (i < 0) return;
-    const [e] = els.splice(i, 1);
-    const j = dir === "top" ? els.length : dir === "bottom" ? 0 : dir === "up" ? Math.min(els.length, i + 1) : Math.max(0, i - 1);
-    els.splice(j, 0, e); commit({ ...docRef.current, els });
+  const duplicate = (id: string) => duplicateMany([id]);
+
+  // ── แผงชั้นกลาง (components/layers-panel) — ลากสลับ · เลือกหลายชิ้น · กลุ่ม ──
+  const layerInfo = (e: CardEl): LayerInfo => {
+    const stk = e.kind === "image" && e.src?.startsWith("sticker:") ? STICKERS.find((s) => `sticker:${s.key}` === e.src) : undefined;
+    const autoName = e.kind === "text" ? (e.text?.split("\n")[0].slice(0, 60) || t("(ข้อความว่าง)", "(empty text)"))
+      : e.kind === "image" ? (stk ? t(`สติ๊กเกอร์ ${stk.label}`, `Sticker ${STICKER_LABEL_EN[stk.key] ?? stk.label}`) : t("รูป", "Image"))
+      : e.shape === "line" ? t("เส้นตรง", "Line") : e.shape === "ellipse" ? t("วงกลม", "Circle") : t("สี่เหลี่ยม", "Rectangle");
+    return {
+      id: e.id, name: e.name ?? null, autoName,
+      icon: e.kind === "text" ? "i:typography" : e.kind === "image" ? "i:photo" : "i:square",
+      thumb: e.kind === "image" ? elSrc(e, r2Thumb) : null,
+      swatch: e.kind === "shape" ? (e.fill || e.stroke || null) : null,
+      badge: e.role ? t(ROLE_LABEL[e.role], ROLE_LABEL_EN[e.role]) : null,
+      hidden: !!e.hidden, locked: !!e.locked, groupId: e.group ?? null, groupName: e.groupName ?? null,
+    };
+  };
+  const layerPatch = (e: CardEl, p: LayerPatch): CardEl => {
+    const n: CardEl = { ...e };
+    if ("hidden" in p) { if (p.hidden) n.hidden = true; else delete n.hidden; }
+    if ("locked" in p) { if (p.locked) n.locked = true; else delete n.locked; }
+    if ("name" in p) { if (p.name) n.name = p.name; else delete n.name; }
+    if ("groupId" in p) { if (p.groupId) n.group = p.groupId; else { delete n.group; delete n.groupName; } }
+    if ("groupName" in p) { if (p.groupName && n.group) n.groupName = p.groupName; else delete n.groupName; }
+    return n;
+  };
+  const layers = useLayerActions<CardEl>({
+    items: doc.els, info: layerInfo, patch: layerPatch,
+    onChange: (next) => commit({ ...docRef.current, els: next }),
+    selected: selIds, onSelect: (ids) => selectIds(ids),
+  });
+  /** ขึ้น/ลงชั้น — ผ่านตรรกะแผงชั้นเสมอ (กลุ่มไม่ถูกผ่ากลาง · เลือกทั้งกลุ่ม = ย้ายทั้งกลุ่ม) */
+  const move = (id: string, dir: StepDir) => {
+    const e = docRef.current.els.find((x) => x.id === id);
+    const whole = !!e?.group && selIdsRef.current.length > 1 && docRef.current.els.filter((x) => x.group === e.group).every((x) => selIdsRef.current.includes(x.id));
+    layers.step(whole ? groupKey(e!.group!) : id, dir);
   };
 
   // ── ขนาดบนจอ ──
@@ -213,11 +276,35 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
   };
   const onElDown = (ev: RPointerEvent, e: CardEl) => {
     ev.stopPropagation();
-    setSel(e.id); setTab("edit");   // กดชิ้น = เปิดแผงแต่งชิ้นนั้นเลย (เจ้าของขอ 2026-12-14)
+    const els = docRef.current.els;
+    const cur = selIdsRef.current;
+    // ชิ้นในกลุ่ม (ยังไม่ได้ดับเบิลคลิกเข้าไปในกลุ่ม) = ทั้งกลุ่ม (เจ้าของเลือกข้อ 3)
+    const unit = e.group && enteredGroup !== e.group ? els.filter((x) => x.group === e.group).map((x) => x.id) : [e.id];
+    if (e.group !== enteredGroup) setEnteredGroup(null);
+    // Ctrl/⌘/Shift + กด = เพิ่ม/เอาออกจากชุดที่เลือก (ไม่ลาก)
+    if (ev.ctrlKey || ev.metaKey || ev.shiftKey) {
+      const on = unit.every((id) => cur.includes(id));
+      const next = on ? cur.filter((id) => !unit.includes(id)) : [...cur, ...unit.filter((id) => !cur.includes(id))];
+      selectIds(next, on ? undefined : e.id);
+      return;
+    }
+    // กดชิ้นที่อยู่ในชุดที่เลือกหลายชิ้นอยู่แล้ว = ลากทั้งชุด · ไม่งั้น = เลือกใหม่
+    const keep = cur.length > 1 && unit.every((id) => cur.includes(id));
+    const ids = keep ? cur : unit;
+    if (keep) setSelOne(e.id);
+    else if (ids.length > 1) selectIds(ids, e.id);
+    else { setSel(e.id); setTab("edit"); }   // กดชิ้นเดียว = เปิดแผงแต่งชิ้นนั้นเลย (เจ้าของขอ 2026-12-14)
     if (e.locked) return;
     (ev.target as Element).setPointerCapture?.(ev.pointerId);
     startDoc.current = docRef.current;
-    drag.current = { mode: "move", id: e.id, sx: ev.clientX, sy: ev.clientY, ox: e.x, oy: e.y };
+    const others = els.filter((x) => x.id !== e.id && ids.includes(x.id) && !x.locked).map((x) => ({ id: x.id, ox: x.x, oy: x.y }));
+    drag.current = { mode: "move", id: e.id, sx: ev.clientX, sy: ev.clientY, ox: e.x, oy: e.y, others };
+  };
+  /** ดับเบิลคลิกชิ้นในกลุ่ม = เข้าไปในกลุ่ม เลือกชิ้นนั้นชิ้นเดียว */
+  const enterGroupAt = (e: CardEl) => {
+    if (!e.group) return false;
+    setEnteredGroup(e.group); setSelOne(e.id); setMulti([]);
+    return true;
   };
   const onHandleDown = (ev: RPointerEvent, e: CardEl, hx: -1 | 0 | 1, hy: -1 | 0 | 1) => {
     ev.stopPropagation(); ev.preventDefault();
@@ -240,15 +327,22 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
     if (d.mode === "move") {
       let x = d.ox + (ev.clientX - d.sx) / k, y = d.oy + (ev.clientY - d.sy) / k;
       const th = 6 / k;   // ดูดเข้าเส้นภายใน ~6px
-      const xs = [0, cur.w / 2, cur.w, ...cur.els.filter((o) => o.id !== e.id && !o.hidden).flatMap((o) => [o.x, o.x + o.w / 2, o.x + o.w])];
-      const ys = [0, cur.h / 2, cur.h, ...cur.els.filter((o) => o.id !== e.id && !o.hidden).flatMap((o) => [o.y, o.y + o.h / 2, o.y + o.h])];
+      const moving = new Set([e.id, ...d.others.map((o) => o.id)]);
+      const xs = [0, cur.w / 2, cur.w, ...cur.els.filter((o) => !moving.has(o.id) && !o.hidden).flatMap((o) => [o.x, o.x + o.w / 2, o.x + o.w])];
+      const ys = [0, cur.h / 2, cur.h, ...cur.els.filter((o) => !moving.has(o.id) && !o.hidden).flatMap((o) => [o.y, o.y + o.h / 2, o.y + o.h])];
       const gv: number[] = [], gh: number[] = [];
       if (!ev.altKey) {
         for (const [off, ref] of [[0, "l"], [e.w / 2, "c"], [e.w, "r"]] as const) { void ref; const hit = xs.find((v) => Math.abs(x + off - v) < th); if (hit !== undefined) { x = hit - off; gv.push(hit); break; } }
         for (const off of [0, e.h / 2, e.h]) { const hit = ys.find((v) => Math.abs(y + off - v) < th); if (hit !== undefined) { y = hit - off; gh.push(hit); break; } }
       }
       setGuides({ v: gv, h: gh });
-      set({ x: r2d(x), y: r2d(y) });
+      if (!d.others.length) set({ x: r2d(x), y: r2d(y) });
+      else {
+        // ย้ายทั้งชุด: ชิ้นอื่นขยับเท่าชิ้นที่จับ (ดูดเส้นตามชิ้นที่จับ)
+        const dx = x - d.ox, dy = y - d.oy;
+        const to = new Map<string, { x: number; y: number }>([[e.id, { x: r2d(x), y: r2d(y) }], ...d.others.map((o) => [o.id, { x: r2d(o.ox + dx), y: r2d(o.oy + dy) }] as const)]);
+        onChange({ ...cur, els: cur.els.map((el) => { const p = to.get(el.id); return p ? { ...el, ...p } : el; }) });
+      }
     } else if (d.mode === "resize") {
       const o = d.o;
       const rad = (o.rot * Math.PI) / 180;
@@ -286,19 +380,29 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
     const root = rootRef.current; if (!root) return;
     const onKey = (ev: KeyboardEvent) => {
       const target = ev.target as HTMLElement;
+      if (ev.defaultPrevented) return;   // แผงชั้นจัดการไปแล้ว (Delete / Ctrl+G ในแผง)
       if (!root.contains(target) || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.isContentEditable) return;
       const key = shortcutKey(ev);
       const mod = ev.ctrlKey || ev.metaKey;
       if (mod && key === "z") { ev.preventDefault(); if (ev.shiftKey) redo(); else undo(); return; }
       if (mod && key === "y") { ev.preventDefault(); redo(); return; }
-      const s = docRef.current.els.find((e) => e.id === sel);
-      if (!s) return;
-      if (mod && key === "d") { ev.preventDefault(); duplicate(s.id); return; }
-      if (ev.key === "Delete" || ev.key === "Backspace") { ev.preventDefault(); if (!s.locked) removeEl(s.id); return; }
+      if (layers.hotkey(ev)) { ev.preventDefault(); return; }   // Ctrl+G จัดกลุ่ม · Ctrl+Shift+G แยกกลุ่ม (เจ้าของเลือกข้อ 4)
+      const ids = selIdsRef.current;
+      const els = docRef.current.els.filter((e) => ids.includes(e.id));
+      if (!els.length) return;
+      if (mod && key === "d") { ev.preventDefault(); duplicateMany(ids); return; }
+      if (ev.key === "Delete" || ev.key === "Backspace") { ev.preventDefault(); layers.remove(ids); return; }   // ลบหลายชิ้น = แจ้งผลมีปุ่มย้อนกลับ
       if (ev.key === "Escape") { setSel(null); return; }
       const step = ev.shiftKey ? 5 : 0.5;
       const arrows: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
-      if (arrows[ev.key] && !s.locked) { ev.preventDefault(); const [dx, dy] = arrows[ev.key]; patchEl(s.id, { x: r2d(s.x + dx), y: r2d(s.y + dy) }, "nudge"); }
+      const free = els.filter((e) => !e.locked);
+      if (arrows[ev.key] && free.length) {
+        ev.preventDefault();
+        const [dx, dy] = arrows[ev.key];
+        if (free.length === 1) { patchEl(free[0].id, { x: r2d(free[0].x + dx), y: r2d(free[0].y + dy) }, "nudge"); return; }
+        const set = new Set(free.map((e) => e.id));
+        commit({ ...docRef.current, els: docRef.current.els.map((e) => (set.has(e.id) ? { ...e, x: r2d(e.x + dx), y: r2d(e.y + dy) } : e)) }, "nudge:many");
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -494,6 +598,22 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
     <p className="rounded-lg bg-slate-50 p-3 text-[12px] text-slate-500">{t("กดชิ้นบนการ์ดเพื่อแก้ · ดับเบิลคลิกข้อความเพื่อพิมพ์บนการ์ด · ลากเพื่อย้าย · ลากจุดมุมเพื่อย่อ/ขยาย · ลากจุดกลมด้านบนเพื่อหมุน", "Click an element on the card to edit it · double-click text to type on the card · drag to move · drag a corner handle to resize · drag the round handle on top to rotate")}</p>
   ) : (
     <div className="space-y-3">
+      {selIds.length > 1 && (
+        <div className="space-y-1.5 rounded-lg border border-violet-200 bg-violet-50 p-2 text-[12px]">
+          <div className="flex items-center gap-1.5 text-violet-800">
+            <Icon value="i:stack-2" />
+            <span className="font-medium">{t(`เลือกอยู่ ${selIds.length} ชิ้น`, `${selIds.length} pieces selected`)}</span>
+            <button type="button" className="ml-auto text-[11px] text-violet-600 underline" onClick={() => setSel(selected.id)}>{t("เลือกชิ้นนี้ชิ้นเดียว", "Select only this one")}</button>
+          </div>
+          <div className="flex flex-wrap gap-1">
+            <button type="button" className={btn()} onClick={() => layers.group(selIds)} title={t("จัดกลุ่ม (Ctrl+G)", "Group (Ctrl+G)")}><Icon value="i:folder-plus" /> {t("จัดกลุ่ม", "Group")}</button>
+            {doc.els.some((e) => selIds.includes(e.id) && e.group) && <button type="button" className={btn()} onClick={() => layers.ungroup(selIds)} title={t("แยกกลุ่ม (Ctrl+Shift+G)", "Ungroup (Ctrl+Shift+G)")}><Icon value="i:folder-open" /> {t("แยกกลุ่ม", "Ungroup")}</button>}
+            <button type="button" className={btn()} onClick={() => duplicateMany(selIds)}><Icon value="i:copy" /> {t("สำเนาทั้งหมด", "Duplicate all")}</button>
+            <button type="button" className={`${btn()} text-rose-600`} onClick={() => layers.remove(selIds)}><Icon value="i:trash" /> {t("ลบทั้งหมด", "Delete all")}</button>
+          </div>
+          <p className="text-[11px] text-violet-700">{t("ลากชิ้นใดก็ได้บนการ์ด = ย้ายไปด้วยกัน · ลูกศร = ขยับทั้งชุด · ช่องด้านล่างแต่งเฉพาะชิ้นที่กดล่าสุด", "Drag any piece on the card to move them together · arrow keys move the set · the fields below edit only the last piece you clicked")}</p>
+        </div>
+      )}
       {selected.kind === "text" && selected.style && <>
         <textarea value={selected.text ?? ""} rows={3} maxLength={600} onChange={(e) => patchEl(selected.id, { text: e.target.value }, "text")} placeholder={t("พิมพ์ข้อความ…", "Type text…")}
           className="w-full rounded-md border border-slate-200 px-2 py-1.5 text-sm" style={{ fontFamily: fontStack(selected.style.font) }} />
@@ -592,25 +712,10 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
   );
 
   const layersPanel = (
-    <div className="space-y-1">
-      {doc.els.length === 0 && <p className="text-[12px] text-slate-400">{t("ยังไม่มีชิ้นบนการ์ด", "No elements on the card yet")}</p>}
-      {[...doc.els].reverse().map((e, ri) => {
-        const i = doc.els.length - 1 - ri;
-        const stk = e.kind === "image" && e.src?.startsWith("sticker:") ? STICKERS.find((s) => `sticker:${s.key}` === e.src) : undefined;
-        const name = e.kind === "text" ? (e.text || t("(ข้อความว่าง)", "(empty text)")) : e.kind === "image" ? (e.src?.startsWith("sticker:") ? t(`สติ๊กเกอร์ ${stk?.label ?? ""}`, `Sticker ${stk ? (STICKER_LABEL_EN[stk.key] ?? stk.label) : ""}`) : t("รูป", "Image")) : e.shape === "line" ? t("เส้นตรง", "Line") : e.shape === "ellipse" ? t("วงกลม", "Circle") : t("สี่เหลี่ยม", "Rectangle");
-        return (
-          <div key={e.id} onClick={() => { setSel(e.id); setTab("edit"); }} className={`flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-[12px] ${e.id === sel ? "border-violet-300 bg-violet-50" : "border-slate-200 bg-white hover:bg-slate-50"}`}>
-            <Icon value={e.kind === "text" ? "i:typography" : e.kind === "image" ? "i:photo" : "i:square"} className="shrink-0 text-slate-400" />
-            <span className={`min-w-0 flex-1 truncate ${e.hidden ? "text-slate-300 line-through" : "text-slate-700"}`}>{name}</span>
-            {e.role && <span className="shrink-0 rounded bg-amber-50 px-1 text-[10px] text-amber-700">{t(ROLE_LABEL[e.role], ROLE_LABEL_EN[e.role])}</span>}
-            <button type="button" title={t("ขึ้น", "Move up")} disabled={i === doc.els.length - 1} onClick={(ev) => { ev.stopPropagation(); move(e.id, "up"); }} className="text-slate-400 hover:text-slate-700 disabled:opacity-30"><Icon value="i:chevron-up" /></button>
-            <button type="button" title={t("ลง", "Move down")} disabled={i === 0} onClick={(ev) => { ev.stopPropagation(); move(e.id, "down"); }} className="text-slate-400 hover:text-slate-700 disabled:opacity-30"><Icon value="i:chevron-down" /></button>
-            <button type="button" title={e.hidden ? t("แสดง", "Show") : t("ซ่อน", "Hide")} onClick={(ev) => { ev.stopPropagation(); patchEl(e.id, { hidden: !e.hidden }); }} className="text-slate-400 hover:text-slate-700"><Icon value={e.hidden ? "i:eye-off" : "i:eye"} /></button>
-            <button type="button" title={e.locked ? t("ปลดล็อก", "Unlock") : t("ล็อก", "Lock")} onClick={(ev) => { ev.stopPropagation(); patchEl(e.id, { locked: !e.locked }); }} className="text-slate-400 hover:text-slate-700"><Icon value={e.locked ? "i:lock" : "i:lock-open"} /></button>
-          </div>
-        );
-      })}
-    </div>
+    <LayersPanel<CardEl> items={doc.els} info={layerInfo} patch={layerPatch} actions={layers}
+      onChange={(next) => commit({ ...docRef.current, els: next })}
+      selected={selIds} onSelect={(ids) => selectIds(ids)} onHover={(ids) => setHoverIds(ids ?? [])}
+      emptyText={t("ยังไม่มีชิ้นบนการ์ด", "No elements on the card yet")} />
   );
 
   const bgUrl = resolveSrc(doc.bg.image, r2Url);
@@ -643,8 +748,9 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
               {/* eslint-disable-next-line @next/next/no-img-element */}
               {bgUrl && <img src={bgUrl} alt="" draggable={false} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: doc.bg.fit, pointerEvents: "none" }} />}
               {doc.els.map((e) => !e.hidden && editing?.id !== e.id && (
-                <div key={e.id} onPointerDown={(ev) => onElDown(ev, e)} onDoubleClick={() => { if (e.kind === "text" && !e.locked) startEdit(e.id); else setTab("edit"); }}
-                  title={e.kind === "text" && !e.locked ? t("ดับเบิลคลิกเพื่อพิมพ์บนการ์ด", "Double-click to type on the card") : undefined} style={{ cursor: e.locked ? "default" : "move" }}>
+                <div key={e.id} onPointerDown={(ev) => onElDown(ev, e)}
+                  onDoubleClick={() => { if (e.group && enteredGroup !== e.group) { enterGroupAt(e); setTab("edit"); } else if (e.kind === "text" && !e.locked) startEdit(e.id); else setTab("edit"); }}
+                  title={e.group && enteredGroup !== e.group ? t("ชิ้นในกลุ่ม — ลากย้ายทั้งกลุ่ม · ดับเบิลคลิกเพื่อแก้ทีละชิ้น", "Grouped — drag moves the whole group · double-click to edit one piece") : e.kind === "text" && !e.locked ? t("ดับเบิลคลิกเพื่อพิมพ์บนการ์ด", "Double-click to type on the card") : undefined} style={{ cursor: e.locked ? "default" : "move" }}>
                   <ElView e={e} k={k} sample={sampleView(e, sample)} plainLook={plainId === e.id} />
                 </div>
               ))}
@@ -672,7 +778,27 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
             })()}
             {guides.v.map((x, i) => <div key={`v${i}`} className="pointer-events-none absolute top-0 h-full w-px bg-fuchsia-500" style={{ left: x * k }} />)}
             {guides.h.map((y, i) => <div key={`h${i}`} className="pointer-events-none absolute left-0 h-px w-full bg-fuchsia-500" style={{ top: y * k }} />)}
-            {selected && !selected.hidden && !editing && (() => {
+            {/* ชี้แถวในแผงชั้น = กรอบฟ้าบนชิ้น (เจ้าของเลือกข้อ 5) · เลือกหลายชิ้น = กรอบม่วงทุกชิ้น · กลุ่มที่เข้าไปแก้ = กรอบเส้นปะรอบกลุ่ม */}
+            {!editing && (() => {
+              const boxOf = (e: CardEl, cls: string, key: string) => {
+                const b = elBox(e, k);
+                return <div key={key} className={`pointer-events-none absolute ${cls}`} style={{ left: b.left, top: b.top, width: b.width, height: Math.max(2, b.height), transform: e.rot ? `rotate(${e.rot}deg)` : undefined }} />;
+              };
+              const multiOn = selIds.length > 1;
+              const out: ReactNode[] = [];
+              if (enteredGroup) {
+                const mem = doc.els.filter((e) => e.group === enteredGroup && !e.hidden);
+                if (mem.length) {
+                  const x0 = Math.min(...mem.map((e) => e.x)), y0 = Math.min(...mem.map((e) => e.y));
+                  const x1 = Math.max(...mem.map((e) => e.x + e.w)), y1 = Math.max(...mem.map((e) => e.y + e.h));
+                  out.push(<div key="grp" className="pointer-events-none absolute outline-dashed outline-1 outline-violet-400" style={{ left: x0 * k - 3, top: y0 * k - 3, width: (x1 - x0) * k + 6, height: (y1 - y0) * k + 6 }} />);
+                }
+              }
+              if (multiOn) for (const e of doc.els) if (selIds.includes(e.id) && !e.hidden) out.push(boxOf(e, e.locked ? "outline-dashed outline-1 outline-slate-400" : "outline outline-2 outline-violet-500", `m${e.id}`));
+              for (const e of doc.els) if (hoverIds.includes(e.id) && !e.hidden && !(multiOn ? selIds.includes(e.id) : e.id === sel)) out.push(boxOf(e, "outline outline-2 outline-sky-400 bg-sky-400/10", `h${e.id}`));
+              return out;
+            })()}
+            {selected && !selected.hidden && !editing && selIds.length <= 1 && (() => {
               const b = elBox(selected, k);
               const lineH = selected.kind === "shape" && selected.shape === "line";
               return (
@@ -689,7 +815,35 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
                 </div>
               );
             })()}
-            {selected && !selected.hidden && !editing && !drag.current && (() => {
+            {selIds.length > 1 && !editing && !drag.current && (() => {
+              // แถบปุ่มลอยตอนเลือกหลายชิ้น / ทั้งกลุ่ม — ใต้กรอบรวม (จัดกลุ่ม · แยกกลุ่ม · สำเนา · ล็อก · ลบ)
+              const els = doc.els.filter((e) => selIds.includes(e.id) && !e.hidden);
+              if (!els.length) return null;
+              const cw = doc.w * k, ch = doc.h * k;
+              const y0 = Math.min(...els.map((e) => e.y)) * k, y1 = Math.max(...els.map((e) => e.y + e.h)) * k;
+              const cx = ((Math.min(...els.map((e) => e.x)) + Math.max(...els.map((e) => e.x + e.w))) / 2) * k;
+              const groups = new Set(doc.els.filter((e) => selIds.includes(e.id)).map((e) => e.group ?? ""));
+              const oneGroup = groups.size === 1 && !groups.has("") && doc.els.filter((e) => e.group === [...groups][0]).length === selIds.length;
+              const anyGrouped = [...groups].some(Boolean);
+              const allLocked = els.every((e) => e.locked);
+              const TW = 196, TH = 32;
+              let top = y1 + 10;
+              if (top + TH > ch + 8) { top = y0 - TH - 10; if (top < -8) top = Math.min(ch, y1) - TH - 6; }
+              const left = Math.min(Math.max(cx - TW / 2, 0), Math.max(0, cw - TW));
+              const tb = "inline-flex h-7 min-w-7 items-center justify-center gap-0.5 rounded-md px-1 text-[11px] text-slate-600 hover:bg-slate-100";
+              return (
+                <div onPointerDown={(ev) => ev.stopPropagation()} className="absolute z-10 flex items-center gap-0.5 rounded-lg border border-slate-200 bg-white p-0.5 shadow-md" style={{ left, top, width: TW, height: TH }}>
+                  <span className="px-1 text-[11px] font-medium tabular-nums text-violet-700">{selIds.length}</span>
+                  {!oneGroup && <button type="button" className={tb} title={t("จัดกลุ่ม (Ctrl+G)", "Group (Ctrl+G)")} onClick={() => layers.group(selIds)}><Icon value="i:folder-plus" />{t("กลุ่ม", "Group")}</button>}
+                  {anyGrouped && <button type="button" className={tb} title={t("แยกกลุ่ม (Ctrl+Shift+G)", "Ungroup (Ctrl+Shift+G)")} aria-label={t("แยกกลุ่ม", "Ungroup")} onClick={() => layers.ungroup(selIds)}><Icon value="i:folder-open" />{oneGroup ? t("แยก", "Ungroup") : null}</button>}
+                  <button type="button" className={tb} title={t("สำเนา (Ctrl+D)", "Duplicate (Ctrl+D)")} aria-label={t("สำเนา", "Duplicate")} onClick={() => duplicateMany(selIds)}><Icon value="i:copy" /></button>
+                  <button type="button" className={`${tb} ${allLocked ? "bg-amber-50 text-amber-700" : ""}`} title={allLocked ? t("ปลดล็อก", "Unlock") : t("ล็อก", "Lock")} aria-label={allLocked ? t("ปลดล็อก", "Unlock") : t("ล็อก", "Lock")} onClick={() => layers.toggleFlag(selIds, "locked")}><Icon value={allLocked ? "i:lock" : "i:lock-open"} /></button>
+                  <span className="mx-0.5 h-5 w-px bg-slate-200" />
+                  <button type="button" className={`${tb} text-rose-600 hover:bg-rose-50`} title={t("ลบ (ย้อนกลับได้)", "Delete (can undo)")} aria-label={t("ลบ", "Delete")} onClick={() => layers.remove(selIds)}><Icon value="i:trash" /></button>
+                </div>
+              );
+            })()}
+            {selected && !selected.hidden && !editing && !drag.current && selIds.length <= 1 && (() => {
               // แถบปุ่มลอยติดชิ้นที่เลือก (ขึ้น/ลงชั้น · สำเนา · ล็อก · ลบ) — ใต้ชิ้น · ชิดขอบล่างการ์ด = ขึ้นไปเหนือชิ้น · ชิ้นเต็มการ์ด = อยู่ในการ์ด
               const rad = (selected.rot * Math.PI) / 180, cw = doc.w * k, ch = doc.h * k;
               const bw = (Math.abs(selected.w * Math.cos(rad)) + Math.abs(selected.h * Math.sin(rad))) * k;
@@ -722,7 +876,7 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
           {([["add", "i:plus", t("เพิ่ม", "Add"), t("เพิ่มข้อความ รูป รูปทรง · ตั้งพื้นและขนาดการ์ด", "Add text, images, shapes · set card background and size")],
             ["img", "i:photo", t("รูป", "Images"), t("โยน/วางรูป PNG (หลายไฟล์ · แยกชิ้นได้) · รูปที่เคยใช้", "Drop/paste PNG images (several · can split) · images used before")],
             ["edit", "i:wand", t("แต่งชิ้นนี้", "Edit piece"), t("แต่งชิ้นที่เลือกอยู่ (กดชิ้นบนการ์ดก็เปิดแท็บนี้)", "Edit the selected piece (clicking a piece on the card opens this tab)")],
-            ["layers", "i:stack-2", t(`ชั้น (${doc.els.length})`, `Layers (${doc.els.length})`), t("ลำดับชิ้นบนการ์ด · ซ่อน/ล็อก", "Piece order on the card · hide/lock")]] as const).map(([v, ic, l, tip]) => (
+            ["layers", "i:stack-2", t(`ชั้น (${doc.els.length})`, `Layers (${doc.els.length})`), t("ลำดับชิ้นบนการ์ด · ลากสลับ · เลือกหลายชิ้น · จัดกลุ่ม · ซ่อน/ล็อก", "Piece order on the card · drag to reorder · multi-select · group · hide/lock")]] as const).map(([v, ic, l, tip]) => (
             <button key={v} type="button" title={tip} onClick={() => setTab(v)} className={`inline-flex flex-1 items-center justify-center gap-0.5 whitespace-nowrap rounded-md px-1 py-1.5 ${tab === v ? "bg-white font-medium text-slate-900 shadow-sm" : "text-slate-600"}`}><Icon value={ic} />{l}</button>))}
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-3">

@@ -23,7 +23,8 @@ import dynamic from "next/dynamic";
 import type { AssetRow } from "@/app/api/assets/shared";
 import { CanvasTemplates } from "@/components/website-canvas-templates";
 import { useCanvasBridge, reorderLayer, reorderLayerMany, duplicateItems, newGroupId } from "@/components/website-canvas-tools";
-import { useDragReorder, DragHandle, moveItem } from "@/components/sortable-list";
+import { LayersPanel, useLayerActions, type LayerInfo, type LayerPatch } from "@/components/layers-panel";
+import { r2ImageUrl } from "@/lib/r2-image";
 import { SECTION_SCHEMAS, blankChild, newChildId } from "@/lib/website-schema";
 import {
   CANVAS_BG_DEFAULT,
@@ -161,9 +162,39 @@ export function CanvasEditor({
   /** 🔍 เล่นท่า "กดแล้วขยาย" ของชิ้นนี้ในพรีวิว (ไม่เปลี่ยนหน้า) */
   const expandDemo = (childId: string) => post({ type: "storefront-canvas-expand-demo", blockId, childId });
 
-  // แผงชั้น: ลากสลับ (ของกลาง useDragReorder) — รายการแสดงกลับด้าน (บน = หน้าสุด) จึงกลับก่อน/หลังย้าย
-  const layerDrag = useDragReorder((from, to) => {
-    patchBlock(blockId, { items: moveItem([...items].reverse(), from, to).reverse() });
+  // แผงชั้นกลาง (components/layers-panel) — ลากสลับ · เลือกหลายชิ้น · กลุ่ม (ใช้ช่อง group เดิมของผืน)
+  //   ซ่อน = enabled:false (เว็บร้านไม่วาดชิ้นนั้น — src/lib/canvas.ts parseItem) · ชื่อชั้น/ชื่อกลุ่ม = layerName/groupName
+  const layerInfo = (it: ChildBlock): LayerInfo => {
+    const kind = String(it.kind ?? "text");
+    const key = typeof it.imageKey === "string" ? it.imageKey : "";
+    return {
+      id: it.id,
+      name: typeof it.layerName === "string" ? it.layerName : null,
+      autoName: canvasItemSummary({ ...it, locked: false }).replace(/^\S+\s/, ""),
+      icon: kind === "image" ? "i:photo" : kind === "video" ? "i:player-play" : kind === "button" ? "i:square-rounded" : kind === "shape" ? "i:square" : "i:typography",
+      thumb: kind === "image" && key ? r2ImageUrl(key, 96) : null,
+      badge: it.hideMobile ? t("ซ่อนบนมือถือ", "Hidden on mobile") : null,
+      hidden: it.enabled === false,
+      locked: !!it.locked,
+      groupId: typeof it.group === "string" && it.group ? it.group : null,
+      groupName: typeof it.groupName === "string" && it.groupName ? it.groupName : null,
+    };
+  };
+  const layerPatch = (it: ChildBlock, p: LayerPatch): ChildBlock => {
+    const n: ChildBlock = { ...it };
+    if ("hidden" in p) n.enabled = !p.hidden;
+    if ("locked" in p) n.locked = !!p.locked;
+    if ("name" in p) n.layerName = p.name ?? "";
+    if ("groupId" in p) { n.group = p.groupId ?? ""; if (!p.groupId) n.groupName = ""; }
+    if ("groupName" in p) n.groupName = n.group ? (p.groupName ?? "") : "";
+    return n;
+  };
+  const layerSelected = useMemo(() => (multiOk ? multi : selItem ? [selItem.id] : []), [multiOk, multi, selItem]);
+  const layers = useLayerActions<ChildBlock>({
+    items, info: layerInfo, patch: layerPatch,
+    onChange: (next) => patchBlock(blockId, { items: next }),
+    selected: layerSelected, onSelect: (ids) => selectMany(ids),
+    newGroupId,
   });
 
   /* ── คุยกับพรีวิวในป๊อปอัป ── */
@@ -423,7 +454,7 @@ export function CanvasEditor({
               {railBtn("🗂️", t("ชั้น", "Layers"), () => setPanel((p) => (p === "layers" ? null : "layers")), panel === "layers")}
 
               {panel && (
-                <div className="absolute left-full top-1.5 z-20 ml-1.5 w-64 rounded-xl border border-slate-200 bg-white shadow-xl p-2.5">
+                <div className={`absolute left-full top-1.5 z-20 ml-1.5 ${panel === "layers" ? "w-80" : "w-64"} rounded-xl border border-slate-200 bg-white shadow-xl p-2.5`}>
                   <div className="flex items-center mb-2">
                     <p className="flex-1 text-xs font-semibold text-slate-700">{panel === "text" ? t("เพิ่มข้อความ", "Add text") : panel === "button" ? t("เพิ่มปุ่ม", "Add button") : t("ชั้น (บน = อยู่หน้าสุด)", "Layers (top = front)")}</p>
                     <button onClick={() => setPanel(null)} className="text-slate-400 hover:text-slate-700 text-sm">✕</button>
@@ -478,37 +509,12 @@ export function CanvasEditor({
                       </button>
                     ))}
                   {panel === "layers" && (
-                    <div className="max-h-[55vh] overflow-y-auto space-y-1">
-                      <p className="text-[10px] text-slate-400 -mt-1 mb-1">{t("ลาก ⠿ เพื่อสลับชั้น · Ctrl/Shift+คลิก = เลือกหลายชิ้น", "Drag ⠿ to reorder layers · Ctrl/Shift+click = select multiple")}</p>
-                      {[...items].reverse().map((it, shownIdx) => {
-                        const idx = items.findIndex((x) => x.id === it.id);
-                        const on = selItem?.id === it.id || (multiOk && multi.includes(it.id));
-                        return (
-                          <div
-                            key={it.id}
-                            {...layerDrag.rowProps(shownIdx)}
-                            className={`flex items-center gap-1 rounded-lg border px-1.5 py-1.5 ${on ? "border-blue-500 bg-blue-50" : "border-slate-200"} ${layerDrag.rowCls(shownIdx)}`}
-                          >
-                            <DragHandle {...layerDrag.handleProps(shownIdx)} title={t("ลากเพื่อสลับชั้น", "Drag to reorder")} />
-                            <button
-                              onClick={(e) => {
-                                if (e.ctrlKey || e.metaKey || e.shiftKey) {
-                                  const cur = multiOk ? multi : selItem ? [selItem.id] : [];
-                                  selectMany(cur.includes(it.id) ? cur.filter((x) => x !== it.id) : [...cur, it.id]);
-                                } else selectMany([it.id]);
-                              }}
-                              className="flex-1 min-w-0 text-left text-xs text-slate-700 truncate"
-                            >
-                              {it.group ? "⛓ " : ""}
-                              {canvasItemSummary(it)}
-                            </button>
-                            <button title={t("ขึ้นหน้า", "Forward")} disabled={idx === items.length - 1} onClick={() => patchBlock(blockId, { items: reorderLayer(items, it.id, "up") })} className="text-xs text-slate-400 hover:text-slate-800 disabled:opacity-30">↑</button>
-                            <button title={t("ลงหลัง", "Backward")} disabled={idx === 0} onClick={() => patchBlock(blockId, { items: reorderLayer(items, it.id, "down") })} className="text-xs text-slate-400 hover:text-slate-800 disabled:opacity-30">↓</button>
-                            <button title={it.locked ? t("ปลดล็อก", "Unlock") : t("ล็อก", "Lock")} onClick={() => patchChild(blockId, it.id, { locked: !it.locked })} className="text-xs">{it.locked ? "🔒" : "🔓"}</button>
-                          </div>
-                        );
-                      })}
-                      {!items.length && <p className="text-xs text-slate-400 py-2">{t("ยังไม่มีชิ้นบนผืน", "No items on the canvas yet")}</p>}
+                    <div className="max-h-[60vh] overflow-y-auto">
+                      <LayersPanel<ChildBlock> items={items} info={layerInfo} patch={layerPatch} actions={layers}
+                        onChange={(next) => patchBlock(blockId, { items: next })}
+                        selected={layerSelected} onSelect={(ids) => selectMany(ids)} newGroupId={newGroupId}
+                        collapseKey={`canvas.${blockId}`}
+                        emptyText={t("ยังไม่มีชิ้นบนผืน", "No items on the canvas yet")} />
                     </div>
                   )}
                 </div>

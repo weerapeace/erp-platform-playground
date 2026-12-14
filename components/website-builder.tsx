@@ -690,7 +690,8 @@ export function WebsiteBuilder({
         setShowChanges(false);
         return;
       }
-      if (inInput(e.target) || showAi) return;
+      // e.defaultPrevented = ชิ้นในหน้าจัดการปุ่มนี้ไปแล้ว (เช่น แผงชั้นกลาง Delete/Ctrl+G) — ไม่ลบซ้ำ
+      if (inInput(e.target) || showAi || e.defaultPrevented) return;
       // ป๊อปอัปแก้ผืนเปิดอยู่ → ลูกศรไม่ใช่ "เลือก Section ก่อน/ถัดไป" (ไม่งั้นกดแล้วหลุดจากชิ้นที่แก้)
       if (canvasEditorRef.current && e.key.startsWith("Arrow")) return;
       const sel = selectionRef.current;

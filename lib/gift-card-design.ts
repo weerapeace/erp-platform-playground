@@ -52,6 +52,12 @@ export interface CardEl {
   opacity: number;
   locked?: boolean;
   hidden?: boolean;
+  /** ชื่อชั้นที่ผู้ใช้ตั้งเอง (แผงชั้นกลาง components/layers-panel · ว่าง = ชื่ออัตโนมัติ) */
+  name?: string;
+  /** กลุ่มชั้น — id เดียวกัน = กลุ่มเดียวกัน (กดชิ้นบนการ์ด = เลือกทั้งกลุ่ม ย้ายไปด้วยกัน · เจ้าของเลือก 2026-12-14) */
+  group?: string;
+  /** ชื่อกลุ่ม (เก็บเหมือนกันในทุกสมาชิก · ว่าง = "กลุ่ม") */
+  groupName?: string;
   // ข้อความ
   text?: string;
   role?: CardRole | null;
@@ -351,6 +357,12 @@ export function cleanEl(raw: unknown, doc: { w: number; h: number }): CardEl | n
   };
   if (r.locked === true) base.locked = true;
   if (r.hidden === true) base.hidden = true;
+  const label = (v: unknown) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, 60) : "");
+  if (label(r.name)) base.name = label(r.name);
+  if (typeof r.group === "string" && /^[\w-]{1,40}$/.test(r.group)) {
+    base.group = r.group;
+    if (label(r.groupName)) base.groupName = label(r.groupName);
+  }
   const look = cleanPhotoLook(r.look, okSrc);
   if (look) base.look = look;
   if (kind === "text") {

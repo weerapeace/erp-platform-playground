@@ -1256,6 +1256,9 @@ function canvasItemFields(): FieldDef[] {
     text("scrubFor", "เตรียมเฟรมจากคลิป (ระบบตั้งให้)", { group: "layout", default: "", max: 300, i18n: false, hidden: true }),
     f("bleed", "ยืดเต็มความกว้างจอ", "toggle", { group: "layout", default: false, showIf: { key: "kind", eq: ["image", "shape", "video"] }, hint: "ซ้ายสุด–ขวาสุดของจอ ใช้แค่ตำแหน่งแนวตั้ง" }),
     text("group", "กลุ่ม (รหัส)", { group: "layout", default: "", max: 40, i18n: false, hint: "ชิ้นที่รหัสเดียวกัน = เลือก/ย้ายไปด้วยกัน (จับกลุ่มในพรีวิวแทนได้)" }),
+    /* 🗂️ แผงชั้นกลาง (components/layers-panel) — ชื่อที่ตั้งในแผงชั้น · ใช้ในหลังบ้านเท่านั้น เว็บร้านไม่แสดง */
+    text("layerName", "ชื่อชั้น (แผงชั้น)", { group: "layout", default: "", max: 60, i18n: false, hidden: true }),
+    text("groupName", "ชื่อกลุ่ม (แผงชั้น)", { group: "layout", default: "", max: 60, i18n: false, hidden: true }),
 
     /* มือถือแบบจัดเอง (Section ตั้ง "มือถือ: จัดเอง") — ผืนมือถือกว้าง 400 · กว้าง 0 = ยังไม่ได้จัด (ใช้ค่าย่อจากคอม) */
     f("mx", "มือถือ: ซ้าย (X)", "number", { group: "layout", default: 0, min: -400, numMax: 800 }),

@@ -445,6 +445,8 @@ const EN: Record<string, string> = {
   "ซ้ายสุด–ขวาสุดของจอ ใช้แค่ตำแหน่งแนวตั้ง": "Screen edge to edge, only vertical position used",
   "กลุ่ม (รหัส)": "Group (code)",
   "ชิ้นที่รหัสเดียวกัน = เลือก/ย้ายไปด้วยกัน (จับกลุ่มในพรีวิวแทนได้)": "Items with the same code = selected/moved together (or group in preview)",
+  "ชื่อชั้น (แผงชั้น)": "Layer name (layers panel)",
+  "ชื่อกลุ่ม (แผงชั้น)": "Group name (layers panel)",
   "มือถือ: ซ้าย (X)": "Phone: left (X)",
   "มือถือ: บน (Y)": "Phone: top (Y)",
   "มือถือ: กว้าง": "Phone: width",
