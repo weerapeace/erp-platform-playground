@@ -1,12 +1,14 @@
 "use client";
 /**
  * 🖼 รูปที่เคยโยนเข้าตัวออกแบบการ์ด (แท็บ "รูป") — อ่านจากคลังรูปกลาง อัลบั้มอัตโนมัติตามโฟลเดอร์อัป (เช่น gift-cards = รูปการ์ด)
+ * รูปที่มีต้นฉบับใน Google Drive = ไอคอนเมฆมุมรูป กดเปิดไฟล์เต็มใน Drive (เจ้าของเลือก 2026-12-14 "ย่อรูปในการ์ด รอบ 2")
  * กดรูป = ใส่การ์ด · ไม่มีสิทธิ์ดูคลัง = บอกตรง ๆ (ยังโยนรูปใหม่ได้) · ใช้ /api/assets (auto_kind=folder) ไม่ query เอง
  */
 import { useEffect, useState } from "react";
 import { useT } from "@/components/i18n";
 import { apiFetch } from "@/lib/api";
 import { r2ImageUrl } from "@/lib/r2-image";
+import { Icon } from "@/components/icon";
 import type { AssetRow } from "@/app/api/assets/shared";
 
 const LIMIT = 24;
@@ -38,12 +40,21 @@ export function RecentCardImages({ folder, reload, onPick }: { folder: string; r
     <div className="space-y-1.5">
       <div className="grid grid-cols-4 gap-1.5">
         {rows.map((a) => (
-          <button key={a.id} type="button" title={a.title || a.file_name} onClick={() => onPick(a.r2_key)}
-            className="flex aspect-square items-center justify-center overflow-hidden rounded-md border border-slate-200 p-0.5 hover:border-violet-400 hover:ring-1 hover:ring-violet-300"
-            style={{ background: "repeating-conic-gradient(#f1f5f9 0 25%, #fff 0 50%) 0 0 / 10px 10px" }}>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={r2ImageUrl(a.r2_key, 160) ?? ""} alt={a.title || a.file_name} loading="lazy" className="max-h-full max-w-full object-contain" />
-          </button>
+          <div key={a.id} className="relative">
+            <button type="button" title={a.title || a.file_name} onClick={() => onPick(a.r2_key)}
+              className="flex aspect-square w-full items-center justify-center overflow-hidden rounded-md border border-slate-200 p-0.5 hover:border-violet-400 hover:ring-1 hover:ring-violet-300"
+              style={{ background: "repeating-conic-gradient(#f1f5f9 0 25%, #fff 0 50%) 0 0 / 10px 10px" }}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={r2ImageUrl(a.r2_key, 160) ?? ""} alt={a.title || a.file_name} loading="lazy" className="max-h-full max-w-full object-contain" />
+            </button>
+            {a.drive_file_id && (
+              <a href={`https://drive.google.com/file/d/${a.drive_file_id}/view`} target="_blank" rel="noreferrer"
+                title={t("ต้นฉบับไฟล์เต็มอยู่ Google Drive — กดเปิด", "Full-size original on Google Drive — open")}
+                className="absolute right-0.5 top-0.5 inline-flex h-4 w-4 items-center justify-center rounded bg-white/90 text-sky-600 shadow-sm hover:text-sky-800">
+                <Icon value="i:cloud" size={11} />
+              </a>
+            )}
+          </div>
         ))}
       </div>
       {!more && rows.length >= LIMIT && <button type="button" onClick={() => setMore(true)} className="text-[11px] text-violet-600 hover:underline">{t("ดูเพิ่ม", "Show more")}</button>}

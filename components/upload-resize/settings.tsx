@@ -3,6 +3,7 @@
  * แท็บ "ขนาดรูปตอนอัปโหลด" ในหน้า /master/storage-rules — ตั้งต่อจุด: ย่อ / ไม่ย่อ / ถามทุกครั้ง · ขนาด px · คุณภาพ % · ไฟล์ไม่เกิน (KB/MB) + คุณภาพต่ำสุด
  *   แก้แล้วบันทึกทันที + ปุ่มย้อนกลับในแจ้งผลมุมจอ · "กลับค่าเริ่มต้น" ต่อแถว · ประวัติการแก้ (audit) ด้านล่าง
  *   ดูได้ทุกคนที่เข้าหน้าได้ · แก้ได้ = assets.manage
+ *   จุดที่รองรับ (features ใน lib/image-upload-rules) มีแถวเพิ่ม: ชนิดไฟล์ (WebP ใส / ชนิดเดิม) · เก็บต้นฉบับที่ Google Drive + เลือกโฟลเดอร์
  */
 import { useCallback, useEffect, useState } from "react";
 import { apiFetch } from "@/lib/api";
@@ -12,7 +13,7 @@ import { useAuth } from "@/components/auth";
 import { Icon } from "@/components/icon";
 import { LoadingState, ErrorState } from "@/components/state-views";
 import { ActivityFeed, type ActivityEntry } from "@/components/activity-feed";
-import { UPLOAD_SPOT_BY_KEY, type ImageUploadRule, type ResizeRuleMode, type UploadSpotKey } from "@/lib/image-upload-rules";
+import { UPLOAD_SPOT_BY_KEY, type ImageFormat, type ImageUploadRule, type ResizeRuleMode, type UploadSpotKey } from "@/lib/image-upload-rules";
 import { loadImageUploadRules, setCachedImageUploadRules } from "@/components/upload-resize";
 
 const MODES: { key: ResizeRuleMode; th: string; en: string }[] = [
@@ -21,7 +22,7 @@ const MODES: { key: ResizeRuleMode; th: string; en: string }[] = [
   { key: "ask", th: "ถามทุกครั้ง", en: "Ask" },
 ];
 
-type Patch = { mode?: ResizeRuleMode; max_px?: number | null; quality?: number; max_kb?: number | null; min_quality?: number; only_over_kb?: number | null };
+type Patch = { mode?: ResizeRuleMode; max_px?: number | null; quality?: number; max_kb?: number | null; min_quality?: number; only_over_kb?: number | null; format?: ImageFormat; keep_drive?: boolean; drive_folder?: string | null };
 
 export function ImageUploadRulesPanel() {
   const t = useT();
@@ -79,7 +80,12 @@ export function ImageUploadRulesPanel() {
     const ok = await send(before.spot, patch);
     if (!ok) return;
     toast.undo(patch === "reset" ? t(`${label}: กลับค่าเริ่มต้นแล้ว`, `${label}: reset to default`) : t(`${label}: บันทึกแล้ว`, `${label}: saved`), async () => {
-      await send(before.spot, before.is_default ? "reset" : { mode: before.mode, max_px: before.max_px, quality: before.quality, max_kb: before.max_kb, min_quality: before.min_quality, only_over_kb: before.only_over_kb });
+      const def = UPLOAD_SPOT_BY_KEY[before.spot];
+      await send(before.spot, before.is_default ? "reset" : {
+        mode: before.mode, max_px: before.max_px, quality: before.quality, max_kb: before.max_kb, min_quality: before.min_quality, only_over_kb: before.only_over_kb,
+        ...(def.features?.format ? { format: before.format } : {}),
+        ...(def.features?.drive ? { keep_drive: before.keep_drive, drive_folder: before.drive_folder } : {}),
+      });
     });
   };
 
@@ -100,6 +106,7 @@ export function ImageUploadRulesPanel() {
         <p className="pl-5">{t("“ไม่ย่อ” = เก็บไฟล์ตัวเต็ม แต่ช่องส่วนใหญ่ส่งได้ไม่เกิน ~4 MB ต่อรูป — ไฟล์ใหญ่กว่านั้นระบบลดให้พอดีและบอกบนจอ (ตัวจัดรูปสินค้าส่งตัวเต็มได้ถึง 20 MB) · หน้าเว็บยังเปิดเร็ว เพราะระบบย่อตอนแสดงผลอยู่แล้ว", "“Original” keeps the full file, but most slots accept ~4 MB per image — larger files are reduced to fit with a notice (the product router sends up to 20 MB) · pages stay fast since images are resized when shown")}</p>
         <p className="pl-5">{t("“เฉพาะไฟล์ > … MB” = ย่อเฉพาะรูปที่ใหญ่กว่าค่านี้ รูปเล็กกว่าอัปตามเดิม (เช่น คลังรูปกลางตั้งไว้ 1 MB) · เว้นว่าง = ย่อทุกรูป · กดเลือกขนาดเองตอนอัป = ย่อทุกรูปในรอบนั้น", "“Only files > … MB” = shrink only images larger than this; smaller ones upload as is · blank = shrink all · picking a size during upload shrinks every file that run")}</p>
         <p className="pl-5">{t("“ไฟล์ไม่เกิน” = หลังย่อแล้วไฟล์ยังใหญ่กว่านี้ ระบบลดคุณภาพทีละขั้นจนถึง “ต่ำสุด” ถ้ายังเกินค่อยย่อขนาด px ลงจนพอดี แล้วแจ้งมุมจอว่าเหลือกี่ KB · เว้นว่าง = ไม่จำกัด · ใช้ตอนย่อเท่านั้น (“ไม่ย่อ” ส่งต้นฉบับตามเดิม)", "“Max file size” = if a resized image is still larger, quality is lowered step by step down to the minimum, then pixel size is reduced until it fits, with a notice · blank = no limit · applies only when resizing")}</p>
+        <p className="pl-5">{t("“WebP ใส” = เก็บเป็นไฟล์ WebP พื้นใสเหมือน PNG แต่เล็กกว่าหลายเท่า · “เก็บต้นฉบับที่ Drive” = ไฟล์เต็มไปอยู่ Google Drive (ไม่ติดเพดาน 4 MB) งานใช้ตัวย่อ · แยกโฟลเดอร์ย่อยรายเดือน · ส่ง Drive ไม่ผ่าน งานยังใช้ตัวย่อได้ และกดส่งใหม่ได้ที่กล่องมุมจอ", "“WebP (transparent)” = stored as WebP with transparency like PNG, several times smaller · “Keep original on Drive” = the full file goes to Google Drive (no 4 MB limit) while work uses the resized copy · monthly subfolders · if Drive fails, the resized copy still works and you can resend from the corner box")}</p>
         <p className="pl-5">{t("คุณภาพ 85% = ค่าที่ใช้อยู่ · สูงขึ้นคมขึ้นแต่ไฟล์ใหญ่ขึ้น · ใช้กับ JPG/WebP (PNG ไม่มีผล) · รูปที่อัปไปแล้วไม่เปลี่ยน", "85% quality = current · higher is sharper but larger · applies to JPG/WebP (not PNG) · existing images don't change")}</p>
       </div>
 
@@ -217,7 +224,8 @@ function RuleRow({ rule, canEdit, busy, onSave }: { rule: ImageUploadRule; canEd
           </span>
         )}
       </div>
-      <div className="flex items-center gap-2 md:justify-end">
+      <ExtraOptions rule={rule} disabled={disabled} onSave={onSave} />
+      <div className="flex items-center gap-2 md:justify-end md:col-start-6 md:row-start-1">
         {rule.is_default
           ? <span className="text-[11px] text-slate-400">{t("ค่าเริ่มต้น", "Default")}</span>
           : <>
@@ -226,6 +234,62 @@ function RuleRow({ rule, canEdit, busy, onSave }: { rule: ImageUploadRule; canEd
                 className="h-7 px-2 text-[11px] border border-slate-200 rounded-md text-slate-600 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap">{t("ค่าเริ่ม", "Reset")}</button>}
             </>}
       </div>
+    </div>
+  );
+}
+
+/** แถวเพิ่มของจุดที่รองรับ: ชนิดไฟล์ · เก็บต้นฉบับที่ Google Drive + โฟลเดอร์ (เจ้าของเลือก 2026-12-14 "ย่อรูปในการ์ด รอบ 2" ข้อ 6, 7) */
+function ExtraOptions({ rule, disabled, onSave }: { rule: ImageUploadRule; disabled: boolean; onSave: (p: Patch) => void }) {
+  const t = useT();
+  const def = UPLOAD_SPOT_BY_KEY[rule.spot];
+  const [editing, setEditing] = useState(false);
+  const [link, setLink] = useState("");
+  if (!def.features?.format && !def.features?.drive) return null;
+  const seg = (on: boolean) => `h-7 px-2.5 text-[12px] ${on ? "bg-indigo-50 text-indigo-700 font-medium" : "text-slate-500 hover:bg-slate-50"} disabled:opacity-60`;
+  const resizing = rule.mode !== "none";
+  const folderLabel = rule.drive_folder
+    ? rule.drive_folder_name || t("โฟลเดอร์ที่เลือก", "Chosen folder")
+    : `ERP › ${t(def.driveFolder ?? def.label, def.driveFolder_en ?? def.label_en)}`;
+  const saveLink = () => { const v = link.trim(); if (!v) return; onSave({ drive_folder: v }); setEditing(false); setLink(""); };
+  return (
+    <div className="md:col-span-5 flex flex-col gap-2 rounded-lg bg-slate-50 px-3 py-2">
+      {def.features?.format && resizing && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="w-24 text-[11px] text-slate-500">{t("ชนิดไฟล์", "File type")}</span>
+          <span className="inline-flex overflow-hidden rounded-lg border border-slate-200 bg-white">
+            <button type="button" disabled={disabled} onClick={() => rule.format !== "webp" && onSave({ format: "webp" })} className={seg(rule.format === "webp")}>{t("WebP ใส", "WebP (transparent)")}</button>
+            <button type="button" disabled={disabled} onClick={() => rule.format !== "keep" && onSave({ format: "keep" })} className={`${seg(rule.format === "keep")} border-l border-slate-200`}>{t("ชนิดเดิม (PNG/JPG)", "Same type (PNG/JPG)")}</button>
+          </span>
+        </div>
+      )}
+      {def.features?.drive && (
+        <div className="flex flex-col gap-1.5">
+          <label className="inline-flex w-fit items-center gap-2 text-[12px] text-slate-700">
+            <input type="checkbox" checked={rule.keep_drive} disabled={disabled} onChange={(e) => onSave({ keep_drive: e.target.checked })} />
+            <Icon value="i:cloud-upload" />{t("เก็บต้นฉบับที่ Google Drive ด้วย", "Also keep the original on Google Drive")}
+          </label>
+          {rule.keep_drive && (
+            <div className="flex flex-wrap items-center gap-1.5 pl-6">
+              <span className="text-[11px] text-slate-500">{t("โฟลเดอร์", "Folder")}</span>
+              {rule.drive_folder
+                ? <a href={`https://drive.google.com/drive/folders/${rule.drive_folder}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[12px] text-indigo-700 hover:underline"><Icon value="i:folder" />{folderLabel}</a>
+                : <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[12px] text-slate-700"><Icon value="i:folder" />{folderLabel}</span>}
+              <span className="text-[11px] text-slate-400">{t("› แยกรายเดือน", "› monthly subfolders")}</span>
+              {!editing && !disabled && <button type="button" onClick={() => setEditing(true)} className="h-6 rounded-md border border-slate-200 bg-white px-2 text-[11px] text-slate-600 hover:bg-slate-50">{t("วางลิงก์โฟลเดอร์อื่น", "Use another folder")}</button>}
+              {rule.drive_folder && !disabled && <button type="button" onClick={() => onSave({ drive_folder: null })} className="h-6 rounded-md border border-slate-200 bg-white px-2 text-[11px] text-slate-600 hover:bg-slate-50">{t("ใช้โฟลเดอร์เริ่มต้น", "Use default folder")}</button>}
+            </div>
+          )}
+          {rule.keep_drive && editing && (
+            <div className="flex flex-wrap items-center gap-1.5 pl-6">
+              <input autoFocus value={link} onChange={(e) => setLink(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") saveLink(); if (e.key === "Escape") setEditing(false); }}
+                placeholder="https://drive.google.com/drive/folders/…" className="h-7 min-w-0 flex-1 rounded-md border border-slate-200 px-2 text-[12px]" />
+              <button type="button" onClick={saveLink} disabled={!link.trim()} className="h-7 rounded-md bg-indigo-600 px-2.5 text-[12px] font-medium text-white hover:bg-indigo-700 disabled:opacity-50">{t("ใช้โฟลเดอร์นี้", "Use this folder")}</button>
+              <button type="button" onClick={() => { setEditing(false); setLink(""); }} className="h-7 rounded-md border border-slate-200 bg-white px-2 text-[12px] text-slate-600">{t("ยกเลิก", "Cancel")}</button>
+              <p className="w-full text-[11px] text-slate-400">{t("โฟลเดอร์ต้องแชร์ให้บัญชีระบบเป็นผู้แก้ไข · ระบบเช็กให้ก่อนบันทึก", "Share the folder with the system account as an editor · checked before saving")}</p>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

@@ -859,7 +859,7 @@ export const SHARED_PARTS: SharedPart[] = [
     key: "upload-resize", label: "ขนาดรูปตอนอัปโหลด (ตั้งค่าแยกจุด)", code: "useUploadResize", category: "file",
     source: { path: "components/upload-resize", names: ["useUploadResize", "useImageUploadRule", "ResizeToggle", "ImageUploadRulesPanel"] },
     what: "อ่านกฎย่อรูปของแต่ละจุด (ย่อ / ไม่ย่อ / ถามทุกครั้ง · ขนาด px · คุณภาพ JPG) ที่แอดมินตั้งใน /master/storage-rules?tab=image + สวิตช์ “ย่อ | ต้นฉบับ” ให้ผู้ใช้เลือกเฉพาะรอบนี้ · applyResize / fitOriginal ย่อหรือลดไฟล์ให้พอดีเพดานส่ง ~4 MB",
-    when: "ช่องอัปรูปที่ย่อรูปก่อนส่ง — ห้ามตั้งขนาดย่อตายตัวเองในช่องใหม่ ให้เพิ่มจุดใน lib/image-upload-rules.ts แล้วใช้ useUploadResize",
+    when: "ช่องอัปรูปที่ย่อรูปก่อนส่ง — ห้ามตั้งขนาดย่อตายตัวเองในช่องใหม่ ให้เพิ่มจุดใน lib/image-upload-rules.ts แล้วใช้ useUploadResize · อยากเก็บเป็น WebP ใส / ส่งต้นฉบับไป Google Drive → features ของจุด + queueOriginalsToDrive (lib/upload-original-drive · เริ่มใช้ที่ตัวออกแบบการ์ด 2026-12-14)",
     notWhen: "ไฟล์งานใหญ่ที่ไม่ใช่รูปเว็บ (AI/PSD) → DriveUploadBox · กล้องมือถือมีตัวย่อของมันเอง (PhotoCapture)",
     doc: "image-upload-rules.md",
   },

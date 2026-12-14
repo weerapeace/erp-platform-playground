@@ -1,8 +1,9 @@
 /**
  * ย่อรูปตามที่ตัดสินจากกฎขนาดรูปตอนอัป (lib/image-upload-rules) — ใช้ได้ทั้งของกลางใน lib/ และ components/ (เบราว์เซอร์เท่านั้น)
  *   applyResize(file, decision, side) · fitOriginal(file, maxBytes) = เก็บต้นฉบับแต่ทางส่งรับไม่ไหว → ลดให้พอดี
+ *   decision.format = "webp" → แปลงเป็น WebP พื้นใสเสมอ (แม้ขนาดไม่เกิน) · canvasToUpload = ชิ้นที่ตัดบน canvas (ตัวออกแบบการ์ด)
  */
-import { downscaleImageWidth, shrinkImageToFit, SHRINKABLE_IMAGE_TYPES } from "@/lib/image-resize";
+import { downscaleImageWidth, encodeWebpWithin, shrinkImageToFit, SHRINKABLE_IMAGE_TYPES } from "@/lib/image-resize";
 import { capNoteText, qualitySteps, type ResizeDecision } from "@/lib/image-upload-rules";
 
 /** ทางส่งไฟล์ผ่าน ERP (Vercel) รับได้ราว 4.5 MB → ใช้ 4 MB เป็นเพดาน "เก็บต้นฉบับ" ของช่องทั่วไป */
@@ -12,6 +13,7 @@ export const ORIGINAL_PROXY_MAX_BYTES = 4 * 1024 * 1024;
 export async function applyResize(file: File, d: ResizeDecision, side: "width" | "long" = "width"): Promise<File> {
   if (d.kind === "original" || d.px == null) return file;
   if (d.onlyOverKb && file.size <= d.onlyOverKb * 1024) return file;   // กฎ "ย่อเฉพาะไฟล์ที่ใหญ่กว่า X" — ไฟล์เล็กอัปตามเดิม
+  if (d.format === "webp") return encodeWebpWithin(file, d.px, side, d.quality / 100);
   if (side === "width") return downscaleImageWidth(file, d.px, d.quality / 100);
   let w = 0, h = 0;
   try { const bm = await createImageBitmap(file); w = bm.width; h = bm.height; bm.close?.(); } catch { return file; }
@@ -69,6 +71,37 @@ export async function capFileSize(file: File, o: { maxKb: number | null; startQu
     file: new File([b.blob], file.name, { type: outType, lastModified: file.lastModified }),
     capped: { kb: Math.round(b.blob.size / 1024), quality: b.q, px: b.px, over: b.blob.size > limit },
   };
+}
+
+/**
+ * ชิ้นรูปบน canvas → ไฟล์พร้อมอัปตามที่ตัดสิน (ตัวออกแบบการ์ด: ชิ้นที่ตัดจากแผ่น · พื้นการ์ด)
+ *   original = PNG ขนาดเดิม · ย่อ = ด้านยาวไม่เกิน px + WebP พื้นใส (format webp) หรือ PNG · คุมขนาดไฟล์ตาม maxKb
+ *   ชื่อไฟล์เปลี่ยนนามสกุลตามชนิดจริง
+ */
+export async function canvasToUpload(canvas: HTMLCanvasElement, name: string, d: ResizeDecision): Promise<File> {
+  const base = name.replace(/\.[^.]+$/, "") || "image";
+  const encode = (c: HTMLCanvasElement, type: string, q?: number) => new Promise<Blob | null>((res) => c.toBlob((b) => res(b), type, q));
+  if (d.kind === "original") {
+    const b = await encode(canvas, "image/png");
+    if (!b) throw new Error("png");
+    return new File([b], `${base}.png`, { type: "image/png" });
+  }
+  let c = canvas;
+  const long = Math.max(canvas.width, canvas.height);
+  if (d.px && long > d.px) {
+    const k = d.px / long;
+    c = document.createElement("canvas"); c.width = Math.max(1, Math.round(canvas.width * k)); c.height = Math.max(1, Math.round(canvas.height * k));
+    const ctx = c.getContext("2d"); if (!ctx) throw new Error("canvas");
+    ctx.imageSmoothingQuality = "high"; ctx.drawImage(canvas, 0, 0, c.width, c.height);
+  }
+  let blob: Blob | null = null;
+  if (d.format === "webp") { blob = await encode(c, "image/webp", d.quality / 100); if (blob && blob.type !== "image/webp") blob = null; }   // เบราว์เซอร์ทำ WebP ไม่ได้ = PNG (คงพื้นใส)
+  if (!blob) blob = await encode(c, "image/png");
+  if (!blob) throw new Error("png");
+  const ext = blob.type === "image/webp" ? "webp" : "png";
+  const file = new File([blob], `${base}.${ext}`, { type: blob.type });
+  if (!d.maxKb) return file;
+  return (await capFileSize(file, { maxKb: d.maxKb, startQuality: d.quality, minQuality: d.minQuality })).file;
 }
 
 /** ย่อตามที่ตัดสิน + คุมขนาดไฟล์ไม่เกินที่ตั้ง · note = ข้อความแจ้งมุมจอ (มีเมื่อระบบลดไฟล์ให้) */

@@ -55,7 +55,7 @@ export function useImageUploadRule(spot: UploadSpotKey): ImageUploadRule {
   return rule;
 }
 
-export { applyResize, fitOriginal, capFileSize, resizeAndCap, ORIGINAL_PROXY_MAX_BYTES } from "@/lib/upload-resize-apply";
+export { applyResize, fitOriginal, capFileSize, resizeAndCap, canvasToUpload, ORIGINAL_PROXY_MAX_BYTES } from "@/lib/upload-resize-apply";
 
 export type UploadResize = {
   rule: ImageUploadRule;

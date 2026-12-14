@@ -8,12 +8,20 @@
 
 export type ResizeRuleMode = "resize" | "none" | "ask";
 
-export const UPLOAD_SPOT_KEYS = ["parent_gallery", "sku_gallery", "parent_description", "product_router", "image_attach", "asset_library", "image_input"] as const;
+export const UPLOAD_SPOT_KEYS = ["parent_gallery", "sku_gallery", "parent_description", "product_router", "image_attach", "asset_library", "image_input", "gift_card"] as const;
 export type UploadSpotKey = (typeof UPLOAD_SPOT_KEYS)[number];
 
 /** max_kb = ไฟล์ไม่เกินกี่ KB (null = ไม่จำกัด) · เกิน → ลดคุณภาพทีละขั้นจนถึง min_quality แล้วค่อยลดขนาด px */
 /** only_over_kb = ย่อเฉพาะไฟล์ที่ใหญ่กว่ากี่ KB (null = ย่อทุกไฟล์) · ไฟล์เล็กกว่านี้อัปตามเดิม (เจ้าของสั่ง 2026-12-06 · คลังไฟล์ค่าเริ่ม 1 MB) */
-type RuleValues = { mode: ResizeRuleMode; max_px: number | null; quality: number; max_kb: number | null; min_quality: number; only_over_kb: number | null };
+/** format = ชนิดไฟล์ที่เก็บ (keep = ชนิดเดิม · webp = WebP พื้นใส) · keep_drive = ส่งไฟล์เต็มไปเก็บ Google Drive ด้วยเมื่อไฟล์ในระบบถูกย่อ
+ *  drive_folder = รหัสโฟลเดอร์ Drive ที่แอดมินเลือก (null = โฟลเดอร์เริ่มต้นของจุด) — เจ้าของเลือก 2026-12-14 "ย่อรูปในการ์ด รอบ 2" */
+type RuleValues = {
+  mode: ResizeRuleMode; max_px: number | null; quality: number; max_kb: number | null; min_quality: number; only_over_kb: number | null;
+  format: ImageFormat; keep_drive: boolean; drive_folder: string | null; drive_folder_name: string | null;
+};
+export type ImageFormat = "keep" | "webp";
+/** ค่าเริ่มของช่องใหม่ (ชนิดไฟล์/Drive) สำหรับจุดที่ยังไม่รองรับ */
+const PLAIN = { format: "keep" as ImageFormat, keep_drive: false, drive_folder: null, drive_folder_name: null };
 
 export const DEFAULT_MIN_QUALITY = 60;
 export const MAX_KB_RANGE = [50, 20000] as const;
@@ -27,16 +35,23 @@ export type UploadSpotDef = {
   side: "width" | "long";
   /** true = เว้นช่องขนาดว่างได้ = "ตามช่อง (อัตโนมัติ)" */
   allowAuto?: boolean;
+  /** ช่องตั้งค่าเพิ่มที่จุดนี้รองรับจริง (ต่อโค้ดอัปแล้ว) — format = เลือกชนิดไฟล์ · drive = เก็บต้นฉบับที่ Drive */
+  features?: { format?: boolean; drive?: boolean };
+  /** ชื่อโฟลเดอร์ต้นฉบับเริ่มต้นใน Drive (ใต้โฟลเดอร์หลักของ ERP · แยกโฟลเดอร์ย่อยรายเดือน) */
+  driveFolder?: string; driveFolder_en?: string;
 };
 
 export const UPLOAD_SPOTS: UploadSpotDef[] = [
-  { key: "parent_gallery", label: "รูปสินค้า Parent SKU", label_en: "Parent SKU images", hint: "แกลเลอรีในลิ้นชัก Parent", hint_en: "Gallery in the Parent drawer", side: "width", defaults: { mode: "resize", max_px: 1500, quality: 85, max_kb: null, min_quality: DEFAULT_MIN_QUALITY, only_over_kb: null } },
-  { key: "sku_gallery", label: "รูปสินค้า SKU ลูก", label_en: "SKU images", hint: "แกลเลอรีในลิ้นชัก SKU · ลากรูปลงการ์ด SKU", hint_en: "Gallery in the SKU drawer · drop onto SKU cards", side: "width", defaults: { mode: "resize", max_px: 1500, quality: 85, max_kb: null, min_quality: DEFAULT_MIN_QUALITY, only_over_kb: null } },
-  { key: "parent_description", label: "รูป Description", label_en: "Description images", hint: "ใต้แกลเลอรี Parent", hint_en: "Below the Parent gallery", side: "width", defaults: { mode: "resize", max_px: 1500, quality: 85, max_kb: null, min_quality: DEFAULT_MIN_QUALITY, only_over_kb: null } },
-  { key: "product_router", label: "ตัวจัดรูปสินค้าหลายรูป", label_en: "Product image router", hint: "ลากโฟลเดอร์ลงหลายช่องทีเดียว · เว้นว่าง = ขนาดตามช่อง", hint_en: "Drop folders into many slots · blank = per-slot size", side: "width", allowAuto: true, defaults: { mode: "resize", max_px: null, quality: 85, max_kb: null, min_quality: DEFAULT_MIN_QUALITY, only_over_kb: null } },
-  { key: "image_attach", label: "แนบรูปงาน / บรีฟ / คอนเทนต์", label_en: "Task / brief / content images", hint: "ช่องแนบรูปกลาง · ค่าเดิม = แต่ละช่องใช้ขนาดของตัวเอง", hint_en: "Shared attach box · default = each box keeps its own size", side: "long", defaults: { mode: "resize", max_px: 1600, quality: 85, max_kb: null, min_quality: DEFAULT_MIN_QUALITY, only_over_kb: null } },
-  { key: "asset_library", label: "อัปเข้าคลังรูปกลาง", label_en: "Asset library upload", hint: "ป๊อปอัปโหลดในหน้าคลังรูป", hint_en: "Upload popup on the library page", side: "width", defaults: { mode: "resize", max_px: 1200, quality: 85, max_kb: null, min_quality: DEFAULT_MIN_QUALITY, only_over_kb: 1024 } },
-  { key: "image_input", label: "ช่องรูปเดี่ยว", label_en: "Single image field", hint: "โลโก้ ปก ไอคอน ในฟอร์ม", hint_en: "Logo, cover, icon fields in forms", side: "long", defaults: { mode: "none", max_px: 2400, quality: 85, max_kb: null, min_quality: DEFAULT_MIN_QUALITY, only_over_kb: null } },
+  { key: "parent_gallery", label: "รูปสินค้า Parent SKU", label_en: "Parent SKU images", hint: "แกลเลอรีในลิ้นชัก Parent", hint_en: "Gallery in the Parent drawer", side: "width", defaults: { mode: "resize", max_px: 1500, quality: 85, max_kb: null, min_quality: DEFAULT_MIN_QUALITY, only_over_kb: null, ...PLAIN } },
+  { key: "sku_gallery", label: "รูปสินค้า SKU ลูก", label_en: "SKU images", hint: "แกลเลอรีในลิ้นชัก SKU · ลากรูปลงการ์ด SKU", hint_en: "Gallery in the SKU drawer · drop onto SKU cards", side: "width", defaults: { mode: "resize", max_px: 1500, quality: 85, max_kb: null, min_quality: DEFAULT_MIN_QUALITY, only_over_kb: null, ...PLAIN } },
+  { key: "parent_description", label: "รูป Description", label_en: "Description images", hint: "ใต้แกลเลอรี Parent", hint_en: "Below the Parent gallery", side: "width", defaults: { mode: "resize", max_px: 1500, quality: 85, max_kb: null, min_quality: DEFAULT_MIN_QUALITY, only_over_kb: null, ...PLAIN } },
+  { key: "product_router", label: "ตัวจัดรูปสินค้าหลายรูป", label_en: "Product image router", hint: "ลากโฟลเดอร์ลงหลายช่องทีเดียว · เว้นว่าง = ขนาดตามช่อง", hint_en: "Drop folders into many slots · blank = per-slot size", side: "width", allowAuto: true, defaults: { mode: "resize", max_px: null, quality: 85, max_kb: null, min_quality: DEFAULT_MIN_QUALITY, only_over_kb: null, ...PLAIN } },
+  { key: "image_attach", label: "แนบรูปงาน / บรีฟ / คอนเทนต์", label_en: "Task / brief / content images", hint: "ช่องแนบรูปกลาง · ค่าเดิม = แต่ละช่องใช้ขนาดของตัวเอง", hint_en: "Shared attach box · default = each box keeps its own size", side: "long", defaults: { mode: "resize", max_px: 1600, quality: 85, max_kb: null, min_quality: DEFAULT_MIN_QUALITY, only_over_kb: null, ...PLAIN } },
+  { key: "asset_library", label: "อัปเข้าคลังรูปกลาง", label_en: "Asset library upload", hint: "ป๊อปอัปโหลดในหน้าคลังรูป", hint_en: "Upload popup on the library page", side: "width", defaults: { mode: "resize", max_px: 1200, quality: 85, max_kb: null, min_quality: DEFAULT_MIN_QUALITY, only_over_kb: 1024, ...PLAIN } },
+  { key: "image_input", label: "ช่องรูปเดี่ยว", label_en: "Single image field", hint: "โลโก้ ปก ไอคอน ในฟอร์ม", hint_en: "Logo, cover, icon fields in forms", side: "long", defaults: { mode: "none", max_px: 2400, quality: 85, max_kb: null, min_quality: DEFAULT_MIN_QUALITY, only_over_kb: null, ...PLAIN } },
+  { key: "gift_card", label: "รูปในการ์ด", label_en: "Card images", hint: "ตัวออกแบบการ์ด · โยนรูป / รูป PNG / รูปพื้น · Creative Studio", hint_en: "Card designer · dropped images / PNG / background · Creative Studio", side: "long",
+    features: { format: true, drive: true }, driveFolder: "รูปการ์ด (ต้นฉบับ)", driveFolder_en: "Card images (originals)",
+    defaults: { mode: "resize", max_px: 1800, quality: 85, max_kb: null, min_quality: DEFAULT_MIN_QUALITY, only_over_kb: null, format: "webp", keep_drive: true, drive_folder: null, drive_folder_name: null } },
 ];
 
 export const UPLOAD_SPOT_BY_KEY = Object.fromEntries(UPLOAD_SPOTS.map((s) => [s.key, s])) as Record<UploadSpotKey, UploadSpotDef>;
@@ -49,7 +64,11 @@ export type ImageUploadRule = RuleValues & {
   updated_at: string | null;
 };
 
-export type ImageUploadRuleRow = { spot_key: string; mode: string; max_px: number | null; quality: number; max_kb?: number | null; min_quality?: number | null; only_over_kb?: number | null; updated_by: string | null; updated_at: string | null };
+export type ImageUploadRuleRow = {
+  spot_key: string; mode: string; max_px: number | null; quality: number; max_kb?: number | null; min_quality?: number | null; only_over_kb?: number | null;
+  format?: string | null; keep_drive?: boolean | null; drive_folder?: string | null; drive_folder_name?: string | null;
+  updated_by: string | null; updated_at: string | null;
+};
 
 export function isUploadSpotKey(k: unknown): k is UploadSpotKey {
   return typeof k === "string" && (UPLOAD_SPOT_KEYS as readonly string[]).includes(k);
@@ -66,11 +85,31 @@ export function mergeRules(rows: ImageUploadRuleRow[]): ImageUploadRule[] {
     const r = byKey.get(s.key);
     if (!r) return defaultRule(s.key);
     const mode: ResizeRuleMode = r.mode === "none" || r.mode === "ask" ? r.mode : "resize";
-    return { spot: s.key, mode, max_px: r.max_px ?? (s.allowAuto ? null : s.defaults.max_px), quality: r.quality || 85, max_kb: r.max_kb ?? null, min_quality: r.min_quality ?? DEFAULT_MIN_QUALITY, only_over_kb: r.only_over_kb ?? null, is_default: false, updated_by: r.updated_by, updated_at: r.updated_at };
+    const format: ImageFormat = s.features?.format && (r.format === "webp" || r.format === "keep") ? r.format : s.defaults.format;
+    const keep_drive = s.features?.drive ? r.keep_drive ?? s.defaults.keep_drive : false;
+    const drive_folder = s.features?.drive ? r.drive_folder ?? null : null;
+    return {
+      spot: s.key, mode, max_px: r.max_px ?? (s.allowAuto ? null : s.defaults.max_px), quality: r.quality || 85, max_kb: r.max_kb ?? null, min_quality: r.min_quality ?? DEFAULT_MIN_QUALITY, only_over_kb: r.only_over_kb ?? null,
+      format, keep_drive, drive_folder, drive_folder_name: drive_folder ? r.drive_folder_name ?? null : null,
+      is_default: false, updated_by: r.updated_by, updated_at: r.updated_at,
+    };
   });
 }
 
-export type RulePatch = { mode?: unknown; max_px?: unknown; quality?: unknown; max_kb?: unknown; min_quality?: unknown; only_over_kb?: unknown };
+export type RulePatch = { mode?: unknown; max_px?: unknown; quality?: unknown; max_kb?: unknown; min_quality?: unknown; only_over_kb?: unknown; format?: unknown; keep_drive?: unknown; drive_folder?: unknown };
+
+/** ลิงก์/รหัสโฟลเดอร์ Drive ที่วางมา → รหัสโฟลเดอร์ (ไม่ใช่ลิงก์โฟลเดอร์ = null) */
+export function parseDriveFolderInput(v: string): string | null {
+  const s = v.trim();
+  const m = /\/folders\/([A-Za-z0-9_-]{10,})/.exec(s) ?? /[?&]id=([A-Za-z0-9_-]{10,})/.exec(s);
+  if (m) return m[1];
+  return /^[A-Za-z0-9_-]{10,}$/.test(s) ? s : null;
+}
+
+/** จุดนี้เก็บต้นฉบับที่ Drive ไหม (เปิดในกฎ + จุดรองรับ) */
+export function keepsOriginalOnDrive(rule: ImageUploadRule): boolean {
+  return !!UPLOAD_SPOT_BY_KEY[rule.spot].features?.drive && rule.keep_drive;
+}
 
 /** ตรวจค่าที่ส่งมาแก้ → ค่าที่บันทึกได้ หรือข้อความผิดพลาดภาษาคน */
 export function validateImageRulePatch(spot: UploadSpotKey, cur: ImageUploadRule, p: RulePatch): { values: RuleValues; error?: undefined } | { error: string } {
@@ -118,22 +157,44 @@ export function validateImageRulePatch(spot: UploadSpotKey, cur: ImageUploadRule
       only_over_kb = n;
     }
   }
-  return { values: { mode, max_px, quality, max_kb, min_quality, only_over_kb } };
+  let format = cur.format;
+  if (p.format !== undefined) {
+    if (!def.features?.format) return { error: "จุดนี้ยังเลือกชนิดไฟล์ไม่ได้" };
+    if (p.format !== "keep" && p.format !== "webp") return { error: "เลือกชนิดไฟล์ไม่ถูกต้อง" };
+    format = p.format;
+  }
+  let keep_drive = cur.keep_drive;
+  if (p.keep_drive !== undefined) {
+    if (!def.features?.drive) return { error: "จุดนี้ยังเก็บต้นฉบับที่ Drive ไม่ได้" };
+    if (typeof p.keep_drive !== "boolean") return { error: "ค่าเก็บต้นฉบับไม่ถูกต้อง" };
+    keep_drive = p.keep_drive;
+  }
+  let drive_folder = cur.drive_folder, drive_folder_name = cur.drive_folder_name;
+  if (p.drive_folder !== undefined) {
+    if (!def.features?.drive) return { error: "จุดนี้ยังเก็บต้นฉบับที่ Drive ไม่ได้" };
+    if (p.drive_folder === null || p.drive_folder === "") { drive_folder = null; drive_folder_name = null; }
+    else {
+      const id = typeof p.drive_folder === "string" ? parseDriveFolderInput(p.drive_folder) : null;
+      if (!id) return { error: "วางลิงก์โฟลเดอร์ Google Drive (drive.google.com/drive/folders/…)" };
+      if (id !== cur.drive_folder) { drive_folder = id; drive_folder_name = null; }   // ชื่อโฟลเดอร์ API เติมหลังเช็กสิทธิ์
+    }
+  }
+  return { values: { mode, max_px, quality, max_kb, min_quality, only_over_kb, format, keep_drive, drive_folder, drive_folder_name } };
 }
 
 /** ตอนอัป ผู้ใช้เลือกเอง: rule = ตามที่ตั้ง · resize = ย่อรอบนี้ · original = เก็บต้นฉบับรอบนี้ */
 export type ResizeOverride = "rule" | "resize" | "original";
 
 export type ResizeDecision =
-  | { kind: "resize"; px: number | null; quality: number; maxKb: number | null; minQuality: number; onlyOverKb?: number | null }   // px null = ตามช่อง (ตัวจัดรูปสินค้า) · onlyOverKb = ไฟล์เล็กกว่านี้ไม่ย่อ
+  | { kind: "resize"; px: number | null; quality: number; maxKb: number | null; minQuality: number; onlyOverKb?: number | null; format?: ImageFormat }   // px null = ตามช่อง (ตัวจัดรูปสินค้า) · onlyOverKb = ไฟล์เล็กกว่านี้ไม่ย่อ · format webp = แปลงเป็น WebP พื้นใส
   | { kind: "original" }
-  | { kind: "ask"; px: number | null; quality: number; maxKb: number | null; minQuality: number; onlyOverKb?: number | null };
+  | { kind: "ask"; px: number | null; quality: number; maxKb: number | null; minQuality: number; onlyOverKb?: number | null; format?: ImageFormat };
 
 /** ตัดสินว่ารอบนี้ย่อหรือไม่ · fallbackPx = ขนาดของช่องเอง (ใช้เมื่อกฎยังเป็นค่าเริ่ม หรือกดย่อเองแต่กฎตั้งไม่ย่อ) */
 export function decideResize(rule: ImageUploadRule, override: ResizeOverride = "rule", fallbackPx?: number | null): ResizeDecision {
   const px = rule.is_default && fallbackPx !== undefined ? fallbackPx : rule.max_px;
   const quality = rule.quality;
-  const cap = { maxKb: rule.max_kb, minQuality: Math.min(rule.min_quality, quality), onlyOverKb: rule.only_over_kb };
+  const cap = { maxKb: rule.max_kb, minQuality: Math.min(rule.min_quality, quality), onlyOverKb: rule.only_over_kb, ...(rule.format === "webp" ? { format: "webp" as const } : {}) };
   if (override === "original") return { kind: "original" };
   if (override === "resize") return { kind: "resize", px: px ?? fallbackPx ?? UPLOAD_SPOT_BY_KEY[rule.spot].defaults.max_px, quality, ...cap, onlyOverKb: null };   // กดย่อเอง = ย่อทุกไฟล์
   if (rule.mode === "none") return { kind: "original" };
@@ -147,7 +208,7 @@ export function decisionLabel(d: ResizeDecision, lang: "th" | "en" = "th"): stri
   if (d.kind === "ask") return lang === "th" ? "ถามตอนอัป" : "Ask on upload";
   if (d.px == null) return lang === "th" ? "ย่อตามช่อง" : "Per-slot size";
   const over = d.onlyOverKb ? (lang === "th" ? ` (เกิน ${formatKb(d.onlyOverKb)})` : ` (over ${formatKb(d.onlyOverKb)})`) : "";
-  return (lang === "th" ? `ย่อ ≤${d.px.toLocaleString()}px` : `Resize ≤${d.px.toLocaleString()}px`) + over;
+  return (lang === "th" ? `ย่อ ≤${d.px.toLocaleString()}px` : `Resize ≤${d.px.toLocaleString()}px`) + over + (d.format === "webp" ? " · WebP" : "");
 }
 
 /** ขั้นคุณภาพที่จะลองเมื่อไฟล์ใหญ่เกิน (ไฟล์เข้ามาที่คุณภาพ start แล้ว) เช่น 85,60 → [79,73,67,61,60] */

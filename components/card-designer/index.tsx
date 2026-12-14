@@ -37,7 +37,10 @@ import { useBrandSwatches } from "@/lib/brand-swatches";
 import { layoutToCard, type PsdLayout } from "@/lib/psd-layers";
 import type { AssetRow } from "@/app/api/assets/shared";
 import { listSvgColors, vectorUrl } from "@/lib/svg-recolor";
-import { LayerDropModal, LAYER_DROP_ACCEPT, isLayerImage, uploadPng, type LayerDropResult } from "./layer-drop";
+import { LayerDropModal, LAYER_DROP_ACCEPT, isLayerImage, uploadCardFile, uploadPng, type LayerDropResult } from "./layer-drop";
+import { fitOriginal, resizeAndCap, useUploadResize, ORIGINAL_PROXY_MAX_BYTES } from "@/components/upload-resize";
+import { formatKb, keepsOriginalOnDrive } from "@/lib/image-upload-rules";
+import { queueOriginalsToDrive } from "@/lib/upload-original-drive";
 import { PhotoFxPanel } from "@/components/photo-fx-panel";
 import { EraseModal } from "@/components/photo-fx-panel/erase-modal";
 import { useContextMenu, type ContextMenuItem } from "@/components/context-menu";
@@ -161,6 +164,8 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
   const fileRef = useRef<HTMLInputElement>(null);
   const uploadTarget = useRef<"el" | "bg">("el");
   const { uploadDisabled, uploadDeniedMessage } = useFileUploadAccess();
+  // 🗜 ย่อรูปที่เข้าการ์ดตามกฎกลางจุด "รูปในการ์ด" (ตั้งที่ /master/storage-rules?tab=image) + สวิตช์ ย่อ | ต้นฉบับ เฉพาะรอบนี้
+  const rz = useUploadResize("gift_card");
   const fontOpts = useMemo(() => cardFontOptions(uploadedFonts, t), [uploadedFonts, t]);
 
   // ── ประวัติ (ย้อนกลับ/ทำซ้ำ) ──
@@ -673,14 +678,18 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
   const onFile = async (f: File | undefined) => {
     if (!f) return;
     if (!/^image\/(png|jpeg|webp|gif)$/.test(f.type)) { toast.error(t("ใช้รูป PNG / JPG / WEBP", "Use a PNG / JPG / WEBP image")); return; }
-    if (f.size > 4 * 1024 * 1024) { toast.error(t("รูปใหญ่เกิน 4 MB", "Image is larger than 4 MB")); return; }
+    const d = await rz.resolve();
+    if (!d) { if (fileRef.current) fileRef.current.value = ""; return; }
     setUploading(true);
     try {
-      const fd = new FormData(); fd.append("file", f); fd.append("folder", uploadFolder);
-      const res = await apiFetch("/api/admin/upload", { method: "POST", body: fd });
-      const j = await res.json();
-      if (!res.ok || j.error || !j.r2_key) throw new Error(j.error || t("อัปโหลดไม่สำเร็จ", "Upload failed"));
-      await placeImage(String(j.r2_key));
+      // ย่อตามกฎ (ค่าเริ่ม ด้านยาว ≤1,800px + WebP ใส) · เลือก "ต้นฉบับ" = เก็บตัวเต็ม แต่ไม่เกินเพดานทางส่ง ~4 MB
+      const out = d.kind === "original" ? (await fitOriginal(f)).file : (await resizeAndCap(f, d, "long")).file;
+      if (out.size > ORIGINAL_PROXY_MAX_BYTES) throw new Error(t("รูปใหญ่เกิน 4 MB แม้ลดแล้ว — ลองรูปที่เล็กลง", "Image is still over 4 MB after reducing — try a smaller one"));
+      const r = await uploadCardFile(out, uploadFolder);
+      await placeImage(r.key);
+      if (out !== f) toast.success(t(`ย่อรูป ${formatKb(f.size / 1024)} → ${formatKb(out.size / 1024)}`, `Image reduced ${formatKb(f.size / 1024)} → ${formatKb(out.size / 1024)}`));
+      // ต้นฉบับไฟล์เต็มไปเก็บ Drive แบบเบื้องหลัง (เฉพาะเมื่อไฟล์ในระบบถูกย่อ) — ส่งไม่ผ่านก็ยังใช้รูปย่อได้ กดส่งใหม่ที่กล่องมุมจอ
+      if (out !== f && r.assetId && keepsOriginalOnDrive(rz.rule)) queueOriginalsToDrive([{ spot: "gift_card", file: f, assetIds: [r.assetId] }], () => setRecentTick((x) => x + 1));
     } catch (e) { toast.error((e as Error).message || t("อัปโหลดรูปไม่สำเร็จ ลองใหม่อีกครั้ง", "Image upload failed. Please try again.")); }
     finally { setUploading(false); if (fileRef.current) fileRef.current.value = ""; }
   };
@@ -713,8 +722,11 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
     commit({ ...d, ...(bgSrc ? { bg: { ...d.bg, image: bgSrc, fit: "cover" as const } } : {}), els: [...d.els, ...els] });
     if (els.length) { setSel(els[els.length - 1].id); setTab("edit"); }
     setRecentTick((x) => x + 1);
+    if (res.originals.length) queueOriginalsToDrive(res.originals, () => setRecentTick((x) => x + 1));
     const ids = new Set(els.map((e) => e.id));
-    toast.undo(t(`วาง ${els.length} ชิ้น${bgSrc ? " + ตั้งพื้นการ์ด" : ""}แล้ว`, `Placed ${els.length} piece${els.length === 1 ? "" : "s"}${bgSrc ? " + set the background" : ""}`), () => {
+    const sz = res.sizes && res.sizes.after < res.sizes.before ? res.sizes : null;
+    const szTh = sz ? ` · ย่อ ${formatKb(sz.before)} → ${formatKb(sz.after)}` : "", szEn = sz ? ` · reduced ${formatKb(sz.before)} → ${formatKb(sz.after)}` : "";
+    toast.undo(t(`วาง ${els.length} ชิ้น${bgSrc ? " + ตั้งพื้นการ์ด" : ""}แล้ว${szTh}`, `Placed ${els.length} piece${els.length === 1 ? "" : "s"}${bgSrc ? " + set the background" : ""}${szEn}`), () => {
       const cur = docRef.current;
       commit({ ...cur, bg: bgSrc && cur.bg.image === bgSrc ? prevBg : cur.bg, els: cur.els.filter((e) => !ids.has(e.id)) });
       setSel(null);
@@ -822,7 +834,7 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
             <button key={c} type="button" aria-label={c} onClick={() => commit({ ...docRef.current, bg: { ...docRef.current.bg, color: c } })} className={`h-6 w-6 rounded-full border ${doc.bg.color === c ? "ring-2 ring-violet-400 ring-offset-1" : "border-slate-200"}`} style={{ background: c }} />))}
         </div>
         <div className="flex flex-wrap gap-1.5">
-          <button type="button" className={btn()} onClick={() => pickUpload("bg")}><Icon value="i:upload" /> {t("รูปพื้น", "Background image")}</button>
+          <button type="button" className={btn()} disabled={uploading} onClick={() => pickUpload("bg")}><Icon value="i:upload" /> {uploading ? t("กำลังอัป…", "Uploading…") : t("รูปพื้น", "Background image")}</button>
           <button type="button" className={btn()} onClick={() => { uploadTarget.current = "bg"; setPicker("bg"); }}><Icon value="i:photo" /> {t("จากคลัง", "From library")}</button>
           {doc.bg.image && <>
             <button type="button" className={btn()} onClick={() => commit({ ...docRef.current, bg: { ...docRef.current.bg, fit: docRef.current.bg.fit === "cover" ? "contain" : "cover" } })}>{doc.bg.fit === "cover" ? t("เต็มการ์ด", "Fill card") : t("พอดีรูป", "Fit image")}</button>
@@ -856,6 +868,7 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
         <div className="mb-1 text-[11px] font-medium text-slate-500">{t("รูปที่เคยโยน · กดเพื่อใส่การ์ด", "Images added before · click to add to the card")}</div>
         <RecentCardImages folder={uploadFolder} reload={recentTick} onPick={(key) => { uploadTarget.current = "el"; void placeImage(key); }} />
       </div>
+      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">{t("ขนาดไฟล์ตอนอัป", "Size on upload")} {rz.toggle}</div>
       <p className="text-[11px] text-slate-400">{uploadFolder === "gift-cards" ? t("เก็บที่คลังรูป › รูปตกแต่งเว็บ › รูปการ์ด", "Saved in the image library › Website decor › Card images") : t("เก็บที่คลังรูปกลาง", "Saved in the central image library")}</p>
     </div>
   );
@@ -1277,7 +1290,7 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
         const files = Array.from(e.target.files ?? []); e.target.value = "";
         if (uploadTarget.current === "bg") void onFile(files[0]); else if (files.length) startLayerDrop(files);
       }} />
-      {layerDrop && <LayerDropModal files={layerDrop.files} at={layerDrop.at} cardW={doc.w} cardH={doc.h} room={Math.max(0, CARD_MAX_ELS - doc.els.length)} uploadFolder={uploadFolder}
+      {layerDrop && <LayerDropModal files={layerDrop.files} at={layerDrop.at} cardW={doc.w} cardH={doc.h} room={Math.max(0, CARD_MAX_ELS - doc.els.length)} uploadFolder={uploadFolder} resize={rz}
         onPlace={placeDropped} onClose={() => setLayerDrop(null)} />}
       {erasingEl && (() => {
         const url = resolveSrc(erasingEl.look?.erase?.orig ?? erasingEl.src, r2Url);

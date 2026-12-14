@@ -15,6 +15,18 @@
 | image_attach | ช่องแนบรูปกลาง (งาน/บรีฟ/คอนเทนต์) | ย่อ — ค่าเริ่ม = แต่ละช่องใช้ขนาดของตัวเอง |
 | asset_library | อัปเข้าคลังรูป | ย่อ 1200 |
 | image_input | ช่องรูปเดี่ยว (โลโก้/ปก) | ไม่ย่อ |
+| gift_card | ตัวออกแบบการ์ด (โยนรูป / รูป PNG / รูปพื้น) · Creative Studio | ย่อ 1800 (ด้านยาว) · WebP ใส · เก็บต้นฉบับที่ Drive |
+
+## ชนิดไฟล์ + เก็บต้นฉบับที่ Google Drive (เพิ่ม 2026-12-14 · "ย่อรูปในการ์ด รอบ 2")
+- เฉพาะจุดที่ประกาศ `features` ใน `UPLOAD_SPOTS` (ตอนนี้ `gift_card`) — หน้าตั้งค่าโชว์แถวเพิ่มใต้จุดนั้น
+- **ชนิดไฟล์** (`format`): `webp` = แปลงเป็น WebP พื้นใสเสมอ (แม้ขนาดไม่เกิน · เล็กกว่า PNG หลายเท่า) · `keep` = ชนิดเดิม · เบราว์เซอร์ทำ WebP ไม่ได้ = PNG
+- **เก็บต้นฉบับที่ Drive** (`keep_drive`): ไฟล์ในระบบเป็นตัวย่อ ไฟล์เต็มส่งขึ้น Drive แบบเบื้องหลัง (กล่องมุมจอ · ไม่ติดเพดาน 4 MB) แล้วผูก `assets.drive_file_id` (+ `master_url` ถ้ายังว่าง)
+  - โฟลเดอร์: `drive_folder` ที่แอดมินวางลิงก์ (ระบบเช็กว่าเปิดได้และใส่ไฟล์ได้ก่อนบันทึก) หรือค่าเริ่ม `<โฟลเดอร์หลัก ERP>/<driveFolder ของจุด>` · แยกโฟลเดอร์ย่อยรายเดือน `YYYY-MM` (เวลาไทย)
+  - ส่งเฉพาะเมื่อไฟล์ในระบบถูกย่อ/แปลงจริง · โยนรูปเดิมซ้ำที่มีต้นฉบับแล้ว = ไม่ส่งซ้ำ
+  - ส่งไม่ผ่าน (เน็ตหลุด/Drive เต็ม) → งานยังใช้ตัวย่อ · กล่องมุมจอค้างพร้อมปุ่ม "ส่งต้นฉบับใหม่"
+  - ลบรูปในคลัง ไม่ลบไฟล์ใน Drive (ต้องลบใน Drive เอง)
+- โค้ด: ฝั่งจอ `queueOriginalsToDrive` (`lib/upload-original-drive.ts`) · API `POST /api/upload-original` → ส่งทีละชิ้น `/api/drive/upload-chunk` → `POST /api/upload-original/finish` (สิทธิ์ `files.upload` · audit `asset:drive_original`) · โฟลเดอร์ `lib/upload-original-drive-server.ts`
+- ชิ้นที่ตัดบน canvas (ตัวออกแบบการ์ด) ใช้ `canvasToUpload(canvas, name, decision)` · ไฟล์ทั่วไปใช้ `resizeAndCap` (รองรับ `format` แล้ว)
 
 ## ไฟล์ไม่เกิน (เพิ่ม 2026-12-05)
 - ช่อง "ไฟล์ไม่เกิน" ต่อจุด (พิมพ์เป็น KB หรือ MB · เว้นว่าง = ไม่จำกัด · เก็บเป็น `max_kb`) + "ต่ำสุด" = คุณภาพต่ำสุด (`min_quality` ค่าเริ่ม 60%)
@@ -36,3 +48,4 @@
 ## เพิ่มจุดใหม่
 1. เพิ่ม key ใน `UPLOAD_SPOT_KEYS` + แถวใน `UPLOAD_SPOTS`
 2. ในช่องอัป: `const rz = useUploadResize("<key>", { fallbackPx })` วาง `{rz.toggle}` ใกล้ปุ่ม แล้วเรียก `rz.resolve()` ก่อนย่อ
+3. อยากให้จุดนั้นเลือกชนิดไฟล์/เก็บต้นฉบับ Drive → ใส่ `features: { format: true, drive: true }` + `driveFolder` แล้วเรียก `queueOriginalsToDrive` หลังอัปตัวย่อ (ต้องได้ `asset_id` จาก /api/admin/upload)

@@ -30,6 +30,37 @@ export async function downscaleImageWidth(file: File, maxWidth = 1200, quality =
   return new File([blob], file.name, { type: outType, lastModified: file.lastModified });
 }
 
+/**
+ * แปลงเป็น WebP (คงพื้นใส) + ย่อให้ไม่เกิน maxPx — side width = ด้านกว้าง · long = ด้านยาวสุด
+ *   ใช้กับกฎที่ตั้ง "ชนิดไฟล์ WebP" (lib/image-upload-rules) · แปลงแม้ขนาดไม่เกิน (ไฟล์เล็กลงมากกว่า PNG)
+ *   เบราว์เซอร์ทำ WebP ไม่ได้ = ย่อแบบคงชนิดเดิม · แปลงแล้วไม่เล็กลงและไม่ได้ย่อ = คืนไฟล์เดิม · GIF/SVG/ไม่ใช่รูป = คืนไฟล์เดิม
+ */
+export async function encodeWebpWithin(file: File, maxPx: number, side: "width" | "long" = "long", quality = 0.85): Promise<File> {
+  const type = file.type || "";
+  if (!SHRINKABLE_IMAGE_TYPES.includes(type)) return file;
+  let bitmap: ImageBitmap | null = null;
+  try { bitmap = await createImageBitmap(file); } catch { return file; }
+  try {
+    const { width, height } = bitmap;
+    if (!width || !height) return file;
+    const measure = side === "width" ? width : Math.max(width, height);
+    const scale = Math.min(1, maxPx / measure);
+    const w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return file;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(bitmap, 0, 0, w, h);
+    const blob: Blob | null = await new Promise((res) => canvas.toBlob((b) => res(b), "image/webp", quality));
+    if (!blob || blob.type !== "image/webp") return scale < 1 ? downscaleImageWidth(file, side === "width" ? maxPx : Math.round(width * scale), quality) : file;
+    if (blob.size >= file.size && scale === 1) return file;
+    return new File([blob], `${file.name.replace(/\.[^.]+$/, "") || "image"}.webp`, { type: "image/webp", lastModified: file.lastModified });
+  } finally {
+    bitmap.close?.();
+  }
+}
+
 /** รูปนิ่งที่เบราว์เซอร์เปิดแล้วย่อได้ (GIF ไม่อยู่ในนี้ — ย่อแล้วภาพเคลื่อนไหวหาย) */
 export const SHRINKABLE_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/bmp", "image/avif"];
 

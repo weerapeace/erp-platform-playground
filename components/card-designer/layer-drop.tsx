@@ -5,6 +5,8 @@
  *   · พื้นขาวทึบ = ลบขาวขอบนอกให้ · แผ่นที่มีชิ้นเล็กกระจาย = เดาให้ "แยกชิ้น" (ตัวหาชิ้นกลาง lib/vector-split ผ่าน lib/png-layers)
  *   · "ปรับเอง": ติ๊กเอาออก · เลือกหลายชิ้นแล้วรวม · ลากกรอบเอง · ปรับความห่างระหว่างชิ้น · ย้อน (Ctrl+Z)
  *   กด "วางลงการ์ด" → อัปทุกชิ้นเข้าคลังรูป (โฟลเดอร์ของตัวออกแบบ) → ส่งตำแหน่ง (มม.) ให้ตัวออกแบบวางทีเดียว (ย้อนได้ทั้งชุด)
+ * 🗜 ขนาดไฟล์ (เจ้าของเลือก 2026-12-14 "ย่อรูปในการ์ด รอบ 2"): ทุกชิ้น/พื้นการ์ดย่อตามกฎกลางจุด "รูปในการ์ด" (lib/image-upload-rules · ตั้งที่ /master/storage-rules?tab=image)
+ *   ค่าเริ่ม ด้านยาว ≤1,800px + WebP ใส · สวิตช์ "ย่อ | ต้นฉบับ" เฉพาะรอบนี้ · โชว์ขนาดก่อน → หลัง · ต้นฉบับส่ง Google Drive ผ่านตัวออกแบบ (originals)
  * ตัวหนังสือในรูปเป็นภาพ แก้คำไม่ได้ · ชิ้นที่ทับกันแน่นในรูปเดียว แยกด้วยวิธีนี้ไม่ได้ (ต้องใช้ AI)
  */
 import { useCallback, useEffect, useRef, useState, type PointerEvent as RPointerEvent } from "react";
@@ -17,14 +19,26 @@ import { alphaBounds, layoutToCard } from "@/lib/psd-layers";
 import { boxFromDrag, clearBackgroundSealed, clearOtherPieces, inkMask, type Box, type PieceMap } from "@/lib/vector-split";
 import { fitImageBox } from "@/lib/gift-card-design";
 import { addBoxPiece, baseName, findPieces, guessSplit, mergePieces, sheetKind, sheetStats, wholePiece, type SheetPiece } from "@/lib/png-layers";
+import { canvasToUpload, type UploadResize } from "@/components/upload-resize";
+import { formatKb, keepsOriginalOnDrive, UPLOAD_SPOT_BY_KEY, type ResizeDecision } from "@/lib/image-upload-rules";
+import type { OriginalJob } from "@/lib/upload-original-drive";
+import { useAuth } from "@/components/auth";
 
 /** ผลที่ส่งให้ตัวออกแบบ — ตำแหน่งหน่วย มม. ของการ์ด · เรียงล่าง → บน */
-export type LayerDropResult = { items: { key: string; x: number; y: number; w: number; h: number }[]; bgKey: string | null };
+export type LayerDropResult = {
+  items: { key: string; x: number; y: number; w: number; h: number }[]; bgKey: string | null;
+  /** ต้นฉบับที่ควรส่งไปเก็บ Drive (ตามกฎ) — ตัวออกแบบเป็นคนส่งแบบเบื้องหลัง */
+  originals: OriginalJob[];
+  /** ขนาดไฟล์ก่อน → หลังย่อ (KB) ไว้บอกผู้ใช้ */
+  sizes: { before: number; after: number } | null;
+};
 
 /** bg = พื้นการ์ด · one = 1 ชิ้น (ตัดขอบใส) · split = แยกชิ้น · keep = เก็บพื้นขาวไว้ทั้งแผ่น (เฉพาะรูปพื้นขาว) */
 type Mode = "bg" | "one" | "split" | "keep";
 type Sheet = {
   id: string; file: File; name: string;
+  /** ขนาดจริงของรูปต้นฉบับ (px) */
+  ow: number; oh: number;
   /** ขนาดแผ่นที่ใช้ทำงาน (ย่อด้านยาวไม่เกิน WORK_MAX) */
   w: number; h: number;
   canvas: HTMLCanvasElement; preview: string;
@@ -47,6 +61,7 @@ async function loadSheet(file: File, id: string): Promise<Sheet> {
   const w = Math.max(1, Math.round(bmp.width * k)), h = Math.max(1, Math.round(bmp.height * k));
   const canvas = document.createElement("canvas"); canvas.width = w; canvas.height = h;
   const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+  const ow = bmp.width, oh = bmp.height;
   ctx.drawImage(bmp, 0, 0, w, h); bmp.close?.();
   const data = ctx.getImageData(0, 0, w, h);
   const kind = sheetKind(sheetStats(data.data, w, h));
@@ -63,7 +78,7 @@ async function loadSheet(file: File, id: string): Promise<Sheet> {
   const pv = document.createElement("canvas"); const pk = Math.min(1, 720 / Math.max(w, h));
   pv.width = Math.max(1, Math.round(w * pk)); pv.height = Math.max(1, Math.round(h * pk));
   pv.getContext("2d")!.drawImage(canvas, 0, 0, pv.width, pv.height);
-  return { id, file, name: file.name, w, h, canvas, orig, preview: pv.toDataURL("image/png"), kind, trim, mask, map, gap: defaultGap, defaultGap, auto: pieces, autoMap: map, pieces, hist: [], mode: guessed, guessed };
+  return { id, file, name: file.name, ow, oh, w, h, canvas, orig, preview: pv.toDataURL("image/png"), kind, trim, mask, map, gap: defaultGap, defaultGap, auto: pieces, autoMap: map, pieces, hist: [], mode: guessed, guessed };
 }
 
 /** ตัดชิ้นจากแผ่น (ลบพิกเซลชิ้นอื่นที่ทับกรอบ · ตัดขอบใสอีกรอบ) → canvas + กรอบจริงในแผ่น */
@@ -95,19 +110,27 @@ function hasInk(s: Sheet, b: Box): boolean {
 /** ประวัติย้อน + ขั้นปัจจุบัน (เก็บ 40 ขั้น) */
 const snap = (x: Sheet) => [...x.hist.slice(-39), { pieces: x.pieces, map: x.map, gap: x.gap }];
 
-/** อัป PNG เข้าคลังรูป (โฟลเดอร์ของตัวออกแบบ) → r2 key · ใช้ทั้งหน้า "ตรวจก่อนวาง" และยางลบ */
-export async function uploadPng(blob: Blob, name: string, folder: string): Promise<string> {
-  const fd = new FormData(); fd.append("file", new File([blob], name, { type: "image/png" })); fd.append("folder", folder);
+/** อัปไฟล์เข้าคลังรูป (โฟลเดอร์ของตัวออกแบบ) → r2 key + รายการในคลัง (ใช้ผูกต้นฉบับ Drive) */
+export async function uploadCardFile(file: File, folder: string): Promise<{ key: string; assetId: string | null }> {
+  const fd = new FormData(); fd.append("file", file); fd.append("folder", folder);
   const res = await apiFetch("/api/admin/upload", { method: "POST", body: fd });
   const j = await res.json().catch(() => ({}));
   if (!res.ok || j.error || !j.r2_key) throw new Error(j.error || tr("อัปโหลดไม่สำเร็จ", "Upload failed"));
-  return String(j.r2_key);
+  return { key: String(j.r2_key), assetId: j.asset_id ? String(j.asset_id) : null };
 }
 
-const toBlob = (c: HTMLCanvasElement) => new Promise<Blob>((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error("png"))), "image/png"));
+/** อัป PNG เข้าคลังรูป → r2 key · ยางลบ/มาสก์ (ต้องคมทุกพิกเซล เก็บ PNG ไม่ย่อ) */
+export async function uploadPng(blob: Blob, name: string, folder: string): Promise<string> {
+  return (await uploadCardFile(new File([blob], name, { type: "image/png" }), folder)).key;
+}
 
-export function LayerDropModal({ files, cardW, cardH, room, uploadFolder, at, onPlace, onClose }: {
+/** ขนาดไฟล์ไว้โชว์ (ไบต์ → 1.2 MB) */
+const fmtBytes = (b: number) => formatKb(b / 1024);
+
+export function LayerDropModal({ files, cardW, cardH, room, uploadFolder, at, resize, onPlace, onClose }: {
   files: File[];
+  /** กฎย่อรูปจุด "รูปในการ์ด" + สวิตช์รอบนี้ (useUploadResize ของตัวออกแบบ) */
+  resize: UploadResize;
   cardW: number; cardH: number;
   /** ใส่ชิ้นได้อีกกี่ชิ้น */
   room: number;
@@ -125,6 +148,25 @@ export function LayerDropModal({ files, cardW, cardH, room, uploadFolder, at, on
   const [busy, setBusy] = useState<{ done: number; total: number } | null>(null);
   const [failMsg, setFailMsg] = useState<string | null>(null);
   const [autoGo, setAutoGo] = useState(false);
+  const { can } = useAuth();
+  const canSetRule = can("assets.manage" as Parameters<typeof can>[0]);
+  const decision = resize.decision;
+  const toDrive = keepsOriginalOnDrive(resize.rule);
+  // ขนาดไฟล์หลังย่อโดยประมาณ (เข้ารหัสทั้งแผ่นตามกฎรอบนี้) — คิดใหม่เมื่อสลับ ย่อ/ต้นฉบับ
+  const [est, setEst] = useState<Record<string, number>>({});
+  const estKey = decision.kind === "original" ? "orig" : `${decision.px}-${decision.quality}-${decision.format ?? "keep"}`;
+  useEffect(() => {
+    if (loading || !sheets.length) return;
+    let off = false;
+    setEst({});
+    (async () => {
+      const d: ResizeDecision = decision.kind === "ask" ? { ...decision, kind: "resize" } : decision;
+      for (const s of sheets) {
+        try { const f = await canvasToUpload(s.mode === "keep" && s.orig ? s.orig : s.canvas, s.name, d); if (off) return; setEst((m) => ({ ...m, [s.id]: f.size })); } catch { /* ข้ามแผ่นที่เข้ารหัสไม่ได้ */ }
+      }
+    })();
+    return () => { off = true; };
+  }, [loading, estKey, sheets.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     let off = false;
@@ -151,7 +193,6 @@ export function LayerDropModal({ files, cardW, cardH, room, uploadFolder, at, on
 
   const move = (i: number, d: -1 | 1) => setSheets((ss) => { const n = [...ss]; const j = i + d; if (j < 0 || j >= n.length) return ss; [n[i], n[j]] = [n[j], n[i]]; return n; });
 
-  const upload = (blob: Blob, name: string) => uploadPng(blob, name, uploadFolder);
 
   const place = async () => {
     if (over || busy) return;
@@ -166,21 +207,37 @@ export function LayerDropModal({ files, cardW, cardH, room, uploadFolder, at, on
     }
     const n = jobs.length + (bgSheet ? 1 : 0);
     if (!n) { setFailMsg(t("ไม่มีชิ้นที่จะวาง — ติ๊กอย่างน้อย 1 ชิ้น", "Nothing to place — tick at least 1 piece")); return; }
+    const d = await resize.resolve();   // โหมด "ถามทุกครั้ง" = เด้งถาม · ปิดป๊อป = ยกเลิก
+    if (!d) return;
     setBusy({ done: 0, total: n });
     try {
-      let done = 0;
+      let done = 0, after = 0;
       const keys: string[] = new Array(jobs.length);
+      const assetOf = new Map<Sheet, string[]>();
+      const keep = (s: Sheet, id: string | null) => { if (id) assetOf.set(s, [...(assetOf.get(s) ?? []), id]); };
       let next = 0;
       const worker = async () => {
         while (next < jobs.length) {
           const i = next++;
-          keys[i] = await upload(await toBlob(jobs[i].cut.canvas), jobs[i].name);
+          const file = await canvasToUpload(jobs[i].cut.canvas, jobs[i].name, d);
+          after += file.size;
+          const r = await uploadCardFile(file, uploadFolder);
+          keys[i] = r.key; keep(jobs[i].sheet, r.assetId);
           setBusy({ done: ++done, total: n });
         }
       };
       await Promise.all([worker(), worker(), worker()]);
       let bgKey: string | null = null;
-      if (bgSheet) { bgKey = await upload(await toBlob(bgSheet.canvas), `${baseName(bgSheet.name)}.png`); setBusy({ done: ++done, total: n }); }
+      if (bgSheet) {
+        const file = await canvasToUpload(bgSheet.canvas, `${baseName(bgSheet.name)}.png`, d);
+        after += file.size;
+        const r = await uploadCardFile(file, uploadFolder);
+        bgKey = r.key; keep(bgSheet, r.assetId);
+        setBusy({ done: ++done, total: n });
+      }
+      const used = sheets.filter((s) => assetOf.has(s) || s === bgSheet);
+      const before = used.reduce((x, s) => x + s.file.size, 0);
+      const originals: OriginalJob[] = toDrive ? used.filter((s) => assetOf.get(s)?.length).map((s) => ({ spot: "gift_card" as const, file: s.file, assetIds: assetOf.get(s)! })) : [];
       const items: LayerDropResult["items"] = [];
       for (const s of sheets) {
         const mine = jobs.map((j, i) => ({ j, key: keys[i] })).filter((x) => x.j.sheet === s);
@@ -201,7 +258,7 @@ export function LayerDropModal({ files, cardW, cardH, room, uploadFolder, at, on
         it.x = r2(Math.min(Math.max(at.x - it.w / 2, 0), Math.max(0, cardW - it.w)));
         it.y = r2(Math.min(Math.max(at.y - it.h / 2, 0), Math.max(0, cardH - it.h)));
       }
-      onPlace({ items, bgKey });
+      onPlace({ items, bgKey, originals, sizes: { before: Math.round(before / 1024), after: Math.round(after / 1024) } });
     } catch (e) {
       setFailMsg((e as Error).message || t("อัปโหลดรูปไม่สำเร็จ ลองใหม่อีกครั้ง", "Image upload failed. Please try again."));
       setBusy(null);
@@ -233,6 +290,11 @@ export function LayerDropModal({ files, cardW, cardH, room, uploadFolder, at, on
       }>
       {loading ? <p className="py-8 text-center text-[13px] text-slate-500">{t("กำลังอ่านรูปและหาชิ้น…", "Reading images and finding pieces…")}</p> : (
         <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2 rounded-md bg-slate-50 px-2 py-1.5 text-[12px] text-slate-600">
+            <Icon value="i:photo" />{t("ขนาดไฟล์รอบนี้", "File size this time")} {resize.toggle}
+            {toDrive && <span className="inline-flex items-center gap-1 text-slate-500"><Icon value="i:cloud-upload" />{t(`ต้นฉบับ → Drive · ${UPLOAD_SPOT_BY_KEY.gift_card.driveFolder}`, `Original → Drive · ${UPLOAD_SPOT_BY_KEY.gift_card.driveFolder_en}`)}{resize.rule.drive_folder_name ? ` (${resize.rule.drive_folder_name})` : ""}</span>}
+            {canSetRule && <a href="/master/storage-rules?tab=image" target="_blank" rel="noreferrer" className="ml-auto inline-flex items-center gap-1 text-violet-600 hover:underline"><Icon value="i:settings" />{t("ตั้งค่าการย่อ", "Resize settings")}</a>}
+          </div>
           {errors.length > 0 && <p className="rounded-md bg-rose-50 px-2 py-1.5 text-[12px] text-rose-700">{t(`เปิดรูปไม่ได้: ${errors.join(", ")}`, `Couldn't open: ${errors.join(", ")}`)}</p>}
           {sheets.length > 1 && <p className="text-[11px] text-slate-500">{t("รายการบนสุด = ชั้นล่างสุดบนการ์ด · กดลูกศรเพื่อสลับชั้น", "Top of the list = bottom layer on the card · use the arrows to reorder")}</p>}
           {sheets.map((s, i) => {
@@ -253,6 +315,10 @@ export function LayerDropModal({ files, cardW, cardH, room, uploadFolder, at, on
                         : s.kind === "white" ? t("พื้นขาว — ลบขาวขอบนอกให้แล้ว", "White background — outer white removed")
                         : t(`พบ ${s.auto.length} ชิ้น`, `Found ${s.auto.length} piece${s.auto.length === 1 ? "" : "s"}`)}
                       {s.mode === s.guessed && s.kind !== "bg" && <span className="ml-1 text-violet-600">{t("· ระบบเดาให้แล้ว", "· auto-guessed")}</span>}
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      <span className={est[s.id] != null && est[s.id] < s.file.size ? "text-slate-400 line-through" : ""}>{fmtBytes(s.file.size)} · {s.ow.toLocaleString()}×{s.oh.toLocaleString()}</span>
+                      {est[s.id] != null && est[s.id] < s.file.size && <> → <span className="font-medium text-emerald-700">~{fmtBytes(est[s.id])}</span></>}
                     </div>
                   </div>
                   <div className="flex flex-wrap gap-1">
