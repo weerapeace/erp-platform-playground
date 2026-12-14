@@ -40,6 +40,10 @@ import { LazadaAttrField } from "./lazada-listing-panels";
 import { AttrSuggestButtons, AttrSuggestPanel, applyAttrHits, useAttrSuggest } from "./attr-suggest-box";
 import { CheckBadge, CheckSysBox, SysThumbs, type ListingCheckApi } from "./listing-check";
 import { useSysVariants } from "./use-sys-variants";
+import dynamic from "next/dynamic";
+import { useT } from "@/components/i18n";
+// เปลี่ยนสินค้าเดี่ยวเป็นสินค้ามีสี (2026-12-14) — โหลดเมื่อกดเปิดเท่านั้น
+const ShopeeConvertDialog = dynamic(() => import("./shopee-convert-dialog").then((m) => m.ShopeeConvertDialog), { ssr: false });
 import { sizePricesForNewColor, sizeSkusForNewColor, sysOptionName, sysVariantOfOption, sysVariantsNotOnShop, type SysVariantView } from "@/lib/listing-option-sync";
 
 export type ShopeeListingState = {
@@ -694,6 +698,8 @@ export function ShopeeOptionsPanel({ state, edit, chk = null, matchedParent = nu
   const toast = useToast();
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [pick, setPick] = useState<{ kind: "opt"; index: number } | { kind: "add"; sku: string } | null>(null);
+  const [convertOpen, setConvertOpen] = useState(false);
+  const t = useT();
   const v0 = state.view;
   const optEnabled = !!v0?.hasModel && (v0?.optionTiers.length ?? 0) > 0;
   const sysV = useSysVariants(state.listingId, optEnabled && !!matchedParent);
@@ -923,6 +929,17 @@ export function ShopeeOptionsPanel({ state, edit, chk = null, matchedParent = nu
           ))}
         </div>
       )}
+      {!v.hasModel && !lockedStatus && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-violet-300 bg-violet-50 px-2.5 py-2 text-xs text-violet-900">
+          <Icon name="palette" />
+          <span className="min-w-0 flex-1">{matchedParent
+            ? t("สินค้านี้บน Shopee ยังไม่มีตัวเลือก (สี/ไซซ์) — เพิ่มสีไม่ได้จนกว่าจะเปลี่ยนเป็นสินค้ามีตัวเลือก", "This Shopee product has no options (color/size) yet — convert it before adding colors")
+            : t("สินค้านี้ยังไม่มีตัวเลือก — จับคู่กับสินค้าในระบบก่อน (แท็บจับคู่) ถึงจะเปลี่ยนเป็นสินค้ามีสีได้", "No options yet — match it to a system product first (Match tab) to convert")}</span>
+          {matchedParent && edit?.canEdit && (
+            <button type="button" onClick={() => setConvertOpen(true)} className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md bg-violet-600 px-2.5 text-xs text-white hover:bg-violet-700"><Icon name="add" />{t("เปลี่ยนเป็นสินค้ามีสี", "Convert to product with colors")}</button>
+          )}
+        </div>
+      )}
       <MiniTable rows={rows} columns={cols} rowKey={(m) => m.modelId} dense hideToolbar emptyText="ไม่มีตัวเลือก" resizable storageKey="listing-drawer-shopee-options"
         selectable={canPrice && rows.length > 1} selected={selected} onSelectedChange={setSelected} />
       {optEnabled && !!matchedParent && (missing.length > 0 || sysV.loading || sysV.error) && (
@@ -941,6 +958,10 @@ export function ShopeeOptionsPanel({ state, edit, chk = null, matchedParent = nu
         {" · "}ราคาที่ลูกค้าจ่ายมาจากโปรโมชันของร้าน (แก้ใน Seller Centre) · สต๊อกบนร้านไว้ดูเทียบเท่านั้น (BigSeller ยังซิงค์อยู่ ระบบไม่ส่งสต๊อก)
         {optEnabled ? " · Shopee ปิดขายทีละสีไม่ได้ (ปิดได้ทั้งสินค้าที่หัวลิ้นชัก)" : ""}
       </p>
+      {convertOpen && (
+        <ShopeeConvertDialog open listingId={state.listingId} onClose={() => setConvertOpen(false)}
+          onDone={(nv) => { if (nv) state.apply(nv); else state.reload(); }} />
+      )}
       {canOpt && (
         <ListingImagePicker open={!!pick} onClose={() => setPick(null)} mode="variant" storageKey="shopee-option-image-picker"
           title={pick?.kind === "opt" ? `เลือกรูปของ “${nameOf(pick.index)}”` : "เลือกรูปของสีใหม่"}

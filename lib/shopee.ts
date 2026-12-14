@@ -774,6 +774,21 @@ export async function shopeeAddModel(accessToken: string, shopId: string | numbe
   return shopeeFetch("/api/v2/product/add_model", { accessToken, shopId, body: { item_id: Number(itemId), model_list: modelList } });
 }
 
+/**
+ * v2.product.get_item_promotion — โปรที่สินค้านี้ติดอยู่ (2026-12-14 · หน้า "เปลี่ยนเป็นสินค้ามีสี" ข้อ 7)
+ * response.success_list[{ item_id, promotion[{ promotion_type, promotion_id, start_time, end_time, ... }] }] · อ่านอย่างเดียว
+ * ทนรูปคำตอบต่างกันเล็กน้อย · คืน [] ถ้าไม่ติดโปร
+ */
+export async function shopeeGetItemPromotion(accessToken: string, shopId: string | number, itemId: string): Promise<{ type: string; id: string | null; endAt: string | null }[]> {
+  const r = respOf(await shopeeFetch("/api/v2/product/get_item_promotion", { accessToken, shopId, query: { item_id_list: String(itemId) } }));
+  const items = arr(r.success_list ?? r.item_list).map(obj).filter((x): x is Obj => !!x);
+  const it = items.find((x) => String(x.item_id ?? "") === String(itemId)) ?? items[0];
+  return arr(it?.promotion ?? it?.promotion_list).map(obj).filter((x): x is Obj => !!x).map((p) => {
+    const end = Number(p.end_time);
+    return { type: str(p.promotion_type) ?? "promotion", id: str(p.promotion_id), endAt: Number.isFinite(end) && end > 0 ? new Date(end * 1000).toISOString() : null };
+  });
+}
+
 /** v2.product.init_tier_variation — ตั้งชั้นตัวเลือก + ตัวเลือก (หลัง add_item ≥5 วิ · standardise_tier_variation) · คืนคำตอบดิบ */
 export async function shopeeInitTierVariation(accessToken: string, shopId: string | number, body: Record<string, unknown>): Promise<Record<string, unknown>> {
   return shopeeFetch("/api/v2/product/init_tier_variation", { accessToken, shopId, body });
