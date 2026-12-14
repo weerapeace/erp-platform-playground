@@ -14,6 +14,7 @@ import { fetchAllPages } from "@/lib/fetch-all";
 import { isGoneStatus, listingShopDetail, summarizeListing, type ListingShopSummary, type ListingShopVariant } from "@/lib/platform-listing-health";
 import { LISTING_HIDDEN_KEY, hiddenCodesOf, normalizeHiddenMap } from "@/lib/listing-hidden-platforms";
 import { memoQuery } from "@/lib/server-memo";
+import { HOST_SHOPS, loadShopHostBrands } from "@/lib/shop-host-brand";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 type Row = Record<string, unknown>;
@@ -198,6 +199,19 @@ export async function loadListingContext(admin: Admin, parentId: string): Promis
     hiddenPlatformCodes = hiddenCodesOf(normalizeHiddenMap((hid as { value?: unknown } | null)?.value), brandId);
     for (const a of ((accts ?? []) as Row[])) accounts[String(a.platform_id)] = { label: (a.label as string) ?? null, is_active: a.is_active !== false, external_shop_id: (a.external_shop_id as string) ?? null };
     brandName = (br as { name?: string } | null)?.name ?? null;
+    // ขายผ่านร้านของแบรนด์อื่น (lib/shop-host-brand · 2026-12-14) → ร้านนั้นนับว่าเชื่อมแล้ว (ใช้บัญชีร้านของแบรนด์เจ้าของร้าน) ไม่งั้นการ์ดร้านไปตกกลุ่ม "ยังไม่เชื่อม"
+    const hosts = (await loadShopHostBrands(admin))[brandId] ?? {};
+    const pairs = HOST_SHOPS.flatMap((code) => {
+      const host = hosts[code]; const pf = (platforms as ListingPlatform[]).find((p) => p.code === code);
+      return host && pf ? [{ host, pfId: pf.id }] : [];
+    });
+    if (pairs.length) {
+      const { data: hAccts } = await admin.from("platform_accounts").select("brand_id, platform_id, label, is_active, external_shop_id").in("brand_id", [...new Set(pairs.map((x) => x.host))]).in("platform_id", pairs.map((x) => x.pfId));
+      for (const { host, pfId } of pairs) {
+        const a = ((hAccts ?? []) as Row[]).find((r) => r.brand_id === host && String(r.platform_id) === pfId);
+        if (a) accounts[pfId] = { label: (a.label as string) ?? null, is_active: a.is_active !== false, external_shop_id: (a.external_shop_id as string) ?? null };
+      }
+    }
   }
 
   // ชื่อหมวดสินค้าทั่วไป (แสดงเฉย ๆ)
