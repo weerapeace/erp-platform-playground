@@ -327,7 +327,9 @@ export function StepRulesTab({ id, api, ruleLine, chName, status }: {
   const t = useT();
   const toast = useToast();
   const all = stepRules(api.scene, id);
-  const alerts = status ? all.alerts.filter((r) => r.ev?.to === status || r.ev?.from === status) : all.alerts;
+  // กล่องสถานะ: แจ้งเตือนของสถานะนี้ + แจ้งเตือนที่ไม่ผูกสถานะ (สร้างใหม่ · แก้ไข · เกินกำหนด …) — เดิมซ่อน ทำให้เพิ่มจากกล่องแล้วเปลี่ยนเหตุการณ์ = บันทึกแล้วแต่หายจากจอ (บั๊กที่เจ้าของเจอ 2026-12-14)
+  const anyStatus = (r: FlowRule) => !!r.ev && r.ev.kind !== "status";
+  const alerts = status ? all.alerts.filter((r) => r.ev?.to === status || r.ev?.from === status || anyStatus(r)) : all.alerts;
   const chains = status ? all.chains.filter((c) => c.when.some((w) => w.to === status || w.from === status) || c.then.some((a) => a.type === "move" && a.status === status)) : all.chains;
   const doc = STEP_DOC[id];
   const builtins = status ? [] : builtinsOf(doc);
@@ -380,6 +382,7 @@ export function StepRulesTab({ id, api, ruleLine, chName, status }: {
               </div>
               <div className="text-[12.5px] text-slate-600 break-words">{ev ? evSummary(r.ev, t) : ruleLine(r)}</div>
               <div className="flex flex-wrap items-center gap-1.5">
+                {status && anyStatus(r) && <span className={`${pill} border border-violet-200 bg-violet-50 text-violet-700`} title={t("ไม่ผูกสถานะ — โชว์ในทุกกล่อง", "Not tied to a status — shown on every box")}>{t("ทุกสถานะ", "Any status")}</span>}
                 {!canToggle && <span className={`${pill} border ${meta.cls}`}>{t(meta.th, meta.en)}</span>}
                 {chans.length > 0 && <span className={`${pill} bg-slate-100 text-slate-600`}>{t("ทาง", "Via")} {chans.join(", ")}</span>}
                 <span className={`${pill} bg-slate-50 text-slate-500`}>{runText(r.id)}</span>
