@@ -27,6 +27,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi, apiCan } from "@/lib/api-auth";
 import { auditDiff, writeAudit, writeAuditMany } from "@/lib/audit";
 import { quoteCopyPayload } from "@/lib/quote-copy";
+import { captureFieldVersions } from "@/lib/record-versions";
 import { quoteChainIds, type QuoteLineSkuMap, quoteChosenReason, quoteConfirmSteps, quoteFailAction, quoteOrderPayload, sortSheetQuotations, QUOTE_STATUS_TH, QUOTE_STEP_PERM, type SheetQuotation } from "@/lib/design-sheet-quotations";
 import { loadSheetQuotations, linkSheetQuotations, withNameCheck, unlinkSheetQuotations, relinkSheetQuotations, type SheetQuoteLinkRow } from "@/lib/design-sheet-quotations-db";
 import type { QuoteDetail } from "../../../quotations/route";
@@ -165,6 +166,8 @@ async function confirmQuote(request: NextRequest, sheetId: string, qid: string, 
       if (m.use_sku_price && s.list_price != null && Number(s.list_price) > 0) priceOverride.set(m.line_id, Number(s.list_price));
       if (m.set_sku_price && (s.list_price == null || Number(s.list_price) <= 0) && Number(line.unit_price) > 0) {
         const { error: pErr } = await admin.from("skus_v2").update({ list_price: Number(line.unit_price) }).eq("id", s.id);
+        if (!pErr) await captureFieldVersions(admin, { table: "skus_v2", id: s.id, source: "quotation", actorId: user?.id ?? null, actorName: actor, meta: { via: `ใบเสนอราคา ${q.quote_number ?? ""}`.trim() },
+          changes: [{ kind: "field", field_key: "list_price", old_value: s.list_price == null ? null : String(s.list_price), new_value: String(Number(line.unit_price)) }] });
         if (!pErr) await writeAudit(admin, { action: "update", entityType: "skus_v2", entityId: s.id, actorId: user?.id ?? null, actorName: actor,
           metadata: { code: s.code, reason: `ราคาจากใบเสนอราคา ${q.quote_number ?? ""}`, changes: auditDiff({ list_price: s.list_price }, { list_price: Number(line.unit_price) }) } });
       }

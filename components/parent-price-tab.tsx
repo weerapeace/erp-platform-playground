@@ -18,6 +18,7 @@ import { Icon } from "@/components/icon";
 import { PermissionAudienceButton } from "@/components/permission-audience";
 import { useAuth } from "@/components/auth";
 import { useToast } from "@/components/toast";
+import { tr } from "@/lib/lang";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { useUserPref } from "@/lib/use-user-pref";
 import { MiniTable, type MiniColumn } from "@/components/mini-table";
@@ -31,6 +32,8 @@ import { COST_COLUMNS, FEE_RATES_KEY, netProfit, parseFeeRates, parsePriceTabPre
 import type { MoCostMaterial } from "@/app/api/mo/[id]/cost/route";
 
 const ListingDrawer = dynamic(() => import("@/components/platform-catalog/listing-drawer").then((m) => m.ListingDrawer), { ssr: false });
+// 🕘 ประวัติราคาทั้งรุ่น (ไอคอนหัวคอลัมน์ · components/field-history)
+const FieldHistoryButton = dynamic(() => import("@/components/field-history").then((m) => m.FieldHistoryButton), { ssr: false });
 const SkuPriceModal = dynamic(() => import("@/components/sku-price-modal").then((m) => m.SkuPriceModal), { ssr: false });
 
 type Sku = { id: string; code: string; name: string | null; color: string | null; image_key: string | null; is_active: boolean;
@@ -205,8 +208,8 @@ export function ParentPriceTab({ parentId }: { parentId: string | null }) {
 
   const saleCols: MiniColumn<Sku>[] = [
     { key: "sku", header: "สี / SKU", width: "minmax(9rem,1.4fr)", sortValue: (s) => s.code, cell: skuCell },
-    { key: "central", header: <span title="ราคาขายที่ทุกช่องทางควรใช้">ราคากลาง</span>, width: "7rem", align: "right", sortValue: (s) => s.list_price ?? 0, cell: (s) => editCell(s, "list_price") },
-    { key: "fake", header: <span title="ราคาขีดฆ่า (ราคาเต็ม)">ราคาเต็ม</span>, width: "7rem", align: "right", cell: (s) => editCell(s, "fake_price") },
+    { key: "central", header: <span className="inline-flex items-center" title={tr("ราคาขายที่ทุกช่องทางควรใช้", "Selling price every channel should use")}>{tr("ราคากลาง", "Central price")}<FieldHistoryButton entityType="skus_v2" parentId={parentId} fieldKeys={["list_price"]} title={tr("ราคากลาง", "Central price")} canRestore={canEdit} onRestored={() => void load()} /></span>, width: "8rem", align: "right", sortValue: (s) => s.list_price ?? 0, cell: (s) => editCell(s, "list_price") },
+    { key: "fake", header: <span className="inline-flex items-center" title={tr("ราคาขีดฆ่า (ราคาเต็ม)", "Strikethrough (full) price")}>{tr("ราคาเต็ม", "Full price")}<FieldHistoryButton entityType="skus_v2" parentId={parentId} fieldKeys={["fake_price"]} title={tr("ราคาเต็ม", "Full price")} canRestore={canEdit} onRestored={() => void load()} /></span>, width: "8rem", align: "right", cell: (s) => editCell(s, "fake_price") },
     ...data.web.map((w): MiniColumn<Sku> => ({
       key: `web:${w.listing_id}`, header: <span title={`เว็บร้าน ${w.shop_name}${w.web_price == null ? " — ว่าง = ใช้ราคากลาง" : ""}`}>🛍 {w.shop_name}</span>, width: "6.5rem", align: "right",
       cell: (s) => (w.web_price == null ? <span className="tabular-nums text-slate-400" title="ตามราคากลาง">{baht(s.list_price)}</span> : vsCentral(w.web_price, s.list_price)),

@@ -14,22 +14,14 @@ import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { r2MoveToTrash } from "@/lib/r2";
 import { r2KeyStillReferenced } from "@/lib/r2-refs";
 import { r2ImageUrl } from "@/lib/r2-image";
+import { VERSIONED_TEXT_FIELDS, AI_VERSIONED_EXTRA } from "@/lib/history-fields";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 
 const TABLE = "entity_field_history";
 
-/** ตารางที่เก็บเวอร์ชัน → คอลัมน์ข้อความที่จด (ชื่อ/คำอธิบายที่ทีมแก้บ่อยและขึ้นเว็บ) */
-export const VERSIONED_TEXT_FIELDS: Record<string, readonly string[]> = {
-  parent_skus_v2: [
-    "name_th", "name_en", "name_platform", "name_platform_en",
-    "introduction", "introduction_en",
-    "description", "platform_description", "platform_description_en", "english_description",
-    // แบรนด์ (รหัส) — แก้ได้หลังสร้างสินค้า (แอดมินเท่านั้น · 2026-12-10) → จดทุกทาง (หน้าเว็บ/AI/รายงานไม่มีแบรนด์) + ย้อนกลับได้ · ป้ายชื่อดู OPTION_LABEL_TABLES
-    "brand_id",
-  ],
-  skus_v2: ["name_th", "name_en", "description"],
-};
+/** ทะเบียนช่องที่จด (VERSIONED_TEXT_FIELDS / AI_VERSIONED_EXTRA) ย้ายไป lib/history-fields — หน้าจอใช้ร่วม (ปุ่มประวัติรายช่อง) */
+export { VERSIONED_TEXT_FIELDS, AI_VERSIONED_EXTRA };
 /** ช่องที่เก็บเป็นรหัสรายการ → ตารางชื่อ (จดป้ายชื่อ old_label/new_label ในประวัติ ไม่ใช่โชว์รหัส) */
 export const OPTION_LABEL_TABLES: Record<string, string> = { brand_id: "brands" };
 /** รหัส → ชื่อ ของช่องรายการ (ไว้โชว์ในประวัติ / ค่าปัจจุบัน) */
@@ -42,14 +34,6 @@ export async function optionLabels(admin: Admin, field: string, ids: (string | n
 }
 /** รูปปก — จดเป็น kind=image field_key=cover */
 export const COVER_COLUMN = "cover_image_r2_key";
-/**
- * ช่องที่ "จดเวอร์ชันเฉพาะตอน AI แก้" (ประตู Claude/Codex · ใช้ร่าง AI — lib/product-text-save-server) → ย้อนทั้งรอบได้
- * ปุ่มบันทึกในหน้าจอปกติยังไม่จดช่องเหล่านี้ (ไม่เปลี่ยนพฤติกรรมเดิม) · ย้อนได้ผ่าน restoreVersion เหมือนช่องข้อความ
- */
-export const AI_VERSIONED_EXTRA: Record<string, readonly string[]> = {
-  parent_skus_v2: ["category_id", "warranty", "size_length_cm", "size_height_cm", "size_thickness_cm", "weight_g"],
-  skus_v2: ["color_th", "color"],
-};
 const restorableFields = (table: string): readonly string[] => [...(VERSIONED_TEXT_FIELDS[table] ?? []), ...(AI_VERSIONED_EXTRA[table] ?? [])];
 export const VERSIONED_TABLES = Object.keys(VERSIONED_TEXT_FIELDS);
 
@@ -61,7 +45,9 @@ const KEEP_IMAGE: Record<ImageFieldKey, number> = { cover: 10, gallery: 30, desc
 /** computed_sync = ระบบเขียนช่องคำนวณ (Platform Description) ให้ตรงสูตร — lib/parent-computed-sync-server */
 export type VersionSource = "master_edit" | "gallery_delete" | "description_image_remove" | "restore" | "gallery_add" | "description_image_add" | "computed_sync"
   /** ai_connect = Claude/Codex บันทึกตรงผ่านประตู ERP · ai_draft = หัวหน้ากดใช้ร่างที่ AI เขียน (lib/ai-drafts-server) */
-  | "ai_connect" | "ai_draft";
+  | "ai_connect" | "ai_draft"
+  /** bulk_edit = แก้หลายรายการ (master-v2 bulk-update) · price_edit = แท็บราคา (ทีละช่อง/ทั้งรุ่น) · quotation = ราคาจากใบเสนอราคาของใบออกแบบ */
+  | "bulk_edit" | "price_edit" | "quotation";
 /** ผู้แก้ + งานที่เป็นต้นเหตุ (แก้จากในงาน Creative โหมดใหม่ → การ์ดงานสรุปสิ่งที่แก้ได้เอง) */
 export type VersionActor = { actorId?: string | null; actorName?: string | null; taskId?: string | null; subtaskId?: string | null };
 
@@ -141,6 +127,24 @@ export async function captureFieldVersions(
   }
 }
 
+/**
+ * จดเวอร์ชันหลายแถวพร้อมกัน (แก้หลายรายการ · ตั้งราคาทั้งรุ่น) — before = ค่าเดิมของแถว (อ่านก่อน update) · patch = ค่าที่ตั้ง
+ * จดเฉพาะช่องในทะเบียน (lib/history-fields) ที่เปลี่ยนจริง · best-effort เหมือน captureFieldVersions
+ */
+export async function captureRowsVersions(
+  admin: Admin,
+  args: { table: string; rows: { id: string; before: Record<string, unknown> | undefined; patch: Record<string, unknown> }[]; source: VersionSource; meta?: Record<string, unknown> } & VersionActor,
+): Promise<number> {
+  let n = 0;
+  for (const r of args.rows) {
+    if (!r.before) continue;
+    const changes = diffVersionedFields(args.table, r.before, r.patch);
+    if (!changes.length) continue;
+    n += await captureFieldVersions(admin, { ...args, id: r.id, changes });
+  }
+  return n;
+}
+
 /** จดรูปที่ถูกลบ/เอาออก (เรียกหลังลบสำเร็จ แต่ "ก่อน" เช็ก/ย้ายไฟล์เข้าถัง → ไฟล์จะถูกเก็บไว้) */
 export async function captureImageVersion(
   admin: Admin,
@@ -211,7 +215,9 @@ export type RecordVersion = {
   old_value: unknown; new_value: unknown; r2_key: string | null; image_url: string | null;
   source: string | null; task_id: string | null; actor_name: string | null; changed_at: string;
   /** แก้รอบเดียวกัน (เช่น Claude บันทึก 3 ช่องพร้อมกัน) → ปุ่ม "ย้อนทั้งรอบ" · via = ช่องทาง (Claude Code / Codex) */
-  round?: string | null; via?: string | null; old_label?: string | null;
+  round?: string | null; via?: string | null; old_label?: string | null; new_label?: string | null;
+  /** รายการไหน (โหมดหลายรายการ เช่น ราคา SKU ทั้งรุ่น) */
+  entity_id?: string;
 };
 
 // เท่ากับ maxItems ของแกลเลอรีสินค้าในตัวแก้สินค้ากลาง — Parent 10 รูป (2026-12-01) · SKU 9 รูป
@@ -343,18 +349,22 @@ export async function restoreVersion(admin: Admin, versionId: string, actor: Ver
 }
 
 /** รายการเวอร์ชันของสินค้า (ใหม่ → เก่า) — fieldKey ว่าง = ทุกช่อง */
-export async function listVersions(admin: Admin, table: string, id: string, opts?: { fieldKey?: string | null; limit?: number }): Promise<RecordVersion[]> {
+export async function listVersions(admin: Admin, table: string, id: string | string[], opts?: { fieldKey?: string | null; fieldKeys?: string[] | null; limit?: number }): Promise<RecordVersion[]> {
   let q = admin.from(TABLE)
-    .select("id, kind, field_key, old_value, new_value, r2_key, source, task_id, actor_name, changed_at, meta")
-    .eq("entity_type", table).eq("entity_id", id).not("field_key", "is", null)
+    .select("id, entity_id, kind, field_key, old_value, new_value, r2_key, source, task_id, actor_name, changed_at, meta")
+    .eq("entity_type", table).not("field_key", "is", null)
     .order("changed_at", { ascending: false }).limit(Math.min(Math.max(opts?.limit ?? 100, 1), 300));
-  if (opts?.fieldKey) q = q.eq("field_key", opts.fieldKey);
+  // id เป็นลิสต์ = หลายรายการพร้อมกัน (ประวัติราคา SKU ทั้งรุ่น) · fieldKeys = หลายช่อง (ไทย + อังกฤษ ของช่องเดียวกัน)
+  q = Array.isArray(id) ? q.in("entity_id", id.length ? id : ["00000000-0000-0000-0000-000000000000"]) : q.eq("entity_id", id);
+  if (opts?.fieldKeys?.length) q = q.in("field_key", opts.fieldKeys);
+  else if (opts?.fieldKey) q = q.eq("field_key", opts.fieldKey);
   const { data, error } = await q;
   if (error) throw new Error(error.message);
   return ((data ?? []) as (Omit<RecordVersion, "image_url" | "round" | "via"> & { meta?: Record<string, unknown> | null })[]).map(({ meta, ...r }) => ({
     ...r, image_url: r.r2_key ? r2ImageUrl(r.r2_key) : null,
     round: typeof meta?.round === "string" ? meta.round : null, via: typeof meta?.via === "string" ? meta.via : null,
     old_label: typeof meta?.old_label === "string" ? meta.old_label : null,
+    new_label: typeof meta?.new_label === "string" ? meta.new_label : null,
   }));
 }
 

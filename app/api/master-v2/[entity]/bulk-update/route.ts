@@ -24,6 +24,7 @@ import { guardApi } from "@/lib/api-auth";
 import { getFieldAccess } from "@/lib/field-permissions";
 import { isGeneratedColumn, generatedHint } from "@/lib/generated-columns";
 import { syncComputedAfterSave } from "@/lib/parent-computed-sync-server";
+import { captureRowsVersions, versionedColumnsIn } from "@/lib/record-versions";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -41,6 +42,20 @@ async function snapshotRows(admin: Admin, table: string, ids: string[]): Promise
   const out = new Map<string, Record<string, unknown>>();
   for (let i = 0; i < ids.length; i += 100) {
     const { data } = await admin.from(table).select("*").in("id", ids.slice(i, i + 100));
+    for (const r of (data ?? []) as unknown as Record<string, unknown>[]) out.set(String(r.id), r);
+  }
+  return out;
+}
+
+/** แก้ไม่เกินเท่านี้ → จดเวอร์ชันรายช่อง (ปุ่มประวัติ · ชื่อ/คำอธิบาย/ราคา SKU — lib/history-fields) ด้วย */
+const PER_ROW_VERSION_MAX = 500;
+/** ค่าเดิมเฉพาะช่องที่มีประวัติ (เบากว่าอ่านทั้งแถว) — ว่าง = ไม่มีช่องที่ต้องจด หรือแถวเยอะเกิน */
+async function versionSnap(admin: Admin, table: string, ids: string[], changes: Record<string, unknown>): Promise<Map<string, Record<string, unknown>> | null> {
+  const cols = versionedColumnsIn(table, changes);
+  if (!cols.length || ids.length > PER_ROW_VERSION_MAX) return null;
+  const out = new Map<string, Record<string, unknown>>();
+  for (let i = 0; i < ids.length; i += 100) {
+    const { data } = await admin.from(table).select(["id", ...cols].join(",")).in("id", ids.slice(i, i + 100));
     for (const r of (data ?? []) as unknown as Record<string, unknown>[]) out.set(String(r.id), r);
   }
   return out;
@@ -131,6 +146,7 @@ export async function POST(
     const rowAudits: AuditEntry[] = [];
     let affected2 = 0;
     for (const g of groups.values()) {
+      const vsnap = await versionSnap(admin2, cfg.table, g.ids, g.changes);
       for (let i = 0; i < g.ids.length; i += 500) {
         const chunk = g.ids.slice(i, i + 500);
         const { error } = await admin2.from(cfg.table).update(g.changes).in("id", chunk);
@@ -140,6 +156,8 @@ export async function POST(
         }
         affected2 += chunk.length;
         if (snap) rowAudits.push(...perRowEntries(cfg.table, entity, snap, chunk, g.changes, user.id, actorName2));
+        if (vsnap) await captureRowsVersions(admin2, { table: cfg.table, source: "bulk_edit", actorId: user.id, actorName: actorName2, meta: { via: "แก้หลายรายการ" },
+          rows: chunk.map((id) => ({ id, before: vsnap.get(id), patch: g.changes })) });
       }
     }
     if (rowAudits.length) await writeAuditMany(admin2, rowAudits);
@@ -182,6 +200,7 @@ export async function POST(
   // 2) update ทีละ batch ตาม id (แก้ไม่เยอะ → อ่านค่าเดิมไว้ทำประวัติรายแถว)
   const actorName = body.actor ?? user.email ?? null;
   const snap = ids.length <= PER_ROW_AUDIT_MAX ? await snapshotRows(admin, cfg.table, ids) : null;
+  const vsnap = await versionSnap(admin, cfg.table, ids, changes);
   const rowAudits: AuditEntry[] = [];
   let affected = 0;
   for (let i = 0; i < ids.length; i += 500) {
@@ -193,6 +212,8 @@ export async function POST(
     }
     affected += chunk.length;
     if (snap) rowAudits.push(...perRowEntries(cfg.table, entity, snap, chunk, changes, user.id, actorName));
+    if (vsnap) await captureRowsVersions(admin, { table: cfg.table, source: "bulk_edit", actorId: user.id, actorName, meta: { via: "แก้หลายรายการ" },
+      rows: chunk.map((id) => ({ id, before: vsnap.get(id), patch: changes })) });
   }
 
   // 3) audit (ของกลาง — ลง audit_logs, ไม่ throw) · รายแถว + แถวสรุป

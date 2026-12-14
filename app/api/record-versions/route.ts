@@ -3,7 +3,9 @@
  *
  * GET  /api/record-versions?entity_type=parent_skus_v2&entity_id=<uuid>[&field_key=description][&limit=100]
  *      → { versions: (RecordVersion & { is_current })[], current: { field_key → ค่าปัจจุบัน } } เรียงใหม่ → เก่า
- *      guard products.view
+ *      guard products.view · field_keys=a,b = หลายช่อง (ปุ่มประวัติรายช่อง components/field-history)
+ * GET  /api/record-versions?entity_type=skus_v2&parent_id=<uuid>&field_keys=list_price → ประวัติราคาทุก SKU ของรุ่น + labels {id→code}
+ *      ช่องที่ตำแหน่งนี้มองไม่เห็น (สิทธิ์ระดับช่อง เช่น ราคา) = ไม่คืนประวัติ
  * GET  /api/record-versions?task_id=<uuid>[&subtask_id=<uuid>] → { changes: TaskChange[] } สิ่งที่แก้ในงานนี้ (ทุกสินค้า) · guard tasks.view
  * POST /api/record-versions  { version_id }  → ย้อนกลับ/กู้คืนเวอร์ชันนั้น (ค่าปัจจุบันถูกจดเป็นเวอร์ชันใหม่ ย้อนกลับได้อีก)
  *      guard products.edit + สิทธิ์ระดับฟิลด์ (ฟิลด์ที่ role นี้แก้ไม่ได้ → 403) · audit version_restore
@@ -44,13 +46,39 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const entityType = (sp.get("entity_type") ?? "").trim();
   const entityId = (sp.get("entity_id") ?? "").trim();
   const fieldKey = (sp.get("field_key") ?? "").trim();
+  // field_keys=a,b → หลายช่องพร้อมกัน (ปุ่มประวัติรายช่อง: ไทย + อังกฤษ ของช่องเดียวกัน)
+  const fieldKeys = (sp.get("field_keys") ?? "").split(",").map((x) => x.trim()).filter(Boolean).slice(0, 10);
+  const parentId = (sp.get("parent_id") ?? "").trim();
   if (!VERSIONED_TABLES.includes(entityType)) return NextResponse.json({ error: "entity_type ไม่รองรับ" }, { status: 400 });
-  if (!UUID.test(entityId)) return NextResponse.json({ error: "entity_id ไม่ถูกต้อง" }, { status: 400 });
   if (fieldKey && !FIELD.test(fieldKey)) return NextResponse.json({ error: "field_key ไม่ถูกต้อง" }, { status: 400 });
+  if (fieldKeys.some((k) => !FIELD.test(k))) return NextResponse.json({ error: "field_keys ไม่ถูกต้อง" }, { status: 400 });
+  // 🏷️ SKU ทั้งรุ่น (ประวัติราคาในแท็บราคา) — ?entity_type=skus_v2&parent_id=<parent>&field_keys=list_price
+  if (entityType === "skus_v2" && parentId) {
+    if (!UUID.test(parentId)) return NextResponse.json({ error: "parent_id ไม่ถูกต้อง" }, { status: 400 });
+    try {
+      const admin = supabaseAdmin();
+      const access = await getFieldAccess(request, admin, entityType);
+      const hidden = new Set(access.hiddenCols);
+      const keys = (fieldKeys.length ? fieldKeys : fieldKey ? [fieldKey] : []).filter((k) => !hidden.has(k));
+      if (!keys.length) return NextResponse.json({ versions: [], labels: {}, error: null });   // มองไม่เห็นช่องนี้ = ไม่มีประวัติให้ดู
+      const { data: kids, error: kErr } = await admin.from("skus_v2").select(["id", "code", ...keys].join(",")).eq("parent_sku_id", parentId).limit(500);
+      if (kErr) throw new Error(kErr.message);
+      const rows = (kids ?? []) as unknown as ({ id: string; code: string } & Record<string, unknown>)[];
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      const list = await listVersions(admin, entityType, rows.map((r) => r.id), { fieldKeys: keys, limit: Number(sp.get("limit")) || 200 });
+      const norm = (v: unknown) => (v == null || String(v).trim() === "" ? null : String(v));
+      const versions = list.filter((v) => v.kind === "field")
+        .map((v) => ({ ...v, is_current: norm(v.old_value) === norm(byId.get(v.entity_id ?? "")?.[v.field_key]) }));
+      return NextResponse.json({ versions, labels: Object.fromEntries(rows.map((r) => [r.id, r.code])), error: null });
+    } catch (e) {
+      return NextResponse.json({ error: "โหลดประวัติไม่สำเร็จ กรุณาลองใหม่", detail: e instanceof Error ? e.message : null }, { status: 500 });
+    }
+  }
+  if (!UUID.test(entityId)) return NextResponse.json({ error: "entity_id ไม่ถูกต้อง" }, { status: 400 });
   try {
     const admin = supabaseAdmin();
     const [list, cur, access] = await Promise.all([
-      listVersions(admin, entityType, entityId, { fieldKey: fieldKey || null, limit: Number(sp.get("limit")) || 100 }),
+      listVersions(admin, entityType, entityId, { fieldKey: fieldKey || null, fieldKeys, limit: Number(sp.get("limit")) || 100 }),
       loadCurrentState(admin, entityType, entityId),
       getFieldAccess(request, admin, entityType),
     ]);

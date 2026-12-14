@@ -1592,9 +1592,12 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
       <span className="inline-flex flex-col items-end leading-tight" title={iss.map((i) => `${i.label} ${i.len}/${i.limit}`).join(" · ")}>
         <span>{fit}{rest && <span className="bg-rose-100 text-rose-700 rounded">{rest}</span>}</span>
         {/* ตัวนับแยกต่อร้าน (เจ้าของเลือก 2026-12-14 ข้อ 1) — แต่ละร้านนับแบบของตัวเอง (Shopee ไม่นับสระบน/ล่าง·วรรณยุกต์ · Lazada นับทุกตัว) */}
-        <span className="flex flex-wrap justify-end gap-x-1.5 text-[10px]">
-          {iss.map((i) => <span key={i.code} className={i.over > 0 ? "text-rose-600 font-medium" : "text-slate-400"}>{i.label} {i.len}/{i.limit}</span>)}
-        </span>
+        {/* ปกติซ่อน (ชี้ที่ชื่อดูตัวเลขทุกร้าน) · โชว์เฉพาะร้านที่เกินเพดาน สีแดง (เจ้าของเลือก 2026-12-14 รอบ 2) */}
+        {iss.some((i) => i.over > 0) && (
+          <span className="flex flex-wrap justify-end gap-x-1.5 text-[10px]">
+            {iss.filter((i) => i.over > 0).map((i) => <span key={i.code} className="text-rose-600 font-medium">{tr(`${i.label} เกิน ${i.over}`, `${i.label} ${i.over} over`)} ({i.len}/{i.limit})</span>)}
+          </span>
+        )}
       </span>
     );
   };

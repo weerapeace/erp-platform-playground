@@ -10,6 +10,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
 import { writeAudit } from "@/lib/audit";
+import { captureFieldVersions } from "@/lib/record-versions";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -32,6 +33,11 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const brow = before as Record<string, unknown>;
   const { error } = await admin.from("skus_v2").update({ [field]: price }).eq("id", sku_id);
   if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+  // 🕘 ประวัติราคารายช่อง (ปุ่มประวัติในแท็บราคา · lib/history-fields)
+  const oldV = brow[field] == null ? null : String(brow[field]);
+  const newV = price == null ? null : String(price);
+  if (oldV !== newV) await captureFieldVersions(admin, { table: "skus_v2", id: sku_id, source: "price_edit", actorId: user?.id ?? null, actorName: user?.email ?? null,
+    changes: [{ kind: "field", field_key: field, old_value: oldV, new_value: newV }], meta: { via: "แท็บราคา" } });
   await writeAudit(admin, { action: "update", entityType: "sku_price", entityId: sku_id, actorId: user?.id ?? null, actorName: user?.email ?? null, metadata: { field, old: brow[field] ?? null, new: price, source: "platform_manager_inline", parent_sku_id: (brow.parent_sku_id as string) ?? null, sku_code: (brow.code as string) ?? null } });
   return NextResponse.json({ ok: true, price, field, error: null });
 }

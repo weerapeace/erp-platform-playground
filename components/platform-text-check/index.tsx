@@ -2,7 +2,8 @@
 /**
  * ตัวเช็กข้อความต่อร้าน (ของกลาง) — ป้ายนับตัวอักษร "แต่ละร้าน" + ระบายส่วนที่ล้น + สัญลักษณ์ที่ร้านไม่รับ + คำต้องห้าม
  * เจ้าของเลือก 2026-12-14 · กติกา = lib/platform-text-rules (เก็บ ui_config · ตั้งได้ในป๊อป TextRulesModal · ย้อนกลับได้)
- *   <PlatformTextCheck text kind="title" lang="th" />  ใต้ช่อง Name Platform (TH/EN) ของลิ้นชักสินค้า
+ *   <PlatformTextCheck text kind="title" lang="th" part="badge" />  ข้างชื่อช่อง Name Platform (TH/EN) ของลิ้นชักสินค้า · part="marks" ใต้ช่อง (ระบายส่วนล้น)
+ *   ปกติซ่อนเป็นไอคอน ✓ (ชี้ดูตัวเลข) · เกิน/สัญลักษณ์ไม่รับ/คำต้องห้าม = ป้ายแดง/เหลืองเด่น (เจ้าของเลือก 2026-12-14)
  *   useTextRules()  ใช้ในตาราง SKU ลูก (เช็กชื่อสีทีละแถว) — โหลดครั้งเดียวต่อหน้า
  * ห้ามใช้: เป็นตัวกันตอนส่งขึ้นร้าน (ตัวส่งแต่ละร้านตรวจเองอีกชั้น) — อันนี้เตือนอย่างเดียว ไม่บล็อกการบันทึก
  */
@@ -16,7 +17,7 @@ import { useToast } from "@/components/toast";
 import { usePermission } from "@/components/auth";
 import { findBannedWords, type BannedWord } from "@/lib/banned-words";
 import {
-  PLATFORM_TEXT_RULES_KEY, DEFAULT_TEXT_RULES, normalizeTextRules, checkShopText, splitAtLimit, tightestOver, suggestShortOption, type ShopTextRule,
+  PLATFORM_TEXT_RULES_KEY, DEFAULT_TEXT_RULES, normalizeTextRules, checkShopText, splitAtLimit, tightestOver, suggestShortOption, type ShopTextRule, type TextIssue,
 } from "@/lib/platform-text-rules";
 
 // ── โหลดกติกา + คำต้องห้าม ครั้งเดียวต่อหน้า (หลายช่องใช้ร่วมกัน) ──
@@ -81,12 +82,27 @@ function MarkedText({ text, code, limit, bad }: { text: string; code: string; li
   return <>{mark(fit, "a")}{rest && <span className="bg-rose-100 text-rose-700 rounded">{mark(rest, "b")}</span>}</>;
 }
 
-export function PlatformTextCheck({ text, kind = "title", lang = "th", compact = false }: {
+/** สรุปทุกร้านเป็นข้อความเดียว (ไว้ใส่ tooltip ของไอคอน) */
+function summaryOf(issues: TextIssue[], t: (th: string, en: string) => string): string {
+  return issues.map((i) => {
+    const over = i.limit > 0 && i.len > i.limit;
+    const head = `${over || i.bad.length ? "✗" : "✓"} ${i.label} ${i.len}${i.limit ? `/${i.limit}` : ""}`;
+    return `${head}${over ? t(` (เกิน ${i.len - i.limit})`, ` (${i.len - i.limit} over)`) : ""}${i.bad.length ? t(` · ไม่รับ ${i.bad.join(" ")}`, ` · doesn't accept ${i.bad.join(" ")}`) : ""}`;
+  }).join("\n");
+}
+
+/**
+ * ตัวเช็กข้อความต่อร้าน — ปกติ "ซ่อน" (เจ้าของเลือก 2026-12-14): พอดีทุกร้าน = ไอคอน ✓ เล็ก ชี้ดูตัวเลขทุกร้าน · กดเปิดตั้งค่า
+ * มีปัญหา = ป้ายเด่นเฉพาะร้านที่เกิน (แดง) / สัญลักษณ์ที่ร้านไม่รับ (เหลือง) / คำต้องห้าม — ไม่ต้องชี้ก็เห็น
+ *   part="badge" = ไอคอน/ป้าย (วางข้างชื่อช่อง) · part="marks" = ข้อความระบายส่วนล้น (ใต้ช่อง · โชว์เฉพาะตอนมีปัญหา) · ไม่ส่ง = ทั้งสองแบบซ้อนกัน
+ */
+export function PlatformTextCheck({ text, kind = "title", lang = "th", compact = false, part }: {
   text: string;
   kind?: "title" | "option";
   lang?: "th" | "en";
-  /** true = ป้ายอย่างเดียว ไม่โชว์ข้อความระบายสี */
+  /** true = ไม่โชว์ข้อความระบายสี */
   compact?: boolean;
+  part?: "badge" | "marks";
 }) {
   const t = useT();
   const { rules } = useTextRules();
@@ -99,30 +115,34 @@ export function PlatformTextCheck({ text, kind = "title", lang = "th", compact =
   if (!s || !issues.length) return null;
   const tight = tightestOver(issues);
   const badAll = [...new Set(issues.flatMap((i) => i.bad))];
-  const showText = !compact && (!!tight || badAll.length > 0);
-  return (
-    <div className="mt-1 space-y-1" onClick={(e) => e.stopPropagation()}>
-      {showText && (
-        <div className="text-[12px] leading-relaxed text-slate-600 px-2 py-1 rounded border border-slate-100 bg-white break-words">
-          <MarkedText text={s} code={tight?.code ?? issues[0].code} limit={tight?.limit ?? 0} bad={badAll} />
-        </div>
-      )}
-      <div className="flex flex-wrap items-center gap-1">
-        {issues.map((i) => <ShopCountChip key={i.code} label={i.label} len={i.len} limit={i.limit} bad={i.bad} />)}
-        {hits.map((h) => (
-          <span key={h.word} className={`inline-flex items-center gap-1 h-6 px-2 rounded-full border text-[11px] ${h.kind === "ban" ? "bg-rose-50 border-rose-200 text-rose-700" : "bg-amber-50 border-amber-200 text-amber-800"}`}
-            title={h.suggestion ? t(`แนะนำ: ${h.suggestion}`, `Suggested: ${h.suggestion}`) : undefined}>
-            <Icon name="warning" size={11} />{h.kind === "ban" ? t("คำต้องห้าม", "Banned word") : t("คำไม่อยากใช้", "Word to avoid")}: {h.word}
-          </span>
-        ))}
-        <button type="button" onClick={(e) => { e.preventDefault(); setSetOpen(true); }} title={t("ตั้งเพดาน/สัญลักษณ์ต่อร้าน", "Shop limits and symbols")}
-          className="h-6 w-6 inline-flex items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-600">
-          <Icon name="settings" size={12} />
-        </button>
-      </div>
-      {setOpen && <TextRulesModal onClose={() => setSetOpen(false)} />}
+  const problem = !!tight || badAll.length > 0 || hits.length > 0;
+  const marks = !compact && (!!tight || badAll.length > 0) ? (
+    <div className="text-[12px] leading-relaxed text-slate-600 px-2 py-1 rounded border border-slate-100 bg-white break-words">
+      <MarkedText text={s} code={tight?.code ?? issues[0].code} limit={tight?.limit ?? 0} bad={badAll} />
     </div>
+  ) : null;
+  if (part === "marks") return marks ? <div className="mt-1" onClick={(e) => e.stopPropagation()}>{marks}</div> : null;
+  const tip = summaryOf(issues, t);
+  const badge = (
+    <span className="inline-flex flex-wrap items-center gap-1 align-middle" onClick={(e) => e.stopPropagation()}>
+      <button type="button" onClick={(e) => { e.preventDefault(); setSetOpen(true); }}
+        title={`${problem ? t("ตัวอักษรต่อร้าน", "Characters per shop") : t("พอดีทุกร้าน", "Fits every shop")}\n${tip}\n${t("กดเพื่อตั้งเพดาน/สัญลักษณ์ต่อร้าน", "Click to set shop limits and symbols")}`}
+        aria-label={problem ? t("ตัวอักษรต่อร้าน มีร้านที่ไม่ผ่าน", "Characters per shop: some shops fail") : t("ตัวอักษรพอดีทุกร้าน", "Characters fit every shop")}
+        className={`ml-1 inline-flex h-5 w-5 items-center justify-center rounded-full ${problem ? "text-rose-500 hover:bg-rose-50" : "text-emerald-600 hover:bg-emerald-50"}`}>
+        <Icon name={problem ? "info-circle" : "check"} size={12} />
+      </button>
+      {issues.filter((i) => (i.limit > 0 && i.len > i.limit) || i.bad.length > 0).map((i) => <ShopCountChip key={i.code} label={i.label} len={i.len} limit={i.limit} bad={i.bad} />)}
+      {hits.map((h) => (
+        <span key={h.word} className={`inline-flex items-center gap-1 h-6 px-2 rounded-full border text-[11px] ${h.kind === "ban" ? "bg-rose-50 border-rose-200 text-rose-700" : "bg-amber-50 border-amber-200 text-amber-800"}`}
+          title={h.suggestion ? t(`แนะนำ: ${h.suggestion}`, `Suggested: ${h.suggestion}`) : undefined}>
+          <Icon name="warning" size={11} />{h.kind === "ban" ? t("คำต้องห้าม", "Banned word") : t("คำไม่อยากใช้", "Word to avoid")}: {h.word}
+        </span>
+      ))}
+      {setOpen && <TextRulesModal onClose={() => setSetOpen(false)} />}
+    </span>
   );
+  if (part === "badge") return badge;
+  return <div className="mt-1 space-y-1">{marks}{badge}</div>;
 }
 
 /** ป๊อปตั้งค่า เพดานชื่อสินค้า / ชื่อสี / สัญลักษณ์ต้องห้าม / ใช้ชื่อ EN — ต่อร้าน (แก้ได้ · ย้อนกลับได้ · ลบร้านที่เพิ่มเองได้) */

@@ -58,6 +58,7 @@ import { buildImportSchemaFromRegistry } from "@/lib/import";
 import { useToast } from "@/components/toast";
 import { useT } from "@/components/i18n";
 import { tr, getLang } from "@/lib/lang";
+import { hasFieldHistory } from "@/lib/history-fields";
 import { parentSkuExtraTabs, parentSkuPngSlots, parentSkuToolbarExtra } from "./parent-sku-extra-tabs";
 import { resolveDefault, evaluateCondition } from "@/lib/field-helpers";
 import { computeField, formatComputed, type ComputeFormat } from "@/lib/formula";
@@ -93,6 +94,8 @@ const ParentDescriptionImages = dynamic(() => import("@/components/parent-descri
 const ProductSampleImages = dynamic(() => import("@/components/sample-images/product-samples").then((m) => m.ProductSampleImages), { ssr: false });
 // 🕘 ประวัติเวอร์ชันของสินค้า (Parent/SKU) — ดู/เทียบ/ย้อนกลับ (ของกลาง components/record-versions · lib/record-versions)
 const RecordVersionsPanel = dynamic(() => import("@/components/record-versions").then((m) => m.RecordVersionsPanel), { ssr: false });
+// 🕘 ไอคอนประวัติรายช่อง (ข้างชื่อช่องที่ระบบจดประวัติ — lib/history-fields)
+const FieldHistoryButton = dynamic(() => import("@/components/field-history").then((m) => m.FieldHistoryButton), { ssr: false });
 // 📝 ร่างจาก AI (Claude/Codex) รอตรวจ — โหลดเฉพาะ Parent SKU ที่บันทึกแล้ว · ไม่มีร่าง = ไม่แสดงอะไร (components/ai-draft-review)
 const AiDraftReview = dynamic(() => import("@/components/ai-draft-review").then((m) => m.AiDraftReview), { ssr: false });
 const VERSIONED_ENTITIES = new Set(["parent_skus_v2", "skus_v2"]);
@@ -3833,7 +3836,26 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
             const kind = String((vf.uiStyle as Record<string, unknown> | undefined)?.text_check ?? "") || (vf.key === "name_platform" || vf.key === "name_platform_en" ? "title" : "");
             if (kind !== "title" && kind !== "option") continue;
             const val = vf.type === "computed" && vf.textCompute ? (computedTextValue(vf.textCompute, form, vf.textComputeCfg) ?? "") : String(form[vf.key] ?? "");
-            visibleFields[i] = { ...vf, belowAddon: <PlatformTextCheck text={val} kind={kind} lang={/_en$/.test(vf.key) ? "en" : "th"} compact={drawerMode === "view"} /> };
+            // ปกติซ่อน = ไอคอน ✓ เล็กข้างชื่อช่อง (ชี้ดูตัวเลขทุกร้าน) · เกินเพดาน/สัญลักษณ์ไม่รับ/คำต้องห้าม = ป้ายเด่นข้างชื่อ + ระบายส่วนล้นใต้ช่อง (เจ้าของเลือก 2026-12-14)
+            const lang = /_en$/.test(vf.key) ? "en" : "th";
+            visibleFields[i] = { ...vf,
+              labelAddon: <>{vf.labelAddon}<PlatformTextCheck text={val} kind={kind} lang={lang} part="badge" /></>,
+              belowAddon: drawerMode === "view" ? undefined : <PlatformTextCheck text={val} kind={kind} lang={lang} part="marks" /> };
+          }
+          // 🕘 ไอคอนประวัติรายช่อง (ของกลาง components/field-history) — ทุกช่องในทะเบียน lib/history-fields · ปิดรายช่อง ui_style.history = false
+          //   รวมไทย + ภาษาอื่นของช่องเดียวกันในป๊อปเดียว · โหมดคู่ (ไทย|อังกฤษ) โชว์ที่ช่องไทยอันเดียว
+          const histEntity = config.mediaGallery?.entityType && VERSIONED_ENTITIES.has(config.mediaGallery.entityType) ? config.mediaGallery.entityType : null;
+          if (histEntity && editingId) {
+            for (let i = 0; i < visibleFields.length; i++) {
+              const vf = visibleFields[i];
+              if ((vf.uiStyle as Record<string, unknown> | undefined)?.history === false) continue;
+              if (twoCol && enKeys.has(vf.key)) continue;
+              const base = enKeys.has(vf.key) ? baseVisible.find((x) => LANG_ORDER.some((l) => langPair(x, l) === vf.key)) ?? vf : vf;
+              const keys = [base.key, ...LANG_ORDER.map((l) => langPair(base, l)).filter(Boolean)].filter((k) => hasFieldHistory(histEntity, k));
+              if (!keys.length) continue;
+              visibleFields[i] = { ...vf, labelAddon: <>{vf.labelAddon}<FieldHistoryButton entityType={histEntity} entityId={String(editingId)} fieldKeys={keys}
+                title={base.label} canRestore={canEdit && drawerMode === "view"} onRestored={async () => { await reloadRecord(); }} /></> };
+            }
           }
           const hasCover = !!effectiveFields.find(f => f.key === "cover_image_r2_key");
           // ปุ่มลบรูป (เฉพาะตอนดู + มีสิทธิ์แก้ + มีรูป) — โผล่ตอน hover

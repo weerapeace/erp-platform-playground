@@ -2366,6 +2366,14 @@ export const SHARED_PARTS: SharedPart[] = [
     when: "กล่องประวัติของรายการ หรือหน้าประวัติทั้งระบบ",
     doc: "audit-log.md",
   },
+  {
+    key: "field-history", label: "ไอคอนประวัติรายช่อง", code: "FieldHistoryButton", category: "system",
+    source: { path: "components/field-history" },
+    what: "ไอคอนเล็กข้างชื่อช่อง กดแล้วเห็น ใครแก้ · เมื่อไหร่ · ก่อน → หลัง (ไทย + อังกฤษในป๊อปเดียว · ข้อความยาวระบายคำที่หาย/เพิ่ม) + ปุ่ม \"ใช้ค่านี้\" ย้อนกลับ (ย้อนแล้วย้อนอีกได้) · โหมดทั้งรุ่น (parentId) = ราคา SKU ลูกทุกตัว กรองตาม SKU · ข้อมูลจากระบบเก็บเวอร์ชันกลาง lib/record-versions (entity_field_history) · ช่องไหนมีไอคอน = ทะเบียน lib/history-fields · ราคาซ่อนตามสิทธิ์ระดับช่องที่ API",
+    when: "อยากให้ดูประวัติของช่องเดียว — ตัวแก้สินค้ากลาง (MasterCRUD) เสียบให้เองทุกช่องในทะเบียน (ปิดรายช่อง ui_style.history = false) · หัวคอลัมน์ราคาในแท็บราคา",
+    notWhen: "ประวัติทั้งรายการ/รูป → RecordVersionsPanel · ประวัติทั้งระบบ → ActivityFeed · ช่องที่ยังไม่จดเวอร์ชัน → เพิ่มในทะเบียน lib/history-fields ก่อน (ไม่ใช่ทำประวัติใหม่)",
+    doc: "record-versions.md",
+  },
 
   // สถานะหน้าจอ
   {
