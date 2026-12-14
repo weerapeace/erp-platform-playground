@@ -34,7 +34,7 @@ import { Spinner } from "@/components/spinner";
 import { useTickCatalog } from "@/components/tick-list-field";
 import { MaterialQuickPick } from "@/components/material-quick-pick";
 import type { MaterialRow } from "@/lib/product-materials";
-import { ProductInfoStep, initialInfo, type ProductInfo } from "@/components/ai-product-detail/product-info-step";
+import { ProductInfoStep, CentralCategoryChoice, initialInfo, type CatSuggest, type ProductInfo } from "@/components/ai-product-detail/product-info-step";
 import { DraftEditor, newLine, usableLines, type ColorFix, type DraftDoc } from "@/components/ai-product-detail/draft-editor";
 import {
   ANSWER_NO, ANSWER_UNSURE, ANSWER_YES, DESC_MIN_LINES, FALLBACK_POPUP_DEFAULTS, WRITE_STYLES, answerForAi, cleanPopupDefaults, fillFromPhoto, joinLines, normalizeQuestionTypes,
@@ -68,6 +68,7 @@ type Result = {
   image_count?: number; questions?: string[]; questions_en?: string[]; question_types?: QuestionType[]; suggestions?: string[]; rules_used?: string[]; examples_used?: string[];
   name_th?: string; name_en?: string; introduction?: string; introduction_en?: string;
   lines?: { th: string; en: string }[]; photo?: PhotoRead | null; sku_colors?: SkuColorFix[]; desc_short_reason?: string;
+  platform_category?: CatSuggest | null;
 };
 
 const isBlank = (v: unknown) => {
@@ -962,6 +963,7 @@ export function AiProductDetailModal({
   type SkuRow = { id: string; code: string; color_th: string | null; color: string | null; list_price: number | null; fake_price: number | null };
   const [skuRows, setSkuRows] = useState<SkuRow[]>([]);
   const [info, setInfoState] = useState<ProductInfo>(() => initialInfo(current, []));
+  const [catSuggest, setCatSuggest] = useState<CatSuggest | null>(null);   // หมวดกลางที่ AI เสนอรอบล่าสุด
   const priceInit = useRef({ sale: info.sale_price, fake: info.fake_price });
   const infoTouched = useRef(false);
   const setInfo = (fn: (p: ProductInfo) => ProductInfo) => { infoTouched.current = true; setInfoState(fn); };
@@ -1191,6 +1193,10 @@ export function AiProductDetailModal({
       setDocs((p) => [...p, next]); setVer(docs.length);
       setShortReason(String(data.desc_short_reason ?? ""));
       setColorFixes((data.sku_colors ?? []).map((c) => ({ ...c, on: true })));
+      // หมวดกลาง: ช่องยังว่าง + AI มั่นใจ = เติมให้เลย · ไม่มั่นใจ = โชว์ 3 ตัวเลือกให้กด (เจ้าของสั่ง 2026-12-14)
+      const pc = data.platform_category ?? null;
+      setCatSuggest(pc && !info.platform_category_id ? pc : null);
+      if (pc && pc.confident && !info.platform_category_id) setInfo((p) => ({ ...p, platform_category_id: pc.id }));
       // AI ดูจากรูป → เติมเฉพาะช่องว่าง · ช่องที่มีค่าแล้วแต่ AI เห็นต่าง = เตือนเหลือง
       const ph = data.photo ?? null;
       setPhoto(ph);
@@ -1270,7 +1276,7 @@ export function AiProductDetailModal({
       for (const [k, v, f] of textOut) if (pickFields.includes(f) && v && v !== String(current[k] ?? "").trim()) out[k] = v;
     }
     // ขั้นข้อมูลสินค้า (ราคาเขียนกลับเฉพาะที่แก้เอง)
-    for (const [k, v] of [["brand_id", info.brand_id], ["collection_id", info.collection_id], ["model_name", info.model_name.trim()]] as const) if (v !== curStr(k)) out[k] = v || null;
+    for (const [k, v] of [["brand_id", info.brand_id], ["collection_id", info.collection_id], ["model_name", info.model_name.trim()], ["platform_category_id", info.platform_category_id]] as const) if (v !== curStr(k)) out[k] = v || null;
     if (info.model_name.trim() && info.model_name.trim() !== curStr("model_name_en")) out.model_name_en = info.model_name.trim();
     if (canPrice && info.sale_price.trim() !== priceInit.current.sale) out.sale_price = info.sale_price.trim() || null;
     if (canPrice && info.fake_price.trim() !== priceInit.current.fake) out.fake_price = info.fake_price.trim() || null;
@@ -1791,7 +1797,7 @@ export function AiProductDetailModal({
 
             {/* ② ข้อมูลสินค้า — ส่วนจุดเด่นเดิมกางเมื่อติ๊ก "ใส่จุดเด่นเอง" */}
             {step === 1 && (
-              <ProductInfoStep info={info} setInfo={setInfo} current={current} setup={setup} saveSetup={saveSetup} canTpl={canTpl} canPrice={canPrice}
+              <ProductInfoStep catSuggest={catSuggest} info={info} setInfo={setInfo} current={current} setup={setup} saveSetup={saveSetup} canTpl={canTpl} canPrice={canPrice}
                 ownHighlights={ownHighlights} setOwnHighlights={setOwnHighlights} highlights={<>
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-[12.5px] font-semibold text-slate-700 flex-1 min-w-0">
@@ -2023,6 +2029,7 @@ export function AiProductDetailModal({
                       : t("ยังขาดข้อมูลที่จำเป็นในขั้นที่มีจุดแดง — กรอกให้ครบก่อน", "Fill the steps with a red dot first")}
                   </p>
                 )}
+                {docs.length > 0 && <CentralCategoryChoice suggest={catSuggest} value={info.platform_category_id} onPick={(id) => setInfo((p) => ({ ...p, platform_category_id: id }))} />}
                 {docs.length > 0 && (
                   <DraftEditor brandId={info.brand_id || brandId || null} current={current} docs={docs} ver={Math.min(ver, docs.length - 1)} setDocs={setDocs} setVer={setVer}
                     colorFixes={colorFixes} setColorFixes={setColorFixes} partBody={baseBody} onRedoAll={(h) => void run({ hint: h })} busyAll={loading}

@@ -295,7 +295,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   // ════════ ร่างเต็ม ════════
   // รูป (ย่อก่อนส่ง) · รูปที่ผู้ใช้ติ๊กเอาออก = ข้ามแล้วเติมรูปถัดไป
   const skip = new Set((Array.isArray(body.skip_keys) ? body.skip_keys : []).map((k) => String(k)).slice(0, 40));
-  const [keys, colorRows, exampleRows] = await Promise.all([
+  const [keys, colorRows, exampleRows, catRows] = await Promise.all([
     parentImageKeys(admin, parentId, (p.cover_image_r2_key as string | null) ?? null, MAX_IMG + skip.size).then((ks) => ks.filter((k) => !skip.has(k)).slice(0, MAX_IMG)),
     body.colors
       ? admin.from("skus_v2").select("id, code, color_th, color").eq("parent_sku_id", parentId).not("is_active", "is", false).order("code").limit(200)
@@ -305,6 +305,9 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       ? admin.from("parent_skus_v2").select("code, name_th, introduction, description").ilike("code", `${codeParts(p.code)?.prefix}%`).not("description", "is", null).limit(300)
         .then((r) => previousModels(String(p.code ?? ""), ((r.data ?? []) as { code: string | null; name_th: string | null; introduction: string | null; description: string | null }[]), 10))
       : Promise.resolve([] as { code: string | null; name_th: string | null; introduction: string | null; description: string | null }[]),
+    // หมวดกลางสำหรับลงขาย — ให้ AI เลือกจากรายการที่มีจริงเสมอ (เจ้าของสั่ง 2026-12-14) · ส่งเป็นเลขลำดับ (ประหยัด token + จับคู่กลับแน่นอน)
+    admin.from("platform_central_categories").select("id, name, name_en").not("is_active", "is", false).order("sort_order").limit(200)
+      .then((r) => (r.data ?? []) as { id: string; name: string; name_en: string | null }[]),
   ]);
   const images = keys.length ? await imagesToDataUrls(keys, { maxSide: IMG_SIDE }) : [];
 
@@ -315,6 +318,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     `"desc_th":["บรรทัด Description ภาษาไทย ข้อละ 1 เรื่อง"],"desc_en":["ฉบับอังกฤษ เรียงตรงกับ desc_th"],"desc_short_reason":"ถ้าเขียนได้ไม่ถึงขั้นต่ำ บอกเหตุผลสั้น ๆ ไม่งั้นเว้นว่าง",`,
     ...(photoOn ? [`"photo":{"materials":["วัสดุ"],"materials_en":["material"],"size_length_cm":ตัวเลขหรือ null,"size_height_cm":ตัวเลขหรือ null,"size_thickness_cm":ตัวเลขหรือ null,"weight_g":ตัวเลขหรือ null,"size_from":"written|estimate|none","odd_size":true/false,"has_strap":true/false/null,"has_handle":true/false/null,"strap_drop_cm":ตัวเลขหรือ null,"strap_drop_max_cm":ตัวเลขหรือ null,"handle_drop_cm":ตัวเลขหรือ null,"pieces":"ของในชุด","pattern":"ลาย/สีหลัก","source":"อ่านมาจากรูปไหน"},`] : []),
     ...(colorRows.length ? [`"sku_colors":[{"code":"รหัส SKU","th":"ชื่อสีภาษาไทย","en":"English colour name"}],`] : []),
+    ...(catRows.length ? [`"platform_category":{"no":เลขหมวดที่ตรงที่สุด,"confident":true/false,"alternatives":[เลขหมวดสำรองอีก 2 ตัว]},`] : []),
     `"questions":["คำถามภาษาไทยที่อยากถามผู้ใช้ ถ้าไม่แน่ใจ (สูงสุด 5 ข้อ)"],"questions_en":["คำถามชุดเดียวกันฉบับอังกฤษ"],`,
     `"question_types":[{"type":"yesno|number|text","unit":"หน่วยภาษาไทย ถ้า type=number เช่น ซม.","unit_en":"unit เช่น cm"}],`,
     `"suggestions":["สิ่งที่ควรเติมข้อมูลในระบบ (สูงสุด 5 ข้อ)"]}`,
@@ -329,6 +333,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     ...shape, "",
     ...ruleBlock,
     ...(photoOn ? ["", PHOTO_READ_RULES] : []),
+    ...(catRows.length ? ["", "หมวดกลางสำหรับลงขาย: เลือก 1 หมวดจากรายการนี้เสมอ (ห้ามตอบหมวดนอกรายการ ห้ามเว้นว่าง) · ดูจากรูป + ชื่อ + ประเภทสินค้า · ไม่มั่นใจ = confident:false แล้วใส่หมวดใกล้เคียงอีก 2 ตัวใน alternatives",
+      catRows.map((c, i) => `${i + 1}. ${c.name}${c.name_en ? ` (${c.name_en})` : ""}`).join("\n")] : []),
     ...(colorRows.length ? ["", "สี SKU: แปลชื่อสีให้ฝั่งที่ขาด (ไทย ↔ อังกฤษ) ใช้คำที่ร้านค้าออนไลน์ไทยใช้จริง เช่น Navy → กรมท่า · แดง → Red · คงฝั่งที่มีอยู่ไว้ตามเดิม ใส่ใน sku_colors ทุกรหัสที่ให้มา"] : []),
     "",
     "กติกาเรื่องคำถาม: เขียนข้อความให้ครบทุกช่องก่อนเสมอ ห้ามรอคำตอบ · ส่วนที่ไม่แน่ใจให้เขียนแบบกลาง ๆ · ไม่มีอะไรต้องถาม = []",
@@ -389,6 +395,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     desc_short_reason: str("desc_short_reason", 200),
     photo: photoOn ? normalizePhotoRead(out.photo) : null,
     sku_colors: applySkuColorTranslations(colorRows, out.sku_colors),
+    platform_category: pickCentralCategory(out.platform_category, catRows),
     image_count: images.length,
     examples_used: exampleRows.map((r) => r.code).filter(Boolean),
     model,
@@ -485,4 +492,17 @@ async function sizesOnly(request: NextRequest, admin: ReturnType<typeof supabase
   const sizes = r && r.size_from !== "none" ? { size_length_cm: r.size_length_cm, size_height_cm: r.size_height_cm, size_thickness_cm: r.size_thickness_cm, weight_g: r.weight_g } : null;
   const strap = r ? { has_strap: r.has_strap, has_handle: r.has_handle, strap_drop_cm: r.strap_drop_cm, strap_drop_max_cm: r.strap_drop_max_cm, handle_drop_cm: r.handle_drop_cm } : null;
   return NextResponse.json({ data: { strap, sizes, size_source: String(so.source ?? "").trim().slice(0, 200) || (sizes ? "" : "ไม่พบตัวเลขในรูป"), image_count: images.length }, error: null });
+}
+
+/** หมวดกลางที่ AI เลือก (เลขลำดับ) → id จริง · เลขนอกรายการ = ทิ้ง · ไม่มีตัวหลัก = เลื่อนตัวสำรองขึ้นมาแต่ถือว่า "ไม่มั่นใจ" */
+function pickCentralCategory(raw: unknown, cats: { id: string; name: string; name_en: string | null }[]): { id: string; confident: boolean; alternatives: string[] } | null {
+  if (!raw || typeof raw !== "object" || !cats.length) return null;
+  const o = raw as { no?: unknown; confident?: unknown; alternatives?: unknown };
+  const at = (v: unknown) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n >= 1 && n <= cats.length ? cats[n - 1].id : null; };
+  const main = at(o.no);
+  const alts = (Array.isArray(o.alternatives) ? o.alternatives : []).map(at).filter((x): x is string => !!x && x !== main);
+  const uniq = [...new Set(alts)].slice(0, 3);
+  if (main) return { id: main, confident: o.confident !== false, alternatives: uniq };
+  if (uniq.length) return { id: uniq[0], confident: false, alternatives: uniq.slice(1) };
+  return null;
 }

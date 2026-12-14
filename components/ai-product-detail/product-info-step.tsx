@@ -9,7 +9,8 @@
 // ============================================================
 
 import { useEffect, useState } from "react";
-import { useT } from "@/components/i18n";
+import { useLang, useT } from "@/components/i18n";
+import { CentralCategoryPicker, centralCatLabel } from "@/components/central-category-picker";
 import { RelationPicker } from "@/components/relation-picker";
 import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
@@ -24,7 +25,41 @@ export type ProductInfo = {
   sale_price: string; fake_price: string;
   warranty: string;
   size_description_id: string; special_description_id: string;
+  /** หมวดกลางสำหรับลงขาย (platform_central_categories) — ว่างไว้ได้ AI เลือกให้ตอนร่าง (2026-12-14) */
+  platform_category_id: string;
 };
+
+/** หมวดกลางที่ AI เสนอ (จาก /api/ai/product-detail) */
+export type CatSuggest = { id: string; confident: boolean; alternatives: string[] };
+
+/** ตัวเลือกหมวดกลางที่ AI เสนอเมื่อ "ไม่มั่นใจ" — กดเลือก 1 จาก 3 (เจ้าของเลือก 2026-12-14 ข้อ 4) */
+export function CentralCategoryChoice({ suggest, value, onPick }: { suggest: CatSuggest | null; value: string; onPick: (id: string) => void }) {
+  const t = useT();
+  const { lang } = useLang();
+  const [cats, setCats] = useState<{ id: string; name: string; name_en?: string | null }[]>([]);
+  useEffect(() => {
+    if (!suggest || suggest.confident) return;
+    apiFetch("/api/platform-central-categories").then((r) => r.json()).then((j) => setCats((j.data ?? []) as { id: string; name: string; name_en?: string | null }[])).catch(() => setCats([]));
+  }, [suggest]);
+  if (!suggest || suggest.confident) return null;
+  const ids = [suggest.id, ...suggest.alternatives].slice(0, 3);
+  const named = ids.map((id) => cats.find((c) => c.id === id)).filter((c): c is { id: string; name: string; name_en?: string | null } => !!c);
+  if (!named.length) return null;
+  return (
+    <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
+      <p className="text-[12px] text-amber-800 mb-1.5">{t("AI ไม่แน่ใจหมวดกลางสำหรับลงขาย — กดเลือกหมวดที่ถูก", "AI isn't sure about the central listing category — pick the right one")}</p>
+      <div className="flex flex-wrap gap-1.5">
+        {named.map((c) => {
+          const on = value === c.id;
+          return <button key={c.id} type="button" onClick={() => onPick(c.id)}
+            className={`h-7 px-2.5 text-[12px] rounded-full border ${on ? "bg-indigo-50 border-indigo-300 text-indigo-700 font-medium" : "bg-white border-amber-300 text-slate-700 hover:bg-amber-100"}`}>
+            {on ? "✓ " : ""}{centralCatLabel(c, lang === "en" ? "en" : "th")}
+          </button>;
+        })}
+      </div>
+    </div>
+  );
+}
 
 const BRAND_CFG = { target_table: "brands", target_label_field: "name", target_module_key: "brands", target_search_fields: ["name"] };
 const COLL_CFG = { target_table: "collections", target_label_field: "name", target_module_key: "collections", target_search_fields: ["name"], allow_create: true };
@@ -103,7 +138,9 @@ function RefPickNew({ entity, value, onChange }: { entity: string; value: string
   );
 }
 
-export function ProductInfoStep({ info, setInfo, current, setup, saveSetup, canTpl, canPrice, ownHighlights, setOwnHighlights, highlights }: {
+export function ProductInfoStep({ info, setInfo, current, setup, saveSetup, canTpl, canPrice, ownHighlights, setOwnHighlights, highlights, catSuggest = null }: {
+  /** หมวดกลางที่ AI เสนอรอบล่าสุด (ไม่มั่นใจ = โชว์ตัวเลือกให้กด) */
+  catSuggest?: CatSuggest | null;
   info: ProductInfo;
   setInfo: (fn: (p: ProductInfo) => ProductInfo) => void;
   current: Record<string, unknown>;
@@ -118,6 +155,7 @@ export function ProductInfoStep({ info, setInfo, current, setup, saveSetup, canT
   highlights: React.ReactNode;
 }) {
   const t = useT();
+  const { lang } = useLang();
   const set = <K extends keyof ProductInfo>(k: K, v: ProductInfo[K]) => setInfo((p) => ({ ...p, [k]: v }));
   const label = "block text-[12px] font-medium text-slate-600 mb-1";
   const sale = Number(info.sale_price), fake = Number(info.fake_price);
@@ -156,6 +194,13 @@ export function ProductInfoStep({ info, setInfo, current, setup, saveSetup, canT
             </p>
           </div>
         </div>
+      </Section>
+
+      <Section title={t("หมวดกลางสำหรับลงขาย", "Central listing category")}>
+        <CentralCategoryPicker value={info.platform_category_id || null} onChange={(id) => set("platform_category_id", id ?? "")}
+          showMap={false} lang={lang === "en" ? "en" : "th"} placeholder={t("— ว่างไว้ได้ AI เลือกให้ตอนร่าง —", "— Leave empty, AI picks one while drafting —")} />
+        <CentralCategoryChoice suggest={catSuggest} value={info.platform_category_id} onPick={(id) => set("platform_category_id", id)} />
+        <p className="text-[11px] text-slate-400">{t("ใช้ตอนลงขายทุกร้าน + เช็กลิสต์รูป · AI เลือกจากรายการหมวดที่มีจริงเท่านั้น", "Used for every shop listing + the photo checklist · AI only picks from the real category list")}</p>
       </Section>
 
       <Section title={t("ราคา & ประกัน", "Price & warranty")} badge={warrantyMiss ? <span className="w-1.5 h-1.5 rounded-full bg-rose-500" /> : null}>
@@ -219,5 +264,6 @@ export function initialInfo(current: Record<string, unknown>, skuPrices: { list_
     fake_price: s("fake_price") || minOf("fake_price"),
     warranty: s("warranty"),
     size_description_id: s("size_description_id"), special_description_id: s("special_description_id"),
+    platform_category_id: s("platform_category_id"),
   };
 }
