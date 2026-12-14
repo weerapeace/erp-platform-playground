@@ -167,7 +167,7 @@ export function PartEditModal({ row, onClose, onSaved }: { row: AvatarPartRow; o
             <div className="flex flex-wrap gap-1.5">
               {([[null, t("แบบเดิม", "Classic")], ["key", t("ให้คนเปลี่ยนสีได้ (สีคีย์)", "Recolourable (key colours)")], ["finished", t("ชุดสำเร็จ (เปลี่ยนแค่ผิว)", "Finished colours (skin only)")]] as const).map(([k, l]) => (
                 <button key={k ?? "classic"} type="button" aria-pressed={cmode === k} onClick={() => {
-                  setCmode(k);
+                  setCmode(k); if (k === "finished" && row.category === "outfit") setFullBody(true);
                   if (k && sess) { const lz = keepBack(autoZonesFor(sess.e.local.data, row.category === "hair" ? "hair" : "cloth", k, sess.e.local.width), sess.e.lz); const e = { ...sess.e, lz }; const c = compose(e); setSess({ ...sess, e }); setZonesInit(c.zones); setZones(c.zones); }
                 }} className={`h-8 rounded-full px-3 text-xs ${cmode === k ? "bg-blue-600 text-white" : "border border-slate-300"}`}>{l}</button>
               ))}

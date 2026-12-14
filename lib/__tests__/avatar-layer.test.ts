@@ -29,6 +29,22 @@ describe("per-part draw layer", () => {
     const c = normalizeAvatar({ g: "f", outfit: "u-onesie" }, extra);
     expect(keys(avatarDrawOrder(c, extra)).slice(0, 2)).toEqual(["outfit", "base"]);
   });
+  it("full-body outfit preview keeps the default hair on top and draws only one outfit", () => {
+    // ตัวอย่างตอนอัปโหลด: ชุดทับตัวทั้งหมด (u-preview) + ผมตั้งต้น → ผมต้องอยู่ · ชุดเดิมไม่ถูกวาดซ้อน
+    for (const cm of [undefined, "finished" as const]) {
+      const extra = [part("u-preview", "outfit", undefined, { fb: true, g: "f", ...(cm ? { cm } : {}) })];
+      const c = normalizeAvatar({ g: "f", outfit: "u-preview" }, extra);
+      expect(c.outfit).toBe("u-preview");
+      expect(c.hair).not.toBe("");
+      const ks = keys(avatarDrawOrder(c, extra));
+      expect(ks).toEqual(["outfit", "base", "eyes", "brows", "mouth", "facc", "hair", "held", "hat"]);
+      expect(ks.filter((k) => k === "outfit")).toHaveLength(1);
+      expect(ks.indexOf("hair")).toBeGreaterThan(ks.indexOf("base"));
+    }
+    // ใส่หมวดผิดเป็นผม = ผมหาย + ชุดตั้งต้นกลับมา (อาการที่เจ้าของเจอ) — ต้องเป็นชิ้นหมวดชุดเท่านั้น
+    const wrong = [part("u-preview", "hair", undefined, { g: "f" })];
+    expect(normalizeAvatar({ g: "f", outfit: "u-preview" }, wrong).outfit).not.toBe("u-preview");
+  });
   it("back-layer pixels draw first, the rest stays in place", () => {
     const extra = [part("u-veil", "hat")];
     const c = normalizeAvatar({ g: "f", hat: "u-veil" }, extra);

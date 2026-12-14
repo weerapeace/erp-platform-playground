@@ -300,7 +300,7 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
               {([[null, t("แบบเดิม (ระบบเดาสี)", "Classic (colors guessed)"), t("วาดเทา ๆ ตาม prompt เดิม", "Grey drawing, as before")],
                 ["key", t("ให้คนเปลี่ยนสีได้", "Recolourable (key colours)"), t("AI วาดด้วยสีคีย์ เทา/ฟ้า/ม่วงชมพู/พีช → แยกโซนสี 1/2/3 + ผิว ให้เอง", "AI draws in key colours (grey/cyan/magenta/peach); zones 1/2/3 and skin are built for you")],
                 ["finished", t("ชุดสำเร็จ (เปลี่ยนแค่ผิว)", "Finished colours (skin only)"), t("สีจริงครบ ผิวที่โผล่เปลี่ยนตามตัวละคร ไม่มีแถวสีในตัวแต่ง", "Full final colours; only visible skin follows the character")]] as const).map(([k, l, d]) => (
-                <button key={k ?? "classic"} type="button" onClick={() => setOpt({ cmode: k })} aria-pressed={cmode === k}
+                <button key={k ?? "classic"} type="button" onClick={() => { setOpt({ cmode: k }); if (k === "finished" && cat === "outfit" && it && !it.fullBody) q.update(it.id, { fullBody: true }); }} aria-pressed={cmode === k}
                   className={`block w-full rounded-lg border px-2.5 py-1.5 text-left text-xs ${cmode === k ? "border-blue-500 bg-blue-50 text-blue-800" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`}>
                   <span className="font-medium">{l}</span><span className="block text-[10px] text-slate-500">{d}</span>
                 </button>

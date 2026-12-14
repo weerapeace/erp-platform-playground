@@ -233,7 +233,7 @@ export function usePartQueue(defaults: QDefaults) {
   const blank = (over: Partial<QItem>): QItem => {
     const last = itemsRef.current[itemsRef.current.length - 1];
     const d = last ? { cat: last.cat, g: last.g, uni: last.uni, solid: last.solid, clipHair: last.clipHair, cmode: last.cmode, tags: last.tags, so: last.so } : defaults;
-    return { id: newId(), fileA: null, fileB: null, variant: "a", ...d, dark: ZONE_DARK_DEFAULT, fullBody: false, nameTh: "", nameEn: "", a: null, aBusy: false, aErr: false, b: null, bBusy: false, bErr: false, sent: false, sending: false, err: null, naming: false, ...over };
+    return { id: newId(), fileA: null, fileB: null, variant: "a", ...d, dark: ZONE_DARK_DEFAULT, fullBody: d.cat === "outfit" && d.cmode === "finished", nameTh: "", nameEn: "", a: null, aBusy: false, aErr: false, b: null, bBusy: false, bErr: false, sent: false, sending: false, err: null, naming: false, ...over };
   };
   /** เพิ่มหลายรูปเข้าคิว · kind = ช่องที่วาง (A รูปมีตัว / B เฉพาะชิ้น) · คืนจำนวนที่เพิ่ม */
   const addFiles = (files: File[], kind: Kind = "a") => {
