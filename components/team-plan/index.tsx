@@ -18,6 +18,7 @@ import {
 } from "@dnd-kit/core";
 import { useAuth } from "@/components/auth";
 import { useToast } from "@/components/toast";
+import { tr } from "@/lib/lang";
 import { Icon } from "@/components/icon";
 import { EmptyState, ErrorState, LoadingState } from "@/components/state-views";
 import { RecordChecklistChip, WhoChip } from "@/components/record-tasks/checklist";
@@ -183,6 +184,11 @@ export function TeamPlanBoard({ initialItemId, initialView }: { initialItemId?: 
           <button type="button" role="tab" aria-selected={view === "calendar"} data-split-href="/calendar?cal=all" title="ไปปฏิทินรวม (งานทีม · Task · คอนเทนต์ · ผลิต · ใบงาน · บิล) · Ctrl+คลิก = เปิดข้างขวา (แบ่งจอ)" className={seg(view === "calendar")} onClick={() => { if (typeof window !== "undefined" && window.self === window.top) window.location.assign("/calendar?cal=all"); else pickView("calendar"); }}><Icon name="calendar" /> ปฏิทิน</button>
           <button type="button" role="tab" aria-selected={view === "board"} data-split-href="/tasks/plan?view=board" className={seg(view === "board")} onClick={() => pickView("board")} title="กระดานวางงานคู่กับใบงาน / SKU / งาน / คอนเทนต์ · ลากเส้นผูกงาน · Ctrl+คลิก = เปิดข้างขวา (แบ่งจอ)"><Icon name="magnet" /> กระดาน</button>
         </div>
+        {/* 🗺 แคนวาสวางแผน Workflow — แผนงานชุดเดียวกัน (เจ้าของเลือก 2026-12-14 รอบ 3 ข้อ 6) */}
+        <a href="/tasks/workflow" className="inline-flex h-8 items-center gap-1 rounded-lg border border-violet-200 bg-violet-50 px-2.5 text-xs text-violet-800 hover:bg-violet-100"
+          title={tr("วางแผนงานบนผังขั้นงาน + คนรับผิดชอบ (แผนงานชุดเดียวกับหน้านี้)", "Plan on the workflow map with owners (same plan items as this page)")}>
+          <Icon value="i:map" size={13} /> {tr("แคนวาส Workflow", "Workflow canvas")}
+        </a>
         <div className="inline-flex overflow-hidden rounded-lg border border-slate-200">
           <button type="button" className={seg(scope === "all")} onClick={() => { scopePref.setView("all"); void scopePref.saveDefault("all"); }}>ทั้งทีม</button>
           <button type="button" className={seg(scope === "me")} onClick={() => { scopePref.setView("me"); void scopePref.saveDefault("me"); }}>ของฉัน</button>

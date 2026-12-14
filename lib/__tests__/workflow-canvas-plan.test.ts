@@ -13,7 +13,7 @@ describe("workflow planning canvas — crew + links", () => {
     expect(lay.crew.map((c) => c.id)).toEqual([A, B]);
     expect(lay.crew[0].name).toBe("ดาว");
     expect(lay.crew[1].name).toBe("—");
-    expect(lay.crew[1].x).toBe(0);
+    expect(lay.crew[1].x).toBe(-50);
     expect(lay.links).toEqual([{ p: A, k: "doing", role: "main" }, { p: B, k: "review", role: "backup" }]);
   });
   it("old saved layouts (no crew/links) still load", () => {
@@ -55,5 +55,39 @@ describe("workflow planning canvas — plan items per step", () => {
     expect(planTargetOf(mk([], "/tasks/workflow?flow=task"), "workflow_step", ids)).toBe("task:");
     expect(planTargetOf(mk([{ kind: "workflow_step", id: "post:doing" }], null), "workflow_step", ids)).toBeNull();
     expect(planTargetOf(mk([{ kind: "sku", id: "x" }], "/master/skus"), "workflow_step", ids)).toBeNull();
+  });
+});
+
+import { wfMoveFrame, wfNearestBox, wfInFrame, WF_LIMIT } from "@/lib/workflow-canvas";
+
+describe("workflow planning canvas — infinite + cards + frames", () => {
+  it("keeps negative / far positions (no edge) and clamps only at the limit", () => {
+    const lay = cleanWfLayout({ pos: { a: { x: -500, y: 3000 } }, crew: [{ id: A, name: "A", x: -20, y: 99999 }] });
+    expect(lay.pos.a).toEqual({ x: -500, y: 3000 });
+    expect(lay.crew[0].y).toBe(WF_LIMIT);
+  });
+  it("cleans plan cards (uuid, dedup) and frames (size, color, title)", () => {
+    const lay = cleanWfLayout({
+      cards: [{ id: A.toUpperCase(), x: 1, y: 2 }, { id: A, x: 9, y: 9 }, { id: "nope", x: 0, y: 0 }],
+      frames: [{ id: "f1", x: 0, y: 0, w: 10, h: 99999, title: "  ฝ่าย   กราฟิก ", color: "pink" }, { id: "f1", x: 0, y: 0, w: 300, h: 300 }],
+    });
+    expect(lay.cards).toEqual([{ id: A, x: 1, y: 2 }]);
+    expect(lay.frames).toEqual([{ id: "f1", x: 0, y: 0, w: 160, h: 6000, title: "ฝ่าย กราฟิก", color: "slate" }]);
+  });
+  it("moves a frame with everything inside it, leaves the rest", () => {
+    const lay = { ...EMPTY_WF_LAYOUT, pos: { a: { x: 10, y: 10 } }, crew: [{ id: A, name: "A", x: 20, y: 20 }, { id: B, name: "B", x: 900, y: 900 }],
+      cards: [{ id: A, x: 30, y: 200 }], frames: [{ id: "f", x: 0, y: 0, w: 400, h: 400, title: "", color: "slate" as const }] };
+    const next = wfMoveFrame(lay, "f", 100, 50, ["a", "b"], (k) => lay.pos[k as "a"] ?? { x: 2000, y: 2000 });
+    expect(next.pos).toEqual({ a: { x: 110, y: 60 } });
+    expect(next.crew.map((c) => [c.x, c.y])).toEqual([[120, 70], [900, 900]]);
+    expect(next.cards[0]).toEqual({ id: A, x: 130, y: 250 });
+    expect(next.frames[0]).toMatchObject({ x: 100, y: 50 });
+    expect(wfInFrame(next.frames[0], 110, 60, 136, 82)).toBe(true);
+  });
+  it("finds the step a card was dropped near (or none)", () => {
+    const pos = { doing: { x: 0, y: 0 }, review: { x: 600, y: 0 } };
+    expect(wfNearestBox({ x: 10, y: 120 }, pos)).toBe("doing");
+    expect(wfNearestBox({ x: 560, y: 10 }, pos)).toBe("review");
+    expect(wfNearestBox({ x: 260, y: 600 }, pos)).toBeNull();
   });
 });

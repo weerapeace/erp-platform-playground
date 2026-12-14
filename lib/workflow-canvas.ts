@@ -13,12 +13,22 @@ export type WfCrew = { id: string; name: string; x: number; y: number };
 export const WF_LINK_ROLES = ["main", "backup"] as const;
 export type WfLinkRole = (typeof WF_LINK_ROLES)[number];
 export type WfLink = { p: string; k: string; role: WfLinkRole };
-export type WfLayout = { pos: Record<string, WfPoint>; icons: Record<string, string>; notes: WfNote[]; crew: WfCrew[]; links: WfLink[] };
-export const EMPTY_WF_LAYOUT: WfLayout = { pos: {}, icons: {}, notes: [], crew: [], links: [] };
+/** 📋 การ์ดแผนงานบนแคนวาส (เจ้าของเลือก 2026-12-14 รอบ 3 แบบ A ข้อ 2) — id = id แผนงานทีม (erp_record_tasks) · เก็บแค่ตำแหน่ง ข้อมูลการ์ดสดจากแผนงานเสมอ */
+export type WfCard = { id: string; x: number; y: number };
+/** 🔲 กรอบจัดกลุ่ม (ข้อ 5) — ลากหัวกรอบ = ของข้างในย้ายตาม */
+export const WF_FRAME_COLORS = ["slate", "violet", "sky", "emerald", "amber", "rose"] as const;
+export type WfFrameColor = (typeof WF_FRAME_COLORS)[number];
+export type WfFrame = { id: string; x: number; y: number; w: number; h: number; title: string; color: WfFrameColor };
+export type WfLayout = { pos: Record<string, WfPoint>; icons: Record<string, string>; notes: WfNote[]; crew: WfCrew[]; links: WfLink[]; cards: WfCard[]; frames: WfFrame[] };
+export const EMPTY_WF_LAYOUT: WfLayout = { pos: {}, icons: {}, notes: [], crew: [], links: [], cards: [], frames: [] };
 
-/** ขนาดโลก (พิกัดแคนวาส) */
+/** ขนาดโลก (พิกัดแคนวาส) — แคนวาสไม่มีขอบ (เจ้าของสั่ง 2026-12-14): พิกัดติดลบได้ · ไกลสุด ±WF_LIMIT */
 export const WF_BOX = { w: 136, h: 82 };
-export const WF_WORLD = { w: 2400, h: 1400 };
+export const WF_LIMIT = 10000;
+export const WF_WORLD = { w: WF_LIMIT, h: WF_LIMIT };
+export const WF_CARD = { w: 168, h: 54 };
+export const WF_CARD_MAX = 300;
+export const WF_FRAME_MAX = 40;
 export const WF_NOTE_MAX = 60;
 export const WF_CREW_MAX = 60;
 export const WF_LINK_MAX = 300;
@@ -39,7 +49,7 @@ export function cleanWfLayout(v: unknown): WfLayout {
   const pos: Record<string, WfPoint> = {};
   for (const [k, p] of Object.entries((o.pos && typeof o.pos === "object" ? o.pos : {}) as Record<string, unknown>)) {
     if (!KEY_RE.test(k) || !p || typeof p !== "object") continue;
-    const x = num((p as WfPoint).x, 0, WF_WORLD.w - WF_BOX.w), y = num((p as WfPoint).y, 0, WF_WORLD.h - WF_BOX.h);
+    const x = num((p as WfPoint).x, -WF_LIMIT, WF_LIMIT), y = num((p as WfPoint).y, -WF_LIMIT, WF_LIMIT);
     if (x !== null && y !== null) pos[k] = { x, y };
   }
   const icons: Record<string, string> = {};
@@ -51,7 +61,7 @@ export function cleanWfLayout(v: unknown): WfLayout {
     if (!n || typeof n !== "object" || notes.length >= WF_NOTE_MAX) continue;
     const r = n as Record<string, unknown>;
     const id = typeof r.id === "string" && KEY_RE.test(r.id) ? r.id : null;
-    const x = num(r.x, 0, WF_WORLD.w - 80), y = num(r.y, 0, WF_WORLD.h - 40);
+    const x = num(r.x, -WF_LIMIT, WF_LIMIT), y = num(r.y, -WF_LIMIT, WF_LIMIT);
     if (!id || x === null || y === null) continue;
     const color = (WF_NOTE_COLORS as readonly string[]).includes(String(r.color)) ? (r.color as WfNoteColor) : "amber";
     const w = num(r.w, 100, 420);
@@ -62,7 +72,7 @@ export function cleanWfLayout(v: unknown): WfLayout {
     if (!c || typeof c !== "object" || crew.length >= WF_CREW_MAX) continue;
     const r = c as Record<string, unknown>;
     const id = typeof r.id === "string" && UUID_RE.test(r.id) ? r.id.toLowerCase() : null;
-    const x = num(r.x, 0, WF_WORLD.w - WF_CREW.w), y = num(r.y, 0, WF_WORLD.h - WF_CREW.h);
+    const x = num(r.x, -WF_LIMIT, WF_LIMIT), y = num(r.y, -WF_LIMIT, WF_LIMIT);
     if (!id || seenCrew.has(id) || x === null || y === null) continue;
     seenCrew.add(id); crew.push({ id, name: String(r.name ?? "").trim().slice(0, 60) || "—", x, y });
   }
@@ -74,7 +84,55 @@ export function cleanWfLayout(v: unknown): WfLayout {
     if (!seenCrew.has(p) || !KEY_RE.test(k) || seenLink.has(`${p}>${k}`)) continue;
     seenLink.add(`${p}>${k}`); links.push({ p, k, role: r.role === "backup" ? "backup" : "main" });
   }
-  return { pos, icons, notes, crew, links };
+  const cards: WfCard[] = [], seenCard = new Set<string>();
+  for (const c of Array.isArray(o.cards) ? o.cards : []) {
+    if (!c || typeof c !== "object" || cards.length >= WF_CARD_MAX) continue;
+    const r = c as Record<string, unknown>;
+    const id = typeof r.id === "string" && UUID_RE.test(r.id) ? r.id.toLowerCase() : null;
+    const x = num(r.x, -WF_LIMIT, WF_LIMIT), y = num(r.y, -WF_LIMIT, WF_LIMIT);
+    if (!id || seenCard.has(id) || x === null || y === null) continue;
+    seenCard.add(id); cards.push({ id, x, y });
+  }
+  const frames: WfFrame[] = [];
+  for (const f of Array.isArray(o.frames) ? o.frames : []) {
+    if (!f || typeof f !== "object" || frames.length >= WF_FRAME_MAX) continue;
+    const r = f as Record<string, unknown>;
+    const id = typeof r.id === "string" && KEY_RE.test(r.id) ? r.id : null;
+    const x = num(r.x, -WF_LIMIT, WF_LIMIT), y = num(r.y, -WF_LIMIT, WF_LIMIT), w = num(r.w, 160, 6000), h = num(r.h, 100, 6000);
+    if (!id || x === null || y === null || w === null || h === null || frames.some((z) => z.id === id)) continue;
+    const color = (WF_FRAME_COLORS as readonly string[]).includes(String(r.color)) ? (r.color as WfFrameColor) : "slate";
+    frames.push({ id, x, y, w, h, title: String(r.title ?? "").replace(/\s+/g, " ").trim().slice(0, 60), color });
+  }
+  return { pos, icons, notes, crew, links, cards, frames };
+}
+
+/** ของที่อยู่ในกรอบ (จุดกลางอยู่ในกรอบ) — ใช้ตอนลากกรอบให้ของข้างในย้ายตาม */
+export function wfInFrame(f: Pick<WfFrame, "x" | "y" | "w" | "h">, x: number, y: number, w: number, h: number): boolean {
+  const cx = x + w / 2, cy = y + h / 2;
+  return cx >= f.x && cx <= f.x + f.w && cy >= f.y && cy <= f.y + f.h;
+}
+/** ย้ายกรอบ + ของข้างใน (กล่อง · โน้ต · คน · การ์ด) ไป dx,dy — posOf = ตำแหน่งกล่องปัจจุบัน (รวมค่าเริ่มต้น) */
+export function wfMoveFrame(lay: WfLayout, id: string, dx: number, dy: number, keys: string[], posOf: (k: string) => WfPoint): WfLayout {
+  const f = lay.frames.find((z) => z.id === id); if (!f || (!dx && !dy)) return lay;
+  const pos = { ...lay.pos };
+  for (const k of keys) { const p = posOf(k); if (wfInFrame(f, p.x, p.y, WF_BOX.w, WF_BOX.h)) pos[k] = { x: p.x + dx, y: p.y + dy }; }
+  const mv = <T extends WfPoint>(list: T[], w: number, h: number, wOf?: (t: T) => number) => list.map((t) => (wfInFrame(f, t.x, t.y, wOf ? wOf(t) : w, h) ? { ...t, x: t.x + dx, y: t.y + dy } : t));
+  return {
+    ...lay, pos,
+    notes: mv(lay.notes, 180, 60, (n) => n.w ?? 180), crew: mv(lay.crew, WF_CREW.w, WF_CREW.h), cards: mv(lay.cards, WF_CARD.w, WF_CARD.h),
+    frames: lay.frames.map((z) => (z.id === id ? { ...z, x: z.x + dx, y: z.y + dy } : z)),
+  };
+}
+/** กล่องที่การ์ดวางใกล้สุด (ระยะจากขอบกล่อง ≤ near) — วางการ์ดใกล้กล่อง = ผูกกับขั้นนั้น · ไม่มี = null */
+export function wfNearestBox(card: WfPoint, pos: Record<string, WfPoint>, near = 70): string | null {
+  const cx = card.x + WF_CARD.w / 2, cy = card.y + WF_CARD.h / 2;
+  let best: string | null = null, bd = Infinity;
+  for (const [k, p] of Object.entries(pos)) {
+    const dx = Math.max(p.x - cx, 0, cx - (p.x + WF_BOX.w)), dy = Math.max(p.y - cy, 0, cy - (p.y + WF_BOX.h));
+    const d = Math.hypot(dx, dy);
+    if (d <= near && d < bd) { bd = d; best = k; }
+  }
+  return best;
 }
 
 /** ผูก/เลิกผูกคนกับกล่อง (มีอยู่แล้ว = เอาออก) */
@@ -95,7 +153,7 @@ export function wfAutoCrew(lay: WfLayout, peopleAt: Record<string, { id: string;
     list.filter((x) => UUID_RE.test(x.id) && !have.has(x.id.toLowerCase())).forEach((x, i) => {
       if (crew.length >= WF_CREW_MAX) return;
       const id = x.id.toLowerCase(); have.add(id);
-      crew.push({ id, name: x.name.slice(0, 60) || "—", x: Math.max(0, Math.min(WF_WORLD.w - WF_CREW.w, p.x + i * (WF_CREW.w + 4))), y: Math.min(WF_WORLD.h - WF_CREW.h, p.y + WF_BOX.h + 40) });
+      crew.push({ id, name: x.name.slice(0, 60) || "—", x: Math.max(-WF_LIMIT, Math.min(WF_LIMIT, p.x + i * (WF_CREW.w + 4))), y: Math.min(WF_LIMIT, p.y + WF_BOX.h + 40) });
       if (!links.some((l) => l.p === id && l.k === k)) links.push({ p: id, k, role: "main" });
     });
   }
@@ -116,8 +174,10 @@ export function wfDefaultPos(slots: { key: string; row: number; col: number }[])
 }
 
 /** กรอบที่ครอบทุกอย่าง (ใช้ "พอดีจอ" + แผนที่ย่อ) */
-export function wfBounds(pos: Record<string, WfPoint>, notes: WfNote[], crew: WfCrew[] = [], extra: { x: number; y: number; w: number; h: number }[] = []): { x: number; y: number; w: number; h: number } {
+export function wfBounds(pos: Record<string, WfPoint>, notes: WfNote[], crew: WfCrew[] = [], extra: { x: number; y: number; w: number; h: number }[] = [], cards: WfCard[] = [], frames: WfFrame[] = []): { x: number; y: number; w: number; h: number } {
   const xs: number[] = [], ys: number[] = [], xe: number[] = [], ye: number[] = [];
+  for (const c of cards) { xs.push(c.x); ys.push(c.y); xe.push(c.x + WF_CARD.w); ye.push(c.y + WF_CARD.h); }
+  for (const f of frames) { xs.push(f.x); ys.push(f.y - 24); xe.push(f.x + f.w); ye.push(f.y + f.h); }
   for (const c of crew) { xs.push(c.x); ys.push(c.y); xe.push(c.x + WF_CREW.w); ye.push(c.y + WF_CREW.h); }
   for (const r of extra) { xs.push(r.x); ys.push(r.y); xe.push(r.x + r.w); ye.push(r.y + r.h); }
   for (const p of Object.values(pos)) { xs.push(p.x); ys.push(p.y - 30); xe.push(p.x + WF_BOX.w); ye.push(p.y + WF_BOX.h); }

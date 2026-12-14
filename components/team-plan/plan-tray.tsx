@@ -8,6 +8,7 @@
  */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
+import { useT } from "@/components/i18n";
 import { dueLabel, isOverdue, PRIORITY_META, type Priority } from "@/lib/team-plan";
 import { sortTray, type TraySort } from "@/lib/team-plan-flow";
 
@@ -16,10 +17,12 @@ export type TrayItem = { id: string; title: string; due_at: string | null; assig
 export type TrayTab<T extends TrayItem = TrayItem> = { key: string; label: string; filter: (t: T) => boolean };
 const FOLD_KEY = "team-plan-tray-fold";
 
-export function PlanTray<T extends TrayItem>({ items, tabs, title = "งานในแผน", selectedId, onPick, renderExtra, renderLead, keyOf = (t) => t.id, canDrag, dragData, footer, mobileOpen, onMobileClose, emptyText, height }: {
+export function PlanTray<T extends TrayItem>({ items, tabs, title, bp = "md", selectedId, onPick, renderExtra, renderLead, keyOf = (t) => t.id, canDrag, dragData, footer, mobileOpen, onMobileClose, emptyText, height }: {
   items: T[];
   tabs: TrayTab<T>[];
   title?: string;
+  /** จอกว้างตั้งแต่ขนาดไหนถึงโชว์เป็นคอลัมน์ (แคบกว่า = ลิ้นชัก) · ค่าเริ่ม md */
+  bp?: "md" | "lg";
   /** คีย์ของการ์ดที่เลือกอยู่ (ตาม keyOf) */
   selectedId?: string | null;
   onPick?: (t: T) => void;
@@ -38,6 +41,9 @@ export function PlanTray<T extends TrayItem>({ items, tabs, title = "งาน�
   /** ความสูงบน PC (เท่ากระดาน) */
   height: string;
 }) {
+  const tx = useT();
+  const head = title ?? tx("งานในแผน", "Plan items");
+  const wideOnly = bp === "lg" ? "lg:inline-flex" : "md:inline-flex", narrowOnly = bp === "lg" ? "lg:hidden" : "md:hidden";
   const [tab, setTab] = useState(tabs[0]?.key ?? "");
   const [q, setQ] = useState("");
   const [sort, setSort] = useState<TraySort>("due");
@@ -55,15 +61,15 @@ export function PlanTray<T extends TrayItem>({ items, tabs, title = "งาน�
   const body = (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-center gap-1.5 px-3 pt-2.5 pb-1.5">
-        <span className="text-sm font-medium text-slate-700">{title}</span>
+        <span className="text-sm font-medium text-slate-700">{head}</span>
         <span className="text-xs text-slate-400">{counts[cur?.key ?? ""] ?? 0}</span>
         <span className="flex-1" />
-        <button type="button" onClick={() => setSort(sort === "due" ? "priority" : "due")} title="สลับการเรียง"
+        <button type="button" onClick={() => setSort(sort === "due" ? "priority" : "due")} title={tx("สลับการเรียง", "Change sort")}
           className="inline-flex h-6 items-center gap-0.5 rounded border border-slate-200 px-1.5 text-[11px] text-slate-500 hover:bg-slate-50">
-          ⇅ {sort === "due" ? "กำหนด" : "ความด่วน"}
+          ⇅ {sort === "due" ? tx("กำหนด", "Due") : tx("ความด่วน", "Priority")}
         </button>
-        <button type="button" onClick={() => setFolded(true)} className="hidden h-6 w-6 items-center justify-center rounded text-slate-400 hover:bg-slate-100 md:inline-flex" title="พับถาด" aria-label="พับถาด">›</button>
-        <button type="button" onClick={onMobileClose} className="inline-flex h-7 w-7 items-center justify-center rounded text-slate-500 hover:bg-slate-100 md:hidden" aria-label="ปิด"><Icon name="cancel" /></button>
+        <button type="button" onClick={() => setFolded(true)} className={`hidden h-6 w-6 items-center justify-center rounded text-slate-400 hover:bg-slate-100 ${wideOnly}`} title={tx("พับถาด", "Fold tray")} aria-label={tx("พับถาด", "Fold tray")}>›</button>
+        <button type="button" onClick={onMobileClose} className={`inline-flex h-7 w-7 items-center justify-center rounded text-slate-500 hover:bg-slate-100 ${narrowOnly}`} aria-label={tx("ปิด", "Close")}><Icon name="cancel" /></button>
       </div>
       {tabs.length > 1 && (
         <div className="flex flex-wrap gap-1 px-3 pb-1.5">
@@ -76,12 +82,12 @@ export function PlanTray<T extends TrayItem>({ items, tabs, title = "งาน�
         </div>
       )}
       <div className="px-3 pb-2">
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="ค้นหางาน / คนทำ"
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={tx("ค้นหางาน / คนทำ", "Search items / people")}
           className="h-8 w-full rounded-lg border border-slate-200 px-2 text-xs focus:outline-none focus:ring-2 focus:ring-violet-300" />
       </div>
       <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-3 pb-3">
         {list.length === 0
-          ? <p className="py-2 text-xs text-slate-400">{q ? "ไม่พบงานที่ค้นหา" : emptyText ?? "ไม่มีงานในแท็บนี้"}</p>
+          ? <p className="py-2 text-xs text-slate-400">{q ? tx("ไม่พบงานที่ค้นหา", "No matching items") : emptyText ?? tx("ไม่มีงานในแท็บนี้", "Nothing in this tab")}</p>
           : list.map((t) => {
             const over = t.overdue ?? isOverdue(t.due_at);
             const drag = canDrag ? canDrag(t) : true;
@@ -97,7 +103,7 @@ export function PlanTray<T extends TrayItem>({ items, tabs, title = "งาน�
                   <span className="line-clamp-2 min-w-0 flex-1 text-xs text-slate-800">{t.title}</span>
                 </span>
                 <span className={`block text-[11px] ${over ? "text-rose-600" : "text-slate-400"}`}>
-                  {t.due_text ?? (t.due_at ? dueLabel(t.due_at) : "ไม่มีกำหนด")}{t.assigned_name ? ` · ${t.assigned_name}` : ""}
+                  {t.due_text ?? (t.due_at ? dueLabel(t.due_at) : tx("ไม่มีกำหนด", "No due date"))}{t.assigned_name ? ` · ${t.assigned_name}` : ""}
                 </span>
                 {renderExtra?.(t)}
               </div>
@@ -112,17 +118,17 @@ export function PlanTray<T extends TrayItem>({ items, tabs, title = "งาน�
     <>
       {/* PC: คอลัมน์ขวา / แถบพับ */}
       {fold ? (
-        <button type="button" onClick={() => setFolded(false)} style={{ height }} title="เปิดถาดงาน"
-          className="hidden w-8 shrink-0 flex-col items-center gap-2 rounded-xl border border-slate-200 bg-white pt-2 text-slate-500 hover:bg-slate-50 md:flex">
-          <span>‹</span><span className="text-xs [writing-mode:vertical-rl]">{title} {items.length}</span>
+        <button type="button" onClick={() => setFolded(false)} style={{ height }} title={tx("เปิดถาดงาน", "Open tray")}
+          className={`hidden w-8 shrink-0 flex-col items-center gap-2 rounded-xl border border-slate-200 bg-white pt-2 text-slate-500 hover:bg-slate-50 ${bp === "lg" ? "lg:flex" : "md:flex"}`}>
+          <span>‹</span><span className="text-xs [writing-mode:vertical-rl]">{head} {items.length}</span>
         </button>
       ) : (
-        <aside style={{ height }} className="hidden w-64 shrink-0 rounded-xl border border-slate-200 bg-white md:block">{body}</aside>
+        <aside style={{ height }} className={`hidden w-64 shrink-0 rounded-xl border border-slate-200 bg-white ${bp === "lg" ? "lg:block" : "md:block"}`}>{body}</aside>
       )}
       {/* มือถือ: ลิ้นชักจากขวา */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 md:hidden">
-          <button type="button" aria-label="ปิดถาดงาน" className="absolute inset-0 bg-black/30" onClick={onMobileClose} />
+        <div className={`fixed inset-0 z-50 ${narrowOnly}`}>
+          <button type="button" aria-label={tx("ปิดถาดงาน", "Close tray")} className="absolute inset-0 bg-black/30" onClick={onMobileClose} />
           <aside className="absolute inset-y-0 right-0 w-[85vw] max-w-xs bg-white shadow-xl">{body}</aside>
         </div>
       )}

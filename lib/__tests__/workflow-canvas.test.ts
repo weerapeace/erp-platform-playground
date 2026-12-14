@@ -4,10 +4,10 @@ import { cleanWfLayout, wfBounds, wfDefaultIcon, wfDefaultPos, wfEdges, wfPeople
 describe("workflow canvas layout", () => {
   it("cleans bad input", () => {
     const l = cleanWfLayout({ pos: { doing: { x: 10.4, y: -5 }, "BAD KEY": { x: 1, y: 1 }, x: { x: "a", y: 1 } }, icons: { doing: "i:hammer", r: "javascript:x" }, notes: [{ id: "n1", x: 5, y: 5, text: "hi", color: "pink" }, { x: 1 }] });
-    expect(l.pos).toEqual({ doing: { x: 10, y: 0 } });
+    expect(l.pos).toEqual({ doing: { x: 10, y: -5 } });
     expect(l.icons).toEqual({ doing: "i:hammer" });
     expect(l.notes).toEqual([{ id: "n1", x: 5, y: 5, text: "hi", color: "amber" }]);
-    expect(cleanWfLayout(null)).toEqual({ pos: {}, icons: {}, notes: [], crew: [], links: [] });
+    expect(cleanWfLayout(null)).toEqual({ pos: {}, icons: {}, notes: [], crew: [], links: [], cards: [], frames: [] });
     expect(cleanWfLayout({ notes: Array.from({ length: 99 }, (_, i) => ({ id: `n${i}`, x: 1, y: 1 })) }).notes.length).toBe(WF_NOTE_MAX);
   });
   it("default positions + bounds", () => {

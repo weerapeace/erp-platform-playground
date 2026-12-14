@@ -5,12 +5,15 @@
  *   ซ้าย = แคนวาสกลาง (components/workflow-canvas · stage = พื้นที่งานกลาง WorkStage แคนวาสอยู่กับที่ สูงพอดีจอ)
  *     ตัวละครเต็มตัว + เส้นรับผิดชอบ (ไม่ผูกกับงาน) · การ์ดแจ้งเตือน/อัตโนมัติใต้กล่อง · งานลงสินค้า → รอลงร้านแยกแพลตฟอร์ม → จบงานจริง
  *   ขวา (เลื่อนในตัวเอง) = คนที่เลือก / ร้านที่เลือก + แท็บ "ขั้นนี้" (StatusPanel ตัวเดียวกับป๊อป ตั้งค่า Workflow) · "แผนงาน" (แผนงานทีมเดิม ผูกกับกล่อง)
+ *   📋 แผนงานบนแคนวาส (เจ้าของเลือก 2026-12-14 รอบ 3 แบบ A ข้อ 1-6): แคนวาสไม่มีขอบ · การ์ดแผนงานวางบนแคนวาส (ใกล้กล่อง = ผูกขั้น · ทับคน = มอบหมาย)
+ *     · ถาดแผนงาน (PlanTray ตัวเดียวกับหน้าแผนงาน) ลาก/กดวาง · กรอบจัดกลุ่ม · แผนงานชุดเดียวกับแผงขวา + หน้า /tasks/plan
  *   มือถือ = แคนวาสบน แผงล่าง
  *   ข้อมูล: /api/creative-tasks/workflow?people=1&crew=… (+ ?listing=1 ทางแยกรอลงสินค้า) · ค่าจัดวาง /api/creative-tasks/workflow-canvas · กฎ = useFlowSteps
  */
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useAuth } from "@/components/auth";
 import { StandaloneShell } from "@/components/standalone-shell";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { Icon } from "@/components/icon";
@@ -25,11 +28,15 @@ import { stepRules } from "@/lib/flow-step-about";
 import { LISTING_SHOPS, SHOP_LABEL } from "@/lib/task-listing-check";
 import { TW_STEP, layoutStatuses, twItemHref, twLabel, type TwData, type TwTask } from "@/lib/task-workflow";
 import { EMPTY_WF_LAYOUT, WF_PLAN_KIND, wfDefaultIcon, wfDefaultPos, wfEdges, wfPeopleAt, wfPlanTarget, type WfLayout } from "@/lib/workflow-canvas";
-import { WorkflowCanvas, type WfNode, type WfPerson, type WfRuleCard, type WfZone } from "@/components/workflow-canvas";
+import { WorkflowCanvas, type WfCanvasApi, type WfNode, type WfPerson, type WfPlanCard, type WfRuleCard, type WfZone } from "@/components/workflow-canvas";
 import { useFlowSteps } from "@/components/flow-map/steps/use-flow-steps";
 import { StatusPanel, UNIT, statusRuleCount, statusRules } from "@/components/task-workflow";
 import { useReviewFlowBadge } from "@/components/task-workflow/review-flow-card";
-import { PlanScopeList } from "@/components/team-plan/scope-list";
+import { PlanScopeList, type PlanScopeStore } from "@/components/team-plan/scope-list";
+import { PlanTray, type TrayTab } from "@/components/team-plan/plan-tray";
+import { PlanEditModal } from "@/components/team-plan/edit-modal";
+import { listPlanItems, patchPlanItem } from "@/lib/team-plan-client";
+import { dueLabel, isOverdue, isPlanDone, planTargetOf, type PlanItem } from "@/lib/team-plan";
 
 type Flow = "task" | "post" | "pt";
 const isFlow = (v: string | null): v is Flow => v === "task" || v === "post" || v === "pt";
@@ -63,6 +70,18 @@ function WorkflowCanvasPage() {
   const [lane, setLane] = useState<Lane | "loading" | "fail" | null>(null);
   const [tab, setTab] = useState<Tab>(stepQ ? "plan" : "step");
   const [planCount, setPlanCount] = useState<Record<string, number>>({});
+  const { user, can } = useAuth();
+  const canPlanEdit = can("tasks.edit");
+  const canvasApi = useRef<WfCanvasApi | null>(null);
+  const [trayOpen, setTrayOpen] = useState(false);
+  const [editing, setEditing] = useState<PlanItem | null>(null);
+  // แผนงานทีม (ชุดเดียวกับแผงขวา + หน้าแผนงาน) — หน้านี้ถือเอง แชร์ให้แคนวาส/ถาด/รายการ
+  const [planItems, setPlanItems] = useState<PlanItem[] | null>(null);
+  const [planErr, setPlanErr] = useState(false);
+  const loadPlan = useCallback(() => { setPlanErr(false); listPlanItems().then(setPlanItems).catch(() => { setPlanErr(true); setPlanItems([]); }); }, []);
+  useEffect(() => { loadPlan(); }, [loadPlan]);
+  const planStore: PlanScopeStore = useMemo(() => ({ items: planItems, setItems: setPlanItems, reload: loadPlan, err: planErr }), [planItems, loadPlan, planErr]);
+  const upsertPlan = useCallback((list: PlanItem[]) => setPlanItems((c) => { const m = new Map((c ?? []).map((x) => [x.id, x])); for (const x of list) m.set(x.id, x); return [...m.values()]; }), []);
   const reviewBadge = useReviewFlowBadge(flow === "task");
   const [u, uEn] = UNIT[flow];
   const isLg = useMediaQuery("(min-width: 1024px)");
@@ -169,6 +188,52 @@ function WorkflowCanvasPage() {
   const planTargets = useMemo(() => [{ id: wfPlanTarget(flow), label: t("ทั้งเส้นทาง", "Whole flow") }, ...(data?.statuses ?? []).map((s) => ({ id: wfPlanTarget(flow, s.key), label: twLabel(s, en, s.key) }))], [data, flow, en, t]);
   const planCountByKey = useMemo(() => Object.fromEntries(Object.entries(planCount).map(([id, n]) => [id.slice(flow.length + 1), n])), [planCount, flow]);
   const crewPerson = crewSel ? cur.crew.find((c) => c.id === crewSel) ?? null : null;
+  // ── การ์ดแผนงานบนแคนวาส ──
+  const planIds = useMemo(() => planTargets.map((x) => x.id), [planTargets]);
+  const stepOfItem = useCallback((it: PlanItem): string | null => { const id = planTargetOf(it, WF_PLAN_KIND, planIds); return id ? id.slice(flow.length + 1) || null : null; }, [planIds, flow]);
+  const inFlow = useCallback((it: PlanItem) => planTargetOf(it, WF_PLAN_KIND, planIds) !== null, [planIds]);
+  const planCards: WfPlanCard[] = useMemo(() => (planItems ?? []).map((it) => ({
+    id: it.id.toLowerCase(), title: it.title, done: isPlanDone(it), step: stepOfItem(it), who: it.assigned_to ? it.assigned_to.toLowerCase() : null,
+    whoName: it.assigned_name, due: it.due_at ? dueLabel(it.due_at) : null, late: !isPlanDone(it) && isOverdue(it.due_at),
+  })), [planItems, stepOfItem]);
+  const itemById = useMemo(() => new Map((planItems ?? []).map((it) => [it.id.toLowerCase(), it])), [planItems]);
+  const onCardToggle = async (id: string) => {
+    const it = itemById.get(id); if (!it || !canPlanEdit) return;
+    const to = isPlanDone(it) ? "open" : "resolved";
+    try {
+      const r = await patchPlanItem(it.id, { status: to }); upsertPlan([r.item, ...(r.next ? [r.next] : [])]);
+      if (to === "resolved") toast.undo(t("ติ๊กเสร็จแล้ว", "Marked done"), async () => { const b = await patchPlanItem(it.id, { status: "open" }); upsertPlan([b.item]); });
+    } catch (e) { toast.error(e instanceof Error ? e.message : t("บันทึกไม่สำเร็จ", "Couldn't save")); }
+  };
+  const onCardStep = async (id: string, key: string | null) => {
+    const it = itemById.get(id); if (!it || !canPlanEdit) return;
+    const prev = it.plan.linked;
+    // เลิกผูก = ผูกกับ "ทั้งเส้นทาง" (ยังอยู่ในแผนงานของเส้นทางนี้ แต่ไม่ติดขั้นไหน)
+    const target = wfPlanTarget(flow, key);
+    const linked = [...prev.filter((x) => x.kind !== WF_PLAN_KIND), { kind: WF_PLAN_KIND, id: target, label: key ? name(key) : t("ทั้งเส้นทาง", "Whole flow") }];
+    try {
+      const r = await patchPlanItem(it.id, { linked }); upsertPlan([r.item]);
+      toast.undo(key ? t(`ผูกกับขั้น “${name(key)}” แล้ว`, `Linked to “${name(key)}”`) : t("เลิกผูกขั้นแล้ว", "Unlinked from the step"),
+        async () => { const b = await patchPlanItem(it.id, { linked: prev }); upsertPlan([b.item]); });
+    } catch (e) { toast.error(e instanceof Error ? e.message : t("ผูกไม่สำเร็จ", "Couldn't link")); }
+  };
+  const onCardAssign = async (id: string, pid: string | null) => {
+    const it = itemById.get(id); if (!it || !canPlanEdit) return;
+    const prev = it.assigned_to ?? null;
+    const who = pid ? cur.crew.find((c) => c.id === pid)?.name ?? "" : "";
+    try {
+      const r = await patchPlanItem(it.id, { assigned_to: pid }); upsertPlan([r.item]);
+      toast.undo(pid ? t(`มอบให้ ${who} แล้ว`, `Assigned to ${who}`) : t("เลิกมอบหมายแล้ว", "Unassigned"),
+        async () => { const b = await patchPlanItem(it.id, { assigned_to: prev }); upsertPlan([b.item]); });
+    } catch (e) { toast.error(e instanceof Error ? e.message : t("มอบหมายไม่สำเร็จ", "Couldn't assign")); }
+  };
+  // ถาด: งานที่ยังไม่อยู่บนแคนวาส (ยังไม่เสร็จ)
+  const onCanvas = useMemo(() => new Set(cur.cards.map((c) => c.id)), [cur.cards]);
+  const trayItems = useMemo(() => (planItems ?? []).filter((it) => !isPlanDone(it) && !onCanvas.has(it.id.toLowerCase())), [planItems, onCanvas]);
+  const trayTabs: TrayTab<PlanItem>[] = useMemo(() => [
+    { key: "flow", label: t("เส้นทางนี้", "This flow"), filter: (it) => inFlow(it) },
+    { key: "all", label: t("ทั้งหมด", "All"), filter: () => true },
+  ], [t, inFlow]);
   const pickStep = (k: string) => { setSel(k); setWho(null); setShop(null); };
   const canvasH = isLg ? Math.max(480, (fillH ?? 640) - 24) : 440;
 
@@ -201,17 +266,28 @@ function WorkflowCanvasPage() {
             </div>
           ) : !data ? <div className="h-[560px] rounded-2xl border border-slate-200 bg-slate-50 animate-pulse" aria-label={t("กำลังโหลด…", "Loading…")} />
           : (
-            <div ref={gridRef} className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_380px]" style={isLg && fillH ? { height: fillH } : undefined}>
-              <div className="min-w-0 space-y-1.5">
+            <div ref={gridRef} className="flex flex-col gap-4 lg:flex-row lg:gap-3" style={isLg && fillH ? { height: fillH } : undefined}>
+              <div className="min-w-0 flex-1 space-y-1.5">
                 <WorkflowCanvas key={flow} nodes={nodes} edges={edges} defaultPos={defaultPos} layout={layout} canEdit={canEdit} onSave={onSave}
                   people={people} sel={sel} onPick={(k) => { pickStep(k); setTab("step"); }} onPersonPick={(p) => { setWho(p); setCrewSel(null); }}
                   unit={[u, uEn]} prefKey="workflow_canvas_toolbox" height={canvasH} stage
                   crewInfo={crewAll} crewSel={crewSel} onCrewPick={(id) => { setCrewSel(id); setWho(null); if (id) setTab("plan"); }}
                   ruleCards={ruleCards} onRulePick={(k) => { pickStep(k); setTab("step"); }}
-                  zones={zones} zoneSel={shop} onZonePick={(_, k) => setShop((v) => (v === k ? null : k))} planCount={planCountByKey} />
+                  zones={zones} zoneSel={shop} onZonePick={(_, k) => setShop((v) => (v === k ? null : k))} planCount={planCountByKey}
+                  planCards={planItems ? planCards : undefined} onCardToggle={canPlanEdit ? (id) => void onCardToggle(id) : undefined}
+                  onCardOpen={(id) => { const it = itemById.get(id); if (it) setEditing(it); }}
+                  onCardStep={(id, k) => void onCardStep(id, k)} onCardAssign={(id, p) => void onCardAssign(id, p)} apiRef={canvasApi} />
                 <div className="truncate text-[11.5px] text-slate-500">{t("ลากจุดส้มจากตัวละครไปที่กล่อง = รับผิดชอบ · กดตัวละคร = ดูขั้นของเขา · Ctrl+ลูกกลิ้ง = ซูม · Space ค้าง + ลาก = เลื่อน", "Drag a person's orange dot to a step = responsible · click a person = their steps · Ctrl+wheel = zoom · hold Space + drag = pan")}</div>
               </div>
-              <div className="min-w-0 space-y-3 lg:overflow-y-auto lg:overscroll-contain lg:pr-1">
+              <PlanTray<PlanItem> items={trayItems} tabs={trayTabs} title={t("ถาดแผนงาน", "Plan tray")} bp="lg" height={`${canvasH}px`}
+                onPick={(it) => { if (!canEdit) { setEditing(it); return; } canvasApi.current?.placeCard(it.id.toLowerCase()); setTrayOpen(false); }}
+                canDrag={() => canEdit} mobileOpen={trayOpen} onMobileClose={() => setTrayOpen(false)}
+                emptyText={t("ทุกงานอยู่บนแคนวาสแล้ว", "Everything is on the canvas")}
+                footer={canEdit ? t("กด = วางบนแคนวาส · ลากลงแคนวาส = วางตรงที่ปล่อย", "Click = place on canvas · drag onto the canvas = drop there") : t("ดูอย่างเดียว", "View only")} />
+              <div className="min-w-0 space-y-3 lg:w-[340px] lg:shrink-0 lg:overflow-y-auto lg:overscroll-contain lg:pr-1">
+                <button type="button" onClick={() => setTrayOpen(true)} className="lg:hidden inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-[13px] text-slate-700">
+                  <Icon value="i:checklist" size={14} />{t(`ถาดแผนงาน (${trayItems.length})`, `Plan tray (${trayItems.length})`)}
+                </button>
                 {crewPerson && <CrewPanel person={crewPerson} info={crewAll[crewPerson.id]} lay={cur} name={name} onStep={(k) => { pickStep(k); }} onClose={() => setCrewSel(null)} />}
                 {who && sel && <PersonTasks flow={flow} status={sel} who={who} statusName={name(sel)} onClose={() => setWho(null)} onOpenTask={onOpenTask} />}
                 {shop && typeof lane === "object" && lane && <ShopPanel lane={lane} shop={shop} onClose={() => setShop(null)} />}
@@ -225,12 +301,17 @@ function WorkflowCanvasPage() {
                 {/* แผนงานโหลดไว้ตลอด (ป้ายจำนวนบนกล่อง) · ซ่อนเมื่ออยู่แท็บขั้น */}
                 <div className={tab === "plan" ? "" : "hidden"}>
                   <PlanScopeList kind={WF_PLAN_KIND} targets={planTargets} focus={crewSel ? null : sel ? wfPlanTarget(flow, sel) : null}
-                    person={crewPerson ? { id: crewPerson.id, name: crewPerson.name } : null} onCounts={setPlanCount} />
+                    person={crewPerson ? { id: crewPerson.id, name: crewPerson.name } : null} onCounts={setPlanCount} store={planStore} />
                 </div>
               </div>
             </div>
           )}
       </div>
+      {editing && (
+        <PlanEditModal item={(planItems ?? []).find((x) => x.id === editing.id) ?? editing} canEdit={canPlanEdit} me={user?.id ?? ""}
+          onClose={() => setEditing(null)} onSaved={(list) => upsertPlan(list)}
+          onDeleted={(id) => { setPlanItems((c) => (c ?? []).filter((x) => x.id !== id)); setEditing(null); }} />
+      )}
     </StandaloneShell>
   );
 }

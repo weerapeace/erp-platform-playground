@@ -6,7 +6,7 @@
  *   ใช้: <PlanScopeList kind="workflow_step" targets={[{ id: "task:doing", label: "กำลังทำ" }]} focus="task:doing" person={{ id, name }} onCounts={…} />
  *   ใช้ที่: /tasks/workflow (แผงขวาของแคนวาส) · ห้ามใช้: หน้าแผนงานเต็ม → TeamPlanBoard
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import Link from "next/link";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
@@ -17,9 +17,11 @@ import { PRIORITY_META, isOverdue, isPlanDone, linkedHref, planTargetOf, type Pl
 import { PlanEditModal } from "./edit-modal";
 
 export type PlanScopeTarget = { id: string; label: string };
+/** ข้อมูลแผนงานที่หน้าแม่ถือเอง (แชร์กับแคนวาส — ติ๊กที่ไหนก็ตรงกัน) · ไม่ส่ง = โหลดเอง */
+export type PlanScopeStore = { items: PlanItem[] | null; setItems: Dispatch<SetStateAction<PlanItem[] | null>>; reload: () => void; err?: boolean };
 const PRIORITY_EN: Record<Priority, string> = { urgent: "Urgent", high: "High", normal: "Normal", low: "Low" };
 
-export function PlanScopeList({ kind, targets, focus, person, onCounts, title }: {
+export function PlanScopeList({ kind, targets, focus, person, onCounts, title, store }: {
   /** ชนิดของที่ผูก (lib/team-plan PLAN_LINK_KINDS) */
   kind: string;
   /** เรื่องทั้งหมดในชุด (id ตามชนิด kind) */
@@ -31,13 +33,15 @@ export function PlanScopeList({ kind, targets, focus, person, onCounts, title }:
   /** จำนวนงานที่ยังไม่เสร็จต่อเรื่อง (ป้ายบนแคนวาส) */
   onCounts?: (c: Record<string, number>) => void;
   title?: string;
+  store?: PlanScopeStore;
 }) {
   const t = useT();
   const toast = useToast();
   const { user, can } = useAuth();
   const canAdd = can("tasks.create"), canEdit = can("tasks.edit");
-  const [items, setItems] = useState<PlanItem[] | null>(null);
-  const [err, setErr] = useState(false);
+  const [own, setOwn] = useState<PlanItem[] | null>(null);
+  const [ownErr, setErr] = useState(false);
+  const items = store ? store.items : own, setItems = store ? store.setItems : setOwn, err = store ? !!store.err : ownErr;
   const [text, setText] = useState("");
   const [target, setTarget] = useState<string>(focus ?? targets[0]?.id ?? "");
   const [showDone, setShowDone] = useState(false);
@@ -45,8 +49,9 @@ export function PlanScopeList({ kind, targets, focus, person, onCounts, title }:
   const [busy, setBusy] = useState(false);
   useEffect(() => { if (focus) setTarget(focus); }, [focus]);
 
-  const load = useCallback(() => { setErr(false); listPlanItems().then(setItems).catch(() => { setErr(true); setItems([]); }); }, []);
-  useEffect(() => { load(); }, [load]);
+  const reload = store?.reload;
+  const load = useCallback(() => { if (reload) { reload(); return; } setErr(false); listPlanItems().then(setOwn).catch(() => { setErr(true); setOwn([]); }); }, [reload]);
+  useEffect(() => { if (!store) load(); }, [store, load]);
 
   const ids = useMemo(() => targets.map((x) => x.id), [targets]);
   const label = useMemo(() => new Map(targets.map((x) => [x.id, x.label])), [targets]);
@@ -58,7 +63,7 @@ export function PlanScopeList({ kind, targets, focus, person, onCounts, title }:
     for (const x of mine) if (!isPlanDone(x.it)) c[x.to] = (c[x.to] ?? 0) + 1;
     const k = JSON.stringify(c); if (k !== countsRef.current) { countsRef.current = k; onCounts(c); }
   }, [mine, items, onCounts]);
-  const shown = mine.filter((x) => (!focus || x.to === focus) && (!person || x.it.assigned_to === person.id))
+  const shown = mine.filter((x) => (!focus || x.to === focus) && (!person || (x.it.assigned_to ?? "").toLowerCase() === person.id.toLowerCase()))
     .sort((a, b) => Number(isPlanDone(a.it)) - Number(isPlanDone(b.it)) || String(a.it.due_at ?? "9999").localeCompare(String(b.it.due_at ?? "9999")));
   const open = shown.filter((x) => !isPlanDone(x.it)), done = shown.filter((x) => isPlanDone(x.it));
 
