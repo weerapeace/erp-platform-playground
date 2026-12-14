@@ -25,6 +25,9 @@ const NO_PAN = "[data-figure],[data-dept-grip],button,a,input,select,textarea,la
 const PAD = 12;
 const pct = (v: number, of: number) => `${(v / Math.max(1e-6, of)) * 100}%`;
 
+/** ขนาดเริ่มตอนเปิดครั้งแรก: พอดีความกว้าง (ไม่ต่ำกว่า 0.65 · ไม่เกินขนาดจริง) */
+const startWidthFit = (vp: { w: number }, c: { w: number }) => Math.min(1, Math.max(0.65, (vp.w - PAD * 2) / Math.max(1, c.w)));
+
 export function BoardStage({ boxRef, onScale, collapsed = false, sizeKey = "", gutter = 0, prefKey = "payroll-org-board", children, lines = [], layoutKey, tools, overlay, className = "" }: {
   /** รับกล่องเลื่อนของพื้นที่งาน (หน้าแม่ใช้เลื่อนเองตอนลากชิดขอบ / วัดความกว้าง) */
   boxRef?: RefObject<HTMLDivElement | null>;
@@ -76,7 +79,11 @@ export function BoardStage({ boxRef, onScale, collapsed = false, sizeKey = "", g
 
   // พื้นที่งานกลาง — กล่องงาน = ผัง + ช่องเว้นกล่องเครื่องมือ (ขนาดไม่ขึ้นกับซูม → ไม่วนลูป)
   const box = boardStageBox(boardFitSize(nat.cur, nat.cur.collapsed, nat.full[nat.cur.key]), { w: vpSeen.w - PAD * 2, h: vpSeen.h - PAD * 2 }, Math.max(0, gutter - PAD));
-  const ws = useWorkStage({ prefKey, content: { w: box.w, h: box.h }, pad: PAD, realScale: 1, scopeRef: rootRef });
+  // เปิดครั้งแรก (ยังไม่เคยซูม) = แบบเดิม: พอดีความกว้าง ไม่เล็กกว่า 65% ไม่เกินขนาดจริง · เริ่มที่ขอบบนของผัง
+  const ws = useWorkStage({
+    prefKey, content: { w: box.w, h: box.h }, pad: PAD, realScale: 1, scopeRef: rootRef,
+    startScale: startWidthFit, startReady: nat.cur.w > 0 && vpSeen.w > 0, startTop: true,
+  });
   const k = ws.scale;
   const vp = ws.vp;
   useLayoutEffect(() => { setVpSeen((p) => (p.w === vp.w && p.h === vp.h ? p : vp)); }, [vp]);

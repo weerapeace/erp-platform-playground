@@ -52,6 +52,8 @@ export type WorkStageState = {
   _scroll: Scroll;
   _setScroll: (s: Scroll) => void;
   _hover: (v: boolean) => void;
+  /** ผูกกล่องเลื่อน (WorkStage ใช้เอง) — กล่องโผล่ทีหลังก็ผูกซูม/วัดขนาดใหม่ */
+  _attach: (el: HTMLDivElement | null) => void;
 };
 
 export function useWorkStage(opts: {
@@ -67,11 +69,21 @@ export function useWorkStage(opts: {
   minFit?: number;
   /** ปุ่มลัดทำงานเมื่อโฟกัสอยู่ในกล่องนี้ (นอกจากชี้อยู่บนพื้นที่งาน) */
   scopeRef?: RefObject<HTMLElement | null>;
+  /** เปิดครั้งแรก (คนนี้ยังไม่เคยซูม) เริ่มที่ขนาดนี้ (px ต่อหน่วย) แทนพอดีจอ — ไม่เล็กกว่าพอดีจอ · ฟังก์ชัน = คิดจากขนาดจอ/งาน (เช่น พอดีความกว้าง) */
+  startScale?: number | ((vp: Size, content: Size) => number);
+  /** ขนาดงานนิ่งแล้ว (เช่น วัดผังเสร็จ) ค่อยตั้งขนาดเริ่ม · ค่าเริ่ม true */
+  startReady?: boolean;
+  /** ครั้งแรกเลื่อนไปขอบบน (ผังที่อ่านจากบนลงล่าง) แทนกลางงาน */
+  startTop?: boolean;
 }): WorkStageState {
-  const { prefKey, content, pad = 16, realScale, minFit = 0.05, scopeRef } = opts;
+  const { prefKey, content, pad = 16, realScale, minFit = 0.05, scopeRef, startScale, startReady = true, startTop = false } = opts;
   const viewportRef = useRef<HTMLDivElement>(null);
+  // เก็บกล่องเลื่อนเป็น state ด้วย: พื้นที่งานที่โผล่ทีหลัง (เช่น หลังกด "สร้างบล็อกแรก") จะผูกลูกกลิ้ง/วัดขนาดใหม่เอง
+  const [node, setNode] = useState<HTMLDivElement | null>(null);
+  const attach = useCallback((el: HTMLDivElement | null) => { viewportRef.current = el; setNode(el); }, []);
   const [vp, setVp] = useState<Size>({ w: 0, h: 0 });
-  const [pref, setPref] = useUserPref<number>(`work-stage:${prefKey ?? "_"}`, 1, parseZoomPref);
+  // 0 = คนนี้ยังไม่เคยซูม (ยังไม่มีค่าจำ)
+  const [pref, setPref] = useUserPref<number>(`work-stage:${prefKey ?? "_"}`, 0, parseZoomPref);
   const [zoom, setZoomState] = useState(1);
   const [hand, setHand] = useState(false);
   const [space, setSpace] = useState(false);
@@ -81,20 +93,32 @@ export function useWorkStage(opts: {
   const centered = useRef(false);
 
   // ค่าจำต่อคนมาถึง → ใช้ (ถ้ายังไม่ได้ซูมเอง)
-  useEffect(() => { if (prefKey && !touched.current) { centered.current = false; setZoomState(pref); } }, [pref, prefKey]);
+  useEffect(() => { if (prefKey && !touched.current && pref > 0) { centered.current = false; setZoomState(pref); } }, [pref, prefKey]);
 
   // วัดขนาดกล่องเลื่อน
   useLayoutEffect(() => {
-    const el = viewportRef.current; if (!el) return;
+    const el = node; if (!el) return;
+    centered.current = false;
     const read = () => setVp((p) => (p.w === el.clientWidth && p.h === el.clientHeight ? p : { w: el.clientWidth, h: el.clientHeight }));
     const ro = new ResizeObserver(read);
     ro.observe(el); read();
     return () => ro.disconnect();
-  }, []);
+  }, [node]);
 
   const fit = fitScale(vp, content, pad, minFit);
   const scale = fit * zoom;
   const geom = stageGeom(vp, content, scale, pad);
+
+  // ยังไม่เคยซูม + มีขนาดเริ่ม → ตั้งครั้งเดียว (ไม่จำเป็นค่าของคน · ค่าจำที่มาทีหลังทับได้)
+  const started = useRef(false);
+  useEffect(() => {
+    if (startScale == null || started.current || touched.current || !startReady || vp.w <= 0 || (prefKey && pref > 0)) return;
+    if (!(fit > 0) || content.w <= 0 || content.h <= 0) return;
+    const want = typeof startScale === "function" ? startScale(vp, content) : startScale;
+    if (!(want > 0)) return;
+    started.current = true; centered.current = false;
+    setZoomState(clampZoom(Math.max(1, want / fit)));
+  }, [startScale, startReady, vp, fit, content, pref, prefKey]);
 
   const live = useRef({ zoom, scale, vp, fit, content, pad });
   live.current = { zoom, scale, vp, fit, content, pad };
@@ -129,7 +153,7 @@ export function useWorkStage(opts: {
     let s: Scroll | null = null;
     const v = liveVp(el), g2 = stageGeom(v, content, scale, pad);
     if (anchor.current) { const a = anchor.current; anchor.current = null; s = anchorScroll(g2, v, scale, a.ux, a.uy, a.cx, a.cy); }
-    else if (!centered.current) { centered.current = true; s = centerScroll(g2, v); }
+    else if (!centered.current) { centered.current = true; s = centerScroll(g2, v); if (startTop) s = { ...s, top: 0 }; }
     if (s) { el.scrollLeft = s.left; el.scrollTop = s.top; setScrollState(s); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scale, vp]);
@@ -140,7 +164,7 @@ export function useWorkStage(opts: {
 
   // ลูกกลิ้ง: Ctrl/⌘ = ซูมตรงจุดที่ชี้ · เฉย ๆ = ปล่อยให้เลื่อนเอง · 2 นิ้วบนมือถือ = ถ่างซูม + เลื่อน
   useEffect(() => {
-    const el = viewportRef.current; if (!el) return;
+    const el = node; if (!el) return;
     const onWheel = (e: WheelEvent) => {
       if (!(e.ctrlKey || e.metaKey)) return;
       e.preventDefault();
@@ -172,7 +196,7 @@ export function useWorkStage(opts: {
       el.removeEventListener("touchend", onEnd);
       el.removeEventListener("touchcancel", onEnd);
     };
-  }, [zoomTo]);
+  }, [zoomTo, node]);
 
   // ปุ่มลัด + Space ค้าง (เมื่อชี้อยู่บนพื้นที่งาน หรือโฟกัสอยู่ในตัวแก้งาน · ไม่ใช่ตอนพิมพ์ในช่อง)
   useEffect(() => {
@@ -203,7 +227,7 @@ export function useWorkStage(opts: {
   return {
     viewportRef, zoom, scale, fitScale: fit, realScale, vp, geom, content, pad, hand, setHand, space,
     zoomTo, step, fit: fitNow, real,
-    _scroll: scroll, _setScroll: setScrollState, _hover: (v) => { hoverRef.current = v; },
+    _scroll: scroll, _setScroll: setScrollState, _hover: (v) => { hoverRef.current = v; }, _attach: attach,
   };
 }
 
@@ -237,7 +261,10 @@ export function useFillHeight(ref: RefObject<HTMLElement | null>, opts: { min?: 
     calc(); again();
     const onResize = () => { calc(); again(); };
     window.addEventListener("resize", onResize);
-    return () => { cancelAnimationFrame(raf); window.removeEventListener("resize", onResize); };
+    // ของข้างบนสูง/เตี้ยลง (เช่น ปิดกล่องโน้ต · แจ้งเตือนโผล่) → หน้ายืด/หด → คำนวณใหม่ (ค่าเท่าเดิม React ไม่วาดซ้ำ)
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(again) : null;
+    ro?.observe(document.body);
+    return () => { cancelAnimationFrame(raf); ro?.disconnect(); window.removeEventListener("resize", onResize); };
   }, [ref, min, gap, enabled]);
   return h;
 }
@@ -299,7 +326,7 @@ export function WorkStage({ ws, children, className = "", style, viewportClassNa
     <div className={`relative min-h-0 overflow-hidden ${className}`} style={style}>
       <div
         {...viewportProps}
-        ref={viewportRef}
+        ref={ws._attach}
         className={`absolute inset-0 overflow-auto overscroll-contain transition-colors ${viewportClassName}`}
         style={{ ...viewportProps?.style, cursor, touchAction: "pan-x pan-y", userSelect: panMode || panning ? "none" : undefined }}
         onScroll={(e) => { onScroll(); viewportProps?.onScroll?.(e); }}

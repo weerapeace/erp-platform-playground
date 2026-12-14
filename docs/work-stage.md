@@ -43,7 +43,9 @@ const split = useSplitWidth("card-designer-panel", { min: 260, max: 520, reserve
 - ตำแหน่งเมาส์บนงาน: `(clientX - rect.left) / ws.scale` (rect = getBoundingClientRect ของกล่องงาน) — ใช้ได้ทุกระดับซูม
 - `viewportProps` = ส่งต่อให้กล่องเลื่อน (คลิกพื้นหลังยกเลิกเลือก · ลากไฟล์มาวาง)
 - `minimap` = ภาพย่อของงาน (ไม่ส่ง = ไม่มีแผนที่ย่อ) — ใช้ `useDeferredValue` กันหน่วงตอนลาก
-- `useFillHeight` หักแถบที่ลอยติดล่างจอ (แถบบันทึก sticky · เมนูล่างมือถือ) ให้เอง
+- `useFillHeight` หักแถบที่ลอยติดล่างจอ (แถบบันทึก sticky · เมนูล่างมือถือ) ให้เอง · ของข้างบนสูง/เตี้ยลง (ปิดกล่องโน้ต) ก็คำนวณใหม่เอง
+- เรียก `useWorkStage` ได้แม้พื้นที่งานยังไม่โผล่ (หน้ากำลังโหลด · ป๊อปที่เปิดทีหลัง · กด "สร้างบล็อกแรก") — กล่องโผล่เมื่อไหร่ก็ผูกซูม/วัดขนาดเอง
+- เปิดครั้งแรก (คนนี้ยังไม่เคยซูม) อยากเริ่มใหญ่กว่าพอดีจอ → `startScale` (เลข หรือฟังก์ชันจากขนาดจอ/งาน) · `startReady` = รอวัดงานเสร็จ · `startTop` = เริ่มที่ขอบบน (ผังองค์กรใช้: พอดีความกว้าง ไม่ต่ำกว่า 65%)
 
 ## ห้ามใช้เมื่อ
 
@@ -54,10 +56,15 @@ const split = useSplitWidth("card-designer-panel", { min: 260, max: 520, reserve
 ## ใช้ที่ไหนแล้ว
 
 - ตัวออกแบบการ์ด `components/card-designer` (หน้าแม่แบบการ์ด · หน้าแก้การ์ดของออเดอร์ · ป๊อปออกแบบในใบสั่งงาน · Creative Studio)
+- บล็อกพิมพ์ `components/block-print/grouper.tsx` (เลือกชิ้น) · `layout-editor.tsx` (จัดวาง) — 1:1 = มม. จริง
+- วางแบบบนผ้า `components/fabric-lay/plan-editor.tsx` (+ หน้าลูกค้า /lay) · `piece-scale-view.tsx` (ดูขนาดจริง ซม.) · `import-modal.tsx` (นำเข้าไฟล์)
+- ไฟล์ปัก `components/embroidery/select-step.tsx` (เลือกชิ้นที่จะปัก)
+- ผังองค์กร `components/payroll/org-board/board-stage.tsx` (/payroll/board) — ผังวาดขนาดจริงแล้วย่อด้วย CSS · ซูมต่ำกว่า 60% ยุบเป็นโหมดสรุปเหมือนเดิม
 
-## ทยอยย้ายมา (เจ้าของเลือกข้อ 3)
+## ไม่ย้าย (ตั้งใจ)
 
-หน้าแต่งงานที่ยังใช้ `useCanvasZoom` (components/block-print/use-zoom.ts): บล็อกพิมพ์ (หน้าเลือกชิ้น · จัดวาง) · ไฟล์ปัก · วางแบบบนผ้า · ผังองค์กร — ย้ายทีละหน้า หน้าตาเดิมต้องไม่พัง
+- ภาพจำลองฝีเข็ม `components/embroidery/stitch-preview.tsx` — วาดด้วย canvas ซูมได้ถึง 40 เท่า (WorkStage ขยายกล่องงานจริง → canvas ใหญ่เกินหน่วยความจำ) · มีซูม/1:1/แผนที่ย่อ/ปุ่มกลางเลื่อนของตัวเองอยู่แล้ว
+- `components/block-print/use-zoom.ts` (useCanvasZoom) ไม่มีใครใช้แล้ว — ยังไม่ลบ (รอเจ้าของอนุญาต)
 
 ## สิทธิ์ / audit
 
