@@ -14,6 +14,7 @@ import { loadListingContext } from "@/lib/product-listing-context";
 import { loadSkuImagesByCode } from "@/lib/sku-gallery-images";
 import { LISTING_HIDDEN_KEY, hiddenCodesOf, normalizeHiddenMap, setPlatformHidden } from "@/lib/listing-hidden-platforms";
 import { catalogFreshness } from "../platform-catalog/refresh-changed";
+import { HOST_SHOPS, loadShopHostBrands } from "@/lib/shop-host-brand";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -34,7 +35,15 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     withs.has("sku_images") ? loadSkuImagesByCode(admin, parentId).catch(() => ({})) : Promise.resolve(undefined),
   ]);
   const brandId = ctx.parent?.brand_id ?? null;
-  const freshness = withs.has("freshness") && brandId ? await catalogFreshness(admin, brandId).catch(() => ({})) : undefined;
+  const freshness = withs.has("freshness") && brandId ? await catalogFreshness(admin, brandId).catch(() => ({} as Record<string, string | null>)) : undefined;
+  // ขายผ่านร้านของแบรนด์อื่น → ความสดของข้อมูลร้านดูจากแบรนด์เจ้าของร้าน (เดิมขึ้น "ยังไม่เคยดึง")
+  if (freshness && brandId) {
+    const hosts = (await loadShopHostBrands(admin))[brandId] ?? {};
+    for (const host of [...new Set(Object.values(hosts))]) {
+      const f = await catalogFreshness(admin, host).catch(() => ({} as Record<string, string | null>));
+      for (const code of HOST_SHOPS) if (hosts[code] === host) freshness[code] = f[code] ?? null;
+    }
+  }
   return NextResponse.json({ ...ctx, ...(skuImages ? { sku_images: skuImages } : {}), ...(freshness ? { catalog_freshness: freshness } : {}), error: null });
 }
 

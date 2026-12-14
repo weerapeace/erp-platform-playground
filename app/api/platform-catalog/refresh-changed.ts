@@ -30,6 +30,7 @@ import { ttsTokenOrReason } from "../tiktok-shop/shared";
 import { syncTiktokProductsChanged } from "../tiktok-shop/products-sync";
 import { syncLineProductsFull } from "../line-shopping/products-sync";
 import { decryptSecret } from "@/lib/secret-box";
+import { HOST_SHOPS, loadShopHostBrands, shopBrandIdFor, type HostShop } from "@/lib/shop-host-brand";
 
 /** line_shopping = ดึงทั้งร้านทุกรอบ (LINE ไม่มีตัวกรอง "เฉพาะตัวที่เปลี่ยน" · เจ้าของอนุมัติ 2026-11-22 "เพิ่ม LINE ด้วย") */
 export type RefreshPlatform = "lazada" | "shopee" | "line_shopping";
@@ -223,7 +224,9 @@ export type ShopCheck = { brandId: string | null; result: RefreshResult | null; 
  */
 export async function checkParentOnShop(admin: SupabaseClient, platformCode: string, parentId: string, budgetMs: number, opts: { force?: boolean } = {}): Promise<ShopCheck> {
   const { data: p } = await admin.from("parent_skus_v2").select("brand_id").eq("id", parentId).maybeSingle();
-  const brandId = ((p as { brand_id?: string | null } | null)?.brand_id) ?? null;
+  const productBrandId = ((p as { brand_id?: string | null } | null)?.brand_id) ?? null;
+  // ขายผ่านร้านของแบรนด์อื่น (lib/shop-host-brand) → เช็กกับร้านของแบรนด์เจ้าของร้าน
+  const brandId = (HOST_SHOPS as string[]).includes(platformCode) ? shopBrandIdFor(await loadShopHostBrands(admin), productBrandId, platformCode as HostShop) : productBrandId;
   const platformId = await getPlatformId(admin, platformCode);
   let result: RefreshResult | null = null;
   if (brandId && (platformCode === "lazada" || platformCode === "shopee")) result = await refreshShopChanged(admin, { platform: platformCode, brandId, budgetMs });
