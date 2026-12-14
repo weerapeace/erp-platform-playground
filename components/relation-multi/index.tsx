@@ -14,6 +14,7 @@ import { tr } from "@/lib/lang";
 import { useT } from "@/components/i18n";
 import { ImageInput } from "@/components/image-input";
 import { HoverPreview } from "@/components/hover-image";
+import { ColorTranslateModal } from "./color-translate";
 import { Icon } from "@/components/icon";
 import { CopyButton } from "@/components/copy-button";
 import { TagOrganizerModal } from "@/components/tag-organizer";
@@ -512,18 +513,24 @@ function O2MColumnPicker({ allFields, titleField, imageField, current, onSave, o
 
 // ---- พจนานุกรมคำแปลสี/วัสดุ: "เจอคำนี้ให้แปลเป็นคำนี้" (ใช้ก่อน AI) ----
 //      ของกลาง: ปุ่ม ⚙ ข้างปุ่มแปลสีในตาราง SKU ลูก · แก้แล้วมีผลกับทุกใบทันที
-function ColorDictModal({ rows, suggest, onReload, onClose }: {
+function ColorDictModal({ rows, onReload, onClose }: {
   rows: { id: string; th: string; en: string }[];
-  /** คำที่ AI เพิ่งแปลให้ (ยังไม่อยู่ในพจนานุกรม) — กดบันทึกรวดเดียวได้ */
-  suggest: { th: string; en: string }[];
   onReload: () => void;
   onClose: () => void;
 }) {
   const t = useT();
+  const toast = useToast();
   const [q, setQ] = useState("");
   const [edit, setEdit] = useState<{ id?: string; th: string; en: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
+  // คำที่ซ่อนไว้ (ลบ = ซ่อนก่อน · กู้คืนได้ · เจ้าของเลือก 2026-12-14 ข้อ 2)
+  const [showHidden, setShowHidden] = useState(false);
+  const [hidden, setHidden] = useState<{ id: string; th: string; en: string }[] | null>(null);
+  const loadHidden = async () => {
+    try { const j = await apiFetch("/api/color-dictionary?hidden=1").then((r) => r.json()); setHidden((j.data ?? []) as { id: string; th: string; en: string }[]); }
+    catch { setHidden([]); }
+  };
 
   const save = async (payload: { id?: string; th: string; en: string }) => {
     if (!payload.th.trim() || !payload.en.trim()) { setMsg(tr("กรอกทั้งคำไทยและคำอังกฤษ", "Enter both the Thai and English word")); return false; }
@@ -537,62 +544,42 @@ function ColorDictModal({ rows, suggest, onReload, onClose }: {
     } catch (e) { setMsg(e instanceof Error ? e.message : tr("บันทึกไม่สำเร็จ", "Save failed")); return false; }
     finally { setBusy(false); }
   };
+  const restore = async (id: string) => {
+    const j = await apiFetch("/api/color-dictionary", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, restore: true }) }).then((r) => r.json()).catch(() => ({ error: "network" }));
+    if (j.error) { toast.error(tr("กู้คืนไม่สำเร็จ: ", "Restore failed: ") + j.error); return; }
+    onReload(); if (showHidden) void loadHidden();
+  };
   const del = async (id: string, th: string) => {
-    if (!window.confirm(tr(`ลบคำ "${th}" ออกจากพจนานุกรม?`, `Remove "${th}" from the dictionary?`))) return;
     setBusy(true);
     try {
       const j = await apiFetch(`/api/color-dictionary?id=${encodeURIComponent(id)}`, { method: "DELETE" }).then((r) => r.json());
       if (j.error) throw new Error(j.error);
-      onReload();
+      onReload(); if (showHidden) void loadHidden();
+      toast.undo(tr(`ซ่อนคำ "${th}" แล้ว (กู้คืนได้ที่ "คำที่ซ่อนไว้")`, `Hid "${th}" (restore it under "Hidden words")`), () => restore(id), { label: tr("ย้อนกลับ", "Undo") });
     } catch (e) { setMsg(e instanceof Error ? e.message : tr("ลบไม่สำเร็จ", "Delete failed")); }
     finally { setBusy(false); }
   };
-  const saveAllSuggest = async () => {
-    setBusy(true); let ok = 0;
-    for (const s of suggest) {
-      try {
-        const j = await apiFetch("/api/color-dictionary", {
-          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(s),
-        }).then((r) => r.json());
-        if (!j.error) ok++;
-      } catch { /* ข้าม */ }
-    }
-    setBusy(false); setMsg(tr(`บันทึกคำใหม่แล้ว ${ok} คำ`, `Saved ${ok} new words`)); onReload();
-  };
 
-  const shown = q.trim()
-    ? rows.filter((r) => r.th.toLowerCase().includes(q.trim().toLowerCase()) || r.en.toLowerCase().includes(q.trim().toLowerCase()))
-    : rows;
+  const match = (r: { th: string; en: string }) => !q.trim() || r.th.toLowerCase().includes(q.trim().toLowerCase()) || r.en.toLowerCase().includes(q.trim().toLowerCase());
+  const shown = rows.filter(match);
+  const shownHidden = (hidden ?? []).filter(match);
 
   const node = (
     <div className="fixed inset-0 z-[130] flex items-center justify-center bg-black/30 p-4" onClick={onClose}>
       <div data-tm-pop="modal" className="w-full max-w-lg bg-white rounded-xl shadow-xl overflow-hidden flex flex-col max-h-[85vh]" onClick={(e) => e.stopPropagation()}>
         <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
           <div>
-            <h3 className="text-sm font-semibold text-slate-800">{t("⚙ ตั้งค่าคำแปลสี / วัสดุ", "⚙ Color / material translations")}</h3>
+            <h3 className="text-sm font-semibold text-slate-800 inline-flex items-center gap-1.5"><Icon name="settings" size={14} />{t("พจนานุกรมคำแปลสี / วัสดุ", "Color / material dictionary")}</h3>
             <p className="text-[11px] text-slate-400 mt-0.5">{t("เจอคำนี้ → แปลเป็นคำนี้ · ใช้ก่อน AI เสมอ · คำประกอบเช่น “ดำ/หนังเรียบ” แยกแปลทีละคำ", "This word → translates to this · always used before AI · compound words like “ดำ/หนังเรียบ” are translated word by word")}</p>
           </div>
-          <button type="button" onClick={onClose} className="text-slate-400 hover:text-slate-600 text-lg leading-none">✕</button>
+          <button type="button" onClick={onClose} aria-label={t("ปิด", "Close")} className="text-slate-400 hover:text-slate-600 text-lg leading-none">✕</button>
         </div>
-
-        {suggest.length > 0 && (
-          <div className="mx-4 mt-3 px-3 py-2 rounded-lg bg-amber-50 border border-amber-200">
-            <p className="text-[12px] text-amber-800 mb-1.5">{t(`AI เพิ่งแปล ${suggest.length} คำที่ยังไม่มีในพจนานุกรม — ตรวจแล้วบันทึกไว้ใช้ครั้งต่อไปได้`, `AI just translated ${suggest.length} words not in the dictionary — review and save them for next time`)}</p>
-            <div className="flex flex-wrap gap-1.5 mb-2">
-              {suggest.slice(0, 12).map((s) => (
-                <span key={`${s.th}|${s.en}`} className="text-[11px] px-1.5 py-0.5 rounded bg-white border border-amber-200 text-slate-600">{s.th} → {s.en}</span>
-              ))}
-            </div>
-            <button type="button" onClick={() => void saveAllSuggest()} disabled={busy}
-              className="h-7 px-2.5 text-[12px] font-medium rounded-md bg-amber-500 text-white hover:bg-amber-600 disabled:opacity-50">{t("บันทึกทั้งหมด", "Save all")}</button>
-          </div>
-        )}
 
         <div className="px-4 pt-3 flex items-center gap-2">
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ค้นหาคำ (ไทย/อังกฤษ)", "Search words (Thai/English)")}
             className="flex-1 h-8 px-2.5 text-[13px] border border-slate-200 rounded-md" />
           <button type="button" onClick={() => setEdit({ th: "", en: "" })}
-            className="h-8 px-2.5 text-[12px] font-medium rounded-md border border-violet-200 text-violet-700 hover:bg-violet-50">{t("＋ เพิ่มคำ", "＋ Add word")}</button>
+            className="h-8 px-2.5 text-[12px] font-medium rounded-md border border-violet-200 text-violet-700 hover:bg-violet-50 inline-flex items-center gap-1"><Icon name="add" size={12} />{t("เพิ่มคำ", "Add word")}</button>
         </div>
 
         {edit && (
@@ -618,14 +605,34 @@ function ColorDictModal({ rows, suggest, onReload, onClose }: {
                 <span className="w-[45%] truncate text-slate-700">{r.th}</span>
                 <span className="text-slate-300">→</span>
                 <span className="flex-1 truncate text-slate-600">{r.en}</span>
-                <button type="button" onClick={() => setEdit({ id: r.id, th: r.th, en: r.en })}
-                  className="w-6 h-6 rounded text-[12px] text-slate-400 hover:text-blue-600 hover:bg-white opacity-0 group-hover:opacity-100">✎</button>
-                <button type="button" onClick={() => void del(r.id, r.th)}
-                  className="w-6 h-6 rounded text-[12px] text-slate-400 hover:text-rose-600 hover:bg-white opacity-0 group-hover:opacity-100">🗑</button>
+                <button type="button" onClick={() => setEdit({ id: r.id, th: r.th, en: r.en })} title={t("แก้ไข", "Edit")}
+                  className="w-6 h-6 rounded text-slate-400 hover:text-blue-600 hover:bg-white opacity-60 group-hover:opacity-100 inline-flex items-center justify-center"><Icon name="edit" size={12} /></button>
+                <button type="button" onClick={() => void del(r.id, r.th)} disabled={busy} title={t("ลบ (ซ่อนไว้ก่อน กู้คืนได้)", "Delete (hidden first, can be restored)")}
+                  className="w-6 h-6 rounded text-slate-400 hover:text-rose-600 hover:bg-white opacity-60 group-hover:opacity-100 inline-flex items-center justify-center"><Icon name="delete" size={12} /></button>
               </div>
             ))}
           </div>
           <p className="mt-2 text-[11px] text-slate-400">{t(`มีทั้งหมด ${rows.length} คำ · แก้ที่นี่มีผลกับทุกสินค้าที่กดปุ่มแปลสี`, `${rows.length} words total · changes here apply to every product when you translate colors`)}</p>
+
+          <button type="button" onClick={() => { const n = !showHidden; setShowHidden(n); if (n) void loadHidden(); }}
+            className="mt-3 text-[12px] text-slate-500 hover:text-slate-700 inline-flex items-center gap-1">
+            {showHidden ? "▾" : "▸"} {t("คำที่ซ่อนไว้", "Hidden words")}{hidden ? ` (${hidden.length})` : ""}
+          </button>
+          {showHidden && (
+            <div className="mt-1.5 rounded-lg border border-dashed border-slate-200 divide-y divide-slate-100">
+              {hidden == null && <p className="px-3 py-3 text-[12px] text-slate-400 text-center">{t("กำลังโหลด…", "Loading…")}</p>}
+              {hidden != null && shownHidden.length === 0 && <p className="px-3 py-3 text-[12px] text-slate-400 text-center">{t("ไม่มีคำที่ซ่อนไว้", "No hidden words")}</p>}
+              {shownHidden.map((r) => (
+                <div key={r.id} className="flex items-center gap-2 px-3 py-1.5 text-[13px] text-slate-400">
+                  <span className="w-[45%] truncate line-through">{r.th}</span>
+                  <span>→</span>
+                  <span className="flex-1 truncate line-through">{r.en}</span>
+                  <button type="button" onClick={() => void restore(r.id)}
+                    className="h-6 px-2 rounded-md border border-slate-200 text-[11px] text-slate-600 hover:bg-slate-50">{t("กู้คืน", "Restore")}</button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -1189,16 +1196,11 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
       if (!res.ok || j.error) { alert(tr("บันทึกไม่สำเร็จ: ", "Save failed: ") + (j.error ?? `HTTP ${res.status}`)); load(); }
     } catch (e) { alert(tr("บันทึกไม่สำเร็จ: ", "Save failed: ") + (e instanceof Error ? e.message : "network")); load(); }
   };
-  // 🌐 แปลชื่อสีระหว่างช่องไทย/อังกฤษ (Color Th ↔ Color)
-  //    ① ใช้ "พจนานุกรมสี" ที่ตั้งค่าไว้ก่อน (ตายตัว แม่นกว่า) — AI แปลชื่อสีเพี้ยนบ่อย เช่น น้ำตาล→Sugar
-  //    ② ชื่อสีของจริงเป็นคำประกอบ "สี/วัสดุ" (ดำ/หนังเรียบ) → แยกด้วย "/" แปลทีละคำแล้วประกอบกลับ
-  //    ③ คำที่ยังไม่มีในพจนานุกรม ค่อยถาม AI แล้วเสนอให้บันทึกเข้าพจนานุกรม
-  const [colorTranslating, setColorTranslating] = useState("");
+  // 🌐 แปลชื่อสีระหว่างช่องไทย/อังกฤษ (Color Th ↔ Color) — ป๊อปเลือก พจนานุกรม / AI รุ่นถูก (2026-12-14)
+  const [translateOpen, setTranslateOpen] = useState<Record<string, unknown>[] | null>(null);   // ป๊อปแปลสี (rows ทั้งหมด) — components/relation-multi/color-translate
+  const [translateLoading, setTranslateLoading] = useState(false);
   const [colorDict, setColorDict] = useState<{ id: string; th: string; en: string }[] | null>(null);
   const [dictOpen, setDictOpen] = useState(false);
-  const [newWords, setNewWords] = useState<{ th: string; en: string }[]>([]);   // คำที่ AI แปลให้ (เสนอบันทึก)
-  const hasThaiChar = (s: string) => /[฀-๿]/.test(s);
-  const norm = (s: string) => s.trim().toLowerCase();
 
   const loadDict = useCallback(async () => {
     try {
@@ -1207,113 +1209,6 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
       return (j.data ?? []) as { id: string; th: string; en: string }[];
     } catch { setColorDict([]); return []; }
   }, []);
-
-  /**
-   * คำที่ "ไม่ต้องแปล" — ไซส์/ตัวย่อ/ตัวเลข (S, M, L, XL, XXL, 2XL, 01, F)
-   * ⚠️ สำคัญ: ชื่อสีของ SKU ไซส์คือ "ดำ/หนังเรียบ / L" → ถ้าไม่ยกเว้น "L" ไว้
-   *    มันจะกลายเป็นคำที่พจนานุกรมไม่มี → ต้องถาม AI → แปลไม่ได้ก็ข้ามทั้งแถว
-   *    (แถวไซส์เป็น 33 จาก 44 แถวของ MGN193 = ข้ามเกือบทั้งชุด)
-   */
-  const isSizeToken = (s: string) => /^[A-Za-z0-9]{1,4}$/.test(s.trim());
-
-  /** แปล 1 ค่า โดยแยกคำที่คั่นด้วย "/" · คืนผลลัพธ์ + คำที่พจนานุกรมยังไม่มี */
-  const translateByDict = (raw: string, dir: "th2en" | "en2th", dict: { th: string; en: string }[]) => {
-    const parts = raw.split("/").map((p) => p.trim()).filter(Boolean);
-    const out: string[] = []; const missing: string[] = [];
-    for (const p of parts) {
-      if (isSizeToken(p)) { out.push(p); continue; }      // ไซส์/ตัวย่อ → คงเดิมทั้งสองทิศทาง
-      const hit = dir === "th2en"
-        ? dict.find((d) => norm(d.th) === norm(p))
-        : dict.find((d) => norm(d.en) === norm(p));
-      if (hit) out.push(dir === "th2en" ? hit.en : hit.th);
-      else { out.push(""); missing.push(p); }
-    }
-    return { parts, out, missing };
-  };
-
-  const translateColors = async (dir: "th2en" | "en2th") => {
-    const srcKey = dir === "th2en" ? "color_th" : "color";
-    const dstKey = dir === "th2en" ? "color" : "color_th";
-    // ต้องทำกับ "ทุกแถว" ไม่ใช่แค่ 20 แถวที่โชว์อยู่ (ไม่งั้นแปลได้แค่ครึ่งชุด)
-    setColorTranslating("…");   // ระหว่างโหลดทุกแถว → ป้ายขึ้น "กำลังโหลด…" / "Loading…"
-    const allRows = await fetchAllRows();
-    setColorTranslating("");
-    const withSrc = (allRows.length ? allRows : rows).filter((r) => String(r[srcKey] ?? "").trim());
-    let targets = withSrc.filter((r) => {
-      const cur = String(r[dstKey] ?? "").trim();
-      if (!cur) return true;                                          // ปลายทางว่าง → แปลเติม
-      return dir === "th2en" ? hasThaiChar(cur) : !hasThaiChar(cur);   // ปลายทางผิดภาษา → แปลทับ
-    });
-    // ทุกแถวมีค่าถูกภาษาอยู่แล้ว — แต่คำแปลอาจผิดความหมาย (เช่น Sugar ที่ควรเป็น Brown)
-    // → ถามยืนยันก่อนแปลทับ ไม่ตัดจบเงียบ ๆ เหมือนเดิม
-    if (targets.length === 0) {
-      if (withSrc.length === 0) { alert(tr(`ไม่มีข้อมูลต้นทางให้แปล (ช่อง ${dir === "th2en" ? "Color Th" : "Color"} ว่างทุกแถว)`, `Nothing to translate (the ${dir === "th2en" ? "Color Th" : "Color"} field is empty on every row)`)); return; }
-      const ok = window.confirm(tr(
-        `ทุกแถวมีชื่อสีถูกภาษาอยู่แล้ว (${withSrc.length} แถว)\n\n` +
-        `ต้องการ "แปลทับ" ใหม่ทั้งหมดด้วยพจนานุกรมสีไหม?\n` +
-        `(ใช้ตอนคำแปลเดิมผิดความหมาย เช่น น้ำตาล → Sugar ที่ควรเป็น Brown)`,
-        `Every row already has a color name in the right language (${withSrc.length} rows)\n\n` +
-        `Re-translate and overwrite all of them using the color dictionary?\n` +
-        `(Use this when old translations are wrong, e.g. น้ำตาล → Sugar instead of Brown)`,
-      ));
-      if (!ok) return;
-      targets = withSrc;
-    }
-
-    const dict = colorDict ?? (await loadDict());
-    const edits: { id: string; changes: Record<string, unknown> }[] = [];
-    const aiCache = new Map<string, string>();          // คำไหนถาม AI แล้ว ไม่ถามซ้ำ (คำสีวนซ้ำหลายแถว)
-    const learned: { th: string; en: string }[] = [];   // คำที่ AI แปลให้ → เสนอบันทึกเข้าพจนานุกรม
-    let failed = 0, byDict = 0, byAi = 0;
-
-    setColorTranslating(`0/${targets.length}`);
-    for (let i = 0; i < targets.length; i++) {
-      const r = targets[i];
-      setColorTranslating(`${i + 1}/${targets.length}`);
-      const raw = String(r[srcKey] ?? "").trim();
-      const { parts, out, missing } = translateByDict(raw, dir, dict);
-      if (parts.length === 0) { failed++; continue; }
-
-      // คำที่พจนานุกรมยังไม่มี → ถาม AI ทีละคำ (คำสั้น แม่นกว่าแปลทั้งประโยค)
-      for (const word of missing) {
-        if (aiCache.has(norm(word))) continue;
-        try {
-          const res = await apiFetch("/api/ai/translate", {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ place: "fields", text: word.slice(0, 100), to: dir === "th2en" ? "en" : "th" }),
-          });
-          const j = await res.json().catch(() => ({}));
-          const got = String((j?.data?.translated ?? j?.translated) ?? "").trim().replace(/[.。]+$/, "");
-          if (got) {
-            aiCache.set(norm(word), got);
-            learned.push(dir === "th2en" ? { th: word, en: got } : { th: got, en: word });
-          }
-        } catch { /* คำนี้แปลไม่ได้ ปล่อยว่าง */ }
-      }
-
-      // ประกอบผลลัพธ์กลับตามรูปเดิม "a/b"
-      const filled = parts.map((p, idx) => out[idx] || aiCache.get(norm(p)) || "");
-      if (filled.some((x) => !x)) { failed++; continue; }        // มีคำที่แปลไม่ได้ → ข้ามแถวนี้ ไม่เขียนค่าครึ่ง ๆ
-      if (missing.length === 0) byDict++; else byAi++;
-      edits.push({ id: String(r.id), changes: { [dstKey]: filled.join("/") } });
-    }
-    setColorTranslating("");
-    if (learned.length) setNewWords(learned);                     // โชว์แถบ "บันทึกคำใหม่เข้าพจนานุกรม"
-    if (edits.length === 0) { alert(tr(`แปลไม่สำเร็จ (${failed} แถว) — เพิ่มคำที่ยังไม่มีในพจนานุกรมสี (ปุ่ม ⚙) แล้วลองอีกครั้ง`, `Translation failed (${failed} rows) — add the missing words to the color dictionary (⚙ button) and try again`)); return; }
-    try {
-      const res = await apiFetch(`/api/master-v2/${moduleKey}/bulk-update`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ edits }),
-      });
-      const j = await res.json().catch(() => ({}));
-      if (!res.ok || j.error) { alert(tr("บันทึกไม่สำเร็จ: ", "Save failed: ") + (j.error ?? `HTTP ${res.status}`)); return; }
-      alert(tr(
-        `แปลและบันทึกแล้ว ${edits.length} แถว (จากพจนานุกรม ${byDict} · ใช้ AI ช่วย ${byAi})${failed ? ` · แปลไม่ได้ ${failed}` : ""}`,
-        `Translated and saved ${edits.length} rows (from dictionary ${byDict} · with AI ${byAi})${failed ? ` · couldn't translate ${failed}` : ""}`,
-      ));
-      load();
-    } catch (e) { alert(tr("บันทึกไม่สำเร็จ: ", "Save failed: ") + (e instanceof Error ? e.message : "network")); }
-  };
-
   const fillColumn = async (field: string) => {
     if (matchValue == null || !fkCol) return;
     const raw = window.prompt(tr(`เติมค่า "${labelOf(field)}" ให้รายการลูกทุกตัวของใบนี้:`, `Fill "${labelOf(field)}" for every child item of this record:`), "");
@@ -1496,15 +1391,16 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
   const colorPair = canAdd && rows.some((r) => "color" in r) && rows.some((r) => "color_th" in r);
   const colorBtn = colorPair ? (
     <div className="flex-shrink-0 inline-flex rounded-md border border-violet-200 overflow-hidden">
-      <span className="h-6 px-1.5 text-[11px] font-medium text-violet-700 bg-violet-50 inline-flex items-center">
-        {colorTranslating === "…" ? t("กำลังโหลด…", "Loading…") : colorTranslating ? t(`แปล ${colorTranslating}…`, `Translating ${colorTranslating}…`) : t("🌐 แปลสี", "🌐 Translate colors")}
-      </span>
-      <button type="button" disabled={!!colorTranslating} onClick={() => void translateColors("th2en")}
-        title={t("แปลชื่อสีไทย → อังกฤษ (เติมช่อง Color ที่ว่างหรือยังเป็นภาษาไทย)", "Translate color names Thai → English (fills Color where empty or still in Thai)")}
-        className="h-6 px-1.5 text-[11px] font-medium text-violet-600 border-l border-violet-200 hover:bg-violet-50 disabled:opacity-40">TH→EN</button>
-      <button type="button" disabled={!!colorTranslating} onClick={() => void translateColors("en2th")}
-        title={t("แปลชื่อสีอังกฤษ → ไทย (เติมช่อง Color Th ที่ว่างหรือยังเป็นภาษาอังกฤษ)", "Translate color names English → Thai (fills Color Th where empty or still in English)")}
-        className="h-6 px-1.5 text-[11px] font-medium text-violet-600 border-l border-violet-200 hover:bg-violet-50 disabled:opacity-40">EN→TH</button>
+      <button type="button" disabled={translateLoading}
+        onClick={async () => {
+          setTranslateLoading(true);   // ต้องแปล "ทุกแถว" ไม่ใช่แค่ 20 แถวที่โชว์อยู่
+          try { const all = await fetchAllRows(); if (!colorDict) await loadDict(); setTranslateOpen(all.length ? all : rows); }
+          finally { setTranslateLoading(false); }
+        }}
+        title={t("แปลชื่อสีไทย ↔ อังกฤษ — เลือกใช้พจนานุกรม (ฟรี) หรือ AI รุ่นถูก ดูผลก่อนกดใช้", "Translate color names Thai ↔ English — use the dictionary (free) or low-cost AI, check before applying")}
+        className="h-6 px-1.5 text-[11px] font-medium text-violet-700 bg-violet-50 hover:bg-violet-100 inline-flex items-center gap-1 disabled:opacity-50">
+        <Icon name="web" size={12} />{translateLoading ? t("กำลังโหลด…", "Loading…") : t("แปลสี", "Translate colors")}
+      </button>
       <button type="button" onClick={() => { setDictOpen(true); if (!colorDict) void loadDict(); }}
         title={t("ตั้งค่าคำแปลสี — กำหนดเองว่าคำไหนแปลเป็นอะไร (ใช้ก่อน AI)", "Color translation settings — set which word translates to what (used before AI)")}
         className="h-6 px-1.5 text-[11px] text-violet-500 border-l border-violet-200 hover:bg-violet-50">⚙</button>
@@ -1517,7 +1413,8 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
   const DUP_SRC: Record<string, string> = { color_th: "color_th", color: "color", color_platform_th: "color_th", color_platform_en: "color" };
   const dupInfo = useMemo(() => {
     const byField: Record<string, Map<string, Record<string, unknown>[]>> = {};
-    if (!colorPair) return { isDup: () => false, groups: [] as { key: string; field: string; label: string; rows: Record<string, unknown>[] }[] };
+    const hasColorCols = rows.some((r) => "color" in r) && rows.some((r) => "color_th" in r);   // ทุกคนเห็นเตือน (ไม่ต้องมีสิทธิ์แก้)
+    if (!hasColorCols) return { isDup: () => false, groups: [] as { key: string; field: string; label: string; rows: Record<string, unknown>[] }[] };
     for (const f of ["color_th", "color"]) {
       const m = new Map<string, Record<string, unknown>[]>();
       for (const r of rows) {
@@ -1538,7 +1435,7 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
     };
     return { isDup, groups };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, colorPair]);
+  }, [rows]);
   const [flashIds, setFlashIds] = useState<Set<string>>(new Set());
   const jumpToDup = (rs: Record<string, unknown>[]) => {
     const ids = new Set(rs.map((r) => String(r.id)));
@@ -2038,9 +1935,14 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
       )}
       {pickerModal}
       {dictOpen && (
-        <ColorDictModal rows={colorDict ?? []} suggest={newWords}
-          onReload={() => { void loadDict(); setNewWords([]); }}
+        <ColorDictModal rows={colorDict ?? []}
+          onReload={() => { void loadDict(); }}
           onClose={() => setDictOpen(false)} />
+      )}
+      {translateOpen && (
+        <ColorTranslateModal rows={translateOpen} titleField={titleField} moduleKey={moduleKey} dict={colorDict ?? []}
+          onApplied={load} onDictChanged={() => { void loadDict(); }}
+          onOpenDict={() => setDictOpen(true)} onClose={() => setTranslateOpen(null)} />
       )}
       {variantBases && variantBases.length > 0 && (
         <O2MVariantAdder moduleKey={moduleKey} fkField={fk} parentValue={matchValue as string | number}
