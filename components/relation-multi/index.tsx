@@ -13,6 +13,8 @@ import { isGeneratedColumn, generatedHint } from "@/lib/generated-columns";
 import { tr } from "@/lib/lang";
 import { useT } from "@/components/i18n";
 import { ImageInput } from "@/components/image-input";
+import { HoverPreview } from "@/components/hover-image";
+import { Icon } from "@/components/icon";
 import { CopyButton } from "@/components/copy-button";
 import { TagOrganizerModal } from "@/components/tag-organizer";
 import { ancestorTagsOf } from "@/lib/tag-hierarchy";
@@ -1509,6 +1511,64 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
     </div>
   ) : null;
 
+  // ⚠ ชื่อสีซ้ำในรุ่นเดียวกัน (เจ้าของเลือกแบบ A 2026-12-14) — แค่เตือน ไม่บล็อกการบันทึก
+  //    ตัวหนังสือช่องที่ซ้ำเป็นสีส้ม + แถบสรุปบรรทัดเดียวบนหัวตาราง (ไม่มีคำว่า "ซ้ำ" ในช่อง)
+  //    Color Platform [TH]/[EN] ระบบประกอบจาก ชื่อสี + เลขท้ายรหัส → ไม่ซ้ำเอง จึงส้มตามช่องต้นทาง
+  const DUP_SRC: Record<string, string> = { color_th: "color_th", color: "color", color_platform_th: "color_th", color_platform_en: "color" };
+  const dupInfo = useMemo(() => {
+    const byField: Record<string, Map<string, Record<string, unknown>[]>> = {};
+    if (!colorPair) return { isDup: () => false, groups: [] as { key: string; field: string; label: string; rows: Record<string, unknown>[] }[] };
+    for (const f of ["color_th", "color"]) {
+      const m = new Map<string, Record<string, unknown>[]>();
+      for (const r of rows) {
+        const v = String(r[f] ?? "").trim().toLowerCase();
+        if (!v) continue;
+        const arr = m.get(v); if (arr) arr.push(r); else m.set(v, [r]);
+      }
+      byField[f] = m;
+    }
+    const groups: { key: string; field: string; label: string; rows: Record<string, unknown>[] }[] = [];
+    for (const f of ["color_th", "color"]) {
+      byField[f].forEach((rs, k) => { if (rs.length > 1) groups.push({ key: `${f}:${k}`, field: f, label: String(rs[0][f] ?? "").trim(), rows: rs }); });
+    }
+    const isDup = (r: Record<string, unknown>, field: string) => {
+      const src = DUP_SRC[field]; if (!src) return false;
+      const v = String(r[src] ?? "").trim().toLowerCase();
+      return !!v && (byField[src]?.get(v)?.length ?? 0) > 1;
+    };
+    return { isDup, groups };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, colorPair]);
+  const [flashIds, setFlashIds] = useState<Set<string>>(new Set());
+  const jumpToDup = (rs: Record<string, unknown>[]) => {
+    const ids = new Set(rs.map((r) => String(r.id)));
+    setFlashIds(ids);
+    const first = typeof document !== "undefined" ? document.querySelector(`[data-o2m-row="${CSS.escape(String(rs[0].id))}"]`) : null;
+    first?.scrollIntoView({ behavior: "smooth", block: "center" });
+    window.setTimeout(() => setFlashIds(new Set()), 2000);
+  };
+  const shortCode = (r: Record<string, unknown>) => {
+    const c = String(r[titleField] ?? "");
+    return parentCode && c.toUpperCase().startsWith(parentCode.toUpperCase()) ? c.slice(parentCode.length) : c;
+  };
+  const dupBar = dupInfo.groups.length > 0 ? (
+    <div className="mb-1.5 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-[12px] text-amber-800">
+      <span className="inline-flex items-center gap-1 font-medium">
+        <Icon name="warning" size={13} />
+        {t(`ชื่อสีซ้ำ ${dupInfo.groups.length} ชุด — บันทึกได้ตามปกติ`, `${dupInfo.groups.length} duplicate color name${dupInfo.groups.length > 1 ? "s" : ""} — you can still save`)}
+      </span>
+      <div className="flex flex-wrap gap-1 mt-1">
+        {dupInfo.groups.map((g) => (
+          <button key={g.key} type="button" onClick={() => jumpToDup(g.rows)}
+            title={t("กดเพื่อเลื่อนไปแถวที่ชื่อสีซ้ำ", "Click to jump to the rows with this color name")}
+            className="h-6 px-2 rounded-md border border-amber-300 bg-white text-[11px] text-amber-800 hover:bg-amber-100">
+            {g.label} · {g.rows.map(shortCode).join(", ")}
+          </button>
+        ))}
+      </div>
+    </div>
+  ) : null;
+
   // 🏷 ใส่ Fake Price ตามสูตร (เจ้าของขอ 2026-10-19) — ตารางลูกที่มีทั้งราคาขาย (list_price) และ fake_price + แก้ได้
   //    ทำกับ "ทุกแถว" ของใบนี้ · บันทึกผ่าน bulk-update กลาง (products.edit + audit)
   const [fakeRows, setFakeRows] = useState<{ id: string; code: string; sale: unknown; fake: unknown }[] | null>(null);
@@ -1711,8 +1771,8 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
     const renderDataRow = (r: Record<string, unknown>, opts?: { indent?: number; lead?: ReactNode; trail?: ReactNode; groupImg?: string }) => {
       const rowImg = imageField ? (r2img(r[imageField]) || opts?.groupImg) : undefined;   // ไม่มีรูปของตัวเอง → ใช้รูปตัวแทนของกลุ่มสี
       return (
-      <tr key={String(r.id)}
-        className={`group cursor-pointer ${dropRowId === String(r.id) ? "bg-indigo-50 ring-1 ring-indigo-300" : opts?.indent ? "hover:bg-blue-50/40 bg-slate-50/40" : "hover:bg-blue-50/40"}`}
+      <tr key={String(r.id)} data-o2m-row={String(r.id)}
+        className={`group cursor-pointer transition-colors ${flashIds.has(String(r.id)) ? "bg-amber-100" : dropRowId === String(r.id) ? "bg-indigo-50 ring-1 ring-indigo-300" : opts?.indent ? "hover:bg-blue-50/40 bg-slate-50/40" : "hover:bg-blue-50/40"}`}
         title={canDropImages ? t("ลากรูปมาวางเพื่อเพิ่มรูปให้รายการนี้", "Drop images here to add them to this item") : undefined}
         {...openOnRealClick(String(r.id))}
         onDragOver={canDropImages ? (e) => { e.preventDefault(); if (dropRowId !== String(r.id)) setDropRowId(String(r.id)); } : undefined}
@@ -1724,7 +1784,10 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
               {uploadingRowId === String(r.id)
                 ? <span className="w-3.5 h-3.5 border-2 border-slate-300 border-t-indigo-600 rounded-full animate-spin" />
                 : rowImg
-                  ? /* eslint-disable-next-line @next/next/no-img-element */ <img src={rowImg} alt="" className="w-full h-full object-cover" />
+                  ? <HoverPreview url={rowImg} previewW={280}>{/* ชี้รูปเล็ก = รูปใหญ่ลอย (ของกลาง · ไม่กินคลิกแถว) */}
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={rowImg} alt="" className="w-8 h-8 object-cover" />
+                    </HoverPreview>
                   : <span className="text-slate-300 text-xs">📦</span>}
             </div>
           </td>
@@ -1762,7 +1825,7 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
               {/* ปุ่มคัดลอกในทุกช่องข้อความที่มีค่า (เดิม hardcode เฉพาะ color_th → ช่องคำนวณอย่าง
                    Color Platform [TH]/[EN] ที่ตั้งเพิ่มทีหลังจึงไม่มีปุ่มให้ก๊อป) · ช่องตัวเลข/relation ไม่ต้อง */}
               {!isNumCol(f) && !isRel && cellValue(r, f) != null && String(cellValue(r, f) ?? "") !== ""
-                ? <span className="inline-flex items-center gap-1 justify-end">{cellValue(r, f)}<CopyButton value={String(cellValue(r, f) ?? "")} className="opacity-0 group-hover:opacity-100" /></span>
+                ? <span className={`inline-flex items-center gap-1 justify-end ${dupInfo.isDup(r, f) ? "text-amber-600 font-medium" : ""}`}>{cellValue(r, f)}<CopyButton value={String(cellValue(r, f) ?? "")} className="opacity-0 group-hover:opacity-100" /></span>
                 : (cellValue(r, f) ?? "—")}
             </td>
           );
@@ -1841,6 +1904,8 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
     };
 
     return (
+      <>
+      {dupBar}
       <div className="overflow-x-auto border border-slate-100 rounded-lg">
         <table className="w-full text-sm">
           <thead className="bg-slate-50 text-xs text-slate-500">
@@ -1938,6 +2003,7 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
           )}
         </table>
       </div>
+      </>
     );
   })();
 
