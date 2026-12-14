@@ -181,7 +181,8 @@ function packShip(r: NoteRow): { th: string; en: string; cls: string; title?: st
     if (packedUndone(r)) return { th: "แพ็กแล้ว งานยังไม่เสร็จ", en: "Packed, work not done", cls: "bg-rose-100 text-rose-700", title };
     return { th: `แพ็กแล้ว${hm}`, en: `Packed${hm}`, cls: "bg-emerald-50 text-emerald-700", title };
   }
-  if (!r.ship_by_at) return orderRow(r) ? { th: "ไม่มีกำหนดส่ง", en: "No ship date", cls: "text-slate-400" } : { th: "—", en: "—", cls: "text-slate-300" };
+  // ไม่มีกำหนดส่ง (ออเดอร์ยังไม่แพ็กส่วนใหญ่ยังไม่มีวันนี้จากร้าน) → "รอแพ็ก" ไม่ใช่ "ไม่มีกำหนดส่ง" ทุกแถว (เช็กข้อมูลจริง 2026-12-14: 180/180 ใบ)
+  if (!r.ship_by_at) return orderRow(r) ? { th: "รอแพ็ก", en: "To pack", cls: "bg-slate-100 text-slate-600", title: tr("ยังไม่มีกำหนดส่งจากร้าน", "No ship-by date from the shop yet") } : { th: "—", en: "—", cls: "text-slate-300" };
   const due = new Date(r.ship_by_at).getTime();
   const t0 = startTodayTH();
   const title = fmt(r.ship_by_at);
