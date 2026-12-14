@@ -31,7 +31,7 @@ export function PlanStrip({ ym, brandId, brands }: { ym: string; brandId: string
     <div className="mb-3 flex items-center gap-2 overflow-x-auto rounded-xl border border-slate-200 bg-white px-3 py-2">
       <a href="/tasks/content-calendar?cal=plan" className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-slate-600 hover:text-violet-700"><Icon value="i:target" />{t("แผนเดือนนี้", "Plans")}</a>
       {plans.length === 0 ? (
-        <span className="text-xs text-slate-400">{t("ยังไม่มีแผน — วางแผนที่แท็บ \"วางแผน\"", "No plans — add one in the Plan tab")}</span>
+        <span className="text-xs text-slate-400">{t("ยังไม่มีแผนโปรโมท — กด \"แผนเดือนนี้\" เพื่อเปิดหน้าวางแผน", "No promo plans — click \"Plans\" to open the planning page")}</span>
       ) : plans.map((p) => {
         const goalN = postGoal(p.counts, p.post_target);
         const done = p.counts.posts_ready + p.counts.posts_published;

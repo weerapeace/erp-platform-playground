@@ -781,7 +781,7 @@ export function ContentCalendarView() {
   const occMenu = (o: PlanOccurrence): ContextMenuItem[] => [
     { key: "real", label: t("เปลี่ยนเป็นของจริง", "Make real"), icon: "i:circle-check", shortcut: "R", disabled: !canPlan, onSelect: () => void occAct(o, "make_real") },
     { key: "task", label: t("สร้างงาน (กระดาน WIP)", "Create task (WIP board)"), icon: "i:clipboard-list", disabled: !canPlan, onSelect: () => void occAct(o, "create_task") },
-    { key: "skip", label: t("ข้ามรอบนี้", "Skip this round"), icon: "i:player-skip-forward", disabled: !canEditPlan, onSelect: () => void occAct(o, "skip") },
+    { key: "skip", label: t("ข้ามรอบนี้", "Skip this round"), icon: "i:arrow-forward-up", disabled: !canEditPlan, onSelect: () => void occAct(o, "skip") },
     { type: "divider", key: "d" },
     { key: "tpl", label: t("แก้เทมเพลตประจำ", "Edit recurring templates"), icon: "i:repeat", onSelect: () => setRecurOpen(true) },
   ];
@@ -990,7 +990,7 @@ export function ContentCalendarView() {
             </div>
             <p className="text-slate-500 mt-1">{L.desc}</p>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
             {mode === "content"
               ? <a href="/tasks/content" className="h-10 px-4 inline-flex items-center text-sm font-medium text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50"><Icon value="i:clipboard-list" className="mr-1" />{t("รายการคอนเทนต์", "Content list")}</a>
               : <a href="/tasks?view=kanban" className="h-10 px-4 inline-flex items-center text-sm font-medium text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50"><Icon value="i:folders" className="mr-1" />{t("บอร์ดงาน", "Task board")}</a>}
@@ -1134,7 +1134,7 @@ export function ContentCalendarView() {
 
         {/* แถบเดือน + สรุป */}
         <div className="flex items-center justify-between gap-3 mb-3 flex-wrap">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button onClick={() => setOffset((o) => o - 1)} aria-label={t("เดือนก่อน", "Previous month")} className="h-9 w-9 rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50">‹</button>
             <h2 className="text-lg font-semibold text-slate-800 min-w-[150px] text-center">{monthName}</h2>
             <button onClick={() => setOffset((o) => o + 1)} aria-label={t("เดือนถัดไป", "Next month")} className="h-9 w-9 rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-50">›</button>

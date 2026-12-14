@@ -60,7 +60,12 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
     if (!open || timeTouched || !f.date) return;
     let off = false;
     void getRecommendedTimes().catch(() => ({})).then((rec) => suggestPostSlot(f.date, rec, { excludeId: item?.id ?? null, kind: "post", fallback: "10:00" }))
-      .then((s) => { if (!off && s.time) setF((x) => (x.date === f.date ? { ...x, time: s.time! } : x)); }).catch(() => {});
+      .then((s) => {
+        if (off || !s.time) return;
+        setF((x) => (x.date === f.date ? { ...x, time: s.time! } : x));
+        // เวลาที่ระบบเติมเอง ไม่นับเป็น "ยังไม่ได้บันทึก" (ไม่งั้นเปิดแล้วปิดเฉย ๆ ก็ถูกถาม)
+        setOrig((o) => (o.date === f.date ? { ...o, time: s.time! } : o));
+      }).catch(() => {});
     return () => { off = true; };
   }, [open, timeTouched, f.date, item?.id]);
 
