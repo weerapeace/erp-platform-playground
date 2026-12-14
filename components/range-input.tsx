@@ -8,10 +8,17 @@
  * - พิมพ์ได้เกินปลายแถบถึง hardMin / hardMax (ไม่ใส่ = เท่าปลายแถบ) → ค่าเกิน แถบค้างที่ปลาย ตัวเลขยังถูก
  * - Enter / คลิกออก = ใช้ค่า · Esc = ยกเลิก · ↑↓ = ทีละ step (Shift = ×10) · พิมพ์ไม่ใช่ตัวเลข = กลับค่าเดิม
  * - ⚠️ ตั้ง hardMax เกินเพดานเดิม ต้องขยายตัวทำความสะอาดค่าด้วย (ERP normalize + เว็บร้าน clamp — memory theme_range_clamp_two_repos)
+ * - คลิกช่องตัวเลขแล้วหมุนลูกกลิ้ง = เพิ่ม/ลดทีละ step (Shift = ×10) · หน้าไม่เลื่อนตาม · ไม่ได้คลิกช่อง = ลูกกลิ้งเลื่อนหน้าตามปกติ
+ *   onChange ได้ meta.wheel = true (ผู้เรียกเอาไปรวมเป็นย้อน 1 ขั้นได้)
+ * - defaultValue = ดับเบิลคลิกแถบ (มือถือแตะสองครั้ง) กลับค่านี้ · onChange ได้ meta.reset = true (ไม่ใส่ = ปิด เหมือนเดิม)
+ * - track = พื้นแถบเป็นสี (CSS background เช่น linear-gradient สีรุ้ง) — ใช้กับแถบที่ควรเห็นสีจริง (เฉดสี/ความสด/อุ่น-เย็น)
  * - label = แบบซ้อน: ป้ายชื่อซ้าย + ช่องตัวเลขขวาอยู่บรรทัดบน · แถบเต็มความกว้างอยู่ล่าง
  *   (ใช้ในที่แคบ เช่น แถบคู่ 2 คอลัมน์ในตัวแก้ผืนผ้าใบ — แบบแถวเดียวแถบจะสั้นจนลากยาก)
  */
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { tr } from "@/lib/lang";
+
+export type RangeChangeMeta = { reset?: boolean; wheel?: boolean };
 
 export function RangeInput({
   value,
@@ -27,9 +34,11 @@ export function RangeInput({
   ariaLabel,
   onMouseEnter,
   label,
+  defaultValue,
+  track,
 }: {
   value: number;
-  onChange: (value: number) => void;
+  onChange: (value: number, meta?: RangeChangeMeta) => void;
   min: number;
   max: number;
   step?: number;
@@ -43,11 +52,39 @@ export function RangeInput({
   onMouseEnter?: () => void;
   /** ใส่ = แบบซ้อน (ป้ายชื่อ + ช่องตัวเลขบรรทัดบน · แถบเต็มกว้างด้านล่าง) */
   label?: ReactNode;
+  /** ดับเบิลคลิกแถบ / แตะสองครั้ง = กลับค่านี้ (ไม่ใส่ = ปิด) */
+  defaultValue?: number;
+  /** พื้นแถบเป็นสี (CSS background) */
+  track?: string;
 }) {
   const lo = hardMin ?? min;
   const hi = hardMax ?? max;
   const [draft, setDraft] = useState<string | null>(null);
   const clamp = (n: number) => Math.min(hi, Math.max(lo, n));
+  const boxRef = useRef<HTMLInputElement>(null);
+  const live = useRef({ value, step, onChange, clamp, disabled });
+  live.current = { value, step, onChange, clamp, disabled };
+  // หมุนลูกกลิ้งในช่องตัวเลข (ต้องคลิกช่องก่อน) — ต้องเป็น listener แบบ passive:false ถึงกันหน้าเลื่อนได้
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      const c = live.current;
+      if (c.disabled || document.activeElement !== el || !e.deltaY) return;
+      e.preventDefault();
+      const d = (e.deltaY < 0 ? 1 : -1) * c.step * (e.shiftKey ? 10 : 1);
+      setDraft(null);
+      c.onChange(c.clamp(Number((c.value + d).toFixed(4))), { wheel: true });
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
+  const lastTap = useRef(0);
+  const reset = () => {
+    if (defaultValue == null || disabled) return;
+    setDraft(null);
+    onChange(clamp(defaultValue), { reset: true });
+  };
   const commit = () => {
     if (draft == null) return;
     const n = Number(draft.trim().replace(",", "."));
@@ -65,17 +102,22 @@ export function RangeInput({
       disabled={disabled}
       aria-label={ariaLabel}
       onChange={(e) => onChange(Number(e.target.value))}
-      className={label != null ? "block w-full accent-blue-600" : "flex-1 min-w-0 accent-blue-600"}
+      onDoubleClick={defaultValue != null ? reset : undefined}
+      onTouchEnd={defaultValue != null ? () => { const n = Date.now(); if (n - lastTap.current < 320) reset(); lastTap.current = n; } : undefined}
+      title={defaultValue != null ? tr(`ดับเบิลคลิก = กลับค่าเริ่มต้น (${defaultValue})`, `Double-click to reset (${defaultValue})`) : undefined}
+      style={track ? { background: track } : undefined}
+      className={`${track ? "ri-track " : "accent-blue-600 "}${label != null ? "block w-full" : "flex-1 min-w-0"}`}
     />
   );
   const box = (
     <input
+      ref={boxRef}
       type="text"
       inputMode="decimal"
       value={draft ?? String(value)}
       disabled={disabled}
-      aria-label={ariaLabel ? `${ariaLabel} (พิมพ์ตัวเลข)` : "พิมพ์ตัวเลข"}
-      title={`พิมพ์ตัวเลขได้ ${lo}–${hi}${unit ?? ""} · Enter = ใช้ค่า · ↑↓ ทีละ ${step}`}
+      aria-label={ariaLabel ? `${ariaLabel} (${tr("พิมพ์ตัวเลข", "type a number")})` : tr("พิมพ์ตัวเลข", "Type a number")}
+      title={tr(`พิมพ์ตัวเลขได้ ${lo}–${hi}${unit ?? ""} · Enter = ใช้ค่า · ↑↓ หรือคลิกแล้วหมุนลูกกลิ้ง ทีละ ${step} (Shift ×10)`, `Type ${lo}–${hi}${unit ?? ""} · Enter to apply · ↑↓ or click then scroll the wheel, ${step} per step (Shift ×10)`)}
       onFocus={(e) => e.currentTarget.select()}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
