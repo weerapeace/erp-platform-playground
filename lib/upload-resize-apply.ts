@@ -112,3 +112,28 @@ export async function resizeAndCap(file: File, d: ResizeDecision, side: "width" 
   const r = await capFileSize(resized, { maxKb: d.maxKb, startQuality: d.quality, minQuality: d.minQuality });
   return { file: r.file, note: r.capped ? capNoteText(file.name, r.capped, d.maxKb) : null };
 }
+
+/** ผลการย่อ 1 ไฟล์ (ไว้บอกผู้ใช้หลังอัป เช่น "ย่อจาก 4,000 → 1,800px · 6.2 MB → 410 KB") · อ่านขนาด px ไม่ได้ = null */
+export type ResizeResult = { name: string; fromPx: number | null; toPx: number | null; fromBytes: number; toBytes: number };
+
+async function longSide(f: File): Promise<number | null> {
+  try { const bm = await createImageBitmap(f); const v = Math.max(bm.width, bm.height); bm.close?.(); return v || null; } catch { return null; }
+}
+
+/** เทียบไฟล์ก่อน/หลังย่อ (ไฟล์เดียวกัน = ไม่ได้ย่อ) */
+export async function resizeResult(orig: File, out: File): Promise<ResizeResult> {
+  const fromPx = await longSide(orig);
+  const toPx = out === orig ? fromPx : await longSide(out);
+  return { name: orig.name, fromPx, toPx, fromBytes: orig.size, toBytes: out.size };
+}
+
+const mb = (b: number) => (b >= 1024 * 1024 ? `${(b / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+
+/** ข้อความผลการย่อ · count > 1 = บอกจำนวนไฟล์ด้วย */
+export function resizeResultText(r: ResizeResult, lang: "th" | "en" = "th", count = 1): string {
+  const more = count > 1 ? (lang === "th" ? ` (+อีก ${count - 1} ไฟล์)` : ` (+${count - 1} more)`) : "";
+  const same = r.fromBytes === r.toBytes && r.fromPx === r.toPx;
+  if (same) return (lang === "th" ? `${r.name} เก็บขนาดเดิม ${r.fromPx ? `${r.fromPx.toLocaleString()}px · ` : ""}${mb(r.fromBytes)}` : `${r.name} kept as is ${r.fromPx ? `${r.fromPx.toLocaleString()}px · ` : ""}${mb(r.fromBytes)}`) + more;
+  const px = r.fromPx && r.toPx && r.fromPx !== r.toPx ? `${r.fromPx.toLocaleString()} → ${r.toPx.toLocaleString()}px · ` : "";
+  return (lang === "th" ? `${r.name} ย่อจาก ${px}${mb(r.fromBytes)} → ${mb(r.toBytes)}` : `${r.name} reduced ${px}${mb(r.fromBytes)} → ${mb(r.toBytes)}`) + more;
+}

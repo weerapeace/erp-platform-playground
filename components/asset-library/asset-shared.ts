@@ -3,6 +3,8 @@ import { useState, useEffect, useCallback } from "react";
 import { apiFetch } from "@/lib/api";
 import { type AssetType } from "@/lib/assets";
 import { downscaleImageWidth } from "@/lib/image-resize";
+import { applyResize } from "@/lib/upload-resize-apply";
+import type { ResizeDecision } from "@/lib/image-upload-rules";
 import { type AssetSize } from "@/app/api/assets/shared";
 
 export const TYPE_ICON: Record<AssetType, string> = { image: "🖼️", design: "🎨", document: "📄", video: "🎬", other: "📦" };
@@ -229,6 +231,16 @@ const SMALL_BYTES = 4 * 1024 * 1024;       // = SMALL_UPLOAD_BYTES (ส่งผ
 export async function fileForLibrary(file: File, fallbackW = 1600): Promise<{ file: File; full: boolean }> {
   if (FULL_TYPES.includes(file.type) && file.size <= FULL_MAX_BYTES) return { file, full: true };
   return { file: await downscaleImageWidth(file, fallbackW), full: false };
+}
+
+/**
+ * ไฟล์ที่จะเก็บตามปุ่มขนาดรูป (ของกลาง ResizeToggle · จุด asset_library) — ต้นฉบับ = fileForLibrary (ไฟล์จริงขนาดเต็ม)
+ * ตามที่ตั้ง / 800–2400 = ย่อด้านกว้าง → รูปตัวอย่าง (full=false)
+ */
+export async function libraryFileFor(file: File, d: ResizeDecision): Promise<{ file: File; full: boolean }> {
+  if (d.kind === "original") return fileForLibrary(file, 1600);
+  const out = await applyResize(file, d.kind === "ask" ? { ...d, kind: "resize" } : d, "width");
+  return out === file ? fileForLibrary(file, 1600) : { file: out, full: false };   // ไม่ได้ย่อจริง (เล็กกว่าอยู่แล้ว) = ยังเป็นไฟล์จริง
 }
 
 /**

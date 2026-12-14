@@ -30,7 +30,7 @@ export type LayerDropResult = {
   /** ต้นฉบับที่ควรส่งไปเก็บ Drive (ตามกฎ) — ตัวออกแบบเป็นคนส่งแบบเบื้องหลัง */
   originals: OriginalJob[];
   /** ขนาดไฟล์ก่อน → หลังย่อ (KB) ไว้บอกผู้ใช้ */
-  sizes: { before: number; after: number } | null;
+  sizes: { before: number; after: number; name?: string; fromPx?: number | null; toPx?: number | null; count?: number } | null;
 };
 
 /** bg = พื้นการ์ด · one = 1 ชิ้น (ตัดขอบใส) · split = แยกชิ้น · keep = เก็บพื้นขาวไว้ทั้งแผ่น (เฉพาะรูปพื้นขาว) */
@@ -258,7 +258,9 @@ export function LayerDropModal({ files, cardW, cardH, room, uploadFolder, at, re
         it.x = r2(Math.min(Math.max(at.x - it.w / 2, 0), Math.max(0, cardW - it.w)));
         it.y = r2(Math.min(Math.max(at.y - it.h / 2, 0), Math.max(0, cardH - it.h)));
       }
-      onPlace({ items, bgKey, originals, sizes: { before: Math.round(before / 1024), after: Math.round(after / 1024) } });
+      const s0 = used[0], fromPx = s0 ? Math.max(s0.ow, s0.oh) : null;
+      const toPx = fromPx && d.kind !== "original" && d.px ? Math.min(fromPx, d.px) : fromPx;
+      onPlace({ items, bgKey, originals, sizes: { before: Math.round(before / 1024), after: Math.round(after / 1024), name: s0?.name, fromPx, toPx, count: used.length } });
     } catch (e) {
       setFailMsg((e as Error).message || t("อัปโหลดรูปไม่สำเร็จ ลองใหม่อีกครั้ง", "Image upload failed. Please try again."));
       setBusy(null);

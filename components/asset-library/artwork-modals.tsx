@@ -9,7 +9,8 @@ import { type AssetSize } from "@/app/api/assets/shared";
 import { runBackgroundTask } from "@/lib/background-tasks";
 import { triggerRefresh } from "@/lib/refresh-bus";
 import type { AssetCollection } from "@/app/api/assets/collections/route";
-import { fileForLibrary, appendLibraryFile, type LookupItem, commonNameSeed, estimateSizeCm, previewForDrive, uploadArtworkToDrive, useArtworkPathRule, pathMatchesRule, useDriveFolderMaps, brandFolderPath } from "./asset-shared";
+import { ImageDropBox, useUploadResize } from "@/components/upload-resize";
+import { libraryFileFor, appendLibraryFile, type LookupItem, commonNameSeed, estimateSizeCm, previewForDrive, uploadArtworkToDrive, useArtworkPathRule, pathMatchesRule, useDriveFolderMaps, brandFolderPath } from "./asset-shared";
 import { CollectionMultiSelect, ArtTypeMultiSelect, SizesEditor, ParentSkuField, TagPickerField } from "./asset-fields";
 import { ArtworkPathRuleModal } from "./manage-modals";
 
@@ -32,6 +33,7 @@ export function ArtworkAddModal({ actor, artTypes, collections, onClose, onDone,
   const [cols, setCols] = useState<AssetCollection[]>(collections);       // สำเนาไว้ต่อท้ายเมื่อสร้างอัลบั้มใหม่ในฟอร์ม
   const [busy, setBusy] = useState(false);
   const [dragOver, setDragOver] = useState(false);
+  const rz = useUploadResize("asset_library", { initial: "original" });   // ปุ่มขนาดรูปกลาง · เริ่มที่ต้นฉบับ = ไฟล์จริงในคลัง
   const t = useT();
   const [ruleOpen, setRuleOpen] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -106,14 +108,15 @@ export function ArtworkAddModal({ actor, artTypes, collections, onClose, onDone,
     const willAutoFolder = driveOn && (autoFolder && !masterUrl.trim() || !!targetFolder);
     const willDrive = driveOn && (srcFiles.length > 0 || willAutoFolder);
     if (!masterPath.trim() && !masterUrl.trim() && !willDrive) { toast.error(t("ใส่ที่อยู่ไฟล์ต้นฉบับอย่างน้อย 1 อย่าง (path NAS / ลิงก์ / สร้างโฟลเดอร์ Drive)", "Enter at least one source-file location (NAS path / link / create Drive folder)")); return; }
+    const rd = await rz.resolve(); if (!rd) return;
     setBusy(true);
     try {
       // สร้างโฟลเดอร์ Drive + ก็อปรูปตัวอย่าง (+ อัปไฟล์ต้นฉบับถ้ามี) → ได้ลิงก์โฟลเดอร์มาเติมให้
       let effUrl = masterUrl.trim();
       if (willDrive) { const link = await uploadSourcesToDrive(); if (link) { effUrl = link; setMasterUrl(link); } }
 
-      // PNG/JPG ขนาดเต็มเก็บเป็นไฟล์จริงในคลัง (ไม่ย่อแล้ว) · ชนิดอื่น/ใหญ่เกิน = รูปย่อ ≤1600px เหมือนเดิม
-      const { file: upFile, full } = await fileForLibrary(file, 1600);
+      // ต้นฉบับ (ค่าเริ่ม) = PNG/JPG ขนาดเต็มเป็นไฟล์จริงในคลัง · เลือกขนาด = ย่อเป็นรูปตัวอย่าง
+      const { file: upFile, full } = await libraryFileFor(file, rd);
       const fd = new FormData();
       await appendLibraryFile(fd, upFile, full);
       fd.append("source", "artwork");
@@ -173,6 +176,7 @@ export function ArtworkAddModal({ actor, artTypes, collections, onClose, onDone,
           <input ref={inputRef} type="file" accept="image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) pick(f); }} />
         </div>
         <div className="flex flex-col gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">{t("ขนาดรูปในคลัง", "Library image size")} {rz.toggle}</div>
           <label className="text-[12px] text-slate-500">{t("ชื่อ", "Name")}
             <input value={title} onChange={(e) => { const v = e.target.value; setTitle(v); if (pathAuto) setMasterPath(buildPath(v, fileExt)); }} placeholder={t("เช่น ลายดอกไม้ PIX32", "e.g. Floral pattern PIX32")}
               className="mt-0.5 w-full h-9 px-3 text-sm border border-slate-200 rounded-lg" /></label>
@@ -299,10 +303,9 @@ export function MassArtworkModal({ actor, artTypes, collections, onClose, onDone
   const [driveOn, setDriveOn] = useState(false);
   const [oneFolder, setOneFolder] = useState(false);   // รูปชุดนี้ใช้โฟลเดอร์ Drive เดียวกัน (แทนที่จะสร้างแยกทุกใบ)
   const [oneFolderName, setOneFolderName] = useState("");   // ชื่อโฟลเดอร์รวม (default = ชื่อร่วม/รูปแรก)
-  const [dragOver, setDragOver] = useState(false);
+  const rz = useUploadResize("asset_library", { initial: "original" });   // ปุ่มขนาดรูปกลาง (ในกล่องโยนรูป) · เริ่มที่ต้นฉบับ
   const [rule] = useArtworkPathRule();
   const { brandBase, typeSub } = useDriveFolderMaps();
-  const inputRef = useRef<HTMLInputElement>(null);
   const idRef = useRef(0);
   const base = rule.base_paths[0];
   useEffect(() => { apiFetch("/api/drive").then((r) => r.json()).then((j) => setDriveOn(!!j.configured)).catch(() => {}); }, []);
@@ -361,6 +364,7 @@ export function MassArtworkModal({ actor, artTypes, collections, onClose, onDone
     const combinedPath = oneFolder ? massPath(combinedName, rows[0]?.types ?? []) : "";   // path ชี้โฟลเดอร์รวม (ทุกใบเหมือนกัน)
 
     // snapshot ค่าที่ต้องใช้ (โมดัลปิดแล้วยังทำงานต่อได้) → ส่งงานไปวิ่งเบื้องหลัง + โชว์กล่องสถานะมุมจอ
+    const rd = await rz.resolve(); if (!rd) return;
     const jobRows = rows, jobBrand = batchBrandId, jobAlbums = batchAlbums, jobDrive = driveOn, jobOneFolder = oneFolder || !!targetFolder, jobTarget = targetFolder;
     runBackgroundTask({
       label: `${t("เพิ่ม Artwork", "Add Artwork")} ${jobRows.length} ${t("รูป", "images")}`,
@@ -371,7 +375,7 @@ export function MassArtworkModal({ actor, artTypes, collections, onClose, onDone
         for (let i = 0; i < jobRows.length; i++) {
           const r = jobRows[i];
           try {
-            const { file: upFile, full } = await fileForLibrary(r.file, 1600);   // ขนาดเต็ม = ไฟล์จริงในคลัง · ไม่ได้ = ย่อ ≤1600px
+            const { file: upFile, full } = await libraryFileFor(r.file, rd);   // ต้นฉบับ = ไฟล์จริงในคลัง · เลือกขนาด = ย่อเป็นรูปตัวอย่าง
             // อัปไฟล์ต้นฉบับ + ก็อปรูป preview ขึ้น Drive → ได้ลิงก์โฟลเดอร์ (โฟลเดอร์เดียว = ทุกใบ · แยก = เฉพาะใบมีไฟล์แนบ)
             let effUrl = r.url.trim();
             if (jobDrive && (jobOneFolder || r.srcFiles.length > 0)) {
@@ -429,16 +433,9 @@ export function MassArtworkModal({ actor, artTypes, collections, onClose, onDone
           {t("📎 ทุกรูปจะเพิ่มเข้าโฟลเดอร์เดียวกับ", "📎 All images will be added to the same folder as")} <b>“{targetFolder.label}”</b> {t("(ไม่สร้างโฟลเดอร์ใหม่)", "(no new folder created)")}
         </div>
       )}
-      {/* โซนลากไฟล์หลายไฟล์ */}
-      <div
-        onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
-        onDragLeave={() => setDragOver(false)}
-        onDrop={(e) => { e.preventDefault(); setDragOver(false); if (e.dataTransfer.files?.length) addFiles(e.dataTransfer.files); }}
-        onClick={() => inputRef.current?.click()}
-        className={`cursor-pointer rounded-xl border-2 border-dashed flex items-center justify-center py-4 mb-3 text-center ${dragOver ? "border-indigo-400 bg-indigo-50" : "border-slate-300 bg-slate-50"}`}>
-        <div><span className="text-2xl">🎨</span><p className="text-[12px] text-slate-500 mt-1">{t("ลากไฟล์รูปหลายไฟล์มาที่นี่ / คลิกเพื่อเลือกหลายไฟล์", "Drag several image files here / click to choose multiple")}</p></div>
-        <input ref={inputRef} type="file" accept="image/*" multiple className="hidden" onChange={(e) => { if (e.target.files?.length) addFiles(e.target.files); e.target.value = ""; }} />
-      </div>
+      {/* กล่องโยนรูปกลาง (ImageDropBox) — ปุ่มขนาดรูปอยู่ในกล่อง */}
+      <ImageDropBox rz={rz} className="mb-3" accept="image/*" onFiles={addFiles}
+        title={t("ลากไฟล์รูปหลายไฟล์มาที่นี่", "Drag several image files here")} hint={t("หรือชี้ที่นี่แล้วกด Ctrl+V · ต้นฉบับ = เก็บไฟล์จริงขนาดเต็ม", "or point here and press Ctrl+V · Original = keep the full-size real file")} />
 
       {/* ตั้งค่าทั้งชุด */}
       <div className="mb-3 p-2.5 rounded-lg bg-slate-50 border border-slate-100 space-y-3">

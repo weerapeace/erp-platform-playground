@@ -182,8 +182,11 @@ export function validateImageRulePatch(spot: UploadSpotKey, cur: ImageUploadRule
   return { values: { mode, max_px, quality, max_kb, min_quality, only_over_kb, format, keep_drive, drive_folder, drive_folder_name } };
 }
 
-/** ตอนอัป ผู้ใช้เลือกเอง: rule = ตามที่ตั้ง · resize = ย่อรอบนี้ · original = เก็บต้นฉบับรอบนี้ */
-export type ResizeOverride = "rule" | "resize" | "original";
+/** ตอนอัป ผู้ใช้เลือกเอง: rule = ตามที่ตั้ง · resize = ย่อรอบนี้ · original = เก็บต้นฉบับรอบนี้ · ตัวเลข = ย่อเหลือ px นี้รอบนี้ (ปุ่มขนาดในกล่องโยนรูป) */
+export type ResizeOverride = "rule" | "resize" | "original" | number;
+
+/** ปุ่มขนาดให้กดเลือกเฉพาะรอบ (px) — ใช้ทุกช่องอัปรูป (ResizeToggle / ImageDropBox) */
+export const RESIZE_SIZE_CHOICES = [800, 1200, 1600, 2400] as const;
 
 export type ResizeDecision =
   | { kind: "resize"; px: number | null; quality: number; maxKb: number | null; minQuality: number; onlyOverKb?: number | null; format?: ImageFormat }   // px null = ตามช่อง (ตัวจัดรูปสินค้า) · onlyOverKb = ไฟล์เล็กกว่านี้ไม่ย่อ · format webp = แปลงเป็น WebP พื้นใส
@@ -196,6 +199,7 @@ export function decideResize(rule: ImageUploadRule, override: ResizeOverride = "
   const quality = rule.quality;
   const cap = { maxKb: rule.max_kb, minQuality: Math.min(rule.min_quality, quality), onlyOverKb: rule.only_over_kb, ...(rule.format === "webp" ? { format: "webp" as const } : {}) };
   if (override === "original") return { kind: "original" };
+  if (typeof override === "number" && override > 0) return { kind: "resize", px: Math.round(override), quality, ...cap, onlyOverKb: null };   // กดปุ่มขนาด = ย่อทุกไฟล์ตามนั้น
   if (override === "resize") return { kind: "resize", px: px ?? fallbackPx ?? UPLOAD_SPOT_BY_KEY[rule.spot].defaults.max_px, quality, ...cap, onlyOverKb: null };   // กดย่อเอง = ย่อทุกไฟล์
   if (rule.mode === "none") return { kind: "original" };
   if (rule.mode === "ask") return { kind: "ask", px, quality, ...cap };

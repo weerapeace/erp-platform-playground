@@ -5,7 +5,7 @@ import { apiFetch } from "@/lib/api";
 import { useToast } from "@/components/toast";
 import { useT } from "@/components/i18n";
 import { ERPModal } from "@/components/modal";
-import { downscaleImageWidth } from "@/lib/image-resize";
+import { ImageDropBox, useUploadResize } from "@/components/upload-resize";
 import { type AssetSize, type PrintItem } from "@/app/api/assets/shared";
 import { AssetPicker } from "@/components/asset-picker";
 import { Spinner, LoadingOverlay } from "@/components/spinner";
@@ -14,7 +14,7 @@ import { runBackgroundTask } from "@/lib/background-tasks";
 import { triggerRefresh } from "@/lib/refresh-bus";
 import type { PrintType } from "@/app/api/print-types/route";
 import type { AssetCollection } from "@/app/api/assets/collections/route";
-import { previewForDrive, uploadArtworkToDrive, useDriveFolderMaps, fileForLibrary, appendLibraryFile } from "./asset-shared";
+import { previewForDrive, uploadArtworkToDrive, useDriveFolderMaps, libraryFileFor, appendLibraryFile } from "./asset-shared";
 import { printPreviewProblem } from "@/lib/print-file-policy";
 import { CollectionMultiSelect, PrintItemsField, SizesEditor, ParentSkuField, TagPickerField } from "./asset-fields";
 
@@ -38,7 +38,7 @@ export function PrintJobAddModal({ actor, printTypes, collections, defaultCollec
   const [driveDest, setDriveDest] = useState<"new" | "shared">("new");   // สร้างโฟลเดอร์ใหม่ vs ลงโฟลเดอร์เดียวกับงานที่มีแล้ว
   const [sharedFolder, setSharedFolder] = useState<{ id: string; url: string; label: string } | null>(null);
   const [sharePickerOpen, setSharePickerOpen] = useState(false);
-  const [resizeW, setResizeW] = useState(0);                    // ย่อรูป preview ก่อนเก็บคลัง (0 = ขนาดจริง)
+  const rz = useUploadResize("asset_library", { initial: "original" });   // ปุ่มขนาดรูปกลาง · เริ่มที่ต้นฉบับ = ไฟล์จริงในคลัง
   const [sizes, setSizes] = useState<AssetSize[]>([]);
   const [brandId, setBrandId] = useState("");
   const [brands, setBrands] = useState<{ id: string; name: string }[]>([]);
@@ -97,6 +97,7 @@ export function PrintJobAddModal({ actor, printTypes, collections, defaultCollec
   const save = async () => {
     if (!file) { toast.error(t("แนบรูป preview ของงานพิมพ์ก่อน", "Attach the print job's preview image first")); return; }
     if (!ptype) { toast.error(t("เลือกประเภทงานพิมพ์ (DTF/UV) ก่อน", "Select a print type (DTF/UV) first")); return; }
+    const rd = await rz.resolve(); if (!rd) return;
     setBusy(true);
     try {
       // มีไฟล์พิมพ์ หรือติ๊กสร้างโฟลเดอร์ → สร้างโฟลเดอร์ Drive + ก็อป preview + อัปไฟล์พิมพ์
@@ -129,8 +130,8 @@ export function PrintJobAddModal({ actor, printTypes, collections, defaultCollec
         }
       }
 
-      // 0 = ขนาดจริง (ค่าเริ่มต้นตั้งแต่ 2026-12-14) → เก็บเป็นไฟล์จริงในคลัง · เลือกย่อ = รูปตัวอย่าง
-      const { file: upFile, full } = resizeW > 0 ? { file: await downscaleImageWidth(file, resizeW), full: false } : await fileForLibrary(file, 1600);
+      // ต้นฉบับ (ค่าเริ่ม) → เก็บเป็นไฟล์จริงในคลัง · เลือกขนาด = รูปตัวอย่าง
+      const { file: upFile, full } = await libraryFileFor(file, rd);
       const fd = new FormData();
       await appendLibraryFile(fd, upFile, full);
       fd.append("source", "print");
@@ -181,18 +182,8 @@ export function PrintJobAddModal({ actor, printTypes, collections, defaultCollec
               : <span className="text-[12px] text-slate-400 text-center px-4">{t("ลากรูป preview ของแผ่นมาวาง", "Drop the sheet's preview image here")}<br />{t("หรือคลิกเลือก", "or click to choose")}</span>}
             <input ref={inputRef} type="file" accept="image/*" className="hidden" onChange={(e) => pick(e.target.files?.[0] ?? null)} />
           </div>
-          {/* ย่อขนาดรูป preview ก่อนเก็บคลัง (ไฟล์ส่งพิมพ์บน Drive ไม่โดนย่อ) */}
-          <div className="mt-2">
-            <p className="text-[11px] text-slate-500 mb-1">{t("ย่อขนาดรูป preview", "Shrink preview image")} <span className="text-[10px] text-slate-400">{t("(ด้านกว้าง)", "(width)")}</span></p>
-            <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden">
-              {[{ w: 800, label: "800px" }, { w: 1200, label: "1200px" }, { w: 1600, label: "1600px" }, { w: 0, label: t("ขนาดจริง", "Full size") }].map((o, i) => (
-                <button key={o.w} type="button" onClick={() => setResizeW(o.w)} disabled={busy}
-                  className={`h-8 px-2.5 text-[12px] ${i > 0 ? "border-l border-slate-200" : ""} ${resizeW === o.w ? "bg-indigo-50 text-indigo-700 font-medium" : "text-slate-500 hover:bg-slate-50"} disabled:opacity-50`}>
-                  {resizeW === o.w ? "✓ " : ""}{o.label}
-                </button>
-              ))}
-            </div>
-          </div>
+          {/* ขนาดรูป preview ในคลัง — ปุ่มขนาดกลาง (ไฟล์ส่งพิมพ์บน Drive ไม่โดนย่อ) */}
+          <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">{t("ขนาดรูปในคลัง", "Library image size")} {rz.toggle}</div>
           <label className="block text-[12px] text-slate-500 mt-2">{t("ชื่องาน", "Job name")}
             <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={t("เช่น DTF 60cm. ช้างใบใหญ่", "e.g. DTF 60cm. large elephant")}
               className="mt-0.5 w-full h-9 px-3 text-sm border border-slate-200 rounded-lg" /></label>
@@ -364,11 +355,9 @@ export function MassPrintModal({ actor, printTypes, collections, defaultCollecti
   const [tags, setTags] = useState<string[]>([]);
   const [driveOn, setDriveOn] = useState(false);
   const [autoFolder, setAutoFolder] = useState(true);
-  const [resizeW, setResizeW] = useState(0);   
+  const rzMass = useUploadResize("asset_library", { initial: "original" });   // ปุ่มขนาดรูปกลาง (ในกล่องโยนรูป)
   const [printRoot, setPrintRoot] = useState<{ folder_id: string; local_base_path: string }>({ folder_id: "", local_base_path: "" });
   const [busy, setBusy] = useState(false);
-  const [dragOver, setDragOver] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
   const idRef = useRef(1);
 
   useEffect(() => { apiFetch("/api/drive").then((r) => r.json()).then((j) => setDriveOn(!!j.configured)).catch(() => {}); }, []);
@@ -398,11 +387,12 @@ export function MassPrintModal({ actor, printTypes, collections, defaultCollecti
   // เลือกประเภท → เติมขนาดให้แถวที่ยังว่าง
   const pickType = (code: string) => { setPtype(code); const t = printTypes.find((x) => x.code === code); if (t?.default_w && t?.default_h) { const one: AssetSize = { label: "ขนาดแผ่น", w: Number(t.default_w), h: Number(t.default_h), unit: (t.unit || "cm") as AssetSize["unit"] }; setRows((rs) => rs.map((r) => (r.sizes.length ? r : { ...r, sizes: [one] }))); } };
 
-  const save = () => {
+  const save = async () => {
     if (!rows.length) { toast.error(t("ลากรูป preview ของแผ่นเข้ามาก่อน", "Drag the sheets' preview images in first")); return; }
     if (!ptype) { toast.error(t("เลือกประเภทงานพิมพ์ก่อน (ใช้ทั้งชุด)", "Select a print type first (applies to the whole batch)")); return; }
+    const rd = await rzMass.resolve(); if (!rd) return;
     setBusy(true);
-    const jobRows = rows, jType = ptype, jSub = subOf(), jBrand = brandId, jGroup = group.trim(), jAlbums = collectionIds, jTags = tags, jResize = resizeW, jDrive = driveOn && autoFolder, jRoot = printRoot, jShared = massShared;
+    const jobRows = rows, jType = ptype, jSub = subOf(), jBrand = brandId, jGroup = group.trim(), jAlbums = collectionIds, jTags = tags, jDrive = driveOn && autoFolder, jRoot = printRoot, jShared = massShared;
     const base = jRoot.local_base_path.trim() || brandBase[jBrand] || "";
     runBackgroundTask({
       label: `${t("เพิ่มงานพิมพ์", "Add print jobs")} ${jobRows.length} ${t("งาน", "jobs")}`,
@@ -426,7 +416,7 @@ export function MassPrintModal({ actor, printTypes, collections, defaultCollecti
               largeTotal += largeCount; if (folderLink) effUrl = folderLink;
               effPath = base ? [base.replace(/[\\/]+$/, ""), ...effSub.split(/[\\/]+/).filter(Boolean), nm].join("\\") : "";
             }
-            const { file: upFile, full } = jResize > 0 ? { file: await downscaleImageWidth(r.file, jResize), full: false } : await fileForLibrary(r.file, 1600);
+            const { file: upFile, full } = await libraryFileFor(r.file, rd);
             const fd = new FormData();
             await appendLibraryFile(fd, upFile, full); fd.append("source", "print"); fd.append("print_type", jType);
             fd.append("title", nm);
@@ -465,14 +455,9 @@ export function MassPrintModal({ actor, printTypes, collections, defaultCollecti
           </div>
         </div>
       }>
-      {/* โซนลากไฟล์ */}
-      <div onClick={() => inputRef.current?.click()}
-        onDrop={(e) => { e.preventDefault(); setDragOver(false); if (e.dataTransfer.files?.length) addFiles(e.dataTransfer.files); }}
-        onDragOver={(e) => { e.preventDefault(); setDragOver(true); }} onDragLeave={() => setDragOver(false)}
-        className={`cursor-pointer rounded-xl border-2 border-dashed flex items-center justify-center py-4 mb-3 text-center text-[12px] ${dragOver ? "border-indigo-400 bg-indigo-50" : "border-slate-300 bg-slate-50 text-slate-400"}`}>
-        {t("+ ลากรูป preview ของแผ่นหลายไฟล์มาวาง หรือคลิกเลือก", "+ Drag several sheet preview files here or click to choose")}
-        <input ref={inputRef} type="file" accept="image/*" multiple className="hidden" onChange={(e) => { if (e.target.files?.length) addFiles(e.target.files); e.target.value = ""; }} />
-      </div>
+      {/* กล่องโยนรูปกลาง (ImageDropBox) — ปุ่มขนาดรูปอยู่ในกล่อง */}
+      <ImageDropBox rz={rzMass} className="mb-3" accept="image/*" onFiles={addFiles}
+        title={t("ลากรูป preview ของแผ่นหลายไฟล์มาวาง", "Drag several sheet preview files here")} hint={t("หรือชี้ที่นี่แล้วกด Ctrl+V · ต้นฉบับ = เก็บไฟล์จริงขนาดเต็ม", "or point here and press Ctrl+V · Original = keep the full-size real file")} />
 
       {/* ตั้งค่าทั้งชุด */}
       <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-100 space-y-2.5 mb-3">
@@ -517,12 +502,6 @@ export function MassPrintModal({ actor, printTypes, collections, defaultCollecti
         </div>
         <div className="flex items-center gap-3 flex-wrap pt-1 border-t border-slate-200/70">
           {driveOn && <label className="flex items-center gap-1.5 text-[12px] text-slate-600"><input type="checkbox" checked={autoFolder} onChange={(e) => setAutoFolder(e.target.checked)} className="w-4 h-4 accent-indigo-600" />{t("🗂️ สร้างโฟลเดอร์ Drive อัตโนมัติ", "🗂️ Auto-create Drive folder")}</label>}
-          <span className="text-[11px] text-slate-400">{t("ย่อ preview:", "Shrink preview:")}</span>
-          <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden">
-            {[{ w: 800, l: "800" }, { w: 1200, l: "1200" }, { w: 1600, l: "1600" }, { w: 0, l: t("จริง", "Full") }].map((o, i) => (
-              <button key={o.w} type="button" onClick={() => setResizeW(o.w)} className={`h-7 px-2 text-[11px] ${i > 0 ? "border-l border-slate-200" : ""} ${resizeW === o.w ? "bg-indigo-50 text-indigo-700 font-medium" : "text-slate-500"}`}>{o.l}</button>
-            ))}
-          </div>
         </div>
       </div>
 

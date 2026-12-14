@@ -38,7 +38,7 @@ import { layoutToCard, type PsdLayout } from "@/lib/psd-layers";
 import type { AssetRow } from "@/app/api/assets/shared";
 import { listSvgColors, vectorUrl } from "@/lib/svg-recolor";
 import { LayerDropModal, LAYER_DROP_ACCEPT, isLayerImage, uploadCardFile, uploadPng, type LayerDropResult } from "./layer-drop";
-import { fitOriginal, resizeAndCap, useUploadResize, ORIGINAL_PROXY_MAX_BYTES } from "@/components/upload-resize";
+import { fitOriginal, resizeAndCap, useUploadResize, ORIGINAL_PROXY_MAX_BYTES, ImageDropBox, resizeResult, type ResizeResult } from "@/components/upload-resize";
 import { formatKb, keepsOriginalOnDrive } from "@/lib/image-upload-rules";
 import { queueOriginalsToDrive } from "@/lib/upload-original-drive";
 import { PhotoFxPanel } from "@/components/photo-fx-panel";
@@ -687,6 +687,7 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
       if (out.size > ORIGINAL_PROXY_MAX_BYTES) throw new Error(t("รูปใหญ่เกิน 4 MB แม้ลดแล้ว — ลองรูปที่เล็กลง", "Image is still over 4 MB after reducing — try a smaller one"));
       const r = await uploadCardFile(out, uploadFolder);
       await placeImage(r.key);
+      setDropResult(await resizeResult(f, out)); setDropResultCount(1);
       if (out !== f) toast.success(t(`ย่อรูป ${formatKb(f.size / 1024)} → ${formatKb(out.size / 1024)}`, `Image reduced ${formatKb(f.size / 1024)} → ${formatKb(out.size / 1024)}`));
       // ต้นฉบับไฟล์เต็มไปเก็บ Drive แบบเบื้องหลัง (เฉพาะเมื่อไฟล์ในระบบถูกย่อ) — ส่งไม่ผ่านก็ยังใช้รูปย่อได้ กดส่งใหม่ที่กล่องมุมจอ
       if (out !== f && r.assetId && keepsOriginalOnDrive(rz.rule)) queueOriginalsToDrive([{ spot: "gift_card", file: f, assetIds: [r.assetId] }], () => setRecentTick((x) => x + 1));
@@ -696,6 +697,8 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
   /** 📥 รูปที่ลาก/วาง (Ctrl+V)/เลือกไฟล์ → หน้า "ตรวจก่อนวาง" (ตัดขอบใส · แยกชิ้น · พื้นการ์ด · ตำแหน่งเดิม) — รอบ 2 (2026-12-14) */
   const [layerDrop, setLayerDrop] = useState<{ files: File[]; at: { x: number; y: number } | null } | null>(null);
   const [recentTick, setRecentTick] = useState(0);
+  const [dropResult, setDropResult] = useState<ResizeResult | null>(null);   // ผลการย่อล่าสุด โชว์ใต้กล่องโยนรูป
+  const [dropResultCount, setDropResultCount] = useState(1);
   const startLayerDrop = (files: File[], point?: { x: number; y: number }) => {
     if (uploadDisabled) { toast.error(uploadDeniedMessage ?? t("ไม่มีสิทธิ์อัปโหลดไฟล์", "You don't have permission to upload files")); return; }
     const imgs = files.filter(isLayerImage);
@@ -724,6 +727,7 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
     setRecentTick((x) => x + 1);
     if (res.originals.length) queueOriginalsToDrive(res.originals, () => setRecentTick((x) => x + 1));
     const ids = new Set(els.map((e) => e.id));
+    if (res.sizes?.name) { setDropResult({ name: res.sizes.name, fromPx: res.sizes.fromPx ?? null, toPx: res.sizes.toPx ?? null, fromBytes: res.sizes.before * 1024, toBytes: res.sizes.after * 1024 }); setDropResultCount(res.sizes.count ?? 1); }
     const sz = res.sizes && res.sizes.after < res.sizes.before ? res.sizes : null;
     const szTh = sz ? ` · ย่อ ${formatKb(sz.before)} → ${formatKb(sz.after)}` : "", szEn = sz ? ` · reduced ${formatKb(sz.before)} → ${formatKb(sz.after)}` : "";
     toast.undo(t(`วาง ${els.length} ชิ้น${bgSrc ? " + ตั้งพื้นการ์ด" : ""}แล้ว${szTh}`, `Placed ${els.length} piece${els.length === 1 ? "" : "s"}${bgSrc ? " + set the background" : ""}${szEn}`), () => {
@@ -858,17 +862,16 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
 
   const imgPanel = (
     <div className="space-y-3">
-      <div {...drop.zone("tab")} className={`flex flex-col items-center gap-1 rounded-lg border-2 border-dashed p-4 text-center transition-colors ${drop.over === "tab" ? "border-violet-400 bg-violet-50" : "border-slate-300 bg-slate-50"}`}>
-        <Icon value="i:upload" className="text-xl text-violet-500" />
-        <span className="text-[12px] font-medium text-slate-700">{drop.over === "tab" ? t("ปล่อยเลย", "Drop now") : t("ลากรูป PNG มาวาง · หลายไฟล์ได้", "Drag PNG images here · several at once")}</span>
-        <span className="text-[11px] text-slate-500">{t("หรือชี้ที่นี่แล้วกด Ctrl+V · เลเยอร์จาก AI วางตามตำแหน่งเดิม · แผ่นรวมชิ้นแยกให้ได้", "or point here and press Ctrl+V · AI layers keep their positions · sheets of pieces can be split")}</span>
-        <button type="button" className={`${btn()} mt-1`} disabled={uploading} onClick={() => pickUpload("el")}><Icon value="i:folder" /> {t("เลือกไฟล์", "Choose files")}</button>
-      </div>
+      {/* กล่องโยนรูปกลาง (ImageDropBox) — ปุ่มขนาดรูปรอบนี้อยู่ในกล่อง · ผลการย่อขึ้นใต้กล่อง */}
+      <ImageDropBox rz={rz} busy={uploading} disabled={uploadDisabled} onFiles={(files) => startLayerDrop(files)}
+        title={t("ลากรูป PNG มาวาง · หลายไฟล์ได้", "Drag PNG images here · several at once")}
+        hint={t("หรือชี้ที่นี่แล้วกด Ctrl+V · เลเยอร์จาก AI วางตามตำแหน่งเดิม · แผ่นรวมชิ้นแยกให้ได้", "or point here and press Ctrl+V · AI layers keep their positions · sheets of pieces can be split")}
+        onReject={() => toast.error(t("ใช้ได้เฉพาะไฟล์รูป PNG / JPG / WEBP", "Only PNG / JPG / WEBP image files"))}
+        result={dropResult} resultCount={dropResultCount} />
       <div>
         <div className="mb-1 text-[11px] font-medium text-slate-500">{t("รูปที่เคยโยน · กดเพื่อใส่การ์ด", "Images added before · click to add to the card")}</div>
         <RecentCardImages folder={uploadFolder} reload={recentTick} onPick={(key) => { uploadTarget.current = "el"; void placeImage(key); }} />
       </div>
-      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">{t("ขนาดไฟล์ตอนอัป", "Size on upload")} {rz.toggle}</div>
       <p className="text-[11px] text-slate-400">{uploadFolder === "gift-cards" ? t("เก็บที่คลังรูป › รูปตกแต่งเว็บ › รูปการ์ด", "Saved in the image library › Website decor › Card images") : t("เก็บที่คลังรูปกลาง", "Saved in the central image library")}</p>
     </div>
   );

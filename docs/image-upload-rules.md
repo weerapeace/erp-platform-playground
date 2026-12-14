@@ -49,3 +49,13 @@
 1. เพิ่ม key ใน `UPLOAD_SPOT_KEYS` + แถวใน `UPLOAD_SPOTS`
 2. ในช่องอัป: `const rz = useUploadResize("<key>", { fallbackPx })` วาง `{rz.toggle}` ใกล้ปุ่ม แล้วเรียก `rz.resolve()` ก่อนย่อ
 3. อยากให้จุดนั้นเลือกชนิดไฟล์/เก็บต้นฉบับ Drive → ใส่ `features: { format: true, drive: true }` + `driveFolder` แล้วเรียก `queueOriginalsToDrive` หลังอัปตัวย่อ (ต้องได้ `asset_id` จาก /api/admin/upload)
+
+## ปุ่มขนาดรูป + กล่องโยนรูปกลาง (2026-12-14)
+
+- **ปุ่มขนาดรูปรอบนี้** (`rz.toggle` / `ResizeToggle`) ทุกช่องอัปรูปเปลี่ยนจาก "ย่อ | ต้นฉบับ" เป็น
+  **ตามที่ตั้ง · 800 · 1,200 · 1,600 · 2,400 · ต้นฉบับ** — "ตามที่ตั้ง" = กฎของจุดนั้นในหน้านี้ · ตัวเลข = ย่อด้านที่จุดนั้นใช้ (กว้าง/ยาว) ไม่เกินเท่านี้ · กดปุ่มที่เลือกซ้ำ = กลับไปตามที่ตั้ง
+  - โค้ด: `ResizeOverride` รับตัวเลข px ได้ (`decideResize(rule, 1200)`) · ปุ่มอยู่ใน `RESIZE_SIZE_CHOICES` (lib/image-upload-rules.ts)
+  - `useUploadResize(spot, { initial: "original" })` = เปิดมาที่ปุ่มต้นฉบับ (คลังไฟล์ Artwork/งานพิมพ์ = เก็บไฟล์จริงขนาดเต็มเป็นค่าเริ่ม)
+- **กล่องโยนรูปกลาง** `ImageDropBox` (components/upload-resize/drop-box.tsx) — ลากวาง · Ctrl+V · ลากโฟลเดอร์ · เลือกไฟล์ · มือถือถ่ายรูป · ปุ่มขนาดอยู่ในกล่อง · `result` = แถบเขียวบอกผล "ย่อจาก 4,000 → 1,800px · 6.2 MB → 410 KB" (`resizeResult(orig, out)`)
+  - ไม่อัปเอง: หน้ารับไฟล์ไปย่อด้วย `rz.resolve()` + `applyResize`/`resizeAndCap` แล้วส่งทางเดิมของหน้า
+  - ใช้แล้วที่: ตัวออกแบบการ์ด (แท็บ รูป) · คลังไฟล์ เพิ่ม Artwork หลายรูป · เพิ่มงานพิมพ์หลายแผ่น (ป๊อปรูปเดี่ยวใช้ปุ่มขนาดใต้รูปตัวอย่าง)
