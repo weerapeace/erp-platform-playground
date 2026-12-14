@@ -26,7 +26,9 @@ import type { NewItemTagSuggestion } from "@/lib/tag-suggest-rules";
 import { useToast } from "@/components/toast";
 import { BomEditorModal } from "@/components/bom-editor-modal";
 import { useAuth } from "@/components/auth";
-import { ConfirmDialog } from "@/components/modal";
+import { ConfirmDialog, ERPModal } from "@/components/modal";
+import { useTextRules } from "@/components/platform-text-check";
+import { checkShopText, splitAtLimit, tightestOver } from "@/lib/platform-text-rules";
 import type { SkuUsage } from "@/lib/sku-usage";
 import { ChildImageBoard, uploadImagesToRecord } from "./image-board";
 import { useViewPref } from "@/lib/use-view-pref";
@@ -1440,7 +1442,7 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
   const dupInfo = useMemo(() => {
     const byField: Record<string, Map<string, Record<string, unknown>[]>> = {};
     const hasColorCols = rows.some((r) => "color" in r) && rows.some((r) => "color_th" in r);   // ทุกคนเห็นเตือน (ไม่ต้องมีสิทธิ์แก้)
-    if (!hasColorCols) return { isDup: () => false, groups: [] as { key: string; field: string; label: string; rows: Record<string, unknown>[] }[] };
+    if (!hasColorCols) return { on: false, isDup: () => false, groups: [] as { key: string; field: string; label: string; rows: Record<string, unknown>[] }[] };
     for (const f of ["color_th", "color"]) {
       const m = new Map<string, Record<string, unknown>[]>();
       for (const r of rows) {
@@ -1459,7 +1461,7 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
       const v = String(r[src] ?? "").trim().toLowerCase();
       return !!v && (byField[src]?.get(v)?.length ?? 0) > 1;
     };
-    return { isDup, groups };
+    return { on: true, isDup, groups };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows]);
   const [flashIds, setFlashIds] = useState<Set<string>>(new Set());
@@ -1474,23 +1476,195 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
     const c = String(r[titleField] ?? "");
     return parentCode && c.toUpperCase().startsWith(parentCode.toUpperCase()) ? c.slice(parentCode.length) : c;
   };
-  const dupBar = dupInfo.groups.length > 0 ? (
-    <div className="mb-1.5 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-[12px] text-amber-800">
-      <span className="inline-flex items-center gap-1 font-medium">
-        <Icon name="warning" size={13} />
-        {t(`ชื่อสีซ้ำ ${dupInfo.groups.length} ชุด — บันทึกได้ตามปกติ`, `${dupInfo.groups.length} duplicate color name${dupInfo.groups.length > 1 ? "s" : ""} — you can still save`)}
+  // ⚠ ป้ายเตือนเหนือตาราง SKU ลูก (เจ้าของเลือก 2026-12-14) — ชื่อสีซ้ำ · รูปแบบพิมพ์ไม่เหมือนกัน · ชื่อสียาวเกินร้าน · สัญลักษณ์ที่ร้านไม่รับ
+  //    เตือนอย่างเดียว ไม่บล็อก · "เช็กแล้ว ปิดเตือน" จำไว้กับรุ่นนี้ (ui_config) · ชื่อเปลี่ยน = ลายเซ็นเปลี่ยน = เตือนเด้งกลับเอง
+  const { rules: textRules } = useTextRules();
+  const colorWarnOn = dupInfo.on;
+  const dismissKey = colorWarnOn && matchValue != null && matchValue !== "" ? `o2m_warn_dismiss:${moduleKey}:${matchValue}` : "";
+  const [dismissed, setDismissed] = useState<string[]>([]);
+  const [showDismissed, setShowDismissed] = useState(false);
+  useEffect(() => {
+    if (!dismissKey) return;
+    let off = false;
+    apiFetch(`/api/ui-config?key=${encodeURIComponent(dismissKey)}`).then((r) => r.json())
+      .then((j) => { if (!off) setDismissed(Array.isArray(j?.value?.sigs) ? (j.value.sigs as unknown[]).map(String).slice(0, 300) : []); }).catch(() => {});
+    return () => { off = true; };
+  }, [dismissKey]);
+  const saveDismissed = async (next: string[]) => {
+    const before = dismissed;
+    setDismissed(next);
+    const r = await apiFetch("/api/ui-config", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: dismissKey, value: { sigs: next } }) }).catch(() => null);
+    if (!r?.ok) { setDismissed(before); toast.error(tr("บันทึกการปิดเตือนไม่สำเร็จ", "Couldn't save")); return false; }
+    return true;
+  };
+  type Warn = { sig: string; tone: "red" | "amber"; icon: string; title: string; chips: { label: string; rows: Record<string, unknown>[] }[]; fix?: { id: string; changes: Record<string, string> }[] };
+  const sigOf = (kind: string, rs: Record<string, unknown>[], extra = "") => `${kind}:${extra}:${rs.map((r) => `${r.id}=${String(r.color_th ?? "")}|${String(r.color ?? "")}`).sort().join(",")}`;
+  const warns = useMemo<Warn[]>(() => {
+    if (!colorWarnOn) return [];
+    const out: Warn[] = [];
+    // 1) ชื่อสีซ้ำ
+    for (const g of dupInfo.groups) out.push({ sig: sigOf("dup", g.rows, g.key), tone: "amber", icon: "warning",
+      title: tr("ชื่อสีซ้ำ", "Duplicate colour name"), chips: [{ label: `${g.label} · ${g.rows.map(shortCode).join(", ")}`, rows: g.rows }] });
+    // 2) รูปแบบพิมพ์: เว้นวรรครอบ + / , & ไม่เหมือนกัน · เว้นวรรคซ้อน/หน้า-ท้าย · ตัวพิมพ์เล็กใหญ่ต่างกันในคำเดียวกัน
+    for (const f of ["color_th", "color"]) {
+      const vals = rows.map((r) => ({ r, v: String(r[f] ?? "") })).filter((x) => x.v.trim());
+      const fixes = new Map<string, string>();
+      const styleRows: Record<string, unknown>[] = [];
+      for (const sep of ["+", "/", ",", "&"]) {
+        const has = vals.filter((x) => x.v.includes(sep));
+        if (has.length < 2) continue;
+        const spaced = (v: string) => (sep === "," ? new RegExp(`,\\s`).test(v) : new RegExp(`\\s\\${sep}\\s`).test(v));
+        const nSpaced = has.filter((x) => spaced(x.v)).length;
+        if (nSpaced === 0 || nSpaced === has.length) continue;
+        const wantSpaced = nSpaced * 2 > has.length;   // แบบที่เจอบ่อยสุด (เสมอ = ไม่เว้น)
+        for (const x of has) {
+          if (spaced(x.v) === wantSpaced) continue;
+          const cur = fixes.get(String(x.r.id)) ?? x.v;
+          const parts = cur.split(sep).map((p) => p.trim());
+          fixes.set(String(x.r.id), parts.join(wantSpaced ? (sep === "," ? ", " : ` ${sep} `) : sep));
+          if (!styleRows.includes(x.r)) styleRows.push(x.r);
+        }
+      }
+      for (const x of vals) {
+        const cur = fixes.get(String(x.r.id)) ?? x.v;
+        const clean = cur.replace(/\s{2,}/g, " ").trim();
+        if (clean !== cur) { fixes.set(String(x.r.id), clean); if (!styleRows.includes(x.r)) styleRows.push(x.r); }
+      }
+      if (f === "color") {
+        const byLower = new Map<string, { r: Record<string, unknown>; v: string }[]>();
+        for (const x of vals) { const k = x.v.trim().toLowerCase(); const a = byLower.get(k); if (a) a.push(x); else byLower.set(k, [x]); }
+        byLower.forEach((list) => {
+          const forms = new Map<string, number>(); list.forEach((x) => forms.set(x.v.trim(), (forms.get(x.v.trim()) ?? 0) + 1));
+          if (forms.size < 2) return;
+          const main = [...forms.entries()].sort((a, b) => b[1] - a[1])[0][0];
+          for (const x of list) if (x.v.trim() !== main) { fixes.set(String(x.r.id), main); if (!styleRows.includes(x.r)) styleRows.push(x.r); }
+        });
+      }
+      if (styleRows.length) out.push({ sig: sigOf(`fmt-${f}`, styleRows), tone: "amber", icon: "edit",
+        title: f === "color_th" ? tr("Color Th พิมพ์คนละแบบ (เว้นวรรค/ตัวพิมพ์)", "Color Th typed in different styles (spacing/case)") : tr("Color พิมพ์คนละแบบ (เว้นวรรค/ตัวพิมพ์)", "Color typed in different styles (spacing/case)"),
+        chips: [{ label: styleRows.map(shortCode).join(", "), rows: styleRows }],
+        fix: [...fixes.entries()].map(([id, v]) => ({ id, changes: { [f]: v } })) });
+    }
+    // 3) ชื่อสีลงร้าน (Color Platform TH/EN) ยาวเกิน/มีสัญลักษณ์ที่ร้านไม่รับ — แยกตามร้าน
+    const overBy = new Map<string, Record<string, unknown>[]>();
+    const symBy = new Map<string, Record<string, unknown>[]>();
+    for (const r of rows) {
+      for (const [f, lang] of [["color_platform_th", "th"], ["color_platform_en", "en"]] as const) {
+        const v = String(r[f] ?? "").trim(); if (!v) continue;
+        for (const i of checkShopText(v, textRules, "option", lang)) {
+          if (i.over > 0) { const k = `${i.label} (${i.limit})`; const a = overBy.get(k) ?? []; if (!a.includes(r)) a.push(r); overBy.set(k, a); }
+          if (i.bad.length) { const k = `${i.label}: ${i.bad.join(" ")}`; const a = symBy.get(k) ?? []; if (!a.includes(r)) a.push(r); symBy.set(k, a); }
+        }
+      }
+    }
+    overBy.forEach((rs, k) => out.push({ sig: sigOf("len", rs, k), tone: "red", icon: "warning",
+      title: tr(`ชื่อสียาวเกิน ${k} ${rs.length} แถว`, `Colour name too long for ${k}: ${rs.length} row${rs.length > 1 ? "s" : ""}`), chips: [{ label: rs.map(shortCode).join(", "), rows: rs }] }));
+    symBy.forEach((rs, k) => out.push({ sig: sigOf("sym", rs, k), tone: "amber", icon: "warning",
+      title: tr(`สัญลักษณ์ที่ร้านไม่รับ — ${k}`, `Symbols a shop doesn't accept — ${k}`), chips: [{ label: rs.map(shortCode).join(", "), rows: rs }] }));
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [colorWarnOn, dupInfo, rows, textRules]);
+  const liveWarns = warns.filter((w) => !dismissed.includes(w.sig));
+  const hiddenWarns = warns.filter((w) => dismissed.includes(w.sig));
+  const dismissedDupRows = new Set(hiddenWarns.filter((w) => w.sig.startsWith("dup:")).flatMap((w) => w.chips.flatMap((c) => c.rows.map((r) => String(r.id)))));
+  // ตัวนับใต้ชื่อสีลงร้าน: ตามร้านที่เพดานต่ำสุดที่ล้น (ไม่ล้น = ร้านเพดานต่ำสุด) · ส่วนที่ล้นระบายแดง
+  const platformColorCell = (r: Record<string, unknown>, f: string, shown: ReactNode): ReactNode => {
+    if (f !== "color_platform_th" && f !== "color_platform_en") return shown;
+    const v = String(r[f] ?? "").trim(); if (!v) return shown;
+    const iss = checkShopText(v, textRules, "option", f === "color_platform_en" ? "en" : "th").filter((i) => i.limit > 0);
+    if (!iss.length) return shown;
+    const tight = tightestOver(iss) ?? [...iss].sort((a, b) => a.limit - b.limit)[0];
+    const [fit, rest] = splitAtLimit(tight.code, v, tight.over > 0 ? tight.limit : 0);
+    return (
+      <span className="inline-flex flex-col items-end leading-tight" title={iss.map((i) => `${i.label} ${i.len}/${i.limit}`).join(" · ")}>
+        <span>{fit}{rest && <span className="bg-rose-100 text-rose-700 rounded">{rest}</span>}</span>
+        <span className={`text-[10px] ${tight.over > 0 ? "text-rose-600 font-medium" : "text-slate-400"}`}>{tight.len}/{tight.limit}{tight.over > 0 ? ` ${tight.label}` : ""}</span>
       </span>
-      <div className="flex flex-wrap gap-1 mt-1">
-        {dupInfo.groups.map((g) => (
-          <button key={g.key} type="button" onClick={() => jumpToDup(g.rows)}
-            title={t("กดเพื่อเลื่อนไปแถวที่ชื่อสีซ้ำ", "Click to jump to the rows with this color name")}
-            className="h-6 px-2 rounded-md border border-amber-300 bg-white text-[11px] text-amber-800 hover:bg-amber-100">
-            {g.label} · {g.rows.map(shortCode).join(", ")}
+    );
+  };
+  const [fixWarn, setFixWarn] = useState<Warn | null>(null);
+  const [fixing, setFixing] = useState(false);
+  const applyFix = async (w: Warn) => {
+    if (!w.fix?.length) return;
+    const before = w.fix.map((e) => ({ id: e.id, changes: Object.fromEntries(Object.keys(e.changes).map((k) => [k, String(rows.find((r) => String(r.id) === e.id)?.[k] ?? "")])) }));
+    setFixing(true);
+    try {
+      const res = await apiFetch(`/api/master-v2/${moduleKey}/bulk-update`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ edits: w.fix }) });
+      if (!res.ok) throw new Error(String(res.status));
+      setFixWarn(null); load();
+      toast.undo(tr(`จัดรูปแบบแล้ว ${w.fix.length} แถว`, `Tidied ${w.fix.length} row${w.fix.length > 1 ? "s" : ""}`), async () => {
+        await apiFetch(`/api/master-v2/${moduleKey}/bulk-update`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ edits: before }) });
+        load();
+      });
+    } catch { toast.error(tr("จัดรูปแบบไม่สำเร็จ ลองใหม่อีกครั้ง", "Couldn't tidy the names. Try again.")); }
+    finally { setFixing(false); }
+  };
+  const dismissOne = async (w: Warn) => {
+    if (await saveDismissed([...dismissed, w.sig])) toast.undo(tr("ปิดเตือนแล้ว", "Warning dismissed"), () => { void saveDismissed(dismissed.filter((s) => s !== w.sig)); });
+  };
+  const dupBar = warns.length > 0 ? (
+    <div className="mb-1.5 space-y-1">
+      {liveWarns.map((w) => (
+        <div key={w.sig} className={`rounded-lg border px-2.5 py-1.5 text-[12px] flex flex-wrap items-center gap-1.5 ${w.tone === "red" ? "bg-rose-50 border-rose-200 text-rose-700" : "bg-amber-50 border-amber-200 text-amber-800"}`}>
+          <Icon name={w.icon} size={13} />
+          <span className="font-medium">{w.title}</span>
+          {w.chips.map((c, i) => (
+            <button key={i} type="button" onClick={() => jumpToDup(c.rows)} title={t("กดเพื่อเลื่อนไปแถวนั้น", "Click to jump to those rows")}
+              className={`h-6 px-2 rounded-md border bg-white text-[11px] ${w.tone === "red" ? "border-rose-300 hover:bg-rose-100" : "border-amber-300 hover:bg-amber-100"}`}>{c.label}</button>
+          ))}
+          <span className="flex-1" />
+          {w.fix && w.fix.length > 0 && canAdd && (
+            <button type="button" onClick={() => setFixWarn(w)} className="h-6 px-2 rounded-md border border-amber-300 bg-white text-[11px] hover:bg-amber-100 inline-flex items-center gap-1">
+              <Icon name="edit" size={11} />{t("จัดให้เหมือนกัน", "Make them match")}
+            </button>
+          )}
+          {canAdd && (
+            <button type="button" onClick={() => void dismissOne(w)} className="h-6 px-2 rounded-md text-[11px] hover:bg-white/70 inline-flex items-center gap-1">
+              <Icon name="check" size={11} />{t("เช็กแล้ว ปิดเตือน", "Checked, dismiss")}
+            </button>
+          )}
+        </div>
+      ))}
+      {hiddenWarns.length > 0 && (
+        <div className="text-[11px] text-slate-400">
+          <button type="button" onClick={() => setShowDismissed((v) => !v)} className="hover:text-slate-600 underline-offset-2 hover:underline">
+            {t(`ปิดเตือนไว้ ${hiddenWarns.length} เรื่อง`, `${hiddenWarns.length} dismissed warning${hiddenWarns.length > 1 ? "s" : ""}`)}
           </button>
-        ))}
-      </div>
+          {showDismissed && (
+            <div className="mt-1 flex flex-wrap gap-1">
+              {hiddenWarns.map((w) => (
+                <span key={w.sig} className="inline-flex items-center gap-1 h-6 px-2 rounded-md border border-slate-200 bg-white text-slate-500">
+                  {w.title}
+                  {canAdd && <button type="button" onClick={() => void saveDismissed(dismissed.filter((s) => s !== w.sig))} className="text-indigo-600 hover:underline">{t("เปิดเตือนกลับ", "Show again")}</button>}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   ) : null;
+  const fixModal = fixWarn && (
+    <ERPModal open onClose={() => setFixWarn(null)} size="md" title={t("จัดรูปแบบชื่อสีให้เหมือนกัน", "Make colour names match")}
+      description={t("ใช้แบบที่เจอบ่อยสุดในรุ่นนี้ · ดูก่อนกดใช้ · ย้อนกลับได้", "Uses the most common style in this model · review first · undoable")}
+      footer={<div className="flex justify-end gap-2 w-full">
+        <button type="button" onClick={() => setFixWarn(null)} className="h-9 px-3 text-[13px] rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50">{t("ยกเลิก", "Cancel")}</button>
+        <button type="button" disabled={fixing} onClick={() => void applyFix(fixWarn)} className="h-9 px-4 text-[13px] rounded-lg bg-indigo-600 text-white font-medium hover:bg-indigo-700 disabled:opacity-50">
+          {fixing ? t("กำลังบันทึก…", "Saving…") : t(`ใช้กับ ${fixWarn.fix?.length ?? 0} แถว`, `Apply to ${fixWarn.fix?.length ?? 0} rows`)}</button>
+      </div>}>
+      <table className="w-full text-[12.5px]">
+        <tbody className="divide-y divide-slate-100">
+          {(fixWarn.fix ?? []).map((e) => {
+            const r = rows.find((x) => String(x.id) === e.id);
+            const [k, v] = Object.entries(e.changes)[0];
+            return <tr key={e.id}><td className="py-1.5 pr-2 text-slate-500 whitespace-nowrap">{r ? shortCode(r) : e.id}</td>
+              <td className="py-1.5 pr-2 text-slate-400 line-through whitespace-pre">{String(r?.[k] ?? "")}</td>
+              <td className="py-1.5 text-indigo-700 font-medium whitespace-pre">{v}</td></tr>;
+          })}
+        </tbody>
+      </table>
+    </ERPModal>
+  );
 
   // 🏷 ใส่ Fake Price ตามสูตร (เจ้าของขอ 2026-10-19) — ตารางลูกที่มีทั้งราคาขาย (list_price) และ fake_price + แก้ได้
   //    ทำกับ "ทุกแถว" ของใบนี้ · บันทึกผ่าน bulk-update กลาง (products.edit + audit)
@@ -1749,7 +1923,7 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
               {/* ปุ่มคัดลอกในทุกช่องข้อความที่มีค่า (เดิม hardcode เฉพาะ color_th → ช่องคำนวณอย่าง
                    Color Platform [TH]/[EN] ที่ตั้งเพิ่มทีหลังจึงไม่มีปุ่มให้ก๊อป) · ช่องตัวเลข/relation ไม่ต้อง */}
               {!isNumCol(f) && !isRel && cellValue(r, f) != null && String(cellValue(r, f) ?? "") !== ""
-                ? <span className={`inline-flex items-center gap-1 justify-end ${dupInfo.isDup(r, f) ? "text-amber-600 font-medium" : ""}`}>{cellValue(r, f)}<CopyButton value={String(cellValue(r, f) ?? "")} className="opacity-0 group-hover:opacity-100" /></span>
+                ? <span className={`inline-flex items-center gap-1 justify-end ${dupInfo.isDup(r, f) && !dismissedDupRows.has(String(r.id)) ? "text-amber-600 font-medium" : ""}`}>{platformColorCell(r, f, cellValue(r, f))}<CopyButton value={String(cellValue(r, f) ?? "")} className="opacity-0 group-hover:opacity-100" /></span>
                 : (cellValue(r, f) ?? "—")}
             </td>
           );
@@ -1830,6 +2004,7 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
     return (
       <>
       {dupBar}
+      {fixModal}
       <div className="overflow-x-auto border border-slate-100 rounded-lg">
         <table className="w-full text-sm">
           <thead className="bg-slate-50 text-xs text-slate-500">
