@@ -81,6 +81,8 @@ import { EntryModeExitButton, EntryModeMenu, EntryModePanel, fetchEntryModeStats
 import { computeModeProgress, entryModeListHref, isModeIncomplete, modeAppliesTo, modeVisibleTo, resolveEntryModes, type EntryMode, type EntryModeStat } from "@/lib/entry-modes";
 // ตัวจัดการรูปเต็ม (คลังรูป · วาดกำกับ · ตรวจรูปซ้ำ) หนัก — ใช้แค่ตอนเปิดแก้รายการ → โหลดตอนเปิดลิ้นชัก (เจ้าของ "ลดไซส์" 2026-11-25)
 const ImageManager = dynamic(() => import("@/components/image-manager").then((m) => m.ImageManager), { ssr: false, loading: () => <div className="h-40 animate-pulse rounded-lg bg-slate-50" /> });
+// ป้ายนับตัวอักษรต่อร้าน ใต้ชื่อลงขาย (ของกลาง · โหลดเมื่อมีช่องที่ต้องเช็ก)
+const PlatformTextCheck = dynamic(() => import("@/components/platform-text-check").then((m) => m.PlatformTextCheck), { ssr: false });
 const EntryModeSettings = dynamic(() => import("@/components/entry-modes/settings").then((m) => m.EntryModeSettings), { ssr: false });
 // ปุ่ม "📝 ความครบตามโหมด" หัวตาราง (นับทั้งระบบ + กรอง + รายงาน/พิมพ์) — โหลดเฉพาะหน้าที่มีโหมด
 const EntryModeStatusButton = dynamic(() => import("@/components/entry-modes/status").then((m) => m.EntryModeStatusButton), { ssr: false });
@@ -397,6 +399,8 @@ export type FieldDef = {
   /** ชื่อดิบจากทะเบียน (ไทย/อังกฤษ) — Studio ต้องใช้ค่าดิบ ไม่ใช่ค่าที่แปลแล้ว */
   labelTh?:   string;
   labelEn?:   string;
+  /** ของเสริมใต้ช่อง (ฟอร์ม+หน้าดู) — เช่น ป้ายนับตัวอักษรต่อร้านใต้ Name Platform (ใส่ตอนประกอบช่อง) */
+  belowAddon?: React.ReactNode;
   /** ของเสริมต่อท้ายหัวข้อช่อง (ฟอร์ม+หน้าดู) — ตอนนี้ใช้กับปุ่มสลับ TH/EN รายช่อง (ใส่ตอนประกอบช่องที่จะโชว์ ไม่ได้มาจากทะเบียน) */
   labelAddon?: React.ReactNode;
   type:       "text" | "number" | "date" | "boolean" | "select" | "textarea" | "relation" | "image" | "many2many" | "one2many" | "computed";
@@ -3065,6 +3069,7 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
             {errs.map((m, i) => <span key={i} className="flex items-center gap-1">⚠ <span>{m}</span></span>)}
           </div>
         )}
+        {f.belowAddon}
       </FieldWrap>
     );
   };
@@ -3809,6 +3814,14 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
                   ? [{ ...f, labelAddon: addon }]
                   : [{ ...cur.field, groupKey: f.groupKey, order: f.order, formSpan: f.formSpan ?? cur.field.formSpan, labelAddon: addon }];
               });
+          // ✓ เช็กความยาว/สัญลักษณ์ต่อร้าน — ui_style.text_check = "title" | "option" · Name Platform (TH/EN) เปิดให้เอง (เจ้าของสั่ง 2026-12-14)
+          for (let i = 0; i < visibleFields.length; i++) {
+            const vf = visibleFields[i];
+            const kind = String((vf.uiStyle as Record<string, unknown> | undefined)?.text_check ?? "") || (vf.key === "name_platform" || vf.key === "name_platform_en" ? "title" : "");
+            if (kind !== "title" && kind !== "option") continue;
+            const val = vf.type === "computed" && vf.textCompute ? (computedTextValue(vf.textCompute, form, vf.textComputeCfg) ?? "") : String(form[vf.key] ?? "");
+            visibleFields[i] = { ...vf, belowAddon: <PlatformTextCheck text={val} kind={kind} lang={/_en$/.test(vf.key) ? "en" : "th"} compact={drawerMode === "view"} /> };
+          }
           const hasCover = !!effectiveFields.find(f => f.key === "cover_image_r2_key");
           // ปุ่มลบรูป (เฉพาะตอนดู + มีสิทธิ์แก้ + มีรูป) — โผล่ตอน hover
           const coverDeleteBtn = (coverKey && drawerMode === "view" && canEdit) ? (
@@ -5176,7 +5189,7 @@ function DetailSections({
           <div key={f.key} style={{ gridColumn: `span ${gw12(f, cols)}`, ...(hl ? { background: hlColor, borderColor: hlColor } : {}) }}
             className={`${hl ? "border rounded-md p-1.5 -m-0.5" : ""} ${labelLeft ? "flex items-baseline gap-2" : ""}`}>
             <dt className={`text-[11px] text-slate-400 mb-0.5 ${labelLeft ? "w-32 shrink-0" : ""}`} style={labelCss}>{f.label}{fieldHelpTip(f) && <InfoTip tip={fieldHelpTip(f)!} />}{f.labelAddon}</dt>
-            <dd style={valueCss} className={labelLeft ? "flex-1 min-w-0" : ""}>{renderValue(f)}</dd>
+            <dd style={valueCss} className={labelLeft ? "flex-1 min-w-0" : ""}>{renderValue(f)}{f.belowAddon}</dd>
           </div>
         );
       })}

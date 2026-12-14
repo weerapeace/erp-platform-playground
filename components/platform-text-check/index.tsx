@@ -1,0 +1,205 @@
+"use client";
+/**
+ * ตัวเช็กข้อความต่อร้าน (ของกลาง) — ป้ายนับตัวอักษร "แต่ละร้าน" + ระบายส่วนที่ล้น + สัญลักษณ์ที่ร้านไม่รับ + คำต้องห้าม
+ * เจ้าของเลือก 2026-12-14 · กติกา = lib/platform-text-rules (เก็บ ui_config · ตั้งได้ในป๊อป TextRulesModal · ย้อนกลับได้)
+ *   <PlatformTextCheck text kind="title" lang="th" />  ใต้ช่อง Name Platform (TH/EN) ของลิ้นชักสินค้า
+ *   useTextRules()  ใช้ในตาราง SKU ลูก (เช็กชื่อสีทีละแถว) — โหลดครั้งเดียวต่อหน้า
+ * ห้ามใช้: เป็นตัวกันตอนส่งขึ้นร้าน (ตัวส่งแต่ละร้านตรวจเองอีกชั้น) — อันนี้เตือนอย่างเดียว ไม่บล็อกการบันทึก
+ */
+import { useEffect, useMemo, useState } from "react";
+import { apiFetch } from "@/lib/api";
+import { tr } from "@/lib/lang";
+import { useT } from "@/components/i18n";
+import { Icon } from "@/components/icon";
+import { ERPModal } from "@/components/modal";
+import { useToast } from "@/components/toast";
+import { usePermission } from "@/components/auth";
+import { findBannedWords, type BannedWord } from "@/lib/banned-words";
+import {
+  PLATFORM_TEXT_RULES_KEY, DEFAULT_TEXT_RULES, normalizeTextRules, checkShopText, splitAtLimit, tightestOver, type ShopTextRule,
+} from "@/lib/platform-text-rules";
+
+// ── โหลดกติกา + คำต้องห้าม ครั้งเดียวต่อหน้า (หลายช่องใช้ร่วมกัน) ──
+let rulesCache: ShopTextRule[] | null = null;
+let rulesLoading: Promise<ShopTextRule[]> | null = null;
+const subs = new Set<(r: ShopTextRule[]) => void>();
+function loadRules(force = false): Promise<ShopTextRule[]> {
+  if (rulesCache && !force) return Promise.resolve(rulesCache);
+  if (rulesLoading && !force) return rulesLoading;
+  rulesLoading = apiFetch(`/api/ui-config?key=${PLATFORM_TEXT_RULES_KEY}`).then((r) => r.json())
+    .then((j) => normalizeTextRules(j?.value)).catch(() => normalizeTextRules(null))
+    .then((r) => { rulesCache = r; rulesLoading = null; subs.forEach((f) => f(r)); return r; });
+  return rulesLoading;
+}
+async function saveRules(next: ShopTextRule[]): Promise<boolean> {
+  const r = await apiFetch("/api/ui-config", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: PLATFORM_TEXT_RULES_KEY, value: { shops: next } }) });
+  if (!r.ok) return false;
+  rulesCache = next; subs.forEach((f) => f(next));
+  return true;
+}
+let wordsCache: BannedWord[] | null = null;
+let wordsLoading: Promise<BannedWord[]> | null = null;
+function loadWords(): Promise<BannedWord[]> {
+  if (wordsCache) return Promise.resolve(wordsCache);
+  if (!wordsLoading) wordsLoading = apiFetch("/api/platform-catalog/banned-words").then((r) => (r.ok ? r.json() : { words: [] }))
+    .then((j) => { wordsCache = (Array.isArray(j?.words) ? j.words : []) as BannedWord[]; return wordsCache; }).catch(() => (wordsCache = []));
+  return wordsLoading;
+}
+
+export function useTextRules(): { rules: ShopTextRule[]; ready: boolean } {
+  const [rules, setRules] = useState<ShopTextRule[]>(rulesCache ?? DEFAULT_TEXT_RULES);
+  const [ready, setReady] = useState(!!rulesCache);
+  useEffect(() => {
+    const f = (r: ShopTextRule[]) => { setRules(r); setReady(true); };
+    subs.add(f); void loadRules().then(f);
+    return () => { subs.delete(f); };
+  }, []);
+  return { rules, ready };
+}
+
+/** ป้ายร้าน 1 อัน — เขียว = พอดี · แดง = ล้น · เหลือง = มีสัญลักษณ์ที่ร้านไม่รับ */
+export function ShopCountChip({ label, len, limit, bad }: { label: string; len: number; limit: number; bad: string[] }) {
+  const t = useT();
+  const over = limit > 0 && len > limit;
+  const cls = over ? "bg-rose-50 border-rose-200 text-rose-700" : bad.length ? "bg-amber-50 border-amber-200 text-amber-800" : "bg-white border-slate-200 text-emerald-700";
+  return (
+    <span className={`inline-flex items-center gap-1 h-6 px-2 rounded-full border text-[11px] ${cls}`}
+      title={bad.length ? t(`${label} ไม่รับ: ${bad.join(" ")}`, `${label} doesn't accept: ${bad.join(" ")}`) : undefined}>
+      <Icon name={over || bad.length ? "warning" : "check"} size={11} />
+      {label} {len}{limit ? `/${limit}` : ""}
+      {over && <span className="font-medium">· {t(`เกิน ${len - limit}`, `${len - limit} over`)}</span>}
+      {!over && bad.length > 0 && <span className="font-medium">· {bad.join(" ")}</span>}
+    </span>
+  );
+}
+
+/** ข้อความที่ระบายส่วนล้น (แดง) + สัญลักษณ์ที่ไม่รับ (เหลือง) */
+function MarkedText({ text, code, limit, bad }: { text: string; code: string; limit: number; bad: string[] }) {
+  const [fit, rest] = splitAtLimit(code, text, limit);
+  const mark = (s: string, k: string) => [...s].map((ch, i) => bad.includes(ch)
+    ? <span key={`${k}${i}`} className="bg-amber-100 text-amber-800 rounded px-px">{ch}</span> : ch);
+  return <>{mark(fit, "a")}{rest && <span className="bg-rose-100 text-rose-700 rounded">{mark(rest, "b")}</span>}</>;
+}
+
+export function PlatformTextCheck({ text, kind = "title", lang = "th", compact = false }: {
+  text: string;
+  kind?: "title" | "option";
+  lang?: "th" | "en";
+  /** true = ป้ายอย่างเดียว ไม่โชว์ข้อความระบายสี */
+  compact?: boolean;
+}) {
+  const t = useT();
+  const { rules } = useTextRules();
+  const [words, setWords] = useState<BannedWord[]>(wordsCache ?? []);
+  const [setOpen, setSetOpen] = useState(false);
+  useEffect(() => { void loadWords().then(setWords); }, []);
+  const s = String(text ?? "").trim();
+  const issues = useMemo(() => checkShopText(s, rules, kind, lang), [s, rules, kind, lang]);
+  const hits = useMemo(() => (s ? findBannedWords(s, words, null, "name") : []), [s, words]);
+  if (!s || !issues.length) return null;
+  const tight = tightestOver(issues);
+  const badAll = [...new Set(issues.flatMap((i) => i.bad))];
+  const showText = !compact && (!!tight || badAll.length > 0);
+  return (
+    <div className="mt-1 space-y-1" onClick={(e) => e.stopPropagation()}>
+      {showText && (
+        <div className="text-[12px] leading-relaxed text-slate-600 px-2 py-1 rounded border border-slate-100 bg-white break-words">
+          <MarkedText text={s} code={tight?.code ?? issues[0].code} limit={tight?.limit ?? 0} bad={badAll} />
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-1">
+        {issues.map((i) => <ShopCountChip key={i.code} label={i.label} len={i.len} limit={i.limit} bad={i.bad} />)}
+        {hits.map((h) => (
+          <span key={h.word} className={`inline-flex items-center gap-1 h-6 px-2 rounded-full border text-[11px] ${h.kind === "ban" ? "bg-rose-50 border-rose-200 text-rose-700" : "bg-amber-50 border-amber-200 text-amber-800"}`}
+            title={h.suggestion ? t(`แนะนำ: ${h.suggestion}`, `Suggested: ${h.suggestion}`) : undefined}>
+            <Icon name="warning" size={11} />{h.kind === "ban" ? t("คำต้องห้าม", "Banned word") : t("คำไม่อยากใช้", "Word to avoid")}: {h.word}
+          </span>
+        ))}
+        <button type="button" onClick={(e) => { e.preventDefault(); setSetOpen(true); }} title={t("ตั้งเพดาน/สัญลักษณ์ต่อร้าน", "Shop limits and symbols")}
+          className="h-6 w-6 inline-flex items-center justify-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-600">
+          <Icon name="settings" size={12} />
+        </button>
+      </div>
+      {setOpen && <TextRulesModal onClose={() => setSetOpen(false)} />}
+    </div>
+  );
+}
+
+/** ป๊อปตั้งค่า เพดานชื่อสินค้า / ชื่อสี / สัญลักษณ์ต้องห้าม / ใช้ชื่อ EN — ต่อร้าน (แก้ได้ · ย้อนกลับได้ · ลบร้านที่เพิ่มเองได้) */
+export function TextRulesModal({ onClose }: { onClose: () => void }) {
+  const t = useT();
+  const toast = useToast();
+  const canEdit = usePermission("products.edit");
+  const { rules } = useTextRules();
+  const [rows, setRows] = useState<ShopTextRule[]>(() => rules.map((r) => ({ ...r })));
+  const [saving, setSaving] = useState(false);
+  useEffect(() => { setRows(rules.map((r) => ({ ...r }))); }, [rules]);
+  const dirty = JSON.stringify(rows) !== JSON.stringify(rules);
+  const set = (i: number, p: Partial<ShopTextRule>) => setRows((x) => x.map((r, j) => (j === i ? { ...r, ...p } : r)));
+  const save = async () => {
+    const before = rules.map((r) => ({ ...r }));
+    const next = normalizeTextRules({ shops: rows });
+    setSaving(true);
+    const ok = await saveRules(next).catch(() => false);
+    setSaving(false);
+    if (!ok) { toast.error(tr("บันทึกไม่สำเร็จ", "Couldn't save")); return; }
+    toast.undo(tr("บันทึกกติกาข้อความต่อร้านแล้ว", "Shop text rules saved"), async () => { await saveRules(before); });
+    onClose();
+  };
+  const cell = "h-8 px-2 text-[12.5px] border border-slate-200 rounded-md w-full";
+  return (
+    <ERPModal open onClose={onClose} size="lg" title={t("เพดานตัวอักษร + สัญลักษณ์ต่อร้าน", "Character limits and symbols per shop")}
+      description={t("ใช้เตือนตอนพิมพ์ชื่อสินค้า/ชื่อสี · 0 = ไม่ตรวจ · ไม่บล็อกการบันทึก", "Used to warn while typing product and colour names · 0 = don't check · never blocks saving")}
+      hasUnsavedChanges={dirty}
+      footer={
+        <div className="flex items-center gap-2 w-full flex-wrap">
+          {canEdit && <button type="button" onClick={() => setRows((x) => [...x, { code: `shop_${x.length + 1}`, label: t("ร้านใหม่", "New shop"), title: 0, option: 0, symbols: "", noEmoji: false, en: false }])}
+            className="h-9 px-3 text-[13px] rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 inline-flex items-center gap-1"><Icon name="add" size={14} />{t("เพิ่มร้าน", "Add shop")}</button>}
+          {canEdit && <button type="button" onClick={() => setRows(DEFAULT_TEXT_RULES.map((r) => ({ ...r })))}
+            className="h-9 px-3 text-[13px] rounded-lg text-slate-500 hover:bg-slate-50">{t("คืนค่าเริ่มต้น", "Reset to defaults")}</button>}
+          <span className="flex-1" />
+          <button type="button" onClick={onClose} className="h-9 px-3 text-[13px] rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50">{t("ปิด", "Close")}</button>
+          {canEdit && <button type="button" disabled={!dirty || saving} onClick={() => void save()}
+            className="h-9 px-4 text-[13px] rounded-lg bg-indigo-600 text-white font-medium hover:bg-indigo-700 disabled:opacity-50">{saving ? t("กำลังบันทึก…", "Saving…") : t("บันทึก", "Save")}</button>}
+        </div>
+      }>
+      <div className="overflow-x-auto">
+        <table className="w-full text-[12.5px] min-w-[560px]">
+          <thead className="text-[11px] text-slate-500 bg-slate-50">
+            <tr>
+              <th className="px-2 py-1.5 text-left font-medium">{t("ร้าน", "Shop")}</th>
+              <th className="px-2 py-1.5 text-left font-medium w-24">{t("ชื่อสินค้า", "Product name")}</th>
+              <th className="px-2 py-1.5 text-left font-medium w-24">{t("ชื่อสี/ตัวเลือก", "Colour / option")}</th>
+              <th className="px-2 py-1.5 text-left font-medium">{t("สัญลักษณ์ที่ไม่รับ", "Symbols not accepted")}</th>
+              <th className="px-2 py-1.5 text-center font-medium">{t("ไม่รับ emoji", "No emoji")}</th>
+              <th className="px-2 py-1.5 text-center font-medium">{t("ใช้ชื่อ EN", "Uses EN name")}</th>
+              <th className="w-8" />
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {rows.map((r, i) => {
+              const builtIn = DEFAULT_TEXT_RULES.some((d) => d.code === r.code);
+              return (
+                <tr key={i}>
+                  <td className="px-2 py-1"><input value={r.label} disabled={!canEdit} onChange={(e) => set(i, { label: e.target.value })} className={cell} /></td>
+                  <td className="px-2 py-1"><input type="number" min={0} value={r.title} disabled={!canEdit} onChange={(e) => set(i, { title: Math.max(0, Number(e.target.value) || 0) })} className={`${cell} tabular-nums`} /></td>
+                  <td className="px-2 py-1"><input type="number" min={0} value={r.option} disabled={!canEdit} onChange={(e) => set(i, { option: Math.max(0, Number(e.target.value) || 0) })} className={`${cell} tabular-nums`} /></td>
+                  <td className="px-2 py-1"><input value={r.symbols} disabled={!canEdit} placeholder="★♥<>" onChange={(e) => set(i, { symbols: e.target.value })} className={cell} /></td>
+                  <td className="px-2 py-1 text-center"><input type="checkbox" checked={r.noEmoji} disabled={!canEdit} onChange={(e) => set(i, { noEmoji: e.target.checked })} /></td>
+                  <td className="px-2 py-1 text-center"><input type="checkbox" checked={r.en} disabled={!canEdit} onChange={(e) => set(i, { en: e.target.checked })} /></td>
+                  <td className="px-1 py-1 text-center">
+                    {canEdit && !builtIn && (
+                      <button type="button" onClick={() => setRows((x) => x.filter((_, j) => j !== i))} title={t("ลบร้านนี้", "Remove this shop")}
+                        className="h-7 w-7 inline-flex items-center justify-center rounded text-slate-400 hover:bg-rose-50 hover:text-rose-600"><Icon name="delete" size={13} /></button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {!canEdit && <p className="mt-2 text-[11.5px] text-slate-400">{t("ดูได้อย่างเดียว — แก้ได้เฉพาะผู้มีสิทธิ์แก้สินค้า", "View only — only people allowed to edit products can change this")}</p>}
+    </ERPModal>
+  );
+}
