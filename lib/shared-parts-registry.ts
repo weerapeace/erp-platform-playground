@@ -1417,9 +1417,9 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "discord-card-editor.md",
   },
   {
-    key: "icon-text-box", label: "ช่องพิมพ์ข้อความแจ้งเตือน (ไอคอน · ตัวหนา · ค่าจากเอกสาร)", code: "IconTextBox · lib/msg-icons", category: "input",
+    key: "icon-text-box", label: "ช่องพิมพ์ข้อความแจ้งเตือน (ไอคอน · แต่งตัวอักษร · ฟอนต์ · ค่าจากเอกสาร)", code: "IconTextBox · lib/msg-format · lib/msg-icons", category: "input",
     source: { path: "components/discord-card-editor/icon-text" },
-    what: "ช่องพิมพ์ที่โชว์ไอคอนเส้นจริงในข้อความ (เก็บเป็น {i:key}) + แถบ แทรกไอคอน (หมวด · ล่าสุด · ค้นทั้งคลัง) / ตัวหนา / เส้นคั่น / หัวข้อย่อย / แทรกค่าจากเอกสาร · Ctrl+Z ย้อนได้ · Tab เติมตัวอย่าง · Discord = อีโมจิของบอท (เทา) · LINE/อีเมล/ในระบบ = อีโมจิ (plainChannelText) · IconText = วาดข้อความแบบนี้ดูอย่างเดียว",
+    what: "ช่องพิมพ์ที่โชว์ไอคอนเส้นจริงในข้อความ (เก็บเป็น {i:key}) + แถบ แทรกไอคอน (หมวด · ล่าสุด · ค้นทั้งคลัง) / แต่งตัวอักษร (TextStyleControl: หนา/บาง/เอียง/ขีด · ขนาด · สี · ไฮไลต์ · ฟอนต์ทั้งข้อความรวมโมโน) / กล่องก๊อป / ไล่สี·เงา / เส้นคั่น / หัวข้อย่อย / แทรกค่าจากเอกสาร · ส่ง channel = ปุ่มที่ช่องทางนั้นทำไม่ได้จาง + เหตุผล (CHANNEL_CAPS ใน lib/msg-format) · Ctrl+Z ย้อนได้ · Tab เติมตัวอย่าง · Discord = อีโมจิของบอท (เทา) · LINE/อีเมล/ในระบบ = อีโมจิ (plainChannelText) · IconText = วาดข้อความแบบนี้ดูอย่างเดียว",
     when: "ช่องหัวเรื่อง/ข้อความของการแจ้งเตือนทุกช่องทาง",
     notWhen: "ข้อความยาวจัดหน้า (ใช้ RichTextEditor) · ช่องธรรมดาที่ไม่ต้องมีไอคอน (ใช้ ERPInput/ERPTextarea)",
     doc: "discord-card-editor.md",

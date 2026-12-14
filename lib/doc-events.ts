@@ -6,6 +6,7 @@
  *   เพิ่มชนิดเอกสาร = เพิ่มใน EV_DOCS + trigger ใน migration (เทสต์ lib/__tests__/doc-events.test.ts เช็กชื่อตาราง/ช่องซ้ำ)
  *   สถานะ = ทะเบียนเดียวกับ lib/automation-chain (6 ชนิดแรก) + ค่าที่มีในฐานข้อมูลจริง (สำรวจ 2026-12-13)
  */
+import { isMsgFont } from "@/lib/msg-format";
 
 export type EvDept = "design" | "sales" | "production" | "purchasing" | "warehouse" | "qc" | "accounting" | "hr";
 export const EV_DEPTS: Record<EvDept, { th: string; en: string; icon: string }> = {
@@ -259,7 +260,8 @@ export const EV_CHANNELS: Record<EvChannel, { th: string; en: string; act: strin
   tv: { th: "ทีวี", en: "TV", act: "notify_tv", icon: "i:device-tv", color: "#334155" },
 };
 export const channelOfAct = (act: string): EvChannel | null => (Object.keys(EV_CHANNELS) as EvChannel[]).find((c) => EV_CHANNELS[c].act === act) ?? null;
-export type EvMsg = Partial<Record<EvChannel, string>> & { title?: string };
+/** font = ฟอนต์ทั้งข้อความ (lib/msg-format · ว่าง = ฟอนต์ของระบบ) */
+export type EvMsg = Partial<Record<EvChannel, string>> & { title?: string; font?: string };
 
 /** ตัวแปรพิเศษ (ทุกชนิดเอกสาร) — ตัวแปรช่องข้อมูล = {ชื่อช่อง} ตาม fields ของเอกสาร */
 export const EV_SPECIAL_VARS: { key: string; th: string; en: string }[] = [
@@ -346,6 +348,28 @@ export function defaultBody(spec: EvSpec, ch: EvChannel): string {
   return lines.join("\n");
 }
 
+/** แม่แบบข้อความสำเร็จรูป (ข้อ 13 · 2026-12-14) — กดทีเดียวได้หัวข้อ + ข้อความทุกช่องทาง (แก้ต่อได้ · ย้อนได้) */
+export type EvMsgTemplate = "urgent" | "done" | "short";
+export const EV_MSG_TEMPLATES: { key: EvMsgTemplate; th: string; en: string; icon: string }[] = [
+  { key: "urgent", th: "ด่วน", en: "Urgent", icon: "i:alert-triangle" },
+  { key: "done", th: "อนุมัติแล้ว / เสร็จ", en: "Approved / done", icon: "i:circle-check" },
+  { key: "short", th: "สรุปสั้น", en: "Short summary", icon: "i:minus" },
+];
+export function templateMsg(key: EvMsgTemplate, spec: EvSpec, chs: EvChannel[]): EvMsg {
+  const d = EV_DOCS[spec.doc];
+  const out: EvMsg = {};
+  if (key === "urgent") out.title = `{i:alert-triangle} ด่วน · ${d.th} {เลขที่}`;
+  else if (key === "done") out.title = `{i:circle-check} ${d.th} {เลขที่} · {สถานะใหม่}`;
+  else out.title = `${d.th} {เลขที่}`;
+  for (const c of chs) {
+    if (key === "short") { out[c] = c === "tv" ? "{เหตุการณ์}" : "{เหตุการณ์} · {คนทำ}"; continue; }
+    const head = key === "urgent" ? "{c:#dc2626}**{เหตุการณ์}**{/c}" : "{c:#16a34a}**{สถานะใหม่}**{/c} {l}โดย {คนทำ}{/l}";
+    out[c] = c === "tv" ? head : `{z:16}${head}{/z}
+${defaultBody(spec, c)}`;
+  }
+  return out;
+}
+
 /** ภาษาคน: "เมื่อ ใบเสนอราคา เปลี่ยนสถานะ ส่งแล้ว → ตอบรับแล้ว" */
 export function evSummary(spec: EvSpec | undefined, t: (th: string, en: string) => string = (th) => th): string {
   if (!spec) return "—";
@@ -418,6 +442,7 @@ export function cleanEvMsg(v: unknown): EvMsg | undefined {
   const o = v as Record<string, unknown>, out: EvMsg = {};
   const title = s(o.title, 200); if (title) out.title = title;
   for (const c of Object.keys(EV_CHANNELS) as EvChannel[]) { const b = s(o[c], c === "tv" ? 300 : 2000); if (b) out[c] = b; }
+  if (isMsgFont(o.font)) out.font = o.font;
   return Object.keys(out).length ? out : undefined;
 }
 export const cleanDigest = (v: unknown): number => { const n = Math.round(Number(v) || 0); return EV_DIGESTS.some(([m]) => m === n) ? n : 0; };

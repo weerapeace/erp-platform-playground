@@ -11,6 +11,7 @@
 import { ERP_ICONS, erpIconDef } from "@/lib/erp-icons";
 import { SITE_ICONS, siteIconDef } from "@/lib/website-icons";
 import { ICON_MEANINGS } from "@/lib/icon-registry";
+import { DIVIDER, toDiscordText, toPlainText } from "@/lib/msg-format";
 
 export type MsgIconSet = { key: string; th: string; en: string; icons: string[] };
 
@@ -71,13 +72,11 @@ export function replaceIcons(text: string, fn: (key: string) => string): string 
 /** LINE / อีเมล / ในระบบ / ทีวี: ไอคอน → อีโมจิ (ไอคอนไม่มีคู่ = ตัดทิ้ง พร้อมช่องว่างหัวบรรทัด) */
 export const iconsToEmoji = (text: string): string => replaceIcons(text, iconEmoji).replace(/^ +(?=\S)/gm, "");
 
-// ── จัดข้อความ (ข้อ B): **ตัวหนา** · บรรทัด "---" = เส้นคั่น · "• " = หัวข้อย่อย ──
-export const DIVIDER_LINE = "---";
-/** ช่องทางที่ไม่รองรับตัวหนา: ตัดเครื่องหมายทิ้ง · เส้นคั่น = ───── */
-export const stripMarks = (text: string): string =>
-  text.replace(/\*\*([^*\n]+)\*\*/g, "$1").split("\n").map((l) => (l.trim() === DIVIDER_LINE ? "──────────" : l)).join("\n");
-/** Discord: เส้นคั่นใช้ตัวอักษรเส้น (Discord ไม่มี <hr>) */
-export const discordMarks = (text: string): string =>
-  text.split("\n").map((l) => (l.trim() === DIVIDER_LINE ? "━━━━━━━━━━━━" : l)).join("\n");
+// ── จัดข้อความ (ข้อ B · 2026-12-14 กติกาทั้งหมดย้ายไป lib/msg-format: หนา/เอียง/ขีด/สี/ขนาด/กล่องก๊อป ฯลฯ) ──
+export const DIVIDER_LINE = DIVIDER;
+/** ช่องทางที่ไม่รองรับการแต่ง: ตัดเครื่องหมายทิ้งทั้งหมด · เส้นคั่น = ───── */
+export const stripMarks = (text: string): string => toPlainText(text);
+/** Discord: markdown ของ Discord (สี/ไฮไลต์/บาง = ตัดทิ้ง · ขนาดทั้งบรรทัด = หัวข้อ) · เส้นคั่น = ━━━ */
+export const discordMarks = (text: string): string => toDiscordText(text);
 /** ข้อความสำหรับช่องทางที่ไม่ใช่ Discord (ตัดเครื่องหมาย + ไอคอนเป็นอีโมจิ) */
 export const plainChannelText = (text: string): string => iconsToEmoji(stripMarks(text));

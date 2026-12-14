@@ -16,7 +16,7 @@ const QUICK_COLORS = ["#1e293b", "#64748b", "#633806", "#791F1F", "#be123c", "#c
 const QUICK_HIGHLIGHTS = ["#fef08a", "#fde68a", "#bbf7d0", "#bfdbfe", "#fbcfe8", "#ddd6fe", "#fed7aa", "#e2e8f0"];
 const QUICK_SIZES = [8, 10, 12, 14, 16, 18, 20, 22, 24];
 
-export function TextStyleControl({ value, onChange, fonts, defaults, hide, notes, onReset, extra, className = "" }: {
+export function TextStyleControl({ value, onChange, fonts, defaults, hide, notes, onReset, extra, className = "", optIn }: {
   value: TextStyle;
   onChange: (next: TextStyle) => void;
   /** รายการฟอนต์ · ไม่ส่ง = ไม่มีปุ่มฟอนต์ */
@@ -32,15 +32,18 @@ export function TextStyleControl({ value, onChange, fonts, defaults, hide, notes
   /** ปุ่มเพิ่มท้ายแถบ (เช่น แปรงก๊อปสไตล์) */
   extra?: ReactNode;
   className?: string;
+  /** ส่วนที่ปกติไม่โชว์ ต้องขอเอง (ตอนนี้: "light" ตัวบาง) */
+  optIn?: TextStyleFeature[];
 }) {
   const t = useT();
   const v: TextStyle = { ...defaults, ...value };
   const set = (p: Partial<TextStyle>) => onChange({ ...value, ...p });
-  const show = (f: TextStyleFeature) => !hide?.[f] && (f !== "font" || !!fonts?.length);
+  const OPT_IN: TextStyleFeature[] = ["light"];
+  const show = (f: TextStyleFeature) => (OPT_IN.includes(f) ? !!optIn?.includes(f) : !hide?.[f]) && (f !== "font" || !!fonts?.length);
   const btn = (on = false) => `inline-flex h-8 min-w-8 items-center justify-center gap-0.5 rounded-md border px-1.5 text-[12px] ${on ? "border-violet-300 bg-violet-50 text-violet-800" : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"}`;
   const caret = <Icon value="i:chevron-down" size={10} className="text-slate-400" />;
   const fontLabel = fonts?.find((f) => f.value === v.font);
-  const styleOn = !!(v.bold || v.italic || v.underline || v.strike);
+  const styleOn = !!(v.bold || v.italic || v.underline || v.strike || v.light);
   const swatch = (c: string, on: boolean, pick: () => void, square = false) => (
     <button key={c} type="button" onClick={pick} aria-label={c} title={c}
       className={`h-5 w-5 border ${square ? "rounded" : "rounded-full"} ${on ? "ring-2 ring-violet-400 ring-offset-1" : "border-slate-200"}`} style={{ backgroundColor: c }} />
@@ -54,7 +57,8 @@ export function TextStyleControl({ value, onChange, fonts, defaults, hide, notes
           <button type="button" onClick={toggle} title={t("ฟอนต์", "Font")} className={`${btn(open)} max-w-[9.5rem]`}>
             <Icon value="i:typography" size={15} /><span className="truncate" style={fontLabel?.css ? { fontFamily: fontLabel.css } : undefined}>{fontLabel?.label ?? t("ฟอนต์", "Font")}</span>{caret}
           </button>)}>
-          {(close) => <div className="flex flex-col">
+          {(close) => <div className="flex max-h-[340px] flex-col overflow-auto">
+            {notes?.font && <div className="px-2 pb-1">{note("font")}</div>}
             {fonts!.map((f) => (
               <button key={f.value} type="button" onClick={() => { set({ font: f.value }); close(); }}
                 className={`rounded px-2 py-1.5 text-left text-[13px] hover:bg-slate-50 ${f.value === v.font ? "bg-violet-50 text-violet-800" : "text-slate-700"}`}
@@ -78,23 +82,25 @@ export function TextStyleControl({ value, onChange, fonts, defaults, hide, notes
             </div>
             <input type="range" min={TEXT_SIZE_MIN} max={TEXT_SIZE_MAX} step={1} value={v.size ?? 14} onChange={(e) => set({ size: Number(e.target.value) })} className="w-full accent-violet-600" />
             <div className="flex flex-wrap gap-1">{QUICK_SIZES.map((s) => <button key={s} type="button" onClick={() => set({ size: s })} className={`${btn(v.size === s)} h-7 min-w-7 text-[11px]`}>{s}</button>)}</div>
+            {v.size != null && <button type="button" onClick={() => set({ size: undefined })} className={`${btn()} h-6 text-[11px]`}>{t("ขนาดปกติ", "Default size")}</button>}
+            {note("size")}
           </div>}
         </Popover>
       )}
-      {(show("bold") || show("italic") || show("underline") || show("strike")) && (
+      {(show("bold") || show("italic") || show("underline") || show("strike") || show("light")) && (
         <Popover panelClassName="w-56 p-2" trigger={(toggle, open) => (
           <button type="button" onClick={toggle} title={t("หนา · เอียง · ขีดเส้น", "Bold · italic · lines")} className={btn(open || styleOn)}>
             <Icon value="i:bold" size={15} />{caret}
           </button>)}>
           {() => <div>
             <div className="flex gap-1">
-              {([["bold", "bold", t("หนา", "Bold")], ["italic", "italic", t("เอียง", "Italic")], ["underline", "underline", t("ขีดเส้นใต้", "Underline")], ["strike", "strikethrough", t("ขีดฆ่า", "Strikethrough")]] as const)
+              {([["bold", "bold", t("หนา", "Bold")], ["italic", "italic", t("เอียง", "Italic")], ["underline", "underline", t("ขีดเส้นใต้", "Underline")], ["strike", "strikethrough", t("ขีดฆ่า", "Strikethrough")], ["light", "typography", t("ตัวบาง", "Light")]] as const)
                 .filter(([k]) => show(k)).map(([k, icon, label]) => (
                   <button key={k} type="button" onClick={() => set({ [k]: !v[k] } as Partial<TextStyle>)} title={label} aria-pressed={!!v[k]}
                     className={`${btn(!!v[k])} h-9 w-9 ${notes?.[k] ? "opacity-60" : ""}`}><Icon value={`i:${icon}`} size={16} /></button>
                 ))}
             </div>
-            {note("italic")}{note("bold")}{note("underline")}{note("strike")}
+            {note("italic")}{note("bold")}{note("underline")}{note("strike")}{show("light") && note("light")}
           </div>}
         </Popover>
       )}
@@ -106,6 +112,8 @@ export function TextStyleControl({ value, onChange, fonts, defaults, hide, notes
           {() => <div className="w-[214px] space-y-2">
             <div className="flex flex-wrap gap-1">{QUICK_COLORS.map((c) => swatch(c, v.color?.toLowerCase() === c.toLowerCase(), () => set({ color: c })))}</div>
             <ColorPicker value={v.color ?? "#1e293b"} onChange={(c) => set({ color: c })} />
+            {v.color && <button type="button" onClick={() => set({ color: undefined })} className={`${btn()} h-6 text-[11px]`}>{t("สีปกติ", "Default colour")}</button>}
+            {note("color")}
           </div>}
         </Popover>
       )}

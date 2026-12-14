@@ -15,8 +15,9 @@ import { useT } from "@/components/i18n";
 import { EV_DOCS, EV_TONES, fieldIcon, type EvDoc, type EvTone } from "@/lib/doc-events";
 import { CARD_BUTTONS, CARD_BUTTON_KEYS, CARD_LAYOUTS, CARD_LIMITS, cardColor, confirmTargets, type CardButton, type CardField, type CardLayout, type DiscordCardSpec } from "@/lib/discord-card";
 import { IconText, IconTextBox } from "./icon-text";
+import { CHANNEL_CAPS } from "@/lib/msg-format";
 
-export { IconTextBox, IconText, MsgIconPanel } from "./icon-text";
+export { IconTextBox, IconText, MsgIconPanel, useMsgFontLink } from "./icon-text";
 
 export type CardPreviewData = { title: string; body: string; fields: CardField[]; image?: string | null; status?: string | null; print?: string | null };
 
@@ -115,7 +116,7 @@ export function DiscordCardPreview({ spec, data, doc, ruleName }: { spec: Discor
     const first = data.body.split("\n").find((l) => l.trim()) ?? "";
     return (
       <div className="rounded-lg bg-[#313338] p-3 text-[12.5px] text-[#dbdee1]">{head}
-        <IconText text={`**${data.title.replace(/\{i:[a-z0-9-]+\}/g, "").trim()}**${first ? ` · ${first.trim()}` : ""}`} />{buttons}
+        <IconText caps={CHANNEL_CAPS.discord} text={`**${data.title.replace(/\{i:[a-z0-9-]+\}/g, "").trim()}**${first ? ` · ${first.trim()}` : ""}`} />{buttons}
       </div>
     );
   }
@@ -127,10 +128,10 @@ export function DiscordCardPreview({ spec, data, doc, ruleName }: { spec: Discor
         <div className="flex-1 min-w-0 p-3 flex gap-3">
           <div className="flex-1 min-w-0 space-y-1.5">
             <div className="font-semibold text-[#00a8fc] text-[13.5px]">{data.title.replace(/\{i:[a-z0-9-]+\}/g, "").trim()}</div>
-            {data.body.trim() && <IconText text={data.body} className="text-[#dbdee1]" />}
+            {data.body.trim() && <IconText caps={CHANNEL_CAPS.discord} text={data.body} className="text-[#dbdee1]" />}
             {fields.length > 0 && (
               <div className={`grid gap-x-3 gap-y-1.5 pt-0.5 ${spec.layout === "table" ? "grid-cols-2 sm:grid-cols-3" : "grid-cols-1"}`}>
-                {fields.map((f, i) => <div key={i} className="min-w-0"><div className="text-[11.5px] font-semibold text-white">{f.name || "​"}</div><IconText text={f.value || "—"} className="text-[12px]" /></div>)}
+                {fields.map((f, i) => <div key={i} className="min-w-0"><div className="text-[11.5px] font-semibold text-white">{f.name || "​"}</div><IconText caps={CHANNEL_CAPS.discord} text={f.value || "—"} className="text-[12px]" /></div>)}
               </div>
             )}
             {ruleName && <div className="text-[10.5px] text-[#949ba4] pt-0.5">{ruleName}</div>}

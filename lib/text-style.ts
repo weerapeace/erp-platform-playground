@@ -17,6 +17,8 @@ export type TextStyle = {
   italic?: boolean;
   underline?: boolean;
   strike?: boolean;
+  /** ตัวบาง (น้ำหนัก 300) — ปุ่มโชว์เฉพาะที่ขอ (TextStyleControl optIn: ["light"]) */
+  light?: boolean;
   align?: TextAlign;
   /** สีไฮไลต์หลังตัวอักษร #rrggbb · ว่าง = ไม่มี */
   highlight?: string;
@@ -25,7 +27,7 @@ export type TextStyle = {
 /** ตัวเลือกฟอนต์ที่ส่งให้ตัวตั้งค่า — css = ชื่อฟอนต์ไว้โชว์ตัวอย่างในเมนู */
 export type TextFontOption = { value: string; label: string; css?: string };
 /** ส่วนที่ปิดได้ เช่น กระดานวาดทำตัวเอียงไม่ได้ → { italic: false } */
-export type TextStyleFeature = "font" | "size" | "color" | "bold" | "italic" | "underline" | "strike" | "align" | "highlight" | "list";
+export type TextStyleFeature = "font" | "size" | "color" | "bold" | "italic" | "underline" | "strike" | "align" | "highlight" | "list" | "light";
 
 export const TEXT_SIZE_MIN = 6;
 export const TEXT_SIZE_MAX = 25;
@@ -45,7 +47,7 @@ export function cleanTextStyle(raw: unknown): TextStyle | null {
   else if (typeof r.font === "number") out.font = String(r.font);
   if (r.size != null && Number.isFinite(Number(r.size))) out.size = clampTextSize(r.size);
   if (typeof r.color === "string" && HEX.test(r.color)) out.color = r.color;
-  for (const k of ["bold", "italic", "underline", "strike"] as const) if (r[k] === true) out[k] = true;
+  for (const k of ["bold", "italic", "underline", "strike", "light"] as const) if (r[k] === true) out[k] = true;
   if (r.align === "left" || r.align === "center" || r.align === "right") out.align = r.align;
   if (typeof r.highlight === "string" && HEX.test(r.highlight)) out.highlight = r.highlight;
   if (r.list === "bullet" || r.list === "number") out.list = r.list;
@@ -66,6 +68,7 @@ export function textStyleCss(s: TextStyle | null | undefined, fontCss?: (font: s
   if (s.size) out.fontSize = s.size;
   if (s.color) out.color = s.color;
   if (s.bold) out.fontWeight = 700;
+  else if (s.light) out.fontWeight = 300;
   if (s.italic) out.fontStyle = "italic";
   const deco = [s.underline ? "underline" : "", s.strike ? "line-through" : ""].filter(Boolean).join(" ");
   if (deco) out.textDecoration = deco;
@@ -80,6 +83,7 @@ export function describeTextStyle(s: TextStyle | null | undefined, t: (th: strin
   const parts: string[] = [];
   if (s.size) parts.push(`${s.size}px`);
   if (s.bold) parts.push(t("หนา", "bold"));
+  if (s.light) parts.push(t("บาง", "light"));
   if (s.italic) parts.push(t("เอียง", "italic"));
   if (s.underline) parts.push(t("ขีดเส้นใต้", "underline"));
   if (s.strike) parts.push(t("ขีดฆ่า", "strike"));

@@ -14,7 +14,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { ERPModal } from "@/components/modal";
 import { ERPInput } from "@/components/form";
-import { DiscordCardEditor, DiscordCardPreview, IconTextBox } from "@/components/discord-card-editor";
+import { DiscordCardEditor, DiscordCardPreview, IconText, IconTextBox } from "@/components/discord-card-editor";
+import { Popover } from "@/components/popover";
+import { CHANNEL_CAPS } from "@/lib/msg-format";
 import { DEFAULT_CARD, confirmTargets, type CardField, type DiscordCardSpec } from "@/lib/discord-card";
 import { plainChannelText } from "@/lib/msg-icons";
 import { Choice, ChoiceLabel, type ChoiceOption } from "@/components/choice";
@@ -28,7 +30,7 @@ import { LINE_SLOTS } from "@/lib/line-registry";
 import { DOC_EVENT_TRIGGER, ruleProblems, type FlowRule } from "@/lib/flow-steps";
 import {
   EV_DEPTS, EV_DOCS, EV_KINDS, EV_OPS, EV_RELS, EV_TONES, EV_CHANNELS, EV_DIGESTS, docsOfDept, kindsOf, opsFor, relsOf, varsOf, evStatusLabel, evSummary,
-  defaultTitle, defaultBody, defaultTv, type EvDept, type EvDoc, type EvKind, type EvChannel, type EvCond, type EvSpec, type EvWho, type EvTvSpec, type EvMsg, type EvOp,
+  defaultTitle, defaultBody, defaultTv, templateMsg, EV_MSG_TEMPLATES, type EvMsgTemplate, type EvDept, type EvDoc, type EvKind, type EvChannel, type EvCond, type EvSpec, type EvWho, type EvTvSpec, type EvMsg, type EvOp,
 } from "@/lib/doc-events";
 import type { FlowStepsApi } from "./use-flow-steps";
 
@@ -157,6 +159,21 @@ export function AlertRulePopup({ open, onClose, step, api, rule, doc, ev: preset
   const sub = "space-y-2 pt-2 border-t border-slate-100";
   const sel = "h-8 px-2 rounded-lg border border-slate-200 bg-white text-[12.5px]";
   const rendered = preview?.rendered;
+  // ย้อนได้: เก็บข้อความก่อนเปลี่ยน → ปุ่มย้อนกลับในแจ้งผล
+  const replaceMsg = (next: EvMsg, done: string) => {
+    const before = msg;
+    mark(setMsg)(next);
+    toast.undo(done, () => setMsg(before));
+  };
+  const applyTemplate = (k: EvMsgTemplate) => replaceMsg({ ...msg, ...templateMsg(k, ev, [...chs]) }, t("ใส่แม่แบบแล้ว", "Template applied"));
+  const copyToAll = () => {
+    const cur = msg[msgTab] ?? defaultBody(ev, msgTab);
+    const next: EvMsg = { ...msg };
+    for (const c of chs) if (c !== msgTab) next[c] = c === "tv" ? cur.split("\n").filter((l) => l.trim() && l.trim() !== "---").join(" · ").slice(0, 300) : cur;
+    replaceMsg(next, t("ใช้ข้อความนี้กับทุกช่องทางแล้ว", "Copied to every channel"));
+  };
+  const capsOf = (c: EvChannel) => CHANNEL_CAPS[c];
+  const styled = (c: EvChannel) => Object.keys(capsOf(c)).length > 0;
 
   return (
     <ERPModal open={open} onClose={onClose} title={rule ? t("แก้แจ้งเตือน", "Edit alert") : t("ตั้งค่าแจ้งเตือน", "Alert settings")} description={evSummary(ev, t)} size="xl" storageKey="flow-alert-popup" zIndex={60} hasUnsavedChanges={dirty} defaultExpanded={false}
@@ -268,19 +285,26 @@ export function AlertRulePopup({ open, onClose, step, api, rule, doc, ev: preset
               {msg.title !== undefined && <button type="button" onClick={() => mark(setMsg)({ ...msg, title: undefined })} className="ml-auto text-[11.5px] text-slate-500 hover:underline">{t("กลับไปใช้ข้อความอัตโนมัติ", "Back to auto text")}</button>}</div>
               <IconTextBox single noBold value={msg.title ?? defaultTitle(ev)} onChange={(v) => mark(setMsg)({ ...msg, title: v })} example={defaultTitle(ev)} vars={vars} ariaLabel={t("หัวข้อ", "Title")} /></div>
             {msgOpts.length > 0 && <Choice use="section" label={t("ข้อความของช่องทาง", "Message for channel")} options={msgOpts} value={msgTab} onChange={setMsgTab} />}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Popover panelClassName="p-1 w-[200px]" trigger={(toggle) => <button type="button" onClick={toggle} className="h-7 px-2 rounded-md border border-slate-200 inline-flex items-center gap-1 text-[12px] text-slate-600 hover:bg-slate-50"><Icon value="i:wand" size={13} />{t("แม่แบบสำเร็จรูป", "Ready-made templates")}</button>}>
+                {(close) => <div className="grid">{EV_MSG_TEMPLATES.map((x) => <button key={x.key} type="button" onClick={() => { close(); applyTemplate(x.key); }} className="flex items-center gap-2 px-2 py-1.5 rounded-md text-left text-[12.5px] hover:bg-amber-50"><Icon value={x.icon} size={14} />{t(x.th, x.en)}</button>)}</div>}
+              </Popover>
+              {msgOpts.length > 1 && <button type="button" onClick={copyToAll} className="h-7 px-2 rounded-md border border-slate-200 inline-flex items-center gap-1 text-[12px] text-slate-600 hover:bg-slate-50" title={t("เอาข้อความช่องนี้ไปใช้กับทุกช่องทางที่เลือก (แก้แยกต่อได้)", "Use this text for every chosen channel (still editable per channel)")}><Icon value="i:copy" size={13} />{t("ใช้ข้อความนี้ทุกช่องทาง", "Use for all channels")}</button>}
+            </div>
             <div className="space-y-1"><div className="text-slate-500 flex items-center gap-1.5">{t("ข้อความ", "Message")}{msg[msgTab] === undefined && <span className="text-[10.5px] text-emerald-700 bg-emerald-50 rounded px-1">{t("ตั้งให้อัตโนมัติ", "auto")}</span>}
               {msg[msgTab] !== undefined && <button type="button" onClick={() => mark(setMsg)({ ...msg, [msgTab]: undefined })} className="ml-auto text-[11.5px] text-slate-500 hover:underline">{t("กลับไปใช้ข้อความอัตโนมัติ", "Back to auto text")}</button>}</div>
-              <IconTextBox key={msgTab} value={msg[msgTab] ?? defaultBody(ev, msgTab)} onChange={(v) => mark(setMsg)({ ...msg, [msgTab]: v })} example={defaultBody(ev, msgTab)} vars={vars} single={msgTab === "tv"} ariaLabel={t("ข้อความ", "Message")} /></div>
+              <IconTextBox key={msgTab} value={msg[msgTab] ?? defaultBody(ev, msgTab)} onChange={(v) => mark(setMsg)({ ...msg, [msgTab]: v })} example={defaultBody(ev, msgTab)} vars={vars} single={msgTab === "tv"} ariaLabel={t("ข้อความ", "Message")}
+                channel={msgTab} font={msg.font} onFont={(f) => mark(setMsg)({ ...msg, font: f })} /></div>
             {msgTab === "discord" && chs.has("discord") && <div className={sub}><DiscordCardEditor value={card} onChange={mark(setCard)} doc={ev.doc} vars={vars} /></div>}
             <div className="text-slate-500">{t("ตัวอย่างจากใบล่าสุด", "Preview from latest document")}{preview?.sample ? ` (${preview.sample.no})` : ""}</div>
             {!rendered ? <div className="text-slate-400">{preview ? t("ยังไม่มีเอกสารชนิดนี้", "No documents of this type yet") : t("กำลังโหลด…", "Loading…")}</div>
               : msgTab === "tv" ? (
                 <div className="rounded-2xl bg-slate-900 p-3 flex items-center gap-3"><span className="h-11 w-11 shrink-0 rounded-xl inline-flex items-center justify-center text-white" style={{ background: EV_TONES[tv.tone].color }}><Icon value={tv.icon ?? "i:bell"} size={22} /></span>
-                  <div className="min-w-0"><div className="text-white font-semibold text-[15px] truncate">{plainChannelText(rendered.title)}</div><div className="text-slate-300 text-[12.5px]">{plainChannelText(rendered.bodies.tv ?? "")}</div></div></div>
+                  <div className="min-w-0"><div className="text-white font-semibold text-[15px] truncate">{plainChannelText(rendered.title)}</div>{styled("tv") ? <IconText text={rendered.bodies.tv ?? ""} caps={capsOf("tv")} font={msg.font} className="text-slate-300 text-[12.5px]" /> : <div className="text-slate-300 text-[12.5px]">{plainChannelText(rendered.bodies.tv ?? "")}</div>}</div></div>
               ) : msgTab === "discord" ? (
                 <DiscordCardPreview spec={card} doc={ev.doc} ruleName={title?.trim() || autoTitle} data={{ title: rendered.title, body: rendered.bodies.discord ?? "", fields: rendered.fields ?? [], image: rendered.image, status: rendered.status, print: rendered.print }} />
               ) : (
-                <div className="rounded-lg bg-slate-50 border border-slate-100 p-3"><div className="font-medium text-slate-800">{plainChannelText(rendered.title)}</div><div className="whitespace-pre-wrap text-slate-600">{plainChannelText(rendered.bodies[msgTab] ?? "")}</div></div>
+                <div className="rounded-lg bg-slate-50 border border-slate-100 p-3"><div className="font-medium text-slate-800">{plainChannelText(rendered.title)}</div>{styled(msgTab) ? <IconText text={rendered.bodies[msgTab] ?? ""} caps={capsOf(msgTab)} font={msg.font} className="text-slate-600" /> : <div className="whitespace-pre-wrap text-slate-600">{plainChannelText(rendered.bodies[msgTab] ?? "")}</div>}</div>
               )}
           </section>
         </div>
