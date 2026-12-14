@@ -194,7 +194,8 @@ function PrintSplitButton({ mode, canPrint, onPrint, disabled, dirty, engraveDon
         className="inline-flex items-center gap-1 rounded-l-lg px-3 py-2 text-sm hover:bg-slate-50 disabled:cursor-not-allowed">
         <Icon name="printer" className="h-4 w-4" /> {t("พิมพ์", "Print")}<span className="hidden sm:inline"> {printModeShort(mode)}</span>
       </button>
-      <Popover align="right" panelClassName="w-72 p-1"
+      {/* align left + กว้าง 280px = ตรงกับที่ Popover กันล้นจอ (ชิดขวาแล้วเมนูเลยขอบซ้ายบนมือถือ) */}
+      <Popover align="left" panelClassName="w-[17.5rem] p-1"
         trigger={(toggle, open) => (
           <button type="button" onClick={toggle} disabled={disabled} aria-haspopup="menu" aria-expanded={open} aria-label={t("เลือกว่าจะพิมพ์อะไร", "Choose what to print")} title={t("เลือกว่าจะพิมพ์อะไร", "Choose what to print")}
             className={`inline-flex h-full items-center rounded-r-lg border-l border-slate-300 px-1.5 hover:bg-slate-50 disabled:cursor-not-allowed ${open ? "bg-slate-100" : ""}`}>
@@ -883,7 +884,7 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
       </>
     );
     const right = (
-      <fieldset disabled={readOnly} className="space-y-3">
+      <fieldset disabled={readOnly} className="min-w-0 space-y-3">{/* min-w-0: fieldset ยืดตามเนื้อหาเป็นค่าเริ่ม → ช่องตัวอย่างสลัก 420px ดันทั้งคอลัมน์ล้นจอมือถือ */}
         <div className="flex items-center gap-1.5 text-xs font-medium text-slate-600"><Icon name="edit" className="h-3.5 w-3.5" /> {t("งานของเรา · แก้ได้", "Our work · editable")}</div>
         {hints}
         {tiles}
@@ -910,7 +911,7 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
       storageKey="order-ops-instruction-form-v2" hasUnsavedChanges={dirty && !readOnly}
       footer={footer}
     >
-      <fieldset disabled={readOnly} className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+      <fieldset disabled={readOnly} className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
         {/* ── ซ้าย: ออเดอร์ · สินค้า · ปุ่มคำสั่ง ── */}
         <div className="min-w-0 space-y-3">
           <Field label={t("ออเดอร์ *", "Order *")}>
