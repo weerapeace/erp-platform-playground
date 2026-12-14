@@ -25,37 +25,8 @@ export function rotateAt(deg: number, ox: number, oy: number): Mat {
 /** มุมหมุนปัจจุบันของเมทริกซ์ (องศา · บวก = ทวนเข็ม) */
 export const rotationOf = (m: Mat) => { const d = (-Math.atan2(m[1], m[0]) * 180) / Math.PI; return Math.abs(d) < 1e-9 ? 0 : d; };
 
-export type AlignMode = "left" | "hcenter" | "right" | "top" | "vcenter" | "bottom";
-/** ระยะที่ต้องเลื่อนแต่ละกรอบให้ชิดกับกรอบอ้างอิง */
-export function alignOffsets(boxes: Box[], mode: AlignMode, ref: Box): [number, number][] {
-  return boxes.map((b) => {
-    switch (mode) {
-      case "left": return [ref[0] - b[0], 0];
-      case "right": return [ref[2] - b[2], 0];
-      case "hcenter": return [(ref[0] + ref[2]) / 2 - (b[0] + b[2]) / 2, 0];
-      case "top": return [0, ref[1] - b[1]];
-      case "bottom": return [0, ref[3] - b[3]];
-      default: return [0, (ref[1] + ref[3]) / 2 - (b[1] + b[3]) / 2];
-    }
-  });
-}
-/** กระจายระยะห่างเท่ากัน (ช่องว่างระหว่างกรอบ) · ตัวซ้ายสุด/ขวาสุดอยู่ที่เดิม · gap ระบุ = ใช้ระยะนั้น (หน่วยเอกสาร) */
-export function distributeOffsets(boxes: Box[], axis: "h" | "v", gap?: number): [number, number][] {
-  const out: [number, number][] = boxes.map(() => [0, 0]);
-  if (boxes.length < 2 || (boxes.length < 3 && gap == null)) return out;
-  const lo = axis === "h" ? 0 : 1, hi = axis === "h" ? 2 : 3;
-  const order = boxes.map((b, i) => i).sort((a, b) => boxes[a][lo] - boxes[b][lo]);
-  const total = order.reduce((s, i) => s + (boxes[i][hi] - boxes[i][lo]), 0);
-  const first = boxes[order[0]], last = boxes[order[order.length - 1]];
-  const g = gap ?? (last[hi] - first[lo] - total) / (order.length - 1);
-  let cur = first[lo];
-  for (const i of order) {
-    const d = cur - boxes[i][lo];
-    out[i] = axis === "h" ? [d, 0] : [0, d];
-    cur += boxes[i][hi] - boxes[i][lo] + g;
-  }
-  return out;
-}
+// จัดแนว/เว้นระยะเท่ากัน ย้ายไปของกลาง lib/align-boxes (ตัวออกแบบการ์ดใช้ร่วม) — ชื่อเดิมยังใช้ได้
+export { alignOffsets, distributeOffsets, type AlignMode } from "@/lib/align-boxes";
 
 // ───────────── แก้ DOM ─────────────
 const setXf = (el: Element, m: Mat) => { if (isIdent(m)) el.removeAttribute("transform"); else el.setAttribute("transform", matToString(m)); };

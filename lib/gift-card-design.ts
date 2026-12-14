@@ -68,6 +68,11 @@ export interface CardEl {
   src?: string;
   fit?: "contain" | "cover";
   flipX?: boolean;
+  /** เอียง (องศา · −60..60) แนวนอน / แนวตั้ง — ทุกชนิดชิ้น (รอบ 1 ข้อ 16 · เจ้าของเลือกข้อเสนอ 6) */
+  skewX?: number;
+  skewY?: number;
+  /** บิดมุม (perspective) — ระยะเลื่อนมุม มม. [บนซ้าย x,y · บนขวา x,y · ล่างขวา x,y · ล่างซ้าย x,y] ในกรอบของชิ้นก่อนหมุน */
+  quad?: number[];
   /** 🎨 ชิ้นเวกเตอร์จากคลัง (R2 key ของ SVG · assets.vector_key) → เปลี่ยนสีบนการ์ดได้ */
   vec?: string;
   /** สีเดิม → สีใหม่ (#rrggbb) ของชิ้นเวกเตอร์ */
@@ -100,6 +105,8 @@ export interface CardDoc {
   fold?: CardFold | null;
   /** ด้านในของการ์ดพับ (ช่องข้อความจากลูกค้าอยู่ด้านนี้) */
   inside?: { bg: CardBg; els: CardEl[] } | null;
+  /** เส้นไกด์ที่ลากจากไม้บรรทัด (มม.) — เห็นแค่ในตัวออกแบบ ไม่ติดตอนพิมพ์ · v = เส้นตั้ง (ค่า x) · h = เส้นนอน (ค่า y) */
+  rulerGuides?: { v: number[]; h: number[] } | null;
 }
 
 export type CardTexts = { message: string; to: string; from: string };
@@ -208,13 +215,15 @@ export function foldLine(doc: CardDoc): { x?: number; y?: number } | null {
 /** ด้านหนึ่งของการ์ด เป็น CardDoc ธรรมดา (ใช้กับตัวออกแบบ/วาด/พิมพ์) · การ์ดแผ่นเดียว = ตัวมันเอง */
 export function faceDoc(doc: CardDoc, face: CardFace): CardDoc {
   if (!isFolded(doc)) return doc;
-  if (face === "in") return { v: 1, w: doc.w, h: doc.h, bg: doc.inside?.bg ?? { color: "#ffffff", image: null, fit: "cover" }, els: doc.inside?.els ?? [] };
-  return { v: 1, w: doc.w, h: doc.h, bg: doc.bg, els: doc.els };
+  const rg = doc.rulerGuides ? { rulerGuides: doc.rulerGuides } : {};   // เส้นไกด์ใช้ร่วมทั้ง 2 ด้าน
+  if (face === "in") return { v: 1, w: doc.w, h: doc.h, bg: doc.inside?.bg ?? { color: "#ffffff", image: null, fit: "cover" }, els: doc.inside?.els ?? [], ...rg };
+  return { v: 1, w: doc.w, h: doc.h, bg: doc.bg, els: doc.els, ...rg };
 }
 /** ใส่ด้านที่แก้แล้วกลับเข้าการ์ด */
 export function withFace(doc: CardDoc, face: CardFace, f: CardDoc): CardDoc {
   if (!isFolded(doc)) return f;
-  return face === "in" ? { ...doc, inside: { bg: f.bg, els: f.els } } : { ...doc, bg: f.bg, els: f.els };
+  const rg = { rulerGuides: f.rulerGuides ?? null };
+  return face === "in" ? { ...doc, ...rg, inside: { bg: f.bg, els: f.els } } : { ...doc, ...rg, bg: f.bg, els: f.els };
 }
 /** การ์ดพับเปล่า — ด้านในมีช่องข้อความจากลูกค้า + ถึง/จาก ที่ครึ่งหลัง (ขวา/ล่าง) */
 export function newFoldedDoc(fold: CardFold = "side"): CardDoc {
@@ -341,6 +350,24 @@ export function cleanStyle(raw: unknown): CardTextStyle {
   };
 }
 
+export const SKEW_MAX = 60;
+/** ระยะเลื่อนมุม 8 ค่า — ทั้งหมดเป็น 0 / ไม่ใช่ตัวเลข = ไม่บิด (undefined) */
+export function cleanQuad(v: unknown, big = 1000): number[] | undefined {
+  if (!Array.isArray(v) || v.length !== 8) return undefined;
+  const q = v.map((n) => (typeof n === "number" && Number.isFinite(n) ? Math.round(Math.max(-big, Math.min(big, n)) * 100) / 100 : 0));
+  return q.some((n) => n !== 0) ? q : undefined;
+}
+/** เส้นไกด์ไม้บรรทัด — สูงสุด 30 เส้นต่อแนว ในช่วง −w..2w */
+export function cleanRulerGuides(v: unknown, doc: { w: number; h: number }): { v: number[]; h: number[] } | null {
+  if (!v || typeof v !== "object") return null;
+  const r = v as Record<string, unknown>;
+  const list = (a: unknown, size: number) => (Array.isArray(a) ? a : [])
+    .filter((n): n is number => typeof n === "number" && Number.isFinite(n) && n >= -size && n <= size * 2)
+    .slice(0, 30).map((n) => Math.round(n * 100) / 100);
+  const out = { v: list(r.v, doc.w), h: list(r.h, doc.h) };
+  return out.v.length || out.h.length ? out : null;
+}
+
 export function cleanEl(raw: unknown, doc: { w: number; h: number }): CardEl | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
@@ -365,6 +392,11 @@ export function cleanEl(raw: unknown, doc: { w: number; h: number }): CardEl | n
   }
   const look = cleanPhotoLook(r.look, okSrc);
   if (look) base.look = look;
+  const sx = num(r.skewX, 0, -SKEW_MAX, SKEW_MAX), sy = num(r.skewY, 0, -SKEW_MAX, SKEW_MAX);
+  if (sx) base.skewX = sx;
+  if (sy) base.skewY = sy;
+  const q = cleanQuad(r.quad, big);
+  if (q) base.quad = q;
   if (kind === "text") {
     base.text = typeof r.text === "string" ? r.text.slice(0, CARD_TEXT_MAX) : "";
     base.role = r.role === "message" || r.role === "to" || r.role === "from" ? r.role : null;
@@ -410,6 +442,8 @@ export function cleanDoc(raw: unknown): CardDoc {
   for (const e of [...els, ...(inside?.els ?? [])]) { if (ids.has(e.id)) e.id = newElId(); ids.add(e.id); }
   const doc: CardDoc = { v: 1, w, h, bg: cleanBg(bgr, "#fffdf8"), els };
   if (fold) { doc.fold = fold; doc.inside = inside; }
+  const rg = cleanRulerGuides(r.rulerGuides, { w, h });
+  if (rg) doc.rulerGuides = rg;
   return doc;
 }
 
@@ -688,9 +722,68 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
 /** กรอบชิ้น (หน่วยตามที่ส่ง เช่น mm หรือ px) — ตัวออกแบบใช้สูตรเดียวกัน */
-export function elBox(e: CardEl, k = 1): { left: number; top: number; width: number; height: number; transform: string } {
-  const t = [e.rot ? `rotate(${e.rot}deg)` : "", e.flipX ? "scaleX(-1)" : "", e.look?.adj?.flipY ? "scaleY(-1)" : ""].filter(Boolean).join(" ");
+/**
+ * cssPx = จำนวน px ของ CSS ต่อ 1 หน่วยของ k (จอ: k คือ px ต่อ มม. แล้ว → 1 · ใบพิมพ์หน่วย มม. → 96/25.4)
+ *   ใช้เฉพาะการบิดมุม (matrix3d คิดระยะเป็น px เสมอ)
+ */
+export function elBox(e: CardEl, k = 1, cssPx = 1): { left: number; top: number; width: number; height: number; transform: string } {
+  const sx = e.skewX ?? 0, sy = e.skewY ?? 0;
+  const q = e.quad && e.quad.length === 8 ? quadMatrix3d(e.w * k * cssPx, e.h * k * cssPx, e.quad.map((n) => n * k * cssPx)) : "";
+  const t = [e.rot ? `rotate(${e.rot}deg)` : "", e.flipX ? "scaleX(-1)" : "", e.look?.adj?.flipY ? "scaleY(-1)" : "", sx || sy ? `skew(${sx}deg, ${sy}deg)` : "", q].filter(Boolean).join(" ");
   return { left: r3(e.x * k), top: r3(e.y * k), width: r3(e.w * k), height: r3(e.h * k), transform: t || "none" };
+}
+/**
+ * บิดมุม: matrix3d ที่พามุมกรอบ w×h (จุดหมุนกลางกรอบ) ไปยังมุม + ระยะเลื่อน q (หน่วยเดียวกับ w,h)
+ *   q = [บนซ้าย x,y · บนขวา x,y · ล่างขวา x,y · ล่างซ้าย x,y] · แก้สมการ homography 8 ตัวแปร · แก้ไม่ได้ = ""
+ */
+export function quadMatrix3d(w: number, h: number, q: number[]): string {
+  const src = [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]];
+  const dst = src.map(([x, y], i) => [x + (q[i * 2] ?? 0), y + (q[i * 2 + 1] ?? 0)]);
+  const A: number[][] = [];
+  for (let i = 0; i < 4; i++) {
+    const [x, y] = src[i], [u, v] = dst[i];
+    A.push([x, y, 1, 0, 0, 0, -u * x, -u * y, u]);
+    A.push([0, 0, 0, x, y, 1, -v * x, -v * y, v]);
+  }
+  for (let c = 0; c < 8; c++) {   // กำจัดแบบเกาส์ (เลือกแถวตัวใหญ่สุด)
+    let p = c;
+    for (let r = c + 1; r < 8; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
+    if (Math.abs(A[p][c]) < 1e-9) return "";
+    [A[c], A[p]] = [A[p], A[c]];
+    for (let r = 0; r < 8; r++) {
+      if (r === c) continue;
+      const f = A[r][c] / A[c][c];
+      for (let j = c; j < 9; j++) A[r][j] -= f * A[c][j];
+    }
+  }
+  const [a, b, c, d, e2, f, g, hh] = A.map((row, i) => row[8] / row[i]);
+  const n = (x: number) => Number(x.toFixed(6));
+  return `matrix3d(${[a, d, 0, g, b, e2, 0, hh, 0, 0, 1, 0, c, f, 0, 1].map(n).join(", ")})`;
+}
+/** มุมทั้ง 4 ของชิ้นบนการ์ด (มม.) หลังบิด/เอียง/กลับด้าน/หมุน — ใช้วางจุดจับบิดมุม */
+export function elCorners(e: CardEl): { x: number; y: number }[] {
+  const q = e.quad ?? [];
+  const tx = Math.tan(((e.skewX ?? 0) * Math.PI) / 180), ty = Math.tan(((e.skewY ?? 0) * Math.PI) / 180);
+  const fx = e.flipX ? -1 : 1, fy = e.look?.adj?.flipY ? -1 : 1;
+  const rad = (e.rot * Math.PI) / 180, cos = Math.cos(rad), sin = Math.sin(rad);
+  const cx = e.x + e.w / 2, cy = e.y + e.h / 2;
+  return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sxn, syn], i) => {
+    let x = (sxn * e.w) / 2 + (q[i * 2] ?? 0), y = (syn * e.h) / 2 + (q[i * 2 + 1] ?? 0);
+    [x, y] = [x + tx * y, ty * x + y];
+    x *= fx; y *= fy;
+    return { x: cx + x * cos - y * sin, y: cy + x * sin + y * cos };
+  });
+}
+/** ระยะลากบนการ์ด (มม.) → ระยะในกรอบของชิ้นก่อนหมุน/กลับด้าน/เอียง (ใช้ตอนลากมุมบิด) */
+export function toElLocalDelta(e: CardEl, dx: number, dy: number): { x: number; y: number } {
+  const rad = (-e.rot * Math.PI) / 180;
+  let x = dx * Math.cos(rad) - dy * Math.sin(rad), y = dx * Math.sin(rad) + dy * Math.cos(rad);
+  if (e.flipX) x = -x;
+  if (e.look?.adj?.flipY) y = -y;
+  const tx = Math.tan(((e.skewX ?? 0) * Math.PI) / 180), ty = Math.tan(((e.skewY ?? 0) * Math.PI) / 180);
+  const det = 1 - tx * ty;
+  if (Math.abs(det) < 1e-6) return { x, y };
+  return { x: (x - tx * y) / det, y: (y - ty * x) / det };
 }
 /** สไตล์ข้อความ (font-size หน่วยเดียวกับ k: มม. × k) */
 export function textCss(s: CardTextStyle, k = 1): Record<string, string | number> {
@@ -741,7 +834,7 @@ export function cardHtml(doc: CardDoc, opts: { r2ToUrl: (key: string) => string 
   const cssPxPerMm = opts.pxPerMm ?? 96 / 25.4;   // หน่วย px ของ CSS ต่อ มม. (เอฟเฟกต์แต่งรูปคิดเป็น px)
   for (const e of doc.els) {
     if (e.hidden) continue;
-    const b = elBox(e, k);
+    const b = elBox(e, k, cssPxPerMm / k);
     const fin = e.look ? resolveLook(e.look) : null;
     const fx = fin ? renderFx(fin, fxUid(e.id, cssPxPerMm, fxKey(fin)), cssPxPerMm) : null;
     if (fx?.defs) parts.push(fxDefsSvg(fx.defs));

@@ -2044,9 +2044,10 @@ export const SHARED_PARTS: SharedPart[] = [
     what: "แปลข้อมูลซ้อนหลายชั้นทีเดียวเป็นตาราง (เมนู หมวด คอลเลกชันของเว็บร้าน)",
   },
   {
-    key: "range-input", label: "แถบเลื่อน + ช่องตัวเลข", code: "RangeInput", category: "input",
+    key: "range-input", label: "แถบเลื่อน + ช่องตัวเลข", code: "RangeInput · useWheelNumber", category: "input",
     source: { path: "components/range-input" },
-    what: "ปรับตัวเลขด้วยการลากหรือพิมพ์ก็ได้",
+    what: "ปรับตัวเลขด้วยการลากหรือพิมพ์ก็ได้ · คลิกช่องตัวเลขแล้วหมุนลูกกลิ้ง = เพิ่ม/ลด (Shift ×10 · หน้าไม่เลื่อนตาม) · defaultValue = ดับเบิลคลิกแถบ/แตะสองครั้ง กลับค่าเริ่มต้น · track = พื้นแถบเป็นสี (เฉดสีรุ้ง/ความสด) · ช่องตัวเลขที่เขียนเองใช้ useWheelNumber ได้หมุนลูกกลิ้งแบบเดียวกัน",
+    when: "ทุกที่ที่ปรับตัวเลขเป็นช่วง (แผงแต่งรูป · ตัวออกแบบการ์ด · ตัวแก้ธีม/หน้าเว็บ) · ห้ามเขียน input type=range + ช่องตัวเลขเอง",
   },
   {
     key: "wheel-select", label: "กล่องเลือกหมุนล้อเมาส์", code: "WheelSelect", category: "input",

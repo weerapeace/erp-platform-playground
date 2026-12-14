@@ -28,6 +28,7 @@ import {
   CARD_FONTS, CARD_MAX_ELS, CARD_MAX_MM, CARD_MIN_MM, CARD_SIZES, FONT_SIZE_MAX, FONT_SIZE_MIN, PT_MM, STICKERS, elBox, fontStack, googleFontsHref,
   newElId, newImageEl, fitImageBox, newShapeEl, newTextEl, resizeDoc, resolveSrc, elSrc, textCss, uploadFontFaces,
   faceDoc, foldLine, isFolded, switchFold, withFace, CARD_SAMPLES, sampleView, type CardSampleLen,
+  SKEW_MAX, cleanQuad, elCorners, toElLocalDelta,
   type CardDoc, type CardEl, type CardFace, type CardRole, type CardShape, type CardTextStyle,
   CARD_SIZE_LABEL_EN as SIZE_LABEL_EN, STICKER_LABEL_EN,
 } from "@/lib/gift-card-design";
@@ -41,6 +42,9 @@ import { PhotoFxPanel } from "@/components/photo-fx-panel";
 import { EraseModal } from "@/components/photo-fx-panel/erase-modal";
 import { lookForCopy, type PhotoLook } from "@/lib/photo-fx";
 import { RecentCardImages } from "./recent-images";
+import { RangeInput, useWheelNumber } from "@/components/range-input";
+import { useUserPref } from "@/lib/use-user-pref";
+import { alignBoxes, type AlignMode } from "@/lib/align-boxes";
 import { LayersPanel, useLayerActions, type LayerInfo, type LayerPatch } from "@/components/layers-panel";
 import { groupKey, newLayerGroupId, type StepDir } from "@/lib/layer-tree";
 import { CardElView as ElView, CardPreview, InlineTextEditor, SafeAreaMarks, ScreenMarks, cardFontOptions, useCardFonts, type UploadedFont } from "./preview";
@@ -56,7 +60,9 @@ const ROLE_LABEL_EN: Record<CardRole, string> = { message: "Customer message", t
 type Drag =
   | { mode: "move"; id: string; sx: number; sy: number; ox: number; oy: number; /** ชิ้นอื่นที่ย้ายไปด้วย (เลือกหลายชิ้น / ทั้งกลุ่ม) */ others: { id: string; ox: number; oy: number }[] }
   | { mode: "resize"; id: string; sx: number; sy: number; o: CardEl; hx: -1 | 0 | 1; hy: -1 | 0 | 1; keep: boolean }
-  | { mode: "rotate"; id: string; cx: number; cy: number };
+  | { mode: "rotate"; id: string; cx: number; cy: number }
+  | { mode: "quad"; id: string; i: number; sx: number; sy: number; o: CardEl }
+  | { mode: "guide"; axis: "v" | "h"; idx: number };
 const HANDLES: { hx: -1 | 0 | 1; hy: -1 | 0 | 1; cur: string }[] = [
   { hx: -1, hy: -1, cur: "nwse-resize" }, { hx: 1, hy: -1, cur: "nesw-resize" }, { hx: -1, hy: 1, cur: "nesw-resize" }, { hx: 1, hy: 1, cur: "nwse-resize" },
   { hx: 0, hy: -1, cur: "ns-resize" }, { hx: 0, hy: 1, cur: "ns-resize" }, { hx: -1, hy: 0, cur: "ew-resize" }, { hx: 1, hy: 0, cur: "ew-resize" },
@@ -98,8 +104,8 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
 }) {
   const t = useT();
   const U = unit?.per ?? 1, UL = unit?.label ?? t("มม.", "mm");
-  const ptFmt = unit ? (v: number) => `${Math.round(v * PT_MM * U)} ${UL}` : undefined;
-  const lenFmt = unit ? (v: number) => `${Math.round(v * U * 10) / 10} ${UL}` : undefined;
+  /** ขนาดตัวอักษร: หน่วยโชว์ = pt (การ์ด) หรือ หน่วยของ unit (เช่น px) */
+  const ptScale = unit ? PT_MM * U : 1;
   const toast = useToast();
   useCardFonts(uploadedFonts);
   const doc = value;
@@ -167,6 +173,30 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
     commit({ ...docRef.current, els: docRef.current.els.map((e) => (e.id === id ? { ...e, ...p } : e)) }, key ? `${key}:${id}` : undefined);
   }, [commit]);
   const patchStyle = (p: Partial<CardTextStyle>, key?: string) => { if (selected?.style) patchEl(selected.id, { style: { ...selected.style, ...p } }, key); };
+  /** พิมพ์กว้าง/สูง — ล็อกสัดส่วนอยู่ = อีกด้านตามเอง (มม.) */
+  const setSize = (e: CardEl, p: { w?: number; h?: number }) => {
+    const ratio = e.h > 0 ? e.w / e.h : 1;
+    let w = p.w ?? e.w, h = p.h ?? e.h;
+    if (lockRatio && e.h > 0) { if (p.w != null) h = w / ratio; else if (p.h != null) w = h * ratio; }
+    patchEl(e.id, { w: r2d(Math.max(1, w)), h: r2d(Math.max(0, h)) }, "nsize");
+  };
+  /** กลับบน-ล่าง (เก็บใน look.adj.flipY ที่ตัววาดจอ/ใบพิมพ์ใช้อยู่แล้ว) */
+  const toggleFlipY = (e: CardEl) => {
+    const adj = { ...(e.look?.adj ?? {}) };
+    if (adj.flipY) delete adj.flipY; else adj.flipY = true;
+    const look: PhotoLook = { ...(e.look ?? {}), adj };
+    if (!Object.keys(adj).length) delete look.adj;
+    patchEl(e.id, { look: Object.keys(look).length ? look : undefined });
+  };
+  /** จัดแนว/เว้นเท่ากัน ชิ้นที่เลือก (ข้ามชิ้นล็อก) · toCard = เทียบทั้งการ์ด · ย้อนได้ 1 ขั้น (Ctrl+Z) */
+  const alignSel = (mode: AlignMode | "dist-h" | "dist-v", toCard: boolean) => {
+    const ids = new Set(selIdsRef.current);
+    const els = docRef.current.els.filter((e) => ids.has(e.id) && !e.locked && !e.hidden);
+    if (!els.length) return;
+    const offs = alignBoxes(els.map((e) => [e.x, e.y, e.x + e.w, e.y + e.h]), mode, toCard || els.length === 1 ? [0, 0, docRef.current.w, docRef.current.h] : undefined);
+    const by = new Map(els.map((e, i) => [e.id, offs[i]]));
+    commit({ ...docRef.current, els: docRef.current.els.map((e) => { const o = by.get(e.id); return o && (o[0] || o[1]) ? { ...e, x: r2d(e.x + o[0]), y: r2d(e.y + o[1]) } : e; }) });
+  };
   const addEl = (e: CardEl) => {
     if (docRef.current.els.length >= CARD_MAX_ELS) { toast.error(t(`ใส่ได้สูงสุด ${CARD_MAX_ELS} ชิ้นต่อการ์ด`, `Up to ${CARD_MAX_ELS} elements per card`)); return; }
     commit({ ...docRef.current, els: [...docRef.current.els, e] }); setSel(e.id); setTab("edit");
@@ -267,7 +297,14 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
   // ── ขนาดบนจอ ──
   // พื้นที่งานกลาง (WorkStage): การ์ดอยู่กับที่ · ซูม/เลื่อนได้ · จำซูมต่อคน · ทั้งชุดสูงพอดีจอ แผงขวาเลื่อนในตัวเอง
   const rootRef = useRef<HTMLDivElement>(null);
-  const ws = useWorkStage({ prefKey: plain ? "card-designer-studio" : "card-designer", content: { w: doc.w, h: doc.h }, pad: 16, minFit: 0.5, realScale: unit ? undefined : 96 / 25.4, scopeRef: rootRef });
+  /** ไม้บรรทัด + เส้นไกด์ (เปิด/ปิด จำต่อคน) · ล็อกสัดส่วนตอนลากมุม/พิมพ์กว้างสูง · จัดแนวเทียบกลุ่มที่เลือกหรือทั้งการ์ด · โหมดบิดมุม */
+  const [showRulers, setShowRulers] = useUserPref<boolean>("card-designer-rulers", false, (v) => (typeof v === "boolean" ? v : null));
+  const [lockRatio, setLockRatio] = useUserPref<boolean>("card-designer-lock-ratio", true, (v) => (typeof v === "boolean" ? v : null));
+  const [alignRel, setAlignRel] = useState<"sel" | "card">("sel");
+  const [distortId, setDistortId] = useState<string | null>(null);
+  // เลิกโหมดบิดมุมเมื่อเลือกชิ้นอื่น
+  useEffect(() => { if (distortId && distortId !== sel) setDistortId(null); }, [sel, distortId]);
+  const ws = useWorkStage({ prefKey: plain ? "card-designer-studio" : "card-designer", content: { w: doc.w, h: doc.h }, pad: showRulers ? 30 : 16, minFit: 0.5, realScale: unit ? undefined : 96 / 25.4, scopeRef: rootRef });
   const k = ws.scale;
   const miniDoc = useDeferredValue(doc); // ภาพย่อในแผนที่ย่อ — วาดทีหลังงานหลัก ไม่หน่วงตอนลาก
   const fillH = useFillHeight(rootRef, { min: height + 48 });
@@ -317,7 +354,7 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
     ev.stopPropagation(); ev.preventDefault();
     (ev.target as Element).setPointerCapture?.(ev.pointerId);
     startDoc.current = docRef.current;
-    drag.current = { mode: "resize", id: e.id, sx: ev.clientX, sy: ev.clientY, o: e, hx, hy, keep: e.kind === "image" || (hx !== 0 && hy !== 0 && e.kind === "text") };
+    drag.current = { mode: "resize", id: e.id, sx: ev.clientX, sy: ev.clientY, o: e, hx, hy, keep: lockRatio };
   };
   const onRotateDown = (ev: RPointerEvent, e: CardEl) => {
     ev.stopPropagation(); ev.preventDefault();
@@ -326,17 +363,54 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
     const r = stageRef.current!.getBoundingClientRect();
     drag.current = { mode: "rotate", id: e.id, cx: r.left + (e.x + e.w / 2) * k, cy: r.top + (e.y + e.h / 2) * k };
   };
+  /** จับมุมบิด (โหมดบิดมุม) */
+  const onQuadDown = (ev: RPointerEvent, e: CardEl, i: number) => {
+    ev.stopPropagation(); ev.preventDefault();
+    (ev.target as Element).setPointerCapture?.(ev.pointerId);
+    startDoc.current = docRef.current;
+    drag.current = { mode: "quad", id: e.id, i, sx: ev.clientX, sy: ev.clientY, o: e };
+  };
+  /** ลากจากไม้บรรทัด = เส้นไกด์ใหม่ · ลากเส้นเดิม = ย้าย · ลากกลับเข้าไม้บรรทัด/ดับเบิลคลิก = ลบ */
+  const onGuideDown = (ev: RPointerEvent, axis: "v" | "h", idx: number) => {
+    ev.stopPropagation(); ev.preventDefault();
+    (ev.target as Element).setPointerCapture?.(ev.pointerId);
+    startDoc.current = docRef.current;
+    const g = docRef.current.rulerGuides ?? { v: [], h: [] };
+    let i = idx;
+    if (i < 0) {
+      const p = toMm(ev.clientX, ev.clientY);
+      const list = [...g[axis], r2d(axis === "v" ? Math.max(0, p.x) : Math.max(0, p.y))];
+      onChange({ ...docRef.current, rulerGuides: { ...g, [axis]: list } });
+      i = list.length - 1;
+    }
+    drag.current = { mode: "guide", axis, idx: i };
+  };
+  const removeGuide = (axis: "v" | "h", idx: number) => {
+    const g = docRef.current.rulerGuides ?? { v: [], h: [] };
+    const next = { ...g, [axis]: g[axis].filter((_, j) => j !== idx) };
+    commit({ ...docRef.current, rulerGuides: next.v.length || next.h.length ? next : null });
+  };
   const onMove = (ev: RPointerEvent) => {
     const d = drag.current; if (!d) return;
     const cur = docRef.current;
+    if (d.mode === "guide") {
+      const p = toMm(ev.clientX, ev.clientY);
+      const g = cur.rulerGuides ?? { v: [], h: [] };
+      let v = d.axis === "v" ? p.x : p.y;
+      const size = d.axis === "v" ? cur.w : cur.h;
+      if (!ev.altKey) for (const s of [0, size / 2, size]) if (Math.abs(v - s) < 6 / k) v = s;
+      const list = g[d.axis].map((x, j) => (j === d.idx ? r2d(v) : x));
+      onChange({ ...cur, rulerGuides: { ...g, [d.axis]: list } });
+      return;
+    }
     const e = cur.els.find((x) => x.id === d.id); if (!e) return;
     const set = (p: Partial<CardEl>) => onChange({ ...cur, els: cur.els.map((x) => (x.id === d.id ? { ...x, ...p } : x)) });
     if (d.mode === "move") {
       let x = d.ox + (ev.clientX - d.sx) / k, y = d.oy + (ev.clientY - d.sy) / k;
       const th = 6 / k;   // ดูดเข้าเส้นภายใน ~6px
       const moving = new Set([e.id, ...d.others.map((o) => o.id)]);
-      const xs = [0, cur.w / 2, cur.w, ...cur.els.filter((o) => !moving.has(o.id) && !o.hidden).flatMap((o) => [o.x, o.x + o.w / 2, o.x + o.w])];
-      const ys = [0, cur.h / 2, cur.h, ...cur.els.filter((o) => !moving.has(o.id) && !o.hidden).flatMap((o) => [o.y, o.y + o.h / 2, o.y + o.h])];
+      const xs = [0, cur.w / 2, cur.w, ...(cur.rulerGuides?.v ?? []), ...cur.els.filter((o) => !moving.has(o.id) && !o.hidden).flatMap((o) => [o.x, o.x + o.w / 2, o.x + o.w])];
+      const ys = [0, cur.h / 2, cur.h, ...(cur.rulerGuides?.h ?? []), ...cur.els.filter((o) => !moving.has(o.id) && !o.hidden).flatMap((o) => [o.y, o.y + o.h / 2, o.y + o.h])];
       const gv: number[] = [], gh: number[] = [];
       if (!ev.altKey) {
         for (const [off, ref] of [[0, "l"], [e.w / 2, "c"], [e.w, "r"]] as const) { void ref; const hit = xs.find((v) => Math.abs(x + off - v) < th); if (hit !== undefined) { x = hit - off; gv.push(hit); break; } }
@@ -357,7 +431,7 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
       const dx = dx0 * Math.cos(rad) + dy0 * Math.sin(rad), dy = -dx0 * Math.sin(rad) + dy0 * Math.cos(rad);
       let w = o.w + d.hx * dx, h = o.h + d.hy * dy;
       const minH = o.kind === "shape" && o.shape === "line" ? 0 : 2;
-      if (d.keep && d.hx !== 0 && d.hy !== 0 && !ev.shiftKey) {
+      if (d.hx !== 0 && d.hy !== 0 && d.keep !== ev.shiftKey) {   // มุม: ล็อกสัดส่วนตามปุ่ม · Shift ค้าง = สลับ
         const s = Math.max(w / o.w, h / Math.max(o.h, 0.01));
         w = o.w * s; h = o.h * s;
       }
@@ -365,6 +439,12 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
       const p: Partial<CardEl> = { w: r2d(w), h: r2d(h), x: r2d(d.hx === -1 ? o.x + (o.w - w) : o.x), y: r2d(d.hy === -1 ? o.y + (o.h - h) : o.y) };
       if (o.kind === "text" && o.style && d.hx !== 0 && d.hy !== 0) p.style = { ...o.style, size: r2d(Math.min(FONT_SIZE_MAX, Math.max(FONT_SIZE_MIN, o.style.size * (w / o.w)))) };
       set(p);
+    } else if (d.mode === "quad") {
+      const o = d.o;
+      const loc = toElLocalDelta(o, (ev.clientX - d.sx) / k, (ev.clientY - d.sy) / k);
+      const q = [...(o.quad ?? [0, 0, 0, 0, 0, 0, 0, 0])];
+      q[d.i * 2] = r2d(q[d.i * 2] + loc.x); q[d.i * 2 + 1] = r2d(q[d.i * 2 + 1] + loc.y);
+      set({ quad: cleanQuad(q) });
     } else {
       let a = (Math.atan2(ev.clientY - d.cy, ev.clientX - d.cx) * 180) / Math.PI + 90;
       if (a > 180) a -= 360;
@@ -374,7 +454,19 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
       set({ rot: Math.round(a) });
     }
   };
-  const onUp = () => {
+  const onUp = (ev?: RPointerEvent) => {
+    const gd = drag.current?.mode === "guide" ? drag.current : null;
+    if (gd && ev) {
+      // ปล่อยเส้นไกด์บนไม้บรรทัด/นอกการ์ด = ลบเส้นนั้น
+      const p = toMm(ev.clientX, ev.clientY);
+      const cur = docRef.current;
+      const out = gd.axis === "v" ? p.x < 0 || p.x > cur.w : p.y < 0 || p.y > cur.h;
+      if (out) {
+        const g = cur.rulerGuides ?? { v: [], h: [] };
+        const next = { ...g, [gd.axis]: g[gd.axis].filter((_, j) => j !== gd.idx) };
+        onChange({ ...cur, rulerGuides: next.v.length || next.h.length ? next : null });
+      }
+    }
     if (drag.current && startDoc.current && startDoc.current !== docRef.current) {
       past.current = [...past.current.slice(-79), startDoc.current]; future.current = []; lastKey.current = null; force((x) => x + 1);
     }
@@ -398,7 +490,7 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
       if (!els.length) return;
       if (mod && key === "d") { ev.preventDefault(); duplicateMany(ids); return; }
       if (ev.key === "Delete" || ev.key === "Backspace") { ev.preventDefault(); layers.remove(ids); return; }   // ลบหลายชิ้น = แจ้งผลมีปุ่มย้อนกลับ
-      if (ev.key === "Escape") { setSel(null); return; }
+      if (ev.key === "Escape") { if (distortId) setDistortId(null); else setSel(null); return; }
       const step = ev.shiftKey ? 5 : 0.5;
       const arrows: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
       const free = els.filter((e) => !e.locked);
@@ -617,6 +709,12 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
             <button type="button" className={btn()} onClick={() => duplicateMany(selIds)}><Icon value="i:copy" /> {t("สำเนาทั้งหมด", "Duplicate all")}</button>
             <button type="button" className={`${btn()} text-rose-600`} onClick={() => layers.remove(selIds)}><Icon value="i:trash" /> {t("ลบทั้งหมด", "Delete all")}</button>
           </div>
+          <div className="flex flex-wrap items-center gap-1 text-[11px]">
+            <span className="text-violet-700">{t("จัดแนวเทียบ", "Align to")}</span>
+            <button type="button" className={btn(alignRel === "sel")} aria-pressed={alignRel === "sel"} onClick={() => setAlignRel("sel")}>{t("กลุ่มที่เลือก", "Selection")}</button>
+            <button type="button" className={btn(alignRel === "card")} aria-pressed={alignRel === "card"} onClick={() => setAlignRel("card")}>{t("ทั้งการ์ด", "Card")}</button>
+          </div>
+          <AlignBar count={selIds.length} onAlign={(m) => alignSel(m, alignRel === "card")} t={t} />
           <p className="text-[11px] text-violet-700">{t("ลากชิ้นใดก็ได้บนการ์ด = ย้ายไปด้วยกัน · ลูกศร = ขยับทั้งชุด · ช่องด้านล่างแต่งเฉพาะชิ้นที่กดล่าสุด", "Drag any piece on the card to move them together · arrow keys move the set · the fields below edit only the last piece you clicked")}</p>
         </div>
       )}
@@ -646,9 +744,9 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
           fonts={fontOpts}
           hide={{ size: true, strike: true, highlight: true, list: true }}
         />
-        <Slider label={t("ขนาดตัวอักษร", "Font size")} unit="pt" value={selected.style.size} min={FONT_SIZE_MIN} max={FONT_SIZE_MAX} step={0.5} fmt={ptFmt} onChange={(v) => patchStyle({ size: v }, "size")} />
-        <Slider label={t("ระยะบรรทัด", "Line spacing")} value={selected.style.lineHeight} min={0.8} max={3} step={0.05} onChange={(v) => patchStyle({ lineHeight: v }, "lh")} />
-        <Slider label={t("ระยะตัวอักษร", "Letter spacing")} unit={t("มม.", "mm")} fmt={lenFmt} value={selected.style.letterSpacing} min={-2} max={10} step={0.1} onChange={(v) => patchStyle({ letterSpacing: v }, "ls")} />
+        <Slider label={t("ขนาดตัวอักษร", "Font size")} unit={unit ? UL : "pt"} scale={ptScale} def={16} value={selected.style.size} min={FONT_SIZE_MIN} max={FONT_SIZE_MAX} step={0.5} onChange={(v) => patchStyle({ size: v }, "size")} />
+        <Slider label={t("ระยะบรรทัด", "Line spacing")} def={1.4} value={selected.style.lineHeight} min={0.8} max={3} step={0.05} onChange={(v) => patchStyle({ lineHeight: v }, "lh")} />
+        <Slider label={t("ระยะตัวอักษร", "Letter spacing")} unit={UL} scale={U} def={0} value={selected.style.letterSpacing} min={-2} max={10} step={0.1} onChange={(v) => patchStyle({ letterSpacing: v }, "ls")} />
         <div className="flex items-center gap-1 text-[12px]">
           <span className="mr-1 text-slate-500">{t("แนวตั้ง", "Vertical")}</span>
           {([["top", t("บน", "Top")], ["middle", t("กลาง", "Middle")], ["bottom", t("ล่าง", "Bottom")]] as const).map(([v, l]) => <button key={v} type="button" className={btn(selected.style!.valign === v)} onClick={() => patchStyle({ valign: v })}>{l}</button>)}
@@ -657,7 +755,6 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
       {selected.kind === "image" && (
         <div className="flex flex-wrap gap-1.5">
           <button type="button" className={btn()} onClick={() => patchEl(selected.id, { fit: selected.fit === "cover" ? "contain" : "cover" })}>{selected.fit === "cover" ? t("ตัดให้เต็มกรอบ", "Crop to fill frame") : t("พอดีกรอบ", "Fit to frame")}</button>
-          <button type="button" className={btn(!!selected.flipX)} onClick={() => patchEl(selected.id, { flipX: !selected.flipX })}>{t("กลับด้าน", "Flip")}</button>
           <button type="button" className={btn()} title={t("กรอบเท่าสัดส่วนรูปจริง ขนาดไม่เกินการ์ด วางกลางที่เดิม — ใช้ตอนกรอบล้นการ์ดหรือมุมจับย่อหลุดจอ", "Match the frame to the image's real proportions, no bigger than the card, centered where it was — use when the frame overflows the card or the resize handles are off screen")} onClick={() => void fitSelectedImage(selected)}>
             <Icon value="i:maximize" /> {t("พอดีการ์ด", "Fit to card")}
           </button>
@@ -693,21 +790,41 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
             {selected.fill && <button type="button" className={btn()} onClick={() => patchEl(selected.id, { fill: "" })}>{t("ไม่มีสี", "No fill")}</button>}</div>}
           <div className="flex items-center gap-2"><span className="w-16 text-slate-500">{t("สีเส้น", "Stroke")}</span><ColorInput value={selected.stroke || "#000000"} onChange={(v) => /^#[0-9a-f]{6}$/i.test(v) && patchEl(selected.id, { stroke: v.toLowerCase() }, "stroke")} allowText={false} />
             {selected.stroke && selected.shape !== "line" && <button type="button" className={btn()} onClick={() => patchEl(selected.id, { stroke: "" })}>{t("ไม่มีเส้น", "No stroke")}</button>}</div>
-          <Slider label={t("ความหนาเส้น", "Stroke width")} unit={t("มม.", "mm")} fmt={lenFmt} value={selected.strokeW ?? 0.5} min={0} max={10} step={0.1} onChange={(v) => patchEl(selected.id, { strokeW: v }, "sw")} />
-          {selected.shape === "rect" && <Slider label={t("มุมมน", "Corner radius")} unit={t("มม.", "mm")} fmt={lenFmt} value={selected.radius ?? 0} min={0} max={50} step={0.5} onChange={(v) => patchEl(selected.id, { radius: v }, "rad")} />}
+          <Slider label={t("ความหนาเส้น", "Stroke width")} unit={UL} scale={U} def={0.5} value={selected.strokeW ?? 0.5} min={0} max={10} step={0.1} onChange={(v) => patchEl(selected.id, { strokeW: v }, "sw")} />
+          {selected.shape === "rect" && <Slider label={t("มุมมน", "Corner radius")} unit={UL} scale={U} def={0} value={selected.radius ?? 0} min={0} max={50} step={0.5} onChange={(v) => patchEl(selected.id, { radius: v }, "rad")} />}
         </div>
       )}
-      <Slider label={t("ความทึบ", "Opacity")} unit="%" value={Math.round(selected.opacity * 100)} min={5} max={100} step={1} onChange={(v) => patchEl(selected.id, { opacity: v / 100 }, "op")} />
-      <Slider label={t("หมุน", "Rotation")} unit="°" value={selected.rot} min={-180} max={180} step={1} onChange={(v) => patchEl(selected.id, { rot: v }, "rot")} />
-      <div className="grid grid-cols-4 gap-1 text-[11px] text-slate-500">
-        <NumField label={unit ? `X (${UL})` : "X"} value={r2d(selected.x * U)} min={-1000 * U} max={1000 * U} onChange={(v) => patchEl(selected.id, { x: r2d(v / U) })} />
-        <NumField label={unit ? `Y (${UL})` : "Y"} value={r2d(selected.y * U)} min={-1000 * U} max={1000 * U} onChange={(v) => patchEl(selected.id, { y: r2d(v / U) })} />
-        <NumField label={t("กว้าง", "Width")} value={r2d(selected.w * U)} min={U} max={1000 * U} onChange={(v) => patchEl(selected.id, { w: r2d(v / U) })} />
-        <NumField label={t("สูง", "Height")} value={r2d(selected.h * U)} min={0} max={1000 * U} onChange={(v) => patchEl(selected.id, { h: r2d(v / U) })} />
+      <Slider label={t("ความทึบ", "Opacity")} unit="%" def={100} value={Math.round(selected.opacity * 100)} min={5} max={100} step={1} onChange={(v) => patchEl(selected.id, { opacity: v / 100 }, "op")} />
+      {/* ตำแหน่ง / ขนาด แบบ Photoshop (รอบ 1 ข้อ 16) — คลิกช่องแล้วหมุนลูกกลิ้งได้ · Shift = ×10 */}
+      <div className="space-y-1.5 rounded-lg border border-slate-200 p-2">
+        <div className="grid grid-cols-[repeat(2,minmax(0,1fr))_auto_repeat(2,minmax(0,1fr))] items-end gap-1 text-[11px] text-slate-500 max-sm:grid-cols-[repeat(2,minmax(0,1fr))_auto]">
+          <NumField label={`X (${UL})`} value={r2d(selected.x * U)} step={0.5 * U} min={-1000 * U} max={1000 * U} onChange={(v) => patchEl(selected.id, { x: r2d(v / U) }, "nx")} />
+          <NumField label={`Y (${UL})`} value={r2d(selected.y * U)} step={0.5 * U} min={-1000 * U} max={1000 * U} onChange={(v) => patchEl(selected.id, { y: r2d(v / U) }, "ny")} />
+          <span className="max-sm:hidden" />
+          <NumField label={t(`กว้าง (${UL})`, `Width (${UL})`)} value={r2d(selected.w * U)} step={0.5 * U} min={U} max={1000 * U} onChange={(v) => setSize(selected, { w: v / U })} />
+          <button type="button" onClick={() => setLockRatio(!lockRatio)} aria-pressed={lockRatio}
+            title={lockRatio ? t("ล็อกสัดส่วนอยู่ — แก้กว้างแล้วสูงตามเอง · ลากมุม + Shift = ไม่ล็อกชั่วคราว", "Proportions locked — width and height change together · drag a corner + Shift = unlock for now") : t("ไม่ล็อกสัดส่วน · ลากมุม + Shift = ล็อกชั่วคราว", "Proportions unlocked · drag a corner + Shift = lock for now")}
+            className={`mb-0.5 inline-flex h-7 w-7 items-center justify-center rounded-md border ${lockRatio ? "border-violet-300 bg-violet-50 text-violet-700" : "border-slate-200 bg-white text-slate-400"}`}>
+            <Icon value={"i:link"} />
+          </button>
+          <NumField label={t(`สูง (${UL})`, `Height (${UL})`)} value={r2d(selected.h * U)} step={0.5 * U} min={0} max={1000 * U} onChange={(v) => setSize(selected, { h: v / U })} />
+        </div>
+        <div className="grid grid-cols-3 gap-1 text-[11px] text-slate-500">
+          <NumField label={t("มุม (°)", "Angle (°)")} value={selected.rot} step={1} min={-180} max={180} def={0} onChange={(v) => patchEl(selected.id, { rot: Math.round(v * 10) / 10 }, "nrot")} />
+          <NumField label={t("เอียงนอน (°)", "Skew H (°)")} value={selected.skewX ?? 0} step={1} min={-SKEW_MAX} max={SKEW_MAX} def={0} onChange={(v) => patchEl(selected.id, { skewX: v || undefined }, "skx")} />
+          <NumField label={t("เอียงตั้ง (°)", "Skew V (°)")} value={selected.skewY ?? 0} step={1} min={-SKEW_MAX} max={SKEW_MAX} def={0} onChange={(v) => patchEl(selected.id, { skewY: v || undefined }, "sky")} />
+        </div>
+        <div className="flex flex-wrap gap-1">
+          <button type="button" className={btn(!!selected.flipX)} aria-pressed={!!selected.flipX} onClick={() => patchEl(selected.id, { flipX: !selected.flipX })}><Icon value="i:arrows-horizontal" /> {t("กลับซ้าย-ขวา", "Flip horizontal")}</button>
+          <button type="button" className={btn(!!selected.look?.adj?.flipY)} aria-pressed={!!selected.look?.adj?.flipY} onClick={() => toggleFlipY(selected)}><Icon value="i:arrows-vertical" /> {t("กลับบน-ล่าง", "Flip vertical")}</button>
+          <button type="button" className={btn(distortId === selected.id)} aria-pressed={distortId === selected.id} disabled={!!selected.locked}
+            title={t("ลากจุดมุมทั้ง 4 บนการ์ดเพื่อบิดมุม (มุมมอง) · กดอีกครั้ง = เลิกโหมดบิด", "Drag the 4 corner dots on the card to distort the perspective · click again to leave distort mode")}
+            onClick={() => setDistortId(distortId === selected.id ? null : selected.id)}><Icon value="i:perspective" /> {t("บิดมุม", "Distort")}</button>
+          {(selected.quad || selected.skewX || selected.skewY) && <button type="button" className={btn()} onClick={() => patchEl(selected.id, { quad: undefined, skewX: undefined, skewY: undefined })}><Icon value="i:refresh" /> {t("ล้างเอียง/บิด", "Clear skew/distort")}</button>}
+        </div>
+        <AlignBar single onAlign={(m) => alignSel(m, true)} t={t} />
       </div>
       <div className="flex flex-wrap gap-1">
-        <button type="button" className={btn()} title={t("กึ่งกลางแนวนอน", "Center horizontally")} onClick={() => patchEl(selected.id, { x: r2d((doc.w - selected.w) / 2) })}><Icon value="i:align-center" /> {t("กลางซ้าย-ขวา", "Center left–right")}</button>
-        <button type="button" className={btn()} title={t("กึ่งกลางแนวตั้ง", "Center vertically")} onClick={() => patchEl(selected.id, { y: r2d((doc.h - selected.h) / 2) })}>{t("กลางบน-ล่าง", "Center top–bottom")}</button>
         <button type="button" className={btn()} title={t("ขึ้นบนสุด", "Bring to front")} onClick={() => move(selected.id, "top")}><Icon value="i:stack-2" /> {t("หน้าสุด", "To front")}</button>
         <button type="button" className={btn()} title={t("ลงล่างสุด", "Send to back")} onClick={() => move(selected.id, "bottom")}>{t("หลังสุด", "To back")}</button>
         <button type="button" className={btn()} onClick={() => duplicate(selected.id)}><Icon value="i:copy" /> {t("สำเนา", "Duplicate")}</button>
@@ -725,6 +842,8 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
   );
 
   const bgUrl = resolveSrc(doc.bg.image, r2Url);
+  const rg = doc.rulerGuides ?? { v: [], h: [] };
+  const distortEl = distortId ? doc.els.find((e) => e.id === distortId && !e.hidden && !e.locked) ?? null : null;
   return (
     <div ref={(el) => { rootRef.current = el; split.containerRef.current = el; }} tabIndex={-1}
       className="flex flex-col gap-3 outline-none lg:grid lg:grid-cols-[minmax(0,1fr)_14px_var(--pv-w)] lg:gap-0"
@@ -743,6 +862,10 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
             <option value="short">{t("ตัวอย่างสั้น", "Short sample")}</option>
             <option value="long">{t("ตัวอย่างยาว", "Long sample")}</option>
           </select></>}
+          <button type="button" className={btn(showRulers)} aria-pressed={showRulers} onClick={() => setShowRulers(!showRulers)}
+            title={t("ไม้บรรทัด + เส้นไกด์ — ลากจากไม้บรรทัดลงการ์ด = เส้นไกด์ (ชิ้นดูดเข้าเส้น) · ลากเส้นกลับไม้บรรทัด/ดับเบิลคลิก = ลบ · ไม่ติดตอนพิมพ์", "Rulers + guides — drag from a ruler onto the card to add a guide (pieces snap to it) · drag it back or double-click to remove · not printed")}>
+            <Icon value="i:ruler" /> {t("ไม้บรรทัด", "Rulers")}
+          </button>
           {faceNote && <span className="rounded bg-sky-50 px-1.5 py-0.5 text-[11px] font-medium text-sky-700">{faceNote}</span>}
           <span className="text-[11px] text-slate-400">{unit
             ? t(`${Math.round(doc.w * U)} × ${Math.round(doc.h * U)} ${UL} · ลูกศร = ขยับ ${Math.round(0.5 * U)} ${UL} (Shift = ${Math.round(5 * U)})`, `${Math.round(doc.w * U)} × ${Math.round(doc.h * U)} ${UL} · arrow keys = move ${Math.round(0.5 * U)} ${UL} (Shift = ${Math.round(5 * U)})`)
@@ -785,6 +908,21 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
                   onDone={finishEdit} />
               );
             })()}
+            {showRulers && <>
+              {/* ไม้บรรทัดบน = ลากลงได้เส้นนอน · ไม้บรรทัดซ้าย = ลากออกได้เส้นตั้ง (บนจอเท่านั้น) */}
+              <RulerStrip axis="h" len={doc.w} k={k} U={U} onDown={(ev) => onGuideDown(ev, "h", -1)} title={t("ลากลงการ์ด = เส้นไกด์แนวนอน", "Drag onto the card for a horizontal guide")} />
+              <RulerStrip axis="v" len={doc.h} k={k} U={U} onDown={(ev) => onGuideDown(ev, "v", -1)} title={t("ลากเข้าการ์ด = เส้นไกด์แนวตั้ง", "Drag onto the card for a vertical guide")} />
+            </>}
+            {(showRulers || drag.current?.mode === "guide") && <>
+              {rg.v.map((x, i) => <div key={`gv${i}`} onPointerDown={(ev) => onGuideDown(ev, "v", i)} onDoubleClick={() => removeGuide("v", i)} title={t("ลากย้าย · ลากออกนอกการ์ด/ดับเบิลคลิก = ลบ", "Drag to move · drag off the card or double-click to remove")}
+                className="absolute top-0 z-[5] h-full w-[7px] -translate-x-[3px] cursor-col-resize" style={{ left: x * k, touchAction: "none" }}><div className="mx-auto h-full w-px bg-cyan-500" /></div>)}
+              {rg.h.map((y, i) => <div key={`gh${i}`} onPointerDown={(ev) => onGuideDown(ev, "h", i)} onDoubleClick={() => removeGuide("h", i)} title={t("ลากย้าย · ลากออกนอกการ์ด/ดับเบิลคลิก = ลบ", "Drag to move · drag off the card or double-click to remove")}
+                className="absolute left-0 z-[5] flex h-[7px] w-full -translate-y-[3px] cursor-row-resize items-center" style={{ top: y * k, touchAction: "none" }}><div className="h-px w-full bg-cyan-500" /></div>)}
+            </>}
+            {distortEl && !editing && elCorners(distortEl).map((p, i) => (
+              <div key={`q${i}`} onPointerDown={(ev) => onQuadDown(ev, distortEl, i)} title={t("ลากเพื่อบิดมุม", "Drag to distort")}
+                className="absolute z-[6] h-3.5 w-3.5 rounded-full border-2 border-white bg-violet-600 shadow" style={{ left: p.x * k - 7, top: p.y * k - 7, cursor: "move", touchAction: "none" }} />
+            ))}
             {guides.v.map((x, i) => <div key={`v${i}`} className="pointer-events-none absolute top-0 h-full w-px bg-fuchsia-500" style={{ left: x * k }} />)}
             {guides.h.map((y, i) => <div key={`h${i}`} className="pointer-events-none absolute left-0 h-px w-full bg-fuchsia-500" style={{ top: y * k }} />)}
             {/* ชี้แถวในแผงชั้น = กรอบฟ้าบนชิ้น (เจ้าของเลือกข้อ 5) · เลือกหลายชิ้น = กรอบม่วงทุกชิ้น · กลุ่มที่เข้าไปแก้ = กรอบเส้นปะรอบกลุ่ม */}
@@ -944,25 +1082,80 @@ function VectorColors({ vec, recolor, onChange }: { vec: string; recolor?: Recor
   );
 }
 
-function Slider({ label, value, min, max, step, unit, fmt, onChange }: { label: string; value: number; min: number; max: number; step: number; unit?: string; fmt?: (v: number) => string; onChange: (v: number) => void }) {
+/**
+ * แถบเลื่อนในแผงการ์ด = ของกลาง RangeInput (คลิกช่องตัวเลขแล้วหมุนลูกกลิ้ง · ดับเบิลคลิกแถบ = กลับค่า def)
+ *   scale = ตัวคูณหน่วยที่โชว์ (เช่น Creative Studio โชว์เป็น px) — ค่าที่เก็บยังเป็นหน่วยเดิม
+ */
+function Slider({ label, value, min, max, step, unit, scale = 1, def, onChange }: { label: string; value: number; min: number; max: number; step: number; unit?: string; scale?: number; def?: number; onChange: (v: number) => void }) {
+  const sc = (v: number) => Math.round(v * scale * 100) / 100;
   return (
-    <label className="block text-[12px] text-slate-500">
-      <span className="flex justify-between"><span>{label}</span><span className="tabular-nums text-slate-700">{fmt ? fmt(value) : <>{Math.round(value * 100) / 100}{unit ? ` ${unit}` : ""}</>}</span></span>
-      <input type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(Number(e.target.value))} className="w-full accent-violet-600" />
+    <RangeInput label={<span className="text-[12px] text-slate-500">{label}</span>} unit={unit} value={sc(value)} min={sc(min)} max={sc(max)} step={Math.max(0.01, Math.round(step * scale * 100) / 100)}
+      defaultValue={def != null ? sc(def) : undefined} onChange={(v) => onChange(v / scale)} />
+  );
+}
+
+/** ช่องตัวเลข (X Y กว้าง สูง มุม) — Enter/คลิกออก = ใช้ค่า · ↑↓ หรือคลิกแล้วหมุนลูกกลิ้ง = ทีละ step (Shift ×10) · ดับเบิลคลิกป้าย = กลับค่า def */
+function NumField({ label, value, onChange, min = -1000, max = 1000, step = 1, def }: { label: string; value: number; onChange: (v: number) => void; min?: number; max?: number; step?: number; def?: number }) {
+  const [txt, setTxt] = useState(String(value));
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => setTxt(String(Math.round(value * 100) / 100)), [value]);
+  const put = (n: number) => onChange(Math.min(max, Math.max(min, Math.round(n * 100) / 100)));
+  useWheelNumber(ref, { value, step, onChange: put });
+  const done = () => { const n = Number(txt.replace(",", ".")); if (txt.trim() !== "" && Number.isFinite(n)) put(n); else setTxt(String(Math.round(value * 100) / 100)); };
+  return (
+    <label className="flex min-w-0 flex-col">
+      <span className="truncate text-[10px] text-slate-400" onDoubleClick={def != null ? () => put(def) : undefined}>{label}</span>
+      <input ref={ref} value={txt} inputMode="decimal" onChange={(e) => setTxt(e.target.value)} onBlur={done} onFocus={(e) => e.currentTarget.select()}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+          else if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); put(value + (e.key === "ArrowUp" ? 1 : -1) * step * (e.shiftKey ? 10 : 1)); }
+        }}
+        className="h-7 w-full min-w-0 rounded-md border border-slate-200 px-1.5 text-[12px] tabular-nums text-slate-800" />
     </label>
   );
 }
 
-function NumField({ label, value, onChange, min = -1000, max = 1000 }: { label: string; value: number; onChange: (v: number) => void; min?: number; max?: number }) {
-  const [txt, setTxt] = useState(String(value));
-  useEffect(() => setTxt(String(Math.round(value * 100) / 100)), [value]);
-  const done = () => { const n = Number(txt); if (Number.isFinite(n)) onChange(Math.min(max, Math.max(min, Math.round(n * 100) / 100))); else setTxt(String(value)); };
+/** ปุ่มจัดแนว 6 แบบ + เว้นเท่ากัน 2 แบบ (เลือกตั้งแต่ 3 ชิ้น) · single = ชิ้นเดียว จัดเทียบการ์ด */
+function AlignBar({ onAlign, single, count = 1, t }: { onAlign: (m: AlignMode | "dist-h" | "dist-v") => void; single?: boolean; count?: number; t: (th: string, en: string) => string }) {
+  const b = "inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-violet-50 hover:text-violet-700 disabled:opacity-30";
+  const items: [AlignMode | "dist-h" | "dist-v", string, string, string][] = [
+    ["left", "i:ve-align-left", "ชิดซ้าย", "Align left"], ["hcenter", "i:ve-align-hcenter", "กึ่งกลางซ้าย-ขวา", "Align center"], ["right", "i:ve-align-right", "ชิดขวา", "Align right"],
+    ["top", "i:ve-align-top", "ชิดบน", "Align top"], ["vcenter", "i:ve-align-vcenter", "กึ่งกลางบน-ล่าง", "Align middle"], ["bottom", "i:ve-align-bottom", "ชิดล่าง", "Align bottom"],
+  ];
+  if (!single) items.push(["dist-h", "i:ve-distribute-h", "เว้นระยะเท่ากัน ซ้าย-ขวา (3 ชิ้นขึ้นไป)", "Distribute horizontally (3+ pieces)"], ["dist-v", "i:ve-distribute-v", "เว้นระยะเท่ากัน บน-ล่าง (3 ชิ้นขึ้นไป)", "Distribute vertically (3+ pieces)"]);
   return (
-    <label className="flex flex-col">
-      <span className="text-[10px] text-slate-400">{label}</span>
-      <input value={txt} inputMode="decimal" onChange={(e) => setTxt(e.target.value)} onBlur={done} onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
-        className="h-7 w-full min-w-0 rounded-md border border-slate-200 px-1.5 text-[12px] tabular-nums text-slate-800" />
-    </label>
+    <div className="flex flex-wrap items-center gap-1">
+      {single && <span className="mr-0.5 text-[11px] text-slate-500">{t("จัดในการ์ด", "Align on card")}</span>}
+      {items.map(([m, icon, th, en]) => (
+        <button key={m} type="button" className={b} title={t(th, en)} aria-label={t(th, en)} disabled={m.startsWith("dist") && count < 3} onClick={() => onAlign(m)}><Icon value={icon} /></button>
+      ))}
+    </div>
+  );
+}
+
+/** ไม้บรรทัด (มม. · ตัวเลขตามหน่วยที่โชว์) — บน = แกนนอน · ซ้าย = แกนตั้ง · กดลาก = สร้างเส้นไกด์ */
+function RulerStrip({ axis, len, k, U, onDown, title }: { axis: "h" | "v"; len: number; k: number; U: number; onDown: (ev: RPointerEvent) => void; title: string }) {
+  const T = 16;
+  const step = k >= 5 ? 1 : k >= 2.5 ? 2 : 5;   // ขีดย่อยทุก ~1-5 มม. ตามซูม
+  const label = k >= 3 ? 10 : k >= 1.5 ? 20 : 50;
+  const ticks: ReactNode[] = [];
+  for (let m = 0; m <= len + 0.001; m += step) {
+    const p = m * k, big = Math.abs(m % label) < 0.001 || Math.abs((m % label) - label) < 0.001, mid = !big && Math.abs(m % 5) < 0.001;
+    const s = big ? T : mid ? T * 0.55 : T * 0.3;
+    ticks.push(axis === "h"
+      ? <line key={m} x1={p} x2={p} y1={T} y2={T - s} stroke="#94a3b8" strokeWidth={1} />
+      : <line key={m} y1={p} y2={p} x1={T} x2={T - s} stroke="#94a3b8" strokeWidth={1} />);
+    if (big && m > 0) ticks.push(axis === "h"
+      ? <text key={`t${m}`} x={p + 2} y={9} fontSize={9} fill="#64748b">{Math.round(m * U)}</text>
+      : <text key={`t${m}`} x={9} y={p - 2} fontSize={9} fill="#64748b" transform={`rotate(-90 9 ${p - 2})`}>{Math.round(m * U)}</text>);
+  }
+  const W = axis === "h" ? len * k : T, H = axis === "h" ? T : len * k;
+  return (
+    <svg onPointerDown={onDown} width={W} height={H} className="absolute z-[4] select-none bg-slate-50/95" aria-label={title}
+      style={axis === "h" ? { left: 0, top: -T - 2, cursor: "row-resize", touchAction: "none" } : { left: -T - 2, top: 0, cursor: "col-resize", touchAction: "none" }}>
+      <title>{title}</title>
+      {ticks}
+    </svg>
   );
 }
 

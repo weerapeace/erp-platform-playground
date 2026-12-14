@@ -15,10 +15,37 @@
  * - label = แบบซ้อน: ป้ายชื่อซ้าย + ช่องตัวเลขขวาอยู่บรรทัดบน · แถบเต็มความกว้างอยู่ล่าง
  *   (ใช้ในที่แคบ เช่น แถบคู่ 2 คอลัมน์ในตัวแก้ผืนผ้าใบ — แบบแถวเดียวแถบจะสั้นจนลากยาก)
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { tr } from "@/lib/lang";
 
 export type RangeChangeMeta = { reset?: boolean; wheel?: boolean };
+
+/**
+ * ของกลาง — ช่องตัวเลขที่ "คลิกแล้วหมุนลูกกลิ้ง" เพิ่ม/ลดได้ (Shift = ×10) · หน้าไม่เลื่อนตาม
+ *   ใช้กับช่องตัวเลขที่เขียนเองนอก RangeInput (เช่น ช่อง X Y กว้าง สูง ในตัวออกแบบการ์ด)
+ *   const ref = useRef<HTMLInputElement>(null); useWheelNumber(ref, { value, step, onChange: (v) => … })
+ *   ต้องโฟกัสช่องก่อน (กันหมุนผ่านแล้วค่าเปลี่ยนโดยไม่ตั้งใจ) · onChange ได้ค่าที่ปัดทศนิยมแล้ว (ยังไม่ clamp)
+ */
+export function useWheelNumber(
+  ref: RefObject<HTMLInputElement | null>,
+  opts: { value: number; step: number; onChange: (value: number) => void; disabled?: boolean },
+) {
+  const live = useRef(opts);
+  live.current = opts;
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      const c = live.current;
+      if (c.disabled || document.activeElement !== el || !e.deltaY) return;
+      e.preventDefault();
+      const d = (e.deltaY < 0 ? 1 : -1) * c.step * (e.shiftKey ? 10 : 1);
+      c.onChange(Number((c.value + d).toFixed(4)));
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [ref]);
+}
 
 export function RangeInput({
   value,
@@ -62,23 +89,8 @@ export function RangeInput({
   const [draft, setDraft] = useState<string | null>(null);
   const clamp = (n: number) => Math.min(hi, Math.max(lo, n));
   const boxRef = useRef<HTMLInputElement>(null);
-  const live = useRef({ value, step, onChange, clamp, disabled });
-  live.current = { value, step, onChange, clamp, disabled };
-  // หมุนลูกกลิ้งในช่องตัวเลข (ต้องคลิกช่องก่อน) — ต้องเป็น listener แบบ passive:false ถึงกันหน้าเลื่อนได้
-  useEffect(() => {
-    const el = boxRef.current;
-    if (!el) return;
-    const onWheel = (e: WheelEvent) => {
-      const c = live.current;
-      if (c.disabled || document.activeElement !== el || !e.deltaY) return;
-      e.preventDefault();
-      const d = (e.deltaY < 0 ? 1 : -1) * c.step * (e.shiftKey ? 10 : 1);
-      setDraft(null);
-      c.onChange(c.clamp(Number((c.value + d).toFixed(4))), { wheel: true });
-    };
-    el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
-  }, []);
+  // หมุนลูกกลิ้งในช่องตัวเลข (ต้องคลิกช่องก่อน)
+  useWheelNumber(boxRef, { value, step, disabled, onChange: (v) => { setDraft(null); onChange(clamp(v), { wheel: true }); } });
   const lastTap = useRef(0);
   const reset = () => {
     if (defaultValue == null || disabled) return;
