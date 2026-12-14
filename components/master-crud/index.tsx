@@ -57,7 +57,7 @@ import { ImportWizard } from "@/components/import-wizard";
 import { buildImportSchemaFromRegistry } from "@/lib/import";
 import { useToast } from "@/components/toast";
 import { useT } from "@/components/i18n";
-import { tr } from "@/lib/lang";
+import { tr, getLang } from "@/lib/lang";
 import { parentSkuExtraTabs, parentSkuPngSlots, parentSkuToolbarExtra } from "./parent-sku-extra-tabs";
 import { resolveDefault, evaluateCondition } from "@/lib/field-helpers";
 import { computeField, formatComputed, type ComputeFormat } from "@/lib/formula";
@@ -1123,8 +1123,10 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
   // สลับภาษา (ของกลาง: ui_style.lang_en / lang_<ภาษาเพิ่ม> เช่น lang_ja) — "th" / "en" / "ja" = ภาษาเดียว · "th|en" = ดูคู่กัน 2 คอลัมน์
   //   เจ้าของขอ 2026-11-22: โหมดคู่ + ภาษาญี่ปุ่น · จำโหมดที่เลือกไว้ต่อคน (เครื่องนี้) ต่อโมดูล
   const langStoreKey = `mc.lang.${config.moduleKey ?? config.apiPath}`;
-  const [langMode,    setLangModeRaw] = useState<string>(() => { try { return localStorage.getItem(langStoreKey) || "th"; } catch { return "th"; } });
-  const setLangMode = useCallback((m: string) => { setLangModeRaw(m); try { localStorage.setItem(langStoreKey, m); } catch { /* ไม่จำก็ใช้ได้ */ } }, [langStoreKey]);
+  // ยังไม่เคยเลือกเอง + หน้าเว็บเป็นอังกฤษ = โชว์ช่องอังกฤษก่อน (ช่องอังกฤษว่าง = ใช้ไทยแทน) · เจ้าของสั่ง 2026-12-14
+  const [langAuto, setLangAuto] = useState<boolean>(() => { try { return !localStorage.getItem(langStoreKey); } catch { return true; } });
+  const [langMode,    setLangModeRaw] = useState<string>(() => { let v: string | null = null; try { v = localStorage.getItem(langStoreKey); } catch { /* ไม่มีที่เก็บ */ } return v || (getLang() === "en" ? "en" : "th"); });
+  const setLangMode = useCallback((m: string) => { setLangModeRaw(m); setLangAuto(false); try { localStorage.setItem(langStoreKey, m); } catch { /* ไม่จำก็ใช้ได้ */ } }, [langStoreKey]);
   // ⚙ ภาษาที่แสดง (เจ้าของขอ 2026-11-22 "จะได้ดูไม่รก") — ของฉัน (บัญชี) > ค่าแอดมิน > ทุกภาษา · lib/form-lang-prefs
   const langScope = config.moduleKey ?? config.apiPath;
   const availLangs = useMemo(() => LANG_ORDER.filter((l) => effectiveFields.some((f) => langPairsOf(f).includes(l))), [effectiveFields]);
@@ -3566,7 +3568,7 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
           const modeBtn = drawerMode === "view" && !!editingId && (entryModes.length > 0 || canEditModes);
           // 📋 คัดลอกจากรุ่นอื่น (ทุกกลุ่ม) — ช่องเรียงตาม layout (แท็บ → หัวข้อ) ป้ายกลุ่ม = ชื่อหัวข้อ
           const copyFields = (config.copyFromRecordToolbar && editingId && canEdit) ? (() => {
-            const secs = (registryLayout?.tabs ?? []).flatMap((tb) => tb.sections.map((s) => ({ key: s.key, label: s.label || getGroupConfig(s.key).label })));
+            const secs = (registryLayout?.tabs ?? []).flatMap((tb) => tb.sections.map((s) => ({ key: s.key, label: s.label ? tr(s.label, layoutLabelEn(s.label, (s as { label_en?: string | null }).label_en)) : getGroupConfig(s.key).label })));
             const secIdx = new Map(secs.map((s, i) => [s.key, i]));
             return effectiveFields
               .filter((f) => isCopyableField(f) && !f.hideInForm && f.key !== "cover_image_r2_key")
@@ -3793,8 +3795,12 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
                   ];
                 }
                 // ภาษาเดียว: ช่องภาษาที่เลือก "มานั่งแทนที่" ช่องไทย (ยืมกลุ่ม/ลำดับ/ความกว้าง) · ช่องที่ไม่มีคู่ภาษานั้น = ไทย
-                const m = fieldLang(f.key);
-                const cur = m === "th" ? undefined : pairs.find((p) => p.l === m);
+                const m0 = fieldLang(f.key);
+                const cur0 = m0 === "th" ? undefined : pairs.find((p) => p.l === m0);
+                // โหมดอังกฤษอัตโนมัติ: ช่องอังกฤษยังว่าง (และยังไม่ได้กดเลือกภาษาช่องนี้เอง) → โชว์ไทยแทน
+                const fallback = !!cur0 && langAuto && !langField[f.key] && !filled(cur0);
+                const m = fallback ? "th" : m0;
+                const cur = fallback ? undefined : cur0;
                 const gear = namePartsBtn(f, en);
                 const pill = <LangPill mode={cur ? m : "th"} langs={["th", ...pairs.map((p) => p.l)]} filled={Object.fromEntries(pairs.map((p) => [p.l, filled(p)]))}
                   onChange={(nm) => setLangField((p) => ({ ...p, [f.key]: nm }))} />;
@@ -4736,8 +4742,29 @@ function groupByKey(fields: FieldDef[]): Map<string, FieldDef[]> {
 }
 
 /** กลุ่ม B: render ตาม layout (Tab → Section → columns) ใช้ทั้ง form + detail */
+/** ชื่อแท็บ/หัวข้อที่ตั้งในตัวออกแบบหน้า (เก็บไทยอย่างเดียว) → อังกฤษ · ลำดับ: label_en ที่ตั้งไว้ → คำที่รู้จัก → ชื่อหมวดกลาง → ไทยเดิม (2026-12-14) */
+const LAYOUT_LABEL_EN: Record<string, string> = {
+  "รายละเอียด Platform": "Platform details", "เว็บไซต์": "Website", "แพลตฟอร์ม": "Platforms", "ภาพรวม": "Overview",
+  "ปัญหา": "Issues", "ราคา": "Price", "ซื้อ": "Purchasing", "อื่นๆ": "Other", "รายละเอียด": "Details", "สต็อก": "Stock",
+  "ขาย": "Sales", "ผลิต": "Production", "ไฟล์": "Files", "รูปภาพ": "Images", "ประวัติ": "History", "ขนาด": "Size",
+};
+function layoutLabelEn(label: string, labelEn?: string | null): string {
+  const th = String(label ?? "").trim();
+  if (labelEn && labelEn.trim()) return labelEn.trim();
+  if (LAYOUT_LABEL_EN[th]) return LAYOUT_LABEL_EN[th];
+  const g = Object.values(GROUP_CONFIG).find((x) => x.label.trim() === th);
+  return g ? g.labelEn : th;
+}
+function localizeLayout(layout: NonNullable<FormLayout>): NonNullable<FormLayout> {
+  type L = { label: string; label_en?: string | null };
+  return { ...layout, tabs: (layout.tabs ?? []).map((tb) => ({
+    ...tb, label: tr(tb.label, layoutLabelEn(tb.label, (tb as L).label_en)),
+    sections: (tb.sections ?? []).map((sec) => ({ ...sec, label: tr(sec.label, layoutLabelEn(sec.label, (sec as L).label_en)) })),
+  })) };
+}
+
 function LayoutTabs({
-  layout, byGroup, renderGrid, extraTabs = [], sectionAction,
+  layout: rawLayout, byGroup, renderGrid, extraTabs = [], sectionAction,
 }: {
   layout: NonNullable<FormLayout>;
   byGroup: Map<string, FieldDef[]>;
@@ -4745,6 +4772,8 @@ function LayoutTabs({
   extraTabs?: BoundTab[];
   sectionAction?: (groupKey: string, groupLabel: string, groupFields: FieldDef[]) => React.ReactNode;
 }) {
+  // ชื่อแท็บ/หัวข้อตามภาษา (สลับภาษา = โหลดหน้าใหม่ → memo ตาม layout พอ)
+  const layout = useMemo(() => localizeLayout(rawLayout), [rawLayout]);
   // ซ่อนแท็บที่ไม่มี field จริง (เช่นแท็บ core ฝั่งขวาที่ core ถูกเรนเดอร์แยกซ้ายแล้ว)
   const tabs = (layout.tabs ?? []).filter((t) => !isExtraLayoutTab(t) && t.sections.some((s) => (byGroup.get(s.key)?.length ?? 0) > 0));
   // แท็บพิเศษ (config.extraTabs): ตำแหน่ง/ซ่อน ตามแท็บว่าง "x:<key>" ใน layout (ตั้งในตัวออกแบบหน้า) · ไม่ได้ตั้ง = ต่อท้ายแบบเดิม
