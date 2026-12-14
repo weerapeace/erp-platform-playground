@@ -7,6 +7,7 @@ import { loadListingContexts } from "@/lib/product-listing-context";
 import { loadFieldHistoryValues } from "@/lib/field-history";
 import { LIVE_LISTING_OR } from "@/lib/platform-listing-health";
 import { loadShopBrandSetting, resolveShopBrand } from "@/lib/shop-brand-names";
+import { resolveShopAccount, type ShopAccount } from "@/lib/shop-host-brand";
 import { ttsErrorText, ttsGetBrands, ttsShopWarehouseId } from "@/lib/tiktok-shop";
 import { planTiktokCreate, ttsCategoryIdOf, type TtsAttrDef, type TtsCreatePreview, type TtsCreateSku } from "@/lib/tiktok-create-plan";
 import { loadDescriptionImageKeys } from "@/lib/description-images";
@@ -38,7 +39,9 @@ export type TtsCreateLoad =
       ok: true; preview: TtsCreatePreview; payload: Record<string, unknown>; blockers: string[];
       /** ครั้งล่าสุดที่กดลง (จากร่าง) — โชว์ในหน้าดูก่อนส่ง ว่าเกิดอะไรขึ้น */
       lastAttempt: TtsLastAttempt | null;
-      platformId: string; brandId: string | null; token: { accessToken: string; cipher: string } | null;
+      platformId: string;
+      /** แบรนด์เจ้าของบัญชีร้าน (ขายผ่านร้านของแบรนด์อื่นได้ · lib/shop-host-brand) · productBrandId = แบรนด์ของสินค้า */
+      brandId: string | null; productBrandId: string | null; shopAccount: ShopAccount; token: { accessToken: string; cipher: string } | null;
     };
 
 export async function loadTiktokCreate(admin: SupabaseClient, parentId: string, userId: string | null): Promise<TtsCreateLoad> {
@@ -62,7 +65,10 @@ export async function loadTiktokCreate(admin: SupabaseClient, parentId: string, 
     loadDescriptionImageKeys(admin, [parentId]).then((m) => m[parentId] ?? [], (e) => { console.warn("[tiktok create] desc images", (e as Error).message); return [] as string[]; }),
   ]);
   const pr = (pRow ?? {}) as Row;
-  const brandId = str(pr.brand_id) || null;
+  const productBrandId = str(pr.brand_id) || null;
+  // บัญชีร้าน = แบรนด์ตัวเอง หรือร้านของแบรนด์อื่นที่ตั้งไว้ (หน้าแบรนด์ "ขายผ่านร้านของแบรนด์" · เจ้าของสั่ง 2026-12-14)
+  const shopAccount = await resolveShopAccount(admin, { productBrandId, shop: "tiktok", platformId });
+  const brandId = shopAccount.brand_id;
   // ค่าเริ่มต้นช่องคุณลักษณะของร้าน (ป๊อป "ค่าเริ่มต้นของร้าน" · lib/listing-attr-defaults) — ยังไม่ตั้ง = null → ของระบบ
   const attrRules = brandId
     // คนเปิดดูเอง = อ่านสด · รอบตรวจอัตโนมัติ (ไม่มีผู้ใช้) = จำ 60 วิ (lib/server-memo)
@@ -72,7 +78,7 @@ export async function loadTiktokCreate(admin: SupabaseClient, parentId: string, 
       ).then((r) => attrRulesOf((r.data as Row | null)?.value), () => null)
     : null;
   // ชื่อที่ใช้ค้นแบรนด์บน TikTok = ของกลาง lib/shop-brand-names (ตั้งค่าต่อแบรนด์ → ชื่อ ERP ตัดวงเล็บ) · แบรนด์ใน ERP ไม่เปลี่ยน
-  const bInfo = await loadShopBrandSetting(admin, { shop: "tiktok", brandId }).catch(() => null);
+  const bInfo = await loadShopBrandSetting(admin, { shop: "tiktok", brandId: productBrandId }).catch(() => null);
   const bChoice = bInfo ? resolveShopBrand({ shop: "tiktok", erpName: bInfo.erpName, setting: bInfo.setting }) : null;
   const brandName = bChoice && !bChoice.noBrand ? bChoice.name : null;
   const d = it.draft as Row | null;
@@ -97,7 +103,7 @@ export async function loadTiktokCreate(admin: SupabaseClient, parentId: string, 
   if (!brandId) blockers.push("สินค้ายังไม่มีแบรนด์ (กุญแจ TikTok ผูกกับแบรนด์)");
   else {
     const tok = await ttsTokenOrReason(admin, brandId, platformId, userId);
-    if (!tok.ok) blockers.push(`แบรนด์นี้ยังเชื่อม TikTok ไม่ได้: ${tok.reason}`);
+    if (!tok.ok) blockers.push(shopAccount.via_host ? `ร้านของ ${shopAccount.brand_name ?? "แบรนด์ที่ตั้งไว้"} เชื่อม TikTok ไม่ได้: ${tok.reason}` : `แบรนด์นี้ยังเชื่อม TikTok ไม่ได้: ${tok.reason} · ถ้าขายในร้านของแบรนด์อื่น ตั้ง "ขายผ่านร้านของแบรนด์" ที่หน้าแบรนด์`);
     else if (!tok.meta.shops?.[0]?.cipher) blockers.push("ยังไม่รู้รหัสร้าน TikTok — กด ตรวจการเชื่อมต่อ ที่บัญชีแพลตฟอร์มก่อน");
     else {
       token = { accessToken: tok.accessToken, cipher: tok.meta.shops[0].cipher };
@@ -147,5 +153,5 @@ export async function loadTiktokCreate(admin: SupabaseClient, parentId: string, 
   const lastAttempt: TtsLastAttempt | null = d && (d.last_sync_status || d.platform_product_id)
     ? { status: str(d.last_sync_status) || null, at: str(d.last_synced_at) || null, error: str(d.last_error) || null, product_id: str(d.platform_product_id) || null }
     : null;
-  return { ok: true, preview, payload, blockers, platformId, brandId, token, lastAttempt };
+  return { ok: true, preview, payload, blockers, platformId, brandId, productBrandId, shopAccount, token, lastAttempt };
 }

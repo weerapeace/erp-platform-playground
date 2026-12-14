@@ -4,7 +4,7 @@ import {
   planShopeeCreate, shopeeAttrFieldsOf, shopeeAttrPayload, shopeeAttrStateOf, shopeeBrandMatches, shopeeCategoryIdOf, shopeeCreateImageRefs,
   shopeeCreateLimitsOf, shopeePickCategory, shopeeTemplateOf, shopeeUniqueCategories, SHOPEE_CREATE_STOCK,
   shopeeCreateMainImageRefs, shopeeCreateOptionImageRefs, shopeeCreateResolve,
-  shopeeChannelsOf, shopeeLogisticOptions, isBulkyChannel, SHOPEE_BRAND_NONE, isShopeeBrandInvalid,
+  shopeeChannelsOf, shopeeLogisticOptions, isBulkyChannel, SHOPEE_BRAND_NONE, isShopeeBrandInvalid, withShopeeBrandReject, shopeeBrandRejectsOf,
   type ShopeeCategoryPick, type ShopeeCreateParent, type ShopeeCreateSku, type ShopeeTemplate,
 } from "@/lib/shopee-create-plan";
 
@@ -274,6 +274,49 @@ describe("แบรนด์ในร่าง Shopee (เจ้าของเ�
     expect(isShopeeBrandInvalid("The brand is invalid. Please verify and update it.")).toBe(true);
     expect(isShopeeBrandInvalid("Item name too long")).toBe(false);
     expect(isShopeeBrandInvalid(null)).toBe(false);
+  });
+});
+
+describe("แบรนด์ Shopee: รายชื่อของหมวด + เลือกเอง + หมวดที่เคยปัด (เจ้าของเลือก 2026-12-14 ข้อ B/E/F)", () => {
+  const d = (extra: Record<string, unknown>) => ({ title: null, description: null, category_path: null, image_keys: null, platform_product_id: null, extra });
+  const PIXIE = { id: 777, name: "Pixie Dustie( พิกซี่ ดัสตี้)" };
+  const LM = { id: 1125513, name: "Louis Montini(หลุยส์ มอนตินี่)" };
+  test("รายชื่อของหมวดมีแบรนด์ตรงชื่อ = ใช้ตัวนั้น (ไม่ต้องมีสินค้าแบบแบรนด์เดียวกัน)", () => {
+    const r = plan({ parent: { ...PARENT, brand_name: "Pixie Dustie" }, brandList: { brands: [LM, PIXIE, { id: 5, name: "Other" }], complete: true } });
+    expect(r.preview.brand).toMatchObject({ id: 777, mode: "auto" });
+    expect(r.preview.brand.options?.map((o) => o.id)).toEqual([LM.id, 777]);   // ตัวเลือก = ชื่อเกี่ยวข้อง + แบรนด์สินค้าแบบ
+  });
+  test("รายชื่อครบแต่ไม่มีแบรนด์นี้ = ไม่มีแบรนด์ (แม้สินค้าแบบแบรนด์ตรง) + เตือน", () => {
+    const r = plan({ brandList: { brands: [{ id: 5, name: "Other" }], complete: true } });
+    expect(r.preview.brand.id).toBe(0);
+    expect(r.preview.warnings.join(" ")).toContain("แบรนด์:");
+  });
+  test("รายชื่อไม่ครบ / ดึงไม่ได้ = ใช้แบรนด์สินค้าแบบเหมือนเดิม", () => {
+    expect(plan({ brandList: { brands: [], complete: false } }).preview.brand.id).toBe(LM.id);
+    expect(plan({ brandList: null }).preview.brand.id).toBe(LM.id);
+  });
+  test("ข้อ F: หมวดนี้เคยปัดแบรนด์นี้ = อัตโนมัติใส่ไม่มีแบรนด์ · เลือกเองยังส่งได้", () => {
+    const r = plan({ rejectedBrandIds: [LM.id] });
+    expect(r.preview.brand).toMatchObject({ id: 0, rejected: LM.name });
+    const pick = plan({ rejectedBrandIds: [LM.id], draft: d({ shopee_brand: { id: LM.id, name: LM.name } }) });
+    expect(pick.preview.brand).toMatchObject({ id: LM.id, mode: "pick" });
+    expect(pick.payload.add_item).toMatchObject({ brand: { brand_id: LM.id } });
+  });
+  test("เลือกเองแต่ไม่อยู่ในรายชื่อครบของหมวด = เตือน", () => {
+    const r = plan({ brandList: { brands: [PIXIE], complete: true }, draft: d({ shopee_brand: { id: 42, name: "X" } }) });
+    expect(r.preview.brand.id).toBe(42);
+    expect(r.preview.brand.warning).toBeTruthy();
+  });
+  test("ชื่อแบรนด์อื่น (brandNames) ใช้หาได้ด้วย", () => {
+    const r = plan({ parent: { ...PARENT, brand_name: "ชื่อบนร้าน" }, brandNames: ["Pixie Dustie"], brandList: { brands: [PIXIE], complete: true } });
+    expect(r.preview.brand.id).toBe(777);
+  });
+  test("จดหมวดที่ปัด: เพิ่ม/ลบ · ค่าผิดรูปแบบไม่พัง", () => {
+    const v1 = withShopeeBrandReject(null, "101723", 1125513, true, "2026-12-14");
+    expect(v1).toEqual({ "101723": { "1125513": "2026-12-14" } });
+    expect(withShopeeBrandReject(v1, "101723", 1125513, false)).toEqual({});
+    expect(shopeeBrandRejectsOf({ x: { 1: "a" }, "5": "bad", "7": { "0": "a", "9": "b" } })).toEqual({ "7": { "9": "b" } });
+    expect(withShopeeBrandReject(v1, "101723", 0, true)).toEqual(v1);
   });
 });
 

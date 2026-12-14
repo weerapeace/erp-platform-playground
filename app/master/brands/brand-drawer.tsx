@@ -343,7 +343,7 @@ function ShopsTab({ brand, hub, canSeeShops, onShopNames }: { brand: Brand; hub:
         })}
       </DrawerSection>
       <DrawerSection title={t("ตั้งค่าร้าน", "Shop settings")}>
-        <LinkRow icon="tag" label={t("ชื่อแบรนด์บนร้าน (Lazada / Shopee / TikTok)", "Brand name on each shop (Lazada / Shopee / TikTok)")} onClick={onShopNames} />
+        <LinkRow icon="tag" label={t("ร้านที่ขาย + ชื่อแบรนด์บนร้าน (Lazada / Shopee / TikTok)", "Shop account + brand name on each shop (Lazada / Shopee / TikTok)")} onClick={onShopNames} />
         <LinkRow icon="building-store" label={t("ร้าน/บัญชีแพลตฟอร์ม", "Platform shops and accounts")} href={`/admin/platform-accounts?brand=${b}`} />
         <LinkRow icon="list" label={t("ออเดอร์ของแบรนด์นี้", "This brand's orders")} href={`/master/platform-orders?brand=${b}`} />
         <LinkRow icon="layout-grid" label={t("สินค้าบนร้าน", "Products on shops")} href={`/master/platform-catalog?brand=${b}`} />

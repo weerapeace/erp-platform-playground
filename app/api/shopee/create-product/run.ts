@@ -6,7 +6,7 @@
 import { writeAudit } from "@/lib/audit";
 import { ShopeeApiError, shopeeAddItem, shopeeErrorText, shopeeInitTierVariation, shopeeItemToCatalogItem, shopeeUnlistItems } from "@/lib/shopee";
 import { shopeeUnlistErrors } from "@/lib/shopee-listing-edit";
-import { shopeeCreateDescImageRefs, shopeeCreateMainImageRefs, shopeeCreateOptionImageRefs, shopeeCreateResolve } from "@/lib/shopee-create-plan";
+import { SHOPEE_BRAND_REJECTS_KEY, isShopeeBrandInvalid, shopeeCreateDescImageRefs, shopeeCreateMainImageRefs, shopeeCreateOptionImageRefs, shopeeCreateResolve, withShopeeBrandReject } from "@/lib/shopee-create-plan";
 import { upsertCatalogListings, type CatalogSyncItem } from "@/lib/platform-catalog-sync";
 import { type CreateStep } from "@/lib/platform-create-registry";
 import { loadShopeeCreate } from "./load";
@@ -23,6 +23,21 @@ const TIER_WAIT_MS = 6000;
 /** Shopee ตอบปฏิเสธชัดเจน (เช่น error_param) = แน่ใจว่ายังไม่ได้สร้าง · เน็ต/ระบบ Shopee ขัดข้อง = ไม่แน่ใจ */
 const surelyNotCreated = (e: unknown) => e instanceof ShopeeApiError && !!e.code && !/^(error_server|error_inner|error_network|error_unknown|http_5|http_0)/i.test(e.code) && e.httpStatus < 500;
 const J = (body: Record<string, unknown>, init?: { status?: number; headers?: Record<string, string> }): CreateRunResult => ({ status: init?.status ?? 200, body });
+
+/** ข้อ F (เจ้าของเลือก 2026-12-14): จด/ลบ "หมวดนี้ Shopee ปัดแบรนด์นี้" — ครั้งหน้าอัตโนมัติใส่ไม่มีแบรนด์ (ui_config SHOPEE_BRAND_REJECTS_KEY) · พลาด = ข้าม (ไม่ล้มงาน) */
+async function noteBrandReject(admin: ReturnType<typeof supabaseAdmin>, categoryId: string | null, brandId: number, on: boolean, actorId: string | null, actorName: string | null) {
+  if (!categoryId || !(brandId > 0)) return;
+  try {
+    const { data } = await admin.from("ui_config").select("value").eq("key", SHOPEE_BRAND_REJECTS_KEY).maybeSingle();
+    const cur = (data as { value?: unknown } | null)?.value ?? null;
+    const had = !!(cur && typeof cur === "object" && (cur as Record<string, Record<string, unknown> | undefined>)[categoryId]?.[String(brandId)]);
+    if (had === on) return;
+    const next = withShopeeBrandReject(cur, categoryId, brandId, on);
+    await admin.from("ui_config").upsert({ key: SHOPEE_BRAND_REJECTS_KEY, value: next, updated_at: new Date().toISOString() }, { onConflict: "key" });
+    await writeAudit(admin, { action: "update", entityType: "platform_settings", entityId: null, actorId, actorName,
+      metadata: { source: "shopee_brand_rejects", category_id: categoryId, brand_id: brandId, changes: [{ field: `rejected:${categoryId}:${brandId}`, old: had, new: on }] } });
+  } catch (e) { console.warn(`[shopee create] จดหมวดที่ปัดแบรนด์ไม่ได้: ${(e as Error).message}`); }
+}
 
 export async function runShopeeCreate(admin: ReturnType<typeof supabaseAdmin>, a: { parentId: string; actorId: string | null; actorName: string | null; wantOnSale: boolean; stock?: "erp" | null }): Promise<CreateRunResult> {
   const { parentId, actorId, actorName } = a;
@@ -120,9 +135,11 @@ export async function runShopeeCreate(admin: ReturnType<typeof supabaseAdmin>, a
     itemId = created.itemId; addEcho = shopeeWriteEcho(created.raw);
   } catch (e) {
     bad("create", "สร้างสินค้าบน Shopee", shopeeErrorText(e));
+    if (isShopeeBrandInvalid(shopeeErrorText(e)) || isShopeeBrandInvalid((e as Error).message)) await noteBrandReject(admin, pv.category.id, pv.brand.id, true, actorId, actorName);
     const tail = surelyNotCreated(e) ? "ยังไม่ได้สร้างสินค้าบน Shopee — แก้ตามนี้แล้วกดลงใหม่ได้" : "ถ้าไม่แน่ใจว่าสร้างไปแล้วหรือยัง ให้ดูใน Seller Centre (สินค้าที่ปิดขาย) ก่อนลองใหม่";
     return fail(`Shopee ไม่รับ: ${shopeeErrorText(e)} — ${tail}`, 502, { raw_error: (e as Error).message, raw_code: (e as { code?: string }).code ?? null, uploaded: idOf.size });
   }
+  if (pv.brand.id > 0) await noteBrandReject(admin, pv.category.id, pv.brand.id, false, actorId, actorName);   // ผ่านแล้ว = หมวดนี้รับแบรนด์นี้ (ลบที่เคยจดว่าปัด)
   done("create", "สร้างสินค้าบน Shopee (ปิดขาย)", `#${itemId}${addEcho.show ? ` · Shopee แจ้ง: ${addEcho.show}` : ""}`);
   // เก็บรหัสทันที (กันกดซ้ำแล้วสร้างซ้ำ แม้ขั้นถัดไปพัง)
   await admin.from("platform_listing_drafts").update({ platform_product_id: itemId, status: "published", last_sync_status: resolved.tier ? "creating" : "created_unlisted", last_synced_at: new Date().toISOString(), last_error: null })

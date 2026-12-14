@@ -2590,6 +2590,14 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "shopee-connector.md",
   },
   {
+    key: "shop-brand-editor", label: "ช่องแบรนด์ + แถวส่งไปร้าน (หน้าลงสินค้าใหม่บนร้าน)", code: "ShopBrandEditor · ShopAccountLine", category: "feature",
+    source: { path: "components/platform-listing/shop-brand-editor" },
+    what: "ShopBrandEditor = แบรนด์ที่จะส่ง + มาจากไหน · ปุ่ม อัตโนมัติ / ไม่มีแบรนด์ · เสริมต่อร้าน: ดรอปดาวน์แบรนด์ที่ร้านรับ (pick · Shopee ตามหมวด) หรือพิมพ์ชื่อ (type · Lazada) · ป้ายเตือน + ข้อความช่วย · ShopAccountLine = แถว \"ส่งไปร้าน\" บอกบัญชีร้านที่ใช้ (ขายผ่านร้านของแบรนด์อื่น · lib/shop-host-brand) · 2 ภาษา",
+    when: "ช่องแบรนด์/บัญชีร้านในหน้าดูก่อนลงสินค้าใหม่ (Shopee + Lazada ช่องแบรนด์ · TikTok แถวร้าน) — ค่าเก็บลงร่างของร้าน (extra.<ร้าน>_brand) ผู้เรียกบันทึก + ย้อนกลับ",
+    notWhen: "แก้แบรนด์ของสินค้าในระบบ (ใช้ฟอร์มสินค้า) · ตั้งชื่อแบรนด์/ร้านต่อแบรนด์ทั้งแบรนด์ (ใช้ป๊อป ร้านและชื่อบนร้าน หน้าแบรนด์)",
+    doc: "shopee-connector.md",
+  },
+  {
     key: "listing-description-box", label: "กล่องรายละเอียด (หน้าตาบนร้าน + กดแก้ + รูปในรายละเอียด)", code: "ListingDescriptionBox", category: "feature",
     source: { path: "components/platform-listing/listing-description-box" },
     what: "แบบ B ที่เจ้าของเลือก — ปกติโชว์หน้าตาบนร้าน (HTML ผ่าน sanitizeRichHtml หรือข้อความตามบรรทัด · ตัดบรรทัดเอง · ดูทั้งหมด/ย่อ) · กด \"แก้\" = ช่องพิมพ์สูงตามข้อความ + นับตัวอักษร · images = รูปต่อท้ายรายละเอียด (ListingImageGrid ลากเรียง/เอาออก/เพิ่มจากคลังรูป · ไม่ใส่รูป · กลับไปใช้รูปอัตโนมัติ)",

@@ -30,6 +30,7 @@ import { listingColorName, listingDefaultImages } from "@/lib/listing-defaults";
 import { SHOPEE_DESC_MAX_IMAGES, SHOPEE_DESC_MIN_WIDTH, shopeeAttrPayload, shopeeAttrStateOf, shopeeAttrsOfBase, shopeeTextLength } from "@/lib/shopee-listing-edit";
 import type { TtsAttrField, TtsAttrState } from "@/lib/tiktok-attrs";
 import { applyAttrDefaults, DEFAULT_ATTR_RULES, type AttrDefaultRule } from "@/lib/listing-attr-defaults";
+import { tr } from "@/lib/lang";
 
 /** สต๊อกตอนสร้าง (BigSeller ยังคุมสต๊อก — ไม่ส่งจำนวนจริง) · สถานะตอนสร้าง = ปิดขาย */
 export const SHOPEE_CREATE_STOCK = 0;
@@ -61,6 +62,78 @@ const round3 = (n: number) => Math.round(n * 1000) / 1000;
 export const SHOPEE_BRAND_NONE = "none";
 /** Shopee ตอบว่าแบรนด์ใช้ไม่ได้ (หมวดนี้ไม่รับแบรนด์ที่ส่ง) — ใช้บอกผู้ใช้ให้ตั้ง "ไม่มีแบรนด์" ในร่าง */
 export const isShopeeBrandInvalid = (msg: string | null | undefined): boolean => /brand is invalid|invalid brand|brand.{0,20}not (exist|valid)/i.test(msg ?? "");
+
+// ───────── แบรนด์ที่ส่ง Shopee (เจ้าของเลือก 2026-12-14 · ข้อ B/E/F) ─────────
+// ร่าง extra.shopee_brand: ไม่ตั้ง = อัตโนมัติ · "none" = ไม่มีแบรนด์ · { id, name } = เลือกจากรายชื่อแบรนด์ที่หมวดนี้รับ
+// อัตโนมัติ: หาชื่อแบรนด์ (ตั้งที่หน้าแบรนด์ → ชื่อ ERP) ในรายชื่อแบรนด์ของหมวด (get_brand_list) → ไม่เจอ = แบรนด์ของสินค้าแบบบนร้านถ้าชื่อตรง
+//   → หมวดนี้ Shopee เคยปัดแบรนด์นั้น (ui_config SHOPEE_BRAND_REJECTS_KEY · ข้อ F) หรือรายชื่อครบแต่ไม่มี = "ไม่มีแบรนด์"
+export const SHOPEE_BRAND_REJECTS_KEY = "shopee_brand_rejects";
+/** { <category_id>: { <brand_id>: วันที่ปัด } } */
+export type ShopeeBrandRejects = Record<string, Record<string, string>>;
+export function shopeeBrandRejectsOf(value: unknown): ShopeeBrandRejects {
+  const out: ShopeeBrandRejects = {};
+  const v = obj(value); if (!v) return out;
+  for (const [cat, row] of Object.entries(v)) {
+    const r = obj(row); if (!r || !/^\d+$/.test(cat)) continue;
+    const e: Record<string, string> = {};
+    for (const [b, at] of Object.entries(r)) if (/^\d+$/.test(b) && b !== "0") e[b] = str(at);
+    if (Object.keys(e).length) out[cat] = e;
+  }
+  return out;
+}
+/** จด/ลบ "หมวดนี้ปัดแบรนด์นี้" · คืนก้อนใหม่ */
+export function withShopeeBrandReject(value: unknown, categoryId: string, brandId: number, on: boolean, at = new Date().toISOString()): ShopeeBrandRejects {
+  const all = shopeeBrandRejectsOf(value);
+  if (!/^\d+$/.test(categoryId) || !(brandId > 0)) return all;
+  const cur = { ...(all[categoryId] ?? {}) };
+  if (on) cur[String(brandId)] = at; else delete cur[String(brandId)];
+  if (Object.keys(cur).length) all[categoryId] = cur; else delete all[categoryId];
+  return all;
+}
+export type ShopeeBrandMode = "auto" | "none" | "pick";
+export type ShopeeBrandPick = {
+  id: number; name: string; src: string; mode: ShopeeBrandMode;
+  /** ตัวเลือกในดรอปดาวน์ (แบรนด์ที่หมวดนี้รับ ที่ชื่อเกี่ยวกับสินค้านี้) · null = ดึงรายชื่อไม่ได้ */
+  options: { id: number; name: string }[] | null;
+  /** ข้อ F: แบรนด์ที่ระบบจะใช้ โดน Shopee ปัดในหมวดนี้มาก่อน */
+  rejected: string | null;
+  warning: string | null;
+};
+export function pickShopeeBrand(a: {
+  draft: unknown; names: (string | null | undefined)[]; template: ShopeeTemplate | null;
+  list: { brands: { id: number; name: string }[]; complete: boolean } | null; rejectedIds: number[];
+}): ShopeeBrandPick {
+  const NB = { id: 0, name: "NoBrand" };
+  const names = [...new Set(a.names.map(str).filter(Boolean))];
+  const matches = (n: string) => names.some((x) => shopeeBrandMatches(x, n));
+  const t = a.template;
+  const tplBrand = t?.brand && t.brand.id > 0 ? t.brand : null;
+  const options = a.list ? a.list.brands.filter((b) => matches(b.name) || b.id === tplBrand?.id).slice(0, 30) : null;
+  const inList = (id: number) => !!a.list?.brands.some((b) => b.id === id);
+  const nm = names[0] ?? "—";
+  const d = a.draft;
+  if (d === SHOPEE_BRAND_NONE) return { ...NB, src: tr('ตั้งไว้ในร่าง Shopee ว่า "ไม่มีแบรนด์"', 'Set to "No brand" in the Shopee draft'), mode: "none", options, rejected: null, warning: null };
+  const dp = obj(d);
+  const pid = num(dp?.id);
+  if (dp && pid != null && pid > 0) {
+    const pname = str(dp.name) || String(pid);
+    const warn = a.list?.complete && !inList(pid) ? tr(`"${pname}" ไม่อยู่ในรายชื่อแบรนด์ที่หมวดนี้รับ — Shopee อาจปัด`, `"${pname}" isn't in this category's brand list — Shopee may reject it`) : null;
+    return { id: pid, name: pname, src: tr("เลือกไว้ในร่าง Shopee", "Picked in the Shopee draft"), mode: "pick", options, rejected: null, warning: warn };
+  }
+  const fromList = options?.find((b) => matches(b.name)) ?? null;
+  const tplOk = tplBrand && matches(tplBrand.name) ? tplBrand : null;
+  const cand = fromList ?? tplOk;
+  if (cand && a.rejectedIds.includes(cand.id)) {
+    return { ...NB, src: tr(`Shopee เคยปัดแบรนด์ "${cand.name}" ในหมวดนี้ — ใส่ "ไม่มีแบรนด์" (เลือกแบรนด์เองเพื่อลองอีกครั้งได้)`, `Shopee rejected "${cand.name}" in this category before — sending "No brand" (pick it to try again)`), mode: "auto", options, rejected: cand.name, warning: null };
+  }
+  if (fromList) return { id: fromList.id, name: fromList.name, src: tr("แบรนด์ที่ Shopee รับในหมวดนี้ (ชื่อตรงกับแบรนด์สินค้า)", "A brand Shopee accepts in this category (matches the product brand)"), mode: "auto", options, rejected: null, warning: null };
+  if (tplOk && !(a.list?.complete)) return { id: tplOk.id, name: tplOk.name, src: tr(`แบรนด์เดียวกับสินค้าบนร้าน (#${t!.itemId})`, `Same brand as the shop item (#${t!.itemId})`), mode: "auto", options, rejected: null, warning: null };
+  const src = a.list?.complete
+    ? tr(`หมวดนี้ Shopee ไม่มีแบรนด์ "${nm}" ให้เลือก — ใส่ "ไม่มีแบรนด์" (ลงทะเบียนแบรนด์ในหมวดนี้ที่ Seller Centre ได้)`, `Shopee has no "${nm}" brand in this category — sending "No brand" (register it in Seller Centre)`)
+    : t ? tr(`สินค้าแบบบนร้านไม่ใช่แบรนด์ "${nm}" — ใส่ "ไม่มีแบรนด์"`, `The shop's template item isn't "${nm}" — sending "No brand"`)
+    : tr('ไม่พบสินค้าแบบบนร้าน — ใส่ "ไม่มีแบรนด์"', 'No template item on the shop — sending "No brand"');
+  return { ...NB, src, mode: "auto", options, rejected: null, warning: null };
+}
 
 export type ShopeeCreateSku = {
   /** color_platform_th = "Color Platform [TH]" เช่น "ดำ (01)" — ชื่อสีที่ร้านใช้บน Shopee อยู่แล้ว (มาก่อน color_th) */
@@ -272,7 +345,7 @@ export type ShopeeCreatePreview = {
   /** ชื่อสีที่เลือกได้ (Color Platform [TH] ของ SKU ในสินค้านี้ → ชื่อสีปกติ) */
   colorChoices: string[];
   category: { id: string | null; label: string | null; kind: ShopeeCategoryKind | null; src: string; candidates: ShopeeCategoryPick[] };
-  brand: { id: number; name: string; src: string };
+  brand: ShopeeBrandPick;
   images: { refs: string[]; src: string; custom: boolean; min: number; max: number; /** จำนวนชุดรูปหลัก (รูปในร่าง + แกลเลอรี) ก่อนเติมรูปปกตัวสี — ตัวตรวจร้าน↔ระบบใช้ (2026-11-24) */ core?: number };
   weight: { kg: number | null; src: string };
   box: { l: number | null; w: number | null; h: number | null; mandatory: boolean };
@@ -312,6 +385,12 @@ export function planShopeeCreate(input: {
   imageWidths?: Record<string, number> | null;
   /** ขนส่งของร้าน (get_channel_list) · null = ดึงไม่ได้ (ใช้ของสินค้าแบบอย่างเดียว) */
   channels?: ShopeeChannel[] | null;
+  /** แบรนด์ที่หมวดนี้รับ (get_brand_list) · null = ดึงไม่ได้ · ข้อ E */
+  brandList?: { brands: { id: number; name: string }[]; complete: boolean } | null;
+  /** รหัสแบรนด์ที่ Shopee เคยปัดในหมวดนี้ · ข้อ F */
+  rejectedBrandIds?: number[];
+  /** ชื่อแบรนด์อื่นที่ใช้หา (เช่น ชื่อแบรนด์ ERP เมื่อ brand_name เป็นชื่อที่ตั้งบนร้าน) */
+  brandNames?: (string | null)[];
 }): { preview: ShopeeCreatePreview; payload: { add_item: Record<string, unknown>; tier: Record<string, unknown> | null } } {
   const { parent: p, draft: d } = input;
   const L = input.limits;
@@ -455,12 +534,11 @@ export function planShopeeCreate(input: {
 
   // ---------- แบรนด์ / ขนส่ง / วันส่ง (จากสินค้าแบบ) ----------
   const t = input.template;
-  // ร่างตั้ง "ไม่มีแบรนด์" เอง (extra.shopee_brand = "none" · เจ้าของเลือก 2026-12-03 — หมวดที่ Shopee ไม่รับแบรนด์ "brand is invalid") · แบรนด์ใน ERP ไม่เปลี่ยน
-  const brandForcedNone = extra.shopee_brand === SHOPEE_BRAND_NONE;
-  const brandOk = !brandForcedNone && !!t?.brand && t.brand.id > 0 && shopeeBrandMatches(p.brand_name, t.brand.name);
-  const brand = brandOk ? t!.brand! : { id: 0, name: "NoBrand" };
-  const brandSrc = brandForcedNone ? "ตั้งไว้ในร่าง Shopee ว่า \"ไม่มีแบรนด์\"" : brandOk ? `แบรนด์เดียวกับสินค้าบนร้าน (#${t!.itemId})` : t ? `สินค้าแบบบนร้านไม่ใช่แบรนด์ "${p.brand_name ?? "—"}" — ใส่ "ไม่มีแบรนด์" (แก้ใน Seller Centre ได้)` : "ไม่พบสินค้าแบบบนร้าน — ใส่ \"ไม่มีแบรนด์\"";
-  if (!brandOk && !brandForcedNone) warnings.push(`แบรนด์: ${brandSrc}`);
+  // แบรนด์ (pickShopeeBrand · ร่างตั้งเองได้: ไม่มีแบรนด์ / เลือกจากรายชื่อของหมวด) · แบรนด์ใน ERP ไม่เปลี่ยน
+  const brandPick = pickShopeeBrand({ draft: extra.shopee_brand, names: [p.brand_name, ...(input.brandNames ?? [])], template: t, list: input.brandList ?? null, rejectedIds: input.rejectedBrandIds ?? [] });
+  const brand = { id: brandPick.id, name: brandPick.name };
+  if (brandPick.mode === "auto" && brandPick.id === 0) warnings.push(`แบรนด์: ${brandPick.src}`);
+  if (brandPick.warning) warnings.push(`แบรนด์: ${brandPick.warning}`);
   const pickedLog = Array.isArray(extra.shopee_logistics) ? (extra.shopee_logistics as unknown[]).map((x) => num(x)).filter((n): n is number => n != null && n > 0) : null;
   const logOptions = shopeeLogisticOptions(t, input.channels ?? null, pickedLog, weight);
   const chosenLog = logOptions.filter((o) => o.on);
@@ -541,7 +619,7 @@ export function planShopeeCreate(input: {
       description: { value: desc, src: descSrc, parentImages: parentDescRefs.length || (p.desc_image_count ?? 0), imagesAllowed: input.template?.descType === "extended" ? true : input.template?.descType === "normal" ? false : null },
       colorChoices: [...new Set(act.flatMap((s) => [str(s.color_platform_th), str(s.color_th)]).filter(Boolean))],
       category: { id: categoryId, label: cat?.label ?? null, kind: cat?.kind ?? null, src: catSrc, candidates: input.candidates },
-      brand: { ...brand, src: brandSrc },
+      brand: brandPick,
       images: { refs, src: imgSrc, custom: picked.length > 0, min: imagesMin, max: imagesMax, core: picked.length ? refs.length : Math.min(refs.length, listingDefaultImages(input.galleryCoreCount != null ? input.galleryKeys.slice(0, input.galleryCoreCount) : input.galleryKeys, draftKeysRaw, imagesMax).length) },
       weight: { kg: weight, src: wSrc },
       box: { ...box, mandatory: boxMandatory },

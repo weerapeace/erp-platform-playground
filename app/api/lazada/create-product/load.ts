@@ -16,6 +16,7 @@ import { loadParentComputedTexts } from "@/lib/spec-export-server";
 import { loadDescriptionImageKeys } from "@/lib/description-images";
 import { loadFieldHistoryValues } from "@/lib/field-history";
 import { loadShopBrandSetting } from "@/lib/shop-brand-names";
+import { resolveShopAccount, type ShopAccount } from "@/lib/shop-host-brand";
 import { getPlatformId, lazCategoryAttrsCached, lazTokenOrReason } from "../shared";
 import { memoQuery } from "@/lib/server-memo";
 
@@ -26,7 +27,9 @@ export type LazCreateLoad =
   | { ok: false; status: number; error: string }
   | {
       ok: true; preview: LazCreatePreview; payload: Record<string, unknown>; blockers: string[];
-      platformId: string; brandId: string | null; token: { accessToken: string; gateway: LazGateway } | null; draftExists: boolean;
+      platformId: string;
+      /** แบรนด์เจ้าของบัญชีร้าน (ขายผ่านร้านของแบรนด์อื่นได้ · lib/shop-host-brand) · productBrandId = แบรนด์ของสินค้า */
+      brandId: string | null; productBrandId: string | null; shopAccount: ShopAccount; token: { accessToken: string; gateway: LazGateway } | null; draftExists: boolean;
       /** ช่องของหมวด (ดึงสดจาก Lazada · null = ดึงไม่ได้/ยังไม่มีหมวด) — ตัวเชื่อม Claude ใช้บอกชื่อช่อง/ตัวเลือก + ตรวจค่าก่อนบันทึก */
       attrDefs: LazadaAttrDef[] | null;
     };
@@ -49,7 +52,10 @@ export async function loadLazadaCreate(admin: SupabaseClient, parentId: string, 
     loadSkuGalleryKeys(admin, skuRows.map((s) => str(s.id))).catch((e) => { console.warn("[lazada create] sku gallery", (e as Error).message); return {} as Record<string, string[]>; }),
   ]);
   const pr = (pRow ?? {}) as Row;
-  const brandId = str(pr.brand_id) || null;
+  const productBrandId = str(pr.brand_id) || null;
+  // บัญชีร้าน = แบรนด์ตัวเอง หรือร้านของแบรนด์อื่นที่ตั้งไว้ (หน้าแบรนด์ "ขายผ่านร้านของแบรนด์" · เจ้าของสั่ง 2026-12-14)
+  const shopAccount = await resolveShopAccount(admin, { productBrandId, shop: "lazada", platformId });
+  const brandId = shopAccount.brand_id;
   // ค่าเริ่มต้นช่องคุณลักษณะของร้าน (ไม่เคยตั้ง = ค่าเริ่มต้นของระบบ) — ดึงคู่กับกุญแจร้าน
   const rulesP = brandId
     // คนเปิดดูเอง = อ่านสด · รอบตรวจอัตโนมัติ (ไม่มีผู้ใช้) = จำ 60 วิ (lib/server-memo)
@@ -58,7 +64,7 @@ export async function loadLazadaCreate(admin: SupabaseClient, parentId: string, 
         : memoQuery<Row>(`ui_config:${listingAttrDefaultsKey("lazada", brandId)}`, 60_000, () => admin.from("ui_config").select("value").eq("key", listingAttrDefaultsKey("lazada", brandId)).maybeSingle())
       ).then((r) => attrRulesOf((r.data as Row | null)?.value), () => null)
     : Promise.resolve(null);
-  const brandInfoP = loadShopBrandSetting(admin, { shop: "lazada", brandId, platformId, learnPath: "raw->lazada->>brand" }).catch(() => null);
+  const brandInfoP = loadShopBrandSetting(admin, { shop: "lazada", brandId: productBrandId, platformId, learnPath: "raw->lazada->>brand", learnBrandId: brandId }).catch(() => null);
   const numOr = (v: unknown) => (v == null || v === "" ? null : Number(v) || null);
   // Platform Description ที่ Parent SKU โชว์ (คำนวณสด — คอลัมน์เป็นค่าเก่า) + รูป Description · พลาด = ใช้ค่าเดิม (ไม่ล้มทั้งหน้า)
   const liveDescP = loadParentComputedTexts(admin, [parentId], "platform_description").then((m) => m[parentId]?.th ?? null, (e) => { console.warn("[lazada create] platform description", (e as Error).message); return null; });
@@ -82,7 +88,7 @@ export async function loadLazadaCreate(admin: SupabaseClient, parentId: string, 
   if (!brandId) blockers.push("สินค้ายังไม่มีแบรนด์ (กุญแจ Lazada ผูกกับแบรนด์)");
   else {
     const tok = await lazTokenOrReason(admin, brandId, platformId, userId);
-    if (!tok.ok) blockers.push(`แบรนด์นี้ยังเชื่อม Lazada ไม่ได้: ${tok.reason}`);
+    if (!tok.ok) blockers.push(shopAccount.via_host ? `ร้านของ ${shopAccount.brand_name ?? "แบรนด์ที่ตั้งไว้"} เชื่อม Lazada ไม่ได้: ${tok.reason}` : `แบรนด์นี้ยังเชื่อม Lazada ไม่ได้: ${tok.reason} · ถ้าขายในร้านของแบรนด์อื่น ตั้ง "ขายผ่านร้านของแบรนด์" ที่หน้าแบรนด์`);
     else {
       token = { accessToken: tok.accessToken, gateway: tok.gateway };
       if (categoryId) {
@@ -115,5 +121,5 @@ export async function loadLazadaCreate(admin: SupabaseClient, parentId: string, 
     onShop: exOnShop ? str(exOnShop.external_product_id) : null, attrRules, brandInfo,
   });
   if (preview.on_shop) blockers.push(`มีบน Lazada แล้ว (#${preview.on_shop}) — ไม่สร้างซ้ำ`);
-  return { ok: true, preview, payload, blockers, platformId, brandId, token, draftExists: !!d, attrDefs };
+  return { ok: true, preview, payload, blockers, platformId, brandId, productBrandId, shopAccount, token, draftExists: !!d, attrDefs };
 }

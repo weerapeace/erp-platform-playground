@@ -14,6 +14,9 @@
  *   บันทึกลงร่างทุกครั้ง กด "ย้อนกลับ" ในแจ้งผลได้ (คืนร่างก่อนหน้า)
  * ของกลางที่ใช้: ListingImageGrid/ListingImagePicker (รูป) · PlatformCategoryPicker (หมวด) · LazadaAttrField + ttsAttrDef (ช่องของหมวด)
  *   · AttrDefaultsDialog (ค่าเริ่มต้นของร้าน) · ListingVariantTable (ตารางตัวเลือก · ตัวเดียวกับ Lazada) · ListingDescriptionBox (รายละเอียด) · state-views · Icon
+ * แบรนด์ (เจ้าของเลือก 2026-12-14 ข้อ B-F): ช่องแบรนด์กลาง ShopBrandEditor — อัตโนมัติ / ไม่มีแบรนด์ / เลือกจากรายชื่อแบรนด์ที่หมวดนี้รับ → extra.shopee_brand
+ *   ("none" | { id, name } · ลบ = อัตโนมัติ · กติกา lib/shopee-create-plan pickShopeeBrand) · กล่องแดงโดนปัดเพราะแบรนด์ = ปุ่ม "ส่งใหม่แบบไม่มีแบรนด์" (ตั้งร่าง ไม่ส่งเอง)
+ *   แถว "ส่งไปร้าน" = บัญชีร้านที่ใช้ (ขายผ่านร้านของแบรนด์อื่น · lib/shop-host-brand)
  * ห้ามใช้: แก้สินค้าที่มีบน Shopee แล้ว (ใช้ลิ้นชักสินค้าบนร้าน)
  */
 import { useCallback, useEffect, useState } from "react";
@@ -32,9 +35,13 @@ import { AttrSuggestButtons, AttrSuggestPanel, applyAttrHits, useAttrSuggest, ty
 import { AttrDefaultsDialog } from "@/components/platform-catalog/attr-defaults-dialog";
 import { ListingVariantTable, NO_VARIANT_EDIT, variantName, type VariantEdit, type VariantTableRow } from "@/components/platform-listing/listing-variant-table";
 import { ListingDescriptionBox } from "@/components/platform-listing/listing-description-box";
+import { ShopAccountLine, ShopBrandEditor } from "@/components/platform-listing/shop-brand-editor";
+import { isShopeeBrandInvalid, SHOPEE_BRAND_NONE } from "@/lib/shopee-create-plan";
+import type { ShopAccount } from "@/lib/shop-host-brand";
+import { useT } from "@/components/i18n";
 
 type LastAttempt = { status: string | null; at: string | null; error: string | null; product_id: string | null };
-type Resp = { preview: ShopeeCreatePreview | null; blockers?: string[]; live?: boolean; platform_id?: string; brand_id?: string | null; last_attempt?: LastAttempt | null; error: string | null };
+type Resp = { preview: ShopeeCreatePreview | null; blockers?: string[]; live?: boolean; platform_id?: string; brand_id?: string | null; shop_account?: ShopAccount; last_attempt?: LastAttempt | null; error: string | null };
 type EditKey = "name" | "desc" | "weight" | null;
 const baht = (n: number | null) => (n == null ? "—" : n.toLocaleString("th-TH"));
 const thDateTime = (iso: string | null) => { if (!iso) return ""; const d = new Date(iso); return Number.isNaN(d.getTime()) ? "" : d.toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); };
@@ -46,6 +53,7 @@ export function ShopeeCreatePreviewEditor({ parentId, canEdit, onLoaded }: {
   onLoaded?: (pv: ShopeeCreatePreview, blockers: string[]) => void;
 }) {
   const toast = useToast();
+  const t = useT();
   const [data, setData] = useState<Resp | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -144,7 +152,10 @@ export function ShopeeCreatePreviewEditor({ parentId, canEdit, onLoaded }: {
         <Icon name="info" /> ลงแบบ <b>ปิดขาย</b> + <b>สต๊อก 0</b> เสมอ (BigSeller ยังคุมสต๊อก) — หลังลง ตรวจ/แก้ในลิ้นชักสินค้าบนร้าน แล้วค่อยเปิดขายและใส่สต๊อก
         {!data.live && <> · <b>ตอนนี้ยังลงจริงไม่ได้</b> (ดูก่อนส่ง + บันทึกร่างไว้ก่อน)</>}
       </p>
-      {data.last_attempt && <LastAttemptBox a={data.last_attempt} />}
+      {data.last_attempt && <LastAttemptBox a={data.last_attempt} saving={saving}
+        onRetryNoBrand={canEdit && pv.brand.mode !== "none" && data.last_attempt.status === "failed" && isShopeeBrandInvalid(data.last_attempt.error)
+          ? () => void patchExtra({ shopee_brand: SHOPEE_BRAND_NONE }, t("ตั้งเป็นไม่มีแบรนด์แล้ว — กดลงสินค้าใหม่ได้เลย (ยังต้องยืนยันก่อนส่ง)", "Set to no brand — you can list again now (you'll still confirm before sending)"))
+          : undefined} />}
       {(pv.missing.length > 0 || blockers.length > 0) && (
         <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
           {pv.missing.length > 0 && <div><Icon name="warning" /> ต้องแก้ก่อนลง: {pv.missing.join(" · ")}</div>}
@@ -194,9 +205,32 @@ export function ShopeeCreatePreviewEditor({ parentId, canEdit, onLoaded }: {
             {canEdit && data.platform_id && <div className="mt-1.5 max-w-md"><PlatformCategoryPicker platformId={data.platform_id} placeholder="เลือกหมวด Shopee เอง (พิมพ์ค้น เช่น กระเป๋า / wallet)" onPick={(label) => void patch({ category_path: label }, "บันทึกหมวดแล้ว")} /></div>}
           </div>
         </div>
+        <ShopAccountLine account={data.shop_account} platformName="Shopee" />
         <div className="grid gap-x-3 gap-y-1 py-2 sm:grid-cols-[7rem_minmax(0,1fr)]">
-          <span className="text-xs text-slate-500">แบรนด์</span>
-          <div><div className={`text-sm ${pv.brand.id ? "text-slate-800" : "text-amber-700"}`}>{pv.brand.id ? pv.brand.name : "ไม่มีแบรนด์"}</div><div className="mt-0.5 text-[11px] text-slate-400">มาจาก: {pv.brand.src}</div></div>
+          <span className="text-xs text-slate-500">{t("แบรนด์", "Brand")}</span>
+          {(() => {
+            // ช่องแบรนด์กลาง · ข้อ 4: Shopee เคยปัด (จดต่อหมวด หรือครั้งล่าสุดโดนปัด) = ป้ายเหลือง
+            const la = data.last_attempt;
+            const lastRejected = !!la && la.status === "failed" && isShopeeBrandInvalid(la.error) && pv.brand.id > 0;
+            const warning = pv.brand.rejected ? t(`Shopee เคยปัดแบรนด์ "${pv.brand.rejected}" ในหมวดนี้ — ระบบใส่ "ไม่มีแบรนด์" ให้แล้ว`, `Shopee rejected "${pv.brand.rejected}" in this category before — sending "No brand"`)
+              : lastRejected ? t(`ครั้งล่าสุด Shopee ปัดแบรนด์ "${pv.brand.name}" — ลองไม่มีแบรนด์ หรือเลือกแบรนด์อื่นจากรายชื่อ`, `Shopee rejected "${pv.brand.name}" last time — try no brand or pick another brand`)
+              : pv.brand.warning;
+            return (
+              <ShopBrandEditor value={pv.brand.name} noBrand={pv.brand.id === 0} src={pv.brand.src} mode={pv.brand.mode} canEdit={canEdit} saving={saving}
+                autoTitle={t("หาชื่อแบรนด์ในรายชื่อแบรนด์ที่หมวดนี้รับ → แบรนด์ของสินค้าแบบบนร้าน → ไม่มีแบรนด์", "Look the brand up in this category's brand list → template item's brand → no brand")}
+                onAuto={() => void dropExtra(["shopee_brand"], t("แบรนด์กลับไปอัตโนมัติแล้ว", "Brand set back to auto"))}
+                onNone={() => void patchExtra({ shopee_brand: SHOPEE_BRAND_NONE }, t("ตั้งเป็นไม่มีแบรนด์แล้ว", "Set to no brand"))}
+                pick={pv.brand.options ? {
+                  options: pv.brand.options.map((o) => ({ value: String(o.id), label: o.name })),
+                  current: pv.brand.mode === "pick" ? String(pv.brand.id) : null,
+                  placeholder: t("เลือกจากแบรนด์ที่ Shopee รับในหมวดนี้…", "Pick from brands Shopee accepts here…"),
+                  emptyText: pv.category.id ? t("หมวดนี้ไม่มีแบรนด์ที่ชื่อตรงกับสินค้า", "No matching brand in this category") : undefined,
+                  onPick: (v) => { const o = pv.brand.options?.find((x) => String(x.id) === v); if (o) void patchExtra({ shopee_brand: { id: o.id, name: o.name } }, t(`ตั้งแบรนด์เป็น ${o.name} แล้ว`, `Brand set to ${o.name}`)); },
+                } : undefined}
+                warning={warning}
+                hint={t("อยากใช้แบรนด์จริงแต่ไม่อยู่ในรายชื่อ: ลงทะเบียนแบรนด์ในหมวดนี้ที่ Shopee Seller Centre ก่อน · ตั้งที่นี่เปลี่ยนแค่ร่าง Shopee แบรนด์ใน ERP ไม่เปลี่ยน", "To use a real brand that isn't listed, register it for this category in Shopee Seller Centre first. This only changes the Shopee draft; the ERP brand stays the same.")} />
+            );
+          })()}
         </div>
         <div className="grid gap-x-3 gap-y-1 py-2 sm:grid-cols-[7rem_minmax(0,1fr)]">
           <span className="text-xs text-slate-500">รายละเอียด</span>
@@ -364,7 +398,8 @@ export function ShopeeCreatePreviewEditor({ parentId, canEdit, onLoaded }: {
   );
 }
 
-function LastAttemptBox({ a }: { a: LastAttempt }) {
+function LastAttemptBox({ a, onRetryNoBrand, saving }: { a: LastAttempt; /** โดนปัดเพราะแบรนด์ = ปุ่มตั้งร่างไม่มีแบรนด์ (ไม่ส่งเอง) */ onRetryNoBrand?: () => void; saving?: boolean }) {
+  const t = useT();
   const when = thDateTime(a.at);
   if (a.status === "tier_failed") {
     return (
@@ -386,6 +421,13 @@ function LastAttemptBox({ a }: { a: LastAttempt }) {
       <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
         <div className="font-medium"><Icon name="warning" /> ครั้งล่าสุดที่กดลง{when ? ` (${when})` : ""}: ไม่สำเร็จ</div>
         {a.error && <div className="mt-0.5">{a.error}</div>}
+        {onRetryNoBrand && (
+          <div className="mt-1.5 flex flex-wrap items-center gap-2">
+            <button type="button" disabled={saving} onClick={onRetryNoBrand}
+              className="inline-flex h-7 items-center gap-1 rounded-md border border-rose-300 bg-white px-2 text-xs text-rose-700 hover:bg-rose-100 disabled:opacity-50"><Icon name="refresh" /> {t("ส่งใหม่แบบไม่มีแบรนด์", "Retry without a brand")}</button>
+            <span className="text-[11px] text-rose-700/80">{t("ตั้งร่างเป็นไม่มีแบรนด์ แล้วกดลงใหม่ตามขั้นตอนเดิม (ยังไม่ส่งจนกว่าจะกดยืนยัน)", "Sets the draft to no brand; then list again as usual (nothing is sent until you confirm)")}</span>
+          </div>
+        )}
       </div>
     );
   }

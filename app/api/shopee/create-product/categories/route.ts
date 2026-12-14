@@ -16,6 +16,7 @@ import { LIVE_LISTING_OR } from "@/lib/platform-listing-health";
 import type { ShopeeBulkCategoryRow } from "@/lib/shopee-create-plan";
 import { shopeeCategoryCandidates } from "../load";
 import { getPlatformId, shopeeTokenOrReason } from "../../shared";
+import { loadShopHostBrands, shopBrandIdFor } from "@/lib/shop-host-brand";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -44,10 +45,11 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const platformId = await getPlatformId(admin, "shopee");
   if (!platformId) return NextResponse.json({ rows: [], platform_id: null, error: "ยังไม่มีแพลตฟอร์ม Shopee" } satisfies Resp, { status: 400, headers: NO_STORE });
 
-  const [items, { data: brands }, { data: onShop }] = await Promise.all([
+  const [items, { data: brands }, { data: onShop }, hosts] = await Promise.all([
     loadListingContexts(admin, ids, platformId),
     admin.from("parent_skus_v2").select("id, brand_id").in("id", ids),
     admin.from("platform_catalog_listings").select("matched_parent_sku_id, external_product_id").eq("platform_id", platformId).in("matched_parent_sku_id", ids).or(LIVE_LISTING_OR),
+    loadShopHostBrands(admin),   // ขายผ่านร้านของแบรนด์อื่น (lib/shop-host-brand)
   ]);
   const brandOf = new Map(((brands ?? []) as { id: string; brand_id: string | null }[]).map((b) => [b.id, b.brand_id]));
   const shopOf = new Map(((onShop ?? []) as { matched_parent_sku_id: string; external_product_id: string | null }[]).map((l) => [l.matched_parent_sku_id, str(l.external_product_id) || "?"]));
@@ -62,7 +64,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     const p = it.parent;
     const d = it.draft as Record<string, unknown> | null;
     const name = (str(d?.title) || str(p.name_platform) || str(p.name_th)).replace(/\s+/g, " ");
-    const brandId = brandOf.get(p.id) ?? null;
+    const brandId = shopBrandIdFor(hosts, brandOf.get(p.id) ?? null, "shopee");
     const tok = brandId ? await tokenOf(brandId) : "สินค้ายังไม่มีแบรนด์";
     const candidates = await shopeeCategoryCandidates(admin, {
       platformId, token: typeof tok === "string" ? null : tok, name, draftPath: str(d?.category_path) || null, mappedCategory: it.platformCategory || null,

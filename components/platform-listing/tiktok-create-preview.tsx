@@ -15,6 +15,8 @@ import { apiFetch } from "@/lib/api";
 import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
 import { ErrorState, LoadingState } from "@/components/state-views";
+import { ShopAccountLine } from "@/components/platform-listing/shop-brand-editor";
+import type { ShopAccount } from "@/lib/shop-host-brand";
 import { PlatformCategoryPicker } from "@/components/platform-category-picker";
 import { ListingImageGrid, ListingImagePicker, listingImgSrc, useSystemImages } from "@/components/platform-catalog/listing-images";
 import { noteToText } from "@/lib/rich-note";
@@ -32,7 +34,7 @@ import { ListingAttrsPanel } from "@/components/platform-catalog/listing-attrs-p
 import { attrsByName } from "@/lib/listing-attr-panel";
 
 type LastAttempt = { status: string | null; at: string | null; error: string | null; product_id: string | null };
-type Resp = { preview: TtsCreatePreview | null; blockers?: string[]; live?: boolean; mode?: "draft"; platform_id?: string; brand_id?: string | null; last_attempt?: LastAttempt | null; error: string | null };
+type Resp = { preview: TtsCreatePreview | null; blockers?: string[]; live?: boolean; mode?: "draft"; platform_id?: string; brand_id?: string | null; shop_account?: ShopAccount; last_attempt?: LastAttempt | null; error: string | null };
 const thDateTime = (iso: string | null) => { if (!iso) return ""; const d = new Date(iso); return Number.isNaN(d.getTime()) ? "" : d.toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); };
 type EditKey = "name" | "desc" | "weight" | null;
 const baht = (n: number | null) => (n == null ? "—" : n.toLocaleString("th-TH"));
@@ -156,6 +158,7 @@ export function TiktokCreatePreviewEditor({ parentId, canEdit, onLoaded }: {
             <div className="mt-0.5 text-[11px] text-slate-400">มาจาก: {pv.category.src}</div>
           </div>
         </div>
+        <ShopAccountLine account={data.shop_account} platformName="TikTok" />
         <div className="grid gap-x-3 gap-y-1 py-2 sm:grid-cols-[7rem_minmax(0,1fr)]">
           <span className="text-xs text-slate-500">แบรนด์</span>
           <div><div className="text-sm text-slate-800">{pv.brand.name ?? <span className="text-slate-400">ไม่ใส่</span>}</div><div className="mt-0.5 text-[11px] text-slate-400">มาจาก: {pv.brand.src}</div></div>

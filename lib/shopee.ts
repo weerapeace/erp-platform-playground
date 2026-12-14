@@ -697,6 +697,35 @@ export async function shopeeGetCategoryLimit(accessToken: string, shopId: string
   return val;
 }
 
+/**
+ * v2.product.get_brand_list — แบรนด์ที่ Shopee รับในหมวดนี้ (status 1 = ใช้ได้) · ดึงทีละ 100 สูงสุด maxPages หน้า · แคช 6 ชม.
+ * complete = false → ยังมีหน้าต่อ (รายชื่อไม่ครบ: "เจอ = รับ" ใช้ได้ แต่ "ไม่เจอ" สรุปไม่ได้)
+ * เจ้าของเลือก 2026-12-14 (ข้อ E): รู้ก่อนส่งว่าหมวดรับแบรนด์ไหม แทนการโดนปัด "The brand is invalid"
+ */
+export type ShopeeBrandList = { brands: { id: number; name: string }[]; complete: boolean };
+const brandListCache = new Map<string, { at: number; val: ShopeeBrandList }>();
+export async function shopeeGetBrandList(accessToken: string, shopId: string | number, categoryId: string, maxPages = 10): Promise<ShopeeBrandList> {
+  const key = `${shopId}:${categoryId}`;
+  const hit = brandListCache.get(key);
+  if (hit && Date.now() - hit.at < 6 * 3600_000) return hit.val;
+  const brands: { id: number; name: string }[] = [];
+  let offset = 0, complete = false;
+  for (let i = 0; i < maxPages; i++) {
+    const r = respOf(await shopeeFetch("/api/v2/product/get_brand_list", { accessToken, shopId, query: { category_id: categoryId, status: 1, offset, page_size: 100, language: "th" } }));
+    for (const b of arr(r.brand_list).map(obj)) {
+      const id = Number(b?.brand_id); const name = String(b?.original_brand_name ?? b?.display_brand_name ?? "").trim();
+      if (Number.isFinite(id) && id > 0 && name) brands.push({ id, name });
+    }
+    if (r.has_next_page !== true) { complete = true; break; }
+    const next = Number(r.next_offset);
+    if (!Number.isFinite(next) || next <= offset) { complete = true; break; }
+    offset = next;
+  }
+  const val = { brands, complete };
+  brandListCache.set(key, { at: Date.now(), val });
+  return val;
+}
+
 /** v2.product.get_attribute_tree (ภาษาไทย) → ช่องคุณลักษณะของหมวด (ดิบ · แปลงด้วย shopeeAttrFieldsOf) */
 export async function shopeeGetAttributeTree(accessToken: string, shopId: string | number, categoryId: string): Promise<Obj[]> {
   const r = respOf(await shopeeFetch("/api/v2/product/get_attribute_tree", { accessToken, shopId, query: { category_id_list: categoryId, language: "th" } }));

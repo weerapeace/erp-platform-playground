@@ -13,9 +13,10 @@ import { loadParentComputedTexts } from "@/lib/spec-export-server";
 import { loadDescriptionImageKeys } from "@/lib/description-images";
 import { loadFieldHistoryValues } from "@/lib/field-history";
 import { SHOP_BRAND_NAMES_KEY, shopBrandNamesOf } from "@/lib/shop-brand-names";
-import { shopeeCategoryRecommend, shopeeErrorText, shopeeGetAttributeTree, shopeeGetCategoryLimit, shopeeGetChannelList, shopeeGetItemBaseInfo } from "@/lib/shopee";
+import { shopeeCategoryRecommend, shopeeErrorText, shopeeGetAttributeTree, shopeeGetBrandList, shopeeGetCategoryLimit, shopeeGetChannelList, shopeeGetItemBaseInfo, type ShopeeBrandList } from "@/lib/shopee";
+import { resolveShopAccount, type ShopAccount } from "@/lib/shop-host-brand";
 import {
-  planShopeeCreate, shopeeAttrFieldsOf, shopeeCategoryIdOf, shopeeChannelsOf, shopeeCreateLimitsOf, shopeePickCategory, shopeeTemplateOf, shopeeUniqueCategories,
+  SHOPEE_BRAND_REJECTS_KEY, planShopeeCreate, shopeeAttrFieldsOf, shopeeBrandRejectsOf, shopeeCategoryIdOf, shopeeChannelsOf, shopeeCreateLimitsOf, shopeePickCategory, shopeeTemplateOf, shopeeUniqueCategories,
   type ShopeeCategoryPick, type ShopeeChannel, type ShopeeCreatePreview, type ShopeeCreateSku, type ShopeeTemplate,
 } from "@/lib/shopee-create-plan";
 import type { TtsAttrField } from "@/lib/tiktok-attrs";
@@ -41,7 +42,12 @@ export type ShopeeCreateLoad =
   | { ok: false; status: number; error: string }
   | {
       ok: true; preview: ShopeeCreatePreview; payload: { add_item: Record<string, unknown>; tier: Record<string, unknown> | null }; blockers: string[];
-      lastAttempt: ShopeeLastAttempt | null; platformId: string; brandId: string | null; token: { accessToken: string; shopId: string } | null;
+      lastAttempt: ShopeeLastAttempt | null; platformId: string;
+      /** แบรนด์เจ้าของบัญชีร้าน (ขายผ่านร้านของแบรนด์อื่นได้ · lib/shop-host-brand) — ใช้กับกุญแจร้าน/ค่าเริ่มต้นของร้าน/บันทึกสินค้าบนร้าน */
+      brandId: string | null;
+      /** แบรนด์ของสินค้าในระบบ */
+      productBrandId: string | null; shopAccount: ShopAccount;
+      token: { accessToken: string; shopId: string } | null;
     };
 
 /** หมวด Shopee ที่สินค้าประเภทเดียวกัน (หมวดสินค้าในระบบ) บนร้านใช้มากสุด → [{id, n}] เรียงมากไปน้อย */
@@ -101,7 +107,10 @@ export async function loadShopeeCreate(admin: SupabaseClient, parentId: string, 
   if (!it) return { ok: false, status: 400, error: "ไม่พบสินค้า" };
   const { data: pRow } = await admin.from("parent_skus_v2").select("brand_id, description, platform_description, weight_g, warranty, size_length_cm, size_thickness_cm, size_height_cm").eq("id", parentId).maybeSingle();
   const pr = (pRow ?? {}) as Row;
-  const brandId = str(pr.brand_id) || null;
+  const productBrandId = str(pr.brand_id) || null;
+  // บัญชีร้านที่ใช้ = แบรนด์ตัวเอง หรือร้านของแบรนด์อื่นที่ตั้งไว้ (หน้าแบรนด์ "ขายผ่านร้านของแบรนด์" · lib/shop-host-brand · เจ้าของสั่ง 2026-12-14)
+  const shopAccount = await resolveShopAccount(admin, { productBrandId, shop: "shopee", platformId });
+  const brandId = shopAccount.brand_id;
   // ค่าเริ่มต้นช่องคุณลักษณะของร้าน (ไม่เคยตั้ง = ค่าเริ่มต้นของระบบ) — ดึงคู่กับกุญแจร้าน
   //   ค่าตั้งร้าน 2 ตัวนี้: คนเปิดดูเอง = อ่านสดเสมอ (เพิ่งแก้ต้องเห็นทันที) · รอบตรวจอัตโนมัติ (ไม่มีผู้ใช้) = จำ 60 วิ (lib/server-memo · เดิมถามตัวเดิมทุกสินค้า)
   const readCfg = (key: string): Promise<{ data: Row | null; error: unknown }> => {
@@ -112,9 +121,12 @@ export async function loadShopeeCreate(admin: SupabaseClient, parentId: string, 
     ? readCfg(listingAttrDefaultsKey("shopee", brandId)).then((r) => attrRulesOf((r.data as Row | null)?.value), () => null)
     : Promise.resolve(null);
   // ชื่อแบรนด์บน Shopee ที่ตั้งไว้ต่อแบรนด์ (lib/shop-brand-names · ป๊อป "ชื่อบนร้าน" หน้าแบรนด์) — ใช้หาสินค้าแบบที่แบรนด์ตรง (Shopee ต้องรหัสแบรนด์จากสินค้าแบบ) · ไม่ตั้ง = ชื่อแบรนด์ ERP
-  const brandSetP: Promise<string | null> = brandId
-    ? readCfg(SHOP_BRAND_NAMES_KEY).then((r) => shopBrandNamesOf((r.data as Row | null)?.value)[brandId]?.shopee ?? null, () => null)
+  //   ตั้งต่อแบรนด์ของสินค้า (ไม่ใช่แบรนด์เจ้าของร้าน)
+  const brandSetP: Promise<string | null> = productBrandId
+    ? readCfg(SHOP_BRAND_NAMES_KEY).then((r) => shopBrandNamesOf((r.data as Row | null)?.value)[productBrandId]?.shopee ?? null, () => null)
     : Promise.resolve(null);
+  // ข้อ F: หมวดที่ Shopee เคยปัดแบรนด์ (จดตอนลงไม่สำเร็จ "brand is invalid" · ./run)
+  const rejectsP = readCfg(SHOPEE_BRAND_REJECTS_KEY).then((r) => shopeeBrandRejectsOf((r.data as Row | null)?.value), () => ({}) as ReturnType<typeof shopeeBrandRejectsOf>);
   // Platform Description ที่ Parent SKU โชว์ (คำนวณสด — คอลัมน์เป็นค่าเก่า) + รูป Description · พลาด = ใช้ค่าเดิม (ไม่ล้มทั้งหน้า)
   const liveDescP = loadParentComputedTexts(admin, [parentId], "platform_description").then((m) => m[parentId]?.th ?? null, (e) => { console.warn("[shopee create] platform description", (e as Error).message); return null; });
   const descImgsP = loadDescriptionImageKeys(admin, [parentId]).then((m) => m[parentId] ?? [], (e) => { console.warn("[shopee create] desc images", (e as Error).message); return [] as string[]; });
@@ -137,7 +149,7 @@ export async function loadShopeeCreate(admin: SupabaseClient, parentId: string, 
   if (!brandId) blockers.push("สินค้ายังไม่มีแบรนด์ (กุญแจ Shopee ผูกกับแบรนด์)");
   else {
     const tok = await shopeeTokenOrReason(admin, brandId, platformId, userId);
-    if (!tok.ok) blockers.push(`แบรนด์นี้ยังเชื่อม Shopee ไม่ได้: ${tok.reason}`);
+    if (!tok.ok) blockers.push(shopAccount.via_host ? `ร้านของ ${shopAccount.brand_name ?? "แบรนด์ที่ตั้งไว้"} เชื่อม Shopee ไม่ได้: ${tok.reason}` : `แบรนด์นี้ยังเชื่อม Shopee ไม่ได้: ${tok.reason} · ถ้าขายในร้านของแบรนด์อื่น ตั้ง "ขายผ่านร้านของแบรนด์" ที่หน้าแบรนด์`);
     else token = { accessToken: tok.accessToken, shopId: tok.shopId };
   }
 
@@ -154,6 +166,7 @@ export async function loadShopeeCreate(admin: SupabaseClient, parentId: string, 
   let attrFields: TtsAttrField[] | null = null;
   let template: ShopeeTemplate | null = null;
   let channels: ShopeeChannel[] | null = null;
+  let brandList: ShopeeBrandList | null = null;
   if (token) {
     const tk = token;
     // ขนส่งของร้าน (ติ๊กเปิด/ปิดได้ในหน้าดูก่อนส่ง) · แคช 10 นาที · ดึงไม่ได้ = ใช้ของสินค้าแบบอย่างเดียว
@@ -162,14 +175,14 @@ export async function loadShopeeCreate(admin: SupabaseClient, parentId: string, 
     const t = token;
     const catId = category?.id ?? null;
     const brandName = brandSet ?? (p.brand_name ? String(p.brand_name) : "");
-    const tplQuery = (withCat: boolean) => {
+    const tplQuery = (withCat: boolean, withBrand = true) => {
       let q = admin.from("platform_catalog_listings").select("external_product_id").eq("platform_id", platformId).eq("status", "normal").not("external_product_id", "is", null);
       if (brandId) q = q.eq("brand_id", brandId);
-      if (brandName) q = q.ilike("raw->shopee->>brand", `${brandName.replace(/[%_]/g, "")}%`);
+      if (brandName && withBrand) q = q.ilike("raw->shopee->>brand", `${brandName.replace(/[%_]/g, "")}%`);
       if (withCat && catId) q = q.eq("raw->shopee->>category_id", catId);
       return q.order("last_imported_at", { ascending: false, nullsFirst: false }).limit(1);
     };
-    const [lim, tree, tplId] = await Promise.all([
+    const [lim, tree, tplId, bl] = await Promise.all([
       catId ? shopeeGetCategoryLimit(t.accessToken, t.shopId, catId) : Promise.resolve(null),
       catId ? cached(`tree:${t.shopId}:${catId}`, () => shopeeGetAttributeTree(t.accessToken, t.shopId, catId)).catch((e) => { console.warn(`[shopee create] ช่องของหมวดไม่ได้: ${shopeeErrorText(e)}`); return null; }) : Promise.resolve(null),
       // สินค้าแบบ = รายการบนร้านล่าสุดที่แบรนด์/หมวดตรง — จำในเครื่อง 10 นาทีต่อ (แบรนด์ × ชื่อแบรนด์ × หมวด)
@@ -181,9 +194,18 @@ export async function loadShopeeCreate(admin: SupabaseClient, parentId: string, 
         }
         const r2 = await tplQuery(false); if (r2.error) throw r2.error;
         const b = (r2.data ?? []) as Row[];
-        return b[0] ? str(b[0].external_product_id) : null;
+        if (b[0]) return str(b[0].external_product_id);
+        // ร้านนี้ยังไม่มีสินค้าแบรนด์นี้ (เช่น แบรนด์ที่ขายผ่านร้านของแบรนด์อื่น) → ใช้สินค้าในร้านหมวดเดียวกัน/ตัวล่าสุด เป็นแบบขนส่ง (แบรนด์ไม่ตรง = ไม่ใช้แบรนด์ของมัน)
+        if (brandName) {
+          if (catId) { const r3 = await tplQuery(true, false); const c = (r3.data ?? []) as Row[]; if (c[0]) return str(c[0].external_product_id); }
+          const r4 = await tplQuery(false, false); const e = (r4.data ?? []) as Row[]; if (e[0]) return str(e[0].external_product_id);
+        }
+        return null;
       }).catch(() => null),
+      // ข้อ E: แบรนด์ที่ Shopee รับในหมวดนี้ (แคช 6 ชม.) · ดึงไม่ได้ = ใช้กติกาเดิม (สินค้าแบบ)
+      catId ? shopeeGetBrandList(t.accessToken, t.shopId, catId).catch((e) => { console.warn(`[shopee create] รายชื่อแบรนด์ของหมวดไม่ได้: ${shopeeErrorText(e)}`); return null; }) : Promise.resolve(null),
     ]);
+    brandList = bl;
     limitsRaw = lim;
     attrFields = tree ? shopeeAttrFieldsOf(tree) : null;
     if (tplId) {
@@ -195,7 +217,7 @@ export async function loadShopeeCreate(admin: SupabaseClient, parentId: string, 
   }
 
   const exOnShop = ((onShop ?? []) as Row[])[0];
-  const [attrRules, liveDesc, descImgs, descHist, nameHist] = await Promise.all([rulesP, liveDescP, descImgsP, descHistP, nameHistP]);
+  const [attrRules, liveDesc, descImgs, descHist, nameHist, rejects] = await Promise.all([rulesP, liveDescP, descImgsP, descHistP, nameHistP, rejectsP]);
   // รูปในรายละเอียด: ชุดที่เลือกไว้ในร่าง Lazada (ข้อ 3) + ความกว้างรูปจากคลังรูป (ข้อ 2 เตือนรูปไม่คม) — พลาด = ไม่มีปุ่ม/ไม่เตือน
   const [lazadaDescImages, imageWidths] = await Promise.all([
     (async () => {
@@ -228,10 +250,11 @@ export async function loadShopeeCreate(admin: SupabaseClient, parentId: string, 
     })),
     draft, category, candidates, galleryKeys: it.images.map((x) => x.key), galleryCoreCount: it.images.filter((x) => !/^(สี |SKU )/.test(x.source)).length, attrFields, limits: shopeeCreateLimitsOf(limitsRaw), template, channels,
     onShop: exOnShop ? str(exOnShop.external_product_id) : null, attrRules, lazadaDescImages, imageWidths,
+    brandList, rejectedBrandIds: category?.id ? Object.keys(rejects[category.id] ?? {}).map(Number) : [], brandNames: [p.brand_name],
   });
   if (preview.on_shop) blockers.push(`มีบน Shopee แล้ว (#${preview.on_shop}) — ไม่สร้างซ้ำ`);
   const lastAttempt: ShopeeLastAttempt | null = d && (d.last_sync_status || d.platform_product_id)
     ? { status: str(d.last_sync_status) || null, at: str(d.last_synced_at) || null, error: str(d.last_error) || null, product_id: str(d.platform_product_id) || null }
     : null;
-  return { ok: true, preview, payload, blockers, lastAttempt, platformId, brandId, token };
+  return { ok: true, preview, payload, blockers, lastAttempt, platformId, brandId, productBrandId, shopAccount, token };
 }

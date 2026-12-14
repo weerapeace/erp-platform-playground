@@ -17,6 +17,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
 import { type ShopeeCreatePreview } from "@/lib/shopee-create-plan";
+import type { ShopAccount } from "@/lib/shop-host-brand";
 import { creatorOf } from "@/lib/platform-create-registry";
 import { loadShopeeCreate, type ShopeeLastAttempt } from "./load";
 import { runShopeeCreate } from "./run";
@@ -26,7 +27,7 @@ export const revalidate = 0;
 export const maxDuration = 60;
 
 const NO_STORE = { "Cache-Control": "no-store" };
-type Resp = { preview: ShopeeCreatePreview | null; blockers?: string[]; live?: boolean; platform_id?: string; brand_id?: string | null; last_attempt?: ShopeeLastAttempt | null; error: string | null };
+type Resp = { preview: ShopeeCreatePreview | null; blockers?: string[]; live?: boolean; platform_id?: string; brand_id?: string | null; shop_account?: ShopAccount; last_attempt?: ShopeeLastAttempt | null; error: string | null };
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const denied = await guardApi(request, "products.platforms.view"); if (denied) return denied;
@@ -35,7 +36,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const { data: { user } } = await supabaseFromRequest(request).auth.getUser();
   const r = await loadShopeeCreate(supabaseAdmin(), parentId, user?.id ?? null);
   if (!r.ok) return NextResponse.json({ preview: null, error: r.error } satisfies Resp, { status: r.status, headers: NO_STORE });
-  return NextResponse.json({ preview: r.preview, blockers: r.blockers, live: !!creatorOf("shopee")?.live, platform_id: r.platformId, brand_id: r.brandId, last_attempt: r.lastAttempt, error: null } satisfies Resp, { headers: NO_STORE });
+  return NextResponse.json({ preview: r.preview, blockers: r.blockers, live: !!creatorOf("shopee")?.live, platform_id: r.platformId, brand_id: r.brandId, shop_account: r.shopAccount, last_attempt: r.lastAttempt, error: null } satisfies Resp, { headers: NO_STORE });
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {

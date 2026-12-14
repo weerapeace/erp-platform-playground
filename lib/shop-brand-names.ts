@@ -123,14 +123,14 @@ export function resolveShopBrand(input: {
  * โหลดข้อมูลสำหรับเลือกชื่อ (ชื่อแบรนด์ ERP · ค่าที่ตั้งไว้ · ชื่อที่สินค้าเดิมบนร้านใช้) — พลาดข้อไหน = ข้ามข้อนั้น (ไม่ล้มหน้า)
  * learnPath = ช่อง jsonb ของชื่อแบรนด์ใน platform_catalog_listings.raw ของร้านนั้น (ไม่ส่ง = ไม่เรียน)
  */
-export async function loadShopBrandSetting(admin: SupabaseClient, args: { shop: BrandShop; brandId: string | null; platformId?: string | null; learnPath?: string | null }): Promise<{ erpName: string | null; setting: string | null; learned: string | null; learnedCount: number }> {
+export async function loadShopBrandSetting(admin: SupabaseClient, args: { shop: BrandShop; brandId: string | null; platformId?: string | null; learnPath?: string | null; /** แบรนด์เจ้าของบัญชีร้าน (ขายผ่านร้านของแบรนด์อื่น · lib/shop-host-brand) — เรียนชื่อจากสินค้าในร้านนี้ · ไม่ส่ง = brandId */ learnBrandId?: string | null }): Promise<{ erpName: string | null; setting: string | null; learned: string | null; learnedCount: number }> {
   if (!args.brandId) return { erpName: null, setting: null, learned: null, learnedCount: 0 };
   const brandId = args.brandId;
   const nameP = Promise.resolve(admin.from("brands").select("name").eq("id", brandId).maybeSingle()).then((r) => str((r.data as { name?: unknown } | null)?.name) || null, () => null);
   const settingP = Promise.resolve(admin.from("ui_config").select("value").eq("key", SHOP_BRAND_NAMES_KEY).maybeSingle())
     .then((r) => shopBrandNamesOf((r.data as { value?: unknown } | null)?.value)[brandId]?.[args.shop] ?? null, () => null);
   const learnP = args.platformId && args.learnPath
-    ? Promise.resolve(admin.from("platform_catalog_listings").select(`b:${args.learnPath}`).eq("platform_id", args.platformId).eq("brand_id", brandId).order("updated_at", { ascending: false }).limit(300))
+    ? Promise.resolve(admin.from("platform_catalog_listings").select(`b:${args.learnPath}`).eq("platform_id", args.platformId).eq("brand_id", args.learnBrandId || brandId).order("updated_at", { ascending: false }).limit(300))
       .then((r) => ((r.data ?? []) as unknown as { b: unknown }[]).map((x) => x.b), () => [] as unknown[])
     : Promise.resolve([] as unknown[]);
   const [erpName, setting, learnedRaw] = await Promise.all([nameP, settingP, learnP]);
