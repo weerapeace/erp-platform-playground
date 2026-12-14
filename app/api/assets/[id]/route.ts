@@ -36,6 +36,9 @@ export async function GET(request: NextRequest, ctx: { params: Promise<{ id: str
 }
 
 // ---- PATCH ----
+/** ประเภทที่ผู้ใช้เปลี่ยนเองได้ — ประเภทอื่น (odoo_product/sample/content ฯลฯ) มาจากระบบ ห้ามเปลี่ยน */
+const CHANGEABLE_SOURCES = ["upload", "artwork", "print"] as const;
+
 export async function PATCH(request: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   const denied = await guardApi(request, "assets.edit");
   if (denied) return denied;
@@ -46,6 +49,7 @@ export async function PATCH(request: NextRequest, ctx: { params: Promise<{ id: s
     collection_ids?: string[]; tags?: string[]; restore?: boolean;
     master_path?: string | null; master_url?: string | null; artwork_type?: string | null; keywords?: string | null;
     sizes?: AssetSize[]; parent_sku_codes?: string[]; artwork_types?: string[]; print_type?: string | null; print_items?: unknown;
+    source?: string; full_file?: boolean;
   };
   try { body = await request.json(); } catch { return NextResponse.json({ error: "invalid JSON" }, { status: 400 }); }
 
@@ -79,6 +83,25 @@ export async function PATCH(request: NextRequest, ctx: { params: Promise<{ id: s
   if (body.sizes !== undefined)            patch.sizes = normalizeSizes(body.sizes);
   if (body.parent_sku_codes !== undefined) patch.parent_sku_codes = normalizeCodes(body.parent_sku_codes);
   if (body.print_items !== undefined)      patch.print_items = normalizePrintItems(body.print_items);
+  if (body.full_file !== undefined)        patch.full_file = !!body.full_file;
+  // เปลี่ยนประเภทไฟล์ (รูปทั่วไป / Artwork / ไฟล์พิมพ์) — ย้อนได้ด้วยการเปลี่ยนกลับ · จดประวัติจากอะไรเป็นอะไร
+  if (body.source !== undefined) {
+    const next = String(body.source);
+    if (!CHANGEABLE_SOURCES.includes(next as (typeof CHANGEABLE_SOURCES)[number]))
+      return NextResponse.json({ error: "ประเภทไฟล์ไม่ถูกต้อง" }, { status: 400 });
+    const { data: cur } = await admin.from("assets").select("source, asset_type").eq("id", id).maybeSingle();
+    if (!cur) return NextResponse.json({ error: "ไม่พบไฟล์" }, { status: 404 });
+    if (cur.source !== next) {
+      if (!CHANGEABLE_SOURCES.includes(String(cur.source) as (typeof CHANGEABLE_SOURCES)[number]))
+        return NextResponse.json({ error: "ไฟล์ประเภทนี้เปลี่ยนไม่ได้" }, { status: 400 });
+      // Artwork/ไฟล์พิมพ์ ต้องเป็นรูป (ไฟล์พิมพ์ PDF/EPS/AI อยู่ Drive — lib/print-file-policy)
+      if (next !== "upload" && cur.asset_type !== "image")
+        return NextResponse.json({ error: "เปลี่ยนเป็น Artwork / ไฟล์พิมพ์ได้เฉพาะไฟล์รูป" }, { status: 400 });
+      patch.source = next;
+      // รูปทั่วไปเป็นไฟล์จริงขนาดเต็มเสมอ → ย้ายไป Artwork/พิมพ์ก็ยังเป็นไฟล์จริง
+      if (cur.source === "upload" && body.full_file === undefined) patch.full_file = true;
+    }
+  }
 
   // ค่าเดิมไว้จด "จากอะไรเป็นอะไร" ในประวัติ (ช่องที่แก้ + อัลบั้มเป็นชื่อ)
   const patchKeys = Object.keys(patch).filter((k) => k !== "updated_at");

@@ -7,7 +7,8 @@ import { createPortal } from "react-dom";
 import { Icon } from "@/components/icon";
 
 export type AssetActionKey = "add" | "move_to" | "new_sub" | "remove" | "tag" | "edit" | "drive_folder" | "same_folder" | "trash" | "resize"
-  | "split";   // ✂️ แยกชิ้นไฟล์ที่เลือก (components/asset-library/split-actions)
+  | "split"   // ✂️ แยกชิ้นไฟล์ที่เลือก (components/asset-library/split-actions)
+  | "kind";   // เปลี่ยนประเภท รูปทั่วไป / Artwork / ไฟล์พิมพ์ (upload-type-chooser)
 export type AssetActionItem = { key: AssetActionKey; label: string; icon: string; tone?: "warn" | "danger" } | "sep";
 
 export function AssetActionList({ items, onPick }: { items: AssetActionItem[]; onPick: (k: AssetActionKey) => void }) {

@@ -35,6 +35,7 @@ import { type LookupItem, isImage, driveFolderNameOf, commonNameSeed } from "./a
 import { BigFileFilter, applySizeFilter, NO_SIZE_FILTER, type SizeFilter } from "./resize-tools";
 import { AssetCard } from "./asset-card";
 import { Icon } from "@/components/icon";
+import { type UploadKind, isUploadKind, changeAssetKind, UploadTypeChooser } from "./upload-type-chooser";
 import { AlbumTree, albumFullName, buildAlbumOptions } from "@/components/album-picker";
 import { AlbumRowMenu, AlbumMoveModal, AlbumTrashModal, ASSET_DRAG_TYPE, InlineSubAlbum, BulkNewAlbumModal, type AlbumAction } from "./album-tree-actions";
 import { isDesignFile } from "@/lib/vector-split";
@@ -138,6 +139,8 @@ export function AssetLibrary() {
   // ขนาดการ์ดไฟล์ (ของกลาง มุมมองการ์ดกลาง) — จำรายคน · Ctrl+ลูกกลิ้งบนการ์ด = ย่อ/ขยาย
   const gallery = useGalleryColumns("asset-library", 6);
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [kindChangeOpen, setKindChangeOpen] = useState(false);   // เปลี่ยนประเภทไฟล์ที่เลือก
+  const [dropAsk, setDropAsk] = useState<{ files: File[]; guess: UploadKind } | null>(null);   // โยนไฟล์แล้ว รอเลือกประเภท
   // null = ยังไม่เคยเปิด · เปิดแล้วคงไว้ (อัปเบื้องหลังต่อได้ · กลับมาดูผล/ย้อนทั้งชุดได้)
   const [routerOpen, setRouterOpen] = useState<boolean | null>(null);
   const canRoute = can("products.edit") && can("files.upload");
@@ -294,7 +297,7 @@ export function AssetLibrary() {
 
   useEffect(() => { const t = setTimeout(() => { void load(); }, 250); return () => clearTimeout(t); }, [load]);   // debounce กันยิงทุกคีย์
   useEffect(() => { void loadMeta(); }, [loadMeta]);
-  useRefresh(() => { void load(); void loadMeta(); });   // งานเบื้องหลัง (เพิ่ม Artwork หลายรูป) เสร็จ → รีเฟรชลิสต์
+  useRefresh(() => { void load(); void loadMeta(); setBrandReload((k) => k + 1); });   // + มุมมอง "ดูตามแบรนด์" (โหลดเอง) ให้เห็นรูปใหม่ด้วย   // งานเบื้องหลัง (เพิ่ม Artwork หลายรูป) เสร็จ → รีเฟรชลิสต์
   useEffect(() => { setSelected(new Set()); }, [type, collectionId, autoKey, tag, trash, source]);
   useEffect(() => { setAutoSelRaw(null); }, [source]);   // เปลี่ยนที่มา = กลุ่มอัตโนมัตินับใหม่ → ออกจากกลุ่มเดิม
   useEffect(() => { setArtworkType(""); setPrintType(""); }, [source]);   // เปลี่ยนหมวด → ล้างฟิลเตอร์ชนิด
@@ -441,6 +444,7 @@ export function AssetLibrary() {
   ];
   const moreItems: AssetActionItem[] = trash ? [] : [
     { key: "edit", label: t("แก้หลายรายการ", "Edit many"), icon: "i:pencil" },
+    ...(can("assets.edit") ? [{ key: "kind" as const, label: t("เปลี่ยนประเภท", "Change type"), icon: "i:arrows-exchange" }] : []),
     ...(driveOn ? [{ key: "drive_folder" as const, label: t("สร้าง Folder Drive", "Create Drive folder"), icon: "i:cloud-upload" }] : []),
     ...(driveOn ? [{ key: "same_folder" as const, label: bulkLinkBusy ? t("กำลังผูก…", "Linking…") : t("ใช้โฟลเดอร์เดียวกัน", "Use same folder"), icon: "i:paperclip" }] : []),
     ...splitBulkItem(rows.filter((r) => selected.has(r.id)), t),
@@ -463,6 +467,7 @@ export function AssetLibrary() {
     else if (k === "same_folder") { if (!bulkLinkBusy) setBulkLinkOpen(true); }
     else if (k === "trash") setBulkTrashOpen(true);
     else if (k === "resize") setResizeOpen(true);
+    else if (k === "kind") setKindChangeOpen(true);
     else if (k === "split") setSplitter({ file: null, assets: rows.filter((r) => selected.has(r.id) && canSplitAsset(r)) });
   };
   // คลิกขวาที่รูป: รูปที่ยังไม่ได้ติ๊ก = เลือกรูปนั้นรูปเดียวก่อน (แบบ Windows) · กดค้างบนมือถือ = โหมดเลือก ไม่เปิดเมนู
@@ -509,7 +514,7 @@ export function AssetLibrary() {
     } catch (e) { toast.error(e instanceof Error ? e.message : t("ใส่อัลบั้มไม่สำเร็จ", "Failed to add to album")); }
   };
 
-  const anyModalOpen = resizeOpen || bulkNewAlbumOpen || artworkAddOpen || massOpen || uploadOpen || bulkTrashOpen || bulkTagOpen || !!bulkMoveOpen || bulkEditOpen || bulkLinkOpen || bulkFolderOpen || manageTypesOpen || driveScanOpen || !!folderScan || printAddOpen || massPrintOpen || managePrintOpen || fileSortOpen;
+  const anyModalOpen = resizeOpen || bulkNewAlbumOpen || artworkAddOpen || massOpen || uploadOpen || bulkTrashOpen || bulkTagOpen || !!bulkMoveOpen || bulkEditOpen || bulkLinkOpen || bulkFolderOpen || manageTypesOpen || driveScanOpen || !!folderScan || printAddOpen || massPrintOpen || managePrintOpen || fileSortOpen || !!dropAsk || kindChangeOpen;
 
   // ── ผูกหลายรูปที่เลือกเข้าโฟลเดอร์ Drive เดียวกับรูปต้นทาง (bulk) ──
   const bulkLinkFolder = async (source: AssetRow) => {
@@ -535,18 +540,18 @@ export function AssetLibrary() {
     const imgs = Array.from(e.dataTransfer.files).filter((f) => f.type.startsWith("image/") && !isDesignFile(f));
     if (!imgs.length) return;
     e.preventDefault();
-    // อยู่ในมุมมองโฟลเดอร์เดียวกัน → เพิ่มเข้าโฟลเดอร์นั้นเลย (Artwork ผูกโฟลเดอร์ Drive เดิม)
-    if (folderFilter) {
-      setPendingTargetFolder({ id: folderFilter.id, url: `https://drive.google.com/drive/folders/${folderFilter.id}`, label: folderFilter.label });
+    // ถามประเภทก่อนเสมอ (รูปทั่วไป / Artwork / ไฟล์พิมพ์) — ค่าเริ่มต้น = ที่เลือกครั้งล่าสุด หรือเดาจากเมนู (upload-type-chooser)
+    setDropAsk({ files: imgs, guess: folderFilter || source === "artwork" ? "artwork" : source === "print" ? "print" : "upload" });
+  };
+  // เลือกประเภทแล้ว → เปิดฟอร์มของประเภทนั้น
+  const openUploadAs = (kind: UploadKind, imgs: File[]) => {
+    setDropAsk(null);
+    // อยู่ในมุมมองโฟลเดอร์ Drive เดียวกัน + เลือก Artwork → เพิ่มเข้าโฟลเดอร์นั้นเลย
+    if (kind === "artwork" && folderFilter) setPendingTargetFolder({ id: folderFilter.id, url: `https://drive.google.com/drive/folders/${folderFilter.id}`, label: folderFilter.label });
+    if (kind === "artwork") {
       if (imgs.length === 1) { setPendingFile(imgs[0]); setArtworkAddOpen(true); }
       else { setPendingFiles(imgs); setMassOpen(true); }
-      return;
-    }
-    // มุมมอง Artwork → ฟอร์ม Artwork · งานพิมพ์ → ฟอร์มงานพิมพ์ · อื่น ๆ → ฟอร์มอัปรูปธรรมดา
-    if (source === "artwork") {
-      if (imgs.length === 1) { setPendingFile(imgs[0]); setArtworkAddOpen(true); }
-      else { setPendingFiles(imgs); setMassOpen(true); }
-    } else if (source === "print") {
+    } else if (kind === "print") {
       if (imgs.length === 1) { setPendingFile(imgs[0]); setPrintAddOpen(true); }
       else { setPendingFiles(imgs); setMassPrintOpen(true); }
     } else {
@@ -561,7 +566,7 @@ export function AssetLibrary() {
       onDrop={onPageDrop}>
       {pageDrag && (
         <div className="absolute inset-2 z-40 bg-indigo-500/10 border-2 border-dashed border-indigo-400 rounded-xl flex items-center justify-center pointer-events-none">
-          <div className="bg-white px-4 py-2 rounded-lg shadow text-sm text-indigo-700 font-medium">{t("🎨 วางรูปที่นี่ → เพิ่ม Artwork · หลายรูป = เพิ่มหลายรูป", "🎨 Drop images here → add Artwork · multiple images = add several")}</div>
+          <div className="bg-white px-4 py-2 rounded-lg shadow text-sm text-indigo-700 font-medium"><span className="inline-flex items-center gap-1.5"><Icon name="upload" />{t("วางไฟล์ที่นี่ → เลือกได้ว่าเก็บเป็นรูปทั่วไป / Artwork / ไฟล์พิมพ์", "Drop files here → then choose: general image / Artwork / print file")}</span></div>
         </div>
       )}
       {/* header */}
@@ -626,24 +631,24 @@ export function AssetLibrary() {
           {source === "artwork" && (
             <button onClick={() => setMassOpen(true)}
               className="h-9 px-3 text-sm font-medium border border-indigo-300 text-indigo-700 rounded-lg hover:bg-indigo-50 whitespace-nowrap"
-            >{t("📋 เพิ่มหลายรูป", "📋 Add multiple")}</button>
+            ><span className="inline-flex items-center gap-1.5"><Icon name="stack-2" />{t("เพิ่มหลายรูป", "Add multiple")}</span></button>
           )}
           {source === "print" && (
             <button onClick={() => setMassPrintOpen(true)}
               className="h-9 px-3 text-sm font-medium border border-indigo-300 text-indigo-700 rounded-lg hover:bg-indigo-50 whitespace-nowrap"
-            >{t("📋 เพิ่มหลายงาน", "📋 Add multiple jobs")}</button>
+            ><span className="inline-flex items-center gap-1.5"><Icon name="stack-2" />{t("เพิ่มหลายงาน", "Add multiple jobs")}</span></button>
           )}
           {canRoute && source !== "artwork" && source !== "print" && (
             <button onClick={() => setRouterOpen(true)}
               title={t("ลากหลายโฟลเดอร์ (ชื่อโฟลเดอร์ = รหัส SKU ลูก / รหัสรุ่น) แล้วเลือกว่ารูปไหนลงปก · SKU ลูก · แกลเลอรี Parent · Hero · Description", "Drop many folders (named by SKU / model code) and choose where each image goes")}
               className="h-9 px-3 text-sm font-medium border border-blue-300 text-blue-700 rounded-lg hover:bg-blue-50 whitespace-nowrap"
-            >{t("📂 จัดรูปสินค้าหลายโฟลเดอร์", "📂 Sort product images")}</button>
+            ><span className="inline-flex items-center gap-1.5"><Icon name="folders" />{t("จัดรูปสินค้าหลายโฟลเดอร์", "Sort product images")}</span></button>
           )}
           {can("assets.upload") && source !== "print" && (
             <button onClick={() => setSplitter({ file: null })}
               title={t("โยนไฟล์ .ai / .pdf / .svg ที่มีหลายชิ้นในแผ่นเดียว → เลือกชิ้นที่ต้องการ → ได้ PNG พื้นใสเข้าอัลบั้ม", "Drop an .ai / .pdf / .svg sheet → pick pieces → transparent PNGs into an album")}
               className="h-9 px-3 text-sm font-medium border border-pink-300 text-pink-700 rounded-lg hover:bg-pink-50 whitespace-nowrap"
-            >{t("✂️ แยกชิ้นจากไฟล์ออกแบบ", "✂️ Split design file")}</button>
+            ><span className="inline-flex items-center gap-1.5"><Icon name="scissors" />{t("แยกชิ้นจากไฟล์ออกแบบ", "Split design file")}</span></button>
           )}
           {!models3dView && <button
             onClick={() => {
@@ -652,7 +657,7 @@ export function AssetLibrary() {
               else { setPendingFiles(null); setUploadOpen(true); }
             }}
             className="h-9 px-4 text-sm font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 whitespace-nowrap"
-          >{source === "artwork" ? t("🎨 เพิ่ม Artwork", "🎨 Add Artwork") : source === "print" ? t("🖨 เพิ่มงานพิมพ์", "🖨 Add print job") : t("⬆ อัปโหลด", "⬆ Upload")}</button>}
+          ><span className="inline-flex items-center gap-1.5"><Icon name={source === "artwork" ? "palette" : source === "print" ? "printer" : "upload"} />{source === "artwork" ? t("เพิ่ม Artwork", "Add Artwork") : source === "print" ? t("เพิ่มงานพิมพ์", "Add print job") : t("อัปโหลด", "Upload")}</span></button>}
           </div>
         </div>
       </div>
@@ -909,26 +914,35 @@ export function AssetLibrary() {
 
       {/* modals */}
       {fileSortOpen && <FileSortSettingsModal canEdit={can("assets.manage")} onClose={() => setFileSortOpen(false)} />}
+      {kindChangeOpen && (() => {
+        const sel = rows.filter((r) => selected.has(r.id));
+        const cur = sel.find((r) => isUploadKind(r.source))?.source;
+        return <UploadTypeChooser mode="change" count={sel.length} menuGuess={cur && isUploadKind(cur) ? cur : "upload"}
+          onClose={() => setKindChangeOpen(false)}
+          onPick={(k) => { setKindChangeOpen(false); void changeAssetKind(sel, k, { toast, t, onDone: async () => { clearSel(); await load(); await loadMeta(); setBrandReload((n) => n + 1); } }); }} />;
+      })()}
+      {dropAsk && <UploadTypeChooser count={dropAsk.files.length} menuGuess={dropAsk.guess}
+        onPick={(k) => openUploadAs(k, dropAsk.files)} onClose={() => setDropAsk(null)} />}
       {routerOpen !== null && <ProductImageRouter open={routerOpen} onClose={() => setRouterOpen(false)} onDone={() => void load()} />}
       {uploadOpen && (
         <UploadModal
           actor={actor} collections={collections} initialFiles={pendingFiles}
           defaultCollectionId={collectionId && collectionId !== "none" ? collectionId : null}
           onClose={() => { setUploadOpen(false); setPendingFiles(null); }}
-          onDone={async () => { setUploadOpen(false); setPendingFiles(null); await load(); await loadMeta(); }}
+          onDone={async () => { setUploadOpen(false); setPendingFiles(null); await load(); await loadMeta(); setBrandReload((k) => k + 1); }}
         />
       )}
       {artworkAddOpen && (
         <ArtworkAddModal actor={actor} artTypes={artTypes} collections={collections} initialFile={pendingFile} targetFolder={pendingTargetFolder}
           defaultCollectionIds={collectionId && collectionId !== "none" ? [collectionId] : []}
           onClose={() => { setArtworkAddOpen(false); setPendingFile(null); setPendingTargetFolder(null); }}
-          onDone={async () => { setArtworkAddOpen(false); setPendingFile(null); setPendingTargetFolder(null); await load(); await loadMeta(); }} />
+          onDone={async () => { setArtworkAddOpen(false); setPendingFile(null); setPendingTargetFolder(null); await load(); await loadMeta(); setBrandReload((k) => k + 1); }} />
       )}
       {massOpen && (
         <MassArtworkModal actor={actor} artTypes={artTypes} collections={collections} initialFiles={pendingFiles} targetFolder={pendingTargetFolder}
           defaultAlbums={collectionId && collectionId !== "none" ? [collectionId] : []}
           onClose={() => { setMassOpen(false); setPendingFiles(null); setPendingTargetFolder(null); }}
-          onDone={async () => { setMassOpen(false); setPendingFiles(null); setPendingTargetFolder(null); await load(); await loadMeta(); }} />
+          onDone={async () => { setMassOpen(false); setPendingFiles(null); setPendingTargetFolder(null); await load(); await loadMeta(); setBrandReload((k) => k + 1); }} />
       )}
       {manageTypesOpen && (
         <ManageTypesModal types={artTypes} onClose={() => setManageTypesOpen(false)}
@@ -938,13 +952,13 @@ export function AssetLibrary() {
         <PrintJobAddModal actor={actor} printTypes={printTypes} collections={collections} initialFile={pendingFile}
           defaultCollectionIds={collectionId && collectionId !== "none" ? [collectionId] : []}
           onClose={() => { setPrintAddOpen(false); setPendingFile(null); }}
-          onDone={async () => { setPrintAddOpen(false); setPendingFile(null); await load(); await loadMeta(); }} />
+          onDone={async () => { setPrintAddOpen(false); setPendingFile(null); await load(); await loadMeta(); setBrandReload((k) => k + 1); }} />
       )}
       {massPrintOpen && (
         <MassPrintModal actor={actor} printTypes={printTypes} collections={collections} initialFiles={pendingFiles}
           defaultCollectionIds={collectionId && collectionId !== "none" ? [collectionId] : []}
           onClose={() => { setMassPrintOpen(false); setPendingFiles(null); }}
-          onDone={async () => { setMassPrintOpen(false); setPendingFiles(null); await load(); await loadMeta(); }} />
+          onDone={async () => { setMassPrintOpen(false); setPendingFiles(null); await load(); await loadMeta(); setBrandReload((k) => k + 1); }} />
       )}
       {managePrintOpen && (
         <ManagePrintTypesModal types={printTypes} onClose={() => setManagePrintOpen(false)}

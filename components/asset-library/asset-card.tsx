@@ -12,6 +12,8 @@ import { StorageProviderBadge } from "@/components/storage-rules/badge";
 import { isImage, TYPE_ICON, driveFolderNameOf } from "./asset-shared";
 import { ASSET_DRAG_TYPE } from "./album-tree-actions";
 import { SplitBadge } from "./split-actions";
+import { AssetKindBadges } from "./asset-kind-badges";
+import { Icon } from "@/components/icon";
 
 export function AssetCard({ a, selected, selectionMode, onToggle, onOpen, onSameFolder, dragIds, pressProps }: {
   /** ติ๊ก/เอาออก · e = ไว้ดู Shift (เลือกเป็นช่วง · ของกลาง components/select-mode) */
@@ -41,15 +43,14 @@ export function AssetCard({ a, selected, selectionMode, onToggle, onOpen, onSame
       {/* ป้ายเตือน "ยังไม่ครบ" (เฉพาะ Artwork) — ไม่มีโฟลเดอร์ Drive / ยังไม่ใส่ขนาด */}
       {a.source === "artwork" && (
         <div className="absolute top-1.5 right-1.5 z-10 flex flex-col items-end gap-1 pointer-events-none">
-          {!/\/folders\//.test(a.master_url ?? "") && <span className="px-1.5 py-0.5 rounded text-[9px] font-medium bg-amber-100 text-amber-700 border border-amber-200 shadow-sm">{t("📁 ไม่มีโฟลเดอร์", "📁 No folder")}</span>}
-          {!a.sizes?.length && <span className="px-1.5 py-0.5 rounded text-[9px] font-medium bg-rose-100 text-rose-700 border border-rose-200 shadow-sm">{t("📐 ไม่มีขนาด", "📐 No size")}</span>}
+          {!a.full_file && !/\/folders\//.test(a.master_url ?? "") && <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-medium bg-amber-100 text-amber-700 border border-amber-200 shadow-sm"><Icon name="folder" size={10} />{t("ไม่มีโฟลเดอร์", "No folder")}</span>}
+          {!a.sizes?.length && <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-medium bg-rose-100 text-rose-700 border border-rose-200 shadow-sm"><Icon name="ruler" size={10} />{t("ไม่มีขนาด", "No size")}</span>}
         </div>
       )}
       {/* งานพิมพ์: ป้ายประเภท (DTF/UV) + เตือนถ้ายังไม่มีไฟล์พิมพ์ */}
       {a.source === "print" && (
         <div className="absolute top-1.5 right-1.5 z-10 flex flex-col items-end gap-1 pointer-events-none">
-          {a.print_type && <span className="px-1.5 py-0.5 rounded text-[9px] font-medium bg-violet-100 text-violet-700 border border-violet-200 shadow-sm">🖨 {a.print_type}</span>}
-          {!/\/folders\//.test(a.master_url ?? "") && <span className="px-1.5 py-0.5 rounded text-[9px] font-medium bg-amber-100 text-amber-700 border border-amber-200 shadow-sm">{t("⚠ ยังไม่มีไฟล์พิมพ์", "⚠ No print file")}</span>}
+          {a.print_type && <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-medium bg-violet-100 text-violet-700 border border-violet-200 shadow-sm"><Icon name="printer" size={10} />{a.print_type}</span>}
         </div>
       )}
       <button onClick={(e) => { if (selectionMode || e.shiftKey) { e.stopPropagation(); onToggle(e); } else onOpen(); }} className="block w-full text-left">
@@ -70,6 +71,7 @@ export function AssetCard({ a, selected, selectionMode, onToggle, onOpen, onSame
       </button>
       <div className={`${GALLERY_LABEL} px-2 py-1.5 cursor-pointer`} title={a.title} onClick={(e) => (selectionMode || e.shiftKey ? onToggle(e) : onOpen())}>
         <p className="text-[12px] font-medium text-slate-700 truncate">{a.title}</p>
+        {a.source !== "upload" && <div className="mt-0.5"><AssetKindBadges a={a} small /></div>}
         {(a.split_at || (a.piece_drive && (a.piece_drive.status !== "ok" || a.piece_drive.kind === "original"))) && <div className="mt-0.5 flex flex-wrap gap-1"><SplitBadge a={a} /></div>}
         <div className="flex items-center justify-between gap-1 mt-0.5">
           <p className="text-[10px] text-slate-400 truncate">

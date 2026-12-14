@@ -5,12 +5,11 @@ import { apiFetch } from "@/lib/api";
 import { useToast } from "@/components/toast";
 import { useT } from "@/components/i18n";
 import { ERPModal } from "@/components/modal";
-import { downscaleImageWidth } from "@/lib/image-resize";
 import { type AssetSize } from "@/app/api/assets/shared";
 import { runBackgroundTask } from "@/lib/background-tasks";
 import { triggerRefresh } from "@/lib/refresh-bus";
 import type { AssetCollection } from "@/app/api/assets/collections/route";
-import { type LookupItem, commonNameSeed, estimateSizeCm, previewForDrive, uploadArtworkToDrive, useArtworkPathRule, pathMatchesRule, useDriveFolderMaps, brandFolderPath } from "./asset-shared";
+import { fileForLibrary, appendLibraryFile, type LookupItem, commonNameSeed, estimateSizeCm, previewForDrive, uploadArtworkToDrive, useArtworkPathRule, pathMatchesRule, useDriveFolderMaps, brandFolderPath } from "./asset-shared";
 import { CollectionMultiSelect, ArtTypeMultiSelect, SizesEditor, ParentSkuField, TagPickerField } from "./asset-fields";
 import { ArtworkPathRuleModal } from "./manage-modals";
 
@@ -113,9 +112,10 @@ export function ArtworkAddModal({ actor, artTypes, collections, onClose, onDone,
       let effUrl = masterUrl.trim();
       if (willDrive) { const link = await uploadSourcesToDrive(); if (link) { effUrl = link; setMasterUrl(link); } }
 
-      const upFile = await downscaleImageWidth(file, 1600);   // ย่อด้านกว้าง ≤ 1600px ตอนอัป
+      // PNG/JPG ขนาดเต็มเก็บเป็นไฟล์จริงในคลัง (ไม่ย่อแล้ว) · ชนิดอื่น/ใหญ่เกิน = รูปย่อ ≤1600px เหมือนเดิม
+      const { file: upFile, full } = await fileForLibrary(file, 1600);
       const fd = new FormData();
-      fd.append("file", upFile);
+      await appendLibraryFile(fd, upFile, full);
       fd.append("source", "artwork");
       if (artTypesSel.length) fd.append("artwork_types", JSON.stringify(artTypesSel));
       if (brandId) fd.append("brand_id", brandId);
@@ -371,7 +371,7 @@ export function MassArtworkModal({ actor, artTypes, collections, onClose, onDone
         for (let i = 0; i < jobRows.length; i++) {
           const r = jobRows[i];
           try {
-            const upFile = await downscaleImageWidth(r.file, 1600);   // ย่อด้านกว้าง ≤1600px (อัป R2)
+            const { file: upFile, full } = await fileForLibrary(r.file, 1600);   // ขนาดเต็ม = ไฟล์จริงในคลัง · ไม่ได้ = ย่อ ≤1600px
             // อัปไฟล์ต้นฉบับ + ก็อปรูป preview ขึ้น Drive → ได้ลิงก์โฟลเดอร์ (โฟลเดอร์เดียว = ทุกใบ · แยก = เฉพาะใบมีไฟล์แนบ)
             let effUrl = r.url.trim();
             if (jobDrive && (jobOneFolder || r.srcFiles.length > 0)) {
@@ -384,7 +384,7 @@ export function MassArtworkModal({ actor, artTypes, collections, onClose, onDone
               if (folderLink) effUrl = folderLink; largeTotal += largeCount;
             }
             const fd = new FormData();
-            fd.append("file", upFile); fd.append("source", "artwork");
+            await appendLibraryFile(fd, upFile, full); fd.append("source", "artwork");
             fd.append("brand_id", jobBrand);
             if (r.name.trim()) fd.append("title", r.name.trim());
             if (r.types.length) fd.append("artwork_types", JSON.stringify(r.types));
@@ -398,6 +398,7 @@ export function MassArtworkModal({ actor, artTypes, collections, onClose, onDone
             const res = await apiFetch("/api/assets", { method: "POST", body: fd });
             const j = await res.json(); if (!res.ok || j.error) throw new Error(j.error || "");
             ok++;
+            triggerRefresh();   // ขึ้นในคลังทีละใบ ไม่ต้องรอทั้งชุด
           } catch { fail++; }
           report(i + 1);
         }

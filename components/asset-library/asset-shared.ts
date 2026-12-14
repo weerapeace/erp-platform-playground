@@ -217,3 +217,36 @@ export function brandFolderPath(name: string, brandId: string, firstType: string
   const sub = firstType ? (typeSub[firstType] || firstType) : "";
   return winJoin(base, sub, nm);
 }
+
+// ── ไฟล์จริงขนาดเต็มของ Artwork / ไฟล์พิมพ์ (เจ้าของเลือก 2026-12-14) ──
+// เดิมย่อรูปเหลือ ≤1600px แล้วไฟล์จริงอยู่ Drive → ตอนพิมพ์ต้องไปดึงจาก Drive ทั้งที่เป็นไฟล์เดียวกัน
+// ตอนนี้ PNG/JPG/WebP เก็บขนาดเต็มเป็นไฟล์จริงในคลัง (ตัวกริดย่อรูปตอนแสดงเอง) · ไฟล์ทำงาน AI/PSD/PDF ยังไป Drive (lib/print-file-policy)
+const FULL_TYPES = ["image/png", "image/jpeg", "image/webp"];
+const FULL_MAX_BYTES = 20 * 1024 * 1024;   // = BIG_IMAGE_MAX_BYTES (ส่งตรงเข้า R2)
+const SMALL_BYTES = 4 * 1024 * 1024;       // = SMALL_UPLOAD_BYTES (ส่งผ่าน ERP ได้ · เพดาน Vercel)
+
+/** เลือกไฟล์ที่จะเก็บในคลัง: เก็บขนาดเต็มได้ = ไฟล์เดิม (full=true) · ไม่ได้ (ชนิดอื่น/ใหญ่เกิน 20 MB) = รูปย่อ ≤ fallbackW (full=false) */
+export async function fileForLibrary(file: File, fallbackW = 1600): Promise<{ file: File; full: boolean }> {
+  if (FULL_TYPES.includes(file.type) && file.size <= FULL_MAX_BYTES) return { file, full: true };
+  return { file: await downscaleImageWidth(file, fallbackW), full: false };
+}
+
+/**
+ * ใส่ไฟล์ลงฟอร์มของ POST /api/assets — ≤ 4 MB แนบไปเลย · ใหญ่กว่า = ส่งตรงเข้า R2 ก่อน (ลิงก์ 15 นาที) แล้วส่งแค่ r2_key
+ * full = ไฟล์จริงขนาดเต็ม → ป้าย "ไฟล์จริงในคลัง" บนบัตร
+ */
+export async function appendLibraryFile(fd: FormData, file: File, full: boolean): Promise<void> {
+  if (full) fd.append("full_file", "1");
+  if (file.size <= SMALL_BYTES) { fd.append("file", file); return; }
+  const r = await apiFetch("/api/website/video-upload", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: file.name, type: file.type, size: file.size, folder: "library-full", fresh: true }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.url || !j.key) throw new Error(j.error || "ขอสิทธิ์อัปไฟล์ใหญ่ไม่สำเร็จ");
+  const put = await fetch(j.url as string, { method: "PUT", headers: { "Content-Type": file.type }, body: file });
+  if (!put.ok) throw new Error(`ส่งไฟล์เข้าคลังไม่สำเร็จ (${put.status})`);
+  fd.append("r2_key", j.key as string);
+  fd.append("file_name", file.name);
+  fd.append("content_type", file.type);
+}

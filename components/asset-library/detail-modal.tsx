@@ -24,6 +24,9 @@ import { AssetFileVersions } from "./resize-versions";
 import { resizableType } from "@/lib/image-library-resize";
 import { useRefresh } from "@/lib/refresh-bus";
 import { Icon } from "@/components/icon";
+import { useAuth } from "@/components/auth";
+import { UploadTypeChooser, changeAssetKind, isUploadKind } from "./upload-type-chooser";
+import { AssetKindBadges } from "./asset-kind-badges";
 import { canSplitAsset } from "./split-actions";
 import { OpenWithButtons } from "@/components/open-with";
 import nextDynamicRecolor from "next/dynamic";
@@ -44,6 +47,8 @@ export function DetailModal({ id, actor, collections, artTypes, onClose, onChang
   const prevId = navIdx > 0 ? ids![navIdx - 1] : null;
   const nextId = ids && navIdx >= 0 && navIdx < ids.length - 1 ? ids![navIdx + 1] : null;
   const toast = useToast();
+  const { can } = useAuth();
+  const [kindOpen, setKindOpen] = useState(false);   // เปลี่ยนประเภทไฟล์ (รูปทั่วไป / Artwork / ไฟล์พิมพ์)
   const [d, setD] = useState<AssetDetail | null>(null);
   const [title, setTitle] = useState("");
   const [tags, setTags] = useState<string[]>([]);
@@ -342,6 +347,21 @@ export function DetailModal({ id, actor, collections, artTypes, onClose, onChang
                 className="mt-1 w-full h-9 px-3 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:bg-slate-50" />
             </label>
 
+            {isUploadKind(d.source) && (
+              <div className="mt-2 flex items-center gap-2 flex-wrap text-[12px] text-slate-500">
+                {t("ประเภท", "Type")}
+                <AssetKindBadges a={d} />
+                {!trashed && can("assets.edit") && (
+                  <button type="button" onClick={() => setKindOpen(true)} className="inline-flex items-center gap-1 text-indigo-600 hover:underline">
+                    <Icon name="arrows-exchange" size={13} />{t("เปลี่ยนประเภท", "Change type")}
+                  </button>
+                )}
+              </div>
+            )}
+            {kindOpen && d && (
+              <UploadTypeChooser mode="change" count={1} menuGuess={isUploadKind(d.source) ? d.source : "upload"} onClose={() => setKindOpen(false)}
+                onPick={(k) => { setKindOpen(false); void changeAssetKind([d], k, { toast, t, onDone: async () => { await loadDetail(); onChanged(); } }); }} />
+            )}
             {d.source === "artwork" && (
               <div className="block text-[12px] text-slate-500 mt-2">{t("ชนิด artwork", "Artwork type")} <span className="text-[10px] text-slate-400">{t("— เลือกได้หลายอัน", "— multiple allowed")}</span>
                 <div className="mt-1"><ArtTypeMultiSelect value={artTypesSel} types={artTypeList} onChange={setArtTypesSel} onCreated={(t) => setArtTypeList((c) => [...c, t])} disabled={trashed} /></div>

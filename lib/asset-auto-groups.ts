@@ -42,7 +42,7 @@ export const FOLDER_GROUPS: FolderGroupDef[] = [
   { key: "sku", th: "รูป SKU", en: "SKU images", icon: "i:tag#4f46e5", folders: ["skus", "skus-v2", "sku", "product_skus"] },
   { key: "parent", th: "รูปสินค้าหลัก (Parent)", en: "Parent product images", icon: "i:package#7c3aed",
     folders: ["parent_skus", "parent-skus", "parent-skuspng", "products", "product-originals", "parent_materials", "erp_playground_product"] },
-  { key: "library", th: "อัปเข้าคลังโดยตรง", en: "Uploaded to library", icon: "i:cloud-upload#64748b", folders: ["library", "uploads", "gallery"] },
+  { key: "library", th: "อัปเข้าคลังโดยตรง", en: "Uploaded to library", icon: "i:cloud-upload#64748b", folders: ["library", "library-full", "uploads", "gallery"] },
   { key: "creative", th: "งาน Creative", en: "Creative work", icon: "i:sparkles#db2777",
     folders: ["creative-tasks", "creative-content", "content-albums", "content-calendar", "content-refs", "content-brief", "studio-review", "task-canvas", "photo-shots", "photo-shot-refs", "team-plan"] },
   { key: "promo", th: "ปกโปรโมชัน", en: "Promo covers", icon: "i:speakerphone#ea580c", folders: ["promo-covers", "banner"] },

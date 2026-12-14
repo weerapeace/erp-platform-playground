@@ -20,7 +20,9 @@ export const BIG_UPLOAD_EXT: Record<string, string> = {
 };
 
 /** โฟลเดอร์ใน R2 ที่ลิงก์ส่งไฟล์ใหญ่ใช้ได้ (ไม่อยู่ในนี้ = storefront-videos / storefront-images) */
-export const BIG_UPLOAD_FOLDERS = ["storefront-videos", "storefront-hero", "storefront-drops", "storefront-images", "product-originals"];
+export const BIG_UPLOAD_FOLDERS = ["storefront-videos", "storefront-hero", "storefront-drops", "storefront-images", "product-originals", "library-full"];
+/** ไฟล์จริงขนาดเต็มของคลังไฟล์ (Artwork / ไฟล์พิมพ์ ที่ใหญ่เกิน 4 MB) — ส่งตรงเข้า R2 แล้วลงคลังผ่าน POST /api/assets (r2_key) */
+export const LIBRARY_FULL_FOLDER = "library-full";
 
 /** เพดานขนาดของไฟล์ชนิดนี้ */
 export function uploadMaxBytes(type: string): number {

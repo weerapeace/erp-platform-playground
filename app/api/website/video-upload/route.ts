@@ -27,7 +27,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     data: { user },
   } = await supabaseFromRequest(request).auth.getUser();
 
-  let body: { name?: unknown; type?: unknown; size?: unknown; folder?: unknown };
+  let body: { name?: unknown; type?: unknown; size?: unknown; folder?: unknown; fresh?: unknown };
   try {
     body = await request.json();
   } catch {
@@ -46,7 +46,8 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   const folder = BIG_UPLOAD_FOLDERS.includes(String(body.folder)) ? String(body.folder) : isVideo ? "storefront-videos" : "storefront-images";
 
   // 📚 มีไฟล์นี้ในคลังแล้ว (ชื่อ + ขนาดเท่ากันเป๊ะ) → ใช้ไฟล์เดิม ไม่ต้องส่งซ้ำ
-  if (name) {
+  // fresh = ขอไฟล์ใหม่เสมอ (คลังไฟล์เก็บไฟล์จริงของ Artwork — ห้ามชี้ไฟล์เดียวกับรายการอื่น ลบอันหนึ่งแล้วอีกอันพัง)
+  if (name && body.fresh !== true) {
     const { data: dup } = await supabaseAdmin().from("assets").select("id, r2_key").eq("status", "active").eq("file_name", name).eq("size_bytes", size).limit(1).maybeSingle();
     if (dup?.r2_key) return NextResponse.json({ key: dup.r2_key, existing: true, assetId: dup.id });
   }

@@ -79,6 +79,7 @@ export type AssetRow = {
   source_asset_id?: string | null; // ไฟล์ต้นฉบับ (.ai/.pdf/.svg) ที่ PNG นี้ถูกแยกออกมา (ตัวแยกชิ้น components/vector-splitter)
   piece_drive?: { status: "ok" | "pending" | "failed"; url?: string | null; name?: string | null; folder_url?: string | null; error?: string | null; kind?: "piece" | "original" } | null; // PNG ชิ้น / ไฟล์ต้นฉบับ (kind original) บน Google Drive (lib/split-pieces-server)
   split_at?: string | null;        // ไฟล์ต้นทางนี้แยกชิ้นล่าสุดเมื่อไร (ป้าย "แยกชิ้นแล้ว")
+  full_file?: boolean;             // ไฟล์ในคลัง = ไฟล์จริงขนาดเต็ม (true) · false = Artwork/งานพิมพ์ชุดเก่าเก็บแค่รูปย่อ (ไฟล์จริงอยู่ Drive)
   tags: string[];
   usage_count: number;
 };
@@ -107,6 +108,7 @@ export type AssetDbRow = {
   source_asset_id?: string | null;
   vector_r2_key?: string | null;
   piece_drive?: unknown; split_at?: string | null;
+  full_file?: boolean | null;
 };
 
 // drive:<fileId> = ไฟล์อยู่ Google Drive ไม่มีสำเนาใน R2 (เช่นวิดีโอในอัลบั้ม Contents ที่ทำภาพปกไม่ได้) → ย่อผ่าน /api/drive/thumb
@@ -151,6 +153,7 @@ export function buildRow(r: AssetDbRow, tags: string[], usageCount: number): Ass
     vector_key: r.vector_r2_key ?? null,
     piece_drive: (r.piece_drive as AssetRow["piece_drive"]) ?? null,
     split_at: r.split_at ?? null,
+    full_file: r.full_file ?? false,
     tags,
     usage_count: usageCount,
   };

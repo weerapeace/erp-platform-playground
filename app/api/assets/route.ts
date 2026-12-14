@@ -8,7 +8,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { apiCan, guardApi } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { writeAudit } from "@/lib/audit";
-import { r2PutObject, isR2Configured } from "@/lib/r2";
+import { r2PutObject, r2HeadSize, isR2Configured } from "@/lib/r2";
 import { printPreviewProblem } from "@/lib/print-file-policy";
 import { sanitizeSvg } from "@/lib/svg-recolor";
 import { detectAssetType, extOf, sha256Hex, ASSET_MAX_BYTES } from "@/lib/assets";
@@ -197,7 +197,23 @@ export async function POST(request: NextRequest) {
   try { form = await request.formData(); }
   catch { return NextResponse.json({ error: "ต้องเป็น multipart/form-data" }, { status: 400 }); }
 
-  const file = form.get("file") as File | null;
+  // ไฟล์ใหญ่ (> 4 MB · เพดาน Vercel) ส่งตรงเข้า R2 ก่อนแล้วส่งแค่ r2_key มา (lib/asset-upload · putAssetFile)
+  const preKey = String(form.get("r2_key") ?? "").trim();
+  const upFile = form.get("file") as File | null;
+  let file: { name: string; type: string; size: number } | null = upFile;
+  let preUploaded = false;
+  if (!file && preKey) {
+    if (!/^library-full\/[a-zA-Z0-9._/-]+$/.test(preKey) || preKey.includes("..")) return NextResponse.json({ error: "ไฟล์นี้ลงคลังทางนี้ไม่ได้" }, { status: 400 });
+    const { count: used } = await supabaseAdmin().from("assets").select("id", { count: "exact", head: true }).eq("r2_key", preKey);
+    if ((used ?? 0) > 0) return NextResponse.json({ error: "ไฟล์นี้อยู่ในคลังแล้ว" }, { status: 409 });
+    const size = await r2HeadSize(preKey);   // HEAD เท่านั้น (ห้าม GET แล้ว cancel บน Vercel — ค้าง)
+    if (size == null) return NextResponse.json({ error: "ไม่พบไฟล์ในที่เก็บไฟล์ (อาจอัปไม่สำเร็จ)" }, { status: 404 });
+    const ct = String(form.get("content_type") ?? "");
+    if (!/^image\/(png|jpeg|webp)$/.test(ct)) return NextResponse.json({ error: "ไฟล์ใหญ่รับเฉพาะรูป PNG / JPG / WebP" }, { status: 400 });
+    const nm = String(form.get("file_name") ?? "").trim().slice(0, 200) || preKey.split("/").pop() || preKey;
+    file = { name: nm, type: ct, size };
+    preUploaded = true;
+  }
   if (!file) return NextResponse.json({ error: "ต้องแนบไฟล์" }, { status: 400 });
   if (file.size > ASSET_MAX_BYTES)
     return NextResponse.json({ error: `ไฟล์ใหญ่เกิน ${Math.round(ASSET_MAX_BYTES / 1024 / 1024)}MB` }, { status: 400 });
@@ -232,6 +248,8 @@ export async function POST(request: NextRequest) {
   const sizes        = normalizeSizes(safeJson(String(form.get("sizes") ?? "")));            // หลายไซส์ (artwork)
   const parentCodes  = normalizeCodes(safeJson(String(form.get("parent_sku_codes") ?? "")));  // Parent SKU ที่ใช้
   const brandId      = form.get("brand_id") ? String(form.get("brand_id")) : null;
+  // ไฟล์ที่ส่งมา = ไฟล์จริงขนาดเต็ม (ไม่ได้ย่อ) → ป้าย "ไฟล์จริงในคลัง" · รูปทั่วไปเป็นไฟล์จริงเสมอ
+  const fullFile     = String(form.get("full_file") ?? "") === "1" || source === "upload";
   const srcRaw       = String(form.get("source_asset_id") ?? "").trim();
   const sourceAssetId = /^[0-9a-f-]{36}$/i.test(srcRaw) ? srcRaw : null;   // PNG ที่แยกจากไฟล์ต้นฉบับนี้             // แบรนด์ของ artwork
 
@@ -248,17 +266,17 @@ export async function POST(request: NextRequest) {
   };
 
   const admin  = supabaseAdmin();
-  const buffer = await file.arrayBuffer();
+  const buffer = upFile && !preUploaded ? await upFile.arrayBuffer() : null;   // ไฟล์ใหญ่ที่ส่งตรงเข้า R2 แล้ว = ไม่มีเนื้อไฟล์ที่นี่
   // หมวดงานพิมพ์: R2 เก็บได้แค่รูปตัวอย่าง — PDF/EPS/AI ต้องไป Google Drive (lib/print-file-policy)
   if (source === "print") {
-    const bad = printPreviewProblem(file.name, file.type, new Uint8Array(buffer, 0, Math.min(16, buffer.byteLength)));
+    const bad = printPreviewProblem(file.name, file.type, buffer ? new Uint8Array(buffer, 0, Math.min(16, buffer.byteLength)) : undefined);
     if (bad) return NextResponse.json({ error: bad.th }, { status: 400 });
   }
-  const checksum = await sha256Hex(buffer);
+  const checksum = buffer ? await sha256Hex(buffer) : null;
 
   // กันไฟล์ซ้ำ — ถ้าไฟล์เดิม (เนื้อหาเดียวกัน) ยังอยู่ในคลัง ใช้ตัวเดิม ไม่เก็บซ้ำ
   // (ยกเว้น artwork = บัตรแยกเสมอ แม้รูปตัวอย่างซ้ำ เพราะ path/ชนิดต่างกัน)
-  const dupRes = (source === "artwork" || source === "print")
+  const dupRes = (source === "artwork" || source === "print" || !checksum)
     ? { data: null as Record<string, unknown> | null }
     : await admin.from("assets").select("*").eq("checksum", checksum).eq("status", "active").limit(1).maybeSingle();
   const dup = dupRes.data;
@@ -275,10 +293,10 @@ export async function POST(request: NextRequest) {
   const ext       = extOf(file.name);
   const assetType = detectAssetType(file.type, file.name);
   const rand      = Math.random().toString(36).slice(2, 8);
-  const r2Key     = `library/${Date.now()}-${rand}${ext ? "." + ext : ""}`;
+  const r2Key     = preUploaded ? preKey : `library/${Date.now()}-${rand}${ext ? "." + ext : ""}`;
 
   try {
-    await r2PutObject(r2Key, new Uint8Array(buffer), file.type || "application/octet-stream");
+    if (buffer) await r2PutObject(r2Key, new Uint8Array(buffer), file.type || "application/octet-stream");
   } catch (err: unknown) {
     return NextResponse.json(
       { error: "อัปโหลดไฟล์ไม่สำเร็จ: " + (err instanceof Error ? err.message : "") }, { status: 500 });
@@ -294,7 +312,7 @@ export async function POST(request: NextRequest) {
     height: Number.isFinite(heightRaw) ? heightRaw : null,
     checksum, collection_id: collectionId, uploaded_by: actor, status: "active",
     source, artwork_type: artworkType, artwork_types: artworkTypes, print_type: printType, print_items: printItems, master_path: masterPath, master_url: masterUrl, keywords,
-    sizes, parent_sku_codes: parentCodes, brand_id: brandId, source_asset_id: sourceAssetId, vector_r2_key: vectorKey,
+    sizes, parent_sku_codes: parentCodes, brand_id: brandId, source_asset_id: sourceAssetId, vector_r2_key: vectorKey, full_file: fullFile,
   }).select("*").single();
   if (error || !ins)
     return NextResponse.json({ error: "บันทึกข้อมูลไฟล์ไม่สำเร็จ: " + (error?.message ?? "") }, { status: 500 });

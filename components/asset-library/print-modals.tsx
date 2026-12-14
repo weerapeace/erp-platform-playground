@@ -14,7 +14,7 @@ import { runBackgroundTask } from "@/lib/background-tasks";
 import { triggerRefresh } from "@/lib/refresh-bus";
 import type { PrintType } from "@/app/api/print-types/route";
 import type { AssetCollection } from "@/app/api/assets/collections/route";
-import { previewForDrive, uploadArtworkToDrive, useDriveFolderMaps } from "./asset-shared";
+import { previewForDrive, uploadArtworkToDrive, useDriveFolderMaps, fileForLibrary, appendLibraryFile } from "./asset-shared";
 import { printPreviewProblem } from "@/lib/print-file-policy";
 import { CollectionMultiSelect, PrintItemsField, SizesEditor, ParentSkuField, TagPickerField } from "./asset-fields";
 
@@ -38,7 +38,7 @@ export function PrintJobAddModal({ actor, printTypes, collections, defaultCollec
   const [driveDest, setDriveDest] = useState<"new" | "shared">("new");   // สร้างโฟลเดอร์ใหม่ vs ลงโฟลเดอร์เดียวกับงานที่มีแล้ว
   const [sharedFolder, setSharedFolder] = useState<{ id: string; url: string; label: string } | null>(null);
   const [sharePickerOpen, setSharePickerOpen] = useState(false);
-  const [resizeW, setResizeW] = useState(1200);                 // ย่อรูป preview ก่อนเก็บคลัง (0 = ขนาดจริง)
+  const [resizeW, setResizeW] = useState(0);                    // ย่อรูป preview ก่อนเก็บคลัง (0 = ขนาดจริง)
   const [sizes, setSizes] = useState<AssetSize[]>([]);
   const [brandId, setBrandId] = useState("");
   const [brands, setBrands] = useState<{ id: string; name: string }[]>([]);
@@ -129,9 +129,10 @@ export function PrintJobAddModal({ actor, printTypes, collections, defaultCollec
         }
       }
 
-      const upFile = resizeW > 0 ? await downscaleImageWidth(file, resizeW) : file;   // ย่อรูป preview ตามที่เลือก (0 = ขนาดจริง)
+      // 0 = ขนาดจริง (ค่าเริ่มต้นตั้งแต่ 2026-12-14) → เก็บเป็นไฟล์จริงในคลัง · เลือกย่อ = รูปตัวอย่าง
+      const { file: upFile, full } = resizeW > 0 ? { file: await downscaleImageWidth(file, resizeW), full: false } : await fileForLibrary(file, 1600);
       const fd = new FormData();
-      fd.append("file", upFile);
+      await appendLibraryFile(fd, upFile, full);
       fd.append("source", "print");
       fd.append("print_type", ptype);
       if (title.trim()) fd.append("title", title.trim());
@@ -363,7 +364,7 @@ export function MassPrintModal({ actor, printTypes, collections, defaultCollecti
   const [tags, setTags] = useState<string[]>([]);
   const [driveOn, setDriveOn] = useState(false);
   const [autoFolder, setAutoFolder] = useState(true);
-  const [resizeW, setResizeW] = useState(1200);
+  const [resizeW, setResizeW] = useState(0);   
   const [printRoot, setPrintRoot] = useState<{ folder_id: string; local_base_path: string }>({ folder_id: "", local_base_path: "" });
   const [busy, setBusy] = useState(false);
   const [dragOver, setDragOver] = useState(false);
@@ -425,9 +426,9 @@ export function MassPrintModal({ actor, printTypes, collections, defaultCollecti
               largeTotal += largeCount; if (folderLink) effUrl = folderLink;
               effPath = base ? [base.replace(/[\\/]+$/, ""), ...effSub.split(/[\\/]+/).filter(Boolean), nm].join("\\") : "";
             }
-            const upFile = jResize > 0 ? await downscaleImageWidth(r.file, jResize) : r.file;
+            const { file: upFile, full } = jResize > 0 ? { file: await downscaleImageWidth(r.file, jResize), full: false } : await fileForLibrary(r.file, 1600);
             const fd = new FormData();
-            fd.append("file", upFile); fd.append("source", "print"); fd.append("print_type", jType);
+            await appendLibraryFile(fd, upFile, full); fd.append("source", "print"); fd.append("print_type", jType);
             fd.append("title", nm);
             if (jBrand) fd.append("brand_id", jBrand);
             if (effPath) fd.append("master_path", effPath);
@@ -440,6 +441,7 @@ export function MassPrintModal({ actor, printTypes, collections, defaultCollecti
             const res = await apiFetch("/api/assets", { method: "POST", body: fd });
             const j = await res.json(); if (!res.ok || j.error) throw new Error(j.error || "");
             ok++;
+            triggerRefresh();   // ขึ้นในคลังทีละใบ
           } catch { fail++; }
           report(i + 1);
         }
