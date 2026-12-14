@@ -11,6 +11,7 @@ import { apiFetch } from "@/lib/api";
 import { EMPTY_WF_LAYOUT, wfSnakePos, type WfLayout } from "@/lib/workflow-canvas";
 import { WorkflowCanvas, type WfNode } from "@/components/workflow-canvas";
 import { stepLook } from "./step-look";
+import { FLOW_NODES } from "@/lib/flow-map";
 
 export default function FlowStepsCanvasView({ ids, sel, onPick, countOf, nameOf, rulesOf }: {
   ids: string[]; sel: string; onPick: (id: string) => void;
@@ -28,7 +29,7 @@ export default function FlowStepsCanvasView({ ids, sel, onPick, countOf, nameOf,
   }, []);
   const nodes: WfNode[] = ids.map((id) => {
     const c = countOf(id), r = rulesOf(id);
-    return { key: id, label: nameOf(id), count: c.n ?? 0, countText: c.text, overdue: 0, note: c.label ?? "", bad: c.bad, dot: c.bad ? "bg-rose-500" : "bg-amber-500", icon: stepLook(id).icon, rules: r.a + r.c };
+    return { key: id, label: nameOf(id), count: c.n ?? 0, countText: c.text, overdue: 0, note: c.label ?? "", bad: c.bad, dot: c.bad ? "bg-rose-500" : "bg-amber-500", icon: stepLook(id).icon, rules: r.a + r.c, pages: FLOW_NODES[id]?.href ? [FLOW_NODES[id].href!] : [] };
   });
   const edges = useMemo(() => ids.slice(1).map((b, i) => ({ a: ids[i], b, n: countOf(b).n ?? 0, allowed: true })),
     // eslint-disable-next-line react-hooks/exhaustive-deps

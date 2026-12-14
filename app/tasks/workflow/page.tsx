@@ -47,6 +47,7 @@ import { PlanScopeList, type PlanScopeStore } from "@/components/team-plan/scope
 import { PlanTray, type TrayTab } from "@/components/team-plan/plan-tray";
 import { PlanEditModal } from "@/components/team-plan/edit-modal";
 import { listPlanItems, patchPlanItem } from "@/lib/team-plan-client";
+import { EV_DOCS } from "@/lib/doc-events";
 import { dueLabel, isOverdue, isPlanDone, planTargetOf, type PlanItem } from "@/lib/team-plan";
 
 type Flow = "task" | "post" | "pt";
@@ -139,6 +140,7 @@ function WorkflowCanvasPage() {
     dot: statusColor(s.color).dot, icon: wfDefaultIcon(s.key, s.is_terminal), off: !s.is_active,
     badge: flow === "task" && s.key === "need_review" ? reviewBadge ?? undefined : undefined,
     rules: step ? statusRuleCount(api.scene, step, s.key) : 0,
+    pages: [EV_DOCS[flow].href],   // ทุกสถานะทำที่หน้าเดียวกัน → การ์ดหน้าได้เส้นเชื่อมอัตโนมัติ
   })), [data, en, flow, reviewBadge, step, api.scene]);
   const edges = useMemo(() => (data ? wfEdges(data) : []), [data]);
   // 🔔⚡ กฎของเส้นทางนี้ (แถวในแท็บ + การ์ดบนแคนวาส ชุดเดียวกัน)
