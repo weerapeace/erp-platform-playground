@@ -34,6 +34,7 @@ import { lineConnectedBrandIds } from "../../line-shopping/orders-sync";
 import { pullShop, type PullOutcome } from "../../platform-orders/pull-runner";
 import { loadPullInputs, recordShopPull, sendPullAlerts } from "@/lib/order-pull-server";
 import { pullAllBoxes } from "@/lib/platform-email/pull";
+import { runMailTasks } from "@/lib/mail-task-server";
 import { runPayConfirmAutoPull } from "@/lib/payconfirm-mail-server";
 
 export const dynamic = "force-dynamic";
@@ -149,6 +150,12 @@ async function handle(request: NextRequest): Promise<NextResponse> {
     ? await pullAllBoxes(admin, mailBudget).catch((e) => ({ boxes: 0, created: 0, failed: [String(e instanceof Error ? e.message : e)], alerts: 0 }))
     : { boxes: 0, created: 0, failed: [] as string[], alerts: 0 };
   const mailNote = mail.boxes ? ` · เมล ${mail.boxes} กล่อง ใหม่ ${mail.created}${mail.failed.length ? ` ⚠️ ${mail.failed.join(" · ").slice(0, 160)}` : ""}` : "";
+  // ── 📧→📋 อีเมลเป็นงาน (กฎที่ /tasks/mail-rules · ไม่มีกฎเปิด = ไม่อ่านเมลเลย) · พลาดไม่กระทบส่วนอื่น ──
+  const mtBudget = Math.min(15_000, extraLeft() - 10_000);
+  const mailTask = mtBudget >= 4_000
+    ? await runMailTasks(admin, { budgetMs: mtBudget }).catch((e) => ({ ok: false, boxes: 0, found: 0, matched: 0, created: 0, merged: 0, failed: [String(e instanceof Error ? e.message : e)] }))
+    : null;
+  const mtNote = mailTask && (mailTask.created || mailTask.merged || mailTask.failed.length) ? ` · เมล→งาน ใหม่ ${mailTask.created} รวม ${mailTask.merged}${mailTask.failed.length ? ` ⚠️ ${mailTask.failed.join(" · ").slice(0, 120)}` : ""}` : "";
   // ── PayConfirm ดึงเมลแจ้งโอนธนาคาร (สวิตช์ในหน้า /cashflow/payconfirm เริ่มปิด · ทำเองทุก ~30 นาที · พลาดไม่กระทบส่วนอื่น) ──
   const payMail = extraLeft() > 25_000 ? await runPayConfirmAutoPull(request, admin) : { ran: false };
   // ร้านที่มีปัญหา → กระดิ่ง (เรื่องเดิมวันละครั้ง)
@@ -166,10 +173,10 @@ async function handle(request: NextRequest): Promise<NextResponse> {
   const spNote = shopeeBrands.length ? ` · Shopee ใหม่ ${spCreated} อัปเดต ${spUpdated} เลขพัสดุ +${spTrack}${spTrackErr ? ` (เลขพัสดุ: ${spTrackErr.slice(0, 80)})` : ""}${spFailed.length ? ` ⚠️ ${spFailed.map((f) => f.error).join(" · ").slice(0, 160)}` : ""}` : "";
   await recordWorkerRun(admin, "tiktok-orders", {
     ok: failed.length === 0, warn: spFailed.length > 0 || exFailed.length > 0 || mail.failed.length > 0,
-    summary: (brands.length === 0 ? "ยังไม่มีแบรนด์ไหนเชื่อม TikTok" : `ออเดอร์ใหม่ ${created} · อัปเดตสถานะ ${updated} · สินค้าที่เปลี่ยน ${results.reduce((a, x) => a + (x.products ?? 0), 0)}`) + spNote + exNote + mailNote,
+    summary: (brands.length === 0 ? "ยังไม่มีแบรนด์ไหนเชื่อม TikTok" : `ออเดอร์ใหม่ ${created} · อัปเดตสถานะ ${updated} · สินค้าที่เปลี่ยน ${results.reduce((a, x) => a + (x.products ?? 0), 0)}`) + spNote + exNote + mailNote + mtNote,
     ...(failed.length ? { error: failed.map((f) => f.error).join(" · ").slice(0, 300) } : {}),
   });
-  return NextResponse.json({ ok: failed.length === 0, brands: brands.length, created, updated, results, shopee: { ok: spFailed.length === 0, brands: shopeeBrands.length, created: spCreated, updated: spUpdated, results: shopee }, extra, mail, payMail, alerts });
+  return NextResponse.json({ ok: failed.length === 0, brands: brands.length, created, updated, results, shopee: { ok: spFailed.length === 0, brands: shopeeBrands.length, created: spCreated, updated: spUpdated, results: shopee }, extra, mail, mailTask, payMail, alerts });
 }
 
 export const GET = handle;

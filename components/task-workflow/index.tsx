@@ -58,6 +58,9 @@ export function TaskWorkflowPopup({ onClose, onOpenTask }: { onClose: () => void
               <Icon value={tab === "task" ? "i:settings" : "i:external-link"} size={13} /><span className="hidden sm:inline">{tab === "task" ? t("แก้สถานะ/เส้นทาง", "Edit statuses") : t("เปิดหน้า", "Open page")}</span>
             </Link>
           )}
+          <Link href="/tasks/mail-rules" className="h-8 px-2.5 inline-flex items-center gap-1 rounded-lg text-[12px] text-slate-600 hover:bg-slate-100" title={t("เมลจากแพลตฟอร์ม → สร้างงานเตือนอัตโนมัติ", "Platform emails become reminder tasks")}>
+            <Icon value="i:mail" size={13} /><span className="hidden sm:inline">{t("อีเมลเป็นงาน", "Email to task")}</span>
+          </Link>
           <Link href={automationHref("task")} className="h-8 px-2.5 inline-flex items-center gap-1 rounded-lg text-[12px] text-slate-600 hover:bg-slate-100">
             <Icon value="i:bolt" size={13} /><span className="hidden sm:inline">{t("ระบบอัตโนมัติ", "Automation")}</span>
           </Link>
