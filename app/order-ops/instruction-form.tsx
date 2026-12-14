@@ -36,6 +36,8 @@ import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
 import { PlatformOrderPicker, type PickedOrder } from "@/components/platform-order-picker";
 import { PrintHistoryBadge } from "@/components/print-history";
+import { Popover } from "@/components/popover";
+import { useUserPref } from "@/lib/use-user-pref";
 import { CardBox, ChoiceBox, PhraseBox, SpecialWrapPanel, SwapBox, saveCards, useCardDrafts } from "./command-boxes";
 import {
   DEFAULT_ENGRAVE_FONT, ENGRAVE_MAX_CHARS, ENGRAVE_POSITIONS, ENGRAVE_POSITION_EN, ENGRAVE_POSITION_ICON, ENGRAVE_TYPES, ENGRAVE_TYPE_EN, INSTRUCTION_STATUS,
@@ -150,6 +152,82 @@ function DrawerColumns({ top, left, right }: { top: ReactNode; left: ReactNode; 
   );
 }
 
+/** ปุ่มพิมพ์: ใบสลัก + การ์ด · ใบสลักอย่างเดียว · การ์ดอย่างเดียว (จำต่อคน user_ui_prefs order_ops_print_mode) */
+type PrintMode = "both" | "engrave" | "card";
+const PRINT_MODES: readonly PrintMode[] = ["both", "engrave", "card"];
+const parsePrintMode = (v: unknown): PrintMode | null => (PRINT_MODES.includes(v as PrintMode) ? (v as PrintMode) : null);
+const printModeLabel = (m: PrintMode) => (m === "both" ? tr("ใบสลัก + การ์ด", "Sheet + card") : m === "engrave" ? tr("ใบสลักอย่างเดียว", "Engrave sheet only") : tr("การ์ดอย่างเดียว", "Card only"));
+/** ข้อความสั้นบนปุ่มหลัก */
+const printModeShort = (m: PrintMode) => (m === "both" ? tr("ใบสลัก + การ์ด", "sheet + card") : m === "engrave" ? tr("ใบสลัก", "engrave sheet") : tr("การ์ด", "card"));
+
+/**
+ * ปุ่มพิมพ์ + ลูกศรเลือกว่าจะพิมพ์อะไร (เจ้าของเลือก widget 2026-12-14 + ข้อเสนอ 1, 3)
+ *   ปุ่มหลัก = พิมพ์ตามที่เลือกล่าสุด · ลูกศร = เมนู 3 แบบ (ของกลาง Popover) แต่ละแบบบอกว่าพิมพ์ไปแล้วหรือยัง
+ *   เลือกในเมนู = จำเป็นค่าเริ่มของคนนี้ + พิมพ์ทันที · แบบที่คำสั่งนี้ไม่มี = กดไม่ได้ พร้อมบอกเหตุผล
+ */
+function PrintSplitButton({ mode, canPrint, onPrint, disabled, dirty, engraveDone, cardDone }: {
+  mode: PrintMode; canPrint: (m: PrintMode) => boolean; disabled: boolean; dirty: boolean;
+  /** remember = เลือกจากเมนู (จำเป็นค่าเริ่มของคนนี้) · ปุ่มหลัก = ไม่จำ (กันแบบสำรองทับค่าที่เลือกไว้) */
+  onPrint: (m: PrintMode, remember: boolean) => void;
+  /** สถานะพิมพ์จากประวัติกลาง — null = ไม่มีของชนิดนี้/ยังไม่บันทึก */
+  engraveDone: { n: number; last: string | null } | null;
+  cardDone: { total: number; printed: number; last: string | null } | null;
+}) {
+  const t = useT();
+  const when = (iso: string | null) => (iso ? ` · ${formatDateTime(iso)}` : "");
+  const engText = engraveDone == null ? null : engraveDone.n > 0
+    ? { ok: true, s: t(`ใบสลัก: พิมพ์แล้ว ${engraveDone.n} ครั้ง${when(engraveDone.last)}`, `Sheet: printed ${engraveDone.n}×${when(engraveDone.last)}`) }
+    : { ok: false, s: t("ใบสลัก: ยังไม่พิมพ์", "Sheet: not printed") };
+  const cardText = cardDone == null || cardDone.total === 0 ? null : cardDone.printed >= cardDone.total
+    ? { ok: true, s: t(`การ์ด: พิมพ์แล้ว${cardDone.total > 1 ? ` ${cardDone.total} ใบ` : ""}${when(cardDone.last)}`, `Card: printed${cardDone.total > 1 ? ` ${cardDone.total}` : ""}${when(cardDone.last)}`) }
+    : cardDone.printed > 0
+      ? { ok: false, s: t(`การ์ด: พิมพ์แล้ว ${cardDone.printed}/${cardDone.total} ใบ`, `Card: printed ${cardDone.printed}/${cardDone.total}`) }
+      : { ok: false, s: t("การ์ด: ยังไม่พิมพ์", "Card: not printed") };
+  const statusOf = (m: PrintMode) => (m === "both" ? [engText, cardText] : m === "engrave" ? [engText] : [cardText]).filter((x): x is { ok: boolean; s: string } => !!x);
+  const reason = (m: PrintMode) => (m === "card" ? t("คำสั่งนี้ไม่มีการ์ด", "This job has no card") : m === "engrave" ? t("คำสั่งนี้ไม่มีสลักชื่อ", "This job has no engraving") : t("ต้องมีทั้งสลักชื่อและการ์ด", "Needs both engraving and a card"));
+  const anyPrinted = !!(engraveDone && engraveDone.n > 0) || !!(cardDone && cardDone.printed > 0);
+  return (
+    <div className={`inline-flex items-stretch rounded-lg border border-slate-300 ${disabled ? "opacity-50" : ""}`}>
+      <button type="button" onClick={() => onPrint(mode, false)} disabled={disabled}
+        title={dirty ? t(`บันทึกก่อนแล้วเปิดหน้าพิมพ์ (${printModeLabel(mode)})`, `Save first, then print (${printModeLabel(mode)})`) : t(`เปิดหน้าพิมพ์ (${printModeLabel(mode)})`, `Open the print page (${printModeLabel(mode)})`)}
+        className="inline-flex items-center gap-1 rounded-l-lg px-3 py-2 text-sm hover:bg-slate-50 disabled:cursor-not-allowed">
+        <Icon name="printer" className="h-4 w-4" /> {t("พิมพ์", "Print")}<span className="hidden sm:inline"> {printModeShort(mode)}</span>
+      </button>
+      <Popover align="right" panelClassName="w-72 p-1"
+        trigger={(toggle, open) => (
+          <button type="button" onClick={toggle} disabled={disabled} aria-haspopup="menu" aria-expanded={open} aria-label={t("เลือกว่าจะพิมพ์อะไร", "Choose what to print")} title={t("เลือกว่าจะพิมพ์อะไร", "Choose what to print")}
+            className={`inline-flex h-full items-center rounded-r-lg border-l border-slate-300 px-1.5 hover:bg-slate-50 disabled:cursor-not-allowed ${open ? "bg-slate-100" : ""}`}>
+            <Icon value="i:chevron-down" size={14} />
+          </button>
+        )}>
+        {(close) => (
+          <div role="menu" aria-label={t("เลือกว่าจะพิมพ์อะไร", "Choose what to print")}>
+            {PRINT_MODES.map((m) => {
+              const ok = canPrint(m);
+              const st = statusOf(m);
+              return (
+                <button key={m} type="button" role="menuitem" disabled={!ok} onClick={() => { close(); onPrint(m, true); }}
+                  className={`flex w-full items-start gap-2 rounded-md px-2.5 py-2 text-left hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 ${m === mode ? "bg-sky-50/60" : ""}`}>
+                  <Icon value={m === "card" ? "i:gift-card" : "i:printer"} size={16} className="mt-0.5 shrink-0 text-slate-500" />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-1 text-[13px] font-medium text-slate-800">{printModeLabel(m)}{m === mode && <Icon value="i:check" size={13} className="text-sky-600" />}</span>
+                    {!ok ? <span className="block text-[11px] text-slate-500">{reason(m)}</span>
+                      : st.map((x) => <span key={x.s} className={`block text-[11px] ${x.ok ? "text-emerald-700" : "text-rose-600"}`}>{x.s}</span>)}
+                  </span>
+                </button>
+              );
+            })}
+            <p className="border-t border-slate-100 px-2.5 py-1.5 text-[11px] text-slate-500">
+              {dirty && anyPrinted ? <span className="text-amber-700">{t("แก้หลังพิมพ์แล้ว — พิมพ์ใหม่จะบันทึกก่อน", "Edited after printing — printing again saves first")}</span>
+                : t("ปุ่มพิมพ์จำแบบที่คุณเลือกล่าสุด", "The print button remembers your last choice")}
+            </p>
+          </div>
+        )}
+      </Popover>
+    </div>
+  );
+}
+
 const ENGRAVE_KEY = "สลักชื่อ";
 /** ป้าย "ขาด…" → การ์ดคำสั่งที่ต้องไปกรอก */
 function missingKey(m: string, cmds: string[]): string | null {
@@ -193,6 +271,7 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
   const drawer = mode === "drawer";
   const toast = useToast();
   const t = useT();
+  const [printPref, setPrintPref] = useUserPref<PrintMode>("order_ops_print_mode", "both", parsePrintMode);
   // 👁 ดูของจริง + ⚙ ตั้งค่าสลัก (เจ้าของเลือก 2026-12-12 แบบ A + ข้อเสนอ 1-6)
   const canSetupPos = usePermission("products.edit");
   const canManageOps = usePermission("order_ops.manage");
@@ -367,10 +446,19 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
   const isCardCmd = (c: string) => commandBoxOf(c, commands.find((o) => o.label === c)?.value) === "card";
   const cardCmds = f.commands.filter(isCardCmd);
   const existingCardIds = cardCmds.map((c) => f.command_details[c]?.card_id).filter((x): x is string => !!x);
-  /** หน้าพิมพ์: มีสลัก = ใบสลัก (+การ์ดพิมพ์พร้อมกัน) · การ์ดอย่างเดียว = หน้าพิมพ์การ์ด */
-  const printUrl = (insIds: string[], cIds: string[]) => (f.engrave && insIds.length
-    ? `/print/engrave-sheets?ids=${insIds.join(",")}${cIds.length ? `&cards=${cIds.join(",")}` : ""}`
-    : cIds.length ? `/print/order-gift-cards?ids=${cIds.join(",")}` : null);
+  // พิมพ์อะไร (เจ้าของเลือก widget 2026-12-14 + ข้อเสนอ 1, 3): ใบสลัก + การ์ด · ใบสลักอย่างเดียว · การ์ดอย่างเดียว
+  // ปุ่มหลักจำตัวที่เลือกล่าสุดต่อคน (useUserPref) · คำสั่งนี้ไม่มีของชนิดนั้น = ใช้ชนิดที่มีแทน
+  const hasEngrave = f.engrave;
+  const hasCard = cardCmds.length > 0;
+  const canPrint = (m: PrintMode) => (m === "both" ? hasEngrave && hasCard : m === "engrave" ? hasEngrave : hasCard);
+  const printMode: PrintMode = canPrint(printPref) ? printPref : hasEngrave && hasCard ? "both" : hasEngrave ? "engrave" : "card";
+  /** หน้าพิมพ์: มีสลัก = ใบสลัก (+การ์ดพิมพ์พร้อมกันถ้าโหมดรวมการ์ด) · การ์ดอย่างเดียว = หน้าพิมพ์การ์ด */
+  const printUrl = (insIds: string[], cIds: string[], mode: PrintMode) => {
+    const cards = mode === "engrave" ? [] : cIds;
+    return mode !== "card" && f.engrave && insIds.length
+      ? `/print/engrave-sheets?ids=${insIds.join(",")}${cards.length ? `&cards=${cards.join(",")}` : ""}`
+      : cards.length ? `/print/order-gift-cards?ids=${cards.join(",")}` : null;
+  };
   const toggleLine = (it: Item, idx: number) => {
     const key = `${idx}:${it.sku ?? ""}`;
     const d = dec(it.sku);
@@ -379,21 +467,22 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
       : [...ls, { key, sku: it.sku ?? "", text: ls.length === 0 ? f.engrave_text : "", type: d?.type ?? f.engrave_type, position: d?.position ?? f.engrave_position }]);
   };
 
-  /** บันทึก (print = บันทึกแล้วเปิดใบสลัก · เปิดหน้าต่างก่อนรอ กันเบราว์เซอร์บล็อกป๊อป) */
-  const save = async (print = false, next = false) => {
+  /** บันทึก (print = บันทึกแล้วเปิดหน้าพิมพ์ตามที่เลือก · เปิดหน้าต่างก่อนรอ กันเบราว์เซอร์บล็อกป๊อป) */
+  const save = async (print: PrintMode | null = null, next = false) => {
     if (!f.order_no.trim()) { toast.error(t("กรุณาใส่เลขออเดอร์", "Please enter the order number")); return; }
     if (print && !f.engrave && !cardCmds.length) { toast.error(t("ยังไม่มีอะไรให้พิมพ์ — เลือกสลักชื่อหรือการ์ดก่อน", "Nothing to print yet — add engraving or a card first")); return; }
+    if (print && !canPrint(print)) { toast.error(print === "card" ? t("คำสั่งนี้ไม่มีการ์ด", "This job has no card") : print === "engrave" ? t("คำสั่งนี้ไม่มีสลักชื่อ", "This job has no engraving") : t("คำสั่งนี้มีแค่อย่างเดียว — เลือกพิมพ์ใบสลักหรือการ์ด", "This job has only one kind — print the sheet or the card")); return; }
     if (multi && !lines.length) { toast.error(t("ออเดอร์นี้มีหลายชิ้น — ติ๊กสินค้าที่ต้องทำคำสั่งก่อน", "This order has several items — tick the items that need a job first")); return; }
     const texts = multi ? lines.map((l) => l.text) : [f.engrave_text];
     if (f.engrave) {
       for (const tx of texts) { const e = engraveSaveError(tx, specials); if (e) { toast.error(e); return; } }
       // ชื่อว่าง = บันทึกได้ (ใส่ทีหลัง) · แต่พิมพ์ใบสลักยังไม่ได้
-      if (print && texts.some((tx) => !tx.trim())) {
-        if (!cardCmds.length) { toast.error(t("ยังไม่มีชื่อสลัก — บันทึกได้ แต่พิมพ์ใบสลักยังไม่ได้", "No engraving name yet — you can save, but can't print the engrave sheet")); return; }
+      if (print && print !== "card" && texts.some((tx) => !tx.trim())) {
+        if (print === "engrave" || !cardCmds.length) { toast.error(t("ยังไม่มีชื่อสลัก — บันทึกได้ แต่พิมพ์ใบสลักยังไม่ได้", "No engraving name yet — you can save, but can't print the engrave sheet")); return; }
         toast.warning(t("ยังไม่มีชื่อสลัก — พิมพ์เฉพาะการ์ดก่อน", "No engraving name yet — printing the card only"));
       }
     }
-    if (print && row && !dirty) { const u = printUrl([row.id], existingCardIds); if (u) window.open(u, "_blank"); else toast.error(t("การ์ดยังไม่ได้บันทึก — พิมพ์ข้อความการ์ดแล้วกดบันทึกก่อน", "The card isn't saved yet — type the card message and save first")); return; }
+    if (print && row && !dirty) { const u = printUrl([row.id], existingCardIds, print); if (u) window.open(u, "_blank"); else toast.error(t("การ์ดยังไม่ได้บันทึก — พิมพ์ข้อความการ์ดแล้วกดบันทึกก่อน", "The card isn't saved yet — type the card message and save first")); return; }
     const win = print ? window.open("about:blank", "_blank") : null;
     setSaving(true);
     try {
@@ -427,7 +516,7 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
       });
       if (win) {
         const cIds = [...new Set([...Object.values(cardIds), ...existingCardIds])];
-        const u = printUrl(ids, cIds);
+        const u = printUrl(ids, cIds, print ?? printMode);
         if (u) win.location.href = u; else { win.close(); toast.warning(t("บันทึกแล้ว แต่ยังไม่มีการ์ดให้พิมพ์ (ข้อความการ์ดว่าง)", "Saved, but there's no card to print (card message is empty)")); }
       }
       if (next && onSaveNext) onSaveNext(); else onSaved();
@@ -580,9 +669,14 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
       <span className="flex-1" />
       {hasBad ? <span className="hidden text-xs text-rose-600 sm:inline">{t("มีตัวที่สลักไม่ได้", "Has characters that can't be engraved")}</span>
         : missing.length > 0 && <span className="hidden max-w-[16rem] truncate text-xs text-amber-700 sm:inline" title={t(`ยังขาด: ${missingList} — บันทึกไว้ก่อนได้ แล้วค่อยกรอก (งานจะอยู่ในขั้น "กรอกไม่ครบ")`, `Still missing: ${missingList} — you can save now and fill it in later (the job stays in "Incomplete")`)}>{t(`ยังขาด ${missingList} · บันทึกได้ ใส่ทีหลัง`, `Missing ${missingList} · can save, fill in later`)}</span>}
-      {(f.engrave || cardCmds.length > 0) && <button onClick={() => save(true)} disabled={saving || hasBad} title={dirty ? t("บันทึกก่อนแล้วเปิดหน้าพิมพ์", "Save first, then open the print page") : t("เปิดหน้าพิมพ์", "Open the print page")} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50 disabled:opacity-50"><Icon name="printer" className="h-4 w-4" /> {t("พิมพ์", "Print")}<span className="hidden sm:inline">{f.engrave && cardCmds.length ? t("ใบสลัก + การ์ด", " sheet + card") : f.engrave ? t("ใบสลัก", " engrave sheet") : t("การ์ด", " card")}</span></button>}
+      {(hasEngrave || hasCard) && (
+        <PrintSplitButton mode={printMode} canPrint={canPrint} disabled={saving || hasBad} dirty={dirty}
+          engraveDone={hasEngrave ? row?.print_state?.engrave ?? (row ? { n: 0, last: null } : null) : null}
+          cardDone={hasCard ? row?.print_state?.card ?? null : null}
+          onPrint={(m, remember) => { if (remember && m !== printPref) setPrintPref(m); void save(m); }} />
+      )}
       <button onClick={onClose} className="rounded-lg border border-slate-200 px-3 py-2 text-sm">{t("ยกเลิก", "Cancel")}</button>
-      {drawer && onSaveNext && <button onClick={() => save(false, true)} disabled={saving || hasBad} title={t("บันทึกใบนี้แล้วเปิดใบถัดไปในตาราง", "Save this one and open the next in the table")} className="hidden items-center gap-1 rounded-lg border border-sky-300 px-3 py-2 text-sm text-sky-700 hover:bg-sky-50 disabled:opacity-50 sm:inline-flex">{t("บันทึกแล้วไปใบถัดไป", "Save & next")} <Icon value="i:arrow-right" /></button>}
+      {drawer && onSaveNext && <button onClick={() => save(null, true)} disabled={saving || hasBad} title={t("บันทึกใบนี้แล้วเปิดใบถัดไปในตาราง", "Save this one and open the next in the table")} className="hidden items-center gap-1 rounded-lg border border-sky-300 px-3 py-2 text-sm text-sky-700 hover:bg-sky-50 disabled:opacity-50 sm:inline-flex">{t("บันทึกแล้วไปใบถัดไป", "Save & next")} <Icon value="i:arrow-right" /></button>}
       <button onClick={() => save()} disabled={saving || hasBad} title={hasBad ? t("แก้ชื่อสลักก่อน — มีตัวที่เครื่องสลักทำไม่ได้", "Fix the engraving name first — it has characters the machine can't do") : missing.length ? t(`ยังขาด: ${missingList} — บันทึกไว้ก่อนได้`, `Still missing: ${missingList} — you can save now`) : ""} className="rounded-lg bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-700 disabled:opacity-50">{saving ? t("กำลังบันทึก…", "Saving…") : t("บันทึก", "Save")}</button>
     </div>
   );

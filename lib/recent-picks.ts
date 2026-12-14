@@ -47,6 +47,7 @@ export const RECENT_KEYS = {
   models3d:    "erp-recent-models3d",         // ตัวเลือกโมเดล 3D กลาง (components/model-library/picker) — "ใช้ล่าสุด" บนสุด
   msgIcons:    "erp-recent-msg-icons",        // ไอคอนในข้อความแจ้งเตือน (components/discord-card-editor › ปุ่มแทรกไอคอน) — id = key ไอคอน
   customerPreviews: "erp-recent-customer-previews", // ทำตัวอย่างให้ลูกค้า (/order-ops/customer-preview) — ตัวอย่างล่าสุด 10 อัน (ทั้งก้อน lib/customer-preview PreviewDraft)
+  giftCardTemplates: "erp-recent-gift-card-templates", // ป๊อปเลือกแม่แบบการ์ด (components/card-designer/template-picker) — กลุ่ม "ล่าสุด" (id = แม่แบบ)
 } as const;
 
 type WithId = { id: string };

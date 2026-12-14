@@ -17,6 +17,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "@/components/icon";
 import { SkuPicker, type SkuPickerValue } from "@/components/pickers";
 import { CardPreview, CardQuickEdit, useCardFonts } from "@/components/card-designer/preview";
+import { CardTemplatePicker } from "@/components/card-designer/template-picker";
+import { useToast } from "@/components/toast";
 import { ERPModal } from "@/components/modal";
 import { apiFetch } from "@/lib/api";
 import { r2ImageUrl } from "@/lib/r2-image";
@@ -194,6 +196,9 @@ export function CardBox({ command, option, options = [], orderId, index, detail,
   /** หน้าตาที่แก้ในป๊อป (ย้ายข้อความ/เพิ่มข้อความ/ออกแบบเต็ม) — null = ใช้หน้าตาแม่แบบ/การ์ดเดิม */
   const [edited, setEdited] = useState<CardDoc | null>(null);
   const [full, setFull] = useState(false);
+  /** ป๊อปเลือกแม่แบบที่เปิดอยู่: false = ใส่ข้อความ · true = การ์ดสำเร็จรูป · null = ปิด */
+  const [pickFor, setPickFor] = useState<boolean | null>(null);
+  const toast = useToast();
   useCardFonts();
   const special = /พิเศษ/.test(command);
   const groupHint = optExtra(option).template_group;
@@ -230,7 +235,10 @@ export function CardBox({ command, option, options = [], orderId, index, detail,
 
   // การ์ดธรรมดา = แม่แบบธรรมดาเท่านั้น · การ์ดพิเศษ = แม่แบบที่ติ๊กพิเศษเท่านั้น (ติ๊กที่หน้าแม่แบบ · รอบ 5 ข้อ 3)
   // ใส่ข้อความ = แม่แบบที่มีช่องข้อความลูกค้า · การ์ดสำเร็จรูป = แม่แบบข้อความตายตัว (เจ้าของเลือก AB 2026-11-25)
-  const pool = useMemo(() => tpls.filter((t) => isSpecialTemplate(t) === special && acceptsMessage(t.doc) !== ready), [tpls, special, ready]);
+  const poolFor = (r: boolean) => tpls.filter((t) => isSpecialTemplate(t) === special && acceptsMessage(t.doc) !== r);
+  const pool = useMemo(() => poolFor(ready), [tpls, special, ready]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pickPool = useMemo(() => (pickFor === null ? [] : poolFor(pickFor)), [tpls, special, pickFor]); // eslint-disable-line react-hooks/exhaustive-deps
+  const countFor = useMemo(() => ({ msg: poolFor(false).length, ready: poolFor(true).length }), [tpls, special]); // eslint-disable-line react-hooks/exhaustive-deps
   const groups = useMemo(() => groupTemplates(pool.filter((t) => !t.builtin), pool.filter((t) => t.builtin)), [pool]);
   const defaultTpl = useMemo(() => {
     const inGroup = groupHint ? groups.find((g) => g.group === groupHint)?.items ?? [] : [];
@@ -245,7 +253,19 @@ export function CardBox({ command, option, options = [], orderId, index, detail,
   // แม่แบบไม่มีช่องข้อความลูกค้า → เพิ่มช่องให้ครั้งเดียว (กันรหัสชิ้นเปลี่ยนทุกครั้งที่วาด = ลากไม่ได้)
   const base = useMemo(() => { const b0 = edited ?? baseDoc; return b0 && !ready && !hasRole(b0, "message") ? fillTexts(b0, { message: "" }) : b0; }, [edited, baseDoc, ready]);
   const working = useMemo(() => (base ? (ready ? base : fillTexts(base, { message })) : null), [base, message, ready]);
-  const setMode = (r: boolean) => { if (r === ready) return; setEdited(null); onChange({ ready: r, template_id: "" }); };
+  // ชื่อแบบที่โชว์ใต้ปุ่มใหญ่: ยังใช้หน้าตาการ์ดเดิม = ชื่อแม่แบบของการ์ดเดิม (หาไม่เจอ เช่น ถูกลบ = "การ์ดเดิมของออเดอร์นี้")
+  const onCardDoc = !!card && !!baseDoc && baseDoc === card.doc;
+  const shownTpl = onCardDoc ? tpls.find((t) => t.id === card?.template_id) ?? null : tpl;
+  const shownName = shownTpl?.name ?? (onCardDoc ? tt("การ์ดเดิมของออเดอร์นี้", "This order's existing card") : null);
+  // เลือกแบบจากป๊อป (ปุ่มใหญ่ "ใส่ข้อความ" / "การ์ดสำเร็จรูป" · "เปลี่ยนแบบ") — คนละชนิดกับตอนนี้ = สลับชนิดไปด้วย
+  // เปลี่ยนแล้วย้อนกลับได้จากแจ้งผลมุมจอ (คืนแบบเดิม + หน้าตาที่ลากแก้ไว้)
+  const choose = (x: Tpl, r: boolean) => {
+    if (r === ready && x.id === shownTpl?.id) return;
+    const prev = { ready, template_id: detail.template_id ?? "", edited };
+    setEdited(null);
+    onChange(r === ready ? { template_id: x.id } : { ready: r, template_id: x.id });
+    toast.undo(tt(`เปลี่ยนเป็นแบบ "${x.name}" แล้ว`, `Switched to "${x.name}"`), () => { setEdited(prev.edited); onChange({ ready: prev.ready, template_id: prev.template_id }); }, { label: tt("ย้อนกลับ", "Undo") });
+  };
   const fromNote = useMemo(() => suggestMessages(note), [note]);
   const askAi = async () => {
     setAiBusy(true); setAiErr(null);
@@ -259,7 +279,6 @@ export function CardBox({ command, option, options = [], orderId, index, detail,
   };
   const chip = (on: boolean) => `rounded-full border px-2.5 py-0.5 text-[11px] ${on ? "border-sky-400 bg-sky-50 font-medium text-sky-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`;
   const sug = "rounded-full border border-violet-200 bg-violet-50 px-2.5 py-0.5 text-[11px] text-violet-800 hover:bg-violet-100";
-  const pickTpl = (id: string) => { setEdited(null); onChange({ template_id: id }); };
 
   useEffect(() => {
     draftRef.current[command] = { cardId: card?.id ?? null, baseDoc: base, templateId: tpl && !tpl.builtin ? tpl.id : null, message: ready ? "" : message, ready };
@@ -268,26 +287,46 @@ export function CardBox({ command, option, options = [], orderId, index, detail,
   const noPool = loaded && !pool.length;
   return (
     <div className="space-y-2">
-      <div className="flex justify-end">
-        <span className="inline-flex overflow-hidden rounded-md border border-slate-200 text-[11px]">
-          {([[false, tt("ใส่ข้อความ", "Custom message")], [true, tt("การ์ดสำเร็จรูป", "Ready-made card")]] as const).map(([r, l]) => <button key={l} type="button" onClick={() => setMode(r)} className={`px-2.5 py-1 ${ready === r ? "bg-slate-800 text-white" : "bg-white text-slate-600 hover:bg-slate-50"}`}>{l}</button>)}
-        </span>
+      {/* ปุ่มใหญ่ 2 ปุ่ม (เจ้าของเลือก 2026-12-14): กด = เปิดป๊อปเลือกแบบของชนิดนั้น · ชนิดที่ใช้อยู่มีติ๊ก
+          ไม่ใช้ Choice เพราะกดแล้วเปิดป๊อป (ไม่ใช่สลับค่า) และลูกศรคีย์บอร์ดของ Choice จะเปิดป๊อปเอง */}
+      <div className="grid grid-cols-2 gap-2 sm:mx-auto sm:max-w-md">
+        {([[false, tt("ใส่ข้อความ", "Custom message"), tt("พิมพ์ข้อความลูกค้าลงการ์ด", "Print the customer's words"), "i:pencil", countFor.msg],
+          [true, tt("การ์ดสำเร็จรูป", "Ready-made card"), tt("ข้อความพิมพ์มาในตัว", "Text already printed"), "i:gift-card", countFor.ready]] as const).map(([r, label, hint, icon, n]) => {
+          const on = ready === r;
+          return (
+            <button key={String(r)} type="button" onClick={() => setPickFor(r)} aria-pressed={on} aria-haspopup="dialog"
+              className={`relative flex min-w-0 flex-col items-center justify-center gap-1 rounded-xl border-2 px-2 py-3 text-center transition focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-300 ${on ? "border-sky-500 bg-sky-50 text-sky-800" : "border-slate-200 bg-white text-slate-700 hover:border-sky-300 hover:bg-sky-50/40"}`}>
+              <Icon value={icon} size={24} className={on ? "text-sky-600" : "text-slate-400"} />
+              <span className="text-sm font-semibold leading-tight">{label}</span>
+              <span className="text-[11px] leading-tight text-slate-500">{hint}{loaded ? tt(` · ${n} แบบ`, ` · ${n} designs`) : ""}</span>
+              {on && <span className="absolute right-1.5 top-1.5 grid h-5 w-5 place-items-center rounded-full bg-sky-600 text-white" aria-hidden><Icon value="i:check" size={12} /></span>}
+            </button>
+          );
+        })}
       </div>
       {noPool ? (
         <p className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1.5 text-[12px] text-amber-800">
           {ready ? tt(`ยังไม่มีแม่แบบ${special ? "การ์ดพิเศษ" : "การ์ดธรรมดา"}แบบสำเร็จรูป (ข้อความตายตัว) — ออกแบบได้ที่ ตั้งค่า › แม่แบบการ์ด (แม่แบบที่ไม่มีช่อง "ข้อความจากลูกค้า")`, `No ready-made ${special ? "special" : "regular"} card template (fixed text) yet — design one in Settings › Card templates (a template without the "customer message" box)`)
             : tt(`ยังไม่มีแม่แบบ${special ? "การ์ดพิเศษ" : "การ์ดธรรมดา"} — ติ๊ก "การ์ดพิเศษ" ที่หน้าแม่แบบการ์ด (ตั้งค่า › แม่แบบการ์ด) · ตอนนี้พิมพ์ข้อความไว้ก่อนได้`, `No ${special ? "special" : "regular"} card template yet — tick "Special card" on the card template page (Settings › Card templates) · you can type the message for now`)}
         </p>
-      ) : (
-        <div className="flex flex-wrap gap-1">
-          {groups.flatMap((g) => g.items).map((t) => (
-            <button key={t.id} type="button" onClick={() => pickTpl(t.id)} title={t.group ?? ""}
-              className={`rounded-full border px-2.5 py-0.5 text-[11px] ${t.id === tplId ? "border-sky-400 bg-sky-50 font-medium text-sky-700" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>
-              {t.name}{isFolded(t.doc) ? tt(" · พับ", " · folded") : ""}
-            </button>
-          ))}
-          {card && detail.template_id && detail.template_id !== card.template_id && <span className="self-center text-[10px] text-amber-700">{tt("เปลี่ยนแม่แบบ = ใช้หน้าตาแม่แบบใหม่แทนการ์ดเดิม", "New template = its look replaces the old card")}</span>}
+      ) : shownName && (
+        <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5">
+          <span className="min-w-0 flex-1 truncate text-[12px] text-slate-600" title={shownName}>
+            {tt("แบบ:", "Design:")} <b className="font-semibold text-slate-800">{shownName}</b>
+            {shownTpl?.group ? <span className="text-slate-400"> · {shownTpl.group === "ไม่มีกลุ่ม" ? tt("ไม่มีกลุ่ม", "No group") : shownTpl.group}</span> : null}
+            {working && isFolded(working) ? <span className="text-slate-400">{tt(" · พับ", " · folded")}</span> : null}
+          </span>
+          <button type="button" onClick={() => setPickFor(ready)} className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-sky-200 bg-white px-2.5 text-[12px] font-medium text-sky-700 hover:bg-sky-50"><Icon value="i:repeat" size={13} />{tt("เปลี่ยนแบบ", "Change design")}</button>
         </div>
+      )}
+      {card && detail.template_id && detail.template_id !== card.template_id && <p className="text-[11px] text-amber-700">{tt("เปลี่ยนแม่แบบ = ใช้หน้าตาแม่แบบใหม่แทนการ์ดเดิม", "New template = its look replaces the old card")}</p>}
+      {pickFor !== null && (
+        <CardTemplatePicker open onClose={() => setPickFor(null)} templates={pickPool} value={pickFor === ready ? (shownTpl?.id ?? null) : null} message={pickFor ? "" : message}
+          onPick={(x) => choose(x, pickFor)}
+          title={pickFor ? tt(`เลือกการ์ดสำเร็จรูป — ${labelText(options, "instruction_command", command)}`, `Pick a ready-made card — ${labelText(options, "instruction_command", command)}`)
+            : tt(`เลือกแบบการ์ด (ใส่ข้อความ) — ${labelText(options, "instruction_command", command)}`, `Pick a card design (custom message) — ${labelText(options, "instruction_command", command)}`)}
+          emptyHint={pickFor ? tt(`ยังไม่มีแม่แบบ${special ? "การ์ดพิเศษ" : "การ์ดธรรมดา"}แบบสำเร็จรูป — ออกแบบได้ที่ ตั้งค่า › แม่แบบการ์ด (แม่แบบที่ไม่มีช่อง "ข้อความจากลูกค้า")`, `No ready-made ${special ? "special" : "regular"} card template yet — design one in Settings › Card templates (a template without the "customer message" box)`)
+            : tt(`ยังไม่มีแม่แบบ${special ? "การ์ดพิเศษ" : "การ์ดธรรมดา"}แบบใส่ข้อความ — ออกแบบได้ที่ ตั้งค่า › แม่แบบการ์ด`, `No ${special ? "special" : "regular"} custom-message template yet — design one in Settings › Card templates`)} />
       )}
       {ready ? (working && (
         <div>
