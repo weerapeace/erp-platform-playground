@@ -109,3 +109,10 @@ export function wfEdges(d: { statuses: { key: string; is_terminal: boolean }[]; 
   for (const m of d.moves) if (!seen.has(`${m.from}>${m.to}`) && keys.has(m.from) && keys.has(m.to)) { seen.add(`${m.from}>${m.to}`); out.push({ a: m.from, b: m.to, n: m.n, allowed: false }); }
   return out;
 }
+
+/** ตำแหน่งเริ่มต้นแบบทางคดเคี้ยว (ขั้นเรียงต่อกัน เช่น เส้นทางงานฝ่ายผลิต) — per กล่องต่อแถว สลับซ้าย↔ขวา */
+export function wfSnakePos(ids: string[], per = 4): Record<string, WfPoint> {
+  const out: Record<string, WfPoint> = {};
+  ids.forEach((id, i) => { const r = Math.floor(i / per), c = i % per; out[id] = { x: 60 + (r % 2 ? per - 1 - c : c) * 200, y: 70 + r * 150 }; });
+  return out;
+}

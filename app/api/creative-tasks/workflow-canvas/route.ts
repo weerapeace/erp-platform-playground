@@ -1,6 +1,6 @@
 /**
  * 🎨 ค่าจัดวางแคนวาส Workflow — /api/creative-tasks/workflow-canvas (กติกา lib/workflow-canvas · หน้าจอ components/workflow-canvas)
- *   GET ?flow=task|post|pt → { data: { layout, canEdit } }
+ *   GET ?flow=task|post|pt|prod → { data: { layout, canEdit } }
  *   PUT { flow, layout }   → บันทึก (แอดมิน admin.users) + ประวัติ (changes) → ตอบ before ไว้ย้อนกลับ
  *   ui_config key = workflow_canvas_<flow> · ดูตามสิทธิ์ของเส้นทางนั้น (งาน/โพสต์ tasks.view · Pattern pattern.view)
  */
@@ -12,7 +12,7 @@ import { cleanWfLayout, type WfLayout } from "@/lib/workflow-canvas";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
-const FLOWS = { task: "tasks.view", post: "tasks.view", pt: "pattern.view", album: "assets.view" } as const;
+const FLOWS = { task: "tasks.view", post: "tasks.view", pt: "pattern.view", album: "assets.view", prod: "products.view" } as const;   // prod = เส้นทางงานฝ่ายผลิต (ป๊อปแดชบอร์ดผลิต · สิทธิ์เดียวกับ /api/flow-map/health)
 type F = keyof typeof FLOWS;
 const isF = (v: unknown): v is F => typeof v === "string" && v in FLOWS;
 const keyOf = (f: F) => `workflow_canvas_${f}`;

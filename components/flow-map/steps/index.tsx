@@ -16,6 +16,7 @@ import { ERPModal } from "@/components/modal";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
+import { useUserPref } from "@/lib/use-user-pref";
 import { apiFetch } from "@/lib/api";
 import { FLOW_NODES, FLOW_METRICS, type FlowMetricKey } from "@/lib/flow-map";
 import { autoTrigger, AUTO_STATUS_META } from "@/lib/flow-automation";
@@ -31,6 +32,7 @@ import { stepLook, flowSpeed } from "./step-look";
 import "./flow-anim.css";
 
 const FlowPagePreview = dynamic(() => import("../page-preview").then((m) => m.FlowPagePreview), { ssr: false });
+const FlowStepsCanvasView = dynamic(() => import("./canvas-view"), { ssr: false });   // 🎨 แบบแคนวาส (ของกลาง components/workflow-canvas · ข้อ 5)
 type Health = Partial<Record<FlowMetricKey, number | null>>;
 const PLAY_MS = 3200;
 const fmt = (n: number) => n.toLocaleString("th-TH");
@@ -49,6 +51,7 @@ export function FlowStepsPopup({ onClose, inboxCount, onInboxCount }: { onClose:
   const plays = useMemo(() => flowStepPlays(), []);
   const [play, setPlay] = useState<number | null>(null);
   const live = useMemo(() => liveSteps(api.scene), [api.scene]);
+  const [view, setView] = useUserPref<"path" | "canvas">("flow_steps_view", "path", (v) => (v === "path" || v === "canvas" ? v : null));
 
   // ตัวเลข: โหลดตอนเปิด + อัปเดตเองทุก 1 นาที (หยุดตอนแท็บซ่อน · กลับมาแล้วโหลดทันที)
   useEffect(() => {
@@ -100,6 +103,14 @@ export function FlowStepsPopup({ onClose, inboxCount, onInboxCount }: { onClose:
             <Icon value="i:bolt" size={13} />{t("ระบบอัตโนมัติ", "Automation")}
           </Link>
           {tab === "steps" && (
+            <div className="shrink-0 inline-flex rounded-full border border-amber-200 p-0.5 text-[12px]" role="group" aria-label={t("แบบผัง", "View")}>
+              {([["path", "i:route", t("ทางคดเคี้ยว", "Path")], ["canvas", "i:map", t("แคนวาส", "Canvas")]] as const).map(([k, ic, label]) => (
+                <button key={k} type="button" onClick={() => setView(k)} aria-pressed={view === k} title={k === "canvas" ? t("ลากจัดกล่อง · ไอคอน · โน้ต · ซูม", "Drag boxes · icons · notes · zoom") : undefined}
+                  className={`h-7 px-2.5 inline-flex items-center gap-1 rounded-full ${view === k ? "bg-amber-500 text-white" : "text-amber-800 hover:bg-amber-50"}`}><Icon value={ic} size={12} /><span className="hidden sm:inline">{label}</span></button>
+              ))}
+            </div>
+          )}
+          {tab === "steps" && (
             <button type="button" onClick={() => setPlay((p) => (p == null ? 0 : null))}
               className={`h-8 px-3 shrink-0 inline-flex items-center gap-1.5 text-[12.5px] rounded-full border ${play != null ? "border-amber-500 bg-amber-500 text-white" : "border-amber-200 text-amber-800 hover:bg-amber-50"}`}>
               <Icon value={play != null ? "i:x" : "i:player-play"} size={13} />{play != null ? t("หยุด", "Stop") : t("เล่นทีละขั้น", "Play")}
@@ -109,7 +120,9 @@ export function FlowStepsPopup({ onClose, inboxCount, onInboxCount }: { onClose:
 
         {tab === "steps" ? (
           <>
-            <FlowCanvas ids={FLOW_STEP_IDS} sel={sel} onPick={(id) => { setPlay(null); setSel(id); setOpen(id); }} countOf={countOf} nameOf={nameOf} live={live} rulesOf={(id) => { const r = stepRules(api.scene, id); return { a: r.alerts.length, c: r.chains.length }; }} />
+            {view === "canvas"
+              ? <FlowStepsCanvasView ids={FLOW_STEP_IDS} sel={sel} onPick={(id) => { setPlay(null); setSel(id); setOpen(id); }} countOf={countOf} nameOf={nameOf} rulesOf={(id) => { const r = stepRules(api.scene, id); return { a: r.alerts.length, c: r.chains.length }; }} />
+              : <FlowCanvas ids={FLOW_STEP_IDS} sel={sel} onPick={(id) => { setPlay(null); setSel(id); setOpen(id); }} countOf={countOf} nameOf={nameOf} live={live} rulesOf={(id) => { const r = stepRules(api.scene, id); return { a: r.alerts.length, c: r.chains.length }; }} />}
             {play != null && (
               <div className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-[12.5px] text-amber-900" aria-live="polite">
                 <span className="tabular-nums text-amber-700">{t(`ขั้น ${play + 1}/${plays.length}`, `Step ${play + 1}/${plays.length}`)}</span> · <b className="font-medium">{plays[play].title}</b> — {plays[play].text}

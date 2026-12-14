@@ -19,7 +19,9 @@ import type { PersonChibi } from "@/lib/avatar-parts";
 import { isTypingTarget } from "@/lib/board-kit";
 import { WF_BOX, WF_NOTE_COLORS, WF_WORLD, wfBounds, type WfLayout, type WfNote, type WfNoteColor, type WfPoint } from "@/lib/workflow-canvas";
 
-export type WfNode = { key: string; label: string; count: number; overdue: number; dot: string; icon?: string; off?: boolean; badge?: string; rules?: number };
+export type WfNode = { key: string; label: string; count: number; overdue: number; dot: string; icon?: string; off?: boolean; badge?: string; rules?: number;
+  /** ข้อความตัวเลขแทน count (เช่น "…" ตอนโหลด / "—" ไม่มีข้อมูล) */ countText?: string;
+  /** บรรทัดล่างแทน "เกินกำหนด N" (เช่น ชื่อตัววัด) · bad = กล่องแดง */ note?: string; bad?: boolean };
 export type WfEdge = { a: string; b: string; n: number; allowed: boolean };
 export type WfPerson = { id: string; name: string; photo: string | null; chibi?: PersonChibi; n: number };
 
@@ -303,7 +305,7 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
               <div onPointerDown={(e) => down(e, "box", n.key)} role="button" tabIndex={0} aria-pressed={on}
                 onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick(n.key); } }}
                 aria-label={t(`${n.label} ${n.count} ${unit[0]}${n.overdue ? ` เกินกำหนด ${n.overdue}` : ""}`, `${n.label} ${n.count} ${unit[1]}${n.overdue ? `, ${n.overdue} overdue` : ""}`)}
-                className={`relative h-full rounded-xl border bg-white px-2.5 py-1.5 shadow-sm transition-shadow ${canEdit && tool === "select" ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"} ${on ? "border-violet-500 ring-2 ring-violet-200" : n.overdue ? "border-rose-200" : "border-slate-200 hover:border-slate-300"} ${drag?.id === n.key && drag.moved ? "shadow-lg" : ""}`}>
+                className={`relative h-full rounded-xl border bg-white px-2.5 py-1.5 shadow-sm transition-shadow ${canEdit && tool === "select" ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"} ${on ? "border-violet-500 ring-2 ring-violet-200" : n.overdue || n.bad ? "border-rose-200" : "border-slate-200 hover:border-slate-300"} ${drag?.id === n.key && drag.moved ? "shadow-lg" : ""}`}>
                 {n.badge && <span className="absolute -left-1.5 -top-2.5 inline-flex max-w-[150px] items-center gap-0.5 truncate rounded-full border border-sky-200 bg-white px-1.5 h-5 text-[10px] text-sky-800 shadow-sm"><Icon value="i:send" size={10} />{n.badge}</span>}
                 {!!n.rules && <span className="absolute -right-1.5 -bottom-2.5 inline-flex items-center gap-0.5 rounded-full border border-amber-200 bg-white px-1.5 h-5 text-[10.5px] font-medium text-amber-800 shadow-sm"><Icon value="i:bell" size={10} />{n.rules}</span>}
                 <div className="flex min-w-0 items-center gap-1.5">
@@ -311,8 +313,10 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
                   <span className={`truncate text-[12px] ${on ? "font-medium text-violet-900" : "text-slate-600"}`}>{n.label}</span>
                   {n.off && <span className="shrink-0 text-[10px] text-slate-400">{t("(ปิดใช้)", "(off)")}</span>}
                 </div>
-                <div className="mt-1 text-[21px] font-semibold leading-none tabular-nums text-slate-800">{fmt(n.count)}</div>
-                <div className={`mt-0.5 truncate text-[10.5px] ${n.overdue ? "text-rose-600" : "text-transparent"}`}>{n.overdue ? t(`เกินกำหนด ${n.overdue}`, `${n.overdue} overdue`) : "-"}</div>
+                <div className={`mt-1 text-[21px] font-semibold leading-none tabular-nums ${n.bad ? "text-rose-600" : "text-slate-800"}`}>{n.countText ?? fmt(n.count)}</div>
+                {n.note !== undefined
+                  ? <div className={`mt-0.5 truncate text-[10.5px] ${n.bad ? "text-rose-600" : "text-slate-400"}`} title={n.note}>{n.note || "-"}</div>
+                  : <div className={`mt-0.5 truncate text-[10.5px] ${n.overdue ? "text-rose-600" : "text-transparent"}`}>{n.overdue ? t(`เกินกำหนด ${n.overdue}`, `${n.overdue} overdue`) : "-"}</div>}
               </div>
             </div>
           );
@@ -333,7 +337,7 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
           const wx = (e.clientX - r.left) / mmS + bounds.x, wy = (e.clientY - r.top) / mmS + bounds.y;
           setView((v) => ({ ...v, x: size.w / 2 - wx * v.s, y: size.h / 2 - wy * v.s }));
         }} title={t("แผนที่ย่อ — กดเพื่อไปตรงนั้น", "Minimap — click to jump")}>
-        {nodes.map((n) => { const p = at(n.key); return <span key={n.key} className={`absolute rounded-sm ${n.key === sel ? "bg-violet-500" : n.overdue ? "bg-rose-300" : "bg-slate-300"}`} style={{ left: (p.x - bounds.x) * mmS, top: (p.y - bounds.y) * mmS, width: WF_BOX.w * mmS, height: WF_BOX.h * mmS }} />; })}
+        {nodes.map((n) => { const p = at(n.key); return <span key={n.key} className={`absolute rounded-sm ${n.key === sel ? "bg-violet-500" : n.overdue || n.bad ? "bg-rose-300" : "bg-slate-300"}`} style={{ left: (p.x - bounds.x) * mmS, top: (p.y - bounds.y) * mmS, width: WF_BOX.w * mmS, height: WF_BOX.h * mmS }} />; })}
         {lay.notes.map((n) => <span key={n.id} className="absolute rounded-sm bg-amber-200" style={{ left: (n.x - bounds.x) * mmS, top: (n.y - bounds.y) * mmS, width: (n.w ?? 180) * mmS, height: 50 * mmS }} />)}
         <span className="absolute border-2 border-violet-500/70 rounded-sm pointer-events-none" style={{ left: vp.x, top: vp.y, width: vp.w, height: vp.h }} />
       </div>

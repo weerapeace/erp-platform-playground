@@ -1656,6 +1656,13 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "board-kit.md",
   },
   {
+    key: "workflow-canvas", label: "แคนวาส Workflow (ผังขั้น/สถานะ จัดเองได้)", code: "WorkflowCanvas · cleanWfLayout · wfDefaultPos · wfSnakePos · wfEdges · wfPeopleAt", category: "layout",
+    source: { path: "components/workflow-canvas" },
+    what: "ผังกล่องขั้นงาน/สถานะบนกระดาน: ลากจัดกล่อง · ไอคอนต่อกล่อง (ตัวเลือกไอคอนกลาง) · โน้ต/สติกเกอร์ 5 สี · ตัวละครพนักงาน (จิบิ PersonAvatar) ยืนที่กล่องที่ถืองานมากสุด + เลขงาน · จุดงานวิ่งตามลูกศร (หนา/เร็วตามปริมาณ · ลดการเคลื่อนไหว = นิ่ง) · ซูม Ctrl+ลูกกลิ้ง + แผนที่ย่อ · กล่องเครื่องมือ board-kit · Ctrl+Z/Ctrl+Shift+Z · ค่าที่เก็บ WfLayout (lib/workflow-canvas) ผู้เรียกบันทึกเอง — งาน/โพสต์/Pattern/ฝ่ายผลิต ใช้ /api/creative-tasks/workflow-canvas (ui_config workflow_canvas_<flow>)",
+    when: "ผังเส้นทางสถานะ/ขั้นงานที่อยากให้ทีมจัดวางเอง เห็นคนและงานไหล — ตอนนี้ /tasks/workflow และป๊อป เส้นทางงาน (แดชบอร์ดผลิต) แบบแคนวาส",
+    notWhen: "กระดานวาดอิสระ ใช้ CanvasSketch · ผังกระบวนการ/แอป ใช้ FlowchartBoard · ห้ามวาดผังสถานะตัวที่ 2",
+  },
+  {
     key: "app-access-gate", label: "ด่านว่าใครเข้าแอปนี้ได้ + ล็อกพนักงานในแอป", code: "AppAccessGate · AppLockGate · lib/app-lock", category: "layout",
     source: { path: "components/app-access-gate" },
     what: "กันคนที่ไม่มีสิทธิ์เข้าแอปแยก ใช้กฎเดียวกับเมนูหลัก · AppLockGate (ครอบทั้งเว็บที่ root layout) = คนที่ถูกล็อกในแอปพนักงานเปิดหน้านอกแอป → หน้า “หน้านี้ไม่อยู่ในแอป X” + ขอสิทธิ์",
