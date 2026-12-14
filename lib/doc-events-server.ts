@@ -24,7 +24,7 @@ import { discordIconTexts, moveTitleIcons } from "@/lib/discord-emoji-server";
 import { mentionsIn } from "@/lib/msg-format";
 import {
   EV_DOCS, EV_CHANNELS, EV_TONES, channelOfAct, defaultBody, defaultTitle, docNo, evCondsPass, evContext, evMatch, fillTemplate, watchPairs,
-  type EvChannel, type EvDoc, type EvEventInfo,
+  type EvChannel, type EvDoc, type EvImgSpec, type EvEventInfo,
 } from "@/lib/doc-events";
 
 type Admin = SupabaseClient;
@@ -113,7 +113,64 @@ export async function recipients(admin: Admin, rule: FlowRule, row: Row | null):
 
 // ── ข้อความ ──
 /** title/bodies/fields ยังมีโทเคนไอคอน {i:key} + **ตัวหนา** — ตัวส่งแปลงตามช่องทางเอง (plainChannelText / discordCard) */
-export type Rendered = { title: string; bodies: Partial<Record<EvChannel, string>>; link: string; docId: string; no: string; fields?: CardField[]; image?: string | null; print?: string | null; status?: string | null; doc?: EvDoc };
+export type Rendered = { title: string; bodies: Partial<Record<EvChannel, string>>; link: string; docId: string; no: string; fields?: CardField[]; image?: string | null; print?: string | null; status?: string | null; doc?: EvDoc;
+  /** รอบ 3: รูปจากเอกสาร (r2 key) + แบบ/ช่องทาง — ตัวส่งแต่ละช่องทางทำลิงก์เอง */
+  imgKeys?: string[]; img?: EvImgSpec };
+
+/** ลิงก์เต็มของรูป (r2 key) · jpeg = ไฟล์ JPEG จัตุรัสพื้นขาว (LINE ไม่รับ webp · อีเมลบางเจ้าไม่รับ webp) */
+export const imgUrl = (key: string, w = 600, jpeg = false): string | null => absoluteUrl(`${r2ImageUrl(key, w) ?? ""}${jpeg ? "&sq=1" : ""}`) ?? null;
+/** รูปจากเอกสารตามลำดับแหล่ง (ปกของใบ → รูปสินค้า → รูปที่แนบล่าสุด) ได้ครบ max แล้วหยุด · คืน r2 key */
+export async function docImageKeys(admin: Admin, doc: EvDoc, row: Row, spec: Pick<EvImgSpec, "src" | "max">): Promise<string[]> {
+  const im = EV_DOCS[doc].img;
+  const keys: string[] = [];
+  const add = (k: unknown) => { const s = typeof k === "string" ? k.trim() : ""; if (s && !/^(sb:|https?:)/.test(s) && !keys.includes(s)) keys.push(s); };
+  const full = () => keys.length >= spec.max;
+  const attachOf = async (type: string, ids: string[]) => {
+    if (!ids.length || full()) return;
+    const { data } = await admin.from("erp_playground_attachments").select("file_path, content_type").eq("entity_type", type).in("entity_id", ids)
+      .order("is_primary", { ascending: false }).order("sort_order", { ascending: true }).limit(8);
+    for (const a of (data ?? []) as Row[]) if (String(a.content_type ?? "image/").startsWith("image/")) add(a.file_path);
+  };
+  const sku = async () => {
+    const code = im?.sku && row[im.sku] ? String(row[im.sku]).trim() : "";
+    if (!code) return null;
+    const { data } = await admin.from("skus_v2").select("id, cover_image_r2_key, parent_sku_id").eq("code", code).limit(1).maybeSingle();
+    return data as Row | null;
+  };
+  const parentByCode = async () => {
+    const code = im?.parent && row[im.parent] ? String(row[im.parent]).trim() : "";
+    if (!code) return null;
+    const { data } = await admin.from("parent_skus_v2").select("id, cover_image_r2_key").eq("code", code).limit(1).maybeSingle();
+    return data as Row | null;
+  };
+  for (const s of spec.src) {
+    if (full()) break;
+    try {
+      if (s === "cover") {
+        if (im?.r2 && row[im.r2]) add(row[im.r2]);
+        else if (im?.sku) {
+          const k = await sku();
+          if (k?.cover_image_r2_key) add(k.cover_image_r2_key);
+          else if (k?.parent_sku_id) { const { data: p } = await admin.from("parent_skus_v2").select("cover_image_r2_key").eq("id", String(k.parent_sku_id)).maybeSingle(); add((p as Row | null)?.cover_image_r2_key); }
+        } else if (im?.parent) add((await parentByCode())?.cover_image_r2_key);
+      } else if (s === "product") {
+        const k = await sku();
+        if (k) { add(k.cover_image_r2_key); await attachOf("skus_v2", [String(k.id)]); if (k.parent_sku_id) await attachOf("parent_skus_v2", [String(k.parent_sku_id)]); }
+        const p = await parentByCode();
+        if (p) { add(p.cover_image_r2_key); await attachOf("parent_skus_v2", [String(p.id)]); }
+      } else if (s === "attach" && row.id) {
+        if (doc === "task") {
+          const { data } = await admin.from("erp_creative_attachments").select("r2_key").eq("task_id", String(row.id)).eq("kind", "image").order("created_at", { ascending: false }).limit(8);
+          for (const a of (data ?? []) as Row[]) add(a.r2_key);
+        } else {
+          const { data } = await admin.from("erp_playground_attachments").select("file_path, content_type").eq("entity_type", EV_DOCS[doc].table).eq("entity_id", String(row.id)).order("created_at", { ascending: false }).limit(8);
+          for (const a of (data ?? []) as Row[]) if (String(a.content_type ?? "").startsWith("image/")) add(a.file_path);
+        }
+      }
+    } catch { /* รูปไม่ใช่เรื่องหลัก */ }
+  }
+  return keys.slice(0, spec.max);
+}
 
 /** รูปของใบ (ปกงาน · รูปของที่ขอซื้อ · รูปปก SKU → รุ่น) → ลิงก์เต็มที่ Discord โหลดได้ · ไม่มี = null */
 export async function docImage(admin: Admin, doc: EvDoc, row: Row): Promise<string | null> {
@@ -138,7 +195,7 @@ export async function docImage(admin: Admin, doc: EvDoc, row: Row): Promise<stri
 export const docPrintUrl = (doc: EvDoc, id: string): string | null => (EV_DOCS[doc].print && /^[0-9a-f-]{36}$/i.test(id) ? appUrl(EV_DOCS[doc].print!.replace("{id}", id)) : null);
 
 /** การ์ด Discord ของ 1 ข้อความ (ไอคอน → อีโมจิของบอท · หัวเรื่องไม่วาดอีโมจิ → ย้ายไปเนื้อหา) */
-export async function discordCard(admin: Admin, rule: FlowRule, m: Pick<Rendered, "title" | "bodies" | "link" | "fields" | "image" | "print" | "status" | "doc" | "docId">, opts: { test?: boolean } = {}): Promise<CardMessage> {
+export async function discordCard(admin: Admin, rule: FlowRule, m: Pick<Rendered, "title" | "bodies" | "link" | "fields" | "image" | "print" | "status" | "doc" | "docId" | "imgKeys" | "img">, opts: { test?: boolean } = {}): Promise<CardMessage> {
   const spec = rule.card ?? DEFAULT_CARD;
   const moved = moveTitleIcons(m.title, m.bodies.discord ?? "");
   const fields = m.fields ?? [];
@@ -155,7 +212,8 @@ export async function discordCard(admin: Admin, rule: FlowRule, m: Pick<Rendered
   const [title, body, ...vals] = await discordIconTexts(admin, resolved);
   return buildCardMessage({
     spec, title: title.replace(/<a?:\w+:\d+>/g, "").trim() || m.title, body, fields: fields.map((_, i) => ({ name: vals[i * 2], value: vals[i * 2 + 1] })),
-    color: cardColor(spec, m.status), open: m.link, print: m.print, image: m.image, doc: m.doc, id: m.docId, footer: rule.title, test: opts.test, ping: [...ping],
+    color: cardColor(spec, m.status), open: m.link, print: m.print, image: m.image,
+    ...(m.img?.chs.includes("discord") && m.imgKeys?.length ? { imageMode: m.img.mode, images: m.imgKeys.map((k) => imgUrl(k, 800)).filter((x): x is string => !!x) } : {}), doc: m.doc, id: m.docId, footer: rule.title, test: opts.test, ping: [...ping],
   });
 }
 /** คนทำ (ผู้รับผิดชอบ/คนสร้าง) + ชื่อคนของช่องชนิด "user" ทุกช่อง (ใช้แทน id และแท็ก) — ดึงชื่อทีเดียว */
@@ -182,8 +240,12 @@ export async function renderRule(admin: Admin, rule: FlowRule, row: Row, ev: EvE
   const wantsDiscord = rule.auto.acts.some((a) => a.key === EV_CHANNELS.discord.act);
   const card = rule.card ?? DEFAULT_CARD;
   const fields = (card.fields ?? []).map((f) => ({ name: fillTemplate(f.name, ctx), value: fillTemplate(f.value, ctx) }));
-  const image = wantsDiscord && card.image ? await docImage(admin, spec.doc, row) : null;
-  return { title, bodies, link, docId, no: docNo(spec.doc, row), fields, image, print: docPrintUrl(spec.doc, docId), status: (ev.new_status ?? row.status ?? null) as string | null, doc: spec.doc };
+  // รอบ 3: ตั้งรูปไว้ในกฎ = ใช้ทุกช่องทางที่เลือก · ไม่ตั้ง = แบบเดิม (รูปเล็กใน Discord ตาม card.image)
+  const img = rule.img && rule.img.mode !== "off" && rule.img.chs.length ? rule.img : null;
+  const imgKeys = img ? await docImageKeys(admin, spec.doc, row, img) : [];
+  const image = img ? (img.chs.includes("discord") && imgKeys[0] ? imgUrl(imgKeys[0]) : null) : wantsDiscord && card.image ? await docImage(admin, spec.doc, row) : null;
+  return { title, bodies, link, docId, no: docNo(spec.doc, row), fields, image, print: docPrintUrl(spec.doc, docId), status: (ev.new_status ?? row.status ?? null) as string | null, doc: spec.doc,
+    ...(img && imgKeys.length ? { imgKeys, img } : {}) };
 }
 
 // ── ส่ง ──
@@ -196,6 +258,15 @@ export async function deliver(admin: Admin, rule: FlowRule, raw: { title: string
   const msg = { ...raw, title: plainChannelText(raw.title), bodies: Object.fromEntries(Object.entries(raw.bodies).map(([k, v]) => [k, plainChannelText(v ?? "")])) as Partial<Record<EvChannel, string>> };
   const sent: Sent = {};
   const linkPath = msg.link;
+  const imgsFor = (c: EvChannel): string[] => (raw.img?.chs.includes(c) ? raw.imgKeys ?? [] : []);
+  /** อีเมล: thumb = รูปเล็กข้างบน · big/gallery = รูปใต้ข้อความ */
+  const emailImgs = (at: "top" | "bottom"): string => {
+    const ks = imgsFor("email"), mode = raw.img?.mode;
+    if (!ks.length || (at === "top") !== (mode === "thumb")) return "";
+    const r = raw.img?.round !== false ? "border-radius:10px;" : "";
+    const w = mode === "thumb" ? 120 : mode === "gallery" ? 260 : 520;
+    return `<p>${ks.map((k) => `<a href="${esc(msg.link)}"><img src="${esc(imgUrl(k, w * 2, true) ?? "")}" width="${w}" alt="" style="${r}max-width:100%;margin:0 6px 6px 0;border:0"></a>`).join("")}</p>`;
+  };
   if (chs.has("app") && ppl.length) {
     const { error } = await admin.from("erp_notifications").insert(ppl.map((p) => ({ user_id: p.id, event_type: "flow_rule.fire", title: msg.title, body: msg.bodies.app ?? "", link_url: linkPath, priority: rule.tv?.tone === "bad" ? "high" : "normal" })));
     sent.app = error ? 0 : ppl.length;
@@ -204,10 +275,13 @@ export async function deliver(admin: Admin, rule: FlowRule, raw: { title: string
     try {
       const cfg = await loadLineConfig(admin);
       const text = lineText(`${msg.title}\n${msg.bodies.line ?? ""}`.slice(0, 4900));
+      // รอบ 3: รูปแนบท้ายข้อความ (ส่งครั้งเดียวกัน = ไม่กินโควตาเพิ่ม · LINE ส่งได้ 5 ชิ้นต่อครั้ง)
+      const lineImgs = imgsFor("line").slice(0, 4).map((k) => imgUrl(k, 800, true)).filter((x): x is string => !!x).map((u) => ({ type: "image" as const, originalContentUrl: u, previewImageUrl: u }));
+      const messages = [text, ...lineImgs];
       let n = 0;
       const group = rule.to.line ? cfg.groups?.[rule.to.line] : undefined;
-      if (group) { const r = await linePush(cfg, { to: group, slot: rule.to.line, messages: [text] }); if (r?.ok) n++; }
-      for (const p of ppl.filter((x) => x.line).slice(0, 20)) { const r = await linePush(cfg, { to: p.line!, slot: rule.to.line ?? null, messages: [text] }); if (r?.ok) n++; }
+      if (group) { const r = await linePush(cfg, { to: group, slot: rule.to.line, messages }); if (r?.ok) n++; }
+      for (const p of ppl.filter((x) => x.line).slice(0, 20)) { const r = await linePush(cfg, { to: p.line!, slot: rule.to.line ?? null, messages }); if (r?.ok) n++; }
       sent.line = n;
     } catch { sent.line = 0; }
   }
@@ -215,7 +289,7 @@ export async function deliver(admin: Admin, rule: FlowRule, raw: { title: string
     const to = [...new Set([...rule.to.emails, ...ppl.map((p) => p.email ?? "").filter(Boolean)].map((e) => e.toLowerCase()))].slice(0, 20);
     let n = 0;
     const body = msg.bodies.email ?? "";
-    const html = `<p><b>${esc(msg.title)}</b></p><p>${esc(body).replace(/\n/g, "<br>")}</p>`;
+    const html = `<p><b>${esc(msg.title)}</b></p>${emailImgs("top")}<p>${esc(body).replace(/\n/g, "<br>")}</p>${emailImgs("bottom")}`;
     for (const e of to) { const r = await sendEmail({ to: e, subject: msg.title, html, text: `${msg.title}\n${body}` }).catch(() => null); if (r?.ok) n++; }
     sent.email = n;
   }
@@ -231,7 +305,7 @@ export async function deliver(admin: Admin, rule: FlowRule, raw: { title: string
     const tv = rule.tv ?? { secs: 10, tone: "info" as const, sound: true };
     sent.tv = await pushTvFlowAlert(admin, {
       id: crypto.randomUUID(), title: msg.title.slice(0, 160), text: (msg.bodies.tv ?? "").slice(0, 300), tone: tv.tone,
-      ...(tv.icon ? { icon: tv.icon } : {}), sound: tv.sound, secs: tv.secs, ...(tv.devices?.length ? { devices: tv.devices } : {}), at: new Date().toISOString(),
+      ...(tv.icon ? { icon: tv.icon } : {}), ...(imgsFor("tv")[0] ? { image: imgsFor("tv")[0], round: raw.img?.round !== false } : {}), sound: tv.sound, secs: tv.secs, ...(tv.devices?.length ? { devices: tv.devices } : {}), at: new Date().toISOString(),
     });
   }
   return sent;

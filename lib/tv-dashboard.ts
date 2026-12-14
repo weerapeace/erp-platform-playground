@@ -821,7 +821,8 @@ export type TvLive = { announce: TvAnnounce | null; soundTest: TvSoundTest | nul
 // ── แจ้งเตือนจากกฎอัตโนมัติ (ป๊อปตั้งค่าแจ้งเตือน 2026-12-13 ข้อ 3): เด้งการ์ดกลางจอ secs วินาที · สี/ไอคอน/เสียงตามกฎ · devices ว่าง = ทุกจอ ──
 export type TvFlowTone = "info" | "ok" | "warn" | "bad";
 export const TV_FLOW_COLORS: Record<TvFlowTone, string> = { info: "#0284c7", ok: "#059669", warn: "#d97706", bad: "#dc2626" };
-export type TvFlowAlert = { id: string; title: string; text: string; tone: TvFlowTone; icon?: string; sound: boolean; secs: number; devices?: string[]; at: string };
+/** image = r2 key รูปจากเอกสาร (รอบ 3) · round = มุมมน */
+export type TvFlowAlert = { id: string; title: string; text: string; tone: TvFlowTone; icon?: string; image?: string; round?: boolean; sound: boolean; secs: number; devices?: string[]; at: string };
 export const TV_FLOW_MAX = 30;
 /** เก่ากว่านี้ไม่เด้งแล้ว (ทีวีดึงทุก ~1 นาที) */
 export const TV_FLOW_FRESH_MS = 15 * 60_000;
@@ -835,6 +836,7 @@ export function cleanTvFlow(v: unknown): TvFlowAlert | null {
   return {
     id, title, text: typeof o.text === "string" ? o.text.slice(0, 300) : "", tone: (o.tone as TvFlowTone) in TV_FLOW_COLORS ? (o.tone as TvFlowTone) : "info",
     ...(typeof o.icon === "string" && /^i:[a-z0-9-]{1,40}$/.test(o.icon) ? { icon: o.icon } : {}),
+    ...(typeof o.image === "string" && /^[\w\-./%()]{1,300}$/.test(o.image) ? { image: o.image, round: o.round !== false } : {}),
     sound: o.sound !== false, secs: clampN(o.secs, 5, 120, 10), ...(devices.length ? { devices } : {}), at,
   };
 }

@@ -83,13 +83,15 @@ export function parseCardCustomId(cid: string): { act: CardAct | "m"; doc: EvDoc
 }
 
 // ── ประกอบข้อความ Discord ──
-export type CardEmbed = { title?: string; url?: string; description?: string; color?: number; thumbnail?: { url: string }; fields?: { name: string; value: string; inline?: boolean }[]; footer?: { text: string } };
+export type CardEmbed = { title?: string; url?: string; description?: string; color?: number; thumbnail?: { url: string }; image?: { url: string }; fields?: { name: string; value: string; inline?: boolean }[]; footer?: { text: string } };
 export type CardMessage = { content?: string; embeds?: CardEmbed[]; components?: { type: 1; components: Record<string, unknown>[] }[]; allowed_mentions: { parse: string[]; users?: string[] } };
 export type CardInput = {
   spec: DiscordCardSpec; title: string; body: string; fields: CardField[]; color: string;
   open?: string | null; print?: string | null; image?: string | null; doc?: EvDoc; id?: string; footer?: string; test?: boolean;
   /** Discord user id ที่แท็ก (ผูกบัญชีแล้ว) — ใส่ในข้อความบนการ์ดให้เด้งแจ้งเตือน */
   ping?: string[];
+  /** รอบ 3: รูปจากเอกสาร — thumb = รูปเล็กข้าง · big = รูปใหญ่ใต้การ์ด · gallery = ≤4 รูป (การ์ดเดียวกัน) · ไม่ส่ง = ใช้ image แบบเดิม */
+  imageMode?: "thumb" | "big" | "gallery" | "off"; images?: string[];
 };
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const hexNum = (hex: string) => parseInt(hex.replace("#", ""), 16) || 0;
@@ -117,6 +119,8 @@ export function buildCardMessage(input: CardInput): CardMessage {
   const { spec } = input;
   // แท็กคน: ใน embed ไม่เด้งแจ้งเตือน → ใส่ซ้ำในข้อความบนการ์ด · อนุญาตเฉพาะคนที่แท็ก (ไม่ให้ @everyone หลุด)
   const ping = [...new Set((input.ping ?? []).filter((x) => /^\d{5,25}$/.test(x)))].slice(0, 20);
+  const mode = input.imageMode ?? "thumb";
+  const imgs = mode === "off" ? [] : (input.images ?? []).map((u) => httpUrl(u)).filter((x): x is string => !!x).slice(0, 4);
   const allowed_mentions = ping.length ? { parse: [] as string[], users: ping } : { parse: [] as string[] };
   const tag = input.test ? "🧪 ทดสอบ · " : "";
   const components = cardButtonRow(input);
@@ -131,11 +135,13 @@ export function buildCardMessage(input: CardInput): CardMessage {
     title: clip(tag + input.title, 256), color: hexNum(input.color),
     ...(body ? { description: clip(body, 3500) } : {}),
     ...(httpUrl(input.open) ? { url: httpUrl(input.open)! } : {}),
-    ...(spec.image && httpUrl(input.image) ? { thumbnail: { url: httpUrl(input.image)! } } : {}),
+    ...(imgs.length ? (mode === "thumb" ? { thumbnail: { url: imgs[0] } } : { image: { url: imgs[0] } }) : spec.image && httpUrl(input.image) ? { thumbnail: { url: httpUrl(input.image)! } } : {}),
     ...(fields.length ? { fields } : {}),
     ...(input.footer ? { footer: { text: clip(input.footer, 200) } } : {}),
   };
-  return { ...(ping.length ? { content: ping.map((x) => `<@${x}>`).join(" ") } : {}), embeds: [embed], components, allowed_mentions };
+  // หลายรูป: Discord รวมรูปเป็นแกลเลอรีเมื่อทุกการ์ดมีลิงก์ (url) เดียวกัน
+  const extra: CardEmbed[] = mode === "gallery" && embed.url ? imgs.slice(1, 4).map((u) => ({ url: embed.url!, image: { url: u } })) : [];
+  return { ...(ping.length ? { content: ping.map((x) => `<@${x}>`).join(" ") } : {}), embeds: [embed, ...extra], components, allowed_mentions };
 }
 
 /** หลังมีคนกดปุ่ม: เพิ่มบรรทัด "✓ ยืนยันโดย X เวลา" ในการ์ดเดิม · ปุ่มที่ใช้แล้ว (ยืนยัน) เอาออก */

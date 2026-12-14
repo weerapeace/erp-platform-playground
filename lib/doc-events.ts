@@ -459,6 +459,40 @@ export function cleanEvTv(v: unknown): EvTvSpec | undefined {
   const icon = typeof o.icon === "string" && /^i:[a-z0-9-]{1,40}$/.test(o.icon) ? o.icon : undefined;
   return { ...(devices.length ? { devices } : {}), secs: Math.max(5, Math.min(120, Math.round(Number(o.secs) || 10))), tone: (o.tone as EvTone) in EV_TONES ? (o.tone as EvTone) : "info", ...(icon ? { icon } : {}), sound: o.sound !== false };
 }
+// ── รูปจากเอกสาร (รอบ 3 · 2026-12-14 · เจ้าของเลือกแบบ C รูปเล็กข้างเป็นค่าเริ่มต้น) ──
+export type EvImgMode = "thumb" | "big" | "gallery" | "off";
+export type EvImgSrc = "cover" | "product" | "attach";
+/** mode: thumb = รูปเล็กข้าง (C) · big = รูปใหญ่ใต้ข้อความ (A) · gallery = หลายรูป ≤4 (B)
+ *  src = ลำดับที่หา (เจอครบ max แล้วหยุด) · chs = ช่องทางที่แนบรูป · round = มุมมน (อีเมล/ทีวี/ในระบบ) */
+export type EvImgSpec = { mode: EvImgMode; src: EvImgSrc[]; max: number; round: boolean; chs: EvChannel[] };
+export const EV_IMG_MODES: Record<EvImgMode, { th: string; en: string; icon: string }> = {
+  thumb: { th: "รูปเล็กข้าง", en: "Small side image", icon: "i:layout-sidebar-right" },
+  big: { th: "รูปใหญ่ใต้ข้อความ", en: "Large image below", icon: "i:photo" },
+  gallery: { th: "หลายรูป (สูงสุด 4)", en: "Gallery (up to 4)", icon: "i:layout-grid" },
+  off: { th: "ไม่แนบรูป", en: "No image", icon: "i:ban" },
+};
+export const EV_IMG_SRCS: Record<EvImgSrc, { th: string; en: string }> = {
+  cover: { th: "รูปปกของใบ", en: "Document cover" },
+  product: { th: "รูปสินค้า (SKU/รุ่น)", en: "Product photos (SKU/model)" },
+  attach: { th: "รูปที่แนบล่าสุด", en: "Latest attached images" },
+};
+/** แหล่งรูปที่ใบชนิดนี้มี */
+export const imgSrcsOf = (doc: EvDoc): EvImgSrc[] => {
+  const im = EV_DOCS[doc].img;
+  return [...(im ? ["cover" as const] : []), ...(im?.sku || im?.parent ? ["product" as const] : []), "attach"];
+};
+export const IMG_CHANNELS: EvChannel[] = ["discord", "line", "email", "tv", "app"];
+export const defaultImg = (doc: EvDoc): EvImgSpec => ({ mode: "thumb", src: imgSrcsOf(doc).slice(0, 1), max: 1, round: true, chs: [...IMG_CHANNELS] });
+export function cleanImgSpec(v: unknown, doc?: EvDoc): EvImgSpec | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const o = v as Record<string, unknown>;
+  const mode = (o.mode as EvImgMode) in EV_IMG_MODES ? (o.mode as EvImgMode) : "thumb";
+  const okSrc = doc ? imgSrcsOf(doc) : (Object.keys(EV_IMG_SRCS) as EvImgSrc[]);
+  const src = (Array.isArray(o.src) ? o.src : []).filter((x): x is EvImgSrc => okSrc.includes(x as EvImgSrc)).filter((x, i, a) => a.indexOf(x) === i);
+  const chs = (Array.isArray(o.chs) ? o.chs : IMG_CHANNELS).filter((x): x is EvChannel => IMG_CHANNELS.includes(x as EvChannel));
+  return { mode, src: src.length ? src : okSrc.slice(0, 1), max: mode === "gallery" ? Math.max(2, Math.min(4, Math.round(Number(o.max) || 4))) : 1, round: o.round !== false, chs };
+}
+
 export function cleanEvMsg(v: unknown): EvMsg | undefined {
   if (!v || typeof v !== "object") return undefined;
   const o = v as Record<string, unknown>, out: EvMsg = {};

@@ -46,6 +46,15 @@ describe("discord-card (การ์ด Discord กลาง)", () => {
     expect(m.allowed_mentions).toEqual({ parse: [], users: ["123456789012"] });
     expect(buildCardMessage({ spec: DEFAULT_CARD, ...base }).allowed_mentions).toEqual({ parse: [] });
   });
+  it("รอบ 3: รูปเล็กข้าง / รูปใหญ่ / หลายรูป (การ์ดลิงก์เดียวกัน)", () => {
+    const imgs = ["https://x.test/a.webp", "https://x.test/b.webp", "https://x.test/c.webp"];
+    expect(buildCardMessage({ spec: DEFAULT_CARD, ...base, imageMode: "thumb", images: imgs }).embeds?.[0].thumbnail?.url).toBe(imgs[0]);
+    const big = buildCardMessage({ spec: DEFAULT_CARD, ...base, imageMode: "big", images: imgs });
+    expect(big.embeds?.[0].image?.url).toBe(imgs[0]); expect(big.embeds).toHaveLength(1);
+    const g = buildCardMessage({ spec: DEFAULT_CARD, ...base, open: "https://erp.test/doc", imageMode: "gallery", images: imgs });
+    expect(g.embeds?.map((e) => e.image?.url)).toEqual(imgs);
+    expect(new Set(g.embeds?.map((e) => e.url))).toEqual(new Set(["https://erp.test/doc"]));
+  });
   it("ไม่มีรูป = ไม่มีกล่องรูป · บรรทัดสั้น = ข้อความเดียว ไม่มีการ์ด", () => {
     expect(buildCardMessage({ spec: DEFAULT_CARD, ...base, image: null }).embeds?.[0].thumbnail).toBeUndefined();
     const line = buildCardMessage({ spec: { ...DEFAULT_CARD, layout: "line" }, ...base });

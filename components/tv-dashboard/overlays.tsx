@@ -22,6 +22,8 @@ export type TvPopItem = {
   row?: StatusRow | null; text?: string; sub?: string; more?: number;
   /** แจ้งเตือนจากกฎอัตโนมัติ: สี/ไอคอน/ป้าย/กี่วินาที ตามที่กฎตั้ง */
   color?: string; icon?: string; label?: string; secs?: number;
+  /** รูปจากเอกสาร (r2 key · รอบ 3) */
+  image?: string; round?: boolean;
 };
 
 const KIND: Record<TvPopKind, { label: string; icon: string; color: string }> = {
@@ -42,7 +44,8 @@ export function TvPopCard({ item, look, qrUrl }: { item: TvPopItem; look: TvLook
   const k = { label: item.label ?? base.label, icon: item.icon ?? base.icon, color: item.color ?? base.color };
   const r = item.row ?? null;
   const [bad, setBad] = useState(false);
-  const img = r?.image && !bad ? r2ImageUrl(r.image, 300) : null;
+  const imgKey = r?.image ?? item.image ?? null;
+  const img = imgKey && !bad ? r2ImageUrl(imgKey, 300) : null;
   const title = r ? r.title : item.text ?? "";
   const sub = item.sub ?? (r ? [r.owner, r.status, r.due ? dueText(r) : null].filter(Boolean).join(" · ") : "");
   return (
@@ -54,8 +57,8 @@ export function TvPopCard({ item, look, qrUrl }: { item: TvPopItem; look: TvLook
           {item.more ? <span style={{ marginLeft: "auto", fontSize: 28, color: P.sub }}>และอีก {item.more} รายการ</span> : null}
         </div>
         <div className="flex items-center" style={{ marginTop: 28 }}>
-          {r && (
-            <div className="flex shrink-0 items-center justify-center overflow-hidden" style={{ width: 220, height: 220, borderRadius: 24, background: P.thumbBg, color: P.thumbIcon, marginRight: 36 }}>
+          {(r || img) && (
+            <div className="flex shrink-0 items-center justify-center overflow-hidden" style={{ width: 220, height: 220, borderRadius: item.round === false ? 0 : 24, background: P.thumbBg, color: P.thumbIcon, marginRight: 36 }}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               {img ? <img src={img} alt="" onError={() => setBad(true)} style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : <Icon value="i:package" size={110} />}
             </div>

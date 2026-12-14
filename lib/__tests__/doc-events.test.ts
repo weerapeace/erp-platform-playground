@@ -1,8 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "fs";
 import {
-  EV_DOCS, EV_DOC_KEYS, EV_DEPTS, kindsOf, evMatch, evCondsPass, fillTemplate, evContext, defaultTitle, cleanEvSpec, cleanEvConds, cleanEvWho, cleanEvTv, cleanDigest, watchPairs, channelOfAct, EV_CHANNELS,
-} from "@/lib/doc-events";
+  EV_DOCS, EV_DOC_KEYS, EV_DEPTS, kindsOf, evMatch, evCondsPass, fillTemplate, evContext, defaultTitle, cleanEvSpec, cleanEvConds, cleanEvWho, cleanEvTv, cleanDigest, watchPairs, channelOfAct, EV_CHANNELS, cleanImgSpec, imgSrcsOf } from "@/lib/doc-events";
 import { cleanFlowSteps, ruleProblems, LIVE_ACTIONS, isLiveTrigger, DOC_EVENT_TRIGGER, FLOW_STEP_IDS } from "@/lib/flow-steps";
 import { AUTO_ACTIONS, AUTO_TRIGGERS } from "@/lib/flow-automation";
 import { cleanTvLive, flowForFeed } from "@/lib/tv-dashboard";
@@ -94,6 +93,17 @@ describe("ทีวี: แจ้งเตือนจากกฎ", () => {
     expect(live.flow?.length).toBe(3);
     expect(flowForFeed(live.flow, "d1", now).map((x) => x.id)).toEqual(["a"]);
     expect(flowForFeed(live.flow, "d2", now).map((x) => x.id)).toEqual(["a", "b"]);
+  });
+});
+
+describe("รูปจากเอกสาร (รอบ 3)", () => {
+  it("ค่าแปลก = ค่าปลอดภัย · หลายรูป 2-4 · แหล่งที่ใบไม่มี = ตัดทิ้ง", () => {
+    expect(cleanImgSpec(null)).toBeUndefined();
+    const g = cleanImgSpec({ mode: "gallery", max: 9, src: ["attach", "zzz", "attach"], chs: ["discord", "fax"] }, "pr")!;
+    expect(g).toEqual({ mode: "gallery", src: ["attach"], max: 4, round: true, chs: ["discord"] });
+    expect(cleanImgSpec({ mode: "big", max: 3 }, "pr")!.max).toBe(1);
+    expect(cleanImgSpec({ src: ["product"] }, "pr")!.src).toEqual(["cover"]);
+    expect(imgSrcsOf("mo")).toEqual(["cover", "product", "attach"]);
   });
 });
 
