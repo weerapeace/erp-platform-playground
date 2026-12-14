@@ -26,7 +26,8 @@ export type ShopTextRule = {
 
 export const DEFAULT_TEXT_RULES: ShopTextRule[] = [
   { code: "shopee", label: "Shopee", title: 120, option: 20, symbols: "★☆♥♡❤✓✔<>", noEmoji: true, en: false },
-  { code: "lazada", label: "Lazada", title: 255, option: 50, symbols: "<>", noEmoji: true, en: true },
+  // Lazada ค่าตัวเลือก (ชั้นกำหนดเอง) ≤ 20 ตัวอักษร นับทุกตัวรวมวรรณยุกต์ — ตรงกับตัวลงสินค้า lib/lazada-create-plan (เจ้าของสั่ง 2026-12-14 · เดิม 50)
+  { code: "lazada", label: "Lazada", title: 255, option: 20, symbols: "<>", noEmoji: true, en: true },
   { code: "tiktok", label: "TikTok", title: 255, option: 50, symbols: "<>", noEmoji: false, en: false },
   { code: "line_shopping", label: "LINE", title: 100, option: 30, symbols: "", noEmoji: false, en: false },
 ];
@@ -100,6 +101,21 @@ export function checkShopText(text: string, rules: ShopTextRule[], kind: "title"
     out.push({ code: r.code, label: r.label, len, limit, over: limit ? Math.max(0, len - limit) : 0, bad: [...bad] });
   }
   return out;
+}
+
+/** ย่อชื่อตัวเลือกให้พอดีทุกร้าน (เจ้าของสั่ง 2026-12-14) — ลองทีละขั้น: เว้นวรรคซ้อน → ช่องว่างชิดวงเล็บ → ตัดวงเล็บ
+ *  suffix = ส่วนที่ระบบต่อท้ายเอง (เช่น " (07)" จากรหัส SKU) นับรวมด้วย · คืน { name, fits } (fits = พอดีทุกร้านที่ตรวจ) — ไม่พอดี = ผู้ใช้ต้องย่อเอง */
+export function suggestShortOption(name: string, suffix: string, rules: ShopTextRule[], lang: "th" | "en" = "th"): { name: string; fits: boolean } {
+  const fits = (n: string) => checkShopText(n + suffix, rules, "option", lang).every((i) => i.over === 0);
+  const steps: ((s: string) => string)[] = [
+    (s) => s.replace(/\s{2,}/g, " ").trim(),
+    (s) => s.replace(/\s*\(\s*/g, "(").replace(/\s*\)/g, ")").trim(),
+    (s) => s.replace(/\(([^()]*)\)/g, "$1").replace(/\s+/g, "").trim(),
+  ];
+  let cur = name.trim();
+  if (fits(cur)) return { name: cur, fits: true };
+  for (const f of steps) { cur = f(cur); if (fits(cur)) return { name: cur, fits: true }; }
+  return { name: cur, fits: false };
 }
 
 /** เพดานต่ำสุดที่ล้น (ไว้ระบายสีส่วนที่ล้น) — null = ไม่ล้นร้านไหน */

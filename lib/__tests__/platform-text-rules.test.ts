@@ -7,7 +7,7 @@ describe("platform-text-rules", () => {
     for (const r of DEFAULT_TEXT_RULES) expect(r.title).toBe(TITLE_LIMITS[r.code]);
   });
   it("owner-chosen colour limits", () => {
-    expect(Object.fromEntries(DEFAULT_TEXT_RULES.map((r) => [r.code, r.option]))).toEqual({ shopee: 20, lazada: 50, tiktok: 50, line_shopping: 30 });
+    expect(Object.fromEntries(DEFAULT_TEXT_RULES.map((r) => [r.code, r.option]))).toEqual({ shopee: 20, lazada: 20, tiktok: 50, line_shopping: 30 });
   });
   it("normalize falls back to defaults and keeps custom shops", () => {
     expect(normalizeTextRules(null)).toEqual(DEFAULT_TEXT_RULES);
@@ -33,5 +33,14 @@ describe("platform-text-rules", () => {
   it("splitAtLimit cuts at the shop's count", () => {
     expect(splitAtLimit("lazada", "abcdef", 4)).toEqual(["abcd", "ef"]);
     expect(splitAtLimit("lazada", "abc", 4)).toEqual(["abc", ""]);
+  });
+});
+
+import { suggestShortOption } from "@/lib/platform-text-rules";
+describe("ย่อชื่อตัวเลือกให้พอดีทุกร้าน (2026-12-14)", () => {
+  it("ตัดช่องว่างชิดวงเล็บก่อน · ไม่พอค่อยตัดวงเล็บ · ไม่พอดีบอก fits=false", () => {
+    expect(suggestShortOption("หมวก (กวางขาว)", " (06)", DEFAULT_TEXT_RULES)).toEqual({ name: "หมวก (กวางขาว)", fits: true });
+    expect(suggestShortOption("หมวก (กวางน้ำตาล)", " (07)", DEFAULT_TEXT_RULES)).toEqual({ name: "หมวกกวางน้ำตาล", fits: true });
+    expect(suggestShortOption("เสื้อโค้ท(ต้นไม้ขาว)", " (19)", DEFAULT_TEXT_RULES).fits).toBe(false);
   });
 });

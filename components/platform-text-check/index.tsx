@@ -16,7 +16,7 @@ import { useToast } from "@/components/toast";
 import { usePermission } from "@/components/auth";
 import { findBannedWords, type BannedWord } from "@/lib/banned-words";
 import {
-  PLATFORM_TEXT_RULES_KEY, DEFAULT_TEXT_RULES, normalizeTextRules, checkShopText, splitAtLimit, tightestOver, type ShopTextRule,
+  PLATFORM_TEXT_RULES_KEY, DEFAULT_TEXT_RULES, normalizeTextRules, checkShopText, splitAtLimit, tightestOver, suggestShortOption, type ShopTextRule,
 } from "@/lib/platform-text-rules";
 
 // ── โหลดกติกา + คำต้องห้าม ครั้งเดียวต่อหน้า (หลายช่องใช้ร่วมกัน) ──
@@ -200,6 +200,70 @@ export function TextRulesModal({ onClose }: { onClose: () => void }) {
         </table>
       </div>
       {!canEdit && <p className="mt-2 text-[11.5px] text-slate-400">{t("ดูได้อย่างเดียว — แก้ได้เฉพาะผู้มีสิทธิ์แก้สินค้า", "View only — only people allowed to edit products can change this")}</p>}
+    </ERPModal>
+  );
+}
+
+/** ป๊อปย่อชื่อตัวเลือกให้พอดีทุกร้าน (เจ้าของเลือก 2026-12-14 ข้อ 3) — ระบบเสนอชื่อที่ย่อแล้ว (suggestShortOption) แก้เองได้ทุกช่อง
+ *  ตัวนับต่อร้านสด · กดใช้ = onApply (ผู้เรียกบันทึก + ปุ่มย้อนกลับ) · ห้ามบันทึกเองเงียบ ๆ
+ *  rows[].suffix = ส่วนที่ระบบต่อท้ายเอง (เช่น " (07)") นับรวมด้วย */
+export function ShortenNamesModal({ rows, lang = "th", onApply, onClose }: {
+  rows: { id: string; label: string; name: string; suffix: string }[];
+  lang?: "th" | "en";
+  onApply: (edits: { id: string; name: string }[]) => Promise<boolean>;
+  onClose: () => void;
+}) {
+  const t = useT();
+  const { rules } = useTextRules();
+  const [vals, setVals] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    setVals(Object.fromEntries(rows.map((r) => [r.id, suggestShortOption(r.name, r.suffix, rules, lang).name])));
+  }, [rows, rules, lang]);
+  const changed = rows.filter((r) => (vals[r.id] ?? r.name).trim() && (vals[r.id] ?? r.name).trim() !== r.name.trim());
+  const stillOver = rows.filter((r) => checkShopText((vals[r.id] ?? r.name).trim() + r.suffix, rules, "option", lang).some((i) => i.over > 0)).length;
+  const apply = async () => {
+    setBusy(true);
+    try { if (await onApply(changed.map((r) => ({ id: r.id, name: (vals[r.id] ?? r.name).trim() })))) onClose(); }
+    finally { setBusy(false); }
+  };
+  return (
+    <ERPModal open onClose={onClose} size="md" hasUnsavedChanges={changed.length > 0}
+      title={t("ย่อชื่อสีให้พอดีทุกร้าน", "Shorten colour names to fit every shop")}
+      description={t("ระบบเสนอชื่อที่ย่อแล้ว แก้เองได้ทุกช่อง · ตัวเลขนับรวมรหัสท้ายชื่อ · แก้ชื่อสีในระบบด้วย · ย้อนกลับได้", "Suggested short names, edit any of them · counts include the code at the end · changes the colour name in the system · undoable")}
+      footer={<div className="flex w-full flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <span className={`text-[12px] ${stillOver ? "text-rose-600" : "text-emerald-700"}`}>
+          {stillOver ? t(`ยังเกินอีก ${stillOver} แถว — แก้ชื่อในช่องได้`, `${stillOver} row${stillOver > 1 ? "s" : ""} still too long — edit the names`) : t("พอดีทุกร้านแล้ว", "Fits every shop")}
+        </span>
+        <div className="flex flex-col-reverse gap-2 sm:flex-row">
+          <button type="button" onClick={onClose} className="h-9 px-3 text-[13px] rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50">{t("ยกเลิก", "Cancel")}</button>
+          <button type="button" disabled={busy || !changed.length} onClick={() => void apply()} className="h-9 px-4 text-[13px] rounded-lg bg-indigo-600 text-white font-medium hover:bg-indigo-700 disabled:opacity-50">
+            {busy ? t("กำลังบันทึก…", "Saving…") : t(`ใช้กับ ${changed.length} แถว`, `Apply to ${changed.length} row${changed.length === 1 ? "" : "s"}`)}</button>
+        </div>
+      </div>}>
+      <div className="divide-y divide-slate-100">
+        {rows.map((r) => {
+          const v = vals[r.id] ?? r.name;
+          const iss = checkShopText(v.trim() + r.suffix, rules, "option", lang).filter((i) => i.limit > 0);
+          return (
+            <div key={r.id} className="py-2 grid gap-1 sm:grid-cols-[64px_minmax(0,1fr)] sm:gap-3">
+              <span className="text-[12px] text-slate-500 sm:pt-2">{r.label}</span>
+              <div className="min-w-0">
+                <div className="text-[11px] text-slate-400 line-through">{r.name}{r.suffix}</div>
+                <div className="flex items-center gap-1">
+                  <input value={v} maxLength={120} onChange={(e) => setVals((x) => ({ ...x, [r.id]: e.target.value }))}
+                    aria-label={t(`ชื่อใหม่ ${r.label}`, `New name ${r.label}`)}
+                    className="h-8 min-w-0 flex-1 rounded-lg border border-slate-200 px-2 text-[13px] focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                  <span className="shrink-0 text-[12px] text-slate-400">{r.suffix.trim()}</span>
+                  {v !== r.name && <button type="button" onClick={() => setVals((x) => ({ ...x, [r.id]: r.name }))} title={t("คืนชื่อเดิม", "Restore original")} aria-label={t("คืนชื่อเดิม", "Restore original")}
+                    className="h-8 w-8 shrink-0 inline-flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100"><Icon name="history" size={13} /></button>}
+                </div>
+                <div className="mt-1 flex flex-wrap gap-1">{iss.map((i) => <ShopCountChip key={i.code} label={i.label} len={i.len} limit={i.limit} bad={i.bad} />)}</div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
     </ERPModal>
   );
 }

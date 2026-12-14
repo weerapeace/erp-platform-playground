@@ -29,6 +29,7 @@ import { BomEditorModal } from "@/components/bom-editor-modal";
 import { useAuth } from "@/components/auth";
 import { ConfirmDialog, ERPModal } from "@/components/modal";
 import { useTextRules } from "@/components/platform-text-check";
+const ShortenNamesModal = nextDynamic(() => import("@/components/platform-text-check").then((m) => m.ShortenNamesModal), { ssr: false });
 import { checkShopText, splitAtLimit, tightestOver } from "@/lib/platform-text-rules";
 import type { SkuUsage } from "@/lib/sku-usage";
 import { ChildImageBoard, uploadImagesToRecord } from "./image-board";
@@ -1499,7 +1500,9 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
     if (!r?.ok) { setDismissed(before); toast.error(tr("บันทึกการปิดเตือนไม่สำเร็จ", "Couldn't save")); return false; }
     return true;
   };
-  type Warn = { sig: string; tone: "red" | "amber"; icon: string; title: string; chips: { label: string; rows: Record<string, unknown>[] }[]; fix?: { id: string; changes: Record<string, string> }[] };
+  type Warn = { sig: string; tone: "red" | "amber"; icon: string; title: string; chips: { label: string; rows: Record<string, unknown>[] }[]; fix?: { id: string; changes: Record<string, string> }[];
+    /** ชื่อสีลงร้านยาวเกิน → ปุ่ม "ย่อชื่อ" (แก้ช่องต้นทาง color_th / color · ส่วนท้ายรหัสต่อเอง) */
+    shorten?: { field: "color_th" | "color"; lang: "th" | "en"; rows: { id: string; label: string; name: string; suffix: string }[] } };
   const sigOf = (kind: string, rs: Record<string, unknown>[], extra = "") => `${kind}:${extra}:${rs.map((r) => `${r.id}=${String(r.color_th ?? "")}|${String(r.color ?? "")}`).sort().join(",")}`;
   const warns = useMemo<Warn[]>(() => {
     if (!colorWarnOn) return [];
@@ -1549,18 +1552,26 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
     }
     // 3) ชื่อสีลงร้าน (Color Platform TH/EN) ยาวเกิน/มีสัญลักษณ์ที่ร้านไม่รับ — แยกตามร้าน
     const overBy = new Map<string, Record<string, unknown>[]>();
+    const overField = new Map<string, "color_platform_th" | "color_platform_en">();
     const symBy = new Map<string, Record<string, unknown>[]>();
     for (const r of rows) {
       for (const [f, lang] of [["color_platform_th", "th"], ["color_platform_en", "en"]] as const) {
         const v = String(r[f] ?? "").trim(); if (!v) continue;
         for (const i of checkShopText(v, textRules, "option", lang)) {
-          if (i.over > 0) { const k = `${i.label} (${i.limit})`; const a = overBy.get(k) ?? []; if (!a.includes(r)) a.push(r); overBy.set(k, a); }
+          if (i.over > 0) { const k = `${i.label} (${i.limit})${lang === "en" ? " EN" : ""}`; const a = overBy.get(k) ?? []; if (!a.includes(r)) a.push(r); overBy.set(k, a); overField.set(k, f); }
           if (i.bad.length) { const k = `${i.label}: ${i.bad.join(" ")}`; const a = symBy.get(k) ?? []; if (!a.includes(r)) a.push(r); symBy.set(k, a); }
         }
       }
     }
-    overBy.forEach((rs, k) => out.push({ sig: sigOf("len", rs, k), tone: "red", icon: "warning",
-      title: tr(`ชื่อสียาวเกิน ${k} ${rs.length} แถว`, `Colour name too long for ${k}: ${rs.length} row${rs.length > 1 ? "s" : ""}`), chips: [{ label: rs.map(shortCode).join(", "), rows: rs }] }));
+    overBy.forEach((rs, k) => {
+      // ชื่อลงร้าน = ช่องต้นทาง + ส่วนท้ายที่ระบบต่อเอง (คอลัมน์คำนวณในฐานข้อมูล) → ย่อที่ช่องต้นทาง
+      const pf = overField.get(k) ?? "color_platform_th";
+      const src = pf === "color_platform_en" ? "color" : "color_th";
+      const sh = rs.map((r) => { const name = String(r[src] ?? "").trim(); const full = String(r[pf] ?? "").trim(); return { id: String(r.id), label: shortCode(r), name, suffix: full.startsWith(name) ? full.slice(name.length) : "" }; }).filter((x) => x.name);
+      out.push({ sig: sigOf("len", rs, k), tone: "red", icon: "warning",
+        title: tr(`ชื่อสียาวเกิน ${k} ${rs.length} แถว`, `Colour name too long for ${k}: ${rs.length} row${rs.length > 1 ? "s" : ""}`), chips: [{ label: rs.map(shortCode).join(", "), rows: rs }],
+        ...(sh.length ? { shorten: { field: src, lang: pf === "color_platform_en" ? "en" : "th", rows: sh } } : {}) });
+    });
     symBy.forEach((rs, k) => out.push({ sig: sigOf("sym", rs, k), tone: "amber", icon: "warning",
       title: tr(`สัญลักษณ์ที่ร้านไม่รับ — ${k}`, `Symbols a shop doesn't accept — ${k}`), chips: [{ label: rs.map(shortCode).join(", "), rows: rs }] }));
     return out;
@@ -1580,7 +1591,10 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
     return (
       <span className="inline-flex flex-col items-end leading-tight" title={iss.map((i) => `${i.label} ${i.len}/${i.limit}`).join(" · ")}>
         <span>{fit}{rest && <span className="bg-rose-100 text-rose-700 rounded">{rest}</span>}</span>
-        <span className={`text-[10px] ${tight.over > 0 ? "text-rose-600 font-medium" : "text-slate-400"}`}>{tight.len}/{tight.limit}{tight.over > 0 ? ` ${tight.label}` : ""}</span>
+        {/* ตัวนับแยกต่อร้าน (เจ้าของเลือก 2026-12-14 ข้อ 1) — แต่ละร้านนับแบบของตัวเอง (Shopee ไม่นับสระบน/ล่าง·วรรณยุกต์ · Lazada นับทุกตัว) */}
+        <span className="flex flex-wrap justify-end gap-x-1.5 text-[10px]">
+          {iss.map((i) => <span key={i.code} className={i.over > 0 ? "text-rose-600 font-medium" : "text-slate-400"}>{i.label} {i.len}/{i.limit}</span>)}
+        </span>
       </span>
     );
   };
@@ -1601,6 +1615,22 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
     } catch { toast.error(tr("จัดรูปแบบไม่สำเร็จ ลองใหม่อีกครั้ง", "Couldn't tidy the names. Try again.")); }
     finally { setFixing(false); }
   };
+  const [shortenWarn, setShortenWarn] = useState<Warn | null>(null);
+  const applyShorten = async (w: Warn, edits: { id: string; name: string }[]): Promise<boolean> => {
+    const sh = w.shorten; if (!sh || !edits.length) return false;
+    const fix = edits.map((e) => ({ id: e.id, changes: { [sh.field]: e.name } }));
+    const before = edits.map((e) => ({ id: e.id, changes: { [sh.field]: String(rows.find((r) => String(r.id) === e.id)?.[sh.field] ?? "") } }));
+    try {
+      const res = await apiFetch(`/api/master-v2/${moduleKey}/bulk-update`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ edits: fix }) });
+      if (!res.ok) throw new Error(String(res.status));
+      load();
+      toast.undo(tr(`ย่อชื่อสีแล้ว ${fix.length} แถว`, `Shortened ${fix.length} colour name${fix.length > 1 ? "s" : ""}`), async () => {
+        await apiFetch(`/api/master-v2/${moduleKey}/bulk-update`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ edits: before }) });
+        load();
+      });
+      return true;
+    } catch { toast.error(tr("บันทึกไม่สำเร็จ ลองใหม่อีกครั้ง", "Couldn't save. Try again.")); return false; }
+  };
   const dismissOne = async (w: Warn) => {
     if (await saveDismissed([...dismissed, w.sig])) toast.undo(tr("ปิดเตือนแล้ว", "Warning dismissed"), () => { void saveDismissed(dismissed.filter((s) => s !== w.sig)); });
   };
@@ -1615,6 +1645,11 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
               className={`h-6 px-2 rounded-md border bg-white text-[11px] ${w.tone === "red" ? "border-rose-300 hover:bg-rose-100" : "border-amber-300 hover:bg-amber-100"}`}>{c.label}</button>
           ))}
           <span className="flex-1" />
+          {w.shorten && canAdd && (
+            <button type="button" onClick={() => setShortenWarn(w)} className="h-6 px-2 rounded-md border border-rose-300 bg-white text-[11px] hover:bg-rose-100 inline-flex items-center gap-1">
+              <Icon name="edit" size={11} />{t("ย่อชื่อ", "Shorten")}
+            </button>
+          )}
           {w.fix && w.fix.length > 0 && canAdd && (
             <button type="button" onClick={() => setFixWarn(w)} className="h-6 px-2 rounded-md border border-amber-300 bg-white text-[11px] hover:bg-amber-100 inline-flex items-center gap-1">
               <Icon name="edit" size={11} />{t("จัดให้เหมือนกัน", "Make them match")}
@@ -1646,6 +1681,10 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
       )}
     </div>
   ) : null;
+  const shortenModal = shortenWarn?.shorten && (
+    <ShortenNamesModal rows={shortenWarn.shorten.rows} lang={shortenWarn.shorten.lang}
+      onApply={(edits) => applyShorten(shortenWarn, edits)} onClose={() => setShortenWarn(null)} />
+  );
   const fixModal = fixWarn && (
     <ERPModal open onClose={() => setFixWarn(null)} size="md" title={t("จัดรูปแบบชื่อสีให้เหมือนกัน", "Make colour names match")}
       description={t("ใช้แบบที่เจอบ่อยสุดในรุ่นนี้ · ดูก่อนกดใช้ · ย้อนกลับได้", "Uses the most common style in this model · review first · undoable")}
@@ -2021,6 +2060,7 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
       <>
       {dupBar}
       {fixModal}
+      {shortenModal}
       <div className="overflow-x-auto border border-slate-100 rounded-lg">
         <table className="w-full text-sm">
           <thead className="bg-slate-50 text-xs text-slate-500">
