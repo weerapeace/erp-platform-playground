@@ -11,6 +11,10 @@ import { useState } from "react";
 import { Icon } from "@/components/icon";
 import { QrCode } from "@/components/qr-code";
 import { r2ImageUrl } from "@/lib/r2-image";
+import { IconText } from "@/components/discord-card-editor/icon-text-view";
+import { Confetti } from "@/components/notification-bell/confetti";
+import { CHANNEL_CAPS } from "@/lib/msg-format";
+import { NOTIF_ANIM_CSS } from "@/lib/notif-style";
 import { dueText, type DeptKey, type DeptSummary, type StatusRow } from "@/lib/dept-status";
 import { DEFAULT_ANNOUNCE_STYLE, DEFAULT_TV_LOOK, announceRuns, marqueeSeconds, type TvAnnounceStyle, type TvLookFlags, type TvPopEvent, type TvUrgent, type TvUrgentAnim } from "@/lib/tv-dashboard";
 import { announceColors, announceEnterCss, announceLoopCss, joinAnim, TV_ANN_KEYFRAMES } from "@/lib/tv-theme-pal";
@@ -24,6 +28,8 @@ export type TvPopItem = {
   color?: string; icon?: string; label?: string; secs?: number;
   /** รูปจากเอกสาร (r2 key · รอบ 3) */
   image?: string; round?: boolean;
+  /** รอบ 4: ข้อความแต่งได้ + ฟอนต์ + แอนิเมชันเข้า */
+  rich?: string; font?: string; anim?: string;
 };
 
 const KIND: Record<TvPopKind, { label: string; icon: string; color: string }> = {
@@ -50,7 +56,8 @@ export function TvPopCard({ item, look, qrUrl }: { item: TvPopItem; look: TvLook
   const sub = item.sub ?? (r ? [r.owner, r.status, r.due ? dueText(r) : null].filter(Boolean).join(" · ") : "");
   return (
     <div style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0, background: "rgba(2,6,23,0.55)", zIndex: 20 }}>
-      <div className="tv-pop" style={{ position: "absolute", left: 260, right: 260, top: 230, borderRadius: 36, background: P.card, color: P.text, boxShadow: `0 0 0 6px ${k.color}`, padding: "36px 44px" }}>
+      {item.anim === "party" && <span style={{ position: "absolute", left: "50%", top: 230, transform: "scale(3)", zIndex: 30 }}><Confetti /></span>}
+      <div className={`tv-pop ${item.anim && item.anim !== "none" && look.motion ? `notif-anim-${item.anim}` : ""}`} style={{ position: "absolute", left: 260, right: 260, top: 230, borderRadius: 36, background: P.card, color: P.text, boxShadow: `0 0 0 6px ${k.color}`, padding: "36px 44px" }}>
         <div className="flex items-center" style={{ fontSize: 34, fontWeight: 700 }}>
           <span className="flex items-center rounded-2xl" style={{ background: k.color, color: "#fff", padding: "6px 20px" }}><Icon value={k.icon} size={38} /><span style={{ marginLeft: 10 }}>{k.label}</span></span>
           {item.deptLabel && <span className="flex items-center" style={{ marginLeft: 20, color: P.cardTitle }}>{item.deptIcon && <span style={{ marginRight: 10, display: "inline-flex" }}><Icon value={item.deptIcon} size={38} /></span>}{item.deptLabel}</span>}
@@ -66,7 +73,7 @@ export function TvPopCard({ item, look, qrUrl }: { item: TvPopItem; look: TvLook
           <div className="min-w-0 flex-1">
             {r?.code && <div style={{ fontSize: 44, fontWeight: 700, fontFamily: P.mono ? TV_MONO : undefined, color: P.accent.blue }}>{r.code}</div>}
             <div style={{ fontSize: item.kind === "announce" ? 64 : 56, fontWeight: 700, lineHeight: 1.2, wordBreak: "break-word" }}>{title}</div>
-            {sub && <div style={{ fontSize: 34, marginTop: 14, color: P.sub }}>{sub}</div>}
+            {item.rich ? <IconText text={item.rich} caps={CHANNEL_CAPS.tv} font={item.font} className="tv-rich" /> : sub && <div style={{ fontSize: 34, marginTop: 14, color: P.sub }}>{sub}</div>}
           </div>
           {qrUrl && (
             <div className="flex shrink-0 flex-col items-center" style={{ marginLeft: 36 }}>
@@ -76,7 +83,8 @@ export function TvPopCard({ item, look, qrUrl }: { item: TvPopItem; look: TvLook
           )}
         </div>
       </div>
-      <style>{`.tv-pop{animation:${look.motion ? "tvPopIn .45s ease-out" : "none"}}@keyframes tvPopIn{from{transform:scale(.85);opacity:0}to{transform:scale(1);opacity:1}}`}</style>
+      <style>{`${NOTIF_ANIM_CSS}.tv-rich{font-size:34px;margin-top:14px;color:${P.sub}}`}</style>
+      <style>{`.tv-pop:not([class*=notif-anim-]){animation:${look.motion ? "tvPopIn .45s ease-out" : "none"}}@keyframes tvPopIn{from{transform:scale(.85);opacity:0}to{transform:scale(1);opacity:1}}`}</style>
     </div>
   );
 }

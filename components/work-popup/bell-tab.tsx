@@ -7,6 +7,7 @@ import { Icon } from "@/components/icon";
 import { relTime } from "@/components/notification-bell";
 import { pushCategoryIcon } from "@/lib/push-categories";
 import type { Notification } from "@/app/api/notifications/route";
+import { StyledNotifCard, notifStyleOf } from "@/components/notification-bell/styled";
 
 export function BellTab({ items, onOpen, onReadAll }: { items: Notification[]; onOpen: (n: Notification) => void; onReadAll: () => void }) {
   if (!items.length) return (
@@ -18,7 +19,7 @@ export function BellTab({ items, onOpen, onReadAll }: { items: Notification[]; o
         <button type="button" onClick={onReadAll} className="text-xs text-blue-700 hover:underline">อ่านทั้งหมด</button>
       </div>
       <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 bg-white">
-        {items.map((n) => (
+        {items.map((n) => notifStyleOf(n) ? <StyledNotifCard key={n.id} n={n} s={{ ...notifStyleOf(n)!, buttons: notifStyleOf(n)!.buttons.filter((b) => b !== "ack") }} compact animate={false} onOpen={() => onOpen(n)} onAck={() => onOpen(n)} /> : (
           <button key={n.id} type="button" onClick={() => onOpen(n)} className="flex w-full gap-2.5 p-2.5 text-left hover:bg-slate-50">
             <span className="mt-0.5 shrink-0 text-base leading-none"><Icon value={pushCategoryIcon(n.event_type)} /></span>
             <span className="min-w-0 flex-1">

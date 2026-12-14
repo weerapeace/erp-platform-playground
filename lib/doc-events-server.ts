@@ -22,6 +22,7 @@ import { plainChannelText } from "@/lib/msg-icons";
 import { DEFAULT_CARD, buildCardMessage, cardColor, type CardField, type CardMessage } from "@/lib/discord-card";
 import { discordIconTexts, moveTitleIcons } from "@/lib/discord-emoji-server";
 import { mentionsIn } from "@/lib/msg-format";
+import { DEFAULT_APP, type NotifStyle, type NotifTone } from "@/lib/notif-style";
 import {
   EV_DOCS, EV_CHANNELS, EV_TONES, channelOfAct, defaultBody, defaultTitle, docNo, evCondsPass, evContext, evMatch, fillTemplate, watchPairs,
   type EvChannel, type EvDoc, type EvImgSpec, type EvEventInfo,
@@ -251,6 +252,17 @@ export async function renderRule(admin: Admin, rule: FlowRule, row: Row, ev: EvE
 // ── ส่ง ──
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c] as string));
 type Sent = Partial<Record<EvChannel, number | boolean>>;
+/** หน้าตาแจ้งเตือนในระบบ (รอบ 4 · lib/notif-style) */
+function appStyle(rule: FlowRule, raw: Partial<Rendered> & { bodies: Partial<Record<EvChannel, string>> }): NotifStyle {
+  const app = rule.app ?? DEFAULT_APP;
+  const imgs = raw.img?.chs.includes("app") ? raw.imgKeys ?? [] : [];
+  return {
+    text: raw.bodies.app ?? "", ...(rule.msg?.font ? { font: rule.msg.font } : {}), ...(app.icon ? { icon: app.icon } : rule.tv?.icon ? { icon: rule.tv.icon } : {}),
+    anim: rule.app ? app.anim : "none", tone: rule.app ? app.tone : ((rule.tv?.tone ?? "info") as NotifTone),
+    ...(imgs.length ? { images: imgs, round: raw.img?.round !== false, imgMode: raw.img?.mode === "big" || raw.img?.mode === "gallery" ? raw.img.mode : "thumb" } : {}),
+    ...(app.popup ? { popup: true } : {}), ...(app.sound ? { sound: true } : {}), buttons: app.buttons, ...(raw.no ? { copy: raw.no } : {}),
+  };
+}
 /** ส่ง 1 ข้อความ (ใบเดียว หรือสรุปรวม) ทุกช่องทางของกฎ · people = ผู้รับ (ในระบบ/อีเมล/LINE รายคน) */
 export async function deliver(admin: Admin, rule: FlowRule, raw: { title: string; bodies: Partial<Record<EvChannel, string>>; link: string } & Partial<Rendered>, ppl: Person[]): Promise<Sent> {
   const chs = new Set(channelsOf(rule));
@@ -268,7 +280,13 @@ export async function deliver(admin: Admin, rule: FlowRule, raw: { title: string
     return `<p>${ks.map((k) => `<a href="${esc(msg.link)}"><img src="${esc(imgUrl(k, w * 2, true) ?? "")}" width="${w}" alt="" style="${r}max-width:100%;margin:0 6px 6px 0;border:0"></a>`).join("")}</p>`;
   };
   if (chs.has("app") && ppl.length) {
-    const { error } = await admin.from("erp_notifications").insert(ppl.map((p) => ({ user_id: p.id, event_type: "flow_rule.fire", title: msg.title, body: msg.bodies.app ?? "", link_url: linkPath, priority: rule.tv?.tone === "bad" ? "high" : "normal" })));
+    // รอบ 4: body = ข้อความธรรมดา (หน้าเก่าอ่านได้) · style = ข้อความแต่งได้ + รูป + ปุ่ม + แอนิเมชัน (กระดิ่งแบบใหม่)
+    const app = rule.app ?? DEFAULT_APP;
+    const style = appStyle(rule, raw);
+    const rows = ppl.map((p) => ({ user_id: p.id, event_type: "flow_rule.fire", title: msg.title, body: msg.bodies.app ?? "", link_url: linkPath, priority: rule.tv?.tone === "bad" || app.tone === "bad" ? "high" : "normal", style }));
+    let { error } = await admin.from("erp_notifications").insert(rows);
+    // ฐานข้อมูลยังไม่มีคอลัมน์ style (ย้อน migration) → ส่งแบบเดิม ไม่ให้แจ้งเตือนหาย
+    if (error && /style/.test(error.message ?? "")) ({ error } = await admin.from("erp_notifications").insert(rows.map(({ style: _s, ...r }) => r)));
     sent.app = error ? 0 : ppl.length;
   }
   if (chs.has("line")) {
@@ -305,7 +323,7 @@ export async function deliver(admin: Admin, rule: FlowRule, raw: { title: string
     const tv = rule.tv ?? { secs: 10, tone: "info" as const, sound: true };
     sent.tv = await pushTvFlowAlert(admin, {
       id: crypto.randomUUID(), title: msg.title.slice(0, 160), text: (msg.bodies.tv ?? "").slice(0, 300), tone: tv.tone,
-      ...(tv.icon ? { icon: tv.icon } : {}), ...(imgsFor("tv")[0] ? { image: imgsFor("tv")[0], round: raw.img?.round !== false } : {}), sound: tv.sound, secs: tv.secs, ...(tv.devices?.length ? { devices: tv.devices } : {}), at: new Date().toISOString(),
+      ...(tv.icon ? { icon: tv.icon } : {}), rich: raw.bodies.tv ?? "", ...(rule.msg?.font ? { font: rule.msg.font } : {}), ...(rule.app && rule.app.anim !== "none" ? { anim: rule.app.anim } : {}), ...(imgsFor("tv")[0] ? { image: imgsFor("tv")[0], round: raw.img?.round !== false } : {}), sound: tv.sound, secs: tv.secs, ...(tv.devices?.length ? { devices: tv.devices } : {}), at: new Date().toISOString(),
     });
   }
   return sent;
@@ -490,7 +508,9 @@ export async function testRule(admin: Admin, rule: FlowRule, userId: string): Pr
   if (!p.rendered || !me) return { sent, skipped: ["ยังไม่มีเอกสารตัวอย่าง"] };
   const m = p.rendered, title = `[ทดสอบ] ${m.title}`;
   const chs = new Set(channelsOf(rule));
-  const { error } = await admin.from("erp_notifications").insert({ user_id: me.id, event_type: "flow_rule.test", title: plainChannelText(title), body: plainChannelText(m.bodies.app ?? ""), link_url: m.link, priority: "normal" });
+  const testRow = { user_id: me.id, event_type: "flow_rule.test", title: plainChannelText(title), body: plainChannelText(m.bodies.app ?? ""), link_url: m.link, priority: "normal" };
+  let { error } = await admin.from("erp_notifications").insert({ ...testRow, style: { ...appStyle(rule, m), popup: true } });
+  if (error && /style/.test(error.message ?? "")) ({ error } = await admin.from("erp_notifications").insert(testRow));
   if (!error) sent.push("ในระบบ");
   if (chs.has("email")) {
     if (me.email && emailConfigured()) { const et = plainChannelText(title), eb = plainChannelText(m.bodies.email ?? ""); const r = await sendEmail({ to: me.email, subject: et, html: `<p><b>${esc(et)}</b></p><p>${esc(eb).replace(/\n/g, "<br>")}</p>`, text: `${et}\n${eb}` }).catch(() => null); (r?.ok ? sent : skipped).push(r?.ok ? `อีเมล ${me.email}` : "อีเมล (ส่งไม่สำเร็จ)"); }

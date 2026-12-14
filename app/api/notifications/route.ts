@@ -18,6 +18,8 @@ export type Notification = {
   pinned_at:     string | null;
   snoozed_until: string | null;
   due_at:        string | null;
+  /** รอบ 4: หน้าตาแบบแต่งได้ (lib/notif-style · null = แบบเดิม) */
+  style?:        unknown;
 };
 
 export type NotificationsResponse = {

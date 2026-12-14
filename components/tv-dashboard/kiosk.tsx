@@ -175,7 +175,7 @@ export function TvKiosk({ fetcher, soundFetcher, preview = false, onError, demo,
           if (seenTests.current.has(fa.id)) continue;
           seenTests.current.add(fa.id);
           if (!old) continue;
-          newPops.push({ id: `f${fa.id}`, kind: "flow", dept: null, deptLabel: "", text: fa.title, sub: fa.text || undefined, color: TV_FLOW_COLORS[fa.tone], icon: fa.icon, secs: fa.secs, ...(fa.image ? { image: fa.image, round: fa.round } : {}) });
+          newPops.push({ id: `f${fa.id}`, kind: "flow", dept: null, deptLabel: "", text: fa.title, sub: fa.text || undefined, color: TV_FLOW_COLORS[fa.tone], icon: fa.icon, secs: fa.secs, ...(fa.image ? { image: fa.image, round: fa.round } : {}), ...(fa.rich ? { rich: fa.rich, font: fa.font } : {}), ...(fa.anim ? { anim: fa.anim } : {}) });
           if (fa.sound && s.sound.on && !silentNight && !played) playTvSound(fa.tone === "bad" || fa.tone === "warn" ? "alert" : "new", null, s.sound.volume);
         }
         // ทดสอบเสียง (ทางสำรองเมื่อช่องสดหลุด) — รอบแรกหลังเปิดจอ จดว่าเห็นแล้วเฉย ๆ

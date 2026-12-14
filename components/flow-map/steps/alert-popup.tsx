@@ -17,6 +17,8 @@ import { ERPInput } from "@/components/form";
 import { DiscordCardEditor, DiscordCardPreview, IconText, IconTextBox } from "@/components/discord-card-editor";
 import { Popover } from "@/components/popover";
 import { AlertImageSettings, AlertImageStrip } from "./alert-image";
+import { AlertAppLook, AlertAppPreview } from "./alert-app-look";
+import type { EvAppSpec } from "@/lib/notif-style";
 import { CHANNEL_CAPS } from "@/lib/msg-format";
 import { DEFAULT_CARD, confirmTargets, type CardField, type DiscordCardSpec } from "@/lib/discord-card";
 import { plainChannelText } from "@/lib/msg-icons";
@@ -36,7 +38,7 @@ import {
 import type { FlowStepsApi } from "./use-flow-steps";
 
 type Opts = { tv: { id: string; name: string }[]; depts: { id: string; name: string; name_en?: string | null }[]; discord: { id: string; name: string; guild: string }[]; discord_ready: boolean; roles: { id: string; th: string; en: string }[] };
-type Preview = { sample: { no: string; pass: boolean } | null; rendered: { title: string; bodies: Partial<Record<EvChannel, string>>; fields?: CardField[]; image?: string | null; print?: string | null; status?: string | null; imgKeys?: string[] } | null; recipients: string[] };
+type Preview = { sample: { no: string; pass: boolean } | null; rendered: { title: string; bodies: Partial<Record<EvChannel, string>>; fields?: CardField[]; image?: string | null; print?: string | null; status?: string | null; imgKeys?: string[]; no?: string } | null; recipients: string[] };
 const newId = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`);
 const CH_ORDER: EvChannel[] = ["app", "line", "email", "discord", "tv"];
 const TV_ICONS = ["i:bell", "i:alert-triangle", "i:circle-check", "i:cash", "i:package", "i:building-factory-2", "i:file-text", "i:clock"];
@@ -64,6 +66,7 @@ export function AlertRulePopup({ open, onClose, step, api, rule, doc, ev: preset
   const [title, setTitle] = useState<string | null>(() => !rule?.title || !rule.ev || [evSummary(rule.ev), `${EV_DOCS[rule.ev.doc].th} · ${EV_KINDS[rule.ev.kind].th}`].includes(rule.title) ? null : rule.title);
   const [card, setCard] = useState<DiscordCardSpec>(rule?.card ?? DEFAULT_CARD);
   const [img, setImg] = useState<EvImgSpec | null>(rule?.img ?? null);
+  const [appLook, setAppLook] = useState<EvAppSpec | null>(rule?.app ?? null);
   const [live, setLive] = useState(rule ? rule.auto.status === "live" : true);
   const [opts, setOpts] = useState<Opts | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -91,13 +94,13 @@ export function AlertRulePopup({ open, onClose, step, api, rule, doc, ev: preset
       ev, ...(conds.length ? { xconds: conds, xjoin: join } : {}),
       ...((who.rels?.length || who.roles?.length || who.depts?.length) ? { who } : {}),
       ...(chs.has("tv") ? { tv } : {}), ...(chs.has("discord") && discord ? { discord } : {}),
-      ...(Object.values(msg).some((v) => v && v.trim()) ? { msg } : {}), ...(chs.has("discord") ? { card } : {}), ...(img ? { img } : {}), ...(digest ? { digest } : {}),
+      ...(Object.values(msg).some((v) => v && v.trim()) ? { msg } : {}), ...(chs.has("discord") ? { card } : {}), ...(img ? { img } : {}), ...(appLook && (chs.has("app") || chs.has("tv")) ? { app: appLook } : {}), ...(digest ? { digest } : {}),
       updated_at: new Date().toISOString(),
     };
   };
 
   // ตัวอย่างจากเอกสารล่าสุดจริง (รอพิมพ์เสร็จ 0.6 วิ)
-  const sig = JSON.stringify([ev, conds, join, msg, who, users.map((u) => u.id), card, chs.has("discord"), img, [...chs]]);
+  const sig = JSON.stringify([ev, conds, join, msg, who, users.map((u) => u.id), card, chs.has("discord"), img, [...chs], appLook]);
   useEffect(() => {
     if (!open) return;
     const h = setTimeout(() => {
@@ -298,6 +301,7 @@ export function AlertRulePopup({ open, onClose, step, api, rule, doc, ev: preset
               <IconTextBox key={msgTab} value={msg[msgTab] ?? defaultBody(ev, msgTab)} onChange={(v) => mark(setMsg)({ ...msg, [msgTab]: v })} example={defaultBody(ev, msgTab)} vars={vars} single={msgTab === "tv"} ariaLabel={t("ข้อความ", "Message")}
                 channel={msgTab} font={msg.font} onFont={(f) => mark(setMsg)({ ...msg, font: f })} /></div>
             {msgTab === "discord" && chs.has("discord") && <div className={sub}><DiscordCardEditor value={card} onChange={mark(setCard)} doc={ev.doc} vars={vars} /></div>}
+            {(msgTab === "app" || msgTab === "tv") && <div className={sub}><AlertAppLook value={appLook} onChange={mark(setAppLook)} showTv={chs.has("tv")} /></div>}
             <div className={sub}><AlertImageSettings doc={ev.doc} value={img} onChange={mark(setImg)} channels={[...chs]} /></div>
             <div className="text-slate-500">{t("ตัวอย่างจากใบล่าสุด", "Preview from latest document")}{preview?.sample ? ` (${preview.sample.no})` : ""}</div>
             {!rendered ? <div className="text-slate-400">{preview ? t("ยังไม่มีเอกสารชนิดนี้", "No documents of this type yet") : t("กำลังโหลด…", "Loading…")}</div>
@@ -306,10 +310,13 @@ export function AlertRulePopup({ open, onClose, step, api, rule, doc, ev: preset
                   <div className="min-w-0"><div className="text-white font-semibold text-[15px] truncate">{plainChannelText(rendered.title)}</div>{styled("tv") ? <IconText text={rendered.bodies.tv ?? ""} caps={capsOf("tv")} font={msg.font} className="text-slate-300 text-[12.5px]" /> : <div className="text-slate-300 text-[12.5px]">{plainChannelText(rendered.bodies.tv ?? "")}</div>}</div></div>
               ) : msgTab === "discord" ? (
                 <DiscordCardPreview spec={card} doc={ev.doc} ruleName={title?.trim() || autoTitle} data={{ title: rendered.title, body: rendered.bodies.discord ?? "", fields: rendered.fields ?? [], image: rendered.image, status: rendered.status, print: rendered.print }} />
+              ) : msgTab === "app" ? (
+                <AlertAppPreview title={plainChannelText(rendered.title)} text={rendered.bodies.app ?? ""} font={msg.font} look={appLook} no={rendered.no}
+                  {...(img?.chs.includes("app") && img.mode !== "off" ? { imgs: rendered.imgKeys, imgMode: img.mode === "big" || img.mode === "gallery" ? img.mode : "thumb", round: img.round } : {})} />
               ) : (
                 <div className="rounded-lg bg-slate-50 border border-slate-100 p-3"><div className="font-medium text-slate-800">{plainChannelText(rendered.title)}</div>{styled(msgTab) ? <IconText text={rendered.bodies[msgTab] ?? ""} caps={capsOf(msgTab)} font={msg.font} className="text-slate-600" /> : <div className="whitespace-pre-wrap text-slate-600">{plainChannelText(rendered.bodies[msgTab] ?? "")}</div>}</div>
               )}
-            {rendered && img?.chs.includes(msgTab) && <AlertImageStrip keys={rendered.imgKeys} spec={img} />}
+            {rendered && msgTab !== "app" && img?.chs.includes(msgTab) && <AlertImageStrip keys={rendered.imgKeys} spec={img} />}
           </section>
         </div>
       </div>

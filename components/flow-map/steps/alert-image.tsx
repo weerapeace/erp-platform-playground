@@ -30,7 +30,7 @@ export function AlertImageSettings({ doc, value, onChange, channels }: { doc: Ev
           {v.mode === "gallery" && (
             <Choice use="one" label={t("กี่รูป", "How many")} options={[2, 3, 4].map((n) => ({ key: String(n), label: String(n) }))} value={String(v.max)} onChange={(n) => set({ max: Number(n) })} />
           )}
-          {chOpts.length > 0 && <Choice use="few" label={t("แนบในช่องทาง", "Attach on")} note={t("ในระบบ: ขึ้นรูปเมื่อกระดิ่งแบบใหม่เปิดใช้", "In-app: shows once the new bell is on")} options={chOpts} values={v.chs.filter((c) => channels.includes(c))} onChange={(c) => set({ chs: c })} />}
+          {chOpts.length > 0 && <Choice use="few" label={t("แนบในช่องทาง", "Attach on")} options={chOpts} values={v.chs.filter((c) => channels.includes(c))} onChange={(c) => set({ chs: c })} />}
           <ToggleSwitch size="sm" on={v.round} onChange={(r) => set({ round: r })} label={t("มุมมน (อีเมล · ทีวี)", "Rounded corners (email · TV)")} />
         </>
       )}

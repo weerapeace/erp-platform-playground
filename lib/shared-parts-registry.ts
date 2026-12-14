@@ -1425,6 +1425,14 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "discord-card-editor.md",
   },
   {
+    key: "styled-notif-card", label: "การ์ดแจ้งเตือนแบบแต่งได้ (กระดิ่ง · เด้งมุมจอ)", code: "StyledNotifCard · NotifCornerPopup · lib/notif-style", category: "notify",
+    source: { path: "components/notification-bell/styled" },
+    what: "วาดแจ้งเตือนในระบบที่มี style (erp_notifications.style): ข้อความแต่งได้ (IconText) · ไอคอน/ไอคอนขยับ · สีการ์ด · รูปจากเอกสาร · ปุ่ม เปิด/รับทราบ/คัดลอกเลขที่ · แอนิเมชันเข้า (เด้ง/เลื่อน/สั่น/กะพริบ/พลุกระดาษ) · NotifCornerPopup = การ์ดเด้งมุมจอ + เสียง (ใช้ข้อมูลตัวดึงกลาง ไม่ยิงเพิ่ม)",
+    when: "ทุกที่ที่โชว์รายการแจ้งเตือนในระบบ (กระดิ่ง · ศูนย์แจ้งเตือน) — แถวที่ style ว่างวาดแบบเดิม · ตัวส่งเขียน style ผ่าน lib/notif-style",
+    notWhen: "ห้ามทำการ์ดแจ้งเตือนเองต่อหน้า · ป๊อปเตือนงาน/ศูนย์แจ้งเตือนทั้งก้อน = components/work-popup",
+    doc: "discord-card-editor.md",
+  },
+  {
     key: "chat-inbox", label: "ห้องแชทรวม (แชทลูกค้าทุกช่องทาง)", code: "lib/chat", category: "notify",
     source: { path: "lib/chat" },
     what: "รับ/ตอบแชทลูกค้าทุกช่องทางที่เดียว (/chat) — ตาราง chat_conversations/chat_messages + ตัวต่อช่องทางแบบเดียวกัน · กติกาตอบฟรี/ยังไม่ตอบ/แจ้งเตือน",

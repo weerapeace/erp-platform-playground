@@ -6,9 +6,8 @@ import { DIVIDER_LINE, isMsgIcon, msgIconPaths, msgIconLabel } from "@/lib/msg-i
 import { QUOTE, parseMsg, gradientCss, SHADOW_CSS, MSG_SIZE_MIN, MSG_SIZE_MAX, type MsgNode } from "@/lib/msg-format";
 
 export const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c] as string));
-/** ข้อความซ่อน (Discord กดดู) */
-export const SP_CLS = "rounded px-0.5 bg-slate-700 text-slate-100";
-export const CODE_CLS = "px-1 rounded bg-slate-100 text-slate-800 font-mono text-[0.92em]";
+import { SP_CLS, CODE_CLS } from "./classes";
+export { SP_CLS, CODE_CLS };
 export const gradStyle = (a: string) => `background-image:${gradientCss(a)};-webkit-background-clip:text;background-clip:text;color:transparent`;
 
 /** ไอคอนเป็น HTML (วางในช่องพิมพ์ — แก้ไม่ได้ เลื่อนเคอร์เซอร์ข้ามได้) */

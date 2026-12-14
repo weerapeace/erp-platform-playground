@@ -199,10 +199,10 @@ export type MsgCap = true | "partial";
 /** อัปเดตเมื่อช่องทางนั้นส่งแบบแต่งได้จริง (รอบ 4 ในระบบ/ทีวี · รอบ 5 LINE การ์ด/อีเมล) */
 export const CHANNEL_CAPS: Record<MsgChannelKey, Partial<Record<MsgFeature, MsgCap>>> = {
   discord: { bold: true, italic: true, underline: true, strike: true, code: true, size: "partial", spoiler: true, quote: true, time: true, mention: true },
-  app: {},
+  app: { bold: true, italic: true, underline: true, strike: true, code: true, size: true, color: true, highlight: true, light: true, font: true, special: true, spoiler: true, quote: true, time: true, mention: true },   // รอบ 4: กระดิ่งแบบใหม่วาดเต็มที่ (components/notification-bell/styled)
   line: {},
   email: {},
-  tv: {},
+  tv: { bold: true, italic: true, underline: true, strike: true, code: true, color: true, highlight: true, light: true, font: true, special: true, spoiler: true, quote: true, time: true, mention: true },    // รอบ 4: ป๊อปทีวีวาดเต็มที่
 };
 export const channelCan = (ch: MsgChannelKey, f: MsgFeature): MsgCap | false => CHANNEL_CAPS[ch]?.[f] ?? false;
 
@@ -216,6 +216,7 @@ export function capNote(ch: MsgChannelKey, f: MsgFeature, t: (th: string, en: st
     if (f === "light") return t("Discord ไม่มีตัวบาง — ขึ้นเป็นตัวปกติ", "Discord has no light weight — shows as normal");
     if (f === "font") return t("Discord ใช้ฟอนต์ของแอปเอง เปลี่ยนไม่ได้", "Discord uses its own font");
   }
+  if (ch === "tv" && f === "size") return t("ทีวีใช้ขนาดตัวอักษรของจอเอง (ตัวใหญ่ให้อ่านไกล ๆ ได้)", "The TV uses its own large text size");
   if (f === "spoiler") return t("ช่องทางนี้ซ่อนข้อความไม่ได้ — ข้อความจะขึ้นให้เห็นเลย", "This channel cannot hide text — it shows openly");
   if (f === "time") return t("ช่องทางนี้นับเวลาเองไม่ได้ — ขึ้นเป็นเวลาตอนส่ง เช่น “อีก 2 วัน”", "This channel cannot count live — shows the time at sending, e.g. “in 2 d”");
   if (f === "mention") return t("ช่องทางนี้แท็กคนไม่ได้ — ขึ้นเป็น @ชื่อ", "This channel cannot tag people — shows @name");
