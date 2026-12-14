@@ -11,11 +11,16 @@ export type StorySettings = {
   text: string; link_platform: string | null; link_url: string | null; y: number; mode: StoryMode;
   /** รูปที่จะลงตามลำดับ (1–5) · ว่าง = ใช้รูปแรกของโพสต์ */
   keys: string[];
+  /** ชิป "Story FB / Story IG" ในแถว ลงที่: ของลิ้นชักโพสต์ (ติ๊กไว้ = โพสต์นี้มี Story · นับเป้า Story + ขึ้นโหมด Story ในปฏิทิน) */
+  platforms: StoryPlatform[];
+  /** เวลาลง Story (เวลาไทยตามนาฬิกา "YYYY-MM-DDTHH:MM") แยกจากเวลาโพสต์ · null = ยังไม่ตั้ง */
+  at: string | null;
 };
+export type StoryPlatform = "facebook" | "instagram";
 export const STORY_MAX_IMAGES = 5;
 export const STORY_TEXT_MAX = 80;
 export const STORY_DEFAULT_Y = 0.84;
-export const DEFAULT_STORY_SETTINGS: StorySettings = { text: "", link_platform: null, link_url: null, y: STORY_DEFAULT_Y, mode: "auto", keys: [] };
+export const DEFAULT_STORY_SETTINGS: StorySettings = { text: "", link_platform: null, link_url: null, y: STORY_DEFAULT_Y, mode: "auto", keys: [], platforms: [], at: null };
 
 const clampY = (v: unknown) => { const n = Number(v); return Number.isFinite(n) ? Math.min(0.92, Math.max(0.08, n)) : STORY_DEFAULT_Y; };
 const cleanText = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/[\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max) : "");
@@ -29,6 +34,8 @@ export function sanitizeStorySettings(raw: unknown): StorySettings {
     link_platform: typeof r.link_platform === "string" && /^[a-z_]{2,30}$/.test(r.link_platform) ? r.link_platform : null,
     link_url: cleanLink(r.link_url) || null,
     y: clampY(r.y), mode: r.mode === "manual" ? "manual" : "auto", keys,
+    platforms: Array.isArray(r.platforms) ? (["facebook", "instagram"] as const).filter((p) => (r.platforms as unknown[]).includes(p)) : [],
+    at: typeof r.at === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(r.at) ? r.at.slice(0, 16) : null,
   };
 }
 

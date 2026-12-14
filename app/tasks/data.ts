@@ -6,6 +6,7 @@ import { apiFetch } from "@/lib/api";
 import { tr } from "@/lib/lang";
 import { todayBangkok } from "@/lib/date";   // วันนี้ตามเวลาไทย (ไม่ใช่เวลาสากล)
 import { isTerminal } from "./use-statuses";
+import { pickPostSlot, recTimesForDay, type SlotKind, type SlotPick, type SlotTaken } from "@/lib/content-post-slot";
 
 export type {
   CreativeStatus, CreativePriority, ApprovalStatus, AssetStatus, SubtaskStatus, ContentStatus,
@@ -474,7 +475,7 @@ export type ContentItem = {
   file_count?: number;                           // ไฟล์แนบทุกชนิด รวมลิงก์/วิดีโอ Drive (0 = ยังไม่มีไฟล์)
   post_type: string | null; platforms: string[] | null; status: ContentStatus; approval_status: string;
   scheduled_at: string | null; published_at: string | null; published_url: string | null;
-  product_links: { platform: string; url: string }[]; posted_links?: Record<string, string> | null; post_status?: Record<string, string> | null; platform_images?: Record<string, string[]> | null; platform_formats?: Record<string, string> | null; note: string | null; is_template?: boolean; template_icon?: string | null; updated_at: string;
+  product_links: { platform: string; url: string }[]; posted_links?: Record<string, string> | null; post_status?: Record<string, string> | null; platform_images?: Record<string, string[]> | null; platform_formats?: Record<string, string> | null; story_settings?: { platforms?: string[]; at?: string | null } | null; note: string | null; is_template?: boolean; template_icon?: string | null; updated_at: string;
   discount_value?: number | null; discount_is_percent?: boolean;
   brand_shop_channels?: { label: string; value: string }[];
   assignee_id?: string | null; assignee_label?: string | null;   // ผู้รับผิดชอบคอนเทนต์ (เดี่ยว = back-compat)
@@ -782,6 +783,22 @@ export async function getRecommendedTimes(): Promise<RecommendedTimes> {
 }
 export async function saveRecommendedTimes(times: RecommendedTimes): Promise<void> {
   await jsonOrThrow(await apiFetch("/api/ui-config", { method: "PATCH", body: JSON.stringify({ key: "creative_recommended_times", value: times }) }));
+}
+
+// ---- ⏰ เวลาว่างถัดไปของวัน (ของกลาง lib/content-post-slot · นับทุกแบรนด์) — ใช้ทุกที่ที่ตั้งเวลาโพสต์ ----
+export async function getDaySlots(day: string, opts: { excludeId?: string | null; kind?: SlotKind } = {}): Promise<SlotTaken[]> {
+  const q = new URLSearchParams({ day: day.slice(0, 10), kind: opts.kind ?? "post" });
+  if (opts.excludeId) q.set("exclude", opts.excludeId);
+  const j = await jsonOrThrow(await apiFetch(`/api/creative-content/day-slots?${q.toString()}`));
+  return ((j.data as { taken?: SlotTaken[] } | null)?.taken) ?? [];
+}
+/** เลือกเวลาโพสต์ของวัน day: เวลาแนะนำแรกที่ยังว่าง · เต็ม = เวลาสุดท้าย + clash · โหลดไม่ได้ = เวลาแนะนำแรก (ไม่ขวางงาน)
+ *  ใช้: const p = await suggestPostSlot("2026-12-18", recTimes, { excludeId, fallback: "10:00" }); → `${day}T${p.time}` */
+export async function suggestPostSlot(day: string, rec: RecommendedTimes, opts: { excludeId?: string | null; kind?: SlotKind; fallback?: string | null } = {}): Promise<SlotPick & { taken: SlotTaken[] }> {
+  const recs = recTimesForDay(rec, day);
+  let taken: SlotTaken[] = [];
+  try { taken = await getDaySlots(day, opts); } catch { /* โหลดไม่ได้ = ถือว่าว่าง */ }
+  return { ...pickPostSlot(recs, taken, opts.fallback ?? "10:00"), taken };
 }
 
 // ---- พรอมต์ตั้งต้น + แฮชแท็กเริ่มต้น (ต่อแบรนด์/แพลตฟอร์ม + ตัวรวม) ----

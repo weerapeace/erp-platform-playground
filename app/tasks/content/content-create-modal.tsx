@@ -8,7 +8,7 @@
 // สร้างจากกระดาน (preset.board): ล็อกแคมเปญ/ผูกงาน · รูป+แคปชั่นร่างจากกระดาน · เลือกแบบการ์ด (ผู้เรียกแนบรูป+วางการ์ดใน onCreated)
 // ============================================================
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { captionForPlatform, type AlbumCaptionDrafts } from "@/lib/content-album-captions";
 import { ERPModal } from "@/components/modal";
 import { ERPFormSection, ERPFormField, ERPInput, ERPSelect, ERPTextarea, ERPDateTime24 } from "@/components/form";
@@ -21,8 +21,10 @@ import { BrandSelect } from "@/components/brand-select";
 import { Icon } from "@/components/icon";
 import { useToast } from "@/components/toast";
 import { ContentDatePickModal } from "./content-date-pick";
+import { PostSlotRow } from "./post-slot-row";
+import { recTimesForDay } from "@/lib/content-post-slot";
 import {
-  createContent, getRecommendedTimes, POST_TYPES, postTypeLabel, joinPostTypes,
+  createContent, getRecommendedTimes, suggestPostSlot, POST_TYPES, postTypeLabel, joinPostTypes,
   getParentSkuChildren, resolveBrandFromProduct, type ParentSkuChild,
   type ContentStatus, type BrandOption, type RecommendedTimes,
 } from "../data";
@@ -76,16 +78,27 @@ export function ContentCreateModal({ open, onClose, onCreated, brands, campaigns
   const [recTimes, setRecTimes] = useState<RecommendedTimes>({});   // เวลาแนะนำการโพสต์ต่อวัน (จันทร์-อาทิตย์)
   const recRef = useRef<RecommendedTimes>({});
   useEffect(() => { getRecommendedTimes().then((r) => { setRecTimes(r); recRef.current = r; }).catch(() => {}); }, []);
+  // ⏰ เลือกเวลาว่างแรกของวัน (ข้ามเวลาที่มีโพสต์แล้ว · นับทุกแบรนด์) — ตั้งให้เฉพาะถ้าผู้ใช้ยังอยู่วันเดิม · แก้ได้
+  const [schedNote, setSchedNote] = useState<string | null>(null);
+  const autoSlot = async (day: string, fallback: string) => {
+    const rec = Object.keys(recRef.current).length ? recRef.current : await getRecommendedTimes().catch(() => ({} as RecommendedTimes));
+    const p = await suggestPostSlot(day, rec, { fallback });
+    if (!p.time) return;
+    setForm((f) => (f.scheduled_at.slice(0, 10) === day ? { ...f, scheduled_at: `${day}T${p.time}` } : f));
+    setSchedNote(p.clash ? null : t(`ระบบเลือก ${p.time} ให้ — เวลาแนะนำแรกที่ยังว่างของวันนั้น (นับทุกแบรนด์) · แก้ได้`, `Picked ${p.time} — the first free suggested time that day (all brands) · editable`));
+  };
   useEffect(() => { getBrandPlatforms().then((r) => { setBpMap(r.map); setBpFmt(r.formats); }).catch(() => {}); }, []);
 
   // เปิดใหม่ทุกครั้ง → รีเซ็ตฟอร์ม + เติมค่า default (แบรนด์จากแท็บ / วันจากช่องที่คลิก + เวลาแนะนำ)
   useEffect(() => {
     if (!open) return;
     let sched = defaultDate ?? "";
-    if (sched && !sched.includes("T")) {   // ส่งมาเป็นวันล้วน → เติมเวลาแนะนำของวันนั้นให้ (ไม่มีก็ 10:00)
-      const day = new Date(`${sched}T00:00:00`).getDay();
-      const rec = (recRef.current[String(day)] ?? [])[0]?.time;
-      sched = `${sched}T${rec || "10:00"}`;
+    setSchedNote(null);
+    if (sched && !sched.includes("T")) {   // ส่งมาเป็นวันล้วน → เติมเวลาแนะนำแรกที่ยังว่างของวันนั้นให้ (ไม่มีก็ 10:00)
+      const day = sched;
+      const rec = recTimesForDay(recRef.current, day)[0]?.time;
+      sched = `${day}T${rec || "10:00"}`;
+      void autoSlot(day, "10:00");
     }
     setForm({ ...emptyForm(), brand_id: defaultBrandId ?? "", scheduled_at: sched, ...(preset?.title ? { title: preset.title } : {}), ...(preset?.platforms ? { platforms: preset.platforms } : {}), ...(preset?.post_types ? { post_types: preset.post_types } : {}), ...(preset?.parent ? { parent: preset.parent } : {}),
       ...(preset?.board?.campaign ? { campaign_id: preset.board.campaign.id } : {}), ...(preset?.board?.task?.brand_id && !defaultBrandId ? { brand_id: preset.board.task.brand_id } : {}),
@@ -148,25 +161,20 @@ export function ContentCreateModal({ open, onClose, onCreated, brands, campaigns
   };
   // แพลตฟอร์มที่แบรนด์นี้ตั้งไว้ว่า "ไม่ลง" — ยังกดเลือกได้ แต่ขึ้นสีจางบอกให้รู้
   const brandSkips = (p: string) => !!form.brand_id && Array.isArray(bpMap[form.brand_id]) && !bpMap[form.brand_id].includes(p);
-  // เวลาแนะนำของวันที่เลือกโพสต์ (ปุ่มกดใช้ได้ทันที) — เหมือนใน drawer
-  const schedRec = useMemo(() => {
-    const dpart = form.scheduled_at.slice(0, 10);
-    if (dpart.length < 10) return null;
-    const day = new Date(`${dpart}T00:00:00`).getDay();
-    const cur = form.scheduled_at.slice(11, 16);
-    const items = (recTimes[String(day)] ?? []).filter((it) => it.time && it.time !== cur);
-    if (!items.length) return null;
-    const labels = [t("อา.", "Sun"), t("จ.", "Mon"), t("อ.", "Tue"), t("พ.", "Wed"), t("พฤ.", "Thu"), t("ศ.", "Fri"), t("ส.", "Sat")];
-    return { items, label: labels[day] };
-  }, [form.scheduled_at, recTimes, t]);
-  // เลือกวันจากปฏิทินคอนเทนต์ → เติมเวลาแนะนำของวันนั้น (ไม่มี = เวลาเดิม/10:00)
+  // เลือกวันจากปฏิทินคอนเทนต์ / เปลี่ยนวัน → เติมเวลาแนะนำแรกที่ยังว่างของวันนั้น (ของกลาง lib/content-post-slot · นับทุกแบรนด์)
   const pickCalDay = (day: string) => {
-    const dow = new Date(`${day}T00:00:00`).getDay();
-    const rec = (recRef.current[String(dow)] ?? [])[0]?.time;
-    upd({ scheduled_at: `${day}T${rec || form.scheduled_at.slice(11, 16) || "10:00"}` });
+    upd({ scheduled_at: `${day}T${form.scheduled_at.slice(11, 16) || "10:00"}` });
+    void autoSlot(day, form.scheduled_at.slice(11, 16) || "10:00");
     setCalOpen(false);
   };
-  const applyRecTime = (tm: string) => { const d = form.scheduled_at.slice(0, 10) || new Date().toISOString().slice(0, 10); upd({ scheduled_at: `${d}T${tm}` }); };
+  const changeSchedule = (v: string) => {
+    const day = v.slice(0, 10);
+    const sameDay = day === form.scheduled_at.slice(0, 10);
+    setSchedNote(null);
+    upd({ scheduled_at: v });
+    if (day.length === 10 && !sameDay) void autoSlot(day, v.slice(11, 16) || "10:00");
+  };
+  const applyRecTime = (tm: string) => { setSchedNote(null); const d = form.scheduled_at.slice(0, 10) || new Date().toISOString().slice(0, 10); upd({ scheduled_at: `${d}T${tm}` }); };
   const save = async () => {
     if (!form.title.trim()) { setFormErr(t("กรุณาใส่ชื่อคอนเทนต์", "Please enter a content title")); return; }
     setSaving(true); setFormErr(null);
@@ -245,18 +253,11 @@ export function ContentCreateModal({ open, onClose, onCreated, brands, campaigns
         </ERPFormField>
         <ERPFormField label={t("ตั้งเวลาโพสต์", "Schedule Post")} span={2}>
           <div className="flex flex-wrap items-center gap-2">
-            <div className="min-w-0 flex-1"><ERPDateTime24 value={form.scheduled_at} onChange={(v) => upd({ scheduled_at: v })} /></div>
+            <div className="min-w-0 flex-1"><ERPDateTime24 value={form.scheduled_at} onChange={changeSchedule} /></div>
             <button type="button" onClick={() => setCalOpen(true)} className="h-9 px-3 inline-flex items-center gap-1.5 rounded-lg border border-violet-200 text-sm text-violet-700 hover:bg-violet-50 shrink-0"><Icon name="calendar" />{t("เลือกจากปฏิทิน", "Pick from calendar")}</button>
           </div>
           {!form.scheduled_at && <p className="mt-1 text-[11px] text-slate-400">{t("ไม่ใส่วัน = อยู่ในกล่อง “ยังไม่ตั้งวัน” ของปฏิทินคอนเทนต์", "No date = goes to “Unscheduled” in the content calendar")}</p>}
-          {schedRec && (
-            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] text-violet-400"><Icon value="i:bulb" className="mr-1" />{t("เวลาแนะนำ", "Suggested")} ({schedRec.label}):</span>
-              {schedRec.items.map((it) => (
-                <button key={it.time} type="button" onClick={() => applyRecTime(it.time)} title={it.note || t("เวลาแนะนำ", "Suggested time")} className="inline-flex items-center gap-0.5 text-[11px] text-violet-700 bg-white border border-violet-200 rounded-full px-2.5 py-1 hover:bg-violet-100">{it.time}{it.note ? <span className="text-violet-300">ⓘ</span> : null}</button>
-              ))}
-            </div>
-          )}
+          <PostSlotRow value={form.scheduled_at} rec={recTimes} onPick={applyRecTime} autoNote={schedNote} />
         </ERPFormField>
         {/* สินค้า: SKU สีเดียว | Parent SKU ทุกสี (กฎเดียวกับ drawer) */}
         <ERPFormField label={t("สินค้า SKU (สีเดียว)", "SKU (single color)")} hint={t("เลือก SKU แล้วระบบเติม Parent + แบรนด์ให้", "Picking a SKU fills Parent + brand")}><SkuPicker value={form.product} onChange={pickSku} /></ERPFormField>

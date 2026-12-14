@@ -9,6 +9,7 @@
  */
 
 import { isLegacyIconValue } from "@/lib/icon-registry";
+import { storyChipOf } from "@/lib/content-post-slot";
 
 export type PlanStage = "idea" | "making" | "ready" | "scheduled" | "published";
 
@@ -152,12 +153,23 @@ export function planSlotsForMonth(slots: PlanSlot[], month: string, existing: Se
   return { create, skippedPast, skippedExisting };
 }
 
-type ProgressItem = { brand_id?: string | null; platforms?: string[] | null; placements?: string[] | null; post_type?: string | null; scheduled_at?: string | null; status?: string | null; task_id?: string | null };
-/** ความคืบหน้าเป้าในเดือน: วางแผนแล้ว (มีวันในเดือน ไม่ยกเลิก) / โพสต์แล้ว · ระบุประเภทการลง = นับเฉพาะที่ติ๊กประเภทนั้นบนช่องทางนั้น */
+type ProgressItem = { brand_id?: string | null; platforms?: string[] | null; placements?: string[] | null; post_type?: string | null; scheduled_at?: string | null; status?: string | null; task_id?: string | null;
+  post_status?: Record<string, string> | null; story_settings?: { platforms?: unknown; at?: unknown } | null };
+/** ความคืบหน้าเป้าในเดือน: วางแผนแล้ว (มีวันในเดือน ไม่ยกเลิก) / โพสต์แล้ว · ระบุประเภทการลง = นับเฉพาะที่ติ๊กประเภทนั้นบนช่องทางนั้น
+ *  เป้า Story (ประเภทการลง story หรือรูปแบบ story) นับชิป "Story FB/IG" ในโพสต์ปกติด้วย — ตามเดือนของเวลาลง Story (story_settings.at) */
 export function targetProgress(t: PlanTarget, items: ProgressItem[], month: string): { planned: number; published: number } {
   let planned = 0, published = 0;
+  const storyTarget = t.placement_type === "story" || t.post_type === "story";
   for (const c of items) {
-    if (c.brand_id !== t.brand_id || c.status === "cancelled" || !c.scheduled_at) continue;
+    if (c.brand_id !== t.brand_id || c.status === "cancelled") continue;
+    if (storyTarget) {
+      const chip = storyChipOf(c);
+      if (chip.platforms.includes(t.platform) && chip.at) {
+        if (chip.at.slice(0, 7) === month) { planned++; if (c.post_status?.[`${t.platform}_story`] === "posted") published++; }
+        continue;
+      }
+    }
+    if (!c.scheduled_at) continue;
     if (t.placement_type ? !(c.placements ?? []).includes(placementId(t.placement_type, t.platform)) : !(c.platforms ?? []).includes(t.platform)) continue;
     if (t.post_type && !String(c.post_type ?? "").split(",").map((x) => x.trim()).includes(t.post_type)) continue;
     if ((dateKeyOf(c.scheduled_at) ?? "").slice(0, 7) !== month) continue;   // วันโพสต์ = เวลาไทยตามนาฬิกา (ข้อตกลง scheduled_at)

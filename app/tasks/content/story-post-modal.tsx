@@ -33,7 +33,9 @@ async function call(method: "GET" | "PUT" | "POST", body?: unknown, contentId?: 
   return j.data ?? {};
 }
 
-export function StoryPostModal({ open, contentId, media, canPost, storyStatus, onClose, onDone, pushToast }: {
+export function StoryPostModal({ open, contentId, media, canPost, storyStatus, onClose, onDone, pushToast, initialRunAt, initialPlats }: {
+  initialRunAt?: string | null;               // เปิดจากการ์ด Story (ชิป Story FB/IG) → ตั้งเวลาตามการ์ด ("YYYY-MM-DDTHH:MM" เวลาไทย)
+  initialPlats?: Plat[];                      // ชิปที่ติ๊กไว้ในการ์ด
   open: boolean;
   contentId: string;
   media: PostImage[];
@@ -59,8 +61,12 @@ export function StoryPostModal({ open, contentId, media, canPost, storyStatus, o
 
   useEffect(() => {
     if (!open) return;
-    setErr(null); setDirty(false); setWhen("now"); setRunAt(""); setStatus(storyStatus);
-    setPlats({ facebook: canPost.facebook, instagram: canPost.instagram });
+    setErr(null); setDirty(false); setStatus(storyStatus);
+    const future = !!initialRunAt && Date.parse(`${initialRunAt.slice(0, 16)}:00+07:00`) > Date.now();
+    setWhen(future ? "later" : "now"); setRunAt(future && initialRunAt ? initialRunAt.slice(0, 16) : "");
+    setPlats(initialPlats?.length
+      ? { facebook: canPost.facebook && initialPlats.includes("facebook"), instagram: canPost.instagram && initialPlats.includes("instagram") }
+      : { facebook: canPost.facebook, instagram: canPost.instagram });
     setLoading(true);
     call("GET", undefined, contentId)
       .then((d) => { setS(d.settings as StorySettings); setLinkOpts((d.link_options as LinkOpt[]) ?? []); setPreviews((d.preview_urls as string[]) ?? []); })

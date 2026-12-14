@@ -13,7 +13,7 @@ import { runBackgroundTask } from "@/lib/background-tasks";
 import { Icon } from "@/components/icon";
 import { uploadFileToDrive } from "@/lib/drive-chunk-upload";
 import { getContentDriveInfo, startContentDriveUpload, finishContentDriveUpload, driveFileViewUrl, driveFileDownloadUrl, type ContentDriveInfo } from "../data";
-import { getContent, createContent, updateContent, deleteContent, getTask, listSubtasks, getCaptionTemplates, getParentSkuChildren, type ParentSkuChild, getRecommendedTimes, type RecommendedTimes, listContentAttachments, addContentAttachment, deleteContentAttachment, getPlatformSettings, savePlatformSettings, getLinkPreview, PLATFORM_SETTINGS_SWR_KEY, getMetaStatus, publishToPlatform, igFinalize, type MetaConnStatus, type PostMediaRef, getCaptionConfig, defaultHashtags, resolvePrompt, resolveBrandFromProduct, type ContentItem, type ContentDetail, type ContentCaption, type ContentStatus, type BrandOption, type CaptionTemplate, type CaptionConfig, type ContentAttachment, type PlatformSettings, type DriveFileRef, listPublishJobs, queuePublishJobs, PUBLISH_JOBS_SWR_KEY, type PublishJob, type PublishJobInput } from "../data";
+import { getContent, createContent, updateContent, deleteContent, getTask, listSubtasks, getCaptionTemplates, getParentSkuChildren, type ParentSkuChild, getRecommendedTimes, suggestPostSlot, type RecommendedTimes, listContentAttachments, addContentAttachment, deleteContentAttachment, getPlatformSettings, savePlatformSettings, getLinkPreview, PLATFORM_SETTINGS_SWR_KEY, getMetaStatus, publishToPlatform, igFinalize, type MetaConnStatus, type PostMediaRef, getCaptionConfig, defaultHashtags, resolvePrompt, resolveBrandFromProduct, type ContentItem, type ContentDetail, type ContentCaption, type ContentStatus, type BrandOption, type CaptionTemplate, type CaptionConfig, type ContentAttachment, type PlatformSettings, type DriveFileRef, listPublishJobs, queuePublishJobs, PUBLISH_JOBS_SWR_KEY, type PublishJob, type PublishJobInput } from "../data";
 import { useCreativeOptions, platformLabel, platformMeta } from "../use-options";
 import { PlatformChip } from "../platform-chip";
 import { PostConfirmModal, loadPostFit, type PostImage } from "./post-confirm-modal";
@@ -24,6 +24,8 @@ import { useAutoShortLinks, useShortLinkMap } from "@/lib/short-links-client";
 import { PublishQueueBox, QueueAllModal, type QueuePlatformOption } from "./publish-queue";
 import { PostReadinessBox } from "@/components/post-readiness-box";
 import { StoryPostModal } from "./story-post-modal";
+import { useStoryChips, StoryChipButtons, StoryChipCard } from "./story-chips";
+import { PostSlotRow } from "./post-slot-row";
 import { LineBroadcastModal } from "./line-broadcast-modal";
 import type { FitSpec } from "@/lib/social-publish/fit";
 import { CopyButton } from "@/components/copy-button";
@@ -663,17 +665,24 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
   });
 
   const discountAmt = (fakeVal != null && realSelling != null && fakeVal > realSelling) ? fakeVal - realSelling : null;  // ส่วนลด = ปลอม − จริง
-  // เวลาแนะนำของวันที่เลือกโพสต์ (โชว์ปุ่มให้กดใช้ — มีได้หลายเวลา ตัดอันที่ตรงกับที่เลือกอยู่)
-  const schedRec = useMemo(() => {
-    const dpart = scheduledAt.slice(0, 10);
-    if (dpart.length < 10) return null;
-    const day = new Date(`${dpart}T00:00:00`).getDay();
-    const cur = scheduledAt.slice(11, 16);
-    const items = (recTimes[String(day)] ?? []).filter((it) => it.time && it.time !== cur);
-    if (!items.length) return null;
-    return { items, label: t(["อา.", "จ.", "อ.", "พ.", "พฤ.", "ศ.", "ส."][day], ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][day]) };
-  }, [scheduledAt, recTimes, t]);
-  const applyRecommendedTime = (tm: string) => setScheduledAt(`${scheduledAt.slice(0, 10)}T${tm}`);
+  // ⏰ เวลาแนะนำ + สถานะว่าง/มีโพสต์แล้ว = PostSlotRow (ของกลาง lib/content-post-slot · นับทุกแบรนด์)
+  const [schedNote, setSchedNote] = useState<string | null>(null);
+  const applyRecommendedTime = (tm: string) => { setSchedNote(null); setScheduledAt(`${scheduledAt.slice(0, 10)}T${tm}`); };
+  // เปลี่ยนวันโพสต์ → เลือกเวลาแนะนำแรกที่ยังว่างของวันใหม่ให้ (แก้เองได้) · เปลี่ยนแค่เวลา = ไม่ยุ่ง
+  const changeSchedule = (v: string) => {
+    const day = v.slice(0, 10);
+    setSchedNote(null);
+    setScheduledAt(v);
+    if (day.length < 10 || day === scheduledAt.slice(0, 10)) return;
+    void suggestPostSlot(day, recTimes, { excludeId: contentId, fallback: v.slice(11, 16) || "10:00" }).then((p) => {
+      if (!p.time) return;
+      setScheduledAt((cur) => (cur.slice(0, 10) === day ? `${day}T${p.time}` : cur));
+      if (!p.clash) setSchedNote(t(`ระบบเลือก ${p.time} ให้ — เวลาแนะนำแรกที่ยังว่างของวันนั้น (นับทุกแบรนด์) · แก้ได้`, `Picked ${p.time} — the first free suggested time that day (all brands) · editable`));
+    });
+  };
+  // 📖 ชิป Story FB/IG + การ์ด Story (แบบ A: เก็บใน story_settings ของโพสต์นี้)
+  const storyCtl = useStoryChips({ contentId, scheduledAt, recTimes, canEdit: can("tasks.edit") });
+  const [storyFull, setStoryFull] = useState<{ runAt: string | null; platforms: ("facebook" | "instagram")[] } | null>(null);
 
   // คัดลอกพรอมต์ตั้งต้น (เติมตัวแปรสินค้าให้แล้ว) ไปวางใน AI เขียนแคปชั่นต่อ
   const copyPrompt = async () => {
@@ -1006,15 +1015,8 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
                 <label className="text-sm font-semibold text-violet-800 flex items-center gap-1.5"><Icon value="i:calendar" />{t("ตั้งเวลาโพสต์", "Schedule Post")}</label>
                 <button type="button" onClick={() => setRecOpen(true)} className="text-[11px] text-violet-700 hover:underline"><Icon value="i:settings" className="mr-1" />{t("เวลาแนะนำ", "Suggested times")}</button>
               </div>
-              <div className="mt-1.5"><ERPDateTime24 value={scheduledAt} onChange={setScheduledAt} /></div>
-              {schedRec && (
-                <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] text-violet-400"><Icon value="i:bulb" className="mr-1" />{t("เวลาแนะนำ", "Suggested")} ({schedRec.label}):</span>
-                  {schedRec.items.map((it) => (
-                    <button key={it.time} type="button" onClick={() => applyRecommendedTime(it.time)} title={it.note || t("เวลาแนะนำ", "Suggested time")} className="inline-flex items-center gap-0.5 text-[11px] text-violet-700 bg-white border border-violet-200 rounded-full px-2.5 py-1 hover:bg-violet-100">{it.time}{it.note ? <span className="text-violet-300">ⓘ</span> : null}</button>
-                  ))}
-                </div>
-              )}
+              <div className="mt-1.5"><ERPDateTime24 value={scheduledAt} onChange={changeSchedule} /></div>
+              <PostSlotRow value={scheduledAt} rec={recTimes} excludeId={contentId} onPick={applyRecommendedTime} autoNote={schedNote} />
               {/* ✅ เช็คความพร้อมก่อนโพสต์ (ตัวเดียวกับผู้ช่วย AI) — เช็คจากข้อมูลที่บันทึกแล้ว · โหลดใหม่เมื่อบันทึก/คิวเปลี่ยน */}
               <div className="mt-2"><PostReadinessBox contentId={contentId} reloadKey={`${d?.updated_at ?? ""}|${jobs.length}`} /></div>
               <PublishQueueBox jobs={jobs} latestCaptions={latestCaptions} canEdit={can("tasks.edit")} canQueueAll={queueOptions.some((o) => !o.blocked)}
@@ -1192,9 +1194,12 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
                       title={t("ติ๊กแพลตฟอร์มประจำของแบรนด์นี้ (ตัวที่มีแคปชั่นแล้วคงไว้)", "Select this brand's default platforms (keeps ones with captions)")}
                       className="h-8 px-2.5 rounded-full text-[11px] text-violet-700 border border-dashed border-violet-300 hover:bg-violet-50 disabled:opacity-60"><Icon value="i:sparkles" className="mr-1" />{t("ติ๊กตามแบรนด์", "Brand defaults")}</button>
                   )}
+                  {/* 📖 ชิป Story FB / Story IG — ติ๊ก = มีการ์ด Story ด้านล่าง (ไม่มีแคปชั่น) */}
+                  <StoryChipButtons ctl={storyCtl} />
                 </div>
               );
             })()}
+            <StoryChipCard ctl={storyCtl} media={postImages} postStatus={postStatus} onOpenFull={setStoryFull} />
             {captionUrls.length > 0 && (
               <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
                 <label className="inline-flex items-center gap-1.5 cursor-pointer select-none" title={t(`ลิงก์ร้าน (TikTok/Shopee/Lazada/LINE) ในข้อความที่จะโพสต์ → ${SHORT_LINK_DISPLAY}xxxxx · ปิด = ใช้ลิงก์ยาวเหมือนเดิม`, `Shop links in the post text become ${SHORT_LINK_DISPLAY}xxxxx · off = keep long links`)}>
@@ -1325,11 +1330,12 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
         <LineBroadcastModal open title={d?.title ?? ""} captions={latestCaptions} media={postImages}
           link={postedLinks.facebook || postedLinks.website || null} pushToast={pushToast} onClose={() => setLineOpen(false)} />
       )}
-      {storyOpen && (
+      {(storyOpen || storyFull) && (
         <StoryPostModal open contentId={contentId} media={postImages}
           canPost={{ facebook: autoConnected("facebook"), instagram: autoConnected("instagram") }}
-          storyStatus={postStatus} pushToast={pushToast} onClose={() => setStoryOpen(false)}
-          onDone={() => { void getContent(contentId).then((dd) => { setPostStatus((dd.post_status ?? {}) as Record<string, string>); setPostedLinks((dd.posted_links ?? {}) as Record<string, string>); }).catch(() => {}); onChanged?.(); }} />
+          initialRunAt={storyFull?.runAt ?? null} initialPlats={storyFull?.platforms}
+          storyStatus={postStatus} pushToast={pushToast} onClose={() => { setStoryOpen(false); setStoryFull(null); void storyCtl.reload(); }}
+          onDone={() => { void storyCtl.reload(); void getContent(contentId).then((dd) => { setPostStatus((dd.post_status ?? {}) as Record<string, string>); setPostedLinks((dd.posted_links ?? {}) as Record<string, string>); }).catch(() => {}); onChanged?.(); }} />
       )}
       {queueAllOpen && (
         <QueueAllModal options={queueOptions} defaultRunAt={scheduledAt} busy={posting === "queue"} onClose={() => setQueueAllOpen(false)}

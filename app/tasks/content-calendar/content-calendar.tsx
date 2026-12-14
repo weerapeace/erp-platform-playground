@@ -20,7 +20,7 @@ import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
 import { todayBangkok } from "@/lib/date";   // วันนี้ตามเวลาไทย (ไม่ใช่เวลาสากล)
 import {
-  listContent, listBrands, listCampaigns, listBrandCalStyles, updateContent, getRecommendedTimes, type RecommendedTimes,
+  listContent, listBrands, listCampaigns, listBrandCalStyles, updateContent, getRecommendedTimes, getDaySlots, suggestPostSlot, type RecommendedTimes,
   CONTENT_STATUS_META, contentStatusLabel, type BrandCalStyle, type ContentStatus,
   listTasks, updateTask, deleteTask, isOverdue, type CreativeTask,
   getPlatformSettings, PLATFORM_SETTINGS_SWR_KEY, type PlatformSettings, getFbPageIds, FB_PAGES_SWR_KEY,
@@ -33,6 +33,7 @@ import { postPageTarget } from "@/lib/platform-post-pages";
 import type { ContentCreatePreset } from "../content/content-create-modal";
 import { parentsFromParam } from "@/components/pickers/parent-param";
 import { StoryQuickModal } from "./story-quick-modal";
+import { clashesAt, storyChipOf } from "@/lib/content-post-slot";
 import { applyTaskTransition } from "../task-actions";
 import { statusMeta, statusLabel, isTerminal, useCreativeStatuses } from "../use-statuses";
 import { BrandStyleModal } from "./brand-style-modal";
@@ -525,8 +526,19 @@ export function ContentCalendarView() {
   const storyByDay = useMemo(() => {
     const map: Record<string, CalEntry[]> = {};
     for (const e of entries) { if (!e.isStory || !e.dateKey || e.status === "cancelled") continue; if (brandFilter !== "all" && e.brand_id !== brandFilter) continue; (map[e.dateKey] ??= []).push(e); }
+    // 📖 ชิป "Story FB/IG" ในโพสต์ปกติ (story_settings · lib/content-post-slot) → ขึ้นแถบ Story ตามวันของเวลา Story · ✓ = ติ๊กลง Story แล้ว (post_status.<platform>_story)
+    if (mode === "content") for (const c of items) {
+      if (c.is_template || c.status === "cancelled" || Object.values(c.platform_formats ?? {}).includes("story")) continue;
+      if (brandFilter !== "all" && c.brand_id !== brandFilter) continue;
+      const chip = storyChipOf(c);
+      const base = chip.at && chip.platforms.length ? entries.find((e) => e.id === c.id) : undefined;
+      if (!base || !chip.at) continue;
+      const ps = c.post_status ?? {};
+      (map[chip.at.slice(0, 10)] ??= []).push({ ...base, isStory: true, dateKey: chip.at.slice(0, 10), time: chip.at.slice(11, 16), status: base.status === "published" ? "scheduled" : base.status,
+        formats: Object.fromEntries(chip.platforms.map((p) => [p, "story"])), postStatus: Object.fromEntries(chip.platforms.map((p) => [p, ps[`${p}_story`] ?? ""])) });
+    }
     return map;
-  }, [entries, brandFilter]);
+  }, [entries, brandFilter, items, mode]);
   const storyDaysInMonth = useMemo(() => Object.keys(storyByDay).filter((k) => k.slice(0, 7) === ym).length, [storyByDay, ym]);
 
   // จัดเข้าแต่ละวัน + กล่องค้าง (ยังไม่ลงวันที่ / ยังไม่กำหนดส่ง)
@@ -678,7 +690,8 @@ export function ContentCalendarView() {
     const d = dragRef.current; dragRef.current = null;
     if (!d) return;
     const e = entryById(d.id); if (!e) return;
-    void reschedule(e, dayKey, d.time || defaultTimeFor(dayKey));
+    if (e.kind !== "content") { void reschedule(e, dayKey, d.time || defaultTimeFor(dayKey)); return; }
+    void slotFor(dayKey, e, d.time).then((tm) => reschedule(e, dayKey, tm));
   };
   const onDropBacklog = () => {
     setOverKey(null);
@@ -700,7 +713,13 @@ export function ContentCalendarView() {
   const [recTimes, setRecTimes] = useState<RecommendedTimes>({});
   useEffect(() => { getRecommendedTimes().then(setRecTimes).catch(() => {}); }, []);
   const defaultTimeFor = (dayKey: string) => { const day = new Date(`${dayKey}T00:00:00`).getDay(); return (recTimes[String(day)] ?? [])[0]?.time || "10:00"; };
-  const pickIntoDay = (e: CalEntry, dayKey: string) => { setDayPick(null); void reschedule(e, dayKey, defaultTimeFor(dayKey)); };
+  // ⏰ เวลาลงวันใหม่ (ของกลาง lib/content-post-slot · นับทุกแบรนด์): เวลาเดิมยังว่าง = คงไว้ · ชน/ไม่มีเวลา = เวลาแนะนำแรกที่ยังว่าง
+  const slotFor = async (dayKey: string, e: CalEntry, keep?: string | null): Promise<string> => {
+    const kind = e.isStory ? "story" : "post";
+    if (keep) { const taken = await getDaySlots(dayKey, { excludeId: e.id, kind }).catch(() => []); if (!clashesAt(taken, keep).length) return keep; }
+    return (await suggestPostSlot(dayKey, recTimes, { excludeId: e.id, kind, fallback: keep || "10:00" })).time || "10:00";
+  };
+  const pickIntoDay = (e: CalEntry, dayKey: string) => { setDayPick(null); if (e.kind !== "content") { void reschedule(e, dayKey, defaultTimeFor(dayKey)); return; } void slotFor(dayKey, e).then((tm) => reschedule(e, dayKey, tm)); };
   const dayPickLabel = dayPick ? new Date(`${dayPick}T00:00:00`).toLocaleDateString("th-TH", { weekday: "short", day: "numeric", month: "long", year: "numeric" }) : "";
 
   // ───── 🧭 แผน: เพิ่ม/แก้ · เมนูคลิกขวา (มือถือกดค้าง) · เลือกหลายใบ ─────

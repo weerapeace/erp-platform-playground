@@ -57,6 +57,18 @@ describe("content-plan helpers", () => {
     expect(targetProgress(t, items, "2026-10")).toEqual({ planned: 1, published: 1 });
     expect(targetProgress({ ...t, placement_type: null }, items, "2026-10")).toEqual({ planned: 3, published: 1 });
   });
+  it("targetProgress: เป้า Story นับชิป Story FB/IG ตามเดือนของเวลา Story", () => {
+    const t: PlanTarget = { id: "t", brand_id: "b", placement_type: "story", platform: "instagram", post_type: null, monthly_count: 30 };
+    const at = bangkokIso("2026-10-31", "19:00");
+    const items = [
+      { brand_id: "b", platforms: ["facebook"], placements: [], scheduled_at: at, status: "draft", story_settings: { platforms: ["instagram"], at: "2026-10-31T21:00" }, post_status: { instagram_story: "posted" } },
+      { brand_id: "b", platforms: ["facebook"], placements: [], scheduled_at: at, status: "draft", story_settings: { platforms: ["instagram"], at: "2026-11-01T09:00" } },   // Story ข้ามเดือน
+      { brand_id: "b", platforms: ["instagram"], placements: ["story:instagram"], scheduled_at: at, status: "draft" },                                                      // โพสต์ Story แบบเดิม
+      { brand_id: "b", platforms: ["facebook"], placements: [], scheduled_at: at, status: "draft", story_settings: { platforms: ["facebook"], at: "2026-10-31T21:00" } },   // คนละช่องทาง
+    ];
+    expect(targetProgress(t, items, "2026-10")).toEqual({ planned: 2, published: 1 });
+    expect(targetProgress(t, items, "2026-11")).toEqual({ planned: 1, published: 0 });
+  });
 });
 
 import { platformsFromPlacements, placementLabelsFor, parsePlacement, DEFAULT_PLACEMENTS } from "@/lib/marketing/content-plan";
