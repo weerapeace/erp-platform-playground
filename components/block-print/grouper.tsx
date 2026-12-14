@@ -6,13 +6,17 @@
  *   ผู้ใช้: คลิก/แตะชิ้นเพื่อเลือก · ลากกรอบเลือกหลายชิ้น (เมาส์) · รวมเป็น 1 ชิ้น · แยกออก · ไม่เอา/เอากลับ · ย้อนกลับ/ทำซ้ำ (Ctrl+Z / Ctrl+Y)
  *   กด "ต่อไป" → applyGrouping (ชิ้นที่ไม่เปลี่ยนกลุ่มคงขนาดที่ตั้งไว้) → กลับหน้าตั้งขนาด
  *   สูตรทั้งหมดอยู่ lib/block-print.ts (autoGroup / applyGrouping) — หน้านี้แค่โชว์และรับคำสั่ง
- *   กระดาน = ชุดกระดานกลาง (components/board-kit): ล็อก (ลูกกลิ้ง = เลื่อนหน้า · ล็อกเข้ม = รวม/แยก/ไม่เอา กดไม่ได้) · กล่องเครื่องมือลอย · ปุ่มลัด ? · ขยายเต็มจอ
+ *   กระดาน = ชุดกระดานกลาง (components/board-kit): กล่องเครื่องมือลอย · ปุ่มลัด ? · ขยายเต็มจอ (ไม่มีระบบล็อกแล้ว 2026-11-28)
+ *   พื้นที่งาน = ของกลาง WorkStage (2026-12-14 แบบ A): ภาพอยู่กับที่ · ซูม/เลื่อน/แผนที่ย่อ · จำซูมต่อคน · PC = ทั้งชุดสูงพอดีจอ รายการชิ้นเลื่อนในตัวเอง
  */
-import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { ConfirmDialog } from "@/components/modal";
 import { Icon } from "@/components/icon";
+import { useT } from "@/components/i18n";
 import { shortcutKey } from "@/lib/shortcut-key";
-import { useCanvasZoom, ZOOM_LEVELS } from "./use-zoom";
+import { useMediaQuery } from "@/lib/use-media-query";
+import { WS_ZOOM_LEVELS, WS_ZOOM_MAX } from "@/lib/work-stage";
+import { WorkStage, useFillHeight, useWorkStage } from "@/components/work-stage";
 import { BoardFullscreenButton, BoardToolbox, type BoardToolGroup } from "@/components/board-kit";
 import { FullscreenStage, useFullscreenStage } from "@/components/fullscreen-stage";
 import {
@@ -29,6 +33,8 @@ const unionBox = (bs: Box[]): Box => {
 };
 const hits = (a: Box, r: Box) => a.ax <= r.ax + r.ow && a.ax + a.ow >= r.ax && a.ay <= r.ay + r.oh && a.ay + a.oh >= r.ay;
 const sameGroups = (a: PieceGroup[], b: PieceGroup[]) => JSON.stringify(a) === JSON.stringify(b);
+/** px บนจอต่อ 1 มม. ตอน "ขนาดจริง" (ปุ่ม 1:1 · Ctrl+1) */
+const MM_PX = 96 / 25.4;
 
 /** ใช้ได้ 2 ที่: หลังเปิดไฟล์ในงาน (ไปหน้าตั้งขนาด) · ใส่ไฟล์เข้าคลังสัญลักษณ์ (ไปตั้งชื่อ + บันทึก) — เปลี่ยนข้อความปุ่ม/ขั้นได้ */
 export function BlockPieceGrouper({ pieces, onDone, onCancel, doneLabel = "ต่อไป: ตั้งขนาด", backLabel = "กลับหน้าตั้งขนาด", nextStep = "ตั้งขนาด" }: {
@@ -76,21 +82,56 @@ export function BlockPieceGrouper({ pieces, onDone, onCancel, doneLabel = "ต�
     };
   }, [views]);
 
-  // ซูม: เริ่มที่ขนาดที่ชิ้นทั่วไปใหญ่พอให้คลิกได้ (~28px) · ปุ่ม − / + / พอดีจอ
-  const boxRef = useRef<HTMLDivElement>(null);
+  // พื้นที่งานกลาง (WorkStage): ซูม Ctrl+ลูกกลิ้ง/ปุ่ม/Ctrl+0 1 + − · เลื่อน Space ค้าง/ปุ่มกลางเมาส์/✋ · แผนที่ย่อ · จำซูมต่อคน
+  const t = useT();
+  const rootRef = useRef<HTMLDivElement>(null);
   const fsStage = useFullscreenStage("block_print_board_fullscreen", { phoneAlways: false });
-  const { zoom, zoomTo, step: zoomStep } = useCanvasZoom(boxRef, 1, true);
+  const wide = useMediaQuery("(min-width: 1024px)");
+  // PC = ภาพ + รายการชิ้นสูงพอดีจอ (หน้าไม่ต้องเลื่อน) · มือถือ/แท็บเล็ต = ภาพสูงคงที่ รายการอยู่ข้างล่าง · เต็มจอ = ชั้นเต็มจอจัดให้เอง
+  const fillH = useFillHeight(rootRef, { min: 460, gap: 20, enabled: wide && !fsStage.on });
+  const ws = useWorkStage({ prefKey: "block-print-grouper", content: { w: vb.w, h: vb.h }, pad: 16, realScale: MM_PX, scopeRef: rootRef });
+  const liveZoom = useRef({ zoom: ws.zoom, fit: ws.fitScale });
+  liveZoom.current = { zoom: ws.zoom, fit: ws.fitScale };
+  // เปิดหน้า: ชิ้นทั่วไปเล็กกว่า ~28px บนจอ → ซูมเข้าให้คลิกได้ (ครั้งเดียว · ซูมที่จำไว้ใหญ่พออยู่แล้ว = ไม่เปลี่ยน · ไม่ซูมออกต่ำกว่าพอดีจอ)
+  const autoZoomed = useRef(false);
+  const zoomTo = ws.zoomTo;
   useEffect(() => {
-    const cw = boxRef.current?.clientWidth ?? 0;
+    if (autoZoomed.current || ws.vp.w <= 0) return;
+    autoZoomed.current = true;
     const sizes = views.filter((v) => !v.kind).map((v) => Math.max(v.box.ow, v.box.oh)).sort((a, b) => a - b);
-    if (!cw || !sizes.length) return;
-    const med = sizes[Math.floor(sizes.length / 2)];
-    const want = 28 / (med * (cw / vb.w));
-    zoomTo(ZOOM_LEVELS.find((z) => z >= want) ?? ZOOM_LEVELS[ZOOM_LEVELS.length - 1]);
-    // ตั้งครั้งเดียวตอนเปิดหน้า
+    if (!sizes.length) return;
+    const med = Math.max(sizes[Math.floor(sizes.length / 2)], 1e-6);
+    // รอค่าซูมที่จำไว้ต่อคนมาถึงก่อน (อ่านจากเครื่องในรอบถัดไป) แล้วค่อยเทียบ
+    setTimeout(() => {
+      const { zoom, fit } = liveZoom.current;
+      const want = 28 / (med * Math.max(fit, 1e-6));
+      if (want > zoom + 0.001) zoomTo(WS_ZOOM_LEVELS.find((z) => z >= want) ?? WS_ZOOM_MAX);
+    }, 120);
+    // ตั้งครั้งเดียวตอนวัดขนาดพื้นที่งานได้
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  const fs = Math.max(vb.w, vb.h) / 55 / Math.sqrt(zoom);
+  }, [ws.vp.w]);
+  const fs = Math.max(vb.w, vb.h) / 55 / Math.sqrt(ws.zoom);
+  // แผนที่ย่อ: กรอบของแต่ละชิ้น (เบา ไม่วาดเส้นจริง) · วาดทีหลังงานหลัก
+  const miniViews = useDeferredValue(views);
+  const minimap = useMemo(() => {
+    const area = (v: View) => v.box.ow * v.box.oh;
+    return (
+      <svg viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`} width="100%" height="100%" className="block bg-white" aria-hidden>
+        {[...miniViews].sort((a, b) => area(b) - area(a)).map((v) => (
+          <rect key={v.key} x={v.box.ax} y={v.box.ay} width={v.box.ow} height={v.box.oh}
+            fill={!v.on ? "#e2e8f0" : backdrop.has(v.key) ? "#e0e7ff" : v.kind ? "#cbd5e1" : "#475569"} />
+        ))}
+      </svg>
+    );
+  }, [miniViews, backdrop, vb.x, vb.y, vb.w, vb.h]);
+  /** ปุ่มลัดของพื้นที่งาน (โชว์ในป๊อป ? ของกล่องเครื่องมือ) */
+  const viewKeys = [
+    { keys: "Ctrl+0", label: t("พอดีจอ", "Fit to screen") },
+    { keys: "Ctrl+1", label: t("ขนาดจริง", "Actual size") },
+    { keys: "Ctrl + / Ctrl −", label: t("ซูมเข้า / ซูมออก", "Zoom in / out") },
+    { keys: t("Space ค้าง + ลาก", "Hold Space + drag"), label: t("เลื่อนภาพ", "Pan the picture") },
+    { keys: t("ปุ่มกลางเมาส์ + ลาก", "Middle mouse + drag"), label: t("เลื่อนภาพ", "Pan the picture") },
+  ];
 
   const commit = (next: PieceGroup[], note = "") => {
     if (sameGroups(next, groups)) return;
@@ -218,24 +259,22 @@ export function BlockPieceGrouper({ pieces, onDone, onCancel, doneLabel = "ต�
       </div>
 
       <FullscreenStage fs={fsStage} className="">
-      <div className={`grid gap-3 lg:grid-cols-[minmax(0,1fr)_280px] ${fsStage.on ? "min-h-0 flex-1 overflow-y-auto" : ""}`}>
-        <section className="min-w-0 space-y-2">
+      <div ref={rootRef} tabIndex={-1}
+        className={`flex flex-col gap-3 outline-none lg:grid lg:grid-cols-[minmax(0,1fr)_280px] lg:grid-rows-[minmax(0,1fr)] ${fsStage.on ? "min-h-0 flex-1 max-lg:overflow-y-auto" : ""}`}
+        style={{ height: fillH ?? undefined }}>
+        <section className="flex min-h-0 min-w-0 flex-col gap-2">
           <AutoSettings opts={opts} onChange={reAuto} />
-          <div className="rounded-xl bg-slate-100 p-2 md:p-3">
-            <div className="mb-1.5 flex items-center gap-1 text-xs text-slate-600">
-              <span>ซูม</span>
-              <button type="button" onClick={() => zoomStep(-1)} aria-label="ซูมออก" className="h-7 w-7 rounded-md border border-slate-200 bg-white hover:bg-slate-50">−</button>
-              <span className="w-11 text-center tabular-nums">{Math.round(zoom * 100)}%</span>
-              <button type="button" onClick={() => zoomStep(1)} aria-label="ซูมเข้า" className="h-7 w-7 rounded-md border border-slate-200 bg-white hover:bg-slate-50">+</button>
-              <button type="button" onClick={() => zoomTo(1)} className="h-7 rounded-md border border-slate-200 bg-white px-2 hover:bg-slate-50">พอดีจอ</button>
-              {backdrop.size > 0 && <span className="ml-2 hidden text-slate-500 sm:inline">สีเทาอ่อน = ชิ้นพื้นใหญ่ (เลือกจากรายการด้านขวา)</span>}
+          <div className="flex min-h-0 flex-1 flex-col rounded-xl bg-slate-100 p-2 md:p-3">
+            <div className="mb-1.5 flex shrink-0 items-center gap-1 text-xs text-slate-600">
+              {backdrop.size > 0 && <span className="hidden text-slate-500 sm:inline">{t("สีเทาอ่อน = ชิ้นพื้นใหญ่ (เลือกจากรายการด้านขวา)", "Light grey = large background piece (pick it from the list on the right)")}</span>}
               <span className="ml-auto flex gap-1"><BoardFullscreenButton on={fsStage.on} onToggle={fsStage.toggle} /></span>
             </div>
-            <div className="relative">
-            <div ref={boxRef} className={`${fsStage.on ? "max-h-[calc(100dvh-7rem)]" : "max-h-[65vh]"} overflow-auto rounded bg-white`}>
-              <svg ref={svgRef} viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`} className={`mx-auto block select-none ${zoom === 1 ? "max-h-[64vh]" : ""}`}
-                style={{ cursor: "crosshair", width: `${zoom * 100}%`, touchAction: "pan-x pan-y" }}
-                role="img" aria-label="ภาพเส้นทั้งหมดในไฟล์" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { drag.current = null; setMq(null); }}>
+            {/* พื้นที่งาน: ภาพอยู่กับที่ · ซูม/เลื่อนในกรอบ · แถบซูมซ้ายล่าง · แผนที่ย่อขวาล่าง (ตอนซูมล้นจอ) */}
+            <div className="relative flex h-[60dvh] min-h-[300px] flex-col lg:h-auto lg:min-h-[240px] lg:flex-1">
+            <WorkStage ws={ws} className="flex-1 rounded" viewportClassName="bg-white" minimap={minimap}>
+              <svg ref={svgRef} viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`} className="block select-none"
+                style={{ cursor: "crosshair", width: vb.w * ws.scale, height: vb.h * ws.scale, touchAction: "pan-x pan-y" }}
+                role="img" aria-label={t("ภาพเส้นทั้งหมดในไฟล์", "All paths in the file")} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { drag.current = null; setMq(null); }}>
                 {drawOrder.map((v) => {
                   const on = sel.has(v.key), back = backdrop.has(v.key);
                   const col = !v.on ? "#94a3b8" : on ? "#2563eb" : back ? "#a5b4fc" : "#8b5cf6";
@@ -253,20 +292,26 @@ export function BlockPieceGrouper({ pieces, onDone, onCancel, doneLabel = "ต�
                 })}
                 {mq && <rect x={mq.ax} y={mq.ay} width={mq.ow} height={mq.oh} fill="rgba(59,130,246,0.08)" stroke="#3b82f6" strokeDasharray="3 2" strokeWidth={1} vectorEffect="non-scaling-stroke" pointerEvents="none" />}
               </svg>
+            </WorkStage>
+            {/* PC/แท็บเล็ต = กล่องลอยในพื้นที่งาน · มือถือ = แถบใต้ภาพ (ไม่ทับแถบซูม/แผนที่ย่อ) */}
+            <BoardToolbox prefKey="block_print_group_toolbox" groups={toolGroups} phone="hide" extraShortcuts={viewKeys} />
             </div>
-            <BoardToolbox prefKey="block_print_group_toolbox" groups={toolGroups} />
-            </div>
+            <div className="mt-1.5 shrink-0 md:hidden"><BoardToolbox prefKey="block_print_group_toolbox" groups={toolGroups} layout="bar" hotkeys={false} /></div>
           </div>
-          <p className="text-xs text-slate-500">
-            <span className="hidden lg:inline">คลิกชิ้นเพื่อเลือก (คลิกซ้ำเพื่อเอาออก) · ลากกรอบที่ที่ว่างเพื่อเลือกหลายชิ้น (กด Shift ค้างเพื่อเพิ่ม) · คลิกที่ว่าง / Esc = ล้างที่เลือก</span>
-            <span className="lg:hidden">แตะชิ้นบนภาพหรือในรายการเพื่อเลือก (แตะซ้ำเพื่อเอาออก)</span>
+          <p className="shrink-0 text-xs text-slate-500">
+            <span className="hidden lg:inline">{t(
+              "คลิกชิ้นเพื่อเลือก (คลิกซ้ำเพื่อเอาออก) · ลากกรอบที่ที่ว่างเพื่อเลือกหลายชิ้น (กด Shift ค้างเพื่อเพิ่ม) · คลิกที่ว่าง / Esc = ล้างที่เลือก · Ctrl+ลูกกลิ้ง = ซูม · Space ค้าง / ปุ่มกลางเมาส์ ลาก = เลื่อนภาพ",
+              "Click a piece to select it (click again to remove) · drag a box over empty space to select several (hold Shift to add) · click empty space / Esc = clear · Ctrl+wheel = zoom · hold Space / middle mouse and drag = pan",
+            )}</span>
+            <span className="lg:hidden">{t("แตะชิ้นบนภาพหรือในรายการเพื่อเลือก (แตะซ้ำเพื่อเอาออก) · ถ่าง 2 นิ้ว = ซูม", "Tap a piece on the picture or in the list to select it (tap again to remove) · pinch = zoom")}</span>
           </p>
-          <div className="min-h-[20px] text-sm text-indigo-700" aria-live="polite">{msg}</div>
+          <div className="min-h-[20px] shrink-0 text-sm text-indigo-700" aria-live="polite">{msg}</div>
         </section>
 
-        <aside className="min-w-0 rounded-xl border border-slate-200 bg-white">
-          <div className="border-b border-slate-100 px-3 py-2 text-sm font-medium text-slate-800">ชิ้น <span className="font-normal text-slate-500">· ติ๊ก = ส่งต่อไปตั้งขนาด</span></div>
-          <div className="flex flex-wrap gap-1.5 p-2 lg:max-h-[62vh] lg:flex-col lg:flex-nowrap lg:overflow-y-auto">
+        <aside className="flex min-w-0 flex-col rounded-xl border border-slate-200 bg-white lg:min-h-0">
+          <div className="shrink-0 border-b border-slate-100 px-3 py-2 text-sm font-medium text-slate-800">ชิ้น <span className="font-normal text-slate-500">· ติ๊ก = ส่งต่อไปตั้งขนาด</span></div>
+          {/* PC: รายการเลื่อนในตัวเอง ภาพไม่เลื่อนตาม */}
+          <div className="flex flex-wrap gap-1.5 p-2 lg:min-h-0 lg:flex-1 lg:flex-col lg:flex-nowrap lg:overflow-y-auto lg:overscroll-contain">
             {views.map((v) => (
               <div key={v.key} onClick={() => pick(v.key)}
                 className={`flex cursor-pointer items-center gap-2 rounded-lg border px-2 py-1.5 text-sm ${sel.has(v.key) ? "border-indigo-300 bg-indigo-50" : "border-slate-100 hover:bg-slate-50 lg:border-transparent"} ${v.on ? "" : "text-slate-400"}`}>

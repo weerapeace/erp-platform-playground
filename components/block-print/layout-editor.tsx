@@ -4,16 +4,20 @@
  *   ตั้งขนาดบล็อก → วางชิ้นจากไฟล์ .ai / ข้อความ (เลือกฟอนต์ แปลงเป็นเส้น) / สี่เหลี่ยม / วงกลม / เส้นตรง
  *   ย้าย: ลาก (เลื่อนทีละ 0.1 มม. ดูดขอบ/กึ่งกลางบล็อก) · ลูกศร 0.1 มม. (Shift = 1 มม.) · พิมพ์ X/Y
  *   ปรับขนาด: จุดจับ 4 มุม (ล็อกสัดส่วน · Shift = ยืดอิสระ) + 4 ด้าน · โชว์ขนาดสดระหว่างลาก
- *   ซูม: use-zoom.ts (Ctrl+ล้อเมาส์ · ปุ่ม · ถ่างนิ้ว) · กรอบภาพขยายได้อย่างเดียว ไม่หดระหว่างลาก (กันภาพกระตุก)
+ *   พื้นที่งาน = ของกลาง WorkStage (2026-12-14 แบบ A): บล็อกอยู่กับที่ · ซูม Ctrl+ล้อเมาส์/ปุ่ม/Ctrl+0 1 + −/ถ่างนิ้ว · เลื่อน Space ค้าง/ปุ่มกลางเมาส์/✋
+ *     · แผนที่ย่อ · จำซูมต่อคน · PC = ทั้งชุดสูงพอดีจอ แผงขวาเลื่อนในตัวเอง · กรอบภาพขยายได้อย่างเดียว ไม่หดระหว่างลาก (กันภาพกระตุก)
  *   ชิ้นจากคลัง: SymbolPickerModal → ชิ้นชนิด vector (เก็บเส้นในบล็อกเลย ไม่ผูกกับชิ้นในงาน)
  *   เลือกหลายชิ้น: Shift+คลิก / ลากกรอบ · จัดแนว · กระจายระยะเท่ากัน · ทำซ้ำเป็นแถว · ลบ (Delete)
  *   ภาพนี้วาดระยะ/เส้นไกด์ชมพูด้วย layoutDims ตัวเดียวกับ PDF · ประวัติย้อนกลับ/บันทึก = ของหน้าทำงาน (editor.tsx)
  *   สูตรทั้งหมด lib/block-print-layout.ts · แปลงข้อความ lib/block-print-text.ts
  *   กระดาน = ชุดกระดานกลาง (components/board-kit): ล็อก (ลูกกลิ้ง = เลื่อนหน้า · ล็อกเข้ม = ลาก/ย้าย/ปรับขนาด/ลบ บนกระดานไม่ได้ เลือกได้) · กล่องเครื่องมือลอย · ปุ่มลัด ? · ขยายเต็มจอ
  */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
 import { useToast } from "@/components/toast";
 import { Icon } from "@/components/icon";
+import { useT } from "@/components/i18n";
+import { useMediaQuery } from "@/lib/use-media-query";
+import { WorkStage, useFillHeight, useWorkStage } from "@/components/work-stage";
 import { downloadBlob } from "@/lib/pdf-merge-engine";
 import { buildLayoutPdf } from "@/lib/block-print-pdf";
 import { DIM, DIM_COLORS, PAPERS, UNITS, fromUnit, opsToSvgPath, pdfFileName, toUnit, type BlockPaper, type BlockPiece, type BlockUnit } from "@/lib/block-print";
@@ -24,7 +28,6 @@ import {
 } from "@/lib/block-print-layout";
 import { textToOps, uploadFont, uploadedFontNames } from "@/lib/block-print-text";
 import { PieceThumb } from "./piece-thumb";
-import { useCanvasZoom, zoomLabel } from "./use-zoom";
 import { BoardFullscreenButton, BoardToolbox, type BoardToolGroup } from "@/components/board-kit";
 import { FullscreenStage, useFullscreenStage } from "@/components/fullscreen-stage";
 import { SymbolPickerModal } from "./symbols-ui";
@@ -47,10 +50,31 @@ type Props = {
 type Box = { x: number; y: number; w: number; h: number };
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 const svgBlob = (s: string) => new Blob([s], { type: "image/svg+xml" });
+/** px บนจอต่อ 1 มม. ตอน "ขนาดจริง" (ปุ่ม 1:1 · Ctrl+1) */
+const MM_PX = 96 / 25.4;
 
-export function BlockLayoutEditor({ code, layouts, pieces, unit, paper, canEdit, onLayouts, onPaper, onUnit, undo, redo }: Props) {
-  const toast = useToast();
+/** ยังไม่มีบล็อก = หน้าว่าง · มีแล้ว = ตัวจัดวาง (แยกตัว → พื้นที่งานกลางวัดขนาด/ผูกลูกกลิ้งตอนกล่องโผล่จริง) */
+export function BlockLayoutEditor(props: Props) {
+  const { layouts, canEdit, onLayouts } = props;
+  // บล็อกที่เปิดอยู่ — เก็บที่นี่ ลบบล็อกสุดท้ายแล้วกด "ย้อนกลับ" ยังกลับมาที่บล็อกเดิม
   const [activeId, setActiveId] = useState<string | null>(layouts[0]?.id ?? null);
+  if (!layouts.length) {
+    return (
+      <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center">
+        <div className="text-base font-medium text-slate-800">ยังไม่มีบล็อก</div>
+        <p className="mx-auto mt-1 max-w-md text-sm text-slate-500">สร้างบล็อกขนาดที่ต้องการ แล้ววางสัญลักษณ์จากไฟล์ ข้อความ หรือรูปทรง ตามตำแหน่ง — PDF จะบอกระยะจากขอบบล็อกให้โรงงาน</p>
+        {canEdit && <button type="button" onClick={() => { const nb = newLayout(layouts); onLayouts([...layouts, nb]); setActiveId(nb.id); }} className="mt-4 inline-flex h-9 items-center gap-1.5 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700"><Icon name="add" /> สร้างบล็อกแรก</button>}
+      </div>
+    );
+  }
+  return <LayoutEditorBody {...props} activeId={activeId} setActiveId={setActiveId} />;
+}
+
+function LayoutEditorBody({ code, layouts, pieces, unit, paper, canEdit, onLayouts, onPaper, onUnit, undo, redo, activeId, setActiveId }: Props & {
+  activeId: string | null; setActiveId: (id: string | null) => void;
+}) {
+  const toast = useToast();
+  const t = useT();
   const layout = layouts.find((l) => l.id === activeId) ?? layouts[0] ?? null;
   const [sel, setSel] = useState<string[]>([]);
   const [showDims, setShowDims] = useState(true);
@@ -58,9 +82,11 @@ export function BlockLayoutEditor({ code, layouts, pieces, unit, paper, canEdit,
   const [busy, setBusy] = useState<string | null>(null);
   const [pickPiece, setPickPiece] = useState(false);
   const [pickLib, setPickLib] = useState(false);
-  const boxRef = useRef<HTMLDivElement>(null);
+  // ทั้งตัวจัดวางสูงพอดีจอบน PC (แถบบน + บล็อก + แผงขวา) · คำเตือนที่โผล่/หายเบียดพื้นที่งานแทนการดันหน้า
+  const rootRef = useRef<HTMLDivElement>(null);
   const fsStage = useFullscreenStage("block_print_board_fullscreen", { phoneAlways: false });
-  const { zoom, zoomTo, step: zoomStep } = useCanvasZoom(boxRef, 1, !!layout);
+  const wide = useMediaQuery("(min-width: 1024px)");
+  const fillH = useFillHeight(rootRef, { min: 520, gap: 20, enabled: wide });
   /** ล็อกสัดส่วน ตอนพิมพ์กว้าง/สูงของชิ้น */
   const [lock, setLock] = useState(true);
   const [exporting, setExporting] = useState(false);
@@ -318,35 +344,36 @@ export function BlockLayoutEditor({ code, layouts, pieces, unit, paper, canEdit,
     frameMax.current = { key, f };
     return { x: f.x0 - 3, y: f.y0 - 3, w: f.x1 - f.x0 + 6, h: f.y1 - f.y0 + 6 };
   }, [layout, unit]);
+  // พื้นที่งานกลาง (WorkStage) — หน่วยงาน = มม. ของกรอบภาพ · 100% = พอดีจอ · 1:1 = ขนาดจริงบนจอ
+  const ws = useWorkStage({ prefKey: "block-print-layout", content: frame ? { w: frame.w, h: frame.h } : { w: 1, h: 1 }, pad: 16, realScale: MM_PX, scopeRef: rootRef });
   // มม. ต่อ 1 จุดบนจอ (ไว้ทำจุดจับ/ตัวหนังสือบนจอให้ขนาดคงที่)
-  const svgRefW = useRef(0);
-  const [pxW, setPxW] = useState(0);
-  useLayoutEffect(() => {
-    const el = svgRef.current;
-    if (!el) return;
-    const upd = () => { const w = el.getBoundingClientRect().width; if (Math.abs(w - svgRefW.current) > 0.5) { svgRefW.current = w; setPxW(w); } };
-    upd();
-    const ro = new ResizeObserver(upd);
-    ro.observe(el);
-    return () => ro.disconnect();
-  });
-  const mmPerPx = frame && pxW ? frame.w / pxW : 0.1;
+  const mmPerPx = ws.scale > 0 ? 1 / ws.scale : 0.1;
+  // แผนที่ย่อ: ขอบบล็อก + กรอบสีของแต่ละชิ้น (เบา) · วาดทีหลังงานหลัก
+  const miniShown = useDeferredValue(shown);
+  const minimap = useMemo(() => (frame && miniShown ? (
+    <svg viewBox={`${frame.x} ${frame.y} ${frame.w} ${frame.h}`} width="100%" height="100%" className="block bg-white" aria-hidden>
+      <rect x={0} y={0} width={miniShown.w} height={miniShown.h} fill="#f8fafc" stroke="#94a3b8" strokeWidth={1} vectorEffect="non-scaling-stroke" />
+      {miniShown.items.map((i) => (
+        <rect key={i.id} x={i.x} y={i.y} width={Math.max(i.w, frame.w / 150)} height={Math.max(i.h, frame.h / 150)} fill={i.color} opacity={0.75} />
+      ))}
+    </svg>
+  ) : null), [frame, miniShown]);
+  /** ปุ่มลัดของพื้นที่งาน (โชว์ในป๊อป ? ของกล่องเครื่องมือ) */
+  const viewKeys = [
+    { keys: "Ctrl+0", label: t("พอดีจอ", "Fit to screen") },
+    { keys: "Ctrl+1", label: t("ขนาดจริง", "Actual size") },
+    { keys: "Ctrl + / Ctrl −", label: t("ซูมเข้า / ซูมออก", "Zoom in / out") },
+    { keys: t("Space ค้าง + ลาก", "Hold Space + drag"), label: t("เลื่อนภาพ", "Pan the picture") },
+    { keys: t("ปุ่มกลางเมาส์ + ลาก", "Middle mouse + drag"), label: t("เลื่อนภาพ", "Pan the picture") },
+  ];
 
-  if (!layout) {
-    return (
-      <div className="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center">
-        <div className="text-base font-medium text-slate-800">ยังไม่มีบล็อก</div>
-        <p className="mx-auto mt-1 max-w-md text-sm text-slate-500">สร้างบล็อกขนาดที่ต้องการ แล้ววางสัญลักษณ์จากไฟล์ ข้อความ หรือรูปทรง ตามตำแหน่ง — PDF จะบอกระยะจากขอบบล็อกให้โรงงาน</p>
-        {canEdit && <button type="button" onClick={addBlock} className="mt-4 inline-flex h-9 items-center gap-1.5 rounded-lg bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700"><Icon name="add" /> สร้างบล็อกแรก</button>}
-      </div>
-    );
-  }
+  if (!layout) return null;
 
   const outside = outsideIds(layout);
   const missing = missingPieceIds(layout, pieceById);
   const uLabel = unit === "cm" ? "ซม." : "มม.";
   const sw = mmPerPx;   // ความหนาเส้นบนจอ = 1 จุดบนจอ
-  const big = Math.max(1, zoom);   // ซูมเข้า → ตัวเลข/เส้นบอกระยะไม่ใหญ่ตาม
+  const big = Math.max(1, ws.zoom);   // ซูมเข้า → ตัวเลข/เส้นบอกระยะไม่ใหญ่ตาม
   const liveOne = one ? shown?.items.find((i) => i.id === one.id) ?? one : null;
   /** กล่องเครื่องมือ (ของกลาง BoardToolbox) · ชิ้นจากคลัง/ไฟล์ อยู่แถบบน (เปิดตัวเลือก) */
   const toolGroups: BoardToolGroup[] = [
@@ -366,7 +393,7 @@ export function BlockLayoutEditor({ code, layouts, pieces, unit, paper, canEdit,
   ];
 
   return (
-    <div className="space-y-2">
+    <div ref={rootRef} tabIndex={-1} className="flex flex-col gap-2 outline-none" style={{ height: fillH ?? undefined }}>
       {/* บล็อกในงานนี้ */}
       <div className="flex flex-wrap items-center gap-1.5">
         {layouts.map((l) => (
@@ -413,12 +440,8 @@ export function BlockLayoutEditor({ code, layouts, pieces, unit, paper, canEdit,
           <button key={u.key} type="button" disabled={!canEdit} onClick={() => onUnit(u.key)} className={`h-7 rounded-md border px-2 text-xs ${unit === u.key ? "border-indigo-300 bg-indigo-50 text-indigo-700" : "border-slate-200 bg-white text-slate-600"}`}>{u.th}</button>
         ))}
         <label className="ml-1 flex items-center gap-1 text-xs text-slate-600"><input type="checkbox" checked={showDims} onChange={(e) => setShowDims(e.target.checked)} /> ระยะ + เส้นไกด์</label>
+        {/* ปุ่มซูมย้ายไปแถบซูมกลางมุมซ้ายล่างของพื้นที่งาน (WorkStage) */}
         <span className="ml-auto flex items-center gap-1 text-xs text-slate-600">
-          ซูม
-          <button type="button" aria-label="ซูมออก" onClick={() => zoomStep(-1)} className="h-7 w-7 rounded-md border border-slate-200 bg-white">−</button>
-          <span className="w-10 text-center tabular-nums">{zoomLabel(zoom)}</span>
-          <button type="button" aria-label="ซูมเข้า" onClick={() => zoomStep(1)} className="h-7 w-7 rounded-md border border-slate-200 bg-white">+</button>
-          <button type="button" onClick={() => zoomTo(1)} className="h-7 rounded-md border border-slate-200 bg-white px-2">พอดีจอ</button>
           <BoardFullscreenButton on={fsStage.on} onToggle={fsStage.toggle} />
         </span>
       </div>
@@ -430,15 +453,16 @@ export function BlockLayoutEditor({ code, layouts, pieces, unit, paper, canEdit,
         </div>
       )}
 
-      <FullscreenStage fs={fsStage} className="">
-      <div className={`grid gap-3 lg:grid-cols-[minmax(0,1fr)_290px] ${fsStage.on ? "min-h-0 flex-1 overflow-y-auto" : ""}`}>
-        <section className="min-w-0 space-y-1.5">
-          {fsStage.on && <div className="flex justify-end gap-1"><BoardFullscreenButton on={fsStage.on} onToggle={fsStage.toggle} /></div>}
-          <div className="relative">
-          <div ref={boxRef} className={`${fsStage.on ? "max-h-[calc(100dvh-6rem)]" : "max-h-[70vh]"} overflow-auto rounded-xl bg-slate-100 p-2 md:p-3`}>
+      <FullscreenStage fs={fsStage} className="flex min-h-0 flex-1 flex-col">
+      <div className={`flex min-h-0 flex-1 flex-col gap-3 lg:grid lg:grid-cols-[minmax(0,1fr)_290px] lg:grid-rows-[minmax(0,1fr)] ${fsStage.on ? "max-lg:overflow-y-auto" : ""}`}>
+        <section className="flex min-h-0 min-w-0 flex-col gap-1.5">
+          {fsStage.on && <div className="flex shrink-0 justify-end gap-1"><BoardFullscreenButton on={fsStage.on} onToggle={fsStage.toggle} /></div>}
+          {/* พื้นที่งาน: บล็อกอยู่กับที่ · ซูม/เลื่อนในกรอบ · แถบซูมซ้ายล่าง · แผนที่ย่อขวาล่าง (ตอนซูมล้นจอ) */}
+          <div className="relative flex h-[60dvh] min-h-[300px] flex-col lg:h-auto lg:min-h-[240px] lg:flex-1">
+          <WorkStage ws={ws} className="flex-1 rounded-xl" viewportClassName="bg-slate-100" minimap={minimap}>
             {frame && shown && (
-              <svg ref={svgRef} viewBox={`${frame.x} ${frame.y} ${frame.w} ${frame.h}`} className="mx-auto block select-none bg-white"
-                style={{ width: `${zoom * 100}%`, touchAction: zoom > 1 ? "pan-x pan-y" : "none", cursor: "default" }}
+              <svg ref={svgRef} viewBox={`${frame.x} ${frame.y} ${frame.w} ${frame.h}`} className="block select-none bg-white"
+                style={{ width: frame.w * ws.scale, height: frame.h * ws.scale, touchAction: ws.zoom > 1 ? "pan-x pan-y" : "none", cursor: "default" }}
                 role="img" aria-label={`บล็อก ${layout.name}`} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { drag.current = null; setLive(null); setMq(null); }}>
                 <rect x={0} y={0} width={layout.w} height={layout.h} fill="#f8fafc" />
                 {shown.items.map((it) => <ItemView key={it.id} it={it} pieceById={pieceById} sw={sw} selected={sel.includes(it.id)} />)}
@@ -458,18 +482,24 @@ export function BlockLayoutEditor({ code, layouts, pieces, unit, paper, canEdit,
                 {mq && <rect x={mq.x} y={mq.y} width={mq.w} height={mq.h} fill="rgba(59,130,246,0.08)" stroke="#3b82f6" strokeDasharray="1 0.6" strokeWidth={sw} pointerEvents="none" />}
               </svg>
             )}
+          </WorkStage>
+          {/* PC/แท็บเล็ต = กล่องลอยในพื้นที่งาน · มือถือ = แถบใต้บล็อก (ไม่ทับแถบซูม/แผนที่ย่อ) */}
+          {canEdit && <BoardToolbox prefKey="block_print_layout_toolbox" groups={toolGroups} phone="hide" extraShortcuts={viewKeys} />}
           </div>
-          {canEdit && <BoardToolbox prefKey="block_print_layout_toolbox" groups={toolGroups} />}
-          </div>
-          <p className="text-xs text-slate-500">
-            <span className="hidden lg:inline">ลากชิ้นเพื่อย้าย (ดูดขอบ/กึ่งกลางบล็อก) · ลากจุดมุม = ปรับขนาด (Shift = ยืดอิสระ) · Ctrl+ล้อเมาส์ = ซูม · Shift+คลิก หรือลากกรอบที่ว่าง = เลือกหลายชิ้น · ลูกศร = เลื่อน 0.1 มม. (Shift 1 มม.) · Delete = ลบ · Ctrl+Z = ย้อนกลับ</span>
-            <span className="lg:hidden">แตะชิ้นเพื่อเลือก แล้วลากเพื่อย้าย · ลากจุดมุม = ปรับขนาด · ถ่าง 2 นิ้ว = ซูม</span>
-            <span className="ml-1">· สีใช้แยกส่วนบนจอ — PDF/SVG เป็นสีดำล้วน</span>
+          {canEdit && <div className="shrink-0 md:hidden"><BoardToolbox prefKey="block_print_layout_toolbox" groups={toolGroups} layout="bar" hotkeys={false} /></div>}
+          <p className="shrink-0 text-xs text-slate-500">
+            <span className="hidden lg:inline">{t(
+              "ลากชิ้นเพื่อย้าย (ดูดขอบ/กึ่งกลางบล็อก) · ลากจุดมุม = ปรับขนาด (Shift = ยืดอิสระ) · Ctrl+ล้อเมาส์ = ซูม · Space ค้าง / ปุ่มกลางเมาส์ ลาก = เลื่อนภาพ · Shift+คลิก หรือลากกรอบที่ว่าง = เลือกหลายชิ้น · ลูกศร = เลื่อน 0.1 มม. (Shift 1 มม.) · Delete = ลบ · Ctrl+Z = ย้อนกลับ",
+              "Drag a piece to move it (snaps to block edges/centre) · drag a corner = resize (Shift = free) · Ctrl+wheel = zoom · hold Space / middle mouse and drag = pan · Shift+click or drag a box over empty space = select several · arrows = move 0.1 mm (Shift 1 mm) · Delete = delete · Ctrl+Z = undo",
+            )}</span>
+            <span className="lg:hidden">{t("แตะชิ้นเพื่อเลือก แล้วลากเพื่อย้าย · ลากจุดมุม = ปรับขนาด · ถ่าง 2 นิ้ว = ซูม", "Tap a piece to select it, then drag to move · drag a corner = resize · pinch = zoom")}</span>
+            <span className="ml-1">{t("· สีใช้แยกส่วนบนจอ — PDF/SVG เป็นสีดำล้วน", "· Colours are on screen only — PDF/SVG are solid black")}</span>
           </p>
-          <div className="min-h-[18px] text-sm text-indigo-700" aria-live="polite">{busy ?? msg}</div>
+          <div className="min-h-[18px] shrink-0 text-sm text-indigo-700" aria-live="polite">{busy ?? msg}</div>
         </section>
 
-        <aside className="min-w-0 space-y-3 rounded-xl border border-slate-200 bg-white p-3 text-sm">
+        {/* แผงขวา: PC เลื่อนในตัวเอง บล็อกไม่เลื่อนตาม */}
+        <aside className="min-w-0 space-y-3 rounded-xl border border-slate-200 bg-white p-3 text-sm lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain">
           {!picked.length && (
             <>
               <div className="text-xs font-medium text-slate-500">บล็อกนี้</div>
