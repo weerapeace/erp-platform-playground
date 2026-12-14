@@ -15,6 +15,7 @@ import { useT } from "@/components/i18n";
 import { ImageInput } from "@/components/image-input";
 import { HoverPreview } from "@/components/hover-image";
 import { ColorTranslateModal } from "./color-translate";
+import { ChildBulkAddModal } from "./bulk-add";
 import { Icon } from "@/components/icon";
 import { CopyButton } from "@/components/copy-button";
 import { TagOrganizerModal } from "@/components/tag-organizer";
@@ -1375,6 +1376,31 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
       onChanged={load} onClose={() => setCreating(false)} />
   ) : null;
 
+  // ➕ เพิ่มหลายรหัสในครั้งเดียว (ช่วงเลข / วางรายชื่อสี · เจ้าของเลือก 2026-12-14) — เฉพาะตารางที่มีกฎรหัส + รู้รหัสแม่
+  const [bulkAdd, setBulkAdd] = useState<Record<string, unknown>[] | null>(null);
+  const [bulkLoading, setBulkLoading] = useState(false);
+  const bulkAddBtn = (canAdd && codeRuleOn && !!parentCode && matchValue != null && matchValue !== "") ? (
+    <button type="button" disabled={bulkLoading}
+      onClick={async () => { setBulkLoading(true); try { const all = await fetchAllRows(); setBulkAdd(all.length ? all : rows); } finally { setBulkLoading(false); } }}
+      title={t("เพิ่มหลายรหัสในครั้งเดียว — ใส่ช่วงเลข หรือวางรายชื่อสีหลายบรรทัด", "Add several codes at once — a number range or a pasted list of color names")}
+      className="flex-shrink-0 h-6 px-2 rounded-md text-xs font-medium border border-blue-200 text-blue-600 hover:bg-blue-50 inline-flex items-center gap-1 disabled:opacity-50">
+      <Icon name="number" size={12} />{bulkLoading ? t("กำลังโหลด…", "Loading…") : t("เพิ่มหลายรหัส", "Add many")}
+    </button>
+  ) : null;
+  const bulkAddModal = bulkAdd && parentCode ? (
+    <ChildBulkAddModal moduleKey={moduleKey} fk={fk} matchValue={matchValue as string | number} titleField={titleField}
+      parentCode={parentCode} existing={bulkAdd} onClose={() => setBulkAdd(null)}
+      onDone={(ids, skip) => {
+        setBulkAdd(null); load();
+        if (!ids.length) { toast.error(tr("ไม่ได้สร้าง (รหัสซ้ำ/ผิดพลาด)", "Nothing created (duplicate code/error)")); return; }
+        toast.undo(tr(`สร้าง ${ids.length} รหัสแล้ว${skip ? ` · ข้าม ${skip}` : ""}`, `Created ${ids.length} codes${skip ? ` · skipped ${skip}` : ""}`), async () => {
+          let ok = 0;   // ย้อนกลับ = ย้ายลงถังขยะ (ลบแบบเก็บไว้ก่อน · กู้ได้)
+          for (const id of ids) { const r = await apiFetch(`/api/master-v2/${moduleKey}/${encodeURIComponent(id)}`, { method: "DELETE" }).catch(() => null); if (r?.ok) ok++; }
+          toast.success(tr(`ย้ายลงถังขยะแล้ว ${ok} รหัส`, `Moved ${ok} codes to trash`)); load();
+        }, { label: tr("ย้อนกลับ", "Undo"), ms: 10000 });
+      }} />
+  ) : null;
+
   // เลือก "ที่มีอยู่แล้ว" มาผูกเป็นลูก (ตั้งค่า FK ให้ชี้มาหาใบนี้) — ของกลาง ใช้ได้ทุก one2many
   const [attaching, setAttaching] = useState(false);
   const attachBtn = (canAdd && matchValue != null && matchValue !== "") ? (
@@ -1555,6 +1581,7 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
       {colorBtn}
       {fakeBtn}
       {attachBtn}
+      {bulkAddBtn}
       {addBtn}
       {gearBtn}
     </div>
@@ -1952,7 +1979,7 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
           onDone={(ok, skip) => { setVariantBases(null); if (ok) { toast.success(tr(`สร้าง ${ok} รายการ${skip ? ` · ข้าม ${skip} (ซ้ำ/พลาด)` : ""}`, `Created ${ok} items${skip ? ` · skipped ${skip} (duplicate/failed)` : ""}`)); load(); } else toast.error(tr("ไม่ได้สร้าง (ซ้ำ/พลาด/ว่าง)", "Nothing created (duplicate/failed/empty)")); }} />
       )}
       {createModal}{deleteDialog}
-      {attachModal}{fakeModal}
+      {attachModal}{fakeModal}{bulkAddModal}
     </>
   );
 }
