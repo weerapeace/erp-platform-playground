@@ -8,13 +8,14 @@
  * ตั้งค่าตัวอักษรใช้ TextStyleControl กลาง · เลือกสีใช้ ColorInput กลาง · รูปจากคลังใช้ AssetPicker กลาง
  * คู่มือ docs/order-gift-cards.md · ทะเบียน key card-designer
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as RPointerEvent, type DragEvent as RDragEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import { Popover } from "@/components/popover";
 import { ColorInput } from "@/components/color-picker";
 import { TextStyleControl } from "@/components/text-style-control";
 import { AssetPicker } from "@/components/asset-picker";
 import { useFileUploadAccess } from "@/components/upload-permission";
+import { useFileDrop } from "@/components/file-drop";
 import { useToast } from "@/components/toast";
 import { useT } from "@/components/i18n";
 import { apiFetch } from "@/lib/api";
@@ -33,6 +34,8 @@ import { useBrandSwatches } from "@/lib/brand-swatches";
 import { layoutToCard, type PsdLayout } from "@/lib/psd-layers";
 import type { AssetRow } from "@/app/api/assets/shared";
 import { listSvgColors, vectorUrl } from "@/lib/svg-recolor";
+import { LayerDropModal, LAYER_DROP_ACCEPT, isLayerImage, type LayerDropResult } from "./layer-drop";
+import { RecentCardImages } from "./recent-images";
 import { CardElView as ElView, CardPreview, InlineTextEditor, SafeAreaMarks, ScreenMarks, cardFontOptions, useCardFonts, useWidth, type UploadedFont } from "./preview";
 export { CardPreview, CardQuickEdit, InlineTextEditor, cardFontOptions, useCardFonts, type UploadedFont } from "./preview";
 const r2Url = (k: string) => r2ImageUrl(k);
@@ -100,7 +103,7 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
   /** หน้าตาการ์ดก่อนเริ่มพิมพ์ — จบการพิมพ์ = ย้อนกลับได้ 1 ขั้นต่อการพิมพ์ 1 ครั้ง (ข้อ 5) */
   const editStart = useRef<CardDoc | null>(null);
   const [guides, setGuides] = useState<{ v: number[]; h: number[] }>({ v: [], h: [] });
-  const [tab, setTab] = useState<"add" | "edit" | "layers">("add");
+  const [tab, setTab] = useState<"add" | "img" | "edit" | "layers">("add");
   useEffect(() => { if (focus && value.els.some((e) => e.id === focus.id)) { setSel(focus.id); setTab("edit"); } }, [focus]);   // eslint-disable-line react-hooks/exhaustive-deps
   const [picker, setPicker] = useState<null | "el" | "bg">(null);
   const [uploading, setUploading] = useState(false);
@@ -329,7 +332,8 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
     const cx = Math.min(Math.max(e.x + e.w / 2, w / 2), d.w - w / 2), cy = Math.min(Math.max(e.y + e.h / 2, h / 2), d.h - h / 2);
     patchEl(e.id, { w, h, x: r2d(cx - w / 2), y: r2d(cy - h / 2) });
   };
-  const onFile = async (f: File | undefined, at?: { x: number; y: number }) => {
+  /** รูปพื้นการ์ด (อัปไฟล์เดียว) — รูปที่จะเป็นชิ้นไปทางหน้า "ตรวจก่อนวาง" (startLayerDrop) */
+  const onFile = async (f: File | undefined) => {
     if (!f) return;
     if (!/^image\/(png|jpeg|webp|gif)$/.test(f.type)) { toast.error(t("ใช้รูป PNG / JPG / WEBP", "Use a PNG / JPG / WEBP image")); return; }
     if (f.size > 4 * 1024 * 1024) { toast.error(t("รูปใหญ่เกิน 4 MB", "Image is larger than 4 MB")); return; }
@@ -339,24 +343,45 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
       const res = await apiFetch("/api/admin/upload", { method: "POST", body: fd });
       const j = await res.json();
       if (!res.ok || j.error || !j.r2_key) throw new Error(j.error || t("อัปโหลดไม่สำเร็จ", "Upload failed"));
-      await placeImage(String(j.r2_key), null, at);
+      await placeImage(String(j.r2_key));
     } catch (e) { toast.error((e as Error).message || t("อัปโหลดรูปไม่สำเร็จ ลองใหม่อีกครั้ง", "Image upload failed. Please try again.")); }
     finally { setUploading(false); if (fileRef.current) fileRef.current.value = ""; }
   };
-  /** 📥 ลากรูปจากเครื่องมาปล่อยบนการ์ดตรง ๆ — วางตรงจุดที่ปล่อย (หลายรูป = เยื้องกันทีละนิด) */
-  const [dropOver, setDropOver] = useState(false);
-  const hasFiles = (ev: RDragEvent) => Array.from(ev.dataTransfer?.types ?? []).includes("Files");
-  const onDropFiles = async (ev: RDragEvent) => {
-    if (!hasFiles(ev)) return;
-    ev.preventDefault(); setDropOver(false);
+  /** 📥 รูปที่ลาก/วาง (Ctrl+V)/เลือกไฟล์ → หน้า "ตรวจก่อนวาง" (ตัดขอบใส · แยกชิ้น · พื้นการ์ด · ตำแหน่งเดิม) — รอบ 2 (2026-12-14) */
+  const [layerDrop, setLayerDrop] = useState<{ files: File[]; at: { x: number; y: number } | null } | null>(null);
+  const [recentTick, setRecentTick] = useState(0);
+  const startLayerDrop = (files: File[], point?: { x: number; y: number }) => {
     if (uploadDisabled) { toast.error(uploadDeniedMessage ?? t("ไม่มีสิทธิ์อัปโหลดไฟล์", "You don't have permission to upload files")); return; }
-    const files = Array.from(ev.dataTransfer.files).filter((f) => f.type.startsWith("image/"));
-    if (!files.length) { toast.error(t("ลากได้เฉพาะไฟล์รูป PNG / JPG / WEBP", "Only PNG / JPG / WEBP image files can be dropped")); return; }
+    const imgs = files.filter(isLayerImage);
+    if (!imgs.length) { toast.error(t("ใช้ได้เฉพาะไฟล์รูป PNG / JPG / WEBP", "Only PNG / JPG / WEBP image files")); return; }
     const MAX_DROP = 10;
-    if (files.length > MAX_DROP) toast.warning(t(`วางได้ครั้งละ ${MAX_DROP} รูป — วาง ${MAX_DROP} รูปแรก`, `Up to ${MAX_DROP} images at a time — placing the first ${MAX_DROP}`));
-    const at = stageRef.current ? toMm(ev.clientX, ev.clientY) : undefined;
-    uploadTarget.current = "el";
-    for (const [i, f] of files.slice(0, MAX_DROP).entries()) await onFile(f, at ? { x: at.x + i * 4, y: at.y + i * 4 } : undefined);
+    if (imgs.length > MAX_DROP) toast.warning(t(`ครั้งละไม่เกิน ${MAX_DROP} รูป — ใช้ ${MAX_DROP} รูปแรก`, `Up to ${MAX_DROP} images at a time — using the first ${MAX_DROP}`));
+    let at: { x: number; y: number } | null = null;
+    const r = stageRef.current?.getBoundingClientRect();
+    if (point && r && point.x >= r.left && point.x <= r.right && point.y >= r.top && point.y <= r.bottom) at = toMm(point.x, point.y);
+    setLayerDrop({ files: imgs.slice(0, MAX_DROP), at });
+  };
+  const drop = useFileDrop((files, key, info) => startLayerDrop(files, key === "card" ? info?.point : undefined), {
+    accept: "image/", onReject: () => toast.error(t("ใช้ได้เฉพาะไฟล์รูป PNG / JPG / WEBP", "Only PNG / JPG / WEBP image files")),
+  });
+  const dropOver = drop.over === "card";
+  /** วางผลจากหน้า "ตรวจก่อนวาง" — ทีเดียวทั้งชุด (Ctrl+Z ครั้งเดียว หรือปุ่มย้อนกลับในแจ้งผล = เอาออกทั้งชุด) */
+  const placeDropped = (res: LayerDropResult) => {
+    setLayerDrop(null);
+    const d = docRef.current;
+    const room = Math.max(0, CARD_MAX_ELS - d.els.length);
+    const els: CardEl[] = res.items.slice(0, room).map((it) => ({ ...newImageEl(d, `r2:${it.key}`), x: it.x, y: it.y, w: it.w, h: it.h }));
+    const bgSrc = res.bgKey ? `r2:${res.bgKey}` : null;
+    const prevBg = d.bg;
+    commit({ ...d, ...(bgSrc ? { bg: { ...d.bg, image: bgSrc, fit: "cover" as const } } : {}), els: [...d.els, ...els] });
+    if (els.length) { setSel(els[els.length - 1].id); setTab("edit"); }
+    setRecentTick((x) => x + 1);
+    const ids = new Set(els.map((e) => e.id));
+    toast.undo(t(`วาง ${els.length} ชิ้น${bgSrc ? " + ตั้งพื้นการ์ด" : ""}แล้ว`, `Placed ${els.length} piece${els.length === 1 ? "" : "s"}${bgSrc ? " + set the background" : ""}`), () => {
+      const cur = docRef.current;
+      commit({ ...cur, bg: bgSrc && cur.bg.image === bgSrc ? prevBg : cur.bg, els: cur.els.filter((e) => !ids.has(e.id)) });
+      setSel(null);
+    }, { label: t("ย้อนกลับ", "Undo") });
   };
   const pickUpload = (target: "el" | "bg") => {
     if (uploadDisabled) { toast.error(uploadDeniedMessage ?? t("ไม่มีสิทธิ์อัปโหลดไฟล์", "You don't have permission to upload files")); return; }
@@ -415,6 +440,22 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
           <NumField label={t("สูง", "Height")} value={doc.h} min={CARD_MIN_MM} max={CARD_MAX_MM} onChange={(v) => commit(resizeDoc(docRef.current, docRef.current.w, v))} /> {t("มม.", "mm")}
         </div>
       </div>}
+    </div>
+  );
+
+  const imgPanel = (
+    <div className="space-y-3">
+      <div {...drop.zone("tab")} className={`flex flex-col items-center gap-1 rounded-lg border-2 border-dashed p-4 text-center transition-colors ${drop.over === "tab" ? "border-violet-400 bg-violet-50" : "border-slate-300 bg-slate-50"}`}>
+        <Icon value="i:upload" className="text-xl text-violet-500" />
+        <span className="text-[12px] font-medium text-slate-700">{drop.over === "tab" ? t("ปล่อยเลย", "Drop now") : t("ลากรูป PNG มาวาง · หลายไฟล์ได้", "Drag PNG images here · several at once")}</span>
+        <span className="text-[11px] text-slate-500">{t("หรือชี้ที่นี่แล้วกด Ctrl+V · เลเยอร์จาก AI วางตามตำแหน่งเดิม · แผ่นรวมชิ้นแยกให้ได้", "or point here and press Ctrl+V · AI layers keep their positions · sheets of pieces can be split")}</span>
+        <button type="button" className={`${btn()} mt-1`} disabled={uploading} onClick={() => pickUpload("el")}><Icon value="i:folder" /> {t("เลือกไฟล์", "Choose files")}</button>
+      </div>
+      <div>
+        <div className="mb-1 text-[11px] font-medium text-slate-500">{t("รูปที่เคยโยน · กดเพื่อใส่การ์ด", "Images added before · click to add to the card")}</div>
+        <RecentCardImages folder={uploadFolder} reload={recentTick} onPick={(key) => { uploadTarget.current = "el"; void placeImage(key); }} />
+      </div>
+      <p className="text-[11px] text-slate-400">{uploadFolder === "gift-cards" ? t("เก็บที่คลังรูป › รูปตกแต่งเว็บ › รูปการ์ด", "Saved in the image library › Website decor › Card images") : t("เก็บที่คลังรูปกลาง", "Saved in the central image library")}</p>
     </div>
   );
 
@@ -541,9 +582,7 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
             : t(`${doc.w} × ${doc.h} มม. · ลูกศร = ขยับ 0.5 มม. (Shift = 5)`, `${doc.w} × ${doc.h} mm · arrow keys = move 0.5 mm (Shift = 5)`)}{t(" · Alt ค้าง = ไม่ดูดเส้น", " · hold Alt = no snapping")}</span>
         </div>
         <div ref={wrapRef} className={`flex items-center justify-center rounded-xl p-3 transition-colors ${dropOver ? "bg-violet-100 ring-2 ring-violet-400" : "bg-slate-100"}`} style={{ minHeight: Math.min(height, doc.h * k + 24) }} onPointerDown={() => setSel(null)}
-          onDragOver={(ev) => { if (!hasFiles(ev)) return; ev.preventDefault(); ev.dataTransfer.dropEffect = "copy"; if (!dropOver) setDropOver(true); }}
-          onDragLeave={(ev) => { if (!ev.currentTarget.contains(ev.relatedTarget as Node | null)) setDropOver(false); }}
-          onDrop={(ev) => void onDropFiles(ev)}>
+          {...drop.zone("card")}>
           <div ref={stageRef} className="relative shadow-md ring-1 ring-black/10" style={{ width: doc.w * k, height: doc.h * k, background: doc.bg.color, overflow: "visible", touchAction: "none" }}
             onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
             <div className="absolute inset-0 overflow-hidden">
@@ -562,8 +601,8 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
             {(dropOver || (doc.els.length === 0 && !doc.bg.image)) && (
               <div className="pointer-events-none absolute inset-3 flex flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed border-violet-300 bg-white/70 p-2 text-center text-[12px] text-slate-600">
                 <Icon value="i:upload" className="text-xl text-violet-500" />
-                <span className="font-medium text-slate-700">{dropOver ? t("ปล่อยเพื่อวางรูปตรงนี้", "Drop to place the image here") : t("ลากรูปจากเครื่องมาวางบนการ์ดได้เลย", "Drag images from your computer onto the card")}</span>
-                {!dropOver && <span className="text-[11px] text-slate-500">{t("หรือกดแท็บ \"เพิ่ม\" ด้านข้าง เพื่อใส่ข้อความ รูป หรือพื้นการ์ด", "or use the \"Add\" tab to add text, images or a background")}</span>}
+                <span className="font-medium text-slate-700">{dropOver ? t(`ปล่อยเพื่อวางรูป${drop.count > 1 ? ` ${drop.count} รูป` : "ตรงนี้"}`, drop.count > 1 ? `Drop to place ${drop.count} images` : "Drop to place the image here") : t("ลากรูปจากเครื่องมาวางบนการ์ดได้เลย · หลายไฟล์ได้", "Drag images from your computer onto the card · several at once")}</span>
+                {!dropOver && <span className="text-[11px] text-slate-500">{t("หรือชี้การ์ดแล้วกด Ctrl+V · หรือใช้แท็บ \"เพิ่ม\" / \"รูป\" ด้านข้าง", "or point at the card and press Ctrl+V · or use the \"Add\" / \"Images\" tabs")}</span>}
               </div>
             )}
             {editing && (() => {
@@ -627,16 +666,22 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
       <div className="w-full shrink-0 lg:w-[300px]">
         <div className="mb-2 flex gap-1 rounded-lg bg-slate-100 p-1 text-[12px]">
           {([["add", "i:plus", t("เพิ่ม", "Add"), t("เพิ่มข้อความ รูป รูปทรง · ตั้งพื้นและขนาดการ์ด", "Add text, images, shapes · set card background and size")],
+            ["img", "i:photo", t("รูป", "Images"), t("โยน/วางรูป PNG (หลายไฟล์ · แยกชิ้นได้) · รูปที่เคยใช้", "Drop/paste PNG images (several · can split) · images used before")],
             ["edit", "i:wand", t("แต่งชิ้นนี้", "Edit piece"), t("แต่งชิ้นที่เลือกอยู่ (กดชิ้นบนการ์ดก็เปิดแท็บนี้)", "Edit the selected piece (clicking a piece on the card opens this tab)")],
             ["layers", "i:stack-2", t(`ชั้น (${doc.els.length})`, `Layers (${doc.els.length})`), t("ลำดับชิ้นบนการ์ด · ซ่อน/ล็อก", "Piece order on the card · hide/lock")]] as const).map(([v, ic, l, tip]) => (
-            <button key={v} type="button" title={tip} onClick={() => setTab(v)} className={`inline-flex flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 py-1.5 ${tab === v ? "bg-white font-medium text-slate-900 shadow-sm" : "text-slate-600"}`}><Icon value={ic} />{l}</button>))}
+            <button key={v} type="button" title={tip} onClick={() => setTab(v)} className={`inline-flex flex-1 items-center justify-center gap-0.5 whitespace-nowrap rounded-md px-1 py-1.5 ${tab === v ? "bg-white font-medium text-slate-900 shadow-sm" : "text-slate-600"}`}><Icon value={ic} />{l}</button>))}
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-3">
-          {tab === "add" ? addPanel : tab === "edit" ? editPanel : layersPanel}
+          {tab === "add" ? addPanel : tab === "img" ? imgPanel : tab === "edit" ? editPanel : layersPanel}
         </div>
       </div>
 
-      <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={(e) => void onFile(e.target.files?.[0])} />
+      <input ref={fileRef} type="file" multiple accept={LAYER_DROP_ACCEPT} className="hidden" onChange={(e) => {
+        const files = Array.from(e.target.files ?? []); e.target.value = "";
+        if (uploadTarget.current === "bg") void onFile(files[0]); else if (files.length) startLayerDrop(files);
+      }} />
+      {layerDrop && <LayerDropModal files={layerDrop.files} at={layerDrop.at} cardW={doc.w} cardH={doc.h} room={Math.max(0, CARD_MAX_ELS - doc.els.length)} uploadFolder={uploadFolder}
+        onPlace={placeDropped} onClose={() => setLayerDrop(null)} />}
       <AssetPicker open={picker !== null} onClose={() => setPicker(null)} typeFilter="image" title={picker === "bg" ? t("เลือกรูปพื้นการ์ด", "Choose card background image") : t("เลือกรูปใส่การ์ด", "Choose image for the card")}
         onSelect={(assets) => { setPicker(null); for (const a of assets.slice(0, 5)) if (a.r2_key) void placeImage(a.r2_key, picker === "bg" ? null : a.vector_key); }}
         onPlaceLayout={picker === "el" ? (assets, layout) => { setPicker(null); placeLayout(assets, layout); } : undefined} />

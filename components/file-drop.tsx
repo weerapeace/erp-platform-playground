@@ -68,8 +68,8 @@ async function readEntries(entries: FsEntry[], limit = 2000): Promise<File[]> {
 }
 
 export function useFileDrop(
-  /** info.shiftKey = กด Shift ค้างตอนวาง (หน้าใช้สลับโหมดครั้งเดียวได้) */
-  onFiles: (files: File[], key: string, info?: { shiftKey: boolean }) => void,
+  /** info.shiftKey = กด Shift ค้างตอนวาง (หน้าใช้สลับโหมดครั้งเดียวได้) · info.point = จุดที่ปล่อย/ชี้ตอน Ctrl+V (พิกัดจอ · ตัวออกแบบการ์ดใช้วางตรงจุด) */
+  onFiles: (files: File[], key: string, info?: { shiftKey: boolean; point?: { x: number; y: number } }) => void,
   /** folders = ลากทั้งโฟลเดอร์ได้ (ไล่ไฟล์ข้างในทุกชั้น · path อ่านด้วย filePathOf) */
   opts: { accept?: string | string[]; disabled?: boolean; onReject?: () => void; onBusy?: () => void; folders?: boolean; paste?: boolean } = {}
 ) {
@@ -98,7 +98,7 @@ export function useFileDrop(
       if (o.disabled) { o.onBusy?.(); return; }
       const now = new Date();
       const files = raw.map((f, i) => new File([f], pastedFileName(f, now, i), { type: f.type, lastModified: now.getTime() })).filter(accepts);
-      if (files.length) onFilesRef.current(files, key, { shiftKey: false });
+      if (files.length) onFilesRef.current(files, key, { shiftKey: false, point: mouse.x >= 0 ? { x: mouse.x, y: mouse.y } : undefined });
       else o.onReject?.();
     };
     document.addEventListener("paste", onPaste);
@@ -161,7 +161,7 @@ export function useFileDrop(
         opts.onBusy?.();
         return;
       }
-      const info = { shiftKey: e.shiftKey };
+      const info = { shiftKey: e.shiftKey, point: { x: e.clientX, y: e.clientY } };
       // รายการต้องหยิบตอนนี้เลย (หลังจบ event เบราว์เซอร์ล้างทิ้ง) แล้วค่อยไล่อ่านโฟลเดอร์
       const entries = opts.folders !== false   // ลากทั้งโฟลเดอร์ได้ทุกกล่อง (2026-11-17 · folders:false = ปิด)
         ? Array.from(e.dataTransfer.items ?? [])
