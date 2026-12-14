@@ -825,7 +825,7 @@ function cssStr(o: Record<string, string | number>, unit: string): string {
  * การ์ด 1 ใบเป็น HTML ขนาดจริง (มม.) — ใช้ในหน้าพิมพ์และแปลงเป็นรูป
  * unit "mm" = ขนาดจริง · ส่ง pxPerMm = วาดเป็น px (แปลงเป็น PNG)
  */
-export function cardHtml(doc: CardDoc, opts: { r2ToUrl: (key: string) => string | null; pxPerMm?: number }): string {
+export function cardHtml(doc: CardDoc, opts: { r2ToUrl: (key: string) => string | null; pxPerMm?: number; maskHref?: (src: string) => string | null }): string {
   const k = opts.pxPerMm ?? 1;
   const unit = opts.pxPerMm ? "px" : "mm";
   const bgUrl = resolveSrc(doc.bg.image, opts.r2ToUrl);
@@ -835,7 +835,8 @@ export function cardHtml(doc: CardDoc, opts: { r2ToUrl: (key: string) => string 
   for (const e of doc.els) {
     if (e.hidden) continue;
     const b = elBox(e, k, cssPxPerMm / k);
-    const fx = e.look ? renderLook(e.look, e.id, cssPxPerMm) : null;
+    // มาสก์ชิ้นปรับ (รอบ 4): วางตรงกรอบชิ้น · PNG ส่ง maskHref = data URL (รูปผ่าน SVG โหลดไฟล์ภายนอกเองไม่ได้)
+    const fx = e.look ? renderLook(e.look, e.id, cssPxPerMm, { sizePx: { w: e.w * cssPxPerMm, h: e.h * cssPxPerMm }, maskHref: (m) => (opts.maskHref ? opts.maskHref(m.src) : resolveSrc(m.src, opts.r2ToUrl)) }) : null;
     if (fx?.defs) parts.push(fxDefsSvg(fx.defs));
     const box = cssStr({ position: "absolute", left: b.left, top: b.top, width: b.width, height: b.height, transform: b.transform, opacity: e.opacity, ...(fx?.filter ? { filter: fx.filter } : {}), ...(fx?.blend ? { mixBlendMode: fx.blend } : {}) } as Record<string, string | number>, unit);
     if (e.kind === "text" && e.style) {

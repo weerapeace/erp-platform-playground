@@ -40,7 +40,8 @@ import { listSvgColors, vectorUrl } from "@/lib/svg-recolor";
 import { LayerDropModal, LAYER_DROP_ACCEPT, isLayerImage, uploadPng, type LayerDropResult } from "./layer-drop";
 import { PhotoFxPanel } from "@/components/photo-fx-panel";
 import { EraseModal } from "@/components/photo-fx-panel/erase-modal";
-import { lookForCopy, type PhotoLook } from "@/lib/photo-fx";
+import { MaskEditor } from "@/components/photo-fx-panel/mask-editor";
+import { lookForCopy, type FxPiece, type PhotoLook } from "@/lib/photo-fx";
 import { RecentCardImages } from "./recent-images";
 import { RangeInput, useWheelNumber } from "@/components/range-input";
 import { useUserPref } from "@/lib/use-user-pref";
@@ -591,6 +592,8 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
   /** 🎨 แผงแต่งรูป (ของกลาง components/photo-fx-panel) — ต้นฉบับกดค้าง · ทั้งชุด · ยางลบ */
   const [plainId, setPlainId] = useState<string | null>(null);
   const [erasing, setErasing] = useState<string | null>(null);
+  /** มาสก์ชิ้นปรับที่กำลังแก้ (รอบ 4) */
+  const [masking, setMasking] = useState<{ el: string; piece: string } | null>(null);
   const applyLookToAll = (from: CardEl, look: PhotoLook | undefined) => {
     const d = docRef.current;
     const targets = d.els.filter((e) => e.kind === from.kind && e.id !== from.id && !e.locked);
@@ -615,6 +618,20 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
     patchEl(el.id, { src: `r2:${img}`, look: { ...el.look, erase: { orig, mask: `r2:${mask}` } } });
     setErasing(null);
     toast.success(t("ลบแล้ว — กด \"คืนรูปต้นฉบับ\" ได้ทุกเมื่อ", "Erased — press \"Restore original\" anytime"));
+  };
+  const maskingEl = masking ? doc.els.find((e) => e.id === masking.el && e.kind === "image") ?? null : null;
+  const maskingPiece = maskingEl?.look?.pieces?.find((pc) => pc.id === masking!.piece) ?? null;
+  const openPieceMask = (el: CardEl, pc: FxPiece) => {
+    if (uploadDisabled) { toast.error(uploadDeniedMessage ?? t("ไม่มีสิทธิ์อัปโหลดไฟล์", "You don't have permission to upload files")); return; }
+    setMasking({ el: el.id, piece: pc.id });
+  };
+  const savePieceMask = async (el: CardEl, pieceId: string, r: { mask: Blob }) => {
+    const key = await uploadPng(r.mask, "fx-mask.png", uploadFolder);
+    const cur = docRef.current.els.find((e) => e.id === el.id);
+    if (!cur?.look?.pieces) return;
+    patchEl(el.id, { look: { ...cur.look, pieces: cur.look.pieces.map((pc) => (pc.id === pieceId ? { ...pc, mask: { ...pc.mask, src: `r2:${key}` } } : pc)) } });
+    setMasking(null);
+    toast.success(t("ใส่มาสก์แล้ว — ชิ้นปรับนี้ทำงานเฉพาะส่วนสีขาว", "Mask saved — this layer now only affects the white areas"));
   };
   const pickUpload = (target: "el" | "bg") => {
     if (uploadDisabled) { toast.error(uploadDeniedMessage ?? t("ไม่มีสิทธิ์อัปโหลดไฟล์", "You don't have permission to upload files")); return; }
@@ -770,7 +787,8 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
             onUndo={undo} canUndo={past.current.length > 0}
             onCompare={(on) => setPlainId(on ? selected.id : null)}
             onApplyAll={(look) => applyLookToAll(selected, look)} applyAllLabel={t("ใช้การแต่งนี้กับรูปทุกชิ้นบนการ์ด", "Apply these effects to every image on the card")}
-            erase={selected.vec ? undefined : { erased: !!selected.look?.erase, onOpen: () => (uploadDisabled ? toast.error(uploadDeniedMessage ?? t("ไม่มีสิทธิ์อัปโหลดไฟล์", "You don't have permission to upload files")) : setErasing(selected.id)), onReset: () => resetErase(selected) }} />
+            erase={selected.vec ? undefined : { erased: !!selected.look?.erase, onOpen: () => (uploadDisabled ? toast.error(uploadDeniedMessage ?? t("ไม่มีสิทธิ์อัปโหลดไฟล์", "You don't have permission to upload files")) : setErasing(selected.id)), onReset: () => resetErase(selected) }}
+            pieceMask={selected.vec ? undefined : { thumb: (src) => resolveSrc(src, r2Url), onEdit: (pc) => openPieceMask(selected, pc) }} />
         </div>
       )}
       {selected.kind === "text" && selected.style && (
@@ -1042,6 +1060,11 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
       {erasingEl && (() => {
         const url = resolveSrc(erasingEl.look?.erase?.orig ?? erasingEl.src, r2Url);
         return url ? <EraseModal imageUrl={url} maskUrl={resolveSrc(erasingEl.look?.erase?.mask, r2Url)} onSave={(r) => saveErase(erasingEl, r)} onClose={() => setErasing(null)} /> : null;
+      })()}
+      {maskingEl && maskingPiece && (() => {
+        const url = resolveSrc(maskingEl.src, r2Url);
+        return url ? <MaskEditor mode="mask" imageUrl={url} maskUrl={resolveSrc(maskingPiece.mask?.src, r2Url)} frame={{ w: maskingEl.w, h: maskingEl.h, fit: maskingEl.fit ?? "contain" }}
+          title={t("มาสก์ชิ้นปรับ", "Layer mask")} onSave={(r) => savePieceMask(maskingEl, maskingPiece.id, r)} onClose={() => setMasking(null)} /> : null;
       })()}
       <AssetPicker open={picker !== null} onClose={() => setPicker(null)} typeFilter="image" title={picker === "bg" ? t("เลือกรูปพื้นการ์ด", "Choose card background image") : t("เลือกรูปใส่การ์ด", "Choose image for the card")}
         onSelect={(assets) => { setPicker(null); for (const a of assets.slice(0, 5)) if (a.r2_key) void placeImage(a.r2_key, picker === "bg" ? null : a.vector_key); }}

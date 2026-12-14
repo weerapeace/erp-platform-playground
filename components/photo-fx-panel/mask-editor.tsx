@@ -63,6 +63,8 @@ export type MaskEditorProps = {
   imageUrl: string;
   /** หน้ากากเดิม (เปิดแก้ต่อ) */
   maskUrl?: string | null;
+  /** กรอบชิ้นบนแผ่นงาน (สัดส่วน w:h + การวางรูป) — ส่ง = พื้นที่ทำงานเท่ากรอบ รูปวางตาม fit → หน้ากากตรงกรอบชิ้นพอดี (มาสก์ชิ้นปรับ) */
+  frame?: { w: number; h: number; fit?: "contain" | "cover" };
   mode?: "erase" | "mask";
   title?: string;
   /** image = รูปที่ตัดตามหน้ากากแล้ว (ยางลบใช้) · mask = หน้ากาก PNG */
@@ -87,7 +89,7 @@ export function MaskEditor(props: MaskEditorProps) {
   );
 }
 
-function MaskEditorBody({ imageUrl, maskUrl, mode = "erase", onSave, onClose, onDirty, onBusy }: MaskEditorProps & { onDirty: (v: boolean) => void; onBusy: (v: boolean) => void }) {
+function MaskEditorBody({ imageUrl, maskUrl, frame, mode = "erase", onSave, onClose, onDirty, onBusy }: MaskEditorProps & { onDirty: (v: boolean) => void; onBusy: (v: boolean) => void }) {
   const t = useT();
   const erase = mode === "erase";
   const rootRef = useRef<HTMLDivElement>(null);
@@ -160,8 +162,17 @@ function MaskEditorBody({ imageUrl, maskUrl, mode = "erase", onSave, onClose, on
         const sw = src.naturalWidth || 800, sh = src.naturalHeight || 800;
         // ไฟล์เวกเตอร์ (SVG) ไม่มีขนาดจริง → วาดใหญ่ 1200 px ให้แก้ได้คม
         const k = vector ? 1200 / Math.max(sw, sh) : Math.min(1, WORK_MAX / Math.max(sw, sh));
-        const w = Math.max(1, Math.round(sw * k)), h = Math.max(1, Math.round(sh * k));
-        const img = mkCanvas(w, h); ctx(img).drawImage(src, 0, 0, w, h);
+        const iw = sw * k, ih = sh * k;
+        let w = Math.max(1, Math.round(iw)), h = Math.max(1, Math.round(ih));
+        const fa = frame && frame.w > 0 && frame.h > 0 ? frame.w / frame.h : 0;
+        if (fa) { const L = Math.max(w, h); if (fa >= 1) { w = L; h = Math.max(1, Math.round(L / fa)); } else { h = L; w = Math.max(1, Math.round(L * fa)); } }
+        const img = mkCanvas(w, h);
+        if (fa) {
+          // วางรูปในกรอบแบบเดียวกับแผ่นงาน (contain = พอดีไม่ตัด · cover = เต็มกรอบ)
+          const sc = (frame!.fit === "cover" ? Math.max : Math.min)(w / iw, h / ih);
+          const dw = iw * sc, dh = ih * sc;
+          ctx(img).drawImage(src, (w - dw) / 2, (h - dh) / 2, dw, dh);
+        } else ctx(img).drawImage(src, 0, 0, w, h);
         const mask = mkCanvas(w, h); const mg = ctx(mask);
         mg.fillStyle = "#fff"; mg.fillRect(0, 0, w, h);
         if (maskUrl) {
@@ -176,7 +187,7 @@ function MaskEditorBody({ imageUrl, maskUrl, mode = "erase", onSave, onClose, on
       } catch { if (!off) setErr(t("โหลดรูปไม่ได้ ลองใหม่อีกครั้ง", "Couldn't load the image. Please try again.")); }
     })();
     return () => { off = true; };
-  }, [imageUrl, maskUrl, t]);
+  }, [imageUrl, maskUrl, frame?.w, frame?.h, frame?.fit, t]);
 
   // ─── พื้นที่เลือก ───
   const setSelection = useCallback((s: Sel | null) => {

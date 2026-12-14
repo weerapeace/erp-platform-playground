@@ -9,7 +9,7 @@
 import { apiFetch } from "@/lib/api";
 import { htmlToPngBlob } from "@/lib/html-to-png";
 import { r2ImageUrl } from "@/lib/r2-image";
-import { cardHtml, docFonts, findCardFont, googleFontsHref, isUploadFont, uploadFontFamily, type CardDoc } from "@/lib/gift-card-design";
+import { cardHtml, resolveSrc, docFonts, findCardFont, googleFontsHref, isUploadFont, uploadFontFamily, type CardDoc } from "@/lib/gift-card-design";
 
 const cache = new Map<string, Promise<string>>();
 
@@ -50,9 +50,22 @@ async function embeddedFontCss(doc: CardDoc): Promise<string> {
   return parts.join("\n");
 }
 
+/** มาสก์ชิ้นปรับ (รอบ 4) → data URL ล่วงหน้า · feImage ในรูปที่วาดผ่าน SVG โหลดลิงก์ภายนอกไม่ได้ · โหลดไม่ได้ = ชิ้นนั้นวาดแบบไม่มีมาสก์ */
+async function embeddedMasks(doc: CardDoc): Promise<Map<string, string>> {
+  const srcs = new Set<string>();
+  for (const e of doc.els) for (const pc of e.look?.pieces ?? []) if (pc.mask && !pc.mask.off && !pc.hidden) srcs.add(pc.mask.src);
+  const out = new Map<string, string>();
+  await Promise.all([...srcs].map(async (src) => {
+    const url = resolveSrc(src, (k) => r2ImageUrl(k));
+    if (!url) return;
+    try { out.set(src, await toDataUrl(url)); } catch { /* วาดแบบไม่มีมาสก์ */ }
+  }));
+  return out;
+}
+
 /** การ์ด 1 ใบ → PNG · pxPerMm 12 ≈ 300 dpi */
 export async function cardToPngBlob(doc: CardDoc, pxPerMm = 12): Promise<Blob> {
-  const css = await embeddedFontCss(doc);
-  const html = `<style>${css}</style>${cardHtml(doc, { r2ToUrl: (k) => r2ImageUrl(k), pxPerMm })}`;
+  const [css, masks] = await Promise.all([embeddedFontCss(doc), embeddedMasks(doc)]);
+  const html = `<style>${css}</style>${cardHtml(doc, { r2ToUrl: (k) => r2ImageUrl(k), pxPerMm, maskHref: (src) => masks.get(src) ?? null })}`;
   return htmlToPngBlob(html, { width: Math.round(doc.w * pxPerMm), scale: 1, background: doc.bg.color });
 }

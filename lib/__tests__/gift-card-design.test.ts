@@ -326,6 +326,15 @@ describe("แผงแต่งรูป — เก็บค่า + พิม�
   it("ไม่แต่ง = ใบพิมพ์เหมือนเดิม (ไม่มี filter)", () => {
     expect(cardHtml(withLook(undefined), { r2ToUrl: r2 })).not.toContain("filter:");
   });
+  it("มาสก์ชิ้นปรับ (รอบ 4): วางตรงกรอบชิ้น · ลิงก์จากคลัง · PNG ใช้ maskHref · ปิดมาสก์ = ไม่มี feImage", () => {
+    const pc = (mask?: unknown) => withLook({ pieces: [{ id: "p1", kind: "bc", fx: { bright: 30 }, mask }] });
+    const html = cardHtml(pc({ src: "r2:x/m.png" }), { r2ToUrl: r2 });
+    expect(html).toContain("<feImage");
+    expect(html).toContain(`width="${Math.round(40 * 96 / 25.4 * 100) / 100}"`);
+    expect(cardHtml(pc({ src: "r2:x/m.png" }), { r2ToUrl: r2, pxPerMm: 4, maskHref: () => "data:image/png;base64,AA" })).toContain('href="data:image/png;base64,AA"');
+    expect(cardHtml(pc({ src: "r2:x/m.png", off: true }), { r2ToUrl: r2 })).not.toContain("<feImage");
+    expect(cardHtml(pc(), { r2ToUrl: r2 })).not.toContain("<feImage");
+  });
 });
 
 describe("แผงแต่งรูป — id ฟิลเตอร์ไม่ชนข้ามการ์ด (แม่แบบที่ทำสำเนามี id ชิ้นซ้ำ)", () => {

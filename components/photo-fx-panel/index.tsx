@@ -10,7 +10,7 @@
  *   - ความทึบ / กลับซ้าย-ขวา / ยางลบ เป็นค่าของชิ้นงาน → ผู้เรียกส่ง props มาเอง (ไม่ส่ง = ไม่โชว์ช่องนั้น)
  * ใช้ที่: ตัวออกแบบการ์ด (components/card-designer) · คู่มือ docs/photo-fx.md
  */
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
@@ -150,7 +150,7 @@ function useHistogram(src: string | null | undefined): number[] | null {
 type EyeDropperCtor = new () => { open: () => Promise<{ sRGBHex: string }> };
 
 export function PhotoFxPanel({
-  value, onChange, preview, opacity, onOpacity, flipX, onFlipX, onUndo, canUndo, onCompare, onApplyAll, applyAllLabel, erase, prefScope = "card",
+  value, onChange, preview, opacity, onOpacity, flipX, onFlipX, onUndo, canUndo, onCompare, onApplyAll, applyAllLabel, erase, pieceMask, prefScope = "card",
 }: {
   value: PhotoLook | undefined;
   /** key = รวมการลากแถบเป็นขั้นย้อนเดียว (ส่งต่อให้ตัวเก็บประวัติของผู้เรียก) */
@@ -167,6 +167,8 @@ export function PhotoFxPanel({
   applyAllLabel?: string;
   /** ยางลบ (รูปเท่านั้น) */
   erase?: { erased: boolean; onOpen: () => void; onReset: () => void };
+  /** หน้ากากของชิ้นปรับแต่ละชิ้น (รอบ 4) — ผู้เรียกเปิดตัวแก้หน้ากาก (MaskEditor) + อัปไฟล์เอง · thumb = ลิงก์รูปย่อของ mask.src · ไม่ส่ง = ไม่มีปุ่มมาสก์ */
+  pieceMask?: { thumb: (src: string) => string | null; onEdit: (pc: FxPiece) => void };
   /** แยกค่าจำ (โหมด/ชุดล่าสุด) ตามที่ใช้ */
   prefScope?: string;
 }) {
@@ -553,6 +555,11 @@ export function PhotoFxPanel({
           <Icon value={it.icon} className="text-violet-600" />
           <span className="min-w-0 flex-1 truncate" onDoubleClick={(e) => { e.stopPropagation(); void renamePiece(pc); }} title={t("ดับเบิลคลิกเพื่อตั้งชื่อ", "Double-click to rename")}>{pieceLabel(pc)}</span>
           {pc.opacity !== undefined && <span className="text-[10px] text-slate-400">{pc.opacity}%</span>}
+          {pieceMask && <MaskThumb pc={pc} thumb={pieceMask.thumb} onClick={(e) => {
+            e.stopPropagation();
+            if (e.shiftKey && pc.mask) patchPiece(pc.id, { mask: { ...pc.mask, off: pc.mask.off ? undefined : true } });
+            else pieceMask.onEdit(pc);
+          }} />}
           <button type="button" onClick={(e) => { e.stopPropagation(); removePiece(pc); }} title={t("ลบ (ย้อนได้)", "Delete (undoable)")} className="p-0.5 text-slate-400 hover:text-rose-600"><Icon value="i:trash" /></button>
         </div>
       ); })}
@@ -570,6 +577,22 @@ export function PhotoFxPanel({
         <button type="button" onClick={() => setSelPiece(null)} className="text-[11px] font-normal text-slate-500 hover:text-violet-700">{t("กลับชั้นหลัก", "Back to base")}</button></div>
       {box(piece.kind, pieceCtx(piece))}
       <RangeInput label={t("ความทึบชิ้นนี้", "Layer opacity")} unit="%" value={piece.opacity ?? 100} defaultValue={100} min={0} max={100} onChange={(v) => patchPiece(piece.id, { opacity: v >= 100 ? undefined : v }, "fx-pco")} />
+      {pieceMask && <div className="space-y-1">
+        <div className="text-[10px] font-medium text-slate-500">{t("มาสก์ · ขาว = โดนปรับ · ดำ = ไม่โดน", "Mask · white = adjusted · black = not")}</div>
+        <div className="flex flex-wrap items-center gap-1">
+          <MaskThumb pc={piece} thumb={pieceMask.thumb} big onClick={() => pieceMask.onEdit(piece)} />
+          <button type="button" onClick={() => pieceMask.onEdit(piece)} className="inline-flex h-7 items-center gap-1 rounded-md bg-violet-600 px-2 text-[12px] font-medium text-white hover:bg-violet-700">
+            <Icon value="i:mask" /> {piece.mask ? t("แก้มาสก์", "Edit mask") : t("เพิ่มมาสก์", "Add mask")}</button>
+          {piece.mask && <>
+            <button type="button" onClick={() => patchPiece(piece.id, { mask: { ...piece.mask!, invert: piece.mask!.invert ? undefined : true } })} title={t("สลับส่วนที่โดน/ไม่โดน", "Swap adjusted / not adjusted")}
+              className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[12px] ${piece.mask.invert ? "border-violet-400 bg-violet-50 text-violet-800" : "border-slate-200 bg-white text-slate-700"}`}><Icon value="i:contrast-2" /> {t("กลับด้าน", "Invert")}</button>
+            <button type="button" onClick={() => patchPiece(piece.id, { mask: { ...piece.mask!, off: piece.mask!.off ? undefined : true } })} title={t("Shift+คลิกรูปย่อในแถวชั้นก็ได้", "Or Shift+click the thumbnail in the layer row")}
+              className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[12px] ${piece.mask.off ? "border-rose-300 bg-rose-50 text-rose-700" : "border-slate-200 bg-white text-slate-700"}`}><Icon value={piece.mask.off ? "i:eye-off" : "i:eye"} /> {piece.mask.off ? t("ปิดมาสก์อยู่", "Mask off") : t("ปิดมาสก์ชั่วคราว", "Turn mask off")}</button>
+            <button type="button" onClick={() => { const prev = value; patchPiece(piece.id, { mask: undefined }); toast.undo(t("ลบมาสก์แล้ว", "Mask removed"), () => onChange(prev), { label: t("ย้อนกลับ", "Undo") }); }}
+              className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-[12px] text-slate-600 hover:text-rose-600"><Icon value="i:trash" /> {t("ลบมาสก์", "Remove mask")}</button>
+          </>}
+        </div>
+      </div>}
     </div>
   );
   const usedKinds = new Set(pieces.map((x) => x.kind as AdvKey));
@@ -624,5 +647,21 @@ export function PhotoFxPanel({
       </div>
       {ui.mode === "simple" ? simple : adv}
     </div>
+  );
+}
+
+/** รูปย่อมาสก์ของชิ้นปรับ (ขาว = โดนปรับ) · ยังไม่มีมาสก์ = กรอบเส้นประ · ปิดอยู่ = กากบาทแดง (แบบ Photoshop) */
+function MaskThumb({ pc, thumb, onClick, big }: { pc: FxPiece; thumb: (src: string) => string | null; onClick: (e: ReactMouseEvent) => void; big?: boolean }) {
+  const t = useT();
+  const m = pc.mask;
+  const url = m ? thumb(m.src) : null;
+  const size = big ? "h-9 w-9" : "h-5 w-5";
+  return (
+    <button type="button" onClick={onClick}
+      title={m ? t("คลิก = แก้มาสก์ · Shift+คลิก = ปิด/เปิดมาสก์", "Click = edit mask · Shift+click = turn mask off/on") : t("เพิ่มมาสก์ (ปรับแค่บางส่วน)", "Add a mask (adjust only part)")}
+      className={`relative flex flex-none items-center justify-center overflow-hidden rounded-sm border ${size} ${m ? (m.off ? "border-rose-400" : "border-slate-300") : "border-dashed border-slate-300 bg-white text-slate-400 hover:text-violet-700"} ${m ? (m.invert ? "bg-white" : "bg-slate-800") : ""}`}>
+      {m ? (url ? <img src={url} alt="" className="h-full w-full object-fill" style={m.invert ? { filter: "brightness(0)" } : undefined} /> : <Icon value="i:mask" className="text-slate-400" />) : <Icon value="i:mask" />}
+      {m?.off && <span className="absolute inset-0 flex items-center justify-center bg-white/40 text-rose-600"><Icon value="i:x" /></span>}
+    </button>
   );
 }

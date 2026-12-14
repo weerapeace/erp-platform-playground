@@ -86,7 +86,7 @@ export function cardFontOptions(uploaded: UploadedFont[] = [], tx: (th: string, 
 /** แต่งรูป (lib/photo-fx) → ฟิลเตอร์ + svg defs ข้างชิ้น · plainLook = วาดแบบไม่แต่ง (ปุ่มกดค้างดูต้นฉบับ) */
 function elFx(e: CardEl, k: number, plainLook?: boolean): { css: CSSProperties; defs: React.ReactNode } {
   if (!e.look || plainLook) return { css: {}, defs: null };
-  const fx = renderLook(e.look, e.id, k);
+  const fx = renderLook(e.look, e.id, k, { sizePx: { w: e.w * k, h: e.h * k }, maskHref: (m) => resolveSrc(m.src, r2Url) });
   const css: CSSProperties = { ...(fx.filter ? { filter: fx.filter } : {}), ...(fx.blend ? { mixBlendMode: fx.blend } : {}) };
   return { css, defs: fx.defs ? <span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: fxDefsSvg(fx.defs) }} /> : null };
 }
