@@ -14,9 +14,12 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { isGoneStatus } from "@/lib/platform-listing-health";
 import {
-  attrValSig, compareAll, coreValue, descImages, driftIssues, driftValueSig, listSig, looksHtml, plainText, shopVariantImageSig, sysVariantImageSig,
-  type AttrValues, type DriftItem, type DriftKey, type ShopValues, type ShopVariant, type SysSync, type SystemValues,
+  attrValSig, compareAll, coreValue, descImages, driftIssues, driftValueSig, listSig, looksHtml, plainText, rowKeepSig, shopVariantImageSig, shopVariantOf, sysVariantImageSig,
+  type AttrValues, type DriftItem, type DriftKey, type DriftRowOnly, type RowKeepKey, type ShopValues, type ShopVariant, type SysSync, type SystemValues,
 } from "@/lib/platform-listing-drift";
+import { isLookAlike, type LookHash } from "@/lib/image-hash";
+
+import { r2GetObject } from "@/lib/r2";
 import { auditDiff, writeAudit } from "@/lib/audit";
 import { findBannedWords, replaceBannedWords } from "@/lib/banned-words";
 import { loadBannedWords } from "@/lib/banned-words-server";
@@ -479,7 +482,27 @@ async function platformCodeOf(admin: Admin, platformId: string): Promise<string>
   } catch { return ""; }
 }
 
-async function loadCtx(admin: Admin, listingId: string, userId: string | null): Promise<{ ok: true; ctx: Ctx; row: ListingRowLite } | DriftFail> {
+/**
+ * ส่งเฉพาะบางแถว (เจ้าของเลือก 2026-12-14 "เลือกฝั่งทีละแถว") — แถวที่ไม่ได้เลือกส่ง: ล้างค่าฝั่งระบบของเรื่องนั้น
+ * (ราคา = ไม่มีราคา · ชื่อตัวเลือก = ไม่มีค่า · รูปตัวเลือก = ไม่มีรูป) → ตัวประกอบคำสั่งของทุกร้านคงค่าบนร้านเดิมของแถวนั้นเอง
+ */
+function narrowSys(sys: SystemValues, only: DriftRowOnly | null | undefined): SystemValues {
+  if (!only) return sys;
+  const sets = Object.fromEntries(Object.entries(only).map(([k, v]) => [k, new Set((v ?? []).map((x) => String(x).trim().toUpperCase()))])) as Partial<Record<RowKeepKey, Set<string>>>;
+  return {
+    ...sys,
+    variants: sys.variants.map((v) => {
+      const c = v.code.trim().toUpperCase();
+      let x = v;
+      if (sets.price && !sets.price.has(c)) { const { special: _s, pay: _p, ...rest } = x; x = { ...rest, price: null }; }
+      if (sets.options && !sets.options.has(c)) x = { ...x, values: [] };
+      if (sets.variant_images && !sets.variant_images.has(c)) x = { ...x, image: null };
+      return x;
+    }),
+  };
+}
+
+async function loadCtx(admin: Admin, listingId: string, userId: string | null, only?: DriftRowOnly | null): Promise<{ ok: true; ctx: Ctx; row: ListingRowLite } | DriftFail> {
   const { data: l } = await admin.from("platform_catalog_listings").select("id, platform_id, external_product_id, brand_id, matched_parent_sku_id, status, raw").eq("id", listingId).maybeSingle();
   const row = l as ListingRowLite | null;
   if (!row) return { ok: false, error: "ไม่พบสินค้านี้บนร้าน (อาจถูกลบไปแล้ว)", status: 404 };
@@ -497,7 +520,7 @@ async function loadCtx(admin: Admin, listingId: string, userId: string | null): 
   ]);
   sysR.sys.title = title.text;
   sysR.sys.descImageRefs = descRefs;
-  const base = { code, listingId, parentId: row.matched_parent_sku_id, sys: sysR.sys, sync, descGuard, titleHistory: title.history };
+  const base = { code, listingId, parentId: row.matched_parent_sku_id, sys: narrowSys(sysR.sys, only), sync, descGuard, titleHistory: title.history };
 
   if (code === "shopee") {
     const r = await loadShopeeListingLive(admin, listingId, userId);
@@ -644,8 +667,8 @@ export async function checkListingDrift(admin: Admin, listingId: string, userId:
 }
 
 /** ประกอบคำสั่งส่งของเรื่องที่เลือก (ดึงสดใหม่ทุกครั้ง) — เรื่องที่ส่งไม่ได้ถูกตัดออก + บอกเหตุผล */
-export async function buildDriftCalls(admin: Admin, listingId: string, keys: DriftKey[], userId: string | null): Promise<{ ok: true; calls: DriftCall[]; skipped: { key: DriftKey; reason: string }[]; items: DriftItem[] } | DriftFail> {
-  const r = await loadCtx(admin, listingId, userId);
+export async function buildDriftCalls(admin: Admin, listingId: string, keys: DriftKey[], userId: string | null, only?: DriftRowOnly | null): Promise<{ ok: true; calls: DriftCall[]; skipped: { key: DriftKey; reason: string }[]; items: DriftItem[] } | DriftFail> {
+  const r = await loadCtx(admin, listingId, userId, only);
   if (!r.ok) return r;
   const items = itemsOf(r.ctx);
   const skipped: { key: DriftKey; reason: string }[] = [];
@@ -809,6 +832,157 @@ export async function setDriftIgnore(admin: Admin, listingId: string, key: Drift
     metadata: { source: "drift_ignore", key, platform: c.code, changes: auditDiff({ [`ignore.${key}`]: before ? "ข้ามไว้" : null }, { [`ignore.${key}`]: on ? "ข้ามไว้" : null }) },
   });
   return { ok: true, check: await checkListingDrift(admin, listingId, userId) };
+}
+
+// ───────── เลือกฝั่งทีละแถว (เจ้าของเลือก 2026-12-14 ข้อ 2, 4, 5) ─────────
+const upCode = (s: string | null | undefined) => String(s ?? "").trim().toUpperCase();
+async function readSync(admin: Admin, listingId: string): Promise<{ raw: Record<string, unknown>; sync: SysSync }> {
+  const { data } = await admin.from("platform_catalog_listings").select("raw").eq("id", listingId).maybeSingle();
+  const raw = ((data as { raw?: Record<string, unknown> | null } | null)?.raw ?? {}) as Record<string, unknown>;
+  return { raw, sync: { ...((raw.sys_sync && typeof raw.sys_sync === "object" ? raw.sys_sync : {}) as SysSync) } };
+}
+
+/**
+ * ข้อ 5: จำ "ใช้ของร้าน" ทีละแถว (ไม่แตะร้าน/ระบบ) — on = จำลายเซ็นค่าของแถวนั้นตอนนี้ · off = เลิกจำ · มีประวัติ
+ * คืน before (ค่าที่จำไว้เดิมของเรื่องนี้) ไว้ย้อน
+ */
+export async function setDriftRowKeep(admin: Admin, listingId: string, key: RowKeepKey, codes: string[], on: boolean, userId: string | null): Promise<{ ok: true; before: Record<string, unknown> | null; check: DriftCheck | DriftFail } | DriftFail> {
+  const r = await loadCtx(admin, listingId, userId);
+  if (!r.ok) return r;
+  const c = r.ctx;
+  const { raw, sync } = await readSync(admin, listingId);
+  const keep = { ...(sync.keep ?? {}) };
+  const before = keep[key] ? { ...keep[key] } : null;
+  const m = { ...(keep[key] ?? {}) };
+  const now = new Date().toISOString();
+  const done: string[] = [];
+  for (const code of new Set(codes.map(upCode))) {
+    if (!on) { if (m[code]) { delete m[code]; done.push(code); } continue; }
+    const sv = c.sys.variants.find((v) => upCode(v.code) === code);
+    if (!sv) continue;
+    m[code] = { sig: rowKeepSig(key, sv, shopVariantOf(c.shop.variants, sv.code)), at: now, by: userId };
+    done.push(code);
+  }
+  if (!done.length) return { ok: false, error: "ไม่พบตัวเลือกที่เลือกในระบบ", status: 400 };
+  if (Object.keys(m).length) keep[key] = m; else delete keep[key];
+  sync.keep = keep;
+  const { error } = await admin.from("platform_catalog_listings").update({ raw: { ...raw, sys_sync: sync } }).eq("id", listingId);
+  if (error) return { ok: false, error: error.message, status: 500 };
+  await writeAudit(admin, {
+    action: "update", entityType: "platform_catalog", entityId: listingId, actorId: userId, actorName: null,
+    metadata: { source: "drift_row_keep", key, platform: c.code, codes: done, changes: done.map((code) => ({ field: `keep.${key}.${code}`, label: `ใช้ของร้าน ${code}`, old: before?.[code] ? "ใช้ของร้าน" : null, new: on ? "ใช้ของร้าน" : null })) },
+  });
+  return { ok: true, before, check: await checkListingDrift(admin, listingId, userId) };
+}
+/** ย้อน "จำใช้ของร้าน" ของเรื่องนี้กลับเป็นค่าเดิมทั้งชุด */
+export async function undoDriftRowKeep(admin: Admin, listingId: string, key: RowKeepKey, before: Record<string, { sig: string; at: string | null; by?: string | null }> | null, userId: string | null): Promise<{ ok: true; check: DriftCheck | DriftFail } | DriftFail> {
+  const { raw, sync } = await readSync(admin, listingId);
+  const keep = { ...(sync.keep ?? {}) };
+  if (before && Object.keys(before).length) keep[key] = before; else delete keep[key];
+  sync.keep = keep;
+  const { error } = await admin.from("platform_catalog_listings").update({ raw: { ...raw, sys_sync: sync } }).eq("id", listingId);
+  if (error) return { ok: false, error: error.message, status: 500 };
+  await writeAudit(admin, { action: "update", entityType: "platform_catalog", entityId: listingId, actorId: userId, actorName: null, metadata: { source: "drift_row_keep_undo", key, changes: [{ field: `keep.${key}`, label: "ย้อนการเลือกใช้ของร้าน", old: "ใหม่", new: "ค่าเดิม" }] } });
+  return { ok: true, check: await checkListingDrift(admin, listingId, userId) };
+}
+
+/** ช่องราคาแยกร้านในร่าง { sku_id: บาท } (ตัวช่วยลงสินค้าอ่าน) — ร้านที่ไม่มี = ราคามาจาก Fake/ราคาขายกลาง (ไม่ให้แก้จากหน้านี้) */
+export const PRICE_DRAFT_EXTRA: Partial<Record<string, string>> = { shopee: "shopee_prices", lazada: "lazada_prices" };
+export type PriceAdoptBefore = { key: string; prices: unknown } | null;
+/**
+ * ข้อ 4: ราคาบนร้าน → ระบบ (ราคาของร้านนี้ในร่าง · Fake/ราคาขายกลางไม่เปลี่ยน) เฉพาะรหัสที่เลือก
+ * Shopee ปัดเป็นบาทเต็ม · Lazada ใช้ราคาเต็ม (ราคาลดคงเดิม) · คืน before ไว้ย้อน · ประวัติ auditDiff
+ */
+export async function adoptShopPrices(admin: Admin, listingId: string, codes: string[], userId: string | null): Promise<{ ok: true; before: PriceAdoptBefore; changed: { code: string; price: number }[]; check: DriftCheck | DriftFail } | DriftFail> {
+  const r = await loadCtx(admin, listingId, userId);
+  if (!r.ok) return r;
+  const c = r.ctx;
+  const extraKey = PRICE_DRAFT_EXTRA[c.code];
+  if (!extraKey) return { ok: false, error: "ร้านนี้ยังไม่มีราคาแยกร้านในระบบ — เลือก “ใช้ของร้าน” จะจำไว้ว่าตั้งใจใช้ราคาร้านแทน", status: 400 };
+  const { data: skuRows } = await admin.from("skus_v2").select("id, code").eq("parent_sku_id", c.parentId!);
+  const idOf = new Map(((skuRows ?? []) as { id: string; code: string }[]).map((x) => [upCode(x.code), x.id]));
+  const next: Record<string, number> = {};
+  const changed: { code: string; price: number }[] = [];
+  for (const code of new Set(codes.map(upCode))) {
+    const sv = c.shop.variants.find((v) => upCode(v.code) === code);
+    const id = idOf.get(code);
+    if (!sv || sv.price == null || !id) continue;
+    const price = c.code === "shopee" ? Math.round(sv.price) : Math.round(sv.price * 100) / 100;
+    next[id] = price; changed.push({ code, price });
+  }
+  if (!changed.length) return { ok: false, error: "ไม่มีราคาให้บันทึก (ไม่พบตัวเลือกบนร้านหรือในระบบ)", status: 400 };
+  const { data } = await admin.from("platform_listing_drafts").select("extra").eq("parent_sku_id", c.parentId!).eq("platform_id", r.row.platform_id).maybeSingle();
+  const extra = { ...(((data as { extra?: Record<string, unknown> | null } | null)?.extra) ?? {}) };
+  const prev = extra[extraKey] ?? null;
+  extra[extraKey] = { ...((prev && typeof prev === "object" ? prev : {}) as Record<string, number>), ...next };
+  const { error } = await admin.from("platform_listing_drafts").upsert({ parent_sku_id: c.parentId!, platform_id: r.row.platform_id, extra, updated_by: userId, updated_at: new Date().toISOString() }, { onConflict: "parent_sku_id,platform_id" });
+  if (error) return { ok: false, error: `บันทึกราคาในร่างไม่สำเร็จ: ${error.message}`, status: 500 };
+  await writeAudit(admin, {
+    action: "update", entityType: "platform_listing_draft", entityId: null, actorId: userId, actorName: null,
+    metadata: { parent_sku_id: c.parentId, platform_id: r.row.platform_id, source: "drift_adopt_prices", listing_id: listingId, codes: changed, changes: auditDiff({ [`extra.${extraKey}`]: prev }, { [`extra.${extraKey}`]: extra[extraKey] }) },
+  });
+  return { ok: true, before: { key: extraKey, prices: prev }, changed, check: await checkListingDrift(admin, listingId, userId) };
+}
+/** ย้อน "ใช้ราคาของร้าน" — คืนราคาในร่างเดิม */
+export async function undoAdoptShopPrices(admin: Admin, listingId: string, before: { key: string; prices: unknown }, userId: string | null): Promise<{ ok: true; check: DriftCheck | DriftFail } | DriftFail> {
+  if (!Object.values(PRICE_DRAFT_EXTRA).includes(before.key)) return { ok: false, error: "ค่าเดิมไม่ถูกต้อง", status: 400 };
+  const { data: l } = await admin.from("platform_catalog_listings").select("matched_parent_sku_id, platform_id").eq("id", listingId).maybeSingle();
+  const row = l as { matched_parent_sku_id: string | null; platform_id: string } | null;
+  if (!row?.matched_parent_sku_id) return { ok: false, error: "ไม่พบสินค้า", status: 404 };
+  const { data } = await admin.from("platform_listing_drafts").select("extra").eq("parent_sku_id", row.matched_parent_sku_id).eq("platform_id", row.platform_id).maybeSingle();
+  const extra = { ...(((data as { extra?: Record<string, unknown> | null } | null)?.extra) ?? {}) };
+  const cur = extra[before.key] ?? null;
+  if (before.prices == null) delete extra[before.key]; else extra[before.key] = before.prices;
+  const { error } = await admin.from("platform_listing_drafts").upsert({ parent_sku_id: row.matched_parent_sku_id, platform_id: row.platform_id, extra, updated_by: userId, updated_at: new Date().toISOString() }, { onConflict: "parent_sku_id,platform_id" });
+  if (error) return { ok: false, error: error.message, status: 500 };
+  await writeAudit(admin, {
+    action: "update", entityType: "platform_listing_draft", entityId: null, actorId: userId, actorName: null,
+    metadata: { parent_sku_id: row.matched_parent_sku_id, platform_id: row.platform_id, source: "drift_adopt_prices_undo", listing_id: listingId, changes: auditDiff({ [`extra.${before.key}`]: cur }, { [`extra.${before.key}`]: before.prices }) },
+  });
+  return { ok: true, check: await checkListingDrift(admin, listingId, userId) };
+}
+
+/**
+ * ข้อ 2: เทียบ "หน้าตารูป" ตัวเลือก บนร้าน ↔ ระบบ ทีละรหัส (ตัวเทียบรูปกลาง lib/image-hash — ตัวเดียวกับหารูปซ้ำในคลัง)
+ * รูประบบ: ลายนิ้วมือในคลังรูป (assets.phash) ก่อน → ไม่มีค่อยโหลดจาก R2 · รูปบนร้าน: โหลดจากร้าน (รูปย่อ)
+ * same = หน้าตาเหมือน · diff = ต่าง · unknown = เทียบไม่ได้ (โหลดไม่ได้/รูปเรียบ/ฝั่งใดไม่มีรูป) · ไม่จด ไม่แตะอะไร
+ */
+export async function driftImageLooks(admin: Admin, listingId: string, userId: string | null): Promise<{ ok: true; looks: Record<string, "same" | "diff" | "unknown"> } | DriftFail> {
+  const r = await loadCtx(admin, listingId, userId);
+  if (!r.ok) return r;
+  const c = r.ctx;
+  const { analyzeImageBuffer } = await import("@/lib/image-hash-server");   // sharp — โหลดเฉพาะตอนเทียบรูป
+  const pairs = c.sys.variants.map((v) => ({ code: upCode(v.code), sys: v.image ?? null, shop: shopVariantOf(c.shop.variants, v.code)?.image ?? null })).filter((x) => x.sys && x.shop).slice(0, 60);
+  const looks: Record<string, "same" | "diff" | "unknown"> = {};
+  if (!pairs.length) return { ok: true, looks };
+  const keys = [...new Set(pairs.map((x) => (x.sys!.startsWith("r2:") ? x.sys!.slice(3) : null)).filter((k): k is string => !!k))];
+  const known = new Map<string, LookHash>();
+  for (let i = 0; i < keys.length; i += 100) {
+    const { data } = await admin.from("assets").select("r2_key, phash, phash_color").in("r2_key", keys.slice(i, i + 100));
+    for (const a of (data ?? []) as { r2_key: string; phash: string | null; phash_color: string | null }[]) if (a.phash && a.phash_color) known.set(a.r2_key, { phash: a.phash, color: a.phash_color });
+  }
+  const timed = async (u: string) => { const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 8000); try { const res = await fetch(u, { signal: ctl.signal }); return res.ok ? new Uint8Array(await res.arrayBuffer()) : null; } catch { return null; } finally { clearTimeout(t); } };
+  const sysLook = async (ref: string): Promise<LookHash | null> => {
+    const key = ref.startsWith("r2:") ? ref.slice(3) : null;
+    if (key && known.has(key)) return known.get(key)!;
+    try {
+      if (key) { const obj = await r2GetObject(key); if (!obj) return null; return (await analyzeImageBuffer(new Uint8Array(await new Response(obj.body).arrayBuffer())))?.look ?? null; }
+      if (/^https:\/\//.test(ref)) { const b = await timed(ref); return b ? (await analyzeImageBuffer(b))?.look ?? null : null; }
+    } catch { /* เทียบไม่ได้ */ }
+    return null;
+  };
+  // รูปบนร้าน: ลิงก์ที่ตัวอ่านของร้านให้มา (https เท่านั้น)
+  const shopLook = async (url: string): Promise<LookHash | null> => { if (!/^https:\/\//.test(url)) return null; const b = await timed(url); return b ? (await analyzeImageBuffer(b))?.look ?? null : null; };
+  let i = 0;
+  const worker = async () => {
+    while (i < pairs.length) {
+      const x = pairs[i++];
+      const [a, b] = await Promise.all([sysLook(x.sys!), shopLook(x.shop!)]);
+      looks[x.code] = a && b ? (isLookAlike(a, b) ? "same" : "diff") : "unknown";
+    }
+  };
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  return { ok: true, looks };
 }
 
 // ───────── ชื่อตัวเลือก: "ใช้ของร้าน" (เจ้าของเลือก 2026-11-24 ข้อ 2 + 5) ─────────

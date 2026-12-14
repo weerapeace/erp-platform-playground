@@ -11,6 +11,12 @@
  *   รูป = รูปย่อ 2 แถวตามลำดับ (บนร้าน / หลังส่ง) + กดดูรูปใหญ่ (ImageLightbox) · รายละเอียด = เต็ม 2 ฝั่ง วางเทียบ + ไฮไลต์บรรทัดที่ต่าง + ดูแบบที่ขึ้นบนร้าน (เจ้าของเลือก 2026-11-21 ข้อ 1-3)
  *   4) สำเร็จ = POST mark (จำชุดรูปที่ส่ง) → ตรวจใหม่ให้เห็นผล
  * การส่งขึ้นร้านย้อนอัตโนมัติไม่ได้ → หน้านี้คือหน้ายืนยันก่อนส่ง (ต้องกดยืนยันเอง) · ไม่แตะสต๊อก
+ *
+ * เลือกฝั่งทีละแถว (เจ้าของเลือก 2026-12-14 "อัปเดตให้ตรง เลือกฝั่งทีละแถว · ข้อเสนอ 1-6"):
+ *   ตารางตัวเลือก = ที่เลือก ราคา / ชื่อตัวเลือก / รูปตัวเลือก ทีละแถว (กดฝั่งร้าน = ใช้ของร้าน · ฝั่งระบบ = ส่งขึ้นร้าน) · ค่าเริ่มไม่เลือกอะไร
+ *   ข้อ 2 รูป: เทียบหน้าตารูปจริง (action image_look · ตัวเทียบรูปกลาง) → กรอบส้ม + ป้าย "รูปต่าง"
+ *   ข้อ 3 ปุ่ม ทั้งหมด + "โชว์เฉพาะแถวที่ไม่ตรง" · ข้อ 4 ราคา "ใช้ของร้าน" → ราคาของร้านนี้ในระบบ (Shopee/Lazada · ถามยืนยัน · ย้อนได้)
+ *   ข้อ 5 "ใช้ของร้าน" ที่ไม่ได้แก้ระบบ = จำไว้ทีละแถว (keep_rows) ไม่เตือนซ้ำจนกว่าค่าเปลี่ยน · ข้อ 6 ใช้หน้าต่างนี้ทุกร้าน
  */
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ERPModal, ConfirmDialog } from "@/components/modal";
@@ -23,7 +29,8 @@ import { PushOpenGearButton, usePushOpen } from "@/components/push-open";
 import { apiFetch } from "@/lib/api";
 import { useAuth } from "@/components/auth";
 import { sanitizeRichHtml } from "@/lib/sanitize-html";
-import { DRIFT_KEYS, DRIFT_LABEL, descImages, descLines, lineDiff, looksHtml, type DriftItem, type DriftKey, type VariantTableRow } from "@/lib/platform-listing-drift";
+import { DRIFT_KEYS, DRIFT_LABEL, descImages, descLines, lineDiff, looksHtml, type DriftItem, type DriftKey, type RowKeepKey, type VariantTableRow } from "@/lib/platform-listing-drift";
+import { useT } from "@/components/i18n";
 
 type Check = { listing_id: string; platform_code: string; items: DriftItem[]; issues: DriftKey[]; checked_at: string; external_product_id?: string | null; shop_ref?: string | null; listing_status?: string | null };
 /** ชื่อร้านสั้น (แจ้งผลของตัวเปิดหน้าให้เช็ก) */
@@ -44,6 +51,13 @@ const canTick = (it: DriftItem) => it.sendable && (it.state === "diff" || (FIRST
 const ADOPT_IN_DIALOG: DriftKey[] = ["title", "description", "attrs"];
 /** ร้านที่เก็บชื่อสีแยกร้านในร่างได้ (ไม่มี = "ใช้ของร้าน" ต้องแก้ที่ SKU กลาง) */
 const OPT_DRAFT_SHOPS = ["shopee", "lazada"];
+/** ร้านที่มีราคาแยกร้านในระบบ (ร่าง) — "ใช้ราคาของร้าน" บันทึกลงระบบได้ (ตรงกับ PRICE_DRAFT_EXTRA ฝั่งเซิร์ฟเวอร์) */
+const PRICE_DRAFT_SHOPS = ["shopee", "lazada"];
+/** เรื่องที่เลือกทีละแถวในตารางตัวเลือก (ไม่มีช่องติ๊กของตัวเอง) */
+const ROW_KEYS: RowKeepKey[] = ["price", "options", "variant_images"];
+type RowPick = Record<RowKeepKey, Record<string, "shop" | "sys">>;
+const NO_PICK: RowPick = { price: {}, options: {}, variant_images: {} };
+type Look = "same" | "diff" | "unknown";
 
 export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClose, onChanged, onSent, footerExtra }: {
   open: boolean;
@@ -71,7 +85,15 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
   const [sending, setSending] = useState(false);
   const [openRows, setOpenRows] = useState<Set<DriftKey>>(new Set());
   /** ชื่อตัวเลือก: ตัวจริงของแต่ละรหัส (เจ้าของเลือก 2026-11-24 ข้อ 2) · sys = ส่งชื่อระบบขึ้นร้าน · shop = ระบบใช้ชื่อร้าน */
-  const [optPick, setOptPick] = useState<Record<string, "shop" | "sys">>({});
+  const t = useT();
+  /** ตัวจริงทีละแถว ของ ราคา / ชื่อตัวเลือก / รูปตัวเลือก — ค่าเริ่มไม่เลือก (เจ้าของ 2026-12-14) */
+  const [rowPick, setRowPick] = useState<RowPick>(NO_PICK);
+  /** ข้อ 4: ราคา "ใช้ของร้าน" → บันทึกเป็นราคาของร้านนี้ในระบบด้วย (Shopee/Lazada) */
+  const [priceToSys, setPriceToSys] = useState(true);
+  const [askPrice, setAskPrice] = useState(false);
+  /** ข้อ 2: ผลเทียบหน้าตารูปตัวเลือก (รหัส → same/diff/unknown) · null = ยังไม่เทียบ */
+  const [looks, setLooks] = useState<Record<string, Look> | null>(null);
+  const [lookBusy, setLookBusy] = useState(false);
   /** ข้อ 5: ใช้ชื่อร้านกับทุกร้าน (แก้ Color Th ของ SKU กลาง) — ค่าเริ่มต้นเปิด (ต้องมีสิทธิ์แก้สินค้า) */
   const [optCentral, setOptCentral] = useState(true);
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -89,10 +111,9 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
     // ราคาไม่ติ๊กไว้ให้ก่อน — ร้านมักตั้งราคาเต็มสูงไว้ทำโปร ต้องให้คนดูแล้วติ๊กเอง
     // เรื่องที่มีคำเตือน "ตรวจก่อนส่ง" (เช่น รายละเอียดมาจากร่างที่แก้ไว้) ก็ไม่ติ๊กไว้ให้
     // ข้อมูลจำเพาะ (2026-11-23) ไม่ติ๊กไว้ให้ — ค่าระบบส่วนใหญ่มาจากค่าเริ่มต้นของร้าน อาจทับค่าที่ตั้งบนร้านไว้แล้วโดยตั้งใจ
-    setPicked(new Set(c.items.filter((i) => canTick(i) && i.state === "diff" && i.key !== "price" && i.key !== "attrs" && !i.note?.startsWith("ตรวจก่อนส่ง")).map((i) => i.key)));
-    // ชื่อตัวเลือก: เริ่มที่ "ระบบ" ถ้าส่งได้ · ส่งไม่ได้ (Lazada/LINE) = ยังไม่เลือก
-    const opt = c.items.find((i) => i.key === "options");
-    setOptPick(opt?.state === "diff" && opt.sendable ? Object.fromEntries((opt.rows ?? []).map((r) => [r.label, "sys" as const])) : {});
+    // เจ้าของ 2026-12-14: ค่าเริ่มไม่ติ๊กอะไรเลย (ทั้งเรื่องและทีละแถว) — ดูแล้วเลือกเอง
+    setPicked(new Set());
+    setRowPick(NO_PICK);
     onChangedRef.current?.(c);
   }, []);
 
@@ -109,14 +130,32 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
     } catch (e) { if (my === loadSeq.current) { setError((e as Error).message); setCheck(null); } }
     finally { if (my === loadSeq.current) setLoading(false); }
   }, [listingId, apply]);
-  useEffect(() => { if (open) void load(); else { setCheck(null); setSteps(null); setError(null); } }, [open, load]);
+  useEffect(() => { if (open) void load(); else { setCheck(null); setSteps(null); setError(null); setLooks(null); } }, [open, load]);
+  // ข้อ 2: เทียบหน้าตารูปตัวเลือก (ดึงรูปทั้ง 2 ฝั่ง · ช้ากว่าตรวจปกติ → ทำแยกหลังเปิด ไม่บังหน้า)
+  const hasTable = !!check?.items.some((i) => i.key === "options" && (i.table?.length ?? 0) > 0 && i.table!.some((r) => r.shop?.image && r.sys.image));
+  useEffect(() => {
+    if (!open || !listingId || !hasTable) return;
+    let alive = true;
+    setLookBusy(true);
+    apiFetch("/api/platform-catalog/drift", { method: "POST", body: JSON.stringify({ action: "image_look", listing_id: listingId }) })
+      .then((r) => r.json()).then((j) => { if (alive) setLooks((j?.looks ?? {}) as Record<string, Look>); })
+      .catch(() => { if (alive) setLooks({}); })
+      .finally(() => { if (alive) setLookBusy(false); });
+    return () => { alive = false; };
+  }, [open, listingId, hasTable, check?.checked_at]);
 
   const items = check?.items ?? [];
   const diffN = items.filter((i) => i.state === "diff").length;
   // ชื่อตัวเลือก: แถวที่เลือก "ของร้าน" = ระบบใช้ชื่อร้าน (ไม่ส่งขึ้นร้าน) · ไม่มีแถว "ของระบบ" = ไม่ส่งเรื่องชื่อตัวเลือก
-  const shopCodes = Object.entries(optPick).filter(([, v]) => v === "shop").map(([k]) => k);
-  const sysCodes = Object.entries(optPick).filter(([, v]) => v === "sys").map(([k]) => k);
-  const sendKeys = [...picked].filter((k) => k !== "options" || sysCodes.length > 0);
+  const codesOf = (k: RowKeepKey, v: "shop" | "sys") => Object.entries(rowPick[k]).filter(([, x]) => x === v).map(([c]) => c);
+  const shopCodes = codesOf("options", "shop");
+  const sysCodes = codesOf("options", "sys");
+  const priceShop = codesOf("price", "shop"), vimgShop = codesOf("variant_images", "shop");
+  const canPriceToSys = !!check && PRICE_DRAFT_SHOPS.includes(check.platform_code) && canEdit;
+  /** แถวที่เลือก "ใช้ของร้าน" (ไม่ส่ง) ทั้งหมด — นับรวมในปุ่ม */
+  const shopN = shopCodes.length + priceShop.length + vimgShop.length;
+  // เรื่องทีละแถว: ส่งเมื่อมีแถวเลือก "ของระบบ" · เรื่องอื่นตามช่องติ๊ก
+  const sendKeys = [...[...picked].filter((k) => !ROW_KEYS.includes(k as RowKeepKey)), ...ROW_KEYS.filter((k) => codesOf(k, "sys").length > 0)];
   const tickN = sendKeys.length;
   const wordHits = useMemo<WordHit[]>(() => {
     if (!check || !words.length) return [];
@@ -162,11 +201,18 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
     } catch (e) { toast.error((e as Error).message); }
     finally { setBusyKey(null); }
   };
-  const pickOpt = (codes: string[], v: "shop" | "sys") => {
-    const next = { ...optPick }; for (const c of codes) next[c] = v;
-    setOptPick(next);
-    const anySys = Object.values(next).includes("sys");
-    setPicked((p) => { const n = new Set(p); if (anySys) n.add("options"); else n.delete("options"); return n; });
+  /** เลือกฝั่งทีละแถว · v null = ไม่เลือก (กดซ้ำ = ยกเลิก) */
+  const pickRow = (key: RowKeepKey, codes: string[], v: "shop" | "sys" | null) => setRowPick((p) => {
+    const m = { ...p[key] };
+    for (const c of codes) { if (v == null || (codes.length === 1 && m[c] === v)) delete m[c]; else m[c] = v; }
+    return { ...p, [key]: m };
+  });
+  /** เลิกจำ "ใช้ของร้าน" ของแถวนี้ */
+  const unkeep = async (key: RowKeepKey, code: string) => {
+    setBusyKey(`uk-${key}-${code}`);
+    try { const j = await postDrift({ action: "keep_rows", key, codes: [code], on: false }); if (j.check) apply(j.check); toast.success(t(`เลิกจำ ${code} แล้ว`, `Stopped keeping ${code}`)); }
+    catch (e) { toast.error((e as Error).message); }
+    finally { setBusyKey(null); }
   };
 
   /** แทนคำต้องห้ามด้วยคำแนะนำ — เขียนลงร่างของร้านนี้ (ร้านอื่นไม่เปลี่ยน) · ย้อนได้ */
@@ -186,9 +232,11 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
     finally { setBusyKey(null); }
   };
 
-  const send = async (wordsConfirmed = false) => {
-    if (!listingId || (!tickN && !shopCodes.length) || !check) return;
+  const send = async (wordsConfirmed = false, priceConfirmed = false) => {
+    if (!listingId || (!tickN && !shopN) || !check) return;
     if (banHits.length && !wordsConfirmed) { setAskWords(true); return; }
+    // ข้อ 4: บันทึกราคาร้านลงระบบ = แก้ข้อมูลจริง → ถามก่อน
+    if (priceShop.length && priceToSys && canPriceToSys && !priceConfirmed) { setAskPrice(true); return; }
     // เปิดหน้าให้เช็กหลังส่ง (ของกลาง push-open · ตั้งค่าต่อคน ค่าเริ่มต้นปิด) — ต้องเรียกก่อน await (ยังอยู่ในจังหวะกด)
     const session = pushOpen.prepare(tickN ? [{ code: check.platform_code }] : []);
     let opened = false;
@@ -203,9 +251,38 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
         toast.undo(`ระบบใช้ชื่อตัวเลือกของร้านแล้ว ${(j.changed ?? []).length} ชื่อ${optCentralOn ? " (แก้ Color Th ที่ SKU กลาง — ทุกร้านเปลี่ยนตาม)" : " (ร่างของร้านนี้)"}`, () => {
           void postDrift({ action: "adopt_options_undo", before }).then((u) => { if (u.check) apply(u.check); toast.success("ย้อนชื่อตัวเลือกแล้ว"); }).catch((e) => toast.error((e as Error).message));
         }, { ms: 12000 });
-        if (!keys.length) { if (j.check) apply(j.check); return; }
+        if (!keys.length && !priceShop.length && !vimgShop.length) { if (j.check) apply(j.check); return; }
       }
-      const b = await apiFetch("/api/platform-catalog/drift", { method: "POST", body: JSON.stringify({ action: "build", listing_id: listingId, keys }) }).then((r) => r.json());
+      // ราคา "ใช้ของร้าน": บันทึกเป็นราคาของร้านนี้ในระบบ (ข้อ 4) หรือจำไว้เฉย ๆ (ข้อ 5)
+      let last: Check | null = null;
+      if (priceShop.length) {
+        if (priceToSys && canPriceToSys) {
+          const j = await postDrift({ action: "adopt_prices", codes: priceShop }) as { check?: Check | null; before?: unknown; changed?: { code: string; price: number }[] };
+          last = j.check ?? last;
+          const before = j.before;
+          toast.undo(t(`บันทึกราคาของร้านลงระบบแล้ว ${(j.changed ?? []).length} ตัว (ราคาร้านนี้ · Fake/ราคาขายกลางไม่เปลี่ยน)`, `Saved ${(j.changed ?? []).length} shop prices to the system (this shop only)`), () => {
+            void postDrift({ action: "adopt_prices_undo", before }).then((u) => { if (u.check) apply(u.check); toast.success(t("ย้อนราคาแล้ว", "Prices restored")); }).catch((e) => toast.error((e as Error).message));
+          }, { ms: 12000 });
+        } else {
+          const j = await postDrift({ action: "keep_rows", key: "price", codes: priceShop, on: true });
+          last = j.check ?? last;
+          const before = j.before;
+          toast.undo(t(`จำว่าใช้ราคาร้าน ${priceShop.length} แถว — ไม่เตือนซ้ำจนกว่าราคาเปลี่ยน`, `Keeping shop price for ${priceShop.length} rows`), () => {
+            void postDrift({ action: "keep_rows_undo", key: "price", before }).then((u) => { if (u.check) apply(u.check); }).catch((e) => toast.error((e as Error).message));
+          }, { ms: 10000 });
+        }
+      }
+      if (vimgShop.length) {
+        const j = await postDrift({ action: "keep_rows", key: "variant_images", codes: vimgShop, on: true });
+        last = j.check ?? last;
+        const before = j.before;
+        toast.undo(t(`จำว่าใช้รูปร้าน ${vimgShop.length} แถว`, `Keeping shop image for ${vimgShop.length} rows`), () => {
+          void postDrift({ action: "keep_rows_undo", key: "variant_images", before }).then((u) => { if (u.check) apply(u.check); }).catch((e) => toast.error((e as Error).message));
+        }, { ms: 10000 });
+      }
+      if (!keys.length) { if (last) apply(last); return; }
+      const only = Object.fromEntries(ROW_KEYS.filter((k) => keys.includes(k)).map((k) => [k, codesOf(k, "sys")]));
+      const b = await apiFetch("/api/platform-catalog/drift", { method: "POST", body: JSON.stringify({ action: "build", listing_id: listingId, keys, only }) }).then((r) => r.json());
       if (b.error) throw new Error(b.error);
       const calls = (b.calls ?? []) as Call[];
       const skipped = (b.skipped ?? []) as { key: DriftKey; reason: string }[];
@@ -258,6 +335,11 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
       title="ส่งทั้งที่มีคำที่ร้านแบน?"
       message={`เจอ ${banHits.map((h) => `"${h.word}" (${h.where})`).join(", ")} — ร้านอาจซ่อน/ลดอันดับ/แบนสินค้า · แนะนำกด "แทนด้วยคำแนะนำ" หรือแก้ข้อความก่อน`}
       confirmText="ส่งต่อทั้งที่มีคำนี้" cancelText="กลับไปแก้" />
+    <ConfirmDialog open={askPrice} onClose={() => setAskPrice(false)}
+      onConfirm={() => { setAskPrice(false); void send(true, true); }}
+      title={t("บันทึกราคาของร้านลงระบบ?", "Save the shop's prices to the system?")}
+      message={t(`ราคาของร้านนี้ในระบบจะเปลี่ยนเป็นราคาบนร้าน ${priceShop.length} ตัว (${priceShop.join(", ")}) — ร้านอื่น/Fake Price/ราคาขายกลางไม่เปลี่ยน · ย้อนได้จากแจ้งผลมุมจอ`, `This shop's system price will become the shop price for ${priceShop.length} options (${priceShop.join(", ")}). Other shops and central prices stay the same. You can undo from the notice.`)}
+      confirmText={t("บันทึกราคา", "Save prices")} cancelText={t("กลับไปดู", "Go back")} />
     <ERPModal open={open} onClose={() => { if (!sending) onClose(); }} size="xl" closeOnBackdrop={!sending}
       title={`อัปเดต ${shopName} ให้ตรงกับระบบ`}
       description={check ? (diffN ? `ไม่ตรงกับระบบ ${diffN} เรื่อง — ติ๊กเรื่องที่จะส่ง แล้วกดยืนยัน (ยังไม่ส่งจนกว่าจะกด)` : "ทุกเรื่องตรงกับระบบแล้ว") : "กำลังเทียบข้อมูลบนร้านกับระบบ…"}
@@ -269,13 +351,13 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
           <button type="button" onClick={onClose} disabled={sending} className="h-9 px-3 text-sm text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50">ปิด</button>
           {canPublish && <PushOpenGearButton />}
           {/* ปุ่มกดไม่ได้ = บอกเหตุผลเสมอ (ไม่ปล่อยปุ่มจางเฉย ๆ) */}
-          {canPublish && !sending && (loading || (!tickN && !shopCodes.length)) && (
-            <span className="text-xs text-slate-500">{loading ? "กำลังดึงข้อมูลล่าสุดจากร้าน…" : diffN ? "ติ๊กเรื่องที่จะส่งก่อน" : "ตรงกับระบบแล้ว ไม่มีอะไรต้องส่ง"}</span>
+          {canPublish && !sending && (loading || (!tickN && !shopN)) && (
+            <span className="text-xs text-slate-500">{loading ? t("กำลังดึงข้อมูลล่าสุดจากร้าน…", "Loading the latest from the shop…") : diffN ? t("ติ๊กเรื่อง หรือเลือกฝั่งในตารางก่อน", "Tick an item or pick a side in the table first") : t("ตรงกับระบบแล้ว ไม่มีอะไรต้องส่ง", "Already matches — nothing to send")}</span>
           )}
-          {canPublish || (canEdit && shopCodes.length) ? (
-            <button type="button" onClick={() => void send()} disabled={(!tickN && !shopCodes.length) || sending || loading}
+          {canPublish || (canEdit && shopN) ? (
+            <button type="button" onClick={() => void send()} disabled={(!tickN && !shopN) || sending || loading}
               className="h-9 px-4 text-sm text-white bg-violet-600 rounded-lg hover:bg-violet-700 disabled:opacity-50">
-              {sending ? "กำลังส่ง…" : tickN && shopCodes.length ? `ยืนยัน (ส่ง ${tickN} เรื่อง · ใช้ชื่อร้าน ${shopCodes.length})` : shopCodes.length ? `บันทึกชื่อของร้าน (${shopCodes.length})` : `ยืนยันส่งที่ติ๊ก (${tickN})`}
+              {sending ? t("กำลังส่ง…", "Sending…") : tickN && shopN ? t(`ยืนยัน (ส่ง ${tickN} เรื่อง · ใช้ของร้าน ${shopN} แถว)`, `Confirm (send ${tickN} · keep shop ${shopN})`) : shopN ? t(`บันทึกที่เลือกใช้ของร้าน (${shopN})`, `Save shop picks (${shopN})`) : t(`ยืนยันส่งที่เลือก (${tickN})`, `Send selected (${tickN})`)}
             </button>
           ) : <span className="text-xs text-slate-500">ไม่มีสิทธิ์ส่งขึ้นร้านจริง — ดูได้อย่างเดียว</span>}
         </div>
@@ -296,8 +378,10 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
             <div className="flex items-start gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900"><Icon name="info" /><span>{reviewNote}</span></div>
           )}
           <div className="text-xs text-slate-600">
-            {tickN ? <>จะส่ง: <b className="font-medium text-slate-800">{DRIFT_KEYS.filter((k) => sendKeys.includes(k)).map((k) => DRIFT_LABEL[k]).join(" · ")}</b> — เรื่องอื่นบนร้านคงเดิม</> : shopCodes.length ? null : "ยังไม่ได้ติ๊กเรื่องที่จะส่ง — ติ๊กช่องหน้าเรื่องที่อยากให้ร้านเหมือนระบบ"}
+            {tickN ? <>{t("จะส่ง:", "Will send:")} <b className="font-medium text-slate-800">{DRIFT_KEYS.filter((k) => sendKeys.includes(k)).map((k) => DRIFT_LABEL[k]).join(" · ")}</b> {t("— เรื่องอื่นบนร้านคงเดิม", "— everything else stays")}</> : shopN ? null : t("ยังไม่ได้เลือกอะไร — ติ๊กเรื่องที่อยากให้ร้านเหมือนระบบ หรือเลือกฝั่งทีละแถวในตารางตัวเลือก", "Nothing selected yet — tick an item, or pick a side per row in the options table")}
             {shopCodes.length > 0 && <span className="ml-1">{tickN ? "· " : ""}ระบบใช้ชื่อตัวเลือกของร้าน {shopCodes.length} ชื่อ{optCentralOn ? " (แก้ที่ SKU กลาง)" : " (ร่างของร้านนี้)"} — ไม่ส่งขึ้นร้าน</span>}
+            {priceShop.length > 0 && <span className="ml-1">· {priceToSys && canPriceToSys ? t(`บันทึกราคาร้านลงระบบ ${priceShop.length} ตัว`, `save ${priceShop.length} shop prices to the system`) : t(`จำว่าใช้ราคาร้าน ${priceShop.length} ตัว`, `keep ${priceShop.length} shop prices`)}</span>}
+            {vimgShop.length > 0 && <span className="ml-1">· {t(`จำว่าใช้รูปร้าน ${vimgShop.length} ตัว`, `keep ${vimgShop.length} shop images`)}</span>}
           </div>
           <WordHitsBanner hits={wordHits} busy={busyKey === "words"} onReplace={canEdit ? () => void replaceWords() : undefined} />
           <div className="overflow-x-auto rounded-lg border border-slate-200">
@@ -310,7 +394,8 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
                   <Fragment key={it.key}>
                   <tr className={it.state === "diff" ? "" : "text-slate-500"}>
                     <td className="px-2 py-2 align-top">
-                      {canTick(it) && canPublish ? <input type="checkbox" checked={picked.has(it.key)} onChange={() => toggle(it.key)} disabled={sending} aria-label={`ส่ง${DRIFT_LABEL[it.key]}`} /> : null}
+                      {canTick(it) && canPublish && !ROW_KEYS.includes(it.key as RowKeepKey) ? <input type="checkbox" checked={picked.has(it.key)} onChange={() => toggle(it.key)} disabled={sending} aria-label={`ส่ง${DRIFT_LABEL[it.key]}`} /> : null}
+                      {ROW_KEYS.includes(it.key as RowKeepKey) && (it.state === "diff" || canTick(it)) ? <span title={t("เลือกทีละแถวในตารางตัวเลือก", "Pick per row in the options table")} className="text-slate-400"><Icon name="list" /></span> : null}
                     </td>
                     <td className="px-2 py-2 align-top">
                       <div className="font-medium text-slate-800">{DRIFT_LABEL[it.key]}</div>
@@ -358,20 +443,29 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
                       ) : null}
                     </td>
                   </tr>
-                  {/* ข้อ 2 + 5: ชื่อตัวเลือก — เลือกตัวจริงทีละแถว (ของร้าน = ระบบใช้ชื่อร้าน · ของระบบ = ส่งขึ้นร้าน) */}
-                  {it.key === "options" && it.state === "diff" && (it.rows?.length ?? 0) > 0 && (
-                    <tr><td /><td colSpan={3} className="px-2 pb-3">
-                      <OptionTruthPicker rows={it.rows!} pick={optPick} onPick={pickOpt} sendable={it.sendable && canPublish}
-                        canShop={canEdit && (OPT_DRAFT_SHOPS.includes(check.platform_code) || canProd)} needCentral={!OPT_DRAFT_SHOPS.includes(check.platform_code)}
-                        central={optCentralOn} canCentral={canProd} onCentral={setOptCentral} shopName={shopName} disabled={sending} />
-                    </td></tr>
-                  )}
+
                   {(it.state === "diff" || openRows.has(it.key)) && (it.key === "images" || it.key === "desc_images") && it.media && (it.media.before.length > 0 || it.media.after.length > 0) && (
                     <tr><td /><td colSpan={3} className="px-2 pb-3"><ImagesCompare before={it.media.before} after={it.media.after} shopName={shopName} /></td></tr>
                   )}
                   {/* ตารางตัวเลือก รูป · สี · ราคา 2 ฝั่ง (เจ้าของ 2026-11-21 ข้อ 3) — โชว์เมื่อชื่อ/รูป/ราคาตัวเลือกไม่ตรง หรือกดดู */}
-                  {it.key === "options" && it.table && it.table.length > 0 && (openRows.has("options") || items.some((x) => (x.key === "options" || x.key === "variant_images" || x.key === "price") && x.state === "diff")) && (
-                    <tr><td /><td colSpan={3} className="px-2 pb-3"><VariantTable rows={it.table} shopName={shopName} /></td></tr>
+                  {it.key === "options" && it.table && it.table.length > 0 && (
+                    <tr><td /><td colSpan={3} className="px-2 pb-3">
+                      <VariantTable rows={it.table} shopName={shopName} pick={rowPick} onPick={pickRow} looks={looks} lookBusy={lookBusy} disabled={sending}
+                        canSys={{ price: !!items.find((x) => x.key === "price")?.sendable && canPublish, options: !!items.find((x) => x.key === "options")?.sendable && canPublish, variant_images: !!items.find((x) => x.key === "variant_images")?.sendable && canPublish }}
+                        canShop={{ price: canEdit, variant_images: canEdit, options: canEdit && (OPT_DRAFT_SHOPS.includes(check.platform_code) || (canProd && optCentralOn)) }}
+                        onUnkeep={canEdit ? (k, c) => void unkeep(k, c) : undefined} busyKey={busyKey}
+                        extra={(aspect) => aspect === "options" && canEdit ? (
+                          <label className={`flex items-start gap-1.5 text-[11px] ${canProd ? "text-slate-700" : "text-slate-400"}`}>
+                            <input type="checkbox" checked={optCentralOn} disabled={sending || !canProd} onChange={(e) => setOptCentral(e.target.checked)} className="mt-0.5" />
+                            <span>{t("ชื่อที่เลือก “ใช้ของร้าน” ใช้กับทุกร้าน (แก้ “Color Th” ของ SKU กลาง)", "Use the shop name for every shop (edits the central SKU “Color Th”)")}{!canProd ? t(" · ต้องมีสิทธิ์แก้สินค้า", " · needs product edit permission") : !OPT_DRAFT_SHOPS.includes(check.platform_code) ? t(` · ${shopName} ไม่มีช่องชื่อแยกร้าน ต้องติ๊กข้อนี้`, ` · ${shopName} has no per-shop name, tick this`) : t(" · ไม่ติ๊ก = จำไว้ในร่างของร้านนี้", " · unticked = this shop's draft only")}</span>
+                          </label>
+                        ) : aspect === "price" && canPriceToSys ? (
+                          <label className="flex items-start gap-1.5 text-[11px] text-slate-700">
+                            <input type="checkbox" checked={priceToSys} disabled={sending} onChange={(e) => setPriceToSys(e.target.checked)} className="mt-0.5" />
+                            <span>{t("ราคาที่เลือก “ใช้ของร้าน” บันทึกเป็นราคาของร้านนี้ในระบบด้วย (ครั้งหน้าลงสินค้า/เทียบจะใช้ราคานี้ · ถามยืนยันก่อน · ย้อนได้)", "Save shop-picked prices as this shop's system price (asks first · undoable)")}{!priceToSys ? t(" · ไม่ติ๊ก = จำไว้เฉย ๆ ว่าตั้งใจใช้ราคาร้าน", " · unticked = just remember") : ""}</span>
+                          </label>
+                        ) : null} />
+                    </td></tr>
                   )}
                   {(it.state === "diff" || openRows.has(it.key)) && it.key === "description" && it.text && (
                     <tr><td /><td colSpan={3} className="px-2 pb-3"><DescCompare before={it.text.before} after={it.text.after} /></td></tr>
@@ -408,57 +502,6 @@ export function MatchSystemDialog({ open, listingId, shopName, canPublish, onClo
       ) : null}
     </ERPModal>
     </>
-  );
-}
-
-// ───────── ชื่อตัวเลือก: เลือกตัวจริงทีละแถว (เจ้าของเลือก 2026-11-24 ข้อ 2 + 5) ─────────
-function OptionTruthPicker({ rows, pick, onPick, sendable, canShop, needCentral, central, canCentral, onCentral, shopName, disabled }: {
-  rows: { label: string; before: string; after: string }[];
-  pick: Record<string, "shop" | "sys">;
-  onPick: (codes: string[], v: "shop" | "sys") => void;
-  /** ส่งชื่อระบบขึ้นร้านได้ไหม (Lazada/LINE ยังไม่ได้) */
-  sendable: boolean;
-  /** เลือก "ของร้าน" ได้ไหม (สิทธิ์ + ร้านมีช่องในร่าง หรือแก้ SKU กลางได้) */
-  canShop: boolean;
-  /** ร้านนี้ไม่มีช่องชื่อแยกร้าน → "ของร้าน" ต้องแก้ที่ SKU กลาง */
-  needCentral: boolean;
-  central: boolean; canCentral: boolean; onCentral: (v: boolean) => void;
-  shopName: string; disabled: boolean;
-}) {
-  const codes = rows.map((r) => r.label);
-  const shopOk = canShop && (!needCentral || central);
-  // "สี: Cherry Red (01) · ไซซ์: M" → "Cherry Red (01) · M" (โชว์แค่ค่า — ชื่อชั้นซ้ำทุกแถว)
-  const valuesOnly = (s: string) => s.split(" · ").map((seg) => seg.replace(/^[^:]{1,20}:\s*/, "")).join(" · ");
-  const nShop = codes.filter((c) => pick[c] === "shop").length, nSys = codes.filter((c) => pick[c] === "sys").length;
-  const btn = (on: boolean, tone: "shop" | "sys") => `min-h-7 w-full rounded-md border px-2 py-1 text-left text-[11px] leading-snug disabled:opacity-40 ${on ? (tone === "sys" ? "border-violet-400 bg-violet-50 text-violet-900" : "border-emerald-400 bg-emerald-50 text-emerald-900") : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`;
-  return (
-    <div className="space-y-1.5 rounded-lg border border-slate-200 p-2 text-xs">
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className="text-slate-600">ตัวจริงคือ:</span>
-        <button type="button" disabled={disabled || !shopOk} onClick={() => onPick(codes, "shop")} className="h-7 rounded-md border border-slate-200 bg-white px-2 text-slate-700 hover:bg-slate-50 disabled:opacity-40">ของร้านทั้งหมด</button>
-        <button type="button" disabled={disabled || !sendable} onClick={() => onPick(codes, "sys")} className="h-7 rounded-md border border-slate-200 bg-white px-2 text-slate-700 hover:bg-slate-50 disabled:opacity-40">ของระบบทั้งหมด</button>
-        <span className="text-[11px] text-slate-500">{nSys ? `ส่งขึ้น ${shopName} ${nSys} ชื่อ` : ""}{nSys && nShop ? " · " : ""}{nShop ? `ระบบใช้ชื่อร้าน ${nShop} ชื่อ` : ""}{!nSys && !nShop ? "ยังไม่ได้เลือก (ไม่ทำอะไร)" : ""}</span>
-      </div>
-      {rows.map((r) => (
-        <div key={r.label} className="grid grid-cols-1 items-center gap-1 sm:grid-cols-[7rem_1fr_1fr]">
-          <span className="font-mono text-[11px] text-slate-500">{r.label}</span>
-          <button type="button" disabled={disabled || !shopOk} onClick={() => onPick([r.label], "shop")} className={btn(pick[r.label] === "shop", "shop")}>
-            {pick[r.label] === "shop" && <Icon name="done" className="mr-0.5" />}ร้าน: {valuesOnly(r.before)}
-          </button>
-          <button type="button" disabled={disabled || !sendable} onClick={() => onPick([r.label], "sys")} className={btn(pick[r.label] === "sys", "sys")}>
-            {pick[r.label] === "sys" && <Icon name="done" className="mr-0.5" />}ระบบ: {valuesOnly(r.after)}
-          </button>
-        </div>
-      ))}
-      {canShop && (
-        <label className={`flex items-start gap-1.5 text-[11px] ${canCentral ? "text-slate-700" : "text-slate-400"}`}>
-          <input type="checkbox" checked={central} disabled={disabled || !canCentral} onChange={(e) => onCentral(e.target.checked)} className="mt-0.5" />
-          <span>ใช้ชื่อร้านกับทุกร้าน (แก้ “Color Th” ของ SKU กลาง — ชื่อนี้จะขึ้นในร้านอื่น/เอกสารด้วย){!canCentral ? " · ต้องมีสิทธิ์แก้สินค้า" : ""}{needCentral ? ` · ${shopName} ไม่มีช่องชื่อแยกร้าน ต้องติ๊กข้อนี้ถึงจะเลือก "ร้าน" ได้` : " · ไม่ติ๊ก = จำไว้ในร่างของร้านนี้เท่านั้น"}</span>
-        </label>
-      )}
-      {!sendable && <p className="text-[11px] text-amber-700">ร้านนี้ส่งชื่อตัวเลือกจากระบบไม่ได้ — เลือก “ร้าน” เพื่อให้ระบบตรงกับร้าน หรือกด “ข้าม (ถือว่าตรง)”</p>}
-      <p className="text-[11px] text-slate-400">ของร้าน = ระบบเปลี่ยนตามร้าน (ไม่แตะร้าน · ย้อนได้ที่แจ้งผลมุมจอ) · ของระบบ = ส่งชื่อระบบขึ้นร้านตอนกดยืนยัน</p>
-    </div>
   );
 }
 
@@ -580,55 +623,119 @@ function priceCell(x: { price: number | null; pay?: number | null; special?: num
     ? <><span>{bahtTxt(pay)}</span> <span className="text-[11px] text-slate-400 line-through">{bahtTxt(x.price)}</span></>
     : <span>{bahtTxt(x.price)}</span>;
 }
-function VariantTable({ rows, shopName }: { rows: VariantTableRow[]; shopName: string }) {
+/**
+ * ตารางตัวเลือก 2 ฝั่ง + เลือกตัวจริงทีละแถว (เจ้าของเลือก 2026-12-14 ข้อ 1, 2, 3, 5)
+ *   เลือก "เรื่อง" ด้านบน (ราคา / ชื่อตัวเลือก / รูปตัวเลือก) แล้วกดช่องฝั่งร้าน = ใช้ของร้าน · ฝั่งระบบ = ส่งขึ้นร้าน (กดซ้ำ = ยกเลิก)
+ *   แถวที่ต่าง: ราคา/ชื่อ = ไฮไลต์ · รูป = กรอบส้ม + ป้าย "รูปต่าง" (เทียบหน้าตารูปจริง) · "โชว์เฉพาะแถวที่ไม่ตรง" เปิดไว้ก่อน
+ */
+function VariantTable({ rows, shopName, pick, onPick, looks, lookBusy, disabled, canSys, canShop, onUnkeep, busyKey, extra }: {
+  rows: VariantTableRow[]; shopName: string;
+  pick: RowPick; onPick: (key: RowKeepKey, codes: string[], v: "shop" | "sys" | null) => void;
+  looks: Record<string, Look> | null; lookBusy: boolean; disabled: boolean;
+  /** เลือก "ของระบบ" (ส่งขึ้นร้าน) ได้ไหม ต่อเรื่อง */ canSys: Record<RowKeepKey, boolean>;
+  /** เลือก "ของร้าน" ได้ไหม ต่อเรื่อง */ canShop: Record<RowKeepKey, boolean>;
+  onUnkeep?: (key: RowKeepKey, code: string) => void; busyKey: string | null;
+  /** ตัวเลือกเพิ่มใต้ตารางตามเรื่อง (เช่น ใช้ชื่อกับทุกร้าน · บันทึกราคาลงระบบ) */
+  extra?: (aspect: RowKeepKey) => React.ReactNode;
+}) {
+  const t = useT();
   const [idx, setIdx] = useState(-1);
-  // รูปทั้งหมดในตาราง (บนร้าน → หลังส่ง ต่อแถว) ไว้เปิดดูรูปใหญ่
+  const up = (c: string) => c.trim().toUpperCase();
+  const lookOf = (r: VariantTableRow): Look | null => (looks ? looks[up(r.code)] ?? null : null);
+  const imgDiff = (r: VariantTableRow) => r.imageMissing || lookOf(r) === "diff";
+  const diffOf = (r: VariantTableRow, a: RowKeepKey) => (a === "price" ? r.priceDiff : a === "options" ? r.nameDiff : imgDiff(r));
+  const keptOf = (r: VariantTableRow, a: RowKeepKey) => !!(a === "price" ? r.kept?.price : a === "options" ? r.kept?.name : r.kept?.image);
+  const counts: Record<RowKeepKey, number> = { price: rows.filter((r) => r.shop && r.priceDiff).length, options: rows.filter((r) => r.shop && r.nameDiff).length, variant_images: rows.filter((r) => r.shop && imgDiff(r)).length };
+  const first = (["price", "options", "variant_images"] as RowKeepKey[]).find((a) => counts[a] > 0) ?? "price";
+  const [aspect, setAspect] = useState<RowKeepKey>(first);
+  const [onlyDiff, setOnlyDiff] = useState(true);
+  const LABEL: Record<RowKeepKey, string> = { price: t("ราคา", "Price"), options: t("ชื่อตัวเลือก", "Option name"), variant_images: t("รูปตัวเลือก", "Option image") };
+  const shown = rows.filter((r) => !onlyDiff || (r.shop && (diffOf(r, aspect) || keptOf(r, aspect) || pick[aspect][r.code])));
+  const pickable = shown.filter((r) => r.shop).map((r) => r.code);
   const pics: LightboxImage[] = useMemo(() => rows.flatMap((r) => [
     ...(r.shop?.image ? [{ url: r.shop.image, label: `${r.code} · บน ${shopName} ตอนนี้` }] : []),
-    ...(r.sys.image ? [{ url: r.sys.image, label: `${r.code} · หลังส่ง (ตามระบบ)` }] : []),
+    ...(r.sys.image ? [{ url: r.sys.image, label: `${r.code} · ตามระบบ` }] : []),
   ]), [rows, shopName]);
   const open = (url: string | null | undefined) => { if (url) setIdx(pics.findIndex((p) => p.url === url)); };
-  const thumb = (url: string | null | undefined, warn = false) => url
+  const thumb = (url: string | null | undefined, warn: boolean) => url
     // eslint-disable-next-line @next/next/no-img-element
-    ? <button type="button" onClick={() => open(url)} className={`h-10 w-10 shrink-0 overflow-hidden rounded border bg-slate-50 cursor-zoom-in ${warn ? "border-amber-400" : "border-slate-200"}`}><img src={url} alt="" loading="lazy" className="h-full w-full object-cover" /></button>
-    : <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded border text-[10px] ${warn ? "border-amber-300 bg-amber-50 text-amber-700" : "border-dashed border-slate-200 text-slate-400"}`}>ไม่มีรูป</span>;
+    ? <span role="button" tabIndex={0} onClick={(e) => { e.stopPropagation(); open(url); }} onKeyDown={(e) => { if (e.key === "Enter") { e.stopPropagation(); open(url); } }}
+        className={`block h-10 w-10 shrink-0 overflow-hidden rounded bg-slate-50 cursor-zoom-in ${warn ? "ring-2 ring-orange-400 ring-offset-1" : "border border-slate-200"}`}><img src={url} alt="" loading="lazy" className="h-full w-full object-cover" /></span>
+    : <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded border text-[10px] ${warn ? "border-orange-300 bg-orange-50 text-orange-700" : "border-dashed border-slate-200 text-slate-400"}`}>{t("ไม่มีรูป", "No image")}</span>;
+  const cellCls = (on: boolean, tone: "shop" | "sys", can: boolean) => `flex w-full min-w-0 items-center gap-2 rounded-lg border-2 px-1.5 py-1 text-left ${on ? (tone === "sys" ? "border-violet-400 bg-violet-50" : "border-emerald-400 bg-emerald-50") : "border-transparent"} ${can && !disabled ? "hover:bg-slate-100 cursor-pointer" : "cursor-default"}`;
+  const nP = Object.values(pick[aspect]);
   return (
-    <div className="rounded-lg border border-slate-100 bg-slate-50/60 p-2">
+    <div className="rounded-lg border border-slate-100 bg-slate-50/60 p-2 space-y-1.5">
+      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+        <span className="text-slate-600">{t("เลือกทีละแถว:", "Pick per row:")}</span>
+        <span className="inline-flex overflow-hidden rounded-md border border-slate-200 bg-white">
+          {(["price", "options", "variant_images"] as RowKeepKey[]).map((a) => (
+            <button key={a} type="button" onClick={() => setAspect(a)} className={`h-7 px-2 ${aspect === a ? "bg-violet-600 text-white" : "text-slate-700 hover:bg-slate-50"}`}>
+              {LABEL[a]}{counts[a] ? ` · ${t("ต่าง", "diff")} ${counts[a]}` : ""}{Object.keys(pick[a]).length ? ` ✓${Object.keys(pick[a]).length}` : ""}
+            </button>
+          ))}
+        </span>
+        <button type="button" disabled={disabled || !canShop[aspect] || !pickable.length} onClick={() => onPick(aspect, pickable, "shop")} className="h-7 rounded-md border border-slate-200 bg-white px-2 text-slate-700 hover:bg-slate-50 disabled:opacity-40">{t("ใช้ร้านทั้งหมด", "Use shop for all")}</button>
+        <button type="button" disabled={disabled || !canSys[aspect] || !pickable.length} onClick={() => onPick(aspect, pickable, "sys")} className="h-7 rounded-md border border-slate-200 bg-white px-2 text-slate-700 hover:bg-slate-50 disabled:opacity-40">{t("ใช้ระบบทั้งหมด", "Use system for all")}</button>
+        {nP.length > 0 && <button type="button" disabled={disabled} onClick={() => onPick(aspect, Object.keys(pick[aspect]), null)} className="h-7 px-1 text-slate-500 hover:underline">{t("ล้างที่เลือก", "Clear")}</button>}
+        <label className="ml-auto inline-flex items-center gap-1 text-slate-600"><input type="checkbox" checked={onlyDiff} onChange={(e) => setOnlyDiff(e.target.checked)} />{t("โชว์เฉพาะแถวที่ไม่ตรง", "Only rows that differ")}</label>
+      </div>
+      {aspect === "variant_images" && (lookBusy || looks == null) && <div className="text-[11px] text-slate-500">{t("กำลังเทียบหน้าตารูปทั้ง 2 ฝั่ง…", "Comparing images on both sides…")}</div>}
       <div className="overflow-x-auto">
         <table className="w-full min-w-[30rem] text-left text-xs">
           <thead className="text-[11px] text-slate-500">
-            <tr><th className="px-1.5 py-1">SKU</th><th className="px-1.5 py-1">บน {shopName} ตอนนี้</th><th className="px-1.5 py-1">หลังส่ง (ตามระบบ)</th></tr>
+            <tr><th className="px-1.5 py-1">SKU</th><th className="px-1.5 py-1">{t(`บน ${shopName} ตอนนี้`, `On ${shopName} now`)}</th><th className="px-1.5 py-1">{t("ในระบบ (ส่งขึ้นร้าน)", "System (send to shop)")}</th></tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {rows.map((r) => (
-              <tr key={r.code} className="align-middle">
-                <td className="px-1.5 py-1.5 font-mono text-[11px] text-slate-600">{r.code}</td>
-                <td className="px-1.5 py-1.5">
-                  {r.shop ? (
-                    <div className="flex items-center gap-2">
-                      {thumb(r.shop.image, r.imageMissing)}
+            {shown.map((r) => {
+              const p = pick[aspect][r.code];
+              const lk = lookOf(r);
+              const iDiff = imgDiff(r);
+              const kept = keptOf(r, aspect);
+              const canS = !!r.shop && canShop[aspect] && !disabled, canY = !!r.shop && canSys[aspect] && !disabled;
+              return (
+                <tr key={r.code} className="align-middle">
+                  <td className="px-1.5 py-1.5 font-mono text-[11px] text-slate-600">
+                    {r.code}
+                    {kept && <div className="mt-0.5 flex items-center gap-1 font-sans text-[10px] text-emerald-700">{t("ใช้ของร้าน (จำไว้)", "Keeping shop")}{onUnkeep && <button type="button" disabled={!!busyKey} onClick={() => onUnkeep(aspect, r.code)} className="text-slate-500 underline disabled:opacity-50">{busyKey === `uk-${aspect}-${r.code}` ? "…" : t("เลิกจำ", "undo")}</button>}</div>}
+                  </td>
+                  <td className="px-1.5 py-1">
+                    {r.shop ? (
+                      <button type="button" disabled={!canS} onClick={() => onPick(aspect, [r.code], "shop")} className={cellCls(p === "shop", "shop", canS)} aria-pressed={p === "shop"}>
+                        {thumb(r.shop.image, iDiff)}
+                        <div className="min-w-0">
+                          <div className={r.nameDiff ? "rounded bg-rose-50 px-1 text-rose-800" : "text-slate-700"}>{r.shop.label || "—"}</div>
+                          <div className={`flex flex-wrap items-center gap-1 ${r.priceDiff ? "text-rose-700" : "text-slate-500"}`}>
+                            <span className={r.priceDiff ? "rounded bg-rose-50 px-1" : ""}>{priceCell(r.shop)}</span>
+                            {lk === "diff" && <span className="rounded bg-orange-100 px-1 text-[10px] text-orange-800">{t("รูปต่าง", "Image differs")}</span>}
+                            {r.imageMissing && <span className="rounded bg-orange-100 px-1 text-[10px] text-orange-800">{t("ไม่มีรูป", "No image")}</span>}
+                            {lk === "unknown" && aspect === "variant_images" && <span className="rounded bg-slate-100 px-1 text-[10px] text-slate-500">{t("เทียบไม่ได้", "Can't compare")}</span>}
+                          </div>
+                          {p === "shop" && <div className="text-[10px] font-medium text-emerald-700"><Icon name="done" /> {t("ใช้อันนี้", "Use this")}</div>}
+                        </div>
+                      </button>
+                    ) : <span className="text-[11px] text-slate-400">{t("ไม่มีตัวเลือกนี้บนร้าน", "Not on the shop")}</span>}
+                  </td>
+                  <td className="px-1.5 py-1">
+                    <button type="button" disabled={!canY} onClick={() => onPick(aspect, [r.code], "sys")} className={cellCls(p === "sys", "sys", canY)} aria-pressed={p === "sys"}>
+                      {thumb(r.sys.image, false)}
                       <div className="min-w-0">
-                        <div className={r.nameDiff ? "rounded bg-rose-50 px-1 text-rose-800 line-through decoration-rose-300" : "text-slate-700"}>{r.shop.label || "—"}</div>
-                        <div className={r.priceDiff ? "rounded bg-rose-50 px-1 text-rose-800" : "text-slate-500"}>{priceCell(r.shop)}</div>
+                        <div className={r.nameDiff ? "rounded bg-emerald-50 px-1 text-emerald-800" : "text-slate-700"}>{r.sys.label}</div>
+                        <div className={r.priceDiff ? "rounded bg-emerald-50 px-1 text-emerald-800" : "text-slate-500"}>{priceCell(r.sys)}</div>
+                        {p === "sys" && <div className="text-[10px] font-medium text-violet-700"><Icon name="done" /> {t("ส่งอันนี้ขึ้นร้าน", "Send this")}</div>}
                       </div>
-                    </div>
-                  ) : <span className="text-[11px] text-slate-400">ไม่มีตัวเลือกนี้บนร้าน</span>}
-                </td>
-                <td className="px-1.5 py-1.5">
-                  <div className="flex items-center gap-2">
-                    {thumb(r.sys.image)}
-                    <div className="min-w-0">
-                      <div className={r.nameDiff ? "rounded bg-emerald-50 px-1 text-emerald-800" : "text-slate-700"}>{r.sys.label}</div>
-                      <div className={r.priceDiff ? "rounded bg-emerald-50 px-1 text-emerald-800" : "text-slate-500"}>{priceCell(r.sys)}</div>
-                    </div>
-                  </div>
-                </td>
-              </tr>
-            ))}
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+            {!shown.length && <tr><td colSpan={3} className="px-2 py-3 text-center text-[11px] text-slate-500">{t(`${LABEL[aspect]}ตรงทุกแถว — เอาติ๊ก “โชว์เฉพาะแถวที่ไม่ตรง” ออกเพื่อดูทั้งหมด`, `${LABEL[aspect]} matches on every row — untick “Only rows that differ” to see all`)}</td></tr>}
           </tbody>
         </table>
       </div>
-      <div className="mt-1 text-[11px] text-slate-500">แดง = จะหาย/เปลี่ยน · เขียว = หลังส่ง · กรอบส้ม = ตัวเลือกบนร้านยังไม่มีรูป · กดรูปเพื่อดูใหญ่ · ส่งแยกเรื่องได้ที่แถว "ชื่อตัวเลือก" "รูปตัวเลือก" "ราคา"</div>
+      {extra?.(aspect)}
+      {!canSys[aspect] && <p className="text-[11px] text-amber-700">{t(`ร้านนี้ส่ง${LABEL[aspect]}จากระบบไม่ได้ตอนนี้ — เลือก “ใช้ของร้าน” หรือดูเหตุผลที่แถวเรื่องด้านบน`, `This shop can't take ${LABEL[aspect]} from the system now — pick “shop” or see the reason above`)}</p>}
+      <div className="text-[11px] text-slate-500">{t("กดช่องฝั่งไหน = ใช้อันนั้น (กดซ้ำ = ยกเลิก · ยังไม่เลือก = ไม่ทำอะไร) · กรอบส้ม = รูปต่างกัน · กดรูปเพื่อดูใหญ่", "Click a side to use it (click again to clear · no pick = nothing happens) · orange frame = images differ · click an image to enlarge")}</div>
       <ImageLightbox images={pics} index={idx} onClose={() => setIdx(-1)} onIndex={setIdx} />
     </div>
   );

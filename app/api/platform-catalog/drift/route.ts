@@ -16,6 +16,13 @@
  *  POST { action:"ignore"|"unignore", listing_id, key }   → "ข้าม (ถือว่าตรง)" / เลิกข้าม (จำใน raw.sys_sync.ignore · ฝั่งใดเปลี่ยน = เตือนใหม่) { check }
  *  POST { action:"adopt_options", listing_id, codes, central } → ชื่อตัวเลือกบนร้าน → ระบบ (ร่างของร้านนี้ · central = Color Th ของ SKU กลาง ต้องมี products.edit) { before, changed, warnings, check }
  *  POST { action:"adopt_options_undo", listing_id, before } → ย้อน (products.edit) { check }   — เจ้าของเลือก 2026-11-24 หน้าอัปเดตให้ตรง ข้อ 1, 2, 5
+ *  ── เลือกฝั่งทีละแถว (เจ้าของเลือก 2026-12-14 ข้อ 1-6) ──
+ *  POST build … + only { price?|options?|variant_images?: รหัสที่ส่ง } → ส่งเฉพาะแถวที่เลือก "ใช้ของระบบ"
+ *  POST { action:"keep_rows", listing_id, key, codes, on } → จำ/เลิกจำ "ใช้ของร้าน" ทีละแถว (ไม่แตะร้าน/ระบบ) { before, check }   (products.platforms.edit)
+ *  POST { action:"keep_rows_undo", listing_id, key, before } → ย้อนค่าที่จำไว้เดิมทั้งเรื่อง { check }
+ *  POST { action:"adopt_prices", listing_id, codes } → ราคาบนร้าน → ราคาของร้านนี้ในร่าง (Shopee/Lazada) { before, changed, check } (products.platforms.edit)
+ *  POST { action:"adopt_prices_undo", listing_id, before } → ย้อน { check }
+ *  POST { action:"image_look", listing_id } → เทียบหน้าตารูปตัวเลือกทีละรหัส { looks: { CODE: same|diff|unknown } } (products.platforms.view · ไม่แตะอะไร)
  * ไม่แตะสต๊อก
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -23,6 +30,8 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { guardApi } from "@/lib/api-auth";
 import { DRIFT_KEYS, type DriftKey } from "@/lib/platform-listing-drift";
+import { adoptShopPrices, driftImageLooks, setDriftRowKeep, undoAdoptShopPrices, undoDriftRowKeep } from "@/lib/platform-listing-drift-server";
+import { ROW_KEEP_KEYS, type DriftRowOnly, type RowKeepKey } from "@/lib/platform-listing-drift";
 import { adoptShopOptions, adoptShopValue, buildDriftCalls, checkListingDrift, driftListingsOfParent, listingSysVariants, loadStoredDrift, markDriftSent, replaceWordsInDraft, setDriftIgnore, undoAdopt, undoAdoptShopOptions, type OptAdoptBefore } from "@/lib/platform-listing-drift-server";
 
 export const dynamic = "force-dynamic";
@@ -52,11 +61,11 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
 }
 
 export async function POST(request: NextRequest): Promise<NextResponse> {
-  let body: { action?: string; listing_id?: string; parent_sku_id?: string; keys?: unknown; key?: string; before?: unknown; codes?: unknown; central?: unknown };
+  let body: { action?: string; listing_id?: string; parent_sku_id?: string; keys?: unknown; key?: string; before?: unknown; codes?: unknown; central?: unknown; on?: unknown; only?: unknown };
   try { body = await request.json(); } catch { return json({ error: "invalid JSON" }, 400); }
   const action = String(body.action ?? "");
-  const EDIT_ACTIONS = ["adopt", "adopt_undo", "ignore", "unignore", "adopt_options", "adopt_options_undo", "replace_words"];
-  const perm = action === "recheck" ? "products.platforms.view" : EDIT_ACTIONS.includes(action) ? "products.platforms.edit" : "products.platforms.publish";
+  const EDIT_ACTIONS = ["adopt", "adopt_undo", "ignore", "unignore", "adopt_options", "adopt_options_undo", "replace_words", "keep_rows", "keep_rows_undo", "adopt_prices", "adopt_prices_undo"];
+  const perm = action === "recheck" || action === "image_look" ? "products.platforms.view" : EDIT_ACTIONS.includes(action) ? "products.platforms.edit" : "products.platforms.publish";
   const denied = await guardApi(request, perm); if (denied) return denied;
   // แก้ชื่อสีที่ SKU กลาง (ทุกร้านเปลี่ยนตาม) = ต้องมีสิทธิ์แก้สินค้าด้วย
   const central = body.central === true;
@@ -115,9 +124,46 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     if (!r.ok) return json({ error: r.error }, r.status);
     return json({ check: r.check.ok ? r.check : null, error: null });
   }
+  const codesOf = (v: unknown) => (Array.isArray(v) ? v.map((x) => String(x ?? "").trim()).filter(Boolean) : []);
+  const rowKey = ROW_KEEP_KEYS.includes(String(body.key) as RowKeepKey) ? (String(body.key) as RowKeepKey) : null;
+  if (action === "keep_rows") {
+    const codes = codesOf(body.codes);
+    if (!rowKey || !codes.length) return json({ error: "เลือกแถวก่อน" }, 400);
+    const r = await setDriftRowKeep(admin, listingId, rowKey, codes, body.on !== false, userId);
+    if (!r.ok) return json({ error: r.error }, r.status);
+    return json({ before: r.before, check: r.check.ok ? r.check : null, error: null });
+  }
+  if (action === "keep_rows_undo") {
+    if (!rowKey) return json({ error: "ไม่รู้จักเรื่องนี้" }, 400);
+    const b = body.before && typeof body.before === "object" ? (body.before as Record<string, { sig: string; at: string | null }>) : null;
+    const r = await undoDriftRowKeep(admin, listingId, rowKey, b, userId);
+    if (!r.ok) return json({ error: r.error }, r.status);
+    return json({ check: r.check.ok ? r.check : null, error: null });
+  }
+  if (action === "adopt_prices") {
+    const codes = codesOf(body.codes);
+    if (!codes.length) return json({ error: "เลือกแถวก่อน" }, 400);
+    const r = await adoptShopPrices(admin, listingId, codes, userId);
+    if (!r.ok) return json({ error: r.error }, r.status);
+    const { check, ...rest } = r;
+    return json({ ...rest, check: check.ok ? check : null, error: null });
+  }
+  if (action === "adopt_prices_undo") {
+    const b = body.before && typeof body.before === "object" ? (body.before as { key?: unknown; prices?: unknown }) : null;
+    if (!b || typeof b.key !== "string") return json({ error: "ไม่มีค่าเดิมให้ย้อน" }, 400);
+    const r = await undoAdoptShopPrices(admin, listingId, { key: b.key, prices: b.prices ?? null }, userId);
+    if (!r.ok) return json({ error: r.error }, r.status);
+    return json({ check: r.check.ok ? r.check : null, error: null });
+  }
+  if (action === "image_look") {
+    const r = await driftImageLooks(admin, listingId, userId);
+    return r.ok ? json({ looks: r.looks, error: null }) : json({ looks: null, error: r.error }, r.status);
+  }
   if (action === "build") {
     if (!keys.length) return json({ error: "เลือกเรื่องที่จะส่งก่อน" }, 400);
-    const r = await buildDriftCalls(admin, listingId, keys, userId);
+    const o = body.only && typeof body.only === "object" ? (body.only as Record<string, unknown>) : null;
+    const only: DriftRowOnly | null = o ? Object.fromEntries(ROW_KEEP_KEYS.filter((k) => Array.isArray(o[k])).map((k) => [k, codesOf(o[k])])) : null;
+    const r = await buildDriftCalls(admin, listingId, keys, userId, only);
     return r.ok ? json({ ...r, error: null }) : json({ error: r.error }, r.status);
   }
   if (action === "mark") {

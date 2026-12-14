@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  compareAll, compareDescImages, compareDescription, compareImages, compareTitle, compareVariantImages, variantTable, compareOptions, comparePrice, descImages, descLines, driftBadgeText, driftIssues, lineDiff, listSig, looksHtml, normText, plainText,
+  compareAll, compareDescImages, compareDescription, compareImages, compareTitle, compareVariantImages, variantTable, compareOptions, comparePrice, descImages, descLines, driftBadgeText, driftIssues, rowKeepSig, lineDiff, listSig, looksHtml, normText, plainText,
   type ShopValues, type SystemValues,
 } from "@/lib/platform-listing-drift";
 
@@ -250,5 +250,29 @@ describe("ข้าม (ถือว่าตรง) + ชุดรูปหล�
     expect(driftValueSig("description", sys, { ...shop, description: "<p>ขนาด  10 x 20\ncm.</p>" })).toBe(driftValueSig("description", sys, shop));
     expect(driftValueSig("description", sys, { ...shop, description: "ขนาด 11 x 20 cm." })).not.toBe(driftValueSig("description", sys, shop));
     expect(driftValueSig("title", sys, shop)).not.toBe(driftValueSig("description", sys, shop));
+  });
+});
+
+describe("เลือกใช้ของร้านทีละแถว (2026-12-14)", () => {
+  const s = sys({ variants: [{ code: "LY22-BK", values: ["ดำ"], price: 189 }, { code: "LY22-CR", values: ["ครีม"], price: 229 }] });
+  const h = shop({ variants: [{ code: "LY22-BK", label: "สี: ดำ", price: 179 }, { code: "LY22-CR", label: "สี: ครีม", price: 239 }] });
+  const keepOf = (code: string) => ({ keep: { price: { [code]: { sig: rowKeepSig("price", s.variants.find((v) => v.code === code), h.variants.find((v) => v.code === code)), at: null } } } });
+  const price = (sync: Parameters<typeof compareAll>[2]) => compareAll(s, h, sync).find((i) => i.key === "price")!;
+
+  it("จำไว้ 1 แถว = เหลือไม่ตรงแค่แถวอื่น", () => {
+    const p = price(keepOf("LY22-BK"));
+    expect(p.state).toBe("diff");
+    expect(p.rows?.map((r) => r.label)).toEqual(["LY22-CR"]);
+    expect(p.kept).toEqual(["LY22-BK"]);
+    expect(compareAll(s, h, keepOf("LY22-BK")).find((i) => i.key === "options")!.table!.find((r) => r.code === "LY22-BK")!.kept?.price).toBe(true);
+  });
+  it("จำครบทุกแถว = ถือว่าตรง", () => {
+    const both = { keep: { price: { ...keepOf("LY22-BK").keep.price, ...keepOf("LY22-CR").keep.price } } };
+    expect(price(both).state).toBe("same");
+  });
+  it("ราคาบนร้านเปลี่ยนหลังจำ = เตือนใหม่", () => {
+    const h2 = shop({ variants: [{ code: "LY22-BK", label: "สี: ดำ", price: 169 }, { code: "LY22-CR", label: "สี: ครีม", price: 229 }] });
+    const p = compareAll(s, h2, keepOf("LY22-BK")).find((i) => i.key === "price")!;
+    expect(p.rows?.map((r) => r.label)).toEqual(["LY22-BK"]);
   });
 });

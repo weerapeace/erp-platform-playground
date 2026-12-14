@@ -45,12 +45,16 @@ export type DriftItem = {
   table?: VariantTableRow[];
   /** กด "ข้าม (ถือว่าตรง)" ไว้ — state เป็น same จนกว่าฝั่งใดเปลี่ยน (2026-11-24) */
   ignored?: boolean;
+  /** รหัสตัวเลือกที่เลือก "ใช้ของร้าน" ไว้ (จำทีละแถว · 2026-12-14) — ไม่นับว่าไม่ตรงจนกว่าฝั่งใดเปลี่ยน */
+  kept?: string[];
 };
 export type VariantTableRow = {
   code: string;
   shop: { label: string; image: string | null; price: number | null; pay?: number | null; special?: number | null } | null;
   sys: { label: string; image: string | null; price: number | null; pay?: number | null; special?: number | null };
   nameDiff: boolean; priceDiff: boolean; imageMissing: boolean;
+  /** เลือก "ใช้ของร้าน" ไว้ทีละแถว (2026-12-14) */
+  kept?: { name?: boolean; price?: boolean; image?: boolean };
 };
 
 // ───────── ค่ากลาง 2 ฝั่ง ─────────
@@ -90,7 +94,17 @@ export type SysSync = {
    * ฝั่งร้านหรือระบบเปลี่ยน = ลายเซ็นไม่ตรง = เตือนใหม่เอง · ลบ = เลิกข้าม
    */
   ignore?: Record<string, { sig: string; at: string | null; by?: string | null }>;
+  /**
+   * "ใช้ของร้าน" ทีละแถว (เจ้าของเลือก 2026-12-14 ข้อ 5) — keep[เรื่อง][รหัส] = ลายเซ็นค่า 2 ฝั่งของแถวนั้นตอนเลือก (rowKeepSig)
+   * ฝั่งร้านหรือระบบของแถวนั้นเปลี่ยน = เตือนใหม่เอง · ลบ = เลิกจำ
+   */
+  keep?: Partial<Record<RowKeepKey, Record<string, { sig: string; at: string | null; by?: string | null }>>>;
 };
+/** เรื่องที่เลือกฝั่งได้ทีละแถว (หน้าอัปเดตให้ตรง · 2026-12-14) */
+export type RowKeepKey = "price" | "options" | "variant_images";
+export const ROW_KEEP_KEYS: readonly RowKeepKey[] = ["price", "options", "variant_images"];
+/** เลือกส่งเฉพาะบางแถว: เรื่อง → รหัสที่ส่ง (ตัวพิมพ์ใหญ่) · ไม่มีเรื่องนั้น = ส่งทุกแถว */
+export type DriftRowOnly = Partial<Record<RowKeepKey, string[]>>;
 
 // ───────── ตัวช่วย ─────────
 const ENT: Record<string, string> = { nbsp: " ", amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", "#39": "'" };
@@ -284,9 +298,10 @@ export function compareVariantImages(sys: SystemValues, shop: ShopValues, sync: 
 }
 
 /** ตารางตัวเลือก รูป · สี · ราคา 2 ฝั่ง (เรียงตามระบบ) — แสดงใต้เรื่อง "ชื่อตัวเลือก" */
-export function variantTable(sys: SystemValues, shop: ShopValues): VariantTableRow[] {
+export function variantTable(sys: SystemValues, shop: ShopValues, sync?: SysSync | null): VariantTableRow[] {
   const bad = new Set(optionRows(sys, shop).map((r) => r.label));
   const badPrice = new Set(priceRows(sys, shop).map((r) => r.label));
+  const kp = keptCodes("price", sys, shop, sync), kn = keptCodes("options", sys, shop, sync), ki = keptCodes("variant_images", sys, shop, sync);
   return sys.variants.map((v) => {
     const sv = shopVariantOf(shop.variants, v.code);
     return {
@@ -294,6 +309,7 @@ export function variantTable(sys: SystemValues, shop: ShopValues): VariantTableR
       shop: sv ? { label: sv.values?.length ? sv.values.join(" · ") : sv.label, image: sv.image ?? null, price: sv.price, pay: sv.pay, special: sv.special } : null,
       sys: { label: v.values.filter((x) => x.trim()).join(" · ") || v.code, image: v.image ? refImageUrl(v.image, 200) : null, price: v.price, pay: v.pay, special: v.special },
       nameDiff: bad.has(v.code), priceDiff: badPrice.has(v.code), imageMissing: !!v.image && !!sv && !sv.image,
+      ...(kp.size || kn.size || ki.size ? { kept: { price: kp.has(normCode(v.code)), name: kn.has(normCode(v.code)), image: ki.has(normCode(v.code)) } } : {}),
     };
   });
 }
@@ -315,14 +331,47 @@ export function compareAttrs(sys: SystemValues, shop: ShopValues): Omit<DriftIte
   return rows.length ? { ...base, state: "diff", summary: `ข้อมูลจำเพาะไม่ตรง ${rows.length} ช่อง`, rows } : { ...base, state: "same", summary: "ข้อมูลจำเพาะตรง" };
 }
 
+/** ลายเซ็นค่า 2 ฝั่งของ 1 แถว (ไว้จำ "ใช้ของร้าน") — ค่าของเรื่องนั้นฝั่งใดเปลี่ยน = ลายเซ็นเปลี่ยน */
+export function rowKeepSig(key: RowKeepKey, sysV: SysVariant | null | undefined, shopV: ShopVariant | null | undefined): string {
+  const n = (x: number | null | undefined) => (x == null ? "" : String(Math.round(x * 100) / 100));
+  const parts = key === "price" ? [n(shopV?.price), n(shopV?.special), n(shopV?.pay), n(sysV?.price), n(sysV?.special), n(sysV?.pay)]
+    : key === "options" ? [(shopV?.values?.length ? shopV.values.map(normVal).join("/") : normVal(shopV?.label ?? "")), (sysV?.values ?? []).map(normVal).join("/")]
+    : [String(shopV?.image ?? ""), String(sysV?.image ?? "")];
+  return listSig([key, ...parts]);
+}
+/** รหัสที่จำ "ใช้ของร้าน" ไว้ และค่ายังเหมือนตอนเลือก */
+export function keptCodes(key: RowKeepKey, sys: SystemValues, shop: ShopValues, sync: SysSync | null | undefined): Set<string> {
+  const out = new Set<string>();
+  const m = sync?.keep?.[key];
+  if (!m) return out;
+  for (const v of sys.variants) {
+    const k = normCode(v.code);
+    const rec = m[k];
+    if (rec && rec.sig === rowKeepSig(key, v, shopVariantOf(shop.variants, v.code))) out.add(k);
+  }
+  return out;
+}
+/** ตัดแถวที่จำ "ใช้ของร้าน" ไว้ออกจากเรื่องที่ไม่ตรง · ไม่เหลือ = ถือว่าตรง */
+function applyRowKeep<T extends Omit<DriftItem, "sendable" | "cannot">>(it: T, sys: SystemValues, shop: ShopValues, sync: SysSync | null | undefined): T {
+  if (!(ROW_KEEP_KEYS as readonly string[]).includes(it.key)) return it;
+  const kept = keptCodes(it.key as RowKeepKey, sys, shop, sync);
+  if (!kept.size) return it;
+  const out = { ...it, kept: [...kept] };
+  if (!it.rows?.length || it.state !== "diff") return out;
+  const rows = it.rows.filter((r) => !kept.has(normCode(r.label)));
+  if (rows.length === it.rows.length) return out;
+  if (rows.length) return { ...out, rows, summary: `${it.key === "price" ? "ราคาไม่ตรง" : it.key === "options" ? "ชื่อตัวเลือกไม่ตรง" : "ตัวเลือกบนร้านไม่มีรูป"} ${rows.length}`, before: rows[0].before, after: rows[0].after };
+  return { ...out, rows: undefined, state: "same", summary: `ตรง (ใช้ของร้าน ${it.rows.length} แถว)`, note: "เลือก “ใช้ของร้าน” ไว้ทีละแถว · ถ้าบนร้านหรือในระบบเปลี่ยนอีกจะเตือนใหม่" };
+}
+
 export function compareAll(sys: SystemValues, shop: ShopValues, sync: SysSync | null | undefined): Omit<DriftItem, "sendable" | "cannot">[] {
   const options = compareOptions(sys, shop);
   const items = [
     compareTitle(sys, shop), compareImages(sys, shop, sync), compareDescription(sys, shop), compareDescImages(sys, shop, sync),
-    { ...options, table: variantTable(sys, shop) }, compareVariantImages(sys, shop, sync), comparePrice(sys, shop),
+    { ...options, table: variantTable(sys, shop, sync) }, compareVariantImages(sys, shop, sync), comparePrice(sys, shop),
     ...(sys.attrs ? [compareAttrs(sys, shop)] : []),
   ];
-  return items.map((it) => applyDriftIgnore(it, sys, shop, sync));
+  return items.map((it) => applyDriftIgnore(applyRowKeep(it, sys, shop, sync), sys, shop, sync));
 }
 
 /**
