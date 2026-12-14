@@ -4,18 +4,21 @@
  *   อ่านได้: .ai (บันทึกแบบ PDF Compatible · .ai รุ่นเก่าแปลงผ่าน Ghostscript ให้เอง) · .eps · .pdf (ทุกหน้า สูงสุด 10) · .dxf (AAMA/ASTM จาก CLO3D หรือเส้นล้วน) · .svg
  *     .eps / .ai รุ่นเก่า → lib/eps-convert (Ghostscript ในเบราว์เซอร์ · โหลด ~16MB ครั้งแรก) → PDF → ทางเดียวกับ .pdf
  *     .ai/.pdf → lib/pdf-to-svg (MuPDF · โหลดตอนใช้) → lib/pattern-shape parseSvgShapes (ได้รูปปิด + เส้นเปิด) · .dxf → lib/pattern-dxf-import
- *   ภาพไฟล์ทั้งแผ่น: กดที่ชิ้นเพื่อเลือก/เอาออก · ลากกรอบ (เมาส์) = เลือก/เอาออกหลายชิ้น · Ctrl+ลูกกลิ้ง/ถ่างนิ้ว/ปุ่ม = ซูม (useCanvasZoom)
+ *   ภาพไฟล์ทั้งแผ่น: กดที่ชิ้นเพื่อเลือก/เอาออก · ลากกรอบ (เมาส์ · เริ่มจากพื้นว่างรอบภาพก็ได้) = เลือก/เอาออกหลายชิ้น
+ *     พื้นที่งาน = ของกลาง WorkStage (2026-12-14): Ctrl+ลูกกลิ้ง/ถ่างนิ้ว ซูม · Space ค้าง/ปุ่มกลางเมาส์/ปุ่มมือ ลากเลื่อน · Ctrl+0 พอดี · แผนที่ย่อ · จำซูมต่อคน ("fabric-lay-import")
  *   รูปที่อยู่ในชิ้นที่เลือก (ช่องสอดหู · รูหมุด) = รูเจาะของชิ้นนั้นให้เอง · เส้นเปิดในชิ้น (เส้นพับ/เส้นกลาง) = เส้นใน (piece.inner)
  *   ชิ้นซ้อนกัน (เจ้าของขอ 2026-12-10): ป้าย "ซ้อน" บนภาพ · กดตรงที่ซ้อน = ป๊อปเลือก รวมเป็นชิ้นเดียว (เส้นนอกรวม · unionPolys) / ชิ้นเหมือนกัน → 1 ชิ้น ×จำนวน (sameOutline)
  *     / เลือกทีละชิ้น · "ย้อนการรวม" กู้กลับได้ · ชิ้นเล็กในชิ้นใหญ่ (กดที่รู) เลือกได้ว่าเป็น รูเจาะ / เส้นใน / ชิ้นแยก
  *   ขนาดอ่านจากไฟล์ (1:1) · ปรับ % ทั้งไฟล์ · "วัดเส้นจริง 1 ชิ้น" · แก้ทีละชิ้น · ชื่อชิ้นเลือก/พิมพ์ · ส่วนของกระเป๋าเดาจากชื่อแล้วจากรูปทรง
  * ใช้ที่: components/fabric-lay/pattern-editor (ปุ่ม "โยนไฟล์") · components/pattern-studio/import-file-modal (ปุ่ม "นำเข้าไฟล์" ในเครื่องมือวาดชิ้น)
  */
-import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentProps, type HTMLAttributes, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 import { ERPModal } from "@/components/modal";
 import { ErrorState, LoadingState } from "@/components/state-views";
 import { Icon } from "@/components/icon";
-import { useCanvasZoom } from "@/components/block-print/use-zoom";
+import { useT } from "@/components/i18n";
+import { WorkStage, useWorkStage, type WorkStageState } from "@/components/work-stage";
+import { overflows } from "@/lib/work-stage";
 import {
   LAY_PARTS, MAX_COUNT, PIECE_NAMES, guessPartFromName, newId, partFromShapeType, partLabel, pointInPoly, polyArea, polyBoxOf, polysOverlap, sameOutline, scalePctFromMeasure, scalePiece, unionPolys,
   type LayPart, type LayPiece,
@@ -173,6 +176,7 @@ export function PatternImportModal({ file, sizeLabel, takenBodies, room, onClose
   /** เพิ่มได้อีกกี่ชิ้น (เพดานต่อแบบตัด) */ room: number;
   onClose: () => void; onImport: (ps: LayPiece[]) => void;
 }) {
+  const t = useT();
   const [data, setData] = useState<Data | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [sel, setSel] = useState<Set<string>>(new Set());
@@ -182,9 +186,7 @@ export function PatternImportModal({ file, sizeLabel, takenBodies, room, onClose
   const [refRow, setRefRow] = useState("");
   const [realW, setRealW] = useState("");
   const [hover, setHover] = useState<string | null>(null);
-  const boxRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
-  const { zoom, zoomTo, step } = useCanvasZoom(boxRef, 1, !!data);
   const drag = useRef<{ x: number; y: number; sx: number; sy: number; id: string | null; hole: string | null } | null>(null);
   const [rect, setRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -206,13 +208,19 @@ export function PatternImportModal({ file, sizeLabel, takenBodies, room, onClose
   };
   useEffect(() => {
     if (!file) return;
-    setPct("100"); setAllow("1"); setRealW(""); zoomTo(1);
+    setPct("100"); setAllow("1"); setRealW("");   // ซูม: พื้นที่งานเปิดใหม่ทุกไฟล์ (ใช้ระดับที่จำไว้ต่อคน)
     void load(file, null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [file]);
 
   const rows = useMemo(() => (data ? piecesOf(data, sel, asInner) : []), [data, sel, asInner]);
   const pairs = useMemo(() => (data ? overlapPairs(data.items) : []), [data]);
+  /** ภาพย่อในแผนที่ย่อของพื้นที่งาน (เส้นนอกของทุกรูป · วาดครั้งเดียวต่อไฟล์) */
+  const mini = useMemo(() => data && (
+    <svg viewBox={`-1 -1 ${data.W + 2} ${data.H + 2}`} preserveAspectRatio="none" className="block h-full w-full">
+      {data.items.filter((it) => !it.frame).map((it) => <path key={it.id} d={polyD(it.poly)} fill="#e0e7ff" stroke="#64748b" strokeWidth={1} vectorEffect="non-scaling-stroke" />)}
+    </svg>
+  ), [data]);
   useEffect(() => { if (rows.length && !rows.some((r) => r.it.id === refRow)) setRefRow(rows[0].it.id); }, [rows, refRow]);
   const k = Math.max(0.01, (Number(pct) || 100) / 100);
   const isDxf = !!data?.dxf;
@@ -228,16 +236,18 @@ export function PatternImportModal({ file, sizeLabel, takenBodies, room, onClose
     const p = new DOMPoint(cx, cy).matrixTransform(m.inverse());
     return [p.x, p.y];
   };
-  const onDown = (e: RPointerEvent<SVGSVGElement>) => {
+  /** ผูกที่กล่องเลื่อนของพื้นที่งาน (ไม่ใช่ที่ภาพ) → ลากกรอบเริ่มจากพื้นว่างรอบภาพได้เหมือนเดิม · canPan = งานล้นจอ → ลากพื้นหลัง = เลื่อนงาน (WorkStage ทำเอง) */
+  const onDown = (e: RPointerEvent<Element>, canPan: boolean) => {
     if (e.button !== 0) return;
-    const t = e.target as Element;
-    const id = t.closest("[data-id]")?.getAttribute("data-id") ?? null;
-    const hole = t.closest("[data-hole]")?.getAttribute("data-hole") ?? null;
+    const el = e.target as Element;
+    if (canPan && !el.closest("svg")) return;
+    const id = el.closest("[data-id]")?.getAttribute("data-id") ?? null;
+    const hole = el.closest("[data-hole]")?.getAttribute("data-hole") ?? null;
     const [x, y] = toWorld(e.clientX, e.clientY);
     drag.current = { x, y, sx: e.clientX, sy: e.clientY, id, hole };
     if (e.pointerType === "mouse") (e.currentTarget as Element).setPointerCapture(e.pointerId);
   };
-  const onMove = (e: RPointerEvent<SVGSVGElement>) => {
+  const onMove = (e: RPointerEvent<Element>) => {
     const d = drag.current;
     if (!d || e.pointerType !== "mouse") return;
     if (Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 5 && !rect) return;
@@ -382,9 +392,13 @@ export function PatternImportModal({ file, sizeLabel, takenBodies, room, onClose
           <div className="grid gap-3 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
             {/* ภาพไฟล์ */}
             <div className="relative" ref={wrapRef}>
-              <div ref={boxRef} className="h-[44vh] overflow-auto rounded-lg border border-slate-200 bg-slate-50 lg:h-[58vh]">
-                <svg ref={svgRef} viewBox={`${-1} ${-1} ${data.W + 2} ${data.H + 2}`} style={{ width: `${zoom * 100}%`, height: zoom === 1 ? "100%" : "auto", touchAction: "pan-x pan-y pinch-zoom" }}
-                  className="block select-none" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={() => { drag.current = null; setRect(null); }} role="img" aria-label="ภาพแพทเทิร์นในไฟล์">
+              {/* พื้นที่งานกลาง (WorkStage): ซูม · เลื่อน · แผนที่ย่อ — กด/ลากกรอบผูกที่กล่องเลื่อน (เริ่มจากพื้นว่างได้) */}
+              <SheetStage className="h-[44vh] rounded-lg border border-slate-200 lg:h-[58vh]" viewportClassName="bg-slate-50" minimap={mini}
+                opts={{ prefKey: "fabric-lay-import", content: { w: data.W + 2, h: data.H + 2 }, pad: 10 }}
+                viewportProps={(ws) => ({ onPointerDown: (e) => onDown(e, overflows(ws.geom, ws.vp)), onPointerMove: onMove, onPointerUp: onUp, onPointerCancel: () => { drag.current = null; setRect(null); } })}>
+                {(ws) => (
+                <svg ref={svgRef} viewBox={`${-1} ${-1} ${data.W + 2} ${data.H + 2}`} width={(data.W + 2) * ws.scale} height={(data.H + 2) * ws.scale} style={{ touchAction: "pan-x pan-y pinch-zoom" }}
+                  className="block select-none" role="img" aria-label={t("ภาพแพทเทิร์นในไฟล์", "Pattern drawing in the file")}>
                   {drawOrder.map((it) => {
                     const on = sel.has(it.id), hole = holeIds.has(it.id), hv = hover === it.id;
                     if (it.frame) return <path key={it.id} d={polyD(it.poly)} fill="none" stroke="#cbd5e1" strokeWidth={sw} strokeDasharray={`${sw * 4} ${sw * 3}`} pointerEvents="none" />;
@@ -407,7 +421,8 @@ export function PatternImportModal({ file, sizeLabel, takenBodies, room, onClose
                   })}
                   {rect && <rect x={rect.x} y={rect.y} width={rect.w} height={rect.h} fill="#6366f122" stroke="#6366f1" strokeWidth={sw} strokeDasharray={`${sw * 3} ${sw * 2}`} pointerEvents="none" />}
                 </svg>
-              </div>
+                )}
+              </SheetStage>
               {pop && (() => {
                 const cls = "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-slate-50";
                 const left = Math.max(4, Math.min(pop.x, (wrapRef.current?.clientWidth ?? 300) - 244));
@@ -447,17 +462,13 @@ export function PatternImportModal({ file, sizeLabel, takenBodies, room, onClose
                   </div>
                 );
               })()}
-              <div className="absolute right-2 top-2 flex flex-col gap-1">
-                <button type="button" onClick={() => step(1)} aria-label="ซูมเข้า" className="h-8 w-8 rounded-lg border border-slate-200 bg-white text-slate-600 shadow-sm hover:bg-slate-50"><Icon name="plus" /></button>
-                <button type="button" onClick={() => step(-1)} aria-label="ซูมออก" className="h-8 w-8 rounded-lg border border-slate-200 bg-white text-slate-600 shadow-sm hover:bg-slate-50"><Icon name="minus" /></button>
-                <button type="button" onClick={() => zoomTo(1)} title="พอดีกรอบ" aria-label="พอดีกรอบ" className="h-8 w-8 rounded-lg border border-slate-200 bg-white text-[10px] text-slate-600 shadow-sm hover:bg-slate-50">{Math.round(zoom * 100)}%</button>
-              </div>
               <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-                <span>กดที่ชิ้น = เลือก/เอาออก · ลากกรอบ = หลายชิ้น · ตรงที่ "ซ้อน" กด = เลือก/รวมชิ้น · กดที่รู = รูเจาะ/เส้นใน/ชิ้นแยก · Ctrl+ลูกกลิ้ง / ถ่างนิ้ว = ซูม</span>
+                <span>{t("กดที่ชิ้น = เลือก/เอาออก · ลากกรอบ = หลายชิ้น · ตรงที่ \"ซ้อน\" กด = เลือก/รวมชิ้น · กดที่รู = รูเจาะ/เส้นใน/ชิ้นแยก · Ctrl+ลูกกลิ้ง / ถ่างนิ้ว = ซูม · Space ค้าง/ปุ่มกลางเมาส์ = ลากเลื่อน",
+                  "Click a piece = select/remove · drag a box = several pieces · click where it says \"overlap\" = pick/merge pieces · click a hole = hole/inner line/separate piece · Ctrl+wheel / pinch = zoom · hold Space / middle mouse = pan")}</span>
                 <span className="flex gap-2">
-                  {hist.length > 0 && <button type="button" onClick={undoMerge} className="inline-flex items-center gap-1 text-amber-700 hover:underline"><Icon name="history" size={12} /> ย้อนการรวม ({hist.length})</button>}
-                  <button type="button" onClick={() => setSel(new Set(data.items.filter((it) => isTop(it, data.items)).map((it) => it.id)))} className="text-indigo-700 hover:underline">เลือกชิ้นหลักทั้งหมด</button>
-                  <button type="button" onClick={() => setSel(new Set())} className="hover:underline">ล้าง</button>
+                  {hist.length > 0 && <button type="button" onClick={undoMerge} className="inline-flex items-center gap-1 text-amber-700 hover:underline"><Icon name="history" size={12} /> {t(`ย้อนการรวม (${hist.length})`, `Undo merge (${hist.length})`)}</button>}
+                  <button type="button" onClick={() => setSel(new Set(data.items.filter((it) => isTop(it, data.items)).map((it) => it.id)))} className="text-indigo-700 hover:underline">{t("เลือกชิ้นหลักทั้งหมด", "Select all main pieces")}</button>
+                  <button type="button" onClick={() => setSel(new Set())} className="hover:underline">{t("ล้าง", "Clear")}</button>
                 </span>
               </div>
             </div>
@@ -479,6 +490,15 @@ export function PatternImportModal({ file, sizeLabel, takenBodies, room, onClose
       )}
     </ERPModal>
   );
+}
+
+/** พื้นที่งานกลาง (WorkStage) ของภาพไฟล์ — แยกเป็นลูก เพราะ useWorkStage วัดกล่องตอน mount (ภาพโผล่หลังอ่านไฟล์เสร็จ · อยู่ในป๊อป)
+ *  viewportProps รับ ws → รู้ว่างานล้นจอไหม (ลากพื้นหลังตอนล้น = เลื่อนงาน ไม่ใช่ลากกรอบ) */
+function SheetStage({ opts, children, viewportProps, ...rest }: {
+  opts: Parameters<typeof useWorkStage>[0]; children: (ws: WorkStageState) => ReactNode; viewportProps?: (ws: WorkStageState) => HTMLAttributes<HTMLDivElement>;
+} & Omit<ComponentProps<typeof WorkStage>, "ws" | "children" | "viewportProps">) {
+  const ws = useWorkStage(opts);
+  return <WorkStage ws={ws} viewportProps={viewportProps?.(ws)} {...rest}>{children(ws)}</WorkStage>;
 }
 
 function RowView({ n, it, holes, inner, m, k, hl, onHover, onChange, onRemove }: {

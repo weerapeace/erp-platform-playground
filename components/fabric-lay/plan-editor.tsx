@@ -5,11 +5,12 @@
  *   กระเป๋าหลายใบต่อผืน (แบบตัดต่อสินค้า) · บอกใบไหนวางครบ/ขาดชิ้น · ล้นผ้า/ทับกัน/ทับส่วนที่ตัดไปแล้ว = เตือน
  *   ย้าย (ลาก/ลูกศร) · หมุน (90° / ทีละ 1° / ใส่องศา) · พลิก · ชิ้นคู่พลิกให้เอง · โน้ตต่อชิ้น
  *   หน้าตาตามดีไซน์ "รูป 1" (2026-12-08): เต็มจอ · แถบบน 4 ปุ่ม · ซ้าย 232px · แผงตั้งค่าชิ้นเป็นกล่องลอยลากย้ายได้ · แถบ ChatGPT ล่างพับได้
- *   ล็อกชิ้น (item.locked) · เต็มจอ FullscreenStage · ซูม useCanvasZoom · ย้อนกลับ/ทำซ้ำ · R/M/Delete/ลูกศร · บันทึก Ctrl+S
+ *   ล็อกชิ้น (item.locked) · เต็มจอ FullscreenStage · ย้อนกลับ/ทำซ้ำ · R/M/Delete/ลูกศร · บันทึก Ctrl+S
+ *   พื้นที่ผ้า = ของกลาง WorkStage (2026-12-14): ผ้าอยู่กับที่ · ซูม/เลื่อน/แผนที่ย่อ/ขนาดจริง 1:1 · ทั้งหน้าสูงพอดีจอ (useFillHeight) แผงซ้ายเลื่อนในตัวเอง
  *   JPEG สรุป (components/fabric-lay/summary-image) · คำสั่ง ChatGPT · พิมพ์ใบตัดผ้า · กด t("ตัดแล้ว", "Cut") = หักพื้นที่ออกจากผ้า (ยกเลิกได้)
  */
 import { useSaveShortcut } from "@/components/save-bar/use-save-shortcut";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import Link from "next/link";
 import { useToast } from "@/components/toast";
 import { usePermission } from "@/components/auth";
@@ -18,7 +19,8 @@ import { ConfirmDialog, ERPModal } from "@/components/modal";
 import { ErrorState, LoadingState } from "@/components/state-views";
 
 import { FullscreenStage, useFullscreenStage } from "@/components/fullscreen-stage";
-import { useCanvasZoom, zoomLabel } from "@/components/block-print/use-zoom";
+import { WorkStage, useFillHeight, useWorkStage, type WorkStageState } from "@/components/work-stage";
+import { useMediaQuery } from "@/lib/use-media-query";
 import {
   BAG_COLORS, MAX_RESULTS, type LayResult, DEFAULT_AI_STYLE, aiPrompt, withAutoNames, materialSummary, fillOf, hardwareOf, plainLetterMap, type LayFill, bagLetters, bagPieces, resolvePins, resolveRegions, viewsOf, bagStatus, sizeName, sizeTabs, findFreeSpot, layIssues, newId, newItem, normRot, partLabel, pieceLocal, placeAll, polyBoxOf, sizeLabel,
   type LayBag, type LayItem, type LayPiece, type LaySettings,
@@ -448,9 +450,8 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
 
   // ── ลากบนกระดาน ──
   const svgRef = useRef<SVGSVGElement>(null);
-  const boxRef = useRef<HTMLDivElement>(null);
   const fsStage = useFullscreenStage("fabric_lay_board_fullscreen", { phoneAlways: false });
-  const { zoom, zoomTo, step: zoomStep } = useCanvasZoom(boxRef, 1, !!doc);
+  const miniPlaced = useDeferredValue(placed);   // ภาพย่อในแผนที่ย่อ — วาดทีหลังกระดานหลัก ไม่หน่วงตอนลาก
   const drag = useRef<{ id: string; dx: number; dy: number; moved: boolean } | null>(null);
   const toCm = (e: React.PointerEvent): Pt | null => {
     const svg = svgRef.current; const m = svg?.getScreenCTM(); if (!svg || !m) return null;
@@ -509,19 +510,11 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
   // Ctrl+S = บันทึก (ของกลาง useSaveShortcut · พิมพ์อยู่ในช่องก็กดได้ · มีป๊อปเปิดทับ = ป๊อปได้บันทึกก่อน)
   useSaveShortcut(() => { void keyRef.current.save(); }, { enabled: dirty && !busy, active: canEdit });
 
-  // ── จัดหน้าเต็มจอ: สูง = จอ − ส่วนหัวของเชลล์ (วัดจริง) · กระดานพอดีกรอบ ──
+  // ── จัดหน้าเต็มจอ (แบบ A ของ WorkStage): ทั้งชุดสูง = จอ − ส่วนหัวของเชลล์ (หักแถบที่ลอยติดล่างจอให้เอง) · แผงซ้ายเลื่อนในตัวเอง ──
+  //   มือถือ (< md) = ไหลตามหน้าเหมือนเดิม (กระดานสูงขั้นต่ำ 360px) · เปิดเมื่อกระดานโผล่แล้ว (หลังโหลด) ให้วัดตำแหน่งได้จริง
   const rootRef = useRef<HTMLDivElement>(null);
-  const [rootTop, setRootTop] = useState(0);
-  useLayoutEffect(() => {
-    const m = () => { const el = rootRef.current; if (el) setRootTop(Math.max(0, Math.round(el.getBoundingClientRect().top + window.scrollY))); };
-    m(); window.addEventListener("resize", m); return () => window.removeEventListener("resize", m);
-  }, [!!doc]);
-  const [boxSize, setBoxSize] = useState<[number, number]>([0, 0]);
-  useEffect(() => {
-    const el = boxRef.current; if (!el) return;
-    const ro = new ResizeObserver(() => setBoxSize([el.clientWidth, el.clientHeight]));
-    ro.observe(el); return () => ro.disconnect();
-  }, [!!doc, !!plan?.fabric?.image_key, fsStage.on]);
+  const wide = useMediaQuery("(min-width: 768px)");
+  const fillH = useFillHeight(rootRef, { min: 560, gap: 0, enabled: wide && !err && !!doc && !!plan?.fabric?.image_key });
   // แผงตั้งค่าชิ้น: กล่องลอย ลากย้ายได้ (ระยะจากขวา/บนของพื้นที่ผ้า)
   const areaRef = useRef<HTMLDivElement>(null);
   const [panelPos, setPanelPos] = useState({ r: 14, t: 14 });
@@ -562,9 +555,6 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
   if (!plan || !doc) return <div className="p-6"><LoadingState /></div>;
   if (!fabric || !fabric.image_key) return <div className="p-6"><ErrorState title={t("ผ้าของแผนนี้ไม่มีรูป/ยังไม่ตั้งสเกล — แก้ผ้าในอัลบั้มก่อน", "This plan's fabric has no photo/size yet — fix the fabric first")} /></div>;
 
-  const sw = Math.max(W, H) / 700 / Math.max(1, zoom);
-  // พอดีจอ (ซูม 100%) = ผ้าทั้งผืนพอดีกรอบทั้งกว้างและสูง
-  const fitW = boxSize[0] > 40 && boxSize[1] > 40 ? Math.max(120, Math.min(boxSize[0] - 16, ((boxSize[1] - 16) * W) / H)) : 0;
   const selBagKey = selPlaced?.bag.key ?? null;
   const topBtn = "inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-sm font-medium";
   const styleBag = doc.bags.find((x) => x.key === styleKey) ?? null;
@@ -591,7 +581,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
   );
 
   return (
-    <div ref={rootRef} className="flex flex-col bg-slate-50 text-[13px] text-slate-800 md:h-[calc(var(--fl-h)-4rem)] md:min-h-[560px] xl:h-[var(--fl-h)]" style={{ "--fl-h": `calc(100dvh - ${rootTop}px)` } as React.CSSProperties}>
+    <div ref={rootRef} tabIndex={-1} className="flex flex-col bg-slate-50 text-[13px] text-slate-800 outline-none md:min-h-[560px]" style={{ height: fillH ?? undefined }}>
       {/* ── แถบบน ── */}
       <div className="flex flex-wrap items-center gap-2.5 border-b border-slate-200 bg-white px-4 py-2">
         {customer
@@ -667,7 +657,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
       )}
       <div ref={splitRef} className="flex min-h-0 flex-1 flex-col md:flex-row">
         {/* ── ซ้าย: กระเป๋าในผืนนี้ + โน้ตแผน ── */}
-        <aside className={`${two ? "hidden" : "order-2 flex md:order-1"} shrink-0 flex-col gap-2 overflow-auto border-t border-slate-200 bg-white p-3 md:w-[232px] md:border-r md:border-t-0`}>
+        <aside className={`${two ? "hidden" : "order-2 flex md:order-1"} shrink-0 flex-col gap-2 overflow-auto overscroll-contain border-t border-slate-200 bg-white p-3 md:w-[232px] md:border-r md:border-t-0`}>
           <div className="flex justify-between text-xs text-slate-500"><span>{t("กระเป๋าในผืนนี้", "Bags on this fabric")}</span><span>{doc.bags.length}/12 ใบ</span></div>
           {!doc.bags.length && <div className="rounded-[10px] border border-dashed border-slate-300 p-2.5 text-xs text-slate-500">{t("ยังไม่มีกระเป๋า — กด “เพิ่มกระเป๋า” แล้วเลือกแบบตัดของสินค้า", "No bags yet — press “Add bag” and choose a bag pattern")}</div>}
           {status.map((st) => {
@@ -744,13 +734,8 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
                   <button type="button" onClick={undo} disabled={!editable || !past.current.length} title={t("ย้อนกลับ (Ctrl+Z)", "Undo (Ctrl+Z)")} className="inline-flex items-center gap-1 hover:text-white disabled:opacity-40"><Icon value="i:arrow-back-up" size={16} /> {t("ย้อนกลับ", "Undo")}</button>
                   <button type="button" onClick={redo} disabled={!editable || !future.current.length} title={t("ทำซ้ำ (Ctrl+Y)", "Redo (Ctrl+Y)")} className="inline-flex items-center gap-1 hover:text-white disabled:opacity-40"><Icon value="i:arrow-forward-up" size={16} /> {t("ทำซ้ำ", "Redo")}</button>
                 </span>
+                {/* ซูม/พอดีจอ/ขนาดจริง/มือจับ = แถบของพื้นที่งานกลาง (มุมซ้ายล่างของผ้า) */}
                 <span className="ml-auto flex items-center gap-1.5">
-                  <button type="button" aria-label={t("ซูมออก", "Zoom out")} onClick={() => zoomStep(-1)} className="px-1 hover:text-white">−</button>
-                  <span className="w-9 text-center tabular-nums">{zoomLabel(zoom)}</span>
-                  <button type="button" aria-label={t("ซูมเข้า", "Zoom in")} onClick={() => zoomStep(1)} className="px-1 hover:text-white">+</button>
-                  <span className="text-slate-500">·</span>
-                  <button type="button" onClick={() => zoomTo(1)} className="hover:text-white">{t("พอดีจอ", "Fit")}</button>
-                  <span className="text-slate-500">·</span>
                   <button type="button" onClick={fsStage.toggle} className="hover:text-white">{fsStage.on ? t("ออกจากเต็มจอ", "Exit full screen") : t("เต็มจอ", "Full screen")}</button>
                 </span>
               </div>
@@ -770,9 +755,23 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
                     {issues.onCut.length > 0 && <div>{t(`มี ${issues.onCut.length} ชิ้นทับส่วนผ้าที่ตัดไปแล้ว (ลายขีด)`, `${issues.onCut.length} pieces sit on fabric already cut (hatched)`)}</div>}
                   </div>
                 )}
-                <div ref={boxRef} className="absolute inset-0 flex overflow-auto p-2">
-                  <svg ref={svgRef} viewBox={`-2 -2 ${W + 4} ${H + 4}`} className="m-auto block shrink-0 select-none" style={{ width: fitW ? `${Math.round(fitW * zoom)}px` : `${zoom * 100}%`, touchAction: editable && sel ? "none" : "pan-x pan-y" }}
-                    onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onPointerDown={() => setSel(null)} role="img" aria-label={`ผ้า ${fabric.name} ${W}×${H} ซม.`}>
+                {/* พื้นที่งานกลาง: ผ้าอยู่กับที่ · Ctrl+ลูกกลิ้ง/ถ่างนิ้ว ซูม · Space ค้าง/ปุ่มกลางเมาส์ ลากเลื่อน · Ctrl+0 พอดี · Ctrl+1 ขนาดจริง · แผนที่ย่อตอนล้นจอ */}
+                <div className="absolute inset-0">
+                <LayStage className="h-full" viewportClassName="bg-slate-900"
+                  opts={{ prefKey: "fabric-lay-plan", content: { w: W + 4, h: H + 4 }, pad: 8, realScale: 96 / 2.54, scopeRef: rootRef }}
+                  viewportProps={{ onPointerDown: () => setSel(null) }}
+                  minimap={(
+                    <svg viewBox={`-2 -2 ${W + 4} ${H + 4}`} preserveAspectRatio="none" className="block h-full w-full">
+                      <rect x={-2} y={-2} width={W + 4} height={H + 4} fill="#0f172a" />
+                      <image href={imgUrl(fabric.image_key, 400) ?? ""} x={0} y={0} width={W} height={H} preserveAspectRatio="none" />
+                      {miniPlaced.map((p) => <path key={p.item.id} d={polyD(p.cut)} fill={p.bag.color} fillOpacity={0.45} stroke={p.bag.color} strokeWidth={Math.max(W, H) / 150} />)}
+                    </svg>
+                  )}>
+                  {(ws) => {
+                  const sw = Math.max(W, H) / 700 / Math.max(1, ws.zoom);   // เส้นบางลงตอนซูมเข้า (เหมือนเดิม)
+                  return (
+                  <svg ref={svgRef} viewBox={`-2 -2 ${W + 4} ${H + 4}`} width={(W + 4) * ws.scale} height={(H + 4) * ws.scale} className="block select-none" style={{ touchAction: editable && sel ? "none" : "pan-x pan-y" }}
+                    onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onPointerDown={() => setSel(null)} role="img" aria-label={t(`ผ้า ${fabric.name} ${W}×${H} ซม.`, `Fabric ${fabric.name} ${W}×${H} cm`)}>
                     <defs>
                       <pattern id="fl-hatch" width={2} height={2} patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width={2} height={2} fill="rgba(15,23,42,0.45)" /><line x1={0} y1={0} x2={0} y2={2} stroke="#fff" strokeWidth={0.5} /></pattern>
                     </defs>
@@ -799,6 +798,9 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
                       );
                     })}
                   </svg>
+                  );
+                  }}
+                </LayStage>
                 </div>
                 {/* แผงตั้งค่าชิ้น — กล่องลอย ลากย้ายได้ */}
                 {selPlaced && (
@@ -807,9 +809,10 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
                     onPos={(x, y) => setItem(selPlaced.item.id, { x, y })} onNote={(n) => setItem(selPlaced.item.id, { note: n || undefined })}
                     canUndo={past.current.length > 0} onUndo={undo} onRemove={() => removeItem(selPlaced.item.id)} />
                 )}
-                <div className="pointer-events-none absolute bottom-2.5 left-3 z-10 rounded-md bg-slate-900/60 px-2 py-1 text-[11px] text-white">
-                  <span className="hidden md:inline">{t("R หมุน 90° · M พลิก · Delete เอาออก · Ctrl+ลูกกลิ้ง ซูม", "R rotate 90° · M flip · Delete remove · Ctrl+wheel zoom")}</span>
-                  <span className="md:hidden">{t("แตะชิ้นเพื่อเลือก แล้วลากด้วยนิ้ว · ถ่าง 2 นิ้ว = ซูม", "Tap a piece, then drag · pinch to zoom")}</span>
+                {/* คำแนะนำ — อยู่เหนือแถบซูมของพื้นที่งาน (มุมซ้ายล่าง) */}
+                <div className="pointer-events-none absolute bottom-12 left-3 z-10 max-w-[calc(100%-1.5rem)] rounded-md bg-slate-900/60 px-2 py-1 text-[11px] text-white">
+                  <span className="hidden md:inline">{t("R หมุน 90° · M พลิก · Delete เอาออก · Ctrl+ลูกกลิ้ง ซูม · Space ค้าง/ปุ่มกลางเมาส์ ลากเลื่อน", "R rotate 90° · M flip · Delete remove · Ctrl+wheel zoom · hold Space / middle mouse to pan")}</span>
+                  <span className="md:hidden">{t("แตะชิ้นเพื่อเลือก แล้วลากด้วยนิ้ว · ถ่าง 2 นิ้ว = ซูม/เลื่อน", "Tap a piece, then drag · pinch to zoom/pan")}</span>
                 </div>
               </div>
             </div>
@@ -877,6 +880,12 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
         title={t("ยกเลิก “ตัดแล้ว”?", "Undo “cut”?")} message={t("คืนพื้นที่ผ้าในอัลบั้ม และเปิดให้แก้แผนได้อีกครั้ง", "Returns the fabric area and unlocks the plan")} confirmText={t("ยกเลิกตัดแล้ว", "Undo cut")} />
     </div>
   );
+}
+
+/** พื้นที่งานกลาง (WorkStage) ของกระดานผ้า — แยกเป็นลูก เพราะ useWorkStage วัดกล่องตอน mount และกระดานโผล่หลังโหลดแผนเสร็จ */
+function LayStage({ opts, children, ...rest }: { opts: Parameters<typeof useWorkStage>[0]; children: (ws: WorkStageState) => ReactNode } & Omit<ComponentProps<typeof WorkStage>, "ws" | "children">) {
+  const ws = useWorkStage(opts);
+  return <WorkStage ws={ws} {...rest}>{children(ws)}</WorkStage>;
 }
 
 /** แผงตั้งค่าชิ้นที่เลือก — กล่องลอยบนผ้า ลากหัวแผงเพื่อย้าย (ตามดีไซน์รูป 1) */
