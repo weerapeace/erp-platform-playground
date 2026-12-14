@@ -64,6 +64,7 @@ import { planCardKind, PLAN_CARD_CLS, PLAN_CARD_LABEL, type PlanCardKind } from 
 import { usePlanActions } from "./plan-cards/use-plan-actions";
 import { usePlanTargets, monthTargetRows } from "./plan-cards/use-plan-targets";
 import { PlansTab } from "./plan-cards/plans-tab";
+const AiIdeasModal = dynamic(() => import("./plan-cards/ai-ideas-modal").then((m) => m.AiIdeasModal), { ssr: false });
 import type { ContentItem } from "../data";
 
 // แท็บวางแผน โหลดเมื่อกดเข้า (ไม่ถ่วงแท็บคอนเทนต์/งาน)
@@ -416,6 +417,7 @@ export function ContentCalendarView() {
   const ctx = useContextMenu();
   const [planModal, setPlanModal] = useState<{ item: ContentItem | null; date: string | null } | null>(null);
   const [recurOpen, setRecurOpen] = useState(false);   // 🔁 ป๊อปเทมเพลตประจำ
+  const [ideasOpen, setIdeasOpen] = useState(false);   // ✨ ป๊อปให้ AI ช่วยคิด
   const targetsSWR = usePlanTargets();
   const targetsFor = useCallback((brandId: string, ymKey: string) => monthTargetRows(targetsSWR.data, items, ymKey, brandId), [targetsSWR.data, items]);
   const [planSel, setPlanSel] = useState<Set<string>>(new Set());   // เลือกหลายแผน (โหมดเลือกกลาง)
@@ -953,6 +955,7 @@ export function ContentCalendarView() {
     { type: "section", key: "s", label: t("ตั้งค่าแผน", "Plan settings") },
     { key: "old", label: t("หน้าวางแผนแบบเดิม", "Old planning page"), icon: "i:compass", hint: refreshAlerts ? t(`รอบเปลี่ยน ${refreshAlerts}`, `${refreshAlerts} refresh`) : undefined, onSelect: () => setMode("plan") },
     { key: "recur", label: t("เทมเพลตประจำ", "Recurring templates"), icon: "i:repeat", onSelect: () => setRecurOpen(true) },
+    { key: "ai", label: t("ให้ AI ช่วยคิด", "AI plan ideas"), icon: "i:sparkles", hint: proposals.length ? String(proposals.length) : undefined, onSelect: () => setIdeasOpen(true) },
     { key: "targets", label: t("ตั้งเป้ารายเดือน", "Monthly targets"), icon: "i:target", onSelect: () => window.open("/marketing/content-plan", "_blank", "noopener") },
     { type: "toggle", key: "show", label: t("แสดงแผนในปฏิทิน", "Show plans on calendar"), on: showPlans, onSelect: () => setShowPlans(!showPlans) },
   ];
@@ -1009,6 +1012,13 @@ export function ContentCalendarView() {
               <button onClick={() => openPlan(null)} title={t("เพิ่มแผน (การ์ดเส้นประม่วง) — เปลี่ยนเป็นของจริงทีหลังได้คลิกเดียว", "Add a plan (dashed card) — make it real later in one click")}
                 className="h-10 px-4 inline-flex items-center gap-1.5 text-sm font-medium text-violet-700 border border-dashed border-violet-400 bg-white rounded-lg hover:bg-violet-50">
                 <Icon value="i:compass" />{t("เพิ่มแผน", "Add plan")}
+              </button>
+            )}
+            {mode === "content" && canPlan && (
+              <button onClick={() => setIdeasOpen(true)} title={t("ให้ AI ช่วยคิดแผนจากยอดขาย/สต็อก/เทรนด์/เป้า — ได้การ์ดชมพูให้รับหรือไม่รับ", "AI plan ideas from sales/stock/trends/targets — pink cards to accept or dismiss")}
+                className="relative h-10 px-3 inline-flex items-center gap-1.5 text-sm text-pink-700 border border-dashed border-pink-400 bg-white rounded-lg hover:bg-pink-50">
+                <Icon value="i:sparkles" /><span className="hidden sm:inline">{t("ให้ AI ช่วยคิด", "AI ideas")}</span>
+                {proposals.length > 0 && <span className="absolute -top-1 -right-1 min-w-[1.1rem] rounded-full bg-pink-500 px-1 text-[10px] font-semibold leading-4 text-white">{proposals.length}</span>}
               </button>
             )}
             {mode === "content" && (
@@ -1458,6 +1468,15 @@ export function ContentCalendarView() {
           <RecurringPlanPanel embedded canCreate={canPlan} canEdit={canEditPlan} platforms={platforms.map((p) => ({ key: p.value, label: p.label }))}
             onChanged={() => { void occSWR.revalidate(true); void itemsSWR.revalidate(true); }} />
         </ERPModal>
+      )}
+      {ideasOpen && (
+        <AiIdeasModal open onClose={() => setIdeasOpen(false)} ym={ym} brandId={brandFilter === "all" ? null : brandFilter}
+          brandName={brandFilter === "all" ? null : brands.find((b) => b.id === brandFilter)?.name ?? null}
+          platforms={platforms.map((p) => ({ code: p.value, label: p.label }))} targets={brandFilter === "all" ? [] : targetsFor(brandFilter, ym)}
+          proposals={proposals} canEdit={canEditPlan} canDelete={canDelPlan}
+          onCreated={(n) => { void proposalsSWR.revalidate(true); toast.success(t(`AI เสนอ ${n} ไอเดีย — การ์ดชมพูในปฏิทิน`, `AI proposed ${n} ideas — pink cards on the calendar`)); }}
+          onAccept={(ids, asReal) => void planActions.acceptProposals(ids, asReal)} onReject={(ids) => void planActions.remove(ids, "proposal")}
+          onOpen={(id) => { setIdeasOpen(false); editPlan(id); }} />
       )}
       {ctx.element}
       <CreateTaskModal open={taskCreateOpen} onClose={() => setTaskCreateOpen(false)} onCreated={() => { setTaskCreateOpen(false); void tasksSWR.revalidate(true); }} pushToast={pushToast} />
