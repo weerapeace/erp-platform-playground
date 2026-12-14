@@ -15,7 +15,8 @@ import { useRouter } from "next/navigation";
 import { usePermission } from "@/components/auth";
 import { ErrorState, LoadingState } from "@/components/state-views";
 import { MiniTable, type MiniColumn } from "@/components/mini-table";
-import { DataTable, type BulkAction } from "@/components/data-table";
+import nextDynamic from "next/dynamic";
+import type { BulkAction } from "@/components/data-table";
 import type { ColumnDef } from "@tanstack/react-table";
 import { StatFilterCards, type StatFilterCard } from "@/components/stat-filter-cards";
 import { PlatformBadge } from "@/components/platform-icon";
@@ -298,6 +299,10 @@ function WorkPill({ r }: { r: NoteRow }) {
   const t = useT();
   return <div className="flex flex-col items-start gap-0.5"><span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${w.cls}`}>{t(w.label, w.label_en)}</span>{r.instructions.length > 1 && <span className="text-[10px] text-slate-400">{r.instructions.length} {t("คำสั่ง", "instructions")}</span>}{r.closed && <span className="text-[10px] text-slate-400">{r.status === "cancelled" ? t("ออเดอร์ยกเลิก", "Order cancelled") : t("ส่งแล้ว", "Shipped")}</span>}</div>;
 }
+/** ตารางกลางโหลดทีหลัง (ตัวตาราง+ตัวเรียง/กรอง ~49KB) — เริ่มโหลดพร้อมดึงข้อมูลตอนเปิดหน้า ระหว่างนั้นเห็น "กำลังโหลด" อยู่แล้ว
+ *  ไม่ให้หน้าเกินเพดานขนาดโค้ด 700KB (perf-check 2026-12-14 วัดได้ 741KB) */
+const loadDataTable = () => import("@/components/data-table");
+const DataTable = nextDynamic(() => loadDataTable().then((m) => ({ default: m.DataTable })), { ssr: false, loading: () => <LoadingState /> }) as unknown as typeof import("@/components/data-table").DataTable;
 /** แถวของตารางกลาง = แถวเดิม + ข้อความล้วนของแต่ละช่อง (ใช้ค้น · กรอง · ส่งออก Excel — ตารางกลางส่งออกค่าตามชื่อคอลัมน์) */
 type GridRow = NoteRow & { _search: string; order_txt: string; work_txt: string; note_txt: string; stage_txt: string; print_txt: string; ship_txt: string };
 type TFn = (th: string, en: string) => string;
@@ -568,6 +573,8 @@ function NotesList({ tab, kind, days, openIns, onCounts }: { tab: GiftInboxTab; 
     ...(canDeleteIns ? [{ label: t("ลบคำสั่ง", "Delete instructions"), variant: "danger" as const, onClick: (rs: GridRow[]) => void bulkDelete(rs), keepSelection: true }] : []),
   ];
   const onVisible = useCallback((v: GridRow[]) => { visibleRef.current = v; }, []);
+  // เริ่มโหลดโค้ดตารางพร้อมกับดึงข้อมูล (ไม่ต้องรอข้อมูลมาก่อนค่อยโหลดตาราง)
+  useEffect(() => { void loadDataTable(); }, []);
 
   if (err) return <ErrorState title={err} onRetry={load} />;
   if (!rows || !gridRows) return <LoadingState />;
