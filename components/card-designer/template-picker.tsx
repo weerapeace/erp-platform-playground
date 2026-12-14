@@ -17,7 +17,7 @@ import { Icon } from "@/components/icon";
 import { Choice, type ChoiceOption } from "@/components/choice";
 import { useT } from "@/components/i18n";
 import { RECENT_KEYS, useRecentPicks } from "@/lib/recent-picks";
-import { faceDoc, fillTexts, foldLine, groupTemplates, isFolded, type CardDoc } from "@/lib/gift-card-design";
+import { acceptsMessage, faceDoc, fillTexts, foldLine, groupTemplates, isFolded, type CardDoc } from "@/lib/gift-card-design";
 import { CardPreview } from "./preview";
 
 export type PickableCardTemplate = {
@@ -60,7 +60,8 @@ export function CardTemplatePicker<T extends PickableCardTemplate>({
   // ล่าสุด: เอากลับไปหาตัวจริงในรายการตอนนี้ (กันแม่แบบที่ถูกลบ/คนละชนิด)
   const recentItems = useMemo(() => { const m = new Map(flat.map((x) => [x.id, x])); return recent.map((r) => m.get(r.id)).filter((x): x is T => !!x); }, [recent, flat]);
   const sample = message?.trim() || t("ข้อความ", "Message");
-  const docs = useMemo(() => new Map(flat.map((x) => [x.id, faceDoc(fillTexts(x.doc, { message: sample }), "out")])), [flat, sample]);
+  // ใส่ข้อความเฉพาะแม่แบบที่มีช่องข้อความลูกค้า (fillTexts เพิ่มช่องให้เองถ้าไม่มี → การ์ดสำเร็จรูปจะมีคำงอกขึ้นมา)
+  const docs = useMemo(() => new Map(flat.map((x) => [x.id, faceDoc(acceptsMessage(x.doc) ? fillTexts(x.doc, { message: sample }) : x.doc, "out")])), [flat, sample]);
   const groupName = (g: string) => (g === NO_GROUP ? t("ไม่มีกลุ่ม", "No group") : g);
 
   const tabs: ChoiceOption[] = [

@@ -178,12 +178,13 @@ function PrintSplitButton({ mode, canPrint, onPrint, disabled, dirty, engraveDon
   const engText = engraveDone == null ? null : engraveDone.n > 0
     ? { ok: true, s: t(`ใบสลัก: พิมพ์แล้ว ${engraveDone.n} ครั้ง${when(engraveDone.last)}`, `Sheet: printed ${engraveDone.n}×${when(engraveDone.last)}`) }
     : { ok: false, s: t("ใบสลัก: ยังไม่พิมพ์", "Sheet: not printed") };
-  const cardText = cardDone == null || cardDone.total === 0 ? null : cardDone.printed >= cardDone.total
+  // ยังไม่มีการ์ดที่บันทึก (เพิ่งกรอก) = บอกตรง ๆ — พิมพ์การ์ดอย่างเดียวจะบันทึกก่อน/เตือนให้กรอกข้อความ
+  const cardText: { ok: boolean | null; s: string } = cardDone == null || cardDone.total === 0 ? { ok: null, s: t("การ์ด: ยังไม่บันทึก", "Card: not saved yet") } : cardDone.printed >= cardDone.total
     ? { ok: true, s: t(`การ์ด: พิมพ์แล้ว${cardDone.total > 1 ? ` ${cardDone.total} ใบ` : ""}${when(cardDone.last)}`, `Card: printed${cardDone.total > 1 ? ` ${cardDone.total}` : ""}${when(cardDone.last)}`) }
     : cardDone.printed > 0
       ? { ok: false, s: t(`การ์ด: พิมพ์แล้ว ${cardDone.printed}/${cardDone.total} ใบ`, `Card: printed ${cardDone.printed}/${cardDone.total}`) }
       : { ok: false, s: t("การ์ด: ยังไม่พิมพ์", "Card: not printed") };
-  const statusOf = (m: PrintMode) => (m === "both" ? [engText, cardText] : m === "engrave" ? [engText] : [cardText]).filter((x): x is { ok: boolean; s: string } => !!x);
+  const statusOf = (m: PrintMode) => (m === "both" ? [engText, cardText] : m === "engrave" ? [engText] : [cardText]).filter((x): x is { ok: boolean | null; s: string } => !!x);
   const reason = (m: PrintMode) => (m === "card" ? t("คำสั่งนี้ไม่มีการ์ด", "This job has no card") : m === "engrave" ? t("คำสั่งนี้ไม่มีสลักชื่อ", "This job has no engraving") : t("ต้องมีทั้งสลักชื่อและการ์ด", "Needs both engraving and a card"));
   const anyPrinted = !!(engraveDone && engraveDone.n > 0) || !!(cardDone && cardDone.printed > 0);
   return (
@@ -212,7 +213,7 @@ function PrintSplitButton({ mode, canPrint, onPrint, disabled, dirty, engraveDon
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-1 text-[13px] font-medium text-slate-800">{printModeLabel(m)}{m === mode && <Icon value="i:check" size={13} className="text-sky-600" />}</span>
                     {!ok ? <span className="block text-[11px] text-slate-500">{reason(m)}</span>
-                      : st.map((x) => <span key={x.s} className={`block text-[11px] ${x.ok ? "text-emerald-700" : "text-rose-600"}`}>{x.s}</span>)}
+                      : st.map((x) => <span key={x.s} className={`block text-[11px] ${x.ok === null ? "text-slate-500" : x.ok ? "text-emerald-700" : "text-rose-600"}`}>{x.s}</span>)}
                   </span>
                 </button>
               );
