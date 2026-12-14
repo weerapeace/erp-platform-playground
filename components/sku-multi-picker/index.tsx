@@ -44,7 +44,7 @@ const dimVal = (s: SkuPickerValue, k: DimKey): string => {
 };
 
 export function SkuMultiPickerModal({
-  open, onClose, onConfirm, excludeIds = [], salesOnly = false, tag, title, description, tagHint,
+  open, onClose, onConfirm, excludeIds = [], salesOnly = false, tag, title, description, tagHint, parentSkuId,
 }: {
   open: boolean;
   onClose: () => void;
@@ -57,6 +57,8 @@ export function SkuMultiPickerModal({
   description?: string;
   /** ข้อความใต้ช่องติ๊กแท็ก เช่น "เพิ่มแล้วระบบติดแท็กให้" */
   tagHint?: string;
+  /** แสดงเฉพาะ SKU ลูกของ Parent นี้ (เช่น เลือก SKU ที่แก้ในงาน — 2026-12-14) */
+  parentSkuId?: string | null;
 }) {
   const [tagOn, setTagOn] = useState(true);
   useEffect(() => { if (open) setTagOn(true); }, [open]);
@@ -109,6 +111,7 @@ export function SkuMultiPickerModal({
     const params = new URLSearchParams({ search: q, limit: String(PAGE), offset: String(off) });
     if (salesOnly) params.set("sales_only", "true");
     if (tag && tagOn) params.set("tag", tag.id);
+    if (parentSkuId) params.set("parent_sku_id", parentSkuId);
     params.set("sort", sortKey === "list_price" ? "price" : sortKey === "name" ? "name" : "code");
     params.set("dir", sortDir);
     if (filterField && filterValue) {
@@ -118,7 +121,7 @@ export function SkuMultiPickerModal({
       else if (filterField === "uom_name") params.set("uom", filterValue);
     }
     return params;
-  }, [salesOnly, sortKey, sortDir, filterField, filterValue, tag, tagOn]);
+  }, [salesOnly, sortKey, sortDir, filterField, filterValue, tag, tagOn, parentSkuId]);
 
   // off=0 → โหลดใหม่ (แทนที่) · off>0 → โหลดเพิ่ม (ต่อท้าย)
   const fetchPage = useCallback(async (q: string, off: number) => {

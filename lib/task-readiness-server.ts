@@ -10,7 +10,7 @@ import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { loadTaskImages } from "@/lib/task-images-server";
 import { plainColor } from "@/lib/product-listing-checks";
 import { memoTtl } from "@/lib/server-memo";
-import { cleanReadinessRules, matchTaskSkuCodes, readinessKeysFor, readinessModeFor, readinessSummary, taskReadiness, READINESS_RULES_KEY, type ReadinessParent, type ReadinessScope } from "@/lib/task-readiness";
+import { cleanReadinessRules, matchTaskSkuCodes, readinessKeysFor, readinessModeFor, readinessSummary, taskReadiness, READINESS_RULES_KEY, type ReadinessKey, type ReadinessParent, type ReadinessScope, type ReadinessSkips } from "@/lib/task-readiness";
 
 type Db = ReturnType<typeof supabaseAdmin>;
 const num = (v: unknown): number | null => { const n = Number(v); return v == null || v === "" || !Number.isFinite(n) ? null : n; };
@@ -24,7 +24,10 @@ export async function loadReadinessParents(admin: Db, taskId: string): Promise<R
     skuCols: ", color_platform_th, color_platform_en, list_price, fake_price",
   });
   if (!r.ok) return { ok: false, status: r.status, error: r.error };
-  const scopeOf = await loadReadinessScope(admin, taskId, r.data.parents).catch(() => null);   // พลาด = เช็กแบบสินค้าใหม่ (ไม่ทำให้หน้าล้ม)
+  const [scopeOf, skips] = await Promise.all([
+    loadReadinessScope(admin, taskId, r.data.parents).catch(() => null),   // พลาด = เช็กแบบสินค้าใหม่ (ไม่ทำให้หน้าล้ม)
+    loadReadinessSkips(admin, taskId).catch(() => null),                   // พลาด = ไม่มีข้อข้าม
+  ]);
   const pRow = new Map(r.parentRows.map((x) => [String(x.id), x]));
   const sRow = new Map(r.skuRows.map((x) => [String(x.id), x]));
   const parents: ReadinessParent[] = r.data.parents.map((p) => {
@@ -39,6 +42,7 @@ export async function loadReadinessParents(admin: Db, taskId: string): Promise<R
       warranty: str(row.warranty), weight_g: num(row.weight_g), category_id: row.category_id != null ? String(row.category_id) : null,
       platform_category_id: row.platform_category_id != null ? String(row.platform_category_id) : null,
       ...(scopeOf?.get(p.id) ? { scope: scopeOf.get(p.id) } : {}),
+      ...(skips ? { skips } : {}),
       parent_images: p.images.length, description_images: p.description.length, thumbs: p.images.slice(0, 6).map((x) => x.key),
       skus: p.skus.map((s) => {
         const sr = sRow.get(s.id) ?? {};
@@ -53,6 +57,17 @@ export async function loadReadinessParents(admin: Db, taskId: string): Promise<R
     };
   });
   return { ok: true, parents };
+}
+
+/** ข้อที่กดข้ามในงานนี้ (ยังไม่ยกเลิก) — ไม่มี = null */
+export async function loadReadinessSkips(admin: Db, taskId: string): Promise<ReadinessSkips | null> {
+  const { data, error } = await admin.from("erp_task_readiness_skips").select("item_key, skipped_by_name, created_at").eq("task_id", taskId).is("deleted_at", null);
+  if (error) throw error;
+  const rows = (data ?? []) as { item_key: string; skipped_by_name: string | null; created_at: string }[];
+  if (!rows.length) return null;
+  const out: ReadinessSkips = {};
+  for (const x of rows) out[x.item_key as ReadinessKey] = { by: x.skipped_by_name, at: x.created_at };
+  return out;
 }
 
 const UPD_KEYS = new Set(["upd_parent_img", "upd_sku_img", "upd_desc"]);

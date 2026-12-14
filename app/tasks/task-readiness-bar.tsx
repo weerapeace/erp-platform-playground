@@ -22,6 +22,7 @@ import type { FieldFocusTarget } from "@/lib/field-focus";
 import { listingGateText, submitPath, PRE_REVIEW_STATUSES, REVIEW_STATUS, WAIT_LISTING_LABEL } from "@/lib/task-review-flow";
 import { listingDone, type ListingShop, type ListingShopItem } from "@/lib/task-listing-check";
 
+const SkuMultiPickerModal = dynamic(() => import("@/components/sku-multi-picker").then((m) => m.SkuMultiPickerModal), { ssr: false });
 const AddToPlatformWizard = dynamic(() => import("@/components/platform-listing/add-to-platform-wizard").then((m) => m.AddToPlatformWizard), { ssr: false });
 type ListingCheck = { mode: string; shops: ListingShopItem[]; platformIds: Partial<Record<ListingShop, string>> };
 
@@ -35,7 +36,7 @@ export function loadReadinessRules(force = false): Promise<ReadinessRules> {
 }
 export function clearReadinessRulesCache() { rulesCache = null; }
 
-export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, status, onOpenParent, onResult, accent, persist = false, onSaved, taskStatus, revisionNote, onSubmit, brandId, onListing }: {
+export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, status, onOpenParent, onResult, accent, persist = false, onSaved, taskStatus, revisionNote, onSubmit, brandId, onListing, onPickSkus }: {
   taskId: string;
   taskType: string | null;
   platforms: string[];
@@ -59,18 +60,21 @@ export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, statu
   brandId?: string | null;
   /** ผลชุด ② สด (ร้านที่ครบ/ทั้งหมด · null = ไม่เช็กร้าน) → หน้าแม่ทำป้าย "รอลงสินค้า" ที่หัวลิ้นชัก */
   onListing?: (v: { done: number; total: number } | null) => void;
+  /** ยังไม่ได้เลือก SKU ของงาน (เพิ่มสี/แก้ไขสี) → ปุ่ม "เลือก SKU" ในแถบนี้ · หน้าแม่บันทึกลงงาน (คืน true = บันทึกแล้ว) */
+  onPickSkus?: (skuIds: string[]) => Promise<boolean>;
 }) {
   const t = useT();
   const [parents, setParents] = useState<ReadinessParent[] | null>(null);
   const [rules, setRules] = useState<ReadinessRules | null>(null);
   const [err, setErr] = useState(false);
+  const [reloadN, setReloadN] = useState(0);
 
   useEffect(() => { let live = true; loadReadinessRules().then((r) => { if (live) setRules(r); }); return () => { live = false; }; }, []);
   useEffect(() => {
     let live = true; setErr(false);
     getTaskQuickCheck(taskId).then((ps) => { if (live) setParents(ps as ReadinessParent[]); }).catch(() => { if (live) { setErr(true); setParents([]); } });
     return () => { live = false; };
-  }, [taskId, parentKey]);
+  }, [taskId, parentKey, reloadN]);
 
   const listed = useMemo(() => {
     if (!status.listed || !status.total) return status.list.length === 0 ? {} : null;
@@ -131,6 +135,24 @@ export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, statu
     if (!(await skipShop(it, true))) { toast.error(t("ข้ามร้านไม่สำเร็จ — ต้องมีสิทธิ์แก้การลงร้าน", "Couldn't skip — you need permission to edit shop listings")); return; }
     toast.undo(t(`ข้าม ${it.label} แล้ว (ไม่ลงร้านนี้)`, `Skipped ${it.label}`), async () => { await skipShop(it, false); });
   };
+  // ⤼ ข้ามข้อ (เจ้าของเลือก 2026-12-14 ข้อ 3 + 6) — ข้าม = นับว่าผ่าน · ทุกวิธีเช็ก · ลงประวัติ · ยกเลิกได้
+  const [skipBusy, setSkipBusy] = useState<string | null>(null);
+  const setSkip = async (key: string, on: boolean): Promise<boolean> => {
+    const r = await apiFetch(`/api/creative-tasks/${taskId}/readiness-skips`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key, on }) }).catch(() => null);
+    setReloadN((n) => n + 1);
+    return !!r?.ok;
+  };
+  const doItemSkip = async (it: ReadinessItem, on: boolean) => {
+    if (skipBusy) return;
+    setSkipBusy(it.key);
+    const ok = await setSkip(it.key, on);
+    setSkipBusy(null);
+    const label = t(it.label, it.label_en);
+    if (!ok) { toast.error(t("บันทึกไม่สำเร็จ — ต้องมีสิทธิ์แก้งาน", "Couldn't save — you need permission to edit tasks")); return; }
+    toast.undo(on ? t(`ข้าม "${label}" แล้ว (นับว่าผ่าน)`, `Skipped "${label}" (counts as done)`) : t(`ยกเลิกข้าม "${label}" แล้ว`, `"${label}" is checked again`),
+      async () => { await setSkip(it.key, !on); });
+  };
+  const [pickOpen, setPickOpen] = useState(false);
   const [sizeBusy, setSizeBusy] = useState(false);
   // ปุ่ม "ไม่ต้องใส่ไซส์" (เจ้าของเลือก 2026-11-22) — ติ๊ก parent_skus_v2.size_not_needed ผ่าน API กลาง (ลงประวัติ) · ย้อนกลับได้จากแจ้งผล
   const noSizeIds = (parents ?? []).filter((p) => !sizeFilled(p)).map((p) => p.id);
@@ -158,7 +180,15 @@ export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, statu
   const mode = scope?.mode ?? "new";
   const targets = (parents ?? []).flatMap((p) => p.scope?.targets ?? []);
   const modeLabel = READINESS_MODES.find((m) => m.key === mode);
-  const hint = (it: ReadinessItem) => <InfoHint label={t("เช็กยังไง", "How it's checked")} className="ml-0.5">{readinessHint(it.key, mode)}</InfoHint>;
+  const hint = (it: ReadinessItem) => <InfoHint label={t("เช็กยังไง", "How it's checked")} className="ml-0.5">{readinessHint(it.key, mode, scope?.since)}</InfoHint>;
+  const skipBtn = (it: ReadinessItem) => (
+    <button type="button" disabled={!!skipBusy} onClick={() => void doItemSkip(it, true)}
+      title={t("ข้อนี้ไม่ต้องทำในงานนี้ — นับว่าผ่าน (ลงประวัติ · ยกเลิกได้)", "Not needed for this task — counts as done (logged · undoable)")}
+      className="ml-0.5 rounded-full border border-slate-200 px-1.5 py-0.5 text-[10.5px] text-slate-500 hover:bg-slate-50 disabled:opacity-50">
+      {skipBusy === it.key ? "…" : t("ข้าม", "Skip")}
+    </button>
+  );
+  const singleParent = (parents ?? []).length === 1 ? parents![0].id : null;
   const pct = sum.total ? Math.round((sum.done / sum.total) * 100) : 0;
 
   return (
@@ -180,14 +210,50 @@ export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, statu
           {" · "}
           {targets.length
             ? <>{t("SKU ของงาน", "Task SKUs")}: <span className="font-medium text-slate-600">{targets.slice(0, 8).join(", ")}{targets.length > 8 ? ` +${targets.length - 8}` : ""}</span>{scope?.source === "title" ? t(" (อ่านจากชื่องาน)", " (from task title)") : ""}</>
-            : t("ยังไม่ระบุ SKU — ติ๊ก SKU ในงาน หรือใส่รหัสสีในชื่องาน", "No SKU set — tick SKUs in the task or put the color code in the title")}
+            : t("ยังไม่ได้เลือก SKU", "No SKU picked")}
           <InfoHint label={t("วิธีเช็ก", "Check mode")} className="ml-1">{modeLabel.hint}</InfoHint>
         </div>
+      )}
+      {/* ยังไม่ได้เลือก SKU = ข้อราย SKU เช็กแบบหลวม (เจ้าของขอ 2026-12-14 ข้อ 7) → เตือนชัด + เลือกได้ตรงนี้ */}
+      {mode !== "new" && modeLabel && !targets.length && (parents ?? []).length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-800">
+          <span>⚠ {mode === "add_color"
+            ? t("ยังไม่ได้เลือก SKU สีใหม่ — ข้อรูป/ราคา/ชื่อสี เช็กไม่ได้", "No new-colour SKU picked — image/price/colour checks can't run")
+            : t("ยังไม่ได้เลือก SKU ที่แก้ — ข้อ \"แก้รูป SKU\" จะนับ SKU ไหนก็ได้ที่ถูกแก้", "No edited SKU picked — \"SKU images edited\" counts any SKU that was edited")}</span>
+          {onPickSkus && (
+            <button type="button" onClick={() => setPickOpen(true)} className="rounded-full border border-amber-300 bg-white px-2 py-0.5 text-[11px] font-medium text-amber-800 hover:bg-amber-100">
+              + {mode === "add_color" ? t("เลือก SKU สีใหม่", "Pick new-colour SKUs") : t("เลือก SKU ที่แก้", "Pick edited SKUs")}
+            </button>
+          )}
+          <span className="text-amber-700/80">{t("หรือใส่รหัสสีในชื่องาน (เช่น MGN161-10)", "or put the colour code in the task title (e.g. MGN161-10)")}</span>
+        </div>
+      )}
+      {pickOpen && onPickSkus && (
+        <SkuMultiPickerModal open parentSkuId={singleParent}
+          title={mode === "add_color" ? t("เลือก SKU สีใหม่ของงาน", "Pick the task's new-colour SKUs") : t("เลือก SKU ที่แก้ในงาน", "Pick the SKUs edited in this task")}
+          description={singleParent ? t("แสดงเฉพาะ SKU ของสินค้าในงานนี้ · บันทึกลงงานทันที (แก้/เอาออกได้ที่ช่อง SKU ของงาน)", "Only this product's SKUs · saved to the task (edit or remove in the task's SKU field)") : undefined}
+          onClose={() => setPickOpen(false)}
+          onConfirm={async (skus) => {
+            setPickOpen(false);
+            if (!skus.length) return;
+            const ok = await onPickSkus(skus.map((x) => x.id));
+            if (ok) { toast.success(t(`เลือก SKU แล้ว ${skus.length} ตัว`, `${skus.length} SKUs picked`)); setReloadN((n) => n + 1); }
+            else toast.error(t("บันทึก SKU ไม่สำเร็จ — ต้องมีสิทธิ์แก้งาน", "Couldn't save SKUs — you need permission to edit tasks"));
+          }} />
       )}
       <div className="flex flex-wrap gap-1 empty:hidden">
         {items.map((it) => {
           const label = t(it.label, it.label_en);
           if (it.pending) return <span key={it.key} className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-2 py-0.5 text-[11px] text-slate-400">… {label}{hint(it)}</span>;
+          if (it.skipped) return (
+            <span key={it.key} className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] text-slate-500"
+              title={t(`ข้ามเมื่อ ${new Date(it.skipped.at).toLocaleString("th-TH")}`, `Skipped ${new Date(it.skipped.at).toLocaleString("en-GB")}`)}>
+              ⤼ {label} · {t("ข้ามแล้ว", "skipped")}{it.skipped.by ? ` · ${it.skipped.by}` : ""}{hint(it)}
+              <button type="button" disabled={!!skipBusy} onClick={() => void doItemSkip(it, false)} className="ml-0.5 rounded-full border border-slate-300 px-1.5 text-[10.5px] text-slate-600 hover:bg-white disabled:opacity-50">
+                {skipBusy === it.key ? "…" : t("ยกเลิกข้าม", "Unskip")}
+              </button>
+            </span>
+          );
           if (it.ok) return showAll ? <span key={it.key} className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] text-emerald-700">✓ {label}{hint(it)}</span> : null;
           // 🎯 กด = เปิดสินค้าแล้วพาไปช่องที่ต้องกรอก + กะพริบ (ตารางกลาง READINESS_FOCUS · ของกลาง lib/field-focus)
           const target = readinessFocusTarget(it, parents ?? []);
@@ -201,7 +267,7 @@ export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, statu
           );
           if (it.key === "size" && noSizeIds.length > 0) return (
             <span key={it.key} className="inline-flex items-center gap-1">
-              {chip}{hint(it)}
+              {chip}{hint(it)}{skipBtn(it)}
               <button type="button" disabled={sizeBusy} onClick={() => void markNoSize()}
                 title={t("สินค้านี้ไม่มีขนาดให้วัด — ไม่ต้องเตือนเรื่องขนาดอีก (น้ำหนักยังต้องใส่) · ย้อนกลับได้", "This product has no size to measure — stop warning about size (weight still required) · undoable")}
                 className="rounded-full border border-slate-200 px-2 py-0.5 text-[11px] text-slate-500 hover:bg-slate-50 disabled:opacity-50">
@@ -209,7 +275,7 @@ export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, statu
               </button>
             </span>
           );
-          return <span key={it.key} className="inline-flex items-center">{chip}{hint(it)}</span>;
+          return <span key={it.key} className="inline-flex items-center">{chip}{hint(it)}{skipBtn(it)}</span>;
         })}
       </div>
       {twoSets && setTwoAndSubmit()}

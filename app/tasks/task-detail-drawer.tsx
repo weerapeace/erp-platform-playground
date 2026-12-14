@@ -388,6 +388,11 @@ export function TaskDetailDrawer({ taskId, brands = [], campaigns = [], onClose,
                   status={pfStatus} onOpenParent={openParentAt} accent={dth.accent} persist onSaved={() => void onChanged()}
                   taskStatus={d.status} revisionNote={d.status === "revision" ? d.blocker_reason : null} brandId={d.brand_id}
                   onListing={setListingLive}
+                  onPickSkus={async (ids) => {
+                    // เลือก SKU จากแถบความพร้อม → รวมกับ SKU เดิมของงาน (ไม่ทับของเดิม) · ลงประวัติที่ตัวบันทึกงานกลาง
+                    try { await updateTask(d.id, { sku_ids: [...new Set([...(d.skus ?? []).map((x) => x.id), ...ids])] }); await refresh(); return true; }
+                    catch { return false; }
+                  }}
                   onSubmit={async (steps) => {
                     // 📤 ส่งงาน = ขั้นส่งตรวจเดิม (ผ่านด่านเงื่อนไขเดิม) · เริ่มจากยังไม่เริ่ม = เริ่มงานก่อนแล้วส่งตรวจ
                     setBusy(true);

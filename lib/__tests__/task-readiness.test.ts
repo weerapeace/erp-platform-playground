@@ -108,3 +108,29 @@ describe("งานอื่น ๆ = ไม่เช็กความพร้
     expect(readinessOff(cleanReadinessRules({ modeByType: { opt: "none" } }), "opt")).toBe(true);
   });
 });
+
+describe("ข้ามข้อความพร้อม (2026-12-14)", () => {
+  const p: ReadinessParent = { ...full, scope: { mode: "edit_color", targets: [], source: "none", since: "2026-12-12T03:30:00Z", history: { parentImg: true, desc: false, skuImg: [] } } };
+  it("ข้อที่ข้าม = ผ่าน + มีป้ายข้าม · ข้อที่ผ่านเองไม่ติดป้าย", () => {
+    const at = "2026-12-14T01:00:00Z";
+    const items = taskReadiness([{ ...p, skips: { upd_desc: { by: "เอ", at }, upd_parent_img: { by: "เอ", at } } }], ["upd_parent_img", "upd_sku_img", "upd_desc"], {});
+    const by = Object.fromEntries(items.map((i) => [i.key, i]));
+    expect(by.upd_desc.ok).toBe(true);
+    expect(by.upd_desc.skipped?.by).toBe("เอ");
+    expect(by.upd_desc.issues).toEqual([]);
+    expect(by.upd_parent_img.skipped).toBeUndefined();   // ผ่านเองอยู่แล้ว
+    expect(by.upd_sku_img.ok).toBe(false);
+    expect(readinessSummary(items)).toEqual({ done: 2, total: 3, missing: 1 });
+  });
+  it("ข้ามได้ทุกวิธีเช็ก (สินค้าใหม่ด้วย) และข้ามข้อที่ยังรอผลได้", () => {
+    const items = taskReadiness([{ ...full, warranty: null }], ["warranty", "platform"], { platforms: ["shopee"], listed: null, skips: { warranty: { by: null, at: "x" }, platform: { by: null, at: "x" } } });
+    expect(items.every((i) => i.ok && !i.pending && i.skipped)).toBe(true);
+  });
+  it("ชื่อใหม่ + ⓘ บอกช่องที่เทียบและเวลาเปิดงาน", () => {
+    expect(taskReadiness([p], ["upd_desc"], {})[0].label).toBe("แก้คำบรรยายแล้ว");
+    const h = readinessHint("upd_desc", "edit_color", "2026-12-12T03:30:00Z");
+    expect(h).toContain("Description");
+    expect(h).toContain("Introduction");
+    expect(h).toContain("เปิดงานเมื่อ");
+  });
+});

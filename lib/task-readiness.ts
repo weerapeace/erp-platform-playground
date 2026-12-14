@@ -55,9 +55,10 @@ export const READINESS_DEFS: { key: ReadinessKey; label: string; label_en: strin
   // เจ้าของเลือก (ข้อ 12) เปลี่ยนเป็น "หมวดกลางสำหรับลงขาย" (platform_category_id) = หมวดที่ระบบใช้จับคู่หมวดของแต่ละร้านจริง
   { key: "category", label: "หมวดกลางสำหรับลงขาย", label_en: "Central listing category", hint: "ตั้งหมวดกลางสำหรับลงขายของ Parent แล้ว (ระบบใช้จับคู่หมวดของแต่ละร้าน)" },
   // งานแก้ไขสี (2026-12-10) — "แก้แล้ว" = มีประวัติเวอร์ชัน (entity_field_history) หลังวันเปิดงาน = ของเก่าเก็บไว้ย้อนได้
-  { key: "upd_parent_img", label: "รูป Parent อัปเดตแล้ว", label_en: "Parent images updated", hint: "รูปของ Parent (รูปหลักหรือรูปรายละเอียด) ถูกแก้หลังวันเปิดงาน และมีรูปชุดเก่าเก็บไว้ในประวัติเวอร์ชัน" },
-  { key: "upd_sku_img", label: "รูป SKU ที่แก้ อัปเดตแล้ว", label_en: "Edited SKU images updated", hint: "SKU ที่แก้ (ติ๊กในงาน หรือรหัสในชื่องาน) มีรูปถูกแก้หลังวันเปิดงาน · ไม่ได้ระบุ SKU = มี SKU ใดก็ได้ถูกแก้รูป" },
-  { key: "upd_desc", label: "รายละเอียดอัปเดตแล้ว", label_en: "Description updated", hint: "รายละเอียด/คำโปรยไทยหรืออังกฤษของ Parent ถูกแก้หลังวันเปิดงาน (มีเวอร์ชันเก่าเก็บไว้)" },
+  // ชื่อ 3 ข้อนี้เปลี่ยน 2026-12-14 (เจ้าของอ่าน "รายละเอียดอัปเดตแล้ว" ไม่เข้าใจ) — ขึ้นต้น "แก้…แล้ว" ให้รู้ว่าต้องไปแก้อะไร
+  { key: "upd_parent_img", label: "แก้รูป Parent แล้ว", label_en: "Parent images edited", hint: "รูปหลักหรือรูปรายละเอียดของ Parent ถูกแก้อย่างน้อย 1 ครั้ง หลังเวลาเปิดงาน (รูปชุดเก่าเก็บไว้ในประวัติเวอร์ชัน)" },
+  { key: "upd_sku_img", label: "แก้รูป SKU แล้ว", label_en: "SKU images edited", hint: "ทุก SKU ที่แก้ (ติ๊กในงาน หรือรหัสในชื่องาน) มีรูปถูกแก้ หลังเวลาเปิดงาน · ยังไม่ได้เลือก SKU = นับ SKU ไหนก็ได้ที่ถูกแก้รูป" },
+  { key: "upd_desc", label: "แก้คำบรรยายแล้ว", label_en: "Description edited", hint: "ช่อง Description ไทย/อังกฤษ หรือ Introduction ไทย/อังกฤษ ของ Parent ถูกแก้อย่างน้อย 1 ช่อง หลังเวลาเปิดงาน (ข้อความเก่าเก็บไว้ในประวัติเวอร์ชัน)" },
 ];
 /**
  * 🎯 กดข้อที่ขาด → ไปช่องไหน (เจ้าของขอ 2026-12-14) — ตารางกลางที่เดียว ห้ามเขียนแยกในหน้า
@@ -95,8 +96,13 @@ export function readinessFocusTarget(item: Pick<ReadinessItem, "key" | "issues" 
 }
 
 /** ข้อความ ⓘ "เช็กยังไง" — ตามวิธีเช็กของงาน (เพิ่มสี = เฉพาะ SKU สีใหม่) */
-export function readinessHint(key: ReadinessKey, mode: ReadinessMode = "new"): string {
+export function readinessHint(key: ReadinessKey, mode: ReadinessMode = "new", since?: string | null): string {
   const base = READINESS_DEFS.find((d) => d.key === key)?.hint ?? "";
+  // ข้อ "แก้…แล้ว" บอกเวลาเปิดงานที่ใช้เทียบด้วย (เจ้าของขอ 2026-12-14)
+  if (key.startsWith("upd_") && since) {
+    const d = new Date(since);
+    if (!Number.isNaN(d.getTime())) return `${base} · เปิดงานเมื่อ ${d.toLocaleString("th-TH", { timeZone: "Asia/Bangkok", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })}`;
+  }
   if (mode !== "add_color") return base;
   if (key === "img") return "SKU สีใหม่ของงานทุกตัวมีรูป (SKU สีเดิมไม่นับ · ไม่เช็กรูป Parent)";
   if (key === "price") return "SKU สีใหม่ของงานมีราคาขาย และราคาขีดฆ่าสูงกว่าราคาขาย";
@@ -157,7 +163,11 @@ export function matchTaskSkuCodes(allCodes: string[], picked: string[], title: s
 export type ReadinessParent = QuickCheckParent & { warranty?: string | null; weight_g?: number | null; category_id?: string | null; category_name?: string | null;
   platform_category_id?: string | null;
   /** วิธีเช็ก + SKU ของงาน + ผลประวัติเวอร์ชัน (ตัวโหลด lib/task-readiness-server ใส่ให้ · ไม่มี = สินค้าใหม่แบบเดิม) */
-  scope?: ReadinessScope };
+  scope?: ReadinessScope;
+  /** ข้อที่ผู้ใช้กดข้ามในงานนี้ (ตาราง erp_task_readiness_skips · ตัวโหลดใส่ให้ทุก Parent เท่ากัน) */
+  skips?: ReadinessSkips };
+/** ข้อที่ข้าม: key → ใครข้าม เมื่อไหร่ (เจ้าของเลือก 2026-12-14) — ข้าม = นับว่าผ่าน ทุกที่ที่ใช้ความพร้อม */
+export type ReadinessSkips = Partial<Record<ReadinessKey, { by: string | null; at: string }>>;
 export type ReadinessScope = {
   mode: ReadinessMode;
   /** รหัส SKU ของงาน (สีใหม่/สีที่แก้) ของ Parent นี้ — ตัวใหญ่ ไม่มีช่องว่าง */
@@ -181,6 +191,8 @@ export type ReadinessItem = {
   parentIds: string[];
   /** ยังรู้ไม่ได้ (เช่น สถานะลงร้านยังโหลดไม่เสร็จ) */
   pending?: boolean;
+  /** ผู้ใช้กดข้ามข้อนี้ (นับว่าผ่าน) — ข้อที่ผ่านเองอยู่แล้วไม่ติดป้ายข้าม */
+  skipped?: { by: string | null; at: string };
 };
 
 const LISTING_KEYS: Partial<Record<ReadinessKey, string[]>> = {
@@ -191,7 +203,19 @@ const LISTING_KEYS: Partial<Record<ReadinessKey, string[]>> = {
   img: ["parent_no_images", "sku_no_images"],
 };
 
-export function taskReadiness(parents: ReadinessParent[], keys: ReadinessKey[], opts: { platforms?: string[]; listed?: PlatformListed; platformLabel?: (code: string) => string } = {}): ReadinessItem[] {
+export function taskReadiness(parents: ReadinessParent[], keys: ReadinessKey[], opts: { platforms?: string[]; listed?: PlatformListed; platformLabel?: (code: string) => string; skips?: ReadinessSkips } = {}): ReadinessItem[] {
+  return applyReadinessSkips(rawReadiness(parents, keys, opts), opts.skips ?? parents.find((p) => p.skips)?.skips);
+}
+/** ข้อที่ข้าม → ผ่าน (ข้อที่ผ่านเองไม่แตะ) */
+export function applyReadinessSkips(items: ReadinessItem[], skips: ReadinessSkips | null | undefined): ReadinessItem[] {
+  if (!skips) return items;
+  return items.map((it) => {
+    const sk = skips[it.key];
+    if (!sk || (it.ok && !it.pending)) return it;
+    return { ...it, ok: true, pending: false, issues: [], parentIds: [], skipped: sk };
+  });
+}
+function rawReadiness(parents: ReadinessParent[], keys: ReadinessKey[], opts: { platforms?: string[]; listed?: PlatformListed; platformLabel?: (code: string) => string }): ReadinessItem[] {
   const want = new Set(keys);
   const out: ReadinessItem[] = [];
   const mode: ReadinessMode = parents.find((p) => p.scope)?.scope?.mode ?? "new";
@@ -223,7 +247,7 @@ export function taskReadiness(parents: ReadinessParent[], keys: ReadinessKey[], 
       for (const p of parents) {
         const hist = p.scope!.history!;
         if (def.key === "upd_parent_img" && !hist.parentImg) fail(p, "รูป Parent ยังไม่ถูกแก้หลังเปิดงาน");
-        if (def.key === "upd_desc" && !hist.desc) fail(p, "รายละเอียดยังไม่ถูกแก้หลังเปิดงาน");
+        if (def.key === "upd_desc" && !hist.desc) fail(p, "ยังไม่ได้แก้ Description/Introduction หลังเปิดงาน");
       }
       if (def.key === "upd_sku_img") {
         if (!anyTarget) { if (!parents.some((p) => p.scope!.history!.skuImg.length)) fail(parents[0], "ยังไม่มี SKU ไหนถูกแก้รูปหลังเปิดงาน (ไม่ได้ระบุ SKU ที่แก้)"); }
