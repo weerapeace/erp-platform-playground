@@ -18,7 +18,7 @@ import { rpcAsUser, type AsUserFn } from "@/lib/rpc-as-user";
 import { absoluteUrl } from "@/lib/app-url";
 import { nextTaskNo } from "@/lib/creative-tasks-server";
 import { updateCreativeTask } from "@/lib/creative-task-update-server";
-import { findTransition } from "@/lib/creative-statuses-server";
+import { defaultStatusStart, findTransition } from "@/lib/creative-statuses-server";
 import { loadUserAccess } from "@/lib/menu-pages-server";
 import { loadFlowSteps, addInboxCard, loadInbox, setCardsState } from "@/lib/flow-steps-server";
 import { DOC_EVENT_TRIGGER, STEPS_ENTITY_TYPE, type FlowCard, type FlowDocType, type FlowRule, type FlowSourceKind } from "@/lib/flow-steps";
@@ -280,7 +280,7 @@ async function doAct(admin: Admin, rule: ChainRule, a: ChainAction, h: ChainHit,
       const due = new Date(Date.now() + 7 * 3600_000 + a.due_days * 86400_000).toISOString().slice(0, 10);
       const { data: t, error } = await admin.from("erp_creative_tasks").insert({
         task_no: await nextTaskNo(admin), title: fillTemplate(a.title, ctx).slice(0, 200), description: `สร้างโดยระบบอัตโนมัติ “${rname}”\n${EV_DOCS[h.doc].th} ${docNo(h.doc, h.row)}\n${ctx["ลิงก์"] ?? ""}`,
-        priority: "normal", status: "backlog", progress_percent: 0, assignee_id: a.assignee?.id ?? null, due_date: due, ...(actor ? { created_by: actor.id } : {}),
+        priority: "normal", ...(await defaultStatusStart(admin)), assignee_id: a.assignee?.id ?? null, due_date: due, ...(actor ? { created_by: actor.id } : {}),
       }).select("id, task_no").single();
       if (error || !t) return { ok: false, error: error?.message ?? "สร้างงานไม่สำเร็จ" };
       touched.add(`task|${t.id}`);

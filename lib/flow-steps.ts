@@ -305,7 +305,7 @@ const person = (v: unknown): FlowPerson | null => {
 };
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 /** ขั้นที่ไม่อยู่บนผังผลิต แต่เก็บกฎแจ้งเตือนในก้อนเดียวกัน (task = ป๊อปตั้งค่า Workflow งาน หน้า /tasks · 2026-12-14) */
-export const EXTRA_STEP_REFS = ["task"];
+export const EXTRA_STEP_REFS = ["task", "post", "pt"];
 export const isStepRef = (id: string) => FLOW_STEP_IDS.includes(id) || EXTRA_STEP_REFS.includes(id);
 
 /** ข้อมูลดิบ → ก้อนที่ปลอดภัย (ทิ้ง id/ค่าที่ไม่ถูก · ตัดความยาว · ถังขยะเกิน 30 วันทิ้ง) */

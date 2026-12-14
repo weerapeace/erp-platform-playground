@@ -8,6 +8,7 @@
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { writeAudit } from "@/lib/audit";
+import { defaultStatusStart } from "@/lib/creative-statuses-server";
 import { loadLineConfig, linePush, lineText } from "@/lib/line-send";
 import { LINE_SLOTS } from "@/lib/line-registry";
 import { sendEmail, emailConfigured } from "@/lib/email";
@@ -136,7 +137,7 @@ async function runRule(admin: Admin, rule: FlowRule, ev: FlowRuleEvent, trigger:
         task_no: no, title: fillTaskTitle(rule.task.title, ev), description: `สร้างโดยกฎอัตโนมัติ “${rule.title}”
 ${ev.title}
 ${ev.body}`,
-        priority: "normal", status: "backlog", progress_percent: 0, assignee_id: rule.task.assignee?.id ?? null, due_date: due,
+        priority: "normal", ...(await defaultStatusStart(admin)), assignee_id: rule.task.assignee?.id ?? null, due_date: due,
       }).select("id, task_no").single();
       if (t) created.push({ kind: "task", id: t.id as string, no: t.task_no as string });
       sent.task = !!t;

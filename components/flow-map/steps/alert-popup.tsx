@@ -184,9 +184,9 @@ export function AlertRulePopup({ open, onClose, step, api, rule, doc, ev: preset
             )}
             {ev.kind === "status" && (
               <div className="flex flex-wrap items-center gap-2">
-                <select value={ev.from ?? ""} onChange={(e) => mark(() => setEv({ ...ev, from: e.target.value || undefined }))()} className={sel}><option value="">{t("จาก: สถานะใดก็ได้", "From: any")}</option>{d.statuses.map((s) => <option key={s} value={s}>{evStatusLabel(s, t)}</option>)}</select>
+                <select value={ev.from ?? ""} onChange={(e) => mark(() => setEv({ ...ev, from: e.target.value || undefined }))()} className={sel}><option value="">{t("จาก: สถานะใดก็ได้", "From: any")}</option>{d.statuses.map((s) => <option key={s} value={s}>{evStatusLabel(s, t, ev.doc)}</option>)}</select>
                 <Icon value="i:chevron-right" size={14} className="text-slate-400" />
-                <select value={ev.to ?? ""} onChange={(e) => mark(() => setEv({ ...ev, to: e.target.value || undefined }))()} className={sel}><option value="">{t("เป็น: สถานะใดก็ได้", "To: any")}</option>{d.statuses.map((s) => <option key={s} value={s}>{evStatusLabel(s, t)}</option>)}</select>
+                <select value={ev.to ?? ""} onChange={(e) => mark(() => setEv({ ...ev, to: e.target.value || undefined }))()} className={sel}><option value="">{t("เป็น: สถานะใดก็ได้", "To: any")}</option>{d.statuses.map((s) => <option key={s} value={s}>{evStatusLabel(s, t, ev.doc)}</option>)}</select>
               </div>
             )}
             {ev.kind === "overdue" && (
@@ -208,7 +208,7 @@ export function AlertRulePopup({ open, onClose, step, api, rule, doc, ev: preset
                   <select value={c.col} onChange={(e) => { const nf = d.fields[e.target.value]; setCond(i, { col: e.target.value, op: opsFor(nf.type)[0], value: "" }); }} className={`${sel} min-w-0 flex-1`}>{fields.map(([k, x]) => <option key={k} value={k}>{t(x.th, x.en)}</option>)}</select>
                   <select value={c.op} onChange={(e) => setCond(i, { op: e.target.value as EvOp })} className={sel}>{ops.map((o) => <option key={o} value={o}>{t(EV_OPS[o].th, EV_OPS[o].en)}</option>)}</select>
                   {!EV_OPS[c.op]?.noValue && (f?.type === "status"
-                    ? <select value={c.value ?? ""} onChange={(e) => setCond(i, { value: e.target.value })} className={sel}>{d.statuses.map((s) => <option key={s} value={s}>{evStatusLabel(s, t)}</option>)}</select>
+                    ? <select value={c.value ?? ""} onChange={(e) => setCond(i, { value: e.target.value })} className={sel}>{d.statuses.map((s) => <option key={s} value={s}>{evStatusLabel(s, t, ev.doc)}</option>)}</select>
                     : <input value={c.value ?? ""} inputMode={f?.type === "num" || f?.type === "money" || c.op.endsWith("_days") ? "decimal" : "text"} onChange={(e) => setCond(i, { value: e.target.value })} placeholder={c.op.endsWith("_days") ? t("วัน", "days") : t("ค่า", "value")} className={`${sel} w-28`} />)}
                   <button type="button" aria-label={t("ลบเงื่อนไข", "Remove condition")} onClick={() => mark(() => setConds((cs) => cs.filter((_, j) => j !== i)))()} className="h-7 w-7 inline-flex items-center justify-center rounded-full text-slate-400 hover:text-rose-600"><Icon value="i:x" size={12} /></button>
                 </div>

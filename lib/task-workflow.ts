@@ -53,15 +53,7 @@ export function parseMove(action: string, metadata: unknown): { from: string; to
 }
 /** รวมการย้าย → [{from,to,n}] เรียงมากไปน้อย */
 export function countMoves(rows: { action: string; metadata: unknown }[]): TwMove[] {
-  const map = new Map<string, TwMove>();
-  for (const r of rows) {
-    const mv = parseMove(r.action, r.metadata);
-    if (!mv) continue;
-    const k = `${mv.from}>${mv.to}`;
-    const x = map.get(k) ?? { ...mv, n: 0 };
-    x.n++; map.set(k, x);
-  }
-  return [...map.values()].sort((a, b) => b.n - a.n);
+  return countMovesWith(rows, parseMove);
 }
 
 /** สถานะที่โชว์บนผัง: เปิดใช้อยู่ + สถานะที่ปิดแล้วแต่ยังมีงานค้าง · เรียงตาม sort_order */
@@ -98,3 +90,67 @@ export function layoutStatuses(sts: TwStatus[], trs: TwTransition[]): TwSlot[] {
 
 /** ป้ายสถานะตามภาษา (ไม่มีอังกฤษ = ไทย) */
 export const twLabel = (s: Pick<TwStatus, "label" | "label_en"> | undefined, en: boolean, fallback = "") => (s ? (en && s.label_en ? s.label_en : s.label) : fallback);
+
+// ── หลายเส้นทาง (แท็บ งาน · คอนเทนต์ · ช่าง Pattern · เจ้าของเลือก 2026-12-14 รอบ 2) ─────────────────────
+//   task = ตั้งค่าได้ในระบบ (ตาราง) · post/album/pt = กติกาในโค้ด (ชื่อ/สีมาจากไฟล์กติกาของมันเอง) → สร้างเป็น TwStatus ชุดเดียวกัน ผังใช้ตัวเดียวกัน
+//   album = สถานะคิดสดจากโพสต์ (ไม่ได้เก็บ) → ดูผัง+ตัวเลขได้ แต่ตั้งกฎตามสถานะไม่ได้ (ไม่มี step ref)
+export type TwFlow = "task" | "post" | "album" | "pt";
+export const TW_FLOWS: TwFlow[] = ["task", "post", "album", "pt"];
+export const isTwFlow = (v: unknown): v is TwFlow => typeof v === "string" && (TW_FLOWS as string[]).includes(v);
+/** step ref ของกฎ (ระบบกฎเดียวกับฝ่ายผลิต) · album = ไม่มี */
+export const TW_STEP: Record<TwFlow, string | null> = { task: "task", post: "post", album: null, pt: "pt" };
+/** ลิงก์เปิดรายการ (task = เปิดลิ้นชักงานในหน้า /tasks เอง) */
+export const twItemHref = (flow: TwFlow, id: string): string | null =>
+  flow === "post" ? `/tasks/content-calendar?content=${encodeURIComponent(id)}`
+  : flow === "album" ? `/master/assets?source=contents&album=${encodeURIComponent(id)}`
+  : flow === "pt" ? `/design/pattern-tickets?id=${encodeURIComponent(id)}` : null;
+/** หน้าที่ไปแก้สถานะ/ขั้นตอนของเส้นทางนั้น */
+export const TW_SETTINGS_HREF: Record<TwFlow, string> = { task: "/tasks/settings?tab=status", post: "/tasks/content-calendar", album: "/master/assets?source=contents", pt: "/design/pattern-tickets" };
+
+type StDef = [key: string, th: string, en: string, color: string, extra?: { terminal?: true; gate?: true }];
+const mk = (defs: StDef[]): TwStatus[] => defs.map(([key, label, label_en, color, x], i) => ({ key, label, label_en, color, sort_order: (i + 1) * 10, is_terminal: !!x?.terminal, is_approval_gate: !!x?.gate, is_active: true }));
+const T = (from_key: string, to_key: string, kind = "normal"): TwTransition => ({ from_key, to_key, label: null, kind });
+
+/** โพสต์คอนเทนต์ = lib/creative-tasks CONTENT_STATUS_META */
+export const POST_FLOW = {
+  statuses: mk([["draft", "ร่าง", "Draft", "slate"], ["ready", "พร้อมโพสต์", "Ready", "sky"], ["scheduled", "ตั้งเวลาแล้ว", "Scheduled", "violet"], ["published", "โพสต์แล้ว", "Published", "emerald", { terminal: true }], ["cancelled", "ยกเลิก", "Cancelled", "gray", { terminal: true }]]),
+  transitions: [T("draft", "ready"), T("ready", "scheduled"), T("ready", "published"), T("scheduled", "published"), T("draft", "cancelled"), T("ready", "cancelled"), T("scheduled", "cancelled")],
+};
+/** อัลบั้ม Contents = lib/content-album-status ALBUM_STAGE_META (คิดจากโพสต์ที่ผูก) */
+export const ALBUM_FLOW = {
+  statuses: mk([["manage", "รอจัดการ", "To organise", "slate"], ["caption", "รอหา Caption", "Needs caption", "amber"], ["ready", "รอลง Social", "Ready to post", "sky"], ["posted", "ลงแล้ว", "Posted", "emerald", { terminal: true }], ["closed", "ปิดแล้ว", "Closed", "gray", { terminal: true }]]),
+  transitions: [T("manage", "caption"), T("caption", "ready"), T("manage", "ready"), T("ready", "posted")],
+};
+/** ตั๋วงานช่าง Pattern = lib/pattern-tickets PATTERN_STATUSES + ปุ่ม (ACTIONS) */
+export const PT_FLOW = {
+  statuses: mk([["new", "รอรับงาน", "New", "slate"], ["doing", "กำลังทำ", "In progress", "blue"], ["review", "รออนุมัติ", "Waiting approval", "amber", { gate: true }], ["fix", "ส่งกลับแก้", "Sent back", "red"], ["done", "เสร็จแล้ว", "Done", "emerald", { terminal: true }], ["cancelled", "ยกเลิก", "Cancelled", "gray", { terminal: true }]]),
+  transitions: [T("new", "doing"), T("new", "review"), T("doing", "review"), T("review", "done", "approve"), T("review", "fix", "revise"), T("review", "doing"), T("fix", "review"), T("fix", "doing"), T("done", "review"), T("done", "doing"),
+    T("new", "cancelled"), T("doing", "cancelled"), T("fix", "cancelled")],
+};
+
+/** ประวัติการย้ายของ Pattern: action "pattern.<ปุ่ม>" metadata {from,to} */
+export function parsePtMove(action: string, metadata: unknown): { from: string; to: string } | null {
+  if (!action.startsWith("pattern.")) return null;
+  const m = (metadata ?? {}) as { from?: unknown; to?: unknown };
+  return typeof m.from === "string" && typeof m.to === "string" && m.from !== m.to ? { from: m.from, to: m.to } : null;
+}
+/** ประวัติการย้ายของโพสต์: update ที่ changes มีช่อง status (แบบ auditDiff) */
+export function parsePostMove(action: string, metadata: unknown): { from: string; to: string } | null {
+  if (action !== "update" && !action.startsWith("ai_connect.")) return null;
+  const ch = (metadata as { changes?: unknown } | null)?.changes;
+  if (!Array.isArray(ch)) return null;
+  const x = ch.find((c) => (c as { field?: unknown })?.field === "status") as { old?: unknown; new?: unknown } | undefined;
+  return x && typeof x.old === "string" && typeof x.new === "string" && x.old !== x.new ? { from: x.old, to: x.new } : null;
+}
+/** รวมการย้ายด้วยตัวแปลงที่ส่งมา */
+export function countMovesWith(rows: { action: string; metadata: unknown }[], parse: (a: string, m: unknown) => { from: string; to: string } | null): TwMove[] {
+  const map = new Map<string, TwMove>();
+  for (const r of rows) {
+    const mv = parse(r.action, r.metadata);
+    if (!mv) continue;
+    const k = `${mv.from}>${mv.to}`;
+    const x = map.get(k) ?? { ...mv, n: 0 };
+    x.n++; map.set(k, x);
+  }
+  return [...map.values()].sort((a, b) => b.n - a.n);
+}

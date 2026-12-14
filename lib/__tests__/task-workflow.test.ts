@@ -64,3 +64,45 @@ describe("task automation", () => {
     }
   });
 });
+
+import { ALBUM_FLOW, POST_FLOW, PT_FLOW, TW_STEP, countMovesWith, parsePostMove, parsePtMove, twItemHref } from "@/lib/task-workflow";
+import { EV_DOCS, evStatusLabel } from "@/lib/doc-events";
+import { PATTERN_STATUSES } from "@/lib/pattern-tickets";
+import { CONTENT_STATUS_META } from "@/lib/creative-tasks";
+import { ALBUM_STAGES } from "@/lib/content-album-status";
+
+describe("workflow tabs (content + pattern)", () => {
+  it("flow statuses match each module's own rules", () => {
+    expect(PT_FLOW.statuses.map((s) => s.key).sort()).toEqual(PATTERN_STATUSES.map((s) => s.key).sort());
+    expect(EV_DOCS.pt.statuses.slice().sort()).toEqual(PATTERN_STATUSES.map((s) => s.key).sort());
+    expect(POST_FLOW.statuses.map((s) => s.key).sort()).toEqual(Object.keys(CONTENT_STATUS_META).sort());
+    expect(EV_DOCS.post.statuses.slice().sort()).toEqual(Object.keys(CONTENT_STATUS_META).sort());
+    expect(ALBUM_FLOW.statuses.map((s) => s.key).sort()).toEqual([...ALBUM_STAGES].sort());
+    for (const f of [POST_FLOW, ALBUM_FLOW, PT_FLOW]) { const k = new Set(f.statuses.map((s) => s.key)); for (const tr of f.transitions) { expect(k.has(tr.from_key)).toBe(true); expect(k.has(tr.to_key)).toBe(true); } }
+  });
+  it("per-doc status names", () => {
+    expect(evStatusLabel("ready", undefined, "post")).toBe("พร้อมโพสต์");
+    expect(evStatusLabel("review", undefined, "pt")).toBe("รออนุมัติ");
+    expect(evStatusLabel("ready")).not.toBe("พร้อมโพสต์");
+  });
+  it("parses pattern + post moves", () => {
+    expect(parsePtMove("pattern.submit", { from: "doing", to: "review" })).toEqual({ from: "doing", to: "review" });
+    expect(parsePtMove("pattern.checklist", { done: 1 })).toBeNull();
+    expect(parsePostMove("update", { changes: [{ field: "status", old: "draft", new: "cancelled" }] })).toEqual({ from: "draft", to: "cancelled" });
+    expect(parsePostMove("update", { changes: [{ field: "title", old: "a", new: "b" }] })).toBeNull();
+    expect(countMovesWith([{ action: "pattern.claim", metadata: { from: "new", to: "doing" } }], parsePtMove)).toEqual([{ from: "new", to: "doing", n: 1 }]);
+  });
+  it("links + steps", () => {
+    expect(TW_STEP.album).toBeNull();
+    expect(isStepRef("post")).toBe(true); expect(isStepRef("pt")).toBe(true);
+    expect(twItemHref("pt", "x")).toBe("/design/pattern-tickets?id=x");
+    expect(twItemHref("task", "x")).toBeNull();
+  });
+  it("pattern + post templates build valid rules", () => {
+    for (const d of ["pt", "post"] as const) {
+      const tpls = CHAIN_TEMPLATES.filter((x) => x.docs?.includes(d));
+      expect(tpls.length).toBeGreaterThan(0);
+      for (const x of tpls) { const r = { id: "c_tpl02", on: true, ...x.make(d) } as ChainRule; expect(cleanChains([r])).toHaveLength(1); expect(chainProblems(r), x.id).toEqual([]); }
+    }
+  });
+});

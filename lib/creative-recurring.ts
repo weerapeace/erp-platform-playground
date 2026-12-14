@@ -5,6 +5,7 @@
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { writeAudit } from "@/lib/audit";
 import { nextTaskNo, nextContentNo, setSubtaskAssignees } from "@/lib/creative-tasks-server";
+import { defaultStatusStart } from "@/lib/creative-statuses-server";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 
@@ -63,7 +64,7 @@ export async function createTaskFromRule(admin: Admin, rule: RecurringRule, tpl:
     task_no: taskNo, title: opts.title ?? `${rule.name} — ${runDate}`, task_type: rule.task_type ?? tpl?.task_type ?? null,
     description: rule.description ?? null,
     brand_id: rule.brand_id ?? tpl?.brand_id ?? null, campaign_id: rule.campaign_id ?? null,
-    priority: rule.priority ?? tpl?.default_priority ?? "normal", status: "backlog", progress_percent: 0,
+    priority: rule.priority ?? tpl?.default_priority ?? "normal", ...(await defaultStatusStart(admin)),
     assignee_id: rule.assignee_id ?? null, reviewer_id: tpl?.default_reviewer_id ?? null, due_date: dueDate,
     platforms: (rule.platforms && rule.platforms.length) ? rule.platforms : (tpl?.platforms ?? []),
     created_by: rule.created_by ?? null,

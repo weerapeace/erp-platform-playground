@@ -36,7 +36,7 @@ export function EventCard({ ev, onChange, onRemove, ro }: { ev: ChainEvent; onCh
   const t = useT();
   const d = EV_DOCS[ev.doc];
   const kinds: ChoiceOption<EvKind>[] = kindsOf(ev.doc).map((k) => ({ key: k, label: EV_KINDS[k].th, label_en: EV_KINDS[k].en, icon: EV_KINDS[k].icon }));
-  const stOpts: ChoiceOption[] = [{ key: "", label: "ใดก็ได้", label_en: "Any" }, ...d.statuses.map((s) => ({ key: s, label: evStatusLabel(s), label_en: evStatusLabel(s, (_a, b) => b) }))];
+  const stOpts: ChoiceOption[] = [{ key: "", label: "ใดก็ได้", label_en: "Any" }, ...d.statuses.map((s) => ({ key: s, label: evStatusLabel(s, undefined, ev.doc), label_en: evStatusLabel(s, (_a, b) => b, ev.doc) }))];
   const pickDoc = (doc: EvDoc) => onChange({ doc, kind: kindsOf(doc).includes(ev.kind) ? ev.kind : "status" });
   const pickKind = (kind: EvKind) => onChange({ doc: ev.doc, kind, ...(kind === "overdue" ? { days: 0, date_col: d.dueCols[0] } : {}) });
   return (
@@ -102,7 +102,7 @@ export function CondRow({ c, docs, onChange, onRemove, ro }: { c: ChainCond; doc
         <span className="text-[12.5px] text-slate-500">{t("ทุกใบที่ผูกกับ", "every one linked to the same")}</span>
         <select className={sel} disabled={ro} value={c.via} onChange={(e) => onChange({ ...c, via: e.target.value as ChainDoc })}>{links.map((l) => <option key={l} value={l}>{t(CHAIN_DOCS[l].th, CHAIN_DOCS[l].en)}</option>)}</select>
         <span className="text-[12.5px] text-slate-500">{t("เดียวกัน เป็น", "is")}</span>
-        <select className={sel} disabled={ro} value={c.status} onChange={(e) => onChange({ ...c, status: e.target.value })}>{(EV_DOCS[docs[0]]?.statuses ?? []).map((s) => <option key={s} value={s}>{evStatusLabel(s, t)}</option>)}</select>
+        <select className={sel} disabled={ro} value={c.status} onChange={(e) => onChange({ ...c, status: e.target.value })}>{(EV_DOCS[docs[0]]?.statuses ?? []).map((s) => <option key={s} value={s}>{evStatusLabel(s, t, docs[0])}</option>)}</select>
       </>) : (() => {
         const f = (src === "self" ? EV_DOCS[docs[0]] : EV_DOCS[src as ChainDoc])?.fields[c.col];
         const ops = f ? opsFor(f.type) : [];
@@ -113,7 +113,7 @@ export function CondRow({ c, docs, onChange, onRemove, ro }: { c: ChainCond; doc
           </select>
           <select className={sel} disabled={ro} value={c.op} onChange={(e) => onChange({ ...c, op: e.target.value as EvOp })}>{ops.map((o) => <option key={o} value={o}>{t(EV_OPS[o].th, EV_OPS[o].en)}</option>)}</select>
           {!EV_OPS[c.op]?.noValue && (f?.type === "status"
-            ? <select className={sel} disabled={ro} value={c.value ?? ""} onChange={(e) => onChange({ ...c, value: e.target.value })}><option value="">—</option>{stList.map((s) => <option key={s} value={s}>{evStatusLabel(s, t)}</option>)}</select>
+            ? <select className={sel} disabled={ro} value={c.value ?? ""} onChange={(e) => onChange({ ...c, value: e.target.value })}><option value="">—</option>{stList.map((s) => <option key={s} value={s}>{evStatusLabel(s, t, src === "self" ? docs[0] : src)}</option>)}</select>
             : <input className={`${sel} w-28`} disabled={ro} value={c.value ?? ""} inputMode={f?.type === "num" || f?.type === "money" || c.op.endsWith("_days") ? "decimal" : "text"} placeholder={c.op.endsWith("_days") ? t("วัน", "days") : t("ค่า", "value")} onChange={(e) => onChange({ ...c, value: e.target.value })} />)}
         </>);
       })()}

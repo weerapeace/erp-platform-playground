@@ -42,10 +42,13 @@ export const EV_STATUS: Record<string, { th: string; en: string }> = {
   waiting_customer: { th: "รอลูกค้า", en: "Waiting for customer" }, "รอโอน": { th: "รอโอน", en: "Waiting transfer" }, "โอนแล้ว": { th: "โอนแล้ว", en: "Transferred" },
   "ยกเลิก": { th: "ยกเลิก", en: "Cancelled" },
 };
-export const evStatusLabel = (s: string | null | undefined, t: (th: string, en: string) => string = (th) => th): string =>
-  !s ? "—" : EV_STATUS[s] ? t(EV_STATUS[s].th, EV_STATUS[s].en) : s;
+export const evStatusLabel = (s: string | null | undefined, t: (th: string, en: string) => string = (th) => th, doc?: string): string => {
+  if (!s) return "—";
+  const x = (doc && (EV_DOCS as Record<string, EvDocDef | undefined>)[doc]?.statusNames?.[s]) || EV_STATUS[s];
+  return x ? t(x.th, x.en) : s;
+};
 
-export type EvDoc = "ds" | "task" | "pt" | "qt" | "so" | "iv" | "dn" | "as" | "mo" | "wo" | "pr" | "po" | "gr" | "qc" | "bn" | "cb" | "lv";
+export type EvDoc = "ds" | "task" | "pt" | "post" | "qt" | "so" | "iv" | "dn" | "as" | "mo" | "wo" | "pr" | "po" | "gr" | "qc" | "bn" | "cb" | "lv";
 export type EvDocDef = {
   dept: EvDept; th: string; en: string; table: string;
   /** ช่องเลขที่ (ไม่มี = ใช้รหัสย่อ) */
@@ -66,6 +69,8 @@ export type EvDocDef = {
   /** ยกเลิกแบบปิดใบ (is_active=false / deleted_at) — trigger นับเป็น "ลบ/ยกเลิก" */
   soft?: "is_active" | "deleted_at";
   attach?: boolean; comment?: boolean;
+  /** ชื่อสถานะเฉพาะเอกสารนี้ (คีย์ซ้ำกับเอกสารอื่นแต่ความหมายต่าง เช่น ready ของโพสต์ = พร้อมโพสต์) — ไม่ตั้ง = ใช้ EV_STATUS กลาง */
+  statusNames?: Record<string, { th: string; en: string }>;
   /** หน้าพิมพ์/PDF ของใบ ("{id}" = id ของใบ) — ปุ่ม "PDF / พิมพ์" ในการ์ด Discord */
   print?: string;
   /** รูปของใบ: r2 = ช่องเก็บ R2 key · sku = ช่องรหัส SKU (รูปปก SKU → รุ่น) · parent = ช่องรหัสรุ่น */
@@ -84,9 +89,15 @@ export const EV_DOCS: Record<EvDoc, EvDocDef> = {
     dueCols: ["due_date"], closed: ["done", "approved", "cancelled"], creatorCol: "created_by", ownerCol: "assignee_id", soft: "is_active", attach: true, comment: true,
     ownerTable: { table: "erp_creative_task_assignees", idCol: "task_id" }, reviewerCol: "reviewer_id", reviewerTable: { table: "erp_creative_task_reviewers", idCol: "task_id" } },
   pt: { img: { sku: "sku_code" }, dept: "design", th: "ตั๋วงานช่าง Pattern", en: "Pattern ticket", table: "pattern_tickets", noCol: "ticket_no", titleCol: "title", href: "/design/pattern-tickets",
-    statuses: ["new", "in_progress", "review", "done", "cancelled"],
+    statuses: ["new", "doing", "review", "fix", "done", "cancelled"],   // ตรงกับ lib/pattern-tickets PATTERN_STATUSES (เดิมสะกด in_progress ไม่ตรงของจริง → ตั้งแจ้งเตือน กำลังทำ/ส่งกลับแก้ ไม่ได้)
+    statusNames: { new: { th: "รอรับงาน", en: "New" }, doing: { th: "กำลังทำ", en: "In progress" }, review: { th: "รออนุมัติ", en: "Waiting approval" }, fix: { th: "ส่งกลับแก้", en: "Sent back" }, done: { th: "เสร็จแล้ว", en: "Done" } },
     fields: { title: F("หัวข้อ", "Title"), status: F("สถานะ", "Status", "status"), priority: F("ความด่วน", "Priority"), assignee_id: F("ผู้รับผิดชอบ", "Assignee", "user"), due_date: F("กำหนดเสร็จ", "Due date", "date"), requester_name: F("คนขอ", "Requester") },
     dueCols: ["due_date"], closed: ["done", "cancelled"], creatorCol: "requester_id", ownerCol: "assignee_id", comment: true },
+  post: { dept: "design", th: "โพสต์คอนเทนต์", en: "Content post", table: "erp_creative_content", noCol: "content_no", titleCol: "title", href: "/tasks/content-calendar",
+    statuses: ["draft", "ready", "scheduled", "published", "cancelled"],   // = lib/creative-tasks CONTENT_STATUS_META
+    statusNames: { draft: { th: "ร่าง", en: "Draft" }, ready: { th: "พร้อมโพสต์", en: "Ready" }, scheduled: { th: "ตั้งเวลาแล้ว", en: "Scheduled" }, published: { th: "โพสต์แล้ว", en: "Published" } },
+    fields: { title: F("หัวข้อ", "Title"), status: F("สถานะ", "Status", "status"), assignee_id: F("ผู้รับผิดชอบ", "Assignee", "user"), scheduled_at: F("วันที่จะลง", "Scheduled", "date"), note: F("โน้ต", "Note") },
+    dueCols: ["scheduled_at"], closed: ["published", "cancelled"], creatorCol: "created_by", ownerCol: "assignee_id", soft: "is_active" },
   qt: { print: "/print/quotation/{id}", dept: "sales", th: "ใบเสนอราคา", en: "Quotation", table: "erp_playground_quotations", noCol: "quote_number", titleCol: "customer_name", href: "/quotations",
     statuses: ["draft", "sent", "accepted", "converted", "rejected", "expired", "cancelled"],
     fields: { customer_name: F("ลูกค้า", "Customer"), status: F("สถานะ", "Status", "status"), grand_total: MONEY(), sale_person_name: F("พนักงานขาย", "Sales person"), valid_until: F("ยืนราคาถึง", "Valid until", "date"), note: F("โน้ต", "Note") },
@@ -288,7 +299,7 @@ export function evContext(doc: EvDoc, row: Record<string, unknown>, ev: EvEventI
   const d = EV_DOCS[doc];
   const ctx: EvCtx = {
     "เลขที่": docNo(doc, row), "เอกสาร": d.th, "เหตุการณ์": EV_KINDS[ev.kind].th,
-    "สถานะเดิม": evStatusLabel(ev.old_status), "สถานะใหม่": evStatusLabel(ev.new_status ?? (row.status as string | null)),
+    "สถานะเดิม": evStatusLabel(ev.old_status, undefined, doc), "สถานะใหม่": evStatusLabel(ev.new_status ?? (row.status as string | null), undefined, doc),
     "ช่องที่แก้": (ev.changed ?? []).map((c) => d.fields[c]?.th ?? c).join(", ") || "—",
     "คนทำ": extra.person || "—", "เกินกี่วัน": ev.days_over != null ? String(ev.days_over) : "—", "ลิงก์": extra.link, "กฎ": extra.rule,
   };
@@ -340,7 +351,7 @@ export function evSummary(spec: EvSpec | undefined, t: (th: string, en: string) 
   if (!spec) return "—";
   const d = EV_DOCS[spec.doc], k = EV_KINDS[spec.kind];
   let tail = "";
-  if (spec.kind === "status") tail = ` ${spec.from ? evStatusLabel(spec.from, t) : t("ใดก็ได้", "any")} → ${spec.to ? evStatusLabel(spec.to, t) : t("ใดก็ได้", "any")}`;
+  if (spec.kind === "status") tail = ` ${spec.from ? evStatusLabel(spec.from, t, spec.doc) : t("ใดก็ได้", "any")} → ${spec.to ? evStatusLabel(spec.to, t, spec.doc) : t("ใดก็ได้", "any")}`;
   else if (spec.kind === "update" && spec.fields?.length) tail = ` (${spec.fields.map((c) => (d.fields[c] ? t(d.fields[c].th, d.fields[c].en) : c)).join(", ")})`;
   else if (spec.kind === "overdue") tail = ` ${spec.days ?? 0} ${t("วัน", "days")} (${d.fields[spec.date_col ?? ""] ? t(d.fields[spec.date_col!].th, d.fields[spec.date_col!].en) : spec.date_col ?? "—"})`;
   return `${t(d.th, d.en)} · ${t(k.th, k.en)}${tail}`;

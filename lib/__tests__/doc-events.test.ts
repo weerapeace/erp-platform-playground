@@ -7,7 +7,7 @@ import { cleanFlowSteps, ruleProblems, LIVE_ACTIONS, isLiveTrigger, DOC_EVENT_TR
 import { AUTO_ACTIONS, AUTO_TRIGGERS } from "@/lib/flow-automation";
 import { cleanTvLive, flowForFeed } from "@/lib/tv-dashboard";
 
-const mig = readFileSync("supabase/migrations/202702131000_doc_event_log.sql", "utf8");
+const mig = readFileSync("supabase/migrations/202702131000_doc_event_log.sql", "utf8") + readFileSync("supabase/migrations/202702141000_content_post_doc_event.sql", "utf8");
 
 describe("ทะเบียนเหตุการณ์เอกสาร", () => {
   it("ทุกเอกสารมีแผนก · ตาราง · ช่องวันครบกำหนดอยู่ในช่อง", () => {

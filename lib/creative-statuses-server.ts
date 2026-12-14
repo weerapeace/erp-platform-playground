@@ -43,6 +43,13 @@ export async function defaultStatusKey(admin: Admin): Promise<string> {
   const { statuses } = await load(admin);
   return (statuses.find((s) => s.is_default) ?? statuses[0])?.key ?? "backlog";
 }
+/** สถานะเริ่มต้นของงานใหม่ + % ความคืบหน้าของสถานะนั้น — ใช้ทุกที่ที่สร้างงานเอง (กฎอัตโนมัติ/งานซ้ำ) ห้ามเขียน "backlog" ตรง ๆ
+ *  (2026-12-14 เจ้าของรวม รอคิว+พร้อมทำ เข้า กำลังทำ → สถานะเริ่มต้นตั้งที่ /tasks/settings?tab=status) */
+export async function defaultStatusStart(admin: Admin): Promise<{ status: string; progress_percent: number }> {
+  const { statuses } = await load(admin);
+  const s = statuses.find((x) => x.is_default) ?? statuses[0];
+  return { status: s?.key ?? "backlog", progress_percent: s?.progress_percent ?? 0 };
+}
 /** คีย์สถานะ "จบงาน" ทั้งหมด (รวมที่ปิดใช้แล้ว เช่น เผยแพร่) — ใช้กรองงานที่ปิดไปแล้ว */
 export async function terminalStatusKeys(admin: Admin): Promise<Set<string>> {
   const { allStatuses } = await load(admin);
