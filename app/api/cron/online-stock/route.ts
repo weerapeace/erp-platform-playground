@@ -14,6 +14,7 @@ import { loadLedgerSettings, runLedger } from "@/lib/online-stock-ledger-server"
 import { runAutoSend, notifyPushFailures } from "@/lib/online-stock-push-server";
 import { liveAllowed } from "@/lib/online-stock-sync-server";
 import { applyMappingsToOrderItems } from "@/lib/sku-match-orders-server";
+import { recordDailyMatch } from "@/lib/stock-migration-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -33,6 +34,9 @@ export async function GET(request: NextRequest) {
       out.push = r;
       await notifyPushFailures(admin, r);
     }
+    // 3) ย้ายระบบ: เทียบยอดเรากับยอดบนร้านวันละครั้ง (หลัง 07:00 · เฉพาะแบรนด์ที่เริ่มใช้คู่ · อ่านอย่างเดียว · lib/stock-migration-server)
+    const mm = await recordDailyMatch(admin).catch((e) => ({ recorded: 0, skipped: (e as Error).message }));
+    if (mm.recorded) out.migration_match = mm;
     const summary = !settings.enabled && !liveAllowed() ? `ตัด/ส่งปิดอยู่ · เติม SKU รายการออเดอร์ ${out.order_items ?? 0}` : JSON.stringify(out).slice(0, 300);
     await recordWorkerRun(admin, "online-stock", { ok: true, summary });
     return NextResponse.json({ ok: true, ...out });

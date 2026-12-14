@@ -1,0 +1,140 @@
+/**
+ * ย้ายระบบสต๊อก (ตั้งค่า › ย้ายระบบ · เจ้าของเลือก 2026-12-14 ข้อ 1, 2, 3, 4, 6) — server lib/stock-migration-server
+ *   GET → ภาพรวมทุกแบรนด์ (ขั้น · ยอดตรงกับร้านตอนนี้ + ประวัติรายวัน · ด่านตัดริบบิ้น) · สิทธิ์ stock.view · เก็บผล 60 วิ (?fresh=1)
+ *   GET ?opening=1&brand=&source=<ร้าน> → ตารางเทียบยอดตั้งต้นจากร้านต้นทาง + ร้านอื่น (อ่านอย่างเดียว) · stock.view
+ *   POST { action, brand_id, ... }
+ *     opening_apply { source, rows:[{sku_id,qty}] } · opening_undo → stock.adjust (ลง ledger กลาง ย้อนทั้งชุดได้)
+ *     shadow_start · shadow_stop → stock.adjust + products.platforms.edit
+ *     tick { key: exported|readonly|cancelled, on } → products.platforms.edit
+ *     ribbon_cut { channel_id, confirm_off: true } · ribbon_undo { channel_id } → products.platforms.manage_accounts
+ *     match_now → stock.view (เทียบวันนี้ใหม่)
+ *   ทุกการเปลี่ยน audit changes · ⚠️ ไม่ส่งอะไรขึ้นร้านเอง (ส่งจริงเกิดจากตัวตั้งเวลาเดิม เฉพาะร้านที่ตัดริบบิ้น)
+ */
+import { NextRequest, NextResponse } from "next/server";
+import { guardApi, apiCan } from "@/lib/api-auth";
+import { supabaseAdmin } from "@/lib/supabase-admin";
+import { supabaseFromRequest } from "@/lib/supabase-auth-server";
+import { writeAuditFor, auditDiff } from "@/lib/audit";
+import { isStockShop } from "@/lib/online-stock";
+import {
+  loadMigrationOverview, openingPreview, openingApply, openingUndo, startShadow, stopShadow, tickOldApp, cutRibbon, undoRibbon, recordDailyMatch,
+  OLD_APP_KEYS, type MigrationOverview, type OldAppKey,
+} from "@/lib/stock-migration-server";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+export const maxDuration = 120;
+
+const TTL_MS = 60_000;
+let cache: { at: number; data: MigrationOverview } | null = null;
+const UUID_RE = /^[0-9a-f-]{36}$/i;
+const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
+
+export async function GET(request: NextRequest) {
+  const denied = await guardApi(request, "stock.view"); if (denied) return denied;
+  const sp = request.nextUrl.searchParams;
+  const admin = supabaseAdmin();
+  try {
+    if (sp.get("opening") === "1") {
+      const brand = sp.get("brand") ?? ""; const source = sp.get("source") ?? "";
+      if (!UUID_RE.test(brand) || !isStockShop(source)) return fail("เลือกแบรนด์และร้านต้นทางก่อน");
+      return NextResponse.json({ rows: await openingPreview(admin, brand, source) });
+    }
+    if (sp.get("fresh") === "1" || !cache || Date.now() - cache.at >= TTL_MS) cache = { at: Date.now(), data: await loadMigrationOverview(admin) };
+    return NextResponse.json(cache.data);
+  } catch (e) {
+    console.error("[stock-migration GET]", e);
+    return fail("โหลดไม่สำเร็จ กรุณาลองใหม่", 500);
+  }
+}
+
+export async function POST(request: NextRequest) {
+  const denied = await guardApi(request, "stock.view"); if (denied) return denied;
+  let body: Record<string, unknown>;
+  try { body = await request.json(); } catch { return fail("ข้อมูลไม่ถูกต้อง"); }
+  const action = String(body.action ?? "");
+  const brandId = String(body.brand_id ?? "");
+  if (action !== "match_now" && !UUID_RE.test(brandId)) return fail("ไม่พบแบรนด์");
+  const need = async (...keys: Parameters<typeof apiCan>[1][]) => { for (const k of keys) if (!(await apiCan(request, k))) return false; return true; };
+  const { data: { user } } = await supabaseFromRequest(request).auth.getUser();
+  const actor = { id: user?.id ?? null, name: user?.email ?? null };
+  const admin = supabaseAdmin();
+  const audit = (what: string, changes: unknown, extra: Record<string, unknown> = {}) =>
+    writeAuditFor(request, admin, { action: "update", entityType: "brands", entityId: brandId || null, metadata: { what: `stock_migration.${what}`, changes, ...extra } });
+  try {
+    let out: unknown;
+    switch (action) {
+      case "match_now": {
+        out = await recordDailyMatch(admin, { force: true });
+        break;
+      }
+      case "opening_apply": {
+        if (!(await need("stock.adjust"))) return fail("ต้องมีสิทธิ์ปรับสต๊อก", 403);
+        const source = String(body.source ?? "");
+        if (!isStockShop(source) && source !== "file") return fail("เลือกร้านต้นทางก่อน");
+        const rows = Array.isArray(body.rows) ? (body.rows as { sku_id?: unknown; qty?: unknown }[]).map((r) => ({ sku_id: String(r.sku_id ?? ""), qty: Number(r.qty) })).filter((r) => UUID_RE.test(r.sku_id)).slice(0, 10000) : [];
+        if (!rows.length) return fail("ยังไม่มีรายการ");
+        const r = await openingApply(admin, brandId, source, rows, actor);
+        await audit("opening", auditDiff({ opening_batch: r.before.opening_batch }, { opening_batch: r.after.opening_batch }), { source, applied: r.applied, skipped: r.skipped.length });
+        out = { batch: r.batch, applied: r.applied, skipped: r.skipped };
+        break;
+      }
+      case "opening_undo": {
+        if (!(await need("stock.adjust"))) return fail("ต้องมีสิทธิ์ปรับสต๊อก", 403);
+        const r = await openingUndo(admin, brandId, actor);
+        await audit("opening_undo", auditDiff({ opening_batch: r.before.opening_batch }, { opening_batch: null }), { undone: r.undone });
+        out = { undone: r.undone, skipped: r.skipped };
+        break;
+      }
+      case "shadow_start": {
+        if (!(await need("stock.adjust", "products.platforms.edit"))) return fail("ต้องมีสิทธิ์ปรับสต๊อกและแก้ร้าน", 403);
+        const r = await startShadow(admin, brandId, actor);
+        await audit("shadow_start", auditDiff({ shadow_from: r.before.shadow_from }, { shadow_from: r.after.shadow_from }), { ledger_turned_on: r.ledger_turned_on, channels_to_preview: r.channels_to_preview });
+        out = { shadow_from: r.after.shadow_from, ledger_turned_on: r.ledger_turned_on, channels_to_preview: r.channels_to_preview };
+        break;
+      }
+      case "shadow_stop": {
+        if (!(await need("stock.adjust", "products.platforms.edit"))) return fail("ต้องมีสิทธิ์ปรับสต๊อกและแก้ร้าน", 403);
+        const r = await stopShadow(admin, brandId);
+        await audit("shadow_stop", auditDiff({ shadow_from: r.before.shadow_from }, { shadow_from: null }));
+        out = { ok: true, previous: r.before.shadow_from };
+        break;
+      }
+      case "tick": {
+        if (!(await need("products.platforms.edit"))) return fail("ต้องมีสิทธิ์แก้ร้าน", 403);
+        const key = String(body.key) as OldAppKey;
+        if (!(OLD_APP_KEYS as readonly string[]).includes(key)) return fail("ข้อไม่ถูกต้อง");
+        const r = await tickOldApp(admin, brandId, key, body.on !== false);
+        await audit("old_app", auditDiff({ [key]: !!r.before.old_app[key] }, { [key]: !!r.after.old_app[key] }));
+        out = { old_app: r.after.old_app };
+        break;
+      }
+      case "ribbon_cut": {
+        if (!(await need("products.platforms.manage_accounts"))) return fail("ต้องมีสิทธิ์จัดการบัญชีร้าน", 403);
+        if (body.confirm_off !== true) return fail("ต้องยืนยันว่าปิดซิงก์สต๊อกในโปรแกรมเดิมแล้ว");
+        const ch = String(body.channel_id ?? "");
+        if (!UUID_RE.test(ch)) return fail("ไม่พบร้าน");
+        const r = await cutRibbon(admin, brandId, ch, actor);
+        await audit("ribbon_cut", auditDiff({ mode: r.prev_mode, external_off: !!r.external.prev?.off_at }, { mode: "live", external_off: true }), { channel_id: ch, label: r.label });
+        out = { ribbon: r.after.ribbons[ch] };
+        break;
+      }
+      case "ribbon_undo": {
+        if (!(await need("products.platforms.manage_accounts"))) return fail("ต้องมีสิทธิ์จัดการบัญชีร้าน", 403);
+        const ch = String(body.channel_id ?? "");
+        if (!UUID_RE.test(ch)) return fail("ไม่พบร้าน");
+        const r = await undoRibbon(admin, brandId, ch, actor);
+        await audit("ribbon_undo", auditDiff({ mode: "live" }, { mode: "dry_run", ...(r.relocked ? { external_off: false } : {}) }), { channel_id: ch });
+        out = { ribbon: r.after.ribbons[ch], relocked: r.relocked };
+        break;
+      }
+      default: return fail("คำสั่งไม่ถูกต้อง");
+    }
+    cache = null;
+    return NextResponse.json(out);
+  } catch (e) {
+    console.error("[stock-migration POST]", e);
+    const msg = e instanceof Error && /[ก-๙]/.test(e.message) ? e.message : "ทำรายการไม่สำเร็จ กรุณาลองใหม่";
+    return fail(msg, 500);
+  }
+}

@@ -17,6 +17,7 @@ import { LedgerCard } from "./ledger-card";
 import { Icon } from "@/components/icon";
 import { useAuth } from "@/components/auth";
 import { useToast } from "@/components/toast";
+import { useT } from "@/components/i18n";
 import { apiFetch } from "@/lib/api";
 import { STOCK_SHOP_LABEL } from "@/lib/online-stock";
 import { migrationChecklist } from "@/lib/online-stock-sync";
@@ -35,6 +36,7 @@ const STATUS_CLS: Record<PlanStatus, string> = {
 export function OnlineStockSyncView({ onGoMatch }: { onGoMatch: () => void }) {
   const { can } = useAuth();
   const toast = useToast();
+  const t = useT();
   const canEdit = can("products.platforms.edit");
   const [channels, setChannels] = useState<Channel[] | null>(null);
   const [erpCounted, setErpCounted] = useState(0);
@@ -130,6 +132,9 @@ export function OnlineStockSyncView({ onGoMatch }: { onGoMatch: () => void }) {
 
   return (
     <div className="space-y-3">
+      <Link href="/admin/stock-migration" className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900 hover:bg-emerald-100">
+        <Icon value="i:scissors" /> {t("ย้ายระบบทีละขั้น + ปุ่มตัดริบบิ้น อยู่ที่ ตั้งค่า › ย้ายระบบสต๊อก", "Step-by-step migration and the go-live ribbon are in Settings › Stock migration")} <span className="ml-auto">→</span>
+      </Link>
       <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
         <Icon value="i:alert-triangle" className="mr-1" />
         ตอนนี้โปรแกรมเดิมยังเป็นคนส่งยอดขึ้นร้าน → หน้านี้ <b>ดูตัวอย่างอย่างเดียว</b> ไม่ส่งอะไรขึ้นร้าน · โหมด &quot;ส่งจริง&quot; ล็อกรายแบรนด์ จนกว่าจะปิดซิงก์ในโปรแกรมเดิม{masterLive ? "" : " และคุณสั่งเปิดสวิตช์ใหญ่"}
