@@ -22,7 +22,7 @@ import { defaultStatusStart, findTransition } from "@/lib/creative-statuses-serv
 import { loadUserAccess } from "@/lib/menu-pages-server";
 import { loadFlowSteps, addInboxCard, loadInbox, setCardsState } from "@/lib/flow-steps-server";
 import { DOC_EVENT_TRIGGER, STEPS_ENTITY_TYPE, type FlowCard, type FlowDocType, type FlowRule, type FlowSourceKind } from "@/lib/flow-steps";
-import { runDocEventRules, runOverdueRules, flushDigests, renderRule, deliver, recipients, type DocEventRow, type DocRuleResult } from "@/lib/doc-events-server";
+import { runDocEventRules, runOverdueRules, flushDigests, renderRule, deliver, recipients, docRefs, type DocEventRow, type DocRuleResult } from "@/lib/doc-events-server";
 import { EV_DOCS, EV_KINDS, EV_CHANNELS, isEvDoc, evMatch, evContext, evStatusLabel, fillTemplate, defaultTitle, docNo, type EvDoc, type EvEventInfo } from "@/lib/doc-events";
 import {
   CHAIN_DOCS, CHAIN_RPC, CHAIN_LIMITS, NOTE_DOCS, DRAFT_SRC, DRAFT_KINDS, isMoveDoc, moveStatusName, chainTarget, inWorkHours, nextWorkStart, settableFields, chainLabel, chainProblems, condLabel, evalIf, linked, isChainDoc, relDocsNeeded, sibKey,
@@ -175,7 +175,7 @@ const stTxt = (doc: ChainDoc, st: string): Txt => ({ th: CHAIN_DOCS[doc].statuse
 async function planAct(admin: Admin, rule: ChainRule, a: ChainAction, h: ChainHit, p: Prep): Promise<ActPlan> {
   const base = { act: a.id, type: a.type };
   const rname = rule.title || chainLabel(rule);
-  const ctx = evContext(h.doc, h.row, h.ev, { link: absoluteUrl(EV_DOCS[h.doc].href) ?? EV_DOCS[h.doc].href, rule: rname });
+  const ctx = evContext(h.doc, h.row, h.ev, { link: absoluteUrl(EV_DOCS[h.doc].href) ?? EV_DOCS[h.doc].href, rule: rname, refs: await docRefs(admin, h.doc, h.row) });
   switch (a.type) {
     case "status": {
       const tg = chainTarget(a.doc, a.status), D = CHAIN_DOCS[a.doc];
@@ -254,7 +254,7 @@ const notifyRule = (rule: ChainRule, a: Extract<ChainAction, { type: "notify" }>
 /** ทำ 1 การกระทำ "ทำเลย" ในนาม actor · คืนผลภาษาคน · พังไม่ล้มอย่างอื่น */
 async function doAct(admin: Admin, rule: ChainRule, a: ChainAction, h: ChainHit, plan: ActPlan, actor: Actor | null, touched: Set<string>): Promise<{ ok: boolean; error?: string }> {
   const rname = rule.title || chainLabel(rule);
-  const ctx = evContext(h.doc, h.row, h.ev, { link: absoluteUrl(EV_DOCS[h.doc].href) ?? EV_DOCS[h.doc].href, rule: rname });
+  const ctx = evContext(h.doc, h.row, h.ev, { link: absoluteUrl(EV_DOCS[h.doc].href) ?? EV_DOCS[h.doc].href, rule: rname, refs: await docRefs(admin, h.doc, h.row) });
   switch (a.type) {
     case "status": {
       const tg = chainTarget(a.doc, a.status)!, fn = CHAIN_RPC[a.doc];

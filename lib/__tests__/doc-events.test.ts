@@ -108,3 +108,20 @@ describe("รูปจากเอกสาร (รอบ 3)", () => {
 });
 
 function FIRST_STEP() { return FLOW_STEP_IDS[0]; }
+
+describe("task message fields (2026-12-14)", () => {
+  it("task type: code for conditions, name for messages; priority shows a label", async () => {
+    const { evContext: ctxOf, varsOf: vOf } = await import("@/lib/doc-events");
+    const keys = vOf("task").map((v) => v.key);
+    expect(keys).toContain("ประเภทงาน");
+    expect(keys).not.toContain("ประเภทงาน (รหัส)");
+    expect(keys).toContain("แบรนด์");
+    const ctx = ctxOf("task", { id: "x", task_type: "opt_1", priority: "high", platforms: ["shopee", "lazada"] }, { kind: "create" }, { link: "L", rule: "R", refs: { task_type: "เพิ่มสี" } });
+    expect(ctx["ประเภทงาน"]).toBe("เพิ่มสี");
+    expect(ctx["ประเภทงาน (รหัส)"]).toBe("opt_1");
+    expect(ctx["ความด่วน"]).toBe("ด่วน");
+    expect(ctx["ช่องทาง"]).toBe("shopee, lazada");
+    const raw = ctxOf("task", { id: "x", task_type: "opt_1" }, { kind: "create" }, { link: "L", rule: "R" });
+    expect(raw["ประเภทงาน"]).toBe("opt_1");
+  });
+});

@@ -21,8 +21,14 @@ export const EV_DEPTS: Record<EvDept, { th: string; en: string; icon: string }> 
 };
 
 export type EvFieldType = "text" | "num" | "money" | "date" | "bool" | "status" | "user";
-export type EvField = { th: string; en: string; type: EvFieldType };
-const F = (th: string, en: string, type: EvFieldType = "text"): EvField => ({ th, en, type });
+/** msg = ชื่อตัวแปรในข้อความแทนค่าดิบ (ค่าดิบใช้ในเงื่อนไขเท่านั้น · ไม่โชว์ใน "ค่าจากเอกสาร") · ref = ตารางที่ใช้แปลงรหัส → ชื่อ (ตัวส่งอ่านเอง)
+ *  labels = ป้ายของค่าคงที่ (เช่น ความด่วน high → ด่วน) */
+export type EvFieldRef = { table: string; key: string; th: string; en?: string };
+export type EvField = { th: string; en: string; type: EvFieldType; msg?: { th: string; en: string }; ref?: EvFieldRef; labels?: Record<string, { th: string; en: string }> };
+const F = (th: string, en: string, type: EvFieldType = "text", more: Partial<Pick<EvField, "msg" | "ref" | "labels">> = {}): EvField => ({ th, en, type, ...more });
+const PRIORITY_LABELS = { urgent: { th: "ด่วนมาก", en: "Urgent" }, high: { th: "ด่วน", en: "High" }, normal: { th: "ปกติ", en: "Normal" }, low: { th: "ไม่ด่วน", en: "Low" } };
+/** ชื่อตัวแปรในข้อความของช่องนี้ (msg ถ้ามี) */
+export const evVarName = (f: EvField): { th: string; en: string } => f.msg ?? { th: f.th, en: f.en };
 
 /** ป้ายสถานะ (ไทย/อังกฤษ) — ใช้ร่วมทุกชนิดเอกสาร */
 export const EV_STATUS: Record<string, { th: string; en: string }> = {
@@ -86,7 +92,16 @@ export const EV_DOCS: Record<EvDoc, EvDocDef> = {
     dueCols: ["deadline", "appointment_date"], closed: ["sku_created", "cancelled", "approved"], creatorCol: "created_by", soft: "is_active", attach: true, comment: true },
   task: { img: { r2: "cover_image_r2_key" }, dept: "design", th: "งาน (Task)", en: "Task", table: "erp_creative_tasks", noCol: "task_no", titleCol: "title", href: "/tasks",
     statuses: ["backlog", "ready", "in_progress", "need_review", "revision", "approved", "done", "cancelled"],
-    fields: { title: F("ชื่องาน", "Title"), task_type: F("ประเภทงาน (รหัส)", "Task type (key)"), status: F("สถานะ", "Status", "status"), priority: F("ความด่วน", "Priority"), assignee_id: F("ผู้รับผิดชอบ", "Assignee", "user"), due_date: F("กำหนดเสร็จ", "Due date", "date"), progress_percent: F("ความคืบหน้า %", "Progress %", "num"), blocker_reason: F("ติดอะไร", "Blocker") },
+    fields: { title: F("ชื่องาน", "Title"),
+      // รหัสใช้ในเงื่อนไข (lib/automation-chain PRODUCT_TASK_TYPES) · ในข้อความ = {ประเภทงาน} ชื่อจาก erp_task_types
+      task_type: F("ประเภทงาน (รหัส)", "Task type (key)", "text", { msg: { th: "ประเภทงาน", en: "Task type" }, ref: { table: "erp_task_types", key: "code", th: "name_th", en: "name_en" } }),
+      status: F("สถานะ", "Status", "status"), priority: F("ความด่วน", "Priority", "text", { labels: PRIORITY_LABELS }),
+      assignee_id: F("ผู้รับผิดชอบ", "Assignee", "user"), reviewer_id: F("ผู้ตรวจ", "Reviewer", "user"), assigned_by_id: F("ผู้สั่งงาน", "Assigned by", "user"), created_by: F("คนสร้าง", "Created by", "user"),
+      start_date: F("วันเริ่ม", "Start date", "date"), due_date: F("กำหนดเสร็จ", "Due date", "date"),
+      brand_id: F("แบรนด์ (รหัส)", "Brand (id)", "text", { msg: { th: "แบรนด์", en: "Brand" }, ref: { table: "brands", key: "id", th: "name", en: "name_en" } }),
+      product_name: F("สินค้า", "Product"), platforms: F("ช่องทาง", "Platforms"),
+      progress_percent: F("ความคืบหน้า %", "Progress %", "num"), blocker_reason: F("ติดอะไร", "Blocker"),
+      published_url: F("ลิงก์ที่โพสต์", "Published link"), final_asset_url: F("ลิงก์ไฟล์งาน", "Final file link") },
     dueCols: ["due_date"], closed: ["done", "approved", "cancelled"], creatorCol: "created_by", ownerCol: "assignee_id", soft: "is_active", attach: true, comment: true,
     ownerTable: { table: "erp_creative_task_assignees", idCol: "task_id" }, reviewerCol: "reviewer_id", reviewerTable: { table: "erp_creative_task_reviewers", idCol: "task_id" } },
   pt: { img: { sku: "sku_code" }, dept: "design", th: "ตั๋วงานช่าง Pattern", en: "Pattern ticket", table: "pattern_tickets", noCol: "ticket_no", titleCol: "title", href: "/design/pattern-tickets",
@@ -282,7 +297,7 @@ export const EV_SPECIAL_VARS: { key: string; th: string; en: string }[] = [
 const COUNT = " (นับเวลา)";
 export const varsOf = (doc: EvDoc): { key: string; th: string; en: string }[] =>
   [...EV_SPECIAL_VARS, ...Object.entries(EV_DOCS[doc].fields).filter(([c]) => c !== "status").flatMap(([, f]) => [
-    { key: f.th, th: f.th, en: f.en },
+    { key: evVarName(f).th, th: evVarName(f).th, en: evVarName(f).en },
     ...(f.type === "date" ? [{ key: f.th + COUNT, th: f.th + COUNT, en: `${f.en} (live countdown)` }] : []),
     ...(f.type === "user" ? [{ key: `@${f.th}`, th: `แท็ก ${f.th}`, en: `Tag ${f.en}` }] : []),
   ])];
@@ -297,6 +312,8 @@ const fmtVal = (f: EvField | undefined, v: unknown): string => {
   if (f?.type === "status") return evStatusLabel(String(v));
   if (f?.type === "bool") return v === true || v === "true" ? "ใช่" : "ไม่ใช่";
   if (f?.type === "date") return String(v).slice(0, 10);
+  if (Array.isArray(v)) return v.map(String).join(", ") || "—";
+  if (f?.labels?.[String(v)]) return f.labels[String(v)].th;
   return String(v);
 };
 export const docNo = (doc: EvDoc, row: Record<string, unknown>): string => {
@@ -306,12 +323,13 @@ export const docNo = (doc: EvDoc, row: Record<string, unknown>): string => {
 };
 export type EvEventInfo = { kind: EvKind; old_status?: string | null; new_status?: string | null; changed?: string[] | null; days_over?: number | null };
 /** extra.users = ชื่อคนของช่องชนิด "user" (id → ชื่อ) · personId = คนทำ (ใช้แท็ก) */
-export function evContext(doc: EvDoc, row: Record<string, unknown>, ev: EvEventInfo, extra: { link: string; rule: string; person?: string | null; personId?: string | null; users?: Record<string, string> }): EvCtx {
+/** extra.refs = ชื่อของช่องที่มี ref (ช่อง → ชื่อ · ตัวส่งอ่านจากตาราง ref) */
+export function evContext(doc: EvDoc, row: Record<string, unknown>, ev: EvEventInfo, extra: { link: string; rule: string; person?: string | null; personId?: string | null; users?: Record<string, string>; refs?: Record<string, string> }): EvCtx {
   const d = EV_DOCS[doc];
   const ctx: EvCtx = {
     "เลขที่": docNo(doc, row), "เอกสาร": d.th, "เหตุการณ์": EV_KINDS[ev.kind].th,
     "สถานะเดิม": evStatusLabel(ev.old_status, undefined, doc), "สถานะใหม่": evStatusLabel(ev.new_status ?? (row.status as string | null), undefined, doc),
-    "ช่องที่แก้": (ev.changed ?? []).map((c) => d.fields[c]?.th ?? c).join(", ") || "—",
+    "ช่องที่แก้": (ev.changed ?? []).map((c) => (d.fields[c] ? evVarName(d.fields[c]).th : c)).join(", ") || "—",
     "คนทำ": extra.person || "—", "เกินกี่วัน": ev.days_over != null ? String(ev.days_over) : "—", "ลิงก์": extra.link, "กฎ": extra.rule,
   };
   ctx["@คนทำ"] = extra.personId && extra.person ? mentionToken(extra.personId, extra.person) : extra.person ? `@${extra.person}` : "—";
@@ -326,6 +344,7 @@ export function evContext(doc: EvDoc, row: Record<string, unknown>, ev: EvEventI
       continue;
     }
     ctx[f.th] = fmtVal(f, v);
+    if (f.msg) ctx[f.msg.th] = extra.refs?.[c] || ctx[f.th];
     if (f.type === "date") ctx[f.th + COUNT] = (v ? timeToken(String(v)) : null) ?? "—";
   }
   return ctx;
@@ -341,6 +360,8 @@ export function defaultTitle(spec: EvSpec): string {
 /** ไอคอนหัวบรรทัดของช่องข้อมูล (ข้อ C · โทเคน {i:key} ของ lib/msg-icons) */
 export function fieldIcon(col: string, f: EvField | undefined): string {
   if (/customer/.test(col)) return "user-star";
+  if (/_url$/.test(col)) return "link";
+  if (/task_type|brand|platform/.test(col)) return "tag";
   if (/seller|supplier/.test(col)) return "building";
   if (/product|sku|item/.test(col)) return "package";
   if (/requester|assignee|worker|receiver|sale_person|repair_by/.test(col) || f?.type === "user") return "user";
@@ -357,7 +378,7 @@ export function fieldIcon(col: string, f: EvField | undefined): string {
 /** ข้อความเริ่มต้นต่อช่องทาง — ไอคอนนำหน้าทุกบรรทัด (ลูกค้า · ยอด · กำหนด · เกิดอะไร) · Discord ไม่ใส่ลิงก์ (มีปุ่มเปิดเอกสารในการ์ด) */
 export function defaultBody(spec: EvSpec, ch: EvChannel): string {
   const d = EV_DOCS[spec.doc];
-  const tok = (col: string) => `{i:${fieldIcon(col, d.fields[col])}} {${d.fields[col].th}}`;
+  const tok = (col: string) => `{i:${fieldIcon(col, d.fields[col])}} {${evVarName(d.fields[col]).th}}`;
   const lines: string[] = [];
   if (d.titleCol && d.fields[d.titleCol]) lines.push(tok(d.titleCol));
   const money = Object.entries(d.fields).find(([, f]) => f.type === "money");

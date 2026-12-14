@@ -243,10 +243,25 @@ async function docPeople(admin: Admin, rule: FlowRule, row: Row | null): Promise
   if (isId(pv) && users[pv]) return { person: users[pv], personId: pv, users };
   return { person: (row.created_by_name as string) || (row.requester as string) || (row.requester_name as string) || (row.assignee_name as string) || null, personId: null, users };
 }
+/** ช่องที่มี ref (เช่น ประเภทงาน opt_1 → "เพิ่มสี") → ชื่อตามภาษาไทย · อ่านไม่ได้ = ใช้ค่าดิบ */
+export async function docRefs(admin: Admin, doc: EvDoc, row: Row): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  await Promise.all(Object.entries(EV_DOCS[doc].fields).map(async ([c, f]) => {
+    const v = row[c];
+    if (!f.ref || v == null || v === "") return;
+    try {
+      const { data } = await admin.from(f.ref.table).select(f.ref.th).eq(f.ref.key, String(v)).limit(1).maybeSingle();
+      const name = (data as Row | null)?.[f.ref.th];
+      if (name) out[c] = String(name);
+    } catch { /* ใช้ค่าดิบ */ }
+  }));
+  return out;
+}
 export async function renderRule(admin: Admin, rule: FlowRule, row: Row, ev: EvEventInfo): Promise<Rendered> {
   const spec = rule.ev!, d = EV_DOCS[spec.doc];
   const link = appUrl(d.href);
-  const ctx = evContext(spec.doc, row, ev, { link, rule: rule.title, ...(await docPeople(admin, rule, row)) });
+  const [ppl, refs] = await Promise.all([docPeople(admin, rule, row), docRefs(admin, spec.doc, row)]);
+  const ctx = evContext(spec.doc, row, ev, { link, rule: rule.title, ...ppl, refs });
   const title = fillTemplate(rule.msg?.title || defaultTitle(spec), ctx);
   const bodies: Partial<Record<EvChannel, string>> = {};
   for (const c of Object.keys(EV_CHANNELS) as EvChannel[]) bodies[c] = fillTemplate(rule.msg?.[c] || defaultBody(spec, c), ctx);

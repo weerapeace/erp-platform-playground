@@ -12,7 +12,7 @@ import { Choice, ChoiceLabel, type ChoiceOption } from "@/components/choice";
 import { ToggleSwitch } from "@/components/toggle-switch";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
-import { EV_DOCS, EV_TONES, fieldIcon, type EvDoc, type EvTone } from "@/lib/doc-events";
+import { EV_DOCS, EV_TONES, evVarName, fieldIcon, type EvDoc, type EvTone } from "@/lib/doc-events";
 import { CARD_BUTTONS, CARD_BUTTON_KEYS, CARD_LAYOUTS, CARD_LIMITS, cardColor, confirmTargets, type CardButton, type CardField, type CardLayout, type DiscordCardSpec } from "@/lib/discord-card";
 import { IconText, IconTextBox } from "./icon-text";
 import { CHANNEL_CAPS } from "@/lib/msg-format";
@@ -68,8 +68,8 @@ export function DiscordCardEditor({ value, onChange, doc, vars = [] }: { value: 
           {fields.length < CARD_LIMITS.fields && (
             <div className="flex flex-wrap items-center gap-1">
               <span className="text-[11.5px] text-slate-500">{t("+ เพิ่มช่อง:", "+ Add field:")}</span>
-              {docFields.filter(([, f]) => !fields.some((x) => x.value.includes(`{${f.th}}`))).slice(0, 8).map(([c, f]) => (
-                <button key={c} type="button" onClick={() => set({ fields: [...fields, { name: f.th, value: `{i:${fieldIcon(c, f)}} {${f.th}}` }] })} className="h-6 px-2 rounded-md bg-slate-100 text-[11.5px] hover:bg-amber-100">{t(f.th, f.en)}</button>
+              {docFields.map(([c, f]) => [c, f, evVarName(f)] as const).filter(([, , n]) => !fields.some((x) => x.value.includes(`{${n.th}}`))).slice(0, 10).map(([c, f, n]) => (
+                <button key={c} type="button" onClick={() => set({ fields: [...fields, { name: n.th, value: `{i:${fieldIcon(c, f)}} {${n.th}}` }] })} className="h-6 px-2 rounded-md bg-slate-100 text-[11.5px] hover:bg-amber-100">{t(n.th, n.en)}</button>
               ))}
               <button type="button" onClick={() => set({ fields: [...fields, { name: "", value: "" }] })} className="h-6 px-2 rounded-md border border-dashed border-slate-300 text-[11.5px] hover:bg-slate-50">{t("ช่องว่าง", "Blank")}</button>
             </div>

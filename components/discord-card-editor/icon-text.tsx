@@ -76,6 +76,60 @@ export type IconTextBoxProps = {
 };
 
 const FEATURE_OF: Partial<Record<TextStyleFeature, MsgFeature>> = { bold: "bold", italic: "italic", underline: "underline", strike: "strike", size: "size", color: "color", highlight: "highlight", light: "light", font: "font" };
+/** รายการ "ค่าจากเอกสาร" ค้นได้ (ชื่อไทย/อังกฤษ/ตัวแปร) */
+function DocVarMenu({ vars, onPick }: { vars: { key: string; th: string; en: string }[]; onPick: (key: string) => void }) {
+  const t = useT();
+  const [q, setQ] = useState("");
+  const s = q.trim().toLowerCase();
+  const list = (s ? vars.filter((v) => `${v.th} ${v.en} ${v.key}`.toLowerCase().includes(s)) : vars).slice(0, 80);
+  return (
+    <div className="space-y-1">
+      <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("ค้นหาค่า…", "Search values…")}
+        onKeyDown={(e) => { if (e.key === "Enter" && list[0]) { e.preventDefault(); onPick(list[0].key); } }}
+        className="h-8 w-full rounded-md border border-slate-200 px-2 text-[12px] outline-none focus:border-amber-400" />
+      <div className="grid max-h-[220px] gap-0.5 overflow-auto">
+        {list.map((v) => <button key={v.key} type="button" onClick={() => onPick(v.key)} className="text-left px-2 py-1 rounded-md hover:bg-amber-50 text-[12px]"><span className="text-slate-800">{t(v.th, v.en)}</span> <span className="text-slate-400">{`{${v.key}}`}</span></button>)}
+        {!list.length && <div className="px-2 py-1.5 text-[11.5px] text-slate-400">{t("ไม่พบค่าที่ค้นหา", "No matching value")}</div>}
+      </div>
+    </div>
+  );
+}
+
+/** ไอคอนในช่องพิมพ์ = ก้อนแก้ไม่ได้ (contenteditable=false) → Chrome ลบด้วย Backspace/Delete ไม่ได้บางตำแหน่ง (ต้นบรรทัด · ติดกัน) — หาเองแล้วลบ */
+function iconBeside(root: HTMLElement, back: boolean): HTMLElement | null {
+  const s = window.getSelection();
+  if (!s?.rangeCount || !s.isCollapsed) return null;
+  const node = s.anchorNode, off = s.anchorOffset;
+  if (!node || !root.contains(node)) return null;
+  const isIcon = (n: Node | null): n is HTMLElement => n instanceof HTMLElement && !!n.dataset.i;
+  const empty = (n: Node) => n.nodeType === Node.TEXT_NODE && !(n.textContent ?? "").length;
+  /** ลงไปในกล่องสไตล์ (span ตัวหนา ฯลฯ) ทางฝั่งเคอร์เซอร์ */
+  const dive = (n: Node | null): HTMLElement | null => {
+    while (n && !isIcon(n) && n.nodeType === Node.ELEMENT_NODE && (n as HTMLElement).tagName !== "BR" && n.childNodes.length) n = back ? n.lastChild : n.firstChild;
+    return isIcon(n) ? n : null;
+  };
+  let cur: Node | null;
+  if (node.nodeType === Node.TEXT_NODE) {
+    // ยังมีตัวอักษรข้างเคอร์เซอร์ = ไม่ใช่ไอคอน
+    if (back ? off > 0 : off < (node.textContent ?? "").length) return null;
+    cur = node;
+  } else {
+    if (isIcon(node)) return node;
+    const n = back ? node.childNodes[off - 1] ?? null : node.childNodes[off] ?? null;
+    if (n && !empty(n)) return dive(n);
+    cur = n ?? node;
+    if (!n && node === root) return null;
+  }
+  // ข้ามโหนดว่าง ไปหาพี่น้อง (ไม่มี = ขึ้นไปหาพ่อ)
+  while (cur && cur !== root) {
+    let sib: Node | null = back ? cur.previousSibling : cur.nextSibling;
+    while (sib && empty(sib)) sib = back ? sib.previousSibling : sib.nextSibling;
+    if (sib) return dive(sib);
+    cur = cur.parentNode;
+  }
+  return null;
+}
+
 export function IconTextBox({ value, onChange, example, placeholder, single, vars = [], noBold, minRows = 3, ariaLabel, channel, font, onFont }: IconTextBoxProps) {
   const t = useT();
   const ref = useRef<HTMLDivElement | null>(null);
@@ -193,6 +247,17 @@ export function IconTextBox({ value, onChange, example, placeholder, single, var
     value, example, fill,
     onKeyDown: (e) => {
       if (e.key === "Enter") { e.preventDefault(); if (!single) { document.execCommand("insertLineBreak"); emit(); } return; }
+      if ((e.key === "Backspace" || e.key === "Delete") && ref.current) {
+        const ic = iconBeside(ref.current, e.key === "Backspace");
+        if (ic) {
+          e.preventDefault();
+          const r = document.createRange(); r.selectNode(ic);
+          const s = window.getSelection(); s?.removeAllRanges(); s?.addRange(r);
+          document.execCommand("delete");
+          if (ic.isConnected) ic.remove();
+          emit(); saveRange(); return;
+        }
+      }
       if ((e.ctrlKey || e.metaKey) && !noBold) {
         const k = e.key.toLowerCase();
         const c = k === "b" || k === "ิ" ? "bold" : k === "i" || k === "ร" ? "italic" : k === "u" || k === "ี" ? "underline" : null;
@@ -202,7 +267,7 @@ export function IconTextBox({ value, onChange, example, placeholder, single, var
     onBlur: () => saveRange(),
   });
   const btn = "h-7 min-w-7 px-1.5 inline-flex items-center justify-center gap-1 rounded-md text-slate-600 hover:bg-slate-100 text-[11.5px]";
-  const varList = useMemo(() => vars.slice(0, 80), [vars]);
+  const varList = vars;
   const notes = useMemo(() => {
     if (!channel) return undefined;
     const out: Partial<Record<TextStyleFeature, string>> = {};
@@ -250,8 +315,8 @@ export function IconTextBox({ value, onChange, example, placeholder, single, var
         {!noBold && <button type="button" onClick={toggleSpoiler} className={`${btn} ${spoilerNote ? "opacity-60" : ""}`} title={spoilerNote ?? t("ซ่อนข้อความ (Discord กดดู) — เลือกข้อความแล้วกด · กดในข้อความที่ซ่อน = เอาออก", "Hide text (click to reveal in Discord) — select text then click · click inside = remove")}><Icon value="i:eye-off" size={14} /></button>}
         {!single && <button type="button" onClick={() => insertText(QUOTE)} className={`${btn} ${quoteNote ? "opacity-60" : ""}`} title={quoteNote ?? t("กรอบอ้างอิง — วางเคอร์เซอร์ต้นบรรทัดแล้วกด", "Quote — put the cursor at the line start then click")}><Icon value="i:indent-increase" size={14} /></button>}
         {varList.length > 0 && (
-          <Popover panelClassName="p-1.5 w-[240px] max-h-[260px] overflow-auto" trigger={(toggle) => <button type="button" onClick={() => { saveRange(); toggle(); }} className={btn} title={t("แทรกค่าจากเอกสาร", "Insert a value from the document")}><Icon value="i:database" size={14} />{t("ค่าจากเอกสาร", "Doc value")}</button>}>
-            {(close) => <div className="grid gap-0.5">{varList.map((v) => <button key={v.key} type="button" onClick={() => { close(); requestAnimationFrame(() => insertText(`{${v.key}}`)); }} className="text-left px-2 py-1 rounded-md hover:bg-amber-50 text-[12px]"><span className="text-slate-800">{t(v.th, v.en)}</span> <span className="text-slate-400">{`{${v.key}}`}</span></button>)}</div>}
+          <Popover panelClassName="p-1.5 w-[260px]" trigger={(toggle) => <button type="button" onClick={() => { saveRange(); toggle(); }} className={btn} title={t("แทรกค่าจากเอกสาร", "Insert a value from the document")}><Icon value="i:database" size={14} />{t("ค่าจากเอกสาร", "Doc value")}</button>}>
+            {(close) => <DocVarMenu vars={varList} onPick={(k) => { close(); requestAnimationFrame(() => insertText(`{${k}}`)); }} />}
           </Popover>
         )}
         {hint && <span className="text-[11px] text-amber-700 px-1">{hint}</span>}
