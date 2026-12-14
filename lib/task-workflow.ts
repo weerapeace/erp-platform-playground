@@ -46,7 +46,10 @@ export function parseMove(action: string, metadata: unknown): { from: string; to
   const ch = (metadata as { changes?: unknown } | null)?.changes;
   if (!Array.isArray(ch)) return null;
   const s = ch.find((x) => (x as { field?: unknown })?.field === "status") as { old?: unknown; new?: unknown } | undefined;
-  return s && typeof s.old === "string" && typeof s.new === "string" && s.old !== s.new ? { from: s.old, to: s.new } : null;
+  if (s) return typeof s.old === "string" && typeof s.new === "string" && s.old !== s.new ? { from: s.old, to: s.new } : null;
+  // ประวัติเก่า (ก่อน ~ต.ค. 2026) เก็บแค่ชื่อช่อง ["approval_status","status",…] ไม่มีค่าเดิม/ใหม่ → อนุมัติ/ตีกลับ ทำได้จากขั้นรอตรวจเท่านั้น
+  if (ch.includes("status")) return action === "task_approve" ? { from: "need_review", to: "approved" } : action === "task_revise" ? { from: "need_review", to: "revision" } : null;
+  return null;
 }
 /** รวมการย้าย → [{from,to,n}] เรียงมากไปน้อย */
 export function countMoves(rows: { action: string; metadata: unknown }[]): TwMove[] {

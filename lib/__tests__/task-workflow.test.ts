@@ -24,6 +24,8 @@ describe("task-workflow", () => {
   it("parses both audit formats", () => {
     expect(parseMove("status:backlog→in_progress", null)).toEqual({ from: "backlog", to: "in_progress" });
     expect(parseMove("task_approve", { changes: [{ field: "status", old: "need_review", new: "approved" }] })).toEqual({ from: "need_review", to: "approved" });
+    expect(parseMove("task_approve", { changes: ["approval_status", "status", "progress_percent"] })).toEqual({ from: "need_review", to: "approved" });
+    expect(parseMove("task_approve", { changes: ["approval_status"] })).toBeNull();
     expect(parseMove("task_update", { changes: [{ field: "status", old: "a", new: "b" }] })).toBeNull();
     expect(countMoves([{ action: "status:a→b", metadata: null }, { action: "status:a→b", metadata: null }, { action: "status:b→c", metadata: null }])[0]).toEqual({ from: "a", to: "b", n: 2 });
   });
