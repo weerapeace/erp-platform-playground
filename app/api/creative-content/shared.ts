@@ -40,6 +40,8 @@ export function validateContentFields(body: Record<string, unknown>): string | n
     return "สถานะแผนไม่ถูกต้อง";
   if (body.plan_reason != null && (typeof body.plan_reason !== "string" || body.plan_reason.length > 1000))
     return "เหตุผลของแผนยาวเกินไป";
+  if (body.due_date != null && body.due_date !== "" && !/^d{4}-d{2}-d{2}$/.test(String(body.due_date)))
+    return "วันส่งงานไม่ถูกต้อง";
   return null;
 }
 
@@ -50,7 +52,7 @@ export const SELECT = `id, content_no, title, task_id, campaign_id, brand_id, sk
   platforms, status, approval_status, scheduled_at, published_at, published_url, product_links, posted_links, post_status, platform_images, platform_formats, story_settings, note,
   discount_value, discount_is_percent, color_source,
   is_template, template_icon, is_active, created_at, updated_at, assignee_id, assignee_ids,
-  pillar_id, goal, brief, ref_image_keys, ref_links, placements, album_id, plan_state, plan_reason,
+  pillar_id, goal, brief, ref_image_keys, ref_links, placements, album_id, plan_state, plan_reason, due_date,
   brand:brands!brand_id(name, color, shop_channels),
   campaign:erp_creative_campaigns!campaign_id(name, kind),
   sku:skus_v2!sku_id(code, name_th, color, color_th, list_price, fake_price),

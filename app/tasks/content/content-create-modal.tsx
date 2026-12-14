@@ -41,6 +41,8 @@ export type ContentCreatePreset = {
   album?: { id: string; name: string; asset_ids: string[]; caption?: string | null; captions?: AlbumCaptionDrafts };
   /** สินค้าหลัก (Parent SKU) ตั้งต้น — เช่น สินค้าที่แท็กไว้ในอัลบั้ม */
   parent?: ParentSkuPickerValue;
+  /** สร้างจากกล่องคอนเทนต์ในงาน → ผูกงานนี้ (ไม่ใช่กระดาน) */
+  linkTask?: { id: string; label: string };
   /** สร้างจากกระดาน (แคมเปญ / บรีฟของงาน) */
   board?: {
     campaign?: { id: string; name: string } | null;      // กระดานแคมเปญ → ล็อกแคมเปญ
@@ -51,7 +53,9 @@ export type ContentCreatePreset = {
   };
 };
 export type ContentCreatedResult = { id: string; content_no: string; title: string; platforms: string[]; scheduled_at: string | null; cardMode: "combined" | "per_platform" };
-export function ContentCreateModal({ open, onClose, onCreated, brands, campaigns, defaultBrandId, defaultDate, preset = null, pushToast }: {
+export function ContentCreateModal({ open, onClose, onCreated, brands, campaigns, defaultBrandId, defaultDate, preset = null, pushToast, warn }: {
+  /** เตือนก่อนสร้าง (ยังสร้างได้) เช่น งานนี้มีโพสต์ช่องทางเดียวกันวันเดียวกันแล้ว — คืนข้อความ หรือ null */
+  warn?: (f: { platforms: string[]; scheduled_at: string }) => string | null;
   preset?: ContentCreatePreset | null;   // เติมค่าตั้งต้น (เช่น ปฏิทินโหมด Story: ชื่อ + IG/FB + รูปแบบ story)
   open: boolean;
   onClose: () => void;
@@ -188,7 +192,7 @@ export function ContentCreateModal({ open, onClose, onCreated, brands, campaigns
         // รูปแบบโพสต์เริ่มต้นของแบรนด์ (เอาเฉพาะแพลตฟอร์มที่เลือกไว้จริง)
         // รูปแบบโพสต์: ของแบรนด์ + ที่ preset บังคับ (เช่น story) — เฉพาะแพลตฟอร์มที่เลือกไว้จริง
         platform_formats: Object.fromEntries(Object.entries({ ...(bpFmt[form.brand_id] ?? {}), ...(preset?.platform_formats ?? {}) }).filter(([p]) => form.platforms.includes(p))),
-        ...(board?.task ? { task_id: board.task.id } : {}),
+        ...(board?.task ? { task_id: board.task.id } : preset?.linkTask ? { task_id: preset.linkTask.id } : {}),
         ...(board?.caption?.trim() && !preset?.album ? { brief: board.caption.trim(), captions: form.platforms.map((p) => ({ platform: p, caption: board.caption!.trim() })) } : {}),
         ...(preset?.album ? {
           album_id: preset.album.id, album_asset_ids: preset.album.asset_ids,
@@ -216,6 +220,8 @@ export function ContentCreateModal({ open, onClose, onCreated, brands, campaigns
         <button onClick={onClose} className="h-9 px-4 text-sm font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50">{t("ยกเลิก", "Cancel")}</button>
         <button onClick={save} disabled={saving} className="h-9 px-4 text-sm font-medium text-white bg-violet-600 rounded-lg hover:bg-violet-700 disabled:opacity-50">{saving ? t("กำลังบันทึก...", "Saving...") : board ? t("สร้าง + วางการ์ด", "Create + place card") : t("สร้าง", "Create")}</button>
       </>}>
+      {preset?.linkTask && <div className="mb-3 px-3 py-1.5 bg-sky-50 border border-sky-200 rounded-lg text-xs text-sky-800"><Icon value="i:link" className="mr-1" />{t("ผูกกับงาน", "Linked to task")}: <span className="font-medium">{preset.linkTask.label}</span></div>}
+      {(() => { const w = warn?.({ platforms: form.platforms, scheduled_at: form.scheduled_at }); return w ? <div className="mb-3 px-3 py-2 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-800"><Icon value="i:alert-triangle" className="mr-1" />{w}</div> : null; })()}
       {formErr && <div className="mb-4 px-3 py-2 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700"><Icon value="i:alert-triangle" className="mr-1" />{formErr}</div>}
       {preset?.album && (
         <div className="mb-4 flex items-start gap-2 px-3 py-2 bg-violet-50 border border-violet-200 rounded-lg text-sm text-violet-800">

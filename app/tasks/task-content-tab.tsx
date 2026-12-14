@@ -3,27 +3,34 @@
 // ============================================================
 // แท็บ "คอนเทนต์" ในงาน (Task) — คอนเทนต์โซเชียลที่พ่วงกับงานนี้ (task_id)
 // reuse ของกลางเดิม: ContentDrawer (แก้แคปชั่น/ตั้งเวลา/ฯลฯ) · 1 งาน → หลายคอนเทนต์
-// สร้างใหม่ผูกงานอัตโนมัติ · แนบคอนเทนต์ที่มีอยู่ · ถอดออกจากงาน
+// เพิ่มได้ 2 ทาง (เจ้าของเลือก 2026-12-14): ① โพสต์จริง = ป๊อปสร้างคอนเทนต์ตัวเดียวกับปฏิทิน (ลงปฏิทินทันที · เวลาว่างแนะนำ)
+//   ② มอบงาน/แผน = ป๊อปเพิ่มแผนตัวเดียวกับปฏิทิน + คนทำ · วันส่ง · แจ้งกระดิ่ง · รูปอ้างอิง/โน้ตจากกระดานบรีฟ
+// แนบคอนเทนต์ที่มีอยู่ · ถอดออกจากงาน · ป้าย ในปฏิทิน/แผน/เลยกำหนด/คนทำ กันเพิ่มซ้ำ
 // ============================================================
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Icon } from "@/components/icon";
 import dynamic from "next/dynamic";
 import { ERPModal } from "@/components/modal";
-import { ERPInput, ERPSelect } from "@/components/form";
 import { useT } from "@/components/i18n";
 import { useCreativeOptions, platformLabel } from "./use-options";
 import { askConfirm } from "@/components/modal/ask-dialog";
 import { type PushToast, useToast } from "@/components/toast";
 import {
-  CONTENT_STATUS_META, CONTENT_DONE, POST_TYPES, contentStatusLabel,
-  listContent, createContent, updateContent, addContentAttachment,
+  CONTENT_STATUS_META, CONTENT_DONE, contentStatusLabel,
+  listContent, updateContent, type TaskParentRef,
   type ContentItem, type ContentStatus, type BrandOption, postTypeLabel,
 } from "./data";
 
-import { loadBriefBoardItems, type BriefImage, type BriefNote } from "./brief-board-items";
+import { loadBriefBoardItems } from "./brief-board-items";
+import type { PlanTaskSource } from "./content-calendar/plan-cards/plan-modal";
+import type { ContentCreatePreset } from "./content/content-create-modal";
+import { todayBangkok } from "@/lib/date";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { TASK_CONTENT_CHANGED } from "@/lib/task-content-events";
 
+const ContentCreateModal = dynamic(() => import("./content/content-create-modal").then((m) => m.ContentCreateModal), { ssr: false });
+const PlanModal = dynamic(() => import("./content-calendar/plan-cards/plan-modal").then((m) => m.PlanModal), { ssr: false });
 const ContentDrawer = dynamic(() => import("./content/content-drawer").then((m) => m.ContentDrawer), { ssr: false });
 type ToastFn = PushToast;   // ชนิดกลาง (components/toast)
 
@@ -33,7 +40,9 @@ function StatusChip({ status }: { status: ContentStatus }) {
   return <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border ${m.cls}`}><span className={`h-1.5 w-1.5 rounded-full ${m.dot}`} />{contentStatusLabel(status)}</span>;
 }
 
-export function TaskContentTab({ taskId, brandId, brands, pushToast, taskTitle, compact = false, onChanged }: {
+export function TaskContentTab({ taskId, brandId, brands, pushToast, taskTitle, taskParent, compact = false, onChanged }: {
+  /** Parent SKU ตัวแรกของงาน — เติมสินค้าให้ตอนเพิ่มคอนเทนต์/แผน */
+  taskParent?: TaskParentRef | null;
   taskId: string; brandId: string | null; brands: BrandOption[]; pushToast: ToastFn;
   /** ชื่องาน (ตั้งชื่อคอนเทนต์ที่สร้างจากกระดานบรีฟ) */
   taskTitle?: string;
@@ -48,7 +57,6 @@ export function TaskContentTab({ taskId, brandId, brands, pushToast, taskTitle, 
   const [items, setItems] = useState<ContentItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [openId, setOpenId] = useState<string | null>(null);
-  const [createOpen, setCreateOpen] = useState(false);
   const [attachOpen, setAttachOpen] = useState(false);
 
   const onChangedRef = useRef(onChanged); onChangedRef.current = onChanged;
@@ -79,46 +87,37 @@ export function TaskContentTab({ taskId, brandId, brands, pushToast, taskTitle, 
     } catch (e) { pushToast("error", (e as Error).message); await load(); }
   };
 
-  // สร้างคอนเทนต์ใหม่ผูกงานนี้ (brand ตามงาน) → เปิด drawer ให้กรอกแคปชั่นต่อ
-  const [form, setForm] = useState({ title: "", post_type: "image", platforms: [] as string[] });
-  const [saving, setSaving] = useState(false);
-  // โหมด "จากกระดานบรีฟ" (เจ้าของเลือก 2026-11-21): ติ๊กรูปบนกระดาน → แนบเข้าคอนเทนต์ · โน้ตบนกระดาน → ร่างแคปชั่น
-  const [brief, setBrief] = useState<{ images: BriefImage[]; notes: BriefNote[] } | null>(null);
-  const [briefLoading, setBriefLoading] = useState(false);
-  const [pickImg, setPickImg] = useState<Set<string>>(new Set());
-  const [captionDraft, setCaptionDraft] = useState("");
-  const openCreate = () => { setBrief(null); setForm({ title: "", post_type: "image", platforms: [] }); setCreateOpen(true); };
-  const openFromBrief = async () => {
-    setForm({ title: taskTitle ? `${taskTitle} — ${t("จากบรีฟ", "from brief")}` : "", post_type: "image", platforms: [] });
-    setBrief({ images: [], notes: [] }); setPickImg(new Set()); setCaptionDraft(""); setCreateOpen(true); setBriefLoading(true);
+  // ① โพสต์จริง — ป๊อปสร้างคอนเทนต์ตัวเดียวกับปฏิทิน (ผูกงาน · แบรนด์/ชื่อ/สินค้าจากงาน · วันนี้ + เวลาว่างแนะนำ)
+  const [realOpen, setRealOpen] = useState(false);
+  const parentVal = useMemo(() => (taskParent ? { id: taskParent.id, code: taskParent.code ?? "", name: taskParent.name ?? "" } : null), [taskParent]);
+  const realPreset = useMemo<ContentCreatePreset>(() => ({
+    title: taskTitle ?? "", ...(parentVal ? { parent: parentVal } : {}), linkTask: { id: taskId, label: taskTitle ?? "" },
+  }), [taskId, taskTitle, parentVal]);
+  // เตือนกันซ้ำ: งานนี้มีโพสต์จริง (ไม่ใช่แผน/ยกเลิก) ช่องทางเดียวกัน วันเดียวกันแล้ว — ยังสร้างต่อได้
+  const dupWarn = useCallback((f: { platforms: string[]; scheduled_at: string }) => {
+    const day = (f.scheduled_at || "").slice(0, 10);
+    if (!day || !f.platforms.length) return null;
+    const hit = items.find((c) => !c.plan_state && c.status !== "cancelled" && (c.scheduled_at ?? "").slice(0, 10) === day && (c.platforms ?? []).some((p) => f.platforms.includes(p)));
+    if (!hit) return null;
+    const same = (hit.platforms ?? []).filter((p) => f.platforms.includes(p)).map((p) => platformLabel(p)).join(", ");
+    return t(`งานนี้มีโพสต์ ${same} วันเดียวกันอยู่แล้ว ("${hit.title}") — ยังสร้างต่อได้`, `This task already has a ${same} post that day ("${hit.title}") — you can still create it`);
+  }, [items, t]);
+
+  // ② มอบงาน/แผน — ป๊อปเพิ่มแผนตัวเดียวกับปฏิทิน + เติมบรีฟ/รูปอ้างอิงจากกระดานบรีฟ
+  const [planSrc, setPlanSrc] = useState<PlanTaskSource | null>(null);
+  const [prepping, setPrepping] = useState(false);
+  const openPlan = async () => {
+    setPrepping(true);
+    let brief = ""; let refImages: { key: string; url: string }[] = [];
     try {
       const b = await loadBriefBoardItems(taskId);
-      setBrief(b); setPickImg(new Set(b.images.map((x) => x.r2_key)));
-      setCaptionDraft(b.notes.map((n) => n.text).join("\n"));
-    } catch (e) { pushToast("error", (e as Error).message); }
-    finally { setBriefLoading(false); }
+      brief = b.notes.map((n) => n.text).join("\n").trim();
+      refImages = b.images.map((x) => ({ key: x.r2_key, url: r2ImageUrl(x.r2_key, 200) ?? "" }));
+    } catch { /* กระดานบรีฟโหลดไม่ได้ = เปิดป๊อปโดยไม่เติมบรีฟ */ }
+    setPrepping(false);
+    setPlanSrc({ id: taskId, title: taskTitle ?? "", brand_id: brandId, parent: parentVal, brief, refImages });
   };
-  const doCreate = async () => {
-    if (!form.title.trim()) { pushToast("error", t("กรุณาใส่ชื่อคอนเทนต์", "Please enter a content title")); return; }
-    setSaving(true);
-    try {
-      const cap = captionDraft.trim();
-      const { id } = await createContent({
-        title: form.title.trim(), task_id: taskId, brand_id: brandId, post_type: form.post_type || null, platforms: form.platforms,
-        ...(brief ? { brief: cap || null, captions: cap ? form.platforms.map((p) => ({ platform: p, caption: cap })) : undefined } : {}),
-      });
-      // รูปจากกระดานบรีฟ → แนบด้วย r2 key เดิม (ไม่อัปซ้ำ · ไม่เปลือง R2 เพิ่ม)
-      if (brief) {
-        let failed = 0;
-        for (const img of brief.images.filter((x) => pickImg.has(x.r2_key))) {
-          try { await addContentAttachment(id, { kind: "image", r2_key: img.r2_key, file_name: img.r2_key.split("/").pop() ?? null }); } catch { failed++; }
-        }
-        if (failed) pushToast("error", t(`แนบรูปไม่สำเร็จ ${failed} รูป — แนบเพิ่มในคอนเทนต์ได้`, `${failed} image(s) failed to attach — add them in the content`));
-      }
-      setCreateOpen(false); await load(); setOpenId(id);
-      pushToast("success", brief ? t("สร้างคอนเทนต์จากกระดานบรีฟแล้ว — ตรวจแคปชั่นต่อได้เลย", "Content created from the brief board — review captions next") : t("สร้างคอนเทนต์แล้ว — กรอกแคปชั่นต่อได้เลย", "Content created — add captions next"));
-    } catch (e) { pushToast("error", (e as Error).message); } finally { setSaving(false); }
-  };
+  const emptyTargets = useCallback(() => [], []);
 
   const detach = async (c: ContentItem) => {
     if (!(await askConfirm({ title: t(`ถอด "${c.title}" ออกจากงานนี้? (คอนเทนต์ไม่ถูกลบ)`, `Remove "${c.title}" from this task? (content is kept)`), variant: "danger" }))) return;
@@ -136,18 +135,19 @@ export function TaskContentTab({ taskId, brandId, brands, pushToast, taskTitle, 
         <div className="flex items-center gap-1.5">
           <span className="text-xs text-slate-400">{t("คอนเทนต์", "Content")}{live.length > 0 && <> · <span className={doneCount === live.length ? "text-emerald-600 font-medium" : "text-slate-600 font-medium"}>{doneCount}/{live.length}</span> {t("พร้อม", "ready")}</>}</span>
           <span className="ml-auto inline-flex items-center gap-1">
-            <button onClick={() => void openFromBrief()} title={t("สร้างคอนเทนต์จากรูป/โน้ตบนกระดานบรีฟ", "Create content from the brief board")} className="h-6 px-2 text-[11px] text-violet-700 border border-violet-200 bg-violet-50 rounded-md hover:bg-violet-100">🎨 {t("จากบรีฟ", "From brief")}</button>
-            <button onClick={() => setAttachOpen(true)} title={t("แนบคอนเทนต์ที่มีอยู่", "Attach existing content")} className="h-6 px-2 text-[11px] text-slate-600 border border-slate-200 rounded-md hover:bg-slate-50">🔗</button>
-            <button onClick={openCreate} className="h-6 px-2 text-[11px] text-white bg-violet-600 rounded-md hover:bg-violet-700">＋ {t("เพิ่ม", "Add")}</button>
+            <button onClick={() => setRealOpen(true)} title={t("เพิ่มโพสต์จริง — ลงปฏิทินคอนเทนต์ทันที (ผูกงานนี้)", "Add a real post — goes on the content calendar now (linked to this task)")} className="h-6 px-2 inline-flex items-center gap-1 text-[11px] text-white bg-violet-600 rounded-md hover:bg-violet-700"><Icon value="i:calendar-plus" />{t("โพสต์จริง", "Real post")}</button>
+            <button onClick={() => void openPlan()} disabled={prepping} title={t("มอบงาน/เพิ่มแผน — การ์ดเส้นประในปฏิทิน + คนทำ · วันส่ง · แจ้งเตือน (เติมบรีฟ/รูปจากกระดานบรีฟ)", "Assign / add a plan — dashed calendar card + assignee, due date, notification (brief board prefilled)")} className="h-6 px-2 inline-flex items-center gap-1 text-[11px] text-violet-800 border border-dashed border-violet-400 bg-white rounded-md hover:bg-violet-50 disabled:opacity-60"><Icon value="i:user-share" />{prepping ? "…" : t("มอบงาน/แผน", "Assign/plan")}</button>
+            <button onClick={() => setAttachOpen(true)} title={t("แนบคอนเทนต์ที่มีอยู่", "Attach existing content")} aria-label={t("แนบคอนเทนต์ที่มีอยู่", "Attach existing content")} className="h-6 px-2 text-[11px] text-slate-600 border border-slate-200 rounded-md hover:bg-slate-50"><Icon value="i:link" /></button>
           </span>
         </div>
         {loading ? <div className="h-16 rounded-lg bg-slate-100 animate-pulse" />
-          : live.length === 0 && !showCancelled ? <p className="rounded-lg border border-dashed border-slate-200 px-3 py-3 text-center text-xs text-slate-400">{t("ยังไม่มีคอนเทนต์ — กด ＋ เพิ่ม หรือสร้างจากกระดานบรีฟ", "No content yet — add one or create from the brief board")}</p>
+          : live.length === 0 && !showCancelled ? <p className="rounded-lg border border-dashed border-slate-200 px-3 py-3 text-center text-xs text-slate-400">{t("ยังไม่มีคอนเทนต์ — กด โพสต์จริง หรือ มอบงาน/แผน", "No content yet — add a real post or assign a plan")}</p>
           : (
             <div className="divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white">
               {(showCancelled ? items : live).map((c) => (
                 <div key={c.id} className={`flex items-center gap-2 px-2.5 py-1.5 ${c.status === "cancelled" ? "opacity-50" : ""}`}>
                   <button onClick={() => setOpenId(c.id)} className="min-w-0 flex-1 text-left text-[13px] text-slate-700 hover:text-violet-700 truncate" title={c.title}>{c.title}</button>
+                  <CalBadges c={c} />
                   <select value={c.status} onChange={(e) => void changeStatus(c, e.target.value as ContentStatus)} aria-label={t("สถานะคอนเทนต์", "Content status")}
                     className={`h-6 shrink-0 rounded-full border px-2 text-[11px] font-medium focus:outline-none focus:ring-2 focus:ring-violet-200 ${(CONTENT_STATUS_META[c.status] ?? CONTENT_STATUS_META.draft).cls}`}>
                     {(Object.keys(CONTENT_STATUS_META) as ContentStatus[]).map((k) => <option key={k} value={k}>{contentStatusLabel(k)}</option>)}
@@ -167,8 +167,8 @@ export function TaskContentTab({ taskId, brandId, brands, pushToast, taskTitle, 
         <p className="text-sm font-semibold text-slate-700">📱 {t("คอนเทนต์ของงานนี้", "Content for this task")} ({items.length})</p>
         <div className="flex items-center gap-2">
           <button onClick={() => setAttachOpen(true)} className="h-8 px-3 text-xs font-medium text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50">🔗 {t("แนบที่มีอยู่", "Attach existing")}</button>
-          <button onClick={() => void openFromBrief()} title={t("หยิบรูป/โน้ตจากกระดานบรีฟมาสร้างคอนเทนต์", "Create content from the brief board's images and notes")} className="h-8 px-3 text-xs font-medium text-violet-700 border border-violet-200 bg-violet-50 rounded-lg hover:bg-violet-100">🎨 {t("จากกระดานบรีฟ", "From brief board")}</button>
-          <button onClick={openCreate} className="h-8 px-3 text-xs font-medium text-white bg-violet-600 rounded-lg hover:bg-violet-700">＋ {t("สร้างคอนเทนต์", "New content")}</button>
+          <button onClick={() => void openPlan()} disabled={prepping} className="h-8 px-3 inline-flex items-center gap-1 text-xs font-medium text-violet-800 border border-dashed border-violet-400 bg-white rounded-lg hover:bg-violet-50 disabled:opacity-60"><Icon value="i:user-share" />{t("มอบงาน/แผน", "Assign/plan")}</button>
+          <button onClick={() => setRealOpen(true)} className="h-8 px-3 inline-flex items-center gap-1 text-xs font-medium text-white bg-violet-600 rounded-lg hover:bg-violet-700"><Icon value="i:calendar-plus" />{t("โพสต์จริง", "Real post")}</button>
         </div>
       </div>
 
@@ -177,7 +177,7 @@ export function TaskContentTab({ taskId, brandId, brands, pushToast, taskTitle, 
           <div className="border border-dashed border-slate-200 rounded-xl p-8 text-center">
             <div className="text-3xl mb-1">📱</div>
             <p className="text-sm text-slate-500">{t("ยังไม่มีคอนเทนต์พ่วงงานนี้", "No content linked to this task yet")}</p>
-            <button onClick={openCreate} className="mt-3 h-9 px-4 bg-violet-50 text-violet-700 text-sm font-medium rounded-lg hover:bg-violet-100">＋ {t("สร้างคอนเทนต์", "New content")}</button>
+            <button onClick={() => setRealOpen(true)} className="mt-3 h-9 px-4 bg-violet-50 text-violet-700 text-sm font-medium rounded-lg hover:bg-violet-100">＋ {t("โพสต์จริง", "Real post")}</button>
           </div>
         ) : (
           <div className="space-y-2">
@@ -193,7 +193,7 @@ export function TaskContentTab({ taskId, brandId, brands, pushToast, taskTitle, 
                     <div className="flex flex-wrap items-center gap-1 mt-1.5">
                       {(c.platforms ?? []).map((p) => <span key={p} className="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded">{platformLabel(p)}</span>)}
                       {c.post_type && <span className="text-[10px] text-slate-400">· {postTypeLabel(c.post_type)}</span>}
-                      {c.scheduled_at && <span className="text-[10px] text-slate-400">· 🗓 {String(c.scheduled_at).slice(0, 16).replace("T", " ")}</span>}
+                      <CalBadges c={c} />
                     </div>
                   </button>
                   <button onClick={() => detach(c)} title={t("ถอดออกจากงาน", "Remove from task")} className="text-slate-300 hover:text-red-500 text-sm shrink-0">⊘</button>
@@ -204,51 +204,16 @@ export function TaskContentTab({ taskId, brandId, brands, pushToast, taskTitle, 
         )}
       </>)}
 
-      {/* สร้างคอนเทนต์ใหม่ (ผูกงานนี้) */}
-      <ERPModal open={createOpen} onClose={() => setCreateOpen(false)} title={brief ? t("สร้างคอนเทนต์จากกระดานบรีฟ", "New content from brief board") : t("สร้างคอนเทนต์ (พ่วงงานนี้)", "New content (linked to this task)")} size={brief ? "lg" : "md"}
-        footer={<>
-          <button onClick={() => setCreateOpen(false)} className="h-9 px-4 text-sm font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50">{t("ยกเลิก", "Cancel")}</button>
-          <button onClick={doCreate} disabled={saving} className="h-9 px-4 text-sm font-medium text-white bg-violet-600 rounded-lg hover:bg-violet-700 disabled:opacity-50">{saving ? t("กำลังสร้าง...", "Creating...") : t("สร้าง", "Create")}</button>
-        </>}>
-        <div className="space-y-3">
-          <div><label className="text-xs text-slate-400">{t("ชื่อคอนเทนต์", "Content title")}</label><ERPInput value={form.title} onChange={(e) => setForm((f) => ({ ...f, title: e.target.value }))} placeholder={t("เช่น โพสต์โปรโมตสินค้า", "e.g. Promo post")} /></div>
-          <div><label className="text-xs text-slate-400">{t("ประเภทโพสต์", "Post type")}</label><ERPSelect value={form.post_type} options={POST_TYPES} onChange={(e) => setForm((f) => ({ ...f, post_type: e.target.value }))} /></div>
-          <div>
-            <label className="text-xs text-slate-400">{t("แพลตฟอร์ม", "Platforms")}</label>
-            <div className="flex flex-wrap gap-1.5 mt-1">
-              {platforms.map((p) => { const on = form.platforms.includes(p.value); return (
-                <button key={p.value} type="button" onClick={() => setForm((f) => ({ ...f, platforms: on ? f.platforms.filter((x) => x !== p.value) : [...f.platforms, p.value] }))}
-                  className={`px-2.5 py-1 rounded-full text-xs border ${on ? "bg-violet-600 text-white border-violet-600" : "bg-white text-slate-600 border-slate-200 hover:border-violet-300"}`}>{p.label}</button>
-              ); })}
-            </div>
-            <p className="text-[11px] text-slate-400 mt-1">{t("เลือกแพลตฟอร์มก่อน แล้วค่อยเขียนแคปชั่นต่อแพลตฟอร์มในหน้าถัดไป", "Pick platforms first, then write per-platform captions next")}</p>
-          </div>
-          {brief && (briefLoading ? <p className="text-sm text-slate-400">{t("กำลังโหลดกระดานบรีฟ…", "Loading brief board…")}</p> : (<>
-            <div>
-              <div className="flex items-center gap-2">
-                <label className="text-xs text-slate-400">{t("รูปจากกระดานบรีฟ", "Images from brief board")} ({pickImg.size}/{brief.images.length})</label>
-                {brief.images.length > 0 && <button type="button" onClick={() => setPickImg(pickImg.size === brief.images.length ? new Set() : new Set(brief.images.map((x) => x.r2_key)))} className="ml-auto text-[11px] text-violet-600 hover:underline">{pickImg.size === brief.images.length ? t("ไม่เลือกเลย", "Select none") : t("เลือกทั้งหมด", "Select all")}</button>}
-              </div>
-              {brief.images.length === 0 ? <p className="text-xs text-slate-400 mt-1">{t("กระดานบรีฟยังไม่มีรูปที่เก็บไว้ (ลิงก์ Pinterest/TikTok ไม่นับ)", "The brief board has no stored images yet (Pinterest/TikTok links don't count)")}</p> : (
-                <div className="mt-1 grid grid-cols-4 sm:grid-cols-6 gap-1.5">
-                  {brief.images.map((img) => { const on = pickImg.has(img.r2_key); return (
-                    <button key={img.r2_key} type="button" onClick={() => setPickImg((s) => { const n = new Set(s); if (on) n.delete(img.r2_key); else n.add(img.r2_key); return n; })}
-                      className={`relative aspect-square rounded-lg overflow-hidden border-2 ${on ? "border-violet-500" : "border-transparent opacity-60"}`}>
-                      <img src={r2ImageUrl(img.r2_key, 200) ?? ""} alt="" className="h-full w-full object-cover bg-slate-100" />
-                      {on && <span className="absolute right-1 top-1 h-4 w-4 rounded-full bg-violet-600 text-[10px] leading-4 text-white">✓</span>}
-                    </button>
-                  ); })}
-                </div>
-              )}
-            </div>
-            <div>
-              <label className="text-xs text-slate-400">{t("ร่างแคปชั่น (จากโน้ตบนกระดาน · ใส่ทุกแพลตฟอร์มที่เลือก แก้ต่อได้ในหน้าถัดไป)", "Caption draft (from board notes · used for every selected platform, editable next)")}</label>
-              <textarea value={captionDraft} onChange={(e) => setCaptionDraft(e.target.value)} rows={4} placeholder={t("กระดานยังไม่มีโน้ต — พิมพ์ร่างแคปชั่นเองได้", "No notes on the board — type a draft caption")}
-                className="w-full mt-1 text-sm border border-slate-200 rounded-lg p-2 focus:outline-none focus:ring-2 focus:ring-violet-200" />
-            </div>
-          </>))}
-        </div>
-      </ERPModal>
+      {/* ① โพสต์จริง (ป๊อปกลางตัวเดียวกับปฏิทิน) */}
+      {realOpen && <ContentCreateModal open onClose={() => setRealOpen(false)} brands={brands} campaigns={[]} defaultBrandId={brandId} defaultDate={todayBangkok()}
+        preset={realPreset} pushToast={pushToast} warn={dupWarn}
+        onCreated={async (r) => { setRealOpen(false); await load(); setOpenId(r.id); }} />}
+      {/* ② มอบงาน/แผน (ป๊อปเพิ่มแผนตัวเดียวกับปฏิทิน) */}
+      {planSrc && <PlanModal open onClose={() => setPlanSrc(null)} task={planSrc} defaultBrandId={brandId} brands={brands} platforms={platforms} targets={emptyTargets}
+        onSaved={async (r) => {
+          setPlanSrc(null); await load();
+          pushToast("success", r.real ? t("บันทึกเป็นโพสต์จริงแล้ว — อยู่ในปฏิทินคอนเทนต์", "Saved as a real post — it is on the content calendar") : t("บันทึกแผนแล้ว — เป็นการ์ดเส้นประในปฏิทิน", "Plan saved — it shows as a dashed card on the calendar"));
+        }} />}
 
       {/* แนบคอนเทนต์ที่มีอยู่ (ยังไม่ผูกงาน) */}
       {attachOpen && <AttachContentModal onClose={() => setAttachOpen(false)} onAttached={async () => { setAttachOpen(false); await load(); }} taskId={taskId} pushToast={pushToast} />}
@@ -257,6 +222,30 @@ export function TaskContentTab({ taskId, brandId, brands, pushToast, taskTitle, 
       {openId && <ContentDrawer contentId={openId} brands={brands} onClose={() => setOpenId(null)} onChanged={load} pushToast={pushToast} />}
     </div>
   );
+}
+
+// ป้ายในรายการ (กันเพิ่มซ้ำ): ในปฏิทิน วัน·เวลา / แผน (เส้นประ) / แผนเลยกำหนด (แดง) / คนทำ · วันส่ง
+const thDay = (iso: string) => { const [y, m, d] = iso.slice(0, 10).split("-").map(Number); return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("th-TH", { day: "numeric", month: "short", timeZone: "UTC" }); };
+function CalBadges({ c }: { c: ContentItem }) {
+  const t = useT();
+  const today = todayBangkok();
+  const day = c.scheduled_at ? c.scheduled_at.slice(0, 10) : null;
+  const time = c.scheduled_at && c.scheduled_at.length >= 16 ? c.scheduled_at.slice(11, 16) : "";
+  const who = c.assignees?.[0]?.name || c.assignee_label || null;
+  const badge = "inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-medium";
+  let main: React.ReactNode = null;
+  if (c.plan_state === "plan") {
+    const late = (!!day && day < today) || (!!c.due_date && c.due_date < today);
+    main = <span className={`${badge} border border-dashed ${late ? "border-rose-400 bg-rose-50 text-rose-700" : "border-violet-400 bg-violet-50 text-violet-800"}`} title={t("แผน — เปลี่ยนเป็นของจริงได้ในปฏิทิน", "Plan — make it real on the calendar")}>
+      {late ? t("แผนเลยกำหนด", "Plan overdue") : t("แผน", "Plan")}{day ? ` · ${thDay(day)}` : ""}</span>;
+  } else if (day && c.status !== "cancelled") {
+    main = <a href={`/tasks/content-calendar?content=${c.id}`} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} className={`${badge} bg-emerald-50 text-emerald-800 hover:bg-emerald-100`} title={t("เปิดในปฏิทินคอนเทนต์", "Open in the content calendar")}>
+      <Icon value="i:calendar" size={10} />{t("ในปฏิทิน", "On calendar")} {thDay(day)}{time ? ` ${time}` : ""}</a>;
+  }
+  return (<>
+    {main}
+    {(who || c.due_date) && <span className={`${badge} bg-slate-100 text-slate-600`}>{who ? <><Icon value="i:user" size={10} />{who}</> : null}{c.due_date ? `${who ? " · " : ""}${t("ส่ง", "due")} ${thDay(c.due_date)}` : ""}</span>}
+  </>);
 }
 
 // เลือกคอนเทนต์ที่ยังไม่ผูกงาน มาแนบกับงานนี้

@@ -12,7 +12,7 @@ export const EVENT_SYSTEM: Record<string, string> = {
   // จัดการงาน / ออกแบบ (Creative)
   "task_overdue": "tasks", "task_due_soon": "tasks", "task_assigned": "tasks",
   "task_approve": "tasks", "task_need_review": "tasks", "task_revise": "tasks", "task_mention": "tasks",
-  "subtask_assigned": "tasks", "subtask_submitted": "tasks", "subtask_self_join": "tasks",
+  "subtask_assigned": "tasks", "subtask_submitted": "tasks", "subtask_self_join": "tasks", "content_assigned": "tasks",
   // QC
   "qc.pending": "qc", "qc.defect": "qc",
   // ขาย
@@ -31,7 +31,7 @@ export const EVENT_LABEL: Record<string, string> = {
   "pr.rejected": "ปฏิเสธใบขอซื้อ", "pr.cancelled": "ยกเลิกใบขอซื้อ",
   "task_overdue": "งานเกินกำหนด", "task_due_soon": "งานใกล้ครบกำหนด", "task_assigned": "ได้รับมอบหมายงาน",
   "task_approve": "งานรออนุมัติ", "task_need_review": "งานรอตรวจ", "task_revise": "งานให้แก้ไข", "task_mention": "ถูกกล่าวถึง",
-  "subtask_assigned": "ได้รับงานย่อย", "subtask_submitted": "งานย่อยรอตรวจ", "subtask_self_join": "ขอเข้าร่วมงานย่อย",
+  "subtask_assigned": "ได้รับงานย่อย", "subtask_submitted": "งานย่อยรอตรวจ", "subtask_self_join": "ขอเข้าร่วมงานย่อย", "content_assigned": "ได้รับคอนเทนต์ให้ทำ",
   "qc.pending": "รอ QC", "qc.defect": "พบของเสีย",
   "so.confirm": "ใบขายรอยืนยัน",
   "subscription.renewal_soon": "ใกล้ต่ออายุ",

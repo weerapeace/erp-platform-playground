@@ -414,7 +414,7 @@ export function TaskDetailDrawer({ taskId, brands = [], campaigns = [], onClose,
                 onSetParents={async (ids) => { await updateTask(d.id, { parent_sku_ids: ids }); await refresh(); }} />
             </div>
             <div className="min-w-0">
-              <TaskContentTab compact taskId={d.id} brandId={d.brand_id} brands={brands} pushToast={pushToast} taskTitle={d.title} onChanged={() => void refresh()} />
+              <TaskContentTab compact taskId={d.id} brandId={d.brand_id} brands={brands} pushToast={pushToast} taskTitle={d.title} taskParent={d.parent_skus?.[0] ?? null} onChanged={() => void refresh()} />
             </div>
           </div>
           <div className={`flex ${twoCol ? (dth.swap ? "flex-row-reverse" : "flex-row") : "flex-col"} items-stretch`}>

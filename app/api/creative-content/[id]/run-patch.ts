@@ -7,8 +7,9 @@ import { writeAudit, auditChangeMeta } from "@/lib/audit";
 import { friendlyDbError } from "../../master-v2/[entity]/route";
 import { SELECT, flattenContent, validateContentFields, PARENT_LINK_PLATFORMS, loadContentProducts, normalizeProducts, replaceContentProducts, syncPrimaryProduct } from "../shared";
 import { normalizeTaskLinks } from "@/lib/record-tasks";
+import { notifyContentAssignees } from "@/lib/content-assign-notify-server";
 
-export const EDITABLE = new Set(["title", "task_id", "campaign_id", "brand_id", "sku_id", "parent_sku_id", "product_name", "post_type", "platforms", "status", "scheduled_at", "published_url", "posted_links", "post_status", "platform_images", "platform_formats", "note", "discount_value", "discount_is_percent", "color_source", "template_icon", "assignee_id", "assignee_ids", "pillar_id", "goal", "brief", "ref_image_keys", "ref_links", "placements", "plan_state", "plan_reason"]);
+export const EDITABLE = new Set(["title", "task_id", "campaign_id", "brand_id", "sku_id", "parent_sku_id", "product_name", "post_type", "platforms", "status", "scheduled_at", "published_url", "posted_links", "post_status", "platform_images", "platform_formats", "note", "discount_value", "discount_is_percent", "color_source", "template_icon", "assignee_id", "assignee_ids", "pillar_id", "goal", "brief", "ref_image_keys", "ref_links", "placements", "plan_state", "plan_reason", "due_date"]);
 type RunResult = { status: number; body: Record<string, unknown> };
 const J = (body: Record<string, unknown>, init?: { status?: number; headers?: Record<string, string> }): RunResult => ({ status: init?.status ?? 200, body });
 
@@ -53,6 +54,12 @@ export async function runContentPatch(id: string, body: Record<string, unknown>,
   if (Object.keys(patch).length > 1 || !body.captions) {
     const { error } = await admin.from("erp_creative_content").update(patch).eq("id", id);
     if (error) return J({ error: friendlyDbError(error.message) }, { status: 400 });
+  }
+  // 🔔 มอบคนเพิ่ม + ติ๊ก "แจ้งเตือน" → แจ้งเฉพาะคนที่เพิ่งถูกเพิ่ม (lib/content-assign-notify-server)
+  if (body.notify_assignees === true && Array.isArray(patch.assignee_ids)) {
+    const cur = (curC ?? {}) as { title?: string; assignee_ids?: string[] | null; due_date?: string | null; plan_state?: string | null };
+    await notifyContentAssignees(admin, { contentId: id, title: String(patch.title ?? cur.title ?? ""), dueDate: ("due_date" in patch ? patch.due_date : cur.due_date) as string | null,
+      planned: ("plan_state" in patch ? patch.plan_state : cur.plan_state) === "plan", before: cur.assignee_ids ?? [], after: patch.assignee_ids as string[], actorId: user?.id ?? null });
   }
 
   // ลิงก์สินค้า → บันทึกกลับ Parent SKU (parent_skus_v2.shopee_url/lazada_url/tiktok_url) ให้คอนเทนต์ครั้งหน้าของสินค้าเดิมมีลิงก์ทันที

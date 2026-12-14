@@ -487,6 +487,7 @@ export type ContentItem = {
   album_id?: string | null;   // สร้างจากอัลบั้ม Contents (คลังไฟล์ › Contents)
   plan_state?: "plan" | "proposal" | null;   // แผน (การ์ดเส้นประในปฏิทิน) / ข้อเสนอ AI · null = โพสต์จริง (lib/content-plan-cards)
   plan_reason?: string | null;
+  due_date?: string | null;   // วันส่งงาน (แผนที่มอบให้พนักงาน) — ต่างจาก scheduled_at = วันโพสต์
 };
 
 // หาแบรนด์จากสินค้าที่เลือก (Parent SKU หรือ SKU เดี่ยว) — ให้ฟอร์มคอนเทนต์เติมแบรนด์อัตโนมัติ

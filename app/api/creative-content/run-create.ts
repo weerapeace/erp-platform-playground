@@ -11,6 +11,7 @@ import { nextContentNo } from "@/lib/creative-tasks-server";
 import { normalizeTaskLinks } from "@/lib/record-tasks";
 import { attachAlbumFilesToContent } from "@/lib/content-albums-server";
 import { validateContentFields, normalizeProducts, replaceContentProducts } from "./shared";
+import { notifyContentAssignees } from "@/lib/content-assign-notify-server";
 
 type Caption = { platform: string; caption?: string | null; hashtags?: string | null; caption_type?: string | null };
 export type ContentCreateBody = {
@@ -25,7 +26,9 @@ export type ContentCreateBody = {
   album_id?: string | null;        // สร้างจากอัลบั้ม Contents (คลังไฟล์) — สถานะอัลบั้มคิดจากโพสต์พวกนี้
   album_asset_ids?: string[];
   plan_state?: "plan" | "proposal" | null;   // แผน (การ์ดเส้นประ) / ข้อเสนอ AI — null = โพสต์จริง
-  plan_reason?: string | null;               // เหตุผลที่ AI เสนอ      // ไฟล์ในอัลบั้มที่จะแนบเข้าโพสต์ (ชี้ไฟล์เดิม ไม่ก๊อป · lib/content-albums-server)
+  plan_reason?: string | null;               // เหตุผลที่ AI เสนอ
+  due_date?: string | null;                  // วันส่งงาน (แผนที่มอบให้พนักงาน) — ต่างจาก scheduled_at = วันโพสต์
+  notify_assignees?: boolean;                // แจ้งกระดิ่งคนที่ถูกมอบ (lib/content-assign-notify-server)      // ไฟล์ในอัลบั้มที่จะแนบเข้าโพสต์ (ชี้ไฟล์เดิม ไม่ก๊อป · lib/content-albums-server)
 };
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -62,6 +65,7 @@ export async function runContentCreate(admin: SupabaseClient, body: ContentCreat
     placements: Array.isArray(body.placements) ? body.placements : [],
     ...(albumId ? { album_id: albumId } : {}),
     ...(body.plan_state ? { plan_state: body.plan_state, plan_reason: body.plan_reason?.trim() || null } : {}),
+    ...(body.due_date ? { due_date: body.due_date } : {}),
   });
 
   let no = await nextContentNo(admin);
@@ -91,6 +95,10 @@ export async function runContentCreate(admin: SupabaseClient, body: ContentCreat
   }
 
   await writeAudit(admin, { action: "create", entityType: "creative_content", entityId: created.id, actorId: actor.id, actorName: actor.name, metadata: { content_no: no, title, ...(body.plan_state ? { plan_state: body.plan_state } : {}), ...auditExtra, ...(albumId ? { album_id: albumId, album_files: albumFiles } : {}) } });
+  if (body.notify_assignees) {
+    const ids = Array.isArray(body.assignee_ids) ? body.assignee_ids : (body.assignee_id ? [body.assignee_id] : []);
+    await notifyContentAssignees(admin, { contentId: created.id, title, dueDate: body.due_date ?? null, planned: body.plan_state === "plan", before: [], after: ids, actorId: actor.id });
+  }
   if (albumId) await writeAudit(admin, { action: "post_create", entityType: "content_album", entityId: albumId, actorId: actor.id, actorName: actor.name, metadata: { content_id: created.id, content_no: no, title, files: albumFiles } });
   return { ok: true, id: created.id, content_no: no, album_files: albumFiles, warning: albumFileError };
 }
