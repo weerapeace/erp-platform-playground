@@ -29,6 +29,8 @@ export type SavedQueueItem = {
   zonesA?: Uint8Array | null; zonesB?: Uint8Array | null; dark?: number;
   /** ชื่อโซน + สีตั้งต้น (lib/avatar-zones.ZoneInfo) · ชุดแทนทั้งตัว */
   zinfo?: unknown; fullBody?: boolean; cmode?: unknown;
+  /** แท็กเทศกาล (avatar_tags.id) · so = โผล่เฉพาะช่วงเทศกาล */
+  tags?: unknown[]; so?: boolean;
 };
 export type SavedQueue = { items: SavedQueueItem[]; active: string | null; savedAt: number };
 

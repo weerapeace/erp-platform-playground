@@ -23,6 +23,7 @@ import { AvatarPartThumb, AvatarView, avatarStageStyle } from "./index";
 import { urlToImageData } from "./cut-run";
 import { PartEditor } from "./part-editor";
 import { FullBodyToggle, LayerPick } from "./layer-pick";
+import { SeasonTagsField } from "./season-tags-field";
 import { BaseViewToggle, UnisexFitHint, WearPick, wearOf, type PartWear } from "./gender-pick";
 import { PlaceOverlay } from "./place-overlay";
 import { CATS, PREVIEW_ID, baseCfg, cfgWith, chipCls, fringeTone, useCatLabel } from "./parts-common";
@@ -68,7 +69,7 @@ const isTyping = (el: EventTarget | null) => !!(el as HTMLElement | null)?.close
 
 export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: AvatarExtraPart[]; cat: AvatarCategory; onCat: (c: AvatarCategory) => void; onDone: () => void }) {
   const t = useT(); const toast = useToast(); const catLabel = useCatLabel(); const statusLabel = useQueueStatusLabel();
-  const [defaults, setDefaults] = useState({ cat: catProp, g: "f" as AvatarGender, uni: !AVATAR_GENDERED[catProp], solid: false, clipHair: false, cmode: null as ColourMode | null });
+  const [defaults, setDefaults] = useState({ cat: catProp, g: "f" as AvatarGender, uni: !AVATAR_GENDERED[catProp], solid: false, clipHair: false, cmode: null as ColourMode | null, tags: [] as string[], so: false });
   const q = usePartQueue(defaults);
   const it = q.activeItem;
   const cat = it?.cat ?? defaults.cat, g = it?.g ?? defaults.g, uni = it?.uni ?? defaults.uni, solid = it?.solid ?? defaults.solid, clipHair = it?.clipHair ?? defaults.clipHair, cmode = it ? it.cmode : defaults.cmode;
@@ -290,6 +291,8 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
                 <LayerPick cat={cat} value={it.layer} onChange={(v) => q.update(it.id, { layer: v })} />
               </div>
             )}
+            {/* แท็กเทศกาล · รูปถัดไปจำแท็กเดิม (ติดทีละชุดได้) */}
+            {it && !it.sent && <div className="mt-3"><SeasonTagsField cat={cat} tags={it.tags} seasonOnly={it.so} onChange={(tags, so) => setOpt({ tags, so })} /></div>}
           </div>
           <div>
             <div className={label}>{t("โหมดสี", "Colour mode")}</div>
