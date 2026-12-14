@@ -19,7 +19,7 @@ import { useToast } from "@/components/toast";
 import { POST_TYPES, splitPostTypes, joinPostTypes } from "@/lib/creative-tasks";
 import { tr } from "@/lib/lang";
 import { todayBangkok } from "@/lib/date";
-import { createContent, updateContent, type BrandOption, type ContentItem } from "../../data";
+import { createContent, updateContent, getRecommendedTimes, suggestPostSlot, type BrandOption, type ContentItem } from "../../data";
 import type { PlatformOpt } from "../../use-options";
 import type { TargetRow } from "./use-plan-targets";
 
@@ -53,6 +53,16 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
   useEffect(() => { if (!open) return; const v = item ? fromItem(item) : blank; setF(v); setOrig(v); setErr(null); }, [open, item, blank]);
   const dirty = JSON.stringify(f) !== JSON.stringify(orig);
   const upd = (p: Partial<Form>) => { setF((x) => ({ ...x, ...p })); setErr(null); };
+  // ⏰ เวลาเริ่มต้น = เวลาแนะนำแรกที่ยังว่างของวันนั้น (ของกลาง lib/content-post-slot · นับทุกแบรนด์) — ผู้ใช้แก้เวลาเองแล้วไม่ทับ
+  const [timeTouched, setTimeTouched] = useState(false);
+  useEffect(() => { if (open) setTimeTouched(!!item?.scheduled_at); }, [open, item]);
+  useEffect(() => {
+    if (!open || timeTouched || !f.date) return;
+    let off = false;
+    void getRecommendedTimes().catch(() => ({})).then((rec) => suggestPostSlot(f.date, rec, { excludeId: item?.id ?? null, kind: "post", fallback: "10:00" }))
+      .then((s) => { if (!off && s.time) setF((x) => (x.date === f.date ? { ...x, time: s.time! } : x)); }).catch(() => {});
+    return () => { off = true; };
+  }, [open, timeTouched, f.date, item?.id]);
 
   const ym = (f.date || todayBangkok()).slice(0, 7);
   // เป้าเดือนนี้ของประเภทที่เลือก (เป้าที่ไม่ระบุประเภท = นับทุกประเภท) — ยังไม่เลือกประเภท = โชว์ทุกเป้าของแบรนด์
@@ -121,7 +131,7 @@ export function PlanModal({ open, onClose, item, defaultDate, defaultBrandId, br
             <span className="text-xs font-medium text-slate-600">{t("วันที่ (ว่าง = ยังไม่ลงวัน)", "Date (empty = not scheduled yet)")}</span>
             <div className="mt-1 flex gap-2">
               <DateInput value={f.date} onChange={(v) => upd({ date: v })} className="flex-1" />
-              {f.date && <input type="time" value={f.time} onChange={(e) => upd({ time: e.target.value })} className="h-10 w-[96px] rounded-lg border border-slate-200 px-2 text-sm" />}
+              {f.date && <input type="time" value={f.time} onChange={(e) => { setTimeTouched(true); upd({ time: e.target.value }); }} className="h-10 w-[96px] rounded-lg border border-slate-200 px-2 text-sm" />}
             </div>
           </div>
         </div>

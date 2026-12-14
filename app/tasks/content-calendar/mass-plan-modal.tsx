@@ -46,6 +46,7 @@ import { getBrandPlatforms, type BrandFormatMap, type BrandPlatformMap } from ".
 import { BrandProfileModal } from "../content/brand-profile-modal";
 import { brandProfileFilled, brandProfileLines, type BrandProfile } from "@/lib/marketing/brand-profile";
 import { platformMeta, type PlatformOpt } from "../use-options";
+import { pickPostSlot, recTimesForDay, type SlotTaken } from "@/lib/content-post-slot";
 
 type Step = "setup" | "draft" | "review" | "done";
 type Pillar = { id: string; name: string; is_active?: boolean };
@@ -292,9 +293,20 @@ export function MassPlanModal({ open, onClose, brands, platforms, pset, items, d
       if (!code || plat?.useHashtags === false || !(r.caption.trim() || r.hashtags.trim())) return r;
       return { ...r, hashtags: normalizeHashtagText(r.hashtags, defaultHashtags(capCfg, brandId || null, code)) };
     });
+    // ⏰ เวลาที่ AI ไม่ได้ใส่ = เวลาแนะนำแรกที่ยังว่าง (ของกลาง lib/content-post-slot · นับโพสต์ทุกแบรนด์ + ที่เพิ่งจัดในชุดนี้)
+    const batch = new Map<string, SlotTaken[]>();
+    const takenOn = (d: string): SlotTaken[] => [
+      ...items.filter((c) => !c.is_template && c.status !== "cancelled" && c.plan_state !== "proposal" && c.scheduled_at && dateKeyOf(c.scheduled_at) === d && c.scheduled_at.length >= 16)
+        .map((c) => ({ id: c.id, time: c.scheduled_at!.slice(11, 16), title: c.title })),
+      ...(batch.get(d) ?? []),
+    ];
     const g = groupMassPlan(withTags, {
       ...checkCtx, pillars: pillars.map((p) => ({ id: p.id, name: p.name })),
-      defaultTime: (d) => recTimes[String(weekdayOf(d))]?.[0]?.time ?? null,
+      defaultTime: (d) => {
+        const tm = pickPostSlot(recTimesForDay(recTimes, d), takenOn(d), recTimes[String(weekdayOf(d))]?.[0]?.time ?? null).time;
+        if (tm) batch.set(d, [...(batch.get(d) ?? []), { id: `new:${d}:${tm}`, time: tm }]);
+        return tm;
+      },
       products,
     });
     if (!g.posts.length) { setDraftErr(g.errors[0]?.text ?? t("ไม่พบแถวที่อ่านได้ — ตรวจว่าวางทั้งตาราง (มีวันที่ แพลตฟอร์ม หัวข้อ)", "No readable rows — paste the whole table")); return false; }
