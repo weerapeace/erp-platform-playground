@@ -11,6 +11,8 @@ import { sendTaskReviewCard } from "@/lib/task-review-card-server";
 import { writeAudit, auditChangeMeta } from "@/lib/audit";
 import { SELECT, flattenTask, validateTaskFields } from "@/app/api/creative-tasks/shared";
 import { canTransition as canTransitionDB, findTransition, getStatusMeta, REVIEW_KINDS } from "@/lib/creative-statuses-server";
+import { listingGateMissing } from "@/lib/task-listing-check-server";
+import { listingGateText, REVIEW_STATUS } from "@/lib/task-review-flow";
 import { notify, employeeLabelMap, employeeAuthId, setTaskAssignees, taskAssigneesMap, setTaskReviewers, taskReviewersMap, userIdsReviewers } from "@/lib/creative-tasks-server";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
@@ -93,6 +95,11 @@ export async function updateCreativeTask(
       // เส้นทางชนิด อนุมัติ/ไม่ผ่าน/ให้แก้ = การตัดสินผลงาน → ต้องมีสิทธิ์อนุมัติงาน (เดิมใช้แค่สิทธิ์แก้งาน = กดผ่านงานตัวเองได้)
       if (REVIEW_KINDS.has(tr.kind) && !(await can("tasks.approve")))
         return { ok: false, status: 403, error: "การอนุมัติ/ตีกลับงาน ต้องมีสิทธิ์ \"อนุมัติงาน\"" };
+    }
+    // 🏬 ลงร้านครบก่อนค่อยส่งตรวจ (เจ้าของเลือก 2026-12-14 แบบ A) — ทุกทาง (เว็บ/LINE/Claude/ย้ายเองอัตโนมัติ) · คนที่มีสิทธิ์อนุมัติ "บังคับตั้งสถานะ" ข้ามได้
+    if (to === REVIEW_STATUS && from !== REVIEW_STATUS && (!force || !actor.id)) {
+      const miss = await listingGateMissing(admin, id).catch(() => null);
+      if (miss) { const m = listingGateText(miss); return { ok: false, status: 409, error: m.th, extra: { code: "listing_incomplete", missing: miss, error_en: m.en } }; }
     }
     if (meta?.is_terminal) {
       const blocked = await guardOpenSubtasks(admin, id, body.close_open_subtasks === true, { id: actor.id, email: actor.email }, friendly);

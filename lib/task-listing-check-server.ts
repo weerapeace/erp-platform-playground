@@ -105,3 +105,40 @@ export async function loadTaskListingCheck(admin: Admin, taskId: string): Promis
   }));
   return { ok: true, data: { mode, shops: listingShopItems(mode, shops, facts), platformIds: Object.fromEntries(shops.map((s) => [s, pfId.get(s)])) as Partial<Record<ListingShop, string>> } };
 }
+
+// ── 🏬 จดผลชุด ② ลงในงาน (ป้าย "รอลงสินค้า x/y" บนการ์ดบอร์ด · lib/task-review-flow waitingListing) — เจ้าของเลือก 2026-12-14 ──
+/** ผลลงร้าน → { done, total } (ร้านที่ข้าม = ครบ) · ไม่เช็กร้าน = null */
+export function listingSummary(data: ListingCheck | null): { done: number; total: number } | null {
+  if (!data || !data.shops.length) return null;
+  return { done: data.shops.filter((s) => s.state === "ok" || s.state === "skipped").length, total: data.shops.length };
+}
+/** จดผลลงงาน (เขียนเฉพาะตอนค่าเปลี่ยน · ค่าเดิมแค่ขยับเวลา) */
+export async function saveTaskListing(admin: Admin, taskId: string, v: { done: number; total: number } | null, cur?: { listing_done: number | null; listing_total: number | null }): Promise<boolean> {
+  const done = v?.done ?? null, total = v?.total ?? null;
+  const changed = !cur || cur.listing_done !== done || cur.listing_total !== total;
+  await admin.from("erp_creative_tasks").update(changed ? { listing_done: done, listing_total: total, listing_at: new Date().toISOString() } : { listing_at: new Date().toISOString() }).eq("id", taskId);
+  return changed;
+}
+/** เติมผลให้งานก่อนส่งตรวจที่รายละเอียดครบแล้วแต่ยังไม่เคยเช็กร้าน (หรือเช็กเกิน 6 ชม.) — ทีละไม่กี่งาน · คืนจำนวนที่ทำ */
+export async function fillMissingListing(admin: Admin, limit = 6): Promise<number> {
+  const stale = new Date(Date.now() - 6 * 3600_000).toISOString();
+  const { data } = await admin.from("erp_creative_tasks").select("id, readiness_done, readiness_total, listing_done, listing_total, listing_at")
+    .eq("is_active", true).in("status", ["backlog", "ready", "in_progress", "revision", "blocked"]).not("readiness_total", "is", null)
+    .or(`listing_at.is.null,listing_at.lt.${stale}`).order("listing_at", { ascending: true, nullsFirst: true }).limit(limit * 4);
+  type R = { id: string; readiness_done: number | null; readiness_total: number | null; listing_done: number | null; listing_total: number | null };
+  const rows = ((data ?? []) as R[]).filter((x) => (x.readiness_total ?? 0) > 0 && (x.readiness_done ?? 0) >= (x.readiness_total ?? 0)).slice(0, limit);
+  for (const row of rows) {
+    try { const r = await loadTaskListingCheck(admin, row.id); if (r.ok) await saveTaskListing(admin, row.id, listingSummary(r.data), row); } catch { /* รอบหน้าลองใหม่ */ }
+  }
+  return rows.length;
+}
+/** ด่านก่อนเข้า "รอตรวจ": ร้านยังไม่ครบ → รายชื่อร้านที่ขาด · ครบ/ไม่เช็กร้าน/โหลดไม่ได้ = null (ไม่กัน) · จดผลลงงานด้วย */
+export async function listingGateMissing(admin: Admin, taskId: string): Promise<string[] | null> {
+  const r = await loadTaskListingCheck(admin, taskId);
+  if (!r.ok) return null;
+  await saveTaskListing(admin, taskId, listingSummary(r.data)).catch(() => undefined);
+  const shops = r.data?.shops ?? [];
+  if (!shops.length) return null;
+  const miss = shops.filter((s) => s.state !== "ok" && s.state !== "skipped").map((s) => s.label);
+  return miss.length ? miss : null;
+}

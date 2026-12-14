@@ -7,6 +7,9 @@
  *     คนอนุมัติ = ผู้ตรวจ/ผู้อนุมัติที่ตั้งในงาน · ไม่ได้ตั้ง = คนที่มีสิทธิ์อนุมัติงาน (หัวหน้า) · อนุมัติงานตัวเองไม่ได้
  *     ไม่มีใครตอบเกิน N ชม. (ตั้งได้ · เริ่ม 24) → เตือนซ้ำใน Discord 1 ครั้ง + ป้ายบนการ์ด · ไม่อนุมัติให้เอง
  *     เลิกย้ายไปรอตรวจเองอัตโนมัติ (auto_move=false) — ให้คนกดส่งงานเอง กันส่งซ้ำ 2 ทาง
+ *   ⚠️ เปลี่ยนลำดับ 2026-12-14 (เจ้าของเลือกแบบ A + ข้อ 1-5): ลงร้านครบก่อนค่อยส่งตรวจ — หัวหน้าตรวจทีเดียวทั้ง 2 ชุด
+ *     ① ครบ แต่ ② ยังไม่ครบ = ยังอยู่ "กำลังทำ" + ป้าย "รอลงสินค้า / Waiting for listing" (waitingListing) · ชุด ② ไม่ล็อกรออนุมัติแล้ว
+ *     เข้า "รอตรวจ" ได้เมื่อร้านครบ (ร้านที่ "ข้าม" = ครบ) — ด่านฝั่งเซิร์ฟเวอร์ lib/creative-task-update-server (ทุกทาง: เว็บ/LINE/Claude/ย้ายเอง)
  *   ค่าตั้ง = ui_config TASK_REVIEW_FLOW_KEY · หน้าตั้ง = ป๊อป "ตั้งค่า Workflow" (/tasks) กดกล่อง "รอตรวจ" (components/task-workflow/review-flow-card) · API /api/creative-tasks/review-flow
  *     by_type = ค่าเฉพาะประเภทงาน ทับค่าหลัก (reviewFlowFor)
  */
@@ -112,4 +115,23 @@ export function parseReviewCustomId(cid: string): { act: ReviewAct; taskId: stri
   const m = /^trv:([arm]):(.+)$/.exec(cid || "");
   if (!m || !UUID.test(m[2])) return null;
   return { act: m[1] as ReviewAct, taskId: m[2] };
+}
+
+// ── 🏬 รอลงสินค้า (เจ้าของเลือก 2026-12-14 แบบ A) ──
+/** สถานะก่อนส่งตรวจ ("กำลังดำเนินการ" บนบอร์ด) — ป้ายรอลงสินค้าขึ้นเฉพาะสถานะเหล่านี้ */
+export const PRE_REVIEW_STATUSES = ["backlog", "ready", "in_progress", "revision", "blocked"] as const;
+export const WAIT_LISTING_LABEL = { th: "รอลงสินค้า", en: "Waiting for listing" } as const;
+type ListingFacts = { status: string; readiness_done?: number | null; readiness_total?: number | null; listing_done?: number | null; listing_total?: number | null };
+/** ① รายละเอียดครบ แต่ ② ลงร้านยังไม่ครบ → { done, total } · ไม่ใช่ = null */
+export function waitingListing(t: ListingFacts): { done: number; total: number } | null {
+  if (!(PRE_REVIEW_STATUSES as readonly string[]).includes(t.status)) return null;
+  const rt = Number(t.readiness_total ?? 0), rd = Number(t.readiness_done ?? 0);
+  const lt = Number(t.listing_total ?? 0), ld = Number(t.listing_done ?? 0);
+  if (!(rt > 0 && rd >= rt) || !(lt > 0) || ld >= lt) return null;
+  return { done: Math.max(0, ld), total: lt };
+}
+/** ข้อความตอนกันส่งตรวจ (ร้านที่ยังขาด) */
+export function listingGateText(missing: string[]): { th: string; en: string } {
+  const list = missing.join(", ");
+  return { th: `ยังลงร้านไม่ครบ: ${list} — ลงให้ครบ (หรือกด "ข้ามร้านนี้") ก่อนส่งงาน`, en: `Not listed yet: ${list} — finish listing (or skip the shop) before submitting` };
 }

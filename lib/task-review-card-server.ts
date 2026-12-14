@@ -64,7 +64,7 @@ export async function sendTaskReviewCard(admin: Admin, taskId: string, actor: { 
       embeds: [{
         title: `📤 ส่งตรวจ: ${t.task_no ?? ""} ${t.title ?? ""}`.slice(0, 250), url: link || undefined, color: 0xf59e0b,
         description: [`ส่งโดย ${by || "—"}`, `ความพร้อมรายละเอียด ${ready}`, `ผู้ตรวจ ${reviewers.join(", ") || "หัวหน้า / ผู้มีสิทธิ์อนุมัติงาน"}`].join("\n"),
-        footer: { text: "อนุมัติ = ปลดล็อกขั้นลงแพลตฟอร์ม · ขอแก้ = ส่งกลับพร้อมเหตุผล" },
+        footer: { text: "ตรวจทีเดียวทั้ง 2 ชุด (รายละเอียด + ลงร้านครบแล้ว) · ขอแก้ = ส่งกลับพร้อมเหตุผล" },
       }],
       components: [{ type: 1, components: [
         { type: 2, style: 3, label: "อนุมัติ", custom_id: reviewCustomId("a", t.id) },

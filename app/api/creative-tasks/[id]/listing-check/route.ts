@@ -4,12 +4,12 @@
  * GET /api/creative-tasks/[id]/listing-check → { data: { mode, shops: ListingShopItem[], platformIds } | null }
  *   null = งานนี้ไม่เช็กร้าน (งานอื่น ๆ / ไม่มีสินค้า / ไม่ได้เลือกร้าน)
  * ตัวโหลด = lib/task-listing-check-server · ตรรกะ = lib/task-listing-check
- * สิทธิ์: tasks.view · อ่านอย่างเดียว → ไม่มี audit
+ * สิทธิ์: tasks.view · อ่านอย่างเดียว → ไม่มี audit (จดผลสรุป listing_done/total ลงงานเบื้องหลัง = ค่าคำนวณ ไม่ใช่ข้อมูลที่คนแก้)
  */
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { guardApi } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
-import { loadTaskListingCheck } from "@/lib/task-listing-check-server";
+import { listingSummary, loadTaskListingCheck, saveTaskListing } from "@/lib/task-listing-check-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -21,8 +21,12 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const { id } = await params;
   if (!UUID.test(id)) return NextResponse.json({ data: null, error: "รหัสงานไม่ถูกต้อง" }, { status: 400 });
   try {
-    const r = await loadTaskListingCheck(supabaseAdmin(), id);
+    const admin = supabaseAdmin();
+    const r = await loadTaskListingCheck(admin, id);
     if (!r.ok) return NextResponse.json({ data: null, error: r.status === 404 ? "ไม่พบงาน" : "โหลดข้อมูลร้านไม่สำเร็จ ลองใหม่อีกครั้ง" }, { status: r.status });
+    // จดผลลงงาน → ป้าย "รอลงสินค้า x/y" บนการ์ดบอร์ด (เจ้าของเลือก 2026-12-14)
+    const sum = listingSummary(r.data);
+    after(async () => { try { await saveTaskListing(admin, id, sum); } catch { /* รอบหน้าลองใหม่ */ } });
     return NextResponse.json({ data: r.data, error: null }, { headers: { "Cache-Control": "no-store" } });
   } catch (e) {
     console.error("[listing-check]", e);

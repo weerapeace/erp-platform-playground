@@ -55,6 +55,8 @@ export type CreativeTask = {
   readiness_done?: number | null; readiness_total?: number | null; readiness_at?: string | null;
   /** ความพร้อมข้อหลัก (ไม่นับลงร้าน) ครบไหม — server คิด · กฎ 8/8 → รอตรวจ (lib/task-auto-review) */
   readiness_core_ok?: boolean | null; auto_review_at?: string | null;
+  /** ความพร้อมชุด ② ลงแพลตฟอร์ม (ร้านที่ลงแล้ว/ทั้งหมด · null = ยังไม่เช็ก) — ป้าย "รอลงสินค้า" (lib/task-review-flow waitingListing) */
+  listing_done?: number | null; listing_total?: number | null; listing_at?: string | null;
   assignee_id: string | null; assignee_label: string | null;
   assignees?: SubtaskAssignee[];   // ผู้รับผิดชอบหลายคน (ตั้งเอง ∪ คนเริ่มงานย่อย) — m2m
   reviewer_id: string | null; reviewer_label: string | null;

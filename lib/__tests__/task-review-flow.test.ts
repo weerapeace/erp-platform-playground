@@ -87,3 +87,24 @@ describe("เพิ่มสี: ไม่มีข้อมูลจับค�
     expect(x.state).toBe("pending");
   });
 });
+
+describe("รอลงสินค้า (แบบ A · เจ้าของเลือก 2026-12-14)", () => {
+  it("รายละเอียดครบ + ร้านยังไม่ครบ + ยังกำลังทำ = รอลงสินค้า", async () => {
+    const { waitingListing } = await import("@/lib/task-review-flow");
+    expect(waitingListing({ status: "in_progress", readiness_done: 8, readiness_total: 8, listing_done: 2, listing_total: 4 })).toEqual({ done: 2, total: 4 });
+    expect(waitingListing({ status: "revision", readiness_done: 8, readiness_total: 8, listing_done: 0, listing_total: 3 })).toEqual({ done: 0, total: 3 });
+  });
+  it("ไม่ขึ้นป้าย: รายละเอียดยังไม่ครบ / ร้านครบ / ไม่เช็กร้าน / ส่งตรวจไปแล้ว", async () => {
+    const { waitingListing } = await import("@/lib/task-review-flow");
+    expect(waitingListing({ status: "in_progress", readiness_done: 7, readiness_total: 8, listing_done: 2, listing_total: 4 })).toBeNull();
+    expect(waitingListing({ status: "in_progress", readiness_done: 8, readiness_total: 8, listing_done: 4, listing_total: 4 })).toBeNull();
+    expect(waitingListing({ status: "in_progress", readiness_done: 8, readiness_total: 8, listing_done: null, listing_total: null })).toBeNull();
+    expect(waitingListing({ status: "need_review", readiness_done: 8, readiness_total: 8, listing_done: 2, listing_total: 4 })).toBeNull();
+  });
+  it("ข้อความกันส่งตรวจบอกร้านที่ขาด 2 ภาษา", async () => {
+    const { listingGateText } = await import("@/lib/task-review-flow");
+    const m = listingGateText(["Lazada", "LINE"]);
+    expect(m.th).toContain("Lazada, LINE");
+    expect(m.en).toContain("Not listed yet: Lazada, LINE");
+  });
+});

@@ -42,7 +42,7 @@ export async function reviewFromDiscord(admin: Admin, me: { id: string; name: st
       changes: { status: { old: REVIEW_STATUS, new: act === "approve" ? "approved" : "revision" } } },
   });
   const line = act === "approve"
-    ? `✓ อนุมัติโดย ${me.name} ${thaiStamp()} — ปลดล็อกขั้นลงแพลตฟอร์มแล้ว`
+    ? `✓ อนุมัติโดย ${me.name} ${thaiStamp()} — ผ่านทั้งรายละเอียดและลงร้าน`
     : `↩ ขอแก้โดย ${me.name} ${thaiStamp()}: ${reason.trim().slice(0, 300)}`;
   return { ok: true, edit: cardAfterAction(msg, line, "trv:") };
 }

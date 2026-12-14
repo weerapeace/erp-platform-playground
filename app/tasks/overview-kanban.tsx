@@ -8,6 +8,7 @@
 // ============================================================
 
 import { Icon } from "@/components/icon";
+import { waitingListing, WAIT_LISTING_LABEL } from "@/lib/task-review-flow";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useT } from "@/components/i18n";
 import {
@@ -180,6 +181,8 @@ const WIP_OTHER = "__other__";
 const WIP_CLOSED = "__closed__";
 const WIP_LANE_TARGET = "in_progress";   // ลากเข้าช่องใหญ่ = กลับไป "กำลังทำ" (เช่น ต้องแก้ → แก้ต่อ)
 const LATE = "__late__";
+/** ชิปกรอง "รอลงสินค้า" (รายละเอียดครบ แต่ลงร้านยังไม่ครบ) — เจ้าของเลือก 2026-12-14 ข้อ 5 */
+const WAIT_LIST = "__wait_listing__";
 export const isWipStatus = (s?: string | null) => !!s && (WIP_ACTIVE_STATUSES.includes(s) || s === WIP_REVIEW || s === WIP_FIX);
 const inBigLane = (s: string) => WIP_ACTIVE_STATUSES.includes(s) || s === WIP_FIX;
 
@@ -362,7 +365,7 @@ export function WipBoard({ tasks, cfg, accent, statusColors, anim, onMoveStatus,
     return { active: rest.filter((x) => inBigLane(x.status)), review: rest.filter((x) => x.status === WIP_REVIEW), other };
   }, [sorted, otherTypes]);
   const laneOf = (task: CreativeTask) => (isOtherTask(task, otherTypes) ? WIP_OTHER : inBigLane(task.status) ? WIP_LANE : task.status);
-  const activeShown = subFilter === LATE ? lanes.active.filter((x) => isLate(x, today)) : subFilter ? lanes.active.filter((x) => x.status === subFilter) : lanes.active;
+  const activeShown = subFilter === LATE ? lanes.active.filter((x) => isLate(x, today)) : subFilter === WAIT_LIST ? lanes.active.filter((x) => !!waitingListing(x)) : subFilter ? lanes.active.filter((x) => x.status === subFilter) : lanes.active;
   const activeTask = tasks.find((x) => x.id === activeId) ?? null;
   // ระหว่างลาก: ช่องที่เปลี่ยนสถานะไปไม่ได้ (ตามเส้นทางใน DB) → จาง · ช่องงานอื่นๆ/ปิดแล้ว ลากลงไม่ได้ (ไม่ใช่สถานะ)
   const blockedFor = (lane: string) => {
@@ -482,11 +485,13 @@ export function WipBoard({ tasks, cfg, accent, statusColors, anim, onMoveStatus,
   // ชิปกรอง: ทั้งหมด → กำลังทำ → พร้อมทำ → รอคิว · ต้องแก้ (แดง) · เกินกำหนด (ส้ม)
   const lateN = lanes.active.filter((x) => isLate(x, today)).length;
   const fixN = lanes.active.filter((x) => x.status === WIP_FIX).length;
+  const waitN = lanes.active.filter((x) => !!waitingListing(x)).length;
   const subChips: [string, string, number, string?][] = [
     ["", t("ทั้งหมด", "All"), lanes.active.length],
     ...[...WIP_ACTIVE_STATUSES].reverse().map((s): [string, string, number] => [s, statusMeta(s).label, lanes.active.filter((x) => x.status === s).length]),
     ...(fixN || subFilter === WIP_FIX ? [[WIP_FIX, statusMeta(WIP_FIX).label, fixN, "red"] as [string, string, number, string]] : []),
     ...(lateN || subFilter === LATE ? [[LATE, t("เกินกำหนด", "Overdue"), lateN, "orange"] as [string, string, number, string]] : []),
+    ...(waitN || subFilter === WAIT_LIST ? [[WAIT_LIST, t(WAIT_LISTING_LABEL.th, WAIT_LISTING_LABEL.en), waitN, "amber"] as [string, string, number, string]] : []),
   ];
   const sortBtn = (v: "due" | "manual", label: ReactNode, title: string) => {
     const on = (v === "manual") === manual;
@@ -503,8 +508,8 @@ export function WipBoard({ tasks, cfg, accent, statusColors, anim, onMoveStatus,
           <div className="flex flex-wrap gap-1">
             {subChips.map(([k, label, n, tone]) => {
               const on = subFilter === k;
-              const toneCls = tone === "red" ? "border-red-200 text-red-600 hover:bg-red-50" : tone === "orange" ? "border-orange-200 text-orange-600 hover:bg-orange-50" : "border-slate-200 text-slate-500 hover:bg-slate-50";
-              const onBg = tone === "red" ? "#dc2626" : tone === "orange" ? "#f97316" : accent;
+              const toneCls = tone === "amber" ? "border-amber-200 text-amber-700 hover:bg-amber-50" : tone === "red" ? "border-red-200 text-red-600 hover:bg-red-50" : tone === "orange" ? "border-orange-200 text-orange-600 hover:bg-orange-50" : "border-slate-200 text-slate-500 hover:bg-slate-50";
+              const onBg = tone === "amber" ? "#d97706" : tone === "red" ? "#dc2626" : tone === "orange" ? "#f97316" : accent;
               return <button key={k || "all"} type="button" onClick={() => setSubFilter(on && k ? "" : k)} style={on ? { background: onBg, borderColor: onBg } : undefined}
                 className={`h-6 px-2 rounded-full border text-[11px] font-medium ${on ? "text-white" : toneCls}`}>{label} {n}</button>;
             })}

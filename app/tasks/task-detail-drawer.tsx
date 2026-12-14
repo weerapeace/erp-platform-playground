@@ -41,6 +41,7 @@ import { taskTypeLabel, useCreativeOptions } from "./use-options";
 import { PlatformChip } from "./platform-chip";
 import { TaskPlatformListing, usePlatformListedStatus } from "./task-platform-listing";
 import { TaskReadinessBar } from "./task-readiness-bar";
+import { waitingListing, WAIT_LISTING_LABEL } from "@/lib/task-review-flow";
 import type { FieldFocusTarget } from "@/lib/field-focus";
 import { TaskPhotoShots } from "./task-photo-shots";
 
@@ -164,6 +165,9 @@ export function TaskDetailDrawer({ taskId, brands = [], campaigns = [], onClose,
   const t = useT();
   const [detail, setDetail] = useState<TaskDetail | null>(null);
   const [busy, setBusy] = useState(false);
+  // 🏬 ผลลงร้านสด จากแถบความพร้อม → ป้าย "รอลงสินค้า" ข้างสถานะ (undefined = ยังไม่โหลด ใช้ค่าที่จดไว้ในงาน)
+  const [listingLive, setListingLive] = useState<{ done: number; total: number } | null | undefined>(undefined);
+  useEffect(() => { setListingLive(undefined); }, [taskId]);
   const [driveBusy, setDriveBusy] = useState(false);
   const [driveModalOpen, setDriveModalOpen] = useState(false);   // popup ยืนยันก่อนสร้างโฟลเดอร์ (เฟส B)
   const [commentText, setCommentText] = useState("");
@@ -370,6 +374,9 @@ export function TaskDetailDrawer({ taskId, brands = [], campaigns = [], onClose,
             {/* status row */}
             <div className="flex items-center gap-2 flex-wrap">
               <StatusBadge status={d.status} />
+              {(() => { const w = waitingListing(listingLive === undefined ? d : { ...d, listing_done: listingLive?.done ?? null, listing_total: listingLive?.total ?? null }); return w ? (
+                <span title={t("รายละเอียดครบแล้ว — ลงร้านให้ครบก่อนส่งตรวจ", "Details done — finish listing before review")} className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border border-amber-200 bg-amber-50 text-amber-800">{t(WAIT_LISTING_LABEL.th, WAIT_LISTING_LABEL.en)} {w.done}/{w.total}</span>
+              ) : null; })()}
               <PriorityBadge priority={d.priority} />
               <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border ${APPROVAL_META[d.approval_status].cls}`}>{t("อนุมัติ", "Approval")}: {approvalLabel(d.approval_status)}</span>
               <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border ${ASSET_META[d.asset_status].cls}`}>{assetLabel(d.asset_status)}</span>
@@ -380,6 +387,7 @@ export function TaskDetailDrawer({ taskId, brands = [], campaigns = [], onClose,
                 <TaskReadinessBar taskId={d.id} taskType={d.task_type} platforms={d.platforms ?? []} parentKey={parentList.map((x) => x.id).join(",")}
                   status={pfStatus} onOpenParent={openParentAt} accent={dth.accent} persist onSaved={() => void onChanged()}
                   taskStatus={d.status} revisionNote={d.status === "revision" ? d.blocker_reason : null} brandId={d.brand_id}
+                  onListing={setListingLive}
                   onSubmit={async (steps) => {
                     // 📤 ส่งงาน = ขั้นส่งตรวจเดิม (ผ่านด่านเงื่อนไขเดิม) · เริ่มจากยังไม่เริ่ม = เริ่มงานก่อนแล้วส่งตรวจ
                     setBusy(true);

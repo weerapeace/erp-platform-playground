@@ -19,7 +19,7 @@ import { getTaskQuickCheck } from "./data";
 import { platformLabel } from "./use-options";
 import type { PlatformListedStatus } from "./task-platform-listing";
 import type { FieldFocusTarget } from "@/lib/field-focus";
-import { detailsApproved, submitPath, REVIEW_STATUS } from "@/lib/task-review-flow";
+import { listingGateText, submitPath, PRE_REVIEW_STATUSES, REVIEW_STATUS, WAIT_LISTING_LABEL } from "@/lib/task-review-flow";
 import { listingDone, type ListingShop, type ListingShopItem } from "@/lib/task-listing-check";
 
 const AddToPlatformWizard = dynamic(() => import("@/components/platform-listing/add-to-platform-wizard").then((m) => m.AddToPlatformWizard), { ssr: false });
@@ -35,7 +35,7 @@ export function loadReadinessRules(force = false): Promise<ReadinessRules> {
 }
 export function clearReadinessRulesCache() { rulesCache = null; }
 
-export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, status, onOpenParent, onResult, accent, persist = false, onSaved, taskStatus, revisionNote, onSubmit, brandId }: {
+export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, status, onOpenParent, onResult, accent, persist = false, onSaved, taskStatus, revisionNote, onSubmit, brandId, onListing }: {
   taskId: string;
   taskType: string | null;
   platforms: string[];
@@ -50,13 +50,15 @@ export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, statu
   persist?: boolean;
   /** บันทึกผลแล้ว (ค่าเปลี่ยน) → หน้าแม่โหลดรายการงานใหม่ให้การ์ดอัปเดต */
   onSaved?: () => void;
-  /** 📤 ความพร้อม 2 ชุด (เจ้าของเลือก 2026-12-14): สถานะงาน → ชุด ② ล็อกจนกว่าชุด ① ได้อนุมัติ · ไม่ส่ง = แถบแบบเดิม */
+  /** 📤 ความพร้อม 2 ชุด (เจ้าของเลือก 2026-12-14 · แบบ A): สถานะงาน → ลงร้านครบก่อนค่อยส่งตรวจ · ไม่ส่ง = แถบแบบเดิม */
   taskStatus?: string;
   /** โน้ตขอแก้ (สถานะ ต้องแก้) */
   revisionNote?: string | null;
   /** ปุ่ม "ส่งงาน" (ใช้ขั้นส่งตรวจเดิม) — คืน true = ส่งแล้ว */
   onSubmit?: (steps: string[]) => Promise<boolean>;
   brandId?: string | null;
+  /** ผลชุด ② สด (ร้านที่ครบ/ทั้งหมด · null = ไม่เช็กร้าน) → หน้าแม่ทำป้าย "รอลงสินค้า" ที่หัวลิ้นชัก */
+  onListing?: (v: { done: number; total: number } | null) => void;
 }) {
   const t = useT();
   const [parents, setParents] = useState<ReadinessParent[] | null>(null);
@@ -112,6 +114,11 @@ export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, statu
     apiFetch(`/api/creative-tasks/${taskId}/listing-check`).then((r) => r.json()).then((j) => setListing((j?.data as ListingCheck | null) ?? null)).catch(() => setListing(null));
   }, [taskId, twoSets, platformsKey]);
   useEffect(() => { loadListing(); }, [loadListing, parentKey]);
+  useEffect(() => {
+    if (listing === undefined) return;
+    const sh = listing?.shops ?? [];
+    onListing?.(sh.length ? { done: sh.filter((s) => s.state === "ok" || s.state === "skipped").length, total: sh.length } : null);
+  }, [listing]); // eslint-disable-line react-hooks/exhaustive-deps
   const skipShop = async (it: ListingShopItem, on: boolean): Promise<boolean> => {
     const pid = listing?.platformIds[it.shop]; if (!pid) return false;
     const ids = on ? it.parentIds : (parents ?? []).map((p) => p.id);
@@ -211,15 +218,19 @@ export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, statu
 
   // ── ชุด ② + ปุ่มส่งงาน (ใช้ค่าในฟังก์ชันหลัก) ──
   function setTwoAndSubmit() {
-    const approved = detailsApproved(taskStatus);
     const steps = submitPath(taskStatus ?? "");
     const detailsOk = sum.missing === 0 && !items!.some((i) => i.pending);
     const shops = listing?.shops ?? [];
     const lDone = shops.filter((s) => s.state === "ok" || s.state === "skipped").length;
     const lAll = listingDone(shops);
     const addColor = listing?.mode === "add_color" || listing?.mode === "edit_color";
+    const missShops = shops.filter((s) => s.state !== "ok" && s.state !== "skipped").map((s) => s.label);
+    // 🏬 แบบ A (เจ้าของเลือก 2026-12-14): ลงร้านครบก่อนค่อยส่งตรวจ — ① ครบแต่ร้านยังไม่ครบ = รอลงสินค้า (ยังอยู่กำลังทำ)
+    const waitListing = detailsOk && shops.length > 0 && !lAll && (PRE_REVIEW_STATUSES as readonly string[]).includes(taskStatus ?? "");
     const submit = async () => {
       if (!onSubmit || !steps || submitting) return;
+      // ข้อ 2: ปุ่มกดได้ แต่ร้านยังไม่ครบ = เด้งบอกร้านที่ขาด ไม่ส่ง (เซิร์ฟเวอร์กันซ้ำอีกชั้น)
+      if (listing && shops.length && !lAll) { const m = listingGateText(missShops); toast.error(t(m.th, m.en)); return; }
       setSubmitting(true);
       try { await onSubmit(steps); } finally { setSubmitting(false); }
     };
@@ -229,23 +240,26 @@ export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, statu
           <p className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-800">↩ {t("ขอแก้", "Changes requested")}: {revisionNote}</p>
         )}
         {taskStatus === REVIEW_STATUS && <p className="text-[11px] text-amber-700">⏳ {t("ส่งงานแล้ว — รอหัวหน้าอนุมัติ (Discord / ในระบบ)", "Submitted — waiting for approval (Discord / in app)")}</p>}
+        {waitListing && (
+          <p className="text-[11px] text-amber-700"><span className="mr-1 inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-1.5 py-px font-medium">{t(WAIT_LISTING_LABEL.th, WAIT_LISTING_LABEL.en)} {lDone}/{shops.length}</span>
+            {t(`ยังขาด: ${missShops.join(", ")} · ลงครบแล้วกดส่งงานได้`, `Missing: ${missShops.join(", ")} · submit once all are listed`)}</p>
+        )}
         {onSubmit && steps && (
           <button type="button" disabled={!detailsOk || submitting} onClick={() => void submit()}
-            title={detailsOk ? t("ส่งให้หัวหน้าตรวจ (ขั้นส่งตรวจ)", "Send for review") : t("กรอกรายละเอียดชุด ① ให้ครบก่อน", "Complete set ① first")}
+            title={!detailsOk ? t("กรอกรายละเอียดชุด ① ให้ครบก่อน", "Complete set ① first") : waitListing ? t("ลงร้านชุด ② ให้ครบก่อน แล้วค่อยส่งตรวจ", "Finish set ② listing first, then submit") : t("ส่งให้หัวหน้าตรวจทั้ง 2 ชุด", "Send both sets for review")}
             className="h-7 rounded-md bg-sky-600 px-3 text-[12px] font-medium text-white hover:bg-sky-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400">
             {submitting ? t("กำลังส่ง…", "Sending…") : taskStatus === "revision" ? t("ส่งงานอีกครั้ง", "Resubmit") : t("ส่งงาน", "Submit")}
           </button>
         )}
         {listing === undefined ? <div className="h-4 w-32 rounded bg-slate-100 animate-pulse" /> : listing && shops.length > 0 && (
-          <div className={approved ? "" : "opacity-60"}>
+          <div>
             <div className="flex items-center gap-2 text-xs text-slate-400">
               <span className="font-medium text-violet-700">② {t("ลงแพลตฟอร์ม", "Listing")}</span>
               <div className="flex-1 h-1.5 bg-slate-100 rounded-full overflow-hidden"><div className="h-full rounded-full" style={{ width: `${shops.length ? Math.round((lDone / shops.length) * 100) : 0}%`, background: lAll ? "#10b981" : "#8b5cf6" }} /></div>
               <span className={lAll ? "text-emerald-600 font-medium" : "text-slate-600 font-medium"}>{lDone}/{shops.length}</span>
             </div>
-            {!approved ? (
-              <p className="text-[11px] text-slate-400">🔒 {t("ปลดล็อกเมื่อหัวหน้าอนุมัติชุด ① แล้ว", "Unlocks once set ① is approved")}</p>
-            ) : (
+            {/* ชุด ② ไม่ล็อกรออนุมัติแล้ว (แบบ A) — ทำได้ตลอด */}
+            {(
               <div className="mt-1 flex flex-wrap items-center gap-1">
                 {shops.map((it) => {
                   const label = `${it.label} · ${t(it.detail, it.detail_en)}`;
