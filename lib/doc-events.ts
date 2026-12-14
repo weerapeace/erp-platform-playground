@@ -482,6 +482,20 @@ export const imgSrcsOf = (doc: EvDoc): EvImgSrc[] => {
   return [...(im ? ["cover" as const] : []), ...(im?.sku || im?.parent ? ["product" as const] : []), "attach"];
 };
 export const IMG_CHANNELS: EvChannel[] = ["discord", "line", "email", "tv", "app"];
+
+// ── GIF ขยับต่อกฎ (รอบ 6) — src = ไฟล์ในคลัง (r2 key) หรือลิงก์ https · LINE ทำภาพขยับไม่ได้ จึงไม่มีในรายการ ──
+export type EvGifSpec = { src: string; chs: EvChannel[]; name?: string };
+export const GIF_CHANNELS: EvChannel[] = ["app", "discord", "email", "tv"];
+const GIF_KEY_RE = /^[\w\-./%()]{1,300}$/;
+export const isGifUrl = (s: string): boolean => /^https:\/\/[^\s"'<>]{4,600}$/.test(s);
+export function cleanGifSpec(v: unknown): EvGifSpec | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const o = v as Record<string, unknown>;
+  const src = typeof o.src === "string" ? o.src.trim() : "";
+  if (!src || (!isGifUrl(src) && (src.includes("..") || !GIF_KEY_RE.test(src)))) return undefined;
+  const chs = (Array.isArray(o.chs) ? o.chs : GIF_CHANNELS).filter((x, i, a): x is EvChannel => GIF_CHANNELS.includes(x as EvChannel) && a.indexOf(x) === i);
+  return { src, chs, ...(typeof o.name === "string" && o.name.trim() ? { name: o.name.trim().slice(0, 120) } : {}) };
+}
 export const defaultImg = (doc: EvDoc): EvImgSpec => ({ mode: "thumb", src: imgSrcsOf(doc).slice(0, 1), max: 1, round: true, chs: [...IMG_CHANNELS] });
 export function cleanImgSpec(v: unknown, doc?: EvDoc): EvImgSpec | undefined {
   if (!v || typeof v !== "object") return undefined;

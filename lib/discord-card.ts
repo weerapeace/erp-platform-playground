@@ -92,6 +92,8 @@ export type CardInput = {
   ping?: string[];
   /** รอบ 3: รูปจากเอกสาร — thumb = รูปเล็กข้าง · big = รูปใหญ่ใต้การ์ด · gallery = ≤4 รูป (การ์ดเดียวกัน) · ไม่ส่ง = ใช้ image แบบเดิม */
   imageMode?: "thumb" | "big" | "gallery" | "off"; images?: string[];
+  /** GIF ขยับ (รอบ 6 · ลิงก์เต็ม) — ไม่มีรูปใหญ่ = ขึ้นเป็นรูปใหญ่ในการ์ด · มีแล้ว = การ์ดเสริมใต้ */
+  gif?: string;
 };
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const hexNum = (hex: string) => parseInt(hex.replace("#", ""), 16) || 0;
@@ -141,6 +143,8 @@ export function buildCardMessage(input: CardInput): CardMessage {
   };
   // หลายรูป: Discord รวมรูปเป็นแกลเลอรีเมื่อทุกการ์ดมีลิงก์ (url) เดียวกัน
   const extra: CardEmbed[] = mode === "gallery" && embed.url ? imgs.slice(1, 4).map((u) => ({ url: embed.url!, image: { url: u } })) : [];
+  const gif = httpUrl(input.gif);
+  if (gif) { if (!embed.image) embed.image = { url: gif }; else extra.push({ image: { url: gif } }); }
   return { ...(ping.length ? { content: ping.map((x) => `<@${x}>`).join(" ") } : {}), embeds: [embed, ...extra], components, allowed_mentions };
 }
 

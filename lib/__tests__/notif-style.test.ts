@@ -22,3 +22,20 @@ describe("notif-style (รอบ 4)", () => {
     expect(confettiPieces(18)).toHaveLength(18);
   });
 });
+
+import { cleanGifSpec } from "@/lib/doc-events";
+import { buildCardMessage, DEFAULT_CARD } from "@/lib/discord-card";
+describe("GIF ขยับ (รอบ 6)", () => {
+  it("ค่าที่รับ: ไฟล์ในคลัง / ลิงก์ https · ไม่มี LINE", () => {
+    expect(cleanGifSpec({ src: "uploads/a.gif" })).toEqual({ src: "uploads/a.gif", chs: ["app", "discord", "email", "tv"] });
+    expect(cleanGifSpec({ src: "https://media.example/x.gif", chs: ["line", "discord"] })!.chs).toEqual(["discord"]);
+    expect(cleanGifSpec({ src: "../etc" })).toBeUndefined();
+    expect(cleanGifSpec({ src: "javascript:alert(1)" })).toBeUndefined();
+    expect(cleanNotifStyle({ text: "a", gif: "/api/r2-image?key=a.gif" })!.gif).toBe("/api/r2-image?key=a.gif");
+    expect(cleanNotifStyle({ text: "a", gif: "javascript:x" })!.gif).toBeUndefined();
+  });
+  it("Discord: ไม่มีรูปใหญ่ = GIF เป็นรูปใหญ่", () => {
+    const m = buildCardMessage({ spec: { ...DEFAULT_CARD, buttons: [] }, title: "t", body: "b", fields: [], color: "#000", gif: "https://x.test/a.gif" } as never);
+    expect(JSON.stringify(m.embeds)).toContain("https://x.test/a.gif");
+  });
+});

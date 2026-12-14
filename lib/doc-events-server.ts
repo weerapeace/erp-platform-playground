@@ -30,6 +30,7 @@ import { DEFAULT_APP, type NotifStyle, type NotifTone } from "@/lib/notif-style"
 import {
   EV_DOCS, EV_CHANNELS, EV_TONES, channelOfAct, defaultBody, defaultTitle, docNo, evCondsPass, evContext, evMatch, fillTemplate, watchPairs,
   type EvChannel, type EvDoc, type EvImgSpec, type EvEventInfo,
+  isGifUrl,
 } from "@/lib/doc-events";
 
 type Admin = SupabaseClient;
@@ -123,6 +124,14 @@ export type Rendered = { title: string; bodies: Partial<Record<EvChannel, string
   imgKeys?: string[]; img?: EvImgSpec };
 
 /** ลิงก์เต็มของรูป (r2 key) · jpeg = ไฟล์ JPEG จัตุรัสพื้นขาว (LINE ไม่รับ webp · อีเมลบางเจ้าไม่รับ webp) */
+/** GIF ขยับของกฎ (รอบ 6): ลิงก์ https ใช้ตรง · ไฟล์ในคลัง = ตัวเต็ม (ไม่ย่อ จะได้ยังขยับ) · abs = ลิงก์เต็มสำหรับนอกระบบ */
+export function gifFor(rule: FlowRule, ch: EvChannel, abs = true): string | null {
+  const g = rule.gif;
+  if (!g || !g.chs.includes(ch)) return null;
+  if (isGifUrl(g.src)) return g.src;
+  const rel = `/api/r2-image?key=${encodeURIComponent(g.src)}`;
+  return abs ? absoluteUrl(rel) ?? null : rel;
+}
 export const imgUrl = (key: string, w = 600, jpeg = false): string | null => absoluteUrl(`${r2ImageUrl(key, w) ?? ""}${jpeg ? "&sq=1" : ""}`) ?? null;
 /** รูปจากเอกสารตามลำดับแหล่ง (ปกของใบ → รูปสินค้า → รูปที่แนบล่าสุด) ได้ครบ max แล้วหยุด · คืน r2 key */
 export async function docImageKeys(admin: Admin, doc: EvDoc, row: Row, spec: Pick<EvImgSpec, "src" | "max">): Promise<string[]> {
@@ -218,7 +227,7 @@ export async function discordCard(admin: Admin, rule: FlowRule, m: Pick<Rendered
   return buildCardMessage({
     spec, title: title.replace(/<a?:\w+:\d+>/g, "").trim() || m.title, body, fields: fields.map((_, i) => ({ name: vals[i * 2], value: vals[i * 2 + 1] })),
     color: cardColor(spec, m.status), open: m.link, print: m.print, image: m.image,
-    ...(m.img?.chs.includes("discord") && m.imgKeys?.length ? { imageMode: m.img.mode, images: m.imgKeys.map((k) => imgUrl(k, 800)).filter((x): x is string => !!x) } : {}), doc: m.doc, id: m.docId, footer: rule.title, test: opts.test, ping: [...ping],
+    ...(m.img?.chs.includes("discord") && m.imgKeys?.length ? { imageMode: m.img.mode, images: m.imgKeys.map((k) => imgUrl(k, 800)).filter((x): x is string => !!x) } : {}), ...(gifFor(rule, "discord") ? { gif: gifFor(rule, "discord")! } : {}), doc: m.doc, id: m.docId, footer: rule.title, test: opts.test, ping: [...ping],
   });
 }
 /** คนทำ (ผู้รับผิดชอบ/คนสร้าง) + ชื่อคนของช่องชนิด "user" ทุกช่อง (ใช้แทน id และแท็ก) — ดึงชื่อทีเดียว */
@@ -256,6 +265,8 @@ export async function renderRule(admin: Admin, rule: FlowRule, row: Row, ev: EvE
 // ── ส่ง ──
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c] as string));
 type Sent = Partial<Record<EvChannel, number | boolean>>;
+/** อีเมล: GIF ใต้ข้อความ (รอบ 6) */
+const emailGif = (rule: FlowRule): string => { const u = gifFor(rule, "email"); return u ? `<p><img src="${esc(u)}" width="320" alt="" style="max-width:100%;border-radius:10px;border:0"></p>` : ""; };
 /** หน้าตาแจ้งเตือนในระบบ (รอบ 4 · lib/notif-style) */
 function appStyle(rule: FlowRule, raw: Partial<Rendered> & { bodies: Partial<Record<EvChannel, string>> }): NotifStyle {
   const app = rule.app ?? DEFAULT_APP;
@@ -265,6 +276,7 @@ function appStyle(rule: FlowRule, raw: Partial<Rendered> & { bodies: Partial<Rec
     anim: rule.app ? app.anim : "none", tone: rule.app ? app.tone : ((rule.tv?.tone ?? "info") as NotifTone),
     ...(imgs.length ? { images: imgs, round: raw.img?.round !== false, imgMode: raw.img?.mode === "big" || raw.img?.mode === "gallery" ? raw.img.mode : "thumb" } : {}),
     ...(app.popup ? { popup: true } : {}), ...(app.sound ? { sound: true } : {}), buttons: app.buttons, ...(raw.no ? { copy: raw.no } : {}),
+    ...(gifFor(rule, "app", false) ? { gif: gifFor(rule, "app", false)! } : {}),
   };
 }
 /** ส่ง 1 ข้อความ (ใบเดียว หรือสรุปรวม) ทุกช่องทางของกฎ · people = ผู้รับ (ในระบบ/อีเมล/LINE รายคน) */
@@ -319,7 +331,7 @@ export async function deliver(admin: Admin, rule: FlowRule, raw: { title: string
     let n = 0;
     const body = msg.bodies.email ?? "";
     // รอบ 5: หน้าตาอีเมลกลาง (lib/email-layout) + ข้อความแต่งได้ (toEmailHtml · escape ทุกตัว)
-    const html = emailLayout({ lang: "th", shopName: "ERP", title: msg.title, lines: [], html: `${emailImgs("top")}${toEmailHtml(raw.bodies.email ?? "", iconEmoji)}${emailImgs("bottom")}`, ...(/^https:\/\//.test(msg.link) ? { button: { text: "เปิดเอกสาร", href: msg.link } } : {}) });
+    const html = emailLayout({ lang: "th", shopName: "ERP", title: msg.title, lines: [], html: `${emailImgs("top")}${toEmailHtml(raw.bodies.email ?? "", iconEmoji)}${emailImgs("bottom")}${emailGif(rule)}`, ...(/^https:\/\//.test(msg.link) ? { button: { text: "เปิดเอกสาร", href: msg.link } } : {}) });
     for (const e of to) { const r = await sendEmail({ to: e, subject: msg.title, html, text: `${msg.title}\n${body}` }).catch(() => null); if (r?.ok) n++; }
     sent.email = n;
   }
@@ -335,7 +347,7 @@ export async function deliver(admin: Admin, rule: FlowRule, raw: { title: string
     const tv = rule.tv ?? { secs: 10, tone: "info" as const, sound: true };
     sent.tv = await pushTvFlowAlert(admin, {
       id: crypto.randomUUID(), title: msg.title.slice(0, 160), text: (msg.bodies.tv ?? "").slice(0, 300), tone: tv.tone,
-      ...(tv.icon ? { icon: tv.icon } : {}), rich: raw.bodies.tv ?? "", ...(rule.msg?.font ? { font: rule.msg.font } : {}), ...(rule.app && rule.app.anim !== "none" ? { anim: rule.app.anim } : {}), ...(imgsFor("tv")[0] ? { image: imgsFor("tv")[0], round: raw.img?.round !== false } : {}), sound: tv.sound, secs: tv.secs, ...(tv.devices?.length ? { devices: tv.devices } : {}), at: new Date().toISOString(),
+      ...(tv.icon ? { icon: tv.icon } : {}), rich: raw.bodies.tv ?? "", ...(gifFor(rule, "tv", false) ? { gif: gifFor(rule, "tv", false)! } : {}), ...(rule.msg?.font ? { font: rule.msg.font } : {}), ...(rule.app && rule.app.anim !== "none" ? { anim: rule.app.anim } : {}), ...(imgsFor("tv")[0] ? { image: imgsFor("tv")[0], round: raw.img?.round !== false } : {}), sound: tv.sound, secs: tv.secs, ...(tv.devices?.length ? { devices: tv.devices } : {}), at: new Date().toISOString(),
     });
   }
   return sent;
@@ -525,7 +537,7 @@ export async function testRule(admin: Admin, rule: FlowRule, userId: string): Pr
   if (error && /style/.test(error.message ?? "")) ({ error } = await admin.from("erp_notifications").insert(testRow));
   if (!error) sent.push("ในระบบ");
   if (chs.has("email")) {
-    if (me.email && emailConfigured()) { const et = plainChannelText(title), eb = plainChannelText(m.bodies.email ?? ""); const r = await sendEmail({ to: me.email, subject: et, html: emailLayout({ lang: "th", shopName: "ERP", title: et, lines: [], html: toEmailHtml(m.bodies.email ?? "", iconEmoji), ...(/^https:\/\//.test(m.link) ? { button: { text: "เปิดเอกสาร", href: m.link } } : {}) }), text: `${et}\n${eb}` }).catch(() => null); (r?.ok ? sent : skipped).push(r?.ok ? `อีเมล ${me.email}` : "อีเมล (ส่งไม่สำเร็จ)"); }
+    if (me.email && emailConfigured()) { const et = plainChannelText(title), eb = plainChannelText(m.bodies.email ?? ""); const r = await sendEmail({ to: me.email, subject: et, html: emailLayout({ lang: "th", shopName: "ERP", title: et, lines: [], html: toEmailHtml(m.bodies.email ?? "", iconEmoji) + emailGif(rule), ...(/^https:\/\//.test(m.link) ? { button: { text: "เปิดเอกสาร", href: m.link } } : {}) }), text: `${et}\n${eb}` }).catch(() => null); (r?.ok ? sent : skipped).push(r?.ok ? `อีเมล ${me.email}` : "อีเมล (ส่งไม่สำเร็จ)"); }
     else skipped.push("อีเมล (ไม่มีอีเมล/ยังไม่ได้ตั้งระบบอีเมล)");
   }
   if (chs.has("discord")) {

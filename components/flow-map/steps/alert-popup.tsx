@@ -17,6 +17,8 @@ import { ERPInput } from "@/components/form";
 import { DiscordCardEditor, DiscordCardPreview, IconText, IconTextBox } from "@/components/discord-card-editor";
 import { Popover } from "@/components/popover";
 import { AlertImageSettings, AlertImageStrip } from "./alert-image";
+import { AlertGifSettings, gifPreviewUrl } from "./alert-gif";
+import type { EvGifSpec } from "@/lib/doc-events";
 import { AlertAppLook, AlertAppPreview, LineCardPreview } from "./alert-app-look";
 import type { EvAppSpec } from "@/lib/notif-style";
 import { CHANNEL_CAPS } from "@/lib/msg-format";
@@ -68,6 +70,7 @@ export function AlertRulePopup({ open, onClose, step, api, rule, doc, ev: preset
   const [img, setImg] = useState<EvImgSpec | null>(rule?.img ?? null);
   const [appLook, setAppLook] = useState<EvAppSpec | null>(rule?.app ?? null);
   const [lineCard, setLineCard] = useState<boolean>(rule?.lineCard === true);
+  const [gif, setGif] = useState<EvGifSpec | null>(rule?.gif ?? null);
   const [live, setLive] = useState(rule ? rule.auto.status === "live" : true);
   const [opts, setOpts] = useState<Opts | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -95,13 +98,13 @@ export function AlertRulePopup({ open, onClose, step, api, rule, doc, ev: preset
       ev, ...(conds.length ? { xconds: conds, xjoin: join } : {}),
       ...((who.rels?.length || who.roles?.length || who.depts?.length) ? { who } : {}),
       ...(chs.has("tv") ? { tv } : {}), ...(chs.has("discord") && discord ? { discord } : {}),
-      ...(Object.values(msg).some((v) => v && v.trim()) ? { msg } : {}), ...(chs.has("discord") ? { card } : {}), ...(img ? { img } : {}), ...(appLook && (chs.has("app") || chs.has("tv")) ? { app: appLook } : {}), ...(lineCard && chs.has("line") ? { lineCard: true } : {}), ...(digest ? { digest } : {}),
+      ...(Object.values(msg).some((v) => v && v.trim()) ? { msg } : {}), ...(chs.has("discord") ? { card } : {}), ...(img ? { img } : {}), ...(appLook && (chs.has("app") || chs.has("tv")) ? { app: appLook } : {}), ...(lineCard && chs.has("line") ? { lineCard: true } : {}), ...(gif ? { gif } : {}), ...(digest ? { digest } : {}),
       updated_at: new Date().toISOString(),
     };
   };
 
   // ตัวอย่างจากเอกสารล่าสุดจริง (รอพิมพ์เสร็จ 0.6 วิ)
-  const sig = JSON.stringify([ev, conds, join, msg, who, users.map((u) => u.id), card, chs.has("discord"), img, [...chs], appLook, lineCard]);
+  const sig = JSON.stringify([ev, conds, join, msg, who, users.map((u) => u.id), card, chs.has("discord"), img, [...chs], appLook, lineCard, gif]);
   useEffect(() => {
     if (!open) return;
     const h = setTimeout(() => {
@@ -308,6 +311,7 @@ export function AlertRulePopup({ open, onClose, step, api, rule, doc, ev: preset
             </div>}
             {(msgTab === "app" || msgTab === "tv") && <div className={sub}><AlertAppLook value={appLook} onChange={mark(setAppLook)} showTv={chs.has("tv")} /></div>}
             <div className={sub}><AlertImageSettings doc={ev.doc} value={img} onChange={mark(setImg)} channels={[...chs]} /></div>
+            <div className={sub}><AlertGifSettings value={gif} onChange={mark(setGif)} channels={[...chs]} /></div>
             <div className="text-slate-500">{t("ตัวอย่างจากใบล่าสุด", "Preview from latest document")}{preview?.sample ? ` (${preview.sample.no})` : ""}</div>
             {!rendered ? <div className="text-slate-400">{preview ? t("ยังไม่มีเอกสารชนิดนี้", "No documents of this type yet") : t("กำลังโหลด…", "Loading…")}</div>
               : msgTab === "tv" ? (
@@ -319,12 +323,14 @@ export function AlertRulePopup({ open, onClose, step, api, rule, doc, ev: preset
                 <LineCardPreview title={plainChannelText(rendered.title)} text={rendered.bodies.line ?? ""} tone={appLook?.tone ?? "info"} no={rendered.no}
                   {...(img?.chs.includes("line") && img.mode !== "off" ? { imgs: rendered.imgKeys, imgMode: img.mode === "big" || img.mode === "gallery" ? img.mode : "thumb", round: img.round } : {})} />
               ) : msgTab === "app" ? (
-                <AlertAppPreview title={plainChannelText(rendered.title)} text={rendered.bodies.app ?? ""} font={msg.font} look={appLook} no={rendered.no}
+                <AlertAppPreview title={plainChannelText(rendered.title)} text={rendered.bodies.app ?? ""} font={msg.font} look={appLook} no={rendered.no} gif={gif?.chs.includes("app") ? gifPreviewUrl(gif.src) : undefined}
                   {...(img?.chs.includes("app") && img.mode !== "off" ? { imgs: rendered.imgKeys, imgMode: img.mode === "big" || img.mode === "gallery" ? img.mode : "thumb", round: img.round } : {})} />
               ) : (
                 <div className="rounded-lg bg-slate-50 border border-slate-100 p-3"><div className="font-medium text-slate-800">{plainChannelText(rendered.title)}</div>{styled(msgTab) ? <IconText text={rendered.bodies[msgTab] ?? ""} caps={capsOf(msgTab)} font={msg.font} className="text-slate-600" /> : <div className="whitespace-pre-wrap text-slate-600">{plainChannelText(rendered.bodies[msgTab] ?? "")}</div>}</div>
               )}
             {rendered && msgTab !== "app" && !(msgTab === "line" && lineCard) && img?.chs.includes(msgTab) && <AlertImageStrip keys={rendered.imgKeys} spec={img} />}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            {gif && msgTab !== "app" && gif.chs.includes(msgTab) && <img src={gifPreviewUrl(gif.src)} alt="" className="mt-2 max-h-32 rounded-lg" />}
           </section>
         </div>
       </div>

@@ -40,6 +40,8 @@ export type NotifStyle = {
   text: string; font?: string; icon?: string; anim: NotifAnim; tone: NotifTone;
   images?: string[]; round?: boolean; imgMode?: "thumb" | "big" | "gallery";
   popup?: boolean; sound?: boolean; buttons: NotifButton[]; copy?: string;
+  /** GIF ขยับ (รอบ 6) — ลิงก์ (/api/r2-image?key=… หรือ https) */
+  gif?: string;
 };
 
 const ICON_RE = /^(i:[a-z0-9-]{1,48}(#[0-9a-fA-F]{6})?|a:[a-z0-9-]{1,60})$/;
@@ -68,7 +70,7 @@ export function cleanNotifStyle(v: unknown): NotifStyle | null {
     anim: pick(o.anim, NOTIF_ANIMS, "none"), tone: pick(o.tone, NOTIF_TONES, "info"),
     ...(images.length ? { images, round: o.round !== false, imgMode: o.imgMode === "big" || o.imgMode === "gallery" ? o.imgMode : "thumb" } : {}),
     ...(o.popup === true ? { popup: true } : {}), ...(o.sound === true ? { sound: true } : {}),
-    buttons: buttons(o.buttons, []), ...(typeof o.copy === "string" && o.copy.trim() ? { copy: o.copy.trim().slice(0, 80) } : {}),
+    buttons: buttons(o.buttons, []), ...(typeof o.gif === "string" && /^(https:\/\/|\/api\/r2-image\?)[^\s"'<>]{1,600}$/.test(o.gif) ? { gif: o.gif } : {}), ...(typeof o.copy === "string" && o.copy.trim() ? { copy: o.copy.trim().slice(0, 80) } : {}),
   };
 }
 

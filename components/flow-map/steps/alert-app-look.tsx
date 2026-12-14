@@ -43,11 +43,11 @@ export function AlertAppLook({ value, onChange, showTv }: { value: EvAppSpec | n
 }
 
 /** ตัวอย่างการ์ดในกระดิ่ง (การ์ดจริง) + ปุ่มเล่นแอนิเมชันซ้ำ */
-export function AlertAppPreview({ title, text, font, look, imgs, imgMode, round, no }: { title: string; text: string; font?: string; look: EvAppSpec | null; imgs?: string[]; imgMode?: NotifStyle["imgMode"]; round?: boolean; no?: string }) {
+export function AlertAppPreview({ title, text, font, look, imgs, imgMode, round, no, gif }: { gif?: string; title: string; text: string; font?: string; look: EvAppSpec | null; imgs?: string[]; imgMode?: NotifStyle["imgMode"]; round?: boolean; no?: string }) {
   const t = useT();
   const [k, setK] = useState(0);
   const v = look ?? DEFAULT_APP;
-  const s: NotifStyle = { text, ...(font ? { font } : {}), ...(v.icon ? { icon: v.icon } : {}), anim: look ? v.anim : "none", tone: v.tone, ...(imgs?.length ? { images: imgs, round, imgMode } : {}), buttons: v.buttons, ...(no ? { copy: no } : {}) };
+  const s: NotifStyle = { text, ...(font ? { font } : {}), ...(v.icon ? { icon: v.icon } : {}), anim: look ? v.anim : "none", tone: v.tone, ...(imgs?.length ? { images: imgs, round, imgMode } : {}), buttons: v.buttons, ...(no ? { copy: no } : {}), ...(gif ? { gif } : {}) };
   const n = { id: "preview", user_id: "", event_type: "flow_rule.fire", title, body: text, link_url: null, entity_type: null, entity_id: null, priority: "normal", read_at: null, created_at: new Date().toISOString(), pinned_at: null, snoozed_until: null, due_at: null } as Notification;
   return (
     <div className="space-y-1">

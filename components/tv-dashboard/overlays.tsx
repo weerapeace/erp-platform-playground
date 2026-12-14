@@ -30,6 +30,8 @@ export type TvPopItem = {
   image?: string; round?: boolean;
   /** รอบ 4: ข้อความแต่งได้ + ฟอนต์ + แอนิเมชันเข้า */
   rich?: string; font?: string; anim?: string;
+  /** รอบ 6: GIF ขยับ */
+  gif?: string;
 };
 
 const KIND: Record<TvPopKind, { label: string; icon: string; color: string }> = {
@@ -73,6 +75,8 @@ export function TvPopCard({ item, look, qrUrl }: { item: TvPopItem; look: TvLook
           <div className="min-w-0 flex-1">
             {r?.code && <div style={{ fontSize: 44, fontWeight: 700, fontFamily: P.mono ? TV_MONO : undefined, color: P.accent.blue }}>{r.code}</div>}
             <div style={{ fontSize: item.kind === "announce" ? 64 : 56, fontWeight: 700, lineHeight: 1.2, wordBreak: "break-word" }}>{title}</div>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            {item.gif && <img src={item.gif} alt="" style={{ maxHeight: 260, maxWidth: "100%", borderRadius: 18, marginTop: 14 }} />}
             {item.rich ? <IconText text={item.rich} caps={CHANNEL_CAPS.tv} font={item.font} className="tv-rich" /> : sub && <div style={{ fontSize: 34, marginTop: 14, color: P.sub }}>{sub}</div>}
           </div>
           {qrUrl && (

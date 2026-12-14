@@ -824,7 +824,9 @@ export const TV_FLOW_COLORS: Record<TvFlowTone, string> = { info: "#0284c7", ok:
 /** image = r2 key รูปจากเอกสาร (รอบ 3) · round = มุมมน */
 export type TvFlowAlert = { id: string; title: string; text: string; tone: TvFlowTone; icon?: string; image?: string; round?: boolean;
   /** รอบ 4: ข้อความแบบแต่งได้ (lib/msg-format) · ฟอนต์ · แอนิเมชันเข้า (lib/notif-style) */
-  rich?: string; font?: string; anim?: string; sound: boolean; secs: number; devices?: string[]; at: string };
+  rich?: string; font?: string; anim?: string;
+  /** รอบ 6: GIF ขยับ (ลิงก์) */
+  gif?: string; sound: boolean; secs: number; devices?: string[]; at: string };
 export const TV_FLOW_MAX = 30;
 /** เก่ากว่านี้ไม่เด้งแล้ว (ทีวีดึงทุก ~1 นาที) */
 export const TV_FLOW_FRESH_MS = 15 * 60_000;
@@ -838,6 +840,7 @@ export function cleanTvFlow(v: unknown): TvFlowAlert | null {
   return {
     id, title, text: typeof o.text === "string" ? o.text.slice(0, 300) : "", tone: (o.tone as TvFlowTone) in TV_FLOW_COLORS ? (o.tone as TvFlowTone) : "info",
     ...(typeof o.icon === "string" && /^i:[a-z0-9-]{1,40}$/.test(o.icon) ? { icon: o.icon } : {}),
+    ...(typeof o.gif === "string" && /^(https:\/\/|\/api\/r2-image\?)[^\s"'<>]{1,600}$/.test(o.gif) ? { gif: o.gif } : {}),
     ...(typeof o.rich === "string" && o.rich.trim() ? { rich: o.rich.slice(0, 600) } : {}),
     ...(typeof o.font === "string" && /^[a-z0-9:-]{1,40}$/.test(o.font) ? { font: o.font } : {}),
     ...(typeof o.anim === "string" && /^(none|pop|slide|shake|blink|party)$/.test(o.anim) ? { anim: o.anim } : {}),

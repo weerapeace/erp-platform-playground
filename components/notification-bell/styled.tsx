@@ -70,6 +70,8 @@ export function StyledNotifCard({ n, s, onOpen, onAck, compact, animate = true }
               {imgs.map((k) => <img key={k} src={r2ImageUrl(k, 400) ?? ""} alt="" className={`w-full object-cover ${imgs.length > 1 ? "aspect-square" : "max-h-48"} ${s.round ? "rounded-lg" : ""}`} />)}
             </span>
           )}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          {s.gif && <img src={s.gif} alt="" className={`mt-1.5 max-h-40 max-w-full ${s.round !== false ? "rounded-lg" : ""}`} />}
         </span>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         {thumb && <img src={r2ImageUrl(thumb, 160) ?? ""} alt="" className={`h-14 w-14 shrink-0 object-cover ${s.round ? "rounded-lg" : ""}`} />}

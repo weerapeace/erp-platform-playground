@@ -11,7 +11,7 @@ import { FLOW_NODES, FLOW_EDGES, FLOW_JOURNEY, type FlowJourneyStep } from "./fl
 import { cleanAuto, type FlowAuto, type AutoStatus } from "./flow-automation";
 import { cleanChains, isChainDoc, chainTarget, type ChainDoc, type ChainRule } from "./automation-chain";
 import { cleanStepAbout, type StepAboutEdit } from "./flow-step-about";
-import { cleanEvSpec, cleanEvConds, cleanEvWho, cleanEvTv, cleanEvMsg, cleanDigest, cleanImgSpec, type EvImgSpec, type EvSpec, type EvCond, type EvWho, type EvTvSpec, type EvMsg } from "./doc-events";
+import { cleanEvSpec, cleanEvConds, cleanEvWho, cleanEvTv, cleanEvMsg, cleanDigest, cleanImgSpec, cleanGifSpec, type EvImgSpec, type EvGifSpec, type EvSpec, type EvCond, type EvWho, type EvTvSpec, type EvMsg } from "./doc-events";
 import { cleanCard, type DiscordCardSpec } from "./discord-card";
 import { cleanAppSpec, type EvAppSpec } from "./notif-style";
 
@@ -285,6 +285,7 @@ export type FlowRule = {
   discord?: { channel_id: string; channel_name?: string };   // ห้อง Discord ของกฎนี้ (ไม่ตั้ง = ห้องของเรื่อง "กฎเส้นทางงาน")
   msg?: EvMsg;                // ข้อความแก้เองต่อช่องทาง
   card?: DiscordCardSpec;     // หน้าตาการ์ด Discord (ตัวแก้การ์ดกลาง · ไม่ตั้ง = DEFAULT_CARD)
+  gif?: EvGifSpec;            // GIF ขยับ 1 ไฟล์ต่อกฎ (รอบ 6 · ในระบบ/Discord/อีเมล/ทีวี)
   lineCard?: boolean;         // LINE ส่งเป็นการ์ด (Flex) แต่งได้ + ปุ่ม (รอบ 5 · ไม่ตั้ง = ข้อความธรรมดาแบบเดิม)
   app?: EvAppSpec;            // หน้าตาในระบบ: แอนิเมชัน · สี · ไอคอน · เด้งมุมจอ · เสียง · ปุ่ม (รอบ 4 · ไม่ตั้ง = แบบเดิม)
   img?: EvImgSpec;            // รูปจากเอกสาร ทุกช่องทาง (รอบ 3 · ไม่ตั้ง = แบบเดิม: รูปเล็กใน Discord ตาม card.image)
@@ -356,7 +357,7 @@ export function cleanFlowSteps(raw: unknown, now = Date.now()): FlowStepsScene {
       id, step, title: str(r.title, 120) ?? "กฎใหม่", ...(title_en ? { title_en } : {}),
       auto: cleanAuto(r.auto), to: { users, emails, ...(line ? { line } : {}) },
       ...(conds.length ? { conds, join: r.join === "or" ? "or" as const : "and" as const } : {}), ...(task ? { task } : {}), ...(doc ? { doc } : {}), ...(time ? { time } : {}), ...(move ? { move } : {}), ...(assign ? { assign } : {}),
-      ...(ev ? { ev } : {}), ...(xconds.length ? { xconds, xjoin: r.xjoin === "or" ? "or" as const : "and" as const } : {}), ...(who ? { who } : {}), ...(tv ? { tv } : {}), ...(discord ? { discord } : {}), ...(msg ? { msg } : {}), ...(card ? { card } : {}), ...(img ? { img } : {}), ...(app ? { app } : {}), ...(r.lineCard === true ? { lineCard: true } : {}), ...(digest ? { digest } : {}),
+      ...(ev ? { ev } : {}), ...(xconds.length ? { xconds, xjoin: r.xjoin === "or" ? "or" as const : "and" as const } : {}), ...(who ? { who } : {}), ...(tv ? { tv } : {}), ...(discord ? { discord } : {}), ...(msg ? { msg } : {}), ...(card ? { card } : {}), ...(img ? { img } : {}), ...(app ? { app } : {}), ...(r.lineCard === true ? { lineCard: true } : {}), ...(cleanGifSpec(r.gif) ? { gif: cleanGifSpec(r.gif) } : {}), ...(digest ? { digest } : {}),
       ...(deleted_at ? { deleted_at } : {}), ...(updated_at ? { updated_at } : {}),
     };
   }).filter((r): r is FlowRule => !!r && fresh(r.deleted_at)).slice(0, FLOW_STEP_LIMITS.rules);
