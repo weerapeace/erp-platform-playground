@@ -6,14 +6,19 @@
  *   เปิด/ปิด = เรียก API เดิมของที่เก็บนั้น (สวิตช์ตรงกับหน้าเดิมเสมอ · ประวัติลงตามเดิม) · มีปุ่ม "ย้อนกลับ" ในแจ้งผลมุมจอ
  *   ไม่มีสิทธิ์แก้ที่เก็บไหน = เห็นสถานะอย่างเดียว
  */
+import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ERPModal } from "@/components/modal";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
 import { builtinFor, builtinNeedsSetup, builtinOn, type BuiltinChannel, type BuiltinFlow, type BuiltinState, type BuiltinSwitch } from "@/lib/builtin-alerts";
 import { cleanReviewFlow } from "@/lib/task-review-flow";
+
+// ตั้งกลุ่ม LINE ในป๊อป (ตัวเดียวกับหน้า /admin/line) — โหลดเมื่อกดเท่านั้น
+const LineSlotSetup = dynamic(() => import("@/components/line-console").then((m) => m.LineSlotSetup), { ssr: false });
 
 type Can = { bell: boolean; line: boolean; discord: boolean; review: boolean };
 const CH_LOOK: Record<BuiltinChannel["ch"], { th: string; en: string; cls: string; icon: string }> = {
@@ -55,6 +60,8 @@ export function BuiltinAlerts({ flow }: { flow: BuiltinFlow }) {
   const [can, setCan] = useState<Can>({ bell: false, line: false, discord: false, review: false });
   const [err, setErr] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  const [slotPop, setSlotPop] = useState<{ slot: string; label: string } | null>(null);
+  const jumped = useRef(false);
 
   const load = useCallback(async () => {
     setErr(false);
@@ -77,6 +84,16 @@ export function BuiltinAlerts({ flow }: { flow: BuiltinFlow }) {
     } finally { setBusy(null); }
   };
 
+  // ?line=<ฝ่าย> (ลิงก์จากหน้า LINE) → เลื่อนมาหัวข้อฝ่ายนั้น + ไฮไลต์ครั้งเดียว
+  useEffect(() => {
+    if (flow !== "line" || !st || jumped.current) return;
+    const k = new URLSearchParams(window.location.search).get("line"); if (!k) return;
+    jumped.current = true;
+    const el = document.getElementById(`line-alert-${k}`); if (!el) return;
+    el.scrollIntoView({ behavior: "smooth", block: "start" });
+    el.classList.add("ring-2", "ring-violet-300"); setTimeout(() => el.classList.remove("ring-2", "ring-violet-300"), 2500);
+  }, [flow, st]);
+
   const rows = builtinFor(flow);
   if (err) return <div className="text-[12px] text-slate-500">{t("โหลดแจ้งเตือนเดิมไม่สำเร็จ", "Couldn't load built-in alerts")} · <button type="button" onClick={() => void load()} className="text-violet-700 hover:underline">{t("ลองใหม่", "Try again")}</button></div>;
   if (!st) return <div className="text-[12px] text-slate-400">{t("กำลังโหลด…", "Loading…")}</div>;
@@ -95,7 +112,7 @@ export function BuiltinAlerts({ flow }: { flow: BuiltinFlow }) {
       )}
       <div className="rounded-xl border border-slate-200 divide-y divide-slate-100">
         {rows.map((a, ri) => (<div key={a.id}>
-          {a.group && a.group.th !== rows[ri - 1]?.group?.th && <div className="bg-slate-50 px-2.5 py-1 text-[11.5px] font-medium text-slate-500">{t(a.group.th, a.group.en)}</div>}
+          {a.group && a.group.th !== rows[ri - 1]?.group?.th && <div id={a.group.key ? `line-alert-${a.group.key}` : undefined} className="scroll-mt-4 bg-slate-50 px-2.5 py-1 text-[11.5px] font-medium text-slate-500">{t(a.group.th, a.group.en)}</div>}
           <div className="px-2.5 py-2 sm:flex sm:items-start sm:gap-3">
             <div className="text-[12.5px] font-medium text-slate-800 sm:w-52 sm:shrink-0 sm:pt-1">{t(a.th, a.en)}</div>
             <div className="mt-1 sm:mt-0 flex-1 min-w-0 space-y-1">
@@ -105,8 +122,14 @@ export function BuiltinAlerts({ flow }: { flow: BuiltinFlow }) {
                   <div key={key} className="flex flex-wrap items-center gap-1.5 text-[12px]">
                     <span className={`inline-flex items-center gap-1 rounded-full border px-1.5 h-5 text-[11px] ${look.cls}`}><Icon value={look.icon} size={10} />{t(look.th, look.en)}</span>
                     <span className="min-w-0 flex-1 truncate text-slate-500" title={c.note ? t(c.note, c.note_en ?? c.note) : undefined}>{t(c.to, c.to_en)}{c.note && <span className="text-slate-400"> · {t(c.note, c.note_en ?? c.note)}</span>}</span>
+                    {setup && c.sw.kind === "line" && can.line && (
+                      <button type="button" onClick={() => setSlotPop({ slot: (c.sw.kind === "line" && c.sw.slot) || "creative", label: t(c.to, c.to_en) })}
+                        className="inline-flex h-6 items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 text-[11px] text-amber-800 hover:bg-amber-100">
+                        <Icon value="i:link" size={11} />{t("ตั้งกลุ่ม", "Set group")}
+                      </button>
+                    )}
                     {setup && !on ? (
-                      <Link href={c.edit ?? "/admin/discord"} className="text-[11px] text-amber-700 hover:underline">{c.ch === "line" ? t("ยังไม่ได้ตั้งกลุ่ม", "No group set") : t("ยังไม่ได้ตั้งห้อง", "No channel set")}</Link>
+                      c.sw.kind === "line" && can.line ? null : <Link href={c.edit ?? "/admin/discord"} className="text-[11px] text-amber-700 hover:underline">{c.ch === "line" ? t("ยังไม่ได้ตั้งกลุ่ม", "No group set") : t("ยังไม่ได้ตั้งห้อง", "No channel set")}</Link>
                     ) : (
                       <button type="button" role="switch" aria-checked={on} disabled={!editable || busy === key} onClick={() => void flip(key, t(a.th, a.en), c.sw, !on)}
                         title={editable ? undefined : t("แอดมินเป็นคนเปิด/ปิด", "Admins can switch this")}
@@ -123,6 +146,11 @@ export function BuiltinAlerts({ flow }: { flow: BuiltinFlow }) {
           </div>
         </div>))}
       </div>
+      {slotPop && (
+        <ERPModal open onClose={() => setSlotPop(null)} size="md" title={t(`ตั้งกลุ่ม LINE · ${slotPop.label}`, `Set LINE group · ${slotPop.label}`)}>
+          <LineSlotSetup slot={slotPop.slot} onSaved={() => void load()} />
+        </ERPModal>
+      )}
     </div>
   );
 }

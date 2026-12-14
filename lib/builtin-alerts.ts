@@ -22,7 +22,7 @@ export type BuiltinSwitch =
   | { kind: "ready" }
   | { kind: "review" };
 export type BuiltinChannel = { ch: "bell" | "line" | "discord"; to: string; to_en: string; sw: BuiltinSwitch; /** แก้ข้อความ/ห้อง/กลุ่ม ที่หน้านี้ */ edit?: string; note?: string; note_en?: string };
-export type BuiltinAlert = { id: string; flow: BuiltinFlow; th: string; en: string; channels: BuiltinChannel[]; /** หัวข้อย่อย (เช่น ฝ่ายผลิต) */ group?: { th: string; en: string } };
+export type BuiltinAlert = { id: string; flow: BuiltinFlow; th: string; en: string; channels: BuiltinChannel[]; /** หัวข้อย่อย (เช่น ฝ่ายผลิต) · key = ระบบใน LINE_SYSTEMS (ลิงก์ ?line=<key> เลื่อนมาตรงนี้) */ group?: { key?: string; th: string; en: string } };
 
 const LINE_EDIT = "/tasks/settings?tab=line", DISCORD_EDIT = "/admin/discord", BELL_EDIT = "/master/flow-map";
 const bell = (to: string, to_en: string, events: string[], note?: [string, string]): BuiltinChannel => ({ ch: "bell", to, to_en, sw: { kind: "bell", events }, edit: BELL_EDIT, note: note?.[0], note_en: note?.[1] });
@@ -47,7 +47,7 @@ function lineOthers(): BuiltinAlert[] {
   return LINE_SYSTEMS.filter((s) => s.key !== "creative").flatMap((s) => s.events.map((e): BuiltinAlert => {
     const slotTh = e.slot === "main" ? "กลุ่มหลัก" : LINE_SLOTS[e.slot]?.label ?? e.slot;
     return {
-      id: `line_${e.key}`, flow: "line", th: e.label, en: LINE_EN[e.key] ?? e.label, group: { th: s.label, en: LINE_EN[s.key] ?? s.label },
+      id: `line_${e.key}`, flow: "line", th: e.label, en: LINE_EN[e.key] ?? e.label, group: { key: s.key, th: s.label, en: LINE_EN[s.key] ?? s.label },
       channels: [{ ch: "line", to: slotTh, to_en: LINE_EN[`slot:${e.slot}`] ?? slotTh, sw: { kind: "line", event: e.key, slot: e.slot, fallbackMain: e.fallbackMain }, edit: LINE_BOTS_EDIT }],
     };
   }));

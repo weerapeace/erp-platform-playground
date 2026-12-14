@@ -15,6 +15,11 @@ import { Icon } from "@/components/icon";
 import { copyText } from "@/components/copy-button";
 import type { LineSystemDef, LineSlotDef, LineSlotKey } from "@/lib/line-registry";
 import { LineCompanySection } from "./company-section";
+import { useT } from "@/components/i18n";
+import { useUserPref } from "@/lib/use-user-pref";
+
+/** ลิงก์ไปป๊อป ตั้งค่า Workflow → กฎทั้งหมด ตรงหัวข้อฝ่ายนั้น (ครีเอทีฟอยู่หัวข้อ งาน (Task)) */
+export const workflowAlertsHref = (sys: string) => (sys === "creative" ? "/tasks?workflow=rules" : `/tasks?workflow=rules&line=${encodeURIComponent(sys)}`);
 
 /** บอท 1 ตัว (บอทหลัก + บอทเสริม) — ค่าความลับมาแค่ "…4 ตัวท้าย" */
 type BotRow = {
@@ -57,9 +62,60 @@ function QuotaBar({ q }: { q: BotRow["quota"] }) {
   );
 }
 
+type PostFn = (body: Record<string, unknown>, okMsg: string) => Promise<boolean>;
+/** กลุ่มปลายทาง 1 ช่อง (ตั้งกลุ่ม · เลือกบอท · ทดสอบ · ล้าง) — ใช้ทั้งหน้า LINE และป๊อป "ตั้งกลุ่ม" ในรายการแจ้งเตือน Workflow */
+function SlotRow({ slot, data, busy, post, paste, setPaste }: { slot: LineSlotKey; data: ConsoleData; busy: boolean; post: PostFn; paste: Record<string, string>; setPaste: (f: (p: Record<string, string>) => Record<string, string>) => void }) {
+    const def = data.slots[slot];
+    const cur = data.groups[slot] ?? "";
+    // บอทที่ดูแลกลุ่มนี้ → "กลุ่มล่าสุด" ต้องเป็นของบอทตัวนั้น (API เก่าไม่มี = บอทหลัก)
+    const botKey = data.slot_bot?.[slot] ?? "main";
+    const slotBot = data.bots?.find((x) => x.key === botKey);
+    const latest = slotBot ? slotBot.captured : data.captured;
+    const members = data.slot_members?.[slot];
+    const usableBots = (data.bots ?? []).filter((x) => x.has_token);
+    return (
+      <div className="border border-slate-200 rounded-lg p-2.5">
+        <div className="flex items-center gap-2">
+          <span className="text-base shrink-0">{def.icon}</span>
+          <span className="text-sm font-medium text-slate-700 flex-1 truncate">{def.label}</span>
+          {usableBots.length > 1 && (
+            <select value={botKey} disabled={busy} onChange={(e) => void post({ slot, bot: e.target.value }, "เปลี่ยนบอทของกลุ่มนี้แล้ว")}
+              title="บอทที่ใช้ส่ง/รับของกลุ่มนี้" className="h-7 px-1.5 text-xs border border-slate-200 rounded-lg bg-white max-w-[140px] shrink-0">
+              {usableBots.map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}
+            </select>
+          )}
+          {cur ? <span className="text-[11px] text-emerald-600 shrink-0">✓ ตั้งแล้ว</span> : <span className="text-[11px] text-slate-400 shrink-0">ยังไม่ตั้ง</span>}
+        </div>
+        {cur && (
+          <div className="text-[11px] text-slate-400 mt-1 truncate pl-7">
+            กลุ่ม: <code className="text-[10px]">{cur}</code>
+            {typeof members === "number" && <span className="text-slate-500"> · {members} คน = ส่ง 1 ครั้งกินโควตา {members}</span>}
+            {members === null && <span className="text-amber-600"> · ถามจำนวนคนไม่ได้ — {slotBot?.label ?? "บอท"} อาจไม่ได้อยู่ในกลุ่มนี้ (กดทดสอบเพื่อเช็ก)</span>}
+          </div>
+        )}
+        <div className="flex items-center gap-1.5 flex-wrap mt-1.5 pl-7">
+          {latest && latest !== cur && (
+            <button disabled={busy} onClick={() => post({ slot, group_id: latest }, "ตั้งกลุ่มแล้ว")}
+              className="h-7 px-2.5 text-xs font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50">ใช้กลุ่มล่าสุด</button>
+          )}
+          <input value={paste[slot] ?? ""} onChange={(e) => setPaste((p) => ({ ...p, [slot]: e.target.value }))} placeholder="วาง group id เอง (Cxxxx…)"
+            className="h-7 px-2 text-xs border border-slate-200 rounded-lg flex-1 min-w-[120px] focus:outline-none focus:ring-1 focus:ring-indigo-400" />
+          <button disabled={busy || !(paste[slot] ?? "").trim()} onClick={() => post({ slot, group_id: paste[slot] }, "บันทึกกลุ่มแล้ว")}
+            className="h-7 px-2.5 text-xs border border-slate-200 rounded-lg disabled:opacity-40">บันทึก</button>
+          {cur && <button disabled={busy} onClick={() => post({ slot, test: true }, "ส่งข้อความทดสอบแล้ว")}
+            className="h-7 px-2.5 text-xs border border-emerald-200 text-emerald-700 rounded-lg hover:bg-emerald-50 disabled:opacity-40">ทดสอบ</button>}
+          {cur && <button disabled={busy} onClick={() => post({ slot, clear: true }, "ล้างกลุ่มแล้ว")}
+            className="h-7 px-2.5 text-xs border border-rose-200 text-rose-600 rounded-lg hover:bg-rose-50 disabled:opacity-40">ล้าง</button>}
+        </div>
+      </div>
+    );
+}
+
 /** เนื้อหาศูนย์ LINE · active=false = ยังไม่โหลด (ป๊อปปิดอยู่) · showCompany=false = ไม่โชว์ส่วนไลน์บริษัท (หน้า /admin/line มีแท็บของตัวเอง) */
 export function LineConsoleBody({ active = true, showCompany = true }: { active?: boolean; showCompany?: boolean }) {
   const toast = useToast();
+  const t = useT();
+  const [banner, setBanner] = useUserPref<boolean>("line_alerts_moved_banner", true, (v) => (typeof v === "boolean" ? v : null));
   const [data, setData] = useState<ConsoleData | null>(null);
   const [busy, setBusy] = useState(false);
   const [paste, setPaste] = useState<Record<string, string>>({});
@@ -100,15 +156,6 @@ export function LineConsoleBody({ active = true, showCompany = true }: { active?
   const copyWebhook = async (url: string) => {
     if (await copyText(url)) toast.success("คัดลอก Webhook URL แล้ว — ไปวางใน LINE Developers → Messaging API → Webhook URL");
     else toast.error("คัดลอกไม่ได้ — เลือกข้อความแล้วก๊อปเอง");
-  };
-
-  // เปิด/ปิดเหตุการณ์ — optimistic (สลับทันที แล้วค่อยเซฟ, error ค่อยดึงใหม่)
-  const toggleEvent = async (ev: string, enabled: boolean) => {
-    setData((d) => d ? { ...d, disabled_events: { ...d.disabled_events, [ev]: !enabled } } : d);
-    try {
-      const r = await apiFetch("/api/admin/line-console", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ event: ev, enabled }) });
-      const j = await r.json(); if (j.error) throw new Error(j.error);
-    } catch (e) { toast.error(e instanceof Error ? e.message : "สลับไม่สำเร็จ"); void load(); }
   };
 
   const slotList = data ? (Object.keys(data.slots) as LineSlotKey[]) : [];
@@ -245,91 +292,78 @@ export function LineConsoleBody({ active = true, showCompany = true }: { active?
           <div>
             <div className="text-xs font-semibold text-slate-500 mb-2">กลุ่มปลายทาง ({slotList.length} ระบบ)</div>
             <div className="space-y-1.5">
-              {slotList.map((slot) => {
-                const def = data.slots[slot];
-                const cur = data.groups[slot] ?? "";
-                // บอทที่ดูแลกลุ่มนี้ → "กลุ่มล่าสุด" ต้องเป็นของบอทตัวนั้น (API เก่าไม่มี = บอทหลัก)
-                const botKey = data.slot_bot?.[slot] ?? "main";
-                const slotBot = data.bots?.find((x) => x.key === botKey);
-                const latest = slotBot ? slotBot.captured : data.captured;
-                const members = data.slot_members?.[slot];
-                const usableBots = (data.bots ?? []).filter((x) => x.has_token);
+              {slotList.map((slot) => <SlotRow key={slot} slot={slot} data={data} busy={busy} post={post} paste={paste} setPaste={setPaste} />)}
+            </div>
+          </div>
+
+          {/* ---- แจ้งเตือนต่อฝ่าย → เปิด/ปิดย้ายไปตั้งค่า Workflow แล้ว (เจ้าของเลือก 2026-12-14 แบบ A + ข้อ 1,2,4) ---- */}
+          <div>
+            <div className="text-xs font-semibold text-slate-500 mb-1">{t("แจ้งเตือนต่อฝ่าย", "Alerts by team")}</div>
+            {banner && (
+              <div className="mb-2 flex items-start gap-2 rounded-lg border border-violet-200 bg-violet-50 px-2.5 py-2 text-[12px] text-violet-800">
+                <Icon value="i:info-circle" size={14} className="mt-0.5 shrink-0" />
+                <span className="flex-1">{t("เปิด/ปิดแจ้งเตือนย้ายไปที่ “ตั้งค่า Workflow” แล้ว (รวมทุกแจ้งเตือนไว้ที่เดียว) — หน้านี้ใช้ตั้งบอทและกลุ่ม LINE", "Alert on/off switches moved to “Workflow settings” (all alerts in one place) — this page is for the bot and LINE groups")}</span>
+                <button type="button" onClick={() => setBanner(false)} aria-label={t("ปิดแถบนี้", "Dismiss")} className="shrink-0 text-violet-500 hover:text-violet-800"><Icon value="i:x" size={13} /></button>
+              </div>
+            )}
+            <div className="border border-slate-200 rounded-lg divide-y divide-slate-100">
+              {data.systems.filter((sys) => sys.events.length > 0).map((sys) => {
+                const on = sys.events.filter((ev) => data.disabled_events[ev.key] !== true).length;
+                const noGroup = sys.events.some((ev) => data.disabled_events[ev.key] !== true && !(ev.slot === "main" ? !!data.captured : !!data.groups[ev.slot] || (!!ev.fallbackMain && !!data.captured)));
                 return (
-                  <div key={slot} className="border border-slate-200 rounded-lg p-2.5">
-                    <div className="flex items-center gap-2">
-                      <span className="text-base shrink-0">{def.icon}</span>
-                      <span className="text-sm font-medium text-slate-700 flex-1 truncate">{def.label}</span>
-                      {usableBots.length > 1 && (
-                        <select value={botKey} disabled={busy} onChange={(e) => void post({ slot, bot: e.target.value }, "เปลี่ยนบอทของกลุ่มนี้แล้ว")}
-                          title="บอทที่ใช้ส่ง/รับของกลุ่มนี้" className="h-7 px-1.5 text-xs border border-slate-200 rounded-lg bg-white max-w-[140px] shrink-0">
-                          {usableBots.map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}
-                        </select>
-                      )}
-                      {cur ? <span className="text-[11px] text-emerald-600 shrink-0">✓ ตั้งแล้ว</span> : <span className="text-[11px] text-slate-400 shrink-0">ยังไม่ตั้ง</span>}
-                    </div>
-                    {cur && (
-                      <div className="text-[11px] text-slate-400 mt-1 truncate pl-7">
-                        กลุ่ม: <code className="text-[10px]">{cur}</code>
-                        {typeof members === "number" && <span className="text-slate-500"> · {members} คน = ส่ง 1 ครั้งกินโควตา {members}</span>}
-                        {members === null && <span className="text-amber-600"> · ถามจำนวนคนไม่ได้ — {slotBot?.label ?? "บอท"} อาจไม่ได้อยู่ในกลุ่มนี้ (กดทดสอบเพื่อเช็ก)</span>}
-                      </div>
-                    )}
-                    <div className="flex items-center gap-1.5 flex-wrap mt-1.5 pl-7">
-                      {latest && latest !== cur && (
-                        <button disabled={busy} onClick={() => post({ slot, group_id: latest }, "ตั้งกลุ่มแล้ว")}
-                          className="h-7 px-2.5 text-xs font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50">ใช้กลุ่มล่าสุด</button>
-                      )}
-                      <input value={paste[slot] ?? ""} onChange={(e) => setPaste((p) => ({ ...p, [slot]: e.target.value }))} placeholder="วาง group id เอง (Cxxxx…)"
-                        className="h-7 px-2 text-xs border border-slate-200 rounded-lg flex-1 min-w-[120px] focus:outline-none focus:ring-1 focus:ring-indigo-400" />
-                      <button disabled={busy || !(paste[slot] ?? "").trim()} onClick={() => post({ slot, group_id: paste[slot] }, "บันทึกกลุ่มแล้ว")}
-                        className="h-7 px-2.5 text-xs border border-slate-200 rounded-lg disabled:opacity-40">บันทึก</button>
-                      {cur && <button disabled={busy} onClick={() => post({ slot, test: true }, "ส่งข้อความทดสอบแล้ว")}
-                        className="h-7 px-2.5 text-xs border border-emerald-200 text-emerald-700 rounded-lg hover:bg-emerald-50 disabled:opacity-40">ทดสอบ</button>}
-                      {cur && <button disabled={busy} onClick={() => post({ slot, clear: true }, "ล้างกลุ่มแล้ว")}
-                        className="h-7 px-2.5 text-xs border border-rose-200 text-rose-600 rounded-lg hover:bg-rose-50 disabled:opacity-40">ล้าง</button>}
-                    </div>
+                  <div key={sys.key} className="flex flex-wrap items-center gap-2 px-3 py-2">
+                    <span className="text-sm shrink-0">{sys.icon}</span>
+                    <span className="text-sm text-slate-700 flex-1 min-w-0 truncate">{sys.label}</span>
+                    <span className={`rounded-full px-2 py-0.5 text-[11px] ${on ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500"}`}>{t(`เปิด ${on}/${sys.events.length}`, `On ${on}/${sys.events.length}`)}</span>
+                    {noGroup && <span className="text-[11px] text-amber-600">{t("ยังไม่ได้ตั้งกลุ่ม", "No group set")}</span>}
+                    <a href={workflowAlertsHref(sys.key)} className="inline-flex items-center gap-1 text-[12px] text-violet-700 hover:underline shrink-0">
+                      <Icon value="i:arrow-right" size={12} />{t(`ตั้งแจ้งเตือน${sys.label}ที่ Workflow`, "Set alerts in Workflow")}
+                    </a>
                   </div>
                 );
               })}
             </div>
           </div>
 
-          {/* ---- เปิด/ปิดแจ้งเตือนต่อเหตุการณ์ ---- */}
-          <div>
-            <div className="text-xs font-semibold text-slate-500 mb-1">เปิด-ปิดแจ้งเตือนต่อเหตุการณ์</div>
-            <div className="text-[11px] text-slate-400 mb-2">ปิดแล้ว &ldquo;หยุดส่งจริง&rdquo; ทั้ง ERP (กลุ่มยังตั้งไว้เหมือนเดิม)</div>
-            <div className="space-y-3">
-              {data.systems.filter((sys) => sys.events.length > 0).map((sys) => (
-                <div key={sys.key}>
-                  <div className="text-[12px] font-medium text-slate-600 mb-1 px-0.5">{sys.icon} {sys.label}</div>
-                  <div className="border border-slate-200 rounded-lg divide-y divide-slate-100">
-                    {sys.events.map((ev) => {
-                      const on = data.disabled_events[ev.key] !== true;
-                      const groupSet = ev.slot === "main" ? !!data.captured : !!data.groups[ev.slot] || (!!ev.fallbackMain && !!data.captured);
-                      const groupLabel = ev.slot === "main" ? "กลุ่มหลัก" : data.slots[ev.slot].label;
-                      return (
-                        <div key={ev.key} className="flex items-center gap-2.5 px-3 py-2">
-                          <span className="text-sm shrink-0">{ev.icon}</span>
-                          <div className="flex-1 min-w-0">
-                            <div className={`text-sm truncate ${on ? "text-slate-700" : "text-slate-400"}`}>{ev.label}</div>
-                            {!groupSet && on && <div className="text-[10px] text-amber-600">⚠️ ยังไม่ได้ตั้งกลุ่ม {groupLabel} — จะยังไม่ส่งจนกว่าจะตั้ง</div>}
-                          </div>
-                          <button role="switch" aria-checked={on} aria-label={ev.label} onClick={() => toggleEvent(ev.key, !on)}
-                            className={`relative w-10 h-6 rounded-full transition-colors shrink-0 ${on ? "bg-emerald-500" : "bg-slate-300"}`}>
-                            <span className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${on ? "left-[18px]" : "left-0.5"}`} />
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
         </div>
       )}
     </>
+  );
+}
+
+/** ตั้งกลุ่ม LINE ของ 1 ช่อง แบบชิ้นเดียว — ใช้ในป๊อป "ตั้งกลุ่ม" จากรายการแจ้งเตือน Workflow (โหลด/บันทึกผ่าน /api/admin/line-console ตัวเดิม) */
+export function LineSlotSetup({ slot, onSaved }: { slot: string; onSaved?: () => void }) {
+  const toast = useToast();
+  const t = useT();
+  const [data, setData] = useState<ConsoleData | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [paste, setPaste] = useState<Record<string, string>>({});
+  const load = useCallback(async () => {
+    try {
+      const r = await apiFetch("/api/admin/line-console"); const j = await r.json();
+      if (j.error) throw new Error(j.error);
+      setData(j as ConsoleData); setPaste({});
+    } catch (e) { toast.error(e instanceof Error ? e.message : t("โหลดไม่สำเร็จ", "Couldn't load")); }
+  }, [toast, t]);
+  useEffect(() => { void load(); }, [load]);
+  const post: PostFn = async (body, okMsg) => {
+    setBusy(true);
+    try {
+      const r = await apiFetch("/api/admin/line-console", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const j = await r.json(); if (j.error) throw new Error(j.error);
+      toast.success(okMsg); if (j.warning) toast.warning(j.warning);
+      await load(); onSaved?.();
+      return true;
+    } catch (e) { toast.error(e instanceof Error ? e.message : t("ไม่สำเร็จ", "Failed")); return false; }
+    finally { setBusy(false); }
+  };
+  if (!data) return <div className="py-6 text-center text-slate-400 text-sm">{t("กำลังโหลด…", "Loading…")}</div>;
+  if (!(slot in data.slots)) return <div className="text-sm text-slate-500">{t("ไม่พบกลุ่มนี้", "Group not found")}</div>;
+  return (
+    <div className="space-y-2">
+      <div className="text-[12px] text-slate-500">{t("เพิ่มบอทเข้ากลุ่ม LINE แล้วพิมพ์อะไรก็ได้ในกลุ่ม 1 ครั้ง → กด “ใช้กลุ่มล่าสุด” · หรือวาง group id เอง", "Add the bot to the LINE group, send any message there once → press “ใช้กลุ่มล่าสุด” · or paste the group id")}</div>
+      <SlotRow slot={slot as LineSlotKey} data={data} busy={busy} post={post} paste={paste} setPaste={setPaste} />
+    </div>
   );
 }
 
