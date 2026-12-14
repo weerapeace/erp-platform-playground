@@ -775,6 +775,8 @@ async function _GET(
       .select(selectCols, { count: cursor === offset ? "exact" : undefined })
       .order(orderCol, { ascending: orderAsc })
       .range(cursor, batchEnd);
+    // SKU ลูกที่จัดเรียงไว้ (sort_order) — ตัวที่ยังไม่เคยจัด (ว่าง) ไปท้าย เรียงตามรหัส
+    if (orderCol === "sort_order" && cfg.table === "skus_v2") q = q.order("code", { ascending: true });
 
     q = applyListFilters(q, {
       searchColumns: cfg.searchColumns, search, colFilters,

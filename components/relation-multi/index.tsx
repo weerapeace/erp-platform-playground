@@ -16,6 +16,7 @@ import { ImageInput } from "@/components/image-input";
 import { HoverPreview } from "@/components/hover-image";
 import { ColorTranslateModal } from "./color-translate";
 import { ChildBulkAddModal } from "./bulk-add";
+import { ChildReorderModal } from "./reorder";
 import { Icon } from "@/components/icon";
 import { CopyButton } from "@/components/copy-button";
 import { TagOrganizerModal } from "@/components/tag-organizer";
@@ -1014,7 +1015,7 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
     },
   });
   // เรียงลำดับตารางลูก (server-side) — กดหัวคอลัมน์ · ค่าเริ่มต้น = เรียงตาม "รหัส" (code) A→Z
-  const [sort, setSort] = useState<{ col: string; dir: "asc" | "desc" } | null>({ col: titleField, dir: "asc" });
+  const [sort, setSort] = useState<{ col: string; dir: "asc" | "desc" } | null>({ col: moduleKey === "skus-v2" ? "sort_order" : titleField, dir: "asc" });   // SKU ลูก = ตามลำดับที่จัดไว้ (ยังไม่จัด = ตามรหัส)
   const toggleSort = (col: string) =>
     setSort((p) => (p && p.col === col ? { col, dir: p.dir === "asc" ? "desc" : "asc" } : { col, dir: "asc" }));
   const sortArrow = (col: string) => (sort?.col === col ? (sort.dir === "asc" ? " ▲" : " ▼") : "");
@@ -1691,6 +1692,19 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
     <button type="button" onClick={() => void openFakePrice()} title={t("ใส่ Fake Price (ราคาเต็มขีดฆ่า) ทุกตัวตามสูตร — เลือก/เพิ่มสูตรได้ ดูตัวอย่างก่อนบันทึก", "Set Fake Price (struck-through full price) on all items by formula — pick/add formulas, preview before saving")}
       className="flex-shrink-0 h-6 px-2 rounded-md text-xs font-medium border border-orange-200 text-orange-600 hover:bg-orange-50 inline-flex items-center gap-1" data-fake-price-btn>{t("🏷 ใส่ Fake Price", "🏷 Set Fake Price")}</button>
   ) : null;
+  // ↕ จัดเรียง SKU ลูก + รันรหัสใหม่ (เจ้าของเลือก 2026-12-14) — ต้องมีสิทธิ์แก้ + รู้รหัสรุ่น
+  const [reorderRows, setReorderRows] = useState<Record<string, unknown>[] | null>(null);
+  const canReorder = canAdd && moduleKey === "skus-v2" && !!parentCode && !!recordId && rows.length > 1;
+  const reorderBtn = canReorder ? (
+    <button type="button" onClick={() => { void fetchAllRows().then((all) => setReorderRows(all)).catch(() => toast.error(tr("โหลดรายการไม่สำเร็จ", "Couldn't load the list"))); }}
+      title={t("ลากสลับลำดับ SKU ลูก แล้วรันรหัสใหม่ตามลำดับ (ตัวที่ใช้แล้วคงรหัสเดิม)", "Drag to reorder child SKUs and renumber codes in order (used SKUs keep their code)")}
+      className="flex-shrink-0 h-6 px-2 rounded-md text-xs font-medium border border-slate-200 text-slate-600 hover:bg-slate-50 inline-flex items-center gap-1">
+      <Icon name="grip-vertical" size={12} />{t("จัดเรียง + รันรหัส", "Reorder + renumber")}</button>
+  ) : null;
+  const reorderModal = reorderRows && recordId ? (
+    <ChildReorderModal rows={reorderRows} parentId={String(recordId)} parentCode={String(parentCode ?? "")} titleField={titleField}
+      onDone={() => { setSort({ col: "sort_order", dir: "asc" }); load(); }} onClose={() => setReorderRows(null)} />
+  ) : null;
   const fakeModal = fakeRows ? <FakePriceDialog rows={fakeRows} onApply={applyFakePrices} onClose={() => setFakeRows(null)} /> : null;
 
   // ปุ่มพับ/ขยายทุกกลุ่มพร้อมกัน — ตารางที่มีไซส์เยอะ (11 สี × 3 ไซส์ = 44 แถว) ต้องพับดูภาพรวมได้
@@ -1754,6 +1768,7 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
       {bulkVariantBtn}
       {colorBtn}
       {fakeBtn}
+      {reorderBtn}
       {attachBtn}
       {bulkAddBtn}
       {addBtn}
@@ -1794,7 +1809,7 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
         {peek && moduleKey && (
           <MasterRecordDrawer moduleKey={moduleKey} recordId={peek.id} startInEdit={peek.edit} onChanged={load} onClose={() => setPeek(null)} />
         )}
-        {pickerModal}{createModal}{deleteDialog}{attachModal}{fakeModal}
+        {pickerModal}{createModal}{deleteDialog}{attachModal}{fakeModal}{reorderModal}
       </>
     );
   }
@@ -1833,7 +1848,7 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
         {peek && moduleKey && (
           <MasterRecordDrawer moduleKey={moduleKey} recordId={peek.id} startInEdit={peek.edit} onChanged={load} onClose={() => setPeek(null)} />
         )}
-        {pickerModal}{createModal}{deleteDialog}{attachModal}{fakeModal}
+        {pickerModal}{createModal}{deleteDialog}{attachModal}{fakeModal}{reorderModal}
       </>
     );
   }
@@ -2154,7 +2169,7 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
           onDone={(ok, skip) => { setVariantBases(null); if (ok) { toast.success(tr(`สร้าง ${ok} รายการ${skip ? ` · ข้าม ${skip} (ซ้ำ/พลาด)` : ""}`, `Created ${ok} items${skip ? ` · skipped ${skip} (duplicate/failed)` : ""}`)); load(); } else toast.error(tr("ไม่ได้สร้าง (ซ้ำ/พลาด/ว่าง)", "Nothing created (duplicate/failed/empty)")); }} />
       )}
       {createModal}{deleteDialog}
-      {attachModal}{fakeModal}{bulkAddModal}
+      {attachModal}{fakeModal}{reorderModal}{bulkAddModal}
     </>
   );
 }
