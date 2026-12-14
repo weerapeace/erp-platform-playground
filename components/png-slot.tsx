@@ -14,6 +14,8 @@ import { useRef, useState, type ReactNode } from "react";
 import { apiFetch } from "@/lib/api";
 import { useFileUploadAccess } from "@/components/upload-permission";
 import { ConfirmDialog } from "@/components/modal";
+import { useT } from "@/components/i18n";
+import { tr } from "@/lib/lang";
 
 const ACCEPT = "image/png,image/webp";
 /** พื้นตารางหมากรุก (เห็นส่วนที่ใส) */
@@ -74,6 +76,7 @@ export function PngSlot({
   size?: "lg" | "md";
   readonly?: boolean;
 }) {
+  const t = useT();
   const [busy, setBusy] = useState<"" | "upload" | "save">("");
   const [err, setErr] = useState<string | null>(null);
   const [warn, setWarn] = useState<string | null>(null);
@@ -86,8 +89,8 @@ export function PngSlot({
   const locked = !!readonly || !!busy;
 
   const handleFile = async (file: File) => {
-    if (uploadDisabled) return setErr(uploadDeniedMessage ?? "อัปโหลดไม่ได้");
-    if (!/^image\/(png|webp)$/.test(file.type)) return setErr("ต้องเป็นไฟล์ PNG พื้นใส (หรือ WebP)");
+    if (uploadDisabled) return setErr(uploadDeniedMessage ?? tr("อัปโหลดไม่ได้", "Can't upload"));
+    if (!/^image\/(png|webp)$/.test(file.type)) return setErr(tr("ต้องเป็นไฟล์ PNG พื้นใส (หรือ WebP)", "Must be a transparent PNG (or WebP)"));
     setErr(null);
     setWarn(null);
     setBusy("upload");
@@ -97,13 +100,13 @@ export function PngSlot({
       fd.append("file", file);
       fd.append("folder", "parent-skus/png");
       const j = await apiFetch("/api/admin/upload", { method: "POST", body: fd }).then((r) => r.json());
-      if (j.error || !j.r2_key) return setErr(j.error || "อัปโหลดไม่สำเร็จ");
+      if (j.error || !j.r2_key) return setErr(j.error || tr("อัปโหลดไม่สำเร็จ", "Upload failed"));
       setBusy("save");
       const e = await onSave(String(j.r2_key));
       if (e) return setErr(e);
-      if (clear === false) setWarn("รูปนี้ไม่มีพื้นใส — บนการ์ดจะเห็นเป็นกล่องสี่เหลี่ยม");
+      if (clear === false) setWarn(tr("รูปนี้ไม่มีพื้นใส — บนการ์ดจะเห็นเป็นกล่องสี่เหลี่ยม", "This image has no transparency — it will show as a box on the card"));
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "อัปโหลดไม่สำเร็จ");
+      setErr(e instanceof Error ? e.message : tr("อัปโหลดไม่สำเร็จ", "Upload failed"));
     } finally {
       setBusy("");
       if (fileRef.current) fileRef.current.value = "";
@@ -114,7 +117,7 @@ export function PngSlot({
     setBusy("save");
     setErr(null);
     setWarn(null);
-    const e = await onSave(null).catch((x: unknown) => (x instanceof Error ? x.message : "เอาออกไม่สำเร็จ"));
+    const e = await onSave(null).catch((x: unknown) => (x instanceof Error ? x.message : tr("เอาออกไม่สำเร็จ", "Couldn't remove")));
     setBusy("");
     if (e) setErr(e);
   };
@@ -125,13 +128,13 @@ export function PngSlot({
       {label && (
         <div className="mb-1 flex items-center gap-1.5">
           <span className="text-xs font-semibold text-slate-700">{label}</span>
-          {value ? <span className="rounded bg-emerald-50 px-1.5 text-[10px] text-emerald-700">✓ มีแล้ว</span> : <span className="rounded bg-slate-100 px-1.5 text-[10px] text-slate-500">ยังไม่มี</span>}
+          {value ? <span className="rounded bg-emerald-50 px-1.5 text-[10px] text-emerald-700">{t("✓ มีแล้ว", "✓ Added")}</span> : <span className="rounded bg-slate-100 px-1.5 text-[10px] text-slate-500">{t("ยังไม่มี", "None yet")}</span>}
         </div>
       )}
       <div
         role="button"
         tabIndex={locked ? -1 : 0}
-        aria-label={value ? `เปลี่ยนรูป PNG${label ? ` ${label}` : ""}` : `ใส่รูป PNG${label ? ` ${label}` : ""}`}
+        aria-label={(value ? t("เปลี่ยนรูป PNG", "Change PNG image") : t("ใส่รูป PNG", "Add PNG image")) + (label ? ` ${label}` : "")}
         onClick={() => !value && pick()}
         onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), pick())}
         onPaste={(e) => {
@@ -159,7 +162,7 @@ export function PngSlot({
           over ? "border-orange-400" : value ? "border-slate-200" : "cursor-pointer border-dashed border-slate-300 hover:border-orange-300"
         }`}
         style={CHECKER}
-        title={readonly ? undefined : "ลากรูป PNG มาวาง · คลิกเลือก · วาง (Ctrl+V)"}
+        title={readonly ? undefined : t("ลากรูป PNG มาวาง · คลิกเลือก · วาง (Ctrl+V)", "Drag a PNG here · click to choose · paste (Ctrl+V)")}
       >
         {url ? (
           // eslint-disable-next-line @next/next/no-img-element
@@ -172,23 +175,23 @@ export function PngSlot({
             )}
             <span className="absolute inset-0 flex flex-col items-center justify-center gap-1 px-2 text-center text-slate-500">
               <span className={md ? "text-xl leading-none" : "text-3xl leading-none"}>＋</span>
-              <span className={`${md ? "text-[10px]" : "text-xs"} font-medium`}>{readonly ? "ยังไม่มีรูป PNG" : md ? "ลาก PNG มาวาง" : "ลากรูป PNG มาวาง"}</span>
-              {!md && !readonly && <span className="text-[10px] text-slate-400">คลิกเลือก · วาง (Ctrl+V) · พื้นใสเท่านั้น</span>}
+              <span className={`${md ? "text-[10px]" : "text-xs"} font-medium`}>{readonly ? t("ยังไม่มีรูป PNG", "No PNG image yet") : md ? t("ลาก PNG มาวาง", "Drop PNG here") : t("ลากรูป PNG มาวาง", "Drag a PNG image here")}</span>
+              {!md && !readonly && <span className="text-[10px] text-slate-400">{t("คลิกเลือก · วาง (Ctrl+V) · พื้นใสเท่านั้น", "Click to choose · paste (Ctrl+V) · transparent only")}</span>}
             </span>
           </>
         )}
         {busy && (
           <span className="absolute inset-0 flex items-center justify-center bg-white/70 text-[11px] font-medium text-slate-600">
-            {busy === "upload" ? "กำลังอัปโหลด…" : "กำลังบันทึก…"}
+            {busy === "upload" ? t("กำลังอัปโหลด…", "Uploading…") : t("กำลังบันทึก…", "Saving…")}
           </span>
         )}
         {value && !readonly && !busy && (
           <span className="absolute right-1.5 top-1.5 flex gap-1 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100">
-            <button type="button" onClick={pick} className="rounded-md border border-slate-200 bg-white/95 px-1.5 py-0.5 text-[10px] shadow-sm hover:bg-slate-50" title="เปลี่ยนรูป">
-              📷{md ? "" : " เปลี่ยน"}
+            <button type="button" onClick={pick} className="rounded-md border border-slate-200 bg-white/95 px-1.5 py-0.5 text-[10px] shadow-sm hover:bg-slate-50" title={t("เปลี่ยนรูป", "Change image")}>
+              📷{md ? "" : t(" เปลี่ยน", " Change")}
             </button>
-            <button type="button" onClick={() => setAskRemove(true)} className="rounded-md border border-slate-200 bg-white/95 px-1.5 py-0.5 text-[10px] text-rose-600 shadow-sm hover:bg-rose-50" title="เอารูป PNG ออก">
-              ✕{md ? "" : " เอาออก"}
+            <button type="button" onClick={() => setAskRemove(true)} className="rounded-md border border-slate-200 bg-white/95 px-1.5 py-0.5 text-[10px] text-rose-600 shadow-sm hover:bg-rose-50" title={t("เอารูป PNG ออก", "Remove PNG image")}>
+              ✕{md ? "" : t(" เอาออก", " Remove")}
             </button>
           </span>
         )}
@@ -202,9 +205,9 @@ export function PngSlot({
         open={askRemove}
         onClose={() => setAskRemove(false)}
         onConfirm={() => void remove()}
-        title="เอารูป PNG ออก?"
-        message="สินค้านี้จะไม่โชว์ใน Section การ์ดบนฉาก จนกว่าจะใส่รูป PNG ใหม่ (ไฟล์รูปเดิมไม่ถูกลบ)"
-        confirmText="เอาออก"
+        title={t("เอารูป PNG ออก?", "Remove PNG image?")}
+        message={t("สินค้านี้จะไม่โชว์ใน Section การ์ดบนฉาก จนกว่าจะใส่รูป PNG ใหม่ (ไฟล์รูปเดิมไม่ถูกลบ)", "This product won't show in the scene card section until a new PNG is added (the original file is not deleted)")}
+        confirmText={t("เอาออก", "Remove")}
         variant="danger"
       />
     </div>

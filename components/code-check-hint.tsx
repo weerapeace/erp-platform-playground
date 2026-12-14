@@ -9,6 +9,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { codeWarnings, type CodeWarning } from "@/lib/code-rules";
+import { useT } from "@/components/i18n";
 
 export type CodeCheck = { duplicate: { id: string; code: string } | null; warnings: CodeWarning[]; checking: boolean };
 
@@ -36,6 +37,7 @@ export function useCodeCheck(checkUrl: string | null, value: string, excludeId?:
 export function CodeCheckMessages({ check, onFix, onViewDup, compact = false }: {
   check: CodeCheck; onFix?: (v: string) => void; onViewDup?: (id: string) => void; compact?: boolean;
 }) {
+  const t = useT();
   const { duplicate, warnings } = check;
   if (!duplicate && warnings.length === 0) return null;
   const txt = compact ? "text-[10px]" : "text-[11px]";
@@ -44,16 +46,16 @@ export function CodeCheckMessages({ check, onFix, onViewDup, compact = false }: 
     <div className={`mt-1 space-y-0.5 ${txt}`}>
       {duplicate && (
         <div className="flex items-center gap-1.5 flex-wrap text-red-600">
-          <span>⛔ ซ้ำกับ <b className="font-mono">{duplicate.code}</b> ที่มีอยู่แล้ว (ตัวเล็ก/ใหญ่ถือว่าซ้ำ) — บันทึกไม่ได้</span>
-          {onViewDup && <button type="button" onClick={(e) => { e.preventDefault(); onViewDup(duplicate.id); }} className="underline hover:text-red-700">ดูตัวที่ซ้ำ</button>}
+          <span>{t("⛔ ซ้ำกับ", "⛔ Duplicates")} <b className="font-mono">{duplicate.code}</b> {t("ที่มีอยู่แล้ว (ตัวเล็ก/ใหญ่ถือว่าซ้ำ) — บันทึกไม่ได้", "which already exists (case-insensitive) — can't save")}</span>
+          {onViewDup && <button type="button" onClick={(e) => { e.preventDefault(); onViewDup(duplicate.id); }} className="underline hover:text-red-700">{t("ดูตัวที่ซ้ำ", "View duplicate")}</button>}
         </div>
       )}
       {warnings.length > 0 && (
         <div className="flex items-center gap-1.5 flex-wrap text-amber-700">
-          <span>⚠ {warnings.map((w) => w.message).join(" · ")} (บันทึกได้)</span>
+          <span>⚠ {warnings.map((w) => w.message).join(" · ")} {t("(บันทึกได้)", "(can still save)")}</span>
           {onFix && fix && (
             <button type="button" onClick={(e) => { e.preventDefault(); onFix(fix); }}
-              className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 font-medium hover:bg-amber-100">เปลี่ยนเป็น <span className="font-mono">{fix}</span></button>
+              className="rounded border border-amber-300 bg-amber-50 px-1.5 py-0.5 font-medium hover:bg-amber-100">{t("เปลี่ยนเป็น", "Change to")} <span className="font-mono">{fix}</span></button>
           )}
         </div>
       )}

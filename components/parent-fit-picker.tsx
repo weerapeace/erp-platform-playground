@@ -7,35 +7,40 @@
  *                          บนเว็บต่อท้ายหัวข้อ "รายละเอียดสินค้า" เป็น "- ข้อความ"
  * ⚠️ ต่อสาย 2 ที่: app/master/parent-skus/page.tsx + MasterRecordDrawer ใน components/master-crud
  */
+import { useMemo } from "react";
 import { TickListField, type TickListConfig } from "@/components/tick-list-field";
+import { useT } from "@/components/i18n";
 
-export const FIT_CFG: TickListConfig = {
+type TFn = (th: string, en: string) => string;
+
+/** ป้ายตามภาษา — เรียกตอน render (ส่ง t จาก useT) เพื่อให้สลับภาษาได้ */
+export const FIT_CFG = (t: TFn): TickListConfig => ({
   catalog: "product_fit_items",
   field: "fits",
-  title: "ใส่อะไรได้บ้าง",
-  description: "ติ๊กของที่ใส่ได้ · ของที่มีขนาด เลือกขนาดได้ในแถวเดียวกัน",
+  title: t("ใส่อะไรได้บ้าง", "What fits inside"),
+  description: t("ติ๊กของที่ใส่ได้ · ของที่มีขนาด เลือกขนาดได้ในแถวเดียวกัน", "Tick items that fit · for items with sizes, pick the size on the same row"),
   withSizes: true,
   summary: "chips",
   columns: 2,
-  addPlaceholder: "เช่น ขวดน้ำ",
-  emptyHint: "ติ๊กของที่ใส่ในกระเป๋านี้ได้",
+  addPlaceholder: t("เช่น ขวดน้ำ", "e.g. water bottle"),
+  emptyHint: t("ติ๊กของที่ใส่ในกระเป๋านี้ได้", "Tick items that fit in this bag"),
   // ตุ๊กตา/ฟิกเกอร์ = คำนวณจาก "ช่องใส่ของ" เอง (lib/fit-check · components/compartments-editor) ไม่ต้องติ๊ก
   hide: (x) => x.kind === "doll",
-};
+});
 
-export const HIGHLIGHT_CFG: TickListConfig = {
+export const HIGHLIGHT_CFG = (t: TFn): TickListConfig => ({
   catalog: "product_highlight_items",
   field: "highlights",
-  title: "รายละเอียดเพิ่ม (ติ๊ก)",
-  description: "ติ๊กข้อที่ตรงกับสินค้านี้ · บนเว็บจะต่อท้ายรายละเอียดสินค้าเป็น \"- ข้อความ\"",
+  title: t("รายละเอียดเพิ่ม (ติ๊ก)", "Extra details (tick)"),
+  description: t("ติ๊กข้อที่ตรงกับสินค้านี้ · บนเว็บจะต่อท้ายรายละเอียดสินค้าเป็น \"- ข้อความ\"", "Tick the points that match this product · the website appends them to the product details as \"- text\""),
   summary: "lines",
   columns: 1,
-  addPlaceholder: "เช่น ผลิตในประเทศไทย",
-  emptyHint: "ติ๊กข้อที่ตรงกับสินค้านี้",
+  addPlaceholder: t("เช่น ผลิตในประเทศไทย", "e.g. Made in Thailand"),
+  emptyHint: t("ติ๊กข้อที่ตรงกับสินค้านี้", "Tick the points that match this product"),
   // ชนิด "ช่อง + ตัวเลข" ต้องใส่จำนวน → ใช้ปุ่ม "＋ แทรก" ที่ Description (components/detail-insert) ไม่ใช่ติ๊ก
   // 🌿 สไตล์ / ข้อความ Lifestyle = เลือกในแท็บ Lifestyle ของปุ่ม "＋ แทรก" (ไม่ใช่รายละเอียดติ๊ก)
   hide: (x) => x.kind === "slot" || x.kind === "style" || x.kind === "lifestyle",
-};
+});
 
 type FieldProps = {
   value: unknown;
@@ -47,9 +52,13 @@ type FieldProps = {
 };
 
 export function ParentFitField(p: FieldProps) {
-  return <TickListField cfg={FIT_CFG} {...p} />;
+  const t = useT();
+  const cfg = useMemo(() => FIT_CFG(t), [t]);
+  return <TickListField cfg={cfg} {...p} />;
 }
 
 export function ParentHighlightField(p: FieldProps) {
-  return <TickListField cfg={HIGHLIGHT_CFG} {...p} />;
+  const t = useT();
+  const cfg = useMemo(() => HIGHLIGHT_CFG(t), [t]);
+  return <TickListField cfg={cfg} {...p} />;
 }

@@ -16,6 +16,8 @@ import { useFileUploadAccess } from "@/components/upload-permission";
 import { AssetPicker } from "@/components/asset-picker";
 import { useUploadResize, resizeAndCap, fitOriginal } from "@/components/upload-resize";
 import { useToast } from "@/components/toast";
+import { useT } from "@/components/i18n";
+import { tr } from "@/lib/lang";
 import { usePhotoCapture, PhotoCaptureButtons } from "@/components/photo-capture";
 
 interface ImageInputProps {
@@ -31,6 +33,7 @@ interface ImageInputProps {
 export function ImageInput({
   value, onChange, folder = "uploads", required, disabled, hasError, compact,
 }: ImageInputProps) {
+  const t = useT();
   const toast = useToast();
   const [uploading, setUploading] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
@@ -48,7 +51,7 @@ export function ImageInput({
   // ขนาดรูปตอนอัป (จุด image_input · /master/storage-rules?tab=image) — ค่าเริ่ม = ไม่ย่อ (เหมือนเดิม)
   const rz = useUploadResize("image_input");
   const handleFile = async (orig: File) => {
-    if (uploadDisabled) { setErr(uploadDeniedMessage ?? "ไม่สามารถอัปโหลดไฟล์ได้"); return; }
+    if (uploadDisabled) { setErr(uploadDeniedMessage ?? tr("ไม่สามารถอัปโหลดไฟล์ได้", "Can't upload files")); return; }
     setErr(null);
     const d = (orig.type || "").startsWith("image/") ? await rz.resolve() : { kind: "original" as const };
     if (!d) return;
@@ -101,7 +104,7 @@ export function ImageInput({
     setErr(null);
     try {
       const clip = navigator.clipboard as Clipboard & { read?: () => Promise<ClipboardItems> };
-      if (!clip?.read) { setErr("เบราว์เซอร์นี้กดวางไม่ได้ — คลิกที่ช่องแล้วกด Ctrl+V แทน"); return; }
+      if (!clip?.read) { setErr(tr("เบราว์เซอร์นี้กดวางไม่ได้ — คลิกที่ช่องแล้วกด Ctrl+V แทน", "This browser can't paste via button — click the box and press Ctrl+V instead")); return; }
       const items = await clip.read();
       for (const it of items) {
         const type = it.types.find((t) => t.startsWith("image/"));
@@ -111,9 +114,9 @@ export function ImageInput({
           return;
         }
       }
-      setErr("ไม่พบรูปในคลิปบอร์ด — ลองพิมพ์หน้าจอ (PrtSc) ก่อน");
+      setErr(tr("ไม่พบรูปในคลิปบอร์ด — ลองพิมพ์หน้าจอ (PrtSc) ก่อน", "No image in clipboard — try a screenshot (PrtSc) first"));
     } catch {
-      setErr("อ่านคลิปบอร์ดไม่ได้ (ต้องอนุญาตสิทธิ์) — คลิกที่ช่องแล้วกด Ctrl+V แทน");
+      setErr(tr("อ่านคลิปบอร์ดไม่ได้ (ต้องอนุญาตสิทธิ์) — คลิกที่ช่องแล้วกด Ctrl+V แทน", "Can't read clipboard (permission needed) — click the box and press Ctrl+V instead"));
     }
   };
 
@@ -127,7 +130,7 @@ export function ImageInput({
         onDragOver={(e) => { if (!uploadDisabled && !uploading) { e.preventDefault(); setDragOver(true); } }}
         onDragLeave={() => setDragOver(false)}
         onDrop={onDrop}
-        title="ลากรูปมาวาง · คลิกเลือก · วาง (Ctrl+V)"
+        title={t("ลากรูปมาวาง · คลิกเลือก · วาง (Ctrl+V)", "Drag an image here · click to choose · paste (Ctrl+V)")}
         className={`relative w-10 h-10 rounded-md border-2 border-dashed flex items-center justify-center overflow-hidden cursor-pointer outline-none transition-colors ${
           dragOver ? "border-orange-400 bg-orange-50" : hasError ? "border-red-300" : "border-slate-200 hover:border-orange-300"
         } ${uploadDisabled ? "opacity-50" : ""}`}
@@ -140,7 +143,7 @@ export function ImageInput({
             <img src={previewUrl} alt="" className="w-full h-full object-cover" />
             {!disabled && (
               <button type="button" onClick={(e) => { e.stopPropagation(); onChange(null); }}
-                title="ลบรูป"
+                title={t("ลบรูป", "Remove image")}
                 className="absolute top-0 right-0 bg-white/85 text-red-600 text-[9px] leading-none w-3.5 h-3.5 rounded-bl flex items-center justify-center">✕</button>
             )}
           </>
@@ -181,7 +184,7 @@ export function ImageInput({
                   disabled={uploading || uploadDisabled}
                   className="px-2 py-1 text-xs bg-white border border-slate-200 rounded shadow hover:bg-slate-50 disabled:opacity-50"
                 >
-                  📷 เปลี่ยน
+                  {t("📷 เปลี่ยน", "📷 Change")}
                 </button>
                 <button
                   type="button"
@@ -189,7 +192,7 @@ export function ImageInput({
                   disabled={uploading || uploadDisabled}
                   className="px-2 py-1 text-xs bg-white border border-slate-200 rounded shadow hover:bg-slate-50 disabled:opacity-50"
                 >
-                  📋 วาง
+                  {t("📋 วาง", "📋 Paste")}
                 </button>
                 <button
                   type="button"
@@ -197,7 +200,7 @@ export function ImageInput({
                   disabled={uploading}
                   className="px-2 py-1 text-xs bg-white border border-slate-200 text-red-600 rounded shadow hover:bg-red-50 disabled:opacity-50"
                 >
-                  ✕ ลบ
+                  {t("✕ ลบ", "✕ Remove")}
                 </button>
               </div>
             )}
@@ -205,7 +208,7 @@ export function ImageInput({
         ) : cap.touch && !uploading ? (
           <div className="p-2.5 text-center">
             <PhotoCaptureButtons capture={cap} size="sm" />
-            {required && <span className="text-[11px] text-red-500">* จำเป็น</span>}
+            {required && <span className="text-[11px] text-red-500">{t("* จำเป็น", "* Required")}</span>}
           </div>
         ) : (
           // upload mode
@@ -221,10 +224,10 @@ export function ImageInput({
               <path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21" />
             </svg>
             <span className="text-xs">
-              {uploading ? "กำลังอัปโหลด..." : "คลิกเลือกรูป · ลากวาง · วาง (Ctrl+V)"}
+              {uploading ? t("กำลังอัปโหลด...", "Uploading...") : t("คลิกเลือกรูป · ลากวาง · วาง (Ctrl+V)", "Click to choose · drag & drop · paste (Ctrl+V)")}
               {required && <span className="text-red-500 ml-1">*</span>}
             </span>
-            <span className="text-[10px] text-slate-400">JPG / PNG / WebP · พิมพ์หน้าจอแล้ววางได้</span>
+            <span className="text-[10px] text-slate-400">{t("JPG / PNG / WebP · พิมพ์หน้าจอแล้ววางได้", "JPG / PNG / WebP · screenshots can be pasted")}</span>
           </button>
         )}
       </div>
@@ -233,9 +236,9 @@ export function ImageInput({
       {!disabled && (
         <div className="mt-1.5 flex items-center gap-2">
           <button type="button" onClick={pasteFromClipboard} disabled={uploading || uploadDisabled}
-            className="h-8 px-3 text-xs font-medium border border-blue-200 rounded-md text-blue-700 bg-blue-50 hover:bg-blue-100 disabled:opacity-50">📋 วางรูป (จากคลิปบอร์ด)</button>
+            className="h-8 px-3 text-xs font-medium border border-blue-200 rounded-md text-blue-700 bg-blue-50 hover:bg-blue-100 disabled:opacity-50">{t("📋 วางรูป (จากคลิปบอร์ด)", "📋 Paste image (from clipboard)")}</button>
           <button type="button" onClick={() => setPickerOpen(true)} disabled={uploading}
-            className="h-8 px-3 text-xs font-medium border border-indigo-200 rounded-md text-indigo-700 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50">📁 เลือกจากคลัง</button>
+            className="h-8 px-3 text-xs font-medium border border-indigo-200 rounded-md text-indigo-700 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50">{t("📁 เลือกจากคลัง", "📁 Choose from library")}</button>
           {rz.toggle}
         </div>
       )}
@@ -262,7 +265,7 @@ export function ImageInput({
 
       {/* เลือกรูปจากคลังไฟล์กลาง (ของกลาง) — ได้ทุกฟอร์มที่มีช่องรูป */}
       <AssetPicker open={pickerOpen} onClose={() => setPickerOpen(false)} typeFilter="image"
-        title="เลือกรูปจากคลังไฟล์กลาง"
+        title={t("เลือกรูปจากคลังไฟล์กลาง", "Choose an image from the file library")}
         onSelect={(assets) => { if (assets[0]) onChange(assets[0].r2_key); setPickerOpen(false); }} />
     </div>
   );

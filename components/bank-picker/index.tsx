@@ -15,6 +15,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { BankRegistryModal } from "./registry-modal";
+import { useT } from "@/components/i18n";
 
 export type BankOption = { id: string; name: string; code?: string | null; account_digits?: number | null };
 
@@ -46,7 +47,7 @@ export function useBanks(country = "TH"): BankOption[] {
 }
 
 export function BankPicker({
-  value, onChange, country = "TH", disabled, allowCreate = true, allowFreeText = false, placeholder = "เลือกธนาคาร / พิมพ์ค้นหา",
+  value, onChange, country = "TH", disabled, allowCreate = true, allowFreeText = false, placeholder: placeholderProp,
 }: {
   value: string;
   onChange: (name: string, digits: number) => void;
@@ -58,6 +59,8 @@ export function BankPicker({
   allowFreeText?: boolean;
   placeholder?: string;
 }) {
+  const t = useT();
+  const placeholder = placeholderProp ?? t("เลือกธนาคาร / พิมพ์ค้นหา", "Choose a bank / type to search");
   const [banks, setBanks] = useState<BankOption[]>(cache ?? []);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -135,13 +138,13 @@ export function BankPicker({
         body: JSON.stringify({ name, country }),
       });
       const j = await r.json();
-      if (!r.ok || j?.error) throw new Error(j?.error || "เพิ่มธนาคารไม่สำเร็จ");
+      if (!r.ok || j?.error) throw new Error(j?.error || t("เพิ่มธนาคารไม่สำเร็จ", "Couldn't add bank"));
       const row = j.data as BankOption;
       const next = [...banks.filter((b) => b.id !== row.id), row].sort((a, b) => a.name.localeCompare(b.name, "th"));
       cache = next; setBanks(next);
       pick(row);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "เพิ่มธนาคารไม่สำเร็จ");
+      setErr(e instanceof Error ? e.message : t("เพิ่มธนาคารไม่สำเร็จ", "Couldn't add bank"));
     } finally { setBusy(false); }
   };
 
@@ -159,7 +162,7 @@ export function BankPicker({
           <div className="border-b border-slate-100 p-2">
             <input
               autoFocus value={query} onChange={(e) => setQuery(e.target.value)}
-              placeholder="พิมพ์ชื่อธนาคาร เช่น กสิกร หรือ SCB"
+              placeholder={t("พิมพ์ชื่อธนาคาร เช่น กสิกร หรือ SCB", "Type a bank name, e.g. Kasikorn or SCB")}
               className="h-8 w-full rounded border border-slate-200 px-2 text-sm outline-none focus:border-slate-400"
             />
           </div>
@@ -174,7 +177,7 @@ export function BankPicker({
               </button>
             ))}
             {!filtered.length && !canCreate && !canFreeText && (
-              <div className="px-3 py-6 text-center text-xs text-slate-400">ไม่พบธนาคารที่ค้นหา</div>
+              <div className="px-3 py-6 text-center text-xs text-slate-400">{t("ไม่พบธนาคารที่ค้นหา", "No matching bank")}</div>
             )}
           </div>
           {canFreeText && (
@@ -182,7 +185,7 @@ export function BankPicker({
               type="button" onClick={useTyped}
               className="w-full border-t border-slate-100 bg-slate-50 px-3 py-2 text-left text-sm font-medium text-slate-700 hover:bg-slate-100"
             >
-              {`✏️ ใช้ชื่อ “${query.trim()}” ตามที่พิมพ์ (ไม่ใช่ธนาคาร — ไม่เพิ่มเข้าทะเบียน)`}
+              {t(`✏️ ใช้ชื่อ “${query.trim()}” ตามที่พิมพ์ (ไม่ใช่ธนาคาร — ไม่เพิ่มเข้าทะเบียน)`, `✏️ Use “${query.trim()}” as typed (not a bank — not added to the registry)`)}
             </button>
           )}
           {canCreate && (
@@ -190,7 +193,7 @@ export function BankPicker({
               type="button" onClick={() => void createBank()} disabled={busy}
               className="w-full border-t border-slate-100 bg-emerald-50 px-3 py-2 text-left text-sm font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-50"
             >
-              {busy ? "กำลังเพิ่ม…" : `➕ เพิ่ม “${query.trim()}” เข้าทะเบียนธนาคาร`}
+              {busy ? t("กำลังเพิ่ม…", "Adding…") : t(`➕ เพิ่ม “${query.trim()}” เข้าทะเบียนธนาคาร`, `➕ Add “${query.trim()}” to the bank registry`)}
             </button>
           )}
           {allowCreate && (
@@ -198,7 +201,7 @@ export function BankPicker({
               type="button" onClick={() => { setOpen(false); setManage(true); }}
               className="w-full border-t border-slate-100 px-3 py-1.5 text-left text-[11px] text-slate-400 hover:bg-slate-50 hover:text-slate-600"
             >
-              ⚙️ จัดการทะเบียนธนาคาร (แก้ชื่อ / ปิดใช้งาน)
+              {t("⚙️ จัดการทะเบียนธนาคาร (แก้ชื่อ / ปิดใช้งาน)", "⚙️ Manage bank registry (rename / deactivate)")}
             </button>
           )}
           {err && <div className="border-t border-rose-100 bg-rose-50 px-3 py-2 text-xs text-rose-700">{err}</div>}

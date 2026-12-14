@@ -17,6 +17,8 @@ import { canDeleteAttachment } from "@/lib/attachment-delete-perm";
 import { copyImageToClipboard, downloadImageAsJpg, canCopyImage } from "@/lib/image-clipboard";
 import { ImageThumbnail, printImageWindow } from "./thumbnail";
 import { useContextMenu, type ContextMenuItem } from "@/components/context-menu";
+import { useT } from "@/components/i18n";
+import { tr } from "@/lib/lang";
 // รูปย่อแยกไฟล์แล้ว (เบา) — export ต่อให้ที่เคย import จากที่นี่ใช้ได้เหมือนเดิม · ที่ใหม่ควร import จาก "@/components/image-manager/thumbnail"
 export { ImageThumbnail, printImageWindow };
 
@@ -27,6 +29,7 @@ export { ImageThumbnail, printImageWindow };
 
 // ปุ่มคัดลอกรูปลงคลิปบอร์ด (ของกลาง · ใช้ helper lib/image-clipboard) — โชว์ ✓ ชั่วครู่ · ซ่อนถ้าเบราว์เซอร์ไม่รองรับ
 function CopyImgBtn({ url, className }: { url: string; className?: string }) {
+  const t = useT();
   const [state, setState] = useState<"idle" | "ok" | "err">("idle");
   if (!canCopyImage()) return null;
   const onClick = async (e: React.MouseEvent) => {
@@ -35,14 +38,15 @@ function CopyImgBtn({ url, className }: { url: string; className?: string }) {
     setTimeout(() => setState("idle"), 1400);
   };
   return (
-    <button type="button" onClick={onClick} title="คัดลอกรูปลงคลิปบอร์ด (Ctrl+V วางได้)" className={className}>
-      {state === "ok" ? "✓ คัดลอกแล้ว" : state === "err" ? "✕ คัดลอกไม่ได้" : "📋 คัดลอก"}
+    <button type="button" onClick={onClick} title={t("คัดลอกรูปลงคลิปบอร์ด (Ctrl+V วางได้)", "Copy image to clipboard (paste with Ctrl+V)")} className={className}>
+      {state === "ok" ? t("✓ คัดลอกแล้ว", "✓ Copied") : state === "err" ? t("✕ คัดลอกไม่ได้", "✕ Copy failed") : t("📋 คัดลอก", "📋 Copy")}
     </button>
   );
 }
 
 // ปุ่มดาวน์โหลดรูปเป็น JPG (ของกลาง) — fallback เปิดแท็บใหม่ถ้า export ไม่ได้
 function DownloadJpgBtn({ url, filename, className }: { url: string; filename: string; className?: string }) {
+  const t = useT();
   const [busy, setBusy] = useState(false);
   const onClick = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -52,7 +56,7 @@ function DownloadJpgBtn({ url, filename, className }: { url: string; filename: s
     finally { setBusy(false); }
   };
   return (
-    <button type="button" onClick={onClick} disabled={busy} title="ดาวน์โหลดรูปเป็น JPG" className={className}>
+    <button type="button" onClick={onClick} disabled={busy} title={t("ดาวน์โหลดรูปเป็น JPG", "Download image as JPG")} className={className}>
       {busy ? "…" : "⬇ JPG"}
     </button>
   );
@@ -110,6 +114,7 @@ export function ImageManager({
   /** ป้ายเล็กมุมล่างซ้ายของรูป เช่น "จากคอมเมนต์" (null = ไม่มีป้าย) */
   itemBadge?: (a: Attachment) => string | null;
 }) {
+  const t = useT();
   const [items,   setItems]   = useState<Attachment[]>([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
@@ -185,12 +190,12 @@ export function ImageManager({
     if (resizeSpot && !resize) return;
     const notes: string[] = [];
     if (maxItems > 0 && items.length + incoming.length > maxItems) {
-      setError(`เพิ่มได้สูงสุด ${maxItems} รูป`);
+      setError(tr(`เพิ่มได้สูงสุด ${maxItems} รูป`, `Up to ${maxItems} images allowed`));
       return;
     }
     const wrongType = imageOnly ? incoming.find(file => !(file.type || "").startsWith("image/")) : null;
     if (wrongType) {
-      setError("รับเฉพาะไฟล์รูปภาพเท่านั้น");
+      setError(tr("รับเฉพาะไฟล์รูปภาพเท่านั้น", "Only image files are accepted"));
       return;
     }
     setUploading(true); setError(null);
@@ -200,7 +205,7 @@ export function ImageManager({
         try {
           await uploadGalleryFile(orig, { entityType, entityId, actor, imageOnly, maxItems, maxSizeBytes, resize: resize ?? undefined, onNote: (m) => notes.push(m) });
         } catch (e) {
-          const msg = e instanceof Error ? e.message : "อัปโหลดไม่สำเร็จ";
+          const msg = e instanceof Error ? e.message : tr("อัปโหลดไม่สำเร็จ", "Upload failed");
           if (msg.includes("ใหญ่เกิน")) { setError(msg); continue; }   // ไฟล์ใหญ่เกิน = ข้ามไฟล์นี้ (เหมือนเดิม)
           throw e;
         }
@@ -208,7 +213,7 @@ export function ImageManager({
       await fetchList();
       if (notes.length) setError(notes.join(" · "));
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "อัปโหลดไม่สำเร็จ");
+      setError(err instanceof Error ? err.message : tr("อัปโหลดไม่สำเร็จ", "Upload failed"));
     } finally { setUploading(false); }
   }, [entityType, entityId, actor, fetchList, imageOnly, items.length, maxItems, maxSizeBytes, maxSizeMb, resizeSpot, rz]);
 
@@ -238,7 +243,7 @@ export function ImageManager({
       }
       await fetchList();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "ลบไฟล์ไม่สำเร็จ");
+      setError(err instanceof Error ? err.message : tr("ลบไฟล์ไม่สำเร็จ", "Couldn't delete file"));
     }
   };
 
@@ -262,7 +267,7 @@ export function ImageManager({
         if (j.error) throw new Error(j.error);
       }
       await fetchList();
-    } catch (err) { setError(err instanceof Error ? err.message : "ล้างรูปไม่สำเร็จ"); }
+    } catch (err) { setError(err instanceof Error ? err.message : tr("ล้างรูปไม่สำเร็จ", "Couldn't clear images")); }
     finally { setClearing(false); }
   };
 
@@ -286,7 +291,7 @@ export function ImageManager({
   // แนบไฟล์เดิมจากคลังกลาง (ไม่อัปซ้ำ)
   const attachFromLibrary = async (assets: { id: string }[]) => {
     if (assets.length === 0) return;
-    if (maxItems > 0 && items.length + assets.length > maxItems) { setError(`เพิ่มได้สูงสุด ${maxItems} รูป`); return; }
+    if (maxItems > 0 && items.length + assets.length > maxItems) { setError(tr(`เพิ่มได้สูงสุด ${maxItems} รูป`, `Up to ${maxItems} images allowed`)); return; }
     setUploading(true); setError(null);
     try {
       const res = await apiFetch("/api/attachments/from-library", {
@@ -296,7 +301,7 @@ export function ImageManager({
       const j = await res.json();
       if (j.error) throw new Error(j.error);
       await fetchList();
-    } catch (err) { setError(err instanceof Error ? err.message : "แนบจากคลังไม่สำเร็จ"); }
+    } catch (err) { setError(err instanceof Error ? err.message : tr("แนบจากคลังไม่สำเร็จ", "Couldn't attach from library")); }
     finally { setUploading(false); }
   };
 
@@ -305,7 +310,7 @@ export function ImageManager({
   // รูปย่อ 1 ใบ (ใช้ทั้งกริดและแกลเลอรี) — pickable=true → กดเลือกมาโชว์ใหญ่ฝั่งขวา (โหมด gallery)
   const renderTile = (a: Attachment, pickable: boolean) => (
     <div key={a.id} {...(itemMenu ? ctxMenu.bind(() => menuFor(a), { title: a.file_name }) : {})} onClick={pickable ? () => { setSelectedId(a.id); if (isImage(a.content_type)) openLightbox(a.id); } : undefined}
-      title={pickable && isImage(a.content_type) ? "กดเพื่อดูเต็มจอ" : undefined}
+      title={pickable && isImage(a.content_type) ? t("กดเพื่อดูเต็มจอ", "Click to view full screen") : undefined}
       className={`relative group aspect-square rounded-lg overflow-hidden border bg-slate-50 ${pickable ? "cursor-pointer" : ""} ${pickable && selectedId === a.id ? "border-blue-500 ring-2 ring-blue-300" : "border-slate-200"}`}>
       {isImage(a.content_type) ? (
         // eslint-disable-next-line @next/next/no-img-element
@@ -317,7 +322,7 @@ export function ImageManager({
         </a>
       )}
       {a.is_primary && (
-        <span className="absolute top-1 left-1 text-[10px] bg-blue-600 text-white px-1.5 rounded-full">หลัก</span>
+        <span className="absolute top-1 left-1 text-[10px] bg-blue-600 text-white px-1.5 rounded-full">{t("หลัก", "Main")}</span>
       )}
       {itemBadge?.(a) && (
         <span className="absolute bottom-1 left-1 z-[1] max-w-[90%] truncate text-[10px] bg-amber-100 text-amber-800 px-1.5 rounded">{itemBadge(a)}</span>
@@ -331,11 +336,11 @@ export function ImageManager({
                 triggerClassName="h-7 w-7 flex items-center justify-center bg-white rounded-full text-xs hover:bg-blue-50 text-blue-600" />
             )}
             {!a.is_primary && (
-              <button onClick={() => setPrimary(a.id)} title="ตั้งเป็นรูปหลัก"
+              <button onClick={() => setPrimary(a.id)} title={t("ตั้งเป็นรูปหลัก", "Set as main image")}
                 className="h-7 w-7 flex items-center justify-center bg-white rounded-full text-xs hover:bg-blue-50">⭐</button>
             )}
             {canDelete && (
-              <button onClick={() => remove(a.id)} title="ลบ"
+              <button onClick={() => remove(a.id)} title={t("ลบ", "Delete")}
                 className="h-7 w-7 flex items-center justify-center bg-white rounded-full text-xs hover:bg-red-50 text-red-600">🗑</button>
             )}
           </div>
@@ -358,20 +363,20 @@ export function ImageManager({
       <input ref={fileRef} type="file" accept={imageOnly ? "image/*" : "image/*,application/pdf"} multiple className="hidden"
         onChange={e => { if (e.target.files?.length) upload(e.target.files); }} />
       {uploading ? (
-        <p className="text-sm text-blue-600">⏳ กำลังอัปโหลด...</p>
+        <p className="text-sm text-blue-600">{t("⏳ กำลังอัปโหลด...", "⏳ Uploading...")}</p>
       ) : atMaxItems ? (
-        <p className="text-sm text-slate-500">ครบ {maxItems} รูปแล้ว</p>
+        <p className="text-sm text-slate-500">{t(`ครบ ${maxItems} รูปแล้ว`, `Reached ${maxItems} images`)}</p>
       ) : (
         <>
           {imageOnly && (
             <div>
-              <p className={`${compact ? "text-xs" : "text-sm"} text-slate-600`}>{dragging ? "วางรูปที่นี่" : compact ? "ลาก/คลิก/Ctrl+V" : "ลากรูปมาวาง · คลิกเลือก · หรือกด Ctrl+V"}</p>
-              {!compact && <p className="text-xs text-slate-400 mt-0.5">รับเฉพาะรูปภาพ · ไม่เกิน {maxSizeMb}MB/รูป</p>}
+              <p className={`${compact ? "text-xs" : "text-sm"} text-slate-600`}>{dragging ? t("วางรูปที่นี่", "Drop images here") : compact ? t("ลาก/คลิก/Ctrl+V", "Drag/click/Ctrl+V") : t("ลากรูปมาวาง · คลิกเลือก · หรือกด Ctrl+V", "Drag images here · click to choose · or press Ctrl+V")}</p>
+              {!compact && <p className="text-xs text-slate-400 mt-0.5">{t(`รับเฉพาะรูปภาพ · ไม่เกิน ${maxSizeMb}MB/รูป`, `Images only · max ${maxSizeMb}MB each`)}</p>}
               {resizeSpot && <div className="mt-1">{rz.toggle}</div>}
             </div>
           )}
-          <p className={`${compact ? "text-xs" : "text-sm"} text-slate-600`}>{dragging ? "วางไฟล์ที่นี่" : compact ? "＋ ลาก/คลิก/Ctrl+V" : "ลากรูป/ไฟล์มาวาง · คลิกเลือก · หรือชี้ที่กล่องนี้แล้วกด Ctrl+V"}</p>
-          {!compact && <p className="text-xs text-slate-400 mt-0.5">รูปภาพ หรือ PDF · ไม่เกิน 10MB</p>}
+          <p className={`${compact ? "text-xs" : "text-sm"} text-slate-600`}>{dragging ? t("วางไฟล์ที่นี่", "Drop files here") : compact ? t("＋ ลาก/คลิก/Ctrl+V", "＋ Drag/click/Ctrl+V") : t("ลากรูป/ไฟล์มาวาง · คลิกเลือก · หรือชี้ที่กล่องนี้แล้วกด Ctrl+V", "Drag images/files here · click to choose · or hover this box and press Ctrl+V")}</p>
+          {!compact && <p className="text-xs text-slate-400 mt-0.5">{t("รูปภาพ หรือ PDF · ไม่เกิน 10MB", "Images or PDF · max 10MB")}</p>}
         </>
       )}
     </div>
@@ -398,7 +403,7 @@ export function ImageManager({
 
   const libraryBtn = !readonly && !atMaxItems && (
     <button type="button" onClick={() => setPickerOpen(true)} disabled={uploading}
-      className="mt-2 h-8 px-3 text-xs font-medium border border-indigo-200 rounded-md text-indigo-700 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50">📁 เลือกจากคลังไฟล์กลาง</button>
+      className="mt-2 h-8 px-3 text-xs font-medium border border-indigo-200 rounded-md text-indigo-700 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50">{t("📁 เลือกจากคลังไฟล์กลาง", "📁 Choose from file library")}</button>
   );
 
   return (
@@ -406,22 +411,22 @@ export function ImageManager({
       <div className="flex items-start justify-between gap-3 mb-2">
         <div>
           <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
-            {title ?? (imageOnly ? "รูปภาพ" : "รูปภาพ & ไฟล์แนบ")} {maxItems > 0 ? `(${items.length}/${maxItems})` : items.length > 0 ? `(${items.length})` : ""}
+            {title ?? (imageOnly ? t("รูปภาพ", "Images") : t("รูปภาพ & ไฟล์แนบ", "Images & attachments"))} {maxItems > 0 ? `(${items.length}/${maxItems})` : items.length > 0 ? `(${items.length})` : ""}
           </p>
           {description && <p className="mt-0.5 text-[11px] text-slate-400">{description}</p>}
         </div>
         <div className="flex items-center gap-2 shrink-0">
           {layout === "gallery" && canDelete && items.length > 0 && (
             <button type="button" onClick={() => setClearOpen(true)} disabled={clearing || uploading}
-              title="ลบรูปทั้งหมดออกจากสินค้านี้ (ลบไฟล์ออกจากคลัง/R2 ด้วย)"
+              title={t("ลบรูปทั้งหมดออกจากสินค้านี้ (ลบไฟล์ออกจากคลัง/R2 ด้วย)", "Remove all images from this product (also deletes files from the library/R2)")}
               className="h-7 px-2.5 text-[11px] border border-rose-200 text-rose-600 bg-rose-50 rounded-md hover:bg-rose-100 disabled:opacity-50 whitespace-nowrap flex items-center gap-1">
-              {clearing ? <span className="w-3 h-3 border-2 border-rose-300 border-t-rose-600 rounded-full animate-spin" /> : "🗑"} ล้างทั้งหมด</button>
+              {clearing ? <span className="w-3 h-3 border-2 border-rose-300 border-t-rose-600 rounded-full animate-spin" /> : "🗑"} {t("ล้างทั้งหมด", "Clear all")}</button>
           )}
-          {imageOnly && <span className="text-[11px] text-slate-400 whitespace-nowrap">ไม่เกิน {maxSizeMb}MB/รูป</span>}
+          {imageOnly && <span className="text-[11px] text-slate-400 whitespace-nowrap">{t(`ไม่เกิน ${maxSizeMb}MB/รูป`, `Max ${maxSizeMb}MB each`)}</span>}
         </div>
       </div>
       <div className="hidden">
-        <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">รูปภาพ & ไฟล์แนบ {items.length > 0 && `(${items.length})`}</p>
+        <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">{t("รูปภาพ & ไฟล์แนบ", "Images & attachments")} {items.length > 0 && `(${items.length})`}</p>
       </div>
 
       {error && <div className="mb-2 px-3 py-2 bg-red-50 border border-red-200 rounded-lg text-xs text-red-700">⚠️ {error}</div>}
@@ -441,22 +446,22 @@ export function ImageManager({
               isImage(selected.content_type) ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img src={withImageWidth(selected.public_url, 1024) ?? selected.public_url} alt={selected.file_name}
-                  onClick={() => openLightbox(selected.id)} title="กดเพื่อดูเต็มจอ"
+                  onClick={() => openLightbox(selected.id)} title={t("กดเพื่อดูเต็มจอ", "Click to view full screen")}
                   className="max-w-full max-h-[340px] object-contain cursor-zoom-in" />
               ) : (
                 <a href={selected.public_url} target="_blank" rel="noopener noreferrer" className="flex flex-col items-center gap-2 text-slate-500 hover:text-slate-700 py-6">
                   <span className="text-5xl">📄</span><span className="text-sm px-3 text-center break-all">{selected.file_name}</span>
-                  <span className="text-xs text-blue-600 underline">เปิดไฟล์</span>
+                  <span className="text-xs text-blue-600 underline">{t("เปิดไฟล์", "Open file")}</span>
                 </a>
               )
             ) : fallbackImageUrl ? (
               // ยังไม่มีรูปของตัวเอง → โชว์รูปตัวอย่าง (เช่น Parent ยืมรูปจาก SKU ลูก) แบบจาง + ป้ายบอก
               <div className="relative w-full h-full flex items-center justify-center">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={withImageWidth(fallbackImageUrl, 1024) ?? fallbackImageUrl} alt="ตัวอย่าง" className="max-w-full max-h-[340px] object-contain opacity-70" />
-                <span className="absolute bottom-1.5 left-1.5 text-[10px] px-1.5 py-0.5 rounded bg-slate-800/70 text-white">{fallbackLabel ?? "รูปตัวอย่าง"}</span>
+                <img src={withImageWidth(fallbackImageUrl, 1024) ?? fallbackImageUrl} alt={t("ตัวอย่าง", "Sample")} className="max-w-full max-h-[340px] object-contain opacity-70" />
+                <span className="absolute bottom-1.5 left-1.5 text-[10px] px-1.5 py-0.5 rounded bg-slate-800/70 text-white">{fallbackLabel ?? t("รูปตัวอย่าง", "Sample image")}</span>
               </div>
-            ) : <span className="text-sm text-slate-300 py-10">{readonly ? "ไม่มีรูป" : "ยังไม่มีรูป — ลากมาวางด้านล่าง"}</span>}
+            ) : <span className="text-sm text-slate-300 py-10">{readonly ? t("ไม่มีรูป", "No images") : t("ยังไม่มีรูป — ลากมาวางด้านล่าง", "No images yet — drag them in below")}</span>}
           </div>
           {items.length > 0 && (
             <div className="grid grid-cols-4 gap-1.5">
@@ -474,7 +479,7 @@ export function ImageManager({
             </div>
           )}
           {extrasRow}
-          {!readonly && items.length > 1 && <p className="text-[10px] text-slate-400 -mt-1">ลากรูปย่อยเพื่อจัดลำดับ · กด ⭐ ตั้งรูปหลัก</p>}
+          {!readonly && items.length > 1 && <p className="text-[10px] text-slate-400 -mt-1">{t("ลากรูปย่อยเพื่อจัดลำดับ · กด ⭐ ตั้งรูปหลัก", "Drag thumbnails to reorder · click ⭐ to set main image")}</p>}
           {renderUpload(false)}
           {libraryBtn}
         </div>
@@ -493,11 +498,11 @@ export function ImageManager({
       {!readonly && pickerSeen.current && (
         <AssetPicker open={pickerOpen} onClose={() => setPickerOpen(false)} multiple
           typeFilter={imageOnly ? "image" : undefined}
-          title="เลือกไฟล์จากคลังกลาง"
+          title={t("เลือกไฟล์จากคลังกลาง", "Choose files from library")}
           onSelect={(assets) => { setPickerOpen(false); void attachFromLibrary(assets); }} />
       )}
 
-      {readonly && items.length === 0 && <p className="text-sm text-slate-400 text-center py-3">ไม่มีไฟล์แนบ</p>}
+      {readonly && items.length === 0 && <p className="text-sm text-slate-400 text-center py-3">{t("ไม่มีไฟล์แนบ", "No attachments")}</p>}
 
       {/* Lightbox: ดูรูปเต็มจอ (กดรูปเล็ก/รูปใหญ่เพื่อขยาย) */}
       {mounted && lbImage && createPortal(
@@ -511,16 +516,16 @@ export function ImageManager({
             ) : null)}
             <CopyImgBtn url={lbImage.public_url} className="h-10 px-3 flex items-center justify-center gap-1 rounded-full bg-white/10 hover:bg-white/25 text-white text-sm whitespace-nowrap" />
             <DownloadJpgBtn url={lbImage.public_url} filename={lbImage.file_name} className="h-10 px-3 flex items-center justify-center gap-1 rounded-full bg-white/10 hover:bg-white/25 text-white text-sm whitespace-nowrap disabled:opacity-50" />
-            <button onClick={() => printImageWindow(withImageWidth(lbImage.public_url, 2000) ?? lbImage.public_url)} title="พิมพ์เฉพาะรูปนี้"
-              className="h-10 px-3 flex items-center justify-center gap-1 rounded-full bg-white/10 hover:bg-white/25 text-white text-sm whitespace-nowrap">🖨 พิมพ์</button>
-            <button onClick={() => setLightboxId(null)} title="ปิด (Esc)"
+            <button onClick={() => printImageWindow(withImageWidth(lbImage.public_url, 2000) ?? lbImage.public_url)} title={t("พิมพ์เฉพาะรูปนี้", "Print this image only")}
+              className="h-10 px-3 flex items-center justify-center gap-1 rounded-full bg-white/10 hover:bg-white/25 text-white text-sm whitespace-nowrap">{t("🖨 พิมพ์", "🖨 Print")}</button>
+            <button onClick={() => setLightboxId(null)} title={t("ปิด (Esc)", "Close (Esc)")}
               className="h-10 w-10 flex items-center justify-center rounded-full bg-white/10 hover:bg-white/25 text-white text-xl">✕</button>
           </div>
           {imageItems.length > 1 && (
             <>
-              <button onClick={(e) => { e.stopPropagation(); lbStep(-1); }} title="ก่อนหน้า (←)"
+              <button onClick={(e) => { e.stopPropagation(); lbStep(-1); }} title={t("ก่อนหน้า (←)", "Previous (←)")}
                 className="absolute left-3 top-1/2 -translate-y-1/2 h-12 w-12 flex items-center justify-center rounded-full bg-white/10 hover:bg-white/25 text-white text-2xl">‹</button>
-              <button onClick={(e) => { e.stopPropagation(); lbStep(1); }} title="ถัดไป (→)"
+              <button onClick={(e) => { e.stopPropagation(); lbStep(1); }} title={t("ถัดไป (→)", "Next (→)")}
                 className="absolute right-3 top-1/2 -translate-y-1/2 h-12 w-12 flex items-center justify-center rounded-full bg-white/10 hover:bg-white/25 text-white text-2xl">›</button>
               <span className="absolute bottom-4 left-1/2 -translate-x-1/2 text-white/80 text-xs bg-white/10 px-2.5 py-1 rounded-full">{lbIndex + 1} / {imageItems.length}</span>
             </>
@@ -536,8 +541,8 @@ export function ImageManager({
 
       {itemMenu && ctxMenu.element}
       <ConfirmDialog open={clearOpen} onClose={() => setClearOpen(false)} onConfirm={() => void clearAll()}
-        title="ล้างรูปทั้งหมด?" message={`ลบรูปทั้งหมด ${items.length} รูป ออกจากสินค้านี้ และลบไฟล์ออกจากคลัง/R2 ด้วย (กู้คืนได้ 30 วัน)`}
-        confirmText="ล้างทั้งหมด" variant="danger" />
+        title={t("ล้างรูปทั้งหมด?", "Clear all images?")} message={t(`ลบรูปทั้งหมด ${items.length} รูป ออกจากสินค้านี้ และลบไฟล์ออกจากคลัง/R2 ด้วย (กู้คืนได้ 30 วัน)`, `Remove all ${items.length} images from this product and delete the files from the library/R2 (recoverable for 30 days)`)}
+        confirmText={t("ล้างทั้งหมด", "Clear all")} variant="danger" />
     </div>
   );
 }

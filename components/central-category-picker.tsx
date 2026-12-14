@@ -15,6 +15,8 @@ import dynamic from "next/dynamic";
 import { apiFetch } from "@/lib/api";
 import { usePermission } from "@/components/auth";
 import { useToast } from "@/components/toast";
+import { useT } from "@/components/i18n";
+import { tr } from "@/lib/lang";
 
 // หน้าจับคู่หมวด (ของกลาง) — โหลดเฉพาะตอนเปิด popup กัน bundle หนัก
 const PlatformCategoryMapper = dynamic(() => import("@/components/platform-category-mapper").then((m) => m.PlatformCategoryMapper), { ssr: false });
@@ -52,7 +54,7 @@ export function InlineCentralCategoryPicker({
 }
 
 export function CentralCategoryPicker({
-  value, onChange, disabled, placeholder = "— เลือกหมวดกลาง —", className = "", showMap = true, webParentId = null, lang = "th",
+  value, onChange, disabled, placeholder: placeholderProp, className = "", showMap = true, webParentId = null, lang = "th",
 }: {
   /** ภาษาที่โชว์ (ป๊อปเพิ่ม Parent SKU ส่งตามปุ่มสลับภาษา) — ค่าเริ่ม ไทย */
   lang?: CatLang;
@@ -65,6 +67,8 @@ export function CentralCategoryPicker({
   /** Parent SKU id → โชว์กล่อง "🌐 หมวดบนเว็บ" ใต้ช่อง (null = ไม่โชว์ เช่น SKU / ตอนสร้างใหม่) */
   webParentId?: string | null;
 }) {
+  const t = useT();
+  const placeholder = placeholderProp ?? t("— เลือกหมวดกลาง —", "— Choose central category —");
   const [cats, setCats] = useState<Cat[]>([]);
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
@@ -90,7 +94,7 @@ export function CentralCategoryPicker({
   const putEn = async (id: string, v: string | null) => {
     const r = await apiFetch("/api/platform-central-categories", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, name_en: v }) });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok || j.error) throw new Error(j.error || "บันทึกไม่สำเร็จ");
+    if (!r.ok || j.error) throw new Error(j.error || tr("บันทึกไม่สำเร็จ", "Save failed"));
     setCats((p) => p.map((c) => (c.id === id ? { ...c, name_en: v } : c)));
   };
   const saveEn = async () => {
@@ -102,10 +106,10 @@ export function CentralCategoryPicker({
     if ((old ?? "") === (v ?? "")) return;
     try {
       await putEn(editEn.id, v);
-      toast.undo(lang === "en" ? "English name saved" : "บันทึกชื่ออังกฤษแล้ว", async () => {
-        try { await putEn(editEn.id, old); } catch (e) { toast.error(e instanceof Error ? e.message : "ย้อนกลับไม่สำเร็จ"); }
+      toast.undo(lang === "en" ? "English name saved" : tr("บันทึกชื่ออังกฤษแล้ว", "English name saved"), async () => {
+        try { await putEn(editEn.id, old); } catch (e) { toast.error(e instanceof Error ? e.message : tr("ย้อนกลับไม่สำเร็จ", "Undo failed")); }
       });
-    } catch (e) { toast.error(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ"); }
+    } catch (e) { toast.error(e instanceof Error ? e.message : tr("บันทึกไม่สำเร็จ", "Save failed")); }
   };
   const selected = cats.find((c) => c.id === value) ?? null;
   const qq = q.trim().toLowerCase();
@@ -121,7 +125,7 @@ export function CentralCategoryPicker({
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }),
       });
       const j = await res.json().catch(() => ({}));
-      if (!res.ok || j.error) throw new Error(j.error || "เพิ่มไม่สำเร็จ");
+      if (!res.ok || j.error) throw new Error(j.error || tr("เพิ่มไม่สำเร็จ", "Add failed"));
       const cat = j.data as Cat;
       setCats((c) => [...c, cat]);
       onChange(cat.id);
@@ -142,10 +146,10 @@ export function CentralCategoryPicker({
           <div className="p-1.5 border-b border-slate-100">
             <input autoFocus value={q} onChange={(e) => setQ(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter" && q.trim() && !exactExists) void addNew(); }}
-              placeholder="ค้นหา / พิมพ์ชื่อหมวดใหม่…" className="w-full h-8 px-2 text-sm border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-indigo-400" />
+              placeholder={t("ค้นหา / พิมพ์ชื่อหมวดใหม่…", "Search / type a new category name…")} className="w-full h-8 px-2 text-sm border border-slate-200 rounded focus:outline-none focus:ring-1 focus:ring-indigo-400" />
           </div>
           <div className="max-h-56 overflow-y-auto py-1">
-            {value && <button type="button" onClick={() => { onChange(null); setOpen(false); }} className="w-full text-left px-3 py-1.5 text-xs text-rose-500 hover:bg-rose-50">✕ ล้างการเลือก</button>}
+            {value && <button type="button" onClick={() => { onChange(null); setOpen(false); }} className="w-full text-left px-3 py-1.5 text-xs text-rose-500 hover:bg-rose-50">{t("✕ ล้างการเลือก", "✕ Clear selection")}</button>}
             {filtered.map((c) => {
               const main = lang === "en" ? c.name_en?.trim() || c.name : c.name;
               const sub = lang === "en" ? (c.name_en?.trim() ? c.name : "") : c.name_en?.trim() || "";
@@ -154,7 +158,7 @@ export function CentralCategoryPicker({
                   <input autoFocus value={editEn.v} onChange={(e) => setEditEn({ id: c.id, v: e.target.value })} placeholder="English name"
                     onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void saveEn(); } if (e.key === "Escape") setEditEn(null); }}
                     className="flex-1 min-w-0 h-7 px-2 text-sm border border-sky-300 rounded bg-sky-50/40" />
-                  <button type="button" onClick={() => void saveEn()} className="h-7 px-2 text-xs rounded bg-indigo-600 text-white">{lang === "en" ? "Save" : "บันทึก"}</button>
+                  <button type="button" onClick={() => void saveEn()} className="h-7 px-2 text-xs rounded bg-indigo-600 text-white">{lang === "en" ? "Save" : t("บันทึก", "Save")}</button>
                   <button type="button" onClick={() => setEditEn(null)} className="h-7 px-1.5 text-xs text-slate-500">✕</button>
                 </div>
               );
@@ -164,20 +168,20 @@ export function CentralCategoryPicker({
                     className={`flex-1 min-w-0 text-left px-3 py-1.5 text-sm ${c.id === value ? "text-indigo-600 font-medium" : "text-slate-700"}`}>
                     <span className="block truncate">{main}</span>
                     {sub ? <span className="block truncate text-[11px] text-slate-400 font-normal">{sub}</span>
-                      : lang !== "th" && <span className="block text-[11px] text-amber-600 font-normal">{lang === "en" ? "No English yet" : "ยังไม่มีชื่ออังกฤษ"}</span>}
+                      : lang !== "th" && <span className="block text-[11px] text-amber-600 font-normal">{lang === "en" ? "No English yet" : t("ยังไม่มีชื่ออังกฤษ", "No English yet")}</span>}
                   </button>
                   {canEditCat && (
-                    <button type="button" onClick={() => setEditEn({ id: c.id, v: c.name_en ?? "" })} title={lang === "en" ? "Edit English name" : "แก้ชื่ออังกฤษ"}
+                    <button type="button" onClick={() => setEditEn({ id: c.id, v: c.name_en ?? "" })} title={lang === "en" ? "Edit English name" : t("แก้ชื่ออังกฤษ", "Edit English name")}
                       className="shrink-0 px-2 text-xs text-slate-400 hover:text-indigo-600 sm:opacity-0 sm:group-hover:opacity-100">✎</button>
                   )}
                 </div>
               );
             })}
-            {filtered.length === 0 && !q.trim() && <div className="px-3 py-3 text-xs text-slate-400 text-center">ยังไม่มีหมวดกลาง — พิมพ์ชื่อเพื่อเพิ่ม</div>}
+            {filtered.length === 0 && !q.trim() && <div className="px-3 py-3 text-xs text-slate-400 text-center">{t("ยังไม่มีหมวดกลาง — พิมพ์ชื่อเพื่อเพิ่ม", "No central categories yet — type a name to add")}</div>}
             {q.trim() && !exactExists && (
               <button type="button" onClick={() => void addNew()} disabled={adding}
                 className="w-full text-left px-3 py-2 text-sm text-emerald-700 hover:bg-emerald-50 border-t border-slate-100 font-medium disabled:opacity-50">
-                {adding ? "กำลังเพิ่ม…" : `➕ เพิ่มหมวดใหม่ “${q.trim()}”`}
+                {adding ? t("กำลังเพิ่ม…", "Adding…") : t(`➕ เพิ่มหมวดใหม่ “${q.trim()}”`, `➕ Add new category “${q.trim()}”`)}
               </button>
             )}
           </div>
@@ -185,14 +189,14 @@ export function CentralCategoryPicker({
       )}
     </div>
     {showMap && (
-      <button type="button" onClick={() => setMapOpen(true)} title="จับคู่หมวด / นำเข้าหมวดของร้าน"
-        className="shrink-0 h-9 px-2.5 text-xs font-medium text-indigo-600 border border-indigo-200 rounded-lg hover:bg-indigo-50 whitespace-nowrap">🔗 จับคู่</button>
+      <button type="button" onClick={() => setMapOpen(true)} title={t("จับคู่หมวด / นำเข้าหมวดของร้าน", "Map categories / import shop categories")}
+        className="shrink-0 h-9 px-2.5 text-xs font-medium text-indigo-600 border border-indigo-200 rounded-lg hover:bg-indigo-50 whitespace-nowrap">{t("🔗 จับคู่", "🔗 Map")}</button>
     )}
     {mapOpen && typeof document !== "undefined" && createPortal(
       <div className="fixed inset-0 z-[200] bg-black/40 flex items-start justify-center p-3 sm:p-6 overflow-y-auto" onClick={() => { setMapOpen(false); load(); }}>
         <div className="bg-white rounded-xl shadow-2xl w-full max-w-6xl my-auto" onClick={(e) => e.stopPropagation()}>
           <div className="flex items-center justify-between px-5 py-3 border-b border-slate-100 sticky top-0 bg-white rounded-t-xl z-10">
-            <h3 className="text-base font-semibold text-slate-800">🗂️ จับคู่หมวดหมู่แพลตฟอร์ม</h3>
+            <h3 className="text-base font-semibold text-slate-800">{t("🗂️ จับคู่หมวดหมู่แพลตฟอร์ม", "🗂️ Map platform categories")}</h3>
             <button type="button" onClick={() => { setMapOpen(false); load(); }} className="text-slate-400 hover:text-slate-600 text-lg">✕</button>
           </div>
           <div className="max-h-[82vh] overflow-y-auto">

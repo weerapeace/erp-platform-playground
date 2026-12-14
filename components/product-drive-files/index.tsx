@@ -13,6 +13,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { apiFetch } from "@/lib/api";
 import { useToast } from "@/components/toast";
+import { useT } from "@/components/i18n";
+import { tr } from "@/lib/lang";
 import { Icon } from "@/components/icon";
 import { ConfirmDialog } from "@/components/modal";
 import { ImageLightbox } from "@/components/image-lightbox";
@@ -30,13 +32,15 @@ async function readJson(res: Response): Promise<{ data?: unknown; error?: string
   try { return t ? JSON.parse(t) : {}; } catch { return { error: t.slice(0, 120) || `HTTP ${res.status}` }; }
 }
 
-export function ProductDriveFiles({ entity, entityId, canEdit, actor, title = "ไฟล์แนบ" }: {
+export function ProductDriveFiles({ entity, entityId, canEdit, actor, title: titleProp }: {
   entity: ProductDriveEntity;
   entityId: string;
   canEdit: boolean;
   actor?: string;
   title?: string;
 }) {
+  const t = useT();
+  const title = titleProp ?? t("ไฟล์แนบ", "Attachments");
   const toast = useToast();
   const base = `/api/product-drive/${entity}/${entityId}`;
   const [loading, setLoading] = useState(true);
@@ -93,12 +97,12 @@ export function ProductDriveFiles({ entity, entityId, canEdit, actor, title = "�
       const j = await readJson(res);
       if (!res.ok || j.error) throw new Error(j.error || `HTTP ${res.status}`);
       const d = j.data as { linked: number; skipped: number; failed: string[] };
-      if (d.linked) toast.success(`แนบแล้ว ${d.linked} ไฟล์ (ทางลัดจากโฟลเดอร์กลาง)`);
-      if (d.skipped) toast.info(`${d.skipped} ไฟล์แนบไว้แล้ว — ข้าม`);
-      if (d.failed.length) toast.error(`แนบไม่ได้: ${d.failed.join(", ")}`);
+      if (d.linked) toast.success(tr(`แนบแล้ว ${d.linked} ไฟล์ (ทางลัดจากโฟลเดอร์กลาง)`, `Attached ${d.linked} file(s) (shortcuts from the central folder)`));
+      if (d.skipped) toast.info(tr(`${d.skipped} ไฟล์แนบไว้แล้ว — ข้าม`, `${d.skipped} file(s) already attached — skipped`));
+      if (d.failed.length) toast.error(tr(`แนบไม่ได้: ${d.failed.join(", ")}`, `Couldn't attach: ${d.failed.join(", ")}`));
       setPickOpen(false);
       await load();
-    } catch (e) { toast.error(`แนบไม่สำเร็จ: ${(e as Error).message}`); }
+    } catch (e) { toast.error(tr(`แนบไม่สำเร็จ: ${(e as Error).message}`, `Attach failed: ${(e as Error).message}`)); }
     finally { setLinking(false); }
   };
 
@@ -110,8 +114,8 @@ export function ProductDriveFiles({ entity, entityId, canEdit, actor, title = "�
       const j = await readJson(res);
       if (!res.ok || j.error) throw new Error(j.error || `HTTP ${res.status}`);
       setFiles((cur) => cur.filter((x) => x.id !== f.id));
-      toast.success(f.mimeType === SHORTCUT ? "เอาทางลัดออกแล้ว (ไฟล์กลางยังอยู่)" : "ย้ายไฟล์ลงถังขยะ Drive แล้ว (กู้คืนได้)");
-    } catch (e) { toast.error(`เอาออกไม่สำเร็จ: ${(e as Error).message}`); }
+      toast.success(f.mimeType === SHORTCUT ? tr("เอาทางลัดออกแล้ว (ไฟล์กลางยังอยู่)", "Shortcut removed (the central file is kept)") : tr("ย้ายไฟล์ลงถังขยะ Drive แล้ว (กู้คืนได้)", "File moved to Drive trash (recoverable)"));
+    } catch (e) { toast.error(tr(`เอาออกไม่สำเร็จ: ${(e as Error).message}`, `Remove failed: ${(e as Error).message}`)); }
   };
 
   const previewable = useMemo(() => files.filter((f) => f.hasThumbnail !== false || f.shortcutTargetId), [files]);
@@ -122,27 +126,27 @@ export function ProductDriveFiles({ entity, entityId, canEdit, actor, title = "�
   }
 
   const badge = (f: DriveFile) => f.mimeType === SHORTCUT
-    ? <span className="rounded bg-indigo-50 px-1.5 text-indigo-700">ลิงก์จากโฟลเดอร์กลาง</span>
-    : <span className="rounded bg-slate-100 px-1.5 text-slate-600">อัปเอง</span>;
+    ? <span className="rounded bg-indigo-50 px-1.5 text-indigo-700">{t("ลิงก์จากโฟลเดอร์กลาง", "Linked from central folder")}</span>
+    : <span className="rounded bg-slate-100 px-1.5 text-slate-600">{t("อัปเอง", "Uploaded")}</span>;
 
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <p className="text-[13px] font-medium text-slate-700"><Icon name="folder" /> {title}</p>
-          <p className="text-[11px] text-slate-400">เก็บใน Google Drive · ไฟล์ใหญ่ได้ถึง 5GB</p>
+          <p className="text-[11px] text-slate-400">{t("เก็บใน Google Drive · ไฟล์ใหญ่ได้ถึง 5GB", "Stored in Google Drive · files up to 5GB")}</p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           {canEdit && (
             <button type="button" onClick={() => setPickOpen(true)}
               className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs text-indigo-700 hover:bg-indigo-100">
-              <Icon name="folders" /> เลือกจากโฟลเดอร์กลาง
+              <Icon name="folders" /> {t("เลือกจากโฟลเดอร์กลาง", "Choose from central folder")}
             </button>
           )}
           {folderUrl && (
             <a href={folderUrl} target="_blank" rel="noreferrer"
               className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-600 hover:bg-slate-50">
-              <Icon name="open" /> เปิดโฟลเดอร์
+              <Icon name="open" /> {t("เปิดโฟลเดอร์", "Open folder")}
             </a>
           )}
         </div>
@@ -155,10 +159,10 @@ export function ProductDriveFiles({ entity, entityId, canEdit, actor, title = "�
         canUpload={canEdit}
         startUpload={startUpload}
         onUploaded={() => void load()}
-        hint="หรือลากมาวาง · ไฟล์ใหญ่ได้ถึง 5GB · ขึ้นโฟลเดอร์ของสินค้านี้ใน Drive"
+        hint={t("หรือลากมาวาง · ไฟล์ใหญ่ได้ถึง 5GB · ขึ้นโฟลเดอร์ของสินค้านี้ใน Drive", "or drag & drop · files up to 5GB · goes to this product's Drive folder")}
         list={
-          <DriveFolderFiles files={files} loading={loading} thumbs title="ใน Drive"
-            emptyText="ยังไม่มีไฟล์ — แนบไฟล์แรกหรือเลือกจากโฟลเดอร์กลาง แล้วระบบสร้างโฟลเดอร์ใน Drive ให้"
+          <DriveFolderFiles files={files} loading={loading} thumbs title={t("ใน Drive", "In Drive")}
+            emptyText={t("ยังไม่มีไฟล์ — แนบไฟล์แรกหรือเลือกจากโฟลเดอร์กลาง แล้วระบบสร้างโฟลเดอร์ใน Drive ให้", "No files yet — attach the first file or choose from the central folder, and a Drive folder will be created")}
             badge={badge}
             onPreview={(f) => { const i = previewable.findIndex((x) => x.id === f.id); if (i >= 0) setLightbox(i); }}
             onRemove={canEdit ? setDelTarget : undefined} />
@@ -172,12 +176,12 @@ export function ProductDriveFiles({ entity, entityId, canEdit, actor, title = "�
           <div key={sh.id} className="rounded-lg border border-slate-200 bg-slate-50/50 p-2">
             <div className="mb-1 flex flex-wrap items-center gap-1.5 text-[12px] text-slate-600">
               <Icon value="i:link" className="text-slate-400" />
-              <span className="min-w-0 truncate">จากใบงานออกแบบ <b className="font-medium">{sh.code}</b> {sh.name}</span>
+              <span className="min-w-0 truncate">{t("จากใบงานออกแบบ", "From design sheet")} <b className="font-medium">{sh.code}</b> {sh.name}</span>
               <span className="flex-1" />
-              <a href={`/master/design-dashboard/sheet/${sh.id}`} target="_blank" rel="noreferrer" className="text-[11px] text-blue-600 hover:underline">เปิดใบงาน</a>
-              <a href={sh.folder_url} target="_blank" rel="noreferrer" className="text-[11px] text-slate-500 hover:underline">เปิดโฟลเดอร์</a>
+              <a href={`/master/design-dashboard/sheet/${sh.id}`} target="_blank" rel="noreferrer" className="text-[11px] text-blue-600 hover:underline">{t("เปิดใบงาน", "Open sheet")}</a>
+              <a href={sh.folder_url} target="_blank" rel="noreferrer" className="text-[11px] text-slate-500 hover:underline">{t("เปิดโฟลเดอร์", "Open folder")}</a>
             </div>
-            <DriveFolderFiles files={sh.files} loading={false} thumbs title={`${sh.files.length} ไฟล์ · ดูอย่างเดียว อัปเพิ่มที่ใบงาน`}
+            <DriveFolderFiles files={sh.files} loading={false} thumbs title={t(`${sh.files.length} ไฟล์ · ดูอย่างเดียว อัปเพิ่มที่ใบงาน`, `${sh.files.length} file(s) · view only, upload more on the sheet`)}
               onPreview={(f) => { const i = pv.findIndex((x) => x.id === f.id); if (i >= 0) setSheetBox({ images: pv, index: i }); }} />
           </div>
         );
@@ -186,7 +190,7 @@ export function ProductDriveFiles({ entity, entityId, canEdit, actor, title = "�
 
       {/* ไฟล์เดิมก่อนย้ายมา Drive — เปิด/ลบได้ ไม่รับอัปเพิ่ม · ไม่มี = ไม่โชว์ */}
       <RecordFilesField entityType={entity} entityId={entityId} actor={actor} readonly={!canEdit} noUpload hideWhenEmpty
-        title="ไฟล์เดิม (เก็บที่เดิม ก่อนย้ายมา Drive)" />
+        title={t("ไฟล์เดิม (เก็บที่เดิม ก่อนย้ายมา Drive)", "Legacy files (stored before moving to Drive)")} />
 
       <DriveFilePicker open={pickOpen} onClose={() => setPickOpen(false)} brandId={brandId} busy={linking} onPick={onPick} />
 
@@ -199,11 +203,11 @@ export function ProductDriveFiles({ entity, entityId, canEdit, actor, title = "�
       )}
 
       {delTarget && (
-        <ConfirmDialog open variant="danger" title="เอาไฟล์ออก?"
-          confirmText={delTarget.mimeType === SHORTCUT ? "เอาทางลัดออก" : "ย้ายลงถังขยะ"}
+        <ConfirmDialog open variant="danger" title={t("เอาไฟล์ออก?", "Remove file?")}
+          confirmText={delTarget.mimeType === SHORTCUT ? t("เอาทางลัดออก", "Remove shortcut") : t("ย้ายลงถังขยะ", "Move to trash")}
           message={delTarget.mimeType === SHORTCUT
-            ? `เอาทางลัด "${delTarget.name}" ออกจากสินค้านี้ — ไฟล์จริงในโฟลเดอร์กลางยังอยู่ ไม่ถูกลบ`
-            : `ย้าย "${delTarget.name}" ลงถังขยะของ Google Drive (กู้คืนได้จากถังขยะ Drive)`}
+            ? t(`เอาทางลัด "${delTarget.name}" ออกจากสินค้านี้ — ไฟล์จริงในโฟลเดอร์กลางยังอยู่ ไม่ถูกลบ`, `Remove the shortcut "${delTarget.name}" from this product — the real file in the central folder is kept`)
+            : t(`ย้าย "${delTarget.name}" ลงถังขยะของ Google Drive (กู้คืนได้จากถังขยะ Drive)`, `Move "${delTarget.name}" to Google Drive trash (recoverable from Drive trash)`)}
           onConfirm={doRemove} onClose={() => setDelTarget(null)} />
       )}
     </div>

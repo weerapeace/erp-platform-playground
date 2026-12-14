@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from "react";
 import { formatDate, dateShortcuts } from "@/lib/date";
+import { useT } from "@/components/i18n";
 
 // ============================================================
 // DateInput กลาง — ช่องกรอกวันที่ที่ "โชว์ DD/MM/YYYY เสมอ"
@@ -37,6 +38,7 @@ export function DateInput({
   /** แถบปุ่มลัดวันที่ตอนคลิกช่อง (ค่าเริ่ม true) */
   quick?: boolean;
 }) {
+  const t = useT();
   const [text, setText] = useState(() => formatDate(value));
   const [focused, setFocused] = useState(false);
   const nativeRef = useRef<HTMLInputElement>(null);
@@ -66,7 +68,7 @@ export function DateInput({
         inputMode="numeric"
         disabled={disabled}
         value={text}
-        placeholder={placeholder ?? "วว/ดด/ปปปป"}
+        placeholder={placeholder ?? t("วว/ดด/ปปปป", "dd/mm/yyyy")}
         onChange={(e) => commit(e.target.value)}
         onFocus={() => setFocused(true)}
         onBlur={() => { setFocused(false); setText(formatDate(value)); }}  // normalize กลับเป็นรูปแบบมาตรฐาน
@@ -78,13 +80,13 @@ export function DateInput({
         disabled={disabled}
         onClick={openNativePicker}
         tabIndex={-1}
-        aria-label="เปิดปฏิทิน"
+        aria-label={t("เปิดปฏิทิน", "Open calendar")}
         className="absolute right-1 top-1/2 -translate-y-1/2 h-7 w-7 flex items-center justify-center text-slate-400 hover:text-blue-600 disabled:opacity-40"
       >
         📅
       </button>
       {quick && focused && !disabled && (
-        <div className="absolute left-0 top-full z-30 mt-1 flex flex-wrap gap-1 rounded-lg border border-slate-200 bg-white p-1 shadow-lg" role="group" aria-label="ปุ่มลัดวันที่">
+        <div className="absolute left-0 top-full z-30 mt-1 flex flex-wrap gap-1 rounded-lg border border-slate-200 bg-white p-1 shadow-lg" role="group" aria-label={t("ปุ่มลัดวันที่", "Date shortcuts")}>
           {dateShortcuts().map((q) => (
             <button key={q.key} type="button" tabIndex={-1}
               // mousedown + preventDefault = ช่องไม่หลุดโฟกัสก่อนคลิกติด

@@ -22,6 +22,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { evalExpression, looksLikeFormula } from "@/lib/calc-expression";
+import { useT } from "@/components/i18n";
 
 /** ตัดให้เหลือเฉพาะรูปแบบตัวเลขที่บันทึกได้: เครื่องหมายลบนำหน้า + ตัวเลข + จุดทศนิยมตัวเดียว */
 export function sanitizeNumeric(raw: string): string {
@@ -74,6 +75,7 @@ export function MoneyInput({
   const caretRef = useRef<number | null>(null);
   /** ค่าดิบที่เราส่งออกไปล่าสุด — ใช้แยก "เสียงสะท้อนของการพิมพ์เอง" ออกจาก "ค่าที่ตั้งมาจากข้างนอก" */
   const lastEmitRef = useRef<string>(value == null ? "" : String(value));
+  const t = useT();
   const [text, setText] = useState(() => groupThousands(value == null ? "" : String(value)));
 
   // ค่าจากภายนอกเปลี่ยน (โหลดข้อมูล / สลับ record / รีเซ็ตฟอร์ม / วางข้อมูลลงตาราง) → sync เข้าช่อง
@@ -144,7 +146,7 @@ export function MoneyInput({
     <input
       ref={ref}
       id={id}
-      title={isFormula ? (preview == null ? "สูตรยังไม่ครบ" : `= ${groupThousands(String(preview))} (กด Enter)`) : title}
+      title={isFormula ? (preview == null ? t("สูตรยังไม่ครบ", "Formula incomplete") : t(`= ${groupThousands(String(preview))} (กด Enter)`, `= ${groupThousands(String(preview))} (press Enter)`)) : title}
       autoFocus={autoFocus}
       type="text"
       inputMode="decimal"

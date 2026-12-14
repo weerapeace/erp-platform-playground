@@ -17,6 +17,7 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { createPortal } from "react-dom";
 import dynamic from "next/dynamic";
 import { apiFetch } from "@/lib/api";
+import { useT } from "@/components/i18n";
 import { buildRelationFilter, type RelationConfig } from "@/lib/relation";
 import type { PickerOption } from "@/app/api/admin/picker/route";
 
@@ -55,9 +56,11 @@ interface RelationPickerProps {
 }
 
 export function RelationPicker({
-  value, onChange, config, placeholder = "— เลือก —", disabled, required, hasError,
+  value, onChange, config, placeholder: placeholderProp, disabled, required, hasError,
   siblingValues = {}, pinnedOptions = [],
 }: RelationPickerProps) {
+  const t = useT();
+  const placeholder = placeholderProp ?? t("— เลือก —", "— Select —");
   const [open,    setOpen]    = useState(false);
   const [search,  setSearch]  = useState("");
   const [options, setOptions] = useState<PickerOption[]>([]);
@@ -274,7 +277,7 @@ export function RelationPicker({
   // R3: ถ้า dependent + พ่อยังไม่เลือก → ปิดการใช้งาน + บอกให้เลือกพ่อก่อน
   const blockedDisabled = disabled || isBlocked;
   const blockedHint = isBlocked && config.depends_on
-    ? `เลือก ${config.depends_on.parent_field.replace(/_id$/, "")} ก่อน`
+    ? t(`เลือก ${config.depends_on.parent_field.replace(/_id$/, "")} ก่อน`, `Select ${config.depends_on.parent_field.replace(/_id$/, "")} first`)
     : null;
 
   // เนื้อหา dropdown (search + รายการ) ใช้ร่วมทั้งมือถือ(เต็มจอ) และ desktop
@@ -282,7 +285,7 @@ export function RelationPicker({
     <>
       {/* search */}
       <div className="p-2 border-b border-slate-100 flex-shrink-0">
-        <input ref={inputRef} type="text" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="ค้นหา..."
+        <input ref={inputRef} type="text" value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t("ค้นหา...", "Search...")}
           className="w-full h-11 sm:h-8 px-3 sm:px-2 text-base sm:text-sm border border-slate-200 rounded-lg sm:rounded outline-none focus:border-orange-400" />
       </div>
       {/* options */}
@@ -295,25 +298,25 @@ export function RelationPicker({
           </button>
         ))}
         {loading ? (
-          <div className="px-3 py-4 text-xs text-slate-400 text-center">กำลังโหลด...</div>
+          <div className="px-3 py-4 text-xs text-slate-400 text-center">{t("กำลังโหลด...", "Loading...")}</div>
         ) : (
           <>
             {value && (
-              <button type="button" onClick={() => select(null)} className="w-full px-3 py-2 text-left text-xs text-red-600 hover:bg-red-50 border-b border-slate-100">✕ ล้างค่า</button>
+              <button type="button" onClick={() => select(null)} className="w-full px-3 py-2 text-left text-xs text-red-600 hover:bg-red-50 border-b border-slate-100">{t("✕ ล้างค่า", "✕ Clear")}</button>
             )}
-            {options.length === 0 && !canCreate && (<div className="px-3 py-4 text-xs text-slate-400 text-center">ไม่พบ</div>)}
+            {options.length === 0 && !canCreate && (<div className="px-3 py-4 text-xs text-slate-400 text-center">{t("ไม่พบ", "No results")}</div>)}
             {options.map((opt) => (
               <div key={opt.id} className={`flex items-stretch ${value === opt.id ? "bg-orange-50" : ""}`}>
                 <button type="button" onClick={() => select(opt)}
                   className={`flex-1 min-w-0 px-3 py-2 text-left text-sm hover:bg-orange-50 ${value === opt.id ? "font-medium" : ""} ${opt.active === false ? "opacity-50" : ""}`}>
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-slate-800 truncate">{opt.label}</span>
-                    {opt.active === false && (<span className="text-[10px] text-slate-400 flex-shrink-0">ปิดอยู่</span>)}
+                    {opt.active === false && (<span className="text-[10px] text-slate-400 flex-shrink-0">{t("ปิดอยู่", "Inactive")}</span>)}
                   </div>
                   {opt.secondary && (<div className="text-xs text-slate-500 truncate">{opt.secondary}</div>)}
                 </button>
                 {config.target_module_key && (
-                  <button type="button" title="แก้ไข" onClick={(e) => { e.stopPropagation(); setOpen(false); setShowEdit(opt.id); }}
+                  <button type="button" title={t("แก้ไข", "Edit")} onClick={(e) => { e.stopPropagation(); setOpen(false); setShowEdit(opt.id); }}
                     className="flex-shrink-0 px-3 flex items-center text-slate-400 hover:text-blue-600 hover:bg-blue-50">✎</button>
                 )}
               </div>
@@ -323,7 +326,7 @@ export function RelationPicker({
                 <button type="button" onClick={() => { if (config.target_module_key) { setOpen(false); setShowCreate(search.trim()); } else void quickCreate(search); }}
                   disabled={creating} className="w-full px-3 py-2.5 text-left text-sm text-emerald-700 hover:bg-emerald-50 disabled:opacity-50 flex items-center gap-2">
                   <span className="text-base">＋</span>
-                  <span>{creating ? "กำลังสร้าง..." : <>สร้างใหม่: <strong>&ldquo;{search.trim()}&rdquo;</strong></>}</span>
+                  <span>{creating ? t("กำลังสร้าง...", "Creating...") : <>{t("สร้างใหม่:", "Create new:")} <strong>&ldquo;{search.trim()}&rdquo;</strong></>}</span>
                 </button>
                 {createErr && (<div className="px-3 py-1.5 text-[11px] text-red-600 bg-red-50 border-t border-red-100">⚠ {createErr}</div>)}
               </div>
@@ -336,7 +339,7 @@ export function RelationPicker({
         <div className="flex-shrink-0 border-t border-slate-100 bg-white p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
           <button type="button" onClick={() => { setOpen(false); setShowCreate(search.trim() || ""); }}
             className="w-full h-11 sm:h-9 rounded-lg bg-emerald-600 text-white text-sm font-medium flex items-center justify-center gap-1.5 hover:bg-emerald-700">
-            <span className="text-base">＋</span> เพิ่มใหม่
+            <span className="text-base">＋</span> {t("เพิ่มใหม่", "Add new")}
           </button>
         </div>
       )}
@@ -370,7 +373,7 @@ export function RelationPicker({
         </svg>
       </button>
       {imgKey && (
-        <a href={`/api/r2-image?key=${encodeURIComponent(imgKey)}`} target="_blank" rel="noreferrer" title="ดูรูปเต็ม"
+        <a href={`/api/r2-image?key=${encodeURIComponent(imgKey)}`} target="_blank" rel="noreferrer" title={t("ดูรูปเต็ม", "View full image")}
           className="mt-1.5 inline-block rounded-md border border-slate-200 bg-white p-0.5 hover:border-blue-300">
           <img src={`/api/r2-image?key=${encodeURIComponent(imgKey)}&w=240`} alt="" className="h-20 w-auto max-w-[10rem] object-contain rounded" loading="lazy" />
         </a>
@@ -382,7 +385,7 @@ export function RelationPicker({
             <div className="fixed inset-0 z-[9999] bg-black/50 flex flex-col" onClick={() => setOpen(false)}>
               <div className="bg-white flex flex-col h-full w-full" onClick={(e) => e.stopPropagation()}>
                 <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100 flex-shrink-0">
-                  <span className="font-semibold text-slate-800">เลือกรายการ</span>
+                  <span className="font-semibold text-slate-800">{t("เลือกรายการ", "Select an item")}</span>
                   <button type="button" onClick={() => setOpen(false)} className="w-9 h-9 rounded-full text-slate-500 hover:bg-slate-100 text-2xl leading-none">×</button>
                 </div>
                 {panelBody}
@@ -414,7 +417,7 @@ export function RelationPicker({
       {showCreate !== null && config.target_module_key && (
         <RecordFormModal
           moduleKey={config.target_module_key}
-          title="เพิ่มรายการใหม่"
+          title={t("เพิ่มรายการใหม่", "Add new item")}
           presetLabelField={config.target_label_field}
           presetValue={showCreate}
           onClose={() => setShowCreate(null)}
@@ -426,7 +429,7 @@ export function RelationPicker({
       {showEdit !== null && config.target_module_key && (
         <RecordFormModal
           moduleKey={config.target_module_key}
-          title="แก้ไขข้อมูล"
+          title={t("แก้ไขข้อมูล", "Edit record")}
           editId={showEdit}
           onClose={() => setShowEdit(null)}
           onSaved={(id, label) => {
