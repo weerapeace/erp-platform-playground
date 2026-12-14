@@ -423,7 +423,7 @@ export async function savePlanRule(id: string | null, body: Partial<PlanRule> & 
 export async function deletePlanRule(id: string): Promise<void> {
   await jsonOrThrow(await apiFetch(`/api/marketing/content-plan/recurring/${id}`, { method: "DELETE" }));
 }
-export async function planOccurrenceAction(recurring_id: string, campaign_date: string, action: "create_task" | "skip" | "reset"): Promise<{ task_id?: string; task_no?: string | null; removed_task?: string | null }> {
+export async function planOccurrenceAction(recurring_id: string, campaign_date: string, action: "create_task" | "skip" | "reset" | "make_real"): Promise<{ task_id?: string; task_no?: string | null; removed_task?: string | null; content_id?: string }> {
   const j = await jsonOrThrow(await apiFetch("/api/marketing/content-plan/recurring/occurrence", { method: "POST", body: JSON.stringify({ recurring_id, campaign_date, action }) }));
   return (j.data ?? {}) as { task_id?: string; task_no?: string | null; removed_task?: string | null };
 }

@@ -63,3 +63,31 @@ describe("trend cleaners", () => {
     expect(cleanTrendRefs("x")).toEqual([]);
   });
 });
+
+describe("campaignDatesFor — daily/weekly/biweekly/every N days (2026-12-14)", () => {
+  it("daily", () => {
+    expect(campaignDatesFor({ rule_kind: "daily", day_of_month: null }, "2026-12-30", "2027-01-02")).toEqual(["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"]);
+  });
+  it("weekly on Monday (1)", () => {
+    expect(campaignDatesFor({ rule_kind: "weekly", day_of_month: null, weekday: 1 }, "2026-12-01", "2026-12-31")).toEqual(["2026-12-07", "2026-12-14", "2026-12-21", "2026-12-28"]);
+  });
+  it("biweekly anchored on start_date", () => {
+    expect(campaignDatesFor({ rule_kind: "biweekly", day_of_month: null, weekday: 1, start_date: "2026-12-07" }, "2026-12-01", "2027-01-10")).toEqual(["2026-12-07", "2026-12-21", "2027-01-04"]);
+    // same rule, different window → same dates (not shifting)
+    expect(campaignDatesFor({ rule_kind: "biweekly", day_of_month: null, weekday: 1, start_date: "2026-12-07" }, "2026-12-15", "2026-12-31")).toEqual(["2026-12-21"]);
+  });
+  it("every 3 days from start", () => {
+    expect(campaignDatesFor({ rule_kind: "every_n_days", day_of_month: null, interval_days: 3, start_date: "2026-12-10" }, "2026-12-01", "2026-12-20")).toEqual(["2026-12-10", "2026-12-13", "2026-12-16", "2026-12-19"]);
+    expect(campaignDatesFor({ rule_kind: "every_n_days", day_of_month: null, interval_days: 3, start_date: "2026-12-10" }, "2026-12-14", "2026-12-20")).toEqual(["2026-12-16", "2026-12-19"]);
+  });
+  it("cleanPlanRule validates weekday / interval", () => {
+    expect(cleanPlanRule({ name: "x", rule_kind: "weekly" }).ok).toBe(false);
+    const ok = cleanPlanRule({ name: "x", rule_kind: "weekly", weekday: 3, platforms: ["facebook", "bad value!"] });
+    expect(ok.ok && ok.row.weekday).toBe(3);
+    expect(ok.ok && ok.row.day_of_month).toBe(null);
+    expect(ok.ok && ok.row.platforms).toEqual(["facebook"]);
+    expect(cleanPlanRule({ name: "x", rule_kind: "every_n_days", interval_days: 0 }).ok).toBe(false);
+    const n = cleanPlanRule({ name: "x", rule_kind: "every_n_days", interval_days: 4 });
+    expect(n.ok && typeof n.row.start_date).toBe("string");
+  });
+});

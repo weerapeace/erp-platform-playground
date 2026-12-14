@@ -25,6 +25,7 @@ import {
   listTasks, updateTask, deleteTask, isOverdue, type CreativeTask,
   getPlatformSettings, PLATFORM_SETTINGS_SWR_KEY, type PlatformSettings, getFbPageIds, FB_PAGES_SWR_KEY,
   listPublishJobs, PUBLISH_JOBS_SWR_KEY,
+  listPlanRecurring, planOccurrenceAction, PLAN_RECURRING_SWR, type PlanOccurrence,
 } from "../data";
 import { platformReadiness, type PlatReady } from "@/lib/content-readiness";
 import { loadCaptionTexts } from "../content/caption-assemble";
@@ -52,6 +53,7 @@ import { Icon } from "@/components/icon";
 import { getContentAlbum, albumPostPreset, type ContentAlbum } from "@/components/asset-library/contents/api";
 import { CalendarAlbumsBox, useWaitingAlbums } from "./albums-box";
 import { RecurringPlanPanel } from "./recurring-plan-panel";
+import { ruleLabel } from "@/lib/content-plan-recurring-rules";
 import { parsePostIntent, POST_INTENT_EVENT, type PostIntent, type PostIntentEventDetail } from "@/lib/voice-post";
 // 🧭 แผนในปฏิทิน (เจ้าของเลือก 2026-12-14): การ์ดแผน/ข้อเสนอ AI · คลิกขวา/กดค้าง · เปลี่ยนเป็นของจริงคลิกเดียว · เลือกหลายใบ
 import { useContextMenu, type ContextMenuItem } from "@/components/context-menu";
@@ -395,6 +397,12 @@ export function ContentCalendarView() {
   // 🧭 ข้อเสนอ AI (การ์ดชมพู) — โหลดแยก เพราะคีย์ "creative:content" ใช้ร่วมกับหน้าอื่น (หน้าอื่นไม่ควรเห็นข้อเสนอ)
   const proposalsSWR = useSWRLite(mode === "content" ? "creative:content:proposals" : null, () => listContent({ proposals: "only" }));
   const proposals = useMemo(() => proposalsSWR.data ?? [], [proposalsSWR.data]);
+  // 🔁 รอบเทมเพลตประจำของเดือนที่ดู (การ์ดส้ม) — เฉพาะรอบที่ยัง "วางแผน" (เปลี่ยนเป็นโพสต์แล้ว = โพสต์จริงขึ้นแทน)
+  const occRange = useMemo(() => { const d = new Date(); const a = new Date(d.getFullYear(), d.getMonth() + offset, 1); const p = (n: number) => String(n).padStart(2, "0"); const last = new Date(a.getFullYear(), a.getMonth() + 1, 0).getDate(); const ymk = `${a.getFullYear()}-${p(a.getMonth() + 1)}`; return { from: `${ymk}-01`, to: `${ymk}-${p(last)}` }; }, [offset]);
+  const occSWR = useSWRLite(mode === "content" ? `${PLAN_RECURRING_SWR}:cal:${occRange.from}` : null, () => listPlanRecurring(occRange));
+  const occurrences = useMemo(() => (occSWR.data?.occurrences ?? []).filter((o) => o.status === "planned"), [occSWR.data]);
+  const occByEntryId = useMemo(() => new Map(occurrences.map((o) => [`occ:${o.key}`, o])), [occurrences]);
+  const occRuleName = useCallback((o: PlanOccurrence) => occSWR.data?.rules.find((r) => r.id === o.recurring_id), [occSWR.data]);
   // ตัวรวม (โพสต์ + ข้อเสนอ) ให้คำสั่งแผนแก้ได้ทั้งสองชุด — รับข้อเสนอ = ย้ายจากชุดข้อเสนอไปชุดโพสต์เอง
   const planSwr = useMemo(() => ({
     data: [...items, ...proposals],
@@ -407,6 +415,7 @@ export function ContentCalendarView() {
   const [showPlans, setShowPlans] = useUserPref<boolean>("content_calendar_show_plans", true, (v) => (typeof v === "boolean" ? v : null));
   const ctx = useContextMenu();
   const [planModal, setPlanModal] = useState<{ item: ContentItem | null; date: string | null } | null>(null);
+  const [recurOpen, setRecurOpen] = useState(false);   // 🔁 ป๊อปเทมเพลตประจำ
   const targetsSWR = usePlanTargets();
   const targetsFor = useCallback((brandId: string, ymKey: string) => monthTargetRows(targetsSWR.data, items, ymKey, brandId), [targetsSWR.data, items]);
   const [planSel, setPlanSel] = useState<Set<string>>(new Set());   // เลือกหลายแผน (โหมดเลือกกลาง)
@@ -422,7 +431,7 @@ export function ContentCalendarView() {
   const loading = mode === "content" ? itemsSWR.loading : tasksSWR.loading;
   const loadError = mode === "content" ? (!!itemsSWR.error && items.length === 0) : (!!tasksSWR.error && tasks.length === 0);   // โหลดพลาด + ไม่มีข้อมูลเก่า → โชว์หน้าผิดพลาด
   const [styleBrandId, setStyleBrandId] = useState<string | null>(null);   // แบรนด์ที่กำลังแต่งหน้า
-  const reload = useCallback(() => { void itemsSWR.revalidate(true); if (mode === "content") void proposalsSWR.revalidate(true); if (mode === "task") void tasksSWR.revalidate(true); }, [itemsSWR, proposalsSWR, tasksSWR, mode]);
+  const reload = useCallback(() => { void itemsSWR.revalidate(true); if (mode === "content") { void proposalsSWR.revalidate(true); void occSWR.revalidate(true); } if (mode === "task") void tasksSWR.revalidate(true); }, [itemsSWR, proposalsSWR, occSWR, tasksSWR, mode]);
   // เปิด drawer จากลิงก์ ?content=<id> / ?task=<id> · โหมดจาก ?cal=task
   useEffect(() => {
     const sp = new URLSearchParams(window.location.search);
@@ -452,7 +461,7 @@ export function ContentCalendarView() {
   const entries = useMemo<CalEntry[]>(() => {
     if (mode === "content") {
       const today = todayBangkok();
-      return [...items, ...proposals].filter((c) => !c.is_template).map((c) => {
+      return [...items, ...proposals].filter((c) => !c.is_template).map((c): CalEntry => {
         const m = CONTENT_STATUS_META[c.status] ?? CONTENT_STATUS_META.draft;
         const planKind = planCardKind(c, today);
         return {
@@ -471,7 +480,18 @@ export function ContentCalendarView() {
           // แผน/ข้อเสนอ: ป้ายสถานะ = ชนิดการ์ด (ไม่ใช่ "ร่าง")
           ...(planKind !== "real" ? { statusLabel: tr(PLAN_CARD_LABEL[planKind].th, PLAN_CARD_LABEL[planKind].en), statusCls: PLAN_CARD_CLS[planKind] } : {}),
         };
-      });
+      }).concat(occurrences.map((o): CalEntry => {
+        const r = occRuleName(o);
+        return {
+          id: `occ:${o.key}`, kind: "content" as const, title: o.name, dateKey: o.campaign_date, time: null,
+          brand_id: o.brand_id, brand_label: r?.brand_name ?? null,
+          status: "draft", statusLabel: tr(PLAN_CARD_LABEL.recurring.th, PLAN_CARD_LABEL.recurring.en), statusCls: PLAN_CARD_CLS.recurring, statusDot: "bg-amber-400",
+          thumb: null, sub: null, meta: [r?.brand_name, r?.assignee_name].filter(Boolean).join(" · ") || null,
+          platforms: r?.platforms ?? [], overdue: false, hideInBacklog: false,
+          captionPlatforms: [], platformImages: {}, imageKeys: [], imageCount: 0, postStatus: {}, isStory: false, fileCount: 0, formats: {},
+          planKind: "recurring" as const, planReason: r ? tr(`เทมเพลตประจำ: ${ruleLabel(r, "th")}`, `Recurring: ${ruleLabel(r, "en")}`) : null,
+        };
+      }));
     }
     return tasks.filter((tk) => tk.is_active !== false).map((tk) => {
       const m = statusMeta(tk.status);
@@ -488,7 +508,7 @@ export function ContentCalendarView() {
         captionPlatforms: [], platformImages: {}, imageKeys: [], imageCount: 0, postStatus: {}, isStory: false, fileCount: 0, formats: {},
       };
     });
-  }, [mode, items, proposals, tasks]);
+  }, [mode, items, proposals, occurrences, occRuleName, tasks]);
 
   // กรองตามแบรนด์ + แพลตฟอร์ม + สถานะที่เลือก (+ ซ่อนแผนเมื่อปิด "แสดงแผน")
   const filtered = useMemo(
@@ -560,7 +580,7 @@ export function ContentCalendarView() {
   );
   // 🧭 แผนที่ยังไม่ลงวัน → แท็บ "แผน" ข้างปฏิทิน (ลากลงวัน) · ไม่ขึ้นในกล่อง "ยังไม่ลงวันที่" ของโพสต์จริง
   const undatedPlans = useMemo(() => filtered.filter((e) => !e.dateKey && isPlanish(e) && e.status !== "cancelled"), [filtered]);
-  const scheduledThisMonth = useMemo(() => filtered.filter((e) => e.dateKey && e.dateKey.slice(0, 7) === ym).length, [filtered, ym]);
+  const scheduledThisMonth = useMemo(() => filtered.filter((e) => e.dateKey && e.dateKey.slice(0, 7) === ym && e.planKind !== "recurring" && e.planKind !== "proposal").length, [filtered, ym]);
 
   // รายการสถานะสำหรับตัวกรอง (ตามโหมด)
   const statusChips = useMemo<{ key: string; label: string; dot: string }[]>(() =>
@@ -744,8 +764,29 @@ export function ContentCalendarView() {
       { key: "open", label: t("ดูทั้งวัน", "Open day"), icon: "i:calendar", onSelect: () => setDayPick(key) },
     ];
   };
+  // 🔁 รอบเทมเพลตประจำ: เปลี่ยนเป็นโพสต์จริง / สร้างงาน / ข้าม — ย้อนกลับได้จากแจ้งผล
+  const occAct = async (o: PlanOccurrence, action: "make_real" | "create_task" | "skip") => {
+    try {
+      const res = await planOccurrenceAction(o.recurring_id, o.campaign_date, action);
+      void occSWR.revalidate(true); if (action === "make_real") void itemsSWR.revalidate(true);
+      const msg = action === "make_real" ? t("เปลี่ยนเป็นโพสต์จริงแล้ว", "Made into a real post") : action === "create_task" ? t(`สร้างงาน ${res.task_no ?? ""} แล้ว`, `Task ${res.task_no ?? ""} created`) : t("ข้ามรอบนี้แล้ว", "Skipped this round");
+      toast.undo(msg, async () => {
+        try { await planOccurrenceAction(o.recurring_id, o.campaign_date, "reset"); } catch (er) { pushToast("error", (er as Error).message); }
+        void occSWR.revalidate(true); void itemsSWR.revalidate(true);
+      }, { label: t("ย้อนกลับ", "Undo") });
+    } catch (er) { pushToast("error", (er as Error).message); }
+  };
+  const occMenu = (o: PlanOccurrence): ContextMenuItem[] => [
+    { key: "real", label: t("เปลี่ยนเป็นของจริง", "Make real"), icon: "i:circle-check", shortcut: "R", disabled: !canPlan, onSelect: () => void occAct(o, "make_real") },
+    { key: "task", label: t("สร้างงาน (กระดาน WIP)", "Create task (WIP board)"), icon: "i:clipboard-list", disabled: !canPlan, onSelect: () => void occAct(o, "create_task") },
+    { key: "skip", label: t("ข้ามรอบนี้", "Skip this round"), icon: "i:player-skip-forward", disabled: !canEditPlan, onSelect: () => void occAct(o, "skip") },
+    { type: "divider", key: "d" },
+    { key: "tpl", label: t("แก้เทมเพลตประจำ", "Edit recurring templates"), icon: "i:repeat", onSelect: () => setRecurOpen(true) },
+  ];
   const cardMenu = (e: CalEntry): ContextMenuItem[] | null => {
     if (e.kind !== "content") return null;
+    const occ = occByEntryId.get(e.id);
+    if (occ) return occMenu(occ);
     const pick: ContextMenuItem = { key: "sel", label: planSel.has(e.id) ? t("เอาออกจากที่เลือก", "Unselect") : t("เลือกหลายรายการ", "Select multiple"), icon: "i:list-check", shortcut: "S", onSelect: () => planSm.pick(e.id) };
     if (e.planKind === "proposal") return [
       { key: "acc", label: t("รับเป็นแผน", "Accept as plan"), icon: "i:check", shortcut: "A", disabled: !canEditPlan, onSelect: () => void planActions.acceptProposals([e.id]) },
@@ -768,6 +809,8 @@ export function ContentCalendarView() {
   };
   // คลิกการ์ด: โหมดเลือก = ติ๊ก · Ctrl/Shift+คลิกการ์ดแผน = เลือก · แผน/ข้อเสนอ = เปิดป๊อปแผน · ของจริง = ลิ้นชักโพสต์
   const clickEntry = (e: CalEntry, ev: React.MouseEvent) => {
+    const occ = occByEntryId.get(e.id);
+    if (occ) { ctx.open({ clientX: ev.clientX, clientY: ev.clientY }, occMenu(occ)); return; }
     if (isPlanish(e) && (planSm.mode || ev.ctrlKey || ev.metaKey || ev.shiftKey)) { planSm.pick(e.id, ev); return; }
     if (isPlanish(e)) { editPlan(e.id); return; }
     setDetail({ kind: e.kind, id: e.id });
@@ -840,11 +883,11 @@ export function ContentCalendarView() {
       const planTip = [PLAN_CARD_LABEL[e.planKind!] ? t(PLAN_CARD_LABEL[e.planKind!].th, PLAN_CARD_LABEL[e.planKind!].en) : "", e.title, e.meta, e.planReason ? `${t("เหตุผล", "Why")}: ${e.planReason}` : "", t("คลิกขวา/กดค้าง = เมนู", "Right-click / long-press = menu")].filter(Boolean).join(" · ");
       return (
         <div className="relative" {...ctx.bind(() => cardMenu(e), { title: e.title })}>
-          <button draggable={canEditPlan} onDragStart={() => { setQuickView(null); startDrag(e); }} onDragEnd={() => { dragRef.current = null; setOverKey(null); }}
+          <button draggable={canEditPlan && e.planKind !== "recurring"} onDragStart={() => { setQuickView(null); startDrag(e); }} onDragEnd={() => { dragRef.current = null; setOverKey(null); }}
             onClick={(ev) => { ev.stopPropagation(); setQuickView(null); clickEntry(e, ev); }} title={planTip}
             className={`w-full text-left text-[10px] leading-tight px-1.5 py-1 rounded border flex items-center gap-1.5 cursor-pointer ${PLAN_CARD_CLS[e.planKind!]} ${sel ? "ring-2 ring-blue-500" : ""}`}>
             {planSm.mode && <span className={`h-3 w-3 shrink-0 rounded-sm border text-[8px] leading-none flex items-center justify-center ${sel ? "bg-blue-600 border-blue-600 text-white" : "bg-white border-slate-400"}`}>{sel ? "✓" : ""}</span>}
-            <Icon value={e.planKind === "proposal" ? "i:sparkles" : e.planKind === "overdue" ? "i:alert-triangle" : "i:compass"} size={10} className="shrink-0 opacity-70" />
+            <Icon value={e.planKind === "proposal" ? "i:sparkles" : e.planKind === "overdue" ? "i:alert-triangle" : e.planKind === "recurring" ? "i:repeat" : "i:compass"} size={10} className="shrink-0 opacity-70" />
             <span className="truncate flex-1 min-w-0">{e.time && e.planKind !== "proposal" ? `${e.time} ` : ""}{e.title}</span>
             <span className="h-1.5 w-1.5 rounded-full shrink-0" style={{ background: brandColor(e.brand_id) }} />
           </button>
@@ -909,6 +952,7 @@ export function ContentCalendarView() {
   const planSettingsMenu = (): ContextMenuItem[] => [
     { type: "section", key: "s", label: t("ตั้งค่าแผน", "Plan settings") },
     { key: "old", label: t("หน้าวางแผนแบบเดิม", "Old planning page"), icon: "i:compass", hint: refreshAlerts ? t(`รอบเปลี่ยน ${refreshAlerts}`, `${refreshAlerts} refresh`) : undefined, onSelect: () => setMode("plan") },
+    { key: "recur", label: t("เทมเพลตประจำ", "Recurring templates"), icon: "i:repeat", onSelect: () => setRecurOpen(true) },
     { key: "targets", label: t("ตั้งเป้ารายเดือน", "Monthly targets"), icon: "i:target", onSelect: () => window.open("/marketing/content-plan", "_blank", "noopener") },
     { type: "toggle", key: "show", label: t("แสดงแผนในปฏิทิน", "Show plans on calendar"), on: showPlans, onSelect: () => setShowPlans(!showPlans) },
   ];
@@ -965,6 +1009,12 @@ export function ContentCalendarView() {
               <button onClick={() => openPlan(null)} title={t("เพิ่มแผน (การ์ดเส้นประม่วง) — เปลี่ยนเป็นของจริงทีหลังได้คลิกเดียว", "Add a plan (dashed card) — make it real later in one click")}
                 className="h-10 px-4 inline-flex items-center gap-1.5 text-sm font-medium text-violet-700 border border-dashed border-violet-400 bg-white rounded-lg hover:bg-violet-50">
                 <Icon value="i:compass" />{t("เพิ่มแผน", "Add plan")}
+              </button>
+            )}
+            {mode === "content" && (
+              <button onClick={() => setRecurOpen(true)} title={t("เทมเพลตประจำ — รอบที่ตั้งไว้ขึ้นในปฏิทินเป็นการ์ดส้ม", "Recurring templates — rounds show as orange cards")}
+                className="h-10 px-3 inline-flex items-center gap-1.5 text-sm text-amber-800 border border-dashed border-amber-400 bg-white rounded-lg hover:bg-amber-50">
+                <Icon value="i:repeat" /><span className="hidden sm:inline">{t("เทมเพลตประจำ", "Recurring")}</span>
               </button>
             )}
             <button onClick={() => openCreate(null)} className="h-10 px-4 bg-violet-600 text-white text-sm font-medium rounded-lg hover:bg-violet-700">＋ {L.create}</button>
@@ -1292,7 +1342,7 @@ export function ContentCalendarView() {
                 </div>
                 <div className="space-y-1.5 max-h-[30vh] overflow-y-auto pr-0.5">
                   {(byDay[dayPick] ?? []).map((e) => (
-                    <button key={e.id} type="button" onClick={() => { setDayPick(null); if (isPlanish(e)) editPlan(e.id); else setDetail({ kind: e.kind, id: e.id }); }} title={t("กดเพื่อเปิดดู/แก้", "Open")}
+                    <button key={e.id} type="button" onClick={(ev) => { setDayPick(null); if (isPlanish(e)) clickEntry(e, ev); else setDetail({ kind: e.kind, id: e.id }); }} title={t("กดเพื่อเปิดดู/แก้", "Open")}
                       className="w-full text-left bg-white border border-slate-200 rounded-lg p-2 hover:border-violet-400 hover:bg-violet-50 flex items-center gap-2">
                       {e.time ? <span className="text-[11px] font-mono text-slate-500 shrink-0 w-11">{e.time}</span> : null}
                       <Thumb e={e} size="xs" />
@@ -1401,6 +1451,13 @@ export function ContentCalendarView() {
         <PlanModal open onClose={() => setPlanModal(null)} item={planModal.item} defaultDate={planModal.date}
           defaultBrandId={brandFilter === "all" ? null : brandFilter} brands={brands} platforms={platforms} targets={targetsFor}
           onSaved={onPlanSaved} onDelete={canDelPlan ? (id) => { setPlanModal(null); void planActions.remove([id], planModal.item?.plan_state === "proposal" ? "proposal" : "plan"); } : undefined} />
+      )}
+      {recurOpen && (
+        <ERPModal open onClose={() => setRecurOpen(false)} size="xl" title={t("เทมเพลตประจำ", "Recurring templates")}>
+          <p className="mb-3 text-xs text-slate-500">{t("ตั้งรอบโพสต์ประจำ (ทุกวัน · ทุกสัปดาห์ · ทุก 2 สัปดาห์ · ทุกเดือน · ทุก N วัน) — รอบจะขึ้นในปฏิทินเป็นการ์ดส้ม กดการ์ด = เปลี่ยนเป็นโพสต์จริง / สร้างงาน / ข้าม", "Set recurring posts — rounds show on the calendar as orange cards; click one to make it real, create a task or skip")}</p>
+          <RecurringPlanPanel embedded canCreate={canPlan} canEdit={canEditPlan} platforms={platforms.map((p) => ({ key: p.value, label: p.label }))}
+            onChanged={() => { void occSWR.revalidate(true); void itemsSWR.revalidate(true); }} />
+        </ERPModal>
       )}
       {ctx.element}
       <CreateTaskModal open={taskCreateOpen} onClose={() => setTaskCreateOpen(false)} onCreated={() => { setTaskCreateOpen(false); void tasksSWR.revalidate(true); }} pushToast={pushToast} />

@@ -14,7 +14,7 @@ import {
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 
-export const PLAN_RULE_COLS = "id, name, rule_kind, day_of_month, lead_days, brand_id, assignee_id, task_template_id, auto_create, auto_days, note, sort_order, is_active";
+export const PLAN_RULE_COLS = "id, name, rule_kind, day_of_month, lead_days, brand_id, assignee_id, task_template_id, auto_create, auto_days, note, sort_order, is_active, weekday, interval_days, start_date, post_type, platforms";
 export const bkkToday = () => new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10);
 
 export async function loadPlanRules(admin: Admin, opts: { includeInactive?: boolean } = {}): Promise<PlanRule[]> {
@@ -44,7 +44,7 @@ export async function loadPlanRules(admin: Admin, opts: { includeInactive?: bool
   }));
 }
 
-type OccRow = { recurring_id: string; campaign_date: string; status: string; task_id: string | null; created_by: string | null };
+type OccRow = { recurring_id: string; campaign_date: string; status: string; task_id: string | null; created_by: string | null; content_id: string | null };
 type TaskRow = { id: string; task_no: string | null; status: string; is_active: boolean | null };
 
 /**
@@ -66,7 +66,7 @@ export async function loadPlanOccurrences(admin: Admin, from: string, to: string
   }
   if (!base.length) return { rules, occurrences: [], autoCreated: 0 };
 
-  const { data: occData } = await admin.from("content_plan_occurrences").select("recurring_id, campaign_date, status, task_id, created_by")
+  const { data: occData } = await admin.from("content_plan_occurrences").select("recurring_id, campaign_date, status, task_id, created_by, content_id")
     .in("recurring_id", rules.map((r) => r.id)).gte("campaign_date", from).lte("campaign_date", campTo);
   const occMap = new Map(((occData ?? []) as OccRow[]).map((o) => [`${o.recurring_id}|${o.campaign_date}`, o]));
   const taskIds = [...new Set([...occMap.values()].map((o) => o.task_id).filter((x): x is string => !!x))];
@@ -82,12 +82,14 @@ export async function loadPlanOccurrences(admin: Admin, from: string, to: string
     const task = row?.task_id ? taskMap.get(row.task_id) : undefined;
     let status: PlanOccurrence["status"] = "planned";
     if (row?.status === "skipped") status = "skipped";
+    else if (row?.status === "content_created") status = "content_created";
     else if (row?.status === "task_created" && task && task.is_active !== false && task.status !== "cancelled") status = terminal.has(task.status) ? "done" : "task_created";
     return {
       key: `${rule.id}|${date}`, recurring_id: rule.id, name: rule.name, campaign_date: date, due_date: due, status,
       task_id: status === "task_created" || status === "done" ? task?.id ?? null : null,
       task_no: status === "task_created" || status === "done" ? task?.task_no ?? null : null,
       task_status: task?.status ?? null, brand_id: rule.brand_id, auto_create: rule.auto_create,
+      content_id: status === "content_created" ? row?.content_id ?? null : null,
     };
   }).sort((a, b) => (a.campaign_date === b.campaign_date ? a.name.localeCompare(b.name, "th") : a.campaign_date.localeCompare(b.campaign_date)));
 
@@ -148,6 +150,34 @@ export async function createTaskForOccurrence(admin: Admin, rule: PlanRule, camp
   return { ok: true, task_id: taskId, task_no: (tk as { task_no: string | null } | null)?.task_no ?? null, title, due_date: due };
 }
 
+/**
+ * เปลี่ยนรอบเป็นโพสต์จริงในปฏิทินคอนเทนต์ (ปฏิทินรวมแผน 2026-12-14) — สร้างแถวคอนเทนต์ (ชื่อ/แบรนด์/วัน/ประเภท/ช่องทาง จากเทมเพลต)
+ * แล้วจดรอบเป็น content_created · ย้อนกลับ = resetOccurrence (ลบโพสต์แบบเก็บไว้)
+ */
+export type OccContentBody = { title: string; brand_id: string | null; scheduled_at: string; post_type: string | null; platforms: string[]; status: "draft"; assignee_id: string | null; brief: string | null };
+export async function makeOccurrenceReal(admin: Admin, rule: PlanRule, campaignDate: string, actor: { id: string | null; name: string | null },
+  /** ตัวสร้างโพสต์กลาง (runContentCreate) — ส่งมาจาก API กันไฟล์ lib พึ่งโฟลเดอร์ app */
+  createContent: (body: OccContentBody) => Promise<{ ok: true; id: string } | { ok: false; error: string }>): Promise<{ ok: true; content_id: string } | { ok: false; error: string }> {
+  if (!campaignDatesFor(rule, campaignDate, campaignDate).length) return { ok: false, error: "วันที่นี้ไม่ใช่รอบของงานประจำนี้" };
+  const { data: exist } = await admin.from("content_plan_occurrences").select("status, content_id").eq("recurring_id", rule.id).eq("campaign_date", campaignDate).maybeSingle();
+  const ex = exist as { status: string; content_id: string | null } | null;
+  if (ex?.status === "content_created" && ex.content_id) {
+    const { data: c } = await admin.from("erp_creative_content").select("is_active").eq("id", ex.content_id).maybeSingle();
+    if (c && (c as { is_active: boolean | null }).is_active !== false) return { ok: false, error: "รอบนี้เป็นโพสต์จริงแล้ว" };
+  }
+  if (ex?.status === "task_created") return { ok: false, error: "รอบนี้สร้างงานไปแล้ว — ย้อนกลับก่อนถ้าจะเปลี่ยนเป็นโพสต์" };
+  const now = new Date().toISOString();
+  const made = await createContent({
+    title: occurrenceTaskTitle(rule, campaignDate), brand_id: rule.brand_id, scheduled_at: `${campaignDate}T10:00`,
+    post_type: rule.post_type || null, platforms: rule.platforms ?? [], status: "draft", assignee_id: rule.assignee_id, brief: rule.note || null,
+  });
+  if (!made.ok) return { ok: false, error: made.error || "สร้างโพสต์ไม่สำเร็จ ลองใหม่" };
+  const contentId = made.id;
+  const { error: oErr } = await admin.from("content_plan_occurrences").upsert({ recurring_id: rule.id, campaign_date: campaignDate, status: "content_created", task_id: null, content_id: contentId, created_by: actor.id, updated_at: now }, { onConflict: "recurring_id,campaign_date" });
+  if (oErr) { await admin.from("erp_creative_content").update({ is_active: false }).eq("id", contentId); return { ok: false, error: "บันทึกรอบไม่สำเร็จ ลองใหม่" }; }
+  return { ok: true, content_id: contentId };
+}
+
 /** ข้ามรอบ (ไม่ต้องทำเดือนนี้) — รอบที่มีงานอยู่ต้องย้อนกลับก่อน */
 export async function skipOccurrence(admin: Admin, rule: PlanRule, campaignDate: string, actor: { id: string | null; name: string | null }): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!campaignDatesFor(rule, campaignDate, campaignDate).length) return { ok: false, error: "วันที่นี้ไม่ใช่รอบของงานประจำนี้" };
@@ -169,10 +199,15 @@ export async function skipOccurrence(admin: Admin, rule: PlanRule, campaignDate:
  * ลบงานได้เมื่อ: คนสร้างเองภายใน 24 ชม. หรือมีสิทธิ์ลบงาน (canDeleteTask)
  */
 export async function resetOccurrence(admin: Admin, rule: PlanRule, campaignDate: string, actor: { id: string | null; name: string | null }, canDeleteTask: boolean): Promise<{ ok: true; removed_task: string | null } | { ok: false; error: string }> {
-  const { data: exist } = await admin.from("content_plan_occurrences").select("status, task_id, created_by").eq("recurring_id", rule.id).eq("campaign_date", campaignDate).maybeSingle();
+  const { data: exist } = await admin.from("content_plan_occurrences").select("status, task_id, created_by, content_id").eq("recurring_id", rule.id).eq("campaign_date", campaignDate).maybeSingle();
   if (!exist) return { ok: true, removed_task: null };
-  const ex = exist as { status: string; task_id: string | null; created_by: string | null };
+  const ex = exist as { status: string; task_id: string | null; created_by: string | null; content_id: string | null };
   let removed: string | null = null;
+  if (ex.status === "content_created" && ex.content_id) {
+    // โพสต์ที่เปลี่ยนจากรอบ → ลบแบบเก็บไว้ (กู้ได้จากถังขยะคอนเทนต์)
+    await admin.from("erp_creative_content").update({ is_active: false, updated_at: new Date().toISOString() }).eq("id", ex.content_id).eq("is_active", true);
+    await writeAudit(admin, { action: "delete", entityType: "creative_content", entityId: ex.content_id, actorId: actor.id, actorName: actor.name, metadata: { undo_plan_occurrence: true, campaign_date: campaignDate, changes: { is_active: { old: true, new: false } } } });
+  }
   if (ex.status === "task_created" && ex.task_id) {
     const { data: tk } = await admin.from("erp_creative_tasks").select("id, task_no, created_by, created_at, is_active").eq("id", ex.task_id).maybeSingle();
     const t = tk as { id: string; task_no: string | null; created_by: string | null; created_at: string; is_active: boolean | null } | null;
