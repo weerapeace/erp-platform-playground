@@ -15,6 +15,7 @@ import { useToast } from "@/components/toast";
 import { compartmentsProblem, fitReport, fitTargetOf, parseCompartments, MAX_COMPARTMENTS, type Compartment, type CompartmentArea, type FitTarget } from "@/lib/fit-check";
 import { Icon } from "@/components/icon";
 import { CompartmentAreaDialog } from "@/components/compartment-area-dialog";
+import { useT } from "@/components/i18n";
 
 type Row = { id: string; name: string; name_en: string; w: string; h: string; d: string; window: boolean; area?: CompartmentArea };
 
@@ -64,6 +65,7 @@ export function CompartmentsEditor({
   coverKey?: string | null;
 }) {
   const toast = useToast();
+  const t = useT();
   const initial = parseCompartments(value);
   const [state, setState] = useState<"unmeasured" | "none" | "rows">(initial === null ? "unmeasured" : initial.length ? "rows" : "none");
   const [rows, setRows] = useState<Row[]>(toRows(initial ?? []));
@@ -97,7 +99,7 @@ export function CompartmentsEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [valueKey]);
 
-  const problem = state === "rows" ? (rows.length ? compartmentsProblem(rows) : "เพิ่มอย่างน้อย 1 ช่อง หรือกด \"ไม่มีช่องใส่ของ\"") : null;
+  const problem = state === "rows" ? (rows.length ? compartmentsProblem(rows) : t("เพิ่มอย่างน้อย 1 ช่อง หรือกด \"ไม่มีช่องใส่ของ\"", "Add at least 1 compartment, or press \"No compartments\"")) : null;
   // แถวที่ขนาดยังไม่ครบไม่นับ · มีแถวแต่ยังไม่ครบสักแถว = ยังไม่ได้วัด (ไม่ใช่ "ไม่มีช่อง")
   const valueOf = (st: typeof state, rs: Row[]): Compartment[] | null => {
     if (st === "unmeasured") return null;
@@ -169,13 +171,13 @@ export function CompartmentsEditor({
       const r = await apiFetch(`/api/master-v2/parent-skus/${parentId}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ compartments: current }) });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) {
-        toast.error(j.error ?? "บันทึกไม่สำเร็จ");
+        toast.error(j.error ?? t("บันทึกไม่สำเร็จ", "Save failed"));
         return;
       }
-      toast.success(current === null ? "ล้างขนาดช่องแล้ว" : current.length ? `บันทึก ${current.length} ช่องแล้ว` : "บันทึกว่าไม่มีช่องใส่ของแล้ว");
+      toast.success(current === null ? t("ล้างขนาดช่องแล้ว", "Compartment sizes cleared") : current.length ? t(`บันทึก ${current.length} ช่องแล้ว`, `Saved ${current.length} compartment(s)`) : t("บันทึกว่าไม่มีช่องใส่ของแล้ว", "Saved as no compartments"));
       onSaved?.(current);
     } catch {
-      toast.error("เชื่อมต่อไม่ได้");
+      toast.error(t("เชื่อมต่อไม่ได้", "Can't connect"));
     } finally {
       setSaving(false);
     }
@@ -183,12 +185,12 @@ export function CompartmentsEditor({
 
   const tick = !toggle ? null : canEdit ? (
     <label className="flex w-fit cursor-pointer select-none items-center gap-2 text-sm text-slate-600" data-compartments-toggle
-      title="สำหรับกระเป๋า — วัดขนาดด้านในของแต่ละช่อง แล้วระบบบอกเองว่าใส่ตุ๊กตา/ของอะไรได้">
+      title={t("สำหรับกระเป๋า — วัดขนาดด้านในของแต่ละช่อง แล้วระบบบอกเองว่าใส่ตุ๊กตา/ของอะไรได้", "For bags — measure the inside of each compartment and the system tells you which dolls/items fit")}>
       <input type="checkbox" className="h-4 w-4 shrink-0 accent-orange-500" checked={open} onChange={(e) => setOpenTick(e.target.checked)} />
-      <span>{open ? "ใส่ข้อมูลช่องใส่ของ" : "ติ๊กเพื่อใส่ขนาดช่อง"}</span>
+      <span>{open ? t("ใส่ข้อมูลช่องใส่ของ", "Enter compartment info") : t("ติ๊กเพื่อใส่ขนาดช่อง", "Tick to enter compartment sizes")}</span>
     </label>
   ) : !open ? (
-    <span className="text-sm text-slate-300">— ยังไม่ได้วัด</span>
+    <span className="text-sm text-slate-300">— {t("ยังไม่ได้วัด", "Not measured")}</span>
   ) : null;
 
   return (
@@ -198,14 +200,14 @@ export function CompartmentsEditor({
       <>
       {state === "unmeasured" && (
         <div className="rounded-lg border border-dashed border-amber-300 bg-amber-50/60 p-3 text-xs text-amber-800">
-          ยังไม่ได้วัดช่องใส่ของ — วัดขนาด<b>ด้านใน</b>ของแต่ละช่อง (ไม่ใช่ขนาดตัวกระเป๋า) แล้วระบบจะบอกเองว่าใส่ตุ๊กตา/ของอะไรได้กี่ชิ้น
+          {t("ยังไม่ได้วัดช่องใส่ของ — วัดขนาด", "Compartments not measured — measure the ")}<b>{t("ด้านใน", "inside")}</b>{t("ของแต่ละช่อง (ไม่ใช่ขนาดตัวกระเป๋า) แล้วระบบจะบอกเองว่าใส่ตุ๊กตา/ของอะไรได้กี่ชิ้น", " of each compartment (not the bag itself) and the system tells you how many dolls/items fit")}
           {canEdit && (
             <div className="mt-2 flex flex-wrap gap-2">
               <button type="button" onClick={addRow} className="h-8 px-3 rounded-lg bg-orange-500 text-white">
-                ＋ เพิ่มช่อง
+                ＋ {t("เพิ่มช่อง", "Add compartment")}
               </button>
               <button type="button" onClick={setNone} className="h-8 px-3 rounded-lg border border-slate-300 bg-white text-slate-700">
-                ไม่มีช่องใส่ของ (ไม่ใช่กระเป๋า)
+                {t("ไม่มีช่องใส่ของ (ไม่ใช่กระเป๋า)", "No compartments (not a bag)")}
               </button>
             </div>
           )}
@@ -214,10 +216,10 @@ export function CompartmentsEditor({
 
       {state === "none" && (
         <div className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600 flex items-center gap-2 flex-wrap">
-          <span className="flex-1">ไม่มีช่องใส่ของ — รุ่นนี้ไม่ขึ้นในหน้าเช็คขนาด</span>
+          <span className="flex-1">{t("ไม่มีช่องใส่ของ — รุ่นนี้ไม่ขึ้นในหน้าเช็คขนาด", "No compartments — this model won't appear on the size check page")}</span>
           {canEdit && (
             <button type="button" onClick={addRow} className="h-7 px-2.5 rounded-lg border border-slate-300 bg-white text-slate-700">
-              เปลี่ยน: มีช่องใส่ของ
+              {t("เปลี่ยน: มีช่องใส่ของ", "Change: has compartments")}
             </button>
           )}
         </div>
@@ -226,25 +228,25 @@ export function CompartmentsEditor({
       {state === "rows" && (
         <>
           <div className="grid grid-cols-[minmax(0,1fr)_4.2rem_4.2rem_4.2rem_3.6rem_1.8rem] gap-1.5 text-[11px] text-slate-500">
-            <span>ชื่อช่อง</span>
-            <span className="text-right">กว้าง</span>
-            <span className="text-right">สูง</span>
-            <span className="text-right">หนา</span>
-            <span className="text-center">ช่องใส</span>
+            <span>{t("ชื่อช่อง", "Name")}</span>
+            <span className="text-right">{t("กว้าง", "Width")}</span>
+            <span className="text-right">{t("สูง", "Height")}</span>
+            <span className="text-right">{t("หนา", "Depth")}</span>
+            <span className="text-center">{t("ช่องใส", "Window")}</span>
             <span />
           </div>
           {rows.map((r, i) => (
             <div key={r.id} className="space-y-1">
             <div className="grid grid-cols-[minmax(0,1fr)_4.2rem_4.2rem_4.2rem_3.6rem_1.8rem] gap-1.5 items-center" data-compartment-row>
-              <input aria-label="ชื่อช่อง" className={inputCls} value={r.name} maxLength={40} disabled={!canEdit} placeholder={`เช่น ${i ? "ช่องหน้าใส" : "ช่องหลัก"}`} onChange={(e) => setRow(i, { name: e.target.value })} />
+              <input aria-label={t("ชื่อช่อง", "Compartment name")} className={inputCls} value={r.name} maxLength={40} disabled={!canEdit} placeholder={i ? t("เช่น ช่องหน้าใส", "e.g. Front window pocket") : t("เช่น ช่องหลัก", "e.g. Main compartment")} onChange={(e) => setRow(i, { name: e.target.value })} />
               {(["w", "h", "d"] as const).map((k) => (
-                <input key={k} aria-label={{ w: "กว้าง", h: "สูง", d: "หนา" }[k]} className={`${inputCls} text-right`} type="number" inputMode="decimal" step="0.1" min={0} disabled={!canEdit} value={r[k]} placeholder="ซม." onChange={(e) => setRow(i, { [k]: e.target.value })} />
+                <input key={k} aria-label={{ w: t("กว้าง", "Width"), h: t("สูง", "Height"), d: t("หนา", "Depth") }[k]} className={`${inputCls} text-right`} type="number" inputMode="decimal" step="0.1" min={0} disabled={!canEdit} value={r[k]} placeholder={t("ซม.", "cm")} onChange={(e) => setRow(i, { [k]: e.target.value })} />
               ))}
               <label className="flex justify-center">
-                <input type="checkbox" aria-label="ช่องโชว์ (หน้าใส)" className="w-4 h-4 accent-orange-500" disabled={!canEdit} checked={r.window} onChange={(e) => setRow(i, { window: e.target.checked })} />
+                <input type="checkbox" aria-label={t("ช่องโชว์ (หน้าใส)", "Display window (clear front)")} className="w-4 h-4 accent-orange-500" disabled={!canEdit} checked={r.window} onChange={(e) => setRow(i, { window: e.target.checked })} />
               </label>
               {canEdit ? (
-                <button type="button" aria-label={`ลบ ${r.name || `ช่องที่ ${i + 1}`}`} onClick={() => removeRow(i)} className="h-7 w-7 rounded-md text-slate-400 hover:text-red-600 hover:bg-red-50">
+                <button type="button" aria-label={t(`ลบ ${r.name || `ช่องที่ ${i + 1}`}`, `Delete ${r.name || `compartment ${i + 1}`}`)} onClick={() => removeRow(i)} className="h-7 w-7 rounded-md text-slate-400 hover:text-red-600 hover:bg-red-50">
                   ✕
                 </button>
               ) : (
@@ -253,16 +255,16 @@ export function CompartmentsEditor({
             </div>
             {(canEdit || r.name_en || r.area) && (
               <div className="flex items-center gap-1.5 pb-1" data-compartment-extra>
-                <input aria-label="ชื่อช่องภาษาอังกฤษ" className={`${inputCls} h-7 max-w-[14rem] text-xs`} value={r.name_en} maxLength={40} disabled={!canEdit} placeholder="EN เช่น Front pocket" onChange={(e) => setRow(i, { name_en: e.target.value })} />
+                <input aria-label={t("ชื่อช่องภาษาอังกฤษ", "English compartment name")} className={`${inputCls} h-7 max-w-[14rem] text-xs`} value={r.name_en} maxLength={40} disabled={!canEdit} placeholder={t("EN เช่น Front pocket", "EN e.g. Front pocket")} onChange={(e) => setRow(i, { name_en: e.target.value })} />
                 <button
                   type="button"
                   onClick={() => setAreaIdx(i)}
                   disabled={!canEdit && !r.area}
                   className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-xs ${r.area ? "border-pink-200 bg-pink-50 text-pink-700" : "border-dashed border-slate-300 text-slate-600 hover:bg-slate-50"}`}
-                  title="ชี้ว่าช่องนี้อยู่ตรงไหนของรูป — ป๊อปเทียบขนาดบนเว็บวาดเส้นช่อง + ขนาดให้ลูกค้าเห็น"
+                  title={t("ชี้ว่าช่องนี้อยู่ตรงไหนของรูป — ป๊อปเทียบขนาดบนเว็บวาดเส้นช่อง + ขนาดให้ลูกค้าเห็น", "Mark where this compartment is on the photo — the website size popup draws its outline + size for customers")}
                   data-compartment-area={r.area ? "set" : "none"}
                 >
-                  <Icon name="pin" /> {r.area ? "ชี้บนรูปแล้ว · แก้" : "ชี้ตำแหน่งบนรูป"}
+                  <Icon name="pin" /> {r.area ? t("ชี้บนรูปแล้ว · แก้", "Marked on photo · edit") : t("ชี้ตำแหน่งบนรูป", "Mark on photo")}
                 </button>
               </div>
             )}
@@ -270,10 +272,10 @@ export function CompartmentsEditor({
           ))}
           {canEdit && rows.length < MAX_COMPARTMENTS && (
             <button type="button" onClick={addRow} className="h-7 px-2.5 rounded-lg border border-dashed border-slate-300 text-xs text-slate-600">
-              ＋ เพิ่มช่อง
+              ＋ {t("เพิ่มช่อง", "Add compartment")}
             </button>
           )}
-          <p className="text-[11px] text-slate-400">ขนาดด้านใน หน่วย ซม. · วัดตอนกระเป๋าว่าง · ช่องใส = ช่องโชว์ตุ๊กตาด้านหน้า · 📍 ชี้บนรูป = ป๊อปเทียบขนาดบนเว็บวาดเส้นช่องให้</p>
+          <p className="text-[11px] text-slate-400">{t("ขนาดด้านใน หน่วย ซม. · วัดตอนกระเป๋าว่าง · ช่องใส = ช่องโชว์ตุ๊กตาด้านหน้า · 📍 ชี้บนรูป = ป๊อปเทียบขนาดบนเว็บวาดเส้นช่องให้", "Inside size in cm · measure with the bag empty · window = clear front pocket for displaying a doll · 📍 mark on photo = the website size popup draws the outline")}</p>
           {areaIdx !== null && (
             <CompartmentAreaDialog
               open
@@ -299,18 +301,18 @@ export function CompartmentsEditor({
       )}
 
       {problem && (state === "rows" || dirty) && <p className="text-[11px] text-amber-700">{problem}</p>}
-      {tooBig && <p className="text-[11px] text-amber-700">⚠️ มีช่องที่ใหญ่กว่าขนาดภายนอกของกระเป๋า — ตรวจตัวเลขอีกครั้ง</p>}
+      {tooBig && <p className="text-[11px] text-amber-700">⚠️ {t("มีช่องที่ใหญ่กว่าขนาดภายนอกของกระเป๋า — ตรวจตัวเลขอีกครั้ง", "A compartment is bigger than the bag's outer size — check the numbers")}</p>}
 
       {state === "rows" && !problem && (
         <div className="rounded-lg bg-slate-50 p-2.5" data-fit-preview>
-          <p className="text-[11px] text-slate-500 mb-1.5">ระบบคำนวณให้ (ใส่ได้กี่ชิ้น = ประมาณ)</p>
+          <p className="text-[11px] text-slate-500 mb-1.5">{t("ระบบคำนวณให้ (ใส่ได้กี่ชิ้น = ประมาณ)", "Calculated by the system (how many fit = approximate)")}</p>
           {targets === null ? (
-            <p className="text-xs text-slate-400">กำลังโหลดรายการตุ๊กตา…</p>
+            <p className="text-xs text-slate-400">{t("กำลังโหลดรายการตุ๊กตา…", "Loading doll list…")}</p>
           ) : !report.length ? (
             <p className="text-xs text-slate-400">
-              ยังไม่มีตุ๊กตา/ของที่ใส่ขนาดไว้ —{" "}
+              {t("ยังไม่มีตุ๊กตา/ของที่ใส่ขนาดไว้ —", "No dolls/items with sizes yet —")}{" "}
               <a href="/m/product_fit_items" target="_blank" rel="noreferrer" className="text-blue-600 hover:underline">
-                เพิ่มในทะเบียน ↗
+                {t("เพิ่มในทะเบียน", "Add to registry")} ↗
               </a>
             </p>
           ) : (
@@ -318,13 +320,13 @@ export function CompartmentsEditor({
               {report.map(({ item, result }) => (
                 <span
                   key={item.id}
-                  title={result ? `${result.compartment.name} · ${item.w}×${item.h}×${item.d} ซม.${item.estimated ? " (ขนาดประมาณ)" : ""}` : `${item.w}×${item.h}×${item.d} ซม.`}
+                  title={result ? `${result.compartment.name} · ${item.w}×${item.h}×${item.d} ${t("ซม.", "cm")}${item.estimated ? ` (${t("ขนาดประมาณ", "approx. size")})` : ""}` : `${item.w}×${item.h}×${item.d} ${t("ซม.", "cm")}`}
                   className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] ${!result ? "bg-slate-200/70 text-slate-500" : result.status === "roomy" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}
                   data-fit-chip={result ? result.status : "no"}
                 >
                   {!result ? "✕" : result.status === "roomy" ? "✓" : "⚠"} {item.name}
                   {result && ` ×${result.count}`}
-                  {result?.status === "snug" && " (แน่น)"}
+                  {result?.status === "snug" && ` (${t("แน่น", "tight")})`}
                   {item.estimated && <span className="opacity-60">*</span>}
                 </span>
               ))}
@@ -332,9 +334,9 @@ export function CompartmentsEditor({
           )}
           {report.some((r) => r.item.estimated) && (
             <p className="text-[10px] text-slate-400 mt-1.5">
-              * ขนาดตุ๊กตาเป็นค่าประมาณ — วัดของจริงแล้วแก้ที่{" "}
+              * {t("ขนาดตุ๊กตาเป็นค่าประมาณ — วัดของจริงแล้วแก้ที่", "Doll sizes are approximate — measure the real item and edit in")}{" "}
               <a href="/m/product_fit_items" target="_blank" rel="noreferrer" className="text-blue-600 hover:underline">
-                ทะเบียน "ใส่อะไรได้บ้าง" ↗
+                {t("ทะเบียน \"ใส่อะไรได้บ้าง\"", "the \"What fits\" registry")} ↗
               </a>
             </p>
           )}
@@ -346,9 +348,9 @@ export function CompartmentsEditor({
       {selfSave && canEdit && dirty && (
         <div className="flex items-center gap-2">
           <button type="button" disabled={saving || !!problem} onClick={() => void save()} className="h-8 px-4 rounded-lg bg-orange-500 text-white text-sm disabled:opacity-50">
-            {saving ? "กำลังบันทึก…" : "บันทึกช่องใส่ของ"}
+            {saving ? t("กำลังบันทึก…", "Saving…") : t("บันทึกช่องใส่ของ", "Save compartments")}
           </button>
-          <span className="text-[11px] text-slate-400">บันทึกที่ตัวสินค้า (ทุกร้านที่ขายรุ่นนี้เห็นเหมือนกัน)</span>
+          <span className="text-[11px] text-slate-400">{t("บันทึกที่ตัวสินค้า (ทุกร้านที่ขายรุ่นนี้เห็นเหมือนกัน)", "Saved on the product (every shop selling this model sees the same)")}</span>
         </div>
       )}
     </div>

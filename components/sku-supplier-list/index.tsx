@@ -14,6 +14,8 @@ import { apiFetch } from "@/lib/api";
 import { SupplierWizard } from "@/components/supplier-wizard";
 import { SupplierPicker } from "@/components/supplier-picker";
 import { UomPicker } from "@/components/uom-picker";
+import { useT } from "@/components/i18n";
+import { tr } from "@/lib/lang";
 
 export type SkuSupplierRow = {
   id: string; sku_id: string | null; partner_id: string | null; partner_name: string;
@@ -37,6 +39,7 @@ export function SkuSupplierList({ skuId, onUse, onChanged, defaultOpen = true, r
   defaultOpen?: boolean;    // false = ซ่อนไว้ก่อน โชว์ปุ่มกดเปิด
   reloadSignal?: number;    // parent bump ค่านี้ → รีโหลดรายการ (อัปเดตจำนวนร้าน)
 }) {
+  const t = useT();
   const [open, setOpen] = useState(defaultOpen);
   const [rows, setRows] = useState<SkuSupplierRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -102,7 +105,7 @@ export function SkuSupplierList({ skuId, onUse, onChanged, defaultOpen = true, r
   };
 
   const addRow = async () => {
-    if (!newPartner) { setErr("เลือกร้านก่อน"); return; }
+    if (!newPartner) { setErr(tr("เลือกร้านก่อน", "Pick a supplier first")); return; }
     setBusy(true); setErr(null);
     try {
       const res = await apiFetch(`/api/purchasing/sku-suppliers`, {
@@ -137,7 +140,7 @@ export function SkuSupplierList({ skuId, onUse, onChanged, defaultOpen = true, r
   // ใส่/แก้ลิงก์สินค้าของร้าน (taobao ฯลฯ) — กดปุ่มแล้วให้วางลิงก์
   const promptLink = (r: SkuSupplierRow) => {
     if (typeof window === "undefined") return;
-    const v = window.prompt(`วางลิงก์สินค้าของร้าน "${r.partner_name}" (taobao / tmall / 1688 ฯลฯ)`, r.purchase_link ?? "");
+    const v = window.prompt(tr(`วางลิงก์สินค้าของร้าน "${r.partner_name}" (taobao / tmall / 1688 ฯลฯ)`, `Paste the product link for "${r.partner_name}" (taobao / tmall / 1688 etc.)`), r.purchase_link ?? "");
     if (v === null) return;   // กดยกเลิก
     const link = v.trim() || null;
     if (link !== (r.purchase_link || null)) void patchRow(r.id, { purchase_link: link });
@@ -165,8 +168,8 @@ export function SkuSupplierList({ skuId, onUse, onChanged, defaultOpen = true, r
     return (
       <button type="button" onClick={() => setOpen(true)}
         className="w-full h-9 px-3 text-sm text-left text-slate-600 border border-dashed border-slate-300 rounded-lg hover:border-blue-300 hover:text-blue-600 flex items-center gap-2">
-        🏪 ร้านที่จำหน่าย + ราคา{loading ? "" : ` (${rows.length} ร้าน)`}
-        <span className="ml-auto text-blue-500">+ เพิ่ม/เลือกร้าน ▾</span>
+        🏪 {t("ร้านที่จำหน่าย + ราคา", "Suppliers + prices")}{loading ? "" : ` (${rows.length} ${t("ร้าน", "suppliers")})`}
+        <span className="ml-auto text-blue-500">+ {t("เพิ่ม/เลือกร้าน", "Add/pick supplier")} ▾</span>
       </button>
     );
   }
@@ -174,23 +177,23 @@ export function SkuSupplierList({ skuId, onUse, onChanged, defaultOpen = true, r
   return (
     <div className="border border-slate-200 rounded-lg p-3 bg-slate-50/50">
       <div className="flex items-center justify-between mb-2">
-        <div className="text-sm font-semibold text-slate-700">🏪 ร้านที่จำหน่าย + ราคา</div>
+        <div className="text-sm font-semibold text-slate-700">🏪 {t("ร้านที่จำหน่าย + ราคา", "Suppliers + prices")}</div>
         <div className="flex items-center gap-2">
-          <span className="text-[11px] text-slate-400">{rows.length} ร้าน · ⭐ = ร้านหลัก</span>
-          {!defaultOpen && <button type="button" onClick={() => setOpen(false)} className="text-[11px] text-slate-400 hover:text-slate-600">▴ ซ่อน</button>}
+          <span className="text-[11px] text-slate-400">{rows.length} {t("ร้าน", "suppliers")} · ⭐ = {t("ร้านหลัก", "main supplier")}</span>
+          {!defaultOpen && <button type="button" onClick={() => setOpen(false)} className="text-[11px] text-slate-400 hover:text-slate-600">▴ {t("ซ่อน", "Hide")}</button>}
         </div>
       </div>
 
       {loading ? (
-        <div className="py-4 text-center text-slate-400 text-sm">กำลังโหลด…</div>
+        <div className="py-4 text-center text-slate-400 text-sm">{t("กำลังโหลด…", "Loading…")}</div>
       ) : rows.length === 0 ? (
-        <div className="py-3 text-center text-slate-300 text-sm">ยังไม่มีร้าน — เพิ่มร้านแรกด้านล่าง</div>
+        <div className="py-3 text-center text-slate-300 text-sm">{t("ยังไม่มีร้าน — เพิ่มร้านแรกด้านล่าง", "No suppliers yet — add the first one below")}</div>
       ) : (
         <div className="space-y-1.5">
           {rows.map((r) => (
             <div key={r.id} className="bg-white border border-slate-200 rounded-md px-2 py-1.5">
             <div className="flex items-center gap-2">
-              <button type="button" title={r.is_default ? "ร้านหลัก" : "ตั้งเป็นร้านหลัก"}
+              <button type="button" title={r.is_default ? t("ร้านหลัก", "Main supplier") : t("ตั้งเป็นร้านหลัก", "Set as main supplier")}
                 onClick={() => !r.is_default && void patchRow(r.id, { is_default: true })} disabled={busy}
                 className={`text-base leading-none ${r.is_default ? "text-amber-400" : "text-slate-300 hover:text-amber-300"}`}>
                 {r.is_default ? "★" : "☆"}
@@ -198,7 +201,7 @@ export function SkuSupplierList({ skuId, onUse, onChanged, defaultOpen = true, r
               <span className="text-sm text-slate-700 flex-1 min-w-0 truncate">{r.partner_name}</span>
               <input type="number" step="any" defaultValue={r.price ?? ""} disabled={busy}
                 onBlur={(e) => { const v = e.target.value === "" ? null : Number(e.target.value); if (v !== r.price) void patchRow(r.id, { price: v }); }}
-                className={inp + " w-20 text-right"} placeholder="ราคา" />
+                className={inp + " w-20 text-right"} placeholder={t("ราคา", "Price")} />
               <select defaultValue={r.currency} disabled={busy}
                 onChange={(e) => void patchRow(r.id, { currency: e.target.value })}
                 className={inp + " bg-white w-[68px]"}>
@@ -206,19 +209,19 @@ export function SkuSupplierList({ skuId, onUse, onChanged, defaultOpen = true, r
               </select>
               {onUse && (
                 <button type="button" onClick={() => onUse(r)}
-                  className="h-7 px-2 text-[11px] font-medium bg-blue-600 text-white rounded hover:bg-blue-700 whitespace-nowrap">ใช้ร้านนี้</button>
+                  className="h-7 px-2 text-[11px] font-medium bg-blue-600 text-white rounded hover:bg-blue-700 whitespace-nowrap">{t("ใช้ร้านนี้", "Use this supplier")}</button>
               )}
               <button type="button" onClick={() => void delRow(r.id)} disabled={busy}
                 className="text-slate-300 hover:text-red-500 text-sm">✕</button>
             </div>
             {/* รหัสของร้าน (เด่น) + ปุ่มลิงก์ร้าน taobao — แต่ละร้านมีรหัส/ลิงก์ของตัวเอง */}
             <div className="flex items-center gap-2 mt-1.5 pl-6 flex-wrap">
-              <span className="text-xs text-slate-500 shrink-0">รหัสของร้าน</span>
+              <span className="text-xs text-slate-500 shrink-0">{t("รหัสของร้าน", "Supplier code")}</span>
               <input defaultValue={r.supplier_sku ?? ""} disabled={busy}
                 onBlur={(e) => { const v = e.target.value.trim() || null; if (v !== (r.supplier_sku || null)) void patchRow(r.id, { supplier_sku: v }); }}
-                className="h-7 w-36 px-2 text-sm border border-slate-300 rounded-md" placeholder="—" title="รหัสสินค้าของร้านนี้ (ใช้บนใบ PO ร้านจีน)" />
+                className="h-7 w-36 px-2 text-sm border border-slate-300 rounded-md" placeholder="—" title={t("รหัสสินค้าของร้านนี้ (ใช้บนใบ PO ร้านจีน)", "This supplier's product code (used on China POs)")} />
               {/* ร้านออนไลน์: ติ๊ก 🛒 taobao ก่อน ถึงจะมีช่อง/ปุ่มลิงก์ (ร้านทั่วไปไม่ต้องรกตา) */}
-              <label className="inline-flex items-center gap-1 text-[11px] text-slate-500 shrink-0" title="ร้านออนไลน์ (taobao/1688) → ใส่ลิงก์สินค้าได้">
+              <label className="inline-flex items-center gap-1 text-[11px] text-slate-500 shrink-0" title={t("ร้านออนไลน์ (taobao/1688) → ใส่ลิงก์สินค้าได้", "Online store (taobao/1688) → can add a product link")}>
                 <input type="checkbox" checked={!!r.purchase_link || taobaoOn.has(r.id)} disabled={busy}
                   onChange={(e) => {
                     setTaobaoOn((s) => { const n = new Set(s); if (e.target.checked) n.add(r.id); else n.delete(r.id); return n; });
@@ -229,16 +232,16 @@ export function SkuSupplierList({ skuId, onUse, onChanged, defaultOpen = true, r
                 <span className="inline-flex items-center gap-0.5">
                   <a href={r.purchase_link} target="_blank" rel="noreferrer" title={r.purchase_link}
                     className={`h-7 px-2 inline-flex items-center gap-1 text-xs font-medium rounded-md border ${isTaobao(r.purchase_link) ? "border-orange-300 text-orange-600 bg-orange-50 hover:bg-orange-100" : "border-slate-300 text-slate-600 hover:bg-slate-50"}`}>
-                    {isTaobao(r.purchase_link) ? "淘 เปิดร้าน" : "🔗 เปิดลิงก์"}
+                    {isTaobao(r.purchase_link) ? `淘 ${t("เปิดร้าน", "Open store")}` : `🔗 ${t("เปิดลิงก์", "Open link")}`}
                   </a>
-                  <button type="button" onClick={() => promptLink(r)} disabled={busy} title="แก้ลิงก์"
+                  <button type="button" onClick={() => promptLink(r)} disabled={busy} title={t("แก้ลิงก์", "Edit link")}
                     className="h-7 w-7 inline-flex items-center justify-center text-slate-400 hover:text-slate-600 border border-slate-200 rounded-md">✎</button>
                 </span>
               ) : (
-                <button type="button" onClick={() => promptLink(r)} disabled={busy} title="ใส่ลิงก์สินค้าของร้าน (taobao ฯลฯ)"
-                  className="h-7 px-2 inline-flex items-center gap-1 text-xs text-slate-400 border border-dashed border-slate-300 rounded-md hover:border-orange-300 hover:text-orange-500">🔗 วางลิงก์</button>
+                <button type="button" onClick={() => promptLink(r)} disabled={busy} title={t("ใส่ลิงก์สินค้าของร้าน (taobao ฯลฯ)", "Add the supplier's product link (taobao etc.)")}
+                  className="h-7 px-2 inline-flex items-center gap-1 text-xs text-slate-400 border border-dashed border-slate-300 rounded-md hover:border-orange-300 hover:text-orange-500">🔗 {t("วางลิงก์", "Paste link")}</button>
               ))}
-              <span className="text-xs text-slate-500 shrink-0 ml-1">หน่วยซื้อ</span>
+              <span className="text-xs text-slate-500 shrink-0 ml-1">{t("หน่วยซื้อ", "Purchase unit")}</span>
               <div className="w-28">
                 <UomPicker value={r.purchase_uom_en} disabled={busy}
                   onChange={(v) => { if (v !== (r.purchase_uom_en || null)) void patchRow(r.id, { purchase_uom_en: v }); }} />
@@ -250,20 +253,20 @@ export function SkuSupplierList({ skuId, onUse, onChanged, defaultOpen = true, r
                 <input type="number" step="any" defaultValue={r.moq ?? ""} disabled={busy}
                   onBlur={(e) => { const v = e.target.value === "" ? null : Number(e.target.value); if (v !== r.moq) void patchRow(r.id, { moq: v }); }}
                   className="h-6 w-16 px-1 text-right border border-slate-200 rounded" placeholder="—" /></label>
-              <label className="flex items-center gap-1">ส่ง
+              <label className="flex items-center gap-1">{t("ส่ง", "Lead")}
                 <input type="number" step="1" defaultValue={r.lead_time_days ?? ""} disabled={busy}
                   onBlur={(e) => { const v = e.target.value === "" ? null : Number(e.target.value); if (v !== r.lead_time_days) void patchRow(r.id, { lead_time_days: v }); }}
-                  className="h-6 w-12 px-1 text-right border border-slate-200 rounded" placeholder="—" />วัน</label>
+                  className="h-6 w-12 px-1 text-right border border-slate-200 rounded" placeholder="—" />{t("วัน", "days")}</label>
               <button type="button" onClick={() => setTierEdit(tierEdit?.id === r.id ? null : { id: r.id, tiers: r.price_tiers?.length ? [...r.price_tiers] : [{ qty: 0, price: 0 }] })}
                 className="text-blue-600 hover:underline">
-                ราคาขั้นบันได{r.price_tiers?.length ? ` (${r.price_tiers.length})` : ""}
+                {t("ราคาขั้นบันได", "Tier pricing")}{r.price_tiers?.length ? ` (${r.price_tiers.length})` : ""}
               </button>
-              <button type="button" onClick={() => void openHistory(r.id)} className="text-slate-500 hover:text-blue-600 hover:underline">📈 ประวัติ</button>
+              <button type="button" onClick={() => void openHistory(r.id)} className="text-slate-500 hover:text-blue-600 hover:underline">📈 {t("ประวัติ", "History")}</button>
             </div>
             {/* ประวัติราคา */}
             {histId === r.id && (
               <div className="mt-1 pl-6 text-[11px] text-slate-500 space-y-0.5">
-                {hist.length === 0 ? <div className="text-slate-300">— ยังไม่มีประวัติการเปลี่ยนราคา —</div> : hist.map((h) => (
+                {hist.length === 0 ? <div className="text-slate-300">— {t("ยังไม่มีประวัติการเปลี่ยนราคา", "No price change history yet")} —</div> : hist.map((h) => (
                   <div key={h.id} className="flex items-center gap-2">
                     <span className="text-slate-400">{h.changed_at?.slice(0, 10)}</span>
                     <span>{h.old_price ?? "—"} → <b className="text-slate-700">{h.new_price ?? "—"}</b> {curLabel(h.currency)}</span>
@@ -283,23 +286,23 @@ export function SkuSupplierList({ skuId, onUse, onChanged, defaultOpen = true, r
             {/* ตัวแก้ขั้นราคา */}
             {tierEdit?.id === r.id && (
               <div className="mt-1.5 pl-6 space-y-1">
-                {tierEdit.tiers.map((t, i) => (
+                {tierEdit.tiers.map((tier, i) => (
                   <div key={i} className="flex items-center gap-1 text-[11px] text-slate-500">
-                    ซื้อ ≥
-                    <input type="number" value={t.qty || ""} onChange={(e) => setTierEdit((te) => te && { ...te, tiers: te.tiers.map((x, j) => j === i ? { ...x, qty: Number(e.target.value) || 0 } : x) })}
-                      className="h-6 w-16 px-1 text-right border border-slate-200 rounded" placeholder="จำนวน" />
-                    → ราคา
-                    <input type="number" step="any" value={t.price || ""} onChange={(e) => setTierEdit((te) => te && { ...te, tiers: te.tiers.map((x, j) => j === i ? { ...x, price: Number(e.target.value) || 0 } : x) })}
-                      className="h-6 w-16 px-1 text-right border border-slate-200 rounded" placeholder="ราคา" />
+                    {t("ซื้อ", "Buy")} ≥
+                    <input type="number" value={tier.qty || ""} onChange={(e) => setTierEdit((te) => te && { ...te, tiers: te.tiers.map((x, j) => j === i ? { ...x, qty: Number(e.target.value) || 0 } : x) })}
+                      className="h-6 w-16 px-1 text-right border border-slate-200 rounded" placeholder={t("จำนวน", "Qty")} />
+                    → {t("ราคา", "Price")}
+                    <input type="number" step="any" value={tier.price || ""} onChange={(e) => setTierEdit((te) => te && { ...te, tiers: te.tiers.map((x, j) => j === i ? { ...x, price: Number(e.target.value) || 0 } : x) })}
+                      className="h-6 w-16 px-1 text-right border border-slate-200 rounded" placeholder={t("ราคา", "Price")} />
                     {curLabel(r.currency)}
                     <button type="button" onClick={() => setTierEdit((te) => te && { ...te, tiers: te.tiers.filter((_, j) => j !== i) })} className="text-slate-300 hover:text-red-500">✕</button>
                   </div>
                 ))}
                 <div className="flex items-center gap-2 pt-0.5">
-                  <button type="button" onClick={() => setTierEdit((te) => te && { ...te, tiers: [...te.tiers, { qty: 0, price: 0 }] })} className="text-[11px] text-slate-500 hover:text-blue-600">+ เพิ่มขั้น</button>
-                  <button type="button" disabled={busy} onClick={async () => { await patchRow(r.id, { price_tiers: tierEdit.tiers.filter((t) => t.qty > 0) }); setTierEdit(null); }}
-                    className="h-6 px-2 text-[11px] font-medium bg-emerald-600 text-white rounded hover:bg-emerald-700 disabled:opacity-40">บันทึกขั้นราคา</button>
-                  <button type="button" onClick={() => setTierEdit(null)} className="text-[11px] text-slate-400 hover:text-slate-600">ยกเลิก</button>
+                  <button type="button" onClick={() => setTierEdit((te) => te && { ...te, tiers: [...te.tiers, { qty: 0, price: 0 }] })} className="text-[11px] text-slate-500 hover:text-blue-600">+ {t("เพิ่มขั้น", "Add tier")}</button>
+                  <button type="button" disabled={busy} onClick={async () => { await patchRow(r.id, { price_tiers: tierEdit.tiers.filter((x) => x.qty > 0) }); setTierEdit(null); }}
+                    className="h-6 px-2 text-[11px] font-medium bg-emerald-600 text-white rounded hover:bg-emerald-700 disabled:opacity-40">{t("บันทึกขั้นราคา", "Save tiers")}</button>
+                  <button type="button" onClick={() => setTierEdit(null)} className="text-[11px] text-slate-400 hover:text-slate-600">{t("ยกเลิก", "Cancel")}</button>
                 </div>
               </div>
             )}
@@ -312,11 +315,11 @@ export function SkuSupplierList({ skuId, onUse, onChanged, defaultOpen = true, r
       {rows.length === 0 && legacy && (
         <div className="mt-2 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-2 flex items-center gap-2 flex-wrap">
           <span className="text-xs text-amber-800">
-            📦 มีข้อมูลซื้อเดิมของสินค้านี้:
+            📦 {t("มีข้อมูลซื้อเดิมของสินค้านี้:", "Existing purchase info for this product:")}
             {legacy.price != null && <b className="ml-1">{legacy.currency === "RMB" ? "¥" : "฿"}{legacy.price.toLocaleString()}</b>}
-            {legacy.purchase_uom_en && <span className="ml-1">· หน่วย {legacy.purchase_uom_en}</span>}
-            {legacy.purchase_link && <span className="ml-1">· มีลิงก์</span>}
-            <span className="text-amber-600"> (ยังไม่ได้ระบุร้าน)</span>
+            {legacy.purchase_uom_en && <span className="ml-1">· {t("หน่วย", "Unit")} {legacy.purchase_uom_en}</span>}
+            {legacy.purchase_link && <span className="ml-1">· {t("มีลิงก์", "Has link")}</span>}
+            <span className="text-amber-600"> ({t("ยังไม่ได้ระบุร้าน", "no supplier set")})</span>
           </span>
           <button type="button" onClick={() => {
               if (legacy.price != null) setNewPrice(String(legacy.price));
@@ -325,7 +328,7 @@ export function SkuSupplierList({ skuId, onUse, onChanged, defaultOpen = true, r
               if (legacy.purchase_link) { setNewTaobao(true); setNewLink(legacy.purchase_link); }
             }}
             className="ml-auto h-7 px-2.5 text-xs font-medium bg-amber-600 text-white rounded-md hover:bg-amber-700">
-            ↓ เติมลงช่องด้านล่าง แล้วเลือกร้าน
+            ↓ {t("เติมลงช่องด้านล่าง แล้วเลือกร้าน", "Fill in below, then pick a supplier")}
           </button>
         </div>
       )}
@@ -333,29 +336,29 @@ export function SkuSupplierList({ skuId, onUse, onChanged, defaultOpen = true, r
       {/* แถวเพิ่มร้าน */}
       <div className="mt-2 pt-2 border-t border-slate-200 flex flex-wrap items-center gap-2">
         <div className="flex-1 min-w-[150px]">
-          <SupplierPicker value={newPartner} suppliers={available} placeholder="+ เลือกร้าน…"
+          <SupplierPicker value={newPartner} suppliers={available} placeholder={t("+ เลือกร้าน…", "+ Pick supplier…")}
             onChange={(id) => pickPartner(id)} onAddNew={() => setWizardOpen(true)} />
         </div>
-        <input type="number" step="any" value={newPrice} onChange={(e) => setNewPrice(e.target.value)} placeholder="ราคา" className={inp + " w-20 text-right"} />
+        <input type="number" step="any" value={newPrice} onChange={(e) => setNewPrice(e.target.value)} placeholder={t("ราคา", "Price")} className={inp + " w-20 text-right"} />
         <select value={newCur} onChange={(e) => setNewCur(e.target.value)} className={inp + " bg-white w-[68px]"}>
           {CURRENCIES.map((c) => <option key={c} value={c}>{c}</option>)}
         </select>
-        <input value={newSku} onChange={(e) => setNewSku(e.target.value)} placeholder="รหัสร้าน" title="รหัสสินค้าของร้านนี้" className={inp + " w-24"} />
-        <div className="w-28"><UomPicker value={newUom || null} onChange={(v) => setNewUom(v ?? "")} placeholder="หน่วยซื้อ" /></div>
+        <input value={newSku} onChange={(e) => setNewSku(e.target.value)} placeholder={t("รหัสร้าน", "Supplier code")} title={t("รหัสสินค้าของร้านนี้", "This supplier's product code")} className={inp + " w-24"} />
+        <div className="w-28"><UomPicker value={newUom || null} onChange={(v) => setNewUom(v ?? "")} placeholder={t("หน่วยซื้อ", "Purchase unit")} /></div>
         {/* ติ๊ก Taobao ถึงจะมีช่องใส่ลิงก์ (ร้านทั่วไปไม่ต้องมีลิงก์ ไม่ต้องรกตา) */}
-        <label className="flex items-center gap-1 text-[11px] text-slate-600 whitespace-nowrap" title="ร้านออนไลน์ (taobao/1688) → ใส่ลิงก์สินค้าได้">
+        <label className="flex items-center gap-1 text-[11px] text-slate-600 whitespace-nowrap" title={t("ร้านออนไลน์ (taobao/1688) → ใส่ลิงก์สินค้าได้", "Online store (taobao/1688) → can add a product link")}>
           <input type="checkbox" checked={newTaobao} onChange={(e) => { setNewTaobao(e.target.checked); if (!e.target.checked) setNewLink(""); }} /> 🛒 taobao
         </label>
         {newTaobao && (
-          <input value={newLink} onChange={(e) => setNewLink(e.target.value)} placeholder="🔗 วางลิงก์ taobao" title="ลิงก์สินค้าของร้านนี้" className={inp + " flex-1 min-w-[150px]"} />
+          <input value={newLink} onChange={(e) => setNewLink(e.target.value)} placeholder={`🔗 ${t("วางลิงก์ taobao", "Paste taobao link")}`} title={t("ลิงก์สินค้าของร้านนี้", "This supplier's product link")} className={inp + " flex-1 min-w-[150px]"} />
         )}
         <label className="flex items-center gap-1 text-[11px] text-slate-500">
-          <input type="checkbox" checked={newDefault} onChange={(e) => setNewDefault(e.target.checked)} /> ร้านหลัก
+          <input type="checkbox" checked={newDefault} onChange={(e) => setNewDefault(e.target.checked)} /> {t("ร้านหลัก", "Main supplier")}
         </label>
         <button type="button" onClick={addRow} disabled={busy || !newPartner}
-          className="h-8 px-3 text-xs font-medium bg-emerald-600 text-white rounded-md hover:bg-emerald-700 disabled:opacity-40">+ เพิ่ม</button>
+          className="h-8 px-3 text-xs font-medium bg-emerald-600 text-white rounded-md hover:bg-emerald-700 disabled:opacity-40">+ {t("เพิ่ม", "Add")}</button>
         <button type="button" onClick={() => setWizardOpen(true)}
-          className="h-8 px-2 text-xs text-blue-600 border border-blue-200 rounded-md hover:bg-blue-50">+ ร้านใหม่</button>
+          className="h-8 px-2 text-xs text-blue-600 border border-blue-200 rounded-md hover:bg-blue-50">+ {t("ร้านใหม่", "New supplier")}</button>
       </div>
 
       {err && <div className="mt-2 text-xs text-red-600 bg-red-50 border border-red-100 rounded px-2 py-1">{err}</div>}

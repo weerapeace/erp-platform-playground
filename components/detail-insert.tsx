@@ -31,7 +31,8 @@ import { ParentSkuPicker, type ParentSkuPickerValue } from "@/components/pickers
 import { parseVariants, resolvePhrase, variantSearchText, variantsOf, VARIANT_MODE_LABEL, type VariantMode } from "@/lib/phrase-variants";
 import { uploadImagesWithDupCheck } from "@/components/duplicate-upload";
 import { useSWRLite } from "@/lib/swr-lite";
-import { useLang } from "@/components/i18n";
+import { useLang, useT } from "@/components/i18n";
+import { tr } from "@/lib/lang";
 import { usePermission } from "@/components/auth";
 import { DetailInsertAi, EMPTY_AI, aiPicked, type AiState } from "@/components/detail-insert-ai";
 import { Icon } from "@/components/icon";
@@ -797,9 +798,9 @@ function DetailInsertModal({
     const text = lifestylePrompt({ product: product || null, style: curStyle ? { name: curStyle.name, name_en: curStyle.name_en } : null, examples: styleItems.map((x) => x.name), description: thText });
     try {
       await navigator.clipboard.writeText(text);
-      toast.success("คัดลอก prompt แล้ว — วางใน ChatGPT ได้เลย");
+      toast.success(t("คัดลอก prompt แล้ว — วางใน ChatGPT ได้เลย", "Prompt copied — paste it into ChatGPT"));
     } catch {
-      window.prompt("คัดลอกข้อความนี้ไปวางใน ChatGPT", text);
+      window.prompt(t("คัดลอกข้อความนี้ไปวางใน ChatGPT", "Copy this text and paste it into ChatGPT"), text);
     }
   };
 
@@ -825,7 +826,7 @@ function DetailInsertModal({
         })
       );
     } catch {
-      toast.error("บันทึกลำดับไม่สำเร็จ — ลองใหม่อีกครั้ง");
+      toast.error(t("บันทึกลำดับไม่สำเร็จ — ลองใหม่อีกครั้ง", "Couldn't save the order — please try again"));
     }
     await reloadOf(k);
   };
@@ -834,11 +835,11 @@ function DetailInsertModal({
     try {
       const r = await apiFetch("/api/detail-insert/templates", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ templates: { ...baseTpl, profiles: next } }) });
       const j = await r.json().catch(() => ({}));
-      if (!r.ok || j.error) throw new Error(j.error || (r.status === 403 ? "ไม่มีสิทธิ์แก้ชุดรายการ" : "บันทึกชุดไม่สำเร็จ"));
+      if (!r.ok || j.error) throw new Error(j.error || (r.status === 403 ? t("ไม่มีสิทธิ์แก้ชุดรายการ", "No permission to edit item sets") : t("บันทึกชุดไม่สำเร็จ", "Couldn't save the set")));
       await reloadTpl(true);
       return true;
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "บันทึกชุดไม่สำเร็จ");
+      toast.error(e instanceof Error ? e.message : t("บันทึกชุดไม่สำเร็จ", "Couldn't save the set"));
       return false;
     }
   };
@@ -892,7 +893,7 @@ function DetailInsertModal({
     setEditing(null);
   };
   const editInput = (key: string, orig: string, shown: string) => (
-    <input key={key} autoFocus defaultValue={shown} aria-label="แก้บรรทัดนี้"
+    <input key={key} autoFocus defaultValue={shown} aria-label={t("แก้บรรทัดนี้", "Edit this line")}
       onBlur={(e) => commitEdit(orig, e.target.value)}
       onKeyDown={(e) => {
         if (e.key === "Enter") { e.preventDefault(); commitEdit(orig, (e.target as HTMLInputElement).value); }
@@ -902,7 +903,7 @@ function DetailInsertModal({
   );
   const editedMark = (orig: string, edited: boolean) =>
     edited ? (
-      <button type="button" onClick={() => commitEdit(orig, orig)} title="คืนเป็นข้อความเดิม" className="shrink-0 px-1 text-[11px] text-slate-400 hover:text-slate-700">แก้แล้ว ↺</button>
+      <button type="button" onClick={() => commitEdit(orig, orig)} title={t("คืนเป็นข้อความเดิม", "Revert to original text")} className="shrink-0 px-1 text-[11px] text-slate-400 hover:text-slate-700">{t("แก้แล้ว", "Edited")} ↺</button>
     ) : (
       <span className="hidden shrink-0 px-1 text-[11px] text-orange-400 group-hover:inline">✎</span>
     );
@@ -917,19 +918,19 @@ function DetailInsertModal({
     return (
       <div key={k} {...rowProps(i)} ref={i === firstNew ? hereRef : undefined} data-insert-here={i === firstNew ? "" : undefined} data-insert-row="new"
         className={`group my-px flex items-start gap-0.5 rounded-md border border-dashed border-orange-300 bg-orange-50 px-0.5 ${dragCls(i)}`}>
-        <DragHandle {...handleProps(i)} title="ลากเพื่อสลับบรรทัด" className="pt-1 text-[13px]" />
+        <DragHandle {...handleProps(i)} title={t("ลากเพื่อสลับบรรทัด", "Drag to reorder lines")} className="pt-1 text-[13px]" />
         {editing === ek ? (
           editInput(ek, orig, shown)
         ) : (
-          <button type="button" onClick={() => setEditing(ek)} title="คลิกเพื่อแก้บรรทัดนี้ (เฉพาะรุ่นนี้)" data-insert-line
+          <button type="button" onClick={() => setEditing(ek)} title={t("คลิกเพื่อแก้บรรทัดนี้ (เฉพาะรุ่นนี้)", "Click to edit this line (this model only)")} data-insert-line
             className={`flex-1 rounded px-1 text-left hover:bg-white ${shown.trim() ? "text-orange-700" : "text-slate-400 line-through"}`}>
             {shown.trim() ? shown : orig}
           </button>
         )}
         <span className="flex shrink-0 items-center">
-          <button type="button" onClick={() => movePair(i, -1)} disabled={!canMove(i, -1)} aria-label="ย้ายบรรทัดขึ้น" title="ย้ายขึ้น" data-insert-up
+          <button type="button" onClick={() => movePair(i, -1)} disabled={!canMove(i, -1)} aria-label={t("ย้ายบรรทัดขึ้น", "Move line up")} title={t("ย้ายขึ้น", "Move up")} data-insert-up
             className="rounded px-1 text-[12px] leading-5 text-slate-400 hover:bg-white hover:text-slate-700 disabled:opacity-20">↑</button>
-          <button type="button" onClick={() => movePair(i, 1)} disabled={!canMove(i, 1)} aria-label="ย้ายบรรทัดลง" title="ย้ายลง" data-insert-down
+          <button type="button" onClick={() => movePair(i, 1)} disabled={!canMove(i, 1)} aria-label={t("ย้ายบรรทัดลง", "Move line down")} title={t("ย้ายลง", "Move down")} data-insert-down
             className="rounded px-1 text-[12px] leading-5 text-slate-400 hover:bg-white hover:text-slate-700 disabled:opacity-20">↓</button>
         </span>
         {editedMark(orig, edits.th[orig] !== undefined)}
@@ -939,25 +940,25 @@ function DetailInsertModal({
   /** บรรทัดเดิม: ⠿ ลากสลับได้ (บันทึกตอนกดแทรก) */
   const oldRowEl = (k: RowKey, i: number) => (
     <div key={k} {...rowProps(i)} data-insert-row="old" className={`flex items-start gap-0.5 rounded ${dragCls(i)}`}>
-      <DragHandle {...handleProps(i)} title="ลากเพื่อสลับบรรทัด" className="pt-px text-[13px]" />
+      <DragHandle {...handleProps(i)} title={t("ลากเพื่อสลับบรรทัด", "Drag to reorder lines")} className="pt-px text-[13px]" />
       <div className="flex-1 whitespace-pre-wrap px-1 text-slate-600">{lines[oldRowIndex(k)] || " "}</div>
     </div>
   );
   const gapEl = (oldBefore: number, key: string) => (
-    <button key={key} type="button" onClick={() => placeAt(oldBefore)} title={pairs.length ? "ย้ายบรรทัดใหม่ทั้งหมดมาตรงนี้" : "แทรกตรงนี้"} data-insert-gap={oldBefore}
+    <button key={key} type="button" onClick={() => placeAt(oldBefore)} title={pairs.length ? t("ย้ายบรรทัดใหม่ทั้งหมดมาตรงนี้", "Move all new lines here") : t("แทรกตรงนี้", "Insert here")} data-insert-gap={oldBefore}
       className="group flex h-2.5 w-full items-center rounded hover:h-5 hover:bg-orange-50">
-      <span className="hidden pl-5 text-[10.5px] text-orange-600 group-hover:inline">⤵ {pairs.length ? "ย้ายบรรทัดใหม่มาตรงนี้" : "แทรกตรงนี้"}</span>
+      <span className="hidden pl-5 text-[10.5px] text-orange-600 group-hover:inline">⤵ {pairs.length ? t("ย้ายบรรทัดใหม่มาตรงนี้", "Move new lines here") : t("แทรกตรงนี้", "Insert here")}</span>
     </button>
   );
   const emptyMark = (
     <div key="mark" ref={hereRef} data-insert-here className="my-0.5 rounded-md border border-dashed border-orange-300 bg-orange-50 px-2 py-1 text-[11.5px] text-orange-600">
-      ⤵ บรรทัดใหม่จะอยู่ตรงนี้
+      ⤵ {t("บรรทัดใหม่จะอยู่ตรงนี้", "New lines will go here")}
     </div>
   );
   const hiddenRun = (n: number, i: number) => (
-    <button key={`h${i}`} type="button" {...rowProps(i)} onClick={() => setHide(false)} title="กดเพื่อโชว์บรรทัดเดิม (ลากบรรทัดสีส้มมาวางตรงนี้ได้)"
+    <button key={`h${i}`} type="button" {...rowProps(i)} onClick={() => setHide(false)} title={t("กดเพื่อโชว์บรรทัดเดิม (ลากบรรทัดสีส้มมาวางตรงนี้ได้)", "Click to show the existing lines (you can drop orange lines here)")}
       className={`my-0.5 w-full rounded px-2 py-0.5 text-left text-[11.5px] text-slate-400 hover:bg-slate-50 ${dragCls(i)}`}>
-      ⋯ ซ่อน {n} บรรทัดเดิม
+      ⋯ {t(`ซ่อน ${n} บรรทัดเดิม`, `${n} existing lines hidden`)}
     </button>
   );
 
@@ -1012,8 +1013,8 @@ function DetailInsertModal({
     const flush = () => {
       if (runN > 0)
         enBody.push(
-          <button key={`h${runKey}`} type="button" onClick={() => setHide(false)} title="กดเพื่อโชว์บรรทัดเดิม" className="my-0.5 w-full rounded px-2 py-0.5 text-left text-[11.5px] text-slate-400 hover:bg-slate-50">
-            ⋯ ซ่อน {runN} บรรทัดเดิม
+          <button key={`h${runKey}`} type="button" onClick={() => setHide(false)} title={t("กดเพื่อโชว์บรรทัดเดิม", "Click to show the existing lines")} className="my-0.5 w-full rounded px-2 py-0.5 text-left text-[11.5px] text-slate-400 hover:bg-slate-50">
+            ⋯ {t(`ซ่อน ${runN} บรรทัดเดิม`, `${runN} existing lines hidden`)}
           </button>
         );
       runN = 0;
@@ -1027,7 +1028,7 @@ function DetailInsertModal({
             editInput(ek, it.orig, it.text)
           ) : (
             <div key={it.key} className="group my-px flex items-start gap-1 rounded-md border border-dashed border-orange-300 bg-orange-50 px-0.5">
-              <button type="button" onClick={() => setEditing(ek)} title="คลิกเพื่อแก้บรรทัดนี้ (เฉพาะรุ่นนี้)" data-insert-line
+              <button type="button" onClick={() => setEditing(ek)} title={t("คลิกเพื่อแก้บรรทัดนี้ (เฉพาะรุ่นนี้)", "Click to edit this line (this model only)")} data-insert-line
                 className={`flex-1 rounded px-1 text-left hover:bg-white ${it.text.trim() ? "text-orange-700" : "text-slate-400 line-through"}`}>
                 {it.text.trim() ? it.text : it.orig}
               </button>
@@ -1048,7 +1049,7 @@ function DetailInsertModal({
     if (picked && !enItems.some((x) => x.neu))
       enBody.push(
         <p key="none" className="my-0.5 rounded-md border border-dashed border-orange-300 bg-orange-50 px-2 py-1 text-[11.5px] text-orange-600">
-          {withEn ? "ไม่มีบรรทัดอังกฤษ (รายการยังไม่มีชื่ออังกฤษ)" : "ไม่ได้ติ๊กใส่ภาษาอังกฤษ"}
+          {withEn ? t("ไม่มีบรรทัดอังกฤษ (รายการยังไม่มีชื่ออังกฤษ)", "No English lines (items have no English name yet)") : t("ไม่ได้ติ๊กใส่ภาษาอังกฤษ", "English not ticked")}
         </p>
       );
   }
@@ -1184,7 +1185,7 @@ function DetailInsertModal({
             )}
             {!isEn && (
               <button type="button" onClick={() => { const v = showEn ? "hide" : "show"; enPref.setView(v); void enPref.saveDefault(v); }} aria-pressed={showEn} data-insert-show-en
-                title={showEn ? "ซ่อนชื่ออังกฤษในรายการ" : "แสดงชื่ออังกฤษในรายการ"}
+                title={showEn ? t("ซ่อนชื่ออังกฤษในรายการ", "Hide English names in the list") : t("แสดงชื่ออังกฤษในรายการ", "Show English names in the list")}
                 className={`h-7 shrink-0 rounded-md border px-2 text-[11.5px] font-medium ${showEn ? "border-orange-300 bg-orange-50 text-orange-700" : "border-slate-200 text-slate-500 hover:bg-slate-50"}`}>EN</button>
             )}
             {stepMode && (
@@ -1308,7 +1309,7 @@ function DetailInsertModal({
                           {v && (
                             <div className="flex shrink-0 items-center text-[11.5px] text-slate-500" data-phrase-variant={v.mode} title={it.name}>
                               {v.mode === "select" ? (
-                                <select value={phrasePick[it.id] || v.variants[0].label} onChange={(e) => choosePhrase(it.id, e.target.value)} aria-label={`เลือกแบบ ${it.name}`}
+                                <select value={phrasePick[it.id] || v.variants[0].label} onChange={(e) => choosePhrase(it.id, e.target.value)} aria-label={t(`เลือกแบบ ${it.name}`, `Pick variant: ${it.name}`)}
                                   className="h-6 rounded border border-slate-200 bg-white px-1 text-[11.5px] text-slate-700 focus:outline-none focus:ring-1 focus:ring-orange-400">
                                   {v.variants.map((x) => <option key={x.label} value={x.label}>{x.label}</option>)}
                                 </select>
@@ -1804,7 +1805,7 @@ function DetailInsertModal({
         <MasterRecordDrawer
           moduleKey={MAT}
           recordId={matOpen}
-          title="วัสดุ"
+          title={t("วัสดุ", "Material")}
           icon="🧵"
           onClose={() => setMatOpen(null)}
           onChanged={() => void reloadMats(true)}
@@ -1839,12 +1840,13 @@ const SAMPLE = {
   ],
 };
 /** ชื่อแถวในตารางลำดับบรรทัด (ข้อความสำเร็จรูป = ไม่มีคำนำหน้า) */
-const ORDER_LABEL = (k: OrderKind) => (k === "phrase" ? "ข้อความ (ติ๊ก)" : k === "lifestyle" ? "Lifestyle / อื่นๆ" : k === "ai" ? "จุดเด่น (AI ดูรูป)" : k === "info" ? "เติมจากข้อมูล (สี/รับประกัน/วิธีดูแล)" : LINE_KIND_LABEL[k]);
+const ORDER_LABEL = (k: OrderKind) => (k === "phrase" ? tr("ข้อความ (ติ๊ก)", "Phrases (ticked)") : k === "lifestyle" ? tr("Lifestyle / อื่นๆ", "Lifestyle / other") : k === "ai" ? tr("จุดเด่น (AI ดูรูป)", "Highlights (AI from photos)") : k === "info" ? tr("เติมจากข้อมูล (สี/รับประกัน/วิธีดูแล)", "From product data (colour/warranty/care)") : LINE_KIND_LABEL[k]);
 
 type CatalogLists = Record<CatalogKind, { id: string; name: string; name_en?: string | null }[]>;
 
 function TemplateDialog({ value, catalogs, categories, onClose, onSaved }: { value: InsertTemplates; catalogs: CatalogLists; categories: CategoryRow[]; onClose: () => void; onSaved: () => void }) {
   const toast = useToast();
+  const tl = useT();
   const [t, setT] = useState<InsertTemplates>(value);
   const [pane, setPane] = useState<"format" | "profiles">("format");
   const [busy, setBusy] = useState(false);
@@ -1875,12 +1877,12 @@ function TemplateDialog({ value, catalogs, categories, onClose, onSaved }: { val
     try {
       const r = await apiFetch("/api/detail-insert/templates", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ templates: t }) });
       const j = await r.json().catch(() => ({}));
-      if (!r.ok || j.error) throw new Error(j.error || (r.status === 403 ? "ไม่มีสิทธิ์แก้รูปแบบบรรทัด" : "บันทึกไม่สำเร็จ"));
-      toast.success("บันทึกรูปแบบบรรทัดแล้ว — ใช้กับทุกสินค้า");
+      if (!r.ok || j.error) throw new Error(j.error || (r.status === 403 ? tl("ไม่มีสิทธิ์แก้รูปแบบบรรทัด", "No permission to edit the line format") : tl("บันทึกไม่สำเร็จ", "Save failed")));
+      toast.success(tl("บันทึกรูปแบบบรรทัดแล้ว — ใช้กับทุกสินค้า", "Line format saved — applies to every product"));
       onSaved();
       onClose();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ");
+      toast.error(e instanceof Error ? e.message : tl("บันทึกไม่สำเร็จ", "Save failed"));
     } finally {
       setBusy(false);
     }
@@ -1895,20 +1897,20 @@ function TemplateDialog({ value, catalogs, categories, onClose, onSaved }: { val
       size="xl"
       defaultExpanded={false}
       hasUnsavedChanges={dirty}
-      title="⚙️ รูปแบบบรรทัด · ชุดรายการ"
-      description="ตั้งครั้งเดียว ใช้กับทุกสินค้า ทุกคน (มีประวัติว่าใครแก้) · บรรทัดที่แทรกไปแล้วไม่เปลี่ยนตาม"
+      title={`⚙️ ${tl("รูปแบบบรรทัด · ชุดรายการ", "Line format · item sets")}`}
+      description={tl("ตั้งครั้งเดียว ใช้กับทุกสินค้า ทุกคน (มีประวัติว่าใครแก้) · บรรทัดที่แทรกไปแล้วไม่เปลี่ยนตาม", "Set once for every product and everyone (edit history kept) · lines already inserted don't change")}
       footer={
         <div className="flex items-center gap-2">
-          <button type="button" onClick={() => setT(DEFAULT_INSERT_TEMPLATES)} className="h-9 rounded-lg px-3 text-sm text-slate-500 hover:bg-slate-100">คืนค่าเริ่มต้น</button>
+          <button type="button" onClick={() => setT(DEFAULT_INSERT_TEMPLATES)} className="h-9 rounded-lg px-3 text-sm text-slate-500 hover:bg-slate-100">{tl("คืนค่าเริ่มต้น", "Reset to default")}</button>
           <span className="flex-1" />
-          <button type="button" onClick={onClose} className="h-9 rounded-lg border border-slate-200 px-4 text-sm text-slate-700 hover:bg-slate-50">ยกเลิก</button>
+          <button type="button" onClick={onClose} className="h-9 rounded-lg border border-slate-200 px-4 text-sm text-slate-700 hover:bg-slate-50">{tl("ยกเลิก", "Cancel")}</button>
           <button type="button" onClick={() => void save()} disabled={busy || !dirty} data-tpl-save
-            className="h-9 rounded-lg bg-slate-800 px-4 text-sm font-medium text-white hover:bg-slate-900 disabled:opacity-50">{busy ? "กำลังบันทึก…" : "บันทึก"}</button>
+            className="h-9 rounded-lg bg-slate-800 px-4 text-sm font-medium text-white hover:bg-slate-900 disabled:opacity-50">{busy ? tl("กำลังบันทึก…", "Saving…") : tl("บันทึก", "Save")}</button>
         </div>
       }
     >
       <div className="mb-3 inline-flex overflow-hidden rounded-lg border border-slate-200 text-[12.5px]">
-        {([["format", "✍️ รูปแบบบรรทัด"], ["profiles", "🗂 ชุดตามประเภทสินค้า"]] as const).map(([k, l]) => (
+        {([["format", `✍️ ${tl("รูปแบบบรรทัด", "Line format")}`], ["profiles", `🗂 ${tl("ชุดตามประเภทสินค้า", "Sets by product type")}`]] as const).map(([k, l]) => (
           <button key={k} type="button" onClick={() => setPane(k)} data-tpl-pane={k}
             className={`px-3 py-1.5 ${pane === k ? "bg-slate-800 text-white" : "bg-white text-slate-600 hover:bg-slate-50"}`}>{l}{k === "profiles" && t.profiles.length ? ` (${t.profiles.length})` : ""}</button>
         ))}
@@ -1919,39 +1921,39 @@ function TemplateDialog({ value, catalogs, categories, onClose, onSaved }: { val
       <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)]" data-tpl-dialog>
         <div className="space-y-4">
           <section className="space-y-1.5">
-            <h4 className="text-xs font-semibold text-slate-600">คำเชื่อมเมื่อมีหลายรายการ</h4>
-            <p className="text-[11px] text-slate-400">2 รายการ = A<b>[คำเชื่อมสุดท้าย]</b>B · 3 รายการขึ้นไป = A<b>[ตัวคั่น]</b>B<b>[คำเชื่อมสุดท้าย]</b>C · เว้นวรรคหน้า/หลังได้ (␣ = เว้นวรรค)</p>
+            <h4 className="text-xs font-semibold text-slate-600">{tl("คำเชื่อมเมื่อมีหลายรายการ", "Joining words for several items")}</h4>
+            <p className="text-[11px] text-slate-400">{tl("2 รายการ = A", "2 items = A")}<b>[{tl("คำเชื่อมสุดท้าย", "last joiner")}]</b>B · {tl("3 รายการขึ้นไป = A", "3+ items = A")}<b>[{tl("ตัวคั่น", "separator")}]</b>B<b>[{tl("คำเชื่อมสุดท้าย", "last joiner")}]</b>C · {tl("เว้นวรรคหน้า/หลังได้ (␣ = เว้นวรรค)", "leading/trailing spaces allowed (␣ = space)")}</p>
             <div className="grid grid-cols-[4.5rem_minmax(0,1fr)_minmax(0,1fr)] items-center gap-1.5 text-[12px] text-slate-500">
               <span />
-              <span>ไทย</span>
-              <span>อังกฤษ</span>
-              <span>ตัวคั่น</span>
-              <input value={t.joiner.sep} onChange={(e) => setJoin("sep", e.target.value)} className={inp} aria-label="ตัวคั่นไทย" />
-              <input value={t.joiner.sep_en} onChange={(e) => setJoin("sep_en", e.target.value)} className={inp} aria-label="ตัวคั่นอังกฤษ" />
-              <span>คำสุดท้าย</span>
-              <input value={t.joiner.last} onChange={(e) => setJoin("last", e.target.value)} className={inp} aria-label="คำเชื่อมสุดท้ายไทย" />
-              <input value={t.joiner.last_en} onChange={(e) => setJoin("last_en", e.target.value)} className={inp} aria-label="คำเชื่อมสุดท้ายอังกฤษ" />
+              <span>{tl("ไทย", "Thai")}</span>
+              <span>{tl("อังกฤษ", "English")}</span>
+              <span>{tl("ตัวคั่น", "Separator")}</span>
+              <input value={t.joiner.sep} onChange={(e) => setJoin("sep", e.target.value)} className={inp} aria-label={tl("ตัวคั่นไทย", "Thai separator")} />
+              <input value={t.joiner.sep_en} onChange={(e) => setJoin("sep_en", e.target.value)} className={inp} aria-label={tl("ตัวคั่นอังกฤษ", "English separator")} />
+              <span>{tl("คำสุดท้าย", "Last word")}</span>
+              <input value={t.joiner.last} onChange={(e) => setJoin("last", e.target.value)} className={inp} aria-label={tl("คำเชื่อมสุดท้ายไทย", "Thai last joiner")} />
+              <input value={t.joiner.last_en} onChange={(e) => setJoin("last_en", e.target.value)} className={inp} aria-label={tl("คำเชื่อมสุดท้ายอังกฤษ", "English last joiner")} />
             </div>
-            <p className="text-[11px] text-slate-400">ตอนนี้: ตัวคั่น &quot;{shown(t.joiner.sep)}&quot; · คำสุดท้าย &quot;{shown(t.joiner.last)}&quot;</p>
+            <p className="text-[11px] text-slate-400">{tl("ตอนนี้: ตัวคั่น", "Now: separator")} &quot;{shown(t.joiner.sep)}&quot; · {tl("คำสุดท้าย", "last word")} &quot;{shown(t.joiner.last)}&quot;</p>
           </section>
 
           <section className="space-y-1">
-            <h4 className="text-xs font-semibold text-slate-600">ใส่ชื่ออังกฤษในวงเล็บ (บรรทัดไทย) — ค่าเริ่ม</h4>
+            <h4 className="text-xs font-semibold text-slate-600">{tl("ใส่ชื่ออังกฤษในวงเล็บ (บรรทัดไทย) — ค่าเริ่ม", "English name in brackets (Thai lines) — default")}</h4>
             <div className="flex flex-wrap gap-x-4 gap-y-1 text-[12.5px] text-slate-600">
               {(["phrase", "material", "slot", "fit"] as BracketKind[]).map((k) => (
                 <label key={k} className="flex cursor-pointer items-center gap-1.5">
                   <input type="checkbox" checked={t.enInBrackets[k]} onChange={(e) => setT((p) => ({ ...p, enInBrackets: { ...p.enInBrackets, [k]: e.target.checked } }))} className="h-4 w-4 accent-orange-500" />
-                  {k === "phrase" ? "ข้อความ" : LINE_KIND_LABEL[k]}
+                  {k === "phrase" ? tl("ข้อความ", "Phrases") : LINE_KIND_LABEL[k]}
                 </label>
               ))}
             </div>
-            <p className="text-[11px] text-slate-400">ในป๊อปแทรกยังกดเปิด/ปิดเฉพาะรอบนั้นได้</p>
+            <p className="text-[11px] text-slate-400">{tl("ในป๊อปแทรกยังกดเปิด/ปิดเฉพาะรอบนั้นได้", "You can still turn it on/off for one insert in the insert window")}</p>
           </section>
 
           <section className="space-y-1.5">
             <div className="flex items-center gap-2">
-              <h4 className="text-xs font-semibold text-slate-600">ลำดับบรรทัด + คำนำหน้า <span className="font-normal text-slate-400">(ลาก ⠿ หรือ ↑↓ = เรียงบรรทัดที่แทรก · เว้นว่าง = ไม่มีคำนำหน้า)</span></h4>
-              {orderChanged && <button type="button" onClick={() => setT((p) => ({ ...p, order: DEFAULT_LINE_ORDER }))} className="ml-auto shrink-0 text-[11px] text-slate-500 hover:text-orange-600 hover:underline" data-order-reset>↺ ลำดับเดิม</button>}
+              <h4 className="text-xs font-semibold text-slate-600">{tl("ลำดับบรรทัด + คำนำหน้า", "Line order + prefix")} <span className="font-normal text-slate-400">({tl("ลาก ⠿ หรือ ↑↓ = เรียงบรรทัดที่แทรก · เว้นว่าง = ไม่มีคำนำหน้า", "drag ⠿ or ↑↓ = order inserted lines · blank = no prefix")})</span></h4>
+              {orderChanged && <button type="button" onClick={() => setT((p) => ({ ...p, order: DEFAULT_LINE_ORDER }))} className="ml-auto shrink-0 text-[11px] text-slate-500 hover:text-orange-600 hover:underline" data-order-reset>↺ {tl("ลำดับเดิม", "Default order")}</button>}
             </div>
             <div className="space-y-1 text-[12px] text-slate-500" data-line-order>
               <SortList items={t.order.map((k) => ({ id: k }))} onMove={moveOrder} render={(it, handle) => {
@@ -1962,16 +1964,16 @@ function TemplateDialog({ value, catalogs, categories, onClose, onSaved }: { val
                     <span className="flex justify-center">{handle}</span>
                     <span className="truncate" title={ORDER_LABEL(k)}><span className="mr-1 text-[10px] text-slate-400">{i + 1}.</span>{ORDER_LABEL(k)}</span>
                     {k === "phrase" || k === "lifestyle" || k === "ai" || k === "info" ? (
-                      <span className="col-span-2 px-1 text-[11px] text-slate-400">{k === "lifestyle" ? "บรรทัดละข้อ (ไม่มีคำนำหน้า) — ข้อความของสไตล์ + พิมพ์เอง" : k === "ai" ? "บรรทัดละข้อ (ไม่มีคำนำหน้า) — จุดเด่นที่ติ๊กจาก AI ดูรูป" : k === "info" ? "บรรทัดละข้อ (ไม่มีคำนำหน้า) — สี / รับประกัน / วิธีดูแล จากข้อมูลสินค้า" : "บรรทัดละข้อ (ไม่มีคำนำหน้า) — เรียงตามลำดับที่กด"}</span>
+                      <span className="col-span-2 px-1 text-[11px] text-slate-400">{k === "lifestyle" ? tl("บรรทัดละข้อ (ไม่มีคำนำหน้า) — ข้อความของสไตล์ + พิมพ์เอง", "One per line (no prefix) — style lines + your own") : k === "ai" ? tl("บรรทัดละข้อ (ไม่มีคำนำหน้า) — จุดเด่นที่ติ๊กจาก AI ดูรูป", "One per line (no prefix) — highlights ticked from AI photos") : k === "info" ? tl("บรรทัดละข้อ (ไม่มีคำนำหน้า) — สี / รับประกัน / วิธีดูแล จากข้อมูลสินค้า", "One per line (no prefix) — colour / warranty / care from product data") : tl("บรรทัดละข้อ (ไม่มีคำนำหน้า) — เรียงตามลำดับที่กด", "One per line (no prefix) — in the order clicked")}</span>
                     ) : (
                       <>
-                        <input value={t.prefix[k].th} onChange={(e) => setPre(k, "th", e.target.value)} placeholder="(ไม่มี)" className={inp} aria-label={`คำนำหน้า ${LINE_KIND_LABEL[k]} ไทย`} />
-                        <input value={t.prefix[k].en} onChange={(e) => setPre(k, "en", e.target.value)} placeholder="(none)" className={inp} aria-label={`คำนำหน้า ${LINE_KIND_LABEL[k]} อังกฤษ`} />
+                        <input value={t.prefix[k].th} onChange={(e) => setPre(k, "th", e.target.value)} placeholder={tl("(ไม่มี)", "(none)")} className={inp} aria-label={tl(`คำนำหน้า ${LINE_KIND_LABEL[k]} ไทย`, `Thai prefix: ${LINE_KIND_LABEL[k]}`)} />
+                        <input value={t.prefix[k].en} onChange={(e) => setPre(k, "en", e.target.value)} placeholder="(none)" className={inp} aria-label={tl(`คำนำหน้า ${LINE_KIND_LABEL[k]} อังกฤษ`, `English prefix: ${LINE_KIND_LABEL[k]}`)} />
                       </>
                     )}
                     <span className="flex">
-                      <button type="button" disabled={i === 0} onClick={() => moveOrder(i, i - 1)} title="เลื่อนขึ้น" aria-label={`เลื่อน ${ORDER_LABEL(k)} ขึ้น`} className="h-6 w-5 rounded text-slate-400 hover:bg-slate-100 disabled:opacity-25">↑</button>
-                      <button type="button" disabled={i === t.order.length - 1} onClick={() => moveOrder(i, i + 1)} title="เลื่อนลง" aria-label={`เลื่อน ${ORDER_LABEL(k)} ลง`} className="h-6 w-5 rounded text-slate-400 hover:bg-slate-100 disabled:opacity-25">↓</button>
+                      <button type="button" disabled={i === 0} onClick={() => moveOrder(i, i - 1)} title={tl("เลื่อนขึ้น", "Move up")} aria-label={tl(`เลื่อน ${ORDER_LABEL(k)} ขึ้น`, `Move ${ORDER_LABEL(k)} up`)} className="h-6 w-5 rounded text-slate-400 hover:bg-slate-100 disabled:opacity-25">↑</button>
+                      <button type="button" disabled={i === t.order.length - 1} onClick={() => moveOrder(i, i + 1)} title={tl("เลื่อนลง", "Move down")} aria-label={tl(`เลื่อน ${ORDER_LABEL(k)} ลง`, `Move ${ORDER_LABEL(k)} down`)} className="h-6 w-5 rounded text-slate-400 hover:bg-slate-100 disabled:opacity-25">↓</button>
                     </span>
                   </div>
                 );
@@ -1981,14 +1983,14 @@ function TemplateDialog({ value, catalogs, categories, onClose, onSaved }: { val
         </div>
 
         <div className="space-y-2 rounded-xl bg-slate-50 p-2.5 text-[12.5px] md:self-start" data-tpl-example>
-          <h4 className="text-xs font-semibold text-slate-600">ตัวอย่าง</h4>
+          <h4 className="text-xs font-semibold text-slate-600">{tl("ตัวอย่าง", "Preview")}</h4>
           <div className="space-y-0.5 text-slate-700" data-tpl-example-th>
             {ex.th.map((l) => <div key={l}>{l}</div>)}
           </div>
           <div className="space-y-0.5 border-t border-slate-200 pt-2 text-slate-500">
             {ex.en.map((l) => <div key={l}>{l}</div>)}
           </div>
-          <p className="border-t border-slate-200 pt-2 text-[11px] text-slate-400">คำเชื่อม 3 รายการ: {slotEx.th} · {slotEx.en}</p>
+          <p className="border-t border-slate-200 pt-2 text-[11px] text-slate-400">{tl("คำเชื่อม 3 รายการ", "Joining 3 items")}: {slotEx.th} · {slotEx.en}</p>
         </div>
       </div>
       )}
@@ -1998,9 +2000,10 @@ function TemplateDialog({ value, catalogs, categories, onClose, onSaved }: { val
 
 /* ─────────── 🗂 ชุดรายการตามประเภทสินค้า ─────────── */
 
-const KIND_TITLE: Record<CatalogKind, string> = { phrase: "📝 ข้อความ", material: "🧵 วัสดุ", slot: "🔢 ช่อง", fit: "🎒 ใส่อะไรได้", style: "🌿 สไตล์", lifestyle: "🌿 Lifestyle" };
+const KIND_TITLE: Record<CatalogKind, [string, string]> = { phrase: ["📝 ข้อความ", "📝 Phrases"], material: ["🧵 วัสดุ", "🧵 Material"], slot: ["🔢 ช่อง", "🔢 Pockets"], fit: ["🎒 ใส่อะไรได้", "🎒 What fits"], style: ["🌿 สไตล์", "🌿 Style"], lifestyle: ["🌿 Lifestyle", "🌿 Lifestyle"] };
 
 function ProfilesEditor({ profiles, onChange, catalogs, categories }: { profiles: InsertProfile[]; onChange: (p: InsertProfile[]) => void; catalogs: CatalogLists; categories: CategoryRow[] }) {
+  const t = useT();
   const [selId, setSelId] = useState<string | null>(profiles[0]?.id ?? null);
   const [newName, setNewName] = useState("");
   const [catQ, setCatQ] = useState("");
@@ -2025,25 +2028,25 @@ function ProfilesEditor({ profiles, onChange, catalogs, categories }: { profiles
     .map((c) => ({ id: c.id, path: categoryPath(c.id, byId) }))
     .filter((c) => !catQ.trim() || c.path.toLowerCase().includes(catQ.trim().toLowerCase()))
     .sort((a, b) => a.path.localeCompare(b.path, "th"));
-  const tabLabel = (k: string) => TABS.find((x) => x.key === k)?.label ?? k;
+  const tabLabel = (k: string) => { const x = TABS.find((y) => y.key === k); return x ? t(x.label, x.en) : k; };
 
   return (
     <div className="space-y-4" data-profiles-editor>
       <p className="text-[12px] text-slate-500">
-        ชุดรายการ = กำหนดว่าสินค้าแต่ละประเภทเห็นแท็บ/รายการอะไรในป๊อปแทรก · ผูกกับหมวดสินค้า (หมวดย่อยข้างใต้ได้ชุดเดียวกัน) · สินค้าที่ไม่ตรงชุดไหน = เห็นทั้งหมด
+        {t("ชุดรายการ = กำหนดว่าสินค้าแต่ละประเภทเห็นแท็บ/รายการอะไรในป๊อปแทรก · ผูกกับหมวดสินค้า (หมวดย่อยข้างใต้ได้ชุดเดียวกัน) · สินค้าที่ไม่ตรงชุดไหน = เห็นทั้งหมด", "Item sets = which tabs/items each product type sees in the insert window · linked to product categories (sub-categories get the same set) · products matching no set see everything")}
       </p>
       <div className="flex flex-wrap items-center gap-1.5">
         {profiles.map((p) => (
           <button key={p.id} type="button" onClick={() => setSelId(p.id)} data-profile-chip={p.id}
             className={`h-8 rounded-full border px-3 text-[12.5px] ${selId === p.id ? "border-orange-300 bg-orange-50 text-orange-700" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
-            {p.name} <span className="text-[11px] text-slate-400">· {p.categoryIds.length} หมวด</span>
+            {p.name} <span className="text-[11px] text-slate-400">· {p.categoryIds.length} {t("หมวด", "categories")}</span>
           </button>
         ))}
         <span className="flex items-center gap-1">
-          <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="ชื่อชุดใหม่ เช่น กระเป๋าสตางค์" maxLength={40} aria-label="ชื่อชุดใหม่"
+          <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder={t("ชื่อชุดใหม่ เช่น กระเป๋าสตางค์", "New set name, e.g. Wallets")} maxLength={40} aria-label={t("ชื่อชุดใหม่", "New set name")}
             onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(); } }}
             className="h-8 w-44 rounded-md border border-slate-200 px-2 text-sm focus:outline-none focus:ring-1 focus:ring-orange-400" />
-          <button type="button" onClick={add} disabled={!newName.trim()} data-profile-add className="h-8 rounded-md bg-slate-800 px-2.5 text-xs text-white disabled:opacity-40">＋ เพิ่มชุด</button>
+          <button type="button" onClick={add} disabled={!newName.trim()} data-profile-add className="h-8 rounded-md bg-slate-800 px-2.5 text-xs text-white disabled:opacity-40">＋ {t("เพิ่มชุด", "Add set")}</button>
         </span>
       </div>
 
@@ -2051,13 +2054,13 @@ function ProfilesEditor({ profiles, onChange, catalogs, categories }: { profiles
         <div className="grid gap-3 rounded-xl border border-slate-200 p-3 md:grid-cols-2">
           <div className="space-y-3">
             <div className="flex items-center gap-2">
-              <input value={sel.name} onChange={(e) => update(sel.id, { name: e.target.value.slice(0, 40) })} aria-label="ชื่อชุด"
+              <input value={sel.name} onChange={(e) => update(sel.id, { name: e.target.value.slice(0, 40) })} aria-label={t("ชื่อชุด", "Set name")}
                 className="h-8 flex-1 rounded-md border border-slate-200 px-2 text-sm font-medium focus:outline-none focus:ring-1 focus:ring-orange-400" />
               <button type="button" onClick={() => { onChange(profiles.filter((p) => p.id !== sel.id)); setSelId(profiles.find((p) => p.id !== sel.id)?.id ?? null); }}
-                className="h-8 rounded-md px-2 text-xs text-rose-600 hover:bg-rose-50" data-profile-delete>🗑 ลบชุด</button>
+                className="h-8 rounded-md px-2 text-xs text-rose-600 hover:bg-rose-50" data-profile-delete>🗑 {t("ลบชุด", "Delete set")}</button>
             </div>
             <div>
-              <h5 className="mb-1 text-xs font-semibold text-slate-600">แท็บที่โชว์</h5>
+              <h5 className="mb-1 text-xs font-semibold text-slate-600">{t("แท็บที่โชว์", "Tabs shown")}</h5>
               <div className="flex flex-wrap gap-x-3 gap-y-1 text-[12.5px] text-slate-600">
                 {INSERT_TABS.map((k) => (
                   <label key={k} className="flex cursor-pointer items-center gap-1.5">
@@ -2068,28 +2071,28 @@ function ProfilesEditor({ profiles, onChange, catalogs, categories }: { profiles
               </div>
             </div>
             <div>
-              <h5 className="mb-1 text-xs font-semibold text-slate-600">ช่องในแท็บขนาด</h5>
+              <h5 className="mb-1 text-xs font-semibold text-slate-600">{t("ช่องในแท็บขนาด", "Fields in the size tab")}</h5>
               <div className="flex flex-wrap gap-x-3 gap-y-1 text-[12.5px] text-slate-600">
                 {NUM_FIELDS.map((f) => (
                   <label key={f.k} className="flex cursor-pointer items-center gap-1.5">
                     <input type="checkbox" checked={!sel.sizeFields || sel.sizeFields.includes(f.k)} onChange={() => update(sel.id, { sizeFields: toggleIn(sel.sizeFields, NUM_FIELDS.map((x) => x.k), f.k) })} className="h-4 w-4 accent-orange-500" />
-                    {f.label}
+                    {t(f.label, f.en)}
                   </label>
                 ))}
               </div>
             </div>
           </div>
           <div>
-            <h5 className="mb-1 text-xs font-semibold text-slate-600">ใช้กับหมวดสินค้า <span className="font-normal text-slate-400">({sel.categoryIds.length} หมวด · หมวดชื่อซ้ำ ติ๊กได้ทุกอัน)</span></h5>
+            <h5 className="mb-1 text-xs font-semibold text-slate-600">{t("ใช้กับหมวดสินค้า", "Product categories")} <span className="font-normal text-slate-400">({sel.categoryIds.length} {t("หมวด · หมวดชื่อซ้ำ ติ๊กได้ทุกอัน", "categories · same-named categories can all be ticked")})</span></h5>
             <div className="mb-1 flex flex-wrap gap-1">
               {sel.categoryIds.map((cid) => (
                 <span key={cid} className="inline-flex items-center gap-1 rounded-full bg-orange-50 px-2 py-0.5 text-[11px] text-orange-700">
                   {categoryPath(cid, byId) || cid}
-                  <button type="button" onClick={() => update(sel.id, { categoryIds: sel.categoryIds.filter((x) => x !== cid) })} aria-label="เอาหมวดออก" className="text-orange-400 hover:text-orange-700">✕</button>
+                  <button type="button" onClick={() => update(sel.id, { categoryIds: sel.categoryIds.filter((x) => x !== cid) })} aria-label={t("เอาหมวดออก", "Remove category")} className="text-orange-400 hover:text-orange-700">✕</button>
                 </span>
               ))}
             </div>
-            <input value={catQ} onChange={(e) => setCatQ(e.target.value)} placeholder="ค้นหาหมวด…" aria-label="ค้นหาหมวด"
+            <input value={catQ} onChange={(e) => setCatQ(e.target.value)} placeholder={t("ค้นหาหมวด…", "Search categories…")} aria-label={t("ค้นหาหมวด", "Search categories")}
               className="mb-1 h-8 w-full rounded-md border border-slate-200 px-2 text-sm focus:outline-none focus:ring-1 focus:ring-orange-400" />
             <div className="max-h-44 space-y-0.5 overflow-auto rounded-md border border-slate-100 p-1">
               {cats.map((c) => (
@@ -2098,7 +2101,7 @@ function ProfilesEditor({ profiles, onChange, catalogs, categories }: { profiles
                   {c.path}
                 </label>
               ))}
-              {!cats.length && <p className="px-1 text-[11px] text-slate-400">ไม่พบหมวด</p>}
+              {!cats.length && <p className="px-1 text-[11px] text-slate-400">{t("ไม่พบหมวด", "No categories found")}</p>}
             </div>
           </div>
         </div>
@@ -2106,12 +2109,12 @@ function ProfilesEditor({ profiles, onChange, catalogs, categories }: { profiles
 
       {profiles.length > 0 && (
         <div>
-          <h5 className="mb-1 text-xs font-semibold text-slate-600">รายการในแต่ละชุด <span className="font-normal text-slate-400">(ติ๊ก = โชว์ในชุดนั้น · &quot;ทุกรายการ&quot; = รายการเพิ่มใหม่โชว์อัตโนมัติ)</span></h5>
+          <h5 className="mb-1 text-xs font-semibold text-slate-600">{t("รายการในแต่ละชุด", "Items in each set")} <span className="font-normal text-slate-400">({t("ติ๊ก = โชว์ในชุดนั้น · \"ทุกรายการ\" = รายการเพิ่มใหม่โชว์อัตโนมัติ", "tick = shown in that set · \"All items\" = new items show automatically")})</span></h5>
           <div className="max-h-80 overflow-auto rounded-lg border border-slate-200" data-profile-matrix>
             <table className="w-full text-[12px]">
               <thead className="sticky top-0 bg-slate-50 text-slate-500">
                 <tr>
-                  <th className="px-2 py-1 text-left font-medium">รายการ</th>
+                  <th className="px-2 py-1 text-left font-medium">{t("รายการ", "Item")}</th>
                   {profiles.map((p) => <th key={p.id} className="px-2 py-1 text-center font-medium">{p.name}</th>)}
                 </tr>
               </thead>
@@ -2121,12 +2124,12 @@ function ProfilesEditor({ profiles, onChange, catalogs, categories }: { profiles
                   return (
                     <Fragment key={k}>
                       <tr className="border-t border-slate-200 bg-slate-50/60">
-                        <td className="px-2 py-1 font-semibold text-slate-600">{KIND_TITLE[k]}</td>
+                        <td className="px-2 py-1 font-semibold text-slate-600">{t(...KIND_TITLE[k])}</td>
                         {profiles.map((p) => (
                           <td key={p.id} className="px-2 py-1 text-center">
                             <label className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-slate-500">
                               <input type="checkbox" checked={!p.items[k]} onChange={(e) => update(p.id, { items: { ...p.items, [k]: e.target.checked ? null : [...all] } })} className="h-3.5 w-3.5 accent-orange-500" />
-                              ทุกรายการ
+                              {t("ทุกรายการ", "All items")}
                             </label>
                           </td>
                         ))}
@@ -2162,6 +2165,7 @@ function CopyFromDialog({ cfg, hasEn, showEn, currentTh, onClose, onPick }: {
   cfg: CopyFromCfg; hasEn: boolean; showEn: boolean; currentTh: string;
   onClose: () => void; onPick: (lines: { th: string; en: string | null }[]) => void;
 }) {
+  const t = useT();
   const [src, setSrc] = useState<ParentSkuPickerValue | null>(null);
   const [rows, setRows] = useState<{ th: string; en: string | null; has: boolean }[] | null>(null);
   const [enLoose, setEnLoose] = useState<string[]>([]);   // อังกฤษบรรทัดไม่เท่าไทย = จับคู่ไม่ได้ (โชว์ให้ดูอย่างเดียว)
@@ -2172,7 +2176,7 @@ function CopyFromDialog({ cfg, hasEn, showEn, currentTh, onClose, onPick }: {
   const load = async (v: ParentSkuPickerValue | null) => {
     setSrc(v); setRows(null); setErr(null); setPick(new Set()); setEnLoose([]);
     if (!v) return;
-    if (cfg.currentId && v.id === cfg.currentId) { setErr("นี่คือรุ่นที่เปิดอยู่ — เลือกรุ่นอื่น"); return; }
+    if (cfg.currentId && v.id === cfg.currentId) { setErr(t("นี่คือรุ่นที่เปิดอยู่ — เลือกรุ่นอื่น", "This is the model that's open — pick another one")); return; }
     setLoading(true);
     try {
       const j = await apiFetch(`${cfg.api}/${encodeURIComponent(v.id)}`).then((r) => r.json());
@@ -2180,36 +2184,36 @@ function CopyFromDialog({ cfg, hasEn, showEn, currentTh, onClose, onPick }: {
       const th = splitLines(String(rec[cfg.fieldKey] ?? ""));
       const en = cfg.enFieldKey ? splitLines(String(rec[cfg.enFieldKey] ?? "")) : [];
       const paired = en.length === th.length;
-      const list = th.map((t, i) => ({ th: t, en: paired ? en[i] ?? null : null, has: mine.has(t.trim()) }));
+      const list = th.map((line, i) => ({ th: line, en: paired ? en[i] ?? null : null, has: mine.has(line.trim()) }));
       setRows(list);
       setEnLoose(paired ? [] : en);
       setPick(new Set(list.flatMap((x, i) => (x.has ? [] : [i]))));
-    } catch { setErr("โหลดคำอธิบายของรุ่นนี้ไม่สำเร็จ — ลองใหม่"); }
+    } catch { setErr(t("โหลดคำอธิบายของรุ่นนี้ไม่สำเร็จ — ลองใหม่", "Couldn't load this model's description — try again")); }
     finally { setLoading(false); }
   };
   const flip = (i: number) => setPick((p) => { const n = new Set(p); if (n.has(i)) n.delete(i); else n.add(i); return n; });
   const chosen = (rows ?? []).filter((_, i) => pick.has(i));
   return (
-    <ERPModal open onClose={onClose} size="md" defaultExpanded={false} title="⧉ คัดลอกจากรุ่นอื่น"
-      description="เลือกรุ่น → ติ๊กบรรทัดที่ต้องการ → ใส่ลงตัวอย่าง (ยังไม่บันทึกจนกด แทรก)"
+    <ERPModal open onClose={onClose} size="md" defaultExpanded={false} title={`⧉ ${t("คัดลอกจากรุ่นอื่น", "Copy from another model")}`}
+      description={t("เลือกรุ่น → ติ๊กบรรทัดที่ต้องการ → ใส่ลงตัวอย่าง (ยังไม่บันทึกจนกด แทรก)", "Pick a model → tick the lines you want → add to the preview (not saved until you press Insert)")}
       footer={<div className="flex w-full items-center gap-2">
-        <span className="flex-1 text-[11.5px] text-slate-500">{rows ? `เลือก ${chosen.length} จาก ${rows.length} บรรทัด` : ""}</span>
-        <button type="button" onClick={onClose} className="h-9 rounded-lg border border-slate-200 px-4 text-sm text-slate-700 hover:bg-slate-50">ยกเลิก</button>
+        <span className="flex-1 text-[11.5px] text-slate-500">{rows ? t(`เลือก ${chosen.length} จาก ${rows.length} บรรทัด`, `${chosen.length} of ${rows.length} lines selected`) : ""}</span>
+        <button type="button" onClick={onClose} className="h-9 rounded-lg border border-slate-200 px-4 text-sm text-slate-700 hover:bg-slate-50">{t("ยกเลิก", "Cancel")}</button>
         <button type="button" onClick={() => onPick(chosen.map(({ th, en }) => ({ th, en })))} disabled={!chosen.length} data-copy-apply
-          className="h-9 rounded-lg bg-orange-500 px-4 text-sm font-medium text-white hover:bg-orange-600 disabled:opacity-50">ใส่ {chosen.length} บรรทัด</button>
+          className="h-9 rounded-lg bg-orange-500 px-4 text-sm font-medium text-white hover:bg-orange-600 disabled:opacity-50">{t(`ใส่ ${chosen.length} บรรทัด`, `Add ${chosen.length} lines`)}</button>
       </div>}>
       <div className="space-y-2 text-sm" data-copy-dialog>
-        <ParentSkuPicker value={src} onChange={(v) => void load(v)} disableCreate placeholder="ค้นหารุ่น (รหัส / ชื่อ)…" />
+        <ParentSkuPicker value={src} onChange={(v) => void load(v)} disableCreate placeholder={t("ค้นหารุ่น (รหัส / ชื่อ)…", "Search models (code / name)…")} />
         {err && <p className="rounded-md bg-rose-50 px-2.5 py-1.5 text-xs text-rose-700">⚠ {err}</p>}
         {loading && <div className="space-y-1.5" aria-busy="true">{[0, 1, 2].map((i) => <div key={i} className="h-8 animate-pulse rounded-md bg-slate-100" />)}</div>}
         {rows && !loading && (rows.length === 0 ? (
-          <p className="py-4 text-center text-xs text-slate-400">รุ่นนี้ยังไม่มีคำอธิบาย</p>
+          <p className="py-4 text-center text-xs text-slate-400">{t("รุ่นนี้ยังไม่มีคำอธิบาย", "This model has no description yet")}</p>
         ) : (
           <>
             <div className="flex items-center gap-3 text-[11.5px] text-slate-500">
-              <button type="button" onClick={() => setPick(new Set(rows.map((_, i) => i)))} className="hover:text-orange-600 hover:underline">เลือกทั้งหมด</button>
-              <button type="button" onClick={() => setPick(new Set())} className="hover:text-orange-600 hover:underline">ไม่เลือก</button>
-              {hasEn && cfg.enFieldKey && <span className="ml-auto">{enLoose.length ? "อังกฤษบรรทัดไม่ตรงกับไทย — คัดลอกเฉพาะไทย" : "อังกฤษคัดลอกคู่กันให้"}</span>}
+              <button type="button" onClick={() => setPick(new Set(rows.map((_, i) => i)))} className="hover:text-orange-600 hover:underline">{t("เลือกทั้งหมด", "Select all")}</button>
+              <button type="button" onClick={() => setPick(new Set())} className="hover:text-orange-600 hover:underline">{t("ไม่เลือก", "Select none")}</button>
+              {hasEn && cfg.enFieldKey && <span className="ml-auto">{enLoose.length ? t("อังกฤษบรรทัดไม่ตรงกับไทย — คัดลอกเฉพาะไทย", "English lines don't match Thai — copying Thai only") : t("อังกฤษคัดลอกคู่กันให้", "English copied alongside")}</span>}
             </div>
             <div className="max-h-80 space-y-1 overflow-auto pr-1">
               {rows.map((r, i) => (
@@ -2219,7 +2223,7 @@ function CopyFromDialog({ cfg, hasEn, showEn, currentTh, onClose, onPick }: {
                     <span className="block text-[13px] leading-snug text-slate-700">{r.th}</span>
                     {showEn && r.en && <span className="block truncate text-[11px] leading-snug text-slate-400">{r.en}</span>}
                   </span>
-                  {r.has && <span className="shrink-0 rounded-full bg-slate-100 px-1.5 text-[10.5px] text-slate-500">มีแล้ว</span>}
+                  {r.has && <span className="shrink-0 rounded-full bg-slate-100 px-1.5 text-[10.5px] text-slate-500">{t("มีแล้ว", "Already there")}</span>}
                 </label>
               ))}
             </div>
@@ -2231,7 +2235,7 @@ function CopyFromDialog({ cfg, hasEn, showEn, currentTh, onClose, onPick }: {
 }
 
 /** ชื่อในรายการ: ไทยบน · อังกฤษตัวเล็กข้างล่าง (เจ้าของ 2026-10-19 "จะได้ดูสวย") */
-function NameTwoLines({ th, en, on, showEn = true, noEnText = "ไม่มีอังกฤษ" }: { th: string; en?: string | null; on: boolean; showEn?: boolean; noEnText?: string }) {
+function NameTwoLines({ th, en, on, showEn = true, noEnText = tr("ไม่มีอังกฤษ", "no English name") }: { th: string; en?: string | null; on: boolean; showEn?: boolean; noEnText?: string }) {
   return (
     <span className="min-w-0 flex-1" title={!showEn && en ? en : undefined}>
       <span className={`block text-sm leading-snug ${on ? "font-medium text-slate-800" : "text-slate-600"}`}>{th}</span>
@@ -2285,7 +2289,8 @@ function ReviewSummary({
 
 /** เลขลำดับที่กด (บรรทัดที่แทรกเรียงตามเลขนี้) */
 function ClickOrder({ n }: { n: number }) {
-  return <span title={`กดเป็นลำดับที่ ${n} — บรรทัดเรียงตามลำดับที่กด`} data-click-order={n} className="flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-orange-500 px-1 text-[10px] font-semibold leading-none text-white">{n}</span>;
+  const t = useT();
+  return <span title={t(`กดเป็นลำดับที่ ${n} — บรรทัดเรียงตามลำดับที่กด`, `Clicked #${n} — lines follow the click order`)} data-click-order={n} className="flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-orange-500 px-1 text-[10px] font-semibold leading-none text-white">{n}</span>;
 }
 
 /* ─────────── ⠿ ลิสต์ลากจัดลำดับ (ใช้ของกลาง useDragReorder) ─────────── */
@@ -2303,6 +2308,7 @@ function SortList<T extends { id: string }>({
   disabled?: boolean;
   header?: (item: T, i: number, all: T[]) => React.ReactNode;
 }) {
+  const t = useT();
   const { rowProps, handleProps, rowCls } = useDragReorder(onMove);
   return (
     <>
@@ -2310,7 +2316,7 @@ function SortList<T extends { id: string }>({
         <Fragment key={it.id}>
           {header?.(it, i, items)}
           <div {...rowProps(i)} className={`rounded-lg ${rowCls(i)}`}>
-            {render(it, disabled || items.length < 2 ? null : <DragHandle {...handleProps(i)} title="ลากเพื่อจัดลำดับ (ใช้กับทุกสินค้า)" />)}
+            {render(it, disabled || items.length < 2 ? null : <DragHandle {...handleProps(i)} title={t("ลากเพื่อจัดลำดับ (ใช้กับทุกสินค้า)", "Drag to reorder (all products)")} />)}
           </div>
         </Fragment>
       ))}
@@ -2320,7 +2326,7 @@ function SortList<T extends { id: string }>({
 
 /* ─────────── ✏️ ป๊อปแก้/เพิ่ม/ลบ รายการกลาง ─────────── */
 
-const KIND_LABEL: Record<CatalogKind, string> = { phrase: "ข้อความสำเร็จรูป", slot: "ช่อง", material: "วัสดุ", fit: "ของที่ใส่ได้", style: "สไตล์", lifestyle: "ข้อความ Lifestyle" };
+const KIND_LABEL: Record<CatalogKind, [string, string]> = { phrase: ["ข้อความสำเร็จรูป", "phrase"], slot: ["ช่อง", "pocket"], material: ["วัสดุ", "material"], fit: ["ของที่ใส่ได้", "fit item"], style: ["สไตล์", "style"], lifestyle: ["ข้อความ Lifestyle", "lifestyle line"] };
 const PLACEHOLDER: Record<CatalogKind, { th: string; en: string }> = {
   phrase: { th: "เช่น ผลิตในประเทศไทย", en: "Made in Thailand" },
   slot: { th: "เช่น ช่องใส่บัตรเครดิต", en: "card slot" },
@@ -2359,6 +2365,7 @@ function CatalogItemDialog({
   styles?: { id: string; name: string }[];
 }) {
   const toast = useToast();
+  const t = useT();
   const s = (k: string) => String(item?.[k] ?? "");
   const styleInit = String(item?.parent_id ?? parentId ?? "");
   const [styleSel, setStyleSel] = useState(styleInit);
@@ -2402,10 +2409,10 @@ function CatalogItemDialog({
   const setVRow = (i: number, patch: Partial<VRow>) => setVRows((p) => p.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const translateRow = async (i: number) => {
     const th = vRows[i]?.th.trim();
-    if (!th) { toast.warning("พิมพ์ประโยคไทยก่อน"); return; }
+    if (!th) { toast.warning(t("พิมพ์ประโยคไทยก่อน", "Type the Thai sentence first")); return; }
     setVTranslating(i);
-    try { const [en] = await translateContent([th], "en", { place: "product" }); if (en) setVRow(i, { en }); else toast.warning("แปลไม่ได้ — พิมพ์เองได้เลย"); }
-    catch { toast.error("แปลไม่สำเร็จ — พิมพ์เองได้เลย"); }
+    try { const [en] = await translateContent([th], "en", { place: "product" }); if (en) setVRow(i, { en }); else toast.warning(t("แปลไม่ได้ — พิมพ์เองได้เลย", "Couldn't translate — type it yourself")); }
+    catch { toast.error(t("แปลไม่สำเร็จ — พิมพ์เองได้เลย", "Translation failed — type it yourself")); }
     finally { setVTranslating(null); }
   };
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -2423,16 +2430,16 @@ function CatalogItemDialog({
 
   const translate = async () => {
     if (!name.trim()) {
-      toast.warning("พิมพ์ชื่อไทยก่อน");
+      toast.warning(t("พิมพ์ชื่อไทยก่อน", "Type the Thai name first"));
       return;
     }
     setTranslating(true);
     try {
       const [en] = await translateContent([name.trim()], "en", { place: "product" });
       if (en) setNameEn(en);
-      else toast.warning("แปลไม่ได้ — พิมพ์เองได้เลย");
+      else toast.warning(t("แปลไม่ได้ — พิมพ์เองได้เลย", "Couldn't translate — type it yourself"));
     } catch {
-      toast.error("แปลไม่สำเร็จ — พิมพ์เองได้เลย");
+      toast.error(t("แปลไม่สำเร็จ — พิมพ์เองได้เลย", "Translation failed — type it yourself"));
     } finally {
       setTranslating(false);
     }
@@ -2441,7 +2448,7 @@ function CatalogItemDialog({
   const pickImage = async (file: File | undefined) => {
     if (!file) return;
     if (!file.type.startsWith("image/")) {
-      toast.warning("เลือกไฟล์รูปเท่านั้น");
+      toast.warning(t("เลือกไฟล์รูปเท่านั้น", "Pick an image file only"));
       return;
     }
     setUploading(true);
@@ -2449,14 +2456,14 @@ function CatalogItemDialog({
       // รูปที่มีในคลังแล้ว → ถาม "ใช้รูปเดิม / อัปโหลดใหม่" ก่อนส่ง (ของกลาง uploadImagesWithDupCheck)
       const r = await uploadImagesWithDupCheck([file], {
         folder: "fit-items", max: 600,
-        target: name.trim() ? `รูป ${name.trim()}` : "รูปของรายการนี้",
+        target: name.trim() ? t(`รูป ${name.trim()}`, `Image: ${name.trim()}`) : t("รูปของรายการนี้", "This item's image"),
         existingKeys: imageKey ? [imageKey] : [],
-        onError: (_, e) => toast.error(e.message || "อัปโหลดรูปไม่สำเร็จ"),
+        onError: (_, e) => toast.error(e.message || t("อัปโหลดรูปไม่สำเร็จ", "Image upload failed")),
       });
       const key = r?.keys[0];
       if (key) setImageKey(key);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "อัปโหลดรูปไม่สำเร็จ");
+      toast.error(e instanceof Error ? e.message : t("อัปโหลดรูปไม่สำเร็จ", "Image upload failed"));
     } finally {
       setUploading(false);
     }
@@ -2465,17 +2472,17 @@ function CatalogItemDialog({
   const save = async () => {
     const n = name.trim();
     if (!n) {
-      toast.warning("กรอกชื่อภาษาไทย");
+      toast.warning(t("กรอกชื่อภาษาไทย", "Enter the Thai name"));
       return;
     }
     if (existing.some((x) => x.id !== id && x.name.trim().toLowerCase() === n.toLowerCase())) {
-      toast.warning(`มี "${n}" อยู่แล้ว — เลือกในรายการได้เลย`);
+      toast.warning(t(`มี "${n}" อยู่แล้ว — เลือกในรายการได้เลย`, `"${n}" already exists — pick it from the list`));
       return;
     }
     const body: Record<string, unknown> = { name: n, name_en: nameEn.trim() || null };
     if (kind === "slot") Object.assign(body, { template: tpl.trim() || null, template_en: tplEn.trim() || null, slot_side: side || null });
     if (kind === "lifestyle") {
-      if (!styleSel) { toast.warning("เลือกสไตล์ก่อน"); return; }
+      if (!styleSel) { toast.warning(t("เลือกสไตล์ก่อน", "Pick a style first")); return; }
       body.parent_id = styleSel;
     }
     if (kind === "phrase") {
@@ -2485,9 +2492,9 @@ function CatalogItemDialog({
           .map((r, i) => ({ label: vMode === "toggle" && i === 0 ? "" : r.label.trim(), th: r.th.trim(), en: r.en.trim() || null }))
           .filter((r) => r.th);
         const labels = rows.map((r) => r.label).filter(Boolean);
-        if (new Set(labels).size !== labels.length) { toast.warning("ชื่อแบบซ้ำกัน — ตั้งชื่อไม่ให้ซ้ำ"); return; }
+        if (new Set(labels).size !== labels.length) { toast.warning(t("ชื่อแบบซ้ำกัน — ตั้งชื่อไม่ให้ซ้ำ", "Variant names repeat — make them unique")); return; }
         if (!parseVariants(vMode, rows)) {
-          toast.warning(vMode === "toggle" ? "ใส่ประโยคทั้ง 2 แบบ และชื่อช่องติ๊ก (เช่น ทอลาย)" : "ต้องมีอย่างน้อย 2 แบบ และทุกแบบต้องมีชื่อแบบ + ประโยคไทย");
+          toast.warning(vMode === "toggle" ? t("ใส่ประโยคทั้ง 2 แบบ และชื่อช่องติ๊ก (เช่น ทอลาย)", "Enter both sentences and the checkbox name (e.g. woven pattern)") : t("ต้องมีอย่างน้อย 2 แบบ และทุกแบบต้องมีชื่อแบบ + ประโยคไทย", "Needs at least 2 variants, each with a name + Thai sentence"));
           return;
         }
         Object.assign(body, { variant_mode: vMode, variants: rows });
@@ -2512,7 +2519,7 @@ function CatalogItemDialog({
         body: JSON.stringify(body),
       });
       const j = await r.json().catch(() => ({}));
-      if (!r.ok || j.error) throw new Error(j.error || "บันทึกไม่สำเร็จ");
+      if (!r.ok || j.error) throw new Error(j.error || t("บันทึกไม่สำเร็จ", "Save failed"));
       const newId = item ? id : String(j.data?.id ?? "");
       // ใช้กับชุด → แก้ชุดรายการ (ชุด "ทุกรายการ" ที่เอาออก = เปลี่ยนเป็นลิสต์ทุกตัวยกเว้นตัวนี้)
       if (newId && (profilesDirty || (!item && inProfiles.length))) {
@@ -2525,11 +2532,11 @@ function CatalogItemDialog({
         });
         if (JSON.stringify(next) !== JSON.stringify(profiles)) await onProfiles(next);
       }
-      toast.success(item ? `แก้ "${n}" แล้ว — ใช้ได้ทุกรุ่น` : `เพิ่ม "${n}" เข้ารายการกลางแล้ว (ใช้ได้ทุกรุ่น)`);
+      toast.success(item ? t(`แก้ "${n}" แล้ว — ใช้ได้ทุกรุ่น`, `Updated "${n}" — available for every model`) : t(`เพิ่ม "${n}" เข้ารายการกลางแล้ว (ใช้ได้ทุกรุ่น)`, `Added "${n}" to the shared list (available for every model)`));
       if (newId) onSaved(newId, !item);
       onClose();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "บันทึกไม่สำเร็จ");
+      toast.error(e instanceof Error ? e.message : t("บันทึกไม่สำเร็จ", "Save failed"));
     } finally {
       setBusy(false);
     }
@@ -2540,13 +2547,13 @@ function CatalogItemDialog({
     try {
       const r = await apiFetch(`/api/master-v2/${catalog}/${id}`, { method: "DELETE" });
       const j = await r.json().catch(() => ({}));
-      if (!r.ok || j.error) throw new Error(j.error || "ลบไม่สำเร็จ");
-      toast.success(`ลบ "${s("name")}" ออกจากรายการแล้ว (กู้คืนได้ที่หน้ารายการกลาง)`);
+      if (!r.ok || j.error) throw new Error(j.error || t("ลบไม่สำเร็จ", "Delete failed"));
+      toast.success(t(`ลบ "${s("name")}" ออกจากรายการแล้ว (กู้คืนได้ที่หน้ารายการกลาง)`, `Removed "${s("name")}" from the list (restore it on the shared list page)`));
       onDeleted(id);
       setAskDelete(false);
       onClose();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "ลบไม่สำเร็จ");
+      toast.error(e instanceof Error ? e.message : t("ลบไม่สำเร็จ", "Delete failed"));
     } finally {
       setBusy(false);
     }
@@ -2561,20 +2568,20 @@ function CatalogItemDialog({
         size="sm"
         defaultExpanded={false}
         hasUnsavedChanges={dirty}
-        title={item ? `แก้${KIND_LABEL[kind]}` : `เพิ่ม${KIND_LABEL[kind]}ใหม่`}
-        description="แก้ที่นี่ = แก้รายการกลาง ใช้ได้ทุกรุ่น · ข้อความที่แทรกลงสินค้าไปแล้วไม่เปลี่ยนตาม"
+        title={item ? t(`แก้${KIND_LABEL[kind][0]}`, `Edit ${KIND_LABEL[kind][1]}`) : t(`เพิ่ม${KIND_LABEL[kind][0]}ใหม่`, `New ${KIND_LABEL[kind][1]}`)}
+        description={t("แก้ที่นี่ = แก้รายการกลาง ใช้ได้ทุกรุ่น · ข้อความที่แทรกลงสินค้าไปแล้วไม่เปลี่ยนตาม", "Editing here changes the shared list for every model · text already inserted into products doesn't change")}
         footer={
           <div className="flex items-center gap-2">
             {item && (
               <button type="button" onClick={() => setAskDelete(true)} disabled={busy} className="h-9 rounded-lg px-3 text-sm text-rose-600 hover:bg-rose-50">
-                🗑 ลบ
+                🗑 {t("ลบ", "Delete")}
               </button>
             )}
             <span className="flex-1" />
-            <button type="button" onClick={onClose} className="h-9 rounded-lg border border-slate-200 px-4 text-sm text-slate-700 hover:bg-slate-50">ยกเลิก</button>
+            <button type="button" onClick={onClose} className="h-9 rounded-lg border border-slate-200 px-4 text-sm text-slate-700 hover:bg-slate-50">{t("ยกเลิก", "Cancel")}</button>
             <button type="button" onClick={() => void save()} disabled={busy || uploading} data-catalog-save
               className="h-9 rounded-lg bg-slate-800 px-4 text-sm font-medium text-white hover:bg-slate-900 disabled:opacity-50">
-              {busy ? "กำลังบันทึก…" : "บันทึก"}
+              {busy ? t("กำลังบันทึก…", "Saving…") : t("บันทึก", "Save")}
             </button>
           </div>
         }
@@ -2588,20 +2595,20 @@ function CatalogItemDialog({
               <div className="space-y-1">
                 <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => void pickImage(e.target.files?.[0])} data-catalog-image />
                 <button type="button" onClick={() => fileRef.current?.click()} disabled={uploading} className="h-8 rounded-md border border-slate-200 px-2.5 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-50">
-                  {uploading ? "กำลังอัปโหลด…" : imageKey ? "🖼 เปลี่ยนรูป" : "🖼 ใส่รูป"}
+                  {uploading ? t("กำลังอัปโหลด…", "Uploading…") : imageKey ? `🖼 ${t("เปลี่ยนรูป", "Change image")}` : `🖼 ${t("ใส่รูป", "Add image")}`}
                 </button>
                 {imageKey && (
-                  <button type="button" onClick={() => setImageKey("")} className="ml-1.5 h-8 rounded-md px-2 text-xs text-slate-500 hover:text-rose-600">เอารูปออก</button>
+                  <button type="button" onClick={() => setImageKey("")} className="ml-1.5 h-8 rounded-md px-2 text-xs text-slate-500 hover:text-rose-600">{t("เอารูปออก", "Remove image")}</button>
                 )}
-                <p className="text-[11px] text-slate-400">รูปช่วยให้เลือกง่าย (ย่ออัตโนมัติ)</p>
+                <p className="text-[11px] text-slate-400">{t("รูปช่วยให้เลือกง่าย (ย่ออัตโนมัติ)", "An image makes picking easier (auto-resized)")}</p>
               </div>
             </div>
           )}
           {kind === "phrase" && (
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">แบบข้อความ</label>
+              <label className="mb-1 block text-xs font-medium text-slate-600">{t("แบบข้อความ", "Text type")}</label>
               <div className="inline-flex overflow-hidden rounded-lg border border-slate-200 text-[12.5px]" data-phrase-mode>
-                {([["one", "ข้อความเดียว"], ["select", VARIANT_MODE_LABEL.select], ["toggle", VARIANT_MODE_LABEL.toggle]] as const).map(([m, l], i) => (
+                {([["one", t("ข้อความเดียว", "Single text")], ["select", VARIANT_MODE_LABEL.select], ["toggle", VARIANT_MODE_LABEL.toggle]] as const).map(([m, l], i) => (
                   <button key={m} type="button" onClick={() => setVMode(m)} data-phrase-mode-opt={m}
                     className={`px-3 py-1.5 ${i ? "border-l border-slate-200" : ""} ${vMode === m ? "bg-slate-800 text-white" : "bg-white text-slate-600 hover:bg-slate-50"}`}>{l}</button>
                 ))}
@@ -2609,48 +2616,48 @@ function CatalogItemDialog({
             </div>
           )}
           <div>
-            <label className="mb-1 block text-xs font-medium text-slate-600">{kind === "phrase" && vMode !== "one" ? "ชื่อหัวข้อ (เช่น ซิป · ผ้าซับใน)" : "ชื่อ (ไทย)"}</label>
+            <label className="mb-1 block text-xs font-medium text-slate-600">{kind === "phrase" && vMode !== "one" ? t("ชื่อหัวข้อ (เช่น ซิป · ผ้าซับใน)", "Topic name (e.g. zip · lining)") : t("ชื่อ (ไทย)", "Name (Thai)")}</label>
             <input value={name} onChange={(e) => setName(e.target.value)} maxLength={160} autoFocus placeholder={PLACEHOLDER[kind].th} className={input} />
           </div>
           {kind === "phrase" && vMode !== "one" && (
             <div className="space-y-1.5 rounded-lg bg-slate-50 p-2.5" data-phrase-variants>
-              <p className="text-[11.5px] text-slate-500">{vMode === "select" ? "แต่ละแบบ = ทั้งประโยค · แบบแรก = ค่าเริ่ม" : "ไม่ติ๊ก = ประโยคแรก · ติ๊ก = ประโยคที่ 2"} · อังกฤษว่างได้</p>
+              <p className="text-[11.5px] text-slate-500">{vMode === "select" ? t("แต่ละแบบ = ทั้งประโยค · แบบแรก = ค่าเริ่ม", "Each variant = a whole sentence · first = default") : t("ไม่ติ๊ก = ประโยคแรก · ติ๊ก = ประโยคที่ 2", "Unticked = sentence 1 · ticked = sentence 2")} · {t("อังกฤษว่างได้", "English can be blank")}</p>
               {(vMode === "toggle" ? vRows.slice(0, 2) : vRows).map((r, i) => (
                 <div key={i} className="grid grid-cols-[5.5rem_minmax(0,1fr)_auto] items-start gap-1.5" data-variant-row={i}>
                   {vMode === "toggle" && i === 0
-                    ? <span className="pt-2 text-[12px] text-slate-500">ไม่ติ๊ก</span>
-                    : <input value={r.label} onChange={(e) => setVRow(i, { label: e.target.value.slice(0, 40) })} placeholder={vMode === "toggle" ? "ชื่อช่องติ๊ก" : `แบบ ${i + 1}`} aria-label={`ชื่อแบบ ${i + 1}`} className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-[12.5px] focus:outline-none focus:ring-1 focus:ring-orange-400" />}
+                    ? <span className="pt-2 text-[12px] text-slate-500">{t("ไม่ติ๊ก", "Unticked")}</span>
+                    : <input value={r.label} onChange={(e) => setVRow(i, { label: e.target.value.slice(0, 40) })} placeholder={vMode === "toggle" ? t("ชื่อช่องติ๊ก", "Checkbox name") : t(`แบบ ${i + 1}`, `Variant ${i + 1}`)} aria-label={t(`ชื่อแบบ ${i + 1}`, `Variant ${i + 1} name`)} className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-[12.5px] focus:outline-none focus:ring-1 focus:ring-orange-400" />}
                   <div className="space-y-1">
-                    <input value={r.th} onChange={(e) => setVRow(i, { th: e.target.value.slice(0, 300) })} placeholder="ประโยคไทย" aria-label={`ประโยคไทย แบบ ${i + 1}`} className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-[12.5px] focus:outline-none focus:ring-1 focus:ring-orange-400" />
+                    <input value={r.th} onChange={(e) => setVRow(i, { th: e.target.value.slice(0, 300) })} placeholder={t("ประโยคไทย", "Thai sentence")} aria-label={t(`ประโยคไทย แบบ ${i + 1}`, `Thai sentence, variant ${i + 1}`)} className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-[12.5px] focus:outline-none focus:ring-1 focus:ring-orange-400" />
                     <div className="flex gap-1">
-                      <input value={r.en} onChange={(e) => setVRow(i, { en: e.target.value.slice(0, 300) })} placeholder="ประโยคอังกฤษ" aria-label={`ประโยคอังกฤษ แบบ ${i + 1}`} className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-[12px] text-slate-600 focus:outline-none focus:ring-1 focus:ring-orange-400" />
+                      <input value={r.en} onChange={(e) => setVRow(i, { en: e.target.value.slice(0, 300) })} placeholder={t("ประโยคอังกฤษ", "English sentence")} aria-label={t(`ประโยคอังกฤษ แบบ ${i + 1}`, `English sentence, variant ${i + 1}`)} className="h-8 w-full rounded-md border border-slate-200 bg-white px-2 text-[12px] text-slate-600 focus:outline-none focus:ring-1 focus:ring-orange-400" />
                       <button type="button" onClick={() => void translateRow(i)} disabled={vTranslating !== null} className="h-8 shrink-0 rounded-md border border-slate-200 bg-white px-2 text-[11px] text-slate-600 hover:bg-slate-50 disabled:opacity-50">{vTranslating === i ? "…" : "🌐"}</button>
                     </div>
                   </div>
                   {vMode === "select" && vRows.length > 2
-                    ? <button type="button" onClick={() => setVRows((p) => p.filter((_, j) => j !== i))} title="ลบแบบนี้" aria-label={`ลบแบบ ${i + 1}`} className="h-8 w-7 rounded text-slate-300 hover:bg-rose-50 hover:text-rose-600">✕</button>
+                    ? <button type="button" onClick={() => setVRows((p) => p.filter((_, j) => j !== i))} title={t("ลบแบบนี้", "Delete this variant")} aria-label={t(`ลบแบบ ${i + 1}`, `Delete variant ${i + 1}`)} className="h-8 w-7 rounded text-slate-300 hover:bg-rose-50 hover:text-rose-600">✕</button>
                     : <span className="w-7" />}
                 </div>
               ))}
               {vMode === "select" && vRows.length < 12 && (
-                <button type="button" onClick={() => setVRows((p) => [...p, { label: "", th: "", en: "" }])} className="text-[12px] text-orange-600 hover:underline" data-variant-add>＋ เพิ่มแบบ</button>
+                <button type="button" onClick={() => setVRows((p) => [...p, { label: "", th: "", en: "" }])} className="text-[12px] text-orange-600 hover:underline" data-variant-add>＋ {t("เพิ่มแบบ", "Add variant")}</button>
               )}
             </div>
           )}
           <div className={kind === "phrase" && vMode !== "one" ? "hidden" : ""}>
-            <label className="mb-1 block text-xs font-medium text-slate-600">ชื่ออังกฤษ <span className="font-normal text-slate-400">(ฝั่งคำอธิบายอังกฤษ / เว็บ /en)</span></label>
+            <label className="mb-1 block text-xs font-medium text-slate-600">{t("ชื่ออังกฤษ", "English name")} <span className="font-normal text-slate-400">({t("ฝั่งคำอธิบายอังกฤษ / เว็บ /en", "for the English description / website /en")})</span></label>
             <div className="flex gap-1.5">
               <input value={nameEn} onChange={(e) => setNameEn(e.target.value)} maxLength={160} placeholder={PLACEHOLDER[kind].en} className={input} />
               <button type="button" onClick={() => void translate()} disabled={translating} className="h-9 shrink-0 rounded-md border border-slate-200 px-2.5 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-50">
-                {translating ? "กำลังแปล…" : "🌐 แปล"}
+                {translating ? t("กำลังแปล…", "Translating…") : `🌐 ${t("แปล", "Translate")}`}
               </button>
             </div>
           </div>
           {kind === "slot" && (
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">ตำแหน่งช่อง <span className="font-normal text-slate-400">(แยกบรรทัด &quot;ด้านในกระเป๋า:&quot; / &quot;ด้านนอก:&quot;)</span></label>
+              <label className="mb-1 block text-xs font-medium text-slate-600">{t("ตำแหน่งช่อง", "Pocket position")} <span className="font-normal text-slate-400">({t("แยกบรรทัด \"ด้านในกระเป๋า:\" / \"ด้านนอก:\"", "separate \"Inside:\" / \"Outside:\" lines")})</span></label>
               <div className="inline-flex overflow-hidden rounded-lg border border-slate-200 text-[12.5px]" data-slot-side>
-                {([["inside", "ด้านใน"], ["outside", "ด้านนอก"], ["", "ไม่ระบุ"]] as const).map(([v, l]) => (
+                {([["inside", t("ด้านใน", "Inside")], ["outside", t("ด้านนอก", "Outside")], ["", t("ไม่ระบุ", "Not set")]] as const).map(([v, l]) => (
                   <button key={v || "none"} type="button" onClick={() => setSide(v)} data-side={v || "none"}
                     className={`px-3 py-1.5 ${side === v ? "bg-slate-800 text-white" : "bg-white text-slate-600 hover:bg-slate-50"}`}>{l}</button>
                 ))}
@@ -2659,16 +2666,16 @@ function CatalogItemDialog({
           )}
           {kind === "lifestyle" && (
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">สไตล์</label>
-              <select value={styleSel} onChange={(e) => setStyleSel(e.target.value)} aria-label="สไตล์" className={`${input} bg-white`} data-life-style-select>
-                <option value="">— เลือกสไตล์ —</option>
+              <label className="mb-1 block text-xs font-medium text-slate-600">{t("สไตล์", "Style")}</label>
+              <select value={styleSel} onChange={(e) => setStyleSel(e.target.value)} aria-label={t("สไตล์", "Style")} className={`${input} bg-white`} data-life-style-select>
+                <option value="">— {t("เลือกสไตล์", "Pick a style")} —</option>
                 {(styles ?? []).map((st) => <option key={st.id} value={st.id}>{st.name}</option>)}
               </select>
             </div>
           )}
           {profiles.length > 0 && kind !== "style" && kind !== "lifestyle" && (
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">ใช้กับชุด <span className="font-normal text-slate-400">(โชว์รายการนี้ในป๊อปของสินค้าประเภทไหน)</span></label>
+              <label className="mb-1 block text-xs font-medium text-slate-600">{t("ใช้กับชุด", "Use in sets")} <span className="font-normal text-slate-400">({t("โชว์รายการนี้ในป๊อปของสินค้าประเภทไหน", "which product types see this item in the insert window")})</span></label>
               <div className="flex flex-wrap gap-1" data-item-profiles>
                 {profiles.map((p) => {
                   const on = inProfiles.includes(p.id);
@@ -2684,52 +2691,52 @@ function CatalogItemDialog({
           )}
           {kind === "slot" && (
             <div className="space-y-2 rounded-lg bg-slate-50 p-2.5">
-              <p className="text-[11.5px] text-slate-500">รูปแบบบรรทัด — <code>{"{name}"}</code> = ชื่อ · <code>{"{n}"}</code> = จำนวน · เว้นว่าง = แบบมาตรฐาน</p>
-              <input value={tpl} onChange={(e) => setTpl(e.target.value)} placeholder={DEFAULT_SLOT_TEMPLATE} className={input} aria-label="รูปแบบบรรทัดไทย" />
-              <input value={tplEn} onChange={(e) => setTplEn(e.target.value)} placeholder={DEFAULT_SLOT_TEMPLATE_EN} className={input} aria-label="รูปแบบบรรทัดอังกฤษ" />
+              <p className="text-[11.5px] text-slate-500">{t("รูปแบบบรรทัด", "Line format")} — <code>{"{name}"}</code> = {t("ชื่อ", "name")} · <code>{"{n}"}</code> = {t("จำนวน", "count")} · {t("เว้นว่าง = แบบมาตรฐาน", "blank = standard")}</p>
+              <input value={tpl} onChange={(e) => setTpl(e.target.value)} placeholder={DEFAULT_SLOT_TEMPLATE} className={input} aria-label={t("รูปแบบบรรทัดไทย", "Thai line format")} />
+              <input value={tplEn} onChange={(e) => setTplEn(e.target.value)} placeholder={DEFAULT_SLOT_TEMPLATE_EN} className={input} aria-label={t("รูปแบบบรรทัดอังกฤษ", "English line format")} />
               <p className="text-[11px] text-slate-400">
-                ตัวอย่าง 6 ช่อง: {slotText({ id: "x", name: name || "ช่อง", name_en: nameEn, kind: "slot", template: tpl, template_en: tplEn }, 6, "th")}
+                {t("ตัวอย่าง 6 ช่อง", "Example, 6 pockets")}: {slotText({ id: "x", name: name || "ช่อง", name_en: nameEn, kind: "slot", template: tpl, template_en: tplEn }, 6, "th")}
                 {" · "}
-                {slotText({ id: "x", name: name || "ช่อง", name_en: nameEn, kind: "slot", template: tpl, template_en: tplEn }, 6, "en") ?? "— (ยังไม่มีอังกฤษ)"}
+                {slotText({ id: "x", name: name || "ช่อง", name_en: nameEn, kind: "slot", template: tpl, template_en: tplEn }, 6, "en") ?? `— (${t("ยังไม่มีอังกฤษ", "no English yet")})`}
               </p>
             </div>
           )}
           {kind === "fit" && (
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">ขนาดของ (ซม.) <span className="font-normal text-slate-400">— ใช้ตรวจว่าใส่กระเป๋าได้ไหม (เหมือนระบบเทียบขนาด)</span></label>
+              <label className="mb-1 block text-xs font-medium text-slate-600">{t("ขนาดของ (ซม.)", "Item size (cm)")} <span className="font-normal text-slate-400">— {t("ใช้ตรวจว่าใส่กระเป๋าได้ไหม (เหมือนระบบเทียบขนาด)", "used to check whether it fits a bag (same as the size checker)")}</span></label>
               <div className="flex flex-wrap items-center gap-1.5 text-[12px] text-slate-500" data-fit-dims>
-                {([["กว้าง", dimW, setDimW], ["สูง", dimH, setDimH], ["หนา", dimD, setDimD]] as const).map(([l, v, set]) => (
+                {([[t("กว้าง", "Width"), dimW, setDimW], [t("สูง", "Height"), dimH, setDimH], [t("หนา", "Depth"), dimD, setDimD]] as const).map(([l, v, set]) => (
                   <label key={l} className="flex items-center gap-1">
                     {l}
-                    <input value={v} onChange={(e) => set(e.target.value.replace(/[^\d.]/g, "").slice(0, 6))} inputMode="decimal" placeholder="0" aria-label={`${l} (ซม.)`}
+                    <input value={v} onChange={(e) => set(e.target.value.replace(/[^\d.]/g, "").slice(0, 6))} inputMode="decimal" placeholder="0" aria-label={`${l} (${t("ซม.", "cm")})`}
                       className="h-8 w-16 rounded-md border border-slate-200 px-2 text-right text-sm tabular-nums focus:outline-none focus:ring-1 focus:ring-orange-400" />
                   </label>
                 ))}
                 <label className="ml-1 flex cursor-pointer items-center gap-1">
                   <input type="checkbox" checked={soft} onChange={(e) => setSoft(e.target.checked)} className="h-4 w-4 accent-orange-500" />
-                  นุ่ม บีบได้
+                  {t("นุ่ม บีบได้", "Soft, squeezable")}
                 </label>
               </div>
-              {item?.size_estimated === true && <p className="mt-1 text-[11px] text-amber-700">ขนาดตอนนี้เป็นค่าประมาณ — แก้เป็นขนาดจริงได้เลย</p>}
+              {item?.size_estimated === true && <p className="mt-1 text-[11px] text-amber-700">{t("ขนาดตอนนี้เป็นค่าประมาณ — แก้เป็นขนาดจริงได้เลย", "The size is an estimate — enter the real size")}</p>}
             </div>
           )}
           {kind === "fit" && (
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-600">ขนาดให้เลือก <span className="font-normal text-slate-400">(คั่นด้วยจุลภาค · ไม่มี = เว้นว่าง)</span></label>
-              <input value={sizes} onChange={(e) => setSizes(e.target.value)} placeholder="เช่น 11 นิ้ว, 13 นิ้ว" className={input} />
+              <label className="mb-1 block text-xs font-medium text-slate-600">{t("ขนาดให้เลือก", "Size options")} <span className="font-normal text-slate-400">({t("คั่นด้วยจุลภาค · ไม่มี = เว้นว่าง", "comma-separated · none = leave blank")})</span></label>
+              <input value={sizes} onChange={(e) => setSizes(e.target.value)} placeholder={t("เช่น 11 นิ้ว, 13 นิ้ว", "e.g. 11 inch, 13 inch")} className={input} />
               {sizeList.length > 0 && (
                 <div className="mt-2 space-y-1 rounded-lg bg-slate-50 p-2" data-fit-size-dims>
-                  <p className="text-[11.5px] text-slate-500">ขนาดของแต่ละตัวเลือก (ซม.) — ใช้ตรวจตอนเลือกขนาดนั้น · เว้นว่าง = ใช้ขนาดของด้านบน</p>
+                  <p className="text-[11.5px] text-slate-500">{t("ขนาดของแต่ละตัวเลือก (ซม.) — ใช้ตรวจตอนเลือกขนาดนั้น · เว้นว่าง = ใช้ขนาดของด้านบน", "Size of each option (cm) — checked when that size is picked · blank = use the size above")}</p>
                   {sizeList.map((k) => {
                     const v = sizeDims[k] ?? { w: "", h: "", d: "" };
                     const set = (f: keyof DimStr, x: string) => setSizeDims((p) => ({ ...p, [k]: { ...v, [f]: x.replace(/[^\d.]/g, "").slice(0, 6) } }));
                     return (
                       <div key={k} className="flex flex-wrap items-center gap-1.5 text-[12px] text-slate-500">
                         <span className="w-24 truncate font-medium text-slate-700" title={k}>{k}</span>
-                        {([["กว้าง", "w"], ["สูง", "h"], ["หนา", "d"]] as const).map(([l, f]) => (
+                        {([[t("กว้าง", "Width"), "w"], [t("สูง", "Height"), "h"], [t("หนา", "Depth"), "d"]] as const).map(([l, f]) => (
                           <label key={f} className="flex items-center gap-1">
                             {l}
-                            <input value={v[f]} onChange={(e) => set(f, e.target.value)} inputMode="decimal" placeholder="0" aria-label={`${k} ${l} (ซม.)`}
+                            <input value={v[f]} onChange={(e) => set(f, e.target.value)} inputMode="decimal" placeholder="0" aria-label={`${k} ${l} (${t("ซม.", "cm")})`}
                               className="h-7 w-14 rounded-md border border-slate-200 bg-white px-1.5 text-right text-sm tabular-nums focus:outline-none focus:ring-1 focus:ring-orange-400" />
                           </label>
                         ))}
@@ -2742,7 +2749,7 @@ function CatalogItemDialog({
           )}
           {kind === "material" && item && (
             <a href={`/m/${MAT}?open=${id}`} target="_blank" rel="noreferrer" className="inline-block text-xs text-blue-600 hover:underline">
-              {hasMaterialPage(item as unknown as MaterialRow) ? "แก้หน้าวัสดุ (คำอธิบาย/วิธีดูแล/รูป) ↗" : "เขียนหน้าวัสดุ (คำอธิบาย/วิธีดูแล) → ชื่อวัสดุบนเว็บกดดูได้ ↗"}
+              {hasMaterialPage(item as unknown as MaterialRow) ? `${t("แก้หน้าวัสดุ (คำอธิบาย/วิธีดูแล/รูป)", "Edit material page (description/care/images)")} ↗` : `${t("เขียนหน้าวัสดุ (คำอธิบาย/วิธีดูแล) → ชื่อวัสดุบนเว็บกดดูได้", "Write a material page (description/care) → the material name becomes clickable on the website")} ↗`}
             </a>
           )}
         </div>
@@ -2753,9 +2760,9 @@ function CatalogItemDialog({
         onConfirm={() => void remove()}
         variant="danger"
         loading={busy}
-        title={`ลบ "${s("name")}"?`}
-        message={`เอาออกจากรายการให้เลือก (ทุกรุ่น) — ข้อความที่แทรกลงสินค้าไปแล้วยังอยู่ครบ · กู้คืนได้ที่หน้ารายการกลาง`}
-        confirmText="ลบออกจากรายการ"
+        title={t(`ลบ "${s("name")}"?`, `Delete "${s("name")}"?`)}
+        message={t("เอาออกจากรายการให้เลือก (ทุกรุ่น) — ข้อความที่แทรกลงสินค้าไปแล้วยังอยู่ครบ · กู้คืนได้ที่หน้ารายการกลาง", "Removes it from the pick list (every model) — text already inserted into products stays · restore it on the shared list page")}
+        confirmText={t("ลบออกจากรายการ", "Remove from list")}
       />
     </>
   );

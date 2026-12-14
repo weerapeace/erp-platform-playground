@@ -17,6 +17,7 @@ import { apiFetch } from "@/lib/api";
 import { HoverPreview } from "@/components/hover-image";
 import { useToast } from "@/components/toast";
 import { r2ImageUrl } from "@/lib/r2-image";
+import { useT } from "@/components/i18n";
 
 type Row = {
   id: string;
@@ -37,6 +38,7 @@ export function SkuTaobaoSource({ skuId, onCoverChanged }: {
   onCoverChanged?: () => void;   // ตั้งรูปปกจากรูป Taobao แล้ว → ให้ parent รีโหลดรูปสินค้า
 }) {
   const toast = useToast();
+  const t = useT();
   const [rows, setRows] = useState<Row[]>([]);
   const [busy, setBusy] = useState(false);
 
@@ -61,9 +63,9 @@ export function SkuTaobaoSource({ skuId, onCoverChanged }: {
       });
       const j = await res.json();
       if (j.error) throw new Error(j.error);
-      toast.success("ตั้งเป็นรูปปกสินค้าแล้ว");
+      toast.success(t("ตั้งเป็นรูปปกสินค้าแล้ว", "Set as product cover"));
       onCoverChanged?.();
-    } catch (e) { toast.error(e instanceof Error ? e.message : "ตั้งรูปปกไม่สำเร็จ"); }
+    } catch (e) { toast.error(e instanceof Error ? e.message : t("ตั้งรูปปกไม่สำเร็จ", "Couldn't set cover image")); }
     finally { setBusy(false); }
   };
 
@@ -71,7 +73,7 @@ export function SkuTaobaoSource({ skuId, onCoverChanged }: {
 
   return (
     <div className="rounded-xl border border-amber-100 bg-amber-50/50 p-3">
-      <p className="text-[12px] font-medium text-amber-800 mb-2">🛒 มาจาก Taobao ({rows.length})</p>
+      <p className="text-[12px] font-medium text-amber-800 mb-2">🛒 {t("มาจาก Taobao", "From Taobao")} ({rows.length})</p>
       <div className="space-y-2">
         {rows.map((r) => (
           <div key={r.id} className="flex gap-3 items-start bg-white rounded-lg border border-amber-100 p-2">
@@ -83,25 +85,25 @@ export function SkuTaobaoSource({ skuId, onCoverChanged }: {
               </div>
             </HoverPreview>
             <div className="min-w-0 flex-1">
-              <p className="text-[13px] text-slate-700 line-clamp-1">{r.translated_name || "(ยังไม่มีชื่อไทย)"}</p>
+              <p className="text-[13px] text-slate-700 line-clamp-1">{r.translated_name || t("(ยังไม่มีชื่อไทย)", "(No Thai name yet)")}</p>
               {r.original_name && <p className="text-[11px] text-slate-400 line-clamp-1">{r.original_name}</p>}
               <div className="flex items-center gap-2 flex-wrap mt-1">
                 <span className="text-[12px] text-rose-600">{fmtRmb(r.price_rmb) ?? r.price_text ?? "—"}</span>
                 {r.taobao_url && (
                   <a href={r.taobao_url} target="_blank" rel="noopener noreferrer"
                     className="text-[11px] px-2 py-0.5 rounded border border-orange-200 text-orange-700 hover:bg-orange-50">
-                    เปิดหน้า Taobao ↗
+                    {t("เปิดหน้า Taobao", "Open Taobao page")} ↗
                   </a>
                 )}
                 {r.image_url && (
                   <button onClick={() => void useAsCover(r)} disabled={busy}
                     className="text-[11px] px-2 py-0.5 rounded border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-50"
-                    title="ใช้รูปนี้เป็นรูปปกของสินค้า (ทับรูปเดิม)">
-                    🖼 ใช้รูปนี้เป็นรูปปก
+                    title={t("ใช้รูปนี้เป็นรูปปกของสินค้า (ทับรูปเดิม)", "Use this image as the product cover (replaces current)")}>
+                    🖼 {t("ใช้รูปนี้เป็นรูปปก", "Use as cover")}
                   </button>
                 )}
                 <a href={`/master/skus?taobao=1&tb_status=${r.status}&focus=${r.id}`} target="_blank" rel="noopener noreferrer"
-                  className="text-[11px] text-slate-400 hover:text-slate-600 underline">ดูในกล่องพัก</a>
+                  className="text-[11px] text-slate-400 hover:text-slate-600 underline">{t("ดูในกล่องพัก", "View in inbox")}</a>
               </div>
             </div>
           </div>
