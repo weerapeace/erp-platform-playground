@@ -200,10 +200,17 @@ function Metric({ label, value, bad }: { label: string; value: string; bad?: boo
 }
 
 /** กฎที่เกี่ยวกับสถานะนี้ (ตัวเลขมุมกล่อง) — เกณฑ์เดียวกับ StepRulesTab status=… */
-export function statusRuleCount(scene: Parameters<typeof stepRules>[0], step: string, k: string): number {
+/** กฎของสถานะหนึ่ง: แจ้งเตือนที่เกิดตอนเข้า/ออกสถานะนี้ + อัตโนมัติที่เริ่มจาก/ย้ายมาที่สถานะนี้ (การ์ดใต้กล่องบนแคนวาสวางแผน) */
+export function statusRules(scene: Parameters<typeof stepRules>[0], step: string, k: string) {
   const r = stepRules(scene, step);
-  return r.alerts.filter((x) => x.ev?.to === k || x.ev?.from === k).length
-    + r.chains.filter((c) => c.when.some((w) => w.to === k || w.from === k) || c.then.some((a) => a.type === "move" && a.status === k)).length;
+  return {
+    alerts: r.alerts.filter((x) => x.ev?.to === k || x.ev?.from === k),
+    chains: r.chains.filter((c) => c.when.some((w) => w.to === k || w.from === k) || c.then.some((a) => a.type === "move" && a.status === k)),
+  };
+}
+export function statusRuleCount(scene: Parameters<typeof stepRules>[0], step: string, k: string): number {
+  const r = statusRules(scene, step, k);
+  return r.alerts.length + r.chains.length;
 }
 
 /** ผัง: PC = ทางหลักแถวบน (ซ้าย→ขวา) + ทางแยกแถวล่าง · จอแคบ = ทางหลักลงล่างคอลัมน์ซ้าย ทางแยกคอลัมน์ขวา */

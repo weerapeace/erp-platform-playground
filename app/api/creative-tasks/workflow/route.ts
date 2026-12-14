@@ -3,6 +3,8 @@
  *   GET ?flow=task|post|album|pt               → สถานะ + เส้นทาง + จำนวนต่อสถานะ (เปิดอยู่ · เกินกำหนด) + ย้ายขั้นใน 60 วัน
  *   GET ?flow=…&status=<key>                   → รายการในสถานะนั้น (เกินกำหนดก่อน · สูงสุด 100)
  *   GET ?flow=…&people=1                       → + people: คนที่ถืองานในแต่ละสถานะที่ยังไม่จบ (ชื่อ · รูป · ตัวละครจิบิ · จำนวน) — หน้าแคนวาส /tasks/workflow
+ *   GET ?flow=…&people=1&crew=<id,id>          → + crew: ข้อมูลตัวละครของคนที่วางบนแคนวาสเอง (ไม่ได้ถืองานก็ได้) · n = งานค้างทั้งเส้นทาง
+ *   GET ?flow=task&listing=1                   → ทางแยก "รอลงสินค้า": งานที่รายละเอียดครบแล้วแต่ลงร้านยังไม่ครบ แยกตามร้าน (เช็กสดสูงสุด 30 งาน · อ่านอย่างเดียว)
  *   สิทธิ์ตามหน้าของมันเอง: งาน/โพสต์ tasks.view · อัลบั้ม assets.view · Pattern pattern.view · อ่านอย่างเดียว · กติกา lib/task-workflow
  */
 import { NextRequest, NextResponse } from "next/server";
@@ -12,6 +14,9 @@ import { userLabelMap } from "@/lib/creative-tasks-server";
 import { loadContentAlbums } from "@/lib/content-albums-server";
 import { loadAvatarWorld, resolvePersonChibi } from "@/lib/avatar-parts-server";
 import type { PersonChibi } from "@/lib/avatar-parts";
+import { PRE_REVIEW_STATUSES, waitingListing } from "@/lib/task-review-flow";
+import { loadTaskListingCheck } from "@/lib/task-listing-check-server";
+import { LISTING_SHOPS, SHOP_LABEL, type ListingShop } from "@/lib/task-listing-check";
 import {
   ALBUM_FLOW, POST_FLOW, PT_FLOW, TASK_WORKFLOW_MOVE_DAYS, countMoves, countMovesWith, countTasks, isTwFlow, overdueDays, parsePostMove, parsePtMove, shownStatuses, twToday,
   type TwData, type TwFlow, type TwMove, type TwStatus, type TwTask, type TwTransition,
@@ -80,15 +85,15 @@ async function movesOf(admin: Admin, flow: TwFlow): Promise<TwMove[]> {
 
 export type TwPerson = { id: string; name: string; photo: string | null; chibi?: PersonChibi; n: number };
 /** คนที่ถืองานต่อสถานะ (เฉพาะสถานะที่ยังไม่จบ) — assignee_id = user_profiles.id ทุกเส้นทาง · ผูกพนักงาน = ได้ตัวละครจิบิ */
-async function peopleOf(admin: Admin, rows: Item[], all: TwStatus[]): Promise<Record<string, TwPerson[]>> {
+async function peopleOf(admin: Admin, rows: Item[], all: TwStatus[], extra: string[] = []): Promise<{ byStatus: Record<string, TwPerson[]>; crew: Record<string, TwPerson> }> {
   const term = new Set(all.filter((s) => s.is_terminal).map((s) => s.key));
   const cnt = new Map<string, Map<string, number>>();
   for (const r of rows) {
     if (!r.whoId || !r.status || term.has(r.status)) continue;
     const m = cnt.get(r.status) ?? new Map<string, number>(); m.set(r.whoId, (m.get(r.whoId) ?? 0) + 1); cnt.set(r.status, m);
   }
-  const ids = [...new Set([...cnt.values()].flatMap((m) => [...m.keys()]))];
-  if (!ids.length) return {};
+  const ids = [...new Set([...[...cnt.values()].flatMap((m) => [...m.keys()]), ...extra])];
+  if (!ids.length) return { byStatus: {}, crew: {} };
   const { data: ups } = await admin.from("user_profiles").select("id, display_name, avatar_url, employee_id").in("id", ids);
   const profs = (ups ?? []) as { id: string; display_name: string | null; avatar_url: string | null; employee_id: string | null }[];
   const empIds = profs.map((p) => p.employee_id).filter(Boolean) as string[];
@@ -106,7 +111,32 @@ async function peopleOf(admin: Admin, rows: Item[], all: TwStatus[]): Promise<Re
   }
   const out: Record<string, TwPerson[]> = {};
   for (const [k, m] of cnt) out[k] = [...m].map(([id, n]) => ({ ...(person.get(id) ?? { id, name: "—", photo: null }), n })).sort((a, b) => b.n - a.n);
-  return out;
+  const crew: Record<string, TwPerson> = {};
+  for (const id of extra) {
+    let n = 0; for (const m of cnt.values()) n += m.get(id) ?? 0;
+    const p = person.get(id); if (p) crew[id] = { ...p, n };
+  }
+  return { byStatus: out, crew };
+}
+
+// ── 🏬 ทางแยก "รอลงสินค้า" (เจ้าของเลือก 2026-12-14 ข้อ 5) — งานลงสินค้าที่ทำรายละเอียดครบแล้ว แต่ยังลงร้านไม่ครบทุกร้าน ──
+export type ListingLane = { total: number; checked: number; shops: { shop: ListingShop; label: string; n: number; tasks: { id: string; no: string | null; title: string }[] }[] };
+async function listingLane(admin: Admin): Promise<ListingLane> {
+  const { data, error } = await admin.from("erp_creative_tasks").select("id, task_no, title, status, readiness_done, readiness_total, listing_done, listing_total, updated_at")
+    .not("is_active", "is", false).in("status", [...PRE_REVIEW_STATUSES]).gt("listing_total", 0).order("updated_at", { ascending: false }).limit(1000);
+  if (error) throw new Error(error.message);
+  type R = { id: string; task_no: string | null; title: string | null; status: string; readiness_done: number | null; readiness_total: number | null; listing_done: number | null; listing_total: number | null };
+  const waiting = ((data ?? []) as R[]).filter((r) => waitingListing(r));
+  const pick = waiting.slice(0, 30);
+  const shops = new Map<ListingShop, { id: string; no: string | null; title: string }[]>(LISTING_SHOPS.map((s) => [s, []]));
+  for (let i = 0; i < pick.length; i += 6) {
+    const part = await Promise.all(pick.slice(i, i + 6).map((r) => loadTaskListingCheck(admin, r.id).then((x) => ({ r, x })).catch(() => null)));
+    for (const p of part) {
+      if (!p?.x.ok || !p.x.data) continue;
+      for (const s of p.x.data.shops) if (s.state !== "ok" && s.state !== "skipped") shops.get(s.shop)?.push({ id: p.r.id, no: p.r.task_no, title: p.r.title ?? "—" });
+    }
+  }
+  return { total: waiting.length, checked: pick.length, shops: LISTING_SHOPS.map((s) => ({ shop: s, label: SHOP_LABEL[s], n: shops.get(s)!.length, tasks: shops.get(s)!.slice(0, 50) })) };
 }
 
 export async function GET(request: NextRequest): Promise<NextResponse> {
@@ -116,6 +146,10 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const admin = supabaseAdmin();
   const today = twToday();
   try {
+    if (sp.get("listing") === "1") {
+      if (flow !== "task") return NextResponse.json({ data: null, error: null });
+      return NextResponse.json({ data: await listingLane(admin), error: null });
+    }
     const status = sp.get("status");
     if (status) {
       if (!/^[a-z_]{2,30}$/.test(status)) return NextResponse.json({ error: "สถานะไม่ถูกต้อง" }, { status: 400 });
@@ -134,8 +168,9 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     const statuses = shownStatuses(all, counts);
     const keys = new Set(statuses.map((s) => s.key));
     const out: TwData = { statuses, transitions: transitions.filter((t) => keys.has(t.from_key) && keys.has(t.to_key)), counts, moves, days: TASK_WORKFLOW_MOVE_DAYS, today };
-    const people = sp.get("people") === "1" && flow !== "album" ? await peopleOf(admin, rows, all).catch((e) => { console.error("[workflow people]", e); return {}; }) : undefined;
-    return NextResponse.json({ data: people ? { ...out, people } : out, error: null });
+    const crewIds = [...new Set((sp.get("crew") ?? "").split(",").map((x) => x.trim().toLowerCase()).filter((x) => /^[0-9a-f-]{36}$/.test(x)))].slice(0, 60);
+    const ppl = sp.get("people") === "1" && flow !== "album" ? await peopleOf(admin, rows, all, crewIds).catch((e) => { console.error("[workflow people]", e); return { byStatus: {}, crew: {} }; }) : undefined;
+    return NextResponse.json({ data: ppl ? { ...out, people: ppl.byStatus, crew: ppl.crew } : out, error: null });
   } catch (e) {
     console.error("[creative-tasks/workflow]", flow, e);
     return NextResponse.json({ error: "โหลดข้อมูลเส้นทางไม่สำเร็จ ลองใหม่อีกครั้ง" }, { status: 500 });

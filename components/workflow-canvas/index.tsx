@@ -5,25 +5,47 @@
  *   · พนักงาน (ตัวละครจิบิ) ยืนที่กล่องที่ถืองานมากสุด + เลขงานบนหัว · จุดงานวิ่งตามลูกศร (ยิ่งย้ายเยอะยิ่งหนา/เร็ว)
  *   · ซูม (Ctrl+ลูกกลิ้ง / ปุ่ม) + แผนที่ย่อมุมจอ · กล่องเครื่องมือ = board-kit (ปุ่มลัด) · ย้อนกลับ/ทำซ้ำ Ctrl+Z / Ctrl+Shift+Z
  *   เครื่องที่ตั้ง "ลดการเคลื่อนไหว" = ไม่วิ่ง · แก้ได้เฉพาะ canEdit (คนอื่นดู/ซูม/เลื่อนได้)
+ *
+ * 🗺 แคนวาสวางแผน (เจ้าของเลือก 2026-12-14 รอบ 2 · ข้อ 1-9 + แจ้งเตือนแบบ A + แผนที่ย่อแบบ WorkStage) — เปิดด้วย prop ที่ส่งมา:
+ *   · stage = ใช้พื้นที่งานกลาง WorkStage (แคนวาสอยู่กับที่ · ซูม Ctrl+ลูกกลิ้ง · Space/ปุ่มกลาง/มือ เลื่อน · แผนที่ย่อโผล่เมื่อซูมเกินจอ)
+ *   · ตัวละครเต็มตัว + ชื่อ วางเองได้ (lay.crew · ไม่ผูกกับงาน) · ลากจุดส้มจากตัวละครไปกล่อง = เส้น "รับผิดชอบ" (lay.links หลัก/สำรอง)
+ *     กดเส้น = สลับหลัก/สำรอง หรือลบ · เครื่องมือ "ผูกคน" (L) = แตะคนแล้วแตะกล่อง (มือถือ) · กดตัวละคร = ไฮไลต์กล่องที่เขารับผิดชอบ
+ *   · ruleCards = การ์ดแจ้งเตือน/อัตโนมัติติดใต้กล่อง · zones = ทางแยกแบบหลายช่อง (เช่น รอลงสินค้า แยกร้าน → จบงานจริง) · planCount = ป้ายแผนงานบนกล่อง
+ *   · โหมด "วางแผน" / "ดูงานสด" (จำต่อคน) — วางแผน = ซ่อนเลขสด/ฟองคนถืองาน โชว์ชื่อผู้รับผิดชอบแทน
  *   ใช้: <WorkflowCanvas nodes edges defaultPos layout canEdit onSave people sel onPick prefKey />
  *   ค่าที่เก็บ = WfLayout (lib/workflow-canvas) — ผู้เรียกเก็บเอง (เช่น /api/creative-tasks/workflow-canvas)
- *   ใช้ที่: /tasks/workflow (งาน · คอนเทนต์ · Pattern) · ต่อไป: เส้นทางงานฝ่ายผลิต
+ *   ใช้ที่: /tasks/workflow (แคนวาสวางแผน · stage) · เส้นทางงานฝ่ายผลิต (แบบเดิม)
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPE } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPE, type ReactNode } from "react";
+import dynamic from "next/dynamic";
 import { Icon, useIconSettings } from "@/components/icon";
 import { IconPickerModal } from "@/components/icon/icon-picker-modal";
 import { useT } from "@/components/i18n";
+import { useToast } from "@/components/toast";
 import { BoardToolbox, type BoardToolGroup } from "@/components/board-kit";
-import { PersonAvatar } from "@/components/seat-map";
+import { PersonAvatar, PersonFigure } from "@/components/seat-map";
+import { WorkStage, useWorkStage } from "@/components/work-stage";
 import type { PersonChibi } from "@/lib/avatar-parts";
 import { isTypingTarget } from "@/lib/board-kit";
-import { WF_BOX, WF_NOTE_COLORS, WF_WORLD, wfBounds, type WfLayout, type WfNote, type WfNoteColor, type WfPoint } from "@/lib/workflow-canvas";
+import { useUserPref } from "@/lib/use-user-pref";
+import {
+  WF_BOX, WF_CREW, WF_NOTE_COLORS, WF_WORLD, wfAutoCrew, wfBounds, wfOwnersOf, wfToggleLink,
+  type WfCrew, type WfLayout, type WfLink, type WfNote, type WfNoteColor, type WfPoint,
+} from "@/lib/workflow-canvas";
 
 export type WfNode = { key: string; label: string; count: number; overdue: number; dot: string; icon?: string; off?: boolean; badge?: string; rules?: number;
   /** ข้อความตัวเลขแทน count (เช่น "…" ตอนโหลด / "—" ไม่มีข้อมูล) */ countText?: string;
   /** บรรทัดล่างแทน "เกินกำหนด N" (เช่น ชื่อตัววัด) · bad = กล่องแดง */ note?: string; bad?: boolean };
 export type WfEdge = { a: string; b: string; n: number; allowed: boolean };
 export type WfPerson = { id: string; name: string; photo: string | null; chibi?: PersonChibi; n: number };
+/** การ์ดกฎใต้กล่อง: alert = แจ้งเตือน (กระดิ่ง) · auto = อัตโนมัติ (สายฟ้า) · sub = ส่งทางไหน/ถึงใคร */
+export type WfRuleCard = { id: string; kind: "alert" | "auto"; title: string; sub?: string };
+/** ทางแยกหลายช่อง (เช่น "รอลงสินค้า" แยกร้าน) — ห้อยจากกล่อง from · ลากย้ายได้ (เก็บตำแหน่งใน lay.pos["zone:<id>"]) */
+export type WfZoneItem = { key: string; label: string; count: number };
+export type WfZone = { id: string; from: string; title: string; hint?: string; items: WfZoneItem[]; end?: { label: string; count: number }; loading?: boolean; note?: string };
+
+// ตัวเลือกคน (โหลดตอนกด "เพิ่มคน" เท่านั้น — ไม่ติดไปกับทุกหน้าที่ใช้แคนวาส)
+const UserPicker = dynamic(() => import("@/components/pickers").then((m) => m.UserPicker), { ssr: false, loading: () => <div className="h-9 animate-pulse rounded-lg bg-slate-100" /> });
 
 const NOTE_CLS: Record<WfNoteColor, string> = {
   amber: "bg-amber-100 text-amber-900 border-amber-200", sky: "bg-sky-100 text-sky-900 border-sky-200", rose: "bg-rose-100 text-rose-900 border-rose-200",
@@ -31,8 +53,13 @@ const NOTE_CLS: Record<WfNoteColor, string> = {
 };
 const fmt = (n: number) => n.toLocaleString("th-TH");
 const newId = () => `n${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
-type Tool = "select" | "hand";
-type Drag = { kind: "box" | "note" | "pan"; id: string; sx: number; sy: number; ox: number; oy: number; moved: boolean };
+const zoneKey = (id: string) => `zone:${id}`;
+const zoneSize = (z: WfZone) => ({ w: 28 + Math.max(1, z.items.length) * 80 + (z.end ? 132 : 0), h: 112 });
+type Tool = "select" | "hand" | "link";
+type Mode = "live" | "plan";
+type DragKind = "box" | "note" | "pan" | "crew" | "zone" | "link";
+type Drag = { kind: DragKind; id: string; sx: number; sy: number; ox: number; oy: number; moved: boolean; pick?: "box" | "crew" };
+const parseMode = (v: unknown): Mode | null => (v === "plan" || v === "live" ? v : null);
 
 function useReducedMotion() {
   const [r, setR] = useState(false);
@@ -46,19 +73,32 @@ function useReducedMotion() {
   return r;
 }
 
-export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSave, people, sel, onPick, onPersonPick, unit, prefKey, height = 560 }: {
+export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSave, people, sel, onPick, onPersonPick, unit, prefKey, height = 560,
+  stage = false, crewInfo, crewSel = null, onCrewPick, ruleCards, onRulePick, zones, onZonePick, zoneSel = null, planCount }: {
   nodes: WfNode[]; edges: WfEdge[]; defaultPos: Record<string, WfPoint>;
   layout: WfLayout; canEdit: boolean;
   /** บันทึกค่าใหม่ (ผู้เรียกยิง API) · false = ไม่สำเร็จ */
   onSave: (next: WfLayout) => Promise<boolean>;
   people?: Record<string, WfPerson[]>;
   sel: string | null; onPick: (k: string) => void; onPersonPick?: (p: WfPerson) => void;
-  unit: [string, string]; prefKey: string; height?: number;
+  unit: [string, string]; prefKey: string;
+  /** ความสูง (px) — แบบ stage ส่งความสูงเต็มจอจาก useFillHeight */
+  height?: number;
+  /** ใช้พื้นที่งานกลาง WorkStage (แคนวาสวางแผน) */
+  stage?: boolean;
+  /** ข้อมูลตัวละครของคนบนแคนวาส (id → รูป/จิบิ/งานค้าง) */
+  crewInfo?: Record<string, WfPerson>;
+  crewSel?: string | null; onCrewPick?: (id: string | null) => void;
+  ruleCards?: Record<string, WfRuleCard[]>; onRulePick?: (k: string, ruleId: string) => void;
+  zones?: WfZone[]; onZonePick?: (zone: string, item: string) => void; zoneSel?: string | null;
+  planCount?: Record<string, number>;
 }) {
   const t = useT();
+  const toast = useToast();
   const iconSettings = useIconSettings();
   const reduced = useReducedMotion();
   const wrap = useRef<HTMLDivElement>(null);
+  const host = useRef<HTMLDivElement>(null);
   const world = useRef<HTMLDivElement>(null);
   const [lay, setLay] = useState<WfLayout>(layout);
   const past = useRef<WfLayout[]>([]), future = useRef<WfLayout[]>([]);
@@ -66,15 +106,20 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
   const [tool, setTool] = useState<Tool>("select");
   const [showPeople, setShowPeople] = useState(true);
   const [anim, setAnim] = useState(true);
+  const [mode, setMode] = useUserPref<Mode>(`wf-canvas-mode:${prefKey}`, "live", parseMode);
+  const plan = stage && mode === "plan";
   const [view, setView] = useState({ s: 1, x: 0, y: 0 });
   const [size, setSize] = useState({ w: 0, h: height });
   const [drag, setDrag] = useState<Drag | null>(null);
   const [editNote, setEditNote] = useState<string | null>(null);
   const [iconFor, setIconFor] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [linkEnd, setLinkEnd] = useState<WfPoint | null>(null);
+  const [selLink, setSelLink] = useState<string | null>(null);
   const [save, setSave] = useState<"idle" | "saving" | "saved" | "fail">("idle");
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fitted = useRef(false);
-  const animOn = anim && !reduced;
+  const animOn = anim && !reduced && !plan;
 
   useEffect(() => { setLay(layout); past.current = []; future.current = []; fitted.current = false; }, [layout]);
   const posOf = useCallback((k: string): WfPoint => lay.pos[k] ?? defaultPos[k] ?? { x: 40, y: 40 }, [lay.pos, defaultPos]);
@@ -99,6 +144,14 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
     past.current.push(lay); setLay(n); persist(n); bump((x) => x + 1);
   }, [canEdit, lay, persist]);
 
+  // ── ตำแหน่งทางแยก (zone) — ค่าเริ่ม = ใต้ทุกกล่อง ตรงกับกล่องต้นทาง ──
+  const nodesBottom = useMemo(() => Math.max(0, ...nodes.map((n) => posOf(n.key).y + WF_BOX.h)), [nodes, posOf]);
+  const zonePos = useCallback((z: WfZone): WfPoint => {
+    const saved = lay.pos[zoneKey(z.id)]; if (saved) return saved;
+    const f = posOf(z.from);
+    return { x: Math.max(0, f.x - 40), y: nodesBottom + 90 };
+  }, [lay.pos, posOf, nodesBottom]);
+
   // ── ขนาดกรอบ + พอดีจอ ──
   useEffect(() => {
     const el = wrap.current; if (!el) return;
@@ -107,22 +160,37 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
     return () => ro.disconnect();
   }, []);
   const allPos = useMemo(() => Object.fromEntries(nodes.map((n) => [n.key, posOf(n.key)])), [nodes, posOf]);
-  const bounds = useMemo(() => wfBounds(allPos, lay.notes), [allPos, lay.notes]);
+  const zoneRects = useMemo(() => (zones ?? []).map((z) => ({ ...zonePos(z), ...zoneSize(z) })), [zones, zonePos]);
+  const bounds = useMemo(() => wfBounds(allPos, lay.notes, lay.crew, zoneRects), [allPos, lay.notes, lay.crew, zoneRects]);
+
+  // แบบ stage: ขนาดงาน = ถึงของที่อยู่ไกลสุด (โตอย่างเดียว ระหว่างเปิดหน้า — กันซูมกระตุกตอนลากของเข้า)
+  const ext = useRef({ w: 0, h: 0 });
+  const content = useMemo(() => {
+    const w = Math.max(ext.current.w, 900, Math.min(WF_WORLD.w, bounds.x + bounds.w + 80));
+    const h = Math.max(ext.current.h, 480, Math.min(WF_WORLD.h, bounds.y + bounds.h + 80));
+    ext.current = { w, h };
+    return { w, h };
+  }, [bounds]);
+  const ws = useWorkStage({ prefKey: stage ? `wf-canvas:${prefKey}` : undefined, content, pad: 20, minFit: 0.35 });
+  const S = stage ? ws.scale : view.s;
+
   const fit = useCallback(() => {
+    if (stage) { ws.fit(); return; }
     if (!size.w) return;
     // เว้นซ้ายให้กล่องเครื่องมือ (56px) · เล็กสุด 0.6 (กล่องเยอะ = เลื่อน/ซูมดูเอง ดีกว่าตัวเล็กจนอ่านไม่ออก)
     const L = 56, aw = size.w - L;
     const s = Math.max(0.6, Math.min(1.25, Math.min(aw / bounds.w, size.h / bounds.h)));
     setView({ s, x: L + Math.max(0, (aw - bounds.w * s) / 2) - bounds.x * s, y: (size.h - bounds.h * s) / 2 - bounds.y * s });
-  }, [size.w, size.h, bounds]);
-  useEffect(() => { if (!fitted.current && size.w && nodes.length) { fitted.current = true; fit(); } }, [size.w, nodes.length, fit]);
+  }, [stage, ws, size.w, size.h, bounds]);
+  useEffect(() => { if (!stage && !fitted.current && size.w && nodes.length) { fitted.current = true; fit(); } }, [stage, size.w, nodes.length, fit]);
   const zoomBy = useCallback((f: number, cx = size.w / 2, cy = size.h / 2) => {
+    if (stage) { ws.step(f > 1 ? 1 : -1); return; }
     setView((v) => { const s = Math.max(0.3, Math.min(2.5, v.s * f)); return { s, x: cx - ((cx - v.x) * s) / v.s, y: cy - ((cy - v.y) * s) / v.s }; });
-  }, [size.w, size.h]);
+  }, [stage, ws, size.w, size.h]);
 
-  // Ctrl+ลูกกลิ้ง = ซูม (ลูกกลิ้งเฉย ๆ = เลื่อนหน้าเว็บ ตามกติกา board-kit)
+  // Ctrl+ลูกกลิ้ง = ซูม (ลูกกลิ้งเฉย ๆ = เลื่อนหน้าเว็บ ตามกติกา board-kit) · แบบ stage = WorkStage จัดการเอง
   useEffect(() => {
-    const el = wrap.current; if (!el) return;
+    const el = wrap.current; if (!el || stage) return;
     const onWheel = (e: WheelEvent) => {
       if (!(e.ctrlKey || e.metaKey)) return;
       e.preventDefault();
@@ -131,30 +199,87 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, [zoomBy]);
+  }, [zoomBy, stage]);
 
-  // ปุ่มลัดย้อนกลับ / ลบโน้ต
+  /** จุดบนจอ → พิกัดแคนวาส */
+  const toWorld = useCallback((cx: number, cy: number): WfPoint => {
+    if (stage) { const r = host.current?.getBoundingClientRect(); return r ? { x: (cx - r.left) / S, y: (cy - r.top) / S } : { x: 0, y: 0 }; }
+    const r = wrap.current?.getBoundingClientRect();
+    return r ? { x: (cx - r.left - view.x) / view.s, y: (cy - r.top - view.y) / view.s } : { x: 0, y: 0 };
+  }, [stage, S, view]);
+  const centerWorld = useCallback((): WfPoint => {
+    const el = stage ? ws.viewportRef.current : wrap.current;
+    const r = el?.getBoundingClientRect();
+    return r ? toWorld(r.left + r.width / 2, r.top + r.height / 2) : { x: 200, y: 200 };
+  }, [stage, ws.viewportRef, toWorld]);
+
+  // ── คน + เส้นรับผิดชอบ ──
+  const crewById = useMemo(() => new Map(lay.crew.map((c) => [c.id, c])), [lay.crew]);
+  const selCrewKeys = useMemo(() => (crewSel ? new Set(lay.links.filter((l) => l.p === crewSel).map((l) => l.k)) : null), [crewSel, lay.links]);
+  const addCrew = (u: { id: string; name: string }) => {
+    setAdding(false);
+    const id = u.id.toLowerCase();
+    if (crewById.has(id)) { onCrewPick?.(id); return; }
+    const c = centerWorld();
+    commit({ ...lay, crew: [...lay.crew, { id, name: u.name, x: Math.round(Math.max(0, c.x - WF_CREW.w / 2)), y: Math.round(Math.max(0, c.y - WF_CREW.h / 2)) }] });
+    onCrewPick?.(id);
+  };
+  const removeCrew = (id: string) => {
+    const c = crewById.get(id); if (!c) return;
+    commit({ ...lay, crew: lay.crew.filter((x) => x.id !== id), links: lay.links.filter((l) => l.p !== id) });
+    onCrewPick?.(null);
+    toast.undo(t(`เอา ${c.name} ออกจากแคนวาสแล้ว`, `Removed ${c.name} from the canvas`), () => undo());
+  };
+  const toggleLink = (p: string, k: string) => {
+    const had = lay.links.some((l) => l.p === p && l.k === k);
+    commit({ ...lay, links: wfToggleLink(lay.links, p, k) });
+    if (had) toast.undo(t("เลิกผูกคนกับขั้นนี้แล้ว", "Unlinked this person from the step"), () => undo());
+  };
+  const patchLink = (id: string, fn: (l: WfLink) => WfLink | null) => {
+    const links = lay.links.map((l) => (`${l.p}>${l.k}` === id ? fn(l) : l)).filter(Boolean) as WfLink[];
+    commit({ ...lay, links });
+  };
+  const autoCrew = () => {
+    if (!people) return;
+    const base = Math.max(nodesBottom, ...zoneRects.map((r) => r.y + r.h));
+    // วางเป็นแถวทีมใต้ผัง (ตรงคอลัมน์ของกล่องที่ถืองานมากสุด)
+    const next = wfAutoCrew(lay, people, (k) => ({ x: posOf(k).x, y: base + 70 - WF_BOX.h - 40 }));
+    if (next.crew.length === lay.crew.length) { toast.info(t("ทุกคนที่ถืองานอยู่บนแคนวาสแล้ว", "Everyone holding work is already on the canvas")); return; }
+    commit(next);
+    toast.undo(t(`วางทีม ${next.crew.length - lay.crew.length} คน + ผูกขั้นที่ถืองานมากสุดให้แล้ว`, `Placed ${next.crew.length - lay.crew.length} people and linked their main step`), () => undo());
+  };
+
+  // ปุ่มลัด: ย้อนกลับ · ลบเส้นที่เลือก · Esc ยกเลิก
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (isTypingTarget(e.target as HTMLElement | null)) return;
       if ((e.ctrlKey || e.metaKey) && e.code === "KeyZ") { e.preventDefault(); if (e.shiftKey) redo(); else undo(); }
       else if ((e.ctrlKey || e.metaKey) && e.code === "KeyY") { e.preventDefault(); redo(); }
+      else if (e.key === "Escape") { setSelLink(null); setLinkEnd(null); setAdding(false); }
+      else if ((e.key === "Delete" || e.key === "Backspace") && selLink && canEdit) { e.preventDefault(); patchLink(selLink, () => null); setSelLink(null); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [undo, redo]);
+  });
 
-  // ── ลาก (กล่อง · โน้ต · เลื่อนกระดาน) ──
-  const down = (e: RPE, kind: Drag["kind"], id: string) => {
+  // ── ลาก (กล่อง · โน้ต · คน · ทางแยก · เส้นผูก · เลื่อนกระดาน) ──
+  const down = (e: RPE, kind: DragKind, id: string) => {
     if (e.button !== 0 && e.pointerType === "mouse") return;
     // เลื่อนกระดานจากพื้นหลังเท่านั้น (กดปุ่มในกล่องเครื่องมือ/ป๊อป = ไม่แย่ง)
     if (kind === "pan" && !id && e.target !== e.currentTarget && !world.current?.contains(e.target as Node)) return;
     e.stopPropagation();
+    if (kind === "pan" && !id) setSelLink(null);
+    const pick = kind === "box" ? "box" as const : kind === "crew" ? "crew" as const : undefined;
     const editable = canEdit && tool === "select" && kind !== "pan";
-    const k = editable ? kind : "pan";
-    const p = k === "box" ? posOf(id) : k === "note" ? lay.notes.find((n) => n.id === id) ?? { x: 0, y: 0 } : { x: view.x, y: view.y };
+    const k: DragKind = editable ? kind : "pan";
+    if (k === "link") setLinkEnd(toWorld(e.clientX, e.clientY));
+    const vpEl = ws.viewportRef.current;
+    const zone = k === "zone" ? zones?.find((z) => z.id === id) : undefined;
+    const p = k === "box" ? posOf(id) : k === "note" ? lay.notes.find((n) => n.id === id) ?? { x: 0, y: 0 }
+      : k === "crew" ? crewById.get(id) ?? { x: 0, y: 0 } : k === "zone" ? (zone ? zonePos(zone) : { x: 0, y: 0 }) : k === "link" ? { x: 0, y: 0 }
+      : stage ? { x: vpEl?.scrollLeft ?? 0, y: vpEl?.scrollTop ?? 0 } : { x: view.x, y: view.y };
     (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
-    setDrag({ kind: k, id, sx: e.clientX, sy: e.clientY, ox: p.x, oy: p.y, moved: false });
+    setDrag({ kind: k, id, sx: e.clientX, sy: e.clientY, ox: p.x, oy: p.y, moved: false, pick });
   };
   const [live, setLive] = useState<{ id: string; x: number; y: number } | null>(null);
   const move = (e: RPE) => {
@@ -162,26 +287,49 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
     const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
     if (!drag.moved && Math.hypot(dx, dy) < 4) return;
     if (!drag.moved) setDrag({ ...drag, moved: true });
-    if (drag.kind === "pan") { setView((v) => ({ ...v, x: drag.ox + dx, y: drag.oy + dy })); return; }
-    const x = Math.round(Math.max(0, Math.min(WF_WORLD.w - WF_BOX.w, drag.ox + dx / view.s)) / 4) * 4;
-    const y = Math.round(Math.max(0, Math.min(WF_WORLD.h - WF_BOX.h, drag.oy + dy / view.s)) / 4) * 4;
+    if (drag.kind === "pan") {
+      if (stage) { const el = ws.viewportRef.current; if (el) { el.scrollLeft = drag.ox - dx; el.scrollTop = drag.oy - dy; } }
+      else setView((v) => ({ ...v, x: drag.ox + dx, y: drag.oy + dy }));
+      return;
+    }
+    if (drag.kind === "link") { setLinkEnd(toWorld(e.clientX, e.clientY)); return; }
+    const w = drag.kind === "crew" ? WF_CREW.w : WF_BOX.w, h = drag.kind === "crew" ? WF_CREW.h : WF_BOX.h;
+    const x = Math.round(Math.max(0, Math.min(WF_WORLD.w - w, drag.ox + dx / S)) / 4) * 4;
+    const y = Math.round(Math.max(0, Math.min(WF_WORLD.h - h, drag.oy + dy / S)) / 4) * 4;
     setLive({ id: drag.id, x, y });
   };
-  const up = () => {
+  const boxAt = (p: WfPoint) => nodes.find((n) => { const b = posOf(n.key); return p.x >= b.x && p.x <= b.x + WF_BOX.w && p.y >= b.y && p.y <= b.y + WF_BOX.h; });
+  const up = (e: RPE) => {
     const d = drag; setDrag(null);
     if (!d) return;
-    if (!d.moved) { if (d.kind === "box" || (d.kind === "pan" && nodes.some((n) => n.key === d.id))) onPick(d.id); setLive(null); return; }
+    if (d.kind === "link") {
+      const n = boxAt(toWorld(e.clientX, e.clientY));
+      setLinkEnd(null);
+      if (n && !lay.links.some((l) => l.p === d.id && l.k === n.key)) commit({ ...lay, links: wfToggleLink(lay.links, d.id, n.key) });
+      return;
+    }
+    if (!d.moved) {
+      if (d.pick === "box") {
+        if (tool === "link" && canEdit && crewSel) toggleLink(crewSel, d.id);
+        else onPick(d.id);
+      } else if (d.pick === "crew") onCrewPick?.(crewSel === d.id ? null : d.id);
+      setLive(null); return;
+    }
     if (live && d.kind === "box") commit({ ...lay, pos: { ...lay.pos, [d.id]: { x: live.x, y: live.y } } });
+    if (live && d.kind === "zone") commit({ ...lay, pos: { ...lay.pos, [zoneKey(d.id)]: { x: live.x, y: live.y } } });
     if (live && d.kind === "note") commit({ ...lay, notes: lay.notes.map((n) => (n.id === d.id ? { ...n, x: live.x, y: live.y } : n)) });
+    if (live && d.kind === "crew") commit({ ...lay, crew: lay.crew.map((c) => (c.id === d.id ? { ...c, x: live.x, y: live.y } : c)) });
     setLive(null);
   };
-  const at = (k: string): WfPoint => (live && live.id === k ? live : posOf(k));
+  const at = (k: string): WfPoint => (live && live.id === k && drag?.kind === "box" ? live : posOf(k));
   const noteAt = (n: WfNote): WfPoint => (live && live.id === n.id ? live : n);
+  const crewAt = (c: WfCrew): WfPoint => (live && live.id === c.id && drag?.kind === "crew" ? live : c);
+  const zoneAt = (z: WfZone): WfPoint => (live && live.id === z.id && drag?.kind === "zone" ? live : zonePos(z));
 
   // ── โน้ต ──
   const addNote = () => {
-    const x = Math.round((size.w / 2 - view.x) / view.s - 80), y = Math.round((size.h / 2 - view.y) / view.s - 30);
-    const n: WfNote = { id: newId(), x: Math.max(0, x), y: Math.max(0, y), text: "", color: "amber" };
+    const c = centerWorld();
+    const n: WfNote = { id: newId(), x: Math.max(0, Math.round(c.x - 80)), y: Math.max(0, Math.round(c.y - 30)), text: "", color: "amber" };
     commit({ ...lay, notes: [...lay.notes, n] }); setEditNote(n.id);
   };
   const patchNote = (id: string, p: Partial<WfNote>) => commit({ ...lay, notes: lay.notes.map((n) => (n.id === id ? { ...n, ...p } : n)) });
@@ -189,16 +337,22 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
 
   // ── เส้น ──
   const center = (k: string) => { const p = at(k); return { x: p.x + WF_BOX.w / 2, y: p.y + WF_BOX.h / 2 }; };
+  const edgeOf = (a: WfPoint, b: WfPoint, cutA: number, cutB: number, bend: number) => {
+    const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1;
+    const sx = a.x + (dx / L) * cutA, sy = a.y + (dy / L) * cutA, ex = b.x - (dx / L) * cutB, ey = b.y - (dy / L) * cutB;
+    const mx = (sx + ex) / 2 + (-dy / L) * bend, my = (sy + ey) / 2 + (dx / L) * bend;
+    return { d: `M${sx} ${sy} Q${mx} ${my} ${ex} ${ey}`, lx: (sx + 2 * mx + ex) / 4, ly: (sy + 2 * my + ey) / 4 };
+  };
+  const boxCut = (a: WfPoint, b: WfPoint) => { const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1; return (Math.abs(dx) / L > Math.abs(dy) / L ? WF_BOX.w / 2 : WF_BOX.h / 2) + 6; };
   const maxN = Math.max(1, ...edges.map((e) => e.n));
   const paths = edges.filter((e) => allPos[e.a] && allPos[e.b]).map((e) => {
-    const a = center(e.a), b = center(e.b);
-    const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1;
-    const cut = (Math.abs(dx) / L > Math.abs(dy) / L ? WF_BOX.w / 2 : WF_BOX.h / 2) + 6;
-    const sx = a.x + (dx / L) * cut, sy = a.y + (dy / L) * cut, ex = b.x - (dx / L) * cut, ey = b.y - (dy / L) * cut;
-    const back = edges.some((o) => o.a === e.b && o.b === e.a);
-    const bend = back ? 22 : 0;
-    const mx = (sx + ex) / 2 + (-dy / L) * bend, my = (sy + ey) / 2 + (dx / L) * bend;
-    return { e, d: `M${sx} ${sy} Q${mx} ${my} ${ex} ${ey}`, lx: (sx + 2 * mx + ex) / 4, ly: (sy + 2 * my + ey) / 4 };
+    const a = center(e.a), b = center(e.b), cut = boxCut(a, b);
+    return { e, ...edgeOf(a, b, cut, cut, edges.some((o) => o.a === e.b && o.b === e.a) ? 22 : 0) };
+  });
+  const crewAnchor = (c: WfCrew) => { const p = crewAt(c); return { x: p.x + WF_CREW.w / 2, y: p.y + 34 }; };
+  const linkPaths = lay.links.filter((l) => crewById.has(l.p) && allPos[l.k]).map((l) => {
+    const a = crewAnchor(crewById.get(l.p)!), b = center(l.k);
+    return { l, id: `${l.p}>${l.k}`, ...edgeOf(a, b, 22, boxCut(b, a), 14) };
   });
 
   const selNode = nodes.find((n) => n.key === sel);
@@ -211,10 +365,16 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
       { key: "zout", icon: "i:zoom-out", label: t("ซูมออก", "Zoom out"), onClick: () => zoomBy(1 / 1.2) },
     ] },
     { key: "show", label: t("แสดง", "Show"), tools: [
-      { key: "people", icon: "i:users", label: t("พนักงาน", "Staff"), hotkey: "P", active: showPeople, onClick: () => setShowPeople((v) => !v) },
-      { key: "anim", icon: animOn ? "i:player-pause" : "i:player-play", label: reduced ? t("ภาพเคลื่อนไหว (เครื่องปิดไว้)", "Motion (off on this device)") : t("ภาพเคลื่อนไหว", "Motion"), hotkey: "A", active: animOn, disabled: reduced, onClick: () => setAnim((v) => !v) },
+      ...(stage ? [{ key: "mode", icon: "i:clipboard-list", label: plan ? t("โหมดวางแผน (กดเพื่อดูงานสด)", "Planning mode (click for live work)") : t("โหมดดูงานสด (กดเพื่อวางแผน)", "Live mode (click to plan)"), hotkey: "M", active: plan, onClick: () => setMode(plan ? "live" : "plan") }] : []),
+      ...(!plan ? [{ key: "people", icon: "i:users", label: t("คนถืองาน", "Who holds work"), hotkey: "P", active: showPeople, onClick: () => setShowPeople((v) => !v) }] : []),
+      { key: "anim", icon: animOn ? "i:player-pause" : "i:player-play", label: reduced ? t("ภาพเคลื่อนไหว (เครื่องปิดไว้)", "Motion (off on this device)") : t("ภาพเคลื่อนไหว", "Motion"), hotkey: "A", active: animOn, disabled: reduced || plan, onClick: () => setAnim((v) => !v) },
     ] },
     ...(canEdit ? [{ key: "edit", label: t("แต่ง", "Decorate"), tools: [
+      ...(stage ? [
+        { key: "crew", icon: "i:user-plus", label: t("เพิ่มคนบนแคนวาส", "Add a person"), hotkey: "C", active: adding, onClick: () => setAdding((v) => !v) },
+        { key: "link", icon: "i:link", label: crewSel ? t("ผูกคน: แตะกล่องเพื่อผูก/เลิกผูก", "Link: tap a step to link/unlink") : t("ผูกคน (เลือกคนก่อน)", "Link (pick a person first)"), hotkey: "L", active: tool === "link", onClick: () => setTool(tool === "link" ? "select" : "link") },
+        ...(people ? [{ key: "auto", icon: "i:users-group", label: t("วางทีมอัตโนมัติ (คนที่ถืองาน)", "Auto-place team (people holding work)"), onClick: autoCrew }] : []),
+      ] : []),
       { key: "icon", icon: "i:sparkles", label: selNode ? t(`ไอคอน “${selNode.label}”`, `Icon for “${selNode.label}”`) : t("ไอคอน (เลือกกล่องก่อน)", "Icon (pick a box first)"), hotkey: "I", disabled: !selNode, onClick: () => selNode && setIconFor(selNode.key) },
       { key: "note", icon: "i:note", label: t("เพิ่มโน้ต", "Add note"), hotkey: "N", onClick: addNote },
       { key: "undo", icon: "i:arrow-back-up", label: t("ย้อนกลับ", "Undo"), hint: "Ctrl+Z", disabled: !past.current.length, onClick: undo },
@@ -222,114 +382,281 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
     ] }] : []),
   ];
 
-  // แผนที่ย่อ
+  const selLinkObj = selLink ? linkPaths.find((p) => p.id === selLink) : null;
+  const worldInner: ReactNode = (<>
+    <svg className="absolute inset-0 pointer-events-none" width={WF_WORLD.w} height={WF_WORLD.h} aria-hidden="true">
+      <defs>
+        <marker id="wf-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#94a3b8" /></marker>
+        <marker id="wf-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#7c3aed" /></marker>
+        <marker id="wf-ar3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#10b981" /></marker>
+      </defs>
+      {paths.map(({ e, d, lx, ly }, i) => {
+        const lit = sel === e.a || sel === e.b;
+        const sw = e.n && !plan ? 1.6 + (e.n / maxN) * 3 : 1.4;
+        const id = `wf-p-${i}`;
+        return (
+          <g key={`${e.a}>${e.b}`} opacity={e.allowed ? 1 : 0.7}>
+            <path id={id} d={d} fill="none" stroke={lit ? "#7c3aed" : e.n ? "#94a3b8" : "#cbd5e1"} strokeWidth={sw} strokeDasharray={e.n ? undefined : "4 4"} markerEnd={lit ? "url(#wf-ar2)" : "url(#wf-ar)"} className={animOn && e.n ? "wf-flow" : undefined} />
+            {animOn && e.n > 0 && Array.from({ length: Math.min(3, 1 + Math.floor((e.n / maxN) * 3)) }).map((_, j, arr) => (
+              <circle key={j} r={3.5} fill={lit ? "#7c3aed" : "#8b5cf6"} opacity={0.85}>
+                <animateMotion dur={`${(3.6 - (e.n / maxN) * 2).toFixed(2)}s`} begin={`${(j * (3.6 - (e.n / maxN) * 2)) / arr.length}s`} repeatCount="indefinite"><mpath href={`#${id}`} /></animateMotion>
+              </circle>
+            ))}
+            {e.n > 0 && !plan && (<>
+              <rect x={lx - 14} y={ly - 10} width={28} height={20} rx={10} fill="white" stroke={lit ? "#c4b5fd" : "#e2e8f0"} />
+              <text x={lx} y={ly + 4} textAnchor="middle" fontSize={11} fill={lit ? "#5b21b6" : "#475569"} fontWeight={600}>{e.n}</text>
+            </>)}
+          </g>
+        );
+      })}
+      {(zones ?? []).filter((z) => allPos[z.from]).map((z) => {
+        const f = at(z.from), zp = zoneAt(z), zs = zoneSize(z);
+        const a = { x: f.x + WF_BOX.w / 2, y: f.y + WF_BOX.h + 4 }, b = { x: zp.x + Math.min(zs.w / 2, 90), y: zp.y - 4 };
+        const mid = (a.y + b.y) / 2;
+        return (
+          <g key={`z-${z.id}`}>
+            <path d={`M${a.x} ${a.y} C${a.x} ${mid} ${b.x} ${mid} ${b.x} ${b.y}`} fill="none" stroke="#10b981" strokeWidth={1.6} strokeDasharray="5 4" markerEnd="url(#wf-ar3)" />
+            {z.hint && <text x={(a.x + b.x) / 2 + 6} y={mid - 4} fontSize={11} fill="#047857">{z.hint}</text>}
+          </g>
+        );
+      })}
+      {linkPaths.map(({ l, id, d }) => {
+        const mine = crewSel ? l.p === crewSel : sel ? l.k === sel : true;
+        const on = selLink === id;
+        return (
+          <g key={id} opacity={mine ? 1 : 0.25}>
+            <path d={d} fill="none" stroke={on ? "#c2410c" : "#f97316"} strokeWidth={on ? 2.6 : l.role === "backup" ? 1.4 : 1.9} strokeDasharray={l.role === "backup" ? "2 5" : "6 4"} opacity={l.role === "backup" ? 0.65 : 1} />
+            <path d={d} fill="none" stroke="transparent" strokeWidth={14} style={{ pointerEvents: "stroke", cursor: "pointer" }}
+              onPointerDown={(e) => { e.stopPropagation(); setSelLink(on ? null : id); }}>
+              <title>{t(l.role === "backup" ? "คนรับแทน (สำรอง) · กดเพื่อแก้" : "รับผิดชอบ · กดเพื่อแก้", l.role === "backup" ? "Backup · click to edit" : "Responsible · click to edit")}</title>
+            </path>
+          </g>
+        );
+      })}
+      {linkEnd && drag?.kind === "link" && crewById.get(drag.id) && (() => { const a = crewAnchor(crewById.get(drag.id)!); return <path d={`M${a.x} ${a.y} L${linkEnd.x} ${linkEnd.y}`} stroke="#f97316" strokeWidth={2} strokeDasharray="6 4" fill="none" />; })()}
+    </svg>
+
+    {lay.notes.map((n) => {
+      const p = noteAt(n), editing = editNote === n.id;
+      return (
+        <div key={n.id} className={`group absolute rounded-lg border px-2.5 py-2 text-[12.5px] shadow-sm ${NOTE_CLS[n.color]}`} style={{ left: p.x, top: p.y, width: n.w ?? 180, transform: "rotate(-1deg)" }}
+          onPointerDown={(e) => { if (!editing) down(e, "note", n.id); else e.stopPropagation(); }}
+          onDoubleClick={() => canEdit && setEditNote(n.id)}>
+          {editing ? (
+            <textarea autoFocus defaultValue={n.text} maxLength={500} rows={3} className="w-full resize-none bg-transparent outline-none text-[12.5px]"
+              placeholder={t("พิมพ์โน้ต…", "Type a note…")}
+              onBlur={(e) => { const v = e.currentTarget.value; setEditNote(null); if (v !== n.text) patchNote(n.id, { text: v }); }}
+              onKeyDown={(e) => { if (e.key === "Escape") (e.currentTarget as HTMLTextAreaElement).blur(); }} />
+          ) : (
+            <div className="whitespace-pre-wrap break-words min-h-[1.2em]">{n.text || <span className="opacity-50">{t("ดับเบิลคลิกเพื่อพิมพ์", "Double-click to type")}</span>}</div>
+          )}
+          {canEdit && !editing && (
+            <div className="absolute -top-3 right-1 hidden group-hover:flex items-center gap-0.5 rounded-full border border-slate-200 bg-white px-1 shadow-sm" onPointerDown={(e) => e.stopPropagation()}>
+              {WF_NOTE_COLORS.map((c) => <button key={c} type="button" aria-label={c} onClick={() => patchNote(n.id, { color: c })} className={`h-3.5 w-3.5 rounded-full border ${NOTE_CLS[c]} ${c === n.color ? "ring-1 ring-slate-500" : ""}`} />)}
+              <button type="button" onClick={() => setEditNote(n.id)} className="p-0.5 text-slate-500 hover:text-slate-800" title={t("แก้", "Edit")}><Icon value="i:pencil" size={11} /></button>
+              <button type="button" onClick={() => delNote(n.id)} className="p-0.5 text-slate-500 hover:text-rose-600" title={t("ลบ (Ctrl+Z ย้อนได้)", "Delete (Ctrl+Z to undo)")}><Icon value="i:trash" size={11} /></button>
+            </div>
+          )}
+        </div>
+      );
+    })}
+
+    {(zones ?? []).map((z) => {
+      const p = zoneAt(z), s = zoneSize(z);
+      return (
+        <div key={z.id} className="absolute rounded-2xl border-2 border-dashed border-emerald-300 bg-emerald-50/80 px-3 pb-2 pt-1.5" style={{ left: p.x, top: p.y, width: s.w, height: s.h }}>
+          <div className={`flex items-center gap-1.5 text-[12px] font-medium text-emerald-900 ${canEdit && tool === "select" ? "cursor-grab active:cursor-grabbing" : ""}`} onPointerDown={(e) => down(e, "zone", z.id)}>
+            <Icon value="i:building-store" size={13} /><span className="truncate">{z.title}</span>
+            {z.loading ? <span className="text-[10.5px] font-normal text-emerald-700">{t("กำลังเช็กร้าน…", "Checking shops…")}</span> : z.note ? <span className="truncate text-[10.5px] font-normal text-emerald-700">{z.note}</span> : null}
+          </div>
+          <div className="mt-1.5 flex items-stretch gap-1.5" onPointerDown={(e) => e.stopPropagation()}>
+            {z.items.map((it) => {
+              const on = zoneSel === it.key;
+              return (
+                <button key={it.key} type="button" onClick={() => onZonePick?.(z.id, it.key)}
+                  className={`w-[74px] rounded-lg border bg-white px-1 py-1 text-center ${on ? "border-emerald-600 ring-2 ring-emerald-200" : "border-emerald-200 hover:border-emerald-400"}`}
+                  title={t(`${it.label}: รอลง ${it.count} งาน`, `${it.label}: ${it.count} waiting`)}>
+                  <div className="truncate text-[10.5px] text-emerald-800">{it.label}</div>
+                  <div className={`flex h-[22px] items-center justify-center text-[17px] font-semibold leading-tight tabular-nums ${it.count ? "text-emerald-900" : "text-emerald-500"}`}>{z.loading ? "…" : it.count ? fmt(it.count) : <Icon value="i:check" size={15} />}</div>
+                </button>
+              );
+            })}
+            {z.end && (
+              <div className="ml-auto flex w-[124px] flex-col justify-center rounded-lg bg-emerald-700 px-2 text-white">
+                <div className="flex items-center gap-1 text-[10.5px]"><Icon value="i:confetti" size={11} />{z.end.label}</div>
+                <div className="text-[17px] font-semibold leading-tight tabular-nums">{fmt(z.end.count)}</div>
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    })}
+
+    {nodes.map((n) => {
+      const p = at(n.key), on = n.key === sel, icon = lay.icons[n.key] ?? n.icon ?? "i:circle-dot";
+      const ppl = showPeople && !plan ? people?.[n.key] ?? [] : [];
+      const cards = ruleCards?.[n.key] ?? [];
+      const owners = stage ? wfOwnersOf(lay, n.key) : [];
+      const dim = selCrewKeys ? !selCrewKeys.has(n.key) : false;
+      const linkable = tool === "link" && canEdit && !!crewSel;
+      const pc = planCount?.[n.key] ?? 0;
+      return (
+        <div key={n.key} className={`absolute transition-opacity ${dim ? "opacity-35" : ""}`} style={{ left: p.x, top: p.y, width: WF_BOX.w, height: WF_BOX.h }}>
+          {ppl.length > 0 && (
+            <div className="absolute -top-9 right-1 flex flex-row-reverse items-end" onPointerDown={(e) => e.stopPropagation()}>
+              {ppl.length > 5 && <span className="ml-0.5 mb-1 rounded-full bg-slate-700 px-1.5 text-[10px] text-white">+{ppl.length - 5}</span>}
+              {ppl.slice(0, 5).map((pp, i) => (
+                <button key={pp.id} type="button" title={t(`${pp.name} · ${pp.n} ${unit[0]}`, `${pp.name} · ${pp.n} ${unit[1]}`)} onClick={() => onPersonPick?.(pp)}
+                  className={`group relative -ml-2 ${animOn ? "wf-bob" : ""}`} style={{ animationDelay: `${i * 0.35}s` }}>
+                  <PersonAvatar p={{ id: pp.id, name: pp.name, photo: pp.photo, chibi: pp.chibi }} size={34} busy={pp.n} />
+                  <span className="absolute -right-1 -top-1 min-w-[16px] rounded-full bg-violet-600 px-1 text-[9.5px] font-semibold leading-4 text-white">{pp.n}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          <div onPointerDown={(e) => down(e, "box", n.key)} role="button" tabIndex={0} aria-pressed={on}
+            onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick(n.key); } }}
+            aria-label={t(`${n.label} ${n.count} ${unit[0]}${n.overdue ? ` เกินกำหนด ${n.overdue}` : ""}`, `${n.label} ${n.count} ${unit[1]}${n.overdue ? `, ${n.overdue} overdue` : ""}`)}
+            className={`relative h-full rounded-xl border bg-white px-2.5 py-1.5 shadow-sm transition-shadow ${linkable ? "cursor-copy" : canEdit && tool === "select" ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"} ${on ? "border-violet-500 ring-2 ring-violet-200" : linkable && selCrewKeys?.has(n.key) ? "border-orange-400 ring-2 ring-orange-100" : (n.overdue && !plan) || n.bad ? "border-rose-200" : "border-slate-200 hover:border-slate-300"} ${drag?.id === n.key && drag.moved ? "shadow-lg" : ""}`}>
+            {n.badge && <span className="absolute -left-1.5 -top-2.5 inline-flex max-w-[150px] items-center gap-0.5 truncate rounded-full border border-sky-200 bg-white px-1.5 h-5 text-[10px] text-sky-800 shadow-sm"><Icon value="i:send" size={10} />{n.badge}</span>}
+            {!!n.rules && !ruleCards && <span className="absolute -right-1.5 -bottom-2.5 inline-flex items-center gap-0.5 rounded-full border border-amber-200 bg-white px-1.5 h-5 text-[10.5px] font-medium text-amber-800 shadow-sm"><Icon value="i:bell" size={10} />{n.rules}</span>}
+            {pc > 0 && <span className="absolute -left-1.5 -bottom-2.5 inline-flex items-center gap-0.5 rounded-full border border-sky-200 bg-white px-1.5 h-5 text-[10.5px] font-medium text-sky-800 shadow-sm" title={t(`แผนงานของขั้นนี้ ${pc} รายการ`, `${pc} plan items for this step`)}><Icon value="i:checklist" size={10} />{pc}</span>}
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="relative inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-700"><Icon value={icon} size={15} /><span className={`absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full ring-1 ring-white ${n.dot}`} aria-hidden /></span>
+              <span className={`truncate text-[12px] ${on ? "font-medium text-violet-900" : "text-slate-600"}`}>{n.label}</span>
+              {n.off && <span className="shrink-0 text-[10px] text-slate-400">{t("(ปิดใช้)", "(off)")}</span>}
+            </div>
+            {plan ? (<>
+              <div className={`mt-1.5 truncate text-[12.5px] leading-tight ${owners.length ? "font-medium text-orange-800" : "text-amber-600"}`} title={owners.map((o) => o.name).join(", ")}>
+                {owners.length ? owners.map((o) => (o.role === "backup" ? `(${o.name})` : o.name)).join(", ") : t("ยังไม่มีคนรับผิดชอบ", "No one responsible")}
+              </div>
+              <div className="mt-0.5 truncate text-[10.5px] text-slate-400">{t(`${fmt(n.count)} ${unit[0]}ค้าง`, `${fmt(n.count)} open`)}</div>
+            </>) : (<>
+              <div className={`mt-1 text-[21px] font-semibold leading-none tabular-nums ${n.bad ? "text-rose-600" : "text-slate-800"}`}>{n.countText ?? fmt(n.count)}</div>
+              {n.note !== undefined
+                ? <div className={`mt-0.5 truncate text-[10.5px] ${n.bad ? "text-rose-600" : "text-slate-400"}`} title={n.note}>{n.note || "-"}</div>
+                : <div className={`mt-0.5 truncate text-[10.5px] ${n.overdue ? "text-rose-600" : "text-transparent"}`}>{n.overdue ? t(`เกินกำหนด ${n.overdue}`, `${n.overdue} overdue`) : "-"}</div>}
+            </>)}
+          </div>
+          {cards.length > 0 && (
+            <div className="absolute left-0 top-full mt-3.5 w-full space-y-1" onPointerDown={(e) => e.stopPropagation()}>
+              {cards.slice(0, 2).map((c) => (
+                <button key={c.id} type="button" onClick={() => (onRulePick ? onRulePick(n.key, c.id) : onPick(n.key))} title={[c.title, c.sub].filter(Boolean).join(" · ")}
+                  className={`flex h-[22px] w-full items-center gap-1 rounded-md border px-1.5 text-left text-[10.5px] shadow-sm ${c.kind === "alert" ? "border-amber-200 bg-amber-50 text-amber-900" : "border-violet-200 bg-violet-50 text-violet-900"}`}>
+                  <Icon value={c.kind === "alert" ? "i:bell" : "i:bolt"} size={10} />
+                  <span className="min-w-0 truncate">{c.title}</span>
+                  {c.sub && <span className="min-w-0 shrink truncate opacity-70">· {c.sub}</span>}
+                </button>
+              ))}
+              {cards.length > 2 && <button type="button" onClick={() => onPick(n.key)} className="text-[10px] text-slate-500 hover:text-violet-700">{t(`+ อีก ${cards.length - 2} กฎ`, `+ ${cards.length - 2} more`)}</button>}
+            </div>
+          )}
+        </div>
+      );
+    })}
+
+    {lay.crew.map((c) => {
+      const p = crewAt(c), info = crewInfo?.[c.id], on = crewSel === c.id;
+      const n = info?.n ?? 0;
+      return (
+        <div key={c.id} className={`group absolute flex flex-col items-center ${crewSel && !on ? "opacity-50" : ""} ${canEdit && tool === "select" ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}`}
+          style={{ left: p.x, top: p.y, width: WF_CREW.w, height: WF_CREW.h }} onPointerDown={(e) => down(e, "crew", c.id)}
+          title={t(`${c.name}${n ? ` · ถืองาน ${n}` : ""} · กดเพื่อดูขั้นที่รับผิดชอบ`, `${c.name}${n ? ` · ${n} open` : ""} · click to see their steps`)}>
+          <span className={`rounded-2xl ${on ? "bg-orange-100 ring-2 ring-orange-400" : ""} ${animOn ? "wf-bob" : ""}`}>
+            <PersonFigure p={{ id: c.id, name: c.name, photo: info?.photo ?? null, chibi: info?.chibi }} busy={n} />
+          </span>
+          <span className={`mt-0.5 inline-flex max-w-full items-center gap-1 rounded-full border px-1.5 text-[11px] leading-[18px] shadow-sm ${on ? "border-orange-400 bg-orange-50 text-orange-900" : "border-slate-200 bg-white text-slate-700"}`}>
+            <span className="truncate">{c.name}</span>{n > 0 && <span className="shrink-0 font-semibold text-violet-600">{n}</span>}
+          </span>
+          {canEdit && (
+            <span role="button" aria-label={t("ลากไปที่กล่องเพื่อผูกความรับผิดชอบ", "Drag to a step to make them responsible")} title={t("ลากไปที่กล่อง = รับผิดชอบขั้นนั้น", "Drag to a step = responsible for it")}
+              className="absolute right-0 top-7 h-4 w-4 cursor-crosshair rounded-full bg-orange-500 ring-2 ring-white shadow" onPointerDown={(e) => { e.stopPropagation(); down(e, "link", c.id); }} />
+          )}
+          {canEdit && on && (
+            <button type="button" onPointerDown={(e) => e.stopPropagation()} onClick={() => removeCrew(c.id)} title={t("เอาออกจากแคนวาส (ย้อนได้)", "Remove from canvas (undo available)")}
+              className="absolute -right-1 -top-1 inline-flex h-5 w-5 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 shadow-sm hover:text-rose-600"><Icon value="i:x" size={11} /></button>
+          )}
+        </div>
+      );
+    })}
+
+    {selLinkObj && canEdit && (
+      <div className="absolute z-10 flex -translate-x-1/2 -translate-y-1/2 items-center gap-0.5 rounded-full border border-orange-200 bg-white px-1 py-0.5 text-[11px] shadow-md" style={{ left: selLinkObj.lx, top: selLinkObj.ly }} onPointerDown={(e) => e.stopPropagation()}>
+        <button type="button" onClick={() => patchLink(selLinkObj.id, (l) => ({ ...l, role: l.role === "backup" ? "main" : "backup" }))} className="rounded-full px-2 py-0.5 text-orange-800 hover:bg-orange-50">
+          {selLinkObj.l.role === "backup" ? t("ตั้งเป็นคนหลัก", "Make main") : t("ตั้งเป็นคนสำรอง", "Make backup")}
+        </button>
+        <button type="button" onClick={() => { patchLink(selLinkObj.id, () => null); setSelLink(null); toast.undo(t("ลบเส้นรับผิดชอบแล้ว", "Link removed"), () => undo()); }} className="rounded-full px-1.5 py-0.5 text-slate-500 hover:text-rose-600" title={t("ลบเส้น (Delete)", "Delete link (Delete)")}><Icon value="i:trash" size={12} /></button>
+      </div>
+    )}
+  </>);
+
+  const overlays = (<>
+    <style>{`@keyframes wfDash{to{stroke-dashoffset:-20}}@keyframes wfBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}.wf-flow{stroke-dasharray:7 6;animation:wfDash 1.3s linear infinite}.wf-bob{animation:wfBob 2.4s ease-in-out infinite}`}</style>
+    <BoardToolbox prefKey={prefKey} groups={groups} defaultFold />
+    <div className="absolute right-2 top-2 z-20 flex items-center gap-1.5" onPointerDown={(e) => e.stopPropagation()}>
+      {stage && <span className={`rounded-full px-2 py-0.5 text-[11px] shadow-sm ${plan ? "bg-orange-100 text-orange-800" : "bg-white/90 text-slate-500"}`}>{plan ? t("โหมดวางแผน", "Planning mode") : t("ดูงานสด", "Live")}</span>}
+      {tool === "link" && <span className="rounded-full bg-orange-500 px-2 py-0.5 text-[11px] text-white shadow-sm">{crewSel ? t("แตะกล่องเพื่อผูก / เลิกผูก", "Tap a step to link / unlink") : t("แตะคนก่อน แล้วแตะกล่อง", "Tap a person, then a step")}</span>}
+      {canEdit && save !== "idle" && <span className={`rounded-full bg-white/90 px-2 py-0.5 text-[11px] shadow-sm ${save === "fail" ? "text-rose-600" : "text-slate-500"}`}>{save === "saving" ? t("กำลังบันทึก…", "Saving…") : save === "saved" ? t("บันทึกแล้ว", "Saved") : t("บันทึกไม่สำเร็จ", "Save failed")}</span>}
+      {!canEdit && <span className="rounded-full bg-white/90 px-2 py-0.5 text-[11px] text-slate-500 shadow-sm">{t("ดูอย่างเดียว · แอดมินจัดผังได้", "View only · admins can arrange")}</span>}
+    </div>
+    {adding && (
+      <div className="absolute left-14 top-2 z-30 w-72 rounded-xl border border-slate-200 bg-white p-2.5 shadow-lg" onPointerDown={(e) => e.stopPropagation()}>
+        <div className="mb-1.5 flex items-center gap-1 text-[12.5px] font-medium text-slate-700"><Icon value="i:user-plus" size={13} />{t("เพิ่มคนบนแคนวาส", "Add a person to the canvas")}
+          <button type="button" onClick={() => setAdding(false)} className="ml-auto p-0.5 text-slate-400 hover:text-slate-700" aria-label={t("ปิด", "Close")}><Icon value="i:x" size={12} /></button></div>
+        <UserPicker value={null} placeholder={t("ค้นหาชื่อคน…", "Search people…")} onChange={(u) => { if (u) addCrew({ id: u.id, name: u.name }); }} />
+        <div className="mt-1.5 text-[11px] text-slate-500">{t("วางกลางจอ แล้วลากจุดส้มไปที่กล่องเพื่อผูกความรับผิดชอบ", "Placed in the middle — drag the orange dot to a step to link")}</div>
+      </div>
+    )}
+    {iconFor && (
+      <IconPickerModal open onClose={() => setIconFor(null)} title={t("ไอคอนของขั้นนี้", "Icon for this step")} settings={iconSettings}
+        value={lay.icons[iconFor] ?? null} defaultValue={nodes.find((n) => n.key === iconFor)?.icon}
+        onPick={(v) => {
+          const icons = { ...lay.icons };
+          if (v) icons[iconFor] = v; else delete icons[iconFor];
+          commit({ ...lay, icons }); setIconFor(null);
+        }} />
+    )}
+  </>);
+
+  const cursor = drag?.kind === "pan" && drag.moved ? "grabbing" : tool === "hand" ? "grab" : undefined;
+
+  if (stage) {
+    const pct = (v: number, of: number) => `${(v / of) * 100}%`;
+    const mini = (
+      <div className="relative h-full w-full bg-slate-50">
+        {nodes.map((n) => { const p = posOf(n.key); return <span key={n.key} className={`absolute rounded-[1px] ${n.key === sel ? "bg-violet-500" : n.overdue && !plan ? "bg-rose-300" : "bg-slate-400"}`} style={{ left: pct(p.x, content.w), top: pct(p.y, content.h), width: pct(WF_BOX.w, content.w), height: pct(WF_BOX.h, content.h) }} />; })}
+        {zoneRects.map((r, i) => <span key={i} className="absolute rounded-[1px] bg-emerald-300" style={{ left: pct(r.x, content.w), top: pct(r.y, content.h), width: pct(r.w, content.w), height: pct(r.h, content.h) }} />)}
+        {lay.crew.map((c) => <span key={c.id} className="absolute rounded-full bg-orange-400" style={{ left: pct(c.x + 24, content.w), top: pct(c.y + 30, content.h), width: 4, height: 4 }} />)}
+        {lay.notes.map((n) => <span key={n.id} className="absolute rounded-[1px] bg-amber-200" style={{ left: pct(n.x, content.w), top: pct(n.y, content.h), width: pct(n.w ?? 180, content.w), height: pct(50, content.h) }} />)}
+      </div>
+    );
+    return (
+      <div ref={wrap} className="relative select-none overflow-hidden rounded-2xl border border-slate-200" style={{ height }} role="group" aria-label={t("แคนวาสวางแผน Workflow", "Workflow planning canvas")}>
+        <WorkStage ws={ws} className="h-full" viewportClassName="bg-slate-50" minimap={mini}>
+          <div ref={host} className="absolute inset-0" style={{ touchAction: "none", cursor, backgroundImage: "radial-gradient(#cbd5e1 1px, transparent 1px)", backgroundSize: `${16 * S}px ${16 * S}px` }}
+            onPointerDown={(e) => down(e, "pan", "")} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
+            <div ref={world} className="absolute left-0 top-0 origin-top-left" style={{ transform: `scale(${S})`, width: content.w, height: content.h }}>{worldInner}</div>
+          </div>
+        </WorkStage>
+        {overlays}
+      </div>
+    );
+  }
+
+  // แผนที่ย่อ (แบบเดิม)
   const MM = { w: 150, h: 90 };
   const mmS = Math.min(MM.w / bounds.w, MM.h / bounds.h);
   const vp = { x: (-view.x / view.s - bounds.x) * mmS, y: (-view.y / view.s - bounds.y) * mmS, w: (size.w / view.s) * mmS, h: (size.h / view.s) * mmS };
 
   return (
     <div ref={wrap} className="relative overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 select-none"
-      style={{ height, touchAction: "none", backgroundImage: "radial-gradient(#cbd5e1 1px, transparent 1px)", backgroundSize: `${16 * view.s}px ${16 * view.s}px`, backgroundPosition: `${view.x}px ${view.y}px`, cursor: drag?.kind === "pan" ? "grabbing" : tool === "hand" ? "grab" : "default" }}
+      style={{ height, touchAction: "none", backgroundImage: "radial-gradient(#cbd5e1 1px, transparent 1px)", backgroundSize: `${16 * view.s}px ${16 * view.s}px`, backgroundPosition: `${view.x}px ${view.y}px`, cursor: cursor ?? "default" }}
       onPointerDown={(e) => down(e, "pan", "")} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
       role="group" aria-label={t("แคนวาสเส้นทางงาน", "Workflow canvas")}>
-      <style>{`@keyframes wfDash{to{stroke-dashoffset:-20}}@keyframes wfBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}.wf-flow{stroke-dasharray:7 6;animation:wfDash 1.3s linear infinite}.wf-bob{animation:wfBob 2.4s ease-in-out infinite}`}</style>
       <div ref={world} className="absolute left-0 top-0 origin-top-left" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.s})`, width: WF_WORLD.w, height: WF_WORLD.h }}>
-        <svg className="absolute inset-0 pointer-events-none" width={WF_WORLD.w} height={WF_WORLD.h} aria-hidden="true">
-          <defs>
-            <marker id="wf-ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#94a3b8" /></marker>
-            <marker id="wf-ar2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#7c3aed" /></marker>
-          </defs>
-          {paths.map(({ e, d, lx, ly }, i) => {
-            const lit = sel === e.a || sel === e.b;
-            const sw = e.n ? 1.6 + (e.n / maxN) * 3 : 1.2;
-            const id = `wf-p-${i}`;
-            return (
-              <g key={`${e.a}>${e.b}`} opacity={e.allowed ? 1 : 0.7}>
-                <path id={id} d={d} fill="none" stroke={lit ? "#7c3aed" : e.n ? "#94a3b8" : "#cbd5e1"} strokeWidth={sw} strokeDasharray={e.n ? undefined : "4 4"} markerEnd={lit ? "url(#wf-ar2)" : "url(#wf-ar)"} className={animOn && e.n ? "wf-flow" : undefined} />
-                {animOn && e.n > 0 && Array.from({ length: Math.min(3, 1 + Math.floor((e.n / maxN) * 3)) }).map((_, j, arr) => (
-                  <circle key={j} r={3.5} fill={lit ? "#7c3aed" : "#8b5cf6"} opacity={0.85}>
-                    <animateMotion dur={`${(3.6 - (e.n / maxN) * 2).toFixed(2)}s`} begin={`${(j * (3.6 - (e.n / maxN) * 2)) / arr.length}s`} repeatCount="indefinite"><mpath href={`#${id}`} /></animateMotion>
-                  </circle>
-                ))}
-                {e.n > 0 && (<>
-                  <rect x={lx - 14} y={ly - 10} width={28} height={20} rx={10} fill="white" stroke={lit ? "#c4b5fd" : "#e2e8f0"} />
-                  <text x={lx} y={ly + 4} textAnchor="middle" fontSize={11} fill={lit ? "#5b21b6" : "#475569"} fontWeight={600}>{e.n}</text>
-                </>)}
-              </g>
-            );
-          })}
-        </svg>
-
-        {lay.notes.map((n) => {
-          const p = noteAt(n), editing = editNote === n.id;
-          return (
-            <div key={n.id} className={`group absolute rounded-lg border px-2.5 py-2 text-[12.5px] shadow-sm ${NOTE_CLS[n.color]}`} style={{ left: p.x, top: p.y, width: n.w ?? 180, transform: "rotate(-1deg)" }}
-              onPointerDown={(e) => { if (!editing) down(e, "note", n.id); else e.stopPropagation(); }}
-              onDoubleClick={() => canEdit && setEditNote(n.id)}>
-              {editing ? (
-                <textarea autoFocus defaultValue={n.text} maxLength={500} rows={3} className="w-full resize-none bg-transparent outline-none text-[12.5px]"
-                  placeholder={t("พิมพ์โน้ต…", "Type a note…")}
-                  onBlur={(e) => { const v = e.currentTarget.value; setEditNote(null); if (v !== n.text) patchNote(n.id, { text: v }); }}
-                  onKeyDown={(e) => { if (e.key === "Escape") (e.currentTarget as HTMLTextAreaElement).blur(); }} />
-              ) : (
-                <div className="whitespace-pre-wrap break-words min-h-[1.2em]">{n.text || <span className="opacity-50">{t("ดับเบิลคลิกเพื่อพิมพ์", "Double-click to type")}</span>}</div>
-              )}
-              {canEdit && !editing && (
-                <div className="absolute -top-3 right-1 hidden group-hover:flex items-center gap-0.5 rounded-full border border-slate-200 bg-white px-1 shadow-sm" onPointerDown={(e) => e.stopPropagation()}>
-                  {WF_NOTE_COLORS.map((c) => <button key={c} type="button" aria-label={c} onClick={() => patchNote(n.id, { color: c })} className={`h-3.5 w-3.5 rounded-full border ${NOTE_CLS[c]} ${c === n.color ? "ring-1 ring-slate-500" : ""}`} />)}
-                  <button type="button" onClick={() => setEditNote(n.id)} className="p-0.5 text-slate-500 hover:text-slate-800" title={t("แก้", "Edit")}><Icon value="i:pencil" size={11} /></button>
-                  <button type="button" onClick={() => delNote(n.id)} className="p-0.5 text-slate-500 hover:text-rose-600" title={t("ลบ (Ctrl+Z ย้อนได้)", "Delete (Ctrl+Z to undo)")}><Icon value="i:trash" size={11} /></button>
-                </div>
-              )}
-            </div>
-          );
-        })}
-
-        {nodes.map((n) => {
-          const p = at(n.key), on = n.key === sel, icon = lay.icons[n.key] ?? n.icon ?? "i:circle-dot";
-          const ppl = showPeople ? people?.[n.key] ?? [] : [];
-          return (
-            <div key={n.key} className="absolute" style={{ left: p.x, top: p.y, width: WF_BOX.w, height: WF_BOX.h }}>
-              {ppl.length > 0 && (
-                <div className="absolute -top-9 right-1 flex flex-row-reverse items-end" onPointerDown={(e) => e.stopPropagation()}>
-                  {ppl.length > 5 && <span className="ml-0.5 mb-1 rounded-full bg-slate-700 px-1.5 text-[10px] text-white">+{ppl.length - 5}</span>}
-                  {ppl.slice(0, 5).map((pp, i) => (
-                    <button key={pp.id} type="button" title={t(`${pp.name} · ${pp.n} ${unit[0]}`, `${pp.name} · ${pp.n} ${unit[1]}`)} onClick={() => onPersonPick?.(pp)}
-                      className={`group relative -ml-2 ${animOn ? "wf-bob" : ""}`} style={{ animationDelay: `${i * 0.35}s` }}>
-                      <PersonAvatar p={{ id: pp.id, name: pp.name, photo: pp.photo, chibi: pp.chibi }} size={34} busy={pp.n} />
-                      <span className="absolute -right-1 -top-1 min-w-[16px] rounded-full bg-violet-600 px-1 text-[9.5px] font-semibold leading-4 text-white">{pp.n}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-              <div onPointerDown={(e) => down(e, "box", n.key)} role="button" tabIndex={0} aria-pressed={on}
-                onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick(n.key); } }}
-                aria-label={t(`${n.label} ${n.count} ${unit[0]}${n.overdue ? ` เกินกำหนด ${n.overdue}` : ""}`, `${n.label} ${n.count} ${unit[1]}${n.overdue ? `, ${n.overdue} overdue` : ""}`)}
-                className={`relative h-full rounded-xl border bg-white px-2.5 py-1.5 shadow-sm transition-shadow ${canEdit && tool === "select" ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"} ${on ? "border-violet-500 ring-2 ring-violet-200" : n.overdue || n.bad ? "border-rose-200" : "border-slate-200 hover:border-slate-300"} ${drag?.id === n.key && drag.moved ? "shadow-lg" : ""}`}>
-                {n.badge && <span className="absolute -left-1.5 -top-2.5 inline-flex max-w-[150px] items-center gap-0.5 truncate rounded-full border border-sky-200 bg-white px-1.5 h-5 text-[10px] text-sky-800 shadow-sm"><Icon value="i:send" size={10} />{n.badge}</span>}
-                {!!n.rules && <span className="absolute -right-1.5 -bottom-2.5 inline-flex items-center gap-0.5 rounded-full border border-amber-200 bg-white px-1.5 h-5 text-[10.5px] font-medium text-amber-800 shadow-sm"><Icon value="i:bell" size={10} />{n.rules}</span>}
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <span className="relative inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-700"><Icon value={icon} size={15} /><span className={`absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full ring-1 ring-white ${n.dot}`} aria-hidden /></span>
-                  <span className={`truncate text-[12px] ${on ? "font-medium text-violet-900" : "text-slate-600"}`}>{n.label}</span>
-                  {n.off && <span className="shrink-0 text-[10px] text-slate-400">{t("(ปิดใช้)", "(off)")}</span>}
-                </div>
-                <div className={`mt-1 text-[21px] font-semibold leading-none tabular-nums ${n.bad ? "text-rose-600" : "text-slate-800"}`}>{n.countText ?? fmt(n.count)}</div>
-                {n.note !== undefined
-                  ? <div className={`mt-0.5 truncate text-[10.5px] ${n.bad ? "text-rose-600" : "text-slate-400"}`} title={n.note}>{n.note || "-"}</div>
-                  : <div className={`mt-0.5 truncate text-[10.5px] ${n.overdue ? "text-rose-600" : "text-transparent"}`}>{n.overdue ? t(`เกินกำหนด ${n.overdue}`, `${n.overdue} overdue`) : "-"}</div>}
-              </div>
-            </div>
-          );
-        })}
+        {worldInner}
       </div>
-
-      <BoardToolbox prefKey={prefKey} groups={groups} defaultFold />
-
-      {/* สถานะบันทึก + แผนที่ย่อ */}
-      <div className="absolute right-2 top-2 flex items-center gap-1.5" onPointerDown={(e) => e.stopPropagation()}>
-        {canEdit && save !== "idle" && <span className={`rounded-full bg-white/90 px-2 py-0.5 text-[11px] shadow-sm ${save === "fail" ? "text-rose-600" : "text-slate-500"}`}>{save === "saving" ? t("กำลังบันทึก…", "Saving…") : save === "saved" ? t("บันทึกแล้ว", "Saved") : t("บันทึกไม่สำเร็จ", "Save failed")}</span>}
-        {!canEdit && <span className="rounded-full bg-white/90 px-2 py-0.5 text-[11px] text-slate-500 shadow-sm">{t("ดูอย่างเดียว · แอดมินจัดผังได้", "View only · admins can arrange")}</span>}
-      </div>
+      {overlays}
       <div className="absolute bottom-2 right-2 hidden sm:block overflow-hidden rounded-lg border border-slate-200 bg-white/90 shadow-sm" style={{ width: MM.w, height: MM.h }}
         onPointerDown={(e) => {
           e.stopPropagation();
@@ -341,16 +668,6 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
         {lay.notes.map((n) => <span key={n.id} className="absolute rounded-sm bg-amber-200" style={{ left: (n.x - bounds.x) * mmS, top: (n.y - bounds.y) * mmS, width: (n.w ?? 180) * mmS, height: 50 * mmS }} />)}
         <span className="absolute border-2 border-violet-500/70 rounded-sm pointer-events-none" style={{ left: vp.x, top: vp.y, width: vp.w, height: vp.h }} />
       </div>
-
-      {iconFor && (
-        <IconPickerModal open onClose={() => setIconFor(null)} title={t("ไอคอนของขั้นนี้", "Icon for this step")} settings={iconSettings}
-          value={lay.icons[iconFor] ?? null} defaultValue={nodes.find((n) => n.key === iconFor)?.icon}
-          onPick={(v) => {
-            const icons = { ...lay.icons };
-            if (v) icons[iconFor] = v; else delete icons[iconFor];
-            commit({ ...lay, icons }); setIconFor(null);
-          }} />
-      )}
     </div>
   );
 }

@@ -80,6 +80,12 @@ export function PersonAvatar({ p, size = 32, busy }: { p: SeatPickPerson; size?:
     : <span className="flex shrink-0 items-center justify-center rounded-full bg-violet-100 font-semibold text-violet-700" style={{ width: size, height: size, fontSize: size * 0.42 }}>{label.slice(0, 1)}</span>;
 }
 
+/** ตัวละครเต็มตัวยืน (ไม่มีจิบิ = รูปหน้าใหญ่แทน) — กล่อง 56×78 · ใช้ที่แคนวาส Workflow (คนรับผิดชอบขั้น) */
+export function PersonFigure({ p, busy = 0 }: { p: SeatPickPerson; busy?: number }) {
+  if (!p.chibi) return <span className="flex h-[78px] w-[56px] items-end justify-center pb-1"><PersonAvatar p={p} size={46} busy={busy} /></span>;
+  return <ChibiFigure chibi={p.chibi} busy={busy} />;
+}
+
 /** ตัวละครเต็มตัว (ครอปถึงสะโพก — ยืนหลังขอบโต๊ะ) */
 function ChibiFigure({ chibi, busy, desk }: { chibi: PersonChibi; busy: number; desk?: boolean }) {
   const mod = useChibiMod(true);

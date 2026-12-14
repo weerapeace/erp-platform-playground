@@ -90,6 +90,8 @@ export const PLAN_LINK_KINDS: Record<string, { label: string; href?: (id: string
   folder: { label: "โฟลเดอร์" },
   // 🧭 กล่องในแผนผังการทำงาน (id = key ใน lib/flow-map FLOW_NODES) — เกาะงานกับกล่องจากโหมด "ผังระบบ" ของกระดานแผนงาน (lib/team-plan-flow)
   flow_node: { label: "กล่องในแผนผัง", href: (id) => `/master/flow-map?node=${encodeURIComponent(id)}` },
+  // 🗺 กล่องบนแคนวาส Workflow (id = "<flow>:<สถานะ>") — แผงแผนงานข้างแคนวาส /tasks/workflow (lib/workflow-canvas wfPlanStep)
+  workflow_step: { label: "ขั้นใน Workflow", href: (id) => { const c = id.indexOf(":"); const f = c > 0 ? id.slice(0, c) : id, k = c > 0 ? id.slice(c + 1) : ""; return `/tasks/workflow?flow=${encodeURIComponent(f)}${k ? `&step=${encodeURIComponent(k)}` : ""}`; } },
 };
 const isInternalHref = (v: string) => v.startsWith("/") && !v.startsWith("//") && !/[\s\\]/.test(v);
 /** URL รูป: ลิงก์ในเว็บ (/api/r2-image…) หรือ https เท่านั้น · ยาวสุด 600 · อย่างอื่น = ไม่มีรูป */
@@ -132,6 +134,14 @@ export function cleanPlanLinked(raw: unknown): PlanLinkedRef[] {
 /** ลิงก์เปิดของที่ผูก (ไม่มี = null) */
 export const linkedHref = (r: { kind: string; id: string }): string | null =>
   Object.prototype.hasOwnProperty.call(PLAN_LINK_KINDS, r.kind) ? PLAN_LINK_KINDS[r.kind].href?.(r.id) ?? null : null;
+/** งานนี้ผูกกับเป้าหมายไหนในชุด ids (ชนิด kind เดียวกัน) — ผูกด้วยเส้น/ย้ายแล้ว (linked) ก่อน · ไม่มี = ดูลิงก์ "มาจาก" (source.href) · ไม่เกี่ยว = null
+ *  ใช้ที่แผงแผนงานผูกเรื่อง (components/team-plan/scope-list) */
+export function planTargetOf(item: { plan: { linked: { kind: string; id: string }[]; source: { href: string } | null } }, kind: string, ids: readonly string[]): string | null {
+  const mine = item.plan.linked.filter((x) => x.kind === kind);
+  if (mine.length) return mine.find((x) => ids.includes(x.id))?.id ?? null;
+  const h = item.plan.source?.href;
+  return h ? ids.find((id) => linkedHref({ kind, id }) === h) ?? null : null;
+}
 /** รายการผูกเท่ากันไหม (ไม่สนลำดับ · เทียบชนิด+id+ชื่อ) — ใช้ตัดสินว่าต้องบันทึกไหม */
 export function sameLinked(a: PlanLinkedRef[], b: PlanLinkedRef[]): boolean {
   if (a.length !== b.length) return false;
