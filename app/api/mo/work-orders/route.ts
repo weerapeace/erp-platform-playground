@@ -13,6 +13,7 @@ import { writeAudit } from "@/lib/audit";
 import { pushLineTpl, dmEmployeeById, boardLink } from "@/lib/board-notify";
 import { guardApi } from "@/lib/api-auth";
 import { fireFlowRules } from "@/lib/flow-steps-server";
+import { docOpenPath } from "@/lib/doc-events";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -156,7 +157,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
 
   // อัปเดตย้อนหลัง = งานเก่าที่จ่ายไปนานแล้ว → ไม่แจ้งใคร
   if (body.quiet === true) return NextResponse.json({ id: wo.id, wo_no: woNo, error: null });
-  await fireFlowRules(admin, "wo_issued", { title: `จ่ายงาน ${woNo}`, body: `${body.product_sku ?? ""} ${body.product_name ?? ""} · ${qty} ชิ้น · ${body.assignee_name ?? body.department_name ?? ""}`, link: "/master/work-board", data: { count: qty, doc_no: woNo } });
+  await fireFlowRules(admin, "wo_issued", { title: `จ่ายงาน ${woNo}`, body: `${body.product_sku ?? ""} ${body.product_name ?? ""} · ${qty} ชิ้น · ${body.assignee_name ?? body.department_name ?? ""}`, link: docOpenPath("wo", { mo_no: body.mo_no }), data: { count: qty, doc_no: woNo } });
   // แจ้งเตือน (best-effort): DM ช่างที่รับงาน + LINE กลุ่มผลิต (จ่ายงานบ่อย จึงไม่เด้งกระดิ่ง)
   const isCraft = body.assignee_type === "craftsman" && !!body.assignee_id;
   const link = boardLink("/master/work-board");

@@ -19,6 +19,8 @@ import { StatFilterCards } from "@/components/stat-filter-cards";
 import { ERPModal } from "@/components/modal";
 import { askConfirm } from "@/components/modal/ask-dialog";
 import { useToast } from "@/components/toast";
+import { useT } from "@/components/i18n";
+import { useOpenParam } from "@/lib/open-param";
 import { Icon } from "@/components/icon";
 import { ImageAttachKeys } from "@/components/image-attach";
 import { MoneyInput } from "@/components/money-input";
@@ -125,6 +127,13 @@ function CasesView({ onSummary }: { onSummary: (s: Summary) => void }) {
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [editing, setEditing] = useState<Case | "new" | null>(null);
+  const t = useT();
+  // ลิงก์ตรงถึงเคส ?kind=repair|return&open=<id> (เช่น ปุ่ม "ดูเอกสาร" ในแจ้งเตือน) → โหลดเคสแล้วเปิดป๊อปให้เลย (ไม่ต้องอยู่ในหน้า/ตัวกรองปัจจุบัน)
+  useOpenParam(true, (id) => {
+    void opsJson<{ row: Case }>(`/api/order-ops?t=cases&id=${encodeURIComponent(id)}`)
+      .then((r) => setEditing(r.row))
+      .catch(() => toast.error(t("ไม่พบเคสนี้ หรือไม่มีสิทธิ์ดู", "Case not found or no access")));
+  });
   const [optOpen, setOptOpen] = useState(false);
   const [bump, setBump] = useState(0);
   const onSummaryRef = useRef(onSummary); onSummaryRef.current = onSummary;

@@ -17,6 +17,7 @@
  *   จึงมี announceParams(href) ให้ตัวที่สั่งนำทางยิง event บอกหน้าปัจจุบัน — hook ทั้งสองฟัง event นี้ด้วย
  */
 import { useEffect, useRef } from "react";
+import { APP_URL_DEFAULT, APP_URL_LEGACY, appBaseUrl } from "@/lib/app-url";
 
 export const OPEN_PARAM_EVENT = "erp:open-param";
 export type OpenParamDetail = { open?: string; new?: boolean };
@@ -106,6 +107,27 @@ export function useNewParam(ready: boolean, openCreate: () => void): void {
     window.addEventListener(OPEN_PARAM_EVENT, onEvt);
     return () => window.removeEventListener(OPEN_PARAM_EVENT, onEvt);
   }, []);
+}
+
+/**
+ * ไปตามลิงก์ในระบบ (เช่น ลิงก์ "ดูเอกสาร" จากกระดิ่งแจ้งเตือน) ให้ป๊อปของใบเด้งเสมอ
+ * - ลิงก์เต็มของโดเมนเราเอง (isgtrading / vercel เดิม / เครื่องนี้) → ตัดเหลือ path แล้วเปิดในแท็บเดิม
+ * - ลิงก์นอกระบบ → เปิดแท็บใหม่
+ * - อยู่หน้าเดียวกันอยู่แล้ว: ?open= / ?new= → ยิง announceParams ให้หน้าเปิดใบ · พารามิเตอร์อื่น (?task= ?id= ?mo=) → โหลดหน้าใหม่ (บางหน้าอ่านตอนเปิดหน้าเท่านั้น)
+ */
+export function goAppLink(href: string, push: (path: string) => void): void {
+  if (typeof window === "undefined" || !href) return;
+  let u: URL;
+  try { u = new URL(href, window.location.origin); } catch { return; }
+  const ours = u.origin === window.location.origin || [APP_URL_DEFAULT, APP_URL_LEGACY, appBaseUrl()].some((b) => { try { return new URL(b).host === u.host; } catch { return false; } });
+  if (!ours) { window.open(u.toString(), "_blank", "noopener"); return; }
+  const path = u.pathname + u.search + u.hash;
+  if (u.pathname === window.location.pathname && u.search) {
+    if (u.searchParams.get("open") || u.searchParams.get("new")) { push(path); announceParams(path); return; }
+    window.location.assign(path);
+    return;
+  }
+  push(path);
 }
 
 /** สร้างลิงก์ตรงถึงใบ — ตัวจริงอยู่ lib/open-link.ts (server-safe) · re-export ให้หน้าจอที่ import จากที่นี่อยู่แล้ว

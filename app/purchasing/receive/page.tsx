@@ -29,6 +29,7 @@ import { PO_PAY_FILTERS, isPoPayFilterKey, matchPayFilter, payFilterOf, poPaySta
 import { PO_PAY_CLS, PoPayFilterBar } from "@/components/po-pay-chip";
 import { etaSourceLabel } from "@/lib/po-eta";
 import { Icon } from "@/components/icon";
+import { useOpenParam } from "@/lib/open-param";
 import { useGalleryColumns, GalleryColumnsControl, GALLERY_COL_CHOICES, GALLERY_GRID_PHONE2, galleryVars } from "@/components/gallery-columns";
 
 type PO = { id: string; po_no: string; seller_name: string; status: string; currency: string; expected_date?: string | null; order_date?: string | null };
@@ -177,6 +178,8 @@ export default function ReceiveGoodsPage() {
   const [histRev, setHistRev] = useState(0);                     // +1 = โหลดประวัติใหม่ (หลังแก้/ลบใบรับ)
   // ใบรับ (GR) ที่เปิดดู/แก้/ลบ จากหน้านี้ — ของกลาง GrDetailModal (คืนยอด PO/สต๊อกให้ครบ)
   const [grOpen, setGrOpen] = useState<string | null>(null);
+  // ลิงก์ตรงถึงใบรับ /purchasing/receive?open=<GR id> (เช่น ปุ่ม "ดูเอกสาร" ในแจ้งเตือน) → เปิดป๊อปใบรับให้เลย — ของกลาง useOpenParam
+  useOpenParam(true, (id) => setGrOpen(id));
 
   // โหลดประวัติการรับเมื่อเปิดป๊อปกรอกจำนวน
   useEffect(() => {

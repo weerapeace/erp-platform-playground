@@ -1488,7 +1488,9 @@ function WorkBoardPageInner() {
     const moId = searchParams.get("mo");
     if (!moId || openedFromUrlRef.current === moId) return;
     // ใบที่จ่ายงานครบแล้ว (ไม่อยู่ในรอจ่าย) ก็เปิดเช็กลิสต์ได้ — เหมือนตอนกดจากปฏิทิน
-    const mo = board.pending.find((x) => x.id === moId) ?? board.dispatchedMos.find((x) => x.id === moId);
+    // ?mo= รับได้ทั้ง id ของใบ และเลขใบ (MO-…) — ลิงก์ "ดูเอกสาร" ของใบจ่ายงานในแจ้งเตือนส่งเลขใบสั่งผลิตมา (ของกลาง docOpenPath)
+    const hit = (x: PendingMO) => x.id === moId || x.mo_no === moId;
+    const mo = board.pending.find(hit) ?? board.dispatchedMos.find(hit);
     if (mo) { openedFromUrlRef.current = moId; setClWO(null); setChecklistMO(mo); setUrlOpened(true); }
   }, [searchParams, board.pending, board.dispatchedMos]);
   const deleteMO = useCallback(async (mo: PendingMO) => {

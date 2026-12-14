@@ -18,6 +18,7 @@ import {
   type LiveTrigger, type FlowRule, type FlowStepsScene, type FlowEventData, type FlowCard, type FlowCardState, type FlowInbox, type FlowTimerState, type TimeDoc,
 } from "@/lib/flow-steps";
 import { nextTaskNo } from "@/lib/creative-tasks-server";
+import { docOpenPath } from "@/lib/doc-events";
 import { enqueueDiscordEvent } from "@/lib/discord-events-server";
 
 type Admin = SupabaseClient;
@@ -390,7 +391,7 @@ export async function timeRuleEvent(admin: Admin, rule: FlowRule, today: string,
   const rows = all.filter((r) => dueForRepeat(sentDocs?.[r.id], spec.repeat_days, today));
   const m = timeSummary(trig, spec.doc, spec.days, rows, today);
   const source = spec.doc === "task" && rows.length ? { source: { kind: "task" as const, id: rows[0].id, no: rows[0].no, ids: rows.map((r) => r.id) } } : {};
-  return { rows, ev: { title: m.title, body: m.body, link: TIME_DOCS[spec.doc].href, data: { count: rows.length, doc_no: rows[0]?.no ?? "", ...source } } };
+  return { rows, ev: { title: m.title, body: m.body, link: rows.length === 1 ? docOpenPath(spec.doc, { id: rows[0].id }) : TIME_DOCS[spec.doc].href, data: { count: rows.length, doc_no: rows[0]?.no ?? "", ...source } } };
 }
 /** cron เรียกวันละครั้ง: ทุกกฎตามเวลาที่ "ใช้งานอยู่" → สรุป 1 ข้อความ/กฎ/วัน · ไม่มีรายการ = ไม่ส่ง · dry = ดูอย่างเดียว */
 export async function runTimeRules(admin: Admin, opts: { dry?: boolean; now?: number } = {}): Promise<TimeRuleResult[]> {

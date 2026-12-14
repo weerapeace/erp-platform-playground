@@ -4,6 +4,7 @@ import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth";
+import { goAppLink } from "@/lib/open-param";
 import type { Notification } from "@/app/api/notifications/route";
 import { useNotificationFeed } from "./feed";
 import { NotifCornerPopup, StyledNotifCard, notifStyleOf } from "./styled";
@@ -58,7 +59,7 @@ export function NotificationBell() {
     void markReadFeed(n);   // optimistic ทุกตัวที่ใช้ตัวดึงกลาง
     if (n.link_url) {
       setOpen(false);
-      router.push(n.link_url);
+      goAppLink(n.link_url, (p) => router.push(p));   // ของกลาง: เด้งป๊อปของใบแม้อยู่หน้าเดิมอยู่แล้ว
     }
   };
 

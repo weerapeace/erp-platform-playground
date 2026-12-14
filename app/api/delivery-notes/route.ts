@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { requireSignedIn, rpcAccessDenied } from "@/lib/api-auth";
 import { fireFlowRules } from "@/lib/flow-steps-server";
+import { docOpenPath } from "@/lib/doc-events";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 
 // ---- Types ----
@@ -84,7 +85,7 @@ export async function POST(request: NextRequest) {
     const { data: dn } = await admin.from("erp_playground_delivery_notes").select("id, dn_number, customer_name, so_ids").eq("id", String(data)).maybeSingle();
     if (dn) {
       const soIds = ((dn.so_ids as string[] | null) ?? []).filter(Boolean), no = String(dn.dn_number ?? "");
-      await fireFlowRules(admin, "dn_shipped", { title: `ออกใบส่งของ ${no}`, body: String(dn.customer_name ?? ""), link: "/delivery-notes",
+      await fireFlowRules(admin, "dn_shipped", { title: `ออกใบส่งของ ${no}`, body: String(dn.customer_name ?? ""), link: docOpenPath("dn", dn),
         data: { count: (body.lines ?? []).length, customer: String(dn.customer_name ?? ""), doc_no: no, source: { kind: "dn", id: String(dn.id), no, ids: soIds } } });
     }
   } catch { /* ไม่ขวางงานหลัก */ }

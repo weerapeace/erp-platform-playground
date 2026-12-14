@@ -1036,6 +1036,20 @@ export const SHARED_PARTS: SharedPart[] = [
     notWhen: "นำเข้าข้อมูลหลักทั้งตาราง (สินค้า ลูกค้า) ให้ใช้ตัวช่วยนำเข้าไฟล์ — ตัวนี้สำหรับบรรทัดในเอกสารเท่านั้น",
   },
   {
+    key: "open-param", label: "ลิงก์ตรงถึงใบ (เปิดป๊อปของใบจากลิงก์)", code: "lib/open-param", category: "system",
+    source: { path: "lib/open-param", names: ["useOpenParam", "useNewParam", "announceParams", "goAppLink", "openLink"] },
+    what: "หน้ารายการอ่าน ?open=<id> แล้วเปิดป๊อปใบนั้นเอง (useOpenParam) · openLink(path,id) สร้างลิงก์ · goAppLink(url) พาไปตามลิงก์ในระบบให้ป๊อปเด้งแม้อยู่หน้าเดิม (กระดิ่งแจ้งเตือนใช้)",
+    when: "ทำปุ่ม/ลิงก์ \"เปิดใบนี้\" ข้ามหน้า · หน้ารายการที่มีป๊อปรายละเอียดเอง",
+    notWhen: "ลิงก์ในแจ้งเตือนของเอกสาร → ใช้ docOpenPath ใน lib/doc-events (รู้ว่าเอกสารแต่ละแบบเปิดป๊อปที่ไหน)",
+  },
+  {
+    key: "doc-open-path", label: "ลิงก์ ดูเอกสาร ในแจ้งเตือน (เปิดป๊อปของใบ)", code: "lib/doc-events", category: "system",
+    source: { path: "lib/doc-events", names: ["docOpenPath"] },
+    what: "docOpenPath(ชนิดเอกสาร, แถว) → ลิงก์ตรงถึงป๊อปรายละเอียดของใบนั้น (ตั้งใน EV_DOCS[...].open) · ไม่มีป๊อปหรือค่าไม่ครบ = หน้ารายการ",
+    when: "ทุกแจ้งเตือน Discord / LINE / อีเมล / กระดิ่ง ที่ชี้ไปเอกสาร 1 ใบ · หน้าใหม่มีป๊อปเปิดจากลิงก์ได้ → เพิ่ม open ใน EV_DOCS ที่เดียว",
+    notWhen: "แจ้งเตือนรวมหลายใบ → ใช้หน้ารายการ (EV_DOCS[...].href)",
+  },
+  {
     key: "shortcut-key", label: "อ่านปุ่มคีย์ลัด (ทุกภาษาแป้นพิมพ์)", code: "lib/shortcut-key", category: "system",
     source: { path: "lib/shortcut-key" },
     what: "shortcutKey(e) บอกปุ่มที่กด ไม่ขึ้นกับภาษาแป้นพิมพ์ (ตัวอังกฤษ = เชื่อ e.key · ตัวไทย = ดูตำแหน่งปุ่ม e.code) → Ctrl+Z / Ctrl+P / ปุ่ม 1-9 / \"/\" ใช้ได้แม้เปิดแป้นพิมพ์ไทย (e.key จะได้ ผ / ย / ๅ / ฝ)",

@@ -13,6 +13,7 @@ import { guardApi } from "@/lib/api-auth";
 import { writeAudit, auditChangeMeta, type AuditChangeRecord } from "@/lib/audit";
 import { friendlyDbError } from "../../master-v2/[entity]/route";
 import { fireFlowRules } from "@/lib/flow-steps-server";
+import { docOpenPath } from "@/lib/doc-events";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -134,6 +135,6 @@ async function firePrepReady(admin: ReturnType<typeof supabaseAdmin>, moNos: str
     const { data } = await admin.from("mo_material_summary").select("mo_no, is_ready").in("mo_no", nos).eq("is_active", true);
     const notReady = new Set(((data ?? []) as { mo_no: string; is_ready: boolean | null }[]).filter((r) => !r.is_ready).map((r) => r.mo_no));
     for (const no of nos.filter((n) => !notReady.has(n)))
-      await fireFlowRules(admin, "prep_ready", { title: `ของพร้อมผลิต ${no}`, body: "เตรียมวัตถุดิบครบทุกรายการแล้ว", link: "/master/work-board", data: { doc_no: no } });
+      await fireFlowRules(admin, "prep_ready", { title: `ของพร้อมผลิต ${no}`, body: "เตรียมวัตถุดิบครบทุกรายการแล้ว", link: docOpenPath("wo", { mo_no: no }), data: { doc_no: no } });   // เปิดเช็กลิสต์ใบนี้บนกระดานจ่ายงาน (?mo=เลขใบ)
   } catch { /* ไม่ขวางงานหลัก */ }
 }

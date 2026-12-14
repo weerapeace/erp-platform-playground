@@ -28,7 +28,7 @@ import { iconEmoji } from "@/lib/msg-icons";
 import { NOTIF_TONES } from "@/lib/notif-style";
 import { DEFAULT_APP, type NotifStyle, type NotifTone } from "@/lib/notif-style";
 import {
-  EV_DOCS, EV_CHANNELS, EV_TONES, channelOfAct, defaultBody, defaultTitle, docNo, evCondsPass, evContext, evMatch, fillTemplate, watchPairs,
+  EV_DOCS, EV_CHANNELS, EV_TONES, channelOfAct, defaultBody, docOpenPath, defaultTitle, docNo, evCondsPass, evContext, evMatch, fillTemplate, watchPairs,
   type EvChannel, type EvDoc, type EvImgSpec, type EvEventInfo,
   isGifUrl,
 } from "@/lib/doc-events";
@@ -258,8 +258,8 @@ export async function docRefs(admin: Admin, doc: EvDoc, row: Row): Promise<Recor
   return out;
 }
 export async function renderRule(admin: Admin, rule: FlowRule, row: Row, ev: EvEventInfo): Promise<Rendered> {
-  const spec = rule.ev!, d = EV_DOCS[spec.doc];
-  const link = appUrl(d.href);
+  const spec = rule.ev!;
+  const link = appUrl(docOpenPath(spec.doc, row));   // ของกลาง: ลิงก์เปิดป๊อปของใบนี้ (ไม่มีป๊อป = หน้ารายการ)
   const [ppl, refs] = await Promise.all([docPeople(admin, rule, row), docRefs(admin, spec.doc, row)]);
   const ctx = evContext(spec.doc, row, ev, { link, rule: rule.title, ...ppl, refs });
   const title = fillTemplate(rule.msg?.title || defaultTitle(spec), ctx);
@@ -415,7 +415,7 @@ async function fire(admin: Admin, rule: FlowRule, items: { row: Row; ev: EvEvent
     const rest = rendered.slice(MAX_SEND_PER_RULE);
     const ppl = await recipients(admin, rule, null);
     const body = rest.map((m) => `• ${m.title}`).join("\n");
-    log.push(await deliver(admin, rule, { title: `${rule.title} — อีก ${rest.length} รายการ`, bodies: { app: body, line: body, email: body, discord: body, tv: `${rest.length} รายการ` }, link: rest[0].link }, ppl));
+    log.push(await deliver(admin, rule, { title: `${rule.title} — อีก ${rest.length} รายการ`, bodies: { app: body, line: body, email: body, discord: body, tv: `${rest.length} รายการ` }, link: rest.length === 1 ? rest[0].link : appUrl(EV_DOCS[rule.ev!.doc].href) }, ppl));
     n++;
   }
   await writeAudit(admin, {
