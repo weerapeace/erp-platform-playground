@@ -41,7 +41,7 @@ import { planTiktokDescription, planTiktokMedia, planTiktokPrices, planTiktokTit
 import { planTiktokSkuEdit, tiktokOptNameKey, tiktokOptionGroups, tiktokSkuFormOf, tiktokSkuSignature } from "@/lib/tiktok-sku-edit";
 import { lineGetProduct } from "@/lib/line-shopping";
 import { lineApiKey } from "@/lib/line-shopping-server";
-import { lineEditStateFromRaw, planLineEdit, type LineEditState } from "@/lib/line-listing-edit";
+import { lineEditStateFromRaw, lineOneDiscount, planLineEdit, type LineEditState } from "@/lib/line-listing-edit";
 import { pickListingTitle } from "@/lib/listing-title";
 import { loadFieldHistoryValues } from "@/lib/field-history";
 import { loadSkuStock } from "@/lib/sku-stock";
@@ -87,6 +87,8 @@ type Ctx = {
   descGuard: { note: string | null; block: string | null };
   /** ชื่อเวอร์ชันเก่าของสินค้า — ชื่อบนร้านตรงกับค่าเหล่านี้ = ร้านเก็บชื่อเก่า (ติ๊กส่งไว้ให้) · ไม่ตรง = ร้านตั้งชื่อเอง (เตือน ไม่ติ๊กให้) */
   titleHistory: string[];
+  /** หมายเหตุเพิ่มของเรื่องราคา (เช่น LINE ปรับราคาเต็มให้ส่วนลดเท่ากัน) */
+  priceNote?: string | null;
   /** เหตุผลที่ส่งเรื่องนี้ไม่ได้ (null = ส่งได้) */
   cannot: (key: DriftKey) => string | null;
   /** ประกอบคำสั่งของเรื่องที่เลือก (ตามลำดับที่ร้านต้องการ) · รูปในรายละเอียดของ TikTok/Lazada ฝากกับร้านตอนนี้ (ยังไม่แก้สินค้า) */
@@ -413,6 +415,16 @@ function lineCtx(base: Omit<Ctx, "shop" | "cannot" | "build">, state: LineEditSt
     title: state.name, description: state.description, imageCount: state.images.length, imageSig: listSig(state.images), imageUrls: state.images, descImageUrls: shopDescImgs,
     variants: state.variants.map((x) => ({ code: x.sku, label: x.label, values: valuesOf(x.id), price: x.price, pay: x.pay, image: x.imageUrl })),
   };
+  // LINE ลดได้ค่าเดียวต่อสินค้า (lineOneDiscount) → ระบบตั้งส่วนลดต่อตัวไม่เท่ากัน = ใช้ส่วนลดน้อยสุดเป็นค่ากลาง
+  //   แล้วปรับราคาเต็มของทุกตัว = ราคาที่จ่าย + ส่วนลดกลาง (ราคาที่จ่ายไม่เปลี่ยน) — ใช้ทั้งตอนเทียบและตอนส่ง รอบหน้าจึงขึ้น "ราคาตรง"
+  const one = lineOneDiscount([
+    ...state.variants.map((x) => { const s = sysOf(base.sys, x.sku); return s?.price != null ? { price: s.price, pay: s.pay ?? s.price } : { price: x.price, pay: x.pay }; }),
+    ...base.sys.variants.map((v) => ({ price: v.price, pay: v.pay ?? v.price })),
+  ]);
+  const oneDisc = <V extends { price: number | null; pay?: number | null }>(v: V): V =>
+    one.adjusted && v.price != null && v.price > 0 ? { ...v, price: Math.round(((v.pay ?? v.price) + one.discount) * 100) / 100, pay: v.pay ?? v.price } : v;
+  const sys: SystemValues = one.adjusted ? { ...base.sys, variants: base.sys.variants.map(oneDisc) } : base.sys;
+  const priceNote = one.adjusted ? `LINE ตั้งส่วนลดได้ค่าเดียวต่อสินค้า — ปรับราคาเต็มให้ทุกตัวเลือกลด ${one.discount.toLocaleString("th-TH")}฿ เท่ากัน (ราคาที่ลูกค้าจ่ายตามระบบ ไม่เปลี่ยน)` : null;
   const merged = (keys: DriftKey[]): LineEditState => {
     const vi = keys.includes("variant_images"), pr = keys.includes("price");
     return {
@@ -422,7 +434,7 @@ function lineCtx(base: Omit<Ctx, "shop" | "cannot" | "build">, state: LineEditSt
       ...(keys.includes("description") ? { description: base.sys.description } : {}),
       ...(vi || pr ? {
         variants: state.variants.map((x) => {
-          const s = sysOf(base.sys, x.sku); if (!s) return x;
+          const s = sysOf(sys, x.sku); if (!s) return pr ? oneDisc(x) : x;
           return { ...x, ...(pr && s.price != null ? { price: s.price, pay: s.pay ?? s.price } : {}), ...(vi && s.image ? { imageUrl: s.image } : {}) };
         }),
       } : {}),
@@ -430,7 +442,7 @@ function lineCtx(base: Omit<Ctx, "shop" | "cannot" | "build">, state: LineEditSt
   };
   const displayOn = rawLine?.isDisplay !== false;
   return {
-    ...base, shop,
+    ...base, sys, shop, priceNote,
     cannot: (k) => k === "options" ? OPT_CANNOT.line_shopping
       // LINE ใส่รูปในรายละเอียดได้ผ่านแกลเลอรีชั่วคราว → เฉพาะสินค้าที่ปิดขาย (route /api/line-shopping/desc-images)
       : k === "desc_images" ? (displayOn ? "LINE: ใส่รูปในรายละเอียดได้เฉพาะสินค้าที่ปิดขาย (กฎของ LINE) — ปิดขายชั่วคราวในลิ้นชักสินค้าบนร้านก่อนแล้วค่อยส่ง" : null)
@@ -585,6 +597,7 @@ function itemsOf(ctx: Ctx): DriftItem[] {
       const stale = ctx.titleHistory.map(normTitle).includes(normTitle(ctx.shop.title));
       it = { ...it, note: stale ? "ชื่อบนร้านเป็นชื่อเวอร์ชันเก่าของสินค้า" : "ตรวจก่อนส่ง: ชื่อบนร้านตั้งต่างจากระบบ (อาจเพิ่มคำค้นไว้) — ส่งแล้วจะทับชื่อบนร้าน" };
     }
+    if (it.key === "price" && ctx.priceNote && it.state === "diff") it = { ...it, note: [ctx.priceNote, it.note].filter(Boolean).join(" · ") };
     if (it.key === "description" && ctx.descGuard.block && (it.state === "diff" || it.state === "unknown")) return { ...it, sendable: false, cannot: ctx.descGuard.block };
     if (it.state !== "diff" && it.state !== "unknown") return { ...it, sendable: false, cannot: null };
     if (it.key === "images" && it.state === "unknown" && !ctx.sys.imageRefs.length) return { ...it, sendable: false, cannot: null };

@@ -57,6 +57,11 @@ describe("crossPriceDiff", () => {
   it("ร้านอื่นใช้กฎปุ่มส่งราคา", () => {
     expect(crossPriceDiff("line_shopping", { price: 1250, sale_price: 1190 }, { price: 1250, discount: 0 })).toBe("pay");
   });
+  it("LINE ราคาเต็มต่ำกว่าระบบแต่ราคาจ่ายตรง = ปรับให้ส่วนลดเท่ากัน (ไม่นับ) · สูงกว่า = ยังนับ", () => {
+    expect(crossPriceDiff("line_shopping", { price: 520, sale_price: 220 }, { price: 590, discount: 370 })).toBeNull();
+    expect(crossPriceDiff("line_shopping", { price: 650, sale_price: 220 }, { price: 590, discount: 370 })).toBe("full");
+    expect(crossPriceDiff("shopee", { price: 520, sale_price: 220 }, { price: 590, discount: 370 })).toBe("full");
+  });
 });
 
 describe("listingDetails", () => {

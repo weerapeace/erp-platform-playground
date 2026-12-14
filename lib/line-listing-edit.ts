@@ -21,6 +21,24 @@ const str = (v: unknown): string => (v == null ? "" : String(v));
 const num = (v: unknown): number | null => { if (v == null || v === "") return null; const n = Number(v); return Number.isFinite(n) ? n : null; };
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
+/**
+ * LINE ตั้งส่วนลดได้ "ค่าเดียวต่อสินค้า" (บาทเท่ากันทุกตัวเลือก — ช่อง instantDiscount ระดับสินค้า)
+ * ส่งส่วนลดต่อตัวเลือกไม่เท่ากัน = LINE ตอบสำเร็จแต่ไม่ลดเลย (เจอ PIX51 2026-12-14: หมวกลด 370 · เสื้อโค้ทลด 300)
+ * → ใช้ส่วนลดที่น้อยที่สุดเป็นค่ากลาง แล้วปรับ "ราคาเต็ม" ของแต่ละตัว = ราคาที่ลูกค้าจ่าย + ส่วนลดกลาง
+ *   ราคาที่ลูกค้าจ่ายไม่เปลี่ยน · ราคาเต็ม (ขีดฆ่า) ลดลงหรือเท่าเดิมเท่านั้น ไม่ดันขึ้น (เจ้าของเลือก 2026-12-14)
+ */
+export function lineOneDiscount<T extends { price: number | null; pay?: number | null }>(vs: T[]): { variants: T[]; discount: number; adjusted: boolean } {
+  const discOf = (v: T) => (v.price != null && v.price > 0 ? Math.max(0, round2(v.price - (v.pay ?? v.price))) : null);
+  const ds = vs.map(discOf).filter((d): d is number => d != null);
+  if (!ds.length) return { variants: vs, discount: 0, adjusted: false };
+  const min = Math.min(...ds);
+  if (ds.every((d) => d === min)) return { variants: vs, discount: min, adjusted: false };
+  return {
+    variants: vs.map((v) => { const d = discOf(v); if (d == null || d === min) return v; const pay = v.pay ?? v.price!; return { ...v, price: round2(pay + min), pay }; }),
+    discount: min, adjusted: true,
+  };
+}
+
 /** LINE รับรูปสินค้าได้ 1–7 รูป (รูปแรก = ปก) */
 export const MAX_LINE_IMAGES = 7;
 /** รูปในรายละเอียด ใส่ได้ครั้งละไม่เกิน (ร้านเราใช้สูงสุด 17 รูป/สินค้า) — lib/line-desc-images */
@@ -196,6 +214,10 @@ export function planLineEdit(before: LineEditState, after: LineEditState): LineE
   // ราคาเปลี่ยน แต่บางตัวที่ไม่ได้แก้มีราคาเดิมใช้ไม่ได้ (เช่น 0) → ส่งไม่ครบ = ไม่ส่ง
   if (priceChanged && prices.length !== after.variants.filter((v) => beforeById.has(v.id)).length && errors.length === 0) {
     errors.push("บางตัวเลือกไม่มีราคาที่ใช้ได้ — กรอกราคาให้ครบทุกตัวเลือกก่อนส่ง");
+  }
+  // LINE ลดได้ค่าเดียวต่อสินค้า — ส่วนลดไม่เท่ากัน LINE จะไม่ลดเลย (แต่ตอบสำเร็จ) → ห้ามส่ง บอกวิธีแก้
+  if (priceChanged && errors.length === 0 && new Set(prices.map((p) => p.instantDiscount)).size > 1) {
+    errors.push("LINE ตั้งส่วนลดได้ค่าเดียวต่อสินค้า — ทุกตัวเลือกต้องลด (ราคาเต็ม − ราคาที่จ่าย) เป็นบาทเท่ากัน");
   }
   return { fields, prices: priceChanged ? prices : null, variantDetails: details.length ? details : null, changes, errors, warnings };
 }

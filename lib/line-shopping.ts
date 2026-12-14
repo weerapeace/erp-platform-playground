@@ -59,9 +59,11 @@ export async function lineUpdatePrices(apiKey: string, productId: string, varian
       if (disc > price) disc = price;   // กันส่วนลดเกินราคา (ราคาสุทธิ < 0)
       return { id: Number(v.variantId), price, instantDiscount: disc };
     });
-    // LINE บังคับ instantDiscount ที่ระดับบนสุดด้วย → ถ้าทุก variant ลดเท่ากันใช้ค่านั้น ไม่งั้น 0 (อาศัยต่อ variant)
+    // LINE ใช้ instantDiscount ระดับสินค้าค่าเดียว (ส่วนลดต่อ variant ไม่มีผล) → ลดไม่เท่ากัน = LINE ไม่ลดเลยแต่ตอบสำเร็จ
+    //   (เดิมส่ง 0 เงียบ ๆ — PIX51 2026-12-14) → ไม่ส่ง บอกเหตุผล · ตัวปรับให้เท่ากัน = lineOneDiscount (lib/line-listing-edit)
     const discs = items.map((i) => i.instantDiscount);
-    const topDisc = discs.length > 0 && discs.every((d) => d === discs[0]) ? discs[0] : 0;
+    if (discs.some((d) => d !== discs[0])) return { ok: false, status: 0, error: "LINE ตั้งส่วนลดได้ค่าเดียวต่อสินค้า — ทุกตัวเลือกต้องลดเป็นบาทเท่ากัน" };
+    const topDisc = discs[0] ?? 0;
     const payload = { instantDiscount: topDisc, variants: items };
     const r = await fetch(`${LINE_SHOPPING_BASE}/products/${encodeURIComponent(productId)}/prices`, {
       method: "PATCH", headers: headers(apiKey), body: JSON.stringify(payload),

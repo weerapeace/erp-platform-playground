@@ -164,7 +164,10 @@ export function listingDetails(code: string, raw: unknown): { images: number | n
 /** ราคาตัวเลือก 1 ตัว เทียบระบบ — TikTok เก็บราคาโปรแยก (ไม่อยู่ในสินค้า) → เทียบได้แค่ราคาตั้ง = นับเป็น "ราคาเต็มไม่ตรง" */
 export function crossPriceDiff(code: string, v: { price: number | null; sale_price: number | null }, exp: { price: number; discount: number } | null): "pay" | "full" | null {
   if (code === "tiktok") return exp && v.price != null && Math.abs(v.price - exp.price) >= 1 ? "full" : null;
-  return linePriceDiff(v, exp);
+  const d = linePriceDiff(v, exp);
+  // LINE ลดได้ค่าเดียวต่อสินค้า → ระบบปรับราคาเต็มลงให้ส่วนลดเท่ากัน (lineOneDiscount) · ราคาจ่ายตรง + ราคาเต็มต่ำกว่าระบบ = ตั้งใจ ไม่นับว่าไม่ตรง
+  if (code === "line_shopping" && d === "full" && exp && v.price != null && v.price < exp.price) return null;
+  return d;
 }
 
 export type CellListing = { id: string; title: string | null; status: string | null; price: number | null; raw: unknown };

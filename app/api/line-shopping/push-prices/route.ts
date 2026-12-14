@@ -13,6 +13,7 @@ import { writeAudit } from "@/lib/audit";
 import { baseOfCode } from "@/lib/product-listing-context";
 import { expectedLinePrice } from "@/lib/platform-variant-match";
 import { lineUpdatePrices } from "@/lib/line-shopping";
+import { lineOneDiscount } from "@/lib/line-listing-edit";
 import { decryptSecret } from "@/lib/secret-box";
 import { LIVE_LISTING_OR } from "@/lib/platform-listing-health";
 
@@ -76,13 +77,15 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   let okCount = 0;
   for (const r of rows) {
     // variant ของ LINE ใช้ฟิลด์ id (ตัวเลข) เป็นตัวระบุ · sku ไว้จับคู่ราคา ERP
-    const items = variantsOf(r)
+    const raw = variantsOf(r)
       .map((v) => ({ variantId: asStr(v.id ?? v.variantId), sku: asStr(v.sku) }))
       .filter((v): v is { variantId: string; sku: string } => !!(v.variantId && v.sku))
       // กฎกลาง linePrice: ราคาเต็มเป็นราคาหลัก + ส่วนลด · ไม่มีราคาเต็ม → ใช้ราคาขาย (เจ้าของตัดสิน 2026-11-08) · ไม่มีทั้งคู่ = ไม่ส่ง (กันส่งราคา 0)
       .map((v) => ({ variantId: v.variantId, lp: expectedLinePrice(v.sku, fakeOf, saleOf) }))   // กฎเดียวกับป้าย "ราคาไม่ตรงในระบบ"
       .filter((v): v is { variantId: string; lp: { price: number; discount: number } } => v.lp != null)
-      .map((v) => ({ variantId: v.variantId, price: v.lp.price, instantDiscount: v.lp.discount }));
+      .map((v) => ({ variantId: v.variantId, price: v.lp.price, pay: v.lp.price - v.lp.discount }));
+    // LINE ลดได้ค่าเดียวต่อสินค้า → ลดไม่เท่ากัน = ใช้ส่วนลดน้อยสุด แล้วปรับราคาเต็ม (ราคาที่จ่ายไม่เปลี่ยน) — lineOneDiscount
+    const items = lineOneDiscount(raw).variants.map((v) => ({ variantId: v.variantId, price: v.price, instantDiscount: Math.round((v.price - v.pay) * 100) / 100 }));
     if (items.length === 0) { results.push({ product: r.title ?? r.external_product_id, ok: false, variants: 0, error: "ไม่พบ variant id หรือราคา (ราคาเต็ม/ราคาขาย) ของ SKU ใน ERP" }); continue; }
     const res = await lineUpdatePrices(apiKey, r.external_product_id, items);
     if (res.ok) okCount++;

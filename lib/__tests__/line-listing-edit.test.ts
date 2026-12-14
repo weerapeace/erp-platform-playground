@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyBulkPrice, applyLineEditToRaw, lineEditStateFromRaw, listingHistoryText, planLineEdit } from "@/lib/line-listing-edit";
+import { applyBulkPrice, applyLineEditToRaw, lineEditStateFromRaw, lineOneDiscount, listingHistoryText, planLineEdit } from "@/lib/line-listing-edit";
 
 // ข้อมูลจริงย่อจาก LINE (Louis Montini WHB08 #319762282)
 const raw = {
@@ -37,13 +37,17 @@ describe("planLineEdit — ส่งเฉพาะที่เปลี่ย�
     expect(p.changes[1]).toMatchObject({ before: "กระเป๋า>กระเป๋าสะพาย", after: "กระเป๋า>กระเป๋าถือ" });
   });
   it("แก้ราคาตัวเดียว → ส่งทุกตัวเลือก · ส่วนลด = เต็ม − จ่าย", () => {
-    const p = planLineEdit(before, { ...before, variants: [{ ...before.variants[0], price: 1590, pay: 1590 }, before.variants[1]] });
+    const p = planLineEdit(before, { ...before, variants: [{ ...before.variants[0], price: 2590, pay: 1540 }, before.variants[1]] });
     expect(p.errors).toEqual([]);
     expect(p.prices).toEqual([
-      { variantId: "25000001", price: 1590, instantDiscount: 0 },
+      { variantId: "25000001", price: 2590, instantDiscount: 1050 },
       { variantId: "25000002", price: 2690, instantDiscount: 1050 },
     ]);
     expect(p.changes).toHaveLength(1);
+  });
+  it("ส่วนลดแต่ละตัวไม่เท่ากัน → ไม่ส่ง (LINE ลดได้ค่าเดียวต่อสินค้า — ส่งไปจะไม่ลดเลยแต่ตอบสำเร็จ)", () => {
+    const p = planLineEdit(before, { ...before, variants: [{ ...before.variants[0], price: 1590, pay: 1590 }, before.variants[1]] });
+    expect(p.errors).toEqual(["LINE ตั้งส่วนลดได้ค่าเดียวต่อสินค้า — ทุกตัวเลือกต้องลด (ราคาเต็ม − ราคาที่จ่าย) เป็นบาทเท่ากัน"]);
   });
   it("ค่าผิด: ชื่อว่าง · จ่ายเกินราคาเต็ม · ราคา 0 · รายละเอียดว่าง", () => {
     const p = planLineEdit(before, {
@@ -167,5 +171,19 @@ describe("listingHistoryText: Lazada", () => {
   });
   it("เปิด/ปิดขายบน Lazada", () => {
     expect(listingHistoryText({ source: "lazada_listing_display", ok: true, open: false, summary: "ปิดขายทั้งสินค้า (4 ตัวเลือก)" })).toBe("ปิดขายทั้งสินค้า (4 ตัวเลือก) บน Lazada");
+  });
+});
+
+describe("lineOneDiscount — LINE ส่วนลดค่าเดียวต่อสินค้า", () => {
+  it("PIX51: หมวกลด 370 · เสื้อโค้ทลด 300 → ใช้ 300 ปรับราคาเต็มหมวกเป็น 520 (ราคาจ่ายไม่เปลี่ยน)", () => {
+    const r = lineOneDiscount([{ price: 590, pay: 220 }, { price: 490, pay: 190 }]);
+    expect(r).toEqual({ discount: 300, adjusted: true, variants: [{ price: 520, pay: 220 }, { price: 490, pay: 190 }] });
+  });
+  it("ลดเท่ากันอยู่แล้ว / ไม่มีราคา = ไม่แตะ", () => {
+    expect(lineOneDiscount([{ price: 590, pay: 220 }, { price: 490, pay: 120 }])).toMatchObject({ discount: 370, adjusted: false });
+    expect(lineOneDiscount([{ price: null, pay: null }])).toMatchObject({ discount: 0, adjusted: false });
+  });
+  it("มีตัวที่ไม่ลด → ส่วนลดกลาง 0 = ราคาเต็มเท่าราคาจ่าย (ไม่ดันราคาเต็มขึ้น)", () => {
+    expect(lineOneDiscount([{ price: 590, pay: 220 }, { price: 490, pay: 490 }]).variants).toEqual([{ price: 220, pay: 220 }, { price: 490, pay: 490 }]);
   });
 });
