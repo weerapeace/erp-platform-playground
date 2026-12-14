@@ -11,15 +11,16 @@ import { PartStudio } from "./part-studio";
 import { PartsGallery } from "./parts-gallery";
 import { useAvatarParts } from "./use-parts";
 
-export function AvatarPartsLibrary() {
+/** view: create = กรอบสร้าง/ส่งชิ้น · library = คลังชิ้นส่วน (อนุมัติ/แก้/เรียง) — ทั้งสองค้างไว้ในหน้า สลับแท็บแล้วงานไม่หาย */
+export function AvatarPartsLibrary({ view = "create" }: { view?: "create" | "library" }) {
   const use = useAvatarParts("use");
   const mg = useAvatarParts(use.canManage ? "manage" : "use");
   const [cat, setCat] = useState<AvatarCategory>("hair");
   const reloadAll = () => { use.reload(); mg.reload(); };
   return (
-    <div className="space-y-5">
-      <PartStudio extra={use.extra} cat={cat} onCat={setCat} onDone={reloadAll} />
-      <PartsGallery cat={cat} rows={mg.rows} extra={use.extra} canManage={use.canManage} loading={mg.loading} error={mg.error} reloadAll={reloadAll} reloadUse={use.reload} />
+    <div>
+      <div hidden={view !== "create"}><PartStudio extra={use.extra} cat={cat} onCat={setCat} onDone={reloadAll} /></div>
+      <div hidden={view !== "library"}><PartsGallery cat={cat} onCat={setCat} rows={mg.rows} extra={use.extra} canManage={use.canManage} loading={mg.loading} error={mg.error} reloadAll={reloadAll} reloadUse={use.reload} /></div>
     </div>
   );
 }

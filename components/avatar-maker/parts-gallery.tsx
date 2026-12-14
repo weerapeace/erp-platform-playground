@@ -17,11 +17,11 @@ import { avatarSrc } from "@/lib/r2-image";
 import { rowToExtra, type AvatarCategory, type AvatarExtraPart, type AvatarPartRow } from "@/lib/avatar-parts";
 import { AvatarPartThumb } from "./index";
 import { PartEditModal } from "./part-edit-modal";
-import { callParts, cfgWith, useCatLabel, type PartTab } from "./parts-common";
+import { CATS, callParts, cfgWith, useCatLabel, type PartTab } from "./parts-common";
 import { useAvatarSeason } from "./use-season";
 
-export function PartsGallery({ cat, rows, extra, canManage, loading, error, reloadAll, reloadUse }: {
-  cat: AvatarCategory; rows: AvatarPartRow[]; extra: AvatarExtraPart[]; canManage: boolean;
+export function PartsGallery({ cat, rows, extra, canManage, loading, error, reloadAll, reloadUse, onCat }: {
+  cat: AvatarCategory; /** มี = แสดงปุ่มทุกหมวดให้เลือกเอง (แท็บคลังชิ้นส่วน) */ onCat?: (c: AvatarCategory) => void; rows: AvatarPartRow[]; extra: AvatarExtraPart[]; canManage: boolean;
   loading: boolean; error: string | null; reloadAll: () => void; reloadUse: () => void;
 }) {
   const t = useT(); const toast = useToast(); const catLabel = useCatLabel();
@@ -74,8 +74,9 @@ export function PartsGallery({ cat, rows, extra, canManage, loading, error, relo
     <section className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-base font-semibold text-slate-800">{t("คลังชิ้นส่วน", "Parts library")}</h2>
-        <div className="flex gap-1">
-          <button type="button" className={fChip(!all)} onClick={() => { setAll(false); setOrder(null); }}>{catLabel(cat)}</button>
+        <div className="flex flex-wrap gap-1">
+          {onCat ? CATS.map((c) => <button key={c} type="button" className={fChip(!all && cat === c)} onClick={() => { onCat(c); setAll(false); setOrder(null); }}>{catLabel(c)}</button>)
+            : <button type="button" className={fChip(!all)} onClick={() => { setAll(false); setOrder(null); }}>{catLabel(cat)}</button>}
           <button type="button" className={fChip(all)} onClick={() => { setAll(true); setOrder(null); }}>{t("ทุกหมวด", "All categories")}</button>
         </div>
       </div>
