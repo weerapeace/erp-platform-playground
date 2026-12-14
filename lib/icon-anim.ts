@@ -22,8 +22,8 @@ export type IconPlay = "hover" | "loop" | "once" | "hoverloop";   // hoverloop =
 
 /** ชิ้นส่วน 1 เส้น: ท่า (คลาส CSS ia-<c>) + จุดหมุน "x y" ในกรอบ 24×24 (ไม่ใส่ = กลางชิ้น) */
 export type AnimPart = { c: string; o?: string };
-/** ของตกแต่งที่วาดเพิ่ม (เส้นเสียง · คลื่น · เส้นความเร็ว · ประกาย · ชีพจร · กล่องหล่น · จดหมาย · จุดพิมพ์ · ขีดใต้) */
-export type AnimDeco = "rings" | "waves" | "wavesR" | "speed" | "sparkle" | "pulse" | "dropbox" | "letter" | "dots" | "underline" | "flash";
+/** ของตกแต่งที่วาดเพิ่ม (เส้นเสียง · คลื่น · เส้นความเร็ว · ประกาย · ชีพจร · กล่องหล่น · จดหมาย · จุดพิมพ์ · ขีดใต้ · ปลายปากกาเซ็น+ขีดใต้) */
+export type AnimDeco = "rings" | "waves" | "wavesR" | "speed" | "sparkle" | "pulse" | "dropbox" | "letter" | "dots" | "underline" | "flash" | "pen";
 export type FullAnim = { parts: Record<number, AnimPart>; deco?: AnimDeco };
 
 /** แอนิเมชันเต็ม (ระดับ 3) — ชิ้นส่วนของไอคอนขยับจริง · เลขคือลำดับเส้นใน lib/erp-icons (d[i]) */
@@ -123,6 +123,9 @@ export const FULL_ANIMS: Record<string, FullAnim> = {
   "paperclip": { parts: { 0: { c: "swing", o: "15 7" } } },
   "bookmark": { parts: { 0: { c: "hop" } } },
   "key": { parts: { 0: { c: "tilt", o: "12 12" }, 1: { c: "tilt", o: "12 12" } } },
+  // ── ชุดเพิ่ม 2026-12-14 (หน้าคำสั่งพิเศษ · เจ้าของเลือก): ลายเซ็น = ปากกาเซ็นแล้วขีดเส้นใต้ · การ์ดของขวัญ = การ์ดเด้ง + ริบบิ้นวาด + โบว์โผล่ + ประกาย ──
+  "signature": { parts: { 0: { c: "sign" } }, deco: "pen" },
+  "gift-card": { parts: { 0: { c: "hop" }, 1: { c: "draw2" }, 2: { c: "pop2", o: "10 12" } }, deco: "sparkle" },
 };
 
 /** ท่าอัตโนมัติตามความหมาย (ไอคอนที่ไม่มีแอนิเมชันเต็ม) — คำแรกที่เจอในชื่อชนะ · ไม่เข้าหมวด = วาดเส้นเอง */

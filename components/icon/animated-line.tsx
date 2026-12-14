@@ -23,7 +23,11 @@ const DECO: Record<AnimDeco, { d: string; c: string; o?: string }[]> = {
   dots: [{ d: "M8.5 12h.01", c: "dot1" }, { d: "M12 12h.01", c: "dot2" }, { d: "M15.5 12h.01", c: "dot3" }],
   underline: [{ d: "M4 22.5h10", c: "under" }],
   flash: [{ d: "M12 0v2m8.5 1.5l-1.4 1.4m-14.2 0l-1.4 -1.4M24 12h-2M2 12h-2", c: "flash", o: "12 12" }],
+  pen: [{ d: "M4 21.5h15", c: "under2" }, { d: "M19 13l2.5 -2.5", c: "nib" }],
 };
+/** ท่าที่เป็นการวาดเส้น — ต้องใส่ pathLength ให้เส้นนั้น (ชิ้นส่วน / ของตกแต่ง) */
+const DRAWABLE = new Set(["draw", "draw2", "sign"]);
+const DECO_DRAWABLE = new Set(["under", "under2"]);
 
 const originStyle = (o?: string): CSSProperties =>
   o ? { transformOrigin: `${o.split(" ")[0]}px ${o.split(" ")[1]}px`, transformBox: "view-box" } : { transformOrigin: "center", transformBox: "fill-box" };
@@ -72,7 +76,7 @@ export function AnimatedLineIcon({ iconKey, d, move, play = "hover", intro = fal
     : full
     ? d.map((p, i) => {
         const part = full.parts[i];
-        const isDraw = part?.c === "draw" || part?.c === "draw2";
+        const isDraw = !!part && DRAWABLE.has(part.c);
         return <path key={i} d={p} {...(isDraw ? { pathLength: 100 } : {})} className={part ? `ia-anim ia-${part.c}${isDraw ? " ia-drawable" : ""}` : undefined} style={part ? originStyle(part.o) : undefined} />;
       })
     : d.map((p, i) => <path key={i} d={p} {...(draw ? { pathLength: 100, className: `ia-anim ia-drawable ${i ? "ia-draw2" : "ia-draw"}` } : {})} />);
@@ -84,7 +88,7 @@ export function AnimatedLineIcon({ iconKey, d, move, play = "hover", intro = fal
       className={`ia ${stateCls} ${className ?? ""}`} style={{ width: "100%", height: "100%", display: "block", overflow: "visible", ...(scene ? { ["--ia-dur" as string]: "1.6s" } : null), ...style }} {...a11y}>
       {title && <title>{title}</title>}
       {!scene && deco === "pulse" && d.map((p, i) => <path key={`p${i}`} d={p} className="ia-d ia-d-pulse" style={originStyle("12 12")} />)}
-      {!scene && deco && DECO[deco].map((x, i) => <path key={`d${i}`} d={x.d} className={`ia-d ia-d-${x.c}`} style={originStyle(x.o)} {...(x.c === "under" ? { pathLength: 100, strokeDasharray: 100 } : {})} />)}
+      {!scene && deco && DECO[deco].map((x, i) => <path key={`d${i}`} d={x.d} className={`ia-d ia-d-${x.c}`} style={originStyle(x.o)} {...(DECO_DRAWABLE.has(x.c) ? { pathLength: 100, strokeDasharray: 100 } : {})} />)}
       {scene || full || draw ? body : <g className={`ia-anim ia-m-${eff}`} style={originStyle(eff === "shake" ? "12 4" : "12 12")}>{body}</g>}
     </svg>
     </span>

@@ -41,6 +41,9 @@ describe("ไอคอนขยับกลาง (lib/icon-anim · เจ้า
     expect(autoMove("table")).toBe("draw");
     expect(effectiveMove("bell", null)).toBe("full");
     expect(effectiveMove("bell", "spin")).toBe("spin");
+    // หน้าคำสั่งพิเศษ (2026-12-14): ลายเซ็น + การ์ดของขวัญ มีท่าเต็มของตัวเอง
+    expect(effectiveMove("signature", null)).toBe("full");
+    expect(effectiveMove("gift-card", null)).toBe("full");
     // ทุกไอคอนในชุดกลางเล่นได้อย่างน้อย 1 แบบ
     for (const i of ERP_ICONS) expect(effectiveMove(i.key, null)).toBeTruthy();
   });

@@ -98,12 +98,13 @@ export function GiftInbox({ tab, onTab, kind, onKind, openIns, onCounts }: {
   const t = useT();
   const onCountsRef = useRef(onCounts); onCountsRef.current = onCounts;
   // ชนิดงาน = การ์ดไอคอนใหญ่ (เจ้าของเลือก 2026-12-08 แทนปุ่มเม็ดยาเล็ก) · ของกลาง StatFilterCards iconTiles
+  // ไอคอนขยับ (เจ้าของเลือกแบบ A 2026-12-14): เปิดหน้าเล่น 1 รอบ + ชี้/แตะการ์ด = เล่นซ้ำ · เครื่องที่ตั้งลดการเคลื่อนไหว = นิ่ง
   const kindCards: StatFilterCard[] = [
-    { key: "", label: t("ทุกชนิด", "All types"), value: counts.all ?? null, tone: "neutral", icon: <Icon value="i:stack-2" />, keep: true },
-    { key: "card", label: t("การ์ด / ห่อ", "Card / wrap"), value: counts.card ?? null, tone: "danger", icon: <Icon value="i:gift" />, keep: true },
-    { key: "engrave", label: t("สลักชื่อ", "Engraving"), value: counts.engrave ?? null, tone: "info", icon: <Icon value="i:signature" />, keep: true },
-    { key: "chat", label: t("แจ้งทางแชท", "Via chat"), value: counts.chat ?? null, tone: "warning", icon: <Icon value="i:message-circle" />, keep: true },
-    { key: "other", label: t("หมายเหตุอื่น", "Other notes"), value: counts.other ?? null, tone: "neutral", icon: <Icon value="i:notes" />, keep: true },
+    { key: "", label: t("ทุกชนิด", "All types"), value: counts.all ?? null, tone: "neutral", icon: <Icon value="a:stack-2" intro />, keep: true },
+    { key: "card", label: t("การ์ด / ห่อ", "Card / wrap"), value: counts.card ?? null, tone: "danger", icon: <Icon value="a:gift" intro />, keep: true },
+    { key: "engrave", label: t("สลักชื่อ", "Engraving"), value: counts.engrave ?? null, tone: "info", icon: <Icon value="a:signature" intro />, keep: true },
+    { key: "chat", label: t("แจ้งทางแชท", "Via chat"), value: counts.chat ?? null, tone: "warning", icon: <Icon value="a:message-circle" intro />, keep: true },
+    { key: "other", label: t("หมายเหตุอื่น", "Other notes"), value: counts.other ?? null, tone: "neutral", icon: <Icon value="a:notes" intro />, keep: true },
   ];
   return (
     <>

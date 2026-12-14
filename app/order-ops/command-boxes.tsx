@@ -290,13 +290,14 @@ export function CardBox({ command, option, options = [], orderId, index, detail,
       {/* ปุ่มใหญ่ 2 ปุ่ม (เจ้าของเลือก 2026-12-14): กด = เปิดป๊อปเลือกแบบของชนิดนั้น · ชนิดที่ใช้อยู่มีติ๊ก
           ไม่ใช้ Choice เพราะกดแล้วเปิดป๊อป (ไม่ใช่สลับค่า) และลูกศรคีย์บอร์ดของ Choice จะเปิดป๊อปเอง */}
       <div className="grid grid-cols-2 gap-2 sm:mx-auto sm:max-w-md">
-        {([[false, tt("ใส่ข้อความ", "Custom message"), tt("พิมพ์ข้อความลูกค้าลงการ์ด", "Print the customer's words"), "i:pencil", countFor.msg],
-          [true, tt("การ์ดสำเร็จรูป", "Ready-made card"), tt("ข้อความพิมพ์มาในตัว", "Text already printed"), "i:gift-card", countFor.ready]] as const).map(([r, label, hint, icon, n]) => {
+        {([[false, tt("ใส่ข้อความ", "Custom message"), tt("พิมพ์ข้อความลูกค้าลงการ์ด", "Print the customer's words"), "a:pencil", countFor.msg],
+          [true, tt("การ์ดสำเร็จรูป", "Ready-made card"), tt("ข้อความพิมพ์มาในตัว", "Text already printed"), "a:gift-card", countFor.ready]] as const).map(([r, label, hint, icon, n]) => {
           const on = ready === r;
           return (
             <button key={String(r)} type="button" onClick={() => setPickFor(r)} aria-pressed={on} aria-haspopup="dialog"
               className={`relative flex min-w-0 flex-col items-center justify-center gap-1 rounded-xl border-2 px-2 py-3 text-center transition focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-300 ${on ? "border-sky-500 bg-sky-50 text-sky-800" : "border-slate-200 bg-white text-slate-700 hover:border-sky-300 hover:bg-sky-50/40"}`}>
-              <Icon value={icon} size={24} className={on ? "text-sky-600" : "text-slate-400"} />
+              {/* ไอคอนขยับ (เจ้าของเลือก 2026-12-14): โผล่ = เล่น 1 รอบ · ชี้/แตะปุ่ม = เล่นซ้ำ */}
+              <Icon value={icon} intro size={24} className={on ? "text-sky-600" : "text-slate-400"} />
               <span className="text-sm font-semibold leading-tight">{label}</span>
               <span className="text-[11px] leading-tight text-slate-500">{hint}{loaded ? tt(` · ${n} แบบ`, ` · ${n} designs`) : ""}</span>
               {on && <span className="absolute right-1.5 top-1.5 grid h-5 w-5 place-items-center rounded-full bg-sky-600 text-white" aria-hidden><Icon value="i:check" size={12} /></span>}

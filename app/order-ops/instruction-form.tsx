@@ -733,10 +733,10 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
     <div>
       <div className="mb-1.5 text-xs font-medium text-slate-600">{t("กดเพื่อเพิ่มคำสั่ง · กดซ้ำ = ไปที่การ์ดนั้น · x = เอาออก", "Tap to add a job · tap again = go to it · x = remove")}</div>
       <div className={`grid gap-2 ${drawer ? "grid-cols-3 sm:grid-cols-4" : "grid-cols-4"}`}>
-        <ChoiceTile icon={commandIconOf(ENGRAVE_KEY)} label={cmdName(ENGRAVE_KEY)} selected={f.engrave} disabled={readOnly}
+        <ChoiceTile icon={`a:${commandIconOf(ENGRAVE_KEY)}`} label={cmdName(ENGRAVE_KEY)} selected={f.engrave} disabled={readOnly}
           onSelect={() => pickKind(ENGRAVE_KEY)} onRemove={() => removeKind(ENGRAVE_KEY)} removeLabel={t("เอาสลักชื่อออก", "Remove engraving")} />
         {activeCmds.map((c) => (
-          <ChoiceTile key={c} icon={commandIconOf(c)} label={cmdName(c)} selected={f.commands.includes(c)} disabled={readOnly}
+          <ChoiceTile key={c} icon={`a:${commandIconOf(c)}`} label={cmdName(c)} selected={f.commands.includes(c)} disabled={readOnly}
             onSelect={() => pickKind(c)} onRemove={() => removeKind(c)} removeLabel={t(`เอา ${cmdName(c)} ออก`, `Remove ${cmdName(c)}`)} />
         ))}
       </div>

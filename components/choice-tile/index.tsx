@@ -15,7 +15,7 @@ import { useRef, type MouseEvent, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
 
 export function ChoiceTile({ icon, label, selected, onSelect, onRemove, removeLabel, disabled = false, title, className = "" }: {
-  /** ชื่อไอคอนแบบ name (Icon name=) เช่น "signature" หรือ value "i:gift" */
+  /** ชื่อไอคอนแบบ name (Icon name=) เช่น "signature" หรือ value "i:gift" · "a:gift" = ไอคอนขยับ (โผล่เล่น 1 รอบ + ชี้แล้วขยับ) */
   icon: string;
   label: ReactNode;
   selected: boolean;
@@ -39,7 +39,9 @@ export function ChoiceTile({ icon, label, selected, onSelect, onRemove, removeLa
     el.appendChild(dot);
     window.setTimeout(() => dot.remove(), 650);
   };
-  const iconEl = icon.startsWith("i:") ? <Icon value={icon} className="h-6 w-6" /> : <Icon name={icon} className="h-6 w-6" />;
+  // "a:<key>" = ไอคอนขยับกลาง: โผล่ = เล่น 1 รอบ · ชี้/แตะปุ่ม = เล่นซ้ำ (เจ้าของเลือก 2026-12-14 หน้าคำสั่งพิเศษ)
+  const iconEl = icon.startsWith("a:") ? <Icon value={icon} intro className="h-6 w-6" />
+    : icon.startsWith("i:") ? <Icon value={icon} className="h-6 w-6" /> : <Icon name={icon} className="h-6 w-6" />;
   return (
     <div className={`relative ${className}`}>
       <button ref={btn} type="button" disabled={disabled} aria-pressed={selected} title={title}

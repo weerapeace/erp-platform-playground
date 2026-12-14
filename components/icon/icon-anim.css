@@ -72,6 +72,8 @@
 .ia-go .ia-snipr, .ia-loop .ia-snipr { animation-name: ia-snipr; }
 .ia-go .ia-flipup, .ia-loop .ia-flipup { animation-name: ia-flipup; }
 .ia-go .ia-blinkeye, .ia-loop .ia-blinkeye { animation-name: ia-blinkeye; }
+.ia-go .ia-sign, .ia-loop .ia-sign { animation-name: ia-draw; animation-timing-function: ease-in-out; }
+.ia-go .ia-pop2, .ia-loop .ia-pop2 { animation-name: ia-pop; animation-timing-function: ease-out; animation-delay: .35s; }
 
 @keyframes ia-knock { 0%, 100% { transform: translateX(0); } 15% { transform: translateX(-1.6px); } 35% { transform: translateX(1.6px); } 55% { transform: translateX(-.8px); } }
 @keyframes ia-talk { 0%, 100% { transform: scaleY(1); } 20%, 60% { transform: scaleY(.88); } 40%, 80% { transform: scaleY(1.04); } }
@@ -120,6 +122,8 @@
 .ia-go .ia-d-dot3, .ia-loop .ia-d-dot3 { animation-name: ia-dot; animation-delay: .3s; }
 .ia-go .ia-d-under, .ia-loop .ia-d-under { animation-name: ia-under; }
 .ia-go .ia-d-flash, .ia-loop .ia-d-flash { animation-name: ia-flash; }
+.ia-go .ia-d-under2, .ia-loop .ia-d-under2 { animation-name: ia-under; animation-delay: .55s; }
+.ia-go .ia-d-nib, .ia-loop .ia-d-nib { animation-name: ia-nib; animation-timing-function: ease-in-out; }
 @keyframes ia-ring { 0% { opacity: 0; transform: scale(.7); } 30% { opacity: 1; } 100% { opacity: 0; transform: scale(1.25); } }
 @keyframes ia-speed { 0% { opacity: 0; transform: translateX(3px); } 30% { opacity: 1; } 100% { opacity: 0; transform: translateX(-5px); } }
 @keyframes ia-spark { 0% { opacity: 0; transform: scale(.3) rotate(0); } 40% { opacity: 1; transform: scale(1.1) rotate(45deg); } 100% { opacity: 0; transform: scale(.6) rotate(90deg); } }
@@ -128,6 +132,7 @@
 @keyframes ia-letter { 0%, 20% { opacity: 0; transform: translateY(3px); } 45%, 70% { opacity: 1; transform: translateY(-5px); } 100% { opacity: 0; transform: translateY(0); } }
 @keyframes ia-dot { 0%, 100% { opacity: 0; transform: translateY(0); } 30% { opacity: 1; transform: translateY(-1px); } 60% { opacity: 1; transform: translateY(0); } }
 @keyframes ia-under { 0% { opacity: 1; stroke-dashoffset: 100; } 70% { opacity: 1; stroke-dashoffset: 0; } 100% { opacity: 0; stroke-dashoffset: 0; } }
+@keyframes ia-nib { 0% { opacity: 0; transform: translate(-14px, 4px); } 10% { opacity: 1; } 75% { opacity: 1; transform: translate(0, 0); } 100% { opacity: 0; transform: translate(0, 0); } }
 @keyframes ia-flash { 0%, 100% { opacity: 0; transform: scale(.6); } 30% { opacity: 1; transform: scale(1.1); } 60% { opacity: 0; } }
 
 /* เครื่องที่ตั้ง "ลดการเคลื่อนไหว" = นิ่งเสมอ */
