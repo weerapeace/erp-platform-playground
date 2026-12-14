@@ -11,6 +11,7 @@ import { isTrustedCron } from "@/lib/cron-auth";
 import { runTaskReadyDiscord } from "@/lib/task-ready-discord-server";
 import { recordWorkerRun } from "@/lib/ai-office-runs";
 import { runAutoReviewSweep } from "@/lib/task-auto-review-server";
+import { runDueReminders } from "@/lib/creative-reminders";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -23,6 +24,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   // ตรวจรายวัน กฎ "ความพร้อม 8/8 → รอตรวจ" (ตาข่ายกันพลาด · ทำก่อนเตือน Discord · ไม่ขึ้นกับสวิตช์ Discord)
   let autoReview: { checked: number; moved: number; errors: number } | { error: string } | null = null;
   try { autoReview = await runAutoReviewSweep(admin); } catch (e) { autoReview = { error: e instanceof Error ? e.message : "ตรวจไม่สำเร็จ" }; }
+  // เตือนในระบบ "ใกล้/เกินกำหนด" ทุกวัน 09:00 (เจ้าของเลือก 2026-12-14 ข้อ 3 · เดิมส่งเฉพาะตอนมีคนเปิด /tasks · กันซ้ำวันละครั้งในตัว)
+  try { await runDueReminders(admin); } catch (e) { console.error("[cron] due reminders", e); }
   try {
     const r = await runTaskReadyDiscord(admin);
     if (cron) await recordWorkerRun(admin, "task-ready-discord", r.error ? { ok: false, error: r.error }

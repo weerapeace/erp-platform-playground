@@ -257,7 +257,7 @@ export const NOTIFY_TOPICS: NotifyTopic[] = [
 
   // ── งานครีเอทีฟ ──
   { id: "task_due", area: "creative", label: "งานเกิน / ใกล้กำหนด (ทุกวัน)", events: ["task_overdue", "task_due_soon"],
-    when: "เปิดระบบแล้วมีงานครีเอทีฟเลย/ใกล้วันส่ง",
+    when: "ทุกวัน 09:00 (และตอนเปิดหน้างาน) มีงานครีเอทีฟเลย/ใกล้วันส่ง",
     send: [B("ผู้รับงาน")],
     note: "เด้งวันละหลายสิบครั้ง — งานเก่าที่ค้างทำให้กลายเป็นเสียงรบกวน ควรเก็บงานค้างหรือรวมเป็นสรุปวันละครั้ง",
     files: ["lib/creative-reminders.ts", "lib/creative-tasks-server.ts"] },
@@ -275,7 +275,7 @@ export const NOTIFY_TOPICS: NotifyTopic[] = [
     note: "เป็นงานย่อยครีเอทีฟทุกชนิด (รวมงานคอนเทนต์) ไม่ใช่เฉพาะใบงานออกแบบ — ใบงานออกแบบเองยังไม่มีแจ้งเตือนของตัวเอง",
     files: ["app/api/creative-tasks/[id]/subtasks/route.ts", "lib/creative-tasks-server.ts"] },
   { id: "creative_review", area: "creative", label: "รอตรวจ · อนุมัติ · ถูกพูดถึง · รับงานย่อย",
-    events: ["task_need_review", "task_approve", "task_mention", "subtask_assigned", "subtask_self_join"],
+    events: ["task_need_review", "task_approve", "task_reject", "task_revise", "task_mention", "subtask_assigned", "subtask_self_join"],
     when: "เปลี่ยนสถานะงาน / @ชื่อในคอมเมนต์ / มอบงานย่อย",
     send: [B("คนที่เกี่ยวข้อง")],
     files: ["app/api/creative-tasks/[id]/route.ts", "app/api/creative-tasks/[id]/comments/route.ts", "app/api/creative-tasks/[id]/subtasks/route.ts", "lib/creative-tasks-server.ts"] },

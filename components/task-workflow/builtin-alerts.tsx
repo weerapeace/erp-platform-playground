@@ -1,0 +1,127 @@
+"use client";
+/**
+ * 🔔 "แจ้งเตือนที่ระบบทำอยู่แล้ว" — แท็บ กฎทั้งหมด ในป๊อป ตั้งค่า Workflow (เจ้าของเลือก 2026-12-14 แบบ A จัดตามเหตุการณ์ + ข้อ 1-5)
+ *   แถว = เหตุการณ์ · ในแถว = ช่องทาง (ในระบบ / LINE / Discord) + ส่งถึงใคร + สวิตช์ + ปุ่มแก้ข้อความ (ไปหน้าเดิมที่แก้ได้)
+ *   ทะเบียน = lib/builtin-alerts · สถานะ = GET /api/creative-tasks/builtin-alerts
+ *   เปิด/ปิด = เรียก API เดิมของที่เก็บนั้น (สวิตช์ตรงกับหน้าเดิมเสมอ · ประวัติลงตามเดิม) · มีปุ่ม "ย้อนกลับ" ในแจ้งผลมุมจอ
+ *   ไม่มีสิทธิ์แก้ที่เก็บไหน = เห็นสถานะอย่างเดียว
+ */
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import { useT } from "@/components/i18n";
+import { Icon } from "@/components/icon";
+import { useToast } from "@/components/toast";
+import { apiFetch } from "@/lib/api";
+import { builtinFor, builtinNeedsSetup, builtinOn, type BuiltinChannel, type BuiltinFlow, type BuiltinState, type BuiltinSwitch } from "@/lib/builtin-alerts";
+import { cleanReviewFlow } from "@/lib/task-review-flow";
+
+type Can = { bell: boolean; line: boolean; discord: boolean; review: boolean };
+const CH_LOOK: Record<BuiltinChannel["ch"], { th: string; en: string; cls: string; icon: string }> = {
+  bell: { th: "ในระบบ", en: "In-app", cls: "bg-amber-50 text-amber-800 border-amber-200", icon: "i:bell" },
+  line: { th: "LINE", en: "LINE", cls: "bg-green-50 text-green-800 border-green-200", icon: "i:message-circle" },
+  discord: { th: "Discord", en: "Discord", cls: "bg-indigo-50 text-indigo-800 border-indigo-200", icon: "i:brand-discord" },
+};
+const canFor = (sw: BuiltinSwitch, c: Can) => (sw.kind === "bell" ? c.bell : sw.kind === "line" ? c.line : sw.kind === "review" ? c.review : c.discord);
+
+async function send(url: string, method: string, body: unknown): Promise<string | null> {
+  const r = await apiFetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (r.ok) return null;
+  const j = await r.json().catch(() => null);
+  return (j?.error as string) || "บันทึกไม่สำเร็จ";
+}
+
+/** เปิด/ปิด 1 สวิตช์ ผ่าน API เดิมของที่เก็บนั้น */
+async function setSwitch(sw: BuiltinSwitch, on: boolean, s: BuiltinState): Promise<string | null> {
+  switch (sw.kind) {
+    case "bell": return send("/api/admin/bell-switches", "POST", { events: sw.events, enabled: on });
+    case "line": return send("/api/admin/line-console", "POST", { event: sw.event, enabled: on });
+    case "discord": return send("/api/admin/discord/events", "PATCH", { rules: { [sw.key]: { enabled: on } } });
+    case "ready": return send("/api/admin/discord/task-ready-alert", "PATCH", { enabled: on, channel_id: s.ready.channel_id, channel_name: s.ready.channel });
+    case "review": {
+      const j = await apiFetch("/api/creative-tasks/review-flow").then((r) => r.json()).catch(() => null);
+      if (!j?.data?.flow) return "โหลดค่าเดิมไม่สำเร็จ";
+      const f = cleanReviewFlow(j.data.flow);
+      const ch = on ? "discord" : "app";
+      const by = f.by_type ? Object.fromEntries(Object.entries(f.by_type).map(([k, v]) => [k, { ...v, channel: ch }])) : undefined;
+      return send("/api/creative-tasks/review-flow", "PUT", { flow: { ...f, channel: ch, by_type: by } });
+    }
+  }
+}
+
+export function BuiltinAlerts({ flow }: { flow: BuiltinFlow }) {
+  const t = useT();
+  const toast = useToast();
+  const [st, setSt] = useState<BuiltinState | null>(null);
+  const [can, setCan] = useState<Can>({ bell: false, line: false, discord: false, review: false });
+  const [err, setErr] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setErr(false);
+    const j = await apiFetch("/api/creative-tasks/builtin-alerts").then((r) => r.json()).catch(() => null);
+    if (!j?.data?.state) { setErr(true); return; }
+    setSt(j.data.state as BuiltinState); setCan(j.data.can as Can);
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+
+  const flip = async (key: string, label: string, sw: BuiltinSwitch, on: boolean) => {
+    if (!st) return;
+    setBusy(key);
+    try {
+      const e = await setSwitch(sw, on, st);
+      if (e) { toast.error(t(e, "Couldn't save — try again")); return; }
+      await load();
+      toast.undo(on ? t(`เปิดแจ้งเตือน “${label}” แล้ว`, `Turned on “${label}”`) : t(`ปิดแจ้งเตือน “${label}” แล้ว`, `Turned off “${label}”`), async () => {
+        const e2 = await setSwitch(sw, !on, st); if (e2) toast.error(t(e2, "Couldn't undo")); await load();
+      });
+    } finally { setBusy(null); }
+  };
+
+  const rows = builtinFor(flow);
+  if (err) return <div className="text-[12px] text-slate-500">{t("โหลดแจ้งเตือนเดิมไม่สำเร็จ", "Couldn't load built-in alerts")} · <button type="button" onClick={() => void load()} className="text-violet-700 hover:underline">{t("ลองใหม่", "Try again")}</button></div>;
+  if (!st) return <div className="text-[12px] text-slate-400">{t("กำลังโหลด…", "Loading…")}</div>;
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex flex-wrap items-baseline gap-x-2">
+        <span className="text-[12.5px] font-medium text-slate-700">{t("แจ้งเตือนที่ระบบทำอยู่แล้ว", "Built-in alerts")}</span>
+        <span className="text-[11px] text-slate-400">{t("เปิด/ปิดที่นี่ = ตรงกับหน้าตั้งค่าเดิม · ดินสอ = แก้ข้อความ/ห้อง/กลุ่ม", "Switches here match the old settings pages · pencil = edit message / channel / group")}</span>
+      </div>
+      {(!st.discordAll || !st.lineAll) && (
+        <div className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11.5px] text-amber-800">
+          {[!st.discordAll && t("Discord ปิดทั้งระบบอยู่", "Discord is off system-wide"), !st.lineAll && t("LINE (รายงาน) ปิดทั้งระบบอยู่", "LINE (reports) is off system-wide")].filter(Boolean).join(" · ")}
+          {" — "}<Link href="/admin/email-reports" className="underline">{t("เปิดที่หน้าช่องทางทั้งระบบ", "Turn on in system channels")}</Link>
+        </div>
+      )}
+      <div className="rounded-xl border border-slate-200 divide-y divide-slate-100">
+        {rows.map((a) => (
+          <div key={a.id} className="px-2.5 py-2 sm:flex sm:items-start sm:gap-3">
+            <div className="text-[12.5px] font-medium text-slate-800 sm:w-52 sm:shrink-0 sm:pt-1">{t(a.th, a.en)}</div>
+            <div className="mt-1 sm:mt-0 flex-1 min-w-0 space-y-1">
+              {a.channels.map((c, i) => {
+                const key = `${a.id}:${i}`, on = builtinOn(c.sw, st), setup = builtinNeedsSetup(c.sw, st), look = CH_LOOK[c.ch], editable = canFor(c.sw, can);
+                return (
+                  <div key={key} className="flex flex-wrap items-center gap-1.5 text-[12px]">
+                    <span className={`inline-flex items-center gap-1 rounded-full border px-1.5 h-5 text-[11px] ${look.cls}`}><Icon value={look.icon} size={10} />{t(look.th, look.en)}</span>
+                    <span className="min-w-0 flex-1 truncate text-slate-500" title={c.note ? t(c.note, c.note_en ?? c.note) : undefined}>{t(c.to, c.to_en)}{c.note && <span className="text-slate-400"> · {t(c.note, c.note_en ?? c.note)}</span>}</span>
+                    {setup && !on ? (
+                      <Link href={c.edit ?? "/admin/discord"} className="text-[11px] text-amber-700 hover:underline">{c.ch === "line" ? t("ยังไม่ได้ตั้งกลุ่ม", "No group set") : t("ยังไม่ได้ตั้งห้อง", "No channel set")}</Link>
+                    ) : (
+                      <button type="button" role="switch" aria-checked={on} disabled={!editable || busy === key} onClick={() => void flip(key, t(a.th, a.en), c.sw, !on)}
+                        title={editable ? undefined : t("แอดมินเป็นคนเปิด/ปิด", "Admins can switch this")}
+                        className={`relative h-5 w-9 shrink-0 rounded-full transition disabled:opacity-60 ${on ? "bg-emerald-500" : "bg-slate-300"}`}>
+                        <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${on ? "left-[18px]" : "left-0.5"}`} />
+                        <span className="sr-only">{on ? t("เปิดอยู่", "On") : t("ปิดอยู่", "Off")}</span>
+                      </button>
+                    )}
+                    {c.edit && <Link href={c.edit} className="inline-flex h-6 w-6 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700" title={t("แก้ข้อความ / ห้อง / กลุ่ม", "Edit message / channel / group")}><Icon value="i:pencil" size={12} /></Link>}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

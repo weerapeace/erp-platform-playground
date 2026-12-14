@@ -28,6 +28,7 @@ import { StepRulesTab } from "@/components/flow-map/steps/step-popup";
 import { ChainRulePopup, automationHref } from "@/components/flow-map/steps/chain-popup";
 import { FlowInbox } from "@/components/flow-map/steps/inbox";
 import { ReviewFlowCard, useReviewFlowBadge } from "./review-flow-card";
+import { BuiltinAlerts } from "./builtin-alerts";
 import { CH, ruleLine } from "@/components/flow-map/steps";
 
 const fmt = (n: number) => n.toLocaleString("th-TH");
@@ -84,6 +85,8 @@ export function TaskWorkflowPopup({ onClose, onOpenTask }: { onClose: () => void
             {([["task", t("งาน (Task)", "Tasks")], ["post", t("โพสต์คอนเทนต์", "Content posts")], ["pt", t("ตั๋วงานช่าง Pattern", "Pattern tickets")]] as const).map(([k, label]) => (
               <section key={k} className="space-y-2">
                 <div className="text-[13px] font-semibold text-slate-700">{label}</div>
+                <BuiltinAlerts flow={k} />
+                <div className="text-[12.5px] font-medium text-slate-700 pt-1">{t("กฎที่ตั้งเอง", "Your rules")}</div>
                 <StepRulesTab id={k} api={api} ruleLine={(r) => ruleLine(r, t)} chName={(x) => CH(t)[x]} />
               </section>
             ))}

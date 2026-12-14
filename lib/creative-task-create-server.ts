@@ -130,10 +130,11 @@ export async function createCreativeTask(
     actorId: actor.id, actorName: actor.name, metadata: { task_no: taskNo, title },
   });
 
-  // แจ้งเตือนผู้รับผิดชอบ (แปลง employee → auth user id ก่อน; ไม่มีบัญชีคู่ = ข้าม)
-  if (body.assignee_id) {
-    const authId = await employeeAuthId(admin, body.assignee_id);
-    if (authId) {
+  // แจ้งเตือนผู้รับผิดชอบ "ทุกคน" (เจ้าของเลือก 2026-12-14 ข้อ 4 · เดิมแจ้งแค่คนหลัก) — แปลง employee → auth user id ก่อน · ไม่มีบัญชีคู่ = ข้าม · ไม่แจ้งตัวเอง
+  {
+    const empIds = [...new Set([body.assignee_id, ...taskAssignees].filter(Boolean) as string[])];
+    const authIds = [...new Set((await Promise.all(empIds.map((e) => employeeAuthId(admin, e)))).filter(Boolean) as string[])].filter((id) => id !== actor.id);
+    for (const authId of authIds) {
       await notify(admin, {
         userId: authId, eventType: "task_assigned",
         title: `มอบหมายงานใหม่: ${title}`, body: taskNo, entityId: row.id, priority: "normal",

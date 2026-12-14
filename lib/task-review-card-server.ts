@@ -11,6 +11,12 @@ import { absoluteUrl } from "@/lib/app-url";
 import { discordReady, discordSend } from "@/lib/discord";
 import { discordEventDef, renderDiscordTemplate, templateOf } from "@/lib/discord-events";
 import { loadDiscordEventSettings } from "@/lib/discord-events-server";
+import { loadReportChannels } from "@/lib/email-report/channels";
+
+/** สวิตช์ "Discord ทั้งระบบ" (erp_report_channels) — ปิด = การ์ดส่งตรวจ/เตือนซ้ำ หยุดด้วย (เจ้าของเลือก 2026-12-14 ข้อ 2) · อ่านไม่ได้ = ถือว่าเปิด */
+async function discordAllOn(admin: Admin): Promise<boolean> {
+  try { return (await loadReportChannels(admin)).discord !== false; } catch { return true; }
+}
 import { anyReviewFlow, cleanReviewFlow, reviewCustomId, reviewFlowFor, reviewOverdue, REVIEW_STATUS, TASK_REVIEW_FLOW_KEY, type TaskReviewFlow } from "@/lib/task-review-flow";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
@@ -50,6 +56,7 @@ export async function sendTaskReviewCard(admin: Admin, taskId: string, actor: { 
     const flow = await loadReviewFlow(admin);
     if (!anyReviewFlow(flow, (f) => f.channel === "discord")) return { sent: false, why: "channel_app" };
     if (!discordReady().bot) return { sent: false, why: "bot_off" };
+    if (!(await discordAllOn(admin))) return { sent: false, why: "discord_off" };
     const ch = await reviewChannel(admin);
     if (!ch) return { sent: false, why: "no_channel" };
     const { data } = await admin.from("erp_creative_tasks").select("id, task_no, title, status, task_type, readiness_done, readiness_total, reviewer_id, approver_id").eq("id", taskId).maybeSingle();
@@ -82,7 +89,7 @@ export async function sendTaskReviewCard(admin: Admin, taskId: string, actor: { 
 /** เตือนงานที่รออนุมัติเกินเวลา (1 ครั้งต่อรอบที่ส่งตรวจ) */
 export async function remindTaskReviews(admin: Admin, now = Date.now()): Promise<number> {
   const flow = await loadReviewFlow(admin);
-  if (!anyReviewFlow(flow, (f) => f.channel === "discord" && f.remind_hours > 0) || !discordReady().bot) return 0;
+  if (!anyReviewFlow(flow, (f) => f.channel === "discord" && f.remind_hours > 0) || !discordReady().bot || !(await discordAllOn(admin))) return 0;
   const ch = await reviewChannel(admin);
   if (!ch) return 0;
   const { data: rows } = await admin.from("erp_creative_tasks").select("id, task_no, title, status, task_type, readiness_done, readiness_total, reviewer_id, approver_id, updated_at")
@@ -129,6 +136,7 @@ export async function remindTaskReviews(admin: Admin, now = Date.now()): Promise
 /** ปุ่ม "ทดสอบส่งการ์ด" ในหน้าตั้งค่า — ส่งการ์ดตัวอย่าง (ปุ่มกดไม่ได้ ไม่ผูกงานจริง) ไปห้องเดียวกับการ์ดจริง */
 export async function sendTestReviewCard(admin: Admin, by: string | null): Promise<{ sent: boolean; why?: string; channel?: string | null }> {
   if (!discordReady().bot) return { sent: false, why: "bot_off" };
+  if (!(await discordAllOn(admin))) return { sent: false, why: "discord_off" };
   const ch = await reviewChannel(admin);
   if (!ch) return { sent: false, why: "no_channel" };
   try {
