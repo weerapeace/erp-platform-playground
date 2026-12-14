@@ -4,6 +4,8 @@
  *     **หนา** · *เอียง* · __ขีดเส้นใต้__ · ~~ขีดฆ่า~~ · `กล่องก๊อป`
  *     {c:#rrggbb}สี{/c} · {h:#rrggbb}ไฮไลต์{/h} · {z:18}ขนาด px{/z} · {l}ตัวบาง{/l}
  *     {g:#aaaaaa-#bbbbbb}ไล่สี{/g} · {sh}เงา{/sh}
+ *   รอบ 2 (Discord): ||ซ่อน|| · บรรทัดขึ้นต้น "> " = กรอบอ้างอิง · {t:R:unix} เวลา (ตัวระบบใส่ให้จากค่า {xxx (นับเวลา)})
+ *     · {@u:uuid|ชื่อ} แท็กคน (ตัวระบบใส่ให้จาก {@คนทำ} ฯลฯ · Discord = แท็กจริงถ้าผูกบัญชี · ที่อื่น = @ชื่อ)
  *   เครื่องหมายไม่ข้ามบรรทัด · เปิดแล้วไม่ปิด = แสดงเป็นตัวอักษรตามเดิม
  *   ปลายทางแปลงเอง: toDiscordText (markdown ของ Discord · ขนาดทั้งบรรทัด → # / ## / -#) · toPlainText (ตัดทิ้งหมด)
  *     หน้าจอ = components/discord-card-editor (IconText วาดตาม CHANNEL_CAPS)
@@ -13,8 +15,10 @@
  */
 import { THEME_FONTS, fontsHref, type ThemeFont } from "@/lib/erp-theme-fonts";
 
-export type MsgMark = "b" | "it" | "u" | "s" | "code" | "c" | "h" | "z" | "l" | "g" | "sh";
-export type MsgNode = { k: "text"; v: string } | { k: "icon"; key: string } | { k: MsgMark; a?: string; c: MsgNode[] };
+export type MsgMark = "b" | "it" | "u" | "s" | "code" | "c" | "h" | "z" | "l" | "g" | "sh" | "sp";
+export type MsgTimeStyle = "R" | "F" | "f" | "D" | "d" | "T" | "t";
+export type MsgNode = { k: "text"; v: string } | { k: "icon"; key: string } | { k: "time"; style: MsgTimeStyle; unix: number } | { k: "mention"; id: string; name: string }
+  | { k: MsgMark; a?: string; c: MsgNode[] };
 
 const HEX = "#[0-9a-fA-F]{6}";
 const OPEN_ARG = new RegExp(`^\\{(c|h):(${HEX})\\}`);
@@ -23,6 +27,15 @@ const OPEN_G = new RegExp(`^\\{g:(${HEX})-(${HEX})\\}`);
 const OPEN_FLAG = /^\{(l|sh)\}/;
 const CLOSE_TOK = /^\{\/(c|h|z|g|l|sh)\}/;
 const ICON = /^\{i:([a-z0-9-]{1,48})\}/;
+const TIME = /^\{t:([RFfDdTt]):(\d{9,11})\}/;
+const MENTION = /^\{@u:([0-9a-f-]{36})\|([^{}|]{0,60})\}/;
+/** โทเคนเวลา (ตัวระบบใส่ในค่าตัวแปร) · วันที่ล้วน = เที่ยงคืนเวลาไทย */
+export const timeToken = (d: Date | string | number, style: MsgTimeStyle = "R"): string | null => {
+  const ms = d instanceof Date ? d.getTime() : typeof d === "number" ? d : Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(d) ? `${d}T00:00:00+07:00` : d);
+  return Number.isFinite(ms) ? `{t:${style}:${Math.round(ms / 1000)}}` : null;
+};
+/** โทเคนแท็กคน (ตัวระบบใส่ในค่าตัวแปร) */
+export const mentionToken = (id: string, name: string): string => `{@u:${id}|${name.replace(/[{}|]/g, " ").slice(0, 60)}}`;
 export const MSG_SIZE_MIN = 6, MSG_SIZE_MAX = 25;
 
 type Frame = { k: MsgMark | "root"; a?: string; raw: string; c: MsgNode[] };
@@ -63,9 +76,14 @@ export function parseMsgLine(line: string): MsgNode[] {
     }
     if (rest.startsWith("__")) { if (has("u")) close("u"); else open("u", "__"); i += 2; continue; }
     if (rest.startsWith("~~")) { if (has("s")) close("s"); else open("s", "~~"); i += 2; continue; }
+    if (rest.startsWith("||")) { if (has("sp")) close("sp"); else open("sp", "||"); i += 2; continue; }
     if (ch === "{") {
       let m = ICON.exec(rest);
       if (m) { top().c.push({ k: "icon", key: m[1] }); i += m[0].length; continue; }
+      m = TIME.exec(rest);
+      if (m) { top().c.push({ k: "time", style: m[1] as MsgTimeStyle, unix: Number(m[2]) }); i += m[0].length; continue; }
+      m = MENTION.exec(rest);
+      if (m) { top().c.push({ k: "mention", id: m[1], name: m[2] }); i += m[0].length; continue; }
       m = OPEN_ARG.exec(rest);
       if (m) { open(m[1] as MsgMark, m[0], m[2].toLowerCase()); i += m[0].length; continue; }
       m = OPEN_Z.exec(rest);
@@ -90,18 +108,40 @@ export function parseMsgLine(line: string): MsgNode[] {
 }
 
 export const DIVIDER = "---";
-export type MsgLine = { kind: "divider" } | { kind: "text"; nodes: MsgNode[] };
+export const QUOTE = "> ";
+export type MsgLine = { kind: "divider" } | { kind: "text"; nodes: MsgNode[]; quote?: boolean };
 export const parseMsg = (text: string): MsgLine[] =>
-  text.split("\n").map((l) => (l.trim() === DIVIDER ? { kind: "divider" as const } : { kind: "text" as const, nodes: parseMsgLine(l) }));
+  text.split("\n").map((l) => {
+    if (l.trim() === DIVIDER) return { kind: "divider" as const };
+    if (l.startsWith(QUOTE)) return { kind: "text" as const, nodes: parseMsgLine(l.slice(QUOTE.length)), quote: true };
+    return { kind: "text" as const, nodes: parseMsgLine(l) };
+  });
+
+const TH_TZ = "Asia/Bangkok";
+/** เวลาแบบภาษาคน (ช่องทางที่นับเวลาเองไม่ได้) · R = "อีก 2 วัน" / "3 ชม.ที่แล้ว" */
+export function timeText(unix: number, style: MsgTimeStyle, now = Date.now(), en = false): string {
+  const d = new Date(unix * 1000);
+  const loc = en ? "en-GB" : "th-TH";
+  if (style === "R") {
+    const diff = unix * 1000 - now, a = Math.abs(diff), fut = diff > 0;
+    const [n, uTh, uEn] = a < 3600e3 ? [Math.max(1, Math.round(a / 60e3)), "นาที", "min"] : a < 86400e3 ? [Math.round(a / 3600e3), "ชม.", "h"] : [Math.round(a / 86400e3), "วัน", "d"];
+    return en ? (fut ? `in ${n} ${uEn}` : `${n} ${uEn} ago`) : (fut ? `อีก ${n} ${uTh}` : `${n} ${uTh}ที่แล้ว`);
+  }
+  const date = { day: "numeric", month: style === "d" ? "2-digit" : "short", year: style === "d" ? "2-digit" : "numeric", timeZone: TH_TZ } as const;
+  const time = { hour: "2-digit", minute: "2-digit", timeZone: TH_TZ } as const;
+  if (style === "T" || style === "t") return d.toLocaleTimeString(loc, time);
+  if (style === "D" || style === "d") return d.toLocaleDateString(loc, date);
+  return `${d.toLocaleDateString(loc, date)} ${d.toLocaleTimeString(loc, time)}`;
+}
 
 /** ข้อความในโหนด (ไม่มีเครื่องหมาย) · icon = ฟังก์ชันแปลงไอคอน */
 export function nodesText(nodes: MsgNode[], icon: (key: string) => string = (k) => `{i:${k}}`): string {
-  return nodes.map((n) => (n.k === "text" ? n.v : n.k === "icon" ? icon(n.key) : nodesText(n.c, icon))).join("");
+  return nodes.map((n) => (n.k === "text" ? n.v : n.k === "icon" ? icon(n.key) : n.k === "time" ? timeText(n.unix, n.style) : n.k === "mention" ? `@${n.name}` : nodesText(n.c, icon))).join("");
 }
 
 /** ช่องทางที่ไม่รองรับการแต่ง: ตัดเครื่องหมายทิ้ง · เส้นคั่น = ───── · ไอคอนคงเป็นโทเคน (ตัวเรียกแปลงต่อ) */
 export const toPlainText = (text: string): string =>
-  parseMsg(text).map((l) => (l.kind === "divider" ? "──────────" : nodesText(l.nodes))).join("\n");
+  parseMsg(text).map((l) => (l.kind === "divider" ? "──────────" : (l.quote ? "│ " : "") + nodesText(l.nodes))).join("\n");
 
 /** ขนาด px → หัวบรรทัด Discord (ใช้เมื่อทั้งบรรทัดเป็นขนาดเดียว) */
 export function discordSizePrefix(px: number): string {
@@ -111,11 +151,15 @@ export function discordSizePrefix(px: number): string {
   if (px <= 11) return "-# ";
   return "";
 }
-function discordNodes(nodes: MsgNode[]): string {
+type MentionFn = (id: string, name: string) => string;
+const plainMention: MentionFn = (_id, name) => `@${name}`;
+function discordNodes(nodes: MsgNode[], mention: MentionFn = plainMention): string {
   return nodes.map((n) => {
     if (n.k === "text") return n.v;
     if (n.k === "icon") return `{i:${n.key}}`;
-    const inner = discordNodes(n.c);
+    if (n.k === "time") return `<t:${n.unix}:${n.style}>`;
+    if (n.k === "mention") return mention(n.id, n.name);
+    const inner = discordNodes(n.c, mention);
     if (!inner.trim()) return inner;
     switch (n.k) {
       case "b": return `**${inner}**`;
@@ -123,32 +167,38 @@ function discordNodes(nodes: MsgNode[]): string {
       case "u": return `__${inner}__`;
       case "s": return `~~${inner}~~`;
       case "code": return "`" + inner.replace(/`/g, "ˋ") + "`";
+      case "sp": return `||${inner}||`;
       default: return inner; // สี · ไฮไลต์ · ขนาดกลางบรรทัด · บาง · ไล่สี · เงา = Discord ทำไม่ได้
     }
   }).join("");
 }
-/** Discord: markdown ของ Discord · บรรทัดที่ทั้งบรรทัดตั้งขนาดไว้ → หัวข้อ/ตัวเล็ก · เส้นคั่น = ━━━ */
-export function toDiscordText(text: string): string {
+/** Discord: markdown ของ Discord · บรรทัดที่ทั้งบรรทัดตั้งขนาดไว้ → หัวข้อ/ตัวเล็ก · เส้นคั่น = ━━━
+ *  mention = แปลงแท็กคน (ตัวส่งใส่ <@discordId> ถ้าผูกบัญชีไว้ · ไม่ใส่ = @ชื่อ) */
+export function toDiscordText(text: string, mention: MentionFn = plainMention): string {
   return parseMsg(text).map((l) => {
     if (l.kind === "divider") return "━━━━━━━━━━━━";
+    const q = l.quote ? QUOTE : "";
     const real = l.nodes.filter((n) => !(n.k === "text" && !n.v.trim()));
     if (real.length === 1 && real[0].k === "z") {
       const z = real[0] as { k: "z"; a?: string; c: MsgNode[] };
       const p = discordSizePrefix(Number(z.a));
-      const body = discordNodes(z.c).trim();
-      if (p && body) return p + body;
+      const body = discordNodes(z.c, mention).trim();
+      if (p && body) return q + p + body;
     }
-    return discordNodes(l.nodes);
+    return q + discordNodes(l.nodes, mention);
   }).join("\n");
 }
 
+/** คนที่ถูกแท็กในข้อความ (ตัวส่ง Discord ใช้หาบัญชีที่ผูกไว้) */
+export const mentionsIn = (text: string): string[] => [...new Set([...text.matchAll(/\{@u:([0-9a-f-]{36})\|/g)].map((m) => m[1]))];
+
 // ── ช่องทางไหนแสดงอะไรได้ (ตอนนี้) ──
-export type MsgFeature = "bold" | "italic" | "underline" | "strike" | "size" | "color" | "highlight" | "light" | "code" | "font" | "special";
+export type MsgFeature = "bold" | "italic" | "underline" | "strike" | "size" | "color" | "highlight" | "light" | "code" | "font" | "special" | "spoiler" | "quote" | "time" | "mention";
 export type MsgChannelKey = "app" | "line" | "email" | "discord" | "tv";
 export type MsgCap = true | "partial";
 /** อัปเดตเมื่อช่องทางนั้นส่งแบบแต่งได้จริง (รอบ 4 ในระบบ/ทีวี · รอบ 5 LINE การ์ด/อีเมล) */
 export const CHANNEL_CAPS: Record<MsgChannelKey, Partial<Record<MsgFeature, MsgCap>>> = {
-  discord: { bold: true, italic: true, underline: true, strike: true, code: true, size: "partial" },
+  discord: { bold: true, italic: true, underline: true, strike: true, code: true, size: "partial", spoiler: true, quote: true, time: true, mention: true },
   app: {},
   line: {},
   email: {},
@@ -166,6 +216,10 @@ export function capNote(ch: MsgChannelKey, f: MsgFeature, t: (th: string, en: st
     if (f === "light") return t("Discord ไม่มีตัวบาง — ขึ้นเป็นตัวปกติ", "Discord has no light weight — shows as normal");
     if (f === "font") return t("Discord ใช้ฟอนต์ของแอปเอง เปลี่ยนไม่ได้", "Discord uses its own font");
   }
+  if (f === "spoiler") return t("ช่องทางนี้ซ่อนข้อความไม่ได้ — ข้อความจะขึ้นให้เห็นเลย", "This channel cannot hide text — it shows openly");
+  if (f === "time") return t("ช่องทางนี้นับเวลาเองไม่ได้ — ขึ้นเป็นเวลาตอนส่ง เช่น “อีก 2 วัน”", "This channel cannot count live — shows the time at sending, e.g. “in 2 d”");
+  if (f === "mention") return t("ช่องทางนี้แท็กคนไม่ได้ — ขึ้นเป็น @ชื่อ", "This channel cannot tag people — shows @name");
+  if (f === "quote") return t("ช่องทางนี้ไม่มีกรอบอ้างอิง — ขึ้นเป็นเส้น │ หน้าบรรทัด", "No quote box here — shows a │ line instead");
   const name = { app: t("ในระบบ", "In-app"), line: "LINE", email: t("อีเมล", "Email"), tv: t("ทีวี", "TV"), discord: "Discord" }[ch];
   return t(`${name} ตอนนี้ยังส่งเป็นข้อความธรรมดา — เก็บการแต่งไว้ จะแสดงเมื่อช่องทางนี้แต่งได้`, `${name} still sends plain text — the styling is kept and shows once this channel supports it`);
 }

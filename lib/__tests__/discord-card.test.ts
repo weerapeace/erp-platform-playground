@@ -40,6 +40,12 @@ describe("discord-card (การ์ด Discord กลาง)", () => {
     expect(b.map((x) => x.label)).toEqual(["เปิดเอกสาร", "PDF / พิมพ์", "ยืนยัน → ลูกค้าตอบรับ", "รับทราบ", "ตอบกลับ"]);
     expect(b[2].custom_id).toBe(`fc:c:qt:${ID}:accepted`);
   });
+  it("แท็กคน: ใส่ในข้อความบนการ์ด + อนุญาตเฉพาะคนนั้น · id แปลก = ทิ้ง", () => {
+    const m = buildCardMessage({ spec: DEFAULT_CARD, ...base, ping: ["123456789012", "@everyone"] });
+    expect(m.content).toBe("<@123456789012>");
+    expect(m.allowed_mentions).toEqual({ parse: [], users: ["123456789012"] });
+    expect(buildCardMessage({ spec: DEFAULT_CARD, ...base }).allowed_mentions).toEqual({ parse: [] });
+  });
   it("ไม่มีรูป = ไม่มีกล่องรูป · บรรทัดสั้น = ข้อความเดียว ไม่มีการ์ด", () => {
     expect(buildCardMessage({ spec: DEFAULT_CARD, ...base, image: null }).embeds?.[0].thumbnail).toBeUndefined();
     const line = buildCardMessage({ spec: { ...DEFAULT_CARD, layout: "line" }, ...base });

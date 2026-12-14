@@ -17,9 +17,9 @@ import { useT } from "@/components/i18n";
 import { useTabFill, TabFillHint } from "@/components/form/tab-fill";
 import { loadRecent, pushRecent, RECENT_KEYS } from "@/lib/recent-picks";
 import { MSG_ICON_SETS, isMsgIcon, msgIconLabel, searchMsgIcons } from "@/lib/msg-icons";
-import { DIVIDER, parseMsg, gradientCss, MSG_GRADIENTS, SHADOW_CSS, discordSizePrefix, capNote, msgFont, msgFontHref, msgFontOptions, type MsgNode, type MsgFeature, type MsgCap, type MsgChannelKey } from "@/lib/msg-format";
+import { DIVIDER, parseMsg, gradientCss, MSG_GRADIENTS, SHADOW_CSS, discordSizePrefix, timeText, QUOTE, capNote, msgFont, msgFontHref, msgFontOptions, type MsgNode, type MsgFeature, type MsgCap, type MsgChannelKey } from "@/lib/msg-format";
 import type { TextStyle, TextStyleFeature } from "@/lib/text-style";
-import { esc, CODE_CLS, gradStyle, iconHtml, toEditHtml, fromEditDom, hexOf, pxOf, hasProp, stripProp, type Prop } from "./edit-dom";
+import { esc, SP_CLS, CODE_CLS, gradStyle, iconHtml, toEditHtml, fromEditDom, hexOf, pxOf, hasProp, stripProp, type Prop } from "./edit-dom";
 export { iconHtml, toEditHtml, fromEditDom } from "./edit-dom";
 
 // ── แปลงข้อความ ↔ ช่องพิมพ์ = ./edit-dom (pure DOM ไม่มี React · ทดสอบในเบราว์เซอร์ได้) ──
@@ -32,6 +32,8 @@ function renderNodes(nodes: MsgNode[], caps: Caps, key = ""): ReactNode[] {
     const k = `${key}${i}`;
     if (n.k === "text") return <Fragment key={k}>{n.v}</Fragment>;
     if (n.k === "icon") return isMsgIcon(n.key) ? <Icon key={k} value={`i:${n.key}`} size="1.05em" className="inline align-[-0.15em] opacity-70" /> : <Fragment key={k}>{`{i:${n.key}}`}</Fragment>;
+    if (n.k === "time") return can(caps, "time") ? <span key={k} className="rounded px-1 bg-slate-500/15" title={timeText(n.unix, "F")}>{timeText(n.unix, n.style)}</span> : <Fragment key={k}>{timeText(n.unix, n.style)}</Fragment>;
+    if (n.k === "mention") return can(caps, "mention") ? <span key={k} className="rounded px-0.5 bg-indigo-500/20 text-indigo-600 font-medium">@{n.name}</span> : <Fragment key={k}>@{n.name}</Fragment>;
     const kids = renderNodes(n.c, caps, `${k}.`);
     const span = (f: MsgFeature, style: CSSProperties) => (can(caps, f) ? <span key={k} style={style}>{kids}</span> : <Fragment key={k}>{kids}</Fragment>);
     switch (n.k) {
@@ -46,6 +48,7 @@ function renderNodes(nodes: MsgNode[], caps: Caps, key = ""): ReactNode[] {
       case "l": return span("light", { fontWeight: 300 });
       case "g": return span("special", { backgroundImage: gradientCss(n.a ?? ""), WebkitBackgroundClip: "text", backgroundClip: "text", color: "transparent" });
       case "sh": return span("special", { textShadow: SHADOW_CSS });
+      case "sp": return can(caps, "spoiler") ? <span key={k} className={`${SP_CLS} cursor-help`} title="ซ่อนไว้ · กดดู / hidden · click to reveal">{kids}</span> : <Fragment key={k}>{kids}</Fragment>;
     }
     return <Fragment key={k}>{kids}</Fragment>;
   });
@@ -67,7 +70,8 @@ export function IconText({ text, className = "", caps = "all", font }: { text: s
           const p = discordSizePrefix(Number(real[0].a));
           if (p) return <div key={li} className={DISCORD_LINE[p]}>{renderNodes(real[0].c, caps, `${li}-`)}</div>;
         }
-        return <Fragment key={li}>{renderNodes(l.nodes, caps, `${li}-`)}{li < lines.length - 1 ? "\n" : null}</Fragment>;
+        if (l.quote && can(caps, "quote")) return <div key={li} className="border-l-4 border-slate-400/60 pl-2">{renderNodes(l.nodes, caps, `${li}-`)}</div>;
+        return <Fragment key={li}>{l.quote ? "│ " : null}{renderNodes(l.nodes, caps, `${li}-`)}{li < lines.length - 1 ? "\n" : null}</Fragment>;
       })}
     </div>
   );
@@ -214,6 +218,16 @@ export function IconTextBox({ value, onChange, example, placeholder, single, var
     document.execCommand("insertHTML", false, `<code class="${CODE_CLS}">${esc(s.toString().replace(/\n/g, " "))}</code>&nbsp;`);
     emit(); saveRange();
   };
+  /** ซ่อนข้อความ: เลือกแล้วกด = ซ่อน · เคอร์เซอร์อยู่ในข้อความที่ซ่อน = เอาออก (เก็บตัวอักษรไว้) */
+  const toggleSpoiler = () => {
+    restore();
+    const s = window.getSelection(), root = ref.current;
+    if (!s?.rangeCount || !root) return;
+    let n: Node | null = s.anchorNode;
+    while (n && n !== root && !(n instanceof HTMLElement && n.dataset.sp)) n = n.parentNode;
+    if (n && n !== root) { const r = document.createRange(); r.selectNode(n); s.removeAllRanges(); s.addRange(r); document.execCommand("insertText", false, n.textContent ?? ""); emit(); saveRange(); return; }
+    wrap("spoiler", `<span data-sp="1" class="${SP_CLS}">`);
+  };
   const applyStyle = (next: TextStyle) => {
     if ((next.font ?? "") !== (font ?? "")) { onFont?.(next.font || undefined); return; }
     const cmd: [keyof TextStyle, string][] = [["bold", "bold"], ["italic", "italic"], ["underline", "underline"], ["strike", "strikeThrough"]];
@@ -248,7 +262,7 @@ export function IconTextBox({ value, onChange, example, placeholder, single, var
     onBlur: () => saveRange(),
   });
   const btn = "h-7 min-w-7 px-1.5 inline-flex items-center justify-center gap-1 rounded-md text-slate-600 hover:bg-slate-100 text-[11.5px]";
-  const varList = useMemo(() => vars.slice(0, 40), [vars]);
+  const varList = useMemo(() => vars.slice(0, 80), [vars]);
   const notes = useMemo(() => {
     if (!channel) return undefined;
     const out: Partial<Record<TextStyleFeature, string>> = {};
@@ -257,6 +271,8 @@ export function IconTextBox({ value, onChange, example, placeholder, single, var
   }, [channel, t]);
   const codeNote = channel ? capNote(channel, "code", t) : null;
   const specialNote = channel ? capNote(channel, "special", t) : null;
+  const spoilerNote = channel ? capNote(channel, "spoiler", t) : null;
+  const quoteNote = channel ? capNote(channel, "quote", t) : null;
   const fonts = useMemo(() => onFont ? [{ value: "", label: t("ฟอนต์ของระบบ", "System font") }, ...msgFontOptions().map((o) => ({ value: o.value, label: o.label.replace("(โมโน)", t("(โมโน)", "(mono)")), css: o.css }))] : undefined, [onFont, t]);
   const fontCss = msgFont(font)?.css;
   return (
@@ -291,6 +307,8 @@ export function IconTextBox({ value, onChange, example, placeholder, single, var
         )}
         {!single && <button type="button" onClick={() => run(() => { document.execCommand("insertLineBreak"); document.execCommand("insertText", false, DIVIDER); document.execCommand("insertLineBreak"); })} className={btn} title={t("เส้นคั่น", "Divider")}><Icon value="i:minus" size={14} /></button>}
         {!single && <button type="button" onClick={() => insertText("• ")} className={btn} title={t("หัวข้อย่อย", "Bullet")}><Icon value="i:list" size={14} /></button>}
+        {!noBold && <button type="button" onClick={toggleSpoiler} className={`${btn} ${spoilerNote ? "opacity-60" : ""}`} title={spoilerNote ?? t("ซ่อนข้อความ (Discord กดดู) — เลือกข้อความแล้วกด · กดในข้อความที่ซ่อน = เอาออก", "Hide text (click to reveal in Discord) — select text then click · click inside = remove")}><Icon value="i:eye-off" size={14} /></button>}
+        {!single && <button type="button" onClick={() => insertText(QUOTE)} className={`${btn} ${quoteNote ? "opacity-60" : ""}`} title={quoteNote ?? t("กรอบอ้างอิง — วางเคอร์เซอร์ต้นบรรทัดแล้วกด", "Quote — put the cursor at the line start then click")}><Icon value="i:indent-increase" size={14} /></button>}
         {varList.length > 0 && (
           <Popover panelClassName="p-1.5 w-[240px] max-h-[260px] overflow-auto" trigger={(toggle) => <button type="button" onClick={() => { saveRange(); toggle(); }} className={btn} title={t("แทรกค่าจากเอกสาร", "Insert a value from the document")}><Icon value="i:database" size={14} />{t("ค่าจากเอกสาร", "Doc value")}</button>}>
             {(close) => <div className="grid gap-0.5">{varList.map((v) => <button key={v.key} type="button" onClick={() => { close(); requestAnimationFrame(() => insertText(`{${v.key}}`)); }} className="text-left px-2 py-1 rounded-md hover:bg-amber-50 text-[12px]"><span className="text-slate-800">{t(v.th, v.en)}</span> <span className="text-slate-400">{`{${v.key}}`}</span></button>)}</div>}

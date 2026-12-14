@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseMsgLine, toPlainText, toDiscordText, discordSizePrefix, msgFontOptions, msgFont, isMsgFont, msgFontHref, capNote, channelCan } from "@/lib/msg-format";
+import { parseMsgLine, toPlainText, toDiscordText, discordSizePrefix, msgFontOptions, msgFont, isMsgFont, msgFontHref, capNote, channelCan, timeToken, mentionToken, mentionsIn, timeText } from "@/lib/msg-format";
 
 describe("msg-format", () => {
   it("ของเก่ายังเหมือนเดิม (หนา · เส้นคั่น · ไอคอน)", () => {
@@ -52,5 +52,23 @@ describe("msg-format", () => {
     expect(capNote("discord", "bold", t)).toBeNull();
     expect(capNote("discord", "color", t)).toContain("Discord");
     expect(capNote("line", "bold", t)).toContain("LINE");
+  });
+
+  it("รอบ 2: ซ่อน · กรอบอ้างอิง · เวลา · แท็กคน", () => {
+    const id = "11111111-2222-3333-4444-555555555555";
+    const tok = timeToken("2026-12-20");
+    expect(tok).toBe("{t:R:1797699600}");
+    const txt = `> ||ลับ|| ครบ ${tok} ${mentionToken(id, "สมชาย")}`;
+    expect(toDiscordText(txt)).toBe("> ||ลับ|| ครบ <t:1797699600:R> @สมชาย");
+    expect(toDiscordText(txt, (_i, n) => "<@99>" + n)).toContain("<@99>สมชาย");
+    const plain = toPlainText(txt);
+    expect(plain.startsWith("│ ลับ ครบ ")).toBe(true);
+    expect(plain.endsWith("@สมชาย")).toBe(true);
+    expect(mentionsIn(txt)).toEqual([id]);
+    expect(timeText(1000, "R", 1000 + 2 * 86400e3)).toBe("2 วันที่แล้ว");
+    expect(timeText(1000 + 3 * 3600, "R", 1000e3)).toBe("อีก 3 ชม.");
+    expect(timeToken("ไม่ใช่วันที่")).toBeNull();
+    // spoiler ไม่ปิด = ตัวอักษรเดิม
+    expect(toPlainText("a || b")).toBe("a || b");
   });
 });

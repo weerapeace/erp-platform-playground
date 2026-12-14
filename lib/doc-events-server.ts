@@ -21,6 +21,7 @@ import { r2ImageUrl } from "@/lib/r2-image";
 import { plainChannelText } from "@/lib/msg-icons";
 import { DEFAULT_CARD, buildCardMessage, cardColor, type CardField, type CardMessage } from "@/lib/discord-card";
 import { discordIconTexts, moveTitleIcons } from "@/lib/discord-emoji-server";
+import { mentionsIn } from "@/lib/msg-format";
 import {
   EV_DOCS, EV_CHANNELS, EV_TONES, channelOfAct, defaultBody, defaultTitle, docNo, evCondsPass, evContext, evMatch, fillTemplate, watchPairs,
   type EvChannel, type EvDoc, type EvEventInfo,
@@ -141,24 +142,39 @@ export async function discordCard(admin: Admin, rule: FlowRule, m: Pick<Rendered
   const spec = rule.card ?? DEFAULT_CARD;
   const moved = moveTitleIcons(m.title, m.bodies.discord ?? "");
   const fields = m.fields ?? [];
-  const [title, body, ...vals] = await discordIconTexts(admin, [moved.title, moved.body, ...fields.flatMap((f) => [f.name, f.value])]);
+  // แท็กคน: ผูกบัญชี Discord แล้ว = <@id> (เด้งแจ้งเตือนคนนั้น) · ยังไม่ผูก = @ชื่อ
+  const texts = [moved.title, moved.body, ...fields.flatMap((f) => [f.name, f.value])];
+  const ids = [...new Set(texts.flatMap(mentionsIn))];
+  const did = new Map<string, string>();
+  if (ids.length) {
+    const { data } = await admin.from("erp_discord_links").select("user_id, discord_user_id").in("user_id", ids);
+    for (const r of (data ?? []) as Row[]) if (r.discord_user_id) did.set(String(r.user_id), String(r.discord_user_id));
+  }
+  const ping = new Set<string>();
+  const resolved = texts.map((x) => x.replace(/\{@u:([0-9a-f-]{36})\|([^{}|]{0,60})\}/g, (_m, id: string, name: string) => { const d = did.get(id); if (!d) return `@${name}`; ping.add(d); return `<@${d}>`; }));
+  const [title, body, ...vals] = await discordIconTexts(admin, resolved);
   return buildCardMessage({
     spec, title: title.replace(/<a?:\w+:\d+>/g, "").trim() || m.title, body, fields: fields.map((_, i) => ({ name: vals[i * 2], value: vals[i * 2 + 1] })),
-    color: cardColor(spec, m.status), open: m.link, print: m.print, image: m.image, doc: m.doc, id: m.docId, footer: rule.title, test: opts.test,
+    color: cardColor(spec, m.status), open: m.link, print: m.print, image: m.image, doc: m.doc, id: m.docId, footer: rule.title, test: opts.test, ping: [...ping],
   });
 }
-async function personName(admin: Admin, rule: FlowRule, row: Row | null): Promise<string | null> {
-  if (!rule.ev || !row) return null;
+/** คนทำ (ผู้รับผิดชอบ/คนสร้าง) + ชื่อคนของช่องชนิด "user" ทุกช่อง (ใช้แทน id และแท็ก) — ดึงชื่อทีเดียว */
+async function docPeople(admin: Admin, rule: FlowRule, row: Row | null): Promise<{ person: string | null; personId: string | null; users: Record<string, string> }> {
+  if (!rule.ev || !row) return { person: null, personId: null, users: {} };
   const d = EV_DOCS[rule.ev.doc];
+  const isId = (x: unknown): x is string => typeof x === "string" && /^[0-9a-f-]{36}$/i.test(x);
   const col = d.ownerCol && row[d.ownerCol] ? d.ownerCol : d.creatorCol;
-  const v = col ? row[col] : null;
-  if (v && /^[0-9a-f-]{36}$/i.test(String(v))) return (await people(admin, [String(v)]))[0]?.name ?? null;
-  return (row.created_by_name as string) || (row.requester as string) || (row.requester_name as string) || (row.assignee_name as string) || null;
+  const pv = col ? row[col] : null;
+  const ids = [...(isId(pv) ? [pv] : []), ...Object.entries(d.fields).filter(([, f]) => f.type === "user").map(([c]) => row[c]).filter(isId)];
+  const users: Record<string, string> = {};
+  for (const p of await people(admin, ids)) users[p.id] = p.name;
+  if (isId(pv) && users[pv]) return { person: users[pv], personId: pv, users };
+  return { person: (row.created_by_name as string) || (row.requester as string) || (row.requester_name as string) || (row.assignee_name as string) || null, personId: null, users };
 }
 export async function renderRule(admin: Admin, rule: FlowRule, row: Row, ev: EvEventInfo): Promise<Rendered> {
   const spec = rule.ev!, d = EV_DOCS[spec.doc];
   const link = appUrl(d.href);
-  const ctx = evContext(spec.doc, row, ev, { link, rule: rule.title, person: await personName(admin, rule, row) });
+  const ctx = evContext(spec.doc, row, ev, { link, rule: rule.title, ...(await docPeople(admin, rule, row)) });
   const title = fillTemplate(rule.msg?.title || defaultTitle(spec), ctx);
   const bodies: Partial<Record<EvChannel, string>> = {};
   for (const c of Object.keys(EV_CHANNELS) as EvChannel[]) bodies[c] = fillTemplate(rule.msg?.[c] || defaultBody(spec, c), ctx);

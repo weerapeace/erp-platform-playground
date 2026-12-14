@@ -84,10 +84,12 @@ export function parseCardCustomId(cid: string): { act: CardAct | "m"; doc: EvDoc
 
 // ── ประกอบข้อความ Discord ──
 export type CardEmbed = { title?: string; url?: string; description?: string; color?: number; thumbnail?: { url: string }; fields?: { name: string; value: string; inline?: boolean }[]; footer?: { text: string } };
-export type CardMessage = { content?: string; embeds?: CardEmbed[]; components?: { type: 1; components: Record<string, unknown>[] }[]; allowed_mentions: { parse: string[] } };
+export type CardMessage = { content?: string; embeds?: CardEmbed[]; components?: { type: 1; components: Record<string, unknown>[] }[]; allowed_mentions: { parse: string[]; users?: string[] } };
 export type CardInput = {
   spec: DiscordCardSpec; title: string; body: string; fields: CardField[]; color: string;
   open?: string | null; print?: string | null; image?: string | null; doc?: EvDoc; id?: string; footer?: string; test?: boolean;
+  /** Discord user id ที่แท็ก (ผูกบัญชีแล้ว) — ใส่ในข้อความบนการ์ดให้เด้งแจ้งเตือน */
+  ping?: string[];
 };
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const hexNum = (hex: string) => parseInt(hex.replace("#", ""), 16) || 0;
@@ -113,12 +115,15 @@ export function cardButtonRow(input: Pick<CardInput, "spec" | "open" | "print" |
 /** ข้อความเต็ม — title/body/fields ต้องแทนตัวแปร + แปลงไอคอนเป็นอีโมจิของบอทมาแล้ว */
 export function buildCardMessage(input: CardInput): CardMessage {
   const { spec } = input;
+  // แท็กคน: ใน embed ไม่เด้งแจ้งเตือน → ใส่ซ้ำในข้อความบนการ์ด · อนุญาตเฉพาะคนที่แท็ก (ไม่ให้ @everyone หลุด)
+  const ping = [...new Set((input.ping ?? []).filter((x) => /^\d{5,25}$/.test(x)))].slice(0, 20);
+  const allowed_mentions = ping.length ? { parse: [] as string[], users: ping } : { parse: [] as string[] };
   const tag = input.test ? "🧪 ทดสอบ · " : "";
   const components = cardButtonRow(input);
   const body = input.body.trim();
   if (spec.layout === "line") {
     const first = body.split("\n").find((l) => l.trim()) ?? "";
-    return { content: clip(`${tag}**${input.title}**${first ? ` · ${first.trim()}` : ""}`, 2000), components, allowed_mentions: { parse: [] } };
+    return { content: clip(`${tag}**${input.title}**${first ? ` · ${first.trim()}` : ""}`, 2000), components, allowed_mentions };
   }
   const fields = input.fields.filter((f) => f.name.trim() || f.value.trim()).slice(0, CARD_LIMITS.fields)
     .map((f) => ({ name: clip(f.name.trim() || "​", 256), value: clip(f.value.trim() || "—", 1024), inline: spec.layout === "table" }));
@@ -130,7 +135,7 @@ export function buildCardMessage(input: CardInput): CardMessage {
     ...(fields.length ? { fields } : {}),
     ...(input.footer ? { footer: { text: clip(input.footer, 200) } } : {}),
   };
-  return { embeds: [embed], components, allowed_mentions: { parse: [] } };
+  return { ...(ping.length ? { content: ping.map((x) => `<@${x}>`).join(" ") } : {}), embeds: [embed], components, allowed_mentions };
 }
 
 /** หลังมีคนกดปุ่ม: เพิ่มบรรทัด "✓ ยืนยันโดย X เวลา" ในการ์ดเดิม · ปุ่มที่ใช้แล้ว (ยืนยัน) เอาออก */

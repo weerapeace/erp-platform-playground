@@ -3,9 +3,11 @@
  *   เครื่องหมาย = lib/msg-format · ไอคอน = lib/msg-icons
  */
 import { DIVIDER_LINE, isMsgIcon, msgIconPaths, msgIconLabel } from "@/lib/msg-icons";
-import { parseMsg, gradientCss, SHADOW_CSS, MSG_SIZE_MIN, MSG_SIZE_MAX, type MsgNode } from "@/lib/msg-format";
+import { QUOTE, parseMsg, gradientCss, SHADOW_CSS, MSG_SIZE_MIN, MSG_SIZE_MAX, type MsgNode } from "@/lib/msg-format";
 
 export const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c] as string));
+/** ข้อความซ่อน (Discord กดดู) */
+export const SP_CLS = "rounded px-0.5 bg-slate-700 text-slate-100";
 export const CODE_CLS = "px-1 rounded bg-slate-100 text-slate-800 font-mono text-[0.92em]";
 export const gradStyle = (a: string) => `background-image:${gradientCss(a)};-webkit-background-clip:text;background-clip:text;color:transparent`;
 
@@ -18,6 +20,8 @@ function nodesHtml(nodes: MsgNode[]): string {
   return nodes.map((n) => {
     if (n.k === "text") return esc(n.v);
     if (n.k === "icon") return isMsgIcon(n.key) ? iconHtml(n.key) : esc(`{i:${n.key}}`);
+    if (n.k === "time") return esc(`{t:${n.style}:${n.unix}}`);
+    if (n.k === "mention") return esc(`{@u:${n.id}|${n.name}}`);
     const inner = nodesHtml(n.c);
     switch (n.k) {
       case "b": return `<b>${inner}</b>`;
@@ -31,13 +35,14 @@ function nodesHtml(nodes: MsgNode[]): string {
       case "l": return `<span data-l="1" style="font-weight:300">${inner}</span>`;
       case "g": return `<span data-g="${n.a}" style="${gradStyle(n.a ?? "")}">${inner}</span>`;
       case "sh": return `<span data-sh="1" style="text-shadow:${SHADOW_CSS}">${inner}</span>`;
+      case "sp": return `<span data-sp="1" class="${SP_CLS}">${inner}</span>`;
     }
     return inner;
   }).join("");
 }
 /** ข้อความที่เก็บ → HTML ในช่องพิมพ์ */
 export function toEditHtml(v: string): string {
-  const html = parseMsg(v).map((l) => (l.kind === "divider" ? esc(DIVIDER_LINE) : nodesHtml(l.nodes))).join("<br>");
+  const html = parseMsg(v).map((l) => (l.kind === "divider" ? esc(DIVIDER_LINE) : (l.quote ? esc(QUOTE) : "") + nodesHtml(l.nodes))).join("<br>");
   return html + (v.endsWith("\n") ? "<br>" : "");
 }
 
@@ -66,6 +71,7 @@ function marksOf(n: HTMLElement): [string, string][] {
   const bold = tag === "B" || tag === "STRONG" || isBoldW(st.fontWeight);
   if (!bold && (n.dataset.l || st.fontWeight === "300")) out.push(["{l}", "{/l}"]);
   if (n.dataset.sh) out.push(["{sh}", "{/sh}"]);
+  if (n.dataset.sp) out.push(["||", "||"]);
   if (bold) out.push(["**", "**"]);
   const deco = `${st.textDecorationLine || ""} ${st.textDecoration || ""}`;
   if (tag === "I" || tag === "EM" || st.fontStyle === "italic") out.push(["*", "*"]);
@@ -101,10 +107,10 @@ export function fromEditDom(root: HTMLElement): string {
   return out.replace(/\*\*\*\*/g, "").replace(/~~~~/g, "").replace(/(?<!_)____(?!_)/g, "");
 }
 
-export type Prop = "color" | "highlight" | "size" | "light" | "grad" | "shadow";
+export type Prop = "color" | "highlight" | "size" | "light" | "grad" | "shadow" | "spoiler";
 export const hasProp = (el: HTMLElement, p: Prop) =>
   p === "color" ? !el.dataset.g && !!(el.style.color || el.getAttribute("color")) : p === "highlight" ? !el.dataset.g && !!el.style.backgroundColor
-    : p === "size" ? !!el.style.fontSize : p === "light" ? !!el.dataset.l : p === "grad" ? !!el.dataset.g : !!el.dataset.sh;
+    : p === "size" ? !!el.style.fontSize : p === "light" ? !!el.dataset.l : p === "grad" ? !!el.dataset.g : p === "spoiler" ? !!el.dataset.sp : !!el.dataset.sh;
 export const stripProp = (el: HTMLElement, p: Prop) => {
   if (p === "color") { if (!el.dataset.g) el.style.color = ""; el.removeAttribute("color"); }
   if (p === "highlight" && !el.dataset.g) el.style.backgroundColor = "";
@@ -112,5 +118,6 @@ export const stripProp = (el: HTMLElement, p: Prop) => {
   if (p === "light") { delete el.dataset.l; if (el.style.fontWeight === "300") el.style.fontWeight = ""; }
   if (p === "grad" && el.dataset.g) { delete el.dataset.g; el.style.backgroundImage = ""; el.style.color = ""; el.style.removeProperty("-webkit-background-clip"); el.style.removeProperty("background-clip"); }
   if (p === "shadow") { delete el.dataset.sh; el.style.textShadow = ""; }
+  if (p === "spoiler" && el.dataset.sp) { delete el.dataset.sp; el.className = ""; }
 };
 

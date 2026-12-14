@@ -6,7 +6,7 @@
  *   เพิ่มชนิดเอกสาร = เพิ่มใน EV_DOCS + trigger ใน migration (เทสต์ lib/__tests__/doc-events.test.ts เช็กชื่อตาราง/ช่องซ้ำ)
  *   สถานะ = ทะเบียนเดียวกับ lib/automation-chain (6 ชนิดแรก) + ค่าที่มีในฐานข้อมูลจริง (สำรวจ 2026-12-13)
  */
-import { isMsgFont } from "@/lib/msg-format";
+import { isMsgFont, timeToken, mentionToken } from "@/lib/msg-format";
 
 export type EvDept = "design" | "sales" | "production" | "purchasing" | "warehouse" | "qc" | "accounting" | "hr";
 export const EV_DEPTS: Record<EvDept, { th: string; en: string; icon: string }> = {
@@ -275,9 +275,17 @@ export const EV_SPECIAL_VARS: { key: string; th: string; en: string }[] = [
   { key: "เกินกี่วัน", th: "เกินกำหนดกี่วัน", en: "Days overdue" },
   { key: "ลิงก์", th: "ลิงก์เปิดเอกสาร", en: "Link" },
   { key: "กฎ", th: "ชื่อกฎ", en: "Rule name" },
+  // รอบ 2 (2026-12-14): Discord แท็กคนจริง (ผูกบัญชีแล้ว) · เวลานับเอง — ช่องทางอื่น = @ชื่อ / "อีก 2 วัน"
+  { key: "@คนทำ", th: "แท็ก คนสร้าง/ผู้รับผิดชอบ", en: "Tag creator / assignee" },
+  { key: "เวลาเกิดเหตุ (นับเวลา)", th: "เวลาเกิดเหตุ (นับเวลา)", en: "Event time (live)" },
 ];
+const COUNT = " (นับเวลา)";
 export const varsOf = (doc: EvDoc): { key: string; th: string; en: string }[] =>
-  [...EV_SPECIAL_VARS, ...Object.entries(EV_DOCS[doc].fields).filter(([c]) => c !== "status").map(([, f]) => ({ key: f.th, th: f.th, en: f.en }))];
+  [...EV_SPECIAL_VARS, ...Object.entries(EV_DOCS[doc].fields).filter(([c]) => c !== "status").flatMap(([, f]) => [
+    { key: f.th, th: f.th, en: f.en },
+    ...(f.type === "date" ? [{ key: f.th + COUNT, th: f.th + COUNT, en: `${f.en} (live countdown)` }] : []),
+    ...(f.type === "user" ? [{ key: `@${f.th}`, th: `แท็ก ${f.th}`, en: `Tag ${f.en}` }] : []),
+  ])];
 
 export type EvCtx = Record<string, string>;
 /** แทนค่า {ตัวแปร} — ไม่รู้จัก = คงไว้ (เห็นว่าพิมพ์ผิด) */
@@ -297,7 +305,8 @@ export const docNo = (doc: EvDoc, row: Record<string, unknown>): string => {
   return no ? String(no) : `#${String(row.id ?? "").slice(0, 6)}`;
 };
 export type EvEventInfo = { kind: EvKind; old_status?: string | null; new_status?: string | null; changed?: string[] | null; days_over?: number | null };
-export function evContext(doc: EvDoc, row: Record<string, unknown>, ev: EvEventInfo, extra: { link: string; rule: string; person?: string | null }): EvCtx {
+/** extra.users = ชื่อคนของช่องชนิด "user" (id → ชื่อ) · personId = คนทำ (ใช้แท็ก) */
+export function evContext(doc: EvDoc, row: Record<string, unknown>, ev: EvEventInfo, extra: { link: string; rule: string; person?: string | null; personId?: string | null; users?: Record<string, string> }): EvCtx {
   const d = EV_DOCS[doc];
   const ctx: EvCtx = {
     "เลขที่": docNo(doc, row), "เอกสาร": d.th, "เหตุการณ์": EV_KINDS[ev.kind].th,
@@ -305,7 +314,20 @@ export function evContext(doc: EvDoc, row: Record<string, unknown>, ev: EvEventI
     "ช่องที่แก้": (ev.changed ?? []).map((c) => d.fields[c]?.th ?? c).join(", ") || "—",
     "คนทำ": extra.person || "—", "เกินกี่วัน": ev.days_over != null ? String(ev.days_over) : "—", "ลิงก์": extra.link, "กฎ": extra.rule,
   };
-  for (const [c, f] of Object.entries(d.fields)) ctx[f.th] = fmtVal(f, row[c]);
+  ctx["@คนทำ"] = extra.personId && extra.person ? mentionToken(extra.personId, extra.person) : extra.person ? `@${extra.person}` : "—";
+  ctx["เวลาเกิดเหตุ" + COUNT] = timeToken(new Date()) ?? "—";
+  for (const [c, f] of Object.entries(d.fields)) {
+    const v = row[c];
+    if (f.type === "user") {
+      const id = typeof v === "string" ? v : "";
+      const name = extra.users?.[id];
+      ctx[f.th] = name ?? fmtVal(f, v);
+      ctx[`@${f.th}`] = name ? mentionToken(id, name) : v ? `@${ctx[f.th]}` : "—";
+      continue;
+    }
+    ctx[f.th] = fmtVal(f, v);
+    if (f.type === "date") ctx[f.th + COUNT] = (v ? timeToken(String(v)) : null) ?? "—";
+  }
   return ctx;
 }
 
