@@ -6,6 +6,7 @@
  *            · เติมผลเบื้องหลัง fillMissingReadiness · ตรวจรายวัน /api/cron/task-ready-discord (09:00) → runAutoReviewSweep
  */
 import { loadReviewFlow } from "@/lib/task-review-card-server";
+import { anyReviewFlow, reviewFlowFor, type TaskReviewFlow } from "@/lib/task-review-flow";
 import { after } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { writeAudit } from "@/lib/audit";
@@ -18,17 +19,18 @@ type Rules = Awaited<ReturnType<typeof loadReadinessRules>>;
 const SYSTEM_ACTOR = { id: null, email: "ระบบอัตโนมัติ (ความพร้อม 8/8)" };
 const WATCH = [...AUTO_REVIEW_FROM, AUTO_REVIEW_WATCH];
 
-export async function loadAutoReviewSettings(admin: Admin): Promise<AutoReviewSettings> {
+export async function loadAutoReviewSettings(admin: Admin): Promise<AutoReviewSettings & { flow?: TaskReviewFlow }> {
   const [{ data }, flow] = await Promise.all([admin.from("ui_config").select("value").eq("key", AUTO_REVIEW_KEY).maybeSingle(), loadReviewFlow(admin)]);
   const s = cleanAutoReviewSettings((data as { value?: unknown } | null)?.value);
   // ส่งงานแบบกดปุ่ม (เจ้าของเลือก 2026-12-14 ข้อ 7) = ไม่ย้ายไปรอตรวจเอง · ป้าย "พร้อมส่งตรวจ" บนการ์ดยังขึ้นตามเดิม
-  return { ...s, enabled: s.enabled && flow.auto_move };
+  // ตั้งแยกประเภทงานได้ (ข้อ 4) → เปิดทั้งก้อนถ้ามีประเภทไหนย้ายเอง แล้วเช็กรายงานใน autoReviewTask
+  return { ...s, enabled: s.enabled && anyReviewFlow(flow, (f) => f.auto_move), flow };
 }
 
 export type AutoReviewResult = { taskId: string; moved: boolean; reason?: string; error?: string };
 
 /** ตรวจ 1 งาน: คิดความพร้อมข้อหลัก → จดผล (readiness_core_ok) → ย้ายถ้าครบ */
-export async function autoReviewTask(admin: Admin, taskId: string, ctx?: { settings?: AutoReviewSettings; rules?: Rules }): Promise<AutoReviewResult> {
+export async function autoReviewTask(admin: Admin, taskId: string, ctx?: { settings?: AutoReviewSettings & { flow?: TaskReviewFlow }; rules?: Rules }): Promise<AutoReviewResult> {
   const { data } = await admin.from("erp_creative_tasks").select("id, task_no, title, status, task_type, is_active, readiness_core_ok, auto_review_at").eq("id", taskId).maybeSingle();
   const t = data as { id: string; task_no: string | null; title: string | null; status: string; task_type: string | null; is_active: boolean | null; readiness_core_ok: boolean | null; auto_review_at: string | null } | null;
   if (!t || t.is_active === false || !WATCH.includes(t.status)) return { taskId, moved: false, reason: "skip" };
@@ -41,7 +43,8 @@ export async function autoReviewTask(admin: Admin, taskId: string, ctx?: { setti
   if (Object.keys(patch).length) await admin.from("erp_creative_tasks").update(patch).eq("id", t.id);
 
   const settings = ctx?.settings ?? await loadAutoReviewSettings(admin);
-  const d = decideAutoReview({ enabled: settings.enabled, status: t.status, readiness, autoMovedAt: coreOk === true ? t.auto_review_at : null });
+  const enabled = settings.enabled && (!settings.flow || reviewFlowFor(settings.flow, t.task_type).auto_move);
+  const d = decideAutoReview({ enabled, status: t.status, readiness, autoMovedAt: coreOk === true ? t.auto_review_at : null });
   if (d.action === "none") return { taskId, moved: false, reason: d.reason };
 
   const r = await updateCreativeTask(admin, t.id, { action: "transition", to: AUTO_REVIEW_TO, force: d.force, comment: null }, SYSTEM_ACTOR, () => true);

@@ -11,7 +11,7 @@ import { absoluteUrl } from "@/lib/app-url";
 import { discordReady, discordSend } from "@/lib/discord";
 import { discordEventDef, renderDiscordTemplate, templateOf } from "@/lib/discord-events";
 import { loadDiscordEventSettings } from "@/lib/discord-events-server";
-import { cleanReviewFlow, reviewCustomId, reviewOverdue, REVIEW_STATUS, TASK_REVIEW_FLOW_KEY, type TaskReviewFlow } from "@/lib/task-review-flow";
+import { anyReviewFlow, cleanReviewFlow, reviewCustomId, reviewFlowFor, reviewOverdue, REVIEW_STATUS, TASK_REVIEW_FLOW_KEY, type TaskReviewFlow } from "@/lib/task-review-flow";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
 
@@ -30,7 +30,7 @@ export async function reviewChannel(admin: Admin): Promise<{ id: string; name: s
   return null;
 }
 
-type TaskRow = { id: string; task_no: string | null; title: string | null; status: string; readiness_done: number | null; readiness_total: number | null; reviewer_id: string | null; approver_id: string | null };
+type TaskRow = { id: string; task_no: string | null; title: string | null; status: string; task_type?: string | null; readiness_done: number | null; readiness_total: number | null; reviewer_id: string | null; approver_id: string | null };
 
 async function names(admin: Admin, ids: (string | null | undefined)[]): Promise<string[]> {
   const uniq = [...new Set(ids.filter(Boolean) as string[])];
@@ -48,13 +48,14 @@ async function reviewerNames(admin: Admin, t: TaskRow): Promise<string[]> {
 export async function sendTaskReviewCard(admin: Admin, taskId: string, actor: { id: string | null; email: string | null }): Promise<{ sent: boolean; why?: string }> {
   try {
     const flow = await loadReviewFlow(admin);
-    if (flow.channel !== "discord") return { sent: false, why: "channel_app" };
+    if (!anyReviewFlow(flow, (f) => f.channel === "discord")) return { sent: false, why: "channel_app" };
     if (!discordReady().bot) return { sent: false, why: "bot_off" };
     const ch = await reviewChannel(admin);
     if (!ch) return { sent: false, why: "no_channel" };
-    const { data } = await admin.from("erp_creative_tasks").select("id, task_no, title, status, readiness_done, readiness_total, reviewer_id, approver_id").eq("id", taskId).maybeSingle();
+    const { data } = await admin.from("erp_creative_tasks").select("id, task_no, title, status, task_type, readiness_done, readiness_total, reviewer_id, approver_id").eq("id", taskId).maybeSingle();
     const t = data as TaskRow | null;
     if (!t || t.status !== REVIEW_STATUS) return { sent: false, why: "not_review" };
+    if (reviewFlowFor(flow, t.task_type).channel !== "discord") return { sent: false, why: "channel_app" };
     const [reviewers, byName] = await Promise.all([reviewerNames(admin, t), names(admin, [actor.id])]);
     const by = byName[0] || (actor.email ?? "").split("@")[0] || null;
     const link = absoluteUrl(`/tasks?task=${t.id}`) ?? "";
@@ -81,10 +82,10 @@ export async function sendTaskReviewCard(admin: Admin, taskId: string, actor: { 
 /** เตือนงานที่รออนุมัติเกินเวลา (1 ครั้งต่อรอบที่ส่งตรวจ) */
 export async function remindTaskReviews(admin: Admin, now = Date.now()): Promise<number> {
   const flow = await loadReviewFlow(admin);
-  if (flow.channel !== "discord" || flow.remind_hours <= 0 || !discordReady().bot) return 0;
+  if (!anyReviewFlow(flow, (f) => f.channel === "discord" && f.remind_hours > 0) || !discordReady().bot) return 0;
   const ch = await reviewChannel(admin);
   if (!ch) return 0;
-  const { data: rows } = await admin.from("erp_creative_tasks").select("id, task_no, title, status, readiness_done, readiness_total, reviewer_id, approver_id, updated_at")
+  const { data: rows } = await admin.from("erp_creative_tasks").select("id, task_no, title, status, task_type, readiness_done, readiness_total, reviewer_id, approver_id, updated_at")
     .eq("is_active", true).eq("status", REVIEW_STATUS).limit(200);
   const tasks = (rows ?? []) as (TaskRow & { updated_at: string | null })[];
   if (!tasks.length) return 0;
@@ -103,7 +104,8 @@ export async function remindTaskReviews(admin: Admin, now = Date.now()): Promise
   let sent = 0;
   for (const t of tasks) {
     const e = entered.get(t.id) ?? { at: t.updated_at ?? "", by: null };
-    if (!reviewOverdue(e.at, flow.remind_hours, now)) continue;
+    const tf = reviewFlowFor(flow, t.task_type);
+    if (tf.channel !== "discord" || !reviewOverdue(e.at, tf.remind_hours, now)) continue;
     const r = reminded.get(t.id);
     if (r && r >= e.at) continue;   // รอบนี้เตือนไปแล้ว
     const link = absoluteUrl(`/tasks?task=${t.id}`) ?? "";
@@ -122,4 +124,28 @@ export async function remindTaskReviews(admin: Admin, now = Date.now()): Promise
     } catch (err) { console.error("[task-review] remind", t.task_no, err); }
   }
   return sent;
+}
+
+/** ปุ่ม "ทดสอบส่งการ์ด" ในหน้าตั้งค่า — ส่งการ์ดตัวอย่าง (ปุ่มกดไม่ได้ ไม่ผูกงานจริง) ไปห้องเดียวกับการ์ดจริง */
+export async function sendTestReviewCard(admin: Admin, by: string | null): Promise<{ sent: boolean; why?: string; channel?: string | null }> {
+  if (!discordReady().bot) return { sent: false, why: "bot_off" };
+  const ch = await reviewChannel(admin);
+  if (!ch) return { sent: false, why: "no_channel" };
+  try {
+    await discordSend(ch.id, {
+      embeds: [{
+        title: "📤 ส่งตรวจ (ตัวอย่าง): CT-000000 งานทดสอบ", color: 0xf59e0b,
+        description: [`ส่งโดย ${by || "—"} (กดทดสอบจากหน้าตั้งค่า)`, "ความพร้อมรายละเอียด 8/8", "ผู้ตรวจ หัวหน้า / ผู้มีสิทธิ์อนุมัติงาน"].join("\n"),
+        footer: { text: "การ์ดตัวอย่าง — ปุ่มด้านล่างกดไม่ได้ · การ์ดจริงกดอนุมัติ/ขอแก้ได้" },
+      }],
+      components: [{ type: 1, components: [
+        { type: 2, style: 3, label: "อนุมัติ", custom_id: "trv:test:a", disabled: true },
+        { type: 2, style: 4, label: "ขอแก้", custom_id: "trv:test:r", disabled: true },
+      ] }],
+    });
+    return { sent: true, channel: ch.name };
+  } catch (e) {
+    console.error("[task-review] test card", e);
+    return { sent: false, why: "error" };
+  }
 }

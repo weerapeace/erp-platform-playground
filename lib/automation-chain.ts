@@ -488,6 +488,8 @@ export const BUILTIN_AUTOMATIONS: { th: string; en: string; where: string; docs:
 ];
 
 // ── แบบสำเร็จ (ข้อ A) — กดเดียวได้กฎ แล้วค่อยแก้ · docs = ขึ้นในป๊อปขั้นงานของเอกสารนี้ (ว่าง = ทุกเอกสาร) ──
+/** ประเภทงานสินค้า (ใหม่ / เพิ่มสี / แก้ไขสี) — อนุมัติแล้วยังต้องลงแพลตฟอร์มต่อ */
+export const PRODUCT_TASK_TYPES = ["opt", "opt_1", "opt_2"];
 export type ChainTemplate = { id: string; th: string; en: string; docs?: EvDoc[]; make: (doc: EvDoc) => Pick<ChainRule, "title" | "title_en" | "when" | "if" | "then"> & Partial<Pick<ChainRule, "time" | "wait" | "limits">> };
 const nid = () => newActId();
 export const CHAIN_TEMPLATES: ChainTemplate[] = [
@@ -528,8 +530,10 @@ export const CHAIN_TEMPLATES: ChainTemplate[] = [
   { id: "task_overdue_head", th: "เกินกำหนด → แจ้งหัวหน้า + คนทำ", en: "Overdue → tell the head and assignee", docs: ["task"],
     make: () => ({ title: "งานเกินกำหนด → แจ้งหัวหน้า + คนทำ", title_en: "Task overdue → tell the head and assignee", when: [{ doc: "task", kind: "overdue", days: 0, date_col: "due_date" }], if: { join: "and", items: [] },
       then: [{ id: nid(), type: "notify", mode: "auto", channels: ["app"], users: [], who: { rels: ["head", "owner"] }, title: "งาน {เลขที่} เกินกำหนดแล้ว" }], limits: { once: true, work_hours: true } }) },
-  { id: "task_approved_done", th: "อนุมัติแล้ว → ปิดงานเป็น “เสร็จ” (รอยืนยัน)", en: "Approved → mark done (confirm)", docs: ["task"],
-    make: () => ({ title: "งานอนุมัติแล้ว → ปิดงาน", title_en: "Task approved → mark done", when: [{ doc: "task", kind: "status", to: "approved" }], if: { join: "and", items: [] },
+  // งานสินค้า (opt / opt_1 / opt_2) อนุมัติ = ปลดล็อกชุด ② ลงแพลตฟอร์ม ไม่ใช่จบงาน → กฎนี้ข้ามงานสินค้า (เจ้าของเลือก 2026-12-14 ข้อ 1 · lib/task-review-flow)
+  { id: "task_approved_done", th: "อนุมัติแล้ว → ปิดงาน (งานทั่วไป ไม่รวมงานสินค้า · รอยืนยัน)", en: "Approved → mark done (general tasks, not product tasks · confirm)", docs: ["task"],
+    make: () => ({ title: "งานทั่วไปอนุมัติแล้ว → ปิดงาน", title_en: "General task approved → mark done", when: [{ doc: "task", kind: "status", to: "approved" }],
+      if: { join: "and", items: PRODUCT_TASK_TYPES.map((v) => ({ type: "field" as const, col: "task_type", op: "neq" as const, value: v })) },
       then: [{ id: nid(), type: "move", mode: "confirm", status: "done" }], limits: { once: true } }) },
   { id: "pt_review", th: "ส่งงาน (รออนุมัติ) → แจ้งคนขอ", en: "Submitted → tell the requester", docs: ["pt"],
     make: () => ({ title: "ตั๋ว Pattern รออนุมัติ → แจ้งคนขอ", title_en: "Pattern ticket waiting approval → tell the requester", when: [{ doc: "pt", kind: "status", to: "review" }], if: { join: "and", items: [] },

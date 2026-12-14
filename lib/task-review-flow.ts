@@ -7,7 +7,8 @@
  *     คนอนุมัติ = ผู้ตรวจ/ผู้อนุมัติที่ตั้งในงาน · ไม่ได้ตั้ง = คนที่มีสิทธิ์อนุมัติงาน (หัวหน้า) · อนุมัติงานตัวเองไม่ได้
  *     ไม่มีใครตอบเกิน N ชม. (ตั้งได้ · เริ่ม 24) → เตือนซ้ำใน Discord 1 ครั้ง + ป้ายบนการ์ด · ไม่อนุมัติให้เอง
  *     เลิกย้ายไปรอตรวจเองอัตโนมัติ (auto_move=false) — ให้คนกดส่งงานเอง กันส่งซ้ำ 2 ทาง
- *   ค่าตั้ง = ui_config TASK_REVIEW_FLOW_KEY (หน้าตั้งค่าเส้นทางงานจะมาเพิ่มช่องตั้งทีหลัง)
+ *   ค่าตั้ง = ui_config TASK_REVIEW_FLOW_KEY · หน้าตั้ง = ป๊อป "ตั้งค่า Workflow" (/tasks) กดกล่อง "รอตรวจ" (components/task-workflow/review-flow-card) · API /api/creative-tasks/review-flow
+ *     by_type = ค่าเฉพาะประเภทงาน ทับค่าหลัก (reviewFlowFor)
  */
 
 export const TASK_REVIEW_FLOW_KEY = "task_review_flow";
@@ -19,22 +20,48 @@ export type TaskReviewFlow = {
   remind_hours: number;
   /** ความพร้อมครบแล้วย้ายไปรอตรวจเอง (แบบเดิม) — ค่าเริ่ม false = ให้กดส่งงานเอง */
   auto_move: boolean;
+  /** ค่าเฉพาะประเภทงาน (key ประเภทงาน → ค่าที่ทับค่าหลัก) — เจ้าของเลือก 2026-12-14 ข้อ 4 · ไม่มี = ใช้ค่าหลัก */
+  by_type?: Record<string, ReviewFlowOverride>;
 };
+export type ReviewFlowOverride = Partial<Pick<TaskReviewFlow, "channel" | "remind_hours" | "auto_move">>;
 export const DEFAULT_REVIEW_FLOW: TaskReviewFlow = { channel: "discord", remind_hours: 24, auto_move: false };
 export const REVIEW_CHANNELS: { key: ReviewChannel; label: string; label_en: string }[] = [
   { key: "discord", label: "Discord (กดอนุมัติ/ขอแก้ในการ์ด)", label_en: "Discord (approve / request changes in the card)" },
   { key: "app", label: "ในระบบอย่างเดียว", label_en: "In the ERP only" },
 ];
 
+const okHours = (h: number) => Number.isFinite(h) && h >= 0 && h <= 24 * 14;
 export function cleanReviewFlow(v: unknown): TaskReviewFlow {
   const o = (v && typeof v === "object" && !Array.isArray(v) ? v : {}) as Record<string, unknown>;
   const h = Number(o.remind_hours);
-  return {
+  const out: TaskReviewFlow = {
     channel: o.channel === "app" ? "app" : "discord",
-    remind_hours: Number.isFinite(h) && h >= 0 && h <= 24 * 14 ? Math.round(h) : DEFAULT_REVIEW_FLOW.remind_hours,
+    remind_hours: okHours(h) ? Math.round(h) : DEFAULT_REVIEW_FLOW.remind_hours,
     auto_move: o.auto_move === true,
   };
+  const bt = o.by_type && typeof o.by_type === "object" && !Array.isArray(o.by_type) ? o.by_type as Record<string, unknown> : null;
+  if (bt) {
+    const by: Record<string, ReviewFlowOverride> = {};
+    for (const [k, raw] of Object.entries(bt).slice(0, 100)) {
+      if (!/^[a-z0-9_\-]{1,60}$/i.test(k) || !raw || typeof raw !== "object") continue;
+      const r = raw as Record<string, unknown>, ov: ReviewFlowOverride = {};
+      if (r.channel === "app" || r.channel === "discord") ov.channel = r.channel;
+      if (r.remind_hours != null && okHours(Number(r.remind_hours))) ov.remind_hours = Math.round(Number(r.remind_hours));
+      if (typeof r.auto_move === "boolean") ov.auto_move = r.auto_move;
+      if (Object.keys(ov).length) by[k] = ov;
+    }
+    if (Object.keys(by).length) out.by_type = by;
+  }
+  return out;
 }
+/** ค่าที่ใช้จริงของงานประเภทนี้ (ค่าหลัก + ค่าเฉพาะประเภท) */
+export function reviewFlowFor(flow: TaskReviewFlow, taskType: string | null | undefined): Omit<TaskReviewFlow, "by_type"> {
+  const ov = taskType ? flow.by_type?.[taskType] : undefined;
+  return { channel: ov?.channel ?? flow.channel, remind_hours: ov?.remind_hours ?? flow.remind_hours, auto_move: ov?.auto_move ?? flow.auto_move };
+}
+/** มีประเภทไหนส่ง Discord / ย้ายเองบ้างไหม (ไว้ข้ามงานทั้งก้อนเร็ว ๆ) */
+export const anyReviewFlow = (flow: TaskReviewFlow, pick: (f: Omit<TaskReviewFlow, "by_type">) => boolean) =>
+  pick(flow) || Object.keys(flow.by_type ?? {}).some((k) => pick(reviewFlowFor(flow, k)));
 
 /** สถานะที่ถือว่า "ชุด ① รายละเอียด อนุมัติแล้ว" → ปลดล็อกชุด ② ลงแพลตฟอร์ม */
 export const DETAILS_APPROVED_STATUSES = ["approved", "scheduled", "published", "done"] as const;

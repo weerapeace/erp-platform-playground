@@ -106,3 +106,22 @@ describe("workflow tabs (content + pattern)", () => {
     }
   });
 });
+
+import { anyReviewFlow, cleanReviewFlow, reviewFlowFor } from "@/lib/task-review-flow";
+import { PRODUCT_TASK_TYPES } from "@/lib/automation-chain";
+describe("review flow per task type", () => {
+  it("cleans + merges per-type overrides", () => {
+    const f = cleanReviewFlow({ channel: "discord", remind_hours: 24, by_type: { opt_2: { channel: "app" }, opt_1: { remind_hours: 999 }, "bad key!": { channel: "app" }, photo_shoot: { auto_move: true } } });
+    expect(f.by_type).toEqual({ opt_2: { channel: "app" }, photo_shoot: { auto_move: true } });
+    expect(reviewFlowFor(f, "opt_2")).toEqual({ channel: "app", remind_hours: 24, auto_move: false });
+    expect(reviewFlowFor(f, "opt")).toEqual({ channel: "discord", remind_hours: 24, auto_move: false });
+    expect(anyReviewFlow(f, (x) => x.auto_move)).toBe(true);
+    expect(cleanReviewFlow({ channel: "app" }).by_type).toBeUndefined();
+  });
+  it("approved → done template skips product tasks", () => {
+    const x = CHAIN_TEMPLATES.find((y) => y.id === "task_approved_done")!;
+    const m = x.make("task");
+    expect(m.if.items).toEqual(PRODUCT_TASK_TYPES.map((v) => ({ type: "field", col: "task_type", op: "neq", value: v })));
+    expect(chainProblems({ id: "c_tpl03", on: true, ...m } as ChainRule)).toEqual([]);
+  });
+});

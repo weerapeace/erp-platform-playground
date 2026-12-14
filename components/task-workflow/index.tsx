@@ -27,6 +27,7 @@ import { useFlowSteps } from "@/components/flow-map/steps/use-flow-steps";
 import { StepRulesTab } from "@/components/flow-map/steps/step-popup";
 import { ChainRulePopup, automationHref } from "@/components/flow-map/steps/chain-popup";
 import { FlowInbox } from "@/components/flow-map/steps/inbox";
+import { ReviewFlowCard, useReviewFlowBadge } from "./review-flow-card";
 import { CH, ruleLine } from "@/components/flow-map/steps";
 
 const fmt = (n: number) => n.toLocaleString("th-TH");
@@ -115,6 +116,7 @@ function FlowView({ flow, api, onOpenTask, caption }: { flow: TwFlow; api: Retur
   const [sel, setSel] = useState<string | null>(null);
   const step = TW_STEP[flow];
   const [u, uEn] = UNIT[flow];
+  const reviewBadge = useReviewFlowBadge(flow === "task");   // ป้ายบนกล่อง "รอตรวจ" (ส่งตรวจผ่าน Discord / ในระบบ)
 
   const load = useCallback(() => {
     setErr(null);
@@ -163,7 +165,7 @@ function FlowView({ flow, api, onOpenTask, caption }: { flow: TwFlow; api: Retur
       ) : (
         <div className="grid gap-3 2xl:grid-cols-[minmax(0,1fr)_340px]">
           <div className="min-w-0 space-y-1.5">
-            <FlowGraph data={data} sel={sel} onPick={setSel} name={name} unit={[u, uEn]} rulesOf={(k) => (step ? statusRuleCount(api.scene, step, k) : 0)} />
+            <FlowGraph data={data} sel={sel} onPick={setSel} name={name} unit={[u, uEn]} badges={reviewBadge ? { need_review: reviewBadge } : undefined} rulesOf={(k) => (step ? statusRuleCount(api.scene, step, k) : 0)} />
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-slate-500">
               {flow !== "album" && <span className="inline-flex items-center gap-1"><span className="inline-block w-5 border-t-2 border-slate-400" />{t(`ตัวเลขบนลูกศร = ${u}ที่ย้ายใน ${data.days} วัน`, `Arrow number = moves in ${data.days} days`)}</span>}
               <span className="inline-flex items-center gap-1"><span className="inline-block w-5 border-t-2 border-dashed border-slate-300" />{flow === "album" ? t("ลำดับขั้น", "Stage order") : t("ย้ายได้ แต่ยังไม่มีการย้าย", "Allowed, no moves yet")}</span>
@@ -195,7 +197,7 @@ function statusRuleCount(scene: Parameters<typeof stepRules>[0], step: string, k
 }
 
 /** ผัง: PC = ทางหลักแถวบน (ซ้าย→ขวา) + ทางแยกแถวล่าง · จอแคบ = ทางหลักลงล่างคอลัมน์ซ้าย ทางแยกคอลัมน์ขวา */
-function FlowGraph({ data, sel, onPick, name, rulesOf, unit }: { data: TwData; sel: string | null; onPick: (k: string) => void; name: (k: string) => string; rulesOf: (k: string) => number; unit: [string, string] }) {
+function FlowGraph({ data, sel, onPick, name, rulesOf, unit, badges }: { data: TwData; sel: string | null; onPick: (k: string) => void; name: (k: string) => string; rulesOf: (k: string) => number; unit: [string, string]; badges?: Record<string, string> }) {
   const t = useT();
   const ref = useRef<HTMLDivElement>(null);
   const [w, setW] = useState(0);
@@ -284,6 +286,7 @@ function FlowGraph({ data, sel, onPick, name, rulesOf, unit }: { data: TwData; s
               aria-label={t(`${name(s.key)} ${c.n} ${unit[0]}${c.overdue ? ` เกินกำหนด ${c.overdue}` : ""}`, `${name(s.key)} ${c.n} ${unit[1]}${c.overdue ? `, ${c.overdue} overdue` : ""}`)}
               style={{ left: p[0] - BW / 2, top: p[1] - BH / 2, width: BW, height: BH }}
               className={`absolute rounded-xl border bg-white px-2 py-1.5 text-left shadow-sm transition ${on ? "border-violet-500 ring-2 ring-violet-200" : c.overdue ? "border-rose-200 hover:border-rose-300" : "border-slate-200 hover:border-slate-300"}`}>
+              {badges?.[s.key] && <span className="absolute -left-1.5 -top-2 inline-flex items-center gap-0.5 rounded-full border border-sky-200 bg-white px-1.5 h-5 text-[10px] text-sky-800 shadow-sm max-w-[150px] truncate" title={badges[s.key]}><Icon value="i:send" size={10} />{badges[s.key]}</span>}
               {rc > 0 && <span className="absolute -right-1.5 -top-2 inline-flex items-center gap-0.5 rounded-full border border-amber-200 bg-white px-1.5 h-5 text-[10.5px] font-medium text-amber-800 shadow-sm" title={t(`มีกฎ ${rc} ข้อ`, `${rc} rules`)}><Icon value="i:bell" size={10} />{rc}</span>}
               <div className="flex items-center gap-1.5 min-w-0">
                 <span className={`h-2 w-2 shrink-0 rounded-full ${col.dot}`} aria-hidden />
@@ -382,6 +385,8 @@ function StatusPanel({ flow, s, data, name, api, onPick, onOpenTask }: {
         {tasks && tasks.length > 6 && <button type="button" onClick={() => setAll((v) => !v)} className="text-[12px] text-violet-700 hover:underline">{all ? t("ย่อ", "Show less") : t(`ดูทั้งหมด ${fmt(total)} ${u}`, `See all ${fmt(total)}`)}</button>}
         {total > (tasks?.length ?? 0) && all && <div className="text-[11px] text-slate-400">{t(`โชว์ ${tasks?.length} ${u}แรก (เกินกำหนดก่อน)`, `Showing first ${tasks?.length} (overdue first)`)}</div>}
       </section>
+
+      {flow === "task" && s.key === "need_review" && <ReviewFlowCard />}
 
       {api.canEdit && relevant.length > 0 && (
         <section className="space-y-1">
