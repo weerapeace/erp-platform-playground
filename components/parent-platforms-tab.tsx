@@ -25,7 +25,7 @@
  *      + ปุ่ม "เช็กกับร้าน" (POST /api/product-platforms/shop-check · ดึงเฉพาะตัวที่เปลี่ยนแล้วจับคู่) · ข้อมูลเก่าเกิน 2 ชม. → "ลงร้านนี้" เป็น "เช็กกับร้านก่อนลง"
  * ของกลาง: /api/product-platforms (guardApi products.platforms.view) · MatchSystemDialog · ProductPlatformManager · PlatformDraftEditorModal · AddToPlatformWizard · ListingDrawer · ListingLinks
  */
-import { useEffect, useRef, useState, useCallback } from "react";
+import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import dynamic from "next/dynamic";
 import { apiFetch } from "@/lib/api";
 import { PlatformIcon } from "@/components/platform-icon";
@@ -39,6 +39,10 @@ import { isListingOnSale, splitPlatformsByConnection } from "@/lib/platform-visi
 import { readinessText, type CreateReadiness } from "@/lib/platform-create-readiness";
 import { catalogAgeText, isCatalogStale } from "@/lib/catalog-refresh-plan";
 import { ListingLinks } from "@/components/platform-catalog/listing-links";
+import { AllShareLinksButton, ShareLinkRows, type ShareLinkItem } from "@/components/platform-catalog/share-links";
+import { listingLinks } from "@/lib/platform-links";
+import { useAutoShortLinks, useShortLinkMap } from "@/lib/short-links-client";
+import { tr } from "@/lib/lang";
 import { DRIFT_STALE_HOURS, driftBadgeText, type DriftItem, type DriftKey } from "@/lib/platform-listing-drift";
 import type { ListingImage, ListingVariant, MatchedListing } from "@/lib/product-listing-context";
 import type { ListingShopVariant } from "@/lib/platform-listing-health";
@@ -249,6 +253,18 @@ export function ParentPlatformsTab({ parentId }: { parentId: string | null }) {
     finally { setCheckingShop(null); }
   }, [parentId, toast, load]);
 
+  // 🔗 ลิงก์หน้าสินค้าของแต่ละร้าน (เต็ม + ย่อ) — เจ้าของเลือก 2026-12-14 · ลิงก์ = lib/platform-links · ย่อ = ของกลาง lib/short-links-client
+  const shareLinkOf = useCallback((p: Platform): { full: string | null; hint: string | null } => {
+    const d = drafts[p.id]; const m = matched[p.id];
+    if (!isOnSaleOf(d, m)) return { full: null, hint: tr("ยังไม่ได้ลงขายร้านนี้", "Not listed on this shop yet") };
+    const ext = d?.platform_product_id || m?.external_id || null;
+    const l = listingLinks(p.code, ext, accounts[p.id]?.external_shop_id ?? null);
+    return { full: l.storefront, hint: l.storefrontHint };
+  }, [drafts, matched, accounts]);
+  const shareUrls = useMemo(() => platforms.map((p) => shareLinkOf(p).full).filter((u): u is string => !!u), [platforms, shareLinkOf]);
+  const [autoShort] = useAutoShortLinks();
+  const shortMap = useShortLinkMap(shareUrls, { label: parent?.code ?? null, sourceModule: "parent_sku", sourceId: parentId, enabled: autoShort });
+
   if (!parentId) return <div className="text-sm text-slate-400 py-8 text-center">บันทึกสินค้าก่อน แล้วค่อยตั้งค่าการขายแต่ละแพลตฟอร์ม</div>;
   if (loading && loadedForRef.current !== parentId) return <div className="text-sm text-slate-400 py-8 text-center">กำลังโหลด…</div>;
   if (platforms.length === 0) return <div className="text-sm text-slate-400 py-8 text-center">ยังไม่มีแพลตฟอร์มที่เปิดใช้ — เพิ่มที่ตั้งค่า</div>;
@@ -297,6 +313,8 @@ export function ParentPlatformsTab({ parentId }: { parentId: string | null }) {
           <button type="button" onClick={() => setAddOn("__all")} title="ดูก่อนส่งทีละร้าน แล้วลงทุกร้านในครั้งเดียว (ร้านที่ยังไม่เปิดลงจริงจะบันทึกร่างไว้ · ไม่รวมร้านที่ซ่อน)"
             className="ml-auto shrink-0 text-xs bg-violet-600 hover:bg-violet-700 text-white rounded-lg px-3 py-1.5">ลงทุกร้าน ({allCodes.length})</button>
         )}
+        <AllShareLinksButton label={parent?.code ?? null} sourceId={parentId} webParentId={parentId}
+          items={shown.filter((p) => isSellingPlatform(p.code) || isOnSale(p)).map((p): ShareLinkItem => ({ key: p.id, name: p.name_th, platformCode: p.code, iconKey: p.icon_key, ...shareLinkOf(p) }))} />
         <button type="button" onClick={refreshAll} disabled={loading || checkingReady} title="โหลดข้อมูลล่าสุด + ตรวจความพร้อมลงใหม่"
           className="shrink-0 text-xs text-slate-500 hover:text-violet-700 border border-slate-200 rounded-lg px-2 py-1 hover:bg-violet-50 disabled:opacity-40">
           <span className={loading || checkingReady ? "inline-block animate-spin" : ""}>🔄</span> รีเฟรช
@@ -436,6 +454,12 @@ export function ParentPlatformsTab({ parentId }: { parentId: string | null }) {
                 {drDiff.map((i) => <span key={i.key} className="max-w-full truncate rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] text-amber-800">{i.summary}</span>)}
               </div>
             )}
+
+            {/* 🔗 ลิงก์หน้าสินค้าบนร้านนี้ (ย่อ + เต็ม · คัดลอกแยก) — เฉพาะร้านที่ลงขายแล้ว */}
+            {onSale && (() => { const sl = shareLinkOf(p); return (
+              <ShareLinkRows full={sl.full} short={sl.full ? (shortMap[sl.full] ?? (autoShort && can("short_links.create") ? null : undefined)) : undefined} hint={sl.hint}
+                className="mx-3 mt-2 border-t border-slate-100 pt-1" />
+            ); })()}
 
             {/* ปุ่มแถวเดียว: ปุ่มรองเป็นไอคอน (ชื่ออยู่ใน tooltip) · ปุ่มหลักมีข้อความชิดขวา */}
             <div className="mt-auto flex min-w-0 flex-nowrap items-center gap-1 px-3 pb-2.5 pt-2">
