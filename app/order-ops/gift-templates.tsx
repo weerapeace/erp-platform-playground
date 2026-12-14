@@ -239,19 +239,17 @@ function TemplateList({ reloadKey, onChanged, newTab }: { reloadKey: number; onC
                       {editedBuiltin && <span className="rounded bg-amber-50 px-1.5 text-[10px] text-amber-700">{t("ในตัว · แก้แล้ว", "Built-in · edited")}</span>}
                       {tp.is_default && <span className="rounded bg-emerald-50 px-1.5 text-[10px] text-emerald-700">{t("หลัก", "Default")}</span>}
                     </div>
-                    <div className="mt-2 flex flex-wrap gap-1">
-                      <Link {...tab} href={`/order-ops/gift-cards/template?id=${encodeURIComponent(tp.id)}`} className={`${textBtn} gap-1`}>{t("แก้", "Edit")}{newTab && <Icon value="i:external-link" className="h-3 w-3" />}</Link>
-                      <button type="button" onClick={() => void copy(tp)} className={textBtn}>{t("ทำสำเนา", "Duplicate")}</button>
-                      <Popover align="right" panelClassName="w-52 p-1 text-[13px]" trigger={(toggle) => <button type="button" onClick={toggle} className={textBtn}>{t("ย้ายกลุ่ม…", "Move to group…")}</button>}>
+                    {/* ปุ่มแถวเดียว (เจ้าของสั่ง 2026-12-14): แก้ + เมนู ⋯ (ทำสำเนา · ย้ายกลุ่ม · คืนค่าเดิม · ลบ) */}
+                    <div className="mt-2 flex items-center gap-1">
+                      <Link {...tab} href={`/order-ops/gift-cards/template?id=${encodeURIComponent(tp.id)}`} className={`${textBtn} gap-1`}><Icon value="i:pencil" className="h-3.5 w-3.5" />{t("แก้", "Edit")}{newTab && <Icon value="i:external-link" className="h-3 w-3" />}</Link>
+                      <span className="flex-1" />
+                      <Popover align="right" panelClassName="w-56 p-1 text-[13px]"
+                        trigger={(toggle) => <button type="button" onClick={toggle} aria-label={t(`คำสั่งอื่นของ ${tp.name}`, `More actions for ${tp.name}`)} title={t("ทำสำเนา · ย้ายกลุ่ม · ลบ", "Duplicate · Move · Delete")} className={iconBtn}><Icon value="i:dots-vertical" /></button>}>
                         {(close) => (
-                          <div className="max-h-64 overflow-y-auto">
-                            {groupNames.filter((g) => g !== group).map((g) => <button key={g} type="button" onClick={() => { close(); void moveTo(tp.id, g); }} className="block w-full rounded px-2 py-1.5 text-left hover:bg-slate-50">{groupLabel(g)}</button>)}
-                            <button type="button" onClick={() => { close(); void moveToNewGroup(tp.id); }} className="block w-full rounded px-2 py-1.5 text-left text-violet-700 hover:bg-violet-50">{t("+ กลุ่มใหม่…", "+ New group…")}</button>
-                          </div>
+                          <TplMoreMenu close={close} newTab={newTab} otherGroups={groupNames.filter((g) => g !== group).map((g) => ({ key: g, label: groupLabel(g) }))} editedBuiltin={editedBuiltin}
+                            onCopy={() => void copy(tp)} onMove={(g) => void moveTo(tp.id, g)} onMoveNew={() => void moveToNewGroup(tp.id)} onReset={() => void resetBuiltin(tp)} onDelete={() => void remove(tp)} />
                         )}
                       </Popover>
-                      {editedBuiltin && <button type="button" onClick={() => void resetBuiltin(tp)} className="h-7 rounded-md border border-amber-200 px-2 text-[12px] text-amber-700 hover:bg-amber-50">{t("คืนค่าเดิม", "Restore original")}</button>}
-                      <button type="button" onClick={() => void remove(tp)} className="h-7 rounded-md border border-rose-200 px-2 text-[12px] text-rose-600 hover:bg-rose-50">{t("ลบ", "Delete")}</button>
                     </div>
                   </div>
                 );
@@ -261,6 +259,37 @@ function TemplateList({ reloadKey, onChanged, newTab }: { reloadKey: number; onC
           </div>
         );
       })}
+    </div>
+  );
+}
+
+/** เมนู ⋯ ใต้การ์ดแม่แบบ — ย้ายกลุ่มกางรายการกลุ่มในเมนูเดียวกัน (ไม่ซ้อนป๊อป) */
+function TplMoreMenu({ close, newTab, otherGroups, editedBuiltin, onCopy, onMove, onMoveNew, onReset, onDelete }: {
+  close: () => void; newTab: boolean; otherGroups: { key: string; label: string }[]; editedBuiltin: boolean;
+  onCopy: () => void; onMove: (group: string) => void; onMoveNew: () => void; onReset: () => void; onDelete: () => void;
+}) {
+  const t = useT();
+  const [moving, setMoving] = useState(false);
+  const item = "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-slate-50";
+  const run = (fn: () => void) => () => { close(); fn(); };
+  if (moving) return (
+    <div>
+      <button type="button" onClick={() => setMoving(false)} className={`${item} text-[12px] text-slate-500`}><Icon value="i:chevron-right" className="h-3.5 w-3.5 rotate-180" />{t("ย้ายไปกลุ่ม…", "Move to group…")}</button>
+      <div className="my-1 border-t border-slate-100" />
+      <div className="max-h-56 overflow-y-auto">
+        {otherGroups.map((g) => <button key={g.key} type="button" onClick={run(() => onMove(g.key))} className={item}><Icon value="i:folder" className="h-3.5 w-3.5 text-slate-400" />{g.label}</button>)}
+        <button type="button" onClick={run(onMoveNew)} className={`${item} text-violet-700 hover:bg-violet-50`}><Icon value="i:plus" className="h-3.5 w-3.5" />{t("กลุ่มใหม่…", "New group…")}</button>
+      </div>
+    </div>
+  );
+  return (
+    <div>
+      {/* ทำสำเนา: แท็บใหม่ต้องเปิดตอนกด — onCopy เปิดแท็บก่อนรอ API (ปิดเมนูหลังเรียก) */}
+      <button type="button" onClick={() => { onCopy(); close(); }} className={item}><Icon value="i:copy" className="h-3.5 w-3.5 text-slate-500" />{t("ทำสำเนา", "Duplicate")}{newTab && <Icon value="i:external-link" className="ml-auto h-3 w-3 text-slate-400" />}</button>
+      <button type="button" onClick={() => setMoving(true)} className={item}><Icon value="i:folder" className="h-3.5 w-3.5 text-slate-500" />{t("ย้ายกลุ่ม…", "Move to group…")}<Icon value="i:chevron-right" className="ml-auto h-3.5 w-3.5 text-slate-400" /></button>
+      {editedBuiltin && <button type="button" onClick={run(onReset)} className={`${item} text-amber-700 hover:bg-amber-50`}><Icon value="i:arrow-back-up" className="h-3.5 w-3.5" />{t("คืนค่าเดิม", "Restore original")}</button>}
+      <div className="my-1 border-t border-slate-100" />
+      <button type="button" onClick={run(onDelete)} className={`${item} text-rose-600 hover:bg-rose-50`}><Icon value="i:trash" className="h-3.5 w-3.5" />{t("ลบ (ไปถังขยะ)", "Delete (to trash)")}</button>
     </div>
   );
 }
