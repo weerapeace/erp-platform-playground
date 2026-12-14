@@ -931,7 +931,7 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
       )}
       {selected.kind === "image" && (
         <div className="rounded-lg border border-slate-200 p-2">
-          <PhotoFxPanel value={selected.look} onChange={(look, key) => patchEl(selected.id, { look }, key)}
+          <PhotoFxPanel targetId={selected.id} value={selected.look} onChange={(look, key) => patchEl(selected.id, { look }, key)}
             preview={{ src: resolveSrc(selected.src, r2Url), wMm: selected.w, hMm: selected.h }}
             opacity={selected.opacity} onOpacity={(v, key) => patchEl(selected.id, { opacity: v }, key)}
             flipX={!!selected.flipX} onFlipX={(v) => patchEl(selected.id, { flipX: v })}
@@ -953,7 +953,7 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
           <button type="button" className={btn(!!selected.clip)} aria-pressed={!!selected.clip} onClick={() => layers.toggleClip([selected.id])} title="Ctrl+Alt+G">
             <Icon value="i:corner-down-right" /> {t("ตัดตามชั้นล่าง", "Clip to layer below")}
           </button>
-          <PhotoFxPanel value={selected.look} onChange={(look, key) => patchEl(selected.id, { look }, key)} prefScope="card-adjust"
+          <PhotoFxPanel targetId={selected.id} value={selected.look} onChange={(look, key) => patchEl(selected.id, { look }, key)} prefScope="card-adjust"
             preview={{ src: adjSnapUrl, wMm: doc.w, hMm: doc.h }}
             onUndo={undo} canUndo={past.current.length > 0}
             onCompare={(on) => setPlainId(on ? selected.id : null)}
@@ -963,7 +963,7 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
       {selected.kind === "text" && selected.style && (
         <div className="rounded-lg border border-slate-200 p-2">
           {/* รอบ 4: ข้อความ + ช่องข้อความลูกค้า ใช้แผงเดียวกัน (ตัวอย่าง "Aa" ตามฟอนต์/สีของช่อง) · ไม่มียางลบ */}
-          <PhotoFxPanel value={selected.look} onChange={(look, key) => patchEl(selected.id, { look }, key)} prefScope="card-text"
+          <PhotoFxPanel targetId={selected.id} value={selected.look} onChange={(look, key) => patchEl(selected.id, { look }, key)} prefScope="card-text"
             preview={{ text: { font: fontStack(selected.style.font), color: selected.style.color }, wMm: selected.w, hMm: selected.h }}
             opacity={selected.opacity} onOpacity={(v, key) => patchEl(selected.id, { opacity: v }, key)}
             onUndo={undo} canUndo={past.current.length > 0}

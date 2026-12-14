@@ -10,12 +10,13 @@
  *   - ความทึบ / กลับซ้าย-ขวา / ยางลบ เป็นค่าของชิ้นงาน → ผู้เรียกส่ง props มาเอง (ไม่ส่ง = ไม่โชว์ช่องนั้น)
  * ใช้ที่: ตัวออกแบบการ์ด (components/card-designer) · คู่มือ docs/photo-fx.md
  */
-import { useEffect, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
 import { RangeInput } from "@/components/range-input";
 import { Choice } from "@/components/choice";
+import { useContextMenu } from "@/components/context-menu";
 import { LutPicker } from "./lut-picker";
 import { ColorInput } from "@/components/color-picker";
 import { askConfirm, askText } from "@/components/modal/ask-dialog";
@@ -110,6 +111,8 @@ const TRACK = { temp: "linear-gradient(90deg,#3b82f6,#e2e8f0,#f59e0b)", tint: "l
 /** ตัวปรับของชั้นหลัก หรือ ของชิ้นซ้อน (รอบ 3) — กล่องปรับใช้ตัวเดียวกัน */
 type Ctx = {
   fin: FxFields; base: FxFields; isPiece: boolean;
+  /** ค่าตอนเปิดกล่องนี้ (คืนค่าก่อนปรับ · ดับเบิลคลิกแถบ = กลับค่านี้) */
+  prev: FxFields;
   setNum: (k: FxNumKey, v: number, key?: string) => void;
   setObj: <K extends FxObjKey>(k: K, v: FxFields[K], key?: string) => void;
   setAdj: (patch: Partial<FxFields>, key?: string) => void;
@@ -154,7 +157,7 @@ function useHistogram(src: string | null | undefined): number[] | null {
 type EyeDropperCtor = new () => { open: () => Promise<{ sRGBHex: string }> };
 
 export function PhotoFxPanel({
-  value, onChange, preview, opacity, onOpacity, flipX, onFlipX, onUndo, canUndo, onCompare, onApplyAll, applyAllLabel, erase, pieceMask, prefScope = "card",
+  value, onChange, preview, opacity, onOpacity, flipX, onFlipX, onUndo, canUndo, onCompare, onApplyAll, applyAllLabel, erase, pieceMask, prefScope = "card", targetId,
 }: {
   value: PhotoLook | undefined;
   /** key = รวมการลากแถบเป็นขั้นย้อนเดียว (ส่งต่อให้ตัวเก็บประวัติของผู้เรียก) */
@@ -175,6 +178,8 @@ export function PhotoFxPanel({
   pieceMask?: { thumb: (src: string) => string | null; onEdit: (pc: FxPiece) => void };
   /** แยกค่าจำ (โหมด/ชุดล่าสุด) ตามที่ใช้ */
   prefScope?: string;
+  /** id ของชิ้นที่กำลังแต่ง — เปลี่ยนชิ้น = จำ "ค่าก่อนปรับ" ใหม่ */
+  targetId?: string;
 }) {
   const t = useT();
   const toast = useToast();
@@ -186,6 +191,7 @@ export function PhotoFxPanel({
   const [selPiece, setSelPiece] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const hist = useHistogram(preview.src);
+  const menu = useContextMenu();
   useEffect(() => { setCanPick(typeof window !== "undefined" && "EyeDropper" in window); }, []);
   useEffect(() => {
     setClip(readClip());
@@ -206,7 +212,6 @@ export function PhotoFxPanel({
     if (k) setUi({ ...ui, last: k });
   };
 
-  const baseCtx: Ctx = { fin, base, isPiece: false, setNum, setObj, setAdj };
 
   // ── ชิ้นปรับซ้อน (รอบ 3) ──
   const pieces = look.pieces ?? [];
@@ -238,8 +243,70 @@ export function PhotoFxPanel({
       for (const k of Object.keys(fx)) if (fx[k] === null || fx[k] === undefined || fx[k] === 0) delete fx[k];
       patchPiece(pc.id, { fx: fx as FxFields }, key);
     };
-    return { fin: pc.fx, base: {}, isPiece: true, setNum: (k, v, key) => w({ [k]: v }, key), setObj: (k, v, key) => w({ [k]: v } as Partial<FxFields>, key), setAdj: w };
+    return { fin: pc.fx, base: {}, prev: snapFor(`p:${pc.id}`)?.pc?.fx ?? {}, isPiece: true, setNum: (k, v, key) => w({ [k]: v }, key), setObj: (k, v, key) => w({ [k]: v } as Partial<FxFields>, key), setAdj: w };
   };
+  // ── คืนค่าก่อนปรับ (เจ้าของเลือก 2026-12-14 แบบ A + 1,2,4,5) — จำค่าตอนเปิดกล่องเครื่องมือ/ชิ้นปรับ ──
+  const boxKey = `${targetId ?? ""}|${piece ? `p:${piece.id}` : open ? `b:${open}` : ""}`;
+  const [snap, setSnap] = useState<{ key: string; adj?: FxFields; pc?: FxPiece } | null>(null);
+  const snapRef = useRef(snap);
+  snapRef.current = snap;
+  useEffect(() => {
+    if (snapRef.current?.key !== boxKey) setSnap({ key: boxKey, adj: look.adj, pc: piece ?? undefined });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [boxKey]);
+  /** snapshot ของกล่องนี้ (ไม่ตรง = ยังไม่จำ → ใช้ค่าตอนนี้) */
+  function snapFor(sub: string) { return snap && snap.key === `${targetId ?? ""}|${sub}` ? snap : null; }
+  const baseSnap = !piece && open ? snapFor(`b:${open}`) : null;
+  const prevBase: FxFields = baseSnap ? resolveLook({ ...look, adj: baseSnap.adj, pieces: undefined }) : base;
+  const baseCtx: Ctx = { fin, base, prev: prevBase, isPiece: false, setNum, setObj, setAdj };
+  const boxFields = (k: AdvKey): (keyof FxFields)[] => (PIECE_FIELDS as Record<string, (keyof FxFields)[]>)[k] ?? (k === "blend" ? ["blend"] : []);
+  const pick = (o: FxFields | undefined, ks: (keyof FxFields)[]) => JSON.stringify(ks.map((k) => o?.[k] ?? null));
+  /** สถานะกล่องที่เปิดอยู่: แก้แล้วไหม · คืนค่าก่อนปรับ · ตั้งเป็นศูนย์ (ทุกคำสั่งย้อนได้) */
+  const boxState = (): { dirty: boolean; restore: () => void; zero: () => void } | null => {
+    const undoToast = (th: string, en: string) => { const prevV = value; return () => toast.undo(t(th, en), () => onChange(prevV), { label: t("ย้อนกลับ", "Undo") }); };
+    if (piece) {
+      const sp = snapFor(`p:${piece.id}`)?.pc;
+      if (!sp) return null;
+      const dirty = JSON.stringify([sp.fx, sp.opacity ?? null]) !== JSON.stringify([piece.fx, piece.opacity ?? null]);
+      return {
+        dirty,
+        restore: () => { const u = undoToast("คืนค่าก่อนปรับแล้ว", "Restored to before"); patchPiece(piece.id, { fx: sp.fx, opacity: sp.opacity }); u(); },
+        zero: () => { const u = undoToast("ตั้งเป็นศูนย์แล้ว", "Reset to zero"); patchPiece(piece.id, { fx: {} }); u(); },
+      };
+    }
+    if (!open || !baseSnap) return null;
+    const ks = boxFields(open);
+    if (!ks.length) return null;
+    return {
+      dirty: pick(look.adj, ks) !== pick(baseSnap.adj, ks),
+      restore: () => { const u = undoToast("คืนค่าก่อนปรับแล้ว", "Restored to before"); setAdj(Object.fromEntries(ks.map((k) => [k, baseSnap.adj?.[k]])) as Partial<FxFields>); u(); },
+      zero: () => {
+        const u = undoToast("ตั้งเป็นศูนย์แล้ว", "Reset to zero");
+        setAdj(Object.fromEntries(ks.map((k) => {
+          const b = (base as Record<string, unknown>)[k];
+          return [k, typeof b === "number" ? r2(-b) : typeof (fin as Record<string, unknown>)[k] === "number" ? 0 : (b ? null : undefined)];
+        })) as Partial<FxFields>);
+        u();
+      },
+    };
+  };
+  const bs = boxState();
+  /** หัวกล่อง: ● แก้แล้ว + ปุ่มคืนค่าก่อนปรับ (โชว์เมื่อมีการเปลี่ยน) + ⋮ (ตั้งเป็นศูนย์) */
+  const boxHead = (label: ReactNode) => bs && (
+    <div className="flex items-center gap-1 text-[12px]">
+      <span className="min-w-0 flex-1 truncate font-medium text-violet-800">{label}</span>
+      {bs.dirty && <span className="inline-flex items-center gap-1 text-[10px] text-amber-600"><span className="h-1.5 w-1.5 rounded-full bg-amber-500" />{t("แก้แล้ว", "Edited")}</span>}
+      {bs.dirty && <button type="button" onClick={bs.restore} title={t("คืนค่าของกล่องนี้เป็นค่าตอนเปิดกล่อง (ย้อนได้) · ดับเบิลคลิกแถบ = คืนเฉพาะแถบนั้น", "Restore this box to how it was when opened (undoable) · double-click a slider to restore just that one")}
+        className="inline-flex h-6 items-center gap-1 rounded-md border border-slate-200 bg-white px-1.5 text-[11px] text-slate-700 hover:border-violet-300 hover:text-violet-700">
+        <Icon value="i:arrow-back-up" /><span>{t("คืนค่าก่อนปรับ", "Restore")}</span></button>}
+      <button type="button" aria-label={t("เมนูเพิ่ม", "More")} title={t("เมนูเพิ่ม", "More")}
+        onClick={(e) => menu.open(e, [
+          { key: "restore", label: t("คืนค่าก่อนปรับ", "Restore to before"), icon: "i:arrow-back-up", disabled: !bs.dirty, onSelect: bs.restore },
+          { key: "zero", label: t("ตั้งเป็นศูนย์ (ล้างเครื่องมือนี้)", "Set to zero (clear this tool)"), icon: "i:circle-dashed", onSelect: bs.zero },
+        ], { sheet: false })}
+        className="rounded-md p-0.5 text-slate-500 hover:bg-white hover:text-violet-700"><Icon value="i:dots-vertical" /></button>
+    </div>
+  );
   const display = [...pieces].reverse();   // บนสุดแสดงบน
   const { rowProps, handleProps, rowCls } = useDragReorder((from, to) => setPieces(moveItem(display, from, to).reverse()), { group: "photo-fx-pieces" });
 
@@ -394,17 +461,17 @@ export function PhotoFxPanel({
     } catch { /* กด Esc ยกเลิก */ }
   };
   const box = (k: AdvKey, c: Ctx = baseCtx): ReactNode => {
-    const { fin, base, setNum, setObj, setAdj } = c;
+    const { fin, prev, setNum, setObj, setAdj } = c;
     const onOff = (kk: FxObjKey, label: [string, string]) => onOffC(c, kk, label);
     switch (k) {
       case "hueSat": return <>
-        <RangeInput label={t("เฉดสี", "Hue")} track={HUE_TRACK} unit="°" value={fin.hue ?? 0} defaultValue={base.hue ?? 0} min={FX_RANGE.hue[0]} max={FX_RANGE.hue[1]} onChange={(v) => setNum("hue", v, "fx-hue")} />
-        <RangeInput label={t("ความสด", "Saturation")} track={satTrack(fin.hue)} value={fin.sat ?? 0} defaultValue={base.sat ?? 0} min={-100} max={100} onChange={(v) => setNum("sat", v, "fx-sat")} />
-        <RangeInput label={t("ความสว่าง", "Lightness")} track={lightTrack(fin.hue)} value={fin.light ?? 0} defaultValue={base.light ?? 0} min={-100} max={100} onChange={(v) => setNum("light", v, "fx-light")} />
+        <RangeInput label={t("เฉดสี", "Hue")} track={HUE_TRACK} unit="°" value={fin.hue ?? 0} defaultValue={prev.hue ?? 0} min={FX_RANGE.hue[0]} max={FX_RANGE.hue[1]} onChange={(v) => setNum("hue", v, "fx-hue")} />
+        <RangeInput label={t("ความสด", "Saturation")} track={satTrack(fin.hue)} value={fin.sat ?? 0} defaultValue={prev.sat ?? 0} min={-100} max={100} onChange={(v) => setNum("sat", v, "fx-sat")} />
+        <RangeInput label={t("ความสว่าง", "Lightness")} track={lightTrack(fin.hue)} value={fin.light ?? 0} defaultValue={prev.light ?? 0} min={-100} max={100} onChange={(v) => setNum("light", v, "fx-light")} />
       </>;
       case "bc": return <>
-        <RangeInput label={t("ความสว่าง", "Brightness")} value={fin.bright ?? 0} defaultValue={base.bright ?? 0} min={-100} max={100} onChange={(v) => setNum("bright", v, "fx-bright")} />
-        <RangeInput label={t("คอนทราสต์", "Contrast")} value={fin.contrast ?? 0} defaultValue={base.contrast ?? 0} min={-100} max={100} onChange={(v) => setNum("contrast", v, "fx-con")} />
+        <RangeInput label={t("ความสว่าง", "Brightness")} value={fin.bright ?? 0} defaultValue={prev.bright ?? 0} min={-100} max={100} onChange={(v) => setNum("bright", v, "fx-bright")} />
+        <RangeInput label={t("คอนทราสต์", "Contrast")} value={fin.contrast ?? 0} defaultValue={prev.contrast ?? 0} min={-100} max={100} onChange={(v) => setNum("contrast", v, "fx-con")} />
       </>;
       case "curve": {
         const cv = fin.curve;
@@ -427,32 +494,32 @@ export function PhotoFxPanel({
             <line x1={l.inWhite} y1="0" x2={l.inWhite} y2="60" stroke="#64748b" strokeWidth="1.5" />
           </svg>
           {!hist && <p className="text-[11px] text-slate-400">{t("ไม่มีกราฟแสงของรูปนี้ (ข้อความ/รูปที่อ่านพิกเซลไม่ได้) — ยังปรับได้ตามปกติ", "No histogram for this piece — you can still adjust")}</p>}
-          <RangeInput label={t("จุดดำ", "Black point")} value={l.inBlack} defaultValue={0} min={0} max={250} onChange={(v) => setL({ inBlack: Math.min(v, l.inWhite - 4) }, "fx-lvb")} />
-          <RangeInput label={t("จุดกลาง", "Midtones")} value={l.gamma} defaultValue={1} min={0.1} max={3} step={0.05} onChange={(v) => setL({ gamma: v }, "fx-lvg")} />
-          <RangeInput label={t("จุดขาว", "White point")} value={l.inWhite} defaultValue={255} min={5} max={255} onChange={(v) => setL({ inWhite: Math.max(v, l.inBlack + 4) }, "fx-lvw")} />
-          <RangeInput label={t("ดำสุดที่ออก", "Output black")} value={l.outBlack} defaultValue={0} min={0} max={255} onChange={(v) => setL({ outBlack: v }, "fx-lvob")} />
-          <RangeInput label={t("ขาวสุดที่ออก", "Output white")} value={l.outWhite} defaultValue={255} min={0} max={255} onChange={(v) => setL({ outWhite: v }, "fx-lvow")} />
+          <RangeInput label={t("จุดดำ", "Black point")} value={l.inBlack} defaultValue={(prev.levels ?? FX_DEFAULTS.levels).inBlack} min={0} max={250} onChange={(v) => setL({ inBlack: Math.min(v, l.inWhite - 4) }, "fx-lvb")} />
+          <RangeInput label={t("จุดกลาง", "Midtones")} value={l.gamma} defaultValue={(prev.levels ?? FX_DEFAULTS.levels).gamma} min={0.1} max={3} step={0.05} onChange={(v) => setL({ gamma: v }, "fx-lvg")} />
+          <RangeInput label={t("จุดขาว", "White point")} value={l.inWhite} defaultValue={(prev.levels ?? FX_DEFAULTS.levels).inWhite} min={5} max={255} onChange={(v) => setL({ inWhite: Math.max(v, l.inBlack + 4) }, "fx-lvw")} />
+          <RangeInput label={t("ดำสุดที่ออก", "Output black")} value={l.outBlack} defaultValue={(prev.levels ?? FX_DEFAULTS.levels).outBlack} min={0} max={255} onChange={(v) => setL({ outBlack: v }, "fx-lvob")} />
+          <RangeInput label={t("ขาวสุดที่ออก", "Output white")} value={l.outWhite} defaultValue={(prev.levels ?? FX_DEFAULTS.levels).outWhite} min={0} max={255} onChange={(v) => setL({ outWhite: v }, "fx-lvow")} />
           <button type="button" disabled={!hist} onClick={() => hist && setL(autoLevels(hist))} title={t("หาจุดดำ/ขาวจากกราฟแสงให้เอง", "Find black/white points from the histogram")}
             className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-[12px] text-slate-700 hover:border-violet-300 disabled:opacity-40">
             <Icon value="i:wand" /> {t("อัตโนมัติ", "Auto")}</button>
         </>;
       }
       case "temp": return <>
-        <RangeInput label={t("เย็น ↔ อุ่น", "Cool ↔ Warm")} track={TRACK.temp} value={fin.temp ?? 0} defaultValue={base.temp ?? 0} min={-100} max={100} onChange={(v) => setNum("temp", v, "fx-temp")} />
-        <RangeInput label={t("เขียว ↔ ม่วง", "Green ↔ Magenta")} track={TRACK.tint} value={fin.tint ?? 0} defaultValue={base.tint ?? 0} min={-100} max={100} onChange={(v) => setNum("tint", v, "fx-tint")} />
+        <RangeInput label={t("เย็น ↔ อุ่น", "Cool ↔ Warm")} track={TRACK.temp} value={fin.temp ?? 0} defaultValue={prev.temp ?? 0} min={-100} max={100} onChange={(v) => setNum("temp", v, "fx-temp")} />
+        <RangeInput label={t("เขียว ↔ ม่วง", "Green ↔ Magenta")} track={TRACK.tint} value={fin.tint ?? 0} defaultValue={prev.tint ?? 0} min={-100} max={100} onChange={(v) => setNum("tint", v, "fx-tint")} />
         {canPick && <button type="button" onClick={() => void pickWhite(c)} className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-[12px] text-slate-700 hover:border-violet-300">
           <Icon value="i:color-picker" /> {t("ดูดสีจุดที่ควรเป็นสีขาว", "Pick a spot that should be white")}</button>}
       </>;
       case "sharp": { const s = fin.sharp; return <>
         {onOff("sharp", ["เพิ่มความคม", "Sharpen"])}
-        {s && <><RangeInput label={t("ความแรง", "Amount")} unit="%" value={s.amount} defaultValue={FX_DEFAULTS.sharp.amount} min={0} max={100} onChange={(v) => setObj("sharp", { ...s, amount: v }, "fx-spa")} />
-          <RangeInput label={t("รัศมี", "Radius")} unit={t("มม.", "mm")} value={s.radius} defaultValue={FX_DEFAULTS.sharp.radius} min={FX_RANGE.sharpRadius[0]} max={FX_RANGE.sharpRadius[1]} step={0.1} onChange={(v) => setObj("sharp", { ...s, radius: v }, "fx-spr")} />
+        {s && <><RangeInput label={t("ความแรง", "Amount")} unit="%" value={s.amount} defaultValue={prev.sharp?.amount ?? FX_DEFAULTS.sharp.amount} min={0} max={100} onChange={(v) => setObj("sharp", { ...s, amount: v }, "fx-spa")} />
+          <RangeInput label={t("รัศมี", "Radius")} unit={t("มม.", "mm")} value={s.radius} defaultValue={prev.sharp?.radius ?? FX_DEFAULTS.sharp.radius} min={FX_RANGE.sharpRadius[0]} max={FX_RANGE.sharpRadius[1]} step={0.1} onChange={(v) => setObj("sharp", { ...s, radius: v }, "fx-spr")} />
           <p className="text-[11px] text-slate-500">{t("รัศมีเล็ก = เส้นคมละเอียด · ใหญ่ = ภาพดูชัดขึ้นทั้งภาพ", "Small radius = fine detail · large = punchier overall")}</p></>}
       </>; }
       case "grain": { const g = fin.grain; return <>
         {onOff("grain", ["เกรนฟิล์ม", "Film grain"])}
-        {g && <><RangeInput label={t("ความแรง", "Amount")} unit="%" value={g.amount} defaultValue={FX_DEFAULTS.grain.amount} min={0} max={100} onChange={(v) => setObj("grain", { ...g, amount: v }, "fx-gna")} />
-          <RangeInput label={t("ขนาดเม็ด", "Size")} value={g.size} defaultValue={FX_DEFAULTS.grain.size} min={FX_RANGE.grainSize[0]} max={FX_RANGE.grainSize[1]} step={0.1} onChange={(v) => setObj("grain", { ...g, size: v }, "fx-gns")} />
+        {g && <><RangeInput label={t("ความแรง", "Amount")} unit="%" value={g.amount} defaultValue={prev.grain?.amount ?? FX_DEFAULTS.grain.amount} min={0} max={100} onChange={(v) => setObj("grain", { ...g, amount: v }, "fx-gna")} />
+          <RangeInput label={t("ขนาดเม็ด", "Size")} value={g.size} defaultValue={prev.grain?.size ?? FX_DEFAULTS.grain.size} min={FX_RANGE.grainSize[0]} max={FX_RANGE.grainSize[1]} step={0.1} onChange={(v) => setObj("grain", { ...g, size: v }, "fx-gns")} />
           <div className="flex gap-1.5">
             {([[false, "ขาวดำ", "Mono"], [true, "มีสี", "Color"]] as const).map(([c, th, en]) => (
               <button key={th} type="button" onClick={() => setObj("grain", c ? { ...g, color: true } : { amount: g.amount, size: g.size })}
@@ -463,23 +530,23 @@ export function PhotoFxPanel({
       case "vignette": { const v = fin.vignette; return <>
         {onOff("vignette", ["ขอบมืด", "Vignette"])}
         {v && <>{colorRow(["สี", "Color"], v.color, (color) => setObj("vignette", { ...v, color }))}
-          <RangeInput label={t("ความแรง", "Amount")} unit="%" value={v.amount} defaultValue={FX_DEFAULTS.vignette.amount} min={0} max={100} onChange={(x) => setObj("vignette", { ...v, amount: x }, "fx-vga")} />
-          <RangeInput label={t("ขนาด", "Size")} value={v.size} defaultValue={FX_DEFAULTS.vignette.size} min={0} max={100} onChange={(x) => setObj("vignette", { ...v, size: x }, "fx-vgs")} />
-          <RangeInput label={t("ความนุ่ม", "Softness")} value={v.soft} defaultValue={FX_DEFAULTS.vignette.soft} min={0} max={100} onChange={(x) => setObj("vignette", { ...v, soft: x }, "fx-vgf")} />
+          <RangeInput label={t("ความแรง", "Amount")} unit="%" value={v.amount} defaultValue={prev.vignette?.amount ?? FX_DEFAULTS.vignette.amount} min={0} max={100} onChange={(x) => setObj("vignette", { ...v, amount: x }, "fx-vga")} />
+          <RangeInput label={t("ขนาด", "Size")} value={v.size} defaultValue={prev.vignette?.size ?? FX_DEFAULTS.vignette.size} min={0} max={100} onChange={(x) => setObj("vignette", { ...v, size: x }, "fx-vgs")} />
+          <RangeInput label={t("ความนุ่ม", "Softness")} value={v.soft} defaultValue={prev.vignette?.soft ?? FX_DEFAULTS.vignette.soft} min={0} max={100} onChange={(x) => setObj("vignette", { ...v, soft: x }, "fx-vgf")} />
           <p className="text-[11px] text-slate-500">{t("เลือกสีขาว = ขอบสว่าง (ลุคฝัน ๆ)", "Pick white for a bright, dreamy edge")}</p></>}
       </>; }
       case "overlay": { const o = fin.overlay; return <>
         {onOff("overlay", ["ทับสี", "Color overlay"])}
         {o && <>{colorRow(["สี", "Color"], o.color, (color) => setObj("overlay", { ...o, color }))}
-          <RangeInput label={t("ความเข้ม", "Amount")} unit="%" value={o.amount} defaultValue={FX_DEFAULTS.overlay.amount} min={0} max={100} onChange={(v) => setObj("overlay", { ...o, amount: v }, "fx-ov")} />
+          <RangeInput label={t("ความเข้ม", "Amount")} unit="%" value={o.amount} defaultValue={prev.overlay?.amount ?? FX_DEFAULTS.overlay.amount} min={0} max={100} onChange={(v) => setObj("overlay", { ...o, amount: v }, "fx-ov")} />
           {blendSelect(o.blend, (blend) => setObj("overlay", { ...o, blend }))}</>}
       </>; }
       case "gradient": { const g = fin.gradient; return <>
         {onOff("gradient", ["ทับไล่สี", "Gradient overlay"])}
         {g && <>{colorRow(["จากสี", "From"], g.from, (from) => setObj("gradient", { ...g, from }))}
           {colorRow(["ไปสี", "To"], g.to, (to) => setObj("gradient", { ...g, to }))}
-          <RangeInput label={t("มุม", "Angle")} unit="°" value={g.angle} defaultValue={FX_DEFAULTS.gradient.angle} min={0} max={360} step={5} onChange={(v) => setObj("gradient", { ...g, angle: v }, "fx-gra")} />
-          <RangeInput label={t("ความเข้ม", "Amount")} unit="%" value={g.amount} defaultValue={FX_DEFAULTS.gradient.amount} min={0} max={100} onChange={(v) => setObj("gradient", { ...g, amount: v }, "fx-gam")} />
+          <RangeInput label={t("มุม", "Angle")} unit="°" value={g.angle} defaultValue={prev.gradient?.angle ?? FX_DEFAULTS.gradient.angle} min={0} max={360} step={5} onChange={(v) => setObj("gradient", { ...g, angle: v }, "fx-gra")} />
+          <RangeInput label={t("ความเข้ม", "Amount")} unit="%" value={g.amount} defaultValue={prev.gradient?.amount ?? FX_DEFAULTS.gradient.amount} min={0} max={100} onChange={(v) => setObj("gradient", { ...g, amount: v }, "fx-gam")} />
           {blendSelect(g.blend, (blend) => setObj("gradient", { ...g, blend }))}</>}
       </>; }
       case "stroke": { const s = fin.stroke; return <>
@@ -498,24 +565,24 @@ export function PhotoFxPanel({
           {colorRow(s.fill ? ["จากสี", "From"] : ["สี", "Color"], s.color, (color) => setObj("stroke", { ...s, color }))}
           {s.fill && <>{colorRow(["ไปสี", "To"], s.fill.to, (to) => setObj("stroke", { ...s, fill: { ...s.fill!, to } }))}
             <RangeInput label={t("มุม", "Angle")} unit="°" value={s.fill.angle} defaultValue={135} min={0} max={360} step={5} onChange={(v) => setObj("stroke", { ...s, fill: { ...s.fill!, angle: v } }, "fx-sta")} /></>}
-          <RangeInput label={t("ความหนา", "Size")} unit={t("มม.", "mm")} value={s.size} defaultValue={FX_DEFAULTS.stroke.size} min={0} max={FX_RANGE.stroke[1]} step={0.1} onChange={(v) => setObj("stroke", { ...s, size: v }, "fx-st")} />
-          <RangeInput label={t("ความทึบเส้น", "Stroke opacity")} unit="%" value={s.opacity ?? 100} defaultValue={100} min={0} max={100} onChange={(v) => { const { opacity: _o, ...rest } = s; void _o; setObj("stroke", (v >= 100 ? rest : { ...rest, opacity: v }) as FxStroke, "fx-sto"); }} /></>}
+          <RangeInput label={t("ความหนา", "Size")} unit={t("มม.", "mm")} value={s.size} defaultValue={prev.stroke?.size ?? FX_DEFAULTS.stroke.size} min={0} max={FX_RANGE.stroke[1]} step={0.1} onChange={(v) => setObj("stroke", { ...s, size: v }, "fx-st")} />
+          <RangeInput label={t("ความทึบเส้น", "Stroke opacity")} unit="%" value={s.opacity ?? 100} defaultValue={prev.stroke?.opacity ?? 100} min={0} max={100} onChange={(v) => { const { opacity: _o, ...rest } = s; void _o; setObj("stroke", (v >= 100 ? rest : { ...rest, opacity: v }) as FxStroke, "fx-sto"); }} /></>}
       </>; }
       case "shadow": { const s = fin.shadow; return <>
         {onOff("shadow", ["เงาตกกระทบ", "Drop shadow"])}
         {s && <>{colorRow(["สี", "Color"], s.color, (color) => setObj("shadow", { ...s, color }))}
-          <RangeInput label={t("ความเข้ม", "Amount")} unit="%" value={s.amount} defaultValue={FX_DEFAULTS.shadow.amount} min={0} max={100} onChange={(v) => setObj("shadow", { ...s, amount: v }, "fx-sha")} />
-          <RangeInput label={t("เลื่อนแนวนอน", "Offset X")} unit={t("มม.", "mm")} value={s.x} defaultValue={FX_DEFAULTS.shadow.x} min={FX_RANGE.offset[0]} max={FX_RANGE.offset[1]} step={0.1} onChange={(v) => setObj("shadow", { ...s, x: v }, "fx-shx")} />
-          <RangeInput label={t("เลื่อนแนวตั้ง", "Offset Y")} unit={t("มม.", "mm")} value={s.y} defaultValue={FX_DEFAULTS.shadow.y} min={FX_RANGE.offset[0]} max={FX_RANGE.offset[1]} step={0.1} onChange={(v) => setObj("shadow", { ...s, y: v }, "fx-shy")} />
-          <RangeInput label={t("ความฟุ้ง", "Softness")} unit={t("มม.", "mm")} value={s.blur} defaultValue={FX_DEFAULTS.shadow.blur} min={0} max={FX_RANGE.shadowBlur[1]} step={0.1} onChange={(v) => setObj("shadow", { ...s, blur: v }, "fx-shb")} /></>}
+          <RangeInput label={t("ความเข้ม", "Amount")} unit="%" value={s.amount} defaultValue={prev.shadow?.amount ?? FX_DEFAULTS.shadow.amount} min={0} max={100} onChange={(v) => setObj("shadow", { ...s, amount: v }, "fx-sha")} />
+          <RangeInput label={t("เลื่อนแนวนอน", "Offset X")} unit={t("มม.", "mm")} value={s.x} defaultValue={prev.shadow?.x ?? FX_DEFAULTS.shadow.x} min={FX_RANGE.offset[0]} max={FX_RANGE.offset[1]} step={0.1} onChange={(v) => setObj("shadow", { ...s, x: v }, "fx-shx")} />
+          <RangeInput label={t("เลื่อนแนวตั้ง", "Offset Y")} unit={t("มม.", "mm")} value={s.y} defaultValue={prev.shadow?.y ?? FX_DEFAULTS.shadow.y} min={FX_RANGE.offset[0]} max={FX_RANGE.offset[1]} step={0.1} onChange={(v) => setObj("shadow", { ...s, y: v }, "fx-shy")} />
+          <RangeInput label={t("ความฟุ้ง", "Softness")} unit={t("มม.", "mm")} value={s.blur} defaultValue={prev.shadow?.blur ?? FX_DEFAULTS.shadow.blur} min={0} max={FX_RANGE.shadowBlur[1]} step={0.1} onChange={(v) => setObj("shadow", { ...s, blur: v }, "fx-shb")} /></>}
       </>; }
       case "glow": { const g = fin.glow; return <>
         {onOff("glow", ["เรืองแสงรอบนอก", "Outer glow"])}
         {g && <>{colorRow(["สี", "Color"], g.color, (color) => setObj("glow", { ...g, color }))}
-          <RangeInput label={t("ความเข้ม", "Amount")} unit="%" value={g.amount} defaultValue={FX_DEFAULTS.glow.amount} min={0} max={100} onChange={(v) => setObj("glow", { ...g, amount: v }, "fx-gla")} />
-          <RangeInput label={t("ขนาด", "Size")} unit={t("มม.", "mm")} value={g.size} defaultValue={FX_DEFAULTS.glow.size} min={0} max={FX_RANGE.glow[1]} step={0.1} onChange={(v) => setObj("glow", { ...g, size: v }, "fx-gls")} /></>}
+          <RangeInput label={t("ความเข้ม", "Amount")} unit="%" value={g.amount} defaultValue={prev.glow?.amount ?? FX_DEFAULTS.glow.amount} min={0} max={100} onChange={(v) => setObj("glow", { ...g, amount: v }, "fx-gla")} />
+          <RangeInput label={t("ขนาด", "Size")} unit={t("มม.", "mm")} value={g.size} defaultValue={prev.glow?.size ?? FX_DEFAULTS.glow.size} min={0} max={FX_RANGE.glow[1]} step={0.1} onChange={(v) => setObj("glow", { ...g, size: v }, "fx-gls")} /></>}
       </>; }
-      case "blur": return <RangeInput label={t("เบลอ", "Blur")} unit={t("มม.", "mm")} value={fin.blur ?? 0} defaultValue={base.blur ?? 0} min={0} max={FX_RANGE.blur[1]} step={0.05} onChange={(v) => setNum("blur", v, "fx-blur")} />;
+      case "blur": return <RangeInput label={t("เบลอ", "Blur")} unit={t("มม.", "mm")} value={fin.blur ?? 0} defaultValue={prev.blur ?? 0} min={0} max={FX_RANGE.blur[1]} step={0.05} onChange={(v) => setNum("blur", v, "fx-blur")} />;
       case "blend": return <>
         {blendSelect(fin.blend ?? "normal", (b) => setAdj({ blend: b }))}
         <p className="text-[11px] text-slate-500">{t("ผสมกับพื้น/ชิ้นที่อยู่ข้างล่าง เช่น \"คูณ\" = พื้นขาวหายไป", "Mixes with the background/pieces below, e.g. \"Multiply\" hides white areas")}</p>
@@ -588,8 +655,9 @@ export function PhotoFxPanel({
     <div className="space-y-2 rounded-lg border border-violet-300 bg-violet-50/60 p-2">
       <div className="flex items-center gap-1 text-[12px] font-medium text-violet-800"><Icon value={kindItem(piece.kind).icon} /><span className="min-w-0 flex-1 truncate">{pieceLabel(piece)}</span>
         <button type="button" onClick={() => setSelPiece(null)} className="text-[11px] font-normal text-slate-500 hover:text-violet-700">{t("กลับชั้นหลัก", "Back to base")}</button></div>
+      {boxHead(t("ค่าของชิ้นนี้", "This layer"))}
       {box(piece.kind, pieceCtx(piece))}
-      <RangeInput label={t("ความทึบชิ้นนี้", "Layer opacity")} unit="%" value={piece.opacity ?? 100} defaultValue={100} min={0} max={100} onChange={(v) => patchPiece(piece.id, { opacity: v >= 100 ? undefined : v }, "fx-pco")} />
+      <RangeInput label={t("ความทึบชิ้นนี้", "Layer opacity")} unit="%" value={piece.opacity ?? 100} defaultValue={snapFor(`p:${piece.id}`)?.pc?.opacity ?? 100} min={0} max={100} onChange={(v) => patchPiece(piece.id, { opacity: v >= 100 ? undefined : v }, "fx-pco")} />
       {pieceMask && <div className="space-y-1">
         <div className="text-[10px] font-medium text-slate-500">{t("มาสก์ · ขาว = โดนปรับ · ดำ = ไม่โดน", "Mask · white = adjusted · black = not")}</div>
         <div className="flex flex-wrap items-center gap-1">
@@ -625,7 +693,7 @@ export function PhotoFxPanel({
         ))}
       </div></div> : null; })}
       {pieceBox}
-      {!piece && open && <div className="space-y-2 rounded-lg border border-violet-200 bg-violet-50/40 p-2">{box(open)}
+      {!piece && open && <div className="space-y-2 rounded-lg border border-violet-200 bg-violet-50/40 p-2">{boxHead((() => { const it = advItems.find((x) => x.key === open); return it ? t(it.th, it.en) : null; })())}{box(open)}
         {(PIECE_KINDS as readonly string[]).includes(open) && <button type="button" onClick={() => addPiece(open as FxPieceKind)}
           className="inline-flex h-7 w-full items-center justify-center gap-1 rounded-md border border-dashed border-violet-300 bg-white text-[12px] text-violet-700 hover:bg-violet-50">
           <Icon value="i:plus" /> {t("เพิ่มอีกชิ้น (ซ้อนบนชั้นหลัก)", "Add another (stacked on top)")}</button>}
@@ -659,6 +727,7 @@ export function PhotoFxPanel({
         ))}
       </div>
       {ui.mode === "simple" ? simple : adv}
+      {menu.element}
     </div>
   );
 }
