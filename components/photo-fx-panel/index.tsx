@@ -20,6 +20,7 @@ import { askConfirm, askText } from "@/components/modal/ask-dialog";
 import { useUserPref } from "@/lib/use-user-pref";
 import { DragHandle, moveItem, useDragReorder } from "@/components/sortable-list";
 import { CurveEditor, type CurvePts } from "./curve-editor";
+import { TeamPresetTiles, useSendToTeam } from "./team-presets";
 import {
   BLEND_LABEL, BLEND_MODES, FX_DEFAULTS, FX_RANGE, PRESETS, PRESET_KEYS,
   PIECE_FIELDS, PIECE_KINDS, autoLevels, cleanPhotoLook, fxDefsSvg, fxUid, legacyCurvePts, lookForCopy, neutralizeTemp, newPieceId, renderFx, resolveLook, scaleFx,
@@ -273,6 +274,7 @@ export function PhotoFxPanel({
     const name = await askText({ title: t("แก้ชื่อชุด", "Rename preset"), required: true, rows: 1, initial: m.name });
     if (name) setMine(mine.map((x) => (x.id === m.id ? { ...x, name: name.slice(0, 40) } : x)));
   };
+  const sendToTeam = useSendToTeam();
   const removeMine = async (m: MyPreset) => {
     if (!(await askConfirm({ title: t(`ลบชุด "${m.name}"?`, `Delete preset "${m.name}"?`), variant: "danger", confirmText: t("ลบ", "Delete") }))) return;
     const before = mine;
@@ -285,6 +287,8 @@ export function PhotoFxPanel({
 
   const simple = (
     <div className="space-y-2">
+      <TeamPresetTiles current={lookForCopy(value)} onApply={(l) => set({ ...l, erase: look.erase })} tile={tile}
+        sample={(l, uid) => <FxSample look={l} preview={preview} uid={uid} />} />
       <div className="grid grid-cols-4 gap-1.5">
         <button type="button" className={tile(!look.preset)} onClick={() => pickPreset(undefined)} title={t("ไม่ใช้ชุดสำเร็จรูป", "No preset")}>
           <FxSample look={look.adj ? { adj: look.adj } : undefined} preview={preview} uid="pfxt_none" />
@@ -304,6 +308,7 @@ export function PhotoFxPanel({
               <span className="w-full truncate text-center"><Icon value="i:star" className="mr-0.5 inline text-amber-500" />{m.name}</span>
             </button>
             <span className="absolute right-0.5 top-0.5 flex gap-0.5">
+              {sendToTeam && <button type="button" onClick={() => void sendToTeam(m)} title={t("ส่งเป็นชุดของทีม (ทุกคนเห็น)", "Share as a team preset (everyone sees it)")} className="rounded bg-white/90 p-0.5 text-slate-500 shadow-sm hover:text-sky-700"><Icon value="i:share" /></button>}
               <button type="button" onClick={() => void renameMine(m)} title={t("แก้ชื่อ", "Rename")} className="rounded bg-white/90 p-0.5 text-slate-500 shadow-sm hover:text-violet-700"><Icon value="i:pencil" /></button>
               <button type="button" onClick={() => void removeMine(m)} title={t("ลบ", "Delete")} className="rounded bg-white/90 p-0.5 text-slate-500 shadow-sm hover:text-rose-600"><Icon value="i:trash" /></button>
             </span>
