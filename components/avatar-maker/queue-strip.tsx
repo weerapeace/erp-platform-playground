@@ -7,6 +7,7 @@ import { useEffect, useRef } from "react";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { curOf, statusOf, type QItem, type QStatus } from "./part-queue";
+import { useCatLabel } from "./parts-common";
 
 const fileUrls = new WeakMap<File, string>();
 const fileUrl = (f: File | null) => { if (!f) return null; let u = fileUrls.get(f); if (!u) { u = URL.createObjectURL(f); fileUrls.set(f, u); } return u; };
@@ -26,7 +27,7 @@ export function useQueueStatusLabel() {
 export function QueueStrip({ items, active, onSelect, onRemove, onAdd, onMove }: {
   items: QItem[]; active: string | null; onSelect: (id: string) => void; onRemove: (id: string) => void; onAdd: () => void; onMove: (d: 1 | -1) => void;
 }) {
-  const t = useT(); const label = useQueueStatusLabel();
+  const t = useT(); const label = useQueueStatusLabel(); const catLabel = useCatLabel();
   const box = useRef<HTMLDivElement>(null);
   const idx = items.findIndex((x) => x.id === active);
   useEffect(() => { box.current?.querySelector<HTMLElement>(`[data-q="${active}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [active]);
@@ -46,6 +47,7 @@ export function QueueStrip({ items, active, onSelect, onRemove, onAdd, onMove }:
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   {src && <img src={src} alt="" className="h-full w-full object-contain" draggable={false} />}
                   <span className="absolute left-0.5 top-0.5 rounded bg-white/90 px-1 text-[9px] font-semibold text-slate-600">{i + 1}</span>
+                  <span className="absolute inset-x-0 bottom-0 truncate bg-slate-800/75 px-0.5 text-center text-[9px] font-semibold leading-[13px] text-white">{catLabel(it.cat)}</span>
                   {s === "sent" && <span className="absolute inset-0 flex items-center justify-center text-emerald-600"><Icon name="check" size={22} /></span>}
                 </span>
                 <span className={`w-full truncate rounded-full px-1 text-center text-[9px] font-medium leading-4 ${l.cls}`}>{l.text}</span>

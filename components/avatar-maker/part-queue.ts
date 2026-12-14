@@ -47,6 +47,13 @@ export function fromStage(layer: ImageData, source: ImageData, zones: Uint8Array
 }
 export const cand = (layer: ImageData, source: ImageData): Cand => compose(fromStage(layer, source));
 /** ตำแหน่งเริ่มของแบบนี้ (ปุ่ม กลับตำแหน่งเริ่ม) */
+/** รูปดูเหมือนชุดเต็มตัว (มีเนื้อชิ้นตรงช่วงขากลางตัว) — ใช้เตือนเมื่อหมวดเป็นผม · ผมยาวห้อยด้านข้าง ไม่ลงกลางขา */
+export function looksLikeOutfit(layer: ImageData | null | undefined): boolean {
+  if (!layer || layer.width !== AVATAR_W) return false;
+  const d = layer.data, w = layer.width; let n = 0;
+  for (let y = 470; y < Math.min(600, layer.height); y += 2) for (let x = 140; x < 222; x += 2) if (d[(y * w + x) * 4 + 3] > 128) n++;
+  return n > 400;
+}
 export const placeInitOf = (c: CandEdit, cat: AvatarCategory): PartPlace => (c.box ? placeOfBox(c.box) : PART_PLACE_DEFAULT[cat]);
 /** แผนที่โซน → รูป (ดูตัวอย่าง: data URL · อัปโหลด: PNG) */
 const zoneUrls = new WeakMap<Uint8Array, string>();
@@ -269,6 +276,11 @@ export function usePartQueue(defaults: QDefaults) {
     }
     // เปลี่ยนหมวด = แบบ B ย้ายไปตำแหน่งเริ่มของหมวดใหม่ (รอยลบ/โซนยังอยู่)
     if (patch.cat && patch.cat !== x.cat && n.b && !n.b.box) n = { ...n, b: compose({ ...n.b, place: PART_PLACE_DEFAULT[patch.cat] }) };
+    // ผม ↔ ผ้า แบ่งโซนคนละแบบ → แบ่งใหม่ตามหมวดใหม่ (บิตชั้นหลังยังอยู่) · แบบ A ตัดใหม่เองตามหมวด
+    if (patch.cat && patch.cat !== x.cat && zoneModeOf(patch.cat) !== zoneModeOf(x.cat)) {
+      const re = (c: Cand | null) => (c?.lz ? compose({ ...c, lz: keepBack(autoZonesFor(c.local.data, zoneModeOf(patch.cat!), n.cmode, c.local.width), c.lz) }) : c);
+      n = { ...n, a: re(n.a), b: re(n.b) };
+    }
     return n;
   });
   const setFile = (id: string, kind: Kind, f: File) => upd(id, (x) => (kind === "b" ? { ...x, fileB: f, variant: "b", err: null } : { ...x, fileA: f, a: null, variant: "a", err: null }));

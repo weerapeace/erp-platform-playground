@@ -27,7 +27,7 @@ import { SeasonTagsField } from "./season-tags-field";
 import { BaseViewToggle, UnisexFitHint, WearPick, wearOf, type PartWear } from "./gender-pick";
 import { PlaceOverlay } from "./place-overlay";
 import { CATS, PREVIEW_ID, baseCfg, cfgWith, chipCls, fringeTone, useCatLabel } from "./parts-common";
-import { compose, curKindOf, curOf, placeInitOf, statusOf, usePartQueue, zonesUrl, type Cand, type Kind } from "./part-queue";
+import { compose, curKindOf, curOf, looksLikeOutfit, placeInitOf, statusOf, usePartQueue, zonesUrl, type Cand, type Kind } from "./part-queue";
 import { ZONE_2, ZONE_3, zoneHas, type ColourMode } from "@/lib/avatar-zones";
 import { QueueStrip, useQueueStatusLabel } from "./queue-strip";
 import { NameListModal } from "./name-list-modal";
@@ -130,6 +130,7 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
   const tryOver: Partial<AvatarConfig> = { ...zdef, ...(tint && tintKey ? { [tintKey]: tint } : {}) };
   const previewCfg = cur ? cfgWith(cat, vg, PREVIEW_ID, previewExtra, { ...tryOver, ...(tryPick != null ? { [tryVaryOf(cat)]: tryPick } : {}) }) : normalizeAvatar(baseCfg(vg), extra);
   const score = (c: Cand | null) => (c ? fringePercent(new Uint8ClampedArray(c.layer.data), c.layer.width, c.layer.height, basePx) : null);
+  const outfitLike = useMemo(() => looksLikeOutfit(cur?.layer), [cur?.layer]);
   const scoreA = useMemo(() => score(it?.a ?? null), [it?.a, basePx]);   // eslint-disable-line react-hooks/exhaustive-deps
   const scoreB = useMemo(() => score(it?.b ?? null), [it?.b, basePx]);   // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -337,7 +338,15 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
               <QueueStrip items={q.items} active={q.active} onSelect={q.select} onRemove={q.remove} onAdd={() => addRef.current?.click()} onMove={q.move} />
               {it && (
                 <>
+                  {cat === "hair" && outfitLike && !it.sent && (
+                    <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                      <Icon name="alert-triangle" />
+                      <span className="min-w-0 flex-1">{t("รูปนี้ดูเหมือนชุดเต็มตัว แต่หมวดยังเป็น ผม · ตัวอย่างจะวาดเป็นผม (หัวโล้น สีผม และชุดเดิมโผล่)", "This image looks like a full outfit, but the category is Hair. The preview draws it as hair (bald head, hair colour, the old outfit showing).")}</span>
+                      <button type="button" className="h-7 rounded-full bg-amber-600 px-3 font-medium text-white hover:bg-amber-700" onClick={() => setOpt({ cat: "outfit" })}>{t("เปลี่ยนเป็นชุด", "Change to Outfit")}</button>
+                    </div>
+                  )}
                   <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-slate-800 px-2.5 py-0.5 text-[11px] font-semibold text-white" title={t("หมวดของรูปนี้ (เปลี่ยนได้ที่คอลัมน์ซ้าย)", "Category of this image (change it in the left column)")}>{t("หมวด", "Category")}: {catLabel(cat)}</span>
                     {status && <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${statusLabel(status).cls}`}>{statusLabel(status).text}</span>}
                     {!it.sent && (
                       <div className="inline-flex rounded-full border border-slate-300 bg-white p-0.5" role="group" aria-label={t("เลือกแบบที่ใช้", "Pick a version")}>
@@ -416,7 +425,7 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
             <AvatarView config={previewCfg} extra={previewExtra} className="h-[240px] w-auto" />
           </div>
           {uni && cur && <div className="flex justify-center"><BaseViewToggle value={vg} onChange={setViewPick} /></div>}
-          <div className="text-center text-[11px] text-slate-500">{cur ? `${t("ตัวอย่างบนตัวละคร", "On the character")} · ${kindName(curKey)}` : t("ใส่รูปแล้วจะเห็นชิ้นใหม่บนตัวละครตรงนี้", "Add an image to see the new part here")}</div>
+          <div className="text-center text-[11px] text-slate-500">{cur ? `${t("ตัวอย่างบนตัวละคร", "On the character")} · ${catLabel(cat)} · ${kindName(curKey)}` : t("ใส่รูปแล้วจะเห็นชิ้นใหม่บนตัวละครตรงนี้", "Add an image to see the new part here")}</div>
           {cat === "hat" && (
             <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs text-slate-700">
               <input type="checkbox" className="mt-0.5" checked={clipHair} onChange={(e) => setOpt({ clipHair: e.target.checked })} />
