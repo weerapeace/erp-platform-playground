@@ -46,6 +46,7 @@ import { HashtagLibraryModal, RecommendedTimesModal, PlatformSettingsModal, Capt
 import { CaptionToolbar, CaptionCard, PullCaptionModal } from "./caption-card";
 import { AiCaptionStudio } from "./ai-caption-studio";
 import { ContentAttachments } from "./content-attachments";
+import { useContentAlbumSync } from "./content-album-sync";
 import { ContentBriefCard } from "./content-brief";
 import { ShopLinkChips, useShopLinks } from "./shop-link-chips";
 import { LINK_ORDER, LINK_LABEL } from "@/lib/caption-links";
@@ -110,7 +111,7 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
   const [platRemoveAsk, setPlatRemoveAsk] = useState<string | null>(null);   // ถามก่อนเอาแพลตฟอร์มที่มีแคปชั่นแล้วออก
   const [platBusy, setPlatBusy] = useState(false);
   // ลบไฟล์ที่อัปเองจากคลังรูป (ยืนยันก่อน)
-  const [delAtt, setDelAtt] = useState<{ id: string; label: string; drive?: boolean } | null>(null);
+  const [delAtt, setDelAtt] = useState<{ id: string; label: string; drive?: boolean; album?: boolean } | null>(null);
   const [delDrive, setDelDrive] = useState(false);   // ลบแล้วย้ายต้นฉบับใน Drive ไปถังขยะด้วย (ค่าเริ่ม = เก็บไว้ — เจ้าของเลือก)
   // แม่แบบ + ส่วนลด
   const [templates, setTemplates] = useState<CaptionTemplate[]>([]);
@@ -331,6 +332,9 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
     setPlatformImages((prev) => { const next = { ...prev, _order: keys }; void updateContent(contentId, { platform_images: next }).catch((e) => pushToast("error", (e as Error).message)); return next; });
   };
   const mediaDrag = useDragReorder(reorderMedia);
+  // 📚 ซิงก์รูปโพสต์ ↔ อัลบั้ม Contents (เลือกจากอัลบั้ม · รูปที่อัปเก็บเข้าอัลบั้ม · ป้าย "อัลบั้ม") — content-album-sync
+  const albumSync = useContentAlbumSync({ contentId, albumId: d?.album_id ?? null, title: d?.title ?? "", brandId: d?.brand_id ?? null,
+    existingKeys: postImages.map((m) => m.key), reloadPost: load, reloadAttachments: loadAttachments, pushToast });
   const platformImageEntries = Object.entries(platformImages).filter(([k]) => k !== "_order");   // ใช้นับว่ารูปถูกเลือกกี่แพลตฟอร์ม
   const mediaTypeOf = (k: string): "image" | "video" => postImages.find((m) => m.key === k)?.type ?? "image";
   // รูปที่ใช้ต่อแพลตฟอร์ม: ยังไม่เคยเลือก = ทุกไฟล์ในงานจริง (เจ้าของสั่ง 2026-11-20 · รูปแรก = ปก) — การ์ด/ป๊อปโพสต์/ปุ่มโพสต์ใช้ค่าเดียวกัน
@@ -543,9 +547,10 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
       run: async (report) => {
         const { upload_url } = await startContentDriveUpload(contentId, { name: file.name, mime: file.type || "application/octet-stream", size: file.size });
         const fileId = await uploadFileToDrive(file, upload_url, (sent, total) => report(mb(sent), mb(total)));
-        await finishContentDriveUpload(contentId, opts.kind === "video"
+        const finished = await finishContentDriveUpload(contentId, opts.kind === "video"
           ? { file_id: fileId, kind: "video", name: file.name, mime: file.type || "video/mp4", size: file.size }
           : { file_id: fileId, attachment_id: opts.attachmentId ?? null });
+        if (opts.kind === "video") albumSync.afterUpload([finished?.id]);   // วิดีโอเพิ่งมีไฟล์แนบตอนอัปเสร็จ → เก็บเข้าอัลบั้มตอนนี้
         void loadAttachments(); void loadDriveInfo();
         return { ok: 1, message: opts.kind === "video" ? t("อัปวิดีโอขึ้น Drive แล้ว", "Video uploaded to Drive") : t("เก็บต้นฉบับใน Drive แล้ว", "Original saved to Drive") };
       },
@@ -554,6 +559,7 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
   const onAttachImage = async (r: { r2_key: string; file_name: string; content_type: string; size_bytes: number }, original?: File) => {
     const att = await addContentAttachment(contentId, { kind: "image", r2_key: r.r2_key, file_name: r.file_name, content_type: r.content_type, size_bytes: r.size_bytes });
     await loadAttachments();
+    albumSync.afterUpload([att.id]);
     if (original && driveInfo?.ok) sendOriginalToDrive(original, { attachmentId: att.id, kind: "image" });
   };
   const onDelAttachment = async (id: string, trashDrive = false) => { await deleteContentAttachment(contentId, id, { trashDrive }); await loadAttachments(); };
@@ -568,8 +574,9 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
     const res = await apiFetch("/api/admin/upload", { method: "POST", body: fd });
     const j = await res.json().catch(() => ({ error: t("อัปโหลดไม่สำเร็จ", "Upload failed") }));
     if (j.error) { pushToast("error", j.error as string); return; }
-    await addContentAttachment(contentId, { kind: "video", r2_key: j.r2_key as string, file_name: file.name, content_type: j.content_type as string, size_bytes: j.size as number });
+    const vAtt = await addContentAttachment(contentId, { kind: "video", r2_key: j.r2_key as string, file_name: file.name, content_type: j.content_type as string, size_bytes: j.size as number });
     await loadAttachments();
+    albumSync.afterUpload([vAtt.id]);
   };
   const onAddLink = async (url: string) => {
     const pv = await getLinkPreview(url);
@@ -581,16 +588,19 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
     try {
       const j = await apiFetch("/api/drive-video/resolve", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ link }) }).then((r) => r.json());
       if (j.error) throw new Error(j.error);
-      await addContentAttachment(contentId, { kind: "video", url: `drive:${j.file_id}`, label: j.name || "Google Drive", file_name: j.name ?? null, content_type: j.mime_type ?? null, size_bytes: j.size ?? null });
+      const dvAtt = await addContentAttachment(contentId, { kind: "video", url: `drive:${j.file_id}`, label: j.name || "Google Drive", file_name: j.name ?? null, content_type: j.mime_type ?? null, size_bytes: j.size ?? null });
       await loadAttachments();
+      albumSync.afterUpload([dvAtt.id]);
       pushToast("success", t("เพิ่มวิดีโอจาก Drive แล้ว (ไม่ได้ก็อปไฟล์ลงระบบ)", "Added Drive video (no copy stored)"));
     } catch (e) { pushToast("error", (e as Error).message); }
   };
 
   // 🖼 รูปจาก Google Drive — เก็บแค่ drive:<fileId> (ไม่ก็อปลง R2) · ยิงโพสต์แล้วระบบดึงจาก Drive + แปลง JPEG ให้
   const onAddDriveImages = async (files: DriveFileRef[]) => {
-    for (const f of files) await addContentAttachment(contentId, { kind: "image", url: `drive:${f.file_id}`, label: f.name || "Google Drive", file_name: f.name || null, content_type: f.mime_type, size_bytes: f.size });
+    const driveAttIds: string[] = [];
+    for (const f of files) driveAttIds.push((await addContentAttachment(contentId, { kind: "image", url: `drive:${f.file_id}`, label: f.name || "Google Drive", file_name: f.name || null, content_type: f.mime_type, size_bytes: f.size })).id);
     await loadAttachments();
+    albumSync.afterUpload(driveAttIds);
     pushToast("success", t(`เพิ่มรูปจาก Drive ${files.length} รูปแล้ว (ไม่ได้ก็อปไฟล์ลงระบบ)`, `Added ${files.length} Drive image(s) (no copy stored)`));
   };
 
@@ -1036,6 +1046,7 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
               </div>
               {!coll("media") && (
                 <>
+                  {albumSync.bar}
                   {/* ต้นฉบับเก็บที่ Drive (โฟลเดอร์ของงานที่ผูก หรือ แบรนด์ › Content › เลขโพสต์) */}
                   {driveInfo && (driveInfo.ok ? (
                     <div className="mb-2 flex items-center gap-1.5 rounded-lg bg-emerald-50 border border-emerald-100 px-2 py-1 text-[11px] text-emerald-800">
@@ -1068,6 +1079,7 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
                         const ownAtt = attachments.find((a) => a.r2_key === im.key || a.url === im.key);   // ไฟล์ที่อัปเอง = ลบได้
                         const driveId = ownAtt?.drive_file_id || ((ownAtt?.url ?? "").startsWith("drive:") ? (ownAtt?.url as string).slice(6) : null);   // มีต้นฉบับใน Drive
                         const gi = postImages.indexOf(im);
+                        const inAlbum = albumSync.albumKeys.has(im.key) || (!!ownAtt?.drive_file_id && albumSync.albumKeys.has(`drive:${ownAtt.drive_file_id}`));
                         return (
                           <div key={im.key} {...mediaDrag.rowProps(gi)} {...mediaDrag.handleProps(gi)} title={t("ลากเพื่อสลับตำแหน่ง", "Drag to reorder")}
                             className={`relative group aspect-square cursor-grab active:cursor-grabbing ${mediaDrag.rowCls(gi)}`}>
@@ -1075,7 +1087,7 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
                               ? <div className="w-full h-full rounded-lg border border-slate-200 bg-slate-800 text-white flex items-center justify-center text-lg" title={im.label ?? ""}><Icon value="i:movie" /></div>
                               // eslint-disable-next-line @next/next/no-img-element
                               : <img src={r2ImageUrl(im.key, 240) ?? ""} alt={im.label ?? ""} onClick={() => setTmLb(lbIdx)} title={`${im.label ?? ""}${bd ? ` · ${bd.label}` : ""}`} className="w-full h-full object-cover rounded-lg border border-slate-200 cursor-zoom-in" />}
-                            <span className={`absolute top-0.5 left-0.5 text-[8px] text-white px-1 py-px rounded ${isTask ? (bd?.cls ?? "bg-slate-400") : "bg-violet-500"}`}>{isTask ? t("งาน", "task") : t("อัปเอง", "own")}</span>
+                            <span className={`absolute top-0.5 left-0.5 text-[8px] text-white px-1 py-px rounded ${isTask ? (bd?.cls ?? "bg-slate-400") : inAlbum ? "bg-fuchsia-600" : "bg-violet-500"}`} title={inAlbum && !isTask ? t("ไฟล์นี้อยู่ในอัลบั้มของโพสต์", "This file is in the post's album") : undefined}>{isTask ? t("งาน", "task") : inAlbum ? t("อัลบั้ม", "album") : t("อัปเอง", "own")}</span>
                             {usedBy > 0 && <span className="absolute bottom-0.5 right-0.5 text-[8px] bg-emerald-600 text-white px-1 py-px rounded" title={t(`เลือกใช้ใน ${usedBy} แพลตฟอร์ม`, `Used by ${usedBy} platform(s)`)}>✓{usedBy}</span>}
                             {ownAtt?.drive_file_id && <span className="absolute bottom-0.5 left-0.5 text-[8px] bg-white/95 text-emerald-700 px-1 py-px rounded inline-flex items-center gap-0.5" title={t("มีต้นฉบับเต็มใน Google Drive", "Full original in Google Drive")}><Icon name="folder" size={8} />{t("ต้นฉบับ", "orig")}</span>}
                             <div className="absolute top-0.5 right-0.5 flex gap-0.5 opacity-0 group-hover:opacity-100">
@@ -1086,7 +1098,7 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
                                     <a href={driveFileDownloadUrl(driveId, ownAtt?.file_name)} onClick={(e) => e.stopPropagation()} title={t("ดาวน์โหลดต้นฉบับ (ไฟล์เต็ม)", "Download the original (full file)")} className="h-5 w-5 flex items-center justify-center bg-white/90 rounded-full text-slate-600 text-[10px] shadow hover:text-violet-700"><Icon name="download" size={11} /></a>
                                   </>
                                 : im.type !== "video" && <a href={r2ImageUrl(im.key) ?? "#"} download target="_blank" rel="noreferrer" title={t("ดาวน์โหลด", "Download")} className="h-5 w-5 flex items-center justify-center bg-white/90 rounded-full text-slate-600 text-[10px] shadow hover:text-violet-700">⬇</a>}
-                              {ownAtt && <button onClick={(e) => { e.stopPropagation(); setDelAtt({ id: ownAtt.id, label: ownAtt.file_name ?? ownAtt.label ?? im.key, drive: !!driveId }); }} title={t("ลบไฟล์นี้ (เฉพาะที่อัปเอง)", "Delete this file (own uploads only)")} className="h-5 w-5 flex items-center justify-center bg-white/90 rounded-full text-rose-600 text-[10px] shadow hover:bg-rose-50">✕</button>}
+                              {ownAtt && <button onClick={(e) => { e.stopPropagation(); setDelAtt({ id: ownAtt.id, label: ownAtt.file_name ?? ownAtt.label ?? im.key, drive: !!driveId && !inAlbum, album: inAlbum }); }} title={t("ลบไฟล์นี้ (เฉพาะที่อัปเอง)", "Delete this file (own uploads only)")} className="h-5 w-5 flex items-center justify-center bg-white/90 rounded-full text-rose-600 text-[10px] shadow hover:bg-rose-50">✕</button>}
                             </div>
                           </div>
                         ); })}
@@ -1283,10 +1295,12 @@ export function ContentDrawer({ contentId, brands, onClose, onChanged, onDelete,
         title={t(`เอา ${platRemoveAsk ? platformLabel(platRemoveAsk) : ""} ออกจากคอนเทนต์นี้`, `Remove ${platRemoveAsk ? platformLabel(platRemoveAsk) : ""}`)}
         message={<span>{t("แพลตฟอร์มนี้มีแคปชั่น/สถานะโพสต์อยู่แล้ว — ถ้าเอาออก แคปชั่นที่เขียนไว้จะถูกลบด้วย (เพิ่มกลับได้ แต่ต้องเขียนใหม่)", "This platform already has a caption or post status — removing it deletes the caption (you can re-add, but will need to rewrite)")}</span>}
         confirmText={t("เอาออก", "Remove")} />
+      {albumSync.ui}
       <ConfirmDialog open={!!delAtt} onClose={() => { setDelAtt(null); setDelDrive(false); }} onConfirm={async () => { if (!delAtt) return; const id = delAtt.id; const trash = !!delAtt.drive && delDrive; setDelAtt(null); setDelDrive(false); try { await onDelAttachment(id, trash); pushToast("success", trash ? t("ลบไฟล์แล้ว · ต้นฉบับใน Drive ไปอยู่ถังขยะ", "Deleted · Drive original moved to trash") : t("ลบไฟล์แล้ว", "File deleted")); } catch (e) { pushToast("error", (e as Error).message); } }}
         title={t("ลบไฟล์ออกจากคอนเทนต์", "Remove file")} confirmText={t("ลบ", "Delete")} variant="danger"
         message={<span className="block space-y-2">
           <span className="block">{t("ลบ", "Delete")} <span className="font-medium">{delAtt?.label}</span> {t("ออกจากคอนเทนต์นี้? (รูปจากงานไม่ได้รับผลกระทบ)", "from this content? (task images are unaffected)")}</span>
+          {delAtt?.album && <span className="block text-sm text-emerald-700">{t("เอาออกจากโพสต์นี้อย่างเดียว — รูปในอัลบั้มยังอยู่", "Removed from this post only — the album copy stays")}</span>}
           {delAtt?.drive && (
             <label className="flex items-start gap-2 text-sm text-slate-600">
               <input type="checkbox" checked={delDrive} onChange={(e) => setDelDrive(e.target.checked)} className="mt-0.5" />

@@ -3,6 +3,7 @@
  * GET    /api/creative-content/[id]/attachments
  * POST   /api/creative-content/[id]/attachments  body = { kind?: 'image'|'video'|'link', label?, url?, r2_key?, file_name?, content_type?, size_bytes? }
  * DELETE /api/creative-content/[id]/attachments?attachment_id=...[&drive=1 = ต้นฉบับใน Drive ไปถังขยะด้วย]
+ *        → เอาออกจากโพสต์อย่างเดียว · ไฟล์ที่อยู่ในอัลบั้ม Contents ยังอยู่ในอัลบั้ม (ลบแค่ป้าย "ใช้แล้ว" ของโพสต์นี้ · ต้นฉบับ Drive ไม่ถูกลบแม้ส่ง drive=1)
  *
  * ใช้ตารางกลาง erp_creative_attachments (คอลัมน์ content_id) — อัปไฟล์จริงผ่าน /api/admin/upload แล้วส่ง r2_key มาเก็บ
  */
@@ -13,6 +14,7 @@ import { guardApi } from "@/lib/api-auth";
 import { writeAudit } from "@/lib/audit";
 import { friendlyDbError } from "../../../master-v2/[entity]/route";
 import { driveTrashFile } from "@/lib/google-drive";
+import { unlinkAttachmentUsage } from "@/lib/content-album-post-sync";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -58,12 +60,14 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
   const admin = supabaseAdmin();
   // ?drive=1 = ย้ายต้นฉบับใน Google Drive ไปถังขยะด้วย (กู้คืนได้ใน Drive) · ไม่ส่ง = เก็บต้นฉบับไว้ (ค่าเริ่มที่เจ้าของเลือก)
   const trashDrive = new URL(request.url).searchParams.get("drive") === "1";
-  const { data: cur } = await admin.from("erp_creative_attachments").select("drive_file_id, url").eq("id", attId).eq("content_id", id).maybeSingle();
+  const { data: cur } = await admin.from("erp_creative_attachments").select("drive_file_id, url, r2_key").eq("id", attId).eq("content_id", id).maybeSingle();
   const { error } = await admin.from("erp_creative_attachments").delete().eq("id", attId).eq("content_id", id);
   if (error) return NextResponse.json({ error: friendlyDbError(error.message) }, { status: 400 });
-  const c = cur as { drive_file_id?: string | null; url?: string | null } | null;
+  const c = cur as { drive_file_id?: string | null; url?: string | null; r2_key?: string | null } | null;
   const driveId = c?.drive_file_id || ((c?.url ?? "").startsWith("drive:") ? (c?.url as string).slice(6) : "");
-  const driveTrashed = trashDrive && driveId ? await driveTrashFile(driveId).catch(() => false) : false;
-  await writeAudit(admin, { action: "attachment:remove", entityType: "creative_content", entityId: id, actorId: user?.id ?? null, actorName: user?.email ?? null, metadata: { attachment_id: attId, ...(driveId ? { drive_file_id: driveId, drive_trashed: driveTrashed } : {}) } });
-  return NextResponse.json({ success: true, drive_trashed: driveTrashed, error: null });
+  // รูปที่อยู่ในอัลบั้ม = อัลบั้มยังใช้ → ไม่ลบต้นฉบับใน Drive (เจ้าของเลือก 2026-12-14 ข้อ 6)
+  const inAlbum = c ? await unlinkAttachmentUsage(admin, id, { r2_key: c.r2_key ?? null, url: c.url ?? null, drive_file_id: c.drive_file_id ?? null }).catch(() => false) : false;
+  const driveTrashed = trashDrive && driveId && !inAlbum ? await driveTrashFile(driveId).catch(() => false) : false;
+  await writeAudit(admin, { action: "attachment:remove", entityType: "creative_content", entityId: id, actorId: user?.id ?? null, actorName: user?.email ?? null, metadata: { attachment_id: attId, ...(inAlbum ? { kept_in_album: true } : {}), ...(driveId ? { drive_file_id: driveId, drive_trashed: driveTrashed } : {}) } });
+  return NextResponse.json({ success: true, drive_trashed: driveTrashed, kept_in_album: inAlbum, error: null });
 }

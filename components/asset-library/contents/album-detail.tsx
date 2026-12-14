@@ -86,6 +86,10 @@ export function AlbumDetailModal({ albumId, brands, onClose, onChanged }: {
   const coverInputRef = useRef<HTMLInputElement>(null);
   const [coverBusy, setCoverBusy] = useState(false);
   const [delFile, setDelFile] = useState<AlbumFile | null>(null);
+  // ป้าย "ใช้แล้ว X ครั้ง" กดแล้วเปิดโพสต์ (1 โพสต์ = เปิดเลย · หลายโพสต์ = ป๊อปเลือก) — ซิงก์อัลบั้ม ↔ โพสต์ 2026-12-14
+  const [usedOf, setUsedOf] = useState<AlbumFile | null>(null);
+  const postUrl = (contentId: string) => `/tasks/content-calendar?content=${encodeURIComponent(contentId)}`;
+  const openUsed = (f: AlbumFile) => { if (f.used_in.length === 1) window.open(postUrl(f.used_in[0].content_id), "_blank"); else setUsedOf(f); };
   const [delDrive, setDelDrive] = useState(false);
   const [busy, setBusy] = useState(false);
   const [trashOpen, setTrashOpen] = useState(false);
@@ -674,7 +678,9 @@ export function AlbumDetailModal({ albumId, brands, onClose, onChanged }: {
                           {f.drive_missing && <span className="px-1 rounded bg-red-600 text-white text-[10px]">{t("หายจาก Drive", "Missing in Drive")}</span>}
                           {cull?.blurry.has(f.id) && <span className="px-1 rounded bg-amber-500 text-white text-[10px]">{t("อาจเบลอ", "Blurry?")}</span>}
                           {cull?.groupOf.has(f.id) && <span className={`px-1 rounded text-white text-[10px] ${cull.keep.includes(f.id) ? "bg-sky-600" : "bg-slate-500"}`}>{t(`คล้าย #${cull.groupOf.get(f.id)}`, `Alike #${cull.groupOf.get(f.id)}`)}{cull.keep.includes(f.id) ? " ★" : ""}</span>}
-                          {f.used_in.length > 0 && <span className="px-1 rounded bg-emerald-600 text-white text-[10px]" title={f.used_in.map((u) => u.label).filter(Boolean).join(", ")}>{t(`ใช้แล้ว ${f.used_in.length}`, `Used ${f.used_in.length}`)}</span>}
+                          {f.from_post && <span className="px-1 rounded bg-orange-500 text-white text-[10px]" title={t("อัปมาจากป๊อปโพสต์ แล้วระบบเก็บเข้าอัลบั้มให้", "Uploaded in a post and saved to this album")}>{t("จากโพสต์", "From post")}</span>}
+                          {f.used_in.length > 0 && <button type="button" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); openUsed(f); }}
+                            className="pointer-events-auto px-1 rounded bg-emerald-600 text-white text-[10px] underline hover:bg-emerald-700" title={t(`เปิดโพสต์: ${f.used_in.map((u) => u.label).filter(Boolean).join(", ")}`, `Open post: ${f.used_in.map((u) => u.label).filter(Boolean).join(", ")}`)}>{t(`ใช้แล้ว ${f.used_in.length} ครั้ง`, `Used ${f.used_in.length}×`)}</button>}
                         </div>
                       </div>
                     );
@@ -834,7 +840,7 @@ export function AlbumDetailModal({ albumId, brands, onClose, onChanged }: {
             {canEdit && <button onClick={() => setCover(lightFile)} className={`h-8 px-3 inline-flex items-center gap-1.5 rounded-lg border text-xs font-medium ${album?.cover_asset_id === lightFile.id ? "bg-amber-500 border-amber-500" : "border-white/30 hover:bg-white/10"}`}><Icon name="star" />{album?.cover_asset_id === lightFile.id ? t("ปกอัลบั้ม", "Cover") : t("ตั้งเป็นปก", "Set cover")}</button>}
             {lightFile.drive_file_id && <a href={driveFileUrl(lightFile.drive_file_id)} target="_blank" rel="noreferrer" className="h-8 px-3 inline-flex items-center gap-1.5 rounded-lg border border-white/30 text-xs hover:bg-white/10"><Icon name="open" />{t("เปิดใน Drive", "Open in Drive")}</a>}
             {lightFile.drive_file_id && <a href={`/api/drive-video/${lightFile.drive_file_id}?dl=1`} className="h-8 px-3 inline-flex items-center gap-1.5 rounded-lg border border-white/30 text-xs hover:bg-white/10"><Icon name="download" />{t("ต้นฉบับ", "Original")}</a>}
-            {lightFile.used_in.length > 0 && <span className="text-xs text-emerald-300">{t("ใช้ในโพสต์:", "Used in:")} {lightFile.used_in.map((u) => u.label).filter(Boolean).join(", ")}</span>}
+            {lightFile.used_in.length > 0 && <span className="text-xs text-emerald-300">{t("ใช้ในโพสต์:", "Used in:")} {lightFile.used_in.map((u, k) => <a key={u.content_id} href={postUrl(u.content_id)} target="_blank" rel="noreferrer" className="underline hover:no-underline">{k > 0 ? ", " : ""}{u.label || t("โพสต์", "Post")}</a>)}</span>}
           </div>
         )} />
 
@@ -872,10 +878,21 @@ export function AlbumDetailModal({ albumId, brands, onClose, onChanged }: {
                 src={(viewFile.drive_file_id ? r2ImageUrl(`drive:${viewFile.drive_file_id}`, 2000) : r2ImageUrl(viewFile.r2_key, 1600)) ?? ""} />
             )}
           </div>
-          {viewFile.used_in.length > 0 && <p className="mt-2 text-sm text-slate-600">{t("ใช้ในโพสต์:", "Used in:")} {viewFile.used_in.map((u) => u.label).filter(Boolean).join(", ")}</p>}
+          {viewFile.used_in.length > 0 && <p className="mt-2 text-sm text-slate-600">{t("ใช้ในโพสต์:", "Used in:")} {viewFile.used_in.map((u, k) => <a key={u.content_id} href={postUrl(u.content_id)} target="_blank" rel="noreferrer" className="underline hover:no-underline">{k > 0 ? ", " : ""}{u.label || t("โพสต์", "Post")}</a>)}</p>}
         </ERPModal>
       )}
 
+      {usedOf && (
+        <ERPModal open size="sm" onClose={() => setUsedOf(null)} title={t(`ใช้ในโพสต์ ${usedOf.used_in.length} โพสต์`, `Used in ${usedOf.used_in.length} posts`)} description={usedOf.file_name}>
+          <div className="divide-y divide-slate-100 rounded-lg border border-slate-100">
+            {usedOf.used_in.map((u) => (
+              <a key={u.content_id} href={postUrl(u.content_id)} target="_blank" rel="noreferrer" className="flex items-center gap-2 px-3 py-2 text-sm hover:bg-slate-50">
+                <Icon name="open" size={14} className="text-slate-400" /><span className="min-w-0 flex-1 truncate">{u.label || t("โพสต์", "Post")}</span>
+              </a>
+            ))}
+          </div>
+        </ERPModal>
+      )}
       <ConfirmDialog open={!!delFile} onClose={() => setDelFile(null)} onConfirm={() => void doDeleteFile()} loading={busy} variant="danger"
         title={t("เอาไฟล์ออกจากอัลบั้ม", "Remove file from album")} confirmText={delDrive ? t("เอาออก + ลบใน Drive", "Remove + trash in Drive") : t("เอาออก", "Remove")}
         message={delFile ? (

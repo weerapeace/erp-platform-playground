@@ -13,6 +13,7 @@ import { guardApi } from "@/lib/api-auth";
 import { writeAudit } from "@/lib/audit";
 import { driveFileMeta } from "@/lib/google-drive";
 import { friendlyDbError } from "../../../../master-v2/[entity]/route";
+import { fillSyncedAssetDrive } from "@/lib/content-album-post-sync";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -35,6 +36,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     if (error) return NextResponse.json({ error: friendlyDbError(error.message) }, { status: 400 });
     if (!data) return NextResponse.json({ error: "ไม่พบไฟล์แนบ (อาจถูกลบไปแล้ว) — ต้นฉบับยังอยู่ใน Drive" }, { status: 404 });
     row = data;
+    // รูปนี้ถูกเก็บเข้าอัลบั้มไว้แล้ว (ซิงก์โพสต์ → อัลบั้ม) → แถวคลังได้ต้นฉบับ Drive ด้วย
+    await fillSyncedAssetDrive(admin, { r2_key: (data as { r2_key: string | null }).r2_key, drive_file_id: fileId }).catch(() => {});
   } else if (body.kind === "video") {
     const { data, error } = await admin.from("erp_creative_attachments").insert({
       content_id: id, kind: "video", url: `drive:${fileId}`, drive_file_id: fileId,

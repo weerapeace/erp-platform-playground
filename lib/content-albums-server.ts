@@ -35,7 +35,8 @@ export type AlbumFile = {
   drive_missing: boolean;
   phash: string | null;        // ลายนิ้วมือหน้าตา (ช่วยคัดรูปคล้าย · lib/content-album-cull)
   picked: boolean;             // "รูปที่เลือกใช้"
-  used_in: { content_id: string; label: string | null }[];   // โพสต์ที่ใช้ไฟล์นี้แล้ว (asset_usages)
+  used_in: { content_id: string; label: string | null }[];   // โพสต์ที่ใช้ไฟล์นี้แล้ว (asset_usages · 1 โพสต์ = 1 รายการ)
+  from_post: boolean;          // ไฟล์ที่อัปจากป๊อปโพสต์แล้วระบบเก็บเข้าอัลบั้มให้ (asset_usages field "post_upload" · lib/content-album-post-sync)
   added_at: string | null;
 };
 
@@ -227,16 +228,20 @@ export async function loadAlbumFiles(admin: Admin, albumId: string, pickedIds: s
     .filter((m): m is { added_at: string | null; a: F } => !!m.a && m.a.status === "active");
   const ids = rows.map((m) => m.a.id);
   const { data: uses } = ids.length
-    ? await admin.from("asset_usages").select("asset_id, record_id, record_label").in("asset_id", ids).eq("module", "creative_content")
+    ? await admin.from("asset_usages").select("asset_id, record_id, record_label, field").in("asset_id", ids).eq("module", "creative_content")
     : { data: [] as unknown[] };
   const useMap = new Map<string, { content_id: string; label: string | null }[]>();
-  for (const u of (uses ?? []) as { asset_id: string; record_id: string; record_label: string | null }[])
-    (useMap.get(u.asset_id) ?? useMap.set(u.asset_id, []).get(u.asset_id)!).push({ content_id: u.record_id, label: u.record_label });
+  const fromPost = new Set<string>();
+  for (const u of (uses ?? []) as { asset_id: string; record_id: string; record_label: string | null; field: string | null }[]) {
+    if (u.field === "post_upload") fromPost.add(u.asset_id);
+    const list = useMap.get(u.asset_id) ?? useMap.set(u.asset_id, []).get(u.asset_id)!;
+    if (!list.some((x) => x.content_id === u.record_id)) list.push({ content_id: u.record_id, label: u.record_label });
+  }
   const picked = new Set(pickedIds);
   return applyFileOrder(rows.map(({ added_at, a }) => ({
     id: a.id, title: a.title || a.file_name, file_name: a.file_name, r2_key: a.r2_key, asset_type: a.asset_type, content_type: a.content_type,
     size_bytes: a.size_bytes, width: a.width, height: a.height, duration_sec: a.duration_sec == null ? null : Number(a.duration_sec),
-    drive_file_id: a.drive_file_id, drive_missing: !!a.drive_missing_at, phash: a.phash, picked: picked.has(a.id), used_in: useMap.get(a.id) ?? [], added_at,
+    drive_file_id: a.drive_file_id, drive_missing: !!a.drive_missing_at, phash: a.phash, picked: picked.has(a.id), used_in: useMap.get(a.id) ?? [], from_post: fromPost.has(a.id), added_at,
   })), order);
 }
 
@@ -297,15 +302,29 @@ export async function checkDriveFiles(admin: Admin, rows: { id: string; drive_fi
  *   + จด asset_usages ให้ไฟล์ในอัลบั้มขึ้นป้าย "ใช้แล้วใน CN-…"
  */
 export async function attachAlbumFilesToContent(admin: Admin, p: { contentId: string; contentNo: string | null; albumId: string; assetIds: string[]; userId: string | null }): Promise<number> {
-  if (!p.assetIds.length) return 0;
+  return (await insertAlbumAttachments(admin, p)).length;
+}
+
+/** เหมือน attachAlbumFilesToContent แต่คืน id ไฟล์แนบที่สร้าง (ไว้ "ย้อนกลับ") + ข้ามไฟล์ที่อยู่ในโพสต์แล้ว · ปุ่ม "เลือกจากอัลบั้ม" ในป๊อปโพสต์ใช้ตัวนี้ */
+export async function insertAlbumAttachments(admin: Admin, p: { contentId: string; contentNo: string | null; albumId: string; assetIds: string[]; userId: string | null }): Promise<{ attachment_id: string; asset_id: string }[]> {
+  if (!p.assetIds.length) return [];
   const { data: inAlbum } = await admin.from("asset_collection_map").select("asset_id").eq("collection_id", p.albumId).in("asset_id", p.assetIds);
   const allowed = new Set(((inAlbum ?? []) as { asset_id: string }[]).map((m) => m.asset_id));
   const { data: files } = await admin.from("assets").select("id, file_name, r2_key, asset_type, content_type, size_bytes, drive_file_id")
     .in("id", p.assetIds.filter((id) => allowed.has(id))).eq("status", "active");
   type A = { id: string; file_name: string; r2_key: string; asset_type: string; content_type: string | null; size_bytes: number | null; drive_file_id: string | null };
   const byId = new Map(((files ?? []) as A[]).map((f) => [f.id, f]));
-  const ordered = p.assetIds.map((id) => byId.get(id)).filter((f): f is A => !!f);
-  if (!ordered.length) return 0;
+  // ไฟล์ที่อยู่ในโพสต์แล้ว (รูปย่อเดียวกัน / ต้นฉบับ Drive เดียวกัน) ไม่แนบซ้ำ
+  const { data: existing } = await admin.from("erp_creative_attachments").select("r2_key, url, drive_file_id").eq("content_id", p.contentId);
+  const have = new Set<string>();
+  for (const e of (existing ?? []) as { r2_key: string | null; url: string | null; drive_file_id: string | null }[]) {
+    if (e.r2_key) have.add(e.r2_key);
+    if (e.url) have.add(e.url);
+    if (e.drive_file_id) have.add(`drive:${e.drive_file_id}`);
+  }
+  const ordered = p.assetIds.map((id) => byId.get(id)).filter((f): f is A => !!f)
+    .filter((f) => !have.has(f.r2_key) && !(f.drive_file_id && have.has(`drive:${f.drive_file_id}`)));
+  if (!ordered.length) return [];
   const rows = ordered.map((f) => {
     const video = f.asset_type === "video";
     const driveKey = f.drive_file_id ? `drive:${f.drive_file_id}` : null;
@@ -318,10 +337,10 @@ export async function attachAlbumFilesToContent(admin: Admin, p: { contentId: st
       content_type: f.content_type, size_bytes: f.size_bytes, uploaded_by: p.userId,
     };
   });
-  const { error } = await admin.from("erp_creative_attachments").insert(rows);
+  const { data: inserted, error } = await admin.from("erp_creative_attachments").insert(rows).select("id");
   if (error) throw new Error(error.message);
   await admin.from("asset_usages").upsert(ordered.map((f, i) => ({
     asset_id: f.id, module: "creative_content", record_id: p.contentId, record_label: p.contentNo, field: "album", sort_order: i,
   })), { onConflict: "asset_id,module,record_id,field", ignoreDuplicates: true });
-  return ordered.length;
+  return ((inserted ?? []) as { id: string }[]).map((r, i) => ({ attachment_id: r.id, asset_id: ordered[i]?.id ?? "" }));
 }
