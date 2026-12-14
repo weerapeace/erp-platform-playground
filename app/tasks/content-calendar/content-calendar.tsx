@@ -52,6 +52,16 @@ import { getContentAlbum, albumPostPreset, type ContentAlbum } from "@/component
 import { CalendarAlbumsBox, useWaitingAlbums } from "./albums-box";
 import { RecurringPlanPanel } from "./recurring-plan-panel";
 import { parsePostIntent, POST_INTENT_EVENT, type PostIntent, type PostIntentEventDetail } from "@/lib/voice-post";
+// 🧭 แผนในปฏิทิน (เจ้าของเลือก 2026-12-14): การ์ดแผน/ข้อเสนอ AI · คลิกขวา/กดค้าง · เปลี่ยนเป็นของจริงคลิกเดียว · เลือกหลายใบ
+import { useContextMenu, type ContextMenuItem } from "@/components/context-menu";
+import { useUserPref } from "@/lib/use-user-pref";
+import { useSelectMode, SelectModeBar } from "@/components/select-mode";
+import { useToast } from "@/components/toast";
+import { planCardKind, PLAN_CARD_CLS, PLAN_CARD_LABEL, type PlanCardKind } from "@/lib/content-plan-cards";
+import { usePlanActions } from "./plan-cards/use-plan-actions";
+import { usePlanTargets, monthTargetRows } from "./plan-cards/use-plan-targets";
+import { PlansTab } from "./plan-cards/plans-tab";
+import type { ContentItem } from "../data";
 
 // แท็บวางแผน โหลดเมื่อกดเข้า (ไม่ถ่วงแท็บคอนเทนต์/งาน)
 const ContentPlanView = dynamic(() => import("@/app/marketing/content-plan/view").then((m) => m.ContentPlanView), {
@@ -69,6 +79,7 @@ const PublishQueueModal = dynamic(() => import("../content/publish-queue").then(
 // 📌 แผนโปรโมท: แผงบนแท็บวางแผน + แถบแผนบนปฏิทินคอนเทนต์ (โหลดแยก ไม่ถ่วงหน้า)
 const PlanItemsPanel = dynamic(() => import("./plan-items/plan-items-panel").then((m) => m.PlanItemsPanel), { ssr: false, loading: () => <div className="h-40 animate-pulse border-b border-slate-200 bg-slate-50" /> });
 const PlanStrip = dynamic(() => import("./plan-items/plan-strip").then((m) => m.PlanStrip), { ssr: false });
+const PlanModal = dynamic(() => import("./plan-cards/plan-modal").then((m) => m.PlanModal), { ssr: false });
 
 type CalMode = "content" | "task" | "plan";
 /** รายการบนปฏิทิน (รูปกลางของทั้งคอนเทนต์และงาน) — แผงปฏิทินไม่ต้องรู้ว่าเป็นชนิดไหน */
@@ -93,7 +104,10 @@ type CalEntry = {
   fileCount: number;                          // ไฟล์แนบทุกชนิด (รูป/วิดีโอ/ลิงก์) — 0 = ยังไม่มีไฟล์
   formats: Record<string, string>;            // รูปแบบโพสต์ต่อแพลตฟอร์ม (story/reels/…) — Story ไม่ต้องมีแคปชั่น
   albumId?: string | null;                    // สร้างจากอัลบั้ม Contents (คลังไฟล์) — การ์ดขึ้นไอคอนอัลบั้ม
+  planKind?: PlanCardKind;                    // คอนเทนต์: ของจริง / แผน / แผนเลยกำหนด / ข้อเสนอ AI (lib/content-plan-cards)
+  planReason?: string | null;                 // เหตุผลที่ AI เสนอ (การ์ดชมพู)
 };
+const isPlanish = (e: CalEntry) => !!e.planKind && e.planKind !== "real";
 
 /** Story ที่ลงแผนไว้ก่อน ยังไม่ได้ใส่ไฟล์ (รูป/วิดีโอ/ลิงก์) → ขึ้นป้าย "ยังไม่มีไฟล์" ให้รู้ว่าต้องกลับมาใส่ */
 const storyNoFile = (e: CalEntry) => e.isStory && e.fileCount === 0;
@@ -375,8 +389,26 @@ export function ContentCalendarView() {
   // ⚙️ ตั้งค่าแพลตฟอร์ม (เช่น Shopee/Lazada "ไม่ใช้แคปชั่น") — ใช้ตัดสินว่าพร้อมโพสต์หรือยัง · key เดียวกับ drawer (แก้ตั้งค่าแล้วปฏิทินเปลี่ยนตามทันที)
   const psetSWR = useSWRLite(PLATFORM_SETTINGS_SWR_KEY, () => getPlatformSettings());
   const pset = psetSWR.data;
-  const isNotReady = useCallback((e: CalEntry) => e.kind === "content" && e.status !== "cancelled" && platReadiness(e, pset).some((p) => p.state === "missing"), [pset]);
+  const isNotReady = useCallback((e: CalEntry) => e.kind === "content" && !isPlanish(e) && e.status !== "cancelled" && platReadiness(e, pset).some((p) => p.state === "missing"), [pset]);
   const items = useMemo(() => itemsSWR.data ?? [], [itemsSWR.data]);
+  // 🧭 ข้อเสนอ AI (การ์ดชมพู) — โหลดแยก เพราะคีย์ "creative:content" ใช้ร่วมกับหน้าอื่น (หน้าอื่นไม่ควรเห็นข้อเสนอ)
+  const proposalsSWR = useSWRLite(mode === "content" ? "creative:content:proposals" : null, () => listContent({ proposals: "only" }));
+  const proposals = useMemo(() => proposalsSWR.data ?? [], [proposalsSWR.data]);
+  // ตัวรวม (โพสต์ + ข้อเสนอ) ให้คำสั่งแผนแก้ได้ทั้งสองชุด — รับข้อเสนอ = ย้ายจากชุดข้อเสนอไปชุดโพสต์เอง
+  const planSwr = useMemo(() => ({
+    data: [...items, ...proposals],
+    mutate: (v: ContentItem[]) => { itemsSWR.mutate(v.filter((c) => c.plan_state !== "proposal")); proposalsSWR.mutate(v.filter((c) => c.plan_state === "proposal")); },
+    revalidate: async () => { await Promise.all([itemsSWR.revalidate(true), proposalsSWR.revalidate(true)]); },
+  }), [items, proposals, itemsSWR, proposalsSWR]);
+  const planActions = usePlanActions(planSwr);
+  const toast = useToast();
+  // แสดงแผน (การ์ดแผน/ข้อเสนอ AI/รอบเทมเพลต) — จำต่อคน ตามไปทุกเครื่อง
+  const [showPlans, setShowPlans] = useUserPref<boolean>("content_calendar_show_plans", true, (v) => (typeof v === "boolean" ? v : null));
+  const ctx = useContextMenu();
+  const [planModal, setPlanModal] = useState<{ item: ContentItem | null; date: string | null } | null>(null);
+  const targetsSWR = usePlanTargets();
+  const targetsFor = useCallback((brandId: string, ymKey: string) => monthTargetRows(targetsSWR.data, items, ymKey, brandId), [targetsSWR.data, items]);
+  const [planSel, setPlanSel] = useState<Set<string>>(new Set());   // เลือกหลายแผน (โหมดเลือกกลาง)
   const tasks = useMemo(() => tasksSWR.data ?? [], [tasksSWR.data]);
   const brands = brandsSWR.data ?? [];
   // 🔔 รอบเปลี่ยนที่ต้องเตรียม → ตัวเลขบนแท็บวางแผน (กฎ = แคชร่วมกับแท็บวางแผน)
@@ -389,7 +421,7 @@ export function ContentCalendarView() {
   const loading = mode === "content" ? itemsSWR.loading : tasksSWR.loading;
   const loadError = mode === "content" ? (!!itemsSWR.error && items.length === 0) : (!!tasksSWR.error && tasks.length === 0);   // โหลดพลาด + ไม่มีข้อมูลเก่า → โชว์หน้าผิดพลาด
   const [styleBrandId, setStyleBrandId] = useState<string | null>(null);   // แบรนด์ที่กำลังแต่งหน้า
-  const reload = useCallback(() => { void itemsSWR.revalidate(true); if (mode === "task") void tasksSWR.revalidate(true); }, [itemsSWR, tasksSWR, mode]);
+  const reload = useCallback(() => { void itemsSWR.revalidate(true); if (mode === "content") void proposalsSWR.revalidate(true); if (mode === "task") void tasksSWR.revalidate(true); }, [itemsSWR, proposalsSWR, tasksSWR, mode]);
   // เปิด drawer จากลิงก์ ?content=<id> / ?task=<id> · โหมดจาก ?cal=task
   useEffect(() => {
     const sp = new URLSearchParams(window.location.search);
@@ -418,8 +450,10 @@ export function ContentCalendarView() {
   // ───── แปลงเป็นรูปกลาง (CalEntry) ─────
   const entries = useMemo<CalEntry[]>(() => {
     if (mode === "content") {
-      return items.filter((c) => !c.is_template).map((c) => {
+      const today = todayBangkok();
+      return [...items, ...proposals].filter((c) => !c.is_template).map((c) => {
         const m = CONTENT_STATUS_META[c.status] ?? CONTENT_STATUS_META.draft;
+        const planKind = planCardKind(c, today);
         return {
           id: c.id, kind: "content" as const, title: c.title ?? "",
           dateKey: c.scheduled_at ? c.scheduled_at.slice(0, 10) : null, time: c.scheduled_at ? c.scheduled_at.slice(11, 16) : null,
@@ -432,6 +466,9 @@ export function ContentCalendarView() {
           isStory: Object.values(c.platform_formats ?? {}).includes("story"),
           fileCount: c.file_count ?? c.image_count ?? 0, formats: c.platform_formats ?? {},
           albumId: c.album_id ?? null,
+          planKind, planReason: c.plan_reason ?? null,
+          // แผน/ข้อเสนอ: ป้ายสถานะ = ชนิดการ์ด (ไม่ใช่ "ร่าง")
+          ...(planKind !== "real" ? { statusLabel: tr(PLAN_CARD_LABEL[planKind].th, PLAN_CARD_LABEL[planKind].en), statusCls: PLAN_CARD_CLS[planKind] } : {}),
         };
       });
     }
@@ -450,17 +487,18 @@ export function ContentCalendarView() {
         captionPlatforms: [], platformImages: {}, imageKeys: [], imageCount: 0, postStatus: {}, isStory: false, fileCount: 0, formats: {},
       };
     });
-  }, [mode, items, tasks]);
+  }, [mode, items, proposals, tasks]);
 
-  // กรองตามแบรนด์ + แพลตฟอร์ม + สถานะที่เลือก
+  // กรองตามแบรนด์ + แพลตฟอร์ม + สถานะที่เลือก (+ ซ่อนแผนเมื่อปิด "แสดงแผน")
   const filtered = useMemo(
     () => entries.filter((e) =>
-      (brandFilter === "all" || e.brand_id === brandFilter)
+      (showPlans || !isPlanish(e))
+      && (brandFilter === "all" || e.brand_id === brandFilter)
       && (platformFilter === "all" || e.platforms.includes(platformFilter))
       && (statusFilter === "all" || e.status === statusFilter)
       && (!notReady || isNotReady(e)),
     ),
-    [entries, brandFilter, platformFilter, statusFilter, notReady, isNotReady],
+    [entries, brandFilter, platformFilter, statusFilter, notReady, isNotReady, showPlans],
   );
   const hasFilter = brandFilter !== "all" || platformFilter !== "all" || statusFilter !== "all" || notReady;
 
@@ -499,7 +537,7 @@ export function ContentCalendarView() {
     return map;
   }, [filtered]);
   const unscheduled = useMemo(
-    () => filtered.filter((e) => !e.dateKey && (statusFilter !== "all" || !e.hideInBacklog)).sort((a, b) => {
+    () => filtered.filter((e) => !e.dateKey && !isPlanish(e) && (statusFilter !== "all" || !e.hideInBacklog)).sort((a, b) => {
       // เรียงตามบรรทัดรอง (ชื่องานที่ผูก/เลขงาน) — งานเดียวกันอยู่ติดกัน, ไม่มีไว้ท้ายสุด, เลขเรียงแบบธรรมชาติ
       const ta = (a.sub ?? "").trim(), tb = (b.sub ?? "").trim();
       if (!ta !== !tb) return ta ? -1 : 1;
@@ -508,6 +546,8 @@ export function ContentCalendarView() {
     }),
     [filtered, statusFilter],
   );
+  // 🧭 แผนที่ยังไม่ลงวัน → แท็บ "แผน" ข้างปฏิทิน (ลากลงวัน) · ไม่ขึ้นในกล่อง "ยังไม่ลงวันที่" ของโพสต์จริง
+  const undatedPlans = useMemo(() => filtered.filter((e) => !e.dateKey && isPlanish(e) && e.status !== "cancelled"), [filtered]);
   const scheduledThisMonth = useMemo(() => filtered.filter((e) => e.dateKey && e.dateKey.slice(0, 7) === ym).length, [filtered, ym]);
 
   // รายการสถานะสำหรับตัวกรอง (ตามโหมด)
@@ -588,11 +628,18 @@ export function ContentCalendarView() {
   const reschedule = useCallback(async (entry: CalEntry, dayKey: string | null, time?: string | null) => {
     if (entry.kind === "content") {
       const newAt = dayKey ? `${dayKey}T${time || "10:00"}` : null;
-      const cur = items;
-      itemsSWR.mutate(cur.map((c) => c.id === entry.id ? { ...c, scheduled_at: newAt } : c));
-      try { await updateContent(entry.id, { scheduled_at: newAt }); pushToast("success", newAt ? t("ย้ายวันโพสต์แล้ว", "Rescheduled") : t("ย้ายไปกล่องยังไม่ลงวันที่แล้ว", "Moved to backlog")); }
-      catch (e) { itemsSWR.mutate(cur); pushToast("error", (e as Error).message); }
-      finally { void itemsSWR.revalidate(true); }
+      const cur = planSwr.data;
+      const oldAt = cur.find((c) => c.id === entry.id)?.scheduled_at ?? null;
+      planSwr.mutate(cur.map((c) => c.id === entry.id ? { ...c, scheduled_at: newAt } : c));
+      try {
+        await updateContent(entry.id, { scheduled_at: newAt });
+        // ย้ายพลาดง่าย (ลากผิดวัน) → มีปุ่มย้อนกลับในแจ้งผล (เจ้าของเลือก 2026-12-14 ข้อ A)
+        toast.undo(isPlanish(entry) ? (newAt ? t("ย้ายวันแผนแล้ว", "Plan moved") : t("เอาวันของแผนออกแล้ว", "Plan unscheduled")) : (newAt ? t("ย้ายวันโพสต์แล้ว", "Rescheduled") : t("ย้ายไปกล่องยังไม่ลงวันที่แล้ว", "Moved to backlog")),
+          async () => { try { await updateContent(entry.id, { scheduled_at: oldAt }); } catch (e) { pushToast("error", (e as Error).message); } void planSwr.revalidate(); },
+          { label: t("ย้อนกลับ", "Undo") });
+      }
+      catch (e) { planSwr.mutate(cur); pushToast("error", (e as Error).message); }
+      finally { void planSwr.revalidate(); }
     } else {
       const cur = tasks;
       tasksSWR.mutate(cur.map((tk) => tk.id === entry.id ? { ...tk, due_date: dayKey } : tk));
@@ -600,7 +647,7 @@ export function ContentCalendarView() {
       catch (e) { tasksSWR.mutate(cur); pushToast("error", (e as Error).message); }
       finally { void tasksSWR.revalidate(true); }
     }
-  }, [items, itemsSWR, tasks, tasksSWR, pushToast, t]);
+  }, [planSwr, tasks, tasksSWR, pushToast, toast, t]);
 
   // ปุ่ม ✕ บนการ์ดค้าง — เคลียร์งานเก่า: ยืนยันในการ์ดก่อน · คอนเทนต์ = สถานะ "ยกเลิก" · งาน = เดินสถานะไป "ยกเลิก" ผ่านของกลาง applyTaskTransition
   const [cancelAsk, setCancelAsk] = useState<string | null>(null);
@@ -656,6 +703,66 @@ export function ContentCalendarView() {
   const pickIntoDay = (e: CalEntry, dayKey: string) => { setDayPick(null); void reschedule(e, dayKey, defaultTimeFor(dayKey)); };
   const dayPickLabel = dayPick ? new Date(`${dayPick}T00:00:00`).toLocaleDateString("th-TH", { weekday: "short", day: "numeric", month: "long", year: "numeric" }) : "";
 
+  // ───── 🧭 แผน: เพิ่ม/แก้ · เมนูคลิกขวา (มือถือกดค้าง) · เลือกหลายใบ ─────
+  const canPlan = can("tasks.create" as never);
+  const canEditPlan = can("tasks.edit" as never);
+  const canDelPlan = can("tasks.delete" as never);
+  const itemById = (id: string) => planSwr.data.find((c) => c.id === id) ?? null;
+  const openPlan = (date: string | null) => setPlanModal({ item: null, date });
+  const editPlan = (id: string) => { const it = itemById(id); if (it) setPlanModal({ item: it, date: null }); };
+  const planIdsOnScreen = useMemo(() => filtered.filter((e) => e.planKind === "plan" || e.planKind === "overdue" || e.planKind === "proposal").map((e) => e.id), [filtered]);
+  const planSm = useSelectMode({ order: planIdsOnScreen, selected: planSel, onChange: setPlanSel, enabled: mode === "content" });
+  const selKinds = useMemo(() => { const k = { plan: [] as string[], proposal: [] as string[] }; for (const id of planSel) { const e = entries.find((x) => x.id === id); if (e?.planKind === "proposal") k.proposal.push(id); else if (e && isPlanish(e)) k.plan.push(id); } return k; }, [planSel, entries]);
+  const dayMenu = (key: string): ContextMenuItem[] => {
+    if (mode !== "content") return [{ key: "add", label: L.createDay, icon: "i:plus", onSelect: () => openCreate(key) }];
+    const albums = waitingAlbums.albums.slice(0, 12);
+    return [
+      ...(canPlan ? [{ key: "plan", label: t("เพิ่มแผน", "Add plan"), icon: "i:compass", shortcut: "P", onSelect: () => openPlan(key) } as ContextMenuItem] : []),
+      ...(canPlan ? [{ key: "real", label: t("เพิ่มคอนเทนต์จริง", "Add real content"), icon: "i:plus", shortcut: "N", onSelect: () => openCreate(key) } as ContextMenuItem] : []),
+      { type: "submenu", key: "album", label: t("สร้างจากอัลบั้ม", "Create from album"), icon: "i:library", disabled: !albums.length,
+        items: albums.map((a) => ({ key: a.id, label: a.name, hint: `${a.file_count} ${t("ไฟล์", "files")}`, onSelect: () => void openAlbumPost(a, key) })) },
+      { type: "divider", key: "d1" },
+      { key: "open", label: t("ดูทั้งวัน", "Open day"), icon: "i:calendar", onSelect: () => setDayPick(key) },
+    ];
+  };
+  const cardMenu = (e: CalEntry): ContextMenuItem[] | null => {
+    if (e.kind !== "content") return null;
+    const pick: ContextMenuItem = { key: "sel", label: planSel.has(e.id) ? t("เอาออกจากที่เลือก", "Unselect") : t("เลือกหลายรายการ", "Select multiple"), icon: "i:list-check", shortcut: "S", onSelect: () => planSm.pick(e.id) };
+    if (e.planKind === "proposal") return [
+      { key: "acc", label: t("รับเป็นแผน", "Accept as plan"), icon: "i:check", shortcut: "A", disabled: !canEditPlan, onSelect: () => void planActions.acceptProposals([e.id]) },
+      { key: "accr", label: t("รับแล้วเปลี่ยนเป็นของจริง", "Accept as real post"), icon: "i:circle-check", disabled: !canEditPlan, onSelect: () => void planActions.acceptProposals([e.id], true) },
+      { key: "edit", label: t("แก้ก่อนรับ", "Edit then accept"), icon: "i:edit", disabled: !canEditPlan, onSelect: () => editPlan(e.id) },
+      pick,
+      { key: "rej", label: t("ไม่รับ", "Dismiss"), icon: "i:x", danger: true, disabled: !canDelPlan, onSelect: () => void planActions.remove([e.id], "proposal") },
+    ];
+    if (e.planKind === "plan" || e.planKind === "overdue") return [
+      { key: "real", label: t("เปลี่ยนเป็นของจริง", "Make real"), icon: "i:circle-check", shortcut: "R", disabled: !canEditPlan, onSelect: () => void planActions.makeReal([e.id]) },
+      { key: "edit", label: t("แก้แผน", "Edit plan"), icon: "i:edit", shortcut: "E", disabled: !canEditPlan, onSelect: () => editPlan(e.id) },
+      { key: "unsched", label: t("เอาวันออก (ไปกล่องแผน)", "Unschedule"), icon: "i:calendar-off", disabled: !canEditPlan || !e.dateKey, onSelect: () => void reschedule(e, null) },
+      pick,
+      { key: "del", label: t("ลบแผน", "Delete plan"), icon: "i:trash", danger: true, disabled: !canDelPlan, onSelect: () => void planActions.remove([e.id]) },
+    ];
+    return [
+      { key: "open", label: t("เปิดโพสต์", "Open post"), icon: "i:external-link", onSelect: () => setDetail({ kind: "content", id: e.id }) },
+      ...(e.status === "draft" && canEditPlan ? [{ key: "toplan", label: t("เปลี่ยนกลับเป็นแผน", "Turn back into a plan"), icon: "i:compass", onSelect: () => void updateContent(e.id, { plan_state: "plan" }).then(() => { toast.undo(t("เปลี่ยนเป็นแผนแล้ว", "Turned into a plan"), async () => { await updateContent(e.id, { plan_state: null }); void planSwr.revalidate(); }, { label: t("ย้อนกลับ", "Undo") }); void planSwr.revalidate(); }).catch((er: Error) => pushToast("error", er.message)) } as ContextMenuItem] : []),
+    ];
+  };
+  // คลิกการ์ด: โหมดเลือก = ติ๊ก · Ctrl/Shift+คลิกการ์ดแผน = เลือก · แผน/ข้อเสนอ = เปิดป๊อปแผน · ของจริง = ลิ้นชักโพสต์
+  const clickEntry = (e: CalEntry, ev: React.MouseEvent) => {
+    if (isPlanish(e) && (planSm.mode || ev.ctrlKey || ev.metaKey || ev.shiftKey)) { planSm.pick(e.id, ev); return; }
+    if (isPlanish(e)) { editPlan(e.id); return; }
+    setDetail({ kind: e.kind, id: e.id });
+  };
+  const onPlanSaved = (r: { id: string; real: boolean; created: boolean }) => {
+    setPlanModal(null);
+    if (r.created) toast.undo(r.real ? t("บันทึกเป็นของจริงแล้ว", "Saved as a real post") : t("เพิ่มแผนแล้ว", "Plan added"),
+      async () => { try { if (r.real) await updateContent(r.id, { plan_state: "plan" }); else await planActions.remove([r.id]); } catch (e) { pushToast("error", (e as Error).message); } void planSwr.revalidate(); },
+      { label: t("ย้อนกลับ", "Undo") });
+    else if (r.real) toast.undo(t("บันทึกแล้วเปลี่ยนเป็นของจริงแล้ว", "Saved and made real"), async () => { await updateContent(r.id, { plan_state: "plan" }).catch(() => {}); void planSwr.revalidate(); }, { label: t("ย้อนกลับ", "Undo") });
+    else toast.success(t("บันทึกแผนแล้ว", "Plan saved"));
+    void planSwr.revalidate();
+  };
+
   // ป้ายคำตามโหมด
   const L = mode === "content" ? {
     title: t("ปฏิทินคอนเทนต์", "Content Calendar"), icon: "i:calendar",
@@ -708,15 +815,32 @@ export function ContentCalendarView() {
     const isQv = quickView?.id === e.id;
     const openQv = (el: HTMLElement) => { if (qvTimer.current) clearTimeout(qvTimer.current); qvTimer.current = setTimeout(() => setQuickView({ id: e.id, anchor: el, rect: el.getBoundingClientRect() }), 350); };
     const closeQv = () => { if (qvTimer.current) clearTimeout(qvTimer.current); qvTimer.current = setTimeout(() => setQuickView((q) => (q?.id === e.id ? null : q)), 200); };
+    // 🧭 แผน / ข้อเสนอ AI / แผนเลยกำหนด — การ์ดเส้นประ ไม่มีไอคอนความพร้อม (ยังไม่ใช่โพสต์จริง)
+    if (isPlanish(e)) {
+      const sel = planSel.has(e.id);
+      const planTip = [PLAN_CARD_LABEL[e.planKind!] ? t(PLAN_CARD_LABEL[e.planKind!].th, PLAN_CARD_LABEL[e.planKind!].en) : "", e.title, e.meta, e.planReason ? `${t("เหตุผล", "Why")}: ${e.planReason}` : "", t("คลิกขวา/กดค้าง = เมนู", "Right-click / long-press = menu")].filter(Boolean).join(" · ");
+      return (
+        <div className="relative" {...ctx.bind(() => cardMenu(e), { title: e.title })}>
+          <button draggable={canEditPlan} onDragStart={() => { setQuickView(null); startDrag(e); }} onDragEnd={() => { dragRef.current = null; setOverKey(null); }}
+            onClick={(ev) => { ev.stopPropagation(); setQuickView(null); clickEntry(e, ev); }} title={planTip}
+            className={`w-full text-left text-[10px] leading-tight px-1.5 py-1 rounded border flex items-center gap-1.5 cursor-pointer ${PLAN_CARD_CLS[e.planKind!]} ${sel ? "ring-2 ring-blue-500" : ""}`}>
+            {planSm.mode && <span className={`h-3 w-3 shrink-0 rounded-sm border text-[8px] leading-none flex items-center justify-center ${sel ? "bg-blue-600 border-blue-600 text-white" : "bg-white border-slate-400"}`}>{sel ? "✓" : ""}</span>}
+            <Icon value={e.planKind === "proposal" ? "i:sparkles" : e.planKind === "overdue" ? "i:alert-triangle" : "i:compass"} size={10} className="shrink-0 opacity-70" />
+            <span className="truncate flex-1 min-w-0">{e.time && e.planKind !== "proposal" ? `${e.time} ` : ""}{e.title}</span>
+            <span className="h-1.5 w-1.5 rounded-full shrink-0" style={{ background: brandColor(e.brand_id) }} />
+          </button>
+        </div>
+      );
+    }
     return (
-      <div className="relative group"
+      <div className="relative group" {...(e.kind === "content" ? ctx.bind(() => cardMenu(e), { title: e.title }) : {})}
         onMouseEnter={(ev) => { if (canHover && e.kind === "content") openQv(ev.currentTarget); }}
         onMouseLeave={() => { if (canHover) closeQv(); }}>
         <button draggable onDragStart={() => { setQuickView(null); startDrag(e); }} onDragEnd={() => { dragRef.current = null; setOverKey(null); }}
           onClick={(ev) => { ev.stopPropagation(); setQuickView(null); setDetail({ kind: e.kind, id: e.id }); }} title={canHover ? undefined : tip}
           className={story
             ? "w-full text-left text-[9px] leading-tight px-1 py-px rounded border border-pink-100 bg-pink-50/50 text-pink-700/80 flex items-center gap-1 cursor-pointer hover:border-pink-300"
-            : `w-full text-left text-[10px] leading-tight px-1.5 py-1 rounded border flex items-center gap-1.5 cursor-pointer ${e.overdue ? "bg-red-50 border-red-300 text-red-700" : e.statusCls}`}>
+            : `w-full text-left text-[10px] leading-tight px-1.5 py-1 rounded border flex items-center gap-1.5 cursor-pointer ${e.overdue ? "bg-red-50 border-red-300 text-red-700" : e.planKind === "real" && showPlans ? PLAN_CARD_CLS.real : e.statusCls}`}>
           {story ? (
             <>
               <span className="h-1.5 w-1.5 rounded-full shrink-0" style={{ background: brandColor(e.brand_id) }} />
@@ -727,6 +851,7 @@ export function ContentCalendarView() {
           ) : (
             <>
               <Thumb e={e} size="xs" />
+              {e.planKind === "real" && showPlans && <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${e.statusDot}`} title={e.statusLabel} />}
               <span className="truncate flex-1 min-w-0">{e.time ? `${e.time} ` : ""}{e.title}</span>
               {e.albumId && <span className="shrink-0 opacity-60" title={t("สร้างจากอัลบั้ม Contents", "Made from a Contents album")}><Icon name="library" size={10} /></span>}
               {/* ไอคอนแพลตฟอร์ม วงสี = พร้อม/ขาด/โพสต์แล้ว */}
@@ -757,12 +882,17 @@ export function ContentCalendarView() {
     <div className="inline-flex items-center gap-0.5 rounded-lg border border-slate-200 bg-slate-50 p-0.5" role="group" aria-label={t("เลือกปฏิทิน", "Choose calendar")}>
       <button onClick={() => setMode("content")} className={modeBtn("content")}><Icon value="i:calendar" className="mr-1" />{t("คอนเทนต์", "Content")}</button>
       <button onClick={() => setMode("task")} className={modeBtn("task")}><Icon value="i:clipboard-list" className="mr-1" />{t("งาน", "Tasks")}</button>
-      <button onClick={() => setMode("plan")} className={modeBtn("plan")} title={refreshAlerts ? t(`มี ${refreshAlerts} ที่ต้องเตรียม (ถึงรอบเปลี่ยน)`, `${refreshAlerts} to prepare`) : undefined}>
-        <Icon value="i:compass" className="mr-1" />{t("วางแผน", "Plan")}
-        {refreshAlerts > 0 && <span className="min-w-[1.25rem] rounded-full bg-amber-500 px-1.5 text-[11px] font-semibold leading-5 text-white"><Icon value="i:bell" />{refreshAlerts}</span>}
-      </button>
+      {/* แท็บ "วางแผน" เดิมซ่อนแล้ว (2026-12-14 แผนรวมในปฏิทิน) — อยู่ในหน้าเดิมแล้ว ให้ปุ่มกลับ */}
+      {mode === "plan" && <button onClick={() => setMode("plan")} className={modeBtn("plan")}><Icon value="i:compass" className="mr-1" />{t("วางแผน (เดิม)", "Plan (old)")}</button>}
     </div>
   );
+  // ⚙️ เมนูตั้งค่าแผน — หน้าวางแผนเดิม (ยังเปิดได้) · เป้ารายเดือน · รอบเปลี่ยน
+  const planSettingsMenu = (): ContextMenuItem[] => [
+    { type: "section", key: "s", label: t("ตั้งค่าแผน", "Plan settings") },
+    { key: "old", label: t("หน้าวางแผนแบบเดิม", "Old planning page"), icon: "i:compass", hint: refreshAlerts ? t(`รอบเปลี่ยน ${refreshAlerts}`, `${refreshAlerts} refresh`) : undefined, onSelect: () => setMode("plan") },
+    { key: "targets", label: t("ตั้งเป้ารายเดือน", "Monthly targets"), icon: "i:target", onSelect: () => window.open("/marketing/content-plan", "_blank", "noopener") },
+    { type: "toggle", key: "show", label: t("แสดงแผนในปฏิทิน", "Show plans on calendar"), on: showPlans, onSelect: () => setShowPlans(!showPlans) },
+  ];
 
   // แท็บวางแผน = หน้าวางแผนคอนเทนต์ทั้งหน้า (ข้อมูลชุดเดียวกัน · สิทธิ์ชุดเดิม tasks.* / แนว+ตั้งค่า = marketing.label.manage)
   if (mode === "plan") {
@@ -812,7 +942,20 @@ export function ContentCalendarView() {
                 <Icon name="ai" /> {t("วางแผนแบบ Mass", "Mass plan")}
               </button>
             )}
+            {mode === "content" && canPlan && (
+              <button onClick={() => openPlan(null)} title={t("เพิ่มแผน (การ์ดเส้นประม่วง) — เปลี่ยนเป็นของจริงทีหลังได้คลิกเดียว", "Add a plan (dashed card) — make it real later in one click")}
+                className="h-10 px-4 inline-flex items-center gap-1.5 text-sm font-medium text-violet-700 border border-dashed border-violet-400 bg-white rounded-lg hover:bg-violet-50">
+                <Icon value="i:compass" />{t("เพิ่มแผน", "Add plan")}
+              </button>
+            )}
             <button onClick={() => openCreate(null)} className="h-10 px-4 bg-violet-600 text-white text-sm font-medium rounded-lg hover:bg-violet-700">＋ {L.create}</button>
+            {mode === "content" && (
+              <button onClick={(ev) => ctx.open({ clientX: ev.clientX, clientY: ev.clientY }, planSettingsMenu())} aria-label={t("ตั้งค่าแผน", "Plan settings")} title={t("ตั้งค่าแผน · หน้าวางแผนแบบเดิม", "Plan settings · old planning page")}
+                className="relative h-10 w-10 inline-flex items-center justify-center text-slate-500 border border-slate-200 rounded-lg hover:bg-slate-50">
+                <Icon value="i:settings" />
+                {refreshAlerts > 0 && <span className="absolute -top-1 -right-1 min-w-[1.1rem] rounded-full bg-amber-500 px-1 text-[10px] font-semibold leading-4 text-white">{refreshAlerts}</span>}
+              </button>
+            )}
           </div>
         </div>
 
@@ -922,12 +1065,29 @@ export function ContentCalendarView() {
                 <Icon value="i:book-2" />Story{storyMode && <span className={`text-[11px] tabular-nums ${storyDaysInMonth >= days ? "text-white/90" : "text-white/80"}`}>{storyDaysInMonth}/{days} {t("วัน", "days")}</span>}
               </button>
             )}
+            {mode === "content" && (
+              <button onClick={() => setShowPlans(!showPlans)} aria-pressed={showPlans} title={t("แสดง/ซ่อนการ์ดแผน (เส้นประ) — จำไว้ให้ทุกเครื่องของคุณ", "Show/hide plan cards — remembered on all your devices")}
+                className={`h-9 px-3 rounded-lg border text-sm font-medium inline-flex items-center gap-1.5 ${showPlans ? "bg-violet-50 border-violet-300 text-violet-700" : "bg-white border-slate-200 text-slate-500 hover:bg-slate-50"}`}>
+                <Icon value={showPlans ? "i:eye" : "i:eye-off"} />{t("แสดงแผน", "Show plans")}
+              </button>
+            )}
             {offset !== 0 && <button onClick={() => setOffset(0)} className="h-9 px-3 text-sm text-violet-700 border border-violet-200 rounded-lg hover:bg-violet-50">{t("วันนี้", "Today")}</button>}
           </div>
           <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-violet-50 text-violet-700 border border-violet-100 text-xs"><Icon value={L.icon} />{t("เดือนนี้", "This month")} {scheduledThisMonth}</span>
         </div>
         {/* 📌 แผนโปรโมทของเดือนที่ดูอยู่ — กดเปิดแผน */}
         {mode === "content" && <PlanStrip ym={ym} brandId={brandFilter === "all" ? null : brandFilter} brands={brands} />}
+        {/* เลือกหลายแผน (โหมดเลือกกลาง) → เปลี่ยนเป็นของจริง / รับข้อเสนอ / ลบ ทีเดียว (เจ้าของเลือก 2026-12-14 ข้อ B) */}
+        {mode === "content" && planSm.mode && (
+          <div className="mb-3 space-y-1.5">
+            <SelectModeBar count={planSel.size} total={planIdsOnScreen.length} onAll={() => setPlanSel(new Set(planIdsOnScreen))} onClear={() => setPlanSel(new Set())} unit={t("แผน", "plans")} />
+            <div className="flex flex-wrap gap-2">
+              {selKinds.plan.length > 0 && canEditPlan && <button type="button" onClick={() => { const ids = selKinds.plan; setPlanSel(new Set()); void planActions.makeReal(ids); }} className="h-8 px-3 rounded-lg bg-emerald-600 text-white text-xs font-medium hover:bg-emerald-700"><Icon value="i:circle-check" className="mr-1" />{t(`เปลี่ยนเป็นของจริง (${selKinds.plan.length})`, `Make real (${selKinds.plan.length})`)}</button>}
+              {selKinds.proposal.length > 0 && canEditPlan && <button type="button" onClick={() => { const ids = selKinds.proposal; setPlanSel(new Set()); void planActions.acceptProposals(ids); }} className="h-8 px-3 rounded-lg border border-pink-300 bg-pink-50 text-pink-800 text-xs font-medium hover:bg-pink-100"><Icon value="i:check" className="mr-1" />{t(`รับข้อเสนอเป็นแผน (${selKinds.proposal.length})`, `Accept ideas (${selKinds.proposal.length})`)}</button>}
+              {canDelPlan && <button type="button" onClick={() => { const p = selKinds.plan, q = selKinds.proposal; setPlanSel(new Set()); if (p.length) void planActions.remove(p); if (q.length) void planActions.remove(q, "proposal"); }} className="h-8 px-3 rounded-lg border border-rose-200 text-rose-600 text-xs hover:bg-rose-50"><Icon value="i:trash" className="mr-1" />{t(`ลบที่เลือก (${planSel.size})`, `Delete selected (${planSel.size})`)}</button>}
+            </div>
+          </div>
+        )}
 
         <div className="flex gap-4 items-start flex-col lg:flex-row">
           {/* ตารางปฏิทิน */}
@@ -939,7 +1099,7 @@ export function ContentCalendarView() {
                 if (!filled.length) return <p className="py-8 text-center text-sm text-slate-400">{t("เดือนนี้ยังไม่มีรายการ", "Nothing scheduled this month")}</p>;
                 return filled.map((key) => (
                   <div key={key} className="py-2">
-                    <button type="button" onClick={() => setDayPick(key)} className={`mb-1 text-xs font-semibold ${key === todayKey ? "text-violet-700" : "text-slate-500"}`}>
+                    <button type="button" onClick={() => setDayPick(key)} {...ctx.bind(() => dayMenu(key))} className={`mb-1 text-xs font-semibold ${key === todayKey ? "text-violet-700" : "text-slate-500"}`}>
                       {weekdays[(first + Number(key.slice(8, 10)) - 1) % 7]} {Number(key.slice(8, 10))}{key === todayKey ? ` · ${t("วันนี้", "Today")}` : ""} <span className="text-slate-300">＋</span>
                     </button>
                     <div className="space-y-1">{(byDay[key] ?? []).map((e) => <Chip key={e.id} e={e} />)}</div>
@@ -959,7 +1119,7 @@ export function ContentCalendarView() {
                 const isToday = key === todayKey;
                 const isOver = overKey === key;
                 return (
-                  <div key={day} onClick={() => setDayPick(key)}
+                  <div key={day} onClick={() => setDayPick(key)} {...ctx.bind(() => dayMenu(key), { title: new Date(`${key}T00:00:00`).toLocaleDateString(t("th-TH", "en-US"), { weekday: "short", day: "numeric", month: "short" }) })}
                     onDragOver={(e) => { e.preventDefault(); if (overKey !== key) setOverKey(key); }}
                     onDragLeave={() => setOverKey((k) => (k === key ? null : k))}
                     onDrop={() => onDropDay(key)}
@@ -1011,6 +1171,14 @@ export function ContentCalendarView() {
               })}
             </div>
             <p className="text-[11px] text-slate-400 mt-2"><Icon value="i:bulb" className="mr-1" />{L.legend}</p>
+            {mode === "content" && showPlans && (
+              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px]">
+                {(["plan", "real", "overdue", "proposal"] as PlanCardKind[]).map((k) => (
+                  <span key={k} className={`rounded border px-1.5 py-0.5 ${PLAN_CARD_CLS[k]}`}>{t(PLAN_CARD_LABEL[k].th, PLAN_CARD_LABEL[k].en)}</span>
+                ))}
+                <span className="text-slate-400">{t("คลิกขวา (มือถือกดค้าง) ที่วัน/การ์ด = เมนู · Ctrl+คลิกแผน = เลือกหลายใบ", "Right-click (long-press on phones) a day/card for the menu · Ctrl+click plans to multi-select")}</span>
+              </div>
+            )}
           </div>
 
           <div className="w-full lg:w-[260px] shrink-0 space-y-3">
@@ -1069,9 +1237,19 @@ export function ContentCalendarView() {
               onFull={() => { setQuickView(null); setDetail({ kind: qe.kind, id: qe.id }); }} />;
           })()}
           {/* 🗂 อัลบั้มรอลง (คลังไฟล์ › Contents) — ลากลงวัน = ป๊อปสร้างโพสต์พร้อมไฟล์ในอัลบั้ม · กดอัลบั้ม = ป๊อปอัลบั้มในหน้านี้ */}
-          {mode === "content" && waitingAlbums.available && (
-            <CalendarAlbumsBox albums={waitingAlbums.albums} platformLabel={platformLabel} onOpen={(a) => setAlbumOpen(a.id)}
-              onDragStart={(a) => { dragRef.current = null; albumDragRef.current = a; }} onDragEnd={() => { albumDragRef.current = null; setOverKey(null); }} />
+          {mode === "content" && (
+            <CalendarAlbumsBox albums={waitingAlbums.albums} showAlbums={waitingAlbums.available} platformLabel={platformLabel} onOpen={(a) => setAlbumOpen(a.id)}
+              onDragStart={(a) => { dragRef.current = null; albumDragRef.current = a; }} onDragEnd={() => { albumDragRef.current = null; setOverKey(null); }}
+              plansTab={{
+                count: undatedPlans.length,
+                content: (
+                  <PlansTab targets={monthTargetRows(targetsSWR.data, items, ym, brandFilter)}
+                    plans={undatedPlans.map((e) => ({ id: e.id, title: e.title, meta: e.meta, brandColor: brandColor(e.brand_id), proposal: e.planKind === "proposal" }))}
+                    onDragStart={(id) => { albumDragRef.current = null; dragRef.current = { id, time: null }; }} onDragEnd={() => { dragRef.current = null; setOverKey(null); }}
+                    onOpenPlan={editPlan} onOpenItem={(id, isPlan) => (isPlan ? editPlan(id) : setDetail({ kind: "content", id }))}
+                    onAdd={canPlan ? () => openPlan(null) : undefined} onSetupTargets={() => window.open("/marketing/content-plan", "_blank", "noopener")} />
+                ),
+              }} />
           )}
           </div>
         </div>
@@ -1095,7 +1273,7 @@ export function ContentCalendarView() {
                 </div>
                 <div className="space-y-1.5 max-h-[30vh] overflow-y-auto pr-0.5">
                   {(byDay[dayPick] ?? []).map((e) => (
-                    <button key={e.id} type="button" onClick={() => { setDayPick(null); setDetail({ kind: e.kind, id: e.id }); }} title={t("กดเพื่อเปิดดู/แก้", "Open")}
+                    <button key={e.id} type="button" onClick={() => { setDayPick(null); if (isPlanish(e)) editPlan(e.id); else setDetail({ kind: e.kind, id: e.id }); }} title={t("กดเพื่อเปิดดู/แก้", "Open")}
                       className="w-full text-left bg-white border border-slate-200 rounded-lg p-2 hover:border-violet-400 hover:bg-violet-50 flex items-center gap-2">
                       {e.time ? <span className="text-[11px] font-mono text-slate-500 shrink-0 w-11">{e.time}</span> : null}
                       <Thumb e={e} size="xs" />
@@ -1109,6 +1287,10 @@ export function ContentCalendarView() {
             )}
             <button type="button" onClick={() => { const k = dayPick; setDayPick(null); openCreate(k); }}
               className="w-full h-11 rounded-lg bg-violet-600 text-white text-sm font-medium hover:bg-violet-700 flex items-center justify-center gap-2">＋ {L.createDay}</button>
+            {mode === "content" && canPlan && (
+              <button type="button" onClick={() => { const k = dayPick; setDayPick(null); openPlan(k); }}
+                className="w-full h-10 rounded-lg border border-dashed border-violet-400 text-violet-700 text-sm font-medium hover:bg-violet-50 flex items-center justify-center gap-2"><Icon value="i:compass" />{t("เพิ่มแผนวันนี้", "Add a plan on this day")}</button>
+            )}
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <span className="text-xs font-semibold text-slate-600"><Icon value="i:inbox" className="mr-1" />{L.pick}</span>
@@ -1132,6 +1314,24 @@ export function ContentCalendarView() {
                 </div>
               )}
             </div>
+            {/* 🧭 หยิบแผนที่ยังไม่ลงวัน (มือถือลากไม่ได้ → กดจากตรงนี้) */}
+            {mode === "content" && undatedPlans.length > 0 && canEditPlan && (
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <span className="text-xs font-semibold text-slate-600 inline-flex items-center gap-1"><Icon value="i:compass" />{t("หรือหยิบจากแผนที่ยังไม่ลงวัน", "Or pick an unscheduled plan")}</span>
+                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-violet-100 text-violet-700">{undatedPlans.length}</span>
+                </div>
+                <div className="space-y-1.5 max-h-[30vh] overflow-y-auto pr-0.5">
+                  {undatedPlans.map((e) => (
+                    <button key={e.id} type="button" onClick={() => pickIntoDay(e, dayPick)}
+                      className={`w-full text-left border border-dashed rounded-lg p-2 flex items-center gap-2 hover:bg-violet-100 ${PLAN_CARD_CLS[e.planKind ?? "plan"]}`}>
+                      <span className="text-xs font-medium truncate min-w-0 flex-1">{e.title}</span>
+                      <span className="text-[11px] shrink-0">{t("ลงวันนี้", "Schedule")} {defaultTimeFor(dayPick)} →</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             {/* หยิบจากอัลบั้ม Contents (มือถือลากไม่ได้ → กดจากตรงนี้) */}
             {mode === "content" && waitingAlbums.albums.length > 0 && (
               <div>
@@ -1178,6 +1378,12 @@ export function ContentCalendarView() {
         <MassPlanModal open onClose={() => setMassOpen(false)} brands={brands} platforms={platforms} pset={pset} items={items}
           defaultBrandId={brandFilter === "all" ? null : brandFilter} defaultMonth={ym} onCreated={reload} />
       )}
+      {planModal && (
+        <PlanModal open onClose={() => setPlanModal(null)} item={planModal.item} defaultDate={planModal.date}
+          defaultBrandId={brandFilter === "all" ? null : brandFilter} brands={brands} platforms={platforms} targets={targetsFor}
+          onSaved={onPlanSaved} onDelete={canDelPlan ? (id) => { setPlanModal(null); void planActions.remove([id], planModal.item?.plan_state === "proposal" ? "proposal" : "plan"); } : undefined} />
+      )}
+      {ctx.element}
       <CreateTaskModal open={taskCreateOpen} onClose={() => setTaskCreateOpen(false)} onCreated={() => { setTaskCreateOpen(false); void tasksSWR.revalidate(true); }} pushToast={pushToast} />
 
       {styleBrandId && (() => {

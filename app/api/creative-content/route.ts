@@ -29,6 +29,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const onlyUnlinked = searchParams.get("unlinked") === "1";     // เฉพาะคอนเทนต์ที่ยังไม่ผูกงาน (สำหรับ "แนบ")
   const includeInactive = searchParams.get("include_inactive") === "1";
   const templatesOnly = searchParams.get("templates") === "1";
+  const withProposals = searchParams.get("proposals") === "1";   // ข้อเสนอ AI (การ์ดชมพู) — เฉพาะปฏิทินคอนเทนต์ขอ · ที่อื่นไม่เห็น
 
   const admin = supabaseAdmin();
   let q = admin.from("erp_creative_content").select(SELECT, { count: "exact" })
@@ -42,6 +43,8 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   if (platform) q = q.contains("platforms", [platform]);
   if (taskId)   q = q.eq("task_id", taskId);
   if (onlyUnlinked) q = q.is("task_id", null);
+  if (searchParams.get("proposals") === "only") q = q.eq("plan_state", "proposal");
+  else if (!withProposals) q = q.or("plan_state.is.null,plan_state.eq.plan");
 
   const { data, error, count } = await q;
   if (error) return NextResponse.json({ data: [], total: 0, error: friendlyDbError(error.message) }, { status: 500 });

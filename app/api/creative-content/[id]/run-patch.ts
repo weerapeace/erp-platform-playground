@@ -8,7 +8,7 @@ import { friendlyDbError } from "../../master-v2/[entity]/route";
 import { SELECT, flattenContent, validateContentFields, PARENT_LINK_PLATFORMS, loadContentProducts, normalizeProducts, replaceContentProducts, syncPrimaryProduct } from "../shared";
 import { normalizeTaskLinks } from "@/lib/record-tasks";
 
-export const EDITABLE = new Set(["title", "task_id", "campaign_id", "brand_id", "sku_id", "parent_sku_id", "product_name", "post_type", "platforms", "status", "scheduled_at", "published_url", "posted_links", "post_status", "platform_images", "platform_formats", "note", "discount_value", "discount_is_percent", "color_source", "template_icon", "assignee_id", "assignee_ids", "pillar_id", "goal", "brief", "ref_image_keys", "ref_links", "placements"]);
+export const EDITABLE = new Set(["title", "task_id", "campaign_id", "brand_id", "sku_id", "parent_sku_id", "product_name", "post_type", "platforms", "status", "scheduled_at", "published_url", "posted_links", "post_status", "platform_images", "platform_formats", "note", "discount_value", "discount_is_percent", "color_source", "template_icon", "assignee_id", "assignee_ids", "pillar_id", "goal", "brief", "ref_image_keys", "ref_links", "placements", "plan_state", "plan_reason"]);
 type RunResult = { status: number; body: Record<string, unknown> };
 const J = (body: Record<string, unknown>, init?: { status?: number; headers?: Record<string, string> }): RunResult => ({ status: init?.status ?? 200, body });
 
@@ -31,6 +31,7 @@ export async function runContentPatch(id: string, body: Record<string, unknown>,
   const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
   for (const [k, v] of Object.entries(body)) if (EDITABLE.has(k)) patch[k] = v === "" ? null : v;
   if (Array.isArray(body.product_links)) patch.product_links = body.product_links;
+  if (body.restore === true) patch.is_active = true;   // กู้คืนหลังลบ (ปุ่ม "ย้อนกลับ" ในแจ้งผล — ปฏิทินคอนเทนต์ลบแผน)
   if ("ref_links" in body) patch.ref_links = normalizeTaskLinks(body.ref_links);   // ลิงก์อ้างอิงบรีฟ — เฉพาะ http/https ตัดซ้ำ (ตัวทำความสะอาดลิงก์กลาง)
   // สินค้าหลายตัว: แถวแรก = ตัวหลัก → ทับคอลัมน์ sku_id/parent_sku_id ให้ตรงกันเสมอ
   const prods = normalizeProducts(body.products);

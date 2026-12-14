@@ -484,6 +484,8 @@ export type ContentItem = {
   ref_links?: { url: string; label?: string }[];   // ลิงก์อ้างอิงของบรีฟ (คู่กับรูปอ้างอิง) — ป๊อปโพสต์ "รายการงานที่ต้องการ"
   placements?: string[];   // ลงที่ไหน แบบแบ่งประเภท "ประเภท:ช่องทาง" (platforms ยังเก็บช่องทางรวมเหมือนเดิม)
   album_id?: string | null;   // สร้างจากอัลบั้ม Contents (คลังไฟล์ › Contents)
+  plan_state?: "plan" | "proposal" | null;   // แผน (การ์ดเส้นประในปฏิทิน) / ข้อเสนอ AI · null = โพสต์จริง (lib/content-plan-cards)
+  plan_reason?: string | null;
 };
 
 // หาแบรนด์จากสินค้าที่เลือก (Parent SKU หรือ SKU เดี่ยว) — ให้ฟอร์มคอนเทนต์เติมแบรนด์อัตโนมัติ
@@ -529,7 +531,7 @@ export async function saveCaptionTemplates(brandId: string | null, templates: Ca
 export type ContentDetail = ContentItem & { captions: ContentCaption[] };
 export type Hashtag = { id: string; text: string; brand_id: string | null; category: string; platform: string | null; usage_count: number; status: string };
 
-export type ContentListParams = { search?: string; status?: string; campaign_id?: string; brand_id?: string; platform?: string; templates?: boolean; task_id?: string; unlinked?: boolean };
+export type ContentListParams = { search?: string; status?: string; campaign_id?: string; brand_id?: string; platform?: string; templates?: boolean; task_id?: string; unlinked?: boolean; proposals?: boolean | "only" };
 export async function listContent(p: ContentListParams = {}): Promise<ContentItem[]> {
   const q = new URLSearchParams();
   if (p.search) q.set("search", p.search);
@@ -540,6 +542,7 @@ export async function listContent(p: ContentListParams = {}): Promise<ContentIte
   if (p.templates) q.set("templates", "1");
   if (p.task_id) q.set("task_id", p.task_id);
   if (p.unlinked) q.set("unlinked", "1");
+  if (p.proposals) q.set("proposals", p.proposals === "only" ? "only" : "1");
   const j = await jsonOrThrow(await apiFetch(`/api/creative-content?${q.toString()}`));
   return (j.data as ContentItem[]) ?? [];
 }
@@ -555,6 +558,10 @@ export async function createContent(body: Record<string, unknown>): Promise<{ id
 export async function updateContent(id: string, patch: Record<string, unknown>): Promise<ContentDetail> {
   const j = await jsonOrThrow(await apiFetch(`/api/creative-content/${id}`, { method: "PATCH", body: JSON.stringify(patch) }));
   return j.data as ContentDetail;
+}
+/** กู้คืนโพสต์/แผนที่ลบไปแล้ว (ปุ่มย้อนกลับในแจ้งผล) */
+export async function restoreContent(id: string): Promise<void> {
+  await jsonOrThrow(await apiFetch(`/api/creative-content/${id}`, { method: "PATCH", body: JSON.stringify({ restore: true }) }));
 }
 export async function deleteContent(id: string): Promise<void> {
   await jsonOrThrow(await apiFetch(`/api/creative-content/${id}`, { method: "DELETE" }));

@@ -6,7 +6,8 @@
  * ไม่มีสิทธิ์ดูคลังไฟล์ (assets.view) = กล่องไม่ขึ้น
  * ใช้ของกลาง: listContentAlbums / StageBadge / PlatChip / FileThumb (components/asset-library/contents)
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useUserPref } from "@/lib/use-user-pref";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { listContentAlbums, type ContentAlbum } from "@/components/asset-library/contents/api";
@@ -24,8 +25,12 @@ export function useWaitingAlbums(brandFilter: string) {
   return { albums, available: all !== null, reload };
 }
 
-export function CalendarAlbumsBox({ albums, platformLabel, onDragStart, onDragEnd, onOpen }: {
+export function CalendarAlbumsBox({ albums, platformLabel, onDragStart, onDragEnd, onOpen, showAlbums = true, plansTab }: {
   albums: ContentAlbum[];
+  /** false = ไม่มีสิทธิ์ดูคลังไฟล์ → ซ่อนแท็บอัลบั้ม (แท็บแผนยังอยู่) */
+  showAlbums?: boolean;
+  /** แท็บ "แผน" ข้างอัลบั้มรอลง (ปฏิทินคอนเทนต์ · 2026-12-14) — ไม่ส่ง = กล่องอัลบั้มแบบเดิม */
+  plansTab?: { count: number; content: ReactNode };
   onOpen?: (a: ContentAlbum) => void;   // กดอัลบั้ม = เปิดป๊อปในหน้า (ไม่ส่ง = ลิงก์ไปคลังไฟล์แท็บใหม่ แบบเดิม)
   platformLabel: (code: string) => string;
   onDragStart: (a: ContentAlbum) => void;
@@ -33,15 +38,35 @@ export function CalendarAlbumsBox({ albums, platformLabel, onDragStart, onDragEn
 }) {
   const t = useT();
   const [open, setOpen] = useState(true);
+  // แท็บที่เปิดไว้ — จำต่อคน
+  const [tabPref, setTab] = useUserPref<"albums" | "plans">("content_calendar_side_tab", "albums", (v) => (v === "albums" || v === "plans" ? v : null));
+  const tab = !plansTab ? "albums" : !showAlbums ? "plans" : tabPref;
+  const tabBtn = (k: "albums" | "plans", label: string, n: number) => (
+    <button type="button" onClick={() => { setTab(k); setOpen(true); }}
+      className={`flex-1 h-7 rounded-md text-xs font-medium inline-flex items-center justify-center gap-1 ${tab === k ? "bg-white text-violet-700 shadow-sm" : "text-slate-500 hover:text-slate-700"}`}>
+      {label}<span className="text-[10px] tabular-nums opacity-70">{n}</span>
+    </button>
+  );
   return (
     <div className="rounded-xl border border-violet-200 bg-violet-50/40 p-3">
+      {plansTab ? (
+        <div className="flex items-center gap-1">
+          <div className="flex-1 flex gap-0.5 rounded-lg bg-violet-100/60 p-0.5" role="tablist">
+            {showAlbums && tabBtn("albums", t("อัลบั้มรอลง", "To post"), albums.length)}
+            {tabBtn("plans", t("แผน", "Plans"), plansTab.count)}
+          </div>
+          <button type="button" onClick={() => setOpen((v) => !v)} aria-label={open ? t("พับ", "Collapse") : t("กาง", "Expand")} className={`text-slate-400 px-1 transition-transform ${open ? "" : "-rotate-90"}`}>▾</button>
+        </div>
+      ) : (
       <button type="button" onClick={() => setOpen((v) => !v)} className="w-full flex items-center gap-2 text-left">
         <Icon name="library" />
         <span className="text-sm font-semibold text-slate-700">{t("อัลบั้มรอลง", "Albums to post")}</span>
         <span className="ml-auto text-xs px-2 py-0.5 rounded-full bg-violet-100 text-violet-700">{albums.length}</span>
         <span className={`text-slate-400 transition-transform ${open ? "" : "-rotate-90"}`}>▾</span>
       </button>
-      {open && (
+      )}
+      {open && tab === "plans" && plansTab && <div className="mt-2">{plansTab.content}</div>}
+      {open && tab === "albums" && (
         <>
           <p className="text-[11px] text-slate-400 mt-1 mb-2">{t("ลากอัลบั้มไปวางวันที่จะโพสต์ = สร้างโพสต์ร่างพร้อมรูปในอัลบั้ม · กดชื่อ = เปิดอัลบั้ม", "Drag an album onto a day to draft a post with its files · click to open")}</p>
           {albums.length === 0 ? (

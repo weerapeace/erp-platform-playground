@@ -35,6 +35,11 @@ export function validateContentFields(body: Record<string, unknown>): string | n
     if (!Array.isArray(body.placements) || body.placements.length > 60 || body.placements.some((k) => typeof k !== "string" || !/^[a-z0-9_-]{1,40}:[a-z0-9_-]{1,60}$/i.test(k)))
       return "ประเภทการลงไม่ถูกต้อง";
   }
+  // แผน (การ์ดเส้นประในปฏิทิน) / ข้อเสนอ AI — lib/content-plan-cards
+  if (body.plan_state != null && body.plan_state !== "" && body.plan_state !== "plan" && body.plan_state !== "proposal")
+    return "สถานะแผนไม่ถูกต้อง";
+  if (body.plan_reason != null && (typeof body.plan_reason !== "string" || body.plan_reason.length > 1000))
+    return "เหตุผลของแผนยาวเกินไป";
   return null;
 }
 
@@ -45,7 +50,7 @@ export const SELECT = `id, content_no, title, task_id, campaign_id, brand_id, sk
   platforms, status, approval_status, scheduled_at, published_at, published_url, product_links, posted_links, post_status, platform_images, platform_formats, note,
   discount_value, discount_is_percent, color_source,
   is_template, template_icon, is_active, created_at, updated_at, assignee_id, assignee_ids,
-  pillar_id, goal, brief, ref_image_keys, ref_links, placements, album_id,
+  pillar_id, goal, brief, ref_image_keys, ref_links, placements, album_id, plan_state, plan_reason,
   brand:brands!brand_id(name, color, shop_channels),
   campaign:erp_creative_campaigns!campaign_id(name, kind),
   sku:skus_v2!sku_id(code, name_th, color, color_th, list_price, fake_price),

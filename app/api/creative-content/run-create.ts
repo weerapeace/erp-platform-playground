@@ -23,7 +23,9 @@ export type ContentCreateBody = {
   ref_links?: unknown;     // ลิงก์ Ref ของบรีฟ [{url,label?}]
   placements?: string[];   // ลงที่ไหน แบบแบ่งประเภท "ประเภท:ช่องทาง"
   album_id?: string | null;        // สร้างจากอัลบั้ม Contents (คลังไฟล์) — สถานะอัลบั้มคิดจากโพสต์พวกนี้
-  album_asset_ids?: string[];      // ไฟล์ในอัลบั้มที่จะแนบเข้าโพสต์ (ชี้ไฟล์เดิม ไม่ก๊อป · lib/content-albums-server)
+  album_asset_ids?: string[];
+  plan_state?: "plan" | "proposal" | null;   // แผน (การ์ดเส้นประ) / ข้อเสนอ AI — null = โพสต์จริง
+  plan_reason?: string | null;               // เหตุผลที่ AI เสนอ      // ไฟล์ในอัลบั้มที่จะแนบเข้าโพสต์ (ชี้ไฟล์เดิม ไม่ก๊อป · lib/content-albums-server)
 };
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -59,6 +61,7 @@ export async function runContentCreate(admin: SupabaseClient, body: ContentCreat
     ref_links: normalizeTaskLinks(body.ref_links),   // เฉพาะ http/https ตัดซ้ำ (ตัวทำความสะอาดลิงก์กลาง)
     placements: Array.isArray(body.placements) ? body.placements : [],
     ...(albumId ? { album_id: albumId } : {}),
+    ...(body.plan_state ? { plan_state: body.plan_state, plan_reason: body.plan_reason?.trim() || null } : {}),
   });
 
   let no = await nextContentNo(admin);
@@ -87,7 +90,7 @@ export async function runContentCreate(admin: SupabaseClient, body: ContentCreat
     } catch (e) { albumFileError = `สร้างโพสต์แล้ว แต่แนบไฟล์จากอัลบั้มไม่สำเร็จ: ${(e as Error).message}`; }
   }
 
-  await writeAudit(admin, { action: "create", entityType: "creative_content", entityId: created.id, actorId: actor.id, actorName: actor.name, metadata: { content_no: no, title, ...auditExtra, ...(albumId ? { album_id: albumId, album_files: albumFiles } : {}) } });
+  await writeAudit(admin, { action: "create", entityType: "creative_content", entityId: created.id, actorId: actor.id, actorName: actor.name, metadata: { content_no: no, title, ...(body.plan_state ? { plan_state: body.plan_state } : {}), ...auditExtra, ...(albumId ? { album_id: albumId, album_files: albumFiles } : {}) } });
   if (albumId) await writeAudit(admin, { action: "post_create", entityType: "content_album", entityId: albumId, actorId: actor.id, actorName: actor.name, metadata: { content_id: created.id, content_no: no, title, files: albumFiles } });
   return { ok: true, id: created.id, content_no: no, album_files: albumFiles, warning: albumFileError };
 }
