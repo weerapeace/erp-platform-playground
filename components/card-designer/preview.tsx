@@ -12,6 +12,7 @@ import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
 import { r2ImageUrl } from "@/lib/r2-image";
+import { fxDefsSvg, fxUid, renderFx, resolveLook } from "@/lib/photo-fx";
 import type { TextFontOption } from "@/lib/text-style";
 import {
   CARD_FONTS, CARD_MAX_ELS, FONT_SIZE_MAX, FONT_SIZE_MIN, elBox, elSrc, fontStack, googleFontsHref, newTextEl, resolveSrc, textCss,
@@ -82,22 +83,31 @@ export function cardFontOptions(uploaded: UploadedFont[] = [], tx: (th: string, 
 
 // ─── วาดชิ้นเดียว (ใช้ทั้งพรีวิวและตัวออกแบบ) ───
 /** sample = ข้อความตัวอย่างแทนข้อความจริง (บนจอเท่านั้น) · faint = จาง ๆ (ช่องยังว่าง) */
-export function CardElView({ e, k, sample }: { e: CardEl; k: number; sample?: { text: string; faint: boolean } | null }) {
-  const b = elBox(e, k);
-  const box: CSSProperties = { position: "absolute", left: b.left, top: b.top, width: b.width, height: b.height, transform: b.transform, opacity: e.opacity };
+/** แต่งรูป (lib/photo-fx) → ฟิลเตอร์ + svg defs ข้างชิ้น · plainLook = วาดแบบไม่แต่ง (ปุ่มกดค้างดูต้นฉบับ) */
+function elFx(e: CardEl, k: number, plainLook?: boolean): { css: CSSProperties; defs: React.ReactNode } {
+  if (!e.look || plainLook) return { css: {}, defs: null };
+  const fx = renderFx(resolveLook(e.look), fxUid(e.id, k), k);
+  const css: CSSProperties = { ...(fx.filter ? { filter: fx.filter } : {}), ...(fx.blend ? { mixBlendMode: fx.blend } : {}) };
+  return { css, defs: fx.defs ? <span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: fxDefsSvg(fx.defs) }} /> : null };
+}
+
+export function CardElView({ e, k, sample, plainLook }: { e: CardEl; k: number; sample?: { text: string; faint: boolean } | null; plainLook?: boolean }) {
+  const b = elBox(plainLook ? { ...e, look: undefined } : e, k);
+  const fx = elFx(e, k, plainLook);
+  const box: CSSProperties = { position: "absolute", left: b.left, top: b.top, width: b.width, height: b.height, transform: b.transform, opacity: e.opacity, ...fx.css };
   if (e.kind === "text" && e.style) {
     const t = textCss(e.style, k) as CSSProperties;
     const op = sample?.faint ? (e.opacity ?? 1) * 0.35 : e.opacity;
-    return <div style={{ ...box, opacity: op }}><div style={{ display: "flex", flexDirection: "column", width: "100%", height: "100%", whiteSpace: "pre-wrap", overflowWrap: "anywhere", ...t }}><span style={{ display: "block" }}>{sample ? sample.text : e.text ||" "}</span></div></div>;
+    return <>{fx.defs}<div style={{ ...box, opacity: op }}><div style={{ display: "flex", flexDirection: "column", width: "100%", height: "100%", whiteSpace: "pre-wrap", overflowWrap: "anywhere", ...t }}><span style={{ display: "block" }}>{sample ? sample.text : e.text ||" "}</span></div></div></>;
   }
   if (e.kind === "image") {
     const url = elSrc(e, r2Url);
     // eslint-disable-next-line @next/next/no-img-element
-    return url ? <img src={url} alt="" draggable={false} style={{ ...box, objectFit: e.fit ?? "contain", userSelect: "none" }} /> : null;
+    return url ? <>{fx.defs}<img src={url} alt="" draggable={false} style={{ ...box, objectFit: e.fit ?? "contain", userSelect: "none" }} /></> : null;
   }
   const sw = (e.strokeW ?? 0) * k;
-  if (e.shape === "line") return <div style={{ ...box, height: 0, borderTop: `${Math.max(sw, 1)}px solid ${e.stroke || "#000"}` }} />;
-  return <div style={{ ...box, boxSizing: "border-box", background: e.fill || "transparent", border: e.stroke ? `${sw}px solid ${e.stroke}` : "none", borderRadius: e.shape === "ellipse" ? "50%" : (e.radius ?? 0) * k }} />;
+  if (e.shape === "line") return <>{fx.defs}<div style={{ ...box, height: 0, borderTop: `${Math.max(sw, 1)}px solid ${e.stroke || "#000"}` }} /></>;
+  return <>{fx.defs}<div style={{ ...box, boxSizing: "border-box", background: e.fill || "transparent", border: e.stroke ? `${sw}px solid ${e.stroke}` : "none", borderRadius: e.shape === "ellipse" ? "50%" : (e.radius ?? 0) * k }} /></>;
 }
 
 export function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] {
@@ -121,7 +131,7 @@ export function CardPreview({ doc, width, className = "", maxHeight, marks = fal
   return (
     <div ref={ref} className={className} style={width ? { width } : undefined}>
       {k > 0 && (
-        <div style={{ position: "relative", overflow: "hidden", width: doc.w * k, height: doc.h * k, background: doc.bg.color, margin: "0 auto" }} className="rounded-[2px] shadow-sm ring-1 ring-black/10">
+        <div style={{ position: "relative", overflow: "hidden", isolation: "isolate", width: doc.w * k, height: doc.h * k, background: doc.bg.color, margin: "0 auto" }} className="rounded-[2px] shadow-sm ring-1 ring-black/10">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           {bg && <img src={bg} alt="" draggable={false} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: doc.bg.fit }} />}
           {doc.els.filter((e) => !e.hidden).map((e) => <CardElView key={e.id} e={e} k={k} />)}

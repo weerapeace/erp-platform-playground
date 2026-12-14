@@ -2265,6 +2265,14 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "image-edit-modal.md",
   },
   {
+    key: "photo-fx-panel", label: "แผงแต่งรูปแบบ Photoshop (ไม่ทำลายต้นฉบับ)", code: "PhotoFxPanel · EraseModal", category: "file",
+    source: { path: "components/photo-fx-panel", names: ["PhotoFxPanel", "EraseModal"] },
+    what: "แต่งชิ้นรูป/ข้อความแบบเก็บเป็นค่า (PhotoLook) ไม่แก้ไฟล์: ชุดสำเร็จรูป 8 ชุดเป็นรูปตัวอย่างจริง + ความแรง · โหมดละเอียด 13 ช่อง (เฉดสี/ความสด · สว่าง/คอนทราสต์ · เส้นโค้ง · ทับสี · ไล่สี · เส้นขอบ · เงา · เรืองแสง · เบลอ · โหมดผสม · ความทึบ · กลับด้าน · ยางลบ) · ย้อน/รีเซ็ต(ย้อนได้)/ต้นฉบับกดค้าง/คัดลอก-วาง/ทั้งชุด · ชุดของฉันต่อคน · จำโหมด+ชุดล่าสุด · ยางลบเก็บต้นฉบับ+หน้ากาก คืนได้ · วาดด้วย lib/photo-fx renderFx ตัวเดียวทั้งจอ/ใบพิมพ์/PNG (เทสต์)",
+    when: "ชิ้นบนแผ่นออกแบบที่ต้องแต่งสี/เงา/ขอบแบบปรับกลับได้ เช่น ตัวออกแบบการ์ด (แม่แบบการ์ด · Creative Studio) · ข้อความ/ช่องข้อความลูกค้า (รอบถัดไป)",
+    notWhen: "ครอป/เติมพื้น/ลบแล้วเติมจากรอบข้าง ทำไฟล์ใหม่ ให้ใช้ ImageEditModal · เอฟเฟกต์ปั๊มนูน/ฟอยล์บนข้อความสลัก ให้ใช้ PersonalizeFxPanel · เปลี่ยนสีไฟล์เวกเตอร์ ให้ใช้ VectorColors",
+    doc: "photo-fx.md",
+  },
+  {
     key: "zoom-box", label: "กล่องซูมรูป (Ctrl + ลูกกลิ้ง)", code: "ZoomBox · ZoomControls", category: "file",
     source: { path: "components/zoom-box", names: ["ZoomBox", "ZoomControls"] },
     what: "กล่องดูรูป/เนื้อหาที่ซูมได้: Ctrl (⌘) + หมุนลูกกลิ้ง = ซูมตรงจุดที่ชี้ · หมุนเฉย ๆ = เลื่อน · มือถือสองนิ้ว = ซูม/เลื่อน · dragPan = ลูกกลิ้ง/Space ค้างแล้วลาก = เลื่อน · 100% = พอดีกล่อง (ส่ง aspect ของรูป) · ปุ่ม − % + แยกวางได้ · ข้างในใช้กรอบ % (ImageRegions) ได้ตรงทุกระดับซูม",

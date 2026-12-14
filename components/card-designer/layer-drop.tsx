@@ -12,6 +12,7 @@ import { ERPModal } from "@/components/modal";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import { apiFetch } from "@/lib/api";
+import { tr } from "@/lib/lang";
 import { alphaBounds, layoutToCard } from "@/lib/psd-layers";
 import { boxFromDrag, clearBackgroundSealed, clearOtherPieces, inkMask, type Box, type PieceMap } from "@/lib/vector-split";
 import { fitImageBox } from "@/lib/gift-card-design";
@@ -94,6 +95,15 @@ function hasInk(s: Sheet, b: Box): boolean {
 /** ประวัติย้อน + ขั้นปัจจุบัน (เก็บ 40 ขั้น) */
 const snap = (x: Sheet) => [...x.hist.slice(-39), { pieces: x.pieces, map: x.map, gap: x.gap }];
 
+/** อัป PNG เข้าคลังรูป (โฟลเดอร์ของตัวออกแบบ) → r2 key · ใช้ทั้งหน้า "ตรวจก่อนวาง" และยางลบ */
+export async function uploadPng(blob: Blob, name: string, folder: string): Promise<string> {
+  const fd = new FormData(); fd.append("file", new File([blob], name, { type: "image/png" })); fd.append("folder", folder);
+  const res = await apiFetch("/api/admin/upload", { method: "POST", body: fd });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok || j.error || !j.r2_key) throw new Error(j.error || tr("อัปโหลดไม่สำเร็จ", "Upload failed"));
+  return String(j.r2_key);
+}
+
 const toBlob = (c: HTMLCanvasElement) => new Promise<Blob>((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error("png"))), "image/png"));
 
 export function LayerDropModal({ files, cardW, cardH, room, uploadFolder, at, onPlace, onClose }: {
@@ -141,13 +151,7 @@ export function LayerDropModal({ files, cardW, cardH, room, uploadFolder, at, on
 
   const move = (i: number, d: -1 | 1) => setSheets((ss) => { const n = [...ss]; const j = i + d; if (j < 0 || j >= n.length) return ss; [n[i], n[j]] = [n[j], n[i]]; return n; });
 
-  const upload = async (blob: Blob, name: string): Promise<string> => {
-    const fd = new FormData(); fd.append("file", new File([blob], name, { type: "image/png" })); fd.append("folder", uploadFolder);
-    const res = await apiFetch("/api/admin/upload", { method: "POST", body: fd });
-    const j = await res.json().catch(() => ({}));
-    if (!res.ok || j.error || !j.r2_key) throw new Error(j.error || t("อัปโหลดไม่สำเร็จ", "Upload failed"));
-    return String(j.r2_key);
-  };
+  const upload = (blob: Blob, name: string) => uploadPng(blob, name, uploadFolder);
 
   const place = async () => {
     if (over || busy) return;

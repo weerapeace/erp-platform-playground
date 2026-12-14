@@ -34,7 +34,10 @@ import { useBrandSwatches } from "@/lib/brand-swatches";
 import { layoutToCard, type PsdLayout } from "@/lib/psd-layers";
 import type { AssetRow } from "@/app/api/assets/shared";
 import { listSvgColors, vectorUrl } from "@/lib/svg-recolor";
-import { LayerDropModal, LAYER_DROP_ACCEPT, isLayerImage, type LayerDropResult } from "./layer-drop";
+import { LayerDropModal, LAYER_DROP_ACCEPT, isLayerImage, uploadPng, type LayerDropResult } from "./layer-drop";
+import { PhotoFxPanel } from "@/components/photo-fx-panel";
+import { EraseModal } from "@/components/photo-fx-panel/erase-modal";
+import { lookForCopy, type PhotoLook } from "@/lib/photo-fx";
 import { RecentCardImages } from "./recent-images";
 import { CardElView as ElView, CardPreview, InlineTextEditor, SafeAreaMarks, ScreenMarks, cardFontOptions, useCardFonts, useWidth, type UploadedFont } from "./preview";
 export { CardPreview, CardQuickEdit, InlineTextEditor, cardFontOptions, useCardFonts, type UploadedFont } from "./preview";
@@ -383,6 +386,34 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
       setSel(null);
     }, { label: t("ย้อนกลับ", "Undo") });
   };
+  /** 🎨 แผงแต่งรูป (ของกลาง components/photo-fx-panel) — ต้นฉบับกดค้าง · ทั้งชุด · ยางลบ */
+  const [plainId, setPlainId] = useState<string | null>(null);
+  const [erasing, setErasing] = useState<string | null>(null);
+  const applyLookToAll = (from: CardEl, look: PhotoLook | undefined) => {
+    const d = docRef.current;
+    const targets = d.els.filter((e) => e.kind === from.kind && e.id !== from.id && !e.locked);
+    if (!targets.length) { toast.info(t("ไม่มีชิ้นอื่นแบบเดียวกันบนการ์ด", "No other pieces of the same kind on the card")); return; }
+    const ids = new Set(targets.map((e) => e.id));
+    commit({ ...d, els: d.els.map((e) => (ids.has(e.id) ? { ...e, look: look || e.look?.erase ? { ...lookForCopy(look), ...(e.look?.erase ? { erase: e.look.erase } : {}) } : undefined } : e)) });
+    toast.undo(t(`ใช้การแต่งกับอีก ${targets.length} ชิ้นแล้ว`, `Applied to ${targets.length} more piece${targets.length === 1 ? "" : "s"}`), () => {
+      const prev = new Map(targets.map((e) => [e.id, e.look]));
+      commit({ ...docRef.current, els: docRef.current.els.map((e) => (prev.has(e.id) ? { ...e, look: prev.get(e.id) } : e)) });
+    }, { label: t("ย้อนกลับ", "Undo") });
+  };
+  const resetErase = (e: CardEl) => {
+    const er = e.look?.erase; if (!er) return;
+    const { erase: _x, ...rest } = e.look!; void _x;
+    patchEl(e.id, { src: er.orig, look: Object.keys(rest).length ? rest : undefined });
+    toast.undo(t("คืนรูปต้นฉบับแล้ว", "Original image restored"), () => patchEl(e.id, { src: e.src, look: e.look }), { label: t("ย้อนกลับ", "Undo") });
+  };
+  const erasingEl = erasing ? doc.els.find((e) => e.id === erasing && e.kind === "image") ?? null : null;
+  const saveErase = async (el: CardEl, r: { image: Blob; mask: Blob }) => {
+    const orig = el.look?.erase?.orig ?? el.src!;
+    const [img, mask] = await Promise.all([uploadPng(r.image, "erased.png", uploadFolder), uploadPng(r.mask, "erase-mask.png", uploadFolder)]);
+    patchEl(el.id, { src: `r2:${img}`, look: { ...el.look, erase: { orig, mask: `r2:${mask}` } } });
+    setErasing(null);
+    toast.success(t("ลบแล้ว — กด \"คืนรูปต้นฉบับ\" ได้ทุกเมื่อ", "Erased — press \"Restore original\" anytime"));
+  };
   const pickUpload = (target: "el" | "bg") => {
     if (uploadDisabled) { toast.error(uploadDeniedMessage ?? t("ไม่มีสิทธิ์อัปโหลดไฟล์", "You don't have permission to upload files")); return; }
     uploadTarget.current = target; fileRef.current?.click();
@@ -507,6 +538,18 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
           {selected.vec && <VectorColors vec={selected.vec} recolor={selected.recolor} onChange={(rc, key) => patchEl(selected.id, { recolor: rc }, key)} />}
         </div>
       )}
+      {selected.kind === "image" && (
+        <div className="rounded-lg border border-slate-200 p-2">
+          <PhotoFxPanel value={selected.look} onChange={(look, key) => patchEl(selected.id, { look }, key)}
+            preview={{ src: resolveSrc(selected.src, r2Url), wMm: selected.w, hMm: selected.h }}
+            opacity={selected.opacity} onOpacity={(v, key) => patchEl(selected.id, { opacity: v }, key)}
+            flipX={!!selected.flipX} onFlipX={(v) => patchEl(selected.id, { flipX: v })}
+            onUndo={undo} canUndo={past.current.length > 0}
+            onCompare={(on) => setPlainId(on ? selected.id : null)}
+            onApplyAll={(look) => applyLookToAll(selected, look)} applyAllLabel={t("ใช้การแต่งนี้กับรูปทุกชิ้นบนการ์ด", "Apply these effects to every image on the card")}
+            erase={selected.vec ? undefined : { erased: !!selected.look?.erase, onOpen: () => (uploadDisabled ? toast.error(uploadDeniedMessage ?? t("ไม่มีสิทธิ์อัปโหลดไฟล์", "You don't have permission to upload files")) : setErasing(selected.id)), onReset: () => resetErase(selected) }} />
+        </div>
+      )}
       {selected.kind === "shape" && (
         <div className="space-y-2 text-[12px]">
           {selected.shape !== "line" && <div className="flex items-center gap-2"><span className="w-16 text-slate-500">{t("สีพื้น", "Fill")}</span><ColorInput value={selected.fill || "#ffffff"} onChange={(v) => /^#[0-9a-f]{6}$/i.test(v) && patchEl(selected.id, { fill: v.toLowerCase() }, "fill")} allowText={false} />
@@ -583,7 +626,7 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
         </div>
         <div ref={wrapRef} className={`flex items-center justify-center rounded-xl p-3 transition-colors ${dropOver ? "bg-violet-100 ring-2 ring-violet-400" : "bg-slate-100"}`} style={{ minHeight: Math.min(height, doc.h * k + 24) }} onPointerDown={() => setSel(null)}
           {...drop.zone("card")}>
-          <div ref={stageRef} className="relative shadow-md ring-1 ring-black/10" style={{ width: doc.w * k, height: doc.h * k, background: doc.bg.color, overflow: "visible", touchAction: "none" }}
+          <div ref={stageRef} className="relative shadow-md ring-1 ring-black/10" style={{ width: doc.w * k, height: doc.h * k, background: doc.bg.color, overflow: "visible", touchAction: "none", isolation: "isolate" }}
             onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
             <div className="absolute inset-0 overflow-hidden">
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -591,7 +634,7 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
               {doc.els.map((e) => !e.hidden && editing?.id !== e.id && (
                 <div key={e.id} onPointerDown={(ev) => onElDown(ev, e)} onDoubleClick={() => { if (e.kind === "text" && !e.locked) startEdit(e.id); else setTab("edit"); }}
                   title={e.kind === "text" && !e.locked ? t("ดับเบิลคลิกเพื่อพิมพ์บนการ์ด", "Double-click to type on the card") : undefined} style={{ cursor: e.locked ? "default" : "move" }}>
-                  <ElView e={e} k={k} sample={sampleView(e, sample)} />
+                  <ElView e={e} k={k} sample={sampleView(e, sample)} plainLook={plainId === e.id} />
                 </div>
               ))}
             </div>
@@ -682,6 +725,10 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
       }} />
       {layerDrop && <LayerDropModal files={layerDrop.files} at={layerDrop.at} cardW={doc.w} cardH={doc.h} room={Math.max(0, CARD_MAX_ELS - doc.els.length)} uploadFolder={uploadFolder}
         onPlace={placeDropped} onClose={() => setLayerDrop(null)} />}
+      {erasingEl && (() => {
+        const url = resolveSrc(erasingEl.look?.erase?.orig ?? erasingEl.src, r2Url);
+        return url ? <EraseModal imageUrl={url} maskUrl={resolveSrc(erasingEl.look?.erase?.mask, r2Url)} onSave={(r) => saveErase(erasingEl, r)} onClose={() => setErasing(null)} /> : null;
+      })()}
       <AssetPicker open={picker !== null} onClose={() => setPicker(null)} typeFilter="image" title={picker === "bg" ? t("เลือกรูปพื้นการ์ด", "Choose card background image") : t("เลือกรูปใส่การ์ด", "Choose image for the card")}
         onSelect={(assets) => { setPicker(null); for (const a of assets.slice(0, 5)) if (a.r2_key) void placeImage(a.r2_key, picker === "bg" ? null : a.vector_key); }}
         onPlaceLayout={picker === "el" ? (assets, layout) => { setPicker(null); placeLayout(assets, layout); } : undefined} />

@@ -12,6 +12,7 @@
  */
 import { sheetGrid, type GiftCardConfig } from "@/lib/website-gift-cards";
 import { VECTOR_KEY_RE, cleanColorMap, vectorUrl } from "@/lib/svg-recolor";
+import { cleanPhotoLook, fxDefsSvg, fxUid, renderFx, resolveLook, type PhotoLook } from "@/lib/photo-fx";
 
 // ─── ชนิด ───
 
@@ -73,6 +74,8 @@ export interface CardEl {
   strokeW?: number;
   /** มุมมน (มม.) สี่เหลี่ยมเท่านั้น */
   radius?: number;
+  /** 🎨 แต่งรูป/ข้อความแบบไม่ทำลายต้นฉบับ (ของกลาง lib/photo-fx · แผง components/photo-fx-panel) */
+  look?: PhotoLook;
 }
 
 export type CardBg = { color: string; image: string | null; fit: "cover" | "contain" };
@@ -348,6 +351,8 @@ export function cleanEl(raw: unknown, doc: { w: number; h: number }): CardEl | n
   };
   if (r.locked === true) base.locked = true;
   if (r.hidden === true) base.hidden = true;
+  const look = cleanPhotoLook(r.look, okSrc);
+  if (look) base.look = look;
   if (kind === "text") {
     base.text = typeof r.text === "string" ? r.text.slice(0, CARD_TEXT_MAX) : "";
     base.role = r.role === "message" || r.role === "to" || r.role === "from" ? r.role : null;
@@ -672,7 +677,7 @@ const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
 /** กรอบชิ้น (หน่วยตามที่ส่ง เช่น mm หรือ px) — ตัวออกแบบใช้สูตรเดียวกัน */
 export function elBox(e: CardEl, k = 1): { left: number; top: number; width: number; height: number; transform: string } {
-  const t = [e.rot ? `rotate(${e.rot}deg)` : "", e.flipX ? "scaleX(-1)" : ""].filter(Boolean).join(" ");
+  const t = [e.rot ? `rotate(${e.rot}deg)` : "", e.flipX ? "scaleX(-1)" : "", e.look?.adj?.flipY ? "scaleY(-1)" : ""].filter(Boolean).join(" ");
   return { left: r3(e.x * k), top: r3(e.y * k), width: r3(e.w * k), height: r3(e.h * k), transform: t || "none" };
 }
 /** สไตล์ข้อความ (font-size หน่วยเดียวกับ k: มม. × k) */
@@ -721,10 +726,13 @@ export function cardHtml(doc: CardDoc, opts: { r2ToUrl: (key: string) => string 
   const bgUrl = resolveSrc(doc.bg.image, opts.r2ToUrl);
   const parts: string[] = [];
   if (bgUrl) parts.push(`<img src="${esc(bgUrl)}" alt="" style="position:absolute;left:0;top:0;width:100%;height:100%;object-fit:${doc.bg.fit}"/>`);
+  const cssPxPerMm = opts.pxPerMm ?? 96 / 25.4;   // หน่วย px ของ CSS ต่อ มม. (เอฟเฟกต์แต่งรูปคิดเป็น px)
   for (const e of doc.els) {
     if (e.hidden) continue;
     const b = elBox(e, k);
-    const box = cssStr({ position: "absolute", left: b.left, top: b.top, width: b.width, height: b.height, transform: b.transform, opacity: e.opacity } as Record<string, string | number>, unit);
+    const fx = e.look ? renderFx(resolveLook(e.look), fxUid(e.id, cssPxPerMm), cssPxPerMm) : null;
+    if (fx?.defs) parts.push(fxDefsSvg(fx.defs));
+    const box = cssStr({ position: "absolute", left: b.left, top: b.top, width: b.width, height: b.height, transform: b.transform, opacity: e.opacity, ...(fx?.filter ? { filter: fx.filter } : {}), ...(fx?.blend ? { mixBlendMode: fx.blend } : {}) } as Record<string, string | number>, unit);
     if (e.kind === "text" && e.style) {
       const t = textCss(e.style, k);
       const inner = cssStr({ display: "flex", flexDirection: "column", width: "100%", height: "100%", whiteSpace: "pre-wrap", overflowWrap: "anywhere", ...t } as Record<string, string | number>, unit);
@@ -742,7 +750,7 @@ export function cardHtml(doc: CardDoc, opts: { r2ToUrl: (key: string) => string 
       }
     }
   }
-  return `<div class="gcd" style="position:relative;overflow:hidden;width:${r3(doc.w * k)}${unit};height:${r3(doc.h * k)}${unit};background:${doc.bg.color};-webkit-print-color-adjust:exact;print-color-adjust:exact">${parts.join("")}</div>`;
+  return `<div class="gcd" style="position:relative;overflow:hidden;isolation:isolate;width:${r3(doc.w * k)}${unit};height:${r3(doc.h * k)}${unit};background:${doc.bg.color};-webkit-print-color-adjust:exact;print-color-adjust:exact">${parts.join("")}</div>`;
 }
 
 /** @font-face ของฟอนต์ที่อัปโหลด (ลิงก์ไฟล์ = /api/order-gift-cards/fonts/<id>) */

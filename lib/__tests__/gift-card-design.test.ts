@@ -304,3 +304,26 @@ describe("fitImageBox — รูปไม่ทะลุการ์ด (บั�
     expect(fitImageBox({ w: 148, h: 105 }, 1)).toEqual({ w: 36.8, h: 36.8 });
   });
 });
+
+describe("แผงแต่งรูป — เก็บค่า + พิมพ์ตรงกับจอ (14 ธ.ค. 69)", () => {
+  const withLook = (look: unknown) => cleanDoc({ w: 105, h: 148, els: [{ id: "a", kind: "image", x: 10, y: 10, w: 40, h: 40, src: "r2:x/a.png", look }] });
+  it("เก็บชุดสำเร็จรูป + ค่าปรับเอง · ทิ้งค่าแปลก", () => {
+    const d = withLook({ preset: "gold", amt: 60, adj: { bright: 20, blend: "bogus" }, junk: 1 });
+    expect(d.els[0].look).toEqual({ preset: "gold", amt: 60, adj: { bright: 20 } });
+  });
+  it("ยางลบ: ต้นฉบับ/หน้ากากต้องเป็นรูปในคลังเท่านั้น", () => {
+    expect(withLook({ erase: { orig: "r2:x/o.png", mask: "r2:x/m.png" } }).els[0].look?.erase).toEqual({ orig: "r2:x/o.png", mask: "r2:x/m.png" });
+    expect(withLook({ erase: { orig: "javascript:alert(1)", mask: "r2:x/m.png" } }).els[0].look).toBeUndefined();
+  });
+  it("ใบพิมพ์มี filter + ตัวกรอง SVG + กันผสมสีทะลุการ์ด", () => {
+    const html = cardHtml(withLook({ adj: { stroke: { color: "#ffffff", size: 1 }, blend: "multiply", flipY: true } }), { r2ToUrl: r2 });
+    expect(html).toContain("url(#pfx_a_");
+    expect(html).toContain("feMorphology");
+    expect(html).toContain("mix-blend-mode:multiply");
+    expect(html).toContain("scaleY(-1)");
+    expect(html).toContain("isolation:isolate");
+  });
+  it("ไม่แต่ง = ใบพิมพ์เหมือนเดิม (ไม่มี filter)", () => {
+    expect(cardHtml(withLook(undefined), { r2ToUrl: r2 })).not.toContain("filter:");
+  });
+});
