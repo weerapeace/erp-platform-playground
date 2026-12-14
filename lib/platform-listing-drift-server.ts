@@ -19,7 +19,6 @@ import {
 } from "@/lib/platform-listing-drift";
 import { isLookAlike, type LookHash } from "@/lib/image-hash";
 
-import { r2GetObject } from "@/lib/r2";
 import { auditDiff, writeAudit } from "@/lib/audit";
 import { findBannedWords, replaceBannedWords } from "@/lib/banned-words";
 import { loadBannedWords } from "@/lib/banned-words-server";
@@ -966,7 +965,8 @@ export async function driftImageLooks(admin: Admin, listingId: string, userId: s
     const key = ref.startsWith("r2:") ? ref.slice(3) : null;
     if (key && known.has(key)) return known.get(key)!;
     try {
-      if (key) { const obj = await r2GetObject(key); if (!obj) return null; return (await analyzeImageBuffer(new Uint8Array(await new Response(obj.body).arrayBuffer())))?.look ?? null; }
+      // รูปย่อจากตัวเสิร์ฟรูป (ไม่โหลดต้นฉบับเต็มจาก R2 — ไฟล์ใหญ่ ช้า)
+      if (key) { const b = await timed(`${publicImageUrl(key)}&w=400`); return b ? (await analyzeImageBuffer(b))?.look ?? null : null; }
       if (/^https:\/\//.test(ref)) { const b = await timed(ref); return b ? (await analyzeImageBuffer(b))?.look ?? null : null; }
     } catch { /* เทียบไม่ได้ */ }
     return null;
