@@ -21,7 +21,11 @@ import { r2ImageUrl } from "@/lib/r2-image";
 import { plainChannelText } from "@/lib/msg-icons";
 import { DEFAULT_CARD, buildCardMessage, cardColor, type CardField, type CardMessage } from "@/lib/discord-card";
 import { discordIconTexts, moveTitleIcons } from "@/lib/discord-emoji-server";
-import { mentionsIn } from "@/lib/msg-format";
+import { mentionsIn, toEmailHtml } from "@/lib/msg-format";
+import { emailLayout } from "@/lib/email-layout";
+import { lineCard } from "@/lib/line-flex-msg";
+import { iconEmoji } from "@/lib/msg-icons";
+import { NOTIF_TONES } from "@/lib/notif-style";
 import { DEFAULT_APP, type NotifStyle, type NotifTone } from "@/lib/notif-style";
 import {
   EV_DOCS, EV_CHANNELS, EV_TONES, channelOfAct, defaultBody, defaultTitle, docNo, evCondsPass, evContext, evMatch, fillTemplate, watchPairs,
@@ -295,7 +299,14 @@ export async function deliver(admin: Admin, rule: FlowRule, raw: { title: string
       const text = lineText(`${msg.title}\n${msg.bodies.line ?? ""}`.slice(0, 4900));
       // รอบ 3: รูปแนบท้ายข้อความ (ส่งครั้งเดียวกัน = ไม่กินโควตาเพิ่ม · LINE ส่งได้ 5 ชิ้นต่อครั้ง)
       const lineImgs = imgsFor("line").slice(0, 4).map((k) => imgUrl(k, 800, true)).filter((x): x is string => !!x).map((u) => ({ type: "image" as const, originalContentUrl: u, previewImageUrl: u }));
-      const messages = [text, ...lineImgs];
+      // รอบ 5: การ์ด LINE (1 ข้อความ = โควตาเท่าเดิม) · altText = ข้อความสั้นที่ขึ้นในแจ้งเตือนมือถือ
+      const tone = rule.app?.tone ?? ((rule.tv?.tone ?? "info") as NotifTone);
+      const messages = rule.lineCard ? [lineCard({
+        title: msg.title, body: raw.bodies.line ?? "", alt: `${msg.title} · ${(msg.bodies.line ?? "").split("\n")[0]}`, color: NOTIF_TONES[tone].color,
+        link: msg.link, copy: raw.no || null, images: imgsFor("line").map((k) => imgUrl(k, 800, true)).filter((x): x is string => !!x),
+        imgMode: raw.img?.mode === "big" || raw.img?.mode === "gallery" ? raw.img.mode : "thumb", round: raw.img?.round !== false,
+        t: { open: "เปิดเอกสาร", copy: "คัดลอก" }, icon: iconEmoji,
+      })] : [text, ...lineImgs];
       let n = 0;
       const group = rule.to.line ? cfg.groups?.[rule.to.line] : undefined;
       if (group) { const r = await linePush(cfg, { to: group, slot: rule.to.line, messages }); if (r?.ok) n++; }
@@ -307,7 +318,8 @@ export async function deliver(admin: Admin, rule: FlowRule, raw: { title: string
     const to = [...new Set([...rule.to.emails, ...ppl.map((p) => p.email ?? "").filter(Boolean)].map((e) => e.toLowerCase()))].slice(0, 20);
     let n = 0;
     const body = msg.bodies.email ?? "";
-    const html = `<p><b>${esc(msg.title)}</b></p>${emailImgs("top")}<p>${esc(body).replace(/\n/g, "<br>")}</p>${emailImgs("bottom")}`;
+    // รอบ 5: หน้าตาอีเมลกลาง (lib/email-layout) + ข้อความแต่งได้ (toEmailHtml · escape ทุกตัว)
+    const html = emailLayout({ lang: "th", shopName: "ERP", title: msg.title, lines: [], html: `${emailImgs("top")}${toEmailHtml(raw.bodies.email ?? "", iconEmoji)}${emailImgs("bottom")}`, ...(/^https:\/\//.test(msg.link) ? { button: { text: "เปิดเอกสาร", href: msg.link } } : {}) });
     for (const e of to) { const r = await sendEmail({ to: e, subject: msg.title, html, text: `${msg.title}\n${body}` }).catch(() => null); if (r?.ok) n++; }
     sent.email = n;
   }
@@ -513,7 +525,7 @@ export async function testRule(admin: Admin, rule: FlowRule, userId: string): Pr
   if (error && /style/.test(error.message ?? "")) ({ error } = await admin.from("erp_notifications").insert(testRow));
   if (!error) sent.push("ในระบบ");
   if (chs.has("email")) {
-    if (me.email && emailConfigured()) { const et = plainChannelText(title), eb = plainChannelText(m.bodies.email ?? ""); const r = await sendEmail({ to: me.email, subject: et, html: `<p><b>${esc(et)}</b></p><p>${esc(eb).replace(/\n/g, "<br>")}</p>`, text: `${et}\n${eb}` }).catch(() => null); (r?.ok ? sent : skipped).push(r?.ok ? `อีเมล ${me.email}` : "อีเมล (ส่งไม่สำเร็จ)"); }
+    if (me.email && emailConfigured()) { const et = plainChannelText(title), eb = plainChannelText(m.bodies.email ?? ""); const r = await sendEmail({ to: me.email, subject: et, html: emailLayout({ lang: "th", shopName: "ERP", title: et, lines: [], html: toEmailHtml(m.bodies.email ?? "", iconEmoji), ...(/^https:\/\//.test(m.link) ? { button: { text: "เปิดเอกสาร", href: m.link } } : {}) }), text: `${et}\n${eb}` }).catch(() => null); (r?.ok ? sent : skipped).push(r?.ok ? `อีเมล ${me.email}` : "อีเมล (ส่งไม่สำเร็จ)"); }
     else skipped.push("อีเมล (ไม่มีอีเมล/ยังไม่ได้ตั้งระบบอีเมล)");
   }
   if (chs.has("discord")) {

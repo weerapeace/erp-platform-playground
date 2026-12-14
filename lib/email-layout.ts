@@ -11,6 +11,8 @@ export interface EmailLayoutInput {
   title: string;
   /** ย่อหน้า (ข้อความล้วน — ขึ้นบรรทัดใหม่ได้) */
   lines: string[];
+  /** HTML ที่ escape แล้ว (เช่น lib/msg-format toEmailHtml) — วางต่อจากย่อหน้า · ห้ามใส่ข้อความดิบจากผู้ใช้ */
+  html?: string;
   /** ตารางสองคอลัมน์ (รายการสินค้า / ยอดเงิน) · แถวตัวหนา = ยอดรวม */
   table?: { left: string; right: string; bold?: boolean }[];
   button?: { text: string; href: string };
@@ -38,6 +40,7 @@ export function emailLayout(m: EmailLayoutInput): string {
 <tr><td style="font-size:14px;color:#6b7280;letter-spacing:.08em">${escHtml(m.shopName)}</td></tr>
 <tr><td style="padding-top:8px;font-size:22px;font-weight:700">${escHtml(m.title)}</td></tr>
 ${m.lines.map((l) => p(l)).join("")}
+${m.html ? `<tr><td style="padding-top:14px;font-size:15px;line-height:1.6">${m.html}</td></tr>` : ""}
 ${table}
 ${button}
 ${m.foot ? p(m.foot, "padding-top:24px;font-size:12px;color:#9ca3af;line-height:1.5") : ""}

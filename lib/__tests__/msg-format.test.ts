@@ -51,7 +51,9 @@ describe("msg-format", () => {
     expect(channelCan("discord", "bold")).toBe(true);
     expect(capNote("discord", "bold", t)).toBeNull();
     expect(capNote("discord", "color", t)).toContain("Discord");
-    expect(capNote("line", "bold", t)).toContain("LINE");
+    expect(capNote("line", "bold", t)).toBeNull();
+    expect(capNote("line", "code", t)).toContain("LINE");
+    expect(capNote("email", "special", t)).toContain("อีเมล");
   });
 
   it("รอบ 2: ซ่อน · กรอบอ้างอิง · เวลา · แท็กคน", () => {

@@ -189,6 +189,41 @@ export function toDiscordText(text: string, mention: MentionFn = plainMention): 
   }).join("\n");
 }
 
+// ── อีเมล (รอบ 5): HTML สไตล์ในบรรทัด (อีเมลส่วนใหญ่ไม่รับ <style>) ──
+const escH = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+function emailNodes(nodes: MsgNode[], icon: (k: string) => string): string {
+  return nodes.map((n) => {
+    if (n.k === "text") return escH(n.v);
+    if (n.k === "icon") return escH(icon(n.key));
+    if (n.k === "time") return escH(timeText(n.unix, n.style));
+    if (n.k === "mention") return `<b>@${escH(n.name)}</b>`;
+    const inner = emailNodes(n.c, icon);
+    switch (n.k) {
+      case "b": return `<b>${inner}</b>`;
+      case "it": return `<i>${inner}</i>`;
+      case "u": return `<u>${inner}</u>`;
+      case "s": return `<s>${inner}</s>`;
+      case "code": return `<code style="font-family:Consolas,monospace;background:#f1f5f9;border-radius:4px;padding:1px 5px">${inner}</code>`;
+      case "c": return `<span style="color:${n.a}">${inner}</span>`;
+      case "h": return `<span style="background:${n.a};border-radius:3px;padding:0 2px">${inner}</span>`;
+      case "z": return `<span style="font-size:${n.a}px">${inner}</span>`;
+      case "l": return `<span style="font-weight:300">${inner}</span>`;
+      // ไล่สี: อีเมลส่วนใหญ่ตัดสีพื้นแบบตัวอักษร → ใช้สีต้นทาง (อ่านได้เสมอ)
+      case "g": return `<span style="color:${(n.a ?? "").split("-")[0]}">${inner}</span>`;
+      case "sh": return `<span style="text-shadow:${SHADOW_CSS}">${inner}</span>`;
+      default: return inner; // ซ่อนข้อความ = อีเมลซ่อนไม่ได้ → ขึ้นให้เห็น
+    }
+  }).join("");
+}
+/** ข้อความแบบที่เก็บ → HTML อีเมล (ปลอดภัย: ตัวอักษรถูก escape ทุกตัว) · icon = ไอคอน→อีโมจิ */
+export function toEmailHtml(text: string, icon: (key: string) => string = () => ""): string {
+  return parseMsg(text).map((l) => {
+    if (l.kind === "divider") return '<hr style="border:0;border-top:1px solid #e5e7eb;margin:10px 0">';
+    const html = emailNodes(l.nodes, icon) || "&nbsp;";
+    return l.quote ? `<div style="border-left:4px solid #cbd5e1;padding-left:10px;color:#475569">${html}</div>` : `<div>${html}</div>`;
+  }).join("");
+}
+
 /** คนที่ถูกแท็กในข้อความ (ตัวส่ง Discord ใช้หาบัญชีที่ผูกไว้) */
 export const mentionsIn = (text: string): string[] => [...new Set([...text.matchAll(/\{@u:([0-9a-f-]{36})\|/g)].map((m) => m[1]))];
 
@@ -200,8 +235,8 @@ export type MsgCap = true | "partial";
 export const CHANNEL_CAPS: Record<MsgChannelKey, Partial<Record<MsgFeature, MsgCap>>> = {
   discord: { bold: true, italic: true, underline: true, strike: true, code: true, size: "partial", spoiler: true, quote: true, time: true, mention: true },
   app: { bold: true, italic: true, underline: true, strike: true, code: true, size: true, color: true, highlight: true, light: true, font: true, special: true, spoiler: true, quote: true, time: true, mention: true },   // รอบ 4: กระดิ่งแบบใหม่วาดเต็มที่ (components/notification-bell/styled)
-  line: {},
-  email: {},
+  line: { bold: true, italic: true, underline: true, strike: true, color: true, size: "partial" },   // รอบ 5: เฉพาะตอนส่งเป็นการ์ด (Flex)
+  email: { bold: true, italic: true, underline: true, strike: true, code: true, size: true, color: true, highlight: true, light: true, quote: true, special: "partial" },   // รอบ 5
   tv: { bold: true, italic: true, underline: true, strike: true, code: true, color: true, highlight: true, light: true, font: true, special: true, spoiler: true, quote: true, time: true, mention: true },    // รอบ 4: ป๊อปทีวีวาดเต็มที่
 };
 export const channelCan = (ch: MsgChannelKey, f: MsgFeature): MsgCap | false => CHANNEL_CAPS[ch]?.[f] ?? false;
@@ -216,11 +251,15 @@ export function capNote(ch: MsgChannelKey, f: MsgFeature, t: (th: string, en: st
     if (f === "light") return t("Discord ไม่มีตัวบาง — ขึ้นเป็นตัวปกติ", "Discord has no light weight — shows as normal");
     if (f === "font") return t("Discord ใช้ฟอนต์ของแอปเอง เปลี่ยนไม่ได้", "Discord uses its own font");
   }
+  if (ch === "line" && f === "size") return t("LINE การ์ด: ขนาดจะปัดเป็นขนาดที่ LINE มี (เล็ก–ใหญ่มาก)", "LINE card: sizes round to LINE's steps");
+  if (ch === "email" && f === "special") return t("อีเมล: ไล่สีจะเป็นสีเดียว (อีเมลส่วนใหญ่ไม่รองรับ) · เงาได้บางเจ้า", "Email: gradients become one colour · shadow works in some apps");
   if (ch === "tv" && f === "size") return t("ทีวีใช้ขนาดตัวอักษรของจอเอง (ตัวใหญ่ให้อ่านไกล ๆ ได้)", "The TV uses its own large text size");
   if (f === "spoiler") return t("ช่องทางนี้ซ่อนข้อความไม่ได้ — ข้อความจะขึ้นให้เห็นเลย", "This channel cannot hide text — it shows openly");
   if (f === "time") return t("ช่องทางนี้นับเวลาเองไม่ได้ — ขึ้นเป็นเวลาตอนส่ง เช่น “อีก 2 วัน”", "This channel cannot count live — shows the time at sending, e.g. “in 2 d”");
   if (f === "mention") return t("ช่องทางนี้แท็กคนไม่ได้ — ขึ้นเป็น @ชื่อ", "This channel cannot tag people — shows @name");
   if (f === "quote") return t("ช่องทางนี้ไม่มีกรอบอ้างอิง — ขึ้นเป็นเส้น │ หน้าบรรทัด", "No quote box here — shows a │ line instead");
+  if (ch === "line") return t("LINE (การ์ด) ทำแบบนี้ไม่ได้ — ขึ้นเป็นตัวปกติ · ถ้าส่งเป็นข้อความธรรมดา การแต่งทั้งหมดจะถูกตัด", "LINE (card) cannot do this — shows plain · as a plain message all styling is dropped");
+  if (ch === "email") return t("อีเมลทำแบบนี้ไม่ได้ — ขึ้นเป็นข้อความธรรมดา", "Email cannot do this — shows plain");
   const name = { app: t("ในระบบ", "In-app"), line: "LINE", email: t("อีเมล", "Email"), tv: t("ทีวี", "TV"), discord: "Discord" }[ch];
   return t(`${name} ตอนนี้ยังส่งเป็นข้อความธรรมดา — เก็บการแต่งไว้ จะแสดงเมื่อช่องทางนี้แต่งได้`, `${name} still sends plain text — the styling is kept and shows once this channel supports it`);
 }

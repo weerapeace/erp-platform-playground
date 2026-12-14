@@ -11,6 +11,9 @@ import { IconField } from "@/components/icon/icon-field";
 import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import { StyledNotifCard, notifBeep } from "@/components/notification-bell/styled";
+import { r2ImageUrl } from "@/lib/r2-image";
+import { CHANNEL_CAPS } from "@/lib/msg-format";
+import { IconText } from "@/components/discord-card-editor/icon-text-view";
 import { DEFAULT_APP, NOTIF_ANIMS, NOTIF_BUTTONS, NOTIF_TONES, type EvAppSpec, type NotifAnim, type NotifButton, type NotifStyle, type NotifTone } from "@/lib/notif-style";
 import type { Notification } from "@/app/api/notifications/route";
 
@@ -50,6 +53,32 @@ export function AlertAppPreview({ title, text, font, look, imgs, imgMode, round,
     <div className="space-y-1">
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white" key={k}><StyledNotifCard n={n} s={s} onOpen={() => undefined} onAck={() => undefined} /></div>
       <button type="button" onClick={() => { setK((x) => x + 1); if (v.sound) notifBeep(v.tone); }} className="text-[11.5px] text-slate-500 hover:underline inline-flex items-center gap-1"><Icon value="i:refresh" size={12} />{t("เล่นแอนิเมชัน/เสียงอีกครั้ง", "Replay animation/sound")}</button>
+    </div>
+  );
+}
+
+/** ตัวอย่างการ์ด LINE (รอบ 5 · หน้าตาใกล้ของจริง: หัวสีตามโทน · ข้อความแต่งเท่าที่ LINE ทำได้ · รูป · ปุ่ม) — ของจริงสร้างที่ lib/line-flex-msg */
+export function LineCardPreview({ title, text, tone, no, imgs, imgMode, round }: { title: string; text: string; tone: NotifTone; no?: string; imgs?: string[]; imgMode?: NotifStyle["imgMode"]; round?: boolean }) {
+  const t = useT();
+  const c = NOTIF_TONES[tone].color;
+  const list = imgs ?? [];
+  const mode = imgMode ?? "thumb";
+  const rc = round === false ? "" : "rounded-lg";
+  // eslint-disable-next-line @next/next/no-img-element
+  const img = (k: string, w: number, cls: string) => <img key={k} src={r2ImageUrl(k, w) ?? ""} alt="" className={`object-cover ${cls}`} />;
+  return (
+    <div className="mx-auto w-full max-w-[300px] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <div className="px-3 py-2.5 text-[13px] font-bold text-white" style={{ background: c }}>{title}</div>
+      {mode !== "thumb" && list[0] && img(list[0], 600, "aspect-[20/13] w-full")}
+      <div className="flex gap-2 p-3">
+        <IconText text={text} caps={CHANNEL_CAPS.line} className="min-w-0 flex-1 text-[12.5px] text-slate-700" />
+        {mode === "thumb" && list[0] && img(list[0], 160, `h-[72px] w-[72px] shrink-0 ${rc}`)}
+      </div>
+      {mode === "gallery" && list.length > 1 && <div className="flex gap-1 px-3 pb-2">{list.slice(1).map((k) => img(k, 200, "aspect-square min-w-0 flex-1"))}</div>}
+      <div className="flex gap-2 px-3 pb-3">
+        <span className="flex-1 rounded-md py-1.5 text-center text-[12px] font-medium text-white" style={{ background: c }}>{t("เปิดเอกสาร", "Open")}</span>
+        {no && <span className="flex-1 truncate rounded-md bg-slate-100 py-1.5 text-center text-[12px] text-slate-700">{t("คัดลอก", "Copy")} {no}</span>}
+      </div>
     </div>
   );
 }
