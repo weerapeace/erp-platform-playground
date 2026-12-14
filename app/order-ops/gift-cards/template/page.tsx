@@ -17,6 +17,7 @@ import { AccessDenied, useAuth, usePermission } from "@/components/auth";
 import { ErrorState, LoadingState } from "@/components/state-views";
 import { SaveBar } from "@/components/save-bar";
 import { BrandSelect, type BrandSelectOption } from "@/components/brand-select";
+import { SearchableSelect } from "@/components/searchable-select";
 import { useToast } from "@/components/toast";
 import { askConfirm } from "@/components/modal/ask-dialog";
 import { Icon } from "@/components/icon";
@@ -140,10 +141,12 @@ function Body() {
         <label className="min-w-[200px] flex-1 text-[12px] text-slate-500">{t("ชื่อแม่แบบ", "Template name")}
           <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder={t("เช่น วันเกิด Louis Montini", "e.g. Birthday Louis Montini")} className="mt-0.5 h-9 w-full rounded-lg border border-slate-200 px-2 text-sm text-slate-800" />
         </label>
-        <label className="min-w-[160px] text-[12px] text-slate-500">{t("กลุ่ม", "Group")}
-          <input value={group} onChange={(e) => setGroup(e.target.value)} list="gc-groups" maxLength={60} placeholder={t("เช่น การ์ดวันเกิด", "e.g. Birthday cards")} className="mt-0.5 h-9 w-full rounded-lg border border-slate-200 px-2 text-sm text-slate-800" />
-          <datalist id="gc-groups">{groups.map((g) => <option key={g} value={g} />)}</datalist>
-        </label>
+        <div className="min-w-[180px] text-[12px] text-slate-500">{t("กลุ่ม", "Group")}
+          {/* ดรอปดาวน์กลาง (เจ้าของสั่ง 2026-12-14): เห็นกลุ่มที่มีทั้งหมด · พิมพ์ชื่อใหม่ → "ใช้กลุ่มนี้" = สร้างกลุ่มใหม่ · ช่องเดิมเป็น datalist ที่โชว์แค่กลุ่มที่ตรงกับคำที่พิมพ์อยู่ */}
+          <SearchableSelect value={group} onChange={setGroup} onCreate={(q) => setGroup(q.trim().slice(0, 60))} createLabel={t("ใช้กลุ่มใหม่นี้", "Use this new group")}
+            options={[{ value: "", label: t("— ไม่มีกลุ่ม —", "— No group —") }, ...Array.from(new Set([...groups, group].filter(Boolean))).map((g) => ({ value: g, label: g }))]}
+            placeholder={t("เลือก หรือพิมพ์กลุ่มใหม่", "Pick or type a new group")} className="mt-0.5 w-full" />
+        </div>
         <label className="min-w-[180px] text-[12px] text-slate-500">{t("แบรนด์", "Brand")}
           <BrandSelect brands={brands} value={brandId} onChange={setBrandId} emptyLabel={t("ทุกแบรนด์", "All brands")} className="mt-0.5 h-9 w-full" />
         </label>
