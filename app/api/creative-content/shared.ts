@@ -40,7 +40,7 @@ export function validateContentFields(body: Record<string, unknown>): string | n
     return "สถานะแผนไม่ถูกต้อง";
   if (body.plan_reason != null && (typeof body.plan_reason !== "string" || body.plan_reason.length > 1000))
     return "เหตุผลของแผนยาวเกินไป";
-  if (body.due_date != null && body.due_date !== "" && !/^d{4}-d{2}-d{2}$/.test(String(body.due_date)))
+  if (body.due_date != null && body.due_date !== "" && !/^\d{4}-\d{2}-\d{2}$/.test(String(body.due_date)))
     return "วันส่งงานไม่ถูกต้อง";
   return null;
 }
