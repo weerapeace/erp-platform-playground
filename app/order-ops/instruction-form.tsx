@@ -29,6 +29,7 @@ import { PlatformIcon } from "@/components/platform-icon";
 import { Drawer, DrawerSection, ERPModal } from "@/components/modal";
 import dynamic from "next/dynamic";
 import { HoverImage } from "@/components/hover-image";
+import { CopyButton } from "@/components/copy-button";
 import { LoadingState } from "@/components/state-views";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { classifyNote } from "@/lib/gift-card-design";
@@ -122,7 +123,7 @@ function EngraveLookBar({ look, onView, onSetup }: { look: EngraveLook | null | 
 }
 
 /** ลิ้นชัก: กว้างพอ (>= 700px) = 2 คอลัมน์เลื่อนแยกกัน · แคบ/มือถือ = คอลัมน์เดียว (แถบบนติดหัว) — วัดจากความกว้างลิ้นชักจริง (ลากขยายได้) */
-function DrawerColumns({ top, left, right }: { top: ReactNode; left: ReactNode; right: ReactNode }) {
+function DrawerColumns({ top, left, right, tail }: { top: ReactNode; left: ReactNode; right: ReactNode; /** ท้ายคอลัมน์ซ้าย (จอกว้าง) · จอแคบ/มือถือ = ไปท้ายสุดใต้ "งานของเรา" ไม่คั่นกลาง */ tail?: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [wide, setWide] = useState(false);
   useEffect(() => {
@@ -138,14 +139,14 @@ function DrawerColumns({ top, left, right }: { top: ReactNode; left: ReactNode; 
         <>
           {top}
           <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
-            <div data-col="shop" className="min-h-0 space-y-3 overflow-y-auto border-r border-slate-100 bg-slate-50/60 px-4 py-4 [scrollbar-gutter:stable]">{left}</div>
+            <div data-col="shop" className="min-h-0 space-y-3 overflow-y-auto border-r border-slate-100 bg-slate-50/60 px-4 py-4 [scrollbar-gutter:stable]">{left}{tail}</div>
             <div data-col="work" className="min-h-0 overflow-y-auto px-4 py-4 [scrollbar-gutter:stable]">{right}</div>
           </div>
         </>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto">
           <div className="sticky top-0 z-10">{top}</div>
-          <div className="space-y-4 px-3 py-3 sm:px-5">{left}{right}</div>
+          <div className="space-y-4 px-3 py-3 sm:px-5">{left}{right}{tail}</div>
         </div>
       )}
     </div>
@@ -296,7 +297,7 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
       order_no: row?.order_no ?? pf.order_no ?? "", platform: row?.platform ?? pf.platform ?? "", customer_name: row?.customer_name ?? pf.customer_name ?? "", sku: row?.sku ?? pf.sku ?? "",
       commands: row?.commands ?? pf.commands ?? [], engrave: row?.engrave ?? pf.engrave ?? false, engrave_text: row?.engrave_text ?? pf.engrave_text ?? "",
       engrave_type: row?.engrave_type ?? pf.engrave_type ?? "พิมพ์จม", engrave_position: row?.engrave_position ?? pf.engrave_position ?? "มุมขวา", engrave_font: row?.engrave_font ?? pf.engrave_font ?? "",
-      note: row?.note ?? pf.note ?? "", status: row?.status ?? "todo", platform_order_id: row?.platform_order_id ?? pf.platform_order_id ?? null as string | null,
+      note: row?.note ?? (drawer && /^ลูกค้าเขียน:/.test(pf.note ?? "") ? "" : pf.note) ?? "", status: row?.status ?? "todo", platform_order_id: row?.platform_order_id ?? pf.platform_order_id ?? null as string | null,
       command_details: (row?.command_details ?? pf.command_details ?? {}) as Record<string, CommandDetail>,
       via_chat: row?.via_chat ?? pf.via_chat ?? false, chat_note: row?.chat_note ?? pf.chat_note ?? "",
     };
@@ -318,6 +319,8 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
   /** คำสั่งที่ระบบเพิ่มให้จากหมายเหตุลูกค้า (เอาออกได้) */
   const [auto, setAuto] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
+  /** ลิ้นชัก: กล่อง "กฎที่ระบบอ่านได้" พับไว้ก่อน (เจ้าของเลือก 2026-12-14) */
+  const [rulesOpen, setRulesOpen] = useState(false);
   const [history, setHistory] = useState<{ id: string; action: string; metadata: Record<string, unknown> | null; created_at: string }[]>([]);
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((p) => ({ ...p, [k]: v }));
   const font = f.engrave_font || fonts[0];
@@ -353,7 +356,7 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
       return {
         ...p, platform_order_id: o.id,
         platform: p.platform || o.platform || "", customer_name: p.customer_name || o.customer_name || "",
-        sku, note: p.note || (o.note ? `ลูกค้าเขียน: ${o.note}` : ""),
+        sku, note: p.note || (o.note && !drawer ? `ลูกค้าเขียน: ${o.note}` : ""),
         ...(d ? { engrave: true, engrave_type: d.type ?? p.engrave_type, engrave_position: d.position ?? p.engrave_position } : {}),
       };
     });
@@ -710,7 +713,20 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
       </div>
     </div>
   );
-  const buyerNoteBox = buyerNote && <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"><b className="font-medium">{t("หมายเหตุลูกค้า:", "Customer note:")}</b> “{buyerNote}”</div>;
+  /** หมายเหตุลูกค้า — ไฮไลต์ชื่อที่ระบบเดาว่าจะสลัก (ข้อเสนอ 4 · 2026-12-14) */
+  const noteText = (() => {
+    const s = buyerNote ?? "", g = (guess.text ?? "").trim();
+    const i = g ? s.toLowerCase().indexOf(g.toLowerCase()) : -1;
+    if (i < 0) return s;
+    return <>{s.slice(0, i)}<mark title={t("ชื่อที่ระบบเดาว่าจะสลัก", "The name the system guessed to engrave")} className="rounded bg-yellow-200 px-0.5 font-semibold text-amber-950">{s.slice(i, i + g.length)}</mark>{s.slice(i + g.length)}</>;
+  })();
+  const buyerNoteBox = buyerNote && (
+    <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+      <Icon name="message" className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+      <div className="min-w-0 flex-1 whitespace-pre-line break-words"><b className="font-medium">{t("หมายเหตุลูกค้า:", "Customer note:")}</b> “{noteText}”</div>
+      <CopyButton value={buyerNote} title={t("คัดลอกหมายเหตุลูกค้า", "Copy the customer note")} className="mt-0.5" />
+    </div>
+  );
   /** คำแนะนำจากหมายเหตุลูกค้า (เพิ่มให้แล้ว/เดาชื่อสลัก) */
   const hints = (
     <>
@@ -772,7 +788,13 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.via_chat} onChange={(e) => set("via_chat", e.target.checked)} /> {t("ลูกค้าแจ้งทางแชท", "Customer told us in chat")} <span className="text-xs text-slate-400">{t("(ไม่ได้ลงหมายเหตุในออเดอร์)", "(not in the order note)")}</span></label>
         {f.via_chat && <input value={f.chat_note} onChange={(e) => set("chat_note", e.target.value)} maxLength={300} placeholder={t("โน้ต เช่น แจ้งใน Shopee chat 25/11 · ขอห่อสีแดง", "Note, e.g. said in Shopee chat 25/11 · wants red wrapping")} className={`${inputCls} mt-2`} />}
       </div>
-      <Field label={drawer ? t("หมายเหตุภายใน", "Internal note") : t("หมายเหตุ", "Note")}><textarea value={f.note} onChange={(e) => set("note", e.target.value)} rows={2} className={`${inputCls} bg-white`} /></Field>
+      {/* ลิ้นชัก: ไม่มีช่องหมายเหตุภายในแล้ว (ฝั่งซ้ายมีหมายเหตุลูกค้า · เจ้าของเลือกแบบ ก 2026-12-14) — ใบที่มีโน้ตอยู่แล้วยังแก้/ลบได้ และคนแพ็กยังเห็น */}
+      {(!drawer || !!init.note.trim()) && (
+        <Field label={drawer ? t("หมายเหตุภายใน (คนแพ็กเห็น)", "Internal note (packers see it)") : t("หมายเหตุ", "Note")}
+          hint={drawer ? t("ลบข้อความแล้วบันทึก = ช่องนี้หายไป", "Clear it and save to remove this box") : undefined}>
+          <textarea value={f.note} onChange={(e) => set("note", e.target.value)} rows={2} className={`${inputCls} bg-white`} />
+        </Field>
+      )}
       {row && (
         <Field label={t("สถานะ", "Status")}>
           <div className="flex gap-1">{(["todo", "done"] as const).map((st) => <button key={st} type="button" onClick={() => set("status", st)} className={`rounded-md border px-3 py-1 text-xs ${f.status === st ? "border-sky-400 bg-sky-50 text-sky-700" : "border-slate-200 bg-white text-slate-600"}`}>{t(INSTRUCTION_STATUS[st].label, INSTRUCTION_STATUS[st].label_en)}</button>)}</div>
@@ -871,16 +893,27 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
             <div className="col-span-2 min-w-0"><dt className="text-[11px] text-slate-500">{t("ที่อยู่จัดส่ง", "Ship to")}</dt><dd className="break-words text-slate-800">{orderInfo?.ship_to || "-"}</dd></div>
           </dl>
           {!orderLoading && !f.platform_order_id && <p className="text-[11px] text-slate-500">{t("ไม่เจอในศูนย์ออเดอร์ (ใบเก่า/ยังไม่ดึง) — หน้าแพ็กยังเตือนได้จากเลขออเดอร์", "Not in the order center (old / not pulled yet) — the packing page still warns by order number")}</p>}
-          {itemsBlock}
           {buyerNoteBox}
+          {itemsBlock}
         </DrawerSection>
+        <SpecialWrapPanel orderId={f.platform_order_id} />
+      </>
+    );
+    // ท้ายสุด: ประวัติ + กฎที่ระบบอ่านได้ (พับไว้ · โชว์จำนวน) — จอกว้าง = ท้ายคอลัมน์ซ้าย · มือถือ = ใต้งานของเรา (เจ้าของเลือก 2026-12-14)
+    const tail = (historyBox || rules.length > 0) && (
+      <>
+        {historyBox}
         {rules.length > 0 && (
-          <DrawerSection tone="muted" title={<span className="inline-flex items-center gap-1.5"><Icon name="sparkles" className="h-3.5 w-3.5" /> {t("กฎที่ระบบอ่านได้", "Rules the system read")}</span>}>
-            <ul className="space-y-1 text-xs text-slate-700">{rules.map((r) => <li key={r} className="flex gap-1.5"><span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-indigo-400" />{r}</li>)}</ul>
+          <DrawerSection tone="muted" className={rulesOpen ? "" : "pb-1"}
+            title={
+              <button type="button" onClick={() => setRulesOpen((v) => !v)} aria-expanded={rulesOpen} className="inline-flex w-full items-center gap-1.5 text-left hover:text-slate-700">
+                <Icon name="sparkles" className="h-3.5 w-3.5" /> {t("กฎที่ระบบอ่านได้", "Rules the system read")} ({rules.length})
+                <Icon name={rulesOpen ? "chevron-down" : "chevron-right"} className="ml-auto h-3.5 w-3.5" />
+              </button>
+            }>
+            {rulesOpen && <ul className="space-y-1 text-xs text-slate-700">{rules.map((r) => <li key={r} className="flex gap-1.5"><span className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-indigo-400" />{r}</li>)}</ul>}
           </DrawerSection>
         )}
-        <SpecialWrapPanel orderId={f.platform_order_id} />
-        {historyBox}
       </>
     );
     const right = (
@@ -898,7 +931,7 @@ export function InstructionForm({ row, prefill, options, readOnly, canDelete, on
         nav={nav ? { ...nav, onNavigate: (id) => { if (dirty) toast.warning(t("ยังไม่ได้บันทึก — กดบันทึกหรือยกเลิกก่อนเลื่อนไปใบอื่น", "Not saved — save or cancel before moving to another one")); else nav.onNavigate(id); } } : undefined}
         footer={footer}>
         <div ref={bodyRef} className="h-full">
-          <DrawerColumns top={statusBar} left={left} right={right} />
+          <DrawerColumns top={statusBar} left={left} right={right} tail={tail} />
         </div>
         {extras}
       </Drawer>
