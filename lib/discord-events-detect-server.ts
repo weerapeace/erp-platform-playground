@@ -13,7 +13,7 @@
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 import { absoluteUrl } from "@/lib/app-url";
 import { loadReadinessParents, loadReadinessRules } from "@/lib/task-readiness-server";
-import { readinessKeysFor, readinessSummary, taskReadiness } from "@/lib/task-readiness";
+import { readinessKeysFor, readinessOff, readinessSummary, taskReadiness } from "@/lib/task-readiness";
 import { openTasksFor } from "@/lib/parent-photo-discord-server";
 import { enqueueDiscordEvent, loadDiscordEventSettings } from "@/lib/discord-events-server";
 import { itemLink } from "@/lib/unified-calendar";
@@ -220,6 +220,7 @@ export async function detectDiscordEvents(admin: Admin, now = new Date()): Promi
         seen.add(task.id);
         if (!r.ok || !r.parents.length) continue;
         const keys = readinessKeysFor(rules!, task.task_type).filter((k) => k !== "platform");
+        if (readinessOff(rules, task.task_type)) continue;   // งานอื่น ๆ ไม่เช็กความพร้อม
         const items = taskReadiness(r.parents, keys.includes("desc") ? keys : [...keys, "desc"], {});
         const descOk = !!items.find((i) => i.key === "desc")?.ok;
         if (!descOk) { t.desc_pending[task.id] = until; continue; }

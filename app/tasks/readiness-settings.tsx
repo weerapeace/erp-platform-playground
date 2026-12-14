@@ -89,7 +89,7 @@ export function ReadinessRulesManager({ showToast }: { showToast: (m: string) =>
       <AutoReviewSwitch showToast={showToast} />
       <div>
         <h3 className="text-sm font-semibold text-slate-800">{t("ความพร้อมสินค้า (ยังขาดอะไร)", "Product readiness (what's missing)")}</h3>
-        <p className="text-xs text-slate-500">{t("เลือกเรื่องที่ลิ้นชักงานจะเช็กใต้ความคืบหน้า · โชว์เฉพาะงานที่ผูก Parent SKU · ประเภทงานที่ไม่ได้ตั้ง = ใช้ค่ากลาง · ไม่ติ๊กเลย = ไม่โชว์แถบ · ช่องเลือกใต้ชื่อประเภท = วิธีเช็ก (สินค้าใหม่ = ทั้ง Parent · เพิ่มสี = เฉพาะ SKU สีใหม่ · แก้ไขสี = เช็กว่าแก้แล้ว) · กด ⓘ ดูว่าแต่ละข้อเช็กยังไง", "Pick what the task drawer checks under progress · only for tasks linked to a Parent SKU · unset task types use the default · none ticked = bar hidden · the dropdown under each type = check mode · tap ⓘ to see how each check works")}</p>
+        <p className="text-xs text-slate-500">{t("เลือกเรื่องที่ลิ้นชักงานจะเช็กใต้ความคืบหน้า · โชว์เฉพาะงานที่ผูก Parent SKU · ประเภทงานที่ไม่ได้ตั้ง = ใช้ค่ากลาง · ไม่ติ๊กเลย = ไม่โชว์แถบ · ช่องเลือกใต้ชื่อประเภท = วิธีเช็ก (สินค้าใหม่ = ทั้ง Parent · เพิ่มสี = เฉพาะ SKU สีใหม่ · แก้ไขสี = เช็กว่าแก้แล้ว · ไม่เช็กความพร้อม = งานทั่วไป ไม่มีคะแนน/ป้าย/ย้ายอัตโนมัติ) · กด ⓘ ดูว่าแต่ละข้อเช็กยังไง", "Pick what the task drawer checks under progress · only for tasks linked to a Parent SKU · unset task types use the default · none ticked = bar hidden · the dropdown under each type = check mode · tap ⓘ to see how each check works")}</p>
       </div>
       {err && <p className="text-xs text-red-600">{err}</p>}
       <div className="overflow-x-auto rounded-lg border border-slate-200">
@@ -107,7 +107,7 @@ export function ReadinessRulesManager({ showToast }: { showToast: (m: string) =>
                   </select>
                   {rules.byType[tt.value]
                     ? <button type="button" disabled={saving} onClick={() => resetType(tt.value)} className="text-[10px] text-violet-600 hover:underline">{t("ใช้ค่ากลาง", "Use default")}</button>
-                    : <span className="text-[10px] text-slate-400">{MODE_DEFAULT_KEYS[readinessModeFor(rules, tt.value)] ? t("(ชุดเริ่มต้น)", "(preset)") : t("(ตามค่ากลาง)", "(default)")}</span>}
+                    : <span className="text-[10px] text-slate-400">{readinessModeFor(rules, tt.value) === "none" ? t("(ไม่เช็ก)", "(off)") : MODE_DEFAULT_KEYS[readinessModeFor(rules, tt.value)] ? t("(ชุดเริ่มต้น)", "(preset)") : t("(ตามค่ากลาง)", "(default)")}</span>}
                 </th>
               ))}
             </tr>
@@ -119,6 +119,8 @@ export function ReadinessRulesManager({ showToast }: { showToast: (m: string) =>
                 <td className="text-center"><input type="checkbox" disabled={saving} checked={def.includes(d.key)} onChange={() => setDefault(d.key)} /></td>
                 {taskTypes.map((tt) => {
                   const own = rules.byType[tt.value];
+                  // วิธี "ไม่เช็กความพร้อม" (งานอื่น ๆ) = ไม่มีข้อเช็ก → ล็อกช่องติ๊ก
+                  if (readinessModeFor(rules, tt.value) === "none") return <td key={tt.value} className="text-center text-slate-300" title={t("ประเภทนี้ไม่เช็กความพร้อม", "This type has no readiness check")}>–</td>;
                   return <td key={tt.value} className="text-center"><input type="checkbox" disabled={saving} className={own ? "" : "opacity-40"} checked={(own ?? baseFor(tt.value)).includes(d.key)} onChange={() => setType(tt.value, d.key)} /></td>;
                 })}
               </tr>

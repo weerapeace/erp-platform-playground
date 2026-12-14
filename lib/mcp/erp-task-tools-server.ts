@@ -229,7 +229,7 @@ async function freshReadiness(ctx: AiConnectCtx, task: { id: string; task_type: 
   const keys = readinessKeysFor(rules, task.task_type).filter((k) => k !== "platform");
   const items = taskReadiness(r.parents, keys, {});
   const sum = readinessSummary(items);
-  if (r.parents.length) await saveTaskReadiness(ctx.admin, task.id, { done: sum.done, total: sum.total });
+  if (r.parents.length) await saveTaskReadiness(ctx.admin, task.id, keys.length ? { done: sum.done, total: sum.total } : null);   // ไม่มีข้อ (งานอื่น ๆ) = ไม่มีคะแนน
   return { ok: true as const, parents: r.parents, items, sum };
 }
 

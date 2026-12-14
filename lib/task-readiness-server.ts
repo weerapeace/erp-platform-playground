@@ -74,7 +74,7 @@ async function loadReadinessScope(admin: Db, taskId: string, parents: { id: stri
   if (!task) return null;
   const mode = readinessModeFor(rules, task.task_type);
   const needHistory = readinessKeysFor(rules, task.task_type).some((k) => UPD_KEYS.has(k));
-  if (mode === "new" && !needHistory) return null;
+  if ((mode === "new" || mode === "none") && !needHistory) return null;
 
   const { data: picked } = await admin.from("erp_creative_task_skus").select("sku:skus_v2!sku_id(code)").eq("task_id", taskId);
   const pickedCodes = ((picked ?? []) as { sku: { code: string | null } | { code: string | null }[] | null }[])
@@ -123,6 +123,7 @@ export async function computeTaskReadiness(admin: Db, task: { id: string; task_t
   const r = await loadReadinessParents(admin, task.id);
   if (!r.ok || !r.parents.length) return null;
   const keys = readinessKeysFor(rules ?? await loadReadinessRules(admin), task.task_type).filter((k) => k !== "platform");
+  if (!keys.length) return null;   // ประเภทที่ไม่เช็กความพร้อม (งานอื่น ๆ) = ไม่มีคะแนน ไม่มีป้าย ไม่ย้ายอัตโนมัติ
   const s = readinessSummary(taskReadiness(r.parents, keys, {}));
   return { done: s.done, total: s.total };
 }

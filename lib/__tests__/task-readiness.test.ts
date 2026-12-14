@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanReadinessRules, matchTaskSkuCodes, readinessHint, readinessKeysFor, readinessModeFor, readinessSummary, taskReadiness, DEFAULT_READINESS, type ReadinessParent } from "../task-readiness";
+import { cleanReadinessRules, matchTaskSkuCodes, readinessHint, readinessKeysFor, readinessModeFor, readinessOff, readinessSummary, taskReadiness, DEFAULT_READINESS, type ReadinessParent } from "../task-readiness";
 
 const full: ReadinessParent = {
   id: "p1", code: "LY22", name: "LY22",
@@ -39,8 +39,8 @@ describe("rules", () => {
     const r = cleanReadinessRules({ default: ["img", "bogus"], byType: { cover: ["img"], x: "bad" } });
     expect(r.default).toEqual(["img"]);
     expect(readinessKeysFor(r, "cover")).toEqual(["img"]);
-    expect(readinessKeysFor(r, "other")).toEqual(["img"]);
-    expect(readinessKeysFor(null, "other")).toEqual(DEFAULT_READINESS);
+    expect(readinessKeysFor(r, "misc")).toEqual(["img"]);
+    expect(readinessKeysFor(null, "misc")).toEqual(DEFAULT_READINESS);
   });
 });
 
@@ -94,5 +94,17 @@ describe("ตามประเภทงาน (เพิ่มสี / แก�
   it("ข้อ ⓘ: เพิ่มสีอธิบายเฉพาะ SKU สีใหม่", () => {
     expect(readinessHint("img", "add_color")).toContain("สีใหม่");
     expect(readinessHint("img", "new")).toContain("Parent");
+  });
+});
+
+describe("งานอื่น ๆ = ไม่เช็กความพร้อม", () => {
+  it("ค่าเริ่มต้น other = ไม่มีข้อเลย แม้เคยติ๊กข้อไว้ · เปลี่ยนวิธีเช็กกลับได้", () => {
+    expect(readinessOff(null, "other")).toBe(true);
+    expect(readinessKeysFor(null, "other")).toEqual([]);
+    expect(readinessKeysFor(cleanReadinessRules({ byType: { other: ["img"] } }), "other")).toEqual([]);
+    const back = cleanReadinessRules({ modeByType: { other: "new" } });
+    expect(readinessOff(back, "other")).toBe(false);
+    expect(readinessKeysFor(back, "other")).toEqual(DEFAULT_READINESS);
+    expect(readinessOff(cleanReadinessRules({ modeByType: { opt: "none" } }), "opt")).toBe(true);
   });
 });

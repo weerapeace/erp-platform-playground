@@ -75,6 +75,7 @@ export async function collectReadyTasks(admin: Admin): Promise<{ ready: ReadyTas
       const r = await loadReadinessParents(admin, t.id);
       if (!r.ok || !r.parents.length) continue;
       const keys = readinessKeysFor(rules, t.task_type).filter((k) => k !== "platform");
+      if (!keys.length) continue;   // งานไม่เช็กความพร้อม (งานอื่น ๆ) — ไม่มีข้อ ≠ ครบ
       if (!taskReadiness(r.parents, keys, {}).every((i) => i.ok)) continue;
       const ps = r.parents.slice(0, MAX_PARENTS);
       const ctxs = await Promise.all(ps.map(async (p) => ({ id: p.id, ctx: await loadListingContext(admin, p.id) })));

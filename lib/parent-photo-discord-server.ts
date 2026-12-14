@@ -14,7 +14,7 @@ import { discordQuietFor, logDiscordCardSent } from "@/lib/discord-events-server
 import { absoluteUrl } from "@/lib/app-url";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { loadReadinessParents, loadReadinessRules } from "@/lib/task-readiness-server";
-import { readinessKeysFor, taskReadiness } from "@/lib/task-readiness";
+import { readinessKeysFor, readinessOff, taskReadiness } from "@/lib/task-readiness";
 import {
   PARENT_PHOTO_DISCORD_KEY, PARENT_PHOTO_MAX_MESSAGES, cleanParentPhotoSettings, groupPhotosByTask, orderParentPhotoNews, parentPhotoMessage,
   parentPhotoOverflowMessage, type NewProductPhoto, type ParentPhotoNews, type ParentPhotoSettings,
@@ -131,6 +131,7 @@ export async function collectParentPhotoNews(admin: Admin, since: string, until:
       const mine = groupPhotosByTask(photos, new Map([[t.id, r.parents.map((p) => p.id)]])).get(t.id);
       if (!mine?.length) continue;
       const keys = readinessKeysFor(rules, t.task_type).filter((k) => k !== "platform");
+      if (readinessOff(rules, t.task_type)) continue;   // งานอื่น ๆ ไม่เช็กความพร้อม
       const items = taskReadiness(r.parents, keys.includes("desc") ? keys : [...keys, "desc"], {});
       if (!opts.ignoreDescDone && items.find((i) => i.key === "desc")?.ok) continue;   // ข้อ 4: รายละเอียดผ่านแล้ว = ไม่แจ้ง
       const withPhoto = new Set(mine.map((p) => p.parent_id));

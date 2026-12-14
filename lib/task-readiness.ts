@@ -21,20 +21,27 @@ export type ReadinessKey = "desc" | "warranty" | "price" | "sku" | "img" | "size
  *  edit_color = แก้ไขสี — เช็กว่าแก้แล้ว (มีเวอร์ชันเก่าเก็บไว้หลังวันเปิดงาน): รูป Parent · รูป SKU ที่แก้ · รายละเอียด · ไม่เช็กราคา
  * SKU ของงาน = SKU ที่ติ๊กในงาน → ถ้าไม่มี อ่านรหัสจากชื่องาน (นับไซส์ย่อยของสีนั้นด้วย เช่น MGN161-10 → -10L/-10M/-10S)
  */
-export type ReadinessMode = "new" | "add_color" | "edit_color";
+export type ReadinessMode = "new" | "add_color" | "edit_color" | "none";
 export const READINESS_MODES: { key: ReadinessMode; label: string; label_en: string; hint: string }[] = [
   { key: "new", label: "สินค้าใหม่", label_en: "New product", hint: "เช็กทั้ง Parent และทุก SKU" },
   { key: "add_color", label: "เพิ่มสี", label_en: "Add color", hint: "เช็กเฉพาะ SKU สีใหม่ของงาน (SKU ที่ติ๊กในงาน หรือรหัสในชื่องาน): รูป · ราคา · ชื่อสีไทย/อังกฤษ · ลงร้านแล้ว" },
   { key: "edit_color", label: "แก้ไขสี", label_en: "Edit color", hint: "เช็กว่าแก้แล้วจริง (มีเวอร์ชันเก่าเก็บไว้หลังวันเปิดงาน): รูป Parent · รูป SKU ที่แก้ · รายละเอียด · ไม่เช็กราคา" },
+  // งานทั่วไป/จิปาถะ (เจ้าของสั่ง 2026-12-14) — ไม่มีคะแนน/ป้ายความพร้อมตก/ย้ายรอตรวจอัตโนมัติ/แจ้งเตือนความพร้อม
+  { key: "none", label: "ไม่เช็กความพร้อม", label_en: "No readiness check", hint: "งานทั่วไปที่ไม่ต้องเป๊ะ — ไม่มีคะแนนความพร้อม ไม่มีป้ายความพร้อมตก ไม่ย้ายไปรอตรวจเอง ไม่เตือนก่อนส่งตรวจ" },
 ];
 /** ค่าเริ่มต้นของวิธีเช็กต่อประเภทงาน (รหัสจริงในตาราง erp_task_types · เปลี่ยนได้ที่หน้าตั้งค่า) */
-export const DEFAULT_MODE_BY_TYPE: Record<string, ReadinessMode> = { opt_1: "add_color", opt_2: "edit_color" };
+export const DEFAULT_MODE_BY_TYPE: Record<string, ReadinessMode> = { opt_1: "add_color", opt_2: "edit_color", other: "none" };
 /** ข้อเช็กเริ่มต้นของแต่ละวิธี (ประเภทงานที่ยังไม่ได้ติ๊กเอง) */
 export const MODE_DEFAULT_KEYS: Record<ReadinessMode, ReadinessKey[] | null> = {
   new: null,   // = ค่ากลาง
   add_color: ["img", "price", "color", "platform"],
   edit_color: ["upd_parent_img", "upd_sku_img", "upd_desc"],
+  none: [],
 };
+/** ประเภทงานนี้ไม่เช็กความพร้อมเลย (งานอื่น ๆ) — ทุกที่ที่ใช้ความพร้อมต้องข้ามงานนี้ */
+export function readinessOff(rules: ReadinessRules | null, taskType: string | null | undefined): boolean {
+  return readinessModeFor(rules, taskType) === "none";
+}
 export const READINESS_DEFS: { key: ReadinessKey; label: string; label_en: string; hint: string }[] = [
   { key: "desc", label: "รายละเอียดสินค้า", label_en: "Description", hint: "Description ไทย+อังกฤษ ครบ ไม่ซ้ำ ตัวเลขตรงกัน (กฎเดียวกับปุ่มตรวจเร็ว)" },
   { key: "warranty", label: "ข้อมูลรับประกัน", label_en: "Warranty", hint: "ช่องรับประกันของ Parent (ใส่ \"ไม่มีรับประกัน\" ก็นับว่าตั้งแล้ว)" },
@@ -87,6 +94,7 @@ export function readinessModeFor(rules: ReadinessRules | null, taskType: string 
 }
 /** รายการเช็กที่ใช้กับประเภทงานนี้ (ตั้งเฉพาะประเภท > ชุดเริ่มต้นของวิธีเช็ก > ค่ากลาง > ค่าเริ่มต้น) */
 export function readinessKeysFor(rules: ReadinessRules | null, taskType: string | null | undefined): ReadinessKey[] {
+  if (readinessOff(rules, taskType)) return [];   // ไม่เช็ก = ไม่มีข้อ แม้เคยติ๊กข้อไว้
   if (rules && taskType && rules.byType[taskType]) return rules.byType[taskType];
   const modeKeys = MODE_DEFAULT_KEYS[readinessModeFor(rules, taskType)];
   if (modeKeys) return modeKeys;
