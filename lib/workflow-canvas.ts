@@ -52,7 +52,7 @@ export function cleanWfLayout(v: unknown): WfLayout {
 /** ตำแหน่งเริ่มต้นจากช่องตาราง (row/col) — กล่องที่ทีมยังไม่ได้ลาก */
 export function wfDefaultPos(slots: { key: string; row: number; col: number }[]): Record<string, WfPoint> {
   const out: Record<string, WfPoint> = {};
-  for (const s of slots) out[s.key] = { x: 60 + s.col * 220, y: 70 + s.row * 170 };
+  for (const s of slots) out[s.key] = { x: 60 + s.col * 200, y: 70 + s.row * 160 };
   return out;
 }
 

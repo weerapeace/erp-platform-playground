@@ -108,8 +108,10 @@ export function WorkflowCanvas({ nodes, edges, defaultPos, layout, canEdit, onSa
   const bounds = useMemo(() => wfBounds(allPos, lay.notes), [allPos, lay.notes]);
   const fit = useCallback(() => {
     if (!size.w) return;
-    const s = Math.max(0.35, Math.min(1.25, Math.min(size.w / bounds.w, size.h / bounds.h)));
-    setView({ s, x: (size.w - bounds.w * s) / 2 - bounds.x * s, y: (size.h - bounds.h * s) / 2 - bounds.y * s });
+    // เว้นซ้ายให้กล่องเครื่องมือ (56px) · เล็กสุด 0.6 (กล่องเยอะ = เลื่อน/ซูมดูเอง ดีกว่าตัวเล็กจนอ่านไม่ออก)
+    const L = 56, aw = size.w - L;
+    const s = Math.max(0.6, Math.min(1.25, Math.min(aw / bounds.w, size.h / bounds.h)));
+    setView({ s, x: L + Math.max(0, (aw - bounds.w * s) / 2) - bounds.x * s, y: (size.h - bounds.h * s) / 2 - bounds.y * s });
   }, [size.w, size.h, bounds]);
   useEffect(() => { if (!fitted.current && size.w && nodes.length) { fitted.current = true; fit(); } }, [size.w, nodes.length, fit]);
   const zoomBy = useCallback((f: number, cx = size.w / 2, cy = size.h / 2) => {
