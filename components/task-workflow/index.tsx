@@ -104,7 +104,7 @@ export function TaskWorkflowPopup({ onClose, onOpenTask }: { onClose: () => void
           {data.statuses.length === 0 ? (
             <div className="py-8 text-center text-[13px] text-slate-500">{t("ยังไม่มีสถานะงาน — ไปตั้งที่ “แก้สถานะ/เส้นทาง”", "No task statuses yet — set them in “Edit statuses”")}</div>
           ) : (
-            <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_340px]">
+            <div className="grid gap-3 2xl:grid-cols-[minmax(0,1fr)_340px]">
               <div className="min-w-0 space-y-1.5">
                 <FlowGraph data={data} sel={sel} onPick={setSel} name={name} rulesOf={(k) => statusRuleCount(api.scene, k)} />
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-slate-500">
@@ -152,8 +152,11 @@ function FlowGraph({ data, sel, onPick, name, rulesOf }: { data: TwData; sel: st
   }, []);
   const slots = useMemo(() => layoutStatuses(data.statuses, data.transitions), [data]);
   const cols = Math.max(1, ...slots.map((s) => s.col + 1));
-  const narrow = w > 0 && w < 560;
-  const BW = narrow ? Math.min(150, w * 0.42) : Math.min(124, Math.max(92, (w - 24) / cols - 14)), BH = 74;
+  // แนวนอนต้องมีช่องว่างระหว่างกล่อง ≥ 40px ให้ลูกศร+ตัวเลขโผล่ · ไม่พอ = แนวตั้ง
+  const GAP = 40, fitBW = (w - 24 - (cols - 1) * GAP) / cols;
+  const narrow = w > 0 && fitBW < 84;
+  const BW = narrow ? Math.min(150, w * 0.42) : Math.min(124, fitBW), BH = 74;
+  const step = narrow ? 104 : cols > 1 ? (w - BW - 24) / (cols - 1) : 0;   // ระยะกล่องติดกัน
   const pos = useMemo(() => {
     const m = new Map<string, [number, number]>();
     for (const s of slots) {
@@ -199,7 +202,7 @@ function FlowGraph({ data, sel, onPick, name, rulesOf }: { data: TwData; sel: st
             const cut = (Math.abs(dx) / L > Math.abs(dy) / L ? BW / 2 : BH / 2) + 4;
             const sx = x1 + (dx / L) * cut, sy = y1 + (dy / L) * cut, ex = x2 - (dx / L) * cut, ey = y2 - (dy / L) * cut;
             const sameRow = Math.abs(dy) < 1 && !narrow, sameCol = Math.abs(dx) < 1 && narrow;
-            const far = (sameRow && Math.abs(dx) > (pos.size > 1 ? BW * 2.2 : 9e9)) || (sameCol && Math.abs(dy) > 160);
+            const far = (sameRow && Math.abs(dx) > step * 1.5) || (sameCol && Math.abs(dy) > step * 1.5);
             const bend = back ? 16 : far ? (sameRow ? -46 : 60) : 0;
             const mx = (sx + ex) / 2 + (bend ? (-dy / L) * bend : 0), my = (sy + ey) / 2 + (bend ? (dx / L) * bend : 0);
             const d = bend ? `M${sx} ${sy} Q${mx} ${my} ${ex} ${ey}` : `M${sx} ${sy} L${ex} ${ey}`;
