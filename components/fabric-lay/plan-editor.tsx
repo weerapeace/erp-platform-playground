@@ -540,6 +540,9 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
   // ── โหมดลูกค้า: 2 จอ (โมเดลซ้าย · กระดานขวา) · มือถือ = 3 แท็บ (เจ้าของขอ 2026-12-12) ──
   const [curBag, setCurBag] = useState<string | null>(null);
   const [ctab, setCtab] = useState<"model" | "board" | "plain">("board");
+  // พนักงานใช้แบบ 2 จอได้ด้วย (เจ้าของขอ 2026-12-14) · ปิด = แบบเดิม · จำต่อคน
+  const [staffTwo, setStaffTwo] = useUserPref<boolean>("fabric_lay_two_panel", true, (r) => (typeof r === "boolean" ? r : null));
+  const two = !!customer || staffTwo;
   const splitRef = useRef<HTMLDivElement>(null);
   const [split, setSplit] = useState(42);   // ความกว้างจอโมเดล (%) · จำต่อเครื่อง
   useEffect(() => { try { const v = Number(localStorage.getItem("fl_cust_split")); if (v >= 25 && v <= 65) setSplit(v); } catch { /* ไม่มีที่เก็บ */ } }, []);
@@ -601,6 +604,8 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
         {cutDone && <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs text-emerald-700" title={t("หักพื้นที่ออกจากผ้าแล้ว · แผนล็อกไม่ให้แก้ (กดยกเลิกตัดแล้วเพื่อแก้)", "Area deducted from the fabric · plan locked (undo cut to edit)")}>ตัดแล้ว {thaiDate(plan.cut_done_at)}</span>}
         {busy && <span className="text-xs text-indigo-600" role="status">{busy}</span>}
         <span className="flex-1" />
+        {!customer && <button type="button" onClick={() => setStaffTwo(!staffTwo)} aria-pressed={staffTwo} title={t("สลับแบบจอ: โมเดล 3D ซ้าย + กระดานขวา / แบบเดิม", "Switch layout: 3D model left + board right / classic")}
+          className={`${topBtn} border ${staffTwo ? "border-indigo-300 bg-indigo-50 text-indigo-700" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"}`}><Icon value="i:cube" size={16} /> {staffTwo ? t("จอโมเดล: เปิด", "Model view: on") : t("จอโมเดล: ปิด", "Model view: off")}</button>}
         {!customer && <button type="button" onClick={() => setAiPop({ start: 0 })} disabled={!doc.bags.length || !!busy} title={t("ป๊อปให้ AI: คัดลอกรูปทีละด้าน + คำสั่ง + สีที่ส่ง (โหลด JPEG ทั้งหมดได้ในป๊อป)", "AI helper: copy each side's image + the prompt + colours (download all JPEGs in the popup)")}
           className={`${topBtn} border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40`}><Icon value="i:photo" size={16} /> {t("JPEG ให้ AI ทุกใบ", "AI images for all bags")}</button>}
         {!customer && <Link href={printHref(plan.id)} onClick={(e) => { if (dirty) { e.preventDefault(); toast.warning(t("บันทึกแผนก่อนพิมพ์", "Save the plan before printing")); } }}
@@ -613,7 +618,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
           className={`${topBtn} bg-indigo-600 px-4 font-semibold text-white hover:bg-indigo-700 disabled:cursor-default ${busy ? "opacity-60" : ""}`}><Icon value="i:check" size={16} /> {dirty ? t("บันทึก (Ctrl+S)", "Save (Ctrl+S)") : t("บันทึกแล้ว", "Saved")}</button>}
       </div>
 
-      {customer && (
+      {two && (
         <div className="flex flex-col gap-1.5 border-b border-slate-200 bg-white px-3 py-2">
           <div className="flex items-center gap-1.5 overflow-x-auto">
             {status.map((st) => {
@@ -640,7 +645,10 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
                   {sizeTabs(curP?.sizes).map((sz) => <option key={sz.key || "_"} value={sz.key}>{sz.label}</option>)}
                 </select>
               )}
-              <span className="text-slate-500">{curP?.name ?? t("แบบนี้ถูกปิดแล้ว", "Pattern removed")}</span>
+              {customer || !curP ? <span className="text-slate-500">{curP?.name ?? t("แบบนี้ถูกปิดแล้ว", "Pattern removed")}</span>
+                : <Link href={patternHref(curP.id)} className="text-slate-500 hover:underline">{curP.code} · {curP.name}</Link>}
+              <button type="button" onClick={() => setStyleKey(curB.key)} title={t("ผ้า · สี · อะไหล่ แบบละเอียด (กลุ่มวัสดุ · วัตถุดิบ · สีเพ้นท์ขอบ)", "Fabric · colour · hardware in detail (groups · materials · edge paint)")}
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-slate-600 hover:bg-slate-50"><Icon value="i:palette" size={14} /> {t("ละเอียด", "Details")}</button>
               {curSt && curSt.missing.length > 0 && editable && <>
                 <span className="ml-1 text-orange-700">{t("ยังไม่วาง:", "Not placed:")}</span>
                 {curSt.missing.slice(0, 10).map((m) => (
@@ -659,7 +667,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
       )}
       <div ref={splitRef} className="flex min-h-0 flex-1 flex-col md:flex-row">
         {/* ── ซ้าย: กระเป๋าในผืนนี้ + โน้ตแผน ── */}
-        <aside className={`${customer ? "hidden" : "order-2 flex md:order-1"} shrink-0 flex-col gap-2 overflow-auto border-t border-slate-200 bg-white p-3 md:w-[232px] md:border-r md:border-t-0`}>
+        <aside className={`${two ? "hidden" : "order-2 flex md:order-1"} shrink-0 flex-col gap-2 overflow-auto border-t border-slate-200 bg-white p-3 md:w-[232px] md:border-r md:border-t-0`}>
           <div className="flex justify-between text-xs text-slate-500"><span>{t("กระเป๋าในผืนนี้", "Bags on this fabric")}</span><span>{doc.bags.length}/12 ใบ</span></div>
           {!doc.bags.length && <div className="rounded-[10px] border border-dashed border-slate-300 p-2.5 text-xs text-slate-500">{t("ยังไม่มีกระเป๋า — กด “เพิ่มกระเป๋า” แล้วเลือกแบบตัดของสินค้า", "No bags yet — press “Add bag” and choose a bag pattern")}</div>}
           {status.map((st) => {
@@ -706,7 +714,7 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
               placeholder={t("เช่น ตัดใบที่ 1 ก่อน เผื่อเย็บ 1 ซม. เช็กลายกวางให้ตรงกัน…", "e.g. cut bag 1 first, check the motif lines up…")} className="min-h-16 w-full rounded-lg border border-slate-300 p-2 text-xs leading-relaxed placeholder:text-slate-400 focus:border-indigo-400 focus:outline-none" />
           </label>
         </aside>
-        {customer && <>
+        {two && <>
           <div className={`${ctab === "model" ? "flex" : "hidden"} order-1 h-[70vh] shrink-0 flex-col bg-white p-2 md:flex md:h-auto md:w-[var(--mw)]`} style={{ "--mw": `${split}%` } as React.CSSProperties}>
             <ModelPanel bag={curB} sig={curSig} hot={hotId} buildMock={mockupsOf} build3d={build3d} onPickPiece={pickOnModel} />
           </div>
@@ -715,12 +723,12 @@ export function PlanEditor({ id, customer }: { id: string; customer?: PlanCustom
         </>}
 
         {/* ── กลาง/ขวา: ผ้า ── */}
-        <section className={`${customer && ctab === "model" ? "hidden md:flex" : "flex"} order-1 min-w-0 flex-1 flex-col bg-slate-900 md:order-2`}>
-          {customer && <div className="hidden items-center gap-1 bg-white px-2 md:flex">{ctabBtn("board", "วางบนผ้า", "Place on fabric", "i:layout-board", "md")}{ctabBtn("plain", "สีพื้น · อะไหล่", "Plain colours · hardware", "i:palette")}</div>}
-          {customer && ctab === "plain" && (curB
+        <section className={`${two && ctab === "model" ? "hidden md:flex" : "flex"} order-1 min-w-0 flex-1 flex-col bg-slate-900 md:order-2`}>
+          {two && <div className="hidden items-center gap-1 bg-white px-2 md:flex">{ctabBtn("board", "วางบนผ้า", "Place on fabric", "i:layout-board", "md")}{ctabBtn("plain", "สีพื้น · อะไหล่", "Plain colours · hardware", "i:palette")}</div>}
+          {two && ctab === "plain" && (curB
             ? <div className="min-h-[60vh] flex-1 md:min-h-0"><PlainPanel key={curB.key} bag={curB} pieces={bagPieces(curB, patterns)} groups={gOf(curB)} defaults={curP?.defaults} ro={!editable} focus={plainFocus} onChange={(patch, msg) => updateBag(curB.key, patch, msg)} /></div>
             : <div className="flex flex-1 items-center justify-center bg-slate-50 p-6 text-sm text-slate-500">{t("เพิ่มกระเป๋าก่อน", "Add a bag first")}</div>)}
-          <FullscreenStage fs={fsStage} className={`${customer && ctab === "plain" ? "hidden" : "flex"} min-h-0 flex-1 flex-col`}>
+          <FullscreenStage fs={fsStage} className={`${two && ctab === "plain" ? "hidden" : "flex"} min-h-0 flex-1 flex-col`}>
             <div className="flex min-h-0 flex-1 flex-col bg-slate-900">
               {/* แถบเครื่องมือ */}
               <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 px-3 py-1.5 text-xs text-slate-300">
