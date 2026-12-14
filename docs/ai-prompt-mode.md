@@ -59,3 +59,13 @@ const ai = useAiPrompt("ai.xxx");            // ai.mode = โหมดที่�
 | Design Library — รูปกระเป๋าแต่ละด้าน (หน้าสูตร → ขั้น 1 วาดกรอบ) | `ai.design_library_side` | รูป · ส่งรูปด้านหน้าไปด้วย (ฝั่ง API ใช้ `aiImage(..., { refs })` → /images/edits) |
 
 ยังไม่มี: เขียนแคปชั่นหลายคอนเทนต์ทีเดียว (หน้ารายการคอนเทนต์) = ใช้ AI ในระบบเท่านั้น
+
+## prompt คัดลอกอย่างเดียว (`copyOnly` · 2026-12-14)
+ฟีเจอร์ที่ไม่มี AI ในระบบคู่กัน แค่ให้คัดลอก prompt ไปวางเอง แต่อยากให้แอดมินแก้ prompt กลางได้ (มีประวัติ/ย้อนกลับ/audit แบบเดียวกัน):
+1. ใส่แถวใน `AI_PROMPT_BUTTONS` พร้อม `copyOnly: true` · key ขึ้นต้น `copy.` · **ไม่ต้อง**ลง `lib/paid-services` (`isPromptKey` ยอมให้ · `promptStatus` คืน available=false ไม่เรียกศูนย์ AI)
+2. หน้าจออ่านด้วย `useAiPrompt(key).template` แล้วเติมตัวแปรเอง · แอดมินแก้จากป๊อปของฟีเจอร์ได้ด้วย `PromptTemplateModal` (`components/ai-prompt-mode/template-card.tsx`)
+3. ศูนย์ AI โชว์ป้าย "คัดลอกอย่างเดียว" ในรายการ
+
+| ปุ่ม | key | ที่ไหน |
+|---|---|---|
+| สร้างการ์ดด้วย AI — การ์ดเรียบ / การ์ดพับ (EN + ไทย) | `copy.gift_card_flat` · `copy.gift_card_flat_th` · `copy.gift_card_fold` · `copy.gift_card_fold_th` | แม่แบบการ์ด → ปุ่ม "Prompt การ์ด AI" (docs/order-gift-cards.md) |

@@ -104,7 +104,7 @@ describe("ฟอนต์ใกล้เคียง (ข้อ 1)", () => {
 
 describe("ระบบ prompt กลาง", () => {
   it("ทุกปุ่มในทะเบียน = มีในศูนย์ AI · prompt ค่าเริ่มของสตูดิโอตรงกัน", () => {
-    for (const b of AI_PROMPT_BUTTONS) expect(paidService(b.key), b.key).toBeTruthy();
+    for (const b of AI_PROMPT_BUTTONS.filter((x) => !x.copyOnly)) expect(paidService(b.key), b.key).toBeTruthy();
     expect(promptButton("ai.studio_type_art")?.defaultPrompt).toBe(TYPE_PROMPT_DEFAULT);
     expect(isPromptKey("ai.studio_type_art")).toBe(true);
     expect(isPromptKey("ai.nope")).toBe(false);

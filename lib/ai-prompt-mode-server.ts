@@ -5,10 +5,11 @@
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { aiStatus } from "@/lib/paid-services-server";
-import { AI_PROMPTS_TABLE, offReason, promptButton, type PromptTemplate, type SavedPrompt } from "@/lib/ai-prompt-mode";
+import { AI_PROMPTS_TABLE, isCopyOnlyKey, offReason, promptButton, type PromptTemplate, type SavedPrompt } from "@/lib/ai-prompt-mode";
 import { renderPrompt, type PromptVars } from "@/lib/subtask-prompt";
 
 export async function promptStatus(key: string, request: Request): Promise<{ available: boolean; reason: string | null }> {
+  if (isCopyOnlyKey(key)) return { available: false, reason: null };   // คัดลอกอย่างเดียว — ไม่มี AI ในระบบให้เรียก
   const st = await aiStatus(key, { request });
   const reason = offReason(st);
   return { available: reason === null, reason };

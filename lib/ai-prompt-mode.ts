@@ -7,6 +7,7 @@
  * ชิ้นหน้าจอ = components/ai-prompt-mode · API = /api/ai-prompts · คู่มือ docs/ai-prompt-mode.md
  *
  * เพิ่มปุ่มใหม่: (1) ใส่แถวใน AI_PROMPT_BUTTONS (key = key เดียวกับศูนย์ AI) (2) ใช้ <AiPromptPanel serviceKey=… />
+ * prompt คัดลอกอย่างเดียว (ไม่มี AI ในระบบคู่กัน): ใส่ copyOnly: true + key ขึ้นต้น "copy." · ไม่ต้องลง lib/paid-services · อ่านด้วย useAiPrompt(key).template
  */
 import { paidService } from "@/lib/paid-services";
 import { TYPE_PROMPT_DEFAULT, STUDIO_TYPE_KEY } from "@/lib/creative-studio-type";
@@ -14,6 +15,7 @@ import { COPY_PROMPT_DEFAULT, ELEMENT_PROMPT_DEFAULT, STUDIO_COPY_KEY, STUDIO_EL
 import { COPY_SETS_PROMPT_DEFAULT, STUDIO_COPY_SETS_KEY } from "@/lib/creative-studio-copy";
 import { STUDIO_READ_KEY } from "@/lib/creative-studio-refs";
 import { DL_SIDE_KEY, SIDE_PROMPT_DEFAULT } from "@/lib/design-library-ai";
+import { CARD_FLAT_VARS, CARD_FOLD_VARS, CARD_PROMPT_DEFAULTS, CARD_PROMPT_KEYS } from "@/lib/gift-card-ai-prompt";
 
 export const AI_PROMPTS_TABLE = "ai_prompts";
 export const PROMPT_BODY_MAX = 8000;
@@ -27,11 +29,13 @@ export type AiPromptButton = {
   /** = key ในศูนย์ AI (lib/paid-services.ts) */
   key: string;
   th: string;
+  /** ชื่ออังกฤษ (ไม่มี = ใช้ไทย) */
+  en?: string;
   result: PromptResultKind;
   /** prompt ค่าเริ่ม (มีตัวแปร {{…}} ได้) — แอดมินแก้ทับได้ */
   defaultPrompt: string;
   /** ตัวแปรที่ใช้ได้ (บอกแอดมินตอนแก้) */
-  vars: { key: string; th: string }[];
+  vars: { key: string; th: string; en?: string }[];
   /** แอปที่แนะนำให้เปิด */
   apps: ("chatgpt" | "gemini")[];
   /** อยู่หน้าไหน (โชว์ในศูนย์ AI) */
@@ -40,6 +44,9 @@ export type AiPromptButton = {
   templateScope?: "both" | "copy";
   /** หมายเหตุให้แอดมินตอนแก้ prompt กลาง */
   templateNote?: string;
+  templateNoteEn?: string;
+  /** prompt คัดลอกอย่างเดียว — ไม่มีบริการ AI ที่เสียเงินคู่กัน (ไม่ต้องอยู่ใน lib/paid-services) เช่น ป๊อป prompt สร้างการ์ด */
+  copyOnly?: true;
 };
 
 /** แม่แบบห่อ prompt ของปุ่มที่ประกอบ prompt จากข้อมูลในระบบ (แอดมินเติมข้อความก่อน/หลังได้) */
@@ -96,6 +103,18 @@ export const AI_PROMPT_BUTTONS: AiPromptButton[] = [
     key: "ai.brand_profile", th: "ร่างโปรไฟล์แบรนด์", result: "text", defaultPrompt: WRAP_PROMPT_DEFAULT, vars: WRAP_VARS, apps: ["chatgpt", "gemini"],
     where: "การ์ดรู้จักแบรนด์ → ให้ AI ช่วยร่างช่องที่ว่าง", templateScope: "copy",
   },
+  // ── คัดลอกอย่างเดียว (ไม่มี AI ในระบบคู่กัน) — ป๊อป prompt สร้างการ์ด (เจ้าของสั่ง 2026-12-14 · lib/gift-card-ai-prompt.ts)
+  ...([
+    [CARD_PROMPT_KEYS.flat.en, "สร้างการ์ดด้วย AI — การ์ดเรียบ (อังกฤษ)", "AI card — flat card (English)", CARD_FLAT_VARS],
+    [CARD_PROMPT_KEYS.flat.th, "สร้างการ์ดด้วย AI — การ์ดเรียบ (ไทย)", "AI card — flat card (Thai)", CARD_FLAT_VARS],
+    [CARD_PROMPT_KEYS.fold.en, "สร้างการ์ดด้วย AI — การ์ดพับ (อังกฤษ)", "AI card — folded card (English)", CARD_FOLD_VARS],
+    [CARD_PROMPT_KEYS.fold.th, "สร้างการ์ดด้วย AI — การ์ดพับ (ไทย)", "AI card — folded card (Thai)", CARD_FOLD_VARS],
+  ] as const).map(([key, th, en, vars]): AiPromptButton => ({
+    key, th, en, result: "image", defaultPrompt: CARD_PROMPT_DEFAULTS[key], vars: [...vars], apps: ["chatgpt", "gemini"], copyOnly: true,
+    where: "แม่แบบการ์ด → ปุ่ม Prompt การ์ด AI (หน้าออกแบบ + หน้ารายการแม่แบบ)",
+    templateNote: "คัดลอกไปวางใน ChatGPT / Gemini พร้อมรูป reference · ตัวแปรระบบใส่ให้จากแม่แบบและตัวเลือกในป๊อป",
+    templateNoteEn: "Copied into ChatGPT / Gemini with a reference image · the system fills the variables from the template and the popup options",
+  })),
   // ── คลังหนังสือ
   {
     key: "ai.book_photo", th: "โยนรูปให้ AI — อ่านชื่อหนังสือจากรูป", result: "text", defaultPrompt: WRAP_PROMPT_DEFAULT, vars: WRAP_VARS, apps: ["chatgpt", "gemini"],
@@ -165,7 +184,13 @@ export const PROMPT_RETRY_HINT = "คำตอบเมื่อกี้อ่�
 export const cleanPromptBody =(v: unknown) => String(v ?? "").replace(/\r\n/g, "\n").trim().slice(0, PROMPT_BODY_MAX);
 export const cleanPromptTitle = (v: unknown) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, PROMPT_TITLE_MAX);
 /** key ต้องอยู่ในทะเบียนปุ่ม และในศูนย์ AI */
-export const isPromptKey = (v: unknown): v is string => typeof v === "string" && !!promptButton(v) && !!paidService(v);
+export const isPromptKey = (v: unknown): v is string => {
+  if (typeof v !== "string") return false;
+  const b = promptButton(v);
+  return !!b && (b.copyOnly === true || !!paidService(v));
+};
+/** ปุ่มคัดลอกอย่างเดียว (ไม่มีบริการ AI ในระบบ) */
+export const isCopyOnlyKey = (v: string): boolean => promptButton(v)?.copyOnly === true;
 
 export type SavedPrompt = { id: string; service_key: string; title: string | null; body: string; deleted_at: string | null; created_at: string; updated_at: string };
 export type PromptTemplate = { id: string; service_key: string; body: string; created_by_name: string | null; updated_at: string };

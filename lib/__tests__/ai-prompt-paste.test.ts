@@ -78,7 +78,7 @@ describe("parseSingleCaption / brandDraftFromJson", () => {
 
 describe("ทะเบียนปุ่มโหมด prompt", () => {
   it("ทุกปุ่มมีในศูนย์ AI · กลุ่ม B ครบ", () => {
-    for (const b of AI_PROMPT_BUTTONS) expect(paidService(b.key), b.key).not.toBeNull();
+    for (const b of AI_PROMPT_BUTTONS.filter((x) => !x.copyOnly)) expect(paidService(b.key), b.key).not.toBeNull();
     for (const k of ["ai.caption", "ai.mass_plan", "ai.brand_profile"]) expect(promptButton(k)?.result).toBe("text");
   });
   it("รายการไม่ต้องมีโหมด prompt = key ที่มีจริง และไม่ซ้ำกับปุ่มที่มีแล้ว", () => {

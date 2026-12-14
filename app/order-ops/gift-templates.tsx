@@ -16,6 +16,7 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import dynamic from "next/dynamic";
 import { ErrorState, LoadingState } from "@/components/state-views";
 import { Popover } from "@/components/popover";
 import { askConfirm, askText } from "@/components/modal/ask-dialog";
@@ -31,6 +32,8 @@ import { acceptsMessage, foldLine, groupTemplates, isFolded, isSpecialTemplate, 
 type Tpl = { id: string; name: string; brand_id: string | null; doc: CardDoc; is_default: boolean; is_special?: boolean | null; builtin: boolean; group?: string | null; sort_order?: number; replaces_builtin?: string | null; updated_at: string | null; updated_by_name: string | null; deleted_at: string | null };
 type Font = UploadedFont & { format: string; size_bytes: number | null };
 const NO_GROUP = "ไม่มีกลุ่ม";
+/** ป๊อป prompt สร้างการ์ดด้วย AI — โหลดตอนกดเท่านั้น */
+const CardAiPromptDialog = dynamic(() => import("@/components/card-designer/ai-prompt-dialog").then((m) => m.CardAiPromptDialog), { ssr: false });
 
 async function gcJson<T = Record<string, unknown>>(url: string, init?: RequestInit): Promise<T> {
   const res = await apiFetch(url, init);
@@ -58,6 +61,7 @@ function TemplateList({ reloadKey, onChanged, newTab }: { reloadKey: number; onC
   const [kind, setKind] = useState<"" | "msg" | "fixed" | "fold" | "special">("");
   const [drag, setDrag] = useState<{ id: string; group: string } | null>(null);
   const [over, setOver] = useState<string | null>(null);   // id ใบที่ลากมาวางทับ / "g:กลุ่ม" = ท้ายกลุ่ม
+  const [aiOpen, setAiOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const onChangedRef = useRef(onChanged); onChangedRef.current = onChanged;
 
@@ -176,6 +180,9 @@ function TemplateList({ reloadKey, onChanged, newTab }: { reloadKey: number; onC
     <div>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <p className="text-[12px] text-slate-500">{t("ออกแบบครั้งเดียว ใบต่อไปพนักงานแก้แค่ข้อความ · ลากด้ามจับ ⋮⋮ หรือกด ▲▼ เพื่อเลื่อนลำดับ (บันทึกเอง ย้อนได้) · เลข 1, 2, 3 = ลำดับที่พนักงานเห็นตอนเลือกการ์ด", "Design once — after that staff only edit the message · Drag the ⋮⋮ handle or press ▲▼ to reorder (saves automatically, can be undone) · Numbers 1, 2, 3 = the order staff see when picking a card")}</p>
+        <div className="flex flex-wrap items-center gap-2">
+        <button type="button" onClick={() => setAiOpen(true)} title={t("คัดลอก prompt ไปสร้างรูปการ์ดใน ChatGPT / Gemini จากรูป reference", "Copy a prompt to make card artwork in ChatGPT / Gemini from a reference image")}
+          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-violet-200 bg-white px-3 text-sm text-violet-700 hover:bg-violet-50"><Icon value="i:sparkles" /> {t("Prompt การ์ด AI", "AI card prompt")}</button>
         <Popover align="right" panelClassName="w-64 p-1.5 text-[13px]" trigger={(toggle) => <button type="button" onClick={toggle} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-violet-600 px-3 text-sm font-medium text-white hover:bg-violet-700"><Icon value="i:plus" /> {t("ออกแบบแม่แบบใหม่", "Design new template")}</button>}>
           {() => (
             <div className="space-y-0.5">
@@ -185,7 +192,9 @@ function TemplateList({ reloadKey, onChanged, newTab }: { reloadKey: number; onC
             </div>
           )}
         </Popover>
+        </div>
       </div>
+      {aiOpen && <CardAiPromptDialog onClose={() => setAiOpen(false)} />}
       <div className="mb-3 flex flex-wrap gap-1.5">
         {([["", t("ทั้งหมด", "All")], ["msg", t(TEMPLATE_FILL_LABEL.fillable.th, TEMPLATE_FILL_LABEL.fillable.en)], ["fixed", t(TEMPLATE_FILL_LABEL.fixed.th, TEMPLATE_FILL_LABEL.fixed.en)], ["fold", t("การ์ดพับ", "Folded card")], ["special", t("การ์ดพิเศษ", "Special card")]] as const).map(([k, l]) => (
           <button key={k} type="button" onClick={() => setKind(k)} className={`h-7 rounded-full border px-3 text-[12px] ${kind === k ? "border-violet-300 bg-violet-50 text-violet-800" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"}`}>{l}</button>

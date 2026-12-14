@@ -11,6 +11,7 @@
 import { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import dynamic from "next/dynamic";
 import { PlaygroundShell } from "@/components/playground-shell";
 import { AccessDenied, useAuth, usePermission } from "@/components/auth";
 import { ErrorState, LoadingState } from "@/components/state-views";
@@ -24,6 +25,9 @@ import { useT } from "@/components/i18n";
 import { apiFetch } from "@/lib/api";
 import { tr } from "@/lib/lang";
 import { builtinTemplates, hasRole, isBuiltinId, isFolded, isSpecialTemplate, newFoldedDoc, type CardDoc } from "@/lib/gift-card-design";
+
+/** ป๊อป prompt สร้างการ์ดด้วย AI (ขนาด/ทิศพับจากแม่แบบนี้) — โหลดตอนกดเท่านั้น */
+const CardAiPromptDialog = dynamic(() => import("@/components/card-designer/ai-prompt-dialog").then((m) => m.CardAiPromptDialog), { ssr: false });
 
 async function gcJson<T = Record<string, unknown>>(url: string, init?: RequestInit): Promise<T> {
   const res = await apiFetch(url, init);
@@ -69,6 +73,7 @@ function Body() {
   const [fonts, setFonts] = useState<UploadedFont[]>([]);
   const [err, setErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
 
   const snap = (d: CardDoc | null, n: string, b: string, def: boolean, g = "", sp2 = false) => JSON.stringify([d, n, b, def, g, sp2]);
   const load = useCallback(async () => {
@@ -127,7 +132,10 @@ function Body() {
         <Link href="/order-ops/instructions?s=settings" className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50" aria-label={t("กลับ", "Back")}><Icon value="i:arrow-left" /></Link>
         <h1 className="text-lg font-bold text-slate-900">{builtinId ? t("แก้แม่แบบในตัว", "Edit built-in template") : id ? t("แก้แม่แบบการ์ด", "Edit card template") : isFolded(doc) ? t("ออกแบบการ์ดพับ A6 ใหม่", "Design new A6 folded card") : t("ออกแบบแม่แบบใหม่", "Design new template")}</h1>
         {builtinId && <span className="rounded bg-sky-50 px-2 py-0.5 text-[12px] text-sky-700">{t("บันทึกแล้วใช้ฉบับนี้แทนของเดิม · คืนค่าเดิมได้", "Once saved, this copy replaces the original · you can restore the original")}</span>}
+        <button type="button" onClick={() => setAiOpen(true)} title={t("คัดลอก prompt ไปสร้างรูปการ์ดใน ChatGPT / Gemini จากรูป reference (ขนาดตามแม่แบบนี้)", "Copy a prompt to make card artwork in ChatGPT / Gemini from a reference image (sized for this template)")}
+          className="ml-auto inline-flex h-8 items-center gap-1.5 rounded-lg border border-violet-200 bg-white px-3 text-[13px] text-violet-700 hover:bg-violet-50"><Icon value="i:sparkles" /> {t("Prompt การ์ด AI", "AI card prompt")}</button>
       </div>
+      {aiOpen && <CardAiPromptDialog doc={doc} onClose={() => setAiOpen(false)} />}
       <div className="mb-3 flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-3">
         <label className="min-w-[200px] flex-1 text-[12px] text-slate-500">{t("ชื่อแม่แบบ", "Template name")}
           <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder={t("เช่น วันเกิด Louis Montini", "e.g. Birthday Louis Montini")} className="mt-0.5 h-9 w-full rounded-lg border border-slate-200 px-2 text-sm text-slate-800" />
