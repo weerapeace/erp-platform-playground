@@ -19,6 +19,7 @@ export const MENU_PERMISSION_RULES: MenuPermRule[] = [
   { href: "/tasks/shoot", sameAs: "/tasks" },   // อ้างอิงถ่ายงาน (คลิป/รูปบนกระดานแคมเปญเป็นอัลบัม · ติ๊กถ่ายแล้ว = tasks.view · ซ่อนอัลบัม = tasks.edit)
   { href: "/tasks/content-calendar", sameAs: "/tasks" },
   { href: "/tasks/plan", sameAs: "/tasks" },   // แผนงานทีม — ใช้สิทธิ์ tasks.view/create/edit/delete
+  { href: "/tasks/workflow", sameAs: "/tasks" },   // Workflow แคนวาส (ดู = tasks.view · จัดผัง = admin.users)
   { href: "/tasks/mail-rules", sameAs: "/tasks" },   // อีเมลเป็นงาน — ดู tasks.view · ตั้งกฎ tasks.edit · ลบงานที่สร้างผิด tasks.delete
   { href: "/marketing/content-plan", sameAs: "/tasks" },
   { href: "/tasks/nesting", prefixes: ["nesting."] },

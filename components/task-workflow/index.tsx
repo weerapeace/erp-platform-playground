@@ -34,7 +34,7 @@ import { CH, ruleLine } from "@/components/flow-map/steps";
 const fmt = (n: number) => n.toLocaleString("th-TH");
 const newId = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`);
 /** คำเรียกของแต่ละเส้นทาง [ไทย, อังกฤษ] */
-const UNIT: Record<TwFlow, [string, string]> = { task: ["งาน", "tasks"], post: ["โพสต์", "posts"], album: ["อัลบั้ม", "albums"], pt: ["ตั๋ว", "tickets"] };
+export const UNIT: Record<TwFlow, [string, string]> = { task: ["งาน", "tasks"], post: ["โพสต์", "posts"], album: ["อัลบั้ม", "albums"], pt: ["ตั๋ว", "tickets"] };
 type Tab = "task" | "content" | "pt" | "rules" | "inbox" | "linebot" | "lineinbox";
 const TAB_KEY = "task-workflow-tab";   // จำแท็บล่าสุด (ต่อเครื่อง/คน) — ข้อ 3
 const isTab = (v: unknown): v is Tab => typeof v === "string" && ["task", "content", "pt", "rules", "inbox", "linebot", "lineinbox"].includes(v);
@@ -59,6 +59,9 @@ export function TaskWorkflowPopup({ onClose, onOpenTask }: { onClose: () => void
       description={t("ผังเส้นทางสถานะ งาน · คอนเทนต์ · ช่าง Pattern + ตั้งแจ้งเตือนและกฎอัตโนมัติ (ระบบเดียวกับฝ่ายผลิต)", "Status flows for tasks, content and pattern work + alerts and automation (same system as production)")}
       headerActions={
         <div className="flex items-center gap-1">
+          <Link href={`/tasks/workflow?flow=${tab === "content" ? "post" : tab === "pt" ? "pt" : "task"}`} className="h-8 px-2.5 inline-flex items-center gap-1 rounded-lg text-[12px] text-violet-700 hover:bg-violet-50" title={t("เปิดผังแบบแคนวาส (จัดกล่อง · ไอคอน · พนักงาน)", "Open the canvas page (arrange · icons · staff)")}>
+            <Icon value="i:map" size={13} /><span className="hidden sm:inline">{t("หน้าแคนวาส", "Canvas page")}</span>
+          </Link>
           {tab !== "rules" && tab !== "inbox" && tab !== "linebot" && tab !== "lineinbox" && (
             <Link href={settingsHref} className="h-8 px-2.5 inline-flex items-center gap-1 rounded-lg text-[12px] text-slate-600 hover:bg-slate-100" title={tab === "task" ? t("เพิ่ม/แก้สถานะและเส้นทางที่ย้ายได้", "Add or edit statuses and allowed moves") : t("เปิดหน้าของเส้นทางนี้", "Open this flow's page")}>
               <Icon value={tab === "task" ? "i:settings" : "i:external-link"} size={13} /><span className="hidden sm:inline">{tab === "task" ? t("แก้สถานะ/เส้นทาง", "Edit statuses") : t("เปิดหน้า", "Open page")}</span>
@@ -193,7 +196,7 @@ function Metric({ label, value, bad }: { label: string; value: string; bad?: boo
 }
 
 /** กฎที่เกี่ยวกับสถานะนี้ (ตัวเลขมุมกล่อง) — เกณฑ์เดียวกับ StepRulesTab status=… */
-function statusRuleCount(scene: Parameters<typeof stepRules>[0], step: string, k: string): number {
+export function statusRuleCount(scene: Parameters<typeof stepRules>[0], step: string, k: string): number {
   const r = stepRules(scene, step);
   return r.alerts.filter((x) => x.ev?.to === k || x.ev?.from === k).length
     + r.chains.filter((c) => c.when.some((w) => w.to === k || w.from === k) || c.then.some((a) => a.type === "move" && a.status === k)).length;
@@ -310,7 +313,7 @@ function FlowGraph({ data, sel, onPick, name, rulesOf, unit, badges }: { data: T
 }
 
 /** แผงของสถานะที่เลือก: มาจาก/ไปต่อ · รายการงาน · แบบกฎสำเร็จรูป · กฎของสถานะนี้ */
-function StatusPanel({ flow, s, data, name, api, onPick, onOpenTask }: {
+export function StatusPanel({ flow, s, data, name, api, onPick, onOpenTask }: {
   flow: TwFlow; s: TwStatus; data: TwData; name: (k: string) => string; api: ReturnType<typeof useFlowSteps>; onPick: (k: string) => void; onOpenTask: (id: string) => void;
 }) {
   const t = useT();

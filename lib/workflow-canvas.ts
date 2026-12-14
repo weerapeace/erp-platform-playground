@@ -1,0 +1,111 @@
+/**
+ * 🎨 แคนวาส Workflow (ของกลาง · เจ้าของเลือก 2026-12-14 แบบ A + ข้อ 1,2,3,4,5,7) — ค่าที่ทีมจัดไว้บนแคนวาส
+ *   ตำแหน่งกล่อง · ไอคอนต่อสถานะ · โน้ต/สติกเกอร์ → เก็บ ui_config key `workflow_canvas_<flow>` (API /api/creative-tasks/workflow-canvas)
+ *   ล้วน ๆ (ไม่มี DB) — ทดสอบได้ · หน้าจอ = components/workflow-canvas
+ */
+export type WfPoint = { x: number; y: number };
+export type WfNote = { id: string; x: number; y: number; text: string; color: WfNoteColor; w?: number };
+export const WF_NOTE_COLORS = ["amber", "sky", "rose", "emerald", "violet"] as const;
+export type WfNoteColor = (typeof WF_NOTE_COLORS)[number];
+export type WfLayout = { pos: Record<string, WfPoint>; icons: Record<string, string>; notes: WfNote[] };
+export const EMPTY_WF_LAYOUT: WfLayout = { pos: {}, icons: {}, notes: [] };
+
+/** ขนาดโลก (พิกัดแคนวาส) */
+export const WF_BOX = { w: 136, h: 82 };
+export const WF_WORLD = { w: 2400, h: 1400 };
+export const WF_NOTE_MAX = 60;
+const KEY_RE = /^[a-z0-9_\-:.]{1,60}$/;
+const ICON_RE = /^(i|a|c|img):[\w\-:./~#]{1,200}$/;
+
+const num = (v: unknown, lo: number, hi: number): number | null => {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.round(Math.min(hi, Math.max(lo, n))) : null;
+};
+
+/** ทำความสะอาดค่าที่รับมา (กันค่าแปลก/ใหญ่เกิน) */
+export function cleanWfLayout(v: unknown): WfLayout {
+  const o = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+  const pos: Record<string, WfPoint> = {};
+  for (const [k, p] of Object.entries((o.pos && typeof o.pos === "object" ? o.pos : {}) as Record<string, unknown>)) {
+    if (!KEY_RE.test(k) || !p || typeof p !== "object") continue;
+    const x = num((p as WfPoint).x, 0, WF_WORLD.w - WF_BOX.w), y = num((p as WfPoint).y, 0, WF_WORLD.h - WF_BOX.h);
+    if (x !== null && y !== null) pos[k] = { x, y };
+  }
+  const icons: Record<string, string> = {};
+  for (const [k, i] of Object.entries((o.icons && typeof o.icons === "object" ? o.icons : {}) as Record<string, unknown>)) {
+    if (KEY_RE.test(k) && typeof i === "string" && ICON_RE.test(i)) icons[k] = i;
+  }
+  const notes: WfNote[] = [];
+  for (const n of Array.isArray(o.notes) ? o.notes : []) {
+    if (!n || typeof n !== "object" || notes.length >= WF_NOTE_MAX) continue;
+    const r = n as Record<string, unknown>;
+    const id = typeof r.id === "string" && KEY_RE.test(r.id) ? r.id : null;
+    const x = num(r.x, 0, WF_WORLD.w - 80), y = num(r.y, 0, WF_WORLD.h - 40);
+    if (!id || x === null || y === null) continue;
+    const color = (WF_NOTE_COLORS as readonly string[]).includes(String(r.color)) ? (r.color as WfNoteColor) : "amber";
+    const w = num(r.w, 100, 420);
+    notes.push({ id, x, y, text: String(r.text ?? "").slice(0, 500), color, ...(w ? { w } : {}) });
+  }
+  return { pos, icons, notes };
+}
+
+/** ตำแหน่งเริ่มต้นจากช่องตาราง (row/col) — กล่องที่ทีมยังไม่ได้ลาก */
+export function wfDefaultPos(slots: { key: string; row: number; col: number }[]): Record<string, WfPoint> {
+  const out: Record<string, WfPoint> = {};
+  for (const s of slots) out[s.key] = { x: 60 + s.col * 220, y: 70 + s.row * 170 };
+  return out;
+}
+
+/** กรอบที่ครอบทุกอย่าง (ใช้ "พอดีจอ" + แผนที่ย่อ) */
+export function wfBounds(pos: Record<string, WfPoint>, notes: WfNote[]): { x: number; y: number; w: number; h: number } {
+  const xs: number[] = [], ys: number[] = [], xe: number[] = [], ye: number[] = [];
+  for (const p of Object.values(pos)) { xs.push(p.x); ys.push(p.y - 30); xe.push(p.x + WF_BOX.w); ye.push(p.y + WF_BOX.h); }
+  for (const n of notes) { xs.push(n.x); ys.push(n.y); xe.push(n.x + (n.w ?? 180)); ye.push(n.y + 70); }
+  if (!xs.length) return { x: 0, y: 0, w: 800, h: 400 };
+  const x = Math.min(...xs) - 40, y = Math.min(...ys) - 40;
+  return { x, y, w: Math.max(...xe) + 40 - x, h: Math.max(...ye) + 40 - y };
+}
+
+/** จัดคนเข้ากล่อง: คนเดียวถือหลายสถานะ = ยืนที่กล่องที่ถืองานมากสุด (เท่ากัน = ขั้นแรกตามลำดับ) */
+export function wfPeopleAt<T extends { id: string; n: number }>(byStatus: Record<string, T[]>, order: string[]): Record<string, T[]> {
+  const best = new Map<string, { k: string; n: number; i: number }>();
+  order.forEach((k, i) => {
+    for (const p of byStatus[k] ?? []) {
+      const b = best.get(p.id);
+      if (!b || p.n > b.n) best.set(p.id, { k, n: p.n, i });
+    }
+  });
+  const out: Record<string, T[]> = {};
+  for (const k of order) out[k] = (byStatus[k] ?? []).filter((p) => best.get(p.id)?.k === k).sort((a, b) => b.n - a.n);
+  return out;
+}
+
+/** ไอคอนตั้งต้นของสถานะ (ทีมเปลี่ยนเองได้บนแคนวาส) — เดาจากชื่อรหัส */
+export function wfDefaultIcon(key: string, terminal: boolean): string {
+  const k = key.toLowerCase();
+  if (/cancel|reject|void/.test(k)) return "i:ban";
+  if (/review|check|wait|pending|submitted/.test(k)) return "i:eye";
+  if (/revise|fix|sent_back|return/.test(k)) return "i:tool";
+  if (/approv/.test(k)) return "i:circle-check";
+  if (/draft|new|todo|plan|idea/.test(k)) return "i:pencil";
+  if (/progress|doing|work|making|sewing|active/.test(k)) return "i:hammer";
+  if (/post|publish|sched/.test(k)) return "i:send";
+  if (/block|hold|stuck/.test(k)) return "i:alert-triangle";
+  if (terminal || /done|finish|complete|closed/.test(k)) return "i:confetti";
+  return "i:circle-dot";
+}
+
+/** เส้นบนผัง: ทางตามตั้งค่า (ไม่นับ ยกเลิก/เปิดใหม่ที่ยังไม่เคยเกิด) + การย้ายจริงที่ข้ามขั้น */
+export function wfEdges(d: { statuses: { key: string; is_terminal: boolean }[]; transitions: { from_key: string; to_key: string }[]; moves: { from: string; to: string; n: number }[] }): { a: string; b: string; n: number; allowed: boolean }[] {
+  const keys = new Set(d.statuses.map((s) => s.key)), term = new Set(d.statuses.filter((s) => s.is_terminal).map((s) => s.key));
+  const nOf = (a: string, b: string) => d.moves.find((m) => m.from === a && m.to === b)?.n ?? 0;
+  const out: { a: string; b: string; n: number; allowed: boolean }[] = [], seen = new Set<string>();
+  for (const tr of d.transitions) {
+    const n = nOf(tr.from_key, tr.to_key);
+    if ((tr.to_key === "cancelled" || term.has(tr.from_key)) && !n) continue;
+    if (!keys.has(tr.from_key) || !keys.has(tr.to_key) || seen.has(`${tr.from_key}>${tr.to_key}`)) continue;
+    seen.add(`${tr.from_key}>${tr.to_key}`); out.push({ a: tr.from_key, b: tr.to_key, n, allowed: true });
+  }
+  for (const m of d.moves) if (!seen.has(`${m.from}>${m.to}`) && keys.has(m.from) && keys.has(m.to)) { seen.add(`${m.from}>${m.to}`); out.push({ a: m.from, b: m.to, n: m.n, allowed: false }); }
+  return out;
+}
