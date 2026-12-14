@@ -1040,12 +1040,13 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
    * ⚠️ งานที่ทำกับทั้งชุด (แปลสี / เพิ่มไซส์หลายสี) ต้องใช้ตัวนี้ ไม่ใช่ rows ที่โชว์อยู่
    *    เคสจริง: MGN193 มี 44 แถว (11 สี + 33 ไซส์) แต่ตารางโหลด 20 → แปลสีได้แค่ถึง 05
    */
-  const fetchAllRows = useCallback(async (): Promise<Record<string, unknown>[]> => {
+  const fetchAllRows = useCallback(async (sortBy?: string): Promise<Record<string, unknown>[]> => {
     if (matchValue == null || matchValue === "" || !fk) return [];
     const flt = encodeURIComponent(JSON.stringify({ [fk]: matchCond }));
+    const sortQ = sortBy ? `&sort_by=${encodeURIComponent(sortBy)}&sort_dir=asc` : "";   // จัดเรียง SKU ลูก = ตามลำดับที่จัดไว้ (sort_order · ยังไม่จัด = ตามรหัส)
     const out: Record<string, unknown>[] = [];
     for (let off = 0; off < 2000; off += 200) {                 // ไล่ทีละ 200 กัน worker หนัก
-      const j = await apiFetch(`/api/master-v2/${moduleKey}?limit=200&offset=${off}&filters=${flt}`).then((r) => r.json());
+      const j = await apiFetch(`/api/master-v2/${moduleKey}?limit=200&offset=${off}&filters=${flt}${sortQ}`).then((r) => r.json());
       const page = (j.data ?? j.rows ?? []) as Record<string, unknown>[];
       out.push(...page);
       if (page.length < 200 || out.length >= Number(j.total ?? out.length)) break;
@@ -1696,13 +1697,13 @@ export function RelationOne2Many({ config, recordId, title, fieldId, configurabl
   const [reorderRows, setReorderRows] = useState<Record<string, unknown>[] | null>(null);
   const canReorder = canAdd && moduleKey === "skus-v2" && !!parentCode && !!recordId && rows.length > 1;
   const reorderBtn = canReorder ? (
-    <button type="button" onClick={() => { void fetchAllRows().then((all) => setReorderRows(all)).catch(() => toast.error(tr("โหลดรายการไม่สำเร็จ", "Couldn't load the list"))); }}
+    <button type="button" onClick={() => { void fetchAllRows("sort_order").then((all) => setReorderRows(all)).catch(() => toast.error(tr("โหลดรายการไม่สำเร็จ", "Couldn't load the list"))); }}
       title={t("ลากสลับลำดับ SKU ลูก แล้วรันรหัสใหม่ตามลำดับ (ตัวที่ใช้แล้วคงรหัสเดิม)", "Drag to reorder child SKUs and renumber codes in order (used SKUs keep their code)")}
       className="flex-shrink-0 h-6 px-2 rounded-md text-xs font-medium border border-slate-200 text-slate-600 hover:bg-slate-50 inline-flex items-center gap-1">
       <Icon name="grip-vertical" size={12} />{t("จัดเรียง + รันรหัส", "Reorder + renumber")}</button>
   ) : null;
   const reorderModal = reorderRows && recordId ? (
-    <ChildReorderModal rows={reorderRows} parentId={String(recordId)} parentCode={String(parentCode ?? "")} titleField={titleField}
+    <ChildReorderModal rows={reorderRows} parentId={String(recordId)} parentCode={String(parentCode ?? "")} titleField={titleField} imageField={imageField}
       onDone={() => { setSort({ col: "sort_order", dir: "asc" }); load(); }} onClose={() => setReorderRows(null)} />
   ) : null;
   const fakeModal = fakeRows ? <FakePriceDialog rows={fakeRows} onApply={applyFakePrices} onClose={() => setFakeRows(null)} /> : null;

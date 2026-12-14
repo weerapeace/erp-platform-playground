@@ -13,20 +13,40 @@ import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { ERPModal } from "@/components/modal";
 import { useToast } from "@/components/toast";
+import { HoverPreview } from "@/components/hover-image";
 
 type Row = Record<string, unknown>;
-type Item = { id: string; code: string; name: string; locked: boolean; why: string };
+type Item = { id: string; code: string; name: string; img: string | null; locked: boolean; why: string };
 
-export function ChildReorderModal({ rows, parentId, parentCode, titleField, nameField = "color_th", onDone, onClose }: {
-  rows: Row[]; parentId: string; parentCode: string; titleField: string; nameField?: string;
+// รูปปก (cover) ของ SKU ลูก — ใช้ฟิลด์รูปของตาราง ถ้าไม่ได้ส่งมา ไล่หาช่องรูปที่มีค่า
+const IMG_KEYS = ["cover_image_r2_key", "image_key", "cover_url", "image_url", "cover_image", "image", "thumbnail_url", "photo_url"];
+const imgUrl = (v: unknown) => {
+  const s = v == null ? "" : String(v);
+  if (!s) return null;
+  return /^(https?:|\/|data:)/.test(s) ? s : `/api/r2-image?key=${encodeURIComponent(s)}`;
+};
+const sortOrderOf = (r: Row) => {
+  const n = Number(r.sort_order);
+  return r.sort_order == null || r.sort_order === "" || !Number.isFinite(n) ? Infinity : n;
+};
+
+export function ChildReorderModal({ rows, parentId, parentCode, titleField, imageField, nameField = "color_th", onDone, onClose }: {
+  rows: Row[]; parentId: string; parentCode: string; titleField: string; imageField?: string; nameField?: string;
   onDone: () => void; onClose: () => void;
 }) {
   const t = useT();
   const toast = useToast();
   const prefix = `${parentCode.toUpperCase()}-`;
-  const start = useMemo<Item[]>(() => rows.map((r) => ({
-    id: String(r.id), code: String(r[titleField] ?? ""), name: String(r[nameField] ?? r.color ?? r.name_th ?? ""), locked: true, why: "",
-  })), [rows, titleField, nameField]);
+  // เปิดมา = ลำดับที่จัดไว้ (sort_order) · ตัวที่ยังไม่เคยจัดไปท้าย เรียงตามรหัส — ไม่เรียงแบบอื่นเอง (เจ้าของสั่ง 2026-12-14)
+  const start = useMemo<Item[]>(() => [...rows]
+    .sort((a, b) => (sortOrderOf(a) - sortOrderOf(b)) || String(a[titleField] ?? "").localeCompare(String(b[titleField] ?? ""), undefined, { numeric: true }))
+    .map((r) => {
+      const key = imageField && r[imageField] ? imageField : IMG_KEYS.find((k) => r[k] != null && r[k] !== "");
+      return {
+        id: String(r.id), code: String(r[titleField] ?? ""), name: String(r[nameField] ?? r.color ?? r.name_th ?? ""),
+        img: key ? imgUrl(r[key]) : null, locked: true, why: "",
+      };
+    }), [rows, titleField, nameField, imageField]);
   const [items, setItems] = useState<Item[]>(start);
   const [checking, setChecking] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -128,6 +148,16 @@ export function ChildReorderModal({ rows, parentId, parentCode, titleField, name
               className={`flex items-center gap-2 px-2 py-1.5 rounded-lg border text-[13px] cursor-grab ${dragId === x.id ? "opacity-40" : ""} ${x.locked ? "bg-slate-50 border-slate-200" : "bg-white border-slate-200"}`}>
               <Icon name="grip-vertical" size={14} className="text-slate-300 shrink-0" />
               <span className="w-5 text-[11px] text-slate-400 tabular-nums">{i + 1}</span>
+              {x.img ? (
+                <HoverPreview url={x.img} previewW={280}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={x.img} alt="" draggable={false} loading="lazy" className="w-10 h-10 rounded-md object-cover border border-slate-200 bg-slate-50 shrink-0" />
+                </HoverPreview>
+              ) : (
+                <span className="w-10 h-10 rounded-md border border-dashed border-slate-200 bg-slate-50 shrink-0 inline-flex items-center justify-center text-slate-300" title={t("ยังไม่มีรูปปก", "No cover image")}>
+                  <Icon name="photo" size={14} />
+                </span>
+              )}
               <span className="flex-1 min-w-0 truncate text-slate-700">
                 {x.name || "—"}
                 {x.locked && !checking && <span className="ml-1.5 inline-flex items-center gap-0.5 h-5 px-1.5 rounded-full bg-amber-50 border border-amber-200 text-[10.5px] text-amber-800" title={x.why}>
