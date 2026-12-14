@@ -451,10 +451,27 @@ export const countQuotaOverMessage = (key: string, cap?: number | null) =>
  *   รุ่น 5.x "คิดก่อนตอบ" = บวกคำตอบตามระดับการคิด (น้อย 600 · กลาง 1,500 · มาก 4,000) */
 export type CallTokens = { in: number; out: number };
 export const DEFAULT_CALL_TOKENS: CallTokens = { in: 3000, out: 400 };
+/** ราคาจากจำนวนคำตรง ๆ (ไม่บวกเวลาคิด) */
+function tokenCostThb(model: string | null | undefined, tin: number, tout: number): number {
+  const m = PAID_MODEL_CHOICES.find((x) => x.id === model) ?? PAID_MODEL_CHOICES[0];
+  return Math.round(((tin * m.inPerM + tout * m.outPerM) / 1e6) * 10000) / 10000;
+}
+/** ⚠️ บวกเผื่อเวลาคิดเสมอ (ไม่ส่ง effort = ระดับกลาง) — ใช้กับจำนวนคำ "ประมาณ" · ราคาที่โชว์คนให้ใช้ perCallThb (จำนวนคำจากที่ใช้จริงรวมเวลาคิดแล้ว) */
 export function callCostThb(model: string | null | undefined, t: CallTokens, effort?: ReasoningEffort | null): number {
   const m = PAID_MODEL_CHOICES.find((x) => x.id === model) ?? PAID_MODEL_CHOICES[0];
-  const out = t.out + reasoningExtraOut(m.id, effort);
-  return Math.round(((t.in * m.inPerM + out * m.outPerM) / 1e6) * 10000) / 10000;
+  return tokenCostThb(m.id, t.in, t.out + reasoningExtraOut(m.id, effort));
+}
+/**
+ * ราคาต่อครั้งที่โชว์ให้คนเห็น — ศูนย์ AI (/admin/paid-services) + ป้ายราคาปุ่ม AI (components/ai-price-tag) ใช้ตัวนี้ตัวเดียว ตัวเลขจะได้ตรงกัน
+ *   จำนวนคำจากที่ใช้จริง (source "history") = รวม "เวลาคิด" ไว้แล้ว → ไม่บวกเผื่อซ้ำ
+ *     ดูราคาที่รุ่น/ระดับการคิดอื่น (เช่น ป๊อปเปลี่ยนรุ่นหลัก) → ปรับเฉพาะส่วนต่างจากรุ่น/ระดับที่ใช้จริง (base)
+ *   ยังไม่เคยใช้ (estimate) → บวกเผื่อเวลาคิดเต็มตามระดับ (เหมือน callCostThb)
+ * พบ 2026-12-14: บวกซ้ำทำให้แพงเกินจริง ~12 เท่า (AI ตั้งชื่อชิ้นส่วนตัวละคร จริงเฉลี่ย ฿0.044 แต่โชว์ ฿0.61)
+ */
+export function perCallThb(model: string | null | undefined, t: CallTokens & { source?: "history" | "estimate" }, effort?: ReasoningEffort | null, base?: { model?: string | null; effort?: ReasoningEffort | null }): number {
+  if (t.source !== "history") return callCostThb(model, t, effort);
+  const delta = reasoningExtraOut(model, effort) - reasoningExtraOut(base?.model ?? model, base?.effort ?? effort);
+  return tokenCostThb(model, t.in, Math.max(0, t.out + delta));
 }
 /** ใช้ได้อีกกี่ครั้ง จากเงินที่เหลือ ÷ ราคาต่อครั้ง (ไม่รู้ราคา = null) */
 export const callsFromThb = (thb: number, perCall: number): number | null => (perCall > 0 ? Math.max(0, Math.floor((thb + 1e-9) / perCall)) : null);

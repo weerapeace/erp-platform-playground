@@ -24,7 +24,7 @@ import { PromptTemplatesCard } from "@/components/ai-prompt-mode/template-card";
 import { apiFetch } from "@/lib/api";
 import { isClaudeModel, type ReasoningEffort } from "@/lib/ai-caption-models";
 import { useT } from "@/components/i18n";
-import { callCostThb, callsFromThb, followsMain, followsRead, MODEL_SOURCE_LABEL, MODEL_SOURCE_LABEL_EN, modelSource, PROVIDER_LABEL, type ModelSource, type BudgetState, type CallTokens, type PaidBudget, type PaidProvider, type PaidService, type QuotaUnit, type ServiceAccess } from "@/lib/paid-services";
+import { callsFromThb, followsMain, perCallThb, followsRead, MODEL_SOURCE_LABEL, MODEL_SOURCE_LABEL_EN, modelSource, PROVIDER_LABEL, type ModelSource, type BudgetState, type CallTokens, type PaidBudget, type PaidProvider, type PaidService, type QuotaUnit, type ServiceAccess } from "@/lib/paid-services";
 
 /** cost_thb = เงินจริง · credit_thb = จ่ายจากเครดิต Claude (ไม่ใช่เงินเพิ่ม) */
 type Stat = { calls: number; failed: number; cost_thb: number; tokens: number; credit_thb?: number };
@@ -63,7 +63,9 @@ type OffTarget = { row: Row; place: PlaceRow | null };
 const baht = (n: number) => (n === 0 ? "฿0" : n < 1 ? `฿${n.toFixed(2)}` : `฿${n.toLocaleString("th-TH", { maximumFractionDigits: n < 100 ? 1 : 0 })}`);
 /** ราคาต่อครั้ง — เล็กมากโชว์ 3 ตำแหน่ง */
 const perCallText = (n: number) => (n < 0.001 ? "<฿0.001" : n < 0.1 ? `฿${n.toFixed(3)}` : `฿${n.toFixed(2)}`);
-const perCallOf = (r: { call_tokens: Row["call_tokens"] }, model: string | null | undefined, effort?: ReasoningEffort) => (r.call_tokens ? callCostThb(model, r.call_tokens, effort) : null);
+/** ราคาต่อครั้ง — ของกลาง perCallThb (ตัวเดียวกับป้ายราคาปุ่ม AI) · base = รุ่น/ระดับที่ใช้จริงล่าสุด (จำนวนคำเฉลี่ยมาจากรุ่นนั้น) */
+const perCallOf = (r: { call_tokens: Row["call_tokens"]; used_model?: string | null }, model: string | null | undefined, effort?: ReasoningEffort, baseEffort?: ReasoningEffort) =>
+  (r.call_tokens ? perCallThb(model, r.call_tokens, effort, { model: r.used_model ?? model, effort: baseEffort ?? effort }) : null);
 const fmtWhen = (iso: string) => new Date(iso).toLocaleString("th-TH", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Bangkok" });
 
 export default function PaidServicesPage() {
@@ -238,7 +240,7 @@ function PaidServicesView() {
   const groupOrder = useMemo(() => { const order = [...new Set(rows.map((r) => r.group))]; return (g: string) => order.indexOf(g); }, [rows]);
   const toggleOpen = (k: string) => setOpen((cur) => { const n = new Set(cur); if (n.has(k)) n.delete(k); else n.add(k); return n; });
 
-  const pco = (r: Row, m: string | null | undefined) => perCallOf(r, m, main.effort);
+  const pco = (r: Row, m: string | null | undefined) => perCallOf(r, m, main.effort, main.effort);
   const columns: MiniColumn<Row>[] = [
     {
       key: "what", header: "ใช้ทำอะไร · อยู่หน้าไหน", width: "minmax(0,2fr)", sortValue: (r) => r.th, sortLabel: "ชื่อ",
@@ -470,7 +472,7 @@ function MainModelCard({ main, models, efforts, rows, history, read, claude, onC
   const readers = gpt.filter((r) => followsRead(r) && !r.model);
   /** ค่า AI ต่อเดือนโดยประมาณ ถ้าใช้รุ่นหลัก/ระดับคิดนี้ — จำนวนครั้ง 30 วันล่าสุด × ราคาต่อครั้งของรุ่นที่งานนั้นจะใช้ · งานบน Claude แยกเป็นเครดิต (ไม่ใช่เงินเพิ่ม) */
   const monthly = (model: string, effort: ReasoningEffort) => gpt.reduce((sum, r) => {
-    const m = rowModel(r, model, read.model); const c = m ? perCallOf(r, m, effort) : null;
+    const m = rowModel(r, model, read.model); const c = m ? perCallOf(r, m, effort, main.effort) : null;
     if (c === null) return sum;
     const v = c * r.calls_30d;
     return isClaudeModel(m) ? { ...sum, credit: sum.credit + v } : { ...sum, money: sum.money + v };

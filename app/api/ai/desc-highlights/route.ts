@@ -26,7 +26,7 @@ import { writeAudit } from "@/lib/audit";
 import { imageParts, imagesToDataUrls, openAiKey, productDetailModel } from "@/lib/ai-caption";
 import { AI_MODEL_CHOICES, isReasoningModel } from "@/lib/ai-caption-models";
 import { aiChat, callTokensFor, featureAccess, loadServiceSettings, usageAllowance } from "@/lib/paid-services-server";
-import { callCostThb } from "@/lib/paid-services";
+import { perCallThb as perCallFromTokens } from "@/lib/paid-services";
 import { brandProfileBlock } from "@/lib/marketing/brand-profile-server";
 import { parentImageKeys } from "@/lib/product-image-keys";
 import { cleanText, DESC_AI_MEMORY_KEY, hasMeasurement, isSimilar, memoryFor, normalizeMemory } from "@/lib/desc-ai-memory";
@@ -55,7 +55,7 @@ async function modelFor(): Promise<string> {
 /** ราคาต่อครั้ง (บาท) — มีประวัติใช้จริง = เฉลี่ยจริง (ตรงกับศูนย์ AI) · ยังไม่เคยใช้ = ประมาณจากจำนวนรูป */
 async function perCallThb(model: string, images: number): Promise<number> {
   const t = await callTokensFor(KEY);
-  return t.source === "history" ? callCostThb(model, t) : estThb(model, images);
+  return t.source === "history" ? perCallFromTokens(model, t) : estThb(model, images);   // ของกลาง: ใช้จริงแล้วไม่บวกเวลาคิดซ้ำ
 }
 /** ค่าใช้จ่ายประมาณต่อครั้ง (บาท) — รูปละ ~2,800 token (คิดเผื่อ) + ข้อความ ~2,500 · ตอบ ~900 (+เวลาคิดรุ่น 5.x) */
 function estThb(model: string, images: number): number {

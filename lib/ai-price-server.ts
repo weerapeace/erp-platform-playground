@@ -5,7 +5,7 @@
  * ใช้ที่ /api/ai/price · ส่วน pure + คำอธิบายเต็มอยู่ lib/ai-price.ts · คู่มือ docs/ai-price-tag.md
  */
 import { supabaseAdmin } from "@/lib/supabase-admin";
-import { callCostThb, placeKey, resolvePlace } from "@/lib/paid-services";
+import { perCallThb, placeKey, resolvePlace } from "@/lib/paid-services";
 import { callTokensFor, effectiveModel, monthSpend, serviceAccess, usageAllowance, type UseCtx } from "@/lib/paid-services-server";
 import { loadMainSetting } from "@/lib/ai-main-model-server";
 import { isClaudeModel } from "@/lib/ai-caption-models";
@@ -32,16 +32,16 @@ async function lastUsedModel(key: string): Promise<string | null> {
 }
 
 export async function aiPriceFor(key: string, ctx: UseCtx, canSeeCost: boolean): Promise<AiPriceInfo> {
+  const last = await lastUsedModel(key);
   const [model, tokens, main, access, sp] = await Promise.all([
-    lastUsedModel(key).then((last) => effectiveModel(key, last, ctx.place)),
+    effectiveModel(key, last, ctx.place),
     callTokensFor(key),
     loadMainSetting(),
     serviceAccess(key, ctx),
     monthSpend(),
   ]);
-  // จำนวนคำจากที่ใช้จริง = รวมเวลาคิดไว้แล้ว → ไม่บวกเผื่อซ้ำ (บวกซ้ำ = แพงเกินจริง ~12 เท่า ตรวจกับข้อมูลจริง 2026-12-14)
-  // ยังไม่เคยใช้ (ประมาณจากทะเบียน) → บวกเผื่อเวลาคิดตามระดับของรุ่นหลัก
-  const perCall = callCostThb(model, tokens, tokens.source === "history" ? null : main.effort);
+  // ของกลาง perCallThb — ตัวเดียวกับหน้าศูนย์ AI (ใช้จริงแล้วไม่บวกเวลาคิดซ้ำ · ยังไม่เคยใช้ = บวกเผื่อตามระดับรุ่นหลัก)
+  const perCall = perCallThb(model, tokens, main.effort, { model: last ?? model, effort: main.effort });
   const quota = await usageAllowance(key, ctx, perCall);
   const info: AiPriceInfo = { key, on: quota.on, access, remaining: quota.remaining, limit: quota.limit, shared: quota.shared };
   if (canSeeCost) {

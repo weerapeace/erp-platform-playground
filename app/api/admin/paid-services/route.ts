@@ -36,7 +36,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { openAiKey } from "@/lib/ai-caption";
 import { emailProvider } from "@/lib/email";
 import {
-  AUTO_USER_LABEL, budgetState, callCostThb, cleanAccess, DEFAULT_CALL_TOKENS, effectiveChoice, type ProviderChoice, canPickModel, canToggle, cleanBudget, isValidModel, monthStartBangkokIso, PAID_ACCESS_KEY, PAID_BUDGET_KEY, PAID_MODEL_CHOICES, PAID_SERVICES, type QuotaUnit,
+  AUTO_USER_LABEL, budgetState, perCallThb, cleanAccess, DEFAULT_CALL_TOKENS, effectiveChoice, type ProviderChoice, canPickModel, canToggle, cleanBudget, isValidModel, monthStartBangkokIso, PAID_ACCESS_KEY, PAID_BUDGET_KEY, PAID_MODEL_CHOICES, PAID_SERVICES, type QuotaUnit,
   followsMain, followsRead, paidService, placeKey, splitPlaceKey, usageBuckets, usageRangeStartIso, userBudgetState, userCap, type PaidBudget, type PaidProvider,
 } from "@/lib/paid-services";
 import { avgCallTokens, callTokensFor, checkBudgetAlerts, claudeCreditMonth, effectiveModel, invalidateServiceSettings, loadAccess, loadBudget } from "@/lib/paid-services-server";
@@ -363,7 +363,8 @@ export async function PATCH(request: NextRequest): Promise<NextResponse> {
       // เปลี่ยนหน่วย — แปลงค่าที่ตั้งไว้ตามราคาต่อครั้งของรุ่นที่ใช้อยู่ (ไม่รู้ราคา = ล้างค่า)
       const to: QuotaUnit = cq.unit;
       if (to === q.unit) return NextResponse.json({ data: { budget: before }, error: null });
-      const perCall = callCostThb(await effectiveModel(k, await lastUsedModel(k)), await callTokensFor(k));
+      const last = await lastUsedModel(k); const mainEffort = (await loadMainSetting()).effort;
+      const perCall = perCallThb(await effectiveModel(k, last), await callTokensFor(k), mainEffort, { model: last, effort: mainEffort });
       const conv = (v: number | null): number | null => {
         if (v === null || !(perCall > 0)) return null;
         return to === "thb" ? Math.max(0.01, Math.round(v * perCall * 100) / 100) : Math.max(1, Math.floor(v / perCall));

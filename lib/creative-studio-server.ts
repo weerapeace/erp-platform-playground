@@ -12,7 +12,7 @@ import { BRAND_FONTS_TABLE, STUDIO_TYPE_TABLE, type TypeItem } from "@/lib/creat
 import { STUDIO_READ_DEFAULT_MODEL, STUDIO_READ_KEY } from "@/lib/creative-studio-refs";
 import { EFFECT_CASES_TABLE, EFFECT_READS_TABLE, isVerdict, type EffectCaseRow, type EffectRead } from "@/lib/creative-studio-effects";
 import { callTokensFor, loadServiceSettings } from "@/lib/paid-services-server";
-import { callCostThb } from "@/lib/paid-services";
+import { perCallThb } from "@/lib/paid-services";
 import { AI_MODEL_CHOICES } from "@/lib/ai-caption-models";
 
 type Row = {
@@ -297,7 +297,7 @@ export async function studioReadModel(): Promise<string> {
 /** ราคาต่อครั้ง — มีประวัติ = เฉลี่ยจริง · ยังไม่เคยใช้ = ประมาณ (รูป 1 รูป high ~3,000 token + คำสั่ง ~600 · ตอบ ~900) */
 export async function studioReadPerCallThb(model: string): Promise<number> {
   const t = await callTokensFor(STUDIO_READ_KEY);
-  if (t.source === "history") return callCostThb(model, t);
+  if (t.source === "history") return perCallThb(model, t);   // ของกลาง: ใช้จริงแล้วไม่บวกเวลาคิดซ้ำ
   const m = AI_MODEL_CHOICES.find((x) => x.id === model) ?? AI_MODEL_CHOICES[0];
   return Math.round(((3600 * m.inPerM + 900 * m.outPerM) / 1e6) * 100) / 100;
 }

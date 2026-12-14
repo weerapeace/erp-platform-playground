@@ -7,7 +7,7 @@
  *   งานที่วิ่งบน Claude = "เครดิต Claude" (สีม่วง) แยกจากเงินบาท (สีส้ม)
  *
  * หน้าจอ: components/ai-price-tag (AiPriceTag · useAiPrice · useAiCostNotice) · API: /api/ai/price · เซิร์ฟเวอร์: lib/ai-price-server
- * ราคาคิดจากศูนย์ AI ที่เดียว (lib/paid-services callCostThb + จำนวนคำเฉลี่ยใช้จริง) — ห้ามคิดราคาเองในหน้า
+ * ราคาคิดจากศูนย์ AI ที่เดียว (lib/paid-services perCallThb + จำนวนคำเฉลี่ยใช้จริง) — ห้ามคิดราคาเองในหน้า
  * คู่มือ docs/ai-price-tag.md · เทสต์กันลืม lib/__tests__/ai-price-tag.test.ts
  */
 import { AI_MODEL_CHOICES } from "@/lib/ai-caption-models";

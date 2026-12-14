@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
-import { PAID_SERVICES } from "@/lib/paid-services";
+import { PAID_SERVICES, callCostThb, perCallThb } from "@/lib/paid-services";
 import { AI_PRICE_KIND, AI_PRICE_NO_BUTTON, AI_PRICE_TAG_PENDING, formatAiThb, shortModelLabel } from "@/lib/ai-price";
 
 const ROOT = path.resolve(__dirname, "../..");
@@ -45,6 +45,28 @@ describe("ป้ายราคาปุ่ม AI — กันลืม", () =>
   });
   it("ปุ่ม AI ตั้งชื่อชิ้นส่วนตัวละคร = ที่แรกที่มีป้าย", () => {
     expect(TAGGED.has("ai.avatar_part_name")).toBe(true);
+  });
+});
+
+describe("ราคาต่อครั้ง (perCallThb · ศูนย์ AI + ป้ายใช้ตัวเดียวกัน)", () => {
+  // ข้อมูลจริง 2026-12-14: AI ตั้งชื่อชิ้นส่วน เฉลี่ย 371 คำเข้า / 111 คำออก · Claude Sonnet 5.5 · คิดระดับกลาง
+  const hist = { in: 371, out: 111, source: "history" as const };
+  it("ใช้จริงแล้ว = ไม่บวกเวลาคิดซ้ำ (เดิมโชว์ ฿0.61 ทั้งที่จริง ~฿0.044)", () => {
+    const v = perCallThb("claude-sonnet-5-5", hist, "medium", { model: "claude-sonnet-5-5", effort: "medium" });
+    expect(v).toBeCloseTo((371 * 72 + 111 * 360) / 1e6, 3);   // ราคา Sonnet ฿72/฿360 ต่อล้านคำ
+    expect(perCallThb("claude-sonnet-5-5", hist)).toBe(v);    // ไม่ส่งระดับ = เท่ากัน (ไม่บวกเวลาคิดแอบ ๆ)
+    expect(callCostThb("claude-sonnet-5-5", hist, "medium")).toBeGreaterThan(0.5);
+  });
+  it("ยังไม่เคยใช้ = บวกเผื่อเวลาคิดตามระดับ (เท่าเดิม)", () => {
+    const est = { in: 600, out: 60, source: "estimate" as const };
+    expect(perCallThb("gpt-5.4-mini", est, "medium")).toBe(callCostThb("gpt-5.4-mini", est, "medium"));
+  });
+  it("ดูราคาที่ระดับ/รุ่นอื่น = ปรับเฉพาะส่วนต่าง", () => {
+    const same = perCallThb("gpt-5.4-mini", hist, "medium", { model: "gpt-5.4-mini", effort: "medium" });
+    expect(perCallThb("gpt-5.4-mini", hist, "high", { model: "gpt-5.4-mini", effort: "medium" })).toBeGreaterThan(same);
+    expect(perCallThb("gpt-5.4-mini", hist, "low", { model: "gpt-5.4-mini", effort: "medium" })).toBeLessThan(same);
+    // ประวัติมาจากรุ่นที่ไม่คิดก่อนตอบ → เปลี่ยนไปรุ่นที่คิด = บวกเวลาคิดเพิ่ม
+    expect(perCallThb("gpt-5.4-mini", hist, "medium", { model: "gpt-4.1-mini", effort: "medium" })).toBeGreaterThan(same);
   });
 });
 
