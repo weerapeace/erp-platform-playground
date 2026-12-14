@@ -30,7 +30,7 @@ import { formatDateTime } from "@/lib/date";
 import { cardStatus, extractEngraveText } from "@/lib/gift-card-design";
 import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
-import { ENGRAVE_MODE_LABEL, ENGRAVE_MODE_LABEL_EN, ENGRAVE_SOURCE_LABEL, ENGRAVE_SOURCE_LABEL_EN, commandSummary, type CommandDetail, type EngraveMode, type EngraveSource } from "@/lib/order-ops";
+import { ENGRAVE_MODE_LABEL, ENGRAVE_MODE_LABEL_EN, commandSummary, type CommandDetail, type EngraveMode, type EngraveSource } from "@/lib/order-ops";
 import { INS_STAGE_INFO, INS_STAGES, stageText, type InsStage } from "@/lib/order-ops-stage";
 import { InstructionForm, type Ins, type InsPrefill } from "./instruction-form";
 import { EngravePrintPreview } from "./engrave-print-preview";
@@ -217,7 +217,6 @@ function WorkCell({ r, compact = false }: { r: NoteRow; compact?: boolean }) {
           <span className="font-mono text-[11px] text-slate-500">{it.sku_code ?? it.parent_code ?? ""}{it.qty > 1 ? ` ×${it.qty}` : ""}</span>
         </div>
       ))}
-      {!compact && !engIns.length && r.engrave.sources.length > 0 && <div className="flex flex-wrap gap-1">{r.engrave.sources.map((s) => <span key={s} className="rounded bg-slate-100 px-1.5 text-[10px] text-slate-500">{t(ENGRAVE_SOURCE_LABEL[s], ENGRAVE_SOURCE_LABEL_EN[s])}</span>)}</div>}
     </div>
   );
 }
