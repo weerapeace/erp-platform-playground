@@ -17,7 +17,7 @@ import {
   type EvDoc, type EvKind, type EvOp, type EvRel, type EvChannel,
 } from "@/lib/doc-events";
 import {
-  CHAIN_DOCS, CHAIN_TARGETS, CHAIN_ACT_TYPES, NOTE_DOCS, NOTIFY_CHANNELS, chainTarget, isChainDoc, linked, settableFields,
+  CHAIN_DOCS, CHAIN_TARGETS, CHAIN_ACT_TYPES, NOTE_DOCS, NOTIFY_CHANNELS, chainTarget, isChainDoc, linked, settableFields, DRAFT_SRC, DRAFT_KINDS,
   type ChainAction, type ChainCond, type ChainDoc, type ChainEvent, type ChainSet,
 } from "@/lib/automation-chain";
 
@@ -132,6 +132,7 @@ export const blankAction = (type: ChainAction["type"], docs: EvDoc[], id: string
     case "notify": return { id, type, mode: "auto", channels: ["app"], users: [], ...(docs.length && docs.every((d) => relsOf(d).includes("creator")) ? { who: { rels: ["creator"] } } : {}) };
     case "task": return { id, type, mode: "auto", title: "{เอกสาร} {เลขที่}", due_days: 1 };
     case "note": return { id, type, mode: "auto", text: "" };
+    case "draft": return { id, type, mode: "confirm", make: "dn" };
     case "field": { const f = commonSettable(docs)[0]; return { id, type, mode: "auto", sets: f ? [f[1].type === "date" ? { col: f[0], days: 1 } : { col: f[0] }] : [] }; }
   }
 };
@@ -187,6 +188,13 @@ export function ActionCard({ a, n, docs, opts, onChange, onRemove, ro, drag }: {
             <label className="block"><span className="text-[12px] text-slate-500">{t("กำหนดเสร็จ +วัน", "Due in days")}</span>
               <input className={`${inp} w-24`} type="number" min={0} max={90} disabled={ro} value={a.due_days} onChange={(e) => onChange({ ...a, due_days: Math.max(0, Math.min(90, Number(e.target.value) || 0)) })} /></label>
           </div>
+        </div>
+      )}
+      {a.type === "draft" && (
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-2 text-[13px] text-slate-700"><Icon value="i:file-text" size={14} className="text-slate-400" />{t(DRAFT_KINDS[a.make].th, DRAFT_KINDS[a.make].en)}</div>
+          {docs.some((d) => !DRAFT_SRC.includes(d)) && <div className="text-[12px] text-amber-800">{t("ใช้ได้เมื่อ “เมื่อ” เป็น ใบขาย · ใบสั่งขาย · ใบเสนอราคา · ใบสั่งผลิต (หาใบขายจากใบสั่งขายที่ผูก)", "Works when “When” is an invoice, sales order, quotation or production order (finds the invoice via the linked sales order)")}</div>}
+          <div className="text-[11.5px] text-slate-500">{t("ดึงรายการสินค้าจากใบขายมาเป็นใบส่งของ “ร่าง” 1 ใบต่อลูกค้า · ไม่ตัดสต็อก · ข้ามใบขายที่มีใบส่งของอยู่แล้ว · สร้างในนามเจ้าของกฎ (ต้องมีสิทธิ์สร้างใบขาย) · ย้อน = ยกเลิกใบร่าง (เลขที่คืนให้ใช้ใหม่)", "Copies the invoice lines into a draft delivery note, one per customer · no stock moves · skips invoices that already have one · created as the rule owner (needs sales create permission) · undo = cancel the draft (number is reused)")}</div>
         </div>
       )}
       {a.type === "field" && <FieldBody a={a} docs={docs} onChange={onChange} ro={ro} />}

@@ -96,7 +96,15 @@ export type ChainAction =
   | { id: string; type: "notify"; mode: ChainMode; channels: EvChannel[]; who?: EvWho; users: ChainPerson[]; line?: string; title?: string; body?: string }
   | { id: string; type: "task"; mode: ChainMode; title: string; assignee?: ChainPerson; due_days: number }
   | { id: string; type: "note"; mode: ChainMode; text: string }
-  | { id: string; type: "field"; mode: ChainMode; sets: ChainSet[] };
+  | { id: string; type: "field"; mode: ChainMode; sets: ChainSet[] }
+  | { id: string; type: "draft"; mode: ChainMode; make: DraftKind };
+/** เปิดเอกสารร่าง: dn = ใบส่งของร่างจากใบขาย (ร่างเสมอ ไม่ตัดสต็อก · ย้อน = ยกเลิกใบร่าง) */
+export type DraftKind = "dn";
+/** เอกสารที่หาใบขายได้ (ใบขายเอง · ใบสั่งขาย · ใบเสนอราคา · ใบสั่งผลิต ผ่านใบสั่งขาย) */
+export const DRAFT_SRC: EvDoc[] = ["iv", "so", "qt", "mo"];
+export const DRAFT_KINDS: Record<DraftKind, { th: string; en: string; doc: ChainDoc }> = {
+  dn: { th: "ใบส่งของร่าง (จากใบขาย)", en: "Draft delivery note (from the invoice)", doc: "dn" },
+};
 /** ตั้งค่าช่องของใบนี้: ช่องคน = user · ช่องวันที่ = days (วันนี้ + N วัน · เวลาไทย) — ช่องสถานะ/เงินตั้งไม่ได้ (สถานะต้องผ่านประตู) */
 export type ChainSet = { col: string; user?: ChainPerson; days?: number };
 export type ChainActType = ChainAction["type"];
@@ -106,6 +114,7 @@ export const CHAIN_ACT_TYPES: Record<ChainActType, { th: string; en: string; ico
   task: { th: "สร้างงาน", en: "Create a task", icon: "i:checklist", color: "#0284c7", undo: true },
   note: { th: "เพิ่มความเห็นในใบ", en: "Add a comment", icon: "i:message-circle", color: "#059669", undo: false },
   field: { th: "ตั้งค่าช่อง", en: "Set fields", icon: "i:user-check", color: "#0d9488", undo: true },
+  draft: { th: "เปิดเอกสารร่าง", en: "Open a draft document", icon: "i:truck-delivery", color: "#4f46e5", undo: true },
 };
 /** ช่องที่ "ตั้งค่าช่อง" เลือกได้ของเอกสาร: ช่องคน + ช่องวันที่ (ไม่รวมสถานะ/เงิน) */
 export const settableFields = (doc: EvDoc): [string, { th: string; en: string; type: "user" | "date" }][] =>
@@ -218,6 +227,7 @@ function cleanAct(v: unknown): ChainAction | null {
       }).filter((x): x is ChainSet => !!x).slice(0, 6);
       return { id, type: "field", mode, sets };
     }
+    case "draft": return o.make === "dn" ? { id, type: "draft", mode, make: "dn" } : null;
   }
   return null;
 }
@@ -291,6 +301,7 @@ export function actionLabel(a: ChainAction, t: Tr = TH): string {
     case "task": return t(`สร้างงาน “${a.title || "—"}”`, `Create task “${a.title || "—"}”`);
     case "note": return t("เพิ่มความเห็นในใบ", "Add a comment");
     case "field": return t(`ตั้งค่า ${a.sets.map((x) => setLabel(x, TH)).join(", ") || "—"}`, `Set ${a.sets.map((x) => setLabel(x, (_a, b) => b)).join(", ") || "—"}`);
+    case "draft": return t(`เปิด${DRAFT_KINDS[a.make].th}`, `Open a ${DRAFT_KINDS[a.make].en.toLowerCase()}`);
   }
 }
 function setLabel(x: ChainSet, t: Tr): string {
@@ -324,6 +335,7 @@ export function chainOutputs(r: ChainRule): Out[] {
     if (a.type === "task") out.push({ doc: "task", kind: "create" });
     if (a.type === "note") for (const w of r.when) if (NOTE_DOCS[w.doc]) out.push({ doc: w.doc, kind: "comment" });
     if (a.type === "field") for (const w of r.when) out.push({ doc: w.doc, kind: "update" });
+    if (a.type === "draft") out.push({ doc: DRAFT_KINDS[a.make].doc, kind: "create" });
   }
   return out;
 }
@@ -388,6 +400,10 @@ export function chainProblems(r: ChainRule, _all: ChainRule[] = [], t: Tr = TH):
         if (bad.length) out.push(t(`ตั้งค่าช่อง: ${bad.map((d) => EV_DOCS[d].th).join(", ")} ไม่มีช่องนี้`, `Set fields: ${bad.map((d) => EV_DOCS[d].en).join(", ")} has no such field`));
         else if (!x.user && x.days == null) out.push(t("ตั้งค่าช่อง: ยังไม่ได้ใส่ค่า", "Set fields: add a value"));
       }
+    }
+    if (a.type === "draft") {
+      const bad = docs.filter((d) => !DRAFT_SRC.includes(d));
+      if (bad.length) out.push(t(`เปิดเอกสารร่าง: ${bad.map((d) => EV_DOCS[d].th).join(", ")} หาใบขายไม่ได้ — ใช้กับ ใบขาย/ใบสั่งขาย/ใบเสนอราคา/ใบสั่งผลิต`, `Draft: ${bad.map((d) => EV_DOCS[d].en).join(", ")} can't find an invoice — use invoice/sales order/quotation/production order`));
     }
     if (a.type === "note") {
       if (!a.text) out.push(t("เพิ่มความเห็น: ใส่ข้อความ", "Comment: add text"));
@@ -469,6 +485,12 @@ export const CHAIN_TEMPLATES: ChainTemplate[] = [
   { id: "dn_delivered", th: "ส่งของครบ → ใบขายเป็น “จัดส่งแล้ว” (รอยืนยัน)", en: "All delivered → invoice shipped (confirm)", docs: ["dn", "iv"],
     make: () => ({ title: "ใบส่งของส่งครบ → ใบขายจัดส่งแล้ว", title_en: "All delivery notes delivered → invoice shipped", when: [{ doc: "dn", kind: "status", to: "delivered" }], if: { join: "and", items: [{ type: "siblings", via: "iv", status: "delivered" }] },
       then: [{ id: nid(), type: "status", mode: "confirm", doc: "iv", status: "shipped" }] }) },
+  { id: "iv_ready_dn", th: "ใบขายพร้อมจัดส่ง → เปิดใบส่งของร่าง", en: "Invoice ready to ship → draft delivery note", docs: ["iv"],
+    make: () => ({ title: "ใบขายพร้อมจัดส่ง → เปิดใบส่งของร่าง", title_en: "Invoice ready → draft delivery note", when: [{ doc: "iv", kind: "status", to: "ready" }], if: { join: "and", items: [] },
+      then: [{ id: nid(), type: "draft", mode: "confirm", make: "dn" }], limits: { once: true } }) },
+  { id: "mo_done_dn", th: "ใบสั่งผลิตเสร็จ → เปิดใบส่งของร่าง", en: "Production order done → draft delivery note", docs: ["mo"],
+    make: () => ({ title: "ใบสั่งผลิตเสร็จ → เปิดใบส่งของร่าง", title_en: "Production order done → draft delivery note", when: [{ doc: "mo", kind: "status", to: "done" }], if: { join: "and", items: [] },
+      then: [{ id: nid(), type: "draft", mode: "confirm", make: "dn" }], limits: { once: true } }) },
   { id: "bn_paid", th: "ใบวางบิลชำระแล้ว → ใบขาย “ปิดแล้ว”", en: "Billing note paid → invoice completed", docs: ["bn", "iv"],
     make: () => ({ title: "ใบวางบิลชำระแล้ว → ปิดใบขาย", title_en: "Billing note paid → complete invoice", when: [{ doc: "bn", kind: "status", to: "paid" }], if: { join: "and", items: [] },
       then: [{ id: nid(), type: "status", mode: "confirm", doc: "iv", status: "completed" }] }) },

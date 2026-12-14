@@ -22,7 +22,7 @@ import { DOC_EVENT_TRIGGER, STEPS_ENTITY_TYPE, type FlowCard, type FlowDocType, 
 import { runDocEventRules, runOverdueRules, flushDigests, renderRule, deliver, recipients, type DocEventRow, type DocRuleResult } from "@/lib/doc-events-server";
 import { EV_DOCS, EV_KINDS, EV_CHANNELS, isEvDoc, evMatch, evContext, evStatusLabel, fillTemplate, defaultTitle, docNo, type EvDoc, type EvEventInfo } from "@/lib/doc-events";
 import {
-  CHAIN_DOCS, CHAIN_RPC, CHAIN_LIMITS, NOTE_DOCS, chainTarget, inWorkHours, nextWorkStart, settableFields, chainLabel, chainProblems, condLabel, evalIf, linked, isChainDoc, relDocsNeeded, sibKey,
+  CHAIN_DOCS, CHAIN_RPC, CHAIN_LIMITS, NOTE_DOCS, DRAFT_SRC, DRAFT_KINDS, chainTarget, inWorkHours, nextWorkStart, settableFields, chainLabel, chainProblems, condLabel, evalIf, linked, isChainDoc, relDocsNeeded, sibKey,
   type ChainAction, type ChainDoc, type ChainEvent, type ChainIfData, type ChainRule, type ChainTime,
 } from "@/lib/automation-chain";
 
@@ -80,6 +80,33 @@ export async function docInfo(admin: Admin, doc: ChainDoc, ids: string[]): Promi
 }
 
 export type ChainPlanItem = { id: string; no: string; status: string; why?: string };
+
+/** ใบขายของใบนี้ (เปิดใบส่งของร่าง): ใบขายเอง · ใบสั่งขาย/ใบเสนอราคา → ใบขายที่ผูก · ใบสั่งผลิต → ใบสั่งขาย → ใบขาย */
+async function invoicesOf(admin: Admin, doc: EvDoc, id: string): Promise<string[]> {
+  if (doc === "iv") return [id];
+  if (doc === "so" || doc === "qt") return (await relatedIds(admin, doc, "iv", [id])).get(id) ?? [];
+  if (doc === "mo") {
+    const so = (await relatedIds(admin, "mo", "so", [id])).get(id) ?? [];
+    return [...new Set([...(await relatedIds(admin, "so", "iv", so)).values()].flat())];
+  }
+  return [];
+}
+/** ใบขายที่ควรเปิดใบส่งของร่าง: ไม่ยกเลิก/ไม่ร่าง และยังไม่มีใบส่งของที่ไม่ยกเลิก */
+async function draftTargets(admin: Admin, doc: EvDoc, id: string): Promise<{ go: ChainPlanItem[]; skip: string[]; skipEn: string[] }> {
+  const ids = await invoicesOf(admin, doc, id);
+  const info = await docInfo(admin, "iv", ids);
+  const dns = await relatedIds(admin, "iv", "dn", ids);
+  const dnInfo = await docInfo(admin, "dn", [...new Set([...dns.values()].flat())]);
+  const go: ChainPlanItem[] = [], skip: string[] = [], skipEn: string[] = [];
+  for (const x of ids) {
+    const d = info.get(x); if (!d) continue;
+    if (d.status === "cancelled" || d.status === "draft") { skip.push(`${d.no} เป็น “${CHAIN_DOCS.iv.statuses[d.status]?.th ?? d.status}”`); skipEn.push(`${d.no} is ${d.status}`); continue; }
+    const has = (dns.get(x) ?? []).map((y) => dnInfo.get(y)).find((y) => y && y.status !== "cancelled");
+    if (has) { skip.push(`${d.no} มีใบส่งของ ${has.no} แล้ว`); skipEn.push(`${d.no} already has ${has.no}`); continue; }
+    go.push({ id: x, no: d.no, status: d.status });
+  }
+  return { go, skip, skipEn };
+}
 // ── อ่านใบ (ทุกช่อง) ──
 async function rowsOf(admin: Admin, doc: EvDoc, ids: string[]): Promise<Map<string, Row>> {
   const out = new Map<string, Row>();
@@ -179,6 +206,15 @@ async function planAct(admin: Admin, rule: ChainRule, a: ChainAction, h: ChainHi
       const txt = (en: boolean) => sets.map((x) => { const f = EV_DOCS[h.doc].fields[x.col]; return `${en ? f.en : f.th} = ${x.user ? x.user.name : dayStr(x.days ?? 0)}`; }).join(", ");
       return { ...base, ok: true, text: T(`ตั้งค่า ${txt(false)}${a.mode === "confirm" ? " (รอยืนยัน)" : ""}`, `Set ${txt(true)}${a.mode === "confirm" ? " (to confirm)" : ""}`) };
     }
+    case "draft": {
+      const K = DRAFT_KINDS[a.make];
+      if (!DRAFT_SRC.includes(h.doc)) return { ...base, ok: false, text: T(`ข้าม: ${EV_DOCS[h.doc].th} หาใบขายไม่ได้`, `Skipped: no invoice for ${EV_DOCS[h.doc].en}`) };
+      const { go, skip, skipEn } = await draftTargets(admin, h.doc, h.id);
+      const sk = skip.length ? ` · ข้าม ${skip.join(" · ")}` : "", skEn = skipEn.length ? ` · skipped ${skipEn.join(" · ")}` : "";
+      if (!go.length) return { ...base, ok: false, text: T(`ข้าม: ไม่มีใบขายที่ต้องเปิดใบส่งของ${sk}`, `Skipped: no invoice needs a delivery note${skEn}`) };
+      if (a.mode === "auto" && !rule.owner) return { ...base, ok: false, text: T("ข้าม: กฎยังไม่มีเจ้าของ — บันทึกกฎอีกครั้ง", "Skipped: the rule has no owner — save it again") };
+      return { ...base, ok: true, targets: go, text: T(`เปิด${K.th} จาก ${go.map((g) => g.no).join(", ")}${a.mode === "confirm" ? " (รอยืนยัน)" : ""}${sk}`, `Open a ${K.en.toLowerCase()} from ${go.map((g) => g.no).join(", ")}${a.mode === "confirm" ? " (to confirm)" : ""}${skEn}`) };
+    }
     case "note": {
       if (!NOTE_DOCS[h.doc]) return { ...base, ok: false, text: T(`ข้าม: ${EV_DOCS[h.doc].th} ยังไม่มีช่องความเห็น`, `Skipped: ${EV_DOCS[h.doc].en} has no comments`) };
       return { ...base, ok: !!a.text, text: T(`เพิ่มความเห็น “${fillTemplate(a.text, ctx).slice(0, 80)}”${a.mode === "confirm" ? " (รอยืนยัน)" : ""}`, `Add comment${a.mode === "confirm" ? " (to confirm)" : ""}`) };
@@ -254,6 +290,31 @@ async function doAct(admin: Admin, rule: ChainRule, a: ChainAction, h: ChainHit,
       if (error) return { ok: false, error: error.message };
       touched.add(`${h.doc}|${h.id}`);
       await audit(admin, rule, a, h, actor, { mode: "auto", no: docNo(h.doc, h.row), table: D.table, changes: Object.fromEntries(Object.keys(patch).map((k) => [k, { old: old[k], new: patch[k] }])), revert: true });
+      return { ok: true };
+    }
+    case "draft": {
+      if (!actor) return { ok: false, error: "ต้องมีเจ้าของกฎ" };
+      const ids = (plan.targets ?? []).map((x) => x.id);
+      if (!ids.length) return { ok: true };
+      const { data: ivs } = await admin.from("erp_playground_sales_orders").select("id, so_number, customer_id, customer_name, customer_code").in("id", ids);
+      const { data: lines } = await admin.from("erp_playground_so_lines").select("so_id, product_id, sku, product_name, qty, unit, note, sort_order").in("so_id", ids).order("sort_order");
+      const groups = groupBy((ivs ?? []) as Row[], (r) => String(r.customer_id ?? r.customer_name ?? r.id));
+      const made: { id: string; no: string }[] = [];
+      let bad = "";
+      for (const [, g] of groups) {
+        const gi = g.map((r) => String(r.id));
+        const header = { customer_id: g[0].customer_id ?? null, customer_name: g[0].customer_name ?? null, customer_code: g[0].customer_code ?? null, delivery_date: dayStr(0),
+          note: `สร้างร่างอัตโนมัติจากกฎ “${rname}” (${EV_DOCS[h.doc].th} ${docNo(h.doc, h.row)})`.slice(0, 300), so_ids: gi, so_numbers: g.map((r) => String(r.so_number ?? "")) };
+        const no = (sid: string) => String(g.find((r) => String(r.id) === sid)?.so_number ?? "");
+        const ls = ((lines ?? []) as Row[]).filter((l) => gi.includes(String(l.so_id))).map((l) => ({ product_id: l.product_id ?? null, sku: l.sku ?? null, product_name: l.product_name ?? "", qty: Number(l.qty) || 0, unit: l.unit ?? "ชิ้น", note: [l.note, `จาก ${no(String(l.so_id))}`].filter(Boolean).join(" · ") }));
+        const { data, error } = await rpcAsUser(admin, actor.id)("erp_playground_delivery_note_create", { p_header: header, p_lines: ls, p_actor: `อัตโนมัติ: ${rname}`.slice(0, 120) });
+        if (error || !data) { bad = error?.message ?? "สร้างใบส่งของไม่สำเร็จ"; continue; }
+        const id = String(data), dn = (await docInfo(admin, "dn", [id])).get(id);
+        made.push({ id, no: dn?.no ?? id });
+        touched.add(`dn|${id}`);
+      }
+      if (made.length) await audit(admin, rule, a, h, actor, { mode: "auto", doc: "dn", dn_ids: made.map((m) => m.id), no: made.map((m) => m.no).join(", "), text: `ใบส่งของร่าง ${made.map((m) => m.no).join(", ")}`, revert: true });
+      if (bad) { await audit(admin, rule, a, h, actor, { mode: "auto", failed: bad }); return { ok: false, error: bad }; }
       return { ok: true };
     }
     case "note": {
@@ -692,6 +753,16 @@ export async function undoChain(admin: Admin, auditId: string, userId: string): 
     if (Object.entries(ch).some(([k, v]) => String(row[k] ?? "").slice(0, 10) !== String(v.new ?? "").slice(0, 10))) return { ok: false, error: "มีคนแก้ช่องนี้ต่อแล้ว — ย้อนไม่ได้" };
     const { error } = await admin.from(tbl).update(Object.fromEntries(Object.entries(ch).map(([k, v]) => [k, v.old]))).eq("id", String(m.src_id));
     if (error) return { ok: false, error: error.message };
+  } else if (m.act_type === "draft") {
+    const ids = Array.isArray(m.dn_ids) ? (m.dn_ids as unknown[]).map(String) : [];
+    if (!ids.length) return { ok: false, error: "ไม่พบใบส่งของที่สร้าง" };
+    const info = await docInfo(admin, "dn", ids);
+    const live = ids.filter((x) => info.get(x)?.status === "draft");
+    if (ids.some((x) => { const st = info.get(x)?.status; return st && st !== "draft" && st !== "cancelled"; })) return { ok: false, error: "ใบส่งของถูกส่งแล้ว — ย้อนอัตโนมัติไม่ได้ เปิดใบแก้เอง" };
+    for (const x of live) {
+      const { error } = await rpcAsUser(admin, userId)("erp_playground_delivery_note_transition", { p_id: x, p_action: "cancel", p_actor: "ย้อนกฎอัตโนมัติ", p_reason: "ย้อนกลับจากประวัติระบบอัตโนมัติ" });
+      if (error) return { ok: false, error: error.message };
+    }
   } else if (m.act_type === "task") {
     if (!m.task_id) return { ok: false, error: "ไม่พบงานที่สร้าง" };
     const { data } = await admin.from("erp_creative_tasks").update({ is_active: false, updated_at: new Date().toISOString() }).eq("id", String(m.task_id)).select("id");

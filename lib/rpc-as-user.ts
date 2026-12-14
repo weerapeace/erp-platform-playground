@@ -8,7 +8,7 @@
 import type { supabaseAdmin } from "@/lib/supabase-admin";
 
 type Admin = ReturnType<typeof supabaseAdmin>;
-export const AS_USER_FNS = ["erp_playground_quote_create", "erp_playground_quote_update", "erp_playground_quote_transition", "erp_playground_so_transition", "erp_playground_delivery_note_transition", "erp_playground_billing_note_transition"] as const;
+export const AS_USER_FNS = ["erp_playground_quote_create", "erp_playground_quote_update", "erp_playground_quote_transition", "erp_playground_so_transition", "erp_playground_delivery_note_transition", "erp_playground_billing_note_transition", "erp_playground_delivery_note_create"] as const;
 export type AsUserFn = (typeof AS_USER_FNS)[number];
 
 export function rpcAsUser(admin: Admin, userId: string) {

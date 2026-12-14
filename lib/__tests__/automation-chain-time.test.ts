@@ -3,6 +3,9 @@ import {
   CHAIN_TEMPLATES, cleanChains, chainProblems, inWorkHours, nextWorkStart, settableFields, startLabels, templatesFor, timeLabel, type ChainRule,
 } from "@/lib/automation-chain";
 import { EV_DOC_KEYS } from "@/lib/doc-events";
+import { AS_USER_FNS } from "@/lib/rpc-as-user";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
 const base = { id: "c_time1", title: "", on: true, if: { join: "and", items: [] } };
 /** เวลาไทย (UTC+7) → ms */
@@ -53,5 +56,17 @@ describe("automation-chain · เวลา/รอ/ข้อจำกัด/ต�
       expect(chainProblems(r!), `${x.id}@${d}`).toEqual([]);
     }
     expect(CHAIN_TEMPLATES.length).toBeGreaterThan(4);
+  });
+  it("เปิดใบส่งของร่าง: ใช้ได้กับใบขาย/ใบสั่งขาย/ใบเสนอราคา/ใบสั่งผลิต · เอกสารอื่นขึ้นปัญหา · ชนิดแปลกถูกทิ้ง", () => {
+    const mk = (doc: string, make = "dn") => cleanChains([{ ...base, when: [{ doc, kind: "status", to: "done" }], then: [{ id: "a1", type: "draft", mode: "confirm", make }] }])[0];
+    expect(mk("mo")!.then[0]).toEqual({ id: "a1", type: "draft", mode: "confirm", make: "dn" });
+    expect(chainProblems(mk("mo")!)).toEqual([]);
+    expect(chainProblems(mk("po")!).join(" ")).toContain("หาใบขายไม่ได้");
+    expect(mk("mo", "gr")).toBeUndefined();
+  });
+  it("สร้างใบส่งของในนามผู้ใช้ได้ทั้งในโค้ดและฐานข้อมูล", () => {
+    expect((AS_USER_FNS as readonly string[]).includes("erp_playground_delivery_note_create")).toBe(true);
+    const sql = readFileSync(resolve(__dirname, "../../supabase/migrations/202702142100_rpc_as_user_dn_create.sql"), "utf8");
+    for (const fn of AS_USER_FNS) expect(sql, fn).toContain(`when '${fn}'`);
   });
 });
