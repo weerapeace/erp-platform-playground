@@ -15,6 +15,8 @@ import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
 import { RangeInput } from "@/components/range-input";
+import { Choice } from "@/components/choice";
+import { LutPicker } from "./lut-picker";
 import { ColorInput } from "@/components/color-picker";
 import { askConfirm, askText } from "@/components/modal/ask-dialog";
 import { useUserPref } from "@/lib/use-user-pref";
@@ -22,6 +24,7 @@ import { DragHandle, moveItem, useDragReorder } from "@/components/sortable-list
 import { CurveEditor, type CurvePts } from "./curve-editor";
 import { TeamPresetTiles, useSendToTeam } from "./team-presets";
 import {
+  PRESET_CATS, type PresetCat, type FxLut,
   BLEND_LABEL, BLEND_MODES, FX_DEFAULTS, FX_RANGE, PRESETS, PRESET_KEYS,
   PIECE_FIELDS, PIECE_KINDS, autoLevels, cleanPhotoLook, fxDefsSvg, fxUid, legacyCurvePts, lookForCopy, neutralizeTemp, newPieceId, renderFx, resolveLook, scaleFx,
   type BlendMode, type FxFields, type FxLevels, type FxNumKey, type FxObjKey, type FxPiece, type FxPieceKind, type FxStroke, type PhotoLook, type PresetKey,
@@ -31,7 +34,7 @@ import {
 export type FxPreview = { src?: string | null; text?: { font: string; color: string }; wMm: number; hMm: number };
 
 type MyPreset = { id: string; name: string; look: PhotoLook };
-type UiPref = { mode: "simple" | "adv"; last?: PresetKey };
+type UiPref = { mode: "simple" | "adv"; last?: PresetKey; cat?: PresetCat };
 const MAX_MINE = 12;
 const CLIP_KEY = "photo-fx:clip";
 const noSrc = () => null;
@@ -45,7 +48,8 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 const parseUi = (v: unknown): UiPref | null => {
   const o = v && typeof v === "object" ? (v as Record<string, unknown>) : null;
   if (!o) return null;
-  return { mode: o.mode === "adv" ? "adv" : "simple", last: (PRESET_KEYS as readonly unknown[]).includes(o.last) ? (o.last as PresetKey) : undefined };
+  const cat = PRESET_CATS.some((c) => c.key === o.cat) ? (o.cat as PresetCat) : undefined;
+  return { mode: o.mode === "adv" ? "adv" : "simple", last: (PRESET_KEYS as readonly unknown[]).includes(o.last) ? (o.last as PresetKey) : undefined, ...(cat ? { cat } : {}) };
 };
 const parseMine = (v: unknown): MyPreset[] | null => {
   if (!Array.isArray(v)) return null;
@@ -94,7 +98,7 @@ function FxSample({ look, preview, uid, size = 52 }: { look: PhotoLook | undefin
   );
 }
 
-type AdvKey = "hueSat" | "bc" | "curve" | "levels" | "temp" | "sharp" | "grain" | "vignette" | "overlay" | "gradient" | "stroke" | "shadow" | "glow" | "blur" | "blend" | "opacity" | "flip" | "erase";
+type AdvKey = "hueSat" | "bc" | "curve" | "levels" | "lut" | "temp" | "sharp" | "grain" | "vignette" | "overlay" | "gradient" | "stroke" | "shadow" | "glow" | "blur" | "blend" | "opacity" | "flip" | "erase";
 type AdvGroup = "color" | "fx" | "piece";
 const ADV_GROUPS: { key: AdvGroup; th: string; en: string }[] = [
   { key: "color", th: "สีและแสง", en: "Color & light" },
@@ -285,12 +289,15 @@ export function PhotoFxPanel({
   };
 
   const tile = (on: boolean) => `group relative flex w-full flex-col items-center gap-0.5 rounded-lg border p-1 text-[10px] leading-tight ${on ? "border-violet-500 bg-violet-50 text-violet-800" : "border-slate-200 bg-white text-slate-600 hover:border-violet-300"}`;
-  const order: PresetKey[] = ui.last ? [ui.last, ...PRESET_KEYS.filter((k) => k !== ui.last)] : [...PRESET_KEYS];
+  const cat: PresetCat = ui.cat ?? "all";
+  const order: PresetKey[] = (ui.last ? [ui.last, ...PRESET_KEYS.filter((k) => k !== ui.last)] : [...PRESET_KEYS]).filter((k) => cat === "all" || PRESETS[k].cat === cat);
+  const lutThumb = (l: FxLut | null, uid: string) => <FxSample look={l ? { adj: { lut: l } } : undefined} preview={preview} uid={uid} />;
 
   const simple = (
     <div className="space-y-2">
       <TeamPresetTiles current={lookForCopy(value)} onApply={(l) => set({ ...l, erase: look.erase })} tile={tile}
         sample={(l, uid) => <FxSample look={l} preview={preview} uid={uid} />} />
+      <Choice use="section" options={PRESET_CATS.map((c) => ({ key: c.key, label: c.th, label_en: c.en }))} value={cat} onChange={(k) => setUi({ ...ui, cat: k })} />
       <div className="grid grid-cols-4 gap-1.5">
         <button type="button" className={tile(!look.preset)} onClick={() => pickPreset(undefined)} title={t("ไม่ใช้ชุดสำเร็จรูป", "No preset")}>
           <FxSample look={look.adj ? { adj: look.adj } : undefined} preview={preview} uid="pfxt_none" />
@@ -303,7 +310,7 @@ export function PhotoFxPanel({
             {ui.last === k && <span className="absolute left-0.5 top-0.5 rounded bg-violet-600 px-1 text-[8px] text-white">{t("ล่าสุด", "Last")}</span>}
           </button>
         ))}
-        {mine.map((m) => (
+        {cat === "all" && mine.map((m) => (
           <div key={m.id} className={tile(false)}>
             <button type="button" className="flex w-full flex-col items-center gap-0.5" onClick={() => set({ ...m.look, erase: look.erase })} title={m.name}>
               <FxSample look={m.look} preview={preview} uid={`pfxt_${m.id}`} />
@@ -324,6 +331,10 @@ export function PhotoFxPanel({
       {look.preset && (
         <RangeInput label={t("ความแรง", "Strength")} unit="%" value={look.amt ?? 100} defaultValue={100} min={0} max={100} step={5} onChange={(v) => set({ ...look, amt: v }, "fx-amt")} />
       )}
+      <div className="space-y-1 pt-1">
+        <div className="text-[10px] font-medium text-slate-400">{t("โทนสีแบบหนัง (LUT)", "Film look (LUT)")}</div>
+        <LutPicker value={fin.lut} onChange={(l, key) => setObj("lut", l, key)} thumb={lutThumb} />
+      </div>
       <RangeInput label={t("สว่าง", "Brightness")} value={fin.bright ?? 0} defaultValue={base.bright ?? 0} min={-100} max={100} step={1} onChange={(v) => setNum("bright", v, "fx-bright")} />
       <RangeInput label={t("ความสด", "Saturation")} track={satTrack(fin.hue)} value={fin.sat ?? 0} defaultValue={base.sat ?? 0} min={-100} max={100} step={1} onChange={(v) => setNum("sat", v, "fx-sat")} />
       <RangeInput label={t("อุ่น / เย็น", "Warm / cool")} track={TRACK.temp} value={fin.temp ?? 0} defaultValue={base.temp ?? 0} min={-100} max={100} step={1} onChange={(v) => setNum("temp", v, "fx-temp")} />
@@ -336,6 +347,7 @@ export function PhotoFxPanel({
   const advItems: { key: AdvKey; grp: AdvGroup; icon: string; th: string; en: string; on: boolean; hide?: boolean }[] = [
     { key: "hueSat", grp: "color", icon: "i:palette", th: "สี/ความสด", en: "Hue/Sat", on: !!(fin.hue || fin.sat || fin.light) },
     { key: "bc", grp: "color", icon: "i:sun", th: "สว่าง/ตัด", en: "Light/Contrast", on: !!(fin.bright || fin.contrast) },
+    { key: "lut", grp: "color", icon: "i:movie", th: "โทนหนัง", en: "Film look", on: !!fin.lut },
     { key: "curve", grp: "color", icon: "i:chart-line", th: "เส้นโค้ง", en: "Curves", on: !!fin.curve },
     { key: "levels", grp: "color", icon: "i:adjustments-horizontal", th: "ระดับแสง", en: "Levels", on: !!fin.levels },
     { key: "temp", grp: "color", icon: "i:temperature", th: "อุ่น/เย็น", en: "Warm/Cool", on: !!(fin.temp || fin.tint) },
@@ -402,6 +414,7 @@ export function PhotoFxPanel({
           setObj("curve", Object.keys(keep).length ? { lo: 0, mid: 0, hi: 0, pts: keep } : null, key);
         }} />;
       }
+      case "lut": return <LutPicker value={fin.lut} onChange={(l, key) => setObj("lut", l, key)} thumb={lutThumb} />;
       case "levels": {
         const l = fin.levels ?? FX_DEFAULTS.levels;
         const setL = (p: Partial<FxLevels>, key?: string) => { const n = { ...l, ...p }; setObj("levels", isIdentLevels(n) ? null : n, key); };

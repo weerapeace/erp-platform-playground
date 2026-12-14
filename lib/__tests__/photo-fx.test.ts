@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { PRESETS, PRESET_KEYS, autoLevels, cleanPhotoLook, combineFx, curveAt, fxKey, fxUid, hasFx, isEmptyLook, legacyCurvePts, lookForCopy, neutralizeTemp, renderFx, renderLook, renderPieces, resolveLook, scaleFx, tempGains, type PhotoLook } from "@/lib/photo-fx";
+import { BUILTIN_LUTS, BUILTIN_LUT_KEYS, cleanFxLut, cleanLutLibrary, fitCube, parseCube } from "@/lib/photo-lut";
+import { PRESET_CATS } from "@/lib/photo-fx";
+import { PRESETS, PRESET_KEYS, autoLevels, cleanFxFields, cleanPhotoLook, combineFx, curveAt, fxKey, fxUid, hasFx, isEmptyLook, legacyCurvePts, lookForCopy, neutralizeTemp, renderFx, renderLook, renderPieces, resolveLook, scaleFx, tempGains, type PhotoLook } from "@/lib/photo-fx";
 
 const okSrc = (s: unknown) => (typeof s === "string" && s.startsWith("r2:") ? s : null);
 
@@ -100,7 +102,8 @@ describe("photo-fx", () => {
   });
   it("รอบ 3: การ์ดเก่า (ไม่มีชิ้นซ้อน) วาดเหมือนก่อนรอบ 3 ทุกตัวอักษร — ลายนิ้วมือผลของทุกชุด", () => {
     const out: unknown[] = [];
-    for (const k of PRESET_KEYS) for (const a of [100, 55]) out.push(renderLook({ preset: k, amt: a }, "el1", 12));
+    const OLD8 = ["sticker", "soft", "gold", "vintage", "pastel", "bw", "neon", "silver"] as const;   // ชุดก่อนรอบ 3 (ชุดใหม่รอบ 6 ไม่นับ)
+    for (const k of OLD8) for (const a of [100, 55]) out.push(renderLook({ preset: k, amt: a }, "el1", 12));
     // ค่านี้คิดจากโค้ดก่อนรอบ 3 (2b2d9b07) · เปลี่ยน = หน้าตาการ์ดเก่าเปลี่ยน ห้ามแก้ตัวเลขเฉย ๆ
     expect(fxKey(out)).toBe("1sbonk6");
     const fin = resolveLook({ preset: "vintage" });
@@ -173,5 +176,50 @@ describe("photo-fx", () => {
     expect(grad).toContain("feImage");
     expect(grad).toContain(`<feFuncA type="linear" slope="0.5"/>`);
     expect(scaleFx({ curve: { lo: 0, mid: 0, hi: 0, pts: { rgb: [[0, 0], [128, 200], [255, 255]] } } }, 0.5).curve!.pts!.rgb![1]).toEqual([128, 164]);
+  });
+  it("รอบ 6: LUT ในระบบวาดเป็น เมทริกซ์ → ตาราง → ผสมตามแรง · ทำก่อนเส้นโค้ง · ค่าแปลก/ไม่รู้จักตัดทิ้ง", () => {
+    const d = renderFx({ lut: { key: "b:tealOrange", amt: 60 }, curve: { lo: 10, mid: 0, hi: 0 } }, "u", 4).defs;
+    expect(d.indexOf(`result="lm"`)).toBeGreaterThan(-1);
+    expect(d.indexOf(`result="lm"`)).toBeLessThan(d.indexOf(`result="cv"`));
+    expect(d).toContain(`k2="0.6" k3="0.4"`);
+    expect(renderFx({ lut: { key: "b:tealOrange", amt: 100 } }, "u", 4).defs).not.toContain("feComposite");
+    expect(hasFx({ lut: { key: "b:nope", amt: 100 } })).toBe(false);
+    expect(cleanFxLut({ key: "b:nope", amt: 50 })).toBeUndefined();
+    expect(cleanFxLut({ key: "javascript:x", amt: 50 })).toBeUndefined();
+    expect(cleanFxLut({ key: "b:faded", amt: 140 })).toEqual({ key: "b:faded", amt: 100 });
+    expect(cleanPhotoLook({ adj: { lut: { key: "u:l1", amt: 70 } } }, okSrc)).toBeUndefined();   // ไฟล์ทีมไม่มีสูตรฝัง = วาดไม่ได้ = ตัดทิ้ง
+    expect(scaleFx({ lut: { key: "b:faded", amt: 80 } }, 0.5).lut).toEqual({ key: "b:faded", amt: 40 });
+    for (const k of BUILTIN_LUT_KEYS) { const f = BUILTIN_LUTS[k].fit; expect(f.m).toHaveLength(12); expect(f.t.r).toHaveLength(17); }
+  });
+
+  it("รอบ 6: อ่านไฟล์ .cube → แปลง · LUT เส้นตรงได้ผลตรงเป๊ะ · 1D ใช้ตารางตรง ๆ · ไฟล์เสียบอกเหตุผล", () => {
+    const N = 9, rows: string[] = [`TITLE "Warm test"`, "LUT_3D_SIZE " + N];
+    for (let b = 0; b < N; b++) for (let g = 0; g < N; g++) for (let r = 0; r < N; r++) {
+      const R = r / (N - 1), G = g / (N - 1), B = b / (N - 1);
+      rows.push([Math.min(1, R * 0.9 + 0.05), G, B * 0.8].map((v) => v.toFixed(5)).join(" "));
+    }
+    const c = parseCube(rows.join("\n"));
+    expect(c).toMatchObject({ title: "Warm test", kind: "3d", size: N });
+    const { fit, err } = fitCube(c);
+    expect(err).toBeLessThan(1.5);
+    expect(fit.m[0]).toBeCloseTo(0.9, 1);
+    expect(fit.m[10]).toBeCloseTo(0.8, 1);
+    const one = parseCube("LUT_1D_SIZE 3\n0 0 0\n0.6 0.5 0.4\n1 1 1");
+    expect(fitCube(one).fit.t.r[8]).toBeCloseTo(0.6, 2);
+    expect(() => parseCube("hello")).toThrow(/.cube/);
+    expect(() => parseCube("LUT_3D_SIZE 4\n0 0 0")).toThrow(/ไม่ครบ/);
+    const lib = cleanLutLibrary({ items: [{ id: "l1", name: "ทีม", fit, err }, { id: "bad id!", name: "x", fit }, { id: "l2", name: "y" }] });
+    expect(lib.map((x) => x.id)).toEqual(["l1"]);
+    expect(renderLook({ adj: { lut: { key: "u:l1", amt: 100, fit } } }, "el", 4).defs).toContain("feColorMatrix");
+  });
+
+  it("รอบ 6: ชุดสำเร็จรูปทุกชุดมีหมวดที่มีอยู่จริง · ทุกชุดเห็นผล · ชุดใหม่ผ่านตัวทำความสะอาดครบ", () => {
+    const cats = new Set(PRESET_CATS.map((c) => c.key));
+    for (const k of PRESET_KEYS) {
+      expect(cats.has(PRESETS[k].cat)).toBe(true);
+      expect(hasFx(resolveLook({ preset: k }))).toBe(true);
+      expect(cleanFxFields(PRESETS[k].fx)).toEqual(PRESETS[k].fx);
+    }
+    for (const c of PRESET_CATS) if (c.key !== "all") expect(PRESET_KEYS.filter((k) => PRESETS[k].cat === c.key).length).toBeGreaterThanOrEqual(3);
   });
 });

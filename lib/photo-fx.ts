@@ -12,6 +12,9 @@
  * ตัวแผง = components/photo-fx-panel · คู่มือ docs/photo-fx.md · เทสต์ lib/__tests__/photo-fx.test.ts
  */
 
+import { cleanFxLut, lutFitOf, lutPrims, type FxLut } from "@/lib/photo-lut";
+export type { FxLut } from "@/lib/photo-lut";
+
 export const BLEND_MODES = ["normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light", "soft-light", "difference", "hue", "saturation", "color", "luminosity"] as const;
 export type BlendMode = (typeof BLEND_MODES)[number];
 export const BLEND_LABEL: Record<BlendMode, [string, string]> = {
@@ -45,12 +48,14 @@ export interface FxFields {
   hue?: number; sat?: number; light?: number; bright?: number; contrast?: number;
   /** อุณหภูมิสี -100 (เย็น) … 100 (อุ่น) · tint -100 (เขียว) … 100 (ม่วง) */
   temp?: number; tint?: number;
+  /** โทนสีแบบหนัง (LUT · รอบ 6) — ทำก่อนทุกอย่างในส่วน SVG */
+  lut?: FxLut | null;
   curve?: FxCurve | null; levels?: FxLevels | null; sharp?: FxSharp | null; grain?: FxGrain | null; vignette?: FxVignette | null; overlay?: FxOverlay | null; gradient?: FxGradient | null; stroke?: FxStroke | null;
   shadow?: FxShadow | null; glow?: FxGlow | null;
   /** มม. */
   blur?: number; blend?: BlendMode; flipY?: boolean;
 }
-export type FxObjKey = "curve" | "levels" | "sharp" | "grain" | "vignette" | "overlay" | "gradient" | "stroke" | "shadow" | "glow";
+export type FxObjKey = "lut" | "curve" | "levels" | "sharp" | "grain" | "vignette" | "overlay" | "gradient" | "stroke" | "shadow" | "glow";
 export type FxNumKey = "hue" | "sat" | "light" | "bright" | "contrast" | "temp" | "tint" | "blur";
 
 /** ค่าที่เก็บบนชิ้นงาน */
@@ -66,11 +71,11 @@ export interface PhotoLook {
 }
 
 // ─── ชิ้นปรับซ้อน (รอบ 3 · เจ้าของเลือกแบบ A: รายการชั้นแต่งด้านบน) ───
-export const PIECE_KINDS = ["hueSat", "bc", "curve", "levels", "temp", "sharp", "grain", "vignette", "blur", "overlay", "gradient", "stroke", "shadow", "glow"] as const;
+export const PIECE_KINDS = ["hueSat", "bc", "curve", "levels", "lut", "temp", "sharp", "grain", "vignette", "blur", "overlay", "gradient", "stroke", "shadow", "glow"] as const;
 export type FxPieceKind = (typeof PIECE_KINDS)[number];
 /** ช่องของค่าแต่ละชนิดชิ้น */
 export const PIECE_FIELDS: Record<FxPieceKind, (keyof FxFields)[]> = {
-  hueSat: ["hue", "sat", "light"], bc: ["bright", "contrast"], curve: ["curve"], levels: ["levels"], temp: ["temp", "tint"],
+  hueSat: ["hue", "sat", "light"], bc: ["bright", "contrast"], curve: ["curve"], levels: ["levels"], lut: ["lut"], temp: ["temp", "tint"],
   sharp: ["sharp"], grain: ["grain"], vignette: ["vignette"], blur: ["blur"], overlay: ["overlay"], gradient: ["gradient"],
   stroke: ["stroke"], shadow: ["shadow"], glow: ["glow"],
 };
@@ -99,6 +104,7 @@ export const FX_RANGE = {
 
 export const FX_DEFAULTS = {
   curve: { lo: 0, mid: 0, hi: 0 } as FxCurve,
+  lut: { key: "b:tealOrange", amt: 80 } as FxLut,
   levels: { inBlack: 0, inWhite: 255, gamma: 1, outBlack: 0, outWhite: 255 } as FxLevels,
   sharp: { amount: 40, radius: 0.5 } as FxSharp,
   grain: { amount: 25, size: 1 } as FxGrain,
@@ -111,24 +117,51 @@ export const FX_DEFAULTS = {
 };
 
 // ─── ชุดสำเร็จรูป ───
-export const PRESET_KEYS = ["sticker", "soft", "gold", "vintage", "pastel", "bw", "neon", "silver"] as const;
+export const PRESET_KEYS = [
+  "sticker", "soft", "gold", "vintage", "pastel", "bw", "neon", "silver",
+  // รอบ 6 (เจ้าของเลือก 2026-12-14 ข้อ 4) — ชุดที่ใช้เอฟเฟกต์ใหม่ (เกรน · ขอบมืด · เส้นโค้ง · ระดับแสง · LUT · เส้นขอบไล่สี)
+  "cleanWhite", "crisp", "floatShadow", "filmGrain", "fadedFilm", "cinema", "pop", "morning", "bwSoft", "bwFilm", "sticker2", "goldLine",
+] as const;
 export type PresetKey = (typeof PRESET_KEYS)[number];
-export const PRESETS: Record<PresetKey, { th: string; en: string; fx: FxFields }> = {
-  sticker: { th: "สติกเกอร์ขอบขาว", en: "White sticker", fx: { stroke: { color: "#ffffff", size: 1.2 }, shadow: { color: "#000000", x: 0.3, y: 0.5, blur: 1, amount: 35 } } },
-  soft: { th: "เงานุ่ม", en: "Soft shadow", fx: { shadow: { color: "#000000", x: 0.6, y: 1, blur: 2.2, amount: 40 } } },
-  gold: { th: "ทองอุ่น", en: "Warm gold", fx: { contrast: 10, gradient: { from: "#fbe7a1", to: "#b8862b", angle: 135, amount: 90, blend: "color" }, shadow: { color: "#5b3a00", x: 0.3, y: 0.5, blur: 0.8, amount: 30 } } },
-  vintage: { th: "วินเทจ", en: "Vintage", fx: { sat: -35, hue: 12, contrast: -10, curve: { lo: 30, mid: 5, hi: -15 }, overlay: { color: "#c8a165", amount: 20, blend: "multiply" } } },
-  pastel: { th: "ชมพูพาสเทล", en: "Pastel pink", fx: { bright: 10, sat: -20, overlay: { color: "#f9a8d4", amount: 45, blend: "soft-light" } } },
-  bw: { th: "ขาวดำ", en: "Black & white", fx: { sat: -100, contrast: 15 } },
-  neon: { th: "นีออน", en: "Neon", fx: { sat: 40, bright: 10, glow: { color: "#ff4fd8", size: 2, amount: 85 } } },
-  silver: { th: "เงินเงา", en: "Shiny silver", fx: { sat: -100, contrast: 15, gradient: { from: "#f8fafc", to: "#94a3b8", angle: 160, amount: 70, blend: "color" }, shadow: { color: "#334155", x: 0.3, y: 0.5, blur: 0.8, amount: 30 } } },
+/** หมวดชุดสำเร็จรูป (แท็บในโหมดง่าย) · all = ทุกชุด */
+export const PRESET_CATS = [
+  { key: "all", th: "ทั้งหมด", en: "All" },
+  { key: "product", th: "สินค้า", en: "Product" },
+  { key: "film", th: "ฟิล์ม", en: "Film" },
+  { key: "vivid", th: "สดใส", en: "Vivid" },
+  { key: "bw", th: "ขาวดำ", en: "B&W" },
+  { key: "card", th: "การ์ด/สติกเกอร์", en: "Card/Sticker" },
+] as const;
+export type PresetCat = (typeof PRESET_CATS)[number]["key"];
+const CON_PTS: CurvePt[] = [[0, 0], [64, 44], [192, 212], [255, 255]];
+export const PRESETS: Record<PresetKey, { th: string; en: string; cat: Exclude<PresetCat, "all">; fx: FxFields }> = {
+  sticker: { cat: "card", th: "สติกเกอร์ขอบขาว", en: "White sticker", fx: { stroke: { color: "#ffffff", size: 1.2 }, shadow: { color: "#000000", x: 0.3, y: 0.5, blur: 1, amount: 35 } } },
+  soft: { cat: "product", th: "เงานุ่ม", en: "Soft shadow", fx: { shadow: { color: "#000000", x: 0.6, y: 1, blur: 2.2, amount: 40 } } },
+  gold: { cat: "card", th: "ทองอุ่น", en: "Warm gold", fx: { contrast: 10, gradient: { from: "#fbe7a1", to: "#b8862b", angle: 135, amount: 90, blend: "color" }, shadow: { color: "#5b3a00", x: 0.3, y: 0.5, blur: 0.8, amount: 30 } } },
+  vintage: { cat: "film", th: "วินเทจ", en: "Vintage", fx: { sat: -35, hue: 12, contrast: -10, curve: { lo: 30, mid: 5, hi: -15 }, overlay: { color: "#c8a165", amount: 20, blend: "multiply" } } },
+  pastel: { cat: "vivid", th: "ชมพูพาสเทล", en: "Pastel pink", fx: { bright: 10, sat: -20, overlay: { color: "#f9a8d4", amount: 45, blend: "soft-light" } } },
+  bw: { cat: "bw", th: "ขาวดำ", en: "Black & white", fx: { sat: -100, contrast: 15 } },
+  neon: { cat: "vivid", th: "นีออน", en: "Neon", fx: { sat: 40, bright: 10, glow: { color: "#ff4fd8", size: 2, amount: 85 } } },
+  silver: { cat: "card", th: "เงินเงา", en: "Shiny silver", fx: { sat: -100, contrast: 15, gradient: { from: "#f8fafc", to: "#94a3b8", angle: 160, amount: 70, blend: "color" }, shadow: { color: "#334155", x: 0.3, y: 0.5, blur: 0.8, amount: 30 } } },
+  cleanWhite: { cat: "product", th: "สินค้าขาวสะอาด", en: "Clean white", fx: { bright: 6, contrast: 6, levels: { inBlack: 6, inWhite: 240, gamma: 1.05, outBlack: 0, outWhite: 255 }, sharp: { amount: 30, radius: 0.4 } } },
+  crisp: { cat: "product", th: "คมชัดขายของ", en: "Crisp product", fx: { sat: 8, contrast: 10, sharp: { amount: 55, radius: 0.6 } } },
+  floatShadow: { cat: "product", th: "ลอยมีเงา", en: "Floating shadow", fx: { shadow: { color: "#000000", x: 0, y: 1.6, blur: 3, amount: 35 } } },
+  filmGrain: { cat: "film", th: "ฟิล์มเกรน", en: "Film grain", fx: { lut: { key: "b:warmFilm", amt: 80 }, grain: { amount: 30, size: 1.2 }, vignette: { amount: 25, size: 60, soft: 60, color: "#000000" } } },
+  fadedFilm: { cat: "film", th: "ฟิล์มซีด", en: "Faded film", fx: { lut: { key: "b:faded", amt: 90 }, grain: { amount: 15, size: 1 } } },
+  cinema: { cat: "film", th: "หนังส้ม-ฟ้า", en: "Cinematic", fx: { lut: { key: "b:tealOrange", amt: 100 }, vignette: { amount: 35, size: 50, soft: 50, color: "#000000" } } },
+  pop: { cat: "vivid", th: "สดใสป๊อป", en: "Pop", fx: { sat: 35, contrast: 8, curve: { lo: 0, mid: 0, hi: 0, pts: { rgb: CON_PTS } } } },
+  morning: { cat: "vivid", th: "แดดเช้า", en: "Morning sun", fx: { lut: { key: "b:golden", amt: 70 }, bright: 5 } },
+  bwSoft: { cat: "bw", th: "ขาวดำนุ่ม", en: "Soft B&W", fx: { sat: -100, curve: { lo: 0, mid: 0, hi: 0, pts: { rgb: [[0, 30], [128, 132], [255, 238]] } }, grain: { amount: 10, size: 1 } } },
+  bwFilm: { cat: "bw", th: "ขาวดำฟิล์ม", en: "B&W film", fx: { lut: { key: "b:bwStrong", amt: 100 }, grain: { amount: 35, size: 1.4 }, vignette: { amount: 30, size: 55, soft: 55, color: "#000000" } } },
+  sticker2: { cat: "card", th: "สติกเกอร์ 2 ชั้น", en: "Double sticker", fx: { stroke: { color: "#ffffff", size: 1.2 }, glow: { color: "#ec4899", size: 0.6, amount: 100 }, shadow: { color: "#000000", x: 0.3, y: 0.5, blur: 1, amount: 30 } } },
+  goldLine: { cat: "card", th: "เส้นขอบทอง", en: "Gold outline", fx: { stroke: { color: "#fbe7a1", size: 0.8, fill: { to: "#b8862b", angle: 135 } }, shadow: { color: "#5b3a00", x: 0.2, y: 0.4, blur: 0.6, amount: 25 } } },
 };
 
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const HEX = /^#[0-9a-f]{6}$/i;
 const NUM_KEYS: FxNumKey[] = ["hue", "sat", "light", "bright", "contrast", "temp", "tint", "blur"];
-const OBJ_KEYS: FxObjKey[] = ["curve", "levels", "sharp", "grain", "vignette", "overlay", "gradient", "stroke", "shadow", "glow"];
+const OBJ_KEYS: FxObjKey[] = ["lut", "curve", "levels", "sharp", "grain", "vignette", "overlay", "gradient", "stroke", "shadow", "glow"];
 const numRange = (k: FxNumKey): readonly [number, number] => (k === "blur" ? FX_RANGE.blur : FX_RANGE[k]);
 
 /** ชุดสำเร็จรูปที่ความแรง t (0-1) — ตัวเลขเลื่อนเข้าหาค่ากลาง · สีคงเดิม */
@@ -145,6 +178,7 @@ export function scaleFx(f: FxFields, t: number): FxFields {
       out.curve.pts = pts;
     }
   }
+  if (f.lut) out.lut = { ...f.lut, amt: Math.round(clamp(f.lut.amt * k, 0, 100)) };
   if (f.levels) {
     const l = f.levels;
     out.levels = { inBlack: Math.round(l.inBlack * k), inWhite: Math.round(255 - (255 - l.inWhite) * k), gamma: r2(1 + (l.gamma - 1) * k), outBlack: Math.round(l.outBlack * k), outWhite: Math.round(255 - (255 - l.outWhite) * k) };
@@ -192,6 +226,7 @@ export function resolveLook(look: PhotoLook | null | undefined): FxFields {
 /** มีเอฟเฟกต์ที่เห็นผลไหม */
 export function hasFx(f: FxFields): boolean {
   if (NUM_KEYS.some((n) => !!f[n])) return true;
+  if (f.lut && f.lut.amt > 0 && lutFitOf(f.lut)) return true;
   if (curveOn(f.curve)) return true;
   if (levelsOn(f.levels)) return true;
   if (f.sharp && f.sharp.amount > 0) return true;
@@ -335,6 +370,10 @@ export function neutralizeTemp(hex: string, cur: { temp?: number; tint?: number 
 function svgChain(f: FxFields, start: string, px: (mm: number) => number, pxPerMm: number, t: string): { p: string[]; cur: string } {
   const p: string[] = [];
   let cur = start;
+  if (f.lut) {
+    const l = lutPrims(f.lut, cur, t);
+    if (l) { p.push(l.markup); cur = l.out; }
+  }
   if (curveOn(f.curve)) {
     const c = f.curve!;
     const [tr, tg, tb] = c.pts ? [ptsTable(c, "r"), ptsTable(c, "g"), ptsTable(c, "b")] : [curveTable(c), curveTable(c), curveTable(c)];
@@ -562,6 +601,7 @@ export function cleanFxFields(raw: unknown): FxFields | undefined {
   for (const n of NUM_KEYS) { const [lo, hi] = numRange(n); const v = num(r[n], lo, hi); if (v) out[n] = v; }
   const A = FX_RANGE.amount;
   const objOrNull = <T,>(k: FxObjKey, make: (o: Record<string, unknown>) => T) => { if (r[k] === null) (out as Record<string, unknown>)[k] = null; else { const o = obj(r[k]); if (o) (out as Record<string, unknown>)[k] = make(o); } };
+  if (r.lut === null) out.lut = null; else { const l = cleanFxLut(r.lut); if (l) out.lut = l; }
   objOrNull("curve", (o) => { const c: FxCurve = { lo: num(o.lo, -100, 100) ?? 0, mid: num(o.mid, -100, 100) ?? 0, hi: num(o.hi, -100, 100) ?? 0 }; const pts = cleanPts(o.pts); if (pts) c.pts = pts; return c; });
   objOrNull("levels", (o) => { const ib = num(o.inBlack, 0, 250) ?? 0, ob = num(o.outBlack, 0, 255) ?? 0; return { inBlack: Math.round(ib), inWhite: Math.round(num(o.inWhite, ib + 4, 255) ?? 255), gamma: num(o.gamma, 0.1, 9.99) ?? 1, outBlack: Math.round(ob), outWhite: Math.round(num(o.outWhite, 0, 255) ?? 255) }; });
   objOrNull("sharp", (o) => ({ amount: num(o.amount, A[0], A[1]) ?? 0, radius: num(o.radius, ...FX_RANGE.sharpRadius) ?? FX_DEFAULTS.sharp.radius }));
