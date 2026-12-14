@@ -2,13 +2,13 @@
 /**
  * 💌 CardDesigner — ตัวออกแบบการ์ดแบบลากวาง (ของกลาง · เจ้าของขอ "ปรับได้เยอะ ใส่รูป PNG เหมือน Canva" 2026-11-24)
  *   ลาก/ย่อขยาย/หมุนชิ้น · ข้อความหลายกล่อง (ฟอนต์ไทย-อังกฤษ 20 แบบ + ฟอนต์แบรนด์ที่อัปโหลด) · รูป PNG พื้นโปร่ง (อัปโหลด/คลังรูปกลาง)
- *   สติ๊กเกอร์ในตัว · รูปทรง · สีพื้น/รูปพื้น · ชั้น (ขึ้น/ลง ซ่อน ล็อก) · ดูดเข้ากึ่งกลาง/ขอบ · ย้อนกลับ/ทำซ้ำ (Ctrl+Z / Ctrl+Y)
+ *   รูปทรง (สติ๊กเกอร์ในตัวเลิกเพิ่มใหม่ 2026-12-14 · ของเดิมยังแสดง) · สีพื้น/รูปพื้น · ชั้น (ขึ้น/ลง ซ่อน ล็อก) · ดูดเข้ากึ่งกลาง/ขอบ · ย้อนกลับ/ทำซ้ำ (Ctrl+Z / Ctrl+Y)
  *   หน่วยจริง มม. (lib/gift-card-design) → พิมพ์ได้ขนาดเป๊ะ · วาดบนจอด้วยสูตรเดียวกับหน้าพิมพ์ (elBox / textCss)
  * ใช้: <CardDesigner value={doc} onChange={setDoc} uploadedFonts={fonts} />  ·  ดูอย่างเดียว: <CardPreview doc={doc} />
  * ตั้งค่าตัวอักษรใช้ TextStyleControl กลาง · เลือกสีใช้ ColorInput กลาง · รูปจากคลังใช้ AssetPicker กลาง
  * คู่มือ docs/order-gift-cards.md · ทะเบียน key card-designer
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as RPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as RPointerEvent, type DragEvent as RDragEvent, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import { Popover } from "@/components/popover";
 import { ColorInput } from "@/components/color-picker";
@@ -23,7 +23,7 @@ import { shortcutKey } from "@/lib/shortcut-key";
 import type { TextFontOption, TextStyle } from "@/lib/text-style";
 import {
   CARD_FONTS, CARD_MAX_ELS, CARD_MAX_MM, CARD_MIN_MM, CARD_SIZES, FONT_SIZE_MAX, FONT_SIZE_MIN, PT_MM, STICKERS, elBox, fontStack, googleFontsHref,
-  newElId, newImageEl, fitImageBox, newShapeEl, newTextEl, resizeDoc, resolveSrc, stickerDataUrl, textCss, uploadFontFaces,
+  newElId, newImageEl, fitImageBox, newShapeEl, newTextEl, resizeDoc, resolveSrc, textCss, uploadFontFaces,
   faceDoc, foldLine, isFolded, switchFold, withFace, CARD_SAMPLES, sampleView, type CardSampleLen,
   type CardDoc, type CardEl, type CardFace, type CardRole, type CardShape, type CardTextStyle,
   CARD_SIZE_LABEL_EN as SIZE_LABEL_EN, STICKER_LABEL_EN,
@@ -164,6 +164,24 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
   /** ข้อความที่เพิ่งเพิ่ม (ยังไม่อยู่ใน docRef ตอนกด) → เข้าโหมดพิมพ์ เลือกข้อความตัวอย่างไว้ให้พิมพ์ทับ (ข้อ 4) */
   const startEditNew = (el: CardEl) => { setSel(el.id); editStart.current = null; setEditing({ id: el.id, selectAll: true }); };
   const removeEl = (id: string) => { commit({ ...docRef.current, els: docRef.current.els.filter((e) => e.id !== id) }); setSel(null); };
+  /** ลบจากแถบปุ่มลอย — แจ้งผลพร้อมปุ่มย้อนกลับ (คืนชิ้นนั้นที่ชั้นเดิม ไม่ย้อนงานอื่น) */
+  const removeWithUndo = (id: string) => {
+    const i = docRef.current.els.findIndex((e) => e.id === id); if (i < 0) return;
+    const el = docRef.current.els[i];
+    removeEl(id);
+    toast.undo(t("ลบชิ้นแล้ว", "Element deleted"), () => {
+      if (docRef.current.els.some((e) => e.id === el.id)) return;
+      const els = [...docRef.current.els]; els.splice(Math.min(i, els.length), 0, el);
+      commit({ ...docRef.current, els }); setSel(el.id); setTab("edit");
+    }, { label: t("ย้อนกลับ", "Undo") });
+  };
+  /** ปุ่ม "+ ช่องข้อความลูกค้า" — มีอยู่แล้วเลือกให้ · ยังไม่มีวางกลางการ์ด (ระบบเอาหมายเหตุออเดอร์มาใส่เอง) */
+  const addMessageSlot = () => {
+    const cur = docRef.current.els.find((e) => e.role === "message");
+    if (cur) { setSel(cur.id); setTab("edit"); toast.info(t("การ์ดนี้มีช่องข้อความลูกค้าแล้ว — เลือกให้แล้ว", "This card already has a customer message box — selected it")); return; }
+    const d = docRef.current, w = r2d(d.w * 0.8), h = r2d(Math.max(14, d.h * 0.4));
+    addEl({ ...newTextEl(d, "", { font: "Charm", size: 18 }), role: "message", w, h, x: r2d((d.w - w) / 2), y: r2d((d.h - h) / 2) });
+  };
   const duplicate = (id: string) => {
     const e = docRef.current.els.find((x) => x.id === id); if (!e) return;
     addEl({ ...e, id: newElId(), x: r2d(e.x + 3), y: r2d(e.y + 3), role: null, locked: false });
@@ -189,7 +207,7 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
   };
   const onElDown = (ev: RPointerEvent, e: CardEl) => {
     ev.stopPropagation();
-    setSel(e.id);
+    setSel(e.id); setTab("edit");   // กดชิ้น = เปิดแผงแต่งชิ้นนั้นเลย (เจ้าของขอ 2026-12-14)
     if (e.locked) return;
     (ev.target as Element).setPointerCapture?.(ev.pointerId);
     startDoc.current = docRef.current;
@@ -282,10 +300,13 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
 
   // ── รูป: อัปโหลด / คลังรูป ──
   const ratioOf = (url: string) => new Promise<number>((res) => { const im = new Image(); im.onload = () => res(im.naturalWidth / Math.max(1, im.naturalHeight)); im.onerror = () => res(1); im.src = url; });
-  const placeImage = async (key: string, vec?: string | null) => {
+  /** at = จุดที่ปล่อยรูปบนการ์ด (มม.) → วางกลางรูปตรงจุดนั้น (ไม่ล้นการ์ด) */
+  const placeImage = async (key: string, vec?: string | null, at?: { x: number; y: number }) => {
     if (uploadTarget.current === "bg") { commit({ ...docRef.current, bg: { ...docRef.current.bg, image: `r2:${key}` } }); return; }
     const ratio = await ratioOf(r2ImageUrl(key) ?? "");
-    const el = newImageEl(docRef.current, `r2:${key}`, ratio);
+    const d = docRef.current;
+    let el = newImageEl(d, `r2:${key}`, ratio);
+    if (at) el = { ...el, x: r2d(Math.min(Math.max(at.x - el.w / 2, 0), Math.max(0, d.w - el.w))), y: r2d(Math.min(Math.max(at.y - el.h / 2, 0), Math.max(0, d.h - el.h))) };
     addEl(vec ? { ...el, vec } : el);   // 🎨 ชิ้นเวกเตอร์ = เปลี่ยนสีบนการ์ดได้
   };
   /** 🖼 เลเยอร์จาก .psd → วางตามตำแหน่งเดิม (ย่อทั้งแผ่นให้พอดีการ์ด) + พื้นการ์ด · ย้อนได้ทีเดียวทั้งชุด */
@@ -308,7 +329,7 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
     const cx = Math.min(Math.max(e.x + e.w / 2, w / 2), d.w - w / 2), cy = Math.min(Math.max(e.y + e.h / 2, h / 2), d.h - h / 2);
     patchEl(e.id, { w, h, x: r2d(cx - w / 2), y: r2d(cy - h / 2) });
   };
-  const onFile = async (f: File | undefined) => {
+  const onFile = async (f: File | undefined, at?: { x: number; y: number }) => {
     if (!f) return;
     if (!/^image\/(png|jpeg|webp|gif)$/.test(f.type)) { toast.error(t("ใช้รูป PNG / JPG / WEBP", "Use a PNG / JPG / WEBP image")); return; }
     if (f.size > 4 * 1024 * 1024) { toast.error(t("รูปใหญ่เกิน 4 MB", "Image is larger than 4 MB")); return; }
@@ -318,9 +339,24 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
       const res = await apiFetch("/api/admin/upload", { method: "POST", body: fd });
       const j = await res.json();
       if (!res.ok || j.error || !j.r2_key) throw new Error(j.error || t("อัปโหลดไม่สำเร็จ", "Upload failed"));
-      await placeImage(String(j.r2_key));
+      await placeImage(String(j.r2_key), null, at);
     } catch (e) { toast.error((e as Error).message || t("อัปโหลดรูปไม่สำเร็จ ลองใหม่อีกครั้ง", "Image upload failed. Please try again.")); }
     finally { setUploading(false); if (fileRef.current) fileRef.current.value = ""; }
+  };
+  /** 📥 ลากรูปจากเครื่องมาปล่อยบนการ์ดตรง ๆ — วางตรงจุดที่ปล่อย (หลายรูป = เยื้องกันทีละนิด) */
+  const [dropOver, setDropOver] = useState(false);
+  const hasFiles = (ev: RDragEvent) => Array.from(ev.dataTransfer?.types ?? []).includes("Files");
+  const onDropFiles = async (ev: RDragEvent) => {
+    if (!hasFiles(ev)) return;
+    ev.preventDefault(); setDropOver(false);
+    if (uploadDisabled) { toast.error(uploadDeniedMessage ?? t("ไม่มีสิทธิ์อัปโหลดไฟล์", "You don't have permission to upload files")); return; }
+    const files = Array.from(ev.dataTransfer.files).filter((f) => f.type.startsWith("image/"));
+    if (!files.length) { toast.error(t("ลากได้เฉพาะไฟล์รูป PNG / JPG / WEBP", "Only PNG / JPG / WEBP image files can be dropped")); return; }
+    const MAX_DROP = 10;
+    if (files.length > MAX_DROP) toast.warning(t(`วางได้ครั้งละ ${MAX_DROP} รูป — วาง ${MAX_DROP} รูปแรก`, `Up to ${MAX_DROP} images at a time — placing the first ${MAX_DROP}`));
+    const at = stageRef.current ? toMm(ev.clientX, ev.clientY) : undefined;
+    uploadTarget.current = "el";
+    for (const [i, f] of files.slice(0, MAX_DROP).entries()) await onFile(f, at ? { x: at.x + i * 4, y: at.y + i * 4 } : undefined);
   };
   const pickUpload = (target: "el" | "bg") => {
     if (uploadDisabled) { toast.error(uploadDeniedMessage ?? t("ไม่มีสิทธิ์อัปโหลดไฟล์", "You don't have permission to upload files")); return; }
@@ -347,16 +383,11 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
             <button key={s} type="button" onClick={() => { addEl(newShapeEl(docRef.current, s)); close(); }} className="flex items-center gap-2 rounded px-2 py-1.5 text-left text-[13px] hover:bg-slate-50"><Icon value={ic} /> {l}</button>))}</div>}
         </Popover>
       </div>
-      <div>
-        <div className="mb-1 text-[11px] font-medium text-slate-500">{t("สติ๊กเกอร์", "Stickers")}</div>
-        <div className="grid grid-cols-7 gap-1">
-          {STICKERS.map((s) => (
-            <button key={s.key} type="button" title={t(s.label, STICKER_LABEL_EN[s.key] ?? s.label)} onClick={() => addEl(newImageEl(docRef.current, `sticker:${s.key}`, 1))} className="flex aspect-square items-center justify-center rounded-md border border-slate-200 bg-white p-1 hover:bg-slate-50">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={stickerDataUrl(s.svg)} alt={t(s.label, STICKER_LABEL_EN[s.key] ?? s.label)} className="h-full w-full" />
-            </button>))}
-        </div>
-      </div>
+      {/* สติ๊กเกอร์ในตัวเอาออกจากแผงเพิ่ม (เจ้าของสั่ง 2026-12-14 "ไม่ได้ใช้") — ชิ้นสติ๊กเกอร์เดิมบนการ์ดยังแสดง/พิมพ์ได้ตามเดิม */}
+      {!plain && <button type="button" onClick={addMessageSlot} title={t("วางช่องที่ระบบจะเอาหมายเหตุออเดอร์ของลูกค้ามาใส่ให้เอง (การ์ดละ 1 ช่อง)", "Place the box the system fills with the customer's order note (1 per card)")}
+        className="flex h-9 w-full items-center justify-center gap-1.5 rounded-md border border-dashed border-amber-400 bg-amber-50 text-[12px] font-medium text-amber-800 hover:bg-amber-100">
+        <Icon value="i:message-circle" /> {t("+ ช่องข้อความลูกค้า", "+ Customer message box")}
+      </button>}
       <div className="space-y-1.5">
         <div className="text-[11px] font-medium text-slate-500">{t("พื้นการ์ด", "Card background")}</div>
         <div className="flex flex-wrap items-center gap-1.5">
@@ -509,7 +540,10 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
             ? t(`${Math.round(doc.w * U)} × ${Math.round(doc.h * U)} ${UL} · ลูกศร = ขยับ ${Math.round(0.5 * U)} ${UL} (Shift = ${Math.round(5 * U)})`, `${Math.round(doc.w * U)} × ${Math.round(doc.h * U)} ${UL} · arrow keys = move ${Math.round(0.5 * U)} ${UL} (Shift = ${Math.round(5 * U)})`)
             : t(`${doc.w} × ${doc.h} มม. · ลูกศร = ขยับ 0.5 มม. (Shift = 5)`, `${doc.w} × ${doc.h} mm · arrow keys = move 0.5 mm (Shift = 5)`)}{t(" · Alt ค้าง = ไม่ดูดเส้น", " · hold Alt = no snapping")}</span>
         </div>
-        <div ref={wrapRef} className="flex items-center justify-center rounded-xl bg-slate-100 p-3" style={{ minHeight: Math.min(height, doc.h * k + 24) }} onPointerDown={() => setSel(null)}>
+        <div ref={wrapRef} className={`flex items-center justify-center rounded-xl p-3 transition-colors ${dropOver ? "bg-violet-100 ring-2 ring-violet-400" : "bg-slate-100"}`} style={{ minHeight: Math.min(height, doc.h * k + 24) }} onPointerDown={() => setSel(null)}
+          onDragOver={(ev) => { if (!hasFiles(ev)) return; ev.preventDefault(); ev.dataTransfer.dropEffect = "copy"; if (!dropOver) setDropOver(true); }}
+          onDragLeave={(ev) => { if (!ev.currentTarget.contains(ev.relatedTarget as Node | null)) setDropOver(false); }}
+          onDrop={(ev) => void onDropFiles(ev)}>
           <div ref={stageRef} className="relative shadow-md ring-1 ring-black/10" style={{ width: doc.w * k, height: doc.h * k, background: doc.bg.color, overflow: "visible", touchAction: "none" }}
             onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
             <div className="absolute inset-0 overflow-hidden">
@@ -524,6 +558,14 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
             </div>
             <ScreenMarks doc={doc} k={k} fold={fold} sampleOn={sample.on} />
             {safeArea && <SafeAreaMarks safe={safeArea} />}
+            {/* การ์ดว่าง → บอกวิธีเริ่ม · ลากไฟล์มาอยู่เหนือการ์ด → บอกให้ปล่อย (บนจอเท่านั้น) */}
+            {(dropOver || (doc.els.length === 0 && !doc.bg.image)) && (
+              <div className="pointer-events-none absolute inset-3 flex flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed border-violet-300 bg-white/70 p-2 text-center text-[12px] text-slate-600">
+                <Icon value="i:upload" className="text-xl text-violet-500" />
+                <span className="font-medium text-slate-700">{dropOver ? t("ปล่อยเพื่อวางรูปตรงนี้", "Drop to place the image here") : t("ลากรูปจากเครื่องมาวางบนการ์ดได้เลย", "Drag images from your computer onto the card")}</span>
+                {!dropOver && <span className="text-[11px] text-slate-500">{t("หรือกดแท็บ \"เพิ่ม\" ด้านข้าง เพื่อใส่ข้อความ รูป หรือพื้นการ์ด", "or use the \"Add\" tab to add text, images or a background")}</span>}
+              </div>
+            )}
             {editing && (() => {
               const e = doc.els.find((x) => x.id === editing.id);
               if (!e) return null;
@@ -554,6 +596,29 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
                 </div>
               );
             })()}
+            {selected && !selected.hidden && !editing && !drag.current && (() => {
+              // แถบปุ่มลอยติดชิ้นที่เลือก (ขึ้น/ลงชั้น · สำเนา · ล็อก · ลบ) — ใต้ชิ้น · ชิดขอบล่างการ์ด = ขึ้นไปเหนือชิ้น · ชิ้นเต็มการ์ด = อยู่ในการ์ด
+              const rad = (selected.rot * Math.PI) / 180, cw = doc.w * k, ch = doc.h * k;
+              const bw = (Math.abs(selected.w * Math.cos(rad)) + Math.abs(selected.h * Math.sin(rad))) * k;
+              const bh = (Math.abs(selected.w * Math.sin(rad)) + Math.abs(selected.h * Math.cos(rad))) * k;
+              const cx = (selected.x + selected.w / 2) * k, cy = (selected.y + selected.h / 2) * k;
+              const TW = 156, TH = 32;
+              let top = cy + bh / 2 + 10;
+              if (top + TH > ch + 8) { top = cy - bh / 2 - TH - 34; if (top < -8) top = Math.min(ch, cy + bh / 2) - TH - 6; }
+              const left = Math.min(Math.max(cx - TW / 2, 0), Math.max(0, cw - TW));
+              const tb = "inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 disabled:opacity-30";
+              const i = doc.els.findIndex((x) => x.id === selected.id);
+              return (
+                <div onPointerDown={(ev) => ev.stopPropagation()} className="absolute z-10 flex items-center gap-0.5 rounded-lg border border-slate-200 bg-white p-0.5 shadow-md" style={{ left, top, width: TW, height: TH }}>
+                  <button type="button" className={tb} disabled={i >= doc.els.length - 1} title={t("ขึ้นหนึ่งชั้น", "Bring forward")} aria-label={t("ขึ้นหนึ่งชั้น", "Bring forward")} onClick={() => move(selected.id, "up")}><Icon value="i:chevron-up" /></button>
+                  <button type="button" className={tb} disabled={i <= 0} title={t("ลงหนึ่งชั้น", "Send backward")} aria-label={t("ลงหนึ่งชั้น", "Send backward")} onClick={() => move(selected.id, "down")}><Icon value="i:chevron-down" /></button>
+                  <button type="button" className={tb} title={t("สำเนา (Ctrl+D)", "Duplicate (Ctrl+D)")} aria-label={t("สำเนา", "Duplicate")} onClick={() => duplicate(selected.id)}><Icon value="i:copy" /></button>
+                  <button type="button" className={`${tb} ${selected.locked ? "bg-amber-50 text-amber-700" : ""}`} title={selected.locked ? t("ปลดล็อก", "Unlock") : t("ล็อก (กันลากโดนเผลอ)", "Lock (prevent accidental moves)")} aria-label={selected.locked ? t("ปลดล็อก", "Unlock") : t("ล็อก", "Lock")} onClick={() => patchEl(selected.id, { locked: !selected.locked })}><Icon value={selected.locked ? "i:lock" : "i:lock-open"} /></button>
+                  <span className="mx-0.5 h-5 w-px bg-slate-200" />
+                  <button type="button" className={`${tb} text-rose-600 hover:bg-rose-50`} disabled={!!selected.locked} title={selected.locked ? t("ปลดล็อกก่อนจึงลบได้", "Unlock first to delete") : t("ลบ (ย้อนกลับได้)", "Delete (can undo)")} aria-label={t("ลบ", "Delete")} onClick={() => removeWithUndo(selected.id)}><Icon value="i:trash" /></button>
+                </div>
+              );
+            })()}
           </div>
         </div>
       </div>
@@ -561,8 +626,10 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
       {/* แผงเครื่องมือ (PC ด้านขวา · มือถือ ด้านล่างเป็นแท็บ) */}
       <div className="w-full shrink-0 lg:w-[300px]">
         <div className="mb-2 flex gap-1 rounded-lg bg-slate-100 p-1 text-[12px]">
-          {([["add", t("เพิ่ม/พื้น", "Add/Background")], ["edit", t("แก้ชิ้น", "Edit element")], ["layers", t(`ชั้น (${doc.els.length})`, `Layers (${doc.els.length})`)]] as const).map(([v, l]) => (
-            <button key={v} type="button" onClick={() => setTab(v)} className={`flex-1 rounded-md px-2 py-1.5 ${tab === v ? "bg-white font-medium text-slate-900 shadow-sm" : "text-slate-600"}`}>{l}</button>))}
+          {([["add", "i:plus", t("เพิ่ม", "Add"), t("เพิ่มข้อความ รูป รูปทรง · ตั้งพื้นและขนาดการ์ด", "Add text, images, shapes · set card background and size")],
+            ["edit", "i:wand", t("แต่งชิ้นนี้", "Edit piece"), t("แต่งชิ้นที่เลือกอยู่ (กดชิ้นบนการ์ดก็เปิดแท็บนี้)", "Edit the selected piece (clicking a piece on the card opens this tab)")],
+            ["layers", "i:stack-2", t(`ชั้น (${doc.els.length})`, `Layers (${doc.els.length})`), t("ลำดับชิ้นบนการ์ด · ซ่อน/ล็อก", "Piece order on the card · hide/lock")]] as const).map(([v, ic, l, tip]) => (
+            <button key={v} type="button" title={tip} onClick={() => setTab(v)} className={`inline-flex flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 py-1.5 ${tab === v ? "bg-white font-medium text-slate-900 shadow-sm" : "text-slate-600"}`}><Icon value={ic} />{l}</button>))}
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-3">
           {tab === "add" ? addPanel : tab === "edit" ? editPanel : layersPanel}

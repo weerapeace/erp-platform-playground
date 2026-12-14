@@ -23,6 +23,7 @@ export const LIBRARY_FOLDER_LABEL: Record<string, string> = {
   "configurator-parts": "ชิ้นส่วนตัวประกอบสินค้า",
   "product-originals": "รูปสินค้าตัวเต็ม (ไม่ลดขนาด)",
   "app-logos": "โลโก้แอป/บริการ",
+  "gift-cards": "รูปการ์ด",
 };
 
 export type AutoGroupDef = {
@@ -47,7 +48,7 @@ export const FOLDER_GROUPS: FolderGroupDef[] = [
   { key: "promo", th: "ปกโปรโมชัน", en: "Promo covers", icon: "i:speakerphone#ea580c", folders: ["promo-covers", "banner"] },
   { key: "canvas", th: "กระดานวาด", en: "Sketch boards", icon: "i:pencil#0d9488", folders: ["canvassketch", "canvas-sketch", "canvas-line", "flowchart-page-previews"] },
   { key: "web-decor", th: "รูปตกแต่งเว็บ", en: "Website decor", icon: "i:layout-dashboard#0ea5e9",
-    folders: ["storefront-brand", "storefront-hero", "storefront-videos", "storefront-images", "storefront-drops", "website-pages"] },
+    folders: ["storefront-brand", "storefront-hero", "storefront-videos", "storefront-images", "storefront-drops", "website-pages", "gift-cards"] },
   { key: "design", th: "งานออกแบบ", en: "Design work", icon: "i:brush#9333ea",
     folders: ["design_sheet", "design-sheets", "design-library", "design-inbox", "fabric-lay", "print-blocks", "vector-exports", "pattern-icons", "belt-parts", "configurator-parts"] },
   { key: "theme", th: "ธีมและพื้นหลัง", en: "Themes & backgrounds", icon: "i:palette#a855f7",
