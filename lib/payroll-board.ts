@@ -205,8 +205,39 @@ export function matchCard(c: Pick<BoardCard, "employee_code" | "nickname" | "ful
   return `${c.employee_code} ${c.nickname} ${c.full_name}`.toLowerCase().includes(s);
 }
 
-/** ซูมต่ำกว่านี้ = กล่องแผนกยุบเหลือสรุป (จำนวนคน · เงินเดือนรวม · หน้าคนซ้อนกัน) */
+/** ซูมต่ำกว่านี้ = กล่องแผนกยุบเหลือสรุป (จำนวนคน · เงินเดือนรวม · หน้าคนซ้อนกัน) — ค่าเป็น px บนจอต่อ 1 px ของผัง (1 = ขนาดจริง) */
 export const SUMMARY_ZOOM = 0.6;
+
+type BoardSize = { w: number; h: number };
+
+/**
+ * ขนาดผังที่ใช้คิด "พอดีจอ" ของพื้นที่งานกลาง (WorkStage)
+ *   โหมดสรุป (ซูมออกไกล) กล่องแผนกเตี้ยลง → ถ้าเอาขนาดนี้ไปคิดพอดีจอ จะซูมเด้งไปมา
+ *   (เตี้ยลง → พอดีจอใหญ่ขึ้น → หลุดโหมดสรุป → สูงขึ้น → พอดีจอเล็กลง → กลับโหมดสรุป …)
+ *   จึงยึดขนาดเต็มที่วัดไว้ล่าสุด (ไม่เล็กกว่าที่วาดอยู่จริง — ผังไม่ล้นกล่อง)
+ */
+export function boardFitSize(measured: BoardSize, measuredCollapsed: boolean, lastFull: BoardSize | undefined): BoardSize {
+  if (!measuredCollapsed || !lastFull) return { w: measured.w, h: measured.h };
+  return { w: Math.max(measured.w, lastFull.w), h: Math.max(measured.h, lastFull.h) };
+}
+
+/**
+ * กล่องงานที่ส่งให้พื้นที่งานกลาง (WorkStage) — หน่วย = px ของผังก่อนซูม
+ *   - เว้นซ้ายให้กล่องเครื่องมือลอย กว้าง gutterPx บนจอตอนพอดีจอ (ซูมออกแล้วผังไม่มุดใต้กล่อง)
+ *   - "พอดีจอ" ไม่ขยายผังเกินขนาดจริง (ผังเล็ก = 100% เท่าเดิม) · ผังชิดบน (อ่านจากบนลงล่าง) กลางแนวนอน
+ *   nat = ขนาดผัง (boardFitSize) · avail = ที่ว่างในจอตอนพอดีจอ (หักขอบแล้ว · ยังไม่รู้ = 0)
+ *   คืน w,h = ขนาดกล่อง · x,y = ตำแหน่งผังในกล่อง · fit = px บนจอต่อ 1 px ของผังตอนพอดีจอ
+ */
+export function boardStageBox(nat: BoardSize, avail: BoardSize, gutterPx = 0): BoardSize & { x: number; y: number; fit: number } {
+  if (!(nat.w > 0 && nat.h > 0)) return { w: Math.max(1, avail.w), h: Math.max(1, avail.h), x: 0, y: 0, fit: 1 };
+  const g0 = Math.max(0, gutterPx);
+  if (!(avail.w > 0 && avail.h > 0)) return { w: nat.w + g0, h: nat.h, x: g0, y: 0, fit: 1 };
+  const g = Math.min(g0, avail.w / 3);                                   // จอแคบ = เว้นไม่เกิน 1/3 ของความกว้าง
+  const fit = Math.min(1, (avail.w - g) / nat.w, avail.h / nat.h);
+  const gu = g / fit;                                                    // ช่องเว้นเป็นหน่วยของผัง
+  const w = avail.w / fit, h = avail.h / fit;                            // กล่อง = เต็มที่ว่างพอดีตอน 100%
+  return { w, h, x: gu + (w - nat.w - gu) / 2, y: 0, fit };
+}
 
 /** ความสูงแถวตัวละคร (ตัว + ป้ายชื่อ) และส่วนหัว/ช่องหัวหน้าของกล่องแผนก — ใช้กะตำแหน่งเริ่มต้นบนแคนวาส */
 export const NODE_EST = { rowH: 112, header: 60, headSlot: 140, pad: 20, emptyRow: 56 } as const;

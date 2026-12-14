@@ -7,7 +7,8 @@
  *   ลากตัวละครข้ามแผนก = ย้าย · ลากไปช่อง ⭐ = ตั้งหัวหน้า → พักไว้เป็นร่างก่อน กด "บันทึก" ทีเดียว (Ctrl+S)
  *   ย้อนกลับได้ทุกอย่าง: แจ้งเตือนมุมจอ "ย้อนกลับ" + Ctrl+Z · บันทึกแล้วก็ย้อนได้จากแจ้งเตือน
  *   ลากหัวกล่องแผนก = จัดลำดับแผนก (ผัง/คอลัมน์) หรือย้ายกรอบ (แคนวาส) — จำส่วนกลาง (ui_config) · เฉพาะคนแก้ได้
- *   ซูมออกไกล = กล่องแผนกยุบเหลือสรุป · แผนที่ย่อ · เส้น "หัวหน้าของคนนี้" · ตัวกรองตามหมวดสี · ค้นหา
+ *   พื้นที่งานกลาง WorkStage (ใน BoardStage): ล็อกอยู่กับที่ สูงพอดีจอ · ซูม/เลื่อน/ปุ่มลัด/แผนที่ย่อ · จำซูมต่อคน
+ *   ซูมออกไกล = กล่องแผนกยุบเหลือสรุป · เส้น "หัวหน้าของคนนี้" · ตัวกรองตามหมวดสี · ค้นหา
  *   เงินเดือน: API ตัดให้แล้วถ้าไม่มีสิทธิ์ employees.edit · มือถือ = รายการแผนกพับได้ + แผ่นล่างย้ายแผนก
  * ตรรกะล้วนอยู่ที่ lib/payroll-board.ts (มีเทสต์) · ชิ้นหน้าจออยู่ที่ components/payroll/org-board/
  */
@@ -22,7 +23,7 @@ import { LoadingState } from "@/components/state-views";
 import { SaveBar } from "@/components/save-bar";
 import { BoardFullscreenButton, BoardToolbox, type BoardToolGroup } from "@/components/board-kit";
 import { FullscreenStage, useFullscreenStage } from "@/components/fullscreen-stage";
-import { useCanvasZoom } from "@/components/block-print/use-zoom";
+import { useFillHeight } from "@/components/work-stage";
 import { useAvatarParts } from "@/components/avatar-maker";
 import { useDeptLooks } from "@/components/avatar-maker/dept-looks";
 import { useAvatarSeason } from "@/components/avatar-maker/use-season";
@@ -56,6 +57,8 @@ const DEFAULT_CFG: Cfg = { color_by: "contract_type", colors: {}, show_photo: tr
 const NO_OVER: Over = { zone: null, head: null, dept: null };
 const parseView = (v: unknown): BoardView | null => (v === "org" || v === "canvas" || v === "columns" ? v : null);
 const parseBool = (v: unknown): boolean | null => (typeof v === "boolean" ? v : null);
+/** เว้นซ้ายให้กล่องเครื่องมือลอย (px บนจอตอนพอดีจอ) — ซูมออกแล้วผังไม่ไปมุดใต้กล่อง (แคนวาสมีที่เว้นในตำแหน่งกรอบเองแล้ว) */
+const TOOLBOX_GUTTER = 210;
 
 const CONTRACT_EN: Record<string, string> = { permanent: "Permanent", regular_external: "Regular (external)", daily: "Daily", contractor: "Contractor", hourly: "Hourly" };
 const STATUS: Record<string, [string, string]> = { active: ["ทำงานอยู่", "Active"], inactive: ["ไม่ใช้งาน", "Inactive"], resigned: ["ลาออก", "Resigned"], suspended: ["พักงาน", "Suspended"] };
@@ -98,8 +101,10 @@ export default function PayrollBoardPage() {
   const deptLooks = useDeptLooks(avatarExtra);
   const { active: season, picks: seasonPicks } = useAvatarSeason();
   const fs = useFullscreenStage("payroll_board_fs", { phoneAlways: false });
+  /** กล่องเลื่อนของพื้นที่งาน (BoardStage ส่งมาให้) — เลื่อนเองตอนลากชิดขอบ · วัดความกว้าง */
   const boxRef = useRef<HTMLDivElement>(null);
-  const { zoom, zoomTo, step } = useCanvasZoom(boxRef, 1, !phone);
+  /** px บนจอต่อ 1 px ของผัง (รวมซูม · 1 = ขนาดจริง) — มาจากพื้นที่งานกลาง WorkStage ใน BoardStage */
+  const [zoom, setZoom] = useState(1);
   const summary = zoom < SUMMARY_ZOOM;
   const res = zoom > 2.2 ? 3 : zoom > 1.2 ? 2 : 1;
 
@@ -445,8 +450,6 @@ export default function PayrollBoardPage() {
 
   // ── มุมมอง ──
   const allSalary = salaryOf(cards);
-  // เว้นซ้ายให้กล่องเครื่องมือลอย (กว้างคงที่บนจอ) — ซูมออกแล้วผังไม่ไปมุดใต้กล่อง
-  const padL = Math.round(210 / Math.min(1, zoom));
   const deptCount = zones.filter((z) => z.key !== NO_DEPT).length;
   const companyNode = (
     <div className="inline-flex items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-[0_6px_24px_rgba(15,23,42,0.06)]">
@@ -473,9 +476,9 @@ export default function PayrollBoardPage() {
       </div>
     );
   })() : view === "columns" ? (
-    <div className="flex items-start gap-4 p-6" style={{ paddingLeft: padL }}>{ordered.map((z) => renderNode(z, { cols: 3 }))}</div>
+    <div className="flex items-start gap-4 py-6 pr-6">{ordered.map((z) => renderNode(z, { cols: 3 }))}</div>
   ) : (
-    <div className="p-6" style={{ paddingLeft: padL }}>
+    <div className="py-6 pr-6">
       {companyNode}
       <div aria-hidden className="ml-7 h-6 border-l-2 border-slate-300" />
       <div className="ml-7">
@@ -570,6 +573,11 @@ export default function PayrollBoardPage() {
     </div>
   );
 
+  // แบบ A: พื้นที่งาน + คำอธิบาย สูงพอดีจอ (เต็มจอ = FullscreenStage จัดให้เอง) · เปิดเมื่อกล่องโผล่แล้ว (โหลดเสร็จ · ไม่ใช่มือถือ)
+  const stageShown = !loading && !(err && cards.length === 0) && !phone;
+  const fillRef = useRef<HTMLDivElement>(null);
+  const fillH = useFillHeight(fillRef, { min: 480, gap: 24, enabled: stageShown && !fs.on });
+
   const undoBtn = canEdit ? (
     <button type="button" onClick={() => void undoOne()} disabled={undoN === 0} title={t("ย้อนกลับ (Ctrl+Z)", "Undo (Ctrl+Z)")} aria-label={t("ย้อนกลับ", "Undo")}
       className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40"><Icon value="i:arrow-back-up" /></button>
@@ -643,14 +651,21 @@ export default function PayrollBoardPage() {
               </div>
             )}
           </div>
-          <BoardStage boxRef={boxRef} zoom={zoom} zoomTo={zoomTo} step={step} lines={lines} layoutKey={layoutKey}
-            className={fs.on ? "min-h-0 flex-1" : "h-[calc(100dvh-230px)] min-h-[480px]"}
-            tools={<BoardFullscreenButton on={fs.on} onToggle={fs.toggle} />}
-            overlay={<BoardToolbox prefKey="payroll_board_toolbox" groups={viewTools} phone="hide"
-              extraShortcuts={[{ keys: "Ctrl+S", label: t("บันทึก", "Save") }, { keys: "Esc", label: t("ยกเลิกการลาก", "Cancel drag") }]} />}>
-            {world}
-          </BoardStage>
-          <Legend t={t} salaryVisible={salaryVisible} />
+          <div ref={fillRef} className={`flex flex-col gap-3 ${fs.on ? "min-h-0 flex-1" : "min-h-[480px]"}`} style={fs.on ? undefined : { height: fillH ?? undefined }}>
+            <BoardStage boxRef={boxRef} onScale={setZoom} collapsed={summary} sizeKey={view} gutter={view === "canvas" ? 0 : TOOLBOX_GUTTER}
+              lines={lines} layoutKey={layoutKey} className="min-h-0 flex-1"
+              tools={<BoardFullscreenButton on={fs.on} onToggle={fs.toggle} />}
+              overlay={<BoardToolbox prefKey="payroll_board_toolbox" groups={viewTools} phone="hide"
+                extraShortcuts={[
+                  { keys: "Ctrl+S", label: t("บันทึก", "Save") }, { keys: "Esc", label: t("ยกเลิกการลาก", "Cancel drag") },
+                  { keys: "Ctrl+0", label: t("พอดีจอ", "Fit to screen") }, { keys: "Ctrl+1", label: t("ขนาดจริง", "Actual size") },
+                  { keys: "Ctrl + / −", label: t("ซูมเข้า / ออก", "Zoom in / out") },
+                  { keys: t("Space ค้าง + ลาก", "Hold Space + drag"), label: t("เลื่อนผัง (หรือลากด้วยปุ่มกลางเมาส์)", "Pan the board (or drag with the middle mouse button)") },
+                ]} />}>
+              {world}
+            </BoardStage>
+            <Legend t={t} salaryVisible={salaryVisible} />
+          </div>
         </FullscreenStage>
       )}
 
@@ -693,7 +708,7 @@ function Legend({ t, salaryVisible }: { t: (th: string, en: string) => string; s
       {item("i:alert-triangle", "bg-red-500", t("ใบเตือน", "Warnings"))}
       {item("i:repeat", "bg-emerald-500", t("รายการประจำ", "Recurring pay"))}
       <span className="inline-flex items-center gap-1"><span className="h-3 w-3 rounded-full bg-amber-400" />{t("ย้ายแล้ว ยังไม่บันทึก", "Moved, not saved")}</span>
-      <span>{t("Ctrl+ลูกกลิ้ง = ซูม · ลากพื้นว่าง = เลื่อน · ซูมออกไกล = ดูสรุป · กด ? = ปุ่มลัด", "Ctrl+wheel = zoom · drag empty space = pan · zoom far out = summary · ? = shortcuts")}</span>
+      <span>{t("Ctrl+ลูกกลิ้ง = ซูม · ลากพื้นว่าง / Space ค้าง / ปุ่มกลางเมาส์ = เลื่อน · Ctrl+0 = พอดีจอ · ซูมออกไกล = ดูสรุป · กด ? = ปุ่มลัด", "Ctrl+wheel = zoom · drag empty space / hold Space / middle mouse = pan · Ctrl+0 = fit · zoom far out = summary · ? = shortcuts")}</span>
       {!salaryVisible && <span className="inline-flex items-center gap-1 text-slate-400"><Icon value="i:lock" />{t("เงินเดือนซ่อนอยู่ (ไม่มีสิทธิ์)", "Salaries hidden (no permission)")}</span>}
     </div>
   );

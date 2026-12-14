@@ -1,60 +1,105 @@
 "use client";
 
 /**
- * พื้นกระดานของผังพนักงาน — ซูม (Ctrl+ลูกกลิ้ง / ถ่างนิ้ว / ปุ่ม) · ลากพื้นว่างเพื่อเลื่อน · แผนที่ย่อมุมขวาล่าง · เส้น "หัวหน้าของคนนี้"
- * ลูกกลิ้งเปล่า = เลื่อนภาพ (กติกากระดานกลาง · ไม่มีล็อกกระดาน)
- * ใช้คู่ useCanvasZoom(boxRef) ที่หน้าแม่ (หน้าแม่ต้องรู้ค่าซูมเพื่อยุบกล่อง/ความคมของรูป)
+ * พื้นกระดานของผังพนักงาน — ใช้พื้นที่งานกลาง WorkStage (components/work-stage · เจ้าของขอ 2026-12-14 "ทุกหน้าที่ทำงานแบบนี้ต้องมี")
+ *   ล็อกอยู่กับที่ (หน้าแม่ใช้ useFillHeight ให้ทั้งชุดสูงพอดีจอ) · ซูม Ctrl+ลูกกลิ้ง / ถ่างนิ้ว / ปุ่ม − % + · พอดี (Ctrl+0) · 1:1 ขนาดจริง (Ctrl+1) · Ctrl + / −
+ *   เลื่อน: ลากพื้นว่าง · Space ค้าง + ลาก · ปุ่มกลางเมาส์ · ปุ่มมือ · ลูกกลิ้งเฉย ๆ · แผนที่ย่อ (กล่องแผนก) มุมขวาล่าง · จำซูมต่อคน
+ *   % = เทียบ "พอดีจอ" (พอดีจอไม่ขยายผังเกินขนาดจริง) · เส้น "หัวหน้าของคนนี้"
+ *   ผังวาดขนาดจริงแล้วย่อ/ขยายด้วย CSS scale → วัดขนาดจริงได้ตรง ๆ (ซูมไม่กวนการวัด ไม่วนลูป)
+ *   แจ้ง scale (px บนจอต่อ 1 px ของผัง · 1 = ขนาดจริง) ให้หน้าแม่ผ่าน onScale — ใช้ยุบกล่องตอนซูมออกไกล · ความคมรูป · ระยะลาก
+ *   โหมดสรุปยึดขนาดเต็มที่วัดไว้ (boardFitSize) กันพอดีจอเด้งไปมา · ช่องเว้นกล่องเครื่องมือ + ชิดบน/กลางแนวนอน = boardStageBox (lib/payroll-board)
+ *   ⚠️ useWorkStage ต้องอยู่ในคอมโพเนนต์นี้ (ไม่ใช่หน้าแม่) — หน้าแม่โชว์ "กำลังโหลด" ก่อน กล่องเลื่อนยังไม่เกิด ถ้าเรียกที่หน้าแม่จะวัดจอไม่ได้
  */
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as RPE, type ReactNode, type RefObject } from "react";
-import { Icon } from "@/components/icon";
-import { useT } from "@/components/i18n";
+import { useCallback, useLayoutEffect, useRef, useState, type PointerEvent as RPE, type ReactNode, type RefObject } from "react";
+import { WorkStage, useWorkStage } from "@/components/work-stage";
+import { boardFitSize, boardStageBox } from "@/lib/payroll-board";
 
 type Rect = { x: number; y: number; w: number; h: number };
+type Size = { w: number; h: number };
+/** ขนาดที่วัดได้ + ตอนวัดอยู่โหมดไหน/มุมมองไหน · full = ขนาดเต็มล่าสุดต่อมุมมอง */
+type NatState = { cur: Size & { collapsed: boolean; key: string }; full: Record<string, Size> };
 export type StageLine = { from: string; to: string };
 
 const NO_PAN = "[data-figure],[data-dept-grip],button,a,input,select,textarea,label,[data-nopan]";
-const MINI_W = 176, MINI_H = 120;
+/** ขอบรอบผังตอนพอดีจอ (px) */
+const PAD = 12;
+const pct = (v: number, of: number) => `${(v / Math.max(1e-6, of)) * 100}%`;
 
-export function BoardStage({ boxRef, zoom, zoomTo, step, children, lines = [], layoutKey, tools, overlay, className = "", autoFit = true }: {
-  boxRef: RefObject<HTMLDivElement | null>;
-  zoom: number;
-  zoomTo: (z: number, cx?: number, cy?: number) => void;
-  step: (dir: 1 | -1) => void;
+export function BoardStage({ boxRef, onScale, collapsed = false, sizeKey = "", gutter = 0, prefKey = "payroll-org-board", children, lines = [], layoutKey, tools, overlay, className = "" }: {
+  /** รับกล่องเลื่อนของพื้นที่งาน (หน้าแม่ใช้เลื่อนเองตอนลากชิดขอบ / วัดความกว้าง) */
+  boxRef?: RefObject<HTMLDivElement | null>;
+  /** px บนจอต่อ 1 px ของผัง (รวมซูม · 1 = ขนาดจริง) */
+  onScale: (scale: number) => void;
+  /** ผังอยู่ในโหมดสรุป (ซูมออกไกล กล่องแผนกยุบ) */
+  collapsed?: boolean;
+  /** คีย์จำขนาดเต็มต่อมุมมอง (เช่น org / canvas / columns) */
+  sizeKey?: string;
+  /** px บนจอที่เว้นจากขอบซ้ายให้กล่องเครื่องมือลอย (ตอนพอดีจอ) */
+  gutter?: number;
+  /** คีย์จำระดับซูมต่อคน (work-stage:<prefKey>) */
+  prefKey?: string;
   children: ReactNode;
   /** เส้นจาก figure ไป figure (id พนักงาน) */
   lines?: StageLine[];
   /** เปลี่ยนเมื่อผังเปลี่ยน (ย้ายคน/สลับมุมมอง) → วัดตำแหน่งใหม่ */
   layoutKey: string;
-  /** ปุ่มเพิ่มข้างปุ่มซูม (เช่น เต็มจอ) */
+  /** ปุ่มเพิ่มในแถบซูม (เช่น เต็มจอ) */
   tools?: ReactNode;
   /** ของลอยบนกระดาน (เช่น กล่องเครื่องมือกลาง BoardToolbox — วางในกรอบนี้เพื่อวัดขนาดกระดาน) */
   overlay?: ReactNode;
   className?: string;
-  /** ครั้งแรกที่ผังกว้างเกินจอ → ซูมให้พอดีความกว้าง */
-  autoFit?: boolean;
 }) {
-  const t = useT();
+  const rootRef = useRef<HTMLDivElement>(null);
   const worldRef = useRef<HTMLDivElement>(null);
-  const zoomRef = useRef(zoom);
-  zoomRef.current = zoom;
-  const [nat, setNat] = useState({ w: 0, h: 0 });
-  const [nodes, setNodes] = useState<Rect[]>([]);
-  const [figs, setFigs] = useState<Record<string, Rect>>({});
-  const [vp, setVp] = useState<Rect>({ x: 0, y: 0, w: 0, h: 0 });
+  const live = useRef({ collapsed, sizeKey });
+  live.current = { collapsed, sizeKey };
+  const [nat, setNat] = useState<NatState>({ cur: { w: 0, h: 0, collapsed, key: sizeKey }, full: {} });
+  const [vpSeen, setVpSeen] = useState<Size>({ w: 0, h: 0 });
 
-  // ขนาดจริงของผัง (ก่อนซูม)
-  useLayoutEffect(() => {
-    const w = worldRef.current; if (!w) return;
-    const ro = new ResizeObserver(() => setNat({ w: w.offsetWidth, h: w.offsetHeight }));
-    ro.observe(w);
-    return () => ro.disconnect();
+  // ขนาดจริงของผัง (ก่อนซูม — CSS scale ไม่กระทบ offsetWidth) · จำขนาดเต็ม (ไม่ใช่โหมดสรุป) ต่อมุมมอง
+  const readNat = useCallback(() => {
+    const el = worldRef.current; if (!el) return;
+    const { collapsed: c, sizeKey: key } = live.current;
+    const w = el.offsetWidth, h = el.offsetHeight;
+    setNat((p) => {
+      if (p.cur.w === w && p.cur.h === h && p.cur.collapsed === c && p.cur.key === key) return p;
+      return { cur: { w, h, collapsed: c, key }, full: c || w <= 0 ? p.full : { ...p.full, [key]: { w, h } } };
+    });
   }, []);
+  useLayoutEffect(() => {
+    const el = worldRef.current; if (!el) return;
+    const ro = new ResizeObserver(readNat);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [readNat]);
+  useLayoutEffect(() => { readNat(); }, [readNat, collapsed, sizeKey, layoutKey]);
+
+  // พื้นที่งานกลาง — กล่องงาน = ผัง + ช่องเว้นกล่องเครื่องมือ (ขนาดไม่ขึ้นกับซูม → ไม่วนลูป)
+  const box = boardStageBox(boardFitSize(nat.cur, nat.cur.collapsed, nat.full[nat.cur.key]), { w: vpSeen.w - PAD * 2, h: vpSeen.h - PAD * 2 }, Math.max(0, gutter - PAD));
+  const ws = useWorkStage({ prefKey, content: { w: box.w, h: box.h }, pad: PAD, realScale: 1, scopeRef: rootRef });
+  const k = ws.scale;
+  const vp = ws.vp;
+  useLayoutEffect(() => { setVpSeen((p) => (p.w === vp.w && p.h === vp.h ? p : vp)); }, [vp]);
+  const ready = vp.w > 0 && vpSeen.w === vp.w && vpSeen.h === vp.h && nat.cur.w > 0;
+  useLayoutEffect(() => { if (ready) onScale(k); }, [ready, k, onScale]);
+
+  // ส่งกล่องเลื่อนให้หน้าแม่
+  const viewportRef = ws.viewportRef;
+  useLayoutEffect(() => {
+    if (!boxRef) return;
+    boxRef.current = viewportRef.current;
+    return () => { boxRef.current = null; };
+  }, [boxRef, viewportRef]);
 
   // วัดตำแหน่งกล่องแผนก (แผนที่ย่อ) + ตัวละครที่มีเส้น (พิกัดก่อนซูม)
+  const scaleRef = useRef(k);
+  scaleRef.current = k;
+  const [nodes, setNodes] = useState<Rect[]>([]);
+  const [figs, setFigs] = useState<Record<string, Rect>>({});
   const wantFigs = lines.length > 0;
   const measure = useCallback(() => {
     const w = worldRef.current; if (!w) return;
-    const wr = w.getBoundingClientRect(), z = zoomRef.current || 1;
+    const wr = w.getBoundingClientRect(), z = scaleRef.current || 1;
     const rel = (el: Element): Rect => { const r = el.getBoundingClientRect(); return { x: (r.left - wr.left) / z, y: (r.top - wr.top) / z, w: r.width / z, h: r.height / z }; };
     setNodes([...w.querySelectorAll("[data-dept]")].map(rel));
     if (wantFigs) {
@@ -63,79 +108,47 @@ export function BoardStage({ boxRef, zoom, zoomTo, step, children, lines = [], l
       setFigs(m);
     } else setFigs({});
   }, [wantFigs]);
-  useLayoutEffect(() => { measure(); }, [measure, layoutKey, nat.w, nat.h]);
+  useLayoutEffect(() => { measure(); }, [measure, layoutKey, nat.cur.w, nat.cur.h]);
 
-  // ช่องที่มองเห็น (พิกัดก่อนซูม)
-  const syncVp = useCallback(() => {
-    const b = boxRef.current; if (!b) return;
-    const z = zoomRef.current || 1;
-    setVp({ x: b.scrollLeft / z, y: b.scrollTop / z, w: b.clientWidth / z, h: b.clientHeight / z });
-  }, [boxRef]);
-  useEffect(() => {
-    const b = boxRef.current; if (!b) return;
-    syncVp();
-    b.addEventListener("scroll", syncVp, { passive: true });
-    const ro = new ResizeObserver(syncVp); ro.observe(b);
-    return () => { b.removeEventListener("scroll", syncVp); ro.disconnect(); };
-  }, [boxRef, syncVp]);
-  useEffect(() => { syncVp(); }, [zoom, nat.w, nat.h, syncVp]);
-
-  // พอดีจอ
-  const fit = useCallback((widthOnly = false) => {
-    const b = boxRef.current; if (!b || !nat.w || !nat.h) return;
-    const zw = (b.clientWidth - 24) / nat.w, zh = (b.clientHeight - 24) / nat.h;
-    zoomTo(Math.min(1, widthOnly ? zw : Math.min(zw, zh)));
-    requestAnimationFrame(() => requestAnimationFrame(() => { b.scrollLeft = 0; b.scrollTop = 0; }));
-  }, [boxRef, nat.w, nat.h, zoomTo]);
-  const fitted = useRef(false);
-  useEffect(() => {
-    if (!autoFit || fitted.current || !nat.w) return;
-    fitted.current = true;
-    const b = boxRef.current;
-    if (b && nat.w > b.clientWidth - 24) zoomTo(Math.max(0.65, (b.clientWidth - 24) / nat.w));
-  }, [autoFit, nat.w, boxRef, zoomTo]);
-
-  // ลากพื้นว่าง = เลื่อนภาพ
+  // ลากพื้นว่างในผัง = เลื่อนภาพ (ปุ่มกลาง / Space / ปุ่มมือ / ลากขอบนอก = WorkStage จัดการเอง)
   const pan = useRef<{ x: number; y: number; sl: number; st: number; id: number } | null>(null);
   const [panning, setPanning] = useState(false);
   const onDown = (e: RPE<HTMLDivElement>) => {
-    if ((e.button !== 0 && e.button !== 1) || (e.target as HTMLElement).closest(NO_PAN)) return;
-    const b = boxRef.current; if (!b) return;
-    if (e.pointerType === "touch") return;   // นิ้ว = ให้เบราว์เซอร์เลื่อนเอง
+    if (e.button !== 0 || e.pointerType === "touch" || (e.target as HTMLElement).closest(NO_PAN)) return;   // นิ้ว = ให้เบราว์เซอร์เลื่อนเอง
+    const b = viewportRef.current; if (!b) return;
     pan.current = { x: e.clientX, y: e.clientY, sl: b.scrollLeft, st: b.scrollTop, id: e.pointerId };
-    b.setPointerCapture(e.pointerId);
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ไม่มี pointer จริง */ }
     setPanning(true);
-    if (e.button === 1) e.preventDefault();
   };
   const onMove = (e: RPE<HTMLDivElement>) => {
-    const p = pan.current, b = boxRef.current; if (!p || !b) return;
+    const p = pan.current, b = viewportRef.current;
+    if (!p || !b || p.id !== e.pointerId) return;
     b.scrollLeft = p.sl - (e.clientX - p.x);
     b.scrollTop = p.st - (e.clientY - p.y);
   };
-  const onUp = () => { pan.current = null; setPanning(false); };
+  const onUp = (e: RPE<HTMLDivElement>) => { if (pan.current?.id === e.pointerId) { pan.current = null; setPanning(false); } };
 
-  // แผนที่ย่อ
-  const scale = nat.w && nat.h ? Math.min(MINI_W / nat.w, MINI_H / nat.h) : 0;
-  const showMini = scale > 0 && (nat.w * zoom > vp.w * zoom + 4 || nat.h * zoom > vp.h * zoom + 4);
-  const miniDrag = useRef(false);
-  const jump = (e: RPE<HTMLDivElement>) => {
-    const b = boxRef.current; if (!b || !scale) return;
-    const r = e.currentTarget.getBoundingClientRect();
-    const nx = (e.clientX - r.left) / scale, ny = (e.clientY - r.top) / scale;
-    b.scrollLeft = nx * zoom - b.clientWidth / 2;
-    b.scrollTop = ny * zoom - b.clientHeight / 2;
-  };
+  // แผนที่ย่อ = กล่องแผนก (WorkStage วาดกรอบ "ส่วนที่เห็น" + กด/ลากไปส่วนอื่นให้เอง)
+  const minimap = (
+    <div className="relative h-full w-full bg-slate-100">
+      {nodes.map((n, i) => (
+        <span key={i} className="absolute rounded-[2px] bg-slate-400/70"
+          style={{ left: pct(box.x + n.x, box.w), top: pct(box.y + n.y, box.h), width: `max(2px, ${pct(n.w, box.w)})`, height: `max(2px, ${pct(n.h, box.h)})` }} />
+      ))}
+    </div>
+  );
 
-  const pct = Math.round(zoom * 100);
   return (
-    <div className={`relative ${className}`}>
-      <div ref={boxRef} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
-        className={`h-full w-full select-none overflow-auto overscroll-contain rounded-2xl border border-slate-200 bg-[radial-gradient(circle,rgba(148,163,184,0.35)_1px,transparent_1px)] bg-slate-50 [background-size:22px_22px] ${panning ? "cursor-grabbing" : "cursor-default"}`}>
-        <div style={{ width: nat.w * zoom || undefined, height: nat.h * zoom || undefined }}>
-          <div ref={worldRef} className="relative w-max" style={{ transform: `scale(${zoom})`, transformOrigin: "0 0" }}>
+    <div ref={rootRef} className={`relative ${className}`}>
+      <WorkStage ws={ws} className="h-full w-full rounded-2xl border border-slate-200"
+        viewportClassName="bg-slate-50 bg-[radial-gradient(circle,rgba(148,163,184,0.35)_1px,transparent_1px)] [background-size:22px_22px]"
+        minimap={minimap} toolbarExtra={tools ? <><span className="mx-0.5 h-5 w-px bg-slate-200" />{tools}</> : null}>
+        <div className={`absolute inset-0 select-none ${panning ? "cursor-grabbing" : ""}`}
+          onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
+          <div ref={worldRef} className="absolute w-max" style={{ left: box.x * k, top: box.y * k, transform: `scale(${k})`, transformOrigin: "0 0" }}>
             {children}
             {lines.length > 0 && (
-              <svg aria-hidden className="pointer-events-none absolute left-0 top-0 overflow-visible" width={nat.w} height={nat.h}>
+              <svg aria-hidden className="pointer-events-none absolute left-0 top-0 overflow-visible" width={nat.cur.w} height={nat.cur.h}>
                 {lines.map((l) => {
                   const a = figs[l.from], b = figs[l.to];
                   if (!a || !b) return null;
@@ -147,35 +160,9 @@ export function BoardStage({ boxRef, zoom, zoomTo, step, children, lines = [], l
             )}
           </div>
         </div>
-      </div>
+      </WorkStage>
 
       {overlay}
-
-      {/* ปุ่มซูม */}
-      <div data-nopan className="absolute bottom-3 left-3 z-10 flex items-center gap-1 rounded-xl border border-slate-200 bg-white/95 p-1 shadow-md backdrop-blur">
-        <button type="button" onClick={() => step(-1)} title={t("ซูมออก", "Zoom out")} aria-label={t("ซูมออก", "Zoom out")} className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100"><Icon value="i:minus" /></button>
-        <button type="button" onClick={() => zoomTo(1)} title={t("ขนาดจริง 100%", "Actual size 100%")} className="h-8 min-w-12 rounded-lg px-1 text-xs tabular-nums text-slate-600 hover:bg-slate-100">{pct}%</button>
-        <button type="button" onClick={() => step(1)} title={t("ซูมเข้า", "Zoom in")} aria-label={t("ซูมเข้า", "Zoom in")} className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100"><Icon value="i:plus" /></button>
-        <button type="button" onClick={() => fit()} title={t("ดูทั้งผัง (พอดีจอ)", "Fit whole chart")} className="flex h-8 items-center gap-1 rounded-lg px-2 text-xs text-slate-600 hover:bg-slate-100"><Icon value="i:scan" />{t("พอดีจอ", "Fit")}</button>
-        {tools}
-      </div>
-
-      {/* แผนที่ย่อ */}
-      {showMini && (
-        <div data-nopan className="absolute bottom-3 right-3 z-10 rounded-xl border border-slate-200 bg-white/95 p-1.5 shadow-md backdrop-blur">
-          <div className="relative cursor-pointer overflow-hidden rounded-md bg-slate-100" style={{ width: nat.w * scale, height: nat.h * scale }}
-            onPointerDown={(e) => { miniDrag.current = true; e.currentTarget.setPointerCapture(e.pointerId); jump(e); }}
-            onPointerMove={(e) => { if (miniDrag.current) jump(e); }}
-            onPointerUp={() => { miniDrag.current = false; }} onPointerCancel={() => { miniDrag.current = false; }}
-            title={t("แผนที่ย่อ — กด/ลากเพื่อไปตรงนั้น", "Minimap — click or drag to jump")}>
-            {nodes.map((n, i) => (
-              <span key={i} className="absolute rounded-[2px] bg-slate-400/70" style={{ left: n.x * scale, top: n.y * scale, width: Math.max(2, n.w * scale), height: Math.max(2, n.h * scale) }} />
-            ))}
-            <span className="pointer-events-none absolute rounded-[3px] border-2 border-sky-500 bg-sky-400/10"
-              style={{ left: vp.x * scale, top: vp.y * scale, width: Math.min(nat.w, vp.w) * scale, height: Math.min(nat.h, vp.h) * scale }} />
-          </div>
-        </div>
-      )}
     </div>
   );
 }
