@@ -20,17 +20,17 @@ export type SectionsTheme = { shortcuts: boolean; campaigns: boolean; filters: b
   /** สีปุ่มทางลัดรายปุ่ม (ไม่ตั้ง = ตามสีหัว) · ไอคอนรายปุ่ม (ไม่ตั้ง = ค่าเดิม) · แบบขยับไอคอน (ไม่ตั้ง = ชี้แล้วขยับ) — เจ้าของเลือก 2026-12-06 */
   shortcutColors?: Partial<Record<ShortcutKey, string>>; shortcutIcons?: Partial<Record<ShortcutKey, string>>; shortcutAnim?: ShortcutAnim };
 // ปุ่มลัดในแถบทักทาย — ซ่อนทีละปุ่มได้ (เจ้าของขอ 2026-11-22: คิวรอตรวจ/คลังความรู้ไม่ได้ใช้ · เทมเพลตย้ายเข้าตั้งค่า) · ไม่เคยตั้ง = ซ่อนชุดเริ่มต้น
-export type ShortcutKey = "campaigns" | "content" | "templates" | "review" | "knowledge" | "trends" | "samples" | "settings";
-export const SHORTCUT_KEYS: ShortcutKey[] = ["campaigns", "content", "templates", "review", "knowledge", "trends", "samples", "settings"];
+export type ShortcutKey = "campaigns" | "content" | "templates" | "review" | "knowledge" | "trends" | "samples" | "workflow" | "settings";
+export const SHORTCUT_KEYS: ShortcutKey[] = ["campaigns", "content", "templates", "review", "knowledge", "trends", "samples", "workflow", "settings"];
 export const DEFAULT_HIDDEN_SHORTCUTS: ShortcutKey[] = ["templates", "review", "knowledge"];
 export const hiddenShortcutsOf = (show: SectionsTheme): ShortcutKey[] => show.hiddenShortcuts ?? DEFAULT_HIDDEN_SHORTCUTS;
 export const SHORTCUT_LABELS: Record<ShortcutKey, [string, string]> = {
   campaigns: ["แคมเปญ", "Campaigns"], content: ["ปฏิทินคอนเทนต์", "Content calendar"], templates: ["เทมเพลต", "Templates"], review: ["คิวรอตรวจ", "Review queue"],
-  knowledge: ["คลังความรู้", "Knowledge"], trends: ["เทรนด์", "Trends"], samples: ["SAMPLE Images", "SAMPLE Images"], settings: ["ตั้งค่า", "Settings"],
+  knowledge: ["คลังความรู้", "Knowledge"], trends: ["เทรนด์", "Trends"], samples: ["SAMPLE Images", "SAMPLE Images"], workflow: ["ตั้งค่า Workflow", "Workflow settings"], settings: ["ตั้งค่า", "Settings"],
 };
 /** ไอคอนเริ่มต้นของปุ่มลัด (ผู้ใช้เปลี่ยนรายปุ่มได้ = show.shortcutIcons) */
 export const SHORTCUT_DEFAULT_ICONS: Record<ShortcutKey, string> = {
-  campaigns: "i:ad", content: "i:calendar", templates: "i:repeat", review: "i:hourglass", knowledge: "i:books", trends: "i:flame", samples: "i:camera", settings: "i:settings",
+  campaigns: "i:ad", content: "i:calendar", templates: "i:repeat", review: "i:hourglass", knowledge: "i:books", trends: "i:flame", samples: "i:camera", workflow: "i:route", settings: "i:settings",
 };
 /** ไอคอนเส้น "i:key" → ไอคอนขยับกลาง "a:key" (ชุดเดียวกัน · ไอคอนขยับ/รูปที่ผู้ใช้เลือกเองใช้ตามนั้น) */
 export const animIconOf = (v: string): string => (v.startsWith("i:") ? `a:${v.slice(2)}` : v);

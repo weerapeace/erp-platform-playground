@@ -205,7 +205,7 @@ export type FlowCard = {
   /** การ์ดจากหน้า "ระบบอัตโนมัติ" (lib/automation-chain) — เปลี่ยนเอกสาร doc เป็น status (type เป็นแค่ค่าแทน · หน้าจอดู chain ก่อน) */
   chain?: { doc: ChainDoc; status: string; from: string };
   /** การ์ด "รอยืนยัน" ของการกระทำอื่นในกฎอัตโนมัติ (แจ้งเตือน/สร้างงาน/ความเห็น) — ยืนยัน = POST /api/automation {op:"confirm"} ทำในนามคนกด */
-  cact?: { act: string; act_type: "notify" | "task" | "note" | "field" | "draft"; doc: string; label: string };
+  cact?: { act: string; act_type: "notify" | "task" | "note" | "field" | "draft" | "move"; doc: string; label: string };
 };
 export type FlowInbox = { kind: "flow_inbox"; v: 1; cards: FlowCard[] };
 export const INBOX_ENTITY_ID = "steps_inbox";
@@ -215,7 +215,7 @@ export function cleanInbox(raw: unknown, now = Date.now()): FlowInbox {
   const o = (raw ?? {}) as Record<string, unknown>;
   const cards = (Array.isArray(o.cards) ? o.cards : []).filter((c): c is FlowCard => {
     const x = c as FlowCard;
-    return !!x && typeof x.id === "string" && typeof x.link === "string" && x.link.startsWith("/") && !!x.source?.no && x.type in FLOW_DOC_TYPES && ["open", "done", "dismissed"].includes(x.state) && (x.move == null || x.move in FLOW_STATUS_MOVES) && (x.chain == null || (isChainDoc(x.chain.doc) && !!chainTarget(x.chain.doc, x.chain.status))) && (x.cact == null || (typeof x.cact.act === "string" && ["notify", "task", "note", "field", "draft"].includes(x.cact.act_type) && typeof x.cact.doc === "string"));
+    return !!x && typeof x.id === "string" && typeof x.link === "string" && x.link.startsWith("/") && !!x.source?.no && x.type in FLOW_DOC_TYPES && ["open", "done", "dismissed"].includes(x.state) && (x.move == null || x.move in FLOW_STATUS_MOVES) && (x.chain == null || (isChainDoc(x.chain.doc) && !!chainTarget(x.chain.doc, x.chain.status))) && (x.cact == null || (typeof x.cact.act === "string" && ["notify", "task", "note", "field", "draft", "move"].includes(x.cact.act_type) && typeof x.cact.doc === "string"));
   }).filter((c) => c.state === "open" || now - Date.parse(c.state_at ?? c.created_at) < CARD_KEEP_DAYS * 86400_000);
   const open = cards.filter((c) => c.state === "open").slice(-300);
   return { kind: "flow_inbox", v: 1, cards: [...cards.filter((c) => c.state !== "open"), ...open] };
@@ -304,7 +304,9 @@ const person = (v: unknown): FlowPerson | null => {
   return { id, name, ...(email ? { email } : {}) };
 };
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-export const isStepRef = (id: string) => FLOW_STEP_IDS.includes(id);
+/** ขั้นที่ไม่อยู่บนผังผลิต แต่เก็บกฎแจ้งเตือนในก้อนเดียวกัน (task = ป๊อปตั้งค่า Workflow งาน หน้า /tasks · 2026-12-14) */
+export const EXTRA_STEP_REFS = ["task"];
+export const isStepRef = (id: string) => FLOW_STEP_IDS.includes(id) || EXTRA_STEP_REFS.includes(id);
 
 /** ข้อมูลดิบ → ก้อนที่ปลอดภัย (ทิ้ง id/ค่าที่ไม่ถูก · ตัดความยาว · ถังขยะเกิน 30 วันทิ้ง) */
 export function cleanFlowSteps(raw: unknown, now = Date.now()): FlowStepsScene {

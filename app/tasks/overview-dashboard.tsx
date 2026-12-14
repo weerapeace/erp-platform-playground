@@ -68,7 +68,7 @@ type Counts = { total: number; mine: number; overdue: number; review: number };
 export function OverviewDashboard({
   userName, userId, counts, myTasks, mySubs, campaigns, tasks, brands, columns, filter, statusFilter = null, onClearStatusFilter, onStatusFilter, isAdmin, canSettings,
   theme, canUpload, onThemeChange, statuses, onMoveStatus, onSetField, viewSwitcher,
-  onFilter, onOpenTask, onCreate, onCreateInCampaign, onQuickCreate, onOpenKnowledge, onChanged, metrics, onMetricsChange, mySubView = DEFAULT_MYSUB_VIEW,
+  onFilter, onOpenTask, onCreate, onCreateInCampaign, onQuickCreate, onOpenKnowledge, onOpenWorkflow, onChanged, metrics, onMetricsChange, mySubView = DEFAULT_MYSUB_VIEW,
   canCreate = true, onReopenTask, onOtherCreated, searchClosedRemote, onSetDue,
 }: {
   /** เลื่อนกำหนดส่ง (ปฏิทินบนกระดาน WIP · หน้าแม่บันทึก + แจ้งผลมีปุ่มย้อนกลับ) · ไม่ส่ง = ไม่มีสิทธิ์แก้ */
@@ -107,6 +107,8 @@ export function OverviewDashboard({
   onCreateInCampaign?: (c: Campaign) => void;
   onQuickCreate?: () => void;
   onOpenKnowledge: () => void;
+  /** ปุ่มลัด "ตั้งค่า Workflow" (ป๊อปผังสถานะ + กฎแจ้งเตือน/อัตโนมัติ · components/task-workflow) */
+  onOpenWorkflow?: () => void;
   onChanged?: () => void | Promise<void>;
   metrics: MetricDef[];
   onMetricsChange: (list: MetricDef[]) => void;
@@ -327,6 +329,7 @@ export function OverviewDashboard({
       { k: "knowledge", icon: "", onClick: onOpenKnowledge },
       { k: "trends", icon: "", href: "/tasks/trends" },
       { k: "samples", icon: "", href: "/tasks/samples" },
+      { k: "workflow", icon: "", onClick: onOpenWorkflow, show: !!onOpenWorkflow },
       { k: "settings", icon: "", href: "/tasks/settings", show: canSettings ?? isAdmin },
     ];
     // ไอคอน: ที่ผู้ใช้เลือกเองรายปุ่ม (แต่งหน้า) ไม่งั้นค่าเริ่มต้น

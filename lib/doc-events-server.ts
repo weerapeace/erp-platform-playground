@@ -79,6 +79,11 @@ export async function recipients(admin: Admin, rule: FlowRule, row: Row | null):
     const creator = d.creatorCol && row ? String(row[d.creatorCol] ?? "") : "";
     if (who.rels?.includes("creator") && creator) ids.add(creator);
     if (who.rels?.includes("owner") && d.ownerCol && row?.[d.ownerCol]) ids.add(String(row[d.ownerCol]));
+    if (who.rels?.includes("owner") && d.ownerTable && row?.id) { const { data } = await admin.from(d.ownerTable.table).select("user_id").eq(d.ownerTable.idCol, String(row.id)); for (const x of (data ?? []) as Row[]) if (x.user_id) ids.add(String(x.user_id)); }
+    if (who.rels?.includes("reviewer")) {
+      if (d.reviewerCol && row?.[d.reviewerCol]) ids.add(String(row[d.reviewerCol]));
+      if (d.reviewerTable && row?.id) { const { data } = await admin.from(d.reviewerTable.table).select("user_id").eq(d.reviewerTable.idCol, String(row.id)); for (const x of (data ?? []) as Row[]) if (x.user_id) ids.add(String(x.user_id)); }
+    }
     if (who.rels?.includes("head") && creator) {
       const { data: me } = await admin.from("user_profiles").select("employee_id").eq("id", creator).maybeSingle();
       const emp = (me as Row | null)?.employee_id;

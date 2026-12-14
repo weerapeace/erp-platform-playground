@@ -12,7 +12,7 @@ import { EV_DEPTS, EV_DOCS, type EvDoc } from "./doc-events";
 
 /** ขั้น → เอกสารในระบบแจ้งเตือน/อัตโนมัติ (ใช้กรองกฎ + เปิดป๊อปแจ้งเตือนที่เลือกเอกสารไว้แล้ว) */
 export const STEP_DOC: Record<string, EvDoc> = {
-  ds: "ds", qt: "qt", so: "so", mo: "mo", pr: "pr", gr: "gr", prep: "mo", wo: "wo", sub: "wo", qc: "qc", bill: "iv", dn: "dn", bn: "bn",
+  task: "task", ds: "ds", qt: "qt", so: "so", mo: "mo", pr: "pr", gr: "gr", prep: "mo", wo: "wo", sub: "wo", qc: "qc", bill: "iv", dn: "dn", bn: "bn",
 };
 
 export const STEP_ABOUT_FIELDS = ["what", "who", "next"] as const;

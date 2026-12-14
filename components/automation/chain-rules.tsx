@@ -20,7 +20,7 @@ import { useToast } from "@/components/toast";
 import { apiFetch } from "@/lib/api";
 import { EV_DOCS, EV_DOC_KEYS, isEvDoc, type EvDoc } from "@/lib/doc-events";
 import {
-  CHAIN_ACT_TYPES, CHAIN_LIMITS, WAIT_PRESETS, WORK_HOURS, actionLabel, chainDocsOf, chainLabel, chainLoop, chainProblems, newActId, startLabels, templatesFor,
+  CHAIN_ACT_TYPES, isMoveDoc, CHAIN_LIMITS, WAIT_PRESETS, WORK_HOURS, actionLabel, chainDocsOf, chainLabel, chainLoop, chainProblems, newActId, startLabels, templatesFor,
   type ChainAction, type ChainActType, type ChainCond, type ChainRule, type ChainTemplate, type ChainTime,
 } from "@/lib/automation-chain";
 import type { FlowStepsApi } from "@/components/flow-map/steps/use-flow-steps";
@@ -240,7 +240,7 @@ export function ChainRules({ api, embedded, initialDoc, initialRule, onDone }: {
             ))}
             {!ro && draft.then.length < CHAIN_LIMITS.then && (
               <div className="flex flex-wrap gap-1.5">
-                {(Object.keys(CHAIN_ACT_TYPES) as ChainActType[]).map((k) => (
+                {(Object.keys(CHAIN_ACT_TYPES) as ChainActType[]).filter((k) => k !== "move" || (docs.length > 0 && docs.every(isMoveDoc))).map((k) => (
                   <button key={k} type="button" onClick={() => addAct(k)} className={addBtn}><Icon value={CHAIN_ACT_TYPES[k].icon} size={13} />{t(CHAIN_ACT_TYPES[k].th, CHAIN_ACT_TYPES[k].en)}</button>
                 ))}
               </div>

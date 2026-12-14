@@ -319,12 +319,18 @@ const fmtWhen = (iso: string, en: boolean) => new Date(iso).toLocaleString(en ? 
 
 /** แท็บกฎ 3 กลุ่ม (เจ้าของเลือก 2026-12-13): แจ้งเตือน (ส่งข้อความหาคน) · อัตโนมัติ (เปลี่ยนสถานะ/ทำงานต่อ) · ระบบทำเอง (ดูอย่างเดียว)
  *   สวิตช์เปิด/ปิดในรายการ (ย้อนกลับได้จากแจ้งผลมุมจอ) · กดแก้กฎอัตโนมัติ = ป๊อปตัวแก้ซ้อน ไม่ไปหน้าอื่น */
-function StepRulesTab({ id, api, ruleLine, chName }: { id: string; api: FlowStepsApi; ruleLine: (r: FlowRule) => string; chName: (key: string) => string | undefined }) {
+export function StepRulesTab({ id, api, ruleLine, chName, status }: {
+  id: string; api: FlowStepsApi; ruleLine: (r: FlowRule) => string; chName: (key: string) => string | undefined;
+  /** กรองเฉพาะกฎที่เกี่ยวกับสถานะนี้ (ป๊อป Workflow งาน) — ตั้งแจ้งเตือนใหม่ = เลือก "เปลี่ยนสถานะเป็น…" ไว้ให้ */
+  status?: string;
+}) {
   const t = useT();
   const toast = useToast();
-  const { alerts, chains } = stepRules(api.scene, id);
+  const all = stepRules(api.scene, id);
+  const alerts = status ? all.alerts.filter((r) => r.ev?.to === status || r.ev?.from === status) : all.alerts;
+  const chains = status ? all.chains.filter((c) => c.when.some((w) => w.to === status || w.from === status) || c.then.some((a) => a.type === "move" && a.status === status)) : all.chains;
   const doc = STEP_DOC[id];
-  const builtins = builtinsOf(doc);
+  const builtins = status ? [] : builtinsOf(doc);
   const [pop, setPop] = useState<FlowRule | "new" | null>(null);
   const [chainPop, setChainPop] = useState<string | null>(null);
   const [full, setFull] = useState(false);
@@ -416,18 +422,18 @@ function StepRulesTab({ id, api, ruleLine, chName }: { id: string; api: FlowStep
       </section>
 
       <section className="space-y-2">
-        {head("i:robot", t(`ระบบทำเอง (${builtins.length})`, `Built in (${builtins.length})`), t("ดูอย่างเดียว · ไม่ต้องตั้ง", "View only · nothing to set"), "bg-slate-100 text-slate-600")}
+        {status ? null : head("i:robot", t(`ระบบทำเอง (${builtins.length})`, `Built in (${builtins.length})`), t("ดูอย่างเดียว · ไม่ต้องตั้ง", "View only · nothing to set"), "bg-slate-100 text-slate-600")}
         {builtins.map((b) => (
           <div key={b.th} className="flex items-start gap-2 rounded-xl bg-slate-50 px-3 py-2 text-[12.5px] text-slate-600">
             <Icon value="i:lock" size={13} className="mt-0.5 shrink-0 text-slate-400" />
             <span className="min-w-0 break-words">{t(b.th, b.en)}</span>
           </div>
         ))}
-        {!builtins.length && <div className="text-[12px] text-slate-400">{t("ขั้นนี้ระบบยังไม่ได้ทำอะไรเอง", "Nothing built in for this step")}</div>}
+        {!builtins.length && !status && <div className="text-[12px] text-slate-400">{t("ขั้นนี้ระบบยังไม่ได้ทำอะไรเอง", "Nothing built in for this step")}</div>}
       </section>
 
       {!api.canEdit && <div className="text-[11.5px] text-slate-400">{t("ตั้งกฎได้เฉพาะแอดมิน", "Only admins can set rules")}</div>}
-      {pop && <AlertRulePopup open onClose={() => setPop(null)} step={id} api={api} rule={pop === "new" ? null : pop} doc={doc} />}
+      {pop && <AlertRulePopup open onClose={() => setPop(null)} step={id} api={api} rule={pop === "new" ? null : pop} doc={doc} ev={status && doc ? { doc, kind: "status", to: status } : undefined} />}
       {chainPop && <ChainRulePopup rule={chainPop} doc={doc} api={api} onClose={() => setChainPop(null)} />}
     </div>
   );

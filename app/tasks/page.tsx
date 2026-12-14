@@ -33,6 +33,7 @@ const ReportBoard = dynamic(() => import("./report-board").then((m) => m.ReportB
 const CreateTaskModal = dynamic(() => import("./create-task-modal").then((m) => m.CreateTaskModal), { ssr: false });
 const QuickTaskModal = dynamic(() => import("./quick-task-modal").then((m) => m.QuickTaskModal), { ssr: false });
 const WorkJobModal = dynamic(() => import("../marketing/skus/work-job-modal").then((m) => m.WorkJobModal), { ssr: false });   // 🛠 งานชุดรุ่น (ป๊อปเดียวกับหน้า SKU การตลาด)
+const TaskWorkflowPopup = dynamic(() => import("@/components/task-workflow").then((m) => m.TaskWorkflowPopup), { ssr: false });   // 🧭 ตั้งค่า Workflow (ผังสถานะ + กฎ)
 const KnowledgeDrawer = dynamic(() => import("./knowledge-drawer").then((m) => m.KnowledgeDrawer), { ssr: false });
 const TaskDetailDrawer = dynamic(() => import("./task-detail-drawer").then((m) => m.TaskDetailDrawer), { ssr: false });
 import { AssigneeStack } from "./assignee-avatar";
@@ -151,6 +152,7 @@ export default function TasksPage() {
   };
   // คลังความรู้
   const [knowledgeOpen, setKnowledgeOpen] = useState(false);
+  const [workflowOpen, setWorkflowOpen] = useState(false);
 
   // detail drawer
   const [detailId, setDetailId] = useState<string | null>(null);
@@ -330,6 +332,7 @@ export default function TasksPage() {
             <a href="/tasks/content-calendar" className="h-10 px-4 inline-flex items-center text-sm font-medium text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50"><Icon value="i:calendar" className="mr-1" />{t("ปฏิทินคอนเทนต์", "Content calendar")}</a>
             <a href="/tasks/settings?tab=templates" className="h-10 px-4 inline-flex items-center text-sm font-medium text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50"><Icon value="i:repeat" className="mr-1" />{t("เทมเพลต", "Templates")}</a>
             <button onClick={() => setKnowledgeOpen(true)} className="h-10 px-4 inline-flex items-center text-sm font-medium text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50"><Icon value="i:books" className="mr-1" />{t("ความรู้", "Knowledge")}</button>
+            <button onClick={() => setWorkflowOpen(true)} className="h-10 px-4 inline-flex items-center text-sm font-medium text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50"><Icon value="i:route" className="mr-1" />{t("ตั้งค่า Workflow", "Workflow settings")}</button>
             {canSettings && <a href="/tasks/settings" className="h-10 px-3 inline-flex items-center text-sm font-medium text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50" title={t("ตั้งค่าสิทธิ์", "Settings")}><Icon value="i:settings" /></a>}
             <button onClick={() => setQuickOpen(true)} className="h-10 px-4 text-amber-700 bg-amber-50 border border-amber-200 text-sm font-medium rounded-lg hover:bg-amber-100 transition-colors"><Icon value="i:bolt" className="mr-1" />{t("งานด่วน", "Quick task")}</button>
             {canJob && <button onClick={() => void openJobCreate()} title={t("งานเป็นชุดหลายรุ่น + เช็กลิสต์ต่อรุ่น (Clearance / ลงเว็บ) — ติ๊กที่หน้า SKU การตลาด", "Batch job over many models with a per-model checklist")} className="h-10 px-4 text-violet-700 bg-violet-50 border border-violet-200 text-sm font-medium rounded-lg hover:bg-violet-100 transition-colors"><Icon value="i:tool" className="mr-1" />{t("งานชุดรุ่น", "Model batch")}</button>}
@@ -396,6 +399,7 @@ export default function TasksPage() {
                 searchClosedRemote={searchClosedRemote}
                 onQuickCreate={() => setQuickOpen(true)}
                 onOpenKnowledge={() => setKnowledgeOpen(true)}
+                onOpenWorkflow={() => setWorkflowOpen(true)}
                 onChanged={reload}
                 metrics={ovMetrics}
                 onMetricsChange={saveMetrics}
@@ -492,6 +496,7 @@ export default function TasksPage() {
       )}
 
       {/* คลังความรู้ — แก้ไขได้ (ของกลางในโมดูล) */}
+      {workflowOpen && <TaskWorkflowPopup onClose={() => setWorkflowOpen(false)} onOpenTask={(id) => { setWorkflowOpen(false); setDetailId(id); }} />}
       {knowledgeOpen && <KnowledgeDrawer onClose={() => setKnowledgeOpen(false)} canEdit={canSettings} pushToast={pushToast} />}
 
       <BgJobsDock />

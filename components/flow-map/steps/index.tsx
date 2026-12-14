@@ -236,8 +236,8 @@ function FlowCanvas({ ids, sel, onPick, countOf, nameOf, live, rulesOf }: {
 /** ตัวเลขตอนยังโหลด/ไม่มีข้อมูล ไม่ต้องเด้ง */
 const health0 = (s: string) => s === "…" || s === "—";
 
-const CH = (t: (a: string, b: string) => string): Record<string, string> => ({ notify_app: t("กระดิ่ง", "Bell"), notify_line: "LINE", send_email: t("อีเมล", "Email"), create_task: t("สร้างงาน", "Task"), create_doc: t("สร้างเอกสาร", "Document"), notify_discord: "Discord", set_status: t("เปลี่ยนสถานะ", "Status"), assign: t("มอบหมาย", "Reassign") });
-function ruleLine(r: FlowRule, t: (a: string, b: string) => string): string {
+export const CH = (t: (a: string, b: string) => string): Record<string, string> => ({ notify_app: t("กระดิ่ง", "Bell"), notify_line: "LINE", send_email: t("อีเมล", "Email"), create_task: t("สร้างงาน", "Task"), create_doc: t("สร้างเอกสาร", "Document"), notify_discord: "Discord", set_status: t("เปลี่ยนสถานะ", "Status"), assign: t("มอบหมาย", "Reassign") });
+export function ruleLine(r: FlowRule, t: (a: string, b: string) => string): string {
   const w = autoTrigger(r.auto.when?.key);
   const who = [...r.to.users.map((u) => u.name), ...(r.to.line ? [(LINE_SLOTS as Record<string, { label: string }>)[r.to.line]?.label ?? r.to.line] : []), ...r.to.emails].join(", ") || "—";
   const by = r.auto.acts.map((a) => CH(t)[a.key ?? ""]).filter(Boolean).join(", ");

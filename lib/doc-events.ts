@@ -61,6 +61,8 @@ export type EvDocDef = {
   /** สถานะที่ถือว่าจบแล้ว (ไม่นับเกินกำหนด) */
   closed: string[];
   creatorCol?: string; ownerCol?: string;
+  /** ผู้รับผิดชอบหลายคน / คนตรวจ (ตารางคู่ id → user_id) — ผู้รับแจ้งเตือน "ผู้รับผิดชอบ" / "คนตรวจ" รวมคนในตารางนี้ด้วย */
+  ownerTable?: { table: string; idCol: string }; reviewerCol?: string; reviewerTable?: { table: string; idCol: string };
   /** ยกเลิกแบบปิดใบ (is_active=false / deleted_at) — trigger นับเป็น "ลบ/ยกเลิก" */
   soft?: "is_active" | "deleted_at";
   attach?: boolean; comment?: boolean;
@@ -77,9 +79,10 @@ export const EV_DOCS: Record<EvDoc, EvDocDef> = {
     fields: { name: F("ชื่องาน", "Name"), status: F("สถานะ", "Status", "status"), deadline: F("กำหนดส่ง", "Deadline", "date"), appointment_date: F("วันนัด", "Appointment", "date"), waiting_for: F("รออะไร", "Waiting for"), note: F("โน้ต", "Note") },
     dueCols: ["deadline", "appointment_date"], closed: ["sku_created", "cancelled", "approved"], creatorCol: "created_by", soft: "is_active", attach: true, comment: true },
   task: { img: { r2: "cover_image_r2_key" }, dept: "design", th: "งาน (Task)", en: "Task", table: "erp_creative_tasks", noCol: "task_no", titleCol: "title", href: "/tasks",
-    statuses: ["backlog", "in_progress", "need_review", "revision", "approved", "done", "cancelled"],
+    statuses: ["backlog", "ready", "in_progress", "need_review", "revision", "approved", "done", "cancelled"],
     fields: { title: F("ชื่องาน", "Title"), status: F("สถานะ", "Status", "status"), priority: F("ความด่วน", "Priority"), assignee_id: F("ผู้รับผิดชอบ", "Assignee", "user"), due_date: F("กำหนดเสร็จ", "Due date", "date"), progress_percent: F("ความคืบหน้า %", "Progress %", "num"), blocker_reason: F("ติดอะไร", "Blocker") },
-    dueCols: ["due_date"], closed: ["done", "approved", "cancelled"], creatorCol: "created_by", ownerCol: "assignee_id", soft: "is_active", attach: true, comment: true },
+    dueCols: ["due_date"], closed: ["done", "approved", "cancelled"], creatorCol: "created_by", ownerCol: "assignee_id", soft: "is_active", attach: true, comment: true,
+    ownerTable: { table: "erp_creative_task_assignees", idCol: "task_id" }, reviewerCol: "reviewer_id", reviewerTable: { table: "erp_creative_task_reviewers", idCol: "task_id" } },
   pt: { img: { sku: "sku_code" }, dept: "design", th: "ตั๋วงานช่าง Pattern", en: "Pattern ticket", table: "pattern_tickets", noCol: "ticket_no", titleCol: "title", href: "/design/pattern-tickets",
     statuses: ["new", "in_progress", "review", "done", "cancelled"],
     fields: { title: F("หัวข้อ", "Title"), status: F("สถานะ", "Status", "status"), priority: F("ความด่วน", "Priority"), assignee_id: F("ผู้รับผิดชอบ", "Assignee", "user"), due_date: F("กำหนดเสร็จ", "Due date", "date"), requester_name: F("คนขอ", "Requester") },
@@ -209,15 +212,16 @@ export const evCondsPass = (conds: EvCond[] | undefined, join: "and" | "or" | un
   !conds?.length ? true : join === "or" ? conds.some((c) => evCondPass(c, row, now)) : conds.every((c) => evCondPass(c, row, now));
 
 // ── ส่งถึงใคร (ข้อ 6) ──
-export type EvRel = "creator" | "owner" | "head";
+export type EvRel = "creator" | "owner" | "head" | "reviewer";
 export const EV_RELS: Record<EvRel, { th: string; en: string }> = {
   creator: { th: "คนสร้างใบ", en: "Document creator" },
   owner: { th: "ผู้รับผิดชอบ", en: "Assignee" },
   head: { th: "หัวหน้าแผนกของคนสร้างใบ", en: "Creator's department head" },
+  reviewer: { th: "คนตรวจ", en: "Reviewer" },
 };
 export const relsOf = (doc: EvDoc): EvRel[] => {
   const d = EV_DOCS[doc];
-  return [...(d.creatorCol ? ["creator", "head"] as EvRel[] : []), ...(d.ownerCol ? ["owner"] as EvRel[] : [])];
+  return [...(d.creatorCol ? ["creator", "head"] as EvRel[] : []), ...(d.ownerCol ? ["owner"] as EvRel[] : []), ...(d.reviewerCol || d.reviewerTable ? ["reviewer"] as EvRel[] : [])];
 };
 export type EvWho = { rels?: EvRel[]; roles?: string[]; depts?: string[] };
 

@@ -97,7 +97,18 @@ export type ChainAction =
   | { id: string; type: "task"; mode: ChainMode; title: string; assignee?: ChainPerson; due_days: number }
   | { id: string; type: "note"; mode: ChainMode; text: string }
   | { id: string; type: "field"; mode: ChainMode; sets: ChainSet[] }
-  | { id: string; type: "draft"; mode: ChainMode; make: DraftKind };
+  | { id: string; type: "draft"; mode: ChainMode; make: DraftKind }
+  | { id: string; type: "move"; mode: ChainMode; status: string };
+/** เปลี่ยนสถานะ "ใบนี้เอง" (ไม่ใช่ใบที่ผูก) — ใช้ได้กับเอกสารที่มีด่านสถานะฝั่งเซิร์ฟเวอร์ (งาน = updateCreativeTask · เช็กเส้นทาง/สิทธิ์ของคนตั้งกฎ + ลงประวัติ)
+ *  เจ้าของเลือก 2026-12-14 (ตั้งค่า Workflow งาน ข้อ 5) · สถานะจริงตั้งได้ในหน้า /tasks/settings?tab=status — ตรงนี้แค่ป้าย · ทางที่ย้ายได้ ด่านเช็กตอนทำ */
+export const MOVE_DOCS: Partial<Record<EvDoc, { statuses: Record<string, St> }>> = {
+  task: { statuses: {
+    backlog: { th: "รอคิว", en: "Queue" }, ready: { th: "พร้อมทำ", en: "Ready" }, in_progress: { th: "กำลังทำ", en: "In progress" }, need_review: { th: "รอตรวจ", en: "In review" },
+    revision: { th: "ต้องแก้", en: "Needs fix" }, approved: { th: "อนุมัติแล้ว", en: "Approved" }, done: { th: "เสร็จ", en: "Done" }, cancelled: { th: "ยกเลิก", en: "Cancelled" },
+  } },
+};
+export const isMoveDoc = (d: unknown): boolean => typeof d === "string" && d in MOVE_DOCS;
+export const moveStatusName = (doc: EvDoc, st: string, t: Tr = TH): string => { const x = MOVE_DOCS[doc]?.statuses[st]; return x ? t(x.th, x.en) : st; };
 /** เปิดเอกสารร่าง: dn = ใบส่งของร่างจากใบขาย (ร่างเสมอ ไม่ตัดสต็อก · ย้อน = ยกเลิกใบร่าง) */
 export type DraftKind = "dn";
 /** เอกสารที่หาใบขายได้ (ใบขายเอง · ใบสั่งขาย · ใบเสนอราคา · ใบสั่งผลิต ผ่านใบสั่งขาย) */
@@ -115,6 +126,7 @@ export const CHAIN_ACT_TYPES: Record<ChainActType, { th: string; en: string; ico
   note: { th: "เพิ่มความเห็นในใบ", en: "Add a comment", icon: "i:message-circle", color: "#059669", undo: false },
   field: { th: "ตั้งค่าช่อง", en: "Set fields", icon: "i:user-check", color: "#0d9488", undo: true },
   draft: { th: "เปิดเอกสารร่าง", en: "Open a draft document", icon: "i:truck-delivery", color: "#4f46e5", undo: true },
+  move: { th: "เปลี่ยนสถานะใบนี้", en: "Change this document's status", icon: "i:arrow-big-right", color: "#9333ea", undo: true },
 };
 /** ช่องที่ "ตั้งค่าช่อง" เลือกได้ของเอกสาร: ช่องคน + ช่องวันที่ (ไม่รวมสถานะ/เงิน) */
 export const settableFields = (doc: EvDoc): [string, { th: string; en: string; type: "user" | "date" }][] =>
@@ -204,7 +216,7 @@ function cleanAct(v: unknown): ChainAction | null {
       const channels = Array.isArray(o.channels) ? [...new Set(o.channels.filter((c): c is EvChannel => NOTIFY_CHANNELS.includes(c as EvChannel)))] : [];
       const users = Array.isArray(o.users) ? o.users.map(person).filter((p): p is ChainPerson => !!p).slice(0, 30) : [];
       const w = (o.who ?? {}) as Record<string, unknown>;
-      const rels = Array.isArray(w.rels) ? [...new Set(w.rels.filter((r): r is EvRel => r === "creator" || r === "owner" || r === "head"))] : [];
+      const rels = Array.isArray(w.rels) ? [...new Set(w.rels.filter((r): r is EvRel => r === "creator" || r === "owner" || r === "head" || r === "reviewer"))] : [];
       const roles = Array.isArray(w.roles) ? [...new Set(w.roles.filter((r): r is string => typeof r === "string" && /^[a-z_]{2,30}$/.test(r)))].slice(0, 10) : [];
       const depts = Array.isArray(w.depts) ? [...new Set(w.depts.filter((r): r is string => typeof r === "string" && UUID.test(r)))].slice(0, 20) : [];
       const who: EvWho | undefined = rels.length || roles.length || depts.length ? { ...(rels.length ? { rels } : {}), ...(roles.length ? { roles } : {}), ...(depts.length ? { depts } : {}) } : undefined;
@@ -228,6 +240,7 @@ function cleanAct(v: unknown): ChainAction | null {
       return { id, type: "field", mode, sets };
     }
     case "draft": return o.make === "dn" ? { id, type: "draft", mode, make: "dn" } : null;
+    case "move": { const st = s(o.status, 30); return st && /^[a-z_]{2,30}$/.test(st) ? { id, type: "move", mode, status: st } : null; }
   }
   return null;
 }
@@ -302,6 +315,7 @@ export function actionLabel(a: ChainAction, t: Tr = TH): string {
     case "note": return t("เพิ่มความเห็นในใบ", "Add a comment");
     case "field": return t(`ตั้งค่า ${a.sets.map((x) => setLabel(x, TH)).join(", ") || "—"}`, `Set ${a.sets.map((x) => setLabel(x, (_a, b) => b)).join(", ") || "—"}`);
     case "draft": return t(`เปิด${DRAFT_KINDS[a.make].th}`, `Open a ${DRAFT_KINDS[a.make].en.toLowerCase()}`);
+    case "move": return t(`เปลี่ยนสถานะใบนี้ → ${moveStatusName("task", a.status, t)}`, `Move this to ${moveStatusName("task", a.status, t)}`);
   }
 }
 function setLabel(x: ChainSet, t: Tr): string {
@@ -336,6 +350,7 @@ export function chainOutputs(r: ChainRule): Out[] {
     if (a.type === "note") for (const w of r.when) if (NOTE_DOCS[w.doc]) out.push({ doc: w.doc, kind: "comment" });
     if (a.type === "field") for (const w of r.when) out.push({ doc: w.doc, kind: "update" });
     if (a.type === "draft") out.push({ doc: DRAFT_KINDS[a.make].doc, kind: "create" });
+    if (a.type === "move") for (const w of r.when) out.push({ doc: w.doc, kind: "status", status: a.status }, { doc: w.doc, kind: "update" });
   }
   return out;
 }
@@ -405,6 +420,13 @@ export function chainProblems(r: ChainRule, _all: ChainRule[] = [], t: Tr = TH):
       const bad = docs.filter((d) => !DRAFT_SRC.includes(d));
       if (bad.length) out.push(t(`เปิดเอกสารร่าง: ${bad.map((d) => EV_DOCS[d].th).join(", ")} หาใบขายไม่ได้ — ใช้กับ ใบขาย/ใบสั่งขาย/ใบเสนอราคา/ใบสั่งผลิต`, `Draft: ${bad.map((d) => EV_DOCS[d].en).join(", ")} can't find an invoice — use invoice/sales order/quotation/production order`));
     }
+    if (a.type === "move") {
+      const all = docs;
+      const bad = all.filter((d) => !isMoveDoc(d));
+      if (!all.length || bad.length) out.push(t(`เปลี่ยนสถานะใบนี้: ใช้ได้กับ งาน (Task) เท่านั้น${bad.length ? ` — ${bad.map((d) => EV_DOCS[d].th).join(", ")} ยังไม่มีด่านสถานะ` : ""}`, `Change status: tasks only${bad.length ? ` — ${bad.map((d) => EV_DOCS[d].en).join(", ")} has no status gate yet` : ""}`));
+      else if (!MOVE_DOCS.task?.statuses[a.status]) out.push(t("เปลี่ยนสถานะใบนี้: เลือกสถานะ", "Change status: pick a status"));
+      if (r.when.some((w) => w.kind === "status" && w.to === a.status)) out.push(t("เปลี่ยนสถานะใบนี้: สถานะปลายทางซ้ำกับ “เมื่อ” (จะวนตัวเอง)", "Change status: target equals the trigger status (would loop)"));
+    }
     if (a.type === "note") {
       if (!a.text) out.push(t("เพิ่มความเห็น: ใส่ข้อความ", "Comment: add text"));
       const bad = docs.filter((d) => !NOTE_DOCS[d]);
@@ -460,6 +482,8 @@ export const BUILTIN_AUTOMATIONS: { th: string; en: string; where: string; docs:
   { th: "ดึงใบเสนอราคาเข้าใบสั่งขาย → ใบเสนอราคาเป็น “เปิดใบขายแล้ว”", en: "Quotation pulled into a sales order → quotation marked converted", where: "app/api/so-orders", docs: ["qt", "so"] },
   { th: "เปิดใบสั่งขายที่ผูกใบสั่งผลิต → ใบสั่งผลิตเป็น “ยืนยันแล้ว”", en: "Sales order linked to production order → production order confirmed", where: "app/api/mo/route.ts", docs: ["so", "mo"] },
   { th: "รับของครบ → ใบสั่งซื้อเป็น “รับครบ”", en: "All goods received → purchase order fully received", where: "app/api/purchasing/goods-receipt", docs: ["gr", "po"] },
+  { th: "ความพร้อมสินค้าครบ → งานที่รอคิว/กำลังทำ ย้ายไป “รอตรวจ” เอง (เปิด/ปิดในตั้งค่างาน · เช็กตอนบันทึกสินค้า + ทุกวัน 09:00)", en: "Product readiness complete → queued/in-progress tasks move to “In review” (switch in task settings · checked on product save + daily 09:00)", where: "lib/task-auto-review-server.ts", docs: ["task"] },
+  { th: "เงื่อนไขก่อนเข้าสถานะ (ความพร้อมสินค้า/คอนเทนต์) — เตือนหรือห้ามย้าย ตามที่ตั้งในตั้งค่างาน", en: "Entry checks per status (product/content readiness) — warn or block, as set in task settings", where: "lib/task-status-gates.ts", docs: ["task"] },
   { th: "ยกเลิกใบสั่งผลิต → เตือนใบขอซื้อที่ยังผูกอยู่ (ไม่ยกเลิกเอง)", en: "Production order cancelled → warns linked purchase requests (no auto-cancel)", where: "app/api/mo/bulk-status", docs: ["mo", "pr"] },
 ];
 
@@ -494,6 +518,19 @@ export const CHAIN_TEMPLATES: ChainTemplate[] = [
   { id: "bn_paid", th: "ใบวางบิลชำระแล้ว → ใบขาย “ปิดแล้ว”", en: "Billing note paid → invoice completed", docs: ["bn", "iv"],
     make: () => ({ title: "ใบวางบิลชำระแล้ว → ปิดใบขาย", title_en: "Billing note paid → complete invoice", when: [{ doc: "bn", kind: "status", to: "paid" }], if: { join: "and", items: [] },
       then: [{ id: nid(), type: "status", mode: "confirm", doc: "iv", status: "completed" }] }) },
+  // งาน (Task) — เจ้าของเลือก 2026-12-14 (ตั้งค่า Workflow งาน ข้อ 3)
+  { id: "task_review", th: "ส่งตรวจ → แจ้งคนตรวจ", en: "Sent for review → tell the reviewer", docs: ["task"],
+    make: () => ({ title: "งานรอตรวจ → แจ้งคนตรวจ", title_en: "Task in review → tell the reviewer", when: [{ doc: "task", kind: "status", to: "need_review" }], if: { join: "and", items: [] },
+      then: [{ id: nid(), type: "notify", mode: "auto", channels: ["app"], users: [], who: { rels: ["reviewer"] }, title: "งาน {เลขที่} รอตรวจ" }] }) },
+  { id: "task_revision", th: "ตีกลับแก้ → แจ้งคนทำ", en: "Sent back → tell the assignee", docs: ["task"],
+    make: () => ({ title: "งานถูกตีกลับให้แก้ → แจ้งคนทำ", title_en: "Task sent back → tell the assignee", when: [{ doc: "task", kind: "status", to: "revision" }], if: { join: "and", items: [] },
+      then: [{ id: nid(), type: "notify", mode: "auto", channels: ["app"], users: [], who: { rels: ["owner"] }, title: "งาน {เลขที่} ถูกตีกลับให้แก้" }] }) },
+  { id: "task_overdue_head", th: "เกินกำหนด → แจ้งหัวหน้า + คนทำ", en: "Overdue → tell the head and assignee", docs: ["task"],
+    make: () => ({ title: "งานเกินกำหนด → แจ้งหัวหน้า + คนทำ", title_en: "Task overdue → tell the head and assignee", when: [{ doc: "task", kind: "overdue", days: 0, date_col: "due_date" }], if: { join: "and", items: [] },
+      then: [{ id: nid(), type: "notify", mode: "auto", channels: ["app"], users: [], who: { rels: ["head", "owner"] }, title: "งาน {เลขที่} เกินกำหนดแล้ว" }], limits: { once: true, work_hours: true } }) },
+  { id: "task_approved_done", th: "อนุมัติแล้ว → ปิดงานเป็น “เสร็จ” (รอยืนยัน)", en: "Approved → mark done (confirm)", docs: ["task"],
+    make: () => ({ title: "งานอนุมัติแล้ว → ปิดงาน", title_en: "Task approved → mark done", when: [{ doc: "task", kind: "status", to: "approved" }], if: { join: "and", items: [] },
+      then: [{ id: nid(), type: "move", mode: "confirm", status: "done" }], limits: { once: true } }) },
   { id: "so_task", th: "ใบสั่งขายยืนยัน → สร้างงานเตรียมผลิต", en: "Sales order confirmed → prep task", docs: ["so"],
     make: () => ({ title: "ใบสั่งขายยืนยัน → สร้างงานเตรียมผลิต", title_en: "Sales order confirmed → prep task", when: [{ doc: "so", kind: "status", to: "confirmed" }], if: { join: "and", items: [] },
       then: [{ id: nid(), type: "task", mode: "auto", title: "เตรียมผลิต {เลขที่}", due_days: 1 }], limits: { once: true } }) },

@@ -17,12 +17,15 @@ import { writeAudit } from "@/lib/audit";
 import { rpcAsUser, type AsUserFn } from "@/lib/rpc-as-user";
 import { absoluteUrl } from "@/lib/app-url";
 import { nextTaskNo } from "@/lib/creative-tasks-server";
+import { updateCreativeTask } from "@/lib/creative-task-update-server";
+import { findTransition } from "@/lib/creative-statuses-server";
+import { loadUserAccess } from "@/lib/menu-pages-server";
 import { loadFlowSteps, addInboxCard, loadInbox, setCardsState } from "@/lib/flow-steps-server";
 import { DOC_EVENT_TRIGGER, STEPS_ENTITY_TYPE, type FlowCard, type FlowDocType, type FlowRule, type FlowSourceKind } from "@/lib/flow-steps";
 import { runDocEventRules, runOverdueRules, flushDigests, renderRule, deliver, recipients, type DocEventRow, type DocRuleResult } from "@/lib/doc-events-server";
 import { EV_DOCS, EV_KINDS, EV_CHANNELS, isEvDoc, evMatch, evContext, evStatusLabel, fillTemplate, defaultTitle, docNo, type EvDoc, type EvEventInfo } from "@/lib/doc-events";
 import {
-  CHAIN_DOCS, CHAIN_RPC, CHAIN_LIMITS, NOTE_DOCS, DRAFT_SRC, DRAFT_KINDS, chainTarget, inWorkHours, nextWorkStart, settableFields, chainLabel, chainProblems, condLabel, evalIf, linked, isChainDoc, relDocsNeeded, sibKey,
+  CHAIN_DOCS, CHAIN_RPC, CHAIN_LIMITS, NOTE_DOCS, DRAFT_SRC, DRAFT_KINDS, isMoveDoc, moveStatusName, chainTarget, inWorkHours, nextWorkStart, settableFields, chainLabel, chainProblems, condLabel, evalIf, linked, isChainDoc, relDocsNeeded, sibKey,
   type ChainAction, type ChainDoc, type ChainEvent, type ChainIfData, type ChainRule, type ChainTime,
 } from "@/lib/automation-chain";
 
@@ -215,6 +218,14 @@ async function planAct(admin: Admin, rule: ChainRule, a: ChainAction, h: ChainHi
       if (a.mode === "auto" && !rule.owner) return { ...base, ok: false, text: T("ข้าม: กฎยังไม่มีเจ้าของ — บันทึกกฎอีกครั้ง", "Skipped: the rule has no owner — save it again") };
       return { ...base, ok: true, targets: go, text: T(`เปิด${K.th} จาก ${go.map((g) => g.no).join(", ")}${a.mode === "confirm" ? " (รอยืนยัน)" : ""}${sk}`, `Open a ${K.en.toLowerCase()} from ${go.map((g) => g.no).join(", ")}${a.mode === "confirm" ? " (to confirm)" : ""}${skEn}`) };
     }
+    case "move": {
+      if (!isMoveDoc(h.doc)) return { ...base, ok: false, text: T(`ข้าม: ${EV_DOCS[h.doc].th} ยังเปลี่ยนสถานะอัตโนมัติไม่ได้`, `Skipped: ${EV_DOCS[h.doc].en} can't change status automatically`) };
+      const cur = String(h.row.status ?? ""), to = a.status, no = docNo(h.doc, h.row);
+      const nm = (s: string) => T(moveStatusName(h.doc, s), moveStatusName(h.doc, s, (_x, y) => y));
+      if (cur === to) return { ...base, ok: false, text: T(`ข้าม: ${no} เป็น “${nm(to).th}” อยู่แล้ว`, `Skipped: ${no} is already “${nm(to).en}”`) };
+      if (!(await findTransition(admin, cur, to))) return { ...base, ok: false, text: T(`ข้าม: เส้นทาง “${nm(cur).th}” → “${nm(to).th}” ไม่มีในตั้งค่างาน`, `Skipped: no “${nm(cur).en}” → “${nm(to).en}” path in task settings`) };
+      return { ...base, ok: true, targets: [{ id: h.id, no, status: cur }], text: T(`${no}: ${nm(cur).th} → ${nm(to).th}${a.mode === "confirm" ? " (รอยืนยัน)" : ""}`, `${no}: ${nm(cur).en} → ${nm(to).en}${a.mode === "confirm" ? " (to confirm)" : ""}`) };
+    }
     case "note": {
       if (!NOTE_DOCS[h.doc]) return { ...base, ok: false, text: T(`ข้าม: ${EV_DOCS[h.doc].th} ยังไม่มีช่องความเห็น`, `Skipped: ${EV_DOCS[h.doc].en} has no comments`) };
       return { ...base, ok: !!a.text, text: T(`เพิ่มความเห็น “${fillTemplate(a.text, ctx).slice(0, 80)}”${a.mode === "confirm" ? " (รอยืนยัน)" : ""}`, `Add comment${a.mode === "confirm" ? " (to confirm)" : ""}`) };
@@ -315,6 +326,19 @@ async function doAct(admin: Admin, rule: ChainRule, a: ChainAction, h: ChainHit,
       }
       if (made.length) await audit(admin, rule, a, h, actor, { mode: "auto", doc: "dn", dn_ids: made.map((m) => m.id), no: made.map((m) => m.no).join(", "), text: `ใบส่งของร่าง ${made.map((m) => m.no).join(", ")}`, revert: true });
       if (bad) { await audit(admin, rule, a, h, actor, { mode: "auto", failed: bad }); return { ok: false, error: bad }; }
+      return { ok: true };
+    }
+    case "move": {
+      // ด่านสถานะงานตัวเดียวกับปุ่มบนหน้าเว็บ (เส้นทางจากตั้งค่างาน · อนุมัติ/ตีกลับต้องมีสิทธิ์ tasks.approve ของ "คนทำ" · ลงประวัติ status:a→b)
+      if (!actor) return { ok: false, error: "ต้องมีเจ้าของกฎ" };
+      const it = plan.targets?.[0];
+      if (!it) return { ok: true };
+      const access = await loadUserAccess(actor.id);
+      if (!access.active) return { ok: false, error: "บัญชีเจ้าของกฎถูกปิดใช้งาน" };
+      const r = await updateCreativeTask(admin, h.id, { action: "transition", to: a.status }, { id: actor.id, email: `อัตโนมัติ (${actor.name})` }, (perm) => access.can(perm));
+      if (!r.ok) { await audit(admin, rule, a, h, actor, { mode: "auto", no: it.no, failed: r.error }); return { ok: false, error: r.error }; }
+      touched.add(`${h.doc}|${h.id}`);
+      await audit(admin, rule, a, h, actor, { mode: "auto", doc: h.doc, no: it.no, field: "status", old_value: it.status, new_value: a.status, revert: true });
       return { ok: true };
     }
     case "note": {
@@ -763,6 +787,17 @@ export async function undoChain(admin: Admin, auditId: string, userId: string): 
       const { error } = await rpcAsUser(admin, userId)("erp_playground_delivery_note_transition", { p_id: x, p_action: "cancel", p_actor: "ย้อนกฎอัตโนมัติ", p_reason: "ย้อนกลับจากประวัติระบบอัตโนมัติ" });
       if (error) return { ok: false, error: error.message };
     }
+  } else if (m.act_type === "move") {
+    // ย้อน = ย้ายกลับสถานะเดิมผ่านด่านเดียวกัน ในนามคนกดย้อน (ไม่มีเส้นทางกลับ = ข้ามขั้นได้เฉพาะคนมีสิทธิ์อนุมัติงาน)
+    if (!m.src_id || typeof m.old_value !== "string") return { ok: false, error: "ไม่พบสถานะเดิม" };
+    const { data: cur } = await admin.from("erp_creative_tasks").select("status").eq("id", String(m.src_id)).maybeSingle();
+    if (!cur) return { ok: false, error: "ไม่พบงานแล้ว" };
+    if (String((cur as Row).status) !== String(m.new_value)) return { ok: false, error: "สถานะเปลี่ยนไปแล้ว (มีคนแก้ต่อ) — ย้อนไม่ได้" };
+    const access = await loadUserAccess(userId);
+    const who = { id: userId, email: "ย้อนกฎอัตโนมัติ" }, can = (p: string) => access.can(p);
+    let r = await updateCreativeTask(admin, String(m.src_id), { action: "transition", to: m.old_value }, who, can);
+    if (!r.ok) r = await updateCreativeTask(admin, String(m.src_id), { action: "transition", to: m.old_value, force: true }, who, can);
+    if (!r.ok) return { ok: false, error: r.error };
   } else if (m.act_type === "task") {
     if (!m.task_id) return { ok: false, error: "ไม่พบงานที่สร้าง" };
     const { data } = await admin.from("erp_creative_tasks").update({ is_active: false, updated_at: new Date().toISOString() }).eq("id", String(m.task_id)).select("id");
