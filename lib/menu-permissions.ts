@@ -18,8 +18,8 @@ export const MENU_PERMISSION_RULES: MenuPermRule[] = [
   { href: "/tasks/campaigns", sameAs: "/tasks" },
   { href: "/tasks/shoot", sameAs: "/tasks" },   // อ้างอิงถ่ายงาน (คลิป/รูปบนกระดานแคมเปญเป็นอัลบัม · ติ๊กถ่ายแล้ว = tasks.view · ซ่อนอัลบัม = tasks.edit)
   { href: "/tasks/content-calendar", sameAs: "/tasks" },
-  { href: "/tasks/plan", sameAs: "/tasks" },
-  { href: "/tasks/mail-rules", sameAs: "/tasks" },   // อีเมลเป็นงาน — ดู tasks.view · ตั้งกฎ tasks.edit · ลบงานที่สร้างผิด tasks.delete   // แผนงานทีม — ใช้สิทธิ์ tasks.view/create/edit/delete
+  { href: "/tasks/plan", sameAs: "/tasks" },   // แผนงานทีม — ใช้สิทธิ์ tasks.view/create/edit/delete
+  { href: "/tasks/mail-rules", sameAs: "/tasks" },   // อีเมลเป็นงาน — ดู tasks.view · ตั้งกฎ tasks.edit · ลบงานที่สร้างผิด tasks.delete
   { href: "/marketing/content-plan", sameAs: "/tasks" },
   { href: "/tasks/nesting", prefixes: ["nesting."] },
   { href: "/tasks/short-links", prefixes: ["short_links."] },   // ลิงก์สั้น louismontini.co.th/go/ — สร้าง (ย่อลิงก์ในแคปชั่น) / จัดการทั้งหมด
