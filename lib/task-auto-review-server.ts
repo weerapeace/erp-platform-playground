@@ -5,6 +5,7 @@
  *   เรียกจาก: POST /api/creative-tasks/[id]/readiness (ลิ้นชักงานคิดแถบใหม่) · บันทึก Parent/SKU (master-v2 PATCH, saveProductFields)
  *            · เติมผลเบื้องหลัง fillMissingReadiness · ตรวจรายวัน /api/cron/task-ready-discord (09:00) → runAutoReviewSweep
  */
+import { loadReviewFlow } from "@/lib/task-review-card-server";
 import { after } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { writeAudit } from "@/lib/audit";
@@ -18,8 +19,10 @@ const SYSTEM_ACTOR = { id: null, email: "ระบบอัตโนมัติ
 const WATCH = [...AUTO_REVIEW_FROM, AUTO_REVIEW_WATCH];
 
 export async function loadAutoReviewSettings(admin: Admin): Promise<AutoReviewSettings> {
-  const { data } = await admin.from("ui_config").select("value").eq("key", AUTO_REVIEW_KEY).maybeSingle();
-  return cleanAutoReviewSettings((data as { value?: unknown } | null)?.value);
+  const [{ data }, flow] = await Promise.all([admin.from("ui_config").select("value").eq("key", AUTO_REVIEW_KEY).maybeSingle(), loadReviewFlow(admin)]);
+  const s = cleanAutoReviewSettings((data as { value?: unknown } | null)?.value);
+  // ส่งงานแบบกดปุ่ม (เจ้าของเลือก 2026-12-14 ข้อ 7) = ไม่ย้ายไปรอตรวจเอง · ป้าย "พร้อมส่งตรวจ" บนการ์ดยังขึ้นตามเดิม
+  return { ...s, enabled: s.enabled && flow.auto_move };
 }
 
 export type AutoReviewResult = { taskId: string; moved: boolean; reason?: string; error?: string };

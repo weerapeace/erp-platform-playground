@@ -59,6 +59,41 @@ export const READINESS_DEFS: { key: ReadinessKey; label: string; label_en: strin
   { key: "upd_sku_img", label: "รูป SKU ที่แก้ อัปเดตแล้ว", label_en: "Edited SKU images updated", hint: "SKU ที่แก้ (ติ๊กในงาน หรือรหัสในชื่องาน) มีรูปถูกแก้หลังวันเปิดงาน · ไม่ได้ระบุ SKU = มี SKU ใดก็ได้ถูกแก้รูป" },
   { key: "upd_desc", label: "รายละเอียดอัปเดตแล้ว", label_en: "Description updated", hint: "รายละเอียด/คำโปรยไทยหรืออังกฤษของ Parent ถูกแก้หลังวันเปิดงาน (มีเวอร์ชันเก่าเก็บไว้)" },
 ];
+/**
+ * 🎯 กดข้อที่ขาด → ไปช่องไหน (เจ้าของขอ 2026-12-14) — ตารางกลางที่เดียว ห้ามเขียนแยกในหน้า
+ *   field = field_key ในลิ้นชักสินค้า (Parent) · rowKey = ข้อนี้ขาดราย SKU → พาไปแถว SKU ที่ขาดในตาราง SKU ลูก
+ *   tab = แท็บพิเศษของลิ้นชัก (เช่น แพลตฟอร์ม) · ไม่มี = เปิดลิ้นชักหน้าแรก (เช่น รูป Parent อยู่หัวลิ้นชัก)
+ */
+export const READINESS_FOCUS: Record<ReadinessKey, { field?: string; tab?: string; rowKey?: boolean }> = {
+  desc: { field: "description" },
+  warranty: { field: "warranty" },
+  price: { field: "child_skus_o2m", rowKey: true },
+  sku: { field: "child_skus_o2m" },
+  img: { field: "child_skus_o2m", rowKey: true },
+  size: { field: "size_length_cm" },
+  color: { field: "child_skus_o2m", rowKey: true },
+  platform: { tab: "platforms" },
+  category: { field: "platform_category_id" },
+  upd_parent_img: {},
+  upd_sku_img: { field: "child_skus_o2m", rowKey: true },
+  upd_desc: { field: "description" },
+};
+/** เป้าหมายของข้อที่ขาด: Parent ไหน + ช่องไหน (+ แถว SKU แรกที่ขาด ถ้าหาเจอในข้อความ) */
+export function readinessFocusTarget(item: Pick<ReadinessItem, "key" | "issues" | "parentIds">, parents: Pick<ReadinessParent, "id" | "skus">[]): { parentId: string; tab?: string; field?: string; rowText?: string } | null {
+  const parentId = item.parentIds[0];
+  if (!parentId) return null;
+  const f = READINESS_FOCUS[item.key] ?? {};
+  let rowText: string | undefined;
+  if (f.rowKey) {
+    const codes = (parents.find((p) => p.id === parentId)?.skus ?? []).map((k) => (k.code ?? "").toUpperCase()).filter(Boolean).sort((x, y) => y.length - x.length);
+    const text = item.issues.join(" ").toUpperCase();
+    rowText = codes.find((c) => text.includes(c));
+  }
+  // ข้อ "รายละเอียด" ที่ขาดฝั่งอังกฤษ → ช่องอังกฤษ
+  const field = f.field === "description" && /อังกฤษ|english|en/i.test(item.issues.join(" ")) && !/ไทย/.test(item.issues.join(" ")) ? "english_description" : f.field;
+  return { parentId, tab: f.tab, field, rowText };
+}
+
 /** ข้อความ ⓘ "เช็กยังไง" — ตามวิธีเช็กของงาน (เพิ่มสี = เฉพาะ SKU สีใหม่) */
 export function readinessHint(key: ReadinessKey, mode: ReadinessMode = "new"): string {
   const base = READINESS_DEFS.find((d) => d.key === key)?.hint ?? "";

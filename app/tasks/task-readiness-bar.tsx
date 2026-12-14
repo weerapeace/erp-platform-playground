@@ -7,16 +7,23 @@
 //  • กดป้ายที่ขาด → เปิด Parent SKU ที่ต้องแก้ (ป้าย Platform → เปิดตัวช่วยลงร้านที่แถบ Platform)
 //  • อ่านอย่างเดียว ไม่แก้ข้อมูล
 // ============================================================
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { apiFetch } from "@/lib/api";
 import { useT } from "@/components/i18n";
 import { useToast } from "@/components/toast";
 import { sizeFilled } from "@/lib/product-listing-checks";
-import { cleanReadinessRules, readinessHint, readinessKeysFor, readinessSummary, taskReadiness, READINESS_MODES, READINESS_RULES_KEY, type ReadinessItem, type ReadinessParent, type ReadinessRules } from "@/lib/task-readiness";
+import { cleanReadinessRules, readinessFocusTarget, readinessHint, readinessKeysFor, readinessSummary, taskReadiness, READINESS_MODES, READINESS_RULES_KEY, type ReadinessItem, type ReadinessParent, type ReadinessRules } from "@/lib/task-readiness";
 import { InfoHint } from "@/components/info-hint";
 import { getTaskQuickCheck } from "./data";
 import { platformLabel } from "./use-options";
 import type { PlatformListedStatus } from "./task-platform-listing";
+import type { FieldFocusTarget } from "@/lib/field-focus";
+import { detailsApproved, submitPath, REVIEW_STATUS } from "@/lib/task-review-flow";
+import { listingDone, type ListingShop, type ListingShopItem } from "@/lib/task-listing-check";
+
+const AddToPlatformWizard = dynamic(() => import("@/components/platform-listing/add-to-platform-wizard").then((m) => m.AddToPlatformWizard), { ssr: false });
+type ListingCheck = { mode: string; shops: ListingShopItem[]; platformIds: Partial<Record<ListingShop, string>> };
 
 let rulesCache: Promise<ReadinessRules> | null = null;
 export function loadReadinessRules(force = false): Promise<ReadinessRules> {
@@ -28,14 +35,14 @@ export function loadReadinessRules(force = false): Promise<ReadinessRules> {
 }
 export function clearReadinessRulesCache() { rulesCache = null; }
 
-export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, status, onOpenParent, onResult, accent, persist = false, onSaved }: {
+export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, status, onOpenParent, onResult, accent, persist = false, onSaved, taskStatus, revisionNote, onSubmit, brandId }: {
   taskId: string;
   taskType: string | null;
   platforms: string[];
   /** id Parent ที่ผูก (เปลี่ยน = โหลดใหม่) */
   parentKey: string;
   status: PlatformListedStatus;
-  onOpenParent: (parentId: string) => void;
+  onOpenParent: (parentId: string, target?: FieldFocusTarget) => void;
   /** ส่งผลขึ้นไป (ใช้เตือนก่อนส่งตรวจ/เสร็จ) */
   onResult?: (items: ReadinessItem[]) => void;
   accent?: string;
@@ -43,6 +50,13 @@ export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, statu
   persist?: boolean;
   /** บันทึกผลแล้ว (ค่าเปลี่ยน) → หน้าแม่โหลดรายการงานใหม่ให้การ์ดอัปเดต */
   onSaved?: () => void;
+  /** 📤 ความพร้อม 2 ชุด (เจ้าของเลือก 2026-12-14): สถานะงาน → ชุด ② ล็อกจนกว่าชุด ① ได้อนุมัติ · ไม่ส่ง = แถบแบบเดิม */
+  taskStatus?: string;
+  /** โน้ตขอแก้ (สถานะ ต้องแก้) */
+  revisionNote?: string | null;
+  /** ปุ่ม "ส่งงาน" (ใช้ขั้นส่งตรวจเดิม) — คืน true = ส่งแล้ว */
+  onSubmit?: (steps: string[]) => Promise<boolean>;
+  brandId?: string | null;
 }) {
   const t = useT();
   const [parents, setParents] = useState<ReadinessParent[] | null>(null);
@@ -67,8 +81,9 @@ export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, statu
   const platformsKey = platforms.join(",");
   const items = useMemo(() => {
     if (!parents || !rules) return null;
-    return taskReadiness(parents, readinessKeysFor(rules, taskType), { platforms: platformsKey ? platformsKey.split(",") : [], listed, platformLabel: (c) => platformLabel(c) || c });
-  }, [parents, rules, taskType, platformsKey, listed]);
+    const keys = readinessKeysFor(rules, taskType).filter((k) => !(taskStatus !== undefined && k === "platform"));   // 2 ชุด = ร้านไปอยู่ชุด ② (ตรงกับฝั่งเซิร์ฟเวอร์ที่ไม่นับร้าน)
+    return taskReadiness(parents, keys, { platforms: platformsKey ? platformsKey.split(",") : [], listed, platformLabel: (c) => platformLabel(c) || c });
+  }, [parents, rules, taskType, platformsKey, listed, taskStatus]);
   // ส่งผลขึ้นไปเฉพาะตอนผลเปลี่ยนจริง (เทียบลายเซ็น) — หน้าแม่ setState แล้วเรนเดอร์ใหม่จะไม่วนกลับมา
   const sentSig = useRef("");
   const savedSig = useRef("");
@@ -87,6 +102,28 @@ export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, statu
   }, [items]); // eslint-disable-line react-hooks/exhaustive-deps
   const [showAll, setShowAll] = useState(false);
   const toast = useToast();
+  // ── ชุด ② ลงแพลตฟอร์ม (ข้อละ 1 ร้าน · lib/task-listing-check) ──
+  const twoSets = taskStatus !== undefined;
+  const [listing, setListing] = useState<ListingCheck | null | undefined>(undefined);
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const loadListing = useCallback(() => {
+    if (!twoSets || !platformsKey) { setListing(null); return; }
+    apiFetch(`/api/creative-tasks/${taskId}/listing-check`).then((r) => r.json()).then((j) => setListing((j?.data as ListingCheck | null) ?? null)).catch(() => setListing(null));
+  }, [taskId, twoSets, platformsKey]);
+  useEffect(() => { loadListing(); }, [loadListing, parentKey]);
+  const skipShop = async (it: ListingShopItem, on: boolean): Promise<boolean> => {
+    const pid = listing?.platformIds[it.shop]; if (!pid) return false;
+    const ids = on ? it.parentIds : (parents ?? []).map((p) => p.id);
+    const r = await apiFetch("/api/platform-catalog/listing-skips", { method: on ? "POST" : "DELETE", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ platform_id: pid, parent_sku_ids: ids, reason: on ? "ข้ามจากงาน (ความพร้อมชุดลงแพลตฟอร์ม)" : undefined }) }).catch(() => null);
+    loadListing();
+    return !!r?.ok;
+  };
+  const doSkip = async (it: ListingShopItem) => {
+    if (!(await skipShop(it, true))) { toast.error(t("ข้ามร้านไม่สำเร็จ — ต้องมีสิทธิ์แก้การลงร้าน", "Couldn't skip — you need permission to edit shop listings")); return; }
+    toast.undo(t(`ข้าม ${it.label} แล้ว (ไม่ลงร้านนี้)`, `Skipped ${it.label}`), async () => { await skipShop(it, false); });
+  };
   const [sizeBusy, setSizeBusy] = useState(false);
   // ปุ่ม "ไม่ต้องใส่ไซส์" (เจ้าของเลือก 2026-11-22) — ติ๊ก parent_skus_v2.size_not_needed ผ่าน API กลาง (ลงประวัติ) · ย้อนกลับได้จากแจ้งผล
   const noSizeIds = (parents ?? []).filter((p) => !sizeFilled(p)).map((p) => p.id);
@@ -120,8 +157,8 @@ export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, statu
   return (
     <div className="space-y-1.5">
       <div className="flex items-center gap-2 text-xs text-slate-400">
-        <span>{t("ความพร้อมสินค้า", "Product readiness")}</span>
-        <div className="flex-1 h-1.5 bg-slate-100 rounded-full overflow-hidden"><div className="h-full rounded-full" style={{ width: `${pct}%`, background: sum.missing ? (accent || "#8b5cf6") : "#10b981" }} /></div>
+        <span>{twoSets ? <span className="font-medium text-sky-700">① {t("รายละเอียด", "Details")}</span> : t("ความพร้อมสินค้า", "Product readiness")}</span>
+        <div className="flex-1 h-1.5 bg-slate-100 rounded-full overflow-hidden"><div className="h-full rounded-full" style={{ width: `${pct}%`, background: sum.missing ? (twoSets ? "#0ea5e9" : (accent || "#8b5cf6")) : "#10b981" }} /></div>
         <span className={sum.missing ? "text-slate-600 font-medium" : "text-emerald-600 font-medium"}>{sum.done}/{sum.total}{!sum.missing && sum.total > 0 ? ` ${t("ครบ", "done")}` : ""}</span>
         {/* ครบ = เหลือแถบเดียว · ขาด = โชว์เฉพาะข้อที่ขาด · กดดูทั้งหมดได้ (เจ้าของเลือก 2026-11-22) */}
         {sum.done > 0 && (
@@ -145,10 +182,12 @@ export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, statu
           const label = t(it.label, it.label_en);
           if (it.pending) return <span key={it.key} className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-2 py-0.5 text-[11px] text-slate-400">… {label}{hint(it)}</span>;
           if (it.ok) return showAll ? <span key={it.key} className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] text-emerald-700">✓ {label}{hint(it)}</span> : null;
-          const canJump = it.parentIds.length > 0;
+          // 🎯 กด = เปิดสินค้าแล้วพาไปช่องที่ต้องกรอก + กะพริบ (ตารางกลาง READINESS_FOCUS · ของกลาง lib/field-focus)
+          const target = readinessFocusTarget(it, parents ?? []);
+          const canJump = !!target;
           const chip = (
-            <button key={it.key} type="button" title={it.issues.join("\n")} disabled={!canJump}
-              onClick={() => { if (canJump) onOpenParent(it.parentIds[0]); }}
+            <button key={it.key} type="button" title={[...it.issues, canJump ? t("กดเพื่อไปกรอก", "Click to fill it in") : ""].filter(Boolean).join("\n")} disabled={!canJump}
+              onClick={() => { if (target) onOpenParent(target.parentId, { tab: target.tab, field: target.field, rowText: target.rowText }); }}
               className={`inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] text-rose-700 ${canJump ? "hover:bg-rose-100 cursor-pointer" : "cursor-help"}`}>
               ✕ {label}{it.issues.length > 1 && <span className="text-rose-400">({it.issues.length})</span>}
             </button>
@@ -166,6 +205,78 @@ export function TaskReadinessBar({ taskId, taskType, platforms, parentKey, statu
           return <span key={it.key} className="inline-flex items-center">{chip}{hint(it)}</span>;
         })}
       </div>
+      {twoSets && setTwoAndSubmit()}
     </div>
   );
+
+  // ── ชุด ② + ปุ่มส่งงาน (ใช้ค่าในฟังก์ชันหลัก) ──
+  function setTwoAndSubmit() {
+    const approved = detailsApproved(taskStatus);
+    const steps = submitPath(taskStatus ?? "");
+    const detailsOk = sum.missing === 0 && !items!.some((i) => i.pending);
+    const shops = listing?.shops ?? [];
+    const lDone = shops.filter((s) => s.state === "ok" || s.state === "skipped").length;
+    const lAll = listingDone(shops);
+    const addColor = listing?.mode === "add_color" || listing?.mode === "edit_color";
+    const submit = async () => {
+      if (!onSubmit || !steps || submitting) return;
+      setSubmitting(true);
+      try { await onSubmit(steps); } finally { setSubmitting(false); }
+    };
+    return (
+      <div className="space-y-1.5 pt-0.5">
+        {taskStatus === "revision" && revisionNote && (
+          <p className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-800">↩ {t("ขอแก้", "Changes requested")}: {revisionNote}</p>
+        )}
+        {taskStatus === REVIEW_STATUS && <p className="text-[11px] text-amber-700">⏳ {t("ส่งงานแล้ว — รอหัวหน้าอนุมัติ (Discord / ในระบบ)", "Submitted — waiting for approval (Discord / in app)")}</p>}
+        {onSubmit && steps && (
+          <button type="button" disabled={!detailsOk || submitting} onClick={() => void submit()}
+            title={detailsOk ? t("ส่งให้หัวหน้าตรวจ (ขั้นส่งตรวจ)", "Send for review") : t("กรอกรายละเอียดชุด ① ให้ครบก่อน", "Complete set ① first")}
+            className="h-7 rounded-md bg-sky-600 px-3 text-[12px] font-medium text-white hover:bg-sky-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400">
+            {submitting ? t("กำลังส่ง…", "Sending…") : taskStatus === "revision" ? t("ส่งงานอีกครั้ง", "Resubmit") : t("ส่งงาน", "Submit")}
+          </button>
+        )}
+        {listing === undefined ? <div className="h-4 w-32 rounded bg-slate-100 animate-pulse" /> : listing && shops.length > 0 && (
+          <div className={approved ? "" : "opacity-60"}>
+            <div className="flex items-center gap-2 text-xs text-slate-400">
+              <span className="font-medium text-violet-700">② {t("ลงแพลตฟอร์ม", "Listing")}</span>
+              <div className="flex-1 h-1.5 bg-slate-100 rounded-full overflow-hidden"><div className="h-full rounded-full" style={{ width: `${shops.length ? Math.round((lDone / shops.length) * 100) : 0}%`, background: lAll ? "#10b981" : "#8b5cf6" }} /></div>
+              <span className={lAll ? "text-emerald-600 font-medium" : "text-slate-600 font-medium"}>{lDone}/{shops.length}</span>
+            </div>
+            {!approved ? (
+              <p className="text-[11px] text-slate-400">🔒 {t("ปลดล็อกเมื่อหัวหน้าอนุมัติชุด ① แล้ว", "Unlocks once set ① is approved")}</p>
+            ) : (
+              <div className="mt-1 flex flex-wrap items-center gap-1">
+                {shops.map((it) => {
+                  const label = `${it.label} · ${t(it.detail, it.detail_en)}`;
+                  if (it.state === "ok" || it.state === "skipped") return <span key={it.shop} className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] ${it.state === "ok" ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-slate-200 bg-slate-50 text-slate-500"}`}>{it.state === "ok" ? "✓" : "⤼"} {label}</span>;
+                  if (it.state === "pending") return <span key={it.shop} className="inline-flex items-center gap-1 rounded-full border border-slate-200 px-2 py-0.5 text-[11px] text-slate-500">… {label}</span>;
+                  return (
+                    <span key={it.shop} className="inline-flex items-center gap-0.5">
+                      <button type="button" onClick={() => { const pid = it.parentIds[0]; if (pid) onOpenParent(pid, { tab: "platforms" }); }} title={t("เปิดแท็บร้านของสินค้า", "Open the product's shops tab")}
+                        className="inline-flex items-center gap-1 rounded-full border border-violet-200 bg-violet-50 px-2 py-0.5 text-[11px] text-violet-800 hover:bg-violet-100">✕ {label}</button>
+                      {listing.platformIds[it.shop] && <button type="button" onClick={() => void doSkip(it)} title={t("ตั้งว่าไม่ลงร้านนี้ (ย้อนกลับได้)", "Mark as not listed on this shop (undoable)")}
+                        className="rounded-full border border-slate-200 px-1.5 py-0.5 text-[10.5px] text-slate-500 hover:bg-slate-50">{t("ข้ามร้านนี้", "Skip shop")}</button>}
+                    </span>
+                  );
+                })}
+                {!lAll && (
+                  <button type="button" onClick={() => { if (addColor) { const it = shops.find((x) => x.state === "missing"); const pid = it?.parentIds[0] ?? parents?.[0]?.id; if (pid) onOpenParent(pid, { tab: "platforms" }); } else setWizardOpen(true); }}
+                    className="h-6 rounded-full border border-violet-300 bg-violet-600 px-2.5 text-[11px] font-medium text-white hover:bg-violet-700">
+                    {addColor ? t("ส่งสีใหม่ขึ้นร้าน", "Send new colours to shops") : t("ลงแพลตฟอร์ม", "List on shops")}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+        {wizardOpen && (
+          <AddToPlatformWizard open brandId={brandId ?? null}
+            parents={(parents ?? []).map((p) => ({ id: p.id, code: p.code ?? "", name: p.name ?? null }))}
+            initialPlatformCodes={shops.filter((x) => x.state === "missing").map((x) => x.shop)}
+            onClose={() => setWizardOpen(false)} onDone={() => { void status.reload(); loadListing(); }} />
+        )}
+      </div>
+    );
+  }
 }

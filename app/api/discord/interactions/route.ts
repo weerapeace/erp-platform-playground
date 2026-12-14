@@ -20,6 +20,8 @@ import { isTaskDone, linksOf } from "@/lib/record-tasks";
 import { absoluteUrl } from "@/lib/app-url";
 import { createRecordTasks, findUserByName, isKnownChecklist, loadChecklistPresets, userNames } from "@/lib/record-tasks-server";
 import { parseCardCustomId } from "@/lib/discord-card";
+import { parseReviewCustomId, reviewCustomId } from "@/lib/task-review-flow";
+import { reviewFromDiscord, reviseModal, type ReviewMsg } from "@/lib/task-review-actions-server";
 import { ackFromCard, confirmFromCard, replyFromCard, replyModal, type CardMsg, type CardResult } from "@/lib/discord-card-actions-server";
 
 export const dynamic = "force-dynamic";
@@ -59,6 +61,16 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     if (i.type === 3 && fc.act === "r") return NextResponse.json({ type: 9, data: replyModal(fc.doc, fc.id) });
     if ((i.type === 3 && (fc.act === "c" || fc.act === "a")) || (i.type === 5 && fc.act === "m")) {
       after(() => cardAction(i, fc, discordUserId).catch((e) => fail(e, "กดปุ่ม")));
+      return NextResponse.json(DEFERRED_UPDATE);
+    }
+  }
+
+  // ── การ์ดส่งตรวจงาน (อนุมัติ / ขอแก้ → กล่องพิมพ์เหตุผล) · lib/task-review-actions-server ──
+  const rv = parseReviewCustomId(customId);
+  if (rv && discordUserId) {
+    if (i.type === 3 && rv.act === "r") return NextResponse.json({ type: 9, data: reviseModal(reviewCustomId("m", rv.taskId)) });
+    if ((i.type === 3 && rv.act === "a") || (i.type === 5 && rv.act === "m")) {
+      after(() => reviewAction(i, rv.taskId, rv.act === "a" ? "approve" : "revise", discordUserId).catch((e) => fail(e, "กดปุ่ม")));
       return NextResponse.json(DEFERRED_UPDATE);
     }
   }
@@ -132,6 +144,19 @@ async function cardAction(i: Interaction, fc: NonNullable<ReturnType<typeof pars
   try { await discordEditOriginal(i.token, r.edit); }
   catch (e) { if (!(e instanceof DiscordError)) throw e; console.error("[discord] edit card", e.message); }
   if (r.note) await discordFollowup(i.token, { content: r.note, flags: EPHEMERAL });
+}
+
+async function reviewAction(i: Interaction, taskId: string, act: "approve" | "revise", discordUserId: string) {
+  const admin = supabaseAdmin();
+  const me = await erpUser(admin, i, discordUserId);
+  if (!me) return;
+  let reason = "";
+  for (const row of i.data?.components ?? []) for (const f of row.components ?? []) if (f.custom_id === "reason") reason = f.value ?? "";
+  const msg: ReviewMsg = { content: i.message?.content, embeds: i.message?.embeds as ReviewMsg["embeds"], components: i.message?.components };
+  const r = await reviewFromDiscord(admin, me, taskId, act, reason, msg);
+  if (!r.ok) { await discordFollowup(i.token, { content: r.error, flags: EPHEMERAL }); return; }
+  try { await discordEditOriginal(i.token, r.edit); }
+  catch (e) { if (!(e instanceof DiscordError)) throw e; console.error("[discord] edit review card", e.message); }
 }
 
 const canEditSheets = async (admin: Admin, userId: string) =>

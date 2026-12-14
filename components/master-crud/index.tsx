@@ -78,6 +78,7 @@ import { CodeCheckMessages, useCodeCheck } from "@/components/code-check-hint";
 import { CODE_RULE_MODULES } from "@/lib/code-rules";
 // 📝 โหมดลงรายละเอียด (ของกลาง) — ปุ่มเลือกโหมด + หน้าจอในโหมด · ตั้งค่าโหมดโหลดเฉพาะตอนเปิด
 import { EntryModeExitButton, EntryModeMenu, EntryModePanel, fetchEntryModeStats, lastEntryMode, rememberEntryMode, type EntryModeField } from "@/components/entry-modes";
+import { focusFieldWhenReady, type FieldFocusTarget } from "@/lib/field-focus";
 import { computeModeProgress, entryModeListHref, isModeIncomplete, modeAppliesTo, modeVisibleTo, resolveEntryModes, type EntryMode, type EntryModeStat } from "@/lib/entry-modes";
 // ตัวจัดการรูปเต็ม (คลังรูป · วาดกำกับ · ตรวจรูปซ้ำ) หนัก — ใช้แค่ตอนเปิดแก้รายการ → โหลดตอนเปิดลิ้นชัก (เจ้าของ "ลดไซส์" 2026-11-25)
 const ImageManager = dynamic(() => import("@/components/image-manager").then((m) => m.ImageManager), { ssr: false, loading: () => <div className="h-40 animate-pulse rounded-lg bg-slate-50" /> });
@@ -816,6 +817,7 @@ export type EmbeddedDrawer = {
   navIds?: string[];              // รายการ id สำหรับปุ่ม ◀ ก่อนหน้า / ถัดไป ▶
   startInEdit?: boolean;          // เปิดมาในโหมดแก้เลย (เช่นกดปุ่ม ✎ จากการ์ด)
   entryMode?: string | null;      // 📝 เปิดแล้วเข้าโหมดลงรายละเอียดนี้เลย (key ของโหมด · เช่นงานในโหมดทำงาน)
+  focusTarget?: FieldFocusTarget | null; // 🎯 เปิดแล้วพาไปแท็บ/ช่องนี้ + ใส่เคอร์เซอร์ + กะพริบ (lib/field-focus)
 };
 
 export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig; embedded?: EmbeddedDrawer }) {
@@ -2808,16 +2810,27 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
    *   2) ปุ่มเฉพาะโมดูลจาก config.sectionActions[group_key] เช่น "บันทึกการจ่าย"
    */
   // ไปแท็บของฟอร์ม/หน้าดู (ใช้กับป้าย "ต้องแก้" ฯลฯ) — field → แท็บที่มีกลุ่มของช่องนั้นใน layout
-  const gotoTab = (t: { tab?: string; field?: string }): boolean => {
+  //   + พาไปถึงช่อง (เลื่อน · ใส่เคอร์เซอร์ · กะพริบ — lib/field-focus) · rowText = แถวในตาราง เช่น รหัส SKU
+  const gotoTab = (t: FieldFocusTarget): boolean => {
     let key = t.tab ?? null;
     if (!key && t.field) {
       const g = fieldByKey.get(t.field)?.groupKey ?? "other";
       key = registryLayout?.tabs?.find((tb) => tb.sections.some((sec) => sec.key === g))?.key ?? null;
     }
-    if (!key) return false;
-    gotoFormTab(config.moduleKey ?? config.tableId ?? null, key);
-    return true;
+    if (key) requestFormTab(config.moduleKey ?? config.tableId ?? null, key);
+    if (t.field) focusFieldWhenReady(t);
+    return !!key || !!t.field;
   };
+  // 🎯 เปิดจากที่อื่นพร้อมเป้าหมาย (เช่น กดข้อที่ขาดในแถบความพร้อมงาน) — ไปครั้งเดียวเมื่อเรคคอร์ด + layout พร้อม
+  const focusDoneRef = useRef<string | null>(null);
+  useEffect(() => {
+    const ft = embedded?.focusTarget;
+    if (!ft || !editingId || registryLoading) return;
+    const sig = `${editingId}|${ft.tab ?? ""}|${ft.field ?? ""}|${ft.rowText ?? ""}`;
+    if (focusDoneRef.current === sig) return;
+    focusDoneRef.current = sig;
+    gotoTab(ft);
+  }, [embedded?.focusTarget, editingId, registryLoading, registryLayout]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const sectionAction = (config.copyFromRecord || config.sectionActions)
     ? (groupKey: string, groupLabel: string, groupFields: FieldDef[]) => {
@@ -2908,7 +2921,7 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
     const hlColor = (us.highlightColor as string) || "#fef08a";
     if (f.renderForm) {
       return (
-        <div key={f.key} style={{ gridColumn: `span ${gw12(f, maxSpan)}` }}>
+        <div key={f.key} data-field-key={f.key} style={{ gridColumn: `span ${gw12(f, maxSpan)}` }}>
           {f.renderForm({
             value: v,
             onChange: (val) => updateForm({ [f.key]: val }),
@@ -2934,7 +2947,7 @@ export function MasterCRUDPage({ config, embedded }: { config: MasterCRUDConfig;
     // ช่องที่มี control ซ้อน (dropdown) ห้ามครอบด้วย <label> — คลิกในรายการจะไปโดน control ตัวแรก
     const FieldWrap: "label" | "div" = (f.type === "many2many" || f.type === "one2many" || pickerKind) ? "div" : "label";
     return (
-      <FieldWrap key={f.key} style={{ gridColumn: `span ${gw12(f, maxSpan)}`, ...(highlight ? { background: hlColor, borderColor: hlColor } : {}) }} className={`block ${highlight ? "border rounded-lg p-2" : ""}`}>
+      <FieldWrap key={f.key} data-field-key={f.key} style={{ gridColumn: `span ${gw12(f, maxSpan)}`, ...(highlight ? { background: hlColor, borderColor: hlColor } : {}) }} className={`block ${highlight ? "border rounded-lg p-2" : ""}`}>
         {!bare && <span className="text-xs font-medium text-slate-600" style={labelStyle}>
           {f.label}
           {tplRequired(f) && <span className="text-red-500 ml-0.5">*</span>}
@@ -4399,7 +4412,7 @@ function prettifyModuleKey(k: string): string {
 export function MasterRecordDrawer({
   moduleKey, recordId, onClose, onChanged, startInEdit, createDefaults, createTitle,
   apiPath, apiBase, title, icon, mediaGallery, permissions, extraRowActions, cellRenderers, navIds,
-  formRenderers, fileAttachments, entryMode, initialTab, configExtra,
+  formRenderers, fileAttachments, entryMode, initialTab, configExtra, focusTarget,
 }: {
   moduleKey: string;
   recordId: string | null;        // null = สร้างใหม่
@@ -4422,6 +4435,8 @@ export function MasterRecordDrawer({
   fileAttachments?: MasterCRUDConfig["fileAttachments"];
   /** 📝 เปิดแล้วเข้าโหมดลงรายละเอียดนี้เลย (key ของโหมด · ว่าง = หน้าปกติ) — ◀ ▶ ไปรุ่นอื่นยังอยู่ในโหมดเดิม */
   entryMode?: string | null;
+  /** 🎯 เปิดแล้วพาไปแท็บ/ช่องนี้ + ใส่เคอร์เซอร์ + กะพริบ (lib/field-focus · เช่น กดข้อที่ขาดในแถบความพร้อมงาน) */
+  focusTarget?: FieldFocusTarget | null;
   /** เปิดมาที่แท็บนี้เลย (key ของแท็บ เช่น "platforms") — ไม่มีแท็บนี้/ซ่อนไว้ = แท็บแรกตามปกติ */
   initialTab?: string;
   /**
@@ -4551,7 +4566,7 @@ export function MasterRecordDrawer({
     else closeAndRefresh();
   }, []);
 
-  return <MasterCRUDPage config={config} embedded={{ recordId, navIds, onClose: handleClose, onChanged, startInEdit, entryMode }} />;
+  return <MasterCRUDPage config={config} embedded={{ recordId, navIds, onClose: handleClose, onChanged, startInEdit, entryMode, focusTarget }} />;
 }
 
 // ============================================================
@@ -5186,7 +5201,7 @@ function DetailSections({
         const hlColor = (us.highlightColor as string) || "#fef08a";
         const labelLeft = String(us.labelPos ?? "top") === "left";
         return (
-          <div key={f.key} style={{ gridColumn: `span ${gw12(f, cols)}`, ...(hl ? { background: hlColor, borderColor: hlColor } : {}) }}
+          <div key={f.key} data-field-key={f.key} style={{ gridColumn: `span ${gw12(f, cols)}`, ...(hl ? { background: hlColor, borderColor: hlColor } : {}) }}
             className={`${hl ? "border rounded-md p-1.5 -m-0.5" : ""} ${labelLeft ? "flex items-baseline gap-2" : ""}`}>
             <dt className={`text-[11px] text-slate-400 mb-0.5 ${labelLeft ? "w-32 shrink-0" : ""}`} style={labelCss}>{f.label}{fieldHelpTip(f) && <InfoTip tip={fieldHelpTip(f)!} />}{f.labelAddon}</dt>
             <dd style={valueCss} className={labelLeft ? "flex-1 min-w-0" : ""}>{renderValue(f)}{f.belowAddon}</dd>

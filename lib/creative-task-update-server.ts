@@ -5,7 +5,9 @@
  *   · ปิดงานที่ยังมีงานย่อยค้าง (ถามก่อน = 409 code open_subtasks) · รับงาน · ผู้รับผิดชอบ/ผู้ตรวจ/สินค้า m2m · audit · แจ้งเตือน
  *   ผู้เรียกต้องเช็กสิทธิ์ tasks.edit เอง · can = เช็กสิทธิ์เพิ่ม (tasks.approve)
  */
+import { after } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { sendTaskReviewCard } from "@/lib/task-review-card-server";
 import { writeAudit, auditChangeMeta } from "@/lib/audit";
 import { SELECT, flattenTask, validateTaskFields } from "@/app/api/creative-tasks/shared";
 import { canTransition as canTransitionDB, findTransition, getStatusMeta, REVIEW_KINDS } from "@/lib/creative-statuses-server";
@@ -214,6 +216,12 @@ export async function updateCreativeTask(
       ...auditChangeMeta(current as Record<string, unknown>, patch, { opaque: ["reference_html", "reference_images"] }),
     },
   });
+
+  // 📤 เข้า "รอตรวจ" → การ์ดมีปุ่ม อนุมัติ/ขอแก้ ใน Discord (ตั้งช่องทางที่ ui_config task_review_flow · lib/task-review-flow)
+  if (patch.status === "need_review" && current.status !== "need_review") {
+    const send = () => sendTaskReviewCard(admin, id, actor).then(() => undefined, () => undefined);
+    try { after(send); } catch { void send(); }
+  }
 
   if (notifyTarget?.empId) {
     const authId = await employeeAuthId(admin, notifyTarget.empId);

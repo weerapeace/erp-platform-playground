@@ -41,6 +41,7 @@ import { taskTypeLabel, useCreativeOptions } from "./use-options";
 import { PlatformChip } from "./platform-chip";
 import { TaskPlatformListing, usePlatformListedStatus } from "./task-platform-listing";
 import { TaskReadinessBar } from "./task-readiness-bar";
+import type { FieldFocusTarget } from "@/lib/field-focus";
 import { TaskPhotoShots } from "./task-photo-shots";
 
 import { TaskBriefPane, taskBriefUrl, useTaskBriefCounts } from "./task-reference-board";
@@ -181,6 +182,8 @@ export function TaskDetailDrawer({ taskId, brands = [], campaigns = [], onClose,
   const [qf, setQf] = useState<string | null>(null); // ฟิลด์ที่กำลัง quick edit
   const [descEdit, setDescEdit] = useState<string | null>(null); // null=ไม่แก้ · string=กำลังแก้รายละเอียด
   const [openParentId, setOpenParentId] = useState<string | null>(null); // เปิด drawer Parent SKU
+  const [parentFocus, setParentFocus] = useState<FieldFocusTarget | null>(null); // 🎯 กดข้อที่ขาด → พาไปช่องนั้น (lib/field-focus)
+  const openParentAt = (pid: string, target?: FieldFocusTarget) => { setParentFocus(target ?? null); setOpenParentId(pid); };
   const [imagesOpen, setImagesOpen] = useState(false); // ป๊อปดูรูปอย่างเดียว (แบ่งกลุ่ม Parent/SKU/Description/คอนเทนต์)
   const [quickOpen, setQuickOpen] = useState(false);   // แผงตรวจสินค้าเร็ว (ดูอย่างเดียว + อนุมัติ/ตีกลับ)
   // แท็บเนื้องาน: รายละเอียดงาน · กระดานบรีฟ · รูปที่ต้องถ่าย · โน้ตอ้างอิง · Reference (เจ้าของสั่ง 2026-11-30 รวมเป็นแถวเดียว · จำแท็บล่าสุดต่อคน)
@@ -375,7 +378,18 @@ export function TaskDetailDrawer({ taskId, brands = [], campaigns = [], onClose,
             <div>
               {parentList.length > 0 ? (
                 <TaskReadinessBar taskId={d.id} taskType={d.task_type} platforms={d.platforms ?? []} parentKey={parentList.map((x) => x.id).join(",")}
-                  status={pfStatus} onOpenParent={setOpenParentId} accent={dth.accent} persist onSaved={() => void onChanged()} />
+                  status={pfStatus} onOpenParent={openParentAt} accent={dth.accent} persist onSaved={() => void onChanged()}
+                  taskStatus={d.status} revisionNote={d.status === "revision" ? d.blocker_reason : null} brandId={d.brand_id}
+                  onSubmit={async (steps) => {
+                    // 📤 ส่งงาน = ขั้นส่งตรวจเดิม (ผ่านด่านเงื่อนไขเดิม) · เริ่มจากยังไม่เริ่ม = เริ่มงานก่อนแล้วส่งตรวจ
+                    setBusy(true);
+                    try {
+                      let cur = d;
+                      for (const st of steps) { if (!(await applyTaskTransition(cur, st, { pushToast }))) return false; cur = { ...cur, status: st as typeof cur.status }; }
+                      pushToast("success", t("ส่งงานแล้ว — รอหัวหน้าอนุมัติ", "Submitted — waiting for approval"));
+                      await refresh(); return true;
+                    } finally { setBusy(false); }
+                  }} />
               ) : (<>
                 <div className="flex justify-between text-xs text-slate-400 mb-1"><span>{t("ความคืบหน้า (ตามสถานะ)", "Progress (by status)")}</span><span>{d.progress_percent}%</span></div>
                 <div className="h-2 bg-slate-100 rounded-full overflow-hidden"><div className="h-full" style={{ width: `${d.progress_percent}%`, background: progressBg(dth) }} /></div>
@@ -906,7 +920,8 @@ export function TaskDetailDrawer({ taskId, brands = [], campaigns = [], onClose,
           onViewImages={() => setImagesOpen(true)} onOpenParent={(pid) => setOpenParentId(pid)} />;
       })()}
       {imagesOpen && <TaskImagesViewer taskId={d.id} title={d.title} onClose={() => setImagesOpen(false)} />}
-      {openParentId && <MasterRecordDrawer moduleKey="parent-skus-v2" apiPath="parent-skus" recordId={openParentId} onClose={() => setOpenParentId(null)} onChanged={() => { void load(); }} />}
+      {openParentId && <MasterRecordDrawer moduleKey="parent-skus-v2" apiPath="parent-skus" recordId={openParentId} focusTarget={parentFocus}
+        startInEdit={!!parentFocus?.field && can("products.edit")} onClose={() => { setOpenParentId(null); setParentFocus(null); }} onChanged={() => { void load(); }} />}
       <ConfirmDialog open={!!linkDel} onClose={() => setLinkDel(null)} variant="danger"
         onConfirm={async () => { const x = linkDel; setLinkDel(null); if (!x) return; try { await deleteAttachment(d.id, x.id); await load(); pushToast("success", t("ลบลิงก์แล้ว", "Link removed")); } catch (e) { pushToast("error", (e as Error).message); } }}
         title={t("ลบลิงก์แนบนี้?", "Remove this link?")} message={t(`ลิงก์ "${linkDel?.name ?? ""}" จะถูกเอาออกจากงานนี้ (ไฟล์ปลายทางไม่ถูกลบ)`, `"${linkDel?.name ?? ""}" will be removed from this task (the file itself is not deleted).`)}

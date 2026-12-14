@@ -10,7 +10,7 @@ export const DISCORD_EVENTS_KEY = "discord_event_rules";
 
 export type DiscordEventKey =
   | "task_created" | "parent_photo" | "desc_done" | "product_posted"
-  | "calendar_due" | "calendar_posted" | "content_album" | "sample_images" | "tv_offline" | "customer_files" | "social_post_failed" | "flow_rule";
+  | "calendar_due" | "calendar_posted" | "content_album" | "sample_images" | "tv_offline" | "customer_files" | "social_post_failed" | "flow_rule" | "task_review";
 
 export type DiscordEventDef = {
   key: DiscordEventKey;
@@ -100,6 +100,13 @@ export const DISCORD_EVENTS: DiscordEventDef[] = [
     vars: [V("rule", "ชื่อกฎ"), V("title", "เหตุการณ์"), V("body", "รายละเอียด"), V("link", "ลิงก์")],
     defaultTpl: "🔔 {title}\n{body}\nกฎ: {rule}\n🔗 {link}",
     sample: { rule: "ใบสั่งผลิตเกินกำหนด", title: "ใบสั่งผลิตเกินกำหนด 3 ใบ", body: "· MO2569-12-031 เกิน 4 วัน\n· MO2569-12-044 เกิน 2 วัน" },
+  },
+  {
+    // การ์ดส่งตรวจมีปุ่ม อนุมัติ / ขอแก้ / เปิดในระบบ (หน้าตาคงที่ · lib/task-review-card-server) ส่งไปห้องนี้ · ข้อความด้านล่าง = ข้อความเตือนเมื่อรอนานเกินเวลา
+    key: "task_review", no: 13, label: "ส่งตรวจงาน (ปุ่มอนุมัติ/ขอแก้) + เตือนรอนาน", where: "จัดการงาน · ปุ่มส่งงาน", kind: "text", live: true,
+    vars: [V("task_no", "เลขงาน"), V("title", "ชื่องาน"), V("hours", "รอมากี่ชั่วโมง"), V("reviewers", "ผู้ตรวจ"), V("by", "คนส่ง"), V("link", "ลิงก์")],
+    defaultTpl: "⏰ งาน {task_no} {title} รออนุมัติเกิน {hours} ชม.\nส่งโดย {by} · ผู้ตรวจ {reviewers}\n🔗 {link}",
+    sample: { task_no: "CT-202612-0012", title: "เพิ่มสี MGN161-10", hours: "24", reviewers: "คุณเอ", by: "น้องฝน" },
   },
 ];
 
