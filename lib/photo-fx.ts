@@ -216,6 +216,13 @@ export function renderFx(f: FxFields, uid: string, pxPerMm: number): FxRender {
 
 /** id ฟิลเตอร์ที่ไม่ชนกัน (ชิ้นเดียวกันวาดหลายขนาดในหน้าเดียว เช่น ตัวออกแบบ + รูปตัวอย่าง) */
 export const fxUid = (elId: string, pxPerMm: number, tag = "") => `pfx_${elId.replace(/[^\w-]/g, "")}_${Math.round(pxPerMm * 100)}${tag ? `_${tag}` : ""}`;
+/** ลายนิ้วมือสั้นของค่าแต่ง — ใส่ท้าย id กันชนเมื่อแม่แบบที่ทำสำเนากันมี id ชิ้นซ้ำแต่แต่งต่างกัน (ใบพิมพ์หลายใบ · รายการรูปตัวอย่าง) */
+export function fxKey(f: FxFields): string {
+  const s = JSON.stringify(f);
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+}
 /** svg ห่อ defs (กว้าง/สูง 0 · ห้าม display:none ไม่งั้นฟิลเตอร์ไม่ทำงาน) */
 export const fxDefsSvg = (defs: string) => (defs ? `<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true">${defs}</svg>` : "");
 

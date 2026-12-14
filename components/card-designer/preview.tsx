@@ -12,7 +12,7 @@ import { Icon } from "@/components/icon";
 import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
 import { r2ImageUrl } from "@/lib/r2-image";
-import { fxDefsSvg, fxUid, renderFx, resolveLook } from "@/lib/photo-fx";
+import { fxDefsSvg, fxKey, fxUid, renderFx, resolveLook } from "@/lib/photo-fx";
 import type { TextFontOption } from "@/lib/text-style";
 import {
   CARD_FONTS, CARD_MAX_ELS, FONT_SIZE_MAX, FONT_SIZE_MIN, elBox, elSrc, fontStack, googleFontsHref, newTextEl, resolveSrc, textCss,
@@ -86,7 +86,8 @@ export function cardFontOptions(uploaded: UploadedFont[] = [], tx: (th: string, 
 /** แต่งรูป (lib/photo-fx) → ฟิลเตอร์ + svg defs ข้างชิ้น · plainLook = วาดแบบไม่แต่ง (ปุ่มกดค้างดูต้นฉบับ) */
 function elFx(e: CardEl, k: number, plainLook?: boolean): { css: CSSProperties; defs: React.ReactNode } {
   if (!e.look || plainLook) return { css: {}, defs: null };
-  const fx = renderFx(resolveLook(e.look), fxUid(e.id, k), k);
+  const fin = resolveLook(e.look);
+  const fx = renderFx(fin, fxUid(e.id, k, fxKey(fin)), k);
   const css: CSSProperties = { ...(fx.filter ? { filter: fx.filter } : {}), ...(fx.blend ? { mixBlendMode: fx.blend } : {}) };
   return { css, defs: fx.defs ? <span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: fxDefsSvg(fx.defs) }} /> : null };
 }

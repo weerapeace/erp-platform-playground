@@ -550,6 +550,17 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
             erase={selected.vec ? undefined : { erased: !!selected.look?.erase, onOpen: () => (uploadDisabled ? toast.error(uploadDeniedMessage ?? t("ไม่มีสิทธิ์อัปโหลดไฟล์", "You don't have permission to upload files")) : setErasing(selected.id)), onReset: () => resetErase(selected) }} />
         </div>
       )}
+      {selected.kind === "text" && selected.style && (
+        <div className="rounded-lg border border-slate-200 p-2">
+          {/* รอบ 4: ข้อความ + ช่องข้อความลูกค้า ใช้แผงเดียวกัน (ตัวอย่าง "Aa" ตามฟอนต์/สีของช่อง) · ไม่มียางลบ */}
+          <PhotoFxPanel value={selected.look} onChange={(look, key) => patchEl(selected.id, { look }, key)} prefScope="card-text"
+            preview={{ text: { font: fontStack(selected.style.font), color: selected.style.color }, wMm: selected.w, hMm: selected.h }}
+            opacity={selected.opacity} onOpacity={(v, key) => patchEl(selected.id, { opacity: v }, key)}
+            onUndo={undo} canUndo={past.current.length > 0}
+            onCompare={(on) => setPlainId(on ? selected.id : null)}
+            onApplyAll={(look) => applyLookToAll(selected, look)} applyAllLabel={t("ใช้การแต่งนี้กับข้อความทุกช่องบนการ์ด", "Apply these effects to every text box on the card")} />
+        </div>
+      )}
       {selected.kind === "shape" && (
         <div className="space-y-2 text-[12px]">
           {selected.shape !== "line" && <div className="flex items-center gap-2"><span className="w-16 text-slate-500">{t("สีพื้น", "Fill")}</span><ColorInput value={selected.fill || "#ffffff"} onChange={(v) => /^#[0-9a-f]{6}$/i.test(v) && patchEl(selected.id, { fill: v.toLowerCase() }, "fill")} allowText={false} />

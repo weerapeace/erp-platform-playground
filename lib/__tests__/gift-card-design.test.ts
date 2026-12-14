@@ -327,3 +327,16 @@ describe("แผงแต่งรูป — เก็บค่า + พิม�
     expect(cardHtml(withLook(undefined), { r2ToUrl: r2 })).not.toContain("filter:");
   });
 });
+
+describe("แผงแต่งรูป — id ฟิลเตอร์ไม่ชนข้ามการ์ด (แม่แบบที่ทำสำเนามี id ชิ้นซ้ำ)", () => {
+  const mk = (look: unknown) => cleanDoc({ w: 105, h: 148, els: [{ id: "same", kind: "image", x: 0, y: 0, w: 30, h: 30, src: "r2:x/a.png", look }] });
+  const ids = (html: string) => [...html.matchAll(/<filter id="([^"]+)"/g)].map((m) => m[1]);
+  it("แต่งต่างกัน = id ต่างกัน · แต่งเหมือนกัน = id เดียวกัน (ใช้ร่วมได้)", () => {
+    const a = ids(cardHtml(mk({ adj: { stroke: { color: "#ffffff", size: 1 } } }), { r2ToUrl: r2 }));
+    const b = ids(cardHtml(mk({ adj: { stroke: { color: "#000000", size: 2 } } }), { r2ToUrl: r2 }));
+    const a2 = ids(cardHtml(mk({ adj: { stroke: { color: "#ffffff", size: 1 } } }), { r2ToUrl: r2 }));
+    expect(a).toHaveLength(1);
+    expect(a[0]).not.toBe(b[0]);
+    expect(a[0]).toBe(a2[0]);
+  });
+});
