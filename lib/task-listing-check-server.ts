@@ -49,9 +49,13 @@ export async function loadTaskListingCheck(admin: Admin, taskId: string): Promis
 
   // เพิ่มสี: SKU สีใหม่ขึ้นร้านไหนแล้ว
   const skuShops: Record<string, ListingShop[]> = {};
+  const mapKnown = new Set<string>();
   if (mode === "add_color") {
     const tset = new Set(r.parents.flatMap((p) => p.scope?.targets ?? []));
     const targetIds = skus.filter((k) => tset.has(norm(k.code))).map((k) => ({ id: k.id, code: norm(k.code) }));
+    const { data: anyMap } = await admin.from("marketplace_sku_mappings").select("sku_id").in("sku_id", skus.map((k) => k.id).slice(0, 500)).eq("is_active", true).limit(500);
+    const parentOfSku = new Map(skus.map((k) => [k.id, k.parent_sku_id]));
+    for (const m of (anyMap ?? []) as { sku_id: string }[]) { const p = parentOfSku.get(m.sku_id); if (p) mapKnown.add(p); }
     if (targetIds.length) {
       const { data: maps } = await admin.from("marketplace_sku_mappings").select("sku_id, platform").in("sku_id", targetIds.map((x) => x.id)).eq("is_active", true);
       const codeOf = new Map(targetIds.map((x) => [x.id, x.code]));
@@ -95,7 +99,7 @@ export async function loadTaskListingCheck(admin: Admin, taskId: string): Promis
     listed: Object.fromEntries([...(listed.get(p.id) ?? [])].map((s) => [s, true])),
     skipped: Object.fromEntries([...(skipped.get(p.id) ?? [])].map((s) => [s, true])),
     targets: p.scope?.targets ?? [],
-    skuShops,
+    skuShops, mapKnown: mode === "add_color" ? mapKnown.has(p.id) : undefined,
     editedAt: editedAt.get(p.id) ?? null,
     drift: drift.get(p.id) ?? {},
   }));

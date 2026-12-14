@@ -45,6 +45,8 @@ export type ParentShopFacts = {
   /** เพิ่มสี: SKU ของงาน + ร้านที่ SKU นั้นขึ้นแล้ว */
   targets?: string[];
   skuShops?: Record<string, ListingShop[]>;
+  /** มีข้อมูลจับคู่ SKU กับร้านของรุ่นนี้อย่างน้อย 1 แถว (ไม่มีเลย = ยังบอกไม่ได้ ไม่ใช่ "ยังไม่ขึ้น") */
+  mapKnown?: boolean;
   /** แก้ไขสี: เวลาที่แก้ในระบบล่าสุด (ISO) + ผลเทียบร้านรายคืน */
   editedAt?: string | null;
   drift?: Partial<Record<ListingShop, { checkedAt: string; issues: string[] } | null>>;
@@ -59,6 +61,7 @@ function onePerShop(mode: ReadinessMode, f: ParentShopFacts, shop: ListingShop):
     const targets = f.targets ?? [];
     if (!targets.length) return { state: "missing", detail: "ยังไม่ระบุ SKU สีใหม่", detail_en: "No new-colour SKU set" };
     const miss = targets.filter((c) => !(f.skuShops?.[c] ?? []).includes(shop));
+    if (miss.length && f.mapKnown === false) return { state: "pending", detail: "ยังไม่มีข้อมูลจับคู่ SKU กับร้าน — เช็กที่แท็บร้าน", detail_en: "No SKU-to-shop match data yet — check the shops tab" };
     if (!miss.length) return { state: "ok", detail: "สีใหม่ขึ้นร้านครบ", detail_en: "New colours live" };
     if (!listed && miss.length === targets.length) return { state: "missing", detail: "ยังไม่ได้ลงร้านนี้", detail_en: "Not listed on this shop", missingSkus: miss };
     const s = miss.map((c) => shortSku(c, f.parentCode));

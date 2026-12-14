@@ -80,3 +80,10 @@ describe("กดข้อที่ขาด → ไปช่องที่ต�
     expect(readinessFocusTarget({ key: "desc", issues: [], parentIds: [] }, [])).toBeNull();
   });
 });
+
+describe("เพิ่มสี: ไม่มีข้อมูลจับคู่เลย = บอกไม่ได้", () => {
+  it("รอ ไม่ใช่ขาด", () => {
+    const [x] = listingShopItems("add_color", ["lazada"], [{ parentId: "p", parentCode: "X", listed: { lazada: true }, skipped: {}, targets: ["X-01"], skuShops: {}, mapKnown: false }]);
+    expect(x.state).toBe("pending");
+  });
+});
