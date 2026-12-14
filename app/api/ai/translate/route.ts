@@ -55,7 +55,10 @@ function pickTarget(sample: string, to?: string): { tlCode: string; target: stri
 async function translateBatch(list: string[], to: string | undefined, kind: "labels" | "content" | "colors", engine: "gpt" | "free" | "cf", ctx: UseCtx): Promise<NextResponse> {
   const { tlCode, target } = pickTarget(list.find(Boolean) ?? "", to);
   const free = engine !== "gpt";
-  const colorHint = "These are product colour names for a Thai fashion/leather-goods brand. Translate each into a short colour name the way fashion brands write it (e.g. กะปิ → Taupe, มอคค่า → Mocha, เขียวสาหร่าย → Seaweed Green). Keep anything in parentheses and codes unchanged.";
+  // คำสั่งแปลสีแยกตามทิศ — เดิมมีแต่ไทย→อังกฤษ ทำให้สั่งแปลเป็นไทยแล้วได้อังกฤษกลับมา (2026-12-14)
+  const colorHint = target === "Thai"
+    ? "These are product colour names (in English) for a Thai fashion/leather-goods brand. Translate each into a short Thai colour name the way Thai fashion shops write it (e.g. Taupe → กะปิ, Mocha → มอคค่า, Seaweed Green → เขียวสาหร่าย, Black → ดำ). The answer MUST be written in Thai script. Do not add the word สี in front. Keep anything in parentheses and codes unchanged."
+    : "These are product colour names for a Thai fashion/leather-goods brand. Translate each into a short colour name the way fashion brands write it (e.g. กะปิ → Taupe, มอคค่า → Mocha, เขียวสาหร่าย → Seaweed Green). Do not add the word Color/Colour. Keep anything in parentheses and codes unchanged.";
 
   // ☁️ Cloudflare ก่อน (ฟรีตามโควตา) — ส่งเป็นรายการมีเลข ทีละ 40 บรรทัด · บรรทัดที่หายไปค่อยให้ Google เติม
   if (engine === "cf") {

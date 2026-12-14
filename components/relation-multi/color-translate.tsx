@@ -28,6 +28,14 @@ const norm = (s: string) => s.trim().toLowerCase();
 export const isSizeToken = (s: string) => /^[A-Za-z0-9]{1,4}$/.test(s.trim());
 
 /** แปล 1 ค่าด้วยพจนานุกรม (แยกคำด้วย "/") — คืนผลรายคำ + คำที่ยังไม่มี */
+/** ผลแปลสีจาก AI → ตัดจุดท้าย · ตัดคำ "color/colour/สี" ที่ AI เติมมา · แปลเป็นไทยแต่ได้อังกฤษกลับมา = ทิ้ง (ให้พิมพ์เอง) */
+export function cleanColorOut(raw: string, dir: Dir): string {
+  let v = raw.trim().replace(/[.。]+$/, "").replace(/^["']|["']$/g, "").trim();
+  if (dir === "th2en") v = v.replace(/\s*\b(colou?r)\b\s*/gi, " ").replace(/\s+/g, " ").trim();
+  else { v = v.replace(/^สี\s*/, "").trim(); if (!hasThai(v)) return ""; }
+  return v;
+}
+
 export function translateByDict(raw: string, dir: Dir, dict: DictWord[]) {
   const parts = raw.split("/").map((p) => p.trim()).filter(Boolean);
   const out: string[] = []; const missing: string[] = [];
@@ -120,7 +128,7 @@ export function ColorTranslateModal({ rows, titleField, moduleKey, dict, onAppli
       if (!alive) return;
       const list = (j?.data?.translated_list ?? []) as unknown[];
       if (j?.error || !list.length) { setAiErr(String(j?.error ?? tr("AI แปลไม่สำเร็จ", "AI couldn't translate"))); return; }
-      setAi((p) => { const n = { ...p }; need.forEach((w, i) => { const v = String(list[i] ?? "").trim().replace(/[.。]+$/, ""); if (v) n[norm(w)] = v; }); return n; });
+      setAi((p) => { const n = { ...p }; need.forEach((w, i) => { const v = cleanColorOut(String(list[i] ?? ""), dir); if (v) n[norm(w)] = v; }); return n; });
     }).catch(() => { if (alive) setAiErr(tr("เชื่อมต่อ AI ไม่ได้", "Couldn't reach AI")); })
       .finally(() => { if (alive) setAiBusy(false); });
     return () => { alive = false; };
@@ -243,7 +251,20 @@ export function ColorTranslateModal({ rows, titleField, moduleKey, dict, onAppli
                   <th className="px-2 py-1.5 text-left font-medium">{t("รหัส", "Code")}</th>
                   <th className="px-2 py-1.5 text-left font-medium">{dir === "th2en" ? "Color Th" : "Color"}</th>
                   <th className="px-2 py-1.5 text-left font-medium">{t("คำแปลใหม่", "New translation")}</th>
-                  <th className="px-2 py-1.5 text-center font-medium whitespace-nowrap">{t("เก็บเข้าพจนานุกรม", "Save to dictionary")}</th>
+                  <th className="px-2 py-1.5 text-center font-medium whitespace-nowrap">
+                    {(() => {
+                      const able = items.filter((it) => usesNewWords(it) && it.value.trim());
+                      const all = able.length > 0 && able.every((it) => it.save);
+                      return (
+                        <label className="inline-flex items-center gap-1 cursor-pointer" title={all ? t("ไม่เลือกทั้งหมด", "Unselect all") : t("เลือกทั้งหมด", "Select all")}>
+                          <input type="checkbox" checked={all} disabled={!able.length}
+                            ref={(el) => { if (el) el.indeterminate = !all && able.some((it) => it.save); }}
+                            onChange={() => { const ids = new Set(able.map((it) => it.id)); setItems((p) => p.map((it) => ids.has(it.id) ? { ...it, save: !all } : it)); }} />
+                          {t("เก็บเข้าพจนานุกรม", "Save to dictionary")}
+                        </label>
+                      );
+                    })()}
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
