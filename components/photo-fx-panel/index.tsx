@@ -19,7 +19,7 @@ import { askConfirm, askText } from "@/components/modal/ask-dialog";
 import { useUserPref } from "@/lib/use-user-pref";
 import {
   BLEND_LABEL, BLEND_MODES, FX_DEFAULTS, FX_RANGE, PRESETS, PRESET_KEYS,
-  cleanPhotoLook, fxDefsSvg, fxUid, lookForCopy, renderFx, resolveLook, scaleFx,
+  cleanPhotoLook, fxDefsSvg, fxUid, lookForCopy, neutralizeTemp, renderFx, resolveLook, scaleFx,
   type BlendMode, type FxFields, type FxNumKey, type FxObjKey, type PhotoLook, type PresetKey,
 } from "@/lib/photo-fx";
 
@@ -89,7 +89,17 @@ function FxSample({ look, preview, uid, size = 52 }: { look: PhotoLook | undefin
   );
 }
 
-type AdvKey = "hueSat" | "bc" | "curve" | "overlay" | "gradient" | "stroke" | "shadow" | "glow" | "blur" | "blend" | "opacity" | "flip" | "erase";
+type AdvKey = "hueSat" | "bc" | "curve" | "temp" | "sharp" | "grain" | "vignette" | "overlay" | "gradient" | "stroke" | "shadow" | "glow" | "blur" | "blend" | "opacity" | "flip" | "erase";
+type AdvGroup = "color" | "fx" | "piece";
+const ADV_GROUPS: { key: AdvGroup; th: string; en: string }[] = [
+  { key: "color", th: "สีและแสง", en: "Color & light" },
+  { key: "fx", th: "เอฟเฟกต์", en: "Effects" },
+  { key: "piece", th: "ชิ้นงาน", en: "Piece" },
+];
+/** พื้นแถบเลื่อนเป็นสี (RangeInput track) — ให้เห็นว่าเลื่อนไปทางไหนได้สีอะไร (อุณหภูมิ/โทน) */
+const TRACK = { temp: "linear-gradient(90deg,#3b82f6,#e2e8f0,#f59e0b)", tint: "linear-gradient(90deg,#22c55e,#e2e8f0,#d946ef)" };
+/** หลอดดูดสีของเบราว์เซอร์ (Chrome/Edge บน PC) */
+type EyeDropperCtor = new () => { open: () => Promise<{ sRGBHex: string }> };
 
 export function PhotoFxPanel({
   value, onChange, preview, opacity, onOpacity, flipX, onFlipX, onUndo, canUndo, onCompare, onApplyAll, applyAllLabel, erase, prefScope = "card",
@@ -118,6 +128,8 @@ export function PhotoFxPanel({
   const [mine, setMine] = useUserPref<MyPreset[]>("photo-fx-mine", [], parseMine);
   const [open, setOpen] = useState<AdvKey | null>(null);
   const [clip, setClip] = useState<PhotoLook | undefined>(undefined);
+  const [canPick, setCanPick] = useState(false);
+  useEffect(() => { setCanPick(typeof window !== "undefined" && "EyeDropper" in window); }, []);
   useEffect(() => {
     setClip(readClip());
     const on = (e: StorageEvent) => { if (e.key === CLIP_KEY) setClip(readClip()); };
@@ -219,26 +231,31 @@ export function PhotoFxPanel({
       )}
       <RangeInput label={t("สว่าง", "Brightness")} value={fin.bright ?? 0} defaultValue={base.bright ?? 0} min={-100} max={100} step={1} onChange={(v) => setNum("bright", v, "fx-bright")} />
       <RangeInput label={t("ความสด", "Saturation")} track={satTrack(fin.hue)} value={fin.sat ?? 0} defaultValue={base.sat ?? 0} min={-100} max={100} step={1} onChange={(v) => setNum("sat", v, "fx-sat")} />
+      <RangeInput label={t("อุ่น / เย็น", "Warm / cool")} track={TRACK.temp} value={fin.temp ?? 0} defaultValue={base.temp ?? 0} min={-100} max={100} step={1} onChange={(v) => setNum("temp", v, "fx-temp")} />
       <RangeInput label={t("เงา", "Shadow")} unit="%" value={fin.shadow?.amount ?? 0} defaultValue={0} min={0} max={100} step={1}
         onChange={(v) => setObj("shadow", v > 0 ? { ...(fin.shadow ?? FX_DEFAULTS.shadow), amount: v } : null, "fx-sh")} />
     </div>
   );
 
   // ── โหมดละเอียด ──
-  const advItems: { key: AdvKey; icon: string; th: string; en: string; on: boolean; hide?: boolean }[] = [
-    { key: "hueSat", icon: "i:palette", th: "สี/ความสด", en: "Hue/Sat", on: !!(fin.hue || fin.sat || fin.light) },
-    { key: "bc", icon: "i:sun", th: "สว่าง/ตัด", en: "Light/Contrast", on: !!(fin.bright || fin.contrast) },
-    { key: "curve", icon: "i:chart-line", th: "เส้นโค้ง", en: "Curves", on: !!fin.curve },
-    { key: "overlay", icon: "i:color-picker", th: "ทับสี", en: "Color", on: !!fin.overlay },
-    { key: "gradient", icon: "i:color-swatch", th: "ไล่สี", en: "Gradient", on: !!fin.gradient },
-    { key: "stroke", icon: "i:square-rounded", th: "เส้นขอบ", en: "Stroke", on: !!fin.stroke },
-    { key: "shadow", icon: "i:moon", th: "เงา", en: "Shadow", on: !!fin.shadow },
-    { key: "glow", icon: "i:sparkles", th: "เรืองแสง", en: "Glow", on: !!fin.glow },
-    { key: "blur", icon: "i:droplet", th: "เบลอ", en: "Blur", on: !!fin.blur },
-    { key: "blend", icon: "i:layers-subtract", th: "โหมดผสม", en: "Blend", on: !!fin.blend },
-    { key: "opacity", icon: "i:eye", th: "ความทึบ", en: "Opacity", on: (opacity ?? 1) < 1, hide: !onOpacity },
-    { key: "flip", icon: "i:arrows-horizontal", th: "กลับด้าน", en: "Flip", on: !!flipX || !!fin.flipY },
-    { key: "erase", icon: "i:eraser", th: "ยางลบ", en: "Eraser", on: !!erase?.erased, hide: !erase },
+  const advItems: { key: AdvKey; grp: AdvGroup; icon: string; th: string; en: string; on: boolean; hide?: boolean }[] = [
+    { key: "hueSat", grp: "color", icon: "i:palette", th: "สี/ความสด", en: "Hue/Sat", on: !!(fin.hue || fin.sat || fin.light) },
+    { key: "bc", grp: "color", icon: "i:sun", th: "สว่าง/ตัด", en: "Light/Contrast", on: !!(fin.bright || fin.contrast) },
+    { key: "curve", grp: "color", icon: "i:chart-line", th: "เส้นโค้ง", en: "Curves", on: !!fin.curve },
+    { key: "temp", grp: "color", icon: "i:temperature", th: "อุ่น/เย็น", en: "Warm/Cool", on: !!(fin.temp || fin.tint) },
+    { key: "sharp", grp: "fx", icon: "i:diamond", th: "ความคม", en: "Sharpen", on: !!fin.sharp },
+    { key: "grain", grp: "fx", icon: "i:chart-dots", th: "เกรนฟิล์ม", en: "Film grain", on: !!fin.grain },
+    { key: "vignette", grp: "fx", icon: "i:circle-dot", th: "ขอบมืด", en: "Vignette", on: !!fin.vignette },
+    { key: "blur", grp: "fx", icon: "i:droplet", th: "เบลอ", en: "Blur", on: !!fin.blur },
+    { key: "overlay", grp: "fx", icon: "i:color-picker", th: "ทับสี", en: "Color", on: !!fin.overlay },
+    { key: "gradient", grp: "fx", icon: "i:color-swatch", th: "ไล่สี", en: "Gradient", on: !!fin.gradient },
+    { key: "stroke", grp: "fx", icon: "i:square-rounded", th: "เส้นขอบ", en: "Stroke", on: !!fin.stroke },
+    { key: "shadow", grp: "fx", icon: "i:moon", th: "เงา", en: "Shadow", on: !!fin.shadow },
+    { key: "glow", grp: "fx", icon: "i:sparkles", th: "เรืองแสง", en: "Glow", on: !!fin.glow },
+    { key: "blend", grp: "piece", icon: "i:layers-subtract", th: "โหมดผสม", en: "Blend", on: !!fin.blend },
+    { key: "opacity", grp: "piece", icon: "i:eye", th: "ความทึบ", en: "Opacity", on: (opacity ?? 1) < 1, hide: !onOpacity },
+    { key: "flip", grp: "piece", icon: "i:arrows-horizontal", th: "กลับด้าน", en: "Flip", on: !!flipX || !!fin.flipY },
+    { key: "erase", grp: "piece", icon: "i:eraser", th: "ยางลบ", en: "Eraser", on: !!erase?.erased, hide: !erase },
   ];
   const onOff = (k: FxObjKey, label: [string, string]) => (
     <label className="flex items-center gap-2 text-[12px] font-medium text-slate-700">
@@ -255,6 +272,18 @@ export function PhotoFxPanel({
         {BLEND_MODES.map((b) => <option key={b} value={b}>{t(...BLEND_LABEL[b])}</option>)}
       </select></label>
   );
+  /** หลอดดูดสี: แตะจุดที่ควรเป็นสีขาว/เทา → ตั้งอุ่น/เย็น + โทน ให้จุดนั้นเป็นกลาง (ย้อนได้) */
+  const pickWhite = async () => {
+    const Ctor = (window as unknown as { EyeDropper?: EyeDropperCtor }).EyeDropper;
+    if (!Ctor) return;
+    try {
+      const { sRGBHex } = await new Ctor().open();
+      const n = neutralizeTemp(sRGBHex, { temp: fin.temp, tint: fin.tint });
+      if (!n) { toast.info(t("จุดนี้มืดเกินไป ลองแตะจุดที่สว่างกว่า", "That spot is too dark — try a brighter one")); return; }
+      setAdj({ temp: r2(n.temp - (base.temp ?? 0)), tint: r2(n.tint - (base.tint ?? 0)) });
+      toast.success(t("ปรับสีให้จุดนั้นเป็นสีกลางแล้ว (กดย้อนได้)", "Colors balanced to that spot (undo available)"));
+    } catch { /* กด Esc ยกเลิก */ }
+  };
   const box = (k: AdvKey): ReactNode => {
     switch (k) {
       case "hueSat": return <>
@@ -277,6 +306,37 @@ export function PhotoFxPanel({
           <RangeInput label={t("ส่วนสว่าง", "Highlights")} value={c.hi} defaultValue={0} min={-100} max={100} onChange={(v) => setC({ hi: v })} />
         </>;
       }
+      case "temp": return <>
+        <RangeInput label={t("เย็น ↔ อุ่น", "Cool ↔ Warm")} track={TRACK.temp} value={fin.temp ?? 0} defaultValue={base.temp ?? 0} min={-100} max={100} onChange={(v) => setNum("temp", v, "fx-temp")} />
+        <RangeInput label={t("เขียว ↔ ม่วง", "Green ↔ Magenta")} track={TRACK.tint} value={fin.tint ?? 0} defaultValue={base.tint ?? 0} min={-100} max={100} onChange={(v) => setNum("tint", v, "fx-tint")} />
+        {canPick && <button type="button" onClick={() => void pickWhite()} className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2 text-[12px] text-slate-700 hover:border-violet-300">
+          <Icon value="i:color-picker" /> {t("ดูดสีจุดที่ควรเป็นสีขาว", "Pick a spot that should be white")}</button>}
+      </>;
+      case "sharp": { const s = fin.sharp; return <>
+        {onOff("sharp", ["เพิ่มความคม", "Sharpen"])}
+        {s && <><RangeInput label={t("ความแรง", "Amount")} unit="%" value={s.amount} defaultValue={FX_DEFAULTS.sharp.amount} min={0} max={100} onChange={(v) => setObj("sharp", { ...s, amount: v }, "fx-spa")} />
+          <RangeInput label={t("รัศมี", "Radius")} unit={t("มม.", "mm")} value={s.radius} defaultValue={FX_DEFAULTS.sharp.radius} min={FX_RANGE.sharpRadius[0]} max={FX_RANGE.sharpRadius[1]} step={0.1} onChange={(v) => setObj("sharp", { ...s, radius: v }, "fx-spr")} />
+          <p className="text-[11px] text-slate-500">{t("รัศมีเล็ก = เส้นคมละเอียด · ใหญ่ = ภาพดูชัดขึ้นทั้งภาพ", "Small radius = fine detail · large = punchier overall")}</p></>}
+      </>; }
+      case "grain": { const g = fin.grain; return <>
+        {onOff("grain", ["เกรนฟิล์ม", "Film grain"])}
+        {g && <><RangeInput label={t("ความแรง", "Amount")} unit="%" value={g.amount} defaultValue={FX_DEFAULTS.grain.amount} min={0} max={100} onChange={(v) => setObj("grain", { ...g, amount: v }, "fx-gna")} />
+          <RangeInput label={t("ขนาดเม็ด", "Size")} value={g.size} defaultValue={FX_DEFAULTS.grain.size} min={FX_RANGE.grainSize[0]} max={FX_RANGE.grainSize[1]} step={0.1} onChange={(v) => setObj("grain", { ...g, size: v }, "fx-gns")} />
+          <div className="flex gap-1.5">
+            {([[false, "ขาวดำ", "Mono"], [true, "มีสี", "Color"]] as const).map(([c, th, en]) => (
+              <button key={th} type="button" onClick={() => setObj("grain", c ? { ...g, color: true } : { amount: g.amount, size: g.size })}
+                className={`inline-flex h-7 items-center rounded-md border px-2 text-[12px] ${!!g.color === c ? "border-violet-300 bg-violet-50 text-violet-800" : "border-slate-200 bg-white text-slate-600"}`}>{t(th, en)}</button>
+            ))}
+          </div></>}
+      </>; }
+      case "vignette": { const v = fin.vignette; return <>
+        {onOff("vignette", ["ขอบมืด", "Vignette"])}
+        {v && <>{colorRow(["สี", "Color"], v.color, (color) => setObj("vignette", { ...v, color }))}
+          <RangeInput label={t("ความแรง", "Amount")} unit="%" value={v.amount} defaultValue={FX_DEFAULTS.vignette.amount} min={0} max={100} onChange={(x) => setObj("vignette", { ...v, amount: x }, "fx-vga")} />
+          <RangeInput label={t("ขนาด", "Size")} value={v.size} defaultValue={FX_DEFAULTS.vignette.size} min={0} max={100} onChange={(x) => setObj("vignette", { ...v, size: x }, "fx-vgs")} />
+          <RangeInput label={t("ความนุ่ม", "Softness")} value={v.soft} defaultValue={FX_DEFAULTS.vignette.soft} min={0} max={100} onChange={(x) => setObj("vignette", { ...v, soft: x }, "fx-vgf")} />
+          <p className="text-[11px] text-slate-500">{t("เลือกสีขาว = ขอบสว่าง (ลุคฝัน ๆ)", "Pick white for a bright, dreamy edge")}</p></>}
+      </>; }
       case "overlay": { const o = fin.overlay; return <>
         {onOff("overlay", ["ทับสี", "Color overlay"])}
         {o && <>{colorRow(["สี", "Color"], o.color, (color) => setObj("overlay", { ...o, color }))}
@@ -332,8 +392,10 @@ export function PhotoFxPanel({
 
   const adv = (
     <div className="space-y-2">
+      {ADV_GROUPS.map((gp) => { const items = advItems.filter((x) => x.grp === gp.key && !x.hide); return items.length ? <div key={gp.key} className="space-y-1">
+      <div className="text-[10px] font-medium text-slate-400">{t(gp.th, gp.en)}</div>
       <div className="grid grid-cols-5 gap-1">
-        {advItems.filter((x) => !x.hide).map((x) => (
+        {items.map((x) => (
           <button key={x.key} type="button" onClick={() => setOpen(open === x.key ? null : x.key)} title={t(x.th, x.en)}
             className={`relative flex flex-col items-center gap-0.5 rounded-md border px-0.5 py-1 text-[10px] leading-tight ${open === x.key ? "border-violet-500 bg-violet-50 text-violet-800" : "border-slate-200 bg-white text-slate-600 hover:border-violet-300"}`}>
             <Icon value={x.icon} className="text-base" />
@@ -341,7 +403,7 @@ export function PhotoFxPanel({
             {x.on && <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-violet-600" />}
           </button>
         ))}
-      </div>
+      </div></div> : null; })}
       {open && <div className="space-y-2 rounded-lg border border-violet-200 bg-violet-50/40 p-2">{box(open)}</div>}
       {!open && <p className="text-[11px] text-slate-400">{t("กดไอคอนเพื่อเปิดตัวปรับ · จุดม่วง = ใช้อยู่", "Tap an icon to open its controls · purple dot = in use")}</p>}
     </div>

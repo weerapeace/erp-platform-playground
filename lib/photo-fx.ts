@@ -3,8 +3,10 @@
  *   เก็บเป็น "ค่าตั้ง" บนชิ้นงาน (PhotoLook) ไม่แก้ไฟล์รูป → ย้อน/รีเซ็ต/ดูต้นฉบับได้เสมอ
  *   วาดด้วยสูตรเดียวทั้งบนจอ · หน้าพิมพ์ · แปลงเป็น PNG (CSS filter + SVG filter ในตัว ไม่มีลิงก์ภายนอก)
  *
- * เอฟเฟกต์ (แบบ Photoshop): สี/ความสด (Hue/Sat) · สว่าง/คอนทราสต์ · เส้นโค้ง (Curves 3 จุด) · ทับสี · ทับไล่สี
+ * เอฟเฟกต์ (แบบ Photoshop): สี/ความสด (Hue/Sat) · สว่าง/คอนทราสต์ · เส้นโค้ง (Curves 3 จุด) · อุณหภูมิสี (อุ่น/เย็น + เขียว/ม่วง)
+ *   · ความคม (Unsharp) · ทับสี · ทับไล่สี · ขอบมืด (Vignette) · เกรนฟิล์ม (Noise)
  *   · เส้นขอบ (Stroke) · เงาตกกระทบ · เรืองแสงรอบนอก · เบลอ · โหมดผสม · กลับบน-ล่าง  (ความทึบ/กลับซ้าย-ขวา อยู่ที่ชิ้นงานเอง)
+ *   รอบ 2 (2026-12-14): เพิ่ม temp/tint/sharp/grain/vignette — ค่าเก่าไม่มีช่องพวกนี้ = หน้าตาเดิมทุกอย่าง
  * ชุดสำเร็จรูป (PRESETS) + ความแรง 0-100% · ค่าที่ผู้ใช้ปรับเอง (adj) บวกทับชุด
  * หน่วยระยะ = มม. ของชิ้นงาน → ตอนวาดแปลงเป็น px ด้วย pxPerMm ของที่วาด (จอ = ซูม · พิมพ์ = 96/25.4 · PNG = ความคม)
  * ตัวแผง = components/photo-fx-panel · คู่มือ docs/photo-fx.md · เทสต์ lib/__tests__/photo-fx.test.ts
@@ -25,16 +27,24 @@ export interface FxStroke { color: string; size: number }
 export interface FxShadow { color: string; x: number; y: number; blur: number; amount: number }
 export interface FxGlow { color: string; size: number; amount: number }
 export interface FxCurve { lo: number; mid: number; hi: number }
+/** ความคม: amount 0-100 · radius มม. (เล็ก = เส้นคมละเอียด · ใหญ่ = ชัดทั้งภาพ) */
+export interface FxSharp { amount: number; radius: number }
+/** เกรนฟิล์ม: amount 0-100 · size 0.5-3 (ขนาดเม็ด) · color = เม็ดมีสี (ไม่ใส่ = ขาวดำ) */
+export interface FxGrain { amount: number; size: number; color?: boolean }
+/** ขอบมืด: amount 0-100 · size 0-100 (ใหญ่ = วงกว้าง ขอบมืดน้อยลง) · soft 0-100 · color (ขาว = ขอบสว่าง) */
+export interface FxVignette { amount: number; size: number; soft: number; color: string }
 /** ค่าเอฟเฟกต์ (ไม่มี = ไม่ใช้ · null ใน adj = ปิดของที่ชุดสำเร็จรูปใส่มา) */
 export interface FxFields {
   hue?: number; sat?: number; light?: number; bright?: number; contrast?: number;
-  curve?: FxCurve | null; overlay?: FxOverlay | null; gradient?: FxGradient | null; stroke?: FxStroke | null;
+  /** อุณหภูมิสี -100 (เย็น) … 100 (อุ่น) · tint -100 (เขียว) … 100 (ม่วง) */
+  temp?: number; tint?: number;
+  curve?: FxCurve | null; sharp?: FxSharp | null; grain?: FxGrain | null; vignette?: FxVignette | null; overlay?: FxOverlay | null; gradient?: FxGradient | null; stroke?: FxStroke | null;
   shadow?: FxShadow | null; glow?: FxGlow | null;
   /** มม. */
   blur?: number; blend?: BlendMode; flipY?: boolean;
 }
-export type FxObjKey = "curve" | "overlay" | "gradient" | "stroke" | "shadow" | "glow";
-export type FxNumKey = "hue" | "sat" | "light" | "bright" | "contrast" | "blur";
+export type FxObjKey = "curve" | "sharp" | "grain" | "vignette" | "overlay" | "gradient" | "stroke" | "shadow" | "glow";
+export type FxNumKey = "hue" | "sat" | "light" | "bright" | "contrast" | "temp" | "tint" | "blur";
 
 /** ค่าที่เก็บบนชิ้นงาน */
 export interface PhotoLook {
@@ -48,12 +58,16 @@ export interface PhotoLook {
 
 /** ช่วงค่าที่แผงใช้ (และตัวทำความสะอาด) */
 export const FX_RANGE = {
-  hue: [-180, 180], sat: [-100, 100], light: [-100, 100], bright: [-100, 100], contrast: [-100, 100],
+  hue: [-180, 180], sat: [-100, 100], light: [-100, 100], bright: [-100, 100], contrast: [-100, 100], temp: [-100, 100], tint: [-100, 100],
+  sharpRadius: [0.1, 3], grainSize: [0.5, 3],
   curve: [-100, 100], amount: [0, 100], stroke: [0, 5], offset: [-10, 10], shadowBlur: [0, 10], glow: [0, 10], blur: [0, 5], angle: [0, 360],
 } as const;
 
 export const FX_DEFAULTS = {
   curve: { lo: 0, mid: 0, hi: 0 } as FxCurve,
+  sharp: { amount: 40, radius: 0.5 } as FxSharp,
+  grain: { amount: 25, size: 1 } as FxGrain,
+  vignette: { amount: 40, size: 50, soft: 50, color: "#000000" } as FxVignette,
   overlay: { color: "#f472b6", amount: 40, blend: "color" } as FxOverlay,
   gradient: { from: "#fde68a", to: "#f472b6", angle: 135, amount: 60, blend: "color" } as FxGradient,
   stroke: { color: "#ffffff", size: 1 } as FxStroke,
@@ -78,8 +92,8 @@ export const PRESETS: Record<PresetKey, { th: string; en: string; fx: FxFields }
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const HEX = /^#[0-9a-f]{6}$/i;
-const NUM_KEYS: FxNumKey[] = ["hue", "sat", "light", "bright", "contrast", "blur"];
-const OBJ_KEYS: FxObjKey[] = ["curve", "overlay", "gradient", "stroke", "shadow", "glow"];
+const NUM_KEYS: FxNumKey[] = ["hue", "sat", "light", "bright", "contrast", "temp", "tint", "blur"];
+const OBJ_KEYS: FxObjKey[] = ["curve", "sharp", "grain", "vignette", "overlay", "gradient", "stroke", "shadow", "glow"];
 const numRange = (k: FxNumKey): readonly [number, number] => (k === "blur" ? FX_RANGE.blur : FX_RANGE[k]);
 
 /** ชุดสำเร็จรูปที่ความแรง t (0-1) — ตัวเลขเลื่อนเข้าหาค่ากลาง · สีคงเดิม */
@@ -89,6 +103,9 @@ export function scaleFx(f: FxFields, t: number): FxFields {
   const out: FxFields = {};
   for (const n of NUM_KEYS) if (typeof f[n] === "number") out[n] = r2(f[n]! * k);
   if (f.curve) out.curve = { lo: r2(f.curve.lo * k), mid: r2(f.curve.mid * k), hi: r2(f.curve.hi * k) };
+  if (f.sharp) out.sharp = { ...f.sharp, amount: r2(clamp(f.sharp.amount * k, 0, 100)) };
+  if (f.grain) out.grain = { ...f.grain, amount: r2(clamp(f.grain.amount * k, 0, 100)) };
+  if (f.vignette) out.vignette = { ...f.vignette, amount: r2(clamp(f.vignette.amount * k, 0, 100)) };
   if (f.overlay) out.overlay = { ...f.overlay, amount: r2(clamp(f.overlay.amount * k, 0, 100)) };
   if (f.gradient) out.gradient = { ...f.gradient, amount: r2(clamp(f.gradient.amount * k, 0, 100)) };
   if (f.stroke) out.stroke = { ...f.stroke, size: r2(f.stroke.size * k) };
@@ -130,6 +147,9 @@ export function resolveLook(look: PhotoLook | null | undefined): FxFields {
 export function hasFx(f: FxFields): boolean {
   if (NUM_KEYS.some((n) => !!f[n])) return true;
   if (f.curve && (f.curve.lo || f.curve.mid || f.curve.hi)) return true;
+  if (f.sharp && f.sharp.amount > 0) return true;
+  if (f.grain && f.grain.amount > 0) return true;
+  if (f.vignette && f.vignette.amount > 0) return true;
   if (f.overlay && f.overlay.amount > 0) return true;
   if (f.gradient && f.gradient.amount > 0) return true;
   if (f.stroke && f.stroke.size > 0) return true;
@@ -161,6 +181,33 @@ function gradientDataUrl(g: FxGradient): string {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
+/** ขอบมืด (SVG data URL 4×4 เหมือนไล่สี) — วงรีตามสัดส่วนชิ้น · กลางใส ขอบเป็นสี */
+function vignetteDataUrl(v: FxVignette): string {
+  const r = r2(1 + clamp(v.size, 0, 100) / 100 * 0.9);              // รัศมีที่เป็นสีเต็ม (ครึ่งชิ้น = 1 · มุมชิ้น ≈ 1.41)
+  const inner = r2(clamp(1 - (0.12 + clamp(v.soft, 0, 100) / 100 * 0.78), 0, 0.95));
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4" preserveAspectRatio="none" width="4" height="4"><radialGradient id="v" gradientUnits="userSpaceOnUse" cx="2" cy="2" r="${r}"><stop offset="${inner}" stop-color="${v.color}" stop-opacity="0"/><stop offset="1" stop-color="${v.color}" stop-opacity="${r2(clamp(v.amount, 0, 100) / 100)}"/></radialGradient><rect width="4" height="4" fill="url(#v)"/></svg>`;
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+/** ตัวคูณสี [แดง, เขียว, น้ำเงิน] ของอุณหภูมิ/โทน (ใช้ทั้งตัววาดและหลอดดูดสีจุดขาว) */
+export function tempGains(temp: number, tint: number): [number, number, number] {
+  const t = clamp(temp, -100, 100) / 100, m = clamp(tint, -100, 100) / 100;
+  return [r2(1 + t * 0.18), r2(1 - m * 0.15), r2(1 - t * 0.18)];
+}
+/**
+ * หลอดดูดสี "จุดนี้ควรเป็นสีขาว/เทา" → อุณหภูมิ/โทนที่ทำให้จุดนั้นเป็นกลาง
+ *   hex = สีที่เห็นบนจอตอนนี้ (มีอุณหภูมิเดิม cur ปนอยู่แล้ว → ถอดออกก่อนคำนวณ)
+ */
+export function neutralizeTemp(hex: string, cur: { temp?: number; tint?: number } = {}): { temp: number; tint: number } | null {
+  if (!HEX.test(hex)) return null;
+  const [gr, gg, gb] = tempGains(cur.temp ?? 0, cur.tint ?? 0);
+  const R = parseInt(hex.slice(1, 3), 16) / gr, G = parseInt(hex.slice(3, 5), 16) / gg, B = parseInt(hex.slice(5, 7), 16) / gb;
+  if (R + B <= 0 || G <= 0) return null;
+  const t = clamp((B - R) / (0.18 * (R + B)), -1, 1);
+  const L = R * (1 + t * 0.18);
+  const m = clamp((1 - L / G) / 0.15, -1, 1);
+  return { temp: Math.round(t * 100), tint: Math.round(m * 100) };
+}
+
 export type FxRender = {
   /** CSS filter (ไม่มี = ไม่ใส่) */
   filter?: string;
@@ -189,6 +236,17 @@ export function renderFx(f: FxFields, uid: string, pxPerMm: number): FxRender {
     p.push(`<feComponentTransfer in="${cur}" result="cv"><feFuncR type="table" tableValues="${tv}"/><feFuncG type="table" tableValues="${tv}"/><feFuncB type="table" tableValues="${tv}"/></feComponentTransfer>`);
     cur = "cv";
   }
+  if (f.temp || f.tint) {
+    const [gr, gg, gb] = tempGains(f.temp ?? 0, f.tint ?? 0);
+    p.push(`<feColorMatrix in="${cur}" type="matrix" values="${gr} 0 0 0 0 0 ${gg} 0 0 0 0 0 ${gb} 0 0 0 0 0 1 0" result="tm"/>`);
+    cur = "tm";
+  }
+  if (f.sharp && f.sharp.amount > 0) {
+    // Unsharp mask: ภาพ + (ภาพ − ภาพเบลอ) × แรง · รัศมีเป็น มม. → px ตามขนาดที่วาด (จอ/พิมพ์/PNG คมเท่ากันตามสัดส่วน)
+    const a = r2(f.sharp.amount / 100 * 1.5);
+    p.push(`<feGaussianBlur in="${cur}" stdDeviation="${Math.max(0.3, px(f.sharp.radius))}" result="sb"/><feComposite in="${cur}" in2="sb" operator="arithmetic" k1="0" k2="${r2(1 + a)}" k3="${-a}" k4="0" result="sp"/>`);
+    cur = "sp";
+  }
   if (f.overlay && f.overlay.amount > 0) {
     const o = f.overlay;
     p.push(`<feFlood flood-color="${o.color}" flood-opacity="${r2(o.amount / 100)}" result="ovf"/><feComposite in="ovf" in2="${cur}" operator="in" result="ovm"/><feBlend in="ovm" in2="${cur}" mode="${o.blend}" result="ov"/>`);
@@ -198,6 +256,19 @@ export function renderFx(f: FxFields, uid: string, pxPerMm: number): FxRender {
     const g = f.gradient;
     p.push(`<feImage href="${escAttr(gradientDataUrl(g))}" preserveAspectRatio="none" result="gi"/><feComposite in="gi" in2="${cur}" operator="in" result="gm"/><feComponentTransfer in="gm" result="ga"><feFuncA type="linear" slope="${r2(g.amount / 100)}"/></feComponentTransfer><feBlend in="ga" in2="${cur}" mode="${g.blend}" result="gr"/>`);
     cur = "gr";
+  }
+  if (f.vignette && f.vignette.amount > 0) {
+    p.push(`<feImage href="${escAttr(vignetteDataUrl(f.vignette))}" preserveAspectRatio="none" result="vi"/><feComposite in="vi" in2="${cur}" operator="in" result="vm"/><feBlend in="vm" in2="${cur}" mode="normal" result="vg"/>`);
+    cur = "vg";
+  }
+  if (f.grain && f.grain.amount > 0) {
+    // เม็ดเกรนขนาด size × 0.15 มม. → ความถี่คิดเป็น px ของที่วาด · seed คงที่ = ลายเดิมทุกครั้ง
+    const g = f.grain;
+    const freq = Math.round(clamp(1 / (Math.max(0.5, g.size) * 0.15 * pxPerMm), 0.02, 2) * 1000) / 1000;
+    const A = r2(clamp(g.amount, 0, 100) / 100 * 0.9);
+    const m = g.color ? `1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 0 ${A}` : `1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 ${A}`;
+    p.push(`<feTurbulence type="fractalNoise" baseFrequency="${freq}" numOctaves="2" seed="7" result="gn"/><feColorMatrix in="gn" type="matrix" values="${m}" result="gc"/><feComposite in="gc" in2="${cur}" operator="in" result="gk"/><feBlend in="gk" in2="${cur}" mode="overlay" result="gg"/>`);
+    cur = "gg";
   }
   if (f.stroke && f.stroke.size > 0) {
     p.push(`<feMorphology in="${cur}" operator="dilate" radius="${Math.max(0.3, px(f.stroke.size))}" result="dl"/><feFlood flood-color="${f.stroke.color}" result="sf"/><feComposite in="sf" in2="dl" operator="in" result="st"/><feMerge result="sm"><feMergeNode in="st"/><feMergeNode in="${cur}"/></feMerge>`);
@@ -240,6 +311,9 @@ export function cleanFxFields(raw: unknown): FxFields | undefined {
   const A = FX_RANGE.amount;
   const objOrNull = <T,>(k: FxObjKey, make: (o: Record<string, unknown>) => T) => { if (r[k] === null) (out as Record<string, unknown>)[k] = null; else { const o = obj(r[k]); if (o) (out as Record<string, unknown>)[k] = make(o); } };
   objOrNull("curve", (o) => ({ lo: num(o.lo, -100, 100) ?? 0, mid: num(o.mid, -100, 100) ?? 0, hi: num(o.hi, -100, 100) ?? 0 }));
+  objOrNull("sharp", (o) => ({ amount: num(o.amount, A[0], A[1]) ?? 0, radius: num(o.radius, ...FX_RANGE.sharpRadius) ?? FX_DEFAULTS.sharp.radius }));
+  objOrNull("grain", (o) => ({ amount: num(o.amount, A[0], A[1]) ?? 0, size: num(o.size, ...FX_RANGE.grainSize) ?? 1, ...(o.color === true ? { color: true } : {}) }));
+  objOrNull("vignette", (o) => ({ amount: num(o.amount, A[0], A[1]) ?? 0, size: num(o.size, 0, 100) ?? 50, soft: num(o.soft, 0, 100) ?? 50, color: color(o.color, "#000000") }));
   objOrNull("overlay", (o) => ({ color: color(o.color, FX_DEFAULTS.overlay.color), amount: num(o.amount, A[0], A[1]) ?? 0, blend: blendOf(o.blend) }));
   objOrNull("gradient", (o) => ({ from: color(o.from, FX_DEFAULTS.gradient.from), to: color(o.to, FX_DEFAULTS.gradient.to), angle: num(o.angle, 0, 360) ?? 0, amount: num(o.amount, A[0], A[1]) ?? 0, blend: blendOf(o.blend) }));
   objOrNull("stroke", (o) => ({ color: color(o.color, "#ffffff"), size: num(o.size, ...FX_RANGE.stroke) ?? 0 }));

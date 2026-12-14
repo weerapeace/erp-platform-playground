@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PRESETS, cleanPhotoLook, combineFx, fxUid, hasFx, isEmptyLook, lookForCopy, renderFx, resolveLook, scaleFx } from "@/lib/photo-fx";
+import { PRESETS, cleanPhotoLook, combineFx, fxUid, hasFx, isEmptyLook, lookForCopy, neutralizeTemp, renderFx, resolveLook, scaleFx, tempGains } from "@/lib/photo-fx";
 
 const okSrc = (s: unknown) => (typeof s === "string" && s.startsWith("r2:") ? s : null);
 
@@ -51,6 +51,45 @@ describe("photo-fx", () => {
     expect(cleanPhotoLook({ erase: { orig: "javascript:x", mask: "r2:m" } }, okSrc)).toBeUndefined();
     expect(cleanPhotoLook({ erase: { orig: "r2:a", mask: "r2:m" }, adj: { stroke: null } }, okSrc)).toEqual({ adj: { stroke: null }, erase: { orig: "r2:a", mask: "r2:m" } });
     expect(cleanPhotoLook("nope", okSrc)).toBeUndefined();
+  });
+
+  it("รอบ 2: อุ่น/เย็น · ความคม · ขอบมืด · เกรน วาดเป็น SVG filter ตามลำดับ และหน่วย มม. → px", () => {
+    const r = renderFx({ temp: 50, tint: -20, sharp: { amount: 40, radius: 0.5 }, vignette: { amount: 40, size: 50, soft: 50, color: "#000000" }, grain: { amount: 50, size: 1 } }, "r2", 4);
+    expect(r.filter).toBe("url(#r2)");
+    expect(r.defs).toContain('values="1.09 0 0 0 0 0 1.03 0 0 0 0 0 0.91 0 0 0 0 0 1 0"');
+    expect(r.defs).toContain('stdDeviation="2"');                     // 0.5 มม. × 4 px
+    expect(r.defs).toContain('k2="1.6" k3="-0.6"');
+    expect(r.defs).toContain("radialGradient");
+    expect(r.defs).toContain('baseFrequency="1.667"');                // 1 / (1 × 0.15 × 4)
+    const order = ['result="tm"', 'result="sp"', 'result="vg"', 'result="gg"'].map((k) => r.defs.indexOf(k));
+    expect(order.every((x) => x > 0)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    // ใบพิมพ์/PNG ความละเอียดสูงกว่า = เม็ดเกรนคิดตามขนาดจริง
+    expect(renderFx({ grain: { amount: 50, size: 1 } }, "p", 12).defs).toContain('baseFrequency="0.556"');
+  });
+
+  it("รอบ 2: ค่าเก่าไม่มีช่องใหม่ = วาดเหมือนเดิมเป๊ะ · ทำความสะอาด/ความแรงชุดรองรับช่องใหม่", () => {
+    const r = renderFx({ sat: -30, curve: { lo: 20, mid: 0, hi: 0 }, stroke: { color: "#ffffff", size: 1 } }, "o", 4);
+    expect(r.defs).not.toContain("feTurbulence");
+    expect(r.defs).not.toContain("feColorMatrix");
+    expect(r.filter).toBe("saturate(0.7) url(#o)");
+    expect(cleanPhotoLook({ adj: { temp: 999, sharp: { amount: 50, radius: 99 }, grain: { amount: 20, size: 1, color: "yes" }, vignette: { amount: 30, color: "x" } } }, okSrc))
+      .toEqual({ adj: { temp: 100, sharp: { amount: 50, radius: 3 }, grain: { amount: 20, size: 1 }, vignette: { amount: 30, size: 50, soft: 50, color: "#000000" } } });
+    expect(scaleFx({ temp: 40, grain: { amount: 60, size: 2 } }, 0.5)).toEqual({ temp: 20, grain: { amount: 30, size: 2 } });
+    expect(hasFx({ temp: 0, sharp: { amount: 0, radius: 1 } })).toBe(false);
+  });
+
+  it("หลอดดูดสีจุดขาว: สีอมส้ม → ปรับไปทางเย็น · ถอดอุณหภูมิเดิมออกก่อนคิด", () => {
+    expect(tempGains(0, 0)).toEqual([1, 1, 1]);
+    const n = neutralizeTemp("#ffe0c0")!;
+    expect(n.temp).toBeLessThan(0);
+    const [gr, gg, gb] = tempGains(n.temp, n.tint);
+    const out = [0xff * gr, 0xe0 * gg, 0xc0 * gb];
+    expect(Math.max(...out) - Math.min(...out)).toBeLessThan(12);
+    expect(neutralizeTemp("#808080")).toEqual({ temp: 0, tint: 0 });
+    // จุดเทาอยู่แล้วตอนตั้งอุ่น 50 = ค่าเดิมถูกแล้ว → ได้ ~50 กลับมา
+    expect(Math.abs(neutralizeTemp("#808080", { temp: 50 })!.temp - 50)).toBeLessThanOrEqual(1);
+    expect(neutralizeTemp("nope")).toBeNull();
   });
 
   it("คัดลอก/ชุดของฉัน ไม่พายางลบไปด้วย · id ฟิลเตอร์ไม่ชนกันต่างขนาด", () => {
