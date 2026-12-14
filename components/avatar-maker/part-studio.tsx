@@ -14,7 +14,7 @@ import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { ConfirmDialog } from "@/components/modal";
 import { useToast } from "@/components/toast";
-import {
+import { avatarPickable,
   AVATAR_GENDERED, avatarModePrompt, isLayerCat, avatarMultiPrompt, avatarOptions, normalizeAvatar,
   AVATAR_SWATCHES, AVATAR_ZONE_KEYS, isZoneCat, type AvatarCategory, type AvatarConfig, type AvatarExtraPart, type AvatarGender,
 } from "@/lib/avatar-parts";
@@ -42,7 +42,7 @@ const tryVaryOf = (cat: AvatarCategory): AvatarCategory => (cat === "hair" ? "ha
 function TryOnStrip({ cat, g, extra, over, picked, onPick }: { cat: AvatarCategory; g: AvatarGender; extra: AvatarExtraPart[]; over: Partial<AvatarConfig>; picked: string | null; onPick: (id: string | null) => void }) {
   const t = useT();
   const vary = tryVaryOf(cat);
-  const opts = avatarOptions(vary, g, extra.filter((e) => e.id !== PREVIEW_ID));
+  const opts = avatarOptions(vary, g, extra.filter((e) => e.id !== PREVIEW_ID)).filter((o) => avatarPickable(o));
   return (
     <div>
       <div className="mb-1.5 flex items-center justify-between gap-2 text-xs font-medium text-slate-600">

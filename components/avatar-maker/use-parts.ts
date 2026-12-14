@@ -6,9 +6,9 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { apiFetch } from "@/lib/api";
-import { rowToExtra, type AvatarExtraPart, type AvatarPartRow } from "@/lib/avatar-parts";
+import { cleanHiddenBuiltins, rowToExtra, setAvatarHiddenBuiltins, type AvatarExtraPart, type AvatarPartRow } from "@/lib/avatar-parts";
 
-type Res = { rows: AvatarPartRow[]; canManage: boolean };
+type Res = { rows: AvatarPartRow[]; canManage: boolean; hidden: string[] };
 const cache = new Map<string, Promise<Res>>();
 function fetchParts(scope: "use" | "manage"): Promise<Res> {
   let p = cache.get(scope);
@@ -16,7 +16,9 @@ function fetchParts(scope: "use" | "manage"): Promise<Res> {
     p = apiFetch(`/api/avatar-parts${scope === "manage" ? "?scope=manage" : ""}`).then(async (r) => {
       const j = await r.json().catch(() => ({}));
       if (!r.ok || j.error) throw new Error(j.error || "load failed");
-      return { rows: (j.data ?? []) as AvatarPartRow[], canManage: !!j.can_manage };
+      // ชิ้นตั้งต้นที่ซ่อน → ทุกตัวเลือกในหน้า (avatarOptions ติด hid) · คนที่ใส่อยู่ยังวาดได้
+      const hidden = cleanHiddenBuiltins(j.hidden_builtin); setAvatarHiddenBuiltins(hidden);
+      return { rows: (j.data ?? []) as AvatarPartRow[], canManage: !!j.can_manage, hidden };
     });
     p.catch(() => cache.delete(scope));
     cache.set(scope, p);
@@ -28,7 +30,7 @@ const listeners = new Set<() => void>();
 export function clearAvatarPartsCache() { cache.clear(); listeners.forEach((f) => f()); }
 
 export function useAvatarParts(scope: "use" | "manage" = "use") {
-  const [state, setState] = useState<{ rows: AvatarPartRow[]; canManage: boolean; loading: boolean; error: string | null }>({ rows: [], canManage: false, loading: true, error: null });
+  const [state, setState] = useState<{ rows: AvatarPartRow[]; canManage: boolean; hidden: string[]; loading: boolean; error: string | null }>({ rows: [], canManage: false, hidden: [], loading: true, error: null });
   const load = useCallback((fresh = false) => {
     if (fresh) { clearAvatarPartsCache(); return; }   // clear แจ้งทุกจุด (รวมจุดนี้) ให้โหลดใหม่
     setState((s) => ({ ...s, loading: true }));

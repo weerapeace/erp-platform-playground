@@ -10,7 +10,7 @@ import { supabaseFromRequest } from "@/lib/supabase-auth-server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { r2PutObject } from "@/lib/r2";
 import { auditDiff, writeAuditFor } from "@/lib/audit";
-import { AVATAR_GENDERED, isLayerCat, normalizePartLayer, partGenderOf, type AvatarCategory } from "@/lib/avatar-parts";
+import { AVATAR_GENDERED, cleanHiddenBuiltins, isLayerCat, normalizePartLayer, partGenderOf, type AvatarCategory } from "@/lib/avatar-parts";
 
 /** ลำดับชั้นจากฟอร์ม (JSON · ว่าง = ตามหมวด) */
 const layerOf = (v: unknown) => { if (typeof v !== "string" || !v) return undefined; try { return normalizePartLayer(JSON.parse(v)); } catch { return normalizePartLayer(v); } };
@@ -29,6 +29,13 @@ async function who(request: NextRequest) {
   const { data: prof } = await admin.from("user_profiles").select("display_name").eq("id", user.id).maybeSingle();
   const name = (prof as { display_name?: string | null } | null)?.display_name || user.email || "";
   return { id: user.id, name, manage: can === true, admin };
+}
+/** ชิ้นตั้งต้นที่แอดมินซ่อน — china_app_settings sval = ["หมวด:id", …] · อ่านไม่ได้ = ไม่ซ่อนอะไร */
+const HIDDEN_KEY = "avatar.hidden_builtin";
+type Admin = ReturnType<typeof supabaseAdmin>;
+async function readHidden(admin: Admin): Promise<string[]> {
+  const { data } = await admin.from("china_app_settings").select("sval").eq("skey", HIDDEN_KEY).maybeSingle();
+  return cleanHiddenBuiltins((data as { sval?: unknown } | null)?.sval);
 }
 const err = (msg: string, status = 400) => NextResponse.json({ data: null, error: msg }, { status });
 const str = (v: unknown, max = 120) => (typeof v === "string" ? v.trim().slice(0, max) : "");
@@ -49,11 +56,21 @@ export async function GET(request: NextRequest) {
   if (!me) return err("กรุณาเข้าสู่ระบบ", 401);
   const manage = request.nextUrl.searchParams.get("scope") === "manage";
   if (manage && !me.manage) return err("ไม่มีสิทธิ์จัดการคลังชิ้นส่วน (avatar.parts.manage)", 403);
+  // จำนวนคนที่ใส่ชิ้นนี้อยู่ (แอดมิน · ?usage=หมวด:id)
+  const usage = request.nextUrl.searchParams.get("usage");
+  if (usage) {
+    if (!me.manage) return err("ไม่มีสิทธิ์", 403);
+    const [cat, pid] = usage.split(":");
+    if (!CATS.includes(cat as AvatarCategory) || !pid || !/^[\w-]{1,40}$/.test(pid)) return err("ข้อมูลไม่ถูกต้อง");
+    const { count, error } = await me.admin.from("user_profiles").select("id", { count: "exact", head: true }).eq(`avatar_config->>${cat}`, pid);
+    if (error) return err("นับไม่สำเร็จ", 500);
+    return NextResponse.json({ data: { count: count ?? 0 }, error: null });
+  }
   let q = me.admin.from("avatar_parts").select(AVATAR_PART_COLS).order("sort_order").order("created_at");
   if (!manage) q = q.or(`status.eq.approved,submitted_by.eq.${me.id}`).neq("status", "trash");
-  const { data, error } = await q;
+  const [{ data, error }, hidden] = await Promise.all([q, readHidden(me.admin).catch(() => [] as string[])]);
   if (error) return err("โหลดคลังชิ้นส่วนไม่สำเร็จ", 500);
-  return NextResponse.json({ data: data ?? [], can_manage: me.manage, error: null });
+  return NextResponse.json({ data: data ?? [], can_manage: me.manage, hidden_builtin: hidden, error: null });
 }
 
 export async function POST(request: NextRequest) {
@@ -104,6 +121,19 @@ export async function PATCH(request: NextRequest) {
     for (let i = 0; i < ids.length; i++) await me.admin.from("avatar_parts").update({ sort_order: i + 1, updated_at: new Date().toISOString() }).eq("id", ids[i]);
     await writeAuditFor(request, me.admin, { action: "update", entityType: "avatar_parts", entityId: ids[0] ?? null, metadata: { what: "reorder", ids } });
     return NextResponse.json({ data: { ok: true }, error: null });
+  }
+
+  // ซ่อน / แสดง ชิ้นตั้งต้น (ไม่มีลบ) · คนที่ใส่อยู่ยังวาดได้
+  if (action === "builtin_hide") {
+    if (!me.manage) return err("ไม่มีสิทธิ์จัดการคลังชิ้นส่วน", 403);
+    const key = str(body.key, 60), hide = body.hidden === true || body.hidden === "1";
+    if (!cleanHiddenBuiltins([key]).length) return err("ข้อมูลไม่ถูกต้อง");
+    const before = await readHidden(me.admin);
+    const next = hide ? [...new Set([...before, key])] : before.filter((k) => k !== key);
+    const { error } = await me.admin.from("china_app_settings").upsert({ skey: HIDDEN_KEY, sval: next, updated_at: new Date().toISOString() }, { onConflict: "skey" });
+    if (error) return err("บันทึกไม่สำเร็จ", 500);
+    await writeAuditFor(request, me.admin, { action: "update", entityType: "avatar_parts", entityId: null, metadata: { what: hide ? "hide_builtin" : "show_builtin", key } });
+    return NextResponse.json({ data: { hidden: next }, error: null });
   }
 
   const id = str(body.id, 60);

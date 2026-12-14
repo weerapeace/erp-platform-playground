@@ -11,7 +11,7 @@ import { useEffect, useRef, useState } from "react";
 import { useT } from "@/components/i18n";
 import { ScrollTabs } from "@/components/scroll-tabs";
 import { Icon } from "@/components/icon";
-import {
+import { avatarPickable,
   AVATAR_DEFAULT, AVATAR_HAT_COLOR, AVATAR_SWATCHES, AVATAR_ZONE_KEYS, applyDeptLook, applyZoneDefaults, avatarBrowColor, avatarOptions, avatarOptionSrc, isZoneCat, normalizeAvatar,
   randomAvatar, setAvatarField, type AvatarCategory, type AvatarConfig, type AvatarDeptLook, type AvatarExtraPart,
 } from "@/lib/avatar-parts";
@@ -168,7 +168,7 @@ export function AvatarMaker({ value, onChange, initial, extra = [], deptLook = n
 
   const isPart = cat !== "skin" && cat !== "bg";
   // ชิ้นเฉพาะช่วงเทศกาล (so) ไม่โชว์ให้เลือกเอง — ยกเว้นชิ้นที่ใส่อยู่
-  const opts = isPart ? avatarOptions(cat as AvatarCategory, c.g, extra).filter((o) => !o.so || o.id === c[cat as AvatarCategory]) : [];
+  const opts = isPart ? avatarOptions(cat as AvatarCategory, c.g, extra).filter((o) => avatarPickable(o, c[cat as AvatarCategory])) : [];
   const mode = (k: AvatarCategory) => (k === "hair" ? "hair" : k === "brows" ? "flat" : k === "mouth" || k === "facc" ? "none" : "cloth");
   const colorOf = (k: AvatarCategory, id: string) =>
     k === "hair" ? c.hc : k === "eyes" ? c.ec : k === "brows" ? avatarBrowColor(c) : k === "outfit" ? c.oc

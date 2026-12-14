@@ -20,7 +20,7 @@ export function AvatarPartsLibrary({ view = "create" }: { view?: "create" | "lib
   return (
     <div>
       <div hidden={view !== "create"}><PartStudio extra={use.extra} cat={cat} onCat={setCat} onDone={reloadAll} /></div>
-      <div hidden={view !== "library"}><PartsGallery cat={cat} onCat={setCat} rows={mg.rows} extra={use.extra} canManage={use.canManage} loading={mg.loading} error={mg.error} reloadAll={reloadAll} reloadUse={use.reload} /></div>
+      <div hidden={view !== "library"}><PartsGallery cat={cat} onCat={setCat} hidden={use.hidden} rows={mg.rows} extra={use.extra} canManage={use.canManage} loading={mg.loading} error={mg.error} reloadAll={reloadAll} reloadUse={use.reload} /></div>
     </div>
   );
 }

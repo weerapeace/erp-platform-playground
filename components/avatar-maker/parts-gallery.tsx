@@ -14,19 +14,36 @@ import { ERPModal, ConfirmDialog } from "@/components/modal";
 import { useToast } from "@/components/toast";
 import { DragHandle, useDragReorder } from "@/components/sortable-list";
 import { avatarSrc } from "@/lib/r2-image";
-import { rowToExtra, type AvatarCategory, type AvatarExtraPart, type AvatarPartRow } from "@/lib/avatar-parts";
+import { rowToExtra, type AvatarCategory, type AvatarGender, type AvatarExtraPart, type AvatarPartRow } from "@/lib/avatar-parts";
 import { AvatarPartThumb } from "./index";
 import { PartEditModal } from "./part-edit-modal";
+import { BuiltinDetail, builtinCards, type BuiltinCard } from "./builtin-detail";
 import { CATS, callParts, cfgWith, useCatLabel, type PartTab } from "./parts-common";
 import { useAvatarSeason } from "./use-season";
 
-export function PartsGallery({ cat, rows, extra, canManage, loading, error, reloadAll, reloadUse, onCat }: {
-  cat: AvatarCategory; /** มี = แสดงปุ่มทุกหมวดให้เลือกเอง (แท็บคลังชิ้นส่วน) */ onCat?: (c: AvatarCategory) => void; rows: AvatarPartRow[]; extra: AvatarExtraPart[]; canManage: boolean;
+const VIEW_KEY = "avatar-parts-library-view";
+type View = { tab: PartTab; all: boolean; gf: AvatarGender | null };
+function readView(): Partial<View> | null {
+  if (typeof window === "undefined") return null;
+  try { const v = JSON.parse(localStorage.getItem(VIEW_KEY) || "null"); if (!v || typeof v !== "object") return null;
+    return { tab: ["approved", "pending", "rejected", "trash"].includes(v.tab) ? v.tab : undefined, all: typeof v.all === "boolean" ? v.all : undefined, gf: v.gf === "f" || v.gf === "m" ? v.gf : null }; } catch { return null; }
+}
+function writeView(v: View) { try { localStorage.setItem(VIEW_KEY, JSON.stringify(v)); } catch { /* เครื่องไม่ให้เก็บ = ไม่จำ */ } }
+
+export function PartsGallery({ cat, rows, extra, canManage, loading, error, reloadAll, reloadUse, onCat, hidden = [] }: {
+  cat: AvatarCategory; /** มี = แสดงปุ่มทุกหมวดให้เลือกเอง (แท็บคลังชิ้นส่วน) */ onCat?: (c: AvatarCategory) => void;
+  /** ชิ้นตั้งต้นที่ซ่อน (หมวด:id) */ hidden?: string[]; rows: AvatarPartRow[]; extra: AvatarExtraPart[]; canManage: boolean;
   loading: boolean; error: string | null; reloadAll: () => void; reloadUse: () => void;
 }) {
   const t = useT(); const toast = useToast(); const catLabel = useCatLabel();
-  const [tabPick, setTabPick] = useState<PartTab | null>(null);
-  const [all, setAll] = useState(false);
+  // แท็บคลังชิ้นส่วน: ค่าเริ่ม = ทุกหมวด + ใช้งานอยู่ · จำตัวเลือกล่าสุดไว้ในเครื่อง
+  const lib = !!onCat;
+  const [saved] = useState(() => (lib ? readView() : null));
+  const [tabPick, setTabPick] = useState<PartTab | null>(saved?.tab ?? (lib ? "approved" : null));
+  const [all, setAll] = useState(saved?.all ?? lib);
+  const [gf, setGf] = useState<AvatarGender | null>(saved?.gf ?? null);
+  useEffect(() => { if (lib) writeView({ tab: tabPick ?? "approved", all, gf }); }, [lib, tabPick, all, gf]);
+  const [builtin, setBuiltin] = useState<BuiltinCard | null>(null);
   const [editing, setEditing] = useState<AvatarPartRow | null>(null);
   const [rejecting, setRejecting] = useState<AvatarPartRow | null>(null);
   const [reason, setReason] = useState("");
@@ -37,15 +54,17 @@ export function PartsGallery({ cat, rows, extra, canManage, loading, error, relo
   const tags = allTags.filter((g) => g.status === "active");
   const tagName = (id: string) => { const g = tags.find((x) => x.id === id); return g ? t(g.name_th, g.name_en || g.name_th) : null; };
   // เปลี่ยนหมวดด้านบน = แกลเลอรีตามไปหมวดนั้น
-  useEffect(() => { setAll(false); setOrder(null); }, [cat]);
+  useEffect(() => { if (!lib) setAll(false); setOrder(null); }, [cat, lib]);
 
   const counts: Record<PartTab, number> = { pending: 0, approved: 0, rejected: 0, trash: 0 };
   for (const r of rows) counts[r.status]++;
   const tab: PartTab = tabPick ?? (canManage && counts.pending ? "pending" : "approved");
-  const inCat = (r: AvatarPartRow) => all || r.category === cat;
+  const inCat = (r: AvatarPartRow) => (all || r.category === cat) && (!gf || !r.gender || r.gender === gf);
+  // ชิ้นตั้งต้นในโค้ด: แท็บใช้งานอยู่ ก่อนชิ้นที่อัปโหลด · ไม่ใช่แอดมิน = ไม่เห็นชิ้นที่ซ่อน
+  const builtins = tab === "approved" && !tagF ? builtinCards(all ? CATS : [cat], gf, hidden).filter((b) => canManage || !b.hidden) : [];
   let list = rows.filter((r) => r.status === tab && inCat(r) && (!tagF || (Array.isArray(r.meta?.tags) && r.meta.tags.includes(tagF))));
   if (order && tab === "approved") list = [...list].sort((x, y) => order.indexOf(x.id) - order.indexOf(y.id));
-  const canReorder = canManage && tab === "approved" && !all && !tagF && list.length > 1;
+  const canReorder = canManage && tab === "approved" && !all && !tagF && !gf && list.length > 1;
   const otherCats = all ? 0 : rows.filter((r) => r.status === tab && r.category !== cat).length;
 
   const done = () => { reloadAll(); setOrder(null); };
@@ -82,6 +101,10 @@ export function PartsGallery({ cat, rows, extra, canManage, loading, error, relo
       </div>
       <ScrollTabs ariaLabel={t("สถานะชิ้นส่วน", "Part status")} activeKey={tab} onChange={(k) => { setTabPick(k as PartTab); setOrder(null); }}
         items={tabs.map((x) => ({ key: x.key, label: x.label, count: x.key === "pending" && counts.pending ? counts.pending : null }))} />
+      <div className="flex flex-wrap items-center gap-1">
+        <span className="mr-1 text-[11px] text-slate-500">{t("เพศ:", "Gender:")}</span>
+        {([[null, t("ทุกเพศ", "All")], ["f", t("ผู้หญิง", "Female")], ["m", t("ผู้ชาย", "Male")]] as const).map(([k, l]) => <button key={k ?? "all"} type="button" className={fChip(gf === k)} onClick={() => { setGf(k); setOrder(null); }}>{l}</button>)}
+      </div>
       {tags.length > 0 && (
         <div className="flex flex-wrap items-center gap-1">
           <span className="mr-1 text-[11px] text-slate-500">{t("แท็ก:", "Tag:")}</span>
@@ -93,13 +116,24 @@ export function PartsGallery({ cat, rows, extra, canManage, loading, error, relo
       {canManage && tab === "approved" && list.length > 1 && <p className="text-[11px] text-slate-500">{all ? t("เลือกหมวดเดียวก่อน แล้วลากเรียงลำดับได้", "Pick one category to drag and reorder.") : t("ลากที่หูจับมุมการ์ดเพื่อเรียงลำดับ", "Drag the handle on a card to reorder.")}</p>}
       {loading && !rows.length ? <div className="py-8 text-center text-sm text-slate-400">{t("กำลังโหลด…", "Loading…")}</div>
         : error ? <div className="py-8 text-center text-sm text-red-600">{t("โหลดคลังชิ้นส่วนไม่สำเร็จ", "Couldn't load the parts library")} <button type="button" className="underline" onClick={reloadAll}>{t("ลองใหม่", "Retry")}</button></div>
-        : !list.length ? (
+        : !list.length && !builtins.length ? (
           <div className="py-8 text-center text-sm text-slate-400">
             {tab === "pending" ? t("ยังไม่มีชิ้นที่รออนุมัติในหมวดนี้", "Nothing waiting in this category") : t("ไม่มีรายการ", "Nothing here")}
             {otherCats > 0 && <div className="mt-2"><button type="button" className="text-xs text-blue-600 underline" onClick={() => setAll(true)}>{t(`มีในหมวดอื่น ${otherCats} ชิ้น · ดูทุกหมวด`, `${otherCats} in other categories. See all`)}</button></div>}
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+            {builtins.map((b) => (
+              <div key={`b-${b.cat}-${b.id}`} className={`group relative flex flex-col items-center rounded-2xl border border-amber-200 bg-amber-50/30 p-2.5 transition-shadow hover:shadow-md ${b.hidden ? "opacity-50" : ""}`}>
+                <span className="absolute left-1.5 top-1.5 z-10 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">{t("ตั้งต้น", "Built-in")}</span>
+                {b.hidden && <span className="absolute right-1.5 top-1.5 z-10 rounded-full bg-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">{t("ซ่อนอยู่", "Hidden")}</span>}
+                <button type="button" onClick={() => setBuiltin(b)} title={t("ดูรายละเอียด", "View details")} className="flex w-full flex-col items-center gap-1.5 rounded-xl pt-1 text-center">
+                  <AvatarPartThumb config={cfgWith(b.cat, b.g ?? "f", b.id, extra)} cat={b.cat} extra={extra} size={104} className="transition-transform group-hover:scale-[1.03]" />
+                  <span className="line-clamp-1 w-full text-sm font-medium text-slate-800">{t(b.th, b.en || b.th)}</span>
+                  <span className="line-clamp-1 w-full text-[11px] text-slate-500">{all ? `${catLabel(b.cat)} · ` : ""}{b.g === "f" ? t("ผู้หญิง", "Female") : b.g === "m" ? t("ผู้ชาย", "Male") : t("ทั้งสองเพศ", "Both")}</span>
+                </button>
+              </div>
+            ))}
             {list.map((r, i) => {
               const ex = rowToExtra(r); const g = r.gender ?? "f"; const ext = [...extra, ex];
               const editable = r.status !== "trash" && (canManage || r.status !== "approved");
@@ -145,6 +179,7 @@ export function PartsGallery({ cat, rows, extra, canManage, loading, error, relo
       <p className="text-[11px] text-slate-400">{t("อนุมัติแล้ว = ทุกคนเห็นในตัวแต่งตัวละครทันที · ลบ = ย้ายไปถังขยะ กู้คืนได้ · ทุกการกดลงประวัติ", "Approved parts show up for everyone right away. Deleting moves a part to trash, where it can be restored. Every action is logged.")}</p>
 
       {editing && <PartEditModal row={editing} onClose={() => setEditing(null)} onSaved={done} />}
+      <BuiltinDetail card={builtin} canManage={canManage} onClose={() => setBuiltin(null)} onChanged={reloadAll} onDuplicated={(row) => { done(); setTabPick("pending"); setEditing(row); }} />
       <ERPModal open={!!rejecting} onClose={() => setRejecting(null)} title={t("ไม่ผ่าน — บอกเหตุผล", "Reject: add a reason")} size="sm"
         footer={<div className="flex justify-end gap-2"><button type="button" onClick={() => setRejecting(null)} className="h-9 rounded-lg border border-slate-300 px-4 text-sm">{t("ยกเลิก", "Cancel")}</button>
           <button type="button" onClick={() => { const r = rejecting!; setRejecting(null); void act(r, "reject", { reason }); }} className="h-9 rounded-lg bg-red-600 px-4 text-sm font-semibold text-white">{t("ตีกลับ", "Reject")}</button></div>}>

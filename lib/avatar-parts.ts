@@ -23,7 +23,7 @@ export type AvatarConfig = {
   skin: string; bg: string;
 };
 export type AvatarCategory = "hair" | "eyes" | "brows" | "mouth" | "hat" | "facc" | "outfit" | "held";
-export type AvatarOption = { id: string; th: string; en: string; /** ชิ้นจากคลัง (อนุมัติแล้ว) */ src?: string; clipHair?: boolean; /** ชิ้นเฉพาะช่วงเทศกาล (ตัวแต่งไม่โชว์ให้เลือกเอง) */ so?: boolean };
+export type AvatarOption = { id: string; th: string; en: string; /** ชิ้นจากคลัง (อนุมัติแล้ว) */ src?: string; clipHair?: boolean; /** ชิ้นเฉพาะช่วงเทศกาล (ตัวแต่งไม่โชว์ให้เลือกเอง) */ so?: boolean; /** ชิ้นตั้งต้นที่แอดมินซ่อน (ตัวแต่งไม่โชว์ · คนที่ใส่อยู่ยังวาดได้) */ hid?: boolean };
 /** ชิ้นส่วนจากคลัง (ตาราง avatar_parts ที่อนุมัติแล้ว) — id ขึ้นต้น "u-" · g null = ใช้ได้ทั้งสองเพศ */
 export type AvatarExtraPart = { id: string; cat: AvatarCategory; g: AvatarGender | null; th: string; en: string; src: string; clipHair?: boolean;
   /** แผนที่โซนสี (PNG · lib/avatar-zones) — ไม่มี = ระบายสีอัตโนมัติแบบเดิม */ zones?: string;
@@ -111,9 +111,26 @@ export function partFitsGender(e: { g?: AvatarGender | null }, g: AvatarGender):
 export function partGenderOf(v: unknown): AvatarGender | null { return v === "f" || v === "m" ? v : null; }
 
 /** ตัวเลือกทั้งหมดของหมวด = ของเดิมในโค้ด + ชิ้นจากคลังที่ตรงเพศ */
+// ── ชิ้นตั้งต้นที่ซ่อน (china_app_settings avatar.hidden_builtin · โหลดมากับ /api/avatar-parts) ──
+/** คีย์ของชิ้นตั้งต้น = หมวด:id (id ซ้ำข้ามหมวดได้) */
+export const builtinKey = (cat: AvatarCategory, id: string) => `${cat}:${id}`;
+let HIDDEN_BUILTIN = new Set<string>();
+/** ตั้งรายการชิ้นตั้งต้นที่ซ่อน (ทั้งหน้า) */
+export function setAvatarHiddenBuiltins(keys: readonly string[]) { HIDDEN_BUILTIN = new Set(keys); }
+export const isBuiltinHidden = (cat: AvatarCategory, id: string) => HIDDEN_BUILTIN.has(builtinKey(cat, id));
+/** ค่าที่อ่านจากตั้งค่า → รายการคีย์ที่ถูกต้อง */
+export function cleanHiddenBuiltins(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  return [...new Set(v.filter((x): x is string => typeof x === "string" && /^(hair|eyes|brows|mouth|hat|facc|outfit|held):[\w-]{1,40}$/.test(x)))].slice(0, 500);
+}
+/** โชว์ในตัวเลือกได้ไหม · ชิ้นที่ใส่อยู่โชว์เสมอ (ไม่ทำให้ตัวละครที่บันทึกไว้พัง) */
+export const avatarPickable = (o: AvatarOption, current?: string) => (!o.so && !o.hid) || o.id === current;
+/** ชิ้นตั้งต้นในโค้ดของหมวด (ไม่รวมช่องว่าง "ไม่ใส่") */
+export function avatarBuiltins(cat: AvatarCategory, g: AvatarGender): AvatarOption[] { return avatarOptions(cat, g).filter((o) => o.id && !o.src); }
 export function avatarOptions(cat: AvatarCategory, g: AvatarGender, extra: AvatarExtraPart[] = []): AvatarOption[] {
-  const builtIn = cat === "hair" ? AVATAR_HAIR[g] : cat === "outfit" ? AVATAR_OUTFIT[g] : cat === "eyes" ? AVATAR_EYES
+  const builtIn0 = cat === "hair" ? AVATAR_HAIR[g] : cat === "outfit" ? AVATAR_OUTFIT[g] : cat === "eyes" ? AVATAR_EYES
     : cat === "brows" ? AVATAR_BROWS : cat === "mouth" ? AVATAR_MOUTH : cat === "hat" ? AVATAR_HATS : cat === "held" ? AVATAR_HELD : AVATAR_FACC;
+  const builtIn: AvatarOption[] = HIDDEN_BUILTIN.size ? builtIn0.map((o) => (o.id && HIDDEN_BUILTIN.has(builtinKey(cat, o.id)) ? { ...o, hid: true } : o)) : [...builtIn0];
   const mine = extra.filter((e) => e.cat === cat && partFitsGender(e, g)).map((e) => ({ id: e.id, th: e.th, en: e.en, src: e.src, clipHair: e.clipHair, ...(e.so ? { so: true } : {}) }));
   return mine.length ? [...builtIn, ...mine] : builtIn;
 }
@@ -181,7 +198,9 @@ export function setAvatarField(c: AvatarConfig, key: keyof AvatarConfig, value: 
 }
 
 export function randomAvatar(rand: () => number = Math.random, extra: AvatarExtraPart[] = []): AvatarConfig {
-  const pk = <T,>(a: readonly T[]) => a[Math.floor(rand() * a.length)];
+  const pk0 = <T,>(a: readonly T[]) => a[Math.floor(rand() * a.length)];
+  // สุ่มไม่หยิบชิ้นที่ซ่อน / ชิ้นเฉพาะเทศกาล (ถ้าซ่อนหมดทั้งหมวด ใช้ทั้งหมวด)
+  const pk = <T,>(a: readonly T[]) => { const ok = a.filter((o) => !(o && typeof o === "object" && ((o as unknown as AvatarOption).hid || (o as unknown as AvatarOption).so))); return pk0(ok.length ? ok : a); };
   const g: AvatarGender = rand() < 0.5 ? "f" : "m";
   return normalizeAvatar({
     g, hair: pk(avatarOptions("hair", g, extra)).id, hc: pk(AVATAR_SWATCHES.hc), eyes: pk(avatarOptions("eyes", g, extra)).id, ec: pk(AVATAR_SWATCHES.ec),
