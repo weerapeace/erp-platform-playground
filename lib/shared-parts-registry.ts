@@ -2299,6 +2299,14 @@ export const SHARED_PARTS: SharedPart[] = [
     doc: "zoom-box.md",
   },
   {
+    key: "work-stage", label: "พื้นที่งาน (ล็อกอยู่กับที่ · ซูม · เลื่อน · แผนที่ย่อ)", code: "WorkStage · useWorkStage · useFillHeight", category: "layout",
+    source: { path: "components/work-stage", names: ["WorkStage", "useWorkStage", "useFillHeight"] },
+    what: "กล่องงานของหน้าแต่งงานบนภาพ (เจ้าของขอ 2026-12-14 แบบ A + ข้อ 1-5): ทั้งชุดสูงพอดีจอ (useFillHeight หักแถบบันทึกที่ติดล่างจอให้เอง) แผงขวาเลื่อนในตัวเอง งานไม่เลื่อนตาม · Ctrl+ลูกกลิ้ง = ซูมตรงจุดที่ชี้ · ปุ่ม − % + พอดีจอ ขนาดจริง · Space ค้าง/ปุ่มกลางเมาส์/ปุ่มมือ/ลากพื้นหลัง = เลื่อน · ลูกกลิ้งเฉย ๆ ตอนงานล้นจอ = เลื่อนภาพ · มือถือ 2 นิ้วถ่างซูม · Ctrl+0 / Ctrl+1 / Ctrl+ +/− · แผนที่ย่อมุมขวาล่างตอนซูมเกินจอ (กด/ลากไปส่วนอื่น) · จำระดับซูมต่อคน",
+    when: "หน้าที่มีงานชิ้นใหญ่ให้แก้ + แผงเครื่องมือข้าง (ตอนนี้: ตัวออกแบบการ์ด — แม่แบบการ์ด · การ์ดของออเดอร์ · Creative Studio) · หน้าแต่งงานอื่นจะทยอยย้ายมา (บล็อกพิมพ์ · ไฟล์ปัก · วางแบบบนผ้า · ผังองค์กร ที่ยังใช้ useCanvasZoom) · คู่กับ SplitHandle ให้ลากปรับกว้างแผงขวา",
+    notWhen: "ดูรูปซูมเฉย ๆ ไม่มีเครื่องมือ → ZoomBox · กระดานวาดอิสระ → CanvasSketch · ดูรูปเต็มจอเลื่อนรูปถัดไป → ImageLightbox · กล่องเครื่องมือลอย/ปุ่มลัดกระดาน → board-kit (ใช้ร่วมกันได้)",
+    doc: "work-stage.md",
+  },
+  {
     key: "video-thumb", label: "ภาพย่อวิดีโอ", code: "VideoThumb", category: "file",
     source: { path: "components/video-thumb" },
     what: "ภาพย่อของวิดีโอในคลังและช่องวิดีโอ",

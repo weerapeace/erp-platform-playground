@@ -8,7 +8,7 @@
  * ตั้งค่าตัวอักษรใช้ TextStyleControl กลาง · เลือกสีใช้ ColorInput กลาง · รูปจากคลังใช้ AssetPicker กลาง
  * คู่มือ docs/order-gift-cards.md · ทะเบียน key card-designer
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as RPointerEvent, type ReactNode } from "react";
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 import { Icon } from "@/components/icon";
 import { Popover } from "@/components/popover";
 import { ColorInput } from "@/components/color-picker";
@@ -17,6 +17,8 @@ import { AssetPicker } from "@/components/asset-picker";
 import { useFileUploadAccess } from "@/components/upload-permission";
 import { useFileDrop } from "@/components/file-drop";
 import { useToast } from "@/components/toast";
+import { WorkStage, useFillHeight, useWorkStage } from "@/components/work-stage";
+import { SplitHandle, useSplitWidth } from "@/components/split-handle";
 import { useT } from "@/components/i18n";
 import { apiFetch } from "@/lib/api";
 import { r2ImageUrl } from "@/lib/r2-image";
@@ -41,7 +43,7 @@ import { lookForCopy, type PhotoLook } from "@/lib/photo-fx";
 import { RecentCardImages } from "./recent-images";
 import { LayersPanel, useLayerActions, type LayerInfo, type LayerPatch } from "@/components/layers-panel";
 import { groupKey, newLayerGroupId, type StepDir } from "@/lib/layer-tree";
-import { CardElView as ElView, CardPreview, InlineTextEditor, SafeAreaMarks, ScreenMarks, cardFontOptions, useCardFonts, useWidth, type UploadedFont } from "./preview";
+import { CardElView as ElView, CardPreview, InlineTextEditor, SafeAreaMarks, ScreenMarks, cardFontOptions, useCardFonts, type UploadedFont } from "./preview";
 export { CardPreview, CardQuickEdit, InlineTextEditor, cardFontOptions, useCardFonts, type UploadedFont } from "./preview";
 const r2Url = (k: string) => r2ImageUrl(k);
 /** รูปย่อในแผงชั้น — ขอรูปเล็ก (กว้าง 96px) ไม่โหลดรูปเต็ม */
@@ -263,8 +265,13 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
   };
 
   // ── ขนาดบนจอ ──
-  const [wrapRef, wrapW] = useWidth<HTMLDivElement>();
-  const k = Math.max(0.5, Math.min((wrapW - 24) / doc.w, (height - 24) / doc.h));
+  // พื้นที่งานกลาง (WorkStage): การ์ดอยู่กับที่ · ซูม/เลื่อนได้ · จำซูมต่อคน · ทั้งชุดสูงพอดีจอ แผงขวาเลื่อนในตัวเอง
+  const rootRef = useRef<HTMLDivElement>(null);
+  const ws = useWorkStage({ prefKey: plain ? "card-designer-studio" : "card-designer", content: { w: doc.w, h: doc.h }, pad: 16, minFit: 0.5, realScale: unit ? undefined : 96 / 25.4, scopeRef: rootRef });
+  const k = ws.scale;
+  const miniDoc = useDeferredValue(doc); // ภาพย่อในแผนที่ย่อ — วาดทีหลังงานหลัก ไม่หน่วงตอนลาก
+  const fillH = useFillHeight(rootRef, { min: height + 48 });
+  const split = useSplitWidth("card-designer-panel", { min: 260, max: 520, reserve: 420 });
   const stageRef = useRef<HTMLDivElement>(null);
 
   // ── ลาก / ย่อขยาย / หมุน ──
@@ -375,7 +382,6 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
   };
 
   // ── แป้นพิมพ์ (เฉพาะตอนโฟกัสอยู่ในตัวออกแบบ และไม่ได้พิมพ์ในช่อง) ──
-  const rootRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const root = rootRef.current; if (!root) return;
     const onKey = (ev: KeyboardEvent) => {
@@ -720,10 +726,12 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
 
   const bgUrl = resolveSrc(doc.bg.image, r2Url);
   return (
-    <div ref={rootRef} className="flex flex-col gap-3 lg:flex-row" tabIndex={-1}>
-      {/* พื้นที่การ์ด */}
-      <div className="min-w-0 flex-1">
-        <div className="mb-2 flex flex-wrap items-center gap-1.5">
+    <div ref={(el) => { rootRef.current = el; split.containerRef.current = el; }} tabIndex={-1}
+      className="flex flex-col gap-3 outline-none lg:grid lg:grid-cols-[minmax(0,1fr)_14px_var(--pv-w)] lg:gap-0"
+      style={{ ...split.style("300px"), height: fillH ?? undefined }}>
+      {/* พื้นที่การ์ด (อยู่กับที่ · มือถือ = ครึ่งบน) */}
+      <div className="flex min-h-0 min-w-0 shrink-0 basis-[48%] flex-col lg:basis-auto">
+        <div className="mb-2 flex shrink-0 flex-wrap items-center gap-1.5">
           <button type="button" className={btn()} disabled={!past.current.length} onClick={undo} title={t("ย้อนกลับ (Ctrl+Z)", "Undo (Ctrl+Z)")}><Icon value="i:arrow-back-up" /> {t("ย้อน", "Undo")}</button>
           <button type="button" className={btn()} disabled={!future.current.length} onClick={redo} title={t("ทำซ้ำ (Ctrl+Y)", "Redo (Ctrl+Y)")}><Icon value="i:arrow-forward-up" /> {t("ทำซ้ำ", "Redo")}</button>
           {!plain && <><button type="button" className={btn(sample.on)} onClick={() => setSample({ on: !sample.on })} aria-pressed={sample.on}
@@ -740,8 +748,9 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
             ? t(`${Math.round(doc.w * U)} × ${Math.round(doc.h * U)} ${UL} · ลูกศร = ขยับ ${Math.round(0.5 * U)} ${UL} (Shift = ${Math.round(5 * U)})`, `${Math.round(doc.w * U)} × ${Math.round(doc.h * U)} ${UL} · arrow keys = move ${Math.round(0.5 * U)} ${UL} (Shift = ${Math.round(5 * U)})`)
             : t(`${doc.w} × ${doc.h} มม. · ลูกศร = ขยับ 0.5 มม. (Shift = 5)`, `${doc.w} × ${doc.h} mm · arrow keys = move 0.5 mm (Shift = 5)`)}{t(" · Alt ค้าง = ไม่ดูดเส้น", " · hold Alt = no snapping")}</span>
         </div>
-        <div ref={wrapRef} className={`flex items-center justify-center rounded-xl p-3 transition-colors ${dropOver ? "bg-violet-100 ring-2 ring-violet-400" : "bg-slate-100"}`} style={{ minHeight: Math.min(height, doc.h * k + 24) }} onPointerDown={() => setSel(null)}
-          {...drop.zone("card")}>
+        <WorkStage ws={ws} className="min-h-[200px] flex-1 rounded-xl" viewportClassName={dropOver ? "bg-violet-100 ring-2 ring-inset ring-violet-400" : "bg-slate-100"}
+          viewportProps={{ ...drop.zone("card"), onPointerDown: () => setSel(null) }}
+          minimap={<CardPreview doc={miniDoc} className="h-full w-full" />}>
           <div ref={stageRef} className="relative shadow-md ring-1 ring-black/10" style={{ width: doc.w * k, height: doc.h * k, background: doc.bg.color, overflow: "visible", touchAction: "none", isolation: "isolate" }}
             onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}>
             <div className="absolute inset-0 overflow-hidden">
@@ -867,19 +876,21 @@ export function CardDesigner({ value, onChange, uploadedFonts = [], height = 460
               );
             })()}
           </div>
-        </div>
+        </WorkStage>
       </div>
 
-      {/* แผงเครื่องมือ (PC ด้านขวา · มือถือ ด้านล่างเป็นแท็บ) */}
-      <div className="w-full shrink-0 lg:w-[300px]">
-        <div className="mb-2 flex gap-1 rounded-lg bg-slate-100 p-1 text-[12px]">
+      <SplitHandle split={split} label={t("ปรับความกว้างแผงเครื่องมือ", "Resize the tool panel")} title={t("ลากเพื่อปรับความกว้างแผงเครื่องมือ · ดับเบิลคลิก = ค่าเริ่ม", "Drag to resize the tool panel · double-click = default")} />
+
+      {/* แผงเครื่องมือ (PC ด้านขวา · มือถือ ครึ่งล่าง) — เลื่อนในตัวเอง การ์ดไม่เลื่อนตาม */}
+      <div className="flex min-h-0 w-full flex-1 flex-col">
+        <div className="mb-2 flex shrink-0 gap-1 rounded-lg bg-slate-100 p-1 text-[12px]">
           {([["add", "i:plus", t("เพิ่ม", "Add"), t("เพิ่มข้อความ รูป รูปทรง · ตั้งพื้นและขนาดการ์ด", "Add text, images, shapes · set card background and size")],
             ["img", "i:photo", t("รูป", "Images"), t("โยน/วางรูป PNG (หลายไฟล์ · แยกชิ้นได้) · รูปที่เคยใช้", "Drop/paste PNG images (several · can split) · images used before")],
             ["edit", "i:wand", t("แต่งชิ้นนี้", "Edit piece"), t("แต่งชิ้นที่เลือกอยู่ (กดชิ้นบนการ์ดก็เปิดแท็บนี้)", "Edit the selected piece (clicking a piece on the card opens this tab)")],
             ["layers", "i:stack-2", t(`ชั้น (${doc.els.length})`, `Layers (${doc.els.length})`), t("ลำดับชิ้นบนการ์ด · ลากสลับ · เลือกหลายชิ้น · จัดกลุ่ม · ซ่อน/ล็อก", "Piece order on the card · drag to reorder · multi-select · group · hide/lock")]] as const).map(([v, ic, l, tip]) => (
             <button key={v} type="button" title={tip} onClick={() => setTab(v)} className={`inline-flex flex-1 items-center justify-center gap-0.5 whitespace-nowrap rounded-md px-1 py-1.5 ${tab === v ? "bg-white font-medium text-slate-900 shadow-sm" : "text-slate-600"}`}><Icon value={ic} />{l}</button>))}
         </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-3">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-xl border border-slate-200 bg-white p-3">
           {tab === "add" ? addPanel : tab === "img" ? imgPanel : tab === "edit" ? editPanel : layersPanel}
         </div>
       </div>
