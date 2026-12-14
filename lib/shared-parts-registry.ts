@@ -1972,7 +1972,7 @@ export const SHARED_PARTS: SharedPart[] = [
     when: "ตัวแก้ไขที่มีชิ้นซ้อนกันบนผืน: ตัวออกแบบการ์ด (การ์ดของขวัญ · Creative Studio) · ตัวจัดผืนหน้าเว็บ · ตัวแก้ใหม่ที่มีชั้น · ผืนเอาฟังก์ชันเดียวกันไปใช้ต่อด้วย useLayerActions (ปุ่มลัดบนผืน · แถบปุ่มลอย)",
     notWhen: "ลิสต์ตั้งค่าธรรมดาที่แค่เรียงลำดับ (สถานะ ฟิลด์ ประเภทงาน) → SortableList · ต้นไม้ซ้อนหลายชั้นของตัวแก้เวกเตอร์ (มีโครงสร้างของมันเอง) · แถวข้อมูลในฐานข้อมูล (ตัวปรับแต่งสินค้า) · ห้ามเขียนแผงชั้นเองในหน้า",
     doc: "layers-panel.md",
-    note: "เจ้าของเลือกจาก widget 2026-12-14 (ข้อ 1-5 · กลุ่มชั้นเดียว ไม่ซ้อน) · ตัวอย่าง app/_demos/layers-panel-preview · ยังไม่ย้าย: ตัวแก้เวกเตอร์ (ต้นไม้ของมันเอง) · ตัวปรับแต่งสินค้า (แถวข้อมูล ไม่ใช่ชิ้นบนผืน)",
+    note: "รอบ 4 ข้อ 15 (2026-12-14): ตัวเลือกเสริม clipLayers (ตัดตามชั้นล่าง Alt+คลิก/Ctrl+Alt+G) · info.fx + onFxToggle/onFxMove (รายการ fx พับได้ · ลากข้ามชั้น) · addAdjust (ชั้นปรับเลือกพรีเซ็ต) · info.maskThumb — ไม่ส่ง = เหมือนเดิม · เจ้าของเลือกจาก widget 2026-12-14 (ข้อ 1-5 · กลุ่มชั้นเดียว ไม่ซ้อน) · ตัวอย่าง app/_demos/layers-panel-preview · ยังไม่ย้าย: ตัวแก้เวกเตอร์ (ต้นไม้ของมันเอง) · ตัวปรับแต่งสินค้า (แถวข้อมูล ไม่ใช่ชิ้นบนผืน)",
   },
   {
     key: "line-item-columns", label: "จัดคอลัมน์ตารางบรรทัดเอกสาร", code: "LineColumnsManager", category: "table",
@@ -2488,6 +2488,7 @@ export const SHARED_PARTS: SharedPart[] = [
     when: "การ์ดของขวัญจากหมายเหตุออเดอร์ (/order-ops/gift-cards + แม่แบบ) · แบบร่างแบนเนอร์ Creative Studio (/tasks/studio แท็บแบบร่าง · lib/creative-studio-drafts) · งานอื่นที่ต้องออกแบบชิ้นงานพิมพ์ขนาดเล็กขนาดเป๊ะ มีรูป/ฟอนต์อิสระ (การ์ดขอบคุณ ป้ายแขวน ฯลฯ)",
     notWhen: "เอกสารมีตาราง/ช่องข้อมูลจากระบบ → PdfmeDesigner หรือแม่แบบเอกสาร · วาดอิสระ/วางการ์ดบนกระดานไม่มีขนาดจริง → CanvasSketch · ไฟล์เส้นให้โรงงาน (ข้อความเป็นเส้น) → บล็อกพิมพ์ (lib/block-print-layout) · การ์ดที่ลูกค้าเลือกเองบนเว็บร้าน → lib/website-gift-cards",
     doc: "order-gift-cards.md",
+    note: "ลำดับวาดแบบ Photoshop (ชั้นปรับ kind adjust · ตัดตามชั้นล่าง clip) = lib/card-stack + card-layers.tsx (CardLayers จอ · usePrintClipMasks หน้าพิมพ์) — สูตรเดียวกับ cardHtml · docs/photo-fx.md",
   },
   {
     key: "flowchart-board", label: "กระดาน flowchart", code: "FlowchartBoard", category: "feature",

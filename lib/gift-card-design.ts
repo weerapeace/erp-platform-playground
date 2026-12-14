@@ -13,6 +13,7 @@
 import { sheetGrid, type GiftCardConfig } from "@/lib/website-gift-cards";
 import { VECTOR_KEY_RE, cleanColorMap, vectorUrl } from "@/lib/svg-recolor";
 import { cleanPhotoLook, fxDefsSvg, renderLook, type PhotoLook } from "@/lib/photo-fx";
+import { buildStack, type StackNode } from "@/lib/card-stack";
 
 // ─── ชนิด ───
 
@@ -44,7 +45,8 @@ export type CardTextFx = (typeof CARD_TEXT_FX)[number];
 
 export interface CardEl {
   id: string;
-  kind: "text" | "image" | "shape";
+  /** adjust = ชั้นปรับ (ไม่มีรูปของตัวเอง · แต่งทุกอย่างใต้มัน — lib/card-stack · รอบ 4 ข้อ 15) */
+  kind: "text" | "image" | "shape" | "adjust";
   x: number; y: number; w: number; h: number;
   /** องศา หมุนรอบจุดกลางชิ้น */
   rot: number;
@@ -54,6 +56,10 @@ export interface CardEl {
   hidden?: boolean;
   /** ชื่อชั้นที่ผู้ใช้ตั้งเอง (แผงชั้นกลาง components/layers-panel · ว่าง = ชื่ออัตโนมัติ) */
   name?: string;
+  /** มาสก์ตัด: โชว์เฉพาะในรูปทรงของชั้นฐานด้านล่าง (Alt+คลิก / Ctrl+Alt+G · lib/card-stack) */
+  clip?: boolean;
+  /** ปิดการแต่งชั้นหลักชั่วคราว (ตาในรายการเอฟเฟกต์ของแผงชั้น) — ชิ้นปรับซ้อนใช้ pieces[].hidden */
+  fxOff?: boolean;
   /** กลุ่มชั้น — id เดียวกัน = กลุ่มเดียวกัน (กดชิ้นบนการ์ด = เลือกทั้งกลุ่ม ย้ายไปด้วยกัน · เจ้าของเลือก 2026-12-14) */
   group?: string;
   /** ชื่อกลุ่ม (เก็บเหมือนกันในทุกสมาชิก · ว่าง = "กลุ่ม") */
@@ -371,8 +377,9 @@ export function cleanRulerGuides(v: unknown, doc: { w: number; h: number }): { v
 export function cleanEl(raw: unknown, doc: { w: number; h: number }): CardEl | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
-  const kind = r.kind === "text" || r.kind === "image" || r.kind === "shape" ? r.kind : null;
+  const kind = r.kind === "text" || r.kind === "image" || r.kind === "shape" || r.kind === "adjust" ? r.kind : null;
   if (!kind) return null;
+  if (kind === "adjust") return cleanAdjustEl(r, doc);
   const big = Math.max(doc.w, doc.h) * 3;
   const base: CardEl = {
     id: typeof r.id === "string" && /^[\w-]{1,40}$/.test(r.id) ? r.id : newElId(),
@@ -392,6 +399,8 @@ export function cleanEl(raw: unknown, doc: { w: number; h: number }): CardEl | n
   }
   const look = cleanPhotoLook(r.look, okSrc);
   if (look) base.look = look;
+  if (r.clip === true) base.clip = true;
+  if (r.fxOff === true) base.fxOff = true;
   const sx = num(r.skewX, 0, -SKEW_MAX, SKEW_MAX), sy = num(r.skewY, 0, -SKEW_MAX, SKEW_MAX);
   if (sx) base.skewX = sx;
   if (sy) base.skewY = sy;
@@ -421,6 +430,44 @@ export function cleanEl(raw: unknown, doc: { w: number; h: number }): CardEl | n
     base.radius = num(r.radius, 0, 0, 100);
   }
   return base;
+}
+
+/** ชั้นปรับ: กรอบ = ทั้งการ์ดเสมอ (ไม่มีรูปของตัวเอง ลาก/ย่อไม่ได้) · เก็บแค่ชั้น/กลุ่ม/การแต่ง */
+function cleanAdjustEl(r: Record<string, unknown>, doc: { w: number; h: number }): CardEl {
+  const label = (v: unknown) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, 60) : "");
+  const e: CardEl = { id: typeof r.id === "string" && /^[\w-]{1,40}$/.test(r.id) ? r.id : newElId(), kind: "adjust", x: 0, y: 0, w: doc.w, h: doc.h, rot: 0, opacity: 1 };
+  if (r.locked === true) e.locked = true;
+  if (r.hidden === true) e.hidden = true;
+  if (r.clip === true) e.clip = true;
+  if (r.fxOff === true) e.fxOff = true;
+  if (label(r.name)) e.name = label(r.name);
+  if (typeof r.group === "string" && /^[\w-]{1,40}$/.test(r.group)) {
+    e.group = r.group;
+    if (label(r.groupName)) e.groupName = label(r.groupName);
+  }
+  const look = cleanPhotoLook(r.look, okSrc);
+  if (look) e.look = look;
+  return e;
+}
+
+/** การแต่งที่ใช้วาดจริง — ปิดชั้นหลักชั่วคราว (fxOff) = เหลือชิ้นปรับซ้อน/ยางลบ · กลับหัว (flipY) ไม่นับเป็นการแต่ง */
+export function drawnLook(e: Pick<CardEl, "look" | "fxOff">): CardEl["look"] {
+  const l = e.look;
+  if (!l || !e.fxOff) return l;
+  const { preset: _p, amt: _a, adj, ...rest } = l; void _p; void _a;
+  return adj?.flipY ? { ...rest, adj: { flipY: adj.flipY } } : rest;
+}
+
+/** การ์ดนี้มีชั้นที่ตัดตามชั้นล่างไหม (ไม่มี = ไม่ต้องโหลดตัวทำรูป) — นับด้านในการ์ดพับด้วย */
+export function hasClipLayers(docs: CardDoc | readonly CardDoc[]): boolean {
+  return (Array.isArray(docs) ? docs : [docs]).some((d: CardDoc) => [...d.els, ...(d.inside?.els ?? [])].some((e) => e.clip && e.kind !== "adjust"));
+}
+
+/** กุญแจรูปมาสก์ตัดของชั้นฐาน — รูปทรงเปลี่ยน = ทำมาสก์ใหม่ · ชื่อ/ซ่อน/การแต่งไม่นับ */
+export function clipMaskKey(base: CardEl): string {
+  const { look: _l, opacity: _o, hidden: _h, locked: _k, name: _n, group: _g, groupName: _gn, clip: _c, fxOff: _f, ...shape } = base;
+  void _l; void _o; void _h; void _k; void _n; void _g; void _gn; void _c; void _f;
+  return JSON.stringify(shape);
 }
 
 /** ข้อมูลจากที่เก็บ/ฟอร์ม → CardDoc ที่ถูกต้องเสมอ (ค่าผิด = ใช้ค่าตั้งต้น · ชิ้นเสีย = ตัดทิ้ง) */
@@ -825,18 +872,25 @@ function cssStr(o: Record<string, string | number>, unit: string): string {
  * การ์ด 1 ใบเป็น HTML ขนาดจริง (มม.) — ใช้ในหน้าพิมพ์และแปลงเป็นรูป
  * unit "mm" = ขนาดจริง · ส่ง pxPerMm = วาดเป็น px (แปลงเป็น PNG)
  */
-export function cardHtml(doc: CardDoc, opts: { r2ToUrl: (key: string) => string | null; pxPerMm?: number; maskHref?: (src: string) => string | null }): string {
+/** รูปมาสก์ตัดของชั้นฐานบนการ์ดขนาดนี้ (data URL) · null = ยังไม่มี */
+export type ClipMaskFn = (base: CardEl, card: { w: number; h: number }) => string | null;
+
+export function cardHtml(doc: CardDoc, opts: { r2ToUrl: (key: string) => string | null; pxPerMm?: number; maskHref?: (src: string) => string | null;
+  /** รูปมาสก์ตัดของชั้นฐาน (data URL · ทำล่วงหน้าด้วย lib/gift-card-png cardClipMasks) · ไม่มี = ชั้นที่ตัดยังไม่โชว์ */
+  clipMask?: ClipMaskFn }): string {
   const k = opts.pxPerMm ?? 1;
   const unit = opts.pxPerMm ? "px" : "mm";
   const bgUrl = resolveSrc(doc.bg.image, opts.r2ToUrl);
-  const parts: string[] = [];
-  if (bgUrl) parts.push(`<img src="${esc(bgUrl)}" alt="" style="position:absolute;left:0;top:0;width:100%;height:100%;object-fit:${doc.bg.fit}"/>`);
   const cssPxPerMm = opts.pxPerMm ?? 96 / 25.4;   // หน่วย px ของ CSS ต่อ มม. (เอฟเฟกต์แต่งรูปคิดเป็น px)
-  for (const e of doc.els) {
-    if (e.hidden) continue;
+  const maskHref = (m: { src: string }) => (opts.maskHref ? opts.maskHref(m.src) : resolveSrc(m.src, opts.r2ToUrl));
+  const full = "position:absolute;left:0;top:0;width:100%;height:100%";
+  const elHtml = (e: CardEl): string => {
+    if (e.hidden || e.kind === "adjust") return "";
+    const parts: string[] = [];
     const b = elBox(e, k, cssPxPerMm / k);
     // มาสก์ชิ้นปรับ (รอบ 4): วางตรงกรอบชิ้น · PNG ส่ง maskHref = data URL (รูปผ่าน SVG โหลดไฟล์ภายนอกเองไม่ได้)
-    const fx = e.look ? renderLook(e.look, e.id, cssPxPerMm, { sizePx: { w: e.w * cssPxPerMm, h: e.h * cssPxPerMm }, maskHref: (m) => (opts.maskHref ? opts.maskHref(m.src) : resolveSrc(m.src, opts.r2ToUrl)) }) : null;
+    const look = drawnLook(e);
+    const fx = look ? renderLook(look, e.id, cssPxPerMm, { sizePx: { w: e.w * cssPxPerMm, h: e.h * cssPxPerMm }, maskHref }) : null;
     if (fx?.defs) parts.push(fxDefsSvg(fx.defs));
     const box = cssStr({ position: "absolute", left: b.left, top: b.top, width: b.width, height: b.height, transform: b.transform, opacity: e.opacity, ...(fx?.filter ? { filter: fx.filter } : {}), ...(fx?.blend ? { mixBlendMode: fx.blend } : {}) } as Record<string, string | number>, unit);
     if (e.kind === "text" && e.style) {
@@ -855,8 +909,27 @@ export function cardHtml(doc: CardDoc, opts: { r2ToUrl: (key: string) => string 
         parts.push(`<div style="${box};box-sizing:border-box;background:${e.fill || "transparent"};border:${e.stroke ? `${sw}${unit} solid ${e.stroke}` : "none"};border-radius:${radius}"></div>`);
       }
     }
-  }
-  return `<div class="gcd" style="position:relative;overflow:hidden;isolation:isolate;width:${r3(doc.w * k)}${unit};height:${r3(doc.h * k)}${unit};background:${doc.bg.color};-webkit-print-color-adjust:exact;print-color-adjust:exact">${parts.join("")}</div>`;
+    return parts.join("");
+  };
+  const nodeHtml = (n: StackNode<CardEl>): string => {
+    if (n.t === "bg") return bgUrl ? `<img src="${esc(bgUrl)}" alt="" style="position:absolute;left:0;top:0;width:100%;height:100%;object-fit:${doc.bg.fit}"/>` : "";
+    if (n.t === "el") return elHtml(n.e);
+    if (n.t === "adj") {
+      const inner = n.kids.map(nodeHtml).join("");
+      const al = drawnLook(n.e);
+      const fx = al ? renderLook(al, n.e.id, cssPxPerMm, { sizePx: { w: doc.w * cssPxPerMm, h: doc.h * cssPxPerMm }, maskHref }) : null;
+      if (!fx?.filter) return inner;
+      // ชั้นปรับ: ห่อทุกอย่างใต้มันแล้วใส่ฟิลเตอร์ทั้งก้อน (ใต้พื้นการ์ดด้วย ถ้าเป็นชั้นปรับทั้งการ์ด)
+      return `${fx.defs ? fxDefsSvg(fx.defs) : ""}<div style="${full};filter:${fx.filter}">${n.kids.some((x) => x.t === "bg") ? `<div style="${full};background:${doc.bg.color}"></div>` : ""}${inner}</div>`;
+    }
+    if (n.base.hidden) return "";
+    const kids = n.kids.map(elHtml).join("");
+    const m = kids ? opts.clipMask?.(n.base, doc) ?? null : null;
+    const mask = m ? `;-webkit-mask-image:url('${m}');mask-image:url('${m}');-webkit-mask-size:100% 100%;mask-size:100% 100%;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat` : ";visibility:hidden";
+    return `${elHtml(n.base)}${kids ? `<div style="${full}${mask}">${kids}</div>` : ""}`;
+  };
+  const html = buildStack(doc.els, { bg: true }).map(nodeHtml).join("");
+  return `<div class="gcd" style="position:relative;overflow:hidden;isolation:isolate;width:${r3(doc.w * k)}${unit};height:${r3(doc.h * k)}${unit};background:${doc.bg.color};-webkit-print-color-adjust:exact;print-color-adjust:exact">${html}</div>`;
 }
 
 /** @font-face ของฟอนต์ที่อัปโหลด (ลิงก์ไฟล์ = /api/order-gift-cards/fonts/<id>) */
@@ -873,7 +946,7 @@ export type CardPrintMode = "sheet" | "single";
  * เอกสารพิมพ์การ์ดหลายใบ (ข้อ 3) — sheet = เรียงบน A4 มีเส้นประให้ตัด (สูตรจัดวางเดียวกับการ์ดเว็บร้าน sheetGrid)
  *   single = 1 ใบต่อแผ่น กระดาษขนาดการ์ด · การ์ดคนละขนาด = แยกหน้ากันตามขนาด
  */
-export function cardsPrintHtml(docs: CardDoc[], mode: CardPrintMode, opts: { r2ToUrl: (key: string) => string | null; title?: string; /** ใส่โดเมนหน้าฟอนต์ที่อัปโหลด (หน้าต่างพิมพ์ใหม่ใช้ลิงก์สั้นไม่ได้) */ origin?: string; /** การ์ดพับ: หมุนด้านใน 180° (กรณีพิมพ์ออกมากลับหัว) */ flipInside?: boolean }): string {
+export function cardsPrintHtml(docs: CardDoc[], mode: CardPrintMode, opts: { r2ToUrl: (key: string) => string | null; title?: string; /** ใส่โดเมนหน้าฟอนต์ที่อัปโหลด (หน้าต่างพิมพ์ใหม่ใช้ลิงก์สั้นไม่ได้) */ origin?: string; /** การ์ดพับ: หมุนด้านใน 180° (กรณีพิมพ์ออกมากลับหัว) */ flipInside?: boolean; clipMask?: ClipMaskFn }): string {
   const groups = new Map<string, CardDoc[]>();
   for (const d of docs.filter((x) => !isFolded(x))) { const key = `${d.w}x${d.h}`; groups.set(key, [...(groups.get(key) ?? []), d]); }
   const pages: string[] = [];
@@ -885,7 +958,7 @@ export function cardsPrintHtml(docs: CardDoc[], mode: CardPrintMode, opts: { r2T
     for (const face of ["out", "in"] as CardFace[]) {
       for (const d of folded) {
         const f = faceDoc(d, face);
-        const card = cardHtml(f, { r2ToUrl: opts.r2ToUrl });
+        const card = cardHtml(f, { r2ToUrl: opts.r2ToUrl, clipMask: opts.clipMask });
         const flip = face === "in" && opts.flipInside ? `transform:rotate(180deg);transform-origin:${d.w / 2}mm ${d.h / 2}mm;` : "";
         const inner = `<div class="cut" style="width:${d.w}mm;height:${d.h}mm;${flip}">${card}</div>`;
         pages.push(mode === "sheet"
@@ -909,7 +982,7 @@ export function cardsPrintHtml(docs: CardDoc[], mode: CardPrintMode, opts: { r2T
     }
     for (let i = 0; i < list.length; i += per) {
       const cells = list.slice(i, i + per).map((d) => {
-        const c = cardHtml(d, { r2ToUrl: opts.r2ToUrl });
+        const c = cardHtml(d, { r2ToUrl: opts.r2ToUrl, clipMask: opts.clipMask });
         return useSheet && g.rotate ? `<div class="cell"><div class="rot">${c}</div></div>` : `<div class="cell">${c}</div>`;
       });
       pages.push(`<div class="pg ${cls}" data-size="${useSheet ? "a4" : `${w}x${h}`}">${cells.join("")}</div>`);
@@ -950,7 +1023,7 @@ export function planA5Slots<T>(picked: T[], extras: T[], presets: string[]): A5S
   for (; need > 0; need--) out.push({ kind: "empty" });
   return out;
 }
-export function cardsA5x4Html(slots: (CardDoc | null)[], opts: { r2ToUrl: (key: string) => string | null; title?: string; origin?: string }): string {
+export function cardsA5x4Html(slots: (CardDoc | null)[], opts: { r2ToUrl: (key: string) => string | null; title?: string; origin?: string; clipMask?: ClipMaskFn }): string {
   const { pageW, pageH, margin, cellW, cellH, per } = A5X4;
   const pages: string[] = [];
   for (let i = 0; i < slots.length; i += per) {
@@ -960,7 +1033,7 @@ export function cardsA5x4Html(slots: (CardDoc | null)[], opts: { r2ToUrl: (key: 
       if (!d || isFolded(d)) return `<div class="c4" style="left:${x}mm;top:${y}mm"></div>`;
       const f = a5x4Fit(d.w, d.h);
       const tf = f.rotate ? `translate(${f.left + d.h * f.scale}mm,${f.top}mm) rotate(90deg) scale(${f.scale})` : `translate(${f.left}mm,${f.top}mm) scale(${f.scale})`;
-      return `<div class="c4" style="left:${x}mm;top:${y}mm"><div style="position:absolute;left:0;top:0;width:${d.w}mm;height:${d.h}mm;transform:${tf};transform-origin:0 0">${cardHtml(d, { r2ToUrl: opts.r2ToUrl })}</div></div>`;
+      return `<div class="c4" style="left:${x}mm;top:${y}mm"><div style="position:absolute;left:0;top:0;width:${d.w}mm;height:${d.h}mm;transform:${tf};transform-origin:0 0">${cardHtml(d, { r2ToUrl: opts.r2ToUrl, clipMask: opts.clipMask })}</div></div>`;
     }).join("");
     const mid = margin + cellW, midY = margin + cellH;
     const marks = [

@@ -229,8 +229,9 @@ export function applyLayerPlan<T>(items: readonly T[], idOf: (item: T) => string
 }
 
 /** ปุ่มลัดของแผงชั้น (เจ้าของเลือกข้อ 4): Ctrl/⌘+G จัดกลุ่ม · Ctrl/⌘+Shift+G แยกกลุ่ม — key = shortcutKey(e) (แป้นไทยก็ได้) */
-export function layerHotkey(e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey?: boolean }, key: string): "group" | "ungroup" | null {
-  if (!(e.ctrlKey || e.metaKey) || e.altKey || key !== "g") return null;
+export function layerHotkey(e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey?: boolean }, key: string): "group" | "ungroup" | "clip" | null {
+  if (!(e.ctrlKey || e.metaKey) || key !== "g") return null;
+  if (e.altKey) return e.shiftKey ? null : "clip";   // Ctrl+Alt+G = ตัดตามชั้นล่าง (แบบ Photoshop · แผงที่เปิด clipLayers)
   return e.shiftKey ? "ungroup" : "group";
 }
 

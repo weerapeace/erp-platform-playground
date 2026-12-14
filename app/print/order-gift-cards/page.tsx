@@ -21,6 +21,7 @@ import { Icon } from "@/components/icon";
 import { apiFetch } from "@/lib/api";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { cardsA5x4Html, cardsPrintHtml, cleanDoc, fillTexts, isFolded, planA5Slots, roleTexts, A5X4, type A5Slot, type CardDoc, type CardPrintMode } from "@/lib/gift-card-design";
+import { usePrintClipMasks } from "@/components/card-designer/card-layers";
 import { sheetGrid, type GiftCardConfig } from "@/lib/website-gift-cards";
 
 type Card = { id: string; order_no: string | null; doc: CardDoc; printed_at: string | null };
@@ -90,13 +91,16 @@ function Inner() {
   }, [cards, mode, slots]);
 
   const trackPrint = usePrintLog("gift_card", printCards.map((c) => ({ doc_id: c.id, doc_no: c.order_no })));
+  // ชั้นตัดตามชั้นล่าง (รอบ 4 ข้อ 15): ทำรูปมาสก์ก่อน แล้วค่อยประกอบใบพิมพ์
+  const maskDocs = useMemo(() => (mode === "a5x4" && slots ? slots.map(slotDoc).filter((d): d is CardDoc => !!d) : (cards ?? []).map((c) => c.doc)), [cards, mode, slots, slotDoc]);
+  const { clipMask } = usePrintClipMasks(maskDocs);
   const html = useMemo(() => {
     if (!cards) return "";
     const origin = typeof window !== "undefined" ? window.location.origin : "";
     const r2ToUrl = (k: string) => { const u = r2ImageUrl(k, 1600); return u ? origin + u : null; };
-    if (mode === "a5x4") return slots ? cardsA5x4Html(slots.map(slotDoc), { r2ToUrl, origin, title: `การ์ด A5 แผ่นละ 4 ใบ · ${printCards.length} ใบ` }) : "";
-    return cardsPrintHtml(cards.map((c) => c.doc), mode, { r2ToUrl, origin, title: `การ์ดของขวัญ ${cards.length} ใบ`, flipInside });
-  }, [cards, mode, flipInside, slots, slotDoc, printCards.length]);
+    if (mode === "a5x4") return slots ? cardsA5x4Html(slots.map(slotDoc), { r2ToUrl, origin, title: `การ์ด A5 แผ่นละ 4 ใบ · ${printCards.length} ใบ`, clipMask }) : "";
+    return cardsPrintHtml(cards.map((c) => c.doc), mode, { r2ToUrl, origin, title: `การ์ดของขวัญ ${cards.length} ใบ`, flipInside, clipMask });
+  }, [cards, mode, flipInside, slots, slotDoc, printCards.length, clipMask]);
 
   const mark = async (printed: boolean) => {
     if (!printCards.length || !canEdit) return;

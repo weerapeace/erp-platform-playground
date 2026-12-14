@@ -18,7 +18,7 @@
  * - ไม่บันทึกอะไรเอง — ข้อมูลเป็นของหน้าเจ้าของ (บันทึก/ลงประวัติตามปกติของหน้านั้น)
  * ตรรกะ pure: lib/layer-tree (เทสต์ lib/__tests__/layer-tree.test.ts) · คู่มือ docs/layers-panel.md · ตัวอย่าง app/_demos/layers-panel-preview
  */
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { useToast } from "@/components/toast";
@@ -50,10 +50,18 @@ export type LayerInfo = {
   locked?: boolean;
   groupId?: string | null;
   groupName?: string | null;
-};
+  /** ตัดตามชั้นล่าง (โชว์เฉพาะในรูปทรงชั้นใต้ · แผงที่เปิด clipLayers) */
+  clip?: boolean;
+  /** รูปย่อมาสก์ (มี = โชว์ชิปข้างรูปชั้น) */
+  maskThumb?: string | null;
+  /** รายการเอฟเฟกต์ของชั้น (พับไว้ก่อน กด "fx" กาง) */
+  fx?: LayerFx[];
+}
 /** สิ่งที่แผงขอเปลี่ยนในชิ้น 1 ชิ้น */
-export type LayerPatch = { hidden?: boolean; locked?: boolean; name?: string | null; groupId?: string | null; groupName?: string | null };
-export type LayerChangeKind = "reorder" | "group" | "ungroup" | "hide" | "lock" | "rename" | "delete" | "restore";
+export type LayerPatch = { hidden?: boolean; locked?: boolean; name?: string | null; groupId?: string | null; groupName?: string | null; clip?: boolean };
+export type LayerChangeKind = "reorder" | "group" | "ungroup" | "hide" | "lock" | "rename" | "delete" | "restore" | "clip";
+/** เอฟเฟกต์ 1 รายการใต้ชั้น (แผงที่ส่ง fx มา · รอบ 4 ข้อ 15) — on = เปิดอยู่ */
+export type LayerFx = { key: string; label: string; on: boolean; icon?: string };
 
 export type LayerSource<T> = {
   /** ชิ้นเรียงแบบที่วาด: ตัวแรก = ล่างสุด */
@@ -68,6 +76,8 @@ export type LayerSource<T> = {
   /** ลบชิ้นนี้ได้ไหม (ไม่ใส่ = ได้ทุกชิ้นที่ไม่ล็อก) */
   deletable?: (item: T) => boolean;
   newGroupId?: () => string;
+  /** เปิดคำสั่ง "ตัดตามชั้นล่าง" (Alt+คลิกแถว · Ctrl+Alt+G · เมนู) — patch ต้องรับ clip */
+  clipLayers?: boolean;
 };
 
 export type LayerActions = ReturnType<typeof useLayerActions>;
@@ -149,17 +159,37 @@ export function useLayerActions<T>(src: LayerSource<T>) {
   const hotkey = (e: { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean; key: string; code: string }) => {
     const a = layerHotkey(e, shortcutKey(e));
     if (!a) return false;
+    if (a === "clip") { if (!live.current.clipLayers) return false; toggleClip(); return true; }
     if (a === "group") { if (sel().length >= 2) group(); else toast.info(t("เลือกอย่างน้อย 2 ชั้นก่อนจัดกลุ่ม", "Select at least 2 layers to group")); }
     else ungroup();
     return true;
   };
-  return { infos, nodes, group, ungroup, move, step, toggleFlag, rename, remove, hotkey };
+  /** ตัดตามชั้นล่าง: ทุกตัวตัดอยู่แล้ว = ปลด · ไม่งั้น = ตัดทุกตัว (ชั้นล่างสุดตัดไม่ได้ — ไม่มีฐาน) */
+  const toggleClip = (ids: readonly string[] = sel()) => {
+    const s = live.current;
+    if (!s.clipLayers) return false;
+    const all = liveInfos();
+    const set = new Set(ids.filter((id) => all.findIndex((i) => i.id === id) > 0));
+    if (!set.size) { toast.info(t("ชั้นล่างสุดตัดไม่ได้ — ต้องมีชั้นอยู่ใต้", "The bottom layer can't be clipped — it needs a layer below")); return false; }
+    const on = !all.filter((i) => set.has(i.id)).every((i) => !!i.clip);
+    s.onChange(s.items.map((it) => (set.has(s.info(it).id) ? s.patch(it, { clip: on }) : it)), "clip");
+    return true;
+  };
+  return { infos, nodes, group, ungroup, move, step, toggleFlag, rename, remove, hotkey, toggleClip };
 }
 
 const DRAG_PX = 4;
+/** ชนิดข้อมูลตอนลากเอฟเฟกต์ข้ามชั้น (ลากแบบเบราว์เซอร์ · ไม่ปนกับลากสลับชั้น) */
+const FX_DT = "application/x-erp-layer-fx";
 const HOLD_MS = 350;
 
-export function LayersPanel<T>({ actions: given, onHover, emptyText, collapseKey, className = "", readOnly = false, ...src }: LayerSource<T> & {
+export function LayersPanel<T>({ actions: given, onHover, emptyText, collapseKey, className = "", readOnly = false, onFxToggle, onFxMove, addAdjust, ...src }: LayerSource<T> & {
+  /** ตาเปิด/ปิดเอฟเฟกต์ในรายการ fx ของชั้น (ส่งเมื่อ info ให้ fx มา) */
+  onFxToggle?: (id: string, fxKey: string) => void;
+  /** ลากเอฟเฟกต์ไปชั้นอื่น (กด Alt ค้าง = คัดลอก) · มือถือ = เมนูของรายการ */
+  onFxMove?: (fromId: string, fxKey: string, toId: string, copy: boolean) => void;
+  /** ปุ่ม "+ ชั้นปรับ" เลือกพรีเซ็ตทันที */
+  addAdjust?: { presets: { key: string; label: string }[]; onAdd: (presetKey: string | null) => void };
   /** ส่งมาเมื่อหน้าใช้คำสั่งเดียวกันที่อื่น (ปุ่มลัดบนผืน) — ไม่ส่ง = แผงสร้างเอง */
   actions?: LayerActions;
   /** ชี้แถว = ไฮไลต์ชิ้นบนผืน (เจ้าของเลือกข้อ 5) · null = เลิกชี้ */
@@ -191,6 +221,38 @@ export function LayersPanel<T>({ actions: given, onHover, emptyText, collapseKey
   });
 
   const rows = useMemo(() => layerRows(act.nodes, collapsed), [act.nodes, collapsed]);
+  // ── รายการเอฟเฟกต์ใต้ชั้น (พับไว้ก่อน · ข้อเสนอ 2) + ลากเอฟเฟกต์ข้ามชั้น (ข้อเสนอ 5) ──
+  const [fxOpen, setFxOpen] = useState<Set<string>>(() => new Set());
+  const toggleFx = (id: string) => setFxOpen((p) => { const n = new Set(p); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const [fxDrop, setFxDrop] = useState<string | null>(null);
+  const fxDragOver = (id: string, e: ReactDragEvent) => {
+    if (!onFxMove || readOnly || !e.dataTransfer.types.includes(FX_DT)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = e.altKey ? "copy" : "move";
+    if (fxDrop !== id) setFxDrop(id);
+  };
+  const fxDropOn = (id: string, e: ReactDragEvent) => {
+    setFxDrop(null);
+    if (!onFxMove || readOnly) return;
+    try {
+      const d = JSON.parse(e.dataTransfer.getData(FX_DT) || "null") as { from: string; key: string } | null;
+      if (!d) return;
+      e.preventDefault();
+      if (d.from !== id) onFxMove(d.from, d.key, id, e.altKey);
+    } catch { /* ข้อมูลลากไม่ใช่ของแผงนี้ */ }
+  };
+  const fxMenu = (fromId: string, fxKey: string): ContextMenuItem[] => {
+    const others = act.infos.filter((i) => i.id !== fromId && !i.locked);
+    const nm = (i: LayerInfo) => i.name || i.autoName || "";
+    if (!others.length) return [{ key: "none", label: t("ไม่มีชั้นอื่นให้ย้ายไป", "No other layer to move to"), disabled: true }];
+    const list = others.slice().reverse().slice(0, 12);
+    return [
+      { type: "section", key: "mv", label: t("ย้ายไปชั้น", "Move to layer") },
+      ...list.map((i): ContextMenuItem => ({ key: `m${i.id}`, label: nm(i), icon: "i:stack-2", onSelect: () => onFxMove?.(fromId, fxKey, i.id, false) })),
+      { type: "section", key: "cp", label: t("คัดลอกไปชั้น", "Copy to layer") },
+      ...list.map((i): ContextMenuItem => ({ key: `c${i.id}`, label: nm(i), icon: "i:copy", onSelect: () => onFxMove?.(fromId, fxKey, i.id, true) })),
+    ];
+  };
   const sel = useMemo(() => new Set(src.selected), [src.selected]);
   const anchor = useRef<string | null>(null);
   const multi = sel.size >= 2;
@@ -319,6 +381,10 @@ export function LayersPanel<T>({ actions: given, onHover, emptyText, collapseKey
       items.push({ key: "pick", label: rowSelected(row, sel) ? t("เลิกเลือกชั้นนี้", "Deselect this layer") : t("เลือกชั้นนี้เพิ่ม", "Add to selection"), icon: "i:square-check", onSelect: () => pick(row.key, { toggle: true }) });
       if (target.length >= 2) items.push({ key: "group", label: t("จัดกลุ่ม", "Group"), icon: "i:folder-plus", shortcut: "G", onSelect: () => act.group(target) });
       if (inGroup) items.push({ key: "ungroup", label: t("แยกกลุ่ม", "Ungroup"), icon: "i:folder-open", shortcut: "U", onSelect: () => act.ungroup(target) });
+      if (src.clipLayers && row.kind === "item") {
+        const clipped = target.every((id) => !!infoById.get(id)?.clip);
+        items.push({ key: "clip", label: clipped ? t("เลิกตัดตามชั้นล่าง", "Release clipping mask") : t("ตัดตามชั้นล่าง", "Clip to layer below"), icon: "i:corner-down-right", shortcut: "Ctrl+Alt+G", onSelect: () => act.toggleClip(target) });
+      }
       items.push({ key: "hide", label: hidden ? t("แสดง", "Show") : t("ซ่อน", "Hide"), icon: hidden ? "i:eye" : "i:eye-off", shortcut: "H", onSelect: () => act.toggleFlag(target, "hidden") });
       items.push({ key: "lock", label: locked ? t("ปลดล็อก", "Unlock") : t("ล็อก", "Lock"), icon: locked ? "i:lock-open" : "i:lock", shortcut: "L", onSelect: () => act.toggleFlag(target, "locked") });
       items.push({ key: "del", label: target.length > 1 ? t(`ลบ ${target.length} ชั้น`, `Delete ${target.length} layers`) : t("ลบ", "Delete"), icon: "i:trash", danger: true, onSelect: () => act.remove(target) });
@@ -355,7 +421,23 @@ export function LayersPanel<T>({ actions: given, onHover, emptyText, collapseKey
       {rows.length > 0 && !readOnly && (
         <p className="mb-1.5 text-[11px] leading-snug text-slate-400">
           {t("ลากแถวสลับชั้น · Ctrl/Shift+คลิก หรือกดวงกลม = เลือกหลายชั้น · ลากไปวางบนกลุ่ม = เข้ากลุ่ม", "Drag rows to reorder · Ctrl/Shift+click or tap the circle to select several · drop on a group to add to it")}
+          {src.clipLayers && t(" · Alt+คลิกแถว = ตัดตามชั้นล่าง", " · Alt+click a row = clip to the layer below")}
         </p>
+      )}
+      {addAdjust && !readOnly && (
+        <button type="button" className="mb-1.5 inline-flex h-8 items-center gap-1 rounded-md border border-dashed border-violet-300 px-2 text-[12px] text-violet-700 hover:bg-violet-50"
+          title={t("ชั้นปรับ = แต่งทุกชิ้นที่อยู่ใต้ชั้นนี้ (อยู่ในกลุ่ม = เฉพาะกลุ่มนั้น)", "Adjustment layer = adjusts everything below it (inside a group = that group only)")}
+          onClick={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            ctx.open({ clientX: r.left, clientY: r.bottom + 2 }, [
+              { type: "section", key: "s", label: t("เริ่มจากพรีเซ็ต · แก้ละเอียดทีหลังได้", "Start from a preset · fine-tune later") },
+              ...addAdjust.presets.map((p) => ({ key: p.key, label: p.label, icon: "i:sparkles", onSelect: () => addAdjust.onAdd(p.key) })),
+              { type: "divider", key: "d" },
+              { key: "blank", label: t("ว่าง (ตั้งค่าเอง)", "Blank (set it up yourself)"), icon: "i:adjustments", onSelect: () => addAdjust.onAdd(null) },
+            ], { title: t("เพิ่มชั้นปรับ", "Add adjustment layer") });
+          }}>
+          <Icon value="i:adjustments" /> {t("+ ชั้นปรับ", "+ Adjustment layer")}
+        </button>
       )}
       <div className="space-y-1" role="tree" aria-label={t("ชั้น", "Layers")} aria-multiselectable>
         {rows.map((row) => {
@@ -370,8 +452,14 @@ export function LayersPanel<T>({ actions: given, onHover, emptyText, collapseKey
           const dt = drop?.key === row.key ? drop.where : null;
           const label = nameOf(row);
           const rawName = isGroup ? (row.ids.map((id) => infoById.get(id)?.groupName).find(Boolean) ?? "") : (info?.name ?? "");
+          const fxList = info?.fx ?? [];
+          const fxShown = !!info && fxOpen.has(info.id);
           return (
-            <div key={row.key} data-layer-row={row.key} role="treeitem" aria-selected={on} aria-expanded={isGroup ? !row.collapsed : undefined}
+            <Fragment key={row.key}>
+            <div data-layer-row={row.key} role="treeitem"
+              onDragOver={info ? (e) => fxDragOver(info.id, e) : undefined}
+              onDragLeave={info ? () => setFxDrop((p) => (p === info.id ? null : p)) : undefined}
+              onDrop={info ? (e) => fxDropOn(info.id, e) : undefined} aria-selected={on} aria-expanded={isGroup ? !row.collapsed : undefined}
               {...ctx.bind(() => { if (!on) pick(row.key, {}); return menuFor(row); }, { title: label, longPress: false })}
               onPointerDown={(e) => {
                 if ((e.target as HTMLElement).closest("button,input,[data-layer-handle]")) return;
@@ -379,13 +467,14 @@ export function LayersPanel<T>({ actions: given, onHover, emptyText, collapseKey
               }}
               onClick={(e) => {
                 if (suppressClick.current || (e.target as HTMLElement).closest("button,input,[data-layer-handle]")) return;
+                if (e.altKey && src.clipLayers && !readOnly && row.kind === "item") { act.toggleClip([row.id]); return; }
                 const touch = (e.nativeEvent as PointerEvent).pointerType === "touch";
                 pick(row.key, { toggle: e.ctrlKey || e.metaKey || (touch && multi), shift: e.shiftKey });
               }}
               onDoubleClick={(e) => { if (!readOnly && !(e.target as HTMLElement).closest("button,input")) setRenaming(row.key); }}
               onMouseEnter={() => onHover?.(row.ids)}
               style={{ WebkitTouchCallout: "none" }}
-              className={`group/lr relative flex min-h-9 cursor-pointer select-none items-center gap-1 rounded-md border px-1 text-[12px] [@media(pointer:coarse)]:min-h-11 ${row.kind === "item" && row.inGroup ? "ml-4 border-l-2 border-l-violet-200" : ""} ${on ? "border-violet-300 bg-violet-50" : isGroup ? "border-slate-200 bg-slate-50 hover:bg-slate-100" : "border-slate-200 bg-white hover:bg-slate-50"} ${dragging ? "opacity-40" : ""} ${dt === "inside" ? "ring-2 ring-violet-400" : ""}`}>
+              className={`group/lr relative flex min-h-9 cursor-pointer select-none items-center gap-1 rounded-md border px-1 text-[12px] [@media(pointer:coarse)]:min-h-11 ${row.kind === "item" && row.inGroup ? "ml-4 border-l-2 border-l-violet-200" : ""} ${on ? "border-violet-300 bg-violet-50" : isGroup ? "border-slate-200 bg-slate-50 hover:bg-slate-100" : "border-slate-200 bg-white hover:bg-slate-50"} ${dragging ? "opacity-40" : ""} ${dt === "inside" || (info && fxDrop === info.id) ? "ring-2 ring-violet-400" : ""}`}>
               {dt === "above" && <span aria-hidden className="pointer-events-none absolute inset-x-0 -top-[3px] h-[2px] rounded bg-violet-500" />}
               {dt === "below" && <span aria-hidden className="pointer-events-none absolute inset-x-0 -bottom-[3px] h-[2px] rounded bg-violet-500" />}
               {!readOnly && (
@@ -409,7 +498,14 @@ export function LayersPanel<T>({ actions: given, onHover, emptyText, collapseKey
                     className="grid h-7 w-5 shrink-0 place-items-center text-slate-500 hover:text-slate-800"><Icon value={row.collapsed ? "i:chevron-right" : "i:chevron-down"} /></button>
                   <span className="grid h-7 w-7 shrink-0 place-items-center rounded bg-violet-100 text-violet-700"><Icon value={row.collapsed ? "i:folder" : "i:folder-open"} /></span>
                 </>
-              ) : <LayerThumb info={info} />}
+              ) : <>
+                {info?.clip && <span className="grid h-7 w-3 shrink-0 place-items-center text-violet-500" title={t("ตัดตามชั้นล่าง", "Clipped to the layer below")} aria-label={t("ตัดตามชั้นล่าง", "Clipped to the layer below")}><Icon value="i:corner-down-right" /></span>}
+                <LayerThumb info={info} />
+                {info?.maskThumb && <span className="grid h-7 w-6 shrink-0 place-items-center overflow-hidden rounded border border-slate-300 bg-black" title={t("มีมาสก์", "Has a mask")}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={info.maskThumb} alt="" draggable={false} className="h-full w-full object-contain" />
+                </span>}
+              </>}
               {renaming === row.key ? (
                 <input autoFocus defaultValue={rawName}
                   placeholder={isGroup ? t("ชื่อกลุ่ม", "Group name") : info?.autoName} maxLength={60} aria-label={t("ชื่อชั้น", "Layer name")}
@@ -426,6 +522,13 @@ export function LayersPanel<T>({ actions: given, onHover, emptyText, collapseKey
                   {label}{isGroup && <span className="ml-1 rounded bg-white px-1 text-[10px] font-normal text-slate-500 tabular-nums">{row.ids.length}</span>}
                 </span>
               )}
+              {fxList.length > 0 && renaming !== row.key && info && (
+                <button type="button" onClick={() => toggleFx(info.id)} aria-expanded={fxShown}
+                  title={fxShown ? t("พับรายการเอฟเฟกต์", "Collapse effects") : t("ดูเอฟเฟกต์ของชั้นนี้", "Show this layer's effects")}
+                  className={`inline-flex h-6 shrink-0 items-center gap-0.5 rounded px-1 text-[10px] font-semibold italic ${fxList.some((f) => f.on) ? "bg-violet-100 text-violet-700" : "bg-slate-100 text-slate-400"}`}>
+                  fx<Icon value={fxShown ? "i:chevron-down" : "i:chevron-right"} />
+                </button>
+              )}
               {info?.badge && renaming !== row.key && <span className="shrink-0 truncate rounded bg-amber-50 px-1 text-[10px] text-amber-700 max-w-[45%]">{info.badge}</span>}
               {!readOnly && (
                 <span className="flex shrink-0 items-center [@media(pointer:coarse)]:hidden">
@@ -440,6 +543,25 @@ export function LayersPanel<T>({ actions: given, onHover, emptyText, collapseKey
                 title={locked ? t("ปลดล็อก", "Unlock") : isGroup ? t("ล็อกทั้งกลุ่ม", "Lock the whole group") : t("ล็อก", "Lock")} aria-label={locked ? t("ปลดล็อก", "Unlock") : t("ล็อก", "Lock")}
                 onClick={() => act.toggleFlag(row.ids, "locked")}><Icon value={locked ? "i:lock" : "i:lock-open"} /></button>
             </div>
+            {fxShown && info && fxList.map((f) => (
+              <div key={`${row.key}:fx:${f.key}`} role="group" aria-label={f.label}
+                draggable={!!onFxMove && !readOnly && !info.locked}
+                onDragStart={(e) => { e.dataTransfer.setData(FX_DT, JSON.stringify({ from: info.id, key: f.key })); e.dataTransfer.effectAllowed = "copyMove"; }}
+                onDragEnd={() => setFxDrop(null)}
+                title={onFxMove && !readOnly ? t("ลากไปวางบนชั้นอื่น = ย้าย · กด Alt ค้าง = คัดลอก", "Drag onto another layer to move · hold Alt to copy") : f.label}
+                className={`flex min-h-7 items-center gap-1 rounded border border-dashed border-slate-200 bg-slate-50/70 px-1 text-[11px] [@media(pointer:coarse)]:min-h-9 ${row.kind === "item" && row.inGroup ? "ml-10" : "ml-6"} ${onFxMove && !readOnly ? "cursor-grab" : ""}`}>
+                <Icon value={f.icon ?? "i:sparkles"} className={f.on ? "text-violet-500" : "text-slate-300"} />
+                <span className={`min-w-0 flex-1 truncate ${f.on ? "text-slate-600" : "text-slate-400 line-through"}`}>{f.label}</span>
+                {onFxMove && !readOnly && !info.locked && (
+                  <button type="button" className={iconBtn} title={t("ย้าย/คัดลอกไปชั้นอื่น", "Move/copy to another layer")} aria-label={t("ย้าย/คัดลอกไปชั้นอื่น", "Move/copy to another layer")}
+                    onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); ctx.open({ clientX: r.left, clientY: r.bottom + 2 }, fxMenu(info.id, f.key), { title: f.label }); }}><Icon value="i:dots-vertical" /></button>
+                )}
+                <button type="button" className={iconBtn} disabled={readOnly || !onFxToggle || info.locked}
+                  title={f.on ? t("ปิดเอฟเฟกต์นี้", "Turn this effect off") : t("เปิดเอฟเฟกต์นี้", "Turn this effect on")} aria-label={f.on ? t("ปิดเอฟเฟกต์นี้", "Turn this effect off") : t("เปิดเอฟเฟกต์นี้", "Turn this effect on")}
+                  onClick={() => onFxToggle?.(info.id, f.key)}><Icon value={f.on ? "i:eye" : "i:eye-off"} /></button>
+              </div>
+            ))}
+            </Fragment>
           );
         })}
         {dragKeys && (

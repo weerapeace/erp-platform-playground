@@ -12,6 +12,7 @@ import { Suspense, useEffect, useMemo, useState } from "react";
 import { PrintFrame, printReportHtmlInNewWindow } from "@/components/report";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { cardsPrintHtml, cleanDoc, type CardDoc } from "@/lib/gift-card-design";
+import { usePrintClipMasks } from "@/components/card-designer/card-layers";
 import { useSearchParams } from "next/navigation";
 import { apiFetch } from "@/lib/api";
 import { usePrintLog } from "@/components/report/use-print-log";
@@ -44,11 +45,13 @@ function Sheets() {
       .catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sp]);
+  const cardDocs = useMemo(() => cards.map((c) => c.doc), [cards]);
+  const { clipMask } = usePrintClipMasks(cardDocs);   // ชั้นตัดตามชั้นล่าง (รอบ 4 ข้อ 15)
   const cardHtml = useMemo(() => {
     if (!cards.length) return "";
     const origin = typeof window !== "undefined" ? window.location.origin : "";
-    return cardsPrintHtml(cards.map((c) => c.doc), "sheet", { r2ToUrl: (k) => { const u = r2ImageUrl(k, 1600); return u ? origin + u : null; }, origin, title: `การ์ดของขวัญ ${cards.length} ใบ` });
-  }, [cards]);
+    return cardsPrintHtml(cards.map((c) => c.doc), "sheet", { r2ToUrl: (k) => { const u = r2ImageUrl(k, 1600); return u ? origin + u : null; }, origin, title: `การ์ดของขวัญ ${cards.length} ใบ`, clipMask });
+  }, [cards, clipMask]);
   const trackCards = usePrintLog("gift_card", cards.map((c) => ({ doc_id: c.id, doc_no: c.order_no })));
   const printCards = () => {
     if (!cardHtml) return;

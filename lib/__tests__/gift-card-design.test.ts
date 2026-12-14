@@ -349,3 +349,39 @@ describe("แผงแต่งรูป — id ฟิลเตอร์ไม�
     expect(a[0]).toBe(a2[0]);
   });
 });
+
+describe("ชั้นปรับ + ตัดตามชั้นล่าง (รอบ 4 ข้อ 15)", () => {
+  const r2k = (k: string) => `/img/${k}`;
+  const mk = (els: unknown[]) => cleanDoc({ w: 100, h: 50, bg: { color: "#123456", image: "r2:x/bg.png", fit: "cover" }, els });
+  const img = (id: string, x: Record<string, unknown> = {}) => ({ id, kind: "image", x: 0, y: 0, w: 20, h: 20, src: `r2:x/${id}.png`, ...x });
+  it("cleanEl รับชั้นปรับ: กรอบเต็มการ์ดเสมอ · เก็บ clip/fxOff", () => {
+    const d = mk([img("a", { clip: true, fxOff: true }), { id: "w", kind: "adjust", x: 9, y: 9, w: 3, h: 3, look: { preset: "bw" } }]);
+    expect(d.els[1]).toMatchObject({ kind: "adjust", x: 0, y: 0, w: 100, h: 50, look: { preset: "bw" } });
+    expect(d.els[0]).toMatchObject({ clip: true, fxOff: true });
+  });
+  it("ชั้นปรับทั้งการ์ด = ห่อพื้น+ชิ้นใต้ด้วยฟิลเตอร์ · ชิ้นเหนือไม่โดน", () => {
+    const html = cardHtml(mk([img("a"), { id: "w", kind: "adjust", look: { preset: "bw" } }, img("top")]), { r2ToUrl: r2k });
+    const wrap = html.indexOf("filter:");
+    expect(wrap).toBeGreaterThan(0);
+    expect(html.indexOf("x/bg.png")).toBeGreaterThan(wrap);
+    expect(html.indexOf("x/a.png")).toBeGreaterThan(wrap);
+    expect(html.indexOf("background:#123456", wrap)).toBeGreaterThan(wrap);
+    expect(html.indexOf("x/top.png")).toBeGreaterThan(html.indexOf("x/a.png"));
+  });
+  it("ปิดการแต่งหลัก (fxOff) = ชั้นปรับไม่ห่อ", () => {
+    const html = cardHtml(mk([img("a"), { id: "w", kind: "adjust", fxOff: true, look: { preset: "bw" } }]), { r2ToUrl: r2k });
+    expect(html).not.toContain("filter:");
+  });
+  it("ตัดตามชั้นล่าง: ยังไม่มีมาสก์ = ซ่อน · มีมาสก์ = mask-image ขนาดเต็มการ์ด", () => {
+    const doc = mk([img("base"), img("kid", { clip: true })]);
+    expect(cardHtml(doc, { r2ToUrl: r2k })).toContain("visibility:hidden");
+    const html = cardHtml(doc, { r2ToUrl: r2k, clipMask: (b, c) => (b.id === "base" && c.w === 100 ? "data:image/png;base64,QQ" : null) });
+    expect(html).toContain("mask-image:url('data:image/png;base64,QQ')");
+    expect(html).toContain("mask-size:100% 100%");
+    expect(html.indexOf("x/kid.png")).toBeGreaterThan(html.indexOf("mask-image"));
+  });
+  it("การ์ดเดิม (ไม่มีของใหม่) = HTML เหมือนเดิมทุกตัวอักษร", () => {
+    const doc = mk([img("a"), img("b")]);
+    expect(cardHtml(doc, { r2ToUrl: r2k })).not.toMatch(/mask-image|visibility:hidden/);
+  });
+});

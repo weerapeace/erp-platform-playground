@@ -13,10 +13,11 @@ import { useT } from "@/components/i18n";
 import { tr } from "@/lib/lang";
 import { r2ImageUrl } from "@/lib/r2-image";
 import { fxDefsSvg, renderLook } from "@/lib/photo-fx";
+import { CardLayers } from "./card-layers";
 import type { TextFontOption } from "@/lib/text-style";
 import {
   CARD_FONTS, CARD_MAX_ELS, FONT_SIZE_MAX, FONT_SIZE_MIN, elBox, elSrc, fontStack, googleFontsHref, newTextEl, resolveSrc, textCss,
-  faceDoc, isFolded, withFace, sampleView,
+  faceDoc, isFolded, withFace, sampleView, drawnLook,
   type CardDoc, type CardEl, type CardFace, type CardRole, type CardTextStyle,
   CARD_FONT_LABEL_EN as FONT_LABEL_EN,
 } from "@/lib/gift-card-design";
@@ -85,8 +86,9 @@ export function cardFontOptions(uploaded: UploadedFont[] = [], tx: (th: string, 
 /** sample = ข้อความตัวอย่างแทนข้อความจริง (บนจอเท่านั้น) · faint = จาง ๆ (ช่องยังว่าง) */
 /** แต่งรูป (lib/photo-fx) → ฟิลเตอร์ + svg defs ข้างชิ้น · plainLook = วาดแบบไม่แต่ง (ปุ่มกดค้างดูต้นฉบับ) */
 function elFx(e: CardEl, k: number, plainLook?: boolean): { css: CSSProperties; defs: React.ReactNode } {
-  if (!e.look || plainLook) return { css: {}, defs: null };
-  const fx = renderLook(e.look, e.id, k, { sizePx: { w: e.w * k, h: e.h * k }, maskHref: (m) => resolveSrc(m.src, r2Url) });
+  const look = drawnLook(e);
+  if (!look || plainLook || e.kind === "adjust") return { css: {}, defs: null };
+  const fx = renderLook(look, e.id, k, { sizePx: { w: e.w * k, h: e.h * k }, maskHref: (m) => resolveSrc(m.src, r2Url) });
   const css: CSSProperties = { ...(fx.filter ? { filter: fx.filter } : {}), ...(fx.blend ? { mixBlendMode: fx.blend } : {}) };
   return { css, defs: fx.defs ? <span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: fxDefsSvg(fx.defs) }} /> : null };
 }
@@ -127,14 +129,11 @@ export function CardPreview({ doc, width, className = "", maxHeight, marks = fal
   const [ref, boxW] = useWidth<HTMLDivElement>();
   let k = (width ?? boxW) / doc.w;
   if (maxHeight && doc.h * k > maxHeight) k = maxHeight / doc.h;
-  const bg = resolveSrc(doc.bg.image, r2Url);
   return (
     <div ref={ref} className={className} style={width ? { width } : undefined}>
       {k > 0 && (
         <div style={{ position: "relative", overflow: "hidden", isolation: "isolate", width: doc.w * k, height: doc.h * k, background: doc.bg.color, margin: "0 auto" }} className="rounded-[2px] shadow-sm ring-1 ring-black/10">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          {bg && <img src={bg} alt="" draggable={false} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: doc.bg.fit }} />}
-          {doc.els.filter((e) => !e.hidden).map((e) => <CardElView key={e.id} e={e} k={k} />)}
+          <CardLayers doc={doc} k={k} renderEl={(e) => <CardElView e={e} k={k} />} />
           {(marks || fold) && <ScreenMarks doc={marks ? doc : { ...doc, els: [] }} k={k} fold={fold} labels={false} />}
           {safeArea && <SafeAreaMarks safe={safeArea} />}
         </div>
@@ -170,7 +169,6 @@ export function CardQuickEdit({ doc, onChange, message, onMessage, maxHeight = 2
   const [sel, setSel] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const drag = useRef<{ id: string; sx: number; sy: number; ox: number; oy: number } | null>(null);
-  const bg = resolveSrc(cur.bg.image, (key) => r2ImageUrl(key));
   const setFaceDoc = (f: CardDoc) => onChange(withFace(doc, folded ? face : "out", f));
   const patchEl = (id: string, p: Partial<CardEl>) => setFaceDoc({ ...cur, els: cur.els.map((e) => (e.id === id ? { ...e, ...p } : e)) });
   const texts = cur.els.filter((e) => e.kind === "text" && !e.hidden);
@@ -209,9 +207,7 @@ export function CardQuickEdit({ doc, onChange, message, onMessage, maxHeight = 2
       <div ref={ref} className="touch-none select-none" onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerDown={() => setSel(null)}>
         {k > 0 && (
           <div style={{ position: "relative", overflow: editing ? "visible" : "hidden", width: cur.w * k, height: cur.h * k, background: cur.bg.color, margin: "0 auto" }} className="rounded-[2px] shadow-sm ring-1 ring-black/10">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            {bg && <img src={bg} alt="" draggable={false} style={{ position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: cur.bg.fit }} />}
-            {cur.els.filter((e) => !e.hidden).map((e) => {
+            <CardLayers doc={cur} k={k} renderEl={(e) => {
               if (e.kind !== "text") return <CardElView key={e.id} e={e} k={k} />;
               if (editing === e.id) return (
                 <InlineTextEditor key={e.id} e={e} k={k} value={e.role === "message" ? message : e.text ?? ""}
@@ -227,7 +223,7 @@ export function CardQuickEdit({ doc, onChange, message, onMessage, maxHeight = 2
                   <div style={{ position: "absolute", inset: 0, transform: "none" }}><CardElView e={{ ...e, x: 0, y: 0, rot: 0 }} k={k} sample={sampleView(e, { on: false, len: "short" })} /></div>
                 </div>
               );
-            })}
+            }} />
             {folded && face === "in" && (doc.fold === "side"
               ? <div className="pointer-events-none absolute top-0 h-full border-l-[1.5px] border-dashed border-rose-400" style={{ left: (cur.w / 2) * k }} />
               : <div className="pointer-events-none absolute left-0 w-full border-t-[1.5px] border-dashed border-rose-400" style={{ top: (cur.h / 2) * k }} />)}

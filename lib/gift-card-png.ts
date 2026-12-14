@@ -9,7 +9,8 @@
 import { apiFetch } from "@/lib/api";
 import { htmlToPngBlob } from "@/lib/html-to-png";
 import { r2ImageUrl } from "@/lib/r2-image";
-import { cardHtml, resolveSrc, docFonts, findCardFont, googleFontsHref, isUploadFont, uploadFontFamily, type CardDoc } from "@/lib/gift-card-design";
+import { buildStack, clipBases } from "@/lib/card-stack";
+import { cardHtml, clipMaskKey, hasClipLayers, resolveSrc, docFonts, findCardFont, googleFontsHref, isUploadFont, uploadFontFamily, type CardDoc, type CardEl, type ClipMaskFn } from "@/lib/gift-card-design";
 
 const cache = new Map<string, Promise<string>>();
 
@@ -63,9 +64,48 @@ async function embeddedMasks(doc: CardDoc): Promise<Map<string, string>> {
   return out;
 }
 
+/**
+ * มาสก์ตัด (รอบ 4 ข้อ 15) — วาดชั้นฐานชิ้นเดียว (ไม่แต่ง ทึบเต็ม) ลงรูปใสขนาดเท่าการ์ด → data URL
+ *   ตัววาดทุกที่ใส่เป็น mask-image ของชุดชั้นที่ตัด · รูปทรงเดียวกับบนการ์ดเป๊ะ (หมุน/บิด/ตัวอักษร/ฟอนต์)
+ *   จำไว้ตามรูปทรง (clipMaskKey + ขนาด) — พิมพ์ข้อความใหม่ = ทำใหม่
+ */
+const clipCache = new Map<string, Promise<string>>();
+export async function cardClipMask(doc: Pick<CardDoc, "w" | "h">, base: CardEl, pxPerMm: number): Promise<string> {
+  const key = `${doc.w}x${doc.h}@${pxPerMm}:${clipMaskKey(base)}`;
+  let hit = clipCache.get(key);
+  if (!hit) {
+    hit = (async () => {
+      const solo: CardDoc = { v: 1, w: doc.w, h: doc.h, bg: { color: "transparent", image: null, fit: "cover" }, els: [{ ...base, look: undefined, opacity: 1, hidden: false, clip: false }] } as CardDoc;
+      const css = await embeddedFontCss(solo);
+      const blob = await htmlToPngBlob(`<style>${css}</style>${cardHtml(solo, { r2ToUrl: (k) => r2ImageUrl(k), pxPerMm })}`, { width: Math.round(doc.w * pxPerMm), scale: 1, background: "transparent" });
+      return await new Promise<string>((ok, fail) => { const fr = new FileReader(); fr.onload = () => ok(String(fr.result)); fr.onerror = () => fail(fr.error); fr.readAsDataURL(blob); });
+    })();
+    hit.catch(() => clipCache.delete(key));
+    clipCache.set(key, hit);
+    if (clipCache.size > 60) clipCache.delete(clipCache.keys().next().value as string);
+  }
+  return hit;
+}
+
+/** มาสก์ตัดทุกชั้นฐานของการ์ด (หลายใบ/ด้านในการ์ดพับ) → ส่งเป็น clipMask ให้ cardHtml · ทำไม่ได้ = ชั้นที่ตัดไม่โชว์ (ไม่ให้ทั้งใบพัง) */
+export async function cardClipMasks(docs: CardDoc | readonly CardDoc[], pxPerMm: number): Promise<ClipMaskFn> {
+  const list = Array.isArray(docs) ? docs : [docs];
+  const got = new Map<string, string>();
+  const keyOf = (b: CardEl, c: { w: number; h: number }) => `${c.w}x${c.h}:${clipMaskKey(b)}`;
+  const jobs: Promise<void>[] = [];
+  for (const d of list as CardDoc[]) for (const els of [d.els, d.inside?.els ?? []]) for (const b of clipBases(buildStack(els))) {
+    const key = keyOf(b, d);
+    if (got.has(key)) continue;
+    got.set(key, "");
+    jobs.push(cardClipMask(d, b, pxPerMm).then((u) => { got.set(key, u); }, () => { got.delete(key); }));
+  }
+  await Promise.all(jobs);
+  return (base, card) => got.get(keyOf(base, card)) || null;
+}
+
 /** การ์ด 1 ใบ → PNG · pxPerMm 12 ≈ 300 dpi */
 export async function cardToPngBlob(doc: CardDoc, pxPerMm = 12): Promise<Blob> {
-  const [css, masks] = await Promise.all([embeddedFontCss(doc), embeddedMasks(doc)]);
-  const html = `<style>${css}</style>${cardHtml(doc, { r2ToUrl: (k) => r2ImageUrl(k), pxPerMm, maskHref: (src) => masks.get(src) ?? null })}`;
+  const [css, masks, clipMask] = await Promise.all([embeddedFontCss(doc), embeddedMasks(doc), hasClipLayers(doc) ? cardClipMasks(doc, pxPerMm) : null]);
+  const html = `<style>${css}</style>${cardHtml(doc, { r2ToUrl: (k) => r2ImageUrl(k), pxPerMm, maskHref: (src) => masks.get(src) ?? null, clipMask: clipMask ?? undefined })}`;
   return htmlToPngBlob(html, { width: Math.round(doc.w * pxPerMm), scale: 1, background: doc.bg.color });
 }
