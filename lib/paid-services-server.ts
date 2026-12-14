@@ -121,14 +121,15 @@ export async function loadBudget(force = false): Promise<PaidBudget> {
 
 const SPEND_TTL_MS = 60_000;
 /** countByKeyUser / thbByKeyUser = จำนวนครั้ง / บาท ที่สำเร็จ ต่อ "<service key>|<user id>" — ใช้กับโควตาต่อคนรายฟีเจอร์ */
-type Spend = { total: number; byKey: Map<string, number>; byUser: Map<string, number>; countByKeyUser: Map<string, number>; thbByKeyUser: Map<string, number> };
+/** callsByKey / allThbByKey = จำนวนครั้งที่สำเร็จ / มูลค่ารวม (นับเครดิต Claude ด้วย) ต่อฟีเจอร์ — ป้ายราคาปุ่ม AI (lib/ai-price-server) */
+type Spend = { total: number; byKey: Map<string, number>; byUser: Map<string, number>; countByKeyUser: Map<string, number>; thbByKeyUser: Map<string, number>; callsByKey: Map<string, number>; allThbByKey: Map<string, number> };
 const keyUser = (key: string, userId: string) => `${splitPlaceKey(key).key}|${userId.toLowerCase()}`;
 let spendCache: { at: number; month: string; spend: Spend } | null = null;
 /** ยอดใช้ GPT เดือนนี้ (บาท ประมาณ) — รวม + แยกรายบริการ (รวมทุกที่ของบริการนั้น) */
 export async function monthSpend(force = false): Promise<Spend> {
   const month = monthKeyBangkok();
   if (!force && spendCache && spendCache.month === month && Date.now() - spendCache.at < SPEND_TTL_MS) return spendCache.spend;
-  const spend: Spend = { total: 0, byKey: new Map(), byUser: new Map(), countByKeyUser: new Map(), thbByKeyUser: new Map() };
+  const spend: Spend = { total: 0, byKey: new Map(), byUser: new Map(), countByKeyUser: new Map(), thbByKeyUser: new Map(), callsByKey: new Map(), allThbByKey: new Map() };
   try {
     const start = monthStartBangkokIso();
     for (let from = 0; from < 500_000; from += 10_000) {
@@ -138,6 +139,7 @@ export async function monthSpend(force = false): Promise<Spend> {
         // Claude จ่ายจากเครดิตรายเดือนแล้ว → ไม่นับเป็นเงินบาท (นับแค่จำนวนครั้งสำหรับโควตาแบบครั้ง)
         const v = isClaudeModel(r.model) ? 0 : Number(r.est_cost_thb ?? 0); const k = splitPlaceKey(r.key).key;
         spend.total += v; spend.byKey.set(k, (spend.byKey.get(k) ?? 0) + v);
+        spend.callsByKey.set(k, (spend.callsByKey.get(k) ?? 0) + 1); spend.allThbByKey.set(k, (spend.allThbByKey.get(k) ?? 0) + Number(r.est_cost_thb ?? 0));
         if (r.user_id) {
           spend.byUser.set(r.user_id, (spend.byUser.get(r.user_id) ?? 0) + v);
           const ku = keyUser(k, r.user_id); spend.countByKeyUser.set(ku, (spend.countByKeyUser.get(ku) ?? 0) + 1); spend.thbByKeyUser.set(ku, (spend.thbByKeyUser.get(ku) ?? 0) + v);
@@ -421,6 +423,7 @@ async function guardedGpt<T>(
     if (spendCache && spendCache.month === monthKeyBangkok()) {
       const money = isClaudeModel(r.model) ? 0 : cost;   // Claude = เครดิต ไม่นับเป็นเงินบาท (ตรงกับ monthSpend)
       spendCache.spend.total += money; spendCache.spend.byKey.set(key, (spendCache.spend.byKey.get(key) ?? 0) + money);
+      spendCache.spend.callsByKey.set(key, (spendCache.spend.callsByKey.get(key) ?? 0) + 1); spendCache.spend.allThbByKey.set(key, (spendCache.spend.allThbByKey.get(key) ?? 0) + cost);
       if (userId) {
         spendCache.spend.byUser.set(userId, (spendCache.spend.byUser.get(userId) ?? 0) + money);
         const ku = keyUser(key, userId); spendCache.spend.countByKeyUser.set(ku, (spendCache.spend.countByKeyUser.get(ku) ?? 0) + 1); spendCache.spend.thbByKeyUser.set(ku, (spendCache.spend.thbByKeyUser.get(ku) ?? 0) + money);

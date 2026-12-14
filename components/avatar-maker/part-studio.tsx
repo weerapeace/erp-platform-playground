@@ -14,6 +14,8 @@ import { useT } from "@/components/i18n";
 import { Icon } from "@/components/icon";
 import { ConfirmDialog } from "@/components/modal";
 import { useToast } from "@/components/toast";
+import { AiPriceTag, useAiCostNotice, useAiPrice } from "@/components/ai-price-tag";
+import { formatAiThb } from "@/lib/ai-price";
 import { avatarPickable,
   AVATAR_GENDERED, avatarModePrompt, isLayerCat, avatarMultiPrompt, avatarOptions, normalizeAvatar,
   AVATAR_SWATCHES, AVATAR_ZONE_KEYS, isZoneCat, type AvatarCategory, type AvatarConfig, type AvatarExtraPart, type AvatarGender,
@@ -187,17 +189,23 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
     if (r.fail) toast.error(t(`ส่งแล้ว ${r.ok} · ผิดพลาด ${r.fail} (ดูป้ายแดงในคิว)`, `Sent ${r.ok}, failed ${r.fail} (see red badges)`));
     else toast.success(t(`ส่งแล้ว ${r.ok} ชิ้น · รอแอดมินอนุมัติ`, `Sent ${r.ok} parts for approval`));
   };
+  // ป้ายราคาปุ่ม AI (ของกลาง) — แอดมินเห็นราคา · กดเสร็จแจ้งราคาจริง · พนักงานเห็นแค่ใช้ได้อีกกี่ครั้ง
+  const aiCost = useAiCostNotice("ai.avatar_part_name");
+  const aiPrice = useAiPrice("ai.avatar_part_name");
   const aiOne = async () => {
     if (!it) return;
     const e = await q.aiName(it.id);
-    if (e) toast.error(e);
+    if (e) toast.error(e); else void aiCost.notify(1, t("AI ตั้งชื่อให้แล้ว · แก้ต่อได้", "AI named it. You can edit."));
   };
   const aiTargets = q.items.filter((x) => !x.sent && curOf(x) && (!x.nameTh.trim() || !x.nameEn.trim()));
   const aiAll = async () => {
-    let fail = 0; let msg = "";
-    for (const x of aiTargets) { const e = await q.aiName(x.id, true); if (e) { fail++; msg = e; if (fail >= 2) break; } }
-    if (fail) toast.error(msg); else toast.success(t("AI ตั้งชื่อให้แล้ว · แก้ต่อได้", "AI named them. You can edit."));
+    let fail = 0; let ok = 0; let msg = "";
+    for (const x of aiTargets) { const e = await q.aiName(x.id, true); if (e) { fail++; msg = e; if (fail >= 2) break; } else ok++; }
+    if (fail) toast.error(msg);
+    const shown = ok > 0 && await aiCost.notify(ok, t("AI ตั้งชื่อให้แล้ว · แก้ต่อได้", "AI named them. You can edit."));
+    if (!fail && !shown) toast.success(t("AI ตั้งชื่อให้แล้ว · แก้ต่อได้", "AI named them. You can edit."));
   };
+  const aiAllPrice = aiPrice?.cost ? formatAiThb(aiPrice.cost.per_call_thb * aiTargets.length) : null;
 
   const missing = it ? [!cur && t("รูป", "image"), !it.nameTh.trim() && t("ชื่อ", "name")].filter(Boolean) as string[] : [t("รูป", "image"), t("ชื่อ", "name")];
   const btn = "inline-flex h-9 w-full items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-left text-xs text-slate-700 hover:border-blue-300 hover:bg-blue-50/40";
@@ -453,7 +461,8 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
               <div className="flex flex-wrap items-center gap-1.5">
                 <button type="button" className={small} onClick={aiOne} disabled={!cur || it.naming} title={t("ใช้เครดิต AI", "Uses AI credits")}><Icon name="sparkles" /> {it.naming ? t("กำลังคิดชื่อ…", "Thinking…") : t("AI ตั้งชื่อ", "AI name")}</button>
                 {q.items.length > 1 && <button type="button" className={small} onClick={() => setAskAiAll(true)} disabled={!aiTargets.length || q.items.some((x) => x.naming)} title={t("ใช้เครดิต AI", "Uses AI credits")}><Icon name="sparkles" /> {t("ทั้งคิว", "Whole queue")}</button>}
-                <span className="text-[10px] text-slate-400">{t("ใช้เครดิต AI · แก้ชื่อต่อได้", "Uses AI credits · editable")}</span>
+                <AiPriceTag k="ai.avatar_part_name" />
+                <span className="text-[10px] text-slate-400">{t("แก้ชื่อต่อได้", "Editable")}</span>
               </div>
             )}
             {q.items.length > 0 && <button type="button" className={`${small} w-full justify-center`} onClick={() => setNamesOpen(true)}><Icon name="clipboard" /> {t("วางรายชื่อจาก ChatGPT", "Paste names from ChatGPT")}</button>}
@@ -473,7 +482,7 @@ export function PartStudio({ extra, cat: catProp, onCat, onDone }: { extra: Avat
         confirmText={t("ล้างคิว", "Clear queue")} onConfirm={() => { setAskClear(false); q.clearAll(); }} />
       <ConfirmDialog open={askAiAll} onClose={() => setAskAiAll(false)}
         title={t("ให้ AI ตั้งชื่อทั้งคิว?", "Let AI name the whole queue?")}
-        message={t(`ตั้งชื่อ ${aiTargets.length} รูปที่ยังไม่มีชื่อ (รูปละ 1 ครั้ง · ใช้เครดิต AI) · ชื่อที่ตั้งไว้แล้วไม่ถูกทับ`, `Names ${aiTargets.length} images without names (one AI call each, uses credits). Existing names are kept.`)}
+        message={t(`ตั้งชื่อ ${aiTargets.length} รูปที่ยังไม่มีชื่อ (รูปละ 1 ครั้ง · ใช้เครดิต AI${aiAllPrice ? ` · ประมาณ ${aiAllPrice}` : ""}) · ชื่อที่ตั้งไว้แล้วไม่ถูกทับ`, `Names ${aiTargets.length} images without names (one AI call each, uses credits${aiAllPrice ? `, about ${aiAllPrice}` : ""}). Existing names are kept.`)}
         confirmText={t("ตั้งชื่อ", "Name them")} onConfirm={() => { setAskAiAll(false); void aiAll(); }} />
     </section>
   );

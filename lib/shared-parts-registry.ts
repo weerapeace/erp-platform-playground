@@ -1170,6 +1170,14 @@ export const SHARED_PARTS: SharedPart[] = [
     notWhen: "ตอนโหลดหน้า ให้ใช้ LoadingState",
   },
   {
+    key: "ai-price-tag", label: "ป้ายราคาปุ่ม AI", code: "AiPriceTag · useAiCostNotice · useAiPrice", category: "state",
+    source: { path: "components/ai-price-tag" },
+    what: "ป้ายข้างปุ่มที่กดให้ AI ทำผ่าน API (เจ้าของสั่ง 2026-12-14): แอดมิน (admin.paid_services) เห็น ~ราคาต่อครั้ง + รุ่น (ม่วง = เครดิต Claude · ส้ม = เงินบาท) ชี้/แตะ = ยอดฟีเจอร์นี้เดือนนี้ · กดเสร็จแจ้งมุมจอราคาจริง (useAiCostNotice) · พนักงานเห็นแค่ \"ใช้ได้อีก N ครั้ง\" · ราคาคิดจากศูนย์ AI ที่เดียว (/api/ai/price · lib/ai-price-server)",
+    when: "ทุกปุ่มที่กดแล้วเรียก aiChat (ฟีเจอร์ ai_chat ในทะเบียน lib/paid-services) — ปุ่ม AI ใหม่ต้องวาง (เทสต์ lib/__tests__/ai-price-tag.test.ts บังคับ)",
+    notWhen: "ห้ามเขียนป้ายราคา/คิดราคาเองในหน้า · งาน AI อัตโนมัติที่ไม่มีปุ่มให้กด → ใส่ AI_PRICE_NO_BUTTON ใน lib/ai-price.ts แทน",
+    doc: "ai-price-tag.md",
+  },
+  {
     key: "toast", label: "แจ้งผลลอยมุมจอ", code: "Toast", category: "state",
     source: { path: "components/toast" },
     what: "ข้อความ สำเร็จ / ผิดพลาด / เตือน ลอยมุมขวาบน · ผิดพลาดมีปุ่มคัดลอกรายละเอียด · toast.undo() ปุ่มย้อนกลับนับ 5 วินาที หลังลบ/ย้าย",

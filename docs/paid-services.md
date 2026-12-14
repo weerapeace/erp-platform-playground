@@ -25,6 +25,7 @@
    - Cloudflare AI: `const ai = await getAiFor("cf.xxx")` (null = ปิด/ยังไม่ตั้งค่า)
    - อื่น ๆ: `if (!(await serviceOn("xxx"))) …` แล้ว `await logServiceUse("xxx", { ok })`
 3. รันเทสต์ `paid-services-guard` — เรียกตรง / key ไม่ลงทะเบียน / ไฟล์ในทะเบียนไม่ตรง = ไม่ผ่าน
+4. **ปุ่มที่คนกด → วางป้ายราคา `<AiPriceTag k="ai.xxx" />` ข้างปุ่ม** (เจ้าของสั่ง 2026-12-14 · แอดมินเห็นราคา พนักงานเห็นแค่ใช้ได้อีกกี่ครั้ง) · หลังทำเสร็จ `useAiCostNotice("ai.xxx").notify(n)` แจ้งราคาจริง — คู่มือ `docs/ai-price-tag.md` · เทสต์ `ai-price-tag` บังคับ
 
 ## ถ้าปิดแล้วเกิดอะไร
 - GPT ส่วนใหญ่: ปุ่มขึ้นข้อความ "ผู้ดูแลปิดฟีเจอร์นี้ไว้" (ServiceOffError) — กรอกเองได้ตามปกติ
