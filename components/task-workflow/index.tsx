@@ -7,12 +7,14 @@
  *   ระบบกฎ = ตัวเดียวกับเส้นทางงานฝ่ายผลิต (useFlowSteps · AlertRulePopup · ChainRulePopup · StepRulesTab) ห้ามทำชุดที่ 2
  *     → แก้/ปิด/ลบ(ถังขยะ)/ย้อนกลับได้ + ประวัติ audit ผ่าน /api/flow-map/steps เหมือนเดิม · ตั้งกฎได้เฉพาะแอดมิน (canEdit)
  *   สถานะ/เส้นทางจริงแก้ที่ /tasks/settings?tab=status (ผังนี้อ่านจากที่นั่น) · ตัวเลข = /api/creative-tasks/workflow · กติกา lib/task-workflow
+ *   แท็บ บอทไลน์ (Ref) + กล่องจากไลน์ = components/task-workflow/line-ref-bot.tsx (docs/line-ref-bot.md)
  *   ใช้ของกลาง: ERPModal · ScrollTabs · Icon · useT · FlowInbox · StepRulesTab · ChainRulePopup · statusColor
  */
 import Link from "next/link";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ERPModal } from "@/components/modal";
 import { ScrollTabs } from "@/components/scroll-tabs";
+import { LineRefBotSettings, LineRefInbox } from "./line-ref-bot";
 import { Icon } from "@/components/icon";
 import { useT, useLang } from "@/components/i18n";
 import { apiFetch } from "@/lib/api";
@@ -31,20 +33,22 @@ const fmt = (n: number) => n.toLocaleString("th-TH");
 const newId = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`);
 /** คำเรียกของแต่ละเส้นทาง [ไทย, อังกฤษ] */
 const UNIT: Record<TwFlow, [string, string]> = { task: ["งาน", "tasks"], post: ["โพสต์", "posts"], album: ["อัลบั้ม", "albums"], pt: ["ตั๋ว", "tickets"] };
-type Tab = "task" | "content" | "pt" | "rules" | "inbox";
+type Tab = "task" | "content" | "pt" | "rules" | "inbox" | "linebot" | "lineinbox";
 const TAB_KEY = "task-workflow-tab";   // จำแท็บล่าสุด (ต่อเครื่อง/คน) — ข้อ 3
-const isTab = (v: unknown): v is Tab => typeof v === "string" && ["task", "content", "pt", "rules", "inbox"].includes(v);
+const isTab = (v: unknown): v is Tab => typeof v === "string" && ["task", "content", "pt", "rules", "inbox", "linebot", "lineinbox"].includes(v);
 
 export function TaskWorkflowPopup({ onClose, onOpenTask }: { onClose: () => void; onOpenTask: (id: string) => void }) {
   const t = useT();
   const api = useFlowSteps();
   const [tab, setTabRaw] = useState<Tab>(() => { try { const v = localStorage.getItem(TAB_KEY); return isTab(v) ? v : "task"; } catch { return "task"; } });
   const setTab = (v: Tab) => { setTabRaw(v); try { localStorage.setItem(TAB_KEY, v); } catch { /* โหมดส่วนตัว */ } };
+  const [lineCount, setLineCount] = useState(0);
   const nRules = (["task", "post", "pt"] as const).reduce((a, k) => { const r = stepRules(api.scene, k); return a + r.alerts.length + r.chains.length; }, 0);
   const settingsHref = tab === "content" ? TW_SETTINGS_HREF.post : tab === "pt" ? TW_SETTINGS_HREF.pt : TW_SETTINGS_HREF.task;
   const tabs: [Tab, string][] = [
     ["task", t("งาน (Task)", "Tasks")], ["content", t("คอนเทนต์", "Content")], ["pt", t("ช่าง Pattern", "Pattern")],
     ["rules", nRules ? t(`กฎทั้งหมด (${nRules})`, `All rules (${nRules})`) : t("กฎทั้งหมด", "All rules")], ["inbox", t("รอยืนยัน", "To confirm")],
+    ["linebot", t("บอทไลน์ (Ref)", "LINE bot (Ref)")], ["lineinbox", lineCount ? t(`กล่องจากไลน์ (${lineCount})`, `LINE inbox (${lineCount})`) : t("กล่องจากไลน์", "LINE inbox")],
   ];
 
   return (
@@ -53,7 +57,7 @@ export function TaskWorkflowPopup({ onClose, onOpenTask }: { onClose: () => void
       description={t("ผังเส้นทางสถานะ งาน · คอนเทนต์ · ช่าง Pattern + ตั้งแจ้งเตือนและกฎอัตโนมัติ (ระบบเดียวกับฝ่ายผลิต)", "Status flows for tasks, content and pattern work + alerts and automation (same system as production)")}
       headerActions={
         <div className="flex items-center gap-1">
-          {tab !== "rules" && tab !== "inbox" && (
+          {tab !== "rules" && tab !== "inbox" && tab !== "linebot" && tab !== "lineinbox" && (
             <Link href={settingsHref} className="h-8 px-2.5 inline-flex items-center gap-1 rounded-lg text-[12px] text-slate-600 hover:bg-slate-100" title={tab === "task" ? t("เพิ่ม/แก้สถานะและเส้นทางที่ย้ายได้", "Add or edit statuses and allowed moves") : t("เปิดหน้าของเส้นทางนี้", "Open this flow's page")}>
               <Icon value={tab === "task" ? "i:settings" : "i:external-link"} size={13} /><span className="hidden sm:inline">{tab === "task" ? t("แก้สถานะ/เส้นทาง", "Edit statuses") : t("เปิดหน้า", "Open page")}</span>
             </Link>
@@ -86,6 +90,10 @@ export function TaskWorkflowPopup({ onClose, onOpenTask }: { onClose: () => void
         )
       ) : tab === "inbox" ? (
         <FlowInbox />
+      ) : tab === "linebot" ? (
+        <LineRefBotSettings />
+      ) : tab === "lineinbox" ? (
+        <LineRefInbox onOpenTask={onOpenTask} onCount={setLineCount} />
       ) : tab === "content" ? (
         <div className="space-y-6">
           <FlowView flow="post" api={api} onOpenTask={onOpenTask} caption={t("โพสต์ในปฏิทินคอนเทนต์", "Posts in the content calendar")} />

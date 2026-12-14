@@ -110,6 +110,7 @@ export const ENTITY_INFO: Record<string, AuditEntityInfo> = {
   wh_floor_version:              E("stock", "ผังคลัง 3D · ประวัติผังชั้น", () => "/inventory/layout"),
   wh_zone_color:                 E("stock", "ผังคลัง 3D · สีโซนสต็อก", () => "/inventory/layout"),
   creative_task:                 E("creative", "งาน", (id) => `/tasks?task=${id}`),
+  creative_line_ref:             E("creative", "รูป Ref จากไลน์", () => "/tasks?workflow=lineinbox"),
   skus_v2:                       E("products", "SKU", (id) => `/master/skus?open=${id}`),
   sku_swatches:                  E("products", "แผ่น Swatch (แผงผ้า)", (id) => `/master/skus?swatch=${id}`),
   parent_skus_v2:               E("products", "Parent SKU", (id) => `/master/parent-skus?open=${id}`),

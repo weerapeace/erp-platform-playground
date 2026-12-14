@@ -190,6 +190,8 @@ export default function TasksPage() {
   useEffect(() => {
     const sp = new URLSearchParams(window.location.search);
     const tid = sp.get("task"); if (tid) setDetailId(tid);
+    // /tasks?workflow=<แท็บ> → เปิดป๊อปตั้งค่า Workflow ที่แท็บนั้น (เช่น ลิงก์ "กล่องจากไลน์" ที่บอทไลน์ Ref ตอบในกลุ่ม)
+    const wf = sp.get("workflow"); if (wf) { try { localStorage.setItem("task-workflow-tab", wf); } catch { /* โหมดส่วนตัว */ } setWorkflowOpen(true); }
     const v = sp.get("view");
     if (v === "queue" || v === "calendar" || v === "workload" || v === "report" || v === "kanban" || v === "canvas" || v === "overview" || v === "files") setView(v);
     else if (v === "table") setView("overview");   // แท็บตารางถูกรวมเข้าภาพรวมแล้ว → ลิงก์เดิมมาที่ภาพรวม

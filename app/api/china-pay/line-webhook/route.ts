@@ -12,6 +12,7 @@
  * งานที่ 4 "ไอเดียจากไลน์": รูป/ลิงก์/ข้อความในกลุ่ม slot design_idea → กล่องรอคัดในหน้าไอเดีย (lib/design-idea-line)
  * งานที่ 6 "ไลน์บริษัท": แชท 1:1 ของบอทที่ตั้งเป็นไลน์บริษัท (line_config.company_bot) → lib/line-company-server
  *  (แยกคน พนักงาน/ลูกค้า/ไม่รู้จัก · ตอบปุ่มเมนูล่างจอ · ส่งแชทลูกค้าต่อเข้าห้องแชทรวม) — docs/line-company-oa.md
+ * งานที่ 9 "บอท Ref": หัวหน้าแท็กบอท + ส่งรูปในกลุ่มที่ตั้งไว้ → ถามด้วยปุ่มตอบด่วน → เปิดงาน/แนบงาน/แผนคอนเทนต์ (lib/line-ref-bot-server)
  * งานที่ 3 "งานออกแบบจากไลน์": ข้อความ+รูปในกลุ่ม slot design_intake → ของกลาง lib/design-line-inbox
  *  (ของคนเดิมใน 5 นาที = ร่างเดียว → AI เดาชื่อ/แบรนด์/วันส่ง → กล่อง "จากไลน์" บน Design Dashboard → ตอบกลับในกลุ่ม)
  *
@@ -39,6 +40,7 @@ import { ingestLineChatEvents } from "@/lib/chat/line-server";
 import { companyBot, companyBotKeyOf, handleCompanyEvents, pickCompanyEvents } from "@/lib/line-company-server";
 import { handleTaskGroupAsks, pickTaskGroupAsks } from "@/lib/line-task-group-server";
 import { handleCustomerFileEvents, lineBusyGroups, pickCustomerFileEvents } from "@/lib/customer-files-line";
+import { handleRefBotEvents, loadRefBotSettings, pickRefBotEvents, refBotKeyOf } from "@/lib/line-ref-bot-server";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -136,6 +138,16 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     const taskAsks = bot.token && lineBotKeyFor(cur, "creative") === bot.key ? pickTaskGroupAsks(cur.groups?.creative, events) : [];
     if (taskAsks.length > 0) {
       after(() => handleTaskGroupAsks(admin, String(bot.token), taskAsks).catch((e) => console.error("[line-webhook] task group ask", e)));
+    }
+
+    // งานที่ 9 "บอท Ref": กลุ่มที่ตั้งในป๊อป Workflow (หน้า /tasks → บอทไลน์) · เฉพาะบอทที่ตั้งให้ตอบ · ตอบด้วย reply เท่านั้น
+    //   ไม่บังคับ Channel secret (บอทหลักยังไม่ได้ตั้ง) — ชุดต้องมีรูปที่ดึงจากไลน์ได้จริง + คนแท็กต้องผูกไลน์กับบัญชี ERP (lib/line-ref-bot-server)
+    if (bot.token) {
+      const refCfg = await loadRefBotSettings(admin).catch(() => null);
+      const refEvents = refCfg && refBotKeyOf(refCfg, cur) === bot.key ? pickRefBotEvents(refCfg, events) : [];
+      if (refCfg && refEvents.length > 0) {
+        after(() => handleRefBotEvents(admin, String(bot.token), bot.key, refCfg, refEvents).catch((e) => console.error("[line-webhook] ref bot", e)));
+      }
     }
 
     // งานที่ 8 "ไฟล์จากลูกค้า": กลุ่มแชตลูกค้าที่มีบอทไลน์บริษัทอยู่ → ไฟล์/รูปที่ลูกค้าส่งเข้าคลังไฟล์ (lib/customer-files-line)
