@@ -12,7 +12,7 @@
  */
 import { sheetGrid, type GiftCardConfig } from "@/lib/website-gift-cards";
 import { VECTOR_KEY_RE, cleanColorMap, vectorUrl } from "@/lib/svg-recolor";
-import { cleanPhotoLook, fxDefsSvg, fxKey, fxUid, renderFx, resolveLook, type PhotoLook } from "@/lib/photo-fx";
+import { cleanPhotoLook, fxDefsSvg, renderLook, type PhotoLook } from "@/lib/photo-fx";
 
 // ─── ชนิด ───
 
@@ -835,8 +835,7 @@ export function cardHtml(doc: CardDoc, opts: { r2ToUrl: (key: string) => string 
   for (const e of doc.els) {
     if (e.hidden) continue;
     const b = elBox(e, k, cssPxPerMm / k);
-    const fin = e.look ? resolveLook(e.look) : null;
-    const fx = fin ? renderFx(fin, fxUid(e.id, cssPxPerMm, fxKey(fin)), cssPxPerMm) : null;
+    const fx = e.look ? renderLook(e.look, e.id, cssPxPerMm) : null;
     if (fx?.defs) parts.push(fxDefsSvg(fx.defs));
     const box = cssStr({ position: "absolute", left: b.left, top: b.top, width: b.width, height: b.height, transform: b.transform, opacity: e.opacity, ...(fx?.filter ? { filter: fx.filter } : {}), ...(fx?.blend ? { mixBlendMode: fx.blend } : {}) } as Record<string, string | number>, unit);
     if (e.kind === "text" && e.style) {
