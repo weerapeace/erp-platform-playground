@@ -10,7 +10,7 @@
 import { CHAIN_RPC, CHAIN_TARGETS, CHAIN_DOCS, isChainDoc } from "@/lib/automation-chain";
 import { EV_TONES, isEvDoc, type EvDoc, type EvTone } from "@/lib/doc-events";
 
-export type CardLayout = "line" | "card" | "table";
+export type CardLayout = "line" | "card" | "table" | "v2";
 export type CardColor = "status" | EvTone;
 export type CardButton = "open" | "pdf" | "confirm" | "ack" | "reply";
 export type CardField = { name: string; value: string };
@@ -20,6 +20,7 @@ export const CARD_LAYOUTS: Record<CardLayout, { th: string; en: string; icon: st
   line: { th: "บรรทัดสั้น", en: "One line", icon: "i:minus" },
   card: { th: "การ์ด", en: "Card", icon: "i:id" },
   table: { th: "การ์ด + ตาราง", en: "Card + table", icon: "i:table" },
+  v2: { th: "การ์ดใหม่ (หัวใหญ่ · รูปในกรอบ · ปุ่มในการ์ด)", en: "New card (big heading · images · buttons inside)", icon: "i:layout-cards" },
 };
 export const CARD_BUTTONS: Record<CardButton, { th: string; en: string; icon: string }> = {
   open: { th: "เปิดเอกสาร", en: "Open document", icon: "i:external-link" },
@@ -84,7 +85,9 @@ export function parseCardCustomId(cid: string): { act: CardAct | "m"; doc: EvDoc
 
 // ── ประกอบข้อความ Discord ──
 export type CardEmbed = { title?: string; url?: string; description?: string; color?: number; thumbnail?: { url: string }; image?: { url: string }; fields?: { name: string; value: string; inline?: boolean }[]; footer?: { text: string } };
-export type CardMessage = { content?: string; embeds?: CardEmbed[]; components?: { type: 1; components: Record<string, unknown>[] }[]; allowed_mentions: { parse: string[]; users?: string[] } };
+export type CardMessage = { content?: string; embeds?: CardEmbed[]; components?: { type: number; components?: Record<string, unknown>[]; [k: string]: unknown }[]; allowed_mentions: { parse: string[]; users?: string[] }; flags?: number };
+/** Discord Components V2 (รอบ 7) — ข้อความแบบนี้ห้ามมี content/embeds */
+export const IS_COMPONENTS_V2 = 1 << 15;
 export type CardInput = {
   spec: DiscordCardSpec; title: string; body: string; fields: CardField[]; color: string;
   open?: string | null; print?: string | null; image?: string | null; doc?: EvDoc; id?: string; footer?: string; test?: boolean;
@@ -127,6 +130,7 @@ export function buildCardMessage(input: CardInput): CardMessage {
   const tag = input.test ? "🧪 ทดสอบ · " : "";
   const components = cardButtonRow(input);
   const body = input.body.trim();
+  if (spec.layout === "v2") return buildCardV2(input, { ping, mode, imgs, allowed_mentions, tag, components, body });
   if (spec.layout === "line") {
     const first = body.split("\n").find((l) => l.trim()) ?? "";
     return { content: clip(`${tag}**${input.title}**${first ? ` · ${first.trim()}` : ""}`, 2000), components, allowed_mentions };
@@ -148,9 +152,32 @@ export function buildCardMessage(input: CardInput): CardMessage {
   return { ...(ping.length ? { content: ping.map((x) => `<@${x}>`).join(" ") } : {}), embeds: [embed, ...extra], components, allowed_mentions };
 }
 
+/** การ์ดแบบ Components V2: กรอบสีเดียว · หัวใหญ่ · ข้อความแต่งได้ · รูปเล็กข้าง/แกลเลอรี/GIF ในกรอบ · ช่องข้อมูลคั่นเส้น · ปุ่มอยู่ในการ์ด · ท้ายตัวเล็ก */
+function buildCardV2(input: CardInput, x: { ping: string[]; mode: string; imgs: string[]; allowed_mentions: CardMessage["allowed_mentions"]; tag: string; components: CardMessage["components"]; body: string }): CardMessage {
+  const open = httpUrl(input.open);
+  const head = `### ${open ? `[${clip(x.tag + input.title, 200)}](${open})` : clip(x.tag + input.title, 200)}`;
+  const text = clip(`${head}${x.body ? `\n${x.body}` : ""}`, 3800);
+  const thumb = x.mode === "thumb" ? x.imgs[0] ?? (input.spec.image && !input.images ? httpUrl(input.image) : null) : null;
+  const inner: Record<string, unknown>[] = [thumb ? { type: 9, components: [{ type: 10, content: text }], accessory: { type: 11, media: { url: thumb } } } : { type: 10, content: text }];
+  const gallery = [...(x.mode === "big" || x.mode === "gallery" ? x.imgs : []), ...(httpUrl(input.gif) ? [httpUrl(input.gif)!] : [])].slice(0, 10);
+  if (gallery.length) inner.push({ type: 12, items: gallery.map((u) => ({ media: { url: u } })) });
+  const fields = input.fields.filter((f) => f.name.trim() || f.value.trim()).slice(0, CARD_LIMITS.fields);
+  if (fields.length) {
+    inner.push({ type: 14, divider: true, spacing: 1 });
+    inner.push({ type: 10, content: clip(fields.map((f) => `**${f.name.trim() || "—"}**  ${f.value.trim() || "—"}`).join("\n"), 3800) });
+  }
+  if (input.footer) inner.push({ type: 10, content: `-# ${clip(input.footer, 200)}` });
+  for (const row of x.components ?? []) inner.push(row);
+  const container = { type: 17, accent_color: hexNum(input.color), components: inner };
+  // แท็กคน: V2 ไม่มี content → ใส่เป็นข้อความบนการ์ด (เด้งแจ้งเตือนเฉพาะคนที่อนุญาต)
+  const pings = x.ping.length ? [{ type: 10, content: x.ping.map((p) => `<@${p}>`).join(" ") }] : [];
+  return { flags: IS_COMPONENTS_V2, components: [...pings, container], allowed_mentions: x.allowed_mentions };
+}
+
 /** หลังมีคนกดปุ่ม: เพิ่มบรรทัด "✓ ยืนยันโดย X เวลา" ในการ์ดเดิม · ปุ่มที่ใช้แล้ว (ยืนยัน) เอาออก */
-export function cardAfterAction(old: { content?: string; embeds?: CardEmbed[]; components?: { type: number; components: Record<string, unknown>[] }[] }, line: string, removePrefix?: string): CardMessage {
-  const rows = (old.components ?? []).map((r) => ({ type: 1 as const, components: r.components.filter((c) => !(removePrefix && typeof c.custom_id === "string" && c.custom_id.startsWith(removePrefix))) })).filter((r) => r.components.length);
+export function cardAfterAction(old: { content?: string; embeds?: CardEmbed[]; components?: { type: number; components?: Record<string, unknown>[]; [k: string]: unknown }[]; flags?: number }, line: string, removePrefix?: string): CardMessage {
+  if (((old.flags ?? 0) & IS_COMPONENTS_V2) || (old.components ?? []).some((c) => c.type === 17)) return v2AfterAction(old.components ?? [], line, removePrefix);
+  const rows = (old.components ?? []).map((r) => ({ type: 1 as const, components: (r.components ?? []).filter((c) => !(removePrefix && typeof c.custom_id === "string" && c.custom_id.startsWith(removePrefix))) })).filter((r) => r.components.length);
   const e = old.embeds?.[0];
   if (!e) return { content: clip(`${old.content ?? ""}\n${line}`, 2000), components: rows, allowed_mentions: { parse: [] } };
   const fields = (e.fields ?? []).map((f) => ({ name: f.name, value: f.value, ...(f.inline ? { inline: true } : {}) }));
@@ -164,6 +191,25 @@ export function cardAfterAction(old: { content?: string; embeds?: CardEmbed[]; c
     ...(e.footer?.text ? { footer: { text: e.footer.text } } : {}), fields: fields.slice(-25),
   };
   return { embeds: [embed], components: rows, allowed_mentions: { parse: [] } };
+}
+
+/** V2: ปุ่มที่ใช้แล้วเอาออก · บรรทัด "การดำเนินการ" ต่อท้ายในกรอบ (มีแล้ว = เพิ่มบรรทัด) */
+function v2AfterAction(comps: NonNullable<CardMessage["components"]>, line: string, removePrefix?: string): CardMessage {
+  const ACT = "**การดำเนินการ**";
+  const dropBtn = (rows: Record<string, unknown>[]) => rows.map((c) => (c.type === 1 ? { ...c, components: ((c.components as Record<string, unknown>[]) ?? []).filter((b) => !(removePrefix && typeof b.custom_id === "string" && b.custom_id.startsWith(removePrefix))) } : c))
+    .filter((c) => c.type !== 1 || ((c.components as unknown[]) ?? []).length);
+  const out = comps.map((c) => {
+    if (c.type !== 17) return c;
+    const inner = dropBtn((c.components ?? []) as Record<string, unknown>[]);
+    const at = inner.findIndex((x) => x.type === 10 && typeof x.content === "string" && x.content.startsWith(ACT));
+    if (at >= 0) inner[at] = { ...inner[at], content: clip(`${inner[at].content}\n${line}`, 3800) };
+    else {
+      const firstRow = inner.findIndex((x) => x.type === 1);
+      inner.splice(firstRow >= 0 ? firstRow : inner.length, 0, { type: 10, content: `${ACT}\n${line}` });
+    }
+    return { ...c, components: inner };
+  });
+  return { flags: IS_COMPONENTS_V2, components: out, allowed_mentions: { parse: [] } };
 }
 
 /** "13 ธ.ค. 14:05" เวลาไทย */

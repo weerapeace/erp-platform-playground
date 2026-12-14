@@ -103,3 +103,10 @@
 - `rule.gif` = `EvGifSpec {src, chs, name}` (lib/doc-events) · src = ไฟล์ในคลังรูปกลาง (AssetPicker) หรือลิงก์ https · ช่องทาง ในระบบ/Discord/อีเมล/ทีวี (LINE ทำภาพขยับไม่ได้)
 - ส่ง: `gifFor()` (lib/doc-events-server) — ไฟล์ในคลังเสิร์ฟตัวเต็ม (ตัวเสิร์ฟรูปไม่ย่อ GIF จึงยังขยับ) · Discord: ไม่มีรูปใหญ่ = GIF เป็นรูปใหญ่ มีแล้ว = การ์ดเสริมใต้ · อีเมล: ใต้ข้อความ · กระดิ่ง/ทีวี: ใต้ข้อความ
 - ตั้งที่ป๊อปตั้งค่าแจ้งเตือน → `AlertGifSettings` (components/flow-map/steps/alert-gif) · เอาออกได้ + ย้อนกลับ
+
+## รอบ 7 — การ์ด Discord แบบใหม่ (Components V2 · 2026-12-14)
+
+- แบบการ์ดที่ 4 `layout: "v2"` — `buildCardV2` (lib/discord-card): กรอบสี 1 กรอบ (type 17) · หัวใหญ่ `###` เป็นลิงก์เปิดเอกสาร · ข้อความแต่งได้ · รูปเล็กข้าง (Section + Thumbnail) · รูปใหญ่/หลายรูป/GIF = Media Gallery ในกรอบ · ช่องข้อมูลคั่นเส้น · ท้ายตัวเล็ก `-#` · ปุ่มอยู่ในกรอบ
+- ข้อความ V2 ห้ามมี content/embeds → flags `IS_COMPONENTS_V2` · แท็กคนเป็นข้อความบนการ์ด + allowed_mentions.users
+- หลังกดปุ่ม (`cardAfterAction`) รู้ว่าเป็น V2 จากกรอบ type 17 → ต่อบรรทัด "การดำเนินการ" ในกรอบ + เอาปุ่มที่ใช้แล้วออก
+- คิวส่ง (`buildDiscordMessage`) รับการ์ด V2 · แก้บั๊กเดิม: เดิมทับ allowed_mentions จนแท็กคนไม่เด้ง → ตอนนี้คงรายชื่อที่การ์ดอนุญาต (ไม่มี @everyone)

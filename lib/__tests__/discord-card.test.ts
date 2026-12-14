@@ -88,3 +88,36 @@ describe("discord-card (การ์ด Discord กลาง)", () => {
     for (const k of EV_DOC_KEYS) if (EV_DOCS[k].print) expect(EV_DOCS[k].print).toMatch(/^\/print\/[a-z-]+\/\{id\}$/);
   });
 });
+
+import { IS_COMPONENTS_V2, cardAfterAction as afterV2 } from "@/lib/discord-card";
+import { buildDiscordMessage } from "@/lib/discord-events";
+describe("การ์ด Components V2 (รอบ 7)", () => {
+  const base = { spec: { ...DEFAULT_CARD, layout: "v2" as const, buttons: ["ack" as const], fields: [] }, title: "PR-1 รออนุมัติ", body: "**ด่วน**", color: "#dc2626", open: "https://x.test/pr/1", doc: "pr" as never, id: "11111111-2222-3333-4444-555555555555",
+    fields: [{ name: "ร้าน", value: "ABC" }], footer: "กฎ A", imageMode: "thumb" as const, images: ["https://x.test/a.jpg"], gif: "https://x.test/g.gif", ping: ["123456789012"] };
+  it("ไม่มี content/embeds · flags V2 · หัวใหญ่ · รูปเล็กข้าง · GIF ในแกลเลอรี · แท็กคนอยู่บนการ์ด", () => {
+    const m = buildCardMessage(base);
+    expect(m.flags).toBe(IS_COMPONENTS_V2);
+    expect(m.content).toBeUndefined();
+    expect(m.embeds).toBeUndefined();
+    const s = JSON.stringify(m.components);
+    expect(s).toContain("### [PR-1 รออนุมัติ](https://x.test/pr/1)");
+    expect(s).toContain('"accessory":{"type":11,"media":{"url":"https://x.test/a.jpg"}}');
+    expect(s).toContain('"type":12');
+    expect(s).toContain("<@123456789012>");
+    expect(m.allowed_mentions.users).toEqual(["123456789012"]);
+  });
+  it("หลังกดปุ่ม: บรรทัดการดำเนินการอยู่ในกรอบ · ยังเป็น V2", () => {
+    const m = buildCardMessage(base);
+    const a = afterV2({ components: m.components }, "👍 รับทราบโดย ก", undefined);
+    expect(a.flags).toBe(IS_COMPONENTS_V2);
+    expect(JSON.stringify(a.components)).toContain(JSON.stringify("**การดำเนินการ**\n👍 รับทราบโดย ก").slice(1, -1));
+    const b = afterV2({ components: a.components }, "💬 ข: ok");
+    expect(JSON.stringify(b.components)).toContain(JSON.stringify("รับทราบโดย ก\n💬 ข: ok").slice(1, -1));
+  });
+  it("คิวส่ง Discord: ส่งการ์ด V2 ตามนั้น + คงคนที่แท็ก", () => {
+    const card = buildCardMessage(base);
+    const out = buildDiscordMessage({ key: "flow_rule", label: "x", kind: "card" } as never, null, [{ id: "1", event_key: "flow_rule", vars: { card }, link: null, created_at: "" }]) as Record<string, unknown>;
+    expect(out.flags).toBe(IS_COMPONENTS_V2);
+    expect(out.allowed_mentions).toEqual({ parse: [], users: ["123456789012"] });
+  });
+});

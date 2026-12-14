@@ -121,6 +121,33 @@ export function DiscordCardPreview({ spec, data, doc, ruleName }: { spec: Discor
     );
   }
   const fields = data.fields.filter((f) => f.name.trim() || f.value.trim());
+  if (spec.layout === "v2") {
+    // Components V2 (รอบ 7): กรอบเดียว · หัวใหญ่ · ช่องข้อมูลคั่นเส้น · ปุ่มอยู่ในกรอบ · ท้ายตัวเล็ก (ของจริง = buildCardV2 ใน lib/discord-card)
+    return (
+      <div className="rounded-lg bg-[#313338] p-3 text-[12.5px] text-[#dbdee1]">{head}
+        <div className="flex rounded-lg border border-[#3f4147] bg-[#2b2d31] overflow-hidden max-w-[520px]">
+          <span className="w-1 shrink-0" style={{ background: color }} />
+          <div className="flex-1 min-w-0 p-3 space-y-2">
+            <div className="flex gap-3">
+              <div className="flex-1 min-w-0 space-y-1">
+                <div className="font-bold text-white text-[16px] leading-snug">{data.title.replace(/\{i:[a-z0-9-]+\}/g, "").trim()}</div>
+                {data.body.trim() && <IconText caps={CHANNEL_CAPS.discord} text={data.body} className="text-[#dbdee1]" />}
+              </div>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              {spec.image && data.image && <img src={data.image} alt="" className="h-20 w-20 shrink-0 rounded-lg object-cover" />}
+            </div>
+            {fields.length > 0 && (
+              <div className="border-t border-[#3f4147] pt-2 space-y-0.5">
+                {fields.map((f, i) => <div key={i} className="min-w-0 flex gap-2"><span className="font-semibold text-white shrink-0">{f.name || "—"}</span><IconText caps={CHANNEL_CAPS.discord} text={f.value || "—"} className="text-[12px] min-w-0" /></div>)}
+              </div>
+            )}
+            {ruleName && <div className="text-[10.5px] text-[#949ba4]">{ruleName}</div>}
+            {buttons}
+          </div>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="rounded-lg bg-[#313338] p-3 text-[12.5px] text-[#dbdee1]">{head}
       <div className="flex rounded bg-[#2b2d31] overflow-hidden max-w-[520px]">

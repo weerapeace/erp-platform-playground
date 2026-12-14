@@ -256,8 +256,12 @@ export function buildDiscordMessage(def: DiscordEventDef, rule: Pick<DiscordEven
   if (items.length === 1 && !opts.digest) {
     const it = items[0];
     // การ์ดที่ตัวแก้การ์ดกลางประกอบมาแล้ว (lib/discord-card · กฎแจ้งเตือน) — ส่งตามนั้นเลย
-    const card = it.vars.card as { embeds?: unknown[]; content?: string; components?: unknown[] } | undefined;
-    if (card && typeof card === "object" && (Array.isArray(card.embeds) || typeof card.content === "string")) return { ...card, allowed_mentions: { parse: [] as string[] } };
+    const card = it.vars.card as { embeds?: unknown[]; content?: string; components?: unknown[]; flags?: number; allowed_mentions?: { parse?: unknown; users?: unknown } } | undefined;
+    // V2 (รอบ 7) ไม่มี content/embeds → ดูจาก flags · แท็กคน: คงรายชื่อที่การ์ดอนุญาต (ห้าม @everyone เสมอ)
+    if (card && typeof card === "object" && (Array.isArray(card.embeds) || typeof card.content === "string" || (typeof card.flags === "number" && Array.isArray(card.components)))) {
+      const users = Array.isArray(card.allowed_mentions?.users) ? (card.allowed_mentions!.users as unknown[]).filter((u): u is string => typeof u === "string" && /^\d{5,25}$/.test(u)).slice(0, 20) : [];
+      return { ...card, allowed_mentions: users.length ? { parse: [] as string[], users } : { parse: [] as string[] } };
+    }
     return { content: cut(tag + renderDiscordTemplate(tpl, { ...it.vars, link: it.link ?? "" }), 2000), allowed_mentions: { parse: [] as string[] } };
   }
   const head = `${tag}${opts.digest ? "สรุปวันนี้ · " : ""}${def.label} ${items.length} รายการ`;
